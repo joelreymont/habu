@@ -19,7 +19,9 @@ CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests
 
 (* tier is the call's TIER-MACHINE state, kept in its receipt; tierOut,    *)
 (* whether its landed send ended E-TIER with TIER-SENSE's other conditions *)
-(* holding (TIER-RESEND! on, a tier named, its record kept). A send that   *)
+(* holding (TIER-RESEND! on, a tier named, its record kept); at resuming,  *)
+(* whether its outcome is still E-TIER, as it is from TIER-SENSE until     *)
+(* TIER-STANDARD's hold stores another. A send that                        *)
 (* ended E-TIER without them steps as one that did not. resend is the      *)
 (* call's RESEND-MACHINE, kept in its receipt: step, its state, which      *)
 (* RESEND-MOVE stores only once the transition's action has returned; out, *)
@@ -35,9 +37,11 @@ CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests
 (* What the caller sees of a call's start: ecan, whether its outcome is    *)
 (* E-CANCELLED; said, the answer of the last CANCEL since START; crecs,    *)
 (* how many cancelled accounting records ACCOUNT has written; sent,        *)
-(* whether the request of its last send was dispatched (LEDGER-DISPATCHED, *)
-(* which a record needs); hcut, whether a halt cut its recorder, which may *)
-(* or may not have written the record.                                     *)
+(* whether its last send is recorded (RECORDS?): its request was           *)
+(* dispatched (LEDGER-DISPATCHED), or the recorder ran for an earlier send *)
+(* of the start, thrown or not (LEDGER-RECORDED), so a resend that never   *)
+(* goes out is recorded too; hcut, whether a halt cut its recorder, which  *)
+(* may or may not have written the record.                                 *)
 (* What the owner knows of a started call: quiet, whether it has SERVEd    *)
 (* the call, that SERVE answering false, since the call's START, its own   *)
 (* last park, its last AWAIT and its last SERVE that left its call landed; *)
@@ -61,7 +65,7 @@ Records == {"none", "claimed", "running", "cancel", "done",
             "abandoned", "leaving", "left"}
 Requests == {"none", "waiting", "chunk", "response", "failed"}
 Answered == {"chunk", "response", "failed"}
-Tiers == {"preferred", "standard", "done"}
+Tiers == {"preferred", "resuming", "standard", "done"}
 Steps == {"sending", "begun", "resting", "resuming", "done"}
 Rests == [step : Steps, out : BOOLEAN, rests : 0..MaxRests]
 Sending == [step |-> "sending", out |-> FALSE, rests |-> 0]
@@ -74,12 +78,13 @@ Rested(c) ==
 Settled(c) ==
     [resend EXCEPT ![c].step = "done", ![c].out = FALSE]
 (* A landed send is to be sent again by the tier machine (TIER-OUT? at    *)
-(* preferred, while the resend machine sends) or by a rest (REST-OUT?     *)
+(* preferred, its outcome E-TIER at resuming, until TIER-STANDARD's hold, *)
+(* while the resend machine sends) or by a rest (REST-OUT?                *)
 (* while it sends or resumes: a resend landed at once or rejected, its     *)
 (* move on not yet stored). A landed call resting came only from          *)
 (* LAND-CANCELLED, whose E-CANCELLED outcome CANCEL-LOCKED's own check    *)
 (* marks (ecan), so RESEND-NEXT? answers false there.                     *)
-TierClass(c) == tier[c] = "preferred" /\ tierOut[c]
+TierClass(c) == tier[c] \in {"preferred", "resuming"} /\ tierOut[c]
 RestClass(c) ==
     resend[c].step \in {"sending", "resuming"} /\ resend[c].out
 (* Who runs a call's send: START, or SERVE's or AWAIT's RECEIVE-STARTED. *)
@@ -87,6 +92,13 @@ Froms == {"start", "serve", "await"}
 (* Who began it: START (new), the tier machine (tier) or a rest (rest).   *)
 Kinds == {"new", "tier", "rest"}
 Takers == {"serve", "await"}
+(* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a *)
+(* received send; settle, the resend machine settling a send that never   *)
+(* went out, after CANCEL-RECORD, FAULT-RECORD or a cut resend's record,  *)
+(* the tier machine moving from resuming to done first after the two      *)
+(* TIER-STANDARD runs;                                                     *)
+(* sense or resent, the step a send that landed unsent at once goes on to. *)
+Accounts == {"receive", "settle", "sense", "resent"}
 (* The owner's places. A place naming a call is a step of that call's      *)
 (* send: dispatch, SEND-BEGUN's dispatch of a send of a kind; landcut, a   *)
 (* cut send SEND-AGAIN began, landed by END-RUN, LAND-CUT not yet run;     *)
@@ -95,24 +107,26 @@ Takers == {"serve", "await"}
 (* publish, BEGIN-REST chosen and not yet published; begun, REST-SENSE of  *)
 (* a rest just published; cut, LAND-CANCELLED or a rejected RESEND,        *)
 (* E-CANCELLED stored as the outcome under the gate, past the gate and     *)
-(* before CANCEL-RECORD; account, ACCOUNT of a landed receive or of        *)
-(* CANCEL-RECORD's cancelled record. serve: SERVE's RECEIVE-STARTED goes   *)
-(* on to receive the call's read, which a REARM or a resend's ARM answered *)
-(* at once.                                                                *)
-Moves == {"landcut", "resent", "sense", "publish", "begun", "cut"}
+(* before CANCEL-RECORD; standard, TIER-STANDARD's hold, the tier machine  *)
+(* resuming; account, ACCOUNT of a recorded send, then the                 *)
+(* step its kind names (Accounts). serve: SERVE's RECEIVE-STARTED goes on  *)
+(* to receive the call's read, which a REARM or a resend's ARM answered at *)
+(* once.                                                                   *)
+Moves == {"landcut", "resent", "sense", "publish", "begun", "cut",
+          "standard"}
 Places == {<<"free">>, <<"parked">>, <<"halting">>, <<"unwinding">>,
            <<"finally">>, <<"ended">>}
           \cup ({"await", "serve"} \X Calls)
           \cup ({"dispatch"} \X Calls \X Froms \X Kinds)
           \cup (Moves \X Calls \X Froms)
           \cup ({"abandon", "cleanup"} \X Calls \X Takers)
-          \cup ({"account"} \X Calls \X Takers \X {"receive", "cancel"})
+          \cup ({"account"} \X Calls \X Takers \X Accounts)
 
 (* The owner is inside a step of c's send. *)
 Acting(c) ==
     opc \in ({"dispatch"} \X {c} \X Froms \X Kinds)
             \cup (Moves \X {c} \X Froms)
-            \cup ({"account"} \X {c} \X Takers \X {"receive", "cancel"})
+            \cup ({"account"} \X {c} \X Takers \X Accounts)
 
 TypeOK ==
     /\ lc \in [Calls -> Lifecycles]
@@ -407,13 +421,14 @@ HaltAbandon(c, f) ==
 
 (* CANCEL-RECORD of a send a stop or CANCEL kept from being sent again,    *)
 (* its outcome E-CANCELLED already, stored by the gate hold that decided   *)
-(* so: ACCOUNT runs the cancelled record of a dispatched request, the      *)
-(* resend machine keeping its state until it returns. With none dispatched *)
-(* ACCOUNT records nothing and does not wait, and the machine moves to     *)
-(* done. h is the hints this step's waits left.                            *)
+(* so, or the record of a resend a CANCEL cut before it went out (LandCut): *)
+(* ACCOUNT runs the cancelled record of a recorded send, the resend        *)
+(* machine keeping its state until it returns. Unrecorded, ACCOUNT records *)
+(* nothing and does not wait, and the machine moves to done. h is the      *)
+(* hints this step's waits left.                                           *)
 CancelLandAt(c, f, h) ==
     /\ IF sent[c]
-       THEN /\ opc' = <<"account", c, f, "cancel">>
+       THEN /\ opc' = <<"account", c, f, "settle">>
             /\ hints' = h
             /\ UNCHANGED <<lc, unwound, resend, quiet, begunIn>>
        ELSE /\ resend' = Settled(c)
@@ -486,20 +501,22 @@ SentOn(c, f, h, b) ==
 (* SEND-BEGUN's SEND-MACHINE, to END-RUN under the gate. A cancel since    *)
 (* the send began lands the call E-CANCELLED with no transfer: START-      *)
 (* LOCKED's E-CANCELLED, or a failure the send met before it (cut-unsent), *)
-(* whose line it keeps; nothing was dispatched, so ACCOUNT records nothing *)
-(* and SENT-SENSE settles it. For a send SEND-AGAIN began, END-RUN lands   *)
-(* it here, never out, since a cut ending does not rest (ENDING-RESTS?),   *)
-(* and LAND-CUT stores E-CANCELLED in a later step (LandCut), the resend   *)
-(* machine still resuming. Else a transfer is claimed; or the send lands   *)
-(* at once with nothing dispatched, its ending chosen here: a journal hit  *)
-(* (replayed or replay-failed), or unsent after a failed journal lookup or *)
-(* a dispatch fault; key, whether its key read failed (KEY-FAILED?). It is *)
-(* out only when unsent after its key read failed in RESENDS?'s class      *)
-(* (REST-OUT?: a SECRET code rests only from the key read). A rest's move  *)
-(* to sending is stored once SEND-AGAIN returns: at once with a transfer   *)
-(* out, else at resent. LOOK-UP's journal lookup may wait, which takes     *)
-(* none or all of the owner's hints (h), and a send begun in a SERVE is    *)
-(* kept for its end (begunIn).                                             *)
+(* whose line it keeps; nothing was dispatched, so ACCOUNT runs its        *)
+(* cancelled record only when the send is recorded (sent), a resend after  *)
+(* a recorded send, and SENT-SENSE settles it. For a send SEND-AGAIN       *)
+(* began, END-RUN lands it here, never out, since a cut ending does not    *)
+(* rest (ENDING-RESTS?), and LAND-CUT stores E-CANCELLED in a later step   *)
+(* (LandCut), the resend machine still resuming. Else a transfer is        *)
+(* claimed; or the send lands at once with nothing dispatched, its ending  *)
+(* chosen here: a journal hit (replayed or replay-failed), never recorded, *)
+(* or unsent after a failed journal lookup or a dispatch fault, recorded   *)
+(* by ACCOUNT when sent; key, whether its key read failed (KEY-FAILED?).   *)
+(* It is out only when unsent after its key read failed in RESENDS?'s      *)
+(* class (REST-OUT?: a SECRET code rests only from the key read). A rest's *)
+(* move to sending is stored once SEND-AGAIN returns: at once with a       *)
+(* transfer out, else at resent. LOOK-UP's journal lookup may wait, which  *)
+(* takes none or all of the owner's hints (h), and a send begun in a SERVE *)
+(* is kept for its end (begunIn).                                          *)
 Dispatch(c) ==
     \E f \in Froms, k \in Kinds, h \in {hints, 0} :
         LET b == begunIn \/ f = "serve" IN
@@ -514,8 +531,14 @@ Dispatch(c) ==
                                sent, ecan, unwound, quiet>>
            ELSE IF cancelled[c]
            THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
-                /\ resend' = Settled(c)
-                /\ TailAt(c, f, "landed", h, b)
+                /\ IF sent[c]
+                   THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
+                        /\ opc' = <<"account", c, f, "settle">>
+                        /\ hints' = h
+                        /\ begunIn' = b
+                        /\ UNCHANGED <<unwound, resend, quiet>>
+                   ELSE /\ resend' = Settled(c)
+                        /\ TailAt(c, f, "landed", h, b)
                 /\ UNCHANGED <<rest, transport, rec, req, left, held, ends,
                                sent>>
            ELSE \/ /\ Claim(c)
@@ -529,8 +552,10 @@ Dispatch(c) ==
                             THEN BOOLEAN ELSE {FALSE} :
                       /\ lc' = [lc EXCEPT ![c] = "landed"]
                       /\ resend' = [resend EXCEPT ![c].out = o]
-                      /\ opc' = IF k = "rest" THEN <<"resent", c, f>>
-                                ELSE <<"sense", c, f>>
+                      /\ LET m == IF k = "rest" THEN "resent" ELSE "sense"
+                         IN opc' = IF e = "unsent" /\ sent[c]
+                                   THEN <<"account", c, f, m>>
+                                   ELSE <<m, c, f>>
                       /\ hints' = h
                       /\ begunIn' = b
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
@@ -539,22 +564,21 @@ Dispatch(c) ==
                        wroteFreed, wokeEnded, rule, tier, tierOut, due, said,
                        crecs, hcut>>
 
-(* LAND-CUT of a send SEND-AGAIN began, out of the gate, then SEND-AGAIN's *)
-(* return, RESEND-MOVE and SENT-SENSE, which settles a send E-CANCELLED    *)
-(* already.                                                                *)
+(* LAND-CUT of a send SEND-AGAIN began, out of the gate, its cancelled     *)
+(* record when it is recorded (CancelLand), then SEND-AGAIN's return,      *)
+(* RESEND-MOVE and SENT-SENSE, which settles a send E-CANCELLED already.   *)
 LandCut(c) ==
     \E f \in Froms :
         /\ opc = <<"landcut", c, f>>
         /\ ecan' = [ecan EXCEPT ![c] = TRUE]
-        /\ resend' = Settled(c)
-        /\ Tail(c, f, "landed")
+        /\ CancelLand(c, f)
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, due, said,
                        crecs, sent, hcut>>
 
-(* SEND-AGAIN has returned, or the begin faulted: RESEND-MOVE stores       *)
-(* sending.                                                                *)
+(* SEND-AGAIN has returned, or the begin faulted and FAULT-RECORD did:     *)
+(* RESEND-MOVE stores sending.                                             *)
 Resent(c) ==
     \E f \in Froms :
         /\ opc = <<"resent", c, f>>
@@ -814,23 +838,23 @@ CleanupStep(c) ==
                        rule, tier, tierOut, resend, due, said, crecs, sent,
                        hcut, quiet, begunIn>>
 
-(* ACCOUNT (model.f), run after RECEIVE-STARTED's DEFER-LEAVE or by        *)
-(* CANCEL-RECORD: the recorder and journal put, which may wait, taking     *)
-(* none or all of the owner's hints (h), end; a cancelled record is one of *)
-(* an E-CANCELLED call whose request was dispatched. Then the machine      *)
+(* ACCOUNT (model.f), run after RECEIVE-STARTED's DEFER-LEAVE, by the land *)
+(* machine of a send that landed unsent at once, or by CANCEL-RECORD or    *)
+(* FAULT-RECORD: the recorder and journal put, which may wait, taking none *)
+(* or all of the owner's hints (h), end; a cancelled record is one of an   *)
+(* E-CANCELLED call whose last send is recorded (sent). Then the machine   *)
 (* whose action ran it moves on.                                           *)
-(* After CANCEL-RECORD the resend machine moves to done.                   *)
+(* After settle's record the tier machine, when resuming, and the resend  *)
+(* machine move to done; after sense's                                     *)
+(* or resent's, the step it names, as Dispatch would have gone on, a       *)
+(* recorder's fault taking the send out of REST-OUT?'s class.              *)
 (* After a receive, the recorder may fail, which takes the send out of     *)
 (* TIER-OUT?'s and REST-OUT?'s class, then TIER-STEP: from preferred, a    *)
 (* send that ended E-TIER, with no halt of the owner due there             *)
-(* (TIER-SENSE's TASK:HALT-DUE?, Pending), resumes: TIER-STANDARD begins   *)
-(* the call again under the gate (RESEND-LOCKED, with BEGIN-RESET's        *)
-(* resets, its cancelled flag cleared), and on begun SEND-STANDARD         *)
-(* dispatches it                                                           *)
-(* (Dispatch) and the machine is standard; MaxStarts does not count it. A  *)
-(* stop or CANCEL since the send landed is rejected, RESEND-LOCKED storing  *)
-(* E-CANCELLED as the outcome, and CANCEL-RECORD lands the call; a fault   *)
-(* beginning it is its outcome, and RESEND-STEP's SENT-SENSE settles it.   *)
+(* (TIER-SENSE's TASK:HALT-DUE?, Pending), has its line written            *)
+(* (TIER-REPORT) and the machine stores resuming (TIER-MOVE); its outcome  *)
+(* stays E-TIER until TIER-STANDARD's hold (TierStandard), a step of its   *)
+(* own, which another task's CANCEL or stop may come before.               *)
 (* Any other send, one halted included, steps the tier machine to done,    *)
 (* then SENT-SENSE reads the gate: a                                       *)
 (* send a CANCEL marked lands E-CANCELLED (LAND-CANCELLED, CANCEL-RECORD), *)
@@ -839,35 +863,31 @@ CleanupStep(c) ==
 (* at (SEND-AGAIN restores TIER-STEP's move from RECEIPT-SENT); any other  *)
 (* is settled. A halted send's halt is served as the owner goes on (Tail). *)
 PutDone(c) ==
-    \E f \in Takers, k \in {"receive", "cancel"}, h \in {hints, 0} :
+    \E f \in Takers, k \in Accounts, h \in {hints, 0} :
         /\ opc = <<"account", c, f, k>>
         /\ crecs' = [crecs EXCEPT ![c] =
                          @ + (IF ecan[c] /\ sent[c] THEN 1 ELSE 0)]
-        /\ IF k = "cancel"
-           THEN /\ resend' = Settled(c)
+        /\ IF k = "settle"
+           THEN /\ tier' = [tier EXCEPT ![c] =
+                                IF @ = "resuming" THEN "done" ELSE @]
+                /\ resend' = Settled(c)
                 /\ TailAt(c, f, "landed", h, begunIn)
-                /\ UNCHANGED <<cancelled, tier, tierOut, ecan, sent>>
+                /\ UNCHANGED <<cancelled, tierOut, ecan, sent>>
+           ELSE IF k \in {"sense", "resent"}
+           THEN /\ \E o \in IF resend[c].out THEN BOOLEAN ELSE {FALSE} :
+                     resend' = [resend EXCEPT ![c].out = o]
+                /\ opc' = <<k, c, f>>
+                /\ hints' = h
+                /\ UNCHANGED <<lc, unwound, cancelled, tier, tierOut, ecan,
+                               sent, quiet, begunIn>>
            ELSE \E fault \in IF tierOut[c] \/ resend[c].out
                              THEN BOOLEAN ELSE {FALSE} :
                 IF tier[c] = "preferred" /\ tierOut[c] /\ ~fault /\ ~Pending
-                THEN /\ tierOut' = [tierOut EXCEPT ![c] = FALSE]
-                     /\ IF cancelled[c] \/ stopped[c]
-                        THEN /\ tier' = [tier EXCEPT ![c] = "done"]
-                             /\ ecan' = [ecan EXCEPT ![c] = TRUE]
-                             /\ CancelLandAt(c, f, h)
-                             /\ UNCHANGED <<cancelled, sent>>
-                        ELSE \/ /\ tier' = [tier EXCEPT ![c] = "standard"]
-                                /\ lc' = [lc EXCEPT ![c] = "started"]
-                                /\ cancelled' = [cancelled EXCEPT ![c] = FALSE]
-                                /\ sent' = [sent EXCEPT ![c] = FALSE]
-                                /\ opc' = <<"dispatch", c, f, "tier">>
-                                /\ hints' = h
-                                /\ UNCHANGED <<unwound, resend, ecan, quiet,
-                                               begunIn>>
-                             \/ /\ tier' = [tier EXCEPT ![c] = "done"]
-                                /\ resend' = Settled(c)
-                                /\ TailAt(c, f, "landed", h, begunIn)
-                                /\ UNCHANGED <<cancelled, sent, ecan>>
+                THEN /\ tier' = [tier EXCEPT ![c] = "resuming"]
+                     /\ opc' = <<"standard", c, f>>
+                     /\ hints' = h
+                     /\ UNCHANGED <<lc, unwound, resend, cancelled, tierOut,
+                                    ecan, sent, quiet, begunIn>>
                 ELSE /\ tierOut' = [tierOut EXCEPT ![c] = FALSE]
                      /\ UNCHANGED <<cancelled, sent>>
                      /\ IF cancelled[c] /\ ~ecan[c]
@@ -887,12 +907,46 @@ PutDone(c) ==
                        deferred, rec, req, left, held, ends, wroteFreed,
                        wokeEnded, rule, due, said, hcut>>
 
+(* TIER-STEP's second TIER-MOVE: TIER-STANDARD begins the call again in    *)
+(* one hold of its gate (BEGIN-AGAIN, RESEND-LOCKED), which stores another *)
+(* outcome than E-TIER. A stop or CANCEL since the send landed is          *)
+(* rejected, RESEND-LOCKED storing E-CANCELLED as the outcome, and         *)
+(* CANCEL-RECORD lands the call; else BEGIN-RESET begins it, its cancelled *)
+(* flag cleared, and on begun SEND-STANDARD stores standard and dispatches *)
+(* it (Dispatch); MaxStarts does not count it. A fault beginning it is its *)
+(* outcome, recorded (FAULT-RECORD) since the tier-out was, and            *)
+(* RESEND-STEP's SENT-SENSE settles it. The resend is recorded (sent)      *)
+(* whatever step it ends at. The machine stays resuming until CANCEL-      *)
+(* RECORD or FAULT-RECORD returns (PutDone's settle). A halt that comes    *)
+(* after TIER-SENSE is not read here: it is served once the send has      *)
+(* begun, as one that comes just after the begin is.                       *)
+TierStandard(c) ==
+    \E f \in Takers :
+        /\ opc = <<"standard", c, f>>
+        /\ tierOut' = [tierOut EXCEPT ![c] = FALSE]
+        /\ IF cancelled[c] \/ stopped[c]
+           THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
+                /\ CancelLand(c, f)
+                /\ UNCHANGED <<tier, cancelled>>
+           ELSE /\ UNCHANGED ecan
+                /\ \/ /\ tier' = [tier EXCEPT ![c] = "standard"]
+                      /\ lc' = [lc EXCEPT ![c] = "started"]
+                      /\ cancelled' = [cancelled EXCEPT ![c] = FALSE]
+                      /\ opc' = <<"dispatch", c, f, "tier">>
+                      /\ UNCHANGED <<hints, unwound, resend, quiet, begunIn>>
+                   \/ /\ opc' = <<"account", c, f, "settle">>
+                      /\ UNCHANGED <<tier, lc, cancelled, hints, unwound,
+                                     resend, quiet, begunIn>>
+        /\ UNCHANGED <<rest, stopped, transport, span, starts, halted,
+                       deferred, rec, req, left, held, ends, wroteFreed,
+                       wokeEnded, rule, due, said, crecs, sent, hcut>>
+
 (* A halt served while the recorder or put waits: the task unwinds there,  *)
 (* and LANDING-END leaves the call landed E-CANCELLED (LAND-CUT); the      *)
 (* record may or may not have been written. The machine whose action ran   *)
-(* ACCOUNT keeps its state. ACCOUNT waits only on a dispatched request's.  *)
+(* ACCOUNT keeps its state. ACCOUNT waits only on a recorded send's.       *)
 PutCut(c) ==
-    \E f \in Takers, k \in {"receive", "cancel"} :
+    \E f \in Takers, k \in Accounts :
         /\ opc = <<"account", c, f, k>>
         /\ Pending
         /\ sent[c]
@@ -918,9 +972,11 @@ PutCut(c) ==
 (* rest, and a stop or CANCEL since REST-SENSE is rejected, E-CANCELLED     *)
 (* stored as the outcome there (Cut, the machine resuming), one no other   *)
 (* task tells from a stop or CANCEL REST-SENSE read; a fault beginning it  *)
-(* lands the call, the fault its outcome, outside REST-OUT?'s class        *)
-(* (Resent); else SEND-AGAIN dispatches it (Dispatch). The machine stays   *)
-(* resuming until the row's action returns.                                *)
+(* lands the call, the fault its outcome, outside REST-OUT?'s class,       *)
+(* recorded (FAULT-RECORD) when the rested send was (sent), then Resent;   *)
+(* else SEND-AGAIN sends it (Dispatch), recorded whatever step it ends at  *)
+(* when the rested send was. The machine stays resuming until the row's    *)
+(* action returns.                                                         *)
 RestStep(c, f) ==
     /\ lc[c] = "started"
     /\ due[c]
@@ -952,13 +1008,13 @@ RestStep(c, f) ==
              ELSE /\ due' = [due EXCEPT ![c] = FALSE]
                   /\ UNCHANGED unwound
                   /\ \/ /\ resend' = [resend EXCEPT ![c].step = "resuming"]
-                        /\ sent' = [sent EXCEPT ![c] = FALSE]
                         /\ opc' = <<"dispatch", c, f, "rest">>
-                        /\ UNCHANGED lc
+                        /\ UNCHANGED <<lc, sent>>
                      \/ /\ resend' = [resend EXCEPT ![c].step = "resuming",
                                                   ![c].out = FALSE]
                         /\ lc' = [lc EXCEPT ![c] = "landed"]
-                        /\ opc' = <<"resent", c, f>>
+                        /\ opc' = IF sent[c] THEN <<"account", c, f, "resent">>
+                                  ELSE <<"resent", c, f>>
                         /\ UNCHANGED sent
           /\ UNCHANGED <<hints, ecan, quiet, begunIn>>
     /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, halted,
@@ -1218,6 +1274,7 @@ OwnerStep ==
           \/ LandCut(c) \/ BegunSense(c) \/ Cut(c) \/ Serve(c) \/ Await(c)
           \/ AwaitStep(c)
           \/ AbandonStep(c) \/ CleanupStep(c) \/ PutDone(c) \/ PutCut(c)
+          \/ TierStandard(c)
           \/ Close(c) \/ RestServe(c) \/ RestAwait(c)
     \/ WaitAny \/ Resume \/ Quit \/ HaltEnter \/ HaltStep \/ UnwindStep
     \/ FinallyStep
@@ -1242,6 +1299,7 @@ Fairness ==
           /\ WF_vars(Await(c)) /\ WF_vars(AwaitStep(c))
           /\ WF_vars(AbandonStep(c)) /\ WF_vars(CleanupStep(c))
           /\ WF_vars(PutDone(c) /\ ~Pending) /\ WF_vars(PutCut(c))
+          /\ WF_vars(TierStandard(c))
           /\ WF_vars(Close(c))
           /\ WF_vars(Add(c)) /\ WF_vars(Produce(c)) /\ WF_vars(Deliver(c))
           /\ WF_vars(Finish(c)) /\ WF_vars(CancelRun(c))
@@ -1304,8 +1362,8 @@ RuleLands ==
 (* answered true ends the call E-CANCELLED; an E-CANCELLED call had its    *)
 (* last CANCEL answer true, was stopped with no CANCEL answered, or had a  *)
 (* halt cut its recorder; and unless a halt cut it, an E-CANCELLED call    *)
-(* whose request was dispatched has exactly one cancelled record, any      *)
-(* other none.                                                             *)
+(* whose last send is recorded (sent) has exactly one cancelled record,    *)
+(* any other none.                                                         *)
 Verdict(c) ==
     /\ said[c] = "yes" => ecan[c]
     /\ ecan[c] =>
@@ -1341,13 +1399,15 @@ RestStops ==
         (due[c] /\ (cancelled[c] \/ stopped[c]))
             ~> (ecan[c] \/ opc = <<"ended">>)
 
-(* No send the tier machine or a rest starts begins while a halt of the    *)
-(* owner is due (Pending): SERVE-HALT serves it before a rest's resend,    *)
-(* and the tier machine, finding it due, sends no more.                    *)
+(* No send a rest starts begins while a halt of the owner is due          *)
+(* (Pending): SERVE-HALT serves it before a rest's resend. The tier        *)
+(* machine moves to resuming only while none is due: finding it due, it    *)
+(* sends no more. A halt that comes while TIER-STANDARD waits for the      *)
+(* gate is served once the send has begun, as one just after it is.        *)
 NoHaltedSend ==
     [][\A c \in Calls :
-          (~Sends(c) /\ Sends(c)' /\ opc'[4] \in {"tier", "rest"})
-              => ~Pending]_vars
+          /\ (~Sends(c) /\ Sends(c)' /\ opc'[4] = "rest") => ~Pending
+          /\ (tier[c] = "preferred" /\ tier'[c] = "resuming") => ~Pending]_vars
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 

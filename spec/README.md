@@ -81,7 +81,10 @@ next state is stored only once its transition's action has returned, so a
 CANCEL or a halt inside that action finds the old state. With
 TIER-RESEND!, a landed call whose send ended E-TIER is started again once by
 its starter inside SERVE or AWAIT, uncounted in its starts, never when it is
-stopped or was cancelled as or after it landed; the same properties hold. With
+stopped or was cancelled as or after it landed; the same properties hold. The
+tier machine moves to resuming, then TIER-STANDARD's hold of the gate begins
+the resend: a CANCEL or stop between the two finds the outcome still E-TIER
+and marks the call, which the hold then lands E-CANCELLED. With
 RESEND-WAIT!, a landed send in REST-OUT?'s class rests: one that failed in
 RESENDS?'s class once its request left, after its record and the tier
 machine's step, or whose key read failed at dispatch. The spec chooses each
@@ -104,17 +107,21 @@ AWAIT parks until it is due or a hint wakes it. A halt due in a rest
 SERVE-HALT's HALT-UNWIND when the call is due. One due when a send that ended
 E-TIER is to be sent again stops the tier machine, and the call lands with
 that send's outcome, or E-CANCELLED when a CANCEL kept it from being sent
-again. NoHaltedSend shows that no send a rest or the tier machine starts
-begins while a halt of the owner is due; inside DEFER-ENTER, where a halt is
-not served, both go on. A CANCEL
+again. NoHaltedSend shows that no send a rest starts begins while a halt of
+the owner is due, and that the tier machine moves to resuming only while none
+is; inside DEFER-ENTER, where a halt is not served, both go on. A halt that
+comes while TIER-STANDARD waits for the gate is served once the send has
+begun, as one just after it is. A CANCEL
 or stop during a rest posts the owner's park, and RestStops shows that it
 lands the call E-CANCELLED unless the owner ends first; CancelLands shows the
 same of a CANCEL that answered true. As AWAIT makes a call idle, CancelEnds
 checks what it shows: a CANCEL that answered true ends the call E-CANCELLED;
 an E-CANCELLED call's last CANCEL answered true, or it was stopped with no
 CANCEL answered, or a halt
-cut its recorder; and unless a halt cut it, an E-CANCELLED call whose request
-was dispatched has exactly one cancelled record, any other none. Once a CANCEL
+cut its recorder; and unless a halt cut it, an E-CANCELLED call whose last
+send is recorded (RECORDS?: its request was dispatched, or the recorder ran
+for an earlier send of the start, thrown or not) has exactly one cancelled
+record, any other none. Once a CANCEL
 has run since a call's START, NoSendAfterCancel shows that no send of it begins
 until the next START: a resend that lands at once is to be sent again
 (RESEND-NEXT?) while its machine is still resuming, so a CANCEL then marks it
@@ -149,8 +156,13 @@ RESEND-MOVE and SENT-SENSE's settle; the takes and
 re-arms in Serve and Await for CURL's NEXT-ARM, NEXT-READY? and NEXT-TAKE, the
 halted wait and CleanupStep for ABANDON, PutDone and PutCut for ACCOUNT's
 recorder and journal put ending or cut by a halt (LANDING-END), PutDone's end
-for TIER-STEP, TIER-MACHINE, TIER-STANDARD and SENT-SENSE after a receive, or
-for the move of the RESEND-MACHINE whose CANCEL-RECORD ran ACCOUNT; Resent for
+for TIER-STEP's first TIER-MOVE (TIER-SENSE, TIER-REPORT) and SENT-SENSE
+after a receive, for the TIER-MACHINE's move from resuming to done and the
+RESEND-MACHINE's settling of a send that never went out after
+CANCEL-RECORD's or FAULT-RECORD's record, or for the step a send that landed
+unsent at once goes on to after its record (Sense or Resent); TierStandard
+for TIER-STEP's second TIER-MOVE, TIER-STANDARD's hold (BEGIN-AGAIN,
+RESEND-LOCKED); Resent for
 RESEND-MOVE's store after SEND-AGAIN's send landed at once or RESEND's begin
 faulted; Sense for SENT-SENSE of a send that landed at once; Publish for
 BEGIN-REST; BegunSense for REST-SENSE of a rest just begun; Cut for

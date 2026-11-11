@@ -536,6 +536,14 @@ $300000 constant BIG-U
    TRUE-HEAD FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
+\ A failed reply naming flex_unavailable whose response object carries usage
+\ and the flex tier, which the call reads before the failure.
+: FLEX-FAILED ( ^JSON:writer -- ^JSON:writer )
+   s" failed" REPLY-HEAD
+   S\" ],\qincomplete_details\q:null,\qerror\q:{\qcode\q:\qflex_unavailable\q,\qmessage\q:\qFlex processing is temporarily unavailable.\q}" JSON:WRITE-RAW
+   FIXED-USAGE S\" ,\qservice_tier\q:\qflex\q}" JSON:WRITE-RAW ;
+
+
 \ A response whose service_tier member is the JSON value text, naming the
 \ model that served it and when it was created.
 : TIERED-RESPONSE ( ^JSON:writer str -- ^JSON:writer )
@@ -790,6 +798,11 @@ $300000 constant BIG-U
    \ flex-out to a request that names a service tier, else valid's reply.
    t s" flex-then" STR:= if
       r TIERED? if response FLEX-OUT$ true BAD-STREAM exit then
+      response [: CHAT-RESPONSE ;] COMPLETED$ STREAMED exit
+   then
+   \ FLEX-FAILED to a request that names a service tier, else valid's reply.
+   t s" flex-failed" STR:= if
+      r TIERED? if response [: FLEX-FAILED ;] FAILED$ STREAMED exit then
       response [: CHAT-RESPONSE ;] COMPLETED$ STREAMED exit
    then
    \ flex-out to a request that names a service tier, else valid's reply
@@ -2986,13 +2999,77 @@ variable ROWS-AT     \ ROWS-MADE at RESEND-MARK
 : RESEND-MARK ( -- ) MODEL-PEER:CALLS@ SENDS-AT ! ROWS-MADE @ ROWS-AT ! ;
 : SENDS-SINCE ( -- n ) MODEL-PEER:CALLS@ SENDS-AT @ - ;
 : ROWS-SINCE ( -- n ) ROWS-MADE @ ROWS-AT @ - ;
-\ A recorder that stops the call as it records.
-: STOP-RECORD ( n str -- n ) TEST-RECORD M MODEL:REQUEST-STOP ;
+50 constant NAP-MS    \ how long NAP-RECORD holds a tier-out's row
+\ A recorder that holds the first row since RESEND-MARK, a tier-out's, NAP-MS
+\ before the resend begins.
+: NAP-RECORD ( n str -- n )
+   TEST-RECORD
+   ROWS-SINCE 1 = if NAP-MS >MS TASK:SLEEP then ;
+\ A recorder that stops the call as it records; the first row since
+\ RESEND-MARK is a FLEX-FAILED tier-out's, with its served tier and usage.
+: STOP-RECORD ( n str -- n )
+   NAP-RECORD
+   ROWS-SINCE 1 = if
+      s" outcome" ROW s" tier_unavailable" STR-IS
+      s" service_tier" ROW s" flex" STR-IS
+      s" input_tokens" ROW 11 INT-IS
+   then
+   M MODEL:REQUEST-STOP ;
+\ The last row is of a resend that never went out: no HTTP status, tier,
+\ bytes, usage or incomplete reason, timed from its own begin, after
+\ NAP-RECORD's hold.
+: UNSENT-ROW ( -- )
+   s" http_status" ROW NULL-IS
+   s" requested_tier" ROW NULL-IS
+   s" service_tier" ROW NULL-IS
+   s" request_bytes" ROW 0 INT-IS
+   s" input_tokens" ROW NULL-IS
+   s" cached_tokens" ROW NULL-IS
+   s" cache_write_tokens" ROW NULL-IS
+   s" output_tokens" ROW NULL-IS
+   s" reasoning_tokens" ROW NULL-IS
+   s" incomplete_reason" ROW NULL-IS
+   s" duration_ms" ROW JSON:>N NAP-MS < ASSERT ;
+\ A recorder that makes every key read after the tier-out's row, the first
+\ since RESEND-MARK, fail SECRET:E-ACCESS.
+: DENY-RECORD ( n str -- n )
+   NAP-RECORD
+   ROWS-SINCE 1 = if
+      s" outcome" ROW s" tier_unavailable" STR-IS
+      SECRET:E-ACCESS READ-FAULT!
+   then ;
+variable CUT-RAN       \ whether CUT-RECORD has CANCELled
+variable CUT-ANSWER    \ CUT-RECORD's CANCEL answer
+\ A recorder that CANCELs M and throws E-RECORDER as it records the first
+\ row, a tier-out's, with its CANCEL's answer, then records every row after.
+: CUT-RECORD ( n str -- n )
+   CUT-RAN @ 0= if
+      true CUT-RAN !
+      M MODEL:CANCEL CUT-ANSWER !
+      E-RECORDER throw
+   then
+   TEST-RECORD ;
 \ A recorder that records one row and fails every one after it.
 : ONCE-RECORD ( n str -- n ) TEST-RECORD true ROW-FAIL ! ;
 variable LOOKUPS    \ COUNT-GET's lookups
 \ A journal that never hits and counts its lookups.
 : COUNT-GET ( n str ^n -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
+\ A journal that never hits and stops the call at its second lookup, a
+\ resend's after its tier-out's row.
+: STOP-GET ( n str ^n -- bool )
+   COUNT-GET
+   LOOKUPS @ 2 = if
+      ROWS-SINCE 1 = ASSERT
+      s" outcome" ROW s" tier_unavailable" STR-IS
+      M MODEL:REQUEST-STOP
+   then ;
+\ A new call in place of a stopped one, recording, its tier flex.
+: RENEW ( -- )
+   M MODEL:CLOSE
+   SETUP
+   CAPTURE
+   TEST-RECORDER
+   s" flex" M MODEL:SERVICE-TIER! ;
 
 
 \ Serves M, each SERVE answering false, until the peer has had n requests
@@ -3020,10 +3097,13 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ looked up in the journal: CHAT and AWAIT give the second send's reply,
 \ CALL-ID names its row, 0 when it has none, and SERVE answers false while it
 \ is out, the tier the call's or a purpose row's. A CANCEL then ends the call
-\ E-CANCELLED. A second E-TIER, a failed recorder or a stopped call ends it;
-\ off, or with no tier named, E-TIER ends the call after one request. It
-\ leaves the call open with the setting off and its tier flex, recording as
-\ TIERS does.
+\ E-CANCELLED. A second E-TIER, a failed recorder or a stopped call ends it, a
+\ failed key read or a stop before the resend goes out with a failed or
+\ cancelled row after the tier_unavailable one that describes that unsent
+\ resend. A CANCEL as the tier-out's recorder runs and throws ends it
+\ E-CANCELLED with a cancelled row. Off, or with no tier named, E-TIER ends
+\ the call after one request. It leaves the call open with the setting off
+\ and its tier flex, recording as TIERS does.
 : TIER-RESENDS ( -- )
    true M MODEL:TIER-RESEND!
    0 [: COUNT-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
@@ -3103,22 +3183,64 @@ variable LOOKUPS    \ COUNT-GET's lookups
    SENDS-SINCE 1 = ASSERT
    M MODEL:RECORD-FAULT E-RECORDER = ASSERT
    false ROW-FAIL !
+   \ A CANCEL as the tier-out's recorder runs, which then throws, records
+   \ cancelled.
+   0 [: CUT-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   false CUT-RAN !
+   false CUT-ANSWER !
+   RESEND-MARK
+   PURPOSE s" flex-then" MODEL:E-CANCELLED FAILS
+   CUT-RAN @ 0<> ASSERT
+   CUT-ANSWER @ 0<> ASSERT
+   SENDS-SINCE 1 = ASSERT
+   ROWS-SINCE 1 = ASSERT
+   s" outcome" ROW s" cancelled" STR-IS
+   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   TEST-RECORDER
    false M MODEL:TIER-RESEND!
    RESEND-MARK
    PURPOSE s" flex-then" MODEL:E-TIER FAILS
    SENDS-SINCE 1 = ASSERT
    ROWS-SINCE 1 = ASSERT
-   \ A stop stays with the call: CLOSE and SETUP give the rest of TIERS a new one.
+   \ A resend whose key read fails records tier_unavailable, then failed.
+   true M MODEL:TIER-RESEND!
+   0 [: DENY-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   RESEND-MARK
+   PURPOSE s" flex-failed" SECRET:E-ACCESS FAILS
+   0 READ-FAULT!
+   SENDS-SINCE 1 = ASSERT
+   ROWS-SINCE 2 = ASSERT
+   s" outcome" ROW s" failed" STR-IS
+   s" fault" ROW SECRET:E-ACCESS INT-IS
+   UNSENT-ROW
+   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   \ A stop after the tier-out lands and before the resend begins records
+   \ tier_unavailable, then cancelled. A stop stays with the call: RENEW gives
+   \ the next case and the rest of TIERS a new one.
    true M MODEL:TIER-RESEND!
    0 [: STOP-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    RESEND-MARK
-   PURPOSE s" flex-then" MODEL:E-CANCELLED FAILS
+   PURPOSE s" flex-failed" MODEL:E-CANCELLED FAILS
    SENDS-SINCE 1 = ASSERT
-   M MODEL:CLOSE
-   SETUP
-   CAPTURE
-   TEST-RECORDER
-   s" flex" M MODEL:SERVICE-TIER! ;
+   ROWS-SINCE 2 = ASSERT
+   s" outcome" ROW s" cancelled" STR-IS
+   UNSENT-ROW
+   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RENEW
+   \ So does a stop after the resend begins and before it is sent.
+   true M MODEL:TIER-RESEND!
+   0 [: STOP-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
+   0 [: NAP-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   0 LOOKUPS !
+   RESEND-MARK
+   PURPOSE s" flex-failed" MODEL:E-CANCELLED FAILS
+   SENDS-SINCE 1 = ASSERT
+   LOOKUPS @ 2 = ASSERT
+   ROWS-SINCE 2 = ASSERT
+   s" outcome" ROW s" cancelled" STR-IS
+   UNSENT-ROW
+   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RENEW ;
 
 
 \ A service tier reaches a generation request only when set. The record

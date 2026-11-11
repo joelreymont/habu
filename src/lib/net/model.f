@@ -70,14 +70,15 @@ require src/lib/adt/result.f
 \ at once. With TIER-RESEND!, a call whose send fails E-TIER is sent again
 \ inside SERVE or AWAIT, and SERVE answers false until that send lands. With
 \ RESEND-WAIT!, a send that fails in RESENDS?'s class once its request left,
-\ or in its key read at dispatch, has its line written, a dispatched one
-\ recorded, and the call rests, started, as long as the provider's
+\ or in its key read at dispatch, has its line written, is recorded when it
+\ was dispatched or an earlier send of the call was recorded, and the call
+\ rests, started, as long as the provider's
 \ Retry-After asked and a random time after it, whose bound doubles with each
 \ resend; SERVE answers false until RESEND-DUE, then it or AWAIT sends the
 \ same request again: body, journal input, purpose, model, tier as last sent
 \ and cache key. A CANCEL or REQUEST-STOP during the rest wakes the starter,
-\ and the call lands E-CANCELLED with a cancelled record when its request was
-\ dispatched. SERVE and AWAIT of a started call run on the task that started
+\ and the call lands E-CANCELLED with a cancelled record when a send of it
+\ was recorded. SERVE and AWAIT of a started call run on the task that started
 \ it; a halt pending at their take gives the transfer up, a ready answer
 \ included, and lands the call first, and one at a SERVE with nothing to take
 \ leaves it started; one served during a rest leaves it resting, and one
@@ -89,7 +90,8 @@ require src/lib/adt/result.f
 \ get fills the MODEL-owned buffer with one record on a hit, which restores
 \ the record's content, vectors and producing configuration without a
 \ provider call; put commits a newly accepted record before returning. After
-\ each request dispatched to a backend, served or failed, record gets the
+\ each request dispatched to a backend, served or failed, and each later send
+\ of a recorded call that ends before its request leaves, record gets the
 \ call's JSON record and returns its call id; reject gets the id of a call whose
 \ reply the library rejected. A journal replay sends nothing and records
 \ nothing. Neither get nor put runs with a transfer out. put and record run
@@ -227,11 +229,13 @@ STRUCTURE tokens DERIVE addr
 CAST: >TOKENS ( ^u8 -- ^tokens )
 
 \ The installed recorder and the current call's accounting: the purpose
-\ PURPOSE! left pending, the label of the call in progress, whether its request
-\ reached the backend and when, when its transfer ended, its recorded call id,
-\ the recorder's fault, the libcurl code of the call's failed step, 0 when
-\ none, and whether the provider throttled the send: HTTP 429, or an error
-\ coded rate_limit_exceeded or slow_down.
+\ PURPOSE! left pending, the label of the call in progress, whether its current
+\ send reached the backend, the TIME:MONO-NS a resend began at or, once
+\ dispatched, the send left at, when its transfer ended, its recorded call id,
+\ whether its recorder has run for the call, thrown or not, the recorder's
+\ fault, the libcurl code of the call's failed step, 0 when none, and whether
+\ the provider throttled the send: HTTP 429, or an error coded
+\ rate_limit_exceeded or slow_down.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -243,6 +247,7 @@ STRUCTURE ledger DERIVE addr
    FIELD started-ns n
    FIELD ended-ns n
    FIELD call-id n
+   FIELD recorded bool
    FIELD fault n
    FIELD code n
    FIELD cancelled bool
@@ -789,12 +794,12 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : CACHE-MODE$ ( ^call -- str ) CACHE-MODE-BYTES VEC:BYTES ;
 : RESPONSE-ID$ ( ^call -- str ) RESPONSE-ID-BUF BUFFER$ ;
 : NOTE$ ( ^call -- str ) NOTE-BUF BUFFER$ ;
-\ Whether the call's sends name its tier: not once its tier machine sends at
-\ the standard tier or is done.
+\ Whether the call's sends name its tier: not once its tier machine resumes
+\ to send at the standard tier, sends there or is done.
 : TIER-NAMED? ( ^call -- bool )
    RECEIPT RECEIPT-TIER @ MATCH tier-step
       preferred OF true ENDOF
-      resuming OF true ENDOF
+      resuming OF false ENDOF
       standard OF false ENDOF
       done OF false ENDOF
    ;MATCH ;
@@ -1244,8 +1249,8 @@ public
    put c MODEL-CALL:JOURNAL-PUT !
    true c MODEL-CALL:JOURNAL-READY ! ;
 
-\ Installs the recorder, which records each request a backend receives through
-\ record and each rejected reply through reject, under the header's rules.
+\ Installs the recorder, which records the call's sends through record and
+\ each rejected reply through reject, under the header's rules.
 : RECORDER! ( n [ n str -- n ] [ n n -- ] ^call -- )
    {: ctx:n record reject c :}
    c REQUIRE-REST
@@ -3941,6 +3946,7 @@ ENUM poll none fed spoiled done ;ENUM
 \ the provider throttled has throttled true; any other has no such member.
 \ served_model is the model the reply names and served_at its created_at, in
 \ seconds since the epoch, each null when the reply names none.
+\ request_bytes is 0 for a send never dispatched.
 : CALL-RECORD ( ^call -- )
    {: c :}
    c LEDGER {: l :}
@@ -3995,7 +4001,8 @@ ENUM poll none fed spoiled done ;ENUM
    JSON:WRITE-COMMA s" incomplete_reason" c MODEL-CALL:INCOMPLETE-U @ 0<> if
       c CONTENT-BUF HELD c MODEL-CALL:INCOMPLETE-U @ SPAN:TAKE SPAN:$ JSON:WRITE-FIELD-S
    else JSON:WRITE-FIELD-NULL then
-   JSON:WRITE-COMMA s" request_bytes" c BODY$ STR:LEN JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" request_bytes"
+   l LEDGER-DISPATCHED @ if c BODY$ STR:LEN else 0 then JSON:WRITE-FIELD-INT
    c MODEL-CALL:KIND @ MATCH call-kind
       chat OF
          JSON:WRITE-COMMA s" prefix_bytes"
@@ -4050,6 +4057,7 @@ ENUM poll none fed spoiled done ;ENUM
    0 l LEDGER-PENDING-U !
    false l LEDGER-DISPATCHED !
    0 l LEDGER-CALL-ID !
+   false l LEDGER-RECORDED !
    0 l LEDGER-FAULT !
    c RECORD-TEXT-BUF BUF:CLEAR
    0 l LEDGER-TRANSPORT !
@@ -4060,11 +4068,19 @@ ENUM poll none fed spoiled done ;ENUM
    0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
 
-\ Keeps a dispatched request's fault and cut for its record.
+\ Whether the call's current send is recorded: with a recorder installed, when
+\ it was dispatched or the recorder has run for an earlier send of the call,
+\ thrown or not.
+: RECORDS? ( ^ledger -- bool )
+   {: l :}
+   l LEDGER-READY @ 0= if false exit then
+   l LEDGER-DISPATCHED @ l LEDGER-RECORDED @ or ;
+
+\ Keeps a recorded send's fault and cut for its record (RECORDS?).
 : END-LEDGER ( n bool ^call -- )
    {: code:n cancelled:bool c :}
    c LEDGER {: l :}
-   l LEDGER-READY @ l LEDGER-DISPATCHED @ and 0= if exit then
+   l RECORDS? 0= if exit then
    code l LEDGER-CODE !
    cancelled l LEDGER-CANCELLED ! ;
 
@@ -4441,14 +4457,16 @@ ENUM record-event kept faulted ;ENUM
 : LAND-CUT ( ^call -- ) E-CANCELLED swap OUTCOME! ;
 
 
-\ Records a dispatched request, keeping the recorder's fault.
+\ Records the send when RECORDS? says so, keeping the recorder's fault; the
+\ recorder has run for the call once it returns or throws.
 : RECORD-SENSE ( ^call -- record-event )
    {: c :}
    c LEDGER {: l :}
-   l LEDGER-READY @ l LEDGER-DISPATCHED @ and 0= if
+   l RECORDS? 0= if
       construct record-event kept exit
    then
    c [: RECORD-RUN ;] catch {: rc:n :} drop
+   true l LEDGER-RECORDED !
    rc l LEDGER-FAULT !
    rc c RECORD-TEXT-BUF CAUGHT-TEXT!
    rc 0<> if construct record-event faulted exit then
@@ -4531,7 +4549,7 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
       replayed       -               >landed
       replay-failed  -               >landed
       served         -               >serving
-      unsent         KEEP-UNSENT     >landed
+      unsent         KEEP-UNSENT     >recording
       rejected        REPORT-OUTCOME  >rejecting
       failed         KEEP-REPORT     >recording
    IN recording  RECORD-SENSE ( record-event )
@@ -4562,7 +4580,11 @@ ENUM dispatch-event armed faulted ;ENUM
    {: c :}
    c MODEL-CALL:JOURNAL-READY @ 0= if construct lookup-event missed exit then
    [: c JOURNAL-GET? ;] catch {: hit code:n :}
-   code 0<> if code c KEEP-FAULT construct lookup-event faulted exit then
+   code 0<> if
+      code c KEEP-FAULT
+      c ENDED-NOW
+      construct lookup-event faulted exit
+   then
    hit if c RESTORE construct lookup-event replayed exit then
    construct lookup-event missed ;
 
@@ -4847,31 +4869,46 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    TASK:HALT-DUE? if construct tier-event halted exit then
    construct tier-event tier-out ;
 
-\ A resend's ledger: nothing dispatched, recorded, failed or throttled yet.
+\ A resend's ledger: nothing dispatched, no call id, recorder fault, failed
+\ step or throttle yet, no HTTP status, and timed from here until it is
+\ dispatched; whether the call has a record is kept.
 : LEDGER-RESET ( ^call -- )
    {: c :}
+   0 c MODEL-CALL:HTTP-STATUS !
    c LEDGER {: l :}
    false l LEDGER-DISPATCHED !
+   TIME:MONO-NS l LEDGER-STARTED-NS !
    0 l LEDGER-CALL-ID !
    0 l LEDGER-FAULT !
    c RECORD-TEXT-BUF BUF:CLEAR
    0 l LEDGER-TRANSPORT !
    false l LEDGER-THROTTLED ! ;
 
-\ Ends a call a stop or CANCEL kept from being resent, E-CANCELLED stored by
-\ RESEND-LOCKED or LAND-CANCELLED; a dispatched one is recorded cancelled.
-: CANCEL-RECORD ( ^call -- )
-   {: c :}
+\ Ends a landed call whose resend never began with fault n, cancelled when
+\ bool; one with a record (RECORDS?) is recorded so, as a send that never
+\ went out.
+: UNBEGUN-RECORD ( n bool ^call -- )
+   {: code:n cancelled:bool c :}
    0 c MODEL-CALL:HTTP-STATUS !
+   false c LEDGER LEDGER-DISPATCHED !
    false c LEDGER LEDGER-THROTTLED !
    c CLEAR-SERVED-BY
    c RESET-USAGE
    TIME:MONO-NS {: now:n :}
    now c LEDGER LEDGER-STARTED-NS !
    now c LEDGER LEDGER-ENDED-NS !
-   E-CANCELLED true c END-LEDGER
+   code cancelled c END-LEDGER
    construct land-step recording c STEP!
    c ACCOUNT ;
+
+\ Ends a call a stop or CANCEL kept from being resent, E-CANCELLED stored by
+\ RESEND-LOCKED or LAND-CANCELLED.
+: CANCEL-RECORD ( ^call -- ) E-CANCELLED true rot UNBEGUN-RECORD ;
+
+\ Ends a call whose resend faulted as it began, the fault stored as its
+\ outcome by BEGIN-EVENT.
+: FAULT-RECORD ( ^call -- )
+   dup RECEIPT RECEIPT-OUTCOME @ false rot UNBEGUN-RECORD ;
 
 \ How beginning a landed call's next send went, its fault n, run in the gate
 \ hold that begins it: begun; rejected, E-CANCELLED, which RESEND-LOCKED
@@ -4913,11 +4950,11 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
 
 \ Sends a call that ended E-TIER once more with no tier. A stop or CANCEL
 \ since the send landed lands the call E-CANCELLED with its cancelled record;
-\ a halt of its starter due there, or a fault beginning it, leaves it landed
-\ with that send's outcome or the fault. The landed send's line, a warning,
-\ is written when the machine decides to send again, and stands when the
-\ send is then kept from going. Stepped each time a send of the call has
-\ landed and been recorded.
+\ a halt of its starter due there leaves it landed with that send's outcome,
+\ and a fault beginning it with the fault and its record. The landed send's
+\ line, a warning, is written when the machine decides to send again, and
+\ stands when the send is then kept from going. Stepped each time a send of
+\ the call has landed and been recorded.
 FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
    IN preferred  TIER-SENSE
       settled   -            >done
@@ -4926,7 +4963,7 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
    IN resuming  TIER-STANDARD ( begin-event )
       begun    SEND-STANDARD  >standard
       rejected  CANCEL-RECORD  >done
-      faulted  -              >done
+      faulted  FAULT-RECORD   >done
    IN standard  TIER-SENSE
       settled   -  >done
       tier-out  -  >done
@@ -5125,13 +5162,14 @@ private
 \ Rests a send that failed for want of the provider, the transport, the key
 \ or its store, and sends it again when due, until it is settled or stopped.
 \ A stop or CANCEL that keeps a send from being sent again, before the rest
-\ or during it, lands the call E-CANCELLED, with a cancelled record when its
-\ request was dispatched. A rest just begun is sensed once more, so one that
-\ came after the send was sensed and before the rest's start was published
-\ lands it in that step; a due one is sent at the next step, a halt of its
-\ starter due there served first. A
-\ fault beginning the resend becomes its outcome, sensed as a landed send's.
-\ Stepped after ACCOUNT and the tier machine, so it senses a settled send.
+\ or during it, lands the call E-CANCELLED, with a cancelled record when the
+\ call has a record (RECORDS?). A rest just begun is sensed once more, so one
+\ that came after the send was sensed and before the rest's start was
+\ published lands it in that step; a due one is sent at the next step, a halt
+\ of its starter due there served first. A fault beginning the resend becomes
+\ its outcome, recorded when the call has a record (FAULT-RECORD), and is
+\ sensed as a landed send's. Stepped after ACCOUNT and the tier machine, so it
+\ senses a settled send.
 FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    IN sending  SENT-SENSE
       settled  REPORT-SENT     >done
@@ -5148,7 +5186,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    IN resuming  RESEND ( begin-event )
       begun    SEND-AGAIN      >sending
       rejected  CANCEL-RECORD   >done
-      faulted  -               >sending
+      faulted  FAULT-RECORD    >sending
    FINAL done  -
 ;DEFINE
 
@@ -5185,14 +5223,13 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    c LANDED? 0= if false exit then
    c SENDING? ;
 
-\ Whether the tier machine, at preferred or resuming, is to send the landed
-\ send again. A send resuming holds TIER-OUT? until its begin's hold stores
-\ another outcome, so it is read there too.
+\ Whether the tier machine is to send the landed send again. Resuming, TIER$ is
+\ empty, so it reads the outcome, E-TIER from TIER-SENSE to its begin's hold.
 : TIER-NEXT? ( ^call -- bool )
    {: c :}
    c RECEIPT RECEIPT-TIER @ MATCH tier-step
       preferred OF c TIER-OUT? ENDOF
-      resuming OF c TIER-OUT? ENDOF
+      resuming OF c RECEIPT RECEIPT-OUTCOME @ E-TIER = ENDOF
       standard OF false ENDOF
       done OF false ENDOF
    ;MATCH ;
@@ -5350,9 +5387,9 @@ public
 \ it. A resting call's starter is woken, so its SERVE or AWAIT lands it at
 \ once. A CANCEL that keeps a landed send from being sent again, by a rest or
 \ by TIER-RESEND!, lands the call E-CANCELLED, with a cancelled record when
-\ its request was dispatched, at its next SERVE or AWAIT step, which does not
-\ park, and answers true. A CANCEL of a landed send that would not be sent
-\ again leaves its outcome and answers whether it is E-CANCELLED.
+\ the call records its last send (RECORDS?), at its next SERVE or AWAIT step,
+\ which does not park, and answers true. A CANCEL of a landed send that would
+\ not be sent again leaves its outcome and answers whether it is E-CANCELLED.
 \ REQUEST-STOP does the same.
 : CANCEL ( ^call -- bool )
    {: c :}
