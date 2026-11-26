@@ -34,7 +34,11 @@
 \ slot hands it bring, may have only the facts the slot states. A direction
 \ into a declared output is judged so and keeps nothing. Any other direction
 \ gives its facts, and a call's input charges the caller with what it has
-\ that its type does not state.
+\ that its type does not state. An output position of an effect or a
+\ quotation type has what the input positions its saved mask names have
+\ (INST-FLOWS), the own inputs that reach it at QF-SOLVE; RECURSE's
+\ instance, whose cache holds no mask, gives the word's own inputs and takes
+\ from its own outputs.
 \
 \ Divisor inputs: SIG-INSTALL seeds each of the top NONZERO-INPUTS declared
 \ inputs that is one integer cell with a CP-ARG fact, its id the input's index
@@ -1525,6 +1529,7 @@ SCRATCH{
 variable QEN
 PTR-VARIABLE QEA-P   PTR-VARIABLE QXDA-P   PTR-VARIABLE QXRA-P
 PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P   PTR-VARIABLE QXSA-P
+PTR-VARIABLE QXMA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1539,6 +1544,10 @@ variable QE-CAP
 \ QXSA: scratch for QF-SOLVE, the positions whose kept state is inferred that
 \ reach each quotation, one bit each.
 : QXSA ( -- ^n ) QXSA-P @ ;
+\ QXMA: an output position's mask, the inputs of the effect or quotation whose
+\ output row made it that may flow into it: bit i for input position i, the
+\ 64th shared by every later one (EN.F of its EN-QUOT node).
+: QXMA ( -- ^n ) QXMA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1549,6 +1558,7 @@ variable QE-CAP
    QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
    QXSA-P @ QE-CAP @ cells nc cells SR-GROW QXSA-P !
+   QXMA-P @ QE-CAP @ cells nc cells SR-GROW QXMA-P !
    nc QE-CAP ! ;
 
 variable FV   0 FV !   \ the next var id FRESH hands out
@@ -1606,6 +1616,7 @@ QF-KEPT QF-LEFT or constant QF-STATE
    0 QEN @ cells QXRA + !
    CTL-THROW QEN @ cells QXFA + !
    0 QEN @ cells QXSA + !
+   0 QEN @ cells QXMA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -1646,6 +1657,7 @@ $10000 constant BVAR-REGION-BIT
    bit q Q-STATE! ;
 : Q-KEPT! ( n -- ) QF-KEPT swap Q-MARK! ;
 : Q>SEEN ( n -- ^n ) PAY cells QXSA + ;
+: Q>MASK ( n -- ^n ) PAY cells QXMA + ;
 SCRATCH{
 \ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
@@ -1691,9 +1703,10 @@ variable QBODY
    0 q Q-FACTS!  q ;
 \ Running a quotation charges the body that runs it with its facts.
 : INH-CHARGE ( n -- ) QBODY @ QF-RUNS+ ;
-\ A copy of a quotation term states what the original states and has what it has.
+\ A copy of a quotation term states what the original states and has what it
+\ has; it stands where the original stands, so it keeps its mask.
 : Q-FACTS-COPY ( n n -- ) {: src:n dst:n :}
-   src Q>FACTS dst Q-FACTS!  src dst QF-FLOW+ ;
+   src Q>FACTS dst Q-FACTS!  src Q>MASK @ dst Q>MASK !  src dst QF-FLOW+ ;
 \ CTL-THROW is no fact: catch reads it at once, so it is written at once.
 : Q-THROW-OR ( n n -- ) {: src:n dst:n :}
    src Q>FACTS CTL-THROW and  dst Q>FACTS or  dst Q-FACTS! ;
@@ -3417,6 +3430,61 @@ variable TWALK-D
    x PAY {: pid:n :}
    pid cells PARAMWG + @ TWALK-GEN @ <> IF -1 EXIT THEN
    pid cells PARAMWC + @ ;
+
+SCRATCH{
+\ Rows' quotation positions (QF-POSITIONS); during the solve, the own inputs'.
+PTR-VARIABLE QPOS-P   variable QPOS-CAP   variable QPOS-N
+}SCRATCH
+: QPOS ( n -- ^n ) cells QPOS-P @ + ;
+: QPOS+ ( n -- )
+   QPOS-P QPOS-CAP QPOS-N @ 1 + 1 ARENA-ROWS-ENSURE
+   QPOS-N @ QPOS !  QPOS-N @ 1 + QPOS-N ! ;
+\ A position is a quotation in a cell's type outside any quotation: at its
+\ top or in a family's arguments. A pointee is a slot, whose type gives its
+\ state.
+: QF-POSITIONS* ( n -- ) {: t:n :}
+   t T-RES {: x:n :}
+   x TAG T-QUOT = IF x QPOS+ EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      x 0 TWALK-PASSED? IF EXIT THEN
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+      x 0 TWALK-PASS
+   THEN ;
+\ Appends ROW's positions. A walk that instantiates a term may call it, so the
+\ depth it found is restored.
+: QF-POSITIONS+ ( n -- ) {: row:n :}
+   row 0= IF EXIT THEN
+   TWALK-D @ {: d0:n :}
+   TWALK-RESET  row R-RES
+   BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE TWALK-DEEPER QF-POSITIONS* TWALK-SHALLOWER
+      P>REST R-RES
+   REPEAT drop
+   d0 TWALK-D ! ;
+: QF-POSITIONS ( n -- ) 0 QPOS-N !  QF-POSITIONS+ ;
+: QF-BIT ( n -- n ) 63 min 1 swap lshift ;
+\ After an effect or a quotation type is instantiated: each output position
+\ has what the input positions its mask names have.
+: INST-FLOWS ( n n -- ) {: din:n dout:n :}
+   0 QPOS-N !  din QF-POSITIONS+  QPOS-N @ {: nin:n :}
+   dout QF-POSITIONS+
+   QPOS-N @ nin ?do
+      i QPOS @ {: out:n :}
+      out Q>MASK @ {: m:n :}
+      nin 0 ?do
+         i QF-BIT m and 0 <> IF i QPOS @ out QF-FLOW+ THEN
+      loop
+   loop ;
+: Q-SELF-FLOWS ( n -- ) {: q:n :} q Q>DIN q Q>DOUT INST-FLOWS ;
+\ Each position of SRC gives the one of DST at its place.
+: QF-LINK-ROWS ( n n -- ) {: src:n dst:n :}
+   0 QPOS-N !  src QF-POSITIONS+  QPOS-N @ {: a:n :}
+   dst QF-POSITIONS+
+   QPOS-N @ a -  a min  0 ?do  i QPOS @  i a + QPOS @  QF-FLOW+  loop ;
 
 \ Whether t holds v (any? false: the occurs check) or any unresolved variable;
 \ rep skips variables no layout depends on: scopes, fixed read views, quotations.
@@ -5211,6 +5279,8 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    q Q>BLOCK fresh Q-BLOCK!
    fresh q Q>XDFIELD q Q>XRFIELD QX!
    q fresh Q-FACTS-COPY
+   \ A renewed position is a copy no flow of q reaches.
+   fresh Q-SELF-FLOWS
    fresh ;
 
 
@@ -9805,6 +9875,17 @@ variable ROOT-SET-W
    bit q SQUOT@ Q-MARK! ;
 
 
+\ `flows N I`: quotation N's mask names input position I.
+: SIG-FLOWS-TAG ( str -- )
+   {: ts:str :}
+   ts SIG-QUOT-NUM {: q:n :}  q 0 = IF EXIT THEN
+   NEXT-SIG-TOK {: c:str :}
+   c num-parse {: v:n flt:bool ok:bool :}
+   ok 0=  flt or  v 0 < or  v 63 > or IF c SGBAD-SYNTAX! EXIT THEN
+   q SQUOT@ Q>MASK {: m:^ :}
+   m @  1 v lshift or  m ! ;
+
+
 : SIG-TAG ( str -- )
    {: ts:str :}
    ts SIG-PE-TAG IF EXIT THEN
@@ -9816,6 +9897,7 @@ variable ROOT-SET-W
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
    ts s" kept" STR:= IF ts QF-KEPT SIG-STATE-TAG EXIT THEN
    ts s" left" STR:= IF ts QF-LEFT SIG-STATE-TAG EXIT THEN
+   ts s" flows" STR:= IF ts SIG-FLOWS-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
    ts s" nolinear" STR:= {: nl:bool :}
@@ -11924,6 +12006,9 @@ UIX-RESET
    noff b UIX-ADD
    noff ;
 
+\ Nonzero while E-COPY* is at an output row's positions, whose EN-QUOT nodes
+\ save their masks in EN.F.
+variable E-CP-OUT
 : E-COPY* ( n -- n ) {: x:n :}
    x 0= if 0 exit then
    x E-RES TAG case
@@ -11950,7 +12035,9 @@ UIX-RESET
       endof
       T-PTR of
          EN-PTR E-NODE-NEW E-WOFF >r
+         E-CP-OUT @  0 E-CP-OUT !
          x E-RES PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         E-CP-OUT !
          r>
       endof
       S-PUSH of
@@ -11995,19 +12082,26 @@ UIX-RESET
       endof
       T-QUOT of
          EN-QUOT E-NODE-NEW E-WOFF >r
+         E-CP-OUT @ IF x E-RES Q>MASK @ ELSE 0 THEN r@ E-WPTR EN.F !
+         E-CP-OUT @  0 E-CP-OUT !
          x E-RES Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         1 E-CP-OUT !
          x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
+         0 E-CP-OUT !
          x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
          x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.D !
          x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or QF-STATE or and r@ E-WPTR EN.E !
          x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.I !
+         E-CP-OUT !
          r>
       endof
       T-FORALL of
          EN-FORALL E-NODE-NEW E-WOFF >r
+         E-CP-OUT @  0 E-CP-OUT !
          x E-RES F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
          x E-RES F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
          x E-RES F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
+         E-CP-OUT !
          x E-RES F>DOMAIN r@ E-WPTR EN.D !
          r>
       endof
@@ -12029,10 +12123,13 @@ UIX-RESET
          r>
       endof
       T-PARAM of
-         \ A repeat of a param term answers its first copy; a copy that met a live
-         \ scope is not kept, since each cell holding it must see the scope.
+         \ A repeat of a param term answers its first copy, except at an output
+         \ row's positions; a copy that met a live scope is not kept, since each
+         \ cell holding it must see the scope.
          x E-RES PAY {: pid:n :}
-         pid cells PARAMCPG + @ TWALK-GEN @ = IF pid cells PARAMCPO + @ EXIT THEN
+         pid cells PARAMCPG + @ TWALK-GEN @ =  E-CP-OUT @ 0=  and IF
+            pid cells PARAMCPO + @ EXIT
+         THEN
          TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !
          EN-PARAM E-NODE-NEW E-WOFF {: noff:n :}      \ node offset (stable across USIGS grow)
          \ The resolved family owns the stored spelling, not CBIND:binding.
@@ -12060,7 +12157,9 @@ UIX-RESET
       0 swap
    endcase
    E-INTERN ;
-: E-COPY ( n -- n ) TWALK-RESET E-COPY* ;
+: E-COPY ( n -- n ) TWALK-RESET  0 E-CP-OUT !  E-COPY* ;
+\ An effect's output row: its positions save their masks.
+: E-COPY-OUT ( n -- n ) TWALK-RESET  1 E-CP-OUT !  E-COPY* ;
 
 \ TERM-DEPTH: the depth EFFECT-DEPTH-MAX bounds for a recursive walk of a
 \ recorded term. A row of k plain entries is k deep.
@@ -12679,7 +12778,7 @@ CUR-DEFAULT
    din dout  hasr IF rin rout ELSE 0 0 THEN  E-LET-PLAN
    EFF-ACTIVE rec E-PTR ER.ACTIVE !
    din E-COPY {: di:n :}
-   dout E-COPY {: doff:n :}
+   dout E-COPY-OUT {: doff:n :}
    hasr IF rin E-COPY rout E-COPY ELSE 0 0 THEN {: ri:n ro:n :}
    di doff ri ro hasr IF -1 ELSE 0 THEN EC-TVN @ EC-RVN @
    E-CONTENT-NEW rec E-PTR ER.CONTENT !
@@ -13391,6 +13490,9 @@ EXPORT CHECKER-RESOLVE:PART-ROW
    THEN
    cell ;
 
+\ Counts the output positions E-INST-FROM gave a mask, so a caller instantiating
+\ an output row tells whether it holds one.
+variable INST-MASKED
 : E-INST-FROM ( n ^u8 -- n ) {: off:n pool:^ :}
    off 0= if 0 exit then
    pool off + >r
@@ -13445,12 +13547,17 @@ EXPORT CHECKER-RESOLVE:PART-ROW
       endof
       EN-QUOT of
          r@ EN.A @ pool RECURSE
+         INST-MASKED @
          r@ EN.B @ pool RECURSE
+         swap INST-MASKED @ <>  rot rot                   \ ( masked din dout )
          r@ EN.C @ pool RECURSE
          r@ EN.D @ pool RECURSE
          MK-QUOT
          dup Q>FACTS r@ EN.E @ or over Q-FACTS!
          r@ EN.I @ pool RECURSE over Q-BLOCK!
+         r@ EN.F @ over Q>MASK !
+         r@ EN.F @ 0 <> IF INST-MASKED @ 1 + INST-MASKED ! THEN
+         swap IF dup Q-SELF-FLOWS THEN
          r> drop
       endof
       EN-FORALL of
@@ -13908,7 +14015,9 @@ variable CALL-DEAD
    ATOMN @ {: mark:n :}
    h E-DIN@ E-AK-BIND
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
+   INST-MASKED @ {: m0:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
+   INST-MASKED @ m0 <> IF din dout INST-FLOWS THEN
    RGN-N @ {: bind-region:n :}
    h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
@@ -13949,7 +14058,8 @@ EXPORT CHECKER-QUOT-FRESH:MARK
 
 \ `['] W` types as the literal `[: W ;]`. A defer's declared type (IS-TOK) is a
 \ declaration and keeps EFF-QUOT's kinds.
-: TICK-QUOT ( ^u8 -- n ) EFF-QUOT dup 0 TRAIL-N @ QUOT-ROWS-GENERALIZE dup MARK ;
+: TICK-QUOT ( ^u8 -- n )
+   EFF-QUOT dup 0 TRAIL-N @ QUOT-ROWS-GENERALIZE dup MARK  dup Q-SELF-FLOWS ;
 
 $200 constant PE-CAP-INIT
 
@@ -22085,48 +22195,19 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 
 \ --- the body's quotation records solved (QF+). First the kept state: the
 \ word's own input positions and each SEED take a bit in QXSA (the 64th and
-\ later share one), which value FLOWs carry; a position whose bit reaches a
-\ KEEP's from-term is kept, which
+\ later share one), which value FLOWs and a declared output's KEEP carry; a
+\ position whose bit reaches any other KEEP's from-term is kept, which
 \ can make more PAIRs KEEPs, so the passes repeat until no position changes.
+\ The own input bits that reach an own output position are its mask.
 \ Then facts only grow, so the FLOWs are passed over until none gives
 \ anything; a left KEEP found lacking then charges its body, and the passes
 \ run again. Each KEEP is judged after, in source order, at its own token.
 SCRATCH{
-\ A row's quotation positions (QF-POSITIONS); during the solve, the own inputs'.
-PTR-VARIABLE QPOS-P   variable QPOS-CAP   variable QPOS-N
 variable QF-NEXT   \ the bit the next literal's parameter takes
 }SCRATCH
-: QPOS ( n -- ^n ) cells QPOS-P @ + ;
-: QPOS+ ( n -- )
-   QPOS-P QPOS-CAP QPOS-N @ 1 + 1 ARENA-ROWS-ENSURE
-   QPOS-N @ QPOS !  QPOS-N @ 1 + QPOS-N ! ;
-\ A position is a quotation in a cell's type outside any quotation: at its
-\ top or in a family's arguments. A pointee is a slot, whose type gives its
-\ state.
-: QF-POSITIONS* ( n -- ) {: t:n :}
-   t T-RES {: x:n :}
-   x TAG T-QUOT = IF x QPOS+ EXIT THEN
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PARAM = IF
-      x 0 TWALK-PASSED? IF EXIT THEN
-      0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         1 +
-      REPEAT drop
-      x 0 TWALK-PASS
-   THEN ;
-: QF-POSITIONS ( n -- )
-   0 QPOS-N !
-   dup 0= IF drop EXIT THEN
-   TWALK-RESET  R-RES
-   BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE TWALK-DEEPER QF-POSITIONS* TWALK-SHALLOWER
-      P>REST R-RES
-   REPEAT drop ;
 \ The own position a RECURSE instance's Kth is, -1 for none: the instance is
 \ the word's own signature made fresh, so its positions come in the same order.
 : QF-OWN-AT ( n -- n ) dup QPOS-N @ < 0= IF drop -1 THEN ;
-: QF-BIT ( n -- n ) 63 min 1 swap lshift ;
 \ A SEED for each position of ROW, a literal's parameter or, with OWN,
 \ RECURSE's instance of an own input.
 : QF-SEEDS+ ( n bool -- ) {: own:bool :}
@@ -22171,7 +22252,8 @@ variable QF-NEXT   \ the bit the next literal's parameter takes
       THEN
    loop ;
 : QF-VALUE? ( ^n -- bool ) {: r:^ :}
-   r @ QF-FLOW =  r @ QF-PAIR =  r QF-KEEP? 0= and  or ;
+   r @ QF-PAIR =  r QF-KEEP? 0=  r QF-FL QFK-RET and 0 <>  or  and
+   r @ QF-FLOW =  or ;
 : QF-SEEN-PASS ( -- bool )
    RES-FALSE
    QFLOW-N @ 0 ?do
@@ -22312,8 +22394,6 @@ variable QF-NEXT   \ the bit the next literal's parameter takes
    r QF-LEFT?  r QF-HAS r 3 cells + @ KEPT-LEFT?  or IF r QF-DEFER EXIT THEN
    r QF-LACK {: lack:n :}
    lack 0 <>  FAILSET @ 0=  and IF r lack QF-REJECT THEN ;
-\ At a body's end, with the row of its own inputs (0 for none) and whether
-\ a signature states them: the body's own node gives the body what it runs.
 \ A body left to the run leaves each own position the check did not find
 \ kept: the run may keep it in the part the check did not read. A signed
 \ word's kept position stays kept, as its type states all a slot may judge;
@@ -22327,7 +22407,25 @@ variable QF-NEXT   \ the bit the next literal's parameter takes
          f QF-STATE invert and  QF-LEFT or  q Q-FACTS!
       THEN
    loop ;
-: QF-SOLVE ( n bool -- ) {: own:n signed:bool :}
+\ No bit reaches an own output position the records do not name.
+: QF-SEEN-CLEAR ( n -- )
+   QF-POSITIONS  QPOS-N @ 0 ?do 0 i QPOS @ Q>SEEN ! loop ;
+\ Each own output position's mask, given the count of own input positions; the
+\ row a signature is published as has the walked row's positions in order.
+: QF-OWN-MASKS ( n n n -- ) {: nin:n out:n pub:n :}
+   nin 64 < IF 1 nin lshift 1 - ELSE -1 THEN {: bits:n :}
+   out QF-POSITIONS  QPOS-N @ {: nout:n :}
+   pub QF-POSITIONS+
+   nout 0 ?do
+      i QPOS @ Q>SEEN @ bits and {: m:n :}
+      m i QPOS @ Q>MASK !
+      i nout + QPOS-N @ < IF m  i nout + QPOS @ Q>MASK ! THEN
+   loop ;
+\ At a body's end, with the rows of its own inputs and outputs (0 for none),
+\ the output row it is published with, and whether a signature states them:
+\ the body's own node gives the body what it runs.
+: QF-SOLVE ( n n n bool -- ) {: own:n out:n pub:n signed:bool :}
+   out QF-SEEN-CLEAR
    own QF-POSITIONS  QF-INFER
    BEGIN
       BEGIN QF-PASS 0= UNTIL
@@ -22339,6 +22437,7 @@ variable QF-NEXT   \ the bit the next literal's parameter takes
    LEFT-CALL @ 0 <>  UNSEEN @ 0 <>  or IF signed QF-OWN-LEFT
    ELSE signed 0= IF QF-OWN-STATES THEN THEN
    QBODY @ Q>FACTS CTL-INHERITED and  INHSET @ or INHSET !
+   QPOS-N @ out pub QF-OWN-MASKS
    0 QFLOW-N ! ;
 
 \ A locals block's scope still reachable when the block ends belongs to a
@@ -22577,6 +22676,9 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    {: rin:n rout:n :}
    RECUR-INST-KEEP
    din QF-SEED-RECURSE
+   \ The cache was built before the body, so it holds no mask: the instance
+   \ links to the word's own live positions instead.
+   din SGIN @ QF-LINK-ROWS  SGOUT @ dout QF-LINK-ROWS
    mark din dout rin rout E-AK-LIST
    din STEP-CALL 2drop
    OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN

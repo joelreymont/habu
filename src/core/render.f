@@ -702,7 +702,17 @@ LOCSHOW-INSTALL
    f QF-KEPT and 0 <> IF s" kept " EMIT-STR  q RNUM  32 EMIT1  EXIT THEN
    f QF-LEFT and 0 <> IF s" left " EMIT-STR  q RNUM  32 EMIT1 THEN ;
 
-\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 kept 1 `,
+\ `flows q i` per input position i quotation q's mask names.
+: QUOT-FLOWS-TAG ( n -- ) {: q:n :}
+   q RQUOT @ Q>MASK @ {: m:n :}
+   64 0 ?do
+      1 i lshift m and 0 <> IF
+         s" flows " EMIT-STR  q RNUM  32 EMIT1  i RNUM  32 EMIT1
+      THEN
+   loop ;
+
+\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 kept 1
+\ flows 2 0 `,
 \ written from the TEXT-LEN it is called with: a caller that wants a fresh text
 \ sets `0 TEXT-LEN !` first.
 : REND-FACTS ( n n n n bool -- str )
@@ -718,6 +728,7 @@ LOCSHOW-INSTALL
    2 BEGIN dup nq < WHILE dup QUOT-BLOCK-TAG 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-NOBLOCK-TAG 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-STATE-TAG 1 + REPEAT drop
+   1 BEGIN dup nq < WHILE dup QUOT-FLOWS-TAG 1 + REPEAT drop
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 

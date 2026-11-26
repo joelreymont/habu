@@ -2571,9 +2571,61 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
    s" : TIE ( [ -- ] [ -- ] n -- [ -- ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+ ;
 
+\ KV states no fact, and PASSQ hands back the quotation it takes.
+: PASSQ-LINES ( -- )
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : PASSQ ( [ -- ] -- [ -- ] ) ;" SB-APPEND LF+ ;
+
+\ A call's output has the facts of the inputs it hands back: through one input
+\ or one of two, at top level through ticks, and into the word's own output.
+: TEST-PASSED-FACT ( -- )
+   s" a quotation that parses, handed back and kept" T-LABEL
+   PASSQ-LINES
+   s" : USE ( -- ) [: parse-name drop ;] PASSQ KV ! ;" SB-APPEND LF+
+   s" fact-passed.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:45" 3 45 100 101 REJECTED-BOTH
+   s" a quotation that parses tied to a cell's and stored back" T-LABEL
+   TIE-LINES
+   s" : U ( -- ) [: parse-name drop ;] KV @ 0 TIE KV ! ;" SB-APPEND LF+
+   s" fact-passed-tied.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:48" 3 48 135 136 REJECTED-BOTH
+   s" a quotation that parses, handed back at top level through ticks and kept" T-LABEL
+   PASSQ-LINES
+   s" : Q ( -- ) parse-name type ;" SB-APPEND LF+
+   s" ' Q ' PASSQ execute KV !" SB-APPEND LF+
+   s" fact-passed-top.f" FIXTURE!
+   s" " CHECK
+   GJA-LINE# @ 1 T=
+   0 s" code" s" E-MISMATCH" FIELD=
+   0 s" !" 4 24 108 109 AT
+   s" E-MISMATCH" s" :4:24" 70 LOADED-AT
+   s" a quotation that renders handed back as the word's own output" T-LABEL
+   EVC-LINES
+   s" : TIE ( [ -- ] [ -- ] n -- [ -- ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : SNEAK ( [ -- ] -- [ -- ] ) [: EVC ;] 0 TIE ;" SB-APPEND LF+
+   s" fact-passed-out.f" FIXTURE!
+   0 s" E-MISMATCH" s" TIE" s" :4:42" 4 42 171 174 REJECTED-BOTH
+   s" a quotation that parses, handed back and run" T-LABEL
+   PASSQ-LINES
+   s" : USE ( -- ) [: parse-name drop ;] PASSQ execute ;" SB-APPEND LF+
+   s" fact-passed-run.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   s" an input handed back, then tied to a quotation that renders" T-LABEL
+   EVC-LINES
+   s" : PASSQ ( [ -- ] -- [ -- ] ) ;" SB-APPEND LF+
+   s" : TIE ( [ -- ] [ -- ] n -- [ -- ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : W ( [ -- ] -- ) {: p :} p PASSQ p [: EVC ;] 0 TIE drop KV ! ;" SB-APPEND LF+
+   s" fact-passed-shared.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED ;
+
 \ A word's own quotation input, at a cell's top or in a family's arguments, is
-\ kept when some arm keeps it, whichever arm comes first; a signed word's run
-\ input keeps nothing it is tied to.
+\ kept when some arm keeps it, whichever arm comes first, and RECURSE hands it
+\ what the instance's input has; a signed word's run input keeps nothing it is
+\ tied to.
 : TEST-KEPT-INFERRED ( -- )
    s" a quotation that renders handed to RECURSE, whose parameter the word keeps" T-LABEL
    EVC-LINES
@@ -2584,6 +2636,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : R ( bool [ -- ] -- ) swap 0= if KV ! else drop false [: EVC ;] RECURSE then ;" SB-APPEND LF+
    s" kept-recurse-b.f" FIXTURE!
    0 s" E-MISMATCH" s" RECURSE" s" :3:66" 3 66 132 139 REJECTED-BOTH
+   s" a quotation that renders handed to RECURSE, whose parameter the word hands back" T-LABEL
+   EVC-LINES
+   s" : R ( n [ -- ] -- [ -- ] ) over 0 = if nip exit then 2drop 0 [: EVC ;] RECURSE ;" SB-APPEND LF+
+   s" kept-recurse-out.f" FIXTURE!
+   0 s" E-MISMATCH" s" RECURSE" s" :3:72" 3 72 138 145 REJECTED-BOTH
    s" a quotation that renders in an option handed to RECURSE, whose parameter the word keeps" T-LABEL
    SB-RESET  s" require src/lib/adt/option.f" SB-APPEND LF+
    s" TYPED-VARIABLE KO option<[ -- ]>" SB-APPEND LF+
@@ -5084,6 +5141,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
    TEST-LATE-FACT
+   TEST-PASSED-FACT
    TEST-KEPT-INFERRED
    TEST-CONTROL-ORPHAN
    TEST-CONTROL-REASON
