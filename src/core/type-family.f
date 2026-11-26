@@ -267,6 +267,7 @@ EXPORT CHECK:PTX-UNIFORM-FAM
 EXPORT CHECK:PUSH-LOGICAL
 EXPORT CHECK:PUSH-TERM
 EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-KEPT!
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>FACTS
 EXPORT CHECK:R-RES
@@ -3804,7 +3805,7 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
       THEN
       dup Q>FACTS node SCHEMA-QUOT-FACTS@ or over Q-FACTS!
       \ A kept quotation reads no local.
-      mode TFC-STORE = IF dup Q>BLOCK PAY NSCOPE-RAISE THEN EXIT
+      mode TFC-STORE = IF dup Q-KEPT!  dup Q>BLOCK PAY NSCOPE-RAISE THEN EXIT
    THEN
    s" tfam: unsupported construct payload schema" EXIT-STATUS:INTERNAL die ;
 

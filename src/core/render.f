@@ -696,7 +696,13 @@ LOCSHOW-INSTALL
    q RQUOT@ PAY NSCOPE@ 0= IF EXIT THEN
    s" noblock " EMIT-STR  q RNUM  32 EMIT1 ;
 
-\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 `,
+\ `kept q` or `left q`: quotation q's position has that state.
+: QUOT-STATE-TAG ( n -- ) {: q:n :}
+   q RQUOT @ Q>FACTS {: f:n :}
+   f QF-KEPT and 0 <> IF s" kept " EMIT-STR  q RNUM  32 EMIT1  EXIT THEN
+   f QF-LEFT and 0 <> IF s" left " EMIT-STR  q RNUM  32 EMIT1 THEN ;
+
+\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 kept 1 `,
 \ written from the TEXT-LEN it is called with: a caller that wants a fresh text
 \ sets `0 TEXT-LEN !` first.
 : REND-FACTS ( n n n n bool -- str )
@@ -711,6 +717,7 @@ LOCSHOW-INSTALL
    RVISIT @ 1 + {: nq:n :}
    2 BEGIN dup nq < WHILE dup QUOT-BLOCK-TAG 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-NOBLOCK-TAG 1 + REPEAT drop
+   1 BEGIN dup nq < WHILE dup QUOT-STATE-TAG 1 + REPEAT drop
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 

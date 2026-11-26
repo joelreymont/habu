@@ -2560,6 +2560,67 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" fact-late-call.f" FIXTURE!
    0 s" E-MISMATCH" s" ST" s" :5:104" 5 104 180 182 REJECTED-BOTH ;
 
+\ KV states no fact, and EVC renders: it reaches `evaluate-closed`.
+: EVC-LINES ( -- )
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" SB-APPEND LF+ ;
+
+\ KV states no fact, and TIE hands back the one of its two quotations the
+\ number picks.
+: TIE-LINES ( -- )
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : TIE ( [ -- ] [ -- ] n -- [ -- ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+ ;
+
+\ A word's own quotation input, at a cell's top or in a family's arguments, is
+\ kept when some arm keeps it, whichever arm comes first; a signed word's run
+\ input keeps nothing it is tied to.
+: TEST-KEPT-INFERRED ( -- )
+   s" a quotation that renders handed to RECURSE, whose parameter the word keeps" T-LABEL
+   EVC-LINES
+   s" : R ( bool [ -- ] -- ) swap if drop false [: EVC ;] RECURSE else KV ! then ;" SB-APPEND LF+
+   s" kept-recurse.f" FIXTURE!
+   0 s" E-MISMATCH" s" RECURSE" s" :3:53" 3 53 119 126 REJECTED-BOTH
+   EVC-LINES
+   s" : R ( bool [ -- ] -- ) swap 0= if KV ! else drop false [: EVC ;] RECURSE then ;" SB-APPEND LF+
+   s" kept-recurse-b.f" FIXTURE!
+   0 s" E-MISMATCH" s" RECURSE" s" :3:66" 3 66 132 139 REJECTED-BOTH
+   s" a quotation that renders in an option handed to RECURSE, whose parameter the word keeps" T-LABEL
+   SB-RESET  s" require src/lib/adt/option.f" SB-APPEND LF+
+   s" TYPED-VARIABLE KO option<[ -- ]>" SB-APPEND LF+
+   s\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" SB-APPEND LF+
+   s" : R ( n option<[ -- ]> -- ) over 0 > 0= if nip KO ! else drop 1 - [: EVC ;] OPTION:SOME RECURSE then ;" SB-APPEND LF+
+   s" kept-recurse-option.f" FIXTURE!
+   0 s" E-MISMATCH" s" RECURSE" s" :4:89" 4 89 192 199 REJECTED-BOTH
+   s" a quotation that parses handed to RECURSE in a quotation run where it is made" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : R ( n [ -- ] -- ) {: a q :} a 0 > if a 1- [: parse-name drop ;] [: RECURSE ;] execute else q KV ! then ;" SB-APPEND LF+
+   s" kept-recurse-run.f" FIXTURE!
+   0 s" E-MISMATCH" s" execute" s" :2:81" 2 81 105 112 REJECTED-BOTH
+   s" a quotation that parses handed to RECURSE, whose parameter a left call keeps" T-LABEL
+   MADE-LINES  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : RUNK ( [ -- ] -- ) MADE drop KV ! ;" SB-APPEND LF+
+   s" : REC ( [ -- ] n -- ) {: q n :} n 0 > if [: parse-name drop ;] n 1 - RECURSE else q RUNK then ;" SB-APPEND LF+
+   s" kept-recurse-left.f" FIXTURE!
+   2 s" E-MISMATCH" s" RECURSE" s" :5:70" 5 70 174 181 REJECTED-BOTH
+   MADE-LINES  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : RUNK ( [ -- ] -- ) MADE drop KV ! ;" SB-APPEND LF+
+   s" : REC ( [ -- ] n -- ) {: q n :} n 0 > 0= if q RUNK else [: parse-name drop ;] n 1 - RECURSE then ;" SB-APPEND LF+
+   s" kept-recurse-left-b.f" FIXTURE!
+   2 s" E-MISMATCH" s" RECURSE" s" :5:85" 5 85 189 196 REJECTED-BOTH
+   s" a cell's quotation read and tied to one that parses, then run" T-LABEL
+   TIE-LINES
+   s" : U ( -- ) [: parse-name drop ;] KV @ 0 TIE execute ;" SB-APPEND LF+
+   s" kept-read-run.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   TIE-LINES
+   s" : U ( -- ) KV @ [: parse-name drop ;] 0 TIE execute ;" SB-APPEND LF+
+   s" kept-read-run-b.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED ;
+
 \ The check, which compiles nothing, names a mixed-case private twin as the
 \ load does: as its declaration spells it, never folded.
 : CASE-MSG$ ( -- str )
@@ -5023,6 +5084,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
    TEST-LATE-FACT
+   TEST-KEPT-INFERRED
    TEST-CONTROL-ORPHAN
    TEST-CONTROL-REASON
    TEST-SECOND-ELSE

@@ -23,16 +23,18 @@
 \ declared quantifier reach no instance. RECUR-CHECK meets each instance with
 \ them after the body and pins a failure on the RECURSE that made it.
 \
-\ Quotation pairs: each is one of five kinds, decided before its rows are paired.
-\ Invariant: demanded on both sides (a pointee, a store slot); both state the
-\ same facts. Kept: a demanded slot that keeps the quotation (a declared output,
-\ a block that keeps its scope); it states every fact the quotation has and
-\ every fact of a quotation the slot hands it to run, and the quotation is
-\ charged with them. Handed: an input the open kept pair's slot hands its
-\ quotation; its facts charge that quotation. Join: neither side demanded; each
-\ takes both sides' facts. Run: the rest; the wanted side takes the quotation's
-\ facts, as a literal's input term is also its output, and a callee that only
-\ runs the quotation charges the caller.
+\ Quotation pairs: a pair records the directions its role gives (QUOT-PAIR)
+\ and judges only the invariant at once: demanded on both sides (a pointee, a
+\ store slot), both state the same facts. Each quotation position is kept (a
+\ slot), left (a body the check left takes it) or run, set once in its facts
+\ cell: by the type that makes it, or by QF-SOLVE at the body's end for the
+\ word's own inputs, a literal's parameters and RECURSE's instances of them,
+\ kept when the quotation reaches a KEEP. A direction into a demanded side
+\ marked kept or left is a KEEP: the quotation, with what the quotations the
+\ slot hands it bring, may have only the facts the slot states. A direction
+\ into a declared output is judged so and keeps nothing. Any other direction
+\ gives its facts, and a call's input charges the caller with what it has
+\ that its type does not state.
 \
 \ Divisor inputs: SIG-INSTALL seeds each of the top NONZERO-INPUTS declared
 \ inputs that is one integer cell with a CP-ARG fact, its id the input's index
@@ -1522,7 +1524,7 @@ variable TCMP                            \ path-compression walk cursor
 SCRATCH{
 variable QEN
 PTR-VARIABLE QEA-P   PTR-VARIABLE QXDA-P   PTR-VARIABLE QXRA-P
-PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P
+PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P   PTR-VARIABLE QXSA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1534,6 +1536,9 @@ variable QE-CAP
 \ else its type's), CTL-THROW if it may throw. Until the body's end only the term's making and
 \ CTL-THROW write it; what other terms give it arrives at QF-SOLVE.
 : QXFA ( -- ^n ) QXFA-P @ ;
+\ QXSA: scratch for QF-SOLVE, the positions whose kept state is inferred that
+\ reach each quotation, one bit each.
+: QXSA ( -- ^n ) QXSA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1543,6 +1548,7 @@ variable QE-CAP
    QXRA-P @ QE-CAP @ cells nc cells SR-GROW QXRA-P !
    QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
+   QXSA-P @ QE-CAP @ cells nc cells SR-GROW QXSA-P !
    nc QE-CAP ! ;
 
 variable FV   0 FV !   \ the next var id FRESH hands out
@@ -1583,6 +1589,12 @@ CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
+\ A quotation position's state, set once in its facts cell: a slot keeps it
+\ (QF-KEPT), or a body the check left to the run takes it (QF-LEFT); else it
+\ is run. A facts cell holds no intact mask, so these bits are free in it.
+1 20 lshift constant QF-KEPT
+1 21 lshift constant QF-LEFT
+QF-KEPT QF-LEFT or constant QF-STATE
 
 \ A term and its block variable are made together: a trial's rollback restores
 \ FV and QEN together (TRIAL-REST).
@@ -1593,6 +1605,7 @@ CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CT
    0 QEN @ cells QXDA + !
    0 QEN @ cells QXRA + !
    CTL-THROW QEN @ cells QXFA + !
+   0 QEN @ cells QXSA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -1626,6 +1639,13 @@ $10000 constant BVAR-REGION-BIT
 : Q-BLOCK! ( n n -- ) PAY cells QXBA + ! ;
 : Q>FACTS ( n -- n ) PAY cells QXFA + @ ;
 : Q-FACTS! ( n n -- ) PAY cells QXFA + ! ;
+: Q-STATE! ( n n -- ) {: bit:n q:n :} q Q>FACTS bit or q Q-FACTS! ;
+\ The first state a position is given is its state.
+: Q-MARK! ( n n -- ) {: bit:n q:n :}
+   q Q>FACTS QF-STATE and 0 <> IF EXIT THEN
+   bit q Q-STATE! ;
+: Q-KEPT! ( n -- ) QF-KEPT swap Q-MARK! ;
+: Q>SEEN ( n -- ^n ) PAY cells QXSA + ;
 SCRATCH{
 \ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
@@ -1635,13 +1655,21 @@ variable QBODY
 }SCRATCH
 
 \ The body's quotation records, in source order, solved once at its end
-\ (QF-SOLVE). A FLOW gives its to-term the facts its from-term has; a KEEP
-\ judges what its got term has against what its wanted term stated.
+\ (QF-SOLVE). A FLOW gives its to-term the facts its from-term has. A PAIR is
+\ a quotation pair's one direction: the solve makes it a KEEP, which judges
+\ what its from-term has against what its to-term states, when the to-term is
+\ a demanded side marked kept or left, else a FLOW. A SEED is a position whose
+\ kept state the solve infers: a literal's parameter, or RECURSE's instance of
+\ the word's own parameter.
 0 constant QF-FLOW
-1 constant QF-KEEP
-\ Cells: kind, from, to; a KEEP's wanted facts, flags, the facts its slot hands
-\ it to run, the handed term with one the want lacks, the pin (FAILB FAILE
-\ FAILIX PIN-BODY-CALL) and the body its left want charges.
+1 constant QF-PAIR
+2 constant QF-SEED
+\ A FLOW of facts alone, from what a body runs: the quotation run is not the
+\ value its body is, so no position's state follows it.
+3 constant QF-RUNS
+\ Cells: kind, from, to; the to-term's stated facts, flags, the enclosing
+\ pair's record + 1, the own position a SEED is (-1 for a literal's parameter),
+\ the pin (FAILB FAILE FAILIX PIN-BODY-CALL) and the body it charges.
 12 constant QF-ROW
 : QF-REC ( n -- ^n ) QF-ROW * cells QFLOW-P @ + ;
 : QF+ ( n n n -- ^n ) {: kind:n src:n dst:n :}
@@ -1655,11 +1683,14 @@ variable QBODY
 : QF-FLOW+ ( n n -- ) {: src:n dst:n :}
    src dst = IF EXIT THEN
    QF-FLOW src dst QF+ drop ;
+: QF-RUNS+ ( n n -- ) {: src:n dst:n :}
+   src dst = IF EXIT THEN
+   QF-RUNS src dst QF+ drop ;
 : QBODY-NEW ( -- n )
    FRESH MK-ROW dup FRESH MK-ROW dup MK-QUOT {: q:n :}
    0 q Q-FACTS!  q ;
 \ Running a quotation charges the body that runs it with its facts.
-: INH-CHARGE ( n -- ) QBODY @ QF-FLOW+ ;
+: INH-CHARGE ( n -- ) QBODY @ QF-RUNS+ ;
 \ A copy of a quotation term states what the original states and has what it has.
 : Q-FACTS-COPY ( n n -- ) {: src:n dst:n :}
    src Q>FACTS dst Q-FACTS!  src dst QF-FLOW+ ;
@@ -3543,6 +3574,7 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
+      x Q-KEPT!
       x Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-RAISE ELSE drop -1 QUOT-HIT ! RES-FALSE EXIT THEN
       x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
@@ -3578,6 +3610,7 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
+      QUOT-STATE @ NS-LEFT = IF QF-LEFT ELSE QF-KEPT THEN x Q-MARK!
       x Q>BLOCK T-RES dup ISVAR IF PAY QUOT-STATE @ NSCOPE-RAISE-TO ELSE drop THEN
       x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
@@ -5296,9 +5329,8 @@ defer U-DRAIN-XT ( n -- )
    a b <> IF 3 SCOPE-HIT ! a b U-FAIL THEN ;
 
 
-\ The innermost open kept pair's role, 0 for none, and its wanted facts; the facts
-\ of the quotations its slot hands it to run; the last of those with a fact it lacks.
-variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-T
+\ The record + 1 of the quotation pair whose rows are being paired, 0 for none.
+variable QF-PARENT
 
 \ The stated facts F certainly has and G certainly lacks: only the run can tell an
 \ opaque body's.
@@ -5316,70 +5348,69 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    f CTL-OPAQUE and 0 <> IF CTL-STATABLE ELSE f THEN
    g invert and CTL-STATABLE and 0 <> ;
 
-\ A KEEP's flags: the kept quotation is a wanted input; the pair is inside
-\ another kept pair; the want's block was left to the run; a left want that
-\ lacks charges the body with what got has, since the load rejects a left
-\ quotation its callee keeps and so runs one it accepts; the solve found it so.
+\ A PAIR's flags: the quotation is a wanted input; its to-term is demanded; it
+\ is a call's input, which a FLOW charges with what the input does not state,
+\ and a left KEEP that lacks with all it has, since the load rejects a left
+\ quotation its callee keeps and so runs one it accepts; it meets a declared
+\ output, judged and keeping nothing. The solve sets KEEP, LEFT and CHARGED.
 1 constant QFK-INPUT
-2 constant QFK-HANDED
-4 constant QFK-LEFT
-8 constant QFK-CHARGE
-16 constant QFK-CHARGED
-: QF-KEEP-FLAGS ( n n n -- n ) {: role:n kr0:n keeps:n :}
-   role ROLE-NEG and 0 <> IF QFK-INPUT ELSE 0 THEN
-   kr0 0 <> IF QFK-HANDED or THEN
-   keeps NS-LEFT = IF
-      QFK-LEFT or
-      role ROLE-D2 and 0 <>  INPUT-KIND? and IF QFK-CHARGE or THEN
-   THEN ;
-\ GOT, with BRINGS from the quotations its slot hands it to run (RUN-T the last
-\ with a fact WANT lacks), may have only the facts WANT states now.
-: QF-KEEP+ ( n n n n n -- ) {: got:n want:n brings:n run-t:n flags:n :}
-   QF-KEEP got want QF+ {: r:^ :}
-   want Q>FACTS r 3 cells + !  flags r 4 cells + !
-   brings r 5 cells + !  run-t r 6 cells + !
+2 constant QFK-DEM
+4 constant QFK-CALL
+8 constant QFK-RET
+16 constant QFK-KEEP
+32 constant QFK-LEFT
+64 constant QFK-CHARGED
+\ SRC's facts are what DST has, judged or given at the solve.
+: QF-PAIR+ ( n n n -- ^n ) {: src:n dst:n flags:n :}
+   QF-PAIR src dst QF+ {: r:^ :}
+   dst Q>FACTS r 3 cells + !  flags r 4 cells + !
+   QF-PARENT @ r 5 cells + !
    FAILB @ r 7 cells + !  FAILE @ r 8 cells + !
    FAILIX @ r 9 cells + !  PIN-BODY-CALL @ r 10 cells + !
-   QBODY @ r 11 cells + ! ;
-\ A meet's two quotations have what either has.
-: QF-JOIN ( n n -- ) {: a:n b:n :}
-   a b Q-THROW-OR  b a Q-THROW-OR  a b QF-FLOW+  b a QF-FLOW+ ;
-\ A quotation run where WANT is has what GOT has.
-: QF-RUN ( n n -- ) {: got:n want:n :}
-   got want Q-THROW-OR  got want QF-FLOW+ ;
+   QBODY @ r 11 cells + !
+   r ;
+\ The role table: the wanted side demanded, got to want; the got side
+\ demanded, want to got; both, both ways. Neither is a meet, a join or a
+\ loop's back edge, which has no term of its own: each side has what either
+\ has. Answers the got-to-want record, else the other.
+: QF-PAIRS+ ( n n n -- n ) {: got:n want:n role:n :}
+   role ROLE-NEG and 0 <> IF QFK-INPUT ELSE 0 THEN {: in:n :}
+   role ROLE-D1 and 0 <> {: d1:bool :}   role ROLE-D2 and 0 <> {: d2:bool :}
+   d1 d2 or 0= IF
+      QF-FLOW want got QF+ drop  QF-FLOW got want QF+ drop  QFLOW-N @ EXIT
+   THEN
+   d1 IF want got in QFK-DEM or QF-PAIR+ drop THEN
+   d2 0= IF QFLOW-N @ EXIT THEN
+   in QFK-DEM or
+   d1 0= IF
+      INPUT-KIND? IF QFK-CALL or THEN
+      in 0=  UNIFY-KIND @ UK-COERCE = and IF QFK-RET or THEN
+   THEN {: fl:n :}
+   got want fl QF-PAIR+ drop  QFLOW-N @ ;
+\ CTL-THROW is no fact, so a pair gives it at once where the solve may flow.
+: QF-THROWS ( n n n -- ) {: got:n want:n role:n :}
+   role ROLE-D1 ROLE-D2 or and {: dem:n :}
+   dem 0= IF got want Q-THROW-OR  want got Q-THROW-OR EXIT THEN
+   dem ROLE-D2 = IF want Q>FACTS QF-KEPT and 0= IF got want Q-THROW-OR THEN EXIT THEN
+   dem ROLE-D1 = IF want got Q-THROW-OR THEN ;
 
-\ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept
-\ roles a quotation pair changes.
+\ UNIFY-GEN moves on entry and exit: no stamp holds the facts and holds a
+\ quotation pair changes.
 : QUOT-PAIR ( n n -- )
    {: got:n want:n :}
    CUR-ROLE @ {: role:n :}   role ROLE-FLIP {: flip:n :}
    TRAIL-N @ {: mark:n :}   USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
-   KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
-   KEPT-RUN @ {: kn0:n :}   KEPT-RUN-T @ {: kt0:n :}
+   QF-PARENT @ {: p0:n :}
    1 UNIFY-GEN +!
-   role ROLE-D1 ROLE-D2 or and {: dem:n :}
-   dem ROLE-D1 ROLE-D2 or = {: inv:bool :}
-   want Q>BLOCK T-RES {: b:n :}
-   inv 0=  role ROLE-D2 and 0 <> and IF
-      role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and IF NS-KEPT ELSE
-         b ISVAR IF b PAY NSCOPE-OF ELSE 0 THEN
-      THEN
-   ELSE 0 THEN {: keeps:n :}
-   keeps 0 <> {: kept:bool :}
-   inv kept or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
-   inv kept or handed or 0=  dem 0= and {: join:bool :}
-   inv kept or handed or join or 0= {: runs:bool :}
-   kept IF role KEPT-ROLE !  want Q>FACTS KEPT-WANT !  0 KEPT-RUN !  0 KEPT-RUN-T ! THEN
+   role ROLE-D1 ROLE-D2 or and ROLE-D1 ROLE-D2 or = {: inv:bool :}
    got want role HOLD-PUSH {: g:n w:n :}
+   g w role QF-PAIRS+ QF-PARENT !
    w Q>DIN g Q>DIN flip PAIR-QUOT
    g Q>DOUT w Q>DOUT role PAIR-QUOT
    w Q>RIN g Q>RIN flip PAIR-QUOT
    g Q>ROUT w Q>ROUT role PAIR-QUOT
    g w BLOCK-PAIR   base U-DRAIN-XT
-   kept IF
-      KEPT-RUN @ KEPT-RUN-T @
-      kr0 KEPT-ROLE !  kw0 KEPT-WANT !  kn0 KEPT-RUN !  kt0 KEPT-RUN-T !
-   ELSE 0 0 THEN {: brings:n run-t:n :}
+   p0 QF-PARENT !
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
    got Q>FACTS {: gf:n :}   want Q>FACTS {: wf:n :}
    \ Only the run can tell a fact of a body the check left.
@@ -5389,18 +5420,10 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    THEN
    TAIL-HIT @ UOK @ 0= or IF mark TRAIL-UNWIND ELSE
       opaque IF DW-QUOT LEFT-CALL! THEN
-      kept IF got want brings run-t  role kr0 keeps QF-KEEP-FLAGS  QF-KEEP+ THEN
-      handed IF
-         got Q>FACTS KEPT-RUN @ or KEPT-RUN !
-         got Q>FACTS CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
-      THEN
-      join IF g w QF-JOIN THEN
-      runs IF got w QF-RUN THEN
-      runs  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF got INH-CHARGE THEN
+      g w role QF-THROWS
    THEN
    -1 HOLD-N +!
    1 UNIFY-GEN +! ;
-
 
 : ROLE-ALIAS ( n n -- n n )
    {: a:n b:n :}
@@ -5724,7 +5747,7 @@ U-DRAIN-INSTALL
    CALL-ARMED @ CUR-CALL !
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !  0 CUR-LIT !
    UNIFY-KIND @ UK-JOIN = IF 0 ELSE ROLE-D2 THEN CUR-ROLE !   0 HOLD-N !   0 HOLD-I-N !
-   0 KEPT-ROLE !
+   0 QF-PARENT !
    -2 CUR-UPOS !  -1 UF-POSN !   \ root row pair opens the spine at cursor 0
    PAIR  0 U-DRAIN
    UOK @ ;
@@ -9775,6 +9798,12 @@ variable ROOT-SET-W
    b ISVAR 0= IF ts SGBAD-SYNTAX! EXIT THEN
    b PAY NSCOPE! ;
 
+\ `kept N` or `left N`: quotation N's position has that state.
+: SIG-STATE-TAG ( str n -- )
+   {: ts:str bit:n :}
+   ts SIG-QUOT-NUM {: q:n :}  q 0 = IF EXIT THEN
+   bit q SQUOT@ Q-MARK! ;
+
 
 : SIG-TAG ( str -- )
    {: ts:str :}
@@ -9785,6 +9814,8 @@ variable ROOT-SET-W
    THEN
    ts s" block" STR:= IF ts SIG-BLOCK-TAG EXIT THEN
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
+   ts s" kept" STR:= IF ts QF-KEPT SIG-STATE-TAG EXIT THEN
+   ts s" left" STR:= IF ts QF-LEFT SIG-STATE-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
    ts s" nolinear" STR:= {: nl:bool :}
@@ -11968,7 +11999,7 @@ UIX-RESET
          x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
          x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
          x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.D !
-         x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or and r@ E-WPTR EN.E !
+         x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or QF-STATE or and r@ E-WPTR EN.E !
          x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.I !
          r>
       endof
@@ -16825,7 +16856,7 @@ variable EFFQ-DOUT          \ dout row offset
 : EFF-A@   ( n -- n )   E-PTR EN.A @ ;      \ EN.A field (head term offset)
 : EFF-B@   ( n -- n )   E-PTR EN.B @ ;      \ EN.B field (rest-of-row offset)
 : EFF-C@   ( n -- n )   E-PTR EN.C @ ;      \ EN.C field (on a row cell: width+1; on a quot: rin)
-: EFF-E@   ( n -- n )   E-PTR EN.E @ ;      \ EN.E field (on a param term: hidden slot+1; on a quot: its stated facts and CTL-OPAQUE)
+: EFF-E@   ( n -- n )   E-PTR EN.E @ ;      \ EN.E field (on a param term: hidden slot+1; on a quot: its stated facts, CTL-OPAQUE and state)
 
 \ Without it `( option<n> n -- )` and `( a b n -- )` agree on term count, cell
 \ count and every family.
@@ -17676,7 +17707,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
 
 SCRATCH{
 \ (term, facts) of each declared quotation; a body's join widens a term in
-\ place, and the word is saved with the facts its signature states.
+\ place, and the word is saved with the facts its signature states and the
+\ state QF-SOLVE gave it.
 PTR-VARIABLE OWNQ-P   variable OWNQ-CAP   variable OWNQ-N
 }SCRATCH
 
@@ -17692,10 +17724,11 @@ PTR-VARIABLE OWNQ-P   variable OWNQ-CAP   variable OWNQ-N
 
 \ Runs after the boundary checks: they read the terms as the body widened them.
 : OWNQ-RESTORE ( -- )
-   0 BEGIN dup OWNQ-N @ < WHILE
-      dup 2 * cells OWNQ-P @ + dup CELL + @ swap @ Q-FACTS!
-      1 +
-   REPEAT drop ;
+   OWNQ-N @ 0 ?do
+      i 2 * cells OWNQ-P @ + {: rec:^ :}
+      rec @ {: q:n :}
+      rec CELL + @  q Q>FACTS QF-STATE and or  q Q-FACTS!
+   loop ;
 
 \ The successful CHECK still owns width facts referring to its type terms.
 \ Publish its verified rows without resetting and reparsing that live arena.
@@ -22050,37 +22083,185 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    0 OK !
    -1 FAILSET ! ;
 
-\ --- the body's quotation records solved (QF+). Facts only grow, so the
-\ FLOWs are passed over until none gives anything; a left KEEP found lacking
-\ then charges its body, and the passes run again. Each KEEP is judged after,
-\ in source order, at its own token.
-: QF-GIVE ( n n -- bool ) {: src:n dst:n :}
-   src Q>FACTS CTL-INHERITED and  dst Q>FACTS invert and {: f:n :}
-   f 0= IF RES-FALSE EXIT THEN
-   dst Q>FACTS f or dst Q-FACTS!  RES-TRUE ;
-: QF-TARGET ( ^n -- n ) {: r:^ :}
-   r @ QF-FLOW = IF r 2 cells + @ EXIT THEN
-   r 4 cells + @ QFK-CHARGED and 0 <> IF r 11 cells + @ EXIT THEN
-   0 ;
-: QF-PASS ( -- bool )
+\ --- the body's quotation records solved (QF+). First the kept state: the
+\ word's own input positions and each SEED take a bit in QXSA (the 64th and
+\ later share one), which value FLOWs carry; a position whose bit reaches a
+\ KEEP's from-term is kept, which
+\ can make more PAIRs KEEPs, so the passes repeat until no position changes.
+\ Then facts only grow, so the FLOWs are passed over until none gives
+\ anything; a left KEEP found lacking then charges its body, and the passes
+\ run again. Each KEEP is judged after, in source order, at its own token.
+SCRATCH{
+\ A row's quotation positions (QF-POSITIONS); during the solve, the own inputs'.
+PTR-VARIABLE QPOS-P   variable QPOS-CAP   variable QPOS-N
+variable QF-NEXT   \ the bit the next literal's parameter takes
+}SCRATCH
+: QPOS ( n -- ^n ) cells QPOS-P @ + ;
+: QPOS+ ( n -- )
+   QPOS-P QPOS-CAP QPOS-N @ 1 + 1 ARENA-ROWS-ENSURE
+   QPOS-N @ QPOS !  QPOS-N @ 1 + QPOS-N ! ;
+\ A position is a quotation in a cell's type outside any quotation: at its
+\ top or in a family's arguments. A pointee is a slot, whose type gives its
+\ state.
+: QF-POSITIONS* ( n -- ) {: t:n :}
+   t T-RES {: x:n :}
+   x TAG T-QUOT = IF x QPOS+ EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      x 0 TWALK-PASSED? IF EXIT THEN
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+      x 0 TWALK-PASS
+   THEN ;
+: QF-POSITIONS ( n -- )
+   0 QPOS-N !
+   dup 0= IF drop EXIT THEN
+   TWALK-RESET  R-RES
+   BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE TWALK-DEEPER QF-POSITIONS* TWALK-SHALLOWER
+      P>REST R-RES
+   REPEAT drop ;
+\ The own position a RECURSE instance's Kth is, -1 for none: the instance is
+\ the word's own signature made fresh, so its positions come in the same order.
+: QF-OWN-AT ( n -- n ) dup QPOS-N @ < 0= IF drop -1 THEN ;
+: QF-BIT ( n -- n ) 63 min 1 swap lshift ;
+\ A SEED for each position of ROW, a literal's parameter or, with OWN,
+\ RECURSE's instance of an own input.
+: QF-SEEDS+ ( n bool -- ) {: own:bool :}
+   QF-POSITIONS
+   QPOS-N @ 0 ?do
+      QF-SEED  i QPOS @  0 QF+ {: r:^ :}
+      own IF i ELSE -1 THEN  r 6 cells + !
+   loop ;
+: QF-SEED-ROW ( n -- ) RES-FALSE QF-SEEDS+ ;
+: QF-SEED-RECURSE ( n -- ) RES-TRUE QF-SEEDS+ ;
+
+: QF-FROM ( ^n -- n ) CELL + @ ;
+: QF-TO ( ^n -- n ) 2 cells + @ ;
+: QF-FL ( ^n -- n ) 4 cells + @ ;
+: QF-KEEP? ( ^n -- bool ) {: r:^ :} r @ QF-PAIR =  r QF-FL QFK-KEEP and 0 <>  and ;
+\ A PAIR is a KEEP when its to-term is demanded and kept or left, or a
+\ declared output.
+: QF-CLASSIFY ( -- )
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r @ QF-PAIR = IF
+         r QF-FL QFK-KEEP QFK-LEFT or QFK-CHARGED or invert and {: fl:n :}
+         r QF-TO Q>FACTS QF-STATE and {: st:n :}
+         fl QFK-DEM and 0 <>  st 0 <> and  fl QFK-RET and 0 <>  or IF
+            fl QFK-KEEP or  st QF-LEFT = IF QFK-LEFT or THEN
+         ELSE fl THEN  r 4 cells + !
+      THEN
+   loop ;
+\ Each position's bit, every other term's none.
+: QF-SEEN-SEED ( -- )
+   QFLOW-N @ 0 ?do
+      0 i QF-REC QF-FROM Q>SEEN !
+      i QF-REC @ QF-SEED <> IF 0 i QF-REC QF-TO Q>SEEN ! THEN
+   loop
+   QPOS-N @ 0 ?do i QF-BIT  i QPOS @ Q>SEEN ! loop
+   QPOS-N @ QF-NEXT !
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r @ QF-SEED = IF
+         r 6 cells + @ dup 0 < IF drop QF-NEXT @  1 QF-NEXT +! ELSE QF-OWN-AT THEN
+         dup 0 < IF drop ELSE QF-BIT r QF-FROM Q>SEEN dup @ rot or swap ! THEN
+      THEN
+   loop ;
+: QF-VALUE? ( ^n -- bool ) {: r:^ :}
+   r @ QF-FLOW =  r @ QF-PAIR =  r QF-KEEP? 0= and  or ;
+: QF-SEEN-PASS ( -- bool )
    RES-FALSE
    QFLOW-N @ 0 ?do
       i QF-REC {: r:^ :}
-      r QF-TARGET {: dst:n :}
-      dst 0 <> IF r CELL + @ dst QF-GIVE or THEN
+      r QF-VALUE? IF
+         r QF-FROM Q>SEEN @  r QF-TO Q>SEEN {: d:^ :}
+         d @ invert and {: b:n :}
+         b 0 <> IF d @ b or d !  drop RES-TRUE THEN
+      THEN
    loop ;
-: QF-HAS ( ^n -- n ) {: r:^ :} r CELL + @ Q>FACTS  r 5 cells + @ or ;
+\ The bits that reach a KEEP's from-term; a declared output keeps nothing.
+: QF-KEPT-BITS ( -- n )
+   0  QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r QF-KEEP?  r QF-FL QFK-RET and 0=  and IF r QF-FROM Q>SEEN @ or THEN
+   loop ;
+: QF-MARK ( n bool -- bool ) {: q:n set:bool :}
+   set 0=  q Q>FACTS QF-STATE and 0 <>  or IF RES-FALSE EXIT THEN
+   QF-KEPT q Q-STATE!  RES-TRUE ;
+\ Marks each position its bit kept; answers whether one changed.
+: QF-MARKS ( n -- bool ) {: bits:n :}
+   RES-FALSE
+   QPOS-N @ 0 ?do
+      i QPOS @  i QF-BIT bits and 0 <>  QF-MARK or
+   loop
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r @ QF-SEED = IF
+         r 6 cells + @ 0 <  IF
+            r QF-FROM  r QF-FROM Q>SEEN @ bits and 0 <>  QF-MARK or
+         ELSE
+            r 6 cells + @ QF-OWN-AT {: o:n :}
+            o 0 >= IF
+               r QF-FROM  o QPOS @ Q>FACTS QF-KEPT and 0 <>  QF-MARK or
+            THEN
+         THEN
+      THEN
+   loop ;
+: QF-INFER ( -- )
+   BEGIN
+      QF-CLASSIFY  QF-SEEN-SEED
+      BEGIN QF-SEEN-PASS 0= UNTIL
+      QF-KEPT-BITS QF-MARKS 0=
+   UNTIL ;
+
+\ An unsigned word's kept input states the facts every slot it reaches does.
+: QF-OWN-STATES ( -- )
+   QPOS-N @ 0 ?do
+      i QPOS @ {: q:n :}
+      -1 RES-FALSE                            \ ( facts hit )
+      QFLOW-N @ 0 ?do
+         i QF-REC {: r:^ :}
+         r QF-KEEP?  r QF-FL QFK-RET and 0=  and
+         r QF-FROM Q>SEEN @  j QF-BIT and 0 <>  and IF
+            drop  r 3 cells + @ and  RES-TRUE
+         THEN
+      loop
+      IF q Q>FACTS  swap CTL-STATABLE and or  q Q-FACTS! ELSE drop THEN
+   loop ;
+
+\ DST takes the CTL-INHERITED facts SRC has that MASK does not name.
+: QF-GIVE ( n n n -- bool ) {: src:n dst:n mask:n :}
+   src Q>FACTS CTL-INHERITED and  mask invert and  dst Q>FACTS invert and {: f:n :}
+   f 0= IF RES-FALSE EXIT THEN
+   dst Q>FACTS f or dst Q-FACTS!  RES-TRUE ;
+: QF-GIVES ( ^n -- bool ) {: r:^ :}
+   r @ QF-SEED = IF RES-FALSE EXIT THEN
+   r QF-KEEP? IF
+      r QF-FL QFK-CHARGED and 0= IF RES-FALSE EXIT THEN
+      r QF-FROM  r 11 cells + @  0 QF-GIVE EXIT
+   THEN
+   r QF-FROM r QF-TO 0 QF-GIVE
+   r @ QF-PAIR =  r QF-FL QFK-CALL and 0 <>  and IF
+      r QF-FROM  r 11 cells + @  r 3 cells + @ QF-GIVE or
+   THEN ;
+: QF-PASS ( -- bool )
+   RES-FALSE
+   QFLOW-N @ 0 ?do i QF-REC QF-GIVES or loop ;
+: QF-HAS ( ^n -- n ) QF-FROM Q>FACTS ;
 : QF-LACK ( ^n -- n ) {: r:^ :} r QF-HAS  r 3 cells + @ FACTS-LACKED ;
 \ A left want lacks a fact, or the kept quotation is opaque.
 : QF-LEFT? ( ^n -- bool ) {: r:^ :}
-   r 4 cells + @ QFK-LEFT and 0= IF RES-FALSE EXIT THEN
+   r QF-FL QFK-LEFT and 0= IF RES-FALSE EXIT THEN
    r QF-LACK 0 <>  r QF-HAS CTL-OPAQUE and 0 <>  or ;
 : QF-CHARGE ( -- bool )
    RES-FALSE
    QFLOW-N @ 0 ?do
       i QF-REC {: r:^ :}
       r 4 cells + {: fl:^ :}
-      r @ QF-KEEP =  fl @ QFK-CHARGE QFK-CHARGED or and QFK-CHARGE =  and IF
+      r QF-KEEP?  fl @ QFK-CALL QFK-CHARGED or and QFK-CALL =  and IF
          r QF-LEFT? IF  fl @ QFK-CHARGED or fl !  drop RES-TRUE  THEN
       THEN
    loop ;
@@ -22098,16 +22279,27 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    r 7 cells + @ FAILB !  r 8 cells + @ FAILE !
    DW-QUOT LEFT-CALL!
    b FAILB !  e FAILE ! ;
+\ The last quotation WANT hands its kept quotation to run that states a fact
+\ in LACK, 0 for none.
+: QF-HANDED ( n n -- n ) {: want:n lack:n :}
+   0 want Q>DIN R-RES
+   BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES dup TAG T-QUOT = IF
+         dup Q>FACTS lack and 0 <> IF rot drop swap ELSE drop THEN
+      ELSE drop THEN
+      P>REST R-RES
+   REPEAT drop ;
+\ The enclosing pair of a wanted input is kept: its type hands the input.
+: QF-PARENT-KEPT? ( ^n -- bool )
+   5 cells + @ dup 0= IF drop RES-FALSE EXIT THEN
+   1 - QF-REC QF-KEEP? ;
 \ A lacking KEEP's rejection names the want of a kept input, else the handed
-\ quotation that brought the fact when the kept one lacks it itself.
+\ quotation that may bring the fact.
 : QF-REJECT ( ^n n -- ) {: r:^ lack:n :}
-   r 4 cells + @ {: fl:n :}
-   fl QFK-INPUT and 0 <> {: input:bool :}
-   input IF r 2 cells + @ ELSE
-      r CELL + @ Q>FACTS lack and 0= IF r 6 cells + @ ELSE 0 THEN
-   THEN {: term:n :}
+   r QF-FL QFK-INPUT and 0 <> {: input:bool :}
+   input IF r QF-TO ELSE r QF-TO lack QF-HANDED THEN {: term:n :}
    input IF
-      fl QFK-HANDED and 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
+      r QF-PARENT-KEPT? IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
    ELSE MD-FACT-UNSTATED THEN {: kind:n :}
    r QF-PIN
    MDIAG @  kind MDIAG!  MDIAG @ <> IF lack MDIAG-CELL !  term MDIAG-CELL-VAR ! THEN
@@ -22120,15 +22312,32 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    r QF-LEFT?  r QF-HAS r 3 cells + @ KEPT-LEFT?  or IF r QF-DEFER EXIT THEN
    r QF-LACK {: lack:n :}
    lack 0 <>  FAILSET @ 0=  and IF r lack QF-REJECT THEN ;
-\ At a body's end: the body's own node gives the body what it runs.
-: QF-SOLVE ( -- )
+\ At a body's end, with the row of its own inputs (0 for none) and whether
+\ a signature states them: the body's own node gives the body what it runs.
+\ A body left to the run leaves each own position the check did not find
+\ kept: the run may keep it in the part the check did not read. A signed
+\ word's kept position stays kept, as its type states all a slot may judge;
+\ an unsigned word's states only what the slots read so far do, so it is left
+\ too. No caller has read the inferred state yet.
+: QF-OWN-LEFT ( bool -- ) {: signed:bool :}
+   QPOS-N @ 0 ?do
+      i QPOS @ {: q:n :}
+      q Q>FACTS {: f:n :}
+      signed  f QF-STATE and 0 <>  and 0= IF
+         f QF-STATE invert and  QF-LEFT or  q Q-FACTS!
+      THEN
+   loop ;
+: QF-SOLVE ( n bool -- ) {: own:n signed:bool :}
+   own QF-POSITIONS  QF-INFER
    BEGIN
       BEGIN QF-PASS 0= UNTIL
    QF-CHARGE 0= UNTIL
    QFLOW-N @ 0 ?do
       i QF-REC {: r:^ :}
-      r @ QF-KEEP = IF r QF-JUDGE THEN
+      r QF-KEEP? IF r QF-JUDGE THEN
    loop
+   LEFT-CALL @ 0 <>  UNSEEN @ 0 <>  or IF signed QF-OWN-LEFT
+   ELSE signed 0= IF QF-OWN-STATES THEN THEN
    QBODY @ Q>FACTS CTL-INHERITED and  INHSET @ or INHSET !
    0 QFLOW-N ! ;
 
@@ -22367,6 +22576,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    hasr 0 <> IF h E-RIN@ E-INST SPLIT-MARKED h E-ROUT@ E-INST SPLIT-MARKED ELSE 0 0 THEN
    {: rin:n rout:n :}
    RECUR-INST-KEEP
+   din QF-SEED-RECURSE
    mark din dout rin rout E-AK-LIST
    din STEP-CALL 2drop
    OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
@@ -22977,7 +23187,8 @@ variable QTMP
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
      QTMP @ THDMASK @ XMASK THRMASK @ XMASK QX!
      INHSET @ CTL-INHERITED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
-     QBODY @ QTMP @ QF-FLOW+
+     QBODY @ QTMP @ QF-RUNS+
+     BROW @ QF-SEED-ROW
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
