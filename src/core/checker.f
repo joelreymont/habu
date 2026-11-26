@@ -32,9 +32,11 @@
 \ kept when the quotation reaches a KEEP. A direction into a demanded side
 \ marked kept or left is a KEEP: the quotation, with what the quotations the
 \ slot hands it bring, may have only the facts the slot states. A direction
-\ into a declared output is judged so and keeps nothing. Any other direction
-\ gives its facts, and a call's input charges the caller with what it has
-\ that its type does not state. An output position of an effect or a
+\ into a declared output is judged so and keeps nothing. A meet, where
+\ neither side is demanded (a join, a loop's back edge or `leave`, a type
+\ variable's later quotation), flows one way into a term made for its result
+\ (Q-MEET). Any other direction gives its facts, and a call's input charges
+\ the caller with what it has that its type does not state. An output position of an effect or a
 \ quotation type has what the input positions its saved mask names have
 \ (INST-FLOWS), the own inputs that reach it at QF-SOLVE; RECURSE's
 \ instance, whose cache holds no mask, gives the word's own inputs and takes
@@ -2192,9 +2194,11 @@ variable VERIFY-FLOOR0
 2 constant UK-COERCE
 3 constant UK-JOIN     \ two branches' stacks meet: both sides are provided
 4 constant UK-CALL     \ a call's input: UK-INPUT's rules, and a row cycle is named (CALL-CYCLE?)
+5 constant UK-LOOP     \ a loop's back edge or `leave` meets its entry: UK-JOIN's rules, and the entry is the meet's result
 variable UNIFY-KIND
 UK-EXACT UNIFY-KIND !
 : INPUT-KIND? ( -- bool ) UNIFY-KIND @ dup UK-INPUT = swap UK-CALL = or ;
+: JOIN-KIND? ( -- bool ) UNIFY-KIND @ dup UK-JOIN = swap UK-LOOP = or ;
 
 : PARAMA-FIELD ( n -- ^n )
    cells PARAMA + ;
@@ -2456,22 +2460,28 @@ PTX-BARRIER-DEFAULT
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TV@ UNBOUND <> ;
 
-\ A bound var's chain is provided as its last bound var is: the one bound to a
-\ term that is not a var, or to a var still unbound (TV-BIND).
-: T-PROV? ( n -- bool )
-   BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop PAY TV-PROV? ;
+\ The last bound var on bound var v's chain: the one bound to a term that is not a
+\ var, or to a var still unbound (TV-BIND). The chain is provided as it is.
+: T-LAST ( n -- n )
+   BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop ;
+
+: T-PROV? ( n -- bool ) T-LAST PAY TV-PROV? ;
 
 \ Each link and each provenance that changes is trailed (TRAIL-LINK), so an
-\ unwind or AT-PIN puts it back.
+\ unwind or AT-PIN puts it back. A chain to a quotation points at its last bound
+\ var, so ROLE-MEET rebinds the vars chained to it as one class.
 : T-COMPRESS ( n n -- ) {: root:n :}
-   dup T-BOUND-VAR? IF dup T-PROV? ELSE RES-FALSE THEN {: prov:bool :}
+   dup T-BOUND-VAR? 0= IF drop EXIT THEN
+   dup T-LAST {: last:n :}
+   last PAY TV-PROV? {: prov:bool :}
+   root TAG T-QUOT = IF last ELSE root THEN {: to:n :}
    TCMP !
-   BEGIN TCMP @ T-BOUND-VAR? WHILE
+   BEGIN TCMP @ dup T-BOUND-VAR? swap to <> and WHILE
       TCMP @ PAY {: id:n :}
       id TV@ {: nxt:n :}
-      nxt root <> IF
+      nxt to <> IF
          id cells TVT + @  id 12 TRAIL-LINK
-         root 1+ id cells TVT + !
+         to 1+ id cells TVT + !
          id TV-PROV? prov xor IF
             id cells TVP + @  id 14 TRAIL-LINK
             id prov TV-PROV!
@@ -3984,13 +3994,25 @@ EXPORT CHECK:TWALK-SHALLOWER
    ty node P-TYPE!
    node ;
 
-: REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
-   din x Q>DIN =  dout x Q>DOUT = and  rin x Q>RIN = and  rout x Q>ROUT = and IF t EXIT THEN
+\ A copy of quotation x over these rows.
+: Q-OVER ( n n n n n -- n ) {: x:n din:n dout:n rin:n rout:n :}
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    copy x Q>XDFIELD x Q>XRFIELD QX!
    x copy Q-FACTS-COPY
    copy ;
+
+: REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
+   din x Q>DIN =  dout x Q>DOUT = and  rin x Q>RIN = and  rout x Q>ROUT = and IF t EXIT THEN
+   x din dout rin rout Q-OVER ;
+
+\ A meet's result: a term of its own over q's rows that has what q has, so
+\ what the other side brings widens no term already read.
+: Q-MEET ( n -- n ) {: q:n :}
+   q  q Q>DIN q Q>DOUT q Q>RIN q Q>ROUT Q-OVER ;
+\ T, or a meet's term when T is a quotation.
+: CELL-MEET ( n -- n )
+   dup T-RES dup TAG T-QUOT = IF nip Q-MEET ELSE drop THEN ;
 
 
 : TAIL-MAP ( n -- n ) {: t:n :}   \ tail t's copy, 0 when it has none
@@ -5203,6 +5225,8 @@ PTR-VARIABLE HOLD-KF-P   variable HOLD-KF-CAP
    1 HOLD-I-N +! ;
 
 
+EXPORT CHECKER-QUOT-FRESH:Q-MEET
+EXPORT CHECKER-QUOT-FRESH:CELL-MEET
 EXPORT CHECKER-QUOT-FRESH:TAILS-N
 EXPORT CHECKER-QUOT-FRESH:TAIL-MAP
 EXPORT CHECKER-QUOT-FRESH:TAIL-MAP+
@@ -5440,14 +5464,17 @@ variable QF-PARENT
    QBODY @ r 11 cells + !
    r ;
 \ The role table: the wanted side demanded, got to want; the got side
-\ demanded, want to got; both, both ways. Neither is a meet, a join or a
-\ loop's back edge, which has no term of its own: each side has what either
-\ has. Answers the got-to-want record, else the other.
+\ demanded, want to got; both, both ways. Neither is a meet, which flows into
+\ its result only: a join's arm (want) into the result (got); a loop's back
+\ edge or `leave` (got) into the entry (want), and a type variable's second
+\ quotation (got) into the variable's term (want). Answers the got-to-want
+\ record, else the other.
 : QF-PAIRS+ ( n n n -- n ) {: got:n want:n role:n :}
    role ROLE-NEG and 0 <> IF QFK-INPUT ELSE 0 THEN {: in:n :}
    role ROLE-D1 and 0 <> {: d1:bool :}   role ROLE-D2 and 0 <> {: d2:bool :}
    d1 d2 or 0= IF
-      QF-FLOW want got QF+ drop  QF-FLOW got want QF+ drop  QFLOW-N @ EXIT
+      QF-FLOW  UNIFY-KIND @ UK-JOIN = IF want got ELSE got want THEN  QF+ drop
+      QFLOW-N @ EXIT
    THEN
    d1 IF want got in QFK-DEM or QF-PAIR+ drop THEN
    d2 0= IF QFLOW-N @ EXIT THEN
@@ -5460,7 +5487,9 @@ variable QF-PARENT
 \ CTL-THROW is no fact, so a pair gives it at once where the solve may flow.
 : QF-THROWS ( n n n -- ) {: got:n want:n role:n :}
    role ROLE-D1 ROLE-D2 or and {: dem:n :}
-   dem 0= IF got want Q-THROW-OR  want got Q-THROW-OR EXIT THEN
+   dem 0= IF
+      UNIFY-KIND @ UK-JOIN = IF want got ELSE got want THEN Q-THROW-OR EXIT
+   THEN
    dem ROLE-D2 = IF want Q>FACTS QF-KEPT and 0= IF got want Q-THROW-OR THEN EXIT THEN
    dem ROLE-D1 = IF want got Q-THROW-OR THEN ;
 
@@ -5495,10 +5524,23 @@ variable QF-PARENT
    -1 HOLD-N +!
    1 UNIFY-GEN +! ;
 
+\ Quotation A meets a type variable B already bound to another: B's class
+\ takes a meet's term, so what A brings widens no term already read. A join's
+\ result and a loop's entry have theirs (ROW-JOIN-PREP, CF-LOOP-ENTRY).
+: ROLE-MEET ( n n -- ) {: a:n b:n :}
+   JOIN-KIND? IF EXIT THEN
+   a T-RES {: qa:n :}   b T-RES {: qb:n :}
+   qa TAG T-QUOT <>  qa qb =  or IF EXIT THEN
+   b T-LAST PAY {: id:n :}
+   id cells TVT + @  id 12 TRAIL-LINK
+   qb Q-MEET 1+ id cells TVT + ! ;
+
 : ROLE-ALIAS ( n n -- n n )
    {: a:n b:n :}
    a T-BOUND-VAR? IF a T-RES TAG T-QUOT = a T-PROV? and IF CUR-ROLE @ ROLE-D1 invert and CUR-ROLE ! THEN THEN
-   b T-BOUND-VAR? IF b T-RES TAG T-QUOT = b T-PROV? and IF CUR-ROLE @ ROLE-D2 invert and CUR-ROLE ! THEN THEN
+   b T-BOUND-VAR? IF b T-RES TAG T-QUOT = b T-PROV? and IF
+      CUR-ROLE @ ROLE-D2 invert and CUR-ROLE !  a b ROLE-MEET
+   THEN THEN
    a b ;
 
 
@@ -5696,7 +5738,8 @@ variable QF-PARENT
    a b ;
 
 \ A logical cell meeting its group joins as its W fields, each merged with the
-\ group's field, so the joined row holds the group.
+\ group's field, so the joined row holds the group. A's row is the result, so
+\ its quotation cells take a meet's term.
 : ROW-JOIN-PREP ( n n -- n n )
    {: a:n b:n :}
    a R-RES {: an:n :}  b R-RES {: bn:n :}
@@ -5707,13 +5750,13 @@ variable QF-PARENT
    an bn LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
    an P>REST bn P>REST RECURSE {: ar:n br:n :}
    an P>PROOF bn P>PROOF CP-SAME? IF
-      an JOIN-FACTS @ P-VIEW-TYPE ar MK-PUSH {: ao:n :}
+      an JOIN-FACTS @ P-VIEW-TYPE CELL-MEET ar MK-PUSH {: ao:n :}
       bn JOIN-FACTS @ P-VIEW-TYPE br MK-PUSH {: bo:n :}
       an P>PROOF ao P-PROOF!  bn P>PROOF bo P-PROOF!
       an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
       ao bo EXIT
    THEN
-   an P>TYPE ar MK-PUSH {: ao:n :}
+   an P>TYPE CELL-MEET ar MK-PUSH {: ao:n :}
    bn P>TYPE br MK-PUSH {: bo:n :}
    an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
    ao bo ;
@@ -5786,7 +5829,7 @@ variable QF-PARENT
    over STALE-ROW? over STALE-ROW? or IF STALE-NOTE U-FAIL EXIT THEN
    \ Zero terminates a closed evaluator row; it has no cell to descend into.
    over TAG S-PUSH <> over TAG S-PUSH <> or IF U-FAIL EXIT THEN
-   UNIFY-KIND @ UK-JOIN <> IF
+   JOIN-KIND? 0= IF
       2dup UNSIZED-AT? IF 2dup ROLE-D1 UNSIZED-BIND THEN
       2dup swap UNSIZED-AT? IF 2dup swap ROLE-D2 UNSIZED-BIND THEN
    THEN
@@ -5816,7 +5859,7 @@ U-DRAIN-INSTALL
    SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
    CALL-ARMED @ CUR-CALL !
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !  0 CUR-LIT !
-   UNIFY-KIND @ UK-JOIN = IF 0 ELSE ROLE-D2 THEN CUR-ROLE !   0 HOLD-N !   0 HOLD-I-N !
+   JOIN-KIND? IF 0 ELSE ROLE-D2 THEN CUR-ROLE !   0 HOLD-N !   0 HOLD-I-N !
    0 QF-PARENT !
    -2 CUR-UPOS !  -1 UF-POSN !   \ root row pair opens the spine at cursor 0
    PAIR  0 U-DRAIN
@@ -5845,6 +5888,11 @@ U-DRAIN-INSTALL
 
 : UNIFY-JOIN ( n n -- bool )
    UK-JOIN UNIFY-KIND !
+   UNIFY
+   UK-EXACT UNIFY-KIND ! ;
+
+: UNIFY-LOOP ( n n -- bool )
+   UK-LOOP UNIFY-KIND !
    UNIFY
    UK-EXACT UNIFY-KIND ! ;
 
@@ -6436,6 +6484,13 @@ variable QRS-EXP   variable QRS-ACT
 : RSUNI-JOIN ( n -- )
    {: s:n :}
    RCUR @ s UNIFY-JOIN
+   dup 0=  FAILSET @ 0=  and  OK @ and  IF RS-CAPTURE THEN
+   OK @ and OK ! ;
+
+\ A loop's back edge or `leave` into its entry return row s.
+: RSUNI-LOOP ( n -- )
+   {: s:n :}
+   RCUR @ s UNIFY-LOOP
    dup 0=  FAILSET @ 0=  and  OK @ and  IF RS-CAPTURE THEN
    OK @ and OK ! ;
 
@@ -22499,6 +22554,9 @@ variable QF-NEXT   \ the bit the next literal's parameter takes
 
 : SUNI-IN {: s:n :} DCUR @ s UNIFY-IN  s SUNI-END ;
 
+\ A loop's back edge or `leave` into its entry row s.
+: SUNI-LOOP ( n -- ) {: s:n :} DCUR @ s UNIFY-LOOP  s SUNI-END ;
+
 : SUNI-COERCE {: s:n :}
    DCUR @ s UNIFY-COERCE
    dup 0=  FAILSET @ 0=  and  OK @ and  IF -1 DEND !  s DCUR @ UF-CAPTURE THEN
@@ -23092,10 +23150,23 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    dup 0 < IF drop MD-NO-LOOP CF-FAIL EXIT THEN
    CF-ROW CF.LA @ CF-LOOPS ! ;
 
+\ Each top-level quotation cell of a row takes a meet's term.
+: ROW-MEET ( n -- n )
+   R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node P>REST RECURSE {: rest:n :}
+   node P>TYPE {: ty:n :}   ty CELL-MEET {: met:n :}
+   met ty =  rest node P>REST R-RES =  and IF node EXIT THEN
+   node rest P-COPY {: copy:n :}
+   met copy P-TYPE!
+   copy ;
+
 \ A loop entry drops every CP-VALUE? fact: on the second pass a carried cell
-\ need not hold the literal, input or quotation it held on the first.
+\ need not hold the literal, input or quotation it held on the first. Its
+\ quotations are the meet of every pass, which the back edges and `leave`
+\ flow into.
 : CF-LOOP-ENTRY ( -- )
-   DCUR @ ROW-NO-LIT DCUR !  RCUR @ ROW-NO-LIT RCUR ! ;
+   DCUR @ ROW-NO-LIT ROW-MEET DCUR !  RCUR @ ROW-NO-LIT ROW-MEET RCUR ! ;
 
 : CF-BEGIN ( -- )
    CF-LOOP-ENTRY
@@ -23108,7 +23179,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      PATH-LIVE? IF
         CF@A DCUR @ CF@RA RCUR @ CFM-LOOP CF-MEET
         CF@A DCUR @ CF@RA RCUR @ CF-CARRIED=
-        CF@A SUNI-JOIN  CF@RA RSUNI-JOIN
+        CF@A SUNI-LOOP  CF@RA RSUNI-LOOP
         OK @ IF CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK THEN
      THEN
      CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
@@ -23120,7 +23191,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-BACK-JOIN ( n -- ) {: loops:n :}
    CF@A DCUR @ CF@RA RCUR @ CFM-LOOP CF-MEET
    CF@A DCUR @ CF@RA RCUR @ CF-CARRIED=
-   CF@A SUNI-JOIN  CF@RA RSUNI-JOIN
+   CF@A SUNI-LOOP  CF@RA RSUNI-LOOP
    OK @ IF CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK THEN
    loops CF-LOOPS= ;
 
@@ -23226,8 +23297,8 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      doidx CF-ROW CF.RA @ RCUR @ CFM-LOOP CF-MEET
      doidx CF-ROW CF.SA @ DCUR @
      doidx CF-ROW CF.RA @ RCUR @ CF-CARRIED=
-     doidx CF-ROW CF.SA @ SUNI-JOIN
-     doidx CF-ROW CF.RA @ RSUNI-JOIN
+     doidx CF-ROW CF.SA @ SUNI-LOOP
+     doidx CF-ROW CF.RA @ RSUNI-LOOP
      PATH-LIVE doidx CF-ROW CF.DED !
      PATH-DEAD PATH! THEN ;
 
