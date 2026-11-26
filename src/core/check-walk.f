@@ -1578,6 +1578,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       OK @ IF SGRIN @ RBROW !  SGROUT @ RCUR ! THEN
    THEN
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
+   QF-SOLVE
    CHECK-DEPTH-FITS
    CHECK-VERDICT
    dup DVERD !
@@ -3350,6 +3351,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ diagnostic the same token gets in a body and throws the checker's rc, so the
 \ word never runs.
 : TOP-JUDGE ( -- )
+   QF-SOLVE
    EXEC-OPAQUE @ IF MD-EXEC-OPAQUE MDIAG! THEN
    CATCH-OPAQUE @ IF MD-CATCH-OPAQUE MDIAG! THEN
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 STALE-HIT !  0 SCOPE-HIT !  0 XT-DECL !

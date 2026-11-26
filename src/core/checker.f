@@ -1350,8 +1350,14 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    nc TRAIL-CAP ! ;
 
 
+SCRATCH{
+\ The body's quotation records (QF+), QF-ROW cells each.
+PTR-VARIABLE QFLOW-P   variable QFLOW-CAP   variable QFLOW-N
+}SCRATCH
+
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
-\ first record, 6 LEFT-CALL, 8 NSCOPE, 12 TVT link, 13 RVT link, 14 TVP.
+\ first record, 6 LEFT-CALL, 7 QFLOW-N, 8 NSCOPE, 12 TVT link, 13 RVT link,
+\ 14 TVP.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    TRAIL-N @ 1 + TRAIL-ENSURE
@@ -1383,6 +1389,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    tag 1 =  tag 13 = or IF RVT off + EXIT THEN
    tag 8 = IF NSCOPE off + EXIT THEN
    tag 6 = IF LEFT-CALL EXIT THEN
+   tag 7 = IF QFLOW-N EXIT THEN
    tag 3 = IF NLINEAR off + EXIT THEN
    tag 14 = IF TVP off + EXIT THEN
    TVK off + ;
@@ -1395,7 +1402,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    i cells TRAIL + @ {: e:n :}
    e 15 and {: tag:n :}
    tag 4 =  tag 5 = or IF EXIT THEN
-   tag 2 =  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
+   tag 2 =  tag 7 = or  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
    0 e TRAIL-SLOT ! ;
@@ -1524,7 +1531,8 @@ variable QE-CAP
 \ may read locals; bound to a T-SCOPE term, it reads that block's.
 : QXBA ( -- ^n ) QXBA-P @ ;
 \ QXFA: what running each quotation adds to its runner's facts (a literal's body's, `['] W`'s W's,
-\ else its type's), CTL-THROW if it may throw; unified terms share them unless one keeps the other.
+\ else its type's), CTL-THROW if it may throw. Until the body's end only the term's making and
+\ CTL-THROW write it; what other terms give it arrives at QF-SOLVE.
 : QXFA ( -- ^n ) QXFA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
@@ -1622,9 +1630,42 @@ SCRATCH{
 \ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
 variable INHSET
+\ The open body's node: a quotation term that has what the body runs.
+variable QBODY
 }SCRATCH
-\ Running a quotation charges the runner with its facts.
-: INH-CHARGE ( n -- ) Q>FACTS CTL-INHERITED and INHSET @ or INHSET ! ;
+
+\ The body's quotation records, in source order, solved once at its end
+\ (QF-SOLVE). A FLOW gives its to-term the facts its from-term has; a KEEP
+\ judges what its got term has against what its wanted term stated.
+0 constant QF-FLOW
+1 constant QF-KEEP
+\ Cells: kind, from, to; a KEEP's wanted facts, flags, the facts its slot hands
+\ it to run, the handed term with one the want lacks, the pin (FAILB FAILE
+\ FAILIX PIN-BODY-CALL) and the body its left want charges.
+12 constant QF-ROW
+: QF-REC ( n -- ^n ) QF-ROW * cells QFLOW-P @ + ;
+: QF+ ( n n n -- ^n ) {: kind:n src:n dst:n :}
+   QFLOW-P QFLOW-CAP QFLOW-N @ 1 + QF-ROW ARENA-ROWS-ENSURE
+   QFLOW-N @ 0 7 TRAIL-LINK
+   QFLOW-N @ QF-REC {: r:^ :}
+   QF-ROW 0 ?do 0 r i cells + ! loop
+   kind r !  src r CELL + !  dst r 2 cells + !
+   QFLOW-N @ 1 + QFLOW-N !
+   r ;
+: QF-FLOW+ ( n n -- ) {: src:n dst:n :}
+   src dst = IF EXIT THEN
+   QF-FLOW src dst QF+ drop ;
+: QBODY-NEW ( -- n )
+   FRESH MK-ROW dup FRESH MK-ROW dup MK-QUOT {: q:n :}
+   0 q Q-FACTS!  q ;
+\ Running a quotation charges the body that runs it with its facts.
+: INH-CHARGE ( n -- ) QBODY @ QF-FLOW+ ;
+\ A copy of a quotation term states what the original states and has what it has.
+: Q-FACTS-COPY ( n n -- ) {: src:n dst:n :}
+   src Q>FACTS dst Q-FACTS!  src dst QF-FLOW+ ;
+\ CTL-THROW is no fact: catch reads it at once, so it is written at once.
+: Q-THROW-OR ( n n -- ) {: src:n dst:n :}
+   src Q>FACTS CTL-THROW and  dst Q>FACTS or  dst Q-FACTS! ;
 
 \ A slot holds the window's intact mask (THROW-EDGE) tagged XMASK-MARK, a zero
 \ mask as 0; no row term carries T-QUOT's tag, so any other field reads as 0.
@@ -3628,11 +3669,10 @@ EXPORT CHECK:PARAMHID
 EXPORT CHECK:PAY
 EXPORT CHECK:PTR>INNER
 EXPORT CHECK:Q-BLOCK!
-EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-FACTS-COPY
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>DIN
 EXPORT CHECK:Q>DOUT
-EXPORT CHECK:Q>FACTS
 EXPORT CHECK:Q>RIN
 EXPORT CHECK:Q>ROUT
 EXPORT CHECK:Q>XDFIELD
@@ -3848,7 +3888,7 @@ EXPORT CHECK:TWALK-SHALLOWER
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    copy x Q>XDFIELD x Q>XRFIELD QX!
-   x Q>FACTS copy Q-FACTS!
+   x copy Q-FACTS-COPY
    copy ;
 
 
@@ -4230,6 +4270,9 @@ SCRATCH{
 variable FAILSET   \ a failure is pinned
 }SCRATCH
 variable FAILB  variable FAILE   \ the pin's span, the current token's while no failure is pinned
+variable TOKIX  variable FAILIX
+\ The pin is a call in the definition's own body: no tick's operand and in no quotation.
+variable PIN-BODY-CALL
 
 \ The trail holds the record, so a trial taken back takes it back. A pinned
 \ failure decides the body, so a call after it records nothing. The record
@@ -5134,7 +5177,7 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    q Q>RIN q pair? QAPP-ROW  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
    q Q>BLOCK fresh Q-BLOCK!
    fresh q Q>XDFIELD q Q>XRFIELD QX!
-   q Q>FACTS fresh Q-FACTS!
+   q fresh Q-FACTS-COPY
    fresh ;
 
 
@@ -5273,6 +5316,38 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    f CTL-OPAQUE and 0 <> IF CTL-STATABLE ELSE f THEN
    g invert and CTL-STATABLE and 0 <> ;
 
+\ A KEEP's flags: the kept quotation is a wanted input; the pair is inside
+\ another kept pair; the want's block was left to the run; a left want that
+\ lacks charges the body with what got has, since the load rejects a left
+\ quotation its callee keeps and so runs one it accepts; the solve found it so.
+1 constant QFK-INPUT
+2 constant QFK-HANDED
+4 constant QFK-LEFT
+8 constant QFK-CHARGE
+16 constant QFK-CHARGED
+: QF-KEEP-FLAGS ( n n n -- n ) {: role:n kr0:n keeps:n :}
+   role ROLE-NEG and 0 <> IF QFK-INPUT ELSE 0 THEN
+   kr0 0 <> IF QFK-HANDED or THEN
+   keeps NS-LEFT = IF
+      QFK-LEFT or
+      role ROLE-D2 and 0 <>  INPUT-KIND? and IF QFK-CHARGE or THEN
+   THEN ;
+\ GOT, with BRINGS from the quotations its slot hands it to run (RUN-T the last
+\ with a fact WANT lacks), may have only the facts WANT states now.
+: QF-KEEP+ ( n n n n n -- ) {: got:n want:n brings:n run-t:n flags:n :}
+   QF-KEEP got want QF+ {: r:^ :}
+   want Q>FACTS r 3 cells + !  flags r 4 cells + !
+   brings r 5 cells + !  run-t r 6 cells + !
+   FAILB @ r 7 cells + !  FAILE @ r 8 cells + !
+   FAILIX @ r 9 cells + !  PIN-BODY-CALL @ r 10 cells + !
+   QBODY @ r 11 cells + ! ;
+\ A meet's two quotations have what either has.
+: QF-JOIN ( n n -- ) {: a:n b:n :}
+   a b Q-THROW-OR  b a Q-THROW-OR  a b QF-FLOW+  b a QF-FLOW+ ;
+\ A quotation run where WANT is has what GOT has.
+: QF-RUN ( n n -- ) {: got:n want:n :}
+   got want Q-THROW-OR  got want QF-FLOW+ ;
+
 \ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept
 \ roles a quotation pair changes.
 : QUOT-PAIR ( n n -- )
@@ -5304,37 +5379,24 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    kept IF
       KEPT-RUN @ KEPT-RUN-T @
       kr0 KEPT-ROLE !  kw0 KEPT-WANT !  kn0 KEPT-RUN !  kt0 KEPT-RUN-T !
-   ELSE 0 0 THEN {: run-t:n :}
-   got Q>FACTS or {: has:n :}
+   ELSE 0 0 THEN {: brings:n run-t:n :}
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
-   has want Q>FACTS FACTS-LACKED {: lack:n :}
-   keeps NS-LEFT =  lack 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
+   got Q>FACTS {: gf:n :}   want Q>FACTS {: wf:n :}
    \ Only the run can tell a fact of a body the check left.
-   kept  has want Q>FACTS KEPT-LEFT? and
-   inv  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
-   UOK @ IF
-      inv IF
-         has want Q>FACTS FACTS-LACKED  want Q>FACTS has FACTS-LACKED  or 0 <> IF got want U-FAIL THEN
-      THEN
-      kept left 0= and  lack 0 <> and IF
-         role ROLE-NEG and 0 <> {: input:bool :}
-         input IF want ELSE got Q>FACTS lack and 0= IF run-t ELSE 0 THEN THEN FACT-TERM !
-         input IF kr0 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
-         ELSE MD-FACT-UNSTATED THEN FACT-KIND !
-         has got Q-FACTS!  lack FACT-HIT !  got want U-FAIL
-      THEN
+   inv  gf wf FACTS-LEFT? and {: opaque:bool :}
+   UOK @ inv and IF
+      gf wf FACTS-LACKED  wf gf FACTS-LACKED  or 0 <> IF got want U-FAIL THEN
    THEN
-   \ Facts are not trailed: a rolled-back trial can only add facts.
    TAIL-HIT @ UOK @ 0= or IF mark TRAIL-UNWIND ELSE
-      left opaque or IF DW-QUOT LEFT-CALL! ELSE kept IF has got Q-FACTS! THEN THEN
+      opaque IF DW-QUOT LEFT-CALL! THEN
+      kept IF got want brings run-t  role kr0 keeps QF-KEEP-FLAGS  QF-KEEP+ THEN
       handed IF
          got Q>FACTS KEPT-RUN @ or KEPT-RUN !
          got Q>FACTS CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
       THEN
-      join IF g Q>FACTS w Q>FACTS or {: f:n :}  f g Q-FACTS!  f w Q-FACTS! THEN
-      runs IF got Q>FACTS w Q>FACTS or w Q-FACTS! THEN
-      \ The load rejects a left quotation its callee keeps, so one it accepts is run.
-      runs left or  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF got INH-CHARGE THEN
+      join IF g w QF-JOIN THEN
+      runs IF got w QF-RUN THEN
+      runs  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF got INH-CHARGE THEN
    THEN
    -1 HOLD-N +!
    1 UNIFY-GEN +! ;
@@ -5744,6 +5806,7 @@ PTR-VARIABLE DEADTA  variable DEADTU
    -1 OK ! 0 UNCK ! 0 CATCH-PF-N ! 0 CATCH-N ! 0 FACTS ! 0 XFACT ! 0 USP !
    0 LAYOUT-XPORT !
    TRAIL-RESET   0 TRIAL-DEPTH !   LIN-TAINT-RESET
+   0 QFLOW-N !  QBODY-NEW QBODY !
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
@@ -5840,9 +5903,6 @@ TOKBUF-INIT-CAP TOKBUF-CAP-U !
    need TOKBUF-CAP-U @ <= IF exit THEN
    need TOKBUF-GROW ;
 
-variable TOKIX  variable FAILIX
-\ The pin is a call in the definition's own body: no tick's operand and in no quotation.
-variable PIN-BODY-CALL
 SCRATCH{
 \ The verdict CHECK-VERDICT gave the diagnostic rendered next; VERDICT-NONE
 \ until the verdict.
@@ -17142,7 +17202,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
    q Q>RIN q Q>ROUT MK-QUOT {: copy:n :}
    q Q>BLOCK copy Q-BLOCK!
    copy q Q>XDFIELD q Q>XRFIELD QX!
-   q Q>FACTS copy Q-FACTS!
+   q copy Q-FACTS-COPY
    copy ;
 
 : CALL-ROW-COPY ( n -- n )
@@ -20085,7 +20145,7 @@ private
       MK-QUOT {: copy:n :}
       x Q>BLOCK copy Q-BLOCK!
       copy x Q>XDFIELD x Q>XRFIELD QX!
-      x Q>FACTS copy Q-FACTS!
+      x copy Q-FACTS-COPY
       copy EXIT
    THEN
    x TAG T-PARAM = IF
@@ -21728,7 +21788,8 @@ $A8 constant CF.LSC-OFF
 $B0 constant CF.QRD-OFF
 $B8 constant CF.TXI-OFF
 $C0 constant CF.TM-OFF
-$C8 constant CFS-REC
+$C8 constant CF.TXQ-OFF
+$D0 constant CFS-REC
 : CF.KND ( ^a -- ^a ) CF.KND-OFF + ;
 : CF.SA ( ^a -- ^a ) CF.SA-OFF + ;
 : CF.SB ( ^a -- ^a ) CF.SB-OFF + ;
@@ -21744,6 +21805,7 @@ $C8 constant CFS-REC
 : CF.TXR ( ^a -- ^a ) CF.TXR-OFF + ;
 : CF.TXS ( ^a -- ^a ) CF.TXS-OFF + ;
 : CF.TXI ( ^a -- ^a ) CF.TXI-OFF + ;
+: CF.TXQ ( ^a -- ^a ) CF.TXQ-OFF + ;
 \ CF.TM: the trail height at the frame's start; the run records above it are
 \ the region's (RUNS-CHECK).
 : CF.TM ( ^a -- ^a ) CF.TM-OFF + ;
@@ -21987,6 +22049,88 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    MDIAG!
    0 OK !
    -1 FAILSET ! ;
+
+\ --- the body's quotation records solved (QF+). Facts only grow, so the
+\ FLOWs are passed over until none gives anything; a left KEEP found lacking
+\ then charges its body, and the passes run again. Each KEEP is judged after,
+\ in source order, at its own token.
+: QF-GIVE ( n n -- bool ) {: src:n dst:n :}
+   src Q>FACTS CTL-INHERITED and  dst Q>FACTS invert and {: f:n :}
+   f 0= IF RES-FALSE EXIT THEN
+   dst Q>FACTS f or dst Q-FACTS!  RES-TRUE ;
+: QF-TARGET ( ^n -- n ) {: r:^ :}
+   r @ QF-FLOW = IF r 2 cells + @ EXIT THEN
+   r 4 cells + @ QFK-CHARGED and 0 <> IF r 11 cells + @ EXIT THEN
+   0 ;
+: QF-PASS ( -- bool )
+   RES-FALSE
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r QF-TARGET {: dst:n :}
+      dst 0 <> IF r CELL + @ dst QF-GIVE or THEN
+   loop ;
+: QF-HAS ( ^n -- n ) {: r:^ :} r CELL + @ Q>FACTS  r 5 cells + @ or ;
+: QF-LACK ( ^n -- n ) {: r:^ :} r QF-HAS  r 3 cells + @ FACTS-LACKED ;
+\ A left want lacks a fact, or the kept quotation is opaque.
+: QF-LEFT? ( ^n -- bool ) {: r:^ :}
+   r 4 cells + @ QFK-LEFT and 0= IF RES-FALSE EXIT THEN
+   r QF-LACK 0 <>  r QF-HAS CTL-OPAQUE and 0 <>  or ;
+: QF-CHARGE ( -- bool )
+   RES-FALSE
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r 4 cells + {: fl:^ :}
+      r @ QF-KEEP =  fl @ QFK-CHARGE QFK-CHARGED or and QFK-CHARGE =  and IF
+         r QF-LEFT? IF  fl @ QFK-CHARGED or fl !  drop RES-TRUE  THEN
+      THEN
+   loop ;
+\ The record's token is the failure's place, as CAP-FAIL pins the token walked.
+: QF-PIN ( ^n -- ) {: r:^ :}
+   r 7 cells + @ FAILB !  r 8 cells + @ FAILE !
+   r 9 cells + @ FAILIX !  r 10 cells + @ PIN-BODY-CALL !
+   FAILE @ FAILB @ - {: u:n :}
+   u TOKBUF-ENSURE  FAILB @ TADDR FAILTK u CCOPY  u FAILTU ! ;
+\ The first token in source order names the deferral, as the walk names its own:
+\ a KEEP before the token the walk left takes its place.
+: QF-DEFER ( ^n -- ) {: r:^ :}
+   LEFT-CALL @ r 7 cells + @ 1+ > IF 0 LEFT-CALL ! THEN
+   FAILB @ FAILE @ {: b:n e:n :}
+   r 7 cells + @ FAILB !  r 8 cells + @ FAILE !
+   DW-QUOT LEFT-CALL!
+   b FAILB !  e FAILE ! ;
+\ A lacking KEEP's rejection names the want of a kept input, else the handed
+\ quotation that brought the fact when the kept one lacks it itself.
+: QF-REJECT ( ^n n -- ) {: r:^ lack:n :}
+   r 4 cells + @ {: fl:n :}
+   fl QFK-INPUT and 0 <> {: input:bool :}
+   input IF r 2 cells + @ ELSE
+      r CELL + @ Q>FACTS lack and 0= IF r 6 cells + @ ELSE 0 THEN
+   THEN {: term:n :}
+   input IF
+      fl QFK-HANDED and 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
+   ELSE MD-FACT-UNSTATED THEN {: kind:n :}
+   r QF-PIN
+   MDIAG @  kind MDIAG!  MDIAG @ <> IF lack MDIAG-CELL !  term MDIAG-CELL-VAR ! THEN
+   \ captured as a one-cell mismatch, the kept quotation against its slot
+   r CELL + @ {: got:n :}  r 2 cells + @ {: want:n :}
+   0 UF-SET !  -1 CUR-UPOS !  got want U-FAIL
+   want FRESH MK-ROW MK-PUSH  got FRESH MK-ROW MK-PUSH  UF-CAPTURE
+   0 OK ! ;
+: QF-JUDGE ( ^n -- ) {: r:^ :}
+   r QF-LEFT?  r QF-HAS r 3 cells + @ KEPT-LEFT?  or IF r QF-DEFER EXIT THEN
+   r QF-LACK {: lack:n :}
+   lack 0 <>  FAILSET @ 0=  and IF r lack QF-REJECT THEN ;
+\ At a body's end: the body's own node gives the body what it runs.
+: QF-SOLVE ( -- )
+   BEGIN
+      BEGIN QF-PASS 0= UNTIL
+   QF-CHARGE 0= UNTIL
+   QFLOW-N @ 0 ?do
+      i QF-REC {: r:^ :}
+      r @ QF-KEEP = IF r QF-JUDGE THEN
+   loop
+   QBODY @ Q>FACTS CTL-INHERITED and  INHSET @ or INHSET !
+   0 QFLOW-N ! ;
 
 \ A locals block's scope still reachable when the block ends belongs to a
 \ quotation that reads its locals and outlives them; 0 is a block with none.
@@ -22783,8 +22927,9 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    XFACT @ CF-TOP CF.XFA !
    XSET @ CF-TOP CF.XST !  PATH @ CF-TOP CF.XDP !
    THDMASK @ CF-TOP CF.TXD !  THRMASK @ CF-TOP CF.TXR !
-   THSET @ CF-TOP CF.TXS !  INHSET @ CF-TOP CF.TXI !
+   THSET @ CF-TOP CF.TXS !  INHSET @ CF-TOP CF.TXI !  QBODY @ CF-TOP CF.TXQ !
    0 XSET !  0 XFACT !  PATH-LIVE PATH!  0 THSET !  0 INHSET !  0 FACTS !
+   QBODY-NEW QBODY !
    QDEPTH @ 1 + QDEPTH !
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
@@ -22832,11 +22977,12 @@ variable QTMP
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
      QTMP @ THDMASK @ XMASK THRMASK @ XMASK QX!
      INHSET @ CTL-INHERITED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
+     QBODY @ QTMP @ QF-FLOW+
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
      CF-TOP CF.TXD @ THDMASK !  CF-TOP CF.TXR @ THRMASK !
-     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !
+     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !  CF-TOP CF.TXQ @ QBODY !
      CF@LA CF-LOOPS !
      QDEPTH @ 1 - QDEPTH !
      CF@B BROW !  CF@RB RBROW !

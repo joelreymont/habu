@@ -2530,6 +2530,36 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" V" 5 18 121 122 AT
    s" E-DIV-ZERO" s" :5:18" 70 LOADED-AT ;
 
+\ A fact that reaches a quotation after it was kept, by a loop's next pass or
+\ a later meet, is judged where it was kept.
+: TEST-LATE-FACT ( -- )
+   s" a kept input a loop's next pass replaces with one that renders" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" SB-APPEND LF+
+   s" : W ( [ -- ] n -- ) 0 ?do dup KV ! drop [: EVC ;] loop drop ;" SB-APPEND LF+
+   s" fact-late-loop.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:34" 3 34 100 101 REJECTED-BOTH
+   s" a word that runs what a loop's next pass hands it, kept" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : W ( -- ) [: ;] 3 0 ?do dup execute drop [: parse-name drop ;] loop drop ;" SB-APPEND LF+
+   s" : USE ( -- ) [: W ;] KV ! ;" SB-APPEND LF+
+   s" fact-late-run.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:25" 3 25 125 126 REJECTED-BOTH
+   s" a cell's quotation kept, then met by one that parses" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE KW [ -- ]" SB-APPEND LF+
+   s" : NOP ( -- ) ;" SB-APPEND LF+  s" ' NOP KV !" SB-APPEND LF+
+   s" : USE ( -- ) KV dup @ {: p k :} k KW ! 0 0= if k else [: parse-name drop ;] then p ! ;" SB-APPEND LF+
+   s" fact-late-meet.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :5:38" 5 38 113 114 REJECTED-BOTH
+   s" a cell's quotation met by one that parses, then stored as its cell's type" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : NOP ( -- ) ;" SB-APPEND LF+  s" ' NOP KV !" SB-APPEND LF+
+   s" : ST ( ^a a -- ) swap ! ;" SB-APPEND LF+
+   s" : USE ( -- ) KV dup @ {: p k :} 0 0= if k else [: parse-name drop ;] then drop p [: parse-name type ;] ST ;" SB-APPEND LF+
+   s" fact-late-call.f" FIXTURE!
+   0 s" E-MISMATCH" s" ST" s" :5:104" 5 104 180 182 REJECTED-BOTH ;
+
 \ The check, which compiles nothing, names a mixed-case private twin as the
 \ load does: as its declaration spells it, never folded.
 : CASE-MSG$ ( -- str )
@@ -4992,6 +5022,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
+   TEST-LATE-FACT
    TEST-CONTROL-ORPHAN
    TEST-CONTROL-REASON
    TEST-SECOND-ELSE
