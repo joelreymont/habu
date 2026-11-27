@@ -1,8 +1,5 @@
 \ x86-64-kernel-callback.f - emitted SysV callback-entry E2E.
-\ In the qsort image libc calls a Habu comparator through ffi-call. The two
-\ rejection images write an E-CALLBACK record on stderr that names slot 0:
-\ unbound "C called a callback whose slot is not bound", no-frame "C called the
-\ callback outside the foreign call that passed it".
+\ In the qsort image libc calls a Habu comparator through ffi-call.
 require src/core/exit-status.f
 require test/x86-64-boot-harness.f
 require src/lib/vector.f
@@ -115,10 +112,14 @@ QSORT-FN CELL + constant THUNK
    STUB,  RAX ASM-SINK ENC-CALL-REG ;
 
 : UNBOUND-CASE ( -- )
+   s\" error[E-CALLBACK]: C called a callback whose slot is not bound\n  = slot: 0\n  = caller: 0xADDR\n  = help: keep the callback bound until the C library drops the pointer\n\n"
+      X64HARNESS:EXPECT-ERR
    ROWS CB-ROWS X64HARNESS:DATA-ADDR!,
    CALL-ENTRY, ;
 
 : NO-FRAME-CASE ( -- )
+   s\" error[E-CALLBACK]: C called the callback outside the foreign call that passed it\n  = slot: 0\n  = caller: 0xADDR\n  = help: call it only while that foreign call runs\n\n"
+      X64HARNESS:EXPECT-ERR
    ROWS CB-ROWS X64HARNESS:DATA-ADDR!,
    0 ROWS X64HARNESS:DATA-ADDR!,
    CALL-ENTRY, ;

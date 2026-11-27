@@ -135,20 +135,22 @@ $1122334455667788 constant CELL-VALUE
    path X64HARNESS:BOOT-CLOSE, ;
 
 \ DP may reach the ceiling; one byte past it throws E-DATA-SPACE, which nothing
-\ catches or reports: fd 2 is empty.
+\ catches.
 : BUILD-HEAP-HIGH ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:UNCAUGHT X64HARNESS:EXPECT-EXIT
+   s" " X64HARNESS:EXPECT-ERR
    HEAP-BOUNDS,
    X64KERNEL:DP-CEILING DATA-START - ALLOT,
    s" here" ROW  X64KERNEL:DP-CEILING X64HARNESS:EXPECT-POP-DATA,
    1 ALLOT,
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ One byte below the floor throws E-DATA-SPACE: fd 2 is empty.
+\ One byte below the floor throws E-DATA-SPACE.
 : BUILD-HEAP-LOW ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:UNCAUGHT X64HARNESS:EXPECT-EXIT
+   s" " X64HARNESS:EXPECT-ERR
    HEAP-BOUNDS,
    -1 ALLOT,
    path X64HARNESS:BOOT-CLOSE, ;
@@ -167,11 +169,12 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 : DOT, ( n -- ) X64HARNESS:PUSH,  s" ." ROW ;
 : EMIT, ( n -- ) X64HARNESS:PUSH,  s" emit" ROW ;
 
-\ fd 1: the four cells ., -1 and 0 u., "A B", "hello" and .s of 7 -3, one per
-\ line, the fixed bytes the ARM64 engine writes for the same values; .s leaves
-\ the cells, and depth counts them.
+\ The bytes the ARM64 engine writes for the same values; .s leaves the cells,
+\ and depth counts them.
 : BUILD-PRINT ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
+   s\" -9223372036854775808\n9223372036854775807\n0\n-1\n18446744073709551615\n0\nA B\nhello\n7\n-3\n"
+      X64HARNESS:EXPECT-OUT
    MIN-CELL DOT,  MAX-CELL DOT,  0 DOT,  -1 DOT,
    -1 X64HARNESS:PUSH,  s" u." ROW
    0 X64HARNESS:PUSH,  s" u." ROW
@@ -191,11 +194,12 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 : BRACKET, ( -- label )
    [: [char] [ EMIT,  s" type" ROW  [char] ] EMIT, ;] X64HARNESS:ROUTINE, ;
 
-\ fd 1: `[hi][42\n][Z]` through device 1, the funnel idle again and the
-\ caller's active device back afterwards; then `e` for a device with no row,
-\ `x` for an index past DEVICES and `b` while the funnel is busy.
+\ Device 1 brackets the first three and leaves the funnel idle and the caller's
+\ active device as they were; a device with no row (2), an index past DEVICES
+\ and a busy funnel each write straight to fd 1.
 : BUILD-GENIO ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
+   s\" [hi][42\n][Z]exb" X64HARNESS:EXPECT-OUT
    BRACKET, GENIO-ABI:WRITE-OFF X64HARNESS:LABEL-CELL!,
    5 GENIO-ABI:ACTIVE-CELL X64HARNESS:CELL!,
    1 OUT!
@@ -349,9 +353,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
    s" xyz" s" ( n -- n )" 1 DEFER-SLOT,
    2 PD-TABLE-OFF X64HARNESS:CELL!, ;
 
-\ The target checker's record, at the heap floor, which TARGET-DECL-CELL
-\ names: its trust-decl writes T, the signature and the name on fd 1, and its
-\ checker-defer D and the name.
+\ The target checker's record, at the heap floor, which TARGET-DECL-CELL names.
 : DECL, ( -- )
    [: [char] T EMIT,  s" type" ROW  s" type" ROW  s" cr" ROW ;] X64HARNESS:ROUTINE,
    DATA-START NCOMP-DISPATCH:DECL-EFFECT-OFF + X64HARNESS:LABEL-CELL!,
@@ -363,6 +365,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
 \ empties it; a second drain calls nothing.
 : BUILD-DRAIN ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
+   s\" T( n -- n )xyz\nDxyz\nT( -- )ab\nDab\n" X64HARNESS:EXPECT-OUT
    PENDING-DEFERS,  DECL,
    s" DRAIN-PRETRUST" ROW
    0 PD-TABLE-OFF X64HARNESS:EXPECT-CELL,
@@ -371,11 +374,11 @@ REGION SLOT-BYTES - constant TOP-SLOT
    X64HARNESS:EXPECT-BALANCED,
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A pending table the drain meets without a checker to take it: DRAIN-PRETRUST
-\ writes `trust-decl` on fd 2.
+\ A pending table the drain meets without a checker to take it.
 : BUILD-PENDING ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:INTERNAL X64HARNESS:EXPECT-EXIT
+   s\" trust-decl\n" X64HARNESS:EXPECT-ERR
    PENDING-DEFERS,
    s" DRAIN-PRETRUST" ROW
    path X64HARNESS:BOOT-CLOSE, ;
@@ -448,27 +451,31 @@ REGION SLOT-BYTES - constant TOP-SLOT
    0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ An xt! over a cell ptr-cell-mark marked: E-XTKIND on fd 2.
+\ An xt! over a cell ptr-cell-mark marked.
 : BUILD-ADDR-KIND ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
+   s\" E-XTKIND habu: address cell kind mismatch lr 0xADDR\n" X64HARNESS:EXPECT-ERR
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    CELL-VALUE X64HARNESS:PUSH, 0 X64HARNESS:PUSH-SCRATCH, s" xt!" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A ptr-cell-mark whose cell runs past the data band: E-XTBAND on fd 2.
+\ A ptr-cell-mark whose cell runs past the data band.
 : BUILD-ADDR-BAND ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
+   s\" E-XTBAND habu: address cell out of range lr 0xADDR\n" X64HARNESS:EXPECT-ERR
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
    LINUX-LAYOUT:DATA-SIZE CELL - 1+ X64HARNESS:PUSH-DATA, s" ptr-cell-mark" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 
-\ A ptr-cell-mark with no address-cell header: E-XTCELL on fd 2.
+\ A ptr-cell-mark with no address-cell header.
 : BUILD-ADDR-HEADER ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
+   s\" E-XTCELL habu: invalid address-cell storage header lr 0xADDR\n"
+      X64HARNESS:EXPECT-ERR
    0 X64HARNESS:PUSH-SCRATCH, s" ptr-cell-mark" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 

@@ -1,9 +1,11 @@
 \ x86-64-peer-harness.f - the checks, exit and ELF writer of the images an
 \ x86-64 peer runs: an image stages after ASM-RESET and ends with WRITE. An
 \ x86-64 Linux host is its own peer: WRITE runs the image there and checks that
-\ it ends as the test states.
+\ it ends, and writes, as the test states. A code address, `0x` and 16 hex
+\ digits, moves with the kernel's layout: a statement writes it `0xADDR`.
 require src/lib/test/assert.f
 require src/lib/test/ending.f
+require src/lib/test/subject.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/habu/fdio.f
@@ -12,6 +14,8 @@ require src/habu/sign-id.f
 require src/arch/x86-64/icode.f
 require src/os/linux-flags.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
+require src/lib/string.f
 
 \ The production image writer loads at top level, as every production path loads it.
 require src/os/linux/layout.f
@@ -107,6 +111,64 @@ TYPED-VARIABLE IMPORT-BUF ^VEC:vector<u8>
       T-ENDING-EXITED=
    then ;
 
+\ The harness's copy of the text the images write to fd 1 and fd 2; none: the
+\ stream is not compared.
+TYPED-VARIABLE OUT-WANT nullable<VEC:vector<u8>>
+TYPED-VARIABLE ERR-WANT nullable<VEC:vector<u8>>
+
+: WANT-NONE ( -- nullable<VEC:vector<u8>> ) NULLABLE:NONE ;
+: WANT-SOME ( ^VEC:vector<u8> -- nullable<VEC:vector<u8>> ) NULLABLE:SOME ;
+
+: WANT-CLEAR ( ^nullable<VEC:vector<u8>> -- ) {: w:^ :}
+   w @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   WANT-NONE w ! ;
+
+: WANT! ( str ^nullable<VEC:vector<u8>> -- ) {: s:str w:^ :}
+   w WANT-CLEAR
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE
+   s v VEC:APPEND
+   v WANT-SOME w ! ;
+
+: UNSTATE-TEXT ( -- ) OUT-WANT WANT-CLEAR  ERR-WANT WANT-CLEAR ;
+
+: TEXT= ( str str str str str -- )
+   {: got:str want:str path:str out:str err:str :}
+   got want T$=
+   got want T-STR= 0= if path out err SUBJECT:SHOW then ;
+
+\ What the image wrote to one stream, compared when a statement gave it.
+: WROTE= ( str str str str nullable<VEC:vector<u8>> -- )
+   {: got:str path:str out:str err:str want :}
+   want MATCH nullable
+      none OF ENDOF
+      some OF VEC:BYTES {: w:str :}  got w path out err TEXT= ENDOF
+   ;MATCH ;
+
+\ The offset of the first byte at or after that one that is not a hex digit.
+: HEX-END ( str n -- n ) {: s:str at:n :}
+   at begin
+      dup s STR:LEN < if s STR:DATA over + c@ STR:HEX-DIGIT? else false then
+   while 1+ repeat ;
+
+\ An address, 18 bytes: `0x` and exactly 16 hex digits, starts at that offset.
+: ADDR-AT? ( str n -- bool ) {: s:str at:n :}
+   s STR:DATA at + s STR:LEN at - >str s" 0x" STR:STARTS-WITH? 0= if false exit then
+   s at 2 + HEX-END at - 18 = ;
+
+\ The stream's text with each address written `0xADDR`.
+: ADDR-SHAPE ( str -- ^VEC:vector<u8> ) {: s:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}  v s STR:LEN VEC:RESERVE
+   0 begin dup s STR:LEN < while
+      s over ADDR-AT? if
+         s" 0xADDR" v VEC:APPEND  18 +
+      else
+         s STR:DATA over + c@ v VEC:PUSH c!  1+
+      then
+   repeat drop  v ;
+
 \ The image runs where it was written: the file rows need a writable directory.
 : RUN-IMAGE ( CMD:command str [ CMD:command -- CMD:command ] -- CMD:command )
    {: path:str args :}
@@ -115,7 +177,13 @@ TYPED-VARIABLE IMPORT-BUF ^VEC:vector<u8>
    path PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME {: ended :}
    CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
    s" the image ends as its test states" T-LABEL
-   path out err ended ENDED= ;
+   path out err ended ENDED=
+   out ADDR-SHAPE {: out-v :}  err ADDR-SHAPE {: err-v :}
+   s" the image writes its stated fd 1 text" T-LABEL
+   out-v VEC:BYTES path out err OUT-WANT @ WROTE=
+   s" the image writes its stated fd 2 text" T-LABEL
+   err-v VEC:BYTES path out err ERR-WANT @ WROTE=
+   out-v VEC:DELETE  err-v VEC:DELETE ;
 
 public
 
@@ -123,6 +191,11 @@ public
 \ those after it until the next statement or BOOT-OPEN,.
 : EXPECT-EXIT ( n -- ) ENDING ! ;
 : EXPECT-SIGNAL ( n -- ) negate ENDING ! ;
+
+\ The image written next writes exactly this text to fd 1 (fd 2), as do those
+\ after it until the next statement or BOOT-OPEN,, which leaves it unchecked.
+: EXPECT-OUT ( str -- ) OUT-WANT WANT! ;
+: EXPECT-ERR ( str -- ) ERR-WANT WANT! ;
 
 \ The address the next routine appended lands at, so the one it is emitted at.
 \ The stream is placed first, so no byte before the read moves again.
@@ -149,6 +222,8 @@ public
 \ The sink every image is staged in and the import names, held across the
 \ images of one run.
 : INIT ( -- ) SINK-OPEN  ASM-SINK CODE-CAP-BYTES VEC:RESERVE  IMPORTS! ;
-: DISPOSE ( -- ) SINK-CLOSE  IMPORT-BUF @ VEC:DELETE  NULL-PTR IMPORT-BUF ! ;
+: DISPOSE ( -- )
+   SINK-CLOSE  IMPORT-BUF @ VEC:DELETE  NULL-PTR IMPORT-BUF !
+   UNSTATE-TEXT ;
 ;using   \ LINUX-LAYOUT
 ;package

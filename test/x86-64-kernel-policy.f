@@ -1,16 +1,4 @@
 \ x86-64-kernel-policy.f - policy-admit and policy-seal in a booted x86 ELF.
-\ Each rejected image writes an `error[E-POLICY]` record or die line to stderr:
-\
-\ hb-x64-kernel-policy-sealed    record "the vocabulary is sealed"
-\ hb-x64-kernel-policy-reseal    record "the vocabulary is sealed"
-\ hb-x64-kernel-policy-missing   record "no package has the name the
-\                                program admits", package NOPE
-\ hb-x64-kernel-policy-bound     die line "E-POLICY habu: policy: package
-\                                wid above the bound"
-\ hb-x64-kernel-policy-keyword   record "a package publishes a word
-\                                spelled like a keyword", package PKW,
-\                                keyword DUP
-\
 \ These cases distinguish a missing namespace, a bad wordlist bound, a missed
 \ keyword callback, early bit publication, an ineffective seal and an unbalanced
 \ caller stack. The real vocabulary suite loads src/lib/vocabulary.f through the captured
@@ -74,7 +62,12 @@ using X64RT
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED, ;
 
+: SEALED, ( -- )
+   s\" error[E-POLICY]: the vocabulary is sealed\n  = at: 0xADDR\n  = help: admit every package before `VOCABULARY:RESTRICT`\n\n"
+      X64HARNESS:EXPECT-ERR ;
+
 : SEALED-ADMIT, ( -- )
+   SEALED,
    NO-KEYWORD INSTALL
    s" PDEP" PUB-WID READY,
    s" PDEP" ADMIT,
@@ -82,19 +75,26 @@ using X64RT
    s" PDEP" ADMIT, ;
 
 : SEALED-SEAL, ( -- )
+   SEALED,
    NO-KEYWORD INSTALL
    s" PDEP" PUB-WID READY,
    s" policy-seal" ROW,
    s" policy-seal" ROW, ;
 
 : MISSING, ( -- )
+   s\" error[E-POLICY]: no package has the name the program admits\n  = package: NOPE\n  = at: 0xADDR\n  = help: admit a package the program defines\n\n"
+      X64HARNESS:EXPECT-ERR
    s" NOPE" ADMIT, ;
 
 : BOUND, ( -- )
+   s\" E-POLICY habu: policy: package wid above the bound lr 0xADDR\n"
+      X64HARNESS:EXPECT-ERR
    s" PBIG" POLICY-WID-MAX READY,
    s" PBIG" ADMIT, ;
 
 : KEYWORD, ( -- )
+   s\" error[E-POLICY]: a package publishes a word spelled like a keyword\n  = package: PKW\n  = keyword: DUP\n  = at: 0xADDR\n  = help: rename the word in that package\n\n"
+      X64HARNESS:EXPECT-ERR
    DUP-KEYWORD INSTALL
    s" PKW" PUB-WID PACKAGE,
    s" DUP" PUB-WID 0 X64HARNESS:RECORD,
