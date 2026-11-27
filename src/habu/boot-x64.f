@@ -367,7 +367,7 @@ $08000000 constant SA-ONSTACK
 \ a stack when a machine-stack overflow has left rsp in the kernel's guard. It
 \ clobbers rax rcx rdi rsi r11.
 : SIGNAL-STACK, ( -- )
-   X64CODE:LBL X64CODE:LBL {: ok:label bad:label :}
+   X64CODE:LBL {: ok:label :}
    RSP STACK-ABI:SIGNAL-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
    RAX RSP ASM-SINK ENC-MOV-RR                                   \ the band's base
    RSP SS-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
@@ -377,7 +377,8 @@ $08000000 constant SA-ONSTACK
    RDI RSP ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  NR-SIGALTSTACK SYS,
    RSP RSP SS-BYTES MEM-OFF ASM-SINK ENC-LEA                     \ the frame back, CF kept
    C-AE ok JCC,
-   bad S\" hb: cannot install the signal stack\n" EXIT-STATUS:SYSTEM FAIL,
+   s" hb: registering the signal stack failed (sigaltstack)"
+   EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    ok X64CODE:LBL, ;
 
 \ The way out of the code that registered: SS_DISABLE, then the caller gives
@@ -879,6 +880,7 @@ variable HEX-AT
 : OPEN, ( -- )
    X64CODE:LBL TEXT0 !  TEXT0 @ >LABEL X64CODE:LBL,
    X64CODE:LBL STACK-BAD !  X64CODE:LBL REGION-BAD !  X64CODE:LBL DATA-BAD !  X64CODE:LBL OCC-BAD !
+   X64CRASH:LABELS
    X64CODE:LBL LFAULTREC !
    RBASE-REG TEXT-BASE,
    STACK-ABI:BOOT-BYTES DSTACK-REG STACK-BAD @ >LABEL MAP-STACK, ;
@@ -907,9 +909,9 @@ variable HEX-AT
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
-      REGION-BAD @ >LABEL
-      S\" hb: cannot map the code region; raise the address-space limit (ulimit -v)\n"
-      EXIT-STATUS:SYSTEM FAIL,
+      REGION-BAD @ >LABEL X64CODE:LBL,
+      s" hb: cannot map the code region; raise the address-space limit (ulimit -v)"
+      EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    then
    crash rest last CRASH-HANDLER,
    rest RESTORER,

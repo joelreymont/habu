@@ -25,8 +25,7 @@ using LINUX-LAYOUT   \ the guard
 
 2 constant STDERR
 
-\ The routines' labels, made by EMIT-FAULT-RECORD in the stream it emits them
-\ into.
+\ The routines' labels.
 variable PUT-CELL
 variable OWNER-CELL
 variable DEC-CELL
@@ -311,10 +310,13 @@ public
    PIECE,  FLUSH,
    RSP FAULT-FRAME >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
-\ Makes the routines' labels and emits the routines, the die line's included,
-\ where no control falls in; a site emitted after it in the stream reaches them.
+\ Makes the routines' labels: a site emitted after it in the stream reaches the
+\ routines, which EMIT-FAULT-RECORD emits.
+: LABELS ( -- )
+   LBL PUT-CELL !  LBL OWNER-CELL !  LBL DEC-CELL !  LBL DIE-CELL ! ;
+
+\ Emits the routines, the die line's included, where no control falls in.
 : EMIT-FAULT-RECORD ( -- )
-   LBL PUT-CELL !  LBL OWNER-CELL !  LBL DEC-CELL !  LBL DIE-CELL !
    EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC  EMIT-DIE-LINE ;
 
 ;using   \ LINUX-LAYOUT

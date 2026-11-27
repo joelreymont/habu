@@ -3,6 +3,7 @@ require src/core/exit-status.f
 require src/habu/layout.f
 require src/os/linux/layout.f
 require src/habu/boot-x64.f
+require src/habu/crash-x64.f
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/asm.f
@@ -33,7 +34,9 @@ using X64CODE
    RDI RSI ASM-SINK ENC-ADD-RR
    R9 16 >IMM8 ASM-SINK ENC-ADD-RI8
    more JMP,
-   bad S\" hb: cannot move the image's data into the fixed data region\n" EXIT-STATUS:SYSTEM FAIL,
+   bad LBL,
+   s" hb: moving the image's data into the fixed data region failed; mremap answered:"
+   EXIT-STATUS:SYSTEM RAX X64CRASH:DIE-LINE-VALUE,
    done LBL, ;
 
 : COPY-RECORDS, ( label label -- )
