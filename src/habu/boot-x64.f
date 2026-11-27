@@ -89,15 +89,19 @@ private
 \ three guard pages PROT_NONE; the second reopens cap bytes read/write at the
 \ first PAGE-BYTES boundary at least one page in, so at least one inaccessible
 \ page lies below the base and one above base + cap, and a push past the
-\ capacity faults.
+\ capacity faults. Either failure reaches `bad` with rsi = cap plus the three
+\ pages, the size its line prints: the syscall keeps the first call's rsi, and
+\ the mov before the second jump leaves the flags alone.
 : MAP-STACK, ( n r64 label -- ) {: cap:n dst:r64 bad:label :}
+   cap STACK-ABI:PAGE-BYTES 3 * + {: span:n :}
    RDI ZERO-REG,
-   cap STACK-ABI:PAGE-BYTES 3 * +  PROT-NONE  MAP-ANON-PRIVATE MMAP,
+   span PROT-NONE MAP-ANON-PRIVATE MMAP,
    C-B bad JCC,
    RDI RAX STACK-ABI:PAGE-BYTES 2 * 1- MEM-OFF ASM-SINK ENC-LEA
    RDI STACK-ABI:PAGE-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
    cap PROT-RW MAP-ANON-PRIVATE-FIXED MMAP,
    RAX RDI ASM-SINK ENC-CMP-RR
+   RSI span IMM,
    C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
@@ -893,9 +897,15 @@ variable HEX-AT
    {: crash:label rest:label stub:label engine:bool :}
    X64CODE:LBL {: last:label :}
    X64CRASH:EMIT-FAULT-RECORD
-   STACK-BAD @ >LABEL S\" hb: cannot map guarded VM stack\n" EXIT-STATUS:SYSTEM FAIL,
-   OCC-BAD @ >LABEL S\" hb: cannot map definition occurrences\n" EXIT-STATUS:SYSTEM FAIL,
-   DATA-BAD @ >LABEL S\" hb: cannot map fixed data region\n" EXIT-STATUS:SYSTEM FAIL,
+   STACK-BAD @ >LABEL X64CODE:LBL,
+   s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM,
+   s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM,
+   s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       REGION-BAD @ >LABEL
       S\" hb: cannot map the code region; raise the address-space limit (ulimit -v)\n"
