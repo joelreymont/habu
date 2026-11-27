@@ -1,8 +1,9 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
 \ response, with no retry policy, authentication, payload format or URL
-\ construction; TLS, redirects, proxies and the CA bundle are libcurl's. Every
-\ setter but BORROW-BODY! copies its span before it returns. PERFORM holds its
-\ task; START/AWAIT and STREAM-START/NEXT run on one CURL loop task (the multi
+\ construction; TLS, redirects, proxies and the CA bundle are libcurl's, but no
+\ proxy carries a request to localhost, 127.0.0.0/8 or ::1. Every setter but
+\ BORROW-BODY! copies its span before it returns. PERFORM holds its task;
+\ START/AWAIT and STREAM-START/NEXT run on one CURL loop task (the multi
 \ interface below).
 \ NEXT-ARM, NEXT-READY? and NEXT-TAKE let one task have several streams armed
 \ and take each as it answers.
@@ -137,6 +138,7 @@ OPT-FUNCTION 79 + constant OPT-HEADER-FUNCTION \ CURLOPT_HEADERFUNCTION
 OPT-OBJECT 29 + constant OPT-HEADER-DATA  \ CURLOPT_HEADERDATA
 OPT-OBJECT 2 + constant OPT-URL           \ CURLOPT_URL
 OPT-OBJECT 4 + constant OPT-PROXY         \ CURLOPT_PROXY
+OPT-OBJECT 177 + constant OPT-NOPROXY     \ CURLOPT_NOPROXY
 OPT-OBJECT 18 + constant OPT-AGENT        \ CURLOPT_USERAGENT
 OPT-OBJECT 23 + constant OPT-HTTP-HEADER  \ CURLOPT_HTTPHEADER
 OPT-OBJECT 31 + constant OPT-COOKIE-FILE  \ CURLOPT_COOKIEFILE
@@ -228,6 +230,7 @@ FUNCTION: STREAM-CLOSE fclose ( n -- i32 ) ;FUNCTION
 FUNCTION: STREAM-FLUSH fflush ( n -- i32 ) ;FUNCTION
 FUNCTION: STREAM-SEEK fseek ( n n n -- i32 ) ;FUNCTION
 FUNCTION: TEXT-LENGTH strlen ( n -- n ) ;FUNCTION
+FUNCTION: ENV-READ getenv ( ^u8 -- n ) ;FUNCTION
 FUNCTION: RELEASE free ( n -- ) ;FUNCTION
 FUNCTION: NEW-STATE calloc ( n n -- n ) ;FUNCTION
 FUNCTION: MEMSTREAM open_memstream ( ^u8 ^u8 -- n ) ;FUNCTION
@@ -332,6 +335,36 @@ CAST: >BYTES ( n -- ^u8 )
 : OK-THEN ( n [ -- n ] -- n )
    swap dup CURLE-OK <> if nip exit then
    drop execute ;
+
+
+: LOOPBACK-LIST ( -- str ) s" 127.0.0.0/8,::1,localhost" ;
+
+
+\ no_proxy, or NO_PROXY when no_proxy is unset or empty, as libcurl reads them:
+\ through libc, so a setenv after the process started counts.
+: ENV-NOPROXY ( -- str )
+   S\" no_proxy\z" STR:DATA ENV-READ
+   dup 0<> if dup >BYTES c@ 0= if drop 0 then then
+   dup 0= if drop S\" NO_PROXY\z" STR:DATA ENV-READ then
+   dup 0= if drop s" " exit then
+   dup >BYTES swap TEXT-LENGTH >str ;
+
+
+: NOPROXY-JOIN ( handle str SPAN:span<u8> -- n ) {: subject:handle env:str buf :}
+   LOOPBACK-LIST STR:LEN {: k:n :}
+   LOOPBACK-LIST buf SPAN:COPY
+   s" ," buf k SPAN:SKIP SPAN:COPY
+   env buf k 1+ SPAN:SKIP SPAN:COPY
+   subject OPT-NOPROXY  buf k 1+ env STR:LEN + SPAN:TAKE SPAN:$  SET-TEXT-RAW ;
+
+
+\ Replaces libcurl's reading of no_proxy, so the environment's list, read here,
+\ is appended; libcurl honours * only as the whole list, so it stands alone.
+: NOPROXY! ( handle -- n ) {: subject:handle :}
+   ENV-NOPROXY {: env:str :}
+   env s" *" STR:= if subject OPT-NOPROXY env SET-TEXT-RAW exit then
+   subject env  LOOPBACK-LIST STR:LEN 1+ env STR:LEN + MEM:BYTES-ALLOC-LEN
+   [: MEM:ALLOCATION>SPAN NOPROXY-JOIN ;] MEM:WITH-BYTES ;
 
 
 \ One record per CURL*, lasting exactly as long. S.VALID: 0 none, VALID-WHOLE a
@@ -539,7 +572,8 @@ public
 
 : URL! ( handle str -- status ) {: subject:handle text:str :}
    text STR:LEN 1 AT-LEAST
-   subject OPT-URL text SET-TEXT ;
+   subject OPT-URL text SET-TEXT-RAW
+   [: subject NOPROXY! ;] OK-THEN CODE>STATUS ;
 
 
 \ An empty proxy disables proxies, including those named by the environment.

@@ -1064,6 +1064,25 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
    SERVER-PORT @ path URL-AT ;
 
 
+\ 0.0.0.0 is off the loopback list, yet on Linux a connection to it reaches the
+\ listener on 127.0.0.1.
+: NAMED-URL-FOR ( str -- str ) {: path:str :}
+   SB-RESET
+   s" http://0.0.0.0:" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   path SB-APPEND
+   SB$ ;
+
+
+\ A loopback IP literal behind userinfo, whose credentials a proxy would see.
+: USER-URL-FOR ( str -- str ) {: path:str :}
+   SB-RESET
+   s" http://u:p@127.0.0.1:" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   path SB-APPEND
+   SB$ ;
+
+
 : OPEN-HANDLE ( -- CURL:handle )
    CURL:INIT MATCH CURL:init-result
       ready OF ENDOF
@@ -1200,6 +1219,12 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
    subject ;
 
 
+: NAMED-READY ( str -- CURL:handle ) {: path:str :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject path NAMED-URL-FOR CURL:URL! EXPECT-OK
+   subject ;
+
+
 : STALL-READY ( -- CURL:handle )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject SILENT-PORT @ PATH-STALL$ URL-AT CURL:URL! EXPECT-OK
@@ -1251,8 +1276,8 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
 \ An HTTP proxy receives the absolute URL; the same server returns a distinct
 \ body for it, so the bytes identify which route libcurl actually used.
 : PROXY-CASES ( -- )
-   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
-   PATH-HELLO$ GET-READY {: other:CURL:handle :}
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   PATH-HELLO$ NAMED-READY {: other:CURL:handle :}
    subject s" " CURL:PROXY! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    s" an empty proxy overrides the environment and reaches the origin" T-LABEL
@@ -1268,9 +1293,61 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
    BODY$ PROXY-BODY$ T$= ;
 
 
+: LOOPBACK-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP ;
+
+
+: LOOPBACK-CASE ( -- )
+   PATH-HELLO$ GET-READY LOOPBACK-FETCH
+   s" a loopback IP literal is reached past every proxy" T-LABEL
+   BODY$ HELLO$ T$=
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject PATH-HELLO$ USER-URL-FOR CURL:URL! EXPECT-OK
+   subject LOOPBACK-FETCH
+   s" a loopback IP literal behind userinfo is reached past every proxy" T-LABEL
+   BODY$ HELLO$ T$=
+   OPEN-HANDLE {: local:CURL:handle :}
+   SB-RESET
+   s" http://localhost:" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   PATH-HELLO$ SB-APPEND
+   local SB$ CURL:URL! EXPECT-OK
+   local LOOPBACK-FETCH
+   s" localhost is reached past every proxy" T-LABEL
+   BODY$ HELLO$ T$= ;
+
+
+: NO-PROXY! ( ^u8 -- ) NO-PROXY-Z swap FFI:>CELL 1 ENV-SET 0 T= ;
+
+
+\ The environment's no_proxy still holds beside the loopback list.
+: NO-PROXY-CASES ( -- )
+   S\" 0.0.0.0\z" STR:DATA NO-PROXY!
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" a host the environment's no_proxy names is reached directly" T-LABEL
+   BODY$ HELLO$ T$=
+   S\" *\z" STR:DATA NO-PROXY!
+   PATH-HELLO$ NAMED-READY {: every:CURL:handle :}
+   every BODY-CAP >LEN FETCH
+   every CURL:CLEANUP
+   s" a no_proxy of * reaches every host directly" T-LABEL
+   BODY$ HELLO$ T$=
+   S\" \z" STR:DATA NO-PROXY!
+   NO-PROXY-UP-Z S\" 0.0.0.0\z" STR:DATA FFI:>CELL 1 ENV-SET 0 T=
+   PATH-HELLO$ NAMED-READY {: upper:CURL:handle :}
+   upper BODY-CAP >LEN FETCH
+   upper CURL:CLEANUP
+   s" an empty no_proxy defers to NO_PROXY, which names a host reached directly" T-LABEL
+   BODY$ HELLO$ T$= ;
+
+
 : TEST-PROXY ( -- )
    PROXY-ENV-SET
-   [: PROXY-CASES ;] [: PROXY-ENV-RESTORE ;] finally ;
+   [: PROXY-CASES LOOPBACK-CASE NO-PROXY-CASES ;] [: PROXY-ENV-RESTORE ;] finally ;
 
 
 : TEST-GET ( -- )
@@ -3365,7 +3442,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   122 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   128 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
