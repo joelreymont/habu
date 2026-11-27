@@ -4337,7 +4337,9 @@ private
       13 SP 80 LDR,  14 SP 88 LDR, 15 SP 96 LDR, 16 SP 104 LDR, 17 SP 112 LDR,
       SP SP 160 ADDI,  RET,
       bfail LBL,
-         s" E-DICT-INDEX habu: dictionary index alloc failed" EXIT-STATUS:SYSTEM DIE-LINE,
+         3 HIDX-BYTES LIT64,
+         s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+         EXIT-STATUS:SYSTEM 3 DIE-LINE-VALUE,
    HIDX-EMIT:LREBUILD LABEL@ LBL,
       \ register-transparent: LHIDXADD and LHIDXBUILD call it mid-primitive
       \ with caller state live.

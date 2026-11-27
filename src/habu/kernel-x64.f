@@ -686,8 +686,8 @@ variable HEAD-ROW-CELL
    have X64CODE:LBL,
    REBUILD-LBL JMP,                                    \ its ret is this one's
    fail X64CODE:LBL,
-   s" E-DICT-INDEX habu: dictionary index alloc failed" EXIT-STATUS:SYSTEM
-   X64CRASH:DIE-LINE,  X64CODE:DATA-AFTER, ;
+   s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,  X64CODE:DATA-AFTER, ;
 
 \ HIDX-EMIT:LFULL's twin: the index cannot be kept, which is loud, never a quiet
 \ fall back to the scan.
@@ -708,11 +708,10 @@ public
 
 \ The index's call sites, the twins of habu1.f's LHIDXBUILD, LHIDXADD and
 \ HIDX-EMIT:LREBUILD calls, for the rows that move r14: build the table (a rejected
-\ mapping exits 74 with `E-DICT-INDEX habu: dictionary index alloc failed`),
-\ index the record just published, and rebuild the table over [0, r14). Each
-\ call keeps every VM register and clobbers rax rcx rdx rsi rdi and r8-r11; one
-\ that cannot keep the index exits 89 with `E-DICT-INDEX habu: dictionary index
-\ exhausted`.
+\ mapping exits 71 and says its size), index the record just published, and
+\ rebuild the table over [0, r14). Each call keeps every VM register and clobbers
+\ rax rcx rdx rsi rdi and r8-r11; one that cannot keep the index exits 89 with
+\ `E-DICT-INDEX habu: dictionary index exhausted`.
 : HIDX-BUILD, ( -- ) BUILD-LBL CALL, ;
 : HIDX-ADD, ( -- ) ADD-LBL CALL, ;
 : HIDX-REBUILD, ( -- ) REBUILD-LBL CALL, ;
