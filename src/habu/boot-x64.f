@@ -909,9 +909,9 @@ variable HEX-AT
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
-      REGION-BAD @ >LABEL X64CODE:LBL,
-      s" hb: cannot map the code region; raise the address-space limit (ulimit -v)"
-      EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
+      REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM,
+      s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
    crash rest last CRASH-HANDLER,
    rest RESTORER,

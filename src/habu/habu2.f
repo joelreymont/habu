@@ -1407,8 +1407,9 @@ public
       0 9 0 ADDI,  3 MAP-ANON-SHARED-FIXED LIT64,  vfail LIBC-OS:REGION-PAIR
       21 10 9 SUB,  0 9 0 ADDI,  vdone B,
       vfail LBL,
-         s" hb: cannot map the code region; raise the address-space limit (ulimit -v)"
-         EXIT-STATUS:SYSTEM DIE-LINE,
+         3 REGION LIT64,
+         s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+         EXIT-STATUS:SYSTEM 3 DIE-LINE-VALUE,
       vdone LBL,
    ELSE
       \ A macOS image is placed by ASLR and reserves no region: hint it at
