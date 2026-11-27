@@ -85,6 +85,7 @@ require src/lib/arena.f
 require src/lib/utf8-scalar.f
 require src/lib/adt/option.f
 require src/lib/reason.f
+require src/lib/uri.f
 require src/core/rejection.f
 require src/lib/byte-buffer.f
 require src/lib/heap.f
@@ -117,6 +118,8 @@ public
    ERROR:CODE E-SCHEMA
 -9486 s" the server rejected a client's call with 401 or 403" ERROR:CODE E-DENIED
 -9487 s" the server answered a status CURL:UNAVAILABLE? accepts" ERROR:CODE E-UNAVAILABLE
+-9488 s" a bearer token for a client whose URL is neither https nor http to a loopback IP literal: open the client on https"
+   ERROR:CODE E-INSECURE
 
 \ A client of one server's endpoint, from OPEN until CLOSE.
 NEWTYPE client
@@ -127,6 +130,7 @@ NEWTYPE client
 \ until FINISH frees it.
 NEWTYPE held
 private
+EXPORT URI:HTTP-READ
 
 \ Thrown only through REASON, its text the why FAULTED answers.
 -9480 s" input a client sent that MCP's params rules reject (JSON-RPC -32602 with its reason)" ERROR:CODE E-INPUT
@@ -2548,10 +2552,27 @@ public
 \ The token the client sends as `Authorization: Bearer <token>` on every
 \ exchange until the next TOKEN! or CLOSE; the text is copied, the token it
 \ replaces wiped, and an empty one sends none. A token holding CR or LF makes
-\ each exchange throw CURL:E-OPERAND. E-STATE for a closed client.
+\ each exchange throw CURL:E-OPERAND. E-STATE for a closed client. A nonempty
+\ token on a client whose URL is not URI:SECURE? stores nothing: E-INSECURE,
+\ or URI:ORIGIN's code for a URL it cannot read, each through REASON.
 : TOKEN! ( client str -- )
    {: who:client token:str :}
-   who LIVE TOKEN-BUF {: buf:^ :}
+   who LIVE {: idx:n :}
+   token STR:LEN 0<> if
+      idx URL-BUF BUF$ {: url:str :}
+      url HTTP-READ {: s:n h:str p:n end:n code:n :}
+      code 0<> if
+         REASON:OPEN s" MCP:TOKEN!: the client's URL: " REASON:APPEND
+         code ERROR:TEXT$ REASON:APPEND
+         code REASON:STOP
+      then
+      url URI:SECURE? 0= if
+         REASON:OPEN s" MCP:TOKEN!: the client's URL: " REASON:APPEND
+         url URI:SECURE-REASON
+         E-INSECURE REASON:STOP
+      then
+   then
+   idx TOKEN-BUF {: buf:^ :}
    buf BUF:WIPE
    token buf BUF+ ;
 

@@ -38,7 +38,6 @@ require src/lib/json/read.f
 
 package SECRET
 private
-EXPORT URI:SECURE?
 
 127 constant AZURE-NAME-MAX         \ Key Vault's longest secret name
 10000 constant AZURE-TIMEOUT-MS     \ protective: the bound on one vault answer
@@ -318,7 +317,7 @@ AZURE-LOCK TASK:FACILITY-INIT
    url AZURE-TRIMMED URI:ORIGIN? 0= if
       url AZURE-REJECTING s" the vault URL is not an origin alone" AZURE-REJECTED
    then
-   url AZURE-TRIMMED SECURE? 0= if
+   url AZURE-TRIMMED URI:SECURE? 0= if
       url AZURE-REJECTING
       s" the vault URL is not https, nor http to a loopback IP literal"
       AZURE-REJECTED

@@ -36,8 +36,9 @@
 \ one left calling normally, and REQUEST-STOP of a closed one. Then /mcp guarded by
 \ BEARER:ADMIT?: VISIBLE! hiding a tool by the caller's claim from tools/list and
 \ tools/call, and rejected while HTTP serves; a client's TOKEN!, E-DENIED for no token, an
-\ empty one and a 403, E-UNAVAILABLE for a 503 and a 429, E-RESPONSE for a 418, and
-\ TOKEN! of a closed client.
+\ empty one and a 403, E-UNAVAILABLE for a 503 and a 429, E-RESPONSE for a 418, TOKEN!
+\ on plain http to a host that is not a loopback literal and on a URL URI cannot read,
+\ and TOKEN! of a closed client.
 \ Run: bin/hb --load src/lib/net/mcp-test.f
 
 require src/lib/date.f
@@ -1744,6 +1745,25 @@ variable KEY-SET-U
    {: s:str code:n rest:str :}
    s URL code rest URL-THROWS ;
 
+\ 203.0.113.1 is TEST-NET-3; the client is never called.
+: INSECURE-TOKEN ( -- )
+   s" TOKEN! on plain http to another host is E-INSECURE; an empty one is not" T-LABEL
+   s" http://203.0.113.1/mcp" MCP:OPEN {: c:MCP:client :}
+   [: c s" t" MCP:TOKEN! ;] MCP:E-INSECURE TTHROWSQ
+   MCP:E-INSECURE REASON:TEXT$ s" found http to 203.0.113.1" STR:CONTAINS? TTRUE
+   REASON:RELEASE
+   c s" " MCP:TOKEN!
+   c MCP:CLOSE
+   s" TOKEN! on a URL URI cannot read throws URI's code through REASON" T-LABEL
+   s" http://127.0.0.1@evil.example/mcp" MCP:OPEN {: u:MCP:client :}
+   [: u s" t" MCP:TOKEN! ;] E-URI-HOST TTHROWSQ
+   E-URI-HOST REASON:TEXT$ {: why:str :}
+   why STR:LEN 0<> TTRUE
+   why s" MCP:TOKEN!: the client's URL: " STR:STARTS-WITH? TTRUE
+   REASON:RELEASE
+   u s" " MCP:TOKEN!
+   u MCP:CLOSE ;
+
 : GUARDED-CLIENT ( -- )
    CURL:LOOP-START
    s" /mcp" URL MCP:OPEN CLIENT !
@@ -1775,6 +1795,7 @@ variable KEY-SET-U
    s" /denied" SB-APPEND SB$ MCP:E-DENIED s" rejected the client" URL-THROWS
    LOG$ s" user" STR:CONTAINS? TFALSE
    LOG$ s" SECRET" STR:CONTAINS? TFALSE
+   INSECURE-TOKEN
    s" TOKEN! rejects a closed client" T-LABEL
    [: CLIENT @ s" t" MCP:TOKEN! ;] MCP:E-STATE TTHROWSQ
    s" no transfer is left in flight" T-LABEL

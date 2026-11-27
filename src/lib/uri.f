@@ -2,8 +2,9 @@
 \ bytes encoded as a web form or a query component and decoded from a form
 \ or a fragment (RFC 3986 section 3.5, without its `#`),
 \ whether a request path holds a dot segment, and http(s) URLs read: one's
-\ origin, whether a text is an origin alone, a reference resolved against
-\ one, two compared by origin, and the request target sliced out. A file path
+\ origin, whether a text is an origin alone, whether one is secure, a
+\ reference resolved against one, two compared by origin, and the request
+\ target sliced out. A file path
 \ is bytes, as the file system takes them: a decoded NUL or `/` is kept.
 \ Input is checked and output measured before a byte is written, so no
 \ rejection leaves a byte behind. RESOLVE removes dot segments in place, after
@@ -16,6 +17,7 @@ require src/lib/string-option.f
 require src/lib/span.f
 require src/lib/adt/option.f
 require src/lib/vector.f
+require src/lib/reason.f
 
 package URI
 private
@@ -617,6 +619,8 @@ private
    h STR:DATA d1 + 1+ d2 d1 - 1- >str OCTET? and
    h STR:DATA d2 + 1+ h STR:LEN d2 - 1- >str OCTET? and ;
 
+public
+
 \ True for an https URL, or an http one whose host is a loopback IP literal;
 \ ORIGIN's rejection for one it cannot read.
 : SECURE? ( str -- bool )
@@ -624,5 +628,12 @@ private
    s s" https" STR:=CI if true exit then
    h V6-LOOPBACK STR:= if true exit then
    h LOOPBACK-V4? ;
+
+\ Appends to the REASON text being written why SECURE? is false for the URL.
+: SECURE-REASON ( str -- )
+   ORIGIN drop {: s:str h:str :}
+   REASON:EXPECTED s" https, or http to a loopback IP literal" REASON:APPEND
+   REASON:FOUND s" http to " REASON:APPEND h REASON:VISIBLE
+   REASON:FIX s" use https" REASON:APPEND ;
 
 ;package

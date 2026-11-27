@@ -82,7 +82,6 @@ public
 -9634 s" the token endpoint answered a reply TOKEN, REFRESH or REDEEM cannot use" ERROR:CODE E-RESPONSE
 private
 EXPORT URI:DOT
-EXPORT URI:SECURE?
 EXPORT URI:HTTP-READ
 -9630 constant E-FIRST
 -9639 constant E-LAST
@@ -754,11 +753,8 @@ ENUM lookup-step
       url name SETTING code ERROR:TEXT$ REASON:APPEND
       code REASON:STOP
    then
-   url SECURE? if exit then
-   url name SETTING REASON:EXPECTED
-   s" https, or http to a loopback IP literal" REASON:APPEND
-   REASON:FOUND s" http to " REASON:APPEND h REASON:VISIBLE
-   REASON:FIX s" use https" REASON:APPEND
+   url URI:SECURE? if exit then
+   url name SETTING url URI:SECURE-REASON
    E-OPERAND REASON:STOP ;
 
 \ The resource's path: nothing, or `/` and no query or fragment.
