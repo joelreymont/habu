@@ -9,11 +9,13 @@
 \ recursive. A rel's copies are the hidden bytes behind the text copied
 \ into it, open or since turned into pieces: those of the expressions
 \ PostgreSQL copies in for the derived tables' columns that text reads.
-\ A statement's texts hold every rel's copied bytes: a rel's open text is
-\ a range of a chunk, which grows in place while it ends at the chunk's
-\ used end and fits, else goes on at the used end: copied there when no
-\ longer than a text piece, else ended as one. Bytes once written never
-\ move or change, so a leaf's text holds for the whole compile.
+\ A rel's texts hold its copied bytes: a rel's open text is a range of a
+\ chunk, which grows in place while it ends at the chunk's used end and
+\ fits, else goes on at the used end: copied there when no longer than a
+\ text piece, else ended as one. Bytes once written never move or change,
+\ so a leaf's text holds while its texts does. A statement's own texts
+\ last the whole compile; a transient texts' rels end before the rels of
+\ other texts they are spliced into, which copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
@@ -57,6 +59,7 @@ STRUCTURE texts DERIVE addr
    FIELD size n
    \ The rel whose open text ends at the used end, NULL-PTR for none.
    FIELD last ^rel
+   FIELD transient bool
 ;STRUCTURE
 ;MUTUAL
 
@@ -69,12 +72,13 @@ STRUCTURE ctes DERIVE addr
 \ The bytes of a chunk, unless one text needs more.
 4096 constant CHUNK-BYTES
 
-\ Texts with no chunk yet.
+\ Texts with no chunk yet, not transient.
 : NEW-TEXTS ( ^ALLOC:allocator -- ^texts )
    {: al:^ :}
    al [type] texts ALLOC:NEW {: ts:^ :}
    al ts TEXTS-AL ! NULL-PTR ts TEXTS-BASE ! 0 ts TEXTS-USED !
-   0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST ! ts ;
+   0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST !
+   false ts TEXTS-TRANSIENT ! ts ;
 
 \ A CTE that is the last of its list.
 : NEW-CTE ( ^ALLOC:allocator str bool bool ^rel -- ^cte )
@@ -213,14 +217,25 @@ STRUCTURE ctes DERIVE addr
       {: p:^ :} p PIECE-REL @ NULL-PTR <> if true exit then r p NEXT-PIECE
    repeat drop false ;
 
-\ Appends the child, linked as a piece when NESTED? or LONG?, else its
-\ text and copies copied in: equal children splice alike wherever chunks end.
+\ Whether the child lasts as long as the rel: of its texts, or of texts
+\ that are not transient.
+: LASTS? ( ^rel ^rel -- bool )
+   {: r:^ c:^ :}
+   c REL-TEXTS @ {: ts:^ :}
+   ts r REL-TEXTS @ = ts TEXTS-TRANSIENT @ 0= or ;
+
+\ Appends the child, linked as a piece when NESTED? or LONG? and it
+\ LASTS?, else its text and copies copied in and its pieces' children
+\ linked: equal children splice alike wherever chunks end. A transient
+\ child has no WITH.
 : +SPLICE ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   c NESTED? c LONG? or if r c +REL exit then
+   c NESTED? c LONG? or r c LASTS? and if r c +REL exit then
    c REL-COPIES @ r REL-COPIES +!
    c REL-FIRST @ begin dup NULL-PTR <> while
-      {: p:^ :} r p PIECE-TEXT @ +SQL c p NEXT-PIECE
+      {: p:^ :} r p PIECE-TEXT @ +SQL
+      p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if r ch +REL then
+      c p NEXT-PIECE
    repeat drop
    c OPEN? if r c OPEN$ +SQL then ;
 

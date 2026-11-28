@@ -2813,29 +2813,30 @@ STRUCTURE pruning DERIVE addr
    plan out r +FROM-WHERE ;
 
 \ Binds var to what the union's column of form shape holds in branch b:
-\ b's value in that form, NULL where b binds none.
-: +PRESENTED ( ^plan ^VEC:vector<binding> ^relation n n -- )
-   {: plan list:^ b:^ var:n shape:n :}
+\ b's value in that form, NULL where b binds none, a rel of ts.
+: +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation n n -- )
+   {: plan ts:^ list:^ b:^ var:n shape:n :}
    b RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
-   plan NEW-SQL {: v:^ :}
+   ts NEW-REL {: v:^ :}
    k 0< if plan v shape +NULL else plan v bs k VEC:AT shape +VALUE then
    list var shape v s" " BIND
    k 0< if false list LAST BINDING-ALWAYS ! exit then
    bs k VEC:AT BINDING-ALWAYS @ list LAST BINDING-ALWAYS ! ;
 
-\ Branch b as the union of columns cols presents it, u in the work
-\ arena.
+\ Branch b as the union of columns cols presents it, u and its values
+\ in the work arena: the values are of transient texts.
 : PRESENTED ( ^plan ^relation ^VEC:vector<binding> -- ^relation )
    {: plan b:^ cols:^ :}
    plan WORK-AL {: al:^ :}
+   al NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT !
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      plan u RELATION-BINDINGS @ b c BINDING-VAR @ c BINDING-SHAPE @
-         +PRESENTED
+      plan ts u RELATION-BINDINGS @ b c BINDING-VAR @
+         c BINDING-SHAPE @ +PRESENTED
    loop u ;
 
 : +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> -- )
