@@ -7,6 +7,7 @@
 \ checked at k, at k+1, at p and at the largest size whose text fits.
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
+\ A count over sources of one FROM item scans that item once.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -14,6 +15,7 @@ require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/fs.f
 require src/lib/fmt.f
+require src/lib/string.f
 require src/lib/json/value.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/parse.f
@@ -143,12 +145,18 @@ package SPARQL
    s" SELECT * WHERE{?s<urn:zen:state>?x." q VEC:APPEND
    q k HEAVY-TRIPLES  s" }" q VEC:APPEND ;
 
-: HEAVY-UNION ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   s" SELECT * WHERE{" q VEC:APPEND
+: HEAVY-CHAIN ( ^VEC:vector<u8> n str -- ) {: q:^ k:n head:str :}
+   head q VEC:APPEND
    k 0 ?do
       i 0<> if s" UNION" q VEC:APPEND then
       s" {?s?p?o}" q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
+
+: HEAVY-UNION ( ^VEC:vector<u8> n -- ) s" SELECT * WHERE{" HEAVY-CHAIN ;
+
+\ A count over a chain of k unions.
+: HEAVY-COUNT ( ^VEC:vector<u8> n -- )
+   s" SELECT (COUNT(*) AS ?n) WHERE{" HEAVY-CHAIN ;
 
 : HEAVY-CONST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{" q VEC:APPEND
@@ -394,6 +402,17 @@ package SPARQL
    {: name:str store:str q:^ sql:^ make :}
    q make HEAVY-TOP  name store q sql make HEAVY-CHECK ;
 
+\ A count over sources of one FROM item scans it once, each source's
+\ count filtered by its conditions.
+: TEST-ONE-SCAN ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" one scan" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
+   HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
+   text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -405,9 +424,11 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: names:^ :}
    al 0 [type] n VEC:NEW {: ends:^ :}
    store names ends HEAVY-NAMES
+   store sql TEST-ONE-SCAN
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
+   s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
    s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY
    s" Sboth" store q sql [: HEAVY-S-BOTH ;] HEAVY-FAMILY
