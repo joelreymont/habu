@@ -194,10 +194,6 @@ STRUCTURE ctes DERIVE addr
 \ Appends the child rel, its WITH and text, to the rel's pieces.
 : +REL ( ^rel ^rel -- ) END-OPEN ;
 
-\ Whether the rel is only its open text: no piece and no WITH.
-: LEAF? ( ^rel -- bool )
-   {: r:^ :} r REL-FIRST @ NULL-PTR = r REL-WITH @ NULL-PTR = and ;
-
 \ The piece after p in the rel's text, NULL-PTR after its last, which a
 \ view's next may pass.
 : NEXT-PIECE ( ^rel ^piece -- ^piece )

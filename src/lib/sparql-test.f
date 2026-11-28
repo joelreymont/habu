@@ -264,6 +264,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : NODES ( str n str -- )
    {: q:str n:n w:str :} q s" sparql_test.node" n w ON-NODES ;
 
+\ The store's description with a third source of node, `t:90` from a
+\ class to its members: its subject is node's kind.
+: MEMBER-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',(s->'sources')||jsonb_build_array(jsonb_build_object('from','sparql_test.node','graph',null,'s',jsonb_build_object('col','kind','shape','class'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')),'o',jsonb_build_object('col','id','shape','id'))))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
+: ON-MEMBERS-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a MEMBER-STORE a TIMES-ON ;
+
+\ On MEMBER-STORE, the query answers the expected document and its
+\ statement names t n times.
+: ON-MEMBERS ( str str n str -- ) [: ON-MEMBERS-IN ;] ARENA:WITH ;
+
 \ The query answers the expected document and its statement names t once.
 : ONCE ( str str str -- )
    {: q:str t:str w:str :} q t 1 w TIMES ;
@@ -277,16 +291,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document and its statement names t.
 : HOLDS ( str str str -- ) [: HOLDS-IN ;] ARENA:WITH ;
 
-: HOISTED-IN ( str str ^ARENA:arena -- )
-   {: q:str w:str a:^ :}
+: HOISTED-IN ( str n str ^ARENA:arena -- )
+   {: q:str n:n w:str a:^ :}
    q s" 1048576" a ANSWER {: sql:^ doc:^ :}
    sql $ s" WITH " STR:STARTS-WITH? TTRUE
-   sql $ s"  AS MATERIALIZED (SELECT DISTINCT " STR:CONTAINS? TTRUE
+   sql $ s"  AS MATERIALIZED (" STR:COUNT-SUB 1 T=
+   sql $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
+   sql $ s" .*, " STR:COUNT-SUB n T=
+   sql $ s" .v0 = u." STR:COUNT-SUB n T=
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
 \ The query answers the expected document and its statement opens with
-\ the materialized key CTEs.
-: HOISTED ( str str -- ) [: HOISTED-IN ;] ARENA:WITH ;
+\ one materialized CTE, which each of n arms reads whole and meets on its
+\ column v0.
+: HOISTED ( str n str -- ) [: HOISTED-IN ;] ARENA:WITH ;
 
 : ALIKE-IN ( str str str ^ARENA:arena -- )
    {: q:str r:str w:str a:^ :}
@@ -702,13 +720,28 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['o','l']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}},{'o':{'type':'uri','value':'urn:test:10'},'l':{'type':'literal','value':'Machine'}}]}}"
    ALONE ;
 
-\ A keyed union reads its natively bound branches once per key, the
-\ others beside them; a key that drives no union has no CTE.
+\ A union whose variable the solutions so far bind always joins them one
+\ arm per FROM item and meet, each arm reading them from one
+\ materialized CTE.
 : DRIVEN ( -- )
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   s"  CROSS JOIN LATERAL (" s"  IN (SELECT " LATHE ALONE
+   s" .*, " s"  IN (SELECT " LATHE ALONE
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   LATHE HOISTED
+   5 LATHE HOISTED
+   s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
+   s"  CROSS JOIN LATERAL (VALUES " LATHE ONCE
+   \ The second union's node branches meet ?s on node's id in one arm,
+   \ each row's ok opening with its test of the first's ?p by its
+   \ constant.
+   s" SELECT ?o ?w WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o . ?s ?p ?w }"
+   s" (E'" 2
+   s" {'head':{'vars':['o','w']},'results':{'bindings':[{'o':{'type':'literal','value':'Lathe'},'w':{'type':'literal','value':'Lathe'}},{'o':{'type':'uri','value':'urn:test:10'},'w':{'type':'uri','value':'urn:test:10'}},{'o':{'type':'uri','value':'urn:test:2'},'w':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   TIMES
+   \ t:90's branch meets ?s on node's kind, node's others on its id.
+   s" SELECT ?p ?o WHERE { ?s rdfs:label 'Machine' . ?s ?p ?o }"
+   s" sparql_test.node AS u" 2
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Machine'}},{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:1'}},{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   ON-MEMBERS
    s" SELECT ?p ?o WHERE { ?s ?p ?o . ?s rdfs:label 'Lathe' }"
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
    LATHE ALIKE
@@ -718,9 +751,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p ?o WHERE { VALUES ?p { rdfs:label <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> t:21 t:30 t:31 } t:1 ?p ?o }"
    s"  LATERAL " LATHE WITHOUT
    s" SELECT ?p ?o WHERE { VALUES ?s { t:1 } ?s ?p ?o }"
-   s" = sparql_test.id(" s" .k)" LATHE BOTH
+   s" = sparql_test.id(t3.v0)" s" FROM t2 AS t3 CROSS JOIN " LATHE BOTH
    s" SELECT ?s ?o WHERE { VALUES ?p { t:21 } ?s ?p ?o }"
-   s" .* FROM " s"  CROSS JOIN LATERAL ("
+   s" u.p = sparql_test.id(t5.v0)" s" ::jsonb = t3.v0"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    BOTH
    s" SELECT ?p WHERE { ?s rdfs:label 'Lathe' . ?o rdfs:label 'Mill' . ?s ?p ?o }"
@@ -728,19 +761,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:21'}}]}}"
    TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
-   s" .label = sparql_test.string($1)" 2 LATHE TIMES
+   s" .label = sparql_test.string($1)" 1 LATHE TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
    s" .label = sparql_test.string($3)" LATHE ONCE
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s rdfs:label 'Lathe' ; a t:10 ; t:31 2 . ?x rdfs:label 'Mill' . ?s ?p ?o . ?s ?q ?r . ?x ?t ?u . ?x ?v ?w }"
-   s"  AS MATERIALIZED (" 2
+   s"  AS MATERIALIZED (" 4
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'225','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?x ?q ?r }"
-   s" .label = sparql_test.string($1)" 2
+   s" .label = sparql_test.string($1)" 1
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'20','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
    s" SELECT ?x WHERE { ?x rdfs:label 'Spindle' FILTER EXISTS { ?x t:20 ?s . ?s ?p ?o } }"
-   s"  LATERAL "
+   s"  AS MATERIALIZED ("
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'}}]}}"
    WITHOUT ;
 
@@ -767,7 +800,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ A column that may hold NULL is tested IS NOT NULL once, unless a
 \ join's `=` reads it: edge's o and mark's s here, in a union's branch
-\ too, a key's column in a keyed branch, and a label read twice.
+\ too, a branch's column an arm meets the CTE on, and a label read twice.
 : NULL-TESTS ( -- )
    s" SELECT ?x ?m ?y WHERE { ?x t:20 ?m . GRAPH t:7 { ?m t:23 ?y } }"
    s" t1.o = t2.s" s" t1.o IS NOT NULL"
@@ -782,7 +815,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   s"  CROSS JOIN LATERAL (" s" u.s IS NOT NULL" LATHE ALONE ;
+   s" t5.v0 = u.s" s" u.s IS NOT NULL" LATHE ALONE ;
 
 \ Patterns of one subject read its row once where the source's subject
 \ column is unique, while the FROM holds that row.
@@ -2254,10 +2287,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ A materialized CTE writes only the columns read after it.
 : CTE-COLUMNS ( -- )
-   \ A rest walk's CTE drops ?z, which nothing after the walk reads, and
+   \ A rest walk's CTE drops ?p, which nothing after the walk reads, and
    \ keeps ?l, which a later FILTER reads.
-   s" SELECT ?o WHERE { ?s a ?z ; rdfs:label ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
-   s" t4r AS (SELECT t1.v0 AS v0, t2.v2 AS v2," s" t1.v1 AS v1"
+   s" SELECT ?o WHERE { ?s ?p ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
+   s" t3r AS (SELECT t1.v0 AS v0, t1.v2 AS v2," s" t1.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A walk from a given seed writes no k into W.

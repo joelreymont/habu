@@ -130,18 +130,6 @@ STRUCTURE sink DERIVE addr
       r p NEXT-PIECE
    repeat drop ;
 
-\ The rel's WITH and text: a leaf's open text in place, any other rel
-\ written into a new vector, which nothing appends to.
-: SQL$ ( ^rel -- str )
-   {: r:^ :}
-   r LEAF? if
-      r OPEN? 0= if s" " exit then
-      r OPEN$ exit
-   then
-   r REL-TEXTS @ TEXTS-AL @ {: al:^ :}
-   al 0 [type] u8 VEC:NEW {: v:^ :}
-   al v NEW-SINK r WRITE-REL v VEC:BYTES ;
-
 \ The string's bytes from n on.
 : STR-SKIP ( str n -- str )
    {: s:str k:n :} s STR:DATA k + s STR:LEN k - SPAN:MAKE SPAN:$ ;
