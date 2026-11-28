@@ -37,10 +37,13 @@
 \ OPTIONAL, MINUS, BIND or FILTER directly in it adds its items to its
 \ parent's, join being associative; any other is a derived table. A chain
 \ of UNIONs is one UNION ALL derived table of its groups that are not
-\ statically empty. A union's column is native where every branch binding
-\ it has a shape of one root, the root's where they differ, NULL where a
-\ branch does not bind it. A subquery is a derived table of its
-\ projection; its variables are a frame of their own.
+\ statically empty. Where a union's counts merge per FROM item, a branch
+\ whose solutions are another union's with constants added, such as
+\ GRAPH's variable bound to its graph, counts as that union's branches,
+\ each binding the constants. A union's column is native where every
+\ branch binding it has a shape of one root, the root's where they
+\ differ, NULL where a branch does not bind it. A subquery is a derived
+\ table of its projection; its variables are a frame of their own.
 \
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
@@ -412,11 +415,16 @@ STRUCTURE aggregate DERIVE addr
    FIELD native n  \ the shape whose column it reads natively, else -1
 ;STRUCTURE
 
-\ A union's branches, its leaves; each one's GROUP BY text, the list
-\ NULL-PTR where the query has no GROUP BY; and 1 for each leaf ALIKE
-\ has taken.
+\ A branch of a union, as FLAT lists it, and the constants the branch
+\ carrying it adds, NULL-PTR for none.
+STRUCTURE leaf DERIVE addr
+   FIELD branch ^relation  FIELD constants ^VEC:vector<binding>
+;STRUCTURE
+
+\ A union's leaves; each one's GROUP BY text, the list NULL-PTR where
+\ the query has no GROUP BY; and 1 for each leaf ALIKE has taken.
 STRUCTURE keyed DERIVE addr
-   FIELD leaves ^VEC:vector<relation>
+   FIELD leaves ^VEC:vector<leaf>
    FIELD keys ^VEC:vector<^rel>
    FIELD done ^VEC:vector<u8>
 ;STRUCTURE
@@ -3588,12 +3596,14 @@ STRUCTURE pruning DERIVE addr
       exit
    then plan items plan r SUBSELECT false CHILD-ITEM ;
 
-\ Adds a relation that is not statically empty to the branches.
+\ Adds a relation that is not statically empty to the branches, its
+\ union's branches kept.
 : +RELATION ( ^plan ^VEC:vector<relation> ^relation -- )
    {: plan branches:^ r:^ :}
    branches VEC:PUSH {: c:^ :}
    r RELATION-FROM @ r RELATION-WHERE @ r RELATION-BINDINGS @
    c INIT-RELATION
+   r RELATION-BRANCHES @ c RELATION-BRANCHES !
    false c RELATION-EMPTY ! ;
 
 \ Adds the group to the branches unless it is statically empty.
@@ -3603,7 +3613,88 @@ STRUCTURE pruning DERIVE addr
    r RELATION-EMPTY @ if exit then
    plan branches r +RELATION ;
 
-\ The branches as one UNION ALL derived table; none is statically empty.
+: MADE? ( ^VEC:vector<relation> n -- bool )
+   {: bs:^ var:n :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
+      if true unloop exit then
+   loop false ;
+
+\ Whether r is its union's two or more branches with constants added: no
+\ condition, and each binding no branch makes is KNOWN.
+: CARRIES? ( ^relation -- bool )
+   {: r:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   bs LEN 2 < if false exit then
+   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
+   r RELATION-BINDINGS @ {: own:^ :}
+   own VEC:COUNT 0 ?do
+      own i VEC:AT {: b:^ :}
+      bs b BINDING-VAR @ MADE? 0= b BINDING-SHAPE @ KNOWN <> and
+      if false unloop exit then
+   loop true ;
+
+\ The bindings of r that none of its union's branches makes, in the
+\ work arena; NULL-PTR for none.
+: CONSTANTS ( ^plan ^relation -- ^VEC:vector<binding> )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   r RELATION-BINDINGS @ {: own:^ :}
+   NULL-PTR own VEC:COUNT 0 ?do
+      own i VEC:AT {: c:^ :}
+      bs c BINDING-VAR @ MADE? 0= if
+         dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
+         c over COPY-BINDING
+      then
+   loop ;
+
+\ The leaf's branch binding its constants too: the branch itself where
+\ it has none, else a relation in the work arena.
+: CARRIED ( ^plan ^leaf -- ^relation )
+   {: plan f:^ :}
+   f LEAF-BRANCH @ {: b:^ :} f LEAF-CONSTANTS @ {: cs:^ :}
+   cs NULL-PTR = if b exit then
+   plan WORK-AL {: al:^ :} al 0 BINDINGS-IN {: list:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do bs i VEC:AT list COPY-BINDING loop
+   cs VEC:COUNT 0 ?do cs i VEC:AT list COPY-BINDING loop
+   al [type] relation ALLOC:NEW {: c:^ :}
+   b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION c ;
+
+: +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
+   {: flat:^ b:^ cs:^ :}
+   flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS ! ;
+
+\ Adds r's branches to flat, each with r's constants.
+: +CARRIED ( ^plan ^VEC:vector<leaf> ^relation -- )
+   {: plan flat:^ r:^ :}
+   plan r CONSTANTS {: cs:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
+
+\ How many leaves FLAT lists for the given branches.
+: FLAT-COUNT ( ^VEC:vector<relation> -- n )
+   {: given:^ :}
+   0 given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      r CARRIES? if r RELATION-BRANCHES @ VEC:COUNT else 1 then +
+   loop ;
+
+\ The given branches' leaves, in the work arena: each that CARRIES? its
+\ constants stands for its union's branches with them, any other for
+\ itself.
+: FLAT ( ^plan ^VEC:vector<relation> -- ^VEC:vector<leaf> )
+   {: plan given:^ :}
+   plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
+   flat given FLAT-COUNT VEC:RESERVE
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      r CARRIES? if plan flat r +CARRIED
+      else flat r NULL-PTR +LEAF then
+   loop flat ;
+
+\ The branches, none statically empty, as one UNION ALL derived table
+\ and as the item's branches.
 : UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> -- )
    {: plan items:^ branches:^ :}
    branches VEC:COUNT 0= if
@@ -6728,20 +6819,20 @@ STRUCTURE pruning DERIVE addr
 : ONE-SCAN? ( ^plan ^keyed n n -- bool )
    {: plan ks:^ i:n j:n :}
    plan PLAN-CURSORS @ {: cs:^ :} ks KEYED-LEAVES @ {: ls:^ :}
-   ls i VEC:AT RELATION-FROM @ {: a:^ :}
-   ls j VEC:AT RELATION-FROM @ {: b:^ :}
+   ls i VEC:AT LEAF-BRANCH @ RELATION-FROM @ {: a:^ :}
+   ls j VEC:AT LEAF-BRANCH @ RELATION-FROM @ {: b:^ :}
    cs a b REL= 0= if false exit then
    ks KEYED-KEYS @ {: keys:^ :}
    keys NULL-PTR = if true exit then
    cs keys i VEC:AT @ keys j VEC:AT @ REL= ;
 
-\ r's branches, keyed in the work arena; where the query has a GROUP
+\ FLAT of r's branches, in the work arena; where the query has a GROUP
 \ BY, keyed by each one's text, of the statement's texts so it outlasts
 \ the mark cut after the leaf is presented to make it.
 : KEYED-BRANCHES ( ^plan n ^relation -- ^keyed )
    {: plan query:n r:^ :}
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
-   r RELATION-BRANCHES @ {: ls:^ :}
+   plan r RELATION-BRANCHES @ FLAT {: ls:^ :}
    ls ks KEYED-LEAVES !  al ls LEN [type] u8 VEC:NEW ks KEYED-DONE !
    plan TREE query GROUP-BY-NODE 0= if ks exit then
    al ls LEN [type] ^rel VEC:NEW {: keys:^ :} keys ks KEYED-KEYS !
@@ -6749,7 +6840,7 @@ STRUCTURE pruning DERIVE addr
    ls LEN 0 ?do
       plan NEW-SQL {: t:^ :} t keys i VEC:AT !
       work ARENA:MARK {: mark:n :}
-      plan query ls i VEC:AT r t KEY-BRANCH drop drop
+      plan query plan ls i VEC:AT CARRIED r t KEY-BRANCH drop drop
       work mark ARENA:CUT
    loop ks ;
 
@@ -6762,13 +6853,13 @@ STRUCTURE pruning DERIVE addr
       plan ks k i ONE-SCAN? if 1 done i VEC:AT c! 1+ then
    loop ;
 
-\ Appends a's count over leaf b, filtered by b's conditions where it
-\ has some; b is presented as r's columns present it under a mark cut
+\ Appends a's count over leaf f, filtered by f's conditions where it
+\ has some; f is presented as r's columns present it under a mark cut
 \ after it.
-: +FILTERED ( ^plan ^rel ^relation ^relation ^aggregate -- )
-   {: plan v:^ r:^ b:^ a:^ :}
+: +FILTERED ( ^plan ^rel ^relation ^leaf ^aggregate -- )
+   {: plan v:^ r:^ f:^ a:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan b r RELATION-BINDINGS @ PRESENTED {: u:^ :}
+   plan plan f CARRIED r RELATION-BINDINGS @ PRESENTED {: u:^ :}
    plan v u a AGGREGATE-NODE @ +BARE-COUNT
    u RELATION-WHERE @ {: c:^ :}
    c CLAUSE-EMPTY? 0= if
@@ -6796,7 +6887,7 @@ STRUCTURE pruning DERIVE addr
    plan NEW-SQL {: v:^ :} ks KEYED-LEAVES @ {: ls:^ :}
    ls LEN k ?do
       plan ks k i ONE-SCAN? if
-         ls i VEC:AT RELATION-WHERE @ {: c:^ :}
+         ls i VEC:AT LEAF-BRANCH @ RELATION-WHERE @ {: c:^ :}
          c CLAUSE-EMPTY? if plan NEW-SQL unloop exit then
          v s"  OR " +SEP  v s" (" +SQL plan v c +CLAUSE v s" )" +SQL
       then
@@ -6811,7 +6902,7 @@ STRUCTURE pruning DERIVE addr
    {: plan query:n r:^ ks:^ k:n keys:^ :}
    plan ks k ALIKE 1 > {: many:bool :}
    many if plan r ks k SUMS then
-   ks KEYED-LEAVES @ k VEC:AT {: b:^ :}
+   plan ks KEYED-LEAVES @ k VEC:AT CARRIED {: b:^ :}
    plan query b r keys KEY-BRANCH {: u:^ gb:^ :}
    many 0= if plan u true PARTS u gb exit then
    plan NEW-CLAUSE {: w:^ :} plan ks k OR-WHERE {: cond:^ :}
@@ -6927,8 +7018,9 @@ STRUCTURE pruning DERIVE addr
 \ aggregate per branch: none may call EXISTS; their copies stay in MOST.
 : BRANCHED? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
-   r RELATION-BRANCHES @ LEN {: branches:n :}
-   branches 2 < if false exit then
+   r RELATION-BRANCHES @ {: bs:^ :}
+   bs LEN 2 < if false exit then
+   bs FLAT-COUNT {: branches:n :}
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
    state query GROUP-BY-NODE {: grouping:n :}
@@ -6993,8 +7085,12 @@ STRUCTURE pruning DERIVE addr
 : GROUPED ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan query r BRANCHED? if
+      plan query COMBINES? {: merges:bool :}
+      merges plan COUNTS-ONLY? and if
+         plan query r COMBINED exit
+      then
       plan query r SPLIT? if plan query r SPLIT exit then
-      plan query COMBINES? if plan query r COMBINED exit then
+      merges if plan query r COMBINED exit then
    then
    plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}

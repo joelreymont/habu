@@ -7,7 +7,6 @@
 \ checked at k, at k+1, at p and at the largest size whose text fits.
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
-\ A count over sources of one FROM item scans that item once.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -157,6 +156,12 @@ package SPARQL
 \ A count over a chain of k unions.
 : HEAVY-COUNT ( ^VEC:vector<u8> n -- )
    s" SELECT (COUNT(*) AS ?n) WHERE{" HEAVY-CHAIN ;
+
+\ A count over k unions, each the first branch of the one around it.
+: HEAVY-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT (COUNT(*) AS ?n) WHERE{" q VEC:APPEND
+   q s" {" k HEAVY-REPEAT  s" {?s?p?o}" q VEC:APPEND
+   q s" UNION{?s?p?o}}" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
 
 : HEAVY-CONST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{" q VEC:APPEND
@@ -413,6 +418,28 @@ package SPARQL
    text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
    text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
 
+\ A count per named graph counts each graph's sources by FROM item, one
+\ scan each, never over a derived union of those sources.
+: TEST-GRAPH-SCANS ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" graph scans" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" knowledge.sparql_fact_latest AS u" STR:COUNT-SUB 1 T=
+   text s" knowledge.sparql_fact_history AS u" STR:COUNT-SUB 1 T= ;
+
+\ A sum per named graph groups each graph's rows on their own, by the
+\ graph's constant.
+: TEST-GRAPH-SUMS ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" graph sums" T-LABEL
+   s" SELECT ?g (SUM(?o) AS ?n) WHERE { GRAPH ?g { ?s <urn:zen:id> ?o } } GROUP BY ?g"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" GROUP BY " STR:COUNT-SUB 2 T=
+   text s" GROUP BY E'" STR:COUNT-SUB 2 T= ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -425,9 +452,12 @@ package SPARQL
    al 0 [type] n VEC:NEW {: ends:^ :}
    store names ends HEAVY-NAMES
    store sql TEST-ONE-SCAN
+   store sql TEST-GRAPH-SCANS
+   store sql TEST-GRAPH-SUMS
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
+   s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
    s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY
