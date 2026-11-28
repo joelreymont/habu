@@ -170,6 +170,14 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"only\": 1}}"
    s" 1:123: expected no `only` beside `cols`, found `1`; remove `only`: it belongs on a column of `cols`"
    arena ST-SOURCE-REJECTS
+   s" a column slot has no pair" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"pair\": 1}}"
+   s" 1:138: expected no `pair` outside a column of `cols`, found `1`; remove `pair`: it belongs on a column of `cols`"
+   arena ST-SOURCE-REJECTS
+   s" cols has no pair beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"pair\": 1}}"
+   s" 1:123: expected no `pair` beside `cols`, found `1`; remove `pair`: it belongs on a column of `cols`"
+   arena ST-SOURCE-REJECTS
    s" a column's only names a declared key set" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"k\", \"set\": \"no\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
    s\" 1:213: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"

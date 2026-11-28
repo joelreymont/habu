@@ -5,6 +5,8 @@
 \ Bisection finds the largest size k a family accepts within the cap and
 \ the largest size p it parses, each falling once with size; the peak is
 \ checked at k, at k+1, at p and at the largest size whose text fits.
+\ On that store with `pair` on its object columns, a constant predicate
+\ and object compile to one pair match.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -436,7 +438,74 @@ package SPARQL
    s" concat-distinct" store q sql [: HEAVY-CONCAT-DISTINCT ;]
    HEAVY-SHAPE ;
 
-: TEST-EMIT ( -- ) [: TEST-HEAVY ;] ARENA:WITH ;
+\ text with each `from` replaced by `to`, appended to out.
+: PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
+   {: text:str from:str to:str out:^ :}
+   0 begin dup text STR:LEN < while
+      {: at:n :}
+      text STR:DATA at + text STR:LEN at - >str {: rest:str :}
+      rest from STR:STARTS-WITH? if
+         to out VEC:APPEND at from STR:LEN +
+      else rest STR:DATA c@ out VEC:PUSH c! at 1+ then
+   repeat drop ;
+
+: PAIR-COMPILE ( str str ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str store:str sql:^ arena:^ :}
+   query store sql [: drop ;] arena COMPILE-IN ;
+
+\ The statement the query compiles to on the store text.
+: PAIR-SQL ( str str ^ALLOC:allocator -- str )
+   {: query:str store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   query store sql [: PAIR-COMPILE ;] ARENA:WITH sql VEC:BYTES ;
+
+\ The store text with a `pair` on the key column p on o_number and o_ref.
+: PAIR-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   store s\" {\"col\": \"o_number\", \"shape\": \"number\"}"
+   s\" {\"col\": \"o_number\", \"shape\": \"number\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_number\"}}"
+   half PAIR-REPLACE
+   half VEC:BYTES s\" {\"col\": \"o_ref\", \"shape\": \"id\"}"
+   s\" {\"col\": \"o_ref\", \"shape\": \"id\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_ref\"}}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+: TEST-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   store al PAIR-STORE {: paired:str :}
+   s" SELECT ?m WHERE { ?m <sized:weight> 100 }" {: q:str :}
+   s" a paired predicate and object are one pair match" T-LABEL
+   q paired al PAIR-SQL {: got:str :}
+   got s" knowledge.pair_number(t1.p, t1.o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], knowledge.sparql_number($1)))"
+   STR:COUNT-SUB 1 T=
+   got s" .p = ANY(" STR:COUNT-SUB 0 T=
+   got s" o_number =" STR:COUNT-SUB 0 T=
+   s" without a pair they are a key match and an =" T-LABEL
+   q store al PAIR-SQL {: was:str :}
+   was s" .p = ANY(" STR:COUNT-SUB 1 T=
+   was s" o_number =" STR:COUNT-SUB 1 T=
+   s" a paired predicate and IRI object are one pair match" T-LABEL
+   s" SELECT ?m WHERE { ?m <zen:cites> <urn:zen:x> }" {: qr:str :}
+   qr paired al PAIR-SQL {: ref:str :}
+   ref s" knowledge.pair_ref(t1.p, t1.o_ref) = ANY(knowledge.pair_ref(E'{4,139}'::bigint[], knowledge.sparql_id($1)))"
+   STR:COUNT-SUB 1 T=
+   ref s" .p = ANY(" STR:COUNT-SUB 0 T=
+   ref s" o_ref =" STR:COUNT-SUB 0 T=
+   s" without a pair an IRI object is a key match and an =" T-LABEL
+   qr store al PAIR-SQL {: wasr:str :}
+   wasr s" .p = ANY(" STR:COUNT-SUB 1 T=
+   wasr s" o_ref =" STR:COUNT-SUB 1 T=
+   s" a variable object keeps its two clauses" T-LABEL
+   s" SELECT ?m ?v WHERE { ?m <sized:weight> ?v }" {: qv:str :}
+   qv paired al PAIR-SQL qv store al PAIR-SQL T$=
+   s" a negated predicate keeps its clauses" T-LABEL
+   s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
+   qn paired al PAIR-SQL qn store al PAIR-SQL T$= ;
+
+: TEST-EMIT ( -- ) [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH ;
 
 TEST-EMIT
 

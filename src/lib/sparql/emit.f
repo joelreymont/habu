@@ -95,12 +95,16 @@
 \ within, `col = in(term)` against a term, JSONB `=` between terms. A maybe
 \ binding meets also where either is NULL, and the variable is then the
 \ first bound of the two. Each condition is written once, a volatile one
-\ (RAND, UUID, STRUUID) at each writing. A slot's column that may hold
-\ NULL is tested `IS NOT NULL` at the end of its WHERE or ON, unless an
-\ `=` of that WHERE or ON reads it (a meeting, an IN's `=`s, a constant,
-\ a key match, an equality a FILTER implies), since PostgreSQL would
-\ count the column's null fraction twice; a FILTER's own text is not
-\ read. The group's other FILTERs read the folded bindings. An
+\ (RAND, UUID, STRUUID) at each writing. A constant IRI predicate at a
+\ slot keyed on column k and a constant object at a column whose `pair` is
+\ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
+\ PostgreSQL estimates them from the pair's statistics, not as two
+\ independent clauses. A slot's column that may hold NULL is tested `IS
+\ NOT NULL` at the end of its WHERE or ON, unless an `=` of that WHERE or
+\ ON reads it (a meeting, an IN's `=`s, a constant, a key match, a pair
+\ match, an equality a FILTER implies), since PostgreSQL would count the
+\ column's null fraction twice; a FILTER's own text is not read. The
+\ group's other FILTERs read the folded bindings. An
 \ expression has two SQL forms, its term, JSONB, and its test, an SQL
 \ boolean; a FILTER and HAVING hold its test, all else its term. A
 \ comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
@@ -1198,7 +1202,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ The column's shape and no term, or KNOWN and the term's text.
 : SLOT-KIND ( slot -- n str )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} shape s" " ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} shape s" " ENDOF
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
@@ -1206,7 +1210,7 @@ defer EXISTS-SQL ( ^plan n -- )
 : +SLOT-SQL ( ^rel slot str -- )
    {: v:^ sl alias:str :}
    sl MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :}
+      column OF {: c:str shape:n k o r u:bool nn:bool :}
          v alias +SQL v s" ." +SQL v c +SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
@@ -1383,7 +1387,7 @@ defer EXISTS-SQL ( ^plan n -- )
 : OUTSIDE? ( ^plan n slot -- bool )
    {: plan list:n sl :}
    sl MATCH slot
-      column OF 2drop 2drop drop drop true ENDOF
+      column OF 2drop 2drop 2drop drop true ENDOF
       term OF {: t:str :} plan list t LISTED? 0= ENDOF
    ;MATCH ;
 
@@ -1421,7 +1425,7 @@ defer EXISTS-SQL ( ^plan n -- )
       plan plan TREE node NODE-A@ sl OUTSIDE? exit
    then
    sl MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :}
+      column OF {: c:str shape:n k o r u:bool nn:bool :}
          plan shape plan node NODE-KNOWN HOLDS?
          k MATCH nullable
             none OF ENDOF
@@ -1961,21 +1965,52 @@ STRUCTURE pruning DERIVE addr
 \ The column slot's key, none for a term slot.
 : SLOT-KEY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} k ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} k ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
+
+\ Whether the slot is a column keyed on column k.
+: KEYED-ON? ( slot str -- bool )
+   {: sl k:str :}
+   sl SLOT-KEY MATCH nullable
+      none OF false ENDOF
+      some OF {: key:^ :} key KEY-COL @ k STR:= ENDOF
+   ;MATCH ;
+
+\ The column slot's `pair`, none for a term slot.
+: SLOT-PAIR ( slot -- nullable<pair> )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} r ENDOF
+      term OF drop NULLABLE:NONE ENDOF
+   ;MATCH ;
+
+\ Whether slot q has a `pair` on the column slot p is keyed on.
+: PAIRED-ON? ( slot slot -- bool )
+   {: p q :}
+   q SLOT-PAIR MATCH nullable
+      none OF false ENDOF
+      some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
+   ;MATCH ;
+
+\ Appends the IRI's keys in the key's set, `E'<keys>'::<type>`.
+: +KEY-ARRAY ( ^plan n ^key ^rel -- )
+   {: plan node:n k:^ where:^ :}
+   plan k KEY-SET@ {: set:^ :}
+   where s" E'" +SQL
+   where set plan TREE node IRI$ KEYS$ +ESCAPED
+   where s" '::" +SQL where set KEY-SET-TYPE @ +SQL ;
+
+: +KEY-COL ( ^rel ^key str -- )
+   {: where:^ k:^ alias:str :}
+   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
 
 \ Appends to where that the key column holds one of the IRI's keys,
 \ `<alias>.<col> = ANY(E'<keys>'::<type>)`. Answers where's length up to
 \ the end of the column.
 : +KEY-MATCH ( ^plan n ^key str ^rel -- n )
    {: plan node:n k:^ alias:str where:^ :}
-   plan k KEY-SET@ {: set:^ :}
-   where alias +SQL where s" ." +SQL
-   where k KEY-COL @ +SQL where SQL-LEN
-   where s"  = ANY(E'" +SQL
-   where set plan TREE node IRI$ KEYS$ +ESCAPED
-   where s" '::" +SQL where set KEY-SET-TYPE @ +SQL where s" )" +SQL ;
+   where k alias +KEY-COL where SQL-LEN
+   where s"  = ANY(" +SQL plan node k where +KEY-ARRAY where s" )" +SQL ;
 
 \ Appends to where that the column slot holds none of the IRIs of the
 \ predicate !(...), `(col IN (...)) IS NOT TRUE`, nothing for none. A
@@ -2029,6 +2064,46 @@ STRUCTURE pruning DERIVE addr
    then
    plan node sl alias v +CONSTANT {: k:n :} plan where v k +HELD ;
 
+\ Appends the pair match of the predicate IRI's keys under key k and the
+\ object constant at slot sl.
+: +PAIR-MATCH ( ^plan n n ^key slot ^pair str ^rel -- )
+   {: plan pred:n obj:n k:^ sl r:^ alias:str v:^ :}
+   sl SLOT-KIND drop {: shape:n :}
+   r PAIR-CALL @ {: f:str :}
+   v f +SQL v s" (" +SQL v k alias +KEY-COL
+   v s" , " +SQL v sl alias +SLOT-SQL
+   v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
+   plan pred k v +KEY-ARRAY v s" , " +SQL
+   plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM v s" ))" +SQL ;
+
+\ Adds to where the pair match of the triple's predicate, keyed by k,
+\ and its object at slot sl, which drops a NULL of both columns.
+: +PAIR-AT ( ^plan n ^key slot str ^clause -- )
+   {: plan triple:n k:^ sl alias:str where:^ :}
+   plan TREE {: state :}
+   plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
+   x k alias +KEY-COL
+   sl SLOT-PAIR MATCH nullable
+      none OF ENDOF
+      some OF {: r:^ :}
+         plan state triple 1 PART state triple 2 PART k sl r alias v
+         +PAIR-MATCH
+      ENDOF
+   ;MATCH
+   plan where v x plan sl alias SLOT-SQL +STRICT ;
+
+\ Adds to where the triple's constant predicate and object, at the
+\ records' slots that PAIRED? pairs, as one condition.
+: +PAIRED ( ^plan n ^VEC:vector<n> str ^clause -- )
+   {: plan triple:n recs:^ alias:str where:^ :}
+   recs 0 VEC:AT @ {: r:n :}
+   plan r 1 RECORD-SLOT SLOT-KEY MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         plan triple k plan r 2 RECORD-SLOT alias where +PAIR-AT
+      ENDOF
+   ;MATCH ;
+
 \ A variable's occurrence of the slot under alias to occs; a constant a
 \ column holds, to where.
 : +SLOT ( ^plan n slot str ^VEC:vector<binding> ^clause -- )
@@ -2044,7 +2119,7 @@ STRUCTURE pruning DERIVE addr
 
 : SLOT-COL ( slot -- str )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} c ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} c ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
 
@@ -2161,20 +2236,40 @@ STRUCTURE pruning DERIVE addr
       then
    loop ;
 
-\ The slots from the first of the records, of one description source,
-\ for the triple under the alias: one where they read one column or term
-\ there, else their several columns.
+\ Whether the records read the triple's constant IRI predicate and constant
+\ object at one slot each, the object's paired on the predicate's key column.
+: PAIRED? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   state state triple 1 PART NODE-K N-IRI <> if false exit then
+   state state triple 2 PART VARIABLE? if false exit then
+   plan recs 1 DISTINCT-AT LEN 1 <> if false exit then
+   plan recs 2 DISTINCT-AT LEN 1 <> if false exit then
+   recs 0 VEC:AT @ {: r:n :}
+   plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT PAIRED-ON? ;
+
+\ The triple's part k for the records under the alias: one slot where
+\ they read one column or term there, else their several columns.
+: +PART-SQL ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
+      ^clause -- )
+   {: plan triple:n recs:^ k:n alias:str occs:^ where:^ :}
+   plan TREE triple k PART {: node:n :}
+   plan recs k DISTINCT-AT {: cols:^ :}
+   cols LEN 1 = if
+      plan node plan cols 0 VEC:AT @ k RECORD-SLOT alias occs where
+      +SLOT exit
+   then plan node cols k alias occs where +COLUMNS ;
+
+\ The triple's slots from part first on for the records, of one description
+\ source, under the alias. A paired predicate's condition is its object's.
 : SLOTS-SQL ( ^plan n ^VEC:vector<n> str ^VEC:vector<binding>
       ^clause n -- )
    {: plan triple:n recs:^ alias:str occs:^ where:^ first:n :}
-   plan TREE {: state :}
+   plan triple recs PAIRED? {: paired:bool :}
    3 first do
-      state triple i PART {: node:n :}
-      plan recs i DISTINCT-AT {: cols:^ :}
-      cols LEN 1 = if
-         plan node plan cols 0 VEC:AT @ i RECORD-SLOT alias occs where
-            +SLOT
-      else plan node cols i alias occs where +COLUMNS then
+      paired i 0<> and if
+         i 2 = if plan triple recs alias where +PAIRED then
+      else plan triple recs i alias occs where +PART-SQL then
    loop ;
 
 : +FROM ( ^rel ^source str -- )
@@ -2184,7 +2279,7 @@ STRUCTURE pruning DERIVE addr
 
 : SLOT-UNIQUE? ( slot -- bool )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} u ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} u ENDOF
       term OF drop false ENDOF
    ;MATCH ;
 
@@ -2302,16 +2397,8 @@ STRUCTURE pruning DERIVE addr
 \ The column slot's `only`, none for a term slot.
 : SLOT-ONLY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} o ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} o ENDOF
       term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
-\ Whether the slot is a column keyed on column k.
-: KEYED-ON? ( slot str -- bool )
-   {: sl k:str :}
-   sl SLOT-KEY MATCH nullable
-      none OF false ENDOF
-      some OF {: key:^ :} key KEY-COL @ k STR:= ENDOF
    ;MATCH ;
 
 \ Whether the slot's `only` is on column k and lists the node.
@@ -5033,7 +5120,7 @@ STRUCTURE pruning DERIVE addr
 : NULLABLE-ON? ( slot str -- bool )
    {: sl c:str :}
    sl MATCH slot
-      column OF {: col:str shape:n k o u:bool nn:bool :}
+      column OF {: col:str shape:n k o r u:bool nn:bool :}
          col c STR:= nn 0= and
       ENDOF
       term OF drop false ENDOF

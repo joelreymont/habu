@@ -37,8 +37,12 @@
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
 \ where the set of some entry of this slot lists i, the slot's value is in
-\ an entry whose set lists i; an IRI none of them lists says nothing. A
-\ description not in the format is the host's defect, rejected with
+\ an entry whose set lists i; an IRI none of them lists says nothing. An
+\ entry's optional `"pair": {"col": k, "call": f}`, f a SQL function
+\ name: in a row of `from`, f(k, c), c the entry's column, is an element
+\ of f(K, v) exactly where column k is one of K and c holds v, K an array
+\ of the type of a key set on k and v a native value of the entry's
+\ shape. A description not in the format is the host's defect, rejected with
 \ JSON:E-MEMBER at its place.
 \ STORAGE CLASS. CALLER-OWNED: the records live in the caller's arena; their
 \ spans lie there or borrow the description text, which outlives the store.
@@ -92,11 +96,13 @@ STRUCTURE key-set DERIVE addr
 \ set indexes the store's key sets.
 STRUCTURE key DERIVE addr FIELD col str FIELD set n ;STRUCTURE
 
+STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
+
 \ shape indexes the store's shapes.
 ENUM slot
    VARIANT column
       FIELD col str FIELD shape n FIELD key nullable<key>
-      FIELD only nullable<key>
+      FIELD only nullable<key> FIELD pair nullable<pair>
       FIELD unique bool FIELD notnull bool
    ;VARIANT
    VARIANT term FIELD text str ;VARIANT
@@ -104,7 +110,7 @@ ENUM slot
 
 : SLOT-NOTNULL? ( slot -- bool )
    MATCH slot
-      column OF {: c:str shape:n k o u:bool nn:bool :} nn ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool :} nn ENDOF
       term OF drop false ENDOF
    ;MATCH ;
 
@@ -170,6 +176,7 @@ STRUCTURE slot-members DERIVE addr
    FIELD cols option<JSON:value>
    FIELD key option<JSON:value>
    FIELD only option<JSON:value>
+   FIELD pair option<JSON:value>
    FIELD unique option<JSON:value>
    FIELD notnull option<JSON:value>
 ;STRUCTURE
@@ -199,6 +206,7 @@ STRUCTURE term-members DERIVE addr
    ABSENT k SLOT-MEMBERS-COLS !
    ABSENT k SLOT-MEMBERS-KEY !
    ABSENT k SLOT-MEMBERS-ONLY !
+   ABSENT k SLOT-MEMBERS-PAIR !
    ABSENT k SLOT-MEMBERS-UNIQUE !
    ABSENT k SLOT-MEMBERS-NOTNULL ! ;
 
@@ -617,6 +625,10 @@ STRUCTURE term-members DERIVE addr
 : REJECT-ONLY ( option<JSON:value> str -- ) {: m want:str :}
    m want s" remove `only`: it belongs on a column of `cols`" NO-MEMBER ;
 
+\ The `pair` m keeps, rejected at its value as want.
+: REJECT-PAIR ( option<JSON:value> str -- ) {: m want:str :}
+   m want s" remove `pair`: it belongs on a column of `cols`" NO-MEMBER ;
+
 : SLOT-MEMBER ( JSON:value JSON:value ^slot-members -- )
    {: name v k:^ :}
    name v s" col" k SLOT-MEMBERS-COL KEPT-AS? if exit then
@@ -625,6 +637,7 @@ STRUCTURE term-members DERIVE addr
    name v s" cols" k SLOT-MEMBERS-COLS KEPT-AS? if exit then
    name v s" key" k SLOT-MEMBERS-KEY KEPT-AS? if exit then
    name v s" only" k SLOT-MEMBERS-ONLY KEPT-AS? if exit then
+   name v s" pair" k SLOT-MEMBERS-PAIR KEPT-AS? if exit then
    name v s" unique" k SLOT-MEMBERS-UNIQUE KEPT-AS? if exit then
    name v s" notnull" k SLOT-MEMBERS-NOTNULL KEPT-AS? drop ;
 
@@ -675,6 +688,7 @@ STRUCTURE term-members DERIVE addr
    k SLOT-MEMBERS-COL @ BESIDE-COLS  k SLOT-MEMBERS-TERM @ BESIDE-COLS
    k SLOT-MEMBERS-KEY @ s" no `key` beside `cols`" REJECT-KEY
    k SLOT-MEMBERS-ONLY @ s" no `only` beside `cols`" REJECT-ONLY
+   k SLOT-MEMBERS-PAIR @ s" no `pair` beside `cols`" REJECT-PAIR
    k SLOT-MEMBERS-UNIQUE @ s" no `unique` beside `cols`"
    s" remove `unique`: it belongs on a column slot or a column of `cols`" NO-MEMBER
    k SLOT-MEMBERS-NOTNULL @ s" no `notnull` beside `cols`"
@@ -698,7 +712,9 @@ STRUCTURE term-members DERIVE addr
       JSON:REJECT
    then
    k SLOT-MEMBERS-ONLY @ s" no `only` outside a column of `cols`"
-   REJECT-ONLY ;
+   REJECT-ONLY
+   k SLOT-MEMBERS-PAIR @ s" no `pair` outside a column of `cols`"
+   REJECT-PAIR ;
 
 : KEY-SET-INDEX ( JSON:value ^store -- n ) {: v store:^ :}
    store STORE-KEYS @ {: sets:^ :}
@@ -720,6 +736,19 @@ STRUCTURE term-members DERIVE addr
    m MATCH option
      none OF NULLABLE:NONE ENDOF
      some OF store arena NEW-KEY NULLABLE:SOME ENDOF
+   ;MATCH ;
+
+: NEW-PAIR ( JSON:value ^ARENA:arena -- ^pair ) {: v arena :}
+   arena ARENA:ALLOCATOR [type] pair ALLOC:NEW {: row:^ :}
+   v s" col" arena STRING-MEMBER$ row PAIR-COL !
+   v s" call" arena STRING-MEMBER$ row PAIR-CALL !
+   row ;
+
+: READ-PAIR ( option<JSON:value> ^ARENA:arena -- nullable<pair> )
+   {: m arena :}
+   m MATCH option
+     none OF NULLABLE:NONE ENDOF
+     some OF arena NEW-PAIR NULLABLE:SOME ENDOF
    ;MATCH ;
 
 : READ-FLAG ( option<JSON:value> -- bool )
@@ -748,6 +777,7 @@ STRUCTURE term-members DERIVE addr
    k SLOT-MEMBERS-SHAPE @ m s" shape" KEPT store SHAPE-INDEX
    k SLOT-MEMBERS-KEY @ store arena READ-KEY
    k SLOT-MEMBERS-ONLY @ store arena READ-KEY
+   k SLOT-MEMBERS-PAIR @ arena READ-PAIR
    k SLOT-MEMBERS-UNIQUE @ READ-FLAG
    k SLOT-MEMBERS-NOTNULL @ READ-FLAG SLOT-COLUMN ;
 
@@ -862,7 +892,7 @@ STRUCTURE term-members DERIVE addr
 : INDEX-PREDICATE ( ^store n ^ARENA:arena -- )
    {: store:^ k:n arena :}
    store STORE-SOURCES @ k VEC:AT SOURCE-P @ MATCH slot
-      column OF 2drop 2drop drop drop store STORE-COLUMNS @ ENDOF
+      column OF 2drop 2drop 2drop drop store STORE-COLUMNS @ ENDOF
       term OF {: t:str :} store t arena TERM-RECORDS ENDOF
    ;MATCH VEC:PUSH k swap ! ;
 
