@@ -1296,7 +1296,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    {: socket:fd events:n deadline:n :}
    socket events deadline REMAINING AIO:WAIT-READY
    MATCH AIO:readiness
-      ready OF drop ENDOF
+      ready OF drop deadline REMAINING drop ENDOF
       timed-out OF deadline NO-DEADLINE = if E-EXEC else E-DEADLINE then throw ENDOF
       rejected OF drop E-EXEC throw ENDOF
    ;MATCH

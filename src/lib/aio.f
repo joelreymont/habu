@@ -33,6 +33,8 @@
 \ is still ahead. An event ends DONE ready, with the revents, each record on
 \ its descriptor's chain whose events it meets, or every one on an error or
 \ hang-up, moving each to its group's done list, and re-arms the rest's union.
+\ A record whose deadline fell inside the kernel wait, after it began and at
+\ or before it returned, is left on the chain though the event meets it.
 \ Then each record whose deadline has passed goes DONE timed-out, disarmed;
 \ and the wait goes round. The kernel wait's timeout is the only timer.
 \ GROUPS. A group's entry holds its ticket count, the task that holds it, that
@@ -723,11 +725,12 @@ TASK:+USER FLOOR n
       drop
    repeat ;
 
-\ The ms the kernel wait may take until the end n: -1 for END-NEVER, 0 once
-\ it has passed, else rounded up, at most $7FFFFFFF.
-: WAIT-MS ( n -- n ) {: end:n :}
+\ The ms the kernel wait may take from now until end, both mono-ns: -1 for
+\ END-NEVER, 0 once end has passed, else rounded up, at most $7FFFFFFF.
+: WAIT-MS ( n n -- n )
+   {: end:n now:n :}
    end END-NEVER = if -1 exit then
-   end mono-ns - {: left:n :}
+   end now - {: left:n :}
    left 0 <= if 0 exit then
    left NS-PER-MS 1 - + NS-PER-MS / $7FFFFFFF min ;
 
@@ -739,12 +742,21 @@ $18 constant EV-FAULT
    revents EV-FAULT and 0<> if true exit then
    r REC.EVENTS @ revents and 0<> ;
 
-\ A record of the chain the event took: it ends ready or goes back on the
-\ chain. Answers the next.
-: EV-ONE ( n n n -- n ) {: fd:n revents:n link:n :}
+\ Whether the record's armed deadline lies in the kernel wait from start to
+\ end, mono-ns.
+: LAPSED? ( ^n n n -- bool )
+   {: r:^ start:n end:n :}
+   r REC.HEAP-POS @ 0 < if false exit then
+   r REC.DEADLINE @ {: dl:n :}
+   dl start > dl end <= and ;
+
+\ A record of the chain the event took in the kernel wait from start to end:
+\ it ends ready or goes back on the chain. Answers the next.
+: EV-ONE ( n n n n n -- n )
+   {: fd:n revents:n link:n start:n end:n :}
    link REC-OF {: r:^ :}
    r REC.FD-NEXT @ {: nx:n :}
-   r revents EV-MEETS? if
+   r revents EV-MEETS? r start end LAPSED? 0= and if
       0 r REC.FD-NEXT !
       r REC.HEAP-POS @ 0 >= if r REC.DEADLINE @ FLOOR ! r H-REMOVE then
       r OUT-READY revents FINISH
@@ -756,18 +768,27 @@ $18 constant EV-FAULT
 
 \ The one-shot fired, so the records left are armed again. An id with no chain
 \ is dropped.
-: EV-TAKE ( n n -- ) {: id:n revents:n :}
+: EV-TAKE ( n n n n -- )
+   {: id:n revents:n start:n end:n :}
    id 1 - {: fd:n :}
    fd FD-HEAD {: first:n :}
    first 0= if exit then
    0 fd FD-SLOT !
-   first begin dup 0<> while fd revents rot EV-ONE repeat drop
+   first begin dup 0<> while
+      fd revents rot start end EV-ONE
+   repeat drop
    fd FD-HEAD 0<> if fd CHAIN-REARM then ;
 
-\ Answers whether the queue's wake was among the n events.
-: EVENTS-TAKE ( n -- bool )
-   false swap 0 ?do
-      i EV-ID dup 0= if drop drop true else i EV-REVENTS EV-TAKE then
+\ Answers whether the queue's wake was among the n events of the kernel wait
+\ from start to end.
+: EVENTS-TAKE ( n n n -- bool )
+   {: count:n start:n end:n :}
+   false count 0 ?do
+      i EV-ID dup 0= if
+         drop drop true
+      else
+         i EV-REVENTS start end EV-TAKE
+      then
    loop ;
 
 \ Ends the earliest deadline if it has passed, answering whether it did.
@@ -787,9 +808,12 @@ $18 constant EV-FAULT
 : WAIT-PASS ( -- )
    TASK:QUEUE drop fence
    0 TASK:HALT-UNWIND
-   SLEEP-END WAIT-MS Q-WAIT
+   mono-ns {: start:n :}
+   SLEEP-END start WAIT-MS {: ms:n :}
+   ms Q-WAIT {: count:n :}
+   mono-ns {: end:n :}
    ADOPT-HELD
-   EVENTS-TAKE
+   count start end EVENTS-TAKE
    EXPIRE
    if 0 TASK:HALT-UNWIND then ;
 
