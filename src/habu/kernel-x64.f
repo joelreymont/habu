@@ -812,14 +812,17 @@ private
    NR-GETTIMEOFDAY SYS,  TIME-CHECK,
    RAX 0 GTOD ASM-SINK ENC-MOV-RM  0 G-PUSH ;
 
-\ RAX receives the named import's address from this run's GOT.
-\ The read-write segment starts the text's size past the image base.
-: LIBC-ENTRY, ( str -- )
+\ RAX receives the named import's address from this run's GOT; it enters as the
+\ text address RBASE-CELL holds. The read-write segment starts the text's size
+\ past the image base.
+: GOT-ENTRY, ( str -- )
    ELF:IMPORT-ROW ELF:SLOT-OFF {: slot:n :}
-   RAX DATA-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX LINUX-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
    RAX RAX LINUX-LAYOUT:IMAGE-TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-ADD-RM
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM ;
+
+: LIBC-ENTRY, ( str -- )
+   RAX DATA-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM  GOT-ENTRY, ;
 
 public
 
@@ -857,16 +860,23 @@ public
 
 private
 
+16 constant TIMESPEC-BYTES           \ seconds, then nanoseconds
+
 \ ( -- ns ) CLOCK_MONOTONIC, the timers' clock, by libc's clock_gettime, which
 \ reads the vDSO, no system call. It answers an int, so eax alone is tested.
+\ No rbp: the profiler's sampler runs it with rbp zeroed, so the GOT comes
+\ through the main DATA and the timespec sits on the machine stack.
 : MONO-ROW ( -- )
-   s" clock_gettime" LIBC-ENTRY,
-   RDI CLOCK-MONOTONIC IMM32,  RSI 0 GTOD ASM-SINK ENC-LEA
+   RAX SHARED-DATA,  RAX RAX RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   s" clock_gettime" GOT-ENTRY,
+   RSP TIMESPEC-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+   RDI CLOCK-MONOTONIC IMM32,  RSI RSP ASM-SINK ENC-MOV-RR
    C-CALL,
    RAX R64>N >R32 RAX R64>N >R32 ASM-SINK ENC-MOV32-RR  TIME-CHECK,
-   RAX 0 GTOD ASM-SINK ENC-MOV-RM
+   RAX RSP 0 MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX NS-PER-S >IMM32 ASM-SINK ENC-IMUL-RRI32
-   RAX CELL GTOD ASM-SINK ENC-ADD-RM
+   RAX RSP CELL MEM-OFF ASM-SINK ENC-ADD-RM
+   RSP TIMESPEC-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
    0 G-PUSH ;
 
 \ 4096 is Linux's PATH_MAX: the most realpath writes at RP-BUF, its NUL included.
