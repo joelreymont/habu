@@ -11,8 +11,10 @@
 \ so EMIT-PATCH leaves it alone; one its field cannot reach throws
 \ E-A64EMIT-REACH.
 \
-\ A data address is three words, `movz lsl32`, `movk lsl16`, `movk`, every one
-\ emitted so the publisher can rewrite it in place. A code address is `adrp`
+\ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
+\ AAPCS64 Linux and its offset from data-base is in [0, LINUX-LAYOUT:DATA-LOW),
+\ else three, `movz lsl32`, `movk lsl16`, `movk`; every one is emitted so the
+\ publisher can rewrite it in place. A code address is `adrp`
 \ and `add` relative to where the code runs, `adrp d, 0; add d, d, 0` until
 \ PATCH writes it for a placed emission or the link for any other. A data
 \ address's row carries the origin ADDR-DATA takes, a code address's -1. A
@@ -200,13 +202,20 @@ variable HELD                         \ nonzero while x29 holds the index
    add if SP SP lo ENC-ADDI buf W32+ exit then
    SP SP lo ENC-SUBI buf W32+ ;
 
-\ Three halves, high first. Every data address a target holds is below 2^48:
-\ the DATA window, 2^38 bytes at $80000000 on Linux and 2^40 at $44000000000
-\ on macOS, and a build's space, which lies inside hb's window.
+\ Every data address a target holds is below 2^48: DATA, a build's space included,
+\ is 2^38 bytes at $80000000 on Linux and 2^40 at $44000000000 on macOS.
 : DATA-CHAIN ( n n -- ) {: v:n r:n :}
    r v 2 HALF 2 MOVZHW W
    r v 1 HALF 1 MOVKHW W
    r v 0 HALF 0 MOVKHW W ;
+
+: LOW-CHAIN ( n n -- ) {: v:n r:n :}
+   r v 1 HALF 1 MOVZHW W
+   r v 0 HALF 0 MOVKHW W ;
+
+: LOW-DATA? ( n -- bool ) {: v:n :}
+   EMIT-ABI CTARGET-ABI:AAPCS64-LINUX CTARGET-ABI:EQ 0= if false exit then
+   v EMIT-LOW-DATA? ;
 
 \ The return stack: x16 its depth, x17 the address of slot x16.
 : RDEPTH ( -- ) TMP XREG-RBASE RSP-CELL ENC-LDR W ;
@@ -288,6 +297,7 @@ variable HELD                         \ nonzero while x29 holds the index
 : ADDR-DATA ( n n vreg -- )
    {: v:n o:n d:vreg :}
    HERE-OFF NEMIT:ADDR-DATA v o PEND+
+   v LOW-DATA? if v d REG LOW-CHAIN exit then
    v d REG DATA-CHAIN ;
 
 : ADDR-CODE ( n vreg -- )

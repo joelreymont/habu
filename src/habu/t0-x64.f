@@ -52,7 +52,6 @@
 require src/lib/error.f
 require src/lib/vector.f
 require src/habu/layout.f
-require src/os/linux/layout.f
 require src/habu/stack-abi.f
 require src/arch/x86-64/asm.f
 require src/compiler/target.f
@@ -67,8 +66,6 @@ package COMP
 package X86-64
 using X64ASM
 using PLACE
-
-EXPORT BOOT:data-base
 
 8 constant NVREG
 
@@ -145,13 +142,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : LIT-R ( n r64 -- ) SINK LIT-IN ;
 
-\ The site loads 0 until its value is written. A build's data has one offset from
-\ data-base on every host, and below DATA-LOW its address fits `mov r32, imm32`.
+\ The site loads 0 until its value is written; a code address, or a low data
+\ address, fits `mov r32, imm32`.
 : ADDR ( n n vreg n -- )
    {: v:n o:n d:vreg kind:n :}
    PLACE:HERE-OFF kind v o PLACE:PEND+
-   v data-base PTR>N - {: off:n :}
-   kind NEMIT:ADDR-CODE =  off 0 >= off LINUX-LAYOUT:DATA-LOW < and  or if
+   kind NEMIT:ADDR-CODE =  v EMIT-LOW-DATA?  or if
       d REG X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 SINK X64ASM:ENC-MOV32-RI32 exit
    then
    d REG 0 X64ASM:>IMM64 SINK X64ASM:ENC-MOV-RI64 ;

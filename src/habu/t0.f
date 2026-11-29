@@ -35,7 +35,6 @@ require src/arch/wasm/leb.f
 
 package COMP
 
-EXPORT BOOT:data-base
 EXPORT CHECK:BODY-ARM
 EXPORT CHECK:DISARMER
 EXPORT CHECK:IMM-HELP
@@ -2607,10 +2606,6 @@ EXPORT CHECKER-TAPE:DISARM
 \ INTERN:STRING finds before it adds, so a string gets one address in both
 \ routines, though each walk interns it.
 
-\ The machine this engine runs on, the one src/compiler/native/publish.f
-\ TARGET-CK requires of every emission.
-: HOST-ARCH ( -- CTARGET:arch ) NABI:BINDING CBIND:TARGET@ CTARGET:ARCH@ ;
-
 : SHADOW-ARCH ( -- CTARGET:arch ) NSHADOW:BINDING CBIND:TARGET@ CTARGET:ARCH@ ;
 
 \ A `does>` definer's copy enters at its clause.
@@ -2629,7 +2624,7 @@ EXPORT CHECKER-TAPE:DISARM
    NSHADOW:OPEN? 0= if drop exit then
    NSHADOW:NATIVE? if drop exit then
    SHADOW-ARCH EMIT-PROVIDED? 0= if drop exit then
-   SHADOW-ARCH EMIT-SELECT
+   NSHADOW:BINDING CBIND:TARGET@ EMIT-SELECT
    execute
    EMIT-SEAL
    SHADOW-TAKE
@@ -2665,7 +2660,7 @@ EXPORT CHECKER-TAPE:DISARM
    ;MATCH ;
 
 : HOSTED ( [ -- ] -- )
-   HOST-ARCH EMIT-SELECT
+   NABI:BINDING CBIND:TARGET@ EMIT-SELECT
    execute
    NSHADOW:OPEN? if EMIT-SEAL-UNPLACED HOST-TAKE NEMIT:CLEAR then
    NPUB:NEXT-SLOT EMIT-PLACE EMIT-SEAL

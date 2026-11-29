@@ -8,11 +8,15 @@
 
 require src/lib/error.f
 require src/lib/type/deftype.f
+require src/habu/layout.f
+require src/os/linux/layout.f
 require src/compiler/target.f
 require src/compiler/native/emission.f
 require src/compiler/native/callback-stub.f
 
 package COMP
+
+EXPORT BOOT:data-base
 
 -9590 constant E-FIRST
 -9599 constant E-LAST
@@ -84,8 +88,12 @@ ARCHES TYPED-BUFFER INSTALLED bool
 variable CUR
 -1 CUR !
 TYPED-VARIABLE CUR-ARCH CTARGET:arch
+TYPED-VARIABLE CUR-ABI CTARGET:abi
 
 : EMIT-SELECTED ( -- n ) CUR @ ;
+
+\ The ABI of the binding EMIT-SELECT selected the emission for.
+: EMIT-ABI ( -- CTARGET:abi ) CUR-ABI @ ;
 
 \ ---- the rows ----------------------------------------------------------------
 \ THE ROWS. EMIT-CALL-ROW+ files a call or tail site ( at kind target loc ),
@@ -313,6 +321,12 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
    dup CACHE-DROP  CUR @ EMIT-ADDR-DATA-XT @ execute ;
 : EMIT-ADDR-CODE ( n vreg -- )
    dup CACHE-DROP  CUR @ EMIT-ADDR-CODE-XT @ execute ;
+
+\ A target holds a build's data no further above its data-base than this process
+\ does, so on a Linux target an address this admits lies below 4 GiB.
+: EMIT-LOW-DATA? ( n -- bool )
+   data-base PTR>N - {: off:n :}
+   off 0 >=  off LINUX-LAYOUT:DATA-LOW <  and ;
 
 \ The address of quotation unit n, which EMIT-QUOT-OPEN begins later.
 : EMIT-ADDR-QUOT ( n vreg -- )
@@ -634,12 +648,14 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
 : EMIT-PROVIDED? ( CTARGET:arch -- bool ) ARCH>INDEX INSTALLED @ ;
 
-: EMIT-SELECT ( CTARGET:arch -- )
-   {: a:CTARGET:arch :}
+: EMIT-SELECT ( CTARGET:contract -- )
+   {: c:CTARGET:contract :}
+   c CTARGET:ARCH@ {: a:CTARGET:arch :}
    a ARCH>INDEX {: k:n :}
    k INSTALLED @ 0= if E-T0-TARGET throw then
    k CUR !
-   a CUR-ARCH ! ;
+   a CUR-ARCH !
+   c CTARGET:ABI@ CUR-ABI ! ;
 
 \ ---- sealing -----------------------------------------------------------------
 \ A placed seal patches addresses as EMIT-PLACE's address plus the unit's

@@ -24,14 +24,19 @@ private
 : W32! ( n ^u8 -- ) {: w:n p:^ :}
    w p c!  w 8 rshift p 1+ c!  w 16 rshift p 2 + c!  w 24 rshift p 3 + c! ;
 
+\ The hw field of the chain's first word, its MOVZ: the shift of that word's
+\ half in units of 16 bits.
+: FIRST-HW ( ^u8 -- n ) W32@ 21 rshift 3 and ;
+
 public
 
-\ Write val, below 2^48, into the chain at p: MOVZ lsl32; MOVK lsl16; MOVK lsl0
-\ in one register, never x20, the base private to each task.
+\ Write val into the chain at p, one register, never x20, the task base: first-word
+\ hw 1 is MOVZ lsl16; MOVK, val below 2^32; hw 2 is MOVZ lsl32; MOVK lsl16; MOVK.
 : SET-CHAIN-VALUE ( n ^u8 -- ) {: val:n p:^ :}
-   3 0 ?do
+   p FIRST-HW {: top:n :}
+   top 1+ 0 ?do
       p i 4 * + W32@ ADDR-OPC-MASK and
-      val 2 i - 16 * rshift ADDR-IMM-MASK and ADDR-RD-BITS lshift or
+      val top i - 16 * rshift ADDR-IMM-MASK and ADDR-RD-BITS lshift or
       p i 4 * + W32!
    loop ;
 ;package
