@@ -299,11 +299,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    sql $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
    sql $ s" .*, " STR:COUNT-SUB n T=
    sql $ s" .v0 = u." STR:COUNT-SUB n T=
+   sql $ s"  CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
-\ The query answers the expected document and its statement opens with
-\ one materialized CTE, which each of n arms reads whole and meets on its
-\ column v0.
+\ The query answers the expected document through one materialized CTE,
+\ which each of n arms, one of VALUES rows, reads whole and meets on v0.
 : HOISTED ( str n str -- ) [: HOISTED-IN ;] ARENA:WITH ;
 
 : UNHOISTED-IN ( str str str ^ARENA:arena -- )
@@ -315,10 +315,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ;MATCH {: end:n :}
    end sql $ STR:LEN < TTRUE
    sql $ STR:DATA end >str t STR:CONTAINS? TFALSE
+   sql $ t STR:COUNT-SUB 1 T=
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
-\ The query answers the expected document and its statement's WITH list,
-\ the text before its first `) SELECT `, does not name t.
+\ The query answers the expected document and its statement names t once,
+\ past its WITH list: the text before its first `) SELECT `.
 : UNHOISTED ( str str str -- ) [: UNHOISTED-IN ;] ARENA:WITH ;
 
 : ALIKE-IN ( str str str ^ARENA:arena -- )
@@ -735,19 +736,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['o','l']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}},{'o':{'type':'uri','value':'urn:test:10'},'l':{'type':'literal','value':'Machine'}}]}}"
    ALONE ;
 
-\ A union whose variable the solutions so far bind always joins them one
-\ arm per FROM item and meet, each arm reading them from one
-\ materialized CTE.
+\ A union the solutions so far bind a variable of always joins them from
+\ one materialized CTE, an arm per FROM item and meet.
 : DRIVEN ( -- )
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   s" .*, " s"  IN (SELECT " LATHE ALONE
-   s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
    5 LATHE HOISTED
-   s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   s"  CROSS JOIN LATERAL (VALUES " LATHE ONCE
-   \ The second union's node branches meet ?s on node's id in one arm,
-   \ each row's ok opening with its test of the first's ?p by its
-   \ constant.
+   \ The second union's node branches are one arm on node's id, each
+   \ row's ok opening with its test of the first's ?p.
    s" SELECT ?o ?w WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o . ?s ?p ?w }"
    s" (E'" 2
    s" {'head':{'vars':['o','w']},'results':{'bindings':[{'o':{'type':'literal','value':'Lathe'},'w':{'type':'literal','value':'Lathe'}},{'o':{'type':'uri','value':'urn:test:10'},'w':{'type':'uri','value':'urn:test:10'}},{'o':{'type':'uri','value':'urn:test:2'},'w':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
@@ -777,8 +772,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
    s" .label = sparql_test.string($1)" 1 LATHE TIMES
-   s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
-   s" .label = sparql_test.string($3)" LATHE ONCE
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
    s" .label = sparql_test.string($3)" LATHE UNHOISTED
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s rdfs:label 'Lathe' ; a t:10 ; t:31 2 . ?x rdfs:label 'Mill' . ?s ?p ?o . ?s ?q ?r . ?x ?t ?u . ?x ?v ?w }"
@@ -821,9 +814,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l','w']},'results':{'bindings':[{'l':{'type':'literal','value':'Spindle'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'l':{'type':'literal','value':'Bolt'},'w':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
    EXPECT ;
 
-\ A column that may hold NULL is tested IS NOT NULL once, unless a
-\ join's `=` reads it: edge's o and mark's s here, in a union's branch
-\ too, a branch's column an arm meets the CTE on, and a label read twice.
+\ A column that may hold NULL is tested IS NOT NULL once, unless a join's
+\ `=` reads it, a union branch's, an arm's meet and a twice-read label too.
 : NULL-TESTS ( -- )
    s" SELECT ?x ?m ?y WHERE { ?x t:20 ?m . GRAPH t:7 { ?m t:23 ?y } }"
    s" t1.o = t2.s" s" t1.o IS NOT NULL"
