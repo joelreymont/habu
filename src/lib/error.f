@@ -249,9 +249,9 @@ require src/os/env-base.f
 \ -9231 unassigned: a FUNCTION: symbol that is missing is E-FFI-DLSYM.
 \ -9235 unassigned: src/lib/net/curl.f grows its transfer records.
 
-\ HMAC and RS256 over libcrypto (package CRYPTO): -9270..-9279, declared at
-\ this file's end.
-\ -9271..-9274 unassigned.
+\ HMAC, RS256 and AES-256-GCM over libcrypto (package CRYPTO): -9270..-9279,
+\ declared at this file's end.
+\ -9274 and -9276 unassigned.
 -9270 constant E-CRYPTO-FIRST
 -9279 constant E-CRYPTO-LAST
 
@@ -788,6 +788,9 @@ generates: FAULT ( -- n )
 -9233 s" libcurl answered a call with a result it cannot give, or a capture that is not whole" ERROR:FAULT E-CURL-RESULT
 -9234 s" a curl argument out of range, a header holding CR or LF, or a record index outside the table" ERROR:CODE E-CURL-OPERAND
 -9270 s" a span the operation cannot accept, or an RS256 word run while one runs on the same task" ERROR:CODE E-CRYPTO-OPERAND
+-9271 s" an AES-256-GCM key that is not 32 bytes" ERROR:CODE E-CRYPTO-CIPHER-KEY
+-9272 s" a sealed value shorter than its nonce and tag, or whose tag does not check under the key and additional data" ERROR:CODE E-CRYPTO-OPEN
+-9273 s" libcrypto failed an AES-256-GCM step: the random nonce, the context or a cipher call" ERROR:FAULT E-CRYPTO-CIPHER
 -9275 s" libcrypto rejected the keyed hash, or answered a digest of the wrong width" ERROR:FAULT E-CRYPTO-MAC
 -9277 s" an RS256 key whose encoding, import or validation was rejected" ERROR:CODE E-CRYPTO-KEY
 -9278 s" RS256 verification setup or operation failed" ERROR:FAULT E-CRYPTO-VERIFY

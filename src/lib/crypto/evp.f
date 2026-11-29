@@ -1,11 +1,18 @@
-\ crypto/evp.f - HMAC-SHA-256 and RS256 over OpenSSL 3's libcrypto. No key
-\ management: rotation, storage format, JWS serialization and key selection
-\ belong above it. A word that makes bytes appends them to the caller's
-\ vector; on failure COUNT is what it was and earlier bytes stay.
+\ crypto/evp.f - HMAC-SHA-256, RS256 and AES-256-GCM over OpenSSL 3's
+\ libcrypto. No key management: rotation, storage format, JWS serialization
+\ and key selection belong above it. A word that makes bytes appends them to
+\ the caller's vector; on failure COUNT is what it was and earlier bytes stay.
+\ SEAL appends a fresh random 12-byte nonce, the ciphertext, as long as the
+\ text, and the 16-byte tag. OPEN appends the text only when that tag checks
+\ under the key and the additional data: a changed byte of nonce, ciphertext,
+\ tag or additional data, or another key, throws E-OPEN and appends nothing.
+\ One key takes at most 2^32 random nonces (NIST SP 800-38D 8.3).
 \ STORAGE CLASS. TASK-LOCAL: each task's RS256 signer record is a TASK:+USER
-\ row; its out-parameter bytes, the MAC and the signature are TASK:+USERS u8
-\ rows, written there and then appended, so an input may lie in the vector.
-\ Input spans are borrowed per call and nothing is kept between calls.
+\ row; its out-parameter bytes, the MAC, the signature, the nonce and the tag
+\ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
+\ its text into room the vector makes at once, keeping a moved input's place,
+\ so an input may lie in the vector. Input spans are borrowed per call and
+\ nothing is kept between calls.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/string.f
@@ -22,6 +29,9 @@ E-CRYPTO-MAC constant E-MAC
 E-CRYPTO-KEY constant E-KEY
 E-CRYPTO-VERIFY constant E-VERIFY
 E-CRYPTO-SIGN constant E-SIGN
+E-CRYPTO-CIPHER-KEY constant E-CIPHER-KEY
+E-CRYPTO-OPEN constant E-OPEN
+E-CRYPTO-CIPHER constant E-CIPHER
 
 $20 constant MAC-BYTES                    \ HMAC-SHA-256
 $800 constant RS256-MAX-BYTES             \ RSA 16384-bit signature
@@ -534,6 +544,113 @@ CAST: RS>BYTES ( n -- ^u8 )
    k msg RS-SIGN-INTO
    SIG-BUF k >str v VEC:APPEND ;
 
+\ AES-256-GCM (NIST SP 800-38D). EVP_CipherInit_ex's last input is 1 to
+\ encrypt, 0 to decrypt; an update with input 2 zero takes additional data.
+FUNCTION: AES-256-GCM EVP_aes_256_gcm ( -- n ) ;FUNCTION
+FUNCTION: CIPHER-CTX-NEW EVP_CIPHER_CTX_new ( -- n ) ;FUNCTION
+FUNCTION: CIPHER-CTX-FREE EVP_CIPHER_CTX_free ( n -- ) ;FUNCTION
+FUNCTION: CIPHER-INIT EVP_CipherInit_ex ( n n n ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: CIPHER-AAD EVP_CipherUpdate ( n n ^u8 str -- i32 ) ;FUNCTION
+FUNCTION: CIPHER-UPDATE EVP_CipherUpdate ( n ^u8 ^u8 str -- i32 ) ;FUNCTION
+FUNCTION: CIPHER-FINAL EVP_CipherFinal_ex ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CIPHER-CTRL EVP_CIPHER_CTX_ctrl ( n n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: RANDOM-BYTES RAND_bytes ( ^u8 n -- i32 ) ;FUNCTION
+
+$20 constant AES-KEY-BYTES
+$0C constant NONCE-BYTES                  \ GCM's 96-bit IV, libcrypto's default length
+$10 constant TAG-BYTES
+1 constant ENCRYPT
+0 constant DECRYPT
+\ evp.h's EVP_CTRL_AEAD_GET_TAG and EVP_CTRL_AEAD_SET_TAG:
+\ https://github.com/openssl/openssl/blob/openssl-3.0/include/openssl/evp.h
+$10 constant GET-TAG
+$11 constant SET-TAG
+
+NONCE-BYTES TASK:+USERS NONCE-ROW u8
+TAG-BYTES TASK:+USERS TAG-ROW u8
+\ C stores the bytes an update wrote here, a C int.
+8 TASK:+USERS CIPHER-LEN-ROW u8
+
+: NONCE-BUF ( -- ^u8 ) 0 NONCE-ROW ;
+: TAG-BUF ( -- ^u8 ) 0 TAG-ROW ;
+: CIPHER-LEN-BUF ( -- ^u8 ) 0 CIPHER-LEN-ROW ;
+
+: CIPHER-OK ( n -- )
+   OSSL-OK <> if E-CIPHER throw then ;
+
+\ The last call wrote n bytes.
+: WROTE ( n -- )
+   CIPHER-LEN-BUF LE:U32@ <> if E-CIPHER throw then ;
+
+: AES-KEY ( str -- )
+   STR:LEN AES-KEY-BYTES <> if E-CIPHER-KEY throw then ;
+
+\ Key, nonce and additional data into the context, before the vector grows:
+\ any of them may lie in it.
+: CIPHER-START ( n str ^u8 str n -- )
+   {: ctx:n key:str nonce aad:str enc:n :}
+   ctx AES-256-GCM 0 key STR:DATA nonce enc CIPHER-INIT CIPHER-OK
+   ctx 0 CIPHER-LEN-BUF aad CIPHER-AAD CIPHER-OK ;
+
+\ The bytes through the cipher, appended into room made for them.
+: CIPHER-TEXT ( n str ^VEC:vector<u8> -- )
+   {: ctx:n src:str v:^ :}
+   v src STR:LEN VEC:EXTEND SPAN:$ STR:DATA {: dst :}
+   ctx dst CIPHER-LEN-BUF src CIPHER-UPDATE CIPHER-OK
+   src STR:LEN WROTE ;
+
+\ Whether the final call took, writing no bytes; for decryption it checks the
+\ tag. TAG-BUF stands for the block of room the call may use.
+: CIPHER-END? ( n -- bool )
+   TAG-BUF CIPHER-LEN-BUF CIPHER-FINAL OSSL-OK =
+   dup if 0 WROTE then ;
+
+\ The body runs on a fresh cipher context, freed whatever the body does; a
+\ throw cuts the vector back to its count, zeroing what the body wrote.
+: CIPHER-APPEND ( ^VEC:vector<u8> [ n -- ] -- )
+   {: v:^ body :}
+   v VEC:COUNT {: old:n :}
+   0 CIPHER-CTX-FREE                      \ resolves the destructor before a context exists
+   CIPHER-CTX-NEW {: ctx:n :}
+   ctx 0= if E-CIPHER throw then
+   [: ctx body execute ;] catch {: rc:n :}
+   ctx CIPHER-CTX-FREE
+   rc 0<> if v old VEC:RESIZE rc throw then ;
+
+\ Room for nonce, ciphertext and tag is made at once, so the block moves at
+\ most once, keeping the text where it moved to.
+: SEAL-RUN ( n str str str str ^VEC:vector<u8> -- )
+   {: ctx:n key:str nonce:str aad:str text:str v:^ :}
+   ctx key nonce STR:DATA aad ENCRYPT CIPHER-START
+   v  v VEC:COUNT NONCE-BYTES + text STR:LEN + TAG-BYTES +
+   text STR:DATA VEC:MAKE-ROOM text STR:LEN >str {: src:str :}
+   nonce v VEC:APPEND
+   ctx src v CIPHER-TEXT
+   ctx CIPHER-END? 0= if E-CIPHER throw then
+   ctx GET-TAG TAG-BYTES TAG-BUF CIPHER-CTRL CIPHER-OK
+   TAG-BUF TAG-BYTES >str v VEC:APPEND ;
+
+\ SEAL under the 12-byte nonce given, which must never seal twice under one key.
+: SEAL-AT ( str str str str ^VEC:vector<u8> -- )
+   {: key:str nonce:str aad:str text:str v:^ :}
+   key AES-KEY
+   nonce STR:LEN NONCE-BYTES <> if E-OPERAND throw then
+   aad STR:LEN SPAN-LEN  text STR:LEN SPAN-LEN
+   v [: key nonce aad text v SEAL-RUN ;] CIPHER-APPEND ;
+
+\ The tag goes into the context before the vector grows; the plaintext is
+\ appended, and the final call's tag check decides whether it stays.
+: OPEN-RUN ( n str str str ^VEC:vector<u8> -- )
+   {: ctx:n key:str aad:str sealed:str v:^ :}
+   ctx key sealed STR:DATA aad DECRYPT CIPHER-START
+   sealed STR:LEN NONCE-BYTES - TAG-BYTES - {: len:n :}
+   ctx SET-TAG TAG-BYTES sealed STR:DATA NONCE-BYTES + len +
+   CIPHER-CTRL CIPHER-OK
+   v  v VEC:COUNT len +  sealed STR:DATA VEC:MAKE-ROOM
+   NONCE-BYTES + len >str {: src:str :}
+   ctx src v CIPHER-TEXT
+   ctx CIPHER-END? 0= if E-OPEN throw then ;
+
 public
 
 \ HMAC-SHA-256 of the message under the key, MAC-BYTES appended. The key may
@@ -565,5 +682,20 @@ public
    RS-OPEN
    msg v
    [: RS-SIGN-RUN ;] [: RS-CLOSE ;] finally ;
+
+\ The text sealed under a 32-byte key and the additional data, appended as
+\ nonce, ciphertext and tag.
+: SEAL ( str str str ^VEC:vector<u8> -- )
+   {: key:str aad:str text:str v:^ :}
+   NONCE-BUF NONCE-BYTES RANDOM-BYTES CIPHER-OK
+   key NONCE-BUF NONCE-BYTES >str aad text v SEAL-AT ;
+
+\ The text of a value SEAL made under the key and the same additional data,
+\ appended.
+: OPEN ( str str str ^VEC:vector<u8> -- )
+   {: key:str aad:str sealed:str v:^ :}
+   key AES-KEY  aad STR:LEN SPAN-LEN  sealed STR:LEN SPAN-LEN
+   sealed STR:LEN NONCE-BYTES TAG-BYTES + < if E-OPEN throw then
+   v [: key aad sealed v OPEN-RUN ;] CIPHER-APPEND ;
 
 ;package

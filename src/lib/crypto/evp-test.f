@@ -1,8 +1,10 @@
 \ evp-test.f - focused tests for src/lib/crypto/evp.f against published vectors.
 \ Run: bin/hb --load src/lib/crypto/evp-test.f
-\ HMAC-SHA-256: RFC 4231 cases 1 to 4. RS256: RFC 7515 appendix A.2. Each
-\ signature and MAC appends to a vector the case makes on the heap allocator
-\ and deletes.
+\ HMAC-SHA-256: RFC 4231 cases 1 to 4. RS256: RFC 7515 appendix A.2.
+\ AES-256-GCM: Test Cases 13 to 16 of McGrew and Viega's GCM specification,
+\ which NIST SP 800-38D adopts, the AES-256 cases with a 96-bit IV. Each
+\ signature, MAC and sealed value appends to a vector the case makes on the
+\ heap allocator and deletes.
 
 require src/lib/test/assert.f
 require src/lib/prelude.f
@@ -18,6 +20,14 @@ require src/lib/base64.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/ffi-abi.f
+
+\ White-box: reopens CRYPTO for SEAL-AT, SEAL under the nonce a vector fixes.
+package CRYPTO
+
+: CRYPTO-TEST:SEAL-AT ( str str str str ^VEC:vector<u8> -- )
+   SEAL-AT ;
+
+;package
 
 package CRYPTO-TEST
 
@@ -997,6 +1007,205 @@ create RSA-LARGE-E 9 allot
       RSA-LARGE-SIG 512 >str CRYPTO:RS256-VERIFY? drop ;]
    CRYPTO:E-KEY TTHROWSQ ;
 
+
+\ AES-256-GCM. A sealed value is the IV, then C, then T, as SEAL writes them.
+
+$20 constant GCM-KEY-CAP
+$0C constant GCM-NONCE-CAP
+$20 constant GCM-AAD-CAP
+$40 constant GCM-TEXT-CAP
+$5C constant GCM-SEALED-CAP               \ nonce, the longest text and tag
+create GCM-KEY-BUF GCM-KEY-CAP allot
+create GCM-NONCE-BUF GCM-NONCE-CAP allot
+create GCM-AAD-BUF GCM-AAD-CAP allot
+create GCM-TEXT-BUF GCM-TEXT-CAP allot
+create GCM-WANT-BUF GCM-SEALED-CAP allot
+create GCM-TAMPER-BUF GCM-SEALED-CAP allot
+variable GCM-KEY-N
+variable GCM-NONCE-N
+variable GCM-AAD-N
+variable GCM-TEXT-N
+variable GCM-WANT-N
+
+: GCM-KEY$ ( -- str )    GCM-KEY-BUF GCM-KEY-N @ >str ;
+: GCM-NONCE$ ( -- str )  GCM-NONCE-BUF GCM-NONCE-N @ >str ;
+: GCM-AAD$ ( -- str )    GCM-AAD-BUF GCM-AAD-N @ >str ;
+: GCM-TEXT$ ( -- str )   GCM-TEXT-BUF GCM-TEXT-N @ >str ;
+: GCM-WANT$ ( -- str )   GCM-WANT-BUF GCM-WANT-N @ >str ;
+
+\ Test Cases 13 and 14: the zero key and IV, no additional data.
+: GCM-ZERO ( -- )
+   GCM-KEY-BUF GCM-KEY-CAP INTO  0 $20 REPEAT,  FILLED GCM-KEY-N !
+   GCM-NONCE-BUF GCM-NONCE-CAP INTO  0 $0C REPEAT,  FILLED GCM-NONCE-N !
+   GCM-AAD-BUF GCM-AAD-CAP INTO  FILLED GCM-AAD-N ! ;
+
+: GCM-13 ( -- )
+   GCM-ZERO
+   GCM-TEXT-BUF GCM-TEXT-CAP INTO  FILLED GCM-TEXT-N !
+   GCM-WANT-BUF GCM-SEALED-CAP INTO  0 $0C REPEAT,
+   s" 530f8afbc74536b9a963b4f1c4cb738b" HEX,
+   FILLED GCM-WANT-N ! ;
+
+: GCM-14 ( -- )
+   GCM-ZERO
+   GCM-TEXT-BUF GCM-TEXT-CAP INTO  0 $10 REPEAT,  FILLED GCM-TEXT-N !
+   GCM-WANT-BUF GCM-SEALED-CAP INTO  0 $0C REPEAT,
+   s" cea7403d4d606b6e074ec5d3baf39d18" HEX,
+   s" d0d1c8a799996bf0265b98b5d48ab919" HEX,
+   FILLED GCM-WANT-N ! ;
+
+\ Test Cases 15 and 16 share the key, the IV and the first 60 bytes of P and C.
+: GCM-FEFF ( -- )
+   GCM-KEY-BUF GCM-KEY-CAP INTO
+   s" feffe9928665731c6d6a8f9467308308" HEX,
+   s" feffe9928665731c6d6a8f9467308308" HEX,
+   FILLED GCM-KEY-N !
+   GCM-NONCE-BUF GCM-NONCE-CAP INTO
+   s" cafebabefacedbaddecaf888" HEX,  FILLED GCM-NONCE-N ! ;
+
+: GCM-PLAIN-60, ( -- )
+   s" d9313225f88406e5a55909c5aff5269a" HEX,
+   s" 86a7a9531534f7da2e4c303d8a318a72" HEX,
+   s" 1c3c0c95956809532fcf0e2449a6b525" HEX,
+   s" b16aedf5aa0de657ba637b39" HEX, ;
+
+: GCM-CIPHER-60, ( -- )
+   s" cafebabefacedbaddecaf888" HEX,
+   s" 522dc1f099567d07f47f37a32a84427d" HEX,
+   s" 643a8cdcbfe5c0c97598a2bd2555d1aa" HEX,
+   s" 8cb08e48590dbb3da7b08b1056828838" HEX,
+   s" c5f61e6393ba7a0abcc9f662" HEX, ;
+
+: GCM-15 ( -- )
+   GCM-FEFF
+   GCM-AAD-BUF GCM-AAD-CAP INTO  FILLED GCM-AAD-N !
+   GCM-TEXT-BUF GCM-TEXT-CAP INTO  GCM-PLAIN-60,
+   s" 1aafd255" HEX,  FILLED GCM-TEXT-N !
+   GCM-WANT-BUF GCM-SEALED-CAP INTO  GCM-CIPHER-60,
+   s" 898015ad" HEX,  s" b094dac5d93471bdec1a502270e3cc6c" HEX,
+   FILLED GCM-WANT-N ! ;
+
+: GCM-16 ( -- )
+   GCM-FEFF
+   GCM-AAD-BUF GCM-AAD-CAP INTO
+   s" feedfacedeadbeeffeedfacedeadbeefabaddad2" HEX,  FILLED GCM-AAD-N !
+   GCM-TEXT-BUF GCM-TEXT-CAP INTO  GCM-PLAIN-60,  FILLED GCM-TEXT-N !
+   GCM-WANT-BUF GCM-SEALED-CAP INTO  GCM-CIPHER-60,
+   s" 76fc6ece0f4e1768cddf8853bb2d551b" HEX,
+   FILLED GCM-WANT-N ! ;
+
+\ Sealed under the vector's IV the value is IV, C and T; it opens to P.
+: GCM-VECTOR ( -- )
+   NEW-VEC {: v:^ :}
+   GCM-KEY$ GCM-NONCE$ GCM-AAD$ GCM-TEXT$ v CRYPTO-TEST:SEAL-AT
+   v VEC:BYTES GCM-WANT$ T$=
+   NEW-VEC {: w:^ :}
+   GCM-KEY$ GCM-AAD$ v VEC:BYTES w CRYPTO:OPEN
+   w VEC:BYTES GCM-TEXT$ T$=
+   v VEC:DELETE  w VEC:DELETE ;
+
+: GCM-VECTORS ( -- )
+   s" GCM Test Case 13 seals an empty text to IV and tag, and opens" T-LABEL
+   GCM-13 GCM-VECTOR
+   s" GCM Test Case 14 seals and opens one zero block" T-LABEL
+   GCM-14 GCM-VECTOR
+   s" GCM Test Case 15 seals and opens four blocks" T-LABEL
+   GCM-15 GCM-VECTOR
+   s" GCM Test Case 16 seals and opens under additional data" T-LABEL
+   GCM-16 GCM-VECTOR ;
+
+\ Two SEALs of one text draw two nonces, and each value opens to the text.
+: GCM-OPENS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v VEC:COUNT GCM-TEXT-N @ $1C + T=
+   NEW-VEC {: w:^ :}
+   GCM-KEY$ GCM-AAD$ v VEC:BYTES w CRYPTO:OPEN
+   w VEC:BYTES GCM-TEXT$ T$=
+   w VEC:DELETE ;
+
+: GCM-ROUND-TRIP ( -- )
+   s" SEAL draws a fresh nonce and OPEN gives the text back" T-LABEL
+   GCM-16
+   NEW-VEC {: a:^ :}  NEW-VEC {: b:^ :}
+   GCM-KEY$ GCM-AAD$ GCM-TEXT$ a CRYPTO:SEAL
+   GCM-KEY$ GCM-AAD$ GCM-TEXT$ b CRYPTO:SEAL
+   a GCM-OPENS  b GCM-OPENS
+   a 0 VEC:AT $0C >str b 0 VEC:AT $0C >str STR:= TFALSE
+   a VEC:DELETE  b VEC:DELETE ;
+
+\ An OPEN for its throw into a vector holding one byte, which stays its only
+\ byte.
+: OPEN-REJECTED ( str str str n -- )
+   {: key:str aad:str sealed:str code:n :}
+   NEW-VEC {: v:^ :}
+   $A5 v VEC:PUSH c!
+   [: key aad sealed v CRYPTO:OPEN ;] code TTHROWSQ
+   v VEC:COUNT 1 T=
+   v 0 VEC:AT c@ $A5 T=
+   v VEC:DELETE ;
+
+\ Test Case 16's sealed value with the byte at the index flipped.
+: FLIPPED ( n -- str ) {: at:n :}
+   GCM-WANT-BUF GCM-TAMPER-BUF GCM-WANT-N @ BYTE-COPY
+   GCM-TAMPER-BUF at + dup c@ 1 xor swap c!
+   GCM-TAMPER-BUF GCM-WANT-N @ >str ;
+
+: TAMPERED ( n -- ) {: at:n :}
+   GCM-KEY$ GCM-AAD$ at FLIPPED CRYPTO:E-OPEN OPEN-REJECTED ;
+
+: GCM-SEALED-REJECTIONS ( -- )
+   GCM-16
+   s" OPEN rejects a changed byte of the nonce" T-LABEL
+   0 TAMPERED
+   s" OPEN rejects a changed byte of the ciphertext" T-LABEL
+   $0C TAMPERED
+   s" OPEN rejects a changed byte of the tag" T-LABEL
+   GCM-WANT-N @ 1- TAMPERED
+   s" OPEN rejects a value shorter than nonce and tag" T-LABEL
+   GCM-KEY$ GCM-AAD$ GCM-WANT-BUF $1B >str CRYPTO:E-OPEN OPEN-REJECTED ;
+
+: GCM-INPUT-REJECTIONS ( -- )
+   GCM-16
+   s" OPEN rejects a changed byte of the additional data" T-LABEL
+   GCM-AAD-BUF GCM-TAMPER-BUF GCM-AAD-N @ BYTE-COPY
+   GCM-TAMPER-BUF dup c@ 1 xor swap c!
+   GCM-KEY$ GCM-TAMPER-BUF GCM-AAD-N @ >str GCM-WANT$
+   CRYPTO:E-OPEN OPEN-REJECTED
+   s" OPEN and SEAL reject a key that is not 32 bytes" T-LABEL
+   GCM-KEY-BUF $1F >str GCM-AAD$ GCM-WANT$ CRYPTO:E-CIPHER-KEY OPEN-REJECTED
+   NEW-VEC {: v:^ :}
+   [: GCM-KEY-BUF $21 >str GCM-AAD$ GCM-TEXT$ v CRYPTO:SEAL ;]
+   CRYPTO:E-CIPHER-KEY TTHROWSQ
+   v VEC:COUNT 0 T=
+   v VEC:DELETE ;
+
+\ The sealed value is the vector's whole text, its block trimmed to it so the
+\ text's append grows the block.
+: GCM-OPEN-OWN ( -- )
+   s" OPEN of the vector's own bytes appends the text after them" T-LABEL
+   GCM-16
+   NEW-VEC {: v:^ :}
+   GCM-WANT$ v VEC:APPEND  v 0 VEC:TRIM
+   GCM-KEY$ GCM-AAD$ v VEC:BYTES v CRYPTO:OPEN
+   v VEC:COUNT GCM-WANT-N @ GCM-TEXT-N @ + T=
+   v 0 VEC:AT GCM-WANT-N @ >str GCM-WANT$ T$=
+   v GCM-WANT-N @ VEC:AT GCM-TEXT-N @ >str GCM-TEXT$ T$=
+   v VEC:DELETE ;
+
+\ The text is the vector's whole text, its block trimmed to it so the sealed
+\ value's append grows the block.
+: GCM-SEAL-OWN ( -- )
+   s" SEAL of the vector's own bytes appends the sealed value after them" T-LABEL
+   GCM-16
+   NEW-VEC {: v:^ :}
+   GCM-TEXT$ v VEC:APPEND  v 0 VEC:TRIM
+   GCM-KEY$ GCM-AAD$ v VEC:BYTES v CRYPTO:SEAL
+   v VEC:COUNT GCM-TEXT-N @ dup + $1C + T=
+   v 0 VEC:AT GCM-TEXT-N @ >str GCM-TEXT$ T$=
+   NEW-VEC {: w:^ :}
+   GCM-KEY$ GCM-AAD$ v GCM-TEXT-N @ VEC:AT GCM-TEXT-N @ $1C + >str w CRYPTO:OPEN
+   w VEC:BYTES GCM-TEXT$ T$=
+   v VEC:DELETE  w VEC:DELETE ;
+
 : RUN ( -- )
    RSA-VECTORS
    RSA-LARGE-VECTOR
@@ -1011,7 +1220,13 @@ create RSA-LARGE-E 9 allot
    RSA-OUTPUT-CASES
    RSA-NONCE-TRIP
    MAC-VECTORS
-   MAC-KEEPS ;
+   MAC-KEEPS
+   GCM-VECTORS
+   GCM-ROUND-TRIP
+   GCM-SEALED-REJECTIONS
+   GCM-INPUT-REJECTIONS
+   GCM-OPEN-OWN
+   GCM-SEAL-OWN ;
 
 T-RESET
 RUN
