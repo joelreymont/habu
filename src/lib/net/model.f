@@ -388,7 +388,8 @@ VECTORS-HDR-AT BUF:HDR-BYTES + constant PURPOSE-HDR-AT
 PURPOSE-HDR-AT BUF:HDR-BYTES + constant ROWS-HDR-AT
 ROWS-HDR-AT BUF:HDR-BYTES + constant ROW-TEXT-HDR-AT
 ROW-TEXT-HDR-AT BUF:HDR-BYTES + constant CACHE-KEY-HDR-AT
-CACHE-KEY-HDR-AT BUF:HDR-BYTES + constant RESPONSE-ID-HDR-AT
+CACHE-KEY-HDR-AT BUF:HDR-BYTES + constant CACHE-MODE-AT
+CACHE-MODE-AT 1 cells + constant RESPONSE-ID-HDR-AT
 RESPONSE-ID-HDR-AT BUF:HDR-BYTES + constant CHUNK-HDR-AT
 CHUNK-HDR-AT BUF:HDR-BYTES + constant EVENT-ROWS-HDR-AT
 EVENT-ROWS-HDR-AT BUF:HDR-BYTES + constant EVENT-TEXT-HDR-AT
@@ -481,6 +482,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base ROWS-HDR-AT + CELL-VIEW ROW-BYTES BUF:N>BLEN BUF:INIT
    base ROW-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CACHE-KEY-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
+   base CACHE-MODE-AT + BYTES-MAKE
    base RESPONSE-ID-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CHUNK-HDR-AT + CELL-VIEW CHUNK-BYTES BUF:N>BLEN BUF:INIT
    base EVENT-ROWS-HDR-AT + CELL-VIEW EVENT-ROW-BYTES BUF:N>BLEN BUF:INIT
@@ -524,6 +526,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base ROWS-HDR-AT + CELL-VIEW BUF:DISPOSE
    base ROW-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CACHE-KEY-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base CACHE-MODE-AT + BYTES-DELETE
    base RESPONSE-ID-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CHUNK-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EVENT-ROWS-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -602,6 +605,9 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : EVENT-ROWS-BUF ( ^call -- ^n ) EVENT-ROWS-HDR-AT HEADER ;
 : EVENT-TEXT-BUF ( ^call -- ^n ) EVENT-TEXT-HDR-AT HEADER ;
 : CACHE-KEY-BUF ( ^call -- ^n ) CACHE-KEY-HDR-AT HEADER ;
+\ The prompt cache mode chat requests name, empty for none.
+: CACHE-MODE-BYTES ( ^call -- ^VEC:vector<u8> )
+   CACHE-MODE-AT BYTES-AT ;
 \ The id of the call's response, empty until its reply names it.
 : RESPONSE-ID-BUF ( ^call -- ^n ) RESPONSE-ID-HDR-AT HEADER ;
 \ The bytes of the event stream's last read.
@@ -764,6 +770,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    r 0<> if r 1- 2 c ROW$ exit then
    c EFFORT-BUF BUFFER$ ;
 : CACHE-KEY$ ( ^call -- str ) CACHE-KEY-BUF BUFFER$ ;
+: CACHE-MODE$ ( ^call -- str ) CACHE-MODE-BYTES VEC:BYTES ;
 : RESPONSE-ID$ ( ^call -- str ) RESPONSE-ID-BUF BUFFER$ ;
 : NOTE$ ( ^call -- str ) NOTE-BUF BUFFER$ ;
 \ Whether the call's sends name its tier: not once its tier machine sends at
@@ -1306,6 +1313,20 @@ public
    c UNPREPARE drop
    s STR:LEN 0= if c CACHE-KEY-BUF BUF:CLEAR
    else s s" CACHE-KEY!'s key" c CACHE-KEY-BUF REPLACE-SOME then ;
+
+\ The provider's prompt cache mode every later chat request names, such as
+\ explicit, under which the provider writes its cache only up to the parts
+\ CACHE-TEXT+ marks and a request with no such part caches nothing. Empty
+\ sends none, so the provider's own mode holds. A count, a compaction and
+\ an embedding request never name it. It leaves the reply, so the journal
+\ input and replay, unchanged.
+: CACHE-MODE! ( str ^call -- )
+   {: s:str c :}
+   c UNPREPARE drop
+   s s" CACHE-MODE!'s mode" REQUIRE-LENGTH
+   c CACHE-MODE-BYTES {: v:^ :}
+   v 0 VEC:RESIZE
+   s v VEC:APPEND ;
 
 \ The most output tokens, reasoning included, of each later chat request alone,
 \ 0 none; a chat's journal input names it, so a rejection replays only under it.
@@ -1976,6 +1997,16 @@ private
       JSON:WRITE-COMMA s" service_tier" c TIER$ JSON:WRITE-FIELD-S
    then ;
 
+\ The prompt cache mode, when the call sets one.
+: CACHE-MODE-MEMBER ( ^JSON:writer ^call -- ^JSON:writer )
+   {: c :}
+   c CACHE-MODE$ STR:LEN 0<> if
+      JSON:WRITE-COMMA s" prompt_cache_options" JSON:WRITE-KEY
+      JSON:WRITE-OBJECT-START
+      s" mode" c CACHE-MODE$ JSON:WRITE-FIELD-S
+      JSON:WRITE-OBJECT-END
+   then ;
+
 \ The output limit member, when the call sets one.
 : OUTPUT-MEMBER ( ^JSON:writer ^call -- ^JSON:writer )
    {: c :}
@@ -2014,6 +2045,7 @@ private
    JSON:WRITE-COMMA s" stream" true JSON:WRITE-FIELD-BOOL
    c EFFORT-MEMBER
    c SERVICE-MEMBERS
+   c CACHE-MODE-MEMBER
    c OUTPUT-MEMBER
    c INPUT-MEMBERS
    c MODEL-CALL:FORM @ MATCH reply-form
@@ -2032,7 +2064,8 @@ private
    c BODY-DONE ;
 
 \ A count's body: the chat body's members the count endpoint takes, without
-\ store, stream, include, prompt_cache_key, service_tier or max_output_tokens.
+\ store, stream, include, prompt_cache_key, prompt_cache_options, service_tier
+\ or max_output_tokens.
 : COUNT-BODY ( ^call -- )
    {: c :}
    c BODY-OPEN
@@ -5288,12 +5321,12 @@ public
 \ The next CHAT or START sends that request, or REPLAY restores a saved reply
 \ for it. Until then a call that changes the chat request (PARTS-RESET, TEXT+,
 \ CACHE-TEXT+, IMAGE+, ITEM+, PURPOSE!, PURPOSE-MODEL! and the generation
-\ model, base URL, system, schema, tools, effort, service tier, cache key and
-\ output limit setters) or EMBED or START-EMBED discards it, and it is built
-\ again from PARTS-RESET. Once CHAT, START or REPLAY takes it, one that faults
-\ leaves it finished and only PARTS-RESET discards it: PURPOSE! then
-\ JOURNAL-INPUT$, CHAT or START answer or send it again under the settings
-\ then in force, the same input when none changed.
+\ model, base URL, system, schema, tools, effort, service tier, cache key,
+\ cache mode and output limit setters) or EMBED or START-EMBED discards it,
+\ and it is built again from PARTS-RESET. Once CHAT, START or REPLAY takes it,
+\ one that faults leaves it finished and only PARTS-RESET discards it:
+\ PURPOSE! then JOURNAL-INPUT$, CHAT or START answer or send it again under
+\ the settings then in force, the same input when none changed.
 : JOURNAL-INPUT$ ( ^call -- str )
    {: c :}
    c REQUIRE-OPEN

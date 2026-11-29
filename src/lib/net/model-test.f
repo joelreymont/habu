@@ -2762,6 +2762,33 @@ variable KEYLESS-U
    NO-CACHE-KEY ;
 
 
+\ The last request names no prompt cache mode.
+: NO-CACHE-MODE ( -- )
+   MODEL-PEER:SENT$ JSON:PARSE OBJECT s" prompt_cache_options" HAS? 0= ASSERT ;
+
+
+\ A cache mode reaches every chat request while set and no embedding
+\ request; the journal input is the same with or without it.
+: CACHE-MODES ( -- )
+   CAPTURE
+   PURPOSE CHAT
+   NO-CACHE-MODE
+   INPUT$ {: a:str :}
+   a KEYLESS KEYLESS-CAP SPAN:MAKE SPAN:COPY a STR:LEN KEYLESS-U !
+   s" explicit" M MODEL:CACHE-MODE!
+   PURPOSE CHAT
+   s" prompt_cache_options" SENT OBJECT s" mode" FOUND s" explicit" STR-IS
+   INPUT$ KEYLESS KEYLESS-U @ >str STR:= ASSERT
+   PURPOSE CHAT
+   s" prompt_cache_options" SENT OBJECT s" mode" FOUND s" explicit" STR-IS
+   s" embed" M MODEL:PURPOSE!
+   s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
+   NO-CACHE-MODE
+   s" " M MODEL:CACHE-MODE!
+   PURPOSE CHAT
+   NO-CACHE-MODE ;
+
+
 \ Neither the last request nor its journal input names an output limit.
 : NO-MAX-OUTPUT ( -- )
    MODEL-PEER:SENT$ JSON:PARSE OBJECT s" max_output_tokens" HAS? 0= ASSERT
@@ -4497,13 +4524,14 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 
 \ A count sends the members the count endpoint accepts in the chat body's
-\ order, with no store, stream, include, service_tier, prompt_cache_key or
-\ max_output_tokens: a tools call its tools, one required call and no parallel
-\ calls, a schema call its text format. It answers the peer's count, the body's
-\ length.
+\ order, with no store, stream, include, service_tier, prompt_cache_key,
+\ prompt_cache_options or max_output_tokens: a tools call its tools, one
+\ required call and no parallel calls, a schema call its text format. It
+\ answers the peer's count, the body's length.
 : COUNT-BODY ( -- )
    TOOLS s" high" M MODEL:EFFORT!
    s" test:count" M MODEL:CACHE-KEY! s" flex" M MODEL:SERVICE-TIER!
+   s" explicit" M MODEL:CACHE-MODE!
    9200 M MODEL:MAX-OUTPUT!
    s" tool-call" PREP CALLED$ ITEM
    M MODEL:COUNT-INPUT {: tools-n:n :}
@@ -4521,6 +4549,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    MODEL-PEER:SENT$ SB$ STR:= ASSERT
    schema-n MODEL-PEER:SENT$ STR:LEN = ASSERT
    s" " M MODEL:EFFORT! s" " M MODEL:CACHE-KEY! s" " M MODEL:SERVICE-TIER!
+   s" " M MODEL:CACHE-MODE!
    0 M MODEL:MAX-OUTPUT! ;
 
 
@@ -4654,10 +4683,12 @@ variable COUNTED-U
 
 
 \ A compaction sends exactly model, prompt_cache_key, service_tier,
-\ instructions and input: no tools, reasoning, text, store, stream or include.
+\ instructions and input: no tools, reasoning, text, store, stream, include or
+\ prompt_cache_options.
 : COMPACT-BODY ( -- )
    TOOLS s" high" M MODEL:EFFORT!
    s" test:compact" M MODEL:CACHE-KEY! s" flex" M MODEL:SERVICE-TIER!
+   s" explicit" M MODEL:CACHE-MODE!
    s" valid" PREP CALLED$ ITEM
    M MODEL:COMPACT
    SB-RESET
@@ -4667,6 +4698,7 @@ variable COUNTED-U
    CALLED$ SB-APPEND s" ]}" SB-APPEND
    MODEL-PEER:SENT$ SB$ STR:= ASSERT
    s" " M MODEL:EFFORT! s" " M MODEL:CACHE-KEY! s" " M MODEL:SERVICE-TIER!
+   s" " M MODEL:CACHE-MODE!
    SCHEMA$ M MODEL:SCHEMA! ;
 
 
@@ -5051,7 +5083,7 @@ variable COUNTED-U
    M MODEL:CLOSE
    SETUP COMPACT-BODY COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
    M MODEL:CLOSE
-   SETUP EFFORTS CACHE-KEYS MAX-OUTPUTS MAX-OUTPUT-KINDS
+   SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
    M MODEL:CLOSE
    SETUP TIERS LANDED-TIER-CANCEL TIER-REST REST-TIER TIER-HALT TIER-PUT-FAULT
    M MODEL:CLOSE
