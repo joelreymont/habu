@@ -285,6 +285,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ UNKEYED-HAVING of the query on BASE-STORE.
 : BASE-HAVING ( str str str -- ) [: BASE-HAVING-IN ;] ARENA:WITH ;
 
+: FACT-RESTRICTED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a FACT-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" = ANY(E'" STR:CONTAINS? TTRUE
+   sql $ s" FROM (VALUES" STR:CONTAINS? TFALSE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ On FACT-STORE the query answers the expected document, matching a key
+\ column, and its statement has no VALUES table.
+: FACT-RESTRICTED ( str str -- ) [: FACT-RESTRICTED-IN ;] ARENA:WITH ;
+
 : TIMES-ON ( str str n str ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:str t:str n:n w:str store:^ a:^ :}
    q store a ANSWER-ON {: sql:^ doc:^ :}
@@ -336,14 +347,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : ONCE ( str str str -- )
    {: q:str t:str w:str :} q t 1 w TIMES ;
 
-: HOLDS-IN ( str str str ^ARENA:arena -- )
-   {: q:str t:str w:str a:^ :}
-   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+: HOLDS-IN ( str str str [ ^ARENA:arena -- ^VEC:vector<u8> ] ^ARENA:arena
+      -- )
+   dup >r swap execute r>
+   {: q:str t:str w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
    sql $ t STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
+\ On the store the quotation describes, the query answers the expected
+\ document and its statement names t.
+: HOLDS-ON ( str str str [ ^ARENA:arena -- ^VEC:vector<u8> ] -- )
+   [: HOLDS-IN ;] ARENA:WITH ;
+
 \ The query answers the expected document and its statement names t.
-: HOLDS ( str str str -- ) [: HOLDS-IN ;] ARENA:WITH ;
+: HOLDS ( str str str -- ) [: s" 1048576" swap STORE ;] HOLDS-ON ;
 
 : HOISTED-IN ( str n str ^ARENA:arena -- )
    {: q:str n:n w:str a:^ :}
@@ -1356,6 +1374,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : CONSTANTS ( -- ) [: CONSTANTS-IN ;] ARENA:WITH ;
 
+\ A VALUES of 65533 distinct IRIs restricts as one keyed IN.
+: DISTINCT-CONSTANTS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEXT-VEC {: q:^ :}
+   PREFIXES q VEC:APPEND s" SELECT ?n WHERE { VALUES ?n {" q VEC:APPEND
+   65533 0 do s"  t:" q VEC:APPEND i FMT:INT$ q VEC:APPEND loop
+   s"  } t:42 ?n t:43 }" q VEC:APPEND
+   s" a VALUES of 65533 distinct terms compiles" T-LABEL
+   q $ a FACT-STORE a COMPILED {: sql:^ ok:bool :}
+   ok TTRUE
+   sql $ s" = ANY(E'" STR:CONTAINS? TTRUE ;
+
+: DISTINCT-CONSTANTS ( -- ) [: DISTINCT-CONSTANTS-IN ;] ARENA:WITH ;
+
 \ More variables than one call takes, all bound or all but the first not; a
 \ `*` fixes no order. The node sources alone keep each pattern to one read.
 : WIDE ( -- )
@@ -1618,6 +1650,46 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s t:20 ?o } GROUP BY ?o VALUES ?o { t:2 t:3 }"
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT ;
+
+\ A one-variable VALUES of distinct IRIs one slot reads is a keyed IN; a
+\ repeat, UNDEF, two variables, a typed literal or an OPTIONAL keeps a table.
+: RESTRICTING-VALUES ( -- )
+   s" SELECT ?s ?o WHERE { VALUES ?p { t:70 t:72 } ?s ?p ?o }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   FACT-RESTRICTED
+   s" SELECT ?s ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:72)) }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   EXPECT
+   s" SELECT ?p WHERE { VALUES ?p { t:70 } t:42 ?p t:43 }"
+   s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'}}]}}"
+   FACT-RESTRICTED
+   s" SELECT ?p WHERE { VALUES ?p { t:70 t:70 } t:42 ?p t:43 }" s" FROM (VALUES"
+   s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'}},{'p':{'type':'uri','value':'urn:test:70'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?p WHERE { VALUES ?p { t:70 UNDEF } t:42 ?p t:43 }" s" FROM (VALUES"
+   s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'}},{'p':{'type':'uri','value':'urn:test:70'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?p ?o WHERE { VALUES (?p ?o) { (t:70 t:43) (t:71 t:40) } t:42 ?p ?o }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?p ?x WHERE { VALUES ?p { t:71 } ?x ?p ?y }"
+   s" {'head':{'vars':['p','x']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'uri','value':'urn:test:43'}}]}}"
+   FACT-RESTRICTED
+   s" SELECT ?p ?x WHERE { VALUES ?p { t:71 } OPTIONAL { ?s ?p t:41 } ?x ?p ?y }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['p','x']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'uri','value':'urn:test:43'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?w WHERE { VALUES ?s { t:3 } ?s t:30 ?w }" s" FROM (VALUES" 0
+   s" {'head':{'vars':['w']},'results':{'bindings':[{'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   ON-VALUES
+   s" SELECT ?s WHERE { VALUES ?w { 12 } ?s t:30 ?w }" s" FROM (VALUES"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   [: VALUE-STORE ;] HOLDS-ON
+   s" SELECT ?p ?s WHERE { VALUES ?p { t:70 t:72 } OPTIONAL { ?s ?p t:43 } }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['p','s']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'s':{'type':'uri','value':'urn:test:42'}},{'p':{'type':'uri','value':'urn:test:72'}}]}}"
+   HOLDS ;
 
 \ SELECT's expressions; a later one reads an earlier one's variable.
 : PROJECTIONS ( -- )
@@ -2400,6 +2472,31 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:999 } ?v t:25? ?v }"
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    EXPECT
+   \ A walk from a VALUES' variable keeps the VALUES' table, though a
+   \ triple reads the variable at one slot.
+   s" SELECT ?y WHERE { VALUES ?s { t:3 } ?s t:30 12 . ?s t:25* ?y }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   HOLDS
+   \ So does one in a nested joined group.
+   s" SELECT ?y WHERE { VALUES ?s { t:3 } ?s t:30 12 { ?s t:25* ?y } }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   HOLDS
+   \ So does one beside the joined group the VALUES is in: before it,
+   \ after it or in a sibling group.
+   s" SELECT ?y WHERE { ?s t:25* ?y { VALUES ?s { t:3 } ?s t:30 12 } }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   HOLDS
+   s" SELECT ?y WHERE { { VALUES ?s { t:3 } ?s t:30 12 } ?s t:25* ?y }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   HOLDS
+   s" SELECT ?y WHERE { { VALUES ?s { t:3 } ?s t:30 12 } { ?s t:25* ?y } }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   HOLDS
    \ Neither a predicate position nor an OPTIONAL's subject proves its
    \ variable a node: t:25 is in no triple's subject or object.
    s" SELECT ?p WHERE { t:50 ?p t:51 OPTIONAL { ?p t:20 ?o } ?p t:25? ?p }"
@@ -2626,14 +2723,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    FIXED-KEYS UNSCOPED-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
-   SUBSTITUTIONS MANY BRANCHED CONSTANTS WIDE FORMS
+   SUBSTITUTIONS MANY BRANCHED CONSTANTS DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY
    TYPED-FILTERS TYPED-INSTANTS TYPED-DATES BRANCH-GROUPING ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
-   DATA-BLOCKS PATHS NODE-READS CTE-COLUMNS ;
+   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS CTE-COLUMNS ;
 
 T-RESET
 s" sparql-test" ' SESSION MAIN

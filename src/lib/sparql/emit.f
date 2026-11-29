@@ -70,7 +70,8 @@
 \ bindings bind always and that calls no RAND, UUID or STRUUID holds in
 \ that table, which no condition outside it reaches: there it keeps the
 \ same rows, and such a variable keeps its value through the items after.
-\ A VALUES is a joined derived table of its data block's terms. The joined
+\ A VALUES is a joined derived table of its data block's terms, or `?v IN
+\ (terms)` where RESTRICTS? holds. The joined
 \ items up to the next OPTIONAL, MINUS or BIND fold in connected order,
 \ next the first written of those that share a variable with the bindings
 \ so far and have a given end, a derived table having one, else share one,
@@ -275,6 +276,7 @@ require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/lex.f
 require src/lib/siphash.f
+require src/lib/hashmap.f
 require src/lib/sparql/terms.f
 
 package SPARQL
@@ -1609,19 +1611,22 @@ defer EXISTS-SQL ( ^plan n -- )
       then
    loop cols ;
 
-\ Whether source k holds the triple's graph and every constant part.
-: TRIPLE-FITS? ( ^plan ^item n -- bool )
-   {: plan it:^ k:n :}
+\ Whether source k holds triple n's graph and every constant part.
+: HOLDS-TRIPLE? ( ^plan n n -- bool )
+   {: plan triple:n k:n :}
    plan k SOURCE@ {: src:^ :}
    plan src GRAPH-FITS? 0= if false exit then
    plan TREE {: state :}
-   it ITEM-NODE @ {: triple:n :}
    3 0 do
       state triple i PART {: node:n :}
       state node VARIABLE? 0= if
          plan node src i SLOT@ FITS? 0= if false unloop exit then
       then
    loop true ;
+
+\ Whether source k holds the item's triple's graph and every constant part.
+: TRIPLE-FITS? ( ^plan ^item n -- bool )
+   {: plan it:^ k:n :} plan it ITEM-NODE @ k HOLDS-TRIPLE? ;
 
 \ The number of the list's records that fit the triple.
 : FITTING ( ^plan ^item ^VEC:vector<n> -- n )
@@ -4102,6 +4107,195 @@ STRUCTURE pruning DERIVE addr
    plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
    plan items t cols false CHILD-ITEM ;
 
+\ Whether each one-term row's term is UNTYPED? and no two rows hold one;
+\ reading makes one node per term, so a set of term node indexes finds repeats.
+: DISTINCT-TERMS? ( ^plan n -- bool )
+   {: plan rows:n :}
+   plan TREE {: state :}
+   0 rows begin dup 0<> while
+      {: k:n list:n :} k 1+  state list NODE-B@
+   repeat drop {: n:n :}
+   n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: keys:^ :}
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: used:^ :}
+   rows begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-A@ {: t:n :}
+      plan t UNTYPED? 0= if work mark ARENA:CUT false exit then
+      keys used cap t HM:PROBE cells {: at:n :}
+      used at + @ 0<> if work mark ARENA:CUT false exit then
+      1 used at + !  t keys at + !
+      state list NODE-B@
+   repeat drop work mark ARENA:CUT true ;
+
+: VAR-NAMED? ( ^syntax n str -- bool )
+   {: state node:n name:str :}
+   state node NODE-K N-VAR <> if false exit then
+   state node TEXT$ name STR:= ;
+
+\ Whether pattern n, a triple or one with more objects, names the variable.
+: BINDS? ( ^syntax n str -- bool )
+   {: state t:n name:str :}
+   state t NODE-K {: k:n :}
+   k N-TRIPLE <> k N-OBJECTS <> and if false exit then
+   state state t NODE-A@ name VAR-NAMED? if true exit then
+   state state t NODE-B@ name VAR-NAMED? if true exit then
+   state state t NODE-C@ name VAR-NAMED? if true exit then
+   k N-OBJECTS <> if false exit then
+   state t NODE-D@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ name VAR-NAMED? if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether item n's solutions depend on the variables bound before it.
+: ORDERED? ( ^syntax n -- bool )
+   NODE-K dup N-OPTIONAL = over N-MINUS = or swap N-BIND = or ;
+
+\ Whether the path has a walk in it.
+: WALKED? ( ^syntax n -- bool )
+   {: state path:n :}
+   path begin {: node:n :}
+      state node NODE-K N-PATH <> if false exit then
+      state node TEXT$ {: op:str :}
+      op s" +" STR:= op s" *" STR:= or op s" ?" STR:= or if true exit then
+      op s" !" STR:= if false exit then
+      state node NODE-B@ dup 0<> if
+         state swap RECURSE if true exit then
+      else drop then
+      state node NODE-A@
+   again ;
+
+\ Whether pattern n has a walk with the variable at an end.
+: WALK-END? ( ^syntax n str -- bool )
+   {: state t:n name:str :}
+   state t name BINDS? 0= if false exit then
+   state state t NODE-B@ WALKED? ;
+
+\ Whether the group's patterns are all joined.
+: JOINED? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ NODE-K {: k:n :}
+      k N-OPTIONAL = k N-MINUS = or k N-BIND = or k N-FILTER = or
+      if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ The index of the source whose named graph a GRAPH <iri> of a joined
+\ group makes active, else -1.
+: JOINED-GRAPH ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node NODE-A@ {: g:n :}
+   state g VARIABLE? state state node NODE-B@ JOINED? 0= or
+   if -1 exit then
+   plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
+   firsts VEC:COUNT 0 ?do
+      firsts i VEC:AT @ {: k:n :}
+      plan g k READS? if k unloop exit then
+   loop -1 ;
+
+\ Whether a pattern of the group, or of a joined group or GRAPH group
+\ ITEMS merges into its items, has a walk with the variable at an end.
+: WALK-ENDED? ( ^plan n str -- bool )
+   {: plan group:n name:str :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node name WALK-END? if true exit then
+      state node NODE-K N-GROUP = if
+         state node JOINED? if
+            plan node name RECURSE if true exit then
+         then
+      then
+      state node NODE-K N-GRAPH = if
+         plan node JOINED-GRAPH 0< 0= if
+            plan state node NODE-B@ name RECURSE if true exit then
+         then
+      then
+      state list NODE-B@
+   repeat drop false ;
+
+\ The part of triple n that names the variable, else -1.
+: NAMED-PART ( ^syntax n str -- n )
+   {: state t:n name:str :}
+   3 0 do
+      state state t i PART name VAR-NAMED? if i unloop exit then
+   loop -1 ;
+
+\ Whether triple n, verb no path, names the variable at a part that records
+\ of one source (HOLDS-TRIPLE?) read from one slot, where its IN lowers.
+: ONE-SLOT-READS? ( ^plan n str -- bool )
+   {: plan t:n name:str :}
+   plan TREE {: state :}
+   state t NODE-K {: kind:n :}
+   kind N-TRIPLE <> kind N-OBJECTS <> and if false exit then
+   state state t NODE-B@ NODE-K N-PATH = if false exit then
+   state t name NAMED-PART {: k:n :}
+   k 0< if false exit then
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   INDEXES INDEXES
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      {: from:^ recs:^ :}
+      plan t i HOLDS-TRIPLE? if
+         plan from plan i SOURCE@ SOURCE-ORIGIN @ +WORK-ONCE
+         plan recs i +WORK-INDEX
+      else from recs then
+   loop {: from:^ recs:^ :}
+   from LEN 1 = if plan recs k ONE-SLOT? else false then
+   work mark ARENA:CUT ;
+
+\ Whether a triple of the group before list cell at, or after it with no
+\ ORDERED? item between, reads the variable from one slot.
+: BOUND-NEAR? ( ^plan n n str -- bool )
+   {: plan group:n at:n name:str :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup at <> while
+      {: list:n :}
+      plan state list NODE-A@ name ONE-SLOT-READS? if true exit then
+      state list NODE-B@
+   repeat
+   state swap NODE-B@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: item:n :}
+      plan item name ONE-SLOT-READS? if true exit then
+      state item ORDERED? if false exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether the one-variable VALUES at cell at, of distinct UNTYPED? terms, is
+\ `?v IN (terms)`: ?v ends no walk of top, a near triple reads it at one slot.
+: RESTRICTS? ( ^plan n n n n -- bool )
+   {: plan top:n group:n at:n node:n :}
+   plan TREE {: state :}
+   state node NODE-A@ {: names:n :}
+   state names NODE-B@ 0<> if false exit then
+   state node NODE-B@ {: rows:n :}
+   rows 0= if false exit then
+   plan rows DISTINCT-TERMS? 0= if false exit then
+   state state names NODE-A@ TEXT$ {: name:str :}
+   plan top name WALK-ENDED? if false exit then
+   plan group at name BOUND-NEAR? ;
+
+\ The FILTER `?v IN (t, ...)` of the one-variable VALUES' terms, placed
+\ at the VALUES.
+: IN-FILTER ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE {: state :}
+   0 state node NODE-B@ begin dup 0<> while
+      {: tail:n list:n :}
+      state state state list NODE-A@ NODE-A@ tail CONS
+      state list NODE-B@
+   repeat drop state swap REVERSE {: terms:n :}
+   state state node NODE-A@ NODE-A@ {: var:n :}
+   state N-BINARY s" IN" var terms OPERATOR-NODE {: e:n :}
+   state N-FILTER e UNARY-NODE {: f:n :}
+   state node NODE-TOKEN@ {: at:n :}
+   state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
+
 \ A triple node s p o, placed at node at's token.
 : TRIPLE-NODE ( ^plan n n n n -- n )
    {: plan at:n s:n p:n o:n :}
@@ -4232,33 +4426,10 @@ STRUCTURE pruning DERIVE addr
       next state cell NODE-B@
    repeat 2drop ;
 
-\ Whether the group's patterns are all joined.
-: JOINED? ( ^syntax n -- bool )
-   {: state group:n :}
-   state group NODE-A@ begin dup 0<> while
-      {: list:n :}
-      state state list NODE-A@ NODE-K {: k:n :}
-      k N-OPTIONAL = k N-MINUS = or k N-BIND = or k N-FILTER = or
-      if false exit then
-      state list NODE-B@
-   repeat drop true ;
-
-\ The index of the source whose named graph a GRAPH <iri> of a joined
-\ group makes active, else -1.
-: JOINED-GRAPH ( ^plan n -- n )
-   {: plan node:n :}
-   plan TREE {: state :}
-   state node NODE-A@ {: g:n :}
-   state g VARIABLE? state state node NODE-B@ JOINED? 0= or
-   if -1 exit then
-   plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
-   firsts VEC:COUNT 0 ?do
-      firsts i VEC:AT @ {: k:n :}
-      plan g k READS? if k unloop exit then
-   loop -1 ;
-
-: ITEMS ( ^plan n ^VEC:vector<item> ^VEC:vector<n> -- )
-   {: plan group:n items:^ filters:^ :}
+\ The group's items and FILTERs; top is the group GROUP folds, to whose
+\ items a joined group or GRAPH group in it adds its own.
+: ITEMS ( ^plan n n ^VEC:vector<item> ^VEC:vector<n> -- )
+   {: plan top:n group:n items:^ filters:^ :}
    plan TREE {: state :}
    plan PLAN-GRAPH @ {: outer:str :}
    state group NODE-A@ begin dup 0<> while
@@ -4271,7 +4442,7 @@ STRUCTURE pruning DERIVE addr
          N-GROUP of
             state node JOINED? if
                plan EDGE-GROUP node items filters PUSH-LEVEL
-               plan node items filters RECURSE
+               plan top node items filters RECURSE
                plan POP-LEVEL
             else plan items plan node items CLOSED GROUP-ITEM then
          endof
@@ -4284,13 +4455,17 @@ STRUCTURE pruning DERIVE addr
                plan k SOURCE@ SOURCE-GRAPH @ plan PLAN-GRAPH !
                state node NODE-B@ {: inner:n :}
                plan EDGE-GROUP inner items filters PUSH-LEVEL
-               plan inner items filters RECURSE
+               plan top inner items filters RECURSE
                plan POP-LEVEL
                outer plan PLAN-GRAPH !
             then
          endof
          N-BIND of plan items node BIND-ITEM endof
-         N-VALUES of plan items node VALUES-ITEM endof
+         N-VALUES of
+            plan top group list node RESTRICTS? if
+               plan node IN-FILTER filters VEC:PUSH !
+            else plan items node VALUES-ITEM then
+         endof
          N-SELECT of plan items node SUBQUERY-ITEM endof
          \ N-FILTER: a group holds no other pattern.
          node filters VEC:PUSH !
@@ -5525,20 +5700,6 @@ STRUCTURE pruning DERIVE addr
    k 0< if v s" NULL::jsonb" +SQL else plan v bs k VEC:AT form +VALUE then
    v s"  AS " +SQL v name +SQL ;
 
-\ Whether the path has a walk in it.
-: WALKED? ( ^syntax n -- bool )
-   {: state path:n :}
-   path begin {: node:n :}
-      state node NODE-K N-PATH <> if false exit then
-      state node TEXT$ {: op:str :}
-      op s" +" STR:= op s" *" STR:= or op s" ?" STR:= or if true exit then
-      op s" !" STR:= if false exit then
-      state node NODE-B@ dup 0<> if
-         state swap RECURSE if true exit then
-      else drop then
-      state node NODE-A@
-   again ;
-
 \ Sets the steps' query as the walk's pairs, until PAIRS-CTE.
 : PAIRS! ( ^plan ^walk ^rel -- )
    {: plan w:^ t:^ :}
@@ -6480,7 +6641,7 @@ ENUM fold-on unlinked end ;ENUM
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
-   plan group items filters ITEMS
+   plan group group items filters ITEMS
    plan items given NARROW
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !
