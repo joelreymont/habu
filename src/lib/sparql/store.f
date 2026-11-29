@@ -931,7 +931,6 @@ STRUCTURE term-members DERIVE addr
    store STORE-PREDICATES @ {: list:^ :}
    store STORE-PLACES @ t MAP:GET MATCH option
       none OF
-         store STORE-PLACES arena MAP:ROOM
          list VEC:COUNT store STORE-PLACES @ t MAP:SET
          arena ARENA:ALLOCATOR 0 [type] n VEC:NEW
          dup list VEC:PUSH PREDICATE-RECORDS !
@@ -952,7 +951,6 @@ STRUCTURE term-members DERIVE addr
    g STR:LEN 0= if exit then
    store STORE-NAMED @ g MAP:GET MATCH option
       none OF
-         store STORE-NAMED arena MAP:ROOM
          k store STORE-NAMED @ g MAP:SET
          k store STORE-GRAPHS @ VEC:PUSH !
       ENDOF
@@ -965,9 +963,20 @@ STRUCTURE term-members DERIVE addr
    al 0 [type] predicate VEC:NEW store STORE-PREDICATES !
    al 0 [type] n VEC:NEW store STORE-COLUMNS !
    al 0 [type] n VEC:NEW store STORE-GRAPHS !
-   store STORE-PLACES arena MAP:ROOM
-   store STORE-NAMED arena MAP:ROOM
-   store STORE-SOURCES @ VEC:COUNT 0 ?do
+   store STORE-SOURCES @ VEC:COUNT {: count:n :}
+   0 0 count 0 ?do
+      store STORE-SOURCES @ i VEC:AT {: src:^ :}
+      src SOURCE-GRAPH @ STR:LEN 0<> if 1+ then
+      swap src SOURCE-P @ MATCH slot
+         column OF 2drop 2drop 2drop drop ENDOF
+         term OF drop 1+ ENDOF
+      ;MATCH swap
+   loop {: terms:n graphs:n :}
+   \ Each map takes at most one entry per source naming a predicate term or
+   \ a graph, so neither grows.
+   store STORE-PLACES terms arena MAP-FOR
+   store STORE-NAMED graphs arena MAP-FOR
+   count 0 ?do
       store i arena INDEX-PREDICATE  store i arena INDEX-GRAPH
    loop ;
 
