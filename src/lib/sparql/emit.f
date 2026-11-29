@@ -1788,12 +1788,18 @@ defer EXISTS-SQL ( ^plan n -- )
    list k INDEXED? if list exit then
    plan list k +WORK-INDEX ;
 
-\ A shape and term as KINDS-COMPATIBLE? tells them apart; answers holds, by
-\ a class up to it, whether the two are compatible: 0 unasked, 1 no, 2 yes.
+\ A shape and term as KINDS-COMPATIBLE? tells them apart; place is its index
+\ in the held of the last site CLASSIFY found it at.
 STRUCTURE class DERIVE addr
    FIELD shape n
    FIELD term str
-   FIELD answers ^VEC:vector<n>
+   FIELD place n
+;STRUCTURE
+
+\ A class a site's choices take and its number of live choices there.
+STRUCTURE tally DERIVE addr
+   FIELD class n
+   FIELD live n
 ;STRUCTURE
 
 \ A variable and its sites.
@@ -1803,15 +1809,15 @@ STRUCTURE domain DERIVE addr
    FIELD queued bool
 ;STRUCTURE
 
-\ Where an item binds a variable always, its kind'th column: its class by
-\ choice, and each class's number of live choices.
+\ Where an item binds a variable always, its kind'th column: a tally per class
+\ its choices take, first use first, and each choice's index in held.
 STRUCTURE site DERIVE addr
    FIELD item ^item
    FIELD kind n
    FIELD first n  \ the item's first site; an item's sites are consecutive
    FIELD domain n
-   FIELD classes ^VEC:vector<n>
-   FIELD live ^VEC:vector<n>
+   FIELD held ^VEC:vector<tally>
+   FIELD index ^VEC:vector<n>
 ;STRUCTURE
 
 \ The queue's domains from head on are unswept.
@@ -1854,9 +1860,7 @@ STRUCTURE pruning DERIVE addr
    cs VEC:COUNT {: k:n :}
    k 0 ?do y t cs i VEC:AT OF-CLASS? if i unloop exit then loop
    cs VEC:PUSH {: c:^ :}
-   y c CLASS-SHAPE ! t c CLASS-TERM !
-   w PRUNING-PLAN @ WORK-AL cs VEC:COUNT [type] n VEC:NEW
-      c CLASS-ANSWERS ! k ;
+   y c CLASS-SHAPE ! t c CLASS-TERM ! k ;
 
 \ The index of the variable's domain, new on its first use.
 : DOMAIN-OF ( ^pruning n -- n )
@@ -1895,24 +1899,33 @@ STRUCTURE pruning DERIVE addr
    {: w:^ s:^ :}
    w s SITE-DOMAIN @ DOMAIN@ DOMAIN-SITES @ LEN 1 > ;
 
+: HOLDS-AT? ( ^VEC:vector<tally> n n -- bool )
+   {: held:^ p:n c:n :}
+   p held VEC:COUNT < 0= if false exit then
+   held p VEC:AT TALLY-CLASS @ c = ;
+
 : CLASSIFY ( ^pruning ^site -- )
    {: w:^ s:^ :}
    w PRUNING-PLAN @ {: plan :}
    s SITE-ITEM @ {: it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
+   plan WORK-AL 0 [type] tally VEC:NEW {: held:^ :}
+   held s SITE-HELD !
    cs VEC:COUNT 0 ?do
       w plan it cs i VEC:AT s SITE-KIND @ KIND@ CLASS-OF {: c:n :}
-      plan s SITE-CLASSES @ c +WORK-INDEX s SITE-CLASSES !
+      w c CLASS@ {: k:^ :}
+      held k CLASS-PLACE @ c HOLDS-AT? 0= if
+         held VEC:COUNT k CLASS-PLACE !  c held VEC:PUSH TALLY-CLASS !
+      then
+      plan s SITE-INDEX @ k CLASS-PLACE @ +WORK-INDEX s SITE-INDEX !
    loop ;
 
 : COUNT-LIVE ( ^pruning ^site -- )
    {: w:^ s:^ :}
-   w PRUNING-PLAN @ WORK-AL w PRUNING-CLASSES @ VEC:COUNT
-      [type] n VEC:NEW s SITE-LIVE !
    s SITE-ITEM @ ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT CHOICE-ALIVE @ if
-         1 s SITE-LIVE @ s SITE-CLASSES @ i VEC:AT @ VEC:AT +!
+         1 s SITE-HELD @ s SITE-INDEX @ i VEC:AT @ VEC:AT TALLY-LIVE +!
       then
    loop ;
 
@@ -1930,25 +1943,30 @@ STRUCTURE pruning DERIVE addr
    w PRUNING-PLAN @ w PRUNING-QUEUE @ k +WORK-INDEX
    w PRUNING-QUEUE ! ;
 
-\ Whether classes x and y are compatible, x not before y.
-: ASK ( ^pruning n n -- bool )
+: CLASSES-COMPATIBLE? ( ^pruning n n -- bool )
    {: w:^ x:n y:n :}
    w x CLASS@ {: c:^ :} w y CLASS@ {: o:^ :}
-   c CLASS-ANSWERS @ y VEC:AT {: kept:^ :}
-   kept @ 0= if
-      w PRUNING-PLAN @ c CLASS-SHAPE @ c CLASS-TERM @
-         o CLASS-SHAPE @ o CLASS-TERM @ KINDS-COMPATIBLE? if 2 else 1 then
-         kept !
-   then
-   kept @ 2 = ;
+   w PRUNING-PLAN @ c CLASS-SHAPE @ c CLASS-TERM @
+      o CLASS-SHAPE @ o CLASS-TERM @ KINDS-COMPATIBLE? ;
+
+\ The index of class k in the site's held, else -1.
+: HELD-AT ( ^site n -- n )
+   {: s:^ k:n :}
+   s SITE-HELD @ {: held:^ :}
+   held VEC:COUNT 0 ?do
+      held i VEC:AT TALLY-CLASS @ k = if i unloop exit then
+   loop -1 ;
 
 \ Whether class k is compatible with a live class of the site.
 : SITE-SUPPORTS? ( ^pruning ^site n -- bool )
    {: w:^ s:^ k:n :}
-   s SITE-LIVE @ {: live:^ :}
-   live VEC:COUNT 0 ?do
-      live i VEC:AT @ 0<> if
-         w i k max i k min ASK if true unloop exit then
+   s SITE-HELD @ {: held:^ :}
+   s k HELD-AT {: at:n :}
+   at 0< 0= if held at VEC:AT TALLY-LIVE @ 0<> if true exit then then
+   held VEC:COUNT 0 ?do
+      held i VEC:AT {: t:^ :}
+      t TALLY-LIVE @ 0<> if
+         w t TALLY-CLASS @ k CLASSES-COMPATIBLE? if true unloop exit then
       then
    loop false ;
 
@@ -1964,7 +1982,7 @@ STRUCTURE pruning DERIVE addr
 \ Counts choice ch out of the site.
 : LOSE ( ^pruning ^site n -- )
    {: w:^ s:^ ch:n :}
-   s SITE-LIVE @ s SITE-CLASSES @ ch VEC:AT @ VEC:AT {: live:^ :}
+   s SITE-HELD @ s SITE-INDEX @ ch VEC:AT @ VEC:AT TALLY-LIVE {: live:^ :}
    -1 live +!
    live @ 0= if w s SITE-DOMAIN @ ENQUEUE then ;
 
@@ -1982,10 +2000,12 @@ STRUCTURE pruning DERIVE addr
 \ Kills the site's live choices of class k.
 : KILL-AT ( ^pruning ^site n -- )
    {: w:^ s:^ k:n :}
-   s SITE-LIVE @ k VEC:AT @ 0= if exit then
+   s k HELD-AT {: at:n :}
+   at 0< if exit then
+   s SITE-HELD @ at VEC:AT TALLY-LIVE @ 0= if exit then
    s SITE-ITEM @ ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
-      cs i VEC:AT CHOICE-ALIVE @ s SITE-CLASSES @ i VEC:AT @ k = and if
+      cs i VEC:AT CHOICE-ALIVE @ s SITE-INDEX @ i VEC:AT @ at = and if
          w s i KILL
       then
    loop ;
@@ -2001,8 +2021,17 @@ STRUCTURE pruning DERIVE addr
 : SWEEP ( ^pruning ^domain -- )
    {: w:^ d:^ :}
    false d DOMAIN-QUEUED !
-   w PRUNING-CLASSES @ VEC:COUNT 0 ?do
-      w d i SUPPORTED? 0= if w d i KILL-CLASS then
+   d DOMAIN-SITES @ {: list:^ :}
+   list LEN 0 ?do
+      w list i VEC:AT @ SITE@ {: s:^ :}
+      s SITE-HELD @ {: held:^ :}
+      held VEC:COUNT 0 ?do
+         held i VEC:AT {: t:^ :}
+         t TALLY-LIVE @ 0<> if
+            t TALLY-CLASS @ {: k:n :}
+            w d k SUPPORTED? 0= if w d k KILL-CLASS then
+         then
+      loop
    loop ;
 
 : DRAIN ( ^pruning -- )
