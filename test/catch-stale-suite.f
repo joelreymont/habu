@@ -203,7 +203,21 @@ variable CS-TICK
    \ A zero-input quotation still exports a result derived from an internal
    \ guarded catch. Losing that result's lineage would forge an intact outer n.
    s" P20 ( n -- n ) ['] OUTER-ZERO-QUOTE catch drop 1+" CS-CODE<
-   CS-STALE? CS-CODE-END ;
+   CS-STALE? CS-CODE-END
+   \ A local bound under the guard reads as its success type in a quotation; one
+   \ bound off it keeps its proof for joins, loop edges and the quotation's tests.
+   s" S6Q ( n -- n ) [: WNUMBER ;] catch {: code:n :} code 0<> if code throw then {: v:n :} [: v 1+ ;] execute"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" Q4 ( n -- n ) [: WNUMBER ;] catch {: v code:n :} [: code 0<> if code throw then v 1+ ;] execute"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" J1 ( n -- n ) [: WNUMBER ;] catch {: c:n :} c 0= if {: v:n :} v else then drop 0"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" L4 ( n -- n n ) [: WNUMBER ;] catch {: code:n :} code 0<> if code throw then dup {: a:n :} a 3 0 do drop dup loop"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" V1 ( n -- n ) [: WNUMBER ;] catch {: v:y code:n :} code 0= if v 1+ else code then"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" U1 ( n -- n ) [: WNUMBER ;] catch {: code:n :} code 0<> if code throw then {: v :} [: v 1+ ;] execute"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
 
 : CS-SECTION-PROOF-PRECISION ( -- )
    \ Two tests of one status mint equivalent facts on sibling paths. Their

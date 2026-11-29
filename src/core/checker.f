@@ -21457,13 +21457,24 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    gi XG-TERM0@ T-RES idx cells LOCTV + !
    XG-LEN gi cells + @ idx LOC-WIDTH! ;
 
+\ A local's cell as a quotation reads it: the success type where the bind's facts
+\ held its normal proof, since a quotation body starts with none; else the cell.
+: LOC-CAP-CELL ( n -- n ) {: node:n :}
+   node P>PROOF {: proof:n :}
+   proof 0= IF node EXIT THEN
+   proof CP-KIND CP-NORMAL <> IF node EXIT THEN
+   FACTS @ proof CP-ID FACT-HAS 0= IF node EXIT THEN
+   proof CP-TYPE node P>REST MK-PUSH {: copy:n :}
+   node P>LOST copy P-LOST!
+   copy ;
+
 : LOC-CAPTURE-GROUP ( n n -- ) {: gi:n idx:n :}
    0 LOC-CAP-HEAD !
    XG-START gi cells + @ {: start:n :}
    start XG-LEN gi cells + @ + 1 -
    BEGIN dup start >= WHILE
       dup XG-NODE @ {: node:n :}
-      CP-LOCAL 0 node LOC-CAP-HEAD @ CP-NEW LOC-CAP-HEAD !
+      CP-LOCAL node LOC-CAP-CELL node LOC-CAP-HEAD @ CP-NEW LOC-CAP-HEAD !
       1 -
    REPEAT drop
    LOC-CAP-HEAD @ idx cells LOCVAL + ! ;
@@ -21697,7 +21708,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : LOC-REF-ROW ( n n -- n ) {: head:n rest:n :}
    head 0= IF rest EXIT THEN
    head CP-OTHER rest RECURSE {: tail:n :}
-   head CP-TYPE {: node:n :}
+   QDEPTH @ 0 > IF head CP-ID ELSE head CP-TYPE THEN {: node:n :}
    node FACTS @ P-VIEW-TYPE tail MK-PUSH {: copy:n :}
    node P>PROOF copy P-PROOF!
    node P>LOST copy P-LOST!
