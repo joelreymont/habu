@@ -39,27 +39,6 @@ STRUCTURE sink DERIVE addr
    s STR:LEN k SINK-COUNT +!
    k SINK-OUT @ NULL-PTR <> if s k SINK-OUT @ VEC:APPEND then ;
 
-\ Whether a CTE from c on is recursive.
-: RECURSIVE? ( ^cte -- bool )
-   begin dup NULL-PTR <> while
-      dup CTE-RECURSIVE @ if drop true exit then CTE-NEXT @
-   repeat drop false ;
-
-\ `WITH ` or `WITH RECURSIVE ` before the rel's first CTE, a comma
-\ before any other.
-: CTE-SEP$ ( ^rel ^cte -- str )
-   {: r:^ c:^ :}
-   c r REL-WITH @ <> if s" ," exit then
-   c RECURSIVE? if s" WITH RECURSIVE " else s" WITH " then ;
-
-\ The AS after the CTE's name, which its body follows.
-: CTE-AS$ ( ^cte -- str )
-   CTE-AS @ MATCH cte-as
-      plain OF s"  AS " ENDOF
-      materialized OF s"  AS MATERIALIZED " ENDOF
-      inlined OF s"  AS NOT MATERIALIZED " ENDOF
-   ;MATCH ;
-
 \ The rel's WITH and a space when it has CTEs, its pieces, each its text
 \ then its child, and its open text; CTE bodies and children nest either way.
 : WRITE-REL ( ^sink ^rel -- )

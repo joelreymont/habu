@@ -223,11 +223,38 @@ STRUCTURE ctes DERIVE addr
    c REL-TEXTS @ {: ts:^ :}
    ts r REL-TEXTS @ = ts TEXTS-TRANSIENT @ 0= or ;
 
-\ Copies the child's text and copies in, each piece's child appended as
-\ +REL appends it.
+\ Whether a CTE from c on is recursive.
+: RECURSIVE? ( ^cte -- bool )
+   begin dup NULL-PTR <> while
+      dup CTE-RECURSIVE @ if drop true exit then CTE-NEXT @
+   repeat drop false ;
+
+\ `WITH ` or `WITH RECURSIVE ` before the rel's first CTE, a comma
+\ before any other.
+: CTE-SEP$ ( ^rel ^cte -- str )
+   {: r:^ c:^ :}
+   c r REL-WITH @ <> if s" ," exit then
+   c RECURSIVE? if s" WITH RECURSIVE " else s" WITH " then ;
+
+\ The AS after the CTE's name, which its body follows.
+: CTE-AS$ ( ^cte -- str )
+   CTE-AS @ MATCH cte-as
+      plain OF s"  AS " ENDOF
+      materialized OF s"  AS MATERIALIZED " ENDOF
+      inlined OF s"  AS NOT MATERIALIZED " ENDOF
+   ;MATCH ;
+
+\ Copies the child's WITH, text and copies in, each CTE body and piece's
+\ child appended as +REL appends it.
 : COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
    c REL-COPIES @ r REL-COPIES +!
+   c REL-WITH @ begin dup NULL-PTR <> while
+      {: e:^ :} r c e CTE-SEP$ +SQL r e CTE-NAME @ +SQL r e CTE-AS$ +SQL
+      e CTE-BODY @ {: b:^ :}
+      r b LASTS? if r b END-OPEN else r b RECURSE then e CTE-NEXT @
+   repeat drop
+   c REL-WITH @ NULL-PTR <> if r s"  " +SQL then
    c REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} r p PIECE-TEXT @ +SQL
       p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if
