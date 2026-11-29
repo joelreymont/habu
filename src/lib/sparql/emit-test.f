@@ -540,6 +540,7 @@ package SPARQL
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 100 HEAVY-SOURCES {: sources:str :}
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
+   100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY

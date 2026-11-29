@@ -542,6 +542,7 @@ STRUCTURE plan DERIVE addr
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD variables ^VEC:vector<name>
    FIELD reads n  \ MOST bounds it
+   FIELD choices n  \ MOST-CHOICES bounds it
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
@@ -1051,6 +1052,19 @@ defer EXISTS-SQL ( ^plan n -- )
 \ Counts one more read.
 : +READ ( ^plan -- )
    {: plan :} plan 1 CHECK-READS 1 plan PLAN-READS +! ;
+
+\ Choices a compile builds, one per record a pattern fits;
+\ so many fit in the 1 MiB a compile maps.
+2048 constant MOST-CHOICES
+
+\ Rejects the query when n choices more than those so far pass
+\ MOST-CHOICES, else counts them.
+: +CANDIDATES ( ^plan n -- )
+   {: plan fit:n :}
+   plan PLAN-CHOICES @ fit + MOST-CHOICES > if
+      plan s" at most 2048 sources matched, counted once per pattern"
+         s" state predicates so that fewer sources match" TOO-MANY
+   then fit plan PLAN-CHOICES +! ;
 
 : NAMED? ( ^name str n -- bool )
    {: v:^ name:str frame:n :}
@@ -1679,7 +1693,9 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : TRY-EACH ( ^plan ^item ^VEC:vector<n> -- )
    {: plan it:^ list:^ :}
-   it ITEM-CHOICES @ plan it list FITTING VEC:RESERVE
+   plan it list FITTING {: fit:n :}
+   plan fit +CANDIDATES
+   it ITEM-CHOICES @ fit VEC:RESERVE
    list VEC:COUNT 0 ?do plan it list i VEC:AT @ TRIPLE-CHOICE loop ;
 
 \ Whether the merge of a and b takes a's k-th record before b's m-th.
@@ -1694,6 +1710,7 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan it:^ a:^ b:^ :}
    a VEC:COUNT b VEC:COUNT + {: n:n :}
    plan it a FITTING plan it b FITTING + {: fit:n :}
+   plan fit +CANDIDATES
    it ITEM-CHOICES @ fit VEC:RESERVE
    0 n 0 ?do
       {: k:n :}
@@ -1725,6 +1742,7 @@ defer EXISTS-SQL ( ^plan n -- )
    state p NODE-K N-IRI = if plan it p TRY-IRI exit then
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT {: n:n :}
    0 n 0 ?do plan it i TRIPLE-FITS? if 1+ then loop {: fit:n :}
+   plan fit +CANDIDATES
    it ITEM-CHOICES @ fit VEC:RESERVE
    n 0 ?do plan it i TRIPLE-CHOICE loop ;
 
