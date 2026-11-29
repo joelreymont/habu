@@ -23,27 +23,30 @@
 \ it is deterministic. Different shapes hold disjoint terms unless one
 \ is within the other, directly or through parts; parts of one parent
 \ are disjoint. Optionally `keys`, an object naming each key set
-\ `{"type": t, "values": {i: a}}`, t a SQL array type and a,
-\ a string, the SQL array literal of IRI i's keys. `sources`, an array of
-\ triple sources `{"from", "graph", "s", "p", "o"}`: `from` a SQL FROM item
-\ the statement aliases, `graph` null for the default graph or a uri term,
-\ and each slot `{"col": c, "shape": name}`, c a SQL column name of
-\ `from`, emitted as written, holding native values of a shape in
-\ `shapes`, or `{"term": t}`, a constant uri or literal term. A source's
-\ optional `unscoped`, another SQL FROM item the statement aliases, has
-\ rows that include `from`'s: where a slot keyed on column k holds a
-\ constant IRI i, its rows whose k is one of i's keys are the `from` rows
-\ that are; where `from` has a row whose subject column holds v, its rows
-\ whose subject column holds v are `from`'s rows that do. A column
-\ slot's optional `"key": {"col": k, "set": name}` names a key set in
-\ `keys`: a row holds IRI i in the slot exactly where column k of `from`
-\ is one of i's keys, and an IRI the set does not list is in no row of the
-\ slot. A column slot's optional `"unique"`, a boolean, is true where no
-\ two rows of `from` hold one value in the column, and its optional
-\ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A
-\ slot `{"cols": [e1, e2, ...]}` lists two or more column slots without
-\ `key` or `notnull`: at most one of their columns is non-null in a row,
-\ and it holds the slot's value; a row where all are null holds no triple.
+\ `{"type": t, "values": {c: a}}`, t a SQL array type, c a constant's
+\ text: an IRI, or the lexical form of a plain xsd:string literal (written
+\ `"x"` or `"x"^^xsd:string`), and a, a string, the SQL array literal of
+\ c's keys; a language-tagged or otherwise typed literal is never listed.
+\ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
+\ `from` a SQL FROM item the statement aliases, `graph` null for the default
+\ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
+\ column name of `from`, emitted as written, holding native values of a
+\ shape in `shapes`, or `{"term": t}`, a constant uri or literal term. A
+\ source's optional `unscoped`, another SQL FROM item the statement aliases,
+\ has rows that include `from`'s: where a slot keyed on column k holds a
+\ constant c, its rows whose k is one of c's keys are the `from` rows that
+\ are; where `from` has a row whose subject column holds v, its rows whose
+\ subject column holds v are `from`'s rows that do. A column slot's optional
+\ `"key": {"col": k, "set": name}` names a key set in `keys`: a row holds
+\ constant c in the slot exactly where column k of `from` is one of c's
+\ keys, and a constant the set does not list is in no row of the slot. A
+\ keyed slot's shape holds IRIs or literals, never any term. A column
+\ slot's optional `"unique"`, a boolean, is true where no two rows of
+\ `from` hold one value in the column, and its optional `"notnull"`, a
+\ boolean, true where no row of `from` holds NULL in it. A slot `{"cols":
+\ [e1, e2, ...]}` lists two or more column slots without `key` or `notnull`:
+\ at most one of their columns is non-null in a row, and it holds the slot's
+\ value; a row where all are null holds no triple.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
@@ -97,7 +100,7 @@ STRUCTURE shape DERIVE addr
 \ The SQL array literal of a key set member's keys.
 STRUCTURE member DERIVE addr FIELD keys str ;STRUCTURE
 
-\ places is a MAP map from each member's IRI to its place in members.
+\ places is a MAP map from each member's text to its place in members.
 STRUCTURE key-set DERIVE addr
    FIELD name str
    FIELD type str
@@ -369,20 +372,20 @@ STRUCTURE term-members DERIVE addr
    v s" type" JSON:FIND arena OPTIONAL$ row SHAPE-TYPE !
    v s" day" JSON:FIND arena OPTIONAL$ row SHAPE-DAY ! ;
 
-\ Adds an IRI and its keys, a string, to the set.
+\ Adds a constant's name and its keys, a string, to the set.
 : ADD-MEMBER ( JSON:value JSON:value ^key-set ^ARENA:arena -- )
-   {: iri v set:^ arena :}
+   {: name v set:^ arena :}
    v REQUIRE-STRING
    set KEY-SET-MEMBERS @ {: members:^ :}
    set KEY-SET-PLACES arena MAP:ROOM
-   members VEC:COUNT set KEY-SET-PLACES @ iri arena DECODED$ MAP:SET
+   members VEC:COUNT set KEY-SET-PLACES @ name arena DECODED$ MAP:SET
    v arena TERM-STRING$ members VEC:PUSH MEMBER-KEYS ! ;
 
-\ The SQL array literal of the IRI's keys, an empty one for an IRI the set
-\ does not list.
+\ The SQL array literal of the named constant's keys, an empty one for a
+\ constant the set does not list.
 : KEYS$ ( ^key-set str -- str )
-   {: set:^ iri:str :}
-   set KEY-SET-PLACES @ iri MAP:GET MATCH option
+   {: set:^ name:str :}
+   set KEY-SET-PLACES @ name MAP:GET MATCH option
      none OF s" {}" ENDOF
      some OF {: k:n :} set KEY-SET-MEMBERS @ k VEC:AT MEMBER-KEYS @ ENDOF
    ;MATCH ;
@@ -395,8 +398,8 @@ STRUCTURE term-members DERIVE addr
    name arena DECODED$ row KEY-SET-NAME !
    v s" type" arena STRING-MEMBER$ row KEY-SET-TYPE !
    v s" values" JSON:GET {: values :}
-   values s" an object of IRIs and their keys"
-   s" map each IRI to the SQL array literal of its keys" REQUIRE-OBJECT
+   values s" an object of constants and their keys"
+   s" map each IRI or string to the SQL array literal of its keys" REQUIRE-OBJECT
    values OBJECT-SIZE {: count:n :}
    arena ARENA:ALLOCATOR 0 [type] member VEC:NEW {: members:^ :}
    members count VEC:RESERVE  members row KEY-SET-MEMBERS !
@@ -783,6 +786,20 @@ STRUCTURE term-members DERIVE addr
    [type] term-members [: dup NO-TERM-MEMBERS v arena TERM$ ;]
    MEM:WITH-RECORD SLOT-TERM ;
 
+\ Rejects k's `key` where its shape holds any term: a set names an IRI by its
+\ text and a plain string by its lexical form, so there a name means both.
+: CHECK-KEY-SHAPE ( ^slot-members ^store -- ) {: k:^ store:^ :}
+   k SLOT-MEMBERS-SHAPE @ k SLOT-MEMBERS-OBJECT @ s" shape" KEPT
+   store SHAPE-ROW SHAPE-HOLDS @ MATCH holds
+      any OF
+         k SLOT-MEMBERS-KEY @
+         s" no `key` on a slot whose shape holds any term"
+         s" give the slot a shape that holds IRIs or literals" NO-MEMBER
+      ENDOF
+      uris OF ENDOF
+      literals OF drop ENDOF
+   ;MATCH ;
+
 \ A checked column or term slot.
 : SLOT-OF ( ^slot-members ^store ^ARENA:arena -- slot )
    {: k:^ store:^ arena :}
@@ -792,7 +809,7 @@ STRUCTURE term-members DERIVE addr
    then
    k SLOT-MEMBERS-COL @ m s" col" KEPT arena STRING$
    k SLOT-MEMBERS-SHAPE @ m s" shape" KEPT store SHAPE-INDEX
-   k SLOT-MEMBERS-KEY @ store arena READ-KEY
+   k SLOT-MEMBERS-KEY @ store arena READ-KEY k store CHECK-KEY-SHAPE
    k SLOT-MEMBERS-ONLY @ store arena READ-KEY
    k SLOT-MEMBERS-PAIR @ arena READ-PAIR
    k SLOT-MEMBERS-UNIQUE @ READ-FLAG

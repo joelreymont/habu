@@ -26,9 +26,9 @@
 \ different shapes hold disjoint terms unless one is within the other, so
 \ parts of one parent are disjoint. A term is a SPARQL Results JSON
 \ object, its language tag lowercase, with no datatype for xsd:string. A
-\ column slot with a `key` holds an IRI exactly in the rows whose key
-\ column is one of the IRI's keys in the key set, and an IRI the set does
-\ not list in none. At most one of a `cols` slot's columns is non-null in
+\ column slot with a `key` holds a constant, an IRI or a plain xsd:string
+\ literal by its lexical form, exactly in the rows whose key column is one
+\ of its keys in the key set, and a constant the set does not list in none. At most one of a `cols` slot's columns is non-null in
 \ a row, and it holds the slot's value. `from`, `in`, `out`, `day`, every
 \ `col` and a key set's `type` are host SQL, emitted as written; query
 \ text reaches SQL only inside parameters.

@@ -700,6 +700,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?l WHERE { ?s t:72 ?l }"
    s" sparql_test.fact" DEAD ;
 
+\ The subjects t:44 and t:46, whose base is "sap".
+: SAP-BASED ( -- str )
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}},{'s':{'type':'uri','value':'urn:test:46'}}]}}" ;
+
+\ A listed plain string matches through its key column, written either
+\ way; an unlisted string or a language-tagged one reads no branch of the
+\ keyed source.
+: STRING-KEYS ( -- )
+   s" SELECT ?s WHERE { ?s t:85 'sap' }" SAP-BASED KEYED
+   s" SELECT ?s WHERE { ?s t:85 'sap'^^<http://www.w3.org/2001/XMLSchema#string> }"
+   SAP-BASED KEYED
+   s" SELECT ?l WHERE { ?l t:85 'mrp' }" s" sparql_test.base" DEAD
+   s" SELECT ?l WHERE { ?l t:85 'sap'@en }" s" sparql_test.base" DEAD ;
+
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
 : UNSCOPED-READS ( -- )
@@ -758,7 +772,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ one materialized CTE, an arm per FROM item and meet.
 : DRIVEN ( -- )
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
-   5 LATHE HOISTED
+   6 LATHE HOISTED
    \ The second union's node branches are one arm on node's id, each
    \ row's ok opening with its test of the first's ?p.
    s" SELECT ?o ?w WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o . ?s ?p ?w }"
@@ -2310,10 +2324,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p WHERE { t:50 ?p t:51 OPTIONAL { ?p t:20 ?o } ?p t:25? ?p }"
    s" {'head':{'vars':['p']},'results':{'bindings':[]}}"
    EXPECT
-   \ With neither end bound, each of the default graph's 37 nodes, the
+   \ With neither end bound, each of the default graph's 42 nodes, the
    \ labels and numbers included, answers itself once; the cycle adds 6.
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x t:25* ?y }"
-   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'43','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'48','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT
    \ The nodes of urn:test:7, where no t:25 triple is.
    s" SELECT ?x ?y WHERE { GRAPH t:7 { ?x t:25* ?y } }"
@@ -2527,8 +2541,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SESSION ( -- )
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
-   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS UNSCOPED-READS
-   ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS STRING-KEYS
+   UNSCOPED-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS WIDE FORMS

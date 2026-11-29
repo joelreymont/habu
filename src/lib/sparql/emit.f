@@ -115,12 +115,13 @@
 \ slot keyed on column k and a constant object at a column whose `pair` is
 \ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
 \ PostgreSQL estimates them from the pair's statistics, not as two
-\ independent clauses. A triple that holds a constant IRI through a key,
-\ or a constant subject at one column, reads its source's `unscoped` FROM
-\ item where it has one, a subject under an EXISTS that `from` holds it,
-\ so PostgreSQL's estimate multiplies in no clause of `from` that the
-\ constant makes redundant. A slot's column that may hold NULL is tested `IS
-\ NOT NULL` at the end of its WHERE or ON, unless an `=` of that WHERE or
+\ independent clauses. A triple that holds a constant IRI or plain string
+\ through a key, or a constant subject at one column, reads its source's
+\ `unscoped` FROM item where it has one, a subject under an EXISTS that
+\ `from` holds it, so PostgreSQL's estimate multiplies in no clause of
+\ `from` that the constant makes redundant. A slot's column that may hold
+\ NULL is tested `IS NOT NULL` at the end of its WHERE or ON, unless an `=`
+\ of that WHERE or
 \ ON reads it (a meeting, an IN's `=`s, a constant, a key match, a pair
 \ match, an equality a FILTER implies), since PostgreSQL would count the
 \ column's null fraction twice; a FILTER's own text is not read. The
@@ -1481,12 +1482,21 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan k:^ :}
    plan PLAN-STORE @ STORE-KEYS @ k KEY-SET @ VEC:AT ;
 
-\ Whether the node is an IRI the key's set lists.
+\ The constant's name in a key set: an IRI's text or a plain xsd:string
+\ literal's lexical form, and whether it has one.
+: KEY-NAME ( ^syntax n -- str bool )
+   {: state node:n :}
+   state node NODE-K N-IRI = if state node IRI$ true exit then
+   state node NODE-K N-LITERAL <> if s" " false exit then
+   state node TEXT$ state node NODE-DATATYPE$
+   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+
+\ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )
    {: plan node:n k:^ :}
-   plan TREE {: state :}
-   state node NODE-K N-IRI <> if false exit then
-   plan k KEY-SET@ KEY-SET-PLACES @ state node IRI$ MAP:HAS? ;
+   plan TREE node KEY-NAME {: name:str has:bool :}
+   has 0= if false exit then
+   plan k KEY-SET@ KEY-SET-PLACES @ name MAP:HAS? ;
 
 \ Whether a constant of the pattern fits the slot: a column whose shape
 \ holds it and whose key set, if it has a key, lists it; or the slot's
@@ -2058,21 +2068,21 @@ STRUCTURE pruning DERIVE addr
       some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
    ;MATCH ;
 
-\ Appends the IRI's keys in the key's set, `E'<keys>'::<type>`.
+\ Appends the constant's keys in the key's set, `E'<keys>'::<type>`.
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
    plan k KEY-SET@ {: set:^ :}
+   plan TREE node KEY-NAME drop {: name:str :}
    where s" E'" +SQL
-   where set plan TREE node IRI$ KEYS$ +ESCAPED
+   where set name KEYS$ +ESCAPED
    where s" '::" +SQL where set KEY-SET-TYPE @ +SQL ;
 
 : +KEY-COL ( ^rel ^key str -- )
    {: where:^ k:^ alias:str :}
    where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
 
-\ Appends to where that the key column holds one of the IRI's keys,
-\ `<alias>.<col> = ANY(E'<keys>'::<type>)`. Answers where's length up to
-\ the end of the column.
+\ Appends `<alias>.<col> = ANY(E'<keys>'::<type>)`, the constant's keys, to
+\ where; answers where's length up to the column's end.
 : +KEY-MATCH ( ^plan n ^key str ^rel -- n )
    {: plan node:n k:^ alias:str where:^ :}
    where k alias +KEY-COL where SQL-LEN
@@ -2368,13 +2378,13 @@ STRUCTURE pruning DERIVE addr
       some OF drop true ENDOF
    ;MATCH ;
 
-\ Whether +CONSTANT matches a constant IRI of the triple through a key,
-\ or PAIRED? pairs it: the records read it from one slot with a key.
+\ Whether +CONSTANT matches a constant of the triple through a key, or
+\ PAIRED? pairs it: the records read it from one slot with a key.
 : PINS-KEY? ( ^plan n ^VEC:vector<n> -- bool )
    {: plan triple:n recs:^ :}
    plan TREE {: state :}
    3 0 do
-      state state triple i PART NODE-K N-IRI =
+      state state triple i PART KEY-NAME nip
       plan recs i ONE-SLOT? and
       plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then

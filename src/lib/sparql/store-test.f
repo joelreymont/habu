@@ -274,7 +274,7 @@ package SPARQL
    arena ST-READ-REJECTS
    s" a key set's values is an object of strings" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": 1}}, \"sources\": []}"
-   s" 1:66: expected an object of IRIs and their keys, found `1`; map each IRI to the SQL array literal of its keys"
+   s" 1:66: expected an object of constants and their keys, found `1`; map each IRI or string to the SQL array literal of its keys"
    arena ST-READ-REJECTS
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": 1}}}, \"sources\": []}"
    s" 1:76: expected a string, found `1`; write the value as a JSON string"
@@ -285,6 +285,10 @@ package SPARQL
    s" a key's set is declared" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"no\"}}}]}"
    s\" 1:202: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
+   arena ST-READ-REJECTS
+   s" a keyed slot's shape holds IRIs or literals" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s" 1:182: expected no `key` on a slot whose shape holds any term, found `{`; give the slot a shape that holds IRIs or literals"
    arena ST-READ-REJECTS ;
 
 : TEST-STORE ( -- )
