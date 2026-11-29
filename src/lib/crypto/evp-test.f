@@ -1279,6 +1279,54 @@ create LOG-TEXT LOG-CAP allot
    STR:CONTAINS? TTRUE
    line s" illegal hex digit" STR:CONTAINS? TFALSE ;
 
+\ RANDOM+ of n bytes into a vector holding four, which stay.
+: RANDOM-APPENDS ( n -- ) {: k:n :}
+   NEW-VEC {: v:^ :}
+   s" kept" v VEC:APPEND
+   k v CRYPTO:RANDOM+
+   v VEC:COUNT k 4 + T=
+   v 0 VEC:AT 4 >str s" kept" T$=
+   v VEC:DELETE ;
+
+: RANDOM-CASES ( -- )
+   s" RANDOM+ appends n bytes after the vector's bytes, which stay" T-LABEL
+   5000 RANDOM-APPENDS
+   s" RANDOM+ of 0 bytes appends none" T-LABEL
+   0 RANDOM-APPENDS
+   s" two RANDOM+ of 32 bytes differ" T-LABEL
+   NEW-VEC {: v:^ :}
+   32 v CRYPTO:RANDOM+  32 v CRYPTO:RANDOM+
+   v 0 VEC:AT 32 >str v 32 VEC:AT 32 >str STR:= TFALSE
+   v VEC:DELETE ;
+
+: SAME-TEXT$ ( -- str ) s" 0123456789abcdef" ;
+
+\ The text in a vector of its own, at another address than its literal.
+: TEXT-COPY ( -- ^VEC:vector<u8> )
+   NEW-VEC {: v:^ :}
+   SAME-TEXT$ v VEC:APPEND v ;
+
+\ SAME? of the text and a copy with the byte at the index changed.
+: SAME-CHANGED? ( n -- bool ) {: at:n :}
+   TEXT-COPY {: v:^ :}
+   v at VEC:AT dup c@ 1 xor swap c!
+   SAME-TEXT$ v VEC:BYTES CRYPTO:SAME?
+   v VEC:DELETE ;
+
+: SAME-CASES ( -- )
+   s" SAME? of equal bytes at two addresses is true" T-LABEL
+   TEXT-COPY {: v:^ :}
+   SAME-TEXT$ v VEC:BYTES CRYPTO:SAME? TTRUE
+   v VEC:DELETE
+   s" SAME? is false for a byte changed at the start, middle or end" T-LABEL
+   0 SAME-CHANGED? TFALSE
+   8 SAME-CHANGED? TFALSE
+   15 SAME-CHANGED? TFALSE
+   s" SAME? of a text and its prefix is false" T-LABEL
+   SAME-TEXT$ s" 0123456789abcde" CRYPTO:SAME? TFALSE
+   s" SAME? of two empty strings is true" T-LABEL
+   s" " s" " CRYPTO:SAME? TTRUE ;
+
 : RUN ( -- )
    RSA-VECTORS
    RSA-LARGE-VECTOR
@@ -1301,7 +1349,9 @@ create LOG-TEXT LOG-CAP allot
    GCM-OPEN-OWN
    GCM-SEAL-OWN
    GCM-LIBCRYPTO-FAILURE
-   MAC-LIBCRYPTO-FAILURE ;
+   MAC-LIBCRYPTO-FAILURE
+   RANDOM-CASES
+   SAME-CASES ;
 
 T-RESET
 RUN

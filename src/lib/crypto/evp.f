@@ -1,7 +1,8 @@
-\ crypto/evp.f - HMAC-SHA-256, RS256 and AES-256-GCM over OpenSSL 3's
-\ libcrypto. No key management: rotation, storage format, JWS serialization
-\ and key selection belong above it. A word that makes bytes appends them to
-\ the caller's vector; on failure COUNT is what it was and earlier bytes stay.
+\ crypto/evp.f - HMAC-SHA-256, RS256, AES-256-GCM, random bytes (RANDOM+)
+\ and a constant-time compare (SAME?) over OpenSSL 3's libcrypto. No key
+\ management: rotation, storage format, JWS serialization and key selection
+\ belong above it. A word that makes bytes appends them to the caller's
+\ vector; on failure COUNT is what it was and earlier bytes stay.
 \ SEAL appends a fresh random 12-byte nonce, the ciphertext, as long as the
 \ text, and the 16-byte tag. OPEN appends the text only when that tag checks
 \ under the key and the additional data: a changed byte of nonce, ciphertext,
@@ -14,8 +15,8 @@
 \ row; its out-parameter bytes, the MAC, the signature, the nonce and the tag
 \ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
 \ its text into room the vector makes at once, keeping a moved input's place,
-\ so an input may lie in the vector. Input spans are borrowed per call and
-\ nothing is kept between calls.
+\ so an input may lie in the vector; RANDOM+ writes into such room too. Input
+\ spans are borrowed per call and nothing is kept between calls.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/string.f
@@ -603,6 +604,8 @@ FUNCTION: CIPHER-UPDATE EVP_CipherUpdate ( n ^u8 ^u8 str -- i32 ) ;FUNCTION
 FUNCTION: CIPHER-FINAL EVP_CipherFinal_ex ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CIPHER-CTRL EVP_CIPHER_CTX_ctrl ( n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: RANDOM-BYTES RAND_bytes ( ^u8 n -- i32 ) ;FUNCTION
+\ 0 when the n bytes at both addresses agree.
+FUNCTION: MEM-COMPARE CRYPTO_memcmp ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 
 $20 constant AES-KEY-BYTES
 $0C constant NONCE-BYTES                  \ GCM's 96-bit IV, libcrypto's default length
@@ -752,5 +755,22 @@ public
    key AES-KEY  aad STR:LEN SPAN-LEN  sealed STR:LEN SPAN-LEN
    sealed STR:LEN NONCE-BYTES TAG-BYTES + < if E-OPEN throw then
    v [: key aad sealed v OPEN-RUN ;] CIPHER-APPEND ;
+
+\ n bytes from libcrypto's random generator, appended.
+: RANDOM+ ( n ^VEC:vector<u8> -- )
+   {: k:n v:^ :}
+   k SPAN-LEN
+   v VEC:COUNT {: old:n :}
+   ERROR-CLEAR
+   v k VEC:EXTEND SPAN:$ STR:DATA k RANDOM-BYTES {: rc:n :}
+   rc OSSL-OK <> if v old VEC:RESIZE then
+   rc s" RAND_bytes failed" CIPHER-OK ;
+
+\ Whether both hold the same bytes, in a time that depends on the length
+\ only: a length is no secret, the bytes are.
+: SAME? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN b STR:LEN <> if false exit then
+   a STR:DATA b STR:DATA a STR:LEN MEM-COMPARE 0= ;
 
 ;package
