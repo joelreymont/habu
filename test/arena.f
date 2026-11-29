@@ -84,8 +84,8 @@ variable EVAL-U
    name s" -NEW-DISPOSE" ABSENT ;
 
 
-\ TAKEN-N records span three chunks of one arena; a record that moved, or one
-\ narrower than `rec`, loses its id or the span of that length in its last field.
+\ TAKEN-N records from one arena; one narrower than `rec` loses its id or the
+\ span of that length in its last field.
 : RECORDS ( -- )
    s" NAME-NEW answers zeroed, cell-aligned, distinct records that keep their fields" T-LABEL
    ARENA:NEW {: a:^ :}
