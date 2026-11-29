@@ -1164,6 +1164,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?a ?k ?c WHERE { ?s t:20 ?a OPTIONAL { ?s a ?k FILTER(?a != t:2) OPTIONAL { ?k rdfs:label ?c FILTER(?s != t:5) } } }"
    s" {'head':{'vars':['s','a','k','c']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'a':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:11'},'c':{'type':'literal','value':'Part'}},{'s':{'type':'uri','value':'urn:test:4'},'a':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'a':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:11'}}]}}"
    EXPECT
+   \ Both node sources of ?s ?p ?o join the left side in one arm, under the
+   \ FILTER, which alone reads ?o: 5 has no literal, so it stays alone.
+   s" SELECT ?s ?p WHERE { ?s t:20 t:1 OPTIONAL { ?s ?p ?o FILTER(isLiteral(?o)) } }"
+   s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
    \ The nested OPTIONAL's left side is empty: the group is its matches.
    s" SELECT ?s ?b WHERE { ?s a t:11 OPTIONAL { OPTIONAL { ?s t:30 ?b } } }"
    s" {'head':{'vars':['s','b']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'b':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'b':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"

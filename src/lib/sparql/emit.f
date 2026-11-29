@@ -57,9 +57,12 @@
 \ CTE of the bindings so far, each row numbered, of a materialized CTE of
 \ each branch joined to it, the FILTERs in each join, and of its rows
 \ whose number that CTE does not carry, so each branch is read once.
-\ Each join meets the variables both sides bind always by a strict `=`,
-\ which PostgreSQL can hash or merge; a LEFT JOIN's ON meets a variable a
-\ branch leaves unbound by `IS NULL OR`, which it tests row by row,
+\ Where the bindings so far bind always each variable they share with the
+\ union, that CTE is the branches' arms, grouped as a joined union's are
+\ below, under the FILTERs. Each join meets the variables both sides
+\ bind always by a strict `=`, which PostgreSQL can hash or merge;
+\ a LEFT JOIN's ON meets a variable a branch leaves unbound by
+\ `IS NULL OR`, which it tests row by row,
 \ running the union once per row on the left. A BIND's variable is its
 \ expression, written at each read; one that calls RAND, UUID, STRUUID or
 \ a value-building function outside an aggregate, or that PostgreSQL
@@ -5088,12 +5091,14 @@ STRUCTURE pruning DERIVE addr
    rs VEC:COUNT 0 ?do plan rs i VEC:AT DROP-DEAD loop
    work mark ARENA:CUT ;
 
-\ The list keeps only its bindings read once item it has folded, in order.
+\ The list keeps only its bindings read once item it has folded, or by
+\ an OPTIONAL's FILTERs as it folds, in order.
 : DROP-UNREAD ( ^plan ^item ^VEC:vector<binding> -- )
    {: plan it:^ list:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
+   it ITEM-MODE @ N-OPTIONAL = if plan it ITEM-FILTERS @ +FILTER-READS then
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
@@ -5303,59 +5308,6 @@ STRUCTURE pruning DERIVE addr
       else f over filters swap VEC:AT ! 1+ then
    loop filters swap VEC:RESIZE ;
 
-\ LeftJoin of a union, branch by branch: r becomes `(WITH c AS
-\ MATERIALIZED (r, numbered rn), m AS MATERIALIZED (<each branch joined to
-\ c, with c's rn>) <m's rows> UNION ALL <c's UNMET rows>)`. A branch
-\ stays joined to c: as a CTE of its own it would lose c's join pushed
-\ into it. c's rows carry the group's FILTERs +EARLY-FILTERS takes.
-: BY-BRANCH ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
-   plan it r DROP-BEFORE
-   plan NEW-SQL {: t:^ :}
-   t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT
-   r RELATION-BINDINGS @ {: cols:^ :}
-   plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
-   plan AL 0 [type] relation VEC:NEW {: arms:^ :}
-   plan AL 0 [type] str VEC:NEW {: nums:^ :}
-   it ITEM-BRANCHES @ {: bs:^ :}
-   bs VEC:COUNT 0 ?do
-      plan NEXT-ALIAS {: c:str :}
-      plan plan AL it ITEM-FILTERS @ bs i VEC:AT name c cols JOINED-BRANCH
-      {: a:^ :}
-      plan arms a +RELATION
-      plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
-   loop
-   plan name met cols UNMET {: un:^ :}
-   plan arms un +RELATION
-   plan it arms DROP-AFTER
-   plan arms COLUMNS {: ucols:^ :}
-   plan NEW-SQL {: mb:^ :}
-   mb s" (" +TEXT
-   plan WORK-ARENA {: work:^ :}
-   bs VEC:COUNT 0 ?do
-      i 0<> if mb s"  UNION ALL " +TEXT then
-      work ARENA:MARK {: mark:n :}
-      plan mb plan arms i VEC:AT ucols PRESENTED nums i VEC:AT @ +NUMBERED
-      work mark ARENA:CUT
-   loop mb s" )" +TEXT
-   plan NEW-SQL {: mf:^ :}
-   plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}
-   plan AL 0 [type] relation VEC:NEW {: outs:^ :}
-   plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
-   plan outs un +RELATION
-   plan AL NEW-CTES {: ws:^ :}
-   plan AL ws name CTE-AS-MATERIALIZED false t +CTE
-   plan AL ws met CTE-AS-MATERIALIZED false mb +CTE
-   plan NEW-SQL {: u:^ :}
-   ws CTES-FIRST @ u REL-WITH !
-   plan u outs ucols +UNION-ALL
-   plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT out u +REL out s" )" +TEXT
-   plan NEW-SQL {: from:^ :}
-   plan out ucols from +TABLE {: bound:^ :}
-   from plan NEW-CLAUSE bound r INIT-RELATION ;
-
 \ Appends to the plan's ctes r's solutions as a CTE written as given;
 \ answers its name.
 : HOIST ( ^plan ^relation cte-as -- str )
@@ -5545,6 +5497,106 @@ STRUCTURE pruning DERIVE addr
    loop
    from plan NEW-CLAUSE scope r INIT-RELATION
    r done FORGET-ALL work mark ARENA:CUT ;
+
+\ Whether r binds always each variable it shares with the item.
+: SHARES-ALWAYS? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT BINDING-ALWAYS @ 0= if false unloop exit then
+      then
+   loop true ;
+
+\ r becomes `(WITH name AS MATERIALIZED (t), met AS MATERIALIZED (<arms,
+\ numbered by nums>) <met's rows> UNION ALL <name's UNMET rows>)`.
+: JOIN-MET ( ^plan ^item ^relation ^rel str str ^VEC:vector<relation>
+      ^VEC:vector<str> -- )
+   {: plan it:^ r:^ t:^ name:str met:str arms:^ nums:^ :}
+   r RELATION-BINDINGS @ {: cols:^ :}
+   arms VEC:COUNT {: k:n :}
+   plan name met cols UNMET {: un:^ :}
+   plan arms un +RELATION
+   plan it arms DROP-AFTER
+   plan arms COLUMNS {: ucols:^ :}
+   plan NEW-SQL {: mb:^ :}
+   mb s" (" +TEXT
+   plan WORK-ARENA {: work:^ :}
+   k 0 ?do
+      i 0<> if mb s"  UNION ALL " +TEXT then
+      work ARENA:MARK {: mark:n :}
+      plan mb plan arms i VEC:AT ucols PRESENTED nums i VEC:AT @ +NUMBERED
+      work mark ARENA:CUT
+   loop mb s" )" +TEXT
+   plan NEW-SQL {: mf:^ :}
+   plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}
+   plan AL 0 [type] relation VEC:NEW {: outs:^ :}
+   plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
+   plan outs un +RELATION
+   plan AL NEW-CTES {: ws:^ :}
+   plan AL ws name CTE-AS-MATERIALIZED false t +CTE
+   plan AL ws met CTE-AS-MATERIALIZED false mb +CTE
+   plan NEW-SQL {: u:^ :}
+   ws CTES-FIRST @ u REL-WITH !
+   plan u outs ucols +UNION-ALL
+   plan NEW-SQL {: out:^ :}
+   out s" (" +TEXT out u +REL out s" )" +TEXT
+   plan NEW-SQL {: from:^ :}
+   plan out ucols from +TABLE {: bound:^ :}
+   from plan NEW-CLAUSE bound r INIT-RELATION ;
+
+\ Adds to arms the union's ARMS-TABLE over CTE name under an alias, its
+\ WHERE the OPTIONAL's FILTERs, and to nums that alias's rn.
+: +GROUPED-ARMS ( ^plan ^item ^relation str ^VEC:vector<relation>
+      ^VEC:vector<str> -- )
+   {: plan it:^ r:^ name:str arms:^ nums:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   it ITEM-BRANCHES @ {: bs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it r SHARED {: shared:^ :}
+   plan bs shared LEADERS {: lead:^ :}
+   plan plan WORK-AL bs COLUMNS-IN {: added:^ :}
+   plan it added DROP-UNREAD
+   scope added DROP-MET
+   plan bs lead name shared added ARMS-TABLE {: t:^ :}
+   plan NEW-SQL {: from:^ :}
+   plan t from +AS {: a:str :}
+   plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
+   added VEC:COUNT 0 ?do
+      plan occs VEC:PUSH a added i VEC:AT SET-COLUMN
+   loop work mark ARENA:CUT
+   plan NEW-CLAUSE {: where:^ :}
+   plan occs it ITEM-FILTERS @ where +OPTIONAL-FILTERS
+   plan arms plan from where occs RELATION-OF +RELATION
+   plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
+
+\ LeftJoin of a union, its arms grouped as a joined union's, else one per
+\ branch; each joins CTE name of r, whose join a branch's own CTE would lose.
+: BY-BRANCH ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   plan it r DROP-BEFORE
+   plan NEW-SQL {: t:^ :}
+   t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT
+   r RELATION-BINDINGS @ {: cols:^ :}
+   plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
+   plan AL 0 [type] relation VEC:NEW {: arms:^ :}
+   plan AL 0 [type] str VEC:NEW {: nums:^ :}
+   it ITEM-BRANCHES @ {: bs:^ :}
+   plan it r SHARES-ALWAYS? if
+      plan it r name arms nums +GROUPED-ARMS
+   else
+      bs VEC:COUNT 0 ?do
+         plan NEXT-ALIAS {: c:str :}
+         plan plan AL it ITEM-FILTERS @ bs i VEC:AT name c cols JOINED-BRANCH
+         {: a:^ :}
+         plan arms a +RELATION
+         plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
+      loop
+   then
+   plan it r t name met arms nums JOIN-MET ;
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
 \ unless it joins BY-BRANCH. An empty FROM is one empty row.
@@ -6573,20 +6625,20 @@ STRUCTURE pruning DERIVE addr
    work ARENA:MARK {: mark:n :}
    plan it ORIGINS LEN 1 > work mark ARENA:CUT ;
 
-\ Whether r binds always each variable it shares with the item, and a
-\ branch PROBED one of those bindings.
+\ Whether r SHARES-ALWAYS? with the item, and a branch PROBED one of
+\ those bindings.
 : PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
+   plan it r SHARES-ALWAYS? 0= if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    it ITEM-COLUMNS @ {: cols:^ :}
-   false cols VEC:COUNT 0 ?do
+   cols VEC:COUNT 0 ?do
       bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
-         bs k VEC:AT {: b:^ :}
-         b BINDING-ALWAYS @ 0= if drop false unloop exit then
-         plan b it ITEM-BRANCHES @ PROBED? or
+         plan bs k VEC:AT it ITEM-BRANCHES @ PROBED?
+         if true unloop exit then
       then
-   loop ;
+   loop false ;
 
 \ Whether the union item joins r by arms, as the header says when.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )

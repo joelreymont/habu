@@ -183,6 +183,15 @@ package SPARQL
       s" }" q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
+\ A seed's subject with k OPTIONALs, each of any predicate.
+: HEAVY-OPTIONALS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{?s<urn:seed>?x" q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      s"  OPTIONAL{?s?p" q VEC:APPEND  n q VEC:APPEND
+      s" ?o" q VEC:APPEND  n q VEC:APPEND  s" }" q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
+
 : HEAVY-GROUP ( ^VEC:vector<u8> n -- ) {: q:^ g:n :}
    g FMT:INT$ {: n:str :}
    s" {?s" q VEC:APPEND  n q VEC:APPEND
@@ -426,6 +435,14 @@ package SPARQL
    name k ok peak q HEAVY-LABEL T-LABEL
    peak HEAVY-MAP <= TTRUE ;
 
+: HEAVY-ACCEPTED
+   ( n str str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n name:str store:str q:^ sql:^ make :}
+   k q make HEAVY-TEXT store sql HEAVY-COMPILE
+   {: ok:bool peak:n :}
+   name k ok peak q HEAVY-LABEL T-LABEL
+   ok peak HEAVY-MAP <= and TTRUE ;
+
 \ Runs check once on each distinct size among k, k+1, p and top.
 : HEAVY-SIZES ( n n n [ n -- ] -- )
    {: k:n p:n top:n check :}
@@ -541,6 +558,9 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 100 HEAVY-SOURCES {: sources:str :}
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
    100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
+   s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 400 HEAVY-SOURCES {: many:str :}
+   1 s" 400 sources optional" many q sql [: HEAVY-OPTIONALS ;] HEAVY-ACCEPTED
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
