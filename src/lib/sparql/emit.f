@@ -1084,12 +1084,17 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan alias:str var:n :}
    plan NEW-SQL {: v:^ :} v alias var +NAME-OF v ;
 
-\ A new alias, `tK`.
-: NEXT-ALIAS ( ^plan -- str )
-   {: plan :}
-   plan +READ
-   1 plan PLAN-SERIAL +!
-   plan TREE s" t" plan PLAN-SERIAL @ FMT:INT$ JOIN$ ;
+\ The number of the first of count new aliases, each counted a read.
+: TAKE-ALIASES ( ^plan n -- n )
+   {: plan count:n :}
+   count 0 ?do plan +READ loop
+   plan PLAN-SERIAL @ 1+ count plan PLAN-SERIAL +! ;
+
+\ The alias of number k, `tK`.
+: ALIAS-AT ( ^plan n -- str )
+   {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
+
+: NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
 : LEN ( ^VEC:vector<t> -- n )
    dup NULL-PTR = if drop 0 exit then VEC:COUNT ;
@@ -2586,21 +2591,14 @@ STRUCTURE pruning DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ The slots the description source's slot j reads to.
-: ORIGIN-SLOTS ( ^plan n n -- ^VEC:vector<alternative> )
-   {: plan origin:n j:n :}
-   plan PLAN-STORE @ STORE-ORIGINS @ origin VEC:AT {: org:^ :}
-   j 0= if org ORIGIN-S @ exit then
-   j 1 = if org ORIGIN-P @ exit then
-   org ORIGIN-O @ ;
-
 \ Whether one of the slots the description source's slot j reads to has
 \ an `only` on column k that lists the node.
 : ORIGIN-LISTS? ( ^plan n n str n -- bool )
    {: plan origin:n j:n k:str node:n :}
-   plan origin j ORIGIN-SLOTS {: alts:^ :}
-   alts VEC:COUNT 0 ?do
-      plan alts i NTH-SLOT k node ONLY-LISTS? if true unloop exit then
+   plan PLAN-STORE @ STORE-ORIGINS @ origin VEC:AT {: org:^ :}
+   org ORIGIN-END @ org ORIGIN-FIRST @ ?do
+      plan  plan i j RECORD-SLOT  k node ONLY-LISTS?
+      if true unloop exit then
    loop false ;
 
 \ Whether the node, pinned on r's row, leaves r's entry o at slot j empty.
@@ -3153,11 +3151,15 @@ STRUCTURE pruning DERIVE addr
    out s" (" +TEXT plan out r +SELECT out s" )" +TEXT
    out r RELATION-BINDINGS @ ;
 
+\ Appends derived table t under the alias to from.
+: +AS-OF ( ^rel ^rel str -- )
+   {: t:^ from:^ alias:str :}
+   from t +REL from s"  AS " +TEXT from alias +TEXT ;
+
 \ Appends the derived table under a new alias to from; answers the alias.
 : +AS ( ^plan ^rel ^rel -- str )
    {: plan t:^ from:^ :}
-   plan NEXT-ALIAS {: alias:str :}
-   from t +REL from s"  AS " +TEXT from alias +TEXT alias ;
+   plan NEXT-ALIAS {: alias:str :} t from alias +AS-OF alias ;
 
 \ b binds column c of the derived table under alias, each leaf's copies
 \ what c copies; b may be c.
@@ -3171,17 +3173,17 @@ STRUCTURE pruning DERIVE addr
    copied b BINDING-SQL @ REL-COPIES ! ;
 
 \ The columns cols of a derived table under alias as bindings there, of
-\ the allocator.
-: ALIASED-IN ( ^plan ^ALLOC:allocator str ^VEC:vector<binding>
+\ the allocator, with room for n bindings beyond them.
+: ALIASED-IN ( ^plan ^ALLOC:allocator str ^VEC:vector<binding> n
       -- ^VEC:vector<binding> )
-   {: plan al:^ alias:str cols:^ :}
-   al cols VEC:COUNT BINDINGS-IN {: occs:^ :}
+   {: plan al:^ alias:str cols:^ k:n :}
+   al cols VEC:COUNT k + BINDINGS-IN {: occs:^ :}
    cols VEC:COUNT 0 ?do
       plan occs VEC:PUSH alias cols i VEC:AT SET-COLUMN
    loop occs ;
 
 : ALIASED ( ^plan str ^VEC:vector<binding> -- ^VEC:vector<binding> )
-   {: plan alias:str cols:^ :} plan plan AL alias cols ALIASED-IN ;
+   {: plan alias:str cols:^ :} plan plan AL alias cols 0 ALIASED-IN ;
 
 \ Appends the derived table under a new alias to from and answers its
 \ columns as bindings there, and the alias.
@@ -5068,6 +5070,18 @@ STRUCTURE pruning DERIVE addr
    rs VEC:COUNT 0 ?do plan rs i VEC:AT DROP-DEAD loop
    work mark ARENA:CUT ;
 
+\ The list keeps only its bindings read once item it has folded, in order.
+: DROP-UNREAD ( ^plan ^item ^VEC:vector<binding> -- )
+   {: plan it:^ list:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it NEEDED
+   0 list VEC:COUNT 0 ?do
+      list i VEC:AT {: o:^ :}
+      plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
+   loop list swap VEC:RESIZE
+   work mark ARENA:CUT ;
+
 \ Whether the scope binds always a variable branch b binds always.
 : ANCHORED? ( ^VEC:vector<binding> ^relation -- bool )
    {: scope:^ b:^ :}
@@ -5103,16 +5117,16 @@ STRUCTURE pruning DERIVE addr
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
    plan scope filters where +OPTIONAL-FILTERS ;
 
-\ Branch b joined to CTE name of columns cols under the FILTERs, and the
-\ CTE's alias there; the relation, WHERE and bindings of the allocator.
-: JOINED-BRANCH ( ^plan ^ALLOC:allocator ^VEC:vector<n> ^relation str
-      ^VEC:vector<binding> -- ^relation str )
-   {: plan al:^ filters:^ b:^ name:str cols:^ :}
+\ Branch b joined to CTE name of columns cols, under alias c, under the
+\ FILTERs; the relation, WHERE and bindings of the allocator.
+: JOINED-BRANCH ( ^plan ^ALLOC:allocator ^VEC:vector<n> ^relation str str
+      ^VEC:vector<binding> -- ^relation )
+   {: plan al:^ filters:^ b:^ name:str c:str cols:^ :}
    plan NEW-SQL {: from:^ :} plan al CLAUSE-IN {: where:^ :}
-   plan plan TEXTS name TEXT-REL from +AS {: c:str :}
-   plan al c cols ALIASED-IN {: scope:^ :}
+   plan TEXTS name TEXT-REL from c +AS-OF
+   plan al c cols b RELATION-BINDINGS @ VEC:COUNT ALIASED-IN {: scope:^ :}
    plan filters b scope from where +MET-BRANCH
-   al from where scope RELATION-IN c ;
+   al from where scope RELATION-IN ;
 
 \ Whether b binds a variable of shared to a constant, which tests the
 \ CTE's row alone.
@@ -5126,7 +5140,8 @@ STRUCTURE pruning DERIVE addr
 : MET ( ^plan ^relation ^VEC:vector<binding> ^clause ^clause
       -- ^VEC:vector<binding> )
    {: plan b:^ head:^ ok:^ where:^ :}
-   plan WORK-AL head VEC:COUNT BINDINGS-IN {: scope:^ :}
+   plan WORK-AL head VEC:COUNT b RELATION-BINDINGS @ VEC:COUNT +
+   BINDINGS-IN {: scope:^ :}
    head VEC:COUNT 0 ?do head i VEC:AT scope COPY-BINDING loop
    plan ok b RELATION-WHERE @ ABSORB
    b RELATION-BINDINGS @ {: bs:^ :}
@@ -5136,30 +5151,29 @@ STRUCTURE pruning DERIVE addr
       plan scope o w false MEET
    loop scope ;
 
-\ Branch b MET under a new alias of CTE name, over the CTE and b's FROM,
-\ its WHERE the meet; that alias and the shared columns under it. Work arena.
-: LEAD-MET ( ^plan ^relation str ^VEC:vector<binding> ^clause
-      -- ^relation str ^VEC:vector<binding> )
-   {: plan b:^ name:str shared:^ ok:^ :}
+\ Branch b MET under alias c of CTE name, over the CTE and b's FROM, its
+\ WHERE the meet; and the shared columns under c. Work arena.
+: LEAD-MET ( ^plan ^relation str str ^VEC:vector<binding> ^clause
+      -- ^relation ^VEC:vector<binding> )
+   {: plan b:^ name:str c:str shared:^ ok:^ :}
    plan NEW-SQL {: from:^ :}
-   plan plan TEXTS name TEXT-REL from +AS {: c:str :}
+   plan TEXTS name TEXT-REL from c +AS-OF
    from s"  CROSS JOIN " +TEXT from b RELATION-FROM @ VIEW +REL
    plan plan WORK-AL CLAUSE-IN {: where:^ :}
-   plan plan WORK-AL c shared ALIASED-IN {: head:^ :}
+   plan plan WORK-AL c shared 0 ALIASED-IN {: head:^ :}
    plan b head ok where MET {: scope:^ :}
    plan ok where +READS
-   plan WORK-AL from where scope RELATION-IN c head ;
+   plan WORK-AL from where scope RELATION-IN head ;
 
-\ Branch b MET under its leader k's alias and shared columns, over k's FROM
-\ and WHERE, whose reads ok takes: by ONE-MEET? b's meet is k's. Work arena.
-: LED-MET ( ^plan ^relation ^VEC:vector<relation> ^VEC:vector<str>
-      ^VEC:vector<^VEC:vector<binding>> n ^clause -- ^relation str )
-   {: plan b:^ ms:^ aliases:^ heads:^ k:n ok:^ :}
-   ms k VEC:AT {: m:^ :} m RELATION-WHERE @ {: meet:^ :}
-   aliases k VEC:AT @ {: c:str :}
-   plan b heads k VEC:AT @ ok NULL-PTR MET {: scope:^ :}
+\ Branch b MET in the work arena with head, leader MET m's shared columns,
+\ over m's FROM and WHERE, whose reads ok takes: by ONE-MEET? b's meet is m's.
+: LED-MET ( ^plan ^relation ^relation ^VEC:vector<binding> ^clause
+      -- ^relation )
+   {: plan b:^ m:^ head:^ ok:^ :}
+   m RELATION-WHERE @ {: meet:^ :}
+   plan b head ok NULL-PTR MET {: scope:^ :}
    plan ok meet +READS
-   plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN c ;
+   plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN ;
 
 \ Appends clause ok as one condition, `true` for none.
 : +OK ( ^plan ^rel ^clause -- )
@@ -5186,23 +5200,31 @@ STRUCTURE pruning DERIVE addr
       out s" , " +SQL out cols i VEC:AT BINDING-VAR @ +NAME
    loop out s" )" +SQL ;
 
-\ The arm of the group branch k leads, the header's VALUES form over k's
-\ FROM and meet, bound to x's cols; of the work arena.
-: GROUP-ARM ( ^plan ^VEC:vector<^clause> ^VEC:vector<n>
-      ^VEC:vector<relation> n ^VEC:vector<binding> -- ^relation )
-   {: plan oks:^ lead:^ ms:^ k:n cols:^ :}
-   ms k VEC:AT {: m:^ :} m RELATION-FROM @ {: from:^ :}
+\ The arm of group leader k under alias c of CTE name: the header's VALUES
+\ form over k's MET bound to x's cols, each led MET cut after its row.
+: GROUP-ARM ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n str str
+      ^VEC:vector<binding> ^VEC:vector<binding> -- ^relation )
+   {: plan bs:^ lead:^ k:n name:str c:str shared:^ cols:^ :}
+   plan WORK-ARENA {: work:^ :}
+   plan plan WORK-AL CLAUSE-IN {: ok:^ :}
+   plan bs k VEC:AT name c shared ok LEAD-MET {: m:^ head:^ :}
+   m RELATION-FROM @ {: from:^ :}
    from s"  CROSS JOIN LATERAL (VALUES " +TEXT
-   lead LEN k ?do
+   plan from ok m cols +VALUES-ROW
+   lead LEN k 1+ ?do
       lead i VEC:AT @ k = if
-         i k <> if from s" , " +SQL then
-         plan from oks i VEC:AT @ ms i VEC:AT cols +VALUES-ROW
+         from s" , " +SQL
+         work ARENA:MARK {: mark:n :}
+         plan plan WORK-AL CLAUSE-IN {: led:^ :}
+         plan bs i VEC:AT m head led LED-MET {: e:^ :}
+         plan from led e cols +VALUES-ROW
+         work mark ARENA:CUT
       then
    loop from s" )" +SQL
    plan NEXT-ALIAS {: x:str :} from x cols +VALUES-NAMES
-   plan NEW-SQL {: ok:^ :} ok x +SQL ok s" .ok" +SQL
-   m RELATION-WHERE @ {: where:^ :} plan where ok +NAMED
-   plan WORK-AL from where plan plan WORK-AL x cols ALIASED-IN
+   plan NEW-SQL {: flag:^ :} flag x +SQL flag s" .ok" +SQL
+   m RELATION-WHERE @ {: where:^ :} plan where flag +NAMED
+   plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
    RELATION-IN ;
 
 \ The outer rows, CTE name of columns cols, that meet no branch: those
@@ -5280,8 +5302,9 @@ STRUCTURE pruning DERIVE addr
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
    it ITEM-BRANCHES @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
-      plan plan AL it ITEM-FILTERS @ bs i VEC:AT name cols JOINED-BRANCH
-      {: a:^ c:str :}
+      plan NEXT-ALIAS {: c:str :}
+      plan plan AL it ITEM-FILTERS @ bs i VEC:AT name c cols JOINED-BRANCH
+      {: a:^ :}
       plan arms a +RELATION
       plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
    loop
@@ -5394,58 +5417,40 @@ STRUCTURE pruning DERIVE addr
    {: lead:^ k:n :}
    0 lead LEN 0 ?do lead i VEC:AT @ k = if 1+ then loop ;
 
-\ Each branch joined to CTE name, alone as an arm, else MET in its group;
-\ each one's CTE alias and ok, NULL-PTR alone. All of the work arena.
-: JOINED ( ^plan ^VEC:vector<relation> ^VEC:vector<n> str
-      ^VEC:vector<binding>
-      -- ^VEC:vector<relation> ^VEC:vector<str> ^VEC:vector<^clause> )
-   {: plan bs:^ lead:^ name:str shared:^ :}
-   plan WORK-AL {: al:^ :}
-   al 0 [type] relation VEC:NEW {: ms:^ :}
-   al 0 [type] str VEC:NEW {: aliases:^ :}
-   al 0 [type] ^clause VEC:NEW {: oks:^ :}
-   al 0 [type] ^VEC:vector<binding> VEC:NEW {: heads:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :} lead i VEC:AT @ {: k:n :}
-      lead k GROUP-SIZE 1 = if
-         plan al INDEXES b name shared JOINED-BRANCH NULL-PTR NULL-PTR
-      else
-         plan al CLAUSE-IN {: ok:^ :}
-         k i = if plan b name shared ok LEAD-MET
-         else plan b ms aliases heads k ok LED-MET NULL-PTR
-         then ok
-      then
-      oks VEC:PUSH ! heads VEC:PUSH ! {: m:^ c:str :}
-      plan ms m +RELATION c aliases VEC:PUSH !
-   loop ms aliases oks ;
+\ How many branches lead their group.
+: GROUP-COUNT ( ^VEC:vector<n> -- n )
+   {: lead:^ :}
+   0 lead LEN 0 ?do lead i VEC:AT @ i = if 1+ then loop ;
 
-\ The arms, one per group: a branch alone its JOINED arm, several a
-\ GROUP-ARM; and the CTE's alias in each; in the work arena.
-: ARMS ( ^plan ^VEC:vector<^clause> ^VEC:vector<n>
-      ^VEC:vector<relation> ^VEC:vector<str> ^VEC:vector<binding>
-      -- ^VEC:vector<relation> ^VEC:vector<str> )
-   {: plan oks:^ lead:^ ms:^ aliases:^ cols:^ :}
-   plan WORK-AL 0 [type] relation VEC:NEW {: arms:^ :}
-   plan WORK-AL 0 [type] str VEC:NEW {: cs:^ :}
-   lead LEN 0 ?do
-      lead i VEC:AT @ i = if
-         lead i GROUP-SIZE 1 = if ms i VEC:AT
-         else plan oks lead ms i cols GROUP-ARM then
-         {: a:^ :} plan arms a +RELATION aliases i VEC:AT @ cs VEC:PUSH !
-      then
-   loop arms cs ;
+\ The arm of the group branch k leads, under alias c of CTE name: a branch
+\ alone joined to it, several a GROUP-ARM. Work arena.
+: ARM ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n str str
+      ^VEC:vector<binding> ^VEC:vector<binding> -- ^relation )
+   {: plan bs:^ lead:^ k:n name:str c:str shared:^ cols:^ :}
+   lead k GROUP-SIZE 1 = if
+      plan plan WORK-AL INDEXES bs k VEC:AT name c shared JOINED-BRANCH
+   else plan bs lead k name c shared cols GROUP-ARM then ;
 
-\ The arms' UNION ALL as a derived table: each arm every column of the
-\ CTE under its alias, then cols.
-: ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<str>
-      ^VEC:vector<binding> -- ^rel )
-   {: plan arms:^ aliases:^ cols:^ :}
+\ The arms' UNION ALL as a derived table, one group's ARM built, written and
+\ cut at a time: each arm every column of the CTE under its alias, then cols.
+: ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> str
+      ^VEC:vector<binding> ^VEC:vector<binding> -- ^rel )
+   {: plan bs:^ lead:^ name:str shared:^ cols:^ :}
+   plan lead GROUP-COUNT TAKE-ALIASES {: first:n :}
+   plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT
-   arms VEC:COUNT 0 ?do
-      i 0<> if out s"  UNION ALL " +TEXT then
-      plan out arms i VEC:AT aliases i VEC:AT @ cols +ARM
-   loop out s" )" +TEXT out ;
+   first lead LEN 0 ?do
+      lead i VEC:AT @ i = if
+         {: g:n :}
+         g first <> if out s"  UNION ALL " +TEXT then
+         plan g ALIAS-AT {: c:str :}
+         work ARENA:MARK {: mark:n :}
+         plan bs lead i name c shared cols ARM {: a:^ :}
+         plan out a c cols +ARM
+         work mark ARENA:CUT g 1+
+      then
+   loop drop out s" )" +TEXT out ;
 
 \ The substitution's binding of the end when it binds it always, else
 \ NULL-PTR.
@@ -5491,8 +5496,8 @@ STRUCTURE pruning DERIVE addr
    plan state triple NODE-A@ GIVEN?
    plan state triple NODE-C@ GIVEN? or 0= ;
 
-\ Joins the union item into r by arms: r reads their UNION ALL, its own
-\ columns first, less those SETTLED. Cuts the work arena the arms are of.
+\ Joins the union item into r by arms, with the union's columns read off the
+\ branches: r reads the arms' UNION ALL, its own columns first, less SETTLED.
 : DISTRIBUTE ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
@@ -5504,14 +5509,14 @@ STRUCTURE pruning DERIVE addr
    plan it r SHARED {: shared:^ :}
    it ITEM-BRANCHES @ {: bs:^ :}
    plan bs shared LEADERS {: lead:^ :}
-   plan bs lead name shared JOINED {: ms:^ aliases:^ oks:^ :}
-   plan it ms DROP-AFTER
    r RELATION-BINDINGS @ {: scope:^ :}
-   plan plan WORK-AL ms COLUMNS-IN {: cols:^ :}
+   \ Each branch binds every variable of the triple, and a MET one the CTE
+   \ does not share as its branch does: MEET copies it.
+   plan plan WORK-AL bs COLUMNS-IN {: cols:^ :}
+   plan it cols DROP-UNREAD
    plan scope cols SETTLED {: done:^ :}
    scope cols DROP-MET
-   plan oks lead ms aliases cols ARMS {: arms:^ cs:^ :}
-   plan arms cs cols ARMS-TABLE {: t:^ :}
+   plan bs lead name shared cols ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
    scope VEC:COUNT 0 ?do

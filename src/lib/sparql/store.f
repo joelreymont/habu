@@ -142,15 +142,9 @@ STRUCTURE source DERIVE addr
    FIELD origin n
 ;STRUCTURE
 
-\ One slot a description slot may read to.
-STRUCTURE alternative DERIVE addr FIELD slot slot ;STRUCTURE
-
-\ The slots a description source's `s`, `p` and `o` read to.
-STRUCTURE origin DERIVE addr
-   FIELD s ^VEC:vector<alternative>
-   FIELD p ^VEC:vector<alternative>
-   FIELD o ^VEC:vector<alternative>
-;STRUCTURE
+\ The records a description source makes: from first to before end in the
+\ store's sources.
+STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
 
 \ The indexes of the records whose `p` is one term.
 STRUCTURE predicate DERIVE addr FIELD records ^VEC:vector<n> ;STRUCTURE
@@ -171,6 +165,7 @@ STRUCTURE store DERIVE addr
    FIELD columns ^VEC:vector<n>
    FIELD graphs ^VEC:vector<n>
    FIELD named ^n
+   FIELD writer ^JSON:writer  \ Writes each term text, reset for the next.
 ;STRUCTURE
 
 \ The value of each member of a description object the format names,
@@ -556,35 +551,36 @@ STRUCTURE term-members DERIVE addr
    ;MATCH ;
 
 \ The checked term's text.
-: TERM-TEXT$ ( JSON:value JSON:value ^term-members ^ARENA:arena
+: TERM-TEXT$ ( JSON:value JSON:value ^term-members ^store ^ARENA:arena
       -- str )
-   {: kind value t:^ arena :}
-   arena NEW-WRITER
+   {: kind value t:^ store:^ arena :}
+   store STORE-WRITER @ JSON:RESET
    kind arena DECODED$ value arena TERM-STRING$ TERM-START
    t TERM-MEMBERS-LANG @ s" xml:lang" arena COPY-MEMBER
    t TERM-MEMBERS-DATATYPE @ s" datatype" arena COPY-MEMBER
-   JSON:WRITE-OBJECT-END JSON:WRITTEN$ ;
+   JSON:WRITE-OBJECT-END JSON:WRITTEN$ arena SAVE$ ;
 
-: TERM$ ( ^term-members JSON:value ^ARENA:arena -- str )
-   {: t:^ v arena :}
-   t v KEEP-TERM t arena TERM-TEXT$ ;
+: TERM$ ( ^term-members JSON:value ^store ^ARENA:arena -- str )
+   {: t:^ v store:^ arena :}
+   t v KEEP-TERM t store arena TERM-TEXT$ ;
 
 : GRAPH-REJECT ( JSON:value -- )
    s" null or a term of type `uri`"
    s" write null for the default graph or a uri term" JSON:REJECT ;
 
-: GRAPH-TERM$ ( ^term-members JSON:value ^ARENA:arena -- str )
-   {: t:^ g arena :}
+: GRAPH-TERM$ ( ^term-members JSON:value ^store ^ARENA:arena -- str )
+   {: t:^ g store:^ arena :}
    t g KEEP-TERM {: kind value :}
    kind s" uri" JSON:STRING= 0= if g GRAPH-REJECT then
-   kind value t arena TERM-TEXT$ ;
+   kind value t store arena TERM-TEXT$ ;
 
 \ The graph's text, empty for the default graph.
-: READ-GRAPH ( JSON:value ^ARENA:arena -- str ) {: g arena :}
+: READ-GRAPH ( JSON:value ^store ^ARENA:arena -- str )
+   {: g store:^ arena :}
    g JSON:NULL? if s" " exit then
    g JSON:OBJECT? 0= if g GRAPH-REJECT then
    [type] term-members
-   [: dup NO-TERM-MEMBERS g arena GRAPH-TERM$ ;] MEM:WITH-RECORD ;
+   [: dup NO-TERM-MEMBERS g store arena GRAPH-TERM$ ;] MEM:WITH-RECORD ;
 
 : SHAPE-INDEX ( JSON:value ^store -- n ) {: v store:^ :}
    store STORE-SHAPES @ {: shapes:^ :}
@@ -782,8 +778,9 @@ STRUCTURE term-members DERIVE addr
      ENDOF
    ;MATCH ;
 
-: TERM-SLOT ( JSON:value ^ARENA:arena -- slot ) {: v arena :}
-   [type] term-members [: dup NO-TERM-MEMBERS v arena TERM$ ;]
+: TERM-SLOT ( JSON:value ^store ^ARENA:arena -- slot )
+   {: v store:^ arena :}
+   [type] term-members [: dup NO-TERM-MEMBERS v store arena TERM$ ;]
    MEM:WITH-RECORD SLOT-TERM ;
 
 \ Rejects k's `key` where its shape holds any term: a set names an IRI by its
@@ -805,7 +802,7 @@ STRUCTURE term-members DERIVE addr
    {: k:^ store:^ arena :}
    k SLOT-MEMBERS-OBJECT @ {: m :}
    k SLOT-MEMBERS-COL @ KEPT? 0= if
-      k SLOT-MEMBERS-TERM @ m s" term" KEPT arena TERM-SLOT exit
+      k SLOT-MEMBERS-TERM @ m s" term" KEPT store arena TERM-SLOT exit
    then
    k SLOT-MEMBERS-COL @ m s" col" KEPT arena STRING$
    k SLOT-MEMBERS-SHAPE @ m s" shape" KEPT store SHAPE-INDEX
@@ -815,67 +812,80 @@ STRUCTURE term-members DERIVE addr
    k SLOT-MEMBERS-UNIQUE @ READ-FLAG
    k SLOT-MEMBERS-NOTNULL @ READ-FLAG SLOT-COLUMN ;
 
-: +ALTERNATIVE ( slot ^VEC:vector<alternative> -- )
-   VEC:PUSH ALTERNATIVE-SLOT ! ;
+\ The alternatives slot m reads to: its `cols` array's length, else 1,
+\ a slot PLACE-SLOT rejects included.
+: COLS-LENGTH ( JSON:value -- n ) {: m :}
+   m JSON:OBJECT? 0= if 1 exit then
+   m s" cols" JSON:FIND MATCH option
+     none OF 1 ENDOF
+     some OF dup JSON:ARRAY? if ARRAY-LENGTH else drop 1 then ENDOF
+   ;MATCH ;
 
-\ An empty list with room for n alternatives.
-: NEW-ALTERNATIVES ( n ^ARENA:arena -- ^VEC:vector<alternative> )
-   {: k:n arena :}
-   arena ARENA:ALLOCATOR 0 [type] alternative VEC:NEW {: list:^ :}
-   list k VEC:RESERVE list ;
+: SLOT-WIDTH ( JSON:value str -- n ) {: v name:str :}
+   v name JSON:FIND MATCH option
+     none OF 1 ENDOF
+     some OF COLS-LENGTH ENDOF
+   ;MATCH ;
 
-: COLUMN-SLOTS ( ^VEC:vector<slot-members> ^store ^ARENA:arena
-      -- ^VEC:vector<alternative> )
-   {: entries:^ store:^ arena :}
-   entries VEC:COUNT arena NEW-ALTERNATIVES {: list:^ :}
-   entries VEC:COUNT 0 ?do
-      entries i VEC:AT store arena SLOT-OF list +ALTERNATIVE
-   loop list ;
+\ n plus the records the source makes, the product of its slots' widths;
+\ a source that is not an object counts one.
+: +RECORDS ( n JSON:value -- n ) {: k:n v :}
+   v JSON:OBJECT? 0= if k 1+ exit then
+   v s" s" SLOT-WIDTH  v s" p" SLOT-WIDTH *  v s" o" SLOT-WIDTH *  k + ;
 
-\ The slots m reads to: its columns for `cols`, else itself.
-: SLOT-ALTERNATIVES ( ^slot-members JSON:value ^store ^ARENA:arena
-      -- ^VEC:vector<alternative> )
-   {: k:^ m store:^ arena :}
+\ Writes the slot into the record's slot pos: 0 s, 1 p, 2 o.
+: SLOT! ( slot ^source n -- )
+   {: sl r:^ pos:n :}
+   pos 0= if sl r SOURCE-S ! exit then
+   pos 1 = if sl r SOURCE-P ! exit then
+   sl r SOURCE-O ! ;
+
+\ Writes the slot, entry e of w, into slot pos of the records from first to the
+\ sources' end whose (r / inner) mod w is e, r counted from first.
+: PLACE-ENTRY ( slot n n n n n ^store -- )
+   {: sl pos:n e:n w:n inner:n first:n store:^ :}
+   store STORE-SOURCES @ {: list:^ :}
+   list VEC:COUNT first - e inner * ?do
+      first i + {: at:n :}
+      inner 0 ?do sl list at i + VEC:AT pos SLOT! loop
+   inner w * +loop ;
+
+\ Checks slot m and writes its entries, its columns for `cols`, else itself,
+\ into slot pos of the records from first; inner as PLACE-ENTRY takes it.
+: PLACE-ENTRIES ( ^slot-members JSON:value n n n ^store ^ARENA:arena -- )
+   {: k:^ m pos:n inner:n first:n store:^ arena :}
    k m KEEP-SLOT
    k SLOT-MEMBERS-COLS @ KEPT? if
-      k arena CHECK-COLS store arena COLUMN-SLOTS exit
+      k arena CHECK-COLS {: entries:^ :}
+      entries VEC:COUNT {: w:n :}
+      w 0 ?do
+         entries i VEC:AT store arena SLOT-OF pos i w inner first store
+         PLACE-ENTRY
+      loop exit
    then
    k CHECK-SLOT
-   1 arena NEW-ALTERNATIVES {: list:^ :}
-   k store arena SLOT-OF list +ALTERNATIVE list ;
+   k store arena SLOT-OF pos 0 1 inner first store PLACE-ENTRY ;
 
-\ The slots the source v's member name reads to; m is what v keeps.
-: READ-SLOT ( option<JSON:value> JSON:value str ^store ^ARENA:arena
-      -- ^VEC:vector<alternative> )
-   {: m v name:str store:^ arena :}
+\ Writes the source v's member name, m what v keeps, into slot pos of
+\ the records from first; inner as PLACE-ENTRY takes it.
+: PLACE-SLOT ( option<JSON:value> JSON:value str n n n ^store ^ARENA:arena -- )
+   {: m v name:str pos:n inner:n first:n store:^ arena :}
    m v name KEPT {: slot :}
    [type] slot-members
-   [: dup NO-SLOT-MEMBERS slot store arena SLOT-ALTERNATIVES ;]
+   [: dup NO-SLOT-MEMBERS slot pos inner first store arena PLACE-ENTRIES ;]
    MEM:WITH-RECORD ;
 
-: NTH-SLOT ( ^VEC:vector<alternative> n -- slot )
-   VEC:AT ALTERNATIVE-SLOT @ ;
-
-: ADD-RECORD ( ^source slot slot slot ^store -- )
-   {: base:^ s p o store:^ :}
-   store STORE-SOURCES @ VEC:PUSH {: row:^ :}
-   base SOURCE-FROM @ row SOURCE-FROM !
-   base SOURCE-UNSCOPED @ row SOURCE-UNSCOPED !
-   base SOURCE-GRAPH @ row SOURCE-GRAPH !
-   base SOURCE-ORIGIN @ row SOURCE-ORIGIN !
-   s row SOURCE-S !  p row SOURCE-P !  o row SOURCE-O ! ;
-
-\ One record of base per combination of the slots' alternatives, the
-\ object's varying fastest.
-: ADD-RECORDS ( ^source ^VEC:vector<alternative>
-      ^VEC:vector<alternative> ^VEC:vector<alternative> ^store -- )
-   {: base:^ ss:^ ps:^ os:^ store:^ :}
-   os VEC:COUNT {: no:n :}
-   ps VEC:COUNT no * {: per:n :}
-   ss VEC:COUNT per * 0 ?do
-      base ss i per / NTH-SLOT
-      ps i no / ps VEC:COUNT mod NTH-SLOT
-      os i no mod NTH-SLOT store ADD-RECORD
+\ Pushes count records of base, their slots unset; answers the first's index.
+: NEW-RECORDS ( ^source n ^store -- n )
+   {: base:^ count:n store:^ :}
+   store STORE-SOURCES @ {: list:^ :}
+   list VEC:COUNT
+   count 0 ?do
+      list VEC:PUSH {: row:^ :}
+      base SOURCE-FROM @ row SOURCE-FROM !
+      base SOURCE-UNSCOPED @ row SOURCE-UNSCOPED !
+      base SOURCE-GRAPH @ row SOURCE-GRAPH !
+      base SOURCE-ORIGIN @ row SOURCE-ORIGIN !
    loop ;
 
 : SOURCE-MEMBER ( JSON:value JSON:value ^source-members -- )
@@ -894,15 +904,17 @@ STRUCTURE term-members DERIVE addr
    base SOURCE-FROM !
    k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
    base SOURCE-UNSCOPED !
-   k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT arena READ-GRAPH
+   k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT store arena READ-GRAPH
    base SOURCE-GRAPH !
    origin base SOURCE-ORIGIN !
-   k SOURCE-MEMBERS-S @ v s" s" store arena READ-SLOT {: ss:^ :}
-   k SOURCE-MEMBERS-P @ v s" p" store arena READ-SLOT {: ps:^ :}
-   k SOURCE-MEMBERS-O @ v s" o" store arena READ-SLOT {: os:^ :}
+   v s" p" SLOT-WIDTH {: wp:n :}  v s" o" SLOT-WIDTH {: wo:n :}
+   0 v +RECORDS {: count:n :}
+   base count store NEW-RECORDS {: first:n :}
+   k SOURCE-MEMBERS-S @ v s" s" 0 wp wo * first store arena PLACE-SLOT
+   k SOURCE-MEMBERS-P @ v s" p" 1 wo first store arena PLACE-SLOT
+   k SOURCE-MEMBERS-O @ v s" o" 2 1 first store arena PLACE-SLOT
    store STORE-ORIGINS @ VEC:PUSH {: org:^ :}
-   ss org ORIGIN-S !  ps org ORIGIN-P !  os org ORIGIN-O !
-   base ss ps os store ADD-RECORDS
+   first org ORIGIN-FIRST !  first count + org ORIGIN-END !
    origin 1+ ;
 
 \ Adds the description's source origin and answers the next one's index.
@@ -959,27 +971,6 @@ STRUCTURE term-members DERIVE addr
       store i arena INDEX-PREDICATE  store i arena INDEX-GRAPH
    loop ;
 
-\ The alternatives slot m reads to: its `cols` array's length, else 1,
-\ a slot READ-SLOT rejects included.
-: COLS-LENGTH ( JSON:value -- n ) {: m :}
-   m JSON:OBJECT? 0= if 1 exit then
-   m s" cols" JSON:FIND MATCH option
-     none OF 1 ENDOF
-     some OF dup JSON:ARRAY? if ARRAY-LENGTH else drop 1 then ENDOF
-   ;MATCH ;
-
-: SLOT-WIDTH ( JSON:value str -- n ) {: v name:str :}
-   v name JSON:FIND MATCH option
-     none OF 1 ENDOF
-     some OF COLS-LENGTH ENDOF
-   ;MATCH ;
-
-\ n plus the records the source makes, the product of its slots' widths;
-\ a source that is not an object counts one.
-: +RECORDS ( n JSON:value -- n ) {: k:n v :}
-   v JSON:OBJECT? 0= if k 1+ exit then
-   v s" s" SLOT-WIDTH  v s" p" SLOT-WIDTH *  v s" o" SLOT-WIDTH *  k + ;
-
 \ The records a `sources` array makes; another value is rejected at its place.
 : RECORD-COUNT ( JSON:value -- n ) 0 swap [: +RECORDS ;] JSON:EACH ;
 
@@ -988,6 +979,7 @@ STRUCTURE term-members DERIVE addr
    text JSON:PARSE {: v :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al [type] store ALLOC:NEW {: store:^ :}
+   arena NEW-WRITER store STORE-WRITER !
    v READ-BYTES store STORE-LIMIT !
    al 0 [type] shape VEC:NEW store STORE-SHAPES !
    al 0 [type] key-set VEC:NEW store STORE-KEYS !
