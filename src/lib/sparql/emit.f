@@ -7365,7 +7365,9 @@ ENUM fold-on unlinked end ;ENUM
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !
    r RELATION-EMPTY @ 0= if
-      plan filters KEEP-LIST plan PLAN-COLLECTED !
+      \ The fold only drops FILTERs, so an empty list stays as collected.
+      filters VEC:COUNT 0= if filters else plan filters KEEP-LIST then
+      plan PLAN-COLLECTED !
       plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
    then
    outer plan PLAN-COLLECTED !
