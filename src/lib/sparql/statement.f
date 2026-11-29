@@ -15,7 +15,8 @@
 \ text piece, else ended as one. Bytes once written never move or change,
 \ so a leaf's text holds while its texts does. A statement's own texts
 \ last the whole compile; a transient texts' rels, which have no WITH, end
-\ before the rels of other texts they are spliced into, which copy them in.
+\ before the rels of other texts they are spliced or linked into, which
+\ copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
@@ -195,9 +196,6 @@ STRUCTURE ctes DERIVE addr
    t STR:LEN [type] piece width>n <= if r t +SQL exit then
    r NULL-PTR END-OPEN r t NULL-PTR LINK-PIECE ;
 
-\ Appends the child rel, its WITH and text, to the rel's pieces.
-: +REL ( ^rel ^rel -- ) END-OPEN ;
-
 \ The piece after p in the rel's text, NULL-PTR after its last, which a
 \ view's next may pass.
 : NEXT-PIECE ( ^rel ^piece -- ^piece )
@@ -224,18 +222,33 @@ STRUCTURE ctes DERIVE addr
    c REL-TEXTS @ {: ts:^ :}
    ts r REL-TEXTS @ = ts TEXTS-TRANSIENT @ 0= or ;
 
-\ Appends the child, linked as a piece when NESTED? or LONG? and LASTS?,
-\ else copied in, its pieces' children linked: equal children splice alike.
-: +SPLICE ( ^rel ^rel -- )
+\ Copies the child's text and copies in, each piece's child appended as
+\ +REL appends it.
+: COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   c NESTED? c LONG? or r c LASTS? and if r c +REL exit then
    c REL-COPIES @ r REL-COPIES +!
    c REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} r p PIECE-TEXT @ +SQL
-      p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if r ch +REL then
+      p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if
+         r ch LASTS? if r ch END-OPEN else r ch RECURSE then
+      then
       c p NEXT-PIECE
    repeat drop
    c OPEN? if r c OPEN$ +SQL then ;
+
+\ Appends the child rel, its WITH and text: linked as a piece when it
+\ LASTS?, else copied in.
+: +REL ( ^rel ^rel -- )
+   {: r:^ c:^ :}
+   r c LASTS? if r c END-OPEN exit then
+   r c COPY-IN ;
+
+\ Appends the child, linked as a piece when NESTED? or LONG? and LASTS?,
+\ else copied in: equal children splice alike.
+: +SPLICE ( ^rel ^rel -- )
+   {: r:^ c:^ :}
+   c NESTED? c LONG? or r c LASTS? and if r c +REL exit then
+   r c COPY-IN ;
 
 : EMPTY? ( ^rel -- bool )
    {: r:^ :} r REL-FIRST @ NULL-PTR = r OPEN? 0= and ;

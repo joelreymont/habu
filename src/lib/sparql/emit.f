@@ -255,8 +255,15 @@
 \ number the solutions, and the number orders the slice, the running byte
 \ total and the document. The projection is one derived table, which the
 \ document or a subquery reads.
+\ A union's branches outlive its run only where a step after its fold
+\ may read them, which needs the union to be its group's one joined
+\ item: the group is an OPTIONAL's, or has no FILTER and is a walk's
+\ steps or, where the query groups and may group per branch, its WHERE
+\ or a union, GRAPH or path member in the WHERE or in nested groups the
+\ WHERE joins. Any other union's branches end with their run.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
-\ step's scratch in its work arena.
+\ step's scratch in its work arena, a run's unkept branches in blocks of
+\ the syntax's arena later runs reuse.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f
@@ -273,6 +280,7 @@ require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
 require src/lib/sparql/write.f
 require src/lib/sparql/lex.f
 require src/lib/siphash.f
@@ -550,7 +558,14 @@ STRUCTURE plan DERIVE addr
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
-   FIELD texts ^texts  \ the statement's copied text
+   \ The statement's copied text; while BRANCHES builds branches in a
+   \ run's region, their run's transient texts.
+   FIELD texts ^texts
+   \ AL's: the syntax's arena's; while BRANCHES builds branches in a run's
+   \ region, its.
+   FIELD al ^ALLOC:allocator
+   \ Blocks a run's region used, for later regions.
+   FIELD spare ^block
    FIELD writer ^JSON:writer
    \ While CONNECT orders a run, the variables each solution has.
    FIELD bound ^VEC:vector<bool>
@@ -578,7 +593,7 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : TREE ( ^plan -- ^syntax ) PLAN-SYNTAX @ ;
 
-: AL ( ^plan -- ^ALLOC:allocator ) TREE SYNTAX-ARENA @ ARENA:ALLOCATOR ;
+: AL ( ^plan -- ^ALLOC:allocator ) PLAN-AL @ ;
 
 : WORK-ARENA ( ^plan -- ^ARENA:arena ) TREE SYNTAX-WORK @ ;
 
@@ -607,7 +622,7 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
 
-\ An empty clause of the allocator; its text is the statement's.
+\ An empty clause of the allocator; its text is a rel of TEXTS.
 : CLAUSE-IN ( ^plan ^ALLOC:allocator -- ^clause )
    {: plan al:^ :}
    al [type] clause ALLOC:NEW {: c:^ :}
@@ -2304,7 +2319,7 @@ STRUCTURE pruning DERIVE addr
       plan node sl alias v +COLUMN-COND
    loop v s" )" +SQL plan where v +CONDITION ;
 
-\ The list copied into the syntax's arena.
+\ The list copied where AL allocates.
 : KEEP-LIST ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
    {: plan list:^ :}
    plan AL list LEN [type] n VEC:NEW {: out:^ :}
@@ -3292,6 +3307,126 @@ STRUCTURE pruning DERIVE addr
       if true unloop exit then
    loop false ;
 
+\ The query's GROUP BY keys, 0 for none.
+: KEY-LIST ( ^syntax n -- n )
+   {: state query:n :}
+   state query GROUP-BY-NODE {: grouping:n :}
+   grouping 0= if 0 else state grouping NODE-A@ then ;
+
+\ How many aggregate calls and GROUP BY keys the query has.
+: PER-BRANCH ( ^plan n -- n )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state state query QUERY-AGGREGATES LIST-LENGTH
+   state state query KEY-LIST LIST-LENGTH + ;
+
+\ An EXISTS call ends the walk found; any other leaf walks on.
+: EXISTS-LEAF ( bool ^syntax n -- bool n )
+   {: found:bool state leaf:n :}
+   state leaf NODE-K N-CALL = if
+      state leaf EXISTS-CALL? if true 0 exit then
+   then found state leaf OPERAND ;
+
+\ Whether an expression of the list calls EXISTS.
+: EXISTS-IN? ( ^syntax n -- bool )
+   {: state list:n :}
+   list begin dup 0<> while
+      {: each:n :}
+      false state state each NODE-A@ [: EXISTS-LEAF ;] WALK
+      if true exit then
+      state each NODE-B@
+   repeat drop false ;
+
+\ Whether the query may group a union of n branches per branch, which
+\ writes each key and aggregate per branch: none may call EXISTS; their
+\ copies stay in MOST.
+: BY-BRANCHES? ( ^plan n n -- bool )
+   {: plan query:n branches:n :}
+   branches 2 < if false exit then
+   plan TREE {: state :}
+   state query QUERY-AGGREGATES {: calls:n :}
+   state query KEY-LIST {: keys:n :}
+   state calls EXISTS-IN? state keys EXISTS-IN? or if false exit then
+   plan query PER-BRANCH branches * MOST > 0= ;
+
+\ Whether the query groups, by aggregates or GROUP BY.
+: GROUPS? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0<> or ;
+
+\ Whether the query GROUPS? and may group a union of n branches per
+\ branch.
+: GROUPS-BRANCHES? ( ^plan n n -- bool )
+   {: plan query:n k:n :}
+   plan query GROUPS? 0= if false exit then
+   plan query k BY-BRANCHES? ;
+
+\ Whether level l is a query's, and it GROUPS-BRANCHES? of n.
+: LEVEL-GROUPS? ( ^plan ^level n -- bool )
+   {: plan l:^ k:n :}
+   l LEVEL-KIND @ MATCH edge
+      group OF false ENDOF
+      minus OF false ENDOF
+      exists OF false ENDOF
+      steps OF false ENDOF
+      select OF plan l LEVEL-NODE @ k GROUPS-BRANCHES? ENDOF
+   ;MATCH ;
+
+\ How many description sources the item reads.
+: ORIGIN-COUNT ( ^plan ^item -- n )
+   {: plan it:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it ORIGINS LEN work mark ARENA:CUT ;
+
+\ The index of the level whose group made level k's items: below k
+\ while a joined nested group's are its enclosing group's.
+: ITEMS-LEVEL ( ^plan n -- n )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k begin
+      dup 0 > if
+         dup ls swap VEC:AT LEVEL-ITEMS @
+         over 1- ls swap VEC:AT LEVEL-ITEMS @ =
+      else false then
+   while 1- repeat ;
+
+\ BRANCHES-READ? of the item of a group that is a part of level k's
+\ group; bare when the item's group has no FILTER.
+: PART-READ? ( ^plan n ^item bool -- bool )
+   {: plan k:n it:^ bare:bool :}
+   plan TREE {: state :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls k VEC:AT LEVEL-CELL @ {: cell:n :}
+   state state cell NODE-A@ NODE-K {: kind:n :}
+   kind N-OPTIONAL = if true exit then
+   kind N-GROUP = bare 0= or if false exit then
+   plan k ITEMS-LEVEL {: owner:n :}
+   owner 0= if false exit then
+   plan ls owner 1- VEC:AT plan it ORIGIN-COUNT LEVEL-GROUPS? ;
+
+\ Whether a step after the union item's fold may read its branches; the
+\ header says which.
+: BRANCHES-READ? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- {: t:n :} ls t VEC:AT {: top:^ :}
+   top LEVEL-ITEMS @ {: items:^ :}
+   items VEC:COUNT 1 <> if false exit then
+   items 0 VEC:AT ITEM-MODE @ 0<> t 0= or if false exit then
+   top LEVEL-FILTERS @ VEC:COUNT 0= {: bare:bool :}
+   ls t 1- VEC:AT {: b:^ :}
+   b LEVEL-KIND @ MATCH edge
+      group OF plan t 1- it bare PART-READ? ENDOF
+      minus OF false ENDOF
+      exists OF false ENDOF
+      steps OF bare ENDOF
+      select OF
+         plan b LEVEL-NODE @ plan it ORIGIN-COUNT GROUPS-BRANCHES?
+         bare and
+      ENDOF
+   ;MATCH ;
+
 \ Branch b over the records of description source origin; what it reads
 \ in the work arena is cut back once b is built.
 : ORIGIN-BRANCH ( ^plan ^item n ^relation -- )
@@ -3302,10 +3437,16 @@ STRUCTURE pruning DERIVE addr
    plan it ITEM-NODE @ recs b SOURCE-BRANCH
    work mark ARENA:CUT ;
 
-\ Sets the item's branches, one per description source it reads. Each
-\ counts one read, the first the item's own, merged or not: it holds records.
-: BRANCHES ( ^plan ^item -- )
-   {: plan it:^ :}
+\ Sets the item's branches, one per description source it reads, in the
+\ texts and their run's region unless ts is NULL-PTR. Each counts one read,
+\ the first the item's own, merged or not: it holds records.
+: BRANCHES ( ^plan ^item ^texts -- )
+   {: plan it:^ ts:^ :}
+   plan AL {: al:^ :} plan TEXTS {: lasting:^ :}
+   ts NULL-PTR <> if
+      ts TEXTS-AL @ plan PLAN-AL !
+      ts plan PLAN-TEXTS !
+   then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ORIGINS {: origins:^ :}
@@ -3315,7 +3456,7 @@ STRUCTURE pruning DERIVE addr
       i 0<> if plan +READ then
       plan it origins i VEC:AT @ branches VEC:PUSH ORIGIN-BRANCH
    loop branches it ITEM-BRANCHES !
-   work mark ARENA:CUT ;
+   work mark ARENA:CUT al plan PLAN-AL ! lasting plan PLAN-TEXTS ! ;
 
 \ Joins a pattern of several description sources into the group: a UNION
 \ ALL of a branch per source.
@@ -6593,14 +6734,46 @@ ENUM fold-on unlinked end ;ENUM
    {: plan it:^ r:^ :}
    it plan r BOUND-NOW SHARES? 0= ;
 
+\ Drops the branches of each union among items from..to.
+: DROP-BRANCHES ( ^plan ^VEC:vector<item> n n -- )
+   {: plan items:^ from:n to:n :}
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ if NULL-PTR it ITEM-BRANCHES ! then
+   loop ;
+
+\ Whether some union among items from..to is not BRANCHES-READ?.
+: UNREAD-UNION? ( ^plan ^VEC:vector<item> n n -- bool )
+   {: plan items:^ from:n to:n :}
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ if
+         plan it BRANCHES-READ? 0= if true unloop exit then
+      then
+   loop false ;
+
+\ A region for the run's unions when they are unread, else NULL-PTR.
+: RUN-REGION ( ^plan ^VEC:vector<item> n n -- ^region )
+   {: plan items:^ from:n to:n :}
+   plan items from to UNREAD-UNION? 0= if NULL-PTR exit then
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
+
+\ Transient texts in the region, NULL-PTR for none.
+: RUN-TEXTS ( ^region -- ^texts )
+   {: rg:^ :}
+   rg NULL-PTR = if NULL-PTR exit then
+   rg REGION-ALLOCATOR NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT ! ts ;
+
 \ Folds the run from..to in connected order, the unions' branches built
 \ first: LATE runs before each driver UNLINKED? holds of, and at the end.
+\ The unread unions' blocks go back for later runs once the run ends.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan items from to r CONNECT
+   plan items from to RUN-REGION {: rg:^ :} rg RUN-TEXTS {: ts:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if plan it BRANCHES then
+      it ITEM-UNION @ if plan it ts BRANCHES then
    loop
    to from ?do
       items i VEC:AT {: it:^ :}
@@ -6610,7 +6783,8 @@ ENUM fold-on unlinked end ;ENUM
          true it ITEM-FOLDED !
       then
    loop
-   plan items from to FOLD-ON-END r LATE ;
+   plan items from to FOLD-ON-END r LATE
+   rg NULL-PTR <> if plan items from to DROP-BRANCHES rg END-REGION then ;
 
 \ Folds the items run by run: joins commute; a left join, a minus and an
 \ Extend read the solutions so far, so each ends a run.
@@ -7521,19 +7695,6 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop drop ;
 
-\ The query's GROUP BY keys, 0 for none.
-: KEY-LIST ( ^syntax n -- n )
-   {: state query:n :}
-   state query GROUP-BY-NODE {: grouping:n :}
-   grouping 0= if 0 else state grouping NODE-A@ then ;
-
-\ How many aggregate calls and GROUP BY keys the query has.
-: PER-BRANCH ( ^plan n -- n )
-   {: plan query:n :}
-   plan TREE {: state :}
-   state state query QUERY-AGGREGATES LIST-LENGTH
-   state state query KEY-LIST LIST-LENGTH + ;
-
 : SHARES-SCAN? ( ^plan ^keyed n -- bool )
    {: plan ks:^ k:n :}
    ks KEYED-LEAVES @ LEN k 1+ ?do
@@ -7614,34 +7775,10 @@ ENUM fold-on unlinked end ;ENUM
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
 
-\ An EXISTS call ends the walk found; any other leaf walks on.
-: EXISTS-LEAF ( bool ^syntax n -- bool n )
-   {: found:bool state leaf:n :}
-   state leaf NODE-K N-CALL = if
-      state leaf EXISTS-CALL? if true 0 exit then
-   then found state leaf OPERAND ;
-
-\ Whether an expression of the list calls EXISTS.
-: EXISTS-IN? ( ^syntax n -- bool )
-   {: state list:n :}
-   list begin dup 0<> while
-      {: each:n :}
-      false state state each NODE-A@ [: EXISTS-LEAF ;] WALK
-      if true exit then
-      state each NODE-B@
-   repeat drop false ;
-
-\ Whether r's union may group per branch, which writes each key and
-\ aggregate per branch: none may call EXISTS; their copies stay in MOST.
+\ Whether r's union may group per branch.
 : BRANCHED? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
-   r RELATION-BRANCHES @ LEN {: branches:n :}
-   branches 2 < if false exit then
-   plan TREE {: state :}
-   state query QUERY-AGGREGATES {: calls:n :}
-   state query KEY-LIST {: keys:n :}
-   state calls EXISTS-IN? state keys EXISTS-IN? or if false exit then
-   plan query PER-BRANCH branches * MOST > 0= ;
+   plan query r RELATION-BRANCHES @ LEN BY-BRANCHES? ;
 
 \ Whether each branch binds var always to a term no other binds it to.
 : APART? ( ^plan ^VEC:vector<relation> n -- bool )
@@ -7735,7 +7872,7 @@ ENUM fold-on unlinked end ;ENUM
 : GROUPS ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan TREE {: state :}
-   state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0<> or if
+   plan query GROUPS? if
       plan query r GROUPED
    else plan query r r RELATION-WHERE @ HAVING-SQL r then {: s:^ :}
    state query QUERY-VALUES@ {: data:n :}
@@ -8043,7 +8180,7 @@ ENUM fold-on unlinked end ;ENUM
    {: state store:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
-   state plan PLAN-SYNTAX ! store plan PLAN-STORE !
+   state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al NEW-CTES plan PLAN-CTES ! al NEW-TEXTS plan PLAN-TEXTS !

@@ -1,9 +1,9 @@
 ---
-title: "Keep a union's branch relations only for their readers"
+title: "Compile over 400 sources of one table within 1 MiB"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-28T13:41:59.141797+01:00"
 ---
 
-Problem: every union keeps each branch's relation (ORIGIN-BRANCH via ITEM-BRANCHES) until the compile ends, though only OPTIONAL's per-branch join, per-branch grouping and walks read them; at the 512-branch union that is about 359 KB of the 1 MiB a compile may map. A union over 400 sources of one table maps 1,425,408 B for a 47-character query. Acceptance: a union none of those reads keeps no branch relation past its run; every compile of a query of up to 16,384 characters maps at most 1 MiB on a description with 100 and with 400 sources on one table, keyed unions in several runs included; TEST-HEAVY's union family's compile peak falls by that share, and statements are unchanged. Depends: none.
+Problem: `SELECT * WHERE{?s<urn:seed>?x.?s?p?o}` over a description of 400 sources of one table maps 1,392,640 B: the description takes 1,025 B per source and DISTRIBUTE's work records 774 B per branch, all live at once. Acceptance: every compile of a query of up to 16,384 characters maps at most 1 MiB on a description with 400 sources on one table, which TEST-HEAVY checks, and statements are unchanged. Depends: none.

@@ -1,5 +1,6 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
-\ the arenas made in its arena included, on test/sparql/wide-store.json.
+\ the arenas made in its arena included, on test/sparql/wide-store.json
+\ and on a description of 100 sources of one table.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -152,6 +153,35 @@ package SPARQL
    loop  s" }" q VEC:APPEND ;
 
 : HEAVY-UNION ( ^VEC:vector<u8> n -- ) s" SELECT * WHERE{" HEAVY-CHAIN ;
+
+\ n sources of one table: urn:seed, then urn:p:1 up to urn:p:<n-1>.
+: HEAVY-SOURCES ( ^VEC:vector<u8> n -- str ) {: d:^ k:n :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": ["
+   d VEC:APPEND
+   k 0 ?do
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": "
+      d VEC:APPEND
+      s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
+      d VEC:APPEND
+      s\" \"uri\", \"value\": \"urn:" d VEC:APPEND
+      i 0= if s" seed" d VEC:APPEND
+      else s" p:" d VEC:APPEND  i FMT:INT$ d VEC:APPEND then
+      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
+   loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+\ A seed's subject in k triples of any predicate, each with an OPTIONAL.
+: HEAVY-SEEDED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{?s<urn:seed>?x." q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      s" ?s?p" q VEC:APPEND  n q VEC:APPEND
+      s" ?o" q VEC:APPEND  n q VEC:APPEND
+      s"  OPTIONAL{?s<urn:p:1>?u" q VEC:APPEND  n q VEC:APPEND
+      s" }" q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
 
 : HEAVY-GROUP ( ^VEC:vector<u8> n -- ) {: q:^ g:n :}
    g FMT:INT$ {: n:str :}
@@ -508,6 +538,8 @@ package SPARQL
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 100 HEAVY-SOURCES {: sources:str :}
+   s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
