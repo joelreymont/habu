@@ -450,6 +450,35 @@ package SPARQL
    text s" GROUP BY " STR:COUNT-SUB 2 T=
    text s" GROUP BY E'" STR:COUNT-SUB 2 T= ;
 
+\ SELECT ?g with SUM(?o+i) AS ?ai for each i below k, per named graph.
+: GRAPH-SUMS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?g" q VEC:APPEND
+   k 0 ?do
+      s"  (SUM(?o+" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" ) AS ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop  s"  WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g" q VEC:APPEND ;
+
+\ Fourteen sums per named graph, whose sums by the graphs' sources
+\ would pass MOST, still group each graph on its own.
+: TEST-WIDE-SUMS ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:str q:^ sql:^ :}
+   s" wide graph sums" T-LABEL
+   q 0 VEC:RESIZE  q 14 GRAPH-SUMS
+   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" GROUP BY E'" STR:COUNT-SUB 2 T= ;
+
+\ A count per ?s over twelve unions of every source, too many sources
+\ to count by FROM item, writes each branch's partial groups and their
+\ regroup.
+: TEST-BRANCH-COUNTS ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:str q:^ sql:^ :}
+   s" branch counts" T-LABEL
+   q 0 VEC:RESIZE  q 12 s" SELECT ?s (COUNT(*) AS ?n) WHERE{" HEAVY-CHAIN
+   s"  GROUP BY ?s" q VEC:APPEND
+   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" GROUP BY " STR:COUNT-SUB 13 T= ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -464,6 +493,8 @@ package SPARQL
    store sql TEST-ONE-SCAN
    store sql TEST-GRAPH-SCANS
    store sql TEST-GRAPH-SUMS
+   store q sql TEST-WIDE-SUMS
+   store q sql TEST-BRANCH-COUNTS
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY

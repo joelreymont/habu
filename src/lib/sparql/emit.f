@@ -198,21 +198,23 @@
 \ DISTINCT compares value text, merging "a" with "a"@en. Where the
 \ grouped solutions are one union's of two or more branches and no key or
 \ aggregate calls EXISTS, each branch groups on its own as the union's
-\ columns present it. Where a GROUP BY variable binds each branch always
-\ to a term no other branch binds it to, each group lies in one branch:
-\ the branches' groups are the groups, and a WHERE over them holds the
-\ conditions. Else, where every aggregate is COUNT, MIN, MAX or SAMPLE
-\ without DISTINCT and every GROUP BY key binds a variable, the branches'
-\ partial groups regroup: COUNT sums its counts, 0 for none; where every
-\ aggregate is COUNT, branches over one FROM item with equal keys count
-\ in one scan, each branch's count filtered by its conditions; MIN and MAX
-\ take the first of their partials in ORDER BY's order, which an unbound
-\ leads as in the whole, or where the union's column is native the min
-\ or max of their native partials, and SAMPLE any bound one; a branch
-\ with no solution keeps no partial. SUM and AVG add doubles one by one, so
-\ regrouping changes their answer, and DISTINCT meets across branches:
-\ those group the whole union. A trailing VALUES joins the solutions that
-\ leaves. SELECT's expressions bind as
+\ columns present it. Where every aggregate is COUNT without DISTINCT,
+\ every GROUP BY key binds a variable and two of the branches' sources
+\ read one FROM item with equal keys, the partial counts regroup, those
+\ over one FROM item with equal keys counted in one scan, each filtered
+\ by its conditions. Else, where a GROUP BY variable binds each branch
+\ always to a term no other branch binds it to, each group lies in one
+\ branch: the branches' groups are the groups, and a WHERE over them
+\ holds the conditions. Else, where every aggregate is COUNT, MIN, MAX or
+\ SAMPLE without DISTINCT and every GROUP BY key binds a variable, the
+\ branches' partial groups regroup: COUNT sums its counts, 0 for none;
+\ MIN and MAX take the first of their partials in ORDER BY's order,
+\ which an unbound leads as in the whole, or where the union's column is
+\ native the min or max of their native partials, and SAMPLE any bound
+\ one; a branch with no solution keeps no partial. SUM and AVG add
+\ doubles one by one, so regrouping changes their answer, and DISTINCT
+\ meets across branches: those group the whole union. A trailing VALUES
+\ joins the solutions that leaves. SELECT's expressions bind as
 \ BIND's do, over the solutions, each a maybe binding but an always bound
 \ aggregate's: COUNT's, a native SUM's, and with GROUP BY, whose every
 \ group has a solution, MIN's, MAX's or SAMPLE's of a variable the
@@ -421,10 +423,11 @@ STRUCTURE leaf DERIVE addr
    FIELD branch ^relation  FIELD constants ^VEC:vector<binding>
 ;STRUCTURE
 
-\ A union's leaves; each one's GROUP BY text, the list NULL-PTR where
-\ the query has no GROUP BY; and 1 for each leaf ALIKE has taken.
+\ A union's leaves, the columns they are presented as, each one's GROUP BY
+\ text (NULL-PTR without GROUP BY) and 1 for each leaf ALIKE has taken.
 STRUCTURE keyed DERIVE addr
    FIELD leaves ^VEC:vector<leaf>
+   FIELD cols ^VEC:vector<binding>
    FIELD keys ^VEC:vector<^rel>
    FIELD done ^VEC:vector<u8>
 ;STRUCTURE
@@ -6806,13 +6809,14 @@ STRUCTURE pruning DERIVE addr
    plan from u gb keys +KEYED-GROUPS
    work mark ARENA:CUT ;
 
-: COUNTS-ONLY? ( ^plan -- bool )
-   {: plan :}
-   plan PLAN-AGGREGATES @ {: as:^ :}
-   as VEC:COUNT 0 ?do
-      plan TREE as i VEC:AT AGGREGATE-NODE @ s" COUNT" CALL-IS?
-      0= if false unloop exit then
-   loop true ;
+: COUNTS-ONLY? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query QUERY-AGGREGATES begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ s" COUNT" CALL-IS? 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
 
 \ Whether leaves i and j of ks read one FROM item and, where they are
 \ keyed, group by one text.
@@ -6840,13 +6844,13 @@ STRUCTURE pruning DERIVE addr
       plan b BINDING-VAR @ LIVE? if b cols COPY-BINDING then
    loop saved plan PLAN-MARKS ! cols ;
 
-\ FLAT of r's branches, in the work arena; where the query has a GROUP
-\ BY, keyed by each one's text as cols present it, of the statement's
-\ texts so it outlasts the mark cut after the leaf is presented.
-: KEYED-BRANCHES ( ^plan n ^relation ^VEC:vector<binding> -- ^keyed )
-   {: plan query:n r:^ cols:^ :}
+\ FLAT and READ-COLUMNS of r, in the work arena; with a GROUP BY, each
+\ leaf's key text, in the statement's texts so it outlasts its leaf's cut.
+: KEYED-BRANCHES ( ^plan n ^relation -- ^keyed )
+   {: plan query:n r:^ :}
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan r RELATION-BRANCHES @ FLAT {: ls:^ :}
+   plan query r READ-COLUMNS {: cols:^ :} cols ks KEYED-COLS !
    ls ks KEYED-LEAVES !  al ls LEN [type] u8 VEC:NEW ks KEYED-DONE !
    plan TREE query GROUP-BY-NODE 0= if ks exit then
    al ls LEN [type] ^rel VEC:NEW {: keys:^ :} keys ks KEYED-KEYS !
@@ -6932,16 +6936,12 @@ STRUCTURE pruning DERIVE addr
    plan query cols ks k keys SCAN-OF {: s:^ gb:^ :}
    plan from s gb keys +KEYED-GROUPS ;
 
-\ Appends the partial counts of r's branches, a UNION ALL of one
-\ partial SELECT per FROM item and keys, each written under a mark cut
-\ after it, the branches presented as READ-COLUMNS of r.
-: +SCANS ( ^plan n ^rel ^relation -- )
-   {: plan query:n from:^ r:^ :}
+\ Appends the partial counts of ks's leaves, a UNION ALL of one partial
+\ SELECT per FROM item and keys, each under a mark cut after it.
+: +SCANS ( ^plan n ^rel ^keyed -- )
+   {: plan query:n from:^ ks:^ :}
    plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   plan query r READ-COLUMNS {: cols:^ :}
-   plan query r cols KEYED-BRANCHES {: ks:^ :}
-   ks KEYED-DONE @ {: done:^ :}
+   ks KEYED-COLS @ {: cols:^ :} ks KEYED-DONE @ {: done:^ :}
    false done LEN 0 ?do
       done i VEC:AT c@ 0= if
          if from s"  UNION ALL " +TEXT then
@@ -6949,16 +6949,46 @@ STRUCTURE pruning DERIVE addr
          plan query from cols ks i +SCAN
          work m ARENA:CUT true
       then
-   loop drop
-   work mark ARENA:CUT ;
+   loop drop ;
 
-\ Appends `(` and the groups of r's branches, a UNION ALL; where every
-\ aggregate is a partial COUNT, one per FROM item and keys.
-: +BRANCHES ( ^plan n ^rel ^relation bool -- )
-   {: plan query:n from:^ r:^ partial:bool :}
+\ The query's GROUP BY keys, 0 for none.
+: KEY-LIST ( ^syntax n -- n )
+   {: state query:n :}
+   state query GROUP-BY-NODE {: grouping:n :}
+   grouping 0= if 0 else state grouping NODE-A@ then ;
+
+\ How many aggregate calls and GROUP BY keys the query has.
+: PER-BRANCH ( ^plan n -- n )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state state query QUERY-AGGREGATES LIST-LENGTH
+   state state query KEY-LIST LIST-LENGTH + ;
+
+\ Whether a leaf after leaf k of ks is ONE-SCAN? alike with it.
+: SHARES-SCAN? ( ^plan ^keyed n -- bool )
+   {: plan ks:^ k:n :}
+   ks KEYED-LEAVES @ LEN k 1+ ?do
+      plan ks k i ONE-SCAN? if true unloop exit then
+   loop false ;
+
+\ KEYED-BRANCHES of r, in the work arena, where two of its leaves are
+\ ONE-SCAN? alike and PER-BRANCH per leaf stays in MOST, else NULL-PTR.
+: SCANNED ( ^plan n ^relation -- ^keyed )
+   {: plan query:n r:^ :}
+   plan query PER-BRANCH
+   r RELATION-BRANCHES @ FLAT-COUNT * MOST > if NULL-PTR exit then
+   plan query r KEYED-BRANCHES {: ks:^ :}
+   ks KEYED-LEAVES @ LEN 0 ?do
+      plan ks i SHARES-SCAN? if ks unloop exit then
+   loop NULL-PTR ;
+
+\ Appends `(` and the groups of r's branches, a UNION ALL; given ks, its
+\ partial counts, one per FROM item and keys.
+: +BRANCHES ( ^plan n ^rel ^relation bool ^keyed -- )
+   {: plan query:n from:^ r:^ partial:bool ks:^ :}
    r RELATION-BRANCHES @ {: bs:^ :}
    from s" (" +TEXT
-   partial plan COUNTS-ONLY? and if plan query from r +SCANS exit then
+   ks NULL-PTR <> if plan query from ks +SCANS exit then
    bs LEN 0 ?do
       i 0<> if from s"  UNION ALL " +TEXT then
       plan query from bs i VEC:AT r partial +BRANCH-GROUPS
@@ -6995,19 +7025,20 @@ STRUCTURE pruning DERIVE addr
    plan query r g plan NEW-SQL KEYS-OF
    plan query r AGGREGATES
    g RELATION-FROM @ {: from:^ :}
-   plan query from r false +BRANCHES
+   plan query from r false NULL-PTR +BRANCHES
    plan from g CLOSE-GROUPS
    plan query g g RELATION-WHERE @ HAVING-SQL g ;
 
-\ The groups of the partial groups of r's branches, combined.
-: COMBINED ( ^plan n ^relation -- ^relation )
-   {: plan query:n r:^ :}
+\ The groups of the partial groups of r's branches, combined; given ks,
+\ the partials are +SCANS of ks.
+: COMBINED ( ^plan n ^relation ^keyed -- ^relation )
+   {: plan query:n r:^ ks:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
    plan query r g keys KEYS-OF
    plan query r AGGREGATES
    plan NEW-RELATION {: p:^ :}
    p RELATION-FROM @ {: from:^ :}
-   plan query from r true +BRANCHES
+   plan query from r true ks +BRANCHES
    plan from g CLOSE-GROUPS
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
@@ -7033,15 +7064,13 @@ STRUCTURE pruning DERIVE addr
 \ aggregate per branch: none may call EXISTS; their copies stay in MOST.
 : BRANCHED? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
-   r RELATION-BRANCHES @ {: bs:^ :}
-   bs LEN 2 < if false exit then
-   bs FLAT-COUNT {: branches:n :}
+   r RELATION-BRANCHES @ LEN {: branches:n :}
+   branches 2 < if false exit then
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
-   state query GROUP-BY-NODE {: grouping:n :}
-   grouping 0= if 0 else state grouping NODE-A@ then {: keys:n :}
+   state query KEY-LIST {: keys:n :}
    state calls EXISTS-IN? state keys EXISTS-IN? or if false exit then
-   state calls LIST-LENGTH state keys LIST-LENGTH + branches * MOST > 0= ;
+   plan query PER-BRANCH branches * MOST > 0= ;
 
 \ Whether each branch binds var always to a term no other binds it to.
 : APART? ( ^plan ^VEC:vector<relation> n -- bool )
@@ -7101,11 +7130,15 @@ STRUCTURE pruning DERIVE addr
    {: plan query:n r:^ :}
    plan query r BRANCHED? if
       plan query COMBINES? {: merges:bool :}
-      merges plan COUNTS-ONLY? and if
-         plan query r COMBINED exit
+      merges plan query COUNTS-ONLY? and if
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan query r SCANNED {: ks:^ :}
+         ks NULL-PTR <> if
+            plan query r ks COMBINED  work mark ARENA:CUT exit
+         then work mark ARENA:CUT
       then
       plan query r SPLIT? if plan query r SPLIT exit then
-      merges if plan query r COMBINED exit then
+      merges if plan query r NULL-PTR COMBINED exit then
    then
    plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
