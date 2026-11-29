@@ -33,9 +33,11 @@
 \ every curl_multi_perform it asks curl_multi_fdset which descriptors libcurl
 \ is waiting on and curl_multi_timeout how long it may wait, turns those into
 \ AIO tickets, and takes the first one that ends. A streamed record's memstream
-\ is rewound once all it holds is copied into spans NEXT-ARM armed, and its
-\ receive is paused while it holds uncopied bytes, so a fast server waits in
-\ the kernel's window and not in this process's memory.
+\ is rewound once all it holds is copied into spans NEXT-ARM armed. Its receive
+\ keeps the server's pace until the memstream holds STREAM-HOLD-BYTES, copied
+\ or not, and is then paused until the rewind, so a fast server waits in the
+\ kernel's window. The pause is decided between curl_multi_perform calls, so a
+\ stream holds at most the hold and one call's writes (0.6 MiB on loopback).
 \
 \ One byte on the wake pipe says "a record changed": a START, a NEXT-ARM, a
 \ ready window, a CANCEL, an abandoned record or the stop; the loop scans the
@@ -50,6 +52,7 @@ require src/lib/memory.f
 require src/lib/span.f
 require src/lib/num-types.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/fs.f
 require src/lib/fd.f
 require src/lib/aio.f
@@ -373,7 +376,8 @@ CAST: >BYTES ( n -- ^u8 )
 8 constant S.RESPONSE
 16 constant S.LENGTH
 24 constant S.VALID
-4 constant STATE-CELLS
+32 constant S.ENDED
+5 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -390,6 +394,8 @@ CAST: >BYTES ( n -- ^u8 )
 : STATE-RESP@ ( n -- n ) S.RESPONSE STATE-FIELD LE:U64@ ;
 : STATE-LEN@ ( n -- n ) S.LENGTH STATE-FIELD LE:U64@ ;
 : STATE-VALID@ ( n -- n ) S.VALID STATE-FIELD LE:U64@ ;
+: STATE-ENDED@ ( n -- n ) S.ENDED STATE-FIELD LE:U64@ ;
+: ENDED-NOW ( n -- ) TIME:MONO-NS swap S.ENDED STATE-FIELD LE:U64! ;
 
 : STATE-CLEAR-RESPONSE ( n -- ) {: state:n :}
    state STATE-RESP@ state STATE-LEN@ BYTES-RELEASE
@@ -686,6 +692,8 @@ $80 constant FD-SET-BYTES
 100 constant IDLE-MS                      \ the turn to take when libcurl names none
 1000 constant LONGEST-MS                  \ the longest turn to take at all
 1 constant SHORTEST-MS                    \ and the shortest, so zero is not a spin
+\ Bounds a stream's memory.
+$100000 constant STREAM-HOLD-BYTES
 
 0 constant CURLM-OK
 1 constant MSG-DONE                       \ CURLMSG_DONE
@@ -1175,6 +1183,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : REMOVE-ONE ( n -- n ) {: idx:n :}
+   idx REC R.PRIVATE @ ENDED-NOW
    idx REC R.ADDED @ 0= if CURLM-OK exit then
    MULTI-CELL atomic@ idx REC-EASY@ MULTI-REMOVE dup CURLM-OK <> if exit then drop
    0 idx REC R.ADDED !
@@ -1369,7 +1378,9 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ what libcurl held lands at start.
 : PACE-STEP ( n -- n ) {: idx:n :}
    idx REC-STREAM@ STREAM-FLUSH 0<> if CURLE-WRITE-ERROR exit then
-   idx REC-LEN-CELL LE:U64@ idx REC R.OFFSET @ > if
+   idx REC-LEN-CELL LE:U64@ {: held:n :}
+   held idx REC R.OFFSET @ > if
+      held STREAM-HOLD-BYTES < if CURLE-OK exit then
       idx REC R.PAUSED @ 0<> if CURLE-OK exit then
       idx REC-EASY@ CURLPAUSE-RECV EASY-PAUSE dup CURLE-OK <> if exit then
       1 idx REC R.PAUSED ! exit
@@ -1936,6 +1947,7 @@ private
    easy START-CLAIM {: idx:n :}
    easy STATE-GET {: state:n :}
    state STATE-CLEAR-RESPONSE
+   0 state S.ENDED STATE-FIELD LE:U64!
    idx easy mode REC-FILL
    state idx REC R.PRIVATE !
    idx REC-HBUF-CELL idx REC-HLEN-CELL STREAM-OPEN dup 0= if
@@ -2118,6 +2130,16 @@ private
 
 public
 
+\ The TIME:MONO-NS the handle's last transfer ended, 0 if none has since its
+\ START or PERFORM; one paused for its owner ends after the owner's take.
+\ A handle in flight is E-STATE.
+: ENDED-NS ( handle -- n )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET STATE-ENDED@ ;
+
+
 \ Drops every option set since INIT, header list included, and the captured
 \ response; libcurl keeps its connections, DNS and TLS caches and cookies.
 : RESET ( handle -- status ) {: subject:handle :}
@@ -2207,6 +2229,7 @@ private
    then
    {: headers:n :}
    easy r headers TRANSFER {: rc:n :}
+   easy STATE-GET ENDED-NOW
    headers HBUF-CELL HLEN-CELL STREAM-TAKE {: captured:n capturedu:n headrc:n :}
    easy DATA-CLEAR {: clear-rc:n :}
    r R.THROW @ {: fault:n :}
@@ -2231,7 +2254,9 @@ public
    subject HANDLE-CELL {: easy:n :}
    limit LEN>N 0 AT-LEAST
    easy HANDLE-BUSY? if E-STATE throw then
-   easy STATE-GET STATE-CLEAR-RESPONSE
+   easy STATE-GET {: state:n :}
+   state STATE-CLEAR-RESPONSE
+   0 state S.ENDED STATE-FIELD LE:U64!
    REC-BYTES MEM:BYTES-ALLOC-LEN
    [: drop CELL-VIEW easy limit LEN>N v PERFORM-IN ;] MEM:WITH-BYTES ;
 

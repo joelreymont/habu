@@ -35,8 +35,8 @@ require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 
-\ White-box: reopens CURL for the record count, a record's published length and
-\ the raw option setter; CURL-TEST: words land in CURL-TEST, the rest in CURL.
+\ White-box: reopens CURL; CURL-TEST: words land in CURL-TEST, the rest in
+\ CURL.
 package CURL
 
 : CURL-TEST:RECORDS ( -- n )
@@ -67,6 +67,9 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 
 : CURL-TEST:EASY ( CURL:handle -- ^u8 )
    HANDLE>ADDR ;
+
+
+: CURL-TEST:HOLD ( -- n ) STREAM-HOLD-BYTES ;
 
 ;package
 
@@ -99,7 +102,7 @@ $1000 constant RES-CAP
 $1000 constant TRANSCRIPT-CAP
 $20 constant NUM-CAP
 8 constant DRAIN-TRIES                  \ reads that finish a connection the peer is closing
-1000 constant PAUSED-MS                 \ long enough for a first piece to arrive
+1000 constant PAUSED-MS                 \ long enough for /stream-past to pause
 100 constant STALL-MS                   \ well under the stall path's forever
 $FE constant FILL-BYTE                  \ the sentinel NEXT must not write past a chunk
 $300 constant DRIBBLE-U                 \ the dribble body, served whole but slowly
@@ -219,6 +222,7 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
 : PATH-TRICKLE$ ( -- str ) s" /trickle" ;
 : PATH-STREAM$ ( -- str ) s" /stream" ;
 : PATH-STREAM-SHORT$ ( -- str ) s" /stream-short" ;
+: PATH-STREAM-PAST$ ( -- str ) s" /stream-past" ;
 : PATH-HEADERS$ ( -- str ) s" /headers" ;
 : PATH-HEADERS-B$ ( -- str ) s" /headers-b" ;
 : PATH-REDIRECT$ ( -- str ) s" /redirect" ;
@@ -543,21 +547,30 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
    1 DRIBBLE-ENDS atomic-add drop ;
 
 
-: STREAM-HEAD ( -- )
+: STREAM-HEAD-U ( n -- ) {: u:n :}
    RES-RESET
    s" 200 OK" STATUS-LINE
-   s" Content-Length: " RES+ STREAM-U RES-NUM CRLF+
+   s" Content-Length: " RES+ u RES-NUM CRLF+
    s" X-Habu-Stream: held" RES+ CRLF+
    s" Connection: close" RES+ CRLF+ CRLF+ ;
+
+: STREAM-HEAD ( -- ) STREAM-U STREAM-HEAD-U ;
+
+
+\ Copies of STREAM-BUF that /stream-past sends first, past the stream hold.
+CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 
 
 : STREAM-WAIT-ACK ( -- )
    [: STREAM-ACK atomic@ 0 <> ;] TEST-WAIT:POLL ;
 
 
-: SERVE-STREAM ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   STREAM-HEAD
+\ The body is n copies of STREAM-BUF, then STREAM-BUF held after its third byte.
+: SERVE-STREAM ( TCP4:connection n -- )
+   {: conn:TCP4:connection copies:n :}
+   copies 1+ STREAM-U * STREAM-HEAD-U
    conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
+   copies 0 ?do conn STREAM-BUF STREAM-U >str TCP4:WRITE SERVER-STATUS loop
    conn STREAM-BUF 3 >str TCP4:WRITE SERVER-STATUS
    STREAM-WAIT-ACK
    conn STREAM-BUF 3 + STREAM-U 3 - >str TCP4:WRITE SERVER-STATUS
@@ -903,7 +916,8 @@ TASK:MIN-STACK TASK:TASK PLAIN-TASK
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
    PATH-DRIBBLE$ PATH-IS? if conn DRIBBLE-STEP DRIBBLE-GAP-MS SERVE-DRIBBLE exit then
    PATH-TRICKLE$ PATH-IS? if conn TRICKLE-STEP TRICKLE-GAP-MS SERVE-DRIBBLE exit then
-   PATH-STREAM$ PATH-IS? if conn SERVE-STREAM exit then
+   PATH-STREAM$ PATH-IS? if conn 0 SERVE-STREAM exit then
+   PATH-STREAM-PAST$ PATH-IS? if conn PAST-COPIES SERVE-STREAM exit then
    PATH-STREAM-SHORT$ PATH-IS? if conn SERVE-STREAM-SHORT exit then
    PATH-HEADERS$ PATH-IS? if conn SERVE-HEADERS exit then
    PATH-HEADERS-B$ PATH-IS? if conn SERVE-HEADERS-B exit then
@@ -2503,7 +2517,8 @@ variable BOUNDED-MOST                    \ the largest memstream length after a 
 
 
 \ The server writes far faster than NEXT takes, so a loop that kept every
-\ untaken byte would hold the whole body; a paused read holds about one turn's.
+\ untaken byte would hold the whole body; a paused read holds the stream hold
+\ and about one turn's.
 : BOUNDED-RUN ( -- )
    s" a streamed body holds only what NEXT has not taken" T-LABEL
    HUGE-ALLOC HUGE-SENT !
@@ -3178,20 +3193,20 @@ variable DEFER-RETURNED
    CURL:LOOP-STOP ;
 
 
-\ The loop pauses the stream in the locked turn that publishes its three held
+\ The loop pauses /stream-past in the locked turn that publishes the hold's
 \ bytes. The server sends the rest before the cancel, so none of its writes
 \ meets a reset.
 : STREAM-PAUSED ( CURL:handle -- ) {: subject:CURL:handle :}
    0 STREAM-ACK atomic! 0 STREAM-DONE atomic!
    subject OWNER-HANDLE !
    subject CURL:STREAM-START EXPECT-OK
-   [: OWNER-HANDLE @ CURL-TEST:HELD 0 > ;] TEST-WAIT:POLL
+   [: OWNER-HANDLE @ CURL-TEST:HELD CURL-TEST:HOLD >= ;] TEST-WAIT:POLL
    1 STREAM-ACK atomic!
    [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL ;
 
 
 : CASE-STREAM-RESTART ( -- )
-   PATH-STREAM$ GET-READY {: subject:CURL:handle :}
+   PATH-STREAM-PAST$ GET-READY {: subject:CURL:handle :}
    subject STREAM-PAUSED
    subject CURL:CANCEL
    subject STREAM-CHUNK STREAM-CAP >LEN CURL:NEXT
@@ -3223,7 +3238,7 @@ variable DEFER-RETURNED
 \ Nothing takes the held bytes, so the stream is still paused when its time
 \ ends; the same limit then bounds the second transfer.
 : CASE-STREAM-TIMEOUT-RESTART ( -- )
-   PATH-STREAM$ GET-READY {: subject:CURL:handle :}
+   PATH-STREAM-PAST$ GET-READY {: subject:CURL:handle :}
    subject PAUSED-MS >MS CURL:TIMEOUT! EXPECT-OK
    subject STREAM-PAUSED
    [: OWNER-HANDLE @ CURL-TEST:SETTLED? ;] TEST-WAIT:POLL

@@ -402,18 +402,22 @@ $300000 constant BIG-U
    ;MATCH ;
 
 
+: CHUNK-SEND ( TCP4:connection -- )
+   {: conn:TCP4:connection :}
+   STREAM$ {: a:str :}
+   SB-RESET a STR:LEN FMT:SB-HEX S\" \r\n" SB-APPEND
+   conn SB$ RAW-WRITE
+   conn a RAW-WRITE
+   conn S\" \r\n" RAW-WRITE ;
+
+
 \ Takes the request's connection over and sends a chunked event-stream head
 \ and the written events as one chunk, leaving the stream open.
 : RAW-STREAM ( HTTP:request ^JSON:writer -- TCP4:connection )
    JSON:CLOSE
    HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
-   STREAM$ {: a:str :}
-   SB-RESET
-   S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" SB-APPEND
-   a STR:LEN FMT:SB-HEX S\" \r\n" SB-APPEND
-   conn SB$ RAW-WRITE
-   conn a RAW-WRITE
-   conn S\" \r\n" RAW-WRITE
+   conn S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-WRITE
+   conn CHUNK-SEND
    conn ;
 
 
@@ -423,6 +427,19 @@ $300000 constant BIG-U
       ok OF ENDOF
       failed OF TCP4:ERRNO>N drop FAIL ENDOF
    ;MATCH ;
+
+
+\ Sends the written events as the next chunk of a stream RAW-STREAM began.
+: RAW-CHUNK ( TCP4:connection ^JSON:writer -- ) JSON:CLOSE CHUNK-SEND ;
+
+
+\ Ends a stream RAW-STREAM began with its last chunk, and closes it.
+: RAW-END ( TCP4:connection -- )
+   dup S\" 0\r\n\r\n" RAW-WRITE RAW-CLOSE ;
+
+
+50 constant PARTS-GAP-MS
+: PARTS-GAP ( -- ) PARTS-GAP-MS >MS TASK:SLEEP ;
 
 
 \ Signals HELD and keeps the connection open until the client closes it, with
@@ -790,6 +807,14 @@ $300000 constant BIG-U
    t s" done-drop" STR:= if
       r STREAM-OPEN s" resp_1" PRELUDE
       COMPLETED$ LAST-SEQ 1+ RESPONSE-OPEN CHAT-RESPONSE EVENT-CLOSE RAW-STREAM RAW-CLOSE exit
+   then
+   \ valid's reply as resp_1's PRELUDE, then its terminal event, then its end,
+   \ PARTS-GAP-MS apart.
+   t s" parts" STR:= if
+      r STREAM-OPEN s" resp_1" PRELUDE RAW-STREAM PARTS-GAP
+      dup STREAM-OPEN COMPLETED$ LAST-SEQ 1+ RESPONSE-OPEN CHAT-RESPONSE
+      EVENT-CLOSE RAW-CHUNK PARTS-GAP
+      RAW-END exit
    then
    \ A keepalive and then a drop, before an event names the response.
    t s" early-drop" STR:= if
@@ -2564,6 +2589,32 @@ variable PAUSED-ROWS
    PAUSED-ROWS @ 0= ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    M MODEL:CLOSE ;
+
+
+\ Two calls one task started, the second asking the text: the second, whose
+\ reply ends while the task lands the first and then waits LATE-MS, records
+\ the time to its transfer's end, not to its landing.
+300 constant LATE-MS
+\ The CURL loop's wake for the second call ends a TASK:WAIT-UNTIL early,
+\ so this waits again until the deadline.
+: WAIT-LATE ( -- )
+   TIME:MONO-NS LATE-MS 1000000 * + {: due:n :}
+   begin due TASK:WAIT-UNTIL 0= until ;
+: DURATION-AT-END ( str -- )
+   {: text:str :}
+   1 SETUP-CALL
+   TEST-RECORDER
+   0 [: TEST-RECORD ;] [: TEST-REJECT ;] 1 CALL MODEL:RECORDER!
+   false ROW-FAIL !
+   PURPOSE s" valid" PREP M MODEL:START
+   s" assemble" 1 CALL MODEL:PURPOSE!
+   text 1 CALL START-CHAT
+   M MODEL:AWAIT
+   WAIT-LATE
+   1 CALL MODEL:AWAIT
+   1 CALL MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   s" duration_ms" ROW JSON:>N dup 0 >= ASSERT LATE-MS < ASSERT
+   1 CALL MODEL:CLOSE ;
 
 
 \ Every request dispatched to the backend is recorded once, served or failed,
@@ -5130,6 +5181,10 @@ variable COUNTED-U
    STOP-ACTIVE
    M MODEL:CLOSE
    SETUP STOPPED-COUNTS
+   M MODEL:CLOSE
+   SETUP s" valid" DURATION-AT-END
+   M MODEL:CLOSE
+   SETUP s" parts" DURATION-AT-END
    M MODEL:CLOSE
    SETUP PUT-HALT SETUP RECORD-HALT SETUP PENDING-HALT
    SETUP RECORDED-CALLS REPLAYED-CALLS REJECTION-PUT-FAULT CALLER-JOURNAL

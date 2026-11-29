@@ -221,10 +221,10 @@ CAST: >TOKENS ( ^u8 -- ^tokens )
 
 \ The installed recorder and the current call's accounting: the purpose
 \ PURPOSE! left pending, the label of the call in progress, whether its request
-\ reached the backend and when, its recorded call id, the recorder's fault,
-\ the libcurl code of the call's failed step, 0 when none, and whether the
-\ provider throttled the send: HTTP 429, or an error coded
-\ rate_limit_exceeded or slow_down.
+\ reached the backend and when, when its transfer ended, its recorded call id,
+\ the recorder's fault, the libcurl code of the call's failed step, 0 when
+\ none, and whether the provider throttled the send: HTTP 429, or an error
+\ coded rate_limit_exceeded or slow_down.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -234,6 +234,7 @@ STRUCTURE ledger DERIVE addr
    FIELD label-u n
    FIELD dispatched bool
    FIELD started-ns n
+   FIELD ended-ns n
    FIELD call-id n
    FIELD fault n
    FIELD code n
@@ -673,10 +674,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: c :}
    c PURPOSE-BUF HELD c LEDGER LEDGER-LABEL-U @ SPAN:TAKE SPAN:$ ;
 \ The request is leaving for the backend: from here on the call is recorded.
-: DISPATCHED ( ^call -- )
-   LEDGER {: l :}
+: DISPATCHED ( n ^call -- )
+   LEDGER {: started:n l :}
    true l LEDGER-DISPATCHED !
-   TIME:MONO-NS l LEDGER-STARTED-NS ! ;
+   started l LEDGER-STARTED-NS ! ;
 : INPUT-OFF ( ^call n -- ^n )
    {: c idx:n :}
    c INPUT-OFF-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
@@ -2402,9 +2403,10 @@ private
    c MODEL-CALL:HANDLE @ MATCH option
       none OF E-STATE throw ENDOF
       some OF {: h:CURL:handle :}
+         TIME:MONO-NS {: started:n :}
          h CURL:STREAM-START c CHECK-STATUS
          h OPTION:SOME c MODEL-CALL:TRANSPORT !
-         c LEDGER LEDGER-DISPATCHED @ 0= if c DISPATCHED then
+         c LEDGER LEDGER-DISPATCHED @ 0= if started c DISPATCHED then
       ENDOF
    ;MATCH
    c ;
@@ -3466,6 +3468,14 @@ ENUM poll none fed spoiled done ;ENUM
    c MAKE-ROOM ;
 
 
+: TRANSFER-ENDED ( ^call -- )
+   {: c :}
+   c CALL-HANDLE CURL:ENDED-NS c LEDGER LEDGER-ENDED-NS ! ;
+\ A send or receive that faulted before CURL answered the transfer's end
+\ ends the call at the fault.
+: ENDED-NOW ( ^call -- ) TIME:MONO-NS swap LEDGER LEDGER-ENDED-NS ! ;
+
+
 \ A chat whose response already ended keeps it, however the transfer ends.
 : FAILED-END ( n ^call -- )
    {: rc:n c :}
@@ -3490,18 +3500,23 @@ ENUM poll none fed spoiled done ;ENUM
             compaction OF drop got c EMBED-CHUNK ENDOF
          ;MATCH
       ENDOF
-      response OF 0 0 c KEEP-ENDING construct answer done ENDOF
-      failed OF CURL:CODE>N c FAILED-END construct answer done ENDOF
+      response OF
+         0 0 c KEEP-ENDING c TRANSFER-ENDED construct answer done
+      ENDOF
+      failed OF
+         CURL:CODE>N c FAILED-END c TRANSFER-ENDED construct answer done
+      ENDOF
    ;MATCH ;
 
 
 \ The receipt keeps the fault that spoiled the reply, however the drained
 \ transfer ends.
 : DISCARD-WAIT ( ^call -- answer )
-   CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
+   {: c :}
+   c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
       chunk OF 2drop construct answer fed ENDOF
-      response OF drop construct answer done ENDOF
-      failed OF drop construct answer done ENDOF
+      response OF drop c TRANSFER-ENDED construct answer done ENDOF
+      failed OF drop c TRANSFER-ENDED construct answer done ENDOF
    ;MATCH ;
 
 
@@ -3960,7 +3975,8 @@ ENUM poll none fed spoiled done ;ENUM
       tally OF ENDOF
       compaction OF ENDOF
    ;MATCH
-   JSON:WRITE-COMMA s" duration_ms" TIME:MONO-NS l LEDGER-STARTED-NS @ - NS-PER-MS /
+   JSON:WRITE-COMMA s" duration_ms"
+   l LEDGER-ENDED-NS @ l LEDGER-STARTED-NS @ - NS-PER-MS /
    JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA s" input_tokens" c TOKENS TOKENS-INPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" cached_tokens" c TOKENS TOKENS-CACHED @ COUNT-FIELD
@@ -4490,6 +4506,7 @@ ENUM dispatch-event armed faulted ;ENUM
    c [: POST ;] catch {: code:n :} drop
    code 0= if construct dispatch-event armed exit then
    code c KEEP-FAULT
+   c ENDED-NOW
    construct dispatch-event faulted ;
 
 \ The call whose recorder or journal put this task runs (ACCOUNT), for the
@@ -4622,6 +4639,7 @@ FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
    {: code:n c :}
    code 0= if exit then
    code c KEEP-FAULT
+   c ENDED-NOW
    c SETTLE ;
 
 \ Sends a begun call's request, or restores its journal hit: out with the
@@ -4733,7 +4751,9 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    false c LEDGER LEDGER-THROTTLED !
    c CLEAR-SERVED-BY
    c RESET-USAGE
-   TIME:MONO-NS c LEDGER LEDGER-STARTED-NS !
+   TIME:MONO-NS {: now:n :}
+   now c LEDGER LEDGER-STARTED-NS !
+   now c LEDGER LEDGER-ENDED-NS !
    E-CANCELLED true c END-LEDGER
    construct land-step recording c STEP!
    c ACCOUNT ;
