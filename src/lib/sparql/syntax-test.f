@@ -2351,17 +2351,14 @@ PROGRESS
    out s" <a> " 2100 TIMES
    s" }}" out VEC:APPEND ;
 
-\ Arena bytes the parse takes. The first block makes a chunk of
-\ RESOLVED-MOST-BYTES follow; a parse that leaves that chunk ends below
-\ its start or past its end.
+\ Arena bytes the parse takes.
 : RESOLVED-BYTES ( ^ARENA:arena -- n )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    out WIDE-BASE
-   arena RESOLVED-MOST-BYTES 2 / ARENA:ALLOC 2drop
-   arena 8 ARENA:ALLOC drop {: from :}
+   arena ARENA:MARK {: from :}
    out VEC:BYTES arena PARSE-IN
-   arena 8 ARENA:ALLOC drop from - ;
+   arena ARENA:MARK from - ;
 
 : LIMITS ( -- )
    s" flat chains of 10,000 alternatives and terms parse" T-LABEL

@@ -18,7 +18,8 @@
 \ moves the position off a mark a block shrunk in place under, skips an action
 \ registered after that shrink, or ends a child from before the mark or keeps
 \ one from after it; or whose PEAK leaves out a child's chunks, keeps a
-\ released child's or falls when a chunk is unmapped.
+\ released child's or falls when a chunk is unmapped; or that maps more than
+\ half again what it holds in small blocks.
 
 require src/lib/test/assert.f
 require src/lib/span.f
@@ -473,23 +474,36 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 
 \ 17. PEAK counts a child's chunks in its parent, a released child's no more,
-\ and stays when a CUT unmaps a chunk. A 20000-byte request past a 16384-byte
-\ first chunk maps a 32768-byte chunk, twice the one before it.
+\ and stays when a CUT unmaps a chunk.
 : PEAKS ( -- )
    s" peak" T-LABEL
    ARENA:NEW {: a:^ :}
    a ARENA:PEAK 16384 T=
    a ARENA:NEW-IN {: kid:^ :}
    kid 20000 ARENA:ALLOC 2drop
-   a ARENA:PEAK 16384 16384 + 32768 + T=
+   kid ARENA:PEAK {: kid-peak:n :}
+   kid-peak 16384 20000 + > TTRUE
+   a ARENA:PEAK 16384 kid-peak + T=
    kid ARENA:RELEASE
-   a ARENA:PEAK 65536 T=
+   a ARENA:PEAK 16384 kid-peak + T=
    a ARENA:NEW-IN 20000 ARENA:ALLOC 2drop
-   a ARENA:PEAK 65536 T=
+   a ARENA:PEAK 16384 kid-peak + T=
    a ARENA:MARK {: mark:n :}
    a 20000 ARENA:ALLOC 2drop
+   a ARENA:PEAK {: most:n :}
+   most 16384 kid-peak + 20000 + > TTRUE
    a mark ARENA:CUT
-   a ARENA:PEAK 65536 32768 + T=
+   a ARENA:PEAK most T=
+   a ARENA:RELEASE ;
+
+
+\ 18. An arena holding 520,000 bytes in small blocks maps at most half again
+\ as much.
+: PEAK-HELD ( -- )
+   s" peak held" T-LABEL
+   ARENA:NEW {: a:^ :}
+   1000 0 do a 520 ARENA:ALLOC 2drop loop
+   a ARENA:PEAK 520000 dup 2 / + <= TTRUE
    a ARENA:RELEASE ;
 
 public
@@ -498,7 +512,7 @@ public
    T-RESET
    MANY LARGE ACTIONS-ONCE RESET-ZEROES CHILDREN WITH-RELEASES ACTION-THROWS
    EDGES HELD UNMAPPED HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
-   PEAKS T-REPORT ;
+   PEAKS PEAK-HELD T-REPORT ;
 
 RUN
 

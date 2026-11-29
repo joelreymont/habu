@@ -2,13 +2,15 @@
 \ move, release actions and child arenas, all released together, or those
 \ since a MARK by CUT. The arena's header sits at the start of its first
 \ chunk; each later chunk is the larger of a request with its chunk header
-\ and twice the chunk before it. No lock:
-\ one task uses an arena at a time. A handle used after RELEASE is undefined,
-\ as a HEAP record's is. An arena provides an allocator whose free does nothing
-\ and whose resize leaves a moved block's old bytes in place. RELEASE keeps up
-\ to SPARE-N first chunks, zeroed, for the next NEW, at most 64 KiB in all, and
-\ unmaps the rest, so a NEW paired with RELEASE maps nothing in steady state.
-\ TRIM unmaps the spares, for a program about to wait.
+\ and the chunk before it plus a quarter, in whole first chunks (whole pages on
+\ hosts whose pages are at most 16 KiB), so an arena of small blocks maps at
+\ most a third more than it holds once past 1 MiB. No lock: one task uses an
+\ arena at a time. A handle used after RELEASE is undefined. An arena provides an
+\ allocator whose free does nothing and whose resize leaves a moved block's old
+\ bytes in place. RELEASE keeps up to SPARE-N first chunks, zeroed, for the
+\ next NEW, at most 64 KiB in all, and unmaps the rest, so a NEW paired with
+\ RELEASE maps nothing in steady state. TRIM unmaps the spares, for a program
+\ about to wait.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 \ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
@@ -126,7 +128,8 @@ private
 : GROW ( ^arena n -- )
    {: a:^ need:n :}
    a NEWEST nip {: last:n :}
-   last MEM-MAX-N 2 / > if need else need last 2 * max then {: size:n :}
+   need last 4 / last + max
+   FIRST-BYTES 1 - + FIRST-BYTES negate and {: size:n :}
    size MEM-ALLOC-PTR {: c:^chunk :}
    a ARENA-CHUNKS @ c CHUNK-PREV !
    size c CHUNK-SIZE !
