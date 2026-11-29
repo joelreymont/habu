@@ -8,21 +8,19 @@ require src/lib/task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/habu/task-abi.f
+require src/lib/os-limit.f
 
 package TASK-PREP-FAIL-TEST
 
-9 constant RLIMIT-AS
 9 constant LIMIT-PAGES
 128 constant STATM-CAP
 
 create STATM STATM-CAP allot
-create OLD-LIMIT 16 allot
-create NEW-LIMIT 16 allot
+variable OLD-SOFT
+variable OLD-HARD
 variable START-VM
 
 PROCESS-SYMBOLS
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: PAGE-SIZE getpagesize ( -- i32 ) ;FUNCTION
 
 TASK:MIN-STACK TASK:TASK WORKER
@@ -50,23 +48,32 @@ TASK:MIN-STACK TASK:TASK WORKER
    ['] IDLE WORKER TASK:ACTIVATE
    WORKER TASK:KILL ;
 
+: SAVE-LIMIT ( -- )
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET OLD-HARD ! OLD-SOFT ! ;
+
+: TIGHT-LIMIT ( -- )
+   START-VM @ LIMIT-PAGES STACK-ABI:PAGE-BYTES * +
+   OLD-HARD @ OS-LIMIT:ADDRESS-SPACE OS-LIMIT:SET ;
+
+: RESTORE-LIMIT ( -- )
+   OLD-SOFT @ OLD-HARD @ OS-LIMIT:ADDRESS-SPACE OS-LIMIT:SET ;
+
+: LIMIT-CALL ( [ -- ] str -- ) {: call why:str :}
+   call catch 0<> if why EXIT-STATUS:SYSTEM die then ;
+
 : RUN ( -- )
    HB-TARGET-LINUX? if
       T-RESET
       WARM
+      \ Before START-VM: the first limit call may map.
+      [: SAVE-LIMIT ;]
+      s" task-prepare-failure: cannot read address-space limit" LIMIT-CALL
       VM-BYTES START-VM !
-      RLIMIT-AS OLD-LIMIT GET-LIMIT 0 <> if
-         s" task-prepare-failure: cannot read address-space limit" EXIT-STATUS:SYSTEM die
-      then
-      START-VM @ LIMIT-PAGES STACK-ABI:PAGE-BYTES * + NEW-LIMIT !
-      OLD-LIMIT cell+ @ NEW-LIMIT cell+ !
-      RLIMIT-AS NEW-LIMIT SET-LIMIT 0 <> if
-         s" task-prepare-failure: cannot set address-space limit" EXIT-STATUS:SYSTEM die
-      then
+      [: TIGHT-LIMIT ;]
+      s" task-prepare-failure: cannot set address-space limit" LIMIT-CALL
       ['] FAIL-PREPARE catch {: rc:n :}
-      RLIMIT-AS OLD-LIMIT SET-LIMIT 0 <> if
-         s" task-prepare-failure: cannot restore address-space limit" EXIT-STATUS:SYSTEM die
-      then
+      [: RESTORE-LIMIT ;]
+      s" task-prepare-failure: cannot restore address-space limit" LIMIT-CALL
       s" later task allocation is rejected" T-LABEL
       rc E-MEM-MAP T=
       s" task remains empty" T-LABEL

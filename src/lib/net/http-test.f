@@ -29,6 +29,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/os-memory.f
+require src/lib/os-limit.f
 require src/lib/net/http.f
 require src/lib/fd.f
 require src/lib/test/stderr.f
@@ -3497,11 +3498,6 @@ $32 constant CALL-WAIT-MS         \ far under IDLE-MS, which a held worker waits
 
 
 \ The address-space limit: Linux rejects a fresh mapping past it.
-PROCESS-SYMBOLS
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
-9 constant RLIMIT-AS
-create LIMITS 16 allot            \ struct rlimit: soft, then hard
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
 STATUS-CAP SPAN-BUFFER: STATUS-BUF
@@ -3510,10 +3506,12 @@ STATUS-CAP SPAN-BUFFER: STATUS-BUF
 $10000 constant FILL-CALLS
 FILL-CALLS cells constant AS-HEADROOM
 
+: AS-SOFT! ( n -- )
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET nip
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:SET ;
+
 : AS-LIMIT! ( n -- ) {: soft:n :}
-   RLIMIT-AS LIMITS GET-LIMIT 0 T=
-   soft LIMITS !
-   RLIMIT-AS LIMITS SET-LIMIT 0 T= ;
+   [: soft AS-SOFT! ;] catch 0 T= ;
 
 
 \ The bytes this process has mapped: /proc/self/statm's first field times the page size.
@@ -3579,8 +3577,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    0 [: HELD-CALL ;] HTTP:SUBMIT
    [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
    FILL-CALLS 0 ?do 0 [: NO-CALL ;] HTTP:SUBMIT loop
-   RLIMIT-AS LIMITS GET-LIMIT 0 T=
-   LIMITS @ SAVED-AS !
+   [: OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET drop SAVED-AS ! ;] catch 0 T=
    [: LIMITED-PEER ;] [: SAVED-AS @ AS-LIMIT! ;] finally
    GATE TASK:SIGNAL-SEM
    HTTP:STOP

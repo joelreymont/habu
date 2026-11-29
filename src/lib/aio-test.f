@@ -13,6 +13,7 @@ require src/lib/memory.f
 require src/lib/num-types.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/test/fd-limit.f
 require test/host-threads.f
 require src/lib/net/tcp4.f
 require src/lib/aio.f
@@ -43,7 +44,6 @@ package AIO-TEST
 1000000 constant NS-PER-MS
 1000000000 constant NS-PER-S
 1 constant CLOCK-MONO                 \ Linux's CLOCK_MONOTONIC
-7 constant RLIMIT-NOFILE              \ Linux's
 0 constant F-DUPFD
 20 constant TIMER-MS
 30 constant SILENT-MS
@@ -92,14 +92,11 @@ variable STARVE-RC
 variable STARVE-BEFORE
 variable STARVE-AFTER
 variable SAVED-LIMIT
-create LIMITS 16 allot                \ struct rlimit: soft, then hard
 create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 2 TYPED-BUFFER HALVES n
 
 PROCESS-SYMBOLS
 FUNCTION: CLOCK-CALL clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 
 create POKE-BYTE $41 c,
 AIO-TEST-ALIGN8
@@ -428,20 +425,15 @@ TASK:MIN-STACK TASK:TASK FAN7
    fd close-rc drop
    fd ;
 
-: LIMIT! ( n -- )
-   LIMITS !
-   RLIMIT-NOFILE LIMITS SET-LIMIT drop ;
-
 : STARVE-POLL ( -- )
    AIO-TEST:FREE-COUNT STARVE-BEFORE !
    [: P-R @ >FD AIO:READABLE -1 >MS AIO:POLL drop ;] catch STARVE-RC !
    AIO-TEST:FREE-COUNT STARVE-AFTER ! ;
 
 : STARVE-WORK ( -- )
-   RLIMIT-NOFILE LIMITS GET-LIMIT drop
-   LIMITS @ SAVED-LIMIT !
-   LOWEST-FREE LIMIT!
-   [: STARVE-POLL ;] [: SAVED-LIMIT @ LIMIT! ;] finally ;
+   FD-LIMIT:SOFT SAVED-LIMIT !
+   LOWEST-FREE FD-LIMIT:SOFT!
+   [: STARVE-POLL ;] [: SAVED-LIMIT @ FD-LIMIT:SOFT! ;] finally ;
 
 \ A task's first POLL with no descriptor left for its queue and wake throws
 \ E-TASK-THREAD and claims no record.

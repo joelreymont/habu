@@ -17,7 +17,7 @@ require src/lib/test/subject.f
 require src/lib/spawn.f
 require src/lib/fmt.f
 require src/lib/fd.f
-require src/lib/ffi-abi.f
+require src/lib/test/fd-limit.f
 
 variable PT-R
 variable PT-W
@@ -792,17 +792,6 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T=
    PROCESS:ERR-R @ PROCESS:NO-FD T=  PROCESS:ERR-W @ PROCESS:NO-FD T= ;
 
-PROCESS-SYMBOLS
-FUNCTION: PT-GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: PT-SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
-: PT-RLIMIT-NOFILE ( -- n ) HB-TARGET-MACOS? if 8 else 7 then ;
-create PT-LIMITS 16 allot                \ struct rlimit: soft, then hard
-
-: PT-SOFT-LIMIT! ( n -- ) {: soft:n :}
-   PT-RLIMIT-NOFILE PT-LIMITS PT-GET-LIMIT 0 T=
-   soft PT-LIMITS !
-   PT-RLIMIT-NOFILE PT-LIMITS PT-SET-LIMIT 0 T= ;
-
 : PT-NO-FD-CAPTURE ( -- )
    s" /usr/bin/true" PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N
    PT-RUN-CAPTURE drop 2drop ;
@@ -810,11 +799,10 @@ create PT-LIMITS 16 allot                \ struct rlimit: soft, then hard
 \ With a descriptor limit of 0 the capture's first pipe cannot open: the child
 \ never starts, and nothing the capture opened stays open.
 : TEST-CAPTURE-SETUP-REJECTED ( -- )
-   PT-RLIMIT-NOFILE PT-LIMITS PT-GET-LIMIT 0 T=
-   PT-LIMITS @ {: saved:n :}
-   0 PT-SOFT-LIMIT!
+   FD-LIMIT:SOFT {: saved:n :}
+   0 FD-LIMIT:SOFT!
    [: PT-NO-FD-CAPTURE ;] catch {: code:n :}
-   saved PT-SOFT-LIMIT!
+   saved FD-LIMIT:SOFT!
    code E-PROC-SPAWN T=
    PROCESS:PID @ PROCESS:NO-PID T=
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T= ;

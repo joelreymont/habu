@@ -10,10 +10,10 @@ require src/lib/process-env.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/f64-text.f
-require src/lib/le.f
 require src/lib/fmt.f
 require src/lib/span.f
 require src/lib/process.f
+require src/lib/os-limit.f
 
 package SVG-PDF-TEST
 private
@@ -35,16 +35,13 @@ DYNAMIC-BUFFER PAGES SPAN:span<u8>
 \ A soft file-size limit makes the real PDF sink fail during finalization.
 \ These POSIX resources belong to this test process and are restored even
 \ when an assertion throws. No renderer hook or replacement C function exists.
-16 BUFFER: OLD-LIMIT
-16 BUFFER: NEW-LIMIT
+variable OLD-SOFT
+variable OLD-HARD
 variable OLD-SIGNAL
 variable FINISH-LIMIT
-1 constant FILE-SIZE-LIMIT
 25 constant FILE-SIZE-SIGNAL
 
 PROCESS-SYMBOLS
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
@@ -107,14 +104,18 @@ FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
 : PDF-READ ( str -- str )
    PDF CAP FS:READ-ALL dup PDF-U ! PDF swap >str ;
 
+: SAVE-LIMIT ( -- )
+   OS-LIMIT:FILE-SIZE OS-LIMIT:GET OLD-HARD ! OLD-SOFT ! ;
+: FINISH-LIMIT! ( -- )
+   FINISH-LIMIT @ OLD-HARD @ OS-LIMIT:FILE-SIZE OS-LIMIT:SET ;
+: RESTORE-LIMIT ( -- )
+   OLD-SOFT @ OLD-HARD @ OS-LIMIT:FILE-SIZE OS-LIMIT:SET ;
 : LIMIT-ON ( -- )
-   FILE-SIZE-LIMIT OLD-LIMIT GET-LIMIT 0 T=
-   OLD-LIMIT NEW-LIMIT 16 BYTE-COPY
-   FINISH-LIMIT @ NEW-LIMIT LE:U64!
+   [: SAVE-LIMIT ;] catch 0 T=
    FILE-SIZE-SIGNAL 1 SIGNAL-CALL OLD-SIGNAL !
-   FILE-SIZE-LIMIT NEW-LIMIT SET-LIMIT 0 T= ;
+   [: FINISH-LIMIT! ;] catch 0 T= ;
 : LIMIT-OFF ( -- )
-   FILE-SIZE-LIMIT OLD-LIMIT SET-LIMIT 0 T=
+   [: RESTORE-LIMIT ;] catch 0 T=
    FILE-SIZE-SIGNAL OLD-SIGNAL @ SIGNAL-CALL -1 T<> ;
 : FINISH-FAILURE ( -- )
    LIMIT-ON

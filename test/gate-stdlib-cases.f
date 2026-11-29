@@ -1198,6 +1198,10 @@ SUITE os-cpu
    src/lib/os-cpu-test.f
 ;SUITE
 
+SUITE os-limit
+   src/lib/os-limit-test.f
+;SUITE
+
 \ statx(2) is Linux's: birth time and subvolume of a file under TMPDIR.
 HB-TARGET-MACOS? 0= [if]
 SUITE fs-statx

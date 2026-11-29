@@ -22,6 +22,7 @@ require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
+require src/lib/test/fd-limit.f
 
 package FD-TEST
 using FD
@@ -30,8 +31,6 @@ using MEM
 
 PROCESS-SYMBOLS
 FUNCTION: KQUEUE-CALL kqueue ( -- i32 ) ;FUNCTION
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 
 $400000 constant PAYLOAD          \ 4 MiB: past any default pipe and Linux's pipe-max-size
 251 constant PATTERN-MOD          \ prime, so no power-of-two chunk realigns the pattern
@@ -54,8 +53,6 @@ variable WROTE-IN                 \ WROTE>N of a write WITH-NOSIGPIPE's quotatio
 1 TYPED-BUFFER NO-ENV ^u8      \ a NULL slot: the exec'd child's empty environment
 $40 constant SOFT-LIMIT           \ the descriptor limit the exhaustion case sets
 0 constant F-DUPFD                \ the same number on Linux and macOS
-: RLIMIT-NOFILE ( -- n ) HB-TARGET-MACOS? if 8 else 7 then ;
-create LIMITS 16 allot            \ struct rlimit: soft, then hard
 SOFT-LIMIT TYPED-BUFFER FILLER n
 variable FILLED                   \ FILLER's descriptors still open
 
@@ -582,11 +579,6 @@ variable FILLED                   \ FILLER's descriptors still open
    kq >FD FD-FLAGS before T=
    kq close ;
 
-: LIMIT! ( n -- ) {: soft:n :}
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   soft LIMITS !
-   RLIMIT-NOFILE LIMITS SET-LIMIT 0 T= ;
-
 \ Duplicates stdin until the limit rejects one: true when it did.
 : FILL ( -- bool )
    0 FILLED !
@@ -614,14 +606,13 @@ variable FILLED                   \ FILLER's descriptors still open
 \ With the descriptor table full, PIPE-PAIR and PIPE are rejected with EMFILE
 \ in FS:ERRNO.
 : PIPES-STARVED ( -- )
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   LIMITS @ {: saved:n :}
-   SOFT-LIMIT LIMIT!
+   FD-LIMIT:SOFT {: saved:n :}
+   SOFT-LIMIT FD-LIMIT:SOFT!
    FILL TTRUE
    [: PAIR-STARVED ;] E-PROC-OUTPUT FS:EMFILE CAUSE-LEFT
    [: PIPE-STARVED ;] E-FS-IO FS:EMFILE CAUSE-LEFT
    CLOSE-FILLERS
-   saved LIMIT! ;
+   saved FD-LIMIT:SOFT! ;
 
 : MAIN ( -- )
    T-RESET

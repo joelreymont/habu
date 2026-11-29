@@ -310,6 +310,9 @@ require src/os/env-base.f
 -9380 constant E-CONTENT-LENGTH-FIRST
 -9389 constant E-CONTENT-LENGTH-LAST
 
+\ Process limits: -9390..-9399, minted by src/lib/os-limit.f, which owns
+\ package OS-LIMIT.
+
 \ Language server: -9400..-9401, minted by tools/lsp-core.f, which owns package
 \ LSP.
 

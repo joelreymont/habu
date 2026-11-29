@@ -2,22 +2,15 @@
 \ parent test skips elsewhere). The mark that must grow the table throws
 \ E-XTCELL-GROW: caught, the table still takes marks; uncaught, it ends the child.
 require src/core/exit-status.f
-require src/lib/ffi-abi.f
+require src/lib/os-limit.f
 require src/habu/address-cells.f
 package ADDRESS-CELL-OOM-CHILD
 using ADDRESS-CELLS
-PROCESS-SYMBOLS
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
-9 constant RLIMIT-AS                 \ Linux RLIMIT_AS
 create SLOTS BOOT-CAP 1+ cells allot
-create LIMIT 16 allot                \ struct rlimit: rlim_cur, rlim_max
 
-\ RLIMIT_AS {0, 0}: every mapping fails. The call's first
-\ resolution runs the loader before the syscall, so nothing maps between the cap
-\ and the allocation under test.
+\ RLIMIT_AS {0, 0}: every mapping after SET fails, the allocation under test first.
 : LIMIT-AS! ( -- )
-   0 LIMIT ! 0 LIMIT cell+ !
-   RLIMIT-AS LIMIT SET-LIMIT 0 <> if
+   [: 0 0 OS-LIMIT:ADDRESS-SPACE OS-LIMIT:SET ;] catch 0<> if
       s" address-cell-oom: setrlimit failed" EXIT-STATUS:SYSTEM die then ;
 
 : RUN ( -- )

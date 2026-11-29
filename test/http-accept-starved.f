@@ -17,6 +17,7 @@ require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/net/tcp4.f
 require src/lib/net/http.f
+require src/lib/test/fd-limit.f
 
 package HTTP-ACCEPT-STARVED-TEST
 
@@ -32,7 +33,6 @@ $1000 constant RES-CAP
 4 constant F-SETFL
 10 constant LF
 12 constant STATUS-BYTES       \ "HTTP/1.1 200"
-: RLIMIT-NOFILE ( -- n ) HB-TARGET-MACOS? if 8 else 7 then ;
 : O-NONBLOCK ( -- n ) HB-TARGET-MACOS? if 4 else $800 then ;
 : ECONNRESET ( -- n ) HB-TARGET-MACOS? if 54 else 104 then ;
 
@@ -48,11 +48,8 @@ TYPED-VARIABLE CFG HTTP:config
 CAST: BLEN>N ( NUM:byte-len -- n )
 
 PROCESS-SYMBOLS
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: DUP2 dup2 ( n n -- i32 ) ;FUNCTION
 
-create LIMITS 16 allot            \ struct rlimit: soft, then hard
 LINE-CAP BUFFER: LINE-BUF
 RES-CAP BUFFER: RES-BUF
 SOFT-LIMIT TYPED-BUFFER FILLER n
@@ -70,16 +67,9 @@ variable THREAD-SEEN
    answer 200 HTTP:STATUS! ;
 
 
-: LIMIT! ( n -- ) {: soft:n :}
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   soft LIMITS !
-   RLIMIT-NOFILE LIMITS SET-LIMIT 0 T= ;
-
-
 : LOWER-LIMIT ( -- )
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   LIMITS @ SAVED-SOFT !
-   SOFT-LIMIT LIMIT! ;
+   FD-LIMIT:SOFT SAVED-SOFT !
+   SOFT-LIMIT FD-LIMIT:SOFT! ;
 
 
 \ Duplicates stdin until the soft limit rejects one: true when it did, false
@@ -220,7 +210,7 @@ variable THREAD-SEEN
    s" the starved accept is one stderr line" T-LABEL
    UNSTAMPED$ s\"  warn http: accept failed, errno 24\n" T$=
    CLOSE-FILLERS
-   SAVED-SOFT @ LIMIT!
+   SAVED-SOFT @ FD-LIMIT:SOFT!
    starved STARVED-ANSWER
    starved TCP4:CLOSE DROP-STATUS
    GET {: fresh:TCP4:connection :}
@@ -248,7 +238,7 @@ variable THREAD-SEEN
    s" START succeeds once descriptors are free" T-LABEL 0 T=
    s" the listener's queue was short once" T-LABEL THREAD-SEEN @ TTRUE
    CLOSE-FILLERS
-   SAVED-SOFT @ LIMIT! ;
+   SAVED-SOFT @ FD-LIMIT:SOFT! ;
 
 
 \ SHORT-START-CASE comes first, before any listener holds its queue, and leaves

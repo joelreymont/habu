@@ -33,6 +33,7 @@ require src/lib/arena.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
+require src/lib/test/fd-limit.f
 
 \ White-box: reopens CURL for the record count, a record's published length and
 \ the raw option setter; CURL-TEST: words land in CURL-TEST, the rest in CURL.
@@ -89,8 +90,6 @@ FUNCTION: ENV-DUP strdup ( n -- n ) ;FUNCTION
 FUNCTION: ENV-SET setenv ( ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: ENV-UNSET unsetenv ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ENV-FREE free ( n -- ) ;FUNCTION
-FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 
 $7F000001 constant LOOPBACK
 $80 constant BACKLOG                    \ the concurrent case connects MANY-N times at once
@@ -143,10 +142,8 @@ create STREAM-CHUNK-TWO STREAM-CAP allot
 create RETRY-POLLS 16 allot             \ two pollfd rows: pooled socket and listener
 create CAPTURE-BUF PATH-CAP allot       \ the path the rejected start's stderr goes to
 create BORROWED-BUF 3 allot             \ FORM$'s length
-create LIMITS 16 allot                  \ struct rlimit: soft, then hard
 $40 constant SOFT-LIMIT                 \ the descriptor limit the starved start sets
 0 constant F-DUPFD                      \ the same number on Linux and macOS
-: RLIMIT-NOFILE ( -- n ) HB-TARGET-MACOS? if 8 else 7 then ;
 SOFT-LIMIT TYPED-BUFFER FILLER n
 variable FILLED                         \ FILLER's descriptors still open
 variable SAVED-LIMIT                    \ the soft limit the run started with
@@ -3460,12 +3457,6 @@ TIGHT-FILL
    LAST-STATUS @ 200 T= ;
 
 
-: LIMIT! ( n -- ) {: soft:n :}
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   soft LIMITS !
-   RLIMIT-NOFILE LIMITS SET-LIMIT 0 T= ;
-
-
 \ Duplicates stdin until the limit rejects one: true when it did.
 : FILL ( -- bool )
    0 FILLED !
@@ -3487,16 +3478,15 @@ TIGHT-FILL
 
 
 : STARVED-START ( -- )
-   SOFT-LIMIT LIMIT!
+   SOFT-LIMIT FD-LIMIT:SOFT!
    [: FILL TTRUE CURL:LOOP-START ;]
-   [: CLOSE-FILLERS SAVED-LIMIT @ LIMIT! ;] finally ;
+   [: CLOSE-FILLERS [: SAVED-LIMIT @ FD-LIMIT:SOFT! ;] catch 0 T= ;] finally ;
 
 
 \ With the descriptor table full, LOOP-START cannot open its wake pipe; curl's
 \ global init ran in an earlier test, so the pipe is the first fd it needs.
 : TEST-PIPE-REJECTED ( -- )
-   RLIMIT-NOFILE LIMITS GET-LIMIT 0 T=
-   LIMITS @ SAVED-LIMIT !
+   FD-LIMIT:SOFT SAVED-LIMIT !
    s" stderr.txt" CAPTURE-BUF UNDER-ROOT {: u:n :}
    ARENA:NEW {: a:^ :}
    s" a failed wake pipe is CURL:E-LOOP" T-LABEL
