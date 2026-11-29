@@ -3857,6 +3857,28 @@ package ENGINE-EMIT
 
 package ENGINE-EMIT
 
+: BTHREADSELF ( -- )  9 CB-SELF,  9 G-PUSH ;
+: BTHREADHANDLE ( -- )  9 OS-THREAD-HANDLE  9 G-PUSH ;
+: BTHREADSIGNAL ( -- )  10 G-POP  9 G-POP  10 9 OS-SIGNAL-THREAD ;
+: BTHREADRELEASE ( -- )  9 G-POP  9 OS-THREAD-RELEASE ;
+
+\ Pops ns, rounded up to whole us: x11 = the seconds, x9 = the us below one.
+\ Clobbers x10 and x12.
+: TIMER-SPLIT, ( -- )
+   9 G-POP  9 9 999 ADDI,
+   10 1000 MOVZ,  9 9 10 UDIV,
+   10 PROF-ABI:USEC-PER-SEC LIT64,  11 9 10 UDIV,
+   12 11 10 MUL,  9 9 12 SUB, ;
+
+\ setitimer(ITIMER_REAL) once, ns from now; 0 disarms. With the itimerval
+\ on the stack and its us below 10^6 it fails only past macOS's 10^8 s.
+: BTIMERARM ( -- )
+   TIMER-SPLIT,
+   10 0 MOVZ,  SP SP 32 SUBI,
+   10 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,  9 SP 24 STR,
+   0 0 MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  NR-SETITIMER SYS,
+   SP SP 32 ADDI, ;
+
 : EMIT-ENGINE-PRIMS ( -- )
    s" cp@" ['] BCPFETCH FPRIM-L   s" dbase@" ['] BDBASEFETCH FPRIM-L
    s" data-base" ['] BDATAFETCH FPRIM-L
@@ -3874,6 +3896,11 @@ package ENGINE-EMIT
    s" policy-seal" ['] BPOLICYSEAL FPRIM
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
    s" mono-ns" ['] BMONONS FPRIM-L
+   s" thread-self" ['] BTHREADSELF FPRIM-L
+   s" thread-handle" ['] BTHREADHANDLE FPRIM-L
+   s" thread-signal" ['] BTHREADSIGNAL FPRIM-L
+   s" thread-release" ['] BTHREADRELEASE FPRIM-L
+   s" timer-arm" ['] BTIMERARM FPRIM-L
    s" die"  ['] BDIE   FPRIM-L
    s" die-closed" ['] BDIECLOSED FPRIM ;
 

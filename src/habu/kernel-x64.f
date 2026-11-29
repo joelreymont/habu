@@ -5718,6 +5718,27 @@ private
    THROW,
    ok X64CODE:LBL, ;
 
+\ Pops ns, rounded up to whole us: rax = the seconds, rdx = the us below one.
+\ Clobbers rcx.
+: TIMER-SPLIT, ( -- )
+   RAX POP,  RAX 999 >IMM32 ASM-SINK ENC-ADD-RI32
+   RDX ZERO-REG,  RCX 1000 IMM32,  RCX ASM-SINK ENC-DIV
+   RDX ZERO-REG,  RCX PROF-ABI:USEC-PER-SEC IMM32,
+   RCX ASM-SINK ENC-DIV ;
+
+: TIMER-SLOT, ( r64 n -- ) RSP swap MEM-OFF ASM-SINK ENC-MOV-MR ;
+
+\ setitimer(ITIMER_REAL) once, ns from now; 0 disarms. With the itimerval
+\ on the stack and its us below 10^6 the call takes every value.
+: TIMER-ARM, ( -- )
+   TIMER-SPLIT,
+   RSP 32 >IMM8 ASM-SINK ENC-SUB-RI8  RCX ZERO-REG,
+   RCX 0 TIMER-SLOT,  RCX 8 TIMER-SLOT,
+   RAX 16 TIMER-SLOT,  RDX 24 TIMER-SLOT,
+   RDI ZERO-REG,  RSI RSP ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
+   NR-SETITIMER SYS,
+   RSP 32 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
 public
 
 : PROFILER, ( -- )
@@ -5729,6 +5750,12 @@ public
    s" prof-report" [: X64PROF:REPORT-BODY ;] PRIM
    s" prof-json" [: X64PROF:JSON-BODY ;] PRIM
    s" prof-row" [: X64PROF:ROW-BODY ;] PRIM
+   s" thread-self" [: X64BOOT:CB-SELF,  RAX PUSH, ;] PRIM
+   s" thread-handle" [: RAX R64>N OS-THREAD-HANDLE  RAX PUSH, ;] PRIM
+   s" thread-signal" [: R8 POP,  R9 POP,
+      R8 R64>N R9 R64>N OS-SIGNAL-THREAD ;] PRIM
+   s" thread-release" [: RAX POP,  RAX R64>N OS-THREAD-RELEASE ;] PRIM
+   s" timer-arm" [: TIMER-ARM, ;] PRIM
    \ A forked child has no interval timer and records its own owner at its
    \ prof-on, so clearing PROF-ARMED, prof-off's body, is the whole reset.
    s" prof-child-reset" [: X64PROF:OFF-BODY ;] PRIM ;

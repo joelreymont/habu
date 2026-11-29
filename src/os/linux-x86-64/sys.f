@@ -137,6 +137,21 @@ $200 constant AT-REMOVEDIR
    r R64>N {: n:n :}
    n >R32 n >R32 ASM-SINK ENC-XOR32-RR ;
 
+\ r(n) = this thread's tid. Clobbers rax, rcx and r11.
+: OS-THREAD-HANDLE ( n -- ) {: reg:n :}
+   NR-GETTID SYS,  reg >R64 RAX ASM-SINK ENC-MOV-RR ;
+
+\ tgkill(getpid(), the tid in r(t), the signal in r(s)); s is not rsi.
+\ Clobbers rax, rcx, rdx, rsi, rdi and r11.
+: OS-SIGNAL-THREAD ( n n -- ) {: sigreg:n treg:n :}
+   RSI treg >R64 ASM-SINK ENC-MOV-RR
+   RDX sigreg >R64 ASM-SINK ENC-MOV-RR
+   NR-GETPID SYS,  RDI RAX ASM-SINK ENC-MOV-RR
+   NR-TGKILL SYS, ;
+
+\ A tid holds no reference: nothing to give back.
+: OS-THREAD-RELEASE ( n -- ) drop ;
+
 \ ---- runtime-emit syscall stencils -------------------------------------------
 \ The MATCH bad-tag die is EMITTED into the user word, so its write+exit syscall
 \ steps are baked here at engine-build time rather than assembled by SYS, at

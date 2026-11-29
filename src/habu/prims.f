@@ -579,6 +579,13 @@ EPRIM: prof-rate     PE-N PE-IN EPRIM;
 EPRIM: prof-json     EPRIM;
 EPRIM: prof-row      PE-N PE-IN EPRIM;                \ the report row for one dictionary record
 EPRIM: prof-pc>rec   PE-N PE-IN  PE-N PE-OUT EPRIM;   \ the armed index's record for a pc, -1 when none owns it
+\ Package PROF's thread and timer primitives read no region cell, so a signal
+\ handler may run them.
+EPPRIM: PROF thread-self PE-N PE-OUT ECLOSE-PRIVATE
+EPPRIM: PROF thread-handle PE-N PE-OUT ECLOSE-PRIVATE
+EPPRIM: PROF thread-signal PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROF thread-release PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROF timer-arm PE-N PE-IN ECLOSE-PRIVATE
 
 EPRIM: rbase          PE-N PE-OUT EPRIM;
 EPRIM: cp@            PE-N PE-OUT EPRIM;
