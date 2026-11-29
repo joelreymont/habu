@@ -58,6 +58,20 @@ private
    s" select jsonb_set(s,'{shapes,term}',jsonb_build_object('in','sparql_test.id','out','sparql_test.id_term'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED ;
 
+\ The store's description whose fact source reads, unscoped, also a row
+\ `from` lacks: subject 99, predicate 72 keyed 720.
+: UNSCOPED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40))'::text))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
+\ The store's description whose mark source reads, unscoped, also a row
+\ `from` lacks: subject 1, object 9.
+: UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources,5,unscoped}',to_jsonb('(SELECT * FROM sparql_test.mark UNION ALL VALUES (1,9))'::text))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
 : PREFIXES ( -- str )
    s" PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> PREFIX t: <urn:test:> " ;
 
@@ -321,6 +335,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document and its statement names both x
 \ and y.
 : BOTH ( str str str str -- ) [: BOTH-IN ;] ARENA:WITH ;
+
+: UNSCOPED-IN ( str str str str ^ARENA:arena -- )
+   {: q:str keep:str gone:str w:str a:^ :}
+   q a UNSCOPED-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql doc keep gone w a ALONE-OF ;
+
+\ On UNSCOPED-STORE the query answers the expected document and its
+\ statement names keep but never gone.
+: UNSCOPED ( str str str str -- ) [: UNSCOPED-IN ;] ARENA:WITH ;
+
+: UNSCOPED-MARK-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a UNSCOPED-MARK-STORE a TIMES-ON ;
+
+\ On UNSCOPED-MARK-STORE the query answers the expected document and its
+\ statement names t n times.
+: UNSCOPED-MARK ( str str n str -- ) [: UNSCOPED-MARK-IN ;] ARENA:WITH ;
 
 \ A part before its parent, a list of datatypes one with an escape, a
 \ shape of any term.
@@ -617,6 +647,36 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    KEYED
    s" SELECT ?l WHERE { ?s t:72 ?l }"
    s" sparql_test.fact" DEAD ;
+
+\ A constant IRI at a keyed slot or a constant subject reads the fact
+\ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
+: UNSCOPED-READS ( -- )
+   s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
+   s" VALUES (99,72,720,40)) AS u WHERE u.pid = ANY(" s" EXISTS"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   UNSCOPED
+   s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
+   s" VALUES (99,72,720,40)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
+   s" sparql_test.fact AS u"
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   UNSCOPED
+   s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
+   s" VALUES (99,72,720,40)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
+   s" sparql_test.fact AS u"
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
+   UNSCOPED
+   s" SELECT ?s ?p WHERE { ?s ?p t:41 }"
+   s" sparql_test.fact AS u" s" VALUES (99"
+   s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
+   UNSCOPED ;
+
+\ Two triples of one constant subject, each its own FROM item of the mark
+\ source, share one EXISTS.
+: ONE-EXISTS ( -- )
+   s" SELECT ?a ?b WHERE { GRAPH t:7 { t:1 t:23 ?a . t:1 t:23 ?b } }"
+   s" EXISTS (SELECT FROM" 1
+   s" {'head':{'vars':['a','b']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:9'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:9'}}]}}"
+   UNSCOPED-MARK ;
 
 \ A slot over typed columns reads its table once; a constant or a join
 \ reads only the columns that can hold it, any one of several.
@@ -2310,8 +2370,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SESSION ( -- )
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
-   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS
-   TYPED-COLUMNS DRIVEN JOINS
+   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS UNSCOPED-READS
+   ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS WIDE FORMS

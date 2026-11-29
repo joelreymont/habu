@@ -23,7 +23,12 @@
 \ the statement aliases, `graph` null for the default graph or a uri term,
 \ and each slot `{"col": c, "shape": name}`, c a SQL column name of
 \ `from`, emitted as written, holding native values of a shape in
-\ `shapes`, or `{"term": t}`, a constant uri or literal term. A column
+\ `shapes`, or `{"term": t}`, a constant uri or literal term. A source's
+\ optional `unscoped`, another SQL FROM item the statement aliases, has
+\ rows that include `from`'s: where a slot keyed on column k holds a
+\ constant IRI i, its rows whose k is one of i's keys are the `from` rows
+\ that are; where `from` has a row whose subject column holds v, its rows
+\ whose subject column holds v are `from`'s rows that do. A column
 \ slot's optional `"key": {"col": k, "set": name}` names a key set in
 \ `keys`: a row holds IRI i in the slot exactly where column k of `from`
 \ is one of i's keys, and an IRI the set does not list is in no row of the
@@ -115,10 +120,11 @@ ENUM slot
    ;MATCH ;
 
 \ A record: a source of the description, or one combination of its `cols`
-\ slots' columns; graph is empty for the default graph; origin indexes the
-\ description's source.
+\ slots' columns; graph is empty for the default graph, unscoped for a
+\ source without one; origin indexes the description's source.
 STRUCTURE source DERIVE addr
    FIELD from str
+   FIELD unscoped str
    FIELD graph str
    FIELD s slot
    FIELD p slot
@@ -161,6 +167,7 @@ STRUCTURE store DERIVE addr
 \ none for one it lacks.
 STRUCTURE source-members DERIVE addr
    FIELD from option<JSON:value>
+   FIELD unscoped option<JSON:value>
    FIELD graph option<JSON:value>
    FIELD s option<JSON:value>
    FIELD p option<JSON:value>
@@ -194,6 +201,7 @@ STRUCTURE term-members DERIVE addr
 
 : NO-SOURCE-MEMBERS ( ^source-members -- ) {: k:^ :}
    ABSENT k SOURCE-MEMBERS-FROM !
+   ABSENT k SOURCE-MEMBERS-UNSCOPED !
    ABSENT k SOURCE-MEMBERS-GRAPH !
    ABSENT k SOURCE-MEMBERS-S !
    ABSENT k SOURCE-MEMBERS-P !
@@ -826,6 +834,7 @@ STRUCTURE term-members DERIVE addr
    {: base:^ s p o store:^ :}
    store STORE-SOURCES @ VEC:PUSH {: row:^ :}
    base SOURCE-FROM @ row SOURCE-FROM !
+   base SOURCE-UNSCOPED @ row SOURCE-UNSCOPED !
    base SOURCE-GRAPH @ row SOURCE-GRAPH !
    base SOURCE-ORIGIN @ row SOURCE-ORIGIN !
    s row SOURCE-S !  p row SOURCE-P !  o row SOURCE-O ! ;
@@ -843,9 +852,17 @@ STRUCTURE term-members DERIVE addr
       os i no mod NTH-SLOT store ADD-RECORD
    loop ;
 
+\ The kept member's string, empty where it is absent.
+: OPTIONAL$ ( option<JSON:value> ^ARENA:arena -- str ) {: m arena :}
+   m MATCH option
+     none OF s" " ENDOF
+     some OF arena STRING$ ENDOF
+   ;MATCH ;
+
 : SOURCE-MEMBER ( JSON:value JSON:value ^source-members -- )
    {: name v k:^ :}
    name v s" from" k SOURCE-MEMBERS-FROM KEPT-AS? if exit then
+   name v s" unscoped" k SOURCE-MEMBERS-UNSCOPED KEPT-AS? if exit then
    name v s" graph" k SOURCE-MEMBERS-GRAPH KEPT-AS? if exit then
    name v s" s" k SOURCE-MEMBERS-S KEPT-AS? if exit then
    name v s" p" k SOURCE-MEMBERS-P KEPT-AS? if exit then
@@ -856,6 +873,8 @@ STRUCTURE term-members DERIVE addr
    v [: k SOURCE-MEMBER ;] KEEP-MEMBERS
    k SOURCE-MEMBERS-FROM @ v s" from" KEPT arena STRING$
    base SOURCE-FROM !
+   k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
+   base SOURCE-UNSCOPED !
    k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT arena READ-GRAPH
    base SOURCE-GRAPH !
    origin base SOURCE-ORIGIN !

@@ -102,7 +102,11 @@
 \ slot keyed on column k and a constant object at a column whose `pair` is
 \ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
 \ PostgreSQL estimates them from the pair's statistics, not as two
-\ independent clauses. A slot's column that may hold NULL is tested `IS
+\ independent clauses. A triple that holds a constant IRI through a key,
+\ or a constant subject at one column, reads its source's `unscoped` FROM
+\ item where it has one, a subject under an EXISTS that `from` holds it,
+\ so PostgreSQL's estimate multiplies in no clause of `from` that the
+\ constant makes redundant. A slot's column that may hold NULL is tested `IS
 \ NOT NULL` at the end of its WHERE or ON, unless an `=` of that WHERE or
 \ ON reads it (a meeting, an IN's `=`s, a constant, a key match, a pair
 \ match, an equality a FILTER implies), since PostgreSQL would count the
@@ -2296,9 +2300,9 @@ STRUCTURE pruning DERIVE addr
       else plan triple recs i alias occs where +PART-SQL then
    loop ;
 
-: +FROM ( ^rel ^source str -- )
-   {: from:^ src:^ alias:str :}
-   from s"  CROSS JOIN " +SEP from src SOURCE-FROM @ +TEXT
+: +FROM ( ^rel str str -- )
+   {: from:^ item:str alias:str :}
+   from s"  CROSS JOIN " +SEP from item +TEXT
    from s"  AS " +TEXT from alias +TEXT ;
 
 : SLOT-UNIQUE? ( slot -- bool )
@@ -2307,14 +2311,68 @@ STRUCTURE pruning DERIVE addr
       term OF drop false ENDOF
    ;MATCH ;
 
+\ Whether the records read part k from one slot.
+: ONE-SLOT? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan recs:^ k:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan recs k DISTINCT-AT LEN work mark ARENA:CUT 1 = ;
+
 \ Whether the records read one subject slot, a unique column.
 : UNIQUE-SUBJECT? ( ^plan ^VEC:vector<n> -- bool )
    {: plan recs:^ :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   plan recs 0 DISTINCT-AT LEN work mark ARENA:CUT
-   1 <> if false exit then
+   plan recs 0 ONE-SLOT? 0= if false exit then
    plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
+
+: HAS-KEY? ( slot -- bool )
+   SLOT-KEY MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+\ Whether +CONSTANT matches a constant IRI of the triple through a key,
+\ or PAIRED? pairs it: the records read it from one slot with a key.
+: PINS-KEY? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   3 0 do
+      state state triple i PART NODE-K N-IRI =
+      plan recs i ONE-SLOT? and
+      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
+      if true unloop exit then
+   loop false ;
+
+\ Whether the triple's subject is a constant the records read from one
+\ column.
+: PINS-SUBJECT? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE dup triple 0 PART VARIABLE? if false exit then
+   plan recs 0 ONE-SLOT? 0= if false exit then
+   plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
+
+\ Adds to where that `from` holds the triple's constant subject, which
+\ makes the source's `unscoped` rows of that subject `from`'s.
+: +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
+   {: plan triple:n src:^ where:^ :}
+   plan TREE triple 0 PART {: node:n :}
+   src SOURCE-S @ {: sl :}
+   plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
+   plan NEW-SQL {: v:^ :}
+   v s" EXISTS (SELECT FROM " +SQL v src SOURCE-FROM @ +TEXT
+   v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
+   plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
+
+\ Writes the FROM item the triple reads the records through: the source's
+\ `unscoped` one where PINS-KEY? or PINS-SUBJECT? makes its rows `from`'s.
+: +TRIPLE-FROM ( ^plan n ^VEC:vector<n> str ^rel ^clause -- )
+   {: plan triple:n recs:^ alias:str from:^ where:^ :}
+   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+   src SOURCE-UNSCOPED @ {: wide:str :}
+   src SOURCE-FROM @ {: own:str :}
+   wide STR:LEN 0= if from own alias +FROM exit then
+   plan triple recs PINS-KEY? if from wide alias +FROM exit then
+   plan triple recs PINS-SUBJECT? 0= if from own alias +FROM exit then
+   from wide alias +FROM plan triple src where +SUBJECT-EXISTS ;
 
 \ Whether two nodes are one variable, or constants that are one term.
 : SAME-NODE? ( ^plan n n -- bool )
@@ -2741,7 +2799,7 @@ STRUCTURE pruning DERIVE addr
    then
    plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
    plan NEXT-ALIAS {: alias:str :}
-   group RELATION-FROM @ plan recs 0 VEC:AT @ SOURCE@ alias +FROM
+   plan triple recs alias group RELATION-FROM @ where +TRIPLE-FROM
    plan node recs alias group KEEP-ROW
    plan triple recs alias occs where 0 SLOTS-SQL occs ;
 
@@ -2752,7 +2810,7 @@ STRUCTURE pruning DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   from plan recs 0 VEC:AT @ SOURCE@ s" u" +FROM
+   plan triple recs s" u" from where +TRIPLE-FROM
    plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
    from where plan occs where JOINS r INIT-RELATION
