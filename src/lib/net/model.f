@@ -197,6 +197,7 @@ STRUCTURE call DERIVE addr
    FIELD journal-put [ n str str -- ]
    FIELD journal-ready bool
    FIELD tier-resend bool
+   FIELD system-cached bool
    FIELD resend-wait n
    FIELD replay-kind option<call-kind>
    FIELD starter n
@@ -1093,6 +1094,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    construct call-result none c MODEL-CALL:RESULT !
    false c MODEL-CALL:JOURNAL-READY !
    false c MODEL-CALL:TIER-RESEND !
+   false c MODEL-CALL:SYSTEM-CACHED !
    0 c MODEL-CALL:RESEND-WAIT !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
@@ -1314,12 +1316,8 @@ public
    s STR:LEN 0= if c CACHE-KEY-BUF BUF:CLEAR
    else s s" CACHE-KEY!'s key" c CACHE-KEY-BUF REPLACE-SOME then ;
 
-\ The provider's prompt cache mode every later chat request names, such as
-\ explicit, under which the provider writes its cache only up to the parts
-\ CACHE-TEXT+ marks and a request with no such part caches nothing. Empty
-\ sends none, so the provider's own mode holds. A count, a compaction and
-\ an embedding request never name it. It leaves the reply, so the journal
-\ input and replay, unchanged.
+\ The cache mode later chat requests name, empty none; explicit caches only to
+\ marked parts. It leaves the reply, so the journal input and replay, alone.
 : CACHE-MODE! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
@@ -1437,7 +1435,16 @@ public
 : SYSTEM! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
-   s s" SYSTEM!'s text" c SYSTEM-BUF REPLACE-SOME ;
+   s s" SYSTEM!'s text" c SYSTEM-BUF REPLACE-SOME
+   false c MODEL-CALL:SYSTEM-CACHED ! ;
+
+\ SYSTEM!, sent as the input's first message, a developer one whose part
+\ carries the breakpoint the instructions member cannot; journaled as SYSTEM!.
+: CACHE-SYSTEM! ( str ^call -- )
+   {: s:str c :}
+   c UNPREPARE drop
+   s s" CACHE-SYSTEM!'s text" c SYSTEM-BUF REPLACE-SOME
+   true c MODEL-CALL:SYSTEM-CACHED ! ;
 
 : SCHEMA! ( str ^call -- )
    {: s:str c :}
@@ -2014,15 +2021,33 @@ private
       JSON:WRITE-COMMA s" max_output_tokens" c MAX-OUTPUT-CELL @ JSON:WRITE-FIELD-U
    then ;
 
-\ The instructions and the input: the parts' message, then the items.
+\ The instructions marked by CACHE-SYSTEM! as a developer message whose one
+\ part carries the breakpoint.
+: DEVELOPER-MESSAGE ( ^JSON:writer ^call -- ^JSON:writer )
+   {: w c :}
+   w JSON:WRITE-OBJECT-START
+   s" role" s" developer" JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" content" JSON:WRITE-KEY
+   JSON:WRITE-ARRAY-START drop
+   c SYSTEM$ true w TEXT-PART
+   w JSON:WRITE-ARRAY-END
+   JSON:WRITE-OBJECT-END ;
+
+\ The instructions and the input: the parts' message, then the items. Marked
+\ instructions go first in the input instead.
 : INPUT-MEMBERS ( ^JSON:writer ^call -- ^JSON:writer )
    {: c :}
-   JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
+   c MODEL-CALL:SYSTEM-CACHED @ {: marked:bool :}
+   marked 0= if
+      JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
+   then
    JSON:WRITE-COMMA
    s" input" JSON:WRITE-KEY
    JSON:WRITE-ARRAY-START
+   marked if c DEVELOPER-MESSAGE then
    c MODEL-CALL:PARTS-COUNT @ 0 > {: head:bool :}
    head if
+      marked if JSON:WRITE-COMMA then
       JSON:WRITE-OBJECT-START
       s" role" s" user" JSON:WRITE-FIELD-S
       JSON:WRITE-COMMA
@@ -2030,7 +2055,7 @@ private
       JSON:WRITE-OBJECT-END
    then
    c ITEMS$ STR:LEN 0<> if
-      head if JSON:WRITE-COMMA then
+      head marked or if JSON:WRITE-COMMA then
       c ITEMS$ JSON:WRITE-RAW
    then
    JSON:WRITE-ARRAY-END ;

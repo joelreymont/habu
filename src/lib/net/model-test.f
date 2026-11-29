@@ -249,9 +249,28 @@ $300000 constant BIG-U
    ;MATCH ;
 
 
+\ Whether an input element is a developer message.
+: DEVELOPER? ( JSON:value -- bool )
+   OBJECT s" role" JSON:FIND MATCH option
+      none OF false ENDOF
+      some OF s" developer" JSON:STRING= ENDOF
+   ;MATCH ;
+
+
+\ The input's user message: its first element, or the one after a leading
+\ developer message.
+: USER-MESSAGE ( JSON:value -- JSON:value )
+   {: v :}
+   v FIRST DEVELOPER? 0= if v FIRST exit then
+   v s" /1" JSON:AT MATCH option
+      none OF FAIL v ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+
 \ The content array of a chat request's user input.
 : CONTENT ( HTTP:request -- JSON:value )
-   s" input" BODY-MEMBER FIRST OBJECT s" content" FOUND ;
+   s" input" BODY-MEMBER USER-MESSAGE OBJECT s" content" FOUND ;
 
 
 \ The text of a chat request's first part, escapes as written.
@@ -3133,6 +3152,37 @@ variable ASKED-U
    s" [" c MODEL:REPLAY drop c ;
 
 
+: INSTRUCTED? ( -- bool )
+   MODEL-PEER:SENT$ JSON:PARSE OBJECT s" instructions" HAS? ;
+\ The developer message CACHE-SYSTEM! of the fixture's system text sends.
+: DEVELOPER$ ( -- str )
+   S\" {\qrole\q:\qdeveloper\q,\qcontent\q:[{\qtype\q:\qinput_text\q,\qtext\q:\qRead source evidence.\q,\qprompt_cache_breakpoint\q:{\qmode\q:\qexplicit\q}}]}" ;
+\ Whether the sent input opens with DEVELOPER$, then a comma and the text t.
+: MARKED-INPUT? ( str -- bool )
+   {: t:str :}
+   s" input" SENT JSON:TEXT$ {: in:str :}
+   DEVELOPER$ STR:LEN {: d:n :}
+   in STR:LEN d 2 + t STR:LEN + < if false exit then
+   in STR:DATA 1+ d >str DEVELOPER$ STR:=
+   in STR:DATA d 1+ + c@ [char] , = and
+   in STR:DATA d 2 + + t STR:LEN >str t STR:= and ;
+
+
+\ CACHE-SYSTEM! sends the instructions marked, first in the input, and journals
+\ as SYSTEM! does, after which the instructions member is sent again.
+: CACHE-SYSTEM ( -- )
+   s" Read source evidence." M MODEL:CACHE-SYSTEM!
+   s" valid" ASK
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   INSTRUCTED? 0= ASSERT
+   S\" {\qrole\q:\quser\q" MARKED-INPUT? ASSERT
+   s" Read source evidence." M MODEL:SYSTEM!
+   s" valid" PREP
+   M MODEL:JOURNAL-INPUT$ ASKED$ STR:= ASSERT
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   INSTRUCTED? ASSERT ;
+
+
 \ A caller that looks its journal up itself reads the journal input of the
 \ finished request with no request sent, then either sends exactly that
 \ request with CHAT or restores a saved record with REPLAY, which sends and
@@ -4701,6 +4751,20 @@ variable COUNTED-U
    SCHEMA$ M MODEL:SCHEMA! ;
 
 
+\ A count after a compaction under CACHE-SYSTEM!, whose input has items and no
+\ parts, sends the marked message directly before the window's items.
+: COMPACT-MARKED ( -- )
+   s" Read source evidence." M MODEL:CACHE-SYSTEM!
+   s" valid" PREP CALLED$ ITEM
+   M MODEL:COMPACT
+   MODEL-PEER:SENT$ STR:LEN {: body-u:n :}
+   M MODEL:COUNT-INPUT drop
+   INSTRUCTED? 0= ASSERT
+   s" valid" body-u WINDOW
+   SB$ STR:DATA 1+ SB$ STR:LEN 1- >str MARKED-INPUT? ASSERT
+   s" Read source evidence." M MODEL:SYSTEM! ;
+
+
 \ A compaction leaves its window as the call's finished input: a TOOLS! after
 \ it keeps it, the count and the CHAT after it send the window byte for byte
 \ with the tools set, and the CHAT reads the tools reply as any tools call.
@@ -5049,6 +5113,7 @@ variable COUNTED-U
    SETUP
    M MODEL:CANCEL 0= ASSERT
    BASES CHAT-REQUEST IMAGE STORE-KEY NEGATIVE-KEY KEYLESS-CHAT KEYLESS-AWAIT INVALID-IMAGE INVALID-TEXT CACHE-TEXT
+   CACHE-SYSTEM
    INVALID-SCHEMA
    REPLIES EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET
    EMBEDDINGS BAD-VECTORS BASE64-CASES EMBED-TOO-LARGE NO-INPUT-EMBED EMBED-RESENT INPUT-BOUNDS
@@ -5080,7 +5145,7 @@ variable COUNTED-U
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE
-   SETUP COMPACT-BODY COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
+   SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
    M MODEL:CLOSE
    SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
    M MODEL:CLOSE
