@@ -228,6 +228,7 @@ STRUCTURE syntax DERIVE addr
    FIELD variables n  \ how many variables there are
    FIELD declared-base n
    FIELD base ^iri
+   FIELD reference iri  \ the reference being resolved, refilled by each split
    FIELD directory str
    FIELD serial n
    FIELD group n

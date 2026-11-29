@@ -35,11 +35,11 @@ private
       then
    loop true ;
 
-: IRI-SPLIT ( ^syntax str -- ^iri )
-   {: state source:str :}
+: IRI-SPLIT ( str ^iri -- )
+   {: source:str parts :}
    source str> {: text size:n :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR
-      [type] iri ALLOC:NEW {: parts :}
+   s" " parts IRI-SCHEME !  s" " parts IRI-AUTHORITY !
+   s" " parts IRI-QUERY !  s" " parts IRI-FRAGMENT !  0 parts IRI-FLAGS !
    source 35 CHAR-OFF {: fragment:n :}
    fragment size < if
       text fragment + 1+ size fragment - 1- >str
@@ -64,7 +64,7 @@ private
       I-AUTHORITY parts IRI-FLAGS +!
       auth length +
    else start then {: path:n :}
-   text path + query path - >str parts IRI-PATH ! parts ;
+   text path + query path - >str parts IRI-PATH ! ;
 
 : JOIN$ ( ^syntax str str -- str )
    {: state left:str right:str :}
@@ -177,8 +177,11 @@ private
 : DECLARE-BASE ( ^syntax n str -- )
    {: state node:n written:str :}
    node state SYNTAX-DECLARED-BASE !
-   state state node IRI$ IRI-SPLIT {: base :}
-   state written IRI-SPLIT {: ref :}
+   state node IRI$ {: whole:str :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] iri ALLOC:NEW {: base :}
+   whole base IRI-SPLIT
+   state SYNTAX-REFERENCE {: ref :}
+   written ref IRI-SPLIT
    base state SYNTAX-BASE !
    ref IRI-SCHEME @ str> nip 0<> if
       state base DIRECTORY state SYNTAX-DIRECTORY ! exit
@@ -285,7 +288,8 @@ private
 \ no head for one with a scheme or a path RESOLVED+ changes.
 : RESOLVE-IRI ( ^syntax str -- n n str )
    {: state text:str :}
-   state text IRI-SPLIT {: ref :}
+   state SYNTAX-REFERENCE {: ref :}
+   text ref IRI-SPLIT
    ref IRI-SCHEME @ str> nip 0<> if
       0 0 text exit
    then
