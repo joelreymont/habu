@@ -3517,8 +3517,23 @@ FILL-CALLS cells constant AS-HEADROOM
    repeat ;
 
 
+$3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wait
+
+
+\ The server closed the connection before the deadline, rather than leaving it
+\ open with nothing to read.
+: CLOSED-BY-SERVER? ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   conn SHUT-WAIT-MS >MS TCP4:READABLE-WITHIN?
+   MATCH TCP4:ready-result
+      ready OF conn CLOSED-WITHIN? ENDOF
+      idle OF false ENDOF
+      failed OF drop false ENDOF
+   ;MATCH ;
+
+
 \ Under the limit the peer's queueing is rejected: the job queue is full of
 \ calls the one worker, held, has not taken, and its growth maps past it.
+\ The listener closes the peer's connection before it leaves.
 : LIMITED-PEER ( -- )
    MAPPED-BYTES {: mapped:n :}
    mapped 0 > TTRUE
@@ -3526,6 +3541,7 @@ FILL-CALLS cells constant AS-HEADROOM
    SUBMIT-UNTIL-REJECTED E-MEM-MAP T=
    RAW-OPEN {: peer:TCP4:connection :}
    [: HTTP-TEST:LEFT 0 > ;] TEST-WAIT:POLL
+   peer CLOSED-BY-SERVER? TTRUE
    peer TCP4:CLOSE DROP-TCP-STATUS ;
 
 

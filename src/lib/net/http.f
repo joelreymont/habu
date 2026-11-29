@@ -790,11 +790,22 @@ variable EXIT-HOOK-N
    START-ERROR atomic@ ;
 
 
+: PUT-CONNECTION ( TCP4:connection -- )
+   TCP4:CONNECTION>N construct job connection JOB-PUT drop ;
+
+
+: CLOSE-UNQUEUED ( TCP4:connection -- )
+   ROOM TASK:SIGNAL-SEM CLOSE-CONNECTION ;
+
+
 \ Under JOB-LOCK, once ROOM has given the connection a place: queued, or
-\ closed when a stop has begun, its place given back.
+\ closed with its place given back when a stop has begun or the queue
+\ cannot grow, whose throw then goes on.
 : QUEUE-CONNECTION ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   STOPPING? if ROOM TASK:SIGNAL-SEM conn CLOSE-CONNECTION exit then
-   conn TCP4:CONNECTION>N construct job connection JOB-PUT drop ;
+   STOPPING? if conn CLOSE-UNQUEUED exit then
+   [: conn PUT-CONNECTION ;] catch {: code:n :}
+   code 0= if exit then
+   conn CLOSE-UNQUEUED code throw ;
 
 
 \ A connection for a worker, accepted or parked and now readable, queued once
