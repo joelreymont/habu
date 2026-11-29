@@ -153,9 +153,19 @@ package SPARQL
 
 : HEAVY-UNION ( ^VEC:vector<u8> n -- ) s" SELECT * WHERE{" HEAVY-CHAIN ;
 
-\ A count over a chain of k unions.
-: HEAVY-COUNT ( ^VEC:vector<u8> n -- )
-   s" SELECT (COUNT(*) AS ?n) WHERE{" HEAVY-CHAIN ;
+: HEAVY-GROUP ( ^VEC:vector<u8> n -- ) {: q:^ g:n :}
+   g FMT:INT$ {: n:str :}
+   s" {?s" q VEC:APPEND  n q VEC:APPEND
+   s"  ?p" q VEC:APPEND  n q VEC:APPEND
+   s"  ?o" q VEC:APPEND  n q VEC:APPEND  s" }" q VEC:APPEND ;
+
+\ A count over a UNION chain of k groups.
+: HEAVY-COUNT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT (COUNT(*) AS ?n) WHERE{" q VEC:APPEND
+   k 0 ?do
+      i 0<> if s" UNION" q VEC:APPEND then
+      q i HEAVY-GROUP
+   loop  s" }" q VEC:APPEND ;
 
 \ A count over k unions, each the first branch of the one around it.
 : HEAVY-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}

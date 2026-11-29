@@ -6774,12 +6774,12 @@ STRUCTURE pruning DERIVE addr
       a AGGREGATE-SQL !
    loop ;
 
-\ Branch b as the union of r's columns presents it, as CONCAT-ROWS
-\ reads it, and gb, binding its GROUP BY keys, whose text goes to keys;
-\ both in the work arena. Only gb's bindings are read.
-: KEY-BRANCH ( ^plan n ^relation ^relation ^rel -- ^relation ^relation )
-   {: plan query:n b:^ r:^ keys:^ :}
-   plan query plan b r RELATION-BINDINGS @ PRESENTED CONCAT-ROWS
+\ Branch b as the columns cols present it, as CONCAT-ROWS reads it, and gb,
+\ whose bindings alone are read, binding its GROUP BY keys, text to keys.
+: KEY-BRANCH ( ^plan n ^relation ^VEC:vector<binding> ^rel
+      -- ^relation ^relation )
+   {: plan query:n b:^ cols:^ keys:^ :}
+   plan query plan b cols PRESENTED CONCAT-ROWS
    {: u:^ :}
    plan WORK-AL {: al:^ :} al [type] relation ALLOC:NEW {: gb:^ :}
    u RELATION-FROM @ u RELATION-WHERE @ al 0 BINDINGS-IN gb INIT-RELATION
@@ -6801,7 +6801,7 @@ STRUCTURE pruning DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
-   plan query b r keys KEY-BRANCH {: u:^ gb:^ :}
+   plan query b r RELATION-BINDINGS @ keys KEY-BRANCH {: u:^ gb:^ :}
    plan u partial PARTS
    plan from u gb keys +KEYED-GROUPS
    work mark ARENA:CUT ;
@@ -6826,11 +6826,25 @@ STRUCTURE pruning DERIVE addr
    keys NULL-PTR = if true exit then
    cs keys i VEC:AT @ keys j VEC:AT @ REL= ;
 
-\ FLAT of r's branches, in the work arena; where the query has a GROUP
-\ BY, keyed by each one's text, of the statement's texts so it outlasts
-\ the mark cut after the leaf is presented to make it.
-: KEYED-BRANCHES ( ^plan n ^relation -- ^keyed )
+\ r's bindings of the variables the query's aggregate calls and GROUP BY
+\ keys read, in the work arena; the plan's marks stay as they were.
+: READ-COLUMNS ( ^plan n ^relation -- ^VEC:vector<binding> )
    {: plan query:n r:^ :}
+   plan PLAN-MARKS @ {: saved:^ :} plan NEW-MARKS
+   plan plan TREE query QUERY-AGGREGATES +NODE-READS
+   plan plan TREE query GROUP-BY-NODE +NODE-READS
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL bs VEC:COUNT BINDINGS-IN {: cols:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      plan b BINDING-VAR @ LIVE? if b cols COPY-BINDING then
+   loop saved plan PLAN-MARKS ! cols ;
+
+\ FLAT of r's branches, in the work arena; where the query has a GROUP
+\ BY, keyed by each one's text as cols present it, of the statement's
+\ texts so it outlasts the mark cut after the leaf is presented.
+: KEYED-BRANCHES ( ^plan n ^relation ^VEC:vector<binding> -- ^keyed )
+   {: plan query:n r:^ cols:^ :}
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan r RELATION-BRANCHES @ FLAT {: ls:^ :}
    ls ks KEYED-LEAVES !  al ls LEN [type] u8 VEC:NEW ks KEYED-DONE !
@@ -6840,7 +6854,7 @@ STRUCTURE pruning DERIVE addr
    ls LEN 0 ?do
       plan NEW-SQL {: t:^ :} t keys i VEC:AT !
       work ARENA:MARK {: mark:n :}
-      plan query plan ls i VEC:AT CARRIED r t KEY-BRANCH drop drop
+      plan query plan ls i VEC:AT CARRIED cols t KEY-BRANCH drop drop
       work mark ARENA:CUT
    loop ks ;
 
@@ -6854,28 +6868,27 @@ STRUCTURE pruning DERIVE addr
    loop ;
 
 \ Appends a's count over leaf f, filtered by f's conditions where it
-\ has some; f is presented as r's columns present it under a mark cut
-\ after it.
-: +FILTERED ( ^plan ^rel ^relation ^leaf ^aggregate -- )
-   {: plan v:^ r:^ f:^ a:^ :}
+\ has some; f is presented as cols present it under a mark cut after it.
+: +FILTERED ( ^plan ^rel ^VEC:vector<binding> ^leaf ^aggregate -- )
+   {: plan v:^ cols:^ f:^ a:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan f CARRIED r RELATION-BINDINGS @ PRESENTED {: u:^ :}
+   plan plan f CARRIED cols PRESENTED {: u:^ :}
    plan v u a AGGREGATE-NODE @ +BARE-COUNT
    u RELATION-WHERE @ {: c:^ :}
    c CLAUSE-EMPTY? 0= if
       v s"  FILTER (WHERE " +SQL plan v c +CLAUSE v s" )" +SQL
    then work mark ARENA:CUT ;
 
-\ Points each aggregate at the sum of its filtered counts over leaf k
-\ and the leaves after it that ONE-SCAN? finds alike.
-: SUMS ( ^plan ^relation ^keyed n -- )
-   {: plan r:^ ks:^ k:n :}
+\ Points each aggregate at the sum of its filtered counts, as cols present
+\ them, over leaf k and the leaves after it that ONE-SCAN? finds alike.
+: SUMS ( ^plan ^VEC:vector<binding> ^keyed n -- )
+   {: plan cols:^ ks:^ k:n :}
    plan PLAN-AGGREGATES @ {: as:^ :} ks KEYED-LEAVES @ {: ls:^ :}
    as VEC:COUNT 0 ?do
       as i VEC:AT {: a:^ :} plan NEW-SQL {: v:^ :}
       ls LEN k ?do
          plan ks k i ONE-SCAN? if
-            v s" +" +SEP  plan v r ls i VEC:AT a +FILTERED
+            v s" +" +SEP  plan v cols ls i VEC:AT a +FILTERED
          then
       loop v a AGGREGATE-SQL !
    loop ;
@@ -6896,14 +6909,15 @@ STRUCTURE pruning DERIVE addr
 \ The rows leaf k and the leaves ALIKE takes with it count, in the work
 \ arena, the aggregates pointed at their counts: PARTS of a lone leaf,
 \ else SUMS over their FROM item's OR-WHERE; and leaf k's gb and keys,
-\ as KEY-BRANCH makes them. SUMS presents one leaf at a time, so it
-\ runs before leaf k is presented.
-: SCAN-OF ( ^plan n ^relation ^keyed n ^rel -- ^relation ^relation )
-   {: plan query:n r:^ ks:^ k:n keys:^ :}
+\ as KEY-BRANCH makes them from cols. SUMS presents one leaf at a time,
+\ so it runs before leaf k is presented.
+: SCAN-OF ( ^plan n ^VEC:vector<binding> ^keyed n ^rel
+      -- ^relation ^relation )
+   {: plan query:n cols:^ ks:^ k:n keys:^ :}
    plan ks k ALIKE 1 > {: many:bool :}
-   many if plan r ks k SUMS then
+   many if plan cols ks k SUMS then
    plan ks KEYED-LEAVES @ k VEC:AT CARRIED {: b:^ :}
-   plan query b r keys KEY-BRANCH {: u:^ gb:^ :}
+   plan query b cols keys KEY-BRANCH {: u:^ gb:^ :}
    many 0= if plan u true PARTS u gb exit then
    plan NEW-CLAUSE {: w:^ :} plan ks k OR-WHERE {: cond:^ :}
    plan w cond +CONDITION
@@ -6911,27 +6925,28 @@ STRUCTURE pruning DERIVE addr
    u RELATION-FROM @ w u RELATION-BINDINGS @ s INIT-RELATION s gb ;
 
 \ Appends the partial SELECT of leaf k and the leaves ALIKE takes with
-\ it as r's columns present them.
-: +SCAN ( ^plan n ^rel ^relation ^keyed n -- )
-   {: plan query:n from:^ r:^ ks:^ k:n :}
+\ it as cols present them.
+: +SCAN ( ^plan n ^rel ^VEC:vector<binding> ^keyed n -- )
+   {: plan query:n from:^ cols:^ ks:^ k:n :}
    plan NEW-SQL {: keys:^ :}
-   plan query r ks k keys SCAN-OF {: s:^ gb:^ :}
+   plan query cols ks k keys SCAN-OF {: s:^ gb:^ :}
    plan from s gb keys +KEYED-GROUPS ;
 
 \ Appends the partial counts of r's branches, a UNION ALL of one
 \ partial SELECT per FROM item and keys, each written under a mark cut
-\ after it.
+\ after it, the branches presented as READ-COLUMNS of r.
 : +SCANS ( ^plan n ^rel ^relation -- )
    {: plan query:n from:^ r:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan query r KEYED-BRANCHES {: ks:^ :}
+   plan query r READ-COLUMNS {: cols:^ :}
+   plan query r cols KEYED-BRANCHES {: ks:^ :}
    ks KEYED-DONE @ {: done:^ :}
    false done LEN 0 ?do
       done i VEC:AT c@ 0= if
          if from s"  UNION ALL " +TEXT then
          work ARENA:MARK {: m:n :}
-         plan query from r ks i +SCAN
+         plan query from cols ks i +SCAN
          work m ARENA:CUT true
       then
    loop drop
