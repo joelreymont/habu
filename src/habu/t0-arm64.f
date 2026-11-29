@@ -24,11 +24,16 @@
 \ The frame cell stays the index's home (`j` and the runtime read it); x29 is
 \ a copy written beside every store of it. HELD says whether the code emitted
 \ next may read x29: a loop head sets it, and so do `i` and a step once they
-\ load it. Every call clears it, since the callee may run a loop, and so does
-\ every label a branch lands on (MARK and RESOLVE), since a branch may come
-\ from code that wrote x29; LOOP-POP and a unit's start clear it too. While it
-\ is clear, `i`, `loop` and `+loop` load x29 from the frame first. A rejected
-\ token discards the whole emission, and OPEN begins the next one clear.
+\ load it. Every call clears it, since the callee may run a loop, and so do
+\ LOOP-POP and a unit's start. MARK clears it too, since a back edge may come
+\ from code that wrote x29. A forward branch records HELD where it is emitted
+\ (BR-HELD), and RESOLVE keeps HELD only when both the branch and the code
+\ falling in held x29. Both hold the same frame's index: structured control
+\ lands a forward branch while the frame it was emitted in is innermost,
+\ `leave` and `?do`'s entry before that frame's LOOP-POP and a branch opened
+\ outside a loop after that loop's LOOP-POP. While HELD is clear, `i`, `loop`
+\ and `+loop` load x29 from the frame first. A rejected token discards the
+\ whole emission, and OPEN begins the next one clear.
 
 require src/lib/error.f
 require src/lib/le.f
@@ -105,6 +110,7 @@ C-GT CC-GT CC>N CONDS !
 
 variable LINKED                       \ nonzero once this unit calls
 variable HELD                         \ nonzero while x29 holds the index
+DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 0 constant FORM-B
 1 constant FORM-BCOND
@@ -568,9 +574,16 @@ variable HELD                         \ nonzero while x29 holds the index
 \ in the open unit's list, and a head a raw offset.
 
 \ A branch of the form, with its condition or register, to a raw offset or -1.
-: BRANCH ( n n n -- LABEL:branch ) INSN BR+ ;
+: BRANCH ( n n n -- LABEL:branch )
+   INSN BR+ {: b:LABEL:branch :}
+   b LABEL:BRANCH>N {: k:n :}
+   k 1 + BR-HELD-RESERVE
+   HELD @ k BR-HELD !
+   b ;
 
-: RESOLVE ( LABEL:branch -- ) PLACE:RESOLVE  0 HELD ! ;
+: RESOLVE ( LABEL:branch -- ) {: b:LABEL:branch :}
+   b LABEL:BRANCH>N BR-HELD @ HELD @ and HELD !
+   b PLACE:RESOLVE ;
 
 : MARK ( -- LABEL:head ) 0 HELD !  PLACE:MARK ;
 

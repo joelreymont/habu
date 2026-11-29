@@ -19,9 +19,15 @@
 \ is a copy written beside every store of it. HELD says whether the code
 \ emitted next may read r12: a loop head sets it, and so do `i` and a step once
 \ they load it. Every call clears it, since the callee may run a loop, and so
-\ does every label a branch lands on (MARK and RESOLVE), since a branch may
-\ come from code that wrote r12; LOOP-POP and a unit's start clear it too.
-\ While it is clear, `i`, `loop` and `+loop` load r12 from the frame first.
+\ do LOOP-POP and a unit's start. MARK clears it too, since a back edge may
+\ come from code that wrote r12. A forward branch records HELD where it is
+\ emitted (BR-HELD), and RESOLVE keeps HELD only when both the branch and the
+\ code falling in held r12, or takes the branch's alone after GONE. Both hold
+\ the same frame's index: structured control lands a forward branch while the
+\ frame it was emitted in is innermost, `leave` and `?do`'s entry before that
+\ frame's LOOP-POP and a branch opened outside a loop after that loop's
+\ LOOP-POP. While HELD is clear, `i`, `loop` and `+loop` load r12 from the
+\ frame first.
 \
 \ AHEAD says by how many cells the data stack's top lies above rbx, negative
 \ below: x86-64 has no writeback, so a push or pop moves AHEAD and SETTLE emits
@@ -94,6 +100,7 @@ variable AHEAD
 variable STEPPED                      \ nonzero when the last access moved rbx
 variable GONE                         \ nonzero while the code emitted next is unreachable
 DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
+DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 0 constant FORM-JMP
 1 constant FORM-JCC
@@ -670,15 +677,19 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    to 0 >= if SETTLE then
    form arg to BRANCH-HOLE BR+ {: b:LABEL:branch :}
    b LABEL:BRANCH>N {: k:n :}
-   k 1 + BR-AHEAD-RESERVE
+   k 1 + BR-AHEAD-RESERVE  k 1 + BR-HELD-RESERVE
    AHEAD @ k BR-AHEAD !
+   HELD @ k BR-HELD !
    b ;
 
 : RESOLVE ( LABEL:branch -- ) {: b:LABEL:branch :}
-   b LABEL:BRANCH>N BR-AHEAD @ {: a:n :}
-   GONE @ if a AHEAD ! else AHEAD @ a - RBX+ then
+   b LABEL:BRANCH>N {: k:n :}
+   k BR-AHEAD @ {: a:n :}
+   k BR-HELD @ {: h:n :}
+   GONE @ if a AHEAD !  h HELD !
+   else AHEAD @ a - RBX+  h HELD @ and HELD ! then
    0 GONE !
-   b PLACE:RESOLVE  0 HELD ! ;
+   b PLACE:RESOLVE ;
 
 : MARK ( -- LABEL:head )
    GONE @ if 0 AHEAD ! else SETTLE then
