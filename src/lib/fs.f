@@ -1,4 +1,6 @@
-\ fs.f - checked filesystem helpers.
+\ fs.f - checked filesystem helpers. An E-FS-OPEN FS throws carries a
+\ REASON:TEXT$: what it could not open or make, with the host's reason, or the
+\ rule that rejected the open.
 \ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, PATHZ-BUF,
 \ STAT-BUF, the read probe and ERRNO$'s text are the FS-ABI band of the
 \ per-task DATA region. Every data buffer an FS word takes is CALLER-OWNED.
@@ -23,6 +25,7 @@ require src/lib/span.f
 require src/lib/ffi-abi.f
 require src/lib/memory.f
 require src/lib/vector.f
+require src/lib/reason.f
 require src/core/compile-reads.f
 
 package FS
@@ -117,16 +120,11 @@ FUNCTION: PREAD-CALL pread ( n ^u8 n n -- n ) ;FUNCTION
 \ longer range is read over several calls.
 $7FFFFFFF constant PREAD-MAX
 
-\ XSI strerror_r is `strerror_r` on macOS and `__xpg_strerror_r` on glibc,
-\ whose `strerror_r` is the GNU form answering a pointer. Declaring the other
-\ target's symbol is harmless: a row resolves its symbol at its first call.
+\ `strerror_r` is the XSI form on macOS, copying the text into the buffer, and the
+\ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
 FUNCTION: STRERROR-CALL strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: XPG-STRERROR-CALL __xpg_strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: GNU-STRERROR-CALL strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
 FUNCTION: GETEUID-CALL geteuid ( -- u32 ) ;FUNCTION
-
-: STRERROR ( n ^u8 n -- n )
-   HB-TARGET-MACOS? if STRERROR-CALL exit then
-   XPG-STRERROR-CALL ;
 
 : NUL-AT ( str -- n )
    {: buf:str :}
@@ -137,12 +135,13 @@ FUNCTION: GETEUID-CALL geteuid ( -- u32 ) ;FUNCTION
    data-base FS-ABI:TEXT-OFF + BYTE-VIEW ;
 
 public
-\ Errno n's host text without its NUL, valid until this task's next ERRNO$;
-\ ERRNO unchanged. Text and NUL over TEXT-CAP: E-SPAN-CAPACITY, never cut.
+\ Errno n's whole host text without its NUL, valid until this task's next ERRNO$;
+\ ERRNO unchanged. On macOS a text whose NUL passes TEXT-CAP is E-SPAN-CAPACITY.
 : ERRNO$ ( n -- str )
    {: e:n :}
    TEXT-BUF {: buf:^ :}
-   e buf TEXT-CAP STRERROR {: rc:n :}
+   HB-TARGET-MACOS? 0= if e buf TEXT-CAP GNU-STRERROR-CALL dup ZLEN >str exit then
+   e buf TEXT-CAP STRERROR-CALL {: rc:n :}
    rc ERANGE = if E-SPAN-CAPACITY throw then
    buf TEXT-CAP >str NUL-AT {: len:n :}
    \ An unknown errno answers EINVAL with a text the host cuts silently.
@@ -571,6 +570,53 @@ private
 : CAUSE-FAIL ( n n -- )
    data-base FS-ABI:ERRNO-OFF + ! throw ;
 
+\ E-FS-OPEN with the text "cannot open `NAME`", where, ": " and why; the name
+\ shows whole. why may be ERRNO$'s text: nothing between OPEN and STOP writes it.
+: OPEN-STOP ( str str str -- ) {: name:str where:str why:str :}
+   REASON:OPEN
+   s" cannot open " REASON:APPEND  name false REASON:QUOTE
+   where REASON:APPEND  s" : " REASON:APPEND  why REASON:APPEND
+   E-FS-OPEN REASON:STOP ;
+
+\ After a failed open of the path by a primitive, which left its errno as
+\ FS:ERRNO.
+: OPEN-FAIL ( str -- )
+   s" " ERRNO ERRNO$ OPEN-STOP ;
+
+\ After a failed open of the path by a FUNCTION: call.
+: OPEN-CALL-FAIL ( str -- )
+   FFI:ERRNO CAUSE!  OPEN-FAIL ;
+
+\ The path names something that is not a regular file.
+: NOT-FILE-FAIL ( str -- )
+   CAUSE-CLEAR  s" " s" not a regular file" OPEN-STOP ;
+
+\ After a failed FUNCTION: call on the name under a directory descriptor.
+: OPEN-AT-FAIL ( str -- )
+   FFI:ERRNO CAUSE!  s"  in an open directory" ERRNO ERRNO$ OPEN-STOP ;
+
+\ After a failed FUNCTION: call making an unnamed file in a directory.
+: TEMP-AT-FAIL ( -- )
+   FFI:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
+   REASON:OPEN
+   s" cannot make a temporary file in an open directory: " REASON:APPEND
+   why REASON:APPEND
+   E-FS-OPEN REASON:STOP ;
+
+\ After a failed FUNCTION: call making a named temporary file in the directory
+\ the path names.
+: SIBLING-AT-FAIL ( str -- ) {: dir:str :}
+   FFI:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
+   REASON:OPEN
+   s" cannot make a temporary file in " REASON:APPEND
+   dir false REASON:QUOTE
+   s" : " REASON:APPEND  why REASON:APPEND
+   E-FS-OPEN REASON:STOP ;
+
+\ E-FS-OPEN with the text and no cause: a rejection no host call made.
+: OPEN-RULE-FAIL ( str -- )
+   CAUSE-CLEAR  E-FS-OPEN REASON:THROW ;
+
 : READ-FILL ( ^u8 n -- n ) {: dst:^ cap :}
    0 IO-LEN !
    begin IO-LEN @ cap < while
@@ -591,7 +637,7 @@ public
 : READ-ALL ( str ^u8 n -- n ) {: ps:str dst:^ cap :}
    cap 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    ps READ-PATHZ open-rd IO-FD !
-   IO-FD @ 0 < if E-FS-OPEN throw then
+   IO-FD @ 0 < if ps OPEN-FAIL then
    dst cap READ-FILL {: got :}
    got cap = if READ-MORE? if IO-FD @ close E-FS-CAPACITY throw then then
    IO-FD @ close
@@ -633,7 +679,7 @@ public
    {: ps:str off dst:^ len :}
    off 0 < len 0 < or if CAUSE-CLEAR E-FS-CAPACITY throw then
    ps READ-PATHZ open-rd {: file :}
-   file 0 < if E-FS-OPEN throw then
+   file 0 < if ps OPEN-FAIL then
    file off dst len PREAD-FILL
    file close ;
 
@@ -710,7 +756,7 @@ public
    ps READ-PATHZ O-NONBLOCK 0 open {: file :}
    file 0 < if
       ERRNO ENOENT = if -1 >FD 0 false exit then
-      E-FS-OPEN throw
+      ps OPEN-FAIL
    then
    file STAT-BUF FSTAT-CALL 0<> if file FFI:ERRNO FSTAT-FAIL then
    STAT-BUF LIBC-MODE@ S-IFMT and S-IFREG <> if file 0 FSTAT-FAIL then
@@ -776,10 +822,10 @@ public
 private
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
    src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
-   ps EXISTS? if ps FILE? 0= if E-FS-OPEN throw then then
+   ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
    ps >PATHZ flags MODE-0644 open IO-FD !
-   IO-FD @ 0 < if E-FS-OPEN throw then
-   ps FILE? 0= if IO-FD @ close E-FS-OPEN throw then
+   IO-FD @ 0 < if ps OPEN-FAIL then
+   ps FILE? 0= if IO-FD @ close ps NOT-FILE-FAIL then
    0 IO-OFF !
    begin IO-OFF @ src STR:LEN < while
       IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str write IO-WR !
@@ -797,9 +843,9 @@ public
    O-WRONLY O-CREAT or O-APPEND or WRITE-BY-FLAGS ;
 
 : OPEN-APPEND-FD ( str -- n ) {: ps:str :}
-   ps EXISTS? if ps FILE? 0= if E-FS-OPEN throw then then
+   ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
    ps >PATHZ O-WRONLY O-CREAT or O-APPEND or MODE-0644 open {: fd :}
-   fd 0 < if E-FS-OPEN throw then
+   fd 0 < if ps OPEN-FAIL then
    fd ;
 
 private
@@ -814,8 +860,8 @@ public
    dup DOT-ENTRY? if drop true exit then
    DOTDOT-ENTRY? ;
 
-: OPEN-DIR-READ ( str -- n )
-   READ-PATHZ open-rd dup 0 < if drop E-FS-OPEN throw then ;
+: OPEN-DIR-READ ( str -- n ) {: ps:str :}
+   ps READ-PATHZ open-rd dup 0 < if drop ps OPEN-FAIL then ;
 
 private
 \ openat(2) and unlinkat(2): the NUL-terminated name relative to a directory

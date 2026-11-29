@@ -3,6 +3,8 @@
 
 require src/lib/error.f
 require src/lib/test/assert.f
+require src/lib/string-option.f
+require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-list.f
@@ -12,6 +14,8 @@ require src/lib/test/wait.f
 package FS-CAUSE-TEST
 
 22 constant DARWIN-EINVAL
+\ A plain code no FS word throws.
+9 constant FILL-CODE
 
 create ROOT-BUF PATH-CAP allot
 create PATH-BUF PATH-CAP allot
@@ -47,6 +51,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 : NO-ROOM ( -- ) s" file" PATH READ-BUF 0 FS:READ-ALL drop ;
 : DENIED ( -- ) s" dir/child" PATH READ-BUF 16 FS:READ-ALL drop ;
 : BAD-PATH ( -- ) LONG-NAME PATH-CAP 1 + >str FS:>PATHZ drop ;
+: DIR-WRITE ( -- ) s" dir" PATH s" a" FS:WRITE-ALL ;
 : IGNORE-ENTRY ( str -- ) drop ;
 : REGULAR-LIST ( -- ) s" file" PATH [: IGNORE-ENTRY ;] FS-LIST:EACH ;
 : MISSING-LIST ( -- ) s" missing" PATH [: IGNORE-ENTRY ;] FS-LIST:EACH ;
@@ -124,19 +129,57 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: LINK-DIR ;] E-FS-IO TTHROWSQ  FS:ERRNO FS:EPERM T= ;
 
 \ The host's text for a real open failure's errno, the same on macOS and glibc.
-\ A second ERRNO$ replaces the first's text in the task's one buffer.
 : CHECK-TEXT ( -- )
    [: MISSING ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
    FS:ERRNO FS:ERRNO$ s" No such file or directory" T$=
    FS:ERRNO FS:ENOENT T=
-   100000 FS:ERRNO$ s" Unknown error" STR:STARTS-WITH? TTRUE
-   FS:ENOENT FS:ERRNO$ STR:DATA {: a:^ :}
-   FS:EACCES FS:ERRNO$ STR:LEN {: v:n :}
-   a v >str s" Permission denied" T$= ;
+   100000 FS:ERRNO$ s" Unknown error" STR:STARTS-WITH? TTRUE ;
+
+\ A failed open's text names the path and the host's reason; a directory
+\ written as a file is not a regular file, with no cause.
+: CHECK-REASON ( -- )
+   [: MISSING ;] E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ {: t:str :}
+   t s" missing" PATH STR:CONTAINS? TTRUE
+   t FS:ENOENT FS:ERRNO$ STR:CONTAINS? TTRUE
+   [: DIR-WRITE ;] E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ s" not a regular file" STR:CONTAINS? TTRUE
+   FS:ERRNO 0 T= ;
+
+: RO-WRITE ( -- ) s" ro/target" PATH s" a" FS:ATOMIC-WRITE-FILE ;
+: SELF-COPY ( -- ) s" file" PATH {: f:str :} f f FS:COPY-FILE-STREAM ;
+
+: ONE-NEW ( n -- str str ) drop s" new" s" a" ;
+: RO-CREATE ( -- )
+   s" ro" PATH 1 [: ONE-NEW ;] FS:ATOMIC-CREATE-FILES ;
+: FILL-THROW ( str -- ) drop s" fill stated" FILL-CODE REASON:THROW ;
+: STAGED-THROW ( -- )
+   s" file" PATH [: FILL-THROW ;] FS:REPLACE-STAGED ;
+
+\ The text of the newest E-FS-OPEN names the realpath of `ro` and EACCES.
+: DENIED-RO ( -- )
+   FS:ERRNO FS:EACCES T=
+   E-FS-OPEN REASON:TEXT$ {: t:str :}
+   t s" ro" PATH FS:ATOMIC-TARGET STR:CONTAINS? TTRUE
+   t FS:EACCES FS:ERRNO$ STR:CONTAINS? TTRUE ;
+
+\ A cleanup route throws its code on with its text: an atomic write or create
+\ names the realpath of a directory closed to writes; a copy onto itself, the
+\ rule; a staged replacement, the text its fill stated.
+: CHECK-CLEANUP-REASON ( -- )
+   s" ro" PATH FS:MAKE-DIR
+   s" ro" PATH FS:>PATHZ 365 chmod 0 T=
+   [: RO-WRITE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
+   [: RO-CREATE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
+   s" ro" PATH FS:>PATHZ 448 chmod 0 T=
+   [: STAGED-THROW ;] FILL-CODE TTHROWSQ
+   FILL-CODE REASON:TEXT$ s" fill stated" T$=
+   [: SELF-COPY ;] E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ s" cannot copy a file onto itself" STR:CONTAINS? TTRUE ;
 
 public
 : MAIN ( -- )
-   SETUP CHECK-OS CHECK-TEXT CHECK-TASKS
+   SETUP CHECK-OS CHECK-TEXT CHECK-REASON CHECK-CLEANUP-REASON CHECK-TASKS
    ROOT$ FS:REMOVE-TREE
    T-REPORT s" fs-cause-test: ok" type cr ;
 ;package

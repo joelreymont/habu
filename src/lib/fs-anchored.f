@@ -133,17 +133,15 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    OPEN-DIR-FLAGS ;
 
 : A-OPEN-BASE ( ^u8 n ^u8 -- ) {: path:^ flags:n work:^ :}
-   path c@ SLASH = if
-      AT-CWD S\" /\z" STR:DATA flags OPEN-AT-CALL
-   else
-      AT-CWD S\" .\z" STR:DATA flags OPEN-AT-CALL
-   then
-   dup 0 < if drop E-FS-OPEN ERRNO-FAIL then
+   path c@ SLASH = if S\" /\z" else S\" .\z" then {: base:str :}
+   AT-CWD base STR:DATA flags OPEN-AT-CALL
+   dup 0 < if drop base STR:DATA 1 >str OPEN-CALL-FAIL then
    work A-CUR! ;
 
-: A-OPEN-NEXT ( ^u8 n ^u8 n -- ) {: work:^ parent:n component:^ flags:n :}
-   parent component flags OPEN-AT-CALL
-   dup 0 < if drop E-FS-OPEN ERRNO-FAIL then
+\ The component's NUL follows its bytes.
+: A-OPEN-NEXT ( ^u8 n str n -- ) {: work:^ parent:n name:str flags:n :}
+   parent name STR:DATA flags OPEN-AT-CALL
+   dup 0 < if drop name OPEN-AT-FAIL then
    work A-NEXT!
    work A-CUR-CELL A-CLOSE-SLOT dup 0<> if CAUSE! E-FS-IO throw then drop
    work A-NEXT@ work A-CUR!
@@ -151,9 +149,9 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 \ A file walk states its last entry before opening it: a FIFO or device open
 \ acts on it and a socket's errno differs by platform. A symlink opens to ELOOP.
-: A-ENTRY-CHECK ( ^u8 n ^u8 -- ) {: work:^ parent:n name:^ :}
-   parent name work A-STAT-BUF AT-NOFOLLOW STAT-AT-CALL
-   0<> if E-FS-OPEN ERRNO-FAIL then
+: A-ENTRY-CHECK ( ^u8 n str -- ) {: work:^ parent:n name:str :}
+   parent name STR:DATA work A-STAT-BUF AT-NOFOLLOW STAT-AT-CALL
+   0<> if name OPEN-AT-FAIL then
    work A-STAT-BUF LIBC-MODE@ S-IFMT and {: kind:n :}
    kind S-IFREG <> kind S-IFLNK <> and if E-FS-STAT throw then ;
 \ The opened file's own type: an entry swapped in after A-ENTRY-CHECK's stat is
@@ -171,11 +169,12 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
       {: at:n :}
       path at A-COMPONENT-END {: stop:n :}
       stop at - path STR:DATA at + PATHZ-CAP at - SPAN:MAKE FFI:CSTR! drop
+      path STR:DATA at + stop at - >str {: name:str :}
       stop path STR:LEN = {: last:bool :}
       last file A-FLAGS {: flags:n :}
       work A-CUR@ dup 0 < if drop parent then {: from:n :}
-      last file and if work from path STR:DATA at + A-ENTRY-CHECK then
-      work from path STR:DATA at + flags A-OPEN-NEXT
+      last file and if work from name A-ENTRY-CHECK then
+      work from name flags A-OPEN-NEXT
       stop path STR:LEN < if stop 1 + else stop then
    repeat drop ;
 
@@ -265,7 +264,7 @@ public
 : OPEN-DIR-FOLLOW ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
    AT-CWD src >PATHZ A-FOLLOW-FLAGS OPEN-AT-CALL {: dir:n :}
-   dir 0 < if E-FS-OPEN ERRNO-FAIL then
+   dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
 \ / for an absolute path, . for a relative one; the returned descriptor is the
@@ -427,7 +426,7 @@ public
 \ names. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : TEMP-AT ( fd -- fd ) {: dir:fd :}
    dir FD>N S\" .\z" STR:DATA A-TEMP-FLAGS MODE-PRIVATE-FILE OPENAT-CALL
-   dup 0 < if drop E-FS-OPEN ERRNO-FAIL then
+   dup 0 < if drop TEMP-AT-FAIL then
    0 CAUSE! >FD ;
 \ Names the open file in the directory; an existing name is EEXIST.
 : TRY-LINK-AT ( fd fd str -- bool ) {: file:fd dir:fd name:str :}

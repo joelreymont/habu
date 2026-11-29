@@ -217,7 +217,7 @@ private
    ctx d ENSURE-DEPTH
    d ctx WALK-DEPTH!
    parent z OPEN-DIR-FLAGS OPEN-AT-CALL
-   dup 0 < if drop E-FS-OPEN ERRNO-FAIL then
+   dup 0 < if drop name OPEN-AT-FAIL then
    ctx FD!
    0 ctx BASE@ ! ;
 
@@ -311,7 +311,9 @@ public
 
 private
 : PREPARE-DST ( fd fd -- ) {: source dest :}
-   source dest SAME-OPEN-FILE? if E-FS-OPEN throw then
+   source dest SAME-OPEN-FILE? if
+      s" cannot copy a file onto itself" OPEN-RULE-FAIL
+   then
    dest 0 FD:RESIZE ;
 
 \ A descriptor a helper must close on its error path is a parameter: -1 stands
@@ -326,7 +328,7 @@ private
 
 : COPY-OPEN-SRC ( str -- n ) {: src:str :}
    src READ-PATHZ open-rd {: in :}
-   in 0 < if E-FS-OPEN throw then
+   in 0 < if src OPEN-FAIL then
    in ;
 
 \ Stack-preserving under `catch`: the two descriptors are the quotation's
@@ -339,17 +341,27 @@ private
 \ The answer lives in the PATHZ2 buffer, which opening the source leaves alone.
 : COPY-DST-PATHZ ( str -- ^u8 ) {: dst:str :}
    dst EXISTS? if
-      dst FILE? 0= if E-FS-OPEN throw then
+      dst FILE? 0= if dst NOT-FILE-FAIL then
    then
    dst >PATHZ2 ;
 
-: COPY-OPEN-DST ( n ^u8 -- n ) {: in dstz:^ :}
+\ The source's close leaves a cause of its own: the open's errno is read first
+\ and stored again as FS:ERRNO.
+: DST-OPEN-FAIL ( n str -- ) {: in dst:str :}
+   ERRNO {: e:n :}
+   in CLOSE-COPY-FD  e CAUSE!
+   dst s" " e ERRNO$ OPEN-STOP ;
+
+: COPY-OPEN-DST ( n ^u8 str -- n ) {: in dstz:^ dst:str :}
    dstz O-WRONLY O-CREAT or MODE-0644 open {: out :}
-   out 0 < if in -1 E-FS-OPEN COPY-THROW then
+   out 0 < if in dst DST-OPEN-FAIL then
    \ Opening must not truncate until the descriptor identities differ.
    in out [: COPY-PREPARE-DST ;] catch {: code :}
    2drop
-   code 0<> if in out code COPY-THROW then
+   code 0<> if
+      in CLOSE-COPY-FD  out CLOSE-COPY-FD
+      code throw
+   then
    out ;
 
 \ The write cursor is the deepest argument, so a loop can leave it on the stack
@@ -383,7 +395,7 @@ private
    MEM:ALLOCATION>SPAN {: src:str dst:str buf :}
    dst COPY-DST-PATHZ {: dstz:^ :}
    src COPY-OPEN-SRC {: in :}
-   in dstz COPY-OPEN-DST {: out :}
+   in dstz dst COPY-OPEN-DST {: out :}
    buf in out COPY-PUMP
    in CLOSE-COPY-FD
    out CLOSE-COPY-FD ;
@@ -465,17 +477,21 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
 PROCESS-SYMBOLS
 FUNCTION: OPEN-CALL open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION
 
+\ A target neither Linux nor macOS.
+: NO-EXCL-FAIL ( -- )
+   s" this target has no exclusive-create open flags" OPEN-RULE-FAIL ;
+
 \ O_WRONLY|O_CREAT|O_EXCL for the host.
 : EXCL-WRITE-FLAGS ( -- n )
    HB-TARGET-LINUX? if $C1 exit then
    HB-TARGET-MACOS? if $A01 exit then
-   E-FS-OPEN throw ;
+   NO-EXCL-FAIL ;
 
 \ O_RDWR|O_CREAT|O_EXCL for the host.
 : EXCL-RDWR-FLAGS ( -- n )
    HB-TARGET-LINUX? if $C2 exit then
    HB-TARGET-MACOS? if $A02 exit then
-   E-FS-OPEN throw ;
+   NO-EXCL-FAIL ;
 
 PROCESS-SYMBOLS
 FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
@@ -506,7 +522,7 @@ public
 \ failure is E-FS-OPEN with its errno in FS:ERRNO.
 : CREATE-NEW ( str n -- fd ) {: path:str mode :}
    path >PATHZ CREATE-NEW-FLAGS mode OPEN-CALL {: file:n :}
-   file 0 < if E-FS-OPEN ERRNO-FAIL then
+   file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
 \ The existing file at the path, opened for reading and writing, close-on-exec.
@@ -515,7 +531,7 @@ public
 \ its errno in FS:ERRNO.
 : OPEN-RDWR-NOFOLLOW ( str -- fd ) {: path:str :}
    path >PATHZ RDWR-NOFOLLOW-FLAGS 0 OPEN-CALL {: file:n :}
-   file 0 < if E-FS-OPEN ERRNO-FAIL then
+   file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
 private
@@ -527,7 +543,7 @@ private
    path >PATHZ flags mode OPEN-CALL {: fd :}
    fd 0 >= if fd exit then
    FFI:ERRNO EEXIST = if -1 exit then
-   E-FS-OPEN ERRNO-FAIL ;
+   path OPEN-CALL-FAIL ;
 
 : ATOMIC-WRITE-FD ( n str -- ) {: fd src:str :}
    0 begin dup src STR:LEN < while
@@ -648,26 +664,29 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
    AT-CWD s >PATHZ SEARCH-DIR-FLAGS OPEN-AT-CALL {: dir :}
-   dir 0 < if E-FS-OPEN ERRNO-FAIL then
+   dir 0 < if s OPEN-CALL-FAIL then
    dir ;
 
-\ The absolute target's directory, for every call naming the sibling or the
-\ target: what precedes its last slash, or the root.
-: ATOMIC-OPEN-DIR ( str -- n ) {: dst:str :}
-   dst ATOMIC-BASE-OFF 1- 1 max {: diru :}
-   dst STR:DATA diru >str OPEN-DIR-SEARCH ;
+\ The directory a prefix ending in its slash names, the root kept whole.
+: PREFIX-DIR ( str -- str ) {: pre:str :}
+   pre STR:DATA pre STR:LEN 1- 1 max >str ;
 
-\ Create the sibling in dir exclusively, its name staged for SIBLING-Z:
-\ the name's length and the descriptor.
-: ATOMIC-RESERVE-AT ( n n n -- n n )
-   {: dir seed mode :}
+\ The absolute target's directory, for every call naming the sibling or the
+\ target.
+: ATOMIC-OPEN-DIR ( str -- n ) {: dst:str :}
+   dst STR:DATA dst ATOMIC-BASE-OFF >str PREFIX-DIR OPEN-DIR-SEARCH ;
+
+\ Create the sibling in dir, which path names, exclusively, its name staged
+\ for SIBLING-Z: the name's length and the descriptor.
+: ATOMIC-RESERVE-AT ( n str n n -- n n )
+   {: dir path:str seed mode :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
       s" " seed attempt BUILD-SIBLING {: name:str :}
       name STR:LEN ATOMIC-PATH FFI:CSTR! drop
       dir name STR:DATA EXCL-WRITE-FLAGS mode OPENAT-CALL {: fd:n :}
       fd 0 >= if drop name STR:LEN fd exit then
-      FFI:ERRNO EEXIST <> if E-FS-OPEN ERRNO-FAIL then
+      FFI:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
       1+
    repeat drop
    E-FS-IO ERRNO-FAIL ;
@@ -716,9 +735,9 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 PROCESS-SYMBOLS
 FUNCTION: SYNCFS-CALL syncfs ( n -- i32 ) ;FUNCTION
 
-: SYNC-PATH ( str [ n -- n ] -- ) {: sync :}
-   >PATHZ open-rd {: fd :}
-   fd 0 < if E-FS-OPEN throw then
+: SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
+   path >PATHZ open-rd {: fd :}
+   fd 0 < if path OPEN-FAIL then
    fd sync catch {: code:n :}
    drop
    fd CLOSE-FD drop
@@ -782,30 +801,34 @@ private
       pre sib STAGED-REPORT
    then ;
 
-: ATOMIC-ABANDON ( n str n n -- ) {: dir pre:str nameu code :}
+\ Unlinks the sibling; answers the cause found before its cleanup.
+: ATOMIC-ABANDON ( n str n -- n ) {: dir pre:str nameu :}
    ERRNO {: cause :}
    dir pre SIBLING-Z nameu >str ATOMIC-DISCARD
-   code cause CAUSE-FAIL ;
+   cause ;
 
 \ Stack-preserving under `catch`; a throw after the publish leaves the new file.
 \ Answers whether it published; a claim on a taken name unlinks the sibling.
 : ATOMIC-IN-DIR ( n str str n n bool -- n str str n n bool )
    {: dir pre:str src:str mode seed claim?:bool :}
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
-   dir seed create-mode ATOMIC-RESERVE-AT {: nameu fd :}
+   dir pre PREFIX-DIR seed create-mode ATOMIC-RESERVE-AT
+   {: nameu fd :}
    fd src mode [: ATOMIC-FILL ;] catch {: write-code:n :}
    2drop drop
    write-code 0<> if
       fd CLOSE-FD drop
-      dir pre nameu write-code ATOMIC-ABANDON
+      dir pre nameu ATOMIC-ABANDON CAUSE!  write-code throw
    then
    fd [: ATOMIC-CLOSE ;] catch {: close-code:n :}
    drop
-   close-code 0<> if dir pre nameu close-code ATOMIC-ABANDON then
+   close-code 0<> if dir pre nameu ATOMIC-ABANDON CAUSE!  close-code throw then
    dir pre STR:DATA pre STR:LEN + claim?
    [: if 2dup SIBLING-Z swap RENAME-NOREPLACE else ATOMIC-PUBLISH true then ;]
    catch {: publish-code:n :}
-   publish-code 0<> if dir pre nameu publish-code ATOMIC-ABANDON then
+   publish-code 0<> if
+      dir pre nameu ATOMIC-ABANDON CAUSE!  publish-code throw
+   then
    {: published:bool :}
    2drop
    published if dir ATOMIC-SYNC-DIR drop else dir ATOMIC-UNLINK drop then
@@ -825,7 +848,7 @@ private
    [: ATOMIC-IN-DIR ;] catch {: code:n :}
    ERRNO {: cause :}
    dir CLOSE-FD drop
-   code 0<> if code cause CAUSE-FAIL then
+   code 0<> if cause CAUSE!  code throw then
    {: published:bool :}
    2drop 2drop drop
    published ;
@@ -925,8 +948,8 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    0 slot SLOT-SIB-LEN ! ;
 
 \ FILL for file idx: a taken name is skipped.
-: SLOT-FILL ( R n ^n n [ R n -- R str str ] -- R )
-   {: dir slot:^ idx body :}
+: SLOT-FILL ( R n str ^n n [ R n -- R str str ] -- R )
+   {: dir path:str slot:^ idx body :}
    idx body execute {: name:str src:str :}
    name STR:LEN 1 < if CAUSE-CLEAR E-FS-PATH throw then
    name STR:LEN NAME-MAX > if CAUSE-CLEAR E-FS-CAPACITY throw then
@@ -934,16 +957,18 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    dir name LSTAT-AT? if exit then
    name STR:DATA slot SLOT-NAME name STR:LEN BYTE-COPY
    0 slot SLOT-NAME name STR:LEN + c!
-   dir ATOMIC-SEED MODE-0644 ATOMIC-RESERVE-AT {: sibu fd :}
+   dir path ATOMIC-SEED MODE-0644 ATOMIC-RESERVE-AT {: sibu fd :}
    fd slot !
    SIBLING-Z slot SLOT-SIB sibu 1+ BYTE-COPY
    sibu slot SLOT-SIB-LEN !
    fd src ATOMIC-WRITE-FD
    fd HINT-WRITE ;
 
-: CREATE-FILL ( R n ^u8 n n [ R n -- R str str ] -- R )
-   {: dir slots:^ first size body :}
-   size 0 ?do dir slots i GROUP-SLOT first i + body SLOT-FILL loop ;
+: CREATE-FILL ( R n str ^u8 n n [ R n -- R str str ] -- R )
+   {: dir path:str slots:^ first size body :}
+   size 0 ?do
+      dir path slots i GROUP-SLOT first i + body SLOT-FILL
+   loop ;
 
 \ SYNC: the slot is marked closed before the close, which runs once.
 : SLOT-SYNC ( ^n -- ) {: slot:^ :}
@@ -963,12 +988,12 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    0 slot SLOT-SIB-LEN ! ;
 
 \ Stack-preserving under `catch`.
-: CREATE-GROUP ( R n ^n ^u8 n n [ R n -- R str str ] -- R n ^n ^u8 n n [ R n -- R str str ] )
-   {: dir pub:^ slots:^ first size body :}
-   dir slots first size body CREATE-FILL
+: CREATE-GROUP ( R n str ^n ^u8 n n [ R n -- R str str ] -- R n str ^n ^u8 n n [ R n -- R str str ] )
+   {: dir path:str pub:^ slots:^ first size body :}
+   dir path slots first size body CREATE-FILL
    size 0 ?do slots i GROUP-SLOT SLOT-SYNC loop
    size 0 ?do dir pub slots i GROUP-SLOT SLOT-PUBLISH loop
-   dir pub slots first size body ;
+   dir path pub slots first size body ;
 
 : SLOT-ABANDON ( n str ^n -- ) {: dir pre:str slot:^ :}
    slot @ {: fd :}
@@ -976,12 +1001,12 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    slot SLOT-SIB-LEN @ {: sibu :}
    sibu 0 > if dir pre slot SLOT-SIB sibu >str ATOMIC-DISCARD then ;
 
-\ ABANDON: rethrows code with the cause it found, after the group's cleanup.
-: CREATE-ABANDON ( n str ^u8 n n -- )
-   {: dir pre:str slots:^ size code :}
+\ ABANDON: answers the cause it found, after the group's cleanup.
+: CREATE-ABANDON ( n str ^u8 n -- n )
+   {: dir pre:str slots:^ size :}
    ERRNO {: cause :}
    size 0 ?do dir pre slots i GROUP-SLOT SLOT-ABANDON loop
-   code cause CAUSE-FAIL ;
+   cause ;
 
 : CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUM:alloc-byte-len -- R )
    MEM:ALLOCATION>SPAN {: dir path:str count body buf :}
@@ -994,9 +1019,12 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    count 0 ?do
       i  count i - ATOMIC-GROUP min {: first size :}
       size 0 ?do slots i GROUP-SLOT SLOT-EMPTY loop
-      dir pub slots first size body [: CREATE-GROUP ;] catch {: code:n :}
-      2drop 2drop 2drop
-      code 0<> if dir pre preu >str slots size code CREATE-ABANDON then
+      dir path pub slots first size body [: CREATE-GROUP ;] catch
+      {: code:n :}
+      2drop 2drop 2drop drop
+      code 0<> if
+         dir pre preu >str slots size CREATE-ABANDON CAUSE!  code throw
+      then
    ATOMIC-GROUP +loop
    pub @ 0 > if dir ATOMIC-SYNC-DIR drop then ;
 
@@ -1028,7 +1056,7 @@ public
    ERRNO {: cause :}
    drop drop drop drop
    dir CLOSE-FD drop
-   code 0<> if code cause CAUSE-FAIL then ;
+   code 0<> if cause CAUSE!  code throw then ;
 
 
 \ The longest base FS:MKTEMP-DIR-IN makes its temp in for a prefix of n bytes:
@@ -1387,7 +1415,7 @@ private
          s" staged replacement" s" cleanup" clean-code
          tmp s" " STAGED-REPORT
       then
-      code cause CAUSE-FAIL
+      cause CAUSE!  code throw
    then
    tmp CLEANUP-FORGET ;
 
