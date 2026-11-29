@@ -11,9 +11,10 @@
 \ leading to no set; sets and properties hidden by each rule, in listings and
 \ copies; the hidden names found in a query option's text; properties and
 \ navigations looked up by name; a constant annotation named like a
-\ restriction kept; a type and its set each declared twice read as one; and
-\ the records of expanded navigations given in order, or rejected with
-\ COPY-ENTITY's texts.
+\ restriction kept; a type and its set each declared twice read as one; the
+\ records of expanded navigations given in order, or rejected with
+\ COPY-ENTITY's texts; and records' key objects, read back by KEY, or
+\ rejected.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -892,6 +893,77 @@ variable VALUE-LEN
    v VEC:DELETE
    a ARENA:RELEASE ;
 
+: KEYED-V2$ ( -- str )
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Name\"/><PropertyRef Name=\"At\"/></Key><Property Name=\"Name\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"At\" Type=\"Edm.DateTime\" Nullable=\"false\"/><Property Name=\"Note\" Type=\"Edm.String\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+: KEYED-V4$ ( -- str )
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Id\"/><PropertyRef Name=\"Name\"/></Key><Property Name=\"Id\" Type=\"Edm.Int32\" Nullable=\"false\"/><Property Name=\"Name\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+\ The key object COPY-KEY writes for the record BODY of the set Ts.
+: KEY-OBJECT$ ( ^ODATA:metadata str -- str )
+   {: m:^ body:str :}
+   m s" Ts" SET-TYPE {: t:^ :}
+   body JSON:PARSE WRITER OUT @ JSON:OPEN t ODATA:COPY-KEY
+   JSON:WRITTEN$ ;
+
+: KEY-REJECTS ( ^ODATA:metadata str str -- )
+   {: m:^ body:str want:str :}
+   [: m body KEY-OBJECT$ drop ;] ODATA:E-RESPONSE TTHROWSQ
+   want SAID ;
+
+: MS-RECORD$ ( -- str )
+   s\" {\"At\":\"/Date(1709634600123)/\",\"Note\":\"n\",\"Name\":\"x\"}" ;
+
+\ The member of the key object the property names, decoded into TEXT.
+: MEMBER-TEXT ( ^ODATA:property JSON:value ^VEC:vector<u8> -- str )
+   {: p:^ o text:^ :}
+   text 0 VEC:RESIZE
+   o p ODATA:PROPERTY-NAME$ JSON:GET text JSON:APPEND-STRING
+   text VEC:BYTES ;
+
+: DIRECT-TEXT ( ^ODATA:property -- str )
+   ODATA:PROPERTY-NAME$ s" Name" STR:= if s" x" exit then
+   s" 2024-03-05T10:30:00.123Z" ;
+
+\ KEY given the key object's values gives what KEY given the texts does.
+: KEY-ROUND-TRIP ( ^ODATA:entity-type str -- )
+   {: t:^ obj:str :}
+   obj JSON:PARSE {: o :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   t [: o text MEMBER-TEXT ;] got ODATA:KEY
+   t [: DIRECT-TEXT ;] want ODATA:KEY
+   got VEC:BYTES want VEC:BYTES T$=
+   want VEC:BYTES
+   s" (Name='x',At=datetime'2024-03-05T10%3A30%3A00.123')" T$=
+   text VEC:DELETE  got VEC:DELETE  want VEC:DELETE ;
+
+: V2-KEY-OBJECTS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s\" {\"At\":\"/Date(1709634600000)/\",\"Note\":\"n\",\"Name\":\"x\"}"
+   KEY-OBJECT$ s\" {\"Name\":\"x\",\"At\":\"2024-03-05T10:30:00Z\"}" T$=
+   m MS-RECORD$ KEY-OBJECT$
+   s\" {\"Name\":\"x\",\"At\":\"2024-03-05T10:30:00.123Z\"}" T$=
+   m s" Ts" SET-TYPE m MS-RECORD$ KEY-OBJECT$ KEY-ROUND-TRIP
+   m s\" {\"Name\":\"x\"}"
+   s" 1:1: expected the member `At` in the record, found `{`; add the member to the object"
+   KEY-REJECTS
+   m s\" {\"Name\":\"x\",\"At\":5}"
+   s" 1:18: expected /Date(ms)/ for member `At` of type Edm.DateTime, found `5`; write the value as /Date(ms)/, /Date(ms+mmmm)/ or /Date(ms-mmmm)/ in the years 0 to 9999"
+   KEY-REJECTS
+   m s\" {\"Name\":null,\"At\":\"/Date(0)/\"}"
+   s" 1:9: expected a key value for member `Name`, found `null`; write that kind of value here"
+   KEY-REJECTS ;
+
+: TEST-COPY-KEY ( -- )
+   ARENA:NEW {: a:^ :}
+   a KEYED-V2$ ODATA:METADATA V2-KEY-OBJECTS
+   a KEYED-V4$ ODATA:METADATA
+   s\" {\"Name\":\"x\",\"Id\":42}" KEY-OBJECT$
+   s\" {\"Id\":\"42\",\"Name\":\"x\"}" T$=
+   a ARENA:RELEASE ;
+
 \ Parties, of Customer's base type Party, is at Orders' FromRole Buyer:
 \ Customer's Orders asked from Parties leads to no set.
 : TEST-FOREIGN-NAVIGATION ( -- )
@@ -1111,6 +1183,7 @@ variable VALUE-LEN
    TEST-KEYS
    TEST-SHARED-NAMES
    TEST-REFORM-CALENDAR
+   TEST-COPY-KEY
    TEST-FOREIGN-NAVIGATION
    TEST-UNREACHED-PAIR
    TEST-HIDE-SET

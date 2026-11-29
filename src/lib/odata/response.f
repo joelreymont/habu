@@ -1,5 +1,5 @@
-\ response.f - PAGE, COUNT-OPTION$, EACH-EXPANDED, RECORD and COPY-ENTITY; part
-\ of package ODATA (src/lib/odata.f), which states the contract.
+\ response.f - PAGE, COUNT-OPTION$, EACH-EXPANDED, RECORD, COPY-ENTITY and
+\ COPY-KEY; part of package ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -63,9 +63,9 @@ private
    name what s"  once" s" " s" " REPEAT-FIX$ JOINED-REJECT ;
 
 \ The object, which needs the member named, lacks it.
-: ABSENT ( JSON:value str -- )
-   {: v name:str :}
-   v s" the member `" name s" ` in the envelope" s" "
+: ABSENT ( JSON:value str str -- )
+   {: v name:str place:str :}
+   v s" the member `" name s" ` in the " place
    MISSING-FIX$ JOINED-REJECT ;
 
 \ One PAGE call's state: `records` holds a value once `found`.
@@ -89,7 +89,7 @@ CAST: >ENVELOPE ( ^u8 -- ^envelope )
 : NEED-RECORDS ( ^envelope JSON:value str -- )
    {: e:^ v name:str :}
    e ENVELOPE-FOUND @ if exit then
-   v name ABSENT ;
+   v name s" envelope" ABSENT ;
 
 \ The value of one to 18 decimal digits, which no cell overflows.
 : DIGITS ( str -- option<n> )
@@ -238,7 +238,7 @@ CAST: >ENVELOPE ( ^u8 -- ^envelope )
 : RECORD-D ( JSON:value -- JSON:value )
    {: body :}
    body s" d" JSON:FIND MATCH option
-      none OF body s" d" ABSENT ENDOF
+      none OF body s" d" s" envelope" ABSENT ENDOF
       some OF
          {: d :}
          d JSON:OBJECT? 0= if d s" member `d`" s" an object" UNEXPECTED then
@@ -267,6 +267,9 @@ STRUCTURE frame DERIVE addr
    FIELD done bool
 ;STRUCTURE
 
+\ The bytes ISO writes at most.
+24 constant ISO-BYTES
+
 STRUCTURE copy DERIVE addr
    FIELD frames ^u8
    FIELD room n
@@ -274,7 +277,7 @@ STRUCTURE copy DERIVE addr
    FIELD mapping SPAN:span<u8>
    FIELD type ^entity-type
    FIELD model ^metadata
-   BUFFER text 24
+   BUFFER text ISO-BYTES
 ;STRUCTURE
 
 16 constant FIRST-FRAMES
@@ -431,10 +434,10 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    n d mod dup 0 < if d + then {: r:n :}
    n r - d / r ;
 
-\ ISO 8601 UTC: the time of day formatted on day 0, then the day over it.
-: ISO ( n ^copy -- str )
-   {: ms:n c:^ :}
-   c COPY-TEXT SPAN:$ STR:DATA {: out:^ :}
+\ ISO 8601 UTC, written into OUT: the time of day formatted on day 0, then
+\ the day over it.
+: ISO ( n ^u8 -- str )
+   {: ms:n out:^ :}
    ms MS-DAY FLOORED {: day:n rest:n :}
    rest 1000 / out DATE:TIME-LEN DATE:FORMAT-EPOCH-UTC drop
    day out DATE:LEN DATE:FORMAT-REFORM-YMD drop
@@ -446,11 +449,22 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    [char] Z out zone + 4 + c!
    out zone 5 + >str ;
 
-: DATE-REJECT ( JSON:value ^property -- )
-   {: v p:^ :}
-   v s" /Date(ms)/ or null for member `" p PROPERTY-NAME @
-   s" ` of type " p PROPERTY-TYPE @
-   s" write the value as /Date(ms)/, /Date(ms+mmmm)/ or /Date(ms-mmmm)/ in the years 0 to 9999, or null"
+: DATE-WANT$ ( bool -- str )
+   if s" /Date(ms)/ or null for member `" exit then
+   s" /Date(ms)/ for member `" ;
+
+: DATE-FIX$ ( bool -- str )
+   if
+      s" write the value as /Date(ms)/, /Date(ms+mmmm)/ or /Date(ms-mmmm)/ in the years 0 to 9999, or null"
+      exit
+   then
+   s" write the value as /Date(ms)/, /Date(ms+mmmm)/ or /Date(ms-mmmm)/ in the years 0 to 9999" ;
+
+\ NULL is true where the member may be null.
+: DATE-REJECT ( JSON:value ^property bool -- )
+   {: v p:^ null:bool :}
+   v null DATE-WANT$ p PROPERTY-NAME @
+   s" ` of type " p PROPERTY-TYPE @ null DATE-FIX$
    JOINED-REJECT ;
 
 : NAV-KEY ( ^JSON:writer ^navigation -- ^JSON:writer )
@@ -495,7 +509,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 : WRONG ( JSON:value slot ^frame -- )
    {: v s:slot f:^ :}
    s MATCH slot
-      dated OF v f FRAME-PROPERTY @ DATE-REJECT ENDOF
+      dated OF v f FRAME-PROPERTY @ true DATE-REJECT ENDOF
       complex OF v f FRAME-PROPERTY @ COMPLEX-REJECT ENDOF
       nav OF v f FRAME-NAVIGATION @ NAV-REJECT ENDOF
       results OF v RESULTS-REJECT ENDOF
@@ -506,19 +520,22 @@ CAST: >FRAMES ( ^u8 -- ^frame )
       dropped OF ENDOF
    ;MATCH ;
 
-\ The decoded string of the value, a date in a dated slot.
-: DATE-TEXT ( ^JSON:writer str JSON:value ^frame ^copy -- ^JSON:writer )
-   {: text:str v f:^ c:^ :}
+: KEY-DATE-TEXT ( ^JSON:writer str JSON:value ^property ^u8 bool -- ^JSON:writer )
+   {: text:str v p:^ out:^ null:bool :}
    text MS MATCH option
-      none OF v SLOT-DATED f WRONG ENDOF
-      some OF c ISO JSON:WRITE-STRING ENDOF
+      none OF v p null DATE-REJECT ENDOF
+      some OF out ISO JSON:WRITE-STRING ENDOF
    ;MATCH ;
+
+: KEY-DATE ( ^JSON:writer JSON:value ^property ^u8 bool -- ^JSON:writer )
+   {: v p:^ out:^ null:bool :}
+   v JSON:STRING? 0= if v p null DATE-REJECT then
+   v [: v p out null KEY-DATE-TEXT ;] JSON:WITH-STRING ;
 
 : DATED ( ^JSON:writer JSON:value ^frame ^copy -- ^JSON:writer )
    {: v f:^ c:^ :}
    v JSON:NULL? if JSON:WRITE-NULL exit then
-   v JSON:STRING? 0= if v SLOT-DATED f WRONG then
-   v [: v f c DATE-TEXT ;] JSON:WITH-STRING ;
+   v f FRAME-PROPERTY @ c COPY-TEXT SPAN:$ STR:DATA true KEY-DATE ;
 
 : COPIED ( ^JSON:writer JSON:value -- ^JSON:writer )
    {: w v :}
@@ -790,6 +807,46 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    n TO-MANY? if v n body EXPANDED-MANY exit then
    v n body EXPANDED-ONE ;
 
+: KEY-UNEXPECTED ( JSON:value ^property -- )
+   {: v p:^ :}
+   v s" a key value" s"  for member `" p PROPERTY-NAME @ s" `"
+   KIND-FIX$ JOINED-REJECT ;
+
+: KEYLESS? ( JSON:value -- bool )
+   {: v :}
+   v JSON:NULL? v JSON:OBJECT? or v JSON:ARRAY? or ;
+
+\ The text KEY reads for the key value, as a string.
+: KEY-TEXT ( ^JSON:writer JSON:value ^entity-type ^property ^u8 -- ^JSON:writer )
+   {: v t:^ p:^ out:^ :}
+   v KEYLESS? if v p KEY-UNEXPECTED then
+   t p DATED? if v p out false KEY-DATE exit then
+   v JSON:STRING? if
+      v [: JSON:WRITE-STRING ;] JSON:WITH-STRING exit
+   then
+   v JSON:TEXT$ JSON:WRITE-STRING ;
+
+: KEY-MEMBER ( ^JSON:writer ^property JSON:value ^entity-type ^u8 -- ^JSON:writer )
+   {: p:^ v t:^ out:^ :}
+   p PROPERTY-NAME @ {: name:str :}
+   v name JSON:FIND MATCH option
+      none OF v name s" record" ABSENT ENDOF
+      some OF
+         {: m :}
+         JSON:WRITE-COMMA name JSON:WRITE-KEY
+         m t p out KEY-TEXT
+      ENDOF
+   ;MATCH ;
+
+: KEYS-IN ( ^JSON:writer ^u8 JSON:value ^entity-type -- ^JSON:writer )
+   {: w out:^ v t:^ :}
+   v JSON:OBJECT? 0= if
+      v s" a record object" KIND-FIX$ RESPONSE-REJECT
+   then
+   w JSON:WRITE-OBJECT-START drop
+   t [: w swap v t out KEY-MEMBER drop ;] EACH-KEY
+   w JSON:WRITE-OBJECT-END ;
+
 public
 
 \ The records array of a collection response, the decoded next link written
@@ -829,5 +886,11 @@ public
    {: v w t:^ :}
    w COPY-CELLS FIRST-FRAMES FRAME-CELLS * + cells MEM:BYTES-ALLOC-LEN
    [: drop v t COPY-IN ;] MEM:WITH-BYTES ;
+
+\ Writes the record's key object, in the form KEY's callback gives back.
+: COPY-KEY ( JSON:value ^JSON:writer ^entity-type -- ^JSON:writer )
+   {: v w t:^ :}
+   w ISO-BYTES MEM:BYTES-ALLOC-LEN
+   [: drop v t KEYS-IN ;] MEM:WITH-BYTES ;
 
 ;package

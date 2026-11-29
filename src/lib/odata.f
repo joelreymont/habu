@@ -80,6 +80,13 @@
 \ A record that is no object is rejected. V2 and V4 bodies of the same
 \ records give the same members; a value both versions write in one JSON form
 \ gives the same bytes.
+\ COPY-KEY writes one record's key object, each key property of its type
+\ once, in key order, with a string of the text KEY reads for it: a V2
+\ Edm.DateTime or Edm.DateTimeOffset member's UTC text as COPY-ENTITY writes
+\ it, another string decoded, a number or boolean as its JSON text; other
+\ members are read past, and a record that is no object, a key member it
+\ lacks or holds as null, an object or an array, and a dated member holding a
+\ value COPY-ENTITY rejects are rejected.
 \ EACH-EXPANDED calls a quotation with each record a record's expanded
 \ navigation holds, in order: none for an absent or null member or a V2
 \ `{"__deferred":...}`, the object of a to-one navigation, and each element of
@@ -109,8 +116,8 @@
 \ tasks may read it together; the arena's one-task rule covers METADATA and
 \ the hides. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
-\ PAGE's scratch and COPY-ENTITY's are freed before they return on every
-\ path. No module state.
+\ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
+\ on every path. No module state.
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/odata/key.f
