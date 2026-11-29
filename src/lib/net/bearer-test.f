@@ -10,8 +10,9 @@
 \ names, aud, iss, exp and nbf, claim strings, CLAIM-HOLDS? on string, scope,
 \ number and absent claims and an array holding nested values and an escape,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
-\ spawns, TOKEN$ in an admitted and a rejected request and outside one, CLAIM$,
-\ CLAIM-HOLDS? and TOKEN$ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
+\ spawns, TOKEN$ in an admitted and a rejected request and outside one,
+\ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
+\ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
 \ key set repeating a member rejected while the cached one stays, APP!'s
 \ rejections, CALLER-KEY outside a request, and CALLER?, PERSON? and
@@ -198,6 +199,15 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    BEARER:TOKEN$ {: t:str has:bool :}
    has if answer t HTTP:BODY! else answer s" none" HTTP:BODY! then ;
 
+: EXPIRY-BODY ( ^JSON:writer -- ^JSON:writer )
+   BEARER:EXPIRES drop JSON:WRITE-INT ;
+
+: EXPIRY-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked answer BEARER:ADMIT? 0= if exit then
+   BEARER:EXPIRES nip if answer [: EXPIRY-BODY ;] HTTP:JSON! exit then
+   answer s" none" HTTP:BODY! ;
+
 : PLAIN-ROUTE ( HTTP:request HTTP:response -- )
    nip [: AZP-BODY ;] HTTP:JSON! ;
 
@@ -246,7 +256,8 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : CLAIMED! ( -- )
    s" azp" BEARER:CLAIM$ nip
    s" azp" s" app-2" BEARER:CLAIM-HOLDS? or
-   BEARER:TOKEN$ nip or bool>n CLAIMED atomic! ;
+   BEARER:TOKEN$ nip or BEARER:EXPIRES nip or
+   bool>n CLAIMED atomic! ;
 
 : CALLER-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -577,6 +588,12 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" TOKEN$ outside a request answers false and an empty string" T-LABEL
    BEARER:TOKEN$ TFALSE STR:LEN 0 T= ;
 
+: EXPIRY ( -- )
+   s" EXPIRES answers the admitted request's exp" T-LABEL
+   LATER {: exp:n :}
+   KID-A ISS-AUD exp WHO CLAIMS MINT
+   s" /expiry" OPEN BEARING FINISH exp FMT:INT$ ANSWERED ;
+
 : SENT ( CURL:handle ^VEC:vector<u8> -- n )
    {: h:CURL:handle v:^ :}
    h v TAKEN h CURL:CLEANUP ;
@@ -700,7 +717,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    1 CLAIMED atomic!
    S\" ,\"azp\":\"app-2\",\"appid\":\"app-1\",\"oid\":\"o-1\",\"tid\":\"t-1\"}" CALL
    FORBIDDEN
-   s" CLAIM$, CLAIM-HOLDS? and TOKEN$ after a 403 answer false" T-LABEL
+   s" CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES after a 403 answer false" T-LABEL
    CLAIMED atomic@ 0 T=
    s" an empty oid or tid is forbidden" T-LABEL
    S\" ,\"azp\":\"app-2\",\"oid\":\"\",\"tid\":\"t-1\",\"scp\":\"any\"}" CALL FORBIDDEN
@@ -824,6 +841,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" GET" s" /caller" [: CALLER-ROUTE ;] HTTP:ROUTE
    s" GET" s" /plain" [: PLAIN-ROUTE ;] HTTP:ROUTE
    s" GET" s" /token" [: TOKEN-ROUTE ;] HTTP:ROUTE
+   s" GET" s" /expiry" [: EXPIRY-ROUTE ;] HTTP:ROUTE
    s" GET" s" /spawn" [: SPAWN-ROUTE ;] HTTP:ROUTE
    s" GET" s" /roles" [: ROLES-ROUTE ;] HTTP:ROUTE
    s" GET" s" /keys" [: KEYS-ROUTE ;] HTTP:ROUTE
@@ -867,6 +885,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    PORT @ SERVE-ON
    UNAVAILABLE ADMITTED UNKNOWN-KID NO-TOKEN MALFORMED SIGNATURES AUDIENCES
    TIMES STRINGS HOLDINGS STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
+   EXPIRY
    WINDOW
    CALLERS
    HTTP:STOP
