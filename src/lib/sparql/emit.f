@@ -919,7 +919,8 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
    args SEG-COUNT PARAMETERS = if
-      plan s" at most 65535 constants" s" split the query" TOO-MANY
+      plan s" at most 65535 parameters, shared by its constants, names and answer texts"
+         s" split the query" TOO-MANY
    then
    v args SEG-PUSH ! args SEG-COUNT ;
 

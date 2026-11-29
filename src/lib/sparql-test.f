@@ -1369,7 +1369,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" a query of 65536 constants" T-LABEL
    q $ s" 1048576" a STORE a COMPILED {: sql:^ ok:bool :}
    ok TFALSE
-   sql $ s" : expected at most 65535 constants, found the end of the query; split the query"
+   sql $ s" : expected at most 65535 parameters, shared by its constants, names and answer texts, found the end of the query; split the query"
    STR:CONTAINS? TTRUE ;
 
 : CONSTANTS ( -- ) [: CONSTANTS-IN ;] ARENA:WITH ;
