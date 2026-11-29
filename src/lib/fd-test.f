@@ -354,6 +354,22 @@ variable FILLED                   \ FILLER's descriptors still open
    f FD>N close
    path FS:REMOVE-FILE ;
 
+: MTIME-PAST-SECOND ( -- )
+   ERR-FD @ >FD 0 1000000000 MTIME! ;
+
+\ MTIME!'s seconds and nanoseconds read back through the descriptor's stat;
+\ a nanosecond count of a whole second is rejected before the call.
+: MTIME-READ-BACK ( -- )
+   s" fd-test" FS:MKTEMP {: path:str f:fd :}
+   f 1000000000 123456789 MTIME!
+   f FS:FD-STAT
+   FS:STAT-MTIME-SEC@ 1000000000 T=
+   FS:STAT-MTIME-NS@ 123456789 T=
+   f FD>N ERR-FD !
+   [: MTIME-PAST-SECOND ;] E-FS-IO TTHROWSQ
+   f FD>N close
+   path FS:REMOVE-FILE ;
+
 : DIR-SYNC ( -- )
    s" fd-test" FS:MKTEMP-DIR {: path:str :}
    path FS:OPEN-DIR-READ {: d:n :}
@@ -634,6 +650,7 @@ variable FILLED                   \ FILLER's descriptors still open
    CUT-THEN-APPEND
    DIR-SYNC
    MODE-THEN-SEEK
+   MTIME-READ-BACK
    ERRORS
    ERRNO-LEFT
    PIPES-STARVED

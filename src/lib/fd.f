@@ -2,19 +2,22 @@
 \ exact reads and full writes on blocking descriptors (the engine reports EAGAIN
 \ as a failed call), one write that never waits on a non-blocking descriptor,
 \ a bounded wait for a descriptor to turn readable, syncing, resizing, changing
-\ the mode of and seeking in a file, and a close-on-exec duplicate. A rejected
-\ PIPE, mark, read, write, wait, sync, resize, mode change, seek or duplicate,
-\ a write that takes no byte and a count past the asked one are E-FS-IO, which
-\ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
-\ full descriptor or a signal. A negative length or offset is E-SPAN-LENGTH.
+\ the mode and modification time of and seeking in a file, and a close-on-exec
+\ duplicate. A rejected PIPE, mark, read, write, wait, sync, resize, mode
+\ change, modification time, seek or duplicate, nanoseconds outside 0 to
+\ 999999999, a write that takes no byte and a count past the asked one are
+\ E-FS-IO, which TRY-WRITE-FULL answers as how far its write got; TRY-WRITE
+\ answers 0 for a full descriptor or a signal. A negative length or offset is
+\ E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE! or WITH-NOSIGPIPE is
 \ E-PROC-OUTPUT.
 \ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
-\ a count past the asked one and a mark the host drops make no failed call,
-\ so FS:ERRNO holds no errno of theirs.
+\ a count past the asked one, a mark the host drops and nanoseconds out of
+\ range make no failed call, so FS:ERRNO holds no errno of theirs.
 \ Signals and descriptors stay the caller's.
-\ STORAGE CLASS. TASK-LOCAL: one pollfd row, and src/lib/fs.f's task-local path
-\ and stat buffers for TRY-FIFO-WRITER; byte spans stay with the caller.
+\ STORAGE CLASS. TASK-LOCAL: one pollfd row, MTIME!'s two timespecs, and
+\ src/lib/fs.f's task-local path and stat buffers for TRY-FIFO-WRITER; byte
+\ spans stay with the caller.
 
 require src/lib/error.f
 require src/lib/span.f
@@ -129,6 +132,7 @@ public
 private
 
 1000000 constant NS-PER-MS
+1000000000 constant NS-PER-S
 $7FFFFFFF constant MAX-POLL-MS
 
 PROCESS-SYMBOLS
@@ -137,15 +141,28 @@ FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SYNC-CALL fsync ( n -- i32 ) ;FUNCTION
 FUNCTION: RESIZE-CALL ftruncate ( n n -- i32 ) ;FUNCTION
 FUNCTION: CHMOD-CALL fchmod ( n n -- i32 ) ;FUNCTION
+FUNCTION: MTIME-CALL futimens ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SEEK-CALL lseek ( n n n -- n ) ;FUNCTION
 FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 0 constant SEEK-SET                  \ the same number on macOS and Linux
+
+\ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
+\ (1 << 30) - 2 on Linux, -2 on macOS.
+: UTIME-OMIT ( -- n )
+   HB-TARGET-LINUX? if $3FFFFFFE else -2 then ;
 
 \ Throws n with the failed libc call's errno as this task's FS:ERRNO.
 : ERRNO-FAIL ( n -- )
    FFI:ERRNO FS:CAUSE! throw ;
 
 TASK:+USER POLL-ROW pollfd
+2 TASK:+USERS TIMES TASK:timespec     \ futimens's access, then modification time
+
+: TIMES! ( n n -- )
+   {: sec:n ns:n :}
+   UTIME-OMIT 0 TIMES TASK-TIMESPEC:NSEC !
+   sec 1 TIMES TASK-TIMESPEC:SEC !
+   ns 1 TIMES TASK-TIMESPEC:NSEC ! ;
 
 : FLAGS ( fd -- n )
    FD>N F-GETFL 0 fcntl dup 0 < if E-FS-IO RC-FAIL then ;
@@ -330,6 +347,14 @@ public
 : MODE! ( fd n -- )
    {: f:fd mode:n :}
    f FD>N mode CHMOD-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+
+\ Sets the file's modification time to n seconds and n nanoseconds since the
+\ epoch and leaves its access time as it was.
+: MTIME! ( fd n n -- )
+   {: f:fd sec:n ns:n :}
+   ns 0 <  ns NS-PER-S >= or if E-FS-IO throw then
+   sec ns TIMES!
+   f FD>N 0 TIMES BYTE-VIEW MTIME-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Moves the descriptor's offset to n bytes from the file's start, where its
 \ next read or write begins.
