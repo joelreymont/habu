@@ -777,7 +777,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ column to test that no strict condition of it reads.
 : +CLAUSE ( ^plan ^rel ^clause -- )
    {: plan out:^ c:^ :}
-   c CLAUSE-TEXT @ {: t:^ :} out t VIEW +REL
+   c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
    t EMPTY? c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :}
       plan c n CLAUSE-READ? 0= if
@@ -3047,12 +3047,12 @@ STRUCTURE pruning DERIVE addr
    vars LEN 0 ?do r vars i VEC:AT @ FORGET loop ;
 
 \ Appends ` FROM ` and ` WHERE ` with r's FROM and WHERE as they are
-\ now: a view of each, since either may grow.
+\ now, since either may grow.
 : +FROM-WHERE ( ^plan ^rel ^relation -- )
    {: plan out:^ r:^ :}
    r RELATION-FROM @ {: from:^ :}
    r RELATION-WHERE @ {: where:^ :}
-   from EMPTY? 0= if out s"  FROM " +TEXT out from VIEW +REL then
+   from EMPTY? 0= if out s"  FROM " +TEXT out from +VIEW then
    plan out where +WHERE ;
 
 \ Appends the binding's value in form shape: native as it is, else a term.
@@ -4666,7 +4666,7 @@ STRUCTURE pruning DERIVE addr
       plan it ITEM-TABLE @ it ITEM-COLUMNS @ r on ADOPT-TABLE exit
    then
    r RELATION-FROM @ {: from:^ :}
-   from s" (" +TEXT from it ITEM-TABLE @ VIEW +REL from s" )" +TEXT
+   from s" (" +TEXT from it ITEM-TABLE @ +VIEW from s" )" +TEXT
    plan r it ITEM-COLUMNS @ on ADOPT-ALL
    plan on where ABSORB ;
 
@@ -5134,7 +5134,7 @@ STRUCTURE pruning DERIVE addr
    {: plan filters:^ b:^ scope:^ from:^ where:^ :}
    b RELATION-FROM @ {: bf:^ :}
    bf EMPTY? 0= if
-      from s"  CROSS JOIN " +SEP from bf VIEW +REL
+      from s"  CROSS JOIN " +SEP from bf +VIEW
    then
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
@@ -5181,7 +5181,7 @@ STRUCTURE pruning DERIVE addr
    {: plan b:^ name:str c:str shared:^ ok:^ :}
    plan NEW-SQL {: from:^ :}
    plan TEXTS name TEXT-REL from c +AS-OF
-   from s"  CROSS JOIN " +TEXT from b RELATION-FROM @ VIEW +REL
+   from s"  CROSS JOIN " +TEXT from b RELATION-FROM @ +VIEW
    plan plan WORK-AL CLAUSE-IN {: where:^ :}
    plan plan WORK-AL c shared 0 ALIASED-IN {: head:^ :}
    plan b head ok where MET {: scope:^ :}
