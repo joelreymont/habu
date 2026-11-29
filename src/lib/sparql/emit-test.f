@@ -1,6 +1,7 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
-\ the arenas made in its arena included, on test/sparql/wide-store.json
-\ and on a description of 100 sources of one table.
+\ the arenas made in its arena included, on test/sparql/wide-store.json,
+\ on descriptions of 100 and of 400 sources of one table whose objects are
+\ a column, and on one of 400 sources whose objects are constants.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -159,8 +160,17 @@ package SPARQL
 
 : HEAVY-UNION ( ^VEC:vector<u8> n -- ) s" SELECT * WHERE{" HEAVY-CHAIN ;
 
-\ n sources of one table: urn:seed, then urn:p:1 up to urn:p:<n-1>.
-: HEAVY-SOURCES ( ^VEC:vector<u8> n -- str ) {: d:^ k:n :}
+: HEAVY-COLUMN ( ^VEC:vector<u8> n -- ) drop {: d:^ :}
+   s\" {\"col\": \"o\", \"shape\": \"id\"}" d VEC:APPEND ;
+
+: HEAVY-CONSTANT ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
+   s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c:" d VEC:APPEND
+   k FMT:INT$ d VEC:APPEND  s\" \"}}" d VEC:APPEND ;
+
+\ n sources of one table: urn:seed, then urn:p:1 up to urn:p:<n-1>, each
+\ object made by object.
+: HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
+   {: d:^ k:n object :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND
    s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": ["
@@ -174,7 +184,8 @@ package SPARQL
       s\" \"uri\", \"value\": \"urn:" d VEC:APPEND
       i 0= if s" seed" d VEC:APPEND
       else s" p:" d VEC:APPEND  i FMT:INT$ d VEC:APPEND then
-      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
+      s\" \"}}, \"o\": " d VEC:APPEND  d i object execute
+      s" }" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 \ A seed's subject in k triples of any predicate, each with an OPTIONAL.
@@ -255,6 +266,49 @@ package SPARQL
 \ ?s, ?p or ?o, cycling with k.
 : HEAVY-SPO-VAR ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" ?s?p?o" STR:DATA k 3 mod 2 * + 2 >str q VEC:APPEND ;
+
+: HEAVY-IRI ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" <urn:c:" q VEC:APPEND  k FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND ;
+
+: HEAVY-IS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" ?t=" q VEC:APPEND  q k HEAVY-IRI ;
+
+: HEAVY-IN-IRIS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s"  FILTER(?t IN(" q VEC:APPEND  q k s" ," [: HEAVY-IRI ;] HEAVY-LIST
+   s" ))" q VEC:APPEND ;
+
+: HEAVY-SEED-T ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s" SELECT * WHERE{?s<urn:seed>?t" q VEC:APPEND ;
+
+: HEAVY-VALUES-IRI ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  s"  VALUES ?t{" q VEC:APPEND
+   q k s"  " [: HEAVY-IRI ;] HEAVY-LIST  s" }}" q VEC:APPEND ;
+
+: HEAVY-IN-IRI ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  q k HEAVY-IN-IRIS  s" }" q VEC:APPEND ;
+
+: HEAVY-BRANCH ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" {?s<urn:p:" q VEC:APPEND  k 1+ FMT:INT$ q VEC:APPEND
+   s" >?t}" q VEC:APPEND ;
+
+: HEAVY-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s"  FILTER EXISTS{?s<urn:p:" q VEC:APPEND  k 1+ FMT:INT$ q VEC:APPEND
+   s" >?u}" q VEC:APPEND ;
+
+: HEAVY-BRANCHES ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   q 250 s" UNION" [: HEAVY-BRANCH ;] HEAVY-LIST ;
+
+: HEAVY-UNION-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-BRANCHES  q k HEAVY-IN-IRIS  s" }" q VEC:APPEND ;
+
+: HEAVY-EXISTS-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  q 250 s" " [: HEAVY-EXISTS ;] HEAVY-LIST
+   q k HEAVY-IN-IRIS  s" }" q VEC:APPEND ;
+
+: HEAVY-UNION-OR ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-BRANCHES  s"  FILTER(" q VEC:APPEND
+   q k s" ||" [: HEAVY-IS ;] HEAVY-LIST  s" )}" q VEC:APPEND ;
 
 \ An IRI of 1,000 characters.
 : HEAVY-LONG ( ^VEC:vector<u8> -- ) {: q:^ :}
@@ -560,11 +614,11 @@ package SPARQL
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 100 HEAVY-SOURCES {: sources:str :}
+   al 0 [type] u8 VEC:NEW 100 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: sources:str :}
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
    100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
    s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 400 HEAVY-SOURCES {: many:str :}
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
    1 s" 400 sources optional" many q sql [: HEAVY-OPTIONALS ;] HEAVY-ACCEPTED
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
@@ -596,6 +650,14 @@ package SPARQL
    s" base-relative" store q sql [: HEAVY-BASE-RELATIVE ;] HEAVY-SHAPE
    s" order-by" store q sql [: HEAVY-ORDER-BY ;] HEAVY-SHAPE
    s" concat-distinct" store q sql [: HEAVY-CONCAT-DISTINCT ;]
+   HEAVY-SHAPE
+   s" 400 sources values-iri" many q sql [: HEAVY-VALUES-IRI ;] HEAVY-SHAPE
+   s" 400 sources in-iri" many q sql [: HEAVY-IN-IRI ;] HEAVY-SHAPE
+   s" 400 sources union-in" many q sql [: HEAVY-UNION-IN ;] HEAVY-SHAPE
+   s" 400 sources exists-in" many q sql [: HEAVY-EXISTS-IN ;] HEAVY-SHAPE
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
+   {: constants:str :}
+   s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
@@ -874,7 +936,7 @@ package SPARQL
 : TEST-WRITTEN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   al 0 [type] u8 VEC:NEW 4 HEAVY-SOURCES {: src:str :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
    al 0 [type] u8 VEC:NEW {: one:^ :}
    src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
    one PAIR-REPLACE one VEC:BYTES {: graphed:str :}
