@@ -325,14 +325,6 @@ public
 
 : ENC-STP ( n n n n -- n ) $A9000000 PAIR-WORD ;
 
-\ Transfer at the old base, then apply the scaled signed byte writeback.
-: ENC-STPPOST ( n n n n -- n )
-   {: rt:n rt2:n rn:n off:n :}
-   rt rn = rt2 rn = or IF
-      s" asm: pair writeback overlaps a source" EXIT-STATUS:ENCODE die
-   THEN
-   rt rt2 rn off $A8800000 PAIR-WORD ;
-
 \ Writeback first, then transfer at the new base; 31 is SP as a base, XZR as a source.
 : ENC-STPPRE ( n n n n -- n )
    {: rt:n rt2:n rn:n off:n :}
