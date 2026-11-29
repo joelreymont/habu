@@ -2,8 +2,10 @@
 \ streamable HTTP for MCP 2026-07-28 with server/discover, and the 2025-11-25 initialize
 \ flow. No session ID, no event stream. Before HTTP:START the host states its name with
 \ SERVER-INFO!, any guidance for the model with INSTRUCTIONS!, each tool with ADD-TOOL as
-\ the MCP Tool object tools/list shows, annotations and _meta included, and each
-\ resource, such as an app's ui:// page, with ADD-RESOURCE. It authenticates each
+\ the MCP Tool object tools/list shows, annotations and _meta included, each
+\ resource, such as an app's ui:// page, with ADD-RESOURCE, each method of its own
+\ with ADD-METHOD and each capability member beside tools and resources with
+\ ADD-CAPABILITY. It authenticates each
 \ request, validates its Origin (403 when one is present and not allowed) and passes it
 \ to HANDLE; a route guarded by bearer tokens is ROUTES, in mcp-routes.f. HANDLE logs
 \ each message it dispatches, a notification included, as one LOG:INFO line
@@ -28,6 +30,11 @@
 \ VISIBLE! hides a tool from a caller its hook rejects; it does not apply to resources,
 \ which every caller may list and read. A tools/call of a tool the caller cannot call,
 \ unknown or hidden, is -32602, as UNKNOWN-TOOL states.
+\ DISPATCH answers a request of a method ADD-METHOD registered, after Habu's own
+\ methods, by its body: the body reads the request's params with METHOD-PARAMS and
+\ the caller's claims with BEARER:CLAIM$, and answers once, with RESULT or with
+\ METHOD-ERROR's JSON-RPC error; its throw is answered -32603 as a tool body's is,
+\ and a notification of one gets no reply.
 \ A tool body gets the arguments' object, borrowed for the call, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
@@ -45,13 +52,14 @@
 \ side, OPEN, TOOLS, CALL and CLOSE, speaks the 2026-07-28 era to one server
 \ over CURL and takes a JSON or an event-stream reply. TOKEN! sets the bearer
 \ token a client sends, and REQUEST-STOP stops the client from another task.
-\ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool and resource
-\ registries, the input schemas each compiled into an arena of its own kept for the
-\ process, and the visibility hook, written before HTTP serves; tables indexed by
-\ HTTP:WORKER-SLOT holding each request's state; the held table, a row per held call and
-\ its id's and its holding request id's BUFs: a row's phase is read and written under its
-\ own lock, and a finishing row's other fields are its finisher's; and the client table,
-\ a row per open client, read and written under its own lock.
+\ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
+\ method and capability registries, the input schemas each compiled into an arena of
+\ its own kept for the process, and the visibility hook, written before HTTP serves;
+\ tables indexed by HTTP:WORKER-SLOT holding each request's state; the held table, a
+\ row per held call and its id's and its holding request id's BUFs: a row's phase is
+\ read and written under its own lock, and a finishing row's other fields are its
+\ finisher's; and the client table, a row per open client, read and written under its
+\ own lock.
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 \
 \ The client. A client is a row of a process-wide table that grows with the
@@ -102,19 +110,20 @@ require src/lib/net/http-response.f
 require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/value.f
+require src/lib/fsm.f
 
 package MCP
 public
 -9480 constant E-FIRST
 -9489 constant E-LAST
--9481 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER or FINISH off a request worker, a body that does not give its result exactly once, HOLD outside a body before its result, FINISH of a call not held, or a client word given a closed client"
+-9481 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER or FINISH off a request worker, a body that does not give its result exactly once, HOLD outside a tool's body before its result, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, FINISH of a call not held, or a client word given a closed client"
    ERROR:FAULT E-STATE
--9482 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded"
+-9482 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
 -9483 s" a client's request could not be sent or its reply received" ERROR:CODE E-TRANSFER
 -9484 s" the server's reply has a status other than 2xx that is neither E-DENIED's nor E-UNAVAILABLE's, is not a JSON-RPC success for the request, or holds a result without its method's shape"
    ERROR:CODE E-RESPONSE
--9485 s" a descriptor, inputSchema, outputSchema, meta, result, content blocks, a page or an origin outside what MCP takes: correct it where its reason text says"
+-9485 s" a descriptor, inputSchema, outputSchema, meta, result, content blocks, a page, an origin, a capability or an error's data outside what MCP takes: correct it where its reason text says"
    ERROR:CODE E-SCHEMA
 -9486 s" the server rejected a client's call with 401 or 403" ERROR:CODE E-DENIED
 -9487 s" the server answered a status CURL:UNAVAILABLE? accepts" ERROR:CODE E-UNAVAILABLE
@@ -138,10 +147,50 @@ EXPORT URI:HTTP-READ
 0 constant MODERN            \ 2026-07-28
 1 constant LEGACY            \ 2025-11-25
 
-0 constant IDLE
-1 constant CALLING           \ a tool's body runs and may give its result
-2 constant SENT              \ the response began; a later throw replaces it
-3 constant HELD              \ HOLD kept the call, which FINISH answers
+\ A message's stage on its slot: calling while a tool's body runs, method while a registered
+\ method's does; sent once the reply began, which a throw replaces; holding once HOLD kept it.
+ENUM stage DERIVE eq idle calling method sent holding ;ENUM
+\ STAGES's events; call also resumes a held call's body under FINISH.
+ENUM turn open call invoke send hold ;ENUM
+
+\ STAGES's SENSE: the step's input is the event it is given.
+: TURN ( turn -- turn ) ;
+: OUT-OF-TURN ( turn -- ) drop E-STATE throw ;
+
+\ No OUT-OF-TURN line runs: a body's words test the stage and throw E-STATE before
+\ they move it, and FAULTED answers a holding call without SEND.
+FSM:DEFINE STAGES ( turn ) stage turn
+   IN idle  TURN
+      open    -            >idle
+      call    -            >calling
+      invoke  -            >method
+      send    -            >sent
+      hold    OUT-OF-TURN  >idle
+   IN calling  TURN
+      open    -            >idle
+      call    OUT-OF-TURN  >calling
+      invoke  OUT-OF-TURN  >calling
+      send    -            >sent
+      hold    -            >holding
+   IN method  TURN
+      open    -            >idle
+      call    OUT-OF-TURN  >method
+      invoke  OUT-OF-TURN  >method
+      send    -            >sent
+      hold    OUT-OF-TURN  >method
+   IN sent  TURN
+      open    -            >idle
+      call    OUT-OF-TURN  >sent
+      invoke  OUT-OF-TURN  >sent
+      send    -            >sent
+      hold    OUT-OF-TURN  >sent
+   IN holding  TURN
+      open    -            >idle
+      call    OUT-OF-TURN  >holding
+      invoke  OUT-OF-TURN  >holding
+      send    OUT-OF-TURN  >holding
+      hold    OUT-OF-TURN  >holding
+;DEFINE
 
 0 constant DISCOVER-REPLY
 1 constant INIT-REPLY
@@ -154,6 +203,8 @@ EXPORT URI:HTTP-READ
 8 constant TEMPLATES-REPLY
 9 constant STALE-REPLY       \ an error whose TEXT is the unknown tool's name
 10 constant UNREAD-REPLY     \ an error whose TEXT is JSON-RPC's and may quote the message
+11 constant METHOD-REPLY     \ a method's result, TEXT its JSON
+12 constant FAILED-REPLY     \ a method's error, its data in DATA-TEXT
 
 -32002 constant RESOURCE-MISSING
 -32020 constant HEADER-MISMATCH
@@ -177,6 +228,16 @@ SCRATCH-VARIABLE RESOURCE-COUNT
 DYNAMIC-BUFFER RESOURCE-URI str             \ decoded
 DYNAMIC-BUFFER RESOURCE-TEXT str            \ the descriptor
 DYNAMIC-BUFFER RESOURCE-PAGE str
+
+\ A row to each method, in ADD-METHOD order.
+SCRATCH-VARIABLE METHOD-COUNT
+DYNAMIC-BUFFER METHOD-NAME str              \ borrowed
+DYNAMIC-BUFFER METHOD-BODY [ -- ]
+
+\ A row to each capability member, in ADD-CAPABILITY order; both texts borrowed.
+SCRATCH-VARIABLE CAPABILITY-COUNT
+DYNAMIC-BUFFER CAPABILITY-NAME str
+DYNAMIC-BUFFER CAPABILITY-TEXT str          \ a JSON object
 
 : EVERY ( str -- bool ) drop true ;
 TYPED-VARIABLE VISIBILITY [ str -- bool ]   \ VISIBLE!'s hook
@@ -202,7 +263,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER ID str SCRATCH-ONLY     \ empty when the id is not
 HTTP:MAX-WORKERS TYPED-BUFFER METHOD str SCRATCH-ONLY \ JSON text, quotes kept
 HTTP:MAX-WORKERS TYPED-BUFFER PARAMS str SCRATCH-ONLY \ an object's JSON text, or empty
 HTTP:MAX-WORKERS TYPED-BUFFER ERA n SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER STAGE n SCRATCH-ONLY
+HTTP:MAX-WORKERS TYPED-BUFFER STAGE stage SCRATCH-ONLY
 HTTP:MAX-WORKERS TYPED-BUFFER REPLY n SCRATCH-ONLY
 HTTP:MAX-WORKERS TYPED-BUFFER STATUS n SCRATCH-ONLY
 HTTP:MAX-WORKERS TYPED-BUFFER CODE n SCRATCH-ONLY
@@ -214,12 +275,13 @@ HTTP:MAX-WORKERS TYPED-BUFFER META-TEXT str SCRATCH-ONLY \ the tool result's _me
 HTTP:MAX-WORKERS TYPED-BUFFER CONTENT-TEXT str SCRATCH-ONLY
 HTTP:MAX-WORKERS TYPED-BUFFER CALLED n SCRATCH-ONLY   \ the tool a tools/call runs
 HTTP:MAX-WORKERS TYPED-BUFFER OPENED n SCRATCH-ONLY   \ the resource a resources/read reads
+HTTP:MAX-WORKERS TYPED-BUFFER DATA-TEXT str SCRATCH-ONLY \ a method error's data
 HTTP:MAX-WORKERS TYPED-BUFFER ASKED str SCRATCH-ONLY  \ an unsupported MCP-Protocol-Version
 \ A decoded Mcp-Name is no longer than the header block that carried it.
 HTTP:MAX-WORKERS HTTP:HEAD-CAP * constant NAMES-BYTES
 create NAME-ROWS NAMES-BYTES SCRATCH-ALLOT
 : NAMES ( -- SPAN:span<u8> ) NAME-ROWS NAMES-BYTES SPAN:MAKE ;
-HTTP:MAX-WORKERS TYPED-BUFFER HOLDING n SCRATCH-ONLY  \ the held row of a body at HELD
+HTTP:MAX-WORKERS TYPED-BUFFER HOLDING n SCRATCH-ONLY  \ the held row of a body HOLD kept
 \ The TIME:MONO-NS reading the message's milliseconds count from.
 HTTP:MAX-WORKERS TYPED-BUFFER START n SCRATCH-ONLY
 \ Each worker's vector, where FINISH writes a held call's response; NULL-PTR
@@ -231,6 +293,9 @@ HTTP:MAX-WORKERS TYPED-BUFFER REPLIES ^VEC:vector<u8> SCRATCH-ONLY
 \ Each worker's vector, where a -32603 reply's message is written; NULL-PTR
 \ until its first.
 HTTP:MAX-WORKERS TYPED-BUFFER FAULT-TEXTS ^VEC:vector<u8> SCRATCH-ONLY
+\ Each worker's vector, where a method error's message is copied for its log
+\ line, written after the body returns; NULL-PTR until its first.
+HTTP:MAX-WORKERS TYPED-BUFFER ERROR-TEXTS ^VEC:vector<u8> SCRATCH-ONLY
 \ Each worker's vector, where a tools/call's arguments' violation is written;
 \ NULL-PTR until its first call.
 HTTP:MAX-WORKERS TYPED-BUFFER VIOLATIONS ^VEC:vector<u8> SCRATCH-ONLY
@@ -267,6 +332,12 @@ CAST: HELD>N ( held -- n )
 : PARAMS$ ( -- str ) SLOT PARAMS @ ;
 : TEXT$ ( -- str ) SLOT TEXT @ ;
 : LEGACY? ( -- bool ) SLOT ERA @ LEGACY = ;
+\ The slot's stage moved by the event.
+: MOVE-STAGE ( turn -- ) SLOT STAGE @ STAGES-STEP drop SLOT STAGE ! ;
+\ Whether the slot's stage is the one given.
+: STAGE? ( stage -- bool ) SLOT STAGE @ STAGE-EQ ;
+\ Whether a registered method's body runs, before its result.
+: METHOD? ( -- bool ) STAGE-METHOD STAGE? ;
 
 
 \ A value's JSON text at the reader: a container whole, a string with quotes.
@@ -339,7 +410,8 @@ CAST: HELD>N ( held -- n )
 \ Whether the slot's reply is a JSON-RPC error.
 : ERROR? ( -- bool )
    SLOT REPLY @ {: kind:n :}
-   kind ERROR-REPLY = kind STALE-REPLY = or kind UNREAD-REPLY = or ;
+   kind ERROR-REPLY = kind STALE-REPLY = or kind UNREAD-REPLY = or
+   kind FAILED-REPLY = or ;
 
 : MISMATCH ( -- ) 400 HEADER-MISMATCH s" Header mismatch" BAD ;
 : NO-METHOD ( -- ) 404 -32601 s" Method not found" BAD ;
@@ -389,6 +461,9 @@ CAST: HELD>N ( held -- n )
       JSON:WRITE-COMMA s" resources" JSON:WRITE-KEY
       JSON:WRITE-OBJECT-START JSON:WRITE-OBJECT-END
    then
+   CAPABILITY-COUNT @ 0 ?do
+      JSON:WRITE-COMMA i CAPABILITY-NAME @ i CAPABILITY-TEXT @ JSON:WRITE-FIELD-RAW
+   loop
    JSON:WRITE-OBJECT-END ;
 
 
@@ -560,8 +635,9 @@ CAST: HELD>N ( held -- n )
    kind CALL-REPLY = if CALL-BODY else
    kind RESOURCES-REPLY = if RESOURCES-BODY else
    kind READ-REPLY = if READ-BODY else
-   kind TEMPLATES-REPLY = if TEMPLATES-BODY else PING-BODY
-   then then then then then then then
+   kind TEMPLATES-REPLY = if TEMPLATES-BODY else
+   kind METHOD-REPLY = if TEXT$ JSON:WRITE-RAW else PING-BODY
+   then then then then then then then then
    JSON-RPC:END ;
 
 
@@ -609,11 +685,15 @@ CAST: HELD>N ( held -- n )
    JSON:WRITE-COMMA s" error" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
    s" code" SLOT CODE @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA MESSAGE
-   SLOT CODE @ UNSUPPORTED-VERSION = if
-      JSON:WRITE-COMMA s" data" JSON:WRITE-KEY VERSION-DATA
-   then
-   SLOT CODE @ RESOURCE-MISSING = if
-      JSON:WRITE-COMMA s" data" JSON:WRITE-KEY URI-DATA
+   SLOT REPLY @ FAILED-REPLY = if
+      JSON:WRITE-COMMA s" data" SLOT DATA-TEXT @ JSON:WRITE-FIELD-RAW
+   else
+      SLOT CODE @ UNSUPPORTED-VERSION = if
+         JSON:WRITE-COMMA s" data" JSON:WRITE-KEY VERSION-DATA
+      then
+      SLOT CODE @ RESOURCE-MISSING = if
+         JSON:WRITE-COMMA s" data" JSON:WRITE-KEY URI-DATA
+      then
    then
    JSON:WRITE-OBJECT-END JSON:WRITE-OBJECT-END ;
 
@@ -624,7 +704,7 @@ CAST: HELD>N ( held -- n )
 
 : VEC-REPLY ( -- ) SLOT ANSWER-W RESPONSE-BODY drop ;
 
-: SEND ( -- ) SENT SLOT STAGE !  VEC-REPLY ;
+: SEND ( -- ) TURN-SEND MOVE-STAGE  VEC-REPLY ;
 
 
 \ A header's value when it arrived exactly once; otherwise empty and false.
@@ -1234,7 +1314,7 @@ CAST: HELD>N ( held -- n )
 \ Bodies run on several workers at once, so meta and blocks are read by the worker's CURSOR.
 : RESULT! ( str str str bool -- )
    {: text:str meta:str extra:str fault:bool :}
-   SLOT STAGE @ CALLING <> if E-STATE throw then
+   STAGE-CALLING STAGE? 0= if E-STATE throw then
    fault 0= if text RESULT-SHAPE then
    meta STR:LEN 0<> if
       meta CURSOR s" meta" SHAPE
@@ -1268,6 +1348,14 @@ CAST: HELD>N ( held -- n )
    c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
    c @ ;
 
+\ In a method's body, its result, written at once; text that is not one JSON
+\ value throws the reader's code.
+: METHOD-RESULT ( str -- )
+   {: text:str :}
+   text CURSOR OBJECT-TEXT? drop
+   text SLOT TEXT !
+   METHOD-REPLY GOOD SEND ;
+
 \ The worker's violation vector.
 : VIOLATION ( -- ^VEC:vector<u8> ) SLOT VIOLATIONS WORKER-VEC ;
 
@@ -1296,10 +1384,10 @@ CAST: HELD>N ( held -- n )
    idx SHOWN? 0= if UNKNOWN-TOOL SEND exit then
    ARGUMENTS {: args:str :}
    idx SLOT CALLED !
-   CALLING SLOT STAGE !
+   TURN-CALL MOVE-STAGE
    args idx ADMITTED? 0= if exit then
    args idx TOOL-BODY @ execute
-   SLOT STAGE @ CALLING = if E-STATE throw then ;
+   STAGE-CALLING STAGE? if E-STATE throw then ;
 
 
 \ The registered resource a JSON uri text names, else -1.
@@ -1408,10 +1496,10 @@ CAST: HELD>N ( held -- n )
 : OUTCOME+ ( n -- )
    {: code:n :}
    code 0<> if s" fault " LOG:TEXT+  code LOG:CODE+ exit then
-   SLOT STAGE @ SENT = if
+   STAGE-SENT STAGE? if
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
    then
-   SLOT STAGE @ HELD = if s" held" LOG:TEXT+ exit then
+   STAGE-HOLDING STAGE? if s" held" LOG:TEXT+ exit then
    s" notified" LOG:TEXT+ ;
 
 \ `req <id> `, which opens each line under LOG.
@@ -1437,7 +1525,7 @@ CAST: HELD>N ( held -- n )
 \ fault or 0.
 : WHY-LOGGED ( str n -- )
    {: id:str code:n :}
-   code 0<> SLOT STAGE @ SENT <> or if exit then
+   code 0<> STAGE-SENT STAGE? 0= or if exit then
    QUOTES? 0= if exit then
    LOG:DEBUG s" mcp" LOG:LINE  id REQ+  REPLY+ WHY+  LOG:;LINE ;
 
@@ -1448,7 +1536,7 @@ CAST: HELD>N ( held -- n )
 \ Whether the code is a body read HTTP:BODY$ did not complete before the
 \ reply began, which HTTP answers with the read's rejection.
 : READ-REJECTED? ( n -- bool )
-   E-HTTP-BODY-READ = SLOT STAGE @ IDLE = and ;
+   E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
 
 \ The level of the line for the message's fault or 0.
 : LEVEL ( n -- LOG:level )
@@ -1482,18 +1570,60 @@ CAST: HELD>N ( held -- n )
    id code WHY-LOGGED ;
 
 
+\ The reply to the method Habu answers itself that the comparison finds the name to be, and
+\ true; else a reply that does nothing, and false. The 2026-07-28 era has no ping.
+: OWN-REPLY ( str [ str str -- bool ] -- [ -- ] bool )
+   {: m:str same :}
+   m s" initialize" same execute if [: INITIALIZE ;] true exit then
+   m s" server/discover" same execute if [: DISCOVER ;] true exit then
+   m s" tools/list" same execute if [: LIST-REPLY GOOD SEND ;] true exit then
+   m s" ping" same execute if
+      [: LEGACY? if PING-REPLY GOOD else NO-METHOD then SEND ;] true exit
+   then
+   m s" tools/call" same execute if [: RUN-TOOL ;] true exit then
+   m s" resources/list" same execute if [: RESOURCES-REPLY GOOD SEND ;] true exit then
+   m s" resources/read" same execute if [: READ-RESOURCE ;] true exit then
+   m s" resources/templates/list" same execute if
+      [: TEMPLATES-REPLY GOOD SEND ;] true exit
+   then
+   [: ;] false ;
+
+\ Whether DISPATCH answers the method itself.
+: OWN-METHOD? ( str -- bool ) [: STR:= ;] OWN-REPLY nip ;
+
+: REGISTERED-METHOD? ( str -- bool )
+   {: name:str :}
+   METHOD-COUNT @ 0 ?do
+      name i METHOD-NAME @ STR:= if true unloop exit then
+   loop false ;
+
+\ The registered method the request names, else -1.
+: METHOD-OF ( -- n )
+   METHOD-COUNT @ 0 ?do
+      i METHOD-NAME @ METHOD= if i unloop exit then
+   loop -1 ;
+
+\ Whether ADD-CAPABILITY added the member.
+: ADDED? ( str -- bool )
+   {: name:str :}
+   CAPABILITY-COUNT @ 0 ?do
+      name i CAPABILITY-NAME @ STR:= if true unloop exit then
+   loop false ;
+
+\ The body gives its result once, through RESULT or METHOD-ERROR, before it returns.
+: RUN-METHOD ( n -- )
+   {: idx:n :}
+   TURN-INVOKE MOVE-STAGE
+   idx METHOD-BODY @ execute
+   METHOD? if E-STATE throw then ;
+
 : DISPATCH ( -- )
    LOGGED
    ID$ STR:LEN 0= if NOTIFIED exit then
-   s" initialize" METHOD= if INITIALIZE exit then
-   s" server/discover" METHOD= if DISCOVER exit then
-   s" tools/list" METHOD= if LIST-REPLY GOOD SEND exit then
-   s" ping" METHOD= LEGACY? and if PING-REPLY GOOD SEND exit then
-   s" tools/call" METHOD= if RUN-TOOL exit then
-   s" resources/list" METHOD= if RESOURCES-REPLY GOOD SEND exit then
-   s" resources/read" METHOD= if READ-RESOURCE exit then
-   s" resources/templates/list" METHOD= if TEMPLATES-REPLY GOOD SEND exit then
-   NO-METHOD SEND ;
+   METHOD$ [: STRING= ;] OWN-REPLY if execute exit then drop
+   METHOD-OF {: idx:n :}
+   idx 0< if NO-METHOD SEND exit then
+   idx RUN-METHOD ;
 
 
 : PROCESS ( -- )
@@ -1508,7 +1638,7 @@ CAST: HELD>N ( held -- n )
 \ The reply's sink and a fresh message on the worker's slot.
 : OPENED-TO ( sink -- )
    SLOT REPLY-TO !
-   IDLE SLOT STAGE !
+   TURN-OPEN MOVE-STAGE
    s" " SLOT ID !
    s" " SLOT METHOD !
    s" " SLOT PARAMS ! ;
@@ -1518,7 +1648,7 @@ CAST: HELD>N ( held -- n )
 \ E-INPUT before the reply began, which FAULTED answers -32602.
 : FAULT-OF ( n -- n )
    {: code:n :}
-   SLOT STAGE @ IDLE = code E-INPUT = and if 0 exit then
+   STAGE-IDLE STAGE? code E-INPUT = and if 0 exit then
    code ;
 
 \ The worker's -32603 message: `<code> <name>: <text>`, the number alone when
@@ -1553,7 +1683,7 @@ CAST: HELD>N ( held -- n )
    idx [: code INTERNAL VEC-REPLY ;] KEPT-SEND ;
 
 \ A body's throw after HOLD: the -32603 response goes on the connection HOLD
-\ took, the stage stays HELD, and the row is freed.
+\ took, the stage stays at holding, and the row is freed.
 : HELD-FAULT ( n -- )
    SLOT HOLDING @ {: code:n idx:n :}
    [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
@@ -1566,7 +1696,7 @@ CAST: HELD>N ( held -- n )
    code 0= if exit then
    code READ-REJECTED? if code throw then
    code FAULT-OF 0= if 400 -32602 code REASON:TEXT$ BAD SEND exit then
-   SLOT STAGE @ HELD = if code HELD-FAULT exit then
+   STAGE-HOLDING STAGE? if code HELD-FAULT exit then
    code INTERNAL SEND ;
 
 
@@ -1600,12 +1730,12 @@ CAST: HELD>N ( held -- n )
    idx KEEP-ID BUF:SPAN$ BUF:BLEN>N >str SLOT ID !
    idx KEEPS KEEP-ERA @ SLOT ERA !
    idx KEEPS KEEP-TOOL @ SLOT CALLED !
-   CALLING SLOT STAGE ! ;
+   TURN-CALL MOVE-STAGE ;
 
 \ The quotation run as the body; E-STATE when it gives no result.
 : COMPOSE ( [ -- ] -- )
    execute
-   SLOT STAGE @ SENT <> if E-STATE throw then ;
+   STAGE-SENT STAGE? 0= if E-STATE throw then ;
 
 \ The body's response written, or the -32603 reply to its throw.
 : ANSWER-HELD ( n [ -- ] -- )
@@ -1651,7 +1781,7 @@ CAST: HELD>N ( held -- n )
 \ answered 202 at once, and a held call have none.
 : DELIVER ( HTTP:response -- )
    {: answer:HTTP:response :}
-   SLOT STAGE @ SENT <> if exit then
+   STAGE-SENT STAGE? 0= if exit then
    answer SLOT STATUS @ HTTP:STATUS!
    answer REPLY-VEC VEC:BYTES HTTP:BODY!
    answer s" Content-Type" s" application/json" HTTP:HEADER! ;
@@ -1733,9 +1863,11 @@ public
    idx 1+ RESOURCE-COUNT ! ;
 
 
-\ A body's result: one JSON value. E-STATE outside a body or after its result;
-\ else the reader's E-JSON-READ-* code or E-SCHEMA, which the call is answered -32603 for.
-: RESULT ( str -- ) s" " s" []" false RESULT! ;
+\ A body's result: one JSON value, a method's JSON-RPC result as given. E-STATE outside a body
+\ or after its result; else the reader's E-JSON-READ-* code or E-SCHEMA, answered -32603.
+: RESULT ( str -- )
+   METHOD? if METHOD-RESULT exit then
+   s" " s" []" false RESULT! ;
 
 \ RESULT, plus the result's _meta object, which reaches the host's widget and not the
 \ model (OpenAI Apps SDK); empty meta adds none, and E-SCHEMA names the meta it rejects.
@@ -1755,6 +1887,57 @@ public
 : RESULT-ERROR ( str -- ) TOOL-ERROR ;
 
 
+\ A method's name, borrowed to outlive the server, and the body the file's header describes.
+\ A method Habu answers, or one registered, is E-DUPLICATE; E-STATE while HTTP serves.
+: ADD-METHOD ( str [ -- ] -- )
+   {: name:str body :}
+   HTTP:RUNNING? if E-STATE throw then
+   name OWN-METHOD? name REGISTERED-METHOD? or if E-DUPLICATE throw then
+   METHOD-COUNT @ {: idx:n :}
+   idx 1+ METHOD-NAME-RESERVE
+   idx 1+ METHOD-BODY-RESERVE
+   name idx METHOD-NAME !
+   body idx METHOD-BODY !
+   idx 1+ METHOD-COUNT ! ;
+
+
+\ In a method's body before its result: the request's params object, borrowed for the
+\ call, `{}` when it has none.
+: METHOD-PARAMS ( -- str )
+   METHOD? 0= if E-STATE throw then
+   PARAMS$ dup STR:LEN 0= if drop s" {}" then ;
+
+
+\ A method body's JSON-RPC error in place of its result, status 200 over HTTP: code, message
+\ and data, a JSON object, else E-SCHEMA. The message is copied for the line logged later.
+: METHOD-ERROR ( n str str -- )
+   {: code:n msg:str data:str :}
+   METHOD? 0= if E-STATE throw then
+   data CURSOR s" data" SHAPE
+   SLOT ERROR-TEXTS WORKER-VEC {: v:^ :}
+   v 0 VEC:RESIZE  msg v VEC:APPEND
+   200 code v VEC:BYTES BAD
+   data SLOT DATA-TEXT !
+   FAILED-REPLY SLOT REPLY !
+   SEND ;
+
+
+\ A capabilities member after tools and resources: its name and JSON object value, both
+\ borrowed to outlive the server. A non-object is E-SCHEMA, a name in use E-DUPLICATE.
+: ADD-CAPABILITY ( str str -- )
+   {: name:str value:str :}
+   HTTP:RUNNING? if E-STATE throw then
+   value SCHEMA-READER s" capability" SHAPE
+   name s" tools" STR:= name s" resources" STR:= or
+   name ADDED? or if E-DUPLICATE throw then
+   CAPABILITY-COUNT @ {: idx:n :}
+   idx 1+ CAPABILITY-NAME-RESERVE
+   idx 1+ CAPABILITY-TEXT-RESERVE
+   name idx CAPABILITY-NAME !
+   value idx CAPABILITY-TEXT !
+   idx 1+ CAPABILITY-COUNT ! ;
+
+
 \ In a body before its result. True: the call's connection is taken and the
 \ call kept, with its id, era and tool, until FINISH; the body returns with no
 \ result, and a throw from it is answered -32603 on the connection and frees
@@ -1763,7 +1946,7 @@ public
 \ throw: FINISH may have run by then and the row be another call's.
 : HOLD ( -- held bool )
    ON-WORKER
-   SLOT STAGE @ CALLING <> if E-STATE throw then
+   STAGE-CALLING STAGE? 0= if E-STATE throw then
    SLOT REPLY-TO @ MATCH sink
       response OF false ENDOF
       vector OF true ENDOF
@@ -1772,7 +1955,7 @@ public
    [: KEEP-CALL ;] [: KEEP-UNLOCK ;] finally {: idx:n :}
    idx 0< if 0 >HELD false exit then
    idx SLOT HOLDING !
-   HELD SLOT STAGE !
+   TURN-HOLD MOVE-STAGE
    idx >HELD true ;
 
 

@@ -13,10 +13,17 @@
 \ 400 -32600 with no id. ui:// resources: the resources capability, resources/list and
 \ resources/read in both eras, a read's Mcp-Name, a read without _meta, an unknown uri
 \ and one that is no string, an empty resources/templates/list, and ADD-RESOURCE's
-\ rejections. The info line a tools/call and a resources/read log, without arguments, and,
-\ after MCP:LOG, each message's line after its answer with its outcome and no arguments;
-\ this file run as `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a
-\ tools/call's arguments under its id, cut past 4096 bytes, and a tool error's text.
+\ rejections. A method ADD-METHOD registered answering its params through RESULT, one
+\ answering METHOD-ERROR's code, message and data, one whose data is no object answered
+\ -32603, a notification of one running no body, an ADD-CAPABILITY member in both eras'
+\ capabilities, ADD-METHOD's rejections of a method Habu answers, one registered and
+\ any while HTTP serves, and ADD-CAPABILITY's of a non-object, a member added and any
+\ while HTTP serves. The info line a
+\ tools/call and a resources/read log, without arguments, and, after MCP:LOG, each
+\ message's line after its answer with its outcome and no arguments, a method's error
+\ with its message; this file run as `-- debug` at HABU_LOG_LEVEL=debug, in a child
+\ engine, logs a tools/call's arguments under its id, cut past 4096 bytes, and a tool
+\ error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
 \ MCP:ANSWER on a request worker into a vector holding old text: a tools/call written as
 \ HANDLE sends it, a notification leaving it empty, a message that is not JSON-RPC or not
@@ -161,6 +168,7 @@ variable PAGES-END                  \ when /endless answers its last page, a mon
 variable CANCEL-CODE                \ what the cancelled TOOLS or CALL threw, 0 for none
 1 constant RUNNING                  \ CANCEL-CODE until that call ends: no throw code
 variable HITS                       \ the requests /counted has had
+variable UNSUBSCRIBED               \ the events/unsubscribe bodies run
 TASK:MIN-STACK TASK:TASK STALLER
 
 \ WAIT-MS from now, an absolute mono-ns.
@@ -271,10 +279,10 @@ TASK:MIN-STACK TASK:TASK STALLER
 
 
 : LEGACY-INITIALIZE ( -- )
-   s" legacy initialize answers the 2025-11-25 handshake with instructions" T-LABEL
+   s" legacy initialize answers the 2025-11-25 handshake with instructions and a host's capability" T-LABEL
    LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" POST
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\"," SB-APPEND
-   S\" \"capabilities\":{\"tools\":{},\"resources\":{}}," SB-APPEND
+   S\" \"capabilities\":{\"tools\":{},\"resources\":{},\"events\":{}}," SB-APPEND
    S\" \"serverInfo\":{\"name\":\"test-server\",\"version\":\"1.0\"}"
    SB-APPEND GUIDE S\" }}" SB-APPEND
    200 SB$ ANSWERED ;
@@ -287,13 +295,13 @@ TASK:MIN-STACK TASK:TASK STALLER
 
 
 : MODERN-DISCOVER ( -- )
-   s" modern server/discover answers versions, serverInfo, instructions and cache scope" T-LABEL
+   s" modern server/discover answers versions, a host's capability, serverInfo, instructions and cache scope" T-LABEL
    MODERN s" Mcp-Method: server/discover" ADD
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":\"d\",\"method\":\"server/discover\",\"params\":{" SB-APPEND
    META S\" }}" SB-APPEND SB$ POST
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":\"d\",\"result\":{\"resultType\":\"complete\"," SB-APPEND
    S\" \"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"]," SB-APPEND
-   S\" \"capabilities\":{\"tools\":{},\"resources\":{}}," SB-APPEND
+   S\" \"capabilities\":{\"tools\":{},\"resources\":{},\"events\":{}}," SB-APPEND
    SERVER GUIDE S\" ,\"ttlMs\":0,\"cacheScope\":\"private\"}}" SB-APPEND
    200 SB$ ANSWERED ;
 
@@ -328,10 +336,62 @@ TASK:MIN-STACK TASK:TASK STALLER
 
 
 : UNKNOWN-METHOD ( -- )
-   s" an unknown method is 404 -32601" T-LABEL
+   s" an unknown method is 404 -32601 beside registered ones" T-LABEL
    LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"prompts/list\"}" POST
    404 S\" {\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
    ANSWERED ;
+
+
+: ERA-METHODS ( -- )
+   s" a modern ping is 404 -32601" T-LABEL
+   MODERN s" Mcp-Method: ping" ADD
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"ping\",\"params\":{" SB-APPEND
+   META S\" }}" SB-APPEND SB$ POST
+   404 S\" {\"jsonrpc\":\"2.0\",\"id\":24,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+   ANSWERED
+   s" a modern initialize is 404 -32601" T-LABEL
+   MODERN s" Mcp-Method: initialize" ADD
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"initialize\",\"params\":{" SB-APPEND
+   META S\" }}" SB-APPEND SB$ POST
+   404 S\" {\"jsonrpc\":\"2.0\",\"id\":25,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+   ANSWERED
+   s" a legacy server/discover is 404 -32601" T-LABEL
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"server/discover\",\"params\":{}}" POST
+   404 S\" {\"jsonrpc\":\"2.0\",\"id\":26,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+   ANSWERED ;
+
+
+\ events/list, registered by ADD-METHODS, answers its params.
+: METHOD-ANSWERED ( -- )
+   s" a registered method answers its body's result, read from its params" T-LABEL
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":95,\"method\":\"events/list\",\"params\":{\"a\":1}}" POST
+   200 S\" {\"jsonrpc\":\"2.0\",\"id\":95,\"result\":{\"a\":1}}" ANSWERED ;
+
+: SUBSCRIBE ( n -- str )
+   {: id:n :}
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":" SB-APPEND  id FMT:SB-U
+   S\" ,\"method\":\"events/subscribe\",\"params\":{}}" SB-APPEND SB$ ;
+
+: METHOD-FAILED ( -- )
+   s" a registered method's METHOD-ERROR answers its code, message and data" T-LABEL
+   LEGACY 96 SUBSCRIBE POST
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":96,\"error\":{\"code\":-32015," SB-APPEND
+   S\" \"message\":\"Callback endpoint error\",\"data\":{\"reason\":\"timeout\"}}}" SB-APPEND
+   200 SB$ ANSWERED ;
+
+: METHOD-UNSHAPED ( -- )
+   s" a registered method's METHOD-ERROR with data that is not an object is answered -32603" T-LABEL
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":98,\"method\":\"events/unsubscribe\"}" POST
+   98 MCP:E-SCHEMA FAULTED ;
+
+\ The request after the notification runs the body once.
+: METHOD-NOTIFIED ( -- )
+   s" a notification named for a registered method gets no reply and runs no body" T-LABEL
+   0 UNSUBSCRIBED atomic!
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"method\":\"events/unsubscribe\"}" POST
+   202 s" " ANSWERED
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"events/unsubscribe\"}" POST drop
+   UNSUBSCRIBED atomic@ 1 T= ;
 
 
 \ Reply 6 to a call of an unknown tool, for the name it names, in WANT.
@@ -1056,6 +1116,20 @@ TASK:MIN-STACK TASK:TASK STALLER
 : ADD-WIDGET ( -- ) WIDGET [: MCP:RESULT ;] MCP:ADD-TOOL ;
 : ADD-PICK ( -- ) PICKER [: MCP:RESULT ;] MCP:ADD-TOOL ;
 : ADD-DESCRIBED ( str -- ) [: MCP:RESULT ;] MCP:ADD-TOOL ;
+
+\ events/list answers its params; events/subscribe answers -32015 with data;
+\ events/unsubscribe counts its run and gives METHOD-ERROR data that is no object.
+: ADD-METHODS ( -- )
+   s" events/list" [: MCP:METHOD-PARAMS MCP:RESULT ;] MCP:ADD-METHOD
+   s" events/subscribe"
+   [: -32015 s" Callback endpoint error" S\" {\"reason\":\"timeout\"}" MCP:METHOD-ERROR ;]
+   MCP:ADD-METHOD
+   s" events/unsubscribe"
+   [: 1 UNSUBSCRIBED atomic-add drop  -32015 s" Callback endpoint error" s" []" MCP:METHOD-ERROR ;]
+   MCP:ADD-METHOD
+   s" events" s" {}" MCP:ADD-CAPABILITY ;
+
+: ADD-EMPTY ( str -- ) [: s" {}" MCP:RESULT ;] MCP:ADD-METHOD ;
 
 
 : META-TRY ( str -- )
@@ -2161,6 +2235,11 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    LOG$ TWICE-HEAD STR:CONTAINS? TFALSE
    LOG$ s" failed, throw" STR:CONTAINS? TFALSE ;
 
+: LOGGED-METHOD ( -- )
+   s" MCP:LOG logs a method's JSON-RPC error with its message" T-LABEL
+   [: LEGACY 97 SUBSCRIBE POST 200 T= ;] CAPTURED
+   s"  events/subscribe -> error -32015: Callback endpoint error" REQ-LOGGED ;
+
 : LOGGED-NOTIFIED ( -- )
    s" MCP:LOG logs a legacy notification as notified" T-LABEL
    [: LEGACY S\" {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" POST 202 T= ;]
@@ -2300,7 +2379,7 @@ create CHILD-ERR CHILD-CAP allot
    0 ONE-WORKER SERVE-ON
    s" this file run as `-- debug` exits 0" T-LABEL
    DEBUG-ERR$ {: e:str :}
-   LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-TWICE LOGGED-NOTIFIED LOGGED-HELD
+   LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED LOGGED-HELD
    LOGGED-FAULT  e LOGGED-FREED  LOGGED-LATE LOGGED-MUTE LOGGED-CAPPED LOGGED-ANSWER
    e LOGGED-DEBUG ;
 
@@ -2323,7 +2402,16 @@ create CHILD-ERR CHILD-CAP allot
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
-   ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT
+   ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT ADD-METHODS
+   s" ADD-METHOD rejects a method Habu answers" T-LABEL
+   [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
+   s" ADD-METHOD rejects a registered method" T-LABEL
+   [: s" events/list" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
+   s" ADD-CAPABILITY rejects a value that is not an object" T-LABEL
+   [: s" late" s" []" MCP:ADD-CAPABILITY ;] MCP:E-SCHEMA TTHROWSQ
+   s" capability 1:1: expected a JSON object, found `[`; write it as one object" SAID
+   s" ADD-CAPABILITY rejects a member added" T-LABEL
+   [: s" events" s" {}" MCP:ADD-CAPABILITY ;] MCP:E-DUPLICATE TTHROWSQ
    s" ADD-TOOL rejects a descriptor without a name" T-LABEL
    [: S\" {\"inputSchema\":{},\"outputSchema\":{}}" ADD-DESCRIBED ;] MCP:E-SCHEMA TTHROWSQ
    s" descriptor 1:36: expected a member `name`, found `}`; add `name`" SAID
@@ -2382,10 +2470,15 @@ create CHILD-ERR CHILD-CAP allot
    s" ADD-RESOURCE rejects while HTTP serves" T-LABEL
    [: S\" {\"uri\":\"ui://late\",\"name\":\"late\",\"mimeType\":\"text/html\"}" ADD-PAGE ;]
    MCP:E-STATE TTHROWSQ
+   s" ADD-METHOD rejects while HTTP serves" T-LABEL
+   [: s" late/method" ADD-EMPTY ;] MCP:E-STATE TTHROWSQ
+   s" ADD-CAPABILITY rejects while HTTP serves" T-LABEL
+   [: s" late" s" {}" MCP:ADD-CAPABILITY ;] MCP:E-STATE TTHROWSQ
    s" INSTRUCTIONS! rejects while HTTP serves" T-LABEL
    [: GUIDE$ MCP:INSTRUCTIONS! ;] MCP:E-STATE TTHROWSQ
    LEGACY-INITIALIZE LEGACY-INITIALIZED MODERN-DISCOVER UNSUPPORTED
-   METHOD-MISMATCH UNACCEPTED UNKNOWN-METHOD UNKNOWN-TOOL LONG-UNKNOWN TOOL-ERROR
+   METHOD-MISMATCH UNACCEPTED UNKNOWN-METHOD ERA-METHODS METHOD-ANSWERED METHOD-FAILED
+   METHOD-UNSHAPED METHOD-NOTIFIED UNKNOWN-TOOL LONG-UNKNOWN TOOL-ERROR
    STRICT-REJECTED
    TOOL-RESULT SHAPE-RESULT SHAPE-NOT-OBJECT META-LEGACY META-MODERN META-EMPTY
    META-NOT-OBJECT META-REPEATED META-SERVER-INFO
