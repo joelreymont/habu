@@ -2,7 +2,19 @@
 \ response, with no retry policy, authentication, payload format or URL
 \ construction; TLS, redirects, proxies and the CA bundle are libcurl's, but no
 \ proxy carries a request to localhost, 127.0.0.0/8 or ::1. Every setter but
-\ BORROW-BODY! copies its span before it returns. PERFORM holds its task;
+\ BORROW-BODY! copies its span before it returns.
+\
+\ A handle under PUBLIC-ONLY! speaks HTTPS alone, follows no redirect, takes no
+\ proxy, whatever the environment names, and no pooled connection, and connects
+\ only to a public address: libcurl hands each address it would connect to,
+\ resolved, to a check before any socket exists, so a name that resolves or
+\ rebinds to one that is not public fails as NOT-PUBLIC before a byte is sent.
+\ The URL's host stays the name TLS verifies. A later FOLLOW!, PROXY!,
+\ FRESH-CONNECT! or RESET undoes its part. Public is the IANA IPv4 and IPv6
+\ Special-Purpose Address Registries' rule: a range they mark not globally
+\ reachable is not public, 192.0.0/24 and 2001::/23 whole, and neither is
+\ IPv6 outside 2000::/3; a mapped or NAT64 address is as public as its IPv4
+\ address. PERFORM holds its task;
 \ START/AWAIT and STREAM-START/NEXT run on one CURL loop task (the multi
 \ interface below).
 \ NEXT-ARM, NEXT-READY? and NEXT-TAKE let one task have several streams armed
@@ -45,6 +57,7 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/le.f
+require src/lib/be.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
 require src/lib/type/deftype.f
@@ -161,6 +174,8 @@ OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
 OPT-LONG 181 + constant OPT-PROTOCOLS     \ CURLOPT_PROTOCOLS
 OPT-LONG 182 + constant OPT-REDIR-PROTO   \ CURLOPT_REDIR_PROTOCOLS
+OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
+OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
@@ -172,6 +187,8 @@ INFO-OFF 57 + constant INFO-RETRY         \ CURLINFO_RETRY_AFTER
 27 constant CURLE-OUT-OF-MEMORY
 23 constant CURLE-WRITE-ERROR
 18 constant CURLE-PARTIAL-FILE
+7 constant CURLE-COULDNT-CONNECT
+1000 constant NOT-PUBLIC-RC               \ past every CURLcode, which libcurl numbers up from 0
 $10000001 constant WRITE-PAUSE            \ CURL_WRITEFUNC_PAUSE
 
 1 constant PROTO-HTTP                     \ CURLPROTO_HTTP
@@ -238,6 +255,7 @@ FUNCTION: RELEASE free ( n -- ) ;FUNCTION
 FUNCTION: NEW-STATE calloc ( n n -- n ) ;FUNCTION
 FUNCTION: MEMSTREAM open_memstream ( ^u8 ^u8 -- n ) ;FUNCTION
 FUNCTION: COPY-OUT memcpy ( ^u8 n n -- n ) ;FUNCTION
+FUNCTION: SOCKET-NEW socket ( n n n -- i32 ) ;FUNCTION
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -372,12 +390,14 @@ CAST: >BYTES ( n -- ^u8 )
 
 \ One record per CURL*, lasting exactly as long. S.VALID: 0 none, VALID-WHOLE a
 \ response's headers, VALID-EARLY a stream's, published once its body began.
+\ S.REFUSED: 1 once the check refused an address in the current transfer.
 0 constant S.LIST
 8 constant S.RESPONSE
 16 constant S.LENGTH
 24 constant S.VALID
 32 constant S.ENDED
-5 constant STATE-CELLS
+40 constant S.REFUSED
+6 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -414,6 +434,16 @@ CAST: >BYTES ( n -- ^u8 )
    source state S.RESPONSE STATE-FIELD LE:U64!
    u state S.LENGTH STATE-FIELD LE:U64!
    valid state S.VALID STATE-FIELD LE:U64! ;
+
+: STATE-REFUSED! ( n n -- ) S.REFUSED STATE-FIELD LE:U64! ;
+
+
+\ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected;
+\ the check's mark tells a refused one apart.
+: REFUSED-RC ( n n -- n ) {: state:n rc:n :}
+   rc CURLE-COULDNT-CONNECT <> if rc exit then
+   state S.REFUSED STATE-FIELD LE:U64@ 0= if rc exit then
+   NOT-PUBLIC-RC ;
 
 : STATE-DESTROY ( n -- )
    {: state:n :}
@@ -679,10 +709,136 @@ public
    subject OPT-FRESH-CONNECT on FLAG>N SET-NUM-RAW CODE>STATUS ;
 
 
+\ The code a transfer under PUBLIC-ONLY! fails with when an address it would
+\ connect to was not public and no other connected; neither LOST? nor LOCAL?.
+: NOT-PUBLIC ( -- code ) NOT-PUBLIC-RC >CODE ;
+
+
+private
+
+\ Whether the top bits of a w-bit address equal net's.
+: PREFIX? ( n n n n -- bool ) {: a:n net:n bits:n w:n :}
+   a net xor w bits - rshift 0= ;
+
+: V4-IN? ( n n n -- bool ) 32 PREFIX? ;
+: V6-IN? ( n n n -- bool ) 64 PREFIX? ;
+
+
+\ 0/8 this network, 10/8, 172.16/12 and 192.168/16 private, 100.64/10
+\ shared, 127/8 loopback, 169.254/16 link-local.
+: V4-LOCAL? ( n -- bool ) {: a:n :}
+   a $00000000 8 V4-IN?  a $0A000000 8 V4-IN? or
+   a $AC100000 12 V4-IN? or  a $C0A80000 16 V4-IN? or
+   a $64400000 10 V4-IN? or  a $7F000000 8 V4-IN? or
+   a $A9FE0000 16 V4-IN? or ;
+
+
+\ Protocol assignments, documentation (three), 6to4 relay anycast,
+\ benchmarking, multicast, and reserved with broadcast, in the code's order.
+: V4-SET-ASIDE? ( n -- bool ) {: a:n :}
+   a $C0000000 24 V4-IN?  a $C0000200 24 V4-IN? or
+   a $C6336400 24 V4-IN? or  a $CB007100 24 V4-IN? or
+   a $C0586300 24 V4-IN? or  a $C6120000 15 V4-IN? or
+   a $E0000000 4 V4-IN? or  a $F0000000 4 V4-IN? or ;
+
+
+: V4-PUBLIC? ( n -- bool ) {: a:n :}
+   a V4-LOCAL? a V4-SET-ASIDE? or 0= ;
+
+
+\ ::ffff:0:0/96 mapped and 64:ff9b::/96 NAT64 addresses reach the IPv4
+\ address in their last four bytes.
+: V6-EMBEDS? ( ^u8 -- bool ) {: p :}
+   p BE:U64@ p 8 + BE:U32@ {: hi:n mid:n :}
+   hi 0= mid $FFFF = and
+   hi $0064FF9B00000000 = mid 0= and or ;
+
+
+\ The top 64 bits lie in 2001::/23 (protocol assignments, Teredo included),
+\ 2001:db8::/32 or 3fff::/20 (documentation) or 2002::/16 (6to4).
+: V6-SET-ASIDE? ( n -- bool ) {: hi:n :}
+   hi $2001000000000000 23 V6-IN?
+   hi $20010DB800000000 32 V6-IN? or
+   hi $2002000000000000 16 V6-IN? or
+   hi $3FFF000000000000 20 V6-IN? or ;
+
+
+\ Global unicast is 2000::/3; every other IPv6 range is not public.
+: V6-GLOBAL? ( n -- bool ) {: hi:n :}
+   hi $2000000000000000 3 V6-IN?  hi V6-SET-ASIDE? 0= and ;
+
+
+: V6-PUBLIC? ( ^u8 -- bool ) {: p :}
+   p V6-EMBEDS? if p 12 + BE:U32@ V4-PUBLIC? exit then
+   p BE:U64@ V6-GLOBAL? ;
+
+public
+
+\ Whether four bytes of IPv4 or sixteen of IPv6, in network order, are a public
+\ address by the file header's rule; any other length is not.
+: PUBLIC-ADDRESS? ( str -- bool ) {: a:str :}
+   a STR:LEN 4 = if a STR:DATA BE:U32@ V4-PUBLIC? exit then
+   a STR:LEN 16 = if a STR:DATA V6-PUBLIC? exit then
+   false ;
+
+
+private
+
+2 constant AF-INET
+: AF-INET6 ( -- n ) HB-TARGET-LINUX? if 10 else 30 then ;
+
+
+\ struct curl_sockaddr { int family, socktype, protocol; unsigned addrlen;
+\ struct sockaddr addr; }: sin_addr is at addr's byte 4, sin6_addr at its 8.
+: SOCKADDR-BYTES ( ^u8 -- str ) {: at :}
+   at LE:U32@ {: family:n :}
+   family AF-INET = if at 20 + 4 >str exit then
+   family AF-INET6 = if at 24 + 16 >str exit then
+   at 0 >str ;
+
+
+\ curl_socket_t opensocket(void *state, curlsocktype, struct curl_sockaddr *).
+\ CURL_SOCKET_BAD, -1, makes libcurl try its next address; a throw answers it.
+CALLBACK: OPEN-SOCKET ( n n ^u8 -- i32 ) -1 FALLBACK ;CALLBACK
+
+\ A public address gets the socket libcurl's own opener would make.
+: SOCKET-CHECK ( n n ^u8 -- n ) {: state:n kind:n at :}
+   at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
+      1 state STATE-REFUSED! -1 exit
+   then
+   at LE:U32@ at 4 + LE:U32@ at 8 + LE:U32@ SOCKET-NEW ;
+' SOCKET-CHECK OPEN-SOCKET-BODY !
+
+
+\ libcurl calls OPEN-SOCKET on whichever task drives the handle.
+: CHECK-SINK ( n -- n ) {: easy:n :}
+   OPEN-SOCKET TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
+   easy OPT-OPEN-SOCKET entry SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-OPEN-SOCKET-DATA easy STATE-GET SETOPT-NUM ;
+
+
+: HTTPS-ONLY ( n -- n ) {: easy:n :}
+   easy OPT-PROTOCOLS PROTO-HTTPS SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-REDIR-PROTO PROTO-HTTPS SETOPT-NUM ;
+
+public
+
+\ The file's header says what this guarantees. An empty proxy is libcurl's
+\ way to take none, and a fresh connection is one whose address was checked.
+: PUBLIC-ONLY! ( handle -- status ) {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HTTPS-ONLY
+   [: easy OPT-FOLLOW 0 SETOPT-NUM ;] OK-THEN
+   [: subject OPT-PROXY s" " SET-TEXT-RAW ;] OK-THEN
+   [: easy OPT-FRESH-CONNECT 1 SETOPT-NUM ;] OK-THEN
+   [: easy CHECK-SINK ;] OK-THEN CODE>STATUS ;
+
+
 \ libcurl's static text for the code, never freed and valid for the process;
-\ "Unknown error" for a code libcurl does not know.
+\ "Unknown error" for a code libcurl does not know. NOT-PUBLIC's is this file's.
 : ERROR$ ( code -- str )
-   CODE>N EASY-STRERROR dup ZLEN >str ;
+   CODE>N dup NOT-PUBLIC-RC = if drop s" Address not public" exit then
+   EASY-STRERROR dup ZLEN >str ;
 
 
 private
@@ -1450,7 +1606,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MSG-BUF MSG.EASY + LE:U64@ {: easy:n :}
    MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
-   rc FINISH ;
+   dup REC R.PRIVATE @ rc REFUSED-RC FINISH ;
 
 
 : REAP ( -- n )
@@ -1948,6 +2104,7 @@ private
    easy STATE-GET {: state:n :}
    state STATE-CLEAR-RESPONSE
    0 state S.ENDED STATE-FIELD LE:U64!
+   0 state STATE-REFUSED!
    idx easy mode REC-FILL
    state idx REC R.PRIVATE !
    idx REC-HBUF-CELL idx REC-HLEN-CELL STREAM-OPEN dup 0= if
@@ -2228,7 +2385,7 @@ private
       drop CURLE-OUT-OF-MEMORY FETCH-FAILED exit
    then
    {: headers:n :}
-   easy r headers TRANSFER {: rc:n :}
+   easy STATE-GET easy r headers TRANSFER REFUSED-RC {: rc:n :}
    easy STATE-GET ENDED-NOW
    headers HBUF-CELL HLEN-CELL STREAM-TAKE {: captured:n capturedu:n headrc:n :}
    easy DATA-CLEAR {: clear-rc:n :}
@@ -2257,6 +2414,7 @@ public
    easy STATE-GET {: state:n :}
    state STATE-CLEAR-RESPONSE
    0 state S.ENDED STATE-FIELD LE:U64!
+   0 state STATE-REFUSED!
    REC-BYTES MEM:BYTES-ALLOC-LEN
    [: drop CELL-VIEW easy limit LEN>N v PERFORM-IN ;] MEM:WITH-BYTES ;
 

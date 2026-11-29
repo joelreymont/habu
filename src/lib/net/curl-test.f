@@ -24,6 +24,7 @@ require src/lib/fs-mutate.f
 require src/lib/process-env.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/be.f
 require src/lib/memory.f                   \ the request body past 64 MiB
 require src/lib/task.f
 require test/host-threads.f
@@ -70,6 +71,21 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 
 
 : CURL-TEST:HOLD ( -- n ) STREAM-HOLD-BYTES ;
+
+
+\ Takes the HTTPS limit off a PUBLIC-ONLY! handle; the address check stays.
+: CURL-TEST:HTTP-ADMIT ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-PROTOCOLS PROTO-WEB SET-NUM-RAW CODE>STATUS ;
+
+
+\ Takes the address check and the HTTPS limit off a PUBLIC-ONLY! handle, so
+\ it reaches the plain HTTP server on loopback with the rest still set.
+: CURL-TEST:LOOPBACK-ADMIT ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-OPEN-SOCKET 0 SET-NUM-RAW
+   [: subject OPT-PROTOCOLS PROTO-WEB SET-NUM-RAW ;] OK-THEN
+   CODE>STATUS ;
 
 ;package
 
@@ -145,6 +161,7 @@ create STREAM-CHUNK-TWO STREAM-CAP allot
 create RETRY-POLLS 16 allot             \ two pollfd rows: pooled socket and listener
 create CAPTURE-BUF PATH-CAP allot       \ the path the rejected start's stderr goes to
 create BORROWED-BUF 3 allot             \ FORM$'s length
+create ADDR-BUF 16 allot                \ an address's bytes, network order
 $40 constant SOFT-LIMIT                 \ the descriptor limit the starved start sets
 0 constant F-DUPFD                      \ the same number on Linux and macOS
 SOFT-LIMIT TYPED-BUFFER FILLER n
@@ -206,6 +223,7 @@ TYPED-VARIABLE HEADER-VEC ^VEC:vector<u8>
 
 TASK:MIN-STACK TASK:TASK SERVER-TASK
 TASK:MIN-STACK TASK:TASK PLAIN-TASK
+TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 
 
 : ROOT$ ( -- str )       ROOT-BUF ROOT-U @ >str ;
@@ -1301,7 +1319,14 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" an explicit proxy routes the handle through the proxy" T-LABEL
-   BODY$ PROXY-BODY$ T$= ;
+   BODY$ PROXY-BODY$ T$=
+   PATH-HELLO$ NAMED-READY {: gated:CURL:handle :}
+   gated CURL:PUBLIC-ONLY! EXPECT-OK
+   gated CURL-TEST:LOOPBACK-ADMIT EXPECT-OK
+   gated BODY-CAP >LEN FETCH
+   gated CURL:CLEANUP
+   s" PUBLIC-ONLY! takes no proxy the environment names" T-LABEL
+   BODY$ HELLO$ T$= ;
 
 
 : LOOPBACK-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
@@ -1823,6 +1848,210 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-CODE @ 35 T=
    LAST-CODE @ CURL:>CODE CURL:LOST? TTRUE
    LAST-CODE @ CURL:>CODE CURL:LOCAL? TFALSE ;
+
+
+\ IPv4 as one number, IPv6 as its top and bottom 64 bits.
+: V4 ( n -- str ) ADDR-BUF BE:U32! ADDR-BUF 4 >str ;
+
+: V6 ( n n -- str ) {: hi:n lo:n :}
+   hi ADDR-BUF BE:U64!  lo ADDR-BUF 8 + BE:U64!
+   ADDR-BUF 16 >str ;
+
+: V4-REFUSED ( n -- ) V4 CURL:PUBLIC-ADDRESS? TFALSE ;
+: V4-ADMITTED ( n -- ) V4 CURL:PUBLIC-ADDRESS? TTRUE ;
+: V6-REFUSED ( n n -- ) V6 CURL:PUBLIC-ADDRESS? TFALSE ;
+: V6-ADMITTED ( n n -- ) V6 CURL:PUBLIC-ADDRESS? TTRUE ;
+
+
+\ Each range's first and last address.
+: V4-LOCAL ( -- )
+   $00000000 V4-REFUSED  $00FFFFFF V4-REFUSED   \ 0/8
+   $0A000000 V4-REFUSED  $0AFFFFFF V4-REFUSED   \ 10/8
+   $64400000 V4-REFUSED  $647FFFFF V4-REFUSED   \ 100.64/10
+   $7F000000 V4-REFUSED  $7FFFFFFF V4-REFUSED   \ 127/8
+   $A9FE0000 V4-REFUSED  $A9FEFFFF V4-REFUSED   \ 169.254/16
+   $AC100000 V4-REFUSED  $AC1FFFFF V4-REFUSED   \ 172.16/12
+   $C0A80000 V4-REFUSED  $C0A8FFFF V4-REFUSED ; \ 192.168/16
+
+
+: V4-SET-ASIDE ( -- )
+   $C0000000 V4-REFUSED  $C00000FF V4-REFUSED   \ 192.0.0/24
+   $C0000200 V4-REFUSED  $C00002FF V4-REFUSED   \ 192.0.2/24
+   $C0586300 V4-REFUSED  $C05863FF V4-REFUSED   \ 192.88.99/24
+   $C6120000 V4-REFUSED  $C613FFFF V4-REFUSED   \ 198.18/15
+   $C6336400 V4-REFUSED  $C63364FF V4-REFUSED   \ 198.51.100/24
+   $CB007100 V4-REFUSED  $CB0071FF V4-REFUSED   \ 203.0.113/24
+   $E0000000 V4-REFUSED  $EFFFFFFF V4-REFUSED   \ 224/4
+   $F0000000 V4-REFUSED  $FFFFFFFF V4-REFUSED ; \ 240/4, broadcast
+
+
+\ The address on each side of every range, in order.
+: V4-BESIDE ( -- )
+   $01000000 V4-ADMITTED  $09FFFFFF V4-ADMITTED  $0B000000 V4-ADMITTED
+   $643FFFFF V4-ADMITTED  $64800000 V4-ADMITTED  $7EFFFFFF V4-ADMITTED
+   $80000000 V4-ADMITTED  $A9FDFFFF V4-ADMITTED  $A9FF0000 V4-ADMITTED
+   $AC0FFFFF V4-ADMITTED  $AC200000 V4-ADMITTED  $BFFFFFFF V4-ADMITTED
+   $C0000100 V4-ADMITTED  $C00001FF V4-ADMITTED  $C0000300 V4-ADMITTED
+   $C05862FF V4-ADMITTED  $C0586400 V4-ADMITTED  $C0A7FFFF V4-ADMITTED
+   $C0A90000 V4-ADMITTED  $C611FFFF V4-ADMITTED  $C6140000 V4-ADMITTED
+   $C63363FF V4-ADMITTED  $C6336500 V4-ADMITTED  $CB0070FF V4-ADMITTED
+   $CB007200 V4-ADMITTED  $DFFFFFFF V4-ADMITTED ;
+
+
+\ Ranges outside 2000::/3, and the address on each side of 2000::/3.
+: V6-OUTSIDE ( -- )
+   0 0 V6-REFUSED  0 1 V6-REFUSED  $00FFFFFFFFFFFFFF -1 V6-REFUSED
+   $0100000000000000 0 V6-REFUSED  $0100000000000000 -1 V6-REFUSED
+   $0064FF9B00010000 0 V6-REFUSED  $0064FF9B0001FFFF -1 V6-REFUSED
+   $1FFFFFFFFFFFFFFF -1 V6-REFUSED  $4000000000000000 0 V6-REFUSED
+   $5F00000000000000 0 V6-REFUSED  $5F00FFFFFFFFFFFF -1 V6-REFUSED
+   $FC00000000000000 0 V6-REFUSED  $FDFFFFFFFFFFFFFF -1 V6-REFUSED
+   $FE80000000000000 0 V6-REFUSED  $FEBFFFFFFFFFFFFF -1 V6-REFUSED
+   $FEC0000000000000 0 V6-REFUSED  $FEFFFFFFFFFFFFFF -1 V6-REFUSED
+   $FF00000000000000 0 V6-REFUSED  -1 -1 V6-REFUSED ;
+
+
+\ Ranges inside 2000::/3: 2001::/23 with Teredo's 2001::/32 and the
+\ address past Teredo, 2001:db8::/32, 2002::/16 and 3fff::/20.
+: V6-SET-ASIDE ( -- )
+   $2001000000000000 0 V6-REFUSED  $200101FFFFFFFFFF -1 V6-REFUSED
+   $20010000FFFFFFFF -1 V6-REFUSED  $2001000100000000 0 V6-REFUSED
+   $20010DB800000000 0 V6-REFUSED  $20010DB8FFFFFFFF -1 V6-REFUSED
+   $2002000000000000 0 V6-REFUSED  $2002FFFFFFFFFFFF -1 V6-REFUSED
+   $3FFF000000000000 0 V6-REFUSED  $3FFF0FFFFFFFFFFF -1 V6-REFUSED ;
+
+
+\ 2000::/3's first and last address, the address on each side of the
+\ ranges inside it, and one public address.
+: V6-BESIDE ( -- )
+   $2000000000000000 0 V6-ADMITTED  $3FFFFFFFFFFFFFFF -1 V6-ADMITTED
+   $2000FFFFFFFFFFFF -1 V6-ADMITTED  $2001020000000000 0 V6-ADMITTED
+   $20010DB7FFFFFFFF -1 V6-ADMITTED  $20010DB900000000 0 V6-ADMITTED
+   $2001FFFFFFFFFFFF -1 V6-ADMITTED  $2003000000000000 0 V6-ADMITTED
+   $3FFEFFFFFFFFFFFF -1 V6-ADMITTED  $3FFF100000000000 0 V6-ADMITTED
+   $2606470000000000 $1111 V6-ADMITTED ;
+
+
+\ ::ffff:0:0/96 mapped: its first and last address, those on each side,
+\ and over a private and a public IPv4 address.
+: V6-MAPPED ( -- )
+   0 $0000FFFF00000000 V6-REFUSED  0 $0000FFFFFFFFFFFF V6-REFUSED
+   0 $0000FFFE08080808 V6-REFUSED  0 $0001000008080808 V6-REFUSED
+   0 $0000FFFF0A000001 V6-REFUSED  0 $0000FFFF7F000001 V6-REFUSED
+   0 $0000FFFF08080808 V6-ADMITTED ;
+
+
+\ 64:ff9b::/96 NAT64 the same way, and ::a.b.c.d, which carries no address.
+: V6-NAT64 ( -- )
+   $0064FF9B00000000 0 V6-REFUSED  $0064FF9B00000000 $FFFFFFFF V6-REFUSED
+   $0064FF9AFFFFFFFF -1 V6-REFUSED
+   $0064FF9B00000000 $0000000108080808 V6-REFUSED
+   $0064FF9B00000000 $0A000001 V6-REFUSED
+   $0064FF9B00000000 $C0A80101 V6-REFUSED
+   $0064FF9B00000000 $08080808 V6-ADMITTED
+   0 $0A000001 V6-REFUSED  0 $08080808 V6-REFUSED ;
+
+
+: TEST-PUBLIC-ADDRESS ( -- )
+   s" no address of an IPv4 range that is not public is public" T-LABEL
+   V4-LOCAL V4-SET-ASIDE
+   s" the IPv4 addresses beside each range are public" T-LABEL
+   V4-BESIDE
+   s" no IPv6 address outside 2000::/3 is public" T-LABEL
+   V6-OUTSIDE
+   s" no address of a range set aside inside 2000::/3 is public" T-LABEL
+   V6-SET-ASIDE
+   s" the rest of 2000::/3 is public" T-LABEL
+   V6-BESIDE
+   s" a mapped address is as public as its IPv4 address" T-LABEL
+   V6-MAPPED
+   s" a NAT64 address is as public as its IPv4 address" T-LABEL
+   V6-NAT64
+   s" bytes of neither address length are not public" T-LABEL
+   s" " CURL:PUBLIC-ADDRESS? TFALSE
+   s" abcde" CURL:PUBLIC-ADDRESS? TFALSE ;
+
+
+: PUBLIC-READY ( str -- CURL:handle ) {: url:str :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject url CURL:URL! EXPECT-OK
+   subject CURL:PUBLIC-ONLY! EXPECT-OK
+   subject ;
+
+
+: PUBLIC-FETCH ( str -- ) PUBLIC-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP ;
+
+
+: GATE-URL ( str -- str ) {: host:str :}
+   SB-RESET
+   s" https://" SB-APPEND  host SB-APPEND  s" :" SB-APPEND
+   PLAIN-PORT @ FMT:SB-U  s" /" SB-APPEND
+   SB$ ;
+
+
+: REFUSED-AS-NOT-PUBLIC ( -- )
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ CURL:NOT-PUBLIC CURL:CODE>N T=
+   UNTOUCHED? TTRUE ;
+
+
+\ The plain peer answers the first connection it accepts; this one sends
+\ nothing, so a peer still waiting ends.
+: GATE-WAKE ( -- )
+   LOOPBACK TCP4:ADDRESS PLAIN-PORT @ TCP4:PORT TCP4:CONNECT
+   MATCH TCP4:connect-result
+      connected OF TCP4:CLOSE PEER-STATUS ENDOF
+      failed OF drop ENDOF
+   ;MATCH ;
+
+
+\ The plain peer listens on the loopback port: a connection to it would end
+\ as CURLE_SSL_CONNECT_ERROR, and only the check answers NOT-PUBLIC.
+: PUBLIC-LOOPBACK ( -- )
+   s" a listener for the plain peer opens on loopback again" T-LABEL
+   PLAIN-LISTENER PLAIN-PORT LISTEN-LOOPBACK TTRUE
+   ['] PLAIN-WORK GATE-TASK TASK:ACTIVATE
+   s" 127.0.0.1" GATE-URL PUBLIC-FETCH
+   s" PUBLIC-ONLY! refuses a loopback address before it connects" T-LABEL
+   REFUSED-AS-NOT-PUBLIC
+   s" localhost" GATE-URL PUBLIC-FETCH
+   s" PUBLIC-ONLY! refuses a name that resolves to loopback" T-LABEL
+   REFUSED-AS-NOT-PUBLIC
+   s" [::1]" GATE-URL PUBLIC-FETCH
+   s" PUBLIC-ONLY! refuses the IPv6 loopback address" T-LABEL
+   REFUSED-AS-NOT-PUBLIC
+   GATE-WAKE
+   GATE-TASK AWAIT-END GATE-TASK TASK:KILL ;
+
+
+\ FOLLOW! before PUBLIC-ONLY! asks for the redirect PUBLIC-ONLY! turns off.
+: PUBLIC-REDIRECT ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject PATH-REDIRECT$ URL-FOR CURL:URL! EXPECT-OK
+   subject true CURL:FOLLOW! EXPECT-OK
+   subject CURL:PUBLIC-ONLY! EXPECT-OK
+   subject CURL-TEST:LOOPBACK-ADMIT EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" PUBLIC-ONLY! follows no redirect" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 302 T= ;
+
+
+: TEST-PUBLIC-ONLY ( -- )
+   PATH-HELLO$ URL-FOR PUBLIC-FETCH
+   s" PUBLIC-ONLY! rejects an http:// URL before anything opens" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 1 T=
+   UNTOUCHED? TTRUE
+   PUBLIC-LOOPBACK
+   s" NOT-PUBLIC is neither lost nor local and has its own text" T-LABEL
+   CURL:NOT-PUBLIC CURL:LOST? TFALSE
+   CURL:NOT-PUBLIC CURL:LOCAL? TFALSE
+   CURL:NOT-PUBLIC CURL:ERROR$ s" Address not public" T$=
+   PUBLIC-REDIRECT ;
 
 
 \ A client its ceiling ended can return while the serial server still drains
@@ -2682,6 +2911,29 @@ variable BOUNDED-MOST                    \ the largest memstream length after a 
    RETRY-POST-HITS atomic@ 3 T= ;
 
 
+\ PUBLIC-ONLY!'s POST skips the retry peer's pooled connection for one the check refuses;
+\ with FRESH-CONNECT! undone the pooled one carries it, and libcurl's resend is refused.
+: CASE-PUBLIC-FRESH ( -- )
+   PATH-RETRY$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN MULTI-FETCH
+   s" a third priming GET succeeds before PUBLIC-ONLY!" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   subject CURL:PUBLIC-ONLY! EXPECT-OK
+   subject CURL-TEST:HTTP-ADMIT EXPECT-OK
+   subject FORM$ CURL:BODY! EXPECT-OK
+   subject BODY-CAP >LEN MULTI-FETCH
+   s" PUBLIC-ONLY! sends nothing over a connection the check never saw" T-LABEL
+   REFUSED-AS-NOT-PUBLIC
+   RETRY-POST-HITS atomic@ 3 T=
+   subject false CURL:FRESH-CONNECT! EXPECT-OK
+   subject BODY-CAP >LEN MULTI-FETCH
+   subject CURL:CLEANUP
+   s" with FRESH-CONNECT! undone the pooled connection carries the POST" T-LABEL
+   REFUSED-AS-NOT-PUBLIC
+   RETRY-POST-HITS atomic@ 4 T= ;
+
+
 : PARITY-LIMITS ( -- )
    true LIMIT-CASES ;
 
@@ -3390,6 +3642,17 @@ TIGHT-FILL
    [: VEC-REJECTED ;] VEC-CASE ;
 
 
+\ The loop maps the check's refusal as PERFORM does; nobody listens on the
+\ closed port, so a connection the check let through fails as 7.
+: CASE-PUBLIC-ONLY ( -- )
+   s" https" CLOSED-PORT @ s" /" SCHEME-URL PUBLIC-READY
+   {: subject:CURL:handle :}
+   subject BODY-CAP >LEN MULTI-FETCH
+   subject CURL:CLEANUP
+   s" START and AWAIT answer NOT-PUBLIC for a loopback address" T-LABEL
+   REFUSED-AS-NOT-PUBLIC ;
+
+
 : TEST-MULTI ( -- )
    PATH-HELLO$ GET-READY COLD-HANDLE !
    s" a transfer started before the loop is running is rejected" T-LABEL
@@ -3400,8 +3663,10 @@ TIGHT-FILL
    s" a second LOOP-START is rejected" T-LABEL
    [: CURL:LOOP-START ;] CURL:E-STATE TTHROWSQ
    PARITY-WHOLE
+   CASE-PUBLIC-ONLY
    CASE-RETRY-DEFAULT
    CASE-RETRY-FRESH
+   CASE-PUBLIC-FRESH
    PARITY-LIMITS
    CASE-STREAM-RESTART
    CASE-STREAM-TIMEOUT-RESTART
@@ -3454,7 +3719,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   128 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   132 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -3468,6 +3733,10 @@ TIGHT-FILL
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" HTTPS to a public endpoint succeeds over the system CA bundle" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   s" https://example.com/" PUBLIC-FETCH
+   s" PUBLIC-ONLY! lets a public address through" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T= ;
 
@@ -3591,6 +3860,8 @@ public
    TEST-REJECTED
    TEST-MALFORMED
    TEST-TLS-PLAIN
+   TEST-PUBLIC-ADDRESS
+   TEST-PUBLIC-ONLY
    TEST-LOW-SPEED
    TEST-NO-URL
    TEST-FILE-SCHEME
