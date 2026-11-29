@@ -44,6 +44,18 @@ private
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[3]'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED ;
 
+\ The store's description with its base source alone.
+: BASE-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[8]'))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
+\ The store's description with its keyed fact source alone.
+: FACT-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]'))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
 \ The store's description with two parts within `thing`: `machine`, which
 \ edge's subjects hold, and `tool`, which its objects hold.
 : NESTED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
@@ -222,14 +234,56 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    [: NESTED-IN $ s" sparql_test.node" STR:CONTAINS? TFALSE ;]
    ARENA:WITH ;
 
-: KEYED-IN ( str str ^ARENA:arena -- )
-   {: q:str w:str a:^ :}
-   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+: KEYED-ON ( str str ^VEC:vector<u8> ^ARENA:arena -- )
+   {: q:str w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
    sql $ s" = ANY(E'" STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
+: KEYED-IN ( str str ^ARENA:arena -- )
+   {: a:^ :} s" 1048576" a STORE a KEYED-ON ;
+
 \ The query answers the expected document, matching a key column.
 : KEYED ( str str -- ) [: KEYED-IN ;] ARENA:WITH ;
+
+: FACT-KEYED-IN ( str str ^ARENA:arena -- )
+   {: a:^ :} a FACT-STORE a KEYED-ON ;
+
+\ On FACT-STORE the query answers the expected document, matching a key
+\ column.
+: FACT-KEYED ( str str -- ) [: FACT-KEYED-IN ;] ARENA:WITH ;
+
+: BASE-KEYED-IN ( str str ^ARENA:arena -- )
+   {: a:^ :} a BASE-STORE a KEYED-ON ;
+
+\ On BASE-STORE the query answers the expected document, matching a key
+\ column.
+: BASE-KEYED ( str str -- ) [: BASE-KEYED-IN ;] ARENA:WITH ;
+
+\ The statement names a HAVING and no key past it, and the document is w.
+: UNKEYED-HAVING ( ^VEC:vector<u8> ^VEC:vector<u8> str str ^ARENA:arena -- )
+   {: sql:^ doc:^ key:str w:str a:^ :}
+   sql $ s"  HAVING " STR:FIND-SUB MATCH option
+      none OF sql $ STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: at:n :}
+   at sql $ STR:LEN < TTRUE
+   sql $ STR:DATA at + sql $ STR:LEN at - >str key STR:CONTAINS? TFALSE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+: FACT-HAVING-IN ( str str str ^ARENA:arena -- )
+   {: q:str key:str w:str a:^ :}
+   q a FACT-STORE a ANSWER-ON key w a UNKEYED-HAVING ;
+
+\ UNKEYED-HAVING of the query on FACT-STORE.
+: FACT-HAVING ( str str str -- ) [: FACT-HAVING-IN ;] ARENA:WITH ;
+
+: BASE-HAVING-IN ( str str str ^ARENA:arena -- )
+   {: q:str key:str w:str a:^ :}
+   q a BASE-STORE a ANSWER-ON key w a UNKEYED-HAVING ;
+
+\ UNKEYED-HAVING of the query on BASE-STORE.
+: BASE-HAVING ( str str str -- ) [: BASE-HAVING-IN ;] ARENA:WITH ;
 
 : TIMES-ON ( str str n str ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:str t:str n:n w:str store:^ a:^ :}
@@ -704,15 +758,42 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SAP-BASED ( -- str )
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}},{'s':{'type':'uri','value':'urn:test:46'}}]}}" ;
 
-\ A listed plain string matches through its key column, written either
-\ way; an unlisted string or a language-tagged one reads no branch of the
-\ keyed source.
+\ A listed plain string matches its key column, as written or by a base-only
+\ FILTER; unlisted or tagged reads no branch, a HAVING on grouped ?b no key.
 : STRING-KEYS ( -- )
    s" SELECT ?s WHERE { ?s t:85 'sap' }" SAP-BASED KEYED
    s" SELECT ?s WHERE { ?s t:85 'sap'^^<http://www.w3.org/2001/XMLSchema#string> }"
    SAP-BASED KEYED
+   s" SELECT ?s WHERE { ?s t:85 ?b FILTER(?b = 'sap') }" SAP-BASED BASE-KEYED
+   s" SELECT ?s WHERE { ?s t:85 ?b FILTER(?b IN ('sap', 'mrp')) }" SAP-BASED
+   BASE-KEYED
    s" SELECT ?l WHERE { ?l t:85 'mrp' }" s" sparql_test.base" DEAD
-   s" SELECT ?l WHERE { ?l t:85 'sap'@en }" s" sparql_test.base" DEAD ;
+   s" SELECT ?l WHERE { ?l t:85 'sap'@en }" s" sparql_test.base" DEAD
+   s" SELECT ?b (COUNT(*) AS ?n) WHERE { ?s t:85 ?b } GROUP BY ?b HAVING(?b = 'sap')"
+   s" bid"
+   s" {'head':{'vars':['b','n']},'results':{'bindings':[{'b':{'type':'literal','value':'sap'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   BASE-HAVING ;
+
+\ t:70's triples, the only ones of t:70 or t:72.
+: FACTS-70 ( -- str )
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}}]}}" ;
+
+\ A FILTER fixing a keyed slot's variable, an IN list in one, matches its key
+\ column; an unlisted IRI no row; a HAVING on grouped ?p, or the union, no key.
+: FIXED-KEYS ( -- )
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:72)) }"
+   FACTS-70 FACT-KEYED
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p = t:70) }"
+   FACTS-70 FACT-KEYED
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(sameTerm(?p, t:70)) }"
+   FACTS-70 FACT-KEYED
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:99)) }"
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[]}}"
+   FACT-KEYED
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p = t:70)"
+   s" pid"
+   s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   FACT-HAVING ;
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
@@ -2542,7 +2623,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS STRING-KEYS
-   UNSCOPED-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   FIXED-KEYS UNSCOPED-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS WIDE FORMS

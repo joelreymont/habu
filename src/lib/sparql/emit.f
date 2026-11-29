@@ -155,7 +155,9 @@
 \ that is `=` of a natively bound variable and an IRI or a plain or
 \ language-tagged string, either way round, IN a list of only those, or
 \ sameTerm of it and any constant also adds the native equality it
-\ implies; the test stays and decides.
+\ implies. A keyed native binding's implied equality with an IRI or a
+\ plain string is its key match, one for an IN list, which a lowered `=`
+\ or IN of it adds too. The test stays and decides.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -314,6 +316,8 @@ STRUCTURE binding DERIVE addr
    FIELD term str  \ a KNOWN term's text
    FIELD always bool
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
+   FIELD key ^key  \ sql's slot's key, else NULL-PTR
+   FIELD alias str  \ the FROM item key is read under, empty with no key
 ;STRUCTURE
 
 \ A scope's layer of bindings over the one under it, NULL-PTR outermost; a
@@ -1105,12 +1109,16 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan :}
    plan plan NEW-SQL plan NEW-CLAUSE plan 0 NEW-BINDINGS RELATION-OF ;
 
-\ b binds var in the shape to sql and the term, always.
+\ b reads no slot's key.
+: UNKEYED ( ^binding -- )
+   {: b:^ :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS ! ;
+
+\ b binds var in the shape to sql and the term, always, through no key.
 : SET-BINDING ( ^binding n n ^rel str -- )
    {: b:^ var:n shape:n sql:^ term:str :}
    var b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! ;
+   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -1256,9 +1264,10 @@ defer EXISTS-SQL ( ^plan n -- )
 : COPY-BINDING ( ^binding ^VEC:vector<binding> -- )
    {: b:^ list:^ :}
    list b BINDING-VAR @ b BINDING-SHAPE @ b BINDING-SQL @
-   b BINDING-TERM @ BIND
-   b BINDING-ALWAYS @ list LAST BINDING-ALWAYS !
-   b BINDING-SPREAD @ list LAST BINDING-SPREAD ! ;
+   b BINDING-TERM @ BIND list LAST {: c:^ :}
+   b BINDING-ALWAYS @ c BINDING-ALWAYS !
+   b BINDING-SPREAD @ c BINDING-SPREAD !
+   b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS ! ;
 
 : COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan scope:^ :}
@@ -1360,17 +1369,19 @@ defer EXISTS-SQL ( ^plan n -- )
    v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL
    plan where v +CONDITION false ;
 
+\ s takes o's sql and what describes it.
 : TAKE ( ^binding ^binding -- )
    {: s:^ o:^ :}
    o BINDING-SHAPE @ s BINDING-SHAPE !
    o BINDING-SQL @ s BINDING-SQL !
    o BINDING-SPREAD @ s BINDING-SPREAD !
-   o BINDING-TERM @ s BINDING-TERM ! ;
+   o BINDING-TERM @ s BINDING-TERM !
+   o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS ! ;
 
-\ b reads sql, which its spread does not describe.
+\ b reads sql, which its spread and key do not describe.
 : SET-SQL ( ^rel ^binding -- )
    {: sql:^ b:^ :}
-   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! ;
+   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
 
 \ s becomes the first bound of maybe bindings s and o: native where their
 \ shapes share a root, of the root where they differ, else a term.
@@ -2011,25 +2022,28 @@ STRUCTURE pruning DERIVE addr
       it ITEM-MODE @ 0= it LIVE-COUNT 0= and if true unloop exit then
    loop false ;
 
-\ Binds a slot's occurrence of var into occs and meets it in where with
-\ the substitution's binding of var; one bound always keeps it out of occs.
-\ null: the slot's column may hold NULL, so where tests it unless the
-\ meeting is a strict `=` or reads the substitution's column.
-: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread bool
-      ^clause -- )
-   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ null:bool where:^ :}
+\ b's sql reads spread sp, or the slot keyed by k under alias.
+: DESCRIBED ( ^binding ^spread ^key str -- )
+   {: b:^ sp:^ k:^ alias:str :}
+   sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS ! ;
+
+\ Binds var into occs (spread sp, key k as al, NULL-PTR none), alone where the
+\ substitution binds it always, and meets that; nl: the column may hold NULL.
+: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str
+      bool ^clause -- )
+   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str nl:bool w:^ :}
    plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    o NULL-PTR = if
-      occs var shape sql t BIND sp occs LAST BINDING-SPREAD !
-      null if plan where sql +NEED then exit
+      occs var shape sql t BIND occs LAST sp k al DESCRIBED
+      nl if plan w sql +NEED then exit
    then
    o BINDING-ALWAYS @ if
       plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
    else occs var shape sql t BIND occs LAST then {: b:^ :}
-   sp b BINDING-SPREAD !
-   plan b o where +MEETS 0= null and
+   b sp k al DESCRIBED
+   plan b o w +MEETS 0= nl and
    plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
-   if plan where sql +NEED then ;
+   if plan w sql +NEED then ;
 
 \ Adds to where that b meets the substitution's binding of its variable.
 : +OUTER ( ^plan ^binding ^clause -- )
@@ -2180,16 +2194,25 @@ STRUCTURE pruning DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ A variable's occurrence of the slot under alias to occs; a constant a
-\ column holds, to where.
+\ The column slot's key, NULL-PTR for none.
+: KEY-OF ( slot -- ^key )
+   SLOT-KEY MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ A variable's occurrence of the slot under alias to occs, through the
+\ slot's key when it has one; a constant a column holds, to where.
 : +SLOT ( ^plan n slot str ^VEC:vector<binding> ^clause -- )
    {: plan node:n sl alias:str occs:^ where:^ :}
    sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
       plan sl alias SLOT-SQL {: sql:^ :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
-      plan occs plan node VAR shape sql t NULL-PTR null where OCCUR
-      exit
+      sl KEY-OF {: k:^ :}
+      k NULL-PTR = if s" " else alias then {: al:str :}
+      plan occs plan node VAR shape sql t NULL-PTR k al null where
+      OCCUR exit
    then
    shape -1 > if plan node sl alias where +HELD-CONSTANT then ;
 
@@ -2295,7 +2318,8 @@ STRUCTURE pruning DERIVE addr
          k sp SPREAD-SLOT !
          alias sp SPREAD-ALIAS ! sp
       then {: sp:^ :}
-      plan occs plan node VAR form sql s" " sp false where OCCUR
+      plan occs plan node VAR form sql s" " sp NULL-PTR s" " false where
+      OCCUR
    then
    plan node recs k alias where +ANY-COLUMN ;
 
@@ -3530,52 +3554,115 @@ STRUCTURE pruning DERIVE addr
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
-\ The condition that native binding k is constant c.
+\ Whether native binding k holds constant c through its key: c has a key
+\ name (KEY-NAME) and k's shape holds it.
+: KEY-FITS? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   k BINDING-KEY @ NULL-PTR = if false exit then
+   plan TREE c KEY-NAME nip 0= if false exit then
+   plan k BINDING-SHAPE @ plan c NODE-KNOWN HOLDS? ;
+
+\ The condition that native binding k is constant c: where KEY-FITS?,
+\ its key match, which the store makes the same; else SAME-SQL's.
 : FIXED-SQL ( ^plan ^binding n -- ^rel )
    {: plan k:^ c:n :}
+   plan k c KEY-FITS? if
+      plan NEW-SQL {: v:^ :}
+      plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop v exit
+   then
    plan k plan c CONSTANT-VALUE SAME-SQL ;
 
-\ Adds that variable e is constant c, when they are such and e native.
-: +FIXED ( ^plan n n ^clause -- )
-   {: plan e:n c:n where:^ :}
+\ Whether c has a key name or is a term k's shape does not hold: a member
+\ of an IN list keyed binding k matches through its keys.
+: KEYABLE? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   plan TREE c KEY-NAME nip if true exit then
+   plan k BINDING-SHAPE @ plan c NODE-KNOWN HOLDS? 0= ;
+
+\ Whether binding k has a key and each member of the list is KEYABLE?.
+: KEYED-LIST? ( ^plan ^binding n -- bool )
+   {: plan k:^ list:n :}
+   k BINDING-KEY @ NULL-PTR = if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan k plan TREE each NODE-A@ KEYABLE? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
+\ Appends constant c's keys in keyed binding k's set, `{}` where
+\ KEY-FITS? fails.
+: +KEYS-OF ( ^plan ^binding n ^rel -- )
+   {: plan k:^ c:n v:^ :}
+   k BINDING-KEY @ {: key:^ :}
+   plan k c KEY-FITS? if plan c key v +KEY-ARRAY exit then
+   v s" E'{}'::" +SQL v plan key KEY-SET@ KEY-SET-TYPE @ +SQL ;
+
+\ Appends that keyed binding k is a member of the list, one key match
+\ over every member's keys, `<alias>.<col> = ANY(<keys> || ...)`.
+: +KEYED-IN ( ^plan ^binding n ^rel -- )
+   {: plan k:^ list:n v:^ :}
+   v k BINDING-KEY @ k BINDING-ALIAS @ +KEY-COL v s"  = ANY(" +SQL
+   list begin dup 0<> while
+      {: each:n :}
+      each list <> if v s"  || " +SQL then
+      plan k plan TREE each NODE-A@ v +KEYS-OF
+      plan TREE each NODE-B@
+   repeat drop v s" )" +SQL ;
+
+\ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
+: +FIXED-OR ( ^plan ^binding n ^rel -- )
+   {: plan k:^ list:n v:^ :}
+   v s" (" +SQL
+   list begin dup 0<> while
+      {: each:n :}
+      each list <> if v s"  OR " +SQL then
+      v plan k plan TREE each NODE-A@ FIXED-SQL +REL
+      plan TREE each NODE-B@
+   repeat drop v s" )" +SQL ;
+
+\ Adds that variable e is constant c, when they are such and e native;
+\ where keyed is set, only as the key match KEY-FITS? allows.
+: +FIXED ( ^plan n n bool ^clause -- )
+   {: plan e:n c:n keyed:bool where:^ :}
    plan TREE c CONSTANT? 0= if exit then
    plan e NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
+   keyed plan k c KEY-FITS? 0= and if exit then
    plan where plan k c FIXED-SQL k BINDING-SQL @ NULL-PTR +STRICT ;
 
-: +FIXED-EITHER ( ^plan n n ^clause -- )
-   {: plan a:n b:n where:^ :}
-   plan a b where +FIXED plan b a where +FIXED ;
+: +FIXED-EITHER ( ^plan n n bool ^clause -- )
+   {: plan a:n b:n keyed:bool where:^ :}
+   plan a b keyed where +FIXED plan b a keyed where +FIXED ;
 
+\ A lowered comparison (PAIR-CLASS) is its own native equality, so it
+\ adds only a key match.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
-   plan e PAIR-CLASS 0<> if exit then
    plan TREE e NODE-A@ {: a:n :} plan TREE e NODE-B@ {: b:n :}
    plan a UNTYPED? plan b UNTYPED? or 0= if exit then
-   plan a b where +FIXED-EITHER ;
+   plan a b plan e PAIR-CLASS 0<> where +FIXED-EITHER ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
    {: plan call:n where:^ :}
    plan TREE {: state :}
    state call NODE-A@ {: list:n :}
    plan state list NODE-A@ state state list NODE-B@ NODE-A@
-      where +FIXED-EITHER ;
+      false where +FIXED-EITHER ;
 
+\ Adds that native a of `a IN (list)` is one of its UNTYPED? constants: a key
+\ match where KEYED-LIST?, else, unless IN-CLASS lowers it, FIXED-SQL ORed.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
-   plan e IN-CLASS 0<> if exit then
    plan TREE {: state :}
    state e NODE-B@ {: list:n :}
    plan list ALL-UNTYPED? 0= if exit then
    plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
-   plan NEW-SQL {: v:^ :} v s" (" +SQL
-   list begin dup 0<> while
-      {: each:n :}
-      each list <> if v s"  OR " +SQL then
-      v plan k state each NODE-A@ FIXED-SQL +REL
-      state each NODE-B@
-   repeat drop v s" )" +SQL
+   plan k list KEYED-LIST? {: keyed:bool :}
+   keyed 0= plan e IN-CLASS 0<> and if exit then
+   plan NEW-SQL {: v:^ :}
+   keyed if plan k list v +KEYED-IN
+   else plan k list v +FIXED-OR then
    plan where v k BINDING-SQL @ NULL-PTR +STRICT ;
 
 \ Adds the native equalities the test's conjuncts imply.
@@ -6772,7 +6859,7 @@ ENUM fold-on unlinked end ;ENUM
    r RELATION-BINDINGS @ {: bs:^ :}
    bs plan e VAR FIND-VAR {: k:n :}
    k 0< gs plan e VAR FIND-VAR -1 > or if exit then
-   bs k VEC:AT gs COPY-BINDING ;
+   bs k VEC:AT gs COPY-BINDING gs LAST UNKEYED ;
 
 : GROUP-KEYS ( ^plan n ^relation ^relation ^rel bool -- )
    {: plan exprs:n r:^ g:^ keys:^ concat:bool :}
