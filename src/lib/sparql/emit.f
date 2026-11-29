@@ -67,28 +67,30 @@
 \ table of the bindings so far: each solution then evaluates a building
 \ call once, which its share of the byte limit counts on. Each of the
 \ group's FILTERs whose every variable, an EXISTS's included, those
-\ bindings bind always holds in that table, which no condition outside
-\ it reaches: there it keeps the same rows, and such a
-\ variable keeps its value through the items after. A VALUES is a joined
-\ derived table of its data block's terms. The joined items up to the next
-\ OPTIONAL, MINUS or BIND fold in connected order, next the first written
-\ of those that share a variable with the bindings so far and have a given
-\ end, a derived table having one, else share one, else have a given end,
-\ else of all, as PostgreSQL plans together only join_collapse_limit FROM
-\ items, in written order. A triple read from several description sources
-\ is a union of one branch per source. Where the bindings so far bind
-\ always every variable it shares with them (an arm shows the CTE's value,
-\ where a maybe binding needs the first bound of the two), a branch binds
-\ one of those natively, of its root or through its shape's `in` for a
-\ term (else every arm hashes), no EXISTS around it substitutes a binding,
-\ which a CTE at the WITH cannot read, and it has no given subject or
-\ object, which PostgreSQL pushes into each branch itself, those bindings
-\ become a materialized CTE at the statement's WITH and the union a UNION
-\ ALL of arms: PostgreSQL plans each arm's join itself, an index probe or
-\ a hash, over bindings computed once. An arm joins the CTE to the
-\ branches of one FROM item that meet it alike: each shared variable bound
-\ in all of them to one text in one shape, spread and always, or to a
-\ constant in each, and at least one not to a constant. One branch is
+\ bindings bind always and that calls no RAND, UUID or STRUUID holds in
+\ that table, which no condition outside it reaches: there it keeps the
+\ same rows, and such a variable keeps its value through the items after.
+\ A VALUES is a joined derived table of its data block's terms. The joined
+\ items up to the next OPTIONAL, MINUS or BIND fold in connected order,
+\ next the first written of those that share a variable with the bindings
+\ so far and have a given end, a derived table having one, else share one,
+\ else have a given end, else of all, as PostgreSQL plans together only
+\ join_collapse_limit FROM items, in written order. A triple read from
+\ several description sources is a union of one branch per source. Where
+\ the bindings so far bind always every variable it shares with them (an
+\ arm shows the CTE's value, where a maybe binding needs the first bound
+\ of the two), a branch binds one of those natively, of its root or
+\ through its shape's `in` for a term (else every arm hashes), no EXISTS
+\ around it substitutes a binding, which a CTE at the WITH cannot read,
+\ and it has no given subject or object, which PostgreSQL pushes into each
+\ branch itself, those bindings become a materialized CTE at the
+\ statement's WITH and the union a UNION ALL of arms: PostgreSQL plans
+\ each arm's join itself, an index probe or a hash, over bindings computed
+\ once. The CTE's rows carry each pending FILTER whose variables they bind
+\ always and that calls no RAND, UUID or STRUUID. An arm joins the CTE to
+\ the branches of one FROM item that meet it alike: each shared variable
+\ bound in all of them to one text in one shape, spread and always, or to
+\ a constant in each, and at least one not to a constant. One branch is
 \ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its
 \ WHERE and meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>,
 \ <columns>), ...) AS x(ok, ...) WHERE <meet> AND x.ok`, a row per branch,
@@ -573,6 +575,9 @@ defer EXISTS-SQL ( ^plan n -- )
 \ Valid until the next push.
 : TOP-LEVEL ( ^plan -- ^level )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
+
+\ The folding group's pending FILTERs, which FOLD-ALL is given.
+: GROUP-FILTERS ( ^plan -- ^VEC:vector<n> ) TOP-LEVEL LEVEL-FILTERS @ ;
 
 \ A record made here is read only until the word that asked for it
 \ returns; that word, or one around it, cuts the work arena back.
@@ -4727,13 +4732,58 @@ STRUCTURE pruning DERIVE addr
    plan where v +CONDITION
    plan from where scope RELATION-OF ;
 
+\ The variable node n is, -1 for another node or a name no pattern has.
+: FOUND-VAR ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE node VARIABLE? 0= if -1 exit then
+   plan plan node VAR-NAME plan PLAN-FRAME @ FIND-VAR-ID ;
+
+\ Whether the node is a variable r binds always.
+: BOUND? ( ^plan ^relation n -- bool )
+   {: plan r:^ node:n :}
+   plan node FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   r RELATION-BINDINGS @ var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   r RELATION-BINDINGS @ k VEC:AT BINDING-ALWAYS @ ;
+
+\ Whether each variable at or below node n is one r binds always.
+: ALL-BOUND? ( ^plan ^relation n -- bool )
+   {: plan r:^ top:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node VARIABLE? if
+         plan r node BOUND? 0= if false exit then
+      then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan r one RECURSE 0= if false exit then
+      plan r two RECURSE 0= if false exit then
+      plan r three RECURSE 0= if false exit then
+      next
+   repeat drop true ;
+
+\ Applies to r's WHERE each of the filters whose variables r binds
+\ always and that calls no RAND, UUID or STRUUID; keeps the others.
+: +EARLY-FILTERS ( ^plan ^relation ^VEC:vector<n> -- )
+   {: plan r:^ filters:^ :}
+   plan TREE {: state :}
+   0 filters VEC:COUNT 0 ?do
+      filters i VEC:AT @ {: f:n :}
+      state f NODE-A@ {: x:n :}
+      state x VOLATILE? 0= plan r x ALL-BOUND? and if
+         plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +FILTER
+      else f over filters swap VEC:AT ! 1+ then
+   loop filters swap VEC:RESIZE ;
+
 \ LeftJoin of a union, branch by branch: r becomes `(WITH c AS
 \ MATERIALIZED (r, numbered rn), m AS MATERIALIZED (<each branch joined to
 \ c, with c's rn>) <m's rows> UNION ALL <c's UNMET rows>)`. A branch
 \ stays joined to c: as a CTE of its own it would lose c's join pushed
-\ into it.
+\ into it. c's rows carry the group's FILTERs +EARLY-FILTERS takes.
 : BY-BRANCH ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
+   plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT
@@ -4913,6 +4963,7 @@ STRUCTURE pruning DERIVE addr
 \ columns first, less those SETTLED. Cuts the work arena the arms are of.
 : DISTRIBUTE ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
+   plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan r HOIST {: name:str :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -5049,21 +5100,6 @@ STRUCTURE pruning DERIVE addr
    plan TREE e AGGREGATE-CALL? 0= if -1 exit then
    plan e plan e EXPRESSION-HASH HASHED-AGGREGATE ;
 
-\ The variable node n is, -1 for another node or a name no pattern has.
-: FOUND-VAR ( ^plan n -- n )
-   {: plan node:n :}
-   plan TREE node VARIABLE? 0= if -1 exit then
-   plan plan node VAR-NAME plan PLAN-FRAME @ FIND-VAR-ID ;
-
-\ Whether the node is a variable r binds always.
-: BOUND? ( ^plan ^relation n -- bool )
-   {: plan r:^ node:n :}
-   plan node FOUND-VAR {: var:n :}
-   var 0< if false exit then
-   r RELATION-BINDINGS @ var FIND-VAR {: k:n :}
-   k 0< if false exit then
-   r RELATION-BINDINGS @ k VEC:AT BINDING-ALWAYS @ ;
-
 \ Whether shape k may hold a blank node: it holds any term.
 : BLANKS? ( ^plan n -- bool )
    SHAPE@ SHAPE-HOLDS @ MATCH holds
@@ -5188,33 +5224,6 @@ STRUCTURE pruning DERIVE addr
    kept if plan r DROP-DEAD then
    work mark ARENA:CUT
    kept if plan r var x it NULL-PTR = +EVALUATED then kept ;
-
-\ Whether each variable at or below node n is one r binds always.
-: ALL-BOUND? ( ^plan ^relation n -- bool )
-   {: plan r:^ top:n :}
-   plan TREE {: state :}
-   top begin dup 0<> while
-      {: node:n :}
-      state node VARIABLE? if
-         plan r node BOUND? 0= if false exit then
-      then
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan r one RECURSE 0= if false exit then
-      plan r two RECURSE 0= if false exit then
-      plan r three RECURSE 0= if false exit then
-      next
-   repeat drop true ;
-
-\ Applies to r's WHERE each of the filters whose variables r binds
-\ always, and keeps the others in the list.
-: +EARLY-FILTERS ( ^plan ^relation ^VEC:vector<n> -- )
-   {: plan r:^ filters:^ :}
-   0 filters VEC:COUNT 0 ?do
-      filters i VEC:AT @ {: f:n :}
-      plan r plan TREE f NODE-A@ ALL-BOUND? if
-         plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +FILTER
-      else f over filters swap VEC:AT ! 1+ then
-   loop filters swap VEC:RESIZE ;
 
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r, applying the
 \ group's filters it can before an evaluated one.

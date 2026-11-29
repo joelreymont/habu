@@ -322,6 +322,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ past its WITH list: the text before its first `) SELECT `.
 : UNHOISTED ( str str str -- ) [: UNHOISTED-IN ;] ARENA:WITH ;
 
+\ The offset of t in the statement at or after from, else its length.
+: OFFSET ( str str n -- n )
+   {: sql:str t:str from:n :}
+   sql t from STR:FIND-SUB-FROM MATCH option
+      none OF sql STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
+: BETWEEN-IN ( str str str str str ^ARENA:arena -- )
+   {: q:str from:str t:str to:str w:str a:^ :}
+   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+   sql $ from 0 OFFSET {: start:n :}
+   sql $ to start OFFSET {: end:n :}
+   end sql $ STR:LEN < TTRUE
+   sql $ t STR:COUNT-SUB 1 T=
+   sql $ t start OFFSET end < TTRUE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ The query answers w; its statement names t once, past from, before to.
+: BETWEEN ( str str str str str -- ) [: BETWEEN-IN ;] ARENA:WITH ;
+
 : ALIKE-IN ( str str str ^ARENA:arena -- )
    {: q:str r:str w:str a:^ :}
    q s" 1048576" a ANSWER {: qsql:^ qdoc:^ :}
@@ -791,7 +812,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (COUNT(*) AS ?n) WHERE { ?m rdfs:label ?l . ?m ?p ?o }"
    s" (ok, "
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'36','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
-   WITHOUT ;
+   WITHOUT
+   \ The CTE's rows carry the FILTER on the ?l they bind.
+   s" SELECT ?p ?o WHERE { ?s rdfs:label ?l . ?s ?p ?o FILTER(?l IN ('Spindle', 'Bolt')) }"
+   s" WITH " s" sparql.in(" s" ) SELECT "
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Spindle'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:1'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:2'}},{'p':{'type':'uri','value':'urn:test:22'},'o':{'type':'uri','value':'urn:test:4'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   BETWEEN
+   \ The CTE's rows carry no FILTER that calls RAND.
+   s" SELECT ?p ?o WHERE { ?s rdfs:label ?l . ?s ?p ?o FILTER(?l IN ('Spindle', 'Bolt')) FILTER(RAND() < 2) }"
+   s" sparql.rand("
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Spindle'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:1'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:2'}},{'p':{'type':'uri','value':'urn:test:22'},'o':{'type':'uri','value':'urn:test:4'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   UNHOISTED ;
 
 : JOINS ( -- )
    s" SELECT ?l WHERE { ?s rdfs:label ?l . ?s a t:10 }"
@@ -1433,14 +1464,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  BIND(CONCAT(STR(?w)" q VEC:APPEND
    250 1 ?do s" , STR(?w)" q VEC:APPEND loop
    s" ) AS ?x)" q VEC:APPEND ;
-
-\ The offset of t in the statement at or after from, else its length.
-: OFFSET ( str str n -- n )
-   {: sql:str t:str from:n :}
-   sql t from STR:FIND-SUB-FROM MATCH option
-      none OF sql STR:LEN ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH ;
 
 \ `?s t:30 ?w`, a long BIND and the filters, ordered by ?x so the BIND has
 \ a CTE: `?w < 100` is tested inside the BIND's CTE alone; answers the
@@ -2387,6 +2410,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t7.v1 AS v1"
    s" {'head':{'vars':['s','w','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:4'},'w':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Mill'}},{'s':{'type':'uri','value':'urn:test:5'},'l':{'type':'literal','value':'Lathe'}}]}}"
    ALONE
+   \ c's rows carry the FILTER on the ?c they bind.
+   s" SELECT ?s ?w ?m WHERE { ?s t:20 ?c OPTIONAL { { ?s t:30 ?w } UNION { ?c rdfs:label ?m } } FILTER(?c IN (t:1, t:10)) }"
+   s" row_number() OVER ()" s" sparql.in(" s"  AS MATERIALIZED ("
+   s" {'head':{'vars':['s','w','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'},'m':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'m':{'type':'literal','value':'Lathe'}}]}}"
+   BETWEEN
    \ An evaluated BIND's CTE drops ?o, which nothing after it reads.
    s" SELECT ?s ?r WHERE { ?s t:20 ?o BIND(IF(RAND() < 2, 1, 0) AS ?r) }"
    s" WITH c AS MATERIALIZED (SELECT t1.v0 AS v0, (CASE" s" t1.v1 AS v1"
