@@ -68,14 +68,15 @@
 \ and `{"__deferred":...}` navigations are dropped, an expanded navigation's
 \ `{"results":[...]}` is written as its array, and `/Date(ms)/`,
 \ `/Date(ms+mmmm)/` or `/Date(ms-mmmm)/` in a member the type declares
-\ Edm.DateTime or Edm.DateTimeOffset becomes UTC `YYYY-MM-DDThh:mm:ssZ`, `.fff`
-\ before the Z when ms is no whole second, the offset's minutes taken off;
-\ such a member holding anything else but null is rejected. V4: every member
-\ whose name holds `@` is dropped. An expanded record is written by its
+\ Edm.DateTime or Edm.DateTimeOffset becomes UTC `YYYY-MM-DDThh:mm:ssZ` in the
+\ reform calendar (Julian before 1582-10-15, Gregorian from it), as SAP writes
+\ it, `.fff` before the Z when ms is no whole second, the offset's minutes taken
+\ off; such a member holding anything else but null is rejected. V4: every
+\ member whose name holds `@` is dropped. An expanded record is written by its
 \ navigation's target type, and a complex value, or each of a collection of
-\ them, by its complex type; a complex member holding anything else but null
-\ is rejected. A member of a hidden name is dropped at every depth, declared
-\ or not; other members the type does not declare are copied as they stand.
+\ them, by its complex type; a complex member holding anything else but null is
+\ rejected. A member of a hidden name is dropped at every depth, declared or
+\ not; other members the type does not declare are copied as they stand.
 \ A record that is no object is rejected. V2 and V4 bodies of the same
 \ records give the same members; a value both versions write in one JSON form
 \ gives the same bytes.

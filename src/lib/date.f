@@ -9,6 +9,8 @@
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
 \ cannot write; FORMAT-EPOCH-UTC also rejects negative epoch seconds.
+\ FORMAT-REFORM-YMD writes a day in the calendar of the 1582 reform, proleptic
+\ Julian before 1582-10-15 and Gregorian from it, with FORMAT-YMD's rejections.
 \ STORAGE CLASS. CALLER-OWNED: output goes to the caller's buffer; no module state.
 
 require src/lib/error.f
@@ -73,6 +75,9 @@ private
 10 constant DATE-MP-LIMIT
 1460 constant DATE-YOE-LEAP-CORR
 36524 constant DATE-YOE-CENTURY-CORR
+1461 constant DATE-DAYS-JULIAN-CYCLE    \ four Julian years
+1460 constant DATE-JULIAN-LAST-DAY      \ a cycle's last day
+2 constant DATE-JULIAN-SHIFT            \ Julian 0000-03-01 is Gregorian 0000-02-28
 60 constant DATE-SECONDS-MINUTE
 3600 constant DATE-SECONDS-HOUR
 public
@@ -119,6 +124,15 @@ public
    yoe DATE-DAYS-YEAR *  yoe DATE-LEAP-YEARS / +  yoe DATE-CENTURY-YEARS / -  doy + {: doe:n :}
    era DATE-DAYS-ERA * doe + DATE-UNIX-EPOCH-DAY - ;
 
+private
+\ The date of day doy of the year y that starts on March 1.
+: MARCH-DOY>YMD ( n n -- n n n ) {: y:n doy:n :}
+   DATE-MP-DIVISOR doy * DATE-MP-BIAS + DATE-MP-SCALE / {: mp:n :}
+   doy  DATE-MP-SCALE mp * DATE-MP-BIAS + DATE-MP-DIVISOR /  - 1 + {: d:n :}
+   mp DATE-MP-LIMIT < IF mp DATE-MAR-BIAS + ELSE mp DATE-JAN-FEB-BIAS - THEN {: m:n :}
+   m DATE-FEB <= IF y 1+ ELSE y THEN m d ;
+public
+
 : DAYS>YMD ( n -- n n n ) {: days:n :}
    days DATE-UNIX-EPOCH-DAY + {: z:n :}
    z 0 < IF z DATE-LAST-DAY-ERA - ELSE z THEN DATE-DAYS-ERA / {: era:n :}   \ floor
@@ -126,10 +140,20 @@ public
    doe  doe DATE-YOE-LEAP-CORR / -  doe DATE-YOE-CENTURY-CORR / +  doe DATE-LAST-DAY-ERA / -  DATE-DAYS-YEAR / {: yoe:n :}
    yoe era DATE-ERA-YEARS * + {: y:n :}
    doe  DATE-DAYS-YEAR yoe *  yoe DATE-LEAP-YEARS / +  yoe DATE-CENTURY-YEARS / -  - {: doy:n :}
-   DATE-MP-DIVISOR doy * DATE-MP-BIAS + DATE-MP-SCALE / {: mp:n :}
-   doy  DATE-MP-SCALE mp * DATE-MP-BIAS + DATE-MP-DIVISOR /  - 1 + {: d:n :}
-   mp DATE-MP-LIMIT < IF mp DATE-MAR-BIAS + ELSE mp DATE-JAN-FEB-BIAS - THEN {: m:n :}
-   m DATE-FEB <= IF y 1+ ELSE y THEN m d ;
+   y doy MARCH-DOY>YMD ;
+
+private
+1582 10 15 YMD>DAYS constant DATE-REFORM-DAY   \ the first Gregorian day
+
+: DAYS>JULIAN-YMD ( n -- n n n ) {: days:n :}
+   days DATE-UNIX-EPOCH-DAY + DATE-JULIAN-SHIFT + {: z:n :}
+   z 0 < IF z DATE-JULIAN-LAST-DAY - ELSE z THEN
+   DATE-DAYS-JULIAN-CYCLE / {: cycle:n :}   \ floor
+   z cycle DATE-DAYS-JULIAN-CYCLE * - {: doc:n :}
+   doc  doc DATE-JULIAN-LAST-DAY / -  DATE-DAYS-YEAR / {: yoc:n :}
+   cycle DATE-LEAP-YEARS * yoc +
+   doc yoc DATE-DAYS-YEAR * - MARCH-DOY>YMD ;
+public
 
 : N ( ^u8 n n -- option<n> )
    {: a:^ pos:n len:n :}   \ SOME parsed field, NONE on a non-digit
@@ -171,10 +195,10 @@ public
       DATE-BASE /
    loop drop ;
 
-: FORMAT-YMD ( n ^u8 n -- str )
-   {: days:n dst:^ cap:n :}
+private
+: WRITE-YMD ( n n n ^u8 n -- str )
+   {: y:n m:n d:n dst:^ cap:n :}
    cap LEN < IF E-TIME-CAPACITY throw THEN
-   days DAYS>YMD {: y:n m:n d:n :}
    y 0 < y DATE-YEAR-MAX > or IF E-TIME-RANGE throw THEN
    y DATE-YEAR-LEN dst 0 WIDTH!
    DATE-DASH dst DATE-YEAR-DASH + c!
@@ -182,6 +206,16 @@ public
    DATE-DASH dst DATE-MONTH-DASH + c!
    d DATE-PART-LEN dst DATE-MONTH-DASH 1+ WIDTH!
    dst LEN >str ;
+public
+
+: FORMAT-YMD ( n ^u8 n -- str )
+   {: days:n dst:^ cap:n :}
+   days DAYS>YMD dst cap WRITE-YMD ;
+
+: FORMAT-REFORM-YMD ( n ^u8 n -- str )
+   {: days:n dst:^ cap:n :}
+   days DATE-REFORM-DAY < IF days DAYS>JULIAN-YMD ELSE days DAYS>YMD THEN
+   dst cap WRITE-YMD ;
 
 : FORMAT-EPOCH-UTC ( n ^u8 n -- str )
    {: seconds:n dst:^ cap:n :}

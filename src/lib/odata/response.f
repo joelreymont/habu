@@ -380,7 +380,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    p PROPERTY-COMPLEX-TYPE @ NULL-PTR <> ;
 
 86400000 constant MS-DAY
-0 1 1 DATE:YMD>DAYS MS-DAY * constant MS-FIRST
+-1 12 30 DATE:YMD>DAYS MS-DAY * constant MS-FIRST   \ Julian 0000-01-01
 10000 1 1 DATE:YMD>DAYS MS-DAY * constant MS-END
 
 \ Ends in a sign and four digits, with ticks before them.
@@ -437,7 +437,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    c COPY-TEXT SPAN:$ STR:DATA {: out:^ :}
    ms MS-DAY FLOORED {: day:n rest:n :}
    rest 1000 / out DATE:TIME-LEN DATE:FORMAT-EPOCH-UTC drop
-   day out DATE:LEN DATE:FORMAT-YMD drop
+   day out DATE:LEN DATE:FORMAT-REFORM-YMD drop
    rest 1000 mod {: milli:n :}
    DATE:TIME-LEN 1- {: zone:n :}
    milli 0= if out DATE:TIME-LEN >str exit then

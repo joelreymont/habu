@@ -833,6 +833,38 @@ variable VALUE-LEN
    DESC$ S\" Stamp none\n" T$=
    a ARENA:RELEASE ;
 
+\ The record of AAs whose Stamp is /Date(MS)/, written plain.
+: STAMPED ( ^ODATA:metadata ^VEC:vector<u8> str -- str )
+   {: m:^ v:^ ms:str :}
+   v 0 VEC:RESIZE
+   s\" {\"d\":{\"Id\":\"1\",\"Stamp\":\"/Date(" v VEC:APPEND
+   ms v VEC:APPEND  s\" )/\"}}" v VEC:APPEND
+   m s" AAs" v VEC:BYTES COPY-AS ;
+
+: STAMP-READS ( ^ODATA:metadata ^VEC:vector<u8> str str -- )
+   {: m:^ v:^ ms:str iso:str :}
+   m v ms STAMPED {: got:str :}
+   v 0 VEC:RESIZE
+   s\" {\"Id\":\"1\",\"Stamp\":\"" v VEC:APPEND
+   iso v VEC:APPEND  s\" \"}" v VEC:APPEND
+   got v VEC:BYTES T$= ;
+
+\ Julian 0100-02-29 is epoch day -682946.
+: TEST-REFORM-CALENDAR ( -- )
+   ARENA:NEW {: a:^ :}
+   a s" test/fixtures/odata/shared-names.xml" MODEL {: m:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   m v s" -12219379200000" s" 1582-10-04T00:00:00Z" STAMP-READS
+   m v s" -12219292800000" s" 1582-10-15T00:00:00Z" STAMP-READS
+   m v s" -59006534400000" s" 0100-02-29T00:00:00Z" STAMP-READS
+   m v s" -62167392000000" s" 0000-01-01T00:00:00Z" STAMP-READS
+   [: m v s" -62167392000001" STAMPED drop ;]
+   ODATA:E-RESPONSE TTHROWSQ
+   s\" 1:24: expected /Date(ms)/ or null for member `Stamp` of type Edm.DateTime, found `\"/Date(-62167392000001)/\"`; write the value as /Date(ms)/, /Date(ms+mmmm)/ or /Date(ms-mmmm)/ in the years 0 to 9999, or null"
+   SAID
+   v VEC:DELETE
+   a ARENA:RELEASE ;
+
 \ Parties, of Customer's base type Party, is at Orders' FromRole Buyer:
 \ Customer's Orders asked from Parties leads to no set.
 : TEST-FOREIGN-NAVIGATION ( -- )
@@ -1050,6 +1082,7 @@ variable VALUE-LEN
    TEST-DEEP-RECORD
    TEST-KEYS
    TEST-SHARED-NAMES
+   TEST-REFORM-CALENDAR
    TEST-FOREIGN-NAVIGATION
    TEST-UNREACHED-PAIR
    TEST-HIDE-SET
