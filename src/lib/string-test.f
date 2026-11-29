@@ -11,6 +11,7 @@ require src/core/exit-status.f
 64 constant STR-TEST-BUF-LEN
 44 constant STR-TEST-COMMA
 45 constant STR-TEST-DASH
+124 constant STR-TEST-BAR
 65 constant STR-TEST-A-CHAR
 
 variable STR-TEST-N
@@ -19,6 +20,7 @@ TYPED-VARIABLE STR-TEST-SPLIT-A ^u8
 variable STR-TEST-SPLIT-U
 variable STR-TEST-SPLIT-NEXT
 variable STR-TEST-SPLIT-OK
+variable STR-TEST-EACH-N
 variable STR-TEST-BYTE-VIEW-CELL
 create STR-TEST-BUF STR-TEST-BUF-LEN allot
 create STR-TEST-LEFT-WS
@@ -141,6 +143,23 @@ variable STR-TEST-BUF2-LEN
    s 5 0 STR:SLICE STR:LEN 0 STR-ASSERT=
    s 0 0 STR:SLICE STR:LEN 0 STR-ASSERT=
    s 1 3 STR:SLICE STR:DATA s STR:DATA 1 + = STR-ASSERT ;
+
+: STR-TEST-EACH-PIECE ( str -- )
+   STR-TEST-EACH-N @ 0 > if STR-TEST-BAR SB-APPEND-C then
+   SB-APPEND 1 STR-TEST-EACH-N +! ;
+
+\ The pieces joined with `|` and their count.
+: STR-EACH-CHECK ( str n str n -- ) {: s:str sep exp:str count :}
+   SB-RESET 0 STR-TEST-EACH-N !
+   s sep [: STR-TEST-EACH-PIECE ;] STR:EACH-SPLIT
+   SB$ exp STR-ASSERT$
+   STR-TEST-EACH-N @ count STR-ASSERT= ;
+
+: STR-TEST-EACH-SPLIT ( -- )
+   s" a,b,c" STR-TEST-COMMA s" a|b|c" 3 STR-EACH-CHECK
+   s" ,a,," STR-TEST-COMMA s" |a||" 4 STR-EACH-CHECK
+   s" " STR-TEST-COMMA s" " 1 STR-EACH-CHECK
+   s" a-b,c" STR-TEST-DASH s" a|b,c" 2 STR-EACH-CHECK ;
 
 : STR-TEST-PARSE ( -- )
    s" 12345" 12345 STR:TRUE STR-PARSE-CHECK
@@ -367,6 +386,7 @@ STR-TEST-BUILDER
 STR-TEST-BUFFER
 STR-TEST-SPLIT
 STR-TEST-SLICE
+STR-TEST-EACH-SPLIT
 STR-TEST-PARSE
 STR-TEST-PARSE-OPTION
 STR-TEST-HEX-DIGIT

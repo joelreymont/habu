@@ -90,6 +90,12 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
    repeat drop
    s STR:DATA start + s STR:LEN start - >str s STR:LEN 1+ TRUE ;
 
+\ Calls the quotation with each piece SPLIT-NEXT gives, in order, from 0.
+: EACH-SPLIT ( str n [ str -- ] -- ) {: s:str sep:n q :}
+   0 begin s sep rot SPLIT-NEXT while
+      swap q execute
+   repeat 2drop ;
+
 : DIGIT? ( n -- bool )
    dup ZERO 1- > swap ZERO BASE + < and ;
 
