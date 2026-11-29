@@ -369,3 +369,11 @@ arm64), never the shared Mac, with one engine, interleaved in one session for
 several rounds each, and compares instructions retired. Separate sessions
 drift: zz's run phase moved 40M instructions (0.3%) between two sessions hours
 apart with unchanged code, more than many single changes.
+
+spark mixes Cortex-X925 cores (CPUs 5-9 and 15-19) with Cortex-A725 ones,
+and an unpinned run lands on either: a SPARQL compile that took 3.79 ms
+against master's 3.92 ms, both on CPU 9, timed 6.8 against 3.9 ms unpinned.
+Pin both sides to one core with `taskset -c 9`. Where instructions cannot be
+counted (`perf stat` needs kernel.perf_event_paranoid below 4) or the host
+is loaded, compare TIME:THREAD-CPU-NS (src/lib/time-cpu.f), which leaves
+out time preempted.
