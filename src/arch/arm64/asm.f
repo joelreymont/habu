@@ -333,6 +333,14 @@ public
    THEN
    rt rt2 rn off $A8800000 PAIR-WORD ;
 
+\ Writeback first, then transfer at the new base; 31 is SP as a base, XZR as a source.
+: ENC-STPPRE ( n n n n -- n )
+   {: rt:n rt2:n rn:n off:n :}
+   rn 31 <> rt rn = rt2 rn = or and IF
+      s" asm: pair writeback overlaps a source" EXIT-STATUS:ENCODE die
+   THEN
+   rt rt2 rn off $A9800000 PAIR-WORD ;
+
 : ENC-LDRB ( n n n -- n ) XRDI ?IMM12 $39400000 RRI ;
 
 : ENC-STRB ( n n n -- n ) XRDI ?IMM12 $39000000 RRI ;

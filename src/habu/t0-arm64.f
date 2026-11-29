@@ -6,10 +6,11 @@
 \ its words into the EMIT- and src/habu/t0-label.f (LABEL) cells for
 \ CTARGET-ARCH:AARCH64.
 \
-\ PLACE (src/habu/t0-place.f) places the units. LINKED adds x30 to the frame,
-\ and a `ret` and a tail `b` take an epilogue. A branch never leaves its unit,
-\ so EMIT-PATCH leaves it alone; one its field cannot reach throws
-\ E-A64EMIT-REACH.
+\ PLACE (src/habu/t0-place.f) places the units. LINKED adds a 16-byte slot to
+\ the frame, x30 and a zero cell, so a walk of the stack reads no stale return
+\ address there; a `ret` and a tail `b` take an epilogue. A branch never
+\ leaves its unit, so EMIT-PATCH leaves it alone; one its field cannot reach
+\ throws E-A64EMIT-REACH.
 \
 \ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
 \ AAPCS64 Linux and its offset from data-base is in [0, LINUX-LAYOUT:DATA-LOW),
@@ -61,6 +62,7 @@ using PLACE
 9 constant CB-ID                      \ x9, the stub's slot for its thunk
 4 constant INSN                       \ the bytes of one instruction word
 31 constant SP                        \ as a base or an add/sub operand
+31 constant XZR                       \ as a source or a destination
 4 constant REC-ARG                    \ x4, a reading quotation's record on entry
 
 \ Registers. x19 is the data stack and grows up. x19, x20 (XREG-RBASE), x26, x27
@@ -235,7 +237,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 : UNIT-RESET ( -- ) 0 LINKED !  0 HELD ! ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   LINKED @ if LR SP -16 ENC-STRPRE buf W32+ then
+   LINKED @ if LR XZR SP -16 ENC-STPPRE buf W32+ then
    bytes false buf SP-ADJ ;
 
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
