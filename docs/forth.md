@@ -2343,9 +2343,11 @@ runtime or analysis layer.
   `ARENA:NEW-IN ( ^ARENA:arena -- ^ARENA:arena )` makes a child, released
   with its parent or by itself first. `ARENA:ALLOC ( ^ARENA:arena n -- ^u8
   n )` answers zeroed, cell-aligned bytes that never move. The size must be
-  positive; a failed mapping throws `E-MEM-MAP` and leaves the arena
-  unchanged. `ARENA:COPY ( str ^ARENA:arena -- str )` copies the bytes into
-  the arena and answers them there; an empty string answers an empty string.
+  positive; a request whose chunk of pages the OS cannot map throws
+  `E-MEM-MAP` and leaves the arena unchanged. `ARENA:COPY ( str
+  ^ARENA:arena -- str )` copies the bytes into the arena and answers them
+  there; an empty string
+  answers an empty string.
   `ARENA:ALLOC-DISPOSE (
   ^ARENA:arena n [ ^u8 -- ] -- ^u8 n )` answers such bytes and keeps an
   action the arena runs on them once, at its reset or release. `ARENA:RESET (
@@ -2356,11 +2358,9 @@ runtime or analysis layer.
   `ARENA:WITH ( R [ R ^ARENA:arena -- S ] -- S )` runs the body over a new
   arena and releases it under `finally`. The handle is an ordinary pointer: a
   record field, a variable or a stack cell holds it, and copies share the arena.
-  Bytes come from mapped chunks, the first of 16 KiB and each next the larger of
-  the request and twice its predecessor. Not checked: a record or handle used
-  after its arena is reset or released (a fresh chunk may be mapped at the
-  released one's address), and an arena shared between tasks, which take no
-  lock and must serialise every call.
+  Not checked: a record or handle used after its arena is reset or released,
+  and an arena shared between tasks, which take no lock and must serialise
+  every call.
 - **`ARENA NAME Type` for records in an arena**: the stored types of
   `DYNAMIC-BUFFER` that hand out no atom (an `xt` or a phantom index such as
   `extent-a`) and no `width<t>` in an introduction position, as `CAST:`
