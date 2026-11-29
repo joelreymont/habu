@@ -56,12 +56,15 @@ require src/lib/json/value.f
 \ send it again, its body and journal input built from the settings then in
 \ force, so the first try's when none changed. A chat that succeeds uses its
 \ request up. A task drives many calls by STARTing each,
-\ SERVEing each until it answers true, then AWAITing it. It TASK:WAITs only
-\ straight after a round in which every SERVE answered false, and parks no
-\ longer than the earliest RESEND-DUE of its resting calls: landing a call
-\ runs its journal and recorder, and a wait there takes the CURL loop's hint
-\ for another call. With TIER-RESEND!, a call whose send fails E-TIER is sent
-\ again inside SERVE or AWAIT, and SERVE keeps answering false. With
+\ SERVEing each until it answers true, then AWAITing it. A SERVE that answers
+\ false leaves no answered read behind it, a call it sent again included: the
+\ call rests, or waits on a read whose answer the CURL loop hints. The task
+\ TASK:WAITs only straight after a round in which every SERVE answered false,
+\ and parks no longer than the earliest RESEND-DUE of its resting calls:
+\ landing a call runs its journal and recorder, and a wait there takes the
+\ CURL loop's hint for another call. With TIER-RESEND!, a call whose send
+\ fails E-TIER is sent again inside SERVE or AWAIT, and SERVE answers false
+\ until that send lands. With
 \ RESEND-WAIT!, a send that fails in RESENDS?'s class once its request left,
 \ or in its key read at dispatch, has its line written, a dispatched one
 \ recorded, and the call rests, started, as long as the provider's
@@ -5141,10 +5144,8 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    c r RECEIPT-RESEND @ RESEND-MACHINE-STEP drop
    r RECEIPT-RESEND ! ;
 
-\ Moves a call's resend machine where it can: a rest is sensed, a due one's
-\ resend begun, then a send that has landed, a resend that landed at once
-\ included, then a rest that send began. A rest and a send still out wait
-\ for the next SERVE or AWAIT.
+\ Moves the resend machine: a rest sensed, a due one's resend begun, a landed
+\ send sensed, a resend landed at once included, then the rest it began.
 : RESEND-STEP ( ^call -- )
    {: c :}
    c RESTING? if c RESEND-MOVE then
@@ -5195,16 +5196,31 @@ CAST: N>TASK ( n -- ^n )
 
 \ Deferred, a halt pending at the receive's take settles the call instead of
 \ unwinding out of the take.
+: RECEIVE-ONCE ( [ ^call -- ^call ] ^call -- )
+   {: receive c :}
+   TASK:DEFER-ENTER
+   receive c [: RECEIVE-CAUGHT ;] [: TASK:DEFER-LEAVE ;] finally
+   c ACCOUNT
+   c TIER-STEP ;
+
+\ STARTED? and RESTING? come first: a landed or resting call has no handle.
+: READ-ANSWERED? ( ^call -- bool )
+   {: c :}
+   c STARTED? 0= if false exit then
+   c RESTING? if false exit then
+   c CALL-HANDLE CURL:NEXT-READY? ;
+
+\ A resend here whose transfer ended, holding nothing, before ARM has its read
+\ answered at once with no hint to follow, so the loop takes it here.
 : RECEIVE-STARTED ( [ ^call -- ^call ] ^call -- )
    {: receive c :}
    c REQUIRE-STARTER
-   c RESTING? 0= if
-      TASK:DEFER-ENTER
-      receive c [: RECEIVE-CAUGHT ;] [: TASK:DEFER-LEAVE ;] finally
-      c ACCOUNT
-      c TIER-STEP
-   then
+   c RESTING? 0= if receive c RECEIVE-ONCE then
    c RESEND-STEP
+   begin c READ-ANSWERED? while
+      receive c RECEIVE-ONCE
+      c RESEND-STEP
+   repeat
    0 TASK:HALT-UNWIND ;
 
 public
