@@ -119,12 +119,14 @@
 \ slot keyed on column k and a constant object at a column whose `pair` is
 \ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
 \ PostgreSQL estimates them from the pair's statistics, not as two
-\ independent clauses. A triple that holds a constant IRI or plain string
-\ through a key, or a variable its group's keyed IN list limits there,
-\ writing that key match itself, or a constant subject at one column,
-\ reads its source's `unscoped` FROM item where it has one, a subject
-\ under an EXISTS that `from` holds it, so PostgreSQL's estimate
-\ multiplies in no clause of `from` that the constant makes redundant.
+\ independent clauses. A subject's row reads its source's `unscoped` FROM
+\ item where it has one when the triple that opens it, or a later driver
+\ of its run before the first one UNLINKED? holds of, holds a constant IRI
+\ or plain string through a key, a variable its group's keyed IN list
+\ limits there, with that list's key match, or a constant subject at one
+\ column, a subject under an EXISTS that `from` holds it; so PostgreSQL's
+\ estimate multiplies in no clause of `from` that the constant makes
+\ redundant. Any other triple that reads the row reads it as it is.
 \ A slot's column that may hold
 \ NULL is tested `IS NOT NULL` at the end of its WHERE or ON, unless an `=`
 \ of that WHERE or
@@ -2655,22 +2657,54 @@ STRUCTURE pruning DERIVE addr
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias SLOT-SQL NULL-PTR +STRICT ;
 
-\ Writes the FROM item the triple reads the records through: the source's
-\ `unscoped` one where PINS-KEY?, KEYED-IN-SLOT with its key match, or
-\ PINS-SUBJECT? makes its rows `from`'s.
-: +TRIPLE-FROM ( ^plan n ^VEC:vector<n> str ^rel ^clause -- )
-   {: plan triple:n recs:^ alias:str from:^ where:^ :}
-   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+\ A triple that reads a FROM item under one alias, and its records.
+STRUCTURE reader DERIVE addr
+   FIELD triple n
+   FIELD recs ^VEC:vector<n>
+;STRUCTURE
+
+: +READER ( n ^VEC:vector<n> ^VEC:vector<reader> -- )
+   {: triple:n recs:^ rs:^ :}
+   rs VEC:PUSH {: r:^ :}
+   triple r READER-TRIPLE ! recs r READER-RECS ! ;
+
+\ The triple over the records as the one reader, in the work arena.
+: NEW-READERS ( ^plan n ^VEC:vector<n> -- ^VEC:vector<reader> )
+   {: plan triple:n recs:^ :}
+   plan WORK-AL 0 [type] reader VEC:NEW {: rs:^ :}
+   triple recs rs +READER rs ;
+
+\ The first reader the test holds of, else NULL-PTR.
+: FIRST-READER ( ^plan ^VEC:vector<reader>
+      [ ^plan n ^VEC:vector<n> -- bool ] -- ^reader )
+   {: plan rs:^ test :}
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT {: r:^ :}
+      plan r READER-TRIPLE @ r READER-RECS @ test execute
+      if r unloop exit then
+   loop NULL-PTR ;
+
+\ Writes the FROM item a row's readers read through: the source's
+\ `unscoped` where any is PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?.
+: +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^rel ^clause -- )
+   {: plan rs:^ alias:str from:^ where:^ :}
+   plan rs 0 VEC:AT READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-UNSCOPED @ {: wide:str :}
    src SOURCE-FROM @ {: own:str :}
    wide STR:LEN 0= if from own alias +FROM exit then
-   plan triple recs PINS-KEY? if from wide alias +FROM exit then
-   plan triple recs KEYED-IN-SLOT {: k:n list:n :}
-   k -1 > if
-      from wide alias +FROM plan recs k list alias where +SLOT-IN exit
+   plan rs [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
+      from wide alias +FROM exit
    then
-   plan triple recs PINS-SUBJECT? 0= if from own alias +FROM exit then
-   from wide alias +FROM plan triple src where +SUBJECT-EXISTS ;
+   plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
+   kr NULL-PTR <> if
+      kr READER-RECS @ {: krecs:^ :}
+      plan kr READER-TRIPLE @ krecs KEYED-IN-SLOT {: k:n list:n :}
+      from wide alias +FROM plan krecs k list alias where +SLOT-IN exit
+   then
+   plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
+   sr NULL-PTR = if from own alias +FROM exit then
+   from wide alias +FROM
+   plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
 \ Whether two nodes are one variable, or constants that are one term.
 : SAME-NODE? ( ^plan n n -- bool )
@@ -3076,10 +3110,52 @@ STRUCTURE pruning DERIVE addr
    src SOURCE-S @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS ! ;
 
+\ The records of the item's live choices of its first description
+\ source, in the work arena.
+: LIVE-RECS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan x:^ :}
+   plan x plan x ORIGINS 0 VEC:AT @ LIVE-OF ;
+
+\ The records JOIN-STEP reads the item by when it is a triple not folded
+\ of one description source, else NULL-PTR.
+: JOINED-RECS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan x:^ :}
+   x ITEM-FOLDED @ x ITEM-MODE @ 0<> or x ITEM-NODE @ 0= or if
+      NULL-PTR exit
+   then
+   plan x ORIGINS LEN 1 <> if NULL-PTR exit then
+   plan x LIVE-RECS ;
+
+\ Adds the item to the readers when FIND-ROW finds the group's row k for
+\ its records.
+: +ROW-READER ( ^plan ^item n ^relation ^VEC:vector<reader> -- )
+   {: plan x:^ k:n group:^ rs:^ :}
+   plan x JOINED-RECS {: recs:^ :}
+   recs NULL-PTR = if exit then
+   x ITEM-NODE @ {: triple:n :}
+   plan TREE triple 0 PART {: node:n :}
+   plan node recs group FIND-ROW k <> if exit then
+   triple recs rs +READER ;
+
+\ The readers of the group's last kept row: the triple, then each later
+\ driver of its run whose subject is its variable, which r keeps it for.
+: READERS ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
+      -- ^VEC:vector<reader> )
+   {: plan items:^ at:n to:n recs:^ group:^ :}
+   items at VEC:AT ITEM-NODE @ {: triple:n :}
+   plan triple recs NEW-READERS {: rs:^ :}
+   plan recs UNIQUE-SUBJECT? 0= if rs exit then
+   plan TREE {: state :}
+   state state triple 0 PART VARIABLE? 0= if rs exit then
+   group RELATION-ROWS @ LEN 1- {: k:n :}
+   to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop rs ;
+
 \ A pattern whose live choices are records of one description source, and
 \ its occurrences: it reads its subject's row in the group, else joins it.
-: SINGLE-SQL ( ^plan n ^VEC:vector<n> ^relation -- ^VEC:vector<binding> )
-   {: plan triple:n recs:^ group:^ :}
+: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
+      -- ^VEC:vector<binding> )
+   {: plan items:^ at:n to:n recs:^ group:^ :}
+   items at VEC:AT ITEM-NODE @ {: triple:n :}
    group RELATION-WHERE @ {: where:^ :}
    plan TREE triple 0 PART {: node:n :}
    plan node recs group FIND-ROW {: k:n :}
@@ -3090,8 +3166,9 @@ STRUCTURE pruning DERIVE addr
    then
    plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
    plan NEXT-ALIAS {: alias:str :}
-   plan triple recs alias group RELATION-FROM @ where +TRIPLE-FROM
    plan node recs alias group KEEP-ROW
+   plan items at to recs group READERS {: rs:^ :}
+   plan rs alias group RELATION-FROM @ where +TRIPLE-FROM
    plan triple recs alias occs where 0 SLOTS-SQL occs ;
 
 \ One branch of a union: the triple over the records, of one description
@@ -3101,7 +3178,7 @@ STRUCTURE pruning DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan triple recs s" u" from where +TRIPLE-FROM
+   plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM
    plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
    from where plan occs where JOINS r INIT-RELATION
@@ -4778,16 +4855,17 @@ STRUCTURE pruning DERIVE addr
       state list NODE-B@
    repeat drop ;
 
-\ Joins the item, a derived table or a triple of one description source,
-\ into r, the meetings in r's WHERE; r then drops the variables SETTLED by it.
-: JOIN-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
+\ Joins item at, a derived table or a triple of one description source,
+\ into r less SETTLED; the drivers after it before index to join this r.
+: JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
+   {: plan items:^ at:n to:n r:^ :}
+   items at VEC:AT {: it:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    it ITEM-NODE @ 0<> if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
-      plan it plan it ORIGINS 0 VEC:AT @ LIVE-OF {: recs:^ :}
-      plan it ITEM-NODE @ recs r SINGLE-SQL {: occs:^ :}
+      plan it LIVE-RECS {: recs:^ :}
+      plan items at to recs r SINGLE-SQL {: occs:^ :}
       plan scope occs SETTLED {: done:^ :}
       plan scope occs r RELATION-WHERE @ false MEET-ALL
       r done FORGET-ALL
@@ -5999,9 +6077,8 @@ STRUCTURE pruning DERIVE addr
    mode N-MINUS = if plan it r MINUS-STEP exit then
    mode N-BIND = if
       plan it r it ITEM-NODE @ filters +ALIAS
-      true r RELATION-BIND ! exit
-   then
-   plan it r JOIN-STEP ;
+      true r RELATION-BIND !
+   then ;
 
 : SEED! ( ^walk n n bool bool -- )
    {: w:^ seed:n far:n inverse:bool rest:bool :}
@@ -6952,6 +7029,20 @@ ENUM fold-on unlinked end ;ENUM
    {: plan it:^ r:^ :}
    it plan r BOUND-NOW SHARES? 0= ;
 
+\ The first driver after item at, of a run ending before to, that
+\ UNLINKED? will hold of, before which LATE may rebuild r; else to.
+: LINKED-END ( ^plan ^VEC:vector<item> n n ^relation -- n )
+   {: plan items:^ at:n to:n r:^ :}
+   plan r BOUND-NOW {: bound:^ :}
+   items at VEC:AT ITEM-COLUMNS @ bound +ALWAYS
+   to at 1+ ?do
+      items i VEC:AT {: x:^ :}
+      x DRIVER? if
+         x bound SHARES? 0= if i unloop exit then
+         x ITEM-COLUMNS @ bound +ALWAYS
+      then
+   loop to ;
+
 \ Drops the branches of each union among items from..to.
 : DROP-BRANCHES ( ^plan ^VEC:vector<item> n n -- )
    {: plan items:^ from:n to:n :}
@@ -6997,7 +7088,8 @@ ENUM fold-on unlinked end ;ENUM
       items i VEC:AT {: it:^ :}
       it DRIVER? if
          plan it r UNLINKED? if plan items from to FOLD-ON-UNLINKED r LATE then
-         plan it r JOIN-STEP
+         plan items i to r LINKED-END {: end:n :}
+         plan items i end r JOIN-STEP
          true it ITEM-FOLDED !
       then
    loop
@@ -8092,7 +8184,7 @@ ENUM fold-on unlinked end ;ENUM
       plan s RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
       exit
    then
-   plan it s JOIN-STEP ;
+   plan items 0 1 s JOIN-STEP ;
 
 \ The solutions SELECT and ASK read: the groups when GROUP BY or an
 \ aggregate groups the query, else r's solutions that HAVING keeps, joined

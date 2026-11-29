@@ -9,7 +9,8 @@
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
 \ On a store whose keyed sources have `unscoped`, a triple whose variable
-\ its group's keyed IN list limits reads `unscoped` with its own key match.
+\ its group's keyed IN list limits reads `unscoped` with that list's key
+\ match, once on the row of its subject it shares with other triples.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -666,6 +667,16 @@ package SPARQL
 : IN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}, \"words\": {\"type\": \"bigint[]\", \"values\": {\"x\": \"{7}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
 
+\ k.fact's source of IN-STORE and one of the same `from`, `unscoped` and
+\ subject slot for rdf:subject.
+: IN-ROW-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+
+\ Sources on which a row opened past an unlinked driver keeps its key
+\ match: k.fact keyed and for rdf:subject, two for urn:e, one for urn:t.
+: IN-LATE-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
 \ Two sources keyed on their predicate, the first with `unscoped`.
 : IN-BRANCH-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}}, \"sources\": [{\"from\": \"k.d1\", \"unscoped\": \"k.d1_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
@@ -758,6 +769,38 @@ package SPARQL
    d2 s" sparql.in(" STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ The query on IN-ROW-STORE reads k.fact_all once, as t1, its key match once.
+: ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
+   {: q:str al:^ :}
+   q IN-ROW-STORE al PAIR-SQL {: got:str :}
+   got s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
+   got s" _all" STR:COUNT-SUB 1 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
+   got s" t1.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   STR:COUNT-SUB 1 T=
+   got s"  = ANY(" STR:COUNT-SUB 1 T= ;
+
+\ A row a later triple's keyed IN list limits reads `unscoped`, one key match;
+\ a triple past a BIND opens its own row, which leaves the first `from`.
+: TEST-IN-ROW ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a row a later triple's IN list keys reads unscoped once" T-LABEL
+   s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   al ONE-WIDE-ROW
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   al ONE-WIDE-ROW
+   s" a row a triple past a BIND would key reads from" T-LABEL
+   s\" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . BIND(CONCAT(STR(?s), \"x\") AS ?x) ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
+   IN-ROW-STORE al PAIR-SQL {: b:str :}
+   b s" k.fact AS t1 WHERE " STR:COUNT-SUB 1 T=
+   b s" _all" STR:COUNT-SUB 1 T=  b s" k.fact_all AS t3 " STR:COUNT-SUB 1 T=
+   b s" t3.p = ANY(E'{1}'::bigint[])" STR:COUNT-SUB 1 T=
+   s" a row opened past an unlinked driver keeps its key match" T-LABEL
+   s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?s <urn:e> ?o . ?o <urn:t> ?z . ?f <urn:a> ?v }"
+   IN-LATE-STORE al PAIR-SQL {: c:str :}
+   c s" k.fact AS t1 " STR:COUNT-SUB 1 T=  c s" _all" STR:COUNT-SUB 1 T=
+   c s" k.fact_all AS t7 " STR:COUNT-SUB 1 T=
+   c s" t7.p = ANY(E'{1}'::bigint[])" STR:COUNT-SUB 1 T= ;
+
 \ The query compiles on the store into sql, no table under an alias empty.
 : WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
    {: label:str store:str sql:^ q:str :}
@@ -793,7 +836,7 @@ package SPARQL
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
-   [: TEST-IN-UNSCOPED ;] ARENA:WITH
+   [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH ;
 
 TEST-EMIT

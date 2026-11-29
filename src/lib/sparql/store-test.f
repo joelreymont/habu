@@ -198,6 +198,13 @@ package SPARQL
    s" a source's unscoped is a string" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": 1}"
    s" 1:94: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" the sources of one from give one unscoped" T-LABEL
+   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}

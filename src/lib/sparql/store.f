@@ -38,7 +38,8 @@
 \ are; where it holds a variable that an IN list of such constants limits,
 \ its rows whose k is one of their keys are the `from` rows that are; where
 \ `from` has a row whose subject column holds v, its rows whose subject
-\ column holds v are `from`'s rows that do. A column slot's optional
+\ column holds v are `from`'s rows that do. Every source of one `from`
+\ gives the same `unscoped`, or none does. A column slot's optional
 \ `"key": {"col": k, "set": name}` names a key set in `keys`: a row holds
 \ constant c in the slot exactly where column k of `from` is one of c's
 \ keys, and a constant the set does not list is in no row of the slot. A
@@ -899,6 +900,22 @@ STRUCTURE term-members DERIVE addr
    name v s" p" k SOURCE-MEMBERS-P KEPT-AS? if exit then
    name v s" o" k SOURCE-MEMBERS-O KEPT-AS? drop ;
 
+\ Rejects source v when an earlier source of its `from` gives another
+\ `unscoped`.
+: CHECK-UNSCOPED ( ^source JSON:value ^store -- )
+   {: base:^ v store:^ :}
+   store STORE-SOURCES @ {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: row:^ :}
+      row SOURCE-FROM @ base SOURCE-FROM @ STR:= if
+         row SOURCE-UNSCOPED @ base SOURCE-UNSCOPED @ STR:= 0= if
+            v s" the `unscoped` of the other sources of its `from`"
+            s" give every source of this `from` the same `unscoped`, or none"
+            JSON:REJECT
+         then
+      then
+   loop ;
+
 : READ-SOURCE ( ^source-members ^source n JSON:value ^store ^ARENA:arena -- n )
    {: k:^ base:^ origin:n v store:^ arena :}
    v [: k SOURCE-MEMBER ;] KEEP-MEMBERS
@@ -906,6 +923,7 @@ STRUCTURE term-members DERIVE addr
    base SOURCE-FROM !
    k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
    base SOURCE-UNSCOPED !
+   base v store CHECK-UNSCOPED
    k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT store arena READ-GRAPH
    base SOURCE-GRAPH !
    origin base SOURCE-ORIGIN !
