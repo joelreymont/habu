@@ -829,12 +829,22 @@ variable EXIT-HOOK-N
    conn ENQUEUE ;
 
 
+: ACCEPT-ERRNO+ ( TCP4:errno -- )
+   s" accept failed, errno " LOG:TEXT+  TCP4:ERRNO>N LOG:INT+ ;
+
 \ A warning, not an error: the listener pauses and retries.
 : REPORT-STARVED ( TCP4:errno -- )
    {: cause:TCP4:errno :}
-   LOG:WARN s" http" LOG:LINE
-   s" accept failed, errno " LOG:TEXT+  cause TCP4:ERRNO>N LOG:INT+
-   LOG:;LINE ;
+   LOG:WARN s" http" LOG:LINE  cause ACCEPT-ERRNO+  LOG:;LINE ;
+
+
+\ A stop no STOP asked for: the quotation appends its cause to the line, which
+\ is written before STOPPING rises.
+: STOP-LISTENER ( [ -- ] -- )
+   LOG:ERROR s" http" LOG:LINE
+   s" listener stopped, " LOG:TEXT+  execute
+   LOG:;LINE
+   1 STOPPING atomic-add drop ;
 
 
 \ The record awaited and released, whatever its outcome.
@@ -863,7 +873,7 @@ variable EXIT-HOOK-N
    MATCH TCP4:accept-fault
       aborted OF ENDOF
       starved OF cause REPORT-STARVED ACCEPT-PAUSE ENDOF
-      broken OF 1 STOPPING atomic-add drop ENDOF
+      broken OF [: cause ACCEPT-ERRNO+ ;] STOP-LISTENER ENDOF
    ;MATCH ;
 
 
@@ -904,7 +914,9 @@ variable EXIT-HOOK-N
 \ Any end of the wake poll but ready would leave the listener deaf to STOP, so
 \ it stops as a broken listener does.
 : WOKEN ( AIO:outcome -- )
-   READY? 0= if 1 STOPPING atomic-add drop exit then
+   READY? 0= if
+      [: s" wake poll ended" LOG:TEXT+ ;] STOP-LISTENER exit
+   then
    WAKER AIO:WOKE ;
 
 
@@ -932,8 +944,13 @@ variable EXIT-HOOK-N
    MATCH AIO:outcome
       ready OF drop ACCEPT-ONE ENDOF
       timed-out OF ENDOF
-      cancelled OF 1 STOPPING atomic-add drop ENDOF
-      rejected OF drop 1 STOPPING atomic-add drop ENDOF
+      cancelled OF
+         [: s" accept poll cancelled" LOG:TEXT+ ;] STOP-LISTENER
+      ENDOF
+      rejected OF {: code:n :}
+         [: s" accept poll rejected, errno " LOG:TEXT+ code LOG:INT+ ;]
+         STOP-LISTENER
+      ENDOF
    ;MATCH ;
 
 

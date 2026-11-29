@@ -57,6 +57,7 @@ package HTTP
    ACCEPTED-COUNT atomic@ ;
 : HTTP-TEST:LEFT ( -- n )
    LEFT-COUNT atomic@ ;
+: HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 : HTTP-TEST:QUEUED ( -- n ) JOB-SLOTS 1+ ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
 \ A stop leaves the slot's late budget as its last deadline left it, so this
@@ -113,6 +114,10 @@ $2E constant DOT-BYTE
 -9994 constant E-EXIT-HOOK
 
 TYPED-VARIABLE CFG HTTP:config
+
+PROCESS-SYMBOLS
+FUNCTION: SHUTDOWN-CALL shutdown ( n n -- i32 ) ;FUNCTION
+2 constant SHUT-RDWR
 
 : SERVE-ON ( n n n n -- )
    {: address:n port:n workers:n idle:n :}
@@ -2935,6 +2940,28 @@ variable REJECTED-CODE
    HELD @ TCP4:>LISTENER TCP4:CLOSE-LISTENER DROP-TCP-STATUS ;
 
 
+\ On Linux a listening socket shut down fails its next accept with EINVAL, which
+\ breaks the listener: it ends its own body and STOP finds only the workers.
+: BROKEN-LISTENER ( -- )
+   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   HTTP-TEST:LISTEN-FD FD>N SHUT-RDWR SHUTDOWN-CALL 0 T=
+   [: HTTP:ENDED-TASKS 0 > ;] TEST-WAIT:POLL
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T= ;
+
+
+: BROKEN-LISTENER-CASE ( -- )
+   s" a listener whose accept breaks logs its errno" T-LABEL
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: BROKEN-LISTENER ;] [: STDERR:;CAPTURE ;] finally
+   HTTP:RUNNING? TFALSE
+   READ-STDERR
+   ERR$ s\"  error http: listener stopped, accept failed, errno 22\n"
+   STR:CONTAINS? TTRUE
+   ERR$ s" error http:" STR:COUNT-SUB 1 T= ;
+
+
 : SAID ( str -- ) HTTP:E-WORKERS REASON:TEXT$ swap T$= ;
 
 \ A worker count outside 1 to MAX-WORKERS and an idle deadline under 1 ms are
@@ -3652,6 +3679,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    ACCESS-LOG-CASE
    ERROR-HOOK-CASE
    HB-TARGET-LINUX? if LISTENER-THROW-CASE then
+   HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
    THROWING-HOOK-CASE
