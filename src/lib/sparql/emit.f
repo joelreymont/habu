@@ -582,13 +582,13 @@ STRUCTURE plan DERIVE addr
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
-   \ The statement's copied text; while BRANCHES builds branches in a
-   \ run's region, their run's transient texts.
+   \ The statement's copied text; while BRANCHES builds a run's branches
+   \ or EXISTS+ its group in a region, the region's transient texts.
    FIELD texts ^texts
-   \ AL's: the syntax's arena's; while BRANCHES builds branches in a run's
-   \ region, its.
+   \ AL's: the syntax's arena's; while texts are a region's, the region's.
    FIELD al ^ALLOC:allocator
-   \ Blocks a run's region used, for later regions.
+   FIELD statement ^texts  \ texts outside every region
+   \ Blocks a region used, for later regions.
    FIELD spare ^block
    FIELD writer ^JSON:writer
    \ While CONNECT orders a run, the variables each solution has.
@@ -646,6 +646,15 @@ defer EXISTS-SQL ( ^plan n -- )
 : WORK-AL ( ^plan -- ^ALLOC:allocator ) WORK-ARENA ARENA:ALLOCATOR ;
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
+
+\ Runs q with AL and TEXTS the statement's, for what the plan reads after
+\ the region q may run in ends.
+: IN-STATEMENT ( ^plan [ -- ] -- )
+   {: plan q :}
+   plan AL {: al:^ :} plan TEXTS {: ts:^ :}
+   plan PLAN-STATEMENT @ {: st:^ :}
+   st TEXTS-AL @ plan PLAN-AL ! st plan PLAN-TEXTS !
+   q execute al plan PLAN-AL ! ts plan PLAN-TEXTS ! ;
 
 : NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
 
@@ -4981,7 +4990,8 @@ STRUCTURE fixes DERIVE addr
       state ANONYMOUS {: f:n :}
       plan items at s x f RECURSE
       plan items at f y o RECURSE
-      plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! exit
+      plan [: plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! ;]
+         IN-STATEMENT exit
    then
    state path s" |" OPERATOR? if
       \ Each member reads at least once: reject a long chain before it is built.
@@ -5755,9 +5765,8 @@ STRUCTURE fixes DERIVE addr
 : HOIST ( ^plan ^relation cte-as -- str )
    {: plan r:^ as:cte-as :}
    plan NEXT-ALIAS {: name:str :}
-   plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT plan out r +SELECT out s" )" +TEXT
-   plan AL plan PLAN-CTES @ name as false out +CTE name ;
+   plan [: plan AL plan PLAN-CTES @ name as false plan r SUBSELECT drop +CTE ;]
+      IN-STATEMENT name ;
 
 \ r's bindings of the item's variables, in the work arena.
 : SHARED ( ^plan ^item ^relation -- ^VEC:vector<binding> )
@@ -6359,11 +6368,13 @@ STRUCTURE fixes DERIVE addr
    k 0< if v s" NULL::jsonb" +SQL else plan v bs k VEC:AT form +VALUE then
    v s"  AS " +SQL v name +SQL ;
 
-\ Sets the steps' query as the walk's pairs, until PAIRS-CTE.
-: PAIRS! ( ^plan ^walk ^rel -- )
-   {: plan w:^ t:^ :}
+\ Sets a rel of the steps' query text as the walk's pairs, until PAIRS-CTE,
+\ which makes the rel a CTE of the statement where the walk is once.
+: PAIRS! ( ^plan ^walk str -- )
+   {: plan w:^ t:str :}
    plan TREE w WALK-OPERAND @ WALKED? w WALK-ONCE !
-   t w WALK-PAIRS ! ;
+   [: plan TEXTS t TEXT-REL w WALK-PAIRS ! ;] {: make :}
+   w WALK-ONCE @ if plan make IN-STATEMENT else make execute then ;
 
 \ Makes the walk's pairs CTE nameP when its operand has a walk in it, which
 \ each step would otherwise walk again, its text growing exponentially.
@@ -6371,7 +6382,8 @@ STRUCTURE fixes DERIVE addr
    {: plan w:^ :}
    w WALK-ONCE @ 0= if exit then
    plan w s" p" WALK-CTE-NAME {: n:str :}
-   plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @ +CTE
+   plan [: plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @
+      +CTE ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
 \ The columns of the end's root that b, a binding of the steps' start,
@@ -6470,16 +6482,15 @@ STRUCTURE fixes DERIVE addr
    rp RELATION-EMPTY @ if
       GENERIC w WALK-START ! GENERIC w WALK-END !
       NULL-PTR w WALK-STEPS !
-      plan w
-         plan TEXTS s" (SELECT NULL::jsonb AS a,NULL::jsonb AS b WHERE false)"
-         TEXT-REL PAIRS! exit
+      plan w s" (SELECT NULL::jsonb AS a,NULL::jsonb AS b WHERE false)"
+         PAIRS! exit
    then
    rp RELATION-BINDINGS @ {: bs:^ :}
    plan a VAR {: av:n :} plan b VAR {: bv:n :}
    bs av SHAPE-OF w WALK-START ! bs bv SHAPE-OF w WALK-END !
    plan w rp av ROOTS!
    rp w WALK-STEPS ! av w WALK-A ! bv w WALK-B !
-   plan NEW-SQL {: v:^ :} v w WALK-BODY ! plan w v PAIRS! ;
+   plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
 
 \ r's solutions, less the bindings unread once the walk item folds,
 \ become CTE nameR, which r then reads.
@@ -6648,11 +6659,11 @@ STRUCTURE fixes DERIVE addr
          set NODE-SET-NAME @ set NODE-SET-KIND @ unloop exit
       then
    loop
-   plan w NODE-CTE {: name:str kind:n :}
    sets VEC:PUSH {: set:^ :}
    plan PLAN-GRAPH @ set NODE-SET-GRAPH !
-   name set NODE-SET-NAME ! kind set NODE-SET-KIND !
-   name kind ;
+   plan [: plan w NODE-CTE set NODE-SET-KIND ! set NODE-SET-NAME ! ;]
+      IN-STATEMENT
+   set NODE-SET-NAME @ set NODE-SET-KIND @ ;
 
 \ Appends ` OR `-joined EXISTS of the triple over record rec, var's slot
 \ meeting k inside it for the column's index; that `=` drops its NULL.
@@ -6694,10 +6705,10 @@ STRUCTURE fixes DERIVE addr
          t NODE-TEST-TEST @ unloop exit
       then
    loop
-   plan w NEW-NODE-TEST {: rel:^ :}
    tests VEC:PUSH {: t:^ :}
-   plan PLAN-GRAPH @ t NODE-TEST-GRAPH !
-   w WALK-KIND @ t NODE-TEST-KIND ! rel t NODE-TEST-TEST ! rel ;
+   plan PLAN-GRAPH @ t NODE-TEST-GRAPH ! w WALK-KIND @ t NODE-TEST-KIND !
+   plan [: plan w NEW-NODE-TEST t NODE-TEST-TEST ! ;] IN-STATEMENT
+   t NODE-TEST-TEST @ ;
 
 \ Whether the node is variable var.
 : VAR-IS? ( ^plan n n -- bool )
@@ -7025,8 +7036,17 @@ STRUCTURE fixes DERIVE addr
       then
    loop false ;
 
+\ A copy of the walk in AL, which SHARE reads after a region the walk is in
+\ ends.
+: KEPT-WALK ( ^plan ^walk -- ^walk )
+   {: plan w:^ :}
+   plan AL [type] walk ALLOC:NEW {: c:^ :}
+   w BYTE-VIEW c BYTE-VIEW [type] walk width>n BYTE-COPY c ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables SETTLED by it.
+\ A shared walk is written in the statement's storage: its CTEs link its
+\ steps' and seeds' rels.
 : WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
@@ -7035,13 +7055,16 @@ STRUCTURE fixes DERIVE addr
    w WALK-SHARED @ if plan PLAN-CTES @ else plan AL NEW-CTES then
       w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
-      plan w STEPS
-      plan w PAIRS-CTE
-      w WALK-REST @ if plan it w r REST then
-      plan items at to w r SEEDS
-      plan w WRITE-STEPS
-      plan w WALK-CTE
-      w WALK-SHARED @ if w plan PLAN-WALKS @ VEC:PUSH ! then
+      [: plan w STEPS
+         plan w PAIRS-CTE
+         w WALK-REST @ if plan it w r REST then
+         plan items at to w r SEEDS
+         plan w WRITE-STEPS
+         plan w WALK-CTE ;] {: write :}
+      w WALK-SHARED @ if
+         plan [: write execute plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;]
+            IN-STATEMENT
+      else write execute then
    then
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
@@ -7374,23 +7397,35 @@ ENUM fold-on unlinked end ;ENUM
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
-\ substitution.
+\ substitution, compiled in a region that ends once out holds its text.
+\ Inside another EXISTS it is that one's region: a region per level would
+\ hold a block per level until the outermost ends.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer:^ :}
+   plan AL {: al:^ :} plan TEXTS {: lasting:^ :}
+   lasting TEXTS-TRANSIENT @ if NULL-PTR
+   else plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   then {: rg:^ :}
+   rg RUN-TEXTS {: ts:^ :}
+   ts NULL-PTR <> if ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS ! then
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
    plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
    plan plan TREE call NODE-A@ NULL-PTR CLOSED {: r:^ :}
    plan POP-LEVEL
    outer plan PLAN-OUTER !
+   plan NEW-SQL {: v:^ :}
    r RELATION-EMPTY @ if
-      negated if out s" true" +SQL else out s" false" +SQL then exit
+      negated if v s" true" +SQL else v s" false" +SQL then
+   else
+      negated if v s" NOT " +SQL then
+      v s" EXISTS (SELECT 1" +SQL
+      plan v r +FROM-WHERE v s" )" +SQL
    then
-   negated if out s" NOT " +SQL then
-   out s" EXISTS (SELECT 1" +SQL
-   plan out r +FROM-WHERE out s" )" +SQL ;
+   al plan PLAN-AL ! lasting plan PLAN-TEXTS !
+   out v +REL rg NULL-PTR <> if rg END-REGION then ;
 
 \ The query's LIMIT and OFFSET.
 : SLICE-SQL ( ^plan n ^rel -- )
@@ -8737,6 +8772,7 @@ ENUM fold-on unlinked end ;ENUM
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al NEW-CTES plan PLAN-CTES ! al NEW-TEXTS plan PLAN-TEXTS !
+   plan TEXTS plan PLAN-STATEMENT !
    plan NEW-SQL plan PLAN-EMPTY !
    al [type] binding ALLOC:NEW plan PLAN-COLUMN !
    state SYNTAX-ARENA @ NEW-WRITER plan PLAN-WRITER !

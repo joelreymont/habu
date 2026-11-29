@@ -306,6 +306,14 @@ package SPARQL
    q HEAVY-SEED-T  q 250 s" " [: HEAVY-EXISTS ;] HEAVY-LIST
    q k HEAVY-IN-IRIS  s" }" q VEC:APPEND ;
 
+: HEAVY-FILTERED-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s"  FILTER EXISTS{?s<urn:p:" q VEC:APPEND  k 1+ FMT:INT$ q VEC:APPEND
+   s" >?u FILTER(?u)}" q VEC:APPEND ;
+
+: HEAVY-EXISTS-FILTER ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  q k s" " [: HEAVY-FILTERED-EXISTS ;] HEAVY-LIST
+   s" }" q VEC:APPEND ;
+
 : HEAVY-UNION-OR ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q HEAVY-BRANCHES  s"  FILTER(" q VEC:APPEND
    q k s" ||" [: HEAVY-IS ;] HEAVY-LIST  s" )}" q VEC:APPEND ;
@@ -658,6 +666,8 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
+   HEAVY-SHAPE
+   s" 400 sources exists-filter" many q sql [: HEAVY-EXISTS-FILTER ;]
    HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
