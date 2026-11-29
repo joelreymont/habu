@@ -1397,22 +1397,23 @@ private
 : ANSWER-LINE ( n -- )
    OPEN-LINE s" token answer " LOG:TEXT+  LOG:INT+  s"  " LOG:TEXT+ ;
 
-: UNUSABLE ( n str -- )
-   {: status:n what:str :}
+: UNUSABLE ( n str str -- )
+   {: status:n what:str why:str :}
    status ANSWER-LINE  what LOG:TEXT+  LOG:;LINE
-   E-RESPONSE throw ;
+   why E-RESPONSE REASON:THROW ;
 
 : PARSED ( n SPAN:span<u8> SPAN:span<u8> bool bool -- n n n n )
    {: status:n text room renew:bool identify:bool :}
    text room renew identify -1 -1 -1 -1
    [: [: KEPT ;] REASON:HIDDEN ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    code 0= if
       {: text room renew:bool identify:bool got:n secs:n kept:n id:n :}
       got secs kept id exit
    then
    2drop 2drop 2drop 2drop
    code MALFORMED? if
-      status s" is not JSON naming each member once" UNUSABLE
+      status s" is not JSON naming each member once" why UNUSABLE
    then
    code throw ;
 
@@ -1427,11 +1428,11 @@ private
    buf u VEC:EXTEND {: room :}
    status buf VEC:SPAN u SPAN:TAKE room renew identify PARSED
    {: got:n secs:n kept:n id:n :}
-   got 0< if status s" lacks an access_token string" UNUSABLE then
-   kept 0< if status s" lacks a refresh_token string" UNUSABLE then
-   id 0< if status s" lacks an id_token string" UNUSABLE then
+   got 0< if status s" lacks an access_token string" s" " UNUSABLE then
+   kept 0< if status s" lacks a refresh_token string" s" " UNUSABLE then
+   id 0< if status s" lacks an id_token string" s" " UNUSABLE then
    secs 0< if
-      status s" lacks a positive integer expires_in" UNUSABLE
+      status s" lacks a positive integer expires_in" s" " UNUSABLE
    then
    room SPAN:$ STR:DATA {: at:^ :}
    at got >str  at got + kept >str  at got + kept + id >str  secs ;

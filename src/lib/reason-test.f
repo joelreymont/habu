@@ -3,11 +3,13 @@
 \ Run: bin/hb --load src/lib/reason-test.f
 
 require src/lib/error.f
+require src/core/rejection.f
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/task.f
 require src/lib/reason.f
 require src/lib/test/wait.f
+require src/lib/test/eval.f
 
 package REASON-TEST
 
@@ -80,9 +82,67 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    BAD-B @ 0 T=
    CODE-A REASON:TEXT$ LONG-TEXT LONG-U >str T$= ;
 
+\ A later plain throw of a code a caught REASON:THROW stated answers no text.
+: CHECK-STALE ( -- )
+   s" a stated text" CODE-A STATE
+   [: CODE-A throw ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ STR:LEN 0 T= ;
+
+\ A kernel finally carries the text on.
+: CHECK-HIDDEN ( -- )
+   [: [: s" hidden" CODE-A REASON:THROW ;] REASON:HIDDEN ;]
+   CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" hidden" T$= ;
+
+: THROW-ON ( -- )
+   [: s" thrown on" CODE-A REASON:THROW ;] catch {: rc:n :}
+   rc 0<> if rc throw then ;
+
+\ A catch's throw on of the caught code carries the text on.
+: CHECK-THROW-ON ( -- )
+   [: THROW-ON ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" thrown on" T$= ;
+
+: CLEANUP ( -- )  [: CODE-B throw ;] CODE-B TTHROWSQ ;
+
+\ A cleanup that throws and catches a code of its own keeps the text.
+: CHECK-CLEANUP ( -- )
+   [: [: s" cleaned" CODE-A REASON:THROW ;] [: CLEANUP ;] finally ;]
+   CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" cleaned" T$= ;
+
+\ Keeps a rejection's record and throws CODE-A carrying it.
+: KEPT ( -- )
+   s" E-PROBE" REJECTION:OPEN  s" probe text" REJECTION:EMIT-STR
+   REJECTION:SAVE  CODE-A REJECTION:PASS ;
+
+: STATED-CLEANUP ( -- )
+   [: s" inner" CODE-B REASON:THROW ;] CODE-B TTHROWSQ ;
+
+\ A rejection's record stays carried through a cleanup that catches a stated
+\ throw.
+: CHECK-KEPT ( -- )
+   [: [: KEPT ;] [: STATED-CLEANUP ;] finally ;] catch {: rc:n :}
+   REJECTION:CARRIED? TTRUE
+   rc CODE-A T= ;
+
+\ A rejection's throw of the code a caught REASON:THROW stated answers no text.
+: CHECK-PASSED ( -- )
+   s" a stated text" CODE-A STATE
+   [: KEPT ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ STR:LEN 0 T= ;
+
+\ A text stated inside evaluated text is carried out of it; an exit status
+\ (1-255) leaves it as a new throw, so the case states a library code.
+: CHECK-EVALUATED ( -- )
+   s\" s\" evaluated\" E-STR-CAPACITY REASON:THROW" TEST-EVAL:RC E-STR-CAPACITY T=
+   E-STR-CAPACITY REASON:TEXT$ s" evaluated" T$= ;
+
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
+   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-CLEANUP
+   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

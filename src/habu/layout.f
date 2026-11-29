@@ -768,6 +768,9 @@ SUSP-HOOK-CELL constant SUSP-HOOK-OFF
 $27F8 constant THROWS-CELL
 \ STAMP-CELL: the number of the throw that carries the kept record, 0 for none.
 $2848 constant STAMP-CELL
+\ TEXT-STAMP-CELL: the number of the throw that carries the stated text
+\ (src/lib/reason.f), 0 for none.
+$27F0 constant TEXT-STAMP-CELL
 \ EXIT-HOOK-CELL: the process-exit vector, an xt ( -- ) or 0. A deliberate exit clears it and the
 \ handler chain (HND-CELL) before the call, so the hook's own die or throw ends the process.
 $2818 constant EXIT-HOOK-CELL
@@ -1051,7 +1054,8 @@ $A000 constant S-IFLNK
 ;package
 
 \ REASON-ABI is src/lib/reason.f's per-task cells, a band because reason.f
-\ builds for Wasm, where src/lib/task.f does not.
+\ builds for Wasm, where src/lib/task.f does not; src/core/rejection.f alone
+\ reads and writes the text cells (CODE, TEXT-A, TEXT-U).
 package REASON-ABI
 public
 6 cells constant BYTES

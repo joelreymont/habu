@@ -276,40 +276,41 @@ TASK:MIN-STACK TASK:TASK READER-7
    ASKS @ asked 2 + T= ;
 
 
-\ Reading the account is E-ACCESS; code's text after it.
-: READ-TEXT ( str n -- str )
-   {: account:str code:n :}
+\ Reading the account is E-ACCESS, which carries the JSON fault's text; that
+\ text after it.
+: READ-TEXT ( str -- str )
+   {: account:str :}
    account SECRET:E-ACCESS READS-ITEM
-   code REASON:TEXT$ ;
+   SECRET:E-ACCESS REASON:TEXT$ ;
 
-: SHOWS-HIDDEN ( str n str -- )
-   {: account:str code:n mark:str :}
-   account code READ-TEXT {: text:str :}
+: SHOWS-HIDDEN ( str str -- )
+   {: account:str mark:str :}
+   account READ-TEXT {: text:str :}
    text s" (hidden)" STR:COUNT-SUB 0 > TTRUE
    text mark STR:COUNT-SUB 0 T= ;
 
 : CONTROL-HIDDEN ( -- )
-   s" control" E-JSON-READ-STRING READ-TEXT {: text:str :}
+   s" control" READ-TEXT {: text:str :}
    text s" found (hidden)" STR:COUNT-SUB 0 > TTRUE
    text s" $01" STR:COUNT-SUB 0 T=
    text s" the control byte" STR:COUNT-SUB 0 T= ;
 
 : LITERAL-HIDDEN ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   s" literal" E-JSON-READ-MALFORMED READ-TEXT v VEC:APPEND
-   s" lead-byte" E-JSON-READ-MALFORMED READ-TEXT  v VEC:BYTES  T$=
+   s" literal" READ-TEXT v VEC:APPEND
+   s" lead-byte" READ-TEXT  v VEC:BYTES  T$=
    v VEC:DELETE ;
 
 : TEST-HIDDEN ( -- )
    s" a malformed 200 vault answer's bytes are hidden" T-LABEL
-   s" malformed" E-JSON-READ-MALFORMED SECRET-MARK$ SHOWS-HIDDEN
+   s" malformed" SECRET-MARK$ SHOWS-HIDDEN
    s" a 200 vault answer's control byte is hidden" T-LABEL
    CONTROL-HIDDEN
    s" a vault answer's misspelt literal names no literal" T-LABEL
    LITERAL-HIDDEN
    s" a malformed 200 metadata answer's bytes are hidden" T-LABEL
    1 IMDS-MALFORMED !
-   s" token-malformed" E-JSON-READ-COMMA TOKEN-MARK$ SHOWS-HIDDEN
+   s" token-malformed" TOKEN-MARK$ SHOWS-HIDDEN
    0 IMDS-MALFORMED !
    REASON:HIDDEN? TFALSE ;
 

@@ -104,10 +104,11 @@ AZURE-LOCK TASK:FACILITY-INIT
    s" Authorization: Bearer " buf VEC:APPEND
    [: AZURE-IMDS$ s" https://vault.azure.net" buf BEARER:IDENTITY-TOKEN ;]
    catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    code BEARER:E-TRANSFER = code BEARER:E-UNAVAILABLE = or
-   if E-UNAVAILABLE throw then
+   if why E-UNAVAILABLE REASON:THROW then
    code BEARER:E-REJECTED = code BEARER:E-RESPONSE = or
-   if E-ACCESS throw then
+   if why E-ACCESS REASON:THROW then
    code 0<> if code throw then ;
 
 
@@ -148,11 +149,12 @@ AZURE-LOCK TASK:FACILITY-INIT
 : AZURE-VALUE ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: name:str dest:^ buf:^ :}
    [: dest buf AZURE-PARSED? ;] catch {: found code:n :}
+   code REASON:TEXT$ {: why:str :}
    code 0= if found if exit then then
    code 0<> code JSON:INPUT-FAULT? 0= and if code throw then
    name AZURE-LINE
    s" its 200 answer is not JSON holding a value string" LOG:TEXT+ LOG:;LINE
-   E-ACCESS throw ;
+   why E-ACCESS REASON:THROW ;
 
 
 \ A 2xx answer's text is never logged: it may hold the secret.

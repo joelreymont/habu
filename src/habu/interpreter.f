@@ -3275,7 +3275,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    c 0= if exit then
    c 1 255 BETWEEN? if c throw then
    REJECTION:CARRIED? 0= if c THROWN-AT REJECTION:SAVE then
-   c REJECTION:PASS ;
+   c REJECTION:PASS-ON ;
 
 : REPL-LINE ( str -- bool ) {: s:str :}
    TEXT-MARK {: mark:n :}

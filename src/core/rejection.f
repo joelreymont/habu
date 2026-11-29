@@ -1160,11 +1160,28 @@ public
    KEEP throw ;
 
 private
+: CARRY-A ( -- ^^u8 ) REJECTION-CARRY-A-CELL DATA-CELL ;
+\ Nonzero while the stamp's throw carries a record.
+: CARRY-U ( -- ^n ) data-base REJECTION-CARRY-U-CELL + cell-view ;
+: STAMP ( -- ^n ) data-base STAMP-CELL + cell-view ;
+: TEXT-STAMP ( -- ^n ) data-base TEXT-STAMP-CELL + cell-view ;
+: THROWS ( -- n ) data-base THROWS-CELL + @ ;
+
+\ Whether the stamp in the cell names the newest throw this thread began.
+: NEWEST? ( ^n -- bool )
+   @ {: stamp:n :}
+   stamp 0 <>  stamp THROWS =  and ;
+
+\ The stated text's code, 0 for none, and its bytes, which stay the stater's.
+: REASON-CODE ( -- ^n ) data-base REASON-ABI:CODE-OFF + cell-view ;
+: REASON-A ( -- ^^u8 ) REASON-ABI:TEXT-A-OFF DATA-CELL ;
+: REASON-U ( -- ^n ) data-base REASON-ABI:TEXT-U-OFF + cell-view ;
+
 \ Keeps the u bytes at a as the record, in place of the one kept before; no throw carries it yet.
 : KEEP-SAVED ( str -- ) {: s:str :}
    0 SAVED-U !  s STR:LEN SAVED-ROOM
    s STR:DATA SAVED-P @ s STR:LEN >span ARENA-COPY
-   s STR:LEN SAVED-U !  0 data-base STAMP-CELL + ! ;
+   s STR:LEN SAVED-U !  0 CARRY-U ! ;
 
 public
 \ Ends the record and keeps it, in place of the one kept before, for
@@ -1174,13 +1191,13 @@ public
    QUIET @ 0= IF
       TEXT TEXT-LEN @ >str KEEP-SAVED
    ELSE
-      0 SAVED-U !  0 data-base STAMP-CELL + !
+      0 SAVED-U !  0 CARRY-U !
    THEN
    0 TEXT-LEN !  0 DEST ! ;
 
 \ Sends the record SAVE kept, counted in SENT once it reaches the descriptor, and keeps none.
 : SEND-SAVED ( -- )
-   0 data-base STAMP-CELL + !
+   0 CARRY-U !
    SAVED-U @ 0= IF EXIT THEN
    COUNT-SENT
    SAVED-P @ SAVED-U @ >str  0 SAVED-U !  BUF-APPEND ;
@@ -1205,28 +1222,46 @@ public
 : PENDING-FAILS? ( -- bool ) PENDING-FAILS @ 0 <> ;
 
 \ Whether the newest throw this thread began carries the kept record.
-: CARRIED? ( -- bool )
-   data-base STAMP-CELL + @ {: stamp:n :}
-   stamp 0 <>  stamp data-base THROWS-CELL + @ =  and ;
+: CARRIED? ( -- bool )  STAMP NEWEST?  CARRY-U @ 0 <>  and ;
+
+\ The text stated with code n, while the throw that stated it, or one carrying
+\ it on, is the newest this thread began; else empty.
+: CARRIED-TEXT$ ( n -- str ) {: n:n :}
+   n 0=  n REASON-CODE @ <>  or  TEXT-STAMP NEWEST? 0=  or IF s" " EXIT THEN
+   REASON-A @ REASON-U @ >str ;
+
+: DROP-TEXT ( -- )  0 REASON-CODE ! ;
 
 private
-: CARRY-A ( -- ^^u8 ) REJECTION-CARRY-A-CELL DATA-CELL ;
-: CARRY-U ( -- ^n ) data-base REJECTION-CARRY-U-CELL + cell-view ;
 \ Keeps the carried record as SAVE keeps one when another copy of this file kept it (a build's program).
 : ADOPT ( -- )
    CARRY-A @ SAVED-P @ = IF EXIT THEN
    CARRY-A @ CARRY-U @ >str KEEP-SAVED ;
 
 public
-\ Throws n as the throw that carries the kept record, if SAVE kept one. While the
-\ newest throw is carried, n passes it on and keeps its record, whichever copy kept it.
+\ Throws n as the throw that carries the kept record, if SAVE kept one; while the newest throw is carried, n passes
+\ it on and keeps its record, whichever copy kept it.
 : PASS ( n -- )
    CARRIED? IF ADOPT THEN
    SAVED-U @ 0 <> IF
-      data-base THROWS-CELL + @ 1 +  data-base STAMP-CELL + !
       SAVED-P @ CARRY-A !  SAVED-U @ CARRY-U !
+   ELSE
+      0 CARRY-U !
    THEN
+   THROWS 1 +  STAMP !
    throw ;
+
+\ Throws n on as the newest throw's own failure: it carries that throw's record,
+\ as PASS does, and the text that throw stated.
+: PASS-ON ( n -- )
+   TEXT-STAMP NEWEST? IF THROWS 1 +  TEXT-STAMP ! THEN
+   PASS ;
+
+\ Throws n with the span as its stated text and no record; the bytes stay the caller's.
+: PASS-TEXT ( str n -- ) {: s:str n:n :}
+   s STR:DATA REASON-A !  s STR:LEN REASON-U !  n REASON-CODE !
+   THROWS 1 +  TEXT-STAMP !
+   n throw ;
 
 \ With a record pending, keeps it as SAVE keeps one and throws n carrying it; the record stays
 \ pending, so each later pass carries it again. With none pending, throws n carrying none.

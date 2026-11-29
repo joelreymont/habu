@@ -3126,16 +3126,17 @@ private
    BRETHROW
    done LBL, ;
 
-\ Counts a new throw for the code to go on, and moves the kept record's stamp to
-\ it when the stamp is x11, the count when that code landed. It writes x10, x12.
+\ Counts a new throw for the code to go on and moves to it each stamp that is x11,
+\ the count when that code landed. It writes x10, x12.
 : BFINALLY-COUNT ( -- )
    12 XREG-RBASE THROWS-CELL LDR,  12 12 1 ADDI,  12 XREG-RBASE THROWS-CELL STR,
-   10 XREG-RBASE STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,  10 XREG-RBASE STAMP-CELL STR, ;
+   10 XREG-RBASE STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,  10 XREG-RBASE STAMP-CELL STR,
+   10 XREG-RBASE TEXT-STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,
+   10 XREG-RBASE TEXT-STAMP-CELL STR, ;
 
 \ finally ( body cleanup -- ). Frame: [0] cleanup | [8] the body's code | [16] the halt its throw carried, set again
 \ once the cleanup ends or halts | [24] the throw count when [8] was stored. A cleanup's nonzero code goes to [8]
-\ only when [8] is 0: a return or a PAUSE halt. The code goes on as a new throw, which carries the kept record
-\ when the throw counted [24] did.
+\ only when [8] is 0: a return or a PAUSE halt. The code goes on as a new throw (BFINALLY-COUNT).
 : BFINALLY ( -- )
    LBL LBL LBL {: keep:label calm:label throw:label :}
    LBL FINALLY-DONE !
@@ -3167,8 +3168,7 @@ private
 \ when [16] was stored | [40] unused. The cleanup's nonzero code goes to [16] only
 \ when [16] is 0. A halt is taken and resumed as BFINALLY does, one begun inside
 \ the cleanup included, and the finisher runs with the cell clear. The code goes
-\ on as a new throw, which carries the kept record when the throw counted [32]
-\ did.
+\ on as a new throw (BFINALLY-COUNT).
 : BC2-INVOKE ( -- )
    LBL LBL {: calm:label throw:label :}
    LBL C2-INVOKE-DONE !

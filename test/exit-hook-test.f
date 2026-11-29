@@ -488,19 +488,17 @@ variable RUN-FILE-U
    RUN-FILE$ FS:EXISTS? TFALSE ;
 
 \ A MAIN that throws the record its TMPDIR gives, else its own code with a
-\ stated reason; with BUILT_PLAIN set, it catches another code's REASON:THROW
-\ and throws its own code plainly.
+\ stated reason; with BUILT_PLAIN set, it catches a REASON:THROW of its own
+\ code, then throws that code plainly.
 : RECORD-TEXT ( -- )
    0 TEXT-U !
    S\" require src/lib/fs-mutate.f\n" TEXT+
    S\" require src/lib/reason.f\n" TEXT+
    S\" -100001 s\q the program's own failure\q\n" TEXT+
    S\" ERROR:CODE E-BUILT-CASE\n" TEXT+
-   S\" -100002 s\q another failure\q\n" TEXT+
-   S\" ERROR:CODE E-OTHER-CASE\n" TEXT+
    S\" : MAIN ( -- ) s\q built\q FS:MKTEMP-DIR drop\n" TEXT+
    S\"    s\q BUILT_PLAIN\q GETENV STR:LEN 0<> if\n" TEXT+
-   S\"       [: s\q another reason\q E-OTHER-CASE REASON:THROW ;] catch drop\n" TEXT+
+   S\"       [: s\q a caught reason\q E-BUILT-CASE REASON:THROW ;] catch drop\n" TEXT+
    S\"       E-BUILT-CASE throw then\n" TEXT+
    S\"    s\q the stated reason\q E-BUILT-CASE REASON:THROW ;\n" TEXT+ ;
 
@@ -518,7 +516,7 @@ variable RUN-FILE-U
    qe s" uncaught throw" ERR-HAS? TFALSE ;
 
 \ With BUILT_PLAIN set, the record of E-BUILT-CASE has no reason note: the
-\ task's last REASON:THROW threw another code.
+\ uncaught throw stated none, though a caught one of the same code did.
 : EXPECT-PLAIN-RECORD ( -- )
    PROC-ARGV-ENV-RESET
    s" TMPDIR" ROOT$ PROC-ENV+
@@ -551,7 +549,7 @@ variable RUN-FILE-U
    pe s" uncaught throw" ERR-HAS? TFALSE
    s" a built program's record of a code its throw carries none for shows the stated reason" T-LABEL
    EXPECT-CASE-RECORD
-   s" it shows no reason when the task's last REASON:THROW gave another code" T-LABEL
+   s" it shows no reason for a plain throw after a caught REASON:THROW of the code" T-LABEL
    EXPECT-PLAIN-RECORD ;
 
 variable AWAY-KERNELS

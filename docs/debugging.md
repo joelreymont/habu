@@ -38,20 +38,19 @@ code from 1 to 255 is the exit status and prints nothing: `42 throw` exits 42.
 In a source the engine runs (a file, `--load`, stdin, a `require`d file, a REPL
 line) any other code prints one record and exits 85: `error[NAME]`, NAME being
 the code's name in `src/lib/error.f` (`E-THROW` for a code with none), with a
-`reason` note when the task's last `REASON:THROW` threw that code, a `code`
-note, at the word that threw it in the innermost text it left. A program
-that catches the code and throws it again moves the record to its own throw,
-unless the code carried its record and the program throws it on in the body
-that caught it (docs/forth.md "A caught code thrown in its own body throws
-on").
-A stripped application prints the same record with no place and exits 85. A
-throw of a computed 0 (a literal `0 throw` is rejected) throws `E-THROW-ZERO`,
-which a `catch` answers; uncaught, it stops its text with that record, placed
-at the word that threw it; out of a program's MAIN that record has no place.
-Both exit 85. A
-rejection prints its record and exits 70; a build whose code goes on after a
-rejection it sent, caught or kept without a throw, exits 85 and adds nothing to
-the records sent. A one-byte diagnostic and a clean exit means a raw engine capacity path, not a throw.
+`reason` note when that throw, or the one it throws on, stated a text with
+`REASON:THROW`, a `code` note, at the word that threw it in the innermost text
+it left. A program that catches the code and throws it again moves the record to
+its own throw, unless the code carried its record and the program throws it on
+in the body that caught it (docs/forth.md "A caught code thrown in its own body
+throws on"). A stripped application prints the same record with no place and
+exits 85. A throw of a computed 0 (a literal `0 throw` is rejected) throws
+`E-THROW-ZERO`, which a `catch` answers; uncaught, it stops its text with that
+record, placed at the word that threw it; out of a program's MAIN that record
+has no place. Both exit 85. A rejection prints its record and exits 70; a build
+whose code goes on after a rejection it sent, caught or kept without a throw,
+exits 85 and adds nothing to the records sent. A one-byte diagnostic and a clean
+exit means a raw engine capacity path, not a throw.
 
 ## Failing the system's memory maps
 

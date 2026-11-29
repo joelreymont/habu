@@ -636,12 +636,13 @@ holds an address**.
   the cell `catch` answered, moved by stack words, `>r` `r>` or a local,
   through arms that all hold it and after any tests and calls, keeps the
   record the caught throw carried, at its first place, unless a
-  rejection has kept a record since. `catch dup 0<> if CLEAN throw then
-  drop` and `catch {: rc:n :} CLEAN rc 0<> if rc throw then` both throw
-  on. A code that reaches `throw` any other way (computed, joined with
-  another value, a word's input or output, a field, a variable, a local
-  read in a quotation) is a new throw, placed at the word that threw it
-  in the innermost text it left.
+  rejection has kept a record since, and its stated text unless a text
+  has been stated since. `catch dup 0<>
+  if CLEAN throw then drop` and `catch {: rc:n :} CLEAN rc 0<> if rc throw
+  then` both throw on. A code that reaches `throw` any other way
+  (computed, joined with another value, a word's input or output, a field,
+  a variable, a local read in a quotation) is a new throw, placed at the
+  word that threw it in the innermost text it left.
 - A read or write that faults in Habu code throws `EXIT-STATUS:MEMORY-FAULT`
   (110) on the faulting thread, after the record `error[E-MEMORY-FAULT]: a
   read or write faulted` with notes `address` and `in` on fd 2: `catch`

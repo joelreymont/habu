@@ -1860,16 +1860,17 @@ variable CATCH-REC                   \ catch's
 
 \ ---- the throw on -------------------------------------------------------------
 \ THE THROW ON. A rejection's record is carried while its throw is the newest
-\ this thread began, as THROWS-CELL counts them and STAMP-CELL names it. The
-\ checker files on a `throw` row the catch whose code it throws.
+\ this thread began, as THROWS-CELL counts them and STAMP-CELL names it; a
+\ stated text likewise while TEXT-STAMP-CELL names its throw. The checker
+\ files on a `throw` row the catch whose code it throws.
 \ Each catch of a unit that a `throw` of the same unit names keeps, in a frame
 \ slot of its own, the count after it returns: the number of the throw that
 \ landed, or -1, which no stamp holds, when it answered 0. That `throw` first
-\ moves the stamp to the throw it begins when the stamp still names the one
-\ that landed, so a cleanup that catches throws of its own between does not
-\ lose the record, and a rejection kept since does.
-\ A `throw` in a quotation of a code its parent caught is a plain throw. Both
-\ cells are read through `data-base`, the running task's region.
+\ moves each stamp that still names the one that landed to the throw it
+\ begins, so a cleanup that catches throws of its own between loses neither
+\ the record nor the text, and a rejection or text kept since stays.
+\ A `throw` in a quotation of a code its parent caught is a plain throw. Every
+\ cell is read through `data-base`, the running task's region.
 
 \ By row: on a counted catch and on each `throw` of its code, the slot of the
 \ catch's count, else -1.
@@ -1915,12 +1916,12 @@ DYNAMIC-BUFFER COUNT-SLOT n
    [: or ;] OP-OR true ALU2
    TOP MAT s EMIT-SLOT-STORE  TOP REMOVE ;
 
-\ Before a `throw` of the code of the catch whose count slot s keeps: the
-\ stamp := (stamp = kept) ? count + 1 : stamp, the throw's number.
-: THROW-ON ( n -- ) {: s:n :}
+\ Before a `throw` of the code of the catch whose count slot s keeps: the stamp
+\ in DATA cell c := (stamp = kept) ? count + 1 : stamp, the throw's number.
+: STAMP-ON ( n n -- ) {: s:n c:n :}
    THROWS-AT
    DUP1 CELL-W FETCH  1 PUSH-CONST [: + ;] OP-ADD true ALU2
-   SWAP1  STAMP-CELL THROWS-CELL - PUSH-CONST [: + ;] OP-ADD true ALU2
+   SWAP1  c THROWS-CELL - PUSH-CONST [: + ;] OP-ADD true ALU2
    DUP1 CELL-W FETCH
    ROT1  OVER1 [: - ;] OP-SUB false ALU2
    OVER1  ROOM ALLOC {: v:vreg :}  v s EMIT-SLOT-LOAD  v PUSH-REG
@@ -1928,6 +1929,9 @@ DYNAMIC-BUFFER COUNT-SLOT n
    [: and ;] OP-AND true ALU2
    [: + ;] OP-ADD true ALU2
    SWAP1  CELL-W STORE ;
+
+: THROW-ON ( n -- ) {: s:n :}
+   s STAMP-CELL STAMP-ON  s TEXT-STAMP-CELL STAMP-ON ;
 
 \ ---- the throw path's depth ---------------------------------------------------
 \ A throw leaves a catch's inputs under its code where its row states the

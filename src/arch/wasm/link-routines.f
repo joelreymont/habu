@@ -82,6 +82,8 @@ $7FF8000000000000 constant NAN-MADE
 WPROF:DATA-VA THROWS-CELL + constant THROWS-AT
 \ The kept record's stamp, STAMP-CELL of the DATA region.
 WPROF:DATA-VA STAMP-CELL + constant STAMP-AT
+\ The stated text's stamp, TEXT-STAMP-CELL of the DATA region.
+WPROF:DATA-VA TEXT-STAMP-CELL + constant TEXT-STAMP-AT
 
 \ ---- catch and finally
 2 constant L-STATUS                  \ the first callee's status
@@ -699,8 +701,8 @@ variable SITES-N
 
 \ finally ( body cleanup -- ): the body's throw code is stored again whether or
 \ not the cleanup throws; the cleanup's code stands only when the body returned.
-\ The body's code goes on as a new throw, which carries the kept record when the
-\ body's throw did.
+\ The body's code goes on as a new throw, which carries the kept record and the
+\ stated text, each when the body's throw did.
 : FINALLY-BODY ( -- )
    2 U32,  2 U32,  I32 B,  5 U32,  I64 B,
    L-CTX GET,
@@ -726,6 +728,11 @@ variable SITES-N
       IF,
          0 I32,  0 I32,  OP-I64-LOAD ALIGN-64 THROWS-AT MEM,
          OP-I64-STORE ALIGN-64 STAMP-AT MEM,
+      OP-END B,
+      0 I32,  OP-I64-LOAD ALIGN-64 TEXT-STAMP-AT MEM,  L-COUNT GET,  OP-I64-EQ B,
+      IF,
+         0 I32,  0 I32,  OP-I64-LOAD ALIGN-64 THROWS-AT MEM,
+         OP-I64-STORE ALIGN-64 TEXT-STAMP-AT MEM,
       OP-END B,
    OP-END B,
    L-STATUS GET,  OP-I32-OR B,

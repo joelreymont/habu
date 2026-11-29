@@ -2129,14 +2129,15 @@ answers alike.
 - **`REASON:THROW` throws a code with a text the thrower states**, the numbers
   that made it fail, `( ^u8 n n -- )`: the calling task keeps a copy of the
   span, replacing its earlier one, so the span may be scratch.
-  `REASON:TEXT$ ( n -- ^u8 n )` answers that text when the task's last
-  `REASON:THROW` threw code n, else empty, and a throw of it nothing catches
-  shows the text as its record's `reason` note; `src/lib/reason.f` states the
-  contract a thrower and a catch keep. A library writes such a text in parts
-  between `REASON:OPEN` and `REASON:STOP ( n -- )`, which throws it: `AT`,
-  `EXPECTED`, `FOUND` and `FIX` write the place and the separators of
-  `L:C: expected X, found Y; fix`, and `APPEND`, `VISIBLE`, `QUOTE` and `BYTE`
-  write the parts.
+  `REASON:TEXT$ ( n -- ^u8 n )` answers that text while the throw that
+  stated it with code n, or a throw carrying it on, is the newest the task
+  began, else empty, so a catch reads it before it runs anything that could
+  throw; a throw of it nothing catches shows the text as its record's
+  `reason` note; `src/lib/reason.f` states the contract a thrower and a
+  catch keep. A library writes such a text in parts between `REASON:OPEN`
+  and `REASON:STOP ( n -- )`, which throws it: `AT`, `EXPECTED`, `FOUND` and
+  `FIX` write the place and the separators of `L:C: expected X, found Y;
+  fix`, and `APPEND`, `VISIBLE`, `QUOTE` and `BYTE` write the parts.
 - **`catch` only at explicit recovery boundaries**: REPL/CLI wrappers, test
   assertions, outcome adapters returning the exact code, and the result only
   where it is 0. No `… catch drop`, no `catch 2drop`, no masking.
@@ -2530,11 +2531,12 @@ sections above.
   definition that caught it, of the code `catch` answered, moved by
   stack words or a local, tested, and through arms that all hold it,
   keeps the record the caught throw carried, placed where it was first
-  thrown, unless a rejection has kept a record since. A code computed,
-  joined with another value, passed to or returned from a word, stored
-  in a field or a variable, or read in a quotation, and then thrown, is
-  a new throw: its record is placed at the word that threw it in the
-  innermost text it left.
+  thrown, unless a rejection has kept a record since, and the text it
+  stated unless one has been stated since. A code computed, joined with
+  another value, passed to or returned
+  from a word, stored in a field or a variable, or read in a quotation, and
+  then thrown, is a new throw: its record is placed at the word that threw
+  it in the innermost text it left.
 - **A definition and a `(` comment close in the source that opened them.**
   Files, stdin and `evaluate` strings reject an open definition at their end
   (`E-VS-UNTERMINATED-DEFINITION`) or an open comment

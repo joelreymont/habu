@@ -2302,11 +2302,6 @@ private
 
 : HEADER-WIPE ( ^call -- ) KEY-LINE-BUF 0 VEC:RESIZE ;
 
-: WIPE-AFTER ( n ^call -- )
-   {: fault:n c :}
-   c HEADER-WIPE
-   fault 0<> if fault throw then ;
-
 : KEY-PREFIX$ ( -- str ) s" Authorization: Bearer " ;
 
 : KEY-FAULT! ( key-fault ^call -- ) RECEIPT RECEIPT-KEY-READ ! ;
@@ -2389,7 +2384,7 @@ private
    h s" Content-Type: application/json" CURL:HEADER+ c CHECK-STATUS
    c KEYED? if
       h c [: KEY-HEADER-KEEP ;] catch {: fault:n :} 2drop
-      fault c WIPE-AFTER
+      c HEADER-WIPE  fault 0<> if fault throw then
    then ;
 
 \ Starts an exchange as the call's transport, which CANCEL ends.

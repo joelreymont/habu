@@ -1796,18 +1796,21 @@ private
    REWIND-HELPER,
    SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL X64BOOT:SAMPLE-ENTRY, ;
 
-\ Begin the selected code's new throw. RDX is the count when it landed;
-\ move its kept record to the new count only when that record was its own.
-\ RAX keeps the code. Writes RCX and R8, as habu1.f BFINALLY-COUNT does.
+\ Begins the selected code's new throw and moves to it each stamp that is RDX,
+\ the count when that code landed. RAX keeps the code; writes RCX and R8.
 : FINALLY-COUNT, ( -- )
-   X64CODE:LBL {: kept:label :}
+   X64CODE:LBL X64CODE:LBL {: kept:label texted:label :}
    RCX DATA-REG THROWS-CELL MOV-LOAD,
    RCX ASM-SINK ENC-INC
    RCX DATA-REG THROWS-CELL MOV-STORE,
    R8 DATA-REG STAMP-CELL MOV-LOAD,
    R8 RDX ASM-SINK ENC-CMP-RR  C-NE kept JCC,
    RCX DATA-REG STAMP-CELL MOV-STORE,
-   kept X64CODE:LBL, ;
+   kept X64CODE:LBL,
+   R8 DATA-REG TEXT-STAMP-CELL MOV-LOAD,
+   R8 RDX ASM-SINK ENC-CMP-RR  C-NE texted JCC,
+   RCX DATA-REG TEXT-STAMP-CELL MOV-STORE,
+   texted X64CODE:LBL, ;
 
 \ finally ( xt xt -- ): run the body under CAUGHT-HELD, and then the cleanup
 \ under another outside it; the cleanup's nonzero code replaces the body's only

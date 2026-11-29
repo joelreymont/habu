@@ -1072,13 +1072,12 @@ CAST: HELD>N ( held -- n )
    [: KEY-SCOPE ;] MEM:WITH-BYTES ;
 
 \ An input's JSON fault leaves as E-SCHEMA, its text after the name of the text
-\ judged; any other code stays.
-: SCHEMA-CODE ( str n -- n )
+\ judged; on any other code it returns, for the caller to throw on.
+: SAY-FAULT ( str n -- )
    {: what:str code:n :}
    code JSON:INPUT-FAULT? if
       what code REASON:TEXT$ SAY
-   then
-   code ;
+   then ;
 
 \ A reader on the text's first token.
 : FIRST-TOKEN ( str ^JSON:cursor -- JSON:reader )
@@ -1119,8 +1118,8 @@ CAST: HELD>N ( held -- n )
 : SHAPE ( str ^JSON:cursor str -- )
    {: text:str reader what:str :}
    [: text reader what SHAPE-IN ;] catch {: code:n :}
-   what code SCHEMA-CODE {: fault:n :}
-   fault 0<> if fault throw then ;
+   what code SAY-FAULT
+   code 0<> if code throw then ;
 
 
 \ Whether a schema object's "type" is the string "object".
@@ -1197,8 +1196,8 @@ CAST: HELD>N ( held -- n )
    code REASON:TEXT$ {: text:str :}
    code 0<> if ar ARENA:RELEASE then
    code JSON-SCHEMA:E-SCHEMA = if s" inputSchema" text SAY then
-   s" inputSchema" code SCHEMA-CODE {: rest:n :}
-   rest 0<> if rest throw then ;
+   s" inputSchema" code SAY-FAULT
+   code 0<> if code throw then ;
 
 
 \ The offset of the first byte UTF8:NEXT answers raw-byte for, else -1.
@@ -1286,7 +1285,7 @@ CAST: HELD>N ( held -- n )
 : BLOCKS ( str -- str )
    [: BLOCKS-IN ;] catch {: code:n :}
    code 0= if exit then
-   drop s" content" code SCHEMA-CODE throw ;
+   drop s" content" code SAY-FAULT  code throw ;
 
 
 \ A result that is not one JSON object is rejected when the tool's
@@ -1688,14 +1687,13 @@ CAST: HELD>N ( held -- n )
    SLOT HOLDING @ {: code:n idx:n :}
    [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
 
-\ A message's caught code: E-INPUT before the reply began is -32602 with its
-\ reason's text, a rejected body read is thrown on; any other is -32603, in
-\ place of any reply begun.
-: FAULTED ( n -- )
-   {: code:n :}
+\ A caught code and its text: E-INPUT before the reply began is -32602 with the
+\ text, a rejected body read throws on, any other is -32603 in any reply's place.
+: FAULTED ( str n -- )
+   {: why:str code:n :}
    code 0= if exit then
    code READ-REJECTED? if code throw then
-   code FAULT-OF 0= if 400 -32602 code REASON:TEXT$ BAD SEND exit then
+   code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
    STAGE-HOLDING STAGE? if code HELD-FAULT exit then
    code INTERNAL SEND ;
 
@@ -1741,8 +1739,9 @@ CAST: HELD>N ( held -- n )
 : ANSWER-HELD ( n [ -- ] -- )
    {: idx:n q :}
    [: q COMPOSE ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    idx code HELD-LOGGED
-   code FAULTED ;
+   why code FAULTED ;
 
 : SEND-HELD ( n [ -- ] -- )
    {: idx:n q :}
@@ -1764,8 +1763,9 @@ CAST: HELD>N ( held -- n )
 \ The message answered into ANSWER-W, open on the caller's vector.
 : VEC-ANSWER ( str str -- ) {: msg:str id:str :}
    [: msg CARRIED ;] catch {: code:n :} drop
+   code REASON:TEXT$ {: why:str :}
    code FAULT-OF {: fault:n :}
-   [: code FAULTED ;] [: id fault MESSAGE-LOGGED ;] finally ;
+   [: why code FAULTED ;] [: id fault MESSAGE-LOGGED ;] finally ;
 
 : REPLY-VEC ( -- ^VEC:vector<u8> ) SLOT REPLIES WORKER-VEC ;
 
@@ -1773,8 +1773,9 @@ CAST: HELD>N ( held -- n )
 : RESPOND ( HTTP:response -- )
    {: answer:HTTP:response :}
    [: PROCESS ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    code FAULT-OF {: fault:n :}
-   [: code FAULTED ;]
+   [: why code FAULTED ;]
    [: answer HTTP:REQUEST-ID$ fault MESSAGE-LOGGED ;] finally ;
 
 \ The response HANDLE wrote, handed to HTTP once; a 2025-11-25 notification,
