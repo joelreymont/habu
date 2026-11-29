@@ -1,12 +1,13 @@
 \ os-cpu.f - processor facts the running host reports. ONLINE reads
 \ sysconf(_SC_NPROCESSORS_ONLN); below one is E-ONLINE. ALLOWED counts the CPUs
 \ the calling process may run on, as nproc(1) does: on Linux the set bits of
-\ sched_getaffinity(2)'s mask for the calling thread, read as a 1024-CPU
-\ cpu_set_t (glibc's and musl's CPU_SETSIZE); a failed call, which a host of
-\ more CPUs than that makes, or a count below one is E-ALLOWED. macOS has no
-\ affinity mask, so there ALLOWED is ONLINE. LOAD1 is getloadavg(3)'s first
-\ sample as binary64; a return below one is E-LOAD. Each is logged with what
-\ the call answered before it throws.
+\ sched_getaffinity(2)'s mask for the calling thread, read first as a 1024-CPU
+\ cpu_set_t (glibc's and musl's CPU_SETSIZE) and, while the call answers EINVAL
+\ because the kernel's mask is larger, into a buffer twice the last, as
+\ gnulib's nproc does; any other failure, or a count below one, is E-ALLOWED.
+\ macOS has no affinity mask, so there ALLOWED is ONLINE. LOAD1 is
+\ getloadavg(3)'s first sample as binary64; a return below one is E-LOAD. Each
+\ is logged with what the call answered before it throws.
 \ STORAGE CLASS. CALLER-OWNED: constants only; LOAD1's sample and ALLOWED's
 \ mask are MEM:WITH-BYTES scopes.
 
@@ -31,7 +32,8 @@ private
 58 constant ONLN-MACOS
 84 constant ONLN-LINUX
 8 constant SAMPLE-BYTES     \ one C double
-128 constant MASK-BYTES     \ one cpu_set_t: CPU_SETSIZE 1024 bits
+128 constant MASK-BYTES     \ the first mask tried, one cpu_set_t: CPU_SETSIZE 1024 bits
+22 constant EINVAL          \ Linux's, on both architectures
 
 PROCESS-SYMBOLS
 FUNCTION: SYSCONF-CALL sysconf ( n -- n ) ;FUNCTION
@@ -59,12 +61,18 @@ FUNCTION: AFFINITY-CALL sched_getaffinity ( n n ^u8 -- i32 ) ;FUNCTION
    0 swap begin dup 0<> while dup 1- and swap 1+ swap repeat drop ;
 
 HB-TARGET-LINUX? [if]
-\ The set bits of the calling thread's affinity mask; pid 0 is the caller.
-: MASK ( ^u8 NUM:alloc-byte-len -- n )
-   drop {: buf :}
-   0 MASK-BYTES buf AFFINITY-CALL {: got :}
-   got 0<> if s" sched_getaffinity" got REJECTED E-ALLOWED throw then
-   0 MASK-BYTES 0 ?do buf i + CELL-VIEW @ BITS + 1 cells +loop ;
+\ The set bits of the calling thread's affinity mask, read into buf of bytes
+\ bytes (pid 0 is the caller), and true; 0 and false when the kernel's mask is
+\ larger than bytes (EINVAL).
+: MASK ( n ^u8 NUM:alloc-byte-len -- n bool )
+   drop {: bytes:n buf :}
+   0 bytes buf AFFINITY-CALL FFI:ERRNO {: got err:n :}
+   got 0<> if
+      err EINVAL <> if s" sched_getaffinity's errno" err REJECTED E-ALLOWED throw then
+      0 false
+   else
+      0 bytes 0 ?do buf i + CELL-VIEW @ BITS + 1 cells +loop true
+   then ;
 [then]
 
 public
@@ -76,7 +84,10 @@ public
 
 HB-TARGET-LINUX? [if]
 : ALLOWED ( -- n )
-   MASK-BYTES MEM:BYTES-ALLOC-LEN [: MASK ;] MEM:WITH-BYTES {: count:n :}
+   MASK-BYTES begin
+      dup dup MEM:BYTES-ALLOC-LEN [: MASK ;] MEM:WITH-BYTES 0=
+   while drop 2 * repeat
+   nip {: count:n :}
    count 1 < if s" sched_getaffinity's mask" count REJECTED E-ALLOWED throw then
    count ;
 [then]
