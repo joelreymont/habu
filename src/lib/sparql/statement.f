@@ -14,8 +14,8 @@
 \ fits, else goes on at the used end: copied there when no longer than a
 \ text piece, else ended as one. Bytes once written never move or change,
 \ so a leaf's text holds while its texts does. A statement's own texts
-\ last the whole compile; a transient texts' rels end before the rels of
-\ other texts they are spliced into, which copy them in.
+\ last the whole compile; a transient texts' rels, which have no WITH, end
+\ before the rels of other texts they are spliced into, which copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
@@ -224,10 +224,8 @@ STRUCTURE ctes DERIVE addr
    c REL-TEXTS @ {: ts:^ :}
    ts r REL-TEXTS @ = ts TEXTS-TRANSIENT @ 0= or ;
 
-\ Appends the child, linked as a piece when NESTED? or LONG? and it
-\ LASTS?, else its text and copies copied in and its pieces' children
-\ linked: equal children splice alike wherever chunks end. A transient
-\ child has no WITH.
+\ Appends the child, linked as a piece when NESTED? or LONG? and LASTS?,
+\ else copied in, its pieces' children linked: equal children splice alike.
 : +SPLICE ( ^rel ^rel -- )
    {: r:^ c:^ :}
    c NESTED? c LONG? or r c LASTS? and if r c +REL exit then

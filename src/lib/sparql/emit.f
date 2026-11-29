@@ -307,8 +307,7 @@ STRUCTURE col DERIVE addr
 ;STRUCTURE
 
 \ digest: sql's REL-HASH, or its address where its text names an alias
-\ made for it, is volatile or is compared with no other: such a
-\ condition equals no other.
+\ made for it, is volatile or is compared with no other condition.
 STRUCTURE condition DERIVE addr
    FIELD sql ^rel  FIELD digest n  FIELD next ^condition
 ;STRUCTURE
@@ -3683,9 +3682,8 @@ STRUCTURE pruning DERIVE addr
       r CARRIES? if r RELATION-BRANCHES @ VEC:COUNT else 1 then +
    loop ;
 
-\ The given branches' leaves, in the work arena: each that CARRIES? its
-\ constants stands for its union's branches with them, any other for
-\ itself.
+\ The given branches' leaves, in the work arena: the branches of each that
+\ CARRIES?, with its constants, else the branch itself.
 : FLAT ( ^plan ^VEC:vector<relation> -- ^VEC:vector<leaf> )
    {: plan given:^ :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
@@ -6871,8 +6869,8 @@ STRUCTURE pruning DERIVE addr
       plan ks k i ONE-SCAN? if 1 done i VEC:AT c! 1+ then
    loop ;
 
-\ Appends a's count over leaf f, filtered by f's conditions where it
-\ has some; f is presented as cols present it under a mark cut after it.
+\ Appends a's count over leaf f as cols present it, filtered by f's
+\ conditions where it has some; the presentation is cut after.
 : +FILTERED ( ^plan ^rel ^VEC:vector<binding> ^leaf ^aggregate -- )
    {: plan v:^ cols:^ f:^ a:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -6910,11 +6908,8 @@ STRUCTURE pruning DERIVE addr
       then
    loop v ;
 
-\ The rows leaf k and the leaves ALIKE takes with it count, in the work
-\ arena, the aggregates pointed at their counts: PARTS of a lone leaf,
-\ else SUMS over their FROM item's OR-WHERE; and leaf k's gb and keys,
-\ as KEY-BRANCH makes them from cols. SUMS presents one leaf at a time,
-\ so it runs before leaf k is presented.
+\ Leaf k's group, its gb and keys: PARTS of a lone leaf, else SUMS, run
+\ before leaf k is presented, and the OR-WHERE.
 : SCAN-OF ( ^plan n ^VEC:vector<binding> ^keyed n ^rel
       -- ^relation ^relation )
    {: plan query:n cols:^ ks:^ k:n keys:^ :}
