@@ -306,13 +306,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ which each of n arms, one of VALUES rows, reads whole and meets on v0.
 : HOISTED ( str n str -- ) [: HOISTED-IN ;] ARENA:WITH ;
 
+\ The offset of t in the statement at or after from, else its length.
+: OFFSET ( str str n -- n )
+   {: sql:str t:str from:n :}
+   sql t from STR:FIND-SUB-FROM MATCH option
+      none OF sql STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
 : UNHOISTED-IN ( str str str ^ARENA:arena -- )
    {: q:str t:str w:str a:^ :}
    q s" 1048576" a ANSWER {: sql:^ doc:^ :}
-   sql $ s" ) SELECT " STR:FIND-SUB MATCH option
-      none OF sql $ STR:LEN ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH {: end:n :}
+   sql $ s" ) SELECT " 0 OFFSET {: end:n :}
    end sql $ STR:LEN < TTRUE
    sql $ STR:DATA end >str t STR:CONTAINS? TFALSE
    sql $ t STR:COUNT-SUB 1 T=
@@ -321,14 +326,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document and its statement names t once,
 \ past its WITH list: the text before its first `) SELECT `.
 : UNHOISTED ( str str str -- ) [: UNHOISTED-IN ;] ARENA:WITH ;
-
-\ The offset of t in the statement at or after from, else its length.
-: OFFSET ( str str n -- n )
-   {: sql:str t:str from:n :}
-   sql t from STR:FIND-SUB-FROM MATCH option
-      none OF sql STR:LEN ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH ;
 
 : BETWEEN-IN ( str str str str str ^ARENA:arena -- )
    {: q:str from:str t:str to:str w:str a:^ :}
