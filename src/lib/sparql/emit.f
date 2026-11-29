@@ -1321,7 +1321,7 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan scope:^ :}
-   plan 0 NEW-BINDINGS {: copy:^ :}
+   plan scope VEC:COUNT NEW-BINDINGS {: copy:^ :}
    scope VEC:COUNT 0 ?do scope i VEC:AT copy COPY-BINDING loop copy ;
 
 : SLOT@ ( ^source n -- slot )
@@ -4513,6 +4513,8 @@ STRUCTURE fixes DERIVE addr
    plan TREE {: state :}
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
+   branches swap VEC:RESERVE
    plan branches leaf items +GROUP
    spine begin dup NULL-PTR <> while
       {: at:^ :}
