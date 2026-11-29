@@ -4,6 +4,7 @@ require src/habu/boot-cells.f
 require src/habu/code-bytes.f
 require src/lib/fmt.f
 require src/core/exit-status.f
+require src/habu/layout.f
 
 HB-TARGET-LINUX-X86-64? [if] require tools/code-dump-x64.f [then]
 HB-TARGET-LINUX-X86-64? 0= [if] require tools/code-dump-arm.f [then]
@@ -49,8 +50,10 @@ public
    xt a bytes >str WALK ;
 
 
-: FIND-XT ( str -- n )
-   get-current XREF-FIND-WL
+\ An owned primitive is in no wordlist a source lookup searches.
+: FIND-XT ( str -- n ) {: name:str :}
+   name get-current XREF-FIND-WL
+   dup XREF-FOUND? 0= if drop name OWNER-API-PRI-WID XREF-FIND-WL then
    dup XREF-FOUND? 0= if drop s" code-dump: target word not found" EXIT-STATUS:NOINPUT die then
    XREF-START ;
 
