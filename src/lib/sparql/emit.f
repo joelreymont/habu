@@ -4205,15 +4205,21 @@ STRUCTURE fixes DERIVE addr
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
-\ The condition that native binding k is constant c: where KEY-FITS?,
-\ its key match, which the store makes the same; else SAME-SQL's.
-: FIXED-SQL ( ^plan ^binding n -- ^rel )
-   {: plan k:^ c:n :}
+\ Appends that native binding k is constant c: where KEY-FITS?, the key
+\ match the store makes the same; c's parameter is numbered even for `false`.
+: +FIXED-TERM ( ^plan ^rel ^binding n -- )
+   {: plan v:^ k:^ c:n :}
    plan k c KEY-FITS? if
-      plan NEW-SQL {: v:^ :}
-      plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop v exit
+      plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop exit
    then
-   plan k plan c CONSTANT-VALUE SAME-SQL ;
+   plan c TERM-PARAMETER drop
+   k BINDING-SHAPE @ {: shape:n :}
+   plan shape plan c NODE-KNOWN HOLDS? 0= if v s" false" +SQL exit then
+   v k +BINDING v s"  = " +SQL
+   plan v plan shape SHAPE@ SHAPE-IN @ c +CALL-TERM ;
+
+: FIXED-SQL ( ^plan ^binding n -- ^rel )
+   {: plan k:^ c:n :} plan NEW-SQL {: v:^ :} plan v k c +FIXED-TERM v ;
 
 \ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
 : +FIXED-OR ( ^plan ^binding n ^rel -- )
@@ -4222,7 +4228,7 @@ STRUCTURE fixes DERIVE addr
    list begin dup 0<> while
       {: each:n :}
       each list <> if v s"  OR " +SQL then
-      v plan k plan TREE each NODE-A@ FIXED-SQL +REL
+      plan v k plan TREE each NODE-A@ +FIXED-TERM
       plan TREE each NODE-B@
    repeat drop v s" )" +SQL ;
 
@@ -4256,7 +4262,7 @@ STRUCTURE fixes DERIVE addr
       false where +FIXED-EITHER ;
 
 \ Adds that native a of `a IN (list)` is one of its UNTYPED? constants: a key
-\ match where KEYED-LIST?, else, unless IN-CLASS lowers it, FIXED-SQL ORed.
+\ match where KEYED-LIST?, else, unless IN-CLASS lowers it, +FIXED-TERM ORed.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
