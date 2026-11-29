@@ -4,7 +4,9 @@
 \ AES-256-GCM: Test Cases 13 to 16 of McGrew and Viega's GCM specification,
 \ which NIST SP 800-38D adopts, the AES-256 cases with a 96-bit IV. Each
 \ signature, MAC and sealed value appends to a vector the case makes on the
-\ heap allocator and deletes.
+\ heap allocator and deletes. A libcrypto failure's logged line: libcrypto's
+\ default properties made to match no provider fail OPEN's cipher fetch and
+\ HMAC's.
 
 require src/lib/test/assert.f
 require src/lib/prelude.f
@@ -15,6 +17,8 @@ require src/lib/entropy.f
 require src/lib/crypto/evp.f
 require src/lib/crypto/jws-fixture.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/test/stderr.f
 require src/lib/adt/result.f
 require src/lib/base64.f
 require src/lib/span.f
@@ -38,6 +42,11 @@ CAST: >RSA-U8 ( n -- ^u8 )
 VERSIONED-LIBRARY crypto 3
 FUNCTION: STALE-ERROR-NEW ERR_new ( -- ) ;FUNCTION
 FUNCTION: STALE-ERROR-SET ERR_set_error ( n n n -- ) ;FUNCTION
+FUNCTION: DEFAULT-PROPERTIES! EVP_set_default_properties ( n ^u8 -- i32 ) ;FUNCTION
+\ C reads input 1 as hex, NUL-terminated; a byte that is no hex digit fails
+\ it, queuing "illegal hex digit" and answering no buffer.
+FUNCTION: HEX-DECODE OPENSSL_hexstr2buf ( ^u8 n -- n ) ;FUNCTION
+FUNCTION: ERROR-PEEK ERR_peek_error ( -- n ) ;FUNCTION
 
 $20 constant MAC-CAP
 $80 constant MAC-KEY-CAP
@@ -1206,6 +1215,70 @@ variable GCM-WANT-N
    w VEC:BYTES GCM-TEXT$ T$=
    v VEC:DELETE  w VEC:DELETE ;
 
+\ libcrypto's default properties for every fetch, the query NUL-terminated.
+: PROPERTIES ( str -- ) {: query:str :}
+   0 query STR:DATA DEFAULT-PROPERTIES! 1 T= ;
+
+create LOG-ROOT PATH-CAP allot
+variable LOG-ROOT-U
+create LOG-FILE PATH-CAP allot
+$1000 constant LOG-CAP
+create LOG-TEXT LOG-CAP allot
+
+: LOG-ROOT$ ( -- str ) LOG-ROOT LOG-ROOT-U @ >str ;
+
+: LOG-PATH$ ( -- str )
+   LOG-ROOT$ s" log.txt" LOG-FILE FS:JOIN-PATH {: u:n :}
+   LOG-FILE u >str ;
+
+: LINES ( str -- n ) {: s:str :}
+   0 s STR:LEN 0 ?do s STR:DATA i + c@ $0A = if 1+ then loop ;
+
+\ What the body logs under default properties no provider matches, after
+\ OPENSSL_hexstr2buf has queued an error.
+: FAILURE-LOG ( [ -- ] -- str ) {: body :}
+   s" hb-evp" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA LOG-ROOT made STR:LEN BYTE-COPY
+   made STR:LEN LOG-ROOT-U !
+   LOG-PATH$ STDERR:CAPTURE
+   S\" provider=none\z" PROPERTIES
+   S\" zz\z" STR:DATA 0 HEX-DECODE 0 T=
+   ERROR-PEEK 0<> TTRUE
+   body [: STDERR:;CAPTURE S\" \z" PROPERTIES ;] finally
+   LOG-PATH$ LOG-TEXT LOG-CAP FS:READ-ALL {: n:n :}
+   LOG-ROOT$ FS:REMOVE-TREE
+   LOG-TEXT n >str ;
+
+\ Default properties no provider matches fail OPEN's cipher fetch; the error
+\ OPENSSL_hexstr2buf queued before OPEN must not be the one its line names.
+: GCM-LIBCRYPTO-FAILURE ( -- )
+   s" OPEN logs libcrypto's failure, then throws E-CIPHER" T-LABEL
+   GCM-16
+   [: GCM-KEY$ GCM-AAD$ GCM-WANT$ CRYPTO:E-CIPHER OPEN-REJECTED ;]
+   FAILURE-LOG {: line:str :}
+   line LINES 1 T=
+   line s"  error crypto: EVP_CipherInit_ex failed: error:0308010C:"
+   STR:CONTAINS? TTRUE
+   line s" :digital envelope routines::unsupported: -9273 E-CRYPTO-CIPHER: "
+   STR:CONTAINS? TTRUE
+   line s" illegal hex digit" STR:CONTAINS? TFALSE ;
+
+\ The same properties fail HMAC's fetch; the error OPENSSL_hexstr2buf queued
+\ before HMAC-SHA256 must not be the one its line names.
+: MAC-LIBCRYPTO-FAILURE ( -- )
+   s" HMAC-SHA256 logs libcrypto's failure, then throws E-MAC" T-LABEL
+   RFC4231-2
+   NEW-VEC {: v:^ :}
+   [: [: MAC-KEY$ MSG$ v CRYPTO:HMAC-SHA256 ;] CRYPTO:E-MAC TTHROWSQ ;]
+   FAILURE-LOG {: line:str :}
+   v VEC:COUNT 0 T=
+   v VEC:DELETE
+   line LINES 1 T=
+   line s"  error crypto: HMAC failed: error:0308010C:" STR:CONTAINS? TTRUE
+   line s" :digital envelope routines::unsupported: -9275 E-CRYPTO-MAC: "
+   STR:CONTAINS? TTRUE
+   line s" illegal hex digit" STR:CONTAINS? TFALSE ;
+
 : RUN ( -- )
    RSA-VECTORS
    RSA-LARGE-VECTOR
@@ -1226,7 +1299,9 @@ variable GCM-WANT-N
    GCM-SEALED-REJECTIONS
    GCM-INPUT-REJECTIONS
    GCM-OPEN-OWN
-   GCM-SEAL-OWN ;
+   GCM-SEAL-OWN
+   GCM-LIBCRYPTO-FAILURE
+   MAC-LIBCRYPTO-FAILURE ;
 
 T-RESET
 RUN

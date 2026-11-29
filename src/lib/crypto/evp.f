@@ -7,6 +7,9 @@
 \ under the key and the additional data: a changed byte of nonce, ciphertext,
 \ tag or additional data, or another key, throws E-OPEN and appends nothing.
 \ One key takes at most 2^32 random nonces (NIST SP 800-38D 8.3).
+\ A libcrypto failure that throws E-MAC, E-SIGN, E-VERIFY or E-CIPHER first
+\ logs one error line, tag crypto: the step and the earliest error libcrypto
+\ queued since the word that failed cleared the thread's queue.
 \ STORAGE CLASS. TASK-LOCAL: each task's RS256 signer record is a TASK:+USER
 \ row; its out-parameter bytes, the MAC, the signature, the nonce and the tag
 \ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
@@ -20,6 +23,7 @@ require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/task.f
 require src/lib/vector.f
+require src/lib/log.f
 
 package CRYPTO
 public
@@ -93,10 +97,35 @@ FUNCTION: RSA-PADDING EVP_PKEY_CTX_set_rsa_padding ( n n -- i32 ) ;FUNCTION
 FUNCTION: DIGEST-VERIFY EVP_DigestVerify ( n str str -- i32 ) ;FUNCTION
 FUNCTION: ERROR-CLEAR ERR_clear_error ( -- ) ;FUNCTION
 FUNCTION: ERROR-GET ERR_get_error ( -- n ) ;FUNCTION
+FUNCTION: ERROR-PEEK ERR_peek_error ( -- n ) ;FUNCTION
+\ C writes the error's text over input 2, NUL-terminated, cut to the room
+\ input 3 gives.
+FUNCTION: ERROR-STRING ERR_error_string_n ( n ^u8 n -- ) ;FUNCTION
 FUNCTION: DIGEST-SIGN-SIZE EVP_DigestSign ( n n ^u8 str -- i32 ) ;FUNCTION
 \ C writes the signature over input 1, at most the length the cell at input 2
 \ holds, and stores the length it wrote in that cell.
 FUNCTION: DIGEST-SIGN EVP_DigestSign ( n ^u8 ^u8 str -- i32 ) ;FUNCTION
+
+\ ERR_error_string_n's text, per task: two tasks may fail at once.
+$100 constant ERROR-TEXT-CAP
+ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-ROW u8
+
+\ Clears the queue, logs the step and the error given, and throws the code.
+\ The line holds no key, data or text: ERR_error_string_n's text names none.
+: FAILED-WITH ( str n n -- ) {: what:str code:n err:n :}
+   ERROR-CLEAR
+   LOG:ERROR s" crypto" LOG:LINE what LOG:TEXT+ s" : " LOG:TEXT+
+   err 0= if
+      s" libcrypto queued no error" LOG:TEXT+
+   else
+      err 0 ERROR-TEXT-ROW ERROR-TEXT-CAP ERROR-STRING
+      0 ERROR-TEXT-ROW dup ZLEN >str LOG:TEXT+
+   then
+   s" : " LOG:TEXT+ code LOG:CODE+ LOG:;LINE
+   code throw ;
+
+\ FAILED-WITH the earliest error on the queue.
+: FAILED ( str n -- ) ERROR-GET FAILED-WITH ;
 
 MAC-BYTES TASK:+USERS MAC-ROW u8
 \ C fills this raw byte row, a C int, per task: two tasks may hash at once.
@@ -124,8 +153,13 @@ MAC-BYTES TASK:+USERS MAC-ROW u8
 
 : MAC-INTO ( str str -- )
    {: key:str msg:str :}
-   SHA-256 key msg MAC-BUF MAC-LEN-BUF HMAC-CALL 0= if E-MAC throw then
-   MAC-LEN@ MAC-BYTES <> if E-MAC throw then ;
+   ERROR-CLEAR
+   SHA-256 key msg MAC-BUF MAC-LEN-BUF HMAC-CALL 0= if
+      s" HMAC failed" E-MAC FAILED
+   then
+   MAC-LEN@ MAC-BYTES <> if
+      s" HMAC wrote a digest of the wrong width" E-MAC FAILED
+   then ;
 
 \ RS256's task record owns all opaque handles and PEM's decoded private bytes.
 STRUCTURE signer DERIVE addr
@@ -207,6 +241,7 @@ CAST: RS>BYTES ( n -- ^u8 )
 
 : RS-OPEN ( -- )
    SIGNER SIGNER-ACTIVE @ 0 <> if E-OPERAND throw then
+   ERROR-CLEAR
    RS-RESOLVE-FREES
    RS-CLEAR
    1 SIGNER SIGNER-ACTIVE ! ;
@@ -447,9 +482,10 @@ CAST: RS>BYTES ( n -- ^u8 )
 
 : RS-DIGEST-INIT ( bool -- )
    {: sign:bool :}
+   sign if E-SIGN else E-VERIFY then {: code:n :}
    0 SIGNER SIGNER-DIGEST-CTX BYTE-VIEW LE:U64!
    MD-CTX-NEW dup SIGNER SIGNER-MD-CTX ! 0= if
-      sign if E-SIGN else E-VERIFY then throw
+      s" EVP_MD_CTX_new failed" code FAILED
    then
    sign if
       RS-MD@ SIGNER SIGNER-DIGEST-CTX BYTE-VIEW SHA256-NAME 0 DEFAULT-PROPS
@@ -460,12 +496,19 @@ CAST: RS>BYTES ( n -- ^u8 )
       RS-KEY@ 0
       DIGEST-VERIFY-INIT
    then
-   OSSL-OK <> if sign if E-SIGN else E-VERIFY then throw then
+   OSSL-OK <> if
+      sign if s" EVP_DigestSignInit_ex failed" else
+         s" EVP_DigestVerifyInit_ex failed"
+      then code FAILED
+   then
    SIGNER SIGNER-DIGEST-CTX @ dup 0= if
-      drop sign if E-SIGN else E-VERIFY then throw
+      drop
+      sign if s" EVP_DigestSignInit_ex gave no key context" else
+         s" EVP_DigestVerifyInit_ex gave no key context"
+      then code FAILED
    then
    PKCS1-PADDING RSA-PADDING OSSL-OK <> if
-      sign if E-SIGN else E-VERIFY then throw
+      s" EVP_PKEY_CTX_set_rsa_padding failed" code FAILED
    then ;
 
 : RS-ERROR-LIB ( n -- n ) ERR-LIB-SHIFT rshift ERR-LIB-MASK and ;
@@ -518,18 +561,21 @@ CAST: RS>BYTES ( n -- ^u8 )
    RS-MD@ sig msg DIGEST-VERIFY
    dup 1 = if drop ERROR-CLEAR true exit then
    dup 0= if
-      drop RS-VERIFY-MISMATCH? if false exit then
-      E-VERIFY throw
+      drop ERROR-PEEK {: err:n :}
+      RS-VERIFY-MISMATCH? if false exit then
+      s" EVP_DigestVerify failed" E-VERIFY err FAILED-WITH
    then
-   drop ERROR-CLEAR E-VERIFY throw ;
+   drop s" EVP_DigestVerify failed" E-VERIFY FAILED ;
 
 \ The signature over the message into SIG-BUF, exactly n bytes.
 : RS-SIGN-INTO ( n str -- )
    {: k:n msg:str :}
    k SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64!
    RS-MD@ SIG-BUF SIGNER SIGNER-SIG-LEN BYTE-VIEW msg DIGEST-SIGN
-   OSSL-OK <> if E-SIGN throw then
-   SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64@ k <> if E-SIGN throw then ;
+   OSSL-OK <> if s" EVP_DigestSign failed" E-SIGN FAILED then
+   SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64@ k <> if
+      s" EVP_DigestSign wrote a signature of the wrong width" E-SIGN FAILED
+   then ;
 
 : RS-SIGN-RUN ( str str ^VEC:vector<u8> -- )
    {: pem:str msg:str v:^ :}
@@ -539,8 +585,10 @@ CAST: RS>BYTES ( n -- ^u8 )
    true RS-DIGEST-INIT
    0 SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64!
    RS-MD@ 0 SIGNER SIGNER-SIG-LEN BYTE-VIEW msg DIGEST-SIGN-SIZE OSSL-OK <>
-   if E-SIGN throw then
-   SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64@ k <> if E-SIGN throw then
+   if s" EVP_DigestSign failed to size the signature" E-SIGN FAILED then
+   SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64@ k <> if
+      s" EVP_DigestSign sized the signature at the wrong width" E-SIGN FAILED
+   then
    k msg RS-SIGN-INTO
    SIG-BUF k >str v VEC:APPEND ;
 
@@ -575,12 +623,13 @@ TAG-BYTES TASK:+USERS TAG-ROW u8
 : TAG-BUF ( -- ^u8 ) 0 TAG-ROW ;
 : CIPHER-LEN-BUF ( -- ^u8 ) 0 CIPHER-LEN-ROW ;
 
-: CIPHER-OK ( n -- )
-   OSSL-OK <> if E-CIPHER throw then ;
+\ A call's answer, success or the text that says which call failed.
+: CIPHER-OK ( n str -- ) {: rc:n what:str :}
+   rc OSSL-OK <> if what E-CIPHER FAILED then ;
 
-\ The last call wrote n bytes.
-: WROTE ( n -- )
-   CIPHER-LEN-BUF LE:U32@ <> if E-CIPHER throw then ;
+\ The last call wrote n bytes, or the text says which call wrote otherwise.
+: WROTE ( n str -- ) {: n:n what:str :}
+   CIPHER-LEN-BUF LE:U32@ n <> if what E-CIPHER FAILED then ;
 
 : AES-KEY ( str -- )
    STR:LEN AES-KEY-BYTES <> if E-CIPHER-KEY throw then ;
@@ -589,30 +638,34 @@ TAG-BYTES TASK:+USERS TAG-ROW u8
 \ any of them may lie in it.
 : CIPHER-START ( n str ^u8 str n -- )
    {: ctx:n key:str nonce aad:str enc:n :}
-   ctx AES-256-GCM 0 key STR:DATA nonce enc CIPHER-INIT CIPHER-OK
-   ctx 0 CIPHER-LEN-BUF aad CIPHER-AAD CIPHER-OK ;
+   ctx AES-256-GCM 0 key STR:DATA nonce enc CIPHER-INIT
+   s" EVP_CipherInit_ex failed" CIPHER-OK
+   ctx 0 CIPHER-LEN-BUF aad CIPHER-AAD
+   s" EVP_CipherUpdate failed on the additional data" CIPHER-OK ;
 
 \ The bytes through the cipher, appended into room made for them.
 : CIPHER-TEXT ( n str ^VEC:vector<u8> -- )
    {: ctx:n src:str v:^ :}
    v src STR:LEN VEC:EXTEND SPAN:$ STR:DATA {: dst :}
-   ctx dst CIPHER-LEN-BUF src CIPHER-UPDATE CIPHER-OK
-   src STR:LEN WROTE ;
+   ctx dst CIPHER-LEN-BUF src CIPHER-UPDATE
+   s" EVP_CipherUpdate failed" CIPHER-OK
+   src STR:LEN s" EVP_CipherUpdate wrote the wrong count of bytes" WROTE ;
 
 \ Whether the final call took, writing no bytes; for decryption it checks the
 \ tag. TAG-BUF stands for the block of room the call may use.
 : CIPHER-END? ( n -- bool )
    TAG-BUF CIPHER-LEN-BUF CIPHER-FINAL OSSL-OK =
-   dup if 0 WROTE then ;
+   dup if 0 s" EVP_CipherFinal_ex wrote bytes" WROTE then ;
 
 \ The body runs on a fresh cipher context, freed whatever the body does; a
 \ throw cuts the vector back to its count, zeroing what the body wrote.
 : CIPHER-APPEND ( ^VEC:vector<u8> [ n -- ] -- )
    {: v:^ body :}
    v VEC:COUNT {: old:n :}
+   ERROR-CLEAR
    0 CIPHER-CTX-FREE                      \ resolves the destructor before a context exists
    CIPHER-CTX-NEW {: ctx:n :}
-   ctx 0= if E-CIPHER throw then
+   ctx 0= if s" EVP_CIPHER_CTX_new failed" E-CIPHER FAILED then
    [: ctx body execute ;] catch {: rc:n :}
    ctx CIPHER-CTX-FREE
    rc 0<> if v old VEC:RESIZE rc throw then ;
@@ -626,8 +679,9 @@ TAG-BYTES TASK:+USERS TAG-ROW u8
    text STR:DATA VEC:MAKE-ROOM text STR:LEN >str {: src:str :}
    nonce v VEC:APPEND
    ctx src v CIPHER-TEXT
-   ctx CIPHER-END? 0= if E-CIPHER throw then
-   ctx GET-TAG TAG-BYTES TAG-BUF CIPHER-CTRL CIPHER-OK
+   ctx CIPHER-END? 0= if s" EVP_CipherFinal_ex failed" E-CIPHER FAILED then
+   ctx GET-TAG TAG-BYTES TAG-BUF CIPHER-CTRL
+   s" EVP_CIPHER_CTX_ctrl failed to get the tag" CIPHER-OK
    TAG-BUF TAG-BYTES >str v VEC:APPEND ;
 
 \ SEAL under the 12-byte nonce given, which must never seal twice under one key.
@@ -645,7 +699,7 @@ TAG-BYTES TASK:+USERS TAG-ROW u8
    ctx key sealed STR:DATA aad DECRYPT CIPHER-START
    sealed STR:LEN NONCE-BYTES - TAG-BYTES - {: len:n :}
    ctx SET-TAG TAG-BYTES sealed STR:DATA NONCE-BYTES + len +
-   CIPHER-CTRL CIPHER-OK
+   CIPHER-CTRL s" EVP_CIPHER_CTX_ctrl failed to set the tag" CIPHER-OK
    v  v VEC:COUNT len +  sealed STR:DATA VEC:MAKE-ROOM
    NONCE-BYTES + len >str {: src:str :}
    ctx src v CIPHER-TEXT
@@ -687,7 +741,8 @@ public
 \ nonce, ciphertext and tag.
 : SEAL ( str str str ^VEC:vector<u8> -- )
    {: key:str aad:str text:str v:^ :}
-   NONCE-BUF NONCE-BYTES RANDOM-BYTES CIPHER-OK
+   ERROR-CLEAR
+   NONCE-BUF NONCE-BYTES RANDOM-BYTES s" RAND_bytes failed" CIPHER-OK
    key NONCE-BUF NONCE-BYTES >str aad text v SEAL-AT ;
 
 \ The text of a value SEAL made under the key and the same additional data,
