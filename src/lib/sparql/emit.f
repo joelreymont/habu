@@ -77,19 +77,31 @@
 \ else of all, as PostgreSQL plans together only join_collapse_limit FROM
 \ items, in written order. A triple read from several description sources
 \ is a union of one branch per source. Where the bindings so far bind
-\ always every variable it shares with them, a branch binds one of those
-\ natively, of its root or through its shape's `in` for a term, and it
-\ is in no EXISTS and has no given subject or object, those bindings
-\ become a materialized CTE at the statement's WITH and the union a
-\ UNION ALL of arms, one per FROM item and binding its branches meet the
-\ CTE on, each joining the CTE to them: PostgreSQL plans each arm's join
-\ itself, an index probe or a hash, over bindings computed once. Such a
-\ union folds before a joined item sharing no variable with the bindings
-\ so far, whose rows would multiply the CTE's; any other union folds
-\ after the joined items up to the next OPTIONAL, MINUS or BIND, one not
-\ joined by arms as one derived table. The CTE is at the WITH,
-\ since one inside the union's derived table would stop PostgreSQL
-\ flattening the union.
+\ always every variable it shares with them (an arm shows the CTE's value,
+\ where a maybe binding needs the first bound of the two), a branch binds
+\ one of those natively, of its root or through its shape's `in` for a
+\ term (else every arm hashes), no EXISTS around it substitutes a binding,
+\ which a CTE at the WITH cannot read, and it has no given subject or
+\ object, which PostgreSQL pushes into each branch itself, those bindings
+\ become a materialized CTE at the statement's WITH and the union a UNION
+\ ALL of arms: PostgreSQL plans each arm's join itself, an index probe or
+\ a hash, over bindings computed once. An arm joins the CTE to the
+\ branches of one FROM item that meet it alike: each shared variable bound
+\ in all of them to one text in one shape, spread and always, or to a
+\ constant in each, and at least one not to a constant. One branch is
+\ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its
+\ WHERE and meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>,
+\ <columns>), ...) AS x(ok, ...) WHERE <meet> AND x.ok`, a row per branch,
+\ its ok the branch's WHERE and its constants' tests of the CTE's row. The
+\ columns are the bindings the branches add that something after the
+\ union reads. Such a union folds before a joined item sharing no
+\ variable with the bindings so far, whose rows would multiply the CTE's;
+\ any other union folds after the joined items up to the next OPTIONAL,
+\ MINUS or BIND, one not joined by arms as one derived table. The CTE is
+\ at the WITH, since one inside the union's derived table would stop
+\ PostgreSQL flattening the union, and materialized, since inlined into
+\ each arm its joins are planned again there and lose their index probes,
+\ though PostgreSQL then runs the arms in one process.
 \ Two always bindings of a variable meet as equal, a native one the
 \ anchor: native `=` within a shape and between a part and a shape it is
 \ within, `col = in(term)` against a term, JSONB `=` between terms. A maybe
@@ -314,15 +326,18 @@ STRUCTURE condition DERIVE addr
    FIELD sql ^rel  FIELD digest n  FIELD next ^condition
 ;STRUCTURE
 
-\ A WHERE, ON or HAVING. text: a piece per condition, its separator then
-\ the condition as its child. last: its conditions in a ring, NULL-PTR
-\ for none, the last added, whose next is the first. reads: columns a
-\ strict condition of it drops a NULL of, each the first len bytes of
-\ sql. needs: columns to test IS NOT NULL, oldest first. al: the
-\ allocator of the clause, its conditions and its columns.
+\ A WHERE, ON or HAVING.
 STRUCTURE clause DERIVE addr
-   FIELD text ^rel  FIELD last ^condition  FIELD reads ^col
-   FIELD needs ^col  FIELD al ^ALLOC:allocator
+   \ A piece per condition, its separator then the condition as its child.
+   FIELD text ^rel
+   \ Its conditions in a ring, NULL-PTR for none, the last added, whose
+   \ next is the first.
+   FIELD last ^condition
+   \ Columns a strict condition of it drops a NULL of, each the first len
+   \ bytes of sql.
+   FIELD reads ^col
+   FIELD needs ^col  \ columns to test IS NOT NULL, oldest first
+   FIELD al ^ALLOC:allocator  \ of it, its conditions and its columns
 ;STRUCTURE
 
 \ rows are NULL-PTR until the first is kept; branches are a union's when
@@ -3024,9 +3039,8 @@ STRUCTURE pruning DERIVE addr
    plan out plan r cols PRESENTED +SELECT
    work mark ARENA:CUT ;
 
-\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: every column of
-\ the CTE arm a reads under alias, then a as the union of columns cols
-\ presents it.
+\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns
+\ under alias, then arm a's as the union of columns cols presents them.
 : +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> -- )
    {: plan out:^ a:^ alias:str cols:^ :}
    plan WORK-ARENA {: work:^ :}
@@ -3231,7 +3245,7 @@ STRUCTURE pruning DERIVE addr
    work mark ARENA:CUT ;
 
 \ Sets the item's branches, one per description source it reads. Each
-\ is a scan PostgreSQL plans: one read, the first being the item's own.
+\ counts one read, the first the item's own, merged or not: it holds records.
 : BRANCHES ( ^plan ^item -- )
    {: plan it:^ :}
    plan WORK-ARENA {: work:^ :}
@@ -4597,9 +4611,8 @@ STRUCTURE pruning DERIVE addr
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
    plan scope filters where +OPTIONAL-FILTERS ;
 
-\ Branch b joined to the outer rows, CTE name of columns cols, under the
-\ FILTERs, and the alias the CTE takes there; the relation, its WHERE and
-\ bindings are of the allocator.
+\ Branch b joined to CTE name of columns cols under the FILTERs, and the
+\ CTE's alias there; the relation, WHERE and bindings of the allocator.
 : JOINED-BRANCH ( ^plan ^ALLOC:allocator ^VEC:vector<n> ^relation str
       ^VEC:vector<binding> -- ^relation str )
    {: plan al:^ filters:^ b:^ name:str cols:^ :}
@@ -4616,10 +4629,8 @@ STRUCTURE pruning DERIVE addr
    b BINDING-SHAPE @ KNOWN <> if false exit then
    shared b BINDING-VAR @ FIND-VAR -1 > ;
 
-\ Branch b's bindings joined to those of CTE columns shared under alias
-\ c, in the work arena; where takes their meet on the item's columns,
-\ unless NULL-PTR. ok takes b's WHERE and the meet of its
-\ CONSTANT-SHARED? bindings.
+\ b's bindings met with CTE columns shared under alias c, in the work
+\ arena; ok takes b's WHERE and constant meets, where (unless null) the rest.
 : MET ( ^plan ^relation str ^VEC:vector<binding> ^clause ^clause
       -- ^VEC:vector<binding> )
    {: plan b:^ c:str shared:^ ok:^ where:^ :}
@@ -4632,9 +4643,8 @@ STRUCTURE pruning DERIVE addr
       plan scope o w false MEET
    loop scope ;
 
-\ Branch b MET by CTE name of columns shared under a new alias, over
-\ the CTE and b's FROM, its WHERE the meet, whose reads ok takes; and
-\ that alias. The relation and its WHERE are in the work arena.
+\ Branch b MET under a new alias of CTE name, over the CTE and b's FROM,
+\ and that alias; its WHERE is the meet. All of the work arena.
 : LEAD-MET ( ^plan ^relation str ^VEC:vector<binding> ^clause
       -- ^relation str )
    {: plan b:^ name:str shared:^ ok:^ :}
@@ -4684,10 +4694,8 @@ STRUCTURE pruning DERIVE addr
       out s" , " +SQL out cols i VEC:AT BINDING-VAR @ +NAME
    loop out s" )" +SQL ;
 
-\ The arm of the branches the group branch k leads holds, each MET as in
-\ ms with its ok in oks: k's FROM `CROSS JOIN LATERAL (VALUES <a
-\ +VALUES-ROW per branch>) AS x(ok, ...)`, where k's meet and x.ok,
-\ bound to x's cols; the relation and bindings in the work arena.
+\ The arm of the group branch k leads, the header's VALUES form over k's
+\ FROM and meet, bound to x's cols; of the work arena.
 : GROUP-ARM ( ^plan ^VEC:vector<^clause> ^VEC:vector<n>
       ^VEC:vector<relation> n ^VEC:vector<binding> -- ^relation )
    {: plan oks:^ lead:^ ms:^ k:n cols:^ :}
@@ -4803,9 +4811,8 @@ STRUCTURE pruning DERIVE addr
    {: a:^ o:^ :}
    a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and ;
 
-\ Whether one meet joins branches a and b to the CTE: each binds each
-\ variable of shared, both CONSTANTS?, which each branch's ok tests, or
-\ SAME-BINDING?, which the meet tests, at least one so.
+\ Whether one meet joins branches a and b to the CTE: each shared variable
+\ SAME-BINDING? in both, at least one, or a constant in both.
 : ONE-MEET? ( ^plan ^VEC:vector<binding> ^relation ^relation -- bool )
    {: plan shared:^ a:^ b:^ :}
    a RELATION-BINDINGS @ {: as:^ :} b RELATION-BINDINGS @ {: bs:^ :}
@@ -4820,9 +4827,8 @@ STRUCTURE pruning DERIVE addr
       then
    loop ;
 
-\ The first branch before branch k that leads its group and reads k's
-\ FROM item, k's ONE-MEET?, else k. Each branch reads one FROM item,
-\ its source's.
+\ The first group leader before branch k that reads k's FROM item and is
+\ k's ONE-MEET?, else k.
 : LEADER ( ^plan ^VEC:vector<relation> ^VEC:vector<n>
       ^VEC:vector<binding> n -- n )
    {: plan bs:^ lead:^ shared:^ k:n :}
@@ -4850,9 +4856,8 @@ STRUCTURE pruning DERIVE addr
    {: lead:^ k:n :}
    0 lead LEN 0 ?do lead i VEC:AT @ k = if 1+ then loop ;
 
-\ Each branch joined to CTE name of columns shared: alone in its group
-\ an arm, else MET under its group's alias; the CTE's alias in each; and
-\ each branch's ok, NULL-PTR for one alone. All are in the work arena.
+\ Each branch joined to CTE name, alone as an arm, else MET in its group;
+\ each one's CTE alias and ok, NULL-PTR alone. All of the work arena.
 : JOINED ( ^plan ^VEC:vector<relation> ^VEC:vector<n> str
       ^VEC:vector<binding>
       -- ^VEC:vector<relation> ^VEC:vector<str> ^VEC:vector<^clause> )
@@ -4902,12 +4907,8 @@ STRUCTURE pruning DERIVE addr
       plan out arms i VEC:AT aliases i VEC:AT @ cols +ARM
    loop out s" )" +TEXT out ;
 
-\ Joins the union item into r one arm per group of branches: r's
-\ solutions become a CTE, which each arm joins to its branches, and r
-\ reads the arms' UNION ALL, r's columns first, then the branches'
-\ bindings read after the item; r then drops the variables SETTLED by it.
-\ The arms are made in the work arena, which is cut once their text is
-\ written.
+\ Joins the union item into r by arms: r reads their UNION ALL, its own
+\ columns first, less those SETTLED. Cuts the work arena the arms are of.
 : DISTRIBUTE ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DROP-BEFORE
@@ -6048,12 +6049,7 @@ STRUCTURE pruning DERIVE addr
       then
    loop ;
 
-\ Whether the union item joins r one arm per branch: not inside an
-\ EXISTS, whose substitution a CTE at the statement cannot read, nor with
-\ a given subject or object, which PostgreSQL pushes into each branch
-\ itself; only where PROBED-ALWAYS?, as an arm shows r's value where a
-\ maybe binding needs the first bound of two, and with no branch probing
-\ every arm hashes.
+\ Whether the union item joins r by arms, as the header says when.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan PLAN-OUTER @ BINDS-ANY? if false exit then
@@ -6063,9 +6059,8 @@ STRUCTURE pruning DERIVE addr
    plan state triple NODE-C@ GIVEN? or if false exit then
    plan it r PROBED-ALWAYS? ;
 
-\ Joins the union item into r, one arm per branch where DISTRIBUTED?
-\ holds, else as one derived table; r then drops the variables SETTLED
-\ by it.
+\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
+\ one derived table; r then drops the variables SETTLED by it.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r DISTRIBUTE exit then
