@@ -660,7 +660,42 @@ package SPARQL
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
    qn paired al PAIR-SQL qn store al PAIR-SQL T$= ;
 
-: TEST-EMIT ( -- ) [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH ;
+\ The query compiles on the store into sql, no table under an alias empty.
+: WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
+   {: label:str store:str sql:^ q:str :}
+   label T-LABEL
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"   AS " STR:COUNT-SUB 0 T= ;
+
+: TEST-WRITTEN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW 4 HEAVY-SOURCES {: src:str :}
+   al 0 [type] u8 VEC:NEW {: one:^ :}
+   src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
+   one PAIR-REPLACE one VEC:BYTES {: graphed:str :}
+   s" an OPTIONAL not joined by branch writes its union" src sql
+   s" SELECT * WHERE{OPTIONAL{?a?p?b}}" WRITTEN-CASE
+   s" a walk's steps write their union" src sql
+   s" SELECT * WHERE{?s !<urn:seed>+ ?o}" WRITTEN-CASE
+   s" grouping a union whole writes it" src sql
+   s" SELECT (SUM(?o) AS ?n) WHERE{?s?p?o}" WRITTEN-CASE
+   s" grouping a member per branch writes its union" src sql
+   s" SELECT ?s (MIN(?o) AS ?n) WHERE{{?s?p?o}UNION{?o?p?s}} GROUP BY ?s"
+   WRITTEN-CASE
+   s" a union beside another item writes its members' unions" src sql
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE{{?s?p?o}UNION{?o?p?s}.?s?q?z} GROUP BY ?s"
+   WRITTEN-CASE
+   s" a GRAPH of one graph writes its union" graphed sql
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE{GRAPH ?g{?s?p?o}} GROUP BY ?g"
+   WRITTEN-CASE
+   s" a FILTER beside a union writes its members' unions" src sql
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE{{?s?p?o}UNION{?s<urn:seed>?o}FILTER(?s!=?o)} GROUP BY ?s"
+   WRITTEN-CASE ;
+
+: TEST-EMIT ( -- )
+   [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
+   [: TEST-WRITTEN ;] ARENA:WITH ;
 
 TEST-EMIT
 

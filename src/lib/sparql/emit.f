@@ -263,7 +263,10 @@
 \ item: the group is an OPTIONAL's, or has no FILTER and is a walk's
 \ steps or, where the query groups and may group per branch, its WHERE
 \ or a union, GRAPH or path member in the WHERE or in nested groups the
-\ WHERE joins. Any other union's branches end with their run.
+\ WHERE joins. Any other union's branches end with their run. Where they
+\ outlive it, the fold joins the union's table empty, and each step that
+\ reads the relation whole, not branch by branch, writes it first; one
+\ that reads only the branches leaves it empty and unread.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
 \ step's scratch in its work arena, a run's unkept branches in blocks of
 \ the syntax's arena later runs reuse.
@@ -382,6 +385,9 @@ STRUCTURE relation DERIVE addr
    FIELD rows ^VEC:vector<subject-row>
    FIELD empty bool
    FIELD branches ^VEC:vector<relation>
+   \ The union's table the fold joined into from empty, until a step writes
+   \ it; NULL-PTR where the fold wrote it or joined none.
+   FIELD union-table ^rel
    FIELD optional bool  \ an OPTIONAL LEFT JOINed into from
    FIELD bind bool  \ a BIND bound a variable here
 ;STRUCTURE
@@ -407,6 +413,7 @@ STRUCTURE item DERIVE addr
    \ A union's, an OPTIONAL's when its group's solutions are a union's,
    \ else NULL-PTR.
    FIELD branches ^VEC:vector<relation>
+   FIELD union-table ^rel  \ an OPTIONAL's group's, else NULL-PTR
    \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is,
    \ else NULL-PTR.
    FIELD where ^clause
@@ -1132,6 +1139,7 @@ defer EXISTS-SQL ( ^plan n -- )
    from r RELATION-FROM ! where r RELATION-WHERE !
    bs r RELATION-BINDINGS !
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-BRANCHES !
+   NULL-PTR r RELATION-UNION-TABLE !
    false r RELATION-OPTIONAL ! false r RELATION-BIND ! ;
 
 : RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>
@@ -1691,7 +1699,8 @@ defer EXISTS-SQL ( ^plan n -- )
    node it ITEM-NODE ! 0 it ITEM-MODE !
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
-   NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-WHERE !
+   NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-UNION-TABLE !
+   NULL-PTR it ITEM-WHERE !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : TRY-EACH ( ^plan ^item ^VEC:vector<n> -- )
@@ -3185,14 +3194,36 @@ STRUCTURE pruning DERIVE addr
       plan out branches i VEC:AT cols +BRANCH
    loop ;
 
+\ Appends the branches as one UNION ALL derived table of columns cols.
+: +UNION-TEXT ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
+      -- )
+   {: plan out:^ branches:^ cols:^ :}
+   out s" (" +TEXT plan out branches cols +UNION-ALL out s" )" +TEXT ;
+
 \ The branches as one UNION ALL derived table, and its columns.
 : UNION-TABLE ( ^plan ^VEC:vector<relation>
       -- ^rel ^VEC:vector<binding> )
    {: plan branches:^ :}
    plan branches COLUMNS {: cols:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT plan out branches cols +UNION-ALL
-   out s" )" +TEXT out cols ;
+   plan out branches cols +UNION-TEXT out cols ;
+
+\ Writes the union's table t of the branches unless it is NULL-PTR or
+\ written: +UNION-ALL reads only each column's variable and shape.
+: WRITE-UNION ( ^plan ^rel ^VEC:vector<relation> -- )
+   {: plan t:^ branches:^ :}
+   t NULL-PTR = if exit then
+   t EMPTY? 0= if exit then
+   plan t branches plan branches COLUMNS +UNION-TEXT ;
+
+\ Writes the union tables r reads whole, its branches' before its own,
+\ which reads them.
+: WRITE-WHOLE ( ^plan ^relation -- )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   bs NULL-PTR <> if
+      bs VEC:COUNT 0 ?do plan bs i VEC:AT RECURSE loop
+   then plan r RELATION-UNION-TABLE @ bs WRITE-UNION ;
 
 \ The relation as a derived table, and its columns.
 : SUBSELECT ( ^plan ^relation -- ^rel ^VEC:vector<binding> )
@@ -3511,11 +3542,18 @@ STRUCTURE pruning DERIVE addr
    work mark ARENA:CUT al plan PLAN-AL ! lasting plan PLAN-TEXTS ! ;
 
 \ Joins a pattern of several description sources into the group: a UNION
-\ ALL of a branch per source.
+\ ALL of a branch per source, joined empty where BRANCHES-READ?.
 : UNION-SQL ( ^plan ^item ^relation -- )
    {: plan it:^ group:^ :}
    group RELATION-FROM @ s"  CROSS JOIN " +SEP
-   plan plan it ITEM-BRANCHES @ UNION-TABLE group JOIN-TABLE ;
+   it ITEM-BRANCHES @ {: bs:^ :}
+   plan it BRANCHES-READ? 0= if
+      plan plan bs UNION-TABLE group JOIN-TABLE exit
+   then
+   plan bs COLUMNS {: cols:^ :}
+   plan NEW-SQL {: t:^ :}
+   t group RELATION-UNION-TABLE !
+   plan t cols group JOIN-TABLE ;
 
 \ Copies into seen the substitution's binding of o's variable, unless
 \ seen or no layer binds it.
@@ -3988,7 +4026,9 @@ STRUCTURE pruning DERIVE addr
 : CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
    {: plan group:n given:^ :}
    plan group given GROUP-SQL {: r:^ filters:^ :}
-   filters VEC:COUNT 0<> if NULL-PTR r RELATION-BRANCHES ! then
+   filters VEC:COUNT 0<> if
+      plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
+   then
    filters VEC:COUNT 0 ?do
       plan r RELATION-BINDINGS @ filters i VEC:AT @ r RELATION-WHERE @
          +FILTER
@@ -4000,7 +4040,7 @@ STRUCTURE pruning DERIVE addr
    r RELATION-EMPTY @ if
       plan items plan NEW-SQL r RELATION-BINDINGS @ true CHILD-ITEM
       exit
-   then plan items plan r SUBSELECT false CHILD-ITEM ;
+   then plan r WRITE-WHOLE plan items plan r SUBSELECT false CHILD-ITEM ;
 
 \ Adds a relation that is not statically empty to the branches, its
 \ union's branches kept.
@@ -4010,6 +4050,7 @@ STRUCTURE pruning DERIVE addr
    r RELATION-FROM @ r RELATION-WHERE @ r RELATION-BINDINGS @
    c INIT-RELATION
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
+   r RELATION-UNION-TABLE @ c RELATION-UNION-TABLE !
    false c RELATION-EMPTY ! ;
 
 \ Adds the group to the branches unless it is statically empty.
@@ -4095,7 +4136,7 @@ STRUCTURE pruning DERIVE addr
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       r CARRIES? if plan flat r +CARRIED
-      else flat r NULL-PTR +LEAF then
+      else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
    loop flat ;
 
 \ The branches, none statically empty, as one UNION ALL derived table
@@ -4214,7 +4255,8 @@ STRUCTURE pruning DERIVE addr
    items r AS-IS? if plan items r N-OPTIONAL AS-IS-ITEM
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
-   r RELATION-BRANCHES @ it ITEM-BRANCHES ! ;
+   r RELATION-BRANCHES @ it ITEM-BRANCHES !
+   r RELATION-UNION-TABLE @ it ITEM-UNION-TABLE ! ;
 
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
@@ -5632,6 +5674,7 @@ STRUCTURE pruning DERIVE addr
 : OPTIONAL-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
+   plan it ITEM-UNION-TABLE @ it ITEM-BRANCHES @ WRITE-UNION
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
@@ -6458,7 +6501,7 @@ STRUCTURE pruning DERIVE addr
    w WALK-A @ {: av:n :} w WALK-B @ {: bv:n :}
    v s" (" +SQL
    w WALK-ROOTED @ 0= rp RELATION-BRANCHES @ NULL-PTR = or if
-      plan w v rp av bv +PAIRS
+      plan rp WRITE-WHOLE plan w v rp av bv +PAIRS
    else
       rp STEP-COUNT 0 ?do
          i 0<> if v s"  UNION ALL " +SQL then
@@ -6906,13 +6949,18 @@ ENUM fold-on unlinked end ;ENUM
    loop
    plan items rot items VEC:COUNT r RUN ;
 
-\ r's solutions are a union's when r folded that one joined item alone.
-: KEEP-BRANCHES ( ^VEC:vector<item> ^relation -- )
-   {: items:^ r:^ :}
-   items VEC:COUNT 1 <> if exit then
-   items 0 VEC:AT {: it:^ :}
-   it ITEM-MODE @ 0<> if exit then
-   it ITEM-BRANCHES @ r RELATION-BRANCHES ! ;
+\ r's solutions are a union's when r folded that one joined item alone;
+\ else r reads the items' branches whole.
+: KEEP-BRANCHES ( ^plan ^VEC:vector<item> ^relation -- )
+   {: plan items:^ r:^ :}
+   items VEC:COUNT 1 = if items 0 VEC:AT ITEM-MODE @ 0= else false then
+   if items 0 VEC:AT ITEM-BRANCHES @ r RELATION-BRANCHES ! exit then
+   items VEC:COUNT 0 ?do
+      items i VEC:AT ITEM-BRANCHES @ {: bs:^ :}
+      bs NULL-PTR <> if
+         bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
+      then
+   loop ;
 
 \ The group's items folded in order, and its FILTERs the fold has not applied.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
@@ -6925,7 +6973,7 @@ ENUM fold-on unlinked end ;ENUM
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !
    r RELATION-EMPTY @ 0= if
-      plan items r filters FOLD-ALL items r KEEP-BRANCHES
+      plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
    then
    plan POP-LEVEL r filters ;
 
@@ -7599,6 +7647,7 @@ ENUM fold-on unlinked end ;ENUM
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +BRANCH-GROUPS ( ^plan n ^rel ^relation ^relation bool -- )
    {: plan query:n from:^ b:^ r:^ partial:bool :}
+   plan b WRITE-WHOLE
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
@@ -7952,7 +8001,7 @@ ENUM fold-on unlinked end ;ENUM
       plan query r SPLIT? if plan query r SPLIT exit then
       merges if plan query r NULL-PTR COMBINED exit then
    then
-   plan query r CONCAT-ROWS {: s:^ :}
+   plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
    plan query s g keys KEYS-OF
    plan query s AGGREGATES

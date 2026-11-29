@@ -13,10 +13,12 @@
 \ chunk, which grows in place while it ends at the chunk's used end and
 \ fits, else goes on at the used end: copied there when no longer than a
 \ text piece, else ended as one. Bytes once written never move or change,
-\ so a leaf's text holds while its texts does. A statement's own texts
-\ last the whole compile; a transient texts' rels, which have no WITH, end
-\ before the rels of other texts they are spliced or linked into, which
-\ copy them in.
+\ so a leaf's text holds while its texts does. Nothing appends to a rel
+\ once it is copied in or listed as a condition, nor to a child once a
+\ write, digest, length or comparison of a rel holding it reaches it. A
+\ statement's own texts last the whole compile; a transient texts' rels,
+\ which have no WITH, end before the rels of other texts they are spliced
+\ or linked into, which copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
@@ -43,8 +45,7 @@ STRUCTURE cte DERIVE addr
    FIELD next ^cte
 ;STRUCTURE
 \ A rel's open text is len bytes from start in a chunk of its texts, none
-\ when len is 0. Its digest is 0 until taken; nothing appends to a rel
-\ once it is linked as a child or listed as a condition.
+\ when len is 0. Its digest is 0 until taken.
 STRUCTURE rel DERIVE addr
    FIELD with ^cte  \ NULL-PTR for no CTE
    FIELD first ^piece  \ NULL-PTR for no piece, as last is
