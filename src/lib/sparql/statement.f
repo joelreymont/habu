@@ -25,6 +25,9 @@ require src/lib/allocator.f
 package SPARQL
 private
 
+\ How a CTE's body is written: AS, AS MATERIALIZED or AS NOT MATERIALIZED.
+ENUM cte-as plain materialized inlined ;ENUM
+
 MUTUAL piece cte rel texts
 STRUCTURE piece DERIVE addr
    FIELD text str
@@ -33,7 +36,7 @@ STRUCTURE piece DERIVE addr
 ;STRUCTURE
 STRUCTURE cte DERIVE addr
    FIELD name str
-   FIELD materialized bool
+   FIELD as cte-as
    FIELD recursive bool
    FIELD body ^rel
    FIELD next ^cte
@@ -80,11 +83,12 @@ STRUCTURE ctes DERIVE addr
    0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST !
    false ts TEXTS-TRANSIENT ! ts ;
 
-\ A CTE that is the last of its list.
-: NEW-CTE ( ^ALLOC:allocator str bool bool ^rel -- ^cte )
-   {: al:^ name:str mat:bool rec:bool body:^ :}
+\ A CTE of the name, how its body is written, the recursive flag and the
+\ body, the last of its list.
+: NEW-CTE ( ^ALLOC:allocator str cte-as bool ^rel -- ^cte )
+   {: al:^ name:str as:cte-as rec:bool body:^ :}
    al [type] cte ALLOC:NEW {: c:^ :}
-   name c CTE-NAME ! mat c CTE-MATERIALIZED ! rec c CTE-RECURSIVE !
+   name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE !
    body c CTE-BODY ! NULL-PTR c CTE-NEXT ! c ;
 
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
@@ -92,11 +96,11 @@ STRUCTURE ctes DERIVE addr
    al [type] ctes ALLOC:NEW {: list:^ :}
    NULL-PTR list CTES-FIRST ! NULL-PTR list CTES-LAST ! list ;
 
-\ Appends a CTE of the name, materialized and recursive flags and body to
-\ the list.
-: +CTE ( ^ALLOC:allocator ^ctes str bool bool ^rel -- )
-   {: al:^ list:^ name:str mat:bool rec:bool body:^ :}
-   al name mat rec body NEW-CTE {: c:^ :}
+\ Appends a CTE of the name, how its body is written, the recursive flag
+\ and the body to the list.
+: +CTE ( ^ALLOC:allocator ^ctes str cte-as bool ^rel -- )
+   {: al:^ list:^ name:str as:cte-as rec:bool body:^ :}
+   al name as rec body NEW-CTE {: c:^ :}
    list CTES-LAST @ {: last:^ :}
    last NULL-PTR = if c list CTES-FIRST ! else c last CTE-NEXT ! then
    c list CTES-LAST ! ;

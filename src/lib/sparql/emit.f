@@ -83,16 +83,15 @@
 \ through its shape's `in` for a term (else every arm hashes), no EXISTS
 \ around it substitutes a binding, which a CTE at the WITH cannot read,
 \ and it has no given subject or object, which PostgreSQL pushes into each
-\ branch itself, those bindings become a materialized CTE at the
-\ statement's WITH and the union a UNION ALL of arms: PostgreSQL plans
-\ each arm's join itself, an index probe or a hash, over bindings computed
-\ once. The CTE's rows carry each pending FILTER whose variables they bind
-\ always and that calls no RAND, UUID or STRUUID. An arm joins the CTE to
-\ the branches of one FROM item that meet it alike: each shared variable
-\ bound in all of them to one text in one shape, spread and always, or to
-\ a constant in each, and at least one not to a constant. One branch is
-\ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its
-\ WHERE and meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>,
+\ branch itself, those bindings become a CTE at the statement's WITH and the
+\ union a UNION ALL of arms: PostgreSQL plans each arm's join itself, an
+\ index probe or a hash. The CTE's rows carry each pending FILTER whose
+\ variables they bind always and that calls no RAND, UUID or STRUUID. An arm
+\ joins the CTE to the branches of one FROM item that meet it alike: each
+\ shared variable bound in all of them to one text in one shape, spread and
+\ always, or to a constant in each, and at least one not to a constant. One
+\ branch is `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE
+\ <its WHERE and meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>,
 \ <columns>), ...) AS x(ok, ...) WHERE <meet> AND x.ok`, a row per branch,
 \ its ok the branch's WHERE and its constants' tests of the CTE's row. The
 \ columns are the bindings the branches add that something after the
@@ -101,14 +100,17 @@
 \ any other union folds after the joined items up to the next OPTIONAL,
 \ MINUS or BIND, one not joined by arms as one derived table. The CTE is
 \ at the WITH, since one inside the union's derived table would stop
-\ PostgreSQL flattening the union, and materialized, since inlined into
-\ each arm its joins are planned again there and lose their index probes,
-\ though PostgreSQL then runs the arms in one process.
-\ Two always bindings of a variable meet as equal, a native one the
-\ anchor: native `=` within a shape and between a part and a shape it is
-\ within, `col = in(term)` against a term, JSONB `=` between terms. A maybe
-\ binding meets also where either is NULL, and the variable is then the
-\ first bound of the two. Each condition is written once, a volatile one
+\ PostgreSQL flattening the union. Rows one item gives, a source read
+\ with no constant end, are inlined with the FILTERs they carry, so
+\ PostgreSQL plans each arm's scan, in parallel workers too; any others,
+\ several items' included, are materialized, computed once, since inlined
+\ into each arm their joins are planned again there and lose their index
+\ probes, though PostgreSQL then runs the arms in one process. Two always
+\ bindings of a variable meet as equal, a native one the anchor: native
+\ `=` within a shape and between a part and a shape it is within, `col =
+\ in(term)` against a term, JSONB `=` between terms. A maybe binding
+\ meets also where either is NULL, and the variable is then the first
+\ bound of the two. Each condition is written once, a volatile one
 \ (RAND, UUID, STRUUID) at each writing. A constant IRI predicate at a
 \ slot keyed on column k and a constant object at a column whose `pair` is
 \ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
@@ -194,11 +196,11 @@
 \ first step an with the seed when the seeds' form is of that root, or
 \ with the root's `in` of a given term only those columns may hold.
 \
-\ A materialized CTE, a walk's rest, those of a union joined branch by
-\ branch and an evaluated BIND's or SELECT expression's, writes only the
-\ bindings read after it, decided from the items built and the syntax
-\ still ahead; an evaluated variable nothing reads and no substitution
-\ meets has no CTE.
+\ The CTE a union's arms join, a walk's rest, those of a union joined
+\ branch by branch and an evaluated BIND's or SELECT expression's, writes
+\ only the bindings read after it, decided from the items built and the
+\ syntax still ahead; an evaluated variable nothing reads and no
+\ substitution meets has no CTE.
 \
 \ A query that GROUP BY or an aggregate groups reads its groups, a derived
 \ table grouped on its keys' anchors, native where native, whose columns
@@ -4888,7 +4890,8 @@ STRUCTURE pruning DERIVE addr
    plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
    plan outs un +RELATION
    plan AL NEW-CTES {: ws:^ :}
-   plan AL ws name true false t +CTE plan AL ws met true false mb +CTE
+   plan AL ws name CTE-AS-MATERIALIZED false t +CTE
+   plan AL ws met CTE-AS-MATERIALIZED false mb +CTE
    plan NEW-SQL {: u:^ :}
    ws CTES-FIRST @ u REL-WITH !
    plan u outs ucols +UNION-ALL
@@ -4898,14 +4901,14 @@ STRUCTURE pruning DERIVE addr
    plan out ucols from +TABLE {: bound:^ :}
    from plan NEW-CLAUSE bound r INIT-RELATION ;
 
-\ Appends to the plan's ctes r's solutions as a materialized CTE; answers
-\ its name.
-: HOIST ( ^plan ^relation -- str )
-   {: plan r:^ :}
+\ Appends to the plan's ctes r's solutions as a CTE written as given;
+\ answers its name.
+: HOIST ( ^plan ^relation cte-as -- str )
+   {: plan r:^ as:cte-as :}
    plan NEXT-ALIAS {: name:str :}
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT plan out r +SELECT out s" )" +TEXT
-   plan AL plan PLAN-CTES @ name true false out +CTE name ;
+   plan AL plan PLAN-CTES @ name as false out +CTE name ;
 
 \ r's bindings of the item's variables, in the work arena.
 : SHARED ( ^plan ^item ^relation -- ^VEC:vector<binding> )
@@ -5030,13 +5033,59 @@ STRUCTURE pruning DERIVE addr
       plan out arms i VEC:AT aliases i VEC:AT @ cols +ARM
    loop out s" )" +TEXT out ;
 
+\ The substitution's binding of the end when it binds it always, else
+\ NULL-PTR.
+: OUTER-ALWAYS ( ^plan n -- ^binding )
+   {: plan node:n :}
+   plan TREE node VARIABLE? 0= if NULL-PTR exit then
+   plan PLAN-OUTER @ plan node VAR LOOKUP {: b:^ :}
+   b NULL-PTR = if b exit then
+   b BINDING-ALWAYS @ if b else NULL-PTR then ;
+
+\ Whether the end's value is given: a constant, or a variable the
+\ substitution binds always.
+: GIVEN? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE node VARIABLE? 0= if true exit then
+   plan node OUTER-ALWAYS NULL-PTR <> ;
+
+: DRIVER? ( ^item -- bool )
+   {: it:^ :}
+   it ITEM-MODE @ 0= it ITEM-UNION @ 0= and ;
+
+\ The level's one folded item, else NULL-PTR.
+: LONE-FOLDED ( ^level -- ^item )
+   LEVEL-ITEMS @ {: items:^ :}
+   NULL-PTR items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-FOLDED @ if
+         dup NULL-PTR <> if drop NULL-PTR unloop exit then
+         drop x
+      then
+   loop ;
+
+\ Whether the group's relation holds one item alone: a source read, no
+\ end given.
+: LONE-SCAN? ( ^plan -- bool )
+   {: plan :}
+   plan TOP-LEVEL LONE-FOLDED {: d:^ :}
+   d NULL-PTR = if false exit then
+   d DRIVER? 0= if false exit then
+   d FIRST-LIVE 0< if false exit then
+   plan TREE {: state :}
+   d ITEM-NODE @ {: triple:n :}
+   plan state triple NODE-A@ GIVEN?
+   plan state triple NODE-C@ GIVEN? or 0= ;
+
 \ Joins the union item into r by arms: r reads their UNION ALL, its own
 \ columns first, less those SETTLED. Cuts the work arena the arms are of.
 : DISTRIBUTE ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
-   plan r HOIST {: name:str :}
+   plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
+   {: as:cte-as :}
+   plan r as HOIST {: name:str :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r SHARED {: shared:^ :}
    it ITEM-BRANCHES @ {: bs:^ :}
@@ -5329,22 +5378,6 @@ STRUCTURE pruning DERIVE addr
    seed w WALK-SEED ! far w WALK-FAR !
    inverse w WALK-INVERSE ! rest w WALK-REST ! ;
 
-\ The substitution's binding of the end when it binds it always, else
-\ NULL-PTR.
-: OUTER-ALWAYS ( ^plan n -- ^binding )
-   {: plan node:n :}
-   plan TREE node VARIABLE? 0= if NULL-PTR exit then
-   plan PLAN-OUTER @ plan node VAR LOOKUP {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-ALWAYS @ if b else NULL-PTR then ;
-
-\ Whether the end's value is given: a constant, or a variable the
-\ substitution binds always.
-: GIVEN? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE node VARIABLE? 0= if true exit then
-   plan node OUTER-ALWAYS NULL-PTR <> ;
-
 \ The walk of the triple: from a given end, else from an end r binds
 \ always, the subject first; else from every node.
 : NEW-WALK ( ^plan n ^relation -- ^walk )
@@ -5421,7 +5454,7 @@ STRUCTURE pruning DERIVE addr
    {: plan w:^ :}
    w WALK-ONCE @ 0= if exit then
    plan w s" p" WALK-CTE-NAME {: n:str :}
-   plan AL plan PLAN-CTES @ n true false w WALK-PAIRS @ +CTE
+   plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @ +CTE
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
 \ The columns of the end's root that b, a binding of the steps' start,
@@ -5538,7 +5571,7 @@ STRUCTURE pruning DERIVE addr
    plan it r DROP-BEFORE
    plan r SUBSELECT {: t:^ cols:^ :}
    plan w s" r" WALK-CTE-NAME {: n:str :}
-   plan AL w WALK-CTES @ n false false t +CTE
+   plan AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
    plan NEW-SQL {: from:^ :}
    from plan NEW-CLAUSE plan plan TEXTS n TEXT-REL cols from +TABLE
    r INIT-RELATION ;
@@ -5684,7 +5717,7 @@ STRUCTURE pruning DERIVE addr
    plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
    body s" n" var +NAME-OF body s"  AS k FROM " +TEXT
    body t +REL body s"  AS n)" +TEXT
-   plan AL plan PLAN-CTES @ name false false body +CTE
+   plan AL plan PLAN-CTES @ name CTE-AS-PLAIN false body +CTE
    name cols var SHAPE-OF ;
 
 \ The active graph's node CTE and k's form, written by the first walk
@@ -5814,7 +5847,7 @@ STRUCTURE pruning DERIVE addr
    else plan w body NODE-SEEDS then then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
-   plan AL w WALK-CTES @ n false false body +CTE ;
+   plan AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
 
 \ Appends to the rel the join to the walk's pairs p on the condition,
 \ `true` when empty: ` JOIN nameP AS p ON` it, else ` CROSS JOIN LATERAL
@@ -5951,7 +5984,7 @@ STRUCTURE pruning DERIVE addr
       v s"  FROM " +SQL v n +SQL v s"  AS w" +SQL
       v w plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
-   plan AL w WALK-CTES @ n false true v +CTE ;
+   plan AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
 
 \ An end of the walk whose value in a part is b: a constant meets b; a
 \ variable's first end is a column of the form, a later one meets it.
@@ -6116,10 +6149,6 @@ STRUCTURE pruning DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ORIGINS LEN 1 > work mark ARENA:CUT ;
-
-: DRIVER? ( ^item -- bool )
-   {: it:^ :}
-   it ITEM-MODE @ 0= it ITEM-UNION @ 0= and ;
 
 \ Whether r binds always each variable it shares with the item, and a
 \ branch PROBED one of those bindings.
@@ -7713,7 +7742,7 @@ ENUM fold-on unlinked end ;ENUM
       plan i 1+ PARAMETER-NODE 0<> if v s" ::jsonb" +SQL then
       v s" ::text)" +SQL
    loop v s" )" +SQL
-   plan AL s" t0" false false v NEW-CTE ;
+   plan AL s" t0" CTE-AS-PLAIN false v NEW-CTE ;
 
 \ The statement: t0 and the plan's CTEs, then the query's text.
 : STATEMENT ( ^plan -- ^rel )

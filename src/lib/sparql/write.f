@@ -54,7 +54,11 @@ STRUCTURE sink DERIVE addr
 
 \ The AS after the CTE's name, which its body follows.
 : CTE-AS$ ( ^cte -- str )
-   CTE-MATERIALIZED @ if s"  AS MATERIALIZED " else s"  AS " then ;
+   CTE-AS @ MATCH cte-as
+      plain OF s"  AS " ENDOF
+      materialized OF s"  AS MATERIALIZED " ENDOF
+      inlined OF s"  AS NOT MATERIALIZED " ENDOF
+   ;MATCH ;
 
 \ The rel's WITH and a space when it has CTEs, its pieces, each its text
 \ then its child, and its open text; CTE bodies and children nest either way.

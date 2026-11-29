@@ -819,7 +819,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p ?o WHERE { ?s rdfs:label ?l . ?s ?p ?o FILTER(?l IN ('Spindle', 'Bolt')) FILTER(RAND() < 2) }"
    s" sparql.rand("
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Spindle'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:1'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:2'}},{'p':{'type':'uri','value':'urn:test:22'},'o':{'type':'uri','value':'urn:test:4'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
-   UNHOISTED ;
+   UNHOISTED
+   \ On the node sources the union's rows are one triple's scan, inlined
+   \ though an OPTIONAL follows.
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?m rdfs:label ?l . ?m ?p ?o OPTIONAL { ?m rdfs:label ?t } }"
+   s"  AS NOT MATERIALIZED (" 1
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'20','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   ON-NODES ;
 
 : JOINS ( -- )
    s" SELECT ?l WHERE { ?s rdfs:label ?l . ?s a t:10 }"
