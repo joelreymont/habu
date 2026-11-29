@@ -6814,7 +6814,7 @@ ENUM fold-on unlinked end ;ENUM
       items i VEC:AT {: it:^ :}
       it ITEM-MODE @ N-PATH = if -1
       else plan it GIVEN-END? if 1 else 0 then then
-      {: end:n :} plan swap end +INDEX
+      {: end:n :} plan swap end +WORK-INDEX
    loop ;
 
 : SHARES? ( ^item ^VEC:vector<bool> -- bool )
@@ -6855,13 +6855,15 @@ ENUM fold-on unlinked end ;ENUM
 \ Copies of items from..to.
 : COPY-RUN ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<item> )
    {: plan items:^ from:n to:n :}
-   plan AL 0 [type] item VEC:NEW {: run:^ :}
+   plan WORK-AL 0 [type] item VEC:NEW {: run:^ :}
    to from ?do items i VEC:AT run VEC:PUSH COPY-ITEM loop run ;
 
-\ Puts the joined items among from..to, which r's next items are, in
-\ connected order; a walk keeps its place.
+\ Puts the joined items among from..to, r's next items, in connected order
+\ from a work-arena run of their copies; a walk keeps its place.
 : CONNECT ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
    plan items from to COPY-RUN {: run:^ :}
    plan run ENDS {: ends:^ :}
    plan r BOUND-NOW {: bound:^ :}
@@ -6874,7 +6876,7 @@ ENUM fold-on unlinked end ;ENUM
          it ITEM-COLUMNS @ bound +ALWAYS
          -1 ends k VEC:AT !
       then
-   loop ;
+   loop work mark ARENA:CUT ;
 
 \ Whether the item shares no variable with r's bindings so far.
 : UNLINKED? ( ^plan ^item ^relation -- bool )
