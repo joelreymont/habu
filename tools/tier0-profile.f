@@ -6,6 +6,7 @@
 \      bin/hb --load tools/tier0-profile.f -- trivial <usec> <count>
 
 require src/core/exit-status.f                \ engine-provided: loads nothing
+require src/habu/profiler.f                   \ engine-provided: loads nothing
 
 \ Nothing loads before the corpus: src/lib/fmt.f is a corpus entry, and loading
 \ it first would hide every word its compile reaches. The decimal writer below

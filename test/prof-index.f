@@ -4,6 +4,7 @@
 \ handler's attribution itself.
 require src/lib/error.f
 require src/lib/test/assert.f
+require src/habu/profiler.f
 
 
 \ Records defined here sit at the dictionary's top, so the sweep covers every

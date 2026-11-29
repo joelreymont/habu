@@ -1,4 +1,5 @@
-\ macos-aarch64 runtime/build-script target flag and the OS's path capacity.
+\ macos-aarch64 runtime/build-script target flag, the OS's path
+\ capacity and its timer limit.
 
 : HB-TARGET-LINUX? ( -- bool )
    0 0= 0= ;
@@ -20,3 +21,7 @@
 
 \ The OS's PATH_MAX (sys/syslimits.h, 1024) less its NUL.
 1023 constant PATH-CAP
+
+\ The longest interval in us setitimer arms: it rejects a tv_sec past
+\ 100000000 with EINVAL.
+100000000999999 constant TIMER-MAX-USEC

@@ -106,10 +106,6 @@ $200 constant AT-REMOVEDIR
 3 constant RLIMIT-STACK
 -1 constant RLIM-INFINITY
 
-\ The longest interval in us setitimer arms as given: a tv_sec of 9223372036
-\ or more saturates.
-9223372035999999 constant OS-TIMER-MAX-USEC
-
 \ ---- the trap ----------------------------------------------------------------
 \ THE CARRY POLARITY IS CHOSEN, NOT TRANSLITERATED. Linux returns -errno in the
 \ result register on both architectures, and the engine reconciles that into the

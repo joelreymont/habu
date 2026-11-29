@@ -3,6 +3,7 @@
 
 require src/core/exit-status.f
 require src/lib/test/eval.f
+require src/habu/profiler.f
 
 variable TRIM-IX
 variable TRIM-PC

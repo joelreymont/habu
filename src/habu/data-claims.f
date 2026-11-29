@@ -158,6 +158,7 @@ create TAB
    PROVIDED-XT:VARIABLE-CELL          1 cells                 CLAIM PROVIDED-XT-VARIABLE-CELL
    PROVIDED-XT:SAMPLE-CELL            1 cells                 CLAIM PROVIDED-XT-SAMPLE-CELL
    PROVIDED-XT:LIMIT-CELL             1 cells                 CLAIM PROVIDED-XT-LIMIT-CELL
+   PROVIDED-XT:REWIND-CELL            1 cells                 CLAIM PROVIDED-XT-REWIND-CELL
    POLICY-ABI:KEYWORD-CELL            1 cells                 CLAIM POLICY-KEYWORD-CELL
    HALT-UNWIND-CELL                   1 cells                 CLAIM HALT-UNWIND-CELL
    FFI-ABI:START                      FFI-ABI:BYTES           CLAIM FFI-ABI

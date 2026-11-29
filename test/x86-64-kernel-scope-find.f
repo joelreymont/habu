@@ -80,11 +80,15 @@ using LINUX-LAYOUT
    0 X64HARNESS:EXPECT-DEPTH,
    X64HARNESS:EXPECT-BALANCED, ;
 
+\ The registry's last row a lookup outside every package finds.
+: LAST-GLOBAL ( -- n )
+   ENGINE-PRIMS:COUNT 1- begin dup ENGINE-PRIMS:HELPER-WID WL:PRIMITIVES <> while 1- repeat ;
+
 \ A real primitive registered after CONTROL still owns a seeded record. Put
-\ the registry's last row at its actual seed ordinal.
+\ the registry's last global row at its actual seed ordinal.
 : BUILD-LATE ( -- )
    false X64HARNESS:BOOT-OPEN,
-   ENGINE-PRIMS:COUNT 1- {: row:n :}
+   LAST-GLOBAL {: row:n :}
    ENGINE-GPR:X64-NDICT >R64 row >IMM64 ASM-SINK ENC-MOV-RI64
    row ENGINE-PRIMS:NAME$ row ENGINE-PRIMS:HELPER-WID 0 X64HARNESS:RECORD,
    row ENGINE-PRIMS:NAME$ SCOPE,  row -1 -1 1 ANSWER,

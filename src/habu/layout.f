@@ -499,6 +499,9 @@ $38D8 constant TARGET-CELL
 \ it answers true, the report and exit LIMIT-CELL holds.
 $38E0 constant SAMPLE-CELL
 $38E8 constant LIMIT-CELL
+\ Before cp! sets CP or ndict falls, the kernel calls the word this cell holds
+\ with ( cp ndict ), the one not moving passed as it is; 0 calls nothing.
+$38F0 constant REWIND-CELL
 ;package
 
 \ A child word's shape: from it the engine makes the child's body and the effect

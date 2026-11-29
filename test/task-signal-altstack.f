@@ -8,6 +8,7 @@ require src/lib/test/suite.f
 require src/lib/task.f
 require src/lib/ffi-abi.f
 require src/habu/stack-abi.f
+require src/habu/profiler.f
 
 package TASK-ALT-TEST
 

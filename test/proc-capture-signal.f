@@ -15,6 +15,7 @@ require src/lib/process-argv.f
 require src/lib/test/ending.f
 require test/pcap-result.f
 require src/lib/fd.f
+require src/habu/profiler.f
 
 package PROC-CAPTURE-SIGNAL
 

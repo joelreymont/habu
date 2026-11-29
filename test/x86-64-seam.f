@@ -1,7 +1,7 @@
 \ x86-64-seam.f - the x86_64 Linux seam from an aarch64 engine: the x86-64
 \ row of src/compiler/target.f. HB-TARGET-LINUX-X86-64? is false on this host,
-\ so the x86-64 arms of host selectors (src/compiler/native/abi.f,
-\ src/habu/prof.f) are not reached here.
+\ so the x86-64 arms of host selectors (src/compiler/native/abi.f) are not
+\ reached here.
 
 require src/lib/test/assert.f
 require src/lib/error.f

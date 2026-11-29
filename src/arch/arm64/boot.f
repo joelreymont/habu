@@ -36,7 +36,6 @@ HB-TARGET-MACOS? [if]
 [then]
 
 require src/habu/habu1.f
-require src/habu/prof.f
 require src/habu/fdio.f
 require src/habu/habu2.f
 

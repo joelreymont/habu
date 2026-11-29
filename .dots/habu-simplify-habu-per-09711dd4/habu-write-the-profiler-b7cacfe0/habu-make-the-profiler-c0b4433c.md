@@ -1,9 +1,10 @@
 ---
 title: Make the profiler tests machine-neutral
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-11-29T05:45:56.597839+01:00"
+closed-at: "2026-11-29T13:44:05.741290+01:00"
 blocks:
   - habu-sample-in-habu-ad9f7743
 ---

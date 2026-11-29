@@ -11,6 +11,7 @@ require src/core/compile-reads.f
 require src/lib/task.f                       \ TASK:CHILD-RESET, registered below
 require src/core/dynamic-storage.f
 require src/habu/address-cells.f
+require src/habu/profiler.f                 \ prof-child-reset, registered below
 require src/lib/process.f
 require src/lib/fd.f                         \ FD:PIPE, the death pipe
 require src/lib/fd-lock.f                    \ the third lock RAW holds while it forks

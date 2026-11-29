@@ -499,6 +499,7 @@ EPRIM: throw        PE-N PE-IN EPRIM;
 EPPRIM: TASK halt-throw PE-N PE-IN ECLOSE-PRIVATE
 EPRIM: die          PE-STR PE-IN PE-N PE-IN EPRIM;
 EPPRIM: INTERPRETER die-closed PE-STR PE-IN PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROFILER die-closed PE-STR PE-IN PE-N PE-IN ECLOSE-PRIVATE
 
 EPRIM: open     PE-PTR-U8 PE-IN PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: read     PE-N PE-IN PE-SPAN-U8 PE-IN  PE-N PE-OUT EPRIM;
@@ -570,23 +571,14 @@ EPRIM: close         PE-N PE-IN EPRIM;
 EPRIM: close-rc      PE-N PE-IN  PE-N PE-OUT EPRIM;   \ close returning host status (0 ok, <0 fail)
 EPRIM: epoch-seconds PE-N PE-OUT EPRIM;
 EPRIM: mono-ns       PE-N PE-OUT EPRIM;
-EPRIM: prof-on       PE-N PE-IN EPRIM;
-EPRIM: prof-report   EPRIM;
-EPRIM: prof-off      EPRIM;
-EPRIM: prof-reset    EPRIM;
-EPRIM: prof-child-reset EPRIM;                   \ in a forked child alone: frees the profiler the fork copied
-EPRIM: prof-rate     PE-N PE-IN EPRIM;
-EPRIM: prof-json     EPRIM;
-EPRIM: prof-row      PE-N PE-IN EPRIM;                \ the report row for one dictionary record
-EPRIM: prof-pc>rec   PE-N PE-IN  PE-N PE-OUT EPRIM;   \ the armed index's record for a pc, -1 when none owns it
-\ Package PROF's thread and timer primitives read no region cell, so a signal
+\ Package PROFILER's thread and timer primitives read no region cell, so a signal
 \ handler may run them.
-EPPRIM: PROF thread-self PE-N PE-OUT ECLOSE-PRIVATE
-EPPRIM: PROF thread-handle PE-N PE-OUT ECLOSE-PRIVATE
-EPPRIM: PROF thread-signal PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
-EPPRIM: PROF thread-release PE-N PE-IN ECLOSE-PRIVATE
-EPPRIM: PROF timer-arm PE-N PE-IN ECLOSE-PRIVATE
-EPPRIM: PROF sample-signal ECLOSE-PRIVATE           \ SIGALRM enters the sampler's entry
+EPPRIM: PROFILER thread-self PE-N PE-OUT ECLOSE-PRIVATE
+EPPRIM: PROFILER thread-handle PE-N PE-OUT ECLOSE-PRIVATE
+EPPRIM: PROFILER thread-signal PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROFILER thread-release PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROFILER timer-arm PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROFILER sample-signal ECLOSE-PRIVATE           \ SIGALRM enters the sampler's entry
 
 EPRIM: rbase          PE-N PE-OUT EPRIM;
 EPRIM: cp@            PE-N PE-OUT EPRIM;

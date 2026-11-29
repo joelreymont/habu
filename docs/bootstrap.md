@@ -199,6 +199,11 @@ steps; edit the file in a later change:
 3. On the step-2 engine, build once more; qualify and install it once
    CODESIGN:SAME-IMAGE? holds between it and the step-2 engine.
 
+A tree that turns a primitive into a word of the same name in a baked file
+stops the previous engine the same way: a program it runs that requires that
+file loads it from disk and stops at the word (`E-DUPLICATE-DEFINITION`). Run
+such programs on a candidate until the install.
+
 A change that renames, splits or deletes a start-up file (one
 src/habu/boot-files.f lists) stops the previous engine's build at
 `include: cannot open <old path>`, since that engine's own list names the

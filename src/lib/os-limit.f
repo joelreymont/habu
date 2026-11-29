@@ -1,16 +1,16 @@
 \ os-limit.f - the process's resource limits, read and set through
 \ getrlimit(2) and setrlimit(2). A resource names one limit: ADDRESS-SPACE
-\ (RLIMIT_AS), OPEN-FILES (RLIMIT_NOFILE) or FILE-SIZE (RLIMIT_FSIZE). A limit
-\ is the host's rlim_t in a cell: RLIM_INFINITY is -1 on Linux and
-\ $7FFFFFFFFFFFFFFF on macOS. A call the host rejects is logged with its
-\ errno and throws E-GET or E-SET; SET with the soft limit above the hard one
-\ is such a rejection (EINVAL). A call maps, if it maps at all, before its
-\ host call: a limit SET has set binds the caller's next mapping.
+\ (RLIMIT_AS), OPEN-FILES (RLIMIT_NOFILE), FILE-SIZE (RLIMIT_FSIZE) or STACK
+\ (RLIMIT_STACK). A limit is the host's rlim_t in a cell: RLIM_INFINITY is -1
+\ on Linux and $7FFFFFFFFFFFFFFF on macOS. A call the host rejects throws
+\ E-GET or E-SET with the host's errno in FS:ERRNO; SET with the soft limit
+\ above the hard one is such a rejection (EINVAL). A call maps, if it maps at all,
+\ before its host call: a limit SET has set binds the caller's next mapping.
 \ STORAGE CLASS. CALLER-OWNED: constants only; each call's struct rlimit is a
 \ MEM:WITH-BYTES scope.
 require src/lib/error.f
 require src/lib/ffi-abi.f
-require src/lib/log.f
+require src/lib/fs.f
 require src/lib/memory.f
 
 package OS-LIMIT
@@ -34,24 +34,19 @@ PROCESS-SYMBOLS
 FUNCTION: GET-CALL getrlimit ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-CALL setrlimit ( n ^u8 -- i32 ) ;FUNCTION
 
-\ Logs the rejected call with its errno, which nothing between the call and
-\ here has changed, and throws code.
-: REJECTED ( str n -- ) {: what:str code:n :}
-   FFI:ERRNO {: err:n :}
-   LOG:ERROR s" os-limit" LOG:LINE what LOG:TEXT+
-      s"  failed, errno " LOG:TEXT+ err LOG:INT+
-      s" : " LOG:TEXT+ code LOG:CODE+ LOG:;LINE
-   code throw ;
+\ The errno, which nothing between the call and here has changed, becomes
+\ FS:ERRNO.
+: REJECTED ( n -- ) FFI:ERRNO FS:CAUSE! throw ;
 
 : READ ( resource ^u8 NUM:alloc-byte-len -- n n )
    drop {: r:resource buf :}
-   r RESOURCE>N buf GET-CALL 0<> if s" getrlimit" E-GET REJECTED then
+   r RESOURCE>N buf GET-CALL 0<> if E-GET REJECTED then
    buf CELL-VIEW @  buf 1 cells + CELL-VIEW @ ;
 
 : WRITE ( n n resource ^u8 NUM:alloc-byte-len -- )
    drop {: soft:n hard:n r:resource buf :}
    soft buf CELL-VIEW !  hard buf 1 cells + CELL-VIEW !
-   r RESOURCE>N buf SET-CALL 0<> if s" setrlimit" E-SET REJECTED then ;
+   r RESOURCE>N buf SET-CALL 0<> if E-SET REJECTED then ;
 
 public
 
@@ -63,6 +58,9 @@ public
 
 : FILE-SIZE ( -- resource )
    1 >RESOURCE ;
+
+: STACK ( -- resource )
+   3 >RESOURCE ;
 
 \ The soft limit, then the hard one.
 : GET ( resource -- n n )

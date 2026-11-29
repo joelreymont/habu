@@ -1,7 +1,8 @@
 \ crash.f - the in-binary signal handlers the native engine bakes: the crash
 \ handler, the raw sa_tramp, EMIT-SIGNAL-HANDLER, the async-signal-safe stub a
 \ program installs for an ordinary signal, and EMIT-SAMPLE-ENTRY, the
-\ profiler's SIGALRM entry. Encoders are package A64ASM (src/arch/arm64/asm.f).
+\ profiler's SIGALRM entry, which BSAMPLE-SIGNAL installs. Encoders are package
+\ A64ASM (src/arch/arm64/asm.f).
 \
 \ The crash handler gives a SIGSEGV or SIGBUS the first of these rows that
 \ holds:
@@ -25,6 +26,7 @@ require src/core/exit-status.f
 require src/habu/stack-abi.f
 require src/arch/arm64/icode.f
 require src/habu/fault-record.f
+require src/habu/prof-abi.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 HB-TARGET-LINUX-ARM64? [if]
@@ -964,6 +966,13 @@ public
    21 SP 0 LDR,  XREG-RBASE XREG-RBASE C-SAMPLE-CTX-X>R
    9 PROVIDED-XT:LIMIT-CELL ABI-WORD,  9 9 0 LDR,
    9 BLR,  BRK, ;
+
+: BSAMPLE-SIGNAL ( -- )
+   9 LSAMPLEH LABEL@ ADR,
+   9 HB-TARGET-LINUX-ARM64? IF PROF-ABI:LINUX-SA-PROF-FLAGS
+   ELSE PROF-ABI:MACOS-SA-PROF-FLAGS THEN C-SIGACTION-FRAME
+   PROF-ABI:SIGALRM INSTALL-SIGACT
+   C-SIGACTION-FRAME-DONE ;
 ;package
 
 ;using

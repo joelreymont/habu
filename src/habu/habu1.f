@@ -148,6 +148,8 @@ variable LBEFORE
 variable LAFTER
 variable LMATCH
 variable LRECLAIM
+variable LREWIND-CP
+variable LREWIND-NDICT
 ;package
 \ The one-wordlist search shared by the `bare-search-wl` primitive and the AOT
 \ seed's call-site pass.
@@ -2972,6 +2974,29 @@ private
    9 DEF-OCC:E-STALE LIT64,  9 G-PUSH  BTHROW
    done LBL, ;
 
+: REWIND-SAVE ( -- )
+   SP SP 160 SUBI,
+   18 0 ?do i SP i cells STR, loop
+   30 SP 144 STR, ;
+
+\ LREWIND-CP: x9 = the CP being set. LREWIND-NDICT: x9 = the ndict being set,
+\ below NDICT. Each keeps x0-x17 and x30; a zero REWIND-CELL calls nothing.
+: EMIT-REWIND ( -- )
+   LBL LBL {: tail:label out:label :}
+   EM-DEF-OCC:LREWIND-CP LABEL@ LBL,
+   REWIND-SAVE
+   10 NDICT 0 ADDI,  tail B,
+   EM-DEF-OCC:LREWIND-NDICT LABEL@ LBL,
+   REWIND-SAVE
+   10 9 0 ADDI,  9 CP 0 ADDI,
+   tail LBL,
+   11 PROVIDED-XT:REWIND-CELL ABI-WORD,  11 11 0 LDR,
+   11 out CBZ,
+   9 G-PUSH  10 G-PUSH  11 BLR,
+   out LBL,
+   18 0 ?do i SP i cells LDR, loop
+   30 SP 144 LDR,  SP SP 160 ADDI,  RET, ;
+
 \ A permitted CP rewind can release the tail of a still published code span.
 \ Retire each affected slot before those bytes are reusable. Namespace rows
 \ contain WIDs in their first two cells and have no code span.
@@ -2979,7 +3004,7 @@ private
    LBL LBL LBL LBL {: loop:label next:label span:label done:label :}
    EM-DEF-OCC:LRECLAIM LABEL@ LBL,
    SP SP 16 SUBI,  30 SP 0 STR,
-   PROF-ABI:LPROFRECLAIM LABEL@ BL,
+   EM-DEF-OCC:LREWIND-CP LABEL@ BL,
    30 SP 0 LDR,  SP SP 16 ADDI,
    10 0 MOVZ,
    loop LBL,
@@ -4432,7 +4457,7 @@ private
          13 11 0 STR,
          done B,
       lower LBL,
-         PROF-ABI:LPROFTRIM LABEL@ BL,
+         EM-DEF-OCC:LREWIND-NDICT LABEL@ BL,
          12 XREG-RBASE NDICT-HW-CELL LDR,  12 NDICT CMP,  12 12 NDICT C-HI CSEL,
          12 XREG-RBASE NDICT-HW-CELL STR,
          11 XREG-RBASE DEF-OCC:PTR-CELL LDR,  10 9 0 ADDI,

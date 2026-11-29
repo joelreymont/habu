@@ -41,8 +41,6 @@ require src/arch/arm64/mnem.f
 require src/habu/crash.f
 require src/habu/habu1.f
 require src/habu/primitive-registry.f
-require src/habu/prof-abi.f
-require src/habu/prof.f
 require src/habu/rt.f
 HB-TARGET-LINUX-ARM64? [if]
    require src/os/linux/sys.f
@@ -2114,6 +2112,7 @@ package LABELS
    LBL EM-DEF-OCC:LISSUE !  LBL EM-DEF-OCC:LINIT !
    LBL EM-DEF-OCC:LBEFORE !  LBL EM-DEF-OCC:LAFTER !  LBL EM-DEF-OCC:LMATCH !
    LBL EM-DEF-OCC:LRECLAIM !
+   LBL EM-DEF-OCC:LREWIND-CP !  LBL EM-DEF-OCC:LREWIND-NDICT !
    LBL RELOC-EMIT:LMARK !  LBL RELOC-EMIT:LPTRMARK !  LBL RELOC-EMIT:LSCRATCHMARK ! ;
 
 : CONTROL ( -- )
@@ -2134,20 +2133,12 @@ package LABELS
    LBL LCOMPILEDIE !  LBL LPLACE !
    LBL LPLACEEND !  ;
 
-: PROF ( -- )
-   LBL PROF:LPROFH !  LBL PROF:LPROFDUMP !  LBL PROF:LPROFFIND !  LBL PROF:LPROFEDGE !
-   LBL PROF:LPROFJSON !  LBL PROF:LPROFNUM !  LBL PROF:LPROFPCT !
-   LBL PROF:LPROFNAME !  LBL PROF:LPROFSYNC !
-   LBL PROF:LPROFROW !
-   LBL PROF-ABI:LPROFTRIM !  LBL PROF-ABI:LPROFRECLAIM ! ;
-
 public
 
 : INIT ( -- )
    CORE
    CONTROL
-   RUNTIME
-   PROF ;
+   RUNTIME ;
 
 ;package
 
@@ -2258,7 +2249,7 @@ package ENGINE-EMIT
    s" ptr-cell-mark" ['] RELOC-EMIT:BPTRCELLMARK FPRIM
    s" scratch-cell-mark" ['] RELOC-EMIT:BSCRATCHCELLMARK FPRIM
    s" ptr-cell!" ['] RELOC-EMIT:BPTRCELLSTORE FPRIM
-   PROF:EMIT-PROF-PRIMS
+   s" sample-signal" ['] BSAMPLE-SIGNAL FPRIM-L
    EMIT-FP-PRIMS
    ENGINE-PRIMS:COMPLETE
    EMIT-BCAP
@@ -2273,6 +2264,7 @@ package ENGINE-EMIT
    EMIT-HIDX
    EMIT-DEF-OCC
    EMIT-DEF-OCC-OVERLAP
+   EMIT-REWIND
    EMIT-DEF-OCC-RECLAIM
    EMIT-NUM
    EMIT-EXITHOOK ;
@@ -2286,14 +2278,10 @@ package ENGINE-EMIT
 \ emitter here runs into the next, that next is code a stripped program keeps anyway.
 : EMIT-RUNTIME-SECTIONS ( -- )
    EMIT-GENIO-OUT
-   PROF:EMIT-PROFFIND
-   PROF:EMIT-PROFEDGE
-   PROF:EMIT-PROF-REPORTS
    EMIT-FAULT-REC
    EMIT-CRASH-HANDLER
    EMIT-SIGNAL-HANDLER
    EMIT-SAMPLE-ENTRY
-   PROF:EMIT-PROF
    EMIT-TRAPH
    LHANDLERS-END LABEL@ LBL,
    EMIT-HEX

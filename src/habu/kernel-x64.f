@@ -18,7 +18,6 @@
 require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/string.f
-require src/habu/prof-x64.f
 require src/core/does-clause.f
 require src/core/util.f
 require src/core/sha256.f
@@ -105,6 +104,8 @@ variable SCOPE-SEED-END-CELL
 variable SCOPE-KIND-CELL
 variable SAMPLE-ENTRY-CELL
 variable SAMPLE-RESTORER-CELL
+variable REWIND-CP-CELL
+variable REWIND-NDICT-CELL
 : DPBAD-LBL ( -- label ) DPBAD-CELL @ >LABEL ;
 : OVERLAY-DIE-LBL ( -- label ) OVERLAY-DIE-CELL @ >LABEL ;
 : SCOPE-SEED-LBL ( -- label ) SCOPE-SEED-CELL @ >LABEL ;
@@ -112,6 +113,8 @@ variable SAMPLE-RESTORER-CELL
 : SCOPE-KIND-LBL ( -- label ) SCOPE-KIND-CELL @ >LABEL ;
 : SAMPLE-ENTRY-LBL ( -- label ) SAMPLE-ENTRY-CELL @ >LABEL ;
 : SAMPLE-RESTORER-LBL ( -- label ) SAMPLE-RESTORER-CELL @ >LABEL ;
+: REWIND-CP-LBL ( -- label ) REWIND-CP-CELL @ >LABEL ;
+: REWIND-NDICT-LBL ( -- label ) REWIND-NDICT-CELL @ >LABEL ;
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
 
 \ A BODY'S CONTRACT. rbp is DATA, rbx the data stack, r13-r15 the other VM
@@ -1752,15 +1755,45 @@ private
    RET,
    end X64CODE:LBL, ;
 
+\ Each entry's pushes: every scratch register its body still holds.
+: SCRATCH-PUSH, ( -- )
+   RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH  RDX ASM-SINK ENC-PUSH
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   R8 ASM-SINK ENC-PUSH  R9 ASM-SINK ENC-PUSH
+   R10 ASM-SINK ENC-PUSH  R11 ASM-SINK ENC-PUSH ;
+
+\ At REWIND-CP-LBL rdi is the new CP; at REWIND-NDICT-LBL rax is the new ndict.
+\ Both keep rax rcx rdx rsi rdi and r8-r11; a zero REWIND-CELL calls nothing.
+: REWIND-HELPER, ( -- )
+   X64CODE:LBL X64CODE:LBL {: tail:label none:label :}
+   REWIND-CP-LBL X64CODE:LBL,
+   SCRATCH-PUSH,
+   RSI RDI ASM-SINK ENC-MOV-RR  RDI NDICT-REG ASM-SINK ENC-MOV-RR
+   tail JMP,
+   REWIND-NDICT-LBL X64CODE:LBL,
+   SCRATCH-PUSH,
+   RSI CP-REG ASM-SINK ENC-MOV-RR  RDI RAX ASM-SINK ENC-MOV-RR
+   tail X64CODE:LBL,
+   RCX SHARED-DATA,  RCX RCX PROVIDED-XT:REWIND-CELL MOV-LOAD,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E none JCC,
+   RSI PUSH,  RDI PUSH,  RCX ASM-SINK ENC-CALL-REG
+   none X64CODE:LBL,
+   R11 ASM-SINK ENC-POP  R10 ASM-SINK ENC-POP
+   R9 ASM-SINK ENC-POP  R8 ASM-SINK ENC-POP
+   RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP
+   RDX ASM-SINK ENC-POP  RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP
+   RET, ;
+
 \ Make helper labels before the sections that branch to them.
 : HELPERS, ( -- )
    X64CODE:LBL DPBAD-CELL !  X64CODE:LBL LGENIOOUT !
    X64CODE:LBL OVERLAY-DIE-CELL !
    X64CODE:LBL X64BOOT:LEXITHOOK !
    X64CODE:LBL SAMPLE-ENTRY-CELL !  X64CODE:LBL SAMPLE-RESTORER-CELL !
+   X64CODE:LBL REWIND-CP-CELL !  X64CODE:LBL REWIND-NDICT-CELL !
    INDEX-HELPERS,
    DPBAD-HELPER,  GENIO-HELPER,  EXIT-HOOK-HELPER,
-   X64PROF:HELPERS,
+   REWIND-HELPER,
    SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL X64BOOT:SAMPLE-ENTRY, ;
 
 \ Begin the selected code's new throw. RDX is the count when it landed;
@@ -2800,7 +2833,7 @@ variable SEAL-TRAP-CELL
       R8 RDX MEM-AT ASM-SINK ENC-MOV-MR
       done JMP,
    lower X64CODE:LBL,
-      X64PROF:TRIM,
+      REWIND-NDICT-LBL CALL,
       R9 NDICT-HW-CELL CELL@,                     \ raise the high-water to the count this lowers from
       R9 NDICT-REG ASM-SINK ENC-CMP-RR  C-AE hw JCC,   \ (layout.f NDICT-HW-CELL)
       NDICT-REG NDICT-HW-CELL CELL!,
@@ -3220,7 +3253,7 @@ private
 
 \ A successful code rewind retires any published span that reaches its floor.
 : DEF-CODE-RECLAIM-BODY ( -- )
-   X64PROF:RECLAIM,
+   REWIND-CP-LBL CALL,
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: scan:label next:label span:label done:label :}
    RCX ZERO-REG,
@@ -5715,24 +5748,8 @@ public
 
 : PURE, ( -- )
    ARITH-ROWS,  COMPARE-ROWS,  STACK-ROWS,  MEMORY-ROWS,  FLOAT-ROWS, ;
-\ habu1.f's profiler rows: src/habu/prof-x64.f emits the SIGALRM handler, its
-\ restorer, the index helpers, the sync, the printers and the reports once,
-\ then each body.
 
 private
-
-\ prof-rate's guard, the twin of prof.f BPROF-RATE's: an interval below 0 or
-\ above OS-TIMER-MAX-USEC throws PROF-ABI:E-PROF-RATE before
-\ X64PROF:RATE-BODY maps the arena or stores the rate, so a caller that catches
-\ it keeps the rate it had.
-: RATE-GUARD, ( -- )
-   X64CODE:LBL {: ok:label :}
-   RAX DSP CELL negate MOV-LOAD,
-   RCX OS-TIMER-MAX-USEC IMM64,
-   RAX RCX ASM-SINK ENC-CMP-RR  C-BE ok JCC,
-   RAX PROF-ABI:E-PROF-RATE >IMM32 ASM-SINK ENC-MOV-RI32
-   THROW,
-   ok X64CODE:LBL, ;
 
 \ Pops ns, rounded up to whole us: rax = the seconds, rdx = the us below one.
 \ Clobbers rcx.
@@ -5761,23 +5778,12 @@ public
    s" sample-signal" [:
       PROF-ABI:SIGALRM PROF-ABI:LINUX-SA-PROF-FLAGS SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL
       X64BOOT:SIGACTION, ;] PRIM
-   s" prof-on" [: X64PROF:ON-BODY ;] PRIM
-   s" prof-off" [: X64PROF:OFF-BODY ;] PRIM
-   s" prof-reset" [: X64PROF:RESET-BODY ;] PRIM
-   s" prof-rate" [: RATE-GUARD,  X64PROF:RATE-BODY ;] PRIM
-   s" prof-pc>rec" [: X64PROF:PCREC-BODY ;] PRIM
-   s" prof-report" [: X64PROF:REPORT-BODY ;] PRIM
-   s" prof-json" [: X64PROF:JSON-BODY ;] PRIM
-   s" prof-row" [: X64PROF:ROW-BODY ;] PRIM
    s" thread-self" [: X64BOOT:CB-SELF,  RAX PUSH, ;] PRIM
    s" thread-handle" [: RAX R64>N OS-THREAD-HANDLE  RAX PUSH, ;] PRIM
    s" thread-signal" [: R8 POP,  R9 POP,
       R8 R64>N R9 R64>N OS-SIGNAL-THREAD ;] PRIM
    s" thread-release" [: RAX POP,  RAX R64>N OS-THREAD-RELEASE ;] PRIM
-   s" timer-arm" [: TIMER-ARM, ;] PRIM
-   \ A forked child has no interval timer and records its own owner at its
-   \ prof-on, so clearing PROF-ARMED, prof-off's body, is the whole reset.
-   s" prof-child-reset" [: X64PROF:OFF-BODY ;] PRIM ;
+   s" timer-arm" [: TIMER-ARM, ;] PRIM ;
 
 private
 

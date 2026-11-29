@@ -301,12 +301,6 @@ create GREG-SLOTS
    13 c, 14 c, 12 c, 11 c, 15 c, 10 c, 9 c, 8 c,
    0 c, 1 c, 2 c, 3 c, 4 c, 5 c, 6 c, 7 c,
 
-public
-
-\ The flag that enters a handler with the signal number in rdi, the siginfo in
-\ rsi and the ucontext in rdx, and has the kernel fill the siginfo.
-4 constant SA-SIGINFO
-
 \ The ucontext's struct sigcontext: where its first slot, r8's, lies, and where
 \ rip's lies past the sixteen general registers.
 $28 constant UC-GREGS
@@ -316,6 +310,12 @@ UC-GREGS 16 CELL * + constant UC-RIP
 \ interrupted it. The kernel restores every register from its slot when the
 \ handler returns, so writing a slot changes the context that resumes.
 : UC-GREG ( r64 -- n ) R64>N GREG-SLOTS + c@ CELL * UC-GREGS + ;
+
+public
+
+\ The flag that enters a handler with the signal number in rdi, the siginfo in
+\ rsi and the ucontext in rdx, and has the kernel fill the siginfo.
+4 constant SA-SIGINFO
 
 \ Bind the restorer at the label: rt_sigreturn, which resumes the interrupted
 \ context from the ucontext and never returns. A handler's `ret` enters it, so

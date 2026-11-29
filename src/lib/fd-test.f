@@ -23,6 +23,7 @@ require src/lib/task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/lib/test/fd-limit.f
+require src/habu/profiler.f
 
 package FD-TEST
 using FD

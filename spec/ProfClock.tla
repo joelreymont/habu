@@ -1,27 +1,28 @@
 ----------------------------- MODULE ProfClock -----------------------------
-(* The profiler clock's handshake (src/habu/prof.f): the SIGALRM handler   *)
-(* EMIT-PROF against the public control words prof-on, prof-off,           *)
-(* prof-reset and prof-report (BPROF-ON, BPROF-OFF, BPROF-RESET and        *)
-(* C-PROF-REPORT-CALL, over C-PROF-CLOCK-HOLD and C-PROF-CLOCK-RESUME).    *)
-(* Two threads, main and a task, each run any control word at any time,    *)
-(* and either takes a SIGALRM at any step of its own code. A handler masks *)
-(* SIGALRM and runs to completion before the code it interrupted goes on,  *)
-(* while the other thread's steps interleave with it.                      *)
+(* The profiler clock's handshake (src/habu/profiler.f): the SIGALRM       *)
+(* handler SAMPLE against the public control words prof-on, prof-off,      *)
+(* prof-reset and prof-report (ON, OFF, RESET and TEXT, over CLOCK-HOLD    *)
+(* and CLOCK-RESUME). Two threads, main and a task, each run any control   *)
+(* word at any time, and either takes a SIGALRM at any step of its own     *)
+(* code. A handler masks SIGALRM and runs to completion before the code it *)
+(* interrupted goes on, while the other thread's steps interleave with it. *)
 (*                                                                         *)
-(* Each step below is one atomic step of an interleaving. PROF-ARMED's     *)
-(* stores are ARMv8 STLR and its loads LDAR; PROF-IN's +1 and -1 are       *)
-(* atomic adds with acquire and release (LDADDAL) and the controller's     *)
-(* read of it an LDAR. PROF-CTL is a ticket lock: the claim's              *)
-(* fetch-and-add on CtlNext and its spin's loads of CtlServe are acquire,  *)
-(* the release's store of CtlServe + 1 an STLR. ARMv8 orders a             *)
-(* load-acquire after every earlier store-release of the same thread (the  *)
-(* Arm ARM, B2.3, "Load-Acquire, Store-Release": RCsc), so the handler's   *)
-(* add to PROF-IN then LDAR PROF-ARMED and the controller's STLR           *)
-(* PROF-ARMED then LDAR PROF-IN are not reordered, and these accesses are  *)
-(* sequentially consistent with each other. ARN-OWNER and ARN-OWNER-TID    *)
-(* are plain aligned 64-bit accesses, single-copy atomic, written before   *)
-(* the STLR of ARMED-RUNS that a handler's LDAR pairs with: one atomic     *)
-(* read or write each is sound.                                            *)
+(* Each step below is one atomic step of an interleaving. PROF-ARMED is    *)
+(* stored by atomic! and loaded by atomic@; PROF-IN's +1 and -1 are        *)
+(* atomic-add and the controller's read of it an atomic@. PROF-CTL is a    *)
+(* ticket lock: the claim's atomic-add on CtlNext and its spin's atomic@   *)
+(* of CtlServe, the release's atomic! of CtlServe + 1. On arm64 these are  *)
+(* LDAR, STLR and LDADDAL, and ARMv8 orders a load-acquire after every     *)
+(* earlier store-release of the same thread (the Arm ARM, B2.3,            *)
+(* "Load-Acquire, Store-Release": RCsc). On x86-64 atomic! is xchg, a full *)
+(* barrier, atomic-add lock xadd and atomic@ a plain load, which TSO keeps *)
+(* after every earlier locked store. On both, the handler's add to PROF-IN *)
+(* then load of PROF-ARMED and the controller's store of PROF-ARMED then   *)
+(* load of PROF-IN are not reordered, and these accesses are sequentially  *)
+(* consistent with each other. ARN-OWNER and ARN-OWNER-TID are plain       *)
+(* aligned cells, single-copy atomic on both, written before the atomic!   *)
+(* of ARMED-RUNS that a handler's atomic@ pairs with: one atomic read or   *)
+(* write each is sound.                                                    *)
 EXTENDS Naturals, FiniteSets
 
 (* The protocol is Wait = TRUE, OwnerFirst = FALSE. Two mutants must each  *)
@@ -46,7 +47,7 @@ None == "none"
 (* PROF-CTL's CtlNext and CtlServe; tk: each thread's ticket; owner:       *)
 (* ARN-OWNER, the thread the handler's owner test compares with; tid:      *)
 (* ARN-OWNER-TID, the thread a forward signals, cleared by prof-off's      *)
-(* C-PROF-OWNER-RELEASE.                                                   *)
+(* OWNER-RELEASE.                                                          *)
 (* pc and word: each thread's place in its control word; held: the word    *)
 (* held a running clock; hpc: its handler's place; pend: a SIGALRM pending *)
 (* on it; live: the task has not ended.                                    *)
@@ -110,14 +111,14 @@ Take(t) ==
     /\ UNCHANGED <<armed, flag, lock, owner, tid, pc, word, held, live>>
 
 -----------------------------------------------------------------------------
-(* The handler, EMIT-PROF *)
+(* The handler, SAMPLE *)
 
 HGo(t, p) == hpc' = [hpc EXCEPT ![t] = p]
 
 HKeep ==
     UNCHANGED <<armed, flag, lock, owner, tid, pc, word, held, pend, live>>
 
-(* LDAR PROF-ARMED: not ARMED-RUNS returns, nothing touched. *)
+(* atomic@ PROF-ARMED: not ARMED-RUNS returns, nothing touched. *)
 Entry(t) ==
     /\ hpc[t] = "entry"
     /\ HGo(t, IF armed /= "Runs" THEN "none"
@@ -131,7 +132,7 @@ In(t) ==
     /\ HGo(t, "load")
     /\ UNCHANGED <<armed, lock, owner, tid, pc, word, held, pend, live>>
 
-(* LDAR PROF-ARMED again: not ARMED-RUNS leaves at once. *)
+(* atomic@ PROF-ARMED again: not ARMED-RUNS leaves at once. *)
 Load(t) ==
     /\ hpc[t] = "load"
     /\ HGo(t, IF armed /= "Runs" THEN "out"
@@ -145,8 +146,8 @@ Test(t) ==
               ELSE IF OwnerFirst THEN "in" ELSE "work")
     /\ HKeep
 
-(* C-PROF-FORWARD, still counted: SIGALRM to ARN-OWNER-TID, dropped when   *)
-(* it names this thread or none, lost when that thread has ended.          *)
+(* FORWARD, still counted: SIGALRM to ARN-OWNER-TID, dropped when it names *)
+(* this thread or none, lost when that thread has ended.                   *)
 Fwd(t) ==
     /\ hpc[t] = "fwd"
     /\ HGo(t, IF OwnerFirst THEN "none" ELSE "out")
@@ -203,10 +204,10 @@ Spin(t) ==
     /\ Go(t, "leave")
     /\ CKeep
 
-(* STLR of the new state: prof-on and prof-off store ARMED-OFF (0);        *)
-(* C-PROF-CLOCK-HOLD stores ARMED-HELD over a running clock and leaves any *)
-(* other alone. Only a controller writes PROF-ARMED, so its read here and  *)
-(* the store are one step. Only a clock that was running is waited for.    *)
+(* atomic! of the new state: prof-on and prof-off store ARMED-OFF (0);     *)
+(* CLOCK-HOLD stores ARMED-HELD over a running clock and leaves any other  *)
+(* alone. Only a controller writes PROF-ARMED, so its read here and the    *)
+(* store are one step. Only a clock that was running is waited for.        *)
 Leave(t) ==
     /\ Free(t) /\ pc[t] = "leave"
     /\ LET hold == word[t] \in {"reset", "report"}
@@ -217,17 +218,16 @@ Leave(t) ==
           /\ Go(t, IF left /\ Wait THEN "wait" ELSE "work")
     /\ UNCHANGED <<flag, lock, owner, tid, word, hpc, pend, live>>
 
-(* Spin until LDAR PROF-IN reads 0: no handler inside. *)
+(* Spin until atomic@ PROF-IN reads 0: no handler inside. *)
 WaitIn(t) ==
     /\ Free(t) /\ pc[t] = "wait" /\ flag = 0
     /\ Go(t, "work")
     /\ CKeep
 
-(* The word's work: prof-on's C-PROF-OWNER sets ARN-OWNER and              *)
-(* ARN-OWNER-TID to this thread, prof-off's C-PROF-OWNER-RELEASE clears    *)
-(* ARN-OWNER-TID; the clears, the index and the report touch nothing       *)
-(* modelled. prof-on arms; prof-reset and prof-report resume only a clock  *)
-(* they held.                                                              *)
+(* The word's work: prof-on's OWNER sets ARN-OWNER and ARN-OWNER-TID to    *)
+(* this thread, prof-off's OWNER-RELEASE clears ARN-OWNER-TID; the clears, *)
+(* the index and the report touch nothing modelled. prof-on arms;          *)
+(* prof-reset and prof-report resume only a clock they held.               *)
 CWork(t) ==
     /\ Free(t) /\ pc[t] = "work"
     /\ owner' = IF word[t] = "on" THEN t ELSE owner
@@ -237,7 +237,7 @@ CWork(t) ==
     /\ Go(t, IF word[t] = "on" \/ held[t] THEN "arm" ELSE "release")
     /\ UNCHANGED <<armed, flag, lock, word, held, hpc, pend, live>>
 
-(* C-PROF-ARM: STLR ARMED-RUNS, after every write the handler reads. *)
+(* CLOCK-ARM: atomic! ARMED-RUNS, after every write the handler reads. *)
 Arm(t) ==
     /\ Free(t) /\ pc[t] = "arm"
     /\ armed' = "Runs"

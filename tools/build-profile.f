@@ -10,6 +10,7 @@ require src/lib/fs.f
 require src/compiler/target/model.f
 require tools/hb-build-core.f
 require src/core/exit-status.f
+require src/habu/profiler.f
 
 package BUILD-PROFILE
 private
@@ -17,7 +18,7 @@ private
 20 constant REPORT-FD-MIN              \ keep the saved stdout clear of the build's own descriptors
 0 constant F-DUPFD                     \ fcntl: duplicate to the lowest descriptor at or above the argument
 
-100 constant TICK-US                   \ 13,000 samples of a 1.3 s warm build, for a tenth more wall time
+100 constant TICK-US                   \ 6,100 samples of a 0.55 s warm build, for a third more CPU
 
 variable SAVED-OUT
 variable REPORT-FD

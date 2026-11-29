@@ -13,6 +13,7 @@ require src/lib/heap.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/vector.f
+require src/habu/profiler.f
 
 package PTY-IO-SMOKE
 

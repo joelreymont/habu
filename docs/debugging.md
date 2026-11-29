@@ -277,13 +277,15 @@ so the message names the mechanism that caught the fault
 ## Sampling profiler
 
 `n prof-on` samples the running program and attributes each tick to the word
-whose code holds the interrupted pc, with its callers (`src/habu/prof.f` states
-the surface and the report format). A word whose last call compiles as a tail
+whose code holds the interrupted pc, with its callers (`src/habu/profiler.f`,
+which a program that calls these words requires, states the surface and the
+report format). A word whose last call compiles as a tail
 call is gone from the stack while its callee runs, so the
 callee's samples show `(unknown)` or an outer caller instead of it. The usual
 phase measurement:
 
 ```
+require src/habu/profiler.f
 1000 prof-rate  0 prof-on  <work>  prof-off  prof-report
 ```
 
@@ -294,12 +296,10 @@ phase measurement:
   `by inclusive`. The second section shows a phase word, such as a compiler
   pass, that does no work of its own. `prof-json` prints every attributed word
   and caller edge.
-- On arm64 a sample whose stack pointer lies on the main thread's stack scans
-  every cell from it up to the stack's top, so every word with a frame there
-  counts inclusively. Any other sample, and every sample on x86-64, scans at
-  most `PROF-WALK-CELLS` cells and none past its 4 KiB block
-  (`src/habu/prof.f` C-PROF-WALK). In a warm arm64 `--engine` build profile,
-  `LINKER:WITH` took 19,660 inclusive samples of 19,663, none of them foreign.
+- A sample whose stack pointer lies on the main thread's stack scans every cell
+  from it up to the stack's top, so every word with a frame there counts
+  inclusively. Any other sample scans at most `PROF-WALK-CELLS` cells and none
+  past its 4 KiB block (`src/habu/profiler.f` SCAN-END).
 - A sample inside C (an FFI call, libc's `fsync`) is charged to the nearest
   Habu return address: on arm64 the interrupted return register's, else the
   first code address the scan up from the stack pointer finds, to the stack's
@@ -332,9 +332,8 @@ bin/hb --load tools/build-profile.f -- --engine /tmp/engine /tmp/build.txt /tmp/
 bin/hb --load tools/build-profile.f -- --target wasm app.f /tmp/app.wasm /tmp/app.txt /tmp/app.json
 ```
 
-It samples every 100 us, so a warm build of 1.3 s gives about 13,000 samples
-and takes a few percent longer. Read a row as a ranking only above about 100
-samples, and repeat the run to compare a smaller one.
+Read a row as a ranking only above about 100 samples, and repeat the run to
+compare a smaller one.
 
 This is the method for "what does the build spend its time on". `strace -c` and
 `perf record` cannot answer it on their own: neither can name a word the engine
@@ -346,7 +345,7 @@ compiled for itself, because it is all one anonymous mapping.
 the engine's names back through the profiler's own search. The program's own
 words stay hex: perf-map compiles its words where the program compiled them. Its
 chains are no better than the profiler's walk: Habu words keep no frame pointer
-(src/habu/prof.f).
+(src/habu/profiler.f).
 
 ```
 perf record -g bin/hb --load prog.f

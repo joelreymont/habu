@@ -3,10 +3,11 @@
 \ Failure modes: a resource number the host does not have, so GET is
 \ rejected; a struct rlimit read or written in the wrong order or width, so
 \ SET of what GET answered, or of a soft limit below the hard one, is
-\ rejected or reads back changed; a rejected SET that does not throw E-SET.
-\ The rejected SET logs one os-limit error line to stderr.
+\ rejected or reads back changed; a rejected SET that does not throw E-SET
+\ or leaves another errno than EINVAL in FS:ERRNO.
 
 require src/lib/test/assert.f
+require src/lib/fs.f
 require src/lib/os-limit.f
 
 package OS-LIMIT-TEST
@@ -30,7 +31,8 @@ using OS-LIMIT
    FILE-SIZE case execute ;
 
 : SOFT-ABOVE-HARD ( -- )
-   [: 1 0 FILE-SIZE SET ;] E-SET TTHROWSQ ;
+   [: 1 0 FILE-SIZE SET ;] E-SET TTHROWSQ
+   FS:ERRNO 22 T= ;                     \ EINVAL on Linux and macOS
 
 : RUN ( -- )
    T-RESET
@@ -38,7 +40,7 @@ using OS-LIMIT
    [: ROUND-TRIP ;] ALL
    s" SET of a soft limit below the hard one reads back as set" T-LABEL
    LOWER-SOFT
-   s" SET with the soft limit above the hard one throws E-SET" T-LABEL
+   s" SET with the soft limit above the hard one throws E-SET, EINVAL" T-LABEL
    SOFT-ABOVE-HARD
    T-REPORT ;
 

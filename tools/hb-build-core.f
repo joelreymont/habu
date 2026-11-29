@@ -331,6 +331,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s\" REQUIRE-REG:BOOT-FREEZE\nREQUIRE-REG:PERSIST\n" TEXT+
    SPANS+
    s\" REQUIRES:PERSIST\nRUNTIME:INSTALL\n" TEXT+
+   WASM? 0= if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT!\n" TEXT+ then
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
    TEXT-RELEASE ;
@@ -356,6 +357,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s" src/lib/task.f" REQUIRE-FILE
    s" src/lib/c2-memory.f" REQUIRE-FILE
    s" src/lib/fs-anchored.f" REQUIRE-FILE
+   s" src/habu/profiler.f" REQUIRE-FILE
    s" src/lib/fork-child.f" REQUIRE-FILE
    s" src/lib/codegen.f" REQUIRE-FILE
    s" src/lib/ffi-callback.f" REQUIRE-FILE

@@ -107,10 +107,6 @@ $100 constant AT-SYMLINK-NOFOLLOW
 \ x(n) = OS-TIMER-NOW's ticks per second. Clobbers only x(n).
 : OS-TIMER-HZ ( n -- ) 1000000000 LIT64, ;
 
-\ The longest interval in us setitimer arms as given: a tv_sec of 9223372036
-\ or more saturates.
-9223372035999999 constant OS-TIMER-MAX-USEC
-
 \ x16 = the named import's address, read from the GOT each run (an image saves
 \ none), from x16 = the text address RBASE-CELL holds. Clobbers x15, x17.
 : SLOT-AT, ( str -- ) {: name:str :}

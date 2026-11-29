@@ -8,6 +8,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/habu/boot-cells.f
 require src/core/exit-status.f
+require src/habu/profiler.f
 
 package PERF-MAP
 private

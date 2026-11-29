@@ -13,5 +13,4 @@ Overengineering to fix (Joel, 2026-10-25: note the examples in dots for later fi
 - types and constants written twice: habu-take-a-word-01856558, habu-one-def-for-91f66b4c
 - overlapping restriction marks and owner rows: habu-move-engine-internal-fc2ba551, habu-delete-the-internal-3a818b8a
 - keyword ladders: habu-dispatch-do-tok1-e63cab6f
-- profiler as two assembler twins: habu-write-the-profiler-b7cacfe0
 - verify-source re-implements the front end: habu-check-src-through-1198f4ed

@@ -12,8 +12,14 @@ require src/lib/test/runner.f
 
 using CODE-DUMP    \ DECODE / FIND-XT / LOAD-PROGRAM, called bare in GDB-CODE-DUMP
 
-: GDB-PROFILER-SOURCE ( -- )
+\ A program on stdin gets no requires of this file: one that calls the profiler
+\ requires it on its first line.
+: GDB-SRC-PROF ( -- )
    GE-SRC-RESET
+   s" require src/habu/profiler.f" GE-SRC-LINE ;
+
+: GDB-PROFILER-SOURCE ( -- )
+   GDB-SRC-PROF
    s" : LONG-PROFILER-BUSY-WORD ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    s" : GO ( -- ) 100000 prof-on LONG-PROFILER-BUSY-WORD prof-report ;" GE-SRC-LINE
    s" GO" GE-SRC-LINE ;
@@ -109,7 +115,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    then ;
 
 : GDB-PROF-SRC ( n -- )   \ emit a busy word + "<n> prof-on GDB-BUSY" into GE-SRC
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    GE-SRC-U+
    s"  prof-on GDB-BUSY" GE-SRC-LINE ;
@@ -121,7 +127,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ A package whose inner word is only ever reached through the outer one, so the
 \ caller rows under the inner word's row have exactly one right answer.
 : GDB-PROF-PKG-SRC ( -- )
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" package GDBPKG" GE-SRC-LINE
    s" public" GE-SRC-LINE
    s" : BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
@@ -143,7 +149,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ each of 20 runs, 64 to 86 of them (38% overall) inside dlsym.
 : GDB-PROFILER-FOREIGN ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" require src/lib/ffi-abi.f" GE-SRC-LINE
    s" 16 SPAN-BUFFER: GDB-SYM" GE-SRC-LINE
    s" : GDB-SYM-FOR ( n -- ) 1000000 * mono-ns + {: stop:n :} begin 0 GDB-SYM SPAN:$ str> drop FFI:DLSYM drop mono-ns stop >= until ;" GE-SRC-LINE
@@ -163,7 +169,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ while that thread waits in its join.
 : GDB-PROFILER-TASK ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" require src/lib/task.f" GE-SRC-LINE
    s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    s" TASK:MIN-STACK TASK:TASK GDB-WORKER" GE-SRC-LINE
@@ -183,7 +189,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ tick; a forward pending at the unblock arrives after prof-off.
 : GDB-PROFILER-OWNER ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" require src/lib/ffi-abi.f" GE-SRC-LINE
    s" require src/lib/task.f" GE-SRC-LINE
    s" package PROF-OWNER-CHILD" GE-SRC-LINE
@@ -224,7 +230,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 
 : GDB-PROFILER-CLOCK ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    s" 100000 prof-on epoch-seconds drop GDB-BUSY prof-report" GE-SRC-LINE
    GDB-PROF-RUN
@@ -255,18 +261,10 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    5 GDB-PROFILER-EXACT
    s" PASS: profiler sample totals are exact (sum == samples >= limit)" type cr ;
 
-\ Words defined INSIDE the profiled phase: every one of them is compiled after
-\ prof-on built the index, so the handler can only keep the raw pc and the report
-\ has to rebuild and replay to name them. BUSY calls LEAF and then loops, so once
-\ LEAF has returned the interrupted x30 points back inside BUSY on ARM -
-\ which leaves a deferred sample with no caller. Intel's machine return stack
-\ instead names OUTER as BUSY's caller: OUTER pushes 0 after BUSY, so the call
-\ is no tail jmp and BUSY's return address on that stack lies inside OUTER.
-\ A word of at most COPY-MAX (src/habu/t0.f) steps is compiled into its callers,
-\ so LEAF is padded past it with `0 drop`, which compiles to nothing, and BUSY
-\ calls it.
+\ GDBLATE compiles after prof-on, so only the report's replay of deferred
+\ samples names its words. Two `0 drop` make LEAF too long to copy into BUSY.
 : GDB-PROF-LATE-SRC ( -- )
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" 0 prof-on" GE-SRC-LINE
    s" package GDBLATE" GE-SRC-LINE
    s" public" GE-SRC-LINE
@@ -282,7 +280,16 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GDB-PROF-RUN
    s" profiler deferred attribution" GE-EXPECT-OK
    s" GDBLATE:LEAF" s" profiler did not name a word compiled after prof-on" GE-EXPECT-OUT-HAS
-   s" GDBLATE:BUSY" s" profiler did not name its caller compiled after prof-on" GE-EXPECT-OUT-HAS
+   \ LEAF calls nothing, so each LEAF sample returns into BUSY. BUSY's own
+   \ samples name OUTER or no caller, by machine, but never BUSY.
+   GT-OUT$ S\" GDBLATE:LEAF\n" GDB-AFTER GDB-LINE$ {: row:str :}
+   row s" <-" STR:CONTAINS?  row s" 100.0 GDBLATE:BUSY" STR:CONTAINS? and 0= if
+      s" profiler did not name BUSY as the caller of every LEAF sample" GE-FAIL
+   then
+   GT-OUT$ S\"   GDBLATE:BUSY\n" GDB-AFTER GDB-LINE$ {: top:str :}
+   top s" <-" STR:CONTAINS?  top s" GDBLATE:BUSY" STR:CONTAINS? and if
+      s" profiler named BUSY as the caller of its own deferred samples" GE-FAIL
+   then
    GT-OUT$ -1 GDB-ACCOUNT
    GT-OUT$ s" defer" GDB-FIELD 0 <> if
       s" prof-report left deferred samples unattributed" GE-FAIL
@@ -293,22 +300,15 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GT-OUT$ s" new" GDB-FIELD  GT-OUT$ GDB-SAMPLES 100 / > if
       s" more than one percent of samples stayed unnamed after the sync" GE-FAIL
    then
-   HB-TARGET-LINUX-X86-64? if
-      s" GDBLATE:OUTER" s" profiler did not name the Intel caller" GE-EXPECT-OUT-HAS
-   else
-      s" (unknown)" s" profiler dropped the samples whose caller it cannot establish" GE-EXPECT-OUT-HAS
-   then
    s" PASS: a word compiled after prof-on is named by the report, not bucketed" type cr
-   HB-TARGET-LINUX-X86-64? if
-      s" PASS: Intel profiler identifies the late word's caller" type cr
-   else
-      s" PASS: a sample with no establishable caller keeps an explicit (unknown) row" type cr
-   then ;
+   s" PASS: every sample of a leaf compiled after prof-on names its caller" type cr
+   s" PASS: no deferred sample names its own word as its caller" type cr
+   s" PASS: prof-report attributes every deferred sample" type cr ;
 
 : GDB-PROF-RATE-RUN ( str -- )   \ run GDB-BUSY under one prof-on line
    {: arm:str :}
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    arm GE-SRC-LINE
    GDB-PROF-RUN ;
@@ -341,7 +341,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 \ A phase at 1.5 s over four seconds of wall clock ticks at 1.5 s and 3 s.
 : GDB-PROFILER-SLOW ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    GDB-DELAY-SRC
    s" 1500000 prof-rate 0 prof-on 4000000000 GDB-DELAY prof-off prof-report" GE-SRC-LINE
    GDB-PROF-RUN
@@ -360,7 +360,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 : GDB-PROFILER-CLOCK-CALLER ( -- )
    HB-TARGET-LINUX? 0= if exit then
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    GDB-DELAY-SRC
    s" : GDB-CLOCK-PHASE ( -- ) 0 prof-on 300000000 GDB-DELAY prof-off ; GDB-CLOCK-PHASE prof-json" GE-SRC-LINE
    GDB-PROF-RUN
@@ -391,13 +391,13 @@ variable GDB-SKEWED
 \ prof-reset 1000 times at 50 us, each time followed by prof-off and a report
 \ whose header must keep its identity. Under load Darwin delivers a tick after
 \ the timer stopped in a few of 1000 stops, so the identity holds only because
-\ a held or stopped clock counts nothing (src/habu/prof-abi.f, PROF-ARMED).
+\ a held or stopped clock counts nothing (src/habu/profiler.f, PROF-ARMED).
 \ Each turn arms afresh, so a reset run straight after the arm would always
 \ start a whole interval before the first tick; a delay of 64 steps of 800 ns
 \ between the two moves the reset's start across the interval.
 : GDB-PROFILER-RESETS ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    GDB-DELAY-SRC
    s" : GDB-RESETS ( -- ) 1000 0 do 0 prof-on i 63 and 800 * GDB-DELAY prof-reset prof-off" GE-SRC-LINE
    s"    prof-report loop ;" GE-SRC-LINE
@@ -423,12 +423,12 @@ variable GDB-SKEWED
 \ keeping the rate; GDB-FIELD reads digits, so the code is printed negated.
 : GDB-PROFILER-RATE-REJECTED ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" -1 prof-rate" GE-SRC-LINE
    S\" s\" prof-rate took -1\" type cr" GE-SRC-LINE
    GDB-PROF-RUN
    EXIT-STATUS:UNCAUGHT s" an uncaught prof-rate -1 exits 85" GE-EXPECT-RC
-   E-PROF-RATE s" <input>:1:4" GDB-THROWN$
+   E-PROF-RATE s" <input>:2:4" GDB-THROWN$
    s" an uncaught prof-rate -1 reports E-PROF-RATE" GE-EXPECT-ERR-HAS
    GT-OUT$ STR:LEN 0<> if s" the line after an uncaught prof-rate -1 ran" GE-FAIL then
    S\" : GDB-REJECT ( -- n ) [: -1 prof-rate ;] catch ; : GDB-PAST ( -- n ) [: 9223372036000000 prof-rate ;] catch ; : GDB-MAX ( -- n ) [: 100000000999999 prof-rate ;] catch ; GDB-MAX s\" within \" type . cr 250 prof-rate GDB-REJECT negate s\" rejected \" type . cr GDB-PAST negate s\" past \" type . cr 0 prof-on GDB-BUSY prof-off prof-report"
@@ -452,7 +452,7 @@ variable GDB-SKEWED
 \ at all, so no exclusive ranking will ever show it. The inclusive section, the
 \ complete JSON, and prof-row are the three ways to read one.
 : GDB-PROF-PHASE-SRC ( -- )
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" require src/lib/string.f" GE-SRC-LINE
    s" package GDBPH" GE-SRC-LINE
    s" public" GE-SRC-LINE
@@ -524,7 +524,7 @@ variable GDB-SKEWED
 \ (397 of 92,013 on a self-build).
 : GDB-PROFILER-RETIRED ( -- )
    GE-HB-RESET
-   GE-SRC-RESET
+   GDB-SRC-PROF
    s" : GDBRET-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    s" 0 prof-on GDBRET-BUSY prof-off" GE-SRC-LINE
    s" undefine GDBRET-BUSY" GE-SRC-LINE

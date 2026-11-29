@@ -473,7 +473,7 @@ Signal handlers are target ABI boundaries: crash and profiler handlers use the
 target's `sigaction` frame, ucontext PC offset, `sigreturn` convention and
 signal list, and Linux `rt_sigaction` needs the sigset size. A handler written
 for one target rejects another at load rather than emit the wrong frame
-(`src/habu/prof.f`, `src/habu/prof-x64.f`).
+(`src/habu/crash.f`, `src/habu/boot-x64.f`).
 
 ### Executable Images
 
