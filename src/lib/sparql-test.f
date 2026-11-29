@@ -306,6 +306,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ column v0.
 : HOISTED ( str n str -- ) [: HOISTED-IN ;] ARENA:WITH ;
 
+: UNHOISTED-IN ( str str str ^ARENA:arena -- )
+   {: q:str t:str w:str a:^ :}
+   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+   sql $ s" ) SELECT " STR:FIND-SUB MATCH option
+      none OF sql $ STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: end:n :}
+   end sql $ STR:LEN < TTRUE
+   sql $ STR:DATA end >str t STR:CONTAINS? TFALSE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ The query answers the expected document and its statement's WITH list,
+\ the text before its first `) SELECT `, does not name t.
+: UNHOISTED ( str str str -- ) [: UNHOISTED-IN ;] ARENA:WITH ;
+
 : ALIKE-IN ( str str str ^ARENA:arena -- )
    {: q:str r:str w:str a:^ :}
    q s" 1048576" a ANSWER {: qsql:^ qdoc:^ :}
@@ -764,6 +779,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" .label = sparql_test.string($1)" 1 LATHE TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
    s" .label = sparql_test.string($3)" LATHE ONCE
+   s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
+   s" .label = sparql_test.string($3)" LATHE UNHOISTED
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s rdfs:label 'Lathe' ; a t:10 ; t:31 2 . ?x rdfs:label 'Mill' . ?s ?p ?o . ?s ?q ?r . ?x ?t ?u . ?x ?v ?w }"
    s"  AS MATERIALIZED (" 4
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'225','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
@@ -791,7 +808,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    \ A chain joins from its given end, whatever the written order.
    s" SELECT ?c WHERE { ?b t:25 ?c . ?a t:25 ?b . t:50 t:25 ?a }"
-   s"  WHERE t1.s = sparql_test.id($1) AND t1.p = sparql_test.id($2) AND t2.p = sparql_test.id($2) AND t1.o = t2.s AND "
+   s"  WHERE t1.s = sparql_test.id($2) AND t1.p = sparql_test.id($1) AND t2.p = sparql_test.id($1) AND t1.o = t2.s AND "
    s" {'head':{'vars':['c']},'results':{'bindings':[{'c':{'type':'uri','value':'urn:test:50'}}]}}"
    HOLDS
    s" SELECT ?l ?w WHERE { ?s rdfs:label ?l { ?s t:30 ?w FILTER(?w < 100) } }"

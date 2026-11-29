@@ -83,9 +83,11 @@
 \ become a materialized CTE at the statement's WITH and the union a
 \ UNION ALL of arms, one per FROM item and binding its branches meet the
 \ CTE on, each joining the CTE to them: PostgreSQL plans each arm's join
-\ itself, an index probe or a hash, over bindings computed once. A union
-\ folds after the joined items up to the next OPTIONAL, MINUS or BIND;
-\ one not joined by arms is one derived table. The CTE is at the WITH,
+\ itself, an index probe or a hash, over bindings computed once. Such a
+\ union folds before a joined item sharing no variable with the bindings
+\ so far, whose rows would multiply the CTE's; any other union folds
+\ after the joined items up to the next OPTIONAL, MINUS or BIND, one not
+\ joined by arms as one derived table. The CTE is at the WITH,
 \ since one inside the union's derived table would stop PostgreSQL
 \ flattening the union.
 \ Two always bindings of a variable meet as equal, a native one the
@@ -6091,20 +6093,19 @@ STRUCTURE pruning DERIVE addr
    plan it r DISTRIBUTED? if plan it r DISTRIBUTE exit then
    plan it r UNION-SQL ;
 
-\ Folds the unions among items from..to, then the walks not folded.
-: LATE ( ^plan ^VEC:vector<item> n n ^relation -- )
-   {: plan items:^ from:n to:n r:^ :}
+\ Folds each union among items from..to not folded that, unless all,
+\ DISTRIBUTED? joins to r, then the walks DUE? takes.
+: LATE ( ^plan ^VEC:vector<item> n n bool ^relation -- )
+   {: plan items:^ from:n to:n all:bool r:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if plan it BRANCHES then
-   loop
-   to from ?do
-      items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if
-         plan it r UNION-STEP true it ITEM-FOLDED !
+      it ITEM-UNION @ it ITEM-FOLDED @ 0= and if
+         all if true else plan it r DISTRIBUTED? then if
+            plan it r UNION-STEP true it ITEM-FOLDED !
+         then
       then
    loop
-   plan items from to true r WALKS ;
+   plan items from to all r WALKS ;
 
 \ Marks each variable the list binds always.
 : +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
@@ -6210,20 +6211,26 @@ STRUCTURE pruning DERIVE addr
    {: plan it:^ r:^ :}
    it plan r BOUND-NOW SHARES? 0= ;
 
-\ Folds the run from..to in connected order. A walk with an end r binds
-\ always folds before a driver UNLINKED? holds of, which multiplies r's rows.
+\ Folds the run from..to in connected order, with the unions' branches
+\ built first. A union DISTRIBUTED? joins to r and a walk with an end r
+\ binds always fold before a driver UNLINKED? holds of, which multiplies
+\ r's rows; the rest fold at the end.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan items from to r CONNECT
    to from ?do
       items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ if plan it BRANCHES then
+   loop
+   to from ?do
+      items i VEC:AT {: it:^ :}
       it DRIVER? if
-         plan it r UNLINKED? if plan items from to false r WALKS then
+         plan it r UNLINKED? if plan items from to false r LATE then
          plan it r JOIN-STEP
          true it ITEM-FOLDED !
       then
    loop
-   plan items from to r LATE ;
+   plan items from to true r LATE ;
 
 \ Folds the items run by run: joins commute; a left join, a minus and an
 \ Extend read the solutions so far, so each ends a run.
