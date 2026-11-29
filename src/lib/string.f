@@ -75,6 +75,10 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 : TRIM ( str -- str )
    LTRIM RTRIM ;
 
+\ The COUNT bytes from OFFSET; OFFSET + COUNT is at most the text's length.
+: SLICE ( str n n -- str ) {: s:str off:n count:n :}
+   s STR:DATA off + count >str ;
+
 : SPLIT-NEXT ( str n n -- str n bool ) {: s:str sep start :}
    start 0 < if s STR:DATA 0 >str start FALSE exit then
    start s STR:LEN > if s STR:DATA 0 >str start FALSE exit then
