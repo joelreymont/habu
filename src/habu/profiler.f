@@ -1,12 +1,6 @@
 \ profiler.f - the sampling profiler's typed words, package PROFILER: typed
 \ Habu baked into every native build and compiled by its tier 0, reading and
 \ writing the band and the arena laid out below.
-\ prof-child-reset ( -- ) runs in a process just forked, which holds only the
-\ forking thread: it lets go of the profiler state other threads were part
-\ way through. No handler is counted in, no ticket waits, the clock is stopped
-\ (POSIX fork(): the child's interval timers are cleared) and the profiler has
-\ no owner; the counters and the index stay for a report. It takes no lock and
-\ makes no syscall.
 \ STORAGE CLASS. PROCESS-WIDE: the band is in the main DATA at a fixed
 \ address, the top of the region, and the arena whose base the band holds is
 \ mapped once per process.
@@ -27,7 +21,7 @@ private
 40 constant PROF-ARENA      \ the profiler arena, mapped once per process
 48 constant PROF-ARMED      \ the clock: ARMED-RUNS, ARMED-HELD, or 0 while stopped
 1  constant ARMED-RUNS      \ the timer runs and the handler counts each tick
-2  constant ARMED-HELD      \ a report, row or reset stopped the timer and starts it again
+2  constant ARMED-HELD      \ a word holding the control lock stopped the timer to start it again
 \ On Darwin a tick can arrive after setitimer has disarmed the timer (5 of 1000
 \ stops under 48 busy loops), so SAMPLE counts only at ARMED-RUNS.
 56 constant PROF-IN         \ the handlers between their increment and decrement, on any thread;
@@ -134,11 +128,11 @@ target
 : BAND-CELL ( n -- ^n ) BAND + N>CELL ;
 : ARENA-CELL ( n -- ^n ) PROF-ARENA BAND-CELL @ + N>CELL ;
 
-global
+public
 
-\ The owner's handle is cleared, never released: a Mach port name is the
-\ parent's, never the child's.
-: prof-child-reset ( -- )
+\ fork() leaves the child's timer off; the counts stay for a report. The owner's
+\ handle is cleared, never released: a Mach port name is the parent's.
+: CHILD-RESET ( -- )
    0 PROF-IN BAND-CELL atomic!
    0 PROF-ARMED BAND-CELL atomic!
    PROF-CTL-NEXT BAND-CELL @ PROF-CTL-SERVE BAND-CELL atomic!
@@ -1094,7 +1088,7 @@ host
 \ takes it. The lock is not reentrant: no word holding it may lower CP or
 \ ndict, since REWIND, which runs first, takes it.
 \ The clock is PROF-ARMED: ARMED-RUNS while the timer runs and each sample
-\ counts, ARMED-HELD while a report, row or reset has stopped it to start it
+\ counts, ARMED-HELD while a word holding the lock has stopped it to start it
 \ again, 0 once stopped. A word leaving ARMED-RUNS stores the new state, then
 \ waits until PROF-IN reads 0, so no sample is part way through; on the
 \ owner's thread it reads 0 at once. A hold adds the time since the last
@@ -1318,6 +1312,21 @@ target
 \ Runs before cp! sets CP to cp, whichever way it moves, or ndict falls to nd,
 \ the one not moving passed as it is: the samples are named before their code goes.
 : REWIND ( n n -- ) LOCK RECLAIM UNLOCK ;
+
+\ n is the fork's answer, 0 in the child, whose clock stays held; the parent's
+\ carry takes the fork's time, which is the program's.
+: HELD-FORK ( [ -- n ] -- n )
+   CLOCK-HOLD  mono-ns {: t:n :}  execute
+   dup 0<>  PROF-ARMED BAND-CELL atomic@ ARMED-HELD =  and if
+      mono-ns t - ARN-CARRY ARENA+!  CLOCK-RESUME
+   then ;
+
+public
+
+\ Runs the fork with the control lock and the clock held, so the child copies
+\ no control word's or sample's stores part way.
+: ACROSS-FORK ( [ -- n ] -- n )
+   LOCK [: HELD-FORK ;] [: UNLOCK ;] finally ;
 
 global
 

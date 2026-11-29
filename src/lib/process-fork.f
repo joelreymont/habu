@@ -11,10 +11,10 @@ require src/core/compile-reads.f
 require src/lib/task.f                       \ TASK:CHILD-RESET, registered below
 require src/core/dynamic-storage.f
 require src/habu/address-cells.f
-require src/habu/profiler.f                 \ prof-child-reset, registered below
+require src/habu/profiler.f                 \ PROFILER:CHILD-RESET, registered below, and ACROSS-FORK
 require src/lib/process.f
 require src/lib/fd.f                         \ FD:PIPE, the death pipe
-require src/lib/fd-lock.f                    \ the third lock RAW holds while it forks
+require src/lib/fd-lock.f                    \ FD-LOCK:WITH, held around the fork
 require src/lib/fs-mutate.f                  \ FS:CLEANUP-RESET, registered below
 require src/lib/at-exit.f                    \ AT-EXIT:CHILD-RESET, registered below
 require src/lib/process-tree.f               \ PROC-TREE:CHILD-RESET, registered below
@@ -33,25 +33,18 @@ private
    [: FS:CLEANUP-RESET ;] FORK-CHILD:REGISTER
    [: PROC-TREE:CHILD-RESET ;] FORK-CHILD:REGISTER
    [: AT-EXIT:CHILD-RESET ;] FORK-CHILD:REGISTER
-   [: prof-child-reset ;] FORK-CHILD:REGISTER ;
+   [: PROFILER:CHILD-RESET ;] FORK-CHILD:REGISTER ;
 REGISTER-RESETS
 
-\ The fork, made with the engine's two registry locks held. Each guards a
-\ table that is unmapped and republished over several stores, so no reset in
-\ the child could tell where a task it interrupted had stopped; held here,
-\ nobody is inside one when the process is copied. DYNAMIC-STORAGE's nests
-\ outside ADDRESS-CELLS's, and neither takes the other. Only ACROSS-FORK runs a
-\ caller's word under one of them, so the thread forking here holds neither
-\ already. A fork made on a task holds the task-local address-cell lock, not
-\ the registrar's (ADDRESS-CELLS:ACROSS-FORK).
-\ Outside both, FD-LOCK:WITH (src/lib/fd-lock.f): the child copies
-\ no descriptor another task has created but not yet marked close-on-exec. The
-\ child is the forking thread's copy, so the same finally releases it there.
+\ Only ACROSS-FORK runs a caller's word under either lock, so the thread forking
+\ here holds neither already.
 : FORK-REGISTRIES-HELD ( -- n )
    [: [: fork ;] ADDRESS-CELLS:ACROSS-FORK ;] DYNAMIC-STORAGE:ACROSS-FORK ;
 
+\ FD-LOCK, then the profiler's lock, then the registries': a holder of one takes
+\ only locks after it.
 : FORK-HELD ( -- n )
-   [: FORK-REGISTRIES-HELD ;] FD-LOCK:WITH ;
+   [: [: FORK-REGISTRIES-HELD ;] PROFILER:ACROSS-FORK ;] FD-LOCK:WITH ;
 
 \ glibc's sigset_t is 128 bytes and macOS's 4: the larger holds either.
 128 constant SIGSET-BYTES
