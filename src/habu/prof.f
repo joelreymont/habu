@@ -1670,6 +1670,12 @@ private
    C-PROF-CTL-FREE
    30 SP 0 LDR,  SP SP 16 ADDI, ;
 
+: BSAMPLE-SIGNAL ( -- )
+   9 LSAMPLEH LABEL@ ADR,
+   9 HB-TARGET-LINUX-ARM64? IF LINUX-SA-PROF-FLAGS ELSE MACOS-SA-PROF-FLAGS THEN C-SIGACTION-FRAME
+   SIGALRM INSTALL-SIGACT
+   C-SIGACTION-FRAME-DONE ;
+
 \ prof-child-reset ( -- ): in a process just forked, which has only the forking
 \ thread, the profiler state other threads were part way through: no handler
 \ counted in, no ticket waiting, the clock stopped (POSIX fork(): the child's
@@ -1688,6 +1694,7 @@ private
 public
 
 : EMIT-PROF-PRIMS ( -- )
+   s" sample-signal" ['] BSAMPLE-SIGNAL FPRIM-L
    s" prof-on" ['] BPROF-ON FPRIM-L  s" prof-report" ['] BPROF-REPORT FPRIM-L
    s" prof-off" ['] BPROF-OFF FPRIM-L  s" prof-reset" ['] BPROF-RESET FPRIM-L
    s" prof-rate" ['] BPROF-RATE FPRIM-L  s" prof-json" ['] BPROF-JSON FPRIM-L

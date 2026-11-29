@@ -213,7 +213,7 @@ private
 \ The width of the stub's one write: under PIPE_BUF, so a pipe takes it whole.
 4 constant SIGNO-BYTES
 
-\ The absolute address of the SIGNAL-ABI word at DATA offset off. DATA is mapped
+\ The absolute address of the main DATA's word at offset off. DATA is mapped
 \ at DATA-VA and DATA-REGION, rejects a boot the kernel answered elsewhere, so
 \ this one address names the same word for the life of the process, whatever
 \ task is running.
@@ -351,6 +351,45 @@ UC-GREGS 16 CELL * + constant UC-RIP
 : SIGACTION, ( n n label label -- ) {: sig:n flags:n handler:label rest:label :}
    RAX handler MOVABS,
    sig flags RAX rest SIGACTION-AT, ;
+
+private
+\ The sample entry's frame: the ucontext's address, then the data stack the
+\ sampler and the limit word run on: 64 cells, the return address right above.
+\ The kernel enters 8 bytes past a 16-byte boundary, so the frame aligns the
+\ call.
+512 constant SAMPLE-DS
+SAMPLE-DS CELL + constant SAMPLE-FRAME
+public
+
+\ Bind the profiler's SIGALRM entry at the first label, its restorer at the
+\ second. rbp is zero under the sampler, so a DATA read faults; its true must
+\ mean the saved rbp is DATA, for the limit word.
+: SAMPLE-ENTRY, ( label label -- ) {: at:label rest:label :}
+   X64CODE:LBL X64CODE:LBL {: leave:label limit:label :}
+   at X64CODE:LBL,
+   RSP SAMPLE-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
+   RDX RSP MEM-AT ASM-SINK ENC-MOV-MR
+   RAX RDX UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 2 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX ZERO-REG,  RAX RSP 3 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 4 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX DBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 5 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   DSTACK-REG RSP 6 CELL * MEM-OFF ASM-SINK ENC-LEA
+   RBASE-REG ZERO-REG,
+   RAX PROVIDED-XT:SAMPLE-CELL ABI-WORD-VA IMM,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E leave JCC,
+   RAX ASM-SINK ENC-CALL-REG
+   RAX DSTACK-REG CELL negate MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE limit JCC,
+   leave X64CODE:LBL,
+   RSP SAMPLE-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
+   RET,
+   limit X64CODE:LBL,
+   RDX RSP MEM-AT ASM-SINK ENC-MOV-RM
+   RBASE-REG RDX RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX PROVIDED-XT:LIMIT-CELL ABI-WORD-VA IMM,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RAX ASM-SINK ENC-CALL-REG  ASM-SINK ENC-UD2
+   rest RESTORER, ;
 
 $08000000 constant SA-ONSTACK
 

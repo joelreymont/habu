@@ -495,6 +495,10 @@ $38D0 constant SEAL-CELL
 \ A declaration passes the name it will define to the running engine's word
 \ this cell holds, which rejects it where `define-word` would.
 $38D8 constant TARGET-CELL
+\ The profiler's SIGALRM entry calls the sampler SAMPLE-CELL holds and, when
+\ it answers true, the report and exit LIMIT-CELL holds.
+$38E0 constant SAMPLE-CELL
+$38E8 constant LIMIT-CELL
 ;package
 
 \ A child word's shape: from it the engine makes the child's body and the effect

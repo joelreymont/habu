@@ -185,6 +185,7 @@ variable UNSAFE-COUNT
    s s" policy-seal" STR:=CI or
    s s" def-occ-resolve" STR:=CI or
    s s" prof-on" STR:=CI or
+   s s" sample-signal" STR:=CI or
    s s" ndict!" STR:=CI or
    s s" wide-mark" STR:=CI or
    s s" record-facts!" STR:=CI or

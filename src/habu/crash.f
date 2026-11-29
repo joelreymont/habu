@@ -1,7 +1,7 @@
 \ crash.f - the in-binary signal handlers the native engine bakes: the crash
-\ handler, the raw sa_tramp, and EMIT-SIGNAL-HANDLER, the async-signal-safe
-\ stub a program installs for an ordinary signal. Encoders are package A64ASM
-\ (src/arch/arm64/asm.f).
+\ handler, the raw sa_tramp, EMIT-SIGNAL-HANDLER, the async-signal-safe stub a
+\ program installs for an ordinary signal, and EMIT-SAMPLE-ENTRY, the
+\ profiler's SIGALRM entry. Encoders are package A64ASM (src/arch/arm64/asm.f).
 \
 \ The crash handler gives a SIGSEGV or SIGBUS the first of these rows that
 \ holds:
@@ -37,7 +37,7 @@ using SYSCALL
 package CRASH
 public
 variable LCRASHH   variable LHEX   variable LDIE-LINE   variable LHDR   variable LSIGH
-variable LFAULTREC  variable LHANDLERS-END
+variable LFAULTREC  variable LHANDLERS-END  variable LSAMPLEH
 variable LFAULT-PUT  variable LFAULT-OWNER  variable LFAULT-DEC
 private
 create CRH 80 allot  variable CRHL
@@ -855,7 +855,7 @@ public
    12 12 SIGSTK-DISABLE ANDI,
    SP SP SIGSTK-FRAME ADDI, ;
 
-\ x(reg) = the absolute address of the SIGNAL-ABI word at DATA offset off.
+\ x(reg) = the absolute address of the main DATA's word at offset off.
 : ABI-WORD, ( n n -- ) {: reg:n off:n :}
    reg DATA-VA VA>N off + A64ICODE:LIT64, ;
 
@@ -910,6 +910,60 @@ public
    2 SIGNAL-ABI:FLIGHT-CELL ABI-WORD,
    1 0 A64ICODE:MOVN,  1 1 2 A64ICODE:LDADDAL,
    A64ICODE:SP A64ICODE:SP $10 A64ICODE:ADDI,  A64ICODE:RET, ;
+
+private
+\ The sample entry's frame: the mcontext, then on macOS the trampoline's
+\ ucontext, infostyle and token for sigreturn, then the data stack the sampler
+\ and the limit word run on: 64 cells, the kernel's signal frame right above.
+32 constant SAMPLE-SAVE
+512 constant SAMPLE-DS
+SAMPLE-SAVE SAMPLE-DS + constant SAMPLE-FRAME
+
+\ x21 = the mcontext, saved at [sp]. Linux enters with the ucontext in x2; the
+\ macOS trampoline passes (catcher, style, sig, info, uctx, token) in x0..x5.
+: C-SAMPLE-SAVE ( -- )
+   HB-TARGET-LINUX-ARM64? IF 21 2 LINUX-UC-MCTX-OFF ADDI,  21 SP 0 STR,  exit THEN
+   21 4 MCTX-OFF LDR,  21 SP 0 STR,
+   4 SP 8 STR,  1 SP 16 STR,  5 SP 24 STR, ;
+
+\ rd = the interrupted context's x<n>, read from the mcontext x21 points at.
+: C-SAMPLE-CTX-X>R ( n n -- ) {: x:n rd:n :}
+   HB-TARGET-LINUX-ARM64? IF rd 21 LINUX-MCTX-X0-OFF x 8 * + LDR,  exit THEN
+   rd 21 SS-OFF x 8 * + LDR, ;
+
+\ Linux rt_sigreturn reads the frame at the entry sp; macOS takes sigreturn(uctx,
+\ infostyle, token).
+: C-SAMPLE-RETURN ( -- )
+   HB-TARGET-LINUX-ARM64? 0= IF 0 SP 8 LDR,  1 SP 16 LDR,  2 SP 24 LDR, THEN
+   SP SP SAMPLE-FRAME ADDI,
+   NR-SIGRETURN SYS,  BRK, ;
+
+public
+\ LSAMPLEH, the profiler's SIGALRM entry. x20 is zero under the sampler, so a
+\ region read faults; its true must mean the saved x20 is DATA, for the limit
+\ word.
+: EMIT-SAMPLE-ENTRY ( -- )
+   LSAMPLEH LABEL@ LBL,
+   LBL LBL {: leave:label limit:label :}
+   SP SP SAMPLE-FRAME SUBI,
+   C-SAMPLE-SAVE
+   XDS SP SAMPLE-SAVE ADDI,
+   C-CRASH-PC>R9  9 XDS 8 STRPOST,
+   31 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
+   30 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
+   XREG-RBASE 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
+   DBASE 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
+   XREG-RBASE 0 MOVZ,
+   9 PROVIDED-XT:SAMPLE-CELL ABI-WORD,  9 9 0 LDR,
+   9 leave CBZ,
+   9 BLR,
+   9 XDS -8 LDRPRE,
+   9 limit CBNZ,
+   leave LBL,  C-SAMPLE-RETURN
+   limit LBL,
+   21 SP 0 LDR,  XREG-RBASE XREG-RBASE C-SAMPLE-CTX-X>R
+   9 PROVIDED-XT:LIMIT-CELL ABI-WORD,  9 9 0 LDR,
+   9 BLR,  BRK, ;
 ;package
 
 ;using

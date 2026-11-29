@@ -103,11 +103,15 @@ variable OVERLAY-DIE-CELL
 variable SCOPE-SEED-CELL
 variable SCOPE-SEED-END-CELL
 variable SCOPE-KIND-CELL
+variable SAMPLE-ENTRY-CELL
+variable SAMPLE-RESTORER-CELL
 : DPBAD-LBL ( -- label ) DPBAD-CELL @ >LABEL ;
 : OVERLAY-DIE-LBL ( -- label ) OVERLAY-DIE-CELL @ >LABEL ;
 : SCOPE-SEED-LBL ( -- label ) SCOPE-SEED-CELL @ >LABEL ;
 : SCOPE-SEED-END-LBL ( -- label ) SCOPE-SEED-END-CELL @ >LABEL ;
 : SCOPE-KIND-LBL ( -- label ) SCOPE-KIND-CELL @ >LABEL ;
+: SAMPLE-ENTRY-LBL ( -- label ) SAMPLE-ENTRY-CELL @ >LABEL ;
+: SAMPLE-RESTORER-LBL ( -- label ) SAMPLE-RESTORER-CELL @ >LABEL ;
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
 
 \ A BODY'S CONTRACT. rbp is DATA, rbx the data stack, r13-r15 the other VM
@@ -1743,9 +1747,11 @@ private
    X64CODE:LBL DPBAD-CELL !  X64CODE:LBL LGENIOOUT !
    X64CODE:LBL OVERLAY-DIE-CELL !
    X64CODE:LBL X64BOOT:LEXITHOOK !
+   X64CODE:LBL SAMPLE-ENTRY-CELL !  X64CODE:LBL SAMPLE-RESTORER-CELL !
    INDEX-HELPERS,
    DPBAD-HELPER,  GENIO-HELPER,  EXIT-HOOK-HELPER,
-   X64PROF:HELPERS, ;
+   X64PROF:HELPERS,
+   SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL X64BOOT:SAMPLE-ENTRY, ;
 
 \ Begin the selected code's new throw. RDX is the count when it landed;
 \ move its kept record to the new count only when that record was its own.
@@ -5742,6 +5748,9 @@ private
 public
 
 : PROFILER, ( -- )
+   s" sample-signal" [:
+      PROF-ABI:SIGALRM PROF-ABI:LINUX-SA-PROF-FLAGS SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL
+      X64BOOT:SIGACTION, ;] PRIM
    s" prof-on" [: X64PROF:ON-BODY ;] PRIM
    s" prof-off" [: X64PROF:OFF-BODY ;] PRIM
    s" prof-reset" [: X64PROF:RESET-BODY ;] PRIM

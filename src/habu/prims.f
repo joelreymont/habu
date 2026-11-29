@@ -586,6 +586,7 @@ EPPRIM: PROF thread-handle PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: PROF thread-signal PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROF thread-release PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROF timer-arm PE-N PE-IN ECLOSE-PRIVATE
+EPPRIM: PROF sample-signal ECLOSE-PRIVATE           \ SIGALRM enters the sampler's entry
 
 EPRIM: rbase          PE-N PE-OUT EPRIM;
 EPRIM: cp@            PE-N PE-OUT EPRIM;
