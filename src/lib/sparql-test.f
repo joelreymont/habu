@@ -1944,6 +1944,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  GROUP BY " 3
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
+   \ The label branch groups on its native column, which the union
+   \ presents as a term.
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s t:20 ?o } UNION { t:1 rdfs:label ?o } } GROUP BY ?o"
+   s" SELECT sparql_test.string_term(u.label) AS v1, count(*) AS a0 FROM sparql_test.node AS u WHERE u.id = sparql_test.id($2) AND u.label IS NOT NULL GROUP BY u.label)"
+   s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'Lathe'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   HOLDS
    \ A group of ?s spans both graphs: the partials combine.
    s" SELECT ?s (MIN(STRLEN(?o)) AS ?lo) (MAX(STRLEN(?o)) AS ?hi) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?s"
    s"  GROUP BY " 3

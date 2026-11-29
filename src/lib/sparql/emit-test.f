@@ -428,6 +428,15 @@ package SPARQL
    text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
    text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
 
+\ Keys read from one column under shapes of two roots never share a scan.
+: TEST-ROOT-SCANS ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" root scans" T-LABEL
+   s" SELECT ?x (COUNT(*) AS ?n) WHERE { { ?x ?p ?o } UNION { ?s ?q ?x } } GROUP BY ?x"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" knowledge.sparql_number_term(u.id)" STR:COUNT-SUB
+   2 T= ;
+
 \ A count per named graph counts each graph's sources by FROM item, one
 \ scan each, never over a derived union of those sources.
 : TEST-GRAPH-SCANS ( str ^VEC:vector<u8> -- )
@@ -491,6 +500,7 @@ package SPARQL
    al 0 [type] n VEC:NEW {: ends:^ :}
    store names ends HEAVY-NAMES
    store sql TEST-ONE-SCAN
+   store sql TEST-ROOT-SCANS
    store sql TEST-GRAPH-SCANS
    store sql TEST-GRAPH-SUMS
    store q sql TEST-WIDE-SUMS
