@@ -792,6 +792,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { ?x rdfs:label 'Spindle' FILTER EXISTS { ?x t:20 ?s . ?s ?p ?o } }"
    s"  AS MATERIALIZED ("
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   \ The arm of node's branches writes VALUES rows of their ok alone:
+   \ nothing after the union reads ?p or ?o.
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?m rdfs:label ?l . ?m ?p ?o }"
+   s" (ok, "
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'36','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    WITHOUT ;
 
 : JOINS ( -- )

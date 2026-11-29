@@ -4904,9 +4904,10 @@ STRUCTURE pruning DERIVE addr
 
 \ Joins the union item into r one arm per group of branches: r's
 \ solutions become a CTE, which each arm joins to its branches, and r
-\ reads the arms' UNION ALL, r's columns first; r then drops the
-\ variables SETTLED by it. The arms are made in the work arena, which is
-\ cut once their text is written.
+\ reads the arms' UNION ALL, r's columns first, then the branches'
+\ bindings read after the item; r then drops the variables SETTLED by it.
+\ The arms are made in the work arena, which is cut once their text is
+\ written.
 : DISTRIBUTE ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DROP-BEFORE
@@ -4916,6 +4917,7 @@ STRUCTURE pruning DERIVE addr
    it ITEM-BRANCHES @ {: bs:^ :}
    plan bs shared LEADERS {: lead:^ :}
    plan bs lead name shared JOINED {: ms:^ aliases:^ oks:^ :}
+   plan it ms DROP-AFTER
    r RELATION-BINDINGS @ {: scope:^ :}
    plan plan WORK-AL ms COLUMNS-IN {: cols:^ :}
    plan scope cols SETTLED {: done:^ :}
