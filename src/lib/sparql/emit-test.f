@@ -314,6 +314,25 @@ package SPARQL
    q HEAVY-SEED-T  q k s" " [: HEAVY-FILTERED-EXISTS ;] HEAVY-LIST
    s" }" q VEC:APPEND ;
 
+\ k filtered EXISTS side by side inside one EXISTS.
+: HEAVY-EXISTS-SIBLINGS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  s"  FILTER EXISTS{?s<urn:p:1>?v" q VEC:APPEND
+   k 0 ?do
+      s"  FILTER EXISTS{?v<urn:p:" q VEC:APPEND  i 2 + FMT:INT$ q VEC:APPEND
+      s" >?u FILTER(?u>1&&?u<9&&?u!=4&&?u!=5)}" q VEC:APPEND
+   loop s" }}" q VEC:APPEND ;
+
+\ k filtered EXISTS, each inside the one before.
+: HEAVY-EXISTS-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{?s<urn:p:0>?o0" q VEC:APPEND
+   k 0 ?do
+      s"  FILTER EXISTS{?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" <urn:p:" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s" >?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  FILTER(?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop q s" }" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
+
 : HEAVY-UNION-OR ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q HEAVY-BRANCHES  s"  FILTER(" q VEC:APPEND
    q k s" ||" [: HEAVY-IS ;] HEAVY-LIST  s" )}" q VEC:APPEND ;
@@ -668,7 +687,11 @@ package SPARQL
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
    s" 400 sources exists-filter" many q sql [: HEAVY-EXISTS-FILTER ;]
-   HEAVY-SHAPE ;
+   HEAVY-SHAPE
+   s" 400 sources exists-siblings" many q sql [: HEAVY-EXISTS-SIBLINGS ;]
+   HEAVY-FAMILY
+   s" 400 sources exists-nested" many q sql [: HEAVY-EXISTS-NESTED ;]
+   HEAVY-FAMILY ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )

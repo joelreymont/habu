@@ -573,6 +573,7 @@ STRUCTURE plan DERIVE addr
    FIELD out ^rel
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
+   FIELD exists ^region  \ the innermost EXISTS's, NULL-PTR outside EXISTS
    FIELD ctes ^ctes  \ the statement's
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
@@ -7320,7 +7321,7 @@ ENUM fold-on unlinked end ;ENUM
 : RUN-TEXTS ( ^region -- ^texts )
    {: rg:^ :}
    rg NULL-PTR = if NULL-PTR exit then
-   rg REGION-ALLOCATOR NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT ! ts ;
+   rg REGION-ALLOCATOR NEW-TRANSIENT ;
 
 \ Folds the run from..to in connected order, the unions' branches built
 \ first: LATE runs before each driver UNLINKED? holds of, and at the end.
@@ -7397,19 +7398,19 @@ ENUM fold-on unlinked end ;ENUM
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
-\ substitution, compiled in a region that ends once out holds its text.
-\ Inside another EXISTS it is that one's region: a region per level would
-\ hold a block per level until the outermost ends.
+\ substitution, compiled in a region that ends once out holds its text,
+\ inside the enclosing EXISTS's region when there is one.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer:^ :}
    plan AL {: al:^ :} plan TEXTS {: lasting:^ :}
-   lasting TEXTS-TRANSIENT @ if NULL-PTR
-   else plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   then {: rg:^ :}
+   plan PLAN-EXISTS @ {: enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: rg:^ :}
    rg RUN-TEXTS {: ts:^ :}
-   ts NULL-PTR <> if ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS ! then
+   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS ! rg plan PLAN-EXISTS !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
    plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
@@ -7424,8 +7425,8 @@ ENUM fold-on unlinked end ;ENUM
       v s" EXISTS (SELECT 1" +SQL
       plan v r +FROM-WHERE v s" )" +SQL
    then
-   al plan PLAN-AL ! lasting plan PLAN-TEXTS !
-   out v +REL rg NULL-PTR <> if rg END-REGION then ;
+   al plan PLAN-AL ! lasting plan PLAN-TEXTS ! enclosing plan PLAN-EXISTS !
+   out v +REL rg END-REGION ;
 
 \ The query's LIMIT and OFFSET.
 : SLICE-SQL ( ^plan n ^rel -- )
@@ -8779,7 +8780,7 @@ ENUM fold-on unlinked end ;ENUM
    al [type] n SEG-NEW plan PLAN-ARGUMENTS !
    al [type] argument SEG-NEW plan PLAN-TEXTED !
    al 0 [type] name VEC:NEW plan PLAN-VARIABLES !
-   NULL-PTR plan PLAN-OUTER !
+   NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-EXISTS !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    plan PLAN-STRINGS {: strings:^ :}

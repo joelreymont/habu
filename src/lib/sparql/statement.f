@@ -65,6 +65,7 @@ STRUCTURE texts DERIVE addr
    \ The rel whose open text ends at the used end, NULL-PTR for none.
    FIELD last ^rel
    FIELD transient bool
+   FIELD least n  \ the least bytes of its next chunk
 ;STRUCTURE
 ;MUTUAL
 
@@ -74,7 +75,8 @@ STRUCTURE ctes DERIVE addr
    FIELD last ^cte
 ;STRUCTURE
 
-\ The bytes of a chunk, unless one text needs more.
+\ The bytes of a chunk, unless one text needs more; a transient texts'
+\ first chunks have fewer.
 4096 constant CHUNK-BYTES
 
 \ Texts with no chunk yet, not transient.
@@ -83,7 +85,12 @@ STRUCTURE ctes DERIVE addr
    al [type] texts ALLOC:NEW {: ts:^ :}
    al ts TEXTS-AL ! NULL-PTR ts TEXTS-BASE ! 0 ts TEXTS-USED !
    0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST !
-   false ts TEXTS-TRANSIENT ! ts ;
+   false ts TEXTS-TRANSIENT ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
+
+\ Transient texts with no chunk yet, whose first chunk is at least 256
+\ bytes.
+: NEW-TRANSIENT ( ^ALLOC:allocator -- ^texts )
+   NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT ! 256 ts TEXTS-LEAST ! ts ;
 
 \ A CTE of the name, how its body is written, the recursive flag and the
 \ body, the last of its list.
@@ -148,12 +155,13 @@ STRUCTURE ctes DERIVE addr
 : ROOM? ( ^texts n -- bool )
    {: ts:^ k:n :} ts TEXTS-USED @ k + ts TEXTS-SIZE @ <= ;
 
-\ A chunk of n bytes or CHUNK-BYTES, whichever is more, the old one
-\ left as written.
+\ A chunk of n bytes or the texts' least, whichever is more, the old one
+\ left as written; the least doubles up to CHUNK-BYTES.
 : NEW-CHUNK ( ^texts n -- )
    {: ts:^ k:n :}
-   ts TEXTS-AL @ k CHUNK-BYTES max ALLOC:BYTES
-   ts TEXTS-SIZE ! ts TEXTS-BASE ! 0 ts TEXTS-USED ! ;
+   ts TEXTS-AL @ k ts TEXTS-LEAST @ max ALLOC:BYTES
+   ts TEXTS-SIZE ! ts TEXTS-BASE ! 0 ts TEXTS-USED !
+   ts TEXTS-LEAST @ 2 * CHUNK-BYTES min ts TEXTS-LEAST ! ;
 
 \ Whether the rel's open text takes no more bytes than the text piece
 \ it would end as.
