@@ -6020,30 +6020,6 @@ STRUCTURE pruning DERIVE addr
    plan r state triple NODE-A@ BOUND?
    plan r state triple NODE-C@ BOUND? or ;
 
-\ Whether the item is a walk not folded and, unless all, one with an end
-\ r binds always.
-: DUE? ( ^plan ^item bool ^relation -- bool )
-   {: plan it:^ all:bool r:^ :}
-   it ITEM-MODE @ N-PATH <> if false exit then
-   it ITEM-FOLDED @ if false exit then
-   all if true exit then
-   plan it r BOUND-END? ;
-
-\ Folds each walk among items from..to that DUE? takes, under its
-\ item's graph.
-: WALKS ( ^plan ^VEC:vector<item> n n bool ^relation -- )
-   {: plan items:^ from:n to:n all:bool r:^ :}
-   plan PLAN-GRAPH @ {: outer:str :}
-   to from ?do
-      items i VEC:AT {: it:^ :}
-      plan it all r DUE? if
-         it ITEM-GRAPH @ plan PLAN-GRAPH !
-         plan items i to r WALK-STEP
-         outer plan PLAN-GRAPH !
-         true it ITEM-FOLDED !
-      then
-   loop ;
-
 \ Whether the item is a joined triple whose live choices come from
 \ several description sources.
 : UNION? ( ^plan ^item -- bool )
@@ -6095,19 +6071,53 @@ STRUCTURE pruning DERIVE addr
    plan it r DISTRIBUTED? if plan it r DISTRIBUTE exit then
    plan it r UNION-SQL ;
 
-\ Folds each union among items from..to not folded that, unless all,
-\ DISTRIBUTED? joins to r, then the walks DUE? takes.
-: LATE ( ^plan ^VEC:vector<item> n n bool ^relation -- )
-   {: plan items:^ from:n to:n all:bool r:^ :}
+\ The inputs a run's waiting unions and walks fold on: before a driver
+\ UNLINKED? holds of, and at the run's end.
+ENUM fold-on unlinked end ;ENUM
+
+\ The one place a waiting union or walk's fold is decided: at end every
+\ one; at unlinked a union DISTRIBUTED? or a walk BOUND-END? of r.
+: READY? ( ^plan ^item fold-on ^relation -- bool )
+   {: plan it:^ input:fold-on r:^ :}
+   it ITEM-FOLDED @ if false exit then
+   input MATCH fold-on
+      unlinked OF
+         it ITEM-UNION @ if plan it r DISTRIBUTED?
+         else plan it r BOUND-END? then
+      ENDOF
+      end OF true ENDOF
+   ;MATCH ;
+
+\ Folds each walk among items from..to that READY? takes on the input,
+\ under its item's graph.
+: WALKS ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
+   {: plan items:^ from:n to:n input:fold-on r:^ :}
+   plan PLAN-GRAPH @ {: outer:str :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ it ITEM-FOLDED @ 0= and if
-         all if true else plan it r DISTRIBUTED? then if
+      it ITEM-MODE @ N-PATH = if
+         plan it input r READY? if
+            it ITEM-GRAPH @ plan PLAN-GRAPH !
+            plan items i to r WALK-STEP
+            outer plan PLAN-GRAPH !
+            true it ITEM-FOLDED !
+         then
+      then
+   loop ;
+
+\ Folds each union among items from..to that READY? takes on the input,
+\ then WALKS on it.
+: LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
+   {: plan items:^ from:n to:n input:fold-on r:^ :}
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ if
+         plan it input r READY? if
             plan it r UNION-STEP true it ITEM-FOLDED !
          then
       then
    loop
-   plan items from to all r WALKS ;
+   plan items from to input r WALKS ;
 
 \ Marks each variable the list binds always.
 : +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
@@ -6213,10 +6223,8 @@ STRUCTURE pruning DERIVE addr
    {: plan it:^ r:^ :}
    it plan r BOUND-NOW SHARES? 0= ;
 
-\ Folds the run from..to in connected order, with the unions' branches
-\ built first. A union DISTRIBUTED? joins to r and a walk with an end r
-\ binds always fold before a driver UNLINKED? holds of, which multiplies
-\ r's rows; the rest fold at the end.
+\ Folds the run from..to in connected order, the unions' branches built
+\ first: LATE runs before each driver UNLINKED? holds of, and at the end.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan items from to r CONNECT
@@ -6227,12 +6235,12 @@ STRUCTURE pruning DERIVE addr
    to from ?do
       items i VEC:AT {: it:^ :}
       it DRIVER? if
-         plan it r UNLINKED? if plan items from to false r LATE then
+         plan it r UNLINKED? if plan items from to FOLD-ON-UNLINKED r LATE then
          plan it r JOIN-STEP
          true it ITEM-FOLDED !
       then
    loop
-   plan items from to true r LATE ;
+   plan items from to FOLD-ON-END r LATE ;
 
 \ Folds the items run by run: joins commute; a left join, a minus and an
 \ Extend read the solutions so far, so each ends a run.
