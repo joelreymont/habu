@@ -5,9 +5,10 @@
 \ descriptor is mistaken for contention; a regular file is opened as a directory;
 \ WAIT returns while another process still holds the lock, or without taking it;
 \ RELEASE leaves the lock held while its descriptor stays open; a failed open
-\ leaves an older errno in FS:ERRNO.
+\ leaves an older errno in FS:ERRNO or names no path.
 
 require src/lib/test/assert.f
+require src/lib/reason.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
@@ -158,7 +159,10 @@ variable HELD-FD
 
 : MISSING-DIR ( -- )
    ROOT$ s" missing" FILE-PATH FS:JOIN-PATH {: u:n :}
-   [: FILE-PATH u >str FS-LOCK:OPEN-DIR FD>N close ;] E-FS-OPEN FS:ENOENT BAD-CAUSE ;
+   [: FILE-PATH u >str FS-LOCK:OPEN-DIR FD>N close ;] E-FS-OPEN FS:ENOENT BAD-CAUSE
+   E-FS-OPEN REASON:TEXT$ {: t:str :}
+   t FILE-PATH u >str STR:CONTAINS? TTRUE
+   t FS:ENOENT FS:ERRNO$ STR:CONTAINS? TTRUE ;
 
 : ERRORS ( -- )
    [: BAD-FD ;] E-FS-IO FS:EBADF BAD-CAUSE

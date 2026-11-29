@@ -578,14 +578,17 @@ private
    where REASON:APPEND  s" : " REASON:APPEND  why REASON:APPEND
    E-FS-OPEN REASON:STOP ;
 
+public
 \ After a failed open of the path by a primitive, which left its errno as
-\ FS:ERRNO.
+\ FS:ERRNO: E-FS-OPEN stating the path and the host's reason.
 : OPEN-FAIL ( str -- )
    s" " ERRNO ERRNO$ OPEN-STOP ;
 
-\ After a failed open of the path by a FUNCTION: call.
+\ The same after a failed open of the path by a FUNCTION: call (FFI:ERRNO).
 : OPEN-CALL-FAIL ( str -- )
    FFI:ERRNO CAUSE!  OPEN-FAIL ;
+
+private
 
 \ The path names something that is not a regular file.
 : NOT-FILE-FAIL ( str -- )

@@ -90,7 +90,7 @@ private
    path FS:>PATHZ {: z:^ :}
    path z COMPILE-READS:FILE+
    z open-rd {: fd:n :}
-   fd 0 < if E-FS-OPEN throw then
+   fd 0 < if path FS:OPEN-FAIL then
    fd ;
 
 \ The file at a path, read as SOURCE-READ-LOOP reads.

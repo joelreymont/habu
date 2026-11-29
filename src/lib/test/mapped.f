@@ -27,7 +27,10 @@ variable SINK-FD
    s" habu-mapped" FS:MKTEMP-DIR DIR! {: du:n :}
    SINK-DIR du >str s" sink" SINK-PATH FS:JOIN-PATH {: u:n :}
    SINK-PATH u >str FS:>PATHZ FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:MODE-0644 open {: fd:n :}
-   fd 0 < if E-FS-OPEN throw then
+   fd 0 < if
+      FS:ERRNO  SINK-DIR du >str FS:REMOVE-DIR  FS:CAUSE!
+      SINK-PATH u >str FS:OPEN-FAIL
+   then
    SINK-PATH u >str FS:REMOVE-FILE
    SINK-DIR du >str FS:REMOVE-DIR
    fd SINK-FD !

@@ -207,10 +207,14 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    dir name GT-CAP-PATH FS:JOIN-PATH {: pathu:n :}
    GT-CAP-PATH pathu >str FS:>PATHZ
    FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:O-APPEND or FS:MODE-0644 open {: wr:n :}
-   wr 0 < if E-FS-OPEN throw then
+   wr 0 < if GT-CAP-PATH pathu >str FS:OPEN-FAIL then
    GT-CAP-PATH pathu >str FS:>PATHZ open-rd {: opened:n :}
+   FS:ERRNO {: cause:n :}
    GT-CAP-PATH pathu >str FS:>PATHZ unlink {: gone:n :}
-   opened 0 < if wr close E-FS-OPEN throw then
+   opened 0 < if
+      wr close cause FS:CAUSE!
+      GT-CAP-PATH pathu >str FS:OPEN-FAIL
+   then
    opened GT-CAP-DUP {: rd:n :}
    opened close
    rd 0 < if wr close E-PROC-OUTPUT throw then

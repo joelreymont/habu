@@ -5,7 +5,7 @@
 \ forked child's copy) stays open. None owns or closes the descriptor.
 \ OPEN-DIR's descriptor is O_CLOEXEC so an exec child cannot prolong ownership.
 \ Other flock failures are E-FS-IO with their errno in FS:ERRNO; an OPEN-DIR
-\ failure is E-FS-OPEN with its errno in FS:ERRNO.
+\ failure is E-FS-OPEN stating the path, with its errno in FS:ERRNO.
 \ STORAGE CLASS. CALLER-OWNED: the held descriptor; no module state.
 
 require src/lib/error.f
@@ -44,8 +44,9 @@ FUNCTION: FLOCK-CALL flock ( n n -- i32 ) ;FUNCTION
 public
 
 : OPEN-DIR ( str -- fd )
-   FS:>PATHZ OPEN-FLAGS OPEN-CALL {: opened:n :}
-   opened 0 < if FFI:ERRNO FS:CAUSE! E-FS-OPEN throw then
+   {: path:str :}
+   path FS:>PATHZ OPEN-FLAGS OPEN-CALL {: opened:n :}
+   opened 0 < if path FS:OPEN-CALL-FAIL then
    opened >FD ;
 
 : TRY ( fd -- bool )

@@ -4,7 +4,9 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/reason.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/source.f
 
 package SOURCE-TEST
@@ -18,6 +20,7 @@ variable ST-QP-U
 
 create ST-BUF ST-CAP allot
 create ST-QP-BUF ST-CAP allot
+create ST-PATH PATH-CAP allot
 
 : TEST-SOURCE-APPEND-NEG-LEN ( -- )
    -1 ST-APPEND-LEN !
@@ -73,6 +76,23 @@ create ST-QP-BUF ST-CAP allot
 : TEST-QPATH-NUL ( -- )
    [: 0 ST-QP-UNSAFE! ;] E-FS-PATH-UNSAFE TTHROWSQ ;
 
+: ST-READ ( str -- )
+   [: drop ST-BUF ;] READ-WHOLE-FILE drop ;
+
+\ A missing file's E-FS-OPEN text names its path and the host's reason.
+: ST-MISSING ( str -- ) {: dir:str :}
+   dir s" missing.f" ST-PATH FS:JOIN-PATH {: u:n :}
+   ST-PATH u >str {: path:str :}
+   [: path ST-READ ;] E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ {: t:str :}
+   t path STR:CONTAINS? TTRUE
+   t FS:ENOENT FS:ERRNO$ STR:CONTAINS? TTRUE ;
+
+: TEST-MISSING-OPEN ( -- )
+   s" hb-source-test" FS:MKTEMP-DIR {: dir:str :}
+   dir ST-MISSING
+   dir FS:REMOVE-DIR ;
+
 : ST-MAIN ( -- )
    T-RESET
    TEST-QPATH-SAFE
@@ -82,6 +102,7 @@ create ST-QP-BUF ST-CAP allot
    TEST-QPATH-LF
    TEST-QPATH-CR
    TEST-QPATH-NUL
+   TEST-MISSING-OPEN
    [: TEST-SOURCE-APPEND-NEG-LEN ;] E-FS-CAPACITY TTHROWSQ
    [: TEST-SOURCE-APPEND-HIGH-LEN ;] E-FS-CAPACITY TTHROWSQ
    T-REPORT

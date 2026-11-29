@@ -85,7 +85,7 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    node SNAPSHOT-OPEN
    path node PATH-PTR @ COMPILE-READS:FILE+
    node PATH-PTR @ open-rd {: src:n :}
-   src 0 < if E-FS-OPEN throw then src node SOURCE-FD !
+   src 0 < if path FS:OPEN-FAIL then src node SOURCE-FD !
    node COPY-SOURCE node CLOSE-SOURCE-FD
    node RAW-LEN @ dup END-BYTES < if E-OPEN throw then
    0 swap 1 2 node SNAP-FD @ 0 mmap {: mapped:n :}
@@ -217,7 +217,10 @@ create CP437-HIGH
    ident node ID !
    owner node INPUT-OWNER ! owner RAW-LEN @ node INPUT-LEN !
    owner SOURCE-PTR @ open-rd {: fd:n :}
-   fd 0 < if node NODE-FREE E-FS-OPEN throw then
+   fd 0 < if
+      FS:ERRNO node NODE-FREE FS:CAUSE!
+      owner SOURCE-PTR @ owner SOURCE-LEN @ >str FS:OPEN-FAIL
+   then
    fd node INPUT-FD ! 1 node INPUT-KIND !
    node REGISTER-INPUT ;
 
