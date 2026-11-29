@@ -126,22 +126,33 @@
 \ expression has two SQL forms, its term, JSONB, and its test, an SQL
 \ boolean; a FILTER and HAVING hold its test, all else its term. A
 \ comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
-\ lowers to SQL's own on the native columns, which an index on the
-\ column serves, when one operand is a natively bound variable and all
-\ are numbers or all strings: a variable bound to a column of a numeric
-\ shape holding xsd:integer and xsd:decimal or an xsd:integer or
-\ xsd:decimal literal, or a variable bound to a text shape holding
-\ xsd:string or a literal with no language tag and no datatype but
-\ xsd:string. Strings order by code point, as SPARQL's do: COLLATE "C",
-\ which only an index COLLATE "C" serves; `=`, `!=`, IN and NOT IN take
-\ the columns' one deterministic collation, under which strings are equal
-\ exactly when their code points are, so an index on the column serves
-\ them. A lowered comparison answers as the generic call does; an unbound
-\ operand and an ill-typed number are NULL in both. Each other conjunct of
-\ such a test that is `=` of a natively bound variable and an IRI or a
-\ plain or language-tagged string, either way round, IN a list of only
-\ those, or sameTerm of it and any constant also adds the native equality
-\ it implies; the test stays and decides.
+\ lowers to SQL's own on the native columns, which an index on the column
+\ (a date's, one on its `day`) serves, when one operand is a natively
+\ bound variable and all are numbers, all strings, all instants or all
+\ dates: a variable bound to a column of a numeric shape holding
+\ xsd:integer and xsd:decimal or an xsd:integer or xsd:decimal literal, a
+\ variable bound to a text shape holding xsd:string or a literal with no
+\ language tag and no datatype but xsd:string, a variable bound to a
+\ timestamptz shape holding xsd:dateTime or an xsd:dateTime literal, or
+\ one variable bound to a shape with a `day` holding no datatype but
+\ xsd:date, xsd:gYear and xsd:gYearMonth, compared as its `day`, and
+\ xsd:date literals; two date variables stay generic: the generic call
+\ finds a year's or month's term equal to itself, its `day` NULL. An
+\ instant or date literal is read by sparql.instant, as the generic call
+\ reads it: a value without a zone as UTC's, where a cast reads it in
+\ the session's zone. A date compares as date with timestamp, never
+\ timestamptz, which reads the session's zone; a year's or month's `day`
+\ is NULL, as the generic call is. Strings order by code point, as
+\ SPARQL's do: COLLATE "C", which only an index COLLATE "C" serves; `=`,
+\ `!=`, IN and NOT IN take the columns' one deterministic collation,
+\ under which strings are equal exactly when their code points are, so
+\ an index on the column serves them. A lowered comparison answers
+\ as the generic call does; an unbound operand and an ill-typed number,
+\ instant or date are NULL in both. Each other conjunct of such a test
+\ that is `=` of a natively bound variable and an IRI or a plain or
+\ language-tagged string, either way round, IN a list of only those, or
+\ sameTerm of it and any constant also adds the native equality it
+\ implies; the test stays and decides.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -3331,6 +3342,17 @@ STRUCTURE pruning DERIVE addr
       d iri STR:= d other STR:= or 0= if false unloop exit then
    loop list iri LISTED$? list other LISTED$? and ;
 
+\ Whether the datatypes are xsd:date, xsd:gYear and xsd:gYearMonth alone.
+: DATES$? ( ^VEC:vector<datatype> -- bool )
+   {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ {: d:str :}
+      d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+      d s" http://www.w3.org/2001/XMLSchema#gYear" STR:= or
+      d s" http://www.w3.org/2001/XMLSchema#gYearMonth" STR:= or
+      0= if false unloop exit then
+   loop true ;
+
 \ Whether shape k has type t and holds iri and other literals alone.
 : CLASS? ( ^plan n str str str -- bool )
    {: plan k:n t:str iri:str other:str :}
@@ -3355,6 +3377,22 @@ STRUCTURE pruning DERIVE addr
    s" text" s" http://www.w3.org/2001/XMLSchema#string"
    s" http://www.w3.org/2001/XMLSchema#string" CLASS? ;
 
+\ Whether shape k holds xsd:dateTime alone, its values instants.
+: INSTANTS? ( ^plan n -- bool )
+   s" timestamptz" s" http://www.w3.org/2001/XMLSchema#dateTime"
+   s" http://www.w3.org/2001/XMLSchema#dateTime" CLASS? ;
+
+\ Whether shape k has a `day` and holds the datatypes DATES$? admits,
+\ its values dates.
+: DAYS? ( ^plan n -- bool )
+   SHAPE@ {: y:^ :}
+   y SHAPE-DAY @ STR:LEN 0= if false exit then
+   y SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF false ENDOF
+      literals OF DATES$? ENDOF
+   ;MATCH ;
+
 \ The expression's binding, a variable's in the plan's scope, when
 \ native; else NULL-PTR.
 : NATIVE-VAR ( ^plan n -- ^binding )
@@ -3367,9 +3405,10 @@ STRUCTURE pruning DERIVE addr
 \ The classes of a comparison's operands that compare natively.
 1 constant NUMERIC
 2 constant TEXTUAL
+3 constant INSTANT
+4 constant DAY
 
-\ The literal's class: NUMERIC for xsd:integer or xsd:decimal, TEXTUAL
-\ for a string with no language tag, else 0.
+\ The literal's class, 0 for none.
 : LITERAL-CLASS ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL <> if 0 exit then
@@ -3378,7 +3417,11 @@ STRUCTURE pruning DERIVE addr
    d s" http://www.w3.org/2001/XMLSchema#decimal" STR:= or
    if NUMERIC exit then
    d s" http://www.w3.org/2001/XMLSchema#string" STR:=
-   if TEXTUAL else 0 then ;
+   if TEXTUAL exit then
+   d s" http://www.w3.org/2001/XMLSchema#dateTime" STR:=
+   if INSTANT exit then
+   d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+   if DAY else 0 then ;
 
 \ Operand e's class: a natively bound variable's shape's, else a
 \ literal's.
@@ -3388,7 +3431,9 @@ STRUCTURE pruning DERIVE addr
    b NULL-PTR = if plan e LITERAL-CLASS exit then
    b BINDING-SHAPE @ {: y:n :}
    plan y NUMBERS? if NUMERIC exit then
-   plan y STRINGS? if TEXTUAL else 0 then ;
+   plan y STRINGS? if TEXTUAL exit then
+   plan y INSTANTS? if INSTANT exit then
+   plan y DAYS? if DAY else 0 then ;
 
 \ Folds operand e into class c of the operands before it, -1 before the
 \ first: 0 once two differ or one has none.
@@ -3405,12 +3450,16 @@ STRUCTURE pruning DERIVE addr
    plan state e NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then drop
    plan state e NODE-B@ NATIVE-VAR ;
 
-\ The class the comparison's operands share, else 0; 0 also when
-\ neither is a natively bound variable.
+\ The class the comparison's operands share, else 0, as for no natively
+\ bound operand or two for DAY.
 : PAIR-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    plan e PAIR-NATIVE NULL-PTR = if 0 exit then
-   plan plan -1 state e NODE-A@ JOIN-CLASS state e NODE-B@ JOIN-CLASS ;
+   plan plan -1 state e NODE-A@ JOIN-CLASS state e NODE-B@ JOIN-CLASS
+   {: c:n :}
+   c DAY <> if c exit then
+   plan state e NODE-A@ NATIVE-VAR NULL-PTR =
+   plan state e NODE-B@ NATIVE-VAR NULL-PTR = or if c else 0 then ;
 
 \ The binding of the first natively bound operand of `a IN (list)`,
 \ else NULL-PTR.
@@ -3423,9 +3472,19 @@ STRUCTURE pruning DERIVE addr
       drop state each NODE-B@
    repeat drop NULL-PTR ;
 
-\ The class `a IN (list)`'s operands share, else 0; 0 also for an empty
-\ list, which SQL's IN cannot write, and when no operand is a natively
-\ bound variable.
+\ How many of `a IN (list)`'s operands are natively
+\ bound.
+: NATIVES ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ NATIVE-VAR NULL-PTR <> if 1 else 0 then
+   state e NODE-B@ begin dup 0<> while
+      {: c:n each:n :}
+      plan state each NODE-A@ NATIVE-VAR NULL-PTR <>
+      if c 1 + else c then state each NODE-B@
+   repeat drop ;
+
+\ The class `a IN (list)`'s operands share, else 0, as for an empty
+\ list (SQL's IN takes none), no natively bound operand, or two for DAY.
 : IN-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-B@ 0= if 0 exit then
@@ -3434,18 +3493,30 @@ STRUCTURE pruning DERIVE addr
    state e NODE-B@ begin dup 0<> while
       {: c:n each:n :}
       plan c state each NODE-A@ JOIN-CLASS state each NODE-B@
-   repeat drop ;
+   repeat drop {: c:n :}
+   c DAY = plan e NATIVES 1 > and if 0 else c then ;
 
-\ Appends operand e of class c: a variable's column, a number through
-\ sparql.numeric (`in` is NULL for a term k's shape lacks), else k's `in`.
+\ Appends sparql.instant of the term node's value and datatype.
+: +INSTANT ( ^plan ^rel n -- )
+   {: plan v:^ e:n :}
+   v s" sparql.instant(" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
+   plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
+
+\ Appends operand e of class c: a variable's column or `day`; a number
+\ through sparql.numeric, as k's `in` is NULL for a term k's shape lacks.
 : +NATIVE ( ^plan ^rel n ^binding n -- )
    {: plan v:^ c:n k:^ e:n :}
    plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR <> c DAY = and if
+      v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
+   then
    b NULL-PTR <> if v b +BINDING exit then
-   c NUMERIC = if plan v s" sparql.numeric" e +CALL-TERM
-   else
-      plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM
-   then ;
+   c NUMERIC = if plan v s" sparql.numeric" e +CALL-TERM exit then
+   c INSTANT = if plan v e +INSTANT exit then
+   c DAY = if
+      v s" timezone('UTC'," +SQL plan v e +INSTANT v s" )" +SQL exit
+   then
+   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
 \ The condition that native binding k is constant c.
 : FIXED-SQL ( ^plan ^binding n -- ^rel )

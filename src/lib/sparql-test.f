@@ -1678,7 +1678,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    shape out VEC:APPEND s" '}}" out VEC:APPEND ;
 
 \ t:97 holds EDGE-NUMBERS, t:95 them and MORE-NUMBERS, t:94 them of shape
-\ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS.
+\ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS, t:89 the
+\ instants of sparql_test.event, t:88 the dates of sparql_test.dated.
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -1689,14 +1690,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EDGE-NUMBERS s" 94" s" decimal" out +EDGE s" ," out VEC:APPEND
    EDGE-STRINGS s" 96" s" string" out +EDGE s" ," out VEC:APPEND
    EDGE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
-   MORE-STRINGS s" 98" s" string" out +EDGE s" ]" out VEC:APPEND
+   MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
+   s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant'}},"
+   out VEC:APPEND
+   s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}}]"
+   out VEC:APPEND
    out $ a UNQUOTE ;
 
 : TYPED-SQL ( -- str )
    s" select jsonb_set(s,'{sources}',$1::jsonb)::text from sparql_test.store(1048576) s" ;
 
 : UNTYPED-SQL ( -- str )
-   s" select jsonb_set(jsonb_set(s,'{sources}',$1::jsonb),'{shapes}',(select jsonb_object_agg(k,v-'type') from jsonb_each(s->'shapes') e(k,v)))::text from sparql_test.store(1048576) s" ;
+   s" select jsonb_set(jsonb_set(s,'{sources}',$1::jsonb),'{shapes}',(select jsonb_object_agg(k,v-'type'-'day') from jsonb_each(s->'shapes') e(k,v)))::text from sparql_test.store(1048576) s" ;
+
+\ TYPED-SQL's description, its date shape also holding xsd:dateTime.
+: MIXED-SQL ( -- str )
+   s" select jsonb_insert(jsonb_set(s,'{sources}',$1::jsonb),'{shapes,date,holds,-1}',to_jsonb('http://www.w3.org/2001/XMLSchema#dateTime'::text),true)::text from sparql_test.store(1048576) s" ;
 
 \ The description of EDGE-SOURCES that the statement sql answers.
 : EDGE-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
@@ -1755,9 +1764,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    a ALIKE-ON ;
 
 \ The query answers alike on EDGE-SOURCES with and without the shapes'
-\ `type`; with it, its statement holds the generic calls, each named up
-\ to its `(`, when generic.
+\ `type` and `day`; with them, its statement holds the generic calls,
+\ each named up to its `(`, when generic.
 : TYPED ( str bool str -- ) [: TYPED-IN ;] ARENA:WITH ;
+
+\ The query answers alike on MIXED-SQL's description and without types.
+: MIXED ( str bool str -- )
+   [: >r MIXED-SQL r@ EDGE-STORE UNTYPED-SQL r@ EDGE-STORE r> ALIKE-ON ;]
+   ARENA:WITH ;
 
 \ SUM, AVG, MIN and MAX of a numeric column and MIN and MAX of a text
 \ one aggregate natively, alone, in a union's groups and regrouped from
@@ -1869,6 +1883,70 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    true EQUAL-CALL TYPED
    s" SELECT ?s ?x ?y WHERE { ?s t:97 ?x . ?s t:96 ?y FILTER(?x < ?y) }"
    true RELATION-CALL TYPED ;
+
+\ A comparison of an instant column and instants compares natively,
+\ alike with the generic call.
+: TYPED-INSTANTS ( -- )
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x = '2020-06-01T12:00:00'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x != '2020-06-01T14:00:00+02:00'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x < '2020-06-01T07:00:00.5-05:00'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x <= '2020-06-01T12:00:00.500Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x > '2020-06-01T12:00:00.1234569Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER('2020-06-01T12:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime> >= ?x) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x IN ('2020-06-01T12:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>, '0001-01-01T00:00:00'^^<http://www.w3.org/2001/XMLSchema#dateTime>, 'noon'^^<http://www.w3.org/2001/XMLSchema#dateTime>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x NOT IN ('9999-12-31T23:59:59.999999Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>, '2020-06-01T12:00:00.5+00:00'^^<http://www.w3.org/2001/XMLSchema#dateTime>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x = 'noon'^^<http://www.w3.org/2001/XMLSchema#dateTime> || ?x < '2020-13-01T00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:89 ?x . ?r t:89 ?y FILTER(?x < ?y) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?y WHERE { ?s t:97 ?n OPTIONAL { ?s t:89 ?y } FILTER(!(?y < '2020-06-01T12:00:00.2Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>)) }"
+   false RELATION-CALL TYPED
+   \ An xsd:date against instants stays generic.
+   s" SELECT ?s ?x WHERE { ?s t:89 ?x FILTER(?x < '2020-06-02'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   true RELATION-CALL TYPED ;
+
+\ A comparison of a date column and xsd:date literals compares natively,
+\ alike with the generic call, its years and months excluded.
+: TYPED-DATES ( -- )
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x = '2020-06-01'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x != '2020-06-01+02:00'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x < '2020-06-02-05:00'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x <= '2020-06-01+00:00'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x > '2020-05-31Z'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER('2020-06-01'^^<http://www.w3.org/2001/XMLSchema#date> >= ?x) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x IN ('2020-06-01'^^<http://www.w3.org/2001/XMLSchema#date>, '0001-01-01'^^<http://www.w3.org/2001/XMLSchema#date>, '2020-02-30'^^<http://www.w3.org/2001/XMLSchema#date>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x NOT IN ('9999-12-31Z'^^<http://www.w3.org/2001/XMLSchema#date>, 'noon'^^<http://www.w3.org/2001/XMLSchema#date>)) }"
+   false IN-CALL TYPED
+   \ Two date variables stay generic.
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:88 ?x . ?r t:88 ?y FILTER(?x < ?y) }"
+   true RELATION-CALL TYPED
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:88 ?x . ?r t:88 ?y FILTER(?x = ?y) }"
+   true EQUAL-CALL TYPED
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:88 ?x . ?r t:88 ?y FILTER(?x IN (?y)) }"
+   true IN-CALL TYPED
+   s" SELECT ?s ?y WHERE { ?s t:97 ?n OPTIONAL { ?s t:88 ?y } FILTER(!(?y >= '2020-06-01'^^<http://www.w3.org/2001/XMLSchema#date>)) }"
+   false RELATION-CALL TYPED
+   \ An xsd:dateTime against dates stays generic.
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x < '2020-06-02T00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) }"
+   true RELATION-CALL TYPED
+   \ A date shape holding more than dates stays generic.
+   s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x < '2020-06-02'^^<http://www.w3.org/2001/XMLSchema#date>) }"
+   true RELATION-CALL MIXED ;
 
 \ A `cols` entry on held, with its `only` on pid when only.
 : +HELD-COL ( str str str bool ^VEC:vector<u8> -- )
@@ -2451,8 +2529,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY
-   TYPED-FILTERS BRANCH-GROUPING ORDERS DISTINCTS STAR-COUNTS
-   SUBQUERIES
+   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES BRANCH-GROUPING ORDERS DISTINCTS
+   STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
    DATA-BLOCKS PATHS NODE-READS CTE-COLUMNS ;
 

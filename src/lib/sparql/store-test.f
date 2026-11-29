@@ -80,12 +80,12 @@ package SPARQL
 \ Parts named before their parents.
 : TEST-NESTED ( ^ARENA:arena -- ) {: arena :}
    s" a part may be within a part" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"a\": {\"within\": \"b\"}, \"b\": {\"within\": \"c\"}, \"c\": {\"in\": \"i\", \"out\": \"o\", \"type\": \"t\"}}, \"sources\": []}"
+   s\" {\"bytes\": 1, \"shapes\": {\"a\": {\"within\": \"b\"}, \"b\": {\"within\": \"c\"}, \"c\": {\"in\": \"i\", \"out\": \"o\", \"type\": \"t\", \"day\": \"d\"}}, \"sources\": []}"
    arena READ-STORE STORE-SHAPES @ {: shapes:^ :}
    shapes 0 VEC:AT {: a:^ :}
    a SHAPE-PARENT @ 1 T=  a SHAPE-ROOT @ 2 T=
    a SHAPE-IN @ s" i" T$=  a SHAPE-OUT @ s" o" T$=
-   a SHAPE-TYPE @ s" t" T$=
+   a SHAPE-TYPE @ s" t" T$=  a SHAPE-DAY @ s" d" T$=
    shapes 1 VEC:AT SHAPE-ROOT @ 2 T=
    shapes 2 VEC:AT SHAPE-PARENT @ -1 T= ;
 

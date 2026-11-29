@@ -20,18 +20,18 @@
 \ together unchecked. Each source row whose slot columns are non-null, for a
 \ `cols` slot the one holding its value, is one triple of its graph, none
 \ twice within a graph.
-\ A shape's `in` is strict
-\ and immutable, NULL for every term outside its `holds`, its `out`
-\ canonical, the two inverse, native `=` term identity; a shape `within`
-\ another is a part of it, and different shapes hold disjoint terms unless
-\ one is within the other, so parts of one parent are disjoint. A term is
-\ a SPARQL Results JSON object, its language tag lowercase, with no
-\ datatype for xsd:string. A column slot with a `key` holds an IRI exactly
-\ in the rows whose key column is one of the IRI's keys in the key set, and
-\ an IRI the set does not list in none. At most one of a `cols` slot's
-\ columns is non-null in a row, and it holds the slot's value. `from`,
-\ `in`, `out`, every `col` and a key set's `type` are host SQL, emitted as
-\ written; query text reaches SQL only inside parameters.
+\ A shape's `in` and `day` are strict and immutable, `in` NULL for every
+\ term outside its `holds`, its `out` canonical, the two inverse, native
+\ `=` term identity; a shape `within` another is a part of it, and
+\ different shapes hold disjoint terms unless one is within the other, so
+\ parts of one parent are disjoint. A term is a SPARQL Results JSON
+\ object, its language tag lowercase, with no datatype for xsd:string. A
+\ column slot with a `key` holds an IRI exactly in the rows whose key
+\ column is one of the IRI's keys in the key set, and an IRI the set does
+\ not list in none. At most one of a `cols` slot's columns is non-null in
+\ a row, and it holds the slot's value. `from`, `in`, `out`, `day`, every
+\ `col` and a key set's `type` are host SQL, emitted as written; query
+\ text reaches SQL only inside parameters.
 \ STORAGE CLASS. CALLER-OWNED: COMPILE releases all it allocates.
 
 require src/lib/sparql/emit-expression.f

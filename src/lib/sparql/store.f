@@ -1,22 +1,28 @@
 \ store.f - the store description a host passes with each query, read
 \ into the records the compiler walks. The description is a JSON object:
 \ `bytes`, a whole number above 0, the byte limit; `shapes`, an object naming
-\ each shape `{"in": f, "out": f, "holds": h, "type": t}`, f a SQL
-\ function called as f(x), `in` from a term to the shape's native value,
-\ NULL for every term outside `holds`, and `out` back, h, optional, "uri"
-\ or an array of datatype IRIs (a plain literal's is xsd:string, a
-\ language-tagged one's rdf:langString), absent for any term, and t,
+\ each shape `{"in": f, "out": f, "holds": h, "type": t, "day": f}`, f a
+\ SQL function called as f(x), `in` from a term to the shape's native
+\ value, NULL for every term outside `holds`, and `out` back, h, optional,
+\ "uri" or an array of datatype IRIs (a plain literal's is xsd:string, a
+\ language-tagged one's rdf:langString), absent for any term, t,
 \ optional, a string, the SQL type of its native values, as a key set's
-\ `type` names its array's; or `{"within": name}`, a part of shape name,
-\ taking its `in`, `out`, `holds` and `type`; a chain of `within` ends at
-\ a shape that has none, its root. A shape of type numeric holding
-\ xsd:integer and xsd:decimal holds the integer term for a whole value and
-\ the decimal one otherwise, so its values are finite, and their text is
-\ at most 16,383 bytes; one of type text holding xsd:string holds the
-\ plain literal of its text. The columns of shapes of type text share one
-\ collation, and it is deterministic. Different shapes hold disjoint terms
-\ unless one is within the other, directly or through parts; parts of one
-\ parent are disjoint. Optionally `keys`, an object naming each key set
+\ `type` names its array's, and `day`, optional, from a native value to
+\ a `date`, NULL for a value whose term is no xsd:date; or `{"within":
+\ name}`, a part of shape name, taking its `in`, `out`, `holds`, `type`
+\ and `day`; a chain of `within` ends at a shape that has none, its
+\ root. A shape of type numeric holding xsd:integer and xsd:decimal
+\ holds the integer term for a whole value and the decimal one
+\ otherwise, so its values are finite, and their text is at most 16,383
+\ bytes; one of type timestamptz holding xsd:dateTime holds, for each
+\ value, a term whose sparql.instant is that value, so its values are
+\ finite; one with a `day` holds, for each value whose term is an
+\ xsd:date, a term whose sparql.instant is the midnight UTC of its
+\ `day`; one of type text holding xsd:string holds the plain literal of
+\ its text. The columns of shapes of type text share one collation, and
+\ it is deterministic. Different shapes hold disjoint terms unless one
+\ is within the other, directly or through parts; parts of one parent
+\ are disjoint. Optionally `keys`, an object naming each key set
 \ `{"type": t, "values": {i: a}}`, t a SQL array type and a,
 \ a string, the SQL array literal of IRI i's keys. `sources`, an array of
 \ triple sources `{"from", "graph", "s", "p", "o"}`: `from` a SQL FROM item
@@ -83,6 +89,7 @@ STRUCTURE shape DERIVE addr
    FIELD out str
    FIELD holds holds
    FIELD type str
+   FIELD day str
    FIELD root n
    FIELD parent n
 ;STRUCTURE
@@ -339,9 +346,9 @@ STRUCTURE term-members DERIVE addr
      some OF arena HOLDS-OF ENDOF
    ;MATCH ;
 
-\ The shape's `type`, empty when it has none.
-: READ-TYPE ( JSON:value ^ARENA:arena -- str ) {: v arena :}
-   v s" type" JSON:FIND MATCH option
+\ The optional member's string, empty where it is absent.
+: OPTIONAL$ ( option<JSON:value> ^ARENA:arena -- str ) {: m arena :}
+   m MATCH option
      none OF s" " ENDOF
      some OF arena STRING$ ENDOF
    ;MATCH ;
@@ -359,7 +366,8 @@ STRUCTURE term-members DERIVE addr
    v s" in" arena STRING-MEMBER$ row SHAPE-IN !
    v s" out" arena STRING-MEMBER$ row SHAPE-OUT !
    v arena READ-HOLDS row SHAPE-HOLDS !
-   v arena READ-TYPE row SHAPE-TYPE ! ;
+   v s" type" JSON:FIND arena OPTIONAL$ row SHAPE-TYPE !
+   v s" day" JSON:FIND arena OPTIONAL$ row SHAPE-DAY ! ;
 
 \ Adds an IRI and its keys, a string, to the set.
 : ADD-MEMBER ( JSON:value JSON:value ^key-set ^ARENA:arena -- )
@@ -604,8 +612,8 @@ STRUCTURE term-members DERIVE addr
    w s" the name of a shape whose chain of `within` ends"
    s" break the cycle of `within` the name leads into" JSON:REJECT ;
 
-\ A part takes its root's in, out, holds, type and index: every shape on
-\ its chain of parents shares them.
+\ A part takes its root's in, out, holds, type, day and index: every shape
+\ on its chain of parents shares them.
 : RESOLVE-PART ( JSON:value JSON:value ^store -- )
    {: name v store:^ :}
    v s" within" HAS? 0= if exit then
@@ -618,6 +626,7 @@ STRUCTURE term-members DERIVE addr
    root SHAPE-OUT @ row SHAPE-OUT !
    root SHAPE-HOLDS @ row SHAPE-HOLDS !
    root SHAPE-TYPE @ row SHAPE-TYPE !
+   root SHAPE-DAY @ row SHAPE-DAY !
    r row SHAPE-ROOT ! ;
 
 \ A slot's `col` or `term` beside `cols`, rejected at its value.
@@ -851,13 +860,6 @@ STRUCTURE term-members DERIVE addr
       ps i no / ps VEC:COUNT mod NTH-SLOT
       os i no mod NTH-SLOT store ADD-RECORD
    loop ;
-
-\ The kept member's string, empty where it is absent.
-: OPTIONAL$ ( option<JSON:value> ^ARENA:arena -- str ) {: m arena :}
-   m MATCH option
-     none OF s" " ENDOF
-     some OF arena STRING$ ENDOF
-   ;MATCH ;
 
 : SOURCE-MEMBER ( JSON:value JSON:value ^source-members -- )
    {: name v k:^ :}

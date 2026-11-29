@@ -1,9 +1,12 @@
 -- host.sql - a mapped store for src/lib/sparql-test.f: schema sparql_test,
--- its tables, the shapes `id`, `string`, `number` and `decimal`, the key set
--- `predicates`, and sparql_test.store, the store description. Node n is the
--- IRI urn:test:n; a number renders an integral value as xsd:integer and
--- others as canonical xsd:decimal; a decimal renders every value as
--- canonical xsd:decimal. The parts `class` and `thing` of `id`
+-- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant` and
+-- `date`, the key set `predicates`, and sparql_test.store, the store
+-- description. Node n is the IRI urn:test:n; a number renders an integral
+-- value as xsd:integer and others as canonical xsd:decimal; a decimal renders
+-- every value as canonical xsd:decimal; an instant renders its value as
+-- canonical xsd:dateTime in UTC, with Z; a date renders a range of one year,
+-- one month or one day as xsd:gYear, xsd:gYearMonth or xsd:date without a
+-- zone. The parts `class` and `thing` of `id`
 -- hold node kinds and the subjects and objects of edge and value, which are
 -- never a kind.
 DROP SCHEMA IF EXISTS sparql_test CASCADE;
@@ -20,6 +23,8 @@ CREATE TABLE sparql_test.typed (s bigint NOT NULL, o_id bigint, o_text text, o_n
     o_kind bigint, CHECK (num_nonnulls(o_id, o_text, o_num, o_kind) <= 1));
 CREATE TABLE sparql_test.held (id bigint PRIMARY KEY, s bigint NOT NULL, p bigint NOT NULL,
     pid bigint NOT NULL, o_num numeric, o_text text, alt bigint, CHECK (num_nonnulls(o_num, o_text) <= 1));
+CREATE TABLE sparql_test.event (s bigint NOT NULL, at timestamptz NOT NULL);
+CREATE TABLE sparql_test.dated (s bigint NOT NULL, days daterange NOT NULL);
 
 CREATE FUNCTION sparql_test.id(term jsonb) RETURNS bigint
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -82,6 +87,60 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                                 'datatype','http://www.w3.org/2001/XMLSchema#decimal']) END
 $$;
 
+CREATE FUNCTION sparql_test.instant_term(value timestamptz) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN value IS NOT NULL
+        THEN jsonb_object(ARRAY['type','literal','value',
+                                to_char(value AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS')
+                                || rtrim(rtrim(to_char(value AT TIME ZONE 'UTC','.US'),'0'),'.') || 'Z',
+                                'datatype','http://www.w3.org/2001/XMLSchema#dateTime']) END
+$$;
+
+-- Only the canonical lexical forms are in the shape, so `in` inverts `out`.
+CREATE FUNCTION sparql_test.instant(term jsonb) RETURNS timestamptz
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN term->>'type'='literal'
+                 AND term->>'datatype'='http://www.w3.org/2001/XMLSchema#dateTime'
+                 AND sparql_test.instant_term(sparql.instant(term->>'value',term->>'datatype'))=term
+                THEN sparql.instant(term->>'value',term->>'datatype') END
+$$;
+
+CREATE FUNCTION sparql_test.date_term(days daterange) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN upper(days)-lower(days)=1
+                THEN jsonb_object(ARRAY['type','literal','value',to_char(lower(days),'YYYY-MM-DD'),
+                                        'datatype','http://www.w3.org/2001/XMLSchema#date'])
+                WHEN upper(days)=(lower(days)+interval '1 year')::date AND extract(doy FROM lower(days))=1
+                THEN jsonb_object(ARRAY['type','literal','value',to_char(lower(days),'YYYY'),
+                                        'datatype','http://www.w3.org/2001/XMLSchema#gYear'])
+                WHEN upper(days)=(lower(days)+interval '1 month')::date AND extract(day FROM lower(days))=1
+                THEN jsonb_object(ARRAY['type','literal','value',to_char(lower(days),'YYYY-MM'),
+                                        'datatype','http://www.w3.org/2001/XMLSchema#gYearMonth']) END
+$$;
+
+-- The range a date's text names, NULL for text that names none.
+CREATE FUNCTION sparql_test.date_days(value text) RETURNS daterange
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN value ~ '^[0-9]{4}$' AND pg_input_is_valid(value || '-01-01','date')
+                THEN daterange((value || '-01-01')::date,((value || '-01-01')::date+interval '1 year')::date)
+                WHEN value ~ '^[0-9]{4}-[0-9]{2}$' AND pg_input_is_valid(value || '-01','date')
+                THEN daterange((value || '-01')::date,((value || '-01')::date+interval '1 month')::date)
+                WHEN value ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND pg_input_is_valid(value,'date')
+                THEN daterange(value::date,value::date+1) END
+$$;
+
+-- Only the forms date_term writes are in the shape, so `in` inverts `out`.
+CREATE FUNCTION sparql_test.date(term jsonb) RETURNS daterange
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN sparql_test.date_term(sparql_test.date_days(term->>'value'))=term
+                THEN sparql_test.date_days(term->>'value') END
+$$;
+
+CREATE FUNCTION sparql_test.day(days daterange) RETURNS date
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN upper(days)-lower(days)=1 THEN lower(days) END
+$$;
+
 CREATE FUNCTION sparql_test.store(bytes bigint DEFAULT 1048576) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT AS $$
 SELECT jsonb_build_object('bytes',bytes) || $store${
@@ -97,7 +156,14 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
                          "http://www.w3.org/2001/XMLSchema#decimal"],
                "type": "numeric"},
     "decimal": {"in": "sparql_test.decimal", "out": "sparql_test.decimal_term",
-                "holds": ["http://www.w3.org/2001/XMLSchema#decimal"], "type": "numeric"}},
+                "holds": ["http://www.w3.org/2001/XMLSchema#decimal"], "type": "numeric"},
+    "instant": {"in": "sparql_test.instant", "out": "sparql_test.instant_term",
+                "holds": ["http://www.w3.org/2001/XMLSchema#dateTime"], "type": "timestamptz"},
+    "date": {"in": "sparql_test.date", "out": "sparql_test.date_term",
+             "holds": ["http://www.w3.org/2001/XMLSchema#gYear",
+                       "http://www.w3.org/2001/XMLSchema#gYearMonth",
+                       "http://www.w3.org/2001/XMLSchema#date"],
+             "day": "sparql_test.day"}},
   "keys": {
     "predicates": {"type": "bigint[]",
       "values": {"urn:test:70": "{700,701}", "urn:test:71": "{710}"}}},
@@ -147,7 +213,11 @@ $$;
 -- objects of 40-43, a node, a label, a weight and a class the graph holds
 -- already, and a row of 43's with none; 81 a number, 82 a text, 83 both and
 -- 84 neither declared, the predicates of statements 801-808 about 40-43,
--- keyed 810, 820, 830 and 831, and 840. The named
+-- keyed 810, 820, 830 and 831, and 840. The events of 2-5 and 9-12 are
+-- whole seconds, fractions, years 1 and 9999, and of 2, 5 and 9 one instant
+-- written from UTC, +02:00 and -05:00. The dates of 2-5 and 9-13 are days
+-- around 2020-06-01, which 2 and 3 share, its month and year, and the days and
+-- years at the ends of years 1 and 9999. The named
 -- graphs are urn:test:notes and urn:test:7, a node's IRI, so an id column
 -- can hold its name.
 INSERT INTO sparql_test.node VALUES
@@ -165,3 +235,12 @@ INSERT INTO sparql_test.typed VALUES (40,1,NULL,NULL,NULL),(41,NULL,'a',NULL,NUL
 INSERT INTO sparql_test.held (id, s, p, pid, o_num, o_text) VALUES (801,40,81,810,3,NULL),(802,41,81,810,4.5,NULL),
     (803,40,82,820,NULL,'b'),(804,41,82,820,NULL,'a'),(805,40,83,830,7,NULL),
     (806,41,83,831,NULL,'c'),(807,42,84,840,2,NULL),(808,43,84,840,NULL,'d');
+INSERT INTO sparql_test.event VALUES (2,'2020-06-01T12:00:00Z'),(3,'2020-06-01T12:00:00.5Z'),
+    (4,'2020-06-01T12:00:00.123456Z'),(5,'2020-06-01T14:00:00+02:00'),(9,'2020-06-01T07:00:00-05:00'),
+    (10,'0001-01-01T00:00:00Z'),(11,'9999-12-31T23:59:59.999999Z'),(12,'2020-06-01T10:30:00Z');
+INSERT INTO sparql_test.dated SELECT s,daterange(first,(first+span)::date) FROM (VALUES
+    (2,date '2020-06-01',interval '1 day'),(3,date '2020-06-01',interval '1 day'),
+    (4,date '2020-05-31',interval '1 day'),(5,date '2020-06-02',interval '1 day'),
+    (9,date '2020-06-01',interval '1 month'),(10,date '2020-01-01',interval '1 year'),
+    (11,date '0001-01-01',interval '1 day'),(12,date '9999-12-31',interval '1 day'),
+    (13,date '0001-01-01',interval '1 year'),(13,date '9999-01-01',interval '1 year')) t(s,first,span);
