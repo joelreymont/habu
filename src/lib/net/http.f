@@ -988,9 +988,18 @@ variable EXIT-HOOK-N
    PARK-SLOTS 0 ?do i CLOSE-ROW loop ;
 
 
+\ Once START has returned nothing receives the listener's throw: a stop joins
+\ the task and drops it.
+: REPORT-STOPPED ( n -- ) {: code:n :}
+   LOG:ERROR s" http" LOG:LINE
+   s" listener stopped, throw " LOG:TEXT+  code LOG:CODE+
+   LOG:;LINE ;
+
+
 \ The loop's throw is the answer, else UNLISTEN's.
 : LISTENER-BODY ( -- )
    [: ACCEPT-UNTIL-STOPPED ;] catch {: code:n :}
+   code 0 <> if code REPORT-STOPPED then
    [: UNLISTEN ;] catch {: closing:n :}
    LEAVING
    code 0 <> if code throw then

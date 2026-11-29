@@ -28,6 +28,7 @@ require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
+require src/lib/os-memory.f
 require src/lib/net/http.f
 require src/lib/fd.f
 require src/lib/test/stderr.f
@@ -54,6 +55,8 @@ public
 package HTTP
 : HTTP-TEST:TAKEN ( -- n )
    ACCEPTED-COUNT atomic@ ;
+: HTTP-TEST:LEFT ( -- n )
+   LEFT-COUNT atomic@ ;
 : HTTP-TEST:QUEUED ( -- n ) JOB-SLOTS 1+ ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
 \ A stop leaves the slot's late budget as its last deadline left it, so this
@@ -3466,6 +3469,94 @@ $32 constant CALL-WAIT-MS         \ far under IDLE-MS, which a held worker waits
    HTTP:KILLED-TASKS 0 T= ;
 
 
+\ The address-space limit: Linux rejects a fresh mapping past it.
+PROCESS-SYMBOLS
+FUNCTION: GET-LIMIT getrlimit ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-LIMIT setrlimit ( n ^u8 -- i32 ) ;FUNCTION
+9 constant RLIMIT-AS
+create LIMITS 16 allot            \ struct rlimit: soft, then hard
+variable SAVED-AS                 \ the soft limit the case restores
+$1000 constant STATUS-CAP
+STATUS-CAP SPAN-BUFFER: STATUS-BUF
+\ Calls queued before the limit: the queue's next growth then maps 1 MiB a
+\ column, past AS-HEADROOM, which still holds a log line's room.
+$10000 constant FILL-CALLS
+FILL-CALLS cells constant AS-HEADROOM
+
+: AS-LIMIT! ( n -- ) {: soft:n :}
+   RLIMIT-AS LIMITS GET-LIMIT 0 T=
+   soft LIMITS !
+   RLIMIT-AS LIMITS SET-LIMIT 0 T= ;
+
+
+\ The bytes this process has mapped: /proc/self/statm's first field times the page size.
+: MAPPED-BYTES ( -- n )
+   s" /proc/self/statm" STATUS-BUF SPAN:$ str> FS:READ-ALL {: got:n :}
+   STATUS-BUF got SPAN:TAKE SPAN:$ STR:SPACE 0 STR:SPLIT-NEXT 2drop
+   STR:PARSE-POS MATCH option
+      some OF ENDOF
+      none OF 0 ENDOF
+   ;MATCH OS-MEMORY:PAGE-SIZE * ;
+
+
+: HELD-CALL ( n -- )
+   drop
+   1 CALL-DONE atomic!
+   GATE TASK:WAIT-SEM ;
+
+
+: NO-CALL ( n -- ) drop ;
+
+
+\ Calls queued until one is rejected: its code.
+: SUBMIT-UNTIL-REJECTED ( -- n )
+   begin
+      [: 0 [: NO-CALL ;] HTTP:SUBMIT ;] catch dup 0=
+   while
+      drop
+   repeat ;
+
+
+\ Under the limit the peer's queueing is rejected: the job queue is full of
+\ calls the one worker, held, has not taken, and its growth maps past it.
+: LIMITED-PEER ( -- )
+   MAPPED-BYTES {: mapped:n :}
+   mapped 0 > TTRUE
+   mapped AS-HEADROOM + AS-LIMIT!
+   SUBMIT-UNTIL-REJECTED E-MEM-MAP T=
+   RAW-OPEN {: peer:TCP4:connection :}
+   [: HTTP-TEST:LEFT 0 > ;] TEST-WAIT:POLL
+   peer TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: THROWING-LISTENER ( -- )
+   0 GATE TASK:SEMAPHORE-INIT
+   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   0 CALL-DONE atomic!
+   0 [: HELD-CALL ;] HTTP:SUBMIT
+   [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
+   FILL-CALLS 0 ?do 0 [: NO-CALL ;] HTTP:SUBMIT loop
+   RLIMIT-AS LIMITS GET-LIMIT 0 T=
+   LIMITS @ SAVED-AS !
+   [: LIMITED-PEER ;] [: SAVED-AS @ AS-LIMIT! ;] finally
+   GATE TASK:SIGNAL-SEM
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
+   GATE TASK:SEMAPHORE-DESTROY ;
+
+
+: LISTENER-THROW-CASE ( -- )
+   s" a listener that stops by a throw logs its code" T-LABEL
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: THROWING-LISTENER ;] [: STDERR:;CAPTURE ;] finally
+   HTTP:RUNNING? TFALSE
+   READ-STDERR
+   ERR$ s"  error http: listener stopped, throw -3201 "
+   STR:CONTAINS? TTRUE ;
+
+
 : LIFECYCLE ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW RES !
    RES @ RES-CAP VEC:RESERVE
@@ -3544,6 +3635,7 @@ $32 constant CALL-WAIT-MS         \ far under IDLE-MS, which a held worker waits
    FLOOD-CASE
    ACCESS-LOG-CASE
    ERROR-HOOK-CASE
+   HB-TARGET-LINUX? if LISTENER-THROW-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
    THROWING-HOOK-CASE
