@@ -120,10 +120,12 @@
 \ on k are one pair match, `call(k, col) = ANY(call(keys, in(term)))`, so
 \ PostgreSQL estimates them from the pair's statistics, not as two
 \ independent clauses. A triple that holds a constant IRI or plain string
-\ through a key, or a constant subject at one column, reads its source's
-\ `unscoped` FROM item where it has one, a subject under an EXISTS that
-\ `from` holds it, so PostgreSQL's estimate multiplies in no clause of
-\ `from` that the constant makes redundant. A slot's column that may hold
+\ through a key, or a variable its group's keyed IN list limits there,
+\ writing that key match itself, or a constant subject at one column,
+\ reads its source's `unscoped` FROM item where it has one, a subject
+\ under an EXISTS that `from` holds it, so PostgreSQL's estimate
+\ multiplies in no clause of `from` that the constant makes redundant.
+\ A slot's column that may hold
 \ NULL is tested `IS NOT NULL` at the end of its WHERE or ON, unless an `=`
 \ of that WHERE or
 \ ON reads it (a meeting, an IN's `=`s, a constant, a key match, a pair
@@ -589,6 +591,9 @@ STRUCTURE plan DERIVE addr
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
+   \ The folding group's FILTERs as GROUP collected them, NULL-PTR
+   \ outside a group's fold.
+   FIELD collected ^VEC:vector<n>
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )
@@ -2187,6 +2192,56 @@ STRUCTURE pruning DERIVE addr
    where k alias +KEY-COL where SQL-LEN
    where s"  = ANY(" +SQL plan node k where +KEY-ARRAY where s" )" +SQL ;
 
+\ Whether a slot keyed by key in the shape holds constant c through the
+\ key: c has a key name (KEY-NAME) and the shape holds it.
+: KEY-HOLDS? ( ^plan ^key n n -- bool )
+   {: plan key:^ shape:n c:n :}
+   key NULL-PTR = if false exit then
+   plan TREE c KEY-NAME nip 0= if false exit then
+   plan shape plan c NODE-KNOWN HOLDS? ;
+
+\ Whether native binding k holds constant c through its key.
+: KEY-FITS? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   plan k BINDING-KEY @ k BINDING-SHAPE @ c KEY-HOLDS? ;
+
+\ Whether c has a key name or is a term the shape does not hold: a member
+\ of an IN list a slot keyed in the shape matches through its keys.
+: KEYABLE? ( ^plan n n -- bool )
+   {: plan shape:n c:n :}
+   plan TREE c KEY-NAME nip if true exit then
+   plan shape plan c NODE-KNOWN HOLDS? 0= ;
+
+\ Whether key is a key and each member of the list is KEYABLE? in the
+\ shape: a slot keyed by key in the shape matches the list by its keys.
+: KEYED-LIST? ( ^plan ^key n n -- bool )
+   {: plan key:^ shape:n list:n :}
+   key NULL-PTR = if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan shape plan TREE each NODE-A@ KEYABLE? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
+\ Appends constant c's keys in key's set, `{}` where KEY-HOLDS? fails.
+: +KEYS-OF ( ^plan ^key n n ^rel -- )
+   {: plan key:^ shape:n c:n v:^ :}
+   plan key shape c KEY-HOLDS? if plan c key v +KEY-ARRAY exit then
+   v s" E'{}'::" +SQL v plan key KEY-SET@ KEY-SET-TYPE @ +SQL ;
+
+\ Appends that the slot keyed by key in the shape, under alias, is a
+\ member of the list, one key match over every member's keys,
+\ `<alias>.<col> = ANY(<keys> || ...)`.
+: +KEYED-IN ( ^plan ^key n str n ^rel -- )
+   {: plan key:^ shape:n alias:str list:n v:^ :}
+   v key alias +KEY-COL v s"  = ANY(" +SQL
+   list begin dup 0<> while
+      {: each:n :}
+      each list <> if v s"  || " +SQL then
+      plan key shape plan TREE each NODE-A@ v +KEYS-OF
+      plan TREE each NODE-B@
+   repeat drop v s" )" +SQL ;
+
 \ Appends to where that the column slot holds none of the IRIs of the
 \ predicate !(...), `(col IN (...)) IS NOT TRUE`, nothing for none. A
 \ member outside the shape has a NULL `in`, which `IS NOT TRUE` reads as
@@ -2481,6 +2536,34 @@ STRUCTURE pruning DERIVE addr
    plan recs 0 ONE-SLOT? 0= if false exit then
    plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
 
+\ Whether the node is an infix expression of the operator.
+: INFIX? ( ^syntax n str -- bool )
+   {: state node:n op:str :}
+   state node NODE-K N-BINARY <> if false exit then
+   state node TEXT$ op STR:= ;
+
+: CONSTANT? ( ^syntax n -- bool )
+   NODE-K dup N-IRI = swap N-LITERAL = or ;
+
+\ Whether the node is a constant that `=` finds equal to no other term.
+: UNTYPED? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node CONSTANT? 0= if false exit then
+   state node NODE-K N-IRI = if true exit then
+   state node NODE-B@ 0<> if true exit then
+   state node NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+
+\ Whether the list of expressions is not empty and each is UNTYPED?.
+: ALL-UNTYPED? ( ^plan n -- bool )
+   {: plan list:n :}
+   list 0= if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan plan TREE each NODE-A@ UNTYPED? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
 : HAS-KEY? ( slot -- bool )
    SLOT-KEY MATCH nullable
       none OF false ENDOF
@@ -2498,6 +2581,48 @@ STRUCTURE pruning DERIVE addr
       plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then
    loop false ;
+
+\ The list of a conjunct of test e, through `&&` alone, that is `v IN
+\ (list)`, ALL-UNTYPED? and KEYED-LIST? for key and the shape; 0 for none.
+: CONJUNCT-IN ( ^plan n n ^key n -- n )
+   {: plan e:n v:n key:^ shape:n :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan state e NODE-A@ v key shape RECURSE
+      dup 0<> if exit then drop
+      plan state e NODE-B@ v key shape RECURSE exit
+   then
+   state e s" IN" INFIX? 0= if 0 exit then
+   state e NODE-A@ {: a:n :}
+   state a VARIABLE? 0= if 0 exit then
+   plan a VAR-NAME plan v VAR-NAME STR:= 0= if 0 exit then
+   state e NODE-B@ {: list:n :}
+   plan list ALL-UNTYPED? 0= if 0 exit then
+   plan key shape list KEYED-LIST? if list else 0 then ;
+
+\ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
+: GROUP-IN ( ^plan n ^key n -- n )
+   {: plan v:n key:^ shape:n :}
+   plan PLAN-COLLECTED @ {: fs:^ :}
+   fs LEN 0 ?do
+      plan plan TREE fs i VEC:AT @ NODE-A@ v key shape CONJUNCT-IN
+      dup 0<> if unloop exit then drop
+   loop 0 ;
+
+\ The part of the triple holding a variable the records read from one
+\ slot with a key, and the list GROUP-IN finds for it; -1 and 0 for none.
+: KEYED-IN-SLOT ( ^plan n ^VEC:vector<n> -- n n )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   3 0 do
+      state triple i PART {: v:n :}
+      state v VARIABLE? plan recs i ONE-SLOT? and
+      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and if
+         plan recs 0 VEC:AT @ i RECORD-SLOT {: sl :}
+         plan v sl KEY-OF sl SLOT-KIND drop GROUP-IN {: list:n :}
+         list 0<> if i list unloop exit then
+      then
+   loop -1 0 ;
 
 \ Whether the triple's subject is a constant the records read from one
 \ column.
@@ -2519,8 +2644,20 @@ STRUCTURE pruning DERIVE addr
    v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
+\ Adds to where that slot k the records read under alias is a member of
+\ the list, its key match, which makes the source's `unscoped` rows
+\ `from`'s.
+: +SLOT-IN ( ^plan ^VEC:vector<n> n n str ^clause -- )
+   {: plan recs:^ k:n list:n alias:str where:^ :}
+   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   sl KEY-OF {: key:^ :}
+   plan NEW-SQL {: v:^ :}
+   plan key sl SLOT-KIND drop alias list v +KEYED-IN
+   plan where v plan sl alias SLOT-SQL NULL-PTR +STRICT ;
+
 \ Writes the FROM item the triple reads the records through: the source's
-\ `unscoped` one where PINS-KEY? or PINS-SUBJECT? makes its rows `from`'s.
+\ `unscoped` one where PINS-KEY?, KEYED-IN-SLOT with its key match, or
+\ PINS-SUBJECT? makes its rows `from`'s.
 : +TRIPLE-FROM ( ^plan n ^VEC:vector<n> str ^rel ^clause -- )
    {: plan triple:n recs:^ alias:str from:^ where:^ :}
    plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
@@ -2528,6 +2665,10 @@ STRUCTURE pruning DERIVE addr
    src SOURCE-FROM @ {: own:str :}
    wide STR:LEN 0= if from own alias +FROM exit then
    plan triple recs PINS-KEY? if from wide alias +FROM exit then
+   plan triple recs KEYED-IN-SLOT {: k:n list:n :}
+   k -1 > if
+      from wide alias +FROM plan recs k list alias where +SLOT-IN exit
+   then
    plan triple recs PINS-SUBJECT? 0= if from own alias +FROM exit then
    from wide alias +FROM plan triple src where +SUBJECT-EXISTS ;
 
@@ -3579,34 +3720,6 @@ STRUCTURE pruning DERIVE addr
       else plan seen k VEC:AT o false MERGE then
    loop plan seen outer NEW-LAYER ;
 
-\ Whether the node is an infix expression of the operator.
-: INFIX? ( ^syntax n str -- bool )
-   {: state node:n op:str :}
-   state node NODE-K N-BINARY <> if false exit then
-   state node TEXT$ op STR:= ;
-
-: CONSTANT? ( ^syntax n -- bool )
-   NODE-K dup N-IRI = swap N-LITERAL = or ;
-
-\ Whether the node is a constant that `=` finds equal to no other term.
-: UNTYPED? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE {: state :}
-   state node CONSTANT? 0= if false exit then
-   state node NODE-K N-IRI = if true exit then
-   state node NODE-B@ 0<> if true exit then
-   state node NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
-
-\ Whether the list of expressions is not empty and each is UNTYPED?.
-: ALL-UNTYPED? ( ^plan n -- bool )
-   {: plan list:n :}
-   list 0= if false exit then
-   list begin dup 0<> while
-      {: each:n :}
-      plan plan TREE each NODE-A@ UNTYPED? 0= if false exit then
-      plan TREE each NODE-B@
-   repeat drop true ;
-
 \ Whether the datatypes are iri and other alone.
 : ONLY$? ( ^VEC:vector<datatype> str str -- bool )
    {: list:^ iri:str other:str :}
@@ -3791,14 +3904,6 @@ STRUCTURE pruning DERIVE addr
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
-\ Whether native binding k holds constant c through its key: c has a key
-\ name (KEY-NAME) and k's shape holds it.
-: KEY-FITS? ( ^plan ^binding n -- bool )
-   {: plan k:^ c:n :}
-   k BINDING-KEY @ NULL-PTR = if false exit then
-   plan TREE c KEY-NAME nip 0= if false exit then
-   plan k BINDING-SHAPE @ plan c NODE-KNOWN HOLDS? ;
-
 \ The condition that native binding k is constant c: where KEY-FITS?,
 \ its key match, which the store makes the same; else SAME-SQL's.
 : FIXED-SQL ( ^plan ^binding n -- ^rel )
@@ -3808,43 +3913,6 @@ STRUCTURE pruning DERIVE addr
       plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop v exit
    then
    plan k plan c CONSTANT-VALUE SAME-SQL ;
-
-\ Whether c has a key name or is a term k's shape does not hold: a member
-\ of an IN list keyed binding k matches through its keys.
-: KEYABLE? ( ^plan ^binding n -- bool )
-   {: plan k:^ c:n :}
-   plan TREE c KEY-NAME nip if true exit then
-   plan k BINDING-SHAPE @ plan c NODE-KNOWN HOLDS? 0= ;
-
-\ Whether binding k has a key and each member of the list is KEYABLE?.
-: KEYED-LIST? ( ^plan ^binding n -- bool )
-   {: plan k:^ list:n :}
-   k BINDING-KEY @ NULL-PTR = if false exit then
-   list begin dup 0<> while
-      {: each:n :}
-      plan k plan TREE each NODE-A@ KEYABLE? 0= if false exit then
-      plan TREE each NODE-B@
-   repeat drop true ;
-
-\ Appends constant c's keys in keyed binding k's set, `{}` where
-\ KEY-FITS? fails.
-: +KEYS-OF ( ^plan ^binding n ^rel -- )
-   {: plan k:^ c:n v:^ :}
-   k BINDING-KEY @ {: key:^ :}
-   plan k c KEY-FITS? if plan c key v +KEY-ARRAY exit then
-   v s" E'{}'::" +SQL v plan key KEY-SET@ KEY-SET-TYPE @ +SQL ;
-
-\ Appends that keyed binding k is a member of the list, one key match
-\ over every member's keys, `<alias>.<col> = ANY(<keys> || ...)`.
-: +KEYED-IN ( ^plan ^binding n ^rel -- )
-   {: plan k:^ list:n v:^ :}
-   v k BINDING-KEY @ k BINDING-ALIAS @ +KEY-COL v s"  = ANY(" +SQL
-   list begin dup 0<> while
-      {: each:n :}
-      each list <> if v s"  || " +SQL then
-      plan k plan TREE each NODE-A@ v +KEYS-OF
-      plan TREE each NODE-B@
-   repeat drop v s" )" +SQL ;
 
 \ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
 : +FIXED-OR ( ^plan ^binding n ^rel -- )
@@ -3895,10 +3963,11 @@ STRUCTURE pruning DERIVE addr
    plan list ALL-UNTYPED? 0= if exit then
    plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
-   plan k list KEYED-LIST? {: keyed:bool :}
+   k BINDING-KEY @ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
+   plan key shape list KEYED-LIST? {: keyed:bool :}
    keyed 0= plan e IN-CLASS 0<> and if exit then
    plan NEW-SQL {: v:^ :}
-   keyed if plan k list v +KEYED-IN
+   keyed if plan key shape k BINDING-ALIAS @ list v +KEYED-IN
    else plan k list v +FIXED-OR then
    plan where v k BINDING-SQL @ NULL-PTR +STRICT ;
 
@@ -6967,6 +7036,8 @@ ENUM fold-on unlinked end ;ENUM
 \ The group's items folded in order, and its FILTERs the fold has not applied.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
+   plan PLAN-COLLECTED @ {: outer:^ :}
+   NULL-PTR plan PLAN-COLLECTED !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
@@ -6975,8 +7046,10 @@ ENUM fold-on unlinked end ;ENUM
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !
    r RELATION-EMPTY @ 0= if
+      plan filters KEEP-LIST plan PLAN-COLLECTED !
       plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
    then
+   outer plan PLAN-COLLECTED !
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
@@ -8357,6 +8430,7 @@ ENUM fold-on unlinked end ;ENUM
    INDEXES plan PLAN-FRESH !
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !
+   NULL-PTR plan PLAN-COLLECTED !
    \ The nodes a statement adds, of paths, call nothing.
    state SYNTAX-ROOT @ {: root:n :}
    state root F-VOLATILE true [: VOLATILE-CALL? ;] FLAG-CALLS drop

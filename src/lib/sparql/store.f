@@ -35,8 +35,10 @@
 \ source's optional `unscoped`, another SQL FROM item the statement aliases,
 \ has rows that include `from`'s: where a slot keyed on column k holds a
 \ constant c, its rows whose k is one of c's keys are the `from` rows that
-\ are; where `from` has a row whose subject column holds v, its rows whose
-\ subject column holds v are `from`'s rows that do. A column slot's optional
+\ are; where it holds a variable that an IN list of such constants limits,
+\ its rows whose k is one of their keys are the `from` rows that are; where
+\ `from` has a row whose subject column holds v, its rows whose subject
+\ column holds v are `from`'s rows that do. A column slot's optional
 \ `"key": {"col": k, "set": name}` names a key set in `keys`: a row holds
 \ constant c in the slot exactly where column k of `from` is one of c's
 \ keys, and a constant the set does not list is in no row of the slot. A

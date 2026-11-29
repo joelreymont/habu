@@ -8,6 +8,8 @@
 \ checked at k, at k+1, at p and at the largest size whose text fits.
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
+\ On a store whose keyed sources have `unscoped`, a triple whose variable
+\ its group's keyed IN list limits reads `unscoped` with its own key match.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -660,6 +662,102 @@ package SPARQL
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
    qn paired al PAIR-SQL qn store al PAIR-SQL T$= ;
 
+\ A store whose sources keyed on their predicate or object have `unscoped`.
+: IN-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}, \"words\": {\"type\": \"bigint[]\", \"values\": {\"x\": \"{7}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+
+\ Two sources keyed on their predicate, the first with `unscoped`.
+: IN-BRANCH-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}}, \"sources\": [{\"from\": \"k.d1\", \"unscoped\": \"k.d1_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ The text of s from offset i.
+: TEXT-FROM ( n str -- str )
+   {: i:n s:str :}
+   s i s STR:LEN i - STR:SLICE ;
+
+\ Byte c's change to the depth of parentheses.
+: PAREN-STEP ( n -- n )
+   {: c:n :}
+   c [char] ( = if 1 exit then c [char] ) = if -1 exit then 0 ;
+
+\ The length of the clause that opens text: up to its first ` UNION ALL `
+\ outside parentheses, or the `)` that closes the query holding it.
+: CLAUSE-LEN ( str -- n )
+   {: text:str :}
+   0 0 begin dup text STR:LEN < while
+      over 0= if dup text TEXT-FROM s"  UNION ALL " STR:STARTS-WITH?
+         if nip exit then then
+      text STR:DATA over + c@ PAREN-STEP rot +
+      dup 0< if drop exit then swap 1+
+   repeat nip ;
+
+\ The clause after the last at in sql: its last branch reading at's source.
+: LAST-BRANCH ( str str -- str )
+   {: sql:str at:str :}
+   sql STR:LEN at STR:LEN - begin dup 0< 0= while
+      dup sql TEXT-FROM at STR:STARTS-WITH? if
+         at STR:LEN + sql TEXT-FROM dup CLAUSE-LEN 0 swap STR:SLICE exit
+      then 1-
+   repeat drop s" " ;
+
+\ A triple whose variable a keyed IN list of its group limits carries that
+\ list's key match on its alias, and reads `unscoped` where its source has it.
+: TEST-IN-UNSCOPED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   IN-STORE {: store:str :}
+   s" t1.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" {: t1:str :}
+   s" a VALUES list reads unscoped with one key match" T-LABEL
+   s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   store al PAIR-SQL {: a:str :}
+   a s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
+   a t1 STR:COUNT-SUB 1 T=  a s"  = ANY(" STR:COUNT-SUB 1 T=
+   s" a FILTER IN list reads unscoped with one key match" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   store al PAIR-SQL {: b:str :}
+   b s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
+   b t1 STR:COUNT-SUB 1 T=  b s"  = ANY(" STR:COUNT-SUB 1 T=
+   s" two triples of the listed variable each write the key match" T-LABEL
+   s" SELECT ?f ?g WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
+   store al PAIR-SQL {: c:str :}
+   c s" k.fact_all AS t1 CROSS JOIN k.fact_all AS t2 " STR:COUNT-SUB 1 T=
+   c t1 STR:COUNT-SUB 1 T=
+   c s" t2.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   c s"  = ANY(" STR:COUNT-SUB 2 T=
+   s" each keyed branch of a union writes the key match" T-LABEL
+   s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   store al PAIR-SQL {: d:str :}
+   d s" k.direct_all AS u WHERE u.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   STR:COUNT-SUB 1 T=
+   d s" k.other_all AS u WHERE u.q = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   STR:COUNT-SUB 1 T=
+   d s" k.fact AS u " STR:COUNT-SUB 1 T=  d s" k.word AS u " STR:COUNT-SUB 1 T=
+   d s"  = ANY(" STR:COUNT-SUB 2 T=
+   s" a FILTER outside the OPTIONAL keeps from" T-LABEL
+   s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   store al PAIR-SQL {: e:str :}
+   e s" k.fact AS t1 " STR:COUNT-SUB 1 T=  e s" _all" STR:COUNT-SUB 0 T=
+   s" an IN list under || keeps from" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>) || ?p = <urn:b>) }"
+   store al PAIR-SQL {: f:str :}
+   f s" k.fact AS t1 " STR:COUNT-SUB 1 T=  f s" _all" STR:COUNT-SUB 0 T=
+   s" a plain string reads unscoped, a language-tagged one keeps from" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
+   store al PAIR-SQL {: g:str :}
+   g s" k.word_all AS t1 WHERE t1.w = ANY(E'{7}'::bigint[])" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
+   store al PAIR-SQL {: h:str :}
+   h s" k.word AS t1 " STR:COUNT-SUB 1 T=  h s" _all" STR:COUNT-SUB 0 T=
+   s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
+   IN-BRANCH-STORE al PAIR-SQL {: i:str :}
+   s" u.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" {: um:str :}
+   i s" k.d1_all AS u WHERE " LAST-BRANCH {: d1:str :}
+   i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
+   d1 s" sparql.in(" STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
+   d1 s"  = ANY(" STR:COUNT-SUB 1 T=
+   d2 s" sparql.in(" STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
+   d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
+
 \ The query compiles on the store into sql, no table under an alias empty.
 : WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
    {: label:str store:str sql:^ q:str :}
@@ -695,6 +793,7 @@ package SPARQL
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
+   [: TEST-IN-UNSCOPED ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH ;
 
 TEST-EMIT
