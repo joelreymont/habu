@@ -11,8 +11,9 @@
 \ leading to no set; sets and properties hidden by each rule, in listings and
 \ copies; the hidden names found in a query option's text; properties and
 \ navigations looked up by name; a constant annotation named like a
-\ restriction kept; and the records of expanded navigations given in order,
-\ or rejected with COPY-ENTITY's texts.
+\ restriction kept; a type and its set each declared twice read as one; and
+\ the records of expanded navigations given in order, or rejected with
+\ COPY-ENTITY's texts.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -204,7 +205,13 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s" 27:9: expected `Relationship` of `NavigationProperty` `Buyer` to name an `Association` the document declares, found `SHOP.OrderParties`; declare that `Association`, or name one the document declares"
    REJECTS
    s" test/fixtures/odata/repeated-set.xml"
-   s" 43:9: expected `EntitySet` to have a name not declared before, found `Orders`; rename or remove it"
+   s" 43:9: expected the repeated `EntitySet` `Orders` to repeat its first declaration, found `EntityType` `SHOP.Customer` where the first has `SHOP.Order`; make the two the same or remove one"
+   REJECTS
+   s" test/fixtures/odata/repeated-type-annotation.xml"
+   s" 12:7: expected the repeated `EntityType` `Customer` to repeat its first declaration, found `sap:label` `Buyer` where an earlier declaration has `Customer`; make the two the same or remove one"
+   REJECTS
+   s" test/fixtures/odata/repeated-type-body.xml"
+   s" 12:7: expected the repeated `EntityType` `Customer` to repeat its first declaration, found a different body; make the two the same or remove one"
    REJECTS
    s" test/fixtures/odata/keyless-set.xml"
    s" 46:9: expected `EntityType` `SHOP.Keyless` of `EntitySet` `Addresses` to have a `Key`, found none; give the entity type a `Key`"
@@ -260,6 +267,12 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<TypeDefinition Name=\"Co\xE2\x80\xAElor\" UnderlyingType=\"Edm.String\"/>\n<EnumType Name=\"Co\xE2\x80\xAElor\"><Member Name=\"Red\"/></EnumType>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
    s" 5:1: expected `EnumType` to have a name not declared before, found `CoU+202Elor`; rename or remove it"
    ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"SHOP\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Customer\"><Property Name=\"Name\" Type=\"Edm.String\"/></EntityType>\n<ComplexType Name=\"Customer\"><Property Name=\"Name\" Type=\"Edm.String\"/></ComplexType>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 5:1: expected `ComplexType` to have a name not declared before, found `Customer`; rename or remove it"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"SHOP\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Customer\"><Key><PropertyRef Name=\"ID\"/></Key><Property Name=\"ID\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"Shop\">\n<FunctionImport Name=\"Customers\" Function=\"SHOP.Find\"/>\n<EntitySet Name=\"Customers\" EntityType=\"SHOP.Customer\"/>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 7:1: expected `EntitySet` to have a name not declared before, found `Customers`; rename or remove it"
+   ODATA:E-METADATA SOURCE-REJECTS
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://x\xE2\x80\xAEy\">\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
    s" 3:1: expected `Schema` in the CSDL namespace of OData V4, found `http://xU+202Ey`; put the `Schema` in that namespace"
    ODATA:E-METADATA SOURCE-REJECTS
@@ -311,6 +324,20 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s" test/fixtures/odata/mismatched-end.xml"
    s" 7:9: expected `</EntityType>`, found `EntityTypo`; close elements in the reverse of the order they were opened"
    XML:E-MALFORMED REJECTS-CODE ;
+
+\ A type repeated with one more annotation is read as the first with it, and
+\ a set repeated byte for byte as the first.
+: TEST-REPEATED-TYPE ( -- )
+   s" test/fixtures/odata/repeated-type.xml"
+   s" test/fixtures/odata/repeated-type.txt" DESCRIBES
+   ARENA:NEW {: a:^ :}
+   a s" test/fixtures/odata/repeated-type.xml" MODEL
+   s" Customers" ODATA:ENTITY-SET MATCH nullable
+      none OF s" odata-test: no set Customers" 1 die ENDOF
+      some OF ENDOF
+   ;MATCH ODATA:ENTITY-TYPE
+   SAP$ s" value-list" ODATA:TYPE-ANNOTATION$ TTRUE s" true" T$=
+   a ARENA:RELEASE ;
 
 \ A constant annotation whose term is named like a restriction is kept.
 : TEST-CONSTANT-RESTRICTION ( -- )
@@ -1066,6 +1093,7 @@ variable VALUE-LEN
    TEST-DERIVED
    TEST-SINGLETON-TARGET
    TEST-REJECTIONS
+   TEST-REPEATED-TYPE
    TEST-CONSTANT-RESTRICTION
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS

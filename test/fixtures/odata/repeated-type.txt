@@ -1,0 +1,5 @@
+set Customers
+ type sap:label=Customer
+ key CustomerID
+ property CustomerID Edm.String not-null sap:label=Customer
+ property Name Edm.String nullable sap:label=Name

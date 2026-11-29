@@ -19,6 +19,10 @@
 \ A set's navigation leads where the model's `targets` map says, under the
 \ set and the navigation (V4) or its from end (V2), when the navigation's
 \ owner is the set's type or a base of it.
+\ A type or set declared again in its Schema or container is read as the
+\ first when it contradicts nothing: each attribute the reader keeps has the
+\ first's text, a type's annotation attributes agree with the first's of
+\ their names or join them, and its content has the first's bytes.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -152,6 +156,8 @@ STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD restrictions ^restriction
    FIELD filter ^restriction
    FIELD sort ^restriction
+   FIELD body-start n
+   FIELD body-end n
    FIELD offset n
    FIELD next ^entity-set
 ;STRUCTURE
@@ -176,6 +182,8 @@ STRUCTURE entity-type OPAQUE DERIVE addr
    FIELD navigations ^navigation
    FIELD key ^key-ref
    FIELD annotations ^annotation
+   FIELD body-start n
+   FIELD body-end n
    FIELD offset n
    FIELD next ^entity-type
 ;STRUCTURE
@@ -775,22 +783,42 @@ CAST: >RECORD ( n -- ^t )
    list @ a ANNOTATION-NEXT !
    a list ! ;
 
+: ANNOTATION ( ^annotation str str -- str bool )
+   {: a:^ ns:str name:str :}
+   a begin dup NULL-PTR <> while
+      dup ANNOTATION-NAME @ name STR:=
+      over ANNOTATION-NAMESPACE @ ns STR:= and if
+         ANNOTATION-TEXT @ true exit
+      then
+      ANNOTATION-NEXT @
+   repeat drop name STR:DATA 0 >str false ;
+
 : FOREIGN? ( str -- bool )
    SPACE-OF {: sp:space :}
    sp SPACE-OTHER SPACE-EQ ;
 
-\ The current attribute, when it is an annotation, onto LIST.
-: ATTR-ANNOTATION ( XML:reader ^doc ^^annotation -- XML:reader )
-   {: d:^ list:^ :}
+\ Whether the current attribute is an annotation; scratch then holds its
+\ namespace.
+: ANNOTATION-ATTR? ( XML:reader ^doc -- XML:reader bool )
+   {: d:^ :}
    XML:ATTR-NAME$ {: name:str :}
-   name PREFIXED? 0= name XMLNS? or if exit then
+   name PREFIXED? 0= name XMLNS? or if false exit then
    d CLEARED XML:ATTR-URI
-   d SCRATCH$ FOREIGN? 0= if exit then
+   d SCRATCH$ FOREIGN? ;
+
+\ The current attribute, an annotation, onto LIST.
+: ADD-ATTR-ANNOTATION ( XML:reader ^doc ^^annotation -- XML:reader )
+   {: d:^ list:^ :}
    d d SCRATCH$ KEEP {: ns:str :}
    XML:ATTR-LOCAL$ {: local:str :}
    d local KEEP {: nm:str :}
    d ATTR-TEXT$ {: v:str :}
    d list ns nm d v KEEP ADD-ANNOTATION ;
+
+\ The current attribute, when it is an annotation, onto LIST.
+: ATTR-ANNOTATION ( XML:reader ^doc ^^annotation -- XML:reader )
+   {: d:^ list:^ :}
+   d ANNOTATION-ATTR? if d list ADD-ATTR-ANNOTATION then ;
 
 : ATTR-ANNOTATIONS ( XML:reader ^doc ^^annotation -- XML:reader )
    {: d:^ list:^ :}
@@ -945,6 +973,83 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ name:str :}
    d PLACE-HERE XML:LOCAL$ {: el:str :} el name NOT-NEW ;
 
+\ Opens the rejection of a repeat that differs from its first declaration.
+: REPEAT-PLACE ( XML:reader ^doc str -- XML:reader )
+   {: d:^ name:str :}
+   d PLACE-HERE XML:LOCAL$ {: el:str :}
+   s" the repeated `" REASON:APPEND el REASON:APPEND s" ` " REASON:APPEND
+   name QUOTE s"  to repeat its first declaration" REASON:APPEND ;
+
+: SAME$ ( -- str ) s" make the two the same or remove one" ;
+
+\ A kept attribute's text, none when it is empty: OPTIONAL keeps an absent
+\ attribute as an empty one.
+: KEPT-TEXT ( str -- )
+   {: text:str :}
+   text STR:LEN 0= if NONE$ REASON:APPEND exit then
+   text QUOTE ;
+
+\ Rejects the repeat's ATTR text NOW against WAS, the text WHERE names, each
+\ text as SHOW appends it.
+: ATTR-DIFFERS ( XML:reader ^doc str str str str str [ str -- ] -- XML:reader )
+   {: d:^ name:str attr:str now:str was:str where:str show :}
+   d name REPEAT-PLACE
+   REASON:FOUND attr QUOTE s"  " REASON:APPEND now show execute
+   where REASON:APPEND was show execute SAME$ FIX ;
+
+\ The repeat's attribute ATTR has the text the first's record keeps, WAS.
+: SAME-ATTR ( XML:reader ^doc str str str -- XML:reader )
+   {: d:^ name:str attr:str was:str :}
+   d attr ATTR$ drop {: now:str :}
+   now was STR:= if exit then
+   d name attr now was s"  where the first has "
+   [: KEPT-TEXT ;] ATTR-DIFFERS ;
+
+\ The repeat's annotation attribute has the text of the first's of its name,
+\ or joins LIST when the first has none.
+: REPEAT-ANNOTATION ( XML:reader ^doc str ^^annotation -- XML:reader )
+   {: d:^ name:str list:^ :}
+   d ANNOTATION-ATTR? 0= if exit then
+   XML:ATTR-LOCAL$ {: local:str :}
+   list @ d SCRATCH$ local ANNOTATION {: was:str has:bool :}
+   has 0= if d list ADD-ATTR-ANNOTATION exit then
+   d ATTR-TEXT$ {: now:str :}
+   now was STR:= if exit then
+   XML:ATTR-NAME$ {: attr:str :}
+   d name attr now was s"  where an earlier declaration has "
+   [: QUOTE ;] ATTR-DIFFERS ;
+
+: REPEAT-ANNOTATIONS ( XML:reader ^doc str ^^annotation -- XML:reader )
+   {: d:^ name:str list:^ :}
+   d V2? 0= if exit then
+   XML:ATTR-RESET
+   begin XML:ATTR-NEXT while
+      d name list REPEAT-ANNOTATION
+   repeat ;
+
+: BODY-START ( XML:reader ^doc -- XML:reader n )
+   {: d:^ :}
+   XML:RAW LEN>N {: tag:n :} drop
+   d DOC-OFFSET @ tag + ;
+
+\ Whether the repeat's content is the bytes FROM to END, none after `/>`:
+\ bytes equal to a first's content close every element they open.
+: SAME-BODY? ( XML:reader ^doc n n -- XML:reader bool )
+   {: d:^ from:n end:n :}
+   d DOC-SOURCE @ {: text:str :}
+   text STR:DATA {: src:^ :}
+   d BODY-START {: at:n :}
+   end from - {: len:n :}
+   src at + 2 - c@ [char] / = if len 0= exit then
+   at len + 2 + text STR:LEN > if false exit then
+   src from + len >str src at + len >str STR:=
+   src at + len + 2 >str s" </" STR:= and ;
+
+: SAME-BODY ( XML:reader ^doc str n n -- XML:reader )
+   {: d:^ name:str from:n end:n :}
+   d from end SAME-BODY? if exit then
+   d name REPEAT-PLACE s" a different body" SAME$ FOUND ;
+
 : NAME-BYTE? ( u8 -- bool )
    dup 127 > if drop true exit then
    dup [char] _ = if drop true exit then
@@ -971,6 +1076,25 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ k:kind name:str :}
    d k d DOC-NAMESPACE @ name QUALIFIED-KEY ;
 
+\ This Schema's earlier EntityType NAME, or ComplexType when COMPLEX, else
+\ null; each Schema holds its own copy of its namespace.
+: FIRST-TYPE ( ^doc str bool -- ^entity-type )
+   {: d:^ name:str complex:bool :}
+   d KIND-TYPE-NAME name DECLARED-KEY d FIND {: t:^entity-type :}
+   t NULL-PTR = if t exit then
+   t ENTITY-TYPE-COMPLEX @ complex xor if NULL-PTR exit then
+   t ENTITY-TYPE-NAMESPACE @ STR:DATA
+   d DOC-NAMESPACE @ STR:DATA <> if NULL-PTR exit then
+   t ;
+
+: TYPE-REPEAT ( XML:reader ^doc ^entity-type -- XML:reader )
+   {: d:^ t:^ :}
+   t ENTITY-TYPE-NAME @ {: name:str :}
+   d name s" BaseType" t ENTITY-TYPE-BASE-NAME @ SAME-ATTR
+   d name t ENTITY-TYPE-ANNOTATIONS REPEAT-ANNOTATIONS
+   d name t ENTITY-TYPE-BODY-START @ t ENTITY-TYPE-BODY-END @ SAME-BODY
+   d SKIP-START ;
+
 \ A schema's entity, complex, enumeration and defined types share one name
 \ space.
 : TYPE-TAKEN? ( ^doc str -- bool )
@@ -982,6 +1106,8 @@ CAST: >RECORD ( n -- ^t )
 : TYPE-START ( XML:reader ^doc bool -- XML:reader )
    {: d:^ complex:bool :}
    d s" Name" NEED {: name:str :}
+   d name complex FIRST-TYPE {: first:^entity-type :}
+   first NULL-PTR <> if d first TYPE-REPEAT exit then
    d name TYPE-TAKEN? if d name REPEATED then
    d DOC-ARENA @ TYPES-NEW {: t:^ :}
    name t ENTITY-TYPE-NAME !
@@ -989,6 +1115,7 @@ CAST: >RECORD ( n -- ^t )
    complex t ENTITY-TYPE-COMPLEX !
    d DOC-MODEL @ METADATA-VERSION @ t ENTITY-TYPE-VERSION !
    d DOC-OFFSET @ t ENTITY-TYPE-OFFSET !
+   d BODY-START t ENTITY-TYPE-BODY-START !
    d s" BaseType" OPTIONAL t ENTITY-TYPE-BASE-NAME !
    d t ENTITY-TYPE-ANNOTATIONS ATTR-ANNOTATIONS
    d DOC-TYPES @ t ENTITY-TYPE-NEXT ! t d DOC-TYPES !
@@ -1220,15 +1347,25 @@ CAST: >RECORD ( n -- ^t )
    s d DOC-SET-LAST !
    d KIND-SET-NAME s ENTITY-SET-NAME @ NAME-KEY d s REMEMBER-AT ;
 
+: SET-REPEAT ( XML:reader ^doc ^entity-set -- XML:reader )
+   {: d:^ s:^ :}
+   s ENTITY-SET-NAME @ {: name:str :}
+   d name s" EntityType" s ENTITY-SET-TYPE-NAME @ SAME-ATTR
+   d name s ENTITY-SET-BODY-START @ s ENTITY-SET-BODY-END @ SAME-BODY
+   d SKIP-START ;
+
 : SET-START ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d s" Name" NEED {: name:str :}
    d name IDENTIFIER
-   d name NAME-TAKEN? if d name REPEATED then
+   d name FIND-SET {: first:^entity-set :}
+   first NULL-PTR <> if d first SET-REPEAT exit then
+   d name MEMBER? if d name REPEATED then
    d DOC-ARENA @ SETS-NEW {: s:^ :}
    name s ENTITY-SET-NAME !
    d s" EntityType" NEED s ENTITY-SET-TYPE-NAME !
    d DOC-OFFSET @ s ENTITY-SET-OFFSET !
+   d BODY-START s ENTITY-SET-BODY-START !
    d s ADD-SET
    s d DOC-SET !
    d PHASE-SET-BODY ENTER ;
@@ -1521,10 +1658,22 @@ CAST: >RECORD ( n -- ^t )
    d d DOC-OFFSET @ s" Bool" s" PropertyValue" d SCRATCH$ BOOL-OF
    d DOC-RESTRICTION @ RESTRICTION-ALLOWED ! ;
 
+\ A type's or set's content ends where its end event starts.
+: BODY-END ( ^doc phase -- )
+   {: d:^ p:phase :}
+   d DOC-OFFSET @ {: at:n :}
+   p PHASE-TYPE-BODY PHASE-EQ if
+      at d DOC-TYPE @ ENTITY-TYPE-BODY-END !
+   then
+   p PHASE-SET-BODY PHASE-EQ if
+      at d DOC-SET @ ENTITY-SET-BODY-END !
+   then ;
+
 : ON-END ( ^doc -- )
    {: d:^ :}
    d DOC-PHASE @ {: p:phase :}
    p PHASE-SKIP PHASE-EQ if d SHALLOWER exit then
+   d p BODY-END
    p PHASE-PATH-TEXT PHASE-EQ if d PATH-END then
    p PHASE-BOOL-TEXT PHASE-EQ if d BOOL-END then
    d d p PARENT ENTER ;
@@ -2622,16 +2771,6 @@ CAST: >RECORD ( n -- ^t )
       none OF NULLABLE:NONE ENDOF
       some OF >RECORD NULLABLE:SOME ENDOF
    ;MATCH ;
-
-: ANNOTATION ( ^annotation str str -- str bool )
-   {: a:^ ns:str name:str :}
-   a begin dup NULL-PTR <> while
-      dup ANNOTATION-NAME @ name STR:=
-      over ANNOTATION-NAMESPACE @ ns STR:= and if
-         ANNOTATION-TEXT @ true exit
-      then
-      ANNOTATION-NEXT @
-   repeat drop name STR:DATA 0 >str false ;
 
 : KEY-REFS-OF ( ^entity-type [ ^key-ref -- ] -- )
    {: t:^ q :}
