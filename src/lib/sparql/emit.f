@@ -562,9 +562,7 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : REL-HASH ( ^plan ^rel -- n )
    {: plan a:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL plan PLAN-STRINGS INTERNS-KEY a DIGEST
-   work mark ARENA:CUT ;
+   plan WORK-ARENA plan PLAN-STRINGS INTERNS-KEY a DIGEST ;
 
 \ A ring of one condition, whose digest is h.
 : NEW-CONDITION ( ^plan ^rel n -- ^condition )

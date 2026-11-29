@@ -12,10 +12,11 @@
 \ part of its rel reached and the bytes of it passed. It compares the
 \ shorter of the two strings the cursors stand in, at most the bytes left
 \ to compare, then moves both past it, so it reads each byte once.
-\ STORAGE CLASS. CALLER-OWNED: the sink, its vector, a digest's states and
-\ HEAD='s cursors are the caller's.
+\ STORAGE CLASS. CALLER-OWNED: the sink, its vector, the arena a digest's
+\ states are made in and HEAD='s cursors are the caller's.
 
 require src/lib/allocator.f
+require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/siphash.f
 require src/lib/sparql/statement.f
@@ -77,24 +78,28 @@ STRUCTURE sink DERIVE addr
    sip r c CTE-SEP$ SIPHASH:ABSORB$ sip c CTE-NAME @ SIPHASH:ABSORB$
    sip c CTE-AS$ SIPHASH:ABSORB$ ;
 
-\ The rel's digest, keyed by k0 k1, taken and kept unless it has one; each
-\ rel it takes one of gets a state from the allocator.
-: DIGEST ( ^ALLOC:allocator n n ^rel -- n )
-   {: al:^ k0:n k1:n r:^ :}
+\ The rel's digest, keyed by k0 k1, taken and kept unless it has one. Each
+\ rel it takes one of gets a state in the arena, cut back once its digest
+\ is taken, so the arena holds one state per level of nesting at most.
+: DIGEST ( ^ARENA:arena n n ^rel -- n )
+   {: work:^ k0:n k1:n r:^ :}
    r REL-DIGEST @ 0<> if r REL-DIGEST @ exit then
-   al [type] SIPHASH:state ALLOC:NEW {: sip:^ :} sip k0 k1 SIPHASH:INIT
+   work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR [type] SIPHASH:state ALLOC:NEW {: sip:^ :}
+   sip k0 k1 SIPHASH:INIT
    r REL-WITH @ begin dup NULL-PTR <> while
       {: c:^ :} sip r c ABSORB-CTE
-      sip al k0 k1 c CTE-BODY @ RECURSE SIPHASH:ABSORB-WORD c CTE-NEXT @
+      sip work k0 k1 c CTE-BODY @ RECURSE SIPHASH:ABSORB-WORD c CTE-NEXT @
    repeat drop
    r REL-WITH @ NULL-PTR <> if sip s"  " SIPHASH:ABSORB$ then
    r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} sip p PIECE-TEXT @ SIPHASH:ABSORB$ p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if sip al k0 k1 ch RECURSE SIPHASH:ABSORB-WORD then
+      ch NULL-PTR <> if sip work k0 k1 ch RECURSE SIPHASH:ABSORB-WORD then
       r p NEXT-PIECE
    repeat drop
    r OPEN? if sip r OPEN$ SIPHASH:ABSORB$ then
-   sip SIPHASH:FINISH dup r REL-DIGEST ! ;
+   sip SIPHASH:FINISH {: h:n :} work mark ARENA:CUT
+   h r REL-DIGEST ! h ;
 
 \ The bytes WRITE-REL writes of the rel, counted without writing or
 \ allocating.
