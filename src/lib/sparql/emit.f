@@ -508,8 +508,7 @@ STRUCTURE keyed DERIVE addr
 \ An ORDER BY or GROUP BY key's expression and its EXPRESSION-HASH.
 STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
-\ What a term's text says: whether the term is an IRI and, if not, its
-\ datatype IRI, decoded.
+\ Whether a constant node is an IRI and, if not, its datatype IRI.
 STRUCTURE known-term DERIVE addr FIELD uri bool FIELD datatype str ;STRUCTURE
 
 \ An active graph's every subject and object: the statement's CTE name
@@ -576,8 +575,6 @@ STRUCTURE plan DERIVE addr
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
    FIELD ctes ^ctes  \ the statement's
    FIELD aggregates ^VEC:vector<aggregate>
-   FIELD known ^VEC:vector<known-term>
-   FIELD places ^n  \ a MAP map from a text to its place in known
    FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
    FIELD key-name ^VEC:vector<u8>  \ KEY-NAME's, refilled by each call
    FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
@@ -863,44 +860,6 @@ defer EXISTS-SQL ( ^plan n -- )
          s" datatype" dtype +TERM-MEMBER
       then
    else drop then then JSON:WRITE-OBJECT-END ;
-
-\ The literal's datatype IRI, decoded.
-: DATATYPE$ ( JSON:value ^ARENA:arena -- str )
-   {: v arena :}
-   v s" xml:lang" HAS? if
-      s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" exit
-   then
-   v s" datatype" JSON:FIND MATCH option
-      none OF s" http://www.w3.org/2001/XMLSchema#string" ENDOF
-      some OF arena DECODED$ ENDOF
-   ;MATCH ;
-
-: READ-KNOWN ( str ^known-term ^ARENA:arena -- )
-   {: text:str term:^ arena :}
-   text JSON:PARSE {: v :}
-   v s" type" JSON:GET s" uri" JSON:STRING= {: uri:bool :}
-   uri term KNOWN-TERM-URI !
-   uri if exit then
-   v arena DATATYPE$ term KNOWN-TERM-DATATYPE ! ;
-
-\ The text's place in known, added on its first use; the text lives as
-\ long as the plan.
-: TERM-PLACE ( ^plan str -- n )
-   {: plan text:str :}
-   plan TREE SYNTAX-ARENA @ {: arena :}
-   plan PLAN-PLACES arena MAP:ROOM
-   plan PLAN-PLACES @ {: places:^ :}
-   places text MAP:GET MATCH option
-      none OF ENDOF
-      some OF exit ENDOF
-   ;MATCH
-   plan PLAN-KNOWN @ {: known:^ :}
-   known VEC:COUNT places text MAP:SET
-   text known VEC:PUSH arena READ-KNOWN
-   known VEC:COUNT 1- ;
-
-: TERM@ ( ^plan n -- ^known-term )
-   {: plan k:n :} plan PLAN-KNOWN @ k VEC:AT ;
 
 \ The literal node's datatype IRI.
 : NODE-DATATYPE$ ( ^syntax n -- str )
@@ -1290,10 +1249,34 @@ defer EXISTS-SQL ( ^plan n -- )
       ENDOF
    ;MATCH ;
 
+\ Whether the list holds the datatype of the literal term's JSON.
+: LITERAL-LISTED? ( ^VEC:vector<datatype> JSON:value -- bool )
+   {: list:^ v :}
+   v s" xml:lang" HAS? if
+      list s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" LISTED$?
+      exit
+   then
+   v s" datatype" JSON:FIND MATCH option
+      none OF list s" http://www.w3.org/2001/XMLSchema#string" LISTED$? ENDOF
+      some OF {: d :}
+         false list VEC:COUNT 0 ?do
+            d list i VEC:AT DATATYPE-IRI @ JSON:STRING= or
+         loop
+      ENDOF
+   ;MATCH ;
+
 \ Whether shape k holds the KNOWN term.
 : HOLDS-KNOWN? ( ^plan n str -- bool )
    {: plan k:n t:str :}
-   plan k plan plan t TERM-PLACE TERM@ HOLDS? ;
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF true ENDOF
+      uris OF t JSON:PARSE s" type" JSON:GET s" uri" JSON:STRING= ENDOF
+      literals OF {: list:^ :}
+         t JSON:PARSE {: v :}
+         v s" type" JSON:GET s" uri" JSON:STRING= if false
+         else list v LITERAL-LISTED? then
+      ENDOF
+   ;MATCH ;
 
 \ Whether shape x is within shape y, directly or through parts.
 : WITHIN? ( ^plan n n -- bool )
@@ -8342,25 +8325,29 @@ ENUM fold-on unlinked end ;ENUM
    {: plan query:n r:^ :}
    plan query r RELATION-BRANCHES @ LEN BY-BRANCHES? ;
 
+\ APART?'s test; terms holds the terms seen.
+: UNSHARED? ( ^VEC:vector<relation> n ^n -- bool )
+   {: branches:^ var:n terms:^ :}
+   branches LEN 0 ?do
+      branches i VEC:AT RELATION-BINDINGS @ {: bs:^ :}
+      bs var FIND-VAR {: k:n :}
+      k 0< if false unloop exit then
+      bs k VEC:AT {: b:^ :}
+      b BINDING-SHAPE @ KNOWN <> b BINDING-ALWAYS @ 0= or if
+         false unloop exit
+      then
+      b BINDING-TERM @ {: t:str :}
+      terms t MAP:HAS? if false unloop exit then
+      0 terms t MAP:SET
+   loop true ;
+
 \ Whether each branch binds var always to a term no other binds it to.
 : APART? ( ^plan ^VEC:vector<relation> n -- bool )
    {: plan branches:^ var:n :}
-   INDEXES branches LEN 0 ?do
-      branches i VEC:AT RELATION-BINDINGS @ {: bs:^ :}
-      bs var FIND-VAR {: k:n :}
-      k 0< if drop false unloop exit then
-      bs k VEC:AT {: b:^ :}
-      b BINDING-SHAPE @ KNOWN <> b BINDING-ALWAYS @ 0= or if
-         drop false unloop exit
-      then
-      plan swap plan b BINDING-TERM @ TERM-PLACE +INDEX
-   loop {: places:^ :}
-   plan AL plan PLAN-KNOWN @ VEC:COUNT [type] bool VEC:NEW {: seen:^ :}
-   places LEN 0 ?do
-      seen places i VEC:AT @ VEC:AT {: mark:^ :}
-      mark @ if false unloop exit then
-      true mark !
-   loop true ;
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   \ One entry per branch fills it half at most.
+   branches var work branches LEN 2 * >COUNT MAP:IN UNSHARED?
+   work mark ARENA:CUT ;
 
 \ Whether a GROUP BY variable is APART? in r's branches.
 : SPLIT? ( ^plan n ^relation -- bool )
@@ -8754,7 +8741,6 @@ ENUM fold-on unlinked end ;ENUM
    al 0 [type] name VEC:NEW plan PLAN-VARIABLES !
    NULL-PTR plan PLAN-OUTER !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
-   al 0 [type] known-term VEC:NEW plan PLAN-KNOWN !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ INTERNS-INIT
