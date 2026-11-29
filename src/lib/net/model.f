@@ -60,11 +60,13 @@ require src/lib/json/value.f
 \ false leaves no answered read behind it, a call it sent again included: the
 \ call rests, or waits on a read whose answer the CURL loop hints. The task
 \ TASK:WAITs only straight after a round in which every SERVE answered false,
-\ and parks no longer than the earliest RESEND-DUE of its resting calls:
-\ landing a call runs its journal and recorder, and a wait there takes the
-\ CURL loop's hint for another call. With TIER-RESEND!, a call whose send
-\ fails E-TIER is sent again inside SERVE or AWAIT, and SERVE answers false
-\ until that send lands. With
+\ and parks no longer than the earliest RESEND-DUE of its resting calls. A
+\ wait inside START, START-EMBED or SERVE, in a journal lookup, a recorder, a
+\ journal put or CURL's ABANDON, may take the CURL loop's hint for another
+\ call, so START, START-EMBED, and a SERVE that answers false after sending its
+\ call again or resting it, post the task's park: its next TASK:WAIT returns
+\ at once. With TIER-RESEND!, a call whose send fails E-TIER is sent again
+\ inside SERVE or AWAIT, and SERVE answers false until that send lands. With
 \ RESEND-WAIT!, a send that fails in RESENDS?'s class once its request left,
 \ or in its key read at dispatch, has its line written, a dispatched one
 \ recorded, and the call rests, started, as long as the provider's
@@ -313,13 +315,14 @@ ENUM key-fault
 \ throws; step, the land machine's next; tier, the tier machine's; sent, the
 \ tier step the last send went out at; resend, the resend machine's state;
 \ due, the TIME:MONO-NS a resting call is sent again, 0 when it is not
-\ resting; resends, how many rests this start has begun; retry-after, the
-\ seconds the last send's reply asked to wait, in its header or its error
-\ object, 0 for none or no reply; report, the fault of a failed send whose
-\ line is still to be written, 0 when none; outer, the LANDING ACCOUNT
-\ replaced; key-read, how the send's key failed, in its read or at the
-\ provider; ending, the land machine's ending, none until the call lands and
-\ again once a resend's begin faults.
+\ resting; resends, how many rests this start has begun; begun, the call's
+\ sends and rests begun since START; retry-after, the seconds the last send's
+\ reply asked to wait, in its header or its error object, 0 for none or no
+\ reply; report, the fault of a failed send whose line is still to be
+\ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
+\ the send's key failed, in its read or at the provider; ending, the land
+\ machine's ending, none until the call lands and again once a resend's begin
+\ faults.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -333,6 +336,7 @@ STRUCTURE receipt DERIVE addr
    FIELD resend resend-step
    FIELD due n
    FIELD resends n
+   FIELD begun n
    FIELD retry-after n
    FIELD report n
    FIELD outer n
@@ -3184,6 +3188,7 @@ private
    construct call-result none c MODEL-CALL:RESULT !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    c RESET-USAGE
+   1 c RECEIPT RECEIPT-BEGUN +!
    c ;
 
 : BEGIN-LOCKED ( ^call -- ^call )
@@ -4024,6 +4029,7 @@ ENUM poll none fed spoiled done ;ENUM
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
    construct resend-step sending c RECEIPT RECEIPT-RESEND !
    0 c RECEIPT RECEIPT-RESENDS !
+   0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
 
 \ Keeps a dispatched request's fault and cut for its record.
@@ -4946,6 +4952,7 @@ private
    r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 *
    c REST-BOUND JITTER + {: ms:n :}
    1 r RECEIPT-RESENDS +!
+   1 r RECEIPT-BEGUN +!
    r RECEIPT-REPORT @ {: code:n :}
    code 0<> if 0 r RECEIPT-REPORT ! ms code c REST-REPORT then
    TIME:MONO-NS ms NS-PER-MS * + {: due:n :}
@@ -5164,7 +5171,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
 
 CAST: N>TASK ( n -- ^n )
 
-\ Wakes the starter of a resting call.
+\ Posts the park of the task that started the call.
 : WAKE-STARTER ( ^call -- )
    MODEL-CALL:STARTER @ N>TASK TASK:WAKE ;
 
@@ -5277,7 +5284,8 @@ public
       then
    then
    construct call-kind chat c MODEL-CALL:KIND !
-   c BEGIN-SEND ;
+   c BEGIN-SEND
+   c WAKE-STARTER ;
 
 \ Sends the embed request as START sends a chat's.
 : START-EMBED ( ^call -- )
@@ -5289,7 +5297,8 @@ public
    c REQUIRE-GOING
    c MODEL-CALL:JOURNAL-READY @ if c PREP-JOURNAL-EMBED else c CHECK-EMBED then
    construct call-kind embed c MODEL-CALL:KIND !
-   c BEGIN-SEND ;
+   c BEGIN-SEND
+   c WAKE-STARTER ;
 
 \ Takes what a started call's transfer holds without waiting for more and
 \ answers whether the call landed, as a landed call has; AWAIT ends it. A take
@@ -5298,6 +5307,7 @@ public
 : SERVE ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN
+   c RECEIPT RECEIPT-BEGUN @ {: begun:n :}
    c MODEL-CALL:STATE @ MATCH call-state
       idle OF E-STATE throw ENDOF
       prepared OF E-STATE throw ENDOF
@@ -5307,7 +5317,10 @@ public
    c MODEL-CALL:STATE @ MATCH call-state
       idle OF E-STATE throw ENDOF
       prepared OF E-STATE throw ENDOF
-      started OF false ENDOF
+      started OF
+         c RECEIPT RECEIPT-BEGUN @ begun <> if c WAKE-STARTER then
+         false
+      ENDOF
       landed OF true ENDOF
    ;MATCH ;
 

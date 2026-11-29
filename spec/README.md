@@ -122,8 +122,11 @@ and its sense lands it E-CANCELLED. A CANCEL of a landed send that would not
 be sent again leaves its outcome. The caller rule's park begins only after a
 round in which every SERVE answered false, so with no resting call stopped or
 cancelled; one stopped or cancelled after the
-round posts the park, which then returns at once. The park may time out while
-a call rests. Time is not modelled: a resting call may be found due at any
+round posts the park, which then returns at once. ParkedHinted shows that no
+hint is lost: a journal lookup, recorder or journal put inside START or SERVE
+may take every hint the loop posted, and START, and a SERVE that answers false
+after a send or rest of its call began in it, post the park. The park may time
+out while a call rests. Time is not modelled: a resting call may be found due at any
 SERVE or AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
 every send lands outside the class. Whether the owner follows the caller rule

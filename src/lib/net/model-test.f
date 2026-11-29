@@ -4370,6 +4370,120 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    false M MODEL:TIER-RESEND! ;
 
 
+\ M's recorder lets call 1's held reply go and waits past its end, taking its
+\ hint, and M is sent again at no tier: the round's park returns at once.
+3000 constant PARK-BOUND-MS
+variable GATE-OPENED   \ whether the gate let call 1's reply go
+variable GATE-HINTS    \ the hints the gate's wait took
+\ Lets call 1's held reply go, the first time only, and waits past its end.
+: GATE-WAIT ( -- )
+   GATE-OPENED @ 0= if
+      true GATE-OPENED !
+      MODEL-PEER:LET-GO
+      TIME:MONO-NS LATE-MS 1000000 * + {: due:n :}
+      begin due TASK:WAIT-UNTIL while 1 GATE-HINTS +! repeat
+   then ;
+: GATE-RECORD ( n str -- n ) GATE-WAIT TEST-RECORD ;
+: TIER-LOST-WAKE ( -- )
+   1 SETUP-CALL
+   false ROW-FAIL !
+   false GATE-OPENED !
+   0 GATE-HINTS !
+   true M MODEL:TIER-RESEND!
+   s" flex" M MODEL:SERVICE-TIER!
+   0 [: GATE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   s" flex-gate" 1 CALL START-CHAT
+   MODEL-PEER:AWAIT-HOLD
+   PURPOSE s" flex-gate" PREP M MODEL:START
+   begin
+      1 CALL MODEL:SERVE 0= ASSERT
+      M MODEL:SERVE 0= ASSERT
+      GATE-OPENED @ 0=
+   while SERVE-PAUSE repeat
+   GATE-HINTS @ 0<> ASSERT
+   TIME:MONO-NS {: t0:n :}
+   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
+   TIME:MONO-NS t0 - {: parked:n :}
+   1 CALL MODEL:SERVE {: ready:bool :}
+   woke ASSERT
+   parked PROMPT-NS < ASSERT
+   ready ASSERT
+   1 CALL MODEL:AWAIT
+   1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   false M MODEL:TIER-RESEND!
+   s" " M MODEL:SERVICE-TIER!
+   1 CALL MODEL:CLOSE ;
+
+
+\ As TIER-LOST-WAKE, but M's send is answered 503 under RESEND-WAIT! and M
+\ rests: the round's park returns at once.
+: REST-LOST-WAKE ( -- )
+   1 SETUP-CALL
+   false ROW-FAIL !
+   false GATE-OPENED !
+   0 GATE-HINTS !
+   60000 M MODEL:RESEND-WAIT!
+   0 [: GATE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   s" flex-gate" 1 CALL START-CHAT
+   MODEL-PEER:AWAIT-HOLD
+   s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
+   PURPOSE s" valid" PREP M MODEL:START
+   begin
+      1 CALL MODEL:SERVE 0= ASSERT
+      M MODEL:SERVE 0= ASSERT
+      GATE-OPENED @ 0=
+   while SERVE-PAUSE repeat
+   GATE-HINTS @ 0<> ASSERT
+   M MODEL:RESEND-DUE 0<> ASSERT
+   TIME:MONO-NS {: t0:n :}
+   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
+   TIME:MONO-NS t0 - {: parked:n :}
+   1 CALL MODEL:SERVE {: ready:bool :}
+   woke ASSERT
+   parked PROMPT-NS < ASSERT
+   ready ASSERT
+   1 CALL MODEL:AWAIT
+   1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   M MODEL:CANCEL ASSERT
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   0 M MODEL:RESEND-WAIT!
+   1 CALL MODEL:CLOSE ;
+
+
+\ As TIER-LOST-WAKE, but M's journal get at START lets the reply go and takes
+\ its hint: the park after M's START returns at once.
+: GATE-GET ( n str ^n -- bool ) drop drop drop GATE-WAIT false ;
+: START-LOST-WAKE ( -- )
+   1 SETUP-CALL
+   false GATE-OPENED !
+   0 GATE-HINTS !
+   0 [: GATE-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
+   s" flex-gate" 1 CALL START-CHAT
+   MODEL-PEER:AWAIT-HOLD
+   1 CALL MODEL:SERVE 0= ASSERT
+   PURPOSE s" flex-gate" PREP M MODEL:START
+   M MODEL:SERVE 0= ASSERT
+   GATE-HINTS @ 0<> ASSERT
+   TIME:MONO-NS {: t0:n :}
+   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
+   TIME:MONO-NS t0 - {: parked:n :}
+   woke ASSERT
+   parked PROMPT-NS < ASSERT
+   1 CALL MODEL:SERVE ASSERT
+   1 CALL MODEL:AWAIT
+   1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   1 CALL MODEL:CLOSE ;
+
+
 \ The user message of the part "valid" as a chat request writes it.
 : HEAD$ ( -- str )
    S\" {\qrole\q:\quser\q,\qcontent\q:[{\qtype\q:\qinput_text\q,\qtext\q:\qvalid\q}]}" ;
@@ -5205,6 +5319,12 @@ variable COUNTED-U
    SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
    M MODEL:CLOSE
    SETUP TIERS LANDED-TIER-CANCEL TIER-REST REST-TIER TIER-HALT TIER-PUT-FAULT
+   M MODEL:CLOSE
+   SETUP TIER-LOST-WAKE
+   M MODEL:CLOSE
+   SETUP REST-LOST-WAKE
+   M MODEL:CLOSE
+   SETUP START-LOST-WAKE
    M MODEL:CLOSE
    SETUP OPENAI-BASE
    M MODEL:CLOSE
