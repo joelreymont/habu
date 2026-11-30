@@ -147,6 +147,19 @@ variable TAT-SCRIPT-U
    GT-CLEANUP
    GT-FAILURES 0 T= ;
 
+1000 BUFFER: TAT-LONG
+
+\ A label of 1000 bytes is answered whole, and a label taken from the label's
+\ own bytes is kept.
+: TAT-TEST-LONG-LABEL ( -- )
+   1000 0 ?do  i 26 mod [char] a +  TAT-LONG i + c!  loop
+   TAT-LONG 1000 >str {: long:str :}
+   long T-LABEL
+   T-LABEL$ long T$=
+   T-LABEL$ STR:DATA 500 + 500 >str T-LABEL
+   T-LABEL$ TAT-LONG 500 + 500 >str T$=
+   T-LABEL-CLEAR ;
+
 T-RESET
 s" numeric mismatch" T-LABEL
 1 2 T=
@@ -205,5 +218,6 @@ T-LABEL$ s" " T$=
 
 TAT-TEST-ONE-LINE
 TAT-TEST-LABEL-SPAN
+TAT-TEST-LONG-LABEL
 
 T-REPORT

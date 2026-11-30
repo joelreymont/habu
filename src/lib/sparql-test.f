@@ -156,15 +156,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ordered if want a ROWS got a ROWS SAME-ORDER? exit then
    want a ROWS got a ROWS SAME-ROWS? ;
 
-\ Labels the case with the query, cut to what a label holds.
-: LABEL ( str -- )
-   {: q:str :} q STR:DATA q STR:LEN T-LABEL-CAP min >str T-LABEL ;
-
 \ The query's statement and document on the store; the document is the
 \ failure when the statement fails.
 : ANSWER-ON ( str ^VEC:vector<u8> ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> )
    {: q:str store:^ a:^ :}
-   q LABEL
+   q T-LABEL
    q a PREFIXED $ store a COMPILED {: sql:^ ok:bool :}
    ok TTRUE a TEXT-VEC {: doc:^ :}
    ok if sql $ doc RUN drop then

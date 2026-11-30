@@ -2,8 +2,8 @@
 \ one case and never throws on a mismatch: it prints `F<case>`, the label, a TFAIL
 \ record (src/lib/test/record.f) and an `assert:` line, and the run continues; a
 \ string mismatch prints both strings whole. T-REPORT prints `test: ok` or exits
-\ EXIT-STATUS:FAILURE. T-LABEL (at most T-LABEL-CAP bytes, else that exit)
-\ names every assertion until the next T-LABEL, T-LABEL-CLEAR or T-RESET.
+\ EXIT-STATUS:FAILURE. T-LABEL names every assertion until the next T-LABEL,
+\ T-LABEL-CLEAR or T-RESET.
 \ STORAGE CLASS. PROCESS-WIDE: static counters, label and report; see below.
 
 require src/lib/error.f
@@ -12,6 +12,8 @@ require src/lib/string-option.f
 require src/lib/test/record.f
 require src/lib/fmt.f                          \ FMT:.INT - one-line number text, shared builder untouched
 require src/core/exit-status.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 variable T-CASE#
 variable T-FAIL#
@@ -19,14 +21,17 @@ variable T-FAIL#
 \ Only the counters accept concurrent increments. Reset, labels, failure
 \ output, and report stay process-owned.
 
-256 constant T-LABEL-CAP
-create T-LABEL-BUF T-LABEL-CAP allot
-variable T-LABEL-U
+TYPED-VARIABLE T-LABEL-VEC ^VEC:vector<u8>
+
+\ The label's bytes, made on first use and kept for the process.
+: T-LABEL-TEXT ( -- ^VEC:vector<u8> )
+   T-LABEL-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW T-LABEL-VEC ! then
+   T-LABEL-VEC @ ;
 
 : T-RESET ( -- )
    0 T-CASE# !
    0 T-FAIL# !
-   0 T-LABEL-U ! ;
+   T-LABEL-TEXT 0 VEC:RESIZE ;
 
 : T-CASES ( -- n )
    T-CASE# @ ;
@@ -38,21 +43,23 @@ variable T-LABEL-U
    1 T-CASE# atomic-add drop ;
 
 : T-LABEL-CLEAR ( -- )
-   0 T-LABEL-U ! ;
+   T-LABEL-TEXT 0 VEC:RESIZE ;
 
 : T-LABEL$ ( -- str )
-   T-LABEL-BUF T-LABEL-U @ >str ;
+   T-LABEL-TEXT VEC:BYTES ;
 
+\ The text is appended after the old label, then moved to the front, so it may
+\ lie in the label's own bytes.
 : T-LABEL ( str -- ) {: s:str :}
-   s STR:LEN T-LABEL-CAP > if s" test: label too long" EXIT-STATUS:FAILURE die then
-   0 begin dup s STR:LEN < while
-      dup s STR:DATA + c@  over T-LABEL-BUF + c!
-      1+
-   repeat drop
-   s STR:LEN T-LABEL-U ! ;
+   T-LABEL-TEXT {: t:^ :}
+   t VEC:COUNT {: k:n :}
+   s t VEC:APPEND
+   t VEC:BYTES STR:DATA {: p:^ :}
+   p k + p s STR:LEN BYTE-COPY
+   t s STR:LEN VEC:RESIZE ;
 
 : T-LABEL. ( -- )
-   T-LABEL-U @ 0 > if s" case: " type T-LABEL$ type cr then ;
+   T-LABEL$ STR:LEN 0 > if s" case: " type T-LABEL$ type cr then ;
 
 : T-FAIL+ ( -- )
    1 T-FAIL# atomic-add drop ;

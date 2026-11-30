@@ -6,6 +6,8 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/test/assert.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-identity.f
@@ -104,7 +106,6 @@ STATE-CAP BUFFER: STATE-E  variable STATE-E-U
 STATE-CAP BUFFER: ERR-E    variable ERR-E-U    \ E's stderr
 8 BUFFER: WHICH          variable WHICH-U  \ the build the labels name
 96 BUFFER: TEXT-BUF
-T-LABEL-CAP BUFFER: HELD-LABEL           \ a label FIXTURE-OBJECT keeps across FOUND?
 128 BUFFER: LABEL-BUF
 PATH-CAP 128 + BUFFER: REJECTION  variable REJECTION-U  \ the loader rejection REJECTED-BUILD expects
 variable OBJ-N                          \ the walk's objects
@@ -995,10 +996,10 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ one or it is shorter than a header. FOUND? asserts under its own label, then the caller's is back.
 : FIXTURE-OBJECT ( n -- n )
    {: i:n :}
-   T-LABEL$ {: la:str :}  la STR:LEN {: lu:n :}
-   la STR:DATA HELD-LABEL lu BYTE-COPY
-   F$ WHICH WHICH-U @ >str i FOUND? {: one:bool :}
-   HELD-LABEL lu >str T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: held:^ :}
+   T-LABEL$ held VEC:APPEND
+   [: F$ WHICH WHICH-U @ >str i FOUND? ;]
+   [: held VEC:BYTES T-LABEL  held VEC:DELETE ;] finally {: one:bool :}
    one 0= if -1 exit then
    FOUND$ FS:FILE-SIZE {: size:n :}
    size HEADER-BYTES < if -1 exit then

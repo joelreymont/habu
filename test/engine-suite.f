@@ -626,23 +626,29 @@ s" CUNK-PRES-BARE ( -- n ) ES-PRES-PUB" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ ---- what the ENGINE's name lookup resolves ---------------------------------
 \ References differ from definitions only in case, which the dictionary folds.
+256 constant ES-NAME-CAP
+: ES-NAME-READ ( -- n ) ES-NAME-CAP ;
+
 package ES-RESO
 
-2 constant T-LABEL-CAP
+2 constant ES-NAME-CAP
 : ES-RES-PRIV ( -- n ) 5 ;
 
+s" engine resolution: shadow did not reach the compiled reader" T-LABEL
+ES-NAME-READ 256 T=
+
 s" engine resolution: private tail beats the global one" T-LABEL
-T-LABEL-CAP 2 T=
+ES-NAME-CAP 2 T=
 s" engine resolution: private tail resolves bare in the package" T-LABEL
 ES-RES-PRIV 5 T=
 
 public
 
-3 constant T-LABEL-CAP
+3 constant ES-NAME-CAP
 : ES-RES-PUB ( -- n ) 4 ;
 
 s" engine resolution: private tail still beats the public one" T-LABEL
-T-LABEL-CAP 2 T=
+ES-NAME-CAP 2 T=
 s" engine resolution: public tail resolves bare in the package" T-LABEL
 ES-RES-PUB 4 T=
 
@@ -655,21 +661,17 @@ ES-RES-U 2 T=
 ;package
 
 s" engine resolution: the global tail is back outside the package" T-LABEL
-T-LABEL-CAP 256 T=
-\ T-LABEL was compiled against the global cap and is still reading it: a label
-\ this long could not have been stored under the package's shadowed 2.
-s" engine resolution: shadow did not reach the compiled reader" T-LABEL
-T-LABEL$ STR:LEN 59 T=
+ES-NAME-CAP 256 T=
 s" engine resolution: the reference spelling is case-folded" T-LABEL
-t-label-cap 256 T=
-T-Label-Cap 256 T=
+es-name-cap 256 T=
+Es-Name-Cap 256 T=
 s" engine resolution: a qualified tail names the public row" T-LABEL
-ES-RESO:T-LABEL-CAP 3 T=
+ES-RESO:ES-NAME-CAP 3 T=
 ES-RESO:ES-RES-PUB 4 T=
 s" engine resolution: qualifier and tail fold independently" T-LABEL
-es-reso:T-LABEL-CAP 3 T=
-ES-RESO:t-label-cap 3 T=
-es-reso:t-label-cap 3 T=
+es-reso:ES-NAME-CAP 3 T=
+ES-RESO:es-name-cap 3 T=
+es-reso:es-name-cap 3 T=
 
 package ES-RES-REJECT
 
@@ -696,7 +698,7 @@ public
 
 1 REJECTION:QUIET +!
 s" engine resolution: an accepted source is the control" T-LABEL
-s" : ES-RES-CONTROL ( -- n ) T-LABEL-CAP ;" ES-RES-REJECT:OUTCOME 0 T=
+s" : ES-RES-CONTROL ( -- n ) ES-NAME-CAP ;" ES-RES-REJECT:OUTCOME 0 T=
 s" engine resolution: the control resolved the global row" T-LABEL
 ES-RES-CONTROL 256 T=
 s" engine resolution: a public tail is rejected bare outside" T-LABEL
@@ -709,15 +711,15 @@ s" engine resolution: a private tail is rejected bare outside" T-LABEL
 s" : ES-RES-P3 ( -- n ) ES-RES-PRIV ;" ES-RES-REJECT:CAPTURED ES-RES-REJECT:UNDEFINED T=
 s" error[E-UNDEFINED]" ES-RES-REJECT:HAS  REJECTION:BUFFER$ s" engine-suite.f" 40 s" : ES-RES-P3 ( -- n ) ES-RES-PRIV ;" T-PLACED
 s" engine resolution: an unknown package qualifier is rejected" T-LABEL
-s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:T-LABEL-CAP ;" ES-RES-REJECT:CAPTURED ES-RES-REJECT:UNDEFINED T=
-s" error[E-UNDEFINED]" ES-RES-REJECT:HAS  REJECTION:BUFFER$ s" engine-suite.f" 55 s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:T-LABEL-CAP ;" T-PLACED
+s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:ES-NAME-CAP ;" ES-RES-REJECT:CAPTURED ES-RES-REJECT:UNDEFINED T=
+s" error[E-UNDEFINED]" ES-RES-REJECT:HAS  REJECTION:BUFFER$ s" engine-suite.f" 55 s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:ES-NAME-CAP ;" T-PLACED
 s" engine resolution: a duplicate tail is rejected case-folded" T-LABEL
 -1 REJECTION:QUIET +!  REJECTION:CAPTURE
-s" 9 constant t-label-cap" ES-RES-REJECT:OUTCOME 70 T=
+s" 9 constant es-name-cap" ES-RES-REJECT:OUTCOME 70 T=
 REJECTION:BUFFER$ s" error[E-DUPLICATE-DEFINITION]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF  1 REJECTION:QUIET +!
 s" engine resolution: the global row survived the rejections" T-LABEL
-T-LABEL-CAP 256 T=
+ES-NAME-CAP 256 T=
 s" evaluate: a computed 0 throw is rejected as E-THROW-ZERO" T-LABEL
 s" 5 5 - throw" ES-RES-REJECT:OUTCOME E-THROW-ZERO T=
 variable ES-EVAL-AFTER
@@ -2469,10 +2471,11 @@ s" ES-SWL-PUB" 0 search-wl 0 T=
 s" search-wl: a private tail lives in the private wordlist only" T-LABEL
 s" ES-SWL-PRIV" ES-SWL:PKG-PUB-WID search-wl 0 T=
 s" search-wl: the reference spelling is case-folded" T-LABEL
-s" T-LABEL-CAP" 0 search-wl  s" t-label-cap" 0 search-wl T=
+s" ES-NAME-CAP" 0 search-wl 0 T<>
+s" ES-NAME-CAP" 0 search-wl  s" es-name-cap" 0 search-wl T=
 s" search-wl: a prefix of a live tail is not that tail" T-LABEL
-s" T-LABEL-CA" 0 search-wl 0 T=
-s" T-LABEL-CAPX" 0 search-wl 0 T=
+s" ES-NAME-CA" 0 search-wl 0 T=
+s" ES-NAME-CAPX" 0 search-wl 0 T=
 
 \ Evaluating a source publishes what it defines and nothing else, so a row's
 \ index is still ndict@ in the instant before it.
