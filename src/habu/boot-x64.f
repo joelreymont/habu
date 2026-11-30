@@ -35,8 +35,6 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 \ stores it; no code between writes that register.
 : DELTA-REG ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
 
-: IMM, ( r64 n -- ) >IMM64 ASM-SINK ENC-MOV-RI64 ;
-
 : CELL! ( r64 n -- ) {: r:r64 off:n :}
    r RBASE-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
 
@@ -61,8 +59,8 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 : FAIL, ( label str n -- ) {: at:label t:str rc:n :}
    X64CODE:LBL {: msg:label :}
    at X64CODE:LBL,
-   X64ASM:RDI STDERR IMM,  X64ASM:RSI msg X64CODE:MOVABS,  X64ASM:RDX t STR:LEN IMM,  OS-WRITE,
-   X64ASM:RDI rc IMM,  OS-EXIT,
+   X64ASM:RDI STDERR IMM64,  X64ASM:RSI msg X64CODE:MOVABS,  X64ASM:RDX t STR:LEN IMM64,  OS-WRITE,
+   X64ASM:RDI rc IMM64,  OS-EXIT,
    msg t X64CODE:DATA-AFTER ;
 
 : PUBLISH-FLOOR, ( label -- )
@@ -83,7 +81,7 @@ private
    cp BPTRAMP-CELL CELL!
    RDI cp ASM-SINK ENC-MOV-RR
    RDI RBASE-REG REGION-ALIAS:DELTA-CELL MEM-OFF ASM-SINK ENC-ADD-RM
-   RAX $CCCCCCCCCCCCCCCC IMM,
+   RAX $CCCCCCCCCCCCCCCC IMM64,
    BREAKPOINT:BYTES 0 ?do RAX RDI i MEM-OFF ASM-SINK ENC-MOV-MR CELL +loop
    cp cp BREAKPOINT:BYTES MEM-OFF ASM-SINK ENC-LEA ;
 

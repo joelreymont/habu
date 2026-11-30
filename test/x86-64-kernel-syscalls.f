@@ -10,6 +10,7 @@ require src/lib/test/assert.f
 require test/x86-64-peer-harness.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+require src/os/linux-x86-64/sys.f
 require src/habu/spawn-abi.f
 
 package X64K-SYSCALLS
@@ -42,7 +43,6 @@ O-WRONLY O-CREAT or O-TRUNC or constant O-NEW
 $1A4 constant MODE-644
 $180 constant MODE-600
 $1ED constant MODE-755
-3 constant PROT-RW
 2 constant MAP-PRIVATE
 $10 constant MAP-FIXED
 $1000 constant MAP-ANON

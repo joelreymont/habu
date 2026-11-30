@@ -24,10 +24,6 @@ using X64CODE
 : DSP ( -- r64 )  ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 )  ENGINE-GPR:X64-RBASE >R64 ;
 
-\ mov r32, imm32, which zero-extends: a descriptor, a count or a byte.
-: MOV32, ( r64 n -- ) {: r:r64 v:n :}
-   r R64>N >R32 v >IMM32 ASM-SINK ENC-MOV32-RI32 ;
-
 : PUT-BYTE, ( r64 -- ) {: r:r64 :}
    RSI ASM-SINK ENC-DEC
    r R64>N >R8 RSI MEM-AT ASM-SINK ENC-MOV8-MR ;
@@ -64,7 +60,7 @@ variable LGENIOOUT
    LBL LBL {: dev:label done:label :}
    RDI DATA-REG GENIO-ABI:OUT-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RDI RDI ASM-SINK ENC-TEST-RR  C-NE dev JCC,
-   RDI 1 MOV32,  OS-WRITE,
+   RDI 1 IMM32,  OS-WRITE,
    done JMP,
    dev LBL,
    LGENIOOUT @ >LABEL CALL,
@@ -75,7 +71,7 @@ variable LGENIOOUT
 \ rax rcx rdx.
 : DIGITS, ( -- )
    LBL {: loop:label :}
-   RCX 10 MOV32,
+   RCX 10 IMM32,
    loop LBL,
    RDX ZERO-REG,  RCX ASM-SINK ENC-DIV
    RDX [char] 0 >IMM8 ASM-SINK ENC-ADD-RI8  RDX PUT-BYTE,
@@ -87,7 +83,7 @@ private
 : PRINT-OPEN, ( -- )
    RSP PRINT-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    RSI RSP PRINT-BYTES MEM-OFF ASM-SINK ENC-LEA
-   RCX STR:LF MOV32,  RCX PUT-BYTE, ;
+   RCX STR:LF IMM32,  RCX PUT-BYTE, ;
 
 \ Write the frame from rsi to its top and close it.
 : PRINT-CLOSE, ( -- )
@@ -106,11 +102,11 @@ public
    PRINT-OPEN,
    R8 ZERO-REG,
    RAX RAX ASM-SINK ENC-TEST-RR  C-GE pos JCC,
-   R8 1 MOV32,  RAX ASM-SINK ENC-NEG
+   R8 1 IMM32,  RAX ASM-SINK ENC-NEG
    pos LBL,
    DIGITS,
    R8 R8 ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RCX [char] - MOV32,  RCX PUT-BYTE,
+   RCX [char] - IMM32,  RCX PUT-BYTE,
    done LBL,
    PRINT-CLOSE, ;
 
@@ -123,7 +119,7 @@ public
 : G-EMITC ( -- )
    RSP CELL 2 * >IMM8 ASM-SINK ENC-SUB-RI8
    0 >R8 RSP MEM-AT ASM-SINK ENC-MOV8-MR
-   RSI RSP ASM-SINK ENC-MOV-RR  RDX 1 MOV32,
+   RSI RSP ASM-SINK ENC-MOV-RR  RDX 1 IMM32,
    G-OUT
    RSP CELL 2 * >IMM8 ASM-SINK ENC-ADD-RI8 ;
 

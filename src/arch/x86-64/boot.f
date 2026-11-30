@@ -40,12 +40,12 @@ using X64CODE
    RAX ADDRESS-CELLS:INDEX-CELL CELL!
    \ The lookups' wids, 0 and WL:NAMESPACE at every boot.
    RAX BOOT:GLOBAL-WL-CELL CELL!
-   RAX WL:NAMESPACE IMM,  RAX BOOT:NAMESPACE-WL-CELL CELL!
+   RAX WL:NAMESPACE IMM64,  RAX BOOT:NAMESPACE-WL-CELL CELL!
    DSTACK-REG STACK-ABI:BASE-CELL CELL!
-   RAX STACK-ABI:BOOT-BYTES IMM,  RAX STACK-ABI:CAP-CELL CELL!
+   RAX STACK-ABI:BOOT-BYTES IMM64,  RAX STACK-ABI:CAP-CELL CELL!
    ARGS,
    heap if
-      RAX DATA-START IMM,  RAX BOOT:HEAP-START-CELL CELL!
+      RAX DATA-START IMM64,  RAX BOOT:HEAP-START-CELL CELL!
       RAX RBASE-REG DATA-START MEM-OFF ASM-SINK ENC-LEA  RAX DP-CELL CELL!
    then
    \ Every process starts with no definition open, whatever DATA carried.
@@ -88,15 +88,15 @@ using X64CODE
    s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
-      OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM,
+      OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
       s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
       EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
-   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM,
+   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM64,
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
-      REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM,
+      REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM64,
       s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
       EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
@@ -134,7 +134,7 @@ public
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
+   RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
    false DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
@@ -158,7 +158,7 @@ public
    kernel 0= if
       \ No kernel follows to throw from: FAULT-THROW, has written the record, so
       \ exit as an uncaught memory fault.
-      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM,  OS-EXIT,
+      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM64,  OS-EXIT,
    then
    booted crash rest stub CLOSE, ;
 

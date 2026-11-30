@@ -63,6 +63,12 @@ public
 : CODE ( -- ^u8 ) ASM-SINK VEC:BYTES STR:DATA ;
 : ASM-LEN ( -- n ) ASM-SINK VEC:COUNT ;
 
+\ mov r32, imm32, which zero-extends into the whole register.
+: IMM32, ( r64 n -- ) {: r:r64 v:n :}
+   r R64>N >R32 v >IMM32 ASM-SINK ENC-MOV32-RI32 ;
+\ mov r64, imm64.
+: IMM64, ( r64 n -- ) >IMM64 ASM-SINK ENC-MOV-RI64 ;
+
 private
 
 : REJECT ( str -- ) EXIT-STATUS:ENCODE die ;

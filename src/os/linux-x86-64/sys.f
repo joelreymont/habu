@@ -29,7 +29,9 @@ require src/arch/x86-64/icode.f
 using X64ASM
 using X64CODE
 
+0 constant PROT-NONE
 3 constant PROT-RW                    \ PROT_READ|PROT_WRITE
+5 constant PROT-RX                    \ PROT_READ|PROT_EXEC
 $22 constant MAP-ANON-PRIVATE
 $32 constant MAP-ANON-PRIVATE-FIXED
 $21 constant MAP-ANON-SHARED          \ MAP_SHARED | MAP_ANONYMOUS
@@ -120,7 +122,7 @@ $200 constant AT-REMOVEDIR
 \ (it holds the return rip) and r11 (the saved rflags), so nothing live can be
 \ sitting in either one after the trap.
 : SYS, ( n -- )
-   0 >R32 swap >IMM32 ASM-SINK ENC-MOV32-RI32   \ mov eax, #NR (zero-extends into rax)
+   RAX swap IMM32,                               \ mov eax, #NR (zero-extends into rax)
    ASM-SINK ENC-SYSCALL                          \ syscall
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32        \ mov rcx, -4096
    RCX RAX ASM-SINK ENC-CMP-RR ;                 \ cmp rcx, rax -> CF = error
@@ -151,26 +153,26 @@ $200 constant AT-REMOVEDIR
 
 \ rsi bytes in; rax their fresh read-write address, carry on failure.
 : MAP-ANON, ( -- )
-   RDI ZERO-REG,  RDX R64>N >R32 PROT-RW >IMM32 ASM-SINK ENC-MOV32-RI32
-   R10 R64>N >R32 MAP-ANON-PRIVATE >IMM32 ASM-SINK ENC-MOV32-RI32
+   RDI ZERO-REG,  RDX PROT-RW IMM32,
+   R10 MAP-ANON-PRIVATE IMM32,
    R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
    NR-MMAP SYS, ;
 
 \ n bytes no access may touch; rax their address, carry on failure.
 : MAP-RESERVE, ( n -- ) {: len:n :}
    RDI ZERO-REG,
-   RSI R64>N >R32 len >IMM32 ASM-SINK ENC-MOV32-RI32
-   RDX R64>N >R32 0 >IMM32 ASM-SINK ENC-MOV32-RI32
-   R10 R64>N >R32 MAP-ANON-PRIVATE >IMM32 ASM-SINK ENC-MOV32-RI32
+   RSI len IMM32,
+   RDX 0 IMM32,
+   R10 MAP-ANON-PRIVATE IMM32,
    R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
    NR-MMAP SYS, ;
 
 \ rdi the address in; the n bytes there become read-write; rax the address,
 \ carry on failure.
 : MAP-COMMIT, ( n -- ) {: len:n :}
-   RSI R64>N >R32 len >IMM32 ASM-SINK ENC-MOV32-RI32
-   RDX R64>N >R32 PROT-RW >IMM32 ASM-SINK ENC-MOV32-RI32
-   R10 R64>N >R32 MAP-ANON-PRIVATE-FIXED >IMM32 ASM-SINK ENC-MOV32-RI32
+   RSI len IMM32,
+   RDX PROT-RW IMM32,
+   R10 MAP-ANON-PRIVATE-FIXED IMM32,
    R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
    NR-MMAP SYS, ;
 

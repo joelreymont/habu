@@ -72,7 +72,7 @@ private
 2 constant STDERR
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
-: SHARED-DATA, ( r64 -- ) LINUX-LAYOUT:DATA-VA VA>N >IMM64 ASM-SINK ENC-MOV-RI64 ;
+: SHARED-DATA, ( r64 -- ) LINUX-LAYOUT:DATA-VA VA>N IMM64, ;
 
 : CELL@, ( r64 n -- )
    {: r:r64 off:n :}
@@ -80,11 +80,6 @@ private
 : CELL!, ( r64 n -- )
    {: r:r64 off:n :}
    r DATA-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
-
-\ mov r32, imm32, which zero-extends: every constant here is a small
-\ non-negative count, descriptor, prot or status.
-: IMM32, ( r64 n -- ) {: r:r64 v:n :}
-   r R64>N >R32 v >IMM32 ASM-SINK ENC-MOV32-RI32 ;
 
 : EXIT-GROUP, ( n -- ) {: rc:n :} RDI rc IMM32,  OS-EXIT, ;
 
@@ -295,7 +290,6 @@ private
 $41 constant FOLD-FIRST                \ A
 $5A constant FOLD-LAST                 \ Z
 $20 constant FOLD-BIT
-5 constant PROT-RX                     \ PROT_READ|PROT_EXEC
 
 : DBASE-REG ( -- r64 ) ENGINE-GPR:X64-DBASE >R64 ;
 : NDICT-REG ( -- r64 ) ENGINE-GPR:X64-NDICT >R64 ;
@@ -342,8 +336,6 @@ variable HEAD-ROW-CELL
 : REBUILD-LBL ( -- label ) REBUILD-CELL @ >LABEL ;
 : FULL-LBL ( -- label ) FULL-CELL @ >LABEL ;
 : HEAD-ROW-LBL ( -- label ) HEAD-ROW-CELL @ >LABEL ;
-
-: IMM64, ( r64 n -- ) >IMM64 ASM-SINK ENC-MOV-RI64 ;
 
 : FOLD, ( r64 -- ) {: r:r64 :}
    X64CODE:LBL {: done:label :}
@@ -820,7 +812,7 @@ private
 : QUOTATION-RECORD, ( -- )
    X64CODE:LBL {: plain:label :}
    RAX RAX ASM-SINK ENC-TEST-RR C-NS plain JCC,
-   RDI $7FFFFFFFFFFFFFFF >IMM64 ASM-SINK ENC-MOV-RI64
+   RDI $7FFFFFFFFFFFFFFF IMM64,
    RDI RAX ASM-SINK ENC-AND-RR
    RAX RDI 0 MOV-LOAD,
    plain X64CODE:LBL, ;
@@ -1259,7 +1251,7 @@ private
       R11 ASM-SINK ENC-DEC  C-NE copy JCC,
    RSI POP,  R10 PUSH,  RDI PUSH,  done JMP,
    bad X64CODE:LBL,
-   RAX -6101 >IMM64 ASM-SINK ENC-MOV-RI64
+   RAX -6101 IMM64,
    THROW,
    done X64CODE:LBL, ;
 
@@ -1329,7 +1321,7 @@ private
    R10 ASM-SINK ENC-DIV
    RAX PUSH,  RDI PUSH,  exit-code JMP,
    bad X64CODE:LBL,
-   RAX -6101 >IMM64 ASM-SINK ENC-MOV-RI64
+   RAX -6101 IMM64,
    THROW,
    exit-code X64CODE:LBL, ;
 
