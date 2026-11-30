@@ -280,7 +280,7 @@
 \ that reads only the branches leaves it empty and unread.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
 \ step's scratch in its work arena, a run's unkept branches and an
-\ EXISTS's compile in blocks of the syntax's arena later regions reuse.
+\ EXISTS's records in blocks of the syntax's arena later regions reuse.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f
@@ -583,10 +583,11 @@ STRUCTURE plan DERIVE addr
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
-   \ The statement's copied text; while BRANCHES builds a run's branches
-   \ or EXISTS+ its group in a region, the region's transient texts.
+   \ The statement's text; while BRANCHES builds a run's branches, the run
+   \ region's transient texts.
    FIELD texts ^texts
-   \ AL's: the syntax's arena's; while texts are a region's, the region's.
+   \ AL's: the syntax's arena's; while BRANCHES or EXISTS+ runs in a region,
+   \ the region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ texts outside every region
    \ Blocks a region used, for later regions.
@@ -7390,7 +7391,8 @@ ENUM fold-on unlinked end ;ENUM
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
-\ substitution, compiled in a region that ends once out holds its text.
+\ substitution, its records in a region that ends once out links its
+\ text, which it writes in the statement's texts.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
@@ -7399,23 +7401,24 @@ ENUM fold-on unlinked end ;ENUM
    enclosing NULL-PTR = if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else enclosing SUB-REGION then {: rg:^ :}
-   rg RUN-TEXTS {: ts:^ :}
-   ts NEW-REL {: v:^ :}
+   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
    rg plan PLAN-EXISTS !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
-   plan ts [:
-      plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
-      plan plan TREE call NODE-A@ NULL-PTR CLOSED
-      plan POP-LEVEL
-      outer plan PLAN-OUTER !
-      dup RELATION-EMPTY @ if
-         drop negated if v s" true" +SQL else v s" false" +SQL then
-      else
-         negated if v s" NOT " +SQL then
-         v s" EXISTS (SELECT 1" +SQL
-         plan swap v swap +FROM-WHERE v s" )" +SQL
-      then ;] IN-TEXTS
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
+   plan plan TREE call NODE-A@ NULL-PTR CLOSED
+   plan POP-LEVEL
+   outer plan PLAN-OUTER !
+   dup RELATION-EMPTY @ if
+      drop negated if v s" true" +SQL else v s" false" +SQL then
+   else
+      negated if v s" NOT " +SQL then
+      v s" EXISTS (SELECT 1" +SQL
+      plan swap v swap +FROM-WHERE v s" )" +SQL
+   then
+   al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-EXISTS !
    out v +REL rg END-REGION ;
 
