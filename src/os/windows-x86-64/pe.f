@@ -76,9 +76,11 @@ public
       7 of s" GetCommandLineW" endof
       8 of s" GetEnvironmentStringsW" endof
       9 of s" WideCharToMultiByte" endof
+      10 of s" LoadLibraryW" endof
+      11 of s" GetProcAddress" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-10 constant IMPORTS
+12 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
