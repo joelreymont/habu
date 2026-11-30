@@ -16694,10 +16694,15 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
    pkg vis UNSEEN-MARK$ CHECKER-PKG-SYM? 0 <> IF RES-TRUE EXIT THEN
    pkg vis s UNSEEN-NAME$ CHECKER-PKG-SYM? 0 <> ;
 
-\ Every wordlist CHECKER-FIND-ACTIVE-SYM walks for a token.
+\ Every wordlist CHECKER-FIND-ACTIVE-SYM walks for a token: a qualified name's
+\ package's public one alone, once the check knows the package; one it does not
+\ know may be the run's, so the name walks as a bare one does.
 : UNSEEN-COVERS? ( str -- bool ) {: s:str :}
    s CHECKER-QUALIFIED? IF
       CHECKER-QPKG$ SYM-PUBLIC CHECKER-QTAIL$ UNSEEN-IN? IF RES-TRUE EXIT THEN
+      CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE NULL-PTR = 0= IF
+         RES-FALSE EXIT
+      THEN
    THEN
    CHECKER-QBAD-TOK @ IF RES-FALSE EXIT THEN
    CHECKER-PKG-CONTEXT {: pkg:str mode:n :}

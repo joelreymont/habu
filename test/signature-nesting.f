@@ -498,7 +498,11 @@ public
    s" a covered name after a pinned mismatch keeps the mismatch" T-LABEL
    SRC-RESET  s" SN-MISMATCH ( -- ) 1 IF THEN MADE" S+
    S\" \"code\":\"E-MISMATCH\"" S\" \"token\":\"IF\""
-   S\" \"expected\":\"bool\",\"found\":\"n\"" VERDICT-REJECTED PACKET-HAS ;
+   S\" \"expected\":\"bool\",\"found\":\"n\"" VERDICT-REJECTED PACKET-HAS
+   s" the mark does not cover another package's qualified name" T-LABEL
+   SRC-RESET  s" SN-QUAL-UNSEEN ( -- ) SIGNATURE-NESTING:MADE" S+
+   S\" \"code\":\"E-UNDEFINED\"" S\" \"token\":\"SIGNATURE-NESTING:MADE\""
+   S\" \"message\":\"cannot find word `SIGNATURE-NESTING:MADE`\"" VERDICT-REJECTED PACKET-HAS ;
 
 : REPORT ( -- )
    JSON-WAS @ REJECTION:JSON !
