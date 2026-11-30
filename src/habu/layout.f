@@ -1020,9 +1020,8 @@ public
 6 constant IO-CELLS
 256 constant STAT-BYTES
 1 constant PROBE-BYTES
-PATH-CAP 1 + constant PATHZ-BYTES
 64 constant TEXT-BYTES
-IO-CELLS cells STAT-BYTES + PROBE-BYTES + PATHZ-BYTES + TEXT-BYTES + constant MEMBER-BYTES
+IO-CELLS cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + constant MEMBER-BYTES
 MEMBER-BYTES 7 + 8 / 8 * constant BYTES     \ the band base is a cell boundary
 STRING-ABI:END constant START
 START BYTES + constant END
@@ -1034,8 +1033,7 @@ RD-OFF 8 + constant OFF-OFF
 OFF-OFF 8 + constant WR-OFF
 WR-OFF 8 + constant STAT-OFF
 STAT-OFF STAT-BYTES + constant PROBE-OFF
-PROBE-OFF PROBE-BYTES + constant PATHZ-OFF
-PATHZ-OFF PATHZ-BYTES + constant TEXT-OFF
+PROBE-OFF PROBE-BYTES + constant TEXT-OFF
 
 \ Fields of the buffer the stat64 and lstat64 primitives fill.
 4 constant STAT-MODE-OFF                \ 16 bits
@@ -1066,20 +1064,19 @@ HIDE-OFF 8 + constant TEXT-A-OFF
 TEXT-A-OFF 8 + constant TEXT-U-OFF
 ;package
 
-\ FS-MUT-ABI, src/lib/fs-mutate.f's per-call path scratch, is the last band: the
-\ bands' cells precede the path slots, so each stays inside a scaled load's reach.
-package FS-MUT-ABI
+\ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so
+\ no DATA offset grows with PATH-CAP. Offsets are from the block's base.
+package FS-PATH-ABI
 public
+PATH-CAP 1 + constant PATHZ-BYTES
 PATH-CAP 1 + constant PATHZ2-BYTES
 PATH-CAP constant ATOMIC-BYTES
 PATH-CAP constant TMP-BYTES
-PATHZ2-BYTES ATOMIC-BYTES + TMP-BYTES + constant MEMBER-BYTES
-MEMBER-BYTES 7 + 8 / 8 * constant BYTES     \ the band base is a cell boundary
-REASON-ABI:END constant START
-START BYTES + constant END
-START constant PATHZ2-OFF
+0 constant PATHZ-OFF
+PATHZ-OFF PATHZ-BYTES + constant PATHZ2-OFF
 PATHZ2-OFF PATHZ2-BYTES + constant ATOMIC-OFF
 ATOMIC-OFF ATOMIC-BYTES + constant TMP-OFF
+TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a cell
 ;package
 
 \ A `defer NAME ( E )` in src/core/checker.f before the checker defines

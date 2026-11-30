@@ -1,9 +1,10 @@
 \ fs.f - checked filesystem helpers. An E-FS-OPEN FS throws carries a
 \ REASON:TEXT$: what it could not open or make, with the host's reason, or the
 \ rule that rejected the open.
-\ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, PATHZ-BUF,
-\ STAT-BUF, the read probe and ERRNO$'s text are the FS-ABI band of the
-\ per-task DATA region. Every data buffer an FS word takes is CALLER-OWNED.
+\ STORAGE CLASS. TASK-LOCAL: the per-call slots, the FS cause, STAT-BUF, the
+\ read probe and ERRNO$'s text are the FS-ABI band of the per-task DATA region;
+\ the path slots, PATHZ-BUF among them, are the PATHS block. Every data buffer
+\ an FS word takes is CALLER-OWNED.
 \ Each walk maps a context of its own for one call and releases it on return
 \ or throw. WALK-FILES-IF visits regular files depth-first, in the order the
 \ directory stream returns (a caller that needs lexical order sorts). Its allow
@@ -144,12 +145,11 @@ public
 
 private
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
-\ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP,
-\ PATHZ-CAP or TEXT-CAP, so BAND-AGREE checks those widths once at load.
+\ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
+\ TEXT-CAP, so BAND-AGREE checks those widths once at load.
 : BAND-AGREE ( -- )
    STAT-CAP FS-ABI:STAT-BYTES <> if E-FS-BAND throw then
    READ-PROBE-CAP FS-ABI:PROBE-BYTES <> if E-FS-BAND throw then
-   PATHZ-CAP FS-ABI:PATHZ-BYTES <> if E-FS-BAND throw then
    TEXT-CAP FS-ABI:TEXT-BYTES <> if E-FS-BAND throw then ;
 BAND-AGREE
 
@@ -174,8 +174,15 @@ BAND-AGREE
 : READ-PROBE ( -- ^u8 )
    data-base FS-ABI:PROBE-OFF + BYTE-VIEW ;
 
+create MAIN-PATHS FS-PATH-ABI:BYTES SCRATCH-ALLOT
+\ The running task's FS-PATH-ABI block, at REJECTION:BLOCK-BYTES into its user
+\ area; the main thread, and a target without tasks, has MAIN-PATHS.
+: PATHS ( -- ^u8 )
+   data-base USER-BAND:AREA-OFF + 0 ptr-field @
+   dup NULL-PTR = if drop MAIN-PATHS else REJECTION:BLOCK-BYTES + then ;
+
 : PATHZ-BUF ( -- SPAN:span<u8> )
-   data-base FS-ABI:PATHZ-OFF + BYTE-VIEW PATHZ-CAP SPAN:MAKE ;
+   PATHS FS-PATH-ABI:PATHZ-OFF + FS-PATH-ABI:PATHZ-BYTES SPAN:MAKE ;
 
 \ THE HANDLE is WALK-HANDLE-CELLS cells and does not move for the whole call:
 \   FRAMES  cell 0   the frames mapping, a ptr-field cell, the one raw storage

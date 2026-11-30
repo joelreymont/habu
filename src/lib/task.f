@@ -149,8 +149,8 @@ TASK-ABI:HALT-REQ constant TASK-HALT-REQ
 
 TASK-ABI:TCB-BYTES constant TASK-TCB-BYTES
 
-\ The user area's first REJECTION:BLOCK-BYTES are REJECTION's block.
-variable TASK-USER-NEXT  REJECTION:BLOCK-BYTES TASK-USER-NEXT !
+\ The user area starts with REJECTION's block, then FS's path block.
+variable TASK-USER-NEXT  REJECTION:BLOCK-BYTES FS-PATH-ABI:BYTES + TASK-USER-NEXT !
 
 \ The band is this file's run of each region's header, with no engine cell.
 USER-BAND:START constant TASK-USER-BASE

@@ -56,28 +56,17 @@ SCRATCH-VARIABLE CLEANUP-CAP
 SCRATCH-VARIABLE CLEANUP-N
 variable CLEANUP-LOCK
 
-\ The staged paths are task-local, in the FS-MUT-ABI band of the per-task DATA
-\ region (`data-base` is the running task's): the path FS:MKTEMP-DIR-IN or
+\ The staged paths are task-local, in PATHS: the path FS:MKTEMP-DIR-IN or
 \ FS:MKTEMP answers stays this task's until it calls either again, and a new
 \ task's paths start empty.
-\
-\ layout.f is loaded before this file and cannot see PATHZ-CAP or
-\ PATH-CAP, so the band states those widths and this executes the agreement
-\ once at load.
-: SCRATCH-BAND-AGREE ( -- )
-   PATHZ-CAP FS-MUT-ABI:PATHZ2-BYTES <> if E-FS-BAND throw then
-   PATH-CAP FS-MUT-ABI:ATOMIC-BYTES <> if E-FS-BAND throw then
-   PATH-CAP FS-MUT-ABI:TMP-BYTES <> if E-FS-BAND throw then ;
-SCRATCH-BAND-AGREE
-
 : PATHZ2-BUF ( -- SPAN:span<u8> )
-   data-base FS-MUT-ABI:PATHZ2-OFF + BYTE-VIEW PATHZ-CAP SPAN:MAKE ;
+   PATHS FS-PATH-ABI:PATHZ2-OFF + FS-PATH-ABI:PATHZ2-BYTES SPAN:MAKE ;
 
 : ATOMIC-PATH ( -- SPAN:span<u8> )
-   data-base FS-MUT-ABI:ATOMIC-OFF + BYTE-VIEW PATH-CAP SPAN:MAKE ;
+   PATHS FS-PATH-ABI:ATOMIC-OFF + FS-PATH-ABI:ATOMIC-BYTES SPAN:MAKE ;
 
 : TMP-PATH-BUF ( -- SPAN:span<u8> )
-   data-base FS-MUT-ABI:TMP-OFF + BYTE-VIEW PATH-CAP SPAN:MAKE ;
+   PATHS FS-PATH-ABI:TMP-OFF + FS-PATH-ABI:TMP-BYTES SPAN:MAKE ;
 
 : >PATHZ2 ( str -- ^u8 )
    PATHZ2-BUF PATHZ-INTO ;

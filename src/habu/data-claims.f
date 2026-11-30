@@ -184,7 +184,6 @@ create TAB
    STACK-ABI:LOOP-BASE-CELL           1 cells                 CLAIM STACK-ABI-LOOP-BASE
    USER-BAND:START                    USER-BAND:END USER-BAND:START -  CLAIM USER-BAND
    MEM-ABI:START                      MEM-ABI:BYTES           CLAIM MEM-ABI
-   FS-MUT-ABI:START                   FS-MUT-ABI:BYTES        CLAIM FS-MUT-ABI
    FS-ABI:START                       FS-ABI:BYTES            CLAIM FS-ABI
    REASON-ABI:START                   REASON-ABI:BYTES        CLAIM REASON-ABI
    FMT-ABI:START                      FMT-ABI:BYTES           CLAIM FMT-ABI
