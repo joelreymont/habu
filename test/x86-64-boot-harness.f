@@ -8,6 +8,7 @@ require src/os/linux-x86-64/kernel.f
 require src/arch/x86-64/boot.f
 require src/arch/x86-64/rt.f
 require src/habu/kernel-x64.f
+require src/arch/x86-64/kernel.f
 require src/lib/vector.f
 require test/x86-64-peer-harness.f
 require src/habu/primitive-registry.f

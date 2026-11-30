@@ -3,6 +3,7 @@
 require src/habu/kernel-format.f
 require src/habu/primitive-registry.f
 require src/habu/kernel-x64.f
+require src/arch/x86-64/kernel.f
 require src/arch/x86-64/boot.f
 require src/os/linux/elf.f
 require src/lib/vector.f
