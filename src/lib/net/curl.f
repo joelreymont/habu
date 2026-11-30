@@ -30,8 +30,8 @@
 \ its header block to 18.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT-US, RESPONSE-STATUS, HTTP-VERSION,
-\ RECEIVED and FIRST-BYTE-US read what libcurl kept of an idle handle's last
-\ transfer, a failed one included.
+\ RECEIVED and FIRST-BYTE-US read an idle handle's last transfer, a failed one
+\ included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls the vector's allocator, so each whole-body record holds a window: open,
@@ -182,8 +182,11 @@ OPT-LONG 213 + constant OPT-KEEPALIVE     \ CURLOPT_TCP_KEEPALIVE
 OPT-LONG 214 + constant OPT-KEEP-IDLE     \ CURLOPT_TCP_KEEPIDLE
 OPT-LONG 215 + constant OPT-KEEP-INTERVAL \ CURLOPT_TCP_KEEPINTVL
 OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
+OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
 OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
+OPT-FUNCTION 312 + constant OPT-PREREQ    \ CURLOPT_PREREQFUNCTION, libcurl 7.80.0
+OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
@@ -419,7 +422,8 @@ CAST: >BYTES ( n -- ^u8 )
 24 constant S.VALID
 32 constant S.ENDED
 40 constant S.REFUSED
-6 constant STATE-CELLS
+48 constant S.CONNECTION
+7 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -458,6 +462,22 @@ CAST: >BYTES ( n -- ^u8 )
    valid state S.VALID STATE-FIELD LE:U64! ;
 
 : STATE-REFUSED! ( n n -- ) S.REFUSED STATE-FIELD LE:U64! ;
+: STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
+: STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
+
+: CONNECTION-READ ( n -- ) {: easy:n :}
+   INFO-CELL CELL-CLEAR
+   easy INFO-CONNECTION INFO-CELL GETINFO-CELL
+   CURLE-OK = if INFO-CELL LE:U64@ else -1 then
+   easy STATE-GET STATE-CONNECTION! ;
+
+
+\ What a transfer about to start keeps of the handle's last one: nothing.
+: STATE-BEGIN ( n -- ) {: state:n :}
+   state STATE-CLEAR-RESPONSE
+   0 state S.ENDED STATE-FIELD LE:U64!
+   0 state STATE-REFUSED!
+   -1 state STATE-CONNECTION! ;
 
 
 \ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected;
@@ -646,13 +666,14 @@ $10 constant ADDRESS-BYTES                \ a struct sockaddr; getsockname cuts 
    fd FFI:ERRNO s" setsockopt" SOCKET-FAILED ;
 
 
-\ int sockopt(void *data, curl_socket_t fd, curlsocktype purpose) on each
-\ socket libcurl makes; CURL_SOCKOPT_ERROR, a throw's answer too, fails it.
+\ int sockopt(void *easy, curl_socket_t fd, curlsocktype) on
+\ each socket libcurl makes; CURL_SOCKOPT_ERROR fails it.
 CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
 
-\ A TCP connection closes once sent data waits DEAD-SECONDS for its ACK, or on
-\ Linux unsent data as long behind a zero window; a UDP or Unix socket has none.
-: SOCKET-LIMIT ( n n n -- n ) drop nip {: fd:n :}
+\ Keeps the connection's id, a failed one's too. TCP ends once
+\ data waits DEAD-SECONDS unacked or, on Linux, unsent.
+: SOCKET-LIMIT ( n n n -- n ) drop {: easy:n fd:n :}
+   easy CONNECTION-READ
    ADDRESS-BYTES ADDRESS-LEN LE:U32!
    fd ADDRESS-BUF ADDRESS-LEN NAME-GET 0<> if
       fd FFI:ERRNO s" getsockname" SOCKET-FAILED exit
@@ -675,10 +696,25 @@ CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
    dup CURLE-OK <> if exit then drop
    easy OPT-KEEP-INTERVAL DEAD-SECONDS SETOPT-NUM ;
 
-\ libcurl calls SOCKET-SETUP on whichever task drives the handle.
-: LIMIT-SINK ( n -- n ) {: easy:n :}
-   SOCKET-SETUP TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
-   easy OPT-SOCKOPT entry SETOPT-NUM ;
+\ libcurl calls cb on whichever task drives the handle.
+: CB-SINK ( n FFI-CB:callback n n -- n )
+   {: easy:n cb opt:n data-opt:n :}
+   cb TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
+   easy opt entry SETOPT-NUM
+   [: easy data-opt easy SETOPT-NUM ;] OK-THEN ;
+
+
+\ int prereq(void *easy, char *, char *, int, int) as each
+\ request goes out on its connection; 0 lets it go.
+CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
+
+\ libcurl names an ended transfer's connection only once no
+\ other uses it, so the id is read while this one holds it.
+: CONNECTION-KEEP ( n n n n n -- n )
+   2drop 2drop {: easy:n :}
+   easy CONNECTION-READ
+   0 ;
+' CONNECTION-KEEP PREREQ-BODY !
 
 
 \ libcurl must not reach for signals inside a tasked engine. A stall ends only
@@ -686,8 +722,11 @@ CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy KEEPALIVE dup CURLE-OK <> if exit then drop
-   easy LIMIT-SINK dup CURLE-OK <> if exit then drop
+   easy SOCKET-SETUP OPT-SOCKOPT OPT-SOCKOPT-DATA CB-SINK
+   dup CURLE-OK <> if exit then drop
    easy HEADER-SINK dup CURLE-OK <> if exit then drop
+   easy PREREQ OPT-PREREQ OPT-PREREQ-DATA CB-SINK
+   dup CURLE-OK <> if exit then drop
    easy SCHEMES ;
 
 public
@@ -705,6 +744,7 @@ public
       drop easy EASY-CLEANUP CURLE-OUT-OF-MEMORY >CODE CURL-INIT--RESULT:FAILED exit
    then
    {: state:n :}
+   -1 state STATE-CONNECTION!
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
       state RELEASE easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
    then drop
@@ -2199,9 +2239,7 @@ private
    TASK:SELF dup FFI:>CELL 0<> if ['] OWNER-END swap TASK:AT-EXIT else drop then
    easy START-CLAIM {: idx:n :}
    easy STATE-GET {: state:n :}
-   state STATE-CLEAR-RESPONSE
-   0 state S.ENDED STATE-FIELD LE:U64!
-   0 state STATE-REFUSED!
+   state STATE-BEGIN
    idx easy mode REC-FILL
    state idx REC R.PRIVATE !
    idx REC-HBUF-CELL idx REC-HLEN-CELL STREAM-OPEN dup 0= if
@@ -2477,9 +2515,13 @@ public
 \ past.
 : RETRY-AFTER ( handle -- n ) INFO-RETRY IDLE-INFO 0 max ;
 
-\ The id of the connection an idle handle's last transfer used, below 0 for
-\ none; a RESET keeps it and clears what the other words read.
-: CONNECTION-ID ( handle -- n ) INFO-CONNECTION IDLE-INFO ;
+\ The id of the connection an idle handle's last transfer last
+\ tried or used, below 0 for none; RESET keeps it.
+: CONNECTION-ID ( handle -- n )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET STATE-CONNECTION@ ;
 
 \ The connections an idle handle's last transfer opened, 0 when it reused one
 \ or connected none.
@@ -2542,10 +2584,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    limit LEN>N 0 AT-LEAST
    easy HANDLE-BUSY? if E-STATE throw then
-   easy STATE-GET {: state:n :}
-   state STATE-CLEAR-RESPONSE
-   0 state S.ENDED STATE-FIELD LE:U64!
-   0 state STATE-REFUSED!
+   easy STATE-GET STATE-BEGIN
    REC-BYTES MEM:BYTES-ALLOC-LEN
    [: drop CELL-VIEW easy limit LEN>N v PERFORM-IN ;] MEM:WITH-BYTES ;
 

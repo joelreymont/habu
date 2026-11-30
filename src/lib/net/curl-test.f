@@ -232,6 +232,9 @@ variable STREAM-ACK                     \ the peer may finish only after NEXT de
 variable STREAM-DONE
 variable STREAM-READ
 variable TWO-TOOK                       \ CASE-STREAM-TWO's pass took an answer
+variable H2-PAIR                        \ the next HTTP/2 peer answers two streams
+variable H2-SEEN                        \ the paired peer read its first stream
+variable H2-PAIRED                      \ ... and its second, on the same connection
 2 TYPED-BUFFER TWO-READ n               \ body bytes each stream delivered
 2 TYPED-BUFFER TWO-END n                \ 1 once that stream answered its end
 variable LAST-STATUS
@@ -708,19 +711,25 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    true ;
 
 
-\ The stream of the request's HEADERS frame (type 1). REQ-READ took the
-\ preface's first 18 bytes as a head whose method is PRI; its last 6 follow.
-: H2-STREAM ( TCP4:connection -- n bool ) {: conn:TCP4:connection :}
-   HEAD-U @ {: at:n :}
-   conn at 6 + REQ-HOLDS? 0= if 0 false exit then
-   REQ-BUF at + 6 >str S\" SM\r\n\r\n" STR:=
-   0= if 0 false exit then
-   at 6 +
+\ The stream of the first HEADERS frame (type 1) from `at`, and the offset
+\ past it.
+: H2-HEADERS ( TCP4:connection n -- n n bool ) {: conn:TCP4:connection at:n :}
+   at
    begin
-      conn swap H2-FRAME 0= if 2drop drop 0 false exit then
-      swap 1 = if drop true exit then
+      conn swap H2-FRAME 0= if 2drop drop 0 0 false exit then
+      swap 1 = if true exit then
       nip
    again ;
+
+
+\ The request's HEADERS stream and the offset past it. REQ-READ took the
+\ preface's first 18 bytes as a head whose method is PRI; its last 6 follow.
+: H2-STREAM ( TCP4:connection -- n n bool ) {: conn:TCP4:connection :}
+   HEAD-U @ {: at:n :}
+   conn at 6 + REQ-HOLDS? 0= if 0 0 false exit then
+   REQ-BUF at + 6 >str S\" SM\r\n\r\n" STR:=
+   0= if 0 0 false exit then
+   conn at 6 + H2-HEADERS ;
 
 
 : RES-BE+ ( n n -- ) {: value:n u:n :}
@@ -731,19 +740,49 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    len 3 RES-BE+ type RES-C+ flags RES-C+ stream 4 RES-BE+ ;
 
 
-\ HELLO$ over cleartext HTTP/2 to a client with prior knowledge, for the HTTP/2
-\ limit cases.
-: SERVE-H2 ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   conn H2-STREAM 0= if drop conn TCP4:CLOSE PEER-STATUS exit then
-   {: stream:n :}
-   RES-RESET
+: H2-SETTINGS+ ( -- )
    0 4 0 0 H2-HEAD+                              \ SETTINGS
-   0 4 1 0 H2-HEAD+                              \ SETTINGS with ACK
+   0 4 1 0 H2-HEAD+ ;                            \ SETTINGS with ACK
+
+
+: H2-HELLO+ ( n -- ) {: stream:n :}
    1 1 4 stream H2-HEAD+ $88 RES-C+              \ HEADERS: :status 200, HPACK index 8
-   HELLO$ STR:LEN 0 1 stream H2-HEAD+ HELLO$ RES+    \ DATA with END_STREAM
-   \ GOAWAY, no error, as Connection: close: without it the loop's next transfer
-   \ reuses this connection, which the server drains and closes unanswered.
-   8 7 0 0 H2-HEAD+ stream 4 RES-BE+ 0 4 RES-BE+
+   HELLO$ STR:LEN 0 1 stream H2-HEAD+ HELLO$ RES+ ;  \ DATA with END_STREAM
+
+
+\ GOAWAY, no error, as Connection: close: without it the loop's next transfer
+\ reuses this connection, which the server drains and closes unanswered.
+: H2-GOAWAY+ ( n -- ) {: last:n :}
+   8 7 0 0 H2-HEAD+ last 4 RES-BE+ 0 4 RES-BE+ ;
+
+
+\ Stream one's answer waits for a second stream's HEADERS on this connection,
+\ so the client holds both streams on it at once.
+: SERVE-H2-PAIR ( TCP4:connection n n -- )
+   {: conn:TCP4:connection stream:n end:n :}
+   RES-RESET H2-SETTINGS+
+   conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
+   1 H2-SEEN atomic!
+   conn end H2-HEADERS 0= if
+      2drop 1 SERVER-BAD +! conn TCP4:CLOSE PEER-STATUS exit
+   then
+   drop {: second:n :}
+   1 H2-PAIRED atomic!
+   RES-RESET
+   stream H2-HELLO+ second H2-HELLO+ second H2-GOAWAY+
+   conn SEND-RESPONSE ;
+
+
+\ HELLO$ over cleartext HTTP/2 to a client with prior knowledge, for the HTTP/2
+\ limit cases; under H2-PAIR, for two streams on one connection.
+: SERVE-H2 ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn H2-STREAM 0= if 2drop conn TCP4:CLOSE PEER-STATUS exit then
+   {: stream:n end:n :}
+   H2-PAIR atomic@ 0<> if
+      0 H2-PAIR atomic!
+      conn stream end SERVE-H2-PAIR exit
+   then
+   RES-RESET H2-SETTINGS+ stream H2-HELLO+ stream H2-GOAWAY+
    conn SEND-RESPONSE ;
 
 
@@ -1931,12 +1970,18 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject CURL:CLEANUP ;
 
 
-: TEST-REJECTED ( -- )
+: CLOSED-HANDLE ( -- CURL:handle )
    s" a free loopback port is found and closed again" T-LABEL
    CLOSED-LISTENER CLOSED-PORT LISTEN-LOOPBACK TTRUE
-   CLOSED-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER SERVER-STATUS
+   CLOSED-LISTENER @ TCP4:>LISTENER
+   TCP4:CLOSE-LISTENER SERVER-STATUS
    OPEN-HANDLE {: subject:CURL:handle :}
    subject CLOSED-PORT @ PATH-HELLO$ URL-AT CURL:URL! EXPECT-OK
+   subject ;
+
+
+: TEST-REJECTED ( -- )
+   CLOSED-HANDLE {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" a port nobody listens on fails as CURLE_COULDNT_CONNECT, lost, not local" T-LABEL
@@ -3809,6 +3854,42 @@ TIGHT-FILL
    [: VEC-REJECTED ;] VEC-CASE ;
 
 
+: H2-READY ( -- CURL:handle )
+   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
+   subject CURL-TEST:H2-PRIOR EXPECT-OK
+   subject ;
+
+
+\ The peer answers neither stream until both are open on its one connection,
+\ so the transfer that ends first ends while the other still uses it.
+: H2-SHARED ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v BODY-CAP VEC:RESERVE
+   0 H2-SEEN atomic! 0 H2-PAIRED atomic! 1 H2-PAIR atomic!
+   H2-READY {: one:CURL:handle :}
+   one BODY-CAP >LEN BODY CURL:START EXPECT-OK
+   [: H2-SEEN atomic@ 0<> ;] TEST-WAIT:POLL
+   H2-READY {: two:CURL:handle :}
+   two BODY-CAP >LEN v CURL:START EXPECT-OK
+   [: H2-PAIRED atomic@ 0<> ;] TEST-WAIT:POLL
+   one AWAIT-ONE
+   s" two transfers on one HTTP/2 connection both answer" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   BODY$ HELLO$ T$=
+   two AWAIT-ONE
+   LAST-KIND @ KIND-RESPONSE T=
+   v VEC:BYTES HELLO$ T$=
+   s" both name the HTTP/2 connection they shared" T-LABEL
+   one CURL:CONNECTION-ID {: id:n :}
+   id 0 >= TTRUE
+   two CURL:CONNECTION-ID id T=
+   one CURL:CLEANUP
+   two CURL:CLEANUP ;
+
+
+: CASE-H2-SHARED ( -- )
+   [: H2-SHARED ;] VEC-CASE ;
+
+
 \ The loop maps the check's refusal as PERFORM does; nobody listens on the
 \ closed port, so a connection the check let through fails as 7.
 : CASE-PUBLIC-ONLY ( -- )
@@ -3849,6 +3930,7 @@ TIGHT-FILL
    CASE-STREAM-HINT-CUT
    CASE-STREAM-BOUNDED
    CASE-STREAM-TWO
+   CASE-H2-SHARED
    CASE-HEADER-REUSE
    CASE-HEADER-INDEPENDENT
    CASE-MANY
@@ -3886,7 +3968,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   136 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   137 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -3973,6 +4055,38 @@ TIGHT-FILL
    [: [: CURL:LOOP-STOP ;] CURL:WITH-LOOP ;] CURL:E-STATE TTHROWSQ ;
 
 
+: TRIED-ID ( CURL:handle -- ) {: subject:CURL:handle :}
+   LAST-CODE @ 7 T=
+   subject CURL:CONNECTION-ID 0 >= TTRUE ;
+
+
+\ PERFORM, a loop and a restarted loop each number connections
+\ from 0, so each step's id may equal the step's before.
+: CLOSED-IDS ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" a PERFORM to a closed port names the connection it tried" T-LABEL
+   subject TRIED-ID
+   subject BODY-CAP >LEN MULTI-FETCH
+   s" a START after it on the same handle names its own" T-LABEL
+   subject TRIED-ID
+   CURL:LOOP-STOP
+   CURL:LOOP-START
+   subject BODY-CAP >LEN MULTI-FETCH
+   s" a START on a restarted loop names its own" T-LABEL
+   subject TRIED-ID
+   subject s" http://[" CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" a PERFORM that opens no socket names no connection" T-LABEL
+   LAST-CODE @ 3 T=
+   subject CURL:CONNECTION-ID 0 < TTRUE ;
+
+
+: TEST-CLOSED-ID ( -- )
+   CLOSED-HANDLE {: subject:CURL:handle :}
+   subject [: CLOSED-IDS ;] CURL:WITH-LOOP
+   subject CURL:CLEANUP ;
+
+
 : OPT-IN ( -- )
    NET-TESTS? 0= if exit then
    TEST-HTTPS ;
@@ -4041,6 +4155,7 @@ public
    TEST-MULTI
    TEST-PIPE-REJECTED
    TEST-WITH-LOOP
+   TEST-CLOSED-ID
    OPT-IN
    TEARDOWN
    TEST-SERVER
