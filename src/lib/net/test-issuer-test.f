@@ -411,7 +411,7 @@ PAST-CAP BUFFER: OVERSIZE
    ASK 400 s" invalid_request" REJECTED
    s" app" LATER ASSERT UNSCOPED ASK 400 s" invalid_request" REJECTED
    s" a scope that is not UTF-8 is invalid_request" T-LABEL
-   APP s" &grant_type=client_credentials&scope=%FF%FE" FORM+
+   APP s" &grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default%20%FF" FORM+
    ASK 400 s" invalid_request" REJECTED ;
 
 : OBO ( -- )
@@ -419,6 +419,12 @@ PAST-CAP BUFFER: OVERSIZE
    s" app" LATER ASSERT ON-BEHALF ASK s" api://down" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-1" T$=
    CLAIMS$ s" tid" MEMBER$ s" tenant-1" T$=
+   s" On-Behalf-Of for /.default grants access_as_user to the client that sent its secret" T-LABEL
+   CLAIMS$ s" scp" MEMBER$ s" access_as_user" T$=
+   CLAIMS$ s" azpacr" MEMBER$ s" 1" T$=
+   s" On-Behalf-Of for a named scope grants it on the scope's resource" T-LABEL
+   UNSCOPED s" &scope=api%3A%2F%2Fdown%2Fread" FORM+ ASK s" api://down" ANSWERED
+   CLAIMS$ s" scp" MEMBER$ s" read" T$=
    s" an assertion with a changed signature is invalid_grant" T-LABEL
    s" app" LATER ASSERT FLIP ON-BEHALF ASK 400 s" invalid_grant" REJECTED
    s" an assertion for another audience is invalid_grant" T-LABEL
@@ -505,6 +511,7 @@ PAST-CAP BUFFER: OVERSIZE
    BACK VERIFIER REDEEM s" api://up" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-7" T$=
    CLAIMS$ s" tid" MEMBER$ s" test-tenant" T$=
+   CLAIMS$ s" scp" MEMBER$ s" read" T$=
    BODY$ s" refresh_token" MEMBER$ STR:LEN 0 > TTRUE
    s" id_token" ISSUED-AS VERIFIES
    CLAIMS$ s" iss" MEMBER$ s" " URL T$=
@@ -846,8 +853,10 @@ HINT-LEN BUFFER: HINT
    ENDPOINT$ s" cli" s" " BEARER:CLIENT!
    s" REFRESH from a public client is admitted with the refresh token's oid, for expires_in" T-LABEL
    s" cli" LATER ASSERT
-   UP ASSERTION$ GOT BEARER:REFRESH ISSUED-S T= {: r:str :}
-   s" oid" CLAIM 200 T= BODY$ s" user-1" T$=
+   UP ASSERTION$ GOT BEARER:REFRESH ISSUED-S T= {: a:str r:str :}
+   a s" oid" CLAIM 200 T= BODY$ s" user-1" T$=
+   s" a public client's refreshed token has azpacr 0" T-LABEL
+   a s" azpacr" CLAIM 200 T= BODY$ s" 0" T$=
    s" its new refresh token refreshes again" T-LABEL
    r ASSERTION$ T$<>
    r ASSERTION COPY ASSERTION-U !

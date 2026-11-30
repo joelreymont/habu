@@ -4,6 +4,11 @@
 \ credentials, On-Behalf-Of, the authorization code grant and the refresh
 \ grant, and signs RS256 with JWS-FIXTURE's key under kid "test-issuer".
 \ Issued tokens carry tid "test-tenant" for client credentials and codes.
+\ An access token's aud is the resource its scope names, and its azpacr is
+\ "0" for a public client, "1" for one that sent its secret. A person's access
+\ token carries scp: the text after the last `/` of each scope that is not
+\ OpenID Connect's, in order, .default left out; a list naming none grants
+\ access_as_user, the one permission each resource here exposes.
 \ /authorize signs the person in at once as the login_hint's oid (a fixed one
 \ without it; "denied" declines) and redirects with a code, a JWS the issuer
 \ signed whose use is "code", which holds the request's redirect URI, PKCE
@@ -248,13 +253,41 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
    GRANT-TYPE s" urn:ietf:params:oauth:grant-type:jwt-bearer" FIELD=
    TOKEN-USE s" on_behalf_of" FIELD= and ;
 
-\ The scope without a trailing /.default, as Entra names the audience.
-: AUDIENCE$ ( -- str )
-   SCOPE FIELD$ drop {: s:str :}
-   s s" /.default" STR:ENDS-WITH? if
-      s STR:DATA s STR:LEN 9 - >str exit
-   then
-   s ;
+\ A scope OpenID Connect defines, which names no resource.
+: OIDC? ( str -- bool )
+   {: s:str :}
+   s s" openid" STR:= s s" offline_access" STR:= or
+   s s" profile" STR:= or s s" email" STR:= or ;
+
+\ The text before the last `/`, else the whole text.
+: STEM ( str -- str )
+   {: s:str :}
+   s STR:LEN begin dup 0 > while
+      1-
+      dup s STR:DATA + c@ [char] / = if s STR:DATA swap >str exit then
+   repeat drop s ;
+
+\ The text after the last `/`, else the whole text.
+: LEAF ( str -- str )
+   {: s:str :}
+   s STEM STR:LEN {: cut:n :}
+   cut s STR:LEN = if s exit then
+   s STR:DATA cut + 1+ s STR:LEN cut - 1- >str ;
+
+\ The resource the first scope in the list that is not OIDC?'s names, as
+\ STEM cuts it; false when there is none.
+: RESOURCE ( str -- str bool )
+   {: list:str :}
+   0 begin {: start:n :}
+      list $20 start STR:SPLIT-NEXT {: part:str next:n found:bool :}
+      found 0= if s" " false exit then
+      part STR:LEN 0<> part OIDC? 0= and if part STEM true exit then
+      next
+   again ;
+
+\ The resource the form's scope names, as Entra names the audience; empty
+\ when it names none.
+: AUDIENCE$ ( -- str ) SCOPE FIELD$ drop RESOURCE drop ;
 
 
 \ Input's fault: a JSON reader code JSON:INPUT-FAULT? names, or malformed
@@ -392,6 +425,7 @@ private
    s" iss" s" " URL$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" aud" aud JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" azp" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" azpacr" PUBLIC? if s" 0" else s" 1" then JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" iat" now JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
    s" nbf" now JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
    s" exp" now LIFE-S @ + JSON:WRITE-FIELD-INT ;
@@ -418,9 +452,27 @@ private
 
 : COPIED ( ^JSON:writer str -- ^JSON:writer ) dup COPIED-AS ;
 
+\ A person's permissions on the resource the scope list names, as scp.
+: SCP ( ^JSON:writer str -- ^JSON:writer )
+   {: list:str :}
+   JSON:WRITE-COMMA s" scp" JSON:WRITE-KEY JSON:WRITE-STRING-START
+   false 0 begin {: named:bool start:n :}
+      list $20 start STR:SPLIT-NEXT {: part:str next:n found:bool :}
+      found 0= if
+         named 0= if s" access_as_user" JSON:WRITE-STRING-PART then
+         JSON:WRITE-STRING-END exit
+      then
+      part LEAF {: leaf:str :}
+      part STR:LEN 0<> part OIDC? 0= and leaf s" .default" STR:= 0= and if
+         named if s"  " JSON:WRITE-STRING-PART then
+         leaf JSON:WRITE-STRING-PART true
+      else named then
+      next
+   again ;
+
 \ The client acts for the user of the assertion or refresh token.
 : ON-BEHALF ( -- )
-   CLAIMS-OPEN s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE ;
+   CLAIMS-OPEN SCOPE FIELD$ drop SCP s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE ;
 
 \ The refresh token's claims: the client's, for the presented one's oid and tid.
 : RENEWAL-CLAIMS ( -- )
@@ -485,31 +537,6 @@ private
       next
    again ;
 
-\ A scope OpenID Connect defines, which names no resource.
-: OIDC? ( str -- bool )
-   {: s:str :}
-   s s" openid" STR:= s s" offline_access" STR:= or
-   s s" profile" STR:= or s s" email" STR:= or ;
-
-\ The text before the last `/`, else the whole text.
-: STEM ( str -- str )
-   {: s:str :}
-   s STR:LEN begin dup 0 > while
-      1-
-      dup s STR:DATA + c@ [char] / = if s STR:DATA swap >str exit then
-   repeat drop s ;
-
-\ The resource the first scope in the list that is not OIDC?'s names, as
-\ STEM cuts it; false when there is none.
-: RESOURCE ( str -- str bool )
-   {: list:str :}
-   0 begin {: start:n :}
-      list $20 start STR:SPLIT-NEXT {: part:str next:n found:bool :}
-      found 0= if s" " false exit then
-      part STR:LEN 0<> part OIDC? 0= and if part STEM true exit then
-      next
-   again ;
-
 \ The presented token is an authorization code.
 : CODE? ( -- bool ) SLOT PRESENTED @ s" use" s" code" MEMBER-IS? ;
 
@@ -538,8 +565,10 @@ private
    s" sub" s" oid" COPIED-AS s" oid" COPIED s" tid" COPIED s" nonce" COPIED
    CLAIMS-CLOSE ;
 
+\ GRANTED$ leaves the code's scope in NOTE for SCP.
 : SIGNED-IN ( HTTP:response -- )
-   GRANTED$ AUD-OPEN s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE TOKEN MINTED
+   GRANTED$ AUD-OPEN NOTE VEC-OF VEC$ SCP
+   s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE TOKEN MINTED
    RENEWAL-CLAIMS RENEWAL MINTED
    IDENTITY-CLAIMS CLAIMS$ IDENTITY VEC-OF FORGING @ JWS drop
    [: SIGNED-IN-BODY ;] HTTP:JSON! ;
@@ -569,7 +598,7 @@ private
    answer SIGNED-IN ;
 
 \ The grant the form asks for, issued or rejected as Entra v2 answers; no
-\ audience, or one that is not UTF-8 (claims are JSON text), no token
+\ audience, or a scope that is not UTF-8 (claims are JSON text), no token
 \ (RFC 6749 §5.2). A public client may only refresh. A code names its
 \ audience in its own scope.
 : GRANT ( HTTP:response -- )
@@ -581,7 +610,7 @@ private
    refreshing 0= PUBLIC? and if answer 401 s" invalid_client" REJECT exit then
    coding if answer REDEEM exit then
    AUDIENCE$ {: aud:str :}
-   aud STR:LEN 0= aud UTF8:VALID? 0= or if answer 400 s" invalid_request" REJECT exit then
+   aud STR:LEN 0= SCOPE FIELD$ drop UTF8:VALID? 0= or if answer 400 s" invalid_request" REJECT exit then
    credentials if CREDENTIALS answer ISSUE exit then
    refreshing if
       [: drop REFRESH-TOKEN VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" REJECT exit then
