@@ -1,5 +1,6 @@
-\ reason-test.f - a failure's stated text through REASON:THROW and REASON:TEXT$,
-\ on the main task and on two tasks stating the same code at once.
+\ reason-test.f - a failure's stated text through REASON:THROW, REASON:TEXT$
+\ and REASON:CAUGHT$, on the main task and on two tasks stating the same code
+\ at once.
 \ Run: bin/hb --load src/lib/reason-test.f
 
 require src/lib/error.f
@@ -138,11 +139,18 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    s\" s\" evaluated\" E-STR-CAPACITY REASON:THROW" TEST-EVAL:RC E-STR-CAPACITY T=
    E-STR-CAPACITY REASON:TEXT$ s" evaluated" T$= ;
 
+\ A caught code's text is the one its throw stated, else its declared one.
+: CHECK-CAUGHT ( -- )
+   s" a stated text" E-STR-CAPACITY STATE
+   E-STR-CAPACITY REASON:CAUGHT$ s" a stated text" T$=
+   [: E-STR-CAPACITY throw ;] E-STR-CAPACITY TTHROWSQ
+   E-STR-CAPACITY REASON:CAUGHT$ E-STR-CAPACITY ERROR:TEXT$ T$= ;
+
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
    CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-CLEANUP
-   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED
+   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

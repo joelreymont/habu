@@ -20,6 +20,7 @@
 require src/habu/layout.f
 require src/core/exit-status.f
 require src/core/rejection.f
+require src/lib/error.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
@@ -81,6 +82,13 @@ public
 \ The text the task's newest throw stated, or carries on, when that threw code
 \ n, else empty; valid until the task's next REASON:THROW or REASON:STOP.
 : TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
+
+\ Code n's text, read when TEXT$ is: the text its throw stated, else the text
+\ its declaration gave it; empty when it has neither.
+: CAUGHT$ ( n -- str ) {: code:n :}
+   code TEXT$ {: t:str :}
+   t STR:LEN 0<> if t exit then
+   code ERROR:TEXT$ ;
 
 \ Throws code n with the span kept as the calling task's text, replacing any
 \ earlier one. The span is appended after the old text, then moved to the
