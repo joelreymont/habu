@@ -4157,22 +4157,6 @@ STRUCTURE fixes DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ The description source of the item's live choices whose `rows` F and
-\ subject slot are src's, else -1; PRUNE leaves a folded union one.
-: ROW-ORIGIN ( ^plan ^item ^source -- n )
-   {: plan it:^ src:^ :}
-   it ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT {: c:^ :}
-      c CHOICE-ALIVE @ if
-         plan c CHOICE-SOURCE @ SOURCE@ {: x:^ :}
-         x SOURCE-ROWS @ src SOURCE-ROWS @ STR:=
-         x SOURCE-S @ src SOURCE-S @ SAME-SLOT? and if
-            x SOURCE-ORIGIN @ unloop exit
-         then
-      then
-   loop -1 ;
-
 \ Branch b also reads the triple over the records from its row u: their
 \ `rows` c, then their slots after the subject, met in b's bindings.
 : +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
@@ -4182,16 +4166,6 @@ STRUCTURE fixes DERIVE addr
    plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 1 SLOTS-SQL
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
-
-\ Branch b, whose first record is src, reads each rows union folded into
-\ the item from its row.
-: +JOINED ( ^plan ^item ^source ^relation -- )
-   {: plan it:^ src:^ b:^ :}
-   it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: x:^ :}
-      plan x ITEM-NODE @ plan x plan x src ROW-ORIGIN LIVE-OF b +ROW-SLOTS
-      x ITEM-JOINED @
-   repeat drop ;
 
 \ The records of the item's live choices, in the work arena; a description
 \ source's records are contiguous, so each is one run.
@@ -4204,6 +4178,22 @@ STRUCTURE fixes DERIVE addr
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if c CHOICE-SOURCE @ recs VEC:PUSH ! then
    loop recs ;
+
+: ROWS< ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   plan x SOURCE@ SOURCE-ROWS @ plan y SOURCE@ SOURCE-ROWS @ STR:< ;
+
+\ Whether record x comes before y by `rows` F, then ascending.
+: RECORD< ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   plan x y ROWS< plan y x ROWS< 0= x y < and or ;
+
+\ The item's live records by their `rows` F, then ascending, in the work
+\ arena; a folded item's Fs differ, so each F is one run.
+: ROW-RECORDS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan it:^ :}
+   plan it LIVE-RECORDS {: recs:^ :}
+   recs 0 VEC:AT recs VEC:COUNT [: plan -rot RECORD< ;] SORT:SORT! recs ;
 
 \ The end of the run of recs from k read from one description source.
 : RUN-STOP ( ^plan ^VEC:vector<n> n -- n )
@@ -4219,36 +4209,56 @@ STRUCTURE fixes DERIVE addr
    plan WORK-AL to from - [type] n VEC:NEW {: run:^ :}
    to from ?do recs i VEC:AT @ run i from - VEC:AT ! loop run ;
 
+\ Branch b, whose first record is src, reads each rows union folded into the
+\ item from its one run of src's F, which PRUNE leaves, in its rs entry.
+: +JOINED ( ^plan ^item ^VEC:vector<^VEC:vector<n>> ^source ^relation -- )
+   {: plan it:^ rs:^ src:^ b:^ :}
+   src SOURCE-ROWS @ {: f:str :}
+   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
+      {: j:n x:^ :}
+      rs j VEC:AT @ {: recs:^ :}
+      0 recs VEC:COUNT
+      [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ROWS @ f STR:< ;]
+      SORT:PARTITION-POINT {: k:n :}
+      plan x ITEM-NODE @ plan recs k plan recs k RUN-STOP RUN-COPY b +ROW-SLOTS
+      j 1+ x ITEM-JOINED @
+   repeat 2drop ;
+
 \ Branch b over the run of recs from k, of a rows union where rows holds, its
-\ bindings with room for more, the occurrences +JOINED adds; answers its stop.
-: RUN-BRANCH ( n ^plan ^item ^VEC:vector<n> ^relation bool n -- n )
-   {: k:n plan it:^ recs:^ b:^ rows:bool more:n :}
+\ bindings with room for more, the occurrences +JOINED adds from rs; answers
+\ its stop.
+: RUN-BRANCH
+   ( n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> ^relation bool n
+     -- n )
+   {: k:n plan it:^ recs:^ rs:^ b:^ rows:bool more:n :}
    plan recs k RUN-STOP {: stop:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan recs k stop RUN-COPY {: run:^ :}
    plan it ITEM-NODE @ run b rows more SOURCE-BRANCH
-   plan it plan run 0 VEC:AT @ SOURCE@ b +JOINED
+   plan it rs plan run 0 VEC:AT @ SOURCE@ b +JOINED
    work mark ARENA:CUT stop ;
 
 \ Sets the item's branches, in ts unless NULL-PTR, of a rows union where
 \ rows holds; each but the first counts a read per union, NEW-ITEM the first's.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] ^VEC:vector<n> VEC:NEW {: rs:^ :}
    0 0 it ITEM-JOINED @ begin dup NULL-PTR <> while
       {: x:^ :} plan x ITEM-NODE @ 1 OCCURRENCES + swap 1+ swap
+      plan x ROW-RECORDS rs VEC:PUSH !
       x ITEM-JOINED @
    repeat drop {: joined:n more:n :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
    plan it LIVE-RECORDS {: recs:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
    branches plan it ORIGIN-COUNT VEC:RESERVE
    plan tx [:
       0 begin dup recs VEC:COUNT < while
          dup 0<> if joined 1+ 0 ?do plan +READ loop then
-         plan it recs branches VEC:PUSH rows more RUN-BRANCH
+         plan it recs rs branches VEC:PUSH rows more RUN-BRANCH
       repeat drop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
@@ -7573,10 +7583,6 @@ STRUCTURE term-list DERIVE addr
 
 \ A column's shape index: ROW-HEADS admits only unique column subjects.
 : SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ SLOT-KIND drop ;
-
-: ROWS< ( ^plan n n -- bool )
-   {: plan x:n y:n :}
-   plan x SOURCE@ SOURCE-ROWS @ plan y SOURCE@ SOURCE-ROWS @ STR:< ;
 
 : SUBJECT< ( ^plan n n -- bool )
    {: plan x:n y:n :} plan x SUBJECT-SHAPE plan y SUBJECT-SHAPE < ;
