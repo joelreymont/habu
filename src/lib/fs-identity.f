@@ -3,8 +3,9 @@
 \ other stat failure is E-FS-STAT. SAME-OPEN-FILE? compares open descriptors,
 \ untouched by later path changes. PATH-IDENTITY throws E-FS-STAT on any stat
 \ failure, ENOENT included. TRY-PATH-IDENTITY answers 0 0 false for a path
-\ that is not there (ENOENT) or not the caller's to stat (EACCES); any other
-\ stat failure is E-FS-STAT.
+\ that is not there (ENOENT, or ESRCH for a /proc entry whose process is reaped
+\ during the stat) or not the caller's to stat (EACCES); any other stat failure
+\ is E-FS-STAT.
 \ STORAGE CLASS. CALLER-OWNED: each call maps and releases its own MEM; no state.
 require src/lib/fs.f
 require src/core/compile-reads.f
@@ -57,7 +58,7 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
 
 : STAT-INSPECTED? ( n -- bool ) {: errno:n :}
    errno 0= if true exit then
-   errno ENOENT = errno EACCES = or if false exit then
+   errno ENOENT = errno ESRCH = or errno EACCES = or if false exit then
    E-FS-STAT throw ;
 
 
