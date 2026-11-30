@@ -518,6 +518,9 @@ PAST-CAP BUFFER: OVERSIZE
    CLAIMS$ s" aud" MEMBER$ s" app" T$=
    CLAIMS$ s" nonce" MEMBER$ s" n-1" T$=
    CLAIMS$ s" sub" MEMBER$ s" user-7" T$=
+   s" the code grant's access token for the client's own resource is an On-Behalf-Of assertion" T-LABEL
+   BODY$ s" access_token" MEMBER$ ASSERTION COPY ASSERTION-U !
+   ON-BEHALF ASK s" api://down" ANSWERED
    s" a wrong code_verifier is invalid_grant" T-LABEL
    BACK WRONG-VERIFIER REDEEM
    400 s" invalid_grant" REJECTED
@@ -1221,8 +1224,8 @@ TASKS!
    LOG-INIT
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HEADS !
-   s" app" s" s3cr&t+1" TEST-ISSUER:CLIENT+
-   s" cli" s" " TEST-ISSUER:CLIENT+
+   s" app" s" s3cr&t+1" s" api://up" TEST-ISSUER:CLIENT+
+   s" cli" s" " s" " TEST-ISSUER:CLIENT+
    HTTP:ROUTES-RESET
    TEST-ISSUER:ROUTES
    s" POST" s" /claim" [: CLAIM-ROUTE ;] HTTP:ROUTE

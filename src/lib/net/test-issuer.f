@@ -18,10 +18,11 @@
 \ ID token carrying the nonce; a code may be redeemed again until it expires.
 \ A refresh token is a JWS the issuer signed whose aud is the client id; a
 \ refresh answers a new one for the same client, oid and tid, and rejects a
-\ code. A client stated with an empty secret is public: it presents none,
-\ may only refresh and has no codes. The host states its clients with CLIENT+
-\ and calls ROUTES before HTTP:START; MINT signs any claims text, a refresh
-\ token's included. LIFE! sets the seconds each token minted from then on
+\ code. An On-Behalf-Of assertion's aud is the client id or the App ID URI the
+\ client is stated with. A client stated with an empty secret is public: it
+\ presents none, may only refresh and has no codes. The host states its
+\ clients with CLIENT+ and calls ROUTES before HTTP:START; MINT signs any
+\ claims text, a refresh token's included. LIFE! sets the seconds each token minted from then on
 \ lives, 3600 until set, while HTTP serves as well. FORGED! true makes each ID
 \ token minted from then on carry a signature the key did not make, false
 \ until set, while HTTP serves as well.
@@ -86,12 +87,13 @@ JWS-FIXTURE:EXPONENT$ EXPONENT-ROW JWS-FIXTURE:EXPONENT$ STR:LEN RAW EXPONENT-U 
 : VEC$ ( ^VEC:vector<u8> -- str ) VEC:BYTES ;
 : NEW-VEC ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
-\ The clients: each id's offset in CLIENTS, its secret right after it.
+\ The clients: each id's offset in CLIENTS, its secret and URI right after it.
 TYPED-VARIABLE CLIENTS ^VEC:vector<u8>
 variable CLIENT-COUNT
 DYNAMIC-BUFFER CLIENT-AT n
 DYNAMIC-BUFFER ID-LEN n
 DYNAMIC-BUFFER SECRET-LEN n
+DYNAMIC-BUFFER URI-LEN n
 
 : ID$ ( n -- str )
    {: k:n :}
@@ -102,11 +104,17 @@ DYNAMIC-BUFFER SECRET-LEN n
    CLIENTS @ VEC$ STR:DATA k CLIENT-AT @ + k ID-LEN @ +
    k SECRET-LEN @ >str ;
 
-: KNOWN? ( str str -- bool )
+: URI$ ( n -- str )
+   {: k:n :}
+   CLIENTS @ VEC$ STR:DATA k CLIENT-AT @ + k ID-LEN @ + k SECRET-LEN @ +
+   k URI-LEN @ >str ;
+
+\ The index of the client of that id and secret, -1 for none.
+: INDEX ( str str -- n )
    {: id:str secret:str :}
    CLIENT-COUNT @ 0 ?do
-      i ID$ id STR:= i SECRET$ secret STR:= and if true unloop exit then
-   loop false ;
+      i ID$ id STR:= i SECRET$ secret STR:= and if i unloop exit then
+   loop -1 ;
 
 \ A stated client with a secret, which /authorize hands codes.
 : CONFIDENTIAL? ( str -- bool )
@@ -244,7 +252,7 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
 : CLIENT? ( -- bool )
    CLIENT-ID FIELD$ 0= if drop false exit then {: id:str :}
    CLIENT-SECRET FIELD$ drop {: secret:str :}
-   id secret KNOWN? ;
+   id secret INDEX 0< 0= ;
 
 \ Under CLIENT?: the client is a public one, its secret empty.
 : PUBLIC? ( -- bool ) CLIENT-SECRET FIELD$ drop STR:LEN 0= ;
@@ -397,11 +405,24 @@ private
    rest BASE64:DECODE-URL {: sn:n :}
    room 0 cn SPAN:SUB d2 rest 0 sn SPAN:SUB sn MODULUS-U @ = ;
 
+\ The claims' aud is the client id or, for an On-Behalf-Of assertion, the
+\ client's App ID URI, as Entra accepts either.
+: AUD? ( JSON:value n -- bool )
+   {: c k:n :}
+   c s" aud" CLIENT-ID FIELD$ drop MEMBER-IS? if true exit then
+   k ASSERTION <> if false exit then
+   CLIENT-ID FIELD$ drop CLIENT-SECRET FIELD$ drop INDEX {: at:n :}
+   at 0< if false exit then
+   at URI$ {: uri:str :}
+   uri STR:LEN 0= if false exit then
+   c s" aud" uri MEMBER-IS? ;
+
 \ The token in the field, an assertion or a refresh token, verifies against the
-\ fixture key, and its claims are one object whose aud is the client id and
-\ whose exp is later than now.
+\ fixture key, and its claims are one object whose aud AUD? accepts and whose
+\ exp is later than now.
 : VERIFIED? ( n -- bool )
-   FIELD$ 0= if drop false exit then {: t:str :}
+   {: k:n :}
+   k FIELD$ 0= if drop false exit then {: t:str :}
    t SPLIT {: body signed:n sig ok:bool :}
    ok 0= if false exit then
    MODULUS-ROW MODULUS-U @ >str EXPONENT-ROW EXPONENT-U @ >str
@@ -410,7 +431,7 @@ private
    body SPAN:$ JSON:PARSE {: c :}
    c JSON:OBJECT? 0= if false exit then
    c SLOT PRESENTED !
-   c s" aud" CLIENT-ID FIELD$ drop MEMBER-IS? 0= if false exit then
+   c k AUD? 0= if false exit then
    c s" exp" MEMBER-INT 0= if drop false exit then
    epoch-seconds > ;
 
@@ -793,22 +814,25 @@ public
 \ key did not make; false signs them again.
 : FORGED! ( bool -- ) FORGING ! ;
 
-\ A client id and secret /token accepts, copied; an empty secret states a
-\ public client, which presents none and may only refresh. E-HTTP-STATE while
-\ HTTP serves.
-: CLIENT+ ( str str -- )
-   {: id:str secret:str :}
+\ A client id, secret and App ID URI /token accepts, copied; an empty secret
+\ states a public client, which presents none and may only refresh, and an
+\ empty URI states none. E-HTTP-STATE while HTTP serves.
+: CLIENT+ ( str str str -- )
+   {: id:str secret:str uri:str :}
    HTTP:RUNNING? if E-HTTP-STATE throw then
    CLIENT-COUNT @ {: k:n :}
    k 0= if NEW-VEC CLIENTS ! then
    k 1+ CLIENT-AT-RESERVE
    k 1+ ID-LEN-RESERVE
    k 1+ SECRET-LEN-RESERVE
+   k 1+ URI-LEN-RESERVE
    CLIENTS @ VEC:COUNT k CLIENT-AT !
    id STR:LEN k ID-LEN !
    secret STR:LEN k SECRET-LEN !
+   uri STR:LEN k URI-LEN !
    id CLIENTS @ VEC:APPEND
    secret CLIENTS @ VEC:APPEND
+   uri CLIENTS @ VEC:APPEND
    k 1+ CLIENT-COUNT ! ;
 
 ;package
