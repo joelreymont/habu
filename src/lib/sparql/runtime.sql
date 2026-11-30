@@ -66,6 +66,27 @@ BEGIN
     RETURN CASE WHEN pg_input_is_valid(value,'timestamptz') THEN value::timestamptz END;
 END $$;
 
+-- An xsd:time compares as its instant on XSD 1.1's reference date 1972-12-31.
+CREATE FUNCTION sparql.time_instant(v text) RETURNS timestamptz
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT sparql.instant('1972-12-31T' || v,'http://www.w3.org/2001/XMLSchema#dateTime')
+$$;
+
+-- The UTC time of day of an xsd:time's instant on 1972-12-31: 24:00:00 for
+-- the day's end, NULL for one a zone moves off that day. 24:00:00 follows
+-- PostgreSQL's time: it is after 23:59:59 and unequal to 00:00:00, where XSD
+-- 1.1 equates the two.
+CREATE FUNCTION sparql.time_of_day(value text,datatype text) RETURNS time
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE at timestamptz;
+BEGIN
+    IF datatype<>'http://www.w3.org/2001/XMLSchema#time' THEN RETURN NULL; END IF;
+    at := sparql.time_instant(value);
+    RETURN CASE WHEN at='1973-01-01 00:00:00Z' THEN '24:00:00'::time
+                WHEN at>='1972-12-31 00:00:00Z' AND at<'1973-01-01 00:00:00Z'
+                THEN (at AT TIME ZONE 'UTC')::time END;
+END $$;
+
 CREATE FUNCTION sparql.boolean(value boolean) RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE value
@@ -326,6 +347,8 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                      (a->>'value' IN ('true','1'))::integer-(b->>'value' IN ('true','1'))::integer
                  WHEN a->>'datatype' IN ('http://www.w3.org/2001/XMLSchema#dateTime','http://www.w3.org/2001/XMLSchema#date') THEN
                      timestamptz_cmp(sparql.instant(a->>'value',a->>'datatype'),sparql.instant(b->>'value',b->>'datatype'))
+                 WHEN a->>'datatype'='http://www.w3.org/2001/XMLSchema#time' THEN
+                     timestamptz_cmp(sparql.time_instant(a->>'value'),sparql.time_instant(b->>'value'))
             END
         WHEN a->>'datatype' IN ('http://www.w3.org/2001/XMLSchema#float','http://www.w3.org/2001/XMLSchema#double')
              OR b->>'datatype' IN ('http://www.w3.org/2001/XMLSchema#float','http://www.w3.org/2001/XMLSchema#double') THEN
@@ -421,9 +444,10 @@ END $$;
 
 -- A term's ORDER BY key (SPARQL 1.1 section 15.1), separate from expression
 -- comparison: unbound, blank, IRI, then literals: numbers by value, booleans,
--- dates by instant, then the rest by lexical form, language and datatype. The
--- caller keeps the selected original RDF term. A record compares its fields in
--- order, so text compares by code point whatever the database's collation.
+-- dates by instant, times by their instant on 1972-12-31, then the rest by
+-- lexical form, language and datatype. The caller keeps the selected original
+-- RDF term. A record compares its fields in order, so text compares by code
+-- point whatever the database's collation.
 CREATE TYPE sparql.order_key AS (kind integer, value numeric, lexical text COLLATE "C",
                                  language text COLLATE "C", datatype text COLLATE "C");
 
@@ -435,13 +459,15 @@ BEGIN
         WHEN term IS NULL THEN ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key
         WHEN term->>'type'='bnode' THEN ROW(1,NULL,term->>'value',NULL,NULL)::sparql.order_key
         WHEN term->>'type'='uri' THEN ROW(2,NULL,term->>'value',NULL,NULL)::sparql.order_key
-        WHEN term->>'datatype' IS NULL THEN ROW(6,NULL,term->>'value',lower((term->>'xml:lang') COLLATE "C"),NULL)::sparql.order_key
+        WHEN term->>'datatype' IS NULL THEN ROW(7,NULL,term->>'value',lower((term->>'xml:lang') COLLATE "C"),NULL)::sparql.order_key
         WHEN term->>'datatype'='http://www.w3.org/2001/XMLSchema#boolean' THEN
             ROW(4,sparql.ebv(term)::integer,term->>'value',NULL,term->>'datatype')::sparql.order_key
         WHEN term->>'datatype' IN ('http://www.w3.org/2001/XMLSchema#dateTime','http://www.w3.org/2001/XMLSchema#date') THEN
             ROW(5,extract(epoch FROM sparql.instant(term->>'value',term->>'datatype')),term->>'value',NULL,term->>'datatype')::sparql.order_key
+        WHEN term->>'datatype'='http://www.w3.org/2001/XMLSchema#time' THEN
+            ROW(6,extract(epoch FROM sparql.time_instant(term->>'value')),term->>'value',NULL,term->>'datatype')::sparql.order_key
         WHEN value IS NOT NULL THEN ROW(3,value,term->>'value',NULL,term->>'datatype')::sparql.order_key
-        ELSE ROW(6,NULL,term->>'value',lower((term->>'xml:lang') COLLATE "C"),term->>'datatype')::sparql.order_key
+        ELSE ROW(7,NULL,term->>'value',lower((term->>'xml:lang') COLLATE "C"),term->>'datatype')::sparql.order_key
     END;
 END $$;
 

@@ -1,12 +1,13 @@
 -- host.sql - a mapped store for src/lib/sparql-test.f: schema sparql_test,
--- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant` and
--- `date`, the key sets `predicates` and `bases`, and sparql_test.store, the
+-- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant`,
+-- `date` and `time`, the key sets `predicates` and `bases`, and sparql_test.store, the
 -- store description. Node n is the IRI urn:test:n; a number renders an
 -- integral value as xsd:integer and others as canonical xsd:decimal; a
 -- decimal renders every value as canonical xsd:decimal; an instant renders
 -- its value as canonical xsd:dateTime in UTC, with Z; a date renders a range
 -- of one year, one month or one day as xsd:gYear, xsd:gYearMonth or xsd:date
--- without a zone. The parts `class` and `thing` of `id` hold node kinds and
+-- without a zone; a time renders its value as xsd:time without a zone,
+-- 24:00:00 included. The parts `class` and `thing` of `id` hold node kinds and
 -- the subjects and objects of edge and value, which are
 -- never a kind.
 DROP SCHEMA IF EXISTS sparql_test CASCADE;
@@ -25,6 +26,7 @@ CREATE TABLE sparql_test.held (id bigint PRIMARY KEY, s bigint NOT NULL, p bigin
     pid bigint NOT NULL, o_num numeric, o_text text, alt bigint, CHECK (num_nonnulls(o_num, o_text) <= 1));
 CREATE TABLE sparql_test.event (s bigint NOT NULL, at timestamptz NOT NULL);
 CREATE TABLE sparql_test.dated (s bigint NOT NULL, days daterange NOT NULL);
+CREATE TABLE sparql_test.timed (s bigint NOT NULL, at time NOT NULL);
 CREATE TABLE sparql_test.base (s bigint NOT NULL, name text NOT NULL, bid bigint NOT NULL);
 
 CREATE FUNCTION sparql_test.id(term jsonb) RETURNS bigint
@@ -142,6 +144,23 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN upper(days)-lower(days)=1 THEN lower(days) END
 $$;
 
+CREATE FUNCTION sparql_test.time_term(value time) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN value IS NOT NULL
+        THEN jsonb_object(ARRAY['type','literal','value',
+                                to_char(value,'HH24:MI:SS') || rtrim(rtrim(to_char(value,'.US'),'0'),'.'),
+                                'datatype','http://www.w3.org/2001/XMLSchema#time']) END
+$$;
+
+-- Only the forms time_term writes are in the shape, so `in` inverts `out`.
+CREATE FUNCTION sparql_test.time(term jsonb) RETURNS time
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN term->>'type'='literal'
+                 AND term->>'datatype'='http://www.w3.org/2001/XMLSchema#time'
+                 AND sparql_test.time_term(sparql.time_of_day(term->>'value',term->>'datatype'))=term
+                THEN sparql.time_of_day(term->>'value',term->>'datatype') END
+$$;
+
 CREATE FUNCTION sparql_test.store(bytes bigint DEFAULT 1048576) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT AS $$
 SELECT jsonb_build_object('bytes',bytes) || $store${
@@ -164,7 +183,9 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
              "holds": ["http://www.w3.org/2001/XMLSchema#gYear",
                        "http://www.w3.org/2001/XMLSchema#gYearMonth",
                        "http://www.w3.org/2001/XMLSchema#date"],
-             "day": "sparql_test.day"}},
+             "day": "sparql_test.day"},
+    "time": {"in": "sparql_test.time", "out": "sparql_test.time_term",
+             "holds": ["http://www.w3.org/2001/XMLSchema#time"], "type": "time"}},
   "keys": {
     "predicates": {"type": "bigint[]",
       "values": {"urn:test:70": "{700,701}", "urn:test:71": "{710}"}},
@@ -224,9 +245,9 @@ $$;
 -- are whole seconds, fractions, years 1 and 9999, and of 2, 5 and 9 one
 -- instant written from UTC, +02:00 and -05:00. The dates of 2-5 and 9-13 are
 -- days around 2020-06-01, which 2 and 3 share, its month and year, and the
--- days and years at the ends of years 1 and 9999. The named
--- graphs are urn:test:notes and urn:test:7, a node's IRI, so an id column
--- can hold its name.
+-- days and years at the ends of years 1 and 9999. The named graphs are
+-- urn:test:notes and urn:test:7, a node's IRI, so an id column can hold its
+-- name.
 INSERT INTO sparql_test.node VALUES
     (1,'Lathe',10),(2,'Mill',10),(3,'Spindle',11),(4,'Bolt',11),(5,NULL,11),
     (10,'Machine',NULL),(11,'Part',NULL),(20,'part of',NULL),(30,'weight',NULL),
@@ -251,4 +272,6 @@ INSERT INTO sparql_test.dated SELECT s,daterange(first,(first+span)::date) FROM 
     (9,date '2020-06-01',interval '1 month'),(10,date '2020-01-01',interval '1 year'),
     (11,date '0001-01-01',interval '1 day'),(12,date '9999-12-31',interval '1 day'),
     (13,date '0001-01-01',interval '1 year'),(13,date '9999-01-01',interval '1 year')) t(s,first,span);
+INSERT INTO sparql_test.timed VALUES (2,'00:00:00'),(3,'06:00:00'),(4,'07:00:00'),
+    (5,'08:00:00.5'),(9,'23:59:59'),(10,'24:00:00');
 INSERT INTO sparql_test.base VALUES (44,'sap',850),(45,'erp',851),(46,'sap',850);

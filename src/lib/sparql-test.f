@@ -1858,7 +1858,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ t:97 holds EDGE-NUMBERS, t:95 them and MORE-NUMBERS, t:94 them of shape
 \ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS, t:89 the
-\ instants of sparql_test.event, t:88 the dates of sparql_test.dated.
+\ instants of sparql_test.event, t:88 the dates of sparql_test.dated, t:87
+\ the times of sparql_test.timed.
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -1872,7 +1873,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant'}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}}]"
+   s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}},"
+   out VEC:APPEND
+   s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time'}}]"
    out VEC:APPEND
    out $ a UNQUOTE ;
 
@@ -2126,6 +2129,42 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A date shape holding more than dates stays generic.
    s" SELECT ?s ?x WHERE { ?s t:88 ?x FILTER(?x < '2020-06-02'^^<http://www.w3.org/2001/XMLSchema#date>) }"
    true RELATION-CALL MIXED ;
+
+\ A comparison of a time column and times in UTC compares natively,
+\ alike with the generic call.
+: TYPED-TIMES ( -- )
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x = '07:00:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x != '06:00:00Z'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x < '08:00:00.5+00:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x <= '08:00:00.50Z'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x > '06:00:00-00:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER('07:00:00Z'^^<http://www.w3.org/2001/XMLSchema#time> >= ?x) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x IN ('07:00:00'^^<http://www.w3.org/2001/XMLSchema#time>, '00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#time>, 'noon'^^<http://www.w3.org/2001/XMLSchema#time>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x NOT IN ('23:59:59'^^<http://www.w3.org/2001/XMLSchema#time>, '08:00:00.5+00:00'^^<http://www.w3.org/2001/XMLSchema#time>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:87 ?x . ?r t:87 ?y FILTER(?x < ?y) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x ?r ?y WHERE { ?s t:87 ?x . ?r t:87 ?y FILTER(?x = ?y) }"
+   false EQUAL-CALL TYPED
+   \ 24:00:00 is after 23:59:59 and unequal to 00:00:00.
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x > '23:59:59'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x = '24:00:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x != '00:00:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   false EQUAL-CALL TYPED
+   \ A time in another zone stays generic.
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x < '09:00:00+02:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   true RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x = '09:00:00+02:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   true EQUAL-CALL TYPED ;
 
 \ A `cols` entry on held, with its `only` on pid when only.
 : +HELD-COL ( str str str bool ^VEC:vector<u8> -- )
@@ -2733,7 +2772,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY
-   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES BRANCH-GROUPING ORDERS DISTINCTS
+   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS CTE-COLUMNS ;

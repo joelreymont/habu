@@ -424,6 +424,16 @@ BEGIN
            OR sparql.cast(x || 'string',term) IS NOT NULL OR sparql.cast(x || kind,term) IS NOT NULL
            OR sparql.cast(x || kind,sparql.term(lexical)) IS NOT NULL OR sparql.year(term) IS NOT NULL)
        THEN RAISE EXCEPTION 'a date with a time or a dateTime without one is ill-typed'; END IF;
+    IF sparql.relation('>=',sparql.term('08:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM true
+       OR sparql.relation('<',sparql.term('06:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM true
+       OR sparql.equal(sparql.term('08:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM false
+       OR sparql.equal(sparql.term('07:00:00+02:00','literal',x || 'time'),sparql.term('05:00:00Z','literal',x || 'time')) IS DISTINCT FROM true
+       OR sparql.relation('>',sparql.term('24:00:00','literal',x || 'time'),sparql.term('23:59:59','literal',x || 'time')) IS DISTINCT FROM true
+       OR sparql.equal(sparql.term('24:00:00','literal',x || 'time'),sparql.term('00:00:00','literal',x || 'time')) IS DISTINCT FROM false
+       OR sparql.time_of_day('01:00:00+02:00',x || 'time') IS NOT NULL
+       OR sparql.time_of_day('24:00:00',x || 'time') IS DISTINCT FROM '24:00:00'::time
+       OR sparql.order(sparql.term('07:00:00+02:00','literal',x || 'time'))>=sparql.order(sparql.term('06:00:00','literal',x || 'time'))
+       THEN RAISE EXCEPTION 'xsd:time compares as its instant on 1972-12-31, 24:00:00 the next midnight'; END IF;
     IF EXISTS (SELECT FROM (VALUES ('7','integer','2','integer','3.5'),('-7','integer','0.5','decimal','-14'),
         ('0.1','decimal','4','byte','0.025'),('1','integer','0','integer',NULL),('1.5','decimal','0.0','decimal',NULL),
         ('0','integer','-0','decimal',NULL)) v(a,akind,b,bkind,expected)

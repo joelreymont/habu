@@ -16,10 +16,11 @@
 \ otherwise, so its values are finite, and their text is at most 16,383
 \ bytes; one of type timestamptz holding xsd:dateTime holds, for each
 \ value, a term whose sparql.instant is that value, so its values are
-\ finite; one with a `day` holds, for each value whose term is an
-\ xsd:date, a term whose sparql.instant is the midnight UTC of its
-\ `day`; one of type text holding xsd:string holds the plain literal of
-\ its text. The columns of shapes of type text share one collation, and
+\ finite; one of type time holding xsd:time holds, for each value, a term
+\ whose sparql.time_of_day is that value; one with a `day` holds, for
+\ each value whose term is an xsd:date, a term whose sparql.instant is
+\ the midnight UTC of its `day`; one of type text holding xsd:string
+\ holds the plain literal of its text. The columns of shapes of type text share one collation, and
 \ it is deterministic. Different shapes hold disjoint terms unless one
 \ is within the other, directly or through parts; parts of one parent
 \ are disjoint. Optionally `keys`, an object naming each key set

@@ -141,30 +141,33 @@
 \ expression has two SQL forms, its term, JSONB, and its test, an SQL
 \ boolean; a FILTER and HAVING hold its test, all else its term. A
 \ comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
-\ lowers to SQL's own on the native columns, which an index on the column
-\ (a date's, one on its `day`) serves, when one operand is a natively
-\ bound variable and all are numbers, all strings, all instants or all
-\ dates: a variable bound to a column of a numeric shape holding
-\ xsd:integer and xsd:decimal or an xsd:integer or xsd:decimal literal, a
-\ variable bound to a text shape holding xsd:string or a literal with no
-\ language tag and no datatype but xsd:string, a variable bound to a
-\ timestamptz shape holding xsd:dateTime or an xsd:dateTime literal, or
-\ one variable bound to a shape with a `day` holding no datatype but
-\ xsd:date, xsd:gYear and xsd:gYearMonth, compared as its `day`, and
-\ xsd:date literals; two date variables stay generic: the generic call
-\ finds a year's or month's term equal to itself, its `day` NULL. An
-\ instant or date literal is read by sparql.instant, as the generic call
-\ reads it: a value without a zone as UTC's, where a cast reads it in
-\ the session's zone. A date compares as date with timestamp, never
+\ lowers to SQL's own on the native columns, which an index on the
+\ column (a date's, one on its `day`) serves, when one operand is a
+\ natively bound variable and all are numbers, all strings, all
+\ instants, all times or all dates: a variable bound to a column of a
+\ numeric shape holding xsd:integer and xsd:decimal or an xsd:integer or
+\ xsd:decimal literal, a variable bound to a text shape holding
+\ xsd:string or a literal with no language tag and no datatype but
+\ xsd:string, a variable bound to a timestamptz shape holding
+\ xsd:dateTime or an xsd:dateTime literal, a variable bound to a time
+\ shape holding xsd:time or an xsd:time literal whose zone is none, `Z`,
+\ `+00:00` or `-00:00`, or one variable bound to a shape with a `day`
+\ holding no datatype but xsd:date, xsd:gYear and xsd:gYearMonth,
+\ compared as its `day`, and xsd:date literals; two date variables stay
+\ generic: the generic call finds a year's or month's term equal to
+\ itself, its `day` NULL. An instant or date literal is read by
+\ sparql.instant, as the generic call reads it: a value without a zone
+\ as UTC's, where a cast reads it in the session's zone; a time literal
+\ by sparql.time_of_day. A date compares as date with timestamp, never
 \ timestamptz, which reads the session's zone; a year's or month's `day`
 \ is NULL, as the generic call is. Strings order by code point, as
 \ SPARQL's do: COLLATE "C", which only an index COLLATE "C" serves; `=`,
 \ `!=`, IN and NOT IN take the columns' one deterministic collation,
 \ under which strings are equal exactly when their code points are, so
-\ an index on the column serves them. A lowered comparison answers
-\ as the generic call does; an unbound operand and an ill-typed number,
-\ instant or date are NULL in both. Each other conjunct of such a test
-\ that is `=` of a natively bound variable and an IRI or a plain or
+\ an index on the column serves them. A lowered comparison answers as
+\ the generic call does; an unbound operand and an ill-typed number,
+\ instant, time or date are NULL in both. Each other conjunct of such a
+\ test that is `=` of a natively bound variable and an IRI or a plain or
 \ language-tagged string, either way round, IN a list of only those, or
 \ sameTerm of it and any constant also adds the native equality it
 \ implies. A keyed native binding's implied equality with an IRI or a
@@ -4044,6 +4047,11 @@ STRUCTURE fixes DERIVE addr
    s" timestamptz" s" http://www.w3.org/2001/XMLSchema#dateTime"
    s" http://www.w3.org/2001/XMLSchema#dateTime" CLASS? ;
 
+\ Whether shape k holds xsd:time alone, its values times of day.
+: TIMES? ( ^plan n -- bool )
+   s" time" s" http://www.w3.org/2001/XMLSchema#time"
+   s" http://www.w3.org/2001/XMLSchema#time" CLASS? ;
+
 \ Whether shape k has a `day` and holds the datatypes DATES$? admits,
 \ its values dates.
 : DAYS? ( ^plan n -- bool )
@@ -4069,6 +4077,17 @@ STRUCTURE fixes DERIVE addr
 2 constant TEXTUAL
 3 constant INSTANT
 4 constant DAY
+5 constant TIME
+
+\ Whether the time has no zone or UTC's, which keeps it on its day; an
+\ ill-formed one that passes is NULL natively and generically.
+: UTC-TIME? ( str -- bool )
+   {: t:str :}
+   t s" Z" STR:ENDS-WITH? t s" +00:00" STR:ENDS-WITH? or
+   t s" -00:00" STR:ENDS-WITH? or if true exit then
+   t STR:LEN 6 < if true exit then
+   t STR:DATA t STR:LEN + 6 - c@ {: c:n :}
+   c [char] + <> c [char] - <> and ;
 
 \ The literal's class, 0 for none.
 : LITERAL-CLASS ( ^plan n -- n )
@@ -4083,7 +4102,9 @@ STRUCTURE fixes DERIVE addr
    d s" http://www.w3.org/2001/XMLSchema#dateTime" STR:=
    if INSTANT exit then
    d s" http://www.w3.org/2001/XMLSchema#date" STR:=
-   if DAY else 0 then ;
+   if DAY exit then
+   d s" http://www.w3.org/2001/XMLSchema#time" STR:=
+   plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
 \ Operand e's class: a natively bound variable's shape's, else a
 \ literal's.
@@ -4095,7 +4116,8 @@ STRUCTURE fixes DERIVE addr
    plan y NUMBERS? if NUMERIC exit then
    plan y STRINGS? if TEXTUAL exit then
    plan y INSTANTS? if INSTANT exit then
-   plan y DAYS? if DAY else 0 then ;
+   plan y DAYS? if DAY exit then
+   plan y TIMES? if TIME else 0 then ;
 
 \ Folds operand e into class c of the operands before it, -1 before the
 \ first: 0 once two differ or one has none.
@@ -4158,10 +4180,11 @@ STRUCTURE fixes DERIVE addr
    repeat drop {: c:n :}
    c DAY = plan e NATIVES 1 > and if 0 else c then ;
 
-\ Appends sparql.instant of the term node's value and datatype.
-: +INSTANT ( ^plan ^rel n -- )
-   {: plan v:^ e:n :}
-   v s" sparql.instant(" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
+\ Appends `f(` the term node's value `,` its datatype `)`: SQL reader f
+\ of a literal's value, such as sparql.instant.
+: +READ-LITERAL ( ^plan ^rel str n -- )
+   {: plan v:^ f:str e:n :}
+   v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
    plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
 
 \ Appends operand e of class c: a variable's column or `day`; a number
@@ -4174,9 +4197,11 @@ STRUCTURE fixes DERIVE addr
    then
    b NULL-PTR <> if v b +BINDING exit then
    c NUMERIC = if plan v s" sparql.numeric" e +CALL-TERM exit then
-   c INSTANT = if plan v e +INSTANT exit then
+   c INSTANT = if plan v s" sparql.instant" e +READ-LITERAL exit then
+   c TIME = if plan v s" sparql.time_of_day" e +READ-LITERAL exit then
    c DAY = if
-      v s" timezone('UTC'," +SQL plan v e +INSTANT v s" )" +SQL exit
+      v s" timezone('UTC'," +SQL plan v s" sparql.instant" e +READ-LITERAL
+      v s" )" +SQL exit
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
