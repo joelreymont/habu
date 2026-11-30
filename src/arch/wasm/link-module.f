@@ -9,6 +9,9 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/fs-mutate.f
 require src/lib/le.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/os-memory.f
 require src/habu/layout.f
 require src/habu/address-cells.f
 require src/compiler/native/emission.f
@@ -268,6 +271,21 @@ variable KERNEL-N                    \ the kernel routines this link added
    ['] ROW+ EACH-KEPT
    0 ADDRESS-CELLS:INDEX-CELL COPY-AT LE:U64! ;
 
+\ The copy's bytes [from, to) at the same offsets of WLINK's image.
+: RUN-BYTES ( n n -- )
+   {: from:n to:n :}
+   from COPY-AT  to from -  >str  from WLINK:DATA-BYTES! ;
+
+\ Sizes WLINK's image and hands it the copy's touched pages; the copy is a
+\ fresh anonymous mapping, as the image is.
+: IMAGE+ ( -- )
+   DATA-IMAGE-LEN {: u:n :}
+   u WLINK:DATA-SIZE!
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   [: 0 COPY-AT u v OS-MEMORY:TOUCHED+
+      v VEC:COUNT 0 ?do  v i VEC:AT @  v i 1+ VEC:AT @  RUN-BYTES  2 +loop ;]
+   [: v VEC:DELETE ;] finally ;
+
 public
 
 \ Link the open space's stripped program into one Wasm module at the path, its reserve
@@ -283,7 +301,7 @@ public
    s" map-anon" NAMED-ENTRY KERNEL-FUNCTION WLINK:RESERVE!
    REJECTIONS
    WASM-NAMES? @ if NAMES+ then
-   0 COPY-AT DATA-IMAGE-LEN >str WLINK:DATA!
+   IMAGE+
    path  h WLINK:LINK  FS:ATOMIC-WRITE-FILE ;
 
 ;package

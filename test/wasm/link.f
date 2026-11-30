@@ -110,6 +110,11 @@ TYPED-VARIABLE WANT-U len
 : WANT$ ( -- str )
    WANT-BUF WANT-U @ LEN>N >str ;
 
+\ The text as WLINK's data image.
+: IMAGE! ( str -- )
+   {: s:str :}
+   s STR:LEN WLINK:DATA-SIZE!  s 0 WLINK:DATA-BYTES! ;
+
 \ ---- rejections ----------------------------------------------------------------------
 : LINK0 ( -- )  0 WLINK:LINK drop ;
 
@@ -152,7 +157,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 : MIN-ROW ( -- )
    WLINK:RESET
    0 KERNEL drop
-   BODY-BUF 0 >str WLINK:DATA!
+   BODY-BUF 0 >str IMAGE!
    0 LINKED
    s" one function, no image: memory and eight wrappers with task header stores" T-LABEL
    WANT-RESET
@@ -250,7 +255,7 @@ IMAGE-LEN BUFFER: IMAGE-BUF            \ byte i holds i
 : TABLE-ROW ( -- )
    WLINK:RESET
    IMAGE-FILL
-   IMAGE-BUF IMAGE-LEN >str WLINK:DATA!
+   IMAGE-BUF IMAGE-LEN >str IMAGE!
    0 ADDR-BODY  0 0 0 ADD0
    0 ADDR-BODY  0 0 0 ADD0
    2 KERNEL drop  3 KERNEL drop
@@ -288,18 +293,18 @@ $350000 constant PAGE-53-END
 : PAGES-ROW ( -- )
    WLINK:RESET
    0 KERNEL drop
-   64 ZEROS 64 >str WLINK:DATA!
+   64 ZEROS 64 >str IMAGE!
    0 LINKED
    s" an image inside the DATA region: memory's minimum the region's 50 pages, its maximum 65536" T-LABEL
    S-MEMORY SECTION$ s" 010132808004" T$=
    s" an image of zeros writes no segment" T-LABEL
    S-DATA SECTION$ s" 00" T$=
    PAGE-53-END WPROF:DATA-VA - {: u:n :}
-   u 1+ ZEROS u >str WLINK:DATA!
+   u 1+ ZEROS u >str IMAGE!
    0 LINKED
    s" an image ending at page 53's end: a minimum of 53 pages" T-LABEL
    S-MEMORY SECTION$ s" 010135808004" T$=
-   0 BIG u 1+ >str WLINK:DATA!
+   0 BIG u 1+ >str IMAGE!
    0 LINKED
    s" one byte more: a minimum of 54 pages" T-LABEL
    S-MEMORY SECTION$ s" 010136808004" T$= ;
@@ -315,7 +320,7 @@ $350000 constant PAGE-53-END
    0 KERNEL drop
    32 0 do  0 GAP-BUF i + c!  loop
    1 GAP-BUF c!  2 GAP-BUF u 1- + c!
-   GAP-BUF u >str WLINK:DATA!
+   GAP-BUF u >str IMAGE!
    0 LINKED ;
 
 : RUNS-ROW ( -- )
@@ -327,7 +332,7 @@ $350000 constant PAGE-53-END
    S-DATA SECTION$ s" 02004180a0140b0101004191a0140b0102" T$=
    WLINK:RESET
    0 KERNEL drop
-   16 ZEROS 16 >str WLINK:DATA!
+   16 ZEROS 16 >str IMAGE!
    8 NEMIT:ADDR-DATA 0 WLINK:DATA-CELL+
    0 LINKED
    s" a cell in zero image bytes lands in a run once its address is stored" T-LABEL
@@ -386,7 +391,7 @@ $350000 constant PAGE-53-END
 : BASE ( -- )
    WLINK:RESET
    IMAGE-FILL
-   IMAGE-BUF 16 >str WLINK:DATA!
+   IMAGE-BUF 16 >str IMAGE!
    0 KERNEL drop
    0 0 0 0 CALL-BODY  0 0 0 ADD0
    0 ADDR-BODY  0 0 0 ADD0
@@ -452,18 +457,17 @@ $350000 constant PAGE-53-END
    s" a cell addressing past the image's end is rejected" T-LABEL
    BASE  0 NEMIT:ADDR-DATA 17 WLINK:DATA-CELL+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" an image of a negative length is rejected" T-LABEL
-   [: IMAGE-BUF -1 >str WLINK:DATA! ;] E-SPAN-LENGTH TTHROWSQ ;
+   [: -1 WLINK:DATA-SIZE! ;] E-SPAN-LENGTH TTHROWSQ ;
 
 \ ---- memory ---------------------------------------------------------------------
 $100000000 constant MEMORY32-BYTES     \ 65536 pages of 64 KiB
 
-\ DATA! rejects on the length alone, before it reserves or reads a byte, so BIG
-\ need not hold the bytes these lengths name.
+\ DATA-SIZE! rejects on the length alone, before it reserves a byte.
 : MEMORY-ROW ( -- )
    s" an image ending one byte past memory32's 4 GiB is rejected" T-LABEL
-   [: 1 ZEROS  MEMORY32-BYTES WPROF:DATA-VA - 1+ >str WLINK:DATA! ;] E-WLINK-MEMORY TTHROWSQ
+   [: MEMORY32-BYTES WPROF:DATA-VA - 1+ WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ
    s" an image of MAX-N bytes, whose end would wrap, is rejected" T-LABEL
-   [: 1 ZEROS MAX-N >str WLINK:DATA! ;] E-WLINK-MEMORY TTHROWSQ ;
+   [: MAX-N WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ ;
 
 public
 

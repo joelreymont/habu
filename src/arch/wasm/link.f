@@ -34,6 +34,9 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/span.f
 require src/lib/utf8-scalar.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/os-memory.f
 require src/arch/wasm/leb.f
 require src/habu/layout.f
 require src/arch/wasm/profile.f
@@ -620,15 +623,22 @@ SCRATCH-VARIABLE RUN-LAST            \ its last non-zero byte's offset
    RUN-FIRST @ 0 < if at RUN-FIRST ! then
    at RUN-LAST ! ;
 
-: SCAN-RUNS ( -- )
+: SCAN-RUNS ( ^VEC:vector<n> -- )
+   {: v:^ :}
    0 NRUNS !  -1 RUN-FIRST !
-   IMAGE-U @ 0 ?do  i IMAGE c@ 0<> if i RUN-BYTE then  loop
+   v VEC:COUNT 0 ?do
+      v i 1+ VEC:AT @  v i VEC:AT @  ?do  i IMAGE c@ 0<> if i RUN-BYTE then  loop
+   2 +loop
    RUN-FIRST @ 0 >= if RUN-CLOSE then ;
 
-\ The doubling ends: a gap as long as the image leaves one run.
+\ The scans read IMAGE's touched pages only: DATA-SIZE! made it a fresh
+\ map-anon mapping. The doubling ends: a gap as long as the image leaves one run.
 : FIND-RUNS ( -- )
-   GAP-MIN GAP !  SCAN-RUNS
-   begin  NRUNS @ RUNS-MAX >  while  GAP @ 2 * GAP !  SCAN-RUNS  repeat ;
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   [: 0 IMAGE IMAGE-U @ v OS-MEMORY:TOUCHED+
+      GAP-MIN GAP !  v SCAN-RUNS
+      begin  NRUNS @ RUNS-MAX >  while  GAP @ 2 * GAP !  v SCAN-RUNS  repeat ;]
+   [: v VEC:DELETE ;] finally ;
 
 \ ---- patching the module ---------------------------------------------------------
 \ A call site is a padded five-byte field in its caller's body and gets its
@@ -726,15 +736,22 @@ public
    f k ADDR-FN !  at k ADDR-AT !  kind k ADDR-KIND !  t k ADDR-TGT !
    1 NADDRS +! ;
 
-\ The data image, in place of any before it. An image whose end from WPROF's
-\ DATA base passes memory32's 65536 pages is rejected before a byte is reserved.
-: DATA! ( str -- )
-   {: s:str :}
-   s STR:LEN 0 < if E-SPAN-LENGTH throw then
-   s STR:LEN IMAGE-MAX > if E-WLINK-MEMORY throw then
-   s STR:LEN IMAGE-RESERVE
-   s STR:LEN 0 > if  s  0 IMAGE s STR:LEN SPAN:MAKE  SPAN:COPY  then
-   s STR:LEN IMAGE-U ! ;
+\ A fresh map-anon image of n bytes, in place of any before it. One whose end from
+\ WPROF's DATA base passes memory32's 65536 pages is rejected before a byte is reserved.
+: DATA-SIZE! ( n -- )
+   {: u:n :}
+   u 0 < if E-SPAN-LENGTH throw then
+   u IMAGE-MAX > if E-WLINK-MEMORY throw then
+   IMAGE-RELEASE  u IMAGE-RESERVE
+   u IMAGE-U ! ;
+
+\ The text's bytes at image offset at; a range outside the image is
+\ E-SPAN-LENGTH.
+: DATA-BYTES! ( str n -- )
+   {: s:str at:n :}
+   s STR:LEN {: u:n :}
+   at 0 <  u 0 < or  at IMAGE-U @ u - > or if E-SPAN-LENGTH throw then
+   u 0 > if  s  at IMAGE u SPAN:MAKE  SPAN:COPY  then ;
 
 \ The image's cell at offset at holds the address of a kind and a target, which
 \ LINK stores into the image before it writes the module.
