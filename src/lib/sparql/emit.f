@@ -1979,6 +1979,7 @@ STRUCTURE pruning DERIVE addr
    FIELD domains ^VEC:vector<domain>
    FIELD queue ^VEC:vector<n>
    FIELD head n
+   FIELD counts ^VEC:vector<n>  \ per class: live sites in the sweep, else 0
 ;STRUCTURE
 
 : CLASS@ ( ^pruning n -- ^class )
@@ -2195,19 +2196,29 @@ STRUCTURE pruning DERIVE addr
       w w list i VEC:AT @ SITE@ k KILL-AT
    loop ;
 
-\ Kills the choices giving the variable an unsupported class.
+\ Kills the choices giving the variable an unsupported class. A class live at
+\ every site supports itself; a kill that makes a count stale requeues d.
 : SWEEP ( ^pruning ^domain -- )
    {: w:^ d:^ :}
    false d DOMAIN-QUEUED !
    d DOMAIN-SITES @ {: list:^ :}
+   w PRUNING-COUNTS @ {: counts:^ :}
    list LEN 0 ?do
-      w list i VEC:AT @ SITE@ {: s:^ :}
-      s SITE-HELD @ {: held:^ :}
+      w list i VEC:AT @ SITE@ SITE-HELD @ {: held:^ :}
       held VEC:COUNT 0 ?do
          held i VEC:AT {: t:^ :}
-         t TALLY-LIVE @ 0<> if
-            t TALLY-CLASS @ {: k:n :}
-            w d k SUPPORTED? 0= if w d k KILL-CLASS then
+         t TALLY-LIVE @ 0<> if 1 counts t TALLY-CLASS @ VEC:AT +! then
+      loop
+   loop
+   list LEN 0 ?do
+      w list i VEC:AT @ SITE@ SITE-HELD @ {: held:^ :}
+      held VEC:COUNT 0 ?do
+         held i VEC:AT TALLY-CLASS @ {: k:n :}
+         counts k VEC:AT {: e:^ :}
+         e @ {: c:n :}
+         c 0<> if
+            0 e !
+            c list LEN < if w d k SUPPORTED? 0= if w d k KILL-CLASS then then
          then
       loop
    loop ;
@@ -2237,6 +2248,8 @@ STRUCTURE pruning DERIVE addr
    plan NEW-PRUNING {: w:^ :}
    items given [: w swap +SITES ;] EACH-ITEM
    w [: CLASSIFY ;] EACH-SHARED
+   plan WORK-AL w PRUNING-CLASSES @ VEC:COUNT [type] n VEC:NEW
+   w PRUNING-COUNTS !
    w [: COUNT-LIVE ;] EACH-SHARED
    w [: SITE-DOMAIN @ ENQUEUE ;] EACH-SHARED
    w DRAIN work mark ARENA:CUT ;

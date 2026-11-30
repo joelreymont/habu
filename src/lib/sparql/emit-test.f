@@ -1232,6 +1232,21 @@ package SPARQL
    m s" k.direct" STR:COUNT-SUB 0 T=  m s" k.fact AS" STR:COUNT-SUB 2 T=
    m s" k.type AS" STR:COUNT-SUB 1 T= ;
 
+\ Sources: urn:p from shape a to a and from b to c, urn:r from a and from b
+\ to a, urn:q from a to a; no shape is within another.
+: LOST-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"a\": {\"in\": \"k.a\", \"out\": \"k.a_term\", \"holds\": \"uri\"}, \"b\": {\"in\": \"k.b\", \"out\": \"k.b_term\", \"holds\": \"uri\"}, \"c\": {\"in\": \"k.c\", \"out\": \"k.c_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"c\"}}, {\"from\": \"k.r1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.r2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.q1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}]}" ;
+
+\ A class a variable's site loses to another variable's pruning, after the
+\ variable was pruned, is pruned again at the variable's other sites.
+: TEST-LOST-CLASS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a class one site lost is pruned at the variable's other sites" T-LABEL
+   \ ?y's c kills urn:p's b to c, leaving ?x's b at urn:r no partner.
+   s" SELECT * WHERE { ?x <urn:p> ?y . ?x <urn:r> ?w . ?y <urn:q> ?z }"
+   LOST-STORE al PAIR-SQL {: got:str :}
+   got s" k.r2 AS" STR:COUNT-SUB 0 T=  got s" k.r1 AS" STR:COUNT-SUB 1 T= ;
+
 \ The query compiles on the store into sql, no table under an alias empty.
 : WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
    {: label:str store:str sql:^ q:str :}
@@ -1402,6 +1417,7 @@ package SPARQL
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
+   [: TEST-LOST-CLASS ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH ;
 
