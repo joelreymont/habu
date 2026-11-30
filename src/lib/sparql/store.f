@@ -665,6 +665,16 @@ STRUCTURE reading DERIVE addr
    loop
    to set KEY-SET-MEMBERS ! ;
 
+\ Reads the set's members, rejecting the second of two equal names.
+: KEEP-VALUES ( JSON:reader ^reading ^key-set ^u8 -- JSON:reader )
+   {: rd:^ set:^ at:^u8 :}
+   rd READ-CONSTANTS {: read:^ :}
+   rd read ORDER-OF {: order:^ :}
+   read order REPEAT-AT {: k:n :}
+   k read VEC:COUNT < if at SPAN-FROM$ k REJECT-MEMBER then
+   rd set read order KEEP-SORTED ;
+
+\ The text vector is made after the mark: an escaped member grows it.
 : READ-VALUES ( JSON:reader ^reading ^key-set -- JSON:reader )
    {: rd:^ set:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
@@ -673,11 +683,13 @@ STRUCTURE reading DERIVE addr
       JSON:READ-REJECT
    then
    JSON:READ-SPAN$ STR:DATA {: at:^u8 :}
-   rd READ-CONSTANTS {: read:^ :}
-   rd read ORDER-OF {: order:^ :}
-   read order REPEAT-AT {: k:n :}
-   k read VEC:COUNT < if at SPAN-FROM$ k REJECT-MEMBER then
-   rd set read order KEEP-SORTED ;
+   rd READING-TEXT @ {: text:^ :}
+   rd READING-WORK @ {: work :}
+   work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR 0 [type] u8 VEC:NEW rd READING-TEXT !
+   rd set at KEEP-VALUES
+   work mark ARENA:CUT
+   text rd READING-TEXT ! ;
 
 : SET-MEMBER ( JSON:reader ^reading ^key-set -- JSON:reader )
    {: rd:^ set:^ :}

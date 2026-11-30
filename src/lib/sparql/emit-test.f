@@ -4,7 +4,8 @@
 \ a column, the 400 also each with `rows` of its own, on ones of 2 and of
 \ 400 each with `rows` and a subject shape of its own, on one of 400 sources
 \ whose objects are constants, and on ones whose keyed predicate's key set
-\ has 2,000 members or each name of the longest IN list of short names.
+\ has 2,000 members or each name of the longest IN list of short names,
+\ the latter also beside two more sets that list the same.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -344,22 +345,31 @@ package SPARQL
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
-\ One source whose predicate is keyed in a set of k members, member i
-\ the IRI iri appends, with keys {<i>}.
-: HEAVY-KEY-SET ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
-   {: d:^ k:n iri :}
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
-   d VEC:APPEND
-   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"c\": "
-   d VEC:APPEND
-   s\" {\"type\": \"bigint[]\", \"values\": {" d VEC:APPEND
+\ Key set c<suffix> of k members, member i the IRI iri appends, with
+\ keys {<i>}.
+: HEAVY-SET ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] str -- )
+   {: d:^ k:n iri suffix:str :}
+   s\" \"c" d VEC:APPEND  suffix d VEC:APPEND
+   s\" \": {\"type\": \"bigint[]\", \"values\": {" d VEC:APPEND
    k 0 ?do
       i 0<> if s" , " d VEC:APPEND then
       s\" \"" d VEC:APPEND  d i iri execute
       s\" \": \"{" d VEC:APPEND  i FMT:INT$ d VEC:APPEND
       s\" }\"" d VEC:APPEND
+   loop  s" }}" d VEC:APPEND ;
+
+\ One source whose predicate is keyed in set c, beside sets-1 more sets
+\ c2, c3, ... that key no slot, each a HEAVY-SET of k members.
+: HEAVY-KEY-SET ( ^VEC:vector<u8> n n [ ^VEC:vector<u8> n -- ] -- str )
+   {: d:^ k:n sets:n iri :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {" d VEC:APPEND
+   d k iri s" " HEAVY-SET
+   sets 1 ?do
+      s" , " d VEC:APPEND  d k iri i 1+ FMT:INT$ HEAVY-SET
    loop
-   s\" }}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
+   s\" }, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
    d VEC:APPEND
    s\" \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", "
    d VEC:APPEND
@@ -996,13 +1006,17 @@ package SPARQL
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
-   al 0 [type] u8 VEC:NEW 2000 [: HEAVY-URN-C ;] HEAVY-KEY-SET
+   al 0 [type] u8 VEC:NEW 2000 1 [: HEAVY-URN-C ;] HEAVY-KEY-SET
    {: keyed:str :}
    s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE
    q [: HEAVY-SHORT-IN ;] HEAVY-TOP {: most:n :}
-   al 0 [type] u8 VEC:NEW most [: HEAVY-U-NAME ;] HEAVY-KEY-SET
+   al 0 [type] u8 VEC:NEW most 1 [: HEAVY-U-NAME ;] HEAVY-KEY-SET
    {: short:str :}
-   s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-SHAPE ;
+   s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-SHAPE
+   al 0 [type] u8 VEC:NEW most 3 [: HEAVY-U-NAME ;] HEAVY-KEY-SET
+   {: three:str :}
+   s" short keys in three sets" three q sql [: HEAVY-SHORT-IN ;]
+   HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
