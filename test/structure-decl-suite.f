@@ -954,7 +954,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
    s" : SCPW ( rpsdw -- rpsdw ) ;" SC-LINE
    s" ;package" SC-LINE
    s" : SCPX ( -- ) SCPNOPE ;" SC-LINE
-   s" package pe public" SC-LINE
+   s" package scpe public" SC-LINE
    s" : HE ( -- n ) 16 ;  HE constant IDE" SC-LINE
    s" MUTUAL pebuf peop" SC-LINE
    s" STRUCTURE pebuf FIELD a n BUFFER b IDE ;STRUCTURE" SC-LINE

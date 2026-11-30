@@ -78,8 +78,15 @@ variable DATA-FAULT
    s" AddVectoredExceptionHandler" 2 WIN-CALL,
    RAX RDI ASM-SINK ENC-MOV-RR ;
 
+\ rax = the carrier's first byte: the image base plus .data's RVA, the u32 at
+\ header offset PE:CARRIER-RVA-OFF.
+: CARRIER-BASE, ( -- )
+   0 >R32 LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
+   0 >R32 RAX PE:CARRIER-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-ADD-RI32 ;
+
 \ The cell runs the table's last record [from][to] names are stored first, then
-\ each page run [off][bytes] copies the carrier's next bytes, from CARRIER-VA
+\ each page run [off][bytes] copies the carrier's next bytes, from its first
 \ on, to DATA + off; the handler commits DATA's pages as they are written.
 : DATA-FILL, ( label label -- )
    {: first:label last:label :}
@@ -87,11 +94,12 @@ variable DATA-FAULT
    R9 last MOVABS,
    R8 R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
    RSI R9 -8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:CARRIER-VA VA>N IMM64,
+   CARRIER-BASE,
    R8 RAX ASM-SINK ENC-ADD-RR
    RSI RAX ASM-SINK ENC-ADD-RR
    STORE-RUNS,
-   RSI LINUX-LAYOUT:CARRIER-VA VA>N IMM64,
+   CARRIER-BASE,
+   RSI RAX ASM-SINK ENC-MOV-RR
    R9 first MOVABS,
    more LBL,
    RAX last MOVABS,

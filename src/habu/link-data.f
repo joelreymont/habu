@@ -5,9 +5,11 @@
 \ code address, which start-up adds the load offset to. An ELF image never
 \ moves: its list is empty, and its table names what the writer's carrier load
 \ holds, which maps at CARRIER-VA from the page boundary at or below the
-\ carrier's first byte. The table is page runs [off][bytes], each moving the
-\ next bytes of that mapping to DATA + off, then one record [from][to], the
-\ carrier's cell runs as offsets from CARRIER-VA. A stripped program's carrier
+\ carrier's first byte. A PE image takes the ELF form, its carrier the .data
+\ section, which starts on a page and so needs no slide. The table is page
+\ runs [off][bytes], each moving the next bytes of that mapping to DATA + off,
+\ then one record [from][to], the carrier's cell runs as offsets from the
+\ mapping's start, CARRIER-VA or .data's address. A stripped program's carrier
 \ holds its stored region's bytes, then the cell runs of every other non-zero
 \ cell: a page run, when the region holds a byte, moves the slide and the
 \ stored bytes. An engine's holds the copy's ELF:PAGE-BYTES pages that hold a
@@ -35,6 +37,7 @@ require src/os/macos/macho.f
 require src/os/macos/sign2.f
 require src/os/linux/elf.f
 require src/os/linux/sign.f
+require src/os/windows-x86-64/pe.f
 require src/habu/driver-io.f
 require src/habu/linker.f
 require src/habu/link-band.f
@@ -506,7 +509,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    STORED-END @ CELL 1- + CELL /  COPY-N  ['] CARRIER-U64, RUNS,
    SLIDE @ CARRIER-N @ + NATIVE:U64, ;
 
-\ An ELF image's table and carrier: an engine's page runs and no cell runs, a
+\ An ELF or PE image's table and carrier: an engine's page runs and no cell runs, a
 \ stripped program's STORED-RUNS,.
 : ELF-RUNS, ( -- )
    ENGINE? @ 0= if STORED-RUNS, exit then
@@ -532,7 +535,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ After PLACE-ROUTINES: at an 8-byte boundary the copy with the header cells
 \ written, as cell runs then the DATA list for a Mach-O image, as ELF-RUNS,
-\ then an empty list for an ELF one.
+\ then an empty list for an ELF or PE one.
 : DATA-IMAGE ( RTARGET:image -- )
    {: image:RTARGET:image :}
    NATIVE:SIZE CODE-END !
@@ -545,7 +548,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
       elf OF ELF-RUNS, ENDOF
-      pe OF s" PE" NO-WRITER ENDOF
+      pe OF ELF-RUNS, ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND
@@ -553,7 +556,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    image MATCH RTARGET:image
       macho OF DATA-LIST ENDOF
       elf OF ENDOF
-      pe OF s" PE" NO-WRITER ENDOF
+      pe OF ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    LLIST-END NATIVE:LABEL@ NATIVE:BIND ;
@@ -657,7 +660,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 \ The address of an ELF carrier's first byte.
 : CARRIER-AT ( -- n ) s" CARRIER-VA" NATIVE:SYM SLIDE @ + ;
 
-\ Write the linked image and sign it, in the image's format.
+\ Write the linked image in the image's format, and sign it unless it is a
+\ PE image.
 : EMIT-IMAGE ( str str RTARGET:image -- )
    {: sig:str path:str image:RTARGET:image :}
    image MATCH RTARGET:image
@@ -678,7 +682,10 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
          then
          ELF:CODESIG2
       ENDOF
-      pe OF s" PE" NO-WRITER ENDOF
+      pe OF
+         NATIVE:TEXT-VA X64CODE:FIXUPS!
+         NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA CARRIER$ PE:BUILD
+      ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    path DRV-WRITE-IMAGE ;
@@ -709,8 +716,8 @@ public
 : TARGET-INDEX ( n -- n ) NATIVE:ROW-N +  FIRST-REC @ - ;
 
 \ Link the open space's program and write it to the path: a Wasm target's as a
-\ module, a Mach-O or ELF target's as WRITE-PROGRAM does. GOING comes first:
-\ outside a build no target is open for the match to read.
+\ module, a Mach-O, ELF or PE target's as WRITE-PROGRAM does. GOING comes
+\ first: outside a build no target is open for the match to read.
 : WRITE ( str -- )
    {: path:str :}
    false GOING
@@ -718,7 +725,7 @@ public
    image MATCH RTARGET:image
       macho OF path image WRITE-PROGRAM ENDOF
       elf OF path image WRITE-PROGRAM ENDOF
-      pe OF s" PE" NO-WRITER ENDOF
+      pe OF path image WRITE-PROGRAM ENDOF
       wasm OF path WASM:WRITE-MODULE ENDOF
    ;MATCH ;
 
