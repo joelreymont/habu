@@ -4449,6 +4449,12 @@ ENUM definer-arm DERIVE eq
       FLAG-N @ 0= IF EXIT THEN
       FLAG-TOP @ 0= FLAG-TOP ! EXIT
    THEN
+   s s" or" STR:=CI {: is-or:bool :}
+   is-or s s" and" STR:=CI or  FLAG-N @ 1 > and IF s CORE-OP? ELSE false THEN IF
+      FLAG-N @ 1 - FLAG-N !
+      FLAG-TOP @  FLAG-N @ FLAGS @
+      is-or IF or ELSE and THEN  FLAG-TOP ! EXIT
+   THEN
    0 FLAG-N ! ;
 
 \ The name after the token the scan stands past, as the walk reads it: its tail.
@@ -4506,8 +4512,8 @@ variable ARM-RESUME
    REPEAT drop
    true ;
 
-\ A top-level `[if]` whose flag a target predicate settles, under any `0=`s,
-\ reads only the text that flag chooses.
+\ A top-level `[if]` whose flag target predicates settle, combined by `0=`,
+\ `or` and `and`, reads only the text that flag chooses.
 : KNOWN-IF? ( str -- bool ) {: s:str :}
    STR-LAST-KIND @ 0<> IF 0 FLAG-N ! THEN
    s s" [if]" STR:=CI 0= FLAG-N @ 1 <> or IF false EXIT THEN
