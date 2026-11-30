@@ -1,14 +1,17 @@
 \ secret/dir.f - SECRET:DIR-BIND, a read-only store over a directory holding
 \ one file per item, as systemd's CREDENTIALS_DIRECTORY holds a unit's
 \ credentials. Which store SECRET reads is the host's choice (STORE!); this
-\ one serves the one service it was bound for, an item being the file the
-\ account names, reads no environment variable, and throws E-ACCESS for
-\ WRITE and ERASE. The directory is the host's and holds regular files: a
-\ symlink item is followed, and an item that is not a regular file, a FIFO
-\ included, is E-ACCESS. Contract: src/lib/secret.f.
-\ STORAGE CLASS. PROCESS-WIDE: the bound directory and service, written by
-\ DIR-BIND before use; one read's item path, descriptor, size and found flag,
-\ under DIR-LOCK.
+\ one reads one directory for any number of services, each bound before its
+\ first read, an item being the file the account names. A rejected bind binds
+\ nothing: E-CONFIG, one ERROR line tagged secret. It reads no environment
+\ variable, and throws E-ACCESS for WRITE and ERASE. The directory is the
+\ host's and holds regular files: a symlink item is followed, and an item
+\ that is not a regular file, a FIFO included, is E-ACCESS. Contract:
+\ src/lib/secret.f.
+\ STORAGE CLASS. PROCESS-WIDE, under DIR-LOCK: the bound directory, written by
+\ the first DIR-BIND; the bound services, one byte buffer of their texts end
+\ to end with each one's end offset, appended by each DIR-BIND; one read's
+\ item path, descriptor, size and found flag.
 require src/lib/secret.f
 require src/lib/fs.f
 require src/lib/log.f
@@ -23,8 +26,9 @@ private
 create DIR-PATH-ROW PATH-CAP SCRATCH-ALLOT
 : DIR-PATH ( -- SPAN:span<u8> ) DIR-PATH-ROW PATH-CAP SPAN:MAKE ;
 SCRATCH-VARIABLE DIR-PATH-U
-DYNAMIC-BUFFER DIR-SERVICE u8
-SCRATCH-VARIABLE DIR-SERVICE-U
+DYNAMIC-BUFFER DIR-SERVICES u8
+DYNAMIC-BUFFER DIR-ENDS n
+SCRATCH-VARIABLE DIR-SERVICES-N
 create DIR-ITEM-ROW PATH-CAP SCRATCH-ALLOT
 : DIR-ITEM ( -- SPAN:span<u8> ) DIR-ITEM-ROW PATH-CAP SPAN:MAKE ;
 SCRATCH-VARIABLE DIR-ITEM-U
@@ -32,12 +36,42 @@ SCRATCH-VARIABLE DIR-FD
 SCRATCH-VARIABLE DIR-SIZE
 SCRATCH-VARIABLE DIR-FOUND
 TASK:FACILITY DIR-LOCK
+DIR-LOCK TASK:FACILITY-INIT
 \ access(2) R_OK | X_OK: the directory can be listed and searched.
 5 constant DIR-ACCESS
 
 : DIR-PATH$ ( -- str ) DIR-PATH SPAN:$ STR:DATA DIR-PATH-U @ >str ;
-: DIR-SERVICE$ ( -- str ) 0 DIR-SERVICE DIR-SERVICE-U @ >str ;
 : DIR-ITEM$ ( -- str ) DIR-ITEM SPAN:$ STR:DATA DIR-ITEM-U @ >str ;
+
+
+\ The offset in DIR-SERVICES where the i-th bound service starts.
+: DIR-START ( n -- n ) dup 0= if exit then 1- DIR-ENDS @ ;
+
+
+: DIR-SERVICE$ ( n -- str )
+   {: i:n :}
+   i DIR-START {: at:n :}
+   at DIR-SERVICES i DIR-ENDS @ at - >str ;
+
+
+: DIR-SERVED? ( str -- bool )
+   {: svc:str :}
+   DIR-SERVICES-N @ 0 ?do
+      i DIR-SERVICE$ svc STR:= if unloop true exit then
+   loop
+   false ;
+
+
+: DIR-ADD ( str -- )
+   {: svc:str :}
+   svc DIR-SERVED? if exit then
+   DIR-SERVICES-N @ {: k:n :}
+   k DIR-START {: at:n :}
+   at svc STR:LEN + DIR-SERVICES-RESERVE
+   k 1+ DIR-ENDS-RESERVE
+   svc STR:DATA at DIR-SERVICES svc STR:LEN BYTE-COPY
+   at svc STR:LEN + k DIR-ENDS !
+   k 1+ DIR-SERVICES-N ! ;
 
 
 \ A file name in the directory: no slash, neither . nor ..
@@ -96,7 +130,7 @@ TASK:FACILITY DIR-LOCK
 
 : DIR-READ-LOCKED ( str str ^VEC:vector<u8> -- bool )
    {: ss:str as:str dst:^ :}
-   ss DIR-SERVICE$ STR:= 0= if E-CONFIG throw then
+   ss DIR-SERVED? 0= if E-CONFIG throw then
    as DIR-PLAIN? 0= if E-CONFIG throw then
    as STR:LEN DIR-ITEM-LEN PATH-CAP > if E-CONFIG throw then
    DIR-PATH$ as DIR-ITEM FS:JOIN-PATH-INTO DIR-ITEM-U !
@@ -157,10 +191,29 @@ TASK:FACILITY DIR-LOCK
       FS:ERRNO dir DIR-REJECTING FS:ERRNO$ DIR-REJECTED
    then ;
 
+
+: DIR-FIRST ( str str -- )
+   {: dir:str svc:str :}
+   dir DIR-CHECK
+   dir DIR-PATH SPAN:COPY dir STR:LEN DIR-PATH-U !
+   svc DIR-ADD
+   [: DIR-READ ;] [: DIR-WRITE ;] [: DIR-ERASE ;] STORE! ;
+
+
+: DIR-BIND-LOCKED ( str str -- )
+   {: dir:str svc:str :}
+   DIR-SERVICES-N @ 0= if dir svc DIR-FIRST exit then
+   dir DIR-PATH$ STR:= 0= if
+      dir DIR-REJECTING s" the store already serves " LOG:TEXT+
+      DIR-PATH$ LOG:TEXT+
+      s"  and a process reads one credentials directory" DIR-REJECTED
+   then
+   svc DIR-ADD ;
+
 public
 
-\ Binds with STORE! the store over the directory for the service, once, before
-\ any read; a rejection binds nothing: E-CONFIG, one ERROR line tagged secret.
+\ Binds with STORE! the store over the directory for the service; a later call
+\ with the same directory, as spelled, adds its service, another is rejected.
 : DIR-BIND ( str str -- )
    {: dir:str svc:str :}
    [: svc INPUT ;] catch {: code:n :}
@@ -169,11 +222,7 @@ public
       s" the service is empty or not text" DIR-REJECTED
    then
    code 0<> if code throw then
-   dir DIR-CHECK
-   svc STR:LEN 1 max DIR-SERVICE-RESERVE
-   svc STR:DATA 0 DIR-SERVICE svc STR:LEN BYTE-COPY svc STR:LEN DIR-SERVICE-U !
-   dir DIR-PATH SPAN:COPY dir STR:LEN DIR-PATH-U !
-   DIR-LOCK TASK:FACILITY-INIT
-   [: DIR-READ ;] [: DIR-WRITE ;] [: DIR-ERASE ;] STORE! ;
+   DIR-LOCK TASK:GET
+   [: dir svc DIR-BIND-LOCKED ;] [: DIR-LOCK TASK:RELEASE ;] finally ;
 
 ;package

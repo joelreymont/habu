@@ -6,7 +6,8 @@
 \ service, read; an item that is no regular file, a FIFO included, read or
 \ waited on; a write or erase admitted; a path that is no directory, a
 \ directory holding a NUL or an empty service bound, or a rejected bind changing
-\ the bound store.
+\ the bound store; a service bound after another not read, or a bind of another
+\ directory admitted.
 require src/lib/secret/dir.f
 require src/lib/secret.f
 require src/lib/test/assert.f
@@ -62,11 +63,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    ROOT$ FS:REMOVE-TREE ;
 
 
-: FOUND ( str str -- )
-   {: account:str want:str :}
-   SERVICE$ account OUT SECRET:READ TTRUE
+: FOUND-UNDER ( str str str -- )
+   {: svc:str account:str want:str :}
+   svc account OUT SECRET:READ TTRUE
    OUT$ want T$=
    CLEAR-OUT ;
+
+
+: FOUND ( str str -- )
+   {: account:str want:str :}
+   SERVICE$ account want FOUND-UNDER ;
 
 
 : TEST-READS ( -- )
@@ -103,14 +109,26 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    [: s" absent" ENTRY SERVICE$ SECRET:DIR-BIND ;] SECRET:E-CONFIG TTHROWSQ
    s" binding a directory holding a NUL or an empty service is E-CONFIG" T-LABEL
    [: s\" \x00" ENTRY SERVICE$ SECRET:DIR-BIND ;] SECRET:E-CONFIG TTHROWSQ
-   [: ROOT$ s" " SECRET:DIR-BIND ;] SECRET:E-CONFIG TTHROWSQ
-   s" a rejected bind leaves the bound store" T-LABEL
-   s" key" s\" dir\x00value" FOUND ;
+   [: ROOT$ s" " SECRET:DIR-BIND ;] SECRET:E-CONFIG TTHROWSQ ;
+
+
+: TEST-SERVICES ( -- )
+   s" a directory bound for two services reads under each" T-LABEL
+   ROOT$ s" a" SECRET:DIR-BIND ROOT$ s" b" SECRET:DIR-BIND
+   s" a" s" key" s\" dir\x00value" FOUND-UNDER
+   s" b" s" key" s\" dir\x00value" FOUND-UNDER
+   s" a service never bound is E-CONFIG" T-LABEL
+   [: s" c" s" key" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
+   s" a bind of another directory is E-CONFIG and binds nothing" T-LABEL
+   s" other" ENTRY FS:MAKE-DIR
+   [: s" other" ENTRY s" d" SECRET:DIR-BIND ;] SECRET:E-CONFIG TTHROWSQ
+   [: s" d" s" key" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
+   s" a" s" key" s\" dir\x00value" FOUND-UNDER ;
 
 
 : TEST-BOUND ( -- )
-   ROOT$ SERVICE$ SECRET:DIR-BIND
-   TEST-READS TEST-REJECTIONS TEST-BIND-REJECTIONS ;
+   TEST-BIND-REJECTIONS ROOT$ SERVICE$ SECRET:DIR-BIND TEST-READS
+   TEST-REJECTIONS TEST-SERVICES ;
 
 
 : TEST-MAIN ( -- )
