@@ -40,11 +40,6 @@ constant A64-MASK
 1 X64-CP lshift or
 constant X64-MASK
 
-: DSTACK ( -- n )
-   HB-TARGET-X86-64? if X64-DSTACK exit then
-   HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or if A64-DSTACK exit then
-   s" layout: ENGINE-GPR: unknown target" EXIT-STATUS:INTERNAL die ;
-
 ;package
 
 \ Fixed budget for dictionary and code, including the retained build host and

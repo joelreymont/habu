@@ -18,8 +18,6 @@ package X64RT
 using X64ASM
 using X64CODE
 
-\ ENGINE-GPR:X64-DSTACK by name, not the target-selected ENGINE-GPR:DSTACK: an
-\ ARM64 engine cross-builds x86-64 with this file.
 : DSP ( -- r64 )  ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 )  ENGINE-GPR:X64-RBASE >R64 ;
 
