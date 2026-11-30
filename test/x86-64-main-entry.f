@@ -27,8 +27,16 @@ using X64RT
 : BUILD ( bool str -- ) {: main?:bool path:str :}
    X64HARNESS:INIT
    ASM-RESET
-   LBL LBL {: floor:label code-end:label :}
-   floor code-end false X64BOOT:START,
+   LBL LBL LBL LBL
+   {: image:label end:label records:label records-end:label :}
+   \ A program's boot, from an empty DATA run list.
+   false image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   image LBL,  0 U64,  0 U64,  end LBL,
+   records LBL,  records-end LBL,
+   \ No kernel binds the fault entry to a throw: exit as an uncaught memory fault.
+   X64BOOT:LFAULTREC @ >LABEL LBL,
+   RDI EXIT-STATUS:MEMORY-FAULT IMM,  NR-EXIT-GROUP SYS,
+   go LBL,
    LBL LBL LBL {: app:label main:label msg:label :}
    RAX app MOVABS,
    RAX RB APP-ENTRY:XT-CELL MEM-OFF ASM-SINK ENC-MOV-MR
@@ -51,8 +59,6 @@ using X64RT
    ASM-SINK ENC-RET
    X64BOOT:LEXITHOOK @ >LABEL LBL,  ASM-SINK ENC-RET
    msg LBL,  S\" APP\n" ASM-SINK VEC:APPEND
-   floor LBL,  RDI 70 IMM,  NR-EXIT-GROUP SYS,
-   code-end LBL,
    path X64HARNESS:WRITE
    X64HARNESS:DISPOSE ;
 

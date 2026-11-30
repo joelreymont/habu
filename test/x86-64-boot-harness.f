@@ -24,11 +24,7 @@ using X64RT
 \ Scratch cells past the heap floor, where nothing a booted image runs
 \ allocates.
 DATA-START $10000 + constant BOOT-SCRATCH-OFF
-variable ENTRY-CELL
-variable BOOT-END-CELL
 
-: ENTRY-LBL ( -- label ) ENTRY-CELL @ >LABEL ;
-: BOOT-END-LBL ( -- label ) BOOT-END-CELL @ >LABEL ;
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
 : DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
 
@@ -36,23 +32,33 @@ public
 
 : SCRATCH-OFF ( -- n ) BOOT-SCRATCH-OFF ;
 
+\ The code band's first free slot after boot, where the engine boot leaves CP:
+\ past the breakpoint trampolines it reserves at the band's start.
+DICT-SIZE BREAKPOINT:BYTES + constant BOOT-CP
+
 \ Checks exit FIRST-CASE upward in staging order, as the peer harness numbers
 \ its checks; a negative image (BOOT-OPEN, given true) expects a wrong answer
 \ from its first check.
 \ Fresh labels and a fresh registry per image: labels die with the stream the
 \ last image linked; registry rows do not.
+\ The engine boot reads an empty DATA run list and record list.
 : BOOT-OPEN, ( bool -- ) {: negative:bool :}
    ASM-RESET
-   X64CODE:LBL EXIT-CELL !  X64CODE:LBL ENTRY-CELL !  X64CODE:LBL BOOT-END-CELL !
+   X64CODE:LBL EXIT-CELL !
    FIRST-CASE CASE-NEXT !
    negative if FIRST-CASE else 0 then dup WRONG-AT !  EXPECT-EXIT
    UNSTATE-TEXT
-   X64KERNEL:FLOORREC-NEW BOOT-END-LBL true X64BOOT:START,
-   ENTRY-LBL JMP,
+   X64KERNEL:FLOORREC-NEW
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: floor:label image:label end:label records:label records-end:label :}
+   true image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   image X64CODE:LBL,  0 X64CODE:U64,  0 X64CODE:U64,  end X64CODE:LBL,
+   records X64CODE:LBL,  records-end X64CODE:LBL,
    ENGINE-PRIMS:RESET
    X64KERNEL:KERNEL,
    X64KERNEL:SCOPE-OBJECT,
-   ENTRY-LBL X64CODE:LBL, ;
+   go X64CODE:LBL,
+   floor BOOT-CELLS, ;
 
 : PUSH, ( n -- ) {: v:n :}  RAX v IMM  0 G-PUSH ;
 
@@ -100,7 +106,6 @@ public
 : BOOT-CLOSE, ( str -- )
    RDI ZERO-REG,
    EXIT,
-   BOOT-END-LBL X64CODE:LBL,
    WRITE ;
 
 private

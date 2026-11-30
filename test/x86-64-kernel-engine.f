@@ -216,7 +216,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 : CHECK-HOOK! ( n -- ) X64HARNESS:PUSH-REGION,  s" set-check" ROW ;
 : PREFLIGHT! ( n -- ) X64HARNESS:PUSH-REGION,  s" set-preflight" ROW ;
 
-\ The code window is [DBASE, CP), and the boot's CP is DICT-SIZE past DBASE.
+\ The code window is [DBASE, CP).
 \ The preflight hook installs once; the same xt again is inert, and
 \ `0 set-check` suspends the armed hook with its preflight and empties both,
 \ so another preflight installs. `0 set-check` while off keeps the parked
@@ -234,7 +234,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
    0 CHECK-HOOK!
    COMPILE-PREFLIGHT-CELL X64HARNESS:PUSH-DATA-CELL,  64 X64HARNESS:EXPECT-POP-REGION,
    0 X64HARNESS:PUSH,  s" set-check" ROW
-   DICT-SIZE 1- CHECK-HOOK!
+   X64HARNESS:BOOT-CP 1- CHECK-HOOK!
    0 COMPILE-PREFLIGHT-CELL X64HARNESS:EXPECT-CELL,
    0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
@@ -243,7 +243,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 : BUILD-HOOKS-CHECK ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    EXIT-STATUS:REJECTED X64HARNESS:EXPECT-EXIT
-   DICT-SIZE CHECK-HOOK!
+   X64HARNESS:BOOT-CP CHECK-HOOK!
    path X64HARNESS:BOOT-CLOSE, ;
 
 : BUILD-HOOKS-REPLACED ( str -- ) {: path:str :}
@@ -263,7 +263,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 \ The getters answer what the boot published, and wordlist counts WIDN-CELL.
 : BUILD-STATE ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
-   s" cp@" ROW  DICT-SIZE X64HARNESS:EXPECT-POP-REGION,
+   s" cp@" ROW  X64HARNESS:BOOT-CP X64HARNESS:EXPECT-POP-REGION,
    s" dbase@" ROW  0 X64HARNESS:EXPECT-POP-REGION,
    s" data-base" ROW  0 X64HARNESS:EXPECT-POP-DATA,
    s" rbase" ROW  LINUX-LAYOUT:CODE-OFF REGION-OFF - X64HARNESS:EXPECT-POP-REGION,
@@ -283,13 +283,14 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 X64KERNEL:CODE-SLOT constant SLOT-BYTES
 REGION SLOT-BYTES - constant TOP-SLOT
 
-\ cp! admits a code slot in [DICT-SIZE, TOP-SLOT] of the region, both bounds
-\ included, and cp@ reads each back.
+\ cp! sets CP to a code slot from the boot's CP to TOP-SLOT, both ends included,
+\ and cp@ reads each back.
 : BUILD-CP ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    TOP-SLOT CP!,  s" cp@" ROW  TOP-SLOT X64HARNESS:EXPECT-POP-REGION,
-   DICT-SIZE 64 + CP!,  s" cp@" ROW  DICT-SIZE 64 + X64HARNESS:EXPECT-POP-REGION,
-   DICT-SIZE CP!,  s" cp@" ROW  DICT-SIZE X64HARNESS:EXPECT-POP-REGION,
+   X64HARNESS:BOOT-CP 64 + CP!,
+   s" cp@" ROW  X64HARNESS:BOOT-CP 64 + X64HARNESS:EXPECT-POP-REGION,
+   X64HARNESS:BOOT-CP CP!,  s" cp@" ROW  X64HARNESS:BOOT-CP X64HARNESS:EXPECT-POP-REGION,
    0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
 

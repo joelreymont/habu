@@ -1,5 +1,5 @@
-\ x86-64-boot-signal.f - the SIGUSR1 stub src/arch/x86-64/boot.f START, emits and
-\ publishes, cross-built for an x86-64 peer. Each image installs it from
+\ x86-64-boot-signal.f - the SIGUSR1 stub src/arch/x86-64/boot.f LINK-START,
+\ emits and publishes, cross-built for an x86-64 peer. Each image installs it from
 \ SIGNAL-ABI:STUB-CELL through SIGACTION-AT,, marks it the disposition in the
 \ stubbed word and raises the signal on its own pid with rbp on a zeroed DATA
 \ window: a stub reading its words through the DATA register instead of their

@@ -12,6 +12,7 @@ require src/habu/fdio.f
 require src/lib/heap.f
 require src/habu/sign-id.f
 require src/arch/x86-64/icode.f
+require src/habu/layout.f
 require src/os/linux-flags.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
@@ -196,6 +197,14 @@ public
 \ after it until the next statement or BOOT-OPEN,, which leaves it unchecked.
 : EXPECT-OUT ( str -- ) OUT-WANT WANT! ;
 : EXPECT-ERR ( str -- ) ERR-WANT WANT! ;
+
+\ DATA from an empty run list starts zero: stores the two cells a booted image
+\ reads, the floor record's entry and DP at the heap's start.
+: BOOT-CELLS, ( label -- ) {: floor:label :}
+   ENGINE-GPR:X64-RBASE >R64 {: root:r64 :}
+   RAX floor MOVABS,  RAX root FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX root DATA-START MEM-OFF ASM-SINK ENC-LEA
+   RAX root DP-CELL MEM-OFF ASM-SINK ENC-MOV-MR ;
 
 \ The address the next routine appended lands at, so the one it is emitted at.
 \ The stream is placed first, so no byte before the read moves again.

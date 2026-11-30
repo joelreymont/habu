@@ -1,8 +1,8 @@
-\ x86-64-kernel-crash.f - the crash handler src/arch/x86-64/boot.f START,
-\ installs, in the booted harness, cross-built for an x86-64 peer. Each image
-\ forks a child that faults with a pipe on fd 2; the parent checks the wait
-\ status and every byte the handler wrote but rsp's sixteen digits, and exits 0
-\ when each held. Without the handler none exits 0.
+\ x86-64-kernel-crash.f - the crash handler src/arch/x86-64/boot.f
+\ LINK-START, installs, in the booted harness, cross-built for an x86-64 peer.
+\ Each image forks a child that faults with a pipe on fd 2; the parent checks
+\ the wait status and every byte the handler wrote but rsp's sixteen digits,
+\ and exits 0 when each held. Without the handler none exits 0.
 require src/lib/string.f
 require src/core/exit-status.f
 require src/habu/stack-abi.f
@@ -43,7 +43,7 @@ $1000 constant UNMAPPED                         \ below vm.mmap_min_addr
 7 constant RIP-STORE-BYTES                      \ 48 89 05 and its disp32
 16 constant DIGITS
 LINUX-LAYOUT:IMAGE-VA REGION-OFF + constant REGION-VA
-REGION-VA DICT-SIZE + constant CP-VA            \ where the boot leaves r15
+REGION-VA X64HARNESS:BOOT-CP + constant CP-VA   \ where the boot leaves r15
 REGION-VA REGION + CELL - constant LAST-VA      \ the region's last cell
 REGION-VA REGION + constant PAST-VA             \ never mapped
 $0B0F008948 constant STORE-CODE                 \ 48 89 00 0f 0b: mov [rax], rax; ud2
@@ -220,7 +220,7 @@ $1716151413121110 constant CELL-C
 
 \ A call to itself, forever: the return addresses walk rsp down the machine
 \ stack until a push lands in the kernel's guard below it, where no signal
-\ frame fits; the handler runs on the alternate stack START, registered.
+\ frame fits; the handler runs on the alternate stack LINK-START, registered.
 : MACHINE-CHILD ( -- )
    LBL {: self:label :}
    X64HARNESS:POSITION {: rip:n :}

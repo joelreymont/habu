@@ -4,6 +4,7 @@
 \ The x86-64 seam loads globally first, before the harness, which would
 \ otherwise load it into its own private wordlist.
 require src/os/linux-x86-64/sys.f
+require src/habu/boot-x64.f
 require src/arch/x86-64/boot.f
 require src/habu/task-abi.f
 require src/core/exit-status.f
@@ -105,8 +106,19 @@ DATA-START $100 + constant TCB-OFF
 
 : BUILD ( n str [ CMD:command -- CMD:command ] -- ) {: pushes:n path:str args :}
    ASM-RESET
-   LBL LBL {: floor:label code-end:label :}
-   floor code-end false X64BOOT:START,
+   LBL LBL LBL LBL LBL
+   {: floor:label image:label end:label records:label records-end:label :}
+   \ An engine boot, for the code region the image touches through its alias,
+   \ from an empty DATA run list and record list.
+   true image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   image LBL,  0 U64,  0 U64,  end LBL,
+   records LBL,  records-end LBL,
+   \ No kernel binds the fault entry to a throw: exit as an uncaught memory fault.
+   X64BOOT:LFAULTREC @ >LABEL LBL,
+   RDI EXIT-STATUS:MEMORY-FAULT >IMM32 ASM-SINK ENC-MOV-RI32
+   NR-EXIT-GROUP SYS,
+   go LBL,
+   floor X64HARNESS:BOOT-CELLS,
    pushes -2 = if
       RAX ENGINE-GPR:X64-RBASE REG STACK-ABI:BASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
       RAX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
@@ -142,7 +154,6 @@ DATA-START $100 + constant TCB-OFF
    ENGINE-GPR:X64-RBASE REG STACK-ABI:BASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RDI FLOOR-EXIT >IMM32 ASM-SINK ENC-MOV-RI32
    NR-EXIT-GROUP SYS,
-   code-end LBL,
    path args X64HARNESS:WRITE-WITH ;
 
 
