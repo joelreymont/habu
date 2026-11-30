@@ -425,9 +425,6 @@ STRUCTURE choice DERIVE addr
 STRUCTURE item DERIVE addr
    FIELD node n
    FIELD data n  \ a VALUES's node, else 0
-   \ A VALUES's: per column and store slot, 0 until found, then 1 when a
-   \ term of the column fits the slot, else 2; NULL-PTR until first read.
-   FIELD verdicts ^VEC:vector<u8>
    \ Zero for a joined item, else N-OPTIONAL, N-MINUS, N-BIND or N-PATH.
    FIELD mode n
    FIELD table ^rel  \ NULL-PTR for a VALUES that only narrows
@@ -1791,7 +1788,6 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan items:^ node:n :}
    items VEC:PUSH {: it:^ :}
    node it ITEM-NODE ! 0 it ITEM-DATA ! 0 it ITEM-MODE !
-   NULL-PTR it ITEM-VERDICTS !
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
    NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-UNION-TABLE !
@@ -3161,6 +3157,9 @@ STRUCTURE fix DERIVE addr
    FIELD column n
    FIELD term n
    FIELD next n
+   \ A VALUES fix's: per store slot, 0 until found, then 1 when a term of
+   \ its column fits the slot, else 2; NULL-PTR until first read.
+   FIELD verdicts ^VEC:vector<u8>
 ;STRUCTURE
 
 \ The fixes NARROW reads: heads holds each variable's first fix, else -1.
@@ -3176,7 +3175,8 @@ STRUCTURE fixes DERIVE addr
    fx FIXES-HEADS @ v VEC:AT {: head:^ :}
    list VEC:PUSH {: x:^ :}
    f x FIX-ITEM ! k x FIX-COLUMN ! term x FIX-TERM !
-   head @ x FIX-NEXT ! list VEC:COUNT 1- head ! ;
+   head @ x FIX-NEXT ! NULL-PTR x FIX-VERDICTS !
+   list VEC:COUNT 1- head ! ;
 
 \ The variable node n is, -1 for another node or a name no pattern has.
 : FOUND-VAR ( ^plan n -- n )
@@ -3244,23 +3244,21 @@ STRUCTURE fixes DERIVE addr
 \ The store's slots, three per source.
 : SLOTS ( ^plan -- n ) PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 3 * ;
 
-\ The VALUES item's verdicts, made zero in the plan's arena at the first
-\ call.
-: VERDICTS ( ^plan ^item -- ^VEC:vector<u8> )
-   {: plan f:^ :}
-   f ITEM-VERDICTS @ {: had:^ :}
+\ The VALUES fix's verdicts, made zero at the first call in the work
+\ arena, with the fix.
+: VERDICTS ( ^plan ^fix -- ^VEC:vector<u8> )
+   {: plan x:^ :}
+   x FIX-VERDICTS @ {: had:^ :}
    had NULL-PTR <> if had exit then
-   plan TREE {: state :}
-   state state f ITEM-DATA @ NODE-A@ LIST-LENGTH plan SLOTS * {: n:n :}
-   plan AL n [type] u8 VEC:NEW {: vs:^ :}
-   vs f ITEM-VERDICTS ! vs ;
+   plan WORK-AL plan SLOTS [type] u8 VEC:NEW {: vs:^ :}
+   vs x FIX-VERDICTS ! vs ;
 
 \ Whether a term of fix x's column fits the slot, store slot at; found
-\ once per VALUES item, column and slot.
+\ once per fix and slot.
 : COLUMN-HOLDS? ( ^plan ^fix n slot -- bool )
    {: plan x:^ at:n sl :}
    x FIX-ITEM @ {: f:^ :}
-   plan f VERDICTS x FIX-COLUMN @ plan SLOTS * at + VEC:AT {: v:^ :}
+   plan x VERDICTS at VEC:AT {: v:^ :}
    v c@ 0<> if v c@ 1 = exit then
    plan f ITEM-DATA @ x FIX-COLUMN @ sl COLUMN-FITS? {: fits:bool :}
    fits if 1 else 2 then v c! fits ;
@@ -7359,7 +7357,6 @@ ENUM fold-on unlinked end ;ENUM
    {: from:^ to:^ :}
    from ITEM-NODE @ to ITEM-NODE !
    from ITEM-DATA @ to ITEM-DATA !
-   from ITEM-VERDICTS @ to ITEM-VERDICTS !
    from ITEM-MODE @ to ITEM-MODE !
    from ITEM-TABLE @ to ITEM-TABLE !
    from ITEM-COLUMNS @ to ITEM-COLUMNS !
