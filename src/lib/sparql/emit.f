@@ -4135,20 +4135,6 @@ STRUCTURE fixes DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ The first record of the item's live choices read from description
-\ source origin, else NULL-PTR.
-: ORIGIN-SOURCE ( ^plan ^item n -- ^source )
-   {: plan it:^ origin:n :}
-   it ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT {: c:^ :}
-      c CHOICE-ALIVE @ if
-         plan c ORIGIN origin = if
-            plan c CHOICE-SOURCE @ SOURCE@ unloop exit
-         then
-      then
-   loop NULL-PTR ;
-
 \ The description source of the item's live choices whose `rows` F and
 \ subject slot are src's, else -1; PRUNE leaves a folded union one.
 : ROW-ORIGIN ( ^plan ^item ^source -- n )
@@ -4175,27 +4161,65 @@ STRUCTURE fixes DERIVE addr
    plan triple recs s" u" occs where 1 SLOTS-SQL
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
 
-\ Branch b, of description source origin, reads each rows union folded
-\ into the item from its row.
-: +JOINED ( ^plan ^item n ^relation -- )
-   {: plan it:^ origin:n b:^ :}
-   plan it origin ORIGIN-SOURCE {: src:^ :}
+\ Branch b, whose first record is src, reads each rows union folded into
+\ the item from its row.
+: +JOINED ( ^plan ^item ^source ^relation -- )
+   {: plan it:^ src:^ b:^ :}
    it ITEM-JOINED @ begin dup NULL-PTR <> while
       {: x:^ :}
       plan x ITEM-NODE @ plan x plan x src ROW-ORIGIN LIVE-OF b +ROW-SLOTS
       x ITEM-JOINED @
    repeat drop ;
 
-\ Branch b over source origin's records, of a rows union where rows holds,
-\ its bindings with room for more, the occurrences +JOINED adds.
-: ORIGIN-BRANCH ( ^plan ^item n ^relation bool n -- )
-   {: plan it:^ origin:n b:^ rows:bool more:n :}
+\ Branch b over recs, one description source's records, of a rows union where
+\ rows holds, its bindings with room for more, the occurrences +JOINED adds.
+: ORIGIN-BRANCH ( ^plan ^item ^VEC:vector<n> ^relation bool n -- )
+   {: plan it:^ recs:^ b:^ rows:bool more:n :}
+   plan it ITEM-NODE @ recs b rows more SOURCE-BRANCH
+   plan it plan recs 0 VEC:AT @ SOURCE@ b +JOINED ;
+
+\ The records of the item's live choices, ascending, in the work arena; a
+\ description source's records are contiguous, so each is one run.
+: LIVE-SORTED ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan it:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: recs:^ :}
+   recs it LIVE-COUNT VEC:RESERVE
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if c CHOICE-SOURCE @ recs VEC:PUSH ! then
+   loop
+   recs VEC:COUNT 1 > if recs 0 VEC:AT recs VEC:COUNT [: < ;] SORT:SORT! then
+   recs ;
+
+\ The end of the run of recs from k read from one description source.
+: RUN-STOP ( ^plan ^VEC:vector<n> n -- n )
+   {: plan recs:^ k:n :}
+   plan recs k VEC:AT @ SOURCE@ SOURCE-ORIGIN @ {: o:n :}
+   recs VEC:COUNT k 1+ ?do
+      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ o <> if i unloop exit then
+   loop recs VEC:COUNT ;
+
+: RUN-COUNT ( ^plan ^VEC:vector<n> -- n )
+   {: plan recs:^ :}
+   0 0 begin dup recs VEC:COUNT < while
+      {: n:n k:n :} n 1+ plan recs k RUN-STOP
+   repeat drop ;
+
+\ Records from..to of recs, in the work arena.
+: RUN-COPY ( ^plan ^VEC:vector<n> n n -- ^VEC:vector<n> )
+   {: plan recs:^ from:n to:n :}
+   plan WORK-AL to from - [type] n VEC:NEW {: run:^ :}
+   to from ?do recs i VEC:AT @ run i from - VEC:AT ! loop run ;
+
+\ Branch b over the run of recs from k, in a work arena mark; answers its stop.
+: RUN-BRANCH ( n ^plan ^item ^VEC:vector<n> ^relation bool n -- n )
+   {: k:n plan it:^ recs:^ b:^ rows:bool more:n :}
+   plan recs k RUN-STOP {: stop:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan it origin LIVE-OF {: recs:^ :}
-   plan it ITEM-NODE @ recs b rows more SOURCE-BRANCH
-   plan it origin b +JOINED
-   work mark ARENA:CUT ;
+   plan it plan recs k stop RUN-COPY b rows more ORIGIN-BRANCH
+   work mark ARENA:CUT stop ;
 
 \ Sets the item's branches, in ts unless NULL-PTR, of a rows union where
 \ rows holds; each but the first counts a read per union, NEW-ITEM the first's.
@@ -4208,14 +4232,14 @@ STRUCTURE fixes DERIVE addr
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan it ORIGINS {: origins:^ :}
+   plan it LIVE-SORTED {: recs:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
-   branches origins LEN VEC:RESERVE
+   branches plan recs RUN-COUNT VEC:RESERVE
    plan tx [:
-      origins LEN 0 ?do
-         i 0<> if joined 1+ 0 ?do plan +READ loop then
-         plan it origins i VEC:AT @ branches VEC:PUSH rows more ORIGIN-BRANCH
-      loop ;] IN-TEXTS
+      0 begin dup recs VEC:COUNT < while
+         dup 0<> if joined 1+ 0 ?do plan +READ loop then
+         plan it recs branches VEC:PUSH rows more RUN-BRANCH
+      repeat drop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
 
