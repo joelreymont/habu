@@ -182,6 +182,21 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
       src STR:DATA i 4 * + k BITS out i 3 * + k PUT
    loop ;
 
+\ The bytes a base64url text decodes to; a length one past a whole group is
+\ rejected.
+: URL-LEN ( str -- n ) {: s:str :}
+   s STR:LEN {: u:n :}
+   u 3 and 1 = if s true REJECT-LENGTH then
+   u 4 / 3 * u 3 and dup 0<> if 1- then + ;
+
+\ The bytes of src's checked base64url groups, len in all, written at out.
+: URL-PUT-GROUPS ( str ^u8 n -- ) {: src:str out len:n :}
+   src STR:LEN {: u:n :}
+   u 4 / u 3 and 0<> if 1+ then 0 ?do
+      len i 3 * - 3 min {: k:n :}
+      src STR:DATA i 4 * + k URL-BITS out i 3 * + k PUT
+   loop ;
+
 \ cap becomes the input bytes it can encode, three per four, before it meets u:
 \ u scaled up instead wraps near the maximum cell and can pass any cap.
 : ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
@@ -247,19 +262,18 @@ public
    {: src:str v:^ :}
    src CHECKED {: len:n :}
    src v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
+: DECODE-URL+ ( str ^VEC:vector<u8> -- )
+   {: src:str v:^ :}
+   src URL-LEN {: len:n :}
+   src URL-CHECKED
+   src v len VEC:EXTEND SPAN:$ STR:DATA len URL-PUT-GROUPS ;
 
 : DECODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
-   src STR:LEN {: u:n :}
-   u 0 < if E-SPAN-LENGTH throw then
-   u 3 and 1 = if src true REJECT-LENGTH then
-   u 4 / 3 * u 3 and dup 0<> if 1- then + {: len:n :}
+   src STR:LEN 0 < if E-SPAN-LENGTH throw then
+   src URL-LEN {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then
-   s SPAN:$ STR:DATA {: out :}
    src URL-CHECKED
-   u 4 / u 3 and 0<> if 1+ then 0 ?do
-      len i 3 * - 3 min {: k:n :}
-      src STR:DATA i 4 * + k URL-BITS out i 3 * + k PUT
-   loop
+   src s SPAN:$ STR:DATA len URL-PUT-GROUPS
    len ;
 
 ;package
