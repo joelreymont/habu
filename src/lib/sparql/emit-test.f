@@ -29,7 +29,10 @@
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
 \ A compile leaves each node, extra cell and side text the parse made as it
-\ was, on those queries and on one with a headed IRI.
+\ was, on those queries, on one with a headed IRI and on one of more than a
+\ segment of nodes whose literals' datatypes are prefixed names; it leaves the
+\ query's arena at its position, and a second compile leaves its peak
+\ unchanged.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -1471,18 +1474,34 @@ package SPARQL
       a i VEC:AT @ b i VEC:AT @ <> if 1+ then
    loop ;
 
-: KEPT-BY-COMPILE ( str str ^ARENA:arena -- )
-   {: query:str store:str arena:^ :}
-   arena ARENA:ALLOCATOR {: al:^ :}
+: COMPILE-INTO ( ^syntax str ^ALLOC:allocator -- )
+   {: state:^ store:str al:^ :}
+   state store al 0 [type] u8 VEC:NEW [: drop ;] COMPILE-IN ;
+
+\ The allocator is outside the query's arena, so only the compiles can
+\ move that arena's position or peak.
+: ARENA-KEPT ( ^syntax str ^ALLOC:allocator ^ARENA:arena -- )
+   {: state:^ store:str al:^ arena:^ :}
+   arena ARENA:MARK {: mark:n :}
+   state store al COMPILE-INTO
+   arena ARENA:MARK mark T=
+   arena ARENA:PEAK {: peak:n :}
+   state store al COMPILE-INTO
+   arena ARENA:PEAK peak T= ;
+
+: KEPT-BY-COMPILE ( str str ^ARENA:arena ^ARENA:arena -- )
+   {: query:str store:str other:^ arena:^ :}
+   other ARENA:ALLOCATOR {: al:^ :}
    query arena PARSE-IN {: state:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    state SYNTAX-EXTRAS @ SEG-COUNT {: extras:n :}
    state SYNTAX-SIDE @ SEG-COUNT {: sides:n :}
    state nodes extras sides al PARSED-CELLS {: was:^ :}
-   state store al 0 [type] u8 VEC:NEW [: drop ;] COMPILE-IN
+   state store al arena ARENA-KEPT
    state nodes extras sides al PARSED-CELLS was CHANGED-CELLS 0 T= ;
 
-: KEPT ( str str -- ) [: KEPT-BY-COMPILE ;] ARENA:WITH ;
+: KEPT ( str str -- )
+   [: [: KEPT-BY-COMPILE ;] ARENA:WITH ;] ARENA:WITH ;
 
 : TEST-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -1503,7 +1522,10 @@ package SPARQL
    s" a compile leaves them with a headed IRI" T-LABEL
    s" PREFIX :<u:> SELECT ?m WHERE { ?m <zen:text> :o }" store KEPT
    s" a compile leaves them with a headed IRI on a path" T-LABEL
-   s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store KEPT ;
+   s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store KEPT
+   s" a compile leaves them past a node segment, with headed datatypes" T-LABEL
+   s\" PREFIX x:<http://x/> PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(?a != xsd:integer) ?a <zen:text> \"5\"^^x:t . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
+   store KEPT ;
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH

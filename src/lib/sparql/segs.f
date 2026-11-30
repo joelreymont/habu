@@ -56,4 +56,29 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
    s i 1+ SEG-ENSURE
    s i SEG-AT ;
 
+\ A new directory from al holding the record's full segments, and a copy
+\ of a part-filled last one.
+: FORK-SEGMENTS ( ^segs<t> ^ALLOC:allocator -- ^VEC:vector<^u8> )
+   {: s:^ al:^ :}
+   s SEGS-SEGMENTS @ {: dir:^ :}
+   s SEGS-WIDTH @ {: w:n :}
+   al dir VEC:COUNT [type] ^u8 VEC:NEW {: copy:^ :}
+   s SEGS-COUNT @ SEG-N /mod {: rest:n full:n :}
+   full 0 ?do dir i VEC:AT @ copy i VEC:AT ! loop
+   rest 0<> if
+      al SEG-N w * ALLOC:BYTES drop {: seg:^ :}
+      dir full VEC:AT @ seg rest w * BYTE-COPY
+      seg copy full VEC:AT !
+   then copy ;
+
+\ A record from al with the same elements, sharing full segments; a push
+\ to either writes no segment of the other.
+: SEG-FORK ( ^segs<t> ^ALLOC:allocator -- ^segs<t> )
+   {: s:^ al:^ :}
+   al [type] segs<u8> width>n ALLOC:BYTES drop >SEGS {: f:^ :}
+   al f SEGS-ALLOCATOR !
+   s al FORK-SEGMENTS f SEGS-SEGMENTS !
+   s SEGS-COUNT @ f SEGS-COUNT !
+   s SEGS-WIDTH @ f SEGS-WIDTH ! f ;
+
 ;package

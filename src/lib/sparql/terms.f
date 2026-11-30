@@ -395,8 +395,11 @@ private
       state T-NAME s" an IRI or prefixed name" follows REQUIRE-KIND
    then state IRI-TERM ;
 
+\ Makes the datatype whole, perhaps a prefixed name the query wrote: a compile
+\ only reads the parse's nodes.
 : LITERAL-NODE ( ^syntax str n -- n )
    {: state text:str datatype:n :}
+   state datatype IRI$ drop
    state N-LITERAL 0 0 text datatype s" " SHARED-TERM ;
 
 \ The literal of the text and the language tag at the cursor.

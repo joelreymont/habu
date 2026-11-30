@@ -235,8 +235,8 @@ STRUCTURE source-read DERIVE addr
 \ A description source's records, in PLACE-ENTRY's order.
 STRUCTURE record-block DERIVE addr FIELD records ^VEC:vector<^source> ;STRUCTURE
 
-\ What only the read needs, in work but the store: work is a child
-\ of the store's arena that the read releases, and no store record points in.
+\ What only the read needs, in work but the store: the compile cuts work
+\ after the read, and no store record points in.
 STRUCTURE reading DERIVE addr
    FIELD store ^store
    FIELD arena ^ARENA:arena
@@ -1585,11 +1585,5 @@ STRUCTURE reading DERIVE addr
    arena work NEW-READING {: rd:^ :}
    [type] JSON:cursor [: text rd READ-CURSOR ;] MEM:WITH-RECORD
    rd READING-STORE @ ;
-
-\ Reads the description text, which must outlive the store.
-: READ-STORE ( str ^ARENA:arena -- ^store )
-   {: text:str arena :}
-   arena ARENA:NEW-IN {: work:^ :}
-   [: text arena work READ-IN ;] [: work ARENA:RELEASE ;] finally ;
 
 ;package

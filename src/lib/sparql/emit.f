@@ -9382,8 +9382,25 @@ ENUM fold-on unlinked end ;ENUM
 
 INSTALL-EMIT
 
+\ Emits a fork of the query on the store, read with the scratch cut back
+\ to its mark before the emit.
+: COMPILE-FORK ( ^syntax str ^VEC:vector<u8> [ str -- ] n -- )
+   {: state:^ store:str sql:^ params scratch:n :}
+   state SYNTAX-WORK @ {: work:^ :}
+   state SYNTAX-FORK {: fork:^ :}
+   store state SYNTAX-ARENA @ work READ-IN {: st:^ :}
+   work scratch ARENA:CUT
+   fork st sql params EMIT ;
+
+\ Compiles in frames of the query's arena and of its scratch, both cut on
+\ return, so the parse's bytes and position stay as they were.
 : COMPILE-IN ( ^syntax str ^VEC:vector<u8> [ str -- ] -- )
    {: state:^ store:str sql:^ params :}
-   state store state SYNTAX-ARENA @ READ-STORE sql params EMIT ;
+   state SYNTAX-ARENA @ {: arena:^ :}
+   state SYNTAX-WORK @ {: work:^ :}
+   arena ARENA:MARK {: at:n :}
+   work ARENA:MARK {: scratch:n :}
+   [: state store sql params scratch COMPILE-FORK ;]
+   [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
 
 ;package

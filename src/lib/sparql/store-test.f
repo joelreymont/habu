@@ -9,6 +9,12 @@ require src/lib/json/read.f
 
 package SPARQL
 
+\ Reads the description text, which must outlive the store.
+: READ-STORE ( str ^ARENA:arena -- ^store )
+   {: text:str arena :}
+   arena ARENA:NEW-IN {: work:^ :}
+   [: text arena work READ-IN ;] [: work ARENA:RELEASE ;] finally ;
+
 : ST-PART ( ^VEC:vector<u8> str -- ) {: out:^ text:str :}
    text out VEC:APPEND ;
 

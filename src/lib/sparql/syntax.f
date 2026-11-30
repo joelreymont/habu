@@ -683,4 +683,15 @@ STRUCTURE syntax DERIVE addr
    arena ARENA:ALLOCATOR [type] node SEG-NEW {: nodes:^ :}
    nodes 1 SEG-ENSURE  nodes state SYNTAX-NODES ! state ;
 
+\ A copy of the record, made in its arena, whose pushes write no segment of
+\ the original; the nodes parsed are shared, so a compile only reads them.
+: SYNTAX-FORK ( ^syntax -- ^syntax )
+   {: state:^ :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] syntax ALLOC:NEW {: fork:^ :}
+   state BYTE-VIEW fork BYTE-VIEW [type] syntax width>n BYTE-COPY
+   state SYNTAX-NODES @ al SEG-FORK fork SYNTAX-NODES !
+   state SYNTAX-EXTRAS @ al SEG-FORK fork SYNTAX-EXTRAS !
+   state SYNTAX-SIDE @ al SEG-FORK fork SYNTAX-SIDE ! fork ;
+
 ;package
