@@ -34,7 +34,9 @@
 \ answers false under ANSWER; a body that throws after HOLD, and a FINISH that gives no
 \ result, answer the client -32603 on the connection HOLD took.
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
-\ result, one holding content blocks, isError, rejections, a reply past the first buffer,
+\ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
+\ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
+\ an object structuredContent, rejections, a reply past the first buffer,
 \ timeouts of CALL and TOOLS, TOOLS's over all its pages, the Mcp-Name encoding,
 \ event-stream replies and one that is not UTF-8, a result naming isError twice, TOOLS's
 \ limit shared by its pages, CLOSE after a halt mid-receive, a closed client rejected once
@@ -1259,6 +1261,10 @@ TASK:MIN-STACK TASK:TASK STALLER
       answer S\" id: 0\ndata:\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n"
       HTTP:BODY! exit
    then
+   asked HTTP:BODY$ S\" \"name\":\"bare\"" STR:CONTAINS? if
+      answer S\" data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[],\"structuredContent\":null,\"isError\":false}}\n\n"
+      HTTP:BODY! exit
+   then
    asked HTTP:BODY$ s" tools/list" STR:CONTAINS? if
       answer S\" data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"s\"}]}}\n\n"
       HTTP:BODY! exit
@@ -1338,6 +1344,11 @@ TASK:MIN-STACK TASK:TASK STALLER
    W-RESET S\" {\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"nope\"}]," W+
    S\" \"isError\":true," W+ W-SERVER s" }" W+ W$ T$= ;
 
+: CLIENT-STRUCTURED ( -- )
+   s" CALL-STRUCTURED answers the result's structuredContent" T-LABEL
+   CLIENT @ s" echo" S\" {\"a\":1}" 0 >MS MCP:CALL-STRUCTURED
+   S\" {\"data\":{\"a\":1}}" T$= ;
+
 : CLIENT-BIG ( -- )
    s" a result past the first reply buffer arrives whole" T-LABEL
    s" big" s" {}" ASK TFALSE
@@ -1406,6 +1417,15 @@ $A constant LF
    s" an unknown tool is E-RESPONSE and the client serves the next call" T-LABEL
    [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" echo" s" {}" ASK TFALSE drop ;
+
+: CLIENT-TOOL-ERROR ( -- )
+   s" CALL-STRUCTURED of an error result is E-TOOL-ERROR stating content[0].text, logged" T-LABEL
+   [: [: CLIENT @ s" reject" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+      MCP:E-TOOL-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-TOOL-ERROR REASON:TEXT$ s" nope" T$=
+   REASON:RELEASE
+   LINES 1 T=
+   LOG$ s"  error mcp: tool reject answered an error result: nope" STR:CONTAINS? TTRUE ;
 
 : CLIENT-TIMEOUT ( -- )
    s" a call past its limit is E-TRANSFER and the client serves the next call" T-LABEL
@@ -1509,6 +1529,14 @@ $A constant LF
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" is an event stream that is not UTF-8: status 200" REPLY-LOGGED
    ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
+   s" CALL-STRUCTURED of a result without structuredContent is E-RESPONSE" T-LABEL
+   [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+      MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
+   s" has no structuredContent: status 200" REPLY-LOGGED
+   s" CALL-STRUCTURED of a structuredContent that is not an object is E-RESPONSE" T-LABEL
+   [: [: ROUTE-CLIENT @ s" bare" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+      MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
+   s" has a structuredContent that is not an object: status 200" REPLY-LOGGED
    ROUTE-CLIENT @ MCP:CLOSE ;
 
 : CLIENT-TWICE ( -- )
@@ -1659,7 +1687,8 @@ TYPED-VARIABLE NEVER MCP:client
 : CLIENT-CASES ( -- )
    CURL:LOOP-START LOG-INIT SERVER-LOGGED
    s" /mcp" URL MCP:OPEN CLIENT !
-   CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-UNKNOWN
+   CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED
+   CLIENT-UNKNOWN CLIENT-TOOL-ERROR
    CLIENT-BIG CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE

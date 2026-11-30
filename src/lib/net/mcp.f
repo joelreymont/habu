@@ -49,9 +49,10 @@
 \ only in structuredContent, as itself when its output schema's "type" is
 \ "object"; any other schema describes that JSON as structuredContent's
 \ "data", and tools/list shows that wrapper in the schema's place. The client
-\ side, OPEN, TOOLS, CALL and CLOSE, speaks the 2026-07-28 era to one server
-\ over CURL and takes a JSON or an event-stream reply. TOKEN! sets the bearer
-\ token a client sends, and REQUEST-STOP stops the client from another task.
+\ side, OPEN, TOOLS, CALL, CALL-STRUCTURED and CLOSE, speaks the 2026-07-28 era
+\ to one server over CURL and takes a JSON or an event-stream reply. TOKEN! sets
+\ the bearer token a client sends, and REQUEST-STOP stops the client from another
+\ task.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
@@ -72,8 +73,9 @@
 \ the URL; the reply; the tool list TOOLS assembles; the response an
 \ event-stream reply carried; and the token TOKEN! set, empty for none. The
 \ record's request vector holds the request, then, once BODY! has copied it, a
-\ header line, and is made and deleted with the region's BUFs. The handle of
-\ the exchange in flight, none between exchanges, and the row's run state,
+\ header line, then an error result's content[0].text CALL-STRUCTURED decoded,
+\ and is made and deleted with the region's BUFs. The handle of the exchange in
+\ flight, none between exchanges, and the row's run state,
 \ which REQUEST-STOP sets from another task (ROW-RUN), are read and written
 \ under LOCK. So is a record's region, except that its own client reads it
 \ without LOCK: OPEN sets it only on a free row, and only that client's CLOSE
@@ -129,6 +131,7 @@ public
 -9487 s" the server answered a status CURL:UNAVAILABLE? accepts" ERROR:CODE E-UNAVAILABLE
 -9488 s" a bearer token for a client whose URL is neither https nor http to a loopback IP literal: open the client on https"
    ERROR:CODE E-INSECURE
+-9489 s" a tool answered an error result (isError true): its content[0].text is the stated reason, REASON:TEXT$" ERROR:CODE E-TOOL-ERROR
 
 \ A client of one server's endpoint, from OPEN until CLOSE.
 NEWTYPE client
@@ -2605,6 +2608,30 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    JSON:READ-TOKEN {: k:n :} RAW$ {: value:str :}
    JSON:READ-CLOSE value k true ;
 
+\ An error result's content[0].text, decoded into the row's request vector, and
+\ whether its first content block has a string text.
+: ERROR-TEXT ( n str -- str bool )
+   {: idx:n result:str :}
+   idx ROW PEER-CURSOR result JSON:READ-INIT JSON:READ-NEXT drop
+   s" content" JSON:READ-FIND-KEY if JSON:READ-TOKEN JSON:T-ARR = else false then
+   if JSON:READ-NEXT JSON:T-OBJ = else false then
+   if s" text" JSON:READ-FIND-KEY else false then
+   if JSON:READ-TOKEN JSON:T-STR = else false then
+   if idx REQUEST-VEC JSON:READ-STR true else s" " false then
+   {: text:str found:bool :}
+   JSON:READ-CLOSE text found ;
+
+\ The named tool's error result logged with its content[0].text, then
+\ E-TOOL-ERROR stating that text, or that the result has none.
+: ERROR-RESULT ( n str str -- )
+   {: idx:n name:str result:str :}
+   idx result ERROR-TEXT 0= if drop s" the error result has no content[0].text" then
+   {: text:str :}
+   LOG:ERROR s" mcp" LOG:LINE  s" tool " LOG:TEXT+  name LOG:TEXT+
+   s"  answered an error result: " LOG:TEXT+  text LOG:TEXT+
+   LOG:;LINE
+   text E-TOOL-ERROR REASON:THROW ;
+
 
 \ The result text of a 2xx reply answering the request, else a logged E-DENIED
 \ (401, 403), E-UNAVAILABLE (CURL:UNAVAILABLE?) or E-RESPONSE (any other).
@@ -2706,8 +2733,8 @@ public
 \ CALL or one page of TOOLS, runs on a fresh CURL handle; connections are
 \ reused through the CURL loop, which the caller has started (CURL:LOOP-START)
 \ and keeps running while the client is used. Answers borrow the client's
-\ buffers until its next TOOLS, CALL or CLOSE. A throw leaves the client ready
-\ for the next call. OPEN that throws holds nothing.
+\ buffers until its next TOOLS, CALL, CALL-STRUCTURED or CLOSE. A throw leaves
+\ the client ready for the next call. OPEN that throws holds nothing.
 : OPEN ( str -- client )
    {: url:str :}
    REGION-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: region :}
@@ -2796,6 +2823,23 @@ public
    else drop drop false then
    {: fault:bool :}
    result fault ;
+
+
+\ CALL, answering the result's structuredContent JSON object as the server wrote
+\ it, borrowed as CALL's result is. An error result is logged and is
+\ E-TOOL-ERROR; a result without an object structuredContent is a logged
+\ E-RESPONSE.
+: CALL-STRUCTURED ( client str str ms -- str )
+   {: who:client name:str args:str limit:ms :}
+   who LIVE {: idx:n :}
+   who name args limit CALL {: result:str fault:bool :}
+   fault if idx name result ERROR-RESULT then
+   idx result s" structuredContent" MEMBER 0= if
+      s" has no structuredContent" idx E-RESPONSE BAD-REPLY
+   then
+   JSON:T-OBJ <> if
+      s" has a structuredContent that is not an object" idx E-RESPONSE BAD-REPLY
+   then ;
 
 
 \ From any task, stops the client until CLOSE: a TOOLS or CALL whose transfer has not
