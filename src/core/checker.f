@@ -1870,6 +1870,7 @@ variable C2-MUT-FAM    -1 C2-MUT-FAM ! \ reserved bounded exclusive-view family
 variable C2-INIT-FAM   -1 C2-INIT-FAM ! \ reserved initialized-storage element family
 variable C2-ROOT-FAM   -1 C2-ROOT-FAM ! \ reserved region term of the view WITH-MUT lends
 variable WIDTH-FAM  -1 WIDTH-FAM !
+variable WIDTH-IN-FAM  -1 WIDTH-IN-FAM !
 variable EFFECT-TYPE-FAM  -1 EFFECT-TYPE-FAM !
 variable C2-RECORDS-FAM -1 C2-RECORDS-FAM ! \ reserved initialized table control
 variable C2-STOW-FAM -1 C2-STOW-FAM ! \ package C2-MEM's stow-layout
@@ -3493,7 +3494,9 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
    dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
    t T-RES {: x:n :}
    x ISVAR IF
-      x PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or IF RES-FALSE EXIT THEN
+      x PAY TVK@ TVK-SCOPE = IF RES-FALSE EXIT THEN
+      \ A region names where an allocation lives, so memory may hold it.
+      x PAY TVK@ TVK-REGION = IF RES-TRUE EXIT THEN
       x PAY NSCOPE-RAISE RES-TRUE EXIT
    THEN
    x READ-VIEW? x MUT-VIEW? or IF RES-FALSE EXIT THEN
@@ -3967,9 +3970,11 @@ package CHECK
    t2 LAYOUT-PARAM? ;
 
 : ATOM-HIT? ( n -- bool ) TAG T-ATOM = ;
+: WIDTH-FAM? ( n -- bool ) {: fam:n :}
+   fam WIDTH-FAM @ =  fam WIDTH-IN-FAM @ =  or ;
 : WIDTH-HIT? ( n -- bool ) {: t:n :}
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   t PARAM>FAM WIDTH-FAM @ = ;
+   t PARAM>FAM WIDTH-FAM? ;
 \ A pointer or a quotation asserts that a cell is an address or code, which no
 \ check can see: a class mint, declared only where its package's own words are
 \ its callers.
@@ -4181,11 +4186,23 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
    THEN
    a CAST-HOLDS-ROW? 0= ;
 
+: REGION-ATOM? ( n -- bool ) {: t:n :}
+   t TAG T-ATOM <> IF RES-FALSE EXIT THEN
+   t ATOM>K 0 <= IF RES-FALSE EXIT THEN
+   t ATOM>U 7 < IF RES-FALSE EXIT THEN
+   t ATOM>A 7 >str s" region-" STR:= ;
+\ A CAST-INTRO? hit for an atom handed out; a region atom in a layout family's
+\ argument is none, as memory may hold a region's name.
+: ATOM-OUT? ( n n -- bool ) {: t:n sign:n :}
+   t ATOM-HIT? 0= IF RES-FALSE EXIT THEN
+   sign CAST-ARG and 0= IF RES-TRUE EXIT THEN
+   t REGION-ATOM? 0= ;
+
 \ 0 when a cast's stored position may name term t, 4 when t may hold a linear
 \ value, 5 when it hands out an atom or a width (SCOPE-HIT's codes).
 : STORED-TERM-HIT ( n -- n ) {: t:n :}
    t RES-TRUE CAST-MAY-LINEAR? IF 4 EXIT THEN
-   t CAST-BOTH [: drop ATOM-HIT? ;] CAST-INTRO? IF 5 EXIT THEN
+   t CAST-BOTH [: ATOM-OUT? ;] CAST-INTRO? IF 5 EXIT THEN
    t CAST-BOTH [: drop WIDTH-HIT? ;] CAST-INTRO? IF 5 EXIT THEN
    0 ;
 
@@ -4260,7 +4277,9 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
    THEN
    id NLINEAR@ IF
       TWALK-RESET term NLINEAR-SPREAD*
-      term STORED-TERM-HIT dup 0 <> IF
+      \ A region atom passes the stored check as a region variable does in
+      \ CAST-MAY-LINEAR*.
+      term REGION-ATOM? IF 0 ELSE term STORED-TERM-HIT THEN dup 0 <> IF
          SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
       THEN drop
    THEN
@@ -4426,11 +4445,6 @@ variable NMOFF                           \ its token's offset in the checked tex
 
 : LAYOUT-MAYBE-LINEAR? ( n -- bool ) TFAM-MAY-LIN-XT ;
 : LAYOUT-LINEAR-COUNT ( n -- n ) TFAM-LIN-N-XT ;
-: LAYOUT-ARGS-OPEN? ( n -- bool ) {: p:n :}
-   0 BEGIN dup p PARAM>ARGC < WHILE
-      p over PARAM>ARG T-RES ISVAR IF drop RES-TRUE EXIT THEN
-      1 +
-   REPEAT drop RES-FALSE ;
 
 \ A parameter only under a pointer, a quotation or an unread slot cannot move
 \ the width; the registry owns that occurrence question.
@@ -4510,10 +4524,10 @@ variable NMOFF                           \ its token's offset in the checked tex
 
 
 \ Typed memory keeps the fail-closed rule for every family argument, phantom
-\ ones included.
+\ ones included; a variable passes when NLINEAR restricts it.
 : LAYOUT-MEM-ARG-BLOCK? ( n -- bool ) {: t:n :}
    t T-RES {: r:n :}
-   r ISVAR IF r PAY TVK@ TVK-SCOPE <> EXIT THEN
+   r ISVAR IF r PAY TVK@ TVK-SCOPE <> r PAY NLINEAR@ 0= and EXIT THEN
    r READ-VIEW? IF RES-FALSE EXIT THEN
    r MUT-VIEW? IF RES-TRUE EXIT THEN
    r TAG T-PARAM = IF
@@ -4571,12 +4585,15 @@ variable NMOFF                           \ its token's offset in the checked tex
 : ADDR-VAR? ( n -- bool )
    dup ISVAR IF PAY TVK@ TVK-ADDR = ELSE drop RES-FALSE THEN ;
 
+\ A stored v takes a closed-width layout t typed memory holds. LAYOUT-BLOCK?
+\ precedes TV-BIND, so TV!'s NLINEAR spread of a restricted v runs here first.
 : STORED-TAKES? ( n n -- bool ) {: v:n t:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
    t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   t TYPE-CLOSED? 0= IF RES-FALSE EXIT THEN
+   t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
+   v PAY NLINEAR@ IF TWALK-RESET t NLINEAR-SPREAD* THEN
    t LAYOUT-MEM-OK? ;
 
 SCRATCH{
@@ -4725,11 +4742,6 @@ variable XT-DECL
    kind TVK-NULL =  CUR-STRICT @ 0 <> and IF RES-FALSE EXIT THEN   \ the null inside a pointee: the pointer, not the cell
    kind BASE-PTR-HIT ! RES-TRUE ;
 : OFF-RIDE ( n -- ) T-RES dup ISVAR IF PAY TVK-OFF TVK-RAISE-TO ELSE drop THEN ;
-: REGION-ATOM? ( n -- bool ) {: t:n :}
-   t TAG T-ATOM <> IF RES-FALSE EXIT THEN
-   t ATOM>K 0 <= IF RES-FALSE EXIT THEN
-   t ATOM>U 7 < IF RES-FALSE EXIT THEN
-   t ATOM>A 7 >str s" region-" STR:= ;
 : SCOPE-BLOCK? ( n n -- bool ) {: vid:n term:n :}
    term T-RES {: t:n :}
    t TAG T-SCOPE = IF
@@ -4816,7 +4828,8 @@ variable XT-DECL
    p HIDDEN-PARAM? IF RES-FALSE EXIT THEN
    CUR-STRICT @ 0 <> IF RES-FALSE EXIT THEN
    v PAY TVK-RAW? IF RES-FALSE EXIT THEN
-   p TYPE-CLOSED? 0= IF RES-FALSE EXIT THEN
+   \ A type whose width is closed binds though open, such as in a region.
+   p LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
    p LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
    p T-WIDTH 1 <> IF
       v PAY TVK@ ANY-KIND? 0= IF RES-FALSE EXIT THEN
@@ -5973,7 +5986,7 @@ private
 45 constant MD-IS-UNKNOWN    \ an `is` target names no word (IS-TOK)
 46 constant MD-IS-NOT-DEFER  \ an `is` target names a word that is not deferred (IS-TOK)
 47 constant MD-IS-MISSING    \ `is` ends the checked text with no target (IS-TOK)
-67 constant MD-TYPE-FORM     \ a body's `[type]` names no closed type storage holds (TYPE-LIT-TOK)
+67 constant MD-TYPE-FORM     \ a body's `[type]` names no type storage holds, for a reason TYPE-LIT-WHY does not name
 68 constant MD-STORED-LINEAR \ a type bound to a cast's stored type variable may hold a linear value (TV! STORED-TERM-HIT)
 69 constant MD-STORED-CLASS  \ it hands out an atom or a width (TV! STORED-TERM-HIT)
 70 constant MD-IS-STORED     \ a callable's cast-stored type variable meets a cell's unrestricted one (QCON-OK?)
@@ -6008,6 +6021,11 @@ private
 101 constant MD-MEMBER-TOP   \ a generic member's word at top level runs with its declared number, which the receiver's instance moves (TFAM-MEMBER-STEP?)
 112 constant MD-CATCH-TOP    \ a top-level `catch` of a body that changes the stack (CATCH-RESHAPE-REJECT)
 113 constant MD-CATCH-LINEAR \ a `catch` of a body that changes the stack takes a cell that may be linear (CATCH-RESHAPE-REJECT)
+114 constant MD-TYPE-LINEAR  \ a body's `[type]` names a type that may hold a linear value (TYPE-LIT-WHY)
+115 constant MD-TYPE-QUOT    \ it spells a quotation, open in its rows
+116 constant MD-TYPE-WIDTH   \ its width is open
+117 constant MD-TYPE-SCOPE   \ it is open in a scope
+118 constant MD-TYPE-MEMBER  \ a member it holds by value names a variable other than its first outside a pointer
 48 constant MD-LOOP-DEPTH    \ a loop's back edge or leave holds another data depth than its start (CF-CARRIED=)
 49 constant MD-LOOP-RDEPTH   \ a loop's back edge or leave holds another return depth than its start (CF-CARRIED=)
 50 constant MD-LOOP-CARRIED  \ a loop's back edge or leave carries a cell whose lineage differs or whose proof does not carry the entry's (CP-CARRIES?), at the same depths (CF-CARRIED=)
@@ -6051,8 +6069,8 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; fact rules: FACT-HIT; stale reads: the stale term
-variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; fact rules: FACT-TERM; stale reads: STALE-SELF
+variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
+variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; fact rules: FACT-TERM; stale reads: STALE-SELF; `[type]`: TYPE-LIT-MEMBER's answer
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none
@@ -9891,7 +9909,7 @@ variable LBI-T
 variable LBI-BAD
 variable LBI-SCHEME   \ the rejected stored type parsed and holds a scheme
 variable LBI-XT       \ the rejected stored type parsed and names `xt`
-variable LBI-WIDTH    \ the rejected stored type parsed and holds a `width<t>`
+variable LBI-WIDTH    \ the rejected stored type parsed and holds a `width<t>` or `width-in<q,t>`
 variable LBI-EFFECT   \ the rejected stored type parsed and holds an EFFECT:type
 variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear value
 
@@ -9926,7 +9944,9 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
       1 +
    REPEAT drop
    RES-FALSE ;
-: WIDTH-STORED? ( n -- bool ) TWALK-RESET WIDTH-FAM @ FAM-STORED?* ;
+: WIDTH-STORED? ( n -- bool ) {: t:n :}
+   TWALK-RESET t WIDTH-FAM @ FAM-STORED?* IF RES-TRUE EXIT THEN
+   TWALK-RESET t WIDTH-IN-FAM @ FAM-STORED?* ;
 
 \ An EFFECT:type's id is reused once the load that built it ends.
 : EFFECT-STORED? ( n -- bool ) TWALK-RESET EFFECT-TYPE-FAM @ FAM-STORED?* ;
@@ -9934,10 +9954,14 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 \ Why no storage, field or payload holds family n's value and the fix; false if
 \ it may.
 : UNSTORED-REASON ( n -- str str bool ) {: fam:n :}
-   fam WIDTH-FAM @ = IF
-      s" a width is not stored: keep its bytes (width>n)"
-      s" declare it `n` and store the width's byte count in it with `width>n`"
-      RES-TRUE EXIT THEN
+   fam WIDTH-FAM? IF
+      fam WIDTH-FAM @ = IF
+         s" a width is not stored: keep its bytes (width>n)"
+         s" declare it `n` and store the width's byte count in it with `width>n`"
+      ELSE
+         s" a width is not stored: keep its bytes (width-in>n)"
+         s" declare it `n` and store the width's byte count in it with `width-in>n`"
+      THEN RES-TRUE EXIT THEN
    fam EFFECT-TYPE-FAM @ = IF
       s" a definer's type ends with the load that built it: build it where it is used"
       s" build the type where it is used, from its text or EFFECT's words, and pass it on the stack or in a local"
@@ -9992,14 +10016,21 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 : STORAGE-STRUCT-CON? ( n -- bool ) {: t:n :}
    t TAG T-CON <> IF RES-FALSE EXIT THEN
    t PAY STORAGE-SUBCELL-CON? 0= ;
-: STORAGE-PTR-POINTEE-OK? ( n -- bool )
-   dup NOM-SCALAR? IF drop RES-TRUE EXIT THEN
-   dup LAYOUT-PARAM? IF LAYOUT-ARGS-OPEN? 0= EXIT THEN
-   dup TAG T-PTR = IF PTR>INNER T-RES RECURSE EXIT THEN
-   TAG T-CON = ;
-: STORAGE-TYPED-PTR? ( n -- bool )
-   dup TAG T-PTR <> IF drop RES-FALSE EXIT THEN
-   PTR>INNER T-RES STORAGE-PTR-POINTEE-OK? ;
+\ A layout pointee's variable argument passes when NLINEAR restricts it.
+: STORAGE-PTR-POINTEE-OK? ( n -- bool ) {: t:n :}
+   t NOM-SCALAR? IF RES-TRUE EXIT THEN
+   t LAYOUT-PARAM? IF
+      0 BEGIN dup t PARAM>ARGC < WHILE
+         t over PARAM>ARG T-RES {: a:n :}
+         a ISVAR IF a PAY NLINEAR@ 0= IF drop RES-FALSE EXIT THEN THEN
+         1 +
+      REPEAT drop RES-TRUE EXIT
+   THEN
+   t TAG T-PTR = IF t PTR>INNER T-RES RECURSE EXIT THEN
+   t TAG T-CON = ;
+: STORAGE-TYPED-PTR? ( n -- bool ) {: t:n :}
+   t TAG T-PTR <> IF RES-FALSE EXIT THEN
+   t PTR>INNER T-RES STORAGE-PTR-POINTEE-OK? ;
 : STORAGE-CELL-W ( -- n bool )   \ width in CELLS
    LBI-T @ SCOPED-TYPE? IF 0 RES-FALSE EXIT THEN
    LBI-T @ TAG T-QUOT = IF 1 RES-TRUE EXIT THEN
@@ -15866,7 +15897,7 @@ private
 10 constant STG-NO-TYPE         \ no token follows the name on its line to be its type
 11 constant STG-NO-NAME         \ no token follows the definer on its line to be its name
 12 constant STG-XT-TYPE         \ the type parses and names `xt`, which no storage holds
-15 constant STG-WIDTH-TYPE      \ the type parses and holds a `width<t>`, which no storage holds
+15 constant STG-WIDTH-TYPE      \ the type parses and holds a `width<t>` or `width-in<q,t>`, which no storage holds
 16 constant STG-LINEAR-TYPE     \ the type parses and may hold a linear value, which no storage holds
 17 constant STG-EFFECT-TYPE     \ the type parses and holds a definer's type, which no storage holds
 18 constant STG-LAYOUT-TYPE     \ the type parses but a layout buffer cannot hold it: no nominal scalar, and no layout family whose members it lays out
@@ -15909,7 +15940,7 @@ private
       s"  holds an `xt`, which no storage holds" REJECTION:EMIT-STR EXIT
    THEN
    why STG-WIDTH-TYPE = IF
-      s"  holds a `width<t>`, which no storage holds" REJECTION:EMIT-STR EXIT
+      s"  holds a `width<t>` or `width-in<q,t>`, which no storage holds" REJECTION:EMIT-STR EXIT
    THEN
    why STG-LINEAR-TYPE = IF
       s"  may hold a linear value, which no storage holds" REJECTION:EMIT-STR EXIT
@@ -16005,7 +16036,7 @@ private
    THEN
    why STG-WIDTH-TYPE = IF
       s" declare " REJECTION:EMIT-STR  ns CODE-SPAN
-      s"  as `n` and store the width's bytes, read with `width>n`" REJECTION:EMIT-STR EXIT
+      s"  as `n` and store the width's bytes, read with `width>n` or `width-in>n`" REJECTION:EMIT-STR EXIT
    THEN
    why STG-LINEAR-TYPE = IF
       s" keep a linear value on the stack, not in " REJECTION:EMIT-STR  ns CODE-SPAN
@@ -24616,11 +24647,118 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    {: code:n :}
    start TI @ code 1 = ;
 
-\ The span's bytes in storage, through the gate CHECKER-ARENA-INFO asks, for a
-\ closed type, and whether it fails only on a name the run may still define.
-\ The definition's own SGBAD verdict outlives the read, and so does its
-\ SIG-UNRES unless the read leaves the span to the run; LBI-T holds the term.
-: TYPE-LIT-INFO ( str -- n bool bool ) {: s:str :}
+\ Whether t is open only in type variables that are not scopes, and its first
+\ as spelled.
+: REGION-OPEN?* ( n n -- n bool ) {: q:n t:n :}
+   t T-RES {: x:n :}
+   x ISVAR IF
+      x PAY TVK@ TVK-SCOPE = IF q RES-FALSE EXIT THEN
+      q 0= IF x ELSE q THEN RES-TRUE EXIT
+   THEN
+   x TAG T-STALE = IF q x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF q x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      q 0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG rot swap TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         0= IF nip RES-FALSE EXIT THEN
+         swap 1 +
+      REPEAT drop RES-TRUE EXIT
+   THEN
+   q  0 x RES-TRUE TYPE-VAR?* 0= ;
+
+\ The first variable of t, a type of closed width open only in type variables
+\ that are not scopes, and whether t is one.
+: REGION-OPEN ( n -- n bool ) {: t:n :}
+   t T-RES T-UNSTALE {: x:n :}
+   x ISVAR IF 0 RES-FALSE EXIT THEN
+   x LAYOUT-PARAM? IF
+      TWALK-RESET x LAYOUT-WIDTH-OPEN? IF 0 RES-FALSE EXIT THEN
+   THEN
+   TWALK-RESET 0 x REGION-OPEN?* 0= IF drop 0 RES-FALSE EXIT THEN
+   dup 0 <> ;
+
+\ Whether every type variable in t but variable id q stands beneath a pointer.
+: BY-VALUE-OK?* ( n n -- bool ) {: q:n t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         q over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         0= IF drop RES-FALSE EXIT THEN
+         P>REST R-RES
+      REPEAT drop RES-TRUE EXIT
+   THEN
+   ISROW IF RES-TRUE EXIT THEN
+   t T-RES {: x:n :}
+   x ISVAR IF x PAY q = EXIT THEN
+   x TAG T-PTR = IF RES-TRUE EXIT THEN
+   x TAG T-STALE = IF q x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      q x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      q x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      q x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      q x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG q swap TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         0= IF drop RES-FALSE EXIT THEN
+         1 +
+      REPEAT drop
+   THEN
+   RES-TRUE ;
+
+\ The members at and below row node, and one more than the index of the first,
+\ deepest, whose variables other than id q are not all beneath a pointer, else 0.
+: MEMBERS-BAD ( n n -- n n ) {: q:n node:n :}
+   node R-RES {: r:n :}
+   r TAG S-PUSH <> IF 0 0 EXIT THEN
+   q r P>REST RECURSE {: below:n bad:n :}
+   bad 0 <> IF below 1 + bad EXIT THEN
+   TWALK-RESET q r P>TYPE BY-VALUE-OK?* IF below 1 + 0 ELSE below 1 + dup THEN ;
+
+\ A record open in q lives in q's memory: one more than the index of its first
+\ by-value member naming another variable, -1 for such a non-layout t, else 0.
+: TYPE-LIT-MEMBER ( n n -- n ) {: q:n t:n :}
+   t T-RES T-UNSTALE {: x:n :}
+   x LAYOUT-PARAM? 0= IF
+      TWALK-RESET q PAY x BY-VALUE-OK?* IF 0 ELSE -1 THEN EXIT
+   THEN
+   q PAY x TFAM-MEMBERS-XT MEMBERS-BAD nip ;
+
+\ Whether t spells a quotation outside a family's members.
+: QUOT-SPELLED?* ( n -- bool ) {: t:n :}
+   t T-RES {: x:n :}
+   x TAG T-QUOT = IF RES-TRUE EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         1 +
+      REPEAT drop
+   THEN
+   RES-FALSE ;
+
+\ Why storage holds no t that parsed, member being TYPE-LIT-MEMBER's answer:
+\ the first of scope, quotation, open width, linear value and member that holds.
+: TYPE-LIT-WHY ( n n -- n ) {: t:n member:n :}
+   t SCOPED-TYPE? IF MD-TYPE-SCOPE EXIT THEN
+   TWALK-RESET t QUOT-SPELLED?* IF MD-TYPE-QUOT EXIT THEN
+   t T-RES T-UNSTALE {: x:n :}
+   x ISVAR IF MD-TYPE-WIDTH EXIT THEN
+   x LAYOUT-PARAM? IF
+      TWALK-RESET x LAYOUT-WIDTH-OPEN? IF MD-TYPE-WIDTH EXIT THEN
+   THEN
+   LBI-LINEAR @ IF MD-TYPE-LINEAR EXIT THEN
+   x LAYOUT-PARAM? IF
+      x LAYOUT-MEM-WHY dup MD-LINEAR-MEMORY =  swap MD-MEMORY-ARG = or
+      IF MD-TYPE-LINEAR EXIT THEN
+   THEN
+   member 0 <> IF MD-TYPE-MEMBER EXIT THEN
+   MD-TYPE-FORM ;
+
+\ The span's bytes, q (0: closed), TYPE-LIT-MEMBER's answer, why storage holds
+\ no such type (0: it does), and whether only a name the run defines fails it.
+: TYPE-LIT-INFO ( str -- n n n n bool ) {: s:str :}
    SGBAD @ SGBAD-A @ SGBAD-U @ SGBAD-KIND @ {: sg:n sga:^ sgu:n sgk:n :}
    SGBAD-AR-DECL @ SGBAD-AR-GOT @ {: ard:n arg:n :}
    SGBAD-EXP-A @ SGBAD-EXP-U @ SGBAD-USED @ SGBAD-LOCAL @
@@ -24631,7 +24769,13 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    0 LBI-LINEAR !
    s TYPE-SPAN-READ swap T-RES {: one:bool t:n :}
    t LBI-T !  one 0= LBI-BAD !
-   SGBAD @ 0= one and IF ARENA-TERM-INFO ELSE 0 RES-FALSE THEN
+   SGBAD @ 0= one and {: parsed:bool :}
+   parsed IF t TYPE-CLOSED? ELSE RES-FALSE THEN {: closed:bool :}
+   parsed closed 0= and IF t REGION-OPEN ELSE 0 RES-FALSE THEN {: q:n open:bool :}
+   open IF q t TYPE-LIT-MEMBER ELSE 0 THEN {: member:n :}
+   \ Storage holds the type, so its open variables hold no linear value.
+   open IF TWALK-RESET t NLINEAR-SPREAD* THEN
+   parsed IF ARENA-TERM-INFO ELSE 0 RES-FALSE THEN {: bytes:n stored:bool :}
    STORAGE-UNRESOLVED? {: unres:bool :}
    sg SGBAD !  sga SGBAD-A !  sgu SGBAD-U !  sgk SGBAD-KIND !
    ard SGBAD-AR-DECL !  arg SGBAD-AR-GOT !
@@ -24639,22 +24783,30 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    un 0 <> unres 0= or IF
       un SIG-UNRES !  una SIG-UNRES-A !  unu SIG-UNRES-U !
    THEN
-   dup IF drop t TYPE-CLOSED? THEN  unres ;
+   stored  closed  open member 0= and  or  and IF 0
+   ELSE parsed IF t member TYPE-LIT-WHY ELSE MD-TYPE-FORM THEN THEN {: why:n :}
+   bytes q member why unres ;
 
 : TYPE-LIT-WIDTH ( n -- n ) {: t:n :}
    PARAM-SCR-N @ {: base:n :}
    t PARAM-SCR+
    base s" width" WIDTH-FAM @ MK-PARAM ;
 
+: TYPE-LIT-WIDTH-IN ( n n -- n ) {: t:n q:n :}
+   PARAM-SCR-N @ {: base:n :}
+   q PARAM-SCR+  t PARAM-SCR+
+   base s" width-in" WIDTH-IN-FAM @ MK-PARAM ;
+
 : TYPE-LIT-DIGITS! ( n -- )
    ERROR-TEXT:DIGITS$ {: t:str :}
    t STR:DATA TYPE-LIT-DIGITS t STR:LEN CCOPY  t STR:LEN TYPE-LIT-U ! ;
 
-\ A rejected span is the load's rejection, pinned on the span or on `[type]` when it is empty, unless
-\ an earlier compile rejection or a token left to the run holds the pin.
-: TYPE-LIT-FAIL ( n n -- ) {: s:n e:n :}
+\ Pins the load's rejection on the span, or its `[type]` when empty, unless an
+\ earlier rejection or a token left to the run holds it; t is 0 for no type.
+: TYPE-LIT-FAIL ( n n n n n -- ) {: s:n e:n why:n t:n member:n :}
    RCOMPILE @ 0=  CREJECT @ 0= and  LEFT-OFF? 0= and IF
-      MD-TYPE-FORM MDIAG !  RF-REASON REJECTION-TAKE  -1 RCOMPILE !
+      why MDIAG !  t MDIAG-CELL !  member MDIAG-CELL-VAR !
+      RF-REASON REJECTION-TAKE  -1 RCOMPILE !
       e s > IF
          s TADDR e s - >str FAIL-PIN!  s FAILB !  FAILB @ FAILTU @ + FAILE !
       ELSE
@@ -24673,15 +24825,16 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    FRESH MK-VAR TYPE-LIT-WIDTH STEP-TYPE-OUT ;
 
 \ A body's `[type] T` compiles the bytes T takes in storage as a number typed
-\ width<T>.
+\ width<T>, or width-in<q,T> for T open in type variables, q the first.
 : TYPE-LIT-TOK ( -- )
    TYPE-LIT-SPAN {: s:n e:n whole:bool :}
-   whole IF s TADDR e s - >str TYPE-LIT-INFO ELSE 0 RES-FALSE RES-FALSE THEN
-   {: bytes:n ok:bool unres:bool :}
+   whole IF s TADDR e s - >str TYPE-LIT-INFO ELSE 0 0 0 MD-TYPE-FORM RES-FALSE THEN
+   {: bytes:n q:n member:n why:n unres:bool :}
    unres IF TYPE-LIT-DEFER EXIT THEN
-   ok 0= IF s e TYPE-LIT-FAIL EXIT THEN
+   why 0 <> IF s e why  whole IF LBI-T @ ELSE 0 THEN  member TYPE-LIT-FAIL EXIT THEN
    bytes K-INT swap 0 EVENT!
-   LBI-T @ TYPE-LIT-WIDTH STEP-TYPE-OUT
+   q 0 <> IF LBI-T @ q TYPE-LIT-WIDTH-IN ELSE LBI-T @ TYPE-LIT-WIDTH THEN
+   STEP-TYPE-OUT
    bytes TYPE-LIT-DIGITS!  -1 TPAY-ON ! ;
 
 \ ---- postpone W ----------------------------------------------------------------

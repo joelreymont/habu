@@ -119,8 +119,14 @@ cannot execute: `E-EXEC-OPAQUE-XT`.
 `width<t>` is one cell holding the bytes `t` takes in storage; `width>n` reads
 them, `width<u8>` is not `width<u32>` or `width<n>`, and no storage, field or
 cast holds or yields one.
-`[type] t` in a body makes one for a closed type `ARENA` stores; it rejects an
-open, linear, `xt`, `u32` or quotation type (`E-BAD-STORAGE`).
+`[type] t` in a body makes one for a closed type `ARENA` stores; it rejects a
+linear, `xt`, `u32` or quotation type, or one open in a scope or of open
+width (`E-BAD-STORAGE`, naming a linear, quotation, scope or open-width
+cause). Of `node<q>`, a record open in `q`, it makes a `width-in<q,node<q>>`
+(`width-in>n` reads it) when every other variable stands beneath a pointer in
+its by-value members: `ALLOC:NEW-IN` and `VEC:NEW-IN` take it with the
+`ALLOC:region<q>` `ALLOC:>REGION` names, so the record is made in that region
+and a field typed with `q` takes only pointers made there.
 
 - A row's `str` is one string value, which `s"` gives; a file whose first
   line is `split-str` reads it as `^u8 n`. Unmarked, `s" a" STR:LTRIM` passes

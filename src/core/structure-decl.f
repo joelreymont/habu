@@ -201,8 +201,8 @@ variable HELP-U
    ns bs STR:DATA ts STR:DATA HELP-HEAD  ts HELP+  s" <n" HELP+
    ar 1 ?do s" ,n" HELP+ loop
    s" >" HELP+  bs ts HELP-TAIL$ ;
-\ The edit the loader accepts for a DEFTYPE whose base names `width` at ta inside
-\ a longer base: the NEWTYPE of that base, `n` for the width.
+\ The edit the loader accepts for a DEFTYPE whose base names a width at ta
+\ inside a longer base: the NEWTYPE of that base, `n` for the width.
 : WIDTH-HELP$ ( str -- str ) {: ts:str :}
    DECL-REJECT:FAMILY$ BASE-A @ ts STR:DATA HELP-HEAD  s" n" HELP+
    BASE-A @ BASE-U @ >str ts HELP-TAIL$ ;
@@ -270,6 +270,7 @@ EXPORT CHECK:SIG-DELIM-CHAR?
 EXPORT CHECK:SIG-NEST
 EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:WIDTH-FAM
+EXPORT CHECK:WIDTH-IN-FAM
 \ A family that owns a linear value is an accepted field type: the structure owns
 \ the obligation by containment (TFAM-CONCRETE-LINEAR? walks into it), the rule a
 \ field naming a DEFLINEAR con already relies on.
@@ -284,7 +285,8 @@ EXPORT CHECK:WIDTH-FAM
    sr SR-FOUND <> IF 0 NO EXIT THEN
    id UNSTORED-REASON IF
       s DECL-REJECT:TOKEN!
-      id WIDTH-FAM @ = DEFTYPE? and s WHOLE-BASE? 0= and IF drop s WIDTH-HELP$ THEN
+      id WIDTH-FAM @ = id WIDTH-IN-FAM @ = or DEFTYPE? and s WHOLE-BASE? 0= and
+      IF drop s WIDTH-HELP$ THEN
       TYPE-DECL:E-TDECL-PAYLOAD DECL-REJECT:REJECT throw THEN drop drop
    id TFAM-LAYOUT? id TFAM-CELL? or 0= IF 0 NO EXIT THEN
    id FAM @ = POINTEE @ 0= and IF

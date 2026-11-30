@@ -361,8 +361,9 @@ package bytes stay shareable, several parser cursors may run over one buffer,
 and results can be returned independently owned. Checked borrowing must not
 depend on a caller honouring a lifetime comment.
 
-**Raw pointers stay lifetime-free.** `^T` says what it points at, not which
-allocation, for how long or how far. Existing code and foreign and storage
+**Raw pointers stay lifetime-free.** `^T` says what it points at, not for how
+long or how far, and which allocation only when `T` names a region
+(`ALLOC:NEW-IN`). Existing code and foreign and storage
 boundaries keep it. Views are a separate surface that does not make raw-pointer
 code memory-safe, and no ordinary checked operation turns a view into a raw
 pointer (a view on either side of `CAST:` is `E-CAST-SCOPE`). Nonlexical

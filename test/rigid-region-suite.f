@@ -10,6 +10,8 @@
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
+require src/lib/allocator.f
+require src/lib/vector.f
 
 \ The whole suite is one package, and that is what lets the fixture words below
 \ be DEFINITIONS at all. A test file may not publish new global names (the
@@ -108,6 +110,33 @@ defer RR-GIVEP ( [ [ -- matrix<space-global,fresh-region-a,f32,f32> ] -- x y ] -
 defer RR-MKQF ( -- [ -- matrix<space-global,fresh-region-b,f32,f32> ] )
 \ An inferred word that returns a quotation minting a region.
 : RR-MKL [: RR-OWN ;] ;
+
+\ Memory that holds a region's name: a record family whose region no field
+\ uses, a vector of it in one allocation, and words that bind its region.
+STRUCTURE rr-pair<a> DERIVE addr FIELD n n ;STRUCTURE
+defer RR-RVEC ( -- ^VEC:vector<rr-pair<fresh-region-q>> )
+DEFLINEAR RIGID-REGION:rr-tok
+: RR-PID ( ^rr-pair<a> -- ^rr-pair<a> ) ;
+defer RR-LUSE ( ^rr-pair<RIGID-REGION:rr-tok> -- )
+defer RR-SH ( init<p,n> -- )
+
+\ A region's handle, a word that allocates a record in it from a width naming
+\ the region, and records open in a field's type and in a view's scope.
+STRUCTURE rr-rgn<q> DERIVE addr FIELD al ^ALLOC:allocator ;STRUCTURE
+defer RR-TIE ( ^rr-rgn<q> width-in<q,t> -- ^t )
+\ A record pointing into its own region, and a record of each made in a region.
+STRUCTURE rr-link<a> DERIVE addr FIELD to ^rr-pair<a> ;STRUCTURE
+: RR-PIN ( ALLOC:region<c> -- ^rr-pair<c> ) [type] rr-pair<c> ALLOC:NEW-IN ;
+: RR-LIN ( ALLOC:region<c> -- ^rr-link<c> ) [type] rr-link<c> ALLOC:NEW-IN ;
+\ A record holding a region's handle.
+STRUCTURE rr-hold<a> DERIVE addr FIELD r ALLOC:region<a> ;STRUCTURE
+STRUCTURE rr-box<a> DERIVE addr FIELD v a ;STRUCTURE
+STRUCTURE rr-sv<p,s> FIELD v read-view<p,s,u8> ;STRUCTURE
+\ A record holding another region's record by value, one pointing into another
+\ region, and a generic word over a width naming a region.
+STRUCTURE rr-two<a,b> DERIVE addr FIELD inner rr-pair<b> ;STRUCTURE
+STRUCTURE rr-ref<w,c> DERIVE addr FIELD to ^rr-pair<c> ;STRUCTURE
+: RR-GW ( width-in<q,t> -- n ) width-in>n ;
 
 T-RESET
 
@@ -297,6 +326,84 @@ s" rigid host: region mismatch" RR-DIAG? TTRUE
 s" C-QINFTWICE ( -- ) RR-MKL dup execute swap execute RR-UONE"  RR-CHECK 0 T=
 s" rigid host: region mismatch" RR-DIAG? TTRUE
 s" C-QFRESHOUT ( -- [ -- matrix<space-global,fresh-region-b,f32,f32> ] ) [: RR-OWN ;]"  RR-CHECK -1 T=
+\ (33) memory may hold a region's name: a vector of one allocation's records, a
+\ generic word over one whose region is open, a private cast naming new regions.
+s" C-RGAT ( -- ) RR-RVEC 0 VEC:AT drop"  RR-CHECK -1 T=
+s" C-RGPUSH ( -- ) RR-RVEC VEC:PUSH drop"  RR-CHECK -1 T=
+s" C-RGFIRST ( ^VEC:vector<rr-pair<a>> -- ^rr-pair<a> ) 0 VEC:AT"  RR-CHECK -1 T=
+s" CAST: RR>RGN ( ^u8 -- ^rr-pair<fresh-region-q> )"  TEST-EVAL:RC  0 T=
+\ (34) memory still holds no other atom, no width, no scope and no linear
+\ value bound to the region left open, and `@` reads no generic record.
+REJECTION:CAPTURE
+s" CAST: RR>EXT ( ^u8 -- ^rr-pair<fresh-extent-q> )"  TEST-EVAL:RC  70 T=
+s" the output hands out an atom" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" CAST: RR>WID ( ^u8 -- ^rr-pair<width<n>> )"  TEST-EVAL:RC  70 T=
+s" the output is a width" RR-DIAG? TTRUE
+s" C-RGSCOPE [: RR-SH ;] swap 0 VEC:AT !"  RR-CHECK 0 T=
+s" scoped storage" RR-DIAG? TTRUE
+s" C-RGLIN 0 VEC:AT RR-PID RR-LUSE"  RR-CHECK 0 T=
+s" stored type would hold a linear value" RR-DIAG? TTRUE
+s" C-RGFETCH ( ^rr-pair<a> -- rr-pair<a> ) @"  RR-CHECK 0 T=
+s" may be linear or exclusive, and memory holds neither" RR-DIAG? TTRUE
+\ (35) `[type]` of a record open in its region answers a width naming it,
+\ which allocates the record, or a pointer to it, in that region only.
+s" : RR-MKP ( ^rr-rgn<c> -- ^rr-pair<c> ) [type] rr-pair<c> RR-TIE ;"  TEST-EVAL:RC  0 T=
+s" C-TIEPTR ( ^rr-rgn<c> -- ^^rr-pair<c> ) [type] ^rr-pair<c> RR-TIE"  RR-CHECK -1 T=
+s" C-TIEW ( ^rr-rgn<w> -- ^rr-pair<c> ) [type] rr-pair<c> RR-TIE"  RR-CHECK 0 T=
+s" must stay a distinct variable" RR-DIAG? TTRUE
+s" C-TIENEW ( ^ALLOC:allocator -- ^rr-pair<c> ) [type] rr-pair<c> ALLOC:NEW"  RR-CHECK 0 T=
+s" the stack holds ^alloc:allocator width-in<c," RR-DIAG? TTRUE
+s" the width names region `c`: give it to a word that takes that region with it" RR-DIAG? TTRUE
+s" C-TIELIN ( ^rr-rgn<RIGID-REGION:rr-tok> -- ^rr-pair<RIGID-REGION:rr-tok> ) RR-MKP"  RR-CHECK 0 T=
+s" stored type would hold a linear value" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" TYPED-VARIABLE RR-TVW width-in<q,rr-pair<q>>"  TEST-EVAL:RC  70 T=
+s" which no storage holds" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" STRUCTURE rr-wf<q> DERIVE addr FIELD w width-in<q,rr-pair<q>> ;STRUCTURE"  TEST-EVAL:RC  70 T=
+s" a width is not stored" RR-DIAG? TTRUE
+\ (36) a closed record keeps `width<t>`; a record whose width is open, or open
+\ in a scope, stays rejected.
+s" C-TIENEWN ( ^ALLOC:allocator -- ^rr-pair<n> ) [type] rr-pair<n> ALLOC:NEW"  RR-CHECK -1 T=
+s" C-TBOX ( -- ) [type] rr-box<a> drop"  RR-CHECK 0 T=
+s" [type] names a type whose width is open" RR-DIAG? TTRUE
+s" C-TSV ( -- ) [type] rr-sv<p,s> drop"  RR-CHECK 0 T=
+s" [type] names a type open in a scope" RR-DIAG? TTRUE
+\ (37) a record made in one ALLOC:>REGION region stores its pointers, never
+\ another's. A region holds its allocator's pointer: no public cast makes one.
+s" C-INSAME ( ^ALLOC:allocator -- ) ALLOC:>REGION dup RR-PIN swap RR-LIN RR-LINK-TO !"  RR-CHECK -1 T=
+s" C-INOTHER ( ^ALLOC:allocator -- ) dup ALLOC:>REGION RR-PIN swap ALLOC:>REGION RR-LIN RR-LINK-TO !"  RR-CHECK 0 T=
+s" rigid host: region mismatch" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" public CAST: RR>PUB ( ^ALLOC:allocator -- ALLOC:region<q> )"  TEST-EVAL:RC  70 T=
+private
+s" mints a pointer or a quotation outside a private section" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" public CAST: RR>PUBN ( n -- ALLOC:region<fresh-region-q> )"  TEST-EVAL:RC  70 T=
+private
+s" mints a pointer or a quotation outside a private section" RR-DIAG? TTRUE
+\ A zeroed region handle is made alone, in a vector or as a field, and read back
+\ once `[type]` restricts its region; `@` of one that may be linear is rejected.
+s" C-FORGE ( ALLOC:region<c> -- ^ALLOC:region<c> ) [type] ALLOC:region<c> ALLOC:NEW-IN"  RR-CHECK -1 T=
+s" C-INVEC ( ALLOC:region<c> -- ^ALLOC:region<c> ) 1 [type] ALLOC:region<c> VEC:NEW-IN 0 VEC:AT"  RR-CHECK -1 T=
+s" C-HELD ( ALLOC:region<c> -- ^ALLOC:allocator ) [type] rr-hold<c> ALLOC:NEW-IN RR-HOLD-R @ ALLOC:>ALLOCATOR"  RR-CHECK -1 T=
+s" C-HELDV ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @"  RR-CHECK 0 T=
+s" memory holds neither" RR-DIAG? TTRUE
+\ (38) a record holds another region's record only through a pointer; a generic
+\ word takes a closed width-in; only a restricted variable passes `byte-view`.
+s" C-CROSS ( ALLOC:region<c> ALLOC:region<d> -- ^rr-pair<d> ) drop [type] rr-two<c,d> ALLOC:NEW-IN RR-TWO-INNER"  RR-CHECK 0 T=
+s" field `inner` holds `rr-pair<d>`" RR-DIAG? TTRUE
+s" C-REF ( ALLOC:region<w> -- ^rr-ref<w,c> ) [type] rr-ref<w,c> ALLOC:NEW-IN"  RR-CHECK -1 T=
+s" C-GW ( ALLOC:region<c> -- ALLOC:region<c> n ) [type] rr-pair<c> RR-GW"  RR-CHECK -1 T=
+s" C-GWO ( width-in<c,rr-box<a>> -- n ) RR-GW"  RR-CHECK 0 T=
+s" takes width-in<q,t>; the stack holds width-in<c,rr-box<a>>" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" : RR-H ( ^rr-pair<x> -- ^rr-pair<x> ^u8 ) dup byte-view ; : RR-K ( ^rr-pair<RIGID-REGION:rr-tok> -- ^rr-pair<RIGID-REGION:rr-tok> ^u8 ) RR-H ;"  TEST-EVAL:RC  70 T=
+s" takes ^a; the stack holds ^rr-pair<x>" RR-DIAG? TTRUE
+\ (39) a declared output a callee's region specializes is offered the fresh name.
+s" C-RGOUT ( ^ALLOC:allocator -- ALLOC:region<c> ) ALLOC:>REGION"  RR-CHECK 0 T=
+s" declare `fresh-region-c` in its place: each call makes a new region" RR-DIAG? TTRUE
 
 T-REPORT
 \ Diagnostics leave the capture and take back the format found, so a file loaded

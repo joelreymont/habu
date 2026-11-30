@@ -65,13 +65,11 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    0 s SPAN:FILL
    k v VECTOR-COUNT ! ;
 
-public
-
-\ k zeroed elements, or E-VEC-CAPACITY for a negative k or more bytes than
-\ VEC-MAX-CELLS cells; a rejected data request frees the header, then rethrows.
-: NEW ( ^ALLOC:allocator n width<t> -- ^vector<t> )
-   {: al:^ k:n w :}
-   w width>n {: wn:n :}
+\ k zeroed elements of wn bytes each, or E-VEC-CAPACITY for a negative k or more
+\ bytes than VEC-MAX-CELLS cells; a rejected data request frees the header, then
+\ rethrows.
+: MAKE ( ^ALLOC:allocator n n -- ^vector<t> )
+   {: al:^ k:n wn:n :}
    k wn CHECK-COUNT
    al [type] vector<u8> width>n ALLOC:BYTES drop >VECTOR {: v:^ :}
    al v VECTOR-ALLOCATOR !
@@ -79,6 +77,14 @@ public
    code 0<> if al v VECTOR> ALLOC:FREE code throw then
    k v VECTOR-COUNT !  k v VECTOR-ROOM !  wn v VECTOR-WIDTH !
    v ;
+
+public
+
+: NEW ( ^ALLOC:allocator n width<t> -- ^vector<t> ) width>n MAKE ;
+
+\ The header and elements come from the allocator the region was made from.
+: NEW-IN ( ALLOC:region<q> n width-in<q,t> -- ^vector<t> )
+   width-in>n {: k:n wn:n :} ALLOC:>ALLOCATOR k wn MAKE ;
 
 : COUNT ( ^vector<t> -- n ) VECTOR-COUNT @ ;
 

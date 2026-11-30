@@ -11,6 +11,7 @@ using TYPE-DECL
 
 \ The bytes a stored type takes, for a container's own arithmetic.
 CAST: width>n ( width<t> -- n )
+CAST: width-in>n ( width-in<q,t> -- n )
 
 package LBUF
 EXPORT CHECK:ARENA-BYTES-ENSURE

@@ -4,9 +4,11 @@
 \ arena has its own; DELETE and FREE leave earlier records readable; BYTES and
 \ FREE call a recording allocator's functions only for bytes, and INIT fills a
 \ record once; RESIZE keeps a block's bytes, allocates for NULL-PTR, frees at
-\ zero, rejects a negative count and skips an equal one. ALLOC:WIPING over a
-\ base whose free asserts the block all zero: it zeroes a block before the base
-\ frees it or it moves, keeps the bytes a resize keeps and answers added ones zero.
+\ zero, rejects a negative count and skips an equal one; a region's NEW-IN
+\ answers zeroed bytes of its width from the allocator >ALLOCATOR answers.
+\ ALLOC:WIPING over a base whose free asserts the block all zero: it zeroes a
+\ block before the base frees it or it moves, keeps the bytes a resize keeps
+\ and answers added ones zero.
 require src/lib/test/assert.f
 require src/lib/allocator.f
 require src/lib/span.f
@@ -220,6 +222,22 @@ TYPED-VARIABLE WIPED ALLOC:allocator
    GROWN dup SAME-SIZE dup NEGATIVE TO-ZERO FROM-NULL ;
 
 
+STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
+
+: NEW-PLACE ( ALLOC:region<q> -- ^place<q> ) [type] place<q> ALLOC:NEW-IN ;
+
+
+\ Runs after RESIZES, on the pool allocator; the pool past TOP is unwritten.
+: REGIONS ( -- )
+   s" ALLOC:NEW-IN answers zeroed bytes of the width from the region's allocator" T-LABEL
+   AL ALLOC:>REGION {: rg :}
+   rg ALLOC:>ALLOCATOR AL = TTRUE
+   ALLOCS @ {: a0:n :}
+   rg NEW-PLACE {: p:^ :}
+   ALLOCS @ a0 - 1 T=  LAST-N @ 2 CELLS T=
+   p PLACE-X @ 0 T=  p PLACE-Y @ 0 T= ;
+
+
 : DIRTY ( ^u8 n -- ) {: p:^ len:n :} $FF p len SPAN:MAKE SPAN:FILL ;
 
 
@@ -267,7 +285,7 @@ TYPED-VARIABLE WIPED ALLOC:allocator
 
 : RUN ( -- )
    T-RESET
-   RECORDS RESETS CHILDREN FREES CALLS RESIZES WIPES ;
+   RECORDS RESETS CHILDREN FREES CALLS RESIZES REGIONS WIPES ;
 
 RUN
 T-REPORT

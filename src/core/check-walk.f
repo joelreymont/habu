@@ -24,9 +24,7 @@ EXPORT TFAM:TFAM-MATCH-PAY
 EXPORT TFAM:TFAM-MATCH-VARIANT
 EXPORT TFAM:TFAM-MEMBER-STEP?
 EXPORT TFAM:TFAM-NICHE?
-EXPORT TFAM:TFAM-PRODUCT?
 EXPORT TFAM:TFAM-SUM?
-EXPORT TFAM:TFAM-VAR-COUNT@
 EXPORT TFAM:TFL-VPADS
 
 : EV-VARIANT ( n n n -- )
@@ -1200,6 +1198,12 @@ variable TAGGED-FAM
    sign CAST-ARG and 0 <> sign CAST-BOTH = or IF RES-FALSE EXIT THEN
    t TAG T-QUOT = ;
 
+\ An atom the output hands out. A fresh region in a layout family's argument of
+\ the output is the region each call names: the writer's claim.
+: CAST-ATOM-OUT? ( n n -- bool ) {: t:n sign:n :}
+   sign CAST-ARG and 0 <>  t FRESH-REGION-TEMPLATE? and IF RES-FALSE EXIT THEN
+   t sign ATOM-OUT? ;
+
 \ The cast gate: true when the output mints a pointer or quotation, else a
 \ representation cast.
 : CAST-WALKS ( -- bool )
@@ -1213,14 +1217,14 @@ variable TAGGED-FAM
       s" give one cell as the output: a con such as `n`, a width-1 family, a pointer chain ending at storage, or a quotation"
       E-CAST-CLASS CAST-ERROR:RAISE
    THEN
-   SGOUT @ CAST-ROW-TERM [: drop ATOM-HIT? ;] CAST-INTRODUCES? IF
+   SGOUT @ CAST-ROW-TERM [: CAST-ATOM-OUT? ;] CAST-INTRODUCES? IF
       s" the output hands out an atom, a phantom index"
       s" write a cell type such as `n` where the output, its pointees or its quotations' outputs name an atom"
       E-CAST-CLASS CAST-ERROR:RAISE
    THEN
    SGOUT @ CAST-ROW-TERM [: drop WIDTH-HIT? ;] CAST-INTRODUCES? IF
       s" the output is a width, which no cast yields"
-      s" write `n` where the output names a `width<t>`, and read a width with `width>n`"
+      s" write `n` where the output names a `width<t>` or `width-in<q,t>`, and read a width with `width>n` or `width-in>n`"
       E-CAST-CLASS CAST-ERROR:RAISE
    THEN
    SGOUT @ CAST-ROW-TERM [: TAGGED-HIT? ;] CAST-INTRODUCES? IF
@@ -1236,7 +1240,7 @@ variable TAGGED-FAM
    THEN
    SGIN @ CAST-ROW-TERM CAST-NEG [: drop WIDTH-HIT? ;] CAST-INTRO? IF
       s" the input is handed a width, which no cast yields"
-      s" write `n` where the input's pointees or its quotations' inputs name a `width<t>`"
+      s" write `n` where the input's pointees or its quotations' inputs name a `width<t>` or `width-in<q,t>`"
       E-CAST-CLASS CAST-ERROR:RAISE
    THEN
    \ A row variable stands for cells the signature does not show, which each use

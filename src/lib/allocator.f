@@ -4,7 +4,11 @@
 \ allocator answers zeroed bytes and throws a memory error on a rejected request.
 \ Only RESIZE copies bytes, a block's own as it moves: a program writes bytes
 \ once, into the storage they live in, and a request to copy them in points at
-\ the producer.
+\ the producer. A region names an allocator, and what is made in it carries its
+\ name in its type, so a pointer made in one region does not pass for
+\ another's. A region lives as long as its allocator's memory: INIT, a reset or
+\ an arena's CUT under it ends what was made in it, so a scratch region takes
+\ its own allocator (a child arena).
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/error.f
@@ -20,11 +24,16 @@ STRUCTURE allocator OPAQUE DERIVE addr
    FIELD free [ ^u8 ^u8 -- ]
 ;STRUCTURE
 
+\ It holds its allocator's pointer, so a cast that makes one mints a pointer,
+\ which only a private section declares.
+STRUCTURE region<q> OPAQUE FIELD allocator ^allocator ;STRUCTURE
+
 private
 
 CAST: >ELEM ( ^u8 -- ^t )
 CAST: ELEM> ( ^t -- ^u8 )
 CAST: ALLOCATE>N ( [ ^u8 n -- ^u8 ] -- n )
+CAST: NAME-REGION ( ^allocator -- region<fresh-region-q> )
 
 public
 
@@ -69,6 +78,16 @@ public
 
 : NEW ( ^allocator width<t> -- ^t ) width>n BYTES drop >ELEM ;
 : DELETE ( ^allocator ^t -- ) ELEM> FREE ;
+
+\ Each call names a new region, even over an allocator another region holds.
+: >REGION ( ^allocator -- region<fresh-region-q> ) NAME-REGION ;
+
+\ Allocations through the allocator it answers carry no region's name.
+: >ALLOCATOR ( region<q> -- ^allocator ) REGION-UNMAKE ;
+
+\ The width names q, so the record is made in that region only.
+: NEW-IN ( region<q> width-in<q,t> -- ^t )
+   width-in>n {: wn:n :} >ALLOCATOR wn BYTES drop >ELEM ;
 
 private
 

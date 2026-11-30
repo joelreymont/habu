@@ -17,6 +17,7 @@ DEFLINEAR vect-lin
 package VECT-TYPED
 
 STRUCTURE turn DERIVE addr FIELD id n FIELD step n ;STRUCTURE
+STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
 
 : CELLS-N ( ^ALLOC:allocator -- )
    {: al:^ :}
@@ -42,6 +43,18 @@ STRUCTURE turn DERIVE addr FIELD id n FIELD step n ;STRUCTURE
    7 v 3 VEC:AT TURN-ID !  8 v 3 VEC:AT TURN-STEP !
    v 3 VEC:AT TURN-ID @ 7 T=  v 3 VEC:AT TURN-STEP @ 8 T=
    v 2 VEC:AT TURN-STEP @ 0 T= ;
+
+: NEW-PLACES ( ALLOC:region<q> -- ^VEC:vector<place<q>> )
+   3 [type] place<q> VEC:NEW-IN ;
+
+: PLACES ( ^ALLOC:allocator -- )
+   {: al:^ :}
+   s" VEC:NEW-IN makes zeroed records that name the region" T-LABEL
+   al ALLOC:>REGION NEW-PLACES {: v:^ :}
+   v VEC:COUNT 3 T=
+   9 v 2 VEC:AT PLACE-Y !
+   v 2 VEC:AT PLACE-Y @ 9 T=  v 2 VEC:AT PLACE-X @ 0 T=  v 1 VEC:AT PLACE-Y @ 0 T=
+   v VEC:DELETE ;
 
 : EMPTY ( ^ALLOC:allocator -- )
    {: al:^ :}
@@ -270,7 +283,7 @@ public
    POOL [: P-ALLOC ;] [: P-RESIZE ;] [: P-FREE ;] AL ALLOC:INIT
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
-   al CELLS-N  al CELLS-R  al RECORDS  al EMPTY
+   al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY
    al GROWS  al PUSH-TURNS  al ENSURED  al RESIZED  al EXTENDED
    al SPANS  al BAD-COUNTS  DELETE-NULL
    DELETES  REJECTED  REJECTED-GROWTH  RESERVED  OUTSIDE-APPEND  LAST-APPEND  TRIMMED

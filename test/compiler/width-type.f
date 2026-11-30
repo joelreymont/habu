@@ -140,10 +140,13 @@ private
 
 : CASE-TYPE-FORM-REJECTED ( -- )
    s" [type] rejects a type storage cannot hold" T-LABEL
-   s" : TX1 ( ^t -- n ) drop [type] t width>n ;" FORM-REJECTED
+   s" : TX1 ( ^t -- n ) drop [type] t width>n ;"
+   s" [type] names a type whose width is open" FORM-PINNED
    s" : TX2 ( ^t -- n ) drop [type] ^t width>n ;" FORM-REJECTED
-   s" : TX3 ( -- n ) [type] wtlin width>n ;" FORM-REJECTED
-   s" : TX4 ( -- n ) [type] wtbox width>n ;" FORM-REJECTED
+   s" : TX3 ( -- n ) [type] wtlin width>n ;"
+   s" [type] names a type that may hold a linear value" FORM-PINNED
+   s" : TX4 ( -- n ) [type] wtbox width>n ;"
+   s" [type] names a type that may hold a linear value" FORM-PINNED
    s" : TX5 ( -- n ) [type] xt width>n ;" FORM-REJECTED
    s" : TX6 ( -- n ) [type] width<n> width>n ;" FORM-REJECTED
    s" : TX7 ( -- n ) [type] nosuch width>n ;" FORM-REJECTED

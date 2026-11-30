@@ -13,6 +13,12 @@ EXPORT TFAM:TFAM-N@
 EXPORT TFAM:TFAM-NAME$
 EXPORT TFAM:TFAM-PKG$
 EXPORT TFAM:TFAM-VAR-START@
+EXPORT TFAM:TFAM-VAR-COUNT@
+EXPORT TFAM:TFAM-FLD-START@
+EXPORT TFAM:TFAM-PRODUCT?
+EXPORT TFAM:PF-NAME$
+EXPORT TFAM:SUMV-PAY-FIELD
+EXPORT TFAM:SUMV-PAY-N
 
 \ RQM: the text cannot say the effect, so REC-SIG does not record it; set where the
 \ text writes `?` and where it meets a type or row no signature spells.
@@ -1075,6 +1081,11 @@ variable MDV-I   variable MDV-F
       MD-IS-NOT-DEFER of s" E-NOT-DEFERRED" endof
       MD-IS-MISSING   of s" E-MISSING-NAME" endof
       MD-TYPE-FORM    of s" E-BAD-STORAGE" endof
+      MD-TYPE-LINEAR  of s" E-BAD-STORAGE" endof
+      MD-TYPE-QUOT    of s" E-BAD-STORAGE" endof
+      MD-TYPE-WIDTH   of s" E-BAD-STORAGE" endof
+      MD-TYPE-SCOPE   of s" E-BAD-STORAGE" endof
+      MD-TYPE-MEMBER  of s" E-BAD-STORAGE" endof
       MD-STORED-LINEAR of s" E-CAST-LINEAR" endof
       MD-STORED-CLASS of s" E-CAST-CLASS" endof
       MD-IS-STORED    of s" E-CAST-LINEAR" endof
@@ -1189,7 +1200,12 @@ variable MDV-I   variable MDV-F
       MD-LOCAL-UNBOUND of s" read a built local by the index `EFFECT:LOCAL` answered, after the `:}` that binds it" endof
       MD-IS-NOT-DEFER of s" declare the target with `defer NAME ( in -- out )`, or name a deferred word after `is`" endof
       MD-IS-MISSING   of s" write the name of a deferred word after `is`" endof
-      MD-TYPE-FORM    of s" write after `[type]` a closed type storage holds, as `n`, `u8` or a declared record, with no type variable, quotation, linear value, atom, xt or width in it" endof
+      MD-TYPE-FORM    of s" write after `[type]` a type storage holds whose width is closed, as `n`, `u8`, a declared record or one open in its home region (`item<c>`), with no scope, quotation, linear value, atom, xt or width in it" endof
+      MD-TYPE-LINEAR  of s" write after `[type]` a type with no linear value in it, and keep the linear value on the stack" endof
+      MD-TYPE-QUOT    of s" declare a record with the quotation as a field and write `[type]` of the record" endof
+      MD-TYPE-WIDTH   of s" give the type the arguments its width reads, as `item<n>`; only one its width does not read, as its home region, may stay open" endof
+      MD-TYPE-SCOPE   of s" write after `[type]` a type with no view, loan or scope in it, and keep the scoped value on the stack" endof
+      MD-TYPE-MEMBER  of s" make the member a pointer, as `^item<b>`, or give it the record's home region, the first type variable the type spells" endof
       MD-STORED-LINEAR of s" pass a type that holds no linear value where a cast stores this type variable" endof
       MD-STORED-CLASS of s" pass a type that holds no atom and no width where a cast stores this type variable" endof
       MD-IS-STORED    of s" declare the cell over the concrete type the callable stores, or install a callable whose type variable takes any type" endof
@@ -1299,7 +1315,12 @@ variable MDV-I   variable MDV-F
       MD-LOCAL-UNBOUND of s" reads built local" endof
       MD-IS-NOT-DEFER of s"  is not a deferred word" endof
       MD-IS-MISSING   of s" missing target word after is" endof
-      MD-TYPE-FORM    of s" [type] names no type storage holds" endof
+      MD-TYPE-FORM    of s" [type] names no type storage holds, of closed width and open in no scope" endof
+      MD-TYPE-LINEAR  of s" [type] names a type that may hold a linear value, which storage does not hold" endof
+      MD-TYPE-QUOT    of s" [type] spells a quotation, which is open in its rows" endof
+      MD-TYPE-WIDTH   of s" [type] names a type whose width is open" endof
+      MD-TYPE-SCOPE   of s" [type] names a type open in a scope, which storage does not hold" endof
+      MD-TYPE-MEMBER  of s" [type] names a type that lives in its home region's memory and holds a member by value that names another type variable outside a pointer" endof
       MD-STORED-LINEAR of s" a cast's stored type would hold a linear value" endof
       MD-STORED-CLASS of s" a cast's stored type would hand out an atom or a width" endof
       MD-IS-STORED    of s" the callable takes only a cast's stored types where the cell takes any type" endof
@@ -1412,7 +1433,12 @@ variable MDV-I   variable MDV-F
       MD-LOCAL-UNBOUND of s" no group bound it before" endof
       MD-IS-NOT-DEFER of s" declared without `defer`" endof
       MD-IS-MISSING   of s" no name after it" endof
-      MD-TYPE-FORM    of s" needs a closed storable type" endof
+      MD-TYPE-FORM    of s" needs a storable type of closed width, open in no scope" endof
+      MD-TYPE-LINEAR  of s" may hold a linear value" endof
+      MD-TYPE-QUOT    of s" open quotation" endof
+      MD-TYPE-WIDTH   of s" width open" endof
+      MD-TYPE-SCOPE   of s" open in a scope" endof
+      MD-TYPE-MEMBER  of s" member outside its home region" endof
       MD-STORED-LINEAR of s" linear type for a stored variable" endof
       MD-STORED-CLASS of s" atom or width for a stored variable" endof
       MD-IS-STORED    of s" takes only storable types" endof
@@ -1568,6 +1594,38 @@ variable MDV-I   variable MDV-F
    AT-PIN  s" ; `" EMIT-STR  CELL-TYPE REND-TYPE  s" ` may hold a linear value" EMIT-STR  ;AT-PIN ;
 
 
+\ Member k of layout term t, instantiated, k counted in declaration order.
+: TYPE-MEMBER-AT ( n n -- n ) {: t:n k:n :}
+   t TFAM-MEMBERS-XT {: row:n :}
+   0 row R-RES BEGIN dup TAG S-PUSH = WHILE swap 1 + swap P>REST R-RES REPEAT drop
+   {: n:n :}
+   row R-RES  n 1 - k - 0 ?do P>REST R-RES loop P>TYPE ;
+
+\ Names payload k of variant vid, if it has one, and true; else k less its payloads.
+: VARIANT-MEMBER ( n n -- n bool ) {: vid:n k:n :}
+   k vid SUMV-PAY-N < 0= IF k vid SUMV-PAY-N - RES-FALSE EXIT THEN
+   s" variant " EMIT-STR  vid SUMV-NAME$ CODE-SPAN
+   vid k SUMV-PAY-FIELD IF s"  field " EMIT-STR  PF-NAME$ CODE-SPAN ELSE drop THEN
+   0 RES-TRUE ;
+
+\ Names member k of family fam: a product's field, a sum's variant and field.
+: MEMBER-NAME ( n n -- ) {: fam:n k:n :}
+   fam TFAM-PRODUCT? IF
+      s" field " EMIT-STR  fam TFAM-FLD-START@ k + PF-NAME$ CODE-SPAN EXIT
+   THEN
+   k 0 BEGIN dup fam TFAM-VAR-COUNT@ < WHILE
+      fam TFAM-VAR-START@ over + rot VARIANT-MEMBER IF 2drop EXIT THEN
+      swap 1 +
+   REPEAT 2drop ;
+
+\ The member a `[type]` record holds by value outside its home region.
+: TYPE-MEMBER-COUNTS ( -- )
+   MDIAG-CELL-VAR @ 1 < IF EXIT THEN
+   MDIAG-CELL @ T-RES T-UNSTALE {: t:n :}
+   MDIAG-CELL-VAR @ 1 - {: k:n :}
+   s" ; " EMIT-STR  t PARAM>FAM k MEMBER-NAME
+   AT-PIN  s"  holds `" EMIT-STR  t k TYPE-MEMBER-AT REND-TYPE  s" `" EMIT-STR  ;AT-PIN ;
+
 \ What a reason carries after its prose, in text and JSON alike.
 : MDIAG-COUNTS ( -- )
    MDIAG @ MD-TAIL-ESCAPE = IF s" ; held row " EMIT-STR
@@ -1581,6 +1639,7 @@ variable MDV-I   variable MDV-F
    MDIAG @ MD-OFF-STEP = IF OFF-STEP-COUNTS EXIT THEN
    MDIAG @ MD-MOVED-LINEAR =  MDIAG @ MD-CATCH-LINEAR = or IF MOVED-LIN-COUNTS EXIT THEN
    MDIAG @ MD-UNDERFLOW = IF MDIAG-UF-COUNTS EXIT THEN
+   MDIAG @ MD-TYPE-MEMBER = IF TYPE-MEMBER-COUNTS EXIT THEN
    MDIAG @ MD-EFFECT-DEPTH = IF DEPTH-COUNTS THEN ;
 
 
@@ -2133,9 +2192,6 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    efam 0 >= IF efam EXIT THEN
    afam 0 >= IF afam EXIT THEN
    DVAR @ dup 0 >= IF SUMV-FAM@ THEN ;
-EXPORT TFAM:PF-NAME$
-EXPORT TFAM:SUMV-PAY-FIELD
-EXPORT TFAM:SUMV-PAY-N
 
 \ DPOS is the slot from the top of the failed expected element; the field is
 \ the variant's payload field in declaration order, none outside its cells.
@@ -2222,6 +2278,10 @@ EXPORT TFAM:SUMV-PAY-N
    PIN-TOK$ CHECKER-FIND-ACTIVE-SYM SYM-ROWS 2 < IF EXIT THEN
    s" note" REJECTION:NOTE  TOK-SPAN  s"  takes " EMIT-STR  AT-PIN TAKES-WORD ;AT-PIN ;
 
+: TYPE-LIT-MD? ( n -- bool ) {: md:n :}
+   md MD-TYPE-FORM =  md MD-TYPE-LINEAR = or  md MD-TYPE-QUOT = or
+   md MD-TYPE-WIDTH = or  md MD-TYPE-SCOPE = or  md MD-TYPE-MEMBER = or ;
+
 : DIAG-NOTES ( -- )
    DKIND {: k:n :}
    k RF-IMM = IF PIN-TOK$ IMM-NOTES THEN
@@ -2234,6 +2294,9 @@ EXPORT TFAM:SUMV-PAY-N
       s" note" REJECTION:NOTE  s" it may run the `" EMIT-STR
       AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
       s" ` the type that keeps it hands it" EMIT-STR
+   THEN
+   k RF-REASON =  MDIAG @ TYPE-LIT-MD? and  MDIAG-CELL @ 0 <> and IF
+      s" found" REJECTION:NOTE  AT-PIN  MDIAG-CELL @ REND-TYPE  ;AT-PIN
    THEN
    k RF-REASON = IF FORMS-NOTE THEN
    k EFFECT-NOTES? IF EFFECT-NOTES THEN ;
@@ -2249,6 +2312,18 @@ EXPORT TFAM:SUMV-PAY-N
    s" , or declare ( " EMIT-STR  DECLARABLE  s"  )" EMIT-STR
    RQM @ RORDINAL @ or 0 <> IF at TEXT-LEN ! THEN
    qm RQM @ or RQM ! ;
+\ The region q of a found `width-in<q,t>` at the cell where expected row e takes
+\ a `width<t>`, and whether found row a holds one.
+: WIDTH-IN-REGION ( n n -- n bool ) {: e:n a:n :}
+   e R-RES {: en:n :}  a R-RES {: an:n :}
+   en TAG S-PUSH <>  an TAG S-PUSH <>  or IF 0 RES-FALSE EXIT THEN
+   en P>TYPE T-RES {: et:n :}  an P>TYPE T-RES {: ft:n :}
+   et TAG T-PARAM =  ft TAG T-PARAM =  and IF
+      et PARAM>FAM WIDTH-FAM @ =  ft PARAM>FAM WIDTH-IN-FAM @ =  and IF
+         ft 0 PARAM>ARG RES-TRUE EXIT
+      THEN
+   THEN
+   en P>REST an P>REST RECURSE ;
 \ The stack misses values only where the found row holds fewer values and fewer
 \ cells than expected: a narrower value is a wrong one, a wider one fills cells.
 : TAKES-HELP ( -- )
@@ -2257,6 +2332,12 @@ EXPORT TFAM:SUMV-PAY-N
    DSUGA @ DSUGE @ <  and IF
       s" put what " EMIT-STR  TOK-SPAN
       s"  takes on the stack before it, or declare it as an input" EMIT-STR EXIT
+   THEN
+   AT-PIN  DEXP @ DACT @ WIDTH-IN-REGION  ;AT-PIN {: q:n hit:bool :}
+   hit IF
+      s" the width names region `" EMIT-STR  AT-PIN q REND-TYPE ;AT-PIN
+      s" `: give it to a word that takes that region with it, in place of " EMIT-STR
+      TOK-SPAN EXIT
    THEN
    s" give " EMIT-STR  TOK-SPAN  32 EMIT1  AT-PIN DEXP @ ROW-WORD ;AT-PIN
    s" : convert or replace the value before it" EMIT-STR ;
@@ -2404,6 +2485,15 @@ PTR-VARIABLE HOLDER-FIRST
 \ A declared type or row variable's letter in backticks.
 : NP-GENERIC ( -- )
    s" , or keep the body generic over " EMIT-STR  NPBAD-Q1 @ VAR-SPAN ;
+\ A region the body's callees minted, past RGN-MARK, is new at each call, which
+\ an output names as a fresh region.
+: NP-FRESH ( -- )
+   NPBAD-TERM @ T-RES {: t:n :}
+   t REGION-ATOM? 0= IF EXIT THEN
+   t ATOM>K RGN-MARK @ < IF EXIT THEN
+   s" , or, where only outputs name " EMIT-STR  NPBAD-Q1 @ VAR-SPAN
+   s" , declare `fresh-region-" EMIT-STR  NPBAD-Q1 @ EMIT1
+   s" ` in its place: each call makes a new region" EMIT-STR ;
 : NP-POINTEE ( str -- ) {: s:str :}
    s" declare the pointee the " EMIT-STR  s EMIT-STR
    s" , as `^n` or `^u8`, in place of " EMIT-STR  NPBAD-Q1 @ VAR-SPAN ;
@@ -2414,7 +2504,7 @@ PTR-VARIABLE HOLDER-FIRST
       3 of s" declare the type the raw storage holds in place of " EMIT-STR
          NPBAD-Q1 @ VAR-SPAN  NP-GENERIC endof
       0 of s" declare " EMIT-STR  NP-FAM-REND  s"  in place of " EMIT-STR
-         NPBAD-Q1 @ VAR-SPAN  NP-GENERIC endof
+         NPBAD-Q1 @ VAR-SPAN  NP-GENERIC  NP-FRESH endof
       1 of s" write one type variable for " EMIT-STR  NPBAD-Q1 @ VAR-SPAN
          s"  and " EMIT-STR  NPBAD-Q2 @ VAR-SPAN
          s" , or keep the body from making them one type" EMIT-STR endof

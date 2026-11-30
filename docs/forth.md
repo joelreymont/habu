@@ -821,7 +821,9 @@ multi-cell type rationale is `docs/design.md` "Types".
     `CAST: >ELEM ( ^u8 -- ^t )` in a private section loads. Every type
     later bound to `t`, at a call or through a word that passes `t` on, is
     checked as a closed cast's pointee: one that may hold a linear value is
-    `E-CAST-LINEAR`, an atom or a width `E-CAST-CLASS`. The restriction is
+    `E-CAST-LINEAR`, an atom or a width `E-CAST-CLASS`, except a region
+    atom: a region names where an allocation lives, so memory may hold it,
+    as a record's region variable (`^VEC:vector<node<q>>`). The restriction is
     saved with each effect that carries `t`, and a word's recursive calls
     meet the restrictions its whole body gives `t`. `is` rejects a callable
     whose variable takes only a cast's stored types into a cell whose
@@ -861,8 +863,11 @@ multi-cell type rationale is `docs/design.md` "Types".
   is `E-CAST-MINT` outside a private section. A layout that points at its own
   family is read once per instance. A quotation's consumed rows flip the
   direction, so `( n -- [ extent-a -- ] )` introduces no atom and
-  `( n -- [ [ extent-a -- ] -- ] )` introduces one (`E-CAST-CLASS`). The
-  source's consumed rows and pointees are introduction positions too, since
+  `( n -- [ [ extent-a -- ] -- ] )` introduces one (`E-CAST-CLASS`). A
+  `fresh-region-*` in a layout family's argument of the output, by value or
+  beneath a pointer, is the writer's claim: ALLOC's private `( ^allocator --
+  region<fresh-region-q> )` names a new region per call; any other atom there
+  is `E-CAST-CLASS`. The source's consumed rows and pointees are introduction positions too, since
   the result's caller feeds them or writes through it:
   `( [ xt -- ] -- [ n -- ] )` and `( [ xt -- ] -- n )` are
   `E-CAST-CLASS`, as is a width there, while
@@ -1369,10 +1374,18 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   payload holds one (`a width is not stored`), and no cast yields one.
 - `[type] τ` in a body reads one type spelling, the definition's type variables
   in scope, and compiles the number `width<τ>` holds: `[type] p` gives 16 for a
-  record `p` of two cells. It rejects (`E-BAD-STORAGE`, `[type] names no type
-  storage holds`) a type `ARENA` rejects, a quotation type, one holding a type
-  variable, an unknown name, and a spelling cut short by the `;` or `;]` that
-  ends its definition or quotation.
+  record `p` of two cells. It rejects (`E-BAD-STORAGE`) a type `ARENA`
+  rejects, one that may hold a linear value, a quotation type, one of open
+  width or open in a scope, an unknown name, and a spelling cut short by the
+  `;` or `;]` that ends its definition or quotation; the message names a
+  linear, quotation, open-width, scope or member cause. A type of closed width
+  open in other type variables gives `width-in<q,τ>`, `q` the first variable
+  spelled, when every other variable stands beneath a pointer in τ's by-value
+  members (`two<c,d>` with a field `pair<d>` is rejected, with `^pair<d>` it
+  passes): the bytes of a record made in region `q`, which `width-in>n` reads
+  and only a word taking `q`'s region uses (`ALLOC:NEW-IN`, `VEC:NEW-IN`);
+  `ALLOC:NEW` rejects it, and no storage holds it, as none holds a
+  `width<τ>`.
 
 An unknown type token is never interned: it rejects with `unknown type 'tok' in
 signature` (`E-UNKNOWN-SIGNATURE-TYPE`). The other signature codes are
@@ -1740,7 +1753,10 @@ storage. Three checker domains name these rigidly:
 - **host region**, which allocation: an output spelled `fresh-region-*` mints a
   fresh region per call, shared across that call's outputs; an inferred effect
   records its body's identities on outputs as template slots, so callers mint
-  per call.
+  per call. `ALLOC:>REGION` names an allocator as a new region, and
+  `ALLOC:NEW-IN` makes a record in it from the `width-in<q,t>` `[type]` gives:
+  storing a pointer made in one region into a record made in another is
+  `E-RIGID-REGION-MISMATCH`.
 - **extent**, the bounds identity: `fresh-extent-*`.
 - **mutation generation**: `fresh-gen-*`. A mutation that invalidates
   outstanding indices yields a new generation, so an old index no longer

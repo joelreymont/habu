@@ -313,6 +313,7 @@ EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:UNMAKE-SEED-LAYOUT
 EXPORT CHECK:WIDTH-FAM
+EXPORT CHECK:WIDTH-IN-FAM
 EXPORT CHECK:WRITE-WINDOW-CK
 
 : TF-CANON? ( str -- bool ) {: s:str :}    \ tailbytes + internal single '-' + >=1 letter
@@ -3062,6 +3063,12 @@ variable STOW-FAM
    s" " CHECKER-PACKAGE-PUBLIC s" width" 1 TK-CELL TFAM-DECL WIDTH-FAM !
    WIDTH-FAM @ 0 PK-TYPE TFAM-PK! ;
 
+\ `width-in<q,t>`: the bytes of a t open in type variables, q the first, the
+\ region an allocation of t takes. Slot 0 keeps the default kind, PK-CELL.
+: REGISTER-WIDTH-IN ( -- )
+   s" " CHECKER-PACKAGE-PUBLIC s" width-in" 2 TK-CELL TFAM-DECL WIDTH-IN-FAM !
+   WIDTH-IN-FAM @ 1 PK-TYPE TFAM-PK! ;
+
 \ `EFFECT:type`: a definer's type value, a handle to a transient schema node
 \ the checker made, which no storage holds.
 : REGISTER-EFFECT-TYPE ( -- )
@@ -3101,6 +3108,7 @@ REGISTER-MUT-VIEW
 REGISTER-INIT
 REGISTER-SPAN
 REGISTER-WIDTH
+REGISTER-WIDTH-IN
 REGISTER-EFFECT-TYPE
 REGISTER-RECORDS
 REGISTER-STOW
