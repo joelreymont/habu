@@ -76,6 +76,7 @@ require src/lib/adt/option.f
 require src/lib/adt/nullable.f
 require src/lib/json/value.f
 require src/lib/map-core.f
+require src/lib/sort.f
 
 package SPARQL
 
@@ -150,22 +151,19 @@ STRUCTURE source DERIVE addr
 \ store's sources.
 STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
 
-\ The indexes of the records whose `p` is one term.
-STRUCTURE predicate DERIVE addr FIELD records ^VEC:vector<n> ;STRUCTURE
-
-\ places is a MAP map from each `p` term's text to its place in
-\ predicates; a uri's text holds only its value, so equal texts are one
-\ IRI. columns lists the records whose `p` is a column, graphs the first
-\ record of each named graph, both in record order. named is a MAP map
-\ from each named graph's text to its first record.
+\ terms lists the records whose `p` is a term, by the term's text and then
+\ record order, so one term's records are a run in record order; a uri's
+\ text holds only its value, so equal texts are one IRI. columns lists the
+\ records whose `p` is a column, graphs the first record of each named
+\ graph, both in record order. named is a MAP map from each named graph's
+\ text to its first record.
 STRUCTURE store DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
    FIELD keys ^VEC:vector<key-set>
    FIELD sources ^VEC:vector<source>
    FIELD origins ^VEC:vector<origin>  \ at each record's origin
-   FIELD predicates ^VEC:vector<predicate>
-   FIELD places ^n
+   FIELD terms ^VEC:vector<n>
    FIELD columns ^VEC:vector<n>
    FIELD graphs ^VEC:vector<n>
    FIELD named ^n
@@ -946,25 +944,20 @@ STRUCTURE term-members DERIVE addr
       [type] source [: origin v store arena READ-SOURCE ;] MEM:WITH-RECORD ;]
    MEM:WITH-RECORD ;
 
-\ The list of the records whose `p` is the term, made at its first one.
-: TERM-RECORDS ( ^store str ^ARENA:arena -- ^VEC:vector<n> )
-   {: store:^ t:str arena :}
-   store STORE-PREDICATES @ {: list:^ :}
-   store STORE-PLACES @ t MAP:GET MATCH option
-      none OF
-         list VEC:COUNT store STORE-PLACES @ t MAP:SET
-         arena ARENA:ALLOCATOR 0 [type] n VEC:NEW
-         dup list VEC:PUSH PREDICATE-RECORDS !
-      ENDOF
-      some OF list swap VEC:AT PREDICATE-RECORDS @ ENDOF
+\ The text of record k's `p` term, empty for a column.
+: P-TEXT ( ^store n -- str )
+   {: store:^ k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-P @ MATCH slot
+      column OF 2drop 2drop 2drop drop s" " ENDOF
+      term OF ENDOF
    ;MATCH ;
 
-: INDEX-PREDICATE ( ^store n ^ARENA:arena -- )
-   {: store:^ k:n arena :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-P @ MATCH slot
-      column OF 2drop 2drop 2drop drop store STORE-COLUMNS @ ENDOF
-      term OF {: t:str :} store t arena TERM-RECORDS ENDOF
-   ;MATCH VEC:PUSH k swap ! ;
+\ Whether record j's `p` text sorts before record k's, or they are equal
+\ and j is before k.
+: TERM-BEFORE? ( n n ^store -- bool )
+   {: j:n k:n store:^ :}
+   store j P-TEXT {: a:str :}  store k P-TEXT {: b:str :}
+   a b STR:= if j k < else a b STR:< then ;
 
 : INDEX-GRAPH ( ^store n ^ARENA:arena -- )
    {: store:^ k:n arena :}
@@ -981,7 +974,7 @@ STRUCTURE term-members DERIVE addr
 : INDEX-RECORDS ( ^store ^ARENA:arena -- )
    {: store:^ arena :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   al 0 [type] predicate VEC:NEW store STORE-PREDICATES !
+   al 0 [type] n VEC:NEW store STORE-TERMS !
    al 0 [type] n VEC:NEW store STORE-COLUMNS !
    al 0 [type] n VEC:NEW store STORE-GRAPHS !
    store STORE-SOURCES @ VEC:COUNT {: count:n :}
@@ -993,13 +986,19 @@ STRUCTURE term-members DERIVE addr
          term OF drop 1+ ENDOF
       ;MATCH swap
    loop {: terms:n graphs:n :}
-   \ Each map takes at most one entry per source naming a predicate term or
-   \ a graph, so neither grows.
-   store STORE-PLACES terms arena MAP-FOR
+   store STORE-TERMS @ {: list:^ :}
+   list terms VEC:RESERVE
+   \ The map takes at most one entry per source naming a graph, so it does
+   \ not grow.
    store STORE-NAMED graphs arena MAP-FOR
    count 0 ?do
-      store i arena INDEX-PREDICATE  store i arena INDEX-GRAPH
-   loop ;
+      store STORE-SOURCES @ i VEC:AT SOURCE-P @ MATCH slot
+         column OF 2drop 2drop 2drop drop store STORE-COLUMNS @ ENDOF
+         term OF drop list ENDOF
+      ;MATCH VEC:PUSH i swap !
+      store i arena INDEX-GRAPH
+   loop
+   list 0 VEC:AT terms [: store TERM-BEFORE? ;] SORT:SORT! ;
 
 \ The records a `sources` array makes; another value is rejected at its place.
 : RECORD-COUNT ( JSON:value -- n ) 0 swap [: +RECORDS ;] JSON:EACH ;

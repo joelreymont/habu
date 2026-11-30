@@ -305,6 +305,7 @@ require src/lib/sparql/lex.f
 require src/lib/siphash.f
 require src/lib/hashmap.f
 require src/lib/sparql/terms.f
+require src/lib/sort.f
 
 package SPARQL
 private
@@ -1773,10 +1774,11 @@ defer EXISTS-SQL ( ^plan n -- )
 : TRIPLE-FITS? ( ^plan ^item n -- bool )
    {: plan it:^ k:n :} plan it ITEM-NODE @ k HOLDS-TRIPLE? ;
 
-\ The number of the list's records that fit the triple.
-: FITTING ( ^plan ^item ^VEC:vector<n> -- n )
-   {: plan it:^ list:^ :}
-   0 list VEC:COUNT 0 ?do
+\ The number of the list's records from lo to before hi that fit the
+\ triple.
+: FITTING ( ^plan ^item ^VEC:vector<n> n n -- n )
+   {: plan it:^ list:^ lo:n hi:n :}
+   0 hi lo ?do
       plan it list i VEC:AT @ TRIPLE-FITS? if 1+ then
    loop ;
 
@@ -1806,48 +1808,45 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan items:^ node:n :}
    plan +READ plan items node PUSH-ITEM ;
 
-: TRY-EACH ( ^plan ^item ^VEC:vector<n> -- )
-   {: plan it:^ list:^ :}
-   plan it list FITTING {: fit:n :}
-   plan fit +CANDIDATES
-   it ITEM-CHOICES @ fit VEC:RESERVE
-   list VEC:COUNT 0 ?do plan it list i VEC:AT @ TRIPLE-CHOICE loop ;
-
-\ Whether the merge of a and b takes a's k-th record before b's m-th.
-: FIRST? ( ^VEC:vector<n> n ^VEC:vector<n> n -- bool )
-   {: a:^ k:n b:^ m:n :}
-   m b VEC:COUNT = if true exit then
-   k a VEC:COUNT = if false exit then
+\ Whether the merge of a's run ending before at and b's ending before bt
+\ takes a's k-th record before b's m-th.
+: FIRST? ( ^VEC:vector<n> n n ^VEC:vector<n> n n -- bool )
+   {: a:^ k:n at:n b:^ m:n bt:n :}
+   m bt = if true exit then
+   k at = if false exit then
    a k VEC:AT @ b m VEC:AT @ < ;
 
-\ Tries the records of a and b, two lists in record order, merged.
-: TRY-MERGED ( ^plan ^item ^VEC:vector<n> ^VEC:vector<n> -- )
-   {: plan it:^ a:^ b:^ :}
-   a VEC:COUNT b VEC:COUNT + {: n:n :}
-   plan it a FITTING plan it b FITTING + {: fit:n :}
+\ Tries a's records from af to before at and b's from bf to before bt, two
+\ runs in record order, merged.
+: TRY-MERGED ( ^plan ^item ^VEC:vector<n> n n ^VEC:vector<n> n n -- )
+   {: plan it:^ a:^ af:n at:n b:^ bf:n bt:n :}
+   at af - bt bf - + {: n:n :}
+   plan it a af at FITTING plan it b bf bt FITTING + {: fit:n :}
    plan fit +CANDIDATES
    it ITEM-CHOICES @ fit VEC:RESERVE
-   0 n 0 ?do
+   af n 0 ?do
       {: k:n :}
-      a k b i k - FIRST? if
+      bf af + i + k - {: m:n :}
+      a k at b m bt FIRST? if
          plan it a k VEC:AT @ TRIPLE-CHOICE k 1+
       else
-         plan it b i k - VEC:AT @ TRIPLE-CHOICE k
+         plan it b m VEC:AT @ TRIPLE-CHOICE k
       then
    loop drop ;
 
-\ Tries the records whose `p` can be the IRI: its term's and the columns'.
+\ Tries the records whose `p` can be the IRI: its term's run of the store's
+\ terms, and the columns.
 : TRY-IRI ( ^plan ^item n -- )
    {: plan it:^ node:n :}
    plan PLAN-STORE @ {: st:^ :}
+   st STORE-TERMS @ {: terms:^ :}
    st STORE-COLUMNS @ {: columns:^ :}
-   st STORE-PLACES @ plan node TERM-JSON MAP:GET MATCH option
-      none OF plan it columns TRY-EACH ENDOF
-      some OF {: k:n :}
-         st STORE-PREDICATES @ k VEC:AT PREDICATE-RECORDS @ {: named:^ :}
-         plan it named columns TRY-MERGED
-      ENDOF
-   ;MATCH ;
+   plan node TERM-JSON {: t:str :}
+   0 terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:< ;]
+   SORT:PARTITION-POINT {: lo:n :}
+   lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
+   SORT:PARTITION-POINT {: hi:n :}
+   plan it terms lo hi columns 0 columns VEC:COUNT TRY-MERGED ;
 
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ triple:n :}
