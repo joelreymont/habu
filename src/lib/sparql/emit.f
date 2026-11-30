@@ -347,8 +347,8 @@ STRUCTURE binding DERIVE addr
    FIELD alias str  \ the FROM item key is read under, empty with no key
 ;STRUCTURE
 
-\ A scope's layer of bindings over the one under it, NULL-PTR outermost; a
-\ variable's binding is its innermost one's; no layer changes under another.
+\ A scope's layer of bindings over the one under it, NULL-PTR outermost; no
+\ layer changes under another.
 STRUCTURE layer DERIVE addr
    FIELD bindings ^VEC:vector<binding>
    FIELD under ^layer
@@ -1177,17 +1177,6 @@ defer EXISTS-SQL ( ^plan n -- )
    plan AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! under l LAYER-UNDER ! l ;
 
-\ Variable n's binding in the scope, NULL-PTR where no layer binds it.
-: LOOKUP ( ^layer n -- ^binding )
-   {: scope:^ var:n :}
-   scope begin dup NULL-PTR <> while
-      {: l:^ :}
-      l LAYER-BINDINGS @ {: bs:^ :}
-      bs var FIND-VAR {: k:n :}
-      k -1 > if bs k VEC:AT exit then
-      l LAYER-UNDER @
-   repeat drop NULL-PTR ;
-
 \ Whether any layer of the scope binds a variable.
 : BINDS-ANY? ( ^layer -- bool )
    begin dup NULL-PTR <> while
@@ -1474,6 +1463,27 @@ defer EXISTS-SQL ( ^plan n -- )
    sure if s o TAKE true s BINDING-ALWAYS ! exit then
    plan s o COALESCED ;
 
+\ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
+\ first layer binding it merges its bindings, at lookup, into the under's copy.
+: LOOKUP ( ^plan ^layer n -- ^binding )
+   {: plan scope:^ var:n :}
+   scope begin dup NULL-PTR <> while
+      {: l:^ :}
+      l LAYER-BINDINGS @ {: bs:^ :}
+      bs var FIND-VAR {: k:n :}
+      k -1 > if
+         plan l LAYER-UNDER @ var RECURSE {: b:^ :}
+         b NULL-PTR = if bs k VEC:AT exit then
+         plan 1 NEW-BINDINGS {: m:^ :}
+         b m COPY-BINDING m LAST {: s:^ :}
+         bs VEC:COUNT k ?do
+            bs i VEC:AT {: o:^ :}
+            o BINDING-VAR @ var = if plan s o false MERGE then
+         loop s exit
+      then
+      l LAYER-UNDER @
+   repeat drop NULL-PTR ;
+
 \ Joins o into the scope, its condition to where unless that is NULL-PTR;
 \ an OPTIONAL's ON drops no row of the scope.
 : MEET ( ^plan ^VEC:vector<binding> ^binding ^clause bool -- )
@@ -1649,7 +1659,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ term t cannot hold.
 : CLASHES? ( ^plan n n str -- bool )
    {: plan var:n y:n t:str :}
-   plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    o NULL-PTR = if false exit then
    o BINDING-ALWAYS @
    plan o BINDING-SHAPE @ o BINDING-TERM @ y t KINDS-COMPATIBLE? 0= and ;
@@ -2146,7 +2156,7 @@ STRUCTURE pruning DERIVE addr
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str
       bool ^clause -- )
    {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str nl:bool w:^ :}
-   plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    o NULL-PTR = if
       occs var shape sql t BIND occs LAST sp k al DESCRIBED
       nl if plan w sql +NEED then exit
@@ -2162,7 +2172,7 @@ STRUCTURE pruning DERIVE addr
 \ Adds to where that b meets the substitution's binding of its variable.
 : +OUTER ( ^plan ^binding ^clause -- )
    {: plan b:^ where:^ :}
-   plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP {: o:^ :}
+   plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP {: o:^ :}
    o NULL-PTR = if exit then
    plan b o where +MEETS drop ;
 
@@ -2495,7 +2505,7 @@ STRUCTURE pruning DERIVE addr
    0 3 first do
       state triple i PART {: node:n :}
       state node VARIABLE? if
-         plan PLAN-OUTER @ plan node VAR LOOKUP {: o:^ :}
+         plan plan PLAN-OUTER @ plan node VAR LOOKUP {: o:^ :}
          o NULL-PTR = if 1+ else o BINDING-ALWAYS @ 0= if 1+ then then
       then
    loop ;
@@ -3970,29 +3980,10 @@ STRUCTURE fixes DERIVE addr
    t group RELATION-UNION-TABLE !
    plan t cols group JOIN-TABLE ;
 
-\ Copies into seen the substitution's binding of o's variable, unless
-\ seen or no layer binds it.
-: INHERIT ( ^VEC:vector<binding> ^layer ^binding -- )
-   {: seen:^ outer:^ o:^ :}
-   seen o BINDING-VAR @ FIND-VAR -1 > if exit then
-   outer o BINDING-VAR @ LOOKUP {: b:^ :}
-   b NULL-PTR = if exit then
-   b seen COPY-BINDING ;
-
-\ A layer of the scope's bindings over the substitution, each merged with
-\ its binding there, with no condition: each slot meets it.
+\ A layer of the scope's own bindings over the substitution, with no
+\ condition: each slot meets it.
 : SEEN ( ^plan ^VEC:vector<binding> -- ^layer )
-   {: plan scope:^ :}
-   plan PLAN-OUTER @ {: outer:^ :}
-   outer BINDS-ANY? 0= if plan scope outer NEW-LAYER exit then
-   plan scope VEC:COUNT NEW-BINDINGS {: seen:^ :}
-   scope VEC:COUNT 0 ?do
-      scope i VEC:AT {: o:^ :}
-      seen outer o INHERIT
-      seen o BINDING-VAR @ FIND-VAR {: k:n :}
-      k 0< if o seen COPY-BINDING
-      else plan seen k VEC:AT o false MERGE then
-   loop plan seen outer NEW-LAYER ;
+   {: plan scope:^ :} plan scope plan PLAN-OUTER @ NEW-LAYER ;
 
 \ Whether the datatypes are iri and other alone.
 : ONLY$? ( ^VEC:vector<datatype> str str -- bool )
@@ -4063,7 +4054,7 @@ STRUCTURE fixes DERIVE addr
 : NATIVE-VAR ( ^plan n -- ^binding )
    {: plan e:n :}
    plan TREE e NODE-K N-VAR <> if NULL-PTR exit then
-   plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+   plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
@@ -5881,7 +5872,7 @@ STRUCTURE fixes DERIVE addr
 : OUTER-ALWAYS ( ^plan n -- ^binding )
    {: plan node:n :}
    plan TREE node VARIABLE? 0= if NULL-PTR exit then
-   plan PLAN-OUTER @ plan node VAR LOOKUP {: b:^ :}
+   plan plan PLAN-OUTER @ plan node VAR LOOKUP {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-ALWAYS @ if b else NULL-PTR then ;
 
@@ -6283,7 +6274,7 @@ STRUCTURE fixes DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
-   plan var LIVE? plan PLAN-OUTER @ var LOOKUP NULL-PTR <> or
+   plan var LIVE? plan plan PLAN-OUTER @ var LOOKUP NULL-PTR <> or
    {: kept:bool :}
    kept if plan r DROP-DEAD then
    work mark ARENA:CUT

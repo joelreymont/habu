@@ -37,7 +37,7 @@ private
    plan TREE node VARIABLE? 0= if
       plan plan PLAN-OUT @ node +TERM-ARG exit
    then
-   plan PLAN-SCOPE @ plan node VAR LOOKUP {: b:^ :}
+   plan plan PLAN-SCOPE @ plan node VAR LOOKUP {: b:^ :}
    b NULL-PTR = if plan s" NULL::jsonb" SQL+ exit then
    plan plan PLAN-OUT @ b +TERM ;
 
@@ -170,7 +170,7 @@ private
 : BOUND+ ( ^plan n -- )
    {: plan call:n :}
    plan plan TREE call 0 ARGUMENT@ VAR {: var:n :}
-   plan PLAN-SCOPE @ var LOOKUP {: b:^ :}
+   plan plan PLAN-SCOPE @ var LOOKUP {: b:^ :}
    b NULL-PTR = if plan s" false" SQL+ exit then
    plan s" (" SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL)" SQL+ ;
