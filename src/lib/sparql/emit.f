@@ -1593,11 +1593,11 @@ defer EXISTS-SQL ( ^plan n -- )
    loop ;
 
 \ The occurrences joined into one binding per variable, their conditions
-\ to where.
-: JOINS ( ^plan ^VEC:vector<binding> ^clause
+\ to where, with room for n more.
+: JOINS ( ^plan ^VEC:vector<binding> ^clause n
       -- ^VEC:vector<binding> )
-   {: plan list:^ where:^ :}
-   plan list VEC:COUNT NEW-BINDINGS {: scope:^ :}
+   {: plan list:^ where:^ more:n :}
+   plan list VEC:COUNT more + NEW-BINDINGS {: scope:^ :}
    plan scope list where false MEET-ALL scope ;
 
 \ The triple's subject, predicate or object.
@@ -3496,10 +3496,10 @@ STRUCTURE fixes DERIVE addr
    from src SOURCE-ROWS @ s" u" +FROM plan src where +ROWS-OK ;
 
 \ One branch of a union: the triple over the records, of one description
-\ source, as r, a relation of its own; for a rows union it reads the
-\ source's `rows`.
-: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool -- )
-   {: plan triple:n recs:^ r:^ rows:bool :}
+\ source, as r, a relation of its own, its bindings with room for n more;
+\ for a rows union it reads the source's `rows`.
+: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n -- )
+   {: plan triple:n recs:^ r:^ rows:bool more:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
@@ -3507,7 +3507,7 @@ STRUCTURE fixes DERIVE addr
    else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
    plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
-   from where plan occs where JOINS r INIT-RELATION
+   from where plan occs where more JOINS r INIT-RELATION
    work mark ARENA:CUT ;
 
 \ Record k alone.
@@ -4192,13 +4192,17 @@ STRUCTURE fixes DERIVE addr
 
 \ Branch b over the records of description source origin, of a rows union
 \ where rows holds; what it reads in the work arena is cut back once b is
-\ built.
+\ built. Its bindings are made with room for the folded unions' occurrences,
+\ so +JOINED never grows them.
 : ORIGIN-BRANCH ( ^plan ^item n ^relation bool -- )
    {: plan it:^ origin:n b:^ rows:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it origin LIVE-OF {: recs:^ :}
-   plan it ITEM-NODE @ recs b rows SOURCE-BRANCH
+   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
+      {: x:^ :} plan x ITEM-NODE @ 1 OCCURRENCES + x ITEM-JOINED @
+   repeat drop {: more:n :}
+   plan it ITEM-NODE @ recs b rows more SOURCE-BRANCH
    plan it origin b +JOINED
    work mark ARENA:CUT ;
 
@@ -7015,7 +7019,7 @@ STRUCTURE term-list DERIVE addr
    {: plan l:^ down:n up:n out:^ :}
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
    plan AL [type] relation ALLOC:NEW {: r:^ :}
-   plan triple plan l TERM-LIST-REC @ RECORD r false SOURCE-BRANCH
+   plan triple plan l TERM-LIST-REC @ RECORD r false 0 SOURCE-BRANCH
    out s" EXISTS (SELECT 1" +TEXT plan out r +FROM-WHERE out s" )" +TEXT ;
 
 \ r becomes the list's node CTE branch `FROM (VALUES (t1),...) AS c(k)
@@ -7044,10 +7048,10 @@ STRUCTURE term-list DERIVE addr
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
       plan i 0 GENERIC NODE-READ? if
-         plan down plan i RECORD branches VEC:PUSH false SOURCE-BRANCH
+         plan down plan i RECORD branches VEC:PUSH false 0 SOURCE-BRANCH
       then
       plan i 2 GENERIC NODE-READ? if
-         plan up plan i RECORD branches VEC:PUSH false SOURCE-BRANCH
+         plan up plan i RECORD branches VEC:PUSH false 0 SOURCE-BRANCH
       then
    loop
    branches VEC:COUNT 0 ?do plan kept branches i VEC:AT KEEP-READ loop
@@ -7094,7 +7098,7 @@ STRUCTURE term-list DERIVE addr
 : +EXISTS ( ^plan n n n ^binding ^rel -- )
    {: plan triple:n rec:n var:n k:^ out:^ :}
    plan AL [type] relation ALLOC:NEW {: r:^ :}
-   plan triple plan rec RECORD r false SOURCE-BRANCH
+   plan triple plan rec RECORD r false 0 SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
