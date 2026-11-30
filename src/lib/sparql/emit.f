@@ -450,7 +450,7 @@ STRUCTURE item DERIVE addr
    FIELD table ^rel  \ NULL-PTR for a VALUES that only narrows
    FIELD columns ^VEC:vector<binding>
    FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
-   FIELD choices ^VEC:vector<choice>
+   FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
    FIELD union bool  \ whether UNION? holds of it once pruned
    \ A union's, an OPTIONAL's when its group's solutions are a union's,
@@ -4193,16 +4193,9 @@ STRUCTURE fixes DERIVE addr
       x ITEM-JOINED @
    repeat drop ;
 
-\ Branch b over recs, one description source's records, of a rows union where
-\ rows holds, its bindings with room for more, the occurrences +JOINED adds.
-: ORIGIN-BRANCH ( ^plan ^item ^VEC:vector<n> ^relation bool n -- )
-   {: plan it:^ recs:^ b:^ rows:bool more:n :}
-   plan it ITEM-NODE @ recs b rows more SOURCE-BRANCH
-   plan it plan recs 0 VEC:AT @ SOURCE@ b +JOINED ;
-
-\ The records of the item's live choices, ascending, in the work arena; a
-\ description source's records are contiguous, so each is one run.
-: LIVE-SORTED ( ^plan ^item -- ^VEC:vector<n> )
+\ The records of the item's live choices, in the work arena; a description
+\ source's records are contiguous, so each is one run.
+: LIVE-RECORDS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: recs:^ :}
@@ -4210,9 +4203,7 @@ STRUCTURE fixes DERIVE addr
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if c CHOICE-SOURCE @ recs VEC:PUSH ! then
-   loop
-   recs VEC:COUNT 1 > if recs 0 VEC:AT recs VEC:COUNT [: < ;] SORT:SORT! then
-   recs ;
+   loop recs ;
 
 \ The end of the run of recs from k read from one description source.
 : RUN-STOP ( ^plan ^VEC:vector<n> n -- n )
@@ -4222,25 +4213,22 @@ STRUCTURE fixes DERIVE addr
       plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ o <> if i unloop exit then
    loop recs VEC:COUNT ;
 
-: RUN-COUNT ( ^plan ^VEC:vector<n> -- n )
-   {: plan recs:^ :}
-   0 0 begin dup recs VEC:COUNT < while
-      {: n:n k:n :} n 1+ plan recs k RUN-STOP
-   repeat drop ;
-
 \ Records from..to of recs, in the work arena.
 : RUN-COPY ( ^plan ^VEC:vector<n> n n -- ^VEC:vector<n> )
    {: plan recs:^ from:n to:n :}
    plan WORK-AL to from - [type] n VEC:NEW {: run:^ :}
    to from ?do recs i VEC:AT @ run i from - VEC:AT ! loop run ;
 
-\ Branch b over the run of recs from k, in a work arena mark; answers its stop.
+\ Branch b over the run of recs from k, of a rows union where rows holds, its
+\ bindings with room for more, the occurrences +JOINED adds; answers its stop.
 : RUN-BRANCH ( n ^plan ^item ^VEC:vector<n> ^relation bool n -- n )
    {: k:n plan it:^ recs:^ b:^ rows:bool more:n :}
    plan recs k RUN-STOP {: stop:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan it plan recs k stop RUN-COPY b rows more ORIGIN-BRANCH
+   plan recs k stop RUN-COPY {: run:^ :}
+   plan it ITEM-NODE @ run b rows more SOURCE-BRANCH
+   plan it plan run 0 VEC:AT @ SOURCE@ b +JOINED
    work mark ARENA:CUT stop ;
 
 \ Sets the item's branches, in ts unless NULL-PTR, of a rows union where
@@ -4254,9 +4242,9 @@ STRUCTURE fixes DERIVE addr
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan it LIVE-SORTED {: recs:^ :}
+   plan it LIVE-RECORDS {: recs:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
-   branches plan recs RUN-COUNT VEC:RESERVE
+   branches plan it ORIGIN-COUNT VEC:RESERVE
    plan tx [:
       0 begin dup recs VEC:COUNT < while
          dup 0<> if joined 1+ 0 ?do plan +READ loop then
@@ -7597,9 +7585,9 @@ STRUCTURE term-list DERIVE addr
 \ SUBJECT<, in the work arena; NULL-PTR when they cannot read one row each.
 : ROW-HEADS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
-   plan it LIVE-SORTED {: recs:^ :}
+   plan it LIVE-RECORDS {: recs:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: hs:^ :}
-   hs plan recs RUN-COUNT VEC:RESERVE
+   hs plan it ORIGIN-COUNT VEC:RESERVE
    0 begin dup recs VEC:COUNT < while
       {: k:n :}
       plan recs k RUN-STOP {: stop:n :}
