@@ -44,6 +44,8 @@
 require src/core/exit-status.f
 require src/lib/le.f
 require src/lib/sort.f
+require src/lib/vector.f
+require src/lib/os-memory.f
 require src/habu/layout.f
 require src/habu/address-cells.f
 require src/habu/intern.f
@@ -84,6 +86,7 @@ variable STORED-START                \ the stored region's image offset
 variable STORED-END                  \ the offset past its last laid byte
 variable EXT-I                       \ BY-EXT's next row to lay
 variable BODY-I                      \ STR-AT's next body to lay
+variable RUN-I                       \ the first SPACE-RUNS run a forward walk has not passed
 
 : HEADER-UNIT ( -- n ) BUILT-EXTS-N @ ;
 : REST-UNIT ( -- n ) BUILT-EXTS-N @ 1 + ;
@@ -273,12 +276,18 @@ variable BODY-I                      \ STR-AT's next body to lay
 
 : SEG ( n n -- ^n ) swap SEG-CELLS * + SEGS ;
 
-\ Whether the build's len bytes at build address start hold a nonzero byte.
-: NONZERO? ( n n -- bool )
-   {: start:n len:n :}
-   start BASE @ - SPACE-BYTES {: p:^u8 :}
-   len 0 ?do p i + c@ 0<> if true unloop exit then loop
-   false ;
+\ After the last store into the space before a walk of its runs.
+: TAKE-RUNS ( -- )
+   SPACE-RUNS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   0 SPACE-BYTES  SPACE-END BASE @ -  v OS-MEMORY:TOUCHED+
+   0 RUN-I ! ;
+
+\ Run k's part of the offsets [from, to).
+: CLIP ( n n n -- n n )
+   {: k:n from:n to:n :}
+   SPACE-RUNS @ k RUN@ {: a:n b:n :}
+   a from max  b to min ;
 
 \ The len bytes at build address start as the next segment, laid later.
 : SEG+ ( n n -- )
@@ -287,7 +296,7 @@ variable BODY-I                      \ STR-AT's next body to lay
    SEG-N @ {: s:n :}
    s 1 + SEG-CELLS * SEGS-RESERVE
    start s 0 SEG !  len s 1 SEG !  0 s 2 SEG !
-   start len NONZERO? if 1 else 0 then  s 3 SEG !
+   start len  SPACE-RUNS @ RUN-I BASE @  ZEROS? if 0 else 1 then  s 3 SEG !
    1 SEG-N +! ;
 
 \ BUILT-EXTS row b, laid when live.
@@ -346,7 +355,7 @@ variable BODY-I                      \ STR-AT's next body to lay
 \ The segments from OPEN-DP in data order: the live extents, the bodies LAID?
 \ keeps and, when the rest unit is live, each span no piece holds.
 : LAY-UNITS ( -- )
-   SORT-EXTS  SORT-PIECES
+   TAKE-RUNS  SORT-EXTS  SORT-PIECES
    0 SEG-N !  0 EXT-I !  0 BODY-I !
    REST-UNIT UNIT-LIVE? {: rest:bool :}
    OPEN-DP @
@@ -537,24 +546,34 @@ variable BODY-I                      \ STR-AT's next body to lay
 : COPY-N ( -- n ) DATA-IMAGE-LEN CELL 1- + CELL / ;
 : COPY-AT ( n -- ^u8 ) 0 COPY-CELLS BYTE-VIEW swap + ;
 
-: COPY-SPACE ( -- )
-   SPACE-DATA {: s:str :}
-   s STR:DATA 0 COPY-AT s STR:LEN BYTE-COPY ;
+\ The space's bytes [lo, hi) at the image offset at plus their distance
+\ past from.
+: COPY-PART ( n n n n -- )
+   {: from:n at:n lo:n hi:n :}
+   lo SPACE-BYTES  lo from - at + COPY-AT  hi lo - BYTE-COPY ;
 
-\ The space's u bytes from offset from at image offset at.
+\ The space's u bytes from offset from at image offset at, their touched
+\ runs only; the copy reads zero elsewhere.
 : COPY-BYTES-AT ( n n n -- )
    {: from:n at:n u:n :}
-   from SPACE-BYTES  at COPY-AT  u BYTE-COPY ;
+   from u + {: to:n :}
+   SPACE-RUNS @ {: v:^ :}
+   v RUNS-N  v RUN-I from RUN-PAST ?do
+      v i RUN@ drop to >= if unloop exit then
+      from at  i from to CLIP  COPY-PART
+   loop ;
+
+: COPY-SPACE ( -- )
+   0 0  SPACE-DATA STR:LEN  COPY-BYTES-AT ;
 
 \ The header and each segment.
 : COPY-LAID ( -- )
    0 0  OPEN-DP @ BASE @ -  COPY-BYTES-AT
    SEG-N @ 0 ?do  i 0 SEG @ BASE @ -  i 2 SEG @  i 1 SEG @  COPY-BYTES-AT  loop ;
 
+\ A fresh COPY-CELLS reads zero.
 : FILL-COPY ( -- )
-   COPY-N {: n:n :}
-   n COPY-CELLS-RESERVE
-   n 0 ?do 0 i COPY-CELLS ! loop
+   COPY-CELLS-RELEASE  COPY-N COPY-CELLS-RESERVE  TAKE-RUNS
    ENGINE? @ if COPY-SPACE exit then
    COPY-LAID ;
 

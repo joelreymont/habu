@@ -68,7 +68,9 @@ package FILE-OBJECTS-TEST
 44 constant AIO-OBJ                      \ src/lib/aio.f's, which kept-aio.f requires
 45 constant MOVED-CALL                   \ the moved sequence's four.f's +3 part's, which calls W,
 46 constant MOVED-LAST                   \ and its last part's
-47 constant TAILS                        \ TAIL$'s tails
+47 constant ZERO-EXTENT                  \ zero-extent.f's, a 1 MiB buffer nothing writes,
+48 constant ZERO-EXTENT-MAIN             \ and zero-extent-main.f's
+49 constant TAILS                        \ TAIL$'s tails
 54 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -265,6 +267,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i AIO-OBJ = if s" /src/lib/aio.f.hfo" exit then
    i MOVED-CALL = if s" /moved/four.f+3.hfo" exit then
    i MOVED-LAST = if s" /moved/four.f+5.hfo" exit then
+   i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent.f.hfo" exit then
+   i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -967,6 +971,26 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    ZERO-RUN
    s" ZR" WHICH!  s" test/fixtures/file-objects/zero-main.f" REPL-BUILD 0= if exit then
    ZERO-RUN ;
+
+\ zero-extent-main.f's program, run in its own process: the boundary under test is the written file.
+: EXTENT-RUN ( CMD:command -- CMD:command )
+   CMD:RESET
+   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   rc 0<> if rc SHOW then
+   s" the program prints the stored 7 and the untouched 0" LABEL  CMD:OUT$ s\" 7\n0\n" T$= ;
+
+\ Guards an extent that stores no bytes: zero-extent.f's object holds none of its buffer's, and X2
+\ links both files, the 7 in zero-extent-main.f's buffer copied from its object.
+: EXTENT-CASE ( CMD:command -- CMD:command )
+   s" X" WHICH!  s" test/fixtures/file-objects/zero-extent-main.f" FIXTURE-BUILD 0= if exit then
+   EXTENT-RUN
+   ZERO-EXTENT KEEP  ZERO-EXTENT-MAIN KEEP
+   ZERO-EXTENT KEPT-SIZE @ {: zu:n :}
+   s" zero-extent.f's object is under 64 KiB" LABEL  zu 0 >  zu 65536 <  and TTRUE
+   s" X2" WHICH!  s" test/fixtures/file-objects/zero-extent-main.f" FIXTURE-BUILD 0= if exit then
+   s" the build links zero-extent.f" ZERO-EXTENT LINKED
+   s" the build links zero-extent-main.f" ZERO-EXTENT-MAIN LINKED
+   EXTENT-RUN ;
 
 \ Guards a linked file's top-level cache: P2 links path-main.f after M2, and its program reports its own path.
 : PATH-CASE ( CMD:command -- CMD:command )
@@ -2703,7 +2727,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE PATH-CASE STALE-CASE HIDDEN-CASE
+   [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE PATH-CASE STALE-CASE HIDDEN-CASE
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE EXPORT-CASE

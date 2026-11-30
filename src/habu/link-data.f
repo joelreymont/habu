@@ -25,6 +25,7 @@ require src/lib/error.f
 require src/lib/le.f
 require src/lib/sort.f
 require src/lib/fs-mutate.f
+require src/lib/vector.f
 require src/habu/layout.f
 require src/habu/boot-cells.f
 require src/habu/wl.f
@@ -403,10 +404,43 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 : SET? ( n -- bool ) COPY-CELLS @ 0<> ;
 
-\ The first non-zero cell at or after cell i and before end, or end.
-: NEXT-SET ( n n -- n )
+\ The first COPY-RUNS run NEXT-SET may still need: the cells asked of it ascend within a
+\ pass, which starts it at 0.
+variable COPY-RUN-AT
+
+\ After the last store into the copy: each run's from rounded down to a cell,
+\ its to rounded up.
+: TOUCH-RUNS ( -- )
+   COPY-RUNS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   0 COPY-AT  COPY-N CELL *  v CELL-RUNS+
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: at:^ :}
+      at @ CELL /  at !
+   loop ;
+
+\ The first non-zero cell at or after cell i and before end, or end, reading
+\ each cell.
+: SCAN ( n n -- n )
    {: end:n :}
    begin dup end < if dup SET? 0= else false then while 1+ repeat ;
+
+\ COPY-RUN-AT's run's end, no later than end.
+: TOUCHED-END ( n -- n ) COPY-RUNS @ COPY-RUN-AT @ RUN@ nip min ;
+
+\ The first non-zero cell at or after cell i and before end, or end; i itself
+\ when it is not before end.
+: NEXT-SET ( n n -- n )
+   {: end:n :}
+   dup end >= if exit then
+   COPY-RUNS @ {: v:^ :}
+   begin
+      dup end < if dup v COPY-RUN-AT rot RUN-PAST v RUNS-N < else false then
+   while
+      v COPY-RUN-AT @ RUN@ drop max  end TOUCHED-END  SCAN
+      dup end TOUCHED-END < if exit then
+   repeat
+   drop end ;
 
 \ The cell after the run whose first cell is i, no later than end. A run's
 \ header costs two cells, so a gap of one or two zero cells stays inside it
@@ -426,6 +460,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 \ not written.
 : RUNS, ( n n [ n -- ] -- )
    {: from:n to:n emit :}
+   0 COPY-RUN-AT !
    from to NEXT-SET
    begin dup to < while
       dup to RUN-END  2dup emit RUN,  nip  to NEXT-SET
@@ -442,7 +477,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 : PAGE-SET? ( n -- bool )
    PAGE-CELLS * {: first:n :}
    first PAGE-CELLS + COPY-N min {: end:n :}
-   end first ?do i SET? if true unloop exit then loop false ;
+   first end NEXT-SET end < ;
 
 \ The page holding the first non-zero cell at or after cell i, or PAGES.
 : NEXT-PAGE ( n -- n )
@@ -472,7 +507,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 \ PAGE-BYTES, each a maximal run of pages holding a non-zero cell; the pages
 \ go to CARRIER, and a page of zero cells is not carried.
 : PAGE-RUNS, ( -- )
-   0 CARRIER-N !
+   0 CARRIER-N !  0 COPY-RUN-AT !
    0 NEXT-PAGE
    begin dup PAGES < while
       dup PAGE-RUN-END tuck PAGE-RUN,  PAGE-CELLS * NEXT-PAGE
@@ -545,6 +580,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    ['] COPY-ROW EACH-KEPT
    HEADER-CELLS
    ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
+   TOUCH-RUNS
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
       elf OF CARRIER-RUNS, ENDOF

@@ -11,6 +11,7 @@ require src/lib/fs-mutate.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/le.f
+require src/lib/os-memory.f
 require src/lib/sort.f
 require src/lib/build-out.f
 require src/lib/fmt.f
@@ -292,9 +293,9 @@ variable OWNED-N
 DYNAMIC-BUFFER OWNED-TEXT u8
 variable OWNED-TEXT-N
 
-\ As a file's compile starts (COPY-BELOW): the space's cells BELOW, the records
-\ [FIRST-REC - 1, FILE-REC), and NSHADOW:PATCHES.
-TYPED-VARIABLE OLD-SPACE ^VEC:vector<u8>
+\ As a file's compile starts (COPY-BELOW): the space's touched cells BELOW at their offsets from BASE, in a fresh
+\ mapping where any other cell reads zero as in the space; the records [FIRST-REC - 1, FILE-REC), and NSHADOW:PATCHES.
+DYNAMIC-BUFFER OLD-SPACE u8
 TYPED-VARIABLE OLD-RECS ^VEC:vector<u8>
 variable OLD-PATCHES
 DYNAMIC-BUFFER STORED n              \ the stores' cells as distances from NULL-PTR (FIND-STORES)
@@ -309,6 +310,10 @@ DYNAMIC-BUFFER ORDER n               \ EXTENTS!'s sorts: anchor numbers, then st
 12 constant EXT-CELLS
 DYNAMIC-BUFFER EXTS n
 variable EXTS-N
+\ Touched runs as from/to pairs, refilled by each reader: the running piece's from FILE-DP (DATA+), or a
+\ range's from its start (RANGE-RUNS); and the first one ZEROS? has not passed in DATA+.
+TYPED-VARIABLE TOUCHED ^VEC:vector<n>
+variable TOUCHED-AT
 DYNAMIC-BUFFER PICKED n              \ the piece's cell rows in the space's order, each then its extent (GROUP-ROWS)
 DYNAMIC-BUFFER EXT-ROWS n            \ the same rows grouped by extent
 DYNAMIC-BUFFER LAST-HELD n           \ a file's record r's last held facts entry, -1 for none (FACTS+)
@@ -363,6 +368,10 @@ DYNAMIC-BUFFER RAN-BY n
 DYNAMIC-BUFFER RETIRED n             \ the piece's retired records (RETIRED!): index, then wordlist cell
 variable RETIRED-N                   \ its records
 DYNAMIC-BUFFER COPY-CELLS n          \ the image copy WRITE patches (link-copy.f), zero-padded cells
+\ The space's touched host pages up to its DP, from and to offset pairs from BASE, ascending.
+TYPED-VARIABLE SPACE-RUNS ^VEC:vector<n> SCRATCH-ONLY
+\ The copy's touched host pages as cell runs, pairs [from, to) of cell indices, ascending.
+TYPED-VARIABLE COPY-RUNS ^VEC:vector<n> SCRATCH-ONLY
 DYNAMIC-BUFFER CARRIER u8            \ an ELF image's carrier's bytes (link-data.f)
 variable CARRIER-N
 DYNAMIC-BUFFER LISTED n              \ the DATA list's offsets, sorted before WRITE lays them (link-data.f)
@@ -531,14 +540,16 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    ENTRY-OFFS-RELEASE  GRANTS-RELEASE  EM-OFFS-RELEASE
    FILE-ROWS-RELEASE
    ALIASES-RELEASE
-   BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE BYTES-DELETE
+   BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE-RELEASE
    LATE BYTES-DELETE  PRIOR BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
    ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE  PART-TEXTS BYTES-DELETE
    CALL-RECS BYTES-DELETE  CALLS BYTES-DELETE  CALLED-BY-RELEASE  ACT-IDS-RELEASE
    PENDING-PATHS BYTES-DELETE  REACHED BYTES-DELETE  RAN-RECS BYTES-DELETE
    SPELLS BYTES-DELETE  NAMED-RECS BYTES-DELETE  NAMED-ROWS BYTES-DELETE  PIECES BYTES-DELETE  REQUESTS BYTES-DELETE  WORD-RECS BYTES-DELETE  WORD-ROWS BYTES-DELETE  USED-EXTS BYTES-DELETE  REFS BYTES-DELETE
    BUILT BYTES-DELETE  LOADS BYTES-DELETE  LOADERS BYTES-DELETE  RUN-SUMS-RELEASE  HIT-STAMPS-RELEASE  HITS-RELEASE  OPENED-RELEASE
-   OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE ;
+   OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE
+   TOUCHED @ VEC:DELETE  NULL-PTR TOUCHED !
+   SPACE-RUNS @ VEC:DELETE  NULL-PTR SPACE-RUNS !  COPY-RUNS @ VEC:DELETE  NULL-PTR COPY-RUNS ! ;
 
 : INIT-BUFFERS ( -- )
    LOADERS BYTES-NEW
@@ -573,8 +584,10 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    KEY-PATHS BYTES-NEW
    OBJ-PATHS BYTES-NEW
    OBJ-NAME BYTES-NEW
-   OLD-SPACE BYTES-NEW
    OLD-RECS BYTES-NEW
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW TOUCHED !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW SPACE-RUNS !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW COPY-RUNS !
    0 HSTORES-N !  0 STORERS-N !  0 STORED-N !  0 ALIASES-N !  0 GRANTS-N !
    0 EDGES-N !  0 BUILT-EXTS-N !
    1024 NAMES-CLEAR  1024 RUN-CLEAR  FIRST-REC @ INDEXED !  0 IDENTIFIED !  0 OWN-SERIAL !  FIRST-REC @ REC-ROW-N !
@@ -2262,6 +2275,61 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
    loop ;
 
 
+: CELL-DOWN ( n -- n ) CELL / cells ;
+
+: CELL-UP ( n -- n ) CELL 1 - + CELL-DOWN ;
+
+\ Run k of v: its `from` and `to`.
+: RUN@ ( ^VEC:vector<n> n -- n n )
+   {: v:^ k:n :}
+   v k 2 * VEC:AT @  v k 2 * 1 + VEC:AT @ ;
+
+: RUNS-N ( ^VEC:vector<n> -- n ) VEC:COUNT 2 / ;
+
+\ The first run of v from the cursor on that ends past offset x; the cursor
+\ moves there. Offsets asked within a pass ascend, so it only moves forward.
+: RUN-PAST ( ^VEC:vector<n> ^n n -- n )
+   {: v:^ cur:^n x:n :}
+   begin
+      cur @ v RUNS-N < if v cur @ RUN@ nip x <= else false then
+   while 1 cur +! repeat
+   cur @ ;
+
+\ Whether the u bytes at address p hold a non-zero byte.
+: NONZERO-BYTE? ( ^u8 n -- bool )
+   {: p:^u8 u:n :}
+   u 0 ?do p i + c@ 0<> if true unloop exit then loop
+   false ;
+
+\ Whether the u bytes at distance at hold no non-zero byte, v's runs being offsets from distance base; at ascends
+\ across the calls that share cur.
+: ZEROS? ( n n ^VEC:vector<n> ^n n -- bool )
+   {: at:n u:n v:^ cur:^n base:n :}
+   at base - {: lo:n :}
+   lo u + {: hi:n :}
+   v RUNS-N  v cur lo RUN-PAST ?do
+      v i RUN@ {: from:n to:n :}
+      from hi >= if true unloop exit then
+      from lo max {: a:n :}
+      NULL-PTR BYTE-VIEW base + a +  to hi min a -  NONZERO-BYTE?
+      if false unloop exit then
+   loop
+   true ;
+
+\ Zeroes extent e's address cells in the u bytes PIECES ends with, laid from distance at.
+: CLEAR-CELLS ( n n n -- )
+   {: e:n at:n u:n :}
+   PIECES @ BYTES$ {: buf:str :}
+   buf STR:DATA buf STR:LEN + u - {: bytes:^ :}
+   e 7 EXT @  e 8 EXT @ {: first:n k:n :}
+   k 0 ?do  0  bytes  first i + EXT-ROWS @ ROW-AT at - +  LE:U64!  loop ;
+
+\ The bytes extent e stores (DATA+): none when it is no string and holds no non-zero byte.
+: STORED-LEN ( n n n -- n )
+   {: e:n at:n u:n :}
+   e 1 EXT @ 2 = if u exit then
+   at u  TOUCHED @ TOUCHED-AT FILE-DP @  ZEROS? if 0 else u then ;
+
 \ Extent e onto PIECES (DATA+), its span and the highest FILES row its rows name into EXTS, and
 \ its rows' references as the EXT-EDGES of its build-table row to be, BUILT-EXTS-N plus e.
 : EXTENT+ ( n -- )
@@ -2269,12 +2337,12 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
    PIECES @ BYTES$ STR:LEN {: from:n :}
    e 0 EXT @ {: at:n :}
    e EXT-END at - {: u:n :}
+   e at u STORED-LEN {: stored:n :}
    e 1 EXT @ PIECES @ U64+  e 2 EXT @ PIECES @ U64+  e 3 EXT @ PIECES @ U64+  u PIECES @ U64+
-   NULL-PTR BYTE-VIEW at +  u >str  PIECES @ VEC:APPEND
-   PIECES @ BYTES$ {: buf:str :}
-   buf STR:DATA buf STR:LEN + u - {: bytes:^ :}
+   stored PIECES @ U64+
+   NULL-PTR BYTE-VIEW at +  stored >str  PIECES @ VEC:APPEND
+   stored 0<> if e at u CLEAR-CELLS then
    e 7 EXT @  e 8 EXT @ {: first:n k:n :}
-   k 0 ?do  0  bytes  first i + EXT-ROWS @ ROW-AT at - +  LE:U64!  loop
    k PIECES @ U64+
    0 TOP-ROW !
    EDGES-N @ {: start:n :}
@@ -2290,7 +2358,8 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \   X                      the extents (EXTENTS!)
 \   X starts               each extent's offset from FILE-DP, ascending, the first 0
 \   per extent             kind, sum, count, length: the distance to the next start, the last's to D
-\                          length raw bytes, each address cell's 8 bytes written as 0
+\                          stored: 0 when the extent is no string and holds no non-zero byte, else length
+\                          stored raw bytes, each address cell's 8 bytes written as 0
 \                          K, then K cell rows: offset from the extent's start, kind (ROW-KIND),
 \                          reference (CELL-REF+); in the order of the space's address-cell rows
 \                          (GROUP-ROWS); a kind-2 extent's first 8 bytes are its string's length
@@ -2310,6 +2379,8 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \ so an extent that only moved keeps its span's bytes.
 : DATA+ ( -- )
    GROUP-ROWS
+   TOUCHED @ 0 VEC:RESIZE  0 TOUCHED-AT !
+   NULL-PTR BYTE-VIEW FILE-DP @ +  FILE-END @ FILE-DP @ -  TOUCHED @ OS-MEMORY:TOUCHED+
    FILE-END @ FILE-DP @ - PIECES @ U64+
    EXTS-N @ PIECES @ U64+
    EXTS-N @ 0 ?do  i 0 EXT @ FILE-DP @ - PIECES @ U64+  loop
@@ -2342,16 +2413,43 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 : COPY-REC ( n -- ) XREF-REC BYTE-VIEW DREC >str OLD-RECS @ VEC:APPEND ;
 
 
+\ Appends the runs of the n bytes at the address touched now, each widened to
+\ whole cells counted from the address and cut to the bytes' whole cells.
+: CELL-RUNS+ ( ^u8 n ^VEC:vector<n> -- )
+   {: at:^ len:n v:^ :}
+   v VEC:COUNT {: k:n :}
+   at len v OS-MEMORY:TOUCHED+
+   len CELL-DOWN {: lim:n :}
+   v VEC:COUNT k ?do
+      v i VEC:AT @ CELL-DOWN {: a:n :}
+      a  v i VEC:AT !
+      v i 1 + VEC:AT @ CELL-UP lim min a max  v i 1 + VEC:AT !
+   2 +loop ;
+
+\ TOUCHED, emptied, then given the runs of the space's [from, to) touched
+\ now, as offsets from from (CELL-RUNS+).
+: RANGE-RUNS ( n n -- ^VEC:vector<n> )
+   {: from:n to:n :}
+   TOUCHED @ {: v:^ :}
+   v 0 VEC:RESIZE
+   from SPACE-BYTES  to from -  v CELL-RUNS+
+   v ;
+
+\ The touched cells of [from, to) into OLD-SPACE at their offsets.
 : COPY-RANGE ( n n -- )
    {: from:n to:n :}
-   from SPACE-BYTES  to from - >str  OLD-SPACE @ VEC:APPEND ;
+   from to RANGE-RUNS {: v:^ :}
+   v RUNS-N 0 ?do
+      v i RUN@ {: a:n b:n :}
+      from a + SPACE-BYTES  from a + OLD-SPACE  b a -  BYTE-COPY
+   loop ;
 
 
 \ What the file's compile may change below its own data that no mark shows, as it starts, and
 \ no routed store's mark.
 : COPY-BELOW ( -- )
-   OLD-SPACE @ 0 VEC:RESIZE  OLD-RECS @ 0 VEC:RESIZE  CLEAR-MARKS
-   BELOW COPY-RANGE
+   OLD-SPACE-RELEASE  OLD-RECS @ 0 VEC:RESIZE  CLEAR-MARKS
+   BELOW dup OLD-SPACE-RESERVE  COPY-RANGE
    FILE-REC @ FIRST-REC @ 1 - ?do i COPY-REC loop
    NSHADOW:PATCHES OLD-PATCHES !
    CELL-ROWS nip FILE-CELLS ! ;
@@ -2463,16 +2561,29 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 : SCRATCH-CELL? ( n -- bool ) ROW-OF if SCRATCH-ROW? else drop false then ;
 
 
-\ Each cell of [from, to) that differs from its copy in OLD-SPACE, which starts at from, into
-\ STORED, other than a scratch cell.
+\ The cell at offset o from BASE into STORED, other than a scratch cell.
+: CELL-CHANGED ( n -- )
+   BASE @ + dup SCRATCH-CELL? if drop else STORED+ then ;
+
+\ Each cell of the n bytes at offset o that differs from the copy at the
+\ address.
+: DIFF-COPY ( n n ^u8 -- )
+   {: o:n len:n old:^ :}
+   o SPACE-BYTES {: now:^ :}
+   len CELL / 0 ?do
+      old i cells + CELL-VIEW @  now i cells + CELL-VIEW @  <> if
+         o i cells + CELL-CHANGED
+      then
+   loop ;
+
+\ Each cell of [from, to) touched now that differs from its copy in OLD-SPACE,
+\ at the same offset, into STORED, other than a scratch cell.
 : COMPARE-RANGE ( n n -- )
    {: from:n to:n :}
-   OLD-SPACE @ BYTES$ STR:DATA {: old:^ :}
-   from SPACE-BYTES {: now:^ :}
-   to from - CELL / 0 ?do
-      old i cells + CELL-VIEW @  now i cells + CELL-VIEW @  <> if
-         BASE @ from + i cells + dup SCRATCH-CELL? if drop else STORED+ then
-      then
+   from to RANGE-RUNS {: v:^ :}
+   v RUNS-N 0 ?do
+      v i RUN@ {: a:n b:n :}
+      from a +  b a -  from a + OLD-SPACE  DIFF-COPY
    loop ;
 
 
@@ -3442,10 +3553,10 @@ variable RD-AT
 \ Past an extent of DATA (DATA+), checking a string extent's text.
 : EXTENT-CK ( -- )
    RD-U64 {: kind:n :}
-   16 RD-SKIP
-   RD-U64 {: u:n :}
+   24 RD-SKIP
+   RD-U64 {: stored:n :}
    kind 2 = if RD-AT @ STRING-CK then
-   u RD-SKIP
+   stored RD-SKIP
    RD-U64 0 ?do 16 RD-SKIP SKIP-REF loop ;
 
 
@@ -4568,10 +4679,11 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
    x 8 * RD-SKIP
    x 0 ?do
       EXTS-AT @ 8 + i 8 * + OBJ@  FILE-DP @ + {: at:n :}
-      RD-U64 RD-U64 RD-U64 RD-U64 {: kind:n sum:n count:n u:n :}
+      RD-U64 24 RD-SKIP RD-U64 {: kind:n stored:n :}
       RD-AT @ {: bytes:n :}
-      u RD-SKIP
-      pass 0 = if  bytes OBJ-PTR  NULL-PTR BYTE-VIEW at +  u BYTE-COPY  then
+      stored RD-SKIP
+      \ An extent that stores none stays zero, as the space past DP is: DP only grows within a build.
+      pass 0 = if  bytes OBJ-PTR  NULL-PTR BYTE-VIEW at +  stored BYTE-COPY  then
       pass 2 =  kind 2 =  and if  at 8 + INTERN:ADOPT  then
       EDGES-N @ {: start:n :}
       RD-U64 0 ?do
