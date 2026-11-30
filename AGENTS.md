@@ -26,8 +26,6 @@ Application-specific policy and model workflows stay out of the language core.
 
 ## Changes
 
-- Be relentless in making the engine simple and efficient: it is the
-  foundation on which everything else rests.
 - Incremental builds ship in the release: a warm build never fails or differs
   where a cold build would not.
 - The installed tree is checked by being byte-identical to the candidate,
