@@ -18,8 +18,10 @@
 \ for FINISH's line, the holding request's start. outcome is `ok`, `tool error` (a schema
 \ rejection's included), `error <code>: <message>` for a JSON-RPC error (UNKNOWN-TOOL's
 \ included), `error <code>` alone for a body JSON-RPC does not read as a message, `held`
-\ for a call HOLD kept, `notified` for a notification, or `fault <code> <name>: <text>`,
-\ name and text when the code is declared, for a throw answered -32603. A tools/call with
+\ for a call HOLD kept, `notified` for a notification, or `fault <code> <name>: <text>`
+\ for a throw answered -32603, the message it was answered: text is the reason the throw
+\ stated, else the code's declared text; `<code>: <text>` with no declared name, the code
+\ alone with no text either. A tools/call with
 \ params.arguments then writes `req <id> arguments <arguments>` at debug, as sent, and a
 \ tool error and an unread body write `req <id> tool error: <text>` and
 \ `req <id> error <code>: <text>` there: all may hold what an info line must not. A text
@@ -1494,10 +1496,30 @@ CAST: HELD>N ( held -- n )
    SLOT REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
    TEXT$ TEXT-CUT+ ;
 
-\ The slot's outcome, given the message's fault or 0.
-: OUTCOME+ ( n -- )
-   {: code:n :}
-   code 0<> if s" fault " LOG:TEXT+  code LOG:CODE+ exit then
+\ The reason the throw stated, else the code's declared text.
+: STATED$ ( str n -- str )
+   {: why:str code:n :}
+   why STR:LEN 0<> if why exit then
+   code ERROR:TEXT$ ;
+
+\ The worker's -32603 message: `<code> <name>: <text>`, text STATED$;
+\ `<code>: <text>` with no declared name, the number alone with no text either.
+: FAULT$ ( str n -- str )
+   {: why:str code:n :}
+   SLOT FAULT-TEXTS WORKER-VEC {: v:^ :}
+   v 0 VEC:RESIZE  code FMT:INT$ v VEC:APPEND
+   code ERROR:NAME$ {: name:str :}
+   why code STATED$ {: text:str :}
+   name STR:LEN 0<> if s"  " v VEC:APPEND  name v VEC:APPEND then
+   name STR:LEN text STR:LEN or 0= if v VEC:BYTES exit then
+   s" : " v VEC:APPEND  text v VEC:APPEND
+   v VEC:BYTES ;
+
+\ The slot's outcome, given the reason the throw stated and the message's
+\ fault or 0.
+: OUTCOME+ ( str n -- )
+   {: why:str code:n :}
+   code 0<> if s" fault " LOG:TEXT+  why code FAULT$ TEXT-CUT+ exit then
    STAGE-SENT STAGE? if
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
    then
@@ -1546,27 +1568,28 @@ CAST: HELD>N ( held -- n )
    code 0= code READ-REJECTED? or if LOG:INFO exit then
    LOG:ERROR ;
 
-\ With LOG, the message's line under the id text, given its fault or 0.
-: MESSAGE-LOGGED ( str n -- )
-   {: id:str code:n :}
+\ With LOG, the message's line under the id text, given the reason the throw
+\ stated and its fault or 0.
+: MESSAGE-LOGGED ( str str n -- )
+   {: id:str why:str code:n :}
    LOGGING @ 0= if exit then
    code LEVEL s" mcp" LOG:LINE  id REQ+
-   CALL+  s"  -> " LOG:TEXT+  code OUTCOME+
+   CALL+  s"  -> " LOG:TEXT+  why code OUTCOME+
    SLOT START @ ELAPSED+
    LOG:;LINE
    id ARGUMENTS-LOGGED
    id code WHY-LOGGED ;
 
 \ With LOG, FINISH's line for the held row, under the id of the request
-\ that held it, given the quotation's throw or 0.
-: HELD-LOGGED ( n n -- )
-   {: idx:n code:n :}
+\ that held it, given the reason the quotation's throw stated and its code or 0.
+: HELD-LOGGED ( n str n -- )
+   {: idx:n why:str code:n :}
    LOGGING @ 0= if exit then
    idx KEEP-REQ BUF:SPAN$ BUF:BLEN>N >str {: id:str :}
    code LEVEL s" mcp" LOG:LINE  id REQ+
    s" tools/call " LOG:TEXT+
    idx KEEPS KEEP-TOOL @ TOOL-NAME @ LOG:TEXT+
-   s"  -> " LOG:TEXT+  code OUTCOME+
+   s"  -> " LOG:TEXT+  why code OUTCOME+
    idx KEEPS KEEP-START @ ELAPSED+
    LOG:;LINE
    id code WHY-LOGGED ;
@@ -1653,23 +1676,12 @@ CAST: HELD>N ( held -- n )
    STAGE-IDLE STAGE? code E-INPUT = and if 0 exit then
    code ;
 
-\ The worker's -32603 message: `<code> <name>: <text>`, the number alone when
-\ no name is declared.
-: FAULT$ ( n -- str )
-   {: code:n :}
-   SLOT FAULT-TEXTS WORKER-VEC {: v:^ :}
-   v 0 VEC:RESIZE  code FMT:INT$ v VEC:APPEND
-   code ERROR:NAME$ {: name:str :}
-   name STR:LEN 0= if v VEC:BYTES exit then
-   s"  " v VEC:APPEND  name v VEC:APPEND
-   s" : " v VEC:APPEND  code ERROR:TEXT$ v VEC:APPEND
-   v VEC:BYTES ;
-
-\ The -32603 reply to the code, status 500, in place of what ANSWER-W holds.
-: INTERNAL ( n -- )
-   {: code:n :}
+\ The -32603 reply to the code and the reason its throw stated, status 500,
+\ in place of what ANSWER-W holds.
+: INTERNAL ( str n -- )
+   {: why:str code:n :}
    SLOT ANSWER-W JSON:RESET drop
-   500 -32603 code FAULT$ BAD ;
+   500 -32603 why code FAULT$ BAD ;
 
 \ The response ANSWER-W holds once the quotation has written it, sent on the
 \ row's connection with the slot's status; a throw closes the connection.
@@ -1680,15 +1692,15 @@ CAST: HELD>N ( held -- n )
    idx KEEPS KEEP-CONN @ SLOT STATUS @ s" application/json"
    SLOT ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
 
-: KEPT-FAULT ( n n -- )
-   {: idx:n code:n :}
-   idx [: code INTERNAL VEC-REPLY ;] KEPT-SEND ;
+: KEPT-FAULT ( n str n -- )
+   {: idx:n why:str code:n :}
+   idx [: why code INTERNAL VEC-REPLY ;] KEPT-SEND ;
 
 \ A body's throw after HOLD: the -32603 response goes on the connection HOLD
 \ took, the stage stays at holding, and the row is freed.
-: HELD-FAULT ( n -- )
-   SLOT HOLDING @ {: code:n idx:n :}
-   [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
+: HELD-FAULT ( str n -- )
+   SLOT HOLDING @ {: why:str code:n idx:n :}
+   [: idx why code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
 
 \ A caught code and its text: E-INPUT before the reply began is -32602 with the
 \ text, a rejected body read throws on, any other is -32603 in any reply's place.
@@ -1697,8 +1709,8 @@ CAST: HELD>N ( held -- n )
    code 0= if exit then
    code READ-REJECTED? if code throw then
    code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
-   STAGE-HOLDING STAGE? if code HELD-FAULT exit then
-   code INTERNAL SEND ;
+   STAGE-HOLDING STAGE? if why code HELD-FAULT exit then
+   why code INTERNAL SEND ;
 
 
 \ WORKER-SLOT's E-HTTP-HANDLE, on a task that is no request worker, as E-STATE.
@@ -1743,7 +1755,7 @@ CAST: HELD>N ( held -- n )
    {: idx:n q :}
    [: q COMPOSE ;] catch {: code:n :}
    code REASON:TEXT$ {: why:str :}
-   idx code HELD-LOGGED
+   idx why code HELD-LOGGED
    why code FAULTED ;
 
 : SEND-HELD ( n [ -- ] -- )
@@ -1768,7 +1780,7 @@ CAST: HELD>N ( held -- n )
    [: msg CARRIED ;] catch {: code:n :} drop
    code REASON:TEXT$ {: why:str :}
    code FAULT-OF {: fault:n :}
-   [: why code FAULTED ;] [: id fault MESSAGE-LOGGED ;] finally ;
+   [: why code FAULTED ;] [: id why fault MESSAGE-LOGGED ;] finally ;
 
 : REPLY-VEC ( -- ^VEC:vector<u8> ) SLOT REPLIES WORKER-VEC ;
 
@@ -1779,7 +1791,7 @@ CAST: HELD>N ( held -- n )
    code REASON:TEXT$ {: why:str :}
    code FAULT-OF {: fault:n :}
    [: why code FAULTED ;]
-   [: answer HTTP:REQUEST-ID$ fault MESSAGE-LOGGED ;] finally ;
+   [: answer HTTP:REQUEST-ID$ why fault MESSAGE-LOGGED ;] finally ;
 
 \ The response HANDLE wrote, handed to HTTP once; a 2025-11-25 notification,
 \ answered 202 at once, and a held call have none.
