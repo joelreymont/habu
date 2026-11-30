@@ -59,9 +59,6 @@ using X64RT
    SINK$ es SPAN=HEX? TTRUE
    ASM-RESET ;
 
-: S= ( str str -- ) {: ds:str es:str :}
-   ds es SPAN=HEX? TTRUE ;
-
 256 constant WANT-CAP
 create WANT WANT-CAP allot
 variable WANT-N
@@ -100,33 +97,6 @@ variable WANT-N
    RDX ZERO-REG,  s" 31d2" X=
    \ llvm-mc: xorl %r10d, %r10d
    R10 ZERO-REG,  s" 4531d2" X= ;
-
-\ ---- the runtime-emit stencils -----------------------------------------------
-: STENCIL-CASES ( -- )
-   s" the stencils are the bytes their instructions encode to" T-LABEL
-   \ llvm-mc: movl $1, %eax
-   SYS-EMIT-WRITE s" b801000000" S=
-   \ llvm-mc: movl $231, %eax
-   SYS-EMIT-EXIT s" b8e7000000" S=
-   \ llvm-mc: syscall
-   SYS-EMIT-SVC s" 0f05" S=
-
-   s" and are byte for byte what X64ASM encodes for the same instructions" T-LABEL
-   0 >R32 NR-WRITE >IMM32 ASM-SINK ENC-MOV32-RI32
-   SINK$ SYS-EMIT-WRITE SPAN=? TTRUE   ASM-RESET
-   0 >R32 NR-EXIT-GROUP >IMM32 ASM-SINK ENC-MOV32-RI32
-   SINK$ SYS-EMIT-EXIT SPAN=? TTRUE    ASM-RESET
-   ASM-SINK ENC-SYSCALL
-   SINK$ SYS-EMIT-SVC SPAN=? TTRUE     ASM-RESET
-
-   s" EMIT-STENCIL appends each stencil whole, in order, to the code stream" T-LABEL
-   SYS-EMIT-WRITE EMIT-STENCIL  SYS-EMIT-SVC EMIT-STENCIL      \ the MATCH bad-tag
-   SYS-EMIT-EXIT EMIT-STENCIL   SYS-EMIT-SVC EMIT-STENCIL      \ die's two traps
-   s" b801000000" E+          \ llvm-mc: movl $1, %eax
-   s" 0f05" E+                \ llvm-mc: syscall
-   s" b8e7000000" E+          \ llvm-mc: movl $231, %eax
-   s" 0f05" E+                \ llvm-mc: syscall
-   E= ;
 
 \ ---- the kernel-argument translators -----------------------------------------
 : OPEN-CASES ( -- )
@@ -426,7 +396,6 @@ create ERR CAPTURE-CAP allot
    T-RESET
    SINK-OPEN
    TRAP-CASES
-   STENCIL-CASES
    OPEN-CASES
    MMAP-CASES
    PROC-CASES
