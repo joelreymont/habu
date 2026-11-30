@@ -152,6 +152,13 @@ private
    s" 1:1: expected an object, found an array; write an object here"
    SAID ;
 
+: TEST-MEMBER ( -- )
+   s" MEMBER? answers whether an object has a member" T-LABEL
+   s\" {\"a\":1}" JSON:PARSE s" a" JSON:MEMBER? TTRUE
+   s\" {\"a\":1}" JSON:PARSE s" b" JSON:MEMBER? TFALSE
+   s" MEMBER? rejects a member of an array" T-LABEL
+   [: s" [1]" JSON:PARSE s" a" JSON:MEMBER? drop ;] JSON:E-MEMBER TTHROWSQ ;
+
 : TEST-AT ( -- )
    s" AT answers the value a pointer names, or none" T-LABEL
    s" " POINTED$ s\" {\"a\":[1,2],\"a/b\":3}" T$=
@@ -552,6 +559,7 @@ public
    TEST-GET
    TEST-LONG-NAME
    TEST-FIND
+   TEST-MEMBER
    TEST-AT
    TEST-KINDS
    TEST-EACH

@@ -521,7 +521,7 @@ STRUCTURE walk DERIVE addr
 
 
 \ Whether row r is a member: its parent is an object's row.
-: MEMBER? ( ^walk n -- bool )
+: ROW-MEMBER? ( ^walk n -- bool )
    {: w:^ r:n :}
    w r ROW ROW-PARENT @ {: p:n :}
    p 0< if false exit then
@@ -531,7 +531,7 @@ STRUCTURE walk DERIVE addr
 \ next place.
 : LIST-ROW ( n ^walk n -- n )
    {: at:n w:^ r:n :}
-   w r MEMBER? 0= if at exit then
+   w r ROW-MEMBER? 0= if at exit then
    r  w WALK-MEMBERS @ at VEC:AT !  at 1+ ;
 
 \ The member list, in b's order.

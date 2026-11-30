@@ -500,6 +500,14 @@ public
      some OF ENDOF
    ;MATCH ;
 
+\ Whether an object has a member of that decoded name. A value that is not an
+\ object throws E-MEMBER.
+: MEMBER? ( value str -- bool )
+   FIND MATCH option
+     none OF false ENDOF
+     some OF drop true ENDOF
+   ;MATCH ;
+
 \ The value the RFC 6901 pointer names from this one, none for no such place.
 \ A pointer POINTER? rejects throws E-JSON-POINTER before anything is read.
 : AT ( value str -- option<value> ) {: v s:str :}
@@ -518,12 +526,6 @@ private
    wild if exit then
    name [: name OFFSET-OF list count UNKNOWN-AT ;] WITH-CURSOR ;
 
-: HAS? ( value str -- bool )
-   FIND MATCH option
-     none OF false ENDOF
-     some OF drop true ENDOF
-   ;MATCH ;
-
 \ The offset of the object's `}`.
 : CLOSE-OFFSET ( value -- n )
    VALUE-UNMAKE {: doc:^ at:n len:n :} at len + 1- ;
@@ -533,7 +535,7 @@ private
 : LISTED-PRESENT ( n value str -- n ) {: start:n v list:str :}
    list start NAME-AT {: name:str next:n :}
    name OPTIONAL? if next exit then
-   v name HAS? if next exit then
+   v name MEMBER? if next exit then
    v [: v CLOSE-OFFSET name MISSING-AT ;] WITH-CURSOR ;
 
 public
