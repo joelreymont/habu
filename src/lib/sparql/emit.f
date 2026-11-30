@@ -4204,10 +4204,14 @@ STRUCTURE fixes DERIVE addr
 
 \ Sets the item's branches, one per description source it reads, in the
 \ texts and their run's region unless ts is NULL-PTR, those of a rows union
-\ where rows holds. Each counts one read, the first the item's own, merged
-\ or not: it holds records.
+\ where rows holds. Each counts a read for the item and one for each union
+\ folded into it, as they count unfolded, the first's being their own,
+\ merged or not: it holds records.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
+   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
+      swap 1+ swap ITEM-JOINED @
+   repeat drop {: joined:n :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
@@ -4216,7 +4220,7 @@ STRUCTURE fixes DERIVE addr
    branches origins LEN VEC:RESERVE
    plan tx [:
       origins LEN 0 ?do
-         i 0<> if plan +READ then
+         i 0<> if joined 1+ 0 ?do plan +READ loop then
          plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
       loop ;] IN-TEXTS
    branches it ITEM-BRANCHES !

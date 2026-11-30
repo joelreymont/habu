@@ -1,9 +1,10 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, the 400 also each with `rows` of its own, on one of 400
-\ sources whose objects are constants, and on one whose keyed predicate's
-\ key set has 30,000 members.
+\ a column, the 400 also each with `rows` of its own, on one of 400 each
+\ with `rows` and a subject shape of its own, on one of 400 sources whose
+\ objects are constants, and on one whose keyed predicate's key set has
+\ 30,000 members.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -824,15 +825,16 @@ package SPARQL
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
-\ Three triples on one subject over HEAVY-OWN-ROWS read one rows union, a
-\ branch per source.
-: TEST-ROW-FOLD ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:str q:^ sql:^ :}
+\ Three triples on one subject over HEAVY-OWN-ROWS of 100 sources read one
+\ rows union, a branch per source.
+: TEST-ROW-FOLD ( ^ALLOC:allocator ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: al:^ q:^ sql:^ :}
+   al 0 [type] u8 VEC:NEW 100 HEAVY-OWN-ROWS {: store:str :}
    s" rows unions on one subject fold" T-LABEL
    q 0 VEC:RESIZE  q 3 HEAVY-ONE-SUBJECT
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s"  UNION ALL " STR:COUNT-SUB 399 T=
+   text s"  UNION ALL " STR:COUNT-SUB 99 T=
    text s" t.rows_1 AS u" STR:COUNT-SUB 1 T= ;
 
 \ tag, a space and name, in buf.
@@ -900,7 +902,8 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
    s" 400 rows" rows q sql buf HEAVY-MANY
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
-   own q sql TEST-ROW-FOLD
+   al q sql TEST-ROW-FOLD
+   s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
