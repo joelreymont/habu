@@ -175,6 +175,13 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
 : PUT ( n ^u8 n -- ) {: v out k:n :}
    k 0 ?do v 16 i 8 * - rshift OCTET and out i + c! loop ;
 
+\ The bytes of src's checked groups, len in all, written at out.
+: PUT-GROUPS ( str ^u8 n -- ) {: src:str out len:n :}
+   src STR:LEN 4 / 0 ?do
+      len i 3 * - 3 min {: k:n :}
+      src STR:DATA i 4 * + k BITS out i 3 * + k PUT
+   loop ;
+
 \ cap becomes the input bytes it can encode, three per four, before it meets u:
 \ u scaled up instead wraps near the maximum cell and can pass any cap.
 : ENCODE-LEN ( n n n -- n ) {: u:n cap:n code:n :}
@@ -215,11 +222,7 @@ public
    if E-SPAN-CAPACITY throw then
    src CHECKED {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then
-   s SPAN:$ STR:DATA {: out :}
-   src STR:LEN 4 / 0 ?do
-      len i 3 * - 3 min {: k:n :}
-      src STR:DATA i 4 * + k BITS out i 3 * + k PUT
-   loop
+   src s SPAN:$ STR:DATA len PUT-GROUPS
    len ;
 
 : ENCODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
@@ -233,13 +236,17 @@ public
    len ;
 
 \ The source may not lie in the vector these append to: growth may move it. A
-\ rejected length leaves the vector as it was.
+\ rejected length or input leaves the vector as it was.
 : ENCODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY ENCODE-LEN VEC:EXTEND ENCODE drop ;
 : ENCODE-URL+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src v src STR:LEN MEM-MAX-N E-VEC-CAPACITY URL-ENCODE-LEN VEC:EXTEND ENCODE-URL drop ;
+: DECODE+ ( str ^VEC:vector<u8> -- )
+   {: src:str v:^ :}
+   src CHECKED {: len:n :}
+   src v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
 
 : DECODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
    src STR:LEN {: u:n :}

@@ -327,7 +327,8 @@ variable STAGED-LEN
    at c@ [char] x T=
    at 1+ v VEC:COUNT 1- >str want T$= ;
 
-\ ENCODE+ and ENCODE-URL+ append RFC 4648 section 10's text to a vector.
+\ ENCODE+ and ENCODE-URL+ append RFC 4648 section 10's text to a vector, and
+\ DECODE+ its bytes.
 : APPENDING ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    s" x" v VEC:APPEND
@@ -337,7 +338,13 @@ variable STAGED-LEN
    v s" " [: BASE64:ENCODE+ ;] s" " APPENDS
    v s" fo" [: BASE64:ENCODE-URL+ ;] s" Zm8" APPENDS
    v s" " [: BASE64:ENCODE-URL+ ;] s" " APPENDS
+   v s" Zm9vYmE=" [: BASE64:DECODE+ ;] s" fooba" APPENDS
+   v s" " [: BASE64:DECODE+ ;] s" " APPENDS
    v 1 VEC:RESIZE
+   s" DECODE+ rejects a bad last group after a good one" T-LABEL
+   [: s" Zm9vZg=!" v BASE64:DECODE+ ;] E-BASE64-CHAR TTHROWSQ
+   s" and leaves the vector as it was" T-LABEL
+   v VEC:COUNT 1 T=
    \ At this length 4n wraps to 4: sized by 4n+2 first, the vector would grow by 2.
    s" ENCODE-URL+ and ENCODE+ reject a length no vector can hold" T-LABEL
    [: 0 OUT$ STR:DATA $4000000000000001 >str v BASE64:ENCODE-URL+ ;] E-MEM-MAP TTHROWSQ
