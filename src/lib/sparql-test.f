@@ -868,15 +868,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ A FILTER fixing a keyed slot's variable, an IN list in one, matches its key
 \ column; an unlisted IRI no row; a HAVING on grouped ?p, or the union, no key.
 : FIXED-KEYS ( -- )
-   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:72)) }"
-   FACTS-70 FACT-KEYED
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p = t:70) }"
    FACTS-70 FACT-KEYED
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(sameTerm(?p, t:70)) }"
    FACTS-70 FACT-KEYED
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:99)) }"
+   s" pid = ANY(E'{700,701}'::bigint[])"
+   FACTS-70 [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:99)) }"
+   s" AND false AND"
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[]}}"
-   FACT-KEYED
+   [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p = t:70)"
    s" pid"
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"

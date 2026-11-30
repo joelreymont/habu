@@ -399,6 +399,30 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\\u0000}\"}}}, \"sources\": []}"
    s\" 1:76: expected a string without U+0000, found `\"{\\u0000}\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
    arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"ab}\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"ab}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a\\\\}\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a\\\\}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{ }\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{ }\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{{1}}\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{{1}}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a,}\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a,}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a}b\"}}}, \"sources\": []}"
+   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a}b\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-READ-REJECTS
+   s" a key set's values hold one-dimensional array literals" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\\\"a,\\\\\\\"}\\\",c}\"}}}, \"sources\": []}"
+   arena READ-STORE STORE-KEYS @ 0 VEC:AT s" urn:a" KEYS$ s\" {\"a,\\\"}\",c}" T$=
    s" a key's set is declared" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"no\"}}}]}"
    s\" 1:202: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"

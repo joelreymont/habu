@@ -2396,24 +2396,30 @@ STRUCTURE pruning DERIVE addr
       plan TREE each NODE-B@
    repeat drop true ;
 
-\ Appends constant c's keys in key's set, `{}` where KEY-HOLDS? fails.
+\ Appends constant c's keys in key's set, their array literal's elements,
+\ after `,` unless the rel is empty; nothing where KEY-HOLDS? fails.
 : +KEYS-OF ( ^plan ^key n n ^rel -- )
    {: plan key:^ shape:n c:n v:^ :}
-   plan key shape c KEY-HOLDS? if plan c key v +KEY-ARRAY exit then
-   v s" E'{}'::" +SQL v plan key KEY-SET@ KEY-SET-TYPE @ +SQL ;
+   plan key shape c KEY-HOLDS? 0= if exit then
+   plan key KEY-SET@ plan c KEY-NAME drop KEYS$ {: t:str :}
+   t STR:LEN 2 - {: len:n :}
+   len 0= if exit then
+   v s" ," +SEP v t 1 len STR:SLICE +ESCAPED ;
 
-\ Appends that the slot keyed by key in the shape, under alias, is a
-\ member of the list, one key match over every member's keys,
-\ `<alias>.<col> = ANY(<keys> || ...)`.
+\ Appends that the slot keyed by key in the shape, under alias, is in the
+\ list: `<alias>.<col> = ANY(E'{<keys>}'::<type>)`, `false` for no keys.
 : +KEYED-IN ( ^plan ^key n str n ^rel -- )
    {: plan key:^ shape:n alias:str list:n v:^ :}
-   v key alias +KEY-COL v s"  = ANY(" +SQL
+   plan NEW-SQL {: keys:^ :}
    list begin dup 0<> while
       {: each:n :}
-      each list <> if v s"  || " +SQL then
-      plan key shape plan TREE each NODE-A@ v +KEYS-OF
+      plan key shape plan TREE each NODE-A@ keys +KEYS-OF
       plan TREE each NODE-B@
-   repeat drop v s" )" +SQL ;
+   repeat drop
+   keys EMPTY? if v s" false" +SQL exit then
+   v key alias +KEY-COL v s"  = ANY(E'{" +SQL
+   v keys +REL v s" }'::" +SQL
+   v plan key KEY-SET@ KEY-SET-TYPE @ +SQL v s" )" +SQL ;
 
 \ Appends to where that the column slot holds none of the IRIs of the
 \ predicate !(...), `(col IN (...)) IS NOT TRUE`, nothing for none. A
@@ -9281,21 +9287,26 @@ ENUM fold-on unlinked end ;ENUM
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items plan t cols SUBSTITUTED cols false CHILD-ITEM ;
 
-\ Gives every parameter its type, whether or not the statement reads it:
-\ emission drops SQL it has written, and PostgreSQL rejects a parameter
-\ without one. Nothing reads the CTE, so PostgreSQL does not plan it. A
-\ document's head is a parameter, so it has a row. Answers CTE t0.
+\ Appends `ARRAY[$a,...]<cast>` of the parameters that are terms, or of the
+\ others, after `,` when sep; nothing for none. Answers whether it or sep wrote.
+: +ARRAY ( ^plan bool str bool ^rel -- bool )
+   {: plan term:bool cast:str sep:bool v:^ :}
+   sep if s" ,ARRAY[$" else s" ARRAY[$" then {: open:str :}
+   false plan PLAN-ARGUMENTS @ SEG-COUNT 0 ?do
+      plan i 1+ PARAMETER-NODE term if 0<> else 0= then if
+         v over if s" ,$" else open then +SQL v i 1+ +INT drop true
+      then
+   loop
+   dup if v s" ]" +SQL v cast +SQL then sep or ;
+
+\ Types every parameter, used or not (emission drops SQL it wrote): parse
+\ analysis reads t0, which nothing references, before the query.
 : +TYPES ( ^plan -- ^cte )
    {: plan :}
-   plan PLAN-ARGUMENTS @ {: args:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" (VALUES " +SQL
-   args SEG-COUNT 0 ?do
-      i 0<> if v s" ," +SQL then
-      v s" ($" +SQL v i 1+ +INT
-      plan i 1+ PARAMETER-NODE 0<> if v s" ::jsonb" +SQL then
-      v s" ::text)" +SQL
-   loop v s" )" +SQL
+   v s" (SELECT " +SQL
+   plan true s" ::jsonb[]" false v +ARRAY {: some:bool :}
+   plan false s" ::text[]" some v +ARRAY drop v s" )" +SQL
    plan AL s" t0" CTE-AS-PLAIN false v NEW-CTE ;
 
 \ The statement: t0 and the plan's CTEs, then the query's text.

@@ -25,10 +25,12 @@
 \ collation, and it is deterministic. Different shapes hold disjoint terms
 \ unless one is within the other, directly or through parts; parts of one parent
 \ are disjoint. Optionally `keys`, an object naming each key set
-\ `{"type": t, "values": {c: a}}`, t a SQL array type, c a constant's
-\ text: an IRI, or the lexical form of a plain xsd:string literal (written
-\ `"x"` or `"x"^^xsd:string`), and a, a string, the SQL array literal of
-\ c's keys; a language-tagged or otherwise typed literal is never listed.
+\ `{"type": t, "values": {c: a}}`, t a SQL array type whose elements `,`
+\ delimits (every built-in type but box), c a constant's text: an IRI, or
+\ the lexical form of a plain xsd:string literal (written `"x"` or
+\ `"x"^^xsd:string`), and a, a string, c's keys as PostgreSQL writes a
+\ one-dimensional array with lower bound 1; a language-tagged or otherwise
+\ typed literal is never listed.
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
@@ -600,12 +602,57 @@ STRUCTURE reading DERIVE addr
    k ms VEC:COUNT = if s" {}" exit then
    ms k VEC:AT MEMBER-KEYS @ ;
 
+\ Whether the byte may stand in an unquoted array element: none of `{}",\`
+\ nor PostgreSQL's array whitespace, space and tab to CR.
+: BARE-BYTE? ( n -- bool ) {: b:n :}
+   b 32 = b 9 >= b 13 <= and or if false exit then
+   b s\" {}\",\\" swap STR:INDEX-OF
+   MATCH option
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
+
+\ The place after the array element at i in t, -1 for none: a `"`-quoted
+\ string, `\` escaping the next byte, or a non-empty run of BARE-BYTE? bytes.
+: ELEMENT-END ( str n -- n ) {: t:str i:n :}
+   i t STR:LEN < 0= if -1 exit then
+   t STR:DATA i + c@ [char] " = if
+      i 1+ begin dup t STR:LEN < while
+         t STR:DATA over + c@
+         dup [char] " = if drop 1+ exit then
+         [char] \ = if 1+ then 1+
+      repeat drop -1 exit
+   then
+   i begin
+      dup t STR:LEN < if dup t STR:DATA + c@ BARE-BYTE? else false then
+   while 1+ repeat
+   dup i = if drop -1 then ;
+
+\ Whether t is a one-dimensional array literal as PostgreSQL writes one:
+\ `{}`, or `{`, elements ELEMENT-END reads separated by `,`, then `}` last.
+: ARRAY? ( str -- bool ) {: t:str :}
+   t s" {}" STR:= if true exit then
+   t s" {" STR:STARTS-WITH? 0= if false exit then
+   1 begin
+      t swap ELEMENT-END dup 0< if drop false exit then
+      dup t STR:LEN < 0= if drop false exit then
+      t STR:DATA over + c@ [char] , =
+   while 1+ repeat
+   dup t STR:DATA + c@ [char] } = swap 1+ t STR:LEN = and ;
+
+: ARRAY-REJECT ( JSON:place -- )
+   s" a one-dimensional SQL array literal"
+   s" write the keys as PostgreSQL writes an array, such as {1,2}"
+   JSON:REJECT-PLACE ;
+
 : READ-CONSTANT ( JSON:reader ^reading ^VEC:vector<member> -- JSON:reader )
    {: rd:^ read:^ :}
    read VEC:PUSH {: m:^ :}
    rd SAVED$ m MEMBER-NAME !
    JSON:READ-NEXT drop
-   rd dup READING-ARENA @ TERM-STRING$ m MEMBER-KEYS ! ;
+   rd dup READING-ARENA @ TERM-STRING$ {: keys:str :}
+   keys ARRAY? 0= if JSON:READ-PLACE ARRAY-REJECT then
+   keys m MEMBER-KEYS ! ;
 
 \ The members of the object the reader is on, in read order, exact, in work.
 : READ-CONSTANTS ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )

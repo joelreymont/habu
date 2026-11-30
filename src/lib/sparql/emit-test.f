@@ -1138,7 +1138,7 @@ package SPARQL
 : TEST-IN-UNSCOPED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}
-   s" t1.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" {: t1:str :}
+   s" t1.p = ANY(E'{1,2,3}'::bigint[])" {: t1:str :}
    s" a VALUES list reads unscoped with one key match" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    store al PAIR-SQL {: a:str :}
@@ -1154,14 +1154,14 @@ package SPARQL
    store al PAIR-SQL {: c:str :}
    c s" k.fact_all AS t1 CROSS JOIN k.fact_all AS t2 " STR:COUNT-SUB 1 T=
    c t1 STR:COUNT-SUB 1 T=
-   c s" t2.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   c s" t2.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    c s"  = ANY(" STR:COUNT-SUB 2 T=
    s" each keyed branch of a union writes the key match" T-LABEL
    s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store al PAIR-SQL {: d:str :}
-   d s" k.direct_all AS u WHERE u.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   d s" k.direct_all AS u WHERE u.p = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
-   d s" k.other_all AS u WHERE u.q = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   d s" k.other_all AS u WHERE u.q = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
    d s" k.fact AS u " STR:COUNT-SUB 1 T=  d s" k.word AS u " STR:COUNT-SUB 1 T=
    d s"  = ANY(" STR:COUNT-SUB 2 T=
@@ -1183,7 +1183,7 @@ package SPARQL
    s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
    IN-BRANCH-STORE al PAIR-SQL {: i:str :}
-   s" u.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])" {: um:str :}
+   s" u.p = ANY(E'{1,2,3}'::bigint[])" {: um:str :}
    i s" k.d1_all AS u WHERE " LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
    d1 s" sparql.in(" STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
@@ -1197,7 +1197,7 @@ package SPARQL
    q IN-ROW-STORE al PAIR-SQL {: got:str :}
    got s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
    got s" _all" STR:COUNT-SUB 1 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
-   got s" t1.p = ANY(E'{1}'::bigint[] || E'{2,3}'::bigint[])"
+   got s" t1.p = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
    got s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
@@ -1340,12 +1340,12 @@ package SPARQL
    s" nested groups beside a VALUES keep their columns" T-LABEL
    s" SELECT * WHERE { VALUES ?s { <urn:a> <urn:b> } { ?s <urn:p:1> ?o FILTER(?o != <urn:c>) } { ?s <urn:p:2> ?x FILTER(?x != <urn:c>) } }"
    src al PAIR-SQL
-   s" WITH t0 AS (VALUES ($1::jsonb::text),($2::jsonb::text),($3::jsonb::text),($4::text),($5::text),($6::text),($7::text)) SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
+   s" WITH t0 AS (SELECT ARRAY[$1,$2,$3]::jsonb[],ARRAY[$4,$5,$6,$7]::text[]) SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
    T$=
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
    src al PAIR-SQL
-   s" WITH t0 AS (VALUES ($1::text),($2::text),($3::text)) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
+   s" WITH t0 AS (SELECT ARRAY[$1,$2,$3]::text[]) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
    T$= ;
 
 \ IN-LATE-STORE with `rows` on its two sources of urn:e.
