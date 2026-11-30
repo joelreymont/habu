@@ -11,7 +11,6 @@ require src/lib/fs.f
 require src/lib/os-file.f
 require src/lib/fd.f
 require src/lib/fs-identity.f
-require src/lib/ffi-abi.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/at-exit.f
@@ -137,32 +136,28 @@ private
 public
 \ A throw sets FS:ERRNO.
 : REMOVE-FILE ( str -- ) {: s:str :}
-   s >PATHZ unlink 0 < if E-FS-IO throw then ;
+   s >PATHZ OS-FILE:UNLINK 0 < if E-FS-IO throw then ;
 
 \ A throw sets FS:ERRNO.
 : RENAME-FILE ( str str -- ) {: src:str dst:str :}
-   src >PATHZ dst >PATHZ2 rename 0 < if E-FS-IO throw then ;
+   src >PATHZ dst >PATHZ2 OS-FILE:RENAME 0 < if E-FS-IO throw then ;
 
 private
-PROCESS-SYMBOLS
-FUNCTION: LINK-CALL link ( ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: RENAMEAT2-CALL renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: RENAMEATX-CALL renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 
 \ One rename that never replaces dst, so a throw has not published; false, src
 \ kept, if dst names an entry. File systems without it (NFS, 9p) throw E-FS-IO.
 : RENAME-NOREPLACE ( n ^u8 ^u8 -- bool )
    {: dir src:^ dst:^ :}
-   HB-TARGET-MACOS? if dir src dir dst RENAME-EXCL RENAMEATX-CALL
-   else dir src dir dst NO-REPLACE RENAMEAT2-CALL then
+   HB-TARGET-MACOS? if dir src dir dst RENAME-EXCL OS-FILE:RENAMEATX-NP
+   else dir src dir dst NO-REPLACE OS-FILE:RENAMEAT2 then
    0= if true exit then
-   FFI:ERRNO EEXIST = if false exit then
+   OS-FILE:ERRNO EEXIST = if false exit then
    E-FS-IO ERRNO-FAIL ;
 
 public
 \ A throw sets FS:ERRNO.
 : CHMOD-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode chmod 0 < if E-FS-IO throw then ;
+   s >PATHZ mode OS-FILE:CHMOD 0 < if E-FS-IO throw then ;
 
 \ A throw sets FS:ERRNO.
 : CHMOD-X ( str -- ) {: s:str :}
@@ -171,16 +166,16 @@ public
 
 \ A throw sets FS:ERRNO.
 : MAKE-SYMLINK ( str str -- ) {: target:str link:str :}
-   target >PATHZ link >PATHZ2 symlink 0 < if E-FS-IO throw then ;
+   target >PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if E-FS-IO throw then ;
 
 \ A hard link; an existing LINK is E-FS-IO, not replaced. A throw sets FS:ERRNO.
 : MAKE-LINK ( str str -- )
    {: target:str link:str :}
-   target >PATHZ link >PATHZ2 LINK-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   target >PATHZ link >PATHZ2 OS-FILE:LINK 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ A throw sets FS:ERRNO.
 : MKDIR-MODE ( str n -- ) {: s:str mode :}
-   s >PATHZ mode mkdir 0 < if E-FS-IO throw then ;
+   s >PATHZ mode OS-FILE:MKDIR 0 < if E-FS-IO throw then ;
 
 \ A throw sets FS:ERRNO.
 : MAKE-DIR ( str -- )
@@ -188,7 +183,7 @@ public
 
 \ A throw sets FS:ERRNO.
 : REMOVE-DIR ( str -- ) {: s:str :}
-   s >PATHZ rmdir 0 < if E-FS-IO throw then ;
+   s >PATHZ OS-FILE:RMDIR 0 < if E-FS-IO throw then ;
 
 \ WALK-UNMAP closes whatever descriptors the walk's frames still hold, however
 \ the traversal ended, so the error paths below throw plainly.
@@ -199,7 +194,7 @@ private
 \ directory was read. Any other failure is E-FS-STAT.
 : LSTAT-AT? ( n str -- bool ) {: parent:n name:str :}
    parent name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT 0= if true exit then
-   FFI:ERRNO ENOENT = if false exit then
+   OS-FILE:ERRNO ENOENT = if false exit then
    E-FS-STAT ERRNO-FAIL ;
 
 
@@ -217,7 +212,7 @@ private
    ctx WALK-DEPTH@ 1 + {: d :}
    ctx d ENSURE-DEPTH
    d ctx WALK-DEPTH!
-   parent z OPEN-DIR-FLAGS OS-FILE:OPEN-AT
+   parent z OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    ctx FD!
    0 ctx BASE@ ! ;
@@ -294,7 +289,7 @@ private
 \ with a stat, which accepts a link to a directory. Any other failure throws at
 \ once with mkdir's cause; a non-directory in the way throws with EEXIST.
 : MKDIR-ONE ( str -- ) {: s:str :}
-   s >PATHZ MODE-DIR mkdir 0 >= if exit then
+   s >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if exit then
    ERRNO EEXIST <> if E-FS-IO throw then
    s DIR? 0= if E-FS-IO EEXIST CAUSE-FAIL then ;
 
@@ -320,7 +315,7 @@ private
 \ A descriptor a helper must close on its error path is a parameter: -1 stands
 \ for "not open yet", which CLOSE-COPY-FD skips.
 : CLOSE-COPY-FD ( n -- ) {: fd :}
-   fd 0 >= if fd close then ;
+   fd 0 >= if fd OS-FILE:CLOSE then ;
 
 : COPY-THROW ( n n n -- ) {: in out code :}
    in CLOSE-COPY-FD
@@ -328,7 +323,7 @@ private
    code throw ;
 
 : COPY-OPEN-SRC ( str -- n ) {: src:str :}
-   src READ-PATHZ open-rd {: in :}
+   src READ-PATHZ OS-FILE:OPEN-RD {: in :}
    in 0 < if src OPEN-FAIL then
    in ;
 
@@ -354,7 +349,7 @@ private
    dst s" " e ERRNO$ OPEN-STOP ;
 
 : COPY-OPEN-DST ( n ^u8 str -- n ) {: in dstz:^ dst:str :}
-   dstz O-WRONLY O-CREAT or MODE-0644 open {: out :}
+   dstz O-WRONLY O-CREAT or MODE-0644 OS-FILE:OPEN {: out :}
    out 0 < if in dst DST-OPEN-FAIL then
    \ Opening must not truncate until the descriptor identities differ.
    in out [: COPY-PREPARE-DST ;] catch {: code :}
@@ -473,10 +468,8 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
    attempt dst off 1+ TRY-DIGITS PADDED-U+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
 
-\ Habu's portable `open` flags do not include O_EXCL. This narrow libc call
-\ takes the host's exclusive-create flags, so creation stays one syscall.
-PROCESS-SYMBOLS
-FUNCTION: OPEN-CALL open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION
+\ Habu's portable `open` flags do not include O_EXCL. The host's
+\ exclusive-create flags below go to libc's open, so creation stays one syscall.
 
 \ A target neither Linux nor macOS.
 : NO-EXCL-FAIL ( -- )
@@ -494,12 +487,9 @@ FUNCTION: OPEN-CALL open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION
    HB-TARGET-MACOS? if $A02 exit then
    NO-EXCL-FAIL ;
 
-PROCESS-SYMBOLS
-FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
-
 public
 : CLOSE-FD ( n -- n )
-   CLOSE-CALL ;
+   OS-FILE:CLOSE-ERRNO ;
 
 private
 \ CREATE-NEW's open flags, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC. Darwin: xnu
@@ -522,7 +512,7 @@ public
 \ included, dangling or not, is E-FS-OPEN with FS:ERRNO EEXIST; every other
 \ failure is E-FS-OPEN with its errno in FS:ERRNO.
 : CREATE-NEW ( str n -- fd ) {: path:str mode :}
-   path >PATHZ CREATE-NEW-FLAGS mode OPEN-CALL {: file:n :}
+   path >PATHZ CREATE-NEW-FLAGS mode OS-FILE:OPEN-ERRNO {: file:n :}
    file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
@@ -531,7 +521,7 @@ public
 \ FS:ERRNO the host's answer, ELOOP on Linux. Every failure is E-FS-OPEN with
 \ its errno in FS:ERRNO.
 : OPEN-RDWR-NOFOLLOW ( str -- fd ) {: path:str :}
-   path >PATHZ RDWR-NOFOLLOW-FLAGS 0 OPEN-CALL {: file:n :}
+   path >PATHZ RDWR-NOFOLLOW-FLAGS 0 OS-FILE:OPEN-ERRNO {: file:n :}
    file 0 < if path OPEN-CALL-FAIL then
    file >FD ;
 
@@ -541,9 +531,9 @@ private
 \ any other rejection.
 : OPEN-CANDIDATE ( str n n -- n )
    {: path:str flags mode :}
-   path >PATHZ flags mode OPEN-CALL {: fd :}
+   path >PATHZ flags mode OS-FILE:OPEN-ERRNO {: fd :}
    fd 0 >= if fd exit then
-   FFI:ERRNO EEXIST = if -1 exit then
+   OS-FILE:ERRNO EEXIST = if -1 exit then
    path OPEN-CALL-FAIL ;
 
 : ATOMIC-WRITE-FD ( n str -- ) {: fd src:str :}
@@ -571,7 +561,7 @@ private
          path STR:DATA off 1 - >str >PATHZ
       then
    then {: parent:^ :}
-   parent PATHZ2-BUF realpath {: u:n :}
+   parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
    u 0 < if E-FS-STAT ERRNO-FAIL then
    PATHZ2-BUF SPAN:$ STR:DATA u >str ;
@@ -585,7 +575,7 @@ public
 : ATOMIC-TARGET ( str -- str )
    {: path:str :}
    path >PATHZ {: input:^ :}
-   input PATHZ2-BUF realpath {: u:n :}
+   input PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
    u 0 >= if PATHZ2-BUF SPAN:$ STR:DATA u >str exit then
    input path STR:LEN >str SYMLINK? if E-FS-STAT throw then
@@ -609,13 +599,6 @@ private
 \ sibling its last owner left behind.
 : ATOMIC-SEED ( -- n )
    mono-ns getpid xor ;
-
-PROCESS-SYMBOLS
-FUNCTION: OPENAT-CALL openat ( n ^u8 n n -- i32 ) 3 VARIADIC ;FUNCTION
-FUNCTION: FCHMOD-CALL fchmod ( n n -- i32 ) ;FUNCTION
-FUNCTION: RENAMEAT-CALL renameat ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: FSYNC-CALL fsync ( n -- i32 ) ;FUNCTION
-FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 
 \ Darwin's fcntl that flushes the drive's own cache, which its fsync leaves to
 \ a power loss: xnu bsd/sys/fcntl.h.
@@ -664,7 +647,7 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ Opened for search only: a directory the caller may write and search but not
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
-   AT-CWD s >PATHZ SEARCH-DIR-FLAGS OS-FILE:OPEN-AT {: dir :}
+   AT-CWD s >PATHZ SEARCH-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
    dir 0 < if s OPEN-CALL-FAIL then
    dir ;
 
@@ -684,10 +667,10 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
       s" " seed attempt BUILD-SIBLING {: name:str :}
-      name STR:LEN ATOMIC-PATH FFI:CSTR! drop
-      dir name STR:DATA EXCL-WRITE-FLAGS mode OPENAT-CALL {: fd:n :}
+      name STR:LEN ATOMIC-PATH OS-FILE:CSTR! drop
+      dir name STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT {: fd:n :}
       fd 0 >= if drop name STR:LEN fd exit then
-      FFI:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
+      OS-FILE:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
       1+
    repeat drop
    E-FS-IO ERRNO-FAIL ;
@@ -695,11 +678,11 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
 : FCNTL-SYNC ( n n -- n ) {: fd cmd :}
    HB-TARGET-MACOS? if
-      fd cmd 0 FCNTL-CALL 0= if fd exit then
-      FFI:ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
+      fd cmd 0 OS-FILE:FCNTL 0= if fd exit then
+      OS-FILE:ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
       0= if E-FS-IO ERRNO-FAIL then
    then
-   fd FSYNC-CALL 0<> if E-FS-IO ERRNO-FAIL then
+   fd OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then
    fd ;
 
 : ATOMIC-SYNC ( n -- n ) F-FULLFSYNC FCNTL-SYNC ;
@@ -711,7 +694,7 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 : ATOMIC-FILL ( n str n -- n str n ) {: fd src:str mode :}
    fd src ATOMIC-WRITE-FD
    mode 0 >= if
-      fd mode FCHMOD-CALL 0<> if E-FS-IO ERRNO-FAIL then
+      fd mode OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then
    then
    fd ATOMIC-SYNC drop
    fd src mode ;
@@ -721,10 +704,10 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ reopened to read; one the caller cannot list stays unsynced.
 : ATOMIC-SYNC-DIR ( n -- n ) {: dir :}
    HB-TARGET-LINUX? if
-      dir S\" .\z" STR:DATA OPEN-DIR-FLAGS OS-FILE:OPEN-AT
+      dir S\" .\z" STR:DATA OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
    else dir then {: fd:n :}
    fd 0 < if
-      FFI:ERRNO EACCES = if dir exit then
+      OS-FILE:ERRNO EACCES = if dir exit then
       E-FS-SYNC ERRNO-FAIL
    then
    fd [: ATOMIC-SYNC ;] catch {: code:n :}
@@ -733,11 +716,8 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
    code 0<> if E-FS-SYNC throw then
    dir ;
 
-PROCESS-SYMBOLS
-FUNCTION: SYNCFS-CALL syncfs ( n -- i32 ) ;FUNCTION
-
 : SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
-   path >PATHZ open-rd {: fd :}
+   path >PATHZ OS-FILE:OPEN-RD {: fd :}
    fd 0 < if path OPEN-FAIL then
    fd sync catch {: code:n :}
    drop
@@ -745,7 +725,7 @@ FUNCTION: SYNCFS-CALL syncfs ( n -- i32 ) ;FUNCTION
    code 0<> if code throw then ;
 
 : SYNC-ENTRY ( str -- )
-   [: dup FSYNC-CALL 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
+   [: dup OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
 
 : SYNC-WALKED? ( str -- bool ) {: s:str :}
    s DIR? if s SYNC-ENTRY then
@@ -758,7 +738,7 @@ FUNCTION: SYNCFS-CALL syncfs ( n -- i32 ) ;FUNCTION
    s [: ATOMIC-SYNC ;] SYNC-PATH ;
 
 : SYNC-FS ( str -- )
-   [: dup SYNCFS-CALL 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
+   [: dup OS-FILE:SYNCFS 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
 
 public
 \ On return directory path, every directory and regular file under it and its
@@ -784,7 +764,7 @@ private
    fd ;
 
 : ATOMIC-PUBLISH ( n ^u8 -- n ^u8 ) {: dir name:^ :}
-   dir SIBLING-Z dir name RENAMEAT-CALL 0<> if E-FS-IO ERRNO-FAIL then
+   dir SIBLING-Z dir name OS-FILE:RENAME-AT 0<> if E-FS-IO ERRNO-FAIL then
    dir name ;
 
 : ATOMIC-UNLINK ( n -- n ) {: dir :}
@@ -841,7 +821,7 @@ private
    {: path:str src:str seed private?:bool claim?:bool :}
    src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    path ATOMIC-TARGET {: dst:str :}
-   dst STR:LEN PATHZ2-BUF FFI:CSTR! drop
+   dst STR:LEN PATHZ2-BUF OS-FILE:CSTR! drop
    claim? if dst TRY-LSTAT if false exit then then
    private? if MODE-PRIVATE-FILE else dst ATOMIC-OLD-MODE then {: mode:n :}
    dst ATOMIC-OPEN-DIR {: dir :}
@@ -916,8 +896,6 @@ private
 
 \ sync_file_range(2) and its SYNC_FILE_RANGE_WRITE, Linux's: starts the
 \ writeback of a file's dirty pages without waiting for it.
-PROCESS-SYMBOLS
-FUNCTION: SYNC-RANGE-CALL sync_file_range ( n n n n -- i32 ) ;FUNCTION
 2 constant SFR-WRITE
 
 \ Starts each file's writeback as FILL writes it, so the group's blocks are
@@ -926,7 +904,7 @@ FUNCTION: SYNC-RANGE-CALL sync_file_range ( n n n n -- i32 ) ;FUNCTION
 \ unread. Darwin has no such call.
 : HINT-WRITE ( n -- ) {: fd :}
    HB-TARGET-LINUX? if
-      fd 0 0 SFR-WRITE SYNC-RANGE-CALL drop
+      fd 0 0 SFR-WRITE OS-FILE:SYNC-FILE-RANGE drop
    then ;
 
 \ A slot: sibling descriptor (-1 none open), name length (0 none to publish or
@@ -1097,7 +1075,7 @@ private
 \ so only it is probed; any other failure throws E-FS-IO at once with mkdir's
 \ cause, and an EEXIST the probe finds no entry for throws with EEXIST.
 : MKDIR-CANDIDATE? ( str -- bool ) {: s:str :}
-   s >PATHZ MODE-PRIVATE-DIR mkdir 0= if 0 0= exit then
+   s >PATHZ MODE-PRIVATE-DIR OS-FILE:MKDIR 0= if 0 0= exit then
    ERRNO EEXIST <> if E-FS-IO throw then
    s TMP-COLLISION? if 0 0= 0= exit then
    E-FS-IO EEXIST CAUSE-FAIL ;
@@ -1138,7 +1116,7 @@ private
 \ and FS:MKTEMP build and make their candidates through TMP-PATH-BUF and
 \ >PATHZ only, so the spelling stands through every attempt.
 : TEMP-REAL ( str -- n )
-   >PATHZ PATHZ2-BUF realpath ;
+   >PATHZ PATHZ2-BUF OS-FILE:REALPATH ;
 
 \ One record naming TMPDIR, its value and why, before anything is made:
 \ without it each rejection dies later on an error that does not name TMPDIR.
@@ -1173,7 +1151,7 @@ private
       s" point TMPDIR at an existing directory, or unset it to use /tmp"
       E-FS-DIR TMPDIR-REJECT
    then
-   s TEMP-REAL FFI:ERRNO {: real:n e:n :}
+   s TEMP-REAL OS-FILE:ERRNO {: real:n e:n :}
    \ -2: the canonical spelling and its NUL do not fit PATHZ-CAP.
    real -2 = if s TMPDIR-LONG then
    real 0 < if
@@ -1360,7 +1338,7 @@ private
    else -1 then {: kept:n :}
    tmp [:
       kept 0 >= if
-         dup kept FCHMOD-CALL 0<> if E-FS-IO ERRNO-FAIL then
+         dup kept OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then
       then
       durable if ATOMIC-SYNC else ORDER-SYNC then ;] SYNC-PATH ;
 
@@ -1389,7 +1367,7 @@ private
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
    path create-mode RESERVE-MODE {: tmp:str fd :}
    fd CLOSE-FD 0<> if
-      FFI:ERRNO {: close-cause:n :}
+      OS-FILE:ERRNO {: close-cause:n :}
       CAUSE-CLEAR
       tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
       drop

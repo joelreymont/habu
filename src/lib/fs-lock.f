@@ -10,6 +10,7 @@
 
 require src/lib/error.f
 require src/lib/fs.f
+require src/lib/os-file.f
 require src/lib/ffi-abi.f
 
 package FS-LOCK
@@ -22,7 +23,6 @@ package FS-LOCK
 11 constant WOULD-BLOCK-LINUX
 
 PROCESS-SYMBOLS
-FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FLOCK-CALL flock ( n n -- i32 ) ;FUNCTION
 
 : OPEN-FLAGS ( -- n )
@@ -45,7 +45,7 @@ public
 
 : OPEN-DIR ( str -- fd )
    {: path:str :}
-   path FS:>PATHZ OPEN-FLAGS OPEN-CALL {: opened:n :}
+   path FS:>PATHZ OPEN-FLAGS 0 OS-FILE:OPEN-ERRNO {: opened:n :}
    opened 0 < if path FS:OPEN-CALL-FAIL then
    opened >FD ;
 

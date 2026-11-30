@@ -38,7 +38,6 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
 
 PROCESS-SYMBOLS
 FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
-FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 : A-SLOT ( ^u8 n -- ^n ) {: work:^ idx:n :}
    work CELL-VIEW idx cells + ;
@@ -60,7 +59,7 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    work idx A-SLOT @ {: file:n :}
    file 0 < if 0 exit then
    -1 work idx A-SLOT !
-   file A-CLOSE-CALL 0= if 0 exit then
+   file OS-FILE:CLOSE-ERRNO 0= if 0 exit then
    FFI:ERRNO ;
 : A-CLEANUP ( ^u8 -- n ) {: work:^ :}
    work A-NEXT-CELL A-CLOSE-SLOT {: first:n :}
@@ -136,13 +135,13 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 : A-OPEN-BASE ( ^u8 n ^u8 -- ) {: path:^ flags:n work:^ :}
    path c@ SLASH = if S\" /\z" else S\" .\z" then {: base:str :}
-   AT-CWD base STR:DATA flags OS-FILE:OPEN-AT
+   AT-CWD base STR:DATA flags 0 OS-FILE:OPEN-AT
    dup 0 < if drop base STR:DATA 1 >str OPEN-CALL-FAIL then
    work A-CUR! ;
 
 \ The component's NUL follows its bytes.
 : A-OPEN-NEXT ( ^u8 n str n -- ) {: work:^ parent:n name:str flags:n :}
-   parent name STR:DATA flags OS-FILE:OPEN-AT
+   parent name STR:DATA flags 0 OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    work A-NEXT!
    work A-CUR-CELL A-CLOSE-SLOT dup 0<> if CAUSE! E-FS-IO throw then drop
@@ -265,7 +264,7 @@ public
 \ and the caller's. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : OPEN-DIR-FOLLOW ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
-   AT-CWD src >PATHZ A-FOLLOW-FLAGS OS-FILE:OPEN-AT {: dir:n :}
+   AT-CWD src >PATHZ A-FOLLOW-FLAGS 0 OS-FILE:OPEN-AT {: dir:n :}
    dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
@@ -329,7 +328,7 @@ public
    OPTION:NONE ;
 : CLOSE-DIR ( fd -- )
    0 CAUSE!
-   FD>N A-CLOSE-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   FD>N OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO ERRNO-FAIL then ;
 
 
 HB-TARGET-LINUX? [if]
@@ -373,7 +372,7 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
    {: dir:fd name:str flags:n :}
    COMPILE-READS:MISS
    name A-NAME? 0= if A-REJECT OPTION:NONE exit then
-   dir FD>N name >PATHZ flags OS-FILE:OPEN-AT A-OPENED ;
+   dir FD>N name >PATHZ flags 0 OS-FILE:OPEN-AT A-OPENED ;
 
 : A-DIGIT-COUNT ( n -- n )
    1 swap begin dup 9 > while 10 / swap 1+ swap repeat drop ;
@@ -395,7 +394,7 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
    {: from:fd src:str to:fd dst:str flags:n :}
    src A-NAME? dst A-NAME? and 0= if A-REJECT false exit then
    from FD>N src >PATHZ to FD>N dst >PATHZ2 flags
-   RENAMEAT2-CALL A-DONE ;
+   OS-FILE:RENAMEAT2 A-DONE ;
 
 public
 \ Descriptors are borrowed; opens add O_NOFOLLOW|O_CLOEXEC. A name empty, . or
@@ -427,7 +426,7 @@ public
 \ An unnamed regular file of mode 0600 in the directory, which TRY-LINK-AT
 \ names. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : TEMP-AT ( fd -- fd ) {: dir:fd :}
-   dir FD>N S\" .\z" STR:DATA A-TEMP-FLAGS MODE-PRIVATE-FILE OPENAT-CALL
+   dir FD>N S\" .\z" STR:DATA A-TEMP-FLAGS MODE-PRIVATE-FILE OS-FILE:OPEN-AT
    dup 0 < if drop TEMP-AT-FAIL then
    0 CAUSE! >FD ;
 \ Names the open file in the directory; an existing name is EEXIST.

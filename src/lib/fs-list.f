@@ -9,7 +9,6 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/os-file.f
-require src/lib/ffi-abi.f
 require src/core/compile-reads.f
 
 package FS-LIST
@@ -43,13 +42,13 @@ STRUCTURE listing DERIVE addr
 
 : FINISH ( ^listing -- ) {: ls:^ :}
    ls LISTING-FD @ {: fd:n :}
-   fd 0 >= if fd close then ;
+   fd 0 >= if fd OS-FILE:CLOSE then ;
 
 
 : OPEN ( ^listing str -- ) {: ls:^ path:str :}
    path FS:>PATHZ {: z:^ :}
    path z COMPILE-READS:FILE+
-   z open-rd {: handle:n :}
+   z OS-FILE:OPEN-RD {: handle:n :}
    handle 0 < if E-OPEN throw then
    handle ls LISTING-FD ! ;
 
@@ -57,14 +56,15 @@ STRUCTURE listing DERIVE addr
 \ the listing's offset is not the caller's.
 : OPEN-AT ( ^listing fd -- ) {: ls:^ dir:fd :}
    COMPILE-READS:MISS
-   dir FD>N S\" .\z" STR:DATA FS:OPEN-DIR-FLAGS OS-FILE:OPEN-AT
+   dir FD>N S\" .\z" STR:DATA FS:OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
    {: handle:n :}
    handle 0 < if OS-FILE:ERRNO FS:CAUSE! E-OPEN throw then
    handle ls LISTING-FD ! ;
 
 
 : READ-BLOCK ( ^listing -- n ) {: ls:^ :}
-   ls LISTING-FD @ ls LISTING-BLOCK ls LISTING-BASE getdirentries64 {: got:n :}
+   ls LISTING-FD @ ls LISTING-BLOCK ls LISTING-BASE
+   OS-FILE:GETDIRENTRIES64 {: got:n :}
    got 0 < if E-READ throw then
    got ;
 

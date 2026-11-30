@@ -382,7 +382,7 @@ public
 : TRY-FIFO-WRITER ( str -- option<fd> )
    {: ps:str :}
    ps FS:FIFO? 0= if E-FS-OPEN throw then
-   ps FS:>PATHZ FS:O-WRONLY O-NONBLOCK or OS-FILE:OPEN-NO-MODE {: opened:n :}
+   ps FS:>PATHZ FS:O-WRONLY O-NONBLOCK or 0 OS-FILE:OPEN-ERRNO {: opened:n :}
    opened 0 < if
       OS-FILE:ERRNO FS:ENXIO = if OPTION:NONE exit then
       E-FS-OPEN ERRNO-FAIL
