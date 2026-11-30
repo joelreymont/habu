@@ -363,7 +363,7 @@ DYNAMIC-BUFFER RAN-BY n
 DYNAMIC-BUFFER RETIRED n             \ the piece's retired records (RETIRED!): index, then wordlist cell
 variable RETIRED-N                   \ its records
 DYNAMIC-BUFFER COPY-CELLS n          \ the image copy WRITE patches (link-copy.f), zero-padded cells
-DYNAMIC-BUFFER CARRIER u8            \ an ELF image's carried pages, in run order (link-data.f)
+DYNAMIC-BUFFER CARRIER u8            \ an ELF image's carrier's bytes (link-data.f)
 variable CARRIER-N
 DYNAMIC-BUFFER LISTED n              \ the DATA list's offsets, sorted before WRITE lays them (link-data.f)
 variable LISTED-N

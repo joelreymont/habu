@@ -3,13 +3,20 @@
 \ after the routine band. A Mach-O image holds the copy as its non-zero cell
 \ runs, then the DATA list, the offset from DATA-VA of every cell holding a
 \ code address, which start-up adds the load offset to. An ELF image never
-\ moves: it holds a table of the copy's runs of ELF:PAGE-BYTES pages that hold a
-\ non-zero cell, whose bytes the writer's carrier load holds, and an empty
-\ list. The link also writes the header cells HEADER-CELLS names, and a Mach-O
-\ image lists the code ones. An engine's link adds the records: the target
-\ kernel's primitives, then the build's, each build record and wordlist id
-\ renumbered for the target (RECORD-IMAGE), and the record list. LINKER:WRITE
-\ writes the linked program; the other words are LINKER's own.
+\ moves: its list is empty, and its table names what the writer's carrier load
+\ holds, which maps at CARRIER-VA from the page boundary at or below the
+\ carrier's first byte. The table is page runs [off][bytes], each moving the
+\ next bytes of that mapping to DATA + off, then one record [from][to], the
+\ carrier's cell runs as offsets from CARRIER-VA. A stripped program's carrier
+\ holds its stored region's bytes, then the cell runs of every other non-zero
+\ cell: a page run, when the region holds a byte, moves the slide and the
+\ stored bytes. An engine's holds the copy's ELF:PAGE-BYTES pages that hold a
+\ non-zero cell, in page runs, and no cell runs. The link also writes the
+\ header cells HEADER-CELLS names, and a Mach-O image lists the code ones. An
+\ engine's link adds the records: the target kernel's primitives, then the
+\ build's, each build record and wordlist id renumbered for the target
+\ (RECORD-IMAGE), and the record list. LINKER:WRITE writes the linked program;
+\ the other words are LINKER's own.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -68,6 +75,9 @@ variable LDICT
 variable LFLOORREC
 \ The kernel's code end, in bytes from the text's start: the target's words follow.
 variable KERNEL-END
+\ A stripped ELF program's carrier's first byte's offset in its file page, at
+\ which its stored region starts past a page boundary; 0 in any other image.
+variable SLIDE
 
 \ The record list's offsets from the dictionary band, ascending as the records
 \ are laid; the code offset of each build record's out-of-line name.
@@ -390,26 +400,33 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 : SET? ( n -- bool ) COPY-CELLS @ 0<> ;
 
-\ The first non-zero cell at or after cell i, or COPY-N.
-: NEXT-SET ( n -- n )
-   begin dup COPY-N < if dup SET? 0= else false then while 1+ repeat ;
+\ The first non-zero cell at or after cell i and before end, or end.
+: NEXT-SET ( n n -- n )
+   {: end:n :}
+   begin dup end < if dup SET? 0= else false then while 1+ repeat ;
 
-\ The cell after the run whose first cell is i. A run's header costs two
-\ cells, so a gap of one or two zero cells stays inside it and three end it.
-: RUN-END ( n -- n )
-   begin dup 1+ NEXT-SET  2dup swap - 3 <=  over COPY-N < and while nip repeat
+\ The cell after the run whose first cell is i, no later than end. A run's
+\ header costs two cells, so a gap of one or two zero cells stays inside it
+\ and three end it.
+: RUN-END ( n n -- n )
+   {: end:n :}
+   begin dup 1+ end NEXT-SET  2dup swap - 3 <=  over end < and while nip repeat
    drop 1+ ;
 
-: RUN, ( n n -- )
-   {: first:n end:n :}
-   first CELL * NATIVE:U64,  end first - NATIVE:U64,
-   end first ?do i COPY-CELLS @ NATIVE:U64, loop ;
+: RUN, ( n n [ n -- ] -- )
+   {: first:n end:n emit :}
+   first CELL * emit execute  end first - emit execute
+   end first ?do i COPY-CELLS @ emit execute loop ;
 
-\ A Mach-O image's copy as runs [off u64][n u64][n cells], off the run's byte
-\ offset from DATA; zero cells outside a run are not written.
-: RUNS, ( -- )
-   0 NEXT-SET
-   begin dup COPY-N < while dup RUN-END tuck RUN, NEXT-SET repeat drop ;
+\ The copy's cells [from, to) as runs [off u64][n u64][n cells], off the run's
+\ byte offset from DATA, each cell given to emit; zero cells outside a run are
+\ not written.
+: RUNS, ( n n [ n -- ] -- )
+   {: from:n to:n emit :}
+   from to NEXT-SET
+   begin dup to < while
+      dup to RUN-END  2dup emit RUN,  nip  to NEXT-SET
+   repeat drop ;
 
 
 : CARRIER$ ( -- str ) 0 CARRIER CARRIER-N @ >str ;
@@ -426,7 +443,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ The page holding the first non-zero cell at or after cell i, or PAGES.
 : NEXT-PAGE ( n -- n )
-   NEXT-SET dup COPY-N < if PAGE-CELLS / else drop PAGES then ;
+   COPY-N NEXT-SET dup COPY-N < if PAGE-CELLS / else drop PAGES then ;
 
 \ The page after the run of carried pages whose first is p.
 : PAGE-RUN-END ( n -- n )
@@ -448,15 +465,52 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    end first - PAGE-BYTES * NATIVE:U64,
    end first ?do i CARRY-PAGE loop ;
 
-\ An ELF image's copy as a table of runs [off u64][bytes u64], both multiples
-\ of PAGE-BYTES, each a maximal run of pages holding a non-zero cell; the
-\ pages go to CARRIER, and a page of zero cells is not carried.
+\ An engine's copy as page runs [off u64][bytes u64], both multiples of
+\ PAGE-BYTES, each a maximal run of pages holding a non-zero cell; the pages
+\ go to CARRIER, and a page of zero cells is not carried.
 : PAGE-RUNS, ( -- )
    0 CARRIER-N !
    0 NEXT-PAGE
    begin dup PAGES < while
       dup PAGE-RUN-END tuck PAGE-RUN,  PAGE-CELLS * NEXT-PAGE
    repeat drop ;
+
+: CARRIER-U64, ( n -- )
+   CARRIER-N @ {: at:n :}
+   at CELL + CARRIER-RESERVE
+   at CARRIER LE:U64!  CELL CARRIER-N +! ;
+
+\ The stored region's bytes in the carrier, then zeros to a cell boundary.
+: CARRY-STORED ( -- )
+   STORED-START @ {: from:n :}
+   STORED-END @ from - {: u:n :}
+   u CELL 1- +  CELL negate and {: padded:n :}
+   padded CARRIER-RESERVE
+   from COPY-AT  0 CARRIER  u BYTE-COPY
+   padded u ?do 0 i CARRIER c! loop
+   padded CARRIER-N ! ;
+
+\ The bytes the table's records span: a page run when the stored region holds
+\ a byte, then the cell runs' record.
+: TABLE-BYTES ( -- n )
+   STORED-END @ STORED-START @ - 0 > if 32 else 16 then ;
+
+\ A stripped program's table and carrier: the stored region moved, the rest stored.
+: STORED-RUNS, ( -- )
+   STORED-START @ {: from:n :}
+   STORED-END @ from - {: u:n :}
+   u 0 > if  from SLIDE @ - NATIVE:U64,  SLIDE @ u + NATIVE:U64,  then
+   CARRY-STORED
+   SLIDE @ CARRIER-N @ + NATIVE:U64,
+   0  from CELL /  ['] CARRIER-U64, RUNS,
+   STORED-END @ CELL 1- + CELL /  COPY-N  ['] CARRIER-U64, RUNS,
+   SLIDE @ CARRIER-N @ + NATIVE:U64, ;
+
+\ An ELF image's table and carrier: an engine's page runs and no cell runs, a
+\ stripped program's STORED-RUNS,.
+: ELF-RUNS, ( -- )
+   ENGINE? @ 0= if STORED-RUNS, exit then
+   PAGE-RUNS,  0 NATIVE:U64,  0 NATIVE:U64, ;
 
 
 \ The cells holding a code address, the code header cells last.
@@ -477,7 +531,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ After PLACE-ROUTINES: at an 8-byte boundary the copy with the header cells
-\ written, as cell runs then the DATA list for a Mach-O image, as page runs
+\ written, as cell runs then the DATA list for a Mach-O image, as ELF-RUNS,
 \ then an empty list for an ELF one.
 : DATA-IMAGE ( RTARGET:image -- )
    {: image:RTARGET:image :}
@@ -489,8 +543,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    HEADER-CELLS
    ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
    image MATCH RTARGET:image
-      macho OF RUNS, ENDOF
-      elf OF PAGE-RUNS, ENDOF
+      macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
+      elf OF ELF-RUNS, ENDOF
       pe OF s" PE" NO-WRITER ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
@@ -538,6 +592,15 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    s" FLOORREC" NATIVE:SYM-LABEL LFLOORREC NATIVE:LABEL! ;
 
 
+\ After LAYOUT, a stripped ELF program's data laid again with its stored region
+\ at the offset in its file page the carrier's first byte will take.
+: SLIDE-DATA ( -- )
+   0 SLIDE !
+   ELF? 0= if exit then
+   BAND-END @ 7 + -8 and  TABLE-BYTES +
+   NATIVE:ELF-IMPORTS$ ELF:CARRIER-OFF  PAGE-BYTES mod  SLIDE !
+   SLIDE @ LAY-REGIONS ;
+
 \ A stripped program's code: the start-up, the kernel code the program reaches,
 \ the routines and the data it reaches, for the image.
 \ HEADER-CELLS reads LUNCAUGHT and LSIGH after the cut.
@@ -550,7 +613,9 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    LSIGH NATIVE:LABEL@ NATIVE:ROOT-LABEL
    NATIVE:CUT
    NATIVE:SIZE KERNEL-END !
-   false ['] DATA-ADDRESS PLACE-ROUTINES
+   false LAYOUT
+   SLIDE-DATA
+   ['] DATA-ADDRESS PLACE-LAID
    image DATA-IMAGE ;
 
 
@@ -578,6 +643,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 \ the records, for the image.
 : LINK-ENGINE ( RTARGET:image -- )
    {: image:RTARGET:image :}
+   0 SLIDE !
    ADOPT-LABELS
    NATIVE:SIZE KERNEL-END !
    PRIM-TEXTS
@@ -587,6 +653,9 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    image DATA-IMAGE
    RECORD-IMAGE ;
 
+
+\ The address of an ELF carrier's first byte.
+: CARRIER-AT ( -- n ) s" CARRIER-VA" NATIVE:SYM SLIDE @ + ;
 
 \ Write the linked image and sign it, in the image's format.
 : EMIT-IMAGE ( str str RTARGET:image -- )
@@ -602,9 +671,9 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
          NATIVE:X64? if
             NATIVE:TEXT-VA X64CODE:FIXUPS!
             NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA
-            NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM CARRIER$ ELF:BUILD-X64
+            NATIVE:ELF-IMPORTS$ CARRIER-AT CARRIER$ ELF:BUILD-X64
          else
-            ELF:ASM-CODE NATIVE:TEXT-VA NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM
+            ELF:ASM-CODE NATIVE:TEXT-VA NATIVE:ELF-IMPORTS$ CARRIER-AT
             CARRIER$ ELF:BUILD-IMAGE
          then
          ELF:CODESIG2

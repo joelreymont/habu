@@ -816,12 +816,12 @@ private
    RAX 0 GTOD ASM-SINK ENC-MOV-RM  0 G-PUSH ;
 
 \ RAX receives the named import's address from this run's GOT; it enters as the
-\ text address RBASE-CELL holds. The read-write segment starts the text's size
-\ past the image base.
+\ text address RBASE-CELL holds. The image's header names the read-write
+\ tail's address.
 : GOT-ENTRY, ( str -- )
    ELF:IMPORT-ROW ELF:SLOT-OFF {: slot:n :}
    RAX LINUX-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
-   RAX RAX LINUX-LAYOUT:IMAGE-TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-ADD-RM
+   RAX RAX LINUX-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM ;
 
 : LIBC-ENTRY, ( str -- )

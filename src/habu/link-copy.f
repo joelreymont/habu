@@ -26,8 +26,11 @@
 \ bodies the program does not keep zeroed; then the stored region, the segments
 \ that hold a nonzero byte in the build (a live extent, a span of the live rest
 \ unit, a kept body whose unit is dead); then the zero region, the segments that
-\ hold none. A body goes with its length cell and the byte past it. Each region
-\ starts on REGION-UP's boundary and lays its segments in build order, each at
+\ hold none. A body goes with its length cell and the byte past it. The stored
+\ region starts a slide past the first REGION-UP boundary after the header, the
+\ zero region on the first one after the stored region. The slide is the offset
+\ of an ELF carrier's first byte within its file page, 0 in any other image.
+\ Each region lays its segments in build order, each at
 \ the first offset past the one before that keeps its offset modulo a cell, so
 \ an interior address keeps its meaning. An address where data ends lies in its
 \ extent (above), so segments that touch may lie in different regions. The
@@ -77,6 +80,8 @@ variable STR-N
 DYNAMIC-BUFFER SEGS n
 variable SEG-N
 variable LAID-END                    \ where LAY-DATA lays next; then the laid length
+variable STORED-START                \ the stored region's image offset
+variable STORED-END                  \ the offset past its last laid byte
 variable EXT-I                       \ BY-EXT's next row to lay
 variable BODY-I                      \ STR-AT's next body to lay
 
@@ -360,8 +365,8 @@ variable BODY-I                      \ STR-AT's next body to lay
 : ELF? ( -- bool )
    TARGET @ RTARGET:IMAGE@  RTARGET-IMAGE:ELF RTARGET-IMAGE:EQ ;
 
-\ An ELF image's page: the boot moves whole pages, and one image runs on every
-\ page size its machine's kernels have.
+\ An ELF image's page, the largest its machine's kernels have: a move of the
+\ stored region replaces no kernel page of another region on any of them.
 : PAGE-BYTES ( -- n ) NATIVE:X64? ELF:PAGE-BYTES ;
 
 \ Image offset n rounded up to a region's start: in an ELF image a page, so no
@@ -402,18 +407,26 @@ variable BODY-I                      \ STR-AT's next body to lay
    img s 1 SEG @ + LAID-END !
    s REACH-CK ;
 
-\ From the next region start, each segment whose nonzero flag is f.
+\ From LAID-END, each segment whose nonzero flag is f.
 : LAY-REGION ( n -- )
    {: f:n :}
-   LAID-END @ REGION-UP LAID-END !
    SEG-N @ 0 ?do i 3 SEG @ f = if i LAY-SEG then loop ;
+
+\ The stored region slid by n bytes, then the zero region; a second call lays
+\ the segments again.
+: LAY-REGIONS ( n -- )
+   {: slide:n :}
+   OPEN-DP @ BASE @ - REGION-UP  slide +  dup STORED-START !  LAID-END !
+   1 LAY-REGION
+   LAID-END @ STORED-END !
+   LAID-END @ REGION-UP LAID-END !
+   0 LAY-REGION ;
 
 \ A stripped program's image data: the header, the stored region, then the
 \ zero region.
 : LAY-DATA ( -- )
-   OPEN-DP @ BASE @ - LAID-END !
    LAY-UNITS
-   1 LAY-REGION  0 LAY-REGION ;
+   0 LAY-REGIONS ;
 
 
 \ The units the program reaches from the header, in rounds of reads until one

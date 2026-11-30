@@ -6,15 +6,16 @@
 \ rejects a bare name a host global also owns.
 \ The image offsets are ELF64 format facts: IMAGE-TEXT-SIZE-OFF is the first
 \ program header's p_filesz (64-byte header, then type, flags, offset, vaddr and
-\ paddr). DATA-VA is a Linux fixed mapping, not an architecture fact: on
+\ paddr), IMAGE-TAIL-VA-OFF the second's p_vaddr, the read-write tail's
+\ address (56-byte headers). DATA-VA is a Linux fixed mapping, not an architecture fact: on
 \ x86_64 as on aarch64 nothing maps from the code region's end, $4700000 above
 \ a non-PIE image at $400000, up to the window, and at 2 GiB the window's first
 \ 2 GiB lie below 4 GiB.
 \
 \ DATA is one lazy anonymous reservation of DATA-SIZE bytes at DATA-VA, taken by
 \ the boot before Habu code runs, charged only for the pages it touches and
-\ never rebased. The boot moves the image's carried pages into it, each a clean
-\ file page until the program writes it. The size is a model fact, not a demand:
+\ never rebased. The boot moves the image's stored data into it, each page a
+\ clean file page until the program writes it. The size is a model fact, not a demand:
 \ the window must end inside the smallest user address space an arm64 Linux
 \ kernel configures outside CONFIG_EXPERT, CONFIG_ARM64_VA_BITS_39's 512 GiB,
 \ below its top-down mmap base. The window ends at DATA-VA + 2^38 = $4080000000,
@@ -29,13 +30,14 @@
 \ bottom-up layout (vm.legacy_va_layout=1, setarch -L or an unlimited stack)
 \ maps the loader and libraries from TASK_SIZE/4 = 128 GiB up, inside it.
 \
-\ The image's carrier, the read-write load that holds DATA's initial pages,
+\ The image's carrier, the read-write load that holds DATA's initial bytes,
 \ loads at CARRIER-VA, just past the window, so no mapping bounds its size; the
 \ kernel starts the brk heap after it.
 
 package LINUX-LAYOUT
 public
 96 constant IMAGE-TEXT-SIZE-OFF
+136 constant IMAGE-TAIL-VA-OFF
 $1000 constant IMAGE-TEXT-CONTENT-ADJ
 0 constant IMAGE-TEXT-TRAILER-ADJ
 $80000000 constant DATA-VA

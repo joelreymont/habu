@@ -6,15 +6,15 @@
 \ - names: the names, records and record-list rows, what the program holds to
 \   find a word by its name;
 \ - data written and data zero: the data and data-list rows and, in ELF, the
-\   carrier's load; in Mach-O data zero is the zero cells inside the DATA
+\   carrier from its first byte; in Mach-O data zero is the zero cells inside the DATA
 \   image's runs, data written the rest, the runs' headers included; in ELF
 \   the run table is data written, and the carrier's zero cells are data zero
 \   and the rest data written;
 \ - padding: the pad rows; in Mach-O the gap after the load commands up to
 \   __text, the gap after __text to its segment's end and __DATA_CONST past
 \   __got; in ELF the bytes before the code no header or table holds, the
-\   gap after the code to its load's end and the gap after the read-write
-\   load up to the carrier's;
+\   gap after the code to its load's end and the gaps before and after the
+\   read-write load, up to the carrier's first byte;
 \ - other: in Mach-O the header and load commands, __got and __LINKEDIT; in
 \   ELF the header, the program headers, the dynamic-linking tables and the
 \   read-write load's dynamic section and slots.
@@ -86,16 +86,11 @@ variable OTHER-SIZE
    s" records" IMAGE-NAMES:KIND-BYTES +
    s" record-list" IMAGE-NAMES:KIND-BYTES + ;
 
-: ZEROS? ( n n -- bool ) {: at:n end:n :}
-   end at ?do IMG@ i + c@ 0<> if false unloop exit then loop true ;
-
-\ The text's load pads the code with zeros to the next page.
+\ The map's rows end where the text's load does.
 : ELF-TEXT-END ( -- n )
    ELF:TEXT-OFF MAP-BYTES + {: end:n :}
-   end ELF:TEXT-OFF >= end ELF:TEXT-LIMIT <= and
-   ELF:TEXT-LIMIT end - ELF:TEXT-ALIGN < and
-   end ELF:TEXT-LIMIT ZEROS? and 0= if
-      s" image-size: the map's rows do not end at the code's last page" EXIT-STATUS:DATAERR die
+   end ELF:TEXT-LIMIT = 0= if
+      s" image-size: the map's rows do not end at the text's end" EXIT-STATUS:DATAERR die
    then end ;
 
 : TEXT-OFF ( -- n )

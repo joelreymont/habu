@@ -1,7 +1,12 @@
 \ elf.f - the ELF writer for Linux arm64 and x86-64. The kernel object
 \ supplies the libc names its GOT binds.
-\ Every PT_LOAD sits on a PAGE-BYTES boundary so the text and the read-write
-\ tail never share a kernel page on any supported page size.
+\ The file is the header page, the code, the read-write tail at the next cell
+\ and the carrier, with no padding between them but the tail's alignment and
+\ the carrier's. Each PT_LOAD's address is congruent to its file offset modulo
+\ PAGE-BYTES, the largest page any of the machine's kernels uses. The text
+\ maps the file from offset 0 to the code's end; the tail loads PAGE-BYTES
+\ above the address that follows the code, so the two never share a kernel
+\ page, and code finds the tail through its program header's p_vaddr.
 \
 \ The code region is a PT_LOAD of REGION bytes at the image's base plus
 \ REGION-OFF that holds no file bytes: the kernel reserves it at exec, so the
@@ -9,11 +14,14 @@
 \ engine's boot maps the region's views over it; a stripped program keeps its
 \ readable zero pages, which the x86-64 crash dump reads.
 \
-\ The carrier is a read-write PT_LOAD at the address the build's kernel names,
-\ past the DATA window, that holds DATA's initial pages for the boot to move
-\ into the window.
-\ Its bytes end the file, from the PAGE-BYTES boundary after the read-write
-\ tail.
+\ The carrier holds what the boot stores and moves into the DATA window; its
+\ bytes end the file. The linker gives the address of its first byte, which
+\ lies at the first file offset past the tail congruent to that address, so a
+\ linker that predicts the offset pads nothing. Its read-write PT_LOAD maps
+\ the file from the PAGE-BYTES boundary at or below that byte, at the address
+\ less the byte's offset in its page, but starts past the program headers: the
+\ kernel gives the loader, as AT_PHDR, the address in the last load that holds
+\ them, and the boot moves the carrier's pages away.
 \
 \ OPEN reads the extents of such an executable: the ELF header, its six
 \ program headers (the text's PT_LOAD, the read-write tail's PT_LOAD, PT_INTERP,
@@ -88,8 +96,9 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 ELF-DYNAMIC-SZ constant ELF-GOT-OFF
 
 public
-\ The bytes a load and a carried page of DATA are multiples of: the base page of
-\ an x86-64 kernel, the largest one of an ARM64 kernel.
+\ The bytes a load's address and file offset agree modulo, and an engine's
+\ carried DATA pages hold: the base page of an x86-64 kernel, the largest one
+\ of an ARM64 kernel.
 : PAGE-BYTES ( bool -- n ) if $1000 else PROT-PAGE-MAX then ;
 
 \ The libc symbols the loader binds into the GOT of the tree's kernel, in slot
@@ -132,16 +141,21 @@ private
 : ELF-TABLES-END ( -- n ) ELF-RELA-OFF ELF-RELA-SZ + ;
 public
 variable CODELEN
+
+\ The file offset of a carrier that follows code of n bytes and a GOT binding
+\ the import names given, unpadded. It sets the names BUILD-IMAGE sets.
+: CARRIER-OFF ( n str -- n )
+   IMPORT-NAMES:SPAN!
+   LINUX-LAYOUT:CODE-OFF + ELF-ALIGN8 ELF-RW-SZ + ;
 private
-variable ELF-TEXT-SIZE
 PTR-VARIABLE TEXT
 PTR-VARIABLE CARRIER-A
 variable CARRIER-N
-variable CARRIER-BASE                \ the carrier's load address
+variable CARRIER-BASE                \ the address of the carrier's first byte
 
-: ELF-PAGE-UP ( n -- n )
-   X64 @ PAGE-BYTES {: page:n :}
-   page 1- + page negate and ;
+: ELF-PAGE ( -- n ) X64 @ PAGE-BYTES ;
+
+: ELF-PAGE-UP ( n -- n ) ELF-PAGE 1- + ELF-PAGE negate and ;
 
 : ASM-CODELEN! ( -- )
    ASM-LEN CODELEN ! CODE TEXT ! ;
@@ -151,11 +165,17 @@ public
    ASM-CODELEN!
    ASM-PHASE ;
 
-: TEXTSZ ( -- n )  LINUX-LAYOUT:CODE-OFF CODELEN @ + ELF-PAGE-UP ;
+: TEXTSZ ( -- n )  LINUX-LAYOUT:CODE-OFF CODELEN @ + ;
 
 private
-\ The carrier's file offset: the boundary after the read-write tail.
-: ELF-CARRIER-AT ( -- n ) TEXTSZ ELF-RW-SZ + ELF-PAGE-UP ;
+\ The read-write tail's file offset.
+: ELF-RW-AT ( -- n ) TEXTSZ ELF-ALIGN8 ;
+
+\ The carrier's first byte's offset in its page, and its file offset: the
+\ first past the read-write tail with that offset in its page.
+: ELF-CARRIER-IN ( -- n ) CARRIER-BASE @ ELF-PAGE 1- and ;
+: ELF-CARRIER-AT ( -- n )
+   ELF-RW-AT ELF-RW-SZ +  ELF-CARRIER-IN -  ELF-PAGE-UP  ELF-CARRIER-IN + ;
 
 \ The buffer fits the file BUILD-ELF writes.
 : ELF-MSIZE! ( -- ) ELF-CARRIER-AT CARRIER-N @ + MSIZE! ;
@@ -164,7 +184,7 @@ private
    VMBASE @ + ;
 
 : ELF-RW-VA ( -- n )
-   VMBASE @ ELF-TEXT-SIZE @ + ;
+   VMBASE @ ELF-RW-AT + ELF-PAGE + ;
 
 : ELF-SLOT-VA ( n -- n )
    SLOT-OFF ELF-RW-VA + ;
@@ -197,25 +217,29 @@ private
    align IMG-M64 ;
 
 : ELF-RX-PHDR, ( -- )
-   PT-LOAD PF-RX 0 VMBASE @ ELF-TEXT-SIZE @ dup X64 @ PAGE-BYTES ELF-PHDR, ;
+   PT-LOAD PF-RX 0 VMBASE @ TEXTSZ dup ELF-PAGE ELF-PHDR, ;
 
 : ELF-RW-PHDR, ( -- )
-   PT-LOAD PF-RW ELF-TEXT-SIZE @ ELF-RW-VA ELF-RW-SZ dup X64 @ PAGE-BYTES
-   ELF-PHDR, ;
+   PT-LOAD PF-RW ELF-RW-AT ELF-RW-VA ELF-RW-SZ dup ELF-PAGE ELF-PHDR, ;
 
 : ELF-INTERP-PHDR, ( -- )
    PT-INTERP PF-R ELF-INTERP-OFF ELF-INTERP-OFF ELF-VA ELF-INTERP-SZ dup 1
    ELF-PHDR, ;
 
 : ELF-DYNAMIC-PHDR, ( -- )
-   PT-DYNAMIC PF-RW ELF-TEXT-SIZE @ ELF-RW-VA ELF-DYNAMIC-SZ dup 8 ELF-PHDR, ;
+   PT-DYNAMIC PF-RW ELF-RW-AT ELF-RW-VA ELF-DYNAMIC-SZ dup 8 ELF-PHDR, ;
 
 : ELF-REGION-PHDR, ( -- )
-   PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION X64 @ PAGE-BYTES ELF-PHDR, ;
+   PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION ELF-PAGE ELF-PHDR, ;
 
+: ELF-PHDRS-END ( -- n ) ELF-HDR-SZ ELF-PHDR-SZ ELF-PHDR-N * + ;
+
+\ From the carrier's page boundary, or past the program headers when that is 0.
 : ELF-CARRIER-PHDR, ( -- )
-   PT-LOAD PF-RW ELF-CARRIER-AT CARRIER-BASE @ CARRIER-N @ dup
-   X64 @ PAGE-BYTES ELF-PHDR, ;
+   ELF-CARRIER-AT ELF-CARRIER-IN - {: page:n :}
+   page ELF-PHDRS-END max {: off:n :}
+   PT-LOAD PF-RW off  CARRIER-BASE @ ELF-CARRIER-IN - off + page -
+   ELF-CARRIER-AT CARRIER-N @ + off -  dup  ELF-PAGE ELF-PHDR, ;
 
 \ The loads ascend by address: text, read-write tail, code region, carrier.
 : ELF-PHDRS, ( -- )
@@ -309,7 +333,7 @@ private
    CARRIER-A @ CARRIER-N @ >str M-BYTES ;
 
 : BUILD-ELF ( -- )
-   TEXTSZ ELF-RW-SZ + REGION-OFF > if
+   ELF-RW-AT ELF-PAGE + ELF-RW-SZ + REGION-OFF > if
       s" elf: the text overlaps the runtime code region" EXIT-STATUS:IMAGE die
    then
    ELF-TABLES-END LINUX-LAYOUT:CODE-OFF > if
@@ -319,13 +343,11 @@ private
       s"  bytes" SB-APPEND  SB$ EXIT-STATUS:IMAGE die
    then
    ELF-MSIZE! M-RESET
-   TEXTSZ ELF-TEXT-SIZE !
    ELF-HDR,
    ELF-PHDRS,
    ELF-RX-META,
    TEXT @ CODELEN @ >str M-BYTES
-   TEXTSZ M-OFF M-PAD-OFF
-   ELF-TEXT-SIZE @ ELF-RW-AT,
+   ELF-RW-AT ELF-RW-AT,
    ELF-CARRIER,
    M-HERE MLEN! ;
 
@@ -334,8 +356,8 @@ private
 
 public
 \ The program as an ELF file whose code maps at the first address, its GOT
-\ binding the import names given and its carrier, loaded at the second
-\ address, holding the bytes given last.
+\ binding the import names given and its carrier, whose first byte loads at
+\ the second address, holding the bytes given last.
 : BUILD-IMAGE ( asm n str n str -- img )
    CARRIER!
    IMPORT-NAMES:SPAN!
@@ -401,6 +423,7 @@ variable RELA-BYTES
 : HASH-BYTES ( -- n )
    HASH-AT @ U32@ HASH-AT @ 4 + U32@ + 2 + 4 * ;
 : SYM-BYTES ( -- n ) HASH-AT @ 4 + U32@ SYM-ENT @ * ;
+: TEXT-ALIGN ( -- n ) RX-HDR @ P-ALIGN ;
 
 public
 
@@ -415,7 +438,6 @@ public
    STR-BYTES @ + RELA-BYTES @ + ;
 : TEXT-OFF ( -- n ) 24 U64@ VA>OFF ;
 : TEXT-LIMIT ( -- n ) RX-HDR @ P-FILESZ ;
-: TEXT-ALIGN ( -- n ) RX-HDR @ P-ALIGN ;
 : RW-BYTES ( -- n ) RW-HDR @ P-FILESZ ;
 
 private
@@ -476,26 +498,31 @@ private
    r P-ALIGN TEXT-ALIGN = and  r P-VA RW-HDR @ P-VA RW-BYTES + >= and
    s" elf: the code region's load is not REGION bytes at REGION-OFF past the text" CHECK ;
 
-\ The carrier's load maps whole pages from the page boundary after the
-\ read-write load to the file's end.
+\ The read-write load's end, where the carrier's bytes may start.
+: RW-END ( -- n ) RW-OFF RW-BYTES + ;
+
+\ The carrier's load ends the file and starts past the headers, in the page that
+\ holds or follows the read-write load's end, at an address congruent to it.
 : CHECK-CARRIER ( -- )
    CARRIER-HDR @ {: c:n :}
-   RW-OFF RW-BYTES + TEXT-ALIGN 1- + TEXT-ALIGN negate and {: start:n :}
-   c P-OFF start = c P-OFF c P-FILESZ + BYTES @ = and
-   c P-FILESZ c P-MEMSZ = and c P-FILESZ TEXT-ALIGN mod 0= and
+   c P-OFF TEXT-ALIGN 1- invert and {: page:n :}
+   c P-VA c P-OFF - TEXT-ALIGN mod 0=  c P-OFF HEADERS-BYTES >= and
+   page TEXT-ALIGN + RW-END > and  page RW-END TEXT-ALIGN + < and
+   c P-OFF c P-FILESZ + BYTES @ = and  c P-FILESZ c P-MEMSZ = and
    c P-ALIGN TEXT-ALIGN = and
    s" elf: the carrier's load does not end the file" CHECK
    c P-OFF c P-FILESZ AT drop ;
 
-\ The text's load maps the file from its first byte to a page boundary, and
-\ the read-write load maps what follows at the address that follows it.
+\ The text's load maps the file from its first byte at a page boundary, and
+\ the read-write load maps what follows at the next cell, a page above the
+\ address that follows the text.
 : CHECK-LOADS ( -- )
    TEXT-ALIGN POW2? s" elf: the text's page is not a power of two" CHECK
    RX-HDR @ P-OFF 0= TEXT-LIMIT RX-HDR @ P-MEMSZ = and
-   RX-VA TEXT-ALIGN mod 0= and TEXT-LIMIT TEXT-ALIGN mod 0= and
-   s" elf: the text's load is not on page boundaries" CHECK
+   RX-VA TEXT-ALIGN mod 0= and
+   s" elf: the text's load does not map the file from a page boundary" CHECK
    0 TEXT-LIMIT AT drop
-   RW-OFF TEXT-LIMIT = RW-HDR @ P-VA RX-VA RW-OFF + = and
+   RW-OFF  TEXT-LIMIT 7 + -8 and =  RW-HDR @ P-VA  RX-VA RW-OFF + TEXT-ALIGN + = and
    RW-BYTES RW-HDR @ P-MEMSZ = and RW-HDR @ P-ALIGN TEXT-ALIGN = and
    s" elf: the read-write load does not follow the text" CHECK
    RW-OFF RW-BYTES AT drop
@@ -571,8 +598,11 @@ public
    image STR:DATA IMAGE ! image STR:LEN BYTES !
    CHECK-HEADER PHDRS CHECK-LOADS CHECK-DYNAMIC CHECK-TABLES ;
 
-\ The opened image's carrier: its file offset and length.
-: CARRIER ( -- n n ) CARRIER-HDR @ dup P-OFF swap P-FILESZ ;
+\ The opened image's carrier: the file offset of its first byte, the first its
+\ load maps past the read-write load, and its length to the file's end.
+: CARRIER ( -- n n )
+   CARRIER-HDR @ P-OFF RW-END max {: at:n :}
+   at  BYTES @ at - ;
 
 ;package
 ;using   \ LINUX-LAYOUT

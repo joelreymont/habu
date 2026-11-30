@@ -13,15 +13,47 @@ private
 using X64ASM
 using X64CODE
 
-\ Move each run [off][bytes] in [r9, last) from the carrier, rdi at its pages,
-\ to DATA-VA + off; the syscall keeps rdi, rsi and r9. A failed move dies.
+\ Store each cell run [off][n][n cells] in [r8, rsi) at DATA-VA + off, rdi the
+\ target and rcx the cells left.
+: STORE-RUNS, ( -- )
+   LBL LBL LBL {: more:label each:label done:label :}
+   more LBL,
+   R8 RSI ASM-SINK ENC-CMP-RR C-AE done JCC,
+   RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
+   RCX R8 8 MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
+   RDI RAX ASM-SINK ENC-ADD-RR
+   R8 16 >IMM8 ASM-SINK ENC-ADD-RI8
+   each LBL,
+   RCX RCX ASM-SINK ENC-TEST-RR C-E more JCC,
+   RAX R8 MEM-AT ASM-SINK ENC-MOV-RM
+   RAX RDI MEM-AT ASM-SINK ENC-MOV-MR
+   R8 8 >IMM8 ASM-SINK ENC-ADD-RI8
+   RDI 8 >IMM8 ASM-SINK ENC-ADD-RI8
+   RCX ASM-SINK ENC-DEC
+   each JMP,
+   done LBL, ;
+
+\ The table [first, last) ends in the record [from][to] that names the cell
+\ runs as offsets from CARRIER-VA, which are stored first, since a move takes
+\ their pages away. Then each page run [off][bytes] in [r9, last - 16) moves
+\ from the carrier, rdi at its bytes, to DATA-VA + off; the syscall keeps rdi,
+\ rsi and r9. A failed move dies.
 : MOVE-RUNS, ( label label -- )
    {: first:label last:label :}
    LBL LBL LBL {: more:label bad:label done:label :}
+   R9 last MOVABS,
+   R8 R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI R9 -8 MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX LINUX-LAYOUT:CARRIER-VA VA>N IMM,
+   R8 RAX ASM-SINK ENC-ADD-RR
+   RSI RAX ASM-SINK ENC-ADD-RR
+   STORE-RUNS,
    RDI LINUX-LAYOUT:CARRIER-VA VA>N IMM,
    R9 first MOVABS,
    more LBL,
    RAX last MOVABS,
+   RAX 16 >IMM8 ASM-SINK ENC-SUB-RI8
    R9 RAX ASM-SINK ENC-CMP-RR C-AE done JCC,
    R8 R9 MEM-AT ASM-SINK ENC-MOV-RM
    RSI R9 8 MEM-OFF ASM-SINK ENC-MOV-RM

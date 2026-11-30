@@ -108,11 +108,12 @@ $100 constant AT-SYMLINK-NOFOLLOW
 : OS-TIMER-HZ ( n -- ) 1000000000 LIT64, ;
 
 \ x16 = the named import's address, read from the GOT each run (an image saves
-\ none), from x16 = the text address RBASE-CELL holds. Clobbers x15, x17.
+\ none), from x16 = the text address RBASE-CELL holds; the image's header names
+\ the read-write tail's address. Clobbers x15.
 : SLOT-AT, ( str -- ) {: name:str :}
    15 CODE-OFF LIT64,  16 16 15 SUB,
-   17 16 IMAGE-TEXT-SIZE-OFF LDR,
-   16 16 17 ADD,  16 16 name ELF:IMPORT-ROW ELF:SLOT-OFF LDR, ;
+   16 16 IMAGE-TAIL-VA-OFF LDR,
+   16 16 name ELF:IMPORT-ROW ELF:SLOT-OFF LDR, ;
 
 private
 \ OS-TIMER-NOW's frame: the timespec, then x0-x18 and x30, the registers a C

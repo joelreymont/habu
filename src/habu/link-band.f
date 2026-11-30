@@ -508,11 +508,17 @@ variable UNSAFE-COUNT
    r 0 >= if r XREF-REC NDICT:COPY-TRAILER NATIVE:BYTES, then ;
 
 
+\ Each placed emission at the offset LAYOUT gave it, its data addresses
+\ through data.
+: PLACE-LAID ( [ n -- n ] -- )
+   {: data :}
+   NSHADOW:EMISSIONS 0 ?do i PLACED @ 0<> if i data PLACE-ONE then loop ;
+
 \ Each placed emission, after the kernel NATIVE:ADOPT laid, its data addresses
 \ through data; dict as LAYOUT takes it.
 : PLACE-ROUTINES ( bool [ n -- n ] -- )
    {: dict:bool data :}
    dict LAYOUT
-   NSHADOW:EMISSIONS 0 ?do i PLACED @ 0<> if i data PLACE-ONE then loop ;
+   data PLACE-LAID ;
 
 ;package

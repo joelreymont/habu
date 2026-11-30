@@ -1,11 +1,12 @@
 \ boot.f - the arm64 start-up at offset 0 of a product's code. START, maps the
-\ stacks and DATA and places the DATA image in it: on Linux it moves the
-\ carrier's pages to each run the table names, on macOS it stores each run's
-\ cells. It adds the load offset to each cell the DATA list names, writes the
-\ run-time cells and calls the entry the build stored. ENGINE-START, first
-\ maps the code region, copies the record image into its dictionary band and
-\ slides the record list, then builds the name index and enters the engine's
-\ main. Its caller binds the tail's labels.
+\ stacks and DATA and places the DATA image in it: on Linux it stores the
+\ carrier's cell runs, then moves the carrier's bytes to each page run the
+\ table names; on macOS it stores the table's cell runs. It adds the load
+\ offset to each cell the DATA list names, writes the run-time cells and calls
+\ the entry the build stored. ENGINE-START, first maps the code region, copies
+\ the record image into its dictionary band and slides the record list, then
+\ builds the name index and enters the engine's main. Its caller binds the
+\ tail's labels.
 HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
@@ -55,15 +56,29 @@ using SYSCALL
    rd l LOFF,  rd 9 rd ADD, ;
 
 
+\ Store each cell run [off][n][n cells] in [x1, x2) at DATA + off, x3 the
+\ target and x4 the cells left; DATA outside the runs keeps what it holds.
+: STORE-RUNS, ( -- )
+   LBL LBL LBL {: more:label each:label done:label :}
+   more LBL,  1 2 CMP,  C-CS done BCOND,
+      3 1 0 LDR,  4 1 8 LDR,  1 1 16 ADDI,  3 XREG-RBASE 3 ADD,
+      each LBL,  4 more CBZ,
+         5 1 0 LDR,  5 3 0 STR,
+         1 1 8 ADDI,  3 3 8 ADDI,  4 4 1 SUBI,  each B,
+   done LBL, ;
+
 HB-TARGET-LINUX-ARM64? [if]
-\ Move each run [off][bytes] in [x6, x7) from the carrier, x10 at its pages,
-\ to DATA + off. A failed move dies.
+\ The cell runs the table's last record [from][to] names are stored before any
+\ page run moves, since a move takes their pages. A failed move dies.
 : PLACE-RUNS, ( label label label -- )
    {: text0:label start:label end:label :}
    LBL LBL LBL {: more:label moved:label done:label :}
    text0 TEXT-BASE,
-   6 start TEXT-AT,  7 end TEXT-AT,
+   7 end TEXT-AT,  7 7 16 SUBI,
    10 LINUX-LAYOUT:CARRIER-VA VA>N LIT64,
+   1 7 0 LDR,  2 7 8 LDR,  1 1 10 ADD,  2 2 10 ADD,
+   STORE-RUNS,
+   6 start TEXT-AT,
    more LBL,  6 7 CMP,  C-CS done BCOND,
       11 6 0 LDR,  1 6 8 LDR,  6 6 16 ADDI,  11 XREG-RBASE 11 ADD,
       0 10 0 ADDI,  2 1 0 ADDI,  3 MREMAP-MOVE-FIXED MOVZ,  4 11 0 ADDI,
@@ -77,19 +92,12 @@ HB-TARGET-LINUX-ARM64? [if]
 [then]
 
 HB-TARGET-MACOS? [if]
-\ Store each run in [x1, x2) at DATA + off, x3 the target and x4 the cells left;
-\ DATA outside the runs stays zero.
+\ The table [start, end) is cell runs.
 : PLACE-RUNS, ( label label label -- )
    {: text0:label start:label end:label :}
-   LBL LBL LBL {: more:label each:label done:label :}
    text0 TEXT-BASE,
    1 start TEXT-AT,  2 end TEXT-AT,
-   more LBL,  1 2 CMP,  C-CS done BCOND,
-      3 1 0 LDR,  4 1 8 LDR,  1 1 16 ADDI,  3 XREG-RBASE 3 ADD,
-      each LBL,  4 more CBZ,
-         5 1 0 LDR,  5 3 0 STR,
-         1 1 8 ADDI,  3 3 8 ADDI,  4 4 1 SUBI,  each B,
-   done LBL, ;
+   STORE-RUNS, ;
 [then]
 
 
