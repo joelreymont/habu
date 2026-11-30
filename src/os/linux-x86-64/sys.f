@@ -16,10 +16,7 @@
 \ appends into, package X64CODE's (src/arch/x86-64/icode.f). An x86_64
 \ instruction has no value representation, so every X64ASM encoder takes that
 \ sink as its last operand instead of returning a word the way the ARM64
-\ encoders do. Both packages are loaded before this file, which imports them
-\ unrequired exactly as src/os/linux/sys.f names MOVZ, and SVC, from
-\ src/arch/arm64/mnem.f; test/x86-64-emit.f reads every byte emitted here back
-\ from that sink on an aarch64 host.
+\ encoders do.
 \
 \ THE SYSCALL ARGUMENT REGISTERS are rdi, rsi, rdx, r10, r8 and r9, and the
 \ number and the result are rax; the engine's x0..x5 order maps onto them in that
@@ -147,40 +144,6 @@ $200 constant AT-REMOVEDIR
 
 \ A tid holds no reference: nothing to give back.
 : OS-THREAD-RELEASE ( n -- ) drop ;
-
-\ ---- runtime-emit syscall stencils -------------------------------------------
-\ The MATCH bad-tag die is EMITTED into the user word, so its write+exit syscall
-\ steps are baked here at engine-build time rather than assembled by SYS, at
-\ build time. The die never inspects the write return, so the -errno
-\ reconciliation SYS, adds is not needed.
-\
-\ A STENCIL IS A BYTE STRING because an x86_64 instruction is one to fifteen
-\ bytes: `mov eax, imm32` is five and `syscall` is two, where every ARM64 stencil
-\ is a single four-byte word. The bytes are written out here, as the aarch64
-\ seam writes its instruction words out, and test/x86-64-emit.f pins each one
-\ against both X64ASM's encoders and llvm-mc.
-5 constant SYS-NR-STENCIL-BYTES          \ mov eax, imm32
-2 constant SYS-SVC-STENCIL-BYTES         \ syscall
-
-create SYS-WRITE-STENCIL SYS-NR-STENCIL-BYTES allot
-create SYS-EXIT-STENCIL SYS-NR-STENCIL-BYTES allot
-create SYS-SVC-STENCIL SYS-SVC-STENCIL-BYTES allot
-
-: SYS-NR-STENCIL! ( n ^u8 -- )        \ B8 id, the immediate little-endian
-   $B8 over c!
-   over $FF and over 1 + c!
-   over 8 rshift $FF and over 2 + c!
-   over 16 rshift $FF and over 3 + c!
-   swap 24 rshift $FF and swap 4 + c! ;
-
-NR-WRITE SYS-WRITE-STENCIL SYS-NR-STENCIL!        \ llvm-mc: movl $1, %eax
-NR-EXIT-GROUP SYS-EXIT-STENCIL SYS-NR-STENCIL!    \ llvm-mc: movl $231, %eax
-$0F SYS-SVC-STENCIL c!                             \ llvm-mc: syscall
-$05 SYS-SVC-STENCIL 1 + c!
-
-: SYS-EMIT-WRITE ( -- str )  SYS-WRITE-STENCIL SYS-NR-STENCIL-BYTES >str ;
-: SYS-EMIT-EXIT ( -- str )   SYS-EXIT-STENCIL SYS-NR-STENCIL-BYTES >str ;
-: SYS-EMIT-SVC ( -- str )    SYS-SVC-STENCIL SYS-SVC-STENCIL-BYTES >str ;
 
 \ ---- the kernel-argument translators -----------------------------------------
 \ openat(AT_FDCWD, path, 0, 0). The path register is set before AT_FDCWD so a

@@ -150,12 +150,6 @@ public
    RCX DATA-REG FS-ABI:ERRNO-OFF MEM-OFF ASM-SINK ENC-MOV-MR
    0 G-PUSH ;
 
-\ An x86-64 stencil is a byte string of whole instructions
-\ (src/os/linux-x86-64/sys.f), so it is appended as it stands where ARM64's
-\ consumer reassembles four-byte words.
-: EMIT-STENCIL ( str -- )
-   X64CODE:ASM-SINK VEC:APPEND ;
-
 ;using
 ;using
 ;package
