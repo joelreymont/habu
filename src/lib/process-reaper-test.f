@@ -64,7 +64,7 @@ variable ACC
       OUT i + c@ dup LF-BYTE = if drop PID+ else DIGIT then
    loop ;
 
-: ALIVE? ( n -- bool ) 0 kill-errno 0= ;
+: ALIVE? ( n -- bool ) >PID PROCESS:ALIVE? ;
 
 : ALIVE ( -- n )
    0 PID-N @ 0 ?do i PIDS @ ALIVE? if 1+ then loop ;

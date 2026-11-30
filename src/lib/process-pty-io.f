@@ -21,9 +21,6 @@ require src/core/exit-status.f
 
 package PROCESS-PTY
 
-0 constant SIG-PROBE               \ the null signal: probe existence, deliver nothing
-3 constant ESRCH#                  \ "no such process" (POSIX, identical Linux/macOS)
-1 constant EPERM#                  \ "operation not permitted" (process exists, denied)
 PATH-CAP 1 + constant IO-PATH-CAP  \ a supervised executable path of PATH-CAP bytes and its NUL
 10 constant IO-LF
 
@@ -61,15 +58,6 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    p PID>N 0 <= if exit then
    p PROCESS:KILL-TREE
    p PID>N wait-status drop ;
-
-\ kill-errno reports 0 (delivered), -ESRCH (gone), or -EPERM (exists, denied). A
-\ process that exists is alive whether or not the caller may signal it; only
-\ -ESRCH means gone. Any other errno is unexpected for signal 0 and is surfaced.
-: IO-ALIVE-CLASS? ( rc -- bool ) {: r:rc :}
-   r RC>N 0= if true exit then
-   r RC>N ESRCH# negate = if false exit then
-   r RC>N EPERM# negate = if true exit then
-   E-PROC-OUTPUT throw ;
 
 \ True only when the descriptor reports a clean readable exit; a POLLERR revent
 \ means the descriptor is broken and must not masquerade as an exit.
@@ -347,13 +335,8 @@ public
    gw FD>N IO-GOBYTE 1 >str write drop
    gw IO-CLOSE-FD ;
 
-\ Deliver a signal to the target; report 0 or the negated errno so the caller can
-\ tell -ESRCH (gone) from -EPERM (exists, denied).
-: SIGNAL ( process-pty-handle n -- process-pty-handle rc ) {: sig:n :}
-   HANDLE-TARGET@ PID>N sig kill-errno >RC ;
-
 : ALIVE? ( process-pty-handle -- process-pty-handle bool )
-   SIG-PROBE SIGNAL IO-ALIVE-CLASS? ;
+   HANDLE-TARGET@ PROCESS:ALIVE? ;
 
 : TARGET ( process-pty-handle -- process-pty-handle pid )
    HANDLE-TARGET@ ;

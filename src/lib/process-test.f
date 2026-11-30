@@ -194,10 +194,16 @@ create PT-DRAIN-BUF PT-CHUNK allot
      err OF 1 T= ENDOF                             \ false exits 1 -> err(1)
    ;MATCH ;
 
+\ A child is alive until it is reaped, and pid 1 is alive though only root may
+\ signal it; pid 0, which kill reads as the caller's group, names no process.
 : TEST-SPAWN-WAIT ( -- )
    TEST-SPAWN-RAW-MISSING
-   s" /usr/bin/true" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO
-   PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   s" /usr/bin/true" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO {: p:pid :}
+   p PROCESS:ALIVE? TTRUE
+   p PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   p PROCESS:ALIVE? TFALSE
+   1 >PID PROCESS:ALIVE? TTRUE
+   0 >PID PROCESS:ALIVE? TFALSE
    [: TEST-SPAWN-FAIL ;] E-PROC-SPAWN TTHROWSQ ;
 
 : TEST-PROC-WAIT-RC ( -- )

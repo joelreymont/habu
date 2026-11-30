@@ -101,6 +101,7 @@ PATH-CAP 1 + constant PATHZ-CAP          \ a path of PATH-CAP bytes and its NUL
 9 constant SIGKILL
 private
 $7F constant WAIT-TERM-MASK
+1 constant EPERM#                        \ the process exists; signalling it is denied
 $FF constant WAIT-EXIT-MASK
 public
 4096 constant STDIN-CHUNK-CAP
@@ -226,6 +227,16 @@ public
 
 : KILL-RAW ( pid n -- rc ) {: pid sig :}
    pid PID>N sig kill >RC ;
+
+\ True while pid names a process, whether or not the caller may signal it;
+\ false once it is gone or for a pid below 1. Any other failure throws.
+: ALIVE? ( pid -- bool ) {: p:pid :}
+   p PID>N 0 <= if false exit then
+   p PID>N 0 kill-errno {: r:n :}
+   r 0= if true exit then
+   r ESRCH# negate = if false exit then
+   r EPERM# negate = if true exit then
+   E-PROC-OUTPUT throw ;
 
 : ZCOPY ( str ^u8 len -- ^u8 ) {: s:str dst:^ cap :}
    s STR:LEN 0 < if E-PROC-OUTPUT throw then
