@@ -6,6 +6,8 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/float.f
 require src/lib/memory.f
+require src/lib/ffi-abi.f
+require src/lib/log.f
 require src/lib/test/assert.f
 require src/lib/time-cpu.f
 require src/lib/json.f
@@ -1005,13 +1007,56 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    200001 100000 JRT-DIGIT-2 JRT-DEEP-ONE$ JSON:VALUE= TFALSE ;
 
 \ The least of five VALUE= calls on each pair of equal texts, in this thread's CPU nanoseconds, so
-\ descheduling adds nothing; the pairs alternate, so a move between core kinds reaches both alike.
-: JRT-EQ-LEASTS ( str str str str -- n n )
+\ descheduling adds nothing.
+: JRT-EQ-ROUNDS ( str str str str -- n n )
    {: a:str b:str c:str d:str :}
    MEM-MAX-N MEM-MAX-N  5 0 ?do
       swap  TIME:THREAD-CPU-NS  a b JSON:VALUE= TTRUE  TIME:THREAD-CPU-NS swap -  min
       swap  TIME:THREAD-CPU-NS  c d JSON:VALUE= TTRUE  TIME:THREAD-CPU-NS swap -  min
    loop ;
+
+HB-TARGET-LINUX? [if]
+-9950 s" a call pinning the timing thread to one CPU failed" ERROR:FAULT E-JRT-PIN
+128 constant JRT-MASK-BYTES     \ one cpu_set_t: CPU_SETSIZE 1024 bits
+create JRT-SAVED-MASK JRT-MASK-BYTES allot
+create JRT-PIN-MASK JRT-MASK-BYTES allot
+
+PROCESS-SYMBOLS
+FUNCTION: JRT-GET-CPU sched_getcpu ( -- i32 ) ;FUNCTION
+FUNCTION: JRT-GET-AFFINITY sched_getaffinity ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: JRT-SET-AFFINITY sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
+
+\ A failed call is logged with its errno and throws E-JRT-PIN.
+: JRT-CHECK ( bool str -- )
+   FFI:ERRNO {: failed:bool call:str err:n :}
+   failed if
+      LOG:ERROR s" json-test" LOG:LINE call LOG:TEXT+ s"  failed, errno " LOG:TEXT+
+         err LOG:INT+ LOG:;LINE
+      E-JRT-PIN throw
+   then ;
+
+\ Saves the calling thread's affinity mask (pid 0 is the caller) and pins the thread to the CPU
+\ it runs on, which is below 1024 because the kernel's mask fit in JRT-MASK-BYTES.
+: JRT-PIN ( -- )
+   0 JRT-MASK-BYTES JRT-SAVED-MASK JRT-GET-AFFINITY 0<> s" sched_getaffinity" JRT-CHECK
+   JRT-GET-CPU {: cpu:n :}
+   cpu 0< s" sched_getcpu" JRT-CHECK
+   JRT-MASK-BYTES 0 do 0 JRT-PIN-MASK i + c! loop
+   1 cpu 8 mod lshift  JRT-PIN-MASK cpu 8 / + c!
+   0 JRT-MASK-BYTES JRT-PIN-MASK JRT-SET-AFFINITY 0<> s" sched_setaffinity" JRT-CHECK ;
+
+: JRT-UNPIN ( -- )
+   0 JRT-MASK-BYTES JRT-SAVED-MASK JRT-SET-AFFINITY 0<> s" sched_setaffinity" JRT-CHECK ;
+
+\ The rounds run pinned to one core, so the least timings of both pairs come from it: on a
+\ mixed-core machine each core kind takes about 1.9 times the other's time.
+: JRT-EQ-LEASTS ( str str str str -- n n )
+   JRT-PIN  [: JRT-EQ-ROUNDS ;] [: JRT-UNPIN ;] finally ;
+[then]
+
+HB-TARGET-LINUX? 0= [if]
+: JRT-EQ-LEASTS ( str str str str -- n n )  JRT-EQ-ROUNDS ;
+[then]
 
 \ Objects 4000 and 8000 deep against copies: the bound is 3 because a walk n log n in the bytes
 \ grows under 2.2 times, and one that rereads each enclosing object for every level quadruples it.
