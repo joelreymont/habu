@@ -433,6 +433,10 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}, \"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": []}"
    s\" 1:71: expected each member once, found `\"k\"`; remove the repeated member, keeping one"
    arena ST-READ-REJECTS
+   s" a key set's first repeated constant is rejected at its second place" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:b\": \"{1}\", \"urn:a\": \"{2}\", \"urn:b\": \"{3}\", \"urn:a\": \"{4}\"}}}, \"sources\": []}"
+   s\" 1:99: expected each member once, found `\"urn:b\"`; remove the repeated member, keeping one"
+   arena ST-READ-REJECTS
    s" a repeated shape name is rejected" T-LABEL
    s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"id\": {\"in\": \"i\", \"out\": \"o\"}"
    s\" 1:56: expected each member once, found `\"id\"`; remove the repeated member, keeping one"

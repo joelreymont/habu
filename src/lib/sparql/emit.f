@@ -1691,7 +1691,7 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan node:n k:^ :}
    plan node KEY-NAME {: name:str has:bool :}
    has 0= if false exit then
-   plan k KEY-SET@ KEY-SET-PLACES @ name MAP:HAS? ;
+   plan k KEY-SET@ name SET-LISTS? ;
 
 \ Whether a constant of the pattern fits the slot: a column whose shape
 \ holds it and whose key set, if it has a key, lists it; or the slot's

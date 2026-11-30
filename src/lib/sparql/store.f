@@ -111,15 +111,14 @@ STRUCTURE shape DERIVE addr
    FIELD parent n
 ;STRUCTURE
 
-\ The SQL array literal of a key set member's keys.
-STRUCTURE member DERIVE addr FIELD keys str ;STRUCTURE
+\ A key set member's name and the SQL array literal of its keys.
+STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
 
-\ places is a MAP map from each member's text to its place in members.
+\ members is sorted by name, each name once.
 STRUCTURE key-set DERIVE addr
    FIELD name str
    FIELD type str
    FIELD members ^VEC:vector<member>
-   FIELD places ^n
 ;STRUCTURE
 
 \ set indexes the store's key sets.
@@ -186,9 +185,6 @@ STRUCTURE shape-item DERIVE addr
    FIELD within-at JSON:place
 ;STRUCTURE
 
-\ A key set member's name and place, kept until the set's `}`.
-STRUCTURE named DERIVE addr FIELD name str FIELD place JSON:place ;STRUCTURE
-
 \ A slot or a column of `cols` while it is read; each -at field is the
 \ place of its member's value.
 STRUCTURE slot-read DERIVE addr
@@ -251,9 +247,7 @@ STRUCTURE reading DERIVE addr
    FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
-   FIELD names ^VEC:vector<named>
    FIELD sets ^VEC:vector<key-set>
-   FIELD members ^VEC:vector<member>  \ a key set's, until its `}`
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD froms ^n  \ a MAP of each `from` to its first source's block
    FIELD named ^n  \ a MAP of each named graph's text to its first record
@@ -521,6 +515,11 @@ STRUCTURE reading DERIVE addr
    root SHAPE-DAY @ row SHAPE-DAY !
    r row SHAPE-ROOT ! ;
 
+\ The text from at through the current token.
+: SPAN-FROM$ ( JSON:reader ^u8 -- JSON:reader str ) {: at:^u8 :}
+   JSON:READ-SPAN$ {: end:str :}
+   at end STR:DATA end STR:LEN + at - >str ;
+
 \ The members of the object the reader is on, the reader left on its `{`.
 : COUNT-MEMBERS ( JSON:reader -- JSON:reader n )
    JSON:READ-SPAN$ STR:DATA {: at:^u8 :}
@@ -528,12 +527,10 @@ STRUCTURE reading DERIVE addr
    begin JSON:READ-NEXT JSON:T-KEY = while
       JSON:READ-NEXT drop JSON:READ-SKIP-VALUE swap 1+ swap
    repeat
-   JSON:READ-SPAN$ {: end:str :}
-   end STR:DATA end STR:LEN + at - {: len:n :}
-   at len >str JSON:READ-REWIND swap ;
+   at SPAN-FROM$ JSON:READ-REWIND swap ;
 
 \ The vectors only the shapes need, made after the mark READ-SHAPES cuts
-\ work back to: a vector grown after a MARK never outlives its CUT.
+\ work back to.
 : SHAPE-VECTORS ( ^reading n -- ) {: rd:^ count:n :}
    rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
@@ -578,32 +575,109 @@ STRUCTURE reading DERIVE addr
    s" declare the key set in `keys` or name a declared one"
    JSON:READ-REJECT ;
 
+\ The place of the member named name, the count of the set's members
+\ when it lists none.
+: FIND-MEMBER ( ^key-set str -- n )
+   {: set:^ name:str :}
+   set KEY-SET-MEMBERS @ {: ms:^ :}
+   0 ms VEC:COUNT
+   [: ms swap VEC:AT MEMBER-NAME @ name STR:< ;] SORT:PARTITION-POINT
+   {: k:n :}
+   k ms VEC:COUNT = if k exit then
+   ms k VEC:AT MEMBER-NAME @ name STR:= if k else ms VEC:COUNT then ;
+
+\ Whether the set lists the constant named name.
+: SET-LISTS? ( ^key-set str -- bool )
+   {: set:^ name:str :}
+   set name FIND-MEMBER set KEY-SET-MEMBERS @ VEC:COUNT < ;
+
 \ The SQL array literal of the named constant's keys, an empty one for a
 \ constant the set does not list.
 : KEYS$ ( ^key-set str -- str )
    {: set:^ name:str :}
-   set KEY-SET-PLACES @ name MAP:GET MATCH option
-     none OF s" {}" ENDOF
-     some OF {: k:n :} set KEY-SET-MEMBERS @ k VEC:AT MEMBER-KEYS @ ENDOF
-   ;MATCH ;
+   set name FIND-MEMBER {: k:n :}
+   set KEY-SET-MEMBERS @ {: ms:^ :}
+   k ms VEC:COUNT = if s" {}" exit then
+   ms k VEC:AT MEMBER-KEYS @ ;
 
-: READ-CONSTANT ( JSON:reader ^reading -- JSON:reader )
-   {: rd:^ :}
-   rd READING-NAMES @ VEC:PUSH {: name:^ :}
-   rd SAVED$ name NAMED-NAME !
-   JSON:READ-PLACE name NAMED-PLACE !
+: READ-CONSTANT ( JSON:reader ^reading ^VEC:vector<member> -- JSON:reader )
+   {: rd:^ read:^ :}
+   read VEC:PUSH {: m:^ :}
+   rd SAVED$ m MEMBER-NAME !
    JSON:READ-NEXT drop
-   rd dup READING-ARENA @ TERM-STRING$
-   rd READING-MEMBERS @ VEC:PUSH MEMBER-KEYS ! ;
+   rd dup READING-ARENA @ TERM-STRING$ m MEMBER-KEYS ! ;
 
-: READ-VALUES ( JSON:reader ^reading -- JSON:reader )
+\ The members of the object the reader is on, in read order, exact, in work.
+: READ-CONSTANTS ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )
    {: rd:^ :}
+   COUNT-MEMBERS {: n:n :}
+   rd READING-WORK @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: read:^ :}
+   read n VEC:RESERVE
+   begin JSON:READ-NEXT JSON:T-KEY = while rd read READ-CONSTANT repeat
+   read ;
+
+\ Whether member j's name sorts before member k's, or they are equal and j
+\ was read first.
+: NAME-BEFORE? ( n n ^VEC:vector<member> -- bool )
+   {: j:n k:n read:^ :}
+   read j VEC:AT MEMBER-NAME @ {: a:str :}
+   read k VEC:AT MEMBER-NAME @ {: b:str :}
+   a b STR:= if j k < else a b STR:< then ;
+
+\ The places of read's members in NAME-BEFORE? order, in work.
+: ORDER-OF ( ^reading ^VEC:vector<member> -- ^VEC:vector<n> )
+   {: rd:^ read:^ :}
+   read VEC:COUNT {: n:n :}
+   rd READING-WORK @ ARENA:ALLOCATOR n [type] n VEC:NEW {: order:^ :}
+   n 0 ?do i order i VEC:AT ! loop
+   order 0 VEC:AT n [: read NAME-BEFORE? ;] SORT:SORT!
+   order ;
+
+: ORDER-NAME ( ^VEC:vector<member> ^VEC:vector<n> n -- str )
+   {: read:^ order:^ k:n :}
+   read order k VEC:AT @ VEC:AT MEMBER-NAME @ ;
+
+\ The place of the first member whose name was read before, the count for
+\ none: by the order, the second of two adjacent equal names.
+: REPEAT-AT ( ^VEC:vector<member> ^VEC:vector<n> -- n )
+   {: read:^ order:^ :}
+   order VEC:COUNT dup 1 ?do
+      read order i 1- ORDER-NAME read order i ORDER-NAME STR:=
+      if order i VEC:AT @ min then
+   loop ;
+
+\ Rejects member k of the object the reader just read, text its span, at
+\ its key, read again from the object's `{`.
+: REJECT-MEMBER ( JSON:reader str n -- JSON:reader )
+   {: span:str k:n :}
+   span JSON:READ-REWIND
+   k 0 ?do JSON:READ-NEXT drop JSON:READ-NEXT drop JSON:READ-SKIP-VALUE loop
+   JSON:READ-NEXT drop JSON:READ-PLACE REPEAT-REJECT ;
+
+\ Members read in order into the set's, exact and sorted by name.
+: KEEP-SORTED ( ^reading ^key-set ^VEC:vector<member> ^VEC:vector<n> -- )
+   {: rd:^ set:^ read:^ order:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW
+   {: to:^ :}
+   order VEC:COUNT 0 ?do
+      read order i VEC:AT @ VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
+      a MEMBER-NAME @ b MEMBER-NAME !  a MEMBER-KEYS @ b MEMBER-KEYS !
+   loop
+   to set KEY-SET-MEMBERS ! ;
+
+: READ-VALUES ( JSON:reader ^reading ^key-set -- JSON:reader )
+   {: rd:^ set:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
       s" an object of constants and their keys"
       s" map each IRI or string to the SQL array literal of its keys"
       JSON:READ-REJECT
    then
-   begin JSON:READ-NEXT JSON:T-KEY = while rd READ-CONSTANT repeat ;
+   JSON:READ-SPAN$ STR:DATA {: at:^u8 :}
+   rd READ-CONSTANTS {: read:^ :}
+   rd read ORDER-OF {: order:^ :}
+   read order REPEAT-AT {: k:n :}
+   k read VEC:COUNT < if at SPAN-FROM$ k REJECT-MEMBER then
+   rd set read order KEEP-SORTED ;
 
 : SET-MEMBER ( JSON:reader ^reading ^key-set -- JSON:reader )
    {: rd:^ set:^ :}
@@ -612,32 +686,10 @@ STRUCTURE reading DERIVE addr
       rd READING-LEAF 0 MARK rd STRING$ set KEY-SET-TYPE ! exit
    then
    name s" values" STR:= if
-      rd READING-LEAF 1 MARK rd READ-VALUES exit
+      rd READING-LEAF 1 MARK rd set READ-VALUES exit
    then
    s" `type` or `values`" s" remove the member: a key set has no other"
    JSON:READ-REJECT ;
-
-\ Maps each member's text to its place in members, a repeated text
-\ rejected at its second place.
-: PLACE-MEMBERS ( ^reading ^key-set -- ) {: rd:^ set:^ :}
-   rd READING-NAMES @ {: names:^ :}
-   set KEY-SET-PLACES names VEC:COUNT rd READING-ARENA @ MAP-FOR
-   set KEY-SET-PLACES @ {: places:^ :}
-   names VEC:COUNT 0 ?do
-      names i VEC:AT {: name:^ :}
-      places name NAMED-NAME @ MAP:HAS? if name NAMED-PLACE @ REPEAT-REJECT then
-      i places name NAMED-NAME @ MAP:SET
-   loop ;
-
-\ Copies the members read into the set's, exact.
-: KEEP-MEMBERS ( ^reading ^key-set -- ) {: rd:^ set:^ :}
-   rd READING-MEMBERS @ {: from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] member VEC:NEW
-   {: to:^ :}
-   from VEC:COUNT 0 ?do
-      from i VEC:AT MEMBER-KEYS @ to i VEC:AT MEMBER-KEYS !
-   loop
-   to set KEY-SET-MEMBERS ! ;
 
 : READ-KEY-SET ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd SAVED$ {: name:str :}
@@ -651,13 +703,10 @@ STRUCTURE reading DERIVE addr
    then
    rd READING-SETS @ VEC:PUSH {: set:^ :}
    name set KEY-SET-NAME !
-   0 rd READING-LEAF !  rd READING-NAMES @ 0 VEC:RESIZE
-   rd READING-MEMBERS @ 0 VEC:RESIZE
+   0 rd READING-LEAF !
    begin JSON:READ-NEXT JSON:T-KEY = while rd set SET-MEMBER repeat
    rd READING-LEAF @ 0 s" a member `type`" NEED
-   rd READING-LEAF @ 1 s" a member `values`" NEED
-   rd set KEEP-MEMBERS
-   rd set PLACE-MEMBERS ;
+   rd READING-LEAF @ 1 s" a member `values`" NEED ;
 
 : READ-KEYS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
@@ -1475,7 +1524,6 @@ STRUCTURE reading DERIVE addr
       a KEY-SET-NAME @ b KEY-SET-NAME !
       a KEY-SET-TYPE @ b KEY-SET-TYPE !
       a KEY-SET-MEMBERS @ b KEY-SET-MEMBERS !
-      a KEY-SET-PLACES @ b KEY-SET-PLACES !
    loop
    to rd READING-STORE @ STORE-KEYS ! ;
 
@@ -1508,9 +1556,7 @@ STRUCTURE reading DERIVE addr
 : NEW-VECTORS-OF ( ^reading -- ) {: rd:^ :}
    rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
-   al 0 [type] named VEC:NEW rd READING-NAMES !
    al 0 [type] key-set VEC:NEW rd READING-SETS !
-   al 0 [type] member VEC:NEW rd READING-MEMBERS !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] slot VEC:NEW rd READING-S !
