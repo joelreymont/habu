@@ -279,8 +279,10 @@
 \ reads the relation whole, not branch by branch, writes it first; one
 \ that reads only the branches leaves it empty and unread.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
-\ step's scratch in its work arena, a run's unkept branches and an
-\ EXISTS's records in blocks of the syntax's arena later regions reuse.
+\ step's scratch in its work arena, a run's unkept branches, an EXISTS's
+\ records and a nested group's in blocks of the syntax's arena later
+\ regions reuse: a nested group's frame ends once its parent has copied
+\ its columns out.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f
@@ -581,7 +583,8 @@ STRUCTURE plan DERIVE addr
    FIELD out ^rel
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
-   FIELD exists ^region  \ the innermost EXISTS's, NULL-PTR outside EXISTS
+   \ The innermost frame's or EXISTS's, NULL-PTR outside both.
+   FIELD region ^region
    FIELD ctes ^ctes  \ the statement's
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
@@ -592,12 +595,16 @@ STRUCTURE plan DERIVE addr
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
    \ The bindings LOOKUP merged where both sides may be unbound and both
-   \ operands' rels are LASTING?, one per variable and pair of operands,
-   \ the statement's: a cut transient rel's address may be reused.
+   \ operands' rels STAYS?, one per variable and pair of operands, the
+   \ statement's: an entry lasts while the frame open when it was made
+   \ does, whose close drops it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
    \ The statement's text; while BRANCHES builds a run's branches, the run
    \ region's transient texts.
    FIELD texts ^texts
+   \ The texts COLUMN-OF makes its rels in: the statement's, or the
+   \ innermost frame's framed texts.
+   FIELD leaves ^texts
    \ AL's: the syntax's arena's; while BRANCHES or EXISTS+ runs in a region,
    \ the region's.
    FIELD al ^ALLOC:allocator
@@ -1114,7 +1121,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ A leaf of `alias.vK`.
 : COLUMN-OF ( ^plan str n -- ^rel )
    {: plan alias:str var:n :}
-   plan NEW-SQL {: v:^ :} v alias var +NAME-OF v ;
+   plan PLAN-LEAVES @ NEW-REL {: v:^ :} v alias var +NAME-OF v ;
 
 \ The number of the first of count new aliases, each counted a read.
 : TAKE-ALIASES ( ^plan n -- n )
@@ -1487,10 +1494,11 @@ defer EXISTS-SQL ( ^plan n -- )
    plan s o COALESCED s ;
 
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
-\ where both operands' rels are LASTING?.
+\ where both operands' rels STAYS?, while the frame open when it was made
+\ is.
 : COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
    {: plan b:^ o:^ :}
-   b BINDING-SQL @ LASTING? o BINDING-SQL @ LASTING? and 0= if
+   b BINDING-SQL @ STAYS? o BINDING-SQL @ STAYS? and 0= if
       plan b o COALESCED-COPY exit
    then
    plan PLAN-MERGES @ {: ms:^ :}
@@ -3637,7 +3645,7 @@ STRUCTURE fixes DERIVE addr
 : PRESENTED ( ^plan ^relation ^VEC:vector<binding> -- ^relation )
    {: plan b:^ cols:^ :}
    plan WORK-AL {: al:^ :}
-   al NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT !
+   al NEW-TEXTS {: ts:^ :} LIFETIME-SCRATCH ts TEXTS-LIFETIME !
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION
@@ -4532,6 +4540,58 @@ STRUCTURE fixes DERIVE addr
       exit
    then plan r WRITE-WHOLE plan items plan r SUBSELECT false CHILD-ITEM ;
 
+\ A copy of the columns in the allocator: a sql rel not LASTING? as a rel
+\ of the texts, a spread and its recs copied, the rest as they are.
+: COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
+      -- ^VEC:vector<binding> )
+   {: cols:^ al:^ ts:^ :}
+   al cols VEC:COUNT BINDINGS-IN {: copy:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      b BINDING-SQL @ {: sql:^ :}
+      sql LASTING? 0= if
+         ts NEW-REL {: v:^ :} v sql +REL v b BINDING-SQL !
+      then
+      b BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR <> if
+         al [type] spread ALLOC:NEW {: c:^ :}
+         sp SPREAD-SLOT @ c SPREAD-SLOT ! sp SPREAD-ALIAS @ c SPREAD-ALIAS !
+         sp SPREAD-RECS @ {: recs:^ :}
+         al recs LEN [type] n VEC:NEW {: rs:^ :}
+         recs LEN 0 ?do recs i VEC:AT @ rs i VEC:AT ! loop
+         rs c SPREAD-RECS ! c b BINDING-SPREAD !
+      then
+   loop copy ;
+
+\ A nested group as a derived table, its columns and whether it is
+\ empty, compiled in a frame that ends once its columns are copied out
+\ into AL and the leaves, through the work arena.
+: GROUP-FRAME ( ^plan n ^VEC:vector<item>
+      -- ^rel ^VEC:vector<binding> bool )
+   {: plan group:n given:^ :}
+   plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: rg:^ :}
+   plan AL {: al:^ :} plan PLAN-LEAVES @ {: leaves:^ :}
+   plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
+   rg REGION-ALLOCATOR plan PLAN-AL !
+   rg REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
+   rg plan PLAN-REGION !
+   plan group given CLOSED {: r:^ :}
+   r RELATION-EMPTY @ {: empty:bool :}
+   empty if plan NEW-SQL r RELATION-BINDINGS @
+   else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: wal:^ :}
+   cols wal wal NEW-TRANSIENT COPY-COLUMNS {: kept:^ :}
+   al plan PLAN-AL ! leaves plan PLAN-LEAVES ! enclosing plan PLAN-REGION !
+   plan PLAN-MERGES @ merges VEC:RESIZE
+   rg END-REGION
+   kept al leaves COPY-COLUMNS {: copy:^ :}
+   work mark ARENA:CUT
+   t copy empty ;
+
 \ Adds a relation that is not statically empty to the branches, its
 \ union's branches kept.
 : +RELATION ( ^plan ^VEC:vector<relation> ^relation -- )
@@ -5187,7 +5247,7 @@ STRUCTURE fixes DERIVE addr
                plan EDGE-GROUP node items filters PUSH-LEVEL
                plan top node items filters RECURSE
                plan POP-LEVEL
-            else plan items plan node items CLOSED GROUP-ITEM then
+            else plan items plan node items GROUP-FRAME CHILD-ITEM then
          endof
          N-UNION of plan items node UNION-ITEM endof
          N-OPTIONAL of plan items node OPTIONAL-ITEM endof
@@ -7523,12 +7583,12 @@ ENUM fold-on unlinked end ;ENUM
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer:^ :}
-   plan PLAN-EXISTS @ {: enclosing:^ :}
+   plan PLAN-REGION @ {: enclosing:^ :}
    enclosing NULL-PTR = if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else enclosing SUB-REGION then {: rg:^ :}
    plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
-   rg plan PLAN-EXISTS !
+   rg plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
@@ -7545,7 +7605,7 @@ ENUM fold-on unlinked end ;ENUM
       plan swap v swap +FROM-WHERE v s" )" +SQL
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
-   enclosing plan PLAN-EXISTS !
+   enclosing plan PLAN-REGION !
    out v +REL rg END-REGION ;
 
 \ The query's LIMIT and OFFSET.
@@ -8893,14 +8953,14 @@ ENUM fold-on unlinked end ;ENUM
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al NEW-CTES plan PLAN-CTES ! al NEW-TEXTS plan PLAN-TEXTS !
-   plan TEXTS plan PLAN-STATEMENT !
+   plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
    plan NEW-SQL plan PLAN-EMPTY !
    al [type] binding ALLOC:NEW plan PLAN-COLUMN !
    state SYNTAX-ARENA @ NEW-WRITER plan PLAN-WRITER !
    al [type] n SEG-NEW plan PLAN-ARGUMENTS !
    al [type] argument SEG-NEW plan PLAN-TEXTED !
    al 0 [type] name VEC:NEW plan PLAN-VARIABLES !
-   NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-EXISTS !
+   NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    plan PLAN-STRINGS {: strings:^ :}

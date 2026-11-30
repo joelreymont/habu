@@ -1017,6 +1017,11 @@ package SPARQL
    s" a FILTER beside a union writes its members' unions" src sql
    s" SELECT ?s (COUNT(*) AS ?n) WHERE{{?s?p?o}UNION{?s<urn:seed>?o}FILTER(?s!=?o)} GROUP BY ?s"
    WRITTEN-CASE
+   s" nested groups beside a VALUES keep their columns" T-LABEL
+   s" SELECT * WHERE { VALUES ?s { <urn:a> <urn:b> } { ?s <urn:p:1> ?o FILTER(?o != <urn:c>) } { ?s <urn:p:2> ?x FILTER(?x != <urn:c>) } }"
+   src al PAIR-SQL
+   s" WITH t0 AS (VALUES ($1::jsonb::text),($2::jsonb::text),($3::jsonb::text),($4::text),($5::text),($6::text),($7::text)) SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
+   T$=
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
    src al PAIR-SQL

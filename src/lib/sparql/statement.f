@@ -16,7 +16,7 @@
 \ so a leaf's text holds while its texts does. Nothing appends to a rel
 \ once it is copied in or listed as a condition, nor to a child once a
 \ write, digest, length or comparison of a rel holding it reaches it.
-\ A statement's own texts last the whole compile; a transient texts' rels
+\ Lasting texts last the whole compile; framed and scratch texts' rels
 \ end before the rels of other texts they are spliced or linked into,
 \ which copy them in.
 \ Records are made one by one and never move.
@@ -30,6 +30,10 @@ private
 
 \ How a CTE's body is written: AS, AS MATERIALIZED or AS NOT MATERIALIZED.
 ENUM cte-as plain materialized inlined ;ENUM
+
+\ How long a texts' rels last: the compile, while the innermost frame is
+\ open, or less.
+ENUM lifetime lasting framed scratch ;ENUM
 
 MUTUAL piece cte rel texts
 STRUCTURE piece DERIVE addr
@@ -64,7 +68,7 @@ STRUCTURE texts DERIVE addr
    FIELD size n
    \ The rel whose open text ends at the used end, NULL-PTR for none.
    FIELD last ^rel
-   FIELD transient bool
+   FIELD lifetime lifetime
    FIELD least n  \ the least bytes of its next chunk
 ;STRUCTURE
 ;MUTUAL
@@ -75,22 +79,29 @@ STRUCTURE ctes DERIVE addr
    FIELD last ^cte
 ;STRUCTURE
 
-\ The bytes of a chunk, unless one text needs more; a transient texts'
-\ first chunks have fewer.
+\ The bytes of a chunk, unless one text needs more; framed and scratch
+\ texts' first chunks have fewer.
 4096 constant CHUNK-BYTES
 
-\ Texts with no chunk yet, not transient.
+\ Lasting texts with no chunk yet.
 : NEW-TEXTS ( ^ALLOC:allocator -- ^texts )
    {: al:^ :}
    al [type] texts ALLOC:NEW {: ts:^ :}
    al ts TEXTS-AL ! NULL-PTR ts TEXTS-BASE ! 0 ts TEXTS-USED !
    0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST !
-   false ts TEXTS-TRANSIENT ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
+   LIFETIME-LASTING ts TEXTS-LIFETIME ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
 
-\ Transient texts with no chunk yet, whose first chunk is at least 256
+\ Scratch texts with no chunk yet, whose first chunk is at least 256
 \ bytes.
 : NEW-TRANSIENT ( ^ALLOC:allocator -- ^texts )
-   NEW-TEXTS {: ts:^ :} true ts TEXTS-TRANSIENT ! 256 ts TEXTS-LEAST ! ts ;
+   NEW-TEXTS {: ts:^ :} LIFETIME-SCRATCH ts TEXTS-LIFETIME !
+   256 ts TEXTS-LEAST ! ts ;
+
+\ Framed texts with no chunk yet, whose first chunk is at least 256
+\ bytes.
+: NEW-FRAMED ( ^ALLOC:allocator -- ^texts )
+   NEW-TEXTS {: ts:^ :} LIFETIME-FRAMED ts TEXTS-LIFETIME !
+   256 ts TEXTS-LEAST ! ts ;
 
 \ A CTE of the name, how its body is written, the recursive flag and the
 \ body, the last of its list.
@@ -224,11 +235,24 @@ STRUCTURE ctes DERIVE addr
       {: p:^ :} p PIECE-REL @ NULL-PTR <> if true exit then r p NEXT-PIECE
    repeat drop false ;
 
-\ Whether the rel lasts the compile: its texts are not transient.
-: LASTING? ( ^rel -- bool ) REL-TEXTS @ TEXTS-TRANSIENT @ 0= ;
+\ Whether the rel lasts the compile: its texts are lasting.
+: LASTING? ( ^rel -- bool )
+   REL-TEXTS @ TEXTS-LIFETIME @ MATCH lifetime
+      lasting OF true ENDOF
+      framed OF false ENDOF
+      scratch OF false ENDOF
+   ;MATCH ;
 
-\ Whether the child lasts as long as the rel: of its texts, or of texts
-\ that are not transient.
+\ Whether the rel stays while the innermost frame is open: its texts are
+\ not scratch.
+: STAYS? ( ^rel -- bool )
+   REL-TEXTS @ TEXTS-LIFETIME @ MATCH lifetime
+      lasting OF true ENDOF
+      framed OF true ENDOF
+      scratch OF false ENDOF
+   ;MATCH ;
+
+\ Whether the child lasts as long as the rel: of its texts, or LASTING?.
 : LASTS? ( ^rel ^rel -- bool )
    {: r:^ c:^ :}
    c REL-TEXTS @ r REL-TEXTS @ = c LASTING? or ;
