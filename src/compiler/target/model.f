@@ -129,8 +129,8 @@ private
       wasm64-unknown-unknown OF RTARGET-FOREIGN--ABI:WASM ENDOF
    ;MATCH ;
 
-\ Windows profiles are declarable targets, but CORE implements neither their
-\ process nor their foreign calling convention.
+\ No Windows profile links with another target: CORE implements no Windows
+\ foreign calling convention.
 : FOREIGN-KNOWN? ( profile-id -- bool )
    {: p:profile-id :}
    p RTARGET-PROFILE--ID:AARCH64-PC-WINDOWS-MSVC RTARGET-PROFILE--ID:EQ if false exit then

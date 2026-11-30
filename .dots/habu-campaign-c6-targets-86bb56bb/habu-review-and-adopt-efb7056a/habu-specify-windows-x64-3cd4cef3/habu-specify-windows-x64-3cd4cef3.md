@@ -1,21 +1,19 @@
 ---
-title: Run a Windows x64 program
+title: Run the apps on Windows x64
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-10-03T22:32:29.013488+03:00"
 ---
 
-Goal: Habu programs run on Windows x64 as they do on linux-x86-64, then the
-apps (Zen, Tender, Maki, niwa, dots, kiba, zzusage). Step 1: on Linux arm64,
-`hb-build.f -- --target windows-x86-64` cross-builds a stripped PE whose
-`: MAIN ( -- ) 42 . ;` prints `42` and a newline, nothing on stderr, status 0,
-run on Windows; cold and warm builds write the same bytes, and every other
-target builds the bytes it built before.
+Goal: the apps (Zen, Tender, Maki, niwa, dots, kiba, zzusage) run on Windows
+x64 as they do on linux-x86-64. A windows-x86-64 program builds and prints;
+it does not yet see its arguments, open files, start processes or use the
+network.
 
-Acceptance (step 1): the run above on pulsar through WSL interop; a program
-that allots, writes above `here` and types an untouched buffer prints what its
-linux-x86-64 build prints; a Windows program that opens a file or requires
-src/lib/ffi-abi.f is rejected at build time.
+Acceptance: each app built with `--target windows-x86-64` passes its own
+tests on Windows.
 
-Depends: its children. Windows ARM64 follows x64.
+Depends: habu-give-a-windows-e2e73490, habu-find-windows-env-f6d585c2,
+habu-give-windows-programs-79eb2fc1, habu-give-windows-programs-5101b498.
+Windows ARM64 follows x64.

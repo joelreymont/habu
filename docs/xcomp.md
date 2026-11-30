@@ -40,8 +40,7 @@ architecture, ABI, byte order, pointer width and features. It rejects only
 incoherent combinations, so a contract can be declared before any backend for
 it exists; an architecture with no loaded backend is rejected at the first
 compiler stage. A named profile fixes the architecture, pointer width, foreign
-ABI, runtime, image format and Habu ABI; the Windows profiles are declarable
-products whose process and image services do not exist.
+ABI, runtime, image format and Habu ABI.
 
 Three questions have three answers and must not be merged: whether two targets
 link together (architecture, byte order, pointer width, Habu ABI, foreign ABI
@@ -481,16 +480,16 @@ enforce the order; the target image file implements the format, and
 - Linux writes ELF64 whose executable `PT_LOAD` is read+execute and not write;
   both Linux seams write the same header kinds and dynamic tags, and the
   architecture owns `e_machine`, the interpreter and the GOT relocation type.
+- Windows x64 writes a PE32+ program at a fixed base and signs nothing
+  (`src/os/windows-x86-64/pe.f`).
 
 Headers are rebuilt from constants and native refresh reaches a byte-for-byte
 fixpoint on every target. Snapshot trailer offsets come only from
 `src/habu/layout.f`; a port never spells them, and a port without fixed
 mappings must implement full relocation before it passes refresh.
 
-A Windows port needs a PE/COFF writer, Windows host services in place of the
-syscall seam, and foreign calls under the Microsoft x64 convention (positional
-argument registers and caller-provided home space); generic COM belongs in a
-library.
+Windows foreign calls take the Microsoft x64 convention (positional argument
+registers and caller-provided home space); generic COM belongs in a library.
 
 ### Port Gate
 
