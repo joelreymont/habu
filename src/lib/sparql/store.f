@@ -994,7 +994,7 @@ STRUCTURE term-members DERIVE addr
       ;MATCH VEC:PUSH i swap !
       store i arena INDEX-GRAPH
    loop
-   list 0 VEC:AT terms [: store TERM-BEFORE? ;] SORT:SORT! ;
+   terms 1 > if list 0 VEC:AT terms [: store TERM-BEFORE? ;] SORT:SORT! then ;
 
 \ The records a `sources` array makes; another value is rejected at its place.
 : RECORD-COUNT ( JSON:value -- n ) 0 swap [: +RECORDS ;] JSON:EACH ;

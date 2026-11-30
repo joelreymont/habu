@@ -7717,6 +7717,15 @@ ENUM fold-on unlinked end ;ENUM
    outer plan PLAN-COLLECTED !
    plan POP-LEVEL r filters ;
 
+\ [NOT] EXISTS (SELECT 1 ...) of the relation in a new rel of the
+\ statement's texts.
+: EXISTS-REL ( ^plan ^relation bool -- ^rel )
+   {: plan r:^ negated:bool :}
+   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
+   negated if v s" NOT " +SQL then
+   v s" EXISTS (SELECT 1" +SQL
+   plan v r +FROM-WHERE v s" )" +SQL v ;
+
 \ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
 \ substitution, written in the statement's texts; its records in a region.
 : EXISTS+ ( ^plan n -- )
@@ -7727,7 +7736,6 @@ ENUM fold-on unlinked end ;ENUM
    enclosing NULL-PTR = if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else enclosing SUB-REGION then {: rg:^ :}
-   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
    rg plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
@@ -7740,14 +7748,10 @@ ENUM fold-on unlinked end ;ENUM
    dup RELATION-EMPTY @ {: empty:bool :}
    empty if
       drop negated if out s" true" +SQL else out s" false" +SQL then
-   else
-      negated if v s" NOT " +SQL then
-      v s" EXISTS (SELECT 1" +SQL
-      plan swap v swap +FROM-WHERE v s" )" +SQL
-   then
+   else plan swap negated EXISTS-REL out swap +REL then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
-   empty 0= if out v +REL then rg END-REGION ;
+   rg END-REGION ;
 
 \ The query's LIMIT and OFFSET.
 : SLICE-SQL ( ^plan n ^rel -- )
