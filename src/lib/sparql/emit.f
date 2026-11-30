@@ -648,14 +648,18 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
 
+\ Runs q with TEXTS ts and AL its allocator, then puts both back.
+: IN-TEXTS ( ^plan ^texts [ -- ] -- )
+   {: plan ts:^ q :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
+   q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
+
 \ Runs q with AL and TEXTS the statement's, for what the plan reads after
 \ the region q may run in ends.
 : IN-STATEMENT ( ^plan [ -- ] -- )
    {: plan q :}
-   plan AL {: al:^ :} plan TEXTS {: ts:^ :}
-   plan PLAN-STATEMENT @ {: st:^ :}
-   st TEXTS-AL @ plan PLAN-AL ! st plan PLAN-TEXTS !
-   q execute al plan PLAN-AL ! ts plan PLAN-TEXTS ! ;
+   plan plan PLAN-STATEMENT @ q IN-TEXTS ;
 
 : NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
 
@@ -3938,21 +3942,19 @@ STRUCTURE fixes DERIVE addr
 \ the first the item's own, merged or not: it holds records.
 : BRANCHES ( ^plan ^item ^texts -- )
    {: plan it:^ ts:^ :}
-   plan AL {: al:^ :} plan TEXTS {: lasting:^ :}
-   ts NULL-PTR <> if
-      ts TEXTS-AL @ plan PLAN-AL !
-      ts plan PLAN-TEXTS !
-   then
+   ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ORIGINS {: origins:^ :}
-   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
    branches origins LEN VEC:RESERVE
-   origins LEN 0 ?do
-      i 0<> if plan +READ then
-      plan it origins i VEC:AT @ branches VEC:PUSH ORIGIN-BRANCH
-   loop branches it ITEM-BRANCHES !
-   work mark ARENA:CUT al plan PLAN-AL ! lasting plan PLAN-TEXTS ! ;
+   plan tx [:
+      origins LEN 0 ?do
+         i 0<> if plan +READ then
+         plan it origins i VEC:AT @ branches VEC:PUSH ORIGIN-BRANCH
+      loop ;] IN-TEXTS
+   branches it ITEM-BRANCHES !
+   work mark ARENA:CUT ;
 
 \ Joins a pattern of several description sources into the group: a UNION
 \ ALL of a branch per source, joined empty where BRANCHES-READ?.
@@ -7402,28 +7404,28 @@ ENUM fold-on unlinked end ;ENUM
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer:^ :}
-   plan AL {: al:^ :} plan TEXTS {: lasting:^ :}
    plan PLAN-EXISTS @ {: enclosing:^ :}
    enclosing NULL-PTR = if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else enclosing SUB-REGION then {: rg:^ :}
    rg RUN-TEXTS {: ts:^ :}
-   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS ! rg plan PLAN-EXISTS !
+   ts NEW-REL {: v:^ :}
+   rg plan PLAN-EXISTS !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
-   plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
-   plan plan TREE call NODE-A@ NULL-PTR CLOSED {: r:^ :}
-   plan POP-LEVEL
-   outer plan PLAN-OUTER !
-   plan NEW-SQL {: v:^ :}
-   r RELATION-EMPTY @ if
-      negated if v s" true" +SQL else v s" false" +SQL then
-   else
-      negated if v s" NOT " +SQL then
-      v s" EXISTS (SELECT 1" +SQL
-      plan v r +FROM-WHERE v s" )" +SQL
-   then
-   al plan PLAN-AL ! lasting plan PLAN-TEXTS ! enclosing plan PLAN-EXISTS !
+   plan ts [:
+      plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
+      plan plan TREE call NODE-A@ NULL-PTR CLOSED
+      plan POP-LEVEL
+      outer plan PLAN-OUTER !
+      dup RELATION-EMPTY @ if
+         drop negated if v s" true" +SQL else v s" false" +SQL then
+      else
+         negated if v s" NOT " +SQL then
+         v s" EXISTS (SELECT 1" +SQL
+         plan swap v swap +FROM-WHERE v s" )" +SQL
+      then ;] IN-TEXTS
+   enclosing plan PLAN-EXISTS !
    out v +REL rg END-REGION ;
 
 \ The query's LIMIT and OFFSET.
