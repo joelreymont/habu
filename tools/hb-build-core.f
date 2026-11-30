@@ -153,6 +153,12 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 
 : WASM? ( -- bool ) TARGET @ TARGET-WASM? ;
 
+\ The targets whose programs load the libc, fork and signal libraries.
+: POSIX? ( -- bool )
+   RTARGET-PROFILE--ID:AARCH64-UNKNOWN-LINUX-GNU TARGET?
+   RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN TARGET? or
+   RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU TARGET? or ;
+
 
 : LOAD? ( n -- bool )
    case
@@ -331,7 +337,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s\" REQUIRE-REG:BOOT-FREEZE\nREQUIRE-REG:PERSIST\n" TEXT+
    SPANS+
    s\" REQUIRES:PERSIST\nRUNTIME:INSTALL\n" TEXT+
-   WASM? 0= if s\" PROFILER:INSTALL\n" TEXT+ then
+   POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
    entry if s\" ' MAIN APP-ENTRY:XT!\n" TEXT+ then
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
    TEXT-RELEASE ;
@@ -346,13 +352,14 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    CHECK:SCOPE-ENTRIES! ;
 
 \ Loaded before the seal in every build: past it no code reaches a private word
-\ of these files' packages. Wasm compiles only those before WASM? exits.
+\ of these files' packages. The files after the POSIX? test load only for POSIX
+\ targets.
 : ENGINE-LIB-FILES ( -- )
    s" src/lib/fmt.f" REQUIRE-FILE
    s" src/lib/byte-buffer.f" REQUIRE-FILE
    s" src/lib/reason.f" REQUIRE-FILE
    s" src/habu/data-floor.f" REQUIRE-FILE
-   WASM? if exit then
+   POSIX? 0= if exit then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE
    s" src/lib/c2-memory.f" REQUIRE-FILE

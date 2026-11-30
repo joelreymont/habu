@@ -1,17 +1,17 @@
 \ app-end.f - a stripped program's entry, loaded after the program's source.
 require src/core/exit-status.f
 require src/lib/error.f
-HB-TARGET-WASM? 0= [if] require src/lib/process-reaper.f [then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/process-reaper.f [then]
 
 package APP-END
 private
 
-\ A Wasm program spawns no reaper.
-HB-TARGET-WASM? [if]
-: REAPER ( -- ) ;
-[then]
-HB-TARGET-WASM? 0= [if]
+\ Only a POSIX program spawns a reaper.
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 : REAPER ( -- ) PROCESS:REAPER-ENTRY ;
+[then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
+: REAPER ( -- ) ;
 [then]
 
 : ENTRY ( -- )
