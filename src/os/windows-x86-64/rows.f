@@ -1,5 +1,12 @@
 \ rows.f - the windows-x86-64 seam's OS row groups, package X64KERNEL.
+\
+\ env-match compares two names as Windows finds a variable: both converted
+\ from UTF-8 by MultiByteToWideChar into one scratch mapping of two bytes per
+\ name byte, the entry's name first, then CompareStringOrdinal ignoring case.
+\ A query that is not UTF-8 converts to nothing and names no variable.
+require src/core/exit-status.f
 require src/habu/primitive-registry.f
+require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/rt.f
@@ -11,6 +18,90 @@ using X64ASM
 using X64CODE
 using X64RT
 
+8 constant MB-ERR-INVALID-CHARS
+2 constant CSTR-EQUAL
+$3D constant EQUALS-BYTE
+\ A NAME=value variable holds at most 32767 UTF-16 units, each at most three
+\ UTF-8 bytes: a longer query names none, and every count fits an int.
+98301 constant NAME-MOST
+
+\ r8 = the length of the name in the entry at rdi; an entry with no `=` past
+\ index 0 jumps to `miss`. Clobbers rax.
+: ENTRY-NAME-LEN, ( label -- ) {: miss:label :}
+   X64CODE:LBL X64CODE:LBL {: scan:label found:label :}
+   R8 ZERO-REG,
+   scan X64CODE:LBL,
+   RAX RDI R8 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E miss JCC,
+   R8 ASM-SINK ENC-INC
+   R8 1 >IMM8 ASM-SINK ENC-CMP-RI8  C-E scan JCC,
+   RAX EQUALS-BYTE >IMM8 ASM-SINK ENC-CMP-RI8  C-NE scan JCC,
+   R8 ASM-SINK ENC-DEC ;
+
+\ rax = the units MultiByteToWideChar writes at dst for the len bytes at src,
+\ with room for len units; 0 when the bytes are not UTF-8.
+: TO-UTF16, ( r64 r64 r64 -- ) {: src:r64 len:r64 dst:r64 :}
+   len ASM-SINK ENC-PUSH  dst ASM-SINK ENC-PUSH
+   len ASM-SINK ENC-PUSH  src ASM-SINK ENC-PUSH
+   MB-ERR-INVALID-CHARS PUSH-IMM,  CP-UTF8 PUSH-IMM,
+   s" MultiByteToWideChar" 6 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR ;
+
+\ rax = the query's units in the scratch at r9, past the name's r8 units.
+: QUERY-AT, ( -- )  RAX R9 R8 2 0 MEM-IDX ASM-SINK ENC-LEA ;
+
+\ r9 = a scratch mapping of 2 * (r8 + rdx) bytes; rsi moves to r10. A failed
+\ mapping dies.
+: SCRATCH, ( -- )
+   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   R10 RSI ASM-SINK ENC-MOV-RR
+   RSI RDX R8 1 0 MEM-IDX ASM-SINK ENC-LEA
+   RSI RSI ASM-SINK ENC-ADD-RR
+   MAP-ANON,  C-B failed JCC,
+   R9 RAX ASM-SINK ENC-MOV-RR  done JMP,
+   failed X64CODE:LBL,
+   s" hb: mapping an environment name's scratch failed"
+   EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
+   done X64CODE:LBL, ;
+
+\ rdx = r8 + 1 when the name at r9, rdi units, equals the query after it,
+\ r10 units, ignoring case; else -1.
+: NAMES-EQUAL, ( -- )
+   1 PUSH-IMM,  R10 ASM-SINK ENC-PUSH
+   QUERY-AT,  RAX ASM-SINK ENC-PUSH
+   RDI ASM-SINK ENC-PUSH  R9 ASM-SINK ENC-PUSH
+   s" CompareStringOrdinal" 5 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RDX R8 1 MEM-OFF ASM-SINK ENC-LEA
+   RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   RAX CSTR-EQUAL >IMM8 ASM-SINK ENC-CMP-RI8
+   C-NE RDX RCX ASM-SINK ENC-CMOVCC ;
+
+\ ( entry query -- n ). Between the calls rdi holds the entry, then the
+\ name's units; r10 the query, then its units.
+: ENV-MATCH-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: miss:label differ:label free:label done:label :}
+   RDX POP,  RSI POP,  RDI POP,
+   RDX NAME-MOST >IMM32 ASM-SINK ENC-CMP-RI32  C-A miss JCC,
+   miss ENTRY-NAME-LEN,
+   PROBE,  SCRATCH,
+   RDI R8 R9 TO-UTF16,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E differ JCC,
+   RDI RAX ASM-SINK ENC-MOV-RR
+   QUERY-AT,  R10 RDX RAX TO-UTF16,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E differ JCC,
+   R10 RAX ASM-SINK ENC-MOV-RR
+   NAMES-EQUAL,  free JMP,
+   differ X64CODE:LBL,
+   RDX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   free X64CODE:LBL,
+   RDI R9 ASM-SINK ENC-MOV-RR  UNMAP,  done JMP,
+   miss X64CODE:LBL,
+   RDX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,
+   RDX PUSH, ;
+
 public
 
 \ The Windows seam answers only the rows a minimal program reaches and the
@@ -19,7 +110,8 @@ public
 : SYSCALLS, ( -- )
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
-   s" munmap" [: MUNMAP-ROW ;] PRIM ;
+   s" munmap" [: MUNMAP-ROW ;] PRIM
+   s" env-match" [: ENV-MATCH-ROW ;] PRIM ;
 
 private
 

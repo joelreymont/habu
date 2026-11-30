@@ -620,6 +620,27 @@ SPN-ARGV0 constant SPN-LIFTED
    RSP 2 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    RAX PUSH, ;
 
+\ ( entry query -- n ): env-match by bytes, as habu1.f's BENVMATCH.
+: ENV-MATCH-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: scan:label tail:label miss:label done:label :}
+   RDX POP,  RSI POP,  RDI POP,
+   RCX ZERO-REG,
+   scan X64CODE:LBL,
+   RCX RDX ASM-SINK ENC-CMP-RR  C-GE tail JCC,
+   RAX RDI RCX 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   R8 RSI RCX 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   RAX R8 ASM-SINK ENC-CMP-RR  C-NE miss JCC,
+   RCX ASM-SINK ENC-INC  scan JMP,
+   tail X64CODE:LBL,
+   RAX RDI RDX 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   RAX $3D >IMM8 ASM-SINK ENC-CMP-RI8  C-NE miss JCC,
+   RDX ASM-SINK ENC-INC  done JMP,
+   miss X64CODE:LBL,
+   RDX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,
+   RDX PUSH, ;
+
 public
 
 : SYSCALLS, ( -- )
@@ -632,6 +653,7 @@ public
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" mmap" [: MMAP-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
+   s" env-match" [: ENV-MATCH-ROW ;] PRIM
    s" open-rd" [: RDI POP,  RDI R64>N OS-OPEN-RD  FS-SYS-PUSH ;] PRIM
    s" access" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-ACCESS FS-SYS-PUSH, ;] PRIM
    s" unlink" [: RSI POP, RDI AT-FDCWD, RDX ZERO-REG,  NR-UNLINK FS-SYS-PUSH, ;] PRIM

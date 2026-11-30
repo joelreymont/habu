@@ -485,7 +485,7 @@ variable HEAD-ROW-CELL
 
 \ The hash probe: the first live row in the name's chain; an empty slot
 \ answers absent and a chain with none takes the scan.
-: PROBE, ( -- )
+: HASH-PROBE, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: probe:label miss:label next:label absent:label :}
    R8 R9 RDI RSI R10 RCX RAX R11 HASH-PAIR,
@@ -545,7 +545,7 @@ variable HEAD-ROW-CELL
    RDX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E FIND-SCAN-LBL JCC,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E FIND-SCAN-LBL JCC,
-   PROBE,  SCAN, ;
+   HASH-PROBE,  SCAN, ;
 
 \ LHEADROW's twin ( rdi = head, rsi = its length ): rax = the namespace row
 \ the head names, or 0. Inside package A, or a part of it, that is A's part

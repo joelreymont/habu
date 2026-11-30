@@ -67,6 +67,13 @@ $7FF8000000000000 constant NAN-MADE
 11 constant L-PTR
 12 constant L-END
 
+\ ---- env-match
+\ Past sp, each an i64: the entry, the query, its length and the index.
+2 constant L-ENTRY
+3 constant L-QUERY
+4 constant L-QLEN
+5 constant L-IDX
+
 \ ---- emit, write and die
 \ Past the allocator's locals: the i64 bytes a stream must take, then its length
 \ and its address before it grows, each an i32.
@@ -480,6 +487,35 @@ variable BUF-U
    ONE-RESULT,  DONE, ;
 
 
+\ ---- env-match
+\ The byte at the address in i64 local a plus i64 local i, as an i64.
+: BYTE@, ( n n -- )
+   {: a:n i:n :}
+   a GET,  i GET,  OP-I64-ADD B,  OP-I32-WRAP-I64 B,  OP-I64-LOAD8-U ALIGN-8 0 MEM, ;
+
+\ env-match ( entry query -- n ): the value's offset when the entry starts with
+\ the query's bytes and `=` follows them, else -1.
+: ENV-MATCH-BODY ( -- )
+   2 U32,  1 U32,  I32 B,  4 U32,  I64 B,
+   CELL-BYTES 3 * SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-ENTRY SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-QUERY SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES 2 * MEM,  L-QLEN SET,
+   L-SP GET,  -1 I64,  OP-I64-STORE ALIGN-64 0 MEM,
+   BLOCK,
+      BLOCK,
+         LOOP,
+            L-IDX GET,  L-QLEN GET,  OP-I64-GE-S B,  1 BR-IF,
+            L-ENTRY L-IDX BYTE@,  L-QUERY L-IDX BYTE@,  OP-I64-NE B,  2 BR-IF,
+            L-IDX GET,  1 I64,  OP-I64-ADD B,  L-IDX SET,  0 BR,
+         OP-END B,
+      OP-END B,
+      L-ENTRY L-QLEN BYTE@,  $3D I64,  OP-I64-NE B,  0 BR-IF,
+      L-SP GET,  L-QLEN GET,  1 I64,  OP-I64-ADD B,  OP-I64-STORE ALIGN-64 0 MEM,
+   OP-END B,
+   ONE-RESULT,  DONE, ;
+
+
 \ ---- emit, write and die
 : STREAM-LOCALS, ( -- )  3 U32,  8 U32,  I32 B,  5 U32,  I64 B,  2 U32,  I32 B, ;
 
@@ -815,6 +851,8 @@ public
    \ ---- map-anon and munmap
    name s" map-anon" STR:=CI if MAP-BODY BODY$ true exit then
    name s" munmap" STR:=CI if UNMAP-BODY BODY$ true exit then
+   \ ---- env-match
+   name s" env-match" STR:=CI if ENV-MATCH-BODY BODY$ true exit then
    \ ---- throw, die and execute
    name s" throw" STR:=CI if THROW-BODY BODY$ true exit then
    name s" die" STR:=CI if DIE-BODY BODY$ true exit then

@@ -1861,6 +1861,24 @@ private
    1 G-POP  0 G-POP
    NR-MUNMAP SYS,  SYS-PUSH ;
 
+\ ( entry query -- n ): the value's offset when the entry starts with the
+\ query's bytes and `=` follows them, else -1.
+: BENVMATCH ( -- )
+   LBL LBL LBL LBL {: scan:label tail:label miss:label done:label :}
+   2 G-POP  1 G-POP  0 G-POP
+   3 0 MOVZ,
+   scan LBL,
+      3 2 CMP,  C-GE tail BCOND,
+      4 0 3 ADD,  4 4 0 LDRB,
+      5 1 3 ADD,  5 5 0 LDRB,
+      4 5 CMP,  C-NE miss BCOND,
+      3 3 1 ADDI,  scan B,
+   tail LBL,
+      4 0 2 ADD,  4 4 0 LDRB,  4 $3D CMPI,  C-NE miss BCOND,
+      0 2 1 ADDI,  done B,
+   miss LBL,  0 0 MOVN,
+   done LBL,  0 G-PUSH ;
+
 : BGETPID ( -- )                   \ ( -- pid )
    NR-GETPID SYS,  SYS-PUSH ;
 
@@ -3937,6 +3955,7 @@ package ENGINE-EMIT
    s" map-anon" ['] BMAPANON FPRIM
    s" mmap" ['] BMMAP FPRIM
    s" munmap" ['] BMUNMAP FPRIM
+   s" env-match" ['] BENVMATCH FPRIM-L
    s" ffi-call" ['] BFFI-CALL FPRIM
    s" ffi-call-n" ['] BFFI-CALL FPRIM
    s" ffi-call-0" [: 0 BFFI-CALL-K ;] FPRIM

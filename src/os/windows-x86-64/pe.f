@@ -78,9 +78,11 @@ public
       9 of s" WideCharToMultiByte" endof
       10 of s" LoadLibraryW" endof
       11 of s" GetProcAddress" endof
+      12 of s" MultiByteToWideChar" endof
+      13 of s" CompareStringOrdinal" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-12 constant IMPORTS
+14 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
