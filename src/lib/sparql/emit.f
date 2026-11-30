@@ -1680,13 +1680,15 @@ defer EXISTS-SQL ( ^plan n -- )
       node 0<> if node each execute then
    loop ;
 
-\ Runs the quotation on the name of each constant the query holds
-\ (TERM-NAME); a name lasts until the next.
+\ Runs the quotation on each constant's name (TERM-NAME), valid until the
+\ next, then frees the terms' table: resets work, where a compile frames.
 : TERM-NAMES ( ^syntax [ str -- ] -- )
    {: state named :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   state SYNTAX-WORK @ {: work:^ :}
+   work ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
    state [: state swap buf TERM-NAME if named execute else drop then ;]
-   EACH-TERM ;
+   EACH-TERM
+   work ARENA:RESET ;
 
 \ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )

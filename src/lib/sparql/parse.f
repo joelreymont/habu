@@ -349,14 +349,11 @@ private
    last 0= if false exit then
    state top last f FLAG-THROUGH true ;
 
-\ Reading's sets live in a work frame cut once the query is read; the
-\ term interns stay in the syntax's arena: the constants are named from them.
+\ The term interns' slots live in the syntax's work arena: the constants
+\ are named from them before it is reset.
 : PARSE-IN ( str ^ARENA:arena -- ^syntax )
    SYNTAX-NEW {: state :}
-   state SYNTAX-WORK @ {: work:^ :}
-   work ARENA:MARK {: mark:n :}
    state READ-QUERY
-   work mark ARENA:CUT
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
