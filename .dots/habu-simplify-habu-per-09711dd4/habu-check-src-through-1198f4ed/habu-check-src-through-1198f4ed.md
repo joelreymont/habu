@@ -81,7 +81,7 @@ Acceptance case 2026-11-10 (bob; merged from habu-teach-the-pre-9fed4d44 "Teach 
 
 Census 2026-11-04: a disagreement between two implementations of one thing; it is closed by its parent removing the second implementation, not by patching that copy.
 
-Acceptance case: --verify-only keeps no model of the top-level stack and checks no top-level statement: `1 c@ drop` and `1 2 type` (/tmp/carl-vc/p/c4.f) exit 0; `constant x constant x` is rejected as a duplicate at the second x; `variable v constant y`, `1 constant a constant b`, `create c ,` and `HB-TARGET-MACOS? ?TARGET` on Linux exit 0. Acceptance: each gives the run's record in the three readers, rc 70.
+Acceptance case: --verify-only keeps no model of the top-level stack and checks no top-level statement: `1 c@ drop` and `1 2 type` exit 0; `constant x constant x` is rejected as a duplicate at the second x; `variable v constant y`, `1 constant a constant b`, `create c ,` and `HB-TARGET-MACOS? ?TARGET` on Linux exit 0. Acceptance: each gives the run's record in the three readers, rc 70.
 
 Acceptance case: --verify-only judges no top-level type, and the load rejects each of these one-file programs while the check exits 0 with no record: `' EVC U` with `TYPED-VARIABLE KV [ -- ]`, `: EVC ( -- ) s" 1 drop" evaluate-closed ;` and `: U ( [ -- ] -- ) KV ! ;` (E-MISMATCH, a kept quotation that renders); `' N1 U2` with N1 ( -- n ) and U2 ( [ n -- ] -- ); `5 U3` with U3 ( bool -- ); `' EVC KV !`; `variable V here V !` (E-RAW-CELL-PTR); `7 0 / drop` (E-DIV-ZERO). Acceptance: the check rejects each where and as the load does.
 
