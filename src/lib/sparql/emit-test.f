@@ -3,8 +3,8 @@
 \ on descriptions of 100 and of 400 sources of one table whose objects are
 \ a column, the 400 also each with `rows` of its own, on ones of 2 and of
 \ 400 each with `rows` and a subject shape of its own, on one of 400 sources
-\ whose objects are constants, and on one whose keyed predicate's key set
-\ has 2,000 members.
+\ whose objects are constants, and on ones whose keyed predicate's key set
+\ has 2,000 members or each name of the longest IN list of short names.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -61,7 +61,8 @@ package SPARQL
 : HEAVY-MEASURE ( str str ^VEC:vector<u8> ^ARENA:arena -- bool n )
    {: query:str store:str sql:^ arena:^ :}
    sql 0 VEC:RESIZE
-   [: query arena PARSE-IN store sql [: drop ;] COMPILE-IN ;] catch
+   [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
+      store sql [: drop ;] COMPILE-IN ;] catch
    HEAVY-OK? arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
@@ -343,9 +344,10 @@ package SPARQL
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
-\ One source whose predicate is keyed in a set of k members, urn:c:<i>
-\ with keys {<i>}.
-: HEAVY-KEY-SET ( ^VEC:vector<u8> n -- str ) {: d:^ k:n :}
+\ One source whose predicate is keyed in a set of k members, member i
+\ the IRI iri appends, with keys {<i>}.
+: HEAVY-KEY-SET ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
+   {: d:^ k:n iri :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND
    s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"c\": "
@@ -353,9 +355,9 @@ package SPARQL
    s\" {\"type\": \"bigint[]\", \"values\": {" d VEC:APPEND
    k 0 ?do
       i 0<> if s" , " d VEC:APPEND then
-      i FMT:INT$ {: n:str :}
-      s\" \"urn:c:" d VEC:APPEND  n d VEC:APPEND
-      s\" \": \"{" d VEC:APPEND  n d VEC:APPEND  s\" }\"" d VEC:APPEND
+      s\" \"" d VEC:APPEND  d i iri execute
+      s\" \": \"{" d VEC:APPEND  i FMT:INT$ d VEC:APPEND
+      s\" }\"" d VEC:APPEND
    loop
    s\" }}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
    d VEC:APPEND
@@ -371,6 +373,35 @@ package SPARQL
    s" SELECT * WHERE{?s ?p ?o FILTER(?p IN(<urn:c:0>" q VEC:APPEND
    k 0 ?do
       s" ,<urn:c:" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND
+   loop  s" ))}" q VEC:APPEND ;
+
+: HEAVY-URN-C ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
+   s" urn:c:" d VEC:APPEND  k FMT:INT$ d VEC:APPEND ;
+
+: HEAVY-FIRSTS ( -- str )
+   s" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:" ;
+: HEAVY-LASTS ( -- str )
+   s" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-:" ;
+
+: HEAVY-CHAR ( ^VEC:vector<u8> str n -- ) {: q:^ chars:str k:n :}
+   chars STR:DATA k + 1 >str q VEC:APPEND ;
+
+\ Local name k, the shortest first: empty, a byte of HEAVY-FIRSTS, then
+\ name k/65 and byte k mod 65 of HEAVY-LASTS.
+: HEAVY-SHORT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   k 0= if exit then
+   k 65 < if q HEAVY-FIRSTS k 1- HEAVY-CHAR exit then
+   q k 65 / RECURSE  q HEAVY-LASTS k 65 mod HEAVY-CHAR ;
+
+: HEAVY-U-NAME ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
+   s" u:" d VEC:APPEND  d k HEAVY-SHORT ;
+
+\ The predicate one of the first k local names of prefix u:.
+: HEAVY-SHORT-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" PREFIX :<u:>SELECT*{?s ?p ?o FILTER(?p IN(" q VEC:APPEND
+   k 0 ?do
+      i 0<> if s" ," q VEC:APPEND then
+      s" :" q VEC:APPEND  q i HEAVY-SHORT
    loop  s" ))}" q VEC:APPEND ;
 
 \ A seed's subject in k triples of any predicate, each with an OPTIONAL.
@@ -965,8 +996,13 @@ package SPARQL
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
-   al 0 [type] u8 VEC:NEW 2000 HEAVY-KEY-SET {: keyed:str :}
-   s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE ;
+   al 0 [type] u8 VEC:NEW 2000 [: HEAVY-URN-C ;] HEAVY-KEY-SET
+   {: keyed:str :}
+   s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE
+   q [: HEAVY-SHORT-IN ;] HEAVY-TOP {: most:n :}
+   al 0 [type] u8 VEC:NEW most [: HEAVY-U-NAME ;] HEAVY-KEY-SET
+   {: short:str :}
+   s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
