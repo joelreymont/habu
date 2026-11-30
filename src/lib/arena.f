@@ -1,35 +1,37 @@
 \ arena.f - an arena a program holds by pointer: zeroed allocations that never
 \ move, release actions and child arenas, all released together, or those
-\ since a MARK by CUT. An arena chains chunks of pages memory.f maps, as a
-\ cross-build runs this file on its host, where only the engine's primitives
-\ answer for the host's OS. A chunk is one engine page, the first holding the
-\ arena's record; a request that does not fit in one with its chunk record
-\ takes whole pages of its own. So neither how many arenas there are nor how
-\ large one grows is limited, and the tail a chunk leaves unused stays under a
-\ page unless a block larger than a page shrank in it. A child's first chunk is
-\ KID-BYTES of its parent's instead, which the parent's next NEW-IN reuses once
-\ the child is released, and the parent's CUT below it or RELEASE gives back
-\ otherwise. Positions run on from chunk to chunk: the first chunk's bytes after
-\ its chunk record start at 0, each later chunk's at the top when it was made,
-\ so an unused tail has no position. Every byte above the top in the newest
-\ chunk is zero. PEAK is the most chunk bytes the arena and its children have
-\ mapped at once, a child's first chunk counted as its parent's. CUT gives back
-\ each chunk made at or above its mark but keeps the lowest one-page one,
-\ zeroed, for the next growth of a page, and zeroes the bytes above the mark in
-\ the chunk left newest; a larger growth or RELEASE gives it back. RELEASE gives
-\ back every chunk but the first, which a child leaves to its parent and a root
-\ arena zeroes and keeps for the next NEW while fewer than SPARE-N are kept, so
-\ a NEW paired with RELEASE maps nothing in steady state. No lock: one task
-\ uses an arena at a time. A handle used after RELEASE is undefined. An arena
-\ provides an allocator whose free does nothing and whose resize leaves a moved
-\ block's old bytes in place.
+\ since a MARK by CUT. An arena chains chunks memory.f maps, as a cross-build
+\ runs this file on its host, where only the engine's primitives answer for
+\ the host's OS. Every mapping is whole granules. The first chunk is one
+\ granule and holds the arena's record; each next is twice the newest, up to
+\ LARGEST. A request of a granule or more that does not fit in the newest
+\ chunk is mapped alone, with a chunk record, on a list beside the chain, and
+\ burns one cell of position so a later MARK is above it; the newest chunk
+\ goes on filling. So neither how many arenas there are nor how large one
+\ grows is limited, and the tail a chunk leaves unused stays under a granule.
+\ Positions run on from chunk to chunk: the first chunk's bytes after its
+\ chunk record start at 0, each later chunk's at the top when it was made, so
+\ an unused tail has no position. Every byte above the top in the newest
+\ chunk is zero. A child is an arena with a chain of its own, linked to its
+\ parent only to end with it and to count in its PEAK: PEAK is the most bytes
+\ the arena, its blocks alone and its children have mapped at once. CUT
+\ leaves children; it unmaps each block alone born at or above its mark and
+\ gives back each chunk made at or above it but keeps the lowest, zeroed past
+\ its record, for the next growth, which the ladder makes the same size; it
+\ zeroes the bytes above the mark in the chunk left newest. RESET is a CUT to
+\ the start that ends every child too. RELEASE ends every child and gives back
+\ every mapping but the first chunk, which it zeroes and keeps for the next
+\ NEW or NEW-IN while fewer than SPARE-N are kept, so a NEW paired with
+\ RELEASE maps nothing in steady state. No lock: one task uses an arena at a
+\ time. A handle used after RELEASE is undefined. An arena provides an
+\ allocator whose free does nothing and whose resize leaves a moved block's
+\ old bytes in place.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 \ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
 require src/lib/span.f
 require src/lib/allocator.f
 require src/lib/memory.f
-require src/habu/stack-abi.f
 
 package ARENA
 private
@@ -43,6 +45,8 @@ STRUCTURE action DERIVE addr
    FIELD run [ ^u8 -- ]
 ;STRUCTURE
 
+\ A block alone's record: `older` the next older block, `base` the position
+\ of the cell it burns.
 STRUCTURE chunk DERIVE addr
    FIELD older ^chunk
    FIELD base n        \ the position of the first byte after this record
@@ -55,28 +59,28 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD top n
    FIELD newest ^chunk \ the chunk the top is in
    FIELD actions ^action
+   FIELD alone ^chunk  \ the blocks mapped alone, newest first
    FIELD parent ^arena
    FIELD kids ^arena
    FIELD older ^arena
    FIELD newer ^arena
-   FIELD born n        \ the parent's position before NEW-IN
-   FIELD place n       \ its first chunk's position in the parent
-   FIELD free ^chunk   \ released children's first chunks, newest first
    FIELD floor n       \ the last MARK's answer or CUT's mark
-   FIELD mapped n      \ chunk bytes it and its live children map
+   FIELD mapped n      \ bytes it, its blocks alone and its live children map
    FIELD peak n        \ the most `mapped` has been
-   FIELD kept ^chunk   \ a page chunk a CUT gave back, zeroed, for the next GROW
+   FIELD kept ^chunk   \ a chunk a CUT gave back, zeroed past its record
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
 
 private
 
-STACK-ABI:PAGE-BYTES constant PAGE
+\ The page macOS arm64 maps: on pages no larger, PEAK never counts less than
+\ the kernel maps.
+16384 constant GRANULE
+65536 constant LARGEST             \ the most a chain chunk grows to
 ARENA-BYTES constant EMPTY         \ an empty arena's position
-4096 constant KID-BYTES
 
 \ Each cell is 0 or a zeroed first chunk no arena holds. A task takes or gives
-\ one by a compare-and-swap of its cell, so each kept chunk goes to one NEW.
+\ one by a compare-and-swap of its cell, so each kept chunk goes to one arena.
 4 constant SPARE-N
 create SPARES SPARE-N cells SCRATCH-ALLOT
 
@@ -94,8 +98,8 @@ CAST: >ACTION ( ^u8 -- ^action )
    CELL 1- + CELL negate and ;
 
 
-: WHOLE-PAGES ( n -- n )
-   PAGE 1- + PAGE negate and ;
+: WHOLE-GRANULES ( n -- n )
+   GRANULE 1- + GRANULE negate and ;
 
 
 \ A mapping arrives zeroed.
@@ -145,51 +149,63 @@ public
 private
 
 
-\ Unmaps a one-page chunk, its record perhaps zeroed, size included.
-: UNMAP-PAGE ( ^chunk -- )
-   BYTE-VIEW PAGE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
-
-
 \ Unmaps the kept chunk, which `mapped` counts until then.
 : UNMAP-KEPT ( ^arena -- )
    {: a:^ :}
    a ARENA-KEPT @ {: c:^ :}
    c NULL-PTR = if exit then
    NULL-PTR a ARENA-KEPT !
-   a PAGE negate ADD-MAPPED
-   c UNMAP-PAGE ;
+   a c CHUNK-SIZE @ negate ADD-MAPPED
+   c UNMAP-CHUNK ;
 
 
-\ A chunk of `size` bytes, counted in `mapped`: the kept one for a page, else a
-\ new one after unmapping the kept one; a failed map throws, changing nothing.
+\ A chunk of `size` bytes, counted in `mapped`: the kept one, which the ladder
+\ made that size, else a new one; a failed map throws, changing nothing.
 : TAKE-CHUNK ( ^arena n -- ^chunk )
    {: a:^ size:n :}
    a ARENA-KEPT @ {: kept:^chunk :}
-   size PAGE = kept NULL-PTR <> and if
-      NULL-PTR a ARENA-KEPT !
-      kept exit
-   then
-   a UNMAP-KEPT
+   kept NULL-PTR <> if NULL-PTR a ARENA-KEPT ! kept exit then
    size MAP-CHUNK {: c:^chunk :}
    a size ADD-MAPPED
    c ;
 
 
-\ A new newest chunk with room for `bytes`, a cell multiple.
-: GROW ( ^arena n -- )
-   {: a:^ bytes:n :}
-   bytes CHUNK-BYTES + WHOLE-PAGES {: size:n :}
+\ A new newest chunk twice the newest, up to LARGEST: two granules or more, so
+\ any bump under a granule fits.
+: GROW ( ^arena -- )
+   {: a:^ :}
+   a ARENA-NEWEST @ {: old:^chunk :}
+   old CHUNK-SIZE @ 2 * LARGEST min {: size:n :}
    a size TAKE-CHUNK {: c:^chunk :}
-   a ARENA-NEWEST @ c CHUNK-OLDER !
+   old c CHUNK-OLDER !
    a ARENA-TOP @ c CHUNK-BASE !
    size c CHUNK-SIZE !
    c a ARENA-NEWEST ! ;
 
 
-\ `bytes`, a positive cell multiple, at the top.
+\ `bytes`, a cell multiple of a granule or more, mapped alone. Its cell comes
+\ from the newest chunk, grown first, so a failed map moves no position.
+: ALONE ( ^arena n -- ^u8 )
+   {: a:^ bytes:n :}
+   a ROOM CELL < if a GROW then
+   bytes CHUNK-BYTES + WHOLE-GRANULES {: size:n :}
+   size MAP-CHUNK {: c:^chunk :}
+   a size ADD-MAPPED
+   a ARENA-ALONE @ c CHUNK-OLDER !
+   a ARENA-TOP @ c CHUNK-BASE !
+   size c CHUNK-SIZE !
+   c a ARENA-ALONE !
+   CELL a ARENA-TOP +!
+   c BYTE-VIEW CHUNK-BYTES + ;
+
+
+\ `bytes`, a positive cell multiple, at the top or alone.
 : BUMP ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
-   a ROOM bytes < if a bytes GROW then
+   a ROOM bytes < if
+      bytes GRANULE >= if a bytes ALONE exit then
+      a GROW
+   then
    a ARENA-TOP @ {: at:n :}
    at bytes + a ARENA-TOP !
    a at ADDRESS ;
@@ -210,12 +226,12 @@ private
    NULL-PTR ;
 
 
-\ The newest child made at or after `mark`, else NULL-PTR.
-: KID-SINCE ( ^arena n -- ^arena )
+\ The newest block alone born at or after `mark`, else NULL-PTR.
+: ALONE-SINCE ( ^arena n -- ^chunk )
    {: a:^ mark:n :}
-   a ARENA-KIDS @ {: kid:^ :}
-   kid NULL-PTR = if kid exit then
-   kid ARENA-BORN @ mark >= if kid exit then
+   a ARENA-ALONE @ {: c:^ :}
+   c NULL-PTR = if c exit then
+   c CHUNK-BASE @ mark >= if c exit then
    NULL-PTR ;
 
 
@@ -227,6 +243,16 @@ private
    0 begin a mark ACTION-SINCE dup NULL-PTR <> while
       dup ACTION-NEXT @ a ARENA-ACTIONS !
       RUN-ACTION FIRST-ERROR
+   repeat drop ;
+
+
+\ Unmaps the blocks alone born since `mark`.
+: DROP-ALONE ( ^arena n -- )
+   {: a:^ mark:n :}
+   begin a mark ALONE-SINCE dup NULL-PTR <> while
+      dup CHUNK-OLDER @ a ARENA-ALONE !
+      a over CHUNK-SIZE @ negate ADD-MAPPED
+      UNMAP-CHUNK
    repeat drop ;
 
 
@@ -257,16 +283,15 @@ private
    base ;
 
 
-\ Drops the newest chunk, whose used bytes end at position `end`, and answers
-\ its base. One of a page, zeroed, becomes the kept one in place of the old one.
+\ Drops the newest chunk, used up to position `end`, and answers its base; it
+\ replaces the kept one, zeroed past its record.
 : CUT-NEWEST ( ^arena n -- n )
    {: a:^ end:n :}
    a ARENA-NEWEST @ {: c:^ :}
-   c CHUNK-SIZE @ PAGE <> if a DROP-NEWEST exit then
    c CHUNK-BASE @ {: base:n :}
    c CHUNK-OLDER @ a ARENA-NEWEST !
    a UNMAP-KEPT
-   0 c BYTE-VIEW end base - CHUNK-BYTES + SPAN:MAKE SPAN:FILL
+   0 c BYTE-VIEW CHUNK-BYTES + end base - SPAN:MAKE SPAN:FILL
    c a ARENA-KEPT !
    base ;
 
@@ -274,6 +299,7 @@ private
 \ The first chunk's base, 0, is below every mark, so it stays.
 : CHOP ( ^arena n -- )
    {: a:^ mark:n :}
+   a mark DROP-ALONE
    a ARENA-TOP @
    begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while a swap CUT-NEWEST repeat
    mark - {: dirty:n :}
@@ -281,11 +307,12 @@ private
    mark a ARENA-TOP ! ;
 
 
-\ Unmaps the kept chunk and every chunk after the first and answers the first
-\ chunk's used bytes, its chunk record included.
+\ Unmaps the kept chunk, every block alone and every chunk after the first,
+\ and answers the first chunk's used bytes, its chunk record included.
 : DROP-LATER ( ^arena -- n )
    {: a:^ :}
    a UNMAP-KEPT
+   a EMPTY DROP-ALONE
    a ARENA-TOP @
    begin a ARENA-NEWEST @ CHUNK-OLDER @ NULL-PTR <> while drop a DROP-NEWEST repeat
    CHUNK-BYTES + ;
@@ -311,7 +338,7 @@ private
    loop false ;
 
 
-\ The released root arena's first chunk, which holds its record, is zeroed and
+\ The released arena's first chunk, which holds its record, is zeroed and
 \ kept, or unmapped when every spare cell is full.
 : GIVE-BACK ( ^arena -- )
    {: a:^ :}
@@ -319,46 +346,22 @@ private
    a ARENA-NEWEST @ {: c:^ :}
    0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
    c NULL-PTR - KEEP-SPARE if exit then
-   c UNMAP-PAGE ;
+   c BYTE-VIEW GRANULE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
-\ A chunk on `free` is zeroed but for its older and base cells.
-: HAND-BACK ( ^arena ^arena -- )
-   {: a:^ parent:^ :}
-   a ARENA-PLACE @ {: place:n :}
-   a DROP-LATER {: used:n :}
-   a ARENA-NEWEST @ {: c:^ :}
-   0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
-   parent ARENA-FREE @ c CHUNK-OLDER !
-   place c CHUNK-BASE !
-   c parent ARENA-FREE ! ;
-
-
-\ Unlinks from `free` each chunk at or above `mark`, which CHOP zeroes or
-\ unmaps.
-: SIFT-FREE ( ^arena n -- )
-   {: a:^ mark:n :}
-   a ARENA-FREE
-   begin dup @ NULL-PTR <> while
-      dup @ CHUNK-BASE @ mark >= if
-         dup @ CHUNK-OLDER @ over !
-      else @ CHUNK-OLDER then
-   repeat drop ;
-
-
-\ Children made since `mark` end before the actions registered since run, so a
-\ child's action may use what a parent's action frees. Answers the first code.
-: SETTLE ( ^arena n bool -- n )
-   {: a:^ mark:n keep:bool :}
-   0 begin a mark KID-SINCE dup NULL-PTR <> while
-      EMPTY false RECURSE FIRST-ERROR
-   repeat drop
+\ Children end before the actions since `mark` run, so a child's action may
+\ use what a parent's action frees. Answers the first code thrown.
+: SETTLE ( ^arena n bool bool -- n )
+   {: a:^ mark:n kids:bool keep:bool :}
+   0 kids if
+      begin a ARENA-KIDS @ dup NULL-PTR <> while
+         EMPTY true false RECURSE FIRST-ERROR
+      repeat drop
+   then
    a mark RUN-ACTIONS FIRST-ERROR
-   keep if a mark SIFT-FREE a mark CHOP exit then
-   a ARENA-PARENT @ {: parent:^ :}
-   parent a ARENA-MAPPED @ negate ADD-MAPPED
+   keep if a mark CHOP exit then
+   a ARENA-PARENT @ a ARENA-MAPPED @ negate ADD-MAPPED
    a UNLINK
-   parent NULL-PTR <> if a parent HAND-BACK exit then
    a GIVE-BACK ;
 
 
@@ -406,13 +409,13 @@ private
 : FIRST-CHUNK ( -- ^chunk )
    TAKE-SPARE {: c:n :}
    c 0<> if c SPARE>CHUNK exit then
-   PAGE MAP-CHUNK ;
+   GRANULE MAP-CHUNK ;
 
-\ An empty arena whose record follows chunk `c`'s, `size` bytes, zeroed; its
-\ `mapped` and `peak` stay 0.
-: START ( ^chunk n -- ^arena )
-   {: c:^chunk size:n :}
-   size c CHUNK-SIZE !
+\ An empty arena whose record follows a zeroed first chunk's; `mapped` and
+\ `peak` stay 0.
+: START ( -- ^arena )
+   FIRST-CHUNK {: c:^chunk :}
+   GRANULE c CHUNK-SIZE !
    c BYTE-VIEW CHUNK-BYTES + >ARENA {: a:^arena :}
    c a ARENA-NEWEST !
    EMPTY a ARENA-TOP !
@@ -421,41 +424,23 @@ private
    a ARENA-ALLOCATOR ALLOC:INIT
    a ;
 
-\ A released child's first chunk, zeroed, after a cell bump, else KID-BYTES
-\ bumped, and its position. A CUT to a MARK after either bump keeps the child.
-: KID-CHUNK ( ^arena -- ^chunk n )
-   {: parent:^ :}
-   parent ARENA-TOP @ {: at:n :}
-   parent ARENA-FREE @ {: c:^chunk :}
-   c NULL-PTR = if parent KID-BYTES BUMP >CHUNK at exit then
-   parent CELL BUMP drop
-   c CHUNK-OLDER @ parent ARENA-FREE !
-   c CHUNK-BASE @ {: place:n :}
-   NULL-PTR c CHUNK-OLDER !
-   0 c CHUNK-BASE !
-   c place ;
-
 public
 
 : NEW ( -- ^arena )
-   FIRST-CHUNK PAGE START {: a:^arena :}
-   PAGE a ARENA-MAPPED !
-   PAGE a ARENA-PEAK !
+   START {: a:^arena :}
+   a GRANULE ADD-MAPPED
    a ;
 
 
 : NEW-IN ( ^arena -- ^arena )
    {: parent:^ :}
-   parent ARENA-TOP @ {: at:n :}
-   parent KID-CHUNK {: c:^chunk place:n :}
-   c KID-BYTES START {: a:^ :}
-   at a ARENA-BORN !
-   place a ARENA-PLACE !
+   START {: a:^ :}
    parent ARENA-KIDS @ {: older:^ :}
    parent a ARENA-PARENT !
    older a ARENA-OLDER !
    older NULL-PTR <> if a older ARENA-NEWER ! then
    a parent ARENA-KIDS !
+   a GRANULE ADD-MAPPED
    a ;
 
 
@@ -493,15 +478,18 @@ public
    p len ;
 
 
-\ A block grown across `mark` loses its bytes above it. The first code an
-\ action threw is rethrown after the children and actions since it have ended.
+\ A block grown across `mark` loses its bytes above it; the first code an
+\ action threw is rethrown once all have run. Children stay; RESET ends them.
 : CUT ( ^arena n -- )
    {: a:^ mark:n :}
    mark a ARENA-FLOOR !
-   a mark true SETTLE RETHROW ;
-: RESET ( ^arena -- ) EMPTY CUT ;
+   a mark false true SETTLE RETHROW ;
+: RESET ( ^arena -- )
+   {: a:^ :}
+   EMPTY a ARENA-FLOOR !
+   a EMPTY true true SETTLE RETHROW ;
 : RELEASE ( ^arena -- )
-   dup NULL-PTR = if drop exit then EMPTY false SETTLE RETHROW ;
+   dup NULL-PTR = if drop exit then EMPTY true false SETTLE RETHROW ;
 
 
 : WITH ( R [ R ^arena -- S ] -- S )
