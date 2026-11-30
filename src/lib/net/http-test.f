@@ -51,7 +51,7 @@ public
 ;package
 
 \ White-box reads no public word answers, defined into HTTP-TEST so HTTP's public
-\ surface gains nothing. QUEUED follows JOB-SLOTS, so the full-queue case still
+\ surface gains nothing. FILLED follows JOB-SLOTS, so the full-queue case still
 \ leaves the listener holding one more if the queue grows.
 package HTTP
 : HTTP-TEST:TAKEN ( -- n )
@@ -59,7 +59,7 @@ package HTTP
 : HTTP-TEST:LEFT ( -- n )
    LEFT-COUNT atomic@ ;
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
-: HTTP-TEST:QUEUED ( -- n ) JOB-SLOTS 1+ ;
+: HTTP-TEST:FILLED ( -- n ) JOB-SLOTS 1+ ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
 \ A stop leaves the slot's late budget as its last deadline left it, so this
 \ answers once the server has stopped.
@@ -2394,7 +2394,7 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
    held TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-HTTP-TEST:QUEUED TYPED-BUFFER QUEUED-CONN TCP4:connection
+HTTP-TEST:FILLED TYPED-BUFFER QUEUED-CONN TCP4:connection
 variable OPENED
 
 
@@ -2417,7 +2417,7 @@ variable OPENED
 : QUEUE-PEERS ( -- )
    0 OPENED !
    HTTP-TEST:TAKEN {: before:n :}
-   HTTP-TEST:QUEUED 0 ?do
+   HTTP-TEST:FILLED 0 ?do
       PEER-OPEN
       before OPENED @ + TAKEN-AWAIT
    loop ;
@@ -2444,15 +2444,20 @@ variable OPENED
    PARK-AWAIT
    s" the listener takes every peer, the last one past a full queue" T-LABEL
    QUEUE-PEERS
-   OPENED @ HTTP-TEST:QUEUED T=
+   OPENED @ HTTP-TEST:FILLED T=
+   \ The listener counts a peer taken before it queues it, so once it has
+   \ taken the last, it has queued every one before.
+   s" QUEUED counts the peers the full queue holds" T-LABEL
+   HTTP:QUEUED HTTP-TEST:FILLED 1- T=
    mono-ns {: began:n :}
    HTTP:STOP
    s" a stop with the job queue full ends within its bound" T-LABEL
    mono-ns began - STOP-CEILING-MS NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 1 T=
    HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
+   HTTP:QUEUED 0 T=
    s" and every queued peer reads the end of its stream" T-LABEL
-   CLOSED-PEERS HTTP-TEST:QUEUED T=
+   CLOSED-PEERS HTTP-TEST:FILLED T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
    DROP-PEERS ;

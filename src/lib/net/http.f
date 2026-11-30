@@ -1402,6 +1402,14 @@ public
    [: QUEUE-CALL ;] [: JOB-UNLOCK ;] finally ;
 
 
+\ How many jobs wait for a worker: connections accepted, or parked and
+\ readable again, calls SUBMIT queued and, while STOP runs, its stop jobs;
+\ the one a worker is serving is not counted. 0 outside a run.
+: QUEUED ( -- n )
+   JOB-LOCK TASK:GET
+   [: JOB-N @ ;] [: JOB-UNLOCK ;] finally ;
+
+
 \ The connection and the peer's bytes past what the worker read (valid until the
 \ handler ends); the taker closes it, or REPLY does. E-STATE outside a handler
 \ or a second time.
