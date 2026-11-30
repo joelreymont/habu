@@ -153,6 +153,12 @@ PTR-VARIABLE TEXT
    0 IMG-M32  DIRECTORIES IMG-M32
    DIRECTORIES 0 ?do i DIRECTORY, loop ;
 
+public
+\ The u32 holding .text's VirtualSize, the code's byte count: the first
+\ section header's, past its 8-byte name.
+PE-OFF 4 + COFF-SZ + OPT-SZ + 8 + constant TEXT-SIZE-OFF
+private
+
 \ The raw data is the section padded to a page, at its RVA in the file.
 : SECTION, ( str n n n -- ) {: name:str size:n rva:n flags:n :}
    name M-BYTES  8 name STR:LEN - M-ZEROS

@@ -15,19 +15,16 @@ require src/habu/fault-record.f
 require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+require src/compiler/target/model.f
+require src/compiler/target/native-binding.f
 require src/os/windows-x86-64/sys.f
+require src/os/windows-x86-64/pe.f
 require src/os/linux/layout.f
 require src/habu/boot-x64.f
 
 package X64BOOT
 using X64ASM
 using X64CODE
-
-\ VirtualAlloc's allocation types and protections.
-$1000 constant MEM-COMMIT
-$2000 constant MEM-RESERVE
-1 constant PAGE-NOACCESS
-4 constant PAGE-READWRITE
 
 \ The handler's facts: the access violation's code, where EXCEPTION_RECORD
 \ holds ExceptionInformation[1], the faulting address, and the page it commits.
@@ -145,6 +142,40 @@ variable DATA-FAULT
    s" hb: committing data memory failed; the faulting address:"
    EXIT-STATUS:SYSTEM RDX X64CRASH:DIE-LINE-VALUE,
    last LBL, ;
+
+\ Rejects the build: a windows-x86-64 target builds programs, not an engine.
+: NO-ENGINE ( -- )
+   s" windows-x86-64" RTARGET:RESOLVE RTARGET:UNSUPPORTED ;
+
+: CODE-REGION, ( -- ) NO-ENGINE ;
+
+\ TEXT-SIZE-CELL = .text's VirtualSize at the fixed image base. Clobbers rax.
+: TEXT-SIZE, ( -- )
+   0 >R32 LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
+   0 >R32 RAX PE:TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX TEXT-SIZE-CELL CELL! ;
+
+\ The argument cells stay zero: no argument vector is read.
+: ARGS, ( -- ) ;
+
+: OCC-INIT, ( -- ) NO-ENGINE ;
+
+\ No signal stub: the label is dropped.
+: PUBLISH-STUB, ( label -- ) drop ;
+
+: BP-HANDLER, ( label label -- ) 2drop NO-ENGINE ;
+
+: TRAP, ( label label -- ) 2drop NO-ENGINE ;
+
+public
+
+\ No profiler entry: neither label is bound, and nothing refers to them.
+: SAMPLE-ENTRY, ( label label -- ) 2drop ;
+
+\ No signals, so no signal stack.
+: SIGNAL-STACK, ( -- ) ;
+
+: CB-SELF, ( -- ) NO-ENGINE ;
 
 ;using
 ;using
