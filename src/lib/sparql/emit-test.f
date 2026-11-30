@@ -1028,10 +1028,26 @@ package SPARQL
    s" WITH t0 AS (VALUES ($1::text),($2::text),($3::text)) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
    T$= ;
 
+\ A nested group that is its parent's only pattern adds its items and
+\ FILTERs to the parent's, unless the parent is an OPTIONAL's group.
+: TEST-MERGED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" lone nested groups join their parent, FILTERs and all" T-LABEL
+   s" SELECT * WHERE { { { { ?s <urn:p:1> ?o FILTER(?o != <urn:a>) } FILTER(?o != <urn:b>) } FILTER(?o != <urn:c>) } }"
+   src al PAIR-SQL {: a:str :}
+   a s"  AS v0" STR:COUNT-SUB 1 T=  a s" NOT sparql.equal(" STR:COUNT-SUB 3 T=
+   s" a lone nested group in an OPTIONAL's group is a derived table" T-LABEL
+   s" SELECT * WHERE { ?s <urn:seed> ?x OPTIONAL { { { { ?s <urn:p:1> ?o FILTER(?o != <urn:a>) } FILTER(?o != <urn:b>) } FILTER(?o != <urn:c>) } } }"
+   src al PAIR-SQL {: b:str :}
+   b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 3 T=
+   b s" NOT sparql.equal(" STR:COUNT-SUB 3 T= ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
-   [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH ;
+   [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
+   [: TEST-MERGED ;] ARENA:WITH ;
 
 TEST-EMIT
 

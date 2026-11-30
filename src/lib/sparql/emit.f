@@ -39,15 +39,19 @@
 \ earlier pattern of its subject reads from that source's FROM item by
 \ that column. A nested group, and a GRAPH of a named graph's IRI, with no
 \ OPTIONAL, MINUS, BIND or FILTER directly in it adds its items to its
-\ parent's, join being associative; any other is a derived table. A chain
-\ of UNIONs is one UNION ALL derived table of its groups that are not
-\ statically empty. Where a union's counts merge per FROM item, a branch
-\ whose solutions are another union's with constants added, such as
-\ GRAPH's variable bound to its graph, counts as that union's branches,
-\ each binding the constants. A union's column is native where every
-\ branch binding it has a shape of one root, the root's where they
-\ differ, NULL where a branch does not bind it. A subquery is a derived
-\ table of its projection; its variables are a frame of their own.
+\ parent's, join being associative. So does a nested group that is the
+\ only pattern of the group being folded (not an OPTIONAL's) or of such a
+\ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
+\ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
+\ derived table. A chain of UNIONs is one UNION ALL derived table of its
+\ groups that are not statically empty. Where a union's counts merge per
+\ FROM item, a branch whose solutions are another union's with constants
+\ added, such as GRAPH's variable bound to its graph, counts as that
+\ union's branches, each binding the constants. A union's column is
+\ native where every branch binding it has a shape of one root, the
+\ root's where they differ, NULL where a branch does not bind it. A
+\ subquery is a derived table of its projection; its variables are a
+\ frame of their own.
 \
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
@@ -627,6 +631,7 @@ STRUCTURE plan DERIVE addr
    \ The folding group's FILTERs as GROUP collected them, NULL-PTR
    \ outside a group's fold.
    FIELD collected ^VEC:vector<n>
+   FIELD optional n  \ the group OPTIONAL-ITEM compiles, else 0
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )
@@ -4801,7 +4806,11 @@ STRUCTURE fixes DERIVE addr
 \ LeftJoin holds, and the branches of P's solutions when they are a union's.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
-   plan plan TREE node NODE-A@ items GROUP-SQL {: r:^ filters:^ :}
+   plan PLAN-OPTIONAL @ {: outer:n :}
+   plan TREE node NODE-A@ {: group:n :}
+   group plan PLAN-OPTIONAL !
+   plan group items GROUP-SQL {: r:^ filters:^ :}
+   outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY @ if exit then
    items r AS-IS? if plan items r N-OPTIONAL AS-IS-ITEM
    else plan items r SIDE-ITEM then
@@ -4985,6 +4994,31 @@ STRUCTURE fixes DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
+\ The nested group that is the group's only pattern, the rest FILTERs,
+\ else 0.
+: SOLE-GROUP ( ^syntax n -- n )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: found:n list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-FILTER = if found else
+         k N-GROUP = found 0= and 0= if 0 exit then
+         node
+      then
+      state list NODE-B@
+   repeat drop ;
+
+\ Whether ITEMS adds the nested group's items to top's: JOINED? admits
+\ it, or it ends a chain of SOLE-GROUPs from top, no OPTIONAL's group.
+: MERGED? ( ^plan n n -- bool )
+   {: plan top:n node:n :}
+   plan TREE {: state :}
+   state node JOINED? if true exit then
+   top plan PLAN-OPTIONAL @ = if false exit then
+   top begin state swap SOLE-GROUP dup 0<> while
+      dup node = if drop true exit then
+   repeat drop false ;
+
 \ The index of the source whose named graph a GRAPH <iri> of a joined
 \ group makes active, else -1.
 : JOINED-GRAPH ( ^plan n -- n )
@@ -4999,22 +5033,22 @@ STRUCTURE fixes DERIVE addr
       plan g k READS? if k unloop exit then
    loop -1 ;
 
-\ Whether a pattern of the group, or of a joined group or GRAPH group
-\ ITEMS merges into its items, has a walk with the variable at an end.
-: WALK-ENDED? ( ^plan n str -- bool )
-   {: plan group:n name:str :}
+\ Whether a pattern of the group, or of a group or GRAPH group ITEMS
+\ merges into top's items, has a walk with the variable at an end.
+: WALK-ENDED? ( ^plan n n str -- bool )
+   {: plan top:n group:n name:str :}
    plan TREE {: state :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
       state node name WALK-END? if true exit then
       state node NODE-K N-GROUP = if
-         state node JOINED? if
-            plan node name RECURSE if true exit then
+         plan top node MERGED? if
+            plan top node name RECURSE if true exit then
          then
       then
       state node NODE-K N-GRAPH = if
          plan node JOINED-GRAPH 0< 0= if
-            plan state node NODE-B@ name RECURSE if true exit then
+            plan top state node NODE-B@ name RECURSE if true exit then
          then
       then
       state list NODE-B@
@@ -5078,7 +5112,7 @@ STRUCTURE fixes DERIVE addr
    rows 0= if false exit then
    plan rows DISTINCT-TERMS? 0= if false exit then
    state state names NODE-A@ TEXT$ {: name:str :}
-   plan top name WALK-ENDED? if false exit then
+   plan top top name WALK-ENDED? if false exit then
    plan group at name BOUND-NEAR? ;
 
 \ The FILTER `?v IN (t, ...)` of the one-variable VALUES' terms, placed
@@ -5242,7 +5276,7 @@ STRUCTURE fixes DERIVE addr
          N-OBJECTS of plan items node OBJECTS-ITEMS endof
          N-COLLECTION of plan items node COLLECTION-ITEMS endof
          N-GROUP of
-            state node JOINED? if
+            plan top node MERGED? if
                plan EDGE-GROUP node items filters PUSH-LEVEL
                plan top node items filters RECURSE
                plan POP-LEVEL
