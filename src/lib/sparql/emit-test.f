@@ -11,6 +11,8 @@
 \ On a store whose keyed sources have `unscoped`, a triple whose variable
 \ its group's keyed IN list limits reads `unscoped` with that list's key
 \ match, once on the row of its subject it shares with other triples.
+\ A VALUES or a BIND of a constant term narrows a triple's sources as
+\ that constant written in the triple would.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -801,6 +803,67 @@ package SPARQL
    c s" k.fact_all AS t7 " STR:COUNT-SUB 1 T=
    c s" t7.p = ANY(E'{1}'::bigint[])" STR:COUNT-SUB 1 T= ;
 
+\ Sources: rdf:type to a keyed kind and to rdf:Statement, urn:label, urn:b
+\ to a name, and a predicate column keyed on urn:a alone.
+: FIXED-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": {\"type\": \"bigint[]\", \"values\": {\"urn:kind\": \"{1}\"}}, \"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{2}\"}}}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"text\"}}, {\"from\": \"k.b\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A lowered VALUES and 170 triples, which pass MOST only when the VALUES
+\ counts no read.
+: FIXED-WIDE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { VALUES ?k { <urn:kind> } ?x <urn:b> ?k ."
+   q VEC:APPEND
+   169 0 ?do
+      s"  ?x <urn:label> ?l" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A variable a VALUES or a BIND fixes reads only the sources whose slot
+\ holds one of its terms, none making the group empty, as a constant.
+: TEST-FIXED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   FIXED-STORE {: store:str :}
+   s" a VALUES of a kind reads only the type source" T-LABEL
+   s" SELECT ?s WHERE { VALUES ?k { <urn:kind> } ?s a ?k }"
+   store al PAIR-SQL {: a:str :}
+   a s" UNION" STR:COUNT-SUB 0 T=  a s" k.type AS" STR:COUNT-SUB 1 T=
+   s" a BIND of a kind reads only the type source" T-LABEL
+   s" SELECT ?s WHERE { BIND(<urn:kind> AS ?k) ?s a ?k }"
+   store al PAIR-SQL {: b:str :}
+   b s" UNION" STR:COUNT-SUB 0 T=  b s" k.type AS" STR:COUNT-SUB 1 T=
+   s" a VALUES of a predicate reads only its source" T-LABEL
+   s" SELECT ?s ?o WHERE { VALUES ?p { <urn:label> } ?s ?p ?o }"
+   store al PAIR-SQL {: c:str :}
+   c s" UNION" STR:COUNT-SUB 0 T=  c s" k.label AS" STR:COUNT-SUB 1 T=
+   c s" k.type" STR:COUNT-SUB 0 T=  c s" k.fact" STR:COUNT-SUB 0 T=
+   c s" k.direct" STR:COUNT-SUB 0 T=
+   s" a VALUES no source holds is empty, as its constant" T-LABEL
+   s" SELECT ?s WHERE { VALUES ?k { <urn:none> } ?s a ?k }"
+   store al PAIR-SQL {: d:str :}
+   d s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=  d s" k." STR:COUNT-SUB 0 T=
+   s" a VALUES lowered to IN reads only the type source" T-LABEL
+   s" SELECT ?s ?x WHERE { VALUES ?k { <urn:kind> } ?x <urn:b> ?k . ?s a ?k }"
+   store al PAIR-SQL {: e:str :}
+   e s" UNION" STR:COUNT-SUB 0 T=  e s" k.type AS" STR:COUNT-SUB 1 T=
+   e s" k.fact" STR:COUNT-SUB 0 T=
+   s" a VALUES narrows the OPTIONAL after it" T-LABEL
+   s" SELECT ?s WHERE { VALUES ?k { <urn:kind> } OPTIONAL { ?s a ?k } }"
+   store al PAIR-SQL {: f:str :}
+   f s" UNION" STR:COUNT-SUB 0 T=  f s" k.type AS" STR:COUNT-SUB 1 T=
+   f s" k.fact" STR:COUNT-SUB 0 T=
+   s" a VALUES in an OPTIONAL leaves its parent's union" T-LABEL
+   s" SELECT ?s WHERE { ?s a ?k OPTIONAL { VALUES ?k { <urn:kind> } } }"
+   store al PAIR-SQL {: g:str :}
+   g s" UNION" STR:COUNT-SUB 0 <> TTRUE  g s" k.fact AS" STR:COUNT-SUB 1 T=
+   s" a VALUES's columns narrow each by its own terms" T-LABEL
+   s" SELECT ?s ?t WHERE { VALUES (?a ?b) { (<urn:kind> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement>) } ?s a ?a . ?t a ?b }"
+   store al PAIR-SQL {: h:str :}
+   h s" k.type AS" STR:COUNT-SUB 1 T=  h s" k.fact AS" STR:COUNT-SUB 1 T=
+   s" a lowered VALUES spends no read" T-LABEL
+   al FIXED-WIDE store al PAIR-SQL {: w:str :}
+   w s" k.b AS" STR:COUNT-SUB 1 T= ;
+
 \ The query compiles on the store into sql, no table under an alias empty.
 : WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
    {: label:str store:str sql:^ q:str :}
@@ -837,7 +900,7 @@ package SPARQL
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
-   [: TEST-WRITTEN ;] ARENA:WITH ;
+   [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH ;
 
 TEST-EMIT
 

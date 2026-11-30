@@ -894,7 +894,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p ?o WHERE { VALUES ?s { t:1 } ?s ?p ?o }"
    s" = sparql_test.id(t3.v0)" s" FROM t2 AS t3 CROSS JOIN " LATHE BOTH
    s" SELECT ?s ?o WHERE { VALUES ?p { t:21 } ?s ?p ?o }"
-   s" u.p = sparql_test.id(t5.v0)" s" ::jsonb = t3.v0"
+   s" edge AS u WHERE u.p = sparql_test.id(t3.v0)"
+   s" value AS u WHERE u.p = sparql_test.id(t4.v0)"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    BOTH
    s" SELECT ?p WHERE { ?s rdfs:label 'Lathe' . ?o rdfs:label 'Mill' . ?s ?p ?o }"

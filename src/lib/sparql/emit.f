@@ -17,12 +17,16 @@
 \ every other joined item binding it always (one shape, or a part and its
 \ root; a shape and a term it holds; two terms that are one), to a
 \ fixpoint; a joined item left with none makes the group empty, with no
-\ SQL. Before shape inference a joined triple loses each candidate whose
-\ `cols` entry has `only` {k, N} once an IRI i is pinned in column k of
-\ its row, N does not list i and another entry's `only` on k of the slot
-\ lists it: the triple's own constant at a slot keyed on k pins it, and so
-\ does that of another joined triple of its subject whose every candidate
-\ reads the row by the same unique subject slot. A nested group's items
+\ SQL. A variable a joined VALUES column with no UNDEF, or a BIND of a
+\ constant, fixes to a set of terms narrows as those constants would:
+\ before shape inference a joined triple loses each candidate whose slot
+\ at that variable holds none of them. Before shape inference a joined
+\ triple loses each candidate whose `cols` entry has `only` {k, N} once
+\ an IRI i is pinned in column k of its row, N does not list i and
+\ another entry's `only` on k of the slot lists it: the triple's own
+\ constant at a slot keyed on k pins it, and so does that of another
+\ joined triple of its subject whose every candidate reads the row by the
+\ same unique subject slot. A nested group's items
 \ are narrowed with its parent's joined items before it, as one group,
 \ the parent's items keeping their choices; an EXISTS group, a subquery
 \ and a walk step are narrowed alone. A pattern's candidates
@@ -406,9 +410,13 @@ STRUCTURE choice DERIVE addr
 \ A triple's columns are its variables by part, made with its first choice.
 STRUCTURE item DERIVE addr
    FIELD node n
+   FIELD data n  \ a VALUES's node, else 0
+   \ A VALUES's: per column and store slot, 0 until found, then 1 when a
+   \ term of the column fits the slot, else 2; NULL-PTR until first read.
+   FIELD verdicts ^VEC:vector<u8>
    \ Zero for a joined item, else N-OPTIONAL, N-MINUS, N-BIND or N-PATH.
    FIELD mode n
-   FIELD table ^rel
+   FIELD table ^rel  \ NULL-PTR for a VALUES that only narrows
    FIELD columns ^VEC:vector<binding>
    FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>
@@ -568,6 +576,7 @@ STRUCTURE plan DERIVE addr
    FIELD known ^VEC:vector<known-term>
    FIELD places ^n  \ a MAP map from a text to its place in known
    FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
+   FIELD key-name ^VEC:vector<u8>  \ KEY-NAME's, refilled by each call
    FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
    FIELD tests ^VEC:vector<node-test>  \ built, one per graph and key kind
    \ The shared walks written, none equal to another: a walk read several
@@ -1548,11 +1557,19 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan k:^ :}
    plan PLAN-STORE @ STORE-KEYS @ k KEY-SET @ VEC:AT ;
 
-\ The constant's name in a key set: an IRI's text or a plain xsd:string
-\ literal's lexical form, and whether it has one.
-: KEY-NAME ( ^syntax n -- str bool )
-   {: state node:n :}
-   state node NODE-K N-IRI = if state node IRI$ true exit then
+\ The constant's name in a key set: an IRI's whole text or a plain
+\ xsd:string literal's lexical form, and whether it has one. The name
+\ lasts until the next call; a headed IRI stays headed.
+: KEY-NAME ( ^plan n -- str bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node NODE-K N-IRI = if
+      state node NODE-C@ 0= if state node TEXT$ true exit then
+      plan PLAN-KEY-NAME @ {: buf:^ :}
+      buf 0 VEC:RESIZE
+      state node HEAD$ buf VEC:APPEND state node TEXT$ buf VEC:APPEND
+      buf VEC:BYTES true exit
+   then
    state node NODE-K N-LITERAL <> if s" " false exit then
    state node TEXT$ state node NODE-DATATYPE$
    s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
@@ -1560,7 +1577,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )
    {: plan node:n k:^ :}
-   plan TREE node KEY-NAME {: name:str has:bool :}
+   plan node KEY-NAME {: name:str has:bool :}
    has 0= if false exit then
    plan k KEY-SET@ KEY-SET-PLACES @ name MAP:HAS? ;
 
@@ -1699,16 +1716,21 @@ defer EXISTS-SQL ( ^plan n -- )
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
 
-: NEW-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
+\ Pushes an item of the node, counting no read.
+: PUSH-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
    {: plan items:^ node:n :}
-   plan +READ
    items VEC:PUSH {: it:^ :}
-   node it ITEM-NODE ! 0 it ITEM-MODE !
+   node it ITEM-NODE ! 0 it ITEM-DATA ! 0 it ITEM-MODE !
+   NULL-PTR it ITEM-VERDICTS !
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
    NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-UNION-TABLE !
    NULL-PTR it ITEM-WHERE !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
+
+: NEW-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
+   {: plan items:^ node:n :}
+   plan +READ plan items node PUSH-ITEM ;
 
 : TRY-EACH ( ^plan ^item ^VEC:vector<n> -- )
    {: plan it:^ list:^ :}
@@ -2178,7 +2200,7 @@ STRUCTURE pruning DERIVE addr
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
    plan k KEY-SET@ {: set:^ :}
-   plan TREE node KEY-NAME drop {: name:str :}
+   plan node KEY-NAME drop {: name:str :}
    where s" E'" +SQL
    where set name KEYS$ +ESCAPED
    where s" '::" +SQL where set KEY-SET-TYPE @ +SQL ;
@@ -2199,7 +2221,7 @@ STRUCTURE pruning DERIVE addr
 : KEY-HOLDS? ( ^plan ^key n n -- bool )
    {: plan key:^ shape:n c:n :}
    key NULL-PTR = if false exit then
-   plan TREE c KEY-NAME nip 0= if false exit then
+   plan c KEY-NAME nip 0= if false exit then
    plan shape plan c NODE-KNOWN HOLDS? ;
 
 \ Whether native binding k holds constant c through its key.
@@ -2211,7 +2233,7 @@ STRUCTURE pruning DERIVE addr
 \ of an IN list a slot keyed in the shape matches through its keys.
 : KEYABLE? ( ^plan n n -- bool )
    {: plan shape:n c:n :}
-   plan TREE c KEY-NAME nip if true exit then
+   plan c KEY-NAME nip if true exit then
    plan shape plan c NODE-KNOWN HOLDS? 0= ;
 
 \ Whether key is a key and each member of the list is KEYABLE? in the
@@ -2578,7 +2600,7 @@ STRUCTURE pruning DERIVE addr
    {: plan triple:n recs:^ :}
    plan TREE {: state :}
    3 0 do
-      state state triple i PART KEY-NAME nip
+      plan state triple i PART KEY-NAME nip
       plan recs i ONE-SLOT? and
       plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then
@@ -3052,6 +3074,182 @@ STRUCTURE reader DERIVE addr
       dup JOINED-TRIPLE? if plan pinned rot DROP-CHOICES else drop then
    ;] EACH-ITEM work mark ARENA:CUT ;
 
+\ Whether a row of the data block holds UNDEF in column k.
+: UNDEF-AT? ( ^syntax n n -- bool )
+   {: state rows:n k:n :}
+   rows begin dup 0<> while
+      {: list:n :} state list NODE-A@
+      k 0 ?do state swap NODE-B@ loop {: cell:n :}
+      state state cell NODE-A@ NODE-K N-UNDEF = if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ A VALUES item's column or, with no item and column -1, a BIND's constant
+\ term, fixing a variable; next indexes the variable's next fix, else -1.
+STRUCTURE fix DERIVE addr
+   FIELD item ^item
+   FIELD column n
+   FIELD term n
+   FIELD next n
+;STRUCTURE
+
+\ The fixes NARROW reads: heads holds each variable's first fix, else -1.
+STRUCTURE fixes DERIVE addr
+   FIELD heads ^VEC:vector<n>
+   FIELD list ^VEC:vector<fix>
+;STRUCTURE
+
+\ Adds a fix of variable v as its first.
+: +FIX ( ^fixes n ^item n n -- )
+   {: fx:^ v:n f:^ k:n term:n :}
+   fx FIXES-LIST @ {: list:^ :}
+   fx FIXES-HEADS @ v VEC:AT {: head:^ :}
+   list VEC:PUSH {: x:^ :}
+   f x FIX-ITEM ! k x FIX-COLUMN ! term x FIX-TERM !
+   head @ x FIX-NEXT ! list VEC:COUNT 1- head ! ;
+
+\ The variable node n is, -1 for another node or a name no pattern has.
+: FOUND-VAR ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE node VARIABLE? 0= if -1 exit then
+   plan plan node VAR-NAME plan PLAN-FRAME @ FIND-VAR-ID ;
+
+\ Adds the fixes of VALUES item f: each column with no UNDEF of a
+\ variable the frame has.
+: +DATA-FIXES ( ^plan ^fixes ^item -- )
+   {: plan fx:^ f:^ :}
+   plan TREE {: state :}
+   f ITEM-DATA @ {: node:n :}
+   0 state node NODE-A@ begin dup 0<> while
+      {: k:n list:n :}
+      plan state list NODE-A@ FOUND-VAR {: v:n :}
+      v 0 >= if
+         state state node NODE-B@ k UNDEF-AT? 0= if
+            fx v f k 0 +FIX
+         then
+      then
+      k 1+ state list NODE-B@
+   repeat 2drop ;
+
+\ Adds the fix of BIND item b when it binds a constant.
+: +BIND-FIX ( ^plan ^fixes ^item -- )
+   {: plan fx:^ b:^ :}
+   plan TREE {: state :}
+   b ITEM-NODE @ {: node:n :}
+   state node NODE-A@ {: value:n :}
+   state value CONSTANT? 0= if exit then
+   plan state node NODE-B@ FOUND-VAR {: v:n :}
+   v 0< if exit then
+   fx v NULL-PTR -1 value +FIX ;
+
+: +FIXES ( ^plan ^fixes ^item -- )
+   {: plan fx:^ it:^ :}
+   it ITEM-DATA @ 0<> if plan fx it +DATA-FIXES exit then
+   it ITEM-MODE @ N-BIND = if plan fx it +BIND-FIX then ;
+
+\ The fixes of the VALUES and BINDs of the items and the given items, in
+\ the work arena.
+: FIXES ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- ^fixes )
+   {: plan items:^ given:^ :}
+   plan WORK-AL {: al:^ :}
+   al [type] fixes ALLOC:NEW {: fx:^ :}
+   plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
+   al n [type] n VEC:NEW {: heads:^ :}
+   n 0 ?do -1 heads i VEC:AT ! loop
+   heads fx FIXES-HEADS !
+   al 0 [type] fix VEC:NEW fx FIXES-LIST !
+   items given [: >r plan fx r> +FIXES ;] EACH-ITEM fx ;
+
+\ Whether a term in column k of the data block's rows fits the slot.
+: COLUMN-FITS? ( ^plan n n slot -- bool )
+   {: plan node:n k:n sl :}
+   plan TREE {: state :}
+   state node NODE-B@ begin dup 0<> while
+      {: rows:n :} state rows NODE-A@
+      k 0 ?do state swap NODE-B@ loop {: cell:n :}
+      plan state cell NODE-A@ sl FITS? if true exit then
+      state rows NODE-B@
+   repeat drop false ;
+
+\ The store's slots, three per source.
+: SLOTS ( ^plan -- n ) PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 3 * ;
+
+\ The VALUES item's verdicts, made zero in the plan's arena at the first
+\ call.
+: VERDICTS ( ^plan ^item -- ^VEC:vector<u8> )
+   {: plan f:^ :}
+   f ITEM-VERDICTS @ {: had:^ :}
+   had NULL-PTR <> if had exit then
+   plan TREE {: state :}
+   state state f ITEM-DATA @ NODE-A@ LIST-LENGTH plan SLOTS * {: n:n :}
+   plan AL n [type] u8 VEC:NEW {: vs:^ :}
+   vs f ITEM-VERDICTS ! vs ;
+
+\ Whether a term of fix x's column fits the slot, store slot at; found
+\ once per VALUES item, column and slot.
+: COLUMN-HOLDS? ( ^plan ^fix n slot -- bool )
+   {: plan x:^ at:n sl :}
+   x FIX-ITEM @ {: f:^ :}
+   plan f VERDICTS x FIX-COLUMN @ plan SLOTS * at + VEC:AT {: v:^ :}
+   v c@ 0<> if v c@ 1 = exit then
+   plan f ITEM-DATA @ x FIX-COLUMN @ sl COLUMN-FITS? {: fits:bool :}
+   fits if 1 else 2 then v c! fits ;
+
+\ Whether fix x leaves the slot, store slot at, holding none of its terms.
+: FIX-OUT? ( ^plan ^fix n slot -- bool )
+   {: plan x:^ at:n sl :}
+   x FIX-ITEM @ NULL-PTR = if plan x FIX-TERM @ sl FITS? 0= exit then
+   plan x at sl COLUMN-HOLDS? 0= ;
+
+\ Whether a fix of variable v leaves the slot, store slot at, holding none
+\ of its terms.
+: VAR-OUT? ( ^plan ^fixes n n slot -- bool )
+   {: plan fx:^ v:n at:n sl :}
+   fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
+      fx FIXES-LIST @ swap VEC:AT {: x:^ :}
+      plan x at sl FIX-OUT? if true exit then
+      x FIX-NEXT @
+   repeat drop false ;
+
+\ Whether a fix of a variable of triple b leaves choice c's slot at its
+\ part holding none of the fix's terms.
+: UNFIXED? ( ^plan ^fixes ^item ^choice -- bool )
+   {: plan fx:^ b:^ c:^ :}
+   c CHOICE-SOURCE @ {: k:n :}
+   plan k SOURCE@ {: r:^ :}
+   b ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan TREE b ITEM-NODE @ i VAR-PART {: part:n :}
+      plan fx cols i VEC:AT BINDING-VAR @ k 3 * part + r part SLOT@
+      VAR-OUT? if true unloop exit then
+   loop false ;
+
+\ Kills each live choice of b UNFIXED? holds of.
+: DROP-UNFIXED-CHOICES ( ^plan ^fixes ^item -- )
+   {: plan fx:^ b:^ :}
+   b ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan fx b c UNFIXED? if false c CHOICE-ALIVE ! then
+      then
+   loop ;
+
+\ Kills each choice of the items and the given items UNFIXED? holds of;
+\ the fixes live in the work arena until it returns.
+: DROP-UNFIXED ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
+   {: plan items:^ given:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan items given FIXES {: fx:^ :}
+   fx FIXES-LIST @ VEC:COUNT 0<> if
+      items given [:
+         dup JOINED-TRIPLE? if
+            >r plan fx r> DROP-UNFIXED-CHOICES
+         else drop then
+      ;] EACH-ITEM
+   then work mark ARENA:CUT ;
+
 : +ALIVE ( ^VEC:vector<u8> ^item -- )
    {: flags:^ it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
@@ -3087,6 +3285,7 @@ STRUCTURE reader DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan given ALIVE-FLAGS {: flags:^ :}
+   plan items given DROP-UNFIXED
    plan items given DROP-UNFILLED plan items given PRUNE
    given flags RESTORE-ALIVE work mark ARENA:CUT ;
 
@@ -4417,16 +4616,6 @@ STRUCTURE reader DERIVE addr
    {: plan items:^ node:n :}
    N-BIND plan items node NEW-ITEM ITEM-MODE ! ;
 
-\ Whether a row of the data block holds UNDEF in column k.
-: UNDEF-AT? ( ^syntax n n -- bool )
-   {: state rows:n k:n :}
-   rows begin dup 0<> while
-      {: list:n :} state list NODE-A@
-      k 0 ?do state swap NODE-B@ loop {: cell:n :}
-      state state cell NODE-A@ NODE-K N-UNDEF = if true exit then
-      state list NODE-B@
-   repeat drop false ;
-
 \ The data block's columns: each variable a term, always bound unless an
 \ UNDEF is in its column.
 : DATA-COLUMNS ( ^plan n -- ^VEC:vector<binding> )
@@ -4484,10 +4673,34 @@ STRUCTURE reader DERIVE addr
    {: plan items:^ node:n :}
    plan node DATA-COLUMNS {: cols:^ :}
    plan TREE node NODE-B@ 0= if
-      plan items plan NEW-SQL cols true CHILD-ITEM exit
-   then
-   plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
-   plan items t cols false CHILD-ITEM ;
+      plan items plan NEW-SQL cols true CHILD-ITEM
+   else
+      plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
+      plan items t cols false CHILD-ITEM
+   then node items dup VEC:COUNT 1- VEC:AT ITEM-DATA ! ;
+
+\ A VALUES its IN filter lowers, as an item that only narrows: columns would
+\ number its variable before later triples' and rename the SQL's columns.
+: NARROWING-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan items 0 PUSH-ITEM {: it:^ :}
+   NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS it ITEM-COLUMNS !
+   true it -1 NEW-CHOICE CHOICE-ALIVE !
+   node it ITEM-DATA ! ;
+
+: NARROWING? ( ^item -- bool )
+   {: it:^ :} it ITEM-DATA @ 0<> it ITEM-TABLE @ NULL-PTR = and ;
+
+\ Drops the items NARROWING? holds of, the others kept in order.
+: DROP-NARROWING ( ^VEC:vector<item> -- )
+   {: items:^ :}
+   [type] item width>n {: w:n :}
+   0 items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it NARROWING? 0= if
+         it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+
+      then
+   loop items swap VEC:RESIZE ;
 
 \ Whether each one-term row's term is UNTYPED? and no two rows hold one;
 \ reading makes one node per term, so a set of term node indexes finds repeats.
@@ -4846,6 +5059,7 @@ STRUCTURE reader DERIVE addr
          N-VALUES of
             plan top group list node RESTRICTS? if
                plan node IN-FILTER filters VEC:PUSH !
+               plan items node NARROWING-ITEM
             else plan items node VALUES-ITEM then
          endof
          N-SELECT of plan items node SUBQUERY-ITEM endof
@@ -5481,12 +5695,6 @@ STRUCTURE reader DERIVE addr
    v m +SQL v s" .rn = " +SQL v c +SQL v s" .rn)" +SQL
    plan where v +CONDITION
    plan from where scope RELATION-OF ;
-
-\ The variable node n is, -1 for another node or a name no pattern has.
-: FOUND-VAR ( ^plan n -- n )
-   {: plan node:n :}
-   plan TREE node VARIABLE? 0= if -1 exit then
-   plan plan node VAR-NAME plan PLAN-FRAME @ FIND-VAR-ID ;
 
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
@@ -6988,6 +7196,8 @@ ENUM fold-on unlinked end ;ENUM
 : COPY-ITEM ( ^item ^item -- )
    {: from:^ to:^ :}
    from ITEM-NODE @ to ITEM-NODE !
+   from ITEM-DATA @ to ITEM-DATA !
+   from ITEM-VERDICTS @ to ITEM-VERDICTS !
    from ITEM-MODE @ to ITEM-MODE !
    from ITEM-TABLE @ to ITEM-TABLE !
    from ITEM-COLUMNS @ to ITEM-COLUMNS !
@@ -7135,6 +7345,7 @@ ENUM fold-on unlinked end ;ENUM
    plan EDGE-GROUP group items filters PUSH-LEVEL
    plan group group items filters ITEMS
    plan items given NARROW
+   items DROP-NARROWING
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !
    r RELATION-EMPTY @ 0= if
@@ -8513,6 +8724,7 @@ ENUM fold-on unlinked end ;ENUM
    NULL-PTR plan PLAN-OUTER !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] known-term VEC:NEW plan PLAN-KNOWN !
+   al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ INTERNS-INIT
    al 0 [type] node-set VEC:NEW plan PLAN-SETS !
