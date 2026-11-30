@@ -1573,10 +1573,7 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
 
   try {
     [canvas.width, canvas.height] = drawingSize(canvas);
-    renderer = await gpu(canvas, fail);
-    const r = await load(url, { signal });
-    if (!r.ok) throw new Error(`${url}: ${r.status} ${r.statusText}`);
-    module = await Module.load(await r.arrayBuffer(), {
+    const host = {
       hello: () => {},
       fetch: async (path) => {
         const r = await load(path, { signal });
@@ -1625,6 +1622,18 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       toolbar: live(onToolbar),
       size: () => [canvas.width, canvas.height],
       ratio,
+    };
+    const starting = gpu(canvas, fail);
+    const loading = (async () => {
+      const r = await load(url, { signal });
+      if (!r.ok) throw new Error(`${url}: ${r.status} ${r.statusText}`);
+      return Module.load(await r.arrayBuffer(), host);
+    })();
+    // A failed load leaves the renderer out of dispose's reach: it is released
+    // before mount rejects.
+    [renderer, module] = await Promise.all([starting, loading]).catch(async (e) => {
+      await starting.then((made) => made.release(), () => {});
+      throw e;
     });
   } catch (e) {
     dispose();

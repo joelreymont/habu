@@ -197,7 +197,7 @@ async function browser() {
         return d; };
       window.canvas = document.querySelector('canvas');
       window.mountOne = () => mountOn(canvas);
-      window.mountOn = (target) => mount(target, { Module, module: '/module.wasm',
+      window.mountOn = (target) => mount(target, { Module, module: window.moduleUrl ?? '/module.wasm',
         fetch: (url, init) => fetch(url, window.ignoreAbort ? { ...init, signal: undefined } : init),
         onTree: (rows, selected) => records.push(['tree', rows, selected]),
         onText: (text, error) => records.push(['text', text, error]),
@@ -1159,7 +1159,8 @@ async function browser() {
       await call("Emulation.clearDeviceMetricsOverride");
 
       // A canvas holding another context is rejected before any device exists;
-      // a setup step that throws once the device exists destroys it.
+      // a setup step that throws once the device exists, or a module that fails
+      // to load beside it, destroys it.
       const owned = await evaluate("devices.length");
       assert.equal(await evaluate(`(async () => { const c = document.createElement('canvas'); c.getContext('2d');
         try { await mountOn(c); return 'mounted'; } catch (e) { return String(e); } })()`),
@@ -1169,6 +1170,12 @@ async function browser() {
         "Error: pipeline rejected");
       await until(() => evaluate(`devices[${owned}].reason === 'destroyed'`))
         .catch(() => assert.fail("a mount that fails after requesting its device destroys it"));
+      const absent = await evaluate("devices.length");
+      assert.match(await evaluate(`(async () => { window.moduleUrl = '/absent.wasm';
+        try { await mountOne(); return 'mounted'; } catch (e) { return String(e); } finally { delete window.moduleUrl; } })()`),
+        /^Error: \/absent\.wasm: 404\b/, "a module the server answers 404 rejects the mount with its URL and status");
+      await until(() => evaluate(`devices[${absent}]?.reason === 'destroyed'`))
+        .catch(() => assert.fail("a mount whose module fails to load destroys the device it requested"));
 
       // A fetch outstanding at dispose fails into no callback, and every
       // disposed viewport's module is then collected.
