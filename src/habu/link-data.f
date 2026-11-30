@@ -465,11 +465,22 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    LIST,
    LIST-HEADER ;
 
+\ Rejects a target whose image format, named by the text, the link writes no
+\ file for.
+: NO-WRITER ( str -- )
+   {: format:str :}
+   s" E-LINK-NO-WRITER" REJECTION:OPEN
+   s" the link has no file writer for a " REJECTION:EMIT-STR
+   format REJECTION:EMIT-STR  s"  target" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" build for a Linux or macOS target" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
 \ After PLACE-ROUTINES: at an 8-byte boundary the copy with the header cells
-\ written, as cell runs then the DATA list when macho, else as page runs then
-\ an empty list.
-: DATA-IMAGE ( bool -- )
-   {: macho:bool :}
+\ written, as cell runs then the DATA list for a Mach-O image, as page runs
+\ then an empty list for an ELF one.
+: DATA-IMAGE ( RTARGET:image -- )
+   {: image:RTARGET:image :}
    NATIVE:SIZE CODE-END !
    PAD8
    LIMAGE NATIVE:LABEL@ NATIVE:BIND
@@ -477,10 +488,20 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    ['] COPY-ROW EACH-KEPT
    HEADER-CELLS
    ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
-   macho if RUNS, else PAGE-RUNS, then
+   image MATCH RTARGET:image
+      macho OF RUNS, ENDOF
+      elf OF PAGE-RUNS, ENDOF
+      pe OF s" PE" NO-WRITER ENDOF
+      wasm OF s" Wasm" NO-WRITER ENDOF
+   ;MATCH
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND
    LLIST NATIVE:LABEL@ NATIVE:BIND
-   macho if DATA-LIST then
+   image MATCH RTARGET:image
+      macho OF DATA-LIST ENDOF
+      elf OF ENDOF
+      pe OF s" PE" NO-WRITER ENDOF
+      wasm OF s" Wasm" NO-WRITER ENDOF
+   ;MATCH
    LLIST-END NATIVE:LABEL@ NATIVE:BIND ;
 
 
@@ -518,10 +539,10 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 
 \ A stripped program's code: the start-up, the kernel code the program reaches,
-\ the routines and the data it reaches, for a Mach-O image when macho.
+\ the routines and the data it reaches, for the image.
 \ HEADER-CELLS reads LUNCAUGHT and LSIGH after the cut.
-: LINK-STRIPPED ( bool -- )
-   {: macho:bool :}
+: LINK-STRIPPED ( RTARGET:image -- )
+   {: image:RTARGET:image :}
    ADOPT-LABELS
    ROUTINES
    REACH-DATA
@@ -530,7 +551,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    NATIVE:CUT
    NATIVE:SIZE KERNEL-END !
    false ['] DATA-ADDRESS PLACE-ROUTINES
-   macho DATA-IMAGE ;
+   image DATA-IMAGE ;
 
 
 \ Kind k's chain in the kernel becomes adrp+add of the entry of k's word in
@@ -554,54 +575,59 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 
 \ An engine's code: the start-up, the whole kernel, every routine, DATA, then
-\ the records, for a Mach-O image when macho.
-: LINK-ENGINE ( bool -- )
-   {: macho:bool :}
+\ the records, for the image.
+: LINK-ENGINE ( RTARGET:image -- )
+   {: image:RTARGET:image :}
    ADOPT-LABELS
    NATIVE:SIZE KERNEL-END !
    PRIM-TEXTS
    ROUTINES REACH-ALL
    true ['] DATA-ADDRESS PLACE-ROUTINES
    SCOPE-ENTRIES
-   macho DATA-IMAGE
+   image DATA-IMAGE
    RECORD-IMAGE ;
 
 
-\ Write the linked image and sign it, a Mach-O one when macho, else an ELF one.
-: EMIT-IMAGE ( str str bool -- )
-   {: sig:str path:str macho:bool :}
-   macho if
-      sig MACHO:SET-SIGID
-      MACHO:ASM-CODE NATIVE:TEXT-VA NATIVE:MACHO-IMPORTS$ MACHO:BUILD-IMAGE
-      MACHO:CODESIG2
-   else
-      sig ELF:SET-SIGID
-      NATIVE:X64? if
-         NATIVE:TEXT-VA X64CODE:FIXUPS!
-         NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA
-         NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM CARRIER$ ELF:BUILD-X64
-      else
-         ELF:ASM-CODE NATIVE:TEXT-VA NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM
-         CARRIER$ ELF:BUILD-IMAGE
-      then
-      ELF:CODESIG2
-   then
+\ Write the linked image and sign it, in the image's format.
+: EMIT-IMAGE ( str str RTARGET:image -- )
+   {: sig:str path:str image:RTARGET:image :}
+   image MATCH RTARGET:image
+      macho OF
+         sig MACHO:SET-SIGID
+         MACHO:ASM-CODE NATIVE:TEXT-VA NATIVE:MACHO-IMPORTS$ MACHO:BUILD-IMAGE
+         MACHO:CODESIG2
+      ENDOF
+      elf OF
+         sig ELF:SET-SIGID
+         NATIVE:X64? if
+            NATIVE:TEXT-VA X64CODE:FIXUPS!
+            NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA
+            NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM CARRIER$ ELF:BUILD-X64
+         else
+            ELF:ASM-CODE NATIVE:TEXT-VA NATIVE:ELF-IMPORTS$ s" CARRIER-VA" NATIVE:SYM
+            CARRIER$ ELF:BUILD-IMAGE
+         then
+         ELF:CODESIG2
+      ENDOF
+      pe OF s" PE" NO-WRITER ENDOF
+      wasm OF s" Wasm" NO-WRITER ENDOF
+   ;MATCH
    path DRV-WRITE-IMAGE ;
 
 
-\ Link the open space's program and write it, signed, to the path, as Mach-O
-\ when macho, else as ELF; the caller first reads the kernel object of the
+\ Link the open space's program and write it, signed, to the path, in the
+\ image's format; the caller first reads the kernel object of the
 \ build's kind and stores the program's entry. Only an engine's records read
 \ facts texts, so only an engine's link places those the build's body held,
 \ after every file, where no file's literal can name one. The program goes to
 \ a sibling renamed over the path: macOS kills a signed program rewritten in
 \ place.
-: WRITE-PROGRAM ( str bool -- )
-   {: path:str macho:bool :}
+: WRITE-PROGRAM ( str RTARGET:image -- )
+   {: path:str image:RTARGET:image :}
    ENGINE? @ if 0 PLACE-FACTS then
-   macho ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
+   image ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
    path [: dup ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
-      macho EMIT-IMAGE  FS:CHMOD-X ;] FS:REPLACE-CACHED
+      image EMIT-IMAGE  FS:CHMOD-X ;] FS:REPLACE-CACHED
    REGIONS  path CODE-END @ WRITE-MAP ;
 
 public
@@ -619,16 +645,11 @@ public
 : WRITE ( str -- )
    {: path:str :}
    false GOING
-   TARGET @ RTARGET:IMAGE@ MATCH RTARGET:image
-      macho OF path true WRITE-PROGRAM ENDOF
-      elf OF path false WRITE-PROGRAM ENDOF
-      pe OF
-         s" E-LINK-NO-WRITER" REJECTION:OPEN
-         s" the link has no file writer for a PE target" REJECTION:EMIT-STR
-         REJECTION:HELP
-         s" build for a Linux or macOS target" REJECTION:EMIT-STR
-         EXIT-STATUS:REJECTED REJECTION:STOP
-      ENDOF
+   TARGET @ RTARGET:IMAGE@ {: image:RTARGET:image :}
+   image MATCH RTARGET:image
+      macho OF path image WRITE-PROGRAM ENDOF
+      elf OF path image WRITE-PROGRAM ENDOF
+      pe OF s" PE" NO-WRITER ENDOF
       wasm OF path WASM:WRITE-MODULE ENDOF
    ;MATCH ;
 
