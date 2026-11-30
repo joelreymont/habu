@@ -130,12 +130,11 @@ STRUCTURE type-definition DERIVE addr
    FIELD underlying str
 ;STRUCTURE
 
-\ `names` maps the name of a set, a singleton or a type's member to its
+\ `names` maps the name of a set or a type's member to its
 \ `named`; `targets` maps to a binding's target (V4) or an association set (V2).
 \ A key-ref's `enum-type` is set when its `kind` is `enumeration`.
 \ An entity type's `rank-end` is 0 until the walk of the base types leaves it.
-\ `types` heads the ENTITY-TYPE-NEXT chain of every type. No set of a
-\ `hidden` type is served, and every navigation to one has a hidden name.
+\ `types` heads the ENTITY-TYPE-NEXT chain of every type.
 \ A property's `complex-type` is the complex type its Type names, or names in
 \ `Collection(...)` with `many` set; null for any other.
 public
@@ -165,7 +164,6 @@ STRUCTURE entity-type OPAQUE DERIVE addr
    FIELD name str
    FIELD namespace str
    FIELD complex bool
-   FIELD hidden bool
    FIELD version version
    FIELD base-name str
    FIELD base ^entity-type
@@ -225,16 +223,12 @@ STRUCTURE key-ref OPAQUE DERIVE addr
 
 private
 
-\ A `hidden` name hides every property and navigation of it, on every type;
-\ `singleton` is the type of the singleton of the name, null for none.
 STRUCTURE named DERIVE addr
    FIELD set ^entity-set
-   FIELD singleton ^entity-type
    FIELD properties ^^property
    FIELD property-count n
    FIELD navigations ^^navigation
    FIELD navigation-count n
-   FIELD hidden bool
 ;STRUCTURE
 
 STRUCTURE set-end DERIVE addr
@@ -707,11 +701,6 @@ CAST: >RECORD ( n -- ^t )
 
 \ The `named` of NAME, null for none.
 : INDEXED ( ^metadata str -- ^named ) swap NAMES-OF swap MAP-RECORD ;
-
-: HIDDEN? ( ^metadata str -- bool )
-   INDEXED {: x:^named :}
-   x NULL-PTR = if false exit then
-   x NAMED-HIDDEN @ ;
 
 \ The set NAME, null for none.
 : INDEXED-SET ( ^metadata str -- ^entity-set )
@@ -1958,14 +1947,11 @@ CAST: >RECORD ( n -- ^t )
       swap 1+ swap NAVIGATION-NEXT @
    repeat drop ;
 
-\ The model's sets, the singletons and every type's members.
+\ The model's sets and every type's members.
 : NAME-COUNT ( ^doc -- n )
    {: d:^ :}
    0 d DOC-MODEL @ METADATA-SETS @ begin dup NULL-PTR <> while
       swap 1+ swap ENTITY-SET-NEXT @
-   repeat drop
-   d DOC-SINGLETONS @ begin dup NULL-PTR <> while
-      swap 1+ swap SINGLETON-NEXT @
    repeat drop
    d DOC-TYPES @ begin dup NULL-PTR <> while
       dup OWN-MEMBERS rot + swap ENTITY-TYPE-NEXT @
@@ -2097,7 +2083,6 @@ CAST: >RECORD ( n -- ^t )
    then
    t s ENTITY-SET-TYPE ! ;
 
-\ S's name's `named` holds the entity type S's Type names.
 : SINGLETON-RESOLVES ( ^doc ^singleton -- )
    {: d:^ s:^ :}
    s SINGLETON-TYPE-NAME @ {: name:str :}
@@ -2107,8 +2092,7 @@ CAST: >RECORD ( n -- ^t )
       s" `Type` of `Singleton` " REASON:APPEND s SINGLETON-NAME @ QUOTE
       s"  to name an entity type the document declares" REASON:APPEND
       t name ENTITY-FOUND
-   then
-   t d s SINGLETON-NAME @ INDEX-ENTRY NAMED-SINGLETON ! ;
+   then ;
 
 : RESOLVE-CONTAINER-TYPES ( ^doc -- )
    {: d:^ :}
@@ -2778,73 +2762,6 @@ CAST: >RECORD ( n -- ^t )
       dup q execute KEY-REF-NEXT @
    repeat drop ;
 
-\ HIDE-TYPE through SETTLE-PASS answer true when they hid what was not hidden.
-: HIDE-TYPE ( ^entity-type -- bool )
-   {: t:^ :}
-   t ENTITY-TYPE-HIDDEN @ if false exit then
-   true t ENTITY-TYPE-HIDDEN ! true ;
-
-: HIDE-NAMED ( ^named -- bool )
-   {: x:^named :}
-   x NAMED-HIDDEN @ if false exit then
-   true x NAMED-HIDDEN ! true ;
-
-\ Hides every type of T's inheritance tree.
-: HIDE-FAMILY ( ^entity-type -- bool )
-   ROOT-OF {: r:^ :}
-   false r ENTITY-TYPE-MODEL @ METADATA-TYPES @
-   begin dup NULL-PTR <> while
-      {: u:^ :}
-      u ROOT-OF r = if u HIDE-TYPE or then
-      u ENTITY-TYPE-NEXT @
-   repeat drop ;
-
-\ Hides T, not yet hidden, when its key, its own or inherited, holds a
-\ hidden name.
-: HIDE-KEYED ( ^entity-type -- bool )
-   {: t:^ :}
-   t ENTITY-TYPE-MODEL @ {: m:^ :}
-   t [: KEY-REF-PROPERTY @ PROPERTY-NAME @
-      m swap HIDDEN? if true t ENTITY-TYPE-HIDDEN ! then ;] KEY-REFS-OF
-   t ENTITY-TYPE-HIDDEN @ ;
-
-\ Hides the name of each navigation T declares to a hidden type.
-: HIDE-LEADING ( ^entity-type -- bool )
-   {: t:^ :}
-   t ENTITY-TYPE-MODEL @ {: m:^ :}
-   false t ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-      {: n:^ :}
-      n NAVIGATION-TARGET-TYPE @ ENTITY-TYPE-HIDDEN @ if
-         m n NAVIGATION-NAME @ INDEXED HIDE-NAMED or
-      then
-      n NAVIGATION-NEXT @
-   repeat drop ;
-
-: SETTLE-PASS ( ^metadata -- bool )
-   false swap METADATA-TYPES @ begin dup NULL-PTR <> while
-      {: t:^ :}
-      t ENTITY-TYPE-HIDDEN @ if t HIDE-FAMILY else t HIDE-KEYED then or
-      t HIDE-LEADING or
-      t ENTITY-TYPE-NEXT @
-   repeat drop ;
-
-\ Applies the hide rules until a pass hides nothing; a rule only sets flags,
-\ so the passes end.
-: SETTLE ( ^metadata -- ) begin dup SETTLE-PASS 0= until drop ;
-
-: SERVED? ( ^entity-set -- bool ) ENTITY-SET-TYPE @ ENTITY-TYPE-HIDDEN @ 0= ;
-
-\ Whether NAME is hidden or names a set or singleton of a hidden type.
-: QUERY-HIDDEN? ( ^metadata str -- bool )
-   INDEXED {: x:^named :}
-   x NULL-PTR = if false exit then
-   x NAMED-HIDDEN @ if true exit then
-   x NAMED-SINGLETON @ {: t:^entity-type :}
-   t NULL-PTR <> if t ENTITY-TYPE-HIDDEN @ if true exit then then
-   x NAMED-SET @ {: s:^entity-set :}
-   s NULL-PTR = if false exit then
-   s SERVED? 0= ;
-
 \ Whether R allows its capability on no property or lists P's name.
 : RESTRICTS? ( ^restriction ^property -- bool )
    {: r:^ p:^ :}
@@ -2881,13 +2798,12 @@ public
 : ENTITY-SET ( ^metadata str -- nullable<entity-set> )
    INDEXED-SET {: s:^ :}
    s NULL-PTR = if NULLABLE:NONE exit then
-   s SERVED? 0= if NULLABLE:NONE exit then
    s NULLABLE:SOME ;
 
 : EACH-ENTITY-SET ( ^metadata [ ^entity-set -- ] -- )
    {: m:^ q :}
    m METADATA-SETS @ begin dup NULL-PTR <> while
-      dup SERVED? if dup q execute then ENTITY-SET-NEXT @
+      dup q execute ENTITY-SET-NEXT @
    repeat drop ;
 
 : ENTITY-SET-NAME$ ( ^entity-set -- str ) ENTITY-SET-NAME @ ;
@@ -2895,18 +2811,12 @@ public
 : ENTITY-TYPE ( ^entity-set -- ^entity-type ) ENTITY-SET-TYPE @ ;
 
 \ The base type's properties first, then the type's own, in declared order.
-: EACH-PROPERTY ( ^entity-type [ ^property -- ] -- )
-   {: t:^ q :}
-   t ENTITY-TYPE-MODEL @ {: m:^ :}
-   t [: dup PROPERTY-NAME @ m swap HIDDEN?
-      if drop else q execute then ;] PROPERTIES-OF ;
+: EACH-PROPERTY ( ^entity-type [ ^property -- ] -- ) PROPERTIES-OF ;
 
-\ The type's or a base type's property NAME; none when hidden.
+\ The type's or a base type's property NAME.
 : PROPERTY ( ^entity-type str -- nullable<property> )
-   {: t:^ name:str :}
-   t name FIND-PROPERTY {: p:^ :}
+   FIND-PROPERTY {: p:^ :}
    p NULL-PTR = if NULLABLE:NONE exit then
-   t ENTITY-TYPE-MODEL @ name HIDDEN? if NULLABLE:NONE exit then
    p NULLABLE:SOME ;
 
 \ The key in declared order: the type's own, else its nearest base type's.
@@ -2919,18 +2829,12 @@ public
 : NULLABLE? ( ^property -- bool ) PROPERTY-NULLABLE @ ;
 
 \ The base type's navigation properties first, then the type's own.
-: EACH-NAVIGATION ( ^entity-type [ ^navigation -- ] -- )
-   {: t:^ q :}
-   t ENTITY-TYPE-MODEL @ {: m:^ :}
-   t [: dup NAVIGATION-NAME @ m swap HIDDEN?
-      if drop else q execute then ;] NAVIGATIONS-OF ;
+: EACH-NAVIGATION ( ^entity-type [ ^navigation -- ] -- ) NAVIGATIONS-OF ;
 
-\ The type's or a base type's navigation property NAME; none when hidden.
+\ The type's or a base type's navigation property NAME.
 : NAVIGATION ( ^entity-type str -- nullable<navigation> )
-   {: t:^ name:str :}
-   t name FIND-NAVIGATION {: n:^ :}
+   FIND-NAVIGATION {: n:^ :}
    n NULL-PTR = if NULLABLE:NONE exit then
-   t ENTITY-TYPE-MODEL @ name HIDDEN? if NULLABLE:NONE exit then
    n NULLABLE:SOME ;
 
 : NAVIGATION-NAME$ ( ^navigation -- str ) NAVIGATION-NAME @ ;
@@ -2963,39 +2867,5 @@ public
 \ when PROP's sap:sortable or SET's SortRestrictions says not, else true.
 : SORTABLE? ( ^entity-set ^property -- bool )
    {: s:^ p:^ :} p s" sortable" s ENTITY-SET-SORT @ ALLOWED? ;
-
-\ Hides the type of the set NAME and SETTLEs; false, changing nothing, when
-\ the model has no such set.
-: HIDE-SET ( ^metadata str -- bool )
-   {: m:^ name:str :}
-   m name INDEXED-SET {: s:^ :}
-   s NULL-PTR = if false exit then
-   true s ENTITY-SET-TYPE @ ENTITY-TYPE-HIDDEN !
-   m SETTLE true ;
-
-\ Hides every property and navigation NAME and SETTLEs; false, changing
-\ nothing, when the model has none.
-: HIDE-PROPERTY ( ^metadata str -- bool )
-   {: m:^ name:str :}
-   m name INDEXED {: x:^named :}
-   x NULL-PTR = if false exit then
-   x NAMED-PROPERTY-COUNT @ x NAMED-NAVIGATION-COUNT @ + 0= if
-      false exit
-   then
-   true x NAMED-HIDDEN ! m SETTLE true ;
-
-\ The first hidden name in TEXT, borrowed from it, and true; else an empty
-\ str and false.
-: HIDDEN-NAME$ ( ^metadata str -- str bool )
-   {: m:^ text:str :}
-   0 begin dup text STR:LEN < while
-      dup text STR:DATA + c@ NAME-BYTE? 0= if 1+ else
-         dup text swap RUN-END {: at:n end:n :}
-         m text STR:DATA at + end at - >str QUERY-HIDDEN? if
-            text STR:DATA at + end at - >str true exit
-         then
-         end
-      then
-   repeat drop text STR:DATA 0 >str false ;
 
 ;package
