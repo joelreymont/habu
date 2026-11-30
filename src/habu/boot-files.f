@@ -14,6 +14,7 @@ public
 2 constant MACOS
 3 constant X64
 4 constant WASM
+5 constant WINDOWS
 
 \ Parts: one bit each, so a walk selects any set of them.
 1 constant CHECKER
@@ -60,12 +61,15 @@ private
    CHECKER MACOS s" src/os/macos/target.f" ROW
    CHECKER X64 s" src/os/linux-x86-64/target.f" ROW
    CHECKER WASM s" src/os/wasm/target.f" ROW
+   CHECKER WINDOWS s" src/os/windows-x86-64/target.f" ROW
    CHECKER COMMON s" src/core/path.f" ROW
    CHECKER LINUX s" src/os/linux/layout.f" ROW
    CHECKER LINUX s" src/os/linux/host-layout.f" ROW
    CHECKER MACOS s" src/os/macos/layout.f" ROW
    CHECKER X64 s" src/os/linux/layout.f" ROW
    CHECKER X64 s" src/os/linux/host-layout.f" ROW
+   CHECKER WINDOWS s" src/os/linux/layout.f" ROW
+   CHECKER WINDOWS s" src/os/linux/host-layout.f" ROW
    CHECKER COMMON s" src/habu/stack-abi.f" ROW
    \ WPROF reads STACK-ABI, and layout.f reads the target's DATA-SIZE.
    CHECKER WASM s" src/arch/wasm/profile.f" ROW

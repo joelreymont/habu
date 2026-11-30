@@ -14280,6 +14280,7 @@ PTABLE-START
    s" HB-TARGET-LINUX-X86-64?" PE-SYM-OF drop
    s" HB-TARGET-LINUX-ARM64?" PE-SYM-OF drop
    s" HB-TARGET-WASM?" PE-SYM-OF drop
+   s" HB-TARGET-X86-64?" PE-SYM-OF drop
    s" define-word" PE-SYM-OF drop
    s" EFFECT" SYM-PRIVATE s" ITEM" SYM-INTERN drop
    s" EFFECT" SYM-PUBLIC s" VARIABLE-OF" SYM-INTERN drop ;
@@ -14984,7 +14985,7 @@ $4000 constant RESERVE
 
 \ A long name copied to CP takes one whole target code slot.
 : SLOT ( -- n )
-   HB-TARGET-LINUX-X86-64? IF 16 ELSE 4 THEN ;
+   HB-TARGET-X86-64? IF 16 ELSE 4 THEN ;
 
 public
 
@@ -18506,7 +18507,8 @@ package CHECK
    s" HB-TARGET-MACOS?" CTL-CORE-OP NORET-AXIOM
    s" HB-TARGET-LINUX-X86-64?" CTL-CORE-OP NORET-AXIOM
    s" HB-TARGET-LINUX-ARM64?" CTL-CORE-OP NORET-AXIOM
-   s" HB-TARGET-WASM?" CTL-CORE-OP NORET-AXIOM ;
+   s" HB-TARGET-WASM?" CTL-CORE-OP NORET-AXIOM
+   s" HB-TARGET-X86-64?" CTL-CORE-OP NORET-AXIOM ;
 
 \ A symbol's newest row wins, so create's one row carries all its facts.
 : NORET-AXIOMS ( -- )

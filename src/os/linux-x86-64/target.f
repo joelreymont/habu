@@ -16,6 +16,9 @@
 : HB-TARGET-WASM? ( -- bool )
    0 0= 0= ;
 
+: HB-TARGET-X86-64? ( -- bool )
+   0 0= ;
+
 : HB-TARGET$ ( -- str )
    s" linux-x86-64" ;
 

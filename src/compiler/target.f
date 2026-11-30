@@ -29,6 +29,7 @@ ENUM abi DERIVE eq
    aapcs32
    c6000-eabi
    sysv-amd64
+   windows-x64
    habu-wasm-cell64-v1
 ;ENUM
 
@@ -123,6 +124,7 @@ BIT-BASE BIT-SCALAR-FP or constant MASK-WASM
                        a CTARGET-ARCH:THUMB2 CTARGET-ARCH:EQ or ENDOF
       c6000-eabi    OF a CTARGET-ARCH:C66X CTARGET-ARCH:EQ ENDOF
       sysv-amd64    OF a CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ ENDOF
+      windows-x64   OF a CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ ENDOF
       habu-wasm-cell64-v1 OF a CTARGET-ARCH:WASM CTARGET-ARCH:EQ ENDOF
    ;MATCH ;
 
@@ -137,6 +139,7 @@ BIT-BASE BIT-SCALAR-FP or constant MASK-WASM
       aapcs32       OF true ENDOF
       c6000-eabi    OF true ENDOF
       sysv-amd64    OF false ENDOF
+      windows-x64   OF false ENDOF
       habu-wasm-cell64-v1 OF false ENDOF
    ;MATCH ;
 
@@ -151,6 +154,7 @@ BIT-BASE BIT-SCALAR-FP or constant MASK-WASM
       aapcs32       OF true ENDOF
       c6000-eabi    OF true ENDOF
       sysv-amd64    OF false ENDOF
+      windows-x64   OF false ENDOF
       habu-wasm-cell64-v1 OF true ENDOF
    ;MATCH ;
 
@@ -162,6 +166,7 @@ BIT-BASE BIT-SCALAR-FP or constant MASK-WASM
       aapcs32       OF false ENDOF
       c6000-eabi    OF false ENDOF
       sysv-amd64    OF true ENDOF
+      windows-x64   OF true ENDOF
       habu-wasm-cell64-v1 OF true ENDOF
    ;MATCH ;
 
