@@ -156,9 +156,9 @@ TASK:FACILITY KEYS-LOCK
 KEYS-LOCK TASK:FACILITY-INIT
 
 \ A worker's scratch: the decoded segments, no longer than the token and so
-\ than the head; a note holding the kid, then the claim CLAIM$ lends or
-\ CALLER-KEY appends; the string claim CLAIM-HOLDS? or PERSON? reads, apart
-\ from the note; the key.
+\ than the head, ADMIT-SESSION? admitting no longer token; a note holding the
+\ kid, then the claim CLAIM$ lends or CALLER-KEY appends; the string claim
+\ CLAIM-HOLDS? or PERSON? reads, apart from the note; the key.
 0 constant SEGMENTS-OFF
 HTTP:HEAD-CAP constant NOTE-OFF
 HTTP:HEAD-CAP 2 * constant WORDS-OFF
@@ -181,7 +181,8 @@ HTTP:MAX-WORKERS TYPED-BUFFER MODULUS SPAN:span<u8> SCRATCH-ONLY
 HTTP:MAX-WORKERS TYPED-BUFFER EXPONENT SPAN:span<u8> SCRATCH-ONLY
 
 \ The running task's: PASSED is nonzero while FROM, a request's number, stands
-\ admitted by ADMIT?, neither rejected by CALLER? nor ended by REDEEM.
+\ admitted by ADMIT? or ADMIT-SESSION?, neither rejected by CALLER? nor ended
+\ by REDEEM.
 TASK:+USER PASSED n
 TASK:+USER FROM n
 
@@ -544,8 +545,7 @@ ENUM lookup-step
    now LEEWAY-S + <= ;
 
 
-: OUTCOME ( HTTP:request -- n )
-   TOKEN? 0= if NO-TOKEN exit then
+: VERDICT ( -- n )
    SEGMENTS-OFF HTTP:HEAD-CAP ROOM {: segs :}
    NOTE-OFF HTTP:HEAD-CAP ROOM {: note :}
    [: drop segs note OPEN ;] STEP 0= if INVALID exit then
@@ -554,6 +554,26 @@ ENUM lookup-step
    RS256? 0= if INVALID exit then
    [: drop AUDIENCE$ epoch-seconds VALID? ;] STEP 0= if INVALID exit then
    ADMITTED ;
+
+: OUTCOME ( HTTP:request -- n )
+   TOKEN? 0= if NO-TOKEN exit then
+   VERDICT ;
+
+\ Admits the request as ADMIT? does, with the token in place of an
+\ Authorization header: a browser session's access token. It writes no
+\ response; false leaves the request unadmitted, as it does for a token longer
+\ than HTTP:HEAD-CAP, which no header could carry. The token is borrowed while
+\ the request is answered.
+: ADMIT-SESSION? ( HTTP:request str -- bool )
+   {: asked:HTTP:request token:str :}
+   ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
+   0 PASSED !
+   token STR:LEN HTTP:HEAD-CAP > if false exit then
+   token STR:DATA token STR:LEN SPAN:MAKE SLOT PRESENTED !
+   VERDICT ADMITTED <> if false exit then
+   asked HTTP:REQUEST>N FROM !
+   true bool>n PASSED !
+   true ;
 
 : CHALLENGE ( HTTP:response str -- )
    {: answer:HTTP:response value:str :}
@@ -941,7 +961,8 @@ public
 
 \ A string claim of the admitted request this worker answers, decoded; false
 \ outside one, or for a claim that is absent or not a string. The answer is
-\ borrowed until the worker's next CLAIM$, ADMIT? or CALLER-KEY.
+\ borrowed until the worker's next CLAIM$, ADMIT?, ADMIT-SESSION? or
+\ CALLER-KEY.
 : CLAIM$ ( str -- str bool )
    {: name:str :}
    ANSWERING? 0= if s" " false exit then
@@ -953,8 +974,9 @@ public
    ANSWERING? 0= if 0 false exit then
    CLAIMS@ s" exp" MEMBER-INT ;
 
-\ The bearer token of the admitted request this worker answers, as presented;
-\ false outside one. The answer is borrowed from the request while it lives.
+\ The bearer token of the admitted request this worker answers, as presented
+\ or as ADMIT-SESSION? was given it; false outside one. The answer is borrowed
+\ while the request is answered.
 : TOKEN$ ( -- str bool )
    ANSWERING? 0= if s" " false exit then
    SLOT PRESENTED @ SPAN:$ true ;

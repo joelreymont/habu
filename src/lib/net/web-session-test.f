@@ -4,7 +4,8 @@
 \ attempt cookie, clearing the oldest when the browser sent four and never a
 \ name whose suffix is no challenge; the issuer's code redeemed at the callback
 \ makes a session whose cookie the API and the page routes admit, their bodies
-\ the person's access token; no cookie and an unknown session are 401
+\ the person's access token, which BEARER:TOKEN$ answers on both, and
+\ BEARER:CALLER-KEY the person; no cookie and an unknown session are 401
 \ signed_out; another Origin is 403 origin_rejected; a state naming no cookie, a
 \ cookie whose verifier does not hash to it and a cleared cookie's second
 \ callback are 400 no_sign_in; a declined sign-in is 403 sign_in_rejected after
@@ -327,15 +328,25 @@ HTTP:MAX-WORKERS TYPED-BUFFER GIVEN ^VEC:vector<u8>
 
 : GIVEN-VEC ( -- ^VEC:vector<u8> ) HTTP:WORKER-SLOT GIVEN @ ;
 
+\ Each worker's BEARER:CALLER-KEY, composed while it answers.
+HTTP:MAX-WORKERS TYPED-BUFFER CALLER ^VEC:vector<u8>
+
+: CALLER-VEC ( -- ^VEC:vector<u8> ) HTTP:WORKER-SLOT CALLER @ ;
+
+: BEARER-ADMITTED ( -- )
+   BEARER:TOKEN$ TTRUE GIVEN-VEC VEC:BYTES T$=
+   CALLER-VEC 0 VEC:RESIZE  CALLER-VEC BEARER:CALLER-KEY
+   CALLER-VEC VEC:BYTES s" entra:test-tenant:user-9" T$= ;
+
 : API-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked answer GIVEN-VEC WEB-SESSION:ADMIT? 0= if exit then
-   answer GIVEN-VEC ANSWER ;
+   BEARER-ADMITTED  answer GIVEN-VEC ANSWER ;
 
 : PAGE-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked answer GIVEN-VEC WEB-SESSION:ADMIT-PAGE? 0= if exit then
-   answer GIVEN-VEC ANSWER ;
+   BEARER-ADMITTED  answer GIVEN-VEC ANSWER ;
 
 : SIGNOUT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -744,7 +755,7 @@ OVERLONG-LEN BUFFER: OVERLONG
 : SERVE-CASES ( -- )
    LOG-INIT
    NEW-VEC BODY !  NEW-VEC HEADS !  NEW-VEC KEPT !  NEW-VEC TEXT !
-   HTTP:MAX-WORKERS 0 ?do NEW-VEC i GIVEN ! loop
+   HTTP:MAX-WORKERS 0 ?do NEW-VEC i GIVEN !  NEW-VEC i CALLER ! loop
    s" app" s" s3cr&t+1" s" " TEST-ISSUER:CLIENT+
    HTTP:ROUTES-RESET  ROUTES
    0 SERVE-ON

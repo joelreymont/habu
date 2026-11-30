@@ -11,6 +11,7 @@
 \ number and absent claims and an array holding nested values and an escape,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
 \ spawns, TOKEN$ in an admitted and a rejected request and outside one,
+\ ADMIT-SESSION? and TOKEN$ answering false for a token past HTTP:HEAD-CAP,
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
@@ -36,6 +37,7 @@ require src/lib/crypto/evp.f
 require src/lib/crypto/jws-fixture.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
+require src/lib/net/http-arena.f
 require src/lib/net/bearer.f
 require src/lib/reason.f
 require src/lib/json/write.f
@@ -48,6 +50,7 @@ package BEARER
 
 package BEARER-TEST
 private
+EXPORT BEARER:ADMIT-SESSION?
 
 $7F000001 constant LOOPBACK
 \ ADMIT? fetches /keys from this same server: WINDOW and FRESH hold that
@@ -80,6 +83,18 @@ variable TOKEN-U
 TOKEN-CAP $40 + BUFFER: AUTH
 variable AUTH-U
 
+\ A three-segment base64url token longer than HTTP:HEAD-CAP, whose segments
+\ decode past the head's length.
+HTTP:HEAD-CAP 3 * 2 + constant LONG-CAP
+LONG-CAP BUFFER: LONG
+
+: LONG-FILL ( -- )
+   LONG-CAP 0 ?do [char] A LONG i + c! loop
+   [char] . LONG HTTP:HEAD-CAP + c!
+   [char] . LONG HTTP:HEAD-CAP 2 * 1+ + c! ;
+
+: LONG$ ( -- str ) LONG LONG-CAP >str ;
+
 \ The three key sets /keys answers: SET-ONE at 0, SET-TWO at SET-CAP,
 \ SET-THREE at twice SET-CAP.
 $800 constant SET-CAP
@@ -99,6 +114,8 @@ variable MODE
 variable HITS                       \ /keys requests served
 variable CLAIMED                    \ a claim or token was answered after CALLER?'s 403
 variable TOKEN-HELD                 \ TOKEN$ answered true in a request ADMIT? rejected
+variable SESSION-CODE               \ what ADMIT-SESSION? threw for LONG$
+variable SESSION-HELD               \ ADMIT-SESSION? or TOKEN$ answered true for LONG$
 variable EARLY-CODE                 \ what ADMIT? threw before ISSUER!
 variable FETCHED-BY                 \ a mono-ns after the last fetch returned
 variable DUE                        \ when that fetch's window has passed, a mono-ns
@@ -198,6 +215,13 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    then
    BEARER:TOKEN$ {: t:str has:bool :}
    has if answer t HTTP:BODY! else answer s" none" HTTP:BODY! then ;
+
+: SESSION-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   false [: drop asked LONG$ ADMIT-SESSION? ;] catch {: held code:n :}
+   code SESSION-CODE atomic!
+   code 0= if held BEARER:TOKEN$ nip or bool>n SESSION-HELD atomic! then
+   answer s" checked" HTTP:BODY! ;
 
 : EXPIRY-BODY ( ^JSON:writer -- ^JSON:writer )
    BEARER:EXPIRES drop JSON:WRITE-INT ;
@@ -588,6 +612,13 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" TOKEN$ outside a request answers false and an empty string" T-LABEL
    BEARER:TOKEN$ TFALSE STR:LEN 0 T= ;
 
+: OVERLONG-SESSION ( -- )
+   s" ADMIT-SESSION? with a token past HTTP:HEAD-CAP answers false, throws nothing and leaves TOKEN$ false" T-LABEL
+   -1 SESSION-CODE atomic!  1 SESSION-HELD atomic!
+   s" /session" OPEN FINISH s" checked" ANSWERED
+   SESSION-CODE atomic@ 0 T=
+   SESSION-HELD atomic@ 0 T= ;
+
 : EXPIRY ( -- )
    s" EXPIRES answers the admitted request's exp" T-LABEL
    LATER {: exp:n :}
@@ -841,6 +872,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" GET" s" /caller" [: CALLER-ROUTE ;] HTTP:ROUTE
    s" GET" s" /plain" [: PLAIN-ROUTE ;] HTTP:ROUTE
    s" GET" s" /token" [: TOKEN-ROUTE ;] HTTP:ROUTE
+   s" GET" s" /session" [: SESSION-ROUTE ;] HTTP:ROUTE
    s" GET" s" /expiry" [: EXPIRY-ROUTE ;] HTTP:ROUTE
    s" GET" s" /spawn" [: SPAWN-ROUTE ;] HTTP:ROUTE
    s" GET" s" /roles" [: ROLES-ROUTE ;] HTTP:ROUTE
@@ -873,7 +905,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 \ ISSUER! is rejected while serving: the server starts again on that port.
 : SERVE-CASES ( -- )
    VECTORS
-   SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL
+   SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-FILL
    ROUTES
    EARLY
    ISSUE
@@ -885,6 +917,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    PORT @ SERVE-ON
    UNAVAILABLE ADMITTED UNKNOWN-KID NO-TOKEN MALFORMED SIGNATURES AUDIENCES
    TIMES STRINGS HOLDINGS STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
+   OVERLONG-SESSION
    EXPIRY
    WINDOW
    CALLERS

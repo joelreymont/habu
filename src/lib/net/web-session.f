@@ -23,11 +23,15 @@
 \ Each rejection leaves the previous config and its sessions in force; after
 \ HTTP:ROUTES-RESET a START adds the callback again.
 \ ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool ): true leaves
-\ the person's current access token as the vector's whole content; false has
-\ answered 403 origin_rejected for a request whose Origin is not the redirect
-\ URI's origin, 401 signed_out for one with no session, or 503 when a stale
-\ session's renewal could not reach the issuer or read its answer, or is
-\ another guard's and its token expired, and leaves the vector empty.
+\ the person's current access token as the vector's whole content and, when
+\ BEARER would admit that token, admits the request as BEARER:ADMIT? does, so
+\ BEARER:TOKEN$, CLAIM$ and CALLER-KEY answer for it, TOKEN$ from the vector,
+\ which the caller leaves unchanged until the request is answered; it passes
+\ BEARER's throw for a broken issuer key; false has answered 403 origin_rejected
+\ for a request whose Origin is not the redirect URI's origin, 401 signed_out
+\ for one with no session, or 503 when a stale session's renewal could not reach
+\ the issuer or read its answer, or is another guard's and its token expired,
+\ and leaves the vector empty.
 \ ADMIT-PAGE? ( same -- bool ) guards a page alike, answering in place of
 \ the 401 the 302 that sends the browser to the issuer to sign in.
 \ END ( HTTP:request HTTP:response -- bool ): true has dropped the cookie's
@@ -105,6 +109,7 @@ EXPORT BEARER:LEEWAY-S
 EXPORT BEARER:CLIENT-ID
 EXPORT BEARER:SETTING
 EXPORT BEARER:FOUND-BYTE
+EXPORT BEARER:ADMIT-SESSION?
 EXPORT HTTP:COOKIE-NEXT
 
 $20 constant RAW-BYTES              \ a secret's random bytes; a SHA-256 digest
@@ -885,7 +890,7 @@ public
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF true ENDOF
+      admitted OF asked dest VEC:BYTES ADMIT-SESSION? drop true ENDOF
       rejected OF false ENDOF
       absent OF
          answer 401 s" signed_out" s" no session is signed in" HTTP:ERROR!
@@ -898,7 +903,7 @@ public
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF true ENDOF
+      admitted OF asked dest VEC:BYTES ADMIT-SESSION? drop true ENDOF
       rejected OF false ENDOF
       absent OF asked answer ATTEMPT false ENDOF
       unavailable OF answer 503 HTTP:STATUS! false ENDOF
