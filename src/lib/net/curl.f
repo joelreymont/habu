@@ -29,6 +29,10 @@
 \ successful transfer maps a close failure to 23, and then a reply cut inside
 \ its header block to 18.
 \
+\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT-US, RESPONSE-STATUS, HTTP-VERSION,
+\ RECEIVED and FIRST-BYTE-US read what libcurl kept of an idle handle's last
+\ transfer, a failed one included.
+\
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls the vector's allocator, so each whole-body record holds a window: open,
 \ the callback appends a piece that fits the block's room; full, a piece did
@@ -180,6 +184,12 @@ OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
 INFO-OFF 57 + constant INFO-RETRY         \ CURLINFO_RETRY_AFTER
+INFO-OFF 64 + constant INFO-CONNECTION    \ CURLINFO_CONN_ID, libcurl 8.2.0
+INFO-LONG 26 + constant INFO-CONNECTS     \ CURLINFO_NUM_CONNECTS
+INFO-LONG 46 + constant INFO-VERSION      \ CURLINFO_HTTP_VERSION
+INFO-OFF 8 + constant INFO-RECEIVED       \ CURLINFO_SIZE_DOWNLOAD_T
+INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
+INFO-OFF 53 + constant INFO-SENT          \ CURLINFO_PRETRANSFER_TIME_T
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -2361,16 +2371,50 @@ public
    [: CURL-LOCK TASK:RELEASE ;] finally ;
 
 
-\ The seconds an idle handle's last reply asked in Retry-After to wait, 0 for
-\ none: libcurl turns an HTTP date into the seconds until it, below 0 for one
-\ past. A handle in flight, which the loop drives, is E-STATE.
-: RETRY-AFTER ( handle -- n )
-   {: subject:handle :}
+private
+
+\ The long or curl_off_t an idle handle's last transfer left under the info
+\ id. A handle in flight, which the loop drives, is E-STATE.
+: IDLE-INFO ( handle n -- n )
+   {: subject:handle id:n :}
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
    INFO-CELL CELL-CLEAR
-   easy INFO-RETRY INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
-   INFO-CELL LE:U64@ 0 max ;
+   easy id INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
+   INFO-CELL LE:U64@ ;
+
+public
+
+\ The seconds an idle handle's last reply asked in Retry-After to wait, 0 for
+\ none: libcurl turns an HTTP date into the seconds until it, below 0 for one
+\ past.
+: RETRY-AFTER ( handle -- n ) INFO-RETRY IDLE-INFO 0 max ;
+
+\ The id of the connection an idle handle's last transfer used, below 0 for
+\ none; a RESET keeps it and clears what the other words read.
+: CONNECTION-ID ( handle -- n ) INFO-CONNECTION IDLE-INFO ;
+
+\ The connections an idle handle's last transfer opened, 0 when it reused one
+\ or connected none.
+: CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
+
+\ The microseconds from an idle handle's last transfer's start until its
+\ request's head was sent, 0 when it never was.
+: SENT-US ( handle -- n ) INFO-SENT IDLE-INFO ;
+
+\ The HTTP status of an idle handle's last reply, 0 when no status came.
+: RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
+
+\ The HTTP version of an idle handle's last reply, libcurl's
+\ CURL_HTTP_VERSION_*: 1 1.0, 2 1.1, 3 2, 30 3; 0 for none.
+: HTTP-VERSION ( handle -- n ) INFO-VERSION IDLE-INFO ;
+
+\ The body bytes an idle handle's last transfer received.
+: RECEIVED ( handle -- n ) INFO-RECEIVED IDLE-INFO ;
+
+\ The microseconds from an idle handle's last transfer's start to its first
+\ byte received, 0 for none.
+: FIRST-BYTE-US ( handle -- n ) INFO-FIRST-BYTE IDLE-INFO ;
 
 
 private

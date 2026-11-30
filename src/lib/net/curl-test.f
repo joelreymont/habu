@@ -1396,6 +1396,23 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    BODY$ HELLO$ T$= ;
 
 
+\ A fresh handle's transfer opens its own connection; the hello peer answers
+\ 200 at HTTP/1.0.
+: TEST-CONNECTION ( -- )
+   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" the transfer's connection, status, version, body bytes and first byte read back" T-LABEL
+   BODY$ HELLO$ T$=
+   subject CURL:CONNECTION-ID 0 >= TTRUE
+   subject CURL:CONNECTS 1 T=
+   subject CURL:SENT-US 0 > TTRUE
+   subject CURL:RESPONSE-STATUS 200 T=
+   subject CURL:HTTP-VERSION 1 T=
+   subject CURL:RECEIVED HELLO$ STR:LEN T=
+   subject CURL:FIRST-BYTE-US 0 > TTRUE
+   subject CURL:CLEANUP ;
+
+
 : TEST-MISSING ( -- )
    s" /nothing-here.txt" GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
@@ -3719,7 +3736,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   132 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   133 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -3839,6 +3856,7 @@ public
    TEST-PROXY
    TEST-AGENT
    TEST-GET
+   TEST-CONNECTION
    TEST-MISSING
    TEST-HEADER
    TEST-POST

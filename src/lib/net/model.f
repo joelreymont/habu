@@ -322,7 +322,10 @@ ENUM key-fault
 \ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
 \ the send's key failed, in its read or at the provider; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
-\ faults.
+\ faults; connection, connects, sent-us, response-status, version, received
+\ and first-byte, CURL's CONNECTION-ID, CONNECTS, SENT-US, RESPONSE-STATUS,
+\ HTTP-VERSION, RECEIVED and FIRST-BYTE-US of the last transfer that ended,
+\ connection below 0 while none has.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -342,12 +345,20 @@ STRUCTURE receipt DERIVE addr
    FIELD outer n
    FIELD key-read key-fault
    FIELD ending option<ending>
+   FIELD connection n
+   FIELD connects n
+   FIELD sent-us n
+   FIELD response-status n
+   FIELD version n
+   FIELD received n
+   FIELD first-byte n
 ;STRUCTURE
 
 CAST: >RECEIPT ( ^u8 -- ^receipt )
 
 256 constant SCRATCH-INITIAL
 1000000 constant NS-PER-MS
+1000 constant US-PER-MS
 \ The first rest's bound, doubled with each resend; 33 doublings of it in ns
 \ are the most a cell holds.
 1000 constant FIRST-REST-MS
@@ -3471,9 +3482,22 @@ ENUM poll none fed spoiled done ;ENUM
    c MAKE-ROOM ;
 
 
+: KEEP-CONNECTION ( CURL:handle ^receipt -- )
+   {: h:CURL:handle r :}
+   h CURL:CONNECTION-ID r RECEIPT-CONNECTION !
+   h CURL:CONNECTS r RECEIPT-CONNECTS !
+   h CURL:SENT-US r RECEIPT-SENT-US !
+   h CURL:RESPONSE-STATUS r RECEIPT-RESPONSE-STATUS !
+   h CURL:HTTP-VERSION r RECEIPT-VERSION !
+   h CURL:RECEIVED r RECEIPT-RECEIVED !
+   h CURL:FIRST-BYTE-US r RECEIPT-FIRST-BYTE ! ;
+
+\ Keeps when the transfer ended and the connection it used, read before the
+\ handle is cleaned up.
 : TRANSFER-ENDED ( ^call -- )
    {: c :}
-   c CALL-HANDLE CURL:ENDED-NS c LEDGER LEDGER-ENDED-NS ! ;
+   c CALL-HANDLE CURL:ENDED-NS c LEDGER LEDGER-ENDED-NS !
+   c CALL-HANDLE c RECEIPT KEEP-CONNECTION ;
 \ A send or receive that faulted before CURL answered the transfer's end
 \ ends the call at the fault.
 : ENDED-NOW ( ^call -- ) TIME:MONO-NS swap LEDGER LEDGER-ENDED-NS ! ;
@@ -4137,13 +4161,61 @@ private
    s"  body: " LOG:TEXT+ c RESPONSE$ LOG:TEXT+ ;
 
 
+\ libcurl's CURL_HTTP_VERSION_* as HTTP names it; empty for none.
+: VERSION$ ( n -- str )
+   {: v:n :}
+   v 1 = if s" 1.0" exit then
+   v 2 = if s" 1.1" exit then
+   v 3 = if s" 2" exit then
+   v 30 = if s" 3" exit then
+   s" " ;
+
+: VERSION+ ( ^receipt -- )
+   RECEIPT-VERSION @ VERSION$ {: v:str :}
+   v STR:LEN 0= if exit then
+   s" , HTTP/" LOG:TEXT+ v LOG:TEXT+ ;
+
+: FIRST-BYTE+ ( ^receipt -- )
+   RECEIPT-FIRST-BYTE @ {: us:n :}
+   us 0= if s" , no first byte" LOG:TEXT+ exit then
+   s" , first byte after " LOG:TEXT+
+   us US-PER-MS / LOG:INT+ s"  ms" LOG:TEXT+ ;
+
+\ The reply's status when one came and REPLY+ names none.
+: CONNECTION-STATUS+ ( ^call -- )
+   {: c :}
+   c RECEIPT RECEIPT-RESPONSE-STATUS @ {: status:n :}
+   status 0= c MODEL-CALL:HTTP-STATUS @ 0<> or if exit then
+   s" , status " LOG:TEXT+ status LOG:INT+ ;
+
+\ The connection the failed transfer used and whether it opened it, the
+\ reply's HTTP version and status, the body bytes received and when the first
+\ came; for a request never sent, only the id and whether it was new.
+: CONNECTION+ ( ^call -- )
+   {: c :}
+   c RECEIPT {: r :}
+   r RECEIPT-CONNECTION @ {: id:n :}
+   id 0 < if s" ; no connection" LOG:TEXT+ exit then
+   s" ; connection " LOG:TEXT+ id LOG:INT+
+   r RECEIPT-CONNECTS @ 0<> {: opened:bool :}
+   r RECEIPT-SENT-US @ 0= if
+      opened if s"  new" LOG:TEXT+ then
+      s" , request never sent" LOG:TEXT+ exit
+   then
+   opened if s"  new" else s"  reused" then LOG:TEXT+
+   r VERSION+
+   c CONNECTION-STATUS+
+   s" , " LOG:TEXT+ r RECEIPT-RECEIVED @ LOG:INT+ s"  B received" LOG:TEXT+
+   r FIRST-BYTE+ ;
+
 : CAUSE+ ( n ^call -- )
    {: code:n c :}
    code E-INCOMPLETE = c INCOMPLETE-REASON$ STR:LEN 0<> and if
       s"  incomplete " LOG:TEXT+ c INCOMPLETE-REASON$ LOG:TEXT+
    then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
-   rc 0<> if rc CURL+ then ;
+   rc 0<> if rc CURL+ then
+   code E-TRANSPORT = if c CONNECTION+ then ;
 
 
 \ The count of each event type the stream carried, its added output items by
@@ -4201,8 +4273,9 @@ private
 
 \ The text of a failed chat, embed, count or compaction call's line: its model
 \ and URL, response id once known, the caller's note, the code's name, a failed
-\ key's service, account and reason, the code's cause, and a chat stream's
-\ events, its added output items counted by type and a message's by phase.
+\ key's service, account and reason, the code's cause, a failed transfer's
+\ connection, and a chat stream's events, its added output items counted by
+\ type and a message's by phase.
 : REPORT+ ( n ^call -- )
    {: code:n c :}
    c MODEL-CALL:KIND @ MATCH call-kind
@@ -4660,8 +4733,18 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    FINAL ended  LAND
 ;DEFINE
 
+: NO-CONNECTION ( ^receipt -- )
+   {: r :}
+   -1 r RECEIPT-CONNECTION !
+   0 r RECEIPT-CONNECTS !
+   0 r RECEIPT-SENT-US !
+   0 r RECEIPT-RESPONSE-STATUS !
+   0 r RECEIPT-VERSION !
+   0 r RECEIPT-RECEIVED !
+   0 r RECEIPT-FIRST-BYTE ! ;
+
 \ A send's or a replay's receipt: nothing replayed, failed, still to report,
-\ failing its key, asked to wait or ended yet.
+\ failing its key, asked to wait, ended or connected yet.
 : RECEIPT-RESET ( ^call -- )
    {: c :}
    c RECEIPT {: r :}
@@ -4671,7 +4754,8 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-REPORT !
    construct key-fault none r RECEIPT-KEY-READ !
    0 r RECEIPT-RETRY-AFTER !
-   OPTION:NONE r RECEIPT-ENDING ! ;
+   OPTION:NONE r RECEIPT-ENDING !
+   r NO-CONNECTION ;
 
 : SEND-BEGUN ( ^call -- )
    {: c :}

@@ -197,6 +197,9 @@ variable IMAGES
 16384 constant RECEIVED-CAP
 create RECEIVED RECEIVED-CAP allot
 variable RECEIVED-U
+\ The body bytes the last stream RAW-STREAM began has sent, chunk framing
+\ aside.
+variable RAW-SENT
 \ How many inputs that request held.
 variable RECEIVED-N
 \ Three mebibytes of content: a reply grows with its data, whatever its size.
@@ -408,6 +411,7 @@ $300000 constant BIG-U
    SB-RESET a STR:LEN FMT:SB-HEX S\" \r\n" SB-APPEND
    conn SB$ RAW-WRITE
    conn a RAW-WRITE
+   a STR:LEN RAW-SENT atomic-add drop
    conn S\" \r\n" RAW-WRITE ;
 
 
@@ -416,6 +420,7 @@ $300000 constant BIG-U
 : RAW-STREAM ( HTTP:request ^JSON:writer -- TCP4:connection )
    JSON:CLOSE
    HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
+   0 RAW-SENT atomic!
    conn S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-WRITE
    conn CHUNK-SEND
    conn ;
@@ -1215,6 +1220,7 @@ EXPORT WIDE-DIMS
 : OLLAMA-URL$ ( -- str ) OLLAMA-URL OLLAMA-URL-U @ >str ;
 \ Requests the peer received, rejected or served.
 : CALLS@ ( -- n ) CALLS atomic@ ;
+: RAW-SENT@ ( -- n ) RAW-SENT atomic@ ;
 \ The last chat, count, compaction or embedding request the peer received;
 \ one past SENT-CAP fails the test.
 : SENT$ ( -- str ) SENT-U @ dup 0< if FAIL then SENT-BODY swap >str ;
@@ -1403,17 +1409,58 @@ variable REJECTED-BASE-U
    SB$ LOGGED? dup 0= if SB$ type cr LOG$ type then ASSERT ;
 
 
-\ Whether a captured line, after its stamp, is the text, a count of at most the
-\ milliseconds since CHAT-CODE began and " ms".
+\ The index past the digits in the text from the index.
+: DIGITS-PAST ( str n -- n )
+   {: text:str at:n :}
+   at begin dup text STR:LEN < while
+      dup text STR:DATA + c@ STR:DIGIT? 0= if exit then 1+
+   repeat ;
+
+
+\ How long a start of the text the pattern matches, -1 for none: a # in it
+\ matches one or more digits, any other byte itself.
+: PATTERN-LEN ( str str -- n )
+   {: text:str want:str :}
+   0 want STR:LEN 0 ?do
+      want STR:DATA i + c@ [char] # = if
+         text over DIGITS-PAST tuck = if drop -1 unloop exit then
+      else
+         dup text STR:LEN >= if drop -1 unloop exit then
+         dup text STR:DATA + c@ want STR:DATA i + c@ <>
+         if drop -1 unloop exit then
+         1+
+      then
+   loop ;
+
+
+\ A captured line after its stamp; the line is at least a stamp long.
+: UNSTAMPED ( str -- str )
+   {: line:str :}
+   line STR:DATA DATE:TIME-LEN + line STR:LEN DATE:TIME-LEN - >str ;
+
+
+\ Whether a captured line, after its stamp, is the pattern.
+: PATTERN-LINE? ( str str -- bool )
+   {: line:str want:str :}
+   line STR:LEN DATE:TIME-LEN < if false exit then
+   line UNSTAMPED {: text:str :}
+   text want PATTERN-LEN text STR:LEN = ;
+
+
+\ Whether a captured line, after its stamp, is the pattern, a count of at most
+\ the milliseconds since CHAT-CODE began and " ms".
 : MS-LINE? ( str str -- bool )
    {: line:str want:str :}
-   line STR:LEN DATE:TIME-LEN - want STR:LEN - 3 - {: digits:n :}
+   line STR:LEN DATE:TIME-LEN < if false exit then
+   line UNSTAMPED {: text:str :}
+   text want PATTERN-LEN {: at:n :}
+   at 0 < if false exit then
+   text STR:LEN at - 3 - {: digits:n :}
    digits 1 < if false exit then
-   line STR:DATA DATE:TIME-LEN + {: text:^ :}
-   text want STR:LEN >str want STR:= 0= if false exit then
-   text want STR:LEN + digits + 3 >str s"  ms" STR:= 0= if false exit then
+   text STR:DATA at + {: tail:^ :}
+   tail digits + 3 >str s"  ms" STR:= 0= if false exit then
    0 digits 0 ?do
-      text want STR:LEN + i + c@ dup STR:DIGIT? 0= if 2drop false unloop exit then
+      tail i + c@ dup STR:DIGIT? 0= if 2drop false unloop exit then
       [char] 0 - swap 10 * +
    loop
    TIME:MONO-NS CHAT-NS @ - 1000000 / <= ;
@@ -1422,6 +1469,27 @@ variable REJECTED-BASE-U
 \ SB-LOGGED for a line that ends with SB, a count of milliseconds and " ms".
 : SB-MS-LOGGED ( -- )
    SB$ [: MS-LINE? ;] LOGGED-BY? dup 0= if SB$ type cr LOG$ type then ASSERT ;
+
+
+\ SB-LOGGED for a line SB holds as a pattern.
+: SB-PATTERN-LOGGED ( -- )
+   SB$ [: PATTERN-LINE? ;] LOGGED-BY?
+   dup 0= if SB$ type cr LOG$ type then ASSERT ;
+
+
+\ The head and tail of a transport failure's part for a loopback connection,
+\ new or reused as the text says, at HTTP/1.1 with status 200; the body bytes
+\ go between them.
+: CONNECTION-HEAD+ ( str -- )
+   {: how:str :}
+   s" ; connection # " SB-APPEND how SB-APPEND
+   s" , HTTP/1.1, status 200, " SB-APPEND ;
+: CONNECTION-TAIL+ ( -- ) s"  B received, first byte after # ms" SB-APPEND ;
+
+\ The part for a new connection, with the bytes the peer's last raw stream
+\ sent.
+: NEW-CONNECTION+ ( -- )
+   s" new" CONNECTION-HEAD+ MODEL-PEER:RAW-SENT@ FMT:SB-INT CONNECTION-TAIL+ ;
 
 
 : CHAT-LOGGED ( str str -- )
@@ -1745,21 +1813,23 @@ variable REJECTED-BASE-U
    M MODEL:HTTP-STATUS 200 = ASSERT
    s" early-drop" MODEL:E-TRANSPORT FAILS
    s" error" CHAT-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND s" ; events keepalive=1; no output" SB-APPEND
-   SB-LOGGED
+   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
+   s" ; events keepalive=1; no output" SB-APPEND
+   SB-PATTERN-LOGGED
    s" id-drop" MODEL:E-TRANSPORT FAILS
    s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND
+   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
    PRELUDE-EVENTS$ SB-APPEND s" ; first output after " SB-APPEND SB-MS-LOGGED
    s" twice-drop" MODEL:E-TRANSPORT FAILS
    s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND
+   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
    s" ; events keepalive=2 response.created=1 response.in_progress=1; no output" SB-APPEND
-   SB-LOGGED
+   SB-PATTERN-LOGGED
    s" no-progress" MODEL:E-TRANSPORT FAILS
    s" error" s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_quiet" SB-LINE
    S\" MODEL:E-TRANSPORT status 200 body: {\qid\q:\qresp_quiet\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}"
-   SB-APPEND s" ; events response.created=1; no output" SB-APPEND SB-LOGGED ;
+   SB-APPEND s" ; connection # new, HTTP/1.1, #" SB-APPEND CONNECTION-TAIL+
+   s" ; events response.created=1; no output" SB-APPEND SB-PATTERN-LOGGED ;
 
 
 \ SB holds the log line's text up to its code; the line has the unusable
@@ -1817,7 +1887,8 @@ variable REJECTED-BASE-U
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
    s" error" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
-   s" MODEL:E-TRANSPORT curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND SB-LOGGED ;
+   s" MODEL:E-TRANSPORT curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s" ; connection #, request never sent" SB-APPEND SB-PATTERN-LOGGED ;
 
 
 : CHAT-WORK ( -- )
@@ -3434,16 +3505,18 @@ variable REST-NTH    \ and the resend it names
    ;MATCH ;
 
 
-\ Whether a captured line, after its stamp, is the text, "; sent again in "
+\ Whether a captured line, after its stamp, is the pattern, "; sent again in "
 \ and REST-IS's rest.
 : REST-LINE? ( str str -- bool )
    {: line:str want:str :}
+   line STR:LEN DATE:TIME-LEN < if false exit then
+   line UNSTAMPED {: text:str :}
+   text want PATTERN-LEN {: at:n :}
+   at 0 < if false exit then
+   text STR:DATA at + text STR:LEN at - >str {: rest:str :}
    s" ; sent again in " {: again:str :}
-   DATE:TIME-LEN want STR:LEN + again STR:LEN + {: at:n :}
-   line STR:LEN at < if false exit then
-   line STR:DATA DATE:TIME-LEN + want STR:LEN >str want STR:=
-   line STR:DATA DATE:TIME-LEN + want STR:LEN + again STR:LEN >str again STR:= and
-   line STR:DATA at + line STR:LEN at - >str REST? and ;
+   rest again STR:STARTS-WITH? 0= if false exit then
+   rest STR:DATA again STR:LEN + rest STR:LEN again STR:LEN - >str REST? ;
 
 
 : REST-COUNT ( -- n ) [: REST-LINE? ;] COUNT-BY ;
@@ -3993,7 +4066,10 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    NOTE$ M MODEL:LOG-NOTE!
    s" early-drop" MODEL-PEER:FAIL-NEXT
    s" warn" s" MODEL:E-TRANSPORT curl 18: " NOTED
+   \ The call runs after SB is built, so its bytes are any count; it reuses
+   \ the connection the call before it left open.
    18 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
    s" ; events keepalive=1; no output" SB-APPEND
    1 RESTS-ON
    s" http-text" MODEL-PEER:FAIL-NEXT
