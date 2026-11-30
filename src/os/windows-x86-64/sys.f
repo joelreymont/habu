@@ -13,7 +13,7 @@
 \ saves, which reloads rsp after the call since a callee returns with rsp as it
 \ was.
 \
-\ THE IMPORT SLOT. The image loads at its fixed base LINUX-LAYOUT:IMAGE-VA. A
+\ THE IMPORT SLOT. The image loads at its fixed base FIXED-LAYOUT:IMAGE-VA. A
 \ KERNEL32 function's address is read at run time from its IAT slot: the base,
 \ plus the IAT's RVA (the u32 at base + PE:IAT-RVA-OFF), plus PE:SLOT-OFF of
 \ its import row.
@@ -24,7 +24,7 @@
 \ stands for every failure, since GetLastError is not imported.
 
 require src/os/windows-x86-64/pe.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 
@@ -59,7 +59,7 @@ $8000 constant MEM-RELEASE
    n 1 > if RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM then
    n 2 > if R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM then
    n 3 > if R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM then
-   11 >R32 LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
+   11 >R32 FIXED-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
    0 >R32 R11 PE:IAT-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX R11 ASM-SINK ENC-ADD-RR
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM

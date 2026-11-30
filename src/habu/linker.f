@@ -15,7 +15,7 @@ require src/lib/sort.f
 require src/lib/build-out.f
 require src/lib/fmt.f
 require src/habu/layout.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/fnv.f
 require src/habu/boot-cells.f
 require src/habu/xref.f
@@ -3903,7 +3903,7 @@ variable PRIOR-STORES-SIZE
    true ;
 
 \ After INPUT!: true when part FILE-PART's object can stand for its compile: stamped (an UNLINKABLE part's INPUT-STAMP
-\ is 0 0 -1), whole and checked, its data laid from FILE-DP ending below LINUX-LAYOUT:DATA-LOW, its records fitting
+\ is 0 0 -1), whole and checked, its data laid from FILE-DP ending below FIXED-LAYOUT:DATA-LOW, its records fitting
 \ the dictionary, in the current root, its reads, roots and request answering as they did. A part whose records do not
 \ fit compiles, so a full dictionary is rejected at its source token.
 : PART-FRESH? ( -- bool )
@@ -3914,7 +3914,7 @@ variable PRIOR-STORES-SIZE
    HEADER-CK
    PIECE-CK
    GOOD? 0= if false exit then
-   FILE-DP @ DATA-AT @ OBJ@ + DATA-N - LINUX-LAYOUT:DATA-LOW >= if false exit then
+   FILE-DP @ DATA-AT @ OBJ@ + DATA-N - FIXED-LAYOUT:DATA-LOW >= if false exit then
    ndict@ RECS-N @ + DICT-CAP > if false exit then
    0 INPUT-AT FIELD$ ENTRY-HOLDS? 0= if false exit then
    2 INPUT-AT FIELD$ READS-HOLD? 0= if false exit then
@@ -5045,7 +5045,7 @@ EXPORT CHECK:LINEAR-TEXT$
    TYPE-ENTRIES
    req 0< if SOURCE-ROOT:END-TYPES then   \ a request's part keeps its nodes through the request
    POINTER-STORAGE:ALIGN-APART here NULL-PTR - FILE-END !
-   FILE-END @ DATA-N - LINUX-LAYOUT:DATA-LOW >= if true UNLINKABLE ! then
+   FILE-END @ DATA-N - FIXED-LAYOUT:DATA-LOW >= if true UNLINKABLE ! then
    RETIRED!  CHECK-EARLIER  FIND-STORES
    STORED-N @ 0 ?do i STORED @ dup HSTORE+ STORER+ loop
    WIDN-CELL HOST@ FILE-WID @ -  MINTED {: ids:n held:n :}

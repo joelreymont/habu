@@ -5,7 +5,7 @@ require src/core/exit-status.f
 require src/habu/address-cells.f
 require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/kernel-x64.f
 require src/lib/test/assert.f
 require test/x86-64-peer-harness.f
@@ -266,7 +266,7 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
    s" cp@" ROW  X64HARNESS:BOOT-CP X64HARNESS:EXPECT-POP-REGION,
    s" dbase@" ROW  0 X64HARNESS:EXPECT-POP-REGION,
    s" data-base" ROW  0 X64HARNESS:EXPECT-POP-DATA,
-   s" rbase" ROW  LINUX-LAYOUT:CODE-OFF REGION-OFF - X64HARNESS:EXPECT-POP-REGION,
+   s" rbase" ROW  FIXED-LAYOUT:CODE-OFF REGION-OFF - X64HARNESS:EXPECT-POP-REGION,
    s" ndict@" ROW  0 X64HARNESS:EXPECT-POP,
    FIRST-WID WIDN-CELL X64HARNESS:CELL!,
    s" wordlist" ROW  s" wordlist" ROW
@@ -469,7 +469,7 @@ REGION SLOT-BYTES - constant TOP-SLOT
    EXIT-STATUS:ADDRESS-CELL X64HARNESS:EXPECT-EXIT
    s\" E-XTBAND habu: address cell out of range lr 0xADDR\n" X64HARNESS:EXPECT-ERR
    ADDRESS-CELLS:BOOT-CAP ADDRESS-HEADER,
-   LINUX-LAYOUT:DATA-SIZE CELL - 1+ X64HARNESS:PUSH-DATA, s" ptr-cell-mark" ROW
+   FIXED-LAYOUT:DATA-SIZE CELL - 1+ X64HARNESS:PUSH-DATA, s" ptr-cell-mark" ROW
    path X64HARNESS:BOOT-CLOSE, ;
 
 \ A ptr-cell-mark with no address-cell header.

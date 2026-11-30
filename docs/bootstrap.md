@@ -209,7 +209,10 @@ src/habu/boot-files.f lists) stops the previous engine's build at
 `include: cannot open <old path>`, since that engine's own list names the
 files. Build the first engine with it from a copy of the tree that also holds
 the old file as the previous revision has it, then take steps 2 and 3 in the
-tree.
+tree. Where the tree also requires the renamed file by its new path, point
+those requires in the copy at the old path: the previous engine registers the
+old path from its own list, and a second path to the same file loads it again
+(`E-DUPLICATE-DEFINITION`).
 
 A change that adds a start-up file stops the previous engine's build at
 `E-UNDEFINED` for the file's first word used: that engine's own list does not

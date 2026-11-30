@@ -8,7 +8,7 @@ require src/habu/boot-cells.f
 require src/habu/wl.f
 require src/habu/stack-abi.f
 require src/habu/address-cells.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/boot-x64.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/boot.f
@@ -92,7 +92,7 @@ using X64CODE
       s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
       EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
-   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM64,
+   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI FIXED-LAYOUT:DATA-SIZE IMM64,
    DATA-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM64,
@@ -129,7 +129,7 @@ public
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:DATA-VA VA>N IMM64,
    DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then

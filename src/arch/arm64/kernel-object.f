@@ -18,7 +18,7 @@ require src/arch/arm64/icode.f
 require src/arch/arm64/boot.f
 require src/os/macos/macho.f
 require src/os/linux/elf.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/crash.f
 require src/habu/habu1.f
 require src/habu/habu2.f
@@ -131,7 +131,7 @@ variable K0                          \ the kernel's first word position
    s" DICT" LDICT A64ICODE:LABEL@ LSYM+
    s" TEXT-VA" TEXT-VA SYM+
    s" DATA-VA" DATA-VA VA>N SYM+
-   HB-TARGET-LINUX? if s" CARRIER-VA" LINUX-LAYOUT:CARRIER-VA VA>N SYM+ then
+   HB-TARGET-LINUX? if s" CARRIER-VA" FIXED-LAYOUT:CARRIER-VA VA>N SYM+ then
    s" DATA-START" DATA-START SYM+
    s" DATA-SIZE" DATA-SIZE SYM+
    s" DP-CEILING-OFF" DATA-SIZE PROF-CNT-BYTES - SYM+

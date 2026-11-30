@@ -41,7 +41,7 @@ HB-TARGET-LINUX? [if]
 HB-TARGET-WINDOWS? [if]
    require src/os/windows-x86-64/sys.f
 [then]
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/os/linux/elf.f
 require src/compiler/fixed-body.f
 require src/habu/fault-record.f
@@ -50,7 +50,7 @@ package X64KERNEL
 using X64ASM
 using X64CODE
 using X64RT
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 public
 
@@ -64,11 +64,11 @@ variable UNCAUGHT-ENTRY
    true FLOORREC-PENDING ! ;
 
 \ The highest DP offset the heap rows admit, as habu1.f DP-CHECK bounds it.
-LINUX-LAYOUT:DATA-SIZE PROF-CNT-BYTES - constant DP-CEILING
+FIXED-LAYOUT:DATA-SIZE PROF-CNT-BYTES - constant DP-CEILING
 
 \ The DATA claims place that band for the host's DATA-SIZE, which differs from
 \ the target's on a macOS host: check them with the target's band.
-LINUX-LAYOUT:DATA-SIZE DATA-CLAIMS:BAND-ASSERT
+FIXED-LAYOUT:DATA-SIZE DATA-CLAIMS:BAND-ASSERT
 
 \ Every CP is a multiple of the code slot.
 16 constant CODE-SLOT
@@ -78,7 +78,7 @@ private
 2 constant STDERR
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
-: SHARED-DATA, ( r64 -- ) LINUX-LAYOUT:DATA-VA VA>N IMM64, ;
+: SHARED-DATA, ( r64 -- ) FIXED-LAYOUT:DATA-VA VA>N IMM64, ;
 
 : CELL@, ( r64 n -- )
    {: r:r64 off:n :}
@@ -740,8 +740,8 @@ private
 \ tail's address.
 : GOT-ENTRY, ( str -- )
    ELF:IMPORT-ROW ELF:SLOT-OFF {: slot:n :}
-   RAX LINUX-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
-   RAX RAX LINUX-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX FIXED-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
+   RAX RAX FIXED-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM ;
 
 : LIBC-ENTRY, ( str -- )
@@ -3077,13 +3077,13 @@ variable MARK-CELL
    RCX BOOT:IMAGE-BASE-CELL CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E selected JCC,
    RDX RDI ASM-SINK ENC-MOV-RR  RDX RCX ASM-SINK ENC-SUB-RR
-   R8 LINUX-LAYOUT:DATA-SIZE IMM64,
+   R8 FIXED-LAYOUT:DATA-SIZE IMM64,
    RDX R8 ASM-SINK ENC-CMP-RR  C-AE selected JCC,
    RAX RCX ASM-SINK ENC-MOV-RR
    selected X64CODE:LBL,
    RAX RSP MARK-BASE MOV-STORE,
    RDI RAX ASM-SINK ENC-SUB-RR
-   RAX LINUX-LAYOUT:DATA-SIZE CELL - IMM64,
+   RAX FIXED-LAYOUT:DATA-SIZE CELL - IMM64,
    RDI RAX ASM-SINK ENC-CMP-RR  C-A band JCC,
    RDI RSP MARK-KEY MOV-STORE,
    RSI RSP MARK-KIND MOV-STORE,
@@ -3102,7 +3102,7 @@ variable MARK-CELL
    R10 R11 ADDRESS-CELLS:MODE-FIELD MEM-OFF ASM-SINK ENC-MOV-RM
    R10 1 >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
    R10 R10 ASM-SINK ENC-TEST-RR  C-NE shape JCC,
-   RAX LINUX-LAYOUT:DATA-SIZE IMM64,
+   RAX FIXED-LAYOUT:DATA-SIZE IMM64,
    RDX RAX ASM-SINK ENC-CMP-RR  C-A shape JCC,
    RAX RDX ASM-SINK ENC-SUB-RR
    RAX 3 >IMM8 ASM-SINK ENC-SHR-RI8
@@ -4622,7 +4622,7 @@ public
    loop
    RAX ZERO-REG,  RET, ;
 
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using
 ;using

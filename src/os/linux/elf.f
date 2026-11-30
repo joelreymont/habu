@@ -30,12 +30,12 @@
 \ dynamic section names. The code starts at the entry, and the text's PT_LOAD
 \ maps the file from offset 0, so a file offset is an address less that
 \ load's. Offsets come from these headers, never from the inspecting host.
-\ CODE-OFF and DATA-VA are the target's, LINUX-LAYOUT's, which the `using`
+\ CODE-OFF and DATA-VA are the target's, FIXED-LAYOUT's, which the `using`
 \ below keeps from reading bare; it closes before this file ends.
 
 require src/core/exit-status.f
 require src/arch/arm64/icode.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/os/image-bytes.f
 require src/os/import-names.f
 require src/lib/fmt.f
@@ -43,7 +43,7 @@ require src/lib/le.f
 require src/lib/string.f
 using A64ICODE
 using IMAGE-BYTES
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 package ELF
 $7F constant ELF-MAG0
 69 constant ELF-MAG1
@@ -146,7 +146,7 @@ variable CODELEN
 \ the import names given, unpadded. It sets the names BUILD-IMAGE sets.
 : CARRIER-OFF ( n str -- n )
    IMPORT-NAMES:SPAN!
-   LINUX-LAYOUT:CODE-OFF + ELF-ALIGN8 ELF-RW-SZ + ;
+   FIXED-LAYOUT:CODE-OFF + ELF-ALIGN8 ELF-RW-SZ + ;
 private
 PTR-VARIABLE TEXT
 PTR-VARIABLE CARRIER-A
@@ -165,7 +165,7 @@ public
    ASM-CODELEN!
    ASM-PHASE ;
 
-: TEXTSZ ( -- n )  LINUX-LAYOUT:CODE-OFF CODELEN @ + ;
+: TEXTSZ ( -- n )  FIXED-LAYOUT:CODE-OFF CODELEN @ + ;
 
 private
 \ The read-write tail's file offset.
@@ -199,7 +199,7 @@ private
    ET-EXEC IMG-M16
    X64 @ if EM-X86-64 else EM-AARCH64 then IMG-M16
    EV-CURRENT IMG-M32
-   VMBASE @ LINUX-LAYOUT:CODE-OFF + IMG-M64
+   VMBASE @ FIXED-LAYOUT:CODE-OFF + IMG-M64
    ELF-HDR-SZ IMG-M64
    0 IMG-M64
    0 IMG-M32
@@ -298,7 +298,7 @@ private
    ELF-DYNSYM,
    ELF-DYNSTR,
    ELF-RELA,
-   LINUX-LAYOUT:CODE-OFF M-OFF M-PAD-OFF ;
+   FIXED-LAYOUT:CODE-OFF M-OFF M-PAD-OFF ;
 
 : ELF-DYN, ( n n -- ) {: tag val :}
    tag IMG-M64
@@ -336,10 +336,10 @@ private
    ELF-RW-AT ELF-PAGE + ELF-RW-SZ + REGION-OFF > if
       s" elf: the text overlaps the runtime code region" EXIT-STATUS:IMAGE die
    then
-   ELF-TABLES-END LINUX-LAYOUT:CODE-OFF > if
+   ELF-TABLES-END FIXED-LAYOUT:CODE-OFF > if
       SB-RESET  s" elf: " SB-APPEND  IMPORT-NAMES:COUNT FMT:SB-U
       s"  imports outgrow the header page's " SB-APPEND
-      LINUX-LAYOUT:CODE-OFF FMT:SB-U
+      FIXED-LAYOUT:CODE-OFF FMT:SB-U
       s"  bytes" SB-APPEND  SB$ EXIT-STATUS:IMAGE die
    then
    ELF-MSIZE! M-RESET
@@ -362,7 +362,7 @@ public
    CARRIER!
    IMPORT-NAMES:SPAN!
    false X64 ! ASM-CODELEN!
-   LINUX-LAYOUT:CODE-OFF - VMBASE !
+   FIXED-LAYOUT:CODE-OFF - VMBASE !
    ASM-DROP
    BUILD-ELF
    IMG-PHASE ;
@@ -371,7 +371,7 @@ public
 : BUILD-X64 ( str n str n str -- img )
    CARRIER!
    IMPORT-NAMES:SPAN!
-   LINUX-LAYOUT:CODE-OFF - VMBASE !
+   FIXED-LAYOUT:CODE-OFF - VMBASE !
    dup STR:LEN CODELEN ! STR:DATA TEXT ! true X64 !
    BUILD-ELF IMG-PHASE ;
 
@@ -605,6 +605,6 @@ public
    at  BYTES @ at - ;
 
 ;package
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using

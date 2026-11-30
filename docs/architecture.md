@@ -243,7 +243,7 @@ no longer fits the build, such as one whose source was edited, compiles its
 part.
 
 **A part links only when a link repeats its load exactly and its data ends
-below the short-address line** (src/os/linux/layout.f DATA-LOW); any other part
+below the short-address line** (src/os/fixed-layout.f DATA-LOW); any other part
 compiles on every build (src/habu/linker.f UNLINKABLE). Its object only keeps
 its words' times, so the parts that depend on it link while those words compile
 to the same bytes.

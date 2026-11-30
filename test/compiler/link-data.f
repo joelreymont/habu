@@ -38,7 +38,7 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/habu/layout.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/xref.f
 require src/compiler/target/model.f
 require src/habu/linker.f
@@ -373,8 +373,8 @@ variable START                       \ the start of the mapping being read
    s STR:LEN 0 > if s STR:DATA c@ HEX-DIGIT 0 >= else false then ;
 
 : IN-DATA? ( -- bool )
-   START @ LINUX-LAYOUT:DATA-VA >=
-   START @ LINUX-LAYOUT:DATA-VA LINUX-LAYOUT:DATA-SIZE + < and ;
+   START @ FIXED-LAYOUT:DATA-VA >=
+   START @ FIXED-LAYOUT:DATA-VA FIXED-LAYOUT:DATA-SIZE + < and ;
 
 \ A field's share of FILE-KB: Rss adds, Anonymous takes away.
 : FIELD-KB ( str -- n )

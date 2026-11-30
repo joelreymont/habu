@@ -15,13 +15,13 @@ require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/linux-x86-64/sys.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/boot-x64.f
 
 package X64BOOT
 using X64ASM
 using X64CODE
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 \ mmap(rdi, len, prot, flags, -1, 0) with the address already in rdi, which the
 \ syscall keeps. SYS, leaves CF set when the call failed.
@@ -80,7 +80,7 @@ private
 \ r13 = the region, shared anonymous RX at image base + REGION-OFF; r12 = its
 \ RW alias (mremap of old size 0) - r13; r15 = past its records; r14 = 0.
 : CODE-REGION, ( -- )
-   DBASE-REG RBASE-REG REGION-OFF LINUX-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
+   DBASE-REG RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
    RDI DBASE-REG ASM-SINK ENC-MOV-RR
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
@@ -98,16 +98,16 @@ private
 \ rax = rdi = DATA, the DATA-SIZE reservation at DATA-VA, as
 \ EM-MMAP-DATA-REGION maps it.
 : DATA-REGION, ( -- )
-   RDI LINUX-LAYOUT:DATA-VA VA>N IMM64,
-   LINUX-LAYOUT:DATA-SIZE MAP-DATA-RESERVE DATA-BAD @ >LABEL MAP-FIXED, ;
+   RDI FIXED-LAYOUT:DATA-VA VA>N IMM64,
+   FIXED-LAYOUT:DATA-SIZE MAP-DATA-RESERVE DATA-BAD @ >LABEL MAP-FIXED, ;
 
 \ TEXT-SIZE-CELL = the text content's size, read from the headers of the ELF
 \ image the text base lies in. Clobbers rax.
 : TEXT-SIZE, ( -- )
    RAX RBASE-REG RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
-   RAX RAX LINUX-LAYOUT:IMAGE-TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:IMAGE-TEXT-CONTENT-ADJ >IMM32 ASM-SINK ENC-SUB-RI32
+   RAX FIXED-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
+   RAX RAX FIXED-LAYOUT:IMAGE-TEXT-SIZE-OFF MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX FIXED-LAYOUT:IMAGE-TEXT-CONTENT-ADJ >IMM32 ASM-SINK ENC-SUB-RI32
    RAX TEXT-SIZE-CELL CELL! ;
 
 \ The argument vector off the initial stack: [rsp] = argc, argv at rsp + 8,
@@ -147,11 +147,11 @@ private
    R9 last MOVABS,
    R8 R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
    RSI R9 -8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:CARRIER-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:CARRIER-VA VA>N IMM64,
    R8 RAX ASM-SINK ENC-ADD-RR
    RSI RAX ASM-SINK ENC-ADD-RR
    STORE-RUNS,
-   RDI LINUX-LAYOUT:CARRIER-VA VA>N IMM64,
+   RDI FIXED-LAYOUT:CARRIER-VA VA>N IMM64,
    R9 first MOVABS,
    more LBL,
    RAX last MOVABS,
@@ -159,7 +159,7 @@ private
    R9 RAX ASM-SINK ENC-CMP-RR C-AE done JCC,
    R8 R9 MEM-AT ASM-SINK ENC-MOV-RM
    RSI R9 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:DATA-VA VA>N IMM64,
    R8 RAX ASM-SINK ENC-ADD-RR
    RDX RSI ASM-SINK ENC-MOV-RR
    R10 MREMAP-MOVE-FIXED IMM64,
@@ -180,7 +180,7 @@ private
 \ at DATA-VA and DATA-REGION, rejects a boot the kernel answered elsewhere, so
 \ this one address names the same word for the life of the process, whatever
 \ task is running.
-: ABI-WORD-VA ( n -- n ) LINUX-LAYOUT:DATA-VA VA>N + ;
+: ABI-WORD-VA ( n -- n ) FIXED-LAYOUT:DATA-VA VA>N + ;
 
 : FD-WORD-VA ( -- n ) SIGNAL-ABI:FD-CELL ABI-WORD-VA ;
 
@@ -440,7 +440,7 @@ private
 8 constant SIGFPE
 11 constant SIGSEGV
 $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
-REGION-OFF LINUX-LAYOUT:CODE-OFF - constant REGION-FROM-TEXT
+REGION-OFF FIXED-LAYOUT:CODE-OFF - constant REGION-FROM-TEXT
 
 \ Where the handler keeps the signal, the siginfo, the ucontext, the text base
 \ and the code region's base.
@@ -631,7 +631,7 @@ $F constant NIBBLE
    RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE dump JCC,
    text X64CODE:LBL,
    RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
-   RDI LINUX-LAYOUT:DATA-VA VA>N IMM64,
+   RDI FIXED-LAYOUT:DATA-VA VA>N IMM64,
    RCX RDI TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RCX TEXT-REG ASM-SINK ENC-ADD-RR
    RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
@@ -877,7 +877,7 @@ public
 : CB-SELF, ( -- )
    X64ASM:RAX 0 X64CODE:ASM-SINK X64ASM:ENC-MOV-FS ;
 
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using
 ;package

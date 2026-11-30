@@ -12,7 +12,7 @@ require src/habu/prof-abi.f
 \ The map holds every claim with a declared extent, the profiler band among
 \ them: the top PROF-CNT-BYTES of DATA, as src/habu/prof-abi.f PROF-BAND-AT
 \ places it for the global DATA-SIZE. On a macOS host that is not an x86-64
-\ build's LINUX-LAYOUT:DATA-SIZE, so kernel-x64.f places the band again through
+\ build's FIXED-LAYOUT:DATA-SIZE, so kernel-x64.f places the band again through
 \ BAND-ASSERT.
 \
 \ Deliberate aliases are one row: VVAL-STACK of VSMAX cells, inside which

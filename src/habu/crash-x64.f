@@ -20,13 +20,13 @@ HB-TARGET-LINUX? [if]
 HB-TARGET-WINDOWS? [if]
    require src/os/windows-x86-64/sys.f
 [then]
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 
 package X64CRASH
 using X64ASM
 using X64CODE
 using FAULT-RECORD
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 2 constant STDERR
 
@@ -253,7 +253,7 @@ public
    FAULT-OPEN
    RSP FAULT-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    FRAME-REG RSP MOV,  CUR-REG RSP MOV,
-   JSON-REG LINUX-LAYOUT:DATA-VA VA>N REJECTION-JSON-CELL + IMM64,
+   JSON-REG FIXED-LAYOUT:DATA-VA VA>N REJECTION-JSON-CELL + IMM64,
    JSON-REG JSON-REG MEM-AT LOAD,
    PIECE, ;
 
@@ -320,7 +320,7 @@ public
 : EMIT-FAULT-RECORD ( -- )
    EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC  EMIT-DIE-LINE ;
 
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using
 ;using

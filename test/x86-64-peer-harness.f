@@ -19,7 +19,7 @@ require src/lib/adt/nullable.f
 require src/lib/string.f
 
 \ The production image writer loads at top level, as every production path loads it.
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/os/linux/elf.f
 require src/os/linux/sign.f
 require src/arch/x86-64/asm.f
@@ -56,7 +56,7 @@ variable ENDING                      \ the image's exit status, or its signal ne
 s" src/habu/driver-io.f" required
 using DRIVER
 s" src/os/linux-x86-64/sys.f" required
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 : IMM ( r64 n -- ) >IMM64 ASM-SINK ENC-MOV-RI64 ;
 
@@ -90,7 +90,7 @@ using LINUX-LAYOUT   \ the guard
    0 >R32 NR-EXIT-GROUP >IMM32 ASM-SINK ENC-MOV32-RI32
    ASM-SINK ENC-SYSCALL ;
 
-: TEXT-VA ( -- n ) LINUX-LAYOUT:IMAGE-VA LINUX-LAYOUT:CODE-OFF + ;
+: TEXT-VA ( -- n ) FIXED-LAYOUT:IMAGE-VA FIXED-LAYOUT:CODE-OFF + ;
 
 \ The engine's import names, each ending in a NUL: the kernel reaches its C
 \ functions through their GOT slots, so every image binds all of them.
@@ -214,7 +214,7 @@ public
 \ adds the arguments the image runs with.
 : WRITE-WITH ( str [ CMD:command -- CMD:command ] -- ) {: path:str args :}
    TEXT-VA ASM-LINK
-   CODE ASM-LEN >str TEXT-VA IMPORTS$ LINUX-LAYOUT:CARRIER-VA VA>N s" "
+   CODE ASM-LEN >str TEXT-VA IMPORTS$ FIXED-LAYOUT:CARRIER-VA VA>N s" "
    ELF:BUILD-X64   \ no DATA, so an empty carrier
    s" x64-peer" ELF:SET-SIGID ELF:CODESIG2
    path DRV-WRITE-IMAGE
@@ -234,5 +234,5 @@ public
 : DISPOSE ( -- )
    SINK-CLOSE  IMPORT-BUF @ VEC:DELETE  NULL-PTR IMPORT-BUF !
    UNSTATE-TEXT ;
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;package

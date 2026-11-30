@@ -8,7 +8,7 @@ require src/core/exit-status.f
 require src/lib/string.f
 require src/core/cell.f
 require src/habu/layout.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 HB-TARGET-LINUX? [if]
@@ -75,7 +75,7 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    R8 RSI ASM-SINK ENC-CMP-RR C-AE done JCC,
    RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
    RCX R8 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:DATA-VA VA>N IMM64,
    RDI RAX ASM-SINK ENC-ADD-RR
    R8 16 >IMM8 ASM-SINK ENC-ADD-RI8
    each LBL,

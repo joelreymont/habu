@@ -9,7 +9,7 @@
 require src/lib/error.f
 require src/lib/type/deftype.f
 require src/habu/layout.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/compiler/target.f
 require src/compiler/native/emission.f
 require src/compiler/native/callback-stub.f
@@ -326,7 +326,7 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 \ does, so on a Linux target an address this admits lies below 4 GiB.
 : EMIT-LOW-DATA? ( n -- bool )
    data-base PTR>N - {: off:n :}
-   off 0 >=  off LINUX-LAYOUT:DATA-LOW <  and ;
+   off 0 >=  off FIXED-LAYOUT:DATA-LOW <  and ;
 
 \ The address of quotation unit n, which EMIT-QUOT-OPEN begins later.
 : EMIT-ADDR-QUOT ( n vreg -- )

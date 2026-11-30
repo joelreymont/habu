@@ -1,14 +1,15 @@
-\ layout.f -- the executable and data layout constants of both Linux targets
-\ (linux-aarch64, linux-x86-64), as package LINUX-LAYOUT any host can load: a
-\ Linux engine loads it at boot before `require` exists. A host's bare layout
-\ names are its own (a macOS host's DATA-VA differs), so x86-64 code reads these
-\ qualified, LINUX-LAYOUT:DATA-VA, under the guard `using LINUX-LAYOUT`, which
-\ rejects a bare name a host global also owns.
+\ fixed-layout.f -- the executable and data layout constants of the
+\ fixed-address targets (linux-aarch64, linux-x86-64, windows-x86-64), as
+\ package FIXED-LAYOUT any host can load: a Linux engine loads it at boot
+\ before `require` exists. A host's bare layout names are its own (a macOS
+\ host's DATA-VA differs), so x86-64 code reads these qualified,
+\ FIXED-LAYOUT:DATA-VA, under the guard `using FIXED-LAYOUT`, which rejects a
+\ bare name a host global also owns.
 \ The image offsets are ELF64 format facts: IMAGE-TEXT-SIZE-OFF is the first
 \ program header's p_filesz (64-byte header, then type, flags, offset, vaddr and
 \ paddr), IMAGE-TAIL-VA-OFF the second's p_vaddr, the read-write tail's
-\ address (56-byte headers). DATA-VA is a Linux fixed mapping, not an architecture fact: on
-\ x86_64 as on aarch64 nothing maps from the code region's end, $4700000 above
+\ address (56-byte headers). DATA-VA is an OS fact, not an architecture fact:
+\ on Linux, x86_64 as aarch64, nothing maps from the code region's end, $4700000 above
 \ a non-PIE image at $400000, up to the window, and at 2 GiB the window's first
 \ 2 GiB lie below 4 GiB.
 \
@@ -34,7 +35,7 @@
 \ loads at CARRIER-VA, just past the window, so no mapping bounds its size; the
 \ kernel starts the brk heap after it.
 
-package LINUX-LAYOUT
+package FIXED-LAYOUT
 public
 96 constant IMAGE-TEXT-SIZE-OFF
 136 constant IMAGE-TAIL-VA-OFF

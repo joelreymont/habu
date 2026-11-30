@@ -18,7 +18,7 @@ require src/habu/layout.f
 require src/habu/xref.f
 
 HB-TARGET-LINUX-ARM64? [if]
-   require src/os/linux/layout.f
+   require src/os/fixed-layout.f
    require src/os/linux/sys.f
 [then]
 HB-TARGET-MACOS? [if] require src/os/macos/sys.f [then]
@@ -75,7 +75,7 @@ HB-TARGET-LINUX-ARM64? [if]
    LBL LBL LBL {: more:label moved:label done:label :}
    text0 TEXT-BASE,
    7 end TEXT-AT,  7 7 16 SUBI,
-   10 LINUX-LAYOUT:CARRIER-VA VA>N LIT64,
+   10 FIXED-LAYOUT:CARRIER-VA VA>N LIT64,
    1 7 0 LDR,  2 7 8 LDR,  1 1 10 ADD,  2 2 10 ADD,
    STORE-RUNS,
    6 start TEXT-AT,

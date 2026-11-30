@@ -13,7 +13,7 @@
 \ throws E-A64EMIT-REACH.
 \
 \ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
-\ AAPCS64 Linux and its offset from data-base is in [0, LINUX-LAYOUT:DATA-LOW),
+\ AAPCS64 Linux and its offset from data-base is in [0, FIXED-LAYOUT:DATA-LOW),
 \ else three, `movz lsl32`, `movk lsl16`, `movk`; every one is emitted so the
 \ publisher can rewrite it in place. A code address is `adrp`
 \ and `add` relative to where the code runs, `adrp d, 0; add d, d, 0` until

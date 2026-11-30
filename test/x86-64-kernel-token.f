@@ -6,7 +6,7 @@
 \ -tok-imm and -create.
 require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/arch/x86-64/rt.f
 require src/lib/test/assert.f
 require test/x86-64-peer-harness.f
@@ -17,7 +17,7 @@ package X64K-TOKEN-TEST
 using X64ASM
 using X64CODE
 using X64RT
-using LINUX-LAYOUT
+using FIXED-LAYOUT
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
 

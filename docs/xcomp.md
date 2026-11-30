@@ -206,8 +206,9 @@ and a shadow rejection rejects the definition.
 ### The OS seam
 
 `src/os/linux-x86-64/` is a seam of the same shape as `src/os/linux/`
-(Porting). Both Linux targets share `src/os/linux/layout.f`, so
-DATA pointers need no translation between the two Linux hosts. Seam
+(Porting). Both Linux targets and windows-x86-64 share
+`src/os/fixed-layout.f`, so DATA pointers need no translation between the two
+Linux hosts or into a Windows program. Seam
 register arguments are x86-64 register numbers moving through an
 upward-growing data stack, and the seam's instruction stencils are byte strings
 of whole instructions appended as they stand.

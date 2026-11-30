@@ -53,7 +53,7 @@ require src/habu/linker.f
 require src/habu/link-band.f
 require src/compiler/target/model.f
 require src/habu/link-code.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/os/linux/elf.f
 
 package LINKER
@@ -383,7 +383,7 @@ variable BODY-I                      \ STR-AT's next body to lay
    s" , past the two-word address form its code holds" REJECTION:EMIT-STR
    REJECTION:HELP
    s" keep the program's data under " REJECTION:EMIT-STR
-   LINUX-LAYOUT:DATA-LOW REJECTION:EMIT-N  s"  bytes" REJECTION:EMIT-STR
+   FIXED-LAYOUT:DATA-LOW REJECTION:EMIT-N  s"  bytes" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Rejects segment s when an address in it below DATA-LOW from hb's data, which
@@ -392,10 +392,10 @@ variable BODY-I                      \ STR-AT's next body to lay
    {: s:n :}
    ELF?  TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ  or 0= if exit then
    s 0 SEG @ {: start:n :}
-   start s 1 SEG @ +  DATA-N LINUX-LAYOUT:DATA-LOW + 1-  min {: top:n :}
+   start s 1 SEG @ +  DATA-N FIXED-LAYOUT:DATA-LOW + 1-  min {: top:n :}
    top start < if exit then
    top start -  s 2 SEG @ + {: off:n :}
-   off LINUX-LAYOUT:DATA-LOW >= if top off REACH-REJECT then ;
+   off FIXED-LAYOUT:DATA-LOW >= if top off REACH-REJECT then ;
 
 \ Segment s laid at the first offset from LAID-END that keeps its offset
 \ modulo a cell.

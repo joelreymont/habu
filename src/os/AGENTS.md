@@ -11,8 +11,8 @@ The file writers and signers are `linux/elf.f`/`linux/sign.f`, which both Linux
 targets use, `macos/macho.f`/`macos/sign2.f`, and `windows-x86-64/pe.f`, which
 signs nothing; hb loads all three and the link picks one by the target's file
 format (`src/habu/link-data.f` EMIT-IMAGE).
-Layout: `macos/layout.f`; both Linux targets and Windows load `linux/layout.f`,
-package LINUX-LAYOUT, and `linux/host-layout.f`, its bare copies. `wasm/`
+Layout: `macos/layout.f`; both Linux targets and Windows load `fixed-layout.f`,
+package FIXED-LAYOUT, and `fixed-host-layout.f`, its bare copies. `wasm/`
 holds only `target.f` and `layout.f`: a Wasm module has no OS seam.
 
 Shared: `env-base.f` (argv, envp), `script-argv.f` (`--load` arguments),

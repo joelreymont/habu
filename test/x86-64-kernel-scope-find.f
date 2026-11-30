@@ -2,7 +2,7 @@
 \ index. The emitted ELFs remain in TMPDIR for replay on the x86-64 peer.
 require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/kernel-x64.f
 require src/habu/primitive-registry.f
 require src/lib/test/assert.f
@@ -13,7 +13,7 @@ require src/arch/x86-64/icode.f
 package X64K-SCOPE-TEST
 using X64ASM
 using X64CODE
-using LINUX-LAYOUT
+using FIXED-LAYOUT
 
 : ROW ( str -- ) X64HARNESS:CALL-ROW, ;
 : SCOPE, ( str -- ) X64HARNESS:PUSH-TEXT,  s" bare-scope-find" ROW ;

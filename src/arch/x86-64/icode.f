@@ -8,7 +8,7 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/core/roles.f
 require src/arch/x86-64/asm.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/habu/layout.f
 require src/lib/arena.f
 require src/lib/span.f
@@ -22,7 +22,7 @@ public
 
 \ The linked text and ELF's writable tail end below the runtime code region.
 \ Reserve one protection page for the tail and its alignment.
-REGION-OFF PROT-PAGE-MAX - LINUX-LAYOUT:CODE-OFF - constant CODE-CAP-BYTES
+REGION-OFF PROT-PAGE-MAX - FIXED-LAYOUT:CODE-OFF - constant CODE-CAP-BYTES
 
 private
 

@@ -6,7 +6,7 @@
 \ absolute addresses sends the signal on and the armed image dies of it.
 require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/arch/x86-64/rt.f
 require src/os/linux-x86-64/boot.f
 require src/lib/test/assert.f
@@ -20,7 +20,7 @@ using X64ASM
 using X64CODE
 using X64RT
 using X64BOOT
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 10 constant SIGUSR1
 $80000000 constant SA-RESETHAND          \ SIG_DFL goes back as the stub enters
@@ -91,7 +91,7 @@ $1000 constant WINDOW
    want ANSWER, ;
 
 : ARMED-CASE ( -- )
-   LINUX-LAYOUT:DATA-VA SIGNAL-ABI:FD-CELL +  SIGNAL-ABI:FD-PTR-CELL
+   FIXED-LAYOUT:DATA-VA SIGNAL-ABI:FD-CELL +  SIGNAL-ABI:FD-PTR-CELL
    X64HARNESS:EXPECT-CELL,
    INSTALL,  PIPE,  ARM,  STUBBED,  RAISE,
    SIGNO-BYTES DRAIN,
@@ -125,7 +125,7 @@ public
    X64HARNESS:DISPOSE
    T-REPORT ;
 
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using
 ;using

@@ -9,7 +9,7 @@ require src/habu/stack-abi.f
 require src/habu/fault-record.f
 require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
-require src/os/linux/layout.f
+require src/os/fixed-layout.f
 require src/lib/fd.f
 require src/arch/x86-64/rt.f
 require src/lib/test/assert.f
@@ -23,7 +23,7 @@ package X64K-CRASH
 using X64ASM
 using X64CODE
 using X64RT
-using LINUX-LAYOUT   \ the guard
+using FIXED-LAYOUT   \ the guard
 
 \ Scratch the harness hands out (PUSH-SCRATCH,): the pipe's two ends and the
 \ expected text's address, then the bytes the parent reads.
@@ -42,7 +42,7 @@ $1000 constant UNMAPPED                         \ below vm.mmap_min_addr
 5 constant JMP-BYTES                            \ e9 and its rel32
 7 constant RIP-STORE-BYTES                      \ 48 89 05 and its disp32
 16 constant DIGITS
-LINUX-LAYOUT:IMAGE-VA REGION-OFF + constant REGION-VA
+FIXED-LAYOUT:IMAGE-VA REGION-OFF + constant REGION-VA
 REGION-VA X64HARNESS:BOOT-CP + constant CP-VA   \ where the boot leaves r15
 REGION-VA REGION + CELL - constant LAST-VA      \ the region's last cell
 REGION-VA REGION + constant PAST-VA             \ never mapped
@@ -185,14 +185,14 @@ $1716151413121110 constant CELL-C
 \ runs CELL-B's ud2.
 : REGION-CHILD ( -- )
    CELL-A CP-VA CELL - POKE,  CELL-B CP-VA POKE,  CELL-C CP-VA CELL + POKE,
-   LINUX-LAYOUT:DATA-VA REGS,  CP-VA JUMP,
-   SIGILL LINUX-LAYOUT:DATA-VA CP-VA CELL-A CELL-B CELL-C DUMP-TEXT ;
+   FIXED-LAYOUT:DATA-VA REGS,  CP-VA JUMP,
+   SIGILL FIXED-LAYOUT:DATA-VA CP-VA CELL-A CELL-B CELL-C DUMP-TEXT ;
 
 \ The cell past the region reads 0.
 : REGION-END-CHILD ( -- )
    CELL-A LAST-VA CELL - POKE,  CELL-B LAST-VA POKE,
-   LINUX-LAYOUT:DATA-VA REGS,  LAST-VA JUMP,
-   SIGILL LINUX-LAYOUT:DATA-VA LAST-VA CELL-A CELL-B 0 DUMP-TEXT ;
+   FIXED-LAYOUT:DATA-VA REGS,  LAST-VA JUMP,
+   SIGILL FIXED-LAYOUT:DATA-VA LAST-VA CELL-A CELL-B 0 DUMP-TEXT ;
 
 \ A push with rbx at the data stack's base plus the capacity the boot
 \ published: the first byte of its high guard page.
@@ -249,7 +249,7 @@ $1716151413121110 constant CELL-C
 \ fault, thrown.
 : ZERO-BASE-CHILD ( -- )
    0 STACK-ABI:LOOP-BASE-CELL X64HARNESS:CELL!,
-   LINUX-LAYOUT:DATA-VA REGS,
+   FIXED-LAYOUT:DATA-VA REGS,
    X64HARNESS:POSITION {: rip:n :}
    RAX  STACK-ABI:LOOP-BYTES rip RIP-STORE-BYTES + -  MEM-RIP ASM-SINK ENC-MOV-MR
    STACK-ABI:LOOP-BYTES rip FAULT-TEXT ;
@@ -332,7 +332,7 @@ public
    X64HARNESS:DISPOSE
    T-REPORT ;
 
-;using   \ LINUX-LAYOUT
+;using   \ FIXED-LAYOUT
 ;using
 ;using
 ;using
