@@ -1,10 +1,10 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, the 400 also each with `rows` of its own, on one of 400 each
-\ with `rows` and a subject shape of its own, on one of 400 sources whose
-\ objects are constants, and on one whose keyed predicate's key set has
-\ 30,000 members.
+\ a column, the 400 also each with `rows` of its own, on ones of 2 and of
+\ 400 each with `rows` and a subject shape of its own, on one of 400 sources
+\ whose objects are constants, and on one whose keyed predicate's key set
+\ has 30,000 members.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -904,6 +904,8 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
    al q sql TEST-ROW-FOLD
    s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
+   s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY

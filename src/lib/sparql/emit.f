@@ -7603,17 +7603,11 @@ STRUCTURE term-list DERIVE addr
       then
    loop true ;
 
-\ Folds rows union b into the chain a starts: a binds b's variables after
-\ its own, and b writes nothing of its own.
-: JOIN-ROW ( ^plan ^item ^item -- )
-   {: plan a:^ b:^ :}
+\ Links rows union b at the end of the chain a starts.
+: JOIN-ROW ( ^item ^item -- )
+   {: a:^ b:^ :}
    a begin dup ITEM-JOINED @ NULL-PTR <> while ITEM-JOINED @ repeat
-   b swap ITEM-JOINED !
-   a ITEM-COLUMNS @ {: ac:^ :} b ITEM-COLUMNS @ {: bc:^ :}
-   plan ac VEC:COUNT bc VEC:COUNT + NEW-BINDINGS {: cols:^ :}
-   ac VEC:COUNT 0 ?do ac i VEC:AT cols COPY-BINDING loop
-   bc VEC:COUNT 0 ?do bc i VEC:AT cols COPY-BINDING loop
-   cols a ITEM-COLUMNS ! true b ITEM-FOLDED ! ;
+   b swap ITEM-JOINED ! true b ITEM-FOLDED ! ;
 
 \ The first item among from up to at, not folded, that SAME-ROW? holds of
 \ with item at, else NULL-PTR.
@@ -7627,14 +7621,30 @@ STRUCTURE term-list DERIVE addr
       then
    loop NULL-PTR ;
 
+\ Each chain's first item binds its chain's columns, its own first.
+: JOIN-COLUMNS ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-JOINED @ NULL-PTR = it ITEM-FOLDED @ or if exit then
+   0 it begin dup NULL-PTR <> while
+      {: x:^ :} x ITEM-COLUMNS @ VEC:COUNT + x ITEM-JOINED @
+   repeat drop {: k:n :}
+   plan k NEW-BINDINGS {: cols:^ :}
+   it begin dup NULL-PTR <> while
+      {: x:^ :} x ITEM-COLUMNS @ {: xc:^ :}
+      xc VEC:COUNT 0 ?do xc i VEC:AT cols COPY-BINDING loop
+      x ITEM-JOINED @
+   repeat drop
+   cols it ITEM-COLUMNS ! ;
+
 \ Folds each later rows union of items from..to into the first SAME-ROW?
 \ holds with: that one's branches read the two from one row of each F.
 : JOIN-ROWS ( ^plan ^VEC:vector<item> n n -- )
    {: plan items:^ from:n to:n :}
    to from ?do
       plan items from i ROW-TARGET {: a:^ :}
-      a NULL-PTR <> if plan a items i VEC:AT JOIN-ROW then
-   loop ;
+      a NULL-PTR <> if a items i VEC:AT JOIN-ROW then
+   loop
+   to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
 \ Whether r SHARES-ALWAYS? with the item, and a branch PROBED one of
 \ those bindings.
