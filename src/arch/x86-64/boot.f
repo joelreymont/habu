@@ -1,8 +1,7 @@
-\ Startup for the current linker's DATA runs and record image, and START,, the
-\ test harnesses' boot. Each emits `_start` up to its first run-time state and
-\ falls through into whatever the stream emits next. It is straight-line code
-\ that never calls or pushes, and whatever moves rsp before DATA-INIT, gives it
-\ back: the seam's ARGS, reads the process's initial stack.
+\ Startup for the current linker's DATA runs and record image, LINK-START,. It
+\ emits `_start` up to its first run-time state and falls through into whatever
+\ the stream emits next. Whatever moves rsp before DATA-INIT, gives it back: the
+\ seam's ARGS, reads the process's initial stack.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/boot-cells.f
@@ -33,9 +32,9 @@ using X64ASM
 using X64CODE
 
 \ The twin of EM-DATA-INIT: publish the text base, then rbp becomes DATA; then
-\ the global and package wid cells, the data stack's extent, the argument
-\ vector and the heap floor with the DP that starts at it.
-: DATA-INIT, ( bool -- ) {: heap:bool :}
+\ the global and package wid cells, the data stack's extent and the argument
+\ vector.
+: DATA-INIT, ( -- )
    RBASE-REG RAX RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RBASE-REG RAX ASM-SINK ENC-MOV-RR
    \ Every entry passes here.
@@ -50,10 +49,6 @@ using X64CODE
    DSTACK-REG STACK-ABI:BASE-CELL CELL!
    RAX STACK-ABI:BOOT-BYTES IMM64,  RAX STACK-ABI:CAP-CELL CELL!
    ARGS,
-   heap if
-      RAX DATA-START IMM64,  RAX BOOT:HEAP-START-CELL CELL!
-      RAX RBASE-REG DATA-START MEM-OFF ASM-SINK ENC-LEA  RAX DP-CELL CELL!
-   then
    \ Every process starts with no definition open, whatever DATA carried.
    RAX ZERO-REG,
    RAX NCOMP-DISPATCH:COMP-LATCH-CELL CELL! ;
@@ -107,10 +102,6 @@ using X64CODE
    crash rest stub last FAULT-STUBS,
    X64CODE:DATA-AFTER, ;
 
-: CLOSE, ( label label label label -- ) {: booted:label crash:label rest:label stub:label :}
-   crash rest stub true STUBS,
-   booted X64CODE:LBL, ;
-
 : COPY-RECORDS, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
@@ -139,32 +130,13 @@ public
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
    RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
-   false DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
+   DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
    go JMP,
    crash rest stub engine STUBS,
    engine if trap crash BP-HANDLER, then
    go stub ;
-
-\ kernel is true when the caller emits X64KERNEL:KERNEL, after it, which
-\ binds the fault entry.
-: START, ( label label bool -- ) {: floor:label code-end:label kernel:bool :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: booted:label crash:label rest:label stub:label :}
-   OPEN,
-   CODE-REGION,
-   DATA-REGION,
-   true DATA-INIT,  ALIAS-DELTA,
-   floor PUBLISH-FLOOR,
-   RAX code-end MOVABS,  RAX CODE-END-CELL CELL!
-   crash rest stub true SETTLE,
-   booted JMP,
-   kernel 0= if
-      \ No kernel follows to throw from: FAULT-THROW, has written the record, so
-      \ exit as an uncaught memory fault.
-      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM64,  OS-EXIT,
-   then
-   booted crash rest stub CLOSE, ;
 
 ;using
 ;using

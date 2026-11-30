@@ -67,9 +67,6 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    X64ASM:RDI rc IMM64,  OS-EXIT,
    msg t X64CODE:DATA-AFTER ;
 
-: PUBLISH-FLOOR, ( label -- )
-   RAX swap MOVABS,  RAX FLOORREC-CELL CELL! ;
-
 \ Store each cell run [off][n][n cells] in [r8, rsi) at DATA-VA + off, rdi the
 \ target and rcx the cells left.
 : STORE-RUNS, ( -- )
@@ -94,7 +91,7 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 public
 
 \ The fault entry's label, the twin of crash.f LFAULTREC: OPEN, makes it;
-\ X64KERNEL:CONTROL, binds it to a THROW,, or START, with no kernel to an exit.
+\ X64KERNEL:CONTROL, binds it to a THROW,.
 variable LFAULTREC
 
 private
