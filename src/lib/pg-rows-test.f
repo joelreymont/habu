@@ -29,7 +29,7 @@ require src/lib/pg-rows.f
 
 package PG-TEST
 
-3 constant CONNECTIONS            \ the most this file holds at once
+4 constant CONNECTIONS            \ the most this file holds at once
 64 constant RESULTS               \ live results across every connection
 3 constant READERS                \ the main task and two workers
 \ More reads than RESULTS, so a rejection that left its result behind would
@@ -339,6 +339,7 @@ TYPED-VARIABLE CONN PG:connection
 
 TYPED-VARIABLE LOST-A PG:connection
 TYPED-VARIABLE LOST-B PG:connection
+TYPED-VARIABLE LOST-C PG:connection
 10000 constant END-MS
 
 
@@ -346,9 +347,10 @@ TYPED-VARIABLE LOST-B PG:connection
    CONNINFO$ OPEN LOST-A !
    CONNINFO$ OPEN LOST-B ! ;
 
-: CLOSE-AB ( -- )
+: CLOSE-LOST ( -- )
    LOST-A @ PG:LIVE? if LOST-A @ PG:CLOSE then
-   LOST-B @ PG:LIVE? if LOST-B @ PG:CLOSE then ;
+   LOST-B @ PG:LIVE? if LOST-B @ PG:CLOSE then
+   LOST-C @ PG:LIVE? if LOST-C @ PG:CLOSE then ;
 
 
 : A-PID ( -- n )
@@ -412,7 +414,7 @@ TYPED-VARIABLE LOST-B PG:connection
    s" a lost connection keeps libpq's text" T-LABEL
    A-ENDED
    LOST-A @ PG:LIVE? TFALSE
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 : LOSS-AFTER-REJECTION ( -- )
@@ -425,14 +427,15 @@ TYPED-VARIABLE LOST-B PG:connection
    s" another operation's start empties a loss" T-LABEL
    [: SELECT-B ;] 0 TTHROWSQ
    NO-REJECTION
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
-\ A's rejected statement frees its transaction's lock to B's waiting one, which
-\ ends A's backend: B's AWAIT starts no operation, so the text stays.
-: A-LOCKS ( -- )
-   LOST-A @ PG:PARAMS
-   LOST-A @ s" select pg_advisory_xact_lock(7)" [: ;] PG:WITH-RESULT ;
+\ B's end of A is sent first, since a later send empties A's rejection text, and
+\ waits on C's lock until A's rejection has answered; AWAIT starts no operation.
+: C-LOCKS ( -- )
+   CONNINFO$ OPEN LOST-C !
+   LOST-C @ PG:PARAMS
+   LOST-C @ s" select pg_advisory_lock(7)" [: ;] PG:WITH-RESULT ;
 
 : SEND-END ( n -- ) {: pid:n :}
    LOST-B @ PG:PARAMS
@@ -461,8 +464,9 @@ TYPED-VARIABLE LOST-B PG:connection
    LOST-A @ s PG:SEND ;
 
 : REJECT-END ( PG:connection -- PG:connection )
-   A-PID A-LOCKS SEND-END
+   A-PID C-LOCKS SEND-END
    REJECT-A {: code:n :}
+   LOST-C @ PG:CLOSE
    AWAIT-END
    code 0<> if code throw then ;
 
@@ -475,7 +479,7 @@ TYPED-VARIABLE LOST-B PG:connection
    [: REJECT-IN-TX ;] PG:E-QUERY TTHROWSQ
    s" lost_missing_q" REJECTION-NAMES
    LOST-A @ PG:LIVE? TFALSE
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 \ The ROLLBACK on B under the body's E-EXEC is itself an operation's start.
@@ -493,7 +497,7 @@ TYPED-VARIABLE LOST-B PG:connection
    [: LOSE-IN-TX ;] PG:E-EXEC TTHROWSQ
    A-ENDED
    LOST-B @ PG:LIVE? TTRUE
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 : ON-A-EXEC ( str -- ) {: s:str :}
@@ -523,7 +527,7 @@ TYPED-VARIABLE LOST-B PG:connection
    DETAIL-THEN-END
    LOST-A @ PG:ENDED? TTRUE
    IDLE-LOSS-TEXT
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 : A-NOTIFIED ( -- )
    LOST-A @ END-MS >MS PG:NOTIFIED? drop ;
@@ -533,7 +537,7 @@ TYPED-VARIABLE LOST-B PG:connection
    DETAIL-THEN-END
    [: A-NOTIFIED ;] PG:E-EXEC TTHROWSQ
    IDLE-LOSS-TEXT
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 : A-NOTIFIED-NOW ( -- )
    LOST-A @ 0 >MS PG:NOTIFIED? drop ;
@@ -543,7 +547,7 @@ TYPED-VARIABLE LOST-B PG:connection
    DETAIL-THEN-END
    [: A-NOTIFIED-NOW ;] PG:E-EXEC TTHROWSQ
    IDLE-LOSS-TEXT
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 \ Returns once A's whole answer is sent, before anything else A's backend sends.
@@ -568,13 +572,13 @@ TYPED-VARIABLE LOST-B PG:connection
    ANSWERED-THEN-END
    [: AWAIT-A ;] 0 TTHROWSQ
    NO-REJECTION
-   CLOSE-AB
+   CLOSE-LOST
    s" a completed AWAIT adds no FATAL to an earlier rejection" T-LABEL
    ANSWERED-THEN-END
    REJECT-B PG:E-QUERY T=
    [: AWAIT-A ;] 0 TTHROWSQ
    PG:REJECTED$ S\" 42P01: relation \qlost_missing_q\q does not exist" T$=
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 : A-UNSTAGED ( -- )
@@ -591,7 +595,7 @@ TYPED-VARIABLE LOST-B PG:connection
    REJECT-B PG:E-QUERY T=
    [: LOST-A @ 1 PERSON-SQL$ [: ;] PG:BY-ID ;] PG:E-HANDLE TTHROWSQ
    NO-REJECTION
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 : ROWS-AFTER ( PG:result -- PG:result )
@@ -619,7 +623,7 @@ TYPED-VARIABLE LOST-B PG:connection
    s" FIRST-ROW of no row empties a nested rejection's text" T-LABEL
    [: FIRST-OF-NONE ;] PG:E-ROW TTHROWSQ
    NO-REJECTION
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 \ Two equal keys, checked when COMMIT runs.
@@ -656,7 +660,7 @@ TYPED-VARIABLE LOST-B PG:connection
    [: LOST-B @ PG:ENDED? TFALSE ;] REJECTED-THEN
    s" a committed transaction empties the rejection text" T-LABEL
    [: LOST-B @ [: ;] PG:WITH-TRANSACTION ;] REJECTED-THEN
-   CLOSE-AB ;
+   CLOSE-LOST ;
 
 
 : DECLARATION-CASES ( -- )
