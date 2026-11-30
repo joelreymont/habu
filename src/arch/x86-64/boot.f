@@ -11,9 +11,13 @@ require src/habu/stack-abi.f
 require src/habu/address-cells.f
 require src/os/linux/layout.f
 require src/habu/boot-x64.f
-require src/os/linux-x86-64/boot.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/boot.f
+[then]
 require src/habu/crash-x64.f
-require src/os/linux-x86-64/sys.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+[then]
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/asm.f
 

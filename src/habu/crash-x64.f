@@ -14,7 +14,9 @@ require src/habu/wl.f
 require src/habu/fault-record.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
-require src/os/linux-x86-64/sys.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+[then]
 require src/os/linux/layout.f
 
 package X64CRASH

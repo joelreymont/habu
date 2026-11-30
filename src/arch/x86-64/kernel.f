@@ -5,7 +5,9 @@ require src/habu/primitive-registry.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/habu/kernel-x64.f
-require src/os/linux-x86-64/rows.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/rows.f
+[then]
 
 package X64KERNEL
 using X64ASM

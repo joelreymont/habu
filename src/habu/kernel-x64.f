@@ -6,9 +6,9 @@
 \ runtime dictionary and newly compiled code. Tests: test/x86-64-kernel-*.f
 \ (the boot harness, over the same bodies) and test/compiler/x86-64-link-run.f.
 \
-\ The x86-64 seam (src/os/linux-x86-64/sys.f) loads here globally, so this file
-\ loads before any file that loads the seam into a private wordlist, as
-\ boot-x64.f does.
+\ On a Linux target the x86-64 seam (src/os/linux-x86-64/sys.f) loads here
+\ globally, so this file loads before any file that loads the seam into a
+\ private wordlist, as boot-x64.f does.
 require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/string.f
@@ -23,14 +23,18 @@ require src/habu/stack-abi.f
 require src/habu/fnv.f
 require src/habu/primitive-registry.f
 require src/habu/boot-x64.f
-require src/os/linux-x86-64/boot.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/boot.f
+[then]
 require src/habu/crash-x64.f
 require src/habu/data-claims.f
 require src/habu/code-span.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/rt.f
-require src/os/linux-x86-64/sys.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+[then]
 require src/os/linux/layout.f
 require src/os/linux/elf.f
 require src/compiler/fixed-body.f

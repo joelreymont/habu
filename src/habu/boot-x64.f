@@ -10,7 +10,9 @@ require src/core/cell.f
 require src/habu/layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
-require src/os/linux-x86-64/sys.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+[then]
 
 package X64BOOT
 using X64ASM

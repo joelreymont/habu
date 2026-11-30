@@ -2,8 +2,9 @@
 \ of src/habu/rt.f G-PUSH, G-POP, G-OUT, G-PRINT9, G-PRINTU9 and G-EMITC, and
 \ habu1.f SYS-PUSH. Moves
 \ take x86-64 register numbers, as the seam files
-\ proc-watch.f and proc-control.f name them. The seam loads globally here, so a
-\ file loading it into a private wordlist (test/x86-64-peer-harness.f) follows.
+\ proc-watch.f and proc-control.f name them. On a Linux target the seam loads
+\ globally here, so a file loading it into a private wordlist
+\ (test/x86-64-peer-harness.f) follows.
 
 require src/lib/vector.f
 require src/lib/string.f
@@ -12,7 +13,9 @@ require src/core/engine-error.f
 require src/habu/layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
-require src/os/linux-x86-64/sys.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+[then]
 
 package X64RT
 using X64ASM
