@@ -1,0 +1,123 @@
+\ sys.f -- windows-x86-64 OS seam: KERNEL32 calls under the Linux seam's names
+\ and register contracts.
+\
+\ THE CONTRACT. A seam word keeps every register but rax, rcx and r11, as
+\ `syscall` does, so shared code calls either seam the same way. Under the
+\ Microsoft x64 convention a callee keeps rbx, rbp, rdi, rsi and r12-r15 and
+\ may clobber rax, rcx, rdx, r8-r11 and xmm0-xmm5: WIN-CALL, saves rdx, r8, r9
+\ and r10 itself. xmm0-xmm5 are not kept.
+\
+\ THE IMPORT SLOT. The image loads at its fixed base LINUX-LAYOUT:IMAGE-VA. A
+\ KERNEL32 function's address is read at run time from its IAT slot: the base,
+\ plus the IAT's RVA (the u32 at base + PE:IAT-RVA-OFF), plus PE:SLOT-OFF of
+\ its import row.
+\
+\ THE WRITE MAPPING. OS-WRITE, answers as the Linux write(2) row does: rax the
+\ bytes written and CF clear, or rax -EIO and CF set. Descriptors 0, 1 and 2
+\ name GetStdHandle(-10 - fd); any other value is the handle itself. One error
+\ stands for every failure, since GetLastError is not imported.
+
+require src/os/windows-x86-64/pe.f
+require src/os/linux/layout.f
+require src/arch/x86-64/asm.f
+require src/arch/x86-64/icode.f
+
+using X64ASM
+using X64CODE
+
+\ ---- the call ----------------------------------------------------------------
+\ Calls KERNEL32 import `name` with the n arguments the caller pushed, last
+\ first, so argument 1 is at [rsp]; rax answers and the arguments are dropped.
+\ Frame from the aligned rsp: the 32-byte home space, arguments 5..n, then the
+\ rsp of the four saves, which reloads rsp after the call since a callee
+\ returns with rsp as it was.
+: WIN-CALL, ( str n -- ) {: name:str n:n :}
+   name PE:IMPORT-ROW PE:SLOT-OFF {: slot:n :}
+   n 4 - 0 max {: spill:n :}
+   32 spill 8 * + {: saved:n :}
+   RAX RSP ASM-SINK ENC-MOV-RR                    \ rax = argument 1's address
+   RDX ASM-SINK ENC-PUSH  R8 ASM-SINK ENC-PUSH
+   R9 ASM-SINK ENC-PUSH  R10 ASM-SINK ENC-PUSH
+   R11 RSP ASM-SINK ENC-MOV-RR
+   RSP RSP saved 8 + negate MEM-OFF ASM-SINK ENC-LEA
+   RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
+   R11 RSP saved MEM-OFF ASM-SINK ENC-MOV-MR
+   spill 0 ?do
+      RCX RAX i 4 + 8 * MEM-OFF ASM-SINK ENC-MOV-RM
+      RCX RSP i 8 * 32 + MEM-OFF ASM-SINK ENC-MOV-MR
+   loop
+   n 0 > if RCX RAX 0 MEM-OFF ASM-SINK ENC-MOV-RM then
+   n 1 > if RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM then
+   n 2 > if R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM then
+   n 3 > if R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM then
+   11 >R32 LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
+   0 >R32 R11 PE:IAT-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
+   RAX R11 ASM-SINK ENC-ADD-RR
+   RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX ASM-SINK ENC-CALL-REG
+   RSP RSP saved MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 ASM-SINK ENC-POP  R9 ASM-SINK ENC-POP
+   R8 ASM-SINK ENC-POP  RDX ASM-SINK ENC-POP
+   n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
+
+\ Reads a byte in each page of [rsi, rsi + rdx), so a page the fault handler
+\ commits on touch is committed before kernel32 is handed the buffer: the kernel
+\ fails a call on an uncommitted page instead of faulting.
+: PROBE, ( -- )
+   LBL LBL {: page:label done:label :}
+   RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RAX RSI RDX 1 0 MEM-IDX ASM-SINK ENC-LEA       \ rax = the end
+   RCX RSI ASM-SINK ENC-MOV-RR
+   RCX -4096 >IMM32 ASM-SINK ENC-AND-RI32
+   page LBL,
+   R11 RCX MEM-AT ASM-SINK ENC-MOVZX-8-RM
+   RCX 4096 >IMM32 ASM-SINK ENC-ADD-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR  C-B page JCC,
+   done LBL, ;
+
+\ ---- the runtime's OS calls ----------------------------------------------------
+\ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
+\ written count are 32 bits wide, so both are read zero-extended. With rcx =
+\ -4096, `cmp rcx, rax` sets CF exactly when rax is in [-4095, -1].
+: OS-WRITE, ( -- )
+   LBL {: have:label :}
+   PROBE,
+   RAX RDI ASM-SINK ENC-MOV-RR
+   RDI 2 >IMM8 ASM-SINK ENC-CMP-RI8  C-A have JCC,
+   RCX -10 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RDI ASM-SINK ENC-SUB-RR
+   RCX ASM-SINK ENC-PUSH
+   s" GetStdHandle" 1 WIN-CALL,
+   have LBL,                                      \ rax = the handle
+   RAX ASM-SINK ENC-PUSH                          \ the written cell
+   RCX RSP ASM-SINK ENC-MOV-RR
+   11 >R32 11 >R32 ASM-SINK ENC-XOR32-RR
+   R11 ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
+   RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
+   s" WriteFile" 5 WIN-CALL,
+   1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   0 >R32 RSP MEM-AT ASM-SINK ENC-MOV32-RM
+   R11 ASM-SINK ENC-POP
+   R11 -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
+   RCX RCX ASM-SINK ENC-TEST-RR
+   C-E RAX R11 ASM-SINK ENC-CMOVCC
+   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR ;
+
+\ Ends the process with status edi. Never returns.
+: OS-EXIT, ( -- )
+   RDI ASM-SINK ENC-PUSH
+   s" ExitProcess" 1 WIN-CALL, ;
+
+\ Blocks the calling thread for good: Sleep(INFINITE), entered again if it ever
+\ returns.
+: OS-PARK, ( -- )
+   LBL {: wait:label :}
+   wait LBL,
+   1 >R32 $FFFFFFFF >IMM32 ASM-SINK ENC-MOV32-RI32
+   RCX ASM-SINK ENC-PUSH
+   s" Sleep" 1 WIN-CALL,
+   wait JMP, ;
+
+;using
+;using
