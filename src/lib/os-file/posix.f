@@ -45,4 +45,15 @@ FUNCTION: PATHCONF fpathconf ( n n -- n ) ;FUNCTION
 FUNCTION: OPEN-AT openat ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: UNLINK-AT unlinkat ( n ^u8 n -- i32 ) ;FUNCTION
 
+FUNCTION: WRITE write ( n str -- n ) ;FUNCTION
+\ open(2) with no mode, through libc: a failure's cause is in ERRNO, where
+\ OPEN's row leaves it in the task's errno cell.
+FUNCTION: OPEN-NO-MODE open ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: FSYNC fsync ( n -- i32 ) ;FUNCTION
+FUNCTION: FTRUNCATE ftruncate ( n n -- i32 ) ;FUNCTION
+FUNCTION: FCHMOD fchmod ( n n -- i32 ) ;FUNCTION
+FUNCTION: FUTIMENS futimens ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LSEEK lseek ( n n n -- n ) ;FUNCTION
+FUNCTION: FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
+
 ;package

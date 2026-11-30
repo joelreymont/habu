@@ -20,8 +20,8 @@
 \ spans stay with the caller.
 
 require src/lib/error.f
+require src/lib/os-file.f
 require src/lib/span.f
-require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/fd-lock.f
 require src/lib/fs.f
@@ -135,15 +135,6 @@ private
 1000000000 constant NS-PER-S
 $7FFFFFFF constant MAX-POLL-MS
 
-PROCESS-SYMBOLS
-FUNCTION: WRITE-CALL write ( n str -- n ) ;FUNCTION
-FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: SYNC-CALL fsync ( n -- i32 ) ;FUNCTION
-FUNCTION: RESIZE-CALL ftruncate ( n n -- i32 ) ;FUNCTION
-FUNCTION: CHMOD-CALL fchmod ( n n -- i32 ) ;FUNCTION
-FUNCTION: MTIME-CALL futimens ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SEEK-CALL lseek ( n n n -- n ) ;FUNCTION
-FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 0 constant SEEK-SET                  \ the same number on macOS and Linux
 
 \ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
@@ -153,7 +144,7 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 
 \ Throws n with the failed libc call's errno as this task's FS:ERRNO.
 : ERRNO-FAIL ( n -- )
-   FFI:ERRNO FS:CAUSE! throw ;
+   OS-FILE:ERRNO FS:CAUSE! throw ;
 
 TASK:+USER POLL-ROW pollfd
 2 TASK:+USERS TIMES TASK:timespec     \ futimens's access, then modification time
@@ -221,11 +212,11 @@ public
    {: f:fd src:str :}
    src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if 0 exit then
-   f FD>N src WRITE-CALL {: k:n :}
+   f FD>N src OS-FILE:WRITE {: k:n :}
    k src STR:LEN > if E-FS-IO throw then
    k 0 > if k exit then
    k 0= if E-FS-IO throw then
-   FFI:ERRNO {: cause:n :}
+   OS-FILE:ERRNO {: cause:n :}
    cause EINTR# = cause EAGAIN# = or if 0 exit then
    cause FS:CAUSE! E-FS-IO throw ;
 
@@ -270,7 +261,7 @@ private
    rc 0 <> if rc E-FS-IO RC-FAIL then
    r F-SETFD FD-CLOEXEC fcntl
    w F-SETFD FD-CLOEXEC fcntl min {: set:n :}
-   set 0 <> if r close w close set E-FS-IO RC-FAIL then
+   set 0 <> if r OS-FILE:CLOSE w OS-FILE:CLOSE set E-FS-IO RC-FAIL then
    r >FD w >FD ;
 
 public
@@ -334,19 +325,19 @@ public
 \ Returns once the file's bytes and length, or a directory's entries, are on the
 \ device; on macOS that is the drive's cache, as PostgreSQL's default is.
 : SYNC ( fd -- )
-   FD>N SYNC-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   FD>N OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Sets the file's length: bytes past it go and a shorter file grows with zero
 \ bytes. A descriptor opened for append writes next at the new end.
 : RESIZE ( fd n -- )
    {: f:fd len:n :}
    len 0 < if E-SPAN-LENGTH throw then
-   f FD>N len RESIZE-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   f FD>N len OS-FILE:FTRUNCATE 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Sets the file's permission bits to n, as chmod(2) takes them.
 : MODE! ( fd n -- )
    {: f:fd mode:n :}
-   f FD>N mode CHMOD-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   f FD>N mode OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Sets the file's modification time to n seconds and n nanoseconds since the
 \ epoch and leaves its access time as it was.
@@ -354,19 +345,19 @@ public
    {: f:fd sec:n ns:n :}
    ns 0 <  ns NS-PER-S >= or if E-FS-IO throw then
    sec ns TIMES!
-   f FD>N 0 TIMES BYTE-VIEW MTIME-CALL 0<> if E-FS-IO ERRNO-FAIL then ;
+   f FD>N 0 TIMES BYTE-VIEW OS-FILE:FUTIMENS 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Moves the descriptor's offset to n bytes from the file's start, where its
 \ next read or write begins.
 : SEEK ( fd n -- )
    {: f:fd at:n :}
    at 0 < if E-SPAN-LENGTH throw then
-   f FD>N at SEEK-SET SEEK-CALL 0 < if E-FS-IO ERRNO-FAIL then ;
+   f FD>N at SEEK-SET OS-FILE:LSEEK 0 < if E-FS-IO ERRNO-FAIL then ;
 
 \ A new close-on-exec descriptor for the same open file description, sharing
 \ its offset and status flags; the caller closes it.
 : DUPLICATE ( fd -- fd )
-   FD>N F-DUPFD-CLOEXEC 0 FCNTL-CALL {: new:n :}
+   FD>N F-DUPFD-CLOEXEC 0 OS-FILE:FCNTL {: new:n :}
    new 0 < if E-FS-IO ERRNO-FAIL then
    new >FD ;
 
@@ -391,15 +382,15 @@ public
 : TRY-FIFO-WRITER ( str -- option<fd> )
    {: ps:str :}
    ps FS:FIFO? 0= if E-FS-OPEN throw then
-   ps FS:>PATHZ FS:O-WRONLY O-NONBLOCK or OPEN-CALL {: opened:n :}
+   ps FS:>PATHZ FS:O-WRONLY O-NONBLOCK or OS-FILE:OPEN-NO-MODE {: opened:n :}
    opened 0 < if
-      FFI:ERRNO FS:ENXIO = if OPTION:NONE exit then
+      OS-FILE:ERRNO FS:ENXIO = if OPTION:NONE exit then
       E-FS-OPEN ERRNO-FAIL
    then
    \ F_SETFL 0 clears the status flags F_SETFL can change; of those, the open
    \ set only O_NONBLOCK, so this leaves the write end blocking.
    opened F-SETFL 0 fcntl {: rc:n :}
-   rc 0 < if opened close rc E-FS-IO RC-FAIL then
+   rc 0 < if opened OS-FILE:CLOSE rc E-FS-IO RC-FAIL then
    opened >FD OPTION:SOME ;
 
 ;using

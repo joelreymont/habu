@@ -8,6 +8,7 @@ require src/lib/error.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/fs.f
+require src/lib/os-file.f
 require src/lib/ffi-abi.f
 require src/core/compile-reads.f
 
@@ -52,16 +53,13 @@ STRUCTURE listing DERIVE addr
    handle 0 < if E-OPEN throw then
    handle ls LISTING-FD ! ;
 
-PROCESS-SYMBOLS
-FUNCTION: OPEN-AT-CALL openat ( n ^u8 n -- i32 ) ;FUNCTION
-
 \ "." under the caller's directory: an open file description of its own, so
 \ the listing's offset is not the caller's.
 : OPEN-AT ( ^listing fd -- ) {: ls:^ dir:fd :}
    COMPILE-READS:MISS
-   dir FD>N S\" .\z" STR:DATA FS:OPEN-DIR-FLAGS OPEN-AT-CALL
+   dir FD>N S\" .\z" STR:DATA FS:OPEN-DIR-FLAGS OS-FILE:OPEN-AT
    {: handle:n :}
-   handle 0 < if FFI:ERRNO FS:CAUSE! E-OPEN throw then
+   handle 0 < if OS-FILE:ERRNO FS:CAUSE! E-OPEN throw then
    handle ls LISTING-FD ! ;
 
 
