@@ -161,6 +161,78 @@ package SPARQL
    loop
    s"  } }" q VEC:APPEND ;
 
+: HEAVY-X-HEAD ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   s"  OPTIONAL { ?o0 zen:of ?x }" q VEC:APPEND ;
+
+\ k EXISTS, each inside the one before, each with an OPTIONAL ?x and a
+\ FILTER on ?x.
+: HEAVY-OPTIONAL-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-X-HEAD
+   k 0 ?do
+      q s" FILTER EXISTS" i HEAVY-LEVEL
+      s"  OPTIONAL { ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  zen:of ?x } FILTER(?x!=1&&?x!=2)" q VEC:APPEND
+   loop
+   q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
+\ One EXISTS whose OPTIONAL binds ?x as the outer one does, then k tests
+\ of ?x.
+: HEAVY-OPTIONAL-TESTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-X-HEAD
+   s"  FILTER EXISTS { ?o0 zen:has ?y OPTIONAL { ?y zen:of ?x } FILTER("
+   q VEC:APPEND
+   k 0 ?do
+      i 0<> if s" &&" q VEC:APPEND then
+      s" ?x!=" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+   loop  s" ) } }" q VEC:APPEND ;
+
+: HEAVY-V ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" ?v" q VEC:APPEND  k 1+ FMT:INT$ q VEC:APPEND ;
+
+: HEAVY-V-SUM ( ^VEC:vector<u8> n -- ) {: q:^ m:n :}
+   m 0 ?do
+      i 0<> if s" +" q VEC:APPEND then
+      q i HEAVY-V
+   loop ;
+
+: HEAVY-BOTH-OPTIONALS ( ^VEC:vector<u8> n -- ) {: q:^ m:n :}
+   m 0 ?do
+      s" OPTIONAL { ?s zen:has " q VEC:APPEND  q i HEAVY-V
+      s"  . } " q VEC:APPEND
+   loop ;
+
+\ ?a and m OPTIONAL variables, bound outside one EXISTS and again inside.
+: HEAVY-BOTH ( ^VEC:vector<u8> n -- ) {: q:^ m:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?a . " q VEC:APPEND
+   q m HEAVY-BOTH-OPTIONALS
+   s" FILTER EXISTS { ?s zen:has ?a . " q VEC:APPEND
+   q m HEAVY-BOTH-OPTIONALS ;
+
+\ k FILTERs in that EXISTS, each one test of one of 40 variables.
+: HEAVY-BOTH-TESTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q 40 HEAVY-BOTH
+   k 0 ?do
+      s" FILTER(" q VEC:APPEND  q i 40 mod HEAVY-V
+      s" !=1) " q VEC:APPEND
+   loop  s" } }" q VEC:APPEND ;
+
+\ k FILTERs in that EXISTS, each reading all m variables.
+: HEAVY-BOTH-FILTERS ( ^VEC:vector<u8> n n -- ) {: q:^ k:n m:n :}
+   q m HEAVY-BOTH
+   k 0 ?do
+      s" FILTER(" q VEC:APPEND  q m HEAVY-V-SUM
+      s" >" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" ) " q VEC:APPEND
+   loop  s" } }" q VEC:APPEND ;
+
+\ k BINDs in that EXISTS, each reading all m variables.
+: HEAVY-BOTH-BINDS ( ^VEC:vector<u8> n n -- ) {: q:^ k:n m:n :}
+   q m HEAVY-BOTH
+   k 0 ?do
+      s" BIND(" q VEC:APPEND  q m HEAVY-V-SUM
+      s"  AS ?b" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" ) " q VEC:APPEND
+   loop  s" } }" q VEC:APPEND ;
+
 : HEAVY-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    k 0 ?do
       i 0<> if s" ." q VEC:APPEND then
@@ -329,6 +401,19 @@ package SPARQL
 : HEAVY-EXISTS-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q HEAVY-SEED-T  q 250 s" " [: HEAVY-EXISTS ;] HEAVY-LIST
    q k HEAVY-IN-IRIS  s" }" q VEC:APPEND ;
+
+\ The seed's ?t and k EXISTS, each of one source, urn:p:1 to urn:p:399.
+: HEAVY-EXISTS-PLAIN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-SEED-T  q k s" " [: 399 mod HEAVY-EXISTS ;] HEAVY-LIST
+   s" }" q VEC:APPEND ;
+
+\ k triples of ?s and ?t, each of one source, urn:p:1 to urn:p:399.
+: HEAVY-PATTERNS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   k 0 ?do
+      s" ?s<urn:p:" q VEC:APPEND  i 399 mod 1+ FMT:INT$ q VEC:APPEND
+      s" >?t." q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
 
 : HEAVY-FILTERED-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s"  FILTER EXISTS{?s<urn:p:" q VEC:APPEND  k 1+ FMT:INT$ q VEC:APPEND
@@ -682,6 +767,7 @@ package SPARQL
    s" exists" store q sql [: s" FILTER EXISTS" HEAVY-NEST ;] HEAVY-FAMILY
    s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
+   s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
    s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
    s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
@@ -704,10 +790,19 @@ package SPARQL
    s" order-by" store q sql [: HEAVY-ORDER-BY ;] HEAVY-SHAPE
    s" concat-distinct" store q sql [: HEAVY-CONCAT-DISTINCT ;]
    HEAVY-SHAPE
+   s" optional-tests" store q sql [: HEAVY-OPTIONAL-TESTS ;] HEAVY-SHAPE
+   s" both-tests" store q sql [: HEAVY-BOTH-TESTS ;] HEAVY-SHAPE
+   s" both-filters 20" store q sql [: 20 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
+   s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
+   s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
+   s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
    s" 400 sources values-iri" many q sql [: HEAVY-VALUES-IRI ;] HEAVY-SHAPE
    s" 400 sources in-iri" many q sql [: HEAVY-IN-IRI ;] HEAVY-SHAPE
    s" 400 sources union-in" many q sql [: HEAVY-UNION-IN ;] HEAVY-SHAPE
    s" 400 sources exists-in" many q sql [: HEAVY-EXISTS-IN ;] HEAVY-SHAPE
+   s" 400 sources exists-plain" many q sql [: HEAVY-EXISTS-PLAIN ;]
+   HEAVY-FAMILY
+   s" 400 sources patterns" many q sql [: HEAVY-PATTERNS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
