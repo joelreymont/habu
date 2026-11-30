@@ -2044,6 +2044,101 @@ create JRT-NAMES 400 allot
    s" 2:3: expected a number whose exponent a signed cell holds, found `1e99999999999999999999`; write the number with an exponent nearer zero"
    JRT-SAID ;
 
+: JRT-PLACE-DOC$ ( -- str )
+   s\" {\n \"s\":\"a\\\"bc\",\n \"n\":-12.5e1,\n \"o\":{\"k\":[1]}}" ;
+: JRT-PLACE-WANT$ ( -- str ) s" a known value" ;
+: JRT-PLACE-FIX$ ( -- str ) s" write a known value here" ;
+
+\ The place of the member's value in JRT-PLACE-DOC$, the reader then read to
+\ the text's end.
+: JRT-VALUE-PLACE ( str -- JSON:place ) {: name:str :}
+   JRT-PLACE-DOC$ JRT-FIRST name JSON:READ-FIND-KEY TTRUE
+   JSON:READ-PLACE {: p :}
+   JSON:READ-FINISH p ;
+
+: JRT-PLACE-REJECT ( JSON:place -- )
+   JRT-PLACE-WANT$ JRT-PLACE-FIX$ JSON:REJECT-PLACE ;
+
+\ REJECT and REJECT-PLACE at the member's value both throw E-MEMBER with ws.
+: JRT-VALUE-PLACE-SAY ( str str -- ) {: name:str ws:str :}
+   [: JRT-PLACE-DOC$ JSON:PARSE name JSON:GET
+      JRT-PLACE-WANT$ JRT-PLACE-FIX$ JSON:REJECT ;]
+   JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER ws JRT-SAID
+   [: name JRT-VALUE-PLACE JRT-PLACE-REJECT ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER ws JRT-SAID ;
+
+: JRT-KEY-PLACE ( -- JSON:place )
+   JRT-PLACE-DOC$ JRT-FIRST JSON:READ-NEXT JSON:T-KEY T=
+   JSON:READ-PLACE {: p :}
+   JSON:READ-FINISH p ;
+
+: JRT-KEY-REJECT ( -- )
+   JRT-PLACE-DOC$ JRT-FIRST JSON:READ-NEXT drop
+   JRT-PLACE-WANT$ JRT-PLACE-FIX$ JSON:READ-REJECT ;
+
+: JRT-TEST-PLACE ( -- )
+   s" REJECT-PLACE rejects a passed string as REJECT does" T-LABEL
+   s" s"
+   s\" 2:6: expected a known value, found `\"a\\\"bc\"`; write a known value here"
+   JRT-VALUE-PLACE-SAY
+   s" REJECT-PLACE rejects a passed number as REJECT does" T-LABEL
+   s" n"
+   s" 3:6: expected a known value, found `-12.5e1`; write a known value here"
+   JRT-VALUE-PLACE-SAY
+   s" REJECT-PLACE rejects a passed object as REJECT does" T-LABEL
+   s" o"
+   s" 4:6: expected a known value, found `{`; write a known value here"
+   JRT-VALUE-PLACE-SAY
+   s" REJECT-PLACE rejects a passed key as READ-REJECT does" T-LABEL
+   [: JRT-KEY-REJECT ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 2:2: expected a known value, found `\"s\"`; write a known value here"
+   JRT-SAID
+   [: JRT-KEY-PLACE JRT-PLACE-REJECT ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER
+   s\" 2:2: expected a known value, found `\"s\"`; write a known value here"
+   JRT-SAID ;
+
+\ READ-ESCAPED? on the text's first string.
+: JRT-ESCAPED? ( str -- bool )
+   JRT-FIRST JSON:READ-ESCAPED? {: e:bool :} JSON:READ-FINISH e ;
+
+\ READ-ESCAPED? on the token after the text's first.
+: JRT-NEXT-ESCAPED? ( str -- bool )
+   JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-ESCAPED? {: e:bool :} JSON:READ-FINISH e ;
+
+: JRT-NUMBER-ESCAPED ( -- )
+   s" [1]" JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-ESCAPED? drop JSON:READ-CLOSE ;
+
+: JRT-TEST-ESCAPED ( -- )
+   s" READ-ESCAPED? is false for a string or key with no backslash" T-LABEL
+   s\" \"abc\"" JRT-ESCAPED? TFALSE
+   s\" \"é\"" JRT-ESCAPED? TFALSE
+   s\" {\"k\":1}" JRT-NEXT-ESCAPED? TFALSE
+   s" READ-ESCAPED? is true for a string or key holding an escape" T-LABEL
+   s\" \"a\\nb\"" JRT-ESCAPED? TTRUE
+   s\" \"\\u00e9\"" JRT-ESCAPED? TTRUE
+   s\" \"\\né\"" JRT-ESCAPED? TTRUE
+   s\" \"é\\n\"" JRT-ESCAPED? TTRUE
+   s\" {\"a\\\"b\":1}" JRT-NEXT-ESCAPED? TTRUE
+   s" READ-ESCAPED? answers for each string alone" T-LABEL
+   s\" [\"a\\nb\",\"c\"]" JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-ESCAPED? TTRUE
+   JSON:READ-NEXT drop JSON:READ-ESCAPED? TFALSE
+   JSON:READ-FINISH
+   s\" {\"a\\nb\":\"c\"}" JRT-FIRST JSON:READ-NEXT drop
+   JSON:READ-ESCAPED? TTRUE
+   JSON:READ-NEXT drop JSON:READ-ESCAPED? TFALSE
+   JSON:READ-FINISH
+   s" READ-ESCAPED? rejects a number token" T-LABEL
+   [: JRT-NUMBER-ESCAPED ;] E-JSON-READ-STATE TTHROWSQ
+   E-JSON-READ-STATE
+   s" 1:2: expected a string or a member name, found `1`; write that kind of value here, or read this token with the word for its kind"
+   JRT-SAID ;
+
 : JRT-CORE ( -- )
    JRT-TEST-INTS
    JRT-TEST-U64
@@ -2111,7 +2206,9 @@ create JRT-NAMES 400 allot
    JRT-TEST-REASON-ACCESSORS
    JRT-TEST-REASON-MEMBER
    JRT-TEST-READ-LISTED
-   JRT-TEST-REASON-WHOLE ;
+   JRT-TEST-REASON-WHOLE
+   JRT-TEST-PLACE
+   JRT-TEST-ESCAPED ;
 
 public
 

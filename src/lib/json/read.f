@@ -80,6 +80,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD kinds n
    FIELD more ^u8
    FIELD more-cells n
+   FIELD escaped bool  \ the last string scanned held a backslash
 ;STRUCTURE
 
 private
@@ -569,7 +570,8 @@ private
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
-   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0  CURSOR-MAKE state ! ;
+   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false
+   CURSOR-MAKE state ! ;
 
 public
 
@@ -740,31 +742,34 @@ create UNESC-MAP
 
 \ The offset of the first byte at or after pos that the cursor words must
 \ check - a quote, a control byte, a UTF-8 lead, or the backslash of a \u,
-\ invalid or unfinished escape - or the source length. Printable ASCII and
-\ one-letter escapes need no other check.
-: PLAIN-END ( str n -- n ) {: s:str pos:n :}
+\ invalid or unfinished escape - or the source length, and whether it stepped
+\ over a one-letter escape. Printable ASCII and those escapes need no other
+\ check.
+: PLAIN-END ( str n -- n bool ) {: s:str pos:n :}
+   false
    s STR:LEN pos ?do
       s STR:DATA i + c@ {: c:n :}
       c BACKSLASH = if
-         i 1+ s STR:LEN >= if i unloop exit then
-         s STR:DATA i 1+ + c@ SIMPLE-ESC? 0= if i unloop exit then
-         2
+         i 1+ s STR:LEN >= if i swap unloop exit then
+         s STR:DATA i 1+ + c@ SIMPLE-ESC? 0= if i swap unloop exit then
+         drop true 2
       else
-         c SP < c UTF1-MAX >= or c DQ = or if i unloop exit then
+         c SP < c UTF1-MAX >= or c DQ = or if i swap unloop exit then
          1
       then
    +loop
-   s STR:LEN ;
+   s STR:LEN swap ;
 
-: SKIP-PLAIN ( ^cursor -- ) {: state:^ :}
+: SKIP-PLAIN ( ^cursor -- bool ) {: state:^ :}
    state CURSOR-SRC @ state CURSOR-SRC-LEN @ >str state CURSOR-POS @ PLAIN-END
-   state CURSOR-POS ! ;
+   swap state CURSOR-POS ! ;
 
 : SCAN-STRING ( ^cursor -- n n ) {: state:^ :}
    state ADVANCE
+   false state CURSOR-ESCAPED !
    state CURSOR-POS @ {: at:n :}
    begin
-      state SKIP-PLAIN
+      state SKIP-PLAIN if true state CURSOR-ESCAPED ! then
       state EOF? if E-JSON-READ-STRING throw then
       state PEEK
       dup DQ = if
@@ -773,7 +778,7 @@ create UNESC-MAP
          state ADVANCE exit
       then
       dup BACKSLASH = if
-         drop state SCAN-ESC
+         drop state SCAN-ESC  true state CURSOR-ESCAPED !
       else
          \ A control byte is no UTF-8 lead, so SCAN-UTF8 rejects it.
          state swap SCAN-UTF8
@@ -1237,6 +1242,13 @@ public
    state REQUIRE-STRING
    state v DECODED$ ;
 
+\ Whether the current string or key held a backslash, so decoding it gives
+\ other bytes than READ-SPAN$ borrows.
+: READ-ESCAPED? ( JSON:reader -- JSON:reader bool )
+   READER>STATE {: state:^ :}
+   state REQUIRE-STRING
+   state CURSOR-ESCAPED @ ;
+
 private
 
 : SCALAR? ( n -- bool )
@@ -1521,13 +1533,37 @@ private
 \ A seen vector holds the listed object's depth, then a byte per listed name.
 : SEEN-BYTES ( str -- n ) LISTED drop READ-NAME-COUNT 1 cells + ;
 
+: TEXT-REJECT ( ^cursor str n str str -- )
+   {: state:^ text:str at:n expect:str fix:str :}
+   state text INIT-STATE
+   state at expect fix E-MEMBER REJECT-AT ;
+
 public
+
+\ A token's place in a reader's source, for a rejection decided after the
+\ reader passed it.
+STRUCTURE place OPAQUE
+   FIELD text str
+   FIELD at n
+;STRUCTURE
 
 \ Rejects the current token with E-MEMBER at its place, given the expected
 \ text and the fix. The reader stays as it is; its owner closes or disposes it.
 : READ-REJECT ( JSON:reader str str -- )
    {: expect:str fix:str :}
    READER>STATE expect fix E-MEMBER REJECT-TOKEN ;
+
+\ The place of the current token's first byte.
+: READ-PLACE ( JSON:reader -- JSON:reader place )
+   READER>STATE {: state:^ :}
+   state CURSOR-SRC @ state CURSOR-SRC-LEN @ >str
+   state TOKEN-START PLACE-MAKE ;
+
+\ Throws E-MEMBER at the place, given the expected text and the fix, with
+\ the text of a rejection of the token there.
+: REJECT-PLACE ( place str str -- ) {: p expect:str fix:str :}
+   p PLACE-UNMAKE {: text:str at:n :}
+   [type] cursor [: text at expect fix TEXT-REJECT ;] MEM:WITH-RECORD ;
 
 \ The caller empties seen before the object's first call; a call that finds
 \ it empty sizes it to SEEN-BYTES for the names, all zero.
