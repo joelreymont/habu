@@ -276,8 +276,11 @@ $2C48 constant SOURCE-CELL
 \ The record's first cell is its top frame, the innermost open file's; the next
 \ two are the current root's address and length, 0 at the top level. A
 \ frame's shared cells: the frame of the file it interrupted, 0 for none, the
-\ file's path, its size, -1 until read, and its execution copy, 0 when it runs
-\ the bytes after HEADER-BYTES.
+\ file's path, its size, -1 until read, its execution copy, 0 when it runs the
+\ bytes at FR-BYTES, and FR-BYTES, the bytes' offset from the frame's start.
+\ The path sits at FR-PATH, the root right after it, and the bytes at the first
+\ cell boundary after the root. No offset depends on PATH-CAP: a cross build's
+\ copy of the readers takes the target's PATH-CAP while it reads hb's frames.
 0 constant REC-TOP
 1 cells constant REC-ROOT
 2 cells constant REC-ROOTLEN
@@ -285,9 +288,8 @@ $2C48 constant SOURCE-CELL
 2 cells constant FR-PATHLEN
 4 cells constant FR-SIZE
 6 cells constant FR-EXEC-COPY
-20 cells constant FR-PATH
-FR-PATH PATH-CAP + 1 cells + constant FR-ROOT
-FR-ROOT PATH-CAP + 1 cells + constant HEADER-BYTES
+20 cells constant FR-BYTES
+21 cells constant FR-PATH
 \ READS-CELL: the process's compile-reads record (src/core/compile-reads.f), as
 \ SOURCE-CELL holds its own: a cross-build's copy of that file uses hb's record.
 $2C50 constant READS-CELL

@@ -2148,9 +2148,8 @@ SRCLOC:FR-EXEC-COPY constant FR-EXEC-COPY
 18 cells constant FR-FILE
 \ The file id current when it opened, current again once it closes.
 19 cells constant FR-WAS
+SRCLOC:FR-BYTES constant FR-BYTES
 SRCLOC:FR-PATH constant FR-PATH
-SRCLOC:FR-ROOT constant FR-ROOT
-SRCLOC:HEADER-BYTES constant HEADER-BYTES
 $1000 constant ROOM-MIN
 \ A frame's FR-PREV, FR-EXEC-COPY and FR-EVAL-PTR cells hold addresses; its
 \ other header cells hold counts, flags and stamps, and its bytes follow them.
@@ -2174,10 +2173,16 @@ variable LAST-LOAD-EVAL-OK
    REJECTION:HELP  s" call it from code a load runs" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+: HEADER ( ^u8 -- n ) FR-BYTES + CELL-VIEW @ ;
+
+: FRAME-ROOT$ ( ^u8 -- str ) {: frame:^ :}
+   frame FR-PATH + frame FR-PATHLEN + CELL-VIEW @ +
+   frame FR-ROOTLEN + CELL-VIEW @ >str ;
+
 : FRAME-EXEC-SOURCE ( ^u8 -- ^u8 )
    {: frame:^ :}
    frame FRAME-EXEC-COPY @ dup 0= if
-      drop frame HEADER-BYTES +
+      drop frame dup HEADER +
    then ;
 
 \ The engine's rejections name their place from these four cells and
@@ -2210,7 +2215,7 @@ variable LAST-LOAD-EVAL-OK
 
 : PUBLISH-LOCATION ( -- ) TOP@ PUBLISH-FRAME ;
 
-: MAPPED ( ^u8 -- n ) FR-ROOM + CELL-VIEW @ HEADER-BYTES + ;
+: MAPPED ( ^u8 -- n ) dup FR-ROOM + CELL-VIEW @ swap HEADER + ;
 
 : ROOM ( -- n ) TOP@ FR-ROOM + CELL-VIEW @ ;
 
@@ -2233,7 +2238,9 @@ private
 \ again the reader current here.
 : PUSH ( n -- )
    {: id:n :}
-   HEADER-BYTES ROOM-MIN + {: bytes:n :}
+   CURRENT$ {: root:str :}
+   FR-PATH INCLUDE-PATH-U @ + root STR:LEN + CELL 1- + CELL negate and {: head:n :}
+   head ROOM-MIN + {: bytes:n :}
    bytes map-anon 0= 0= if
       drop bytes s" a source frame" INCLUDE-PATH INCLUDE-PATH-U @ >str
       REJECTION:MAP-PASS-FILE
@@ -2243,6 +2250,7 @@ private
    INCLUDE-PATH-U @ frame FR-PATHLEN + CELL-VIEW !
    ROOM-MIN frame FR-ROOM + CELL-VIEW !
    -1 frame FR-SIZE + CELL-VIEW !
+   head frame FR-BYTES + CELL-VIEW !
    NULL-PTR frame FRAME-EXEC-COPY !
    0 frame FR-EVAL-OK + CELL-VIEW !
    0 frame FR-ROOT-RUNS + CELL-VIEW !
@@ -2255,9 +2263,8 @@ private
    roots frame FR-T-ROOTS + CELL-VIEW !
    params frame FR-T-PARAMS + CELL-VIEW !
    INCLUDE-PATH frame FR-PATH + INCLUDE-PATH-U @ BYTE-COPY
-   CURRENT$ {: root:str :}
    root STR:LEN frame FR-ROOTLEN + CELL-VIEW !
-   root STR:DATA frame FR-ROOT + root STR:LEN BYTE-COPY
+   root STR:DATA frame FR-PATH + INCLUDE-PATH-U @ + root STR:LEN BYTE-COPY
    REQUIRES:CURRENT@ frame FR-WAS + CELL-VIEW !
    frame TOP!
    id REQUIRES:CURRENT!
@@ -2275,7 +2282,7 @@ private
    frame dup MAPPED munmap 0 < copyrc 0 < or if
       s" include: cannot release a source frame" INCLUDE-DIE then ;
 
-: SOURCE ( -- ^u8 ) s" SOURCE-ROOT:SOURCE" CHECK-ACTIVE TOP@ HEADER-BYTES + ;
+: SOURCE ( -- ^u8 ) s" SOURCE-ROOT:SOURCE" CHECK-ACTIVE TOP@ dup HEADER + ;
 
 \ TOP and the published location, the only pointers into a filling frame, move
 \ only once the fresh mapping is made: a rejection leaves the old one published.
@@ -2283,11 +2290,12 @@ private
    {: want:n keep:n :}
    TOP@ {: frame:^ :}
    ROOM 2 * want max {: room:n :}
-   HEADER-BYTES room + map-anon 0= 0= if
-      drop HEADER-BYTES room + s" a source frame" TOP-PATH$ REJECTION:MAP-PASS-FILE
+   frame HEADER {: head:n :}
+   head room + map-anon 0= 0= if
+      drop head room + s" a source frame" TOP-PATH$ REJECTION:MAP-PASS-FILE
    then
    {: fresh:^ :}
-   frame fresh HEADER-BYTES keep + BYTE-COPY
+   frame fresh head keep + BYTE-COPY
    room fresh FR-ROOM + CELL-VIEW !
    frame dup MAPPED munmap 0 < if s" include: cannot release a source frame" INCLUDE-DIE then
    fresh TOP!
@@ -2362,7 +2370,7 @@ public
    s" SOURCE-ROOT:ACTIVE-SOURCE" CHECK-ACTIVE
    TOP@ {: frame:^ :}
    frame FR-PATH + frame FR-PATHLEN + CELL-VIEW @ >str
-   frame FR-ROOT + frame FR-ROOTLEN + CELL-VIEW @ >str
+   frame FRAME-ROOT$
    SOURCE frame FR-SIZE + CELL-VIEW @ >str ;
 
 \ The active file's COMPILE-READS:STAMP as STAMP! took it; 0 0 -1 for bytes
@@ -2672,7 +2680,7 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
 : CALL-UNIT ( -- )
    TOP@ {: frame:^ :}
    frame FR-PATH + frame FR-PATHLEN + CELL-VIEW @ >str
-   frame FR-ROOT + frame FR-ROOTLEN + CELL-VIEW @ >str
+   frame FRAME-ROOT$
    EXEC-SOURCE frame FR-SIZE + CELL-VIEW @ >str
    [: 0 data-base SECTION-CELL + !  RUN-RANGE RESIDUE-CHECK
       TRANSIENT-END ;]

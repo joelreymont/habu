@@ -809,7 +809,7 @@ SRCLOC:SOURCE-CELL RESERVED-PTR-U8-CELL LOADER
    fr SRCLOC:FR-SIZE + cell-view @ {: u:n :}
    u 0 < IF NULL-PTR 0 >str EXIT THEN
    fr SRCLOC:FR-EXEC-COPY FRAME@ {: c:^ :}
-   c NULL-PTR = IF fr SRCLOC:HEADER-BYTES + u >str EXIT THEN
+   c NULL-PTR = IF fr dup SRCLOC:FR-BYTES + cell-view @ + u >str EXIT THEN
    c u >str ;
 \ The name a record gives the file of frame fr.
 : FRAME-FILE$ ( ^u8 -- str ) {: fr:^ :}

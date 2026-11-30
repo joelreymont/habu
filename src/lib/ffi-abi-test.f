@@ -5,6 +5,13 @@ require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/ffi-abi.f
 require test/decl-diag-capture.f
+require src/lib/string.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/process.f
+require src/lib/process-argv.f
+require src/lib/engine-candidate.f
+require src/lib/test/ending.f
 
 package FFI-ABI-TEST
 private
@@ -109,6 +116,48 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    FFI-T-FOREIGN-HELP$ DECL-DIAG:HAS? TTRUE
    DECL-DIAG:OFF ;
 
+\ A build for the other OS reads hb's loader frames with that target's PATH-CAP;
+\ a declaration's rejection still names the program's line.
+4096 constant FFI-T-CAP
+create FFI-T-DIR PATH-CAP allot
+variable FFI-T-DIR-U
+create FFI-T-SRC PATH-CAP allot
+create FFI-T-BIN PATH-CAP allot
+create FFI-T-COUT FFI-T-CAP allot
+create FFI-T-CERR FFI-T-CAP allot
+create FFI-T-NONE 1 allot
+
+: FFI-T-CROSS-SRC$ ( -- str )
+   S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: BAD-CALL getpid ( fd -- n )\n;FUNCTION\n" ;
+
+: FFI-T-OTHER-TARGET$ ( -- str )
+   HB-TARGET-MACOS? if s" linux-aarch64" exit then
+   s" macos-aarch64" ;
+
+: FFI-T-CROSS ( -- )
+   s" a build for the other OS places a declaration's rejection at the program's line" T-LABEL
+   FS:CLEANUP-RESET
+   s" habu-ffi-cross" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA FFI-T-DIR made STR:LEN BYTE-COPY  made STR:LEN FFI-T-DIR-U !
+   FFI-T-DIR FFI-T-DIR-U @ >str {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   FFI-T-SRC dir s" bad.f" FFI-T-SRC FS:JOIN-PATH >str {: src:str :}
+   FFI-T-BIN dir s" bad" FFI-T-BIN FS:JOIN-PATH >str {: bin:str :}
+   src FFI-T-CROSS-SRC$ FS:WRITE-ALL
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   s" --target" PROC-ARGV+  FFI-T-OTHER-TARGET$ PROC-ARGV+
+   src PROC-ARGV+  s" -o" PROC-ARGV+  bin PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$  FFI-T-NONE 0 >str
+   FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  PROCESS:WAIT-FOREVER
+   RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   FFI-T-CERR erru LEN>N >str {: err:str :}
+   src FFI-T-COUT outu LEN>N >str err oc 70 T-ENDING-EXITED=
+   SB-RESET  s"  --> " SB-APPEND  src SB-APPEND  s" :3:29" SB-APPEND
+   err SB$ STR:CONTAINS? TTRUE
+   err s" 3 | FUNCTION: BAD-CALL getpid ( fd -- n )" STR:CONTAINS? TTRUE
+   FS:CLEANUP-RUN ;
+
 \ src/lib/ffi-test.f calls C functions that write the sret x8 and stack-slot
 \ outputs, and names the shapes no C function witnesses.
 
@@ -120,6 +169,7 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    FFI-T-NO-DASHES
    FFI-T-NO-PATH
    FFI-T-FOREIGN
+   FFI-T-CROSS
    T-REPORT ;
 
 FFI-ABI-RUN
