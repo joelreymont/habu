@@ -90,7 +90,7 @@ ENUM core-result
       x86-64-unknown-linux-gnu OF s" linux-x86-64" ENDOF
       wasm32-unknown-unknown OF s" wasm" ENDOF
       aarch64-pc-windows-msvc OF s" " ENDOF
-      x86-64-pc-windows-msvc OF s" " ENDOF
+      x86-64-pc-windows-msvc OF s" windows-x86-64" ENDOF
       wasm64-unknown-unknown OF s" " ENDOF
    ;MATCH ;
 
@@ -334,7 +334,7 @@ public
       wasm32-unknown-unknown OF CTARGET-ABI:HABU-WASM-CELL64-V1 ENDOF
       wasm64-unknown-unknown OF CTARGET-ABI:HABU-WASM-CELL64-V1 ENDOF
       aarch64-pc-windows-msvc OF drop RTARGET-CORE--RESULT:UNSUPPORTED exit ENDOF
-      x86-64-pc-windows-msvc OF drop RTARGET-CORE--RESULT:UNSUPPORTED exit ENDOF
+      x86-64-pc-windows-msvc OF CTARGET-ABI:WINDOWS-X64 ENDOF
    ;MATCH
    p PROFILE-ENDIAN p PROFILE-PTR target FEATURES@ CTARGET:CONTRACT
    RTARGET-CORE--RESULT:SUPPORTED ;

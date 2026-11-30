@@ -41,7 +41,7 @@ constant A64-MASK
 constant X64-MASK
 
 : DSTACK ( -- n )
-   HB-TARGET-LINUX-X86-64? if X64-DSTACK exit then
+   HB-TARGET-X86-64? if X64-DSTACK exit then
    HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or if A64-DSTACK exit then
    s" layout: ENGINE-GPR: unknown target" EXIT-STATUS:INTERNAL die ;
 
@@ -201,7 +201,7 @@ public
 8 constant SLOTS
 \ The longest form: two words and a quad on arm64, a 15-byte instruction and
 \ `jmp rel32` on x86-64.
-: TRAMP ( -- n ) HB-TARGET-LINUX-X86-64? if 20 exit then 16 ;
+: TRAMP ( -- n ) HB-TARGET-X86-64? if 20 exit then 16 ;
 : BYTES ( -- n ) SLOTS TRAMP * ;
 ;package
 $36D0 constant BPTAB-OFF

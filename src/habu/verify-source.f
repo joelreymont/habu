@@ -1076,6 +1076,9 @@ CAST: BINDING-ACTION ( n -- [ str -- n n n ] )
    s s" HB-TARGET-WASM?" STR:=CI IF
       s HB-TARGET-WASM? ENGINE-GUARD EXIT
    THEN
+   s s" HB-TARGET-X86-64?" STR:=CI IF
+      s HB-TARGET-X86-64? ENGINE-GUARD EXIT
+   THEN
    false false ;
 
 : BODY-USE ( str -- ) {: s:str :}
