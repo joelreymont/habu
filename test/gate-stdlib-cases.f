@@ -809,6 +809,10 @@ SUITE tail-pure-fixtures
    tools/image-bytes-test.f
 ;SUITE
 
+SUITE tsv
+   src/lib/tsv-test.f
+;SUITE
+
 SUITE json-value
    src/lib/json-value-test.f
 ;SUITE
