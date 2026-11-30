@@ -29,6 +29,7 @@ require src/arch/x86-64/icode.f
 using X64ASM
 using X64CODE
 
+3 constant PROT-RW                    \ PROT_READ|PROT_WRITE
 $22 constant MAP-ANON-PRIVATE
 $32 constant MAP-ANON-PRIVATE-FIXED
 $21 constant MAP-ANON-SHARED          \ MAP_SHARED | MAP_ANONYMOUS
@@ -147,6 +148,35 @@ $200 constant AT-REMOVEDIR
    wait LBL,
    RDI ZERO-REG,  RSI ZERO-REG,  RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG,
    NR-POLL SYS,  wait JMP, ;
+
+\ rsi bytes in; rax their fresh read-write address, carry on failure.
+: MAP-ANON, ( -- )
+   RDI ZERO-REG,  RDX R64>N >R32 PROT-RW >IMM32 ASM-SINK ENC-MOV32-RI32
+   R10 R64>N >R32 MAP-ANON-PRIVATE >IMM32 ASM-SINK ENC-MOV32-RI32
+   R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
+   NR-MMAP SYS, ;
+
+\ n bytes no access may touch; rax their address, carry on failure.
+: MAP-RESERVE, ( n -- ) {: len:n :}
+   RDI ZERO-REG,
+   RSI R64>N >R32 len >IMM32 ASM-SINK ENC-MOV32-RI32
+   RDX R64>N >R32 0 >IMM32 ASM-SINK ENC-MOV32-RI32
+   R10 R64>N >R32 MAP-ANON-PRIVATE >IMM32 ASM-SINK ENC-MOV32-RI32
+   R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
+   NR-MMAP SYS, ;
+
+\ rdi the address in; the n bytes there become read-write; rax the address,
+\ carry on failure.
+: MAP-COMMIT, ( n -- ) {: len:n :}
+   RSI R64>N >R32 len >IMM32 ASM-SINK ENC-MOV32-RI32
+   RDX R64>N >R32 PROT-RW >IMM32 ASM-SINK ENC-MOV32-RI32
+   R10 R64>N >R32 MAP-ANON-PRIVATE-FIXED >IMM32 ASM-SINK ENC-MOV32-RI32
+   R8 -1 >IMM32 ASM-SINK ENC-MOV-RI32  R9 ZERO-REG,
+   NR-MMAP SYS, ;
+
+\ rdi the address and rsi the length in: releases those bytes; rax 0, carry on
+\ failure.
+: UNMAP, ( -- )  NR-MUNMAP SYS, ;
 
 \ r(n) = this thread's tid. Clobbers rax, rcx and r11.
 : OS-THREAD-HANDLE ( n -- ) {: reg:n :}
