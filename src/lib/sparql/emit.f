@@ -7562,72 +7562,97 @@ STRUCTURE term-list DERIVE addr
       then
    loop plan it BRANCHES-READ? 0= ;
 
-\ Whether records x and y, live in one rows union, may read one row each:
-\ of one description source, one subject slot; of two, two `rows` Fs.
-: OWN-ROWS? ( ^source ^source -- bool )
-   {: x:^ y:^ :}
-   x SOURCE-ORIGIN @ y SOURCE-ORIGIN @ = if
-      x SOURCE-S @ y SOURCE-S @ SAME-SLOT? exit
-   then
-   x SOURCE-ROWS @ y SOURCE-ROWS @ STR:= 0= ;
+\ A column's shape index: ROW-HEADS admits only unique column subjects.
+: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ SLOT-KIND drop ;
 
-\ Whether every live record of the item reads its subject from a unique
-\ column, and each two are OWN-ROWS?.
-: ROWS-APART? ( ^plan ^item -- bool )
+: ROWS< ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   plan x SOURCE@ SOURCE-ROWS @ plan y SOURCE@ SOURCE-ROWS @ STR:< ;
+
+: SUBJECT< ( ^plan n n -- bool )
+   {: plan x:n y:n :} plan x SUBJECT-SHAPE plan y SUBJECT-SHAPE < ;
+
+\ One live record of each description source of the item, sorted by
+\ SUBJECT<, in the work arena; NULL-PTR when they cannot read one row each.
+: ROW-HEADS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
-   it ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT CHOICE-ALIVE @ if
-         plan cs i VEC:AT CHOICE-SOURCE @ SOURCE@ {: x:^ :}
-         x SOURCE-S @ SLOT-UNIQUE? 0= if false unloop exit then
-         i 0 ?do
-            cs i VEC:AT CHOICE-ALIVE @ if
-               x plan cs i VEC:AT CHOICE-SOURCE @ SOURCE@ OWN-ROWS? 0= if
-                  false unloop unloop exit
-               then
-            then
-         loop
-      then
-   loop true ;
+   plan it LIVE-SORTED {: recs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: hs:^ :}
+   hs plan recs RUN-COUNT VEC:RESERVE
+   0 begin dup recs VEC:COUNT < while
+      {: k:n :}
+      plan recs k RUN-STOP {: stop:n :}
+      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ {: first :}
+      stop k ?do
+         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ {: s :}
+         s SLOT-UNIQUE? 0= s first SAME-SLOT? 0= or
+         if NULL-PTR unloop exit then
+      loop
+      recs k VEC:AT @ hs VEC:PUSH ! stop
+   repeat drop
+   hs VEC:COUNT {: n:n :}
+   n 2 < if hs exit then
+   hs 0 VEC:AT n [: plan -rot ROWS< ;] SORT:SORT!
+   n 1 ?do
+      plan hs i 1- VEC:AT @ SOURCE@ SOURCE-ROWS @
+      plan hs i VEC:AT @ SOURCE@ SOURCE-ROWS @ STR:=
+      if NULL-PTR unloop exit then
+   loop
+   hs 0 VEC:AT n [: plan -rot SUBJECT< ;] SORT:SORT! hs ;
 
-\ Whether records x and y, of two rows unions, read their subject from one
-\ row, by one `rows` F and subject slot, or hold no subject in common.
-: ROW-PAIR? ( ^plan ^source ^source -- bool )
-   {: plan x:^ y:^ :}
-   x SOURCE-ROWS @ y SOURCE-ROWS @ STR:=
-   x SOURCE-S @ y SOURCE-S @ SAME-SLOT? and if true exit then
-   plan x SOURCE-S @ SLOT-KIND y SOURCE-S @ SLOT-KIND KINDS-COMPATIBLE? 0= ;
+\ Whether each head of hs (sorted by SUBJECT<) of subject shape s reads x's
+\ `rows` F and subject slot; heads' Fs differ, so the scan ends by the second.
+: ROW-AT? ( ^plan ^VEC:vector<n> n n -- bool )
+   {: plan hs:^ x:n s:n :}
+   plan x SOURCE@ {: r:^ :}
+   hs VEC:COUNT {: n:n :}
+   0 n [: plan hs rot VEC:AT @ SUBJECT-SHAPE s < ;] SORT:PARTITION-POINT
+   begin dup n < while
+      {: k:n :}
+      hs k VEC:AT @ {: h:n :}
+      plan h SUBJECT-SHAPE s <> if true exit then
+      plan h SOURCE@ {: y:^ :}
+      y SOURCE-ROWS @ r SOURCE-ROWS @ STR:=
+      y SOURCE-S @ r SOURCE-S @ SAME-SLOT? and 0= if false exit then
+      k 1+
+   repeat drop true ;
 
-\ Whether the item can fold with another: a rows union, ROWS-APART?, whose
-\ subject is a variable.
-: FOLDABLE? ( ^plan ^item -- bool )
+\ Whether ROW-AT? holds at shape s and each shape s is within; s may be
+\ -1, no shape.
+: ROWS-ABOVE? ( ^plan ^VEC:vector<n> n n -- bool )
+   {: plan hs:^ x:n s:n :}
+   s begin dup 0< 0= while
+      {: t:n :}
+      plan hs x t ROW-AT? 0= if false exit then
+      plan t SHAPE@ SHAPE-PARENT @
+   repeat drop true ;
+
+\ The item's ROW-HEADS when it can fold with another: a rows union whose
+\ subject is a variable; else NULL-PTR.
+: FOLD-HEADS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
-   it ITEM-UNION @ 0= if false exit then
+   it ITEM-UNION @ 0= if NULL-PTR exit then
    plan TREE {: state :}
    state it ITEM-NODE @ 0 PART {: subject:n :}
-   state subject VARIABLE? 0= if false exit then
-   plan it ROWS-UNION? 0= if false exit then
-   plan it ROWS-APART? ;
+   state subject VARIABLE? 0= if NULL-PTR exit then
+   plan it ROWS-UNION? 0= if NULL-PTR exit then
+   plan it ROW-HEADS ;
 
-\ Whether rows unions a and b, of one run and both FOLDABLE?, read one row
-\ of each `rows` F for one subject variable.
-: SAME-ROW? ( ^plan ^item ^item -- bool )
-   {: plan a:^ b:^ :}
+\ Whether rows unions a and b, with heads ha and hb, read one row per F for
+\ one subject: any subject shapes one or within the other have one F and slot.
+: SAME-ROW? ( ^plan ^item ^item ^VEC:vector<n> ^VEC:vector<n> -- bool )
+   {: plan a:^ b:^ ha:^ hb:^ :}
    plan TREE {: state :}
    plan state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
    0= if false exit then
-   a ITEM-CHOICES @ {: ca:^ :} b ITEM-CHOICES @ {: cb:^ :}
-   ca VEC:COUNT 0 ?do
-      ca i VEC:AT CHOICE-ALIVE @ if
-         plan ca i VEC:AT CHOICE-SOURCE @ SOURCE@ {: x:^ :}
-         cb VEC:COUNT 0 ?do
-            cb i VEC:AT CHOICE-ALIVE @ if
-               plan x plan cb i VEC:AT CHOICE-SOURCE @ SOURCE@ ROW-PAIR? 0= if
-                  false unloop unloop exit
-               then
-            then
-         loop
-      then
+   ha VEC:COUNT 0 ?do
+      ha i VEC:AT @ {: x:n :}
+      plan hb x plan x SUBJECT-SHAPE ROWS-ABOVE? 0= if false unloop exit then
+   loop
+   hb VEC:COUNT 0 ?do
+      hb i VEC:AT @ {: y:n :}
+      plan ha y plan plan y SUBJECT-SHAPE SHAPE@ SHAPE-PARENT @ ROWS-ABOVE?
+      0= if false unloop exit then
    loop true ;
 
 \ Links rows union b at the end of the chain a starts.
@@ -7637,15 +7662,18 @@ STRUCTURE term-list DERIVE addr
    b swap ITEM-JOINED ! true b ITEM-FOLDED ! ;
 
 \ The first item from up to at, not folded, that SAME-ROW? holds of with
-\ item at, else NULL-PTR; fs flags each item from from on FOLDABLE?.
-: ROW-TARGET ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n n -- ^item )
-   {: plan items:^ fs:^ from:n at:n :}
-   fs at from - VEC:AT c@ 0= if NULL-PTR exit then
+\ item at, else NULL-PTR; hs holds each item's FOLD-HEADS from from.
+: ROW-TARGET
+   ( ^plan ^VEC:vector<item> ^VEC:vector<^VEC:vector<n>> n n -- ^item )
+   {: plan items:^ hs:^ from:n at:n :}
+   hs at from - VEC:AT @ {: hb:^ :}
+   hb NULL-PTR = if NULL-PTR exit then
    items at VEC:AT {: b:^ :}
    at from ?do
       items i VEC:AT {: a:^ :}
-      fs i from - VEC:AT c@ 0<> a ITEM-FOLDED @ 0= and if
-         plan a b SAME-ROW? if a unloop exit then
+      hs i from - VEC:AT @ {: ha:^ :}
+      ha NULL-PTR <> a ITEM-FOLDED @ 0= and if
+         plan a b ha hb SAME-ROW? if a unloop exit then
       then
    loop NULL-PTR ;
 
@@ -7670,12 +7698,10 @@ STRUCTURE term-list DERIVE addr
    {: plan items:^ from:n to:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan WORK-AL to from - [type] u8 VEC:NEW {: fs:^ :}
+   plan WORK-AL to from - [type] ^VEC:vector<n> VEC:NEW {: hs:^ :}
+   to from ?do plan items i VEC:AT FOLD-HEADS hs i from - VEC:AT ! loop
    to from ?do
-      plan items i VEC:AT FOLDABLE? if 1 else 0 then fs i from - VEC:AT c!
-   loop
-   to from ?do
-      plan items fs from i ROW-TARGET {: a:^ :}
+      plan items hs from i ROW-TARGET {: a:^ :}
       a NULL-PTR <> if a items i VEC:AT JOIN-ROW then
    loop
    work mark ARENA:CUT

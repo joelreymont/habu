@@ -1308,10 +1308,10 @@ package SPARQL
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
 
-\ rdf:type of node, fact and other and urn:label of node and fact, each by
-\ its rows F, subjects unique; node, fact and other are disjoint parts of id.
+\ rdf:type of node, fact and other, urn:label of node and fact, each by its rows
+\ F, subjects unique; node, fact, other within id; other's subject two below it.
 : ROW-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"from\": \"k.other\", \"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"other\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"mid\": {\"within\": \"other\"}, \"leaf\": {\"within\": \"mid\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"from\": \"k.other\", \"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"leaf\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
 
 \ The statement of the query on ROW-JOIN-STORE with each `from` replaced
 \ by `to`.
@@ -1321,8 +1321,8 @@ package SPARQL
    ROW-JOIN-STORE from to store PAIR-REPLACE
    q store VEC:BYTES al PAIR-SQL ;
 
-\ Two rows unions on one subject fold into one branch per F, its ok testing
-\ both, none for a record only one holds; not for a loose subject or F twice.
+\ Two rows unions on one subject fold to a branch per F; a loose subject, an F
+\ twice or a subject shape within another of another F keeps them apart.
 : TEST-ROW-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?k . ?s <urn:label> ?l }"
@@ -1350,7 +1350,25 @@ package SPARQL
    s\" , {\"from\": \"k.alias\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\"}}]}"
    al ROW-JOIN-SQL {: twice:str :}
    twice s"  UNION ALL " STR:COUNT-SUB 3 T=
-   twice s" k.node_rows AS u" STR:COUNT-SUB 3 T= ;
+   twice s" k.node_rows AS u" STR:COUNT-SUB 3 T=
+   s" a label subject within a type's of another F keeps two unions" T-LABEL
+   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   s\" \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   al ROW-JOIN-SQL {: label:str :}
+   label s" k.node_rows AS u" STR:COUNT-SUB 2 T=
+   label s" k.fact_rows AS u" STR:COUNT-SUB 2 T=
+   s" a type subject within a label's of another F keeps two unions" T-LABEL
+   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
+   s\" \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
+   al ROW-JOIN-SQL {: kind:str :}
+   kind s" k.node_rows AS u" STR:COUNT-SUB 2 T=
+   kind s" k.fact_rows AS u" STR:COUNT-SUB 2 T=
+   s" a type subject two shapes below a label's of another F keeps two unions"
+   T-LABEL
+   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   s\" \"other\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   al ROW-JOIN-SQL {: deep:str :}
+   deep s" k.node_rows AS u" STR:COUNT-SUB 2 T= ;
 
 \ A nested group that is its parent's only pattern adds its items and
 \ FILTERs to the parent's, unless the parent is an OPTIONAL's group.
