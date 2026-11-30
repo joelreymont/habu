@@ -14,5 +14,5 @@ Acceptance: each app built with `--target windows-x86-64` passes its own
 tests on Windows.
 
 Depends: habu-find-windows-env-f6d585c2, habu-give-windows-programs-79eb2fc1,
-habu-give-windows-programs-5101b498.
+habu-give-windows-programs-5101b498, habu-give-windows-programs-c3c234e7.
 Windows ARM64 follows x64.
