@@ -3649,37 +3649,107 @@ STRUCTURE fixes DERIVE addr
          c BINDING-SHAPE @ +PRESENTED
    loop u ;
 
-: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> -- )
-   {: plan out:^ r:^ cols:^ :}
+\ The NULL chain of presented columns cs, a rel of out's texts: piece k
+\ is column k as a branch binding none of it writes it, `, NULL AS vK`.
+: NULL-CHAIN ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
+   {: plan out:^ cs:^ :}
+   out REL-TEXTS @ NEW-REL {: ch:^ :}
+   cs VEC:COUNT 0 ?do
+      i 0<> if ch s" ," +SQL then
+      cs i VEC:AT {: c:^ :}
+      ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL
+      ch s"  AS " +SQL ch c BINDING-VAR @ +NAME ch NULL-PTR END-OPEN
+   loop ch ;
+
+\ Appends `, x AS vK`, presented column k, with no comma before column 0.
+: +COLUMN-AT ( ^plan ^rel ^VEC:vector<binding> n -- )
+   {: plan out:^ cs:^ k:n :}
+   k 0<> if out s" ," +SQL then
+   cs k VEC:AT {: c:^ :} plan out c c BINDING-SHAPE @ +COLUMN ;
+
+: NTH-PIECE ( ^rel n -- ^piece )
+   {: r:^ k:n :} r REL-FIRST @ k 0 ?do r swap NEXT-PIECE loop ;
+
+\ The bytes of the rel's pieces k up to j.
+: RUN-BYTES ( ^rel n n -- n )
+   {: r:^ k:n j:n :}
+   0 r k NTH-PIECE j k - 0 ?do
+      {: m:n p:^ :} m p PIECE-TEXT @ STR:LEN + r p NEXT-PIECE
+   loop drop ;
+
+\ The first of the columns cs from k on that bindings bs bind, else
+\ their count.
+: RUN-END ( ^VEC:vector<binding> ^VEC:vector<binding> n -- n )
+   {: bs:^ cs:^ k:n :}
+   cs VEC:COUNT k ?do
+      bs cs i VEC:AT BINDING-VAR @ FIND-VAR -1 > if i unloop exit then
+   loop cs VEC:COUNT ;
+
+\ Appends presented columns k up to j, which the branch binds none of: a
+\ view of the NULL chain's pieces for them when their text is longer than
+\ the view's rel and piece, else each as it is.
+: +RUN ( ^plan ^rel ^VEC:vector<binding> ^rel n n -- )
+   {: plan out:^ cs:^ ch:^ k:n j:n :}
+   ch k j RUN-BYTES [type] rel width>n [type] piece width>n + > if
+      out ch ch k NTH-PIECE ch j 1- NTH-PIECE 0 +SPAN exit
+   then
+   j k ?do plan out cs i +COLUMN-AT loop ;
+
+\ Appends the columns of u, branch b presented, from k on, and answers
+\ the NULL chain: ch, else made on the first column b binds none of.
+: +PRESENTED-LIST ( ^plan ^rel ^relation ^relation n ^rel -- ^rel )
+   {: plan out:^ b:^ u:^ from:n ch:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   u RELATION-BINDINGS @ {: cs:^ :}
+   ch from begin dup cs VEC:COUNT < while
+      {: c:^ k:n :}
+      bs cs k RUN-END {: j:n :}
+      j k = if plan out cs k +COLUMN-AT c k 1+
+      else
+         c NULL-PTR = if plan out cs NULL-CHAIN else c then {: nc:^ :}
+         plan out cs nc k j +RUN nc j
+      then
+   repeat drop ;
+
+\ Appends `SELECT <cols> FROM ... WHERE ...`, branch r as the union of
+\ columns cols presents it, and answers the NULL chain as +PRESENTED-LIST does.
+: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> ^rel -- ^rel )
+   {: plan out:^ r:^ cols:^ ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan out plan r cols PRESENTED +SELECT
-   work mark ARENA:CUT ;
+   plan r cols PRESENTED {: u:^ :}
+   out s" SELECT" +SQL
+   plan out r u 0 ch +PRESENTED-LIST {: nc:^ :}
+   plan out u +FROM-WHERE
+   work mark ARENA:CUT nc ;
 
 \ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns
-\ under alias, then arm a's as the union of columns cols presents them.
-: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> -- )
-   {: plan out:^ a:^ alias:str cols:^ :}
+\ under alias, then arm a's as the union of columns cols presents them;
+\ answers the NULL chain as +PRESENTED-LIST does.
+: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> ^rel -- ^rel )
+   {: plan out:^ a:^ alias:str cols:^ ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan a cols PRESENTED {: u:^ :}
    u RELATION-BINDINGS @ {: bs:^ :}
    out s" SELECT " +SQL out alias +SQL out s" .*" +SQL
-   bs VEC:COUNT 0 ?do
+   bs VEC:COUNT 0<> if
       out s" ," +SQL
-      bs i VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
-   loop
+      bs 0 VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
+   then
+   plan out a u 1 ch +PRESENTED-LIST {: nc:^ :}
    plan out u +FROM-WHERE
-   work mark ARENA:CUT ;
+   work mark ARENA:CUT nc ;
 
 \ Appends the branches as the union of columns cols presents them.
 : +UNION-ALL ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
       -- )
    {: plan out:^ branches:^ cols:^ :}
-   branches VEC:COUNT 0 ?do
+   NULL-PTR branches VEC:COUNT 0 ?do
+      {: ch:^ :}
       i 0<> if out s"  UNION ALL " +TEXT then
-      plan out branches i VEC:AT cols +BRANCH
-   loop ;
+      plan out branches i VEC:AT cols ch +BRANCH
+   loop drop ;
 
 \ Appends the branches as one UNION ALL derived table of columns cols.
 : +UNION-TEXT ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
@@ -5915,17 +5985,17 @@ STRUCTURE fixes DERIVE addr
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT
-   first lead LEN 0 ?do
+   NULL-PTR first lead LEN 0 ?do
       lead i VEC:AT @ i = if
-         {: g:n :}
+         {: ch:^ g:n :}
          g first <> if out s"  UNION ALL " +TEXT then
          plan g ALIAS-AT {: c:str :}
          work ARENA:MARK {: mark:n :}
          plan bs lead i name c shared cols ARM {: a:^ :}
-         plan out a c cols +ARM
-         work mark ARENA:CUT g 1+
+         plan out a c cols ch +ARM {: nc:^ :}
+         work mark ARENA:CUT nc g 1+
       then
-   loop drop out s" )" +TEXT out ;
+   loop drop drop out s" )" +TEXT out ;
 
 \ The substitution's binding of the end when it binds it always, else
 \ NULL-PTR.

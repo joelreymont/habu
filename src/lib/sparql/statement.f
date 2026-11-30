@@ -300,13 +300,19 @@ STRUCTURE ctes DERIVE addr
    {: ts:^ t:str :}
    ts NEW-REL {: r:^ :} r t +TEXT r ;
 
-\ Appends the child's text so far: linked as a view of its pieces when it
-\ LASTS?, since a piece changes only in its next, else copied in.
+\ Appends, linked, a view of the child's pieces first through last,
+\ carrying n copies; the child LASTS?. A piece changes only in its next.
+: +SPAN ( ^rel ^rel ^piece ^piece n -- )
+   {: r:^ c:^ p:^ q:^ k:n :}
+   c REL-TEXTS @ NEW-REL {: v:^ :}
+   p v REL-FIRST ! q v REL-LAST ! k v REL-COPIES ! r v END-OPEN ;
+
+\ Appends the child's text so far: a +SPAN of all its pieces when it
+\ LASTS?, else copied in.
 : +VIEW ( ^rel ^rel -- )
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
-   c NULL-PTR END-OPEN c REL-TEXTS @ NEW-REL {: v:^ :}
-   c REL-FIRST @ v REL-FIRST ! c REL-LAST @ v REL-LAST !
-   c REL-COPIES @ v REL-COPIES ! r v END-OPEN ;
+   c NULL-PTR END-OPEN
+   r c c REL-FIRST @ c REL-LAST @ c REL-COPIES @ +SPAN ;
 
 ;package
