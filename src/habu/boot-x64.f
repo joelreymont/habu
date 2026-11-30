@@ -171,12 +171,13 @@ private
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;
 
-\ This process's definition occurrence allocation (layout.f DEF-OCC): a fresh
-\ mapping whatever DATA the image carried, whose pointer DATA-INIT's caller
-\ could not have restored. The records already counted, [0,NDICT), take the
-\ first numbers in order, as ARM64's EM-DEF-OCC LINIT issues them: slot i+1
-\ holds i+1, and the first cell, the last number issued, holds NDICT. Without
-\ them a linked record has no selectable occurrence.
+\ An engine's definition occurrence allocation (layout.f DEF-OCC), which no
+\ stripped program reads: a fresh mapping whatever DATA the image carried,
+\ whose pointer DATA-INIT's caller could not have restored. The records already
+\ counted, [0,NDICT), take the first numbers in order, as ARM64's EM-DEF-OCC
+\ LINIT issues them: slot i+1 holds i+1, and the first cell, the last number
+\ issued, holds NDICT. Without them a linked record has no selectable
+\ occurrence.
 : OCC-INIT, ( -- )
    X64CODE:LBL X64CODE:LBL {: issue:label issued:label :}
    RDI ZERO-REG,
@@ -924,9 +925,9 @@ variable HEX-AT
    RBASE-REG TEXT-BASE,
    STACK-ABI:BOOT-BYTES DSTACK-REG STACK-BAD @ >LABEL MAP-STACK, ;
 
-: SETTLE, ( label label label -- ) {: crash:label rest:label stub:label :}
+: SETTLE, ( label label label bool -- ) {: crash:label rest:label stub:label engine:bool :}
    SIGNAL-STACK,                 \ once DATA-INIT, has read argc and argv off rsp
-   OCC-INIT,
+   engine if OCC-INIT, then
    stub PUBLISH-STUB,
    FRAME-STACKS,
    crash rest INSTALL-CRASH, ;
@@ -941,9 +942,11 @@ variable HEX-AT
    STACK-BAD @ >LABEL X64CODE:LBL,
    s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
-   OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM,
-   s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   engine if
+      OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM,
+      s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   then
    DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM,
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
    EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
@@ -981,7 +984,7 @@ variable LEXITHOOK
    true DATA-INIT,  ALIAS-DELTA,
    floor PUBLISH-FLOOR,
    RAX code-end MOVABS,  RAX CODE-END-CELL CELL!
-   crash rest stub SETTLE,
+   crash rest stub true SETTLE,
    booted JMP,
    kernel 0= if
       \ No kernel follows to throw from: FAULT-THROW, has written the record, so

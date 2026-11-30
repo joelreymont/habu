@@ -876,8 +876,8 @@ $2CE8 constant DATA-FLOOR-CELL
 \ an offset from RBASE-CELL's address; 0 in a stripped program.
 $2CF0 constant PRIM-TABLE-CELL
 \ DEF-OCC:PTR-CELL holds this process's dictionary occurrence allocation, not an
-\ image address: last-issued, then DICT-CAP u64 slots. Every boot maps a fresh
-\ one and stores it here.
+\ image address: last-issued, then DICT-CAP u64 slots. Every engine boot maps a
+\ fresh one and stores it here; a stripped program has none.
 package DEF-OCC
 public
 $2D08 constant PTR-CELL

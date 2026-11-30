@@ -68,7 +68,7 @@ public
    engine if records records-end COPY-RECORDS, then
    RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
    false DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
-   crash rest stub SETTLE,
+   crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
    go JMP,
    crash rest stub engine STUBS,
