@@ -151,22 +151,18 @@ STRUCTURE source DERIVE addr
 \ store's sources.
 STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
 
-\ terms lists the records whose `p` is a term, by the term's text and then
-\ record order, so one term's records are a run in record order; a uri's
-\ text holds only its value, so equal texts are one IRI. columns lists the
-\ records whose `p` is a column, graphs the first record of each named
-\ graph, both in record order. named is a MAP map from each named graph's
-\ text to its first record.
 STRUCTURE store DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
    FIELD keys ^VEC:vector<key-set>
    FIELD sources ^VEC:vector<source>
    FIELD origins ^VEC:vector<origin>  \ at each record's origin
+   \ Records whose `p` is a term, by its text, a uri's being its value
+   \ alone, then record order: one IRI's records are a run.
    FIELD terms ^VEC:vector<n>
-   FIELD columns ^VEC:vector<n>
-   FIELD graphs ^VEC:vector<n>
-   FIELD named ^n
+   FIELD columns ^VEC:vector<n>  \ records whose `p` is a column, in order
+   FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
+   FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD writer ^JSON:writer  \ Writes each term text, reset for the next.
 ;STRUCTURE
 

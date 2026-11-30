@@ -108,9 +108,8 @@ CAST: >REGION ( ^u8 -- ^region )
       FILLING rg REGION-STATE !
    then rg bytes BUMP-FILL ;
 
-\ Whether the block at p, old bytes, is the newest allocation in the block
-\ being filled and it holds new bytes from p, all cell multiples; never
-\ while LENT.
+\ Whether the block at p, old bytes, is the newest in the block being
+\ filled, with room for new bytes from p, cell multiples; never while LENT.
 : GROWS-IN-PLACE? ( ^region ^u8 n n -- bool )
    {: rg:^ p:^ old:n new:n :}
    rg REGION-STATE @ LENT = if false exit then

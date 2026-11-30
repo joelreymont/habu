@@ -602,10 +602,8 @@ STRUCTURE plan DERIVE addr
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
-   \ The bindings LOOKUP merged where both sides may be unbound and both
-   \ operands' rels STAYS?, one per variable and pair of operands, the
-   \ statement's: an entry lasts while the frame open when it was made
-   \ does, whose close drops it, since a cut rel's address may be reused.
+   \ COALESCED-PAIR's merged bindings; a frame's close drops those made in
+   \ it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
    \ The statement's text; while BRANCHES builds a run's branches, the run
    \ region's transient texts.
@@ -613,8 +611,8 @@ STRUCTURE plan DERIVE addr
    \ The texts COLUMN-OF makes its rels in: the statement's, or the
    \ innermost frame's framed texts.
    FIELD leaves ^texts
-   \ AL's: the syntax's arena's; while BRANCHES or EXISTS+ runs in a region,
-   \ the region's.
+   \ AL's: the syntax's arena's; while BRANCHES, GROUP-FRAME or EXISTS+ runs
+   \ in a region, the region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ texts outside every region
    \ Blocks a region used, for later regions.
@@ -1507,8 +1505,7 @@ defer EXISTS-SQL ( ^plan n -- )
    plan s o COALESCED s ;
 
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
-\ where both operands' rels STAYS?, while the frame open when it was made
-\ is.
+\ where both operands' rels STAYS?.
 : COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
    {: plan b:^ o:^ :}
    b BINDING-SQL @ STAYS? o BINDING-SQL @ STAYS? and 0= if
@@ -1543,8 +1540,7 @@ defer EXISTS-SQL ( ^plan n -- )
    plan b o COALESCED-PAIR ;
 
 \ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
-\ first layer binding it joins its bindings into the under's answer, with no
-\ copy: a merged binding is kept in `merges` where both operands last.
+\ first layer binding it joins its bindings into the under's answer.
 : LOOKUP ( ^plan ^layer n -- ^binding )
    {: plan scope:^ var:n :}
    scope begin dup NULL-PTR <> while
@@ -3702,9 +3698,8 @@ STRUCTURE fixes DERIVE addr
       bs cs i VEC:AT BINDING-VAR @ FIND-VAR -1 > if i unloop exit then
    loop cs VEC:COUNT ;
 
-\ Appends presented columns k up to j, which the branch binds none of: a
-\ view of the NULL chain's pieces for them when their text is longer than
-\ the view's rel and piece, else each as it is.
+\ Appends presented columns k up to j, none of which the branch binds: a
+\ view of their NULL chain pieces if longer than its rel and piece.
 : +RUN ( ^plan ^rel ^VEC:vector<binding> ^rel n n -- )
    {: plan out:^ cs:^ ch:^ k:n j:n :}
    ch k j RUN-BYTES [type] rel width>n [type] piece width>n + > if
@@ -3728,9 +3723,8 @@ STRUCTURE fixes DERIVE addr
       then
    repeat drop ;
 
-\ Appends `SELECT <cols> FROM ... WHERE ...`, branch r as the union of
-\ columns cols presents it, and x, when not empty, as a last column rn;
-\ answers the NULL chain as +PRESENTED-LIST does.
+\ Appends `SELECT <cols> FROM ... WHERE ...` of branch r as cols presents
+\ it, x if not empty as a last column rn; answers the NULL chain.
 : +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str ^rel -- ^rel )
    {: plan out:^ r:^ cols:^ x:str ch:^ :}
    plan WORK-ARENA {: work:^ :}
@@ -3745,9 +3739,8 @@ STRUCTURE fixes DERIVE addr
    plan out u +FROM-WHERE
    work mark ARENA:CUT nc ;
 
-\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns
-\ under alias, then arm a's as the union of columns cols presents them;
-\ answers the NULL chain as +PRESENTED-LIST does.
+\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns,
+\ then arm a's as cols presents them; answers the NULL chain.
 : +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> ^rel -- ^rel )
    {: plan out:^ a:^ alias:str cols:^ ch:^ :}
    plan WORK-ARENA {: work:^ :}
@@ -4579,9 +4572,8 @@ STRUCTURE fixes DERIVE addr
       then
    loop copy ;
 
-\ A nested group as a derived table, its columns and whether it is
-\ empty, compiled in a frame that ends once its columns are copied out
-\ into AL and the leaves, through the work arena.
+\ A nested group as a derived table, its columns and whether it is empty,
+\ in a frame ended once the columns are copied out via the work arena.
 : GROUP-FRAME ( ^plan n ^VEC:vector<item>
       -- ^rel ^VEC:vector<binding> bool )
    {: plan group:n given:^ :}
@@ -6906,9 +6898,8 @@ STRUCTURE term-list DERIVE addr
    plan triple plan l TERM-LIST-REC @ RECORD r SOURCE-BRANCH
    out s" EXISTS (SELECT 1" +TEXT plan out r +FROM-WHERE out s" )" +TEXT ;
 
-\ r becomes the list's branch of the node CTE, binding var to each term
-\ while a row passes the tests: `FROM (VALUES (t1),...) AS c(k) WHERE
-\ EXISTS (...)`, var `c.k::jsonb`, the cast written once.
+\ r becomes the list's node CTE branch `FROM (VALUES (t1),...) AS c(k)
+\ WHERE EXISTS (...)`, var bound to `c.k::jsonb`, the cast written once.
 : LIST-BRANCH ( ^plan ^term-list n n n ^relation -- )
    {: plan l:^ down:n up:n var:n r:^ :}
    l TERM-LIST-TERMS @ {: ts:^ :}
@@ -6924,9 +6915,8 @@ STRUCTURE term-list DERIVE addr
    bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
    from where bs r INIT-RELATION ;
 
-\ Every subject and object in the active graph: a UNION ALL of one branch
-\ per read NODE-READ? keeps and one per term list, binding only a fresh
-\ variable, and that variable.
+\ The active graph's nodes: a UNION ALL of a branch per read NODE-READ?
+\ keeps and per term list, binding only a fresh variable, and it.
 : NODE-BRANCHES ( ^plan ^walk -- ^VEC:vector<relation> n )
    {: plan w:^ :}
    plan w NODE-TRIPLES {: down:n up:n var:n :}
@@ -7009,9 +6999,8 @@ STRUCTURE term-list DERIVE addr
    loop
    out s" ) AND " +SQL plan l down up out +ROW-EXISTS out s" )" +SQL ;
 
-\ The condition that `x.k` of the walk's kind is a node of the active
-\ graph: one EXISTS per read NODE-READ? keeps and one test per term list,
-\ `false` when there are none.
+\ That `x.k` of the walk's kind is an active-graph node: an EXISTS per
+\ read NODE-READ? keeps and a test per term list, else `false`.
 : NEW-NODE-TEST ( ^plan ^walk -- ^rel )
    {: plan w:^ :}
    w WALK-KIND @ {: kind:n :}
@@ -7728,9 +7717,8 @@ ENUM fold-on unlinked end ;ENUM
    outer plan PLAN-COLLECTED !
    plan POP-LEVEL r filters ;
 
-\ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
-\ substitution, its records in a region that ends once out links its
-\ text, which it writes in the statement's texts.
+\ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
+\ substitution, written in the statement's texts; its records in a region.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
