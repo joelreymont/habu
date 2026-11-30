@@ -27,7 +27,8 @@
 \ `{"type": t, "values": {c: a}}`, t a SQL array type, c a constant's
 \ text: an IRI, or the lexical form of a plain xsd:string literal (written
 \ `"x"` or `"x"^^xsd:string`), and a, a string, the SQL array literal of
-\ c's keys; a language-tagged or otherwise typed literal is never listed.
+\ c's keys; a language-tagged or otherwise typed literal is never listed. A
+\ key set keeps only the members whose constant the query names.
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
@@ -377,14 +378,27 @@ STRUCTURE term-members DERIVE addr
    v s" type" JSON:FIND arena OPTIONAL$ row SHAPE-TYPE !
    v s" day" JSON:FIND arena OPTIONAL$ row SHAPE-DAY ! ;
 
-\ Adds a constant's name and its keys, a string, to the set.
-: ADD-MEMBER ( JSON:value JSON:value ^key-set ^ARENA:arena -- )
-   {: name v set:^ arena :}
+\ Whether the quotation keeps the member's name, which leaves nothing in
+\ the arena.
+: MEMBER-KEPT? ( JSON:value [ str -- bool ] ^ARENA:arena -- bool )
+   {: name named arena :}
+   arena ARENA:MARK {: mark:n :}
+   name arena DECODED$ named execute
+   arena mark ARENA:CUT ;
+
+\ Checks a member's keys, a string, and adds the member to the set where
+\ the quotation keeps its name; another member leaves nothing in the arena.
+: ADD-MEMBER ( JSON:value JSON:value ^key-set [ str -- bool ] ^ARENA:arena -- )
+   {: name v set:^ named arena :}
    v REQUIRE-STRING
+   arena ARENA:MARK {: mark:n :}
+   name arena DECODED$ {: text:str :}
+   v arena TERM-STRING$ {: keys:str :}
+   text named execute 0= if arena mark ARENA:CUT exit then
    set KEY-SET-MEMBERS @ {: members:^ :}
    set KEY-SET-PLACES arena MAP:ROOM
-   members VEC:COUNT set KEY-SET-PLACES @ name arena DECODED$ MAP:SET
-   v arena TERM-STRING$ members VEC:PUSH MEMBER-KEYS ! ;
+   members VEC:COUNT set KEY-SET-PLACES @ text MAP:SET
+   keys members VEC:PUSH MEMBER-KEYS ! ;
 
 \ The SQL array literal of the named constant's keys, an empty one for a
 \ constant the set does not list.
@@ -395,8 +409,8 @@ STRUCTURE term-members DERIVE addr
      some OF {: k:n :} set KEY-SET-MEMBERS @ k VEC:AT MEMBER-KEYS @ ENDOF
    ;MATCH ;
 
-: ADD-KEY-SET ( JSON:value JSON:value ^store ^ARENA:arena -- )
-   {: name v store:^ arena :}
+: ADD-KEY-SET ( JSON:value JSON:value ^store [ str -- bool ] ^ARENA:arena -- )
+   {: name v store:^ named arena :}
    v s" a key set" s" give the key set as an object with `type` and `values`"
    REQUIRE-OBJECT
    store STORE-KEYS @ VEC:PUSH {: row:^ :}
@@ -405,21 +419,22 @@ STRUCTURE term-members DERIVE addr
    v s" values" JSON:GET {: values :}
    values s" an object of constants and their keys"
    s" map each IRI or string to the SQL array literal of its keys" REQUIRE-OBJECT
-   values OBJECT-SIZE {: count:n :}
+   0 values [: drop named arena MEMBER-KEPT? if 1+ then ;] JSON:EACH-MEMBER
+   {: count:n :}
    arena ARENA:ALLOCATOR 0 [type] member VEC:NEW {: members:^ :}
    members count VEC:RESERVE  members row KEY-SET-MEMBERS !
    row KEY-SET-PLACES count arena MAP-FOR
-   values [: row arena ADD-MEMBER ;] JSON:EACH-MEMBER ;
+   values [: row named arena ADD-MEMBER ;] JSON:EACH-MEMBER ;
 
-: READ-KEYS ( JSON:value ^store ^ARENA:arena -- )
-   {: v store:^ arena :}
+: READ-KEYS ( JSON:value ^store [ str -- bool ] ^ARENA:arena -- )
+   {: v store:^ named arena :}
    v s" keys" JSON:FIND MATCH option
      none OF ENDOF
      some OF {: keys :}
         keys s" an object of key sets"
         s" name each key set in `keys`" REQUIRE-OBJECT
         store STORE-KEYS @ keys OBJECT-SIZE VEC:RESERVE
-        keys [: store arena ADD-KEY-SET ;] JSON:EACH-MEMBER
+        keys [: store named arena ADD-KEY-SET ;] JSON:EACH-MEMBER
      ENDOF
    ;MATCH ;
 
@@ -1040,8 +1055,10 @@ STRUCTURE term-members DERIVE addr
 \ The records a `sources` array makes; another value is rejected at its place.
 : RECORD-COUNT ( JSON:value -- n ) 0 swap [: +RECORDS ;] JSON:EACH ;
 
-\ Reads the description text, which must outlive the store.
-: READ-STORE ( str ^ARENA:arena -- ^store ) {: text:str arena :}
+\ Reads the description text, which must outlive the store; each key set
+\ keeps only the members whose name the quotation keeps.
+: READ-STORE ( str [ str -- bool ] ^ARENA:arena -- ^store )
+   {: text:str named arena :}
    text JSON:PARSE {: v :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al [type] store ALLOC:NEW {: store:^ :}
@@ -1056,7 +1073,7 @@ STRUCTURE term-members DERIVE addr
    shapes [: store arena ADD-SHAPE ;] JSON:EACH-MEMBER
    shapes [: store LINK-PART ;] JSON:EACH-MEMBER
    shapes [: store RESOLVE-PART ;] JSON:EACH-MEMBER
-   v store arena READ-KEYS
+   v store named arena READ-KEYS
    v s" sources" JSON:GET {: sources :}
    store STORE-ORIGINS @ sources ARRAY-LENGTH VEC:RESERVE
    store STORE-SOURCES @ sources RECORD-COUNT VEC:RESERVE

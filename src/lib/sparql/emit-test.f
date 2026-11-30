@@ -1,8 +1,9 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, the 400 also each with `rows` of its own, and on one of 400
-\ sources whose objects are constants.
+\ a column, the 400 also each with `rows` of its own, on one of 400
+\ sources whose objects are constants, and on one whose keyed predicate's
+\ key set has 30,000 members.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -325,6 +326,36 @@ package SPARQL
       s" ?s ?p" q VEC:APPEND  n q VEC:APPEND
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
+
+\ One source whose predicate is keyed in a set of k members, urn:c:<i>
+\ with keys {<i>}.
+: HEAVY-KEY-SET ( ^VEC:vector<u8> n -- str ) {: d:^ k:n :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"c\": "
+   d VEC:APPEND
+   s\" {\"type\": \"bigint[]\", \"values\": {" d VEC:APPEND
+   k 0 ?do
+      i 0<> if s" , " d VEC:APPEND then
+      i FMT:INT$ {: n:str :}
+      s\" \"urn:c:" d VEC:APPEND  n d VEC:APPEND
+      s\" \": \"{" d VEC:APPEND  n d VEC:APPEND  s\" }\"" d VEC:APPEND
+   loop
+   s\" }}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
+   d VEC:APPEND
+   s\" \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", "
+   d VEC:APPEND
+   s\" \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"c\"}}, "
+   d VEC:APPEND
+   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" d VEC:APPEND
+   d VEC:BYTES ;
+
+\ The predicate one of urn:c:0 up to urn:c:<k>, matched through its keys.
+: HEAVY-KEYED-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{?s ?p ?o FILTER(?p IN(<urn:c:0>" q VEC:APPEND
+   k 0 ?do
+      s" ,<urn:c:" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND
+   loop  s" ))}" q VEC:APPEND ;
 
 \ A seed's subject in k triples of any predicate, each with an OPTIONAL.
 : HEAVY-SEEDED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -913,7 +944,9 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
-   HEAVY-SHAPE ;
+   HEAVY-SHAPE
+   al 0 [type] u8 VEC:NEW 30000 HEAVY-KEY-SET {: keyed:str :}
+   s" 30000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )

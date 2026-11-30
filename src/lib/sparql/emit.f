@@ -1672,6 +1672,23 @@ defer EXISTS-SQL ( ^plan n -- )
    state node TEXT$ state node NODE-DATATYPE$
    s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
 
+\ The query's IRI or literal node of kind n, the text and datatype node n
+\ with no head or language tag, 0 for none.
+: INTERNED-TERM ( ^syntax n str n -- n )
+   {: state kind:n text:str datatype:n :}
+   state kind s" " text datatype s" " TERM-HASH {: hash:n :}
+   state SYNTAX-INTERNS hash
+   [: state kind s" " text datatype s" " SAME-TERM? ;] INTERNED ;
+
+\ Whether the query has a constant KEY-NAME names with the text.
+: KEY-NAMED? ( str ^syntax -- bool )
+   {: text:str state :}
+   state N-IRI text 0 INTERNED-TERM 0<> if true exit then
+   state N-IRI s" http://www.w3.org/2001/XMLSchema#string" 0 INTERNED-TERM
+   {: string:n :}
+   string 0= if false exit then
+   state N-LITERAL text string INTERNED-TERM 0<> ;
+
 \ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )
    {: plan node:n k:^ :}
@@ -9361,6 +9378,6 @@ INSTALL-EMIT
 : COMPILE-IN ( str str ^VEC:vector<u8> [ str -- ] ^ARENA:arena -- )
    {: query:str store:str sql:^ params arena:^ :}
    query arena PARSE {: state:^ :}
-   state store arena READ-STORE sql params EMIT ;
+   state store [: state KEY-NAMED? ;] arena READ-STORE sql params EMIT ;
 
 ;package
