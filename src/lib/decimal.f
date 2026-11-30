@@ -1,19 +1,42 @@
-\ decimal.f - exact signed i64 conversion of decimal text (package DECIMAL),
-\ with no float or allocation. EXACT takes single interior underscores, an
-\ optional point with a digit on one side (`1.`, `.5`) and an optional signed
-\ exponent (`1e1_0`), answering SOME only for an integer value in i64 range.
-\ INTEGER takes any interior underscores (`1__2`), no point or exponent.
-\ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
+\ decimal.f - exact decimal numbers (package DECIMAL). EXACT and INTEGER
+\ convert decimal text to i64 with no float or allocation: EXACT takes single
+\ interior underscores, an optional point with a digit on one side (`1.`, `.5`)
+\ and an optional signed exponent (`1e1_0`), answering SOME only for an integer
+\ value in i64 range; INTEGER takes any interior underscores (`1__2`), no point
+\ or exponent. A number holds a value of any size exactly: a sign, a scale (the
+\ decimals after the point) and an unscaled integer in limbs of 18 decimal
+\ digits (base 10^18, the largest power of ten a signed cell holds), least
+\ significant first, with no high zero limb; zero has no limbs and no sign. ADD
+\ and SAME? follow PostgreSQL numeric's add_var, add_abs, sub_abs and cmp_abs.
+\ ADD shifts the first number's limbs up to the larger scale in place and reads
+\ the second shifted; SAME? reads the one of smaller scale shifted. SET takes
+\ PostgreSQL numeric's limits.
+\ STORAGE CLASS. CALLER-OWNED: the caller's allocator holds each number and its
+\ limbs; the module keeps no state.
 
 require src/lib/adt/option.f
 require src/lib/string.f
 require src/lib/error.f
+require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/fmt.f
+require src/lib/reason.f
 
 package DECIMAL
 public
 -9460 constant E-FIRST
 -9469 constant E-LAST
 -9460 s" a negative length, or a null address with a nonzero length" ERROR:CODE E-SOURCE
+-9461 s" a text that is not a decimal number within PostgreSQL numeric's limits"
+   ERROR:CODE E-TEXT
+
+STRUCTURE number OPAQUE DERIVE addr
+   FIELD allocator ^ALLOC:allocator
+   FIELD negative bool
+   FIELD scale n
+   FIELD limbs ^VEC:vector<n>
+;STRUCTURE
+
 private
 
 48 constant ZERO
@@ -181,5 +204,318 @@ public
 
 : INTEGER ( str -- option<i64> )
    true CONVERT ;
+
+private
+
+1000000000000000000 constant BASE
+18 constant LIMB-DIGITS
+131072 constant MOST-WHOLE
+16383 constant MOST-DECIMALS
+
+\ Passes either limit by more than the text's length, so every exponent at or
+\ past it gets the same answer.
+: EXP-MOST ( str -- n )
+   STR:LEN MOST-WHOLE + 1+ ;
+
+: POW10 ( n -- n )
+   1 swap 0 ?do 10 * loop ;
+
+: NEG? ( ^number -- bool ) NUMBER-NEGATIVE @ ;
+
+: LIMBS ( ^number -- ^VEC:vector<n> ) NUMBER-LIMBS @ ;
+
+: LIMB ( ^VEC:vector<n> n -- n )
+   {: v:^ i:n :}
+   i 0 <  i v VEC:COUNT >=  or if 0 exit then
+   v i VEC:AT @ ;
+
+: TOP ( ^VEC:vector<n> -- n ) dup VEC:COUNT 1- LIMB ;
+
+: TRIM ( ^VEC:vector<n> -- )
+   {: v:^ :}
+   begin v VEC:COUNT 0 >  v TOP 0=  and while
+      v v VEC:COUNT 1- VEC:RESIZE
+   repeat ;
+
+\ A shift up by n digits: q whole limbs, then r more digits as 10^(18-r)
+\ and 10^r.
+: SHIFT ( n -- n n n )
+   {: d:n :}
+   d LIMB-DIGITS /
+   LIMB-DIGITS d LIMB-DIGITS mod - POW10
+   d LIMB-DIGITS mod POW10 ;
+
+: SHIFT-TO ( ^number n -- n n n )
+   swap NUMBER-SCALE @ - SHIFT ;
+
+\ Limb i of the integer shifted as SHIFT says; each part stays below 10^18.
+: SHIFTED ( ^VEC:vector<n> n n n n -- n )
+   {: v:^ q:n p:n m:n i:n :}
+   v i q - LIMB p mod m *
+   v i q - 1- LIMB p /  + ;
+
+\ The shifted limb count: count+q, or one more when the top limb's high
+\ digits move into a new limb.
+: EXTENT ( ^VEC:vector<n> n n n -- n )
+   {: v:^ q:n p:n m:n :}
+   v VEC:COUNT 0= if 0 exit then
+   v VEC:COUNT q + {: k:n :}
+   v q p m k SHIFTED 0= if k else k 1+ then ;
+
+\ 1, 0 or -1 as |a| is above, equal to or below |b| shifted.
+: CMP-ABS ( ^VEC:vector<n> ^VEC:vector<n> n n n -- n )
+   {: a:^ b:^ q:n p:n m:n :}
+   a VEC:COUNT  b q p m EXTENT {: ka:n kb:n :}
+   ka kb <> if ka kb > if 1 else -1 then exit then
+   ka 0= if 0 exit then
+   0 ka 1- do
+      a i LIMB  b q p m i SHIFTED {: x:n y:n :}
+      x y <> if x y > if 1 else -1 then unloop exit then
+   -1 +loop 0 ;
+
+\ |a| becomes |a| + |b shifted|; b may be a only at a zero shift.
+: ADD-ABS ( ^VEC:vector<n> ^VEC:vector<n> n n n -- )
+   {: a:^ b:^ q:n p:n m:n :}
+   a VEC:COUNT  b q p m EXTENT  max 1+ {: k:n :}
+   a k VEC:ENSURE
+   0 k 0 ?do
+      a i LIMB +  b q p m i SHIFTED +
+      dup BASE >= if BASE - 1 else 0 then
+      swap a i VEC:AT !
+   loop drop
+   a TRIM ;
+
+\ |a| becomes |a| - |b shifted|, or |b shifted| - |a| when the flag is true;
+\ the minuend is the larger.
+: SUB-ABS ( ^VEC:vector<n> ^VEC:vector<n> n n n bool -- )
+   {: a:^ b:^ q:n p:n m:n flip:bool :}
+   a VEC:COUNT  b q p m EXTENT  max {: k:n :}
+   a k VEC:ENSURE
+   0 k 0 ?do
+      a i LIMB  b q p m i SHIFTED  flip if swap then
+      - swap -
+      dup 0 < if BASE + 1 else 0 then
+      swap a i VEC:AT !
+   loop drop
+   a TRIM ;
+
+\ The scale grows to n; limbs move from the top down, so each reads limbs not
+\ yet overwritten.
+: RESCALE ( ^number n -- )
+   {: x:^ s:n :}
+   s x NUMBER-SCALE @ = if exit then
+   x LIMBS  x s SHIFT-TO {: v:^ q:n p:n m:n :}
+   v q p m EXTENT {: k:n :}
+   k 0= if s x NUMBER-SCALE ! exit then
+   v k VEC:ENSURE
+   0 k 1- do v q p m i SHIFTED  v i VEC:AT ! -1 +loop
+   s x NUMBER-SCALE ! ;
+
+\ Digit n of the unscaled integer, from the least significant.
+: DIGIT ( ^VEC:vector<n> n -- n )
+   {: v:^ d:n :}
+   v d LIMB-DIGITS / LIMB  d LIMB-DIGITS mod POW10 /  10 mod ;
+
+: DIGIT-COUNT ( ^VEC:vector<n> -- n )
+   {: v:^ :}
+   v VEC:COUNT 0= if 0 exit then
+   v VEC:COUNT 1- LIMB-DIGITS *  v TOP
+   begin dup 0<> while 10 /  swap 1+ swap repeat drop ;
+
+: PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+
+\ Appends digits n-1 down to the second n.
+: DIGITS+ ( ^VEC:vector<n> n n ^VEC:vector<u8> -- )
+   {: v:^ hi:n lo:n out:^ :}
+   hi lo <= if exit then
+   lo hi 1- do v i DIGIT ZERO +  out PUT -1 +loop ;
+
+: QUOTED ( str -- )
+   {: s:str :}
+   s STR:DATA  s STR:LEN REASON:QUOTE-MOST min >str
+   s STR:LEN REASON:QUOTE-MOST >  REASON:QUOTE ;
+
+\ Opens E-TEXT's reason at byte n: the place, the text and `expected `.
+: OPENED ( str n -- )
+   {: s:str at:n :}
+   REASON:OPEN  1 at 1+ REASON:AT
+   s QUOTED  s" : " REASON:APPEND
+   REASON:EXPECTED ;
+
+\ Rejects the text at byte n, which is not what the string says.
+: SYNTAX ( str n str -- )
+   {: s:str at:n want:str :}
+   s at OPENED  want REASON:APPEND  REASON:FOUND
+   at s STR:LEN >= if s" the end" REASON:APPEND else
+      s STR:DATA at + 1 >str false REASON:QUOTE
+   then
+   REASON:FIX
+   s" write an optional sign, digits with an optional `.` and an optional exponent, such as `-12.5e-3`"
+   REASON:APPEND
+   E-TEXT REASON:STOP ;
+
+\ Rejects the text for needing got of the unit, past most; past it by an
+\ unknown count when the flag is true. The last string is the fix's verb.
+: LIMIT ( str n str n bool str -- )
+   {: s:str most:n unit:str got:n capped:bool verb:str :}
+   s 0 OPENED
+   s" at most " REASON:APPEND  most FMT:INT$ REASON:APPEND
+   unit REASON:APPEND
+   REASON:FOUND
+   capped if s" more than " REASON:APPEND  most else got then FMT:INT$ REASON:APPEND
+   REASON:FIX  verb REASON:APPEND  s"  at most " REASON:APPEND
+   most FMT:INT$ REASON:APPEND  unit REASON:APPEND
+   E-TEXT REASON:STOP ;
+
+\ The end of the digit run from n.
+: RUN ( str n -- n )
+   {: s:str at:n :}
+   at begin s over AT DIGIT? while 1+ repeat ;
+
+\ The mantissa's start after the sign, its whole digits' end, and its
+\ decimals' start and end.
+: MANTISSA ( str -- n n n n )
+   {: s:str :}
+   s 0 AT dup MINUS = swap PLUS = or if 1 else 0 then {: start:n :}
+   s start RUN {: whole:n :}
+   s whole AT DOT = if whole 1+ else whole then {: from:n :}
+   s from RUN {: to:n :}
+   whole start -  to from -  + 0= if s start s" a digit" SYNTAX then
+   start whole from to ;
+
+\ Digits n to n as a number, at most EXP-MOST.
+: EXP-VALUE ( str n n -- n )
+   {: s:str from:n to:n :}
+   s EXP-MOST {: most:n :}
+   0 to from ?do 10 *  s i AT ZERO - +  most min loop ;
+
+\ The text's end and the exponent, 0 when no marker is at n.
+: EXPONENT-OF ( str n -- n n )
+   {: s:str at:n :}
+   s at AT dup EXP-LOWER = swap EXP-UPPER = or 0= if at 0 exit then
+   s at 1+ AT {: sign:n :}
+   sign dup MINUS = swap PLUS = or if at 2 + else at 1+ then {: from:n :}
+   s from RUN {: to:n :}
+   to from = if s from s" a digit of the exponent" SYNTAX then
+   to  s from to EXP-VALUE  sign MINUS = if negate then ;
+
+: ENDING ( n n n n -- str )
+   {: whole:n from:n to:n end:n :}
+   end to > if s" a digit or the end" exit then
+   from whole > if s" a digit, an exponent or the end" exit then
+   s" a digit, `.`, an exponent or the end" ;
+
+\ The mantissa's bounds as MANTISSA answers them, and the exponent.
+: SHAPE ( str -- n n n n n )
+   {: s:str :}
+   s SOURCE
+   s MANTISSA {: start:n whole:n from:n to:n :}
+   s to EXPONENT-OF {: end:n e:n :}
+   end s STR:LEN <> if s end  whole from to end ENDING  SYNTAX then
+   start whole from to e ;
+
+\ Zeros before the mantissa's first nonzero digit, the point skipped.
+: LEADING ( str n n -- n )
+   {: s:str start:n to:n :}
+   0 to start ?do
+      s i AT {: ch:n :}
+      ch DIGIT?  ch ZERO <>  and if unloop exit then
+      ch ZERO = if 1+ then
+   loop ;
+
+\ The scale and the zeros the exponent appends, from the decimals and the
+\ exponent.
+: SCALING ( n n -- n n )
+   - dup 0 max  swap negate 0 max ;
+
+\ The flag: the exponent reached EXP-MOST.
+: CHECK-LIMITS ( str n n n bool -- )
+   {: s:str sig:n pad:n scale:n capped:bool :}
+   sig 0= if 0 else sig pad + scale - 0 max then {: whole:n :}
+   whole MOST-WHOLE > if
+      s MOST-WHOLE s"  integer digits" whole capped s" write" LIMIT
+   then
+   scale MOST-DECIMALS > if
+      s MOST-DECIMALS s"  decimals" scale capped s" round to" LIMIT
+   then ;
+
+\ Adds the mantissa's digits from n to n into the zeroed limbs, its last digit
+\ at position pad; a digit at position len or above is a leading zero, skipped.
+: FILL ( ^VEC:vector<n> str n n n n -- )
+   {: v:^ s:str start:n to:n pad:n len:n :}
+   pad  pad LIMB-DIGITS mod POW10
+   start to 1- do
+      s i AT {: ch:n :}
+      ch DIGIT? if
+         {: at:n mult:n :}
+         at len < if ch ZERO - mult *  v at LIMB-DIGITS / VEC:AT +! then
+         at 1+  mult 10 * dup BASE = if drop 1 then
+      then
+   -1 +loop 2drop ;
+
+\ n zeroed limbs; a rejected request leaves the limbs as they were.
+: CLEAR ( ^VEC:vector<n> n -- )
+   {: v:^ k:n :}
+   v k VEC:RESIZE
+   k 0 ?do 0 v i VEC:AT ! loop ;
+
+public
+
+: NEW ( ^ALLOC:allocator -- ^number )
+   {: al:^ :}
+   al [type] number ALLOC:NEW {: x :}
+   [: al 0 [type] n VEC:NEW x NUMBER-LIMBS ! ;] catch {: code:n :}
+   code 0<> if al x ALLOC:DELETE code throw then
+   al x NUMBER-ALLOCATOR !
+   x ;
+
+: DELETE ( ^number -- )
+   {: x:^ :}
+   x LIMBS VEC:DELETE
+   x NUMBER-ALLOCATOR @ x ALLOC:DELETE ;
+
+\ A rejected text leaves the number as it was.
+: SET ( str ^number -- )
+   {: s:str x:^ :}
+   s SHAPE {: start:n whole:n from:n to:n e:n :}
+   whole start -  to from -  +  s start to LEADING - {: sig:n :}
+   to from - e SCALING {: scale:n pad:n :}
+   s sig pad scale  e abs s EXP-MOST >=  CHECK-LIMITS
+   sig 0= if 0 else sig pad + then {: len:n :}
+   x LIMBS  len LIMB-DIGITS 1- +  LIMB-DIGITS /  CLEAR
+   x LIMBS s start to pad len FILL
+   scale x NUMBER-SCALE !
+   s 0 AT MINUS =  sig 0<>  and  x NUMBER-NEGATIVE ! ;
+
+: ADD ( ^number ^number -- )
+   {: x:^ y:^ :}
+   x NUMBER-SCALE @  y NUMBER-SCALE @  max {: s:n :}
+   x LIMBS  x s SHIFT-TO EXTENT  y LIMBS  y s SHIFT-TO EXTENT  max 1+ {: k:n :}
+   x LIMBS k VEC:RESERVE
+   x s RESCALE
+   x LIMBS  y LIMBS  y s SHIFT-TO
+   {: a:^ b:^ q:n p:n m:n :}
+   x NEG? bool>n  y NEG? bool>n  = if a b q p m ADD-ABS exit then
+   a b q p m CMP-ABS {: c:n :}
+   c 0= if a 0 VEC:RESIZE  false x NUMBER-NEGATIVE ! exit then
+   a b q p m  c 0 <  SUB-ABS
+   c 0 < if y NEG? x NUMBER-NEGATIVE ! then ;
+
+: SAME? ( ^number ^number -- bool )
+   {: x:^ y:^ :}
+   x NEG? bool>n  y NEG? bool>n  <> if false exit then
+   x NUMBER-SCALE @  y NUMBER-SCALE @  >= if x y else y x then {: a:^ b:^ :}
+   a LIMBS  b LIMBS  b a NUMBER-SCALE @ SHIFT-TO  CMP-ABS 0= ;
+
+\ Never an exponent; SET of the text gives back the value and the scale.
+: TEXT+ ( ^number ^VEC:vector<u8> -- )
+   {: x:^ out:^ :}
+   x LIMBS  x NUMBER-SCALE @ {: v:^ s:n :}
+   x NEG? if MINUS out PUT then
+   v DIGIT-COUNT {: k:n :}
+   k s > if v k s out DIGITS+ else ZERO out PUT then
+   s 0= if exit then
+   DOT out PUT
+   v s 0 out DIGITS+ ;
 
 ;package
