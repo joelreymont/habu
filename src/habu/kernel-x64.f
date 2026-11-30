@@ -719,6 +719,22 @@ private
 : PEEK, ( r64 n -- ) {: r:r64 depth:n :}
    r DSP depth 1+ CELL * negate MEM-OFF ASM-SINK ENC-MOV-RM ;
 
+\ Fresh anonymous storage: ( bytes -- ptr ior ), a null pointer and -1 for a
+\ length that is not positive or a mapping that fails.
+: MAP-ANON-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   RSI POP,
+   RSI RSI ASM-SINK ENC-TEST-RR  C-LE failed JCC,
+   MAP-ANON,  C-B failed JCC,
+   RCX ZERO-REG,  done JMP,
+   failed X64CODE:LBL,
+   RAX ZERO-REG,  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,
+   0 G-PUSH  1 G-PUSH ;
+
+\ ( addr len -- 0|-1 ).
+: MUNMAP-ROW ( -- )  RSI POP, RDI POP,  UNMAP, SYS-PUSH ;
+
 \ RAX receives the named import's address from this run's GOT; it enters as the
 \ text address RBASE-CELL holds. The image's header names the read-write
 \ tail's address.

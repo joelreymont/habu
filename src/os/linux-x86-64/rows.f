@@ -49,19 +49,6 @@ using X64RT
    RSI RDI ASM-SINK ENC-MOV-RR  RDI AT-FDCWD,
    NR-OPEN FS-SYS-PUSH, ;
 
-\ Fresh anonymous storage: ( bytes -- ptr ior ), a null pointer and -1 for a
-\ length that is not positive or a mapping that fails.
-: MAP-ANON-ROW ( -- )
-   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
-   RSI POP,
-   RSI RSI ASM-SINK ENC-TEST-RR  C-LE failed JCC,
-   MAP-ANON,  C-B failed JCC,
-   RCX ZERO-REG,  done JMP,
-   failed X64CODE:LBL,
-   RAX ZERO-REG,  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
-   done X64CODE:LBL,
-   0 G-PUSH  1 G-PUSH ;
-
 \ ( addr len prot flags fd off -- addr|-1 ).
 : MMAP-ROW ( -- )
    R9 POP,  R8 POP,  R10 POP,  RDX POP,  RSI POP,  RDI POP,
@@ -644,7 +631,7 @@ public
    s" ioctl" [: RDX POP, RSI POP, RDI POP,  NR-IOCTL SYS-PUSH, ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" mmap" [: MMAP-ROW ;] PRIM
-   s" munmap" [: RSI POP, RDI POP,  NR-MUNMAP SYS-PUSH, ;] PRIM
+   s" munmap" [: MUNMAP-ROW ;] PRIM
    s" open-rd" [: RDI POP,  RDI R64>N OS-OPEN-RD  FS-SYS-PUSH ;] PRIM
    s" access" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-ACCESS FS-SYS-PUSH, ;] PRIM
    s" unlink" [: RSI POP, RDI AT-FDCWD, RDX ZERO-REG,  NR-UNLINK FS-SYS-PUSH, ;] PRIM

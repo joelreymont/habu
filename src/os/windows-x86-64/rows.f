@@ -24,7 +24,9 @@ public
 \ The Windows seam answers only the rows a minimal program reaches; a reached
 \ call to any other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
-   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM ;
+   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
+   s" map-anon" [: MAP-ANON-ROW ;] PRIM
+   s" munmap" [: MUNMAP-ROW ;] PRIM ;
 : FFI, ( -- ) ;
 : TASK, ( -- ) ;
 : PROFILER, ( -- ) ;
