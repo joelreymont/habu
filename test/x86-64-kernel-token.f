@@ -4,6 +4,7 @@
 \ calls it with an existing user stack and source; the call must return with
 \ that stack intact. The emitted ELFs remain in TMPDIR as hb-x64-kernel-token,
 \ -tok-imm and -create.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/os/linux/layout.f
 require src/arch/x86-64/rt.f

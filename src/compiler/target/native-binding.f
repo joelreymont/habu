@@ -15,6 +15,8 @@ private
       unsupported OF s" " ENDOF
    ;MATCH ;
 
+public
+
 \ The target came from a caller at run time, so the rejection has no source token.
 : UNSUPPORTED ( resolved-target -- )
    {: target:resolved-target :}
@@ -25,8 +27,6 @@ private
    false [: SUPPORTED-LABEL SAY-ITEM ;] EACH-PROFILE drop
    REJECTION:HELP  s" build for one of the supported targets" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-public
 
 : NATIVE-BINDING ( resolved-target -- CBIND:binding )
    {: target:resolved-target :}

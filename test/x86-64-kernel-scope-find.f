@@ -1,5 +1,6 @@
 \ Real x86-64 kernel images exercise bare-scope-find with and without the name
 \ index. The emitted ELFs remain in TMPDIR for replay on the x86-64 peer.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/os/linux/layout.f
 require src/habu/kernel-x64.f

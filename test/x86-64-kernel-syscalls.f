@@ -1,6 +1,7 @@
 \ x86-64-kernel-syscalls.f - the syscall rows of src/habu/kernel-x64.f in the
 \ booted harness, cross-built for an x86-64 peer. The file rows work relative to
 \ the working directory, a writable one, and remove what they create.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/lib/vector.f
 require src/arch/x86-64/rt.f

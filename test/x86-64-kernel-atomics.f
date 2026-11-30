@@ -3,6 +3,7 @@
 \ x86-64 peer.
 require src/core/exit-status.f
 require src/habu/code-span.f
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/arch/x86-64/rt.f
 require src/habu/kernel-x64.f

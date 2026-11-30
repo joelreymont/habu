@@ -13,11 +13,11 @@ require src/lib/error.f
 require src/lib/fmath.f                       \ FMATH:E-DOMAIN, borrowed for a malformed expected string
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+\ Own suite: the seam's sys.f redefines host syscall words.
+require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/rt.f
 require src/lib/vector.f
 
-\ Own suite: the seam's sys.f redefines host syscall words.
-s" src/os/linux-x86-64/sys.f" required
 s" src/os/linux-x86-64/proc-watch.f" required
 s" src/os/linux-x86-64/proc-control.f" required
 

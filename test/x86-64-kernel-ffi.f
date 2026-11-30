@@ -1,6 +1,7 @@
 \ x86-64-kernel-ffi.f - the FFI rows of src/habu/kernel-x64.f FFI, in the booted
 \ harness, cross-built for an x86-64 peer: one case per image. No libc symbol
 \ takes nine integer arguments, so a stub stands in.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/lib/vector.f
 require src/arch/x86-64/rt.f

@@ -62,7 +62,7 @@ variable DEC-CELL
    RAX PUSH,  RCX PUSH,  RDX PUSH,  RSI PUSH,  RDI PUSH,
    RDI STDERR IMM32,  RSI FRAME-REG MOV,
    RDX CUR-REG MOV,  RDX FRAME-REG ASM-SINK ENC-SUB-RR
-   NR-WRITE SYS,
+   OS-WRITE,
    CUR-REG FRAME-REG MOV,
    RDI POP,  RSI POP,  RDX POP,  RCX POP,  RAX POP, ;
 
@@ -211,7 +211,7 @@ variable DIE-CELL
    RAX FRAME-REG FAULT-FRAME MEM-OFF LOAD,  HEX,
    $A PUT-CHAR,
    FLUSH,
-   RDI R10 MOV,  NR-EXIT-GROUP SYS, ;
+   RDI R10 MOV,  OS-EXIT, ;
 
 : BAD-DIE-TEXT ( str -- )
    {: t:str :}
@@ -301,7 +301,7 @@ public
    {: h:str status:n :}
    h FAULT-RECORD:FAULT-STOP
    PIECE,  FLUSH,
-   RDI status IMM32,  NR-EXIT-GROUP SYS, ;
+   RDI status IMM32,  OS-EXIT, ;
 
 \ Ends the record with its help, none for an empty text, and returns, rsp as
 \ FAULT-OPEN, found it.

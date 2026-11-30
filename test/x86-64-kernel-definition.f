@@ -4,6 +4,7 @@
 \ so a row that writes outside its window faults (the crash handler dumps and
 \ dies by SIGSEGV); CLOSED, checks each window after a row writes a record.
 require src/core/exit-status.f
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/arch/x86-64/rt.f
 require src/habu/kernel-x64.f
