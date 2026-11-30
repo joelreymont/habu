@@ -818,8 +818,8 @@ SUITE x86-64-emit
    test/x86-64-emit.f
 ;SUITE
 
-\ The x86-64 boot skeleton, src/habu/boot-x64.f, and its guard-page twin, for the
-\ peer to run.
+\ The x86-64 boot skeleton, START, in src/arch/x86-64/boot.f, and its
+\ guard-page twin, for the peer to run.
 SUITE x86-64-skel-image
    test/x86-64-skel-image.f
 ;SUITE
@@ -869,8 +869,8 @@ SUITE x86-64-kernel-pure
    test/x86-64-kernel-pure.f
 ;SUITE
 
-\ The signal stub src/habu/boot-x64.f START, publishes, installed and raised in
-\ the booted harness.
+\ The signal stub src/arch/x86-64/boot.f START, publishes, installed and raised
+\ in the booted harness.
 SUITE x86-64-boot-signal
    test/x86-64-boot-signal.f
 ;SUITE
@@ -883,7 +883,7 @@ SUITE x86-64-kernel-callback
    test/x86-64-kernel-callback.f
 ;SUITE
 
-\ The crash handler the x86-64 boot installs, src/habu/boot-x64.f, in the
+\ The crash handler the x86-64 boot installs, src/os/linux-x86-64/boot.f, in the
 \ booted harness: each image's child faults with fd 2 on a pipe, and its parent
 \ checks the dump or the guard page's line and the exit status.
 SUITE x86-64-kernel-crash

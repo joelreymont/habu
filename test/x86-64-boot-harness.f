@@ -5,7 +5,7 @@
 \ The seam root loads the x86-64 seam globally, so it comes before the peer
 \ harness, which would otherwise load it into its own private wordlist.
 require src/os/linux-x86-64/kernel.f
-require src/habu/boot-x64.f
+require src/arch/x86-64/boot.f
 require src/arch/x86-64/rt.f
 require src/habu/kernel-x64.f
 require src/lib/vector.f
@@ -83,8 +83,8 @@ public
    want CELL * EXPECT, ;
 
 \ The boot leaves rsp below argc, one cell under the argument vector it
-\ published, by the signal band boot-x64.f SIGNAL-STACK, carves off the machine
-\ stack for the life of the thread.
+\ published, by the signal band src/os/linux-x86-64/boot.f SIGNAL-STACK,
+\ carves off the machine stack for the life of the thread.
 : EXPECT-BALANCED, ( -- )
    RAX DATA-REG ARGV-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RSP ASM-SINK ENC-SUB-RR

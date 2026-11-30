@@ -129,7 +129,7 @@ held an invalid signature. Write to a fresh path when in doubt.
 
 A fault the crash handler does not name prints the `habu-crash regs` dump on
 fd 2 and then ends by its own signal, delivered again at the faulting pc
-(`src/habu/crash.f` C-CRASH-RERAISE, `src/habu/boot-x64.f` DUMP,): the parent
+(`src/habu/crash.f` C-CRASH-RERAISE, `src/os/linux-x86-64/boot.f` DUMP,): the parent
 sees the signal (a shell shows 128 + n, 139 for SIGSEGV), and a core or a
 debugger shows the faulting pc, sp and caller frames, not the handler's. A core
 is written only when RLIMIT_CORE allows it: `ulimit -c unlimited` before the

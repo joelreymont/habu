@@ -1,8 +1,17 @@
-\ Startup for the current linker's DATA runs and record image.
+\ Startup for the current linker's DATA runs and record image, and START,, the
+\ test harnesses' boot. Each emits `_start` up to its first run-time state and
+\ falls through into whatever the stream emits next. It is straight-line code
+\ that never calls or pushes, and whatever moves rsp before DATA-INIT, gives it
+\ back: the seam's ARGS, reads the process's initial stack.
 require src/core/exit-status.f
 require src/habu/layout.f
+require src/habu/boot-cells.f
+require src/habu/wl.f
+require src/habu/stack-abi.f
+require src/habu/address-cells.f
 require src/os/linux/layout.f
 require src/habu/boot-x64.f
+require src/os/linux-x86-64/boot.f
 require src/habu/crash-x64.f
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/icode.f
@@ -13,63 +22,86 @@ private
 using X64ASM
 using X64CODE
 
-\ Store each cell run [off][n][n cells] in [r8, rsi) at DATA-VA + off, rdi the
-\ target and rcx the cells left.
-: STORE-RUNS, ( -- )
-   LBL LBL LBL {: more:label each:label done:label :}
-   more LBL,
-   R8 RSI ASM-SINK ENC-CMP-RR C-AE done JCC,
-   RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
-   RCX R8 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
-   RDI RAX ASM-SINK ENC-ADD-RR
-   R8 16 >IMM8 ASM-SINK ENC-ADD-RI8
-   each LBL,
-   RCX RCX ASM-SINK ENC-TEST-RR C-E more JCC,
-   RAX R8 MEM-AT ASM-SINK ENC-MOV-RM
-   RAX RDI MEM-AT ASM-SINK ENC-MOV-MR
-   R8 8 >IMM8 ASM-SINK ENC-ADD-RI8
-   RDI 8 >IMM8 ASM-SINK ENC-ADD-RI8
-   RCX ASM-SINK ENC-DEC
-   each JMP,
-   done LBL, ;
+\ The twin of EM-DATA-INIT: publish the text base, then rbp becomes DATA; then
+\ the global and package wid cells, the data stack's extent, the argument
+\ vector and the heap floor with the DP that starts at it.
+: DATA-INIT, ( bool -- ) {: heap:bool :}
+   RBASE-REG RAX RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RBASE-REG RAX ASM-SINK ENC-MOV-RR
+   \ Every entry passes here.
+   TEXT-SIZE,
+   \ A saved image carries DATA, but no process owns its old mutex or index.
+   RAX ZERO-REG,
+   RAX ADDRESS-CELLS:LOCK-CELL CELL!
+   RAX ADDRESS-CELLS:INDEX-CELL CELL!
+   \ The lookups' wids, 0 and WL:NAMESPACE at every boot.
+   RAX BOOT:GLOBAL-WL-CELL CELL!
+   RAX WL:NAMESPACE IMM,  RAX BOOT:NAMESPACE-WL-CELL CELL!
+   DSTACK-REG STACK-ABI:BASE-CELL CELL!
+   RAX STACK-ABI:BOOT-BYTES IMM,  RAX STACK-ABI:CAP-CELL CELL!
+   ARGS,
+   heap if
+      RAX DATA-START IMM,  RAX BOOT:HEAP-START-CELL CELL!
+      RAX RBASE-REG DATA-START MEM-OFF ASM-SINK ENC-LEA  RAX DP-CELL CELL!
+   then
+   \ Every process starts with no definition open, whatever DATA carried.
+   RAX ZERO-REG,
+   RAX NCOMP-DISPATCH:COMP-LATCH-CELL CELL! ;
 
-\ The table [first, last) ends in the record [from][to] that names the cell
-\ runs as offsets from CARRIER-VA, which are stored first, since a move takes
-\ their pages away. Then each page run [off][bytes] in [r9, last - 16) moves
-\ from the carrier, rdi at its bytes, to DATA-VA + off; the syscall keeps rdi,
-\ rsi and r9. A failed move dies.
-: MOVE-RUNS, ( label label -- )
-   {: first:label last:label :}
-   LBL LBL LBL {: more:label bad:label done:label :}
-   R9 last MOVABS,
-   R8 R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
-   RSI R9 -8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:CARRIER-VA VA>N IMM,
-   R8 RAX ASM-SINK ENC-ADD-RR
-   RSI RAX ASM-SINK ENC-ADD-RR
-   STORE-RUNS,
-   RDI LINUX-LAYOUT:CARRIER-VA VA>N IMM,
-   R9 first MOVABS,
-   more LBL,
-   RAX last MOVABS,
-   RAX 16 >IMM8 ASM-SINK ENC-SUB-RI8
-   R9 RAX ASM-SINK ENC-CMP-RR C-AE done JCC,
-   R8 R9 MEM-AT ASM-SINK ENC-MOV-RM
-   RSI R9 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
-   R8 RAX ASM-SINK ENC-ADD-RR
-   RDX RSI ASM-SINK ENC-MOV-RR
-   R10 MREMAP-MOVE-FIXED IMM,
-   NR-MREMAP SYS,
-   RAX R8 ASM-SINK ENC-CMP-RR C-NE bad JCC,
-   RDI RSI ASM-SINK ENC-ADD-RR
-   R9 16 >IMM8 ASM-SINK ENC-ADD-RI8
-   more JMP,
-   bad LBL,
-   s" hb: moving the image's data into the fixed data region failed; mremap answered:"
-   EXIT-STATUS:SYSTEM RAX X64CRASH:DIE-LINE-VALUE,
-   done LBL, ;
+\ The twin of EM-FRAME-STACKS: the return and DO/LOOP frame stacks, published
+\ in their DATA cells.
+: FRAME-STACKS, ( -- )
+   STACK-ABI:RETURN-BYTES RAX STACK-BAD @ >LABEL MAP-STACK,
+   RAX STACK-ABI:RETURN-BASE-CELL CELL!
+   STACK-ABI:LOOP-BYTES RAX STACK-BAD @ >LABEL MAP-STACK,
+   RAX STACK-ABI:LOOP-BASE-CELL CELL!
+   RAX LOOPSP-CELL CELL! ;
+
+: OPEN, ( -- )
+   X64CODE:LBL TEXT0 !  TEXT0 @ >LABEL X64CODE:LBL,
+   X64CODE:LBL STACK-BAD !  X64CODE:LBL REGION-BAD !  X64CODE:LBL DATA-BAD !  X64CODE:LBL OCC-BAD !
+   X64CRASH:LABELS
+   X64CODE:LBL LFAULTREC !
+   RBASE-REG TEXT-BASE,
+   STACK-ABI:BOOT-BYTES DSTACK-REG STACK-BAD @ >LABEL MAP-STACK, ;
+
+: SETTLE, ( label label label bool -- ) {: crash:label rest:label stub:label engine:bool :}
+   SIGNAL-STACK,                 \ once DATA-INIT, has read argc and argv off rsp
+   engine if OCC-INIT, then
+   stub PUBLISH-STUB,
+   FRAME-STACKS,
+   crash rest INSTALL-CRASH, ;
+
+\ The fault record and the boot's failure lines, then the seam's fault stubs,
+\ after the routines Habu code calls.
+: STUBS, ( label label label bool -- )
+   {: crash:label rest:label stub:label engine:bool :}
+   \ Made before the fault record's labels: the kernel object numbers them in
+   \ the order they are made.
+   X64CODE:LBL {: last:label :}
+   X64CRASH:EMIT-FAULT-RECORD
+   STACK-BAD @ >LABEL X64CODE:LBL,
+   s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   engine if
+      OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM,
+      s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   then
+   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM,
+   s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   engine if
+      REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM,
+      s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
+      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   then
+   crash rest stub last FAULT-STUBS,
+   X64CODE:DATA-AFTER, ;
+
+: CLOSE, ( label label label label -- ) {: booted:label crash:label rest:label stub:label :}
+   crash rest stub true STUBS,
+   booted X64CODE:LBL, ;
 
 : COPY-RECORDS, ( label label -- )
    {: first:label last:label :}
@@ -96,7 +128,7 @@ public
    {: engine:bool image:label end:label records:label records-end:label :}
    LBL LBL LBL LBL LBL {: go:label crash:label rest:label stub:label trap:label :}
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
-   image end MOVE-RUNS,
+   image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
    RAX LINUX-LAYOUT:DATA-VA VA>N IMM,
    false DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
@@ -106,6 +138,25 @@ public
    crash rest stub engine STUBS,
    engine if trap crash BP-HANDLER, then
    go stub ;
+
+\ kernel is true when the caller emits X64KERNEL:KERNEL, after it, which
+\ binds the fault entry.
+: START, ( label label bool -- ) {: floor:label code-end:label kernel:bool :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: booted:label crash:label rest:label stub:label :}
+   OPEN,
+   CODE-REGION,
+   DATA-REGION,
+   true DATA-INIT,  ALIAS-DELTA,
+   floor PUBLISH-FLOOR,
+   RAX code-end MOVABS,  RAX CODE-END-CELL CELL!
+   crash rest stub true SETTLE,
+   booted JMP,
+   kernel 0= if
+      \ No kernel follows to throw from: FAULT-THROW, has written the record, so
+      \ exit as an uncaught memory fault.
+      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM,  OS-EXIT,
+   then
+   booted crash rest stub CLOSE, ;
 
 ;using
 ;using

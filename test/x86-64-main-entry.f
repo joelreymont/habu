@@ -5,6 +5,7 @@
 \ kernel, so a bare return stands in for the exit actions ENTRY, calls.
 require src/os/linux-x86-64/sys.f
 require src/habu/boot-x64.f
+require src/arch/x86-64/boot.f
 require src/arch/x86-64/rt.f
 require test/x86-64-peer-harness.f
 require src/lib/vector.f

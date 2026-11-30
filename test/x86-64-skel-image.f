@@ -4,7 +4,7 @@
 \ The x86-64 seam loads globally first, before the harness, which would
 \ otherwise load it into its own private wordlist.
 require src/os/linux-x86-64/sys.f
-require src/habu/boot-x64.f
+require src/arch/x86-64/boot.f
 require src/habu/task-abi.f
 require src/core/exit-status.f
 require src/arch/x86-64/rt.f

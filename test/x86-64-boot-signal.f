@@ -1,4 +1,4 @@
-\ x86-64-boot-signal.f - the SIGUSR1 stub src/habu/boot-x64.f START emits and
+\ x86-64-boot-signal.f - the SIGUSR1 stub src/arch/x86-64/boot.f START, emits and
 \ publishes, cross-built for an x86-64 peer. Each image installs it from
 \ SIGNAL-ABI:STUB-CELL through SIGACTION-AT,, marks it the disposition in the
 \ stubbed word and raises the signal on its own pid with rbp on a zeroed DATA
@@ -8,7 +8,7 @@ require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/os/linux/layout.f
 require src/arch/x86-64/rt.f
-require src/habu/boot-x64.f
+require src/os/linux-x86-64/boot.f
 require src/lib/test/assert.f
 require src/os/linux-x86-64/sys.f
 require test/x86-64-peer-harness.f

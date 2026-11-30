@@ -1,4 +1,4 @@
-\ x86-64-kernel-crash.f - the crash handler src/habu/boot-x64.f START,
+\ x86-64-kernel-crash.f - the crash handler src/arch/x86-64/boot.f START,
 \ installs, in the booted harness, cross-built for an x86-64 peer. Each image
 \ forks a child that faults with a pipe on fd 2; the parent checks the wait
 \ status and every byte the handler wrote but rsp's sixteen digits, and exits 0

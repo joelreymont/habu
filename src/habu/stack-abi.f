@@ -52,7 +52,7 @@ $60 constant CATCH-BYTES
 \ signal frame. Every thread that runs Habu code therefore carves SIGNAL-BYTES
 \ off its machine stack just below its entry's frame and registers them with
 \ sigaltstack before it runs any (src/habu/crash.f C-SIGNAL-STACK, its x86-64
-\ twin src/habu/boot-x64.f SIGNAL-STACK,): the crash handler is installed
+\ twin src/os/linux-x86-64/boot.f SIGNAL-STACK,): the crash handler is installed
 \ SA_ONSTACK and runs there. A fault whose address lies within MACHINE-REACH
 \ of the interrupted sp, either side, is that overflow: the faulting access
 \ lies within one frame of sp, below it when the access itself moves sp (a

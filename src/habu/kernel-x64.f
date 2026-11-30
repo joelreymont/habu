@@ -29,6 +29,7 @@ require src/habu/stack-abi.f
 require src/habu/fnv.f
 require src/habu/primitive-registry.f
 require src/habu/boot-x64.f
+require src/os/linux-x86-64/boot.f
 require src/habu/crash-x64.f
 require src/habu/data-claims.f
 require src/habu/code-span.f
