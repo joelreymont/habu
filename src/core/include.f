@@ -1372,10 +1372,10 @@ private
 : APPLE-EXE ( -- str )
    ENVP-BASE 0= if NULL$ exit then
    ENVP-END begin dup ENVP 0= 0= while
-      dup ENVP s" executable_path" ENV=? if
-         ENVP s" executable_path=" STR:LEN ZPTR+ dup ZLEN >str exit
+      dup ENVP s" executable_path" env-match dup 0< 0= if
+         swap ENVP swap ENV-STR exit
       then
-      1+
+      drop 1+
    repeat drop NULL$ ;
 
 \ `%` in CANON-BUF, as a length. 0 when there is no path, it is longer than

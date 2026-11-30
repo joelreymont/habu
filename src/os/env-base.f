@@ -47,12 +47,8 @@ $2D constant ENV-DASH
 : ENV-FALSE ( -- bool )
    0 0= 0= ;
 
-: ENV=? ( ^u8 str -- bool )
-   {: z:^ s:str :}
-   s STR:LEN 0 ?do
-      z i ZBYTE@ s STR:DATA i ZBYTE@ = 0= if unloop ENV-FALSE exit then
-   loop
-   z s STR:LEN ZBYTE@ $3D = ;
+: ENV-STR ( ^u8 n -- str )
+   ZPTR+ dup ZLEN >str ;
 
 : NULL$ ( -- str )
    NULL-PTR 0 >str ;
@@ -66,10 +62,10 @@ public
    {: query:str :}
    ENVP-BASE 0= if NULL$ exit then
    0 begin dup ENVP 0= 0= while
-      dup ENVP query ENV=? if
-         ENVP query STR:LEN 1 + ZPTR+ dup ZLEN >str exit
+      dup ENVP query env-match dup 0< 0= if
+         swap ENVP swap ENV-STR exit
       then
-      1 +
+      drop 1 +
    repeat
    drop NULL$ ;
 
