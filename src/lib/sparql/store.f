@@ -35,8 +35,10 @@
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
 \ column name of `from`, emitted as written, holding native values of a
 \ shape in `shapes`, or `{"term": t}`, a constant uri or literal term. A
-\ source's optional `unscoped`, another SQL FROM item the statement aliases,
-\ has rows that include `from`'s: where a slot keyed on column k holds a
+\ datatype, in `holds` or a term, is an IRI: no byte of it is a space, a
+\ control byte or one of "\<>{}|^`. A source's optional `unscoped`, another
+\ SQL FROM item the statement aliases, has rows that include `from`'s:
+\ where a slot keyed on column k holds a
 \ constant c, its rows whose k is one of c's keys are the `from` rows that
 \ are; where it holds a variable that an IN list of such constants limits,
 \ its rows whose k is one of their keys are the `from` rows that are; where
@@ -84,10 +86,10 @@ require src/lib/json/write.f
 require src/lib/memory.f
 require src/lib/adt/option.f
 require src/lib/adt/nullable.f
-require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/map-core.f
 require src/lib/sort.f
+require src/lib/sparql/lex.f
 
 package SPARQL
 
@@ -274,12 +276,6 @@ STRUCTURE reading DERIVE addr
    FIELD columns n  \ records whose `p` is a column
 ;STRUCTURE
 
-: HAS? ( JSON:value str -- bool )
-   JSON:FIND MATCH option
-     none OF false ENDOF
-     some OF drop true ENDOF
-   ;MATCH ;
-
 \ A map at mp that takes n entries without growing.
 : MAP-FOR ( ^^n n ^ARENA:arena -- )
    {: mp:^ k:n arena :}
@@ -381,13 +377,26 @@ STRUCTURE reading DERIVE addr
    s" `uri` or an array of datatype IRIs"
    s\" write \"uri\" or list the datatypes the shape holds" JSON:READ-REJECT ;
 
+\ Whether the string holds only bytes an IRI may hold.
+: IRI-TEXT? ( str -- bool ) {: text:str :}
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ IRI-BYTE? 0= if false unloop exit then
+   loop true ;
+
+: IRI-REJECT ( JSON:place -- )
+   s" a datatype IRI"
+   s\" write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"
+   JSON:REJECT-PLACE ;
+
 : READ-DATATYPES ( JSON:reader ^reading -- JSON:reader holds )
    {: rd:^ :}
    rd READING-TYPES @ {: list:^ :}
    list 0 VEC:RESIZE
    begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
       JSON:T-STR <> if HOLDS-REJECT then
-      rd SAVED$ list VEC:PUSH DATATYPE-IRI !
+      rd SAVED$ {: d:str :}
+      d IRI-TEXT? 0= if JSON:READ-PLACE IRI-REJECT then
+      d list VEC:PUSH DATATYPE-IRI !
    repeat drop
    rd READING-ARENA @ ARENA:ALLOCATOR list VEC:COUNT [type] datatype VEC:NEW
    {: kept:^ :}
@@ -755,7 +764,7 @@ STRUCTURE reading DERIVE addr
       s" replace `datatype` with `xml:lang`: a literal with a language has no datatype"
       JSON:REJECT-PLACE
    then
-   d ZERO? if at ZERO-REJECT then ;
+   d IRI-TEXT? 0= if at IRI-REJECT then ;
 
 : LOWER? ( str -- bool ) {: tag:str :}
    tag STR:LEN 0 ?do

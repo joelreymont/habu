@@ -19,6 +19,8 @@
 \ that constant written in the triple would.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
+\ A constant term meets a column whose shape holds its datatype, or for a
+\ language tag rdf:langString, and no other.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else.
@@ -1413,13 +1415,27 @@ package SPARQL
    b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 3 T=
    b s" NOT sparql.equal(" STR:COUNT-SUB 3 T= ;
 
+\ Sources: fa's object a column whose shape holds xsd:integer and
+\ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
+: HELD-STORE ( -- str )
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\"}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"1\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}}}, {\"from\": \"fc\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"x\", \"xml:lang\": \"en\"}}}, {\"from\": \"fd\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"y\"}}}]}" ;
+
+: TEST-HELD-KNOWN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a constant term meets a column whose shape holds its datatype" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?o . ?t <urn:b> ?o }" HELD-STORE al PAIR-SQL
+   {: got:str :}
+   got s" FROM fb " STR:COUNT-SUB 1 T=
+   got s" FROM fc " STR:COUNT-SUB 1 T=
+   got s" FROM fd " STR:COUNT-SUB 0 T= ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
-   [: TEST-ROW-JOIN ;] ARENA:WITH ;
+   [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH ;
 
 TEST-EMIT
 

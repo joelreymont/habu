@@ -62,6 +62,10 @@ package SPARQL
    s" holds is uri or an array of datatype IRIs" T-LABEL
    s\" \"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"iri\"}"
    s\" 1:64: expected `uri` or an array of datatype IRIs, found `\"iri\"`; write \"uri\" or list the datatypes the shape holds"
+   arena ST-SHAPES-REJECT
+   s" a held datatype is an IRI" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"x:d\", \"a\\\"b\"]}"
+   s\" 1:72: expected a datatype IRI, found `\"a\\\"b\"`; write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"
    arena ST-SHAPES-REJECT ;
 
 : TEST-WITHIN-REJECTS ( ^ARENA:arena -- ) {: arena :}
@@ -256,6 +260,16 @@ package SPARQL
    s" a literal's datatype is not xsd:string" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#string\"}}}"
    s\" 1:157: expected a datatype other than xsd:string, found `\"http://www.w3.org/2001/XMLSchem...`; remove `datatype`: a plain literal is an xsd:string"
+   arena ST-SOURCE-REJECTS
+   s" a literal's datatype is an IRI" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": \"a\\\"b\"}}}"
+   s\" 1:157: expected a datatype IRI, found `\"a\\\"b\"`; write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": \"a\\\\b\"}}}"
+   s\" 1:157: expected a datatype IRI, found `\"a\\\\b\"`; write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": \"a b\"}}}"
+   s\" 1:157: expected a datatype IRI, found `\"a b\"`; write the IRI without spaces, control bytes or any of \" \\ < > { } | ^ `"
    arena ST-SOURCE-REJECTS
    s" a literal's xml:lang is in lower case" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"xml:lang\": \"EN\"}}}"

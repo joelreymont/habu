@@ -1300,34 +1300,28 @@ defer EXISTS-SQL ( ^plan n -- )
       ENDOF
    ;MATCH ;
 
-\ Whether the list holds the datatype of the literal term's JSON.
-: LITERAL-LISTED? ( ^VEC:vector<datatype> JSON:value -- bool )
-   {: list:^ v :}
-   v s" xml:lang" HAS? if
-      list s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" LISTED$?
-      exit
-   then
-   v s" datatype" JSON:FIND MATCH option
-      none OF list s" http://www.w3.org/2001/XMLSchema#string" LISTED$? ENDOF
-      some OF {: d :}
-         false list VEC:COUNT 0 ?do
-            d list i VEC:AT DATATYPE-IRI @ JSON:STRING= or
-         loop
-      ENDOF
-   ;MATCH ;
+\ A KNOWN term's text is TERM-START's members, then any `xml:lang` or `datatype`;
+\ a value writes `"` as `\"`, and a tag or datatype holds no `"` or `\`.
+: TEXT-KNOWN ( ^plan str -- ^known-term )
+   {: plan t:str :}
+   plan PLAN-CONSTANT {: term:^ :}
+   t s\" {\"type\":\"uri\"" STR:STARTS-WITH? {: uri:bool :}
+   uri term KNOWN-TERM-URI !
+   uri if s" " term KNOWN-TERM-DATATYPE ! term exit then
+   t STR:LEN 2 - {: close:n :}  \ the last string's closing `"`
+   close begin 1- t STR:DATA over + c@ [char] " = until {: open:n :}
+   t 0 open 1+ STR:SLICE {: before:str :}
+   before s\" ,\"datatype\":\"" STR:ENDS-WITH? if
+      t open 1+ close open - 1- STR:SLICE
+   else before s\" ,\"xml:lang\":\"" STR:ENDS-WITH? if
+      s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+   else s" http://www.w3.org/2001/XMLSchema#string" then then
+   term KNOWN-TERM-DATATYPE ! term ;
 
 \ Whether shape k holds the KNOWN term.
 : HOLDS-KNOWN? ( ^plan n str -- bool )
    {: plan k:n t:str :}
-   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
-      any OF true ENDOF
-      uris OF t JSON:PARSE s" type" JSON:GET s" uri" JSON:STRING= ENDOF
-      literals OF {: list:^ :}
-         t JSON:PARSE {: v :}
-         v s" type" JSON:GET s" uri" JSON:STRING= if false
-         else list v LITERAL-LISTED? then
-      ENDOF
-   ;MATCH ;
+   plan k plan t TEXT-KNOWN HOLDS? ;
 
 \ Whether shape x is within shape y, directly or through parts.
 : WITHIN? ( ^plan n n -- bool )
