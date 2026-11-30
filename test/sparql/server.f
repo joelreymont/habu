@@ -22,6 +22,7 @@ package SPARQL-TEST
 private
 
 TYPED-VARIABLE CONN PG:connection
+TYPED-VARIABLE COMPILE-OK bool
 
 \ A failed script shows PostgreSQL's message and SQLSTATE.
 : SCRIPT-OK ( PG:result -- PG:result )
@@ -91,8 +92,11 @@ public
 \ The query's statement on the description, or its rejection text, goes to
 \ the vector; true with its parameters staged.
 : COMPILE ( str str ^VEC:vector<u8> -- bool )
-   CONN @ PG:PARAMS
-   [: CONN @ swap PG:TEXT+ ;] SPARQL:COMPILE ;
+   {: query:str store:str sql:^ :}
+   CONN @ PG:PARAMS false COMPILE-OK !
+   query sql [: drop ;]
+   [: store sql [: CONN @ swap PG:TEXT+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
+   SPARQL:PARSE COMPILE-OK @ and ;
 
 : HAS? ( JSON:value str -- bool )
    JSON:FIND MATCH option

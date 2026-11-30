@@ -20,7 +20,7 @@ package SPARQL
 
 : ST-READ-REJECTS ( str str ^ARENA:arena -- )
    {: text:str want:str arena :}
-   [: text [: drop false ;] arena READ-STORE drop ;] JSON:E-MEMBER TTHROWSQ
+   [: text arena READ-STORE drop ;] JSON:E-MEMBER TTHROWSQ
    JSON:E-MEMBER REASON:TEXT$ want T$=
    REASON:RELEASE ;
 
@@ -81,7 +81,7 @@ package SPARQL
 : TEST-NESTED ( ^ARENA:arena -- ) {: arena :}
    s" a part may be within a part" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"a\": {\"within\": \"b\"}, \"b\": {\"within\": \"c\"}, \"c\": {\"in\": \"i\", \"out\": \"o\", \"type\": \"t\", \"day\": \"d\"}}, \"sources\": []}"
-   [: drop false ;] arena READ-STORE STORE-SHAPES @ {: shapes:^ :}
+   arena READ-STORE STORE-SHAPES @ {: shapes:^ :}
    shapes 0 VEC:AT {: a:^ :}
    a SHAPE-PARENT @ 1 T=  a SHAPE-ROOT @ 2 T=
    a SHAPE-IN @ s" i" T$=  a SHAPE-OUT @ s" o" T$=
@@ -186,14 +186,14 @@ package SPARQL
 : TEST-NOTNULL ( ^ARENA:arena -- ) {: arena :}
    s" a column's notnull is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": false}}]}"
-   [: drop false ;] arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
    src SOURCE-S @ SLOT-NOTNULL? TTRUE
    src SOURCE-O @ SLOT-NOTNULL? TFALSE ;
 
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   [: drop false ;] arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT
    SOURCE-UNSCOPED @ s" u" T$=
    s" a source's unscoped is a string" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": 1}"
@@ -208,7 +208,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" sources of one from between another's agree" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   [: drop false ;] arena READ-STORE STORE-SOURCES @ 2 VEC:AT
+   arena READ-STORE STORE-SOURCES @ 2 VEC:AT
    SOURCE-UNSCOPED @ s" u" T$=
    s" sources of one from between another's differ" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"

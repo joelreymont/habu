@@ -4,7 +4,7 @@
 \ a column, the 400 also each with `rows` of its own, on ones of 2 and of
 \ 400 each with `rows` and a subject shape of its own, on one of 400 sources
 \ whose objects are constants, and on one whose keyed predicate's key set
-\ has 30,000 members.
+\ has 2,000 members.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -19,6 +19,13 @@
 \ that constant written in the triple would.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
+\ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
+\ plain xsd:string literal's lexical form, a text at most twice, and on
+\ nothing else.
+\ A query SPARQL:PARSE rejects runs neither quotation and leaves its
+\ rejection text in the vector.
+\ SPARQL:COMPILE run twice on one parsed query appends the same statement
+\ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -46,7 +53,7 @@ package SPARQL
 : HEAVY-MEASURE ( str str ^VEC:vector<u8> ^ARENA:arena -- bool n )
    {: query:str store:str sql:^ arena:^ :}
    sql 0 VEC:RESIZE
-   [: query store sql [: drop ;] arena COMPILE-IN ;] catch
+   [: query arena PARSE-IN store sql [: drop ;] COMPILE-IN ;] catch
    HEAVY-OK? arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
@@ -56,7 +63,7 @@ package SPARQL
 
 : HEAVY-PARSE ( str ^ARENA:arena -- bool )
    {: query:str arena:^ :}
-   [: query arena PARSE drop ;] catch HEAVY-OK? ;
+   [: query arena PARSE-IN drop ;] catch HEAVY-OK? ;
 
 \ The zen: predicates of the store's key set, in its order: their bytes
 \ in names, each one's end in ends.
@@ -950,8 +957,8 @@ package SPARQL
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
-   al 0 [type] u8 VEC:NEW 30000 HEAVY-KEY-SET {: keyed:str :}
-   s" 30000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE ;
+   al 0 [type] u8 VEC:NEW 2000 HEAVY-KEY-SET {: keyed:str :}
+   s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
@@ -966,7 +973,7 @@ package SPARQL
 
 : PAIR-COMPILE ( str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str sql:^ arena:^ :}
-   query store sql [: drop ;] arena COMPILE-IN ;
+   query arena PARSE-IN store sql [: drop ;] COMPILE-IN ;
 
 \ The statement the query compiles to on the store text.
 : PAIR-SQL ( str str ^ALLOC:allocator -- str )
@@ -1399,6 +1406,95 @@ package SPARQL
    [: TEST-ROW-JOIN ;] ARENA:WITH ;
 
 TEST-EMIT
+
+;package
+
+require src/lib/sparql.f
+
+package SPARQL-EMIT-TEST
+
+\ Appends `|text|`.
+: NAME+ ( str ^VEC:vector<u8> -- ) {: text:str out:^ :}
+   s" |" out VEC:APPEND  text out VEC:APPEND  s" |" out VEC:APPEND ;
+
+\ How often the text is among the names, asserted once or twice.
+: NAMED ( str str ^ALLOC:allocator -- n ) {: names:str text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: key:^ :}
+   text key NAME+
+   names key VEC:BYTES STR:COUNT-SUB {: n:n :}
+   n 1 >= n 2 <= and TTRUE n ;
+
+: TEST-NAMES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: names:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" PARSE names each IRI and plain xsd:string literal, and only those" T-LABEL
+   s\" PREFIX ex: <urn:ex:> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT * WHERE { <urn:full> ex:p \"x\", \"y\"^^xsd:string, \"z\"@en, 1 }"
+   sql [: names NAME+ ;] [: drop ;] SPARQL:PARSE TTRUE
+   names VEC:BYTES {: got:str :}
+   got s" urn:full" al NAMED
+   got s" urn:ex:p" al NAMED +
+   got s" urn:ex:" al NAMED +
+   got s" http://www.w3.org/2001/XMLSchema#" al NAMED +
+   got s" http://www.w3.org/2001/XMLSchema#string" al NAMED +
+   got s" http://www.w3.org/2001/XMLSchema#integer" al NAMED +
+   got s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" al NAMED +
+   got s" x" al NAMED +
+   got s" y" al NAMED +
+   got s" |" STR:COUNT-SUB 2 / T= ;
+
+: TEST-PARSE-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: ran:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a query PARSE rejects runs neither quotation" T-LABEL
+   s" SELECT" sql [: ran NAME+ ;] [: drop s" query" ran NAME+ ;]
+   SPARQL:PARSE TFALSE
+   ran VEC:COUNT 0 T=
+   sql VEC:BYTES
+   s\" 1:7: expected *, a variable or (expression AS ?name), found the end of the query; write * or the variables to select\n1 | SELECT\n          ^"
+   T$= ;
+
+\ Compiles the query on the store into a and b, each parameter onto pa
+\ and pb.
+: TWICE ( ^SPARQL:query str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: q:^ store:str a:^ pa:^ b:^ pb:^ :}
+   q store a [: pa NAME+ ;] SPARQL:COMPILE TTRUE
+   q store b [: pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+
+\ The query, parsed once and compiled twice on the store, appends the same
+\ statement and parameters both times.
+: SAME-TWICE ( str str ^ALLOC:allocator -- )
+   {: query:str store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}  al 0 [type] u8 VEC:NEW {: pa:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}  al 0 [type] u8 VEC:NEW {: pb:^ :}
+   query sql [: drop ;] [: store a pa b pb TWICE ;] SPARQL:PARSE TTRUE
+   a VEC:COUNT 0 > TTRUE  pa VEC:COUNT 0 > TTRUE
+   a VEC:BYTES b VEC:BYTES T$=  pa VEC:BYTES pb VEC:BYTES T$= ;
+
+: TEST-TWICE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   s" COMPILE twice on one parsed query appends the same both times" T-LABEL
+   s\" SELECT ?m ?n WHERE { ?m <sized:weight> 100 . ?m <zen:text> ?n FILTER(?n != \"a\") }"
+   store al SAME-TWICE
+   s" COMPILE twice appends the same with a property path" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store al SAME-TWICE
+   s" COMPILE twice appends the same with IN" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <zen:text> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
+   store al SAME-TWICE
+   s" COMPILE twice appends the same with GROUP BY and COUNT" T-LABEL
+   s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
+   store al SAME-TWICE ;
+
+: TEST-API ( -- )
+   [: TEST-NAMES ;] ARENA:WITH [: TEST-PARSE-REJECTS ;] ARENA:WITH
+   [: TEST-TWICE ;] ARENA:WITH ;
+
+TEST-API
 
 ;package
 

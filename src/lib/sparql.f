@@ -1,12 +1,16 @@
-\ SPARQL:COMPILE compiles a read-only SPARQL query to one PostgreSQL
-\ statement on the store a host describes (src/lib/sparql/store.f). It takes
-\ the query text, the description, a vector and a quotation. True: the
-\ statement is appended to the vector and the quotation is run on each of
-\ its parameters' texts, $1's first; a text is valid until the quotation
-\ returns. False: the query is rejected, the vector holds the text `L:C:
-\ expected X, found Y; FIX`, the query's line L and a caret under column
-\ C, and the quotation is not run. A description not in the format throws
-\ JSON:E-MEMBER.
+\ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
+\ the parsed query to one PostgreSQL statement on the store a host
+\ describes (src/lib/sparql/store.f). PARSE takes the query text, a vector
+\ and two quotations. True: the first quotation is run on each constant's
+\ name, an IRI's whole text or a plain xsd:string literal's lexical form, a
+\ text perhaps twice, then the second on the parsed query, which lasts
+\ until it returns. COMPILE takes the parsed query, the description, a
+\ vector and a quotation. True: the statement is appended to the vector
+\ and the quotation is run on each of its parameters' texts, $1's first;
+\ a text is valid until the quotation returns. False from either: the
+\ query is rejected, the vector holds the text `L:C: expected X, found Y;
+\ FIX`, the query's line L and a caret under column C, and no quotation is
+\ run. A description not in the format throws JSON:E-MEMBER.
 \ CONTRACT. The statement takes its parameters as text and answers one row of
 \ one text, the SPARQL Results JSON document; once the document passes the
 \ description's `bytes` it raises SQLSTATE 54000, and so does a value the
@@ -28,24 +32,50 @@
 \ object, its language tag lowercase, with no datatype for xsd:string. A
 \ column slot with a `key` holds a constant, an IRI or a plain xsd:string
 \ literal by its lexical form, exactly in the rows whose key column is one
-\ of its keys in the key set, and a constant the set does not list in none. At most one of a `cols` slot's columns is non-null in
-\ a row, and it holds the slot's value. `from`, `in`, `out`, `day`, every
-\ `col` and a key set's `type` are host SQL, emitted as written; query
-\ text reaches SQL only inside parameters.
-\ STORAGE CLASS. CALLER-OWNED: COMPILE releases all it allocates.
+\ of its keys in the key set, and a constant the set does not list in none.
+\ A key set lists at least the members whose constant PARSE named. At most
+\ one of a `cols` slot's columns is non-null in a row, and it holds the
+\ slot's value. `from`, `in`, `out`, `day`, every `col` and a key set's
+\ `type` are host SQL, emitted as written; query text reaches SQL only
+\ inside parameters.
+\ STORAGE CLASS. CALLER-OWNED: PARSE releases all it and COMPILE allocate
+\ when its second quotation returns.
 
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/syntax.f
 require src/lib/reason.f
 require src/lib/sparql/emit.f
+require src/lib/sparql/parse.f
 require src/lib/vector.f
 
 package SPARQL
 public
 
-: COMPILE ( str str ^VEC:vector<u8> [ str -- ] -- bool )
-   {: query:str store:str sql:^ params :}
-   [: query store sql params [: COMPILE-IN ;] ARENA:WITH ;] catch
+STRUCTURE query OPAQUE FIELD syntax ^syntax ;STRUCTURE
+
+private
+
+: PARSE-WITH ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] ^ARENA:arena -- bool )
+   {: text:str sql:^ named body arena:^ :}
+   arena ARENA:ALLOCATOR [type] query ALLOC:NEW {: q:^ :}
+   [: text arena PARSE-IN QUERY-MAKE q ! ;] catch
+   {: rc:n :}
+   rc 0<> if
+      rc E-QUERY <> if rc throw then
+      E-QUERY REASON:TEXT$ sql VEC:APPEND false exit
+   then
+   q @ QUERY-UNMAKE named TERM-NAMES
+   q body execute true ;
+
+public
+
+: PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
+   [: PARSE-WITH ;] ARENA:WITH ;
+
+: COMPILE ( ^query str ^VEC:vector<u8> [ str -- ] -- bool )
+   {: q:^ store:str sql:^ params :}
+   q @ QUERY-UNMAKE {: state:^ :}
+   [: state store sql params COMPILE-IN ;] catch
    {: rc:n :}
    rc 0= if true exit then
    rc E-QUERY <> if rc throw then

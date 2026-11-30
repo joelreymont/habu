@@ -985,7 +985,8 @@ defer EXISTS-SQL ( ^plan n -- )
    then
    v args SEG-PUSH ! args SEG-COUNT ;
 
-\ The term node's parameter number, kept as its value from its first use.
+\ The term node's parameter number in this compile, kept as its value from
+\ its first use (EMIT clears the values).
 : TERM-PARAMETER ( ^plan n -- n )
    {: plan node:n :}
    plan TREE {: state :}
@@ -1654,15 +1655,11 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan k:^ :}
    plan PLAN-STORE @ STORE-KEYS @ k KEY-SET @ VEC:AT ;
 
-\ The constant's name in a key set: an IRI's whole text or a plain
-\ xsd:string literal's lexical form, and whether it has one. The name
-\ lasts until the next call; a headed IRI stays headed.
-: KEY-NAME ( ^plan n -- str bool )
-   {: plan node:n :}
-   plan TREE {: state :}
+\ The buffer holds a headed IRI's name.
+: TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )
+   {: state node:n buf:^ :}
    state node NODE-K N-IRI = if
       state node NODE-C@ 0= if state node TEXT$ true exit then
-      plan PLAN-KEY-NAME @ {: buf:^ :}
       buf 0 VEC:RESIZE
       state node HEAD$ buf VEC:APPEND state node TEXT$ buf VEC:APPEND
       buf VEC:BYTES true exit
@@ -1671,22 +1668,31 @@ defer EXISTS-SQL ( ^plan n -- )
    state node TEXT$ state node NODE-DATATYPE$
    s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
 
-\ The query's IRI or literal node of kind n, the text and datatype node n
-\ with no head or language tag, 0 for none.
-: INTERNED-TERM ( ^syntax n str n -- n )
-   {: state kind:n text:str datatype:n :}
-   state kind s" " text datatype s" " TERM-HASH {: hash:n :}
-   state SYNTAX-INTERNS hash
-   [: state kind s" " text datatype s" " SAME-TERM? ;] INTERNED ;
+\ The constant's name in a key set: an IRI's whole text or a plain
+\ xsd:string literal's lexical form, and whether it has one. The name
+\ lasts until the next call; a headed IRI stays headed.
+: KEY-NAME ( ^plan n -- str bool )
+   {: plan node:n :}
+   plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
 
-\ Whether the query has a constant KEY-NAME names with the text.
-: KEY-NAMED? ( str ^syntax -- bool )
-   {: text:str state :}
-   state N-IRI text 0 INTERNED-TERM 0<> if true exit then
-   state N-IRI s" http://www.w3.org/2001/XMLSchema#string" 0 INTERNED-TERM
-   {: string:n :}
-   string 0= if false exit then
-   state N-LITERAL text string INTERNED-TERM 0<> ;
+\ Runs the quotation on each IRI and literal node of the query.
+: EACH-TERM ( ^syntax [ n -- ] -- )
+   {: state each :}
+   state SYNTAX-INTERNS {: table:^ :}
+   table INTERNS-SLOTS @ {: slots :}
+   slots NULL-PTR = if exit then
+   table INTERNS-MASK @ 1+ 0 ?do
+      slots i ENTRY LE:U32@ {: node:n :}
+      node 0<> if node each execute then
+   loop ;
+
+\ Runs the quotation on the name of each constant the query holds
+\ (TERM-NAME); a name lasts until the next.
+: TERM-NAMES ( ^syntax [ str -- ] -- )
+   {: state named :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   state [: state swap buf TERM-NAME if named execute else drop then ;]
+   EACH-TERM ;
 
 \ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )
@@ -9405,6 +9411,8 @@ ENUM fold-on unlinked end ;ENUM
 \ holds no copy; each parameter's text is valid until the quotation returns.
 : EMIT ( ^syntax ^store ^VEC:vector<u8> [ str -- ] -- )
    {: state store:^ sql:^ params :}
+   \ Each compile numbers the query's constants afresh.
+   state [: state swap 0 NODE-VALUE! ;] EACH-TERM
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
    state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
@@ -9455,9 +9463,8 @@ ENUM fold-on unlinked end ;ENUM
 
 INSTALL-EMIT
 
-: COMPILE-IN ( str str ^VEC:vector<u8> [ str -- ] ^ARENA:arena -- )
-   {: query:str store:str sql:^ params arena:^ :}
-   query arena PARSE {: state:^ :}
-   state store [: state KEY-NAMED? ;] arena READ-STORE sql params EMIT ;
+: COMPILE-IN ( ^syntax str ^VEC:vector<u8> [ str -- ] -- )
+   {: state:^ store:str sql:^ params :}
+   state store state SYNTAX-ARENA @ READ-STORE sql params EMIT ;
 
 ;package

@@ -9,14 +9,22 @@ over its own tables and views.
 ## Entry
 
 ```forth
-SPARQL:COMPILE ( query:str store:str sql:^VEC:vector<u8> params:[ str -- ] -- bool )
+SPARQL:PARSE ( query:str out:^VEC:vector<u8> names:[ str -- ] body:[ ^SPARQL:query -- ] -- bool )
+SPARQL:COMPILE ( query:^SPARQL:query store:str sql:^VEC:vector<u8> params:[ str -- ] -- bool )
 ```
 
-Its contract, what it appends and what the host must provide, is the header
-of [src/lib/sparql.f](../src/lib/sparql.f). The store description's JSON
-format is the header of [src/lib/sparql/store.f](../src/lib/sparql/store.f).
-The host loads [src/lib/sparql/runtime.sql](../src/lib/sparql/runtime.sql)
-into schema `sparql`; the statement calls its term functions.
+A host parses the query first. PARSE gives the name of each constant the
+query holds, so the host's request for the store description can list in
+each key set only the members those names have; then, in PARSE's body, the
+host fetches that description and compiles the parsed query against it. A
+query PARSE rejects costs the host no database round trip.
+
+Their contract, what they append and what the host must provide, is the
+header of [src/lib/sparql.f](../src/lib/sparql.f). The store description's
+JSON format is the header of
+[src/lib/sparql/store.f](../src/lib/sparql/store.f). The host loads
+[src/lib/sparql/runtime.sql](../src/lib/sparql/runtime.sql) into schema
+`sparql`; the statement calls its term functions.
 
 ## Queries
 

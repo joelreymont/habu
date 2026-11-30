@@ -1,4 +1,4 @@
-\ SPARQL Query grammar. PARSE owns no memory: the supplied arena retains
+\ SPARQL Query grammar. PARSE-IN owns no memory: the supplied arena retains
 \ its syntax and decoded terms until the caller finishes the query.
 
 require src/lib/sparql/pattern.f
@@ -267,8 +267,8 @@ private
    then ;
 
 \ Reading's sets live in a work frame cut once the query is read; the
-\ term interns stay in the syntax's arena: a compile looks constants up.
-: PARSE ( str ^ARENA:arena -- ^syntax )
+\ term interns stay in the syntax's arena: the constants are named from them.
+: PARSE-IN ( str ^ARENA:arena -- ^syntax )
    SYNTAX-NEW {: state :}
    state SYNTAX-WORK @ {: work:^ :}
    work ARENA:MARK {: mark:n :}

@@ -20,11 +20,8 @@ require src/lib/utf8-scalar.f
 package SPARQL
 package SYNTAX-TEST
 
-: PARSE-IN ( str ^ARENA:arena -- )
-   PARSE drop ;
-
 : ACCEPT ( str -- )
-   [: PARSE-IN ;] ARENA:WITH ;
+   [: PARSE-IN drop ;] ARENA:WITH ;
 
 : MIGRATION ( -- )
    s" PREFIX zen: <urn:zen:> SELECT (COUNT(*) AS ?n) WHERE { ?f a zen:Fact }"
@@ -57,14 +54,14 @@ MIGRATION
 \ second text.
 : PARSES-TO ( str n str -- )
    {: query:str kind:n object:str :}
-   [: query swap PARSE FIRST-TRIPLE
+   [: query swap PARSE-IN FIRST-TRIPLE
       2dup PREDICATE-K kind T=
       OBJECT$ object T$= ;] ARENA:WITH ;
 
 \ Forms the examples do not show.
 : GRAMMAR ( -- )
    s" SELECT ?x ?x projects one ?x" T-LABEL
-   [: s" SELECT ?x ?x WHERE { ?x <urn:p> ?o }" swap PARSE
+   [: s" SELECT ?x ?x WHERE { ?x <urn:p> ?o }" swap PARSE-IN
       dup dup SYNTAX-ROOT @ QUERY-NAMES LIST-LENGTH ;] ARENA:WITH
       1 T=
    s" a relative IRI resolves against BASE" T-LABEL
@@ -93,7 +90,7 @@ GRAMMAR
 : STAR-ORDER-IN ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
-   s" SELECT * { ?b ?a ?c }" arena PARSE {: state :}
+   s" SELECT * { ?b ?a ?c }" arena PARSE-IN {: state :}
    state state SYNTAX-ROOT @ QUERY-NAMES begin dup 0<> while
       {: list:n :}
       state state list NODE-A@ TEXT$ out VEC:APPEND
@@ -154,7 +151,7 @@ NAMES
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    s" BASE <http://a/b/c/d;p?q> ASK { ?s ?p <" out VEC:APPEND
    ref out VEC:APPEND s" > }" out VEC:APPEND
-   out VEC:BYTES arena PARSE RESOLVED want T$= ;
+   out VEC:BYTES arena PARSE-IN RESOLVED want T$= ;
 
 : RESOLVES ( str str -- )
    [: RESOLVES-IN ;] ARENA:WITH ;
@@ -235,7 +232,7 @@ DOTTED-AUTHORITY
 \ The first line of q's rejection, empty when q parses.
 : REJECTION ( str -- str )
    {: q:str :}
-   [: q [: PARSE-IN ;] ARENA:WITH ;] catch {: code:n :}
+   [: q [: PARSE-IN drop ;] ARENA:WITH ;] catch {: code:n :}
    code 0= if s" " exit then
    code E-QUERY <> if code throw then
    E-QUERY REASON:TEXT$ FIRST-LINE ;
@@ -1429,7 +1426,7 @@ DOTTED-AUTHORITY
 \ fixes, one per mistake it holds.
 : REJECTS-FIXES ( str str n -- )
    {: query:str want:str n:n :}
-   [: query [: PARSE-IN ;] ARENA:WITH ;] E-QUERY TTHROWSQ
+   [: query [: PARSE-IN drop ;] ARENA:WITH ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$ want T$=
    query n [: FOLLOW ;] ARENA:WITH ;
 
@@ -2266,7 +2263,7 @@ PROGRESS
    s" ASK " out VEC:APPEND
    out s" { " 300 TIMES
    out s" } " 300 TIMES
-   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN ;
+   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN drop ;
 
 : LONG-PREFIX ( ^ARENA:arena -- )
    {: arena :}
@@ -2274,7 +2271,7 @@ PROGRESS
    s" SELECT * { ?s " out VEC:APPEND
    out s" p" 60000 TIMES
    s" :x ?o }" out VEC:APPEND
-   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN ;
+   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN drop ;
 
 \ Binds a variable of a 60,000-byte name twice.
 : LONG-FRESH ( ^ARENA:arena -- )
@@ -2285,7 +2282,7 @@ PROGRESS
    s"  BIND(1 AS ?" out VEC:APPEND
    out s" v" 60000 TIMES
    s" ) }" out VEC:APPEND
-   out VEC:BYTES arena PARSE-IN ;
+   out VEC:BYTES arena PARSE-IN drop ;
 
 \ Selects an ungrouped variable of a 60,000-byte name.
 : LONG-GROUPED ( ^ARENA:arena -- )
@@ -2294,7 +2291,7 @@ PROGRESS
    s" SELECT ?" out VEC:APPEND
    out s" v" 60000 TIMES
    s"  { ?s ?p ?o } GROUP BY ?s" out VEC:APPEND
-   out VEC:BYTES arena PARSE-IN ;
+   out VEC:BYTES arena PARSE-IN drop ;
 
 \ The last rejection's text is under 1,000 bytes.
 : SHORT-TEXT ( -- )
@@ -2310,7 +2307,7 @@ PROGRESS
    s" ) ?o FILTER(?s" out VEC:APPEND
    out s"  && ?o" 9999 TIMES
    s" ) }" out VEC:APPEND
-   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN ;
+   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN drop ;
 
 \ Appends ` ?` and the index in three letters.
 : DEEP-VAR ( ^VEC:vector<u8> n -- )
@@ -2331,7 +2328,7 @@ PROGRESS
       i 3 mod 2 = if s" ." out VEC:APPEND then
    loop
    out s" }" 250 TIMES
-   out 0 VEC:AT out VEC:COUNT >str arena PARSE ;
+   out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN ;
 
 \ Rounded up.
 : NODES-PER-TOKEN ( ^syntax -- n )
@@ -2357,7 +2354,7 @@ PROGRESS
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    out WIDE-BASE
    arena ARENA:MARK {: from :}
-   out VEC:BYTES arena PARSE-IN
+   out VEC:BYTES arena PARSE-IN drop
    arena ARENA:MARK from - ;
 
 : LIMITS ( -- )
