@@ -252,7 +252,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    OUT-OFF 6 - EMIT-PATCH-SLOT! ;
 
 \ The stub after the last unit, answering its offset: r10 its slot, rax the
-\ thunk, which writes rax first (src/habu/kernel-x64.f CALLBACK-ENTRY-BODY).
+\ thunk, which writes rax first.
 : CB-STUB ( -- n )
    OUT-OFF {: at:n :}
    NCBSTUB:SLOT@ R10 OUT @ LIT-IN

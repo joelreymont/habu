@@ -1,7 +1,7 @@
 \ kernel.f - the linux-x86-64 seam's root: what a linux-x86-64 kernel object is
 \ built from. The seam's sys.f loads first, so its words are defined before the
 \ shared x86-64 files that emit through them; then the shared boot, the seam's
-\ boot.f, the shared startup and kernel-x64.f, the seam's system-call rows, and
+\ boot.f, the shared startup and kernel-x64.f, the seam's OS row groups, and
 \ the shared KERNEL, that orders the row groups.
 require src/os/linux-x86-64/sys.f
 require src/habu/boot-x64.f

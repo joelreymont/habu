@@ -1,5 +1,5 @@
 \ x86-64-kernel-task.f - the task entry of the x86-64 kernel
-\ (src/habu/kernel-x64.f TASK,) in the booted harness, cross-built for an
+\ (src/os/linux-x86-64/rows.f TASK,) in the booted harness, cross-built for an
 \ x86-64 peer. `task-entry` answers a SysV function taking a TASK-ABI
 \ descriptor: it enters the task's VM state, calls the task's xt and publishes
 \ DONE. The body pushes one cell through rax and zeroes every other scratch
