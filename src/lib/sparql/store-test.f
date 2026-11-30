@@ -330,6 +330,43 @@ package SPARQL
    s\" 1:121: expected `type`, `value`, `datatype` or `xml:lang`, found `\"note\"`; remove the member: a term has no other"
    arena ST-SOURCE-REJECTS ;
 
+\ A source whose `p` is the term text.
+: ST-P-SOURCE ( ^VEC:vector<u8> str -- ) {: out:^ term:str :}
+   out s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\"," ST-PART
+   out s\" \"shape\": \"id\"}, \"p\": {\"term\": " ST-PART
+   out term ST-PART
+   out s\" }, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" ST-PART ;
+
+\ Records of two sources whose `p` terms are a and b give one `p` text.
+: ST-SAME-P ( str str ^ARENA:arena -- ) {: a:str b:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\"," ST-PART
+   out s\" \"out\": \"o\"}}, \"sources\": [" ST-PART
+   out a ST-P-SOURCE  out s" , " ST-PART  out b ST-P-SOURCE
+   out s" ]}" ST-PART
+   out ST-TEXT arena READ-STORE {: store:^ :}
+   store 0 P-TEXT store 1 P-TEXT T$= ;
+
+\ A term with an escape is written by WRITTEN-TERM$, one without by
+\ PLAIN-TERM$; terms are one exactly when their texts are equal.
+: TEST-ESCAPED-TERMS ( ^ARENA:arena -- ) {: arena :}
+   s" a uri with an escape has the text of one without" T-LABEL
+   s\" {\"type\": \"uri\", \"value\": \"urn:ab\"}"
+   s\" {\"type\": \"uri\", \"value\": \"urn:a\\u0062\"}"
+   arena ST-SAME-P
+   s" a literal's escapes of one byte give one text" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"a\\nb\"}"
+   s\" {\"type\": \"literal\", \"value\": \"a\\u000ab\"}"
+   arena ST-SAME-P
+   s" a tagged literal with an escape has the text of one without" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"ab\", \"xml:lang\": \"en\"}"
+   s\" {\"type\": \"literal\", \"value\": \"a\\u0062\", \"xml:lang\": \"en\"}"
+   arena ST-SAME-P
+   s" a typed literal with an escape has the text of one without" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"12\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}"
+   s\" {\"type\": \"literal\", \"value\": \"1\\u0032\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}"
+   arena ST-SAME-P ;
+
 : TEST-KEY-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" keys is an object" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": 1, \"sources\": []}"
@@ -392,6 +429,14 @@ package SPARQL
    s\" {\"bytes\": 1, \"bytes\": 2, \"shapes\": {}, \"sources\": []}"
    s\" 1:14: expected each member once, found `\"bytes\"`; remove the repeated member, keeping one"
    arena ST-READ-REJECTS
+   s" a repeated key set name is rejected" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}, \"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": []}"
+   s\" 1:71: expected each member once, found `\"k\"`; remove the repeated member, keeping one"
+   arena ST-READ-REJECTS
+   s" a repeated shape name is rejected" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"id\": {\"in\": \"i\", \"out\": \"o\"}"
+   s\" 1:56: expected each member once, found `\"id\"`; remove the repeated member, keeping one"
+   arena ST-SHAPES-REJECT
    s" bytes has no fraction or exponent" T-LABEL
    s\" {\"bytes\": 1e6, \"shapes\": {}, \"sources\": []}"
    s" 1:11: expected a whole number of bytes above 0, found `1e6`; give the largest answer in bytes"
@@ -408,6 +453,7 @@ package SPARQL
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
+   [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH
    [: TEST-MEMBER-REJECTS ;] ARENA:WITH ;
 
