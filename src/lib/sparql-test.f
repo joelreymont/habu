@@ -84,10 +84,8 @@ private
    s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED ;
 
-\ The store's description with four sources alone, each giving `rows`:
-\ rdfs:label and rdf:type of node's classes 10 and 11 and of its other
-\ nodes, things, each part's F all nodes, the things' a false row of
-\ subject 6 too; the rdf:type sources' Fs end in type.
+\ Four `rows` sources over all nodes: rdfs:label and rdf:type of classes 10
+\ and 11 and of things, whose Fs add a false row 6; type ends the rdf:type Fs.
 : ROW-JOIN-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
    {: type:str a:^ :}
    a TEXT-VEC {: sql:^ :}
@@ -906,9 +904,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
    UNSCOPED ;
 
-\ A union of sources that give `rows` answers as their `from` does, its
-\ false rows never seen: a variable predicate, a union met in an
-\ OPTIONAL, an EXISTS and a MINUS.
+\ A union of `rows` sources answers as their `from` does, false rows unseen,
+\ with a variable predicate, in an OPTIONAL, an EXISTS and a MINUS.
 : ROWS-READS ( -- )
    s" SELECT ?p ?o WHERE { t:2 ?p ?o }"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Mill'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
@@ -923,9 +920,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    ROWS-ALIKE ;
 
-\ Two rows unions on one subject answer as on the store, the false rows
-\ never seen: one union reading each F once where their sources share
-\ the Fs, two unions where they share none.
+\ Two rows unions on one subject answer as on the store, false rows unseen,
+\ one union where their sources share the Fs, two where they share none.
 : ROW-JOINS ( -- )
    s" SELECT ?s ?l ?k WHERE { ?s rdfs:label ?l . ?s a ?k }" {: q:str :}
    s" {'head':{'vars':['s','l','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Mill'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Spindle'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Bolt'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'b'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:41'},'l':{'type':'literal','value':'B'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'a'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:43'},'l':{'type':'literal','value':'é'},'k':{'type':'uri','value':'urn:test:12'}}]}}"

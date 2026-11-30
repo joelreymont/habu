@@ -441,8 +441,7 @@ STRUCTURE choice DERIVE addr
 ;STRUCTURE
 
 \ A group's item: a triple's or BIND's node, or zero and a derived table.
-\ A triple's columns are its variables by part, made with its first choice,
-\ then those of each rows union JOIN-ROW folds into it.
+\ A triple's columns are its variables by part, made with its first choice.
 STRUCTURE item DERIVE addr
    FIELD node n
    FIELD data n  \ a VALUES's node, else 0
@@ -462,8 +461,8 @@ STRUCTURE item DERIVE addr
    \ else NULL-PTR.
    FIELD where ^clause
    FIELD folded bool  \ its step has joined it to the group's relation
-   \ The next rows union JOIN-ROW folded into the chain this item starts,
-   \ else NULL-PTR.
+   \ The next rows union folded into this item's chain, else NULL-PTR; the
+   \ chain's first item binds their columns after its own.
    FIELD joined ^item
 ;STRUCTURE
 
@@ -3495,9 +3494,8 @@ STRUCTURE fixes DERIVE addr
    {: plan src:^ from:^ where:^ :}
    from src SOURCE-ROWS @ s" u" +FROM plan src where +ROWS-OK ;
 
-\ One branch of a union: the triple over the records, of one description
-\ source, as r, a relation of its own, its bindings with room for n more;
-\ for a rows union it reads the source's `rows`.
+\ Branch r, a relation of its own, of the triple over one source's records,
+\ its bindings with room for n more; where rows holds it reads `rows` F.
 : SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n -- )
    {: plan triple:n recs:^ r:^ rows:bool more:n :}
    plan WORK-ARENA {: work:^ :}
@@ -3770,9 +3768,8 @@ STRUCTURE fixes DERIVE addr
       then
    repeat drop ;
 
-\ Appends `SELECT <cols> FROM ... WHERE ...` of branch r as cols presents
-\ it, x if not empty as a last column rn, and where ok holds its WHERE as
-\ a last column ok instead; answers the NULL chain.
+\ Appends `SELECT <cols> FROM ... WHERE ...` of r as cols presents it, x as
+\ rn unless empty, the WHERE as ok where ok holds; answers the NULL chain.
 : +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool ^rel
       -- ^rel )
    {: plan out:^ r:^ cols:^ x:str ok:bool ch:^ :}
@@ -3969,9 +3966,8 @@ STRUCTURE fixes DERIVE addr
       cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
    loop plan r cols on ADOPT-ALL ;
 
-\ Joins the derived table into r under a new alias, which it answers, and
-\ drops the variables it SETTLED. Each column meets through the plan's
-\ column binding: the item's stay for LATE.
+\ Joins the derived table into r under the alias it answers, less what it
+\ SETTLED; columns meet by the plan's column binding: the item's stay for LATE.
 : JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
@@ -4154,7 +4150,7 @@ STRUCTURE fixes DERIVE addr
    loop NULL-PTR ;
 
 \ The description source of the item's live choices whose `rows` F and
-\ subject slot are src's, else -1.
+\ subject slot are src's, else -1; PRUNE leaves a folded union one.
 : ROW-ORIGIN ( ^plan ^item ^source -- n )
    {: plan it:^ src:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
@@ -4190,10 +4186,8 @@ STRUCTURE fixes DERIVE addr
       x ITEM-JOINED @
    repeat drop ;
 
-\ Branch b over the records of description source origin, of a rows union
-\ where rows holds; what it reads in the work arena is cut back once b is
-\ built. Its bindings are made with room for the folded unions' occurrences,
-\ so +JOINED never grows them.
+\ Branch b over source origin's records, of a rows union where rows holds,
+\ its bindings with room for the occurrences +JOINED adds.
 : ORIGIN-BRANCH ( ^plan ^item n ^relation bool -- )
    {: plan it:^ origin:n b:^ rows:bool :}
    plan WORK-ARENA {: work:^ :}
@@ -4206,11 +4200,8 @@ STRUCTURE fixes DERIVE addr
    plan it origin b +JOINED
    work mark ARENA:CUT ;
 
-\ Sets the item's branches, one per description source it reads, in the
-\ texts and their run's region unless ts is NULL-PTR, those of a rows union
-\ where rows holds. Each counts a read for the item and one for each union
-\ folded into it, as they count unfolded, the first's being their own,
-\ merged or not: it holds records.
+\ Sets the item's branches, in ts unless NULL-PTR, of a rows union where
+\ rows holds; each but the first counts a read per union, NEW-ITEM the first's.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
    0 it ITEM-JOINED @ begin dup NULL-PTR <> while
@@ -4230,9 +4221,8 @@ STRUCTURE fixes DERIVE addr
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
 
-\ Joins a pattern of several description sources into the group: a UNION
-\ ALL of a branch per source, joined empty where BRANCHES-READ?; for a rows
-\ union the group tests its ok column.
+\ Joins a union item into the group as a UNION ALL of its branches, empty
+\ where BRANCHES-READ?; the group tests a rows union's ok column.
 : UNION-SQL ( ^plan ^item bool ^relation -- )
    {: plan it:^ rows:bool group:^ :}
    group RELATION-FROM @ s"  CROSS JOIN " +SEP
@@ -7586,10 +7576,8 @@ STRUCTURE term-list DERIVE addr
    x SOURCE-S @ y SOURCE-S @ SAME-SLOT? and if true exit then
    plan x SOURCE-S @ SLOT-KIND y SOURCE-S @ SLOT-KIND KINDS-COMPATIBLE? 0= ;
 
-\ Whether union items a and b, of one run, are rows unions of one subject
-\ variable that read one row of each `rows` F for it: each ROWS-APART?, and
-\ each two of their live records ROW-PAIR?. PRUNE has left each live record
-\ of one a compatible one in the other, which ROW-PAIR? makes share its F.
+\ Whether rows unions a and b, of one run, read one row of each `rows` F
+\ for one subject variable.
 : SAME-ROW? ( ^plan ^item ^item -- bool )
    {: plan a:^ b:^ :}
    a ITEM-UNION @ b ITEM-UNION @ and 0= if false exit then
@@ -7880,10 +7868,8 @@ ENUM fold-on unlinked end ;ENUM
    rg NULL-PTR = if NULL-PTR exit then
    rg REGION-ALLOCATOR NEW-TRANSIENT ;
 
-\ Folds the run from..to in connected order, its rows unions joined and
-\ the unions' branches built first: LATE runs before each driver UNLINKED?
-\ holds of, and at the end. The unread unions' blocks go back for later
-\ runs once the run ends.
+\ Folds the run from..to in connected order once its rows unions are joined
+\ and branches built: LATE before each driver UNLINKED? holds of, and at end.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan items from to r CONNECT

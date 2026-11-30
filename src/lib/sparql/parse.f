@@ -267,7 +267,7 @@ private
    then ;
 
 \ Reading's sets live in a work frame cut once the query is read; the
-\ term interns stay in the syntax's arena, where the store looks terms up.
+\ term interns stay in the syntax's arena: a compile looks constants up.
 : PARSE ( str ^ARENA:arena -- ^syntax )
    SYNTAX-NEW {: state :}
    state SYNTAX-WORK @ {: work:^ :}

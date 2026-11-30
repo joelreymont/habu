@@ -1285,9 +1285,8 @@ package SPARQL
       then 1+
    repeat drop s" " ;
 
-\ A union met by the bindings so far is joined by arms; where its sources
-\ give `rows` it reads each F alone with no WHERE, its conditions, `rows`'
-\ column first, a column ok that the union's alias tests.
+\ A met union is joined by arms; with `rows` it reads each F alone with no
+\ WHERE, its conditions, `rows`' column first, a column ok its alias tests.
 : TEST-ROWS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?x <urn:t> ?s . ?s <urn:e> ?o }" {: q:str :}
@@ -1307,9 +1306,8 @@ package SPARQL
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
 
-\ Sources with `rows`, their subjects unique: rdf:type and urn:label of a
-\ node, by k.node_rows' ok and labelled, and of a fact, by k.fact_rows' ok;
-\ node and fact are disjoint parts of id.
+\ rdf:type and urn:label of node by k.node_rows' ok and labelled, of fact by
+\ k.fact_rows' ok, subjects unique; node and fact are disjoint parts of id.
 : ROW-JOIN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}]}" ;
 
@@ -1321,9 +1319,8 @@ package SPARQL
    ROW-JOIN-STORE from to store PAIR-REPLACE
    q store VEC:BYTES al PAIR-SQL ;
 
-\ Two rows unions on one subject read one row of each F, one union of a
-\ branch per F testing both patterns' conditions in its ok, unless a
-\ subject slot is not unique or one reads two sources of one F.
+\ Two rows unions on one subject read one union of a branch per F, its ok
+\ testing both; not where a subject slot is loose or one reads two of an F.
 : TEST-ROW-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?k . ?s <urn:label> ?l }"

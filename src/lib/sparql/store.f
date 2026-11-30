@@ -143,15 +143,13 @@ ENUM slot
    ;MATCH ;
 
 \ A record: a source of the description, or one combination of its `cols`
-\ slots' columns; graph is empty for the default graph, unscoped for a
-\ source without one, rows and where, its `rows` F and c, for a source
-\ without `rows`; origin indexes the description's source.
+\ slots' columns; origin indexes the description's source.
 STRUCTURE source DERIVE addr
    FIELD from str
-   FIELD unscoped str
-   FIELD rows str
-   FIELD where str
-   FIELD graph str
+   FIELD unscoped str  \ empty for a source without one
+   FIELD rows str  \ its `rows` F, empty for a source without `rows`
+   FIELD where str  \ its `rows` c, empty for a source without `rows`
+   FIELD graph str  \ empty for the default graph
    FIELD s slot
    FIELD p slot
    FIELD o slot
