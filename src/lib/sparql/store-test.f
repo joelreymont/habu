@@ -205,6 +205,14 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
    s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
+   arena ST-SOURCE-REJECTS
+   s" sources of one from between another's agree" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   [: drop false ;] arena READ-STORE STORE-SOURCES @ 2 VEC:AT
+   SOURCE-UNSCOPED @ s" u" T$=
+   s" sources of one from between another's differ" T-LABEL
+   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:366: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}

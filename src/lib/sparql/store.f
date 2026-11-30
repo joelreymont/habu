@@ -163,9 +163,11 @@ STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
 STRUCTURE store DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
+   FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD keys ^VEC:vector<key-set>
    FIELD sources ^VEC:vector<source>
    FIELD origins ^VEC:vector<origin>  \ at each record's origin
+   FIELD froms ^n  \ a MAP of each `from` to its first source's origin
    \ Records whose `p` is a term, by its text, a uri's being its value
    \ alone, then record order: one IRI's records are a run.
    FIELD terms ^VEC:vector<n>
@@ -367,6 +369,7 @@ STRUCTURE term-members DERIVE addr
    store STORE-SHAPES @ {: shapes:^ :}
    shapes VEC:PUSH {: row:^ :}
    name arena DECODED$ row SHAPE-NAME !
+   shapes VEC:COUNT 1- store STORE-PLACES @ row SHAPE-NAME @ MAP:SET
    -1 row SHAPE-PARENT !
    v s" within" HAS? if -1 row SHAPE-ROOT ! exit then
    shapes VEC:COUNT 1- row SHAPE-ROOT !
@@ -606,10 +609,13 @@ STRUCTURE term-members DERIVE addr
    [: dup NO-TERM-MEMBERS g store arena GRAPH-TERM$ ;] MEM:WITH-RECORD ;
 
 : SHAPE-INDEX ( JSON:value ^store -- n ) {: v store:^ :}
-   store STORE-SHAPES @ {: shapes:^ :}
-   shapes VEC:COUNT 0 ?do
-      v shapes i VEC:AT SHAPE-NAME @ JSON:STRING= if i unloop exit then
-   loop
+   v JSON:STRING? if
+      store STORE-PLACES @ {: places:^ :}
+      v [: places swap MAP:GET ;] JSON:WITH-STRING MATCH option
+         none OF ENDOF
+         some OF exit ENDOF
+      ;MATCH
+   then
    v s" the name of a shape in `shapes`"
    s" declare the shape in `shapes` or name a declared one" JSON:REJECT ;
 
@@ -923,21 +929,23 @@ STRUCTURE term-members DERIVE addr
    name v s" p" k SOURCE-MEMBERS-P KEPT-AS? if exit then
    name v s" o" k SOURCE-MEMBERS-O KEPT-AS? drop ;
 
-\ Rejects source v when an earlier source of its `from` gives another
-\ `unscoped`.
+\ Rejects source v when the first source of its `from` gives another
+\ `unscoped`, and makes v its `from`'s first where none came before.
 : CHECK-UNSCOPED ( ^source JSON:value ^store -- )
    {: base:^ v store:^ :}
-   store STORE-SOURCES @ {: list:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT {: row:^ :}
-      row SOURCE-FROM @ base SOURCE-FROM @ STR:= if
-         row SOURCE-UNSCOPED @ base SOURCE-UNSCOPED @ STR:= 0= if
-            v s" the `unscoped` of the other sources of its `from`"
-            s" give every source of this `from` the same `unscoped`, or none"
-            JSON:REJECT
-         then
-      then
-   loop ;
+   store STORE-FROMS @ base SOURCE-FROM @ MAP:GET MATCH option
+      none OF
+         base SOURCE-ORIGIN @ store STORE-FROMS @ base SOURCE-FROM @ MAP:SET
+         exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: first:n :}
+   store STORE-ORIGINS @ first VEC:AT ORIGIN-FIRST @ {: k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-UNSCOPED @
+   base SOURCE-UNSCOPED @ STR:= if exit then
+   v s" the `unscoped` of the other sources of its `from`"
+   s" give every source of this `from` the same `unscoped`, or none"
+   JSON:REJECT ;
 
 \ Member name of `rows` v, rejected unless a string that is not empty; an
 \ absent member rejects v.
@@ -971,11 +979,11 @@ STRUCTURE term-members DERIVE addr
    base SOURCE-FROM !
    k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
    base SOURCE-UNSCOPED !
+   origin base SOURCE-ORIGIN !
    base v store CHECK-UNSCOPED
    k SOURCE-MEMBERS-ROWS @ base arena READ-ROWS
    k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT store arena READ-GRAPH
    base SOURCE-GRAPH !
-   origin base SOURCE-ORIGIN !
    v s" p" SLOT-WIDTH {: wp:n :}  v s" o" SLOT-WIDTH {: wo:n :}
    0 v +RECORDS {: count:n :}
    base count store NEW-RECORDS {: first:n :}
@@ -1067,13 +1075,17 @@ STRUCTURE term-members DERIVE addr
    al 0 [type] source VEC:NEW store STORE-SOURCES !
    al 0 [type] origin VEC:NEW store STORE-ORIGINS !
    v s" shapes" JSON:GET {: shapes :}
-   store STORE-SHAPES @ shapes OBJECT-SIZE VEC:RESERVE
+   shapes OBJECT-SIZE {: count:n :}
+   store STORE-SHAPES @ count VEC:RESERVE
+   store STORE-PLACES count arena MAP-FOR
    shapes [: store arena ADD-SHAPE ;] JSON:EACH-MEMBER
    shapes [: store LINK-PART ;] JSON:EACH-MEMBER
    shapes [: store RESOLVE-PART ;] JSON:EACH-MEMBER
    v store named arena READ-KEYS
    v s" sources" JSON:GET {: sources :}
-   store STORE-ORIGINS @ sources ARRAY-LENGTH VEC:RESERVE
+   sources ARRAY-LENGTH {: origins:n :}
+   store STORE-ORIGINS @ origins VEC:RESERVE
+   store STORE-FROMS origins arena MAP-FOR
    store STORE-SOURCES @ sources RECORD-COUNT VEC:RESERVE
    0 sources [: store arena ADD-SOURCE ;] JSON:EACH drop
    store arena INDEX-RECORDS
