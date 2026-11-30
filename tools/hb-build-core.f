@@ -360,13 +360,16 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 
 \ Loaded before the seal in every build: past it no code reaches a private word
 \ of these files' packages. The files after the POSIX? test load only for POSIX
-\ targets.
+\ targets, and ffi-abi.f for Windows too.
 : ENGINE-LIB-FILES ( -- )
    s" src/lib/fmt.f" REQUIRE-FILE
    s" src/lib/byte-buffer.f" REQUIRE-FILE
    s" src/lib/reason.f" REQUIRE-FILE
    s" src/habu/data-floor.f" REQUIRE-FILE
-   POSIX? 0= if exit then
+   POSIX? 0= if
+      TARGET @ TARGET-WINDOWS? if s" src/lib/ffi-abi.f" REQUIRE-FILE then
+      exit
+   then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE
    s" src/lib/c2-memory.f" REQUIRE-FILE

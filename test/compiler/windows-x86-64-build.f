@@ -2,8 +2,9 @@
 \ so it runs on every host and never runs the .exe. One program built cold,
 \ then warm into the same output directory, writes byte-identical files whose
 \ header is a console x64 PE at its fixed base. A program that opens a file
-\ calls a row the Windows kernel lacks, one requiring src/lib/ffi-abi.f fails
-\ that file's target test, and the target builds no engine: each is rejected.
+\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS or
+\ with a float input is no Windows call, FFI:PROCESS-HANDLE is not defined there,
+\ and the target builds no engine: each is rejected.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -135,14 +136,37 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : OPEN-SRC ( -- str )
    s\" require src/lib/string.f\n: MAIN ( -- ) s\\\" /x\\x00\" STR:DATA open-rd drop ;" ;
 
+\ Windows has no process-wide symbol table.
+: PROCESS-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID GetCurrentProcessId ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PID . ;" ;
+
+\ The Windows seam's calls pass integer cells only.
+: FLOAT-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: NAP Sleep ( r -- ) ;FUNCTION\n: MAIN ( -- ) ;" ;
+
 : REJECTIONS ( CMD:command -- CMD:command )
    OPEN-SRC s" open.f" s" open.exe" CASE!
    s" a program that opens a file is rejected at the link" T-LABEL
    s" error[E-LINK-FOREIGN-WORD]" REJECTED
-   s\" require src/lib/ffi-abi.f\n: MAIN ( -- ) ;"
-   s" ffi.f" s" ffi.exe" CASE!
-   s" a program requiring src/lib/ffi-abi.f is rejected by its target test" T-LABEL
-   s" error[E-TARGET]: this file does not build for windows-x86-64" REJECTED ;
+   PROCESS-SRC s" process.f" s" process.exe" CASE!
+   s" a FUNCTION: under PROCESS-SYMBOLS is rejected" T-LABEL
+   s" error[E-FFI-LIBRARY]: Windows has no process-wide symbols" REJECTED
+   s" the rejection names the fix" T-LABEL
+   CMD:ERR$ s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll"
+   STR:CONTAINS? TTRUE
+   FLOAT-SRC s" float.f" s" float.exe" CASE!
+   s" a FUNCTION: with a float input is rejected" T-LABEL
+   s" error[E-FFI-SYNTAX]: a Windows call takes no float input" REJECTED
+   s" the rejection names the input" T-LABEL
+   CMD:ERR$ s" found: the input at place 0, an r" STR:CONTAINS? TTRUE ;
+
+: HANDLE-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\n: MAIN ( -- ) FFI:PROCESS-HANDLE . ;" ;
+
+: NO-PROCESS-HANDLE ( CMD:command -- CMD:command )
+   HANDLE-SRC s" handle.f" s" handle.exe" CASE!
+   s" a program calling FFI:PROCESS-HANDLE is rejected as it compiles" T-LABEL
+   s" error[E-UNDEFINED]: cannot find word `FFI:PROCESS-HANDLE`" REJECTED ;
 
 : NO-ENGINE ( CMD:command -- CMD:command )
    s" engine.exe" EXE!
@@ -154,7 +178,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    rc EXIT-STATUS:USAGE T= ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS NO-ENGINE ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER REJECTIONS NO-PROCESS-HANDLE NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )

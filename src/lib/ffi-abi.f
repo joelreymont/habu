@@ -1,7 +1,10 @@
-\ ffi-abi.f - checked AAPCS64 and SysV FFI calls, package FFI. AAPCS64 passes
-\ eight integer and eight float registers, SysV six and eight. FUNCTION: is the
-\ only call surface: its word names a row, never an address, and the row and
-\ staging words are private.
+\ ffi-abi.f - checked AAPCS64 and SysV FFI calls, and Microsoft x64 calls of
+\ up to eight integer arguments, package FFI. AAPCS64 passes eight integer and
+\ eight float registers, SysV six and eight. FUNCTION: is the only call
+\ surface: its word names a row, never an address, and the row and staging
+\ words are private. On Windows FFI:ERRNO is the Win32 last-error code, not
+\ an errno number. A word has one definition; only the step the loaders'
+\ calls differ in has a form per target, by `[if]`.
 \ STORAGE CLASS. TASK-LOCAL: marshalling buffers and the DLSYM loader block;
 \ calls nest only through a C callback, which shares them. PROCESS-WIDE: rows,
 \ whose addresses, handles and failures are scratch.
@@ -32,7 +35,7 @@
 
 require src/lib/ieee754.f
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 s" src/core/exit-status.f" required
 s" src/lib/error.f" required
 s" src/lib/span.f" required
@@ -43,6 +46,11 @@ s" src/lib/adt/option.f" required
 s" src/lib/adt/nullable.f" required
 s" src/lib/codegen.f" required
 s" src/lib/memory.f" required
+HB-TARGET-WINDOWS? [if]
+   require src/lib/heap.f
+   require src/lib/vector.f
+   require src/lib/utf16.f
+[then]
 
 package FFI
 
@@ -140,10 +148,34 @@ CAST: CELL>PTR ( n -- ^u8 )
    {: value:^ off:n :}
    value PTR>CELL off STACK-VALUE! ;
 
-: DLOPEN-RAW ( ^u8 n -- n ) {: path:^ flags:n :}
+\ The handle, or 0 and why, the loader's reason read through dlerr at once: a
+\ later loader call replaces it. why is 0 when dlerr is 0 or the open succeeded.
+HB-TARGET-WINDOWS? 0= [if]
+\ why is dlerror's text.
+: OPEN-RAW ( ^u8 n n -- n n )
+   {: path:^ flags:n dlerr:n :}
    path PTR>CELL FFI-DLBUF !
    flags FFI-DLBUF CELL + !
-   FFI-DLBUF 2 dlopen-entry ffi-call-n ;
+   FFI-DLBUF 2 dlopen-entry ffi-call-n {: handle:n :}
+   handle 0= dlerr 0 <> and if handle FFI-BUF 0 dlerr ffi-call-n exit then
+   handle 0 ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ LoadLibraryW takes no flags and a UTF-16LE path; converting the path with
+\ its 0 byte gives the two-byte terminator. why is GetLastError's DWORD.
+: OPEN-RAW ( ^u8 n n -- n n )
+   nip {: path:^ dlerr:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: path dup ZLEN 1+ >str v UTF16:APPEND-UTF8>LE
+      v VEC:BYTES STR:DATA PTR>CELL FFI-DLBUF !
+      FFI-DLBUF 1 dlopen-entry ffi-call-n
+      dup 0= dlerr 0 <> and
+      if FFI-BUF 0 dlerr ffi-call-n $FFFFFFFF and else 0 then ;]
+   [: v VEC:DELETE ;] finally ;
+[then]
+
+: DLOPEN-RAW ( ^u8 n -- n ) 0 OPEN-RAW drop ;
 
 : DLSYM-RAW ( n ^u8 -- n ) {: handle:n name:^ :}
    handle FFI-DLBUF !
@@ -315,14 +347,17 @@ variable LIB-N
    {: value:n idx:n :}
    value idx LIB-NEXT-OFF LIB-FIELD ! ;
 
+\ The handle of the process's own symbols. Windows has none: ;FUNCTION rejects
+\ PROCESS-SYMBOLS there, so no lib 0 row asks.
+: OWN-HANDLE ( -- n ) HB-TARGET-MACOS? if -2 exit then 0 ;
+
+HB-TARGET-WINDOWS? 0= [if]
 public
 \ The handle FFI:DLSYM takes for the process's own symbols.
-: PROCESS-HANDLE ( -- n )
-   HB-TARGET-LINUX? if 0 exit then
-   HB-TARGET-MACOS? if -2 exit then
-   E-FFI-LIBRARY throw ;
-
+: PROCESS-HANDLE ( -- n ) OWN-HANDLE ;
 private
+[then]
+
 \ Library index idx's path, as LIBRARY-PATH and LIB-INDEX number it (from 1).
 : LIB-ROW@ ( n -- str ) 1- {: row:n :} row LIB-PATH row LIB-LEN@ >str ;
 
@@ -363,16 +398,38 @@ private
    s" install the library, or name a path the loader finds" ;
 
 \ why, the loader's reason, goes on tried's note only: a later loader call
-\ replaces it, and dlerror's NULL means it kept none.
-: REASON$ ( n n n -- str str )
-   {: why:n tried:n lib:n :}
-   why 0 <> lib tried = and if s" : " why CELL>PTR dup ZLEN >str exit then
-   s" " s" " ;
+\ replaces it, and 0 means it kept none.
+HB-TARGET-WINDOWS? 0= [if]
+\ why is dlerror's text.
+: REASON-LEN ( n -- n ) {: why:n :}
+   s" : " STR:LEN why CELL>PTR ZLEN + ;
+
+: REASON-PUT ( ^u8 n n -- n )
+   {: line:^ at:n why:n :}
+   line at s" : " PUT why CELL>PTR dup ZLEN >str PUT nip ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ why is GetLastError's code, a DWORD, written in decimal.
+: REASON-LEN ( n -- n ) {: why:n :}
+   s" : Windows error " STR:LEN why
+   begin swap 1+ swap 10 / dup 0= until drop ;
+
+\ The digits go from the line's end back, lowest first.
+: REASON-PUT ( ^u8 n n -- n )
+   {: line:^ at:n why:n :}
+   at why REASON-LEN + {: end:n :}
+   line at s" : Windows error " PUT 2drop
+   why end begin
+      1- over 10 mod [char] 0 + over line swap + c!
+      swap 10 / swap
+   over 0= until 2drop end ;
+[then]
 
 : NOTE-LEN ( n n n -- n )
    {: why:n tried:n lib:n :}
-   why tried lib REASON$ {: s:str r:str :}
-   NOTE$ STR:LEN lib LIB-ROW@ STR:LEN + 1+ s STR:LEN + r STR:LEN + ;
+   NOTE$ STR:LEN lib LIB-ROW@ STR:LEN + 1+
+   why 0 <> lib tried = and if why REASON-LEN + then ;
 
 \ The notes' length from lib along next.
 : NOTES-LEN ( n n n -- n )
@@ -383,8 +440,9 @@ private
 
 : NOTE-PUT ( ^u8 n n n n -- str )
    {: line:^ at:n why:n tried:n lib:n :}
-   why tried lib REASON$ {: s:str r:str :}
-   line at NOTE$ PUT lib LIB-ROW@ PUT s" '" PUT s PUT r PUT >str ;
+   line at NOTE$ PUT lib LIB-ROW@ PUT s" '" PUT nip
+   why 0 <> lib tried = and if line swap why REASON-PUT then
+   line swap >str ;
 
 \ One note per library from lib along next.
 : NOTES-PUT ( ^u8 n n n n -- str )
@@ -400,42 +458,39 @@ private
    s STR:DATA s STR:LEN OPEN-HELP$ HELP-PUT
    ERROR-TEXT:TYPE ;
 
-\ lib heads the chain the record names.
+\ lib heads the chain the record names; why is tried's reason.
 : OPEN-REPORT ( n n n -- )
-   {: dlerr:n tried:n lib:n :}
-   FFI-BUF 0 dlerr ffi-call-n {: why:n :}
+   {: why:n tried:n lib:n :}
    why tried lib
    OPEN-HEAD$ STR:LEN lib LIB-ROW@ STR:LEN + 1+
    why tried lib NOTES-LEN + OPEN-HELP$ STR:LEN HELP-LEN + MEM:BYTES-ALLOC-LEN
    [: OPEN-BODY ;] MEM:WITH-BYTES ;
 
-\ The first handle from lib along next and the library that holds it, or 0 and
-\ tried: the last library this walk failed to open, else tried as given. A
-\ failed row is skipped without the loader, and next always names an earlier
-\ row, so the walk ends.
-: OPEN-WALK ( n n -- n n )
-   {: tried:n lib:n :}
-   lib 0= if tried 0 exit then
+\ The library that holds the first handle from lib along next, the handle and
+\ 0; or tried, 0 and why: tried the last library this walk failed to open,
+\ why that open's reason, else both as given. A failed row is skipped without
+\ the loader, and next always names an earlier row, so the walk ends.
+: OPEN-WALK ( n n n n -- n n n )
+   {: dlerr:n why:n tried:n lib:n :}
+   lib 0= if tried 0 why exit then
    lib 1 - {: slot:n :}
-   slot LIB-HANDLE@ dup 0 <> if lib swap exit then
+   slot LIB-HANDLE@ dup 0 <> if lib swap 0 exit then
    drop
-   slot LIB-FAILED? if tried slot LIB-NEXT@ RECURSE exit then
-   slot LIB-PATH FFI-RTLD-NOW DLOPEN-RAW
-   dup 0 <> if dup slot LIB-HANDLE! lib swap exit then
-   drop
+   slot LIB-FAILED? if dlerr why tried slot LIB-NEXT@ RECURSE exit then
+   slot LIB-PATH FFI-RTLD-NOW dlerr OPEN-RAW {: handle:n reason:n :}
+   handle 0 <> if handle slot LIB-HANDLE! lib handle 0 exit then
    1 slot LIB-FAILED!
-   lib slot LIB-NEXT@ RECURSE ;
+   dlerr reason lib slot LIB-NEXT@ RECURSE ;
 
-\ The handle for lib and the library that holds it. dlerr is dlerror's address,
-\ resolved before the walk so that no loader call runs between the last failed
-\ open and OPEN-REPORT's read of its reason. A walk that opened nothing reports
-\ only when it failed an open of its own.
+\ The handle for lib and the library that holds it. dlerr is the loader's
+\ reason row's address, or 0 while that row itself resolves. A walk that
+\ opened nothing reports only when it failed an open of its own.
 : LIB-RESOLVE ( n n -- n n )
    {: dlerr:n lib:n :}
-   lib 0= if PROCESS-HANDLE 0 exit then
-   0 lib OPEN-WALK {: tried:n handle:n :}
+   lib 0= if OWN-HANDLE 0 exit then
+   dlerr 0 0 lib OPEN-WALK {: tried:n handle:n why:n :}
    handle 0 <> if handle tried exit then
-   tried 0 <> if dlerr tried lib OPEN-REPORT then
+   tried 0 <> if why tried lib OPEN-REPORT then
    E-FFI-DLOPEN throw ;
 
 : SYMBOL-HEAD$ ( -- str )
@@ -462,26 +517,56 @@ variable DLERROR-FN-CELL
 : ERRNO-FN ( -- n ) ERRNO-FN-CELL @ ;
 : DLERROR-FN ( -- n ) DLERROR-FN-CELL @ ;
 
-\ The row's address, resolved through its library at its first call.
+HB-TARGET-WINDOWS? [if]
+variable ERRNO-SET-FN-CELL                \ SetLastError's row
+: ERRNO-SET-FN ( -- n ) ERRNO-SET-FN-CELL @ ;
+[then]
+
+\ The row's address, resolved through its library at its first call. The
+\ reason row resolves with no reason row; on POSIX dlerror's row is lib 0.
 : FN-RESOLVE ( n -- n ) {: idx:n :}
    idx FN-ADDR@ dup 0 <> if exit then
    drop
    idx FN-LIB@ {: lib:n :}
-   lib 0 <> if DLERROR-FN RECURSE else 0 then lib LIB-RESOLVE {: handle:n held:n :}
+   idx DLERROR-FN <> lib 0 <> and if DLERROR-FN RECURSE else 0 then
+   lib LIB-RESOLVE {: handle:n held:n :}
    handle idx FN-NAME DLSYM-RAW
    dup 0= if idx held SYMBOL-REPORT E-FFI-DLSYM throw then
    dup idx FN-ADDR! ;
 
-\ The errno accessor resolves first, so a lookup gives back errno as the caller
-\ left it: the loader may change it even when it succeeds.
+HB-TARGET-WINDOWS? 0= [if]
+: ERR-ROW? ( n -- bool ) ERRNO-FN = ;
+
+\ errno is a four-byte C int at the address the errno row answers.
+: ERR-SAVE ( -- n )
+   FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32@ ;
+
+: ERR-RESTORE ( n -- ) {: saved:n :}
+   saved FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32! ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+: ERR-ROW? ( n -- bool ) {: idx:n :}
+   idx ERRNO-FN = idx ERRNO-SET-FN = or ;
+
+\ SetLastError resolves before the read: the loader may change the last error.
+: ERR-SAVE ( -- n )
+   ERRNO-SET-FN FN-RESOLVE drop
+   FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n ;
+
+: ERR-RESTORE ( n -- ) ERRNO-SET-FN FN-RESOLVE ffi-call-1 drop ;
+[then]
+
+\ The rows ERR-SAVE calls resolve first, so a lookup gives back errno or the
+\ last error as the caller left it: the loader may change it even when it
+\ succeeds.
 : FN-LOOKUP ( n -- n ) {: idx:n :}
    idx FN-ADDR@ dup 0 <> if exit then
    drop
-   idx ERRNO-FN = if idx FN-RESOLVE exit then
-   FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR {: cell:^ :}
-   cell LE:U32@ {: saved:n :}
+   idx ERR-ROW? if idx FN-RESOLVE exit then
+   ERR-SAVE {: saved:n :}
    idx FN-RESOLVE {: fn:n :}
-   saved cell LE:U32!
+   saved ERR-RESTORE
    fn ;
 
 \ The row's address, its cached cell read in line, as a call reads it every
@@ -541,7 +626,7 @@ public
 
 private
 
-\ ?TARGET, at the head of this file, admits only macOS and the Linux kernel.
+\ The POSIX targets' errno accessor: macOS's, else glibc's.
 : ERRNO-SYMBOL$ ( -- str )
    HB-TARGET-MACOS? if s" __error" exit then
    s" __errno_location" ;
@@ -562,6 +647,18 @@ private
 \ The cells a declaration's stack arguments and private record copies share.
 : STACK-CELLS ( -- n ) FFI-MAX-ARGS ;
 
+\ A soname version names a POSIX shared library; a DLL's name carries none.
+: VERSIONED-REJECT ( -- )
+   s" E-FFI-LIBRARY" REJECTION:OPEN
+   s" VERSIONED-LIBRARY names POSIX shared libraries only" REJECTION:EMIT-STR
+   DEFINER-PLACE
+   s" expected" REJECTION:NOTE  s" LIBRARY and a DLL's file name" REJECTION:EMIT-STR
+   s" found" REJECTION:NOTE  s" VERSIONED-LIBRARY on " REJECTION:EMIT-STR
+   HB-TARGET$ REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
 \ Render into the caller's CODEGEN buffer; the caller owns the returned span.
 : LIBRARY-NAME$ ( str n ^n -- str ) {: base:str version:n buf:^ :}
    buf CODEGEN:RESET
@@ -574,7 +671,7 @@ private
    else HB-TARGET-LINUX? if
       s" .so." buf CODEGEN:APPEND-STRING
       version buf CODEGEN:APPEND-DECIMAL
-   else E-FFI-LIBRARY throw then then
+   else VERSIONED-REJECT then then
    buf CODEGEN:CONTENTS ;
 
 : PROCESS ( -- n ) 0 ;
@@ -736,8 +833,9 @@ public
    $FFFFFFFF and $80000000 xor $80000000 - ;
 
 \ errno is this package's own binding, written by hand because the declarer is
-\ defined below it, in this package. libc's location is thread-local and the
-\ value is a four-byte C int.
+\ defined below it, in this package.
+HB-TARGET-WINDOWS? 0= [if]
+\ libc's location is thread-local and the value is a four-byte C int.
 : ERRNO ( -- n )
    ERRNO-FN CALL-0 CELL>PTR LE:U32@ ;
 
@@ -748,6 +846,23 @@ public
 ERRNO-SYMBOL$ PROCESS 0 0 DECLARE-ROW ERRNO-FN-CELL !
 
 s" dlerror" PROCESS 0 0 DECLARE-ROW DLERROR-FN-CELL !
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ The thread's last-error code, a DWORD.
+: ERRNO ( -- n )
+   ERRNO-FN CALL-0 $FFFFFFFF and ;
+
+\ Sets the last error to 0, for a call whose failure only it tells.
+: ERRNO-CLEAR ( -- )
+   0 ERRNO-SET-FN CALL-1 drop ;
+
+\ GetLastError is both the errno row and the loader's reason row.
+s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 0 DECLARE-ROW
+dup ERRNO-FN-CELL !  DLERROR-FN-CELL !
+s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 0 DECLARE-ROW
+ERRNO-SET-FN-CELL !
+[then]
 
 
 \ FUNCTION: - declare a foreign function, get a checked word.
@@ -846,6 +961,8 @@ FFI-MAX-ARGS constant ARG-MAX
 \ The longest type text IN-TOKEN or OUT-TOKEN records, nullable<u8>, fits.
 $10 constant TYPE-CAP
 6 constant X86-INT-REG-MAX                \ SysV rdi, rsi, rdx, rcx, r8, r9
+4 constant WINDOWS-INT-REG-MAX            \ Microsoft x64 rcx, rdx, r8, r9
+8 constant WINDOWS-ARG-MAX                \ the Windows seam's ffi-call-8
 
 \ An input's kind: a cell, a `^u8`, an `r` or an `f32`.
 0 constant K-VALUE
@@ -1291,6 +1408,7 @@ private
 
 : INT-REGS ( -- n )
    HB-TARGET-LINUX-X86-64? if X86-INT-REG-MAX exit then
+   HB-TARGET-WINDOWS? if WINDOWS-INT-REG-MAX exit then
    HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or if REG-MAX exit then
    E-FFI-LIBRARY throw ;
 
@@ -1405,8 +1523,84 @@ private
    stk 0 > flt 0 > or if C-ABI exit then
    C-REG ;
 
+\ ---- what a Windows call takes -----------------------------------------------
+\ A Windows declaration rides CALL-k: up to eight integer C arguments and an
+\ integer or pointer result, the seam placing them under the Microsoft x64
+\ convention. Anything else is rejected at ;FUNCTION, naming what it holds.
+
+\ The effect's place of C argument idx; a str's length is at its str's.
+: ARG-PLACE ( n -- n ) {: idx:n :}
+   -1 idx 1+ 0 ?do ARG-TEXT-U i cells + @ 0 <> if 1+ then loop ;
+
+\ Opens the rejection at the token read last; the found text follows.
+: WINDOWS-OPEN ( str str str -- )
+   {: code:str m:str want:str :}
+   code REJECTION:OPEN  m REJECTION:EMIT-STR  DEFINER-PLACE
+   s" expected" REJECTION:NOTE  want REJECTION:EMIT-STR
+   s" found" REJECTION:NOTE ;
+
+: INPUT-AT ( n -- ) {: idx:n :}
+   s" the input at place " REJECTION:EMIT-STR  idx ARG-PLACE REJECTION:EMIT-U ;
+
+: WINDOWS-PROCESS ( -- )
+   CUR-LIB @ PROCESS <> if exit then
+   s" E-FFI-LIBRARY" s" Windows has no process-wide symbols"
+   s" a DLL selected with LIBRARY" WINDOWS-OPEN
+   s" PROCESS-SYMBOLS" REJECTION:EMIT-STR
+   s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll" HELP-END ;
+
+: WINDOWS-FLOAT ( n -- ) {: idx:n :}
+   s" E-FFI-SYNTAX" s" a Windows call takes no float input"
+   s" integer and pointer inputs" WINDOWS-OPEN
+   idx INPUT-AT
+   idx ARG-KIND@ K-FLOAT32 = if s" , an f32" else s" , an r" then
+   REJECTION:EMIT-STR
+   s" call a C function that takes the value through a ^u8" HELP-END ;
+
+: WINDOWS-RECORD ( n -- ) {: idx:n :}
+   s" E-FFI-SYNTAX" s" a Windows call takes no record by value"
+   s" integer and pointer inputs" WINDOWS-OPEN
+   idx INPUT-AT  s" , a record of " REJECTION:EMIT-STR
+   idx ARG-SBYTES@ REJECTION:EMIT-U  s"  bytes (STRUCT-ARG)" REJECTION:EMIT-STR
+   s" call a C function that takes the record's address" HELP-END ;
+
+: WINDOWS-ARG ( n -- ) {: idx:n :}
+   idx ARG-KIND@ FLOAT-KIND? if idx WINDOWS-FLOAT then
+   idx ARG-SBYTES@ 0 > if idx WINDOWS-RECORD then ;
+
+: WINDOWS-RESULT ( -- )
+   STRUCT-BYTES @ 0 > if
+      s" E-FFI-SYNTAX" s" a Windows call returns no record by value"
+      s" an integer or pointer result" WINDOWS-OPEN
+      s" a record of " REJECTION:EMIT-STR  STRUCT-BYTES @ REJECTION:EMIT-U
+      s"  bytes (STRUCT-RESULT)" REJECTION:EMIT-STR
+      s" call a C function that writes the record through a ^u8" HELP-END
+   then
+   RES-KIND @ R-FLOAT = RES-KIND @ R-FLOAT32 = or 0= if exit then
+   s" E-FFI-SYNTAX" s" a Windows call returns no float"
+   s" an integer or pointer result" WINDOWS-OPEN
+   RES-KIND @ R-FLOAT32 = if s" an f32 result" else s" an r result" then
+   REJECTION:EMIT-STR
+   s" call a C function that returns the value through a ^u8" HELP-END ;
+
+: WINDOWS-ARITY ( -- )
+   C-ARGS WINDOWS-ARG-MAX <= if exit then
+   s" E-FFI-ARITY" s" a Windows call takes at most 8 C arguments"
+   s" at most 8 C arguments, a str counting two" WINDOWS-OPEN
+   C-ARGS REJECTION:EMIT-U  s"  C arguments, the ninth from " REJECTION:EMIT-STR
+   WINDOWS-ARG-MAX INPUT-AT
+   s" call a C function that takes the inputs in a record, by its address"
+   HELP-END ;
+
+: WINDOWS-PLAN ( -- n n )
+   WINDOWS-PROCESS
+   ARG-N @ 0 ?do i WINDOWS-ARG loop
+   WINDOWS-RESULT  WINDOWS-ARITY
+   0 C-REG ;
+
 \ Answers the stack cells the call takes and the call it rides.
 : PLAN-CALL ( -- n n )
+   HB-TARGET-WINDOWS? if WINDOWS-PLAN exit then
    ARG-KIND ARG-WIDTH ARG-SBYTES C-ARGS VAR-START @ STRUCT-BYTES @ ARG-REG ARG-PAY
    PLAN-INPUTS {: flt:n stk:n :}
    STRUCT-BYTES @ 0 > RECORDS? or if
@@ -1539,6 +1733,9 @@ private
    HB-TARGET-MACOS? if
       s" name it with VERSIONED-LIBRARY, which spells it for macos" exit
    then
+   HB-TARGET-WINDOWS? if
+      s" name the DLL by its file name, e.g. KERNEL32.dll" exit
+   then
    E-FFI-LIBRARY throw ;
 
 : SPELLED$ ( -- str ) s" ' is spelled for the other target" ;
@@ -1555,6 +1752,10 @@ private
    then
    HB-TARGET-LINUX? if
       path s" .dylib" STR:ENDS-WITH? exit
+   then
+   HB-TARGET-WINDOWS? if
+      path s" .so" STR:ENDS-WITH? path s" .dylib" STR:ENDS-WITH? or
+      path s" .so." STR:CONTAINS? or exit
    then
    E-FFI-LIBRARY throw ;
 
