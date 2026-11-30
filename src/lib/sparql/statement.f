@@ -224,12 +224,14 @@ STRUCTURE ctes DERIVE addr
       {: p:^ :} p PIECE-REL @ NULL-PTR <> if true exit then r p NEXT-PIECE
    repeat drop false ;
 
+\ Whether the rel lasts the compile: its texts are not transient.
+: LASTING? ( ^rel -- bool ) REL-TEXTS @ TEXTS-TRANSIENT @ 0= ;
+
 \ Whether the child lasts as long as the rel: of its texts, or of texts
 \ that are not transient.
 : LASTS? ( ^rel ^rel -- bool )
    {: r:^ c:^ :}
-   c REL-TEXTS @ {: ts:^ :}
-   ts r REL-TEXTS @ = ts TEXTS-TRANSIENT @ 0= or ;
+   c REL-TEXTS @ r REL-TEXTS @ = c LASTING? or ;
 
 \ Whether a CTE from c on is recursive.
 : RECURSIVE? ( ^cte -- bool )

@@ -354,6 +354,17 @@ STRUCTURE layer DERIVE addr
    FIELD under ^layer
 ;STRUCTURE
 
+\ A variable's maybe bindings LOOKUP merged: the COALESCE's left and right
+\ operands' sql and shape, and the merged binding.
+STRUCTURE merged DERIVE addr
+   FIELD var n
+   FIELD left ^rel
+   FIELD left-shape n
+   FIELD right ^rel
+   FIELD right-shape n
+   FIELD binding ^binding
+;STRUCTURE
+
 \ A row the FROM reads once under the alias: of the FROM item `from`, by
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
@@ -583,6 +594,10 @@ STRUCTURE plan DERIVE addr
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
+   \ The bindings LOOKUP merged where both sides may be unbound and both
+   \ operands' rels are LASTING?, one per variable and pair of operands,
+   \ the statement's: a cut transient rel's address may be reused.
+   FIELD merges ^VEC:vector<merged>
    \ The statement's text; while BRANCHES builds a run's branches, the run
    \ region's transient texts.
    FIELD texts ^texts
@@ -1464,8 +1479,51 @@ defer EXISTS-SQL ( ^plan n -- )
    sure if s o TAKE true s BINDING-ALWAYS ! exit then
    plan s o COALESCED ;
 
+\ A copy of b in AL, COALESCED with o.
+: COALESCED-COPY ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   plan 1 NEW-BINDINGS {: m:^ :}
+   b m COPY-BINDING m LAST {: s:^ :}
+   plan s o COALESCED s ;
+
+\ COALESCED-COPY of maybe bindings b and o, made once in the statement
+\ where both operands' rels are LASTING?.
+: COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   b BINDING-SQL @ LASTING? o BINDING-SQL @ LASTING? and 0= if
+      plan b o COALESCED-COPY exit
+   then
+   plan PLAN-MERGES @ {: ms:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT {: e:^ :}
+      e MERGED-VAR @ b BINDING-VAR @ =
+      e MERGED-LEFT @ b BINDING-SQL @ = and
+      e MERGED-LEFT-SHAPE @ b BINDING-SHAPE @ = and
+      e MERGED-RIGHT @ o BINDING-SQL @ = and
+      e MERGED-RIGHT-SHAPE @ o BINDING-SHAPE @ = and if
+         e MERGED-BINDING @ unloop exit
+      then
+   loop
+   ms VEC:PUSH {: e:^ :}
+   b BINDING-VAR @ e MERGED-VAR !
+   b BINDING-SQL @ e MERGED-LEFT ! b BINDING-SHAPE @ e MERGED-LEFT-SHAPE !
+   o BINDING-SQL @ e MERGED-RIGHT ! o BINDING-SHAPE @ e MERGED-RIGHT-SHAPE !
+   plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
+   e MERGED-BINDING @ ;
+
+\ b's variable's binding once o joins it, as MERGE would leave b: o where
+\ b would take it, b where b stays, else COALESCED-PAIR's.
+: JOINED ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   o BINDING-ALWAYS @ if
+      b BINDING-ALWAYS @ 0= o RANK b RANK > or if o else b then exit
+   then
+   b BINDING-ALWAYS @ if b exit then
+   plan b o COALESCED-PAIR ;
+
 \ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
-\ first layer binding it merges its bindings, at lookup, into the under's copy.
+\ first layer binding it joins its bindings into the under's answer, with no
+\ copy: a merged binding is kept in `merges` where both operands last.
 : LOOKUP ( ^plan ^layer n -- ^binding )
    {: plan scope:^ var:n :}
    scope begin dup NULL-PTR <> while
@@ -1475,12 +1533,10 @@ defer EXISTS-SQL ( ^plan n -- )
       k -1 > if
          plan l LAYER-UNDER @ var RECURSE {: b:^ :}
          b NULL-PTR = if bs k VEC:AT exit then
-         plan 1 NEW-BINDINGS {: m:^ :}
-         b m COPY-BINDING m LAST {: s:^ :}
-         bs VEC:COUNT k ?do
+         b bs VEC:COUNT k ?do
             bs i VEC:AT {: o:^ :}
-            o BINDING-VAR @ var = if plan s o false MERGE then
-         loop s exit
+            o BINDING-VAR @ var = if plan swap o JOINED then
+         loop exit
       then
       l LAYER-UNDER @
    repeat drop NULL-PTR ;
@@ -8782,6 +8838,7 @@ ENUM fold-on unlinked end ;ENUM
    al 0 [type] node-set VEC:NEW plan PLAN-SETS !
    al 0 [type] node-test VEC:NEW plan PLAN-TESTS !
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !
+   al 0 [type] merged VEC:NEW plan PLAN-MERGES !
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
    INDEXES plan PLAN-FRESH !
    al NEW-CURSORS plan PLAN-CURSORS !
