@@ -664,6 +664,9 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
 
+\ TEXTS's allocator: a rel's WITH list lives as long as the rel.
+: SQL-AL ( ^plan -- ^ALLOC:allocator ) TEXTS TEXTS-AL @ ;
+
 \ Runs q with TEXTS ts and AL its allocator, then puts both back.
 : IN-TEXTS ( ^plan ^texts [ -- ] -- )
    {: plan ts:^ q :}
@@ -6037,9 +6040,9 @@ STRUCTURE fixes DERIVE addr
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}
    plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
    plan outs un +RELATION
-   plan AL NEW-CTES {: ws:^ :}
-   plan AL ws name CTE-AS-MATERIALIZED false t +CTE
-   plan AL ws met CTE-AS-MATERIALIZED false mb +CTE
+   plan SQL-AL NEW-CTES {: ws:^ :}
+   plan SQL-AL ws name CTE-AS-MATERIALIZED false t +CTE
+   plan SQL-AL ws met CTE-AS-MATERIALIZED false mb +CTE
    plan NEW-SQL {: u:^ :}
    ws CTES-FIRST @ u REL-WITH !
    plan u outs ucols +UNION-ALL
@@ -6550,7 +6553,7 @@ STRUCTURE fixes DERIVE addr
    plan it r DROP-BEFORE
    plan r SUBSELECT {: t:^ cols:^ :}
    plan w s" r" WALK-CTE-NAME {: n:str :}
-   plan AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
    plan NEW-SQL {: from:^ :}
    from plan NEW-CLAUSE plan plan TEXTS n TEXT-REL cols from +TABLE
    r INIT-RELATION ;
@@ -6826,7 +6829,7 @@ STRUCTURE fixes DERIVE addr
    else plan w body NODE-SEEDS then then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
-   plan AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
 
 \ Appends to the rel the join to the walk's pairs p on the condition,
 \ `true` when empty: ` JOIN nameP AS p ON` it, else ` CROSS JOIN LATERAL
@@ -6963,7 +6966,7 @@ STRUCTURE fixes DERIVE addr
       v s"  FROM " +SQL v n +SQL v s"  AS w" +SQL
       v w plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
-   plan AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
 
 \ An end of the walk whose value in a part is b: a constant meets b; a
 \ variable's first end is a column of the form, a later one meets it.
@@ -7101,7 +7104,7 @@ STRUCTURE fixes DERIVE addr
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    plan w SHAREABLE? w WALK-SHARED !
-   w WALK-SHARED @ if plan PLAN-CTES @ else plan AL NEW-CTES then
+   w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
       w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
       [: plan w STEPS
