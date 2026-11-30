@@ -266,6 +266,89 @@ private
       state s" the end of the query" state END-FIX REJECT
    then ;
 
+\ Node n's children, 0 for none: three walked on their own, then the next:
+\ a list's tail, a query's trailing VALUES, else child a, a chain's long side.
+: NODE-PARTS ( ^syntax n -- n n n n )
+   {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-IRI >= kind N-UNDEF <= and if 0 0 0 0 exit then
+   state node NODE-A@ state node NODE-B@ {: a:n b:n :}
+   state node NODE-C@ state node NODE-D@ {: c:n d:n :}
+   kind N-LIST = if a c d b exit then
+   kind N-SELECT = if b a d state node QUERY-VALUES@ exit then
+   b c d a ;
+
+\ Whether node n calls RAND, UUID or STRUUID, which give a new value at
+\ each call.
+: VOLATILE-CALL? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-CALL <> if false exit then
+   state node s" RAND UUID STRUUID" CALL-IN? ;
+
+\ Whether the node is a call whose value can be longer than any one of
+\ its arguments.
+: BUILDS? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-CALL <> if false exit then
+   state node
+   s" CONCAT REPLACE UCASE LCASE ENCODE_FOR_URI IRI URI GROUP_CONCAT"
+   CALL-IN? ;
+
+: +FLAG ( ^syntax n n -- )
+   {: state node:n f:n :}
+   state node state node NODE-FLAGS@ f or NODE-FLAGS! ;
+
+\ Flags f node top and each node after it through last on the walk
+\ NODE-PARTS goes on.
+: FLAG-THROUGH ( ^syntax n n n -- )
+   {: state top:n last:n f:n :}
+   top begin
+      state over f +FLAG
+      dup last <> while
+      state swap NODE-PARTS nip nip nip
+   repeat drop ;
+
+\ Whether a part of node n is flagged f.
+: PARTS-FLAGGED? ( ^syntax n n -- bool )
+   {: state node:n f:n :}
+   state node NODE-PARTS {: one:n two:n three:n next:n :}
+   false
+   one 0<> if state one NODE-FLAGS@ f and 0<> or then
+   two 0<> if state two NODE-FLAGS@ f and 0<> or then
+   three 0<> if state three NODE-FLAGS@ f and 0<> or then
+   next 0<> if state next NODE-FLAGS@ f and 0<> or then ;
+
+\ Flags f each node at or below top that makes a test call, but not by
+\ its own query's aggregate calls unless through; whether top is flagged.
+: FLAG-CALLS ( ^syntax n n bool [ ^syntax n -- bool ] -- bool )
+   {: state top:n f:n through:bool test :}
+   0 top begin dup 0<> while
+      {: node:n :}
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      state one f through test RECURSE
+      state two f through test RECURSE or
+      state three f through test RECURSE or
+      through 0= state node AGGREGATE-CALL? and if
+         drop state next f through test RECURSE drop 0
+      else
+         state node test execute or
+         \ Running a nested query in place runs its aggregate calls, whose parts
+         \ its own parts hold and have flagged.
+         through 0= state node NODE-K N-SELECT = and if
+            state node QUERY-AGGREGATES begin dup 0<> while
+               {: list:n :}
+               state list NODE-A@ {: agg:n :}
+               state agg test execute or
+               state agg f PARTS-FLAGGED? or
+               state list NODE-B@
+            repeat drop
+         then
+         if drop node then next
+      then
+   repeat drop {: last:n :}
+   last 0= if false exit then
+   state top last f FLAG-THROUGH true ;
+
 \ Reading's sets live in a work frame cut once the query is read; the
 \ term interns stay in the syntax's arena: the constants are named from them.
 : PARSE-IN ( str ^ARENA:arena -- ^syntax )
@@ -274,7 +357,12 @@ private
    work ARENA:MARK {: mark:n :}
    state READ-QUERY
    work mark ARENA:CUT
-   state state SYNTAX-ROOT @ QUERY-SCOPE drop state ;
+   state SYNTAX-ROOT @ {: root:n :}
+   state root QUERY-SCOPE drop
+   \ The nodes a compile adds call nothing.
+   state root F-VOLATILE true [: VOLATILE-CALL? ;] FLAG-CALLS drop
+   state root F-BUILDS false [: BUILDS? ;] FLAG-CALLS drop
+   state ;
 
 : INSTALL-PARSER ( -- )
    ['] SELECT-QUERY is SUBQUERY ;

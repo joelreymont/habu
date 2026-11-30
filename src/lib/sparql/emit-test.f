@@ -28,6 +28,8 @@
 \ rejection text in the vector.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
+\ A compile leaves each node, extra cell and side text the parse made as it
+\ was, on those queries and on one with a headed IRI.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -38,6 +40,7 @@ require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/json/value.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/emit-expression.f
@@ -1429,13 +1432,87 @@ package SPARQL
    got s" FROM fc " STR:COUNT-SUB 1 T=
    got s" FROM fd " STR:COUNT-SUB 0 T= ;
 
+: +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
+
+\ Appends nodes 0 to k-1, three cells each.
+: +NODE-CELLS ( ^syntax n ^VEC:vector<n> -- )
+   {: state k:n out:^ :}
+   k 0 ?do
+      state SYNTAX-NODES @ i SEG-AT {: node :}
+      out node NODE-PACKED @ +CELL
+      out node NODE-A @ +CELL  out node NODE-B @ +CELL
+   loop ;
+
+: +EXTRA-CELLS ( ^syntax n ^VEC:vector<n> -- )
+   {: state k:n out:^ :}
+   k 0 ?do out state SYNTAX-EXTRAS @ i SEG-AT @ +CELL loop ;
+
+\ Appends side texts 0 to k-1, each its address, length and bytes.
+: +SIDE-CELLS ( ^syntax n ^VEC:vector<n> -- )
+   {: state k:n out:^ :}
+   k 0 ?do
+      state SYNTAX-SIDE @ i SEG-AT @ str> {: at len:n :}
+      out at NULL-PTR - +CELL  out len +CELL
+      len 0 ?do out at i + c@ +CELL loop
+   loop ;
+
+\ The cells of the nodes, extra cells and side texts below the counts.
+: PARSED-CELLS ( ^syntax n n n ^ALLOC:allocator -- ^VEC:vector<n> )
+   {: state nodes:n extras:n sides:n al:^ :}
+   al 0 [type] n VEC:NEW {: out:^ :}
+   state nodes out +NODE-CELLS  state extras out +EXTRA-CELLS
+   state sides out +SIDE-CELLS out ;
+
+\ How many cells differ, each one past the shorter counted.
+: CHANGED-CELLS ( ^VEC:vector<n> ^VEC:vector<n> -- n )
+   {: a:^ b:^ :}
+   a VEC:COUNT b VEC:COUNT {: na:n nb:n :}
+   na nb - abs  na nb min 0 ?do
+      a i VEC:AT @ b i VEC:AT @ <> if 1+ then
+   loop ;
+
+: KEPT-BY-COMPILE ( str str ^ARENA:arena -- )
+   {: query:str store:str arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   query arena PARSE-IN {: state:^ :}
+   state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
+   state SYNTAX-EXTRAS @ SEG-COUNT {: extras:n :}
+   state SYNTAX-SIDE @ SEG-COUNT {: sides:n :}
+   state nodes extras sides al PARSED-CELLS {: was:^ :}
+   state store al 0 [type] u8 VEC:NEW [: drop ;] COMPILE-IN
+   state nodes extras sides al PARSED-CELLS was CHANGED-CELLS 0 T= ;
+
+: KEPT ( str str -- ) [: KEPT-BY-COMPILE ;] ARENA:WITH ;
+
+: TEST-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   s" a compile leaves the parse's nodes as they were" T-LABEL
+   s\" SELECT ?m ?n WHERE { ?m <sized:weight> 100 . ?m <zen:text> ?n FILTER(?n != \"a\") }"
+   store KEPT
+   s" a compile leaves them with a property path" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store KEPT
+   s" a compile leaves them with IN" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <zen:text> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
+   store KEPT
+   s" a compile leaves them with GROUP BY and COUNT" T-LABEL
+   s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
+   store KEPT
+   s" a compile leaves them with a headed IRI" T-LABEL
+   s" PREFIX :<u:> SELECT ?m WHERE { ?m <zen:text> :o }" store KEPT
+   s" a compile leaves them with a headed IRI on a path" T-LABEL
+   s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store KEPT ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
-   [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH ;
+   [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
+   [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT
 
