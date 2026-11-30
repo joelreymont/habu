@@ -670,7 +670,8 @@ forth.md: **Errors**, **Integer arithmetic**.
 ## 7 require and load order
 
 - `require src/lib/string.f` loads once per image, keyed by canonical path;
-  `include` replays. `s" path" required` / `included` are the string
+  `include` replays and records the path, so a later `require` of the
+  file is a no-op. `s" path" required` / `included` are the string
   forms. A path resolves against the root
   that resolved the requiring file (for an entry, the `--load` entry's or
   `hb prog.f` program's own directory, or a stdin session's working

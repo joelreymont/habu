@@ -122,6 +122,7 @@ private
 
 : THROW-RESTORES ( -- )
    [: THROW-LOAD ;] 9132 TTHROWSQ
+   [: s" boom.f" A-PATH required ;] 9132 TTHROWSQ
    RESTORED ;
 
 : NUL-REJECTED ( -- )
@@ -407,12 +408,16 @@ create CHUNK LARGE-CHUNK allot
    s" large/outer.f" A-PATH SB$ FS:WRITE-ALL ;
 
 \ require loads big.f once (its small.f and its tail: 11), the second require
-\ skips it, include loads it again (11), and outer.f's own tail adds 100.
+\ skips it, include loads it again (11), and outer.f's own tail adds 100. A
+\ require of small.f, which big.f included, then loads nothing.
 : LARGE-LOADS ( -- )
    s" a file past 1 MiB loads through require and include around a small one" T-LABEL
    LARGE-MAKE
    0 SOURCE-ROOT-COUNT:LOADED !
    A$ [: s" large/outer.f" included ;] WITH
+   SOURCE-ROOT-COUNT:LOADED @ 122 T=
+   s" and a require of the file it included loads nothing" T-LABEL
+   s" large/small.f" A-PATH required
    SOURCE-ROOT-COUNT:LOADED @ 122 T= RESTORED ;
 
 \ JOIN joins a root longer than PATH-CAP whole, and rejects a root length below 0

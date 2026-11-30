@@ -3172,7 +3172,7 @@ CAST: AS-ROWS-CUT ( n -- [ n -- ] )
    c ERROR:NAME$ {: name:str :}
    name STR:LEN 0<> if  s"  (" SAY  name SAY  s" )" SAY  then
    REQUIRE-REG:MARK f EVAL-FRAME:REQUIRES FR@ ?do
-      s" required" REJECTION:NOTE
+      s" registered" REJECTION:NOTE
       i REQUIRE-REG:SLOT i REQUIRE-REG:LEN >str SAY
    loop
    REJECTION:HELP

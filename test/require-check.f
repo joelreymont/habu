@@ -730,6 +730,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    ERR-HAS
    s" test/fixtures/require-check/exists-good.f"
    s" and passes the file that requires it" VERIFIES
+   s" test/fixtures/require-check/incl-req.f"
+   s" and passes a file that includes a file, then requires it" VERIFIES
    USE-CASES  INDEX-CASE  PROV-VERIFY-CASES ;
 
 public

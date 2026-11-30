@@ -246,7 +246,8 @@ public
 ;package
 ```
 
-- `include path.f` (`s" path.f" included`) loads the file every time;
+- `include path.f` (`s" path.f" included`) loads the file every time and
+  records its path, so a later `require` of it loads nothing;
   `require path.f` (`s" path.f" required`) loads once, keyed by
   canonical absolute pathname, so absolute, relative, `.`/`..` and symlink
   spellings are one identity. Both compose source and share no namespace.

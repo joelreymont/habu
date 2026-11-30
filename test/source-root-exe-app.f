@@ -40,6 +40,10 @@ variable PATH-U
    s" src/lib/string.f" REQUIRE-REG:ENGINE-PROVIDES? TTRUE
    s" the engine's copy named by its absolute path is engine-provided" T-LABEL
    ENGINE-COPY$ REQUIRE-REG:ENGINE-PROVIDES? TTRUE
+   HB-TARGET-MACOS? HB-TARGET-LINUX? or if
+      s" a file the engine included, not required, is engine-provided" T-LABEL
+      s" src/lib/os-file/posix.f" REQUIRE-REG:ENGINE-PROVIDES? TTRUE
+   then
    \ A second copy of src/lib/error.f would exit 70 on its first definition.
    ENGINE-COPY$ required
    s" a library the engine does not bake is not engine-provided" T-LABEL

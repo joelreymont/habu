@@ -2159,7 +2159,6 @@ CAST: FRAME-CELLS ( ^u8 -- ^^u8 )
    FRAME-CELLS FR-EXEC-COPY CELL / ptr-field ;
 : FRAME-EVAL-PTR ( ^u8 -- ^^u8 )
    FRAME-CELLS FR-EVAL-PTR CELL / ptr-field ;
-variable LAST-LOAD-EVAL-OK
 
 : TOP@ ( -- ^u8 ) TOP @ ;
 : TOP! ( ^u8 -- ) TOP ! ;
@@ -2697,13 +2696,23 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    [: CALL-UNIT ;] source-file-run
    align ;
 
-: LOAD-CURRENT ( n -- )
-   {: id:n :}
+\ No registry row to remove.
+-1 constant NO-ROW
+
+\ Loads the frame read by reader id. A throw before its source range completes
+\ removes the registry row, unless it is NO-ROW, so a later require loads the
+\ file again.
+: LOAD-CURRENT ( n n -- )
+   {: id:n row:n :}
    data-base SECTION-CELL + @ {: sec:n :}
    id PUSH
    [: LOAD-UNIT ;] catch {: rc:n :}
    sec data-base SECTION-CELL + !
-   rc 0 <> if TOP@ FR-EVAL-OK + CELL-VIEW @ LAST-LOAD-EVAL-OK ! then
+   rc 0 <> if
+      TOP@ FR-EVAL-OK + CELL-VIEW @ 0=  row NO-ROW <>  and if
+         row REQUIRE-REG:REMOVE
+      then
+   then
    INCLUDE-CLOSE
    POP
    rc 0= 0= if rc throw then ;
@@ -2743,11 +2752,11 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    rc 0= 0= if rc throw then
    s id q ;
 
-: LOAD-RAW ( str str n -- ) {: w:str s:str id:n :}
+: LOAD-RAW ( str str n n -- ) {: w:str s:str id:n row:n :}
    s CONFINE
    INCLUDE-PATH0 drop
    w RESOLVED-ROOT$ ROOT-ENTER {: old:str base:n :}
-   [: id LOAD-CURRENT ;] catch {: rc:n :}
+   [: id row LOAD-CURRENT ;] catch {: rc:n :}
    old base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
@@ -2775,23 +2784,16 @@ public
 private
 
 \ Loads a u, read by reader id, for w, the word the program called; an open of a
-\ u that fails stands at the request token t tu, or nowhere when it is empty.
-: LOAD-RUN ( str str str n -- )
-   {: t:str w:str s:str id:n :}
-   0 LAST-LOAD-EVAL-OK !
+\ u that fails stands at the request token t tu, or nowhere when it is empty; row
+\ is the one a load that throws before it commits removes, or NO-ROW.
+: LOAD-RUN ( str str str n n -- )
+   {: t:str w:str s:str id:n row:n :}
    REQUEST-AT$ {: ra:str :}  t REQUEST-AT!
-   [: w s id LOAD-RAW ;] catch {: rc:n :}
+   [: w s id row LOAD-RAW ;] catch {: rc:n :}
    ra REQUEST-AT!
-   rc 0 <> if rc throw then
-   0 LAST-LOAD-EVAL-OK ! ;
+   rc 0 <> if rc throw then ;
 
 public
-
-\ Whether the load LOAD-RUN last threw out of had completed its source range,
-\ which leaves its definitions live; false after one that returned. A require
-\ keeps its row in that case.
-: COMMITTED? ( -- bool )
-   LAST-LOAD-EVAL-OK @ 0 <> ;
 
 \ PATH has already been resolved by the loader's resolver, under ROOT. This
 \ opens a source frame read by reader id and makes ROOT current until the
@@ -2896,25 +2898,24 @@ private
    path REQUIRE-REG:STORE {: row-path:str :}
    DISCOVERY? if exit then
    s row RESOLVED-ROOT$ REQUIRE-STORED {: id:n :}
-   s SRCLOC:ORIGIN$ {: t:str :}
-   [: t w row-path id LOAD-RUN ;] catch {: rc:n :}
-   rc 0 <> if
-      COMMITTED? 0= if row REQUIRE-REG:REMOVE then
-      rc throw
-   then ;
+   s SRCLOC:ORIGIN$ w row-path id row LOAD-RUN ;
 
 public
 
 \ `included` of a u for loader word w, the word the program called. Its text is
-\ its includer's, even when a program provided the file.
+\ its includer's, even when a program provided the file. A path new to the
+\ registry gets a row with no id, so a later require of the file loads nothing.
 : INCLUDED-AS ( str str -- )
    {: w:str s:str :}
-   w s [: LOADER-FIND ;] LOADER:RESOLVE drop {: path:str :}
+   w s [: LOADER-FIND ;] LOADER:RESOLVE {: path:str known:bool :}
    w path BUILD-REJECT
    s path SOURCE-EVENT:KIND-INCLUDED SOURCE-EVENT:STATE-FRESH EVENT-RECORD
    DISCOVERY? if exit then
-   s SRCLOC:ORIGIN$
-   w path REQUIRES:CURRENT@ LOAD-RUN ;
+   s SRCLOC:ORIGIN$ {: t:str :}
+   known if t w path REQUIRES:CURRENT@ NO-ROW LOAD-RUN exit then
+   REQUIRE-REG:MARK {: row:n :}
+   path REQUIRE-REG:STORE {: row-path:str :}
+   t w row-path REQUIRES:CURRENT@ row LOAD-RUN ;
 
 \ `required` of a u for loader word w, the word the program called.
 : REQUIRED-AS ( str str -- )

@@ -3463,11 +3463,15 @@ variable LOAD-END
 
 \ The loads loader word w, the token the source wrote, makes of the path a u:
 \ the resolver's answer comes through the loader's, which writes its records.
+\ A path new to the registry gets a row with no id, so a later require of the
+\ file composes nothing.
 : COMPOSE-INCLUDED ( str str -- )
    {: w:str s:str :}
-   w s [: SOURCE-ROOT:RESOLVE-AT ;] LOADER:RESOLVE drop {: path:str :}
+   w s [: SOURCE-ROOT:RESOLVE-AT ;] LOADER:RESOLVE {: path:str known:bool :}
    SOURCE-ROOT:RESOLVED-ROOT$ {: root:str :}
-   s path root REQUIRES:CURRENT@ COMPOSE-OPEN ;
+   known IF s path root REQUIRES:CURRENT@ COMPOSE-OPEN EXIT THEN
+   path REQUIRE-REG:STORE {: rp:str :}
+   s rp root REQUIRES:CURRENT@ COMPOSE-OPEN ;
 
 \ A require of a u that resolved to path under root: a held path is not
 \ loaded; either way the current file requires its file.

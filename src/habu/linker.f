@@ -4009,9 +4009,9 @@ variable PRIOR-STORES-SIZE
 \ - requested, a part: the request the last part ended with, for the part's path, loads it (LOADS?).
 \ - resumed, a part: its path is the popped one, as the next part after a nested load is always the requesting file's,
 \   an empty last part included; its entry root is the current root.
-\ - LOADS?: the spelling resolves from the current root to the part's path, a require's unregistered, then registered
-\   (REQUIRE-BODY); the owner root (RESOLVED-ROOT$) made canonical (ROOT-ENTER) is the part's entry root; the current
-\   root and LOG-PART are pushed and the entry root made current.
+\ - LOADS?: the spelling resolves from the current root to the part's path, a require's unregistered, then the path
+\   registered; the owner root (RESOLVED-ROOT$) made canonical (ROOT-ENTER) is the part's entry root; the current root
+\   and LOG-PART are pushed and the entry root made current.
 \ - then the part runs: its stamp and reads hold, each act resolves as it did, a require's registered and a provide's
 \   registered after (ACTS-WALK), its exit root stands and is made current (ROOT!) and its path LOG-PART; a request
 \   ends it: requested; none ends its load: the root popped is made current (ROOT-LEAVE) and the path popped LOG-PART,
@@ -4097,8 +4097,8 @@ TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
    kind SOURCE-UNIT:LOAD-INCLUDE =  kind SOURCE-UNIT:LOAD-REQUIRE =  or ;
 
 \ Whether the request (kind, spelling) loads the part whose path and entry root sit at the offsets in the log, of the
-\ lengths, as LOAD-RAW would from the current root now; true registers a require's path, pushes the current root and
-\ LOG-PART and makes the entry root current.
+\ lengths, as the load would from the current root now; true registers the path, pushes the current root and LOG-PART
+\ and makes the entry root current.
 : LOADS? ( ^u8 n str n n n n -- bool )
    {: p:^ kind:n s:str c:n cu:n e:n eu:n :}
    kind LOAD-KIND? 0=  s STR:LEN 0=  or if false exit then
@@ -4109,8 +4109,8 @@ TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
    o  p e + eu >str  STR:= 0= if false exit then
    kind SOURCE-UNIT:LOAD-REQUIRE = if
       p c + cu >str  REQUIRE-KNOWN? if false exit then
-      p c + cu >str REG+
    then
+   p c + cu >str REG+
    ROOT-PUSH  e LOG-ROOT !  eu LOG-ROOT-U !
    true ;
 
