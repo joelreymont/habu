@@ -60,7 +60,7 @@
 \ array, the decoded next link written into the caller's vector, left empty
 \ for none, and the count, none when absent. COUNT-OPTION$ answers the query
 \ option that asks for that count: V2 `$inlinecount=allpages`, V4
-\ `$count=true`.
+\ `$count=true`. V2? answers whether the model is a V2 service's.
 \ RECORD answers the record of a single-entity response: V2 `d`, V4 the
 \ body. Both reject a missing records member, and PAGE a count that is no
 \ non-negative integer and a V4 count or next link under both its names.

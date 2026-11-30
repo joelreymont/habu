@@ -406,10 +406,10 @@ CAST: >RECORD ( n -- ^t )
    ;MATCH ;
 
 : TYPE-V2? ( ^entity-type -- bool ) ENTITY-TYPE-VERSION @ V2-VERSION? ;
-: V2? ( ^doc -- bool ) DOC-MODEL @ METADATA-VERSION @ V2-VERSION? ;
+: DOC-V2? ( ^doc -- bool ) DOC-MODEL @ METADATA-VERSION @ V2-VERSION? ;
 
-: CSDL ( ^doc -- space ) V2? if SPACE-EDM2 else SPACE-EDM4 then ;
-: EDMX ( ^doc -- space ) V2? if SPACE-EDMX2 else SPACE-EDMX4 then ;
+: CSDL ( ^doc -- space ) DOC-V2? if SPACE-EDM2 else SPACE-EDM4 then ;
+: EDMX ( ^doc -- space ) DOC-V2? if SPACE-EDMX2 else SPACE-EDMX4 then ;
 : ENTER ( ^doc phase -- ) swap DOC-PHASE ! ;
 
 \ The text before the last dot and the text after it; all and none without one.
@@ -822,7 +822,7 @@ CAST: >RECORD ( n -- ^t )
 
 : ATTR-ANNOTATIONS ( XML:reader ^doc ^^annotation -- XML:reader )
    {: d:^ list:^ :}
-   d V2? 0= if exit then
+   d DOC-V2? 0= if exit then
    XML:ATTR-RESET
    begin XML:ATTR-NEXT while
       d list ATTR-ANNOTATION
@@ -876,7 +876,7 @@ CAST: >RECORD ( n -- ^t )
 \ The document's root fixes the version.
 : VERSION-OK? ( ^doc str -- bool )
    {: d:^ s:str :}
-   d V2? if s s" 1.0" STR:= exit then
+   d DOC-V2? if s s" 1.0" STR:= exit then
    s s" 4.0" STR:= s s" 4.01" STR:= or ;
 
 : EDMX-START ( XML:reader ^doc version -- XML:reader )
@@ -885,7 +885,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Version" NEED$ {: v:str :}
    d v VERSION-OK? 0= if
       d PLACE-HERE
-      d V2? if
+      d DOC-V2? if
          s" `Version` of `Edmx` to be 1.0 for OData V2" REASON:APPEND
          v s" set `Version` to 1.0" FOUND-QUOTED
       then
@@ -954,7 +954,7 @@ CAST: >RECORD ( n -- ^t )
    XML:LOCAL$ s" Schema" STR:= 0= if d SKIP-START exit then
    d d CSDL s" Schema" IS? if d SCHEMA-START exit then
    d PLACE-HERE
-   d V2? if
+   d DOC-V2? if
       s" `Schema` in a CSDL namespace of OData V2 (1.0, 1.1 or 2.0)"
    else
       s" `Schema` in the CSDL namespace of OData V4"
@@ -1021,7 +1021,7 @@ CAST: >RECORD ( n -- ^t )
 
 : REPEAT-ANNOTATIONS ( XML:reader ^doc str ^^annotation -- XML:reader )
    {: d:^ name:str list:^ :}
-   d V2? 0= if exit then
+   d DOC-V2? 0= if exit then
    XML:ATTR-RESET
    begin XML:ATTR-NEXT while
       d name list REPEAT-ANNOTATION
@@ -1202,7 +1202,7 @@ CAST: >RECORD ( n -- ^t )
    name n NAVIGATION-NAME !
    d DOC-TYPE @ n NAVIGATION-OWNER !
    d DOC-OFFSET @ n NAVIGATION-OFFSET !
-   d V2? if
+   d DOC-V2? if
       d s" Relationship" NEED n NAVIGATION-RELATIONSHIP !
       d s" FromRole" NEED n NAVIGATION-FROM-ROLE !
       d s" ToRole" NEED n NAVIGATION-TO-ROLE !
@@ -1798,7 +1798,7 @@ CAST: >RECORD ( n -- ^t )
 
 : UNKEYED ( ^doc ^key-ref ^property -- )
    {: d:^ k:^ p:^ :}
-   d V2? if s" 2" else s" 4" then {: ver:str :}
+   d DOC-V2? if s" 2" else s" 4" then {: ver:str :}
    d k KEY-REF-OFFSET @ PLACE
    s" `Type` of key property " REASON:APPEND k KEY-REF-NAME @ QUOTE
    s"  to be a type OData V" REASON:APPEND ver REASON:APPEND
@@ -1843,7 +1843,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ k:^ p:^ :}
    p PROPERTY-TYPE @ {: t:str :}
    t PRIMITIVE? if d k p t EDM-KIND exit then
-   d V2? if d k p UNKEYED then
+   d DOC-V2? if d k p UNKEYED then
    d t FIND-DEFINITION {: def:^type-definition :}
    def NULL-PTR = if d k p ENUM-KIND exit then
    d k p def TYPE-DEFINITION-UNDERLYING @ EDM-KIND ;
@@ -2228,7 +2228,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d DOC-TYPES @ begin dup NULL-PTR <> while
       dup ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-         d V2? if d over V2-NAVIGATION else d over V4-NAVIGATION then
+         d DOC-V2? if d over V2-NAVIGATION else d over V4-NAVIGATION then
          NAVIGATION-NEXT @
       repeat drop
       ENTITY-TYPE-NEXT @
@@ -2433,7 +2433,7 @@ CAST: >RECORD ( n -- ^t )
 \ V4: a second binding of N on the set is rejected; the target is kept.
 : ADD-BINDING-TARGET ( ^doc ^binding ^navigation -- )
    {: d:^ b:^ n:^ :}
-   n NULL-PTR = d V2? or if exit then
+   n NULL-PTR = d DOC-V2? or if exit then
    b BINDING-SET @ {: s:^ :}
    d KIND-BINDING-SECOND s b BINDING-PATH @ OWNED-KEY
    d FIND {: c:^binding :}
@@ -2504,7 +2504,7 @@ CAST: >RECORD ( n -- ^t )
 \ navigation from that role is the set's type's or a base type's.
 : RESOLVE-SECONDS ( ^doc -- )
    {: d:^ :}
-   d V2? 0= d DOC-SECOND-COUNT @ 0= or if exit then
+   d DOC-V2? 0= d DOC-SECOND-COUNT @ 0= or if exit then
    d DOC-SECONDS @ d DOC-SECOND-COUNT @ [: SECOND<? ;] SORT:SORT!
    d DOC-TYPES @ begin dup NULL-PTR <> while
       dup ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while

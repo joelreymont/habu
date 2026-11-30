@@ -1,4 +1,4 @@
-\ response.f - PAGE, COUNT-OPTION$, EACH-EXPANDED, RECORD, COPY-ENTITY and
+\ response.f - PAGE, COUNT-OPTION$, V2?, EACH-EXPANDED, RECORD, COPY-ENTITY and
 \ COPY-KEY; part of package ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
@@ -873,6 +873,10 @@ public
       v2 OF s" $inlinecount=allpages" ENDOF
       v4 OF s" $count=true" ENDOF
    ;MATCH ;
+
+\ Whether the model is a V2 service's, for a query option the versions spell
+\ apart: V2 `$expand=a/b`, V4 `$expand=a($expand=b)`.
+: V2? ( ^metadata -- bool ) METADATA-VERSION @ V2-VERSION? ;
 
 \ The record of a single-entity response.
 : RECORD ( ^metadata JSON:value -- JSON:value )

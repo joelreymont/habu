@@ -125,6 +125,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    m s" ReleaseOrder" SHOW-LOOKUP
    DESC$ s" test/fixtures/odata/v2.txt" WANT READ T$=
    m ODATA:COUNT-OPTION$ s" $inlinecount=allpages" T$=
+   m ODATA:V2? TTRUE
    a ARENA:RELEASE ;
 
 : TEST-V4 ( -- )
@@ -136,6 +137,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    m s" RestockAll" SHOW-LOOKUP
    DESC$ s" test/fixtures/odata/v4.txt" WANT READ T$=
    m ODATA:COUNT-OPTION$ s" $count=true" T$=
+   m ODATA:V2? TFALSE
    a ARENA:RELEASE ;
 
 \ The sets of the document at XML, printed against the text at TXT.
