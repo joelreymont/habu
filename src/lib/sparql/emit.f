@@ -4187,15 +4187,12 @@ STRUCTURE fixes DERIVE addr
    repeat drop ;
 
 \ Branch b over source origin's records, of a rows union where rows holds,
-\ its bindings with room for the occurrences +JOINED adds.
-: ORIGIN-BRANCH ( ^plan ^item n ^relation bool -- )
-   {: plan it:^ origin:n b:^ rows:bool :}
+\ its bindings with room for more, the occurrences +JOINED adds.
+: ORIGIN-BRANCH ( ^plan ^item n ^relation bool n -- )
+   {: plan it:^ origin:n b:^ rows:bool more:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it origin LIVE-OF {: recs:^ :}
-   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: x:^ :} plan x ITEM-NODE @ 1 OCCURRENCES + x ITEM-JOINED @
-   repeat drop {: more:n :}
    plan it ITEM-NODE @ recs b rows more SOURCE-BRANCH
    plan it origin b +JOINED
    work mark ARENA:CUT ;
@@ -4204,9 +4201,10 @@ STRUCTURE fixes DERIVE addr
 \ rows holds; each but the first counts a read per union, NEW-ITEM the first's.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
-   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
-      swap 1+ swap ITEM-JOINED @
-   repeat drop {: joined:n :}
+   0 0 it ITEM-JOINED @ begin dup NULL-PTR <> while
+      {: x:^ :} plan x ITEM-NODE @ 1 OCCURRENCES + swap 1+ swap
+      x ITEM-JOINED @
+   repeat drop {: joined:n more:n :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
@@ -4216,7 +4214,7 @@ STRUCTURE fixes DERIVE addr
    plan tx [:
       origins LEN 0 ?do
          i 0<> if joined 1+ 0 ?do plan +READ loop then
-         plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
+         plan it origins i VEC:AT @ branches VEC:PUSH rows more ORIGIN-BRANCH
       loop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
@@ -7576,19 +7574,24 @@ STRUCTURE term-list DERIVE addr
    x SOURCE-S @ y SOURCE-S @ SAME-SLOT? and if true exit then
    plan x SOURCE-S @ SLOT-KIND y SOURCE-S @ SLOT-KIND KINDS-COMPATIBLE? 0= ;
 
-\ Whether rows unions a and b, of one run, read one row of each `rows` F
-\ for one subject variable.
+\ Whether the item can fold with another: a rows union, ROWS-APART?, whose
+\ subject is a variable.
+: FOLDABLE? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-UNION @ 0= if false exit then
+   plan TREE {: state :}
+   state it ITEM-NODE @ 0 PART {: subject:n :}
+   state subject VARIABLE? 0= if false exit then
+   plan it ROWS-UNION? 0= if false exit then
+   plan it ROWS-APART? ;
+
+\ Whether rows unions a and b, of one run and both FOLDABLE?, read one row
+\ of each `rows` F for one subject variable.
 : SAME-ROW? ( ^plan ^item ^item -- bool )
    {: plan a:^ b:^ :}
-   a ITEM-UNION @ b ITEM-UNION @ and 0= if false exit then
    plan TREE {: state :}
-   state a ITEM-NODE @ 0 PART {: subject:n :}
-   state subject VARIABLE? 0= if false exit then
-   plan subject state b ITEM-NODE @ 0 PART SAME-NODE? 0= if false exit then
-   plan a ROWS-UNION? 0= if false exit then
-   plan b ROWS-UNION? 0= if false exit then
-   plan a ROWS-APART? 0= if false exit then
-   plan b ROWS-APART? 0= if false exit then
+   plan state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
+   0= if false exit then
    a ITEM-CHOICES @ {: ca:^ :} b ITEM-CHOICES @ {: cb:^ :}
    ca VEC:COUNT 0 ?do
       ca i VEC:AT CHOICE-ALIVE @ if
@@ -7609,14 +7612,15 @@ STRUCTURE term-list DERIVE addr
    a begin dup ITEM-JOINED @ NULL-PTR <> while ITEM-JOINED @ repeat
    b swap ITEM-JOINED ! true b ITEM-FOLDED ! ;
 
-\ The first item among from up to at, not folded, that SAME-ROW? holds of
-\ with item at, else NULL-PTR.
-: ROW-TARGET ( ^plan ^VEC:vector<item> n n -- ^item )
-   {: plan items:^ from:n at:n :}
+\ The first item from up to at, not folded, that SAME-ROW? holds of with
+\ item at, else NULL-PTR; fs flags each item from from on FOLDABLE?.
+: ROW-TARGET ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n n -- ^item )
+   {: plan items:^ fs:^ from:n at:n :}
+   fs at from - VEC:AT c@ 0= if NULL-PTR exit then
    items at VEC:AT {: b:^ :}
    at from ?do
       items i VEC:AT {: a:^ :}
-      a ITEM-FOLDED @ 0= if
+      fs i from - VEC:AT c@ 0<> a ITEM-FOLDED @ 0= and if
          plan a b SAME-ROW? if a unloop exit then
       then
    loop NULL-PTR ;
@@ -7640,10 +7644,17 @@ STRUCTURE term-list DERIVE addr
 \ holds with: that one's branches read the two from one row of each F.
 : JOIN-ROWS ( ^plan ^VEC:vector<item> n n -- )
    {: plan items:^ from:n to:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL to from - [type] u8 VEC:NEW {: fs:^ :}
    to from ?do
-      plan items from i ROW-TARGET {: a:^ :}
+      plan items i VEC:AT FOLDABLE? if 1 else 0 then fs i from - VEC:AT c!
+   loop
+   to from ?do
+      plan items fs from i ROW-TARGET {: a:^ :}
       a NULL-PTR <> if a items i VEC:AT JOIN-ROW then
    loop
+   work mark ARENA:CUT
    to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
 \ Whether r SHARES-ALWAYS? with the item, and a branch PROBED one of
