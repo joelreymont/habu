@@ -19,8 +19,8 @@
 \ child's or falls at a CUT; or that starts a chunk before the first is full
 \ to its last cell, sizes a chunk off the ladder of twice the newest up to
 \ LARGEST, maps a request of a granule or more that does not fit the newest
-\ chunk other than alone in whole granules, burns other than one cell of
-\ position for it or stops filling the newest chunk after it, keeps mapped a
+\ chunk other than alone in the whole granules it needs, bumps other than its
+\ record for it or stops filling the newest chunk after it, keeps mapped a
 \ chunk a CUT ends but the lowest or loses one it keeps, or moves a top block
 \ before its chunk is full or loses its bytes when it moves; or that leaves
 \ mapped a chunk or block alone its RELEASE, a parent's RELEASE or a CUT gives
@@ -41,12 +41,13 @@
 \ MODEL stamps each block, old copy, action, child and mark it makes with a
 \ clock, so a CUT to a mark drops from the model what the mark's arena gained
 \ after the mark's stamp; a RESET or RELEASE drops all of it and its children.
-\ An arena maps at most twice its pieces' stuck bytes + pieces × 2 × RECORD +
-\ 2 × LARGEST + RECORD + HEAD: a block alone of b bytes maps at most 2b +
-\ RECORD - CELL and burns a cell; each chain chunk past the first starts with
-\ a live piece's bump b or a burnt cell, and the chunk before leaves a tail
-\ under b; the newest chunk and the one a CUT keeps are at most LARGEST each;
-\ each position below the top but a burnt cell is in a live piece.
+\ An arena maps at most twice its pieces' stuck bytes + pieces × (RECORD + 2 ×
+\ ALONE-RECORD) + 2 × LARGEST + RECORD + HEAD: a block alone of b bytes maps
+\ at most 2b - 2 × CELL and bumps an ALONE-RECORD; each chain chunk past the
+\ first holds a RECORD and starts with a live piece's bump b or a record, and
+\ the chunk before leaves a tail under b; the newest chunk and the one a CUT
+\ keeps are at most LARGEST each; each position below the top but a record is
+\ in a live piece.
 \ CHECK-PEAK's BOUND is the most, over the steps, of that sum over the open
 \ arenas.
 
@@ -70,6 +71,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 16384 constant FIRST               \ a granule: a first chunk's bytes
 65536 constant LARGEST             \ the most a chain chunk grows to
 3 cells constant RECORD            \ a chunk's record
+4 cells constant ALONE-RECORD      \ the record a block alone bumps
 FIRST 5 * constant BIG             \ a request past the first chunk
 FIRST 10 * constant BIGGER         \ a request past the first chunk and BIG
 
@@ -536,8 +538,8 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 
 \ 19. A request of a granule or more that does not fit in the newest chunk is
-\ mapped alone in whole granules with a record and burns one cell of position;
-\ the newest chunk goes on filling. One that fits is bumped there.
+\ mapped alone in the whole granules it needs and bumps its record; the newest
+\ chunk goes on filling. One that fits is bumped there.
 : ALONE ( -- )
    s" alone" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -547,15 +549,18 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    p pn >str ZEROED? TTRUE
    p pn >str FILL-FF
    a ARENA:PEAK before - FIRST 2 * T=
-   a ARENA:MARK at CELL + T=
+   a ARENA:MARK at ALONE-RECORD + T=
    a 8 ARENA:ALLOC >str ZEROED? TTRUE
    a ARENA:PEAK before - FIRST 2 * T=
-   a ARENA:MARK at CELL 2 * + T=
+   a ARENA:MARK at ALONE-RECORD + CELL + T=
    a NEXT-STEP FIRST 2 * T=
    a ARENA:MARK {: inside:n :}
    a FIRST ARENA:ALLOC >str ZEROED? TTRUE
    a ARENA:MARK inside FIRST + T=
    a ARENA:PEAK before - FIRST 4 * T=
+   a ARENA:PEAK {: whole:n :}
+   a FIRST 3 * ARENA:ALLOC 2drop
+   a ARENA:PEAK whole - FIRST 3 * T=
    p pn >str ALL-FF? TTRUE
    a ARENA:RELEASE ;
 
@@ -1251,7 +1256,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : CHECK-PEAK ( -- )
    0 HANDLE ARENA:PEAK {: peak:n :}
    LIVE-BYTES {: held:n :}
-   STUCK-BYTES 2 *  PIECE-N @ RECORD 2 * * +
+   STUCK-BYTES 2 *  PIECE-N @ RECORD ALONE-RECORD 2 * + * +
    OPEN-N LARGEST 2 * RECORD + HEAD @ + * +  BOUND @ max BOUND !
    peak LAST-PEAK @ < if peak LAST-PEAK @ s" PEAK fell" WRONG-N then
    peak held < if peak held s" PEAK below held bytes" WRONG-N then

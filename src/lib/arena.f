@@ -5,10 +5,11 @@
 \ the host's OS. Every mapping is whole granules. The first chunk is one
 \ granule and holds the arena's record; each next is twice the newest, up to
 \ LARGEST. A request of a granule or more that does not fit in the newest
-\ chunk is mapped alone, with a chunk record, on a list beside the chain, and
-\ burns one cell of position so a later MARK is above it; the newest chunk
-\ goes on filling. So neither how many arenas there are nor how large one
-\ grows is limited, and the tail a chunk leaves unused stays under a granule.
+\ chunk is mapped alone in whole granules, on a list beside the chain; its
+\ record is bumped from the newest chunk, so a later MARK is above it, and the
+\ newest chunk goes on filling. So neither how many arenas there are nor how
+\ large one grows is limited, and the tail a chunk leaves unused stays under a
+\ granule.
 \ Positions run on from chunk to chunk: the first chunk's bytes after its
 \ chunk record start at 0, each later chunk's at the top when it was made, so
 \ an unused tail has no position. Every byte above the top in the newest
@@ -45,12 +46,20 @@ STRUCTURE action DERIVE addr
    FIELD run [ ^u8 -- ]
 ;STRUCTURE
 
-\ A block alone's record: `older` the next older block, `base` the position
-\ of the cell it burns.
+\ A chain chunk's record, at its start.
 STRUCTURE chunk DERIVE addr
    FIELD older ^chunk
    FIELD base n        \ the position of the first byte after this record
    FIELD size n        \ the chunk's bytes, this record included
+;STRUCTURE
+
+\ A block alone's record, bumped from the newest chunk: `older` the next older
+\ block's, `base` the record's position.
+STRUCTURE lone DERIVE addr
+   FIELD older ^lone
+   FIELD base n
+   FIELD block ^u8
+   FIELD size n        \ the block's mapped bytes
 ;STRUCTURE
 
 public
@@ -59,7 +68,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD top n
    FIELD newest ^chunk \ the chunk the top is in
    FIELD actions ^action
-   FIELD alone ^chunk  \ the blocks mapped alone, newest first
+   FIELD alone ^lone   \ the blocks mapped alone, newest first
    FIELD parent ^arena
    FIELD kids ^arena
    FIELD older ^arena
@@ -87,6 +96,7 @@ create SPARES SPARE-N cells SCRATCH-ALLOT
 \ The records laid in chunk bytes.
 CAST: >ARENA ( ^u8 -- ^arena )
 CAST: >CHUNK ( ^u8 -- ^chunk )
+CAST: >LONE ( ^u8 -- ^lone )
 CAST: SPARE>CHUNK ( n -- ^chunk )
 CAST: >ACTION ( ^u8 -- ^action )
 
@@ -103,8 +113,11 @@ CAST: >ACTION ( ^u8 -- ^action )
 
 
 \ A mapping arrives zeroed.
-: MAP-CHUNK ( n -- ^chunk )
-   MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop >CHUNK ;
+: MAP ( n -- ^u8 )
+   MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop ;
+
+
+: MAP-CHUNK ( n -- ^chunk ) MAP >CHUNK ;
 
 
 : UNMAP-CHUNK ( ^chunk -- )
@@ -183,20 +196,23 @@ private
    c a ARENA-NEWEST ! ;
 
 
-\ `bytes`, a cell multiple of a granule or more, mapped alone. Its cell comes
+\ `bytes`, a cell multiple of a granule or more, mapped alone. Its record comes
 \ from the newest chunk, grown first, so a failed map moves no position.
 : ALONE ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
-   a ROOM CELL < if a GROW then
-   bytes CHUNK-BYTES + WHOLE-GRANULES {: size:n :}
-   size MAP-CHUNK {: c:^chunk :}
+   a ROOM LONE-BYTES < if a GROW then
+   bytes WHOLE-GRANULES {: size:n :}
+   size MAP {: p:^ :}
    a size ADD-MAPPED
-   a ARENA-ALONE @ c CHUNK-OLDER !
-   a ARENA-TOP @ c CHUNK-BASE !
-   size c CHUNK-SIZE !
-   c a ARENA-ALONE !
-   CELL a ARENA-TOP +!
-   c BYTE-VIEW CHUNK-BYTES + ;
+   a ARENA-TOP @ {: at:n :}
+   a at ADDRESS >LONE {: r:^lone :}
+   at LONE-BYTES + a ARENA-TOP !
+   a ARENA-ALONE @ r LONE-OLDER !
+   at r LONE-BASE !
+   p r LONE-BLOCK !
+   size r LONE-SIZE !
+   r a ARENA-ALONE !
+   p ;
 
 
 \ `bytes`, a positive cell multiple, at the top or alone.
@@ -227,11 +243,11 @@ private
 
 
 \ The newest block alone born at or after `mark`, else NULL-PTR.
-: ALONE-SINCE ( ^arena n -- ^chunk )
+: ALONE-SINCE ( ^arena n -- ^lone )
    {: a:^ mark:n :}
-   a ARENA-ALONE @ {: c:^ :}
-   c NULL-PTR = if c exit then
-   c CHUNK-BASE @ mark >= if c exit then
+   a ARENA-ALONE @ {: r:^ :}
+   r NULL-PTR = if r exit then
+   r LONE-BASE @ mark >= if r exit then
    NULL-PTR ;
 
 
@@ -246,13 +262,20 @@ private
    repeat drop ;
 
 
-\ Unmaps the blocks alone born since `mark`.
+\ Unmaps the newest block alone, which `mapped` counts until then.
+: DROP-LONE ( ^arena ^lone -- )
+   {: a:^ r:^ :}
+   r LONE-OLDER @ a ARENA-ALONE !
+   a r LONE-SIZE @ negate ADD-MAPPED
+   r LONE-BLOCK @ r LONE-SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+
+\ Unmaps the blocks alone born since `mark`, before the chain bytes holding
+\ their records are zeroed or unmapped.
 : DROP-ALONE ( ^arena n -- )
    {: a:^ mark:n :}
    begin a mark ALONE-SINCE dup NULL-PTR <> while
-      dup CHUNK-OLDER @ a ARENA-ALONE !
-      a over CHUNK-SIZE @ negate ADD-MAPPED
-      UNMAP-CHUNK
+      a swap DROP-LONE
    repeat drop ;
 
 
@@ -283,15 +306,17 @@ private
    base ;
 
 
-\ Drops the newest chunk, used up to position `end`, and answers its base; it
-\ replaces the kept one, zeroed past its record.
-: CUT-NEWEST ( ^arena n -- n )
-   {: a:^ end:n :}
+\ Drops the newest chunk, used up to position `end`, for the kept one and
+\ answers its base; the last a CUT to `mark` drops is zeroed past its record.
+: CUT-NEWEST ( ^arena n n -- n )
+   {: a:^ end:n mark:n :}
    a ARENA-NEWEST @ {: c:^ :}
    c CHUNK-BASE @ {: base:n :}
    c CHUNK-OLDER @ a ARENA-NEWEST !
    a UNMAP-KEPT
-   0 c BYTE-VIEW CHUNK-BYTES + end base - SPAN:MAKE SPAN:FILL
+   a ARENA-NEWEST @ CHUNK-BASE @ mark < if
+      0 c BYTE-VIEW CHUNK-BYTES + end base - SPAN:MAKE SPAN:FILL
+   then
    c a ARENA-KEPT !
    base ;
 
@@ -301,7 +326,9 @@ private
    {: a:^ mark:n :}
    a mark DROP-ALONE
    a ARENA-TOP @
-   begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while a swap CUT-NEWEST repeat
+   begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while
+      a swap mark CUT-NEWEST
+   repeat
    mark - {: dirty:n :}
    0 a mark ADDRESS dirty SPAN:MAKE SPAN:FILL
    mark a ARENA-TOP ! ;
