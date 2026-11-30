@@ -7596,8 +7596,9 @@ ENUM fold-on unlinked end ;ENUM
    plan plan TREE call NODE-A@ NULL-PTR CLOSED
    plan POP-LEVEL
    outer plan PLAN-OUTER !
-   dup RELATION-EMPTY @ if
-      drop negated if v s" true" +SQL else v s" false" +SQL then
+   dup RELATION-EMPTY @ {: empty:bool :}
+   empty if
+      drop negated if out s" true" +SQL else out s" false" +SQL then
    else
       negated if v s" NOT " +SQL then
       v s" EXISTS (SELECT 1" +SQL
@@ -7605,7 +7606,7 @@ ENUM fold-on unlinked end ;ENUM
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
-   out v +REL rg END-REGION ;
+   empty 0= if out v +REL then rg END-REGION ;
 
 \ The query's LIMIT and OFFSET.
 : SLICE-SQL ( ^plan n ^rel -- )
