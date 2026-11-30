@@ -19,10 +19,10 @@
 \ finite; one of type time holding xsd:time holds, for each value, a term
 \ whose sparql.time_of_day is that value; one with a `day` holds, for
 \ each value whose term is an xsd:date, a term whose sparql.instant is
-\ the midnight UTC of its `day`; one of type text holding xsd:string
-\ holds the plain literal of its text. The columns of shapes of type text share one collation, and
-\ it is deterministic. Different shapes hold disjoint terms unless one
-\ is within the other, directly or through parts; parts of one parent
+\ the midnight UTC of its `day`; one of type text holding xsd:string holds the
+\ plain literal of its text. The columns of shapes of type text share one
+\ collation, and it is deterministic. Different shapes hold disjoint terms
+\ unless one is within the other, directly or through parts; parts of one parent
 \ are disjoint. Optionally `keys`, an object naming each key set
 \ `{"type": t, "values": {c: a}}`, t a SQL array type, c a constant's
 \ text: an IRI, or the lexical form of a plain xsd:string literal (written
@@ -53,12 +53,12 @@
 \ constant c in the slot exactly where column k of `from` is one of c's
 \ keys, and a constant the set does not list is in no row of the slot. A
 \ keyed slot's shape holds IRIs or literals, never any term. A column
-\ slot's optional `"unique"`, a boolean, is true where no two rows of
-\ `from` hold one value in the column, and its optional `"notnull"`, a
-\ boolean, true where no row of `from` holds NULL in it. A slot `{"cols":
-\ [e1, e2, ...]}` lists two or more column slots without `key` or `notnull`:
-\ at most one of their columns is non-null in a row, and it holds the slot's
-\ value; a row where all are null holds no triple.
+\ slot's optional `"unique"`, a boolean, is true where no two rows of `from`,
+\ nor with `rows` two rows of F, hold one value in the column, and its optional
+\ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A slot
+\ `{"cols": [e1, e2, ...]}` lists two or more column slots without `key` or
+\ `notnull`: at most one of their columns is non-null in a row, and it holds the
+\ slot's value; a row where all are null holds no triple.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
