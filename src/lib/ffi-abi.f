@@ -1704,10 +1704,14 @@ private
    RESULT-TAIL
    postpone ; ;
 
+\ An FFI word binds the target's OS, so a cross-build never runs it on its host.
 : EMIT ( n n -- )
    {: stk:n kind:n :}
    stk SLOT {: slot:n :}
+   data-base SECTION-CELL + @ {: sec:n :}
+   1 data-base SECTION-CELL + !
    0 NAME-BUF NAME-U @ >str DECLARED-EFFECT define-word
+   sec data-base SECTION-CELL + !
    stk kind slot BODY ;
 
 \ The selection scope is the current wordlist, not the loading file:

@@ -2,7 +2,7 @@
 \ of the engine and of a program with a callback, spawned from the tree's root
 \ because hb-build.f reads its argv. Neither file it writes is run. A program
 \ whose top level binds its callback is rejected: binding runs TASK's MAIN-BASE,
-\ a target word.
+\ a target word; so is one whose top level calls a FUNCTION: word.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -111,7 +111,22 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
    s" the rejection names MAIN-BASE on the binding's line" T-LABEL  placed TTRUE ;
 
-: CHECKS ( -- ) [: ENGINE-CASE PROGRAM-CASE BIND-CASE ;] CMD:WITH-COMMAND ;
+\ A program whose top level calls a FUNCTION: word on line 4.
+: FFI-SOURCE$ ( -- str )
+   S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: GETPID-CALL getpid ( -- i32 ) ;FUNCTION\n0 drop GETPID-CALL drop\n: MAIN ( -- ) ;\n" ;
+
+: FFI-CASE ( CMD:command -- CMD:command )
+   SRC$ FFI-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   CMD:ERR$ s" error[E-TARGET-WORD]: a build cannot run target word `GETPID-CALL`"
+      STR:CONTAINS? {: classed:bool :}
+   CMD:ERR$ s" callback.f:4:8" STR:CONTAINS? {: placed:bool :}
+   classed placed and  rc 0<> and 0= if rc SHOW then
+   s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
+   s" the rejection names GETPID-CALL on the call's line" T-LABEL  placed TTRUE
+   s" the FFI program's cross-build fails" T-LABEL  rc 0<> TTRUE ;
+
+: CHECKS ( -- ) [: ENGINE-CASE PROGRAM-CASE BIND-CASE FFI-CASE ;] CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
 
