@@ -1,6 +1,7 @@
 \ store.f - the store description a host passes with each query, read
 \ into the records the compiler walks. The description is a JSON object:
-\ `bytes`, a whole number above 0, the byte limit; `shapes`, an object naming
+\ `bytes`, an integer above 0 written without a fraction or exponent, the
+\ byte limit; `shapes`, an object naming
 \ each shape `{"in": f, "out": f, "holds": h, "type": t, "day": f}`, f a
 \ SQL function called as f(x), `in` from a term to the shape's native
 \ value, NULL for every term outside `holds`, and `out` back, h, optional,
@@ -68,8 +69,9 @@
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
 \ of the type of a key set on k and v a native value of the entry's
-\ shape. A description not in the format is the host's defect, rejected with
-\ JSON:E-MEMBER at its place.
+\ shape. `keys` and `shapes` come before `sources`, and no object holds a
+\ member the format does not name. A description not in the format is the
+\ host's defect, rejected with JSON:E-MEMBER at its place.
 \ STORAGE CLASS. CALLER-OWNED: the records live in the caller's arena; their
 \ spans lie there or borrow the description text, which outlives the store.
 
@@ -83,6 +85,7 @@ require src/lib/memory.f
 require src/lib/adt/option.f
 require src/lib/adt/nullable.f
 require src/lib/json/value.f
+require src/lib/json/read.f
 require src/lib/map-core.f
 require src/lib/sort.f
 
@@ -100,7 +103,6 @@ ENUM holds
 \ root is the shape's own index, or for a part its parent's root; parent
 \ indexes the shape it is within, -1 for a root.
 STRUCTURE shape DERIVE addr
-   FIELD name str
    FIELD in str
    FIELD out str
    FIELD holds holds
@@ -163,130 +165,120 @@ STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
 STRUCTURE store DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
-   FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD keys ^VEC:vector<key-set>
    FIELD sources ^VEC:vector<source>
    FIELD origins ^VEC:vector<origin>  \ at each record's origin
-   FIELD froms ^n  \ a MAP of each `from` to its first source's origin
    \ Records whose `p` is a term, by its text, a uri's being its value
    \ alone, then record order: one IRI's records are a run.
    FIELD terms ^VEC:vector<n>
    FIELD columns ^VEC:vector<n>  \ records whose `p` is a column, in order
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
+;STRUCTURE
+
+\ Each seen field below holds bit k for member k of its object read.
+
+\ A shape's name and place, and for a part its `within`, kept until the
+\ shapes' `}`.
+STRUCTURE shape-item DERIVE addr
+   FIELD seen n
+   FIELD name str
+   FIELD place JSON:place
+   FIELD within str
+   FIELD within-at JSON:place
+;STRUCTURE
+
+\ A key set member's name and place, kept until the set's `}`.
+STRUCTURE named DERIVE addr FIELD name str FIELD place JSON:place ;STRUCTURE
+
+\ A slot or a column of `cols` while it is read; each -at field is the
+\ place of its member's value.
+STRUCTURE slot-read DERIVE addr
+   FIELD seen n
+   FIELD entry bool  \ a column of `cols`
+   FIELD col str
+   FIELD shape n
+   FIELD text str  \ the `term`'s text
+   FIELD key nullable<key>
+   FIELD only nullable<key>
+   FIELD pair nullable<pair>
+   FIELD unique bool
+   FIELD notnull bool
+   FIELD col-at JSON:place
+   FIELD term-at JSON:place
+   FIELD cols-at JSON:place
+   FIELD key-at JSON:place
+   FIELD only-at JSON:place
+   FIELD pair-at JSON:place
+   FIELD unique-at JSON:place
+   FIELD notnull-at JSON:place
+;STRUCTURE
+
+\ A term while it is read: `datatype` and `xml:lang` are checked at its
+\ `}`, where its type is known; a -text field is false for a value that
+\ is no string.
+STRUCTURE term-read DERIVE addr
+   FIELD seen n
+   FIELD uri bool
+   FIELD value str
+   FIELD datatype str
+   FIELD lang str
+   FIELD datatype-text bool
+   FIELD lang-text bool
+   FIELD datatype-at JSON:place
+   FIELD lang-at JSON:place
+;STRUCTURE
+
+STRUCTURE source-read DERIVE addr
+   FIELD seen n
+   FIELD from str
+   FIELD unscoped str
+   FIELD rows str
+   FIELD where str
+   FIELD graph str
+;STRUCTURE
+
+\ A description source's records, in PLACE-ENTRY's order.
+STRUCTURE record-block DERIVE addr FIELD records ^VEC:vector<source> ;STRUCTURE
+
+\ What only the read needs, in work but the store and places: work is a child
+\ of the store's arena that the read releases, and no store record points in.
+STRUCTURE reading DERIVE addr
+   FIELD store ^store
+   FIELD arena ^ARENA:arena
+   FIELD work ^ARENA:arena
+   FIELD seen n
+   FIELD leaf n  \ members seen of a key set, `key`, `only`, `pair` or `rows`
+   FIELD escapes n  \ bit k for a term's member k whose string held an escape
+   FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
+   FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
+   FIELD shapes ^VEC:vector<shape>  \ until the shapes' `}`
+   FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
+   FIELD names ^VEC:vector<named>
+   FIELD sets ^VEC:vector<key-set>
+   FIELD members ^VEC:vector<member>  \ a key set's, until its `}`
+   FIELD places ^n  \ a MAP of each shape's name to its index in shapes
+   FIELD froms ^n  \ a MAP of each `from` to its first source's block
    FIELD named ^n  \ a MAP of each named graph's text to its first record
-   FIELD writer ^JSON:writer  \ Writes each term text, reset for the next.
+   FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
+   FIELD blocks ^VEC:vector<record-block>  \ one for each source, in order
+   FIELD records n  \ the records the blocks hold
+   FIELD writer ^JSON:writer  \ Writes a term text with an escape.
+   FIELD s ^VEC:vector<slot>  \ s, p and o: the source's slots' alternatives
+   FIELD p ^VEC:vector<slot>
+   FIELD o ^VEC:vector<slot>
+   FIELD slot ^slot-read
+   FIELD entry ^slot-read
+   FIELD term ^term-read
+   FIELD source ^source-read
+   FIELD terms n  \ records whose `p` is a term
+   FIELD columns n  \ records whose `p` is a column
 ;STRUCTURE
-
-\ The value of each member of a description object the format names,
-\ none for one it lacks.
-STRUCTURE source-members DERIVE addr
-   FIELD from option<JSON:value>
-   FIELD unscoped option<JSON:value>
-   FIELD rows option<JSON:value>
-   FIELD graph option<JSON:value>
-   FIELD s option<JSON:value>
-   FIELD p option<JSON:value>
-   FIELD o option<JSON:value>
-;STRUCTURE
-
-\ A slot's or a `cols` entry's, beside the object itself.
-STRUCTURE slot-members DERIVE addr
-   FIELD object JSON:value
-   FIELD col option<JSON:value>
-   FIELD shape option<JSON:value>
-   FIELD term option<JSON:value>
-   FIELD cols option<JSON:value>
-   FIELD key option<JSON:value>
-   FIELD only option<JSON:value>
-   FIELD pair option<JSON:value>
-   FIELD unique option<JSON:value>
-   FIELD notnull option<JSON:value>
-;STRUCTURE
-
-\ A term's; other is the first member name the format does not know.
-STRUCTURE term-members DERIVE addr
-   FIELD type option<JSON:value>
-   FIELD value option<JSON:value>
-   FIELD datatype option<JSON:value>
-   FIELD lang option<JSON:value>
-   FIELD other option<JSON:value>
-;STRUCTURE
-
-: ABSENT ( -- option<JSON:value> ) OPTION:NONE ;
-
-: NO-SOURCE-MEMBERS ( ^source-members -- ) {: k:^ :}
-   ABSENT k SOURCE-MEMBERS-FROM !
-   ABSENT k SOURCE-MEMBERS-UNSCOPED !
-   ABSENT k SOURCE-MEMBERS-ROWS !
-   ABSENT k SOURCE-MEMBERS-GRAPH !
-   ABSENT k SOURCE-MEMBERS-S !
-   ABSENT k SOURCE-MEMBERS-P !
-   ABSENT k SOURCE-MEMBERS-O ! ;
-
-: NO-SLOT-MEMBERS ( ^slot-members -- ) {: k:^ :}
-   ABSENT k SLOT-MEMBERS-COL !
-   ABSENT k SLOT-MEMBERS-SHAPE !
-   ABSENT k SLOT-MEMBERS-TERM !
-   ABSENT k SLOT-MEMBERS-COLS !
-   ABSENT k SLOT-MEMBERS-KEY !
-   ABSENT k SLOT-MEMBERS-ONLY !
-   ABSENT k SLOT-MEMBERS-PAIR !
-   ABSENT k SLOT-MEMBERS-UNIQUE !
-   ABSENT k SLOT-MEMBERS-NOTNULL ! ;
-
-: NO-TERM-MEMBERS ( ^term-members -- ) {: t:^ :}
-   ABSENT t TERM-MEMBERS-TYPE !
-   ABSENT t TERM-MEMBERS-VALUE !
-   ABSENT t TERM-MEMBERS-DATATYPE !
-   ABSENT t TERM-MEMBERS-LANG !
-   ABSENT t TERM-MEMBERS-OTHER ! ;
 
 : HAS? ( JSON:value str -- bool )
    JSON:FIND MATCH option
      none OF false ENDOF
      some OF drop true ENDOF
    ;MATCH ;
-
-: KEPT? ( option<JSON:value> -- bool )
-   MATCH option
-     none OF false ENDOF
-     some OF drop true ENDOF
-   ;MATCH ;
-
-\ The value m keeps of v's member name, rejected as JSON:GET rejects a
-\ missing member.
-: KEPT ( option<JSON:value> JSON:value str -- JSON:value )
-   {: m v name:str :}
-   m MATCH option
-     none OF v name JSON:GET ENDOF
-     some OF ENDOF
-   ;MATCH ;
-
-\ Keeps v in m when name is want, and answers whether it is.
-: KEPT-AS? ( JSON:value JSON:value str ^option<JSON:value> -- bool )
-   {: name v want:str m:^ :}
-   name want JSON:STRING= dup if v OPTION:SOME m ! then ;
-
-: REQUIRE-OBJECT ( JSON:value str str -- ) {: v want:str fix:str :}
-   v JSON:OBJECT? if exit then
-   v want fix JSON:REJECT ;
-
-\ Runs body on each member of v; a v that is not an object is rejected.
-: KEEP-MEMBERS ( JSON:value [ JSON:value JSON:value -- ] -- )
-   {: v body :}
-   v s" an object" s" write it as a JSON object" REQUIRE-OBJECT
-   v body JSON:EACH-MEMBER ;
-
-: REQUIRE-STRING ( JSON:value -- ) {: v :}
-   v JSON:STRING? if exit then
-   v s" a string" s" write the value as a JSON string" JSON:REJECT ;
-
-\ The number of the array's elements; another value is rejected at its place.
-: ARRAY-LENGTH ( JSON:value -- n ) 0 swap [: drop 1+ ;] JSON:EACH ;
-
-\ The number of the object's members; another value is rejected at its place.
-: OBJECT-SIZE ( JSON:value -- n )
-   0 swap [: drop drop 1+ ;] JSON:EACH-MEMBER ;
 
 \ A map at mp that takes n entries without growing.
 : MAP-FOR ( ^^n n ^ARENA:arena -- )
@@ -298,95 +290,291 @@ STRUCTURE term-members DERIVE addr
    arena u ARENA:ALLOC {: out:^ len:n :}
    from out u BYTE-COPY out len >str ;
 
-\ The text inside the quotes, or for a string with an escape its decoding
-\ in the arena.
-: DECODED$ ( JSON:value ^ARENA:arena -- str ) {: v arena :}
-   v JSON:TEXT$ {: text:str :}
-   text str> {: raw:^ u:n :}
-   text [char] \ STR:INDEX-OF MATCH option
-     none OF raw 1+ u 2 - >str ENDOF
-     some OF drop v [: arena SAVE$ ;] JSON:WITH-STRING ENDOF
+: BIT ( n -- n ) 1 swap lshift ;
+
+: BIT? ( n n -- bool ) BIT and 0<> ;
+
+: REPEAT-REJECT ( JSON:place -- )
+   s" each member once" s" remove the repeated member, keeping one"
+   JSON:REJECT-PLACE ;
+
+\ Marks member k in the mask at m, the reader on its key, rejected there
+\ when k is marked; leaves the reader on the member's value.
+: MARK ( JSON:reader ^n n -- JSON:reader ) {: m:^ k:n :}
+   m @ k BIT? if JSON:READ-PLACE REPEAT-REJECT then
+   m @ k BIT or m !
+   JSON:READ-NEXT drop ;
+
+\ At an object's `}`: rejects it unless member k is in mask m, want
+\ naming the member.
+: NEED ( JSON:reader n n str -- JSON:reader ) {: m:n k:n want:str :}
+   m k BIT? if exit then
+   want s" add the member to the object" JSON:READ-REJECT ;
+
+: REQUIRE-OBJECT ( JSON:reader -- JSON:reader )
+   JSON:READ-TOKEN JSON:T-OBJ = if exit then
+   s" an object" s" write it as a JSON object" JSON:READ-REJECT ;
+
+: STRING-REJECT ( JSON:place -- )
+   s" a string" s" write the value as a JSON string" JSON:REJECT-PLACE ;
+
+: REQUIRE-STRING ( JSON:reader -- JSON:reader )
+   JSON:READ-TOKEN JSON:T-STR = if exit then
+   JSON:READ-PLACE STRING-REJECT ;
+
+\ The current key or string, decoded where it holds an escape, until the
+\ reading's text next changes.
+: SCRATCH$ ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
+   JSON:READ-ESCAPED? if rd READING-TEXT @ JSON:READ-STR exit then
+   JSON:READ-SPAN$ ;
+
+\ The current key or string, borrowed from the description, or where it
+\ holds an escape decoded into arena a.
+: COPIED$ ( JSON:reader ^reading ^ARENA:arena -- JSON:reader str )
+   {: rd:^ a :}
+   JSON:READ-ESCAPED? 0= if JSON:READ-SPAN$ exit then
+   rd READING-TEXT @ JSON:READ-STR a SAVE$ ;
+
+\ A string the store keeps.
+: SAVED$ ( JSON:reader ^reading -- JSON:reader str )
+   dup READING-ARENA @ COPIED$ ;
+
+\ A string only the read needs.
+: WORK$ ( JSON:reader ^reading -- JSON:reader str )
+   dup READING-WORK @ COPIED$ ;
+
+: STRING$ ( JSON:reader ^reading -- JSON:reader str )
+   {: rd:^ :}
+   REQUIRE-STRING rd SAVED$ ;
+
+: ZERO? ( str -- bool )
+   0 STR:INDEX-OF MATCH option
+     none OF false ENDOF
+     some OF drop true ENDOF
    ;MATCH ;
 
-\ The string decoded, rejected if it holds U+0000: it reaches SQL as text,
-\ which cannot hold it.
-: TERM-STRING$ ( JSON:value ^ARENA:arena -- str ) {: v arena :}
-   v arena DECODED$ dup 0 STR:INDEX-OF MATCH option
-     none OF exit ENDOF
-     some OF drop ENDOF
-   ;MATCH
-   v s" a string without U+0000"
+\ A string that reaches SQL as text, which cannot hold U+0000.
+: ZERO-REJECT ( JSON:place -- )
+   s" a string without U+0000"
    s" remove U+0000 from the string: PostgreSQL text cannot hold it"
-   JSON:REJECT ;
+   JSON:REJECT-PLACE ;
 
-: STRING$ ( JSON:value ^ARENA:arena -- str ) {: m arena :}
-   m REQUIRE-STRING  m arena DECODED$ ;
+\ The string, decoded into arena a where it holds an escape, rejected where
+\ it holds U+0000, which only an escape can write.
+: TERM-STRING$ ( JSON:reader ^reading ^ARENA:arena -- JSON:reader str )
+   {: rd:^ a :}
+   REQUIRE-STRING
+   JSON:READ-ESCAPED? 0= if JSON:READ-SPAN$ exit then
+   rd READING-TEXT @ JSON:READ-STR {: text:str :}
+   text ZERO? if JSON:READ-PLACE ZERO-REJECT then
+   text a SAVE$ ;
 
-: STRING-MEMBER$ ( JSON:value str ^ARENA:arena -- str )
-   {: v name:str arena :}
-   v name JSON:GET arena STRING$ ;
+: READ-BYTES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-INT = if
+      JSON:READ-INT dup 0 > if rd READING-STORE @ STORE-LIMIT ! exit then
+      drop
+   then
+   s" a whole number of bytes above 0"
+   s" give the largest answer in bytes" JSON:READ-REJECT ;
 
-: READ-BYTES ( JSON:value -- n ) {: v :}
-   v s" bytes" JSON:GET {: b :}
-   b JSON:INTEGER? if b JSON:>N dup 0 > if exit then drop then
-   b s" a whole number of bytes above 0"
-   s" give the largest answer in bytes" JSON:REJECT ;
-
-: HOLDS-REJECT ( JSON:value -- )
+: HOLDS-REJECT ( JSON:reader -- )
    s" `uri` or an array of datatype IRIs"
-   s\" write \"uri\" or list the datatypes the shape holds" JSON:REJECT ;
+   s\" write \"uri\" or list the datatypes the shape holds" JSON:READ-REJECT ;
 
-: ADD-DATATYPE ( JSON:value ^VEC:vector<datatype> ^ARENA:arena -- )
-   {: v list:^ arena :}
-   v JSON:STRING? 0= if v HOLDS-REJECT then
-   v arena DECODED$ list VEC:PUSH DATATYPE-IRI ! ;
+: READ-DATATYPES ( JSON:reader ^reading -- JSON:reader holds )
+   {: rd:^ :}
+   rd READING-TYPES @ {: list:^ :}
+   list 0 VEC:RESIZE
+   begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
+      JSON:T-STR <> if HOLDS-REJECT then
+      rd SAVED$ list VEC:PUSH DATATYPE-IRI !
+   repeat drop
+   rd READING-ARENA @ ARENA:ALLOCATOR list VEC:COUNT [type] datatype VEC:NEW
+   {: kept:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ kept i VEC:AT DATATYPE-IRI !
+   loop
+   kept HOLDS-LITERALS ;
 
-: HOLDS-OF ( JSON:value ^ARENA:arena -- holds ) {: h arena :}
-   h s" uri" JSON:STRING= if HOLDS-URIS exit then
-   h JSON:ARRAY? 0= if h HOLDS-REJECT then
-   arena ARENA:ALLOCATOR 0 [type] datatype VEC:NEW {: list:^ :}
-   list h ARRAY-LENGTH VEC:RESERVE
-   h [: list arena ADD-DATATYPE ;] JSON:EACH
-   list HOLDS-LITERALS ;
+: READ-HOLDS ( JSON:reader ^reading -- JSON:reader holds ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR = if rd READ-DATATYPES exit then
+   JSON:READ-TOKEN JSON:T-STR = if
+      rd SCRATCH$ s" uri" STR:= if HOLDS-URIS exit then
+   then
+   HOLDS-REJECT ;
 
-: READ-HOLDS ( JSON:value ^ARENA:arena -- holds ) {: v arena :}
-   v s" holds" JSON:FIND MATCH option
-     none OF HOLDS-ANY ENDOF
-     some OF arena HOLDS-OF ENDOF
-   ;MATCH ;
+: SHAPE-REJECT ( JSON:place -- )
+   s" the name of a shape in `shapes`"
+   s" declare the shape in `shapes` or name a declared one"
+   JSON:REJECT-PLACE ;
 
-\ The optional member's string, empty where it is absent.
-: OPTIONAL$ ( option<JSON:value> ^ARENA:arena -- str ) {: m arena :}
-   m MATCH option
-     none OF s" " ENDOF
-     some OF arena STRING$ ENDOF
-   ;MATCH ;
+: SHAPE-INDEX ( str -- n ) {: name:str :}
+   name s" in" STR:= if 0 exit then
+   name s" out" STR:= if 1 exit then
+   name s" holds" STR:= if 2 exit then
+   name s" type" STR:= if 3 exit then
+   name s" day" STR:= if 4 exit then
+   name s" within" STR:= if 5 exit then
+   -1 ;
 
-\ A part's parent stays -1 until LINK-PART reads its `within`, its root
-\ until RESOLVE-PART follows its parents.
-: ADD-SHAPE ( JSON:value JSON:value ^store ^ARENA:arena -- )
-   {: name v store:^ arena :}
-   store STORE-SHAPES @ {: shapes:^ :}
-   shapes VEC:PUSH {: row:^ :}
-   name arena DECODED$ row SHAPE-NAME !
-   shapes VEC:COUNT 1- store STORE-PLACES @ row SHAPE-NAME @ MAP:SET
+: PART? ( ^shape-item -- bool ) SHAPE-ITEM-SEEN @ 5 BIT? ;
+
+: READ-WITHIN ( JSON:reader ^reading ^shape-item -- JSON:reader )
+   {: rd:^ item:^ :}
+   JSON:READ-PLACE item SHAPE-ITEM-WITHIN-AT !
+   JSON:READ-TOKEN JSON:T-STR <> if JSON:READ-PLACE SHAPE-REJECT then
+   rd WORK$ item SHAPE-ITEM-WITHIN ! ;
+
+: SHAPE-MEMBER ( JSON:reader ^reading ^shape-item ^shape -- JSON:reader )
+   {: rd:^ item:^ row:^ :}
+   rd SCRATCH$ SHAPE-INDEX {: k:n :}
+   k 0< if
+      s" `in`, `out`, `holds`, `type`, `day` or `within`"
+      s" remove the member: a shape has no other" JSON:READ-REJECT
+   then
+   item SHAPE-ITEM-SEEN k MARK
+   k 0 = if rd STRING$ row SHAPE-IN ! exit then
+   k 1 = if rd STRING$ row SHAPE-OUT ! exit then
+   k 2 = if rd READ-HOLDS row SHAPE-HOLDS ! exit then
+   k 3 = if rd STRING$ row SHAPE-TYPE ! exit then
+   k 4 = if rd STRING$ row SHAPE-DAY ! exit then
+   rd item READ-WITHIN ;
+
+\ A part's root stays -1 until RESOLVE-PART follows its parents, its
+\ parent until LINK-PART reads its `within`.
+: SHAPE-END ( JSON:reader ^shape-item ^shape n -- JSON:reader )
+   {: item:^ row:^ k:n :}
    -1 row SHAPE-PARENT !
-   v s" within" HAS? if -1 row SHAPE-ROOT ! exit then
-   shapes VEC:COUNT 1- row SHAPE-ROOT !
-   v s" in" arena STRING-MEMBER$ row SHAPE-IN !
-   v s" out" arena STRING-MEMBER$ row SHAPE-OUT !
-   v arena READ-HOLDS row SHAPE-HOLDS !
-   v s" type" JSON:FIND arena OPTIONAL$ row SHAPE-TYPE !
-   v s" day" JSON:FIND arena OPTIONAL$ row SHAPE-DAY ! ;
+   item SHAPE-ITEM-SEEN @ {: seen:n :}
+   item PART? if -1 row SHAPE-ROOT ! exit then
+   seen 0 s" a member `in`" NEED
+   seen 1 s" a member `out`" NEED
+   k row SHAPE-ROOT !
+   seen 2 BIT? 0= if HOLDS-ANY row SHAPE-HOLDS ! then
+   seen 3 BIT? 0= if s" " row SHAPE-TYPE ! then
+   seen 4 BIT? 0= if s" " row SHAPE-DAY ! then ;
 
-\ Checks a member's keys, a string, and adds the member to the set.
-: ADD-MEMBER ( JSON:value JSON:value ^key-set ^ARENA:arena -- )
-   {: name v set:^ arena :}
-   v REQUIRE-STRING
-   set KEY-SET-MEMBERS @ {: members:^ :}
-   set KEY-SET-PLACES arena MAP:ROOM
-   members VEC:COUNT set KEY-SET-PLACES @ name arena DECODED$ MAP:SET
-   v arena TERM-STRING$ members VEC:PUSH MEMBER-KEYS ! ;
+: READ-SHAPE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd READING-ITEMS @ VEC:PUSH {: item:^ :}
+   rd SAVED$ item SHAPE-ITEM-NAME !
+   JSON:READ-PLACE item SHAPE-ITEM-PLACE !
+   JSON:READ-NEXT JSON:T-OBJ <> if
+      s" a shape"
+      s" give the shape as an object with `in` and `out`, or `within`"
+      JSON:READ-REJECT
+   then
+   rd READING-SHAPES @ {: shapes:^ :}
+   shapes VEC:PUSH {: row:^ :}
+   begin JSON:READ-NEXT JSON:T-KEY = while rd item row SHAPE-MEMBER repeat
+   item row shapes VEC:COUNT 1- SHAPE-END ;
+
+\ Maps each shape's name to its index, a repeated name rejected at its
+\ second place.
+: PLACE-SHAPES ( ^reading -- ) {: rd:^ :}
+   rd READING-ITEMS @ {: items:^ :}
+   rd READING-PLACES items VEC:COUNT rd READING-ARENA @ MAP-FOR
+   rd READING-PLACES @ {: places:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: item:^ :}
+      places item SHAPE-ITEM-NAME @ MAP:HAS? if
+         item SHAPE-ITEM-PLACE @ REPEAT-REJECT
+      then
+      i places item SHAPE-ITEM-NAME @ MAP:SET
+   loop ;
+
+: LINK-PART ( ^reading n -- ) {: rd:^ k:n :}
+   rd READING-ITEMS @ k VEC:AT {: item:^ :}
+   item PART? 0= if exit then
+   rd READING-PLACES @ item SHAPE-ITEM-WITHIN @ MAP:GET MATCH option
+      none OF item SHAPE-ITEM-WITHIN-AT @ SHAPE-REJECT ENDOF
+      some OF rd READING-STORE @ STORE-SHAPES @ k VEC:AT SHAPE-PARENT ! ENDOF
+   ;MATCH ;
+
+\ The root shape k's parents reach, rejected at w, k's `within`, when
+\ they cycle: a chain of more parents than shapes repeats one.
+: PART-ROOT ( JSON:place ^VEC:vector<shape> n -- n )
+   {: w shapes:^ k:n :}
+   k shapes VEC:COUNT 0 ?do
+      shapes over VEC:AT SHAPE-PARENT @
+      dup 0< if drop unloop exit then nip
+   loop drop
+   w s" the name of a shape whose chain of `within` ends"
+   s" break the cycle of `within` the name leads into" JSON:REJECT-PLACE ;
+
+\ A part takes its root's in, out, holds, type, day and index: every shape
+\ on its chain of parents shares them.
+: RESOLVE-PART ( ^reading n -- ) {: rd:^ k:n :}
+   rd READING-ITEMS @ k VEC:AT {: item:^ :}
+   item PART? 0= if exit then
+   rd READING-STORE @ STORE-SHAPES @ {: shapes:^ :}
+   item SHAPE-ITEM-WITHIN-AT @ shapes k PART-ROOT {: r:n :}
+   shapes r VEC:AT {: root:^ :}
+   shapes k VEC:AT {: row:^ :}
+   root SHAPE-IN @ row SHAPE-IN !
+   root SHAPE-OUT @ row SHAPE-OUT !
+   root SHAPE-HOLDS @ row SHAPE-HOLDS !
+   root SHAPE-TYPE @ row SHAPE-TYPE !
+   root SHAPE-DAY @ row SHAPE-DAY !
+   r row SHAPE-ROOT ! ;
+
+: COPY-SHAPE ( ^shape ^shape -- ) {: from:^ to:^ :}
+   from SHAPE-IN @ to SHAPE-IN !
+   from SHAPE-OUT @ to SHAPE-OUT !
+   from SHAPE-HOLDS @ to SHAPE-HOLDS !
+   from SHAPE-TYPE @ to SHAPE-TYPE !
+   from SHAPE-DAY @ to SHAPE-DAY !
+   from SHAPE-ROOT @ to SHAPE-ROOT !
+   from SHAPE-PARENT @ to SHAPE-PARENT ! ;
+
+\ Copies the shapes read into the store's, exact.
+: KEEP-SHAPES ( ^reading -- ) {: rd:^ :}
+   rd READING-SHAPES @ {: from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] shape VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do from i VEC:AT to i VEC:AT COPY-SHAPE loop
+   to rd READING-STORE @ STORE-SHAPES ! ;
+
+\ The vectors only the shapes need, made after the mark READ-SHAPES cuts
+\ work back to: a vector grown after a MARK never outlives its CUT.
+: SHAPE-VECTORS ( ^reading -- ) {: rd:^ :}
+   rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW rd READING-TEXT !
+   al 0 [type] shape-item VEC:NEW rd READING-ITEMS !
+   al 0 [type] shape VEC:NEW rd READING-SHAPES !
+   al 0 [type] datatype VEC:NEW rd READING-TYPES ! ;
+
+: READ-SHAPES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-OBJ <> if
+      s" an object of shapes" s" name each shape in `shapes`"
+      JSON:READ-REJECT
+   then
+   rd READING-TEXT @ {: text:^ :}
+   rd READING-WORK @ ARENA:MARK {: mark:n :}
+   rd SHAPE-VECTORS
+   begin JSON:READ-NEXT JSON:T-KEY = while rd READ-SHAPE repeat
+   rd PLACE-SHAPES
+   rd READING-ITEMS @ VEC:COUNT {: count:n :}
+   rd KEEP-SHAPES
+   count 0 ?do rd i LINK-PART loop
+   count 0 ?do rd i RESOLVE-PART loop
+   rd READING-WORK @ mark ARENA:CUT
+   text rd READING-TEXT ! ;
+
+\ The index of the key set named name, -1 for none.
+: SET-INDEX ( ^VEC:vector<key-set> str -- n ) {: sets:^ name:str :}
+   sets VEC:COUNT 0 ?do
+      sets i VEC:AT KEY-SET-NAME @ name STR:= if i unloop exit then
+   loop -1 ;
+
+\ The index of the key set the current string names.
+: SET-AT ( JSON:reader ^reading -- JSON:reader n ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-STR = if
+      rd SCRATCH$ {: name:str :}
+      rd READING-SETS @ name SET-INDEX dup 0< 0= if exit then drop
+   then
+   s" the name of a key set in `keys`"
+   s" declare the key set in `keys` or name a declared one"
+   JSON:READ-REJECT ;
 
 \ The SQL array literal of the named constant's keys, an empty one for a
 \ constant the set does not list.
@@ -397,89 +585,177 @@ STRUCTURE term-members DERIVE addr
      some OF {: k:n :} set KEY-SET-MEMBERS @ k VEC:AT MEMBER-KEYS @ ENDOF
    ;MATCH ;
 
-: ADD-KEY-SET ( JSON:value JSON:value ^store ^ARENA:arena -- )
-   {: name v store:^ arena :}
-   v s" a key set" s" give the key set as an object with `type` and `values`"
-   REQUIRE-OBJECT
-   store STORE-KEYS @ VEC:PUSH {: row:^ :}
-   name arena DECODED$ row KEY-SET-NAME !
-   v s" type" arena STRING-MEMBER$ row KEY-SET-TYPE !
-   v s" values" JSON:GET {: values :}
-   values s" an object of constants and their keys"
-   s" map each IRI or string to the SQL array literal of its keys" REQUIRE-OBJECT
-   values OBJECT-SIZE {: count:n :}
-   arena ARENA:ALLOCATOR 0 [type] member VEC:NEW {: members:^ :}
-   members count VEC:RESERVE  members row KEY-SET-MEMBERS !
-   row KEY-SET-PLACES count arena MAP-FOR
-   values [: row arena ADD-MEMBER ;] JSON:EACH-MEMBER ;
+: READ-CONSTANT ( JSON:reader ^reading -- JSON:reader )
+   {: rd:^ :}
+   rd READING-NAMES @ VEC:PUSH {: name:^ :}
+   rd SAVED$ name NAMED-NAME !
+   JSON:READ-PLACE name NAMED-PLACE !
+   JSON:READ-NEXT drop
+   rd dup READING-ARENA @ TERM-STRING$
+   rd READING-MEMBERS @ VEC:PUSH MEMBER-KEYS ! ;
 
-: READ-KEYS ( JSON:value ^store ^ARENA:arena -- )
-   {: v store:^ arena :}
-   v s" keys" JSON:FIND MATCH option
-     none OF ENDOF
-     some OF {: keys :}
-        keys s" an object of key sets"
-        s" name each key set in `keys`" REQUIRE-OBJECT
-        store STORE-KEYS @ keys OBJECT-SIZE VEC:RESERVE
-        keys [: store arena ADD-KEY-SET ;] JSON:EACH-MEMBER
-     ENDOF
-   ;MATCH ;
-
-\ The member m keeps, rejected at its value as want with fix.
-: NO-MEMBER ( option<JSON:value> str str -- )
-   {: m want:str fix:str :}
-   m MATCH option
-     none OF ENDOF
-     some OF want fix JSON:REJECT ENDOF
-   ;MATCH ;
-
-: TERM-MEMBER ( JSON:value JSON:value ^term-members -- )
-   {: name v t:^ :}
-   name v s" type" t TERM-MEMBERS-TYPE KEPT-AS? if exit then
-   name v s" value" t TERM-MEMBERS-VALUE KEPT-AS? if exit then
-   name v s" datatype" t TERM-MEMBERS-DATATYPE KEPT-AS? if exit then
-   name v s" xml:lang" t TERM-MEMBERS-LANG KEPT-AS? if exit then
-   t TERM-MEMBERS-OTHER @ KEPT? if exit then
-   name OPTION:SOME t TERM-MEMBERS-OTHER ! ;
-
-: CHECK-MEMBER ( option<JSON:value> -- )
-   s" `type`, `value`, `datatype` or `xml:lang`"
-   s" remove the member: a term has no other" NO-MEMBER ;
-
-\ The term's type and value.
-: CHECK-TERM ( ^term-members JSON:value -- JSON:value JSON:value )
-   {: t:^ v :}
-   t TERM-MEMBERS-TYPE @ v s" type" KEPT {: kind :}
-   kind s" uri" JSON:STRING= kind s" literal" JSON:STRING= or 0= if
-      kind s" `uri` or `literal`" s" write a uri or a literal term"
-      JSON:REJECT
+: READ-VALUES ( JSON:reader ^reading -- JSON:reader )
+   {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-OBJ <> if
+      s" an object of constants and their keys"
+      s" map each IRI or string to the SQL array literal of its keys"
+      JSON:READ-REJECT
    then
-   t TERM-MEMBERS-VALUE @ v s" value" KEPT {: value :}
-   value REQUIRE-STRING
-   t TERM-MEMBERS-OTHER @ CHECK-MEMBER
-   kind value ;
+   begin JSON:READ-NEXT JSON:T-KEY = while rd READ-CONSTANT repeat ;
 
-: URI-MEMBER ( option<JSON:value> -- )
+: SET-MEMBER ( JSON:reader ^reading ^key-set -- JSON:reader )
+   {: rd:^ set:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" type" STR:= if
+      rd READING-LEAF 0 MARK rd STRING$ set KEY-SET-TYPE ! exit
+   then
+   name s" values" STR:= if
+      rd READING-LEAF 1 MARK rd READ-VALUES exit
+   then
+   s" `type` or `values`" s" remove the member: a key set has no other"
+   JSON:READ-REJECT ;
+
+\ Maps each member's text to its place in members, a repeated text
+\ rejected at its second place.
+: PLACE-MEMBERS ( ^reading ^key-set -- ) {: rd:^ set:^ :}
+   rd READING-NAMES @ {: names:^ :}
+   set KEY-SET-PLACES names VEC:COUNT rd READING-ARENA @ MAP-FOR
+   set KEY-SET-PLACES @ {: places:^ :}
+   names VEC:COUNT 0 ?do
+      names i VEC:AT {: name:^ :}
+      places name NAMED-NAME @ MAP:HAS? if name NAMED-PLACE @ REPEAT-REJECT then
+      i places name NAMED-NAME @ MAP:SET
+   loop ;
+
+\ Copies the members read into the set's, exact.
+: KEEP-MEMBERS ( ^reading ^key-set -- ) {: rd:^ set:^ :}
+   rd READING-MEMBERS @ {: from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] member VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do
+      from i VEC:AT MEMBER-KEYS @ to i VEC:AT MEMBER-KEYS !
+   loop
+   to set KEY-SET-MEMBERS ! ;
+
+: READ-KEY-SET ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd SAVED$ {: name:str :}
+   rd READING-SETS @ name SET-INDEX 0< 0= if
+      JSON:READ-PLACE REPEAT-REJECT
+   then
+   JSON:READ-NEXT JSON:T-OBJ <> if
+      s" a key set"
+      s" give the key set as an object with `type` and `values`"
+      JSON:READ-REJECT
+   then
+   rd READING-SETS @ VEC:PUSH {: set:^ :}
+   name set KEY-SET-NAME !
+   0 rd READING-LEAF !  rd READING-NAMES @ 0 VEC:RESIZE
+   rd READING-MEMBERS @ 0 VEC:RESIZE
+   begin JSON:READ-NEXT JSON:T-KEY = while rd set SET-MEMBER repeat
+   rd READING-LEAF @ 0 s" a member `type`" NEED
+   rd READING-LEAF @ 1 s" a member `values`" NEED
+   rd set KEEP-MEMBERS
+   rd set PLACE-MEMBERS ;
+
+: READ-KEYS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-OBJ <> if
+      s" an object of key sets" s" name each key set in `keys`"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-KEY = while rd READ-KEY-SET repeat ;
+
+: NEW-WRITER ( ^ARENA:arena -- ^JSON:writer )
+   ARENA:ALLOCATOR {: al:^ :}
+   al [type] JSON:writer ALLOC:NEW al 0 [type] u8 VEC:NEW JSON:OPEN ;
+
+\ A term's text is its Results JSON object, compact: TERM-START's members,
+\ then `xml:lang` or `datatype` where it has one. Two terms are one exactly
+\ when their texts are equal.
+: TERM-START ( ^JSON:writer str str -- ^JSON:writer )
+   {: writer kind:str value:str :}
+   writer JSON:WRITE-OBJECT-START
+   s" type" kind JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" value" value JSON:WRITE-FIELD-S ;
+
+: +TERM-MEMBER ( ^JSON:writer str str -- ^JSON:writer )
+   {: name:str value:str :}
+   JSON:WRITE-COMMA name value JSON:WRITE-FIELD-S ;
+
+: TERM-INDEX ( str -- n ) {: name:str :}
+   name s" type" STR:= if 0 exit then
+   name s" value" STR:= if 1 exit then
+   name s" datatype" STR:= if 2 exit then
+   name s" xml:lang" STR:= if 3 exit then
+   -1 ;
+
+: KIND-REJECT ( JSON:reader -- )
+   s" `uri` or `literal`" s" write a uri or a literal term"
+   JSON:READ-REJECT ;
+
+: READ-KIND ( JSON:reader ^reading ^term-read -- JSON:reader )
+   {: rd:^ t:^ :}
+   JSON:READ-TOKEN JSON:T-STR <> if KIND-REJECT then
+   rd SCRATCH$ {: kind:str :}
+   kind s" uri" STR:= if true t TERM-READ-URI ! exit then
+   kind s" literal" STR:= if false t TERM-READ-URI ! exit then
+   KIND-REJECT ;
+
+\ Notes in the reading's escapes that term member k's string held one.
+: NOTE-ESCAPE ( JSON:reader ^reading n -- JSON:reader ) {: rd:^ k:n :}
+   JSON:READ-ESCAPED? 0= if exit then
+   rd READING-ESCAPES @ k BIT or rd READING-ESCAPES ! ;
+
+\ Term member k's `datatype` or `xml:lang` value: a string and true, or for
+\ another value, passed, an empty one and false.
+: READ-LATER ( JSON:reader ^reading n -- JSON:reader str bool )
+   {: rd:^ k:n :}
+   JSON:READ-TOKEN JSON:T-STR = if rd k NOTE-ESCAPE rd WORK$ true exit then
+   JSON:READ-SKIP-VALUE s" " false ;
+
+: TERM-MEMBER ( JSON:reader ^reading ^term-read -- JSON:reader )
+   {: rd:^ t:^ :}
+   rd SCRATCH$ TERM-INDEX {: k:n :}
+   k 0< if
+      s" `type`, `value`, `datatype` or `xml:lang`"
+      s" remove the member: a term has no other" JSON:READ-REJECT
+   then
+   t TERM-READ-SEEN k MARK
+   k 0 = if rd t READ-KIND exit then
+   k 1 = if
+      rd dup READING-WORK @ TERM-STRING$ t TERM-READ-VALUE !
+      rd 1 NOTE-ESCAPE exit
+   then
+   JSON:READ-PLACE {: at :}
+   rd k READ-LATER {: text:bool :}
+   k 2 = if
+      t TERM-READ-DATATYPE !  text t TERM-READ-DATATYPE-TEXT !
+      at t TERM-READ-DATATYPE-AT ! exit
+   then
+   t TERM-READ-LANG !  text t TERM-READ-LANG-TEXT !
+   at t TERM-READ-LANG-AT ! ;
+
+: URI-MEMBER ( JSON:place -- )
    s" no `datatype` or `xml:lang` on a uri"
-   s" remove it: a literal has one, a uri none" NO-MEMBER ;
+   s" remove it: a literal has one, a uri none" JSON:REJECT-PLACE ;
 
-: CHECK-URI ( ^term-members -- ) {: t:^ :}
-   t TERM-MEMBERS-DATATYPE @ URI-MEMBER
-   t TERM-MEMBERS-LANG @ URI-MEMBER ;
+: CHECK-URI ( ^term-read -- ) {: t:^ :}
+   t TERM-READ-SEEN @ {: seen:n :}
+   seen 2 BIT? if t TERM-READ-DATATYPE-AT @ URI-MEMBER then
+   seen 3 BIT? if t TERM-READ-LANG-AT @ URI-MEMBER then ;
 
-: CHECK-DATATYPE ( JSON:value -- ) {: d :}
-   d REQUIRE-STRING
-   d s" http://www.w3.org/2001/XMLSchema#string" JSON:STRING= if
-      d s" a datatype other than xsd:string"
+: CHECK-DATATYPE ( str bool JSON:place -- ) {: d:str text:bool at :}
+   text 0= if at STRING-REJECT then
+   d s" http://www.w3.org/2001/XMLSchema#string" STR:= if
+      at s" a datatype other than xsd:string"
       s" remove `datatype`: a plain literal is an xsd:string"
-      JSON:REJECT
+      JSON:REJECT-PLACE
    then
-   d s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
-   JSON:STRING= if
-      d s" a datatype other than rdf:langString"
+   d s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" STR:= if
+      at s" a datatype other than rdf:langString"
       s" replace `datatype` with `xml:lang`: a literal with a language has no datatype"
-      JSON:REJECT
-   then ;
+      JSON:REJECT-PLACE
+   then
+   d ZERO? if at ZERO-REJECT then ;
 
 : LOWER? ( str -- bool ) {: tag:str :}
    tag STR:LEN 0 ?do
@@ -505,348 +781,406 @@ STRUCTURE term-members DERIVE addr
       then byte
    loop nip [char] - <> ;
 
-: CHECK-LANGUAGE ( JSON:value -- ) {: tag :}
-   tag REQUIRE-STRING
-   tag [: TAG? ;] JSON:WITH-STRING 0= if
-      tag s" a language tag: letters, then letters or digits after each -"
-      s" write a tag such as en or en-gb" JSON:REJECT
+: CHECK-LANGUAGE ( str bool JSON:place -- ) {: tag:str text:bool at :}
+   text 0= if at STRING-REJECT then
+   tag TAG? 0= if
+      at s" a language tag: letters, then letters or digits after each -"
+      s" write a tag such as en or en-gb" JSON:REJECT-PLACE
    then
-   tag [: LOWER? ;] JSON:WITH-STRING 0= if
-      tag s" a language tag in lower case"
-      s" write it in lower case" JSON:REJECT
+   tag LOWER? 0= if
+      at s" a language tag in lower case" s" write it in lower case"
+      JSON:REJECT-PLACE
+   then
+   tag ZERO? if at ZERO-REJECT then ;
+
+: CHECK-LITERAL ( ^term-read -- ) {: t:^ :}
+   t TERM-READ-SEEN @ {: seen:n :}
+   seen 2 BIT? if
+      t TERM-READ-DATATYPE @ t TERM-READ-DATATYPE-TEXT @
+      t TERM-READ-DATATYPE-AT @ CHECK-DATATYPE
+   then
+   seen 3 BIT? if
+      t TERM-READ-LANG @ t TERM-READ-LANG-TEXT @ t TERM-READ-LANG-AT @
+      CHECK-LANGUAGE
    then ;
 
-: CHECK-LITERAL ( ^term-members JSON:value -- ) {: t:^ v :}
-   t TERM-MEMBERS-DATATYPE @ KEPT? t TERM-MEMBERS-LANG @ KEPT? and if
-      v s" a literal with one of `datatype` and `xml:lang`"
-      s" remove one of the two" JSON:REJECT
+\ At the term's `}`.
+: CHECK-TERM ( JSON:reader ^term-read -- JSON:reader ) {: t:^ :}
+   t TERM-READ-SEEN @ {: seen:n :}
+   seen 0 s" a member `type`" NEED
+   seen 1 s" a member `value`" NEED
+   t TERM-READ-URI @ if t CHECK-URI exit then
+   seen 2 BIT? seen 3 BIT? and if
+      s" a literal with one of `datatype` and `xml:lang`"
+      s" remove one of the two" JSON:READ-REJECT
    then
-   t TERM-MEMBERS-DATATYPE @ MATCH option
-     none OF ENDOF some OF CHECK-DATATYPE ENDOF ;MATCH
-   t TERM-MEMBERS-LANG @ MATCH option
-     none OF ENDOF some OF CHECK-LANGUAGE ENDOF ;MATCH ;
+   t CHECK-LITERAL ;
 
-\ Keeps the term's members in t; answers its checked type and value.
-: KEEP-TERM ( ^term-members JSON:value -- JSON:value JSON:value )
-   {: t:^ v :}
-   v [: t TERM-MEMBER ;] KEEP-MEMBERS
-   t v CHECK-TERM {: kind value :}
-   kind s" literal" JSON:STRING= if
-      t v CHECK-LITERAL
-   else t CHECK-URI then
-   kind value ;
+\ The text of a checked term a string of which held an escape.
+: WRITTEN-TERM$ ( ^reading ^term-read -- str ) {: rd:^ t:^ :}
+   t TERM-READ-SEEN @ {: seen:n :}
+   rd READING-WRITER @ JSON:RESET
+   t TERM-READ-URI @ if s" uri" else s" literal" then
+   t TERM-READ-VALUE @ TERM-START
+   seen 3 BIT? if s" xml:lang" t TERM-READ-LANG @ +TERM-MEMBER then
+   seen 2 BIT? if s" datatype" t TERM-READ-DATATYPE @ +TERM-MEMBER then
+   JSON:WRITE-OBJECT-END JSON:WRITTEN$ rd READING-ARENA @ SAVE$ ;
 
-: NEW-WRITER ( ^ARENA:arena -- ^JSON:writer )
-   ARENA:ALLOCATOR {: al:^ :}
-   al [type] JSON:writer ALLOC:NEW al 0 [type] u8 VEC:NEW JSON:OPEN ;
+\ Copies text to at, answering the address after it.
+: COPY-TEXT ( ^u8 str -- ^u8 ) {: at:^ text:str :}
+   text str> {: from:^ u:n :}
+   from at u BYTE-COPY  at u + ;
 
-\ A term's text is its Results JSON object, compact: TERM-START's members,
-\ then `xml:lang` or `datatype` where it has one. Two terms are one exactly
-\ when their texts are equal.
-: TERM-START ( ^JSON:writer str str -- ^JSON:writer )
-   {: writer kind:str value:str :}
-   writer JSON:WRITE-OBJECT-START
-   s" type" kind JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" value" value JSON:WRITE-FIELD-S ;
+\ The `xml:lang` or `datatype` member as PLAIN-TERM$ writes it, from the
+\ value before's closing quote, and its string; empty for neither.
+: TERM-EXTRA ( ^term-read -- str str ) {: t:^ :}
+   t TERM-READ-SEEN @ {: seen:n :}
+   seen 3 BIT? if s\" \",\"xml:lang\":\"" t TERM-READ-LANG @ exit then
+   seen 2 BIT? if s\" \",\"datatype\":\"" t TERM-READ-DATATYPE @ exit then
+   s" " s" " ;
 
-: +TERM-MEMBER ( ^JSON:writer str str -- ^JSON:writer )
-   {: name:str value:str :}
-   JSON:WRITE-COMMA name value JSON:WRITE-FIELD-S ;
+\ WRITTEN-TERM$'s bytes for a term whose strings hold no escape: the writer
+\ widens only `"`, `\` and control bytes, which such a string cannot hold.
+: PLAIN-TERM$ ( ^reading ^term-read -- str ) {: rd:^ t:^ :}
+   t TERM-READ-URI @ if s" uri" else s" literal" then {: kind:str :}
+   t TERM-READ-VALUE @ {: value:str :}
+   t TERM-EXTRA {: lead:str more:str :}
+   s\" {\"type\":\"" {: open:str :}
+   s\" \",\"value\":\"" {: mid:str :}
+   s\" \"}" {: close:str :}
+   open STR:LEN kind STR:LEN + mid STR:LEN + value STR:LEN +
+   lead STR:LEN + more STR:LEN + close STR:LEN + {: len:n :}
+   rd READING-ARENA @ len ARENA:ALLOC {: out:^ u:n :}
+   out open COPY-TEXT kind COPY-TEXT mid COPY-TEXT value COPY-TEXT
+   lead COPY-TEXT more COPY-TEXT close COPY-TEXT drop
+   out u >str ;
 
-\ Writes the member m keeps, if it keeps one.
-: COPY-MEMBER ( ^JSON:writer option<JSON:value> str ^ARENA:arena
-      -- ^JSON:writer )
-   {: m name:str arena :}
-   m MATCH option
-     none OF ENDOF
-     some OF {: v :} name v arena TERM-STRING$ +TERM-MEMBER ENDOF
-   ;MATCH ;
+\ The checked term's text, in the store's arena.
+: TERM-TEXT$ ( ^reading ^term-read -- str ) {: rd:^ t:^ :}
+   rd READING-ESCAPES @ 0<> if rd t WRITTEN-TERM$ exit then
+   rd t PLAIN-TERM$ ;
 
-\ The checked term's text.
-: TERM-TEXT$ ( JSON:value JSON:value ^term-members ^store ^ARENA:arena
-      -- str )
-   {: kind value t:^ store:^ arena :}
-   store STORE-WRITER @ JSON:RESET
-   kind arena DECODED$ value arena TERM-STRING$ TERM-START
-   t TERM-MEMBERS-LANG @ s" xml:lang" arena COPY-MEMBER
-   t TERM-MEMBERS-DATATYPE @ s" datatype" arena COPY-MEMBER
-   JSON:WRITE-OBJECT-END JSON:WRITTEN$ arena SAVE$ ;
+\ The text of the term the reader is on.
+: READ-TERM$ ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
+   rd READING-TERM @ {: t:^ :}
+   0 t TERM-READ-SEEN !  0 rd READING-ESCAPES !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd t TERM-MEMBER repeat
+   t CHECK-TERM
+   rd t TERM-TEXT$ ;
 
-: TERM$ ( ^term-members JSON:value ^store ^ARENA:arena -- str )
-   {: t:^ v store:^ arena :}
-   t v KEEP-TERM t store arena TERM-TEXT$ ;
-
-: GRAPH-REJECT ( JSON:value -- )
+: GRAPH-REJECT ( JSON:place -- )
    s" null or a term of type `uri`"
-   s" write null for the default graph or a uri term" JSON:REJECT ;
-
-: GRAPH-TERM$ ( ^term-members JSON:value ^store ^ARENA:arena -- str )
-   {: t:^ g store:^ arena :}
-   t g KEEP-TERM {: kind value :}
-   kind s" uri" JSON:STRING= 0= if g GRAPH-REJECT then
-   kind value t store arena TERM-TEXT$ ;
+   s" write null for the default graph or a uri term" JSON:REJECT-PLACE ;
 
 \ The graph's text, empty for the default graph.
-: READ-GRAPH ( JSON:value ^store ^ARENA:arena -- str )
-   {: g store:^ arena :}
-   g JSON:NULL? if s" " exit then
-   g JSON:OBJECT? 0= if g GRAPH-REJECT then
-   [type] term-members
-   [: dup NO-TERM-MEMBERS g store arena GRAPH-TERM$ ;] MEM:WITH-RECORD ;
+: READ-GRAPH ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-NULL = if s" " exit then
+   JSON:READ-PLACE {: at :}
+   JSON:READ-TOKEN JSON:T-OBJ <> if at GRAPH-REJECT then
+   rd READ-TERM$
+   rd READING-TERM @ TERM-READ-URI @ 0= if at GRAPH-REJECT then ;
 
-: SHAPE-INDEX ( JSON:value ^store -- n ) {: v store:^ :}
-   v JSON:STRING? if
-      store STORE-PLACES @ {: places:^ :}
-      v [: places swap MAP:GET ;] JSON:WITH-STRING MATCH option
+\ The index of the shape the current string names.
+: SHAPE-NAMED ( JSON:reader ^reading -- JSON:reader n ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-STR = if
+      rd SCRATCH$ {: name:str :}
+      rd READING-PLACES @ name MAP:GET MATCH option
          none OF ENDOF
          some OF exit ENDOF
       ;MATCH
    then
-   v s" the name of a shape in `shapes`"
-   s" declare the shape in `shapes` or name a declared one" JSON:REJECT ;
+   JSON:READ-PLACE SHAPE-REJECT ;
 
-\ The shape row of description shape name.
-: SHAPE-ROW ( JSON:value ^store -- ^shape ) {: name store:^ :}
-   store STORE-SHAPES @ name store SHAPE-INDEX VEC:AT ;
-
-: LINK-PART ( JSON:value JSON:value ^store -- )
-   {: name v store:^ :}
-   v s" within" HAS? 0= if exit then
-   v s" within" JSON:GET store SHAPE-INDEX
-   name store SHAPE-ROW SHAPE-PARENT ! ;
-
-\ The root shape k's parents reach, rejected at w, k's `within`, when
-\ they cycle: a chain of more parents than shapes repeats one.
-: PART-ROOT ( JSON:value ^VEC:vector<shape> n -- n )
-   {: w shapes:^ k:n :}
-   k shapes VEC:COUNT 0 ?do
-      shapes over VEC:AT SHAPE-PARENT @
-      dup 0< if drop unloop exit then nip
-   loop drop
-   w s" the name of a shape whose chain of `within` ends"
-   s" break the cycle of `within` the name leads into" JSON:REJECT ;
-
-\ A part takes its root's in, out, holds, type, day and index: every shape
-\ on its chain of parents shares them.
-: RESOLVE-PART ( JSON:value JSON:value ^store -- )
-   {: name v store:^ :}
-   v s" within" HAS? 0= if exit then
-   store STORE-SHAPES @ {: shapes:^ :}
-   name store SHAPE-INDEX {: k:n :}
-   v s" within" JSON:GET shapes k PART-ROOT {: r:n :}
-   shapes r VEC:AT {: root:^ :}
-   shapes k VEC:AT {: row:^ :}
-   root SHAPE-IN @ row SHAPE-IN !
-   root SHAPE-OUT @ row SHAPE-OUT !
-   root SHAPE-HOLDS @ row SHAPE-HOLDS !
-   root SHAPE-TYPE @ row SHAPE-TYPE !
-   root SHAPE-DAY @ row SHAPE-DAY !
-   r row SHAPE-ROOT ! ;
-
-\ A slot's `col` or `term` beside `cols`, rejected at its value.
-: BESIDE-COLS ( option<JSON:value> -- )
+: BESIDE-COLS ( JSON:place -- )
    s" no `col` or `term` beside `cols`"
-   s" remove it: `cols` names each column" NO-MEMBER ;
+   s" remove it: `cols` names each column" JSON:REJECT-PLACE ;
 
-\ The `key` m keeps, rejected at its value as want.
-: REJECT-KEY ( option<JSON:value> str -- ) {: m want:str :}
-   m want s" remove `key`: a key belongs on a column slot" NO-MEMBER ;
+: REJECT-KEY ( JSON:place str -- ) {: at want:str :}
+   at want s" remove `key`: a key belongs on a column slot"
+   JSON:REJECT-PLACE ;
 
-\ The `only` m keeps, rejected at its value as want.
-: REJECT-ONLY ( option<JSON:value> str -- ) {: m want:str :}
-   m want s" remove `only`: it belongs on a column of `cols`" NO-MEMBER ;
+: REJECT-ONLY ( JSON:place str -- ) {: at want:str :}
+   at want s" remove `only`: it belongs on a column of `cols`"
+   JSON:REJECT-PLACE ;
 
-\ The `pair` m keeps, rejected at its value as want.
-: REJECT-PAIR ( option<JSON:value> str -- ) {: m want:str :}
-   m want s" remove `pair`: it belongs on a column of `cols`" NO-MEMBER ;
+: REJECT-PAIR ( JSON:place str -- ) {: at want:str :}
+   at want s" remove `pair`: it belongs on a column of `cols`"
+   JSON:REJECT-PLACE ;
 
-: SLOT-MEMBER ( JSON:value JSON:value ^slot-members -- )
-   {: name v k:^ :}
-   name v s" col" k SLOT-MEMBERS-COL KEPT-AS? if exit then
-   name v s" shape" k SLOT-MEMBERS-SHAPE KEPT-AS? if exit then
-   name v s" term" k SLOT-MEMBERS-TERM KEPT-AS? if exit then
-   name v s" cols" k SLOT-MEMBERS-COLS KEPT-AS? if exit then
-   name v s" key" k SLOT-MEMBERS-KEY KEPT-AS? if exit then
-   name v s" only" k SLOT-MEMBERS-ONLY KEPT-AS? if exit then
-   name v s" pair" k SLOT-MEMBERS-PAIR KEPT-AS? if exit then
-   name v s" unique" k SLOT-MEMBERS-UNIQUE KEPT-AS? if exit then
-   name v s" notnull" k SLOT-MEMBERS-NOTNULL KEPT-AS? drop ;
-
-: KEEP-SLOT ( ^slot-members JSON:value -- ) {: k:^ m :}
-   m k SLOT-MEMBERS-OBJECT !
-   m [: k SLOT-MEMBER ;] KEEP-MEMBERS ;
-
-: ENTRY-REJECT ( JSON:value -- )
+: ENTRY-REJECT ( JSON:reader -- )
    s" a column with `col` and `shape`"
-   s\" write the column as {\"col\": c, \"shape\": name}" JSON:REJECT ;
+   s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
 
-\ An entry that is not an object keeps only itself.
-: ADD-ENTRY ( JSON:value ^VEC:vector<slot-members> -- ) {: e list:^ :}
-   list VEC:PUSH {: k:^ :}
-   k NO-SLOT-MEMBERS
-   e JSON:OBJECT? if k e KEEP-SLOT exit then
-   e k SLOT-MEMBERS-OBJECT ! ;
-
-: CHECK-ENTRY ( ^slot-members -- ) {: k:^ :}
-   k SLOT-MEMBERS-OBJECT @ {: e :}
-   e JSON:OBJECT? 0= if e ENTRY-REJECT then
-   k SLOT-MEMBERS-COL @ KEPT?  k SLOT-MEMBERS-SHAPE @ KEPT? and
-   k SLOT-MEMBERS-TERM @ KEPT? 0= and 0= if e ENTRY-REJECT then
-   k SLOT-MEMBERS-KEY @ s" no `key` in a column of `cols`" REJECT-KEY
-   k SLOT-MEMBERS-NOTNULL @ s" no `notnull` in a column of `cols`"
-   s" remove `notnull`: a column of `cols` is NULL where another holds the value"
-   NO-MEMBER ;
-
-\ The entries of a `cols` array, kept.
-: KEEP-ENTRIES ( JSON:value ^ARENA:arena -- ^VEC:vector<slot-members> )
-   {: list arena :}
-   list JSON:ARRAY? 0= if
-      list s" an array of columns"
-      s" list the columns as objects with `col` and `shape`" JSON:REJECT
+: KEY-MEMBER ( JSON:reader ^reading ^key -- JSON:reader )
+   {: rd:^ row:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" col" STR:= if
+      rd READING-LEAF 0 MARK rd STRING$ row KEY-COL ! exit
    then
-   arena ARENA:ALLOCATOR 0 [type] slot-members VEC:NEW {: entries:^ :}
-   entries list ARRAY-LENGTH VEC:RESERVE
-   list [: entries ADD-ENTRY ;] JSON:EACH
-   entries VEC:COUNT 2 < if
-      list s" at least two columns"
-      s" give one column as a slot with `col` and `shape`" JSON:REJECT
-   then entries ;
-
-\ The checked entries of the slot's `cols`.
-: CHECK-COLS ( ^slot-members ^ARENA:arena
-      -- ^VEC:vector<slot-members> )
-   {: k:^ arena :}
-   k SLOT-MEMBERS-COL @ BESIDE-COLS  k SLOT-MEMBERS-TERM @ BESIDE-COLS
-   k SLOT-MEMBERS-KEY @ s" no `key` beside `cols`" REJECT-KEY
-   k SLOT-MEMBERS-ONLY @ s" no `only` beside `cols`" REJECT-ONLY
-   k SLOT-MEMBERS-PAIR @ s" no `pair` beside `cols`" REJECT-PAIR
-   k SLOT-MEMBERS-UNIQUE @ s" no `unique` beside `cols`"
-   s" remove `unique`: it belongs on a column slot or a column of `cols`" NO-MEMBER
-   k SLOT-MEMBERS-NOTNULL @ s" no `notnull` beside `cols`"
-   s" remove `notnull`: it belongs on a column slot" NO-MEMBER
-   k SLOT-MEMBERS-COLS @ k SLOT-MEMBERS-OBJECT @ s" cols" KEPT
-   arena KEEP-ENTRIES {: entries:^ :}
-   entries VEC:COUNT 0 ?do entries i VEC:AT CHECK-ENTRY loop
-   entries ;
-
-: CHECK-SLOT ( ^slot-members -- ) {: k:^ :}
-   k SLOT-MEMBERS-OBJECT @ {: v :}
-   k SLOT-MEMBERS-COL @ KEPT? {: col:bool :}
-   k SLOT-MEMBERS-TERM @ KEPT? {: term:bool :}
-   col term and  col term or 0=  or if
-      v s" one of `col`, `term` and `cols`"
-      s" give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
-      JSON:REJECT
+   name s" set" STR:= if
+      rd READING-LEAF 1 MARK rd SET-AT row KEY-SET ! exit
    then
-   col k SLOT-MEMBERS-SHAPE @ KEPT? 0= and if
-      v s" a `shape` beside `col`" s" name the column's shape in `shape`"
-      JSON:REJECT
-   then
-   k SLOT-MEMBERS-ONLY @ s" no `only` outside a column of `cols`"
-   REJECT-ONLY
-   k SLOT-MEMBERS-PAIR @ s" no `pair` outside a column of `cols`"
-   REJECT-PAIR ;
+   s" `col` or `set`" s" remove the member: a key has no other"
+   JSON:READ-REJECT ;
 
-: KEY-SET-INDEX ( JSON:value ^store -- n ) {: v store:^ :}
-   store STORE-KEYS @ {: sets:^ :}
-   sets VEC:COUNT 0 ?do
-      v sets i VEC:AT KEY-SET-NAME @ JSON:STRING= if i unloop exit then
-   loop
-   v s" the name of a key set in `keys`"
-   s" declare the key set in `keys` or name a declared one" JSON:REJECT ;
-
-: NEW-KEY ( JSON:value ^store ^ARENA:arena -- ^key )
-   {: v store:^ arena :}
-   arena ARENA:ALLOCATOR [type] key ALLOC:NEW {: row:^ :}
-   v s" col" arena STRING-MEMBER$ row KEY-COL !
-   v s" set" JSON:GET store KEY-SET-INDEX row KEY-SET !
+\ A `key` or an `only`.
+: READ-KEY ( JSON:reader ^reading -- JSON:reader ^key ) {: rd:^ :}
+   REQUIRE-OBJECT
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] key ALLOC:NEW {: row:^ :}
+   0 rd READING-LEAF !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd row KEY-MEMBER repeat
+   rd READING-LEAF @ 0 s" a member `col`" NEED
+   rd READING-LEAF @ 1 s" a member `set`" NEED
    row ;
 
-: READ-KEY ( option<JSON:value> ^store ^ARENA:arena -- nullable<key> )
-   {: m store:^ arena :}
-   m MATCH option
-     none OF NULLABLE:NONE ENDOF
-     some OF store arena NEW-KEY NULLABLE:SOME ENDOF
-   ;MATCH ;
+: PAIR-MEMBER ( JSON:reader ^reading ^pair -- JSON:reader )
+   {: rd:^ row:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" col" STR:= if
+      rd READING-LEAF 0 MARK rd STRING$ row PAIR-COL ! exit
+   then
+   name s" call" STR:= if
+      rd READING-LEAF 1 MARK rd STRING$ row PAIR-CALL ! exit
+   then
+   s" `col` or `call`" s" remove the member: a pair has no other"
+   JSON:READ-REJECT ;
 
-: NEW-PAIR ( JSON:value ^ARENA:arena -- ^pair ) {: v arena :}
-   arena ARENA:ALLOCATOR [type] pair ALLOC:NEW {: row:^ :}
-   v s" col" arena STRING-MEMBER$ row PAIR-COL !
-   v s" call" arena STRING-MEMBER$ row PAIR-CALL !
+: READ-PAIR ( JSON:reader ^reading -- JSON:reader ^pair ) {: rd:^ :}
+   REQUIRE-OBJECT
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] pair ALLOC:NEW {: row:^ :}
+   0 rd READING-LEAF !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd row PAIR-MEMBER repeat
+   rd READING-LEAF @ 0 s" a member `col`" NEED
+   rd READING-LEAF @ 1 s" a member `call`" NEED
    row ;
 
-: READ-PAIR ( option<JSON:value> ^ARENA:arena -- nullable<pair> )
-   {: m arena :}
-   m MATCH option
-     none OF NULLABLE:NONE ENDOF
-     some OF arena NEW-PAIR NULLABLE:SOME ENDOF
-   ;MATCH ;
+: FLAG ( JSON:reader -- JSON:reader bool )
+   JSON:READ-TOKEN JSON:T-TRUE = if true exit then
+   JSON:READ-TOKEN JSON:T-FALSE = if false exit then
+   s" true or false" s" write the value as a JSON boolean"
+   JSON:READ-REJECT ;
 
-: READ-FLAG ( option<JSON:value> -- bool )
-   MATCH option
-     none OF false ENDOF
-     some OF {: u :}
-        u JSON:BOOL? 0= if
-           u s" true or false" s" write the value as a JSON boolean"
-           JSON:REJECT
-        then u JSON:>BOOL
-     ENDOF
-   ;MATCH ;
+: SLOT-INDEX ( str -- n ) {: name:str :}
+   name s" col" STR:= if 0 exit then
+   name s" shape" STR:= if 1 exit then
+   name s" term" STR:= if 2 exit then
+   name s" cols" STR:= if 3 exit then
+   name s" key" STR:= if 4 exit then
+   name s" only" STR:= if 5 exit then
+   name s" pair" STR:= if 6 exit then
+   name s" unique" STR:= if 7 exit then
+   name s" notnull" STR:= if 8 exit then
+   -1 ;
 
-: TERM-SLOT ( JSON:value ^store ^ARENA:arena -- slot )
-   {: v store:^ arena :}
-   [type] term-members [: dup NO-TERM-MEMBERS v store arena TERM$ ;]
-   MEM:WITH-RECORD SLOT-TERM ;
+\ The members that, read before member k, leave its value unread: the
+\ slot rejects or ignores it.
+: SKIPS ( n -- n ) {: k:n :}
+   k 2 = if 0 BIT 3 BIT or exit then
+   k 3 = if 0 BIT 2 BIT or exit then
+   2 BIT 3 BIT or ;
 
-\ Rejects k's `key` where its shape holds any term: a set names an IRI by its
-\ text and a plain string by its lexical form, so there a name means both.
-: CHECK-KEY-SHAPE ( ^slot-members ^store -- ) {: k:^ store:^ :}
-   k SLOT-MEMBERS-SHAPE @ k SLOT-MEMBERS-OBJECT @ s" shape" KEPT
-   store SHAPE-ROW SHAPE-HOLDS @ MATCH holds
+\ Whether a slot, or a column of `cols`, always rejects member k's value.
+: ALWAYS? ( bool n -- bool ) {: entry:bool k:n :}
+   entry if k 2 = k 4 = or k 8 = or exit then
+   k 5 = k 6 = or ;
+
+: UNREAD? ( ^slot-read n -- bool ) {: r:^ k:n :}
+   r SLOT-READ-SEEN @ k SKIPS and 0<>
+   r SLOT-READ-ENTRY @ k ALWAYS? or ;
+
+: AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
+   k 0 = if at r SLOT-READ-COL-AT ! exit then
+   k 2 = if at r SLOT-READ-TERM-AT ! exit then
+   k 3 = if at r SLOT-READ-COLS-AT ! exit then
+   k 4 = if at r SLOT-READ-KEY-AT ! exit then
+   k 5 = if at r SLOT-READ-ONLY-AT ! exit then
+   k 6 = if at r SLOT-READ-PAIR-AT ! exit then
+   k 7 = if at r SLOT-READ-UNIQUE-AT ! exit then
+   k 8 = if at r SLOT-READ-NOTNULL-AT ! then ;
+
+: SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
+   r SLOT-READ-ENTRY @ if
+      s" `col`, `shape`, `only`, `pair` or `unique`"
+      s" remove the member: a column of `cols` has no other"
+      JSON:READ-REJECT
+   then
+   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique` or `notnull`"
+   s" remove the member: a slot has no other" JSON:READ-REJECT ;
+
+\ A slot member's value, `cols` aside.
+: MEMBER-VALUE ( JSON:reader ^reading ^slot-read n -- JSON:reader )
+   {: rd:^ r:^ k:n :}
+   k 0 = if rd STRING$ r SLOT-READ-COL ! exit then
+   k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
+   k 2 = if REQUIRE-OBJECT rd READ-TERM$ r SLOT-READ-TEXT ! exit then
+   k 4 = if rd READ-KEY NULLABLE:SOME r SLOT-READ-KEY ! exit then
+   k 5 = if rd READ-KEY NULLABLE:SOME r SLOT-READ-ONLY ! exit then
+   k 6 = if rd READ-PAIR NULLABLE:SOME r SLOT-READ-PAIR ! exit then
+   FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
+   r SLOT-READ-NOTNULL ! ;
+
+\ The member the reader's key names, marked, the reader on its value; -1
+\ for a value the slot leaves unread, which is passed.
+: SLOT-MARK ( JSON:reader ^reading ^slot-read -- JSON:reader n )
+   {: rd:^ r:^ :}
+   rd SCRATCH$ SLOT-INDEX {: k:n :}
+   k 0<  k 3 = r SLOT-READ-ENTRY @ and  or if r SLOT-UNKNOWN then
+   r SLOT-READ-SEEN k MARK
+   JSON:READ-PLACE r k AT!
+   r k UNREAD? if JSON:READ-SKIP-VALUE -1 exit then
+   k ;
+
+: ENTRY-MEMBER ( JSON:reader ^reading ^slot-read -- JSON:reader )
+   {: rd:^ r:^ :}
+   rd r SLOT-MARK {: k:n :}
+   k 0< if exit then
+   rd r k MEMBER-VALUE ;
+
+: NO-KEY ( -- nullable<key> ) NULLABLE:NONE ;
+
+: NO-PAIR ( -- nullable<pair> ) NULLABLE:NONE ;
+
+: SLOT-START ( ^slot-read -- ) {: r:^ :}
+   0 r SLOT-READ-SEEN !
+   NO-KEY r SLOT-READ-KEY !
+   NO-KEY r SLOT-READ-ONLY !
+   NO-PAIR r SLOT-READ-PAIR !
+   false r SLOT-READ-UNIQUE !
+   false r SLOT-READ-NOTNULL ! ;
+
+: COLUMN ( ^slot-read -- slot ) {: r:^ :}
+   r SLOT-READ-COL @ r SLOT-READ-SHAPE @
+   r SLOT-READ-KEY @ r SLOT-READ-ONLY @ r SLOT-READ-PAIR @
+   r SLOT-READ-UNIQUE @ r SLOT-READ-NOTNULL @ SLOT-COLUMN ;
+
+\ At a column of `cols`'s `}`.
+: ENTRY-END ( JSON:reader ^slot-read ^VEC:vector<slot> -- JSON:reader )
+   {: r:^ alts:^ :}
+   r SLOT-READ-SEEN @ {: seen:n :}
+   seen 0 BIT? seen 1 BIT? and seen 2 BIT? 0= and 0= if ENTRY-REJECT then
+   seen 4 BIT? if
+      r SLOT-READ-KEY-AT @ s" no `key` in a column of `cols`" REJECT-KEY
+   then
+   seen 8 BIT? if
+      r SLOT-READ-NOTNULL-AT @ s" no `notnull` in a column of `cols`"
+      s" remove `notnull`: a column of `cols` is NULL where another holds the value"
+      JSON:REJECT-PLACE
+   then
+   r COLUMN alts VEC:PUSH ! ;
+
+: READ-ENTRY ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
+   {: rd:^ alts:^ :}
+   rd READING-ENTRY @ {: r:^ :}
+   r SLOT-START
+   begin JSON:READ-NEXT JSON:T-KEY = while rd r ENTRY-MEMBER repeat
+   r alts ENTRY-END ;
+
+\ Pushes each column of `cols` onto alts.
+: READ-ENTRIES ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
+   {: rd:^ alts:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of columns"
+      s" list the columns as objects with `col` and `shape`" JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
+      JSON:T-OBJ <> if ENTRY-REJECT then
+      rd alts READ-ENTRY
+   repeat drop ;
+
+: SLOT-MEMBER ( JSON:reader ^reading ^slot-read ^VEC:vector<slot>
+      -- JSON:reader )
+   {: rd:^ r:^ alts:^ :}
+   rd r SLOT-MARK {: k:n :}
+   k 0< if exit then
+   k 3 = if rd alts READ-ENTRIES exit then
+   rd r k MEMBER-VALUE ;
+
+\ The members `cols` rejects beside it, at their values.
+: BESIDE-CHECK ( ^slot-read -- ) {: r:^ :}
+   r SLOT-READ-SEEN @ {: seen:n :}
+   seen 0 BIT? if r SLOT-READ-COL-AT @ BESIDE-COLS then
+   seen 2 BIT? if r SLOT-READ-TERM-AT @ BESIDE-COLS then
+   seen 4 BIT? if
+      r SLOT-READ-KEY-AT @ s" no `key` beside `cols`" REJECT-KEY
+   then
+   seen 5 BIT? if
+      r SLOT-READ-ONLY-AT @ s" no `only` beside `cols`" REJECT-ONLY
+   then
+   seen 6 BIT? if
+      r SLOT-READ-PAIR-AT @ s" no `pair` beside `cols`" REJECT-PAIR
+   then ;
+
+\ At the `}` of a slot with `cols`, whose columns alts holds.
+: COLS-END ( ^slot-read ^VEC:vector<slot> -- ) {: r:^ alts:^ :}
+   r BESIDE-CHECK
+   r SLOT-READ-SEEN @ {: seen:n :}
+   seen 7 BIT? if
+      r SLOT-READ-UNIQUE-AT @ s" no `unique` beside `cols`"
+      s" remove `unique`: it belongs on a column slot or a column of `cols`"
+      JSON:REJECT-PLACE
+   then
+   seen 8 BIT? if
+      r SLOT-READ-NOTNULL-AT @ s" no `notnull` beside `cols`"
+      s" remove `notnull`: it belongs on a column slot" JSON:REJECT-PLACE
+   then
+   alts VEC:COUNT 2 < if
+      r SLOT-READ-COLS-AT @ s" at least two columns"
+      s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
+   then ;
+
+\ Rejects a `key` where the slot's shape holds any term: a set names an
+\ IRI by its text and a plain string by its lexical form, so there a name
+\ means both.
+: CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
+   r SLOT-READ-SEEN @ 4 BIT? 0= if exit then
+   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT
+   SHAPE-HOLDS @ MATCH holds
       any OF
-         k SLOT-MEMBERS-KEY @
+         r SLOT-READ-KEY-AT @
          s" no `key` on a slot whose shape holds any term"
-         s" give the slot a shape that holds IRIs or literals" NO-MEMBER
+         s" give the slot a shape that holds IRIs or literals"
+         JSON:REJECT-PLACE
       ENDOF
       uris OF ENDOF
       literals OF drop ENDOF
    ;MATCH ;
 
-\ A checked column or term slot.
-: SLOT-OF ( ^slot-members ^store ^ARENA:arena -- slot )
-   {: k:^ store:^ arena :}
-   k SLOT-MEMBERS-OBJECT @ {: m :}
-   k SLOT-MEMBERS-COL @ KEPT? 0= if
-      k SLOT-MEMBERS-TERM @ m s" term" KEPT store arena TERM-SLOT exit
+\ At the `}` of a column or term slot, which it pushes onto alts.
+: ONE-END ( JSON:reader ^reading ^slot-read ^VEC:vector<slot>
+      -- JSON:reader )
+   {: rd:^ r:^ alts:^ :}
+   r SLOT-READ-SEEN @ {: seen:n :}
+   seen 0 BIT? {: col:bool :}  seen 2 BIT? {: term:bool :}
+   col term and  col term or 0=  or if
+      s" one of `col`, `term` and `cols`"
+      s" give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
+      JSON:READ-REJECT
    then
-   k SLOT-MEMBERS-COL @ m s" col" KEPT arena STRING$
-   k SLOT-MEMBERS-SHAPE @ m s" shape" KEPT store SHAPE-INDEX
-   k SLOT-MEMBERS-KEY @ store arena READ-KEY k store CHECK-KEY-SHAPE
-   k SLOT-MEMBERS-ONLY @ store arena READ-KEY
-   k SLOT-MEMBERS-PAIR @ arena READ-PAIR
-   k SLOT-MEMBERS-UNIQUE @ READ-FLAG
-   k SLOT-MEMBERS-NOTNULL @ READ-FLAG SLOT-COLUMN ;
+   col seen 1 BIT? 0= and if
+      s" a `shape` beside `col`" s" name the column's shape in `shape`"
+      JSON:READ-REJECT
+   then
+   seen 5 BIT? if
+      r SLOT-READ-ONLY-AT @ s" no `only` outside a column of `cols`"
+      REJECT-ONLY
+   then
+   seen 6 BIT? if
+      r SLOT-READ-PAIR-AT @ s" no `pair` outside a column of `cols`"
+      REJECT-PAIR
+   then
+   term if r SLOT-READ-TEXT @ SLOT-TERM alts VEC:PUSH ! exit then
+   rd r CHECK-KEY-SHAPE
+   r COLUMN alts VEC:PUSH ! ;
 
-\ The alternatives slot m reads to: its `cols` array's length, else 1,
-\ a slot PLACE-SLOT rejects included.
-: COLS-LENGTH ( JSON:value -- n ) {: m :}
-   m JSON:OBJECT? 0= if 1 exit then
-   m s" cols" JSON:FIND MATCH option
-     none OF 1 ENDOF
-     some OF dup JSON:ARRAY? if ARRAY-LENGTH else drop 1 then ENDOF
-   ;MATCH ;
-
-: SLOT-WIDTH ( JSON:value str -- n ) {: v name:str :}
-   v name JSON:FIND MATCH option
-     none OF 1 ENDOF
-     some OF COLS-LENGTH ENDOF
-   ;MATCH ;
-
-\ n plus the records the source makes, the product of its slots' widths;
-\ a source that is not an object counts one.
-: +RECORDS ( n JSON:value -- n ) {: k:n v :}
-   v JSON:OBJECT? 0= if k 1+ exit then
-   v s" s" SLOT-WIDTH  v s" p" SLOT-WIDTH *  v s" o" SLOT-WIDTH *  k + ;
+\ Pushes the slot's alternatives, its columns for `cols`, else itself.
+: READ-SLOT ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
+   {: rd:^ alts:^ :}
+   REQUIRE-OBJECT
+   rd READING-SLOT @ {: r:^ :}
+   r SLOT-START
+   begin JSON:READ-NEXT JSON:T-KEY = while rd r alts SLOT-MEMBER repeat
+   r SLOT-READ-SEEN @ 3 BIT? if r alts COLS-END exit then
+   rd r alts ONE-END ;
 
 \ Writes the slot into the record's slot pos: 0 s, 1 p, 2 o.
 : SLOT! ( slot ^source n -- )
@@ -855,138 +1189,175 @@ STRUCTURE term-members DERIVE addr
    pos 1 = if sl r SOURCE-P ! exit then
    sl r SOURCE-O ! ;
 
-\ Writes the slot, entry e of w, into slot pos of the records from first to the
-\ sources' end whose (r / inner) mod w is e, r counted from first.
-: PLACE-ENTRY ( slot n n n n n ^store -- )
-   {: sl pos:n e:n w:n inner:n first:n store:^ :}
-   store STORE-SOURCES @ {: list:^ :}
-   list VEC:COUNT first - e inner * ?do
-      first i + {: at:n :}
+\ Writes the slot, entry e of w, into slot pos of the records r of list
+\ whose (r / inner) mod w is e.
+: PLACE-ENTRY ( slot n n n n ^VEC:vector<source> -- )
+   {: sl pos:n e:n w:n inner:n list:^ :}
+   list VEC:COUNT e inner * ?do
+      i {: at:n :}
       inner 0 ?do sl list at i + VEC:AT pos SLOT! loop
    inner w * +loop ;
 
-\ Checks slot m and writes its entries, its columns for `cols`, else itself,
-\ into slot pos of the records from first; inner as PLACE-ENTRY takes it.
-: PLACE-ENTRIES ( ^slot-members JSON:value n n n ^store ^ARENA:arena -- )
-   {: k:^ m pos:n inner:n first:n store:^ arena :}
-   k m KEEP-SLOT
-   k SLOT-MEMBERS-COLS @ KEPT? if
-      k arena CHECK-COLS {: entries:^ :}
-      entries VEC:COUNT {: w:n :}
-      w 0 ?do
-         entries i VEC:AT store arena SLOT-OF pos i w inner first store
-         PLACE-ENTRY
-      loop exit
-   then
-   k CHECK-SLOT
-   k store arena SLOT-OF pos 0 1 inner first store PLACE-ENTRY ;
+\ Writes alts, a slot's alternatives, into slot pos of list's records;
+\ inner as PLACE-ENTRY takes it.
+: PLACE-SLOT ( ^VEC:vector<slot> n n ^VEC:vector<source> -- )
+   {: alts:^ pos:n inner:n list:^ :}
+   alts VEC:COUNT {: w:n :}
+   w 0 ?do alts i VEC:AT @ pos i w inner list PLACE-ENTRY loop ;
 
-\ Writes the source v's member name, m what v keeps, into slot pos of
-\ the records from first; inner as PLACE-ENTRY takes it.
-: PLACE-SLOT ( option<JSON:value> JSON:value str n n n ^store ^ARENA:arena -- )
-   {: m v name:str pos:n inner:n first:n store:^ arena :}
-   m v name KEPT {: slot :}
-   [type] slot-members
-   [: dup NO-SLOT-MEMBERS slot pos inner first store arena PLACE-ENTRIES ;]
-   MEM:WITH-RECORD ;
+: TERM-SLOT? ( slot -- bool )
+   MATCH slot
+      column OF 2drop 2drop 2drop drop false ENDOF
+      term OF drop true ENDOF
+   ;MATCH ;
 
-\ Pushes count records of base, their slots unset; answers the first's index.
-: NEW-RECORDS ( ^source n ^store -- n )
-   {: base:^ count:n store:^ :}
-   store STORE-SOURCES @ {: list:^ :}
-   list VEC:COUNT
+\ Adds a block of count records of the source, their slots unset.
+: ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
+   rd READING-SOURCE @ {: src:^ :}
+   rd READING-BLOCKS @ {: blocks:^ :}
+   blocks VEC:COUNT {: origin:n :}
+   rd READING-WORK @ ARENA:ALLOCATOR count [type] source VEC:NEW {: list:^ :}
+   list blocks VEC:PUSH RECORD-BLOCK-RECORDS !
    count 0 ?do
-      list VEC:PUSH {: row:^ :}
-      base SOURCE-FROM @ row SOURCE-FROM !
-      base SOURCE-UNSCOPED @ row SOURCE-UNSCOPED !
-      base SOURCE-ROWS @ row SOURCE-ROWS !
-      base SOURCE-WHERE @ row SOURCE-WHERE !
-      base SOURCE-GRAPH @ row SOURCE-GRAPH !
-      base SOURCE-ORIGIN @ row SOURCE-ORIGIN !
-   loop ;
+      list i VEC:AT {: row:^ :}
+      src SOURCE-READ-FROM @ row SOURCE-FROM !
+      src SOURCE-READ-UNSCOPED @ row SOURCE-UNSCOPED !
+      src SOURCE-READ-ROWS @ row SOURCE-ROWS !
+      src SOURCE-READ-WHERE @ row SOURCE-WHERE !
+      src SOURCE-READ-GRAPH @ row SOURCE-GRAPH !
+      origin row SOURCE-ORIGIN !
+   loop
+   list ;
 
-: SOURCE-MEMBER ( JSON:value JSON:value ^source-members -- )
-   {: name v k:^ :}
-   name v s" from" k SOURCE-MEMBERS-FROM KEPT-AS? if exit then
-   name v s" unscoped" k SOURCE-MEMBERS-UNSCOPED KEPT-AS? if exit then
-   name v s" rows" k SOURCE-MEMBERS-ROWS KEPT-AS? if exit then
-   name v s" graph" k SOURCE-MEMBERS-GRAPH KEPT-AS? if exit then
-   name v s" s" k SOURCE-MEMBERS-S KEPT-AS? if exit then
-   name v s" p" k SOURCE-MEMBERS-P KEPT-AS? if exit then
-   name v s" o" k SOURCE-MEMBERS-O KEPT-AS? drop ;
+\ Notes the source's graph, a named one new to the store at its first
+\ record.
+: INDEX-GRAPH ( ^reading -- ) {: rd:^ :}
+   rd READING-SOURCE @ SOURCE-READ-GRAPH @ {: g:str :}
+   g STR:LEN 0= if exit then
+   rd READING-NAMED @ g MAP:HAS? if exit then
+   rd READING-NAMED rd READING-WORK @ MAP:ROOM
+   rd READING-RECORDS @ {: first:n :}
+   first rd READING-NAMED @ g MAP:SET
+   first rd READING-GRAPHS @ VEC:PUSH ! ;
 
-\ Rejects source v when the first source of its `from` gives another
-\ `unscoped`, and makes v its `from`'s first where none came before.
-: CHECK-UNSCOPED ( ^source JSON:value ^store -- )
-   {: base:^ v store:^ :}
-   store STORE-FROMS @ base SOURCE-FROM @ MAP:GET MATCH option
+\ Places the source's records in its block in PLACE-ENTRY's order, s
+\ outermost, o innermost.
+: ADD-RECORDS ( ^reading -- ) {: rd:^ :}
+   rd READING-P @ VEC:COUNT {: wp:n :}  rd READING-O @ VEC:COUNT {: wo:n :}
+   rd READING-S @ VEC:COUNT wp * wo * {: count:n :}
+   rd count ADD-BLOCK {: list:^ :}
+   rd READING-S @ 0 wp wo * list PLACE-SLOT
+   rd READING-P @ 1 wo list PLACE-SLOT
+   rd READING-O @ 2 1 list PLACE-SLOT
+   rd INDEX-GRAPH
+   count rd READING-RECORDS +!
+   rd READING-P @ 0 VEC:AT @ TERM-SLOT? if rd READING-TERMS else rd READING-COLUMNS then
+   count swap +! ;
+
+\ Rejects the source, at its `}`, when the first source of its `from` gives
+\ another `unscoped`, and makes it its `from`'s first where none came before.
+: CHECK-UNSCOPED ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   rd READING-BLOCKS @ {: blocks:^ :}
+   rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:GET MATCH option
       none OF
-         base SOURCE-ORIGIN @ store STORE-FROMS @ base SOURCE-FROM @ MAP:SET
-         exit
+         rd READING-FROMS rd READING-WORK @ MAP:ROOM
+         blocks VEC:COUNT
+         rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:SET exit
       ENDOF
       some OF ENDOF
    ;MATCH {: first:n :}
-   store STORE-ORIGINS @ first VEC:AT ORIGIN-FIRST @ {: k:n :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-UNSCOPED @
-   base SOURCE-UNSCOPED @ STR:= if exit then
-   v s" the `unscoped` of the other sources of its `from`"
+   blocks first VEC:AT RECORD-BLOCK-RECORDS @ 0 VEC:AT SOURCE-UNSCOPED @
+   src SOURCE-READ-UNSCOPED @ STR:= if exit then
+   s" the `unscoped` of the other sources of its `from`"
    s" give every source of this `from` the same `unscoped`, or none"
-   JSON:REJECT ;
+   JSON:READ-REJECT ;
 
-\ Member name of `rows` v, rejected unless a string that is not empty; an
-\ absent member rejects v.
-: ROWS-MEMBER$ ( JSON:value str ^ARENA:arena -- str )
-   {: v name:str arena :}
-   v name JSON:FIND MATCH option
-      none OF v ENDOF
-      some OF ENDOF
-   ;MATCH {: m :}
-   m JSON:STRING? if m arena DECODED$ dup STR:LEN 0<> if exit then drop then
-   m s\" an object {\"from\": F, \"where\": c} of two strings that are not empty"
+: ROWS-REJECT ( JSON:reader -- )
+   s\" an object {\"from\": F, \"where\": c} of two strings that are not empty"
    s" give `rows` a FROM item in `from` and its boolean column in `where`"
-   JSON:REJECT ;
+   JSON:READ-REJECT ;
 
-\ Reads the source's `rows` into base, empty where it is absent.
-: READ-ROWS ( option<JSON:value> ^source ^ARENA:arena -- )
-   {: m base:^ arena :}
-   m MATCH option
-      none OF s" " s" " ENDOF
-      some OF {: v :}
-         v s\" an object {\"from\": F, \"where\": c}"
-         s" write `rows` as a JSON object" REQUIRE-OBJECT
-         v s" from" arena ROWS-MEMBER$ v s" where" arena ROWS-MEMBER$
-      ENDOF
-   ;MATCH base SOURCE-WHERE ! base SOURCE-ROWS ! ;
+: ROWS$ ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-STR <> if ROWS-REJECT then
+   rd SAVED$ {: text:str :}
+   text STR:LEN 0= if ROWS-REJECT then
+   text ;
 
-: READ-SOURCE ( ^source-members ^source n JSON:value ^store ^ARENA:arena -- n )
-   {: k:^ base:^ origin:n v store:^ arena :}
-   v [: k SOURCE-MEMBER ;] KEEP-MEMBERS
-   k SOURCE-MEMBERS-FROM @ v s" from" KEPT arena STRING$
-   base SOURCE-FROM !
-   k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
-   base SOURCE-UNSCOPED !
-   origin base SOURCE-ORIGIN !
-   base v store CHECK-UNSCOPED
-   k SOURCE-MEMBERS-ROWS @ base arena READ-ROWS
-   k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT store arena READ-GRAPH
-   base SOURCE-GRAPH !
-   v s" p" SLOT-WIDTH {: wp:n :}  v s" o" SLOT-WIDTH {: wo:n :}
-   0 v +RECORDS {: count:n :}
-   base count store NEW-RECORDS {: first:n :}
-   k SOURCE-MEMBERS-S @ v s" s" 0 wp wo * first store arena PLACE-SLOT
-   k SOURCE-MEMBERS-P @ v s" p" 1 wo first store arena PLACE-SLOT
-   k SOURCE-MEMBERS-O @ v s" o" 2 1 first store arena PLACE-SLOT
-   store STORE-ORIGINS @ VEC:PUSH {: org:^ :}
-   first org ORIGIN-FIRST !  first count + org ORIGIN-END !
-   origin 1+ ;
+: ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" from" STR:= if
+      rd READING-LEAF 0 MARK rd ROWS$ src SOURCE-READ-ROWS ! exit
+   then
+   name s" where" STR:= if
+      rd READING-LEAF 1 MARK rd ROWS$ src SOURCE-READ-WHERE ! exit
+   then
+   s" `from` or `where`" s" remove the member: `rows` has no other"
+   JSON:READ-REJECT ;
 
-\ Adds the description's source origin and answers the next one's index.
-: ADD-SOURCE ( n JSON:value ^store ^ARENA:arena -- n )
-   {: origin:n v store:^ arena :}
-   [type] source-members
-   [: dup NO-SOURCE-MEMBERS
-      [type] source [: origin v store arena READ-SOURCE ;] MEM:WITH-RECORD ;]
-   MEM:WITH-RECORD ;
+: READ-ROWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-OBJ <> if
+      s\" an object {\"from\": F, \"where\": c}"
+      s" write `rows` as a JSON object" JSON:READ-REJECT
+   then
+   0 rd READING-LEAF !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd ROWS-MEMBER repeat
+   rd READING-LEAF @ {: seen:n :}
+   seen 0 BIT? seen 1 BIT? and 0= if ROWS-REJECT then ;
+
+: SOURCE-INDEX ( str -- n ) {: name:str :}
+   name s" from" STR:= if 0 exit then
+   name s" unscoped" STR:= if 1 exit then
+   name s" rows" STR:= if 2 exit then
+   name s" graph" STR:= if 3 exit then
+   name s" s" STR:= if 4 exit then
+   name s" p" STR:= if 5 exit then
+   name s" o" STR:= if 6 exit then
+   -1 ;
+
+\ The alternatives of slot member k: 4 s, 5 p, 6 o.
+: ALTS ( ^reading n -- ^VEC:vector<slot> ) {: rd:^ k:n :}
+   k 4 = if rd READING-S @ exit then
+   k 5 = if rd READING-P @ exit then
+   rd READING-O @ ;
+
+: SOURCE-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   rd SCRATCH$ SOURCE-INDEX {: k:n :}
+   k 0< if
+      s" `from`, `unscoped`, `rows`, `graph`, `s`, `p` or `o`"
+      s" remove the member: a source has no other" JSON:READ-REJECT
+   then
+   src SOURCE-READ-SEEN k MARK
+   k 0 = if rd STRING$ src SOURCE-READ-FROM ! exit then
+   k 1 = if rd STRING$ src SOURCE-READ-UNSCOPED ! exit then
+   k 2 = if rd READ-ROWS exit then
+   k 3 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
+   rd rd k ALTS READ-SLOT ;
+
+: SOURCE-START ( ^reading -- ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   0 src SOURCE-READ-SEEN !
+   s" " src SOURCE-READ-UNSCOPED !
+   s" " src SOURCE-READ-ROWS !
+   s" " src SOURCE-READ-WHERE !
+   rd READING-S @ 0 VEC:RESIZE
+   rd READING-P @ 0 VEC:RESIZE
+   rd READING-O @ 0 VEC:RESIZE ;
+
+: READ-SOURCE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   REQUIRE-OBJECT
+   rd SOURCE-START
+   begin JSON:READ-NEXT JSON:T-KEY = while rd SOURCE-MEMBER repeat
+   rd READING-SOURCE @ SOURCE-READ-SEEN @ {: seen:n :}
+   seen 0 s" a member `from`" NEED
+   rd CHECK-UNSCOPED
+   seen 3 s" a member `graph`" NEED
+   seen 4 s" a member `s`" NEED
+   seen 5 s" a member `p`" NEED
+   seen 6 s" a member `o`" NEED
+   rd ADD-RECORDS ;
 
 \ The text of record k's `p` term, empty for a column.
 : P-TEXT ( ^store n -- str )
@@ -1003,77 +1374,182 @@ STRUCTURE term-members DERIVE addr
    store j P-TEXT {: a:str :}  store k P-TEXT {: b:str :}
    a b STR:= if j k < else a b STR:< then ;
 
-: INDEX-GRAPH ( ^store n ^ARENA:arena -- )
-   {: store:^ k:n arena :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-GRAPH @ {: g:str :}
-   g STR:LEN 0= if exit then
-   store STORE-NAMED @ g MAP:GET MATCH option
-      none OF
-         k store STORE-NAMED @ g MAP:SET
-         k store STORE-GRAPHS @ VEC:PUSH !
-      ENDOF
-      some OF drop ENDOF
-   ;MATCH ;
-
-: INDEX-RECORDS ( ^store ^ARENA:arena -- )
-   {: store:^ arena :}
-   arena ARENA:ALLOCATOR {: al:^ :}
-   al 0 [type] n VEC:NEW store STORE-TERMS !
-   al 0 [type] n VEC:NEW store STORE-COLUMNS !
-   al 0 [type] n VEC:NEW store STORE-GRAPHS !
-   store STORE-SOURCES @ VEC:COUNT {: count:n :}
-   0 0 count 0 ?do
-      store STORE-SOURCES @ i VEC:AT {: src:^ :}
-      src SOURCE-GRAPH @ STR:LEN 0<> if 1+ then
-      swap src SOURCE-P @ MATCH slot
-         column OF 2drop 2drop 2drop drop ENDOF
-         term OF drop 1+ ENDOF
-      ;MATCH swap
-   loop {: terms:n graphs:n :}
-   store STORE-TERMS @ {: list:^ :}
-   list terms VEC:RESERVE
-   \ The map takes at most one entry per source naming a graph, so it does
-   \ not grow.
-   store STORE-NAMED graphs arena MAP-FOR
-   count 0 ?do
-      store STORE-SOURCES @ i VEC:AT SOURCE-P @ MATCH slot
-         column OF 2drop 2drop 2drop drop store STORE-COLUMNS @ ENDOF
-         term OF drop list ENDOF
-      ;MATCH VEC:PUSH i swap !
-      store i arena INDEX-GRAPH
+: INDEX-RECORDS ( ^reading -- ) {: rd:^ :}
+   rd READING-STORE @ {: store:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
+   store STORE-SOURCES @ {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT SOURCE-P @ TERM-SLOT? if terms else columns then
+      VEC:PUSH i swap !
    loop
-   terms 1 > if list 0 VEC:AT terms [: store TERM-BEFORE? ;] SORT:SORT! then ;
+   terms VEC:COUNT {: k:n :}
+   k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then ;
 
-\ The records a `sources` array makes; another value is rejected at its place.
-: RECORD-COUNT ( JSON:value -- n ) 0 swap [: +RECORDS ;] JSON:EACH ;
+: COPY-RECORD ( ^source ^source -- ) {: from:^ to:^ :}
+   from SOURCE-FROM @ to SOURCE-FROM !
+   from SOURCE-UNSCOPED @ to SOURCE-UNSCOPED !
+   from SOURCE-ROWS @ to SOURCE-ROWS !
+   from SOURCE-WHERE @ to SOURCE-WHERE !
+   from SOURCE-GRAPH @ to SOURCE-GRAPH !
+   from SOURCE-S @ to SOURCE-S !
+   from SOURCE-P @ to SOURCE-P !
+   from SOURCE-O @ to SOURCE-O !
+   from SOURCE-ORIGIN @ to SOURCE-ORIGIN ! ;
+
+\ Copies block k's records into the store's from record first on, as origin
+\ k's; answers the record after them.
+: KEEP-BLOCK ( ^store n ^VEC:vector<source> n -- n )
+   {: store:^ first:n list:^ k:n :}
+   list VEC:COUNT {: count:n :}
+   store STORE-ORIGINS @ k VEC:AT {: org:^ :}
+   first org ORIGIN-FIRST !  first count + org ORIGIN-END !
+   store STORE-SOURCES @ {: to:^ :}
+   count 0 ?do list i VEC:AT  to first i + VEC:AT  COPY-RECORD loop
+   first count + ;
+
+\ Makes the store's vectors over its records, exact, the small ones first,
+\ so they share a chunk; INDEX-RECORDS fills terms and columns.
+: KEEP-RECORDS ( ^reading -- ) {: rd:^ :}
+   rd READING-STORE @ {: store:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   rd READING-BLOCKS @ {: blocks:^ :}
+   rd READING-GRAPHS @ {: graphs:^ :}
+   al rd READING-TERMS @ [type] n VEC:NEW store STORE-TERMS !
+   al rd READING-COLUMNS @ [type] n VEC:NEW store STORE-COLUMNS !
+   store STORE-TERMS @ 0 VEC:RESIZE  store STORE-COLUMNS @ 0 VEC:RESIZE
+   al graphs VEC:COUNT [type] n VEC:NEW {: kept:^ :}
+   graphs VEC:COUNT 0 ?do graphs i VEC:AT @ kept i VEC:AT ! loop
+   kept store STORE-GRAPHS !
+   al blocks VEC:COUNT [type] origin VEC:NEW store STORE-ORIGINS !
+   al rd READING-RECORDS @ [type] source VEC:NEW store STORE-SOURCES !
+   0 blocks VEC:COUNT 0 ?do
+      store swap blocks i VEC:AT RECORD-BLOCK-RECORDS @ i KEEP-BLOCK
+   loop drop ;
+
+: READ-SOURCES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of sources" s" list the triple sources in an array"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while rd READ-SOURCE repeat
+
+   rd KEEP-RECORDS
+   rd INDEX-RECORDS ;
+
+: TOP-INDEX ( str -- n ) {: name:str :}
+   name s" bytes" STR:= if 0 exit then
+   name s" shapes" STR:= if 1 exit then
+   name s" keys" STR:= if 2 exit then
+   name s" sources" STR:= if 3 exit then
+   -1 ;
+
+\ Rejects top-level member k at its key unless `shapes`, and `keys` where
+\ given, come before `sources`, which names them.
+: CHECK-ORDER ( JSON:reader n n -- JSON:reader ) {: seen:n k:n :}
+   k 3 = seen 1 BIT? 0= and if
+      s" `shapes` before `sources`"
+      s" move `shapes` before `sources`: a source names its shapes"
+      JSON:READ-REJECT
+   then
+   k 1 = k 2 = or seen 3 BIT? and if
+      s" `keys` and `shapes` before `sources`"
+      s" move the member before `sources`: a source names its shapes and key sets"
+      JSON:READ-REJECT
+   then ;
+
+: TOP-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd SCRATCH$ TOP-INDEX {: k:n :}
+   k 0< if
+      s" `bytes`, `shapes`, `keys` or `sources`"
+      s" remove the member: a description has no other" JSON:READ-REJECT
+   then
+   rd READING-SEEN @ k CHECK-ORDER
+   rd READING-SEEN k MARK
+   k 0 = if rd READ-BYTES exit then
+   k 1 = if rd READ-SHAPES exit then
+   k 2 = if rd READ-KEYS exit then
+   rd READ-SOURCES ;
+
+\ Copies the key sets read into the store's, exact.
+: KEEP-KEYS ( ^reading -- ) {: rd:^ :}
+   rd READING-SETS @ {: from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] key-set VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do
+      from i VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
+      a KEY-SET-NAME @ b KEY-SET-NAME !
+      a KEY-SET-TYPE @ b KEY-SET-TYPE !
+      a KEY-SET-MEMBERS @ b KEY-SET-MEMBERS !
+      a KEY-SET-PLACES @ b KEY-SET-PLACES !
+   loop
+   to rd READING-STORE @ STORE-KEYS ! ;
+
+: READ-TOP ( JSON:reader ^reading -- ) {: rd:^ :}
+   JSON:READ-NEXT JSON:T-OBJ <> if
+      s" an object" s" write the description as a JSON object"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-KEY = while rd TOP-MEMBER repeat
+   rd READING-SEEN @ {: seen:n :}
+   seen 0 s" a member `bytes`" NEED
+   seen 1 s" a member `shapes`" NEED
+   seen 3 s" a member `sources`" NEED
+   JSON:READ-FINISH
+   rd KEEP-KEYS ;
+
+\ Its vectors are made, exact, once their counts are known.
+: NEW-STORE ( ^ARENA:arena -- ^store )
+   ARENA:ALLOCATOR [type] store ALLOC:NEW ;
+
+: NEW-RECORDS-OF ( ^reading -- ) {: rd:^ :}
+   rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] slot-read ALLOC:NEW rd READING-SLOT !
+   false rd READING-SLOT @ SLOT-READ-ENTRY !
+   al [type] slot-read ALLOC:NEW rd READING-ENTRY !
+   true rd READING-ENTRY @ SLOT-READ-ENTRY !
+   al [type] term-read ALLOC:NEW rd READING-TERM !
+   al [type] source-read ALLOC:NEW rd READING-SOURCE ! ;
+
+: NEW-VECTORS-OF ( ^reading -- ) {: rd:^ :}
+   rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW rd READING-TEXT !
+   al 0 [type] named VEC:NEW rd READING-NAMES !
+   al 0 [type] key-set VEC:NEW rd READING-SETS !
+   al 0 [type] member VEC:NEW rd READING-MEMBERS !
+   al 0 [type] n VEC:NEW rd READING-GRAPHS !
+   al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
+   al 0 [type] slot VEC:NEW rd READING-S !
+   al 0 [type] slot VEC:NEW rd READING-P !
+   al 0 [type] slot VEC:NEW rd READING-O ! ;
+
+\ A reading in work of a store in arena.
+: NEW-READING ( ^ARENA:arena ^ARENA:arena -- ^reading ) {: arena work :}
+   work ARENA:ALLOCATOR [type] reading ALLOC:NEW {: rd:^ :}
+   arena rd READING-ARENA !
+   work rd READING-WORK !
+   arena NEW-STORE rd READING-STORE !
+   0 rd READING-SEEN !  0 rd READING-TERMS !  0 rd READING-COLUMNS !
+   0 rd READING-RECORDS !
+   rd NEW-VECTORS-OF
+   rd READING-FROMS 8 work MAP-FOR
+   rd READING-NAMED 8 work MAP-FOR
+   work NEW-WRITER rd READING-WRITER !
+   rd NEW-RECORDS-OF
+   rd ;
+
+: READ-CURSOR ( ^JSON:cursor str ^reading -- ) {: c:^ text:str rd:^ :}
+   [: c text JSON:READ-INIT rd READ-TOP ;] [: c JSON:READ-DISPOSE ;] finally ;
+
+: READ-IN ( str ^ARENA:arena ^ARENA:arena -- ^store ) {: text:str arena work :}
+   arena work NEW-READING {: rd:^ :}
+   [type] JSON:cursor [: text rd READ-CURSOR ;] MEM:WITH-RECORD
+   rd READING-STORE @ ;
 
 \ Reads the description text, which must outlive the store.
 : READ-STORE ( str ^ARENA:arena -- ^store )
    {: text:str arena :}
-   text JSON:PARSE {: v :}
-   arena ARENA:ALLOCATOR {: al:^ :}
-   al [type] store ALLOC:NEW {: store:^ :}
-   arena NEW-WRITER store STORE-WRITER !
-   v READ-BYTES store STORE-LIMIT !
-   al 0 [type] shape VEC:NEW store STORE-SHAPES !
-   al 0 [type] key-set VEC:NEW store STORE-KEYS !
-   al 0 [type] source VEC:NEW store STORE-SOURCES !
-   al 0 [type] origin VEC:NEW store STORE-ORIGINS !
-   v s" shapes" JSON:GET {: shapes :}
-   shapes OBJECT-SIZE {: count:n :}
-   store STORE-SHAPES @ count VEC:RESERVE
-   store STORE-PLACES count arena MAP-FOR
-   shapes [: store arena ADD-SHAPE ;] JSON:EACH-MEMBER
-   shapes [: store LINK-PART ;] JSON:EACH-MEMBER
-   shapes [: store RESOLVE-PART ;] JSON:EACH-MEMBER
-   v store arena READ-KEYS
-   v s" sources" JSON:GET {: sources :}
-   sources ARRAY-LENGTH {: origins:n :}
-   store STORE-ORIGINS @ origins VEC:RESERVE
-   store STORE-FROMS origins arena MAP-FOR
-   store STORE-SOURCES @ sources RECORD-COUNT VEC:RESERVE
-   0 sources [: store arena ADD-SOURCE ;] JSON:EACH drop
-   store arena INDEX-RECORDS
-   store ;
+   arena ARENA:NEW-IN {: work:^ :}
+   [: text arena work READ-IN ;] [: work ARENA:RELEASE ;] finally ;
 
 ;package

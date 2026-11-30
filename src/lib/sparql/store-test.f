@@ -34,9 +34,9 @@ package SPARQL
    out ST-TEXT want arena ST-READ-REJECTS ;
 
 : TEST-STORE-REJECTS ( ^ARENA:arena -- ) {: arena :}
-   s" a missing member is rejected by JSON:GET" T-LABEL
+   s" a missing member is rejected at the object's end" T-LABEL
    s\" {\"shapes\": {}, \"sources\": []}"
-   s" 1:1: expected a member `bytes`, found none; add the member to the object"
+   s" 1:29: expected a member `bytes`, found `}`; add the member to the object"
    arena ST-READ-REJECTS
    s" bytes is a whole number above 0" T-LABEL
    s\" {\"bytes\": 0, \"shapes\": {}, \"sources\": []}"
@@ -96,14 +96,14 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a slot has one of col, term and cols" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {}}"
-   s" 1:102: expected one of `col`, `term` and `cols`, found `{`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
+   s" 1:103: expected one of `col`, `term` and `cols`, found `}`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
    arena ST-SOURCE-REJECTS
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"term\": 1}}"
-   s" 1:102: expected one of `col`, `term` and `cols`, found `{`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
+   s" 1:139: expected one of `col`, `term` and `cols`, found `}`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
    arena ST-SOURCE-REJECTS
    s" a column has a shape" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\"}}"
-   s" 1:102: expected a `shape` beside `col`, found `{`; name the column's shape in `shape`"
+   s" 1:113: expected a `shape` beside `col`, found `}`; name the column's shape in `shape`"
    arena ST-SOURCE-REJECTS
    s" a column is a string" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": 1, \"shape\": \"id\"}}"
@@ -152,7 +152,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a column of cols has col and shape" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\"}, 1]}}"
-   s\" 1:112: expected a column with `col` and `shape`, found `{`; write the column as {\"col\": c, \"shape\": name}"
+   s\" 1:123: expected a column with `col` and `shape`, found `}`; write the column as {\"col\": c, \"shape\": name}"
    arena ST-SOURCE-REJECTS
    s" a column of cols has no key" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": 1}, 1]}}"
@@ -201,10 +201,10 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" the sources of one from give one unscoped" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
+   s" 1:363: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
+   s" 1:346: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS
    s" sources of one from between another's agree" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
@@ -212,7 +212,7 @@ package SPARQL
    SOURCE-UNSCOPED @ s" u" T$=
    s" sources of one from between another's differ" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:366: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
+   s" 1:512: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
@@ -247,7 +247,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a literal has one of datatype and xml:lang" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": \"d\", \"xml:lang\": \"en\"}}}"
-   s" 1:111: expected a literal with one of `datatype` and `xml:lang`, found `{`; remove one of the two"
+   s" 1:178: expected a literal with one of `datatype` and `xml:lang`, found `}`; remove one of the two"
    arena ST-SOURCE-REJECTS
    s" a literal's datatype is a string" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\", \"datatype\": 1}}}"
@@ -292,10 +292,10 @@ package SPARQL
    arena ST-READ-REJECTS
    s" a key set has a type and values" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"values\": {}}}, \"sources\": []}"
-   s" 1:42: expected a member `type`, found none; add the member to the object"
+   s" 1:55: expected a member `type`, found `}`; add the member to the object"
    arena ST-READ-REJECTS
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\"}}, \"sources\": []}"
-   s" 1:42: expected a member `values`, found none; add the member to the object"
+   s" 1:54: expected a member `values`, found `}`; add the member to the object"
    arena ST-READ-REJECTS
    s" a key set's values is an object of strings" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": 1}}, \"sources\": []}"
@@ -316,6 +316,38 @@ package SPARQL
    s" 1:182: expected no `key` on a slot whose shape holds any term, found `{`; give the slot a shape that holds IRIs or literals"
    arena ST-READ-REJECTS ;
 
+\ Members the format does not name, out of order or repeated, each
+\ rejected at its key.
+: TEST-MEMBER-REJECTS ( ^ARENA:arena -- ) {: arena :}
+   s" an unknown top-level member is rejected" T-LABEL
+   s\" {\"bytes\": 1, \"shape\": {}, \"sources\": []}"
+   s\" 1:14: expected `bytes`, `shapes`, `keys` or `sources`, found `\"shape\"`; remove the member: a description has no other"
+   arena ST-READ-REJECTS
+   s" an unknown source member is rejected" T-LABEL
+   s\" {\"form\": \"f\"}"
+   s\" 1:69: expected `from`, `unscoped`, `rows`, `graph`, `s`, `p` or `o`, found `\"form\"`; remove the member: a source has no other"
+   arena ST-SOURCE-REJECTS
+   s" an unknown slot member is rejected" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique` or `notnull`, found `\"uniq\"`; remove the member: a slot has no other"
+   arena ST-SOURCE-REJECTS
+   s" sources comes after shapes" T-LABEL
+   s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"
+   s\" 1:14: expected `shapes` before `sources`, found `\"sources\"`; move `shapes` before `sources`: a source names its shapes"
+   arena ST-READ-REJECTS
+   s" keys comes before sources" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {}, \"sources\": [], \"keys\": {}}"
+   s\" 1:43: expected `keys` and `shapes` before `sources`, found `\"keys\"`; move the member before `sources`: a source names its shapes and key sets"
+   arena ST-READ-REJECTS
+   s" a repeated member is rejected" T-LABEL
+   s\" {\"bytes\": 1, \"bytes\": 2, \"shapes\": {}, \"sources\": []}"
+   s\" 1:14: expected each member once, found `\"bytes\"`; remove the repeated member, keeping one"
+   arena ST-READ-REJECTS
+   s" bytes has no fraction or exponent" T-LABEL
+   s\" {\"bytes\": 1e6, \"shapes\": {}, \"sources\": []}"
+   s" 1:11: expected a whole number of bytes above 0, found `1e6`; give the largest answer in bytes"
+   arena ST-READ-REJECTS ;
+
 : TEST-STORE ( -- )
    [: TEST-STORE-REJECTS ;] ARENA:WITH
    [: TEST-HOLDS-REJECTS ;] ARENA:WITH
@@ -327,7 +359,8 @@ package SPARQL
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
-   [: TEST-KEY-REJECTS ;] ARENA:WITH ;
+   [: TEST-KEY-REJECTS ;] ARENA:WITH
+   [: TEST-MEMBER-REJECTS ;] ARENA:WITH ;
 
 TEST-STORE
 
