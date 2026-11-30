@@ -1932,11 +1932,6 @@ defer EXISTS-SQL ( ^plan n -- )
       list i VEC:AT @ k = if true unloop exit then
    loop false ;
 
-: +WORK-ONCE ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan list:^ k:n :}
-   list k INDEXED? if list exit then
-   plan list k +WORK-INDEX ;
-
 \ A kind as KINDS-COMPATIBLE? tells kinds apart: a shape, GENERIC, or a
 \ KNOWN term.
 STRUCTURE class DERIVE addr
@@ -2243,15 +2238,15 @@ STRUCTURE pruning DERIVE addr
 \ The description source the choice's record was read from.
 : ORIGIN ( ^plan ^choice -- n ) CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ;
 
-\ The description sources of the item's live choices, each once, in
-\ the work arena.
-: ORIGINS ( ^plan ^item -- ^VEC:vector<n> )
+\ How many description sources the item's live choices read; one source's
+\ are consecutive.
+: ORIGIN-COUNT ( ^plan ^item -- n )
    {: plan it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
-   INDEXES cs VEC:COUNT 0 ?do
+   0 -1 cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
-      c CHOICE-ALIVE @ if plan swap plan c ORIGIN +WORK-ONCE then
-   loop ;
+      c CHOICE-ALIVE @ if plan c ORIGIN tuck <> if swap 1+ swap then then
+   loop drop ;
 
 \ The records of the item's live choices read from description source
 \ origin, in the work arena.
@@ -3454,7 +3449,12 @@ STRUCTURE fixes DERIVE addr
 \ source, in the work arena.
 : LIVE-RECS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan x:^ :}
-   plan x plan x ORIGINS 0 VEC:AT @ LIVE-OF ;
+   x ITEM-CHOICES @ {: cs:^ :}
+   -1 cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if drop plan c ORIGIN leave then
+   loop {: origin:n :}
+   plan x origin LIVE-OF ;
 
 \ The records JOIN-STEP reads the item by when it is a triple not folded
 \ of one description source, else NULL-PTR.
@@ -3463,7 +3463,7 @@ STRUCTURE fixes DERIVE addr
    x ITEM-FOLDED @ x ITEM-MODE @ 0<> or x ITEM-NODE @ 0= or if
       NULL-PTR exit
    then
-   plan x ORIGINS LEN 1 <> if NULL-PTR exit then
+   plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
    plan x LIVE-RECS ;
 
 \ Adds the item to the readers when FIND-ROW finds the group's row k for
@@ -4108,12 +4108,6 @@ STRUCTURE fixes DERIVE addr
       steps OF false ENDOF
       select OF plan l LEVEL-NODE @ k GROUPS-BRANCHES? ENDOF
    ;MATCH ;
-
-\ How many description sources the item reads.
-: ORIGIN-COUNT ( ^plan ^item -- n )
-   {: plan it:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it ORIGINS LEN work mark ARENA:CUT ;
 
 \ The index of the level whose group made level k's items: below k
 \ while a joined nested group's are its enclosing group's.
@@ -5241,15 +5235,16 @@ STRUCTURE fixes DERIVE addr
    k 0< if false exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   INDEXES INDEXES
+   -1 INDEXES
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      {: from:^ recs:^ :}
+      {: from:n recs:^ :}
       plan t i HOLDS-TRIPLE? if
-         plan from plan i SOURCE@ SOURCE-ORIGIN @ +WORK-ONCE
+         plan i SOURCE@ SOURCE-ORIGIN @ {: o:n :}
+         from -1 = from o = or if o else -2 then
          plan recs i +WORK-INDEX
       else from recs then
-   loop {: from:^ recs:^ :}
-   from LEN 1 = if plan recs k ONE-SLOT? else false then
+   loop {: from:n recs:^ :}
+   from 0< if false else plan recs k ONE-SLOT? then
    work mark ARENA:CUT ;
 
 \ Whether a triple of the group before list cell at, or after it with no
@@ -7572,9 +7567,7 @@ STRUCTURE term-list DERIVE addr
 : UNION? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it ITEM-MODE @ 0<> it ITEM-NODE @ 0= or if false exit then
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   plan it ORIGINS LEN 1 > work mark ARENA:CUT ;
+   plan it ORIGIN-COUNT 1 > ;
 
 \ Whether the union item is a rows union: every description source of its
 \ live choices gives `rows`, and no step after its fold reads its branches.
