@@ -7,16 +7,11 @@
 \ handed an uncommitted page fails instead of faulting: the seam's calls that
 \ pass a buffer probe it first (sys.f PROBE,).
 require src/core/exit-status.f
-require src/lib/string.f
-require src/core/cell.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
-require src/habu/fault-record.f
 require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
-require src/compiler/target/model.f
-require src/compiler/target/native-binding.f
 require src/os/windows-x86-64/sys.f
 require src/os/windows-x86-64/pe.f
 require src/os/linux/layout.f
@@ -151,12 +146,6 @@ variable DATA-FAULT
    EXIT-STATUS:SYSTEM RDX X64CRASH:DIE-LINE-VALUE,
    last LBL, ;
 
-\ Rejects the build: a windows-x86-64 target builds programs, not an engine.
-: NO-ENGINE ( -- )
-   s" windows-x86-64" RTARGET:RESOLVE RTARGET:UNSUPPORTED ;
-
-: CODE-REGION, ( -- ) NO-ENGINE ;
-
 \ TEXT-SIZE-CELL = .text's VirtualSize at the fixed image base. Clobbers rax.
 : TEXT-SIZE, ( -- )
    0 >R32 LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
@@ -166,27 +155,25 @@ variable DATA-FAULT
 \ The argument cells stay zero: no argument vector is read.
 : ARGS, ( -- ) ;
 
-: OCC-INIT, ( -- ) NO-ENGINE ;
-
 \ No signal stub: the label is dropped.
 : PUBLISH-STUB, ( label -- ) drop ;
 
-: BP-HANDLER, ( label label -- ) 2drop NO-ENGINE ;
-
-: TRAP, ( label label -- ) 2drop NO-ENGINE ;
+\ An engine build alone runs these, and the builder rejects one for this
+\ target: they emit nothing.
+: CODE-REGION, ( -- ) ;
+: OCC-INIT, ( -- ) ;
+: BP-HANDLER, ( label label -- ) 2drop ;
+: TRAP, ( label label -- ) 2drop ;
 
 public
+
+: CB-SELF, ( -- ) ;
 
 \ No profiler entry: neither label is bound, and nothing refers to them.
 : SAMPLE-ENTRY, ( label label -- ) 2drop ;
 
 \ No signals, so no signal stack.
 : SIGNAL-STACK, ( -- ) ;
-
-\ rax = this thread's TEB, NT_TIB.Self at gs:[$30]: the twin of the Linux
-\ seam's fs:0.
-: CB-SELF, ( -- )
-   RAX $30 ASM-SINK ENC-MOV-GS ;
 
 ;using
 ;using

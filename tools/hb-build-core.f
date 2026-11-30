@@ -152,6 +152,11 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 : TARGET-WASM? ( RTARGET:resolved-target -- bool )
    RTARGET:ARCH@ CTARGET-ARCH:WASM CTARGET-ARCH:EQ ;
 
+: TARGET-WINDOWS? ( RTARGET:resolved-target -- bool )
+   RTARGET:PROFILE@
+   RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC
+   RTARGET-PROFILE--ID:EQ ;
+
 : WASM? ( -- bool ) TARGET @ TARGET-WASM? ;
 
 \ The targets whose programs load the libc, fork and signal libraries.
@@ -617,17 +622,24 @@ SUM-U 32 + constant HEAD-U
    mode target body LINKER:WITH
    construct stage idle STAGE! ;
 
-\ hb and a REPL program run where hb runs, so only a program builds for Wasm:
-\ ENGINE and REPL call this before they make anything.
-: REJECT-WASM ( RTARGET:resolved-target -- )
-   TARGET-WASM? if
-      s" E-BUILD-USAGE" REJECTION:OPEN
-      s" a Wasm target builds a program, not an engine or a REPL" REJECTION:EMIT-STR
-      REJECTION:HELP
-      s" build the engine or REPL for macos-aarch64, linux-aarch64 or linux-x86-64, or drop `--engine` / `--repl` to build a Wasm program"
-      REJECTION:EMIT-STR
-      EXIT-STATUS:USAGE REJECTION:STOP
-   then ;
+\ Rejects an engine or a REPL for the target named, which builds only a program.
+: PROGRAM-ONLY ( str -- )
+   {: name:str :}
+   s" E-BUILD-USAGE" REJECTION:OPEN
+   s" a " REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s"  target builds a program, not an engine or a REPL" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" build the engine or REPL for macos-aarch64, linux-aarch64 or linux-x86-64, or drop `--engine` / `--repl` to build a "
+   REJECTION:EMIT-STR
+   name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
+   EXIT-STATUS:USAGE REJECTION:STOP ;
+
+\ hb and a REPL program run where hb runs, so a Wasm or windows-x86-64 target
+\ builds only a program: ENGINE and REPL call this before they make anything.
+: REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
+   {: target:RTARGET:resolved-target :}
+   target TARGET-WASM? if s" Wasm" PROGRAM-ONLY then
+   target TARGET-WINDOWS? if s" windows-x86-64" PROGRAM-ONLY then ;
 
 public
 
@@ -668,7 +680,7 @@ public
 \ answers when the build writes.
 : ENGINE ( [ -- str ] RTARGET:resolved-target -- )
    {: out target:RTARGET:resolved-target :}
-   target REJECT-WASM
+   target REJECT-PROGRAM-ONLY
    out OUT-Q !
    true target KERNEL-BUILD  ENGINE-END!
    s" engine" target ['] ENGINE-BODY LINK ;
@@ -677,7 +689,7 @@ public
 \ and write it to the path the quotation answers when the build writes.
 : REPL ( str [ -- str ] RTARGET:resolved-target -- )
    {: src:str out target:RTARGET:resolved-target :}
-   target REJECT-WASM
+   target REJECT-PROGRAM-ONLY
    src STR:DATA SRC-PATH !  src STR:LEN SRC-LEN !  out OUT-Q !
    true target KERNEL-BUILD  REPL-END!
    s" engine" target ['] REPL-BODY LINK ;

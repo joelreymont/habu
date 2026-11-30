@@ -2,9 +2,11 @@
 \ so it runs on every host and never runs the .exe. One program built cold,
 \ then warm into the same output directory, writes byte-identical files whose
 \ header is a console x64 PE at its fixed base. A program that opens a file
-\ calls a row the Windows kernel lacks, and one requiring src/lib/ffi-abi.f
-\ fails that file's target test: each is rejected. Each case is its own build.
+\ calls a row the Windows kernel lacks, one requiring src/lib/ffi-abi.f fails
+\ that file's target test, and the target builds no engine: each is rejected.
+\ Each case is its own build.
 require src/lib/test/assert.f
+require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/le.f
 require src/lib/fs.f
@@ -43,22 +45,41 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : EXE$ ( -- str ) EXE EXE-U @ >str ;
 : MAP$ ( -- str ) MAP MAP-U @ >str ;
 
+\ Aims the build at the exe name.
+: EXE! ( str -- )
+   {: exe:str :}
+   ROOT$ exe EXE FS:JOIN-PATH EXE-U ! ;
+
 \ Writes the source text under its name and aims the build at the exe name.
 : CASE! ( str str str -- )
    {: text:str src:str exe:str :}
    ROOT$ src SOURCE FS:JOIN-PATH SOURCE-U !
-   ROOT$ exe EXE FS:JOIN-PATH EXE-U !
+   exe EXE!
    SOURCE$ text FS:WRITE-ALL ;
 
-: BUILD ( CMD:command -- CMD:command n )
+\ hb-build's command line up to its own arguments.
+: HB-BUILD ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+
-   s" --" CMD:ARG+ s" --target" CMD:ARG+
-   s" windows-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
-   s" -o" CMD:ARG+ EXE$ CMD:ARG+
+   s" --" CMD:ARG+ ;
+
+\ Runs the command line with its outputs under the case's root.
+: OUTCOME ( CMD:command -- CMD:command n )
    s" HABU_OUT" ROOT$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
+
+: BUILD ( CMD:command -- CMD:command n )
+   HB-BUILD s" --target" CMD:ARG+
+   s" windows-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
+   s" -o" CMD:ARG+ EXE$ CMD:ARG+
+   OUTCOME ;
+
+: ENGINE-BUILD ( CMD:command -- CMD:command n )
+   HB-BUILD s" --engine" CMD:ARG+ s" --target" CMD:ARG+
+   s" windows-x86-64" CMD:ARG+
+   s" -o" CMD:ARG+ EXE$ CMD:ARG+
+   OUTCOME ;
 
 : BUILT ( CMD:command -- CMD:command )
    BUILD {: rc:n :}
@@ -125,8 +146,17 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    s" a program requiring src/lib/ffi-abi.f is rejected by its target test" T-LABEL
    s" error[E-TARGET]: this file does not build for windows-x86-64" REJECTED ;
 
+: NO-ENGINE ( CMD:command -- CMD:command )
+   s" engine.exe" EXE!
+   s" an engine for windows-x86-64 is rejected before it is made" T-LABEL
+   ENGINE-BUILD {: rc:n :}
+   CMD:ERR$
+   s" error[E-BUILD-USAGE]: a windows-x86-64 target builds a program, not an engine or a REPL"
+   STR:CONTAINS? TTRUE
+   rc EXIT-STATUS:USAGE T= ;
+
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER REJECTIONS NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )
