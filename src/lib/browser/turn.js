@@ -33,7 +33,6 @@
 //     post's d, buttons and mods are 0. For an rpc, a, b name a u64 length n,
 //     the n bytes of JSON (the result when c is 1, the error when c is 2,
 //     String(error) when c is 0), then the bytes the call's answer carried
-//     after its JSON
 //   wheel: a, b signed device-pixel deltas, x, y the pointer's position as
 //     pointer's a, b give it; resize: a the page's
 //     devicePixelRatio, device pixels per CSS pixel (the screen's density

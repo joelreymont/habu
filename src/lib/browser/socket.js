@@ -18,12 +18,12 @@
 //   socket.call(method, params)
 //                            -> Promise of {response, binary}: the response
 //                            message, as the host's request resolves, and the
-//                            bytes that followed the response's JSON in its
+//                            bytes that came before the response's JSON in its
 //                            binary message, [] when it came as text or the
 //                            shell answered itself; a response with bytes is
-//                            one binary message, a u64 little-endian n, the n
-//                            bytes of its JSON in UTF-8, then the call's
-//                            bytes. The promise rejects a response
+//                            one binary message, the call's bytes, the n
+//                            bytes of its JSON in UTF-8, then n as a u64
+//                            little-endian. The promise rejects a response
 //                            holding neither or both of result and error. A
 //                            call sent and unanswered when its socket closes
 //                            is answered {error: {code: -32000, message: "the
@@ -260,27 +260,25 @@ export function open({ request, notify, onCode, carried }) {
     }
     answered(m, []);
   };
-  // open's binary frame: liveness, then a response as a u64 little-endian n,
-  // the n bytes of its JSON in UTF-8, then its call's bytes, which are not
-  // copied.
+  // open's binary frame: liveness, then a response; its call's bytes are not copied.
   const decoded = (data) => {
     listen();
     const size = data.byteLength;
-    const n = size < 8 ? -1 : new DataView(data).getBigUint64(0, true);
+    const n = size < 8 ? -1 : new DataView(data).getBigUint64(size - 8, true);
     if (n < 0 || n > BigInt(size - 8)) {
       console.error(new Error(`the view's socket sent ${size} binary bytes, which do not hold the length they name`));
       return;
     }
-    const end = 8 + Number(n);
+    const k = size - 8 - Number(n);
     let text;
-    try { text = UTF8.decode(new Uint8Array(data, 8, end - 8)); } catch (e) { console.error(e); return; }
+    try { text = UTF8.decode(new Uint8Array(data, k, size - 8 - k)); } catch (e) { console.error(e); return; }
     const m = parsed(text);
     if (m === null) return;
     if (typeof m.method === "string") {
       console.error(new Error(`the view's socket sent ${m.method} in a binary message, which holds only a response`));
       return;
     }
-    answered(m, end === size ? [] : [new Uint8Array(data, end)]);
+    answered(m, k === 0 ? [] : [new Uint8Array(data, 0, k)]);
   };
   const queue = (call) => { s.waiting.push(call); };
 

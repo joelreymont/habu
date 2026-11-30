@@ -44,8 +44,8 @@
 // then notifies the old module view/restart and, once that turn has settled,
 // restarts the view through app.js, carrying the resume the module told in it
 // and the session, the new canvas has the focus the old one had, the
-// restarted module gets the bytes after a response's JSON in its binary
-// message after that JSON, two calls sent at once are answered later one
+// restarted module receives the bytes that precede a response's JSON in its
+// binary message, after that JSON, two calls sent at once are answered later one
 // first, each by its own id, a file dropped on the restarted view reaches its module
 // once and no listener of the old view throws, and a close under 4403 makes
 // the view ask view_socket again before it reopens, and the restarted view
@@ -274,15 +274,15 @@ const drop = (session) => {
   view.sockets[session].close(4000, "dropped");
 };
 // A response goes as text, or with the session's bytes as one binary message:
-// a u64 little-endian length, the response's JSON, then the bytes.
+// the bytes, the response's JSON, then its length as a u64 little-endian.
 const respond = (ws, session, response) => {
   const text = JSON.stringify(response);
   const pieces = view.binary[session].splice(0);
   if (pieces.length === 0) { ws.send(text); return; }
   const json = Buffer.from(text);
-  const head = Buffer.alloc(8);
-  head.writeBigUInt64LE(BigInt(json.length));
-  ws.send(Buffer.concat([head, json, ...pieces]));
+  const tail = Buffer.alloc(8);
+  tail.writeBigUInt64LE(BigInt(json.length));
+  ws.send(Buffer.concat([...pieces, json, tail]));
 };
 const push = (session, method, params) =>
   view.sockets[session].send(JSON.stringify({ jsonrpc: "2.0", method, params }));
@@ -698,7 +698,7 @@ try {
 
   view.binary.live = [Buffer.from("ab"), Buffer.from("cd")];
   await liveTyped("live", "rpc", `${rpcAnswer} abcd`);
-  console.log("Headless Chrome: socket: the module gets the bytes after a response's JSON in its binary message after that JSON");
+  console.log("Headless Chrome: socket: the module receives the bytes that precede a response's JSON in its binary message, after that JSON");
 
   view.defer.live = true;
   const beforeTwo = (await liveShown()).length;
