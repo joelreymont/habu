@@ -203,6 +203,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD unique bool
    FIELD notnull bool
    FIELD col-at JSON:place
+   FIELD shape-at JSON:place
    FIELD term-at JSON:place
    FIELD cols-at JSON:place
    FIELD key-at JSON:place
@@ -902,6 +903,10 @@ STRUCTURE reading DERIVE addr
    at want s" remove `key`: a key belongs on a column slot"
    JSON:REJECT-PLACE ;
 
+: TERM-ALONE ( JSON:place str -- ) {: at want:str :}
+   at want s" remove it: a term slot holds its `term` alone"
+   JSON:REJECT-PLACE ;
+
 : REJECT-ONLY ( JSON:place str -- ) {: at want:str :}
    at want s" remove `only`: it belongs on a column of `cols`"
    JSON:REJECT-PLACE ;
@@ -975,24 +980,9 @@ STRUCTURE reading DERIVE addr
    name s" notnull" STR:= if 8 exit then
    -1 ;
 
-\ The members that, read before member k, leave its value unread: the
-\ slot rejects or ignores it.
-: SKIPS ( n -- n ) {: k:n :}
-   k 2 = if 0 BIT 3 BIT or exit then
-   k 3 = if 0 BIT 2 BIT or exit then
-   2 BIT 3 BIT or ;
-
-\ Whether a slot, or a column of `cols`, always rejects member k's value.
-: ALWAYS? ( bool n -- bool ) {: entry:bool k:n :}
-   entry if k 2 = k 4 = or k 8 = or exit then
-   k 5 = k 6 = or ;
-
-: UNREAD? ( ^slot-read n -- bool ) {: r:^ k:n :}
-   r SLOT-READ-SEEN @ k SKIPS and 0<>
-   r SLOT-READ-ENTRY @ k ALWAYS? or ;
-
 : AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
    k 0 = if at r SLOT-READ-COL-AT ! exit then
+   k 1 = if at r SLOT-READ-SHAPE-AT ! exit then
    k 2 = if at r SLOT-READ-TERM-AT ! exit then
    k 3 = if at r SLOT-READ-COLS-AT ! exit then
    k 4 = if at r SLOT-READ-KEY-AT ! exit then
@@ -1022,21 +1012,18 @@ STRUCTURE reading DERIVE addr
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
 
-\ The member the reader's key names, marked, the reader on its value; -1
-\ for a value the slot leaves unread, which is passed.
+\ The member the reader's key names, marked, the reader on its value.
 : SLOT-MARK ( JSON:reader ^reading ^slot-read -- JSON:reader n )
    {: rd:^ r:^ :}
    rd SCRATCH$ SLOT-INDEX {: k:n :}
    k 0<  k 3 = r SLOT-READ-ENTRY @ and  or if r SLOT-UNKNOWN then
    r SLOT-READ-SEEN k MARK
    JSON:READ-PLACE r k AT!
-   r k UNREAD? if JSON:READ-SKIP-VALUE -1 exit then
    k ;
 
 : ENTRY-MEMBER ( JSON:reader ^reading ^slot-read -- JSON:reader )
    {: rd:^ r:^ :}
    rd r SLOT-MARK {: k:n :}
-   k 0< if exit then
    rd r k MEMBER-VALUE ;
 
 : NO-KEY ( -- nullable<key> ) NULLABLE:NONE ;
@@ -1094,7 +1081,6 @@ STRUCTURE reading DERIVE addr
       -- JSON:reader )
    {: rd:^ r:^ alts:^ :}
    rd r SLOT-MARK {: k:n :}
-   k 0< if exit then
    k 3 = if rd alts READ-ENTRIES exit then
    rd r k MEMBER-VALUE ;
 
@@ -1102,6 +1088,10 @@ STRUCTURE reading DERIVE addr
 : BESIDE-CHECK ( ^slot-read -- ) {: r:^ :}
    r SLOT-READ-SEEN @ {: seen:n :}
    seen 0 BIT? if r SLOT-READ-COL-AT @ BESIDE-COLS then
+   seen 1 BIT? if
+      r SLOT-READ-SHAPE-AT @ s" no `shape` beside `cols`"
+      s" remove it: each column of `cols` names its shape" JSON:REJECT-PLACE
+   then
    seen 2 BIT? if r SLOT-READ-TERM-AT @ BESIDE-COLS then
    seen 4 BIT? if
       r SLOT-READ-KEY-AT @ s" no `key` beside `cols`" REJECT-KEY
@@ -1147,6 +1137,22 @@ STRUCTURE reading DERIVE addr
       literals OF drop ENDOF
    ;MATCH ;
 
+\ The members a term slot rejects beside `term`, at their values.
+: TERM-CHECK ( ^slot-read -- ) {: r:^ :}
+   r SLOT-READ-SEEN @ {: seen:n :}
+   seen 1 BIT? if
+      r SLOT-READ-SHAPE-AT @ s" no `shape` on a term slot" TERM-ALONE
+   then
+   seen 4 BIT? if
+      r SLOT-READ-KEY-AT @ s" no `key` on a term slot" REJECT-KEY
+   then
+   seen 7 BIT? if
+      r SLOT-READ-UNIQUE-AT @ s" no `unique` on a term slot" TERM-ALONE
+   then
+   seen 8 BIT? if
+      r SLOT-READ-NOTNULL-AT @ s" no `notnull` on a term slot" TERM-ALONE
+   then ;
+
 \ At the `}` of a column or term slot, which it pushes onto alts.
 : ONE-END ( JSON:reader ^reading ^slot-read ^VEC:vector<slot>
       -- JSON:reader )
@@ -1170,7 +1176,7 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-PAIR-AT @ s" no `pair` outside a column of `cols`"
       REJECT-PAIR
    then
-   term if r SLOT-READ-TEXT @ SLOT-TERM alts VEC:PUSH ! exit then
+   term if r TERM-CHECK r SLOT-READ-TEXT @ SLOT-TERM alts VEC:PUSH ! exit then
    rd r CHECK-KEY-SHAPE
    r COLUMN alts VEC:PUSH ! ;
 

@@ -102,8 +102,8 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {}}"
    s" 1:103: expected one of `col`, `term` and `cols`, found `}`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
    arena ST-SOURCE-REJECTS
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"term\": 1}}"
-   s" 1:139: expected one of `col`, `term` and `cols`, found `}`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
+   s" 1:167: expected one of `col`, `term` and `cols`, found `}`; give a column with `col` and `shape`, a constant `term`, or columns in `cols`"
    arena ST-SOURCE-REJECTS
    s" a column has a shape" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\"}}"
@@ -128,7 +128,35 @@ package SPARQL
    s" a slot is an object" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": 1}"
    s" 1:102: expected an object, found `1`; write it as a JSON object"
-   arena ST-SOURCE-REJECTS ;
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no shape, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"shape\": \"id\"}}"
+   s\" 1:151: expected no `shape` on a term slot, found `\"id\"`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"shape\": \"id\", \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
+   s\" 1:112: expected no `shape` on a term slot, found `\"id\"`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no unique, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"unique\": true}}"
+   s" 1:152: expected no `unique` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"unique\": true, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
+   s" 1:113: expected no `unique` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no notnull, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"notnull\": true}}"
+   s" 1:153: expected no `notnull` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"notnull\": true, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
+   s" 1:114: expected no `notnull` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no key, in either order" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s" 1:194: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"key\": {\"col\": \"k\", \"set\": \"k\"}, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}]}"
+   s" 1:155: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
+   arena ST-READ-REJECTS ;
 
 : TEST-COLS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" cols has no col or term beside it" T-LABEL
@@ -136,9 +164,9 @@ package SPARQL
    s\" 1:110: expected no `col` or `term` beside `cols`, found `\"c\"`; remove it: `cols` names each column"
    arena ST-SOURCE-REJECTS
    s" cols has no key beside it" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"key\": 1}}"
-   s" 1:122: expected no `key` beside `cols`, found `1`; remove `key`: a key belongs on a column slot"
-   arena ST-SOURCE-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"key\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:167: expected no `key` beside `cols`, found `{`; remove `key`: a key belongs on a column slot"
+   arena ST-READ-REJECTS
    s" cols has no unique beside it" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"unique\": true}}"
    s" 1:125: expected no `unique` beside `cols`, found `true`; remove `unique`: it belongs on a column slot or a column of `cols`"
@@ -146,6 +174,13 @@ package SPARQL
    s" cols has no notnull beside it" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"notnull\": true}}"
    s" 1:126: expected no `notnull` beside `cols`, found `true`; remove `notnull`: it belongs on a column slot"
+   arena ST-SOURCE-REJECTS
+   s" cols has no shape beside it, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"shape\": \"id\"}}"
+   s\" 1:124: expected no `shape` beside `cols`, found `\"id\"`; remove it: each column of `cols` names its shape"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"shape\": \"id\", \"cols\": []}}"
+   s\" 1:112: expected no `shape` beside `cols`, found `\"id\"`; remove it: each column of `cols` names its shape"
    arena ST-SOURCE-REJECTS
    s" cols is an array of two columns or more" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": 1}}"
@@ -159,28 +194,28 @@ package SPARQL
    s\" 1:123: expected a column with `col` and `shape`, found `}`; write the column as {\"col\": c, \"shape\": name}"
    arena ST-SOURCE-REJECTS
    s" a column of cols has no key" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": 1}, 1]}}"
-   s" 1:147: expected no `key` in a column of `cols`, found `1`; remove `key`: a key belongs on a column slot"
-   arena ST-SOURCE-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"c\", \"set\": \"s\"}}, 1]}}]}"
+   s" 1:192: expected no `key` in a column of `cols`, found `{`; remove `key`: a key belongs on a column slot"
+   arena ST-READ-REJECTS
    s" a column of cols has no notnull" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, 1]}}"
    s" 1:151: expected no `notnull` in a column of `cols`, found `true`; remove `notnull`: a column of `cols` is NULL where another holds the value"
    arena ST-SOURCE-REJECTS
    s" a column slot has no only" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"only\": 1}}"
-   s" 1:138: expected no `only` outside a column of `cols`, found `1`; remove `only`: it belongs on a column of `cols`"
-   arena ST-SOURCE-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:183: expected no `only` outside a column of `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
+   arena ST-READ-REJECTS
    s" cols has no only beside it" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"only\": 1}}"
-   s" 1:123: expected no `only` beside `cols`, found `1`; remove `only`: it belongs on a column of `cols`"
-   arena ST-SOURCE-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:168: expected no `only` beside `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
+   arena ST-READ-REJECTS
    s" a column slot has no pair" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"pair\": 1}}"
-   s" 1:138: expected no `pair` outside a column of `cols`, found `1`; remove `pair`: it belongs on a column of `cols`"
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"pair\": {\"col\": \"c\", \"call\": \"f\"}}}"
+   s" 1:138: expected no `pair` outside a column of `cols`, found `{`; remove `pair`: it belongs on a column of `cols`"
    arena ST-SOURCE-REJECTS
    s" cols has no pair beside it" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"pair\": 1}}"
-   s" 1:123: expected no `pair` beside `cols`, found `1`; remove `pair`: it belongs on a column of `cols`"
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"pair\": {\"col\": \"c\", \"call\": \"f\"}}}"
+   s" 1:123: expected no `pair` beside `cols`, found `{`; remove `pair`: it belongs on a column of `cols`"
    arena ST-SOURCE-REJECTS
    s" a column's only names a declared key set" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"k\", \"set\": \"no\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
