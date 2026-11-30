@@ -3729,14 +3729,19 @@ STRUCTURE fixes DERIVE addr
    repeat drop ;
 
 \ Appends `SELECT <cols> FROM ... WHERE ...`, branch r as the union of
-\ columns cols presents it, and answers the NULL chain as +PRESENTED-LIST does.
-: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> ^rel -- ^rel )
-   {: plan out:^ r:^ cols:^ ch:^ :}
+\ columns cols presents it, and x, when not empty, as a last column rn;
+\ answers the NULL chain as +PRESENTED-LIST does.
+: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str ^rel -- ^rel )
+   {: plan out:^ r:^ cols:^ x:str ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan r cols PRESENTED {: u:^ :}
    out s" SELECT" +SQL
    plan out r u 0 ch +PRESENTED-LIST {: nc:^ :}
+   x STR:LEN 0<> if
+      cols VEC:COUNT 0<> if out s" ," +SQL then
+      out s"  " +SQL out x +SQL out s"  AS rn" +SQL
+   then
    plan out u +FROM-WHERE
    work mark ARENA:CUT nc ;
 
@@ -3765,7 +3770,7 @@ STRUCTURE fixes DERIVE addr
    NULL-PTR branches VEC:COUNT 0 ?do
       {: ch:^ :}
       i 0<> if out s"  UNION ALL " +TEXT then
-      plan out branches i VEC:AT cols ch +BRANCH
+      plan out branches i VEC:AT cols s" " ch +BRANCH
    loop drop ;
 
 \ Appends the branches as one UNION ALL derived table of columns cols.
@@ -6196,13 +6201,11 @@ STRUCTURE fixes DERIVE addr
    plan arms COLUMNS {: ucols:^ :}
    plan NEW-SQL {: mb:^ :}
    mb s" (" +TEXT
-   plan WORK-ARENA {: work:^ :}
-   k 0 ?do
+   NULL-PTR k 0 ?do
+      {: ch:^ :}
       i 0<> if mb s"  UNION ALL " +TEXT then
-      work ARENA:MARK {: mark:n :}
-      plan mb plan arms i VEC:AT ucols PRESENTED nums i VEC:AT @ +NUMBERED
-      work mark ARENA:CUT
-   loop mb s" )" +TEXT
+      plan mb arms i VEC:AT ucols nums i VEC:AT @ ch +BRANCH
+   loop drop mb s" )" +TEXT
    plan NEW-SQL {: mf:^ :}
    plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}

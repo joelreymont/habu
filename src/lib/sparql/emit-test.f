@@ -304,6 +304,18 @@ package SPARQL
       s" ?o" q VEC:APPEND  n q VEC:APPEND  s" }" q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
+\ An OPTIONAL binding ?m, then an OPTIONAL union of k branches, each
+\ binding its own ?aI and meeting ?m.
+: HEAVY-OPTIONAL-UNION ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { ?s <urn:p:1> ?o OPTIONAL { ?s <urn:p:398> ?m }"
+   q VEC:APPEND  s"  OPTIONAL { " q VEC:APPEND
+   k 0 ?do
+      i 0<> if s"  UNION " q VEC:APPEND then
+      s" { ?s <urn:p:" q VEC:APPEND  i 2 + FMT:INT$ q VEC:APPEND
+      s" > ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  . ?m <urn:p:399> ?z }" q VEC:APPEND
+   loop  s"  } }" q VEC:APPEND ;
+
 : HEAVY-GROUP ( ^VEC:vector<u8> n -- ) {: q:^ g:n :}
    g FMT:INT$ {: n:str :}
    s" {?s" q VEC:APPEND  n q VEC:APPEND
@@ -730,6 +742,15 @@ package SPARQL
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" GROUP BY " STR:COUNT-SUB 13 T= ;
 
+\ An OPTIONAL union whose branches meet a variable the scope binds only
+\ sometimes joins branch by branch, each branch's rows numbered.
+: TEST-MET-BRANCHES ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:str q:^ sql:^ :}
+   s" optional union by branch" T-LABEL
+   q 0 VEC:RESIZE  q 2 HEAVY-OPTIONAL-UNION
+   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -756,6 +777,9 @@ package SPARQL
    s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
    1 s" 400 sources optional" many q sql [: HEAVY-OPTIONALS ;] HEAVY-ACCEPTED
+   many q sql TEST-MET-BRANCHES
+   s" 400 sources optional union" many q sql [: HEAVY-OPTIONAL-UNION ;]
+   HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
