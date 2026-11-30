@@ -112,6 +112,10 @@ SUITE linker
    test/linker.f
 ;SUITE
 
+SUITE windows-x86-64-build
+   test/compiler/windows-x86-64-build.f
+;SUITE
+
 HB-TARGET-LINUX-X86-64? [if]
 SUITE x86-64-link-run
    test/compiler/x86-64-link-run.f

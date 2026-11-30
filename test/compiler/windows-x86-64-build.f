@@ -1,0 +1,142 @@
+\ Build windows-x86-64 programs through hb-build's command line; a cross-build,
+\ so it runs on every host and never runs the .exe. One program built cold,
+\ then warm into the same output directory, writes byte-identical files whose
+\ header is a console x64 PE at its fixed base. A program that opens a file
+\ calls a row the Windows kernel lacks, and one requiring src/lib/ffi-abi.f
+\ fails that file's target test: each is rejected. Each case is its own build.
+require src/lib/test/assert.f
+require src/lib/string.f
+require src/lib/le.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/process-command.f
+require src/lib/engine-candidate.f
+require src/core/sha256.f
+require src/lib/process.f
+
+package WINDOWS-BUILD
+private
+
+\ PE/COFF header fields, as file offsets.
+$3C constant LFANEW-OFF                   \ DOS header's e_lfanew
+$40 constant SIGNATURE-OFF                \ the PE signature e_lfanew names
+SIGNATURE-OFF 4 + constant MACHINE-OFF    \ COFF Machine
+MACHINE-OFF 2 + constant SECTIONS-OFF     \ COFF NumberOfSections
+SIGNATURE-OFF 24 + constant OPTIONAL-OFF  \ the optional header
+OPTIONAL-OFF 16 + constant ENTRY-OFF      \ AddressOfEntryPoint
+OPTIONAL-OFF 24 + constant BASE-OFF       \ PE32+ ImageBase
+OPTIONAL-OFF 68 + constant SUBSYSTEM-OFF  \ Subsystem
+SUBSYSTEM-OFF 2 + constant HEAD-SZ
+
+PATH-CAP BUFFER: ROOT  variable ROOT-U
+PATH-CAP BUFFER: SOURCE  variable SOURCE-U
+PATH-CAP BUFFER: EXE  variable EXE-U
+PATH-CAP BUFFER: MAP  variable MAP-U
+HEAD-SZ BUFFER: HEAD
+SHA256-FILE-CTX-BYTES BUFFER: HASH
+\ The program's and its map's digests.
+64 BUFFER: COLD
+64 BUFFER: WARM
+
+: ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
+: SOURCE$ ( -- str ) SOURCE SOURCE-U @ >str ;
+: EXE$ ( -- str ) EXE EXE-U @ >str ;
+: MAP$ ( -- str ) MAP MAP-U @ >str ;
+
+\ Writes the source text under its name and aims the build at the exe name.
+: CASE! ( str str str -- )
+   {: text:str src:str exe:str :}
+   ROOT$ src SOURCE FS:JOIN-PATH SOURCE-U !
+   ROOT$ exe EXE FS:JOIN-PATH EXE-U !
+   SOURCE$ text FS:WRITE-ALL ;
+
+: BUILD ( CMD:command -- CMD:command n )
+   CMD:RESET
+   s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+
+   s" --" CMD:ARG+ s" --target" CMD:ARG+
+   s" windows-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
+   s" -o" CMD:ARG+ EXE$ CMD:ARG+
+   s" HABU_OUT" ROOT$ CMD:ENV+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+: BUILT ( CMD:command -- CMD:command )
+   BUILD {: rc:n :}
+   s" the build reports the program it wrote" T-LABEL
+   CMD:OUT$ s" hb-build OK: " STR:STARTS-WITH? TTRUE
+   s" the build writes nothing on stderr" T-LABEL
+   CMD:ERR$ s" " T$=
+   s" the build succeeds" T-LABEL rc 0 T= ;
+
+: DIGEST ( str ^u8 -- )
+   {: path:str dst:^ :}
+   HASH path dst SHA256-FILE-IN
+   s" a built file is readable" T-LABEL 0 T= ;
+
+: DIGESTS ( ^u8 -- )
+   {: dst:^ :}
+   EXE$ dst DIGEST  MAP$ dst 32 + DIGEST ;
+
+\ Two builds: the warm one reuses what the cold one left under HABU_OUT.
+: SAME-BUILDS ( CMD:command -- CMD:command )
+   s" : MAIN ( -- ) 42 . ;" s" program.f" s" program.exe" CASE!
+   ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
+   BUILT COLD DIGESTS
+   BUILT WARM DIGESTS
+   s" cold and warm builds write byte-identical files" T-LABEL
+   COLD 64 >str WARM 64 >str T$= ;
+
+: AT ( n -- ^u8 ) HEAD + ;
+
+: HEADER ( -- )
+   EXE$ 0 HEAD HEAD-SZ FS:READ-AT
+   s" the file starts with the DOS signature MZ" T-LABEL
+   HEAD 2 >str s" MZ" T$=
+   s" e_lfanew is $40" T-LABEL
+   LFANEW-OFF AT LE:u32@ SIGNATURE-OFF T=
+   s" the PE signature is PE\0\0" T-LABEL
+   SIGNATURE-OFF AT 4 >str s\" PE\x00\x00" T$=
+   s" Machine is AMD64" T-LABEL
+   MACHINE-OFF AT LE:u16@ $8664 T=
+   s" NumberOfSections is 3" T-LABEL
+   SECTIONS-OFF AT LE:u16@ 3 T=
+   s" ImageBase is $400000" T-LABEL
+   BASE-OFF AT LE:U64@ $400000 T=
+   s" AddressOfEntryPoint is $1000" T-LABEL
+   ENTRY-OFF AT LE:u32@ $1000 T=
+   s" Subsystem is the console" T-LABEL
+   SUBSYSTEM-OFF AT LE:u16@ 3 T= ;
+
+: REJECTED ( CMD:command str -- CMD:command )
+   {: want:str :}
+   BUILD {: rc:n :}
+   CMD:ERR$ want STR:CONTAINS? TTRUE
+   rc 70 T= ;
+
+: OPEN-SRC ( -- str )
+   s\" require src/lib/string.f\n: MAIN ( -- ) s\\\" /x\\x00\" STR:DATA open-rd drop ;" ;
+
+: REJECTIONS ( CMD:command -- CMD:command )
+   OPEN-SRC s" open.f" s" open.exe" CASE!
+   s" a program that opens a file is rejected at the link" T-LABEL
+   s" error[E-LINK-FOREIGN-WORD]" REJECTED
+   s\" require src/lib/ffi-abi.f\n: MAIN ( -- ) ;"
+   s" ffi.f" s" ffi.exe" CASE!
+   s" a program requiring src/lib/ffi-abi.f is rejected by its target test" T-LABEL
+   s" error[E-TARGET]: this file does not build for windows-x86-64" REJECTED ;
+
+: CHECK ( -- )
+   [: SAME-BUILDS HEADER REJECTIONS ;] CMD:WITH-COMMAND ;
+
+public
+: RUN ( -- )
+   T-RESET
+   s" habu-windows-build" FS:MKTEMP-DIR {: dir:str :}
+   dir STR:DATA ROOT dir STR:LEN BYTE-COPY
+   dir STR:LEN ROOT-U !
+   ['] CHECK [: ROOT$ FS:REMOVE-TREE ;] finally
+   T-REPORT ;
+
+;package
+
+WINDOWS-BUILD:RUN
