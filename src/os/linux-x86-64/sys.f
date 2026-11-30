@@ -127,12 +127,6 @@ $200 constant AT-REMOVEDIR
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32        \ mov rcx, -4096
    RCX RAX ASM-SINK ENC-CMP-RR ;                 \ cmp rcx, rax -> CF = error
 
-\ Zero a register with the two-byte 32-bit xor, which clears all 64 bits because
-\ a 32-bit result zero-extends.
-: ZERO-REG, ( r64 -- ) {: r:r64 :}
-   r R64>N {: n:n :}
-   n >R32 n >R32 ASM-SINK ENC-XOR32-RR ;
-
 \ ---- the runtime's OS calls ----------------------------------------------------
 \ write(2): rdi the descriptor, rsi the address, rdx the length; rax and CF
 \ answer as SYS, leaves them.

@@ -14,9 +14,15 @@ require src/habu/boot-x64.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/boot.f
 [then]
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/boot.f
+[then]
 require src/habu/crash-x64.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/sys.f
+[then]
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/sys.f
 [then]
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/asm.f

@@ -13,6 +13,9 @@ require src/arch/x86-64/icode.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/sys.f
 [then]
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/sys.f
+[then]
 
 package X64BOOT
 using X64ASM

@@ -603,7 +603,7 @@ SUM-U 32 + constant HEAD-U
       TARGET @ RTARGET:IMAGE@ MATCH RTARGET:image
          elf OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
          macho OF TARGET @ RTARGET:UNSUPPORTED ENDOF
-         pe OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         pe OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
          wasm OF TARGET @ RTARGET:UNSUPPORTED ENDOF
       ;MATCH
       s" src/arch/x86-64/kernel-object.f"

@@ -393,7 +393,7 @@ public
 \ or 0 if the loader has no such name.
 : DLSYM, ( -- )
    s" dlsym" LIBC-ENTRY,
-   RDI ZERO-REG,
+   RDI X64CODE:ZERO-REG,
    X64KERNEL:C-CALL, ;
 
 ;using

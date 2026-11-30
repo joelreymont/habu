@@ -68,6 +68,11 @@ public
    r R64>N >R32 v >IMM32 ASM-SINK ENC-MOV32-RI32 ;
 \ mov r64, imm64.
 : IMM64, ( r64 n -- ) >IMM64 ASM-SINK ENC-MOV-RI64 ;
+\ Zero a register with the two-byte 32-bit xor, which clears all 64 bits because
+\ a 32-bit result zero-extends.
+: ZERO-REG, ( r64 -- ) {: r:r64 :}
+   r R64>N {: n:n :}
+   n >R32 n >R32 ASM-SINK ENC-XOR32-RR ;
 
 private
 

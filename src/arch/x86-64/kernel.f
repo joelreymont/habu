@@ -8,6 +8,9 @@ require src/habu/kernel-x64.f
 HB-TARGET-LINUX? [if]
    require src/os/linux-x86-64/rows.f
 [then]
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/rows.f
+[then]
 
 package X64KERNEL
 using X64ASM
