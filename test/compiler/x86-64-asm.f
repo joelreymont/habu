@@ -335,7 +335,7 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    \ llvm-mc: mfence
    SINK ENC-MFENCE   s" 0faef0" X= ;
 
-\ the string copy and the fs: load. These bytes came from
+\ the string copy and the fs: and gs: loads. These bytes came from
 \ `clang -cc1as -triple x86_64 -show-encoding` (clang 18.1.3, LLVM's MC layer).
 : STRING-AND-SEGMENT ( -- )
    \ llvm-mc: rep movsb
@@ -349,7 +349,9 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    \ llvm-mc: movq %fs:305419896, %r9
    X64ASM:R9 305419896 SINK X64ASM:ENC-MOV-FS   s" 644c8b0c2578563412" X=
    \ llvm-mc: movq %fs:-2147483648, %rax
-   X64ASM:RAX -2147483648 SINK X64ASM:ENC-MOV-FS   s" 64488b042500000080" X= ;
+   X64ASM:RAX -2147483648 SINK X64ASM:ENC-MOV-FS   s" 64488b042500000080" X=
+   \ llvm-mc: movq %gs:48, %rax
+   X64ASM:RAX 48 SINK X64ASM:ENC-MOV-GS   s" 65488b042530000000" X= ;
 
 \ the addressing forms that have no ARM counterpart: rsp and
 \ r12 forcing a SIB, rbp and r13 forcing a disp8 of zero, the disp8 boundary,

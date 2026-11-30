@@ -776,15 +776,28 @@ public
 : ENC-REP-MOVSB ( ^VEC:vector<u8> -- ) {: s:^ :}
    $F3 s EMIT-B  $A4 s EMIT-B ;
 
-\ mov r64, qword ptr fs:[disp32]: the 64 prefix and a SIB naming neither base
-\ (101 under mod 00) nor index (100), so the address is the disp32 alone.
-: ENC-MOV-FS ( r64 n ^VEC:vector<u8> -- ) {: d:r64 disp:n s:^ :}
+private
+
+\ mov r64, qword ptr seg:[disp32] under the segment prefix: a SIB naming
+\ neither base (101 under mod 00) nor index (100), so the address is the disp32
+\ alone.
+: MOV-SEG ( r64 n n ^VEC:vector<u8> -- ) {: d:r64 disp:n prefix:n s:^ :}
    d R64>N REG-NUM {: dn:n :}  disp ?SIMM32 {: dv:n :}
-   $64 s EMIT-B
+   prefix s EMIT-B
    1 dn 3 rshift 0 0 0 s EMIT-REX
    $8B s EMIT-OP
    0 dn 4 MODRM s EMIT-B  0 4 5 SIB s EMIT-B
    dv s EMIT-D ;
+
+public
+
+\ mov r64, qword ptr fs:[disp32].
+: ENC-MOV-FS ( r64 n ^VEC:vector<u8> -- ) {: d:r64 disp:n s:^ :}
+   d disp $64 s MOV-SEG ;
+
+\ mov r64, qword ptr gs:[disp32].
+: ENC-MOV-GS ( r64 n ^VEC:vector<u8> -- ) {: d:r64 disp:n s:^ :}
+   d disp $65 s MOV-SEG ;
 
 \ setcc writes one byte, so its destination is a byte register and carries that
 \ file's REX rule.

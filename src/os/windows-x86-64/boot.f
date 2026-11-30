@@ -175,7 +175,10 @@ public
 \ No signals, so no signal stack.
 : SIGNAL-STACK, ( -- ) ;
 
-: CB-SELF, ( -- ) NO-ENGINE ;
+\ rax = this thread's TEB, NT_TIB.Self at gs:[$30]: the twin of the Linux
+\ seam's fs:0.
+: CB-SELF, ( -- )
+   RAX $30 ASM-SINK ENC-MOV-GS ;
 
 ;using
 ;using
