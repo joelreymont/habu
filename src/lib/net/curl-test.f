@@ -29,6 +29,8 @@ require src/lib/memory.f                   \ the request body past 64 MiB
 require src/lib/task.f
 require test/host-threads.f
 require src/lib/net/tcp4.f
+require src/lib/net/udp4.f
+require src/lib/net/datagram.f            \ a receive, which UDP4 lacks
 require src/lib/net/curl.f
 require src/lib/arena.f
 require src/lib/heap.f
@@ -73,6 +75,9 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 : CURL-TEST:HOLD ( -- n ) STREAM-HOLD-BYTES ;
 
 
+: CURL-TEST:DROP-AFTER ( -- n ) DROP-AFTER ;
+
+
 \ Takes the HTTPS limit off a PUBLIC-ONLY! handle; the address check stays.
 : CURL-TEST:HTTP-ADMIT ( CURL:handle -- CURL:status )
    {: subject:CURL:handle :}
@@ -87,6 +92,14 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
    [: subject OPT-PROTOCOLS PROTO-WEB SET-NUM-RAW ;] OK-THEN
    CODE>STATUS ;
 
+
+$800 constant PROTO-TFTP                  \ CURLPROTO_TFTP
+
+\ TFTP alone, whose transfer libcurl makes over a UDP socket.
+: CURL-TEST:TFTP-ADMIT ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-PROTOCOLS PROTO-TFTP SET-NUM-RAW CODE>STATUS ;
+
 ;package
 
 package CURL-TEST
@@ -94,6 +107,7 @@ package CURL-TEST
 private
 
 CAST: BLEN>N ( NUM:byte-len -- n )
+CAST: N>BLEN ( n -- NUM:byte-len )
 CAST: STATE>CELL ( n -- ^n )
 
 VERSIONED-LIBRARY curl 4
@@ -101,9 +115,15 @@ FUNCTION: PRIVATE-GET curl_easy_getinfo ( n n ^u8 -- i32 )
    2 VARIADIC
 ;FUNCTION
 
+FUNCTION: SOCKET-INFO curl_easy_getinfo ( n n ^u8 -- i32 )
+   2 VARIADIC
+;FUNCTION
+
 $100015 constant INFO-PRIVATE
+$50002C constant INFO-SOCKET            \ CURLINFO_ACTIVESOCKET
 
 PROCESS-SYMBOLS
+FUNCTION: OPTION-GET getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ENV-GET getenv ( ^u8 -- n ) ;FUNCTION
 FUNCTION: ENV-DUP strdup ( n -- n ) ;FUNCTION
 FUNCTION: ENV-SET setenv ( ^u8 n n -- i32 ) ;FUNCTION
@@ -120,6 +140,7 @@ $20 constant NUM-CAP
 8 constant DRAIN-TRIES                  \ reads that finish a connection the peer is closing
 1000 constant PAUSED-MS                 \ long enough for /stream-past to pause
 100 constant STALL-MS                   \ well under the stall path's forever
+1000 constant QUIET-MS                  \ long enough for a TFTP read request to go out
 $FE constant FILL-BYTE                  \ the sentinel NEXT must not write past a chunk
 $300 constant DRIBBLE-U                 \ the dribble body, served whole but slowly
 $3003 constant STREAM-U                \ forces several memstream growths and short reads
@@ -145,6 +166,7 @@ $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fix
 create ROOT-BUF PATH-CAP allot
 create FILE-BUF PATH-CAP allot
 create JAR-BUF PATH-CAP allot
+create ABSENT-BUF PATH-CAP allot        \ a Unix socket path nothing listens on
 create BODY-BUF BODY-CAP allot          \ the second stream's bytes
 create REQ-BUF REQ-CAP allot
 create PLAIN-BUF REQ-CAP allot          \ the plain peer's, apart from the server task's
@@ -172,6 +194,9 @@ variable SAVED-LIMIT                    \ the soft limit the run started with
    here FFI:>CELL 7 and 8 swap - 7 and allot ;
 
 TEST-ALIGN8
+create SOCKET-CELL 8 allot              \ CURLINFO_ACTIVESOCKET's curl_socket_t
+create OPTION-VAL 8 allot               \ getsockopt's int
+create OPTION-LEN 8 allot               \ and its socklen_t
 variable ROOT-U
 variable FILE-U
 variable JAR-U
@@ -194,6 +219,8 @@ variable NO-PROXY-UP-OLD
 variable RETRY-POST-HITS
 variable SILENT-LISTENER
 variable SILENT-PORT
+variable QUIET-SOCKET                   \ a UDP peer that hears and never answers
+variable QUIET-PORT
 variable CLOSED-LISTENER                \ opened only to learn a free port, then closed
 variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
@@ -1381,9 +1408,24 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    BODY$ HELLO$ T$= ;
 
 
+\ The URL's host is off the loopback list, so the proxy is not bypassed.
+: UNIX-PROXY-CASE ( -- )
+   PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
+   s" absent.sock" ABSENT-BUF UNDER-ROOT {: u:n :}
+   SB-RESET s" socks5h://localhost" SB-APPEND
+   ABSENT-BUF u >str SB-APPEND
+   subject SB$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" a Unix-socket proxy nothing listens on fails to connect" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 7 T= ;
+
+
 : TEST-PROXY ( -- )
    PROXY-ENV-SET
-   [: PROXY-CASES LOOPBACK-CASE NO-PROXY-CASES ;] [: PROXY-ENV-RESTORE ;] finally ;
+   [: PROXY-CASES UNIX-PROXY-CASE LOOPBACK-CASE NO-PROXY-CASES ;]
+   [: PROXY-ENV-RESTORE ;] finally ;
 
 
 : TEST-GET ( -- )
@@ -1609,6 +1651,114 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 1 T=
    subject CURL:CLEANUP ;
+
+
+6 constant IPPROTO-TCP
+: SOCKET-LEVEL ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
+: KEEPALIVE-OPTION ( -- n ) HB-TARGET-LINUX? if 9 else 8 then ;
+\ Linux's TCP_USER_TIMEOUT, Darwin's TCP_RXT_CONNDROPTIME.
+: DROP-OPTION ( -- n ) HB-TARGET-LINUX? if 18 else $80 then ;
+
+
+\ The socket of the handle's last connection while libcurl pools it, else -1.
+: ACTIVE-SOCKET ( CURL:handle -- n ) {: subject:CURL:handle :}
+   -1 SOCKET-CELL LE:U32!
+   subject CURL-TEST:EASY PTR>N INFO-SOCKET SOCKET-CELL SOCKET-INFO 0 T=
+   SOCKET-CELL LE:S32@ ;
+
+
+: OPTION@ ( n n n -- n ) {: fd:n level:n name:n :}
+   0 OPTION-VAL LE:U32!
+   4 OPTION-LEN LE:U32!
+   fd level name OPTION-VAL OPTION-LEN OPTION-GET 0 T=
+   OPTION-VAL LE:S32@ ;
+
+
+\ Darwin answers SO_KEEPALIVE's flag bit, Linux 1.
+: LIMITED ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject ACTIVE-SOCKET {: fd:n :}
+   fd 0 >= TTRUE
+   fd IPPROTO-TCP DROP-OPTION OPTION@ CURL-TEST:DROP-AFTER T=
+   fd SOCKET-LEVEL KEEPALIVE-OPTION OPTION@ 0 <> TTRUE ;
+
+
+: PRIME-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   LAST-STATUS @ 200 T=
+   BODY$ s" ok" T$= ;
+
+
+\ The /retry peer holds each priming connection until another reaches its
+\ listener; FRESH-CONNECT! gives RESET's check a socket RESET's options made.
+: TEST-SOCKET-LIMIT ( -- )
+   PATH-RETRY$ GET-READY {: subject:CURL:handle :}
+   subject PRIME-FETCH
+   s" INIT's pooled connection carries keepalive and the dead-peer limit" T-LABEL
+   subject LIMITED
+   subject CURL:RESET EXPECT-OK
+   subject PATH-RETRY$ URL-FOR CURL:URL! EXPECT-OK
+   subject true CURL:FRESH-CONNECT! EXPECT-OK
+   subject PRIME-FETCH
+   s" RESET's pooled connection carries keepalive and the dead-peer limit" T-LABEL
+   subject LIMITED
+   subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" a new connection releases the held one" T-LABEL
+   BODY$ HELLO$ T$=
+   subject CURL:CLEANUP ;
+
+
+: OPEN-QUIET ( -- )
+   s" a UDP socket that never answers binds on loopback" T-LABEL
+   LOOPBACK UDP4:ADDRESS 0 UDP4:PORT UDP4:BIND
+   MATCH UDP4:open-result
+      opened OF UDP4:SOCKET>N QUIET-SOCKET ! true ENDOF
+      failed OF UDP4:ERRNO>N drop false ENDOF
+   ;MATCH TTRUE
+   QUIET-SOCKET @ UDP4:>SOCKET UDP4:LOCAL
+   MATCH UDP4:endpoint-result
+      endpoint OF UDP4:PORT>N QUIET-PORT ! UDP4:ADDRESS>N drop true ENDOF
+      failed OF UDP4:ERRNO>N drop false ENDOF
+   ;MATCH TTRUE ;
+
+
+: CLOSE-QUIET ( -- )
+   QUIET-SOCKET @ UDP4:>SOCKET UDP4:CLOSE
+   MATCH UDP4:status
+      ok OF true ENDOF
+      failed OF UDP4:ERRNO>N drop false ENDOF
+   ;MATCH TTRUE ;
+
+
+\ The quiet peer's first datagram, received without waiting, into BODY.
+: QUIET-READ ( -- bool )
+   BODY-EMPTY
+   QUIET-SOCKET @ BODY BODY-CAP N>BLEN 0 >MS NULL-PTR NULL-PTR DATAGRAM:RECEIVE
+   MATCH DATAGRAM:receive-result
+      packet OF drop true ENDOF
+      truncated OF drop false ENDOF
+      timeout OF false ENDOF
+      failed OF DATAGRAM:ERRNO>N drop false ENDOF
+   ;MATCH ;
+
+
+\ TFTP's UDP socket stands in for HTTP/3's: had SOCKET-SETUP failed it, libcurl
+\ would answer 42 at once and send nothing, not 28 after the read request.
+: TEST-UDP-SOCKET ( -- )
+   OPEN-QUIET
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" tftp" QUIET-PORT @ s" /x" SCHEME-URL CURL:URL! EXPECT-OK
+   subject CURL-TEST:TFTP-ADMIT EXPECT-OK
+   subject QUIET-MS >MS CURL:TIMEOUT! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" a UDP socket takes no dead-peer limit, so TFTP waits on its peer" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 28 T=
+   s" the TFTP read request reaches the quiet peer" T-LABEL
+   QUIET-READ TTRUE
+   BODY$ STR:DATA 4 >str s\" \x00\x01x\x00" T$=
+   CLOSE-QUIET ;
 
 
 \ First request: no cookie is sent, the server sets one, and CLEANUP writes it
@@ -3736,7 +3886,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   133 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   136 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -3865,6 +4015,8 @@ public
    TEST-METHOD
    TEST-REDIRECT-VERBS
    TEST-RESET
+   TEST-SOCKET-LIMIT
+   TEST-UDP-SOCKET
    TEST-COOKIES
    TEST-LIMITS
    TEST-HUGE

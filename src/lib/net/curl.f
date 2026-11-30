@@ -178,6 +178,10 @@ OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
 OPT-LONG 181 + constant OPT-PROTOCOLS     \ CURLOPT_PROTOCOLS
 OPT-LONG 182 + constant OPT-REDIR-PROTO   \ CURLOPT_REDIR_PROTOCOLS
+OPT-LONG 213 + constant OPT-KEEPALIVE     \ CURLOPT_TCP_KEEPALIVE
+OPT-LONG 214 + constant OPT-KEEP-IDLE     \ CURLOPT_TCP_KEEPIDLE
+OPT-LONG 215 + constant OPT-KEEP-INTERVAL \ CURLOPT_TCP_KEEPINTVL
+OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
 OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
@@ -208,13 +212,18 @@ PROTO-HTTP PROTO-HTTPS or constant PROTO-WEB
 999 constant MAX-STATUS
 $08 constant CELL-BYTES
 
-\ Foreign out-parameter cells, per task.
-$28 TASK:+USERS IO-STORAGE u8
+\ Per-task cells that foreign calls read or fill.
+$58 TASK:+USERS IO-STORAGE u8
 : INFO-CELL ( -- ^u8 ) 0 IO-STORAGE ;
 : BUF-CELL ( -- ^u8 ) $08 IO-STORAGE ;
 : LEN-CELL ( -- ^u8 ) $10 IO-STORAGE ;
 : HBUF-CELL ( -- ^u8 ) $18 IO-STORAGE ;
 : HLEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
+: OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
+: ADDRESS-BUF ( -- ^u8 ) $30 IO-STORAGE ;
+: ADDRESS-LEN ( -- ^u8 ) $40 IO-STORAGE ;
+: TYPE-CELL ( -- ^u8 ) $48 IO-STORAGE ;
+: TYPE-LEN ( -- ^u8 ) $50 IO-STORAGE ;
 
 
 \ CURL* and FILE* are OPAQUE here, and so is curl_slist* outside SLIST-RELEASE;
@@ -266,6 +275,9 @@ FUNCTION: NEW-STATE calloc ( n n -- n ) ;FUNCTION
 FUNCTION: MEMSTREAM open_memstream ( ^u8 ^u8 -- n ) ;FUNCTION
 FUNCTION: COPY-OUT memcpy ( ^u8 n n -- n ) ;FUNCTION
 FUNCTION: SOCKET-NEW socket ( n n n -- i32 ) ;FUNCTION
+FUNCTION: OPTION-SET setsockopt ( n n n str -- i32 ) ;FUNCTION
+FUNCTION: NAME-GET getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: OPTION-GET getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -589,9 +601,92 @@ SCRATCH-VARIABLE GLOBAL-DONE
    easy OPT-HEADER-FUNCTION put SETOPT-NUM ;
 
 
-\ libcurl must not reach for signals inside a tasked engine.
+60 constant DEAD-SECONDS                  \ keepalive period, unacknowledged-data limit
+0 constant SOCKOPT-OK                     \ CURL_SOCKOPT_OK
+1 constant SOCKOPT-ERROR                  \ CURL_SOCKOPT_ERROR
+6 constant IPPROTO-TCP
+2 constant AF-INET
+1 constant SOCK-STREAM
+$10 constant ADDRESS-BYTES                \ a struct sockaddr; getsockname cuts a longer one
+
+\ Linux's TCP_USER_TIMEOUT counts milliseconds, Darwin's TCP_RXT_CONNDROPTIME
+\ seconds.
+: DROP-OPTION ( -- n ) HB-TARGET-LINUX? if 18 else $80 then ;
+: DROP-AFTER ( -- n )
+   HB-TARGET-LINUX? if DEAD-SECONDS 1000 * else DEAD-SECONDS then ;
+
+: AF-INET6 ( -- n ) HB-TARGET-LINUX? if 10 else 30 then ;
+: SOCKET-LEVEL ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
+: TYPE-OPTION ( -- n ) HB-TARGET-LINUX? if 3 else $1008 then ;
+
+\ A sockaddr's family is a u16 at 0 on Linux; Darwin's byte 0 is the length.
+: FAMILY ( -- n )
+   HB-TARGET-LINUX? if ADDRESS-BUF LE:U16@ else ADDRESS-BUF 1+ c@ then ;
+
+: IP? ( n -- bool ) {: family:n :}
+   family AF-INET = family AF-INET6 = or ;
+
+
+\ `: ` and the host's text for errno e; nothing for 0, no host reason.
+: CAUSE+ ( n -- ) {: e:n :}
+   e 0 <> if s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+ then ;
+
+
+: SOCKET-FAILED ( n n str -- n ) {: fd:n e:n call:str :}
+   LOG:ERROR s" curl" LOG:LINE
+   call LOG:TEXT+ s"  failed on socket " LOG:TEXT+ fd LOG:INT+
+   s" , so libcurl fails its connection" LOG:TEXT+
+   e CAUSE+ LOG:;LINE SOCKOPT-ERROR ;
+
+
+: LIMIT-SET ( n -- n ) {: fd:n :}
+   DROP-AFTER OPTION-CELL LE:U32!
+   fd IPPROTO-TCP DROP-OPTION OPTION-CELL 4 >str OPTION-SET
+   0= if SOCKOPT-OK exit then
+   fd FFI:ERRNO s" setsockopt" SOCKET-FAILED ;
+
+
+\ int sockopt(void *data, curl_socket_t fd, curlsocktype purpose) on each
+\ socket libcurl makes; CURL_SOCKOPT_ERROR, a throw's answer too, fails it.
+CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
+
+\ A TCP connection closes once sent data waits DEAD-SECONDS for its ACK, or on
+\ Linux unsent data as long behind a zero window; a UDP or Unix socket has none.
+: SOCKET-LIMIT ( n n n -- n ) drop nip {: fd:n :}
+   ADDRESS-BYTES ADDRESS-LEN LE:U32!
+   fd ADDRESS-BUF ADDRESS-LEN NAME-GET 0<> if
+      fd FFI:ERRNO s" getsockname" SOCKET-FAILED exit
+   then
+   FAMILY IP? 0= if SOCKOPT-OK exit then
+   4 TYPE-LEN LE:U32!
+   fd SOCKET-LEVEL TYPE-OPTION TYPE-CELL TYPE-LEN OPTION-GET 0<> if
+      fd FFI:ERRNO s" getsockopt" SOCKET-FAILED exit
+   then
+   TYPE-CELL LE:U32@ SOCK-STREAM <> if SOCKOPT-OK exit then
+   fd LIMIT-SET ;
+' SOCKET-LIMIT SOCKET-SETUP-BODY !
+
+
+\ A NAT may drop a flow idle for minutes and tell neither end; a probe after
+\ DEAD-SECONDS idle keeps the flow alive.
+: KEEPALIVE ( n -- n ) {: easy:n :}
+   easy OPT-KEEPALIVE 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-KEEP-IDLE DEAD-SECONDS SETOPT-NUM
+   dup CURLE-OK <> if exit then drop
+   easy OPT-KEEP-INTERVAL DEAD-SECONDS SETOPT-NUM ;
+
+\ libcurl calls SOCKET-SETUP on whichever task drives the handle.
+: LIMIT-SINK ( n -- n ) {: easy:n :}
+   SOCKET-SETUP TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
+   easy OPT-SOCKOPT entry SETOPT-NUM ;
+
+
+\ libcurl must not reach for signals inside a tasked engine. A stall ends only
+\ its HTTP/2 stream; SOCKET-LIMIT takes a dead connection out of the pool.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy KEEPALIVE dup CURLE-OK <> if exit then drop
+   easy LIMIT-SINK dup CURLE-OK <> if exit then drop
    easy HEADER-SINK dup CURLE-OK <> if exit then drop
    easy SCHEMES ;
 
@@ -793,9 +888,6 @@ public
 
 
 private
-
-2 constant AF-INET
-: AF-INET6 ( -- n ) HB-TARGET-LINUX? if 10 else 30 then ;
 
 
 \ struct curl_sockaddr { int family, socktype, protocol; unsigned addrlen;
@@ -2010,11 +2102,6 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : GLOBAL-FAILED ( n -- )
    s" curl_global_init failed: " LOOP-LINE
    >CODE ERROR$ LOG:TEXT+ LOOP-FAILED ;
-
-
-\ `: ` and the host's text for errno e; nothing for 0, no host reason.
-: CAUSE+ ( n -- ) {: e:n :}
-   e 0 <> if s" : " LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+ then ;
 
 
 : PIPE-FAILED ( n n -- ) {: code:n e:n :}
