@@ -1,5 +1,5 @@
-\ Initialized storage keeps its scope and nominal element type through the real
-\ checker load path.
+\ Initialized storage keeps its scope and nominal element type, and stays out of
+\ globals and defers, through the real checker load path.
 
 require src/lib/test/assert.f
 require src/lib/test/subject.f
@@ -31,7 +31,10 @@ public
    s" CAST: C2-INIT-CAST ( init<p,n> -- n )"
       70 s" error[E-CAST-SCOPE]: in `cast: C2-INIT-CAST`, a scoped cast is not two cells on each side" SUBJECT:REJECTED? TTRUE
    s" initialized storage cannot enter a global slot" T-LABEL
-   s" TYPED-VARIABLE C2-INIT-GLOBAL init<p,n>" 70 SUBJECT:EXITED? TTRUE ;
+   s" TYPED-VARIABLE C2-INIT-GLOBAL init<p,n>" 70 SUBJECT:EXITED? TTRUE
+   s" a callable taking initialized storage cannot enter a defer" T-LABEL
+   s" defer C2-INIT-HOOK ( init<p,n> -- ) : C2-INIT-INSTALL ( -- ) [: drop ;] is C2-INIT-HOOK ;"
+      70 s" error[E-SCOPED-STORAGE]: scoped storage: ordinary memory cannot retain a scope dependency" SUBJECT:REJECTED? TTRUE ;
 
 ;package
 
