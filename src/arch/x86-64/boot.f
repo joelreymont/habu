@@ -1,7 +1,7 @@
 \ Startup for the current linker's DATA runs and record image, LINK-START,. It
 \ emits `_start` up to its first run-time state and falls through into whatever
 \ the stream emits next. Whatever moves rsp before DATA-INIT, gives it back: the
-\ seam's ARGS, reads the process's initial stack.
+\ Linux seam's ARGS, reads the process's initial stack.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/boot-cells.f
@@ -71,7 +71,7 @@ using X64CODE
    STACK-ABI:BOOT-BYTES DSTACK-REG STACK-BAD @ >LABEL MAP-STACK, ;
 
 : SETTLE, ( label label label bool -- ) {: crash:label rest:label stub:label engine:bool :}
-   SIGNAL-STACK,                 \ once DATA-INIT, has read argc and argv off rsp
+   SIGNAL-STACK,                 \ once Linux's ARGS, has read rsp
    engine if OCC-INIT, then
    stub PUBLISH-STUB,
    FRAME-STACKS,

@@ -1,6 +1,10 @@
 \ env-base.f - startup argv/envp access. ARGC-CELL, ARGV-CELL and ENVP-CELL sit
 \ at fixed offsets below DATA-START; every process, image or task reads them
 \ through its own DATA base.
+\ After start-up, on every target, ARGC-CELL holds the argument count;
+\ ARGV-CELL the address of that many addresses of NUL-terminated UTF-8
+\ strings, then a null; ENVP-CELL the same of NAME=value strings. The strings
+\ and both vectors live as long as the process.
 
 package ENV-BASE
 private

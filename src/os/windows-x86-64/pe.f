@@ -73,9 +73,12 @@ public
       4 of s" AddVectoredExceptionHandler" endof
       5 of s" Sleep" endof
       6 of s" VirtualFree" endof
+      7 of s" GetCommandLineW" endof
+      8 of s" GetEnvironmentStringsW" endof
+      9 of s" WideCharToMultiByte" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-7 constant IMPORTS
+10 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
