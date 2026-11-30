@@ -1308,10 +1308,10 @@ package SPARQL
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
 
-\ rdf:type and urn:label of node by k.node_rows' ok and labelled, of fact by
-\ k.fact_rows' ok, subjects unique; node and fact are disjoint parts of id.
+\ rdf:type of node, fact and other and urn:label of node and fact, each by
+\ its rows F, subjects unique; node, fact and other are disjoint parts of id.
 : ROW-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"from\": \"k.other\", \"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"other\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
 
 \ The statement of the query on ROW-JOIN-STORE with each `from` replaced
 \ by `to`.
@@ -1321,8 +1321,8 @@ package SPARQL
    ROW-JOIN-STORE from to store PAIR-REPLACE
    q store VEC:BYTES al PAIR-SQL ;
 
-\ Two rows unions on one subject read one union of a branch per F, its ok
-\ testing both; not where a subject slot is loose or one reads two of an F.
+\ Two rows unions on one subject fold into one branch per F, its ok testing
+\ both, none for a record only one holds; not for a loose subject or F twice.
 : TEST-ROW-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?k . ?s <urn:label> ?l }"
@@ -1337,6 +1337,8 @@ package SPARQL
    STR:COUNT-SUB 1 T=
    got s" u.flabel AS v2, (u.ok AND " STR:COUNT-SUB 1 T=
    got s" ) AS t1 WHERE t1.ok)" STR:COUNT-SUB 1 T=
+   s" a rows source no other union holds has no branch in the fold" T-LABEL
+   got s" k.other_rows AS u" STR:COUNT-SUB 0 T=
    s" a subject slot that is not unique keeps two unions" T-LABEL
    q s\" \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
    s\" \"node\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""

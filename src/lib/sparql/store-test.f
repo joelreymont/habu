@@ -207,6 +207,16 @@ package SPARQL
    s" 1:217: expected the `unscoped` of the other sources of its `from`, found `{`; give every source of this `from` the same `unscoped`, or none"
    arena ST-SOURCE-REJECTS ;
 
+: TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
+   s" a source's rows is an object" T-LABEL
+   s\" {\"from\": \"f\", \"rows\": 1}"
+   s\" 1:90: expected an object {\"from\": F, \"where\": c}, found `1`; write `rows` as a JSON object"
+   arena ST-SOURCE-REJECTS
+   s" a rows member is a string that is not empty" T-LABEL
+   s\" {\"from\": \"f\", \"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
+   s\" 1:99: expected an object {\"from\": F, \"where\": c} of two strings that are not empty, found `\"\"`; give `rows` a FROM item in `from` and its boolean column in `where`"
+   arena ST-SOURCE-REJECTS ;
+
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a graph is null or a uri term" T-LABEL
    s\" {\"from\": \"f\", \"graph\": 1}"
@@ -307,6 +317,7 @@ package SPARQL
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
+   [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH ;
 
