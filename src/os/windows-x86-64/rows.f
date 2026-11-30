@@ -16,4 +16,19 @@ require src/os/windows-x86-64/sys.f
 require src/habu/kernel-x64.f
 
 package X64KERNEL
+using X64ASM
+using X64RT
+
+public
+
+\ The Windows seam answers only the rows a minimal program reaches; a reached
+\ call to any other row is the link's E-LINK-FOREIGN-WORD.
+: SYSCALLS, ( -- )
+   s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM ;
+: FFI, ( -- ) ;
+: TASK, ( -- ) ;
+: PROFILER, ( -- ) ;
+
+;using
+;using
 ;package

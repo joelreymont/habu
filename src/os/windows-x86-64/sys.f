@@ -25,6 +25,12 @@ require src/arch/x86-64/icode.f
 using X64ASM
 using X64CODE
 
+$1000 constant MEM-COMMIT
+$2000 constant MEM-RESERVE
+$8000 constant MEM-RELEASE
+1 constant PAGE-NOACCESS
+4 constant PAGE-READWRITE
+
 \ ---- the call ----------------------------------------------------------------
 \ Calls KERNEL32 import `name` with the n arguments the caller pushed, last
 \ first, so argument 1 is at [rsp]; rax answers and the arguments are dropped.
@@ -118,6 +124,46 @@ using X64CODE
    RCX ASM-SINK ENC-PUSH
    s" Sleep" 1 WIN-CALL,
    wait JMP, ;
+
+\ rax 0 answers -n with carry set; any other rax answers itself, carry clear.
+: NULL-FAILS, ( n -- ) {: errno:n :}
+   R11 errno negate >IMM32 ASM-SINK ENC-MOV-RI32
+   RAX RAX ASM-SINK ENC-TEST-RR
+   C-E RAX R11 ASM-SINK ENC-CMOVCC
+   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR ;
+
+: PUSH-IMM, ( n -- )  RCX swap IMM32,  RCX ASM-SINK ENC-PUSH ;
+
+\ VirtualAlloc of the four arguments pushed; NULL answers -ENOMEM.
+: ALLOC, ( -- )  s" VirtualAlloc" 4 WIN-CALL,  12 NULL-FAILS, ;
+
+\ rsi bytes in; rax their fresh read-write address, carry on failure.
+: MAP-ANON, ( -- )
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT MEM-RESERVE or PUSH-IMM,
+   RSI ASM-SINK ENC-PUSH  0 PUSH-IMM,  ALLOC, ;
+
+\ n bytes no access may touch; rax their address, carry on failure.
+: MAP-RESERVE, ( n -- ) {: len:n :}
+   PAGE-NOACCESS PUSH-IMM,  MEM-RESERVE PUSH-IMM,
+   len PUSH-IMM,  0 PUSH-IMM,  ALLOC, ;
+
+\ rdi in; the n bytes there become read-write; rax rdi, carry on failure.
+: MAP-COMMIT, ( n -- ) {: len:n :}
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,
+   len PUSH-IMM,  RDI ASM-SINK ENC-PUSH  ALLOC, ;
+
+\ Frees the whole block mapped at rdi, whatever rsi; rax 0, carry on failure.
+: UNMAP, ( -- )
+   MEM-RELEASE PUSH-IMM,  0 PUSH-IMM,  RDI ASM-SINK ENC-PUSH
+   s" VirtualFree" 3 WIN-CALL,
+   1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   R11 -22 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EINVAL
+   RAX ZERO-REG,
+   RCX RCX ASM-SINK ENC-TEST-RR
+   C-E RAX R11 ASM-SINK ENC-CMOVCC
+   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR ;
 
 ;using
 ;using

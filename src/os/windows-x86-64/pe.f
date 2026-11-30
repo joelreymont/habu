@@ -69,9 +69,10 @@ public
       3 of s" ExitProcess" endof
       4 of s" AddVectoredExceptionHandler" endof
       5 of s" Sleep" endof
+      6 of s" VirtualFree" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-6 constant IMPORTS
+7 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
