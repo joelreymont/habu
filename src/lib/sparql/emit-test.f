@@ -137,6 +137,17 @@ package SPARQL
    k 0 ?do q word i HEAVY-LEVEL loop
    q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
 
+\ k EXISTS, each inside the one before, each filtering its new variable.
+: HEAVY-FILTERED-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" FILTER EXISTS" i HEAVY-LEVEL
+      s"  FILTER(?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  != 1 && ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s"  != 2)" q VEC:APPEND
+   loop
+   q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
 : HEAVY-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    k 0 ?do
       i 0<> if s" ." q VEC:APPEND then
@@ -656,6 +667,7 @@ package SPARQL
    s" alt" store q sql [: HEAVY-ALT ;] HEAVY-FAMILY
    s" mixed" store q sql [: names ends HEAVY-MIXED ;] HEAVY-FAMILY
    s" exists" store q sql [: s" FILTER EXISTS" HEAVY-NEST ;] HEAVY-FAMILY
+   s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
    s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
    s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
