@@ -1,6 +1,6 @@
 \ heap.f - the heap: libc's calloc, realloc and free as an allocator, so a
-\ container made with ALLOCATOR runs on the system allocator. The Wasm target
-\ has no libc: there src/lib/heap/wasm.f gives the record its functions.
+\ container made with ALLOCATOR runs on the system allocator. Wasm and Windows
+\ have no libc: there src/lib/heap/tlsf.f gives the record its functions.
 \ STORAGE CLASS. PROCESS-WIDE: two records, ALLOCATOR's and WIPING's over it,
 \ filled at load and only read after, so tasks share them; CALLER-OWNED: the
 \ caller frees each block it takes.
@@ -8,13 +8,13 @@
 require src/lib/error.f
 require src/lib/span.f
 require src/lib/allocator.f
-HB-TARGET-WASM? [if] require src/lib/heap/wasm.f [then]
-HB-TARGET-WASM? 0= [if] require src/lib/ffi-abi.f [then]
+HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if] require src/lib/heap/tlsf.f [then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/ffi-abi.f [then]
 
 package HEAP
 private
 
-HB-TARGET-WASM? 0= [if]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 PROCESS-SYMBOLS
 FUNCTION: CALLOC-CALL calloc ( n n -- ^u8 ) ;FUNCTION
 FUNCTION: REALLOC-CALL realloc ( ^u8 n -- ^u8 ) ;FUNCTION

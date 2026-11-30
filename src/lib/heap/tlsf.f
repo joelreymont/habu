@@ -1,4 +1,4 @@
-\ heap/wasm.f - the heap on the Wasm target, which has no libc: a two-level
+\ heap/tlsf.f - the heap on Wasm and Windows, which have no libc: a two-level
 \ segregated-fit heap (TLSF) over regions from MEM-ALLOC-BYTES.
 \
 \ A block is a 16-byte header, the block before it in its region and its
@@ -12,9 +12,9 @@
 \ use when that is at least MIN-BLOCK. A region is REGION-BYTES, or as many
 \ 64 KiB pages as a larger request takes.
 \ STORAGE CLASS. PROCESS-WIDE: the lists are mutable and unlocked; a Wasm
-\ module runs one task. CALLER-OWNED: the caller frees each block it takes.
+\ module or a Windows program runs one task. CALLER-OWNED: the caller frees each block it takes.
 
-HB-TARGET-WASM? ?TARGET
+HB-TARGET-WASM? HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/error.f
 require src/lib/span.f
 require src/lib/memory.f
@@ -41,12 +41,16 @@ HEAD GRAIN + constant MIN-BLOCK     \ the least block a split leaves
 \ 1 MiB: test/wasm/heap-test.f's churn grew Wasm memory least with it,
 \ 99.6 MB against 107.0 MB at 64 KiB and 109.1 MB at 8 MiB; its REGION copies it
 $100000 constant REGION-BYTES
-$100000000 constant MOST            \ a larger request is rejected: Wasm memory32
+\ A larger request than MOST is rejected: past Wasm's memory32, or the x64
+\ user address space.
+HB-TARGET-WASM? [if] 32 constant MOST-BITS [then]
+HB-TARGET-WINDOWS? [if] 47 constant MOST-BITS [then]
+1 MOST-BITS lshift constant MOST
 
 4 constant SL-BITS                  \ 16 classes per power of two
 1 SL-BITS lshift constant SL-COUNT
 SL-COUNT GRAIN * constant SMALL     \ below it, classes are GRAIN apart
-26 constant FL-COUNT                \ classes up to MOST rounded up
+MOST-BITS 6 - constant FL-COUNT     \ classes up to MOST rounded up
 
 FL-COUNT SL-COUNT * TYPED-BUFFER HEADS ^block
 FL-COUNT TYPED-BUFFER SL-MAPS n     \ per first level, the lists not empty
