@@ -1937,12 +1937,11 @@ defer EXISTS-SQL ( ^plan n -- )
    list k INDEXED? if list exit then
    plan list k +WORK-INDEX ;
 
-\ A shape and term as KINDS-COMPATIBLE? tells them apart; place is its index
-\ in the held of the last site CLASSIFY found it at.
+\ A kind as KINDS-COMPATIBLE? tells kinds apart: a shape, GENERIC, or a
+\ KNOWN term.
 STRUCTURE class DERIVE addr
    FIELD shape n
    FIELD term str
-   FIELD place n
 ;STRUCTURE
 
 \ A class a site's choices take and its number of live choices there.
@@ -1959,7 +1958,7 @@ STRUCTURE domain DERIVE addr
 ;STRUCTURE
 
 \ Where an item binds a variable always, its kind'th column: a tally per class
-\ its choices take, first use first, and each choice's index in held.
+\ its choices take, ascending by class, and each choice's index in held.
 STRUCTURE site DERIVE addr
    FIELD item ^item
    FIELD kind n
@@ -1973,6 +1972,8 @@ STRUCTURE site DERIVE addr
 STRUCTURE pruning DERIVE addr
    FIELD plan ^plan
    FIELD classes ^VEC:vector<class>
+   FIELD shaped ^VEC:vector<n>  \ each shape's class, then GENERIC's; -1 if none
+   FIELD terms ^n  \ MAP: a KNOWN term's class; NULL-PTR before the first
    FIELD sites ^VEC:vector<site>
    FIELD domains ^VEC:vector<domain>
    FIELD queue ^VEC:vector<n>
@@ -1994,22 +1995,46 @@ STRUCTURE pruning DERIVE addr
    al [type] pruning ALLOC:NEW {: w:^ :}
    plan w PRUNING-PLAN !
    al 0 [type] class VEC:NEW w PRUNING-CLASSES !
+   plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 1+ {: len:n :}
+   al len [type] n VEC:NEW {: shaped:^ :}
+   len 0 ?do -1 shaped i VEC:AT ! loop
+   shaped w PRUNING-SHAPED !
+   NULL-PTR w PRUNING-TERMS !
    al 0 [type] site VEC:NEW w PRUNING-SITES !
    al 0 [type] domain VEC:NEW w PRUNING-DOMAINS ! w ;
 
-: OF-CLASS? ( n str ^class -- bool )
-   {: y:n t:str c:^ :}
-   c CLASS-SHAPE @ y <> if false exit then
-   c CLASS-TERM @ t STR:= ;
+: NEW-CLASS ( ^pruning n str -- n )
+   {: w:^ y:n t:str :}
+   w PRUNING-CLASSES @ {: cs:^ :}
+   cs VEC:COUNT {: k:n :}
+   cs VEC:PUSH {: c:^ :}
+   y c CLASS-SHAPE ! t c CLASS-TERM ! k ;
+
+\ The work arena holds the map; the term's bytes outlive it.
+: ADD-TERM ( ^pruning str -- n )
+   {: w:^ t:str :}
+   w PRUNING-TERMS w PRUNING-PLAN @ WORK-ARENA MAP:ROOM
+   w KNOWN t NEW-CLASS {: k:n :}
+   k w PRUNING-TERMS @ t MAP:SET k ;
+
+: KNOWN-CLASS ( ^pruning str -- n )
+   {: w:^ t:str :}
+   w PRUNING-TERMS @ {: m:^ :}
+   m NULL-PTR = if w t ADD-TERM exit then
+   m t MAP:GET MATCH option
+     none OF w t ADD-TERM ENDOF
+     some OF ENDOF
+   ;MATCH ;
 
 \ The class of the shape and term, new on its first use.
 : CLASS-OF ( ^pruning n str -- n )
    {: w:^ y:n t:str :}
-   w PRUNING-CLASSES @ {: cs:^ :}
-   cs VEC:COUNT {: k:n :}
-   k 0 ?do y t cs i VEC:AT OF-CLASS? if i unloop exit then loop
-   cs VEC:PUSH {: c:^ :}
-   y c CLASS-SHAPE ! t c CLASS-TERM ! k ;
+   y KNOWN = if w t KNOWN-CLASS exit then
+   w PRUNING-SHAPED @ {: shaped:^ :}
+   y GENERIC = if shaped VEC:COUNT 1- else y then {: at:n :}
+   shaped at VEC:AT {: e:^ :}
+   e @ 0< if w y t NEW-CLASS e ! then
+   e @ ;
 
 \ The index of the variable's domain, new on its first use.
 : DOMAIN-OF ( ^pruning n -- n )
@@ -2048,26 +2073,37 @@ STRUCTURE pruning DERIVE addr
    {: w:^ s:^ :}
    w s SITE-DOMAIN @ DOMAIN@ DOMAIN-SITES @ LEN 1 > ;
 
-: HOLDS-AT? ( ^VEC:vector<tally> n n -- bool )
-   {: held:^ p:n c:n :}
-   p held VEC:COUNT < 0= if false exit then
-   held p VEC:AT TALLY-CLASS @ c = ;
+\ The index of class k in the site's held, else -1.
+: HELD-AT ( ^site n -- n )
+   {: s:^ k:n :}
+   s SITE-HELD @ {: held:^ :}
+   held VEC:COUNT {: len:n :}
+   0 len [: held swap VEC:AT TALLY-CLASS @ k < ;] SORT:PARTITION-POINT
+   {: at:n :}
+   at len < if held at VEC:AT TALLY-CLASS @ k = if at exit then then
+   -1 ;
 
 : CLASSIFY ( ^pruning ^site -- )
    {: w:^ s:^ :}
    w PRUNING-PLAN @ {: plan :}
    s SITE-ITEM @ {: it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
-   plan WORK-AL 0 [type] tally VEC:NEW {: held:^ :}
-   held s SITE-HELD !
    cs VEC:COUNT 0 ?do
       w plan it cs i VEC:AT s SITE-KIND @ KIND@ CLASS-OF {: c:n :}
-      w c CLASS@ {: k:^ :}
-      held k CLASS-PLACE @ c HOLDS-AT? 0= if
-         held VEC:COUNT k CLASS-PLACE !  c held VEC:PUSH TALLY-CLASS !
-      then
-      plan s SITE-INDEX @ k CLASS-PLACE @ +WORK-INDEX s SITE-INDEX !
-   loop ;
+      plan s SITE-INDEX @ c +WORK-INDEX s SITE-INDEX !
+   loop
+   s SITE-INDEX @ {: index:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: sorted:^ :}
+   index VEC:COUNT 0 ?do index i VEC:AT @ sorted VEC:PUSH ! loop
+   sorted 0 VEC:AT sorted VEC:COUNT [: < ;] SORT:SORT!
+   plan WORK-AL 0 [type] tally VEC:NEW {: held:^ :}
+   held s SITE-HELD !
+   sorted VEC:COUNT 0 ?do
+      sorted i VEC:AT @ {: c:n :}
+      i 0= if true else sorted i 1- VEC:AT @ c <> then
+      if c held VEC:PUSH TALLY-CLASS ! then
+   loop
+   index VEC:COUNT 0 ?do index i VEC:AT {: e:^ :} s e @ HELD-AT e ! loop ;
 
 : COUNT-LIVE ( ^pruning ^site -- )
    {: w:^ s:^ :}
@@ -2097,14 +2133,6 @@ STRUCTURE pruning DERIVE addr
    w x CLASS@ {: c:^ :} w y CLASS@ {: o:^ :}
    w PRUNING-PLAN @ c CLASS-SHAPE @ c CLASS-TERM @
       o CLASS-SHAPE @ o CLASS-TERM @ KINDS-COMPATIBLE? ;
-
-\ The index of class k in the site's held, else -1.
-: HELD-AT ( ^site n -- n )
-   {: s:^ k:n :}
-   s SITE-HELD @ {: held:^ :}
-   held VEC:COUNT 0 ?do
-      held i VEC:AT TALLY-CLASS @ k = if i unloop exit then
-   loop -1 ;
 
 \ Whether class k is compatible with a live class of the site.
 : SITE-SUPPORTS? ( ^pruning ^site n -- bool )

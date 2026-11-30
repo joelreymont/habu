@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-11-30T17:03:45.340391+01:00"
 ---
 
-Problem: src/lib/sparql/emit.f CLASS-OF scans every class for each choice, HELD-AT a site's held classes on each lookup and SITE-SUPPORTS? every held class for each class and site; at 400 description sources PRUNE took 24% of a compile whose patterns do not fold. Acceptance: pruning grows near linearly in choices and classes, with no scan per lookup; every statement unchanged. Depends: none. Claim: unassigned.
+Problem: src/lib/sparql/emit.f SWEEP looks each live class of a site up at every other site of its domain (SUPPORTED?, SITE-SUPPORTS?: a binary search by HELD-AT, then a scan of the site's held when the class is not live there); at 400 description sources, 5 patterns that do not fold, PRUNE is 11.4% of the compile and HELD-AT 5.9%. Acceptance: a sweep costs time linear in its domain's held classes, apart from the classes some site lacks; every statement unchanged. Depends: none. Claim: unassigned.

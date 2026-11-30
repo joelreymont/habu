@@ -1175,7 +1175,8 @@ package SPARQL
    loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
 
 \ A variable a VALUES or a BIND fixes reads only the sources whose slot
-\ holds one of its terms, none making the group empty, as a constant.
+\ holds one of its terms, none making the group empty, as a constant; a
+\ variable's site keeps only the classes each other site of it can meet.
 : TEST-FIXED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    FIXED-STORE {: store:str :}
@@ -1217,7 +1218,12 @@ package SPARQL
    h s" k.type AS" STR:COUNT-SUB 1 T=  h s" k.fact AS" STR:COUNT-SUB 1 T=
    s" a lowered VALUES spends no read" T-LABEL
    al FIXED-WIDE store al PAIR-SQL {: w:str :}
-   w s" k.b AS" STR:COUNT-SUB 1 T= ;
+   w s" k.b AS" STR:COUNT-SUB 1 T=
+   s" a site of several classes keeps only the supported ones" T-LABEL
+   \ ?x twice kills ?p's urn:label and urn:b choices before pruning.
+   s" SELECT * WHERE { ?x ?p ?x . ?p a ?c }" store al PAIR-SQL {: m:str :}
+   m s" k.direct" STR:COUNT-SUB 0 T=  m s" k.fact AS" STR:COUNT-SUB 2 T=
+   m s" k.type AS" STR:COUNT-SUB 1 T= ;
 
 \ The query compiles on the store into sql, no table under an alias empty.
 : WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
