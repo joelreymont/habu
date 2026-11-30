@@ -77,6 +77,13 @@ private
    s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40))'::text))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED ;
 
+\ The store's description whose default graph's sources give `rows`: each
+\ F its `from` and a row whose `ok` is false, of subject 2 or, in node, 6.
+: ROWS-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED ;
+
 \ The store's description whose mark source reads, unscoped, also a row
 \ `from` lacks: subject 1, object 9.
 : UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
@@ -472,6 +479,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ statement names t n times.
 : UNSCOPED-MARK ( str str n str -- ) [: UNSCOPED-MARK-IN ;] ARENA:WITH ;
 
+: ROWS-ALIKE-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
+   pdoc $ w a UNQUOTE $ a false SAME? TTRUE
+   q a ROWS-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" ) AS ok FROM (SELECT *, true AS ok FROM " STR:CONTAINS? TTRUE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ The query answers the expected document on the store and on ROWS-STORE,
+\ whose statement reads a union from its sources' `rows`.
+: ROWS-ALIKE ( str str -- ) [: ROWS-ALIKE-IN ;] ARENA:WITH ;
+
 \ A part before its parent, a list of datatypes one with an escape, a
 \ shape of any term.
 : SPELLED-SHAPES ( -- str )
@@ -854,6 +873,23 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" sparql_test.fact AS u" s" VALUES (99"
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
    UNSCOPED ;
+
+\ A union of sources that give `rows` answers as their `from` does, its
+\ false rows never seen: a variable predicate, a union met in an
+\ OPTIONAL, an EXISTS and a MINUS.
+: ROWS-READS ( -- )
+   s" SELECT ?p ?o WHERE { t:2 ?p ?o }"
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Mill'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   ROWS-ALIKE
+   s" SELECT ?s ?p ?o WHERE { ?s rdfs:label 'Mill' OPTIONAL { ?s ?p ?o . ?o rdfs:label ?m } }"
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}}]}}"
+   ROWS-ALIKE
+   s" SELECT ?s WHERE { ?s a ?k FILTER EXISTS { ?s ?p t:1 } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:40'}}]}}"
+   ROWS-ALIKE
+   s" SELECT ?s WHERE { ?s a t:10 MINUS { ?s ?p t:1 } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   ROWS-ALIKE ;
 
 \ Two triples of one constant subject, each its own FROM item of the mark
 \ source, share one EXISTS.
@@ -2804,7 +2840,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS STRING-KEYS
-   FIXED-KEYS UNSCOPED-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   FIXED-KEYS UNSCOPED-READS ROWS-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS DISTINCT-CONSTANTS WIDE FORMS

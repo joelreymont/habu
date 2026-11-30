@@ -37,7 +37,13 @@
 \ its root, and a constant is held by one of them. A pattern of one such
 \ group whose subject slot is a unique column reads the row an
 \ earlier pattern of its subject reads from that source's FROM item by
-\ that column. A nested group, and a GRAPH of a named graph's IRI, with no
+\ that column. A rows union, one every source of which gives `rows` and
+\ whose branches no step after its fold reads, has each branch read the
+\ source's `rows` F alone, with no WHERE: its conditions, the `rows` column
+\ first, are its column ok, which the group tests beside the meets on the
+\ union's columns. PostgreSQL pulls into a union's append only a branch of
+\ one table with no WHERE, so it can probe or hash such a union; it has no
+\ arms. A nested group, and a GRAPH of a named graph's IRI, with no
 \ OPTIONAL, MINUS, BIND or FILTER directly in it adds its items to its
 \ parent's, join being associative. So does a nested group that is the
 \ only pattern of the group being folded (not an OPTIONAL's) or of such a
@@ -61,7 +67,7 @@
 \ own FROM in parentheses, its WHERE in the ON; any other is a derived
 \ table. An OPTIONAL whose group's solutions are a union's, each branch
 \ binding always a variable the bindings so far bind always, joins
-\ branch by branch: the FROM becomes a UNION ALL, under a materialized
+\ branch by branch, never as a rows union: the FROM becomes a UNION ALL, under a materialized
 \ CTE of the bindings so far, each row numbered, of a materialized CTE of
 \ each branch joined to it, the FILTERs in each join, and of its rows
 \ whose number that CTE does not carry, so each branch is read once.
@@ -89,7 +95,7 @@
 \ else have a given end, else of all, as PostgreSQL plans together only
 \ join_collapse_limit FROM items, in written order. A triple read from
 \ several description sources is a union of one branch per source. Where
-\ the bindings so far bind always every variable it shares with them (an
+\ it is no rows union, the bindings so far bind always every variable it shares with them (an
 \ arm shows the CTE's value, where a maybe binding needs the first bound
 \ of the two), a branch binds one of those natively, of its root or
 \ through its shape's `in` for a term (else every arm hashes), no EXISTS
@@ -3453,14 +3459,23 @@ STRUCTURE fixes DERIVE addr
    plan rs alias group RELATION-FROM @ where +TRIPLE-FROM
    plan triple recs alias occs where 0 SLOTS-SQL occs ;
 
+\ Writes the source's `rows` F as u, and its c first in where.
+: +ROWS-FROM ( ^plan ^source ^rel ^clause -- )
+   {: plan src:^ from:^ where:^ :}
+   from src SOURCE-ROWS @ s" u" +FROM
+   plan NEW-SQL {: v:^ :}
+   v s" u." +SQL v src SOURCE-WHERE @ +SQL plan where v +CONDITION ;
+
 \ One branch of a union: the triple over the records, of one description
-\ source, as r, a relation of its own.
-: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation -- )
-   {: plan triple:n recs:^ r:^ :}
+\ source, as r, a relation of its own; for a rows union it reads the
+\ source's `rows`.
+: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool -- )
+   {: plan triple:n recs:^ r:^ rows:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM
+   rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
+   else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
    plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
    from where plan occs where JOINS r INIT-RELATION
@@ -3584,14 +3599,17 @@ STRUCTURE fixes DERIVE addr
    {: r:^ vars:^ :}
    vars LEN 0 ?do r vars i VEC:AT @ FORGET loop ;
 
+\ Appends ` FROM ` with r's FROM as it is now, since it may grow.
+: +FROM-OF ( ^rel ^relation -- )
+   {: out:^ r:^ :}
+   r RELATION-FROM @ {: from:^ :}
+   from EMPTY? 0= if out s"  FROM " +TEXT out from +VIEW then ;
+
 \ Appends ` FROM ` and ` WHERE ` with r's FROM and WHERE as they are
 \ now, since either may grow.
 : +FROM-WHERE ( ^plan ^rel ^relation -- )
    {: plan out:^ r:^ :}
-   r RELATION-FROM @ {: from:^ :}
-   r RELATION-WHERE @ {: where:^ :}
-   from EMPTY? 0= if out s"  FROM " +TEXT out from +VIEW then
-   plan out where +WHERE ;
+   out r +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
 
 \ Appends the binding's value in form shape: native as it is, else a term.
 : +VALUE ( ^plan ^rel ^binding n -- )
@@ -3724,9 +3742,11 @@ STRUCTURE fixes DERIVE addr
    repeat drop ;
 
 \ Appends `SELECT <cols> FROM ... WHERE ...` of branch r as cols presents
-\ it, x if not empty as a last column rn; answers the NULL chain.
-: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str ^rel -- ^rel )
-   {: plan out:^ r:^ cols:^ x:str ch:^ :}
+\ it, x if not empty as a last column rn, and where ok holds its WHERE as
+\ a last column ok instead; answers the NULL chain.
+: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool ^rel
+      -- ^rel )
+   {: plan out:^ r:^ cols:^ x:str ok:bool ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan r cols PRESENTED {: u:^ :}
@@ -3736,7 +3756,11 @@ STRUCTURE fixes DERIVE addr
       cols VEC:COUNT 0<> if out s" ," +SQL then
       out s"  " +SQL out x +SQL out s"  AS rn" +SQL
    then
-   plan out u +FROM-WHERE
+   ok if
+      cols VEC:COUNT 0<> x STR:LEN 0<> or if out s" ," +SQL then
+      out s"  (" +SQL plan out u RELATION-WHERE @ +CLAUSE
+      out s" ) AS ok" +SQL out u +FROM-OF
+   else plan out u +FROM-WHERE then
    work mark ARENA:CUT nc ;
 
 \ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns,
@@ -3756,29 +3780,32 @@ STRUCTURE fixes DERIVE addr
    plan out u +FROM-WHERE
    work mark ARENA:CUT nc ;
 
-\ Appends the branches as the union of columns cols presents them.
-: +UNION-ALL ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
+\ Appends the branches as the union of columns cols presents them, each
+\ WHERE a column ok where ok holds.
+: +UNION-ALL ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding> bool
       -- )
-   {: plan out:^ branches:^ cols:^ :}
+   {: plan out:^ branches:^ cols:^ ok:bool :}
    NULL-PTR branches VEC:COUNT 0 ?do
       {: ch:^ :}
       i 0<> if out s"  UNION ALL " +TEXT then
-      plan out branches i VEC:AT cols s" " ch +BRANCH
+      plan out branches i VEC:AT cols s" " ok ch +BRANCH
    loop drop ;
 
-\ Appends the branches as one UNION ALL derived table of columns cols.
+\ Appends the branches as one UNION ALL derived table of columns cols, as
+\ +UNION-ALL writes them.
 : +UNION-TEXT ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding>
-      -- )
-   {: plan out:^ branches:^ cols:^ :}
-   out s" (" +TEXT plan out branches cols +UNION-ALL out s" )" +TEXT ;
+      bool -- )
+   {: plan out:^ branches:^ cols:^ ok:bool :}
+   out s" (" +TEXT plan out branches cols ok +UNION-ALL out s" )" +TEXT ;
 
-\ The branches as one UNION ALL derived table, and its columns.
-: UNION-TABLE ( ^plan ^VEC:vector<relation>
+\ The branches as one UNION ALL derived table, as +UNION-ALL writes them,
+\ and its columns.
+: UNION-TABLE ( ^plan ^VEC:vector<relation> bool
       -- ^rel ^VEC:vector<binding> )
-   {: plan branches:^ :}
+   {: plan branches:^ ok:bool :}
    plan branches COLUMNS {: cols:^ :}
    plan NEW-SQL {: out:^ :}
-   plan out branches cols +UNION-TEXT out cols ;
+   plan out branches cols ok +UNION-TEXT out cols ;
 
 \ Writes the union's table t of the branches unless it is NULL-PTR or
 \ written: +UNION-ALL reads only each column's variable and shape.
@@ -3786,7 +3813,7 @@ STRUCTURE fixes DERIVE addr
    {: plan t:^ branches:^ :}
    t NULL-PTR = if exit then
    t EMPTY? 0= if exit then
-   plan t branches plan branches COLUMNS +UNION-TEXT ;
+   plan t branches plan branches COLUMNS false +UNION-TEXT ;
 
 \ Writes the union tables r reads whole, its branches' before its own,
 \ which reads them.
@@ -3913,9 +3940,10 @@ STRUCTURE fixes DERIVE addr
       cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
    loop plan r cols on ADOPT-ALL ;
 
-\ Joins the derived table into r and drops the variables it SETTLED. Each
-\ column meets through the plan's column binding: the item's stay for LATE.
-: JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- )
+\ Joins the derived table into r under a new alias, which it answers, and
+\ drops the variables it SETTLED. Each column meets through the plan's
+\ column binding: the item's stay for LATE.
+: JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan scope cols SETTLED {: done:^ :}
@@ -3924,7 +3952,7 @@ STRUCTURE fixes DERIVE addr
    cols VEC:COUNT 0 ?do
       plan b alias cols i VEC:AT SET-COLUMN
       plan scope b r RELATION-WHERE @ false MEET
-   loop r done FORGET-ALL ;
+   loop r done FORGET-ALL alias ;
 
 \ The derived table's rows whose columns meet the substitution.
 : SUBSTITUTED ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
@@ -4082,21 +4110,23 @@ STRUCTURE fixes DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ Branch b over the records of description source origin; what it reads
-\ in the work arena is cut back once b is built.
-: ORIGIN-BRANCH ( ^plan ^item n ^relation -- )
-   {: plan it:^ origin:n b:^ :}
+\ Branch b over the records of description source origin, of a rows union
+\ where rows holds; what it reads in the work arena is cut back once b is
+\ built.
+: ORIGIN-BRANCH ( ^plan ^item n ^relation bool -- )
+   {: plan it:^ origin:n b:^ rows:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it origin LIVE-OF {: recs:^ :}
-   plan it ITEM-NODE @ recs b SOURCE-BRANCH
+   plan it ITEM-NODE @ recs b rows SOURCE-BRANCH
    work mark ARENA:CUT ;
 
 \ Sets the item's branches, one per description source it reads, in the
-\ texts and their run's region unless ts is NULL-PTR. Each counts one read,
-\ the first the item's own, merged or not: it holds records.
-: BRANCHES ( ^plan ^item ^texts -- )
-   {: plan it:^ ts:^ :}
+\ texts and their run's region unless ts is NULL-PTR, those of a rows union
+\ where rows holds. Each counts one read, the first the item's own, merged
+\ or not: it holds records.
+: BRANCHES ( ^plan ^item bool ^texts -- )
+   {: plan it:^ rows:bool ts:^ :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
@@ -4106,24 +4136,29 @@ STRUCTURE fixes DERIVE addr
    plan tx [:
       origins LEN 0 ?do
          i 0<> if plan +READ then
-         plan it origins i VEC:AT @ branches VEC:PUSH ORIGIN-BRANCH
+         plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
       loop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
 
 \ Joins a pattern of several description sources into the group: a UNION
-\ ALL of a branch per source, joined empty where BRANCHES-READ?.
-: UNION-SQL ( ^plan ^item ^relation -- )
-   {: plan it:^ group:^ :}
+\ ALL of a branch per source, joined empty where BRANCHES-READ?; for a rows
+\ union the group tests its ok column.
+: UNION-SQL ( ^plan ^item bool ^relation -- )
+   {: plan it:^ rows:bool group:^ :}
    group RELATION-FROM @ s"  CROSS JOIN " +SEP
    it ITEM-BRANCHES @ {: bs:^ :}
    plan it BRANCHES-READ? 0= if
-      plan plan bs UNION-TABLE group JOIN-TABLE exit
+      plan plan bs rows UNION-TABLE group JOIN-TABLE {: alias:str :}
+      rows 0= if exit then
+      plan NEW-SQL {: ok:^ :}
+      ok alias +SQL ok s" .ok" +SQL plan group RELATION-WHERE @ ok +NAMED
+      exit
    then
    plan bs COLUMNS {: cols:^ :}
    plan NEW-SQL {: t:^ :}
    t group RELATION-UNION-TABLE !
-   plan t cols group JOIN-TABLE ;
+   plan t cols group JOIN-TABLE drop ;
 
 \ A layer of the scope's own bindings over the substitution, with no
 \ condition: each slot meets it.
@@ -4703,7 +4738,7 @@ STRUCTURE fixes DERIVE addr
    {: plan items:^ branches:^ :}
    branches VEC:COUNT 0= if
       plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
-   then plan items plan branches UNION-TABLE false CHILD-ITEM
+   then plan items plan branches false UNION-TABLE false CHILD-ITEM
    branches items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
 
 \ A chain of UNIONs: one UNION ALL derived table of its groups.
@@ -5332,7 +5367,7 @@ STRUCTURE fixes DERIVE addr
    then
    r RELATION-FROM @ {: from:^ :}
    from s"  CROSS JOIN " +SEP
-   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE ;
+   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group in parentheses, its WHERE in on, else a derived table.
@@ -6196,7 +6231,7 @@ STRUCTURE fixes DERIVE addr
    NULL-PTR k 0 ?do
       {: ch:^ :}
       i 0<> if mb s"  UNION ALL " +TEXT then
-      plan mb arms i VEC:AT ucols nums i VEC:AT @ ch +BRANCH
+      plan mb arms i VEC:AT ucols nums i VEC:AT @ false ch +BRANCH
    loop drop mb s" )" +TEXT
    plan NEW-SQL {: mf:^ :}
    plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}
@@ -6208,7 +6243,7 @@ STRUCTURE fixes DERIVE addr
    plan SQL-AL ws met CTE-AS-MATERIALIZED false mb +CTE
    plan NEW-SQL {: u:^ :}
    ws CTES-FIRST @ u REL-WITH !
-   plan u outs ucols +UNION-ALL
+   plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
@@ -6895,7 +6930,7 @@ STRUCTURE term-list DERIVE addr
    {: plan l:^ down:n up:n out:^ :}
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
    plan AL [type] relation ALLOC:NEW {: r:^ :}
-   plan triple plan l TERM-LIST-REC @ RECORD r SOURCE-BRANCH
+   plan triple plan l TERM-LIST-REC @ RECORD r false SOURCE-BRANCH
    out s" EXISTS (SELECT 1" +TEXT plan out r +FROM-WHERE out s" )" +TEXT ;
 
 \ r becomes the list's node CTE branch `FROM (VALUES (t1),...) AS c(k)
@@ -6924,10 +6959,10 @@ STRUCTURE term-list DERIVE addr
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
       plan i 0 GENERIC NODE-READ? if
-         plan down plan i RECORD branches VEC:PUSH SOURCE-BRANCH
+         plan down plan i RECORD branches VEC:PUSH false SOURCE-BRANCH
       then
       plan i 2 GENERIC NODE-READ? if
-         plan up plan i RECORD branches VEC:PUSH SOURCE-BRANCH
+         plan up plan i RECORD branches VEC:PUSH false SOURCE-BRANCH
       then
    loop
    branches VEC:COUNT 0 ?do plan kept branches i VEC:AT KEEP-READ loop
@@ -6944,7 +6979,7 @@ STRUCTURE term-list DERIVE addr
    {: plan w:^ :}
    plan w NODE-BRANCHES {: branches:^ var:n :}
    branches VEC:COUNT 0= if s" " GENERIC exit then
-   plan branches UNION-TABLE {: t:^ cols:^ :}
+   plan branches false UNION-TABLE {: t:^ cols:^ :}
    plan NEXT-ALIAS {: name:str :}
    plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
    body s" n" var +NAME-OF body s"  AS k FROM " +TEXT
@@ -6974,7 +7009,7 @@ STRUCTURE term-list DERIVE addr
 : +EXISTS ( ^plan n n n ^binding ^rel -- )
    {: plan triple:n rec:n var:n k:^ out:^ :}
    plan AL [type] relation ALLOC:NEW {: r:^ :}
-   plan triple plan rec RECORD r SOURCE-BRANCH
+   plan triple plan rec RECORD r false SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
@@ -7392,7 +7427,7 @@ STRUCTURE term-list DERIVE addr
    plan t cols SUBSTITUTED {: a:^ :}
    r RELATION-FROM @ {: from:^ :}
    from s"  CROSS JOIN " +SEP
-   plan a cols r JOIN-TABLE
+   plan a cols r JOIN-TABLE drop
    w WALK-REST @ if plan w r WRAP then ;
 
 \ Whether the walk item has an end r binds always.
@@ -7411,6 +7446,20 @@ STRUCTURE term-list DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ORIGINS LEN 1 > work mark ARENA:CUT ;
+
+\ Whether the union item is a rows union: every description source of its
+\ live choices gives `rows`, and no step after its fold reads its branches.
+: ROWS-UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-UNION @ 0= if false exit then
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ROWS @ STR:LEN 0=
+         if false unloop exit then
+      then
+   loop plan it BRANCHES-READ? 0= ;
 
 \ Whether r SHARES-ALWAYS? with the item, and a branch PROBED one of
 \ those bindings.
@@ -7431,6 +7480,7 @@ STRUCTURE term-list DERIVE addr
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan PLAN-OUTER @ BINDS-ANY? if false exit then
+   plan it ROWS-UNION? if false exit then
    plan TREE {: state :}
    it ITEM-NODE @ {: triple:n :}
    plan state triple NODE-A@ GIVEN?
@@ -7442,7 +7492,7 @@ STRUCTURE term-list DERIVE addr
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r DISTRIBUTE exit then
-   plan it r UNION-SQL ;
+   plan it plan it ROWS-UNION? r UNION-SQL ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -7652,7 +7702,7 @@ ENUM fold-on unlinked end ;ENUM
    plan items from to RUN-REGION {: rg:^ :} rg RUN-TEXTS {: ts:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if plan it ts BRANCHES then
+      it ITEM-UNION @ if plan it plan it ROWS-UNION? ts BRANCHES then
    loop
    to from ?do
       items i VEC:AT {: it:^ :}

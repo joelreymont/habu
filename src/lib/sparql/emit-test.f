@@ -1,7 +1,8 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, and on one of 400 sources whose objects are constants.
+\ a column, the 400 also each with `rows` of its own, and on one of 400
+\ sources whose objects are constants.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -14,6 +15,8 @@
 \ match, once on the row of its subject it shares with other triples.
 \ A VALUES or a BIND of a constant term narrows a triple's sources as
 \ that constant written in the triple would.
+\ A union every source of which gives `rows` reads each `rows` FROM item
+\ with no WHERE and no arms.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -263,8 +266,14 @@ package SPARQL
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c:" d VEC:APPEND
    k FMT:INT$ d VEC:APPEND  s\" \"}}" d VEC:APPEND ;
 
+\ HEAVY-COLUMN, then source k's `rows`, a FROM item of its own.
+: HEAVY-ROWS ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
+   d k HEAVY-COLUMN
+   s\" , \"rows\": {\"from\": \"t.rows_" d VEC:APPEND  k FMT:INT$ d VEC:APPEND
+   s\" \", \"where\": \"ok\"}" d VEC:APPEND ;
+
 \ n sources of one table: urn:seed, then urn:p:1 up to urn:p:<n-1>, each
-\ object made by object.
+\ object, and the members after it, made by object.
 : HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
    {: d:^ k:n object :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
@@ -751,6 +760,40 @@ package SPARQL
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
+\ tag, a space and name, in buf.
+: HEAVY-TAGGED ( str str ^VEC:vector<u8> -- str )
+   {: tag:str name:str buf:^ :}
+   buf 0 VEC:RESIZE  tag buf VEC:APPEND  s"  " buf VEC:APPEND
+   name buf VEC:APPEND  buf VEC:BYTES ;
+
+\ The families and shapes run on a description of 400 sources of one
+\ table, labelled with tag.
+: HEAVY-MANY ( str str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: tag:str many:str q:^ sql:^ buf:^ :}
+   1 tag s" optional" buf HEAVY-TAGGED many q sql [: HEAVY-OPTIONALS ;]
+   HEAVY-ACCEPTED
+   tag s" optional union" buf HEAVY-TAGGED many q sql
+   [: HEAVY-OPTIONAL-UNION ;] HEAVY-FAMILY
+   tag s" values-iri" buf HEAVY-TAGGED many q sql [: HEAVY-VALUES-IRI ;]
+   HEAVY-SHAPE
+   tag s" in-iri" buf HEAVY-TAGGED many q sql [: HEAVY-IN-IRI ;] HEAVY-SHAPE
+   tag s" union-in" buf HEAVY-TAGGED many q sql [: HEAVY-UNION-IN ;]
+   HEAVY-SHAPE
+   tag s" exists-in" buf HEAVY-TAGGED many q sql [: HEAVY-EXISTS-IN ;]
+   HEAVY-SHAPE
+   tag s" exists-plain" buf HEAVY-TAGGED many q sql [: HEAVY-EXISTS-PLAIN ;]
+   HEAVY-FAMILY
+   tag s" patterns" buf HEAVY-TAGGED many q sql [: HEAVY-PATTERNS ;]
+   HEAVY-FAMILY
+   tag s" exists-filter" buf HEAVY-TAGGED many q sql
+   [: HEAVY-EXISTS-FILTER ;] HEAVY-SHAPE
+   tag s" exists-siblings" buf HEAVY-TAGGED many q sql
+   [: HEAVY-EXISTS-SIBLINGS ;] HEAVY-FAMILY
+   tag s" exists-nested" buf HEAVY-TAGGED many q sql
+   [: s"  FILTER EXISTS{" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY
+   tag s" groups-nested" buf HEAVY-TAGGED many q sql
+   [: s"  {" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -775,11 +818,12 @@ package SPARQL
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
    100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
    s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW {: buf:^ :}
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
-   1 s" 400 sources optional" many q sql [: HEAVY-OPTIONALS ;] HEAVY-ACCEPTED
    many q sql TEST-MET-BRANCHES
-   s" 400 sources optional union" many q sql [: HEAVY-OPTIONAL-UNION ;]
-   HEAVY-FAMILY
+   s" 400 sources" many q sql buf HEAVY-MANY
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
+   s" 400 rows" rows q sql buf HEAVY-MANY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
@@ -820,25 +864,10 @@ package SPARQL
    s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
    s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
    s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
-   s" 400 sources values-iri" many q sql [: HEAVY-VALUES-IRI ;] HEAVY-SHAPE
-   s" 400 sources in-iri" many q sql [: HEAVY-IN-IRI ;] HEAVY-SHAPE
-   s" 400 sources union-in" many q sql [: HEAVY-UNION-IN ;] HEAVY-SHAPE
-   s" 400 sources exists-in" many q sql [: HEAVY-EXISTS-IN ;] HEAVY-SHAPE
-   s" 400 sources exists-plain" many q sql [: HEAVY-EXISTS-PLAIN ;]
-   HEAVY-FAMILY
-   s" 400 sources patterns" many q sql [: HEAVY-PATTERNS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
-   HEAVY-SHAPE
-   s" 400 sources exists-filter" many q sql [: HEAVY-EXISTS-FILTER ;]
-   HEAVY-SHAPE
-   s" 400 sources exists-siblings" many q sql [: HEAVY-EXISTS-SIBLINGS ;]
-   HEAVY-FAMILY
-   s" 400 sources exists-nested" many q sql
-   [: s"  FILTER EXISTS{" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY
-   s" 400 sources groups-nested" many q sql [: s"  {" HEAVY-GROUPS-NESTED ;]
-   HEAVY-FAMILY ;
+   HEAVY-SHAPE ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
@@ -1149,6 +1178,53 @@ package SPARQL
    s" WITH t0 AS (VALUES ($1::text),($2::text),($3::text)) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
    T$= ;
 
+\ IN-LATE-STORE with `rows` on its two sources of urn:e.
+: ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   IN-LATE-STORE s\" \"from\": \"k.e1\","
+   s\" \"from\": \"k.e1\", \"rows\": {\"from\": \"k.e1_rows\", \"where\": \"ok\"},"
+   half PAIR-REPLACE
+   half VEC:BYTES s\" \"from\": \"k.e2\","
+   s\" \"from\": \"k.e2\", \"rows\": {\"from\": \"k.e2_rows\", \"where\": \"ok\"},"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ The text after the first at in text up to the next space, empty where
+\ text holds no at.
+: WORD-AFTER ( str str -- str )
+   {: text:str at:str :}
+   0 begin dup text STR:LEN < while
+      dup text TEXT-FROM at STR:STARTS-WITH? if
+         at STR:LEN + text TEXT-FROM {: rest:str :}
+         0 begin
+            dup rest STR:LEN < if rest STR:DATA over + c@ STR:SPACE <> else false then
+         while 1+ repeat
+         rest 0 rot STR:SLICE exit
+      then 1+
+   repeat drop s" " ;
+
+\ A union met by the bindings so far is joined by arms; where its sources
+\ give `rows` it reads each F alone with no WHERE, its conditions, `rows`'
+\ column first, a column ok that the union's alias tests.
+: TEST-ROWS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" SELECT * WHERE { ?x <urn:t> ?s . ?s <urn:e> ?o }" {: q:str :}
+   s" without `rows` a met union is joined by arms" T-LABEL
+   q IN-LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T<>
+   s" a rows union reads each F with no WHERE and its alias tests ok"
+   T-LABEL
+   q al ROWS-STORE al PAIR-SQL {: got:str :}
+   got s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   got s" k.e1 AS" STR:COUNT-SUB 0 T=  got s" k.e2 AS" STR:COUNT-SUB 0 T=
+   got s" k.e1_rows AS u" STR:COUNT-SUB 1 T=
+   got s" k.e2_rows AS u" STR:COUNT-SUB 1 T=
+   got s" k.e1_rows AS u" LAST-BRANCH s" " T$=
+   got s" k.e2_rows AS u" LAST-BRANCH s" " T$=
+   got s" (u.ok AND " STR:COUNT-SUB 2 T=
+   al 0 [type] u8 VEC:NEW {: ok:^ :}
+   got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
+   got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
+
 \ A nested group that is its parent's only pattern adds its items and
 \ FILTERs to the parent's, unless the parent is an OPTIONAL's group.
 : TEST-MERGED ( ^ARENA:arena -- ) {: arena:^ :}
@@ -1168,7 +1244,7 @@ package SPARQL
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
-   [: TEST-MERGED ;] ARENA:WITH ;
+   [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH ;
 
 TEST-EMIT
 

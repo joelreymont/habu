@@ -40,7 +40,14 @@
 \ its rows whose k is one of their keys are the `from` rows that are; where
 \ `from` has a row whose subject column holds v, its rows whose subject
 \ column holds v are `from`'s rows that do. Every source of one `from`
-\ gives the same `unscoped`, or none does. A column slot's optional
+\ gives the same `unscoped`, or none does. A source's optional `rows`,
+\ `{"from": F, "where": c}`, names another SQL FROM item F the statement
+\ aliases, holding every column the source's slots, keys, `only`s and
+\ `pair`s name, and c, a boolean column of F: F's rows where c is true are
+\ `from`'s rows, those columns holding the same values. PostgreSQL can
+\ probe a union of such sources by index only where it plans each F as one
+\ table with no row test, and columns of shapes of one root have one SQL
+\ type in every F. A column slot's optional
 \ `"key": {"col": k, "set": name}` names a key set in `keys`: a row holds
 \ constant c in the slot exactly where column k of `from` is one of c's
 \ keys, and a constant the set does not list is in no row of the slot. A
@@ -136,10 +143,13 @@ ENUM slot
 
 \ A record: a source of the description, or one combination of its `cols`
 \ slots' columns; graph is empty for the default graph, unscoped for a
-\ source without one; origin indexes the description's source.
+\ source without one, rows and where, its `rows` F and c, for a source
+\ without `rows`; origin indexes the description's source.
 STRUCTURE source DERIVE addr
    FIELD from str
    FIELD unscoped str
+   FIELD rows str
+   FIELD where str
    FIELD graph str
    FIELD s slot
    FIELD p slot
@@ -171,6 +181,7 @@ STRUCTURE store DERIVE addr
 STRUCTURE source-members DERIVE addr
    FIELD from option<JSON:value>
    FIELD unscoped option<JSON:value>
+   FIELD rows option<JSON:value>
    FIELD graph option<JSON:value>
    FIELD s option<JSON:value>
    FIELD p option<JSON:value>
@@ -205,6 +216,7 @@ STRUCTURE term-members DERIVE addr
 : NO-SOURCE-MEMBERS ( ^source-members -- ) {: k:^ :}
    ABSENT k SOURCE-MEMBERS-FROM !
    ABSENT k SOURCE-MEMBERS-UNSCOPED !
+   ABSENT k SOURCE-MEMBERS-ROWS !
    ABSENT k SOURCE-MEMBERS-GRAPH !
    ABSENT k SOURCE-MEMBERS-S !
    ABSENT k SOURCE-MEMBERS-P !
@@ -882,6 +894,8 @@ STRUCTURE term-members DERIVE addr
       list VEC:PUSH {: row:^ :}
       base SOURCE-FROM @ row SOURCE-FROM !
       base SOURCE-UNSCOPED @ row SOURCE-UNSCOPED !
+      base SOURCE-ROWS @ row SOURCE-ROWS !
+      base SOURCE-WHERE @ row SOURCE-WHERE !
       base SOURCE-GRAPH @ row SOURCE-GRAPH !
       base SOURCE-ORIGIN @ row SOURCE-ORIGIN !
    loop ;
@@ -890,6 +904,7 @@ STRUCTURE term-members DERIVE addr
    {: name v k:^ :}
    name v s" from" k SOURCE-MEMBERS-FROM KEPT-AS? if exit then
    name v s" unscoped" k SOURCE-MEMBERS-UNSCOPED KEPT-AS? if exit then
+   name v s" rows" k SOURCE-MEMBERS-ROWS KEPT-AS? if exit then
    name v s" graph" k SOURCE-MEMBERS-GRAPH KEPT-AS? if exit then
    name v s" s" k SOURCE-MEMBERS-S KEPT-AS? if exit then
    name v s" p" k SOURCE-MEMBERS-P KEPT-AS? if exit then
@@ -911,6 +926,31 @@ STRUCTURE term-members DERIVE addr
       then
    loop ;
 
+\ Member name of `rows` v, rejected unless a string that is not empty; an
+\ absent member rejects v.
+: ROWS-MEMBER$ ( JSON:value str ^ARENA:arena -- str )
+   {: v name:str arena :}
+   v name JSON:FIND MATCH option
+      none OF v ENDOF
+      some OF ENDOF
+   ;MATCH {: m :}
+   m JSON:STRING? if m arena DECODED$ dup STR:LEN 0<> if exit then drop then
+   m s\" an object {\"from\": F, \"where\": c} of two strings that are not empty"
+   s" give `rows` a FROM item in `from` and its boolean column in `where`"
+   JSON:REJECT ;
+
+\ Reads the source's `rows` into base, empty where it is absent.
+: READ-ROWS ( option<JSON:value> ^source ^ARENA:arena -- )
+   {: m base:^ arena :}
+   m MATCH option
+      none OF s" " s" " ENDOF
+      some OF {: v :}
+         v s\" an object {\"from\": F, \"where\": c}"
+         s" write `rows` as a JSON object" REQUIRE-OBJECT
+         v s" from" arena ROWS-MEMBER$ v s" where" arena ROWS-MEMBER$
+      ENDOF
+   ;MATCH base SOURCE-WHERE ! base SOURCE-ROWS ! ;
+
 : READ-SOURCE ( ^source-members ^source n JSON:value ^store ^ARENA:arena -- n )
    {: k:^ base:^ origin:n v store:^ arena :}
    v [: k SOURCE-MEMBER ;] KEEP-MEMBERS
@@ -919,6 +959,7 @@ STRUCTURE term-members DERIVE addr
    k SOURCE-MEMBERS-UNSCOPED @ arena OPTIONAL$
    base SOURCE-UNSCOPED !
    base v store CHECK-UNSCOPED
+   k SOURCE-MEMBERS-ROWS @ base arena READ-ROWS
    k SOURCE-MEMBERS-GRAPH @ v s" graph" KEPT store arena READ-GRAPH
    base SOURCE-GRAPH !
    origin base SOURCE-ORIGIN !
