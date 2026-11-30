@@ -1,0 +1,214 @@
+\ pe.f - the PE32+ writer for Windows x64: BUILD writes a console executable
+\ whose code is the .text section at the image's first page past the headers,
+\ and whose .idata section imports the names it is given from KERNEL32.dll.
+\
+\ FIXED BASE, NO RELOCATIONS. The link resolves every address at write time
+\ and runs no relocation at boot, so the image loads only at its ImageBase: the
+\ header marks relocations stripped and leaves DYNAMICBASE and HIGH_ENTROPY_VA
+\ clear, so Windows neither moves the image nor places it by ASLR, and early
+\ allocations stay below the fixed DATA window. Large-address-aware lets that
+\ window lie above 2 GiB. A port without fixed mappings needs full relocation
+\ (docs/xcomp.md "Porting").
+\
+\ FILE OFFSET = RVA. SectionAlignment and FileAlignment are both one page, so
+\ each section's bytes sit in the file at its RVA: the headers fill the first
+\ page, .text starts at RVA $1000, the entry, and .idata at the next page.
+\
+\ THE IAT IS FOUND IN THE HEADER. The IAT data directory's RVA is the u32 at
+\ file offset IAT-RVA-OFF, $128 since e_lfanew is $40. A slot's address is the
+\ image base, plus that RVA, plus SLOT-OFF. The loader writes each import's
+\ address there.
+\
+\ .idata holds, in order: KERNEL32.dll's descriptor and the null one, the
+\ lookup table, the IAT, the hint/name entries and the DLL's name. Both
+\ tables hold each hint/name entry's RVA, in the order of the names given,
+\ and end in a zero cell.
+\
+\ DETERMINISTIC. TimeDateStamp and CheckSum are 0, and every byte comes from
+\ the code, its address and the names.
+
+require src/core/exit-status.f
+require src/os/image-bytes.f
+require src/os/import-names.f
+require src/lib/string.f
+using IMAGE-BYTES
+package PE
+$8664 constant MACHINE-AMD64
+\ RELOCS_STRIPPED, EXECUTABLE_IMAGE and LARGE_ADDRESS_AWARE.
+$0023 constant IMAGE-FLAGS
+$0100 constant NX-COMPAT
+3 constant SUBSYSTEM-CONSOLE
+$20B constant PE32+-MAGIC
+\ CNT_CODE, MEM_EXECUTE and MEM_READ.
+$60000020 constant TEXT-FLAGS
+\ CNT_INITIALIZED_DATA, MEM_READ and MEM_WRITE.
+$C0000040 constant IDATA-FLAGS
+$800000 constant STACK-RESERVE
+$1000 constant SECTION-ALIGN
+$1000 constant TEXT-RVA
+$40 constant PE-OFF
+20 constant COFF-SZ
+240 constant OPT-SZ
+40 constant SECTION-SZ
+2 constant SECTIONS
+16 constant DIRECTORIES
+1 constant IMPORT-DIR
+12 constant IAT-DIR
+20 constant DESCRIPTOR-SZ
+\ Where the file's first byte maps.
+variable VMBASE
+
+public
+\ The KERNEL32.dll functions the loader binds into the IAT of the tree's
+\ kernel, in slot order, by name; the kernel object carries them to the link.
+: IMPORT$ ( n -- str )
+   case
+      0 of s" VirtualAlloc" endof
+      1 of s" GetStdHandle" endof
+      2 of s" WriteFile" endof
+      3 of s" ExitProcess" endof
+      4 of s" AddVectoredExceptionHandler" endof
+      5 of s" Sleep" endof
+      s" pe: no such import" EXIT-STATUS:IMAGE die
+   endcase ;
+6 constant IMPORTS
+
+\ The row whose name this is; the build dies on a name the table lacks.
+: IMPORT-ROW ( str -- n )
+   {: s:str :}
+   IMPORTS 0 ?do i IMPORT$ s STR:= if i unloop exit then loop
+   SB-RESET  s" pe: no such import " SB-APPEND  s SB-APPEND
+   SB$ EXIT-STATUS:IMAGE die ;
+
+\ Import row n's cell, as a byte offset from the IAT's start.
+: SLOT-OFF ( n -- n ) 8 * ;
+
+\ The u32 holding the IAT's RVA: the IAT data directory, among the directories
+\ that end the optional header.
+PE-OFF 4 + COFF-SZ + OPT-SZ + DIRECTORIES IAT-DIR - 8 * - constant IAT-RVA-OFF
+private
+
+: DLL$ ( -- str ) s" KERNEL32.dll" ;
+
+variable CODELEN
+PTR-VARIABLE TEXT
+
+: PAGE-UP ( n -- n ) SECTION-ALIGN 1- + SECTION-ALIGN negate and ;
+
+: HEADERS-SIZE ( -- n )
+   PE-OFF 4 + COFF-SZ + OPT-SZ + SECTIONS SECTION-SZ * + PAGE-UP ;
+: IDATA-RVA ( -- n ) TEXT-RVA CODELEN @ PAGE-UP + ;
+
+\ A hint/name entry: a u16 hint, the name and its NUL, padded to even.
+: HINT-SIZE ( str -- n ) STR:LEN 4 + -2 and ;
+
+\ The lookup table and the IAT each hold a cell per import and a zero cell.
+: THUNKS-SZ ( -- n ) IMPORT-NAMES:COUNT 1 + 8 * ;
+\ KERNEL32.dll's import descriptor and the null one that ends the table.
+: DESCRIPTORS-SZ ( -- n ) DESCRIPTOR-SZ 2 * ;
+: ILT-OFF ( -- n ) DESCRIPTORS-SZ ;
+: IAT-OFF ( -- n ) ILT-OFF THUNKS-SZ + ;
+: HINTS-OFF ( -- n ) IAT-OFF THUNKS-SZ + ;
+
+\ From an entry's offset in .idata and its name's in the imports to the next.
+: STEP ( n n -- n n )
+   dup IMPORT-NAMES:NAME-AT HINT-SIZE rot + swap IMPORT-NAMES:NEXT-AT ;
+
+: DLL-OFF ( -- n )
+   HINTS-OFF 0 begin dup IMPORT-NAMES:END? 0= while STEP repeat drop ;
+: IDATA-SZ ( -- n ) DLL-OFF DLL$ STR:LEN + 1 + ;
+: IMAGE-SIZE ( -- n ) IDATA-RVA IDATA-SZ PAGE-UP + ;
+
+: IDATA-AT ( n -- n ) IDATA-RVA + ;
+
+: SIGNATURE, ( -- )
+   s" MZ" M-BYTES
+   $3C M-OFF M-PAD-OFF  PE-OFF IMG-M32
+   PE-OFF M-OFF M-PAD-OFF  s" PE" M-BYTES  0 IMG-M16 ;
+
+: COFF, ( -- )
+   MACHINE-AMD64 IMG-M16  SECTIONS IMG-M16
+   0 IMG-M32  0 IMG-M32  0 IMG-M32
+   OPT-SZ IMG-M16  IMAGE-FLAGS IMG-M16 ;
+
+: DIRECTORY, ( n -- )
+   case
+      IMPORT-DIR of 0 IDATA-AT IMG-M32  DESCRIPTORS-SZ IMG-M32 endof
+      IAT-DIR of IAT-OFF IDATA-AT IMG-M32  THUNKS-SZ IMG-M32 endof
+      0 IMG-M64
+   endcase ;
+
+\ Linker version 0.0, OS and subsystem version 6.0, image version 0.0.
+: OPTIONAL, ( -- )
+   PE32+-MAGIC IMG-M16  0 IMG-M8  0 IMG-M8
+   CODELEN @ PAGE-UP IMG-M32  IDATA-SZ PAGE-UP IMG-M32  0 IMG-M32
+   TEXT-RVA IMG-M32  TEXT-RVA IMG-M32
+   VMBASE @ IMG-M64
+   SECTION-ALIGN IMG-M32  SECTION-ALIGN IMG-M32
+   6 IMG-M16  0 IMG-M16  0 IMG-M16  0 IMG-M16  6 IMG-M16  0 IMG-M16
+   0 IMG-M32  IMAGE-SIZE IMG-M32  HEADERS-SIZE IMG-M32  0 IMG-M32
+   SUBSYSTEM-CONSOLE IMG-M16  NX-COMPAT IMG-M16
+   STACK-RESERVE IMG-M64  $1000 IMG-M64  $100000 IMG-M64  $1000 IMG-M64
+   0 IMG-M32  DIRECTORIES IMG-M32
+   DIRECTORIES 0 ?do i DIRECTORY, loop ;
+
+\ The raw data is the section padded to a page, at its RVA in the file.
+: SECTION, ( str n n n -- ) {: name:str size:n rva:n flags:n :}
+   name M-BYTES  8 name STR:LEN - M-ZEROS
+   size IMG-M32  rva IMG-M32  size PAGE-UP IMG-M32  rva IMG-M32
+   0 IMG-M32  0 IMG-M32  0 IMG-M16  0 IMG-M16  flags IMG-M32 ;
+
+: HEADERS, ( -- )
+   SIGNATURE,
+   COFF,
+   OPTIONAL,
+   s" .text" CODELEN @ TEXT-RVA TEXT-FLAGS SECTION,
+   s" .idata" IDATA-SZ IDATA-RVA IDATA-FLAGS SECTION, ;
+
+: DESCRIPTORS, ( -- )
+   ILT-OFF IDATA-AT IMG-M32  0 IMG-M32  0 IMG-M32
+   DLL-OFF IDATA-AT IMG-M32  IAT-OFF IDATA-AT IMG-M32
+   DESCRIPTOR-SZ M-ZEROS ;
+
+: THUNKS, ( -- )
+   HINTS-OFF 0 begin dup IMPORT-NAMES:END? 0= while
+      over IDATA-AT IMG-M64  STEP
+   repeat 2drop
+   0 IMG-M64 ;
+
+: HINT, ( str -- ) {: name:str :}
+   0 IMG-M16  name M-BYTES  name HINT-SIZE name STR:LEN - 2 - M-ZEROS ;
+
+: HINTS, ( -- )
+   0 begin dup IMPORT-NAMES:END? 0= while
+      dup IMPORT-NAMES:NAME-AT HINT,  IMPORT-NAMES:NEXT-AT
+   repeat drop ;
+
+: IDATA, ( -- )
+   DESCRIPTORS,
+   THUNKS,
+   THUNKS,
+   HINTS,
+   DLL$ M-BYTES  0 IMG-M8 ;
+
+: BUILD-PE ( -- )
+   IMAGE-SIZE MSIZE!  M-RESET
+   HEADERS,
+   TEXT-RVA M-OFF M-PAD-OFF
+   TEXT @ CODELEN @ >str M-BYTES
+   IDATA-RVA M-OFF M-PAD-OFF
+   IDATA,
+   IMAGE-SIZE M-OFF M-PAD-OFF
+   M-HERE MLEN! ;
+
+public
+\ The program as a PE32+ file whose code maps at the address given, the
+\ image base past one page, its IAT binding the import names given.
+: BUILD ( str n str -- img )
+   IMPORT-NAMES:SPAN!
+   TEXT-RVA - VMBASE !
+   dup STR:LEN CODELEN ! STR:DATA TEXT !
+   BUILD-PE
+   IMG-PHASE ;
+;package
+;using
