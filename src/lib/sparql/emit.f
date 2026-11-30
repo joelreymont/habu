@@ -44,12 +44,12 @@
 \ union's columns. PostgreSQL pulls into a union's append only a branch of
 \ one table with no WHERE, so it can probe or hash such a union; it has no
 \ arms. Two rows unions of one run on one subject variable read one row of
-\ each F they share, as one union with a branch per such F, where each
-\ source's subject slot is a unique column, neither reads two sources of
-\ one F, and any two sources across them share F and subject slot or hold
-\ no subject in common. A nested group, and a GRAPH of a named graph's
-\ IRI, with no OPTIONAL, MINUS, BIND or FILTER directly in it adds its
-\ items to its parent's, join being associative. So does a nested group that is the
+\ each F, as one union with a branch per F, where each source's subject
+\ slot is a unique column, neither reads two sources of one F, and any two
+\ sources across them share F and subject slot or hold no subject in
+\ common. A nested group, and a GRAPH of a named graph's IRI, with no
+\ OPTIONAL, MINUS, BIND or FILTER directly in it adds its items to its
+\ parent's, join being associative. So does a nested group that is the
 \ only pattern of the group being folded (not an OPTIONAL's) or of such a
 \ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
 \ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
@@ -4152,18 +4152,6 @@ STRUCTURE fixes DERIVE addr
       then
    loop -1 ;
 
-\ Whether each rows union folded into the item has a ROW-ORIGIN for
-\ description source origin.
-: JOINED-ALL? ( ^plan ^item n -- bool )
-   {: plan it:^ origin:n :}
-   it ITEM-JOINED @ NULL-PTR = if true exit then
-   plan it origin ORIGIN-SOURCE {: src:^ :}
-   it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: x:^ :}
-      plan x src ROW-ORIGIN 0< if false exit then
-      x ITEM-JOINED @
-   repeat drop true ;
-
 \ Branch b also reads the triple over the records from its row u: their
 \ `rows` c, then their slots after the subject, met in b's bindings.
 : +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
@@ -4197,10 +4185,10 @@ STRUCTURE fixes DERIVE addr
    plan it origin b +JOINED
    work mark ARENA:CUT ;
 
-\ Sets the item's branches, one per description source it reads that
-\ JOINED-ALL? holds of, in the texts and their run's region unless ts is
-\ NULL-PTR, those of a rows union where rows holds. Each counts one read,
-\ the first the item's own, merged or not: it holds records.
+\ Sets the item's branches, one per description source it reads, in the
+\ texts and their run's region unless ts is NULL-PTR, those of a rows union
+\ where rows holds. Each counts one read, the first the item's own, merged
+\ or not: it holds records.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
@@ -4211,10 +4199,8 @@ STRUCTURE fixes DERIVE addr
    branches origins LEN VEC:RESERVE
    plan tx [:
       origins LEN 0 ?do
-         plan it origins i VEC:AT @ JOINED-ALL? if
-            branches VEC:COUNT 0<> if plan +READ then
-            plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
-         then
+         i 0<> if plan +READ then
+         plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
       loop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
@@ -7576,8 +7562,9 @@ STRUCTURE term-list DERIVE addr
    plan x SOURCE-S @ SLOT-KIND y SOURCE-S @ SLOT-KIND KINDS-COMPATIBLE? 0= ;
 
 \ Whether union items a and b, of one run, are rows unions of one subject
-\ variable that read one row of each `rows` F they share for it: each
-\ ROWS-APART?, and each two of their live records ROW-PAIR?.
+\ variable that read one row of each `rows` F for it: each ROWS-APART?, and
+\ each two of their live records ROW-PAIR?. PRUNE has left each live record
+\ of one a compatible one in the other, which ROW-PAIR? makes share its F.
 : SAME-ROW? ( ^plan ^item ^item -- bool )
    {: plan a:^ b:^ :}
    a ITEM-UNION @ b ITEM-UNION @ and 0= if false exit then

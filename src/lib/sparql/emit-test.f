@@ -293,6 +293,39 @@ package SPARQL
       s" }" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
+\ n sources of one table, the i-th of predicate urn:p:<i> with `rows`
+\ t.rows_<i> and a unique subject column of shape s<i>, each its own.
+: HEAVY-OWN-ROWS ( ^VEC:vector<u8> n -- str )
+   {: d:^ k:n :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND  s\" \"out\": \"t.term\", \"holds\": \"uri\"}" d VEC:APPEND
+   k 0 ?do
+      s\" , \"s" d VEC:APPEND  i FMT:INT$ d VEC:APPEND
+      s\" \": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}"
+      d VEC:APPEND
+   loop  s\" }, \"sources\": [" d VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"from\": \"t.facts\", \"rows\": {\"from\": \"t.rows_"
+      d VEC:APPEND  n d VEC:APPEND
+      s\" \", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", "
+      d VEC:APPEND  s\" \"shape\": \"s" d VEC:APPEND  n d VEC:APPEND
+      s\" \", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", "
+      d VEC:APPEND  s\" \"value\": \"urn:p:" d VEC:APPEND  n d VEC:APPEND
+      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
+   loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+\ k triples ?s ?p<i> ?o<i> on one subject.
+: HEAVY-ONE-SUBJECT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      i 0<> if s"  . " q VEC:APPEND then
+      s" ?s ?p" q VEC:APPEND  n q VEC:APPEND
+      s"  ?o" q VEC:APPEND  n q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
+
 \ A seed's subject in k triples of any predicate, each with an OPTIONAL.
 : HEAVY-SEEDED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{?s<urn:seed>?x." q VEC:APPEND
@@ -760,6 +793,17 @@ package SPARQL
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
+\ Three triples on one subject over HEAVY-OWN-ROWS read one rows union, a
+\ branch per source.
+: TEST-ROW-FOLD ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:str q:^ sql:^ :}
+   s" rows unions on one subject fold" T-LABEL
+   q 0 VEC:RESIZE  q 3 HEAVY-ONE-SUBJECT
+   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  UNION ALL " STR:COUNT-SUB 399 T=
+   text s" t.rows_1 AS u" STR:COUNT-SUB 1 T= ;
+
 \ tag, a space and name, in buf.
 : HEAVY-TAGGED ( str str ^VEC:vector<u8> -- str )
    {: tag:str name:str buf:^ :}
@@ -824,6 +868,8 @@ package SPARQL
    s" 400 sources" many q sql buf HEAVY-MANY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
    s" 400 rows" rows q sql buf HEAVY-MANY
+   al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
+   own q sql TEST-ROW-FOLD
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
@@ -1239,9 +1285,9 @@ package SPARQL
    ROW-JOIN-STORE from to store PAIR-REPLACE
    q store VEC:BYTES al PAIR-SQL ;
 
-\ Two rows unions on one subject read one row of each F they share, one
-\ union of a branch per F testing both patterns' conditions in its ok,
-\ unless a subject slot is not unique or one reads two sources of one F.
+\ Two rows unions on one subject read one row of each F, one union of a
+\ branch per F testing both patterns' conditions in its ok, unless a
+\ subject slot is not unique or one reads two sources of one F.
 : TEST-ROW-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?k . ?s <urn:label> ?l }"
