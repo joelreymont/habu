@@ -80,7 +80,11 @@ public
    1 HIDE-COUNT +!  body [: -1 HIDE-COUNT +! ;] finally ;
 
 \ The text the task's newest throw stated, or carries on, when that threw code
-\ n, else empty; valid until the task's next REASON:THROW or REASON:STOP.
+\ n, else empty. A catch's throw carries the caught text on only when it
+\ throws the cell catch answered, moved only by stack words, >r r> or a local;
+\ a code read from a variable or computed, `c 0 +` included, is a new throw
+\ with no text.
+\ The bytes stay until the task's next REASON:THROW or REASON:STOP.
 : TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
 
 \ Code n's text, read when TEXT$ is: the text its throw stated, else the text
