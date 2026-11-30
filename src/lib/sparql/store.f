@@ -239,7 +239,7 @@ STRUCTURE source-read DERIVE addr
 \ A description source's records, in PLACE-ENTRY's order.
 STRUCTURE record-block DERIVE addr FIELD records ^VEC:vector<^source> ;STRUCTURE
 
-\ What only the read needs, in work but the store and places: work is a child
+\ What only the read needs, in work but the store: work is a child
 \ of the store's arena that the read releases, and no store record points in.
 STRUCTURE reading DERIVE addr
    FIELD store ^store
@@ -250,7 +250,6 @@ STRUCTURE reading DERIVE addr
    FIELD escapes n  \ bit k for a term's member k whose string held an escape
    FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
-   FIELD shapes ^VEC:vector<shape>  \ until the shapes' `}`
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
    FIELD names ^VEC:vector<named>
    FIELD sets ^VEC:vector<key-set>
@@ -469,7 +468,7 @@ STRUCTURE reading DERIVE addr
       s" give the shape as an object with `in` and `out`, or `within`"
       JSON:READ-REJECT
    then
-   rd READING-SHAPES @ {: shapes:^ :}
+   rd READING-STORE @ STORE-SHAPES @ {: shapes:^ :}
    shapes VEC:PUSH {: row:^ :}
    begin JSON:READ-NEXT JSON:T-KEY = while rd item row SHAPE-MEMBER repeat
    item row shapes VEC:COUNT 1- SHAPE-END ;
@@ -478,7 +477,6 @@ STRUCTURE reading DERIVE addr
 \ second place.
 : PLACE-SHAPES ( ^reading -- ) {: rd:^ :}
    rd READING-ITEMS @ {: items:^ :}
-   rd READING-PLACES items VEC:COUNT rd READING-ARENA @ MAP-FOR
    rd READING-PLACES @ {: places:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: item:^ :}
@@ -523,30 +521,24 @@ STRUCTURE reading DERIVE addr
    root SHAPE-DAY @ row SHAPE-DAY !
    r row SHAPE-ROOT ! ;
 
-: COPY-SHAPE ( ^shape ^shape -- ) {: from:^ to:^ :}
-   from SHAPE-IN @ to SHAPE-IN !
-   from SHAPE-OUT @ to SHAPE-OUT !
-   from SHAPE-HOLDS @ to SHAPE-HOLDS !
-   from SHAPE-TYPE @ to SHAPE-TYPE !
-   from SHAPE-DAY @ to SHAPE-DAY !
-   from SHAPE-ROOT @ to SHAPE-ROOT !
-   from SHAPE-PARENT @ to SHAPE-PARENT ! ;
-
-\ Copies the shapes read into the store's, exact.
-: KEEP-SHAPES ( ^reading -- ) {: rd:^ :}
-   rd READING-SHAPES @ {: from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] shape VEC:NEW
-   {: to:^ :}
-   from VEC:COUNT 0 ?do from i VEC:AT to i VEC:AT COPY-SHAPE loop
-   to rd READING-STORE @ STORE-SHAPES ! ;
+\ The members of the object the reader is on, the reader left on its `{`.
+: COUNT-MEMBERS ( JSON:reader -- JSON:reader n )
+   JSON:READ-SPAN$ STR:DATA {: at:^u8 :}
+   0 swap
+   begin JSON:READ-NEXT JSON:T-KEY = while
+      JSON:READ-NEXT drop JSON:READ-SKIP-VALUE swap 1+ swap
+   repeat
+   JSON:READ-SPAN$ {: end:str :}
+   end STR:DATA end STR:LEN + at - {: len:n :}
+   at len >str JSON:READ-REWIND swap ;
 
 \ The vectors only the shapes need, made after the mark READ-SHAPES cuts
 \ work back to: a vector grown after a MARK never outlives its CUT.
-: SHAPE-VECTORS ( ^reading -- ) {: rd:^ :}
+: SHAPE-VECTORS ( ^reading n -- ) {: rd:^ count:n :}
    rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
    al 0 [type] shape-item VEC:NEW rd READING-ITEMS !
-   al 0 [type] shape VEC:NEW rd READING-SHAPES !
+   rd READING-ITEMS @ count VEC:RESERVE
    al 0 [type] datatype VEC:NEW rd READING-TYPES ! ;
 
 : READ-SHAPES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -554,13 +546,17 @@ STRUCTURE reading DERIVE addr
       s" an object of shapes" s" name each shape in `shapes`"
       JSON:READ-REJECT
    then
+   COUNT-MEMBERS {: count:n :}
+   rd READING-PLACES count rd READING-WORK @ MAP-FOR
+   rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] shape VEC:NEW {: shapes:^ :}
+   shapes count VEC:RESERVE
+   shapes rd READING-STORE @ STORE-SHAPES !
    rd READING-TEXT @ {: text:^ :}
    rd READING-WORK @ ARENA:MARK {: mark:n :}
-   rd SHAPE-VECTORS
+   rd count SHAPE-VECTORS
    begin JSON:READ-NEXT JSON:T-KEY = while rd READ-SHAPE repeat
    rd PLACE-SHAPES
-   rd READING-ITEMS @ VEC:COUNT {: count:n :}
-   rd KEEP-SHAPES
    count 0 ?do rd i LINK-PART loop
    count 0 ?do rd i RESOLVE-PART loop
    rd READING-WORK @ mark ARENA:CUT
