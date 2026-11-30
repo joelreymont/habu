@@ -742,6 +742,19 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" W-CHECK-STOPPED" FIELD=
    0 s" [if]" 3 21 85 89 FX-PATH$ CANON$ FX$ AT-IN ;
 
+\ --verify-only settles a top-level `[if]` whose flag joins target predicates
+\ with `or`, `and` and `0=`, as the load does: each line's flag is false on a
+\ Linux or macOS host, so the check skips both arms and reads on.
+: TEST-TARGET-FLAG-JOIN ( -- )
+   s" target predicates joined by or, and and 0=" T-LABEL
+   SB-RESET
+   s" HB-TARGET-WASM? HB-TARGET-MACOS? HB-TARGET-LINUX? and or [if] require target-absent.f [then]" SB-APPEND LF+
+   s" HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if] require target-absent.f [then]" SB-APPEND LF+
+   s" : TFJ-AFTER ( -- ) ;" SB-APPEND LF+
+   s" target-flag-join.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T= ;
+
 \ The fixture's one rejection, E-PARSES-ROW at TOK, under the check and under
 \ --verify-only.
 : ROW-REJECTED ( str n n n n -- )
@@ -4976,6 +4989,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-LOCAL-ESCAPE-ROWS
    TEST-TICK-STOPPED
    TEST-PROGRAM-TARGET-WORD
+   TEST-TARGET-FLAG-JOIN
    TEST-PARSES-REJECT
    TEST-GENERATES
    TEST-GENERATES-READS-NONE
