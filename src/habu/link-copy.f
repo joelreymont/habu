@@ -390,7 +390,7 @@ variable BODY-I                      \ STR-AT's next body to lay
 \ code holds in the two-word form, is laid at image offset DATA-LOW or past.
 : REACH-CK ( n -- )
    {: s:n :}
-   ELF? 0= if exit then
+   ELF?  TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ  or 0= if exit then
    s 0 SEG @ {: start:n :}
    start s 1 SEG @ +  DATA-N LINUX-LAYOUT:DATA-LOW + 1-  min {: top:n :}
    top start < if exit then

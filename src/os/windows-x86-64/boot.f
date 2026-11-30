@@ -22,8 +22,10 @@ using X64ASM
 using X64CODE
 
 \ The handler's facts: the access violation's code, where EXCEPTION_RECORD
-\ holds ExceptionInformation[1], the faulting address, and the page it commits.
+\ holds ExceptionInformation[0], the access kind, and [1], the faulting
+\ address, and the page it commits.
 $C0000005 constant ACCESS-VIOLATION
+32 constant FAULT-KIND-AT
 40 constant FAULT-ADDRESS-AT
 $1000 constant COMMIT-BYTES
 
@@ -108,14 +110,8 @@ variable ARGS-BAD
 \ Nothing: DATA-REGION, registered the handler, which DATA's first store needs.
 : INSTALL-CRASH, ( label label -- ) 2drop ;
 
-\ Bind the commit-on-touch handler at the label DATA-REGION, made, with the
-\ crash, restorer and stub labels at its entry and the last after it. It is a
-\ Microsoft x64 vectored handler, rcx = EXCEPTION_POINTERS: an access violation
-\ whose address less DATA-VA is below DATA-SIZE commits that page read/write
-\ and answers EXCEPTION_CONTINUE_EXECUTION (-1); any other exception answers
-\ EXCEPTION_CONTINUE_SEARCH (0). It uses rax, rcx, rdx and r11 alone, which
-\ the convention lets it clobber, so it keeps every VM register. The line
-\ ARGS, dies with follows it.
+\ The vectored handler: a read or write fault inside DATA commits its page
+\ and resumes; any other exception continues the search. A failed commit dies.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
    LBL LBL {: search:label failed:label :}
    DATA-FAULT @ >LABEL LBL,  crash LBL,  rest LBL,  stub LBL,
@@ -123,6 +119,9 @@ variable ARGS-BAD
    1 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
    RDX ACCESS-VIOLATION IMM64,
    RCX RDX ASM-SINK ENC-CMP-RR  C-NE search JCC,
+   RDX RAX FAULT-KIND-AT MEM-OFF ASM-SINK ENC-MOV-RM   \ 0 read, 1 write, 8 DEP
+   RCX 1 IMM64,
+   RDX RCX ASM-SINK ENC-CMP-RR  C-A search JCC,
    RDX RAX FAULT-ADDRESS-AT MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDX ASM-SINK ENC-MOV-RR
    RCX LINUX-LAYOUT:DATA-VA VA>N IMM64,
