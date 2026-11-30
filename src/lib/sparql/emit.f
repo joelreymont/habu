@@ -207,9 +207,12 @@
 \ at the statement's WITH, which reads no scope, so a nested path writes
 \ each walk once; the active graph's subjects and objects are one CTE
 \ there, which the seeds of every walk from every node read. The node test
-\ and the node CTE leave out a read that implies another (one FROM item,
-\ one column under shapes of one root or one term, every column the
-\ other tests non-null tested too), the first of equal ones kept. Where
+\ and the node CTE leave out a column read that implies another (one FROM
+\ item, one column under shapes of one root, every column the other
+\ tests non-null tested too), the first of equal ones kept. A FROM item's
+\ constants, of the term reads whose rows pass alike, are one list, each
+\ term once, read when a row of it passes their tests: one VALUES branch
+\ and one `IN (...) AND EXISTS (...)` test, not a scan per constant. Where
 \ one of the steps' start and end forms is a term, the CTE carries n, the
 \ end in the start form, converted once per end so that a step compares
 \ columns, not a term the host parses per pair scanned; where the steps
@@ -1034,9 +1037,13 @@ defer EXISTS-SQL ( ^plan n -- )
       b v +BYTE c!
    loop ;
 
+\ Appends the description's JSON term as an E'' literal, untyped.
+: +TERM-STRING ( ^rel str -- )
+   {: v:^ t:str :} v s" E'" +SQL v t +ESCAPED v s" '" +SQL ;
+
 \ Appends the description's JSON term as a literal, JSONB.
 : +TERM-LITERAL ( ^rel str -- )
-   {: v:^ t:str :} v s" E'" +SQL v t +ESCAPED v s" '::jsonb" +SQL ;
+   {: v:^ t:str :} v t +TERM-STRING v s" ::jsonb" +SQL ;
 
 \ A leaf of the description's JSON term as a literal.
 : TERM-LITERAL ( ^plan str -- ^rel )
@@ -6753,12 +6760,11 @@ STRUCTURE fixes DERIVE addr
    plan w WALK-NODE @ x q n TRIPLE-NODE plan n VAR ;
 
 \ Whether slots a and b of one FROM item read one value: one column
-\ under shapes of one root, or one term.
+\ under shapes of one root.
 : ONE-VALUE? ( ^plan slot slot -- bool )
    {: plan a b :}
-   a SLOT-KIND {: x:n s:str :} b SLOT-KIND {: y:n t:str :}
-   x KNOWN = y KNOWN = and if s t STR:= exit then
-   a SLOT-COL b SLOT-COL STR:= plan x y ONE-ROOT? and ;
+   a SLOT-COL b SLOT-COL STR:=
+   plan a SLOT-KIND drop b SLOT-KIND drop ONE-ROOT? and ;
 
 \ Whether the slot is column c and may hold NULL.
 : NULLABLE-ON? ( slot str -- bool )
@@ -6814,8 +6820,8 @@ STRUCTURE fixes DERIVE addr
    j r < j r = f e < and or if true exit then
    plan j f r e IMPLIES? 0= ;
 
-\ Whether read (r, e) implies another read of the active graph, the
-\ first of equal ones kept.
+\ Whether column read (r, e) implies another read of the active graph,
+\ the first of equal ones kept.
 : REDUNDANT? ( ^plan n n -- bool )
    {: plan r:n e:n :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
@@ -6823,15 +6829,101 @@ STRUCTURE fixes DERIVE addr
       plan r e i 2 ABSORBED? if true unloop exit then
    loop false ;
 
-\ Whether the node test and the node CTE write read (r, e) for the kind.
+\ Whether read (r, e) reads its end from a term, not a column.
+: TERM-READ? ( ^plan n n -- bool )
+   RECORD-SLOT SLOT-KIND drop KNOWN = ;
+
+\ Whether the node test and the node CTE write read (r, e) for the kind
+\ on its own: a column read that implies no other.
 : NODE-READ? ( ^plan n n n -- bool )
    {: plan r:n e:n kind:n :}
    plan r e kind NODE-SLOT? 0= if false exit then
+   plan r e TERM-READ? if false exit then
    plan r e REDUNDANT? 0= ;
 
+\ Term reads of one FROM item whose row tests match: read (rec, end) the
+\ first, terms their terms, each once.
+STRUCTURE term-list DERIVE addr
+   FIELD rec n
+   FIELD end n
+   FIELD terms ^VEC:vector<str>
+;STRUCTURE
+
+\ Whether reads (r, e) and (j, f) read one FROM item and test the same
+\ columns IS NOT NULL: a row passes both or neither.
+: ROWS-ALIKE? ( ^plan n n n n -- bool )
+   {: plan r:n e:n j:n f:n :}
+   plan r SOURCE@ SOURCE-FROM @ plan j SOURCE@ SOURCE-FROM @ STR:=
+   0= if false exit then
+   plan r e j f TESTS-WITHIN? plan j f r e TESTS-WITHIN? and ;
+
+: TERM-LISTED? ( ^VEC:vector<str> str -- bool )
+   {: ts:^ t:str :}
+   ts VEC:COUNT 0 ?do ts i VEC:AT @ t STR:= if true unloop exit then loop
+   false ;
+
+\ Adds read (r, e)'s term to the list whose reads its rows pass alike, a
+\ new one when none is, unless the list holds the term.
+: +TERM-LIST ( ^plan ^VEC:vector<term-list> n n -- )
+   {: plan lists:^ r:n e:n :}
+   plan r e RECORD-SLOT SLOT-KIND {: x:n t:str :}
+   lists VEC:COUNT 0 ?do
+      lists i VEC:AT {: l:^ :}
+      plan r e l TERM-LIST-REC @ l TERM-LIST-END @ ROWS-ALIKE? if
+         l TERM-LIST-TERMS @ {: ts:^ :}
+         ts t TERM-LISTED? 0= if t ts VEC:PUSH ! then
+         unloop exit
+      then
+   loop
+   lists VEC:PUSH {: l:^ :}
+   r l TERM-LIST-REC ! e l TERM-LIST-END !
+   plan AL 0 [type] str VEC:NEW {: ts:^ :}
+   t ts VEC:PUSH ! ts l TERM-LIST-TERMS ! ;
+
+\ The term lists of the active graph's term reads whose end can hold a
+\ value of the kind.
+: TERM-LISTS ( ^plan n -- ^VEC:vector<term-list> )
+   {: plan kind:n :}
+   plan AL 0 [type] term-list VEC:NEW {: lists:^ :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan i 0 kind NODE-SLOT? plan i 0 TERM-READ? and if
+         plan lists i 0 +TERM-LIST
+      then
+      plan i 2 kind NODE-SLOT? plan i 2 TERM-READ? and if
+         plan lists i 2 +TERM-LIST
+      then
+   loop lists ;
+
+\ Appends `EXISTS (SELECT 1 FROM ... WHERE ...)`, whether a row gives the
+\ list's reads their triples, down's for a subject, up's for an object.
+: +ROW-EXISTS ( ^plan ^term-list n n ^rel -- )
+   {: plan l:^ down:n up:n out:^ :}
+   l TERM-LIST-END @ 0= if down else up then {: triple:n :}
+   plan AL [type] relation ALLOC:NEW {: r:^ :}
+   plan triple plan l TERM-LIST-REC @ RECORD r SOURCE-BRANCH
+   out s" EXISTS (SELECT 1" +TEXT plan out r +FROM-WHERE out s" )" +TEXT ;
+
+\ r becomes the list's branch of the node CTE, binding var to each term
+\ while a row passes the tests: `FROM (VALUES (t1),...) AS c(k) WHERE
+\ EXISTS (...)`, var `c.k::jsonb`, the cast written once.
+: LIST-BRANCH ( ^plan ^term-list n n n ^relation -- )
+   {: plan l:^ down:n up:n var:n r:^ :}
+   l TERM-LIST-TERMS @ {: ts:^ :}
+   plan NEW-SQL {: from:^ :}
+   from s" (VALUES " +TEXT
+   ts VEC:COUNT 0 ?do
+      i 0<> if from s" ," +SQL then
+      from s" (" +SQL from ts i VEC:AT @ +TERM-STRING from s" )" +SQL
+   loop from s" ) AS c(k)" +SQL
+   plan NEW-SQL {: test:^ :} plan l down up test +ROW-EXISTS
+   plan NEW-CLAUSE {: where:^ :} plan where test +CONDITION
+   plan 1 NEW-BINDINGS {: bs:^ :}
+   bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
+   from where bs r INIT-RELATION ;
+
 \ Every subject and object in the active graph: a UNION ALL of one branch
-\ per read NODE-READ? keeps, binding only a fresh variable, and that
-\ variable.
+\ per read NODE-READ? keeps and one per term list, binding only a fresh
+\ variable, and that variable.
 : NODE-BRANCHES ( ^plan ^walk -- ^VEC:vector<relation> n )
    {: plan w:^ :}
    plan w NODE-TRIPLES {: down:n up:n var:n :}
@@ -6846,6 +6938,10 @@ STRUCTURE fixes DERIVE addr
       then
    loop
    branches VEC:COUNT 0 ?do plan kept branches i VEC:AT KEEP-READ loop
+   plan GENERIC TERM-LISTS {: lists:^ :}
+   lists VEC:COUNT 0 ?do
+      plan lists i VEC:AT down up var branches VEC:PUSH LIST-BRANCH
+   loop
    branches var ;
 
 \ Appends to the statement's WITH the CTE of the active graph's nodes,
@@ -6893,8 +6989,26 @@ STRUCTURE fixes DERIVE addr
    out s"  OR " +SEP out s" EXISTS (SELECT 1" +TEXT
    plan out r +FROM-WHERE out s" )" +TEXT ;
 
+\ Appends ` OR `-joined `(k IN (t1,...) AND EXISTS (...))` of the list,
+\ each term in k's form: the shape's `in` of it where k is native.
+: +LIST-TEST ( ^plan ^term-list n n ^binding ^rel -- )
+   {: plan l:^ down:n up:n k:^ out:^ :}
+   k BINDING-SHAPE @ {: shape:n :}
+   l TERM-LIST-TERMS @ {: ts:^ :}
+   out s"  OR " +SEP out s" (" +SQL out k +BINDING out s"  IN (" +SQL
+   ts VEC:COUNT 0 ?do
+      i 0<> if out s" ," +SQL then
+      shape 0< if out ts i VEC:AT @ +TERM-LITERAL
+      else
+         out plan shape SHAPE@ SHAPE-IN @ +SQL out s" (" +SQL
+         out ts i VEC:AT @ +TERM-LITERAL out s" )" +SQL
+      then
+   loop
+   out s" ) AND " +SQL plan l down up out +ROW-EXISTS out s" )" +SQL ;
+
 \ The condition that `x.k` of the walk's kind is a node of the active
-\ graph: one EXISTS per read NODE-READ? keeps, `false` when none is.
+\ graph: one EXISTS per read NODE-READ? keeps and one test per term list,
+\ `false` when there are none.
 : NEW-NODE-TEST ( ^plan ^walk -- ^rel )
    {: plan w:^ :}
    w WALK-KIND @ {: kind:n :}
@@ -6905,6 +7019,8 @@ STRUCTURE fixes DERIVE addr
       plan i 0 kind NODE-READ? if plan down i var k t +EXISTS then
       plan i 2 kind NODE-READ? if plan up i var k t +EXISTS then
    loop
+   plan kind TERM-LISTS {: lists:^ :}
+   lists VEC:COUNT 0 ?do plan lists i VEC:AT down up k t +LIST-TEST loop
    t EMPTY? if t s" false" +TEXT then t ;
 
 \ NEW-NODE-TEST's rel for the active graph and the walk's kind, built

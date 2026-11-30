@@ -560,6 +560,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ statement names t n times.
 : SPELLED-TIMES ( str str n str -- ) [: SPELLED-TIMES-IN ;] ARENA:WITH ;
 
+\ Constant objects of one table: t:810 by two sources, t:811, and t:812
+\ by a source whose subject column `gone` is NULL in every row; and, in
+\ graph t:g, subjects 810, 812 and 813.
+: LISTED-SOURCES ( -- str )
+   s" {'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:811'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'gone','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:812'}}},{'from':'(SELECT * FROM (VALUES (810::bigint),(812),(813)) t(v))','graph':{'type':'uri','value':'urn:test:g'},'s':{'col':'v','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
+
+: LISTED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" {'bytes':1048576," out VEC:APPEND
+   SPELLED-SHAPES out VEC:APPEND s" ," out VEC:APPEND
+   SPELLED-KEYS out VEC:APPEND s" ,'sources':[" out VEC:APPEND
+   LISTED-SOURCES out VEC:APPEND s" ]}" out VEC:APPEND
+   out $ a UNQUOTE ;
+
+: LISTED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a LISTED-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ On LISTED-STORE the query answers the expected document.
+: LISTED ( str str -- ) [: LISTED-IN ;] ARENA:WITH ;
+
 \ The query's document on a limit of so many bytes.
 : ANSWER-WITHIN ( str n ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str bytes:n a:^ :}
@@ -2631,11 +2655,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" 1::bigint AS id) AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
-   \ The node table: 30 nodes, one t:91 step; 18 branches for 24 reads.
+   \ The node table: 30 nodes, one t:91 step; 17 branches for 24 reads,
+   \ the two constants over `(SELECT 1::bigint AS id)` one list.
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x t:91* ?y }"
-   s"  UNION ALL " 17
+   s"  UNION ALL " 16
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'31','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    SPELLED-TIMES ;
+
+\ A table's constant objects are nodes once each, only where a row passes
+\ their source's tests: t:812 is none.
+: NODE-LISTS ( -- )
+   s" SELECT ?x ?y WHERE { ?x t:98? ?y }"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:801'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:802'}},{'x':{'type':'uri','value':'urn:test:810'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:811'},'y':{'type':'uri','value':'urn:test:811'}},{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:811'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:811'}}]}}"
+   LISTED
+   s" SELECT ?x ?y WHERE { ?x t:98* ?y }"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:801'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:802'}},{'x':{'type':'uri','value':'urn:test:810'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:811'},'y':{'type':'uri','value':'urn:test:811'}},{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:801'},'y':{'type':'uri','value':'urn:test:811'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:810'}},{'x':{'type':'uri','value':'urn:test:802'},'y':{'type':'uri','value':'urn:test:811'}}]}}"
+   LISTED
+   \ Seeds of a term: the VALUES'.
+   s" SELECT ?v ?y WHERE { VALUES ?v { t:810 t:812 t:999 } ?v t:98? ?y }"
+   s" {'head':{'vars':['v','y']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:810'},'y':{'type':'uri','value':'urn:test:810'}}]}}"
+   LISTED
+   \ Seeds of a native column: t:g's subjects.
+   s" SELECT ?v ?y WHERE { GRAPH t:g { ?v t:96 ?o } ?v t:98* ?y }"
+   s" {'head':{'vars':['v','y']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:810'},'y':{'type':'uri','value':'urn:test:810'}}]}}"
+   LISTED ;
 
 \ A materialized CTE writes only the columns read after it.
 : CTE-COLUMNS ( -- )
@@ -2771,7 +2814,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
-   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS CTE-COLUMNS ;
+   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS ;
 
 T-RESET
 s" sparql-test" ' SESSION MAIN
