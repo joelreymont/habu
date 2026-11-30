@@ -279,8 +279,8 @@
 \ reads the relation whole, not branch by branch, writes it first; one
 \ that reads only the branches leaves it empty and unread.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
-\ step's scratch in its work arena, a run's unkept branches in blocks of
-\ the syntax's arena later runs reuse.
+\ step's scratch in its work arena, a run's unkept branches and an
+\ EXISTS's compile in blocks of the syntax's arena later regions reuse.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f
@@ -7046,8 +7046,6 @@ STRUCTURE fixes DERIVE addr
 
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables SETTLED by it.
-\ A shared walk is written in the statement's storage: its CTEs link its
-\ steps' and seeds' rels.
 : WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
@@ -7062,6 +7060,7 @@ STRUCTURE fixes DERIVE addr
          plan items at to w r SEEDS
          plan w WRITE-STEPS
          plan w WALK-CTE ;] {: write :}
+      \ The statement's CTEs hold the steps' and seeds' rels.
       w WALK-SHARED @ if
          plan [: write execute plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;]
             IN-STATEMENT
@@ -7398,8 +7397,7 @@ ENUM fold-on unlinked end ;ENUM
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...): the call's group with the scope as its
-\ substitution, compiled in a region that ends once out holds its text,
-\ inside the enclosing EXISTS's region when there is one.
+\ substitution, compiled in a region that ends once out holds its text.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}

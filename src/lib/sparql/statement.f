@@ -15,10 +15,10 @@
 \ text piece, else ended as one. Bytes once written never move or change,
 \ so a leaf's text holds while its texts does. Nothing appends to a rel
 \ once it is copied in or listed as a condition, nor to a child once a
-\ write, digest, length or comparison of a rel holding it reaches it. A
-\ statement's own texts last the whole compile; a transient texts' rels,
-\ which have no WITH, end before the rels of other texts they are spliced
-\ or linked into, which copy them in.
+\ write, digest, length or comparison of a rel holding it reaches it.
+\ A statement's own texts last the whole compile; a transient texts' rels
+\ end before the rels of other texts they are spliced or linked into,
+\ which copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
