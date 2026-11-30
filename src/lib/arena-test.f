@@ -24,13 +24,16 @@
 \ loses its bytes when it moves; or that leaves mapped a chunk its RELEASE, a
 \ parent's RELEASE or a CUT gives back; or whose RELEASE unmaps a first chunk
 \ while a spare cell is free, whose NEW maps a first chunk while one a RELEASE
-\ gave back is spare, or hands that one out not zeroed; or that,
-\ in seeded walks of random steps, changes a live block's bytes, hands out or
-\ grows one with bytes not zeroed, runs an action twice, before the CUT, RESET
-\ or RELEASE that ends it or out of order, or whose PEAK falls, stays below the
-\ bytes its blocks hold or passes the most the chunk rule lets its pieces and
-\ open arenas map.
-\ MODEL stamps each block, old copy, NEW-IN cell, action, child and mark it
+\ gave back is spare, or hands that one out not zeroed; or whose child maps a
+\ chunk while its blocks fit in its first; or whose parent keeps more than a
+\ cell for each child it opens and releases after the first, hands the next
+\ child a released child's first chunk not zeroed, or hands it one a CUT gave
+\ back; or that, in seeded walks of random steps, changes a live block's bytes,
+\ hands out or grows one with bytes not zeroed, runs an action twice, before the
+\ CUT, RESET or RELEASE that ends it or out of order, or whose PEAK falls, stays
+\ below the bytes its blocks hold or passes the most the chunk rule lets its
+\ pieces and open arenas map.
+\ MODEL stamps each block, old copy, NEW-IN bump, action, child and mark it
 \ makes with a clock, so a CUT to a mark drops from the model what the mark's
 \ arena gained after the mark's stamp; a RESET or RELEASE drops all of it.
 \ An arena maps at most twice its pieces' stuck bytes + (pieces + 1) ×
@@ -60,6 +63,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 
 STACK-ABI:PAGE-BYTES constant FIRST \ a page: an ordinary chunk's bytes
 3 cells constant RECORD            \ a chunk's record
+4096 constant KID-BYTES            \ the parent's bytes NEW-IN bumps for a child
 FIRST 5 * constant BIG             \ a request past the first chunk
 FIRST 10 * constant BIGGER         \ a request past the first chunk and BIG
 
@@ -593,10 +597,13 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ Leaves every spare cell full: more first chunks end here than there are cells.
-: FILL-SPARES ( -- )
+\ Leaves every spare cell full: `n` root arenas, more than there are cells,
+\ end here.
+: FILL-SPARES ( n -- )
+   {: n:n :}
+   n 0= if exit then
    ARENA:NEW {: held:^ :}
-   64 0 do held ARENA:NEW-IN drop loop
+   n 1- RECURSE
    held ARENA:RELEASE ;
 
 
@@ -610,7 +617,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    p ARENA:NEW-IN {: kid:^ :}
    kid 8 ARENA:ALLOC drop {: kin:^ :}
    kid BIG ARENA:ALLOC drop {: bulk:^ :}
-   FILL-SPARES
+   64 FILL-SPARES
    p ARENA:RELEASE
    home MAPPED:LIVE? TFALSE  kin MAPPED:LIVE? TFALSE
    bulk MAPPED:LIVE? TFALSE  bulk BIG + 1- MAPPED:LIVE? TFALSE
@@ -620,20 +627,18 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a mark ARENA:CUT
    since MAPPED:LIVE? TFALSE  since BIG + 1- MAPPED:LIVE? TFALSE
    a ARENA:NEW-IN {: son:^ :}
-   son 8 ARENA:ALLOC drop {: own:^ :}
-   FILL-SPARES
+   son FIRST ARENA:ALLOC drop {: own:^ :}
    son ARENA:RELEASE
    own MAPPED:LIVE? TFALSE
    a ARENA:RELEASE ;
 
 
 \ 23. While a spare cell is free, RELEASE keeps a first chunk mapped and the
-\ next NEW takes it, zeroed. The 64 arenas held take every spare first.
+\ next NEW takes it, zeroed. `a`'s NEW takes a spare or finds none, so a
+\ cell is free at its RELEASE.
 : SPARE-FIRST ( -- )
    s" spare first" T-LABEL
    0 ORDER !
-   ARENA:NEW {: held:^ :}
-   64 0 do held ARENA:NEW-IN drop loop
    ARENA:NEW {: a:^ :}
    a 1 TAGGED
    a 100 ARENA:ALLOC {: kept:^ kn:n :}
@@ -645,8 +650,76 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    b a = TTRUE
    b 100 ARENA:ALLOC >str ZEROED? TTRUE
    b ARENA:RELEASE
-   ORDER @ 1 T=
-   held ARENA:RELEASE ;
+   ORDER @ 1 T= ;
+
+
+\ 24. A child whose blocks fit in its first chunk leaves its parent's PEAK as
+\ it was through NEW-IN and RELEASE.
+: KID-INSIDE ( -- )
+   s" kid inside" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:PEAK {: before:n :}
+   a ARENA:NEW-IN {: kid:^ :}
+   kid 1000 ARENA:ALLOC >str FILL-FF
+   kid ARENA:RELEASE
+   a ARENA:PEAK before T=
+   a ARENA:RELEASE ;
+
+
+: KID-TURN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a ARENA:NEW-IN {: kid:^ :}
+   a 16 ARENA:ALLOC 2drop
+   kid ARENA:RELEASE ;
+
+
+\ 25. A parent that opens a child, allocates in itself and releases the child,
+\ 1,000 times, maps no more after the first than its blocks and a cell each.
+: KID-TURNS ( -- )
+   s" kid turns" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a KID-TURN
+   a ARENA:PEAK {: first:n :}
+   999 0 do a KID-TURN loop
+   999 16 CELL + * FIRST 1- + FIRST negate and {: more:n :}
+   a ARENA:PEAK first more + <= TTRUE
+   a ARENA:RELEASE ;
+
+
+\ The bytes of a new child's first chunk past its records.
+: KID-ROOM ( ^ARENA:arena -- n ) ARENA:MARK KID-BYTES RECORD - swap - ;
+
+
+\ 26. A released child's first chunk, written full, is the next child's,
+\ zeroed.
+: KID-ZEROED ( -- )
+   s" kid zeroed" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:NEW-IN {: kid:^ :}
+   kid kid KID-ROOM ARENA:ALLOC >str FILL-FF
+   kid ARENA:RELEASE
+   a ARENA:NEW-IN {: son:^ :}
+   son kid = TTRUE
+   son son KID-ROOM ARENA:ALLOC >str ZEROED? TTRUE
+   a ARENA:RELEASE ;
+
+
+\ 27. A child's first chunk freed above a mark is not handed out after a CUT
+\ to it: the next child's is bumped at the top, zeroed.
+: FREED-CUT ( -- )
+   s" freed cut" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:MARK {: mark:n :}
+   a 16 ARENA:ALLOC 2drop
+   a ARENA:NEW-IN {: kid:^ :}
+   kid kid KID-ROOM ARENA:ALLOC >str FILL-FF
+   kid ARENA:RELEASE
+   a mark ARENA:CUT
+   a ARENA:NEW-IN {: son:^ :}
+   son kid = TFALSE
+   a ARENA:MARK mark - KID-BYTES T=
+   son son KID-ROOM ARENA:ALLOC >str ZEROED? TTRUE
+   a ARENA:RELEASE ;
 
 
 \ MODEL's state: the arenas open, the pieces they hold and the marks saved,
@@ -659,8 +732,8 @@ STRUCTURE node DERIVE addr
    FIELD open n
 ;STRUCTURE
 
-\ A block, bytes no block reads (a grown block's old ones, NEW-IN's cell) or
-\ an action's block; `fill` is an action's id, else the tag the bytes hold.
+\ A block, bytes no block reads (a grown block's old ones, NEW-IN's bump) or
+\ an action's block; `fill` is an action's id, a K-KID's child or 0, or the tag.
 STRUCTURE piece DERIVE addr
    FIELD base ^u8
    FIELD len n
@@ -680,7 +753,7 @@ STRUCTURE saved DERIVE addr
 0 constant K-BLOCK
 1 constant K-COPY
 2 constant K-ACTION
-3 constant K-CELL                  \ the parent's cell NEW-IN bumps
+3 constant K-KID                   \ a child's first chunk NEW-IN bumps
 4 cells constant ACTION-RECORD     \ the record an ALLOC-DISPOSE bumps
 
 8 constant NODE-CAP
@@ -879,7 +952,18 @@ variable HEAD                      \ an empty arena's position: its record's byt
    CELL-VIEW @ RAN-N @ dup PIECE-CAP < if RAN-IDS ! else 2drop then
    1 RAN-N +! ;
 
-: CLOSE-NODE ( n -- ) 0 swap NODES NODE-OPEN ! ;
+: KID-OF? ( ^piece n -- bool )
+   {: r:^ j:n :}
+   r PIECE-KIND @ K-KID =  r PIECE-FILL @ j = and ;
+
+\ A released child's first chunk is free in its parent until a NEW-IN takes it
+\ or a CUT below it drops it.
+: CLOSE-NODE ( n -- )
+   {: j:n :}
+   0 j NODES NODE-OPEN !
+   [: j KID-OF? ;] NEWEST-IF {: f:n :}
+   f 0< if exit then
+   0 f PIECES PIECE-FILL ! ;
 
 
 \ CUT of node k to clock c, or its RESET or RELEASE when c is -1: children
@@ -1037,6 +1121,20 @@ variable HEAD                      \ an empty arena's position: its record's byt
    p len id K-ACTION k TICK ADD-PIECE ;
 
 
+: FREE-OF? ( ^piece n -- bool )
+   {: r:^ k:n :}
+   r PIECE-OWNER @ k =  r 0 KID-OF? and ;
+
+\ Node j's first chunk: a free one of node k's after a cell bump, else
+\ KID-BYTES bumped.
+: KID-PIECE ( n n -- )
+   {: k:n j:n :}
+   [: k FREE-OF? ;] NEWEST-IF {: f:n :}
+   f 0< if NULL-PTR KID-BYTES j K-KID k TICK ADD-PIECE exit then
+   j f PIECES PIECE-FILL !
+   NULL-PTR CELL 0 K-COPY k TICK ADD-PIECE ;
+
+
 : FREE-NODE ( -- n )
    -1 NODE-CAP 1 ?do
       i NODES NODE-OPEN @ 0= if drop i unloop exit then
@@ -1048,7 +1146,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    j 0< if exit then
    IN-USE {: k:n :}
    k NODES NODE-DEPTH @ 3 >= if exit then
-   NULL-PTR CELL 0 K-CELL k TICK ADD-PIECE
+   k j KID-PIECE
    k HANDLE ARENA:NEW-IN j k OPEN-NODE ;
 
 
@@ -1151,7 +1249,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    FAILED @ 0= if CHECK-RUNS then ;
 
 
-\ 24. Four seeded walks of random steps, each checked against the model.
+\ 28. Four seeded walks of random steps, each checked against the model.
 : MODEL ( -- )
    s" model" T-LABEL
    0 BAD !
@@ -1166,7 +1264,7 @@ public
    MANY LARGE ACTIONS-ONCE RESET-ZEROES CHILDREN WITH-RELEASES ACTION-THROWS
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
-   MODEL T-REPORT ;
+   KID-INSIDE KID-TURNS KID-ZEROED FREED-CUT MODEL T-REPORT ;
 
 RUN
 

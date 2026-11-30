@@ -6,18 +6,21 @@
 \ arena's record; a request that does not fit in one with its chunk record
 \ takes whole pages of its own. So neither how many arenas there are nor how
 \ large one grows is limited, and the tail a chunk leaves unused stays under a
-\ page unless a block larger than a page shrank in it. Positions run on from
-\ chunk to chunk: the first chunk's bytes after its chunk record start at 0,
-\ each later chunk's at the top when it was made, so an unused tail has no
-\ position. Every byte above the top in the newest chunk is zero. PEAK is the
-\ most chunk bytes the arena and its children have held at once. CUT gives
-\ back each chunk made at or above its mark and zeroes the bytes above the
-\ mark in the chunk left newest. RELEASE gives back every chunk but the first,
-\ which it zeroes and keeps for the next NEW while fewer than SPARE-N are
-\ kept, so a NEW paired with RELEASE maps nothing in steady state. No lock:
-\ one task uses an arena at a time. A handle used after RELEASE is undefined.
-\ An arena provides an allocator whose free does nothing and whose resize
-\ leaves a moved block's old bytes in place.
+\ page unless a block larger than a page shrank in it. A child's first chunk is
+\ KID-BYTES of its parent's instead, which the parent's next NEW-IN reuses once
+\ the child is released, and the parent's CUT below it or RELEASE gives back
+\ otherwise. Positions run on from chunk to chunk: the first chunk's bytes after
+\ its chunk record start at 0, each later chunk's at the top when it was made,
+\ so an unused tail has no position. Every byte above the top in the newest
+\ chunk is zero. PEAK is the most chunk bytes the arena and its children have
+\ mapped at once, a child's first chunk counted as its parent's. CUT gives back
+\ each chunk made at or above its mark and zeroes the bytes above the mark in
+\ the chunk left newest. RELEASE gives back every chunk but the first, which a
+\ child leaves to its parent and a root arena zeroes and keeps for the next NEW
+\ while fewer than SPARE-N are kept, so a NEW paired with RELEASE maps nothing
+\ in steady state. No lock: one task uses an arena at a time. A handle used
+\ after RELEASE is undefined. An arena provides an allocator whose free does
+\ nothing and whose resize leaves a moved block's old bytes in place.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 \ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
@@ -55,8 +58,10 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD older ^arena
    FIELD newer ^arena
    FIELD born n        \ the parent's position before NEW-IN
+   FIELD place n       \ its first chunk's position in the parent
+   FIELD free ^chunk   \ released children's first chunks, newest first
    FIELD floor n       \ the last MARK's answer or CUT's mark
-   FIELD mapped n      \ chunk bytes it and its live children hold
+   FIELD mapped n      \ chunk bytes it and its live children map
    FIELD peak n        \ the most `mapped` has been
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
@@ -65,6 +70,7 @@ private
 
 STACK-ABI:PAGE-BYTES constant PAGE
 ARENA-BYTES constant EMPTY         \ an empty arena's position
+4096 constant KID-BYTES
 
 \ Each cell is 0 or a zeroed first chunk no arena holds. A task takes or gives
 \ one by a compare-and-swap of its cell, so each kept chunk goes to one NEW.
@@ -259,12 +265,13 @@ private
    loop false ;
 
 
-\ A first chunk is one page: GIVE-BACK zeroes its record, size included, first.
+\ A root's first chunk is one page: GIVE-BACK zeroes its record, size included,
+\ first.
 : UNMAP-FIRST ( ^chunk -- )
    BYTE-VIEW PAGE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
-\ The released arena's first chunk, which holds its record, is zeroed and
+\ The released root arena's first chunk, which holds its record, is zeroed and
 \ kept, or unmapped when every spare cell is full.
 : GIVE-BACK ( ^arena -- )
    {: a:^ :}
@@ -275,6 +282,30 @@ private
    c UNMAP-FIRST ;
 
 
+\ A chunk on `free` is zeroed but for its older and base cells.
+: HAND-BACK ( ^arena ^arena -- )
+   {: a:^ parent:^ :}
+   a ARENA-PLACE @ {: place:n :}
+   a DROP-LATER {: used:n :}
+   a ARENA-NEWEST @ {: c:^ :}
+   0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
+   parent ARENA-FREE @ c CHUNK-OLDER !
+   place c CHUNK-BASE !
+   c parent ARENA-FREE ! ;
+
+
+\ Unlinks from `free` each chunk at or above `mark`, which CHOP zeroes or
+\ unmaps.
+: SIFT-FREE ( ^arena n -- )
+   {: a:^ mark:n :}
+   a ARENA-FREE
+   begin dup @ NULL-PTR <> while
+      dup @ CHUNK-BASE @ mark >= if
+         dup @ CHUNK-OLDER @ over !
+      else @ CHUNK-OLDER then
+   repeat drop ;
+
+
 \ Children made since `mark` end before the actions registered since run, so a
 \ child's action may use what a parent's action frees. Answers the first code.
 : SETTLE ( ^arena n bool -- n )
@@ -283,9 +314,11 @@ private
       EMPTY false RECURSE FIRST-ERROR
    repeat drop
    a mark RUN-ACTIONS FIRST-ERROR
-   keep if a mark CHOP exit then
-   a ARENA-PARENT @ a ARENA-MAPPED @ negate ADD-MAPPED
+   keep if a mark SIFT-FREE a mark CHOP exit then
+   a ARENA-PARENT @ {: parent:^ :}
+   parent a ARENA-MAPPED @ negate ADD-MAPPED
    a UNLINK
+   parent NULL-PTR <> if a parent HAND-BACK exit then
    a GIVE-BACK ;
 
 
@@ -335,38 +368,54 @@ private
    c 0<> if c SPARE>CHUNK exit then
    PAGE MAP-CHUNK ;
 
-public
-
-: NEW ( -- ^arena )
-   FIRST-CHUNK {: c:^chunk :}
-   PAGE c CHUNK-SIZE !
+\ An empty arena whose record follows chunk `c`'s, `size` bytes, zeroed; its
+\ `mapped` and `peak` stay 0.
+: START ( ^chunk n -- ^arena )
+   {: c:^chunk size:n :}
+   size c CHUNK-SIZE !
    c BYTE-VIEW CHUNK-BYTES + >ARENA {: a:^arena :}
    c a ARENA-NEWEST !
    EMPTY a ARENA-TOP !
    EMPTY a ARENA-FLOOR !
-   PAGE a ARENA-MAPPED !
-   PAGE a ARENA-PEAK !
    a BYTE-VIEW [: SELF-ALLOC ;] [: SELF-RESIZE ;] [: SELF-FREE ;]
    a ARENA-ALLOCATOR ALLOC:INIT
    a ;
 
+\ A released child's first chunk, zeroed, after a cell bump, else KID-BYTES
+\ bumped, and its position. A CUT to a MARK after either bump keeps the child.
+: KID-CHUNK ( ^arena -- ^chunk n )
+   {: parent:^ :}
+   parent ARENA-TOP @ {: at:n :}
+   parent ARENA-FREE @ {: c:^chunk :}
+   c NULL-PTR = if parent KID-BYTES BUMP >CHUNK at exit then
+   parent CELL BUMP drop
+   c CHUNK-OLDER @ parent ARENA-FREE !
+   c CHUNK-BASE @ {: place:n :}
+   NULL-PTR c CHUNK-OLDER !
+   0 c CHUNK-BASE !
+   c place ;
+
+public
+
+: NEW ( -- ^arena )
+   FIRST-CHUNK PAGE START {: a:^arena :}
+   PAGE a ARENA-MAPPED !
+   PAGE a ARENA-PEAK !
+   a ;
 
 
-
-\ The cell bumped from the parent puts a MARK taken after NEW-IN above the
-\ child's `born`, so a CUT to it keeps the child.
 : NEW-IN ( ^arena -- ^arena )
    {: parent:^ :}
    parent ARENA-TOP @ {: at:n :}
-   parent CELL BUMP drop
-   NEW {: a:^ :}
+   parent KID-CHUNK {: c:^chunk place:n :}
+   c KID-BYTES START {: a:^ :}
    at a ARENA-BORN !
+   place a ARENA-PLACE !
    parent ARENA-KIDS @ {: older:^ :}
    parent a ARENA-PARENT !
    older a ARENA-OLDER !
    older NULL-PTR <> if a older ARENA-NEWER ! then
    a parent ARENA-KIDS !
-   parent PAGE ADD-MAPPED
    a ;
 
 
