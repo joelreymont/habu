@@ -4,8 +4,8 @@
 \ plaintext fallback, and no key material enters a diagnostic; calls are
 \ synchronous and may block on the store.
 \ Every word throws E-CONFIG for an identifier that is empty, holds a NUL or is
-\ malformed UTF-8, before the store is called. A found item stays in the caller's
-\ vector: the caller zeroes it (VEC:RESIZE to 0) before VEC:DELETE.
+\ malformed UTF-8, before the store is called. A found item is appended to the
+\ caller's vector, which the caller makes over HEAP:WIPING.
 \ STORAGE CLASS. PROCESS-WIDE: the store binding, written before use and only
 \ read afterwards. CALLER-OWNED: each native call's request record.
 require src/lib/error.f

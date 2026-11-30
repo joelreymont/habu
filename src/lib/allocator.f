@@ -8,6 +8,7 @@
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/error.f
+require src/lib/span.f
 
 package ALLOC
 public
@@ -68,6 +69,47 @@ public
 
 : NEW ( ^allocator width<t> -- ^t ) width>n BYTES drop >ELEM ;
 : DELETE ( ^allocator ^t -- ) ELEM> FREE ;
+
+private
+
+\ The size header before a wiping block's bytes; 16 keeps the alignment of a
+\ base block, which the heap gives 16-aligned.
+16 constant HEADER
+
+CAST: >BASE ( ^u8 -- ^allocator )
+CAST: BASE> ( ^allocator -- ^u8 )
+CAST: >SIZE ( ^u8 -- ^n )
+
+: WIPE-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   st >BASE len HEADER + BYTES drop {: block:^ :}
+   len block >SIZE !
+   block HEADER + ;
+
+
+: WIPE-FREE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   p HEADER - {: block:^ :}
+   0 block  block >SIZE @ HEADER +  SPAN:MAKE SPAN:FILL
+   st >BASE block FREE ;
+
+
+\ Never through the base's resize, which may free the old block or a shrink's
+\ cut bytes unwiped. The new block comes first: a rejected request leaves the old.
+: WIPE-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ p:^ old:n new:n :}
+   st new WIPE-ALLOC {: moved:^ :}
+   p moved old new min BYTE-COPY
+   st p WIPE-FREE
+   moved ;
+
+public
+
+\ Fills a zeroed record as a layer over the base that zeroes each block
+\ before it moves or frees it, so a secret's bytes leave no freed copy.
+: WIPING ( ^allocator ^allocator -- )
+   {: base:^ al:^ :}
+   base BASE> [: WIPE-ALLOC ;] [: WIPE-RESIZE ;] [: WIPE-FREE ;] al INIT ;
 
 seal-package
 ;package

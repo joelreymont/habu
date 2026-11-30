@@ -1,8 +1,9 @@
 \ heap.f - the heap: libc's calloc, realloc and free as an allocator, so a
 \ container made with ALLOCATOR runs on the system allocator. The Wasm target
 \ has no libc: there src/lib/heap/wasm.f gives the record its functions.
-\ STORAGE CLASS. PROCESS-WIDE: one record, filled at load and only read after,
-\ so tasks share it; CALLER-OWNED: the caller frees each block it takes.
+\ STORAGE CLASS. PROCESS-WIDE: two records, ALLOCATOR's and WIPING's over it,
+\ filled at load and only read after, so tasks share them; CALLER-OWNED: the
+\ caller frees each block it takes.
 
 require src/lib/error.f
 require src/lib/span.f
@@ -39,16 +40,21 @@ FUNCTION: FREE-CALL free ( ^u8 -- ) ;FUNCTION
 [then]
 
 TYPED-VARIABLE RECORD ALLOC:allocator
+TYPED-VARIABLE WIPED ALLOC:allocator
 
 : FILL ( -- )
    NULL-PTR [: ALLOC-BYTES ;] [: RESIZE-BYTES ;] [: FREE-BYTES ;]
-   RECORD ALLOC:INIT ;
+   RECORD ALLOC:INIT
+   RECORD WIPED ALLOC:WIPING ;
 
 FILL
 
 public
 
 : ALLOCATOR ( -- ^ALLOC:allocator ) RECORD ;
+
+\ The heap under ALLOC:WIPING, for bytes no freed block may keep a copy of.
+: WIPING ( -- ^ALLOC:allocator ) WIPED ;
 
 seal-package
 ;package

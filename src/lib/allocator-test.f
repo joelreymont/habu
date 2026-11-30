@@ -4,9 +4,12 @@
 \ arena has its own; DELETE and FREE leave earlier records readable; BYTES and
 \ FREE call a recording allocator's functions only for bytes, and INIT fills a
 \ record once; RESIZE keeps a block's bytes, allocates for NULL-PTR, frees at
-\ zero, rejects a negative count and skips an equal one.
+\ zero, rejects a negative count and skips an equal one. ALLOC:WIPING over a
+\ base whose free asserts the block all zero: it zeroes a block before the base
+\ frees it or it moves, keeps the bytes a resize keeps and answers added ones zero.
 require src/lib/test/assert.f
 require src/lib/allocator.f
+require src/lib/span.f
 require src/lib/arena.f
 require src/lib/test/allocator-cases.f
 
@@ -97,20 +100,34 @@ variable LAST-N
 variable FREED-STATE
 variable FREED-AT
 TYPED-VARIABLE AL ALLOC:allocator
+TYPED-VARIABLE CHECKED ALLOC:allocator
+TYPED-VARIABLE WIPED ALLOC:allocator
+4096 CELL / TYPED-BUFFER SIZES n     \ each block's length, by its cell in POOL
 
 : OFFSET ( ^u8 -- n ) NULL-PTR - POOL NULL-PTR - - ;
 
 
-\ A bump allocator over POOL that counts its calls and keeps the last length.
+\ A bump allocator over POOL that counts its calls and keeps the last length
+\ and each block's.
 : P-ALLOC ( ^u8 n -- ^u8 )
    {: st:^ len:n :}
    1 ALLOCS +!  len LAST-N !
-   st TOP @ +  len 7 + -8 and TOP +! ;
+   st TOP @ + {: p:^ :}
+   len  p OFFSET CELL / SIZES !
+   len 7 + -8 and TOP +!
+   p ;
 
 
 : P-FREE ( ^u8 ^u8 -- )
    {: st:^ p:^ :}
    1 FREES-MADE +!  st OFFSET FREED-STATE !  p OFFSET FREED-AT ! ;
+
+
+\ Frees as P-FREE does once it asserts the block all zero.
+: CLEAN-FREE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   p  p OFFSET CELL / SIZES @  >str ZEROED
+   st p P-FREE ;
 
 
 \ Moves every block, so a byte RESIZE keeps was copied.
@@ -203,9 +220,54 @@ TYPED-VARIABLE AL ALLOC:allocator
    GROWN dup SAME-SIZE dup NEGATIVE TO-ZERO FROM-NULL ;
 
 
+: DIRTY ( ^u8 n -- ) {: p:^ len:n :} $FF p len SPAN:MAKE SPAN:FILL ;
+
+
+\ The frees the base made since the count given.
+: FREED-SINCE ( n -- n ) FREES-MADE @ swap - ;
+
+
+: WIPED-FREE ( -- )
+   s" ALLOC:WIPING zeroes a block before the base frees it" T-LABEL
+   WIPED 16 ALLOC:BYTES drop {: block:^ :}
+   block 16 DIRTY
+   FREES-MADE @ {: f0:n :}
+   WIPED block ALLOC:FREE
+   f0 FREED-SINCE 1 T= ;
+
+
+: WIPED-GROWN ( -- ^u8 )
+   s" and before a resize moves it, keeping its bytes and zeroing added ones" T-LABEL
+   WIPED 8 ALLOC:BYTES drop {: block:^ :}
+   block 8 DIRTY
+   FREES-MADE @ {: f0:n :}
+   WIPED block 8 24 ALLOC:RESIZE 24 T= {: grown:^ :}
+   f0 FREED-SINCE 1 T=
+   grown c@ $FF T=  grown 7 + c@ $FF T=
+   grown 8 + 16 >str ZEROED
+   grown ;
+
+
+: WIPED-SHRUNK ( ^u8 -- )
+   {: grown:^ :}
+   s" and keeps the first bytes when it shrinks" T-LABEL
+   5 grown c!  6 grown 3 + c!
+   FREES-MADE @ {: f0:n :}
+   WIPED grown 24 4 ALLOC:RESIZE 4 T= {: cut:^ :}
+   f0 FREED-SINCE 1 T=
+   cut c@ 5 T=  cut 3 + c@ 6 T=
+   WIPED cut ALLOC:FREE ;
+
+
+: WIPES ( -- )
+   POOL [: P-ALLOC ;] [: P-RESIZE ;] [: CLEAN-FREE ;] CHECKED ALLOC:INIT
+   CHECKED WIPED ALLOC:WIPING
+   WIPED TURNS  WIPED-FREE  WIPED-GROWN WIPED-SHRUNK ;
+
+
 : RUN ( -- )
    T-RESET
-   RECORDS RESETS CHILDREN FREES CALLS RESIZES ;
+   RECORDS RESETS CHILDREN FREES CALLS RESIZES WIPES ;
 
 RUN
 T-REPORT

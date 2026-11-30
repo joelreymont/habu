@@ -21,8 +21,8 @@
 \ written by AZURE-BIND before use; the held items, each a found item's
 \ account and value, under AZURE-LOCK, held for the process's life.
 \ CALLER-OWNED: each fetch's staging vector, holding the token's line, the
-\ URL and the answer, and its fetched copy, each wiped whatever the fetch
-\ does, its CURL handle and its reader's cursor.
+\ URL and the answer, and its fetched copy, each over HEAP:WIPING and deleted
+\ whatever the fetch does, its CURL handle and its reader's cursor.
 require src/lib/secret.f
 require src/lib/net/bearer.f
 require src/lib/net/curl.f
@@ -193,11 +193,8 @@ AZURE-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-\ The vector's room holds a whole answer, so no grow frees the token or the
-\ answer unwiped.
 : AZURE-FETCH ( str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
    {: name:str dest:^ buf:^ :}
-   buf AZURE-ANSWER-CAP VEC:RESERVE
    buf AZURE-AUTH
    CURL:INIT MATCH CURL:init-result
       ready OF {: h:CURL:handle :}
@@ -206,18 +203,15 @@ AZURE-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-: AZURE-WIPE ( ^VEC:vector<u8> -- ) dup 0 VEC:RESIZE VEC:DELETE ;
-
-
 : AZURE-STAGED ( str ^VEC:vector<u8> -- bool )
    {: name:str got:^ :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
-   [: name got buf AZURE-FETCH ;] [: buf AZURE-WIPE ;] finally ;
+   HEAP:WIPING 0 [type] u8 VEC:NEW {: buf:^ :}
+   [: name got buf AZURE-FETCH ;] [: buf VEC:DELETE ;] finally ;
 
 
-: AZURE-COPY ( str -- ^VEC:vector<u8> )
-   {: text:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+: AZURE-COPY ( str ^ALLOC:allocator -- ^VEC:vector<u8> )
+   {: text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: v:^ :}
    text v VEC:APPEND v ;
 
 
@@ -246,8 +240,8 @@ AZURE-LOCK TASK:FACILITY-INIT
    {: name:str value:str :}
    AZURE-ITEMS @ {: items:^ :}
    items  items VEC:COUNT 1+  VEC:RESERVE
-   name AZURE-COPY {: account:^ :}
-   [: value AZURE-COPY ;] catch {: code:n :}
+   name HEAP:ALLOCATOR AZURE-COPY {: account:^ :}
+   [: value HEAP:WIPING AZURE-COPY ;] catch {: code:n :}
    code 0<> if account VEC:DELETE code throw then
    {: copy:^ :}
    items VEC:PUSH {: item:^ :}
@@ -281,8 +275,8 @@ AZURE-LOCK TASK:FACILITY-INIT
    AZURE-LOCK TASK:GET
    [: name dest AZURE-SERVED? ;] [: AZURE-LOCK TASK:RELEASE ;] finally
    if true exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
-   [: name got dest AZURE-ASKED ;] [: got AZURE-WIPE ;] finally ;
+   HEAP:WIPING 0 [type] u8 VEC:NEW {: got:^ :}
+   [: name got dest AZURE-ASKED ;] [: got VEC:DELETE ;] finally ;
 
 
 : AZURE-WRITE ( str str str -- )
@@ -342,9 +336,9 @@ public
 : AZURE-BIND ( str str str -- )
    {: url:str svc:str origin:str :}
    url svc origin AZURE-CHECK
-   url AZURE-TRIMMED AZURE-COPY {: vault:^ :}
-   svc AZURE-COPY {: service:^ :}
-   origin AZURE-COPY {: imds:^ :}
+   url AZURE-TRIMMED HEAP:ALLOCATOR AZURE-COPY {: vault:^ :}
+   svc HEAP:ALLOCATOR AZURE-COPY {: service:^ :}
+   origin HEAP:ALLOCATOR AZURE-COPY {: imds:^ :}
    vault AZURE-VAULT !
    service AZURE-SERVICE !
    imds AZURE-IMDS !

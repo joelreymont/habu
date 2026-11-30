@@ -442,13 +442,6 @@ VECTOR-LEN-AT INPUT-MAX cells + constant ARENA-BYTES
 \ Views a cell that holds a vector.
 CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 
-\ Zeroed before it is freed, so a freed block holds no byte the store read.
-: WIPE-DELETE ( ^VEC:vector<u8> -- )
-   {: v:^ :}
-   v NULL-PTR = if exit then
-   v 0 VEC:RESIZE
-   v VEC:DELETE ;
-
 : BYTES-MAKE ( ^u8 -- )
    >VEC-CELL {: cell:^ :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell ! ;
@@ -496,7 +489,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base RESPONSE-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base CONTENT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base ERROR-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW base KEY-LINE-AT + >VEC-CELL !
+   HEAP:WIPING 0 [type] u8 VEC:NEW base KEY-LINE-AT + >VEC-CELL !
    base VECTORS-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base PURPOSE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base ROWS-HDR-AT + CELL-VIEW ROW-BYTES BUF:N>BLEN BUF:INIT
@@ -540,7 +533,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base RESPONSE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base ERROR-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base KEY-LINE-AT + >VEC-CELL @ WIPE-DELETE
+   base KEY-LINE-AT + BYTES-DELETE
    base VECTORS-HDR-AT + CELL-VIEW BUF:DISPOSE
    base PURPOSE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base ROWS-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -1527,7 +1520,7 @@ private
 : SETTINGS-FILL ( str ^settings -- str ^settings )
    {: svc:str s :}
    SETTING-BUFFERS 0 ?do
-      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW s i SETTING-CELL !
+      HEAP:WIPING 0 [type] u8 VEC:NEW s i SETTING-CELL !
       i 1+ s MODEL-SETTINGS:READY !
    loop
    s SETTING-SERVICE SETTING-BUF {: sv:^ :}
@@ -1547,7 +1540,7 @@ private
 
 : SETTINGS-RELEASE ( ^settings -- )
    {: s :}
-   s MODEL-SETTINGS:READY @ 0 ?do s i SETTING-BUF WIPE-DELETE loop
+   s MODEL-SETTINGS:READY @ 0 ?do s i SETTING-BUF VEC:DELETE loop
    s MODEL-SETTINGS:BUFS @ SETTING-BUFFERS cells
       MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
    NULL-PTR s MODEL-SETTINGS:BUFS !
@@ -2378,8 +2371,6 @@ private
       s" pass API-KEY! the service and account of the store item holding the key"
       CONFIG-REJECT
    then
-   \ The prefix goes in first: growth for the key comes before the key's first
-   \ byte, so a freed block holds only the prefix.
    KEY-PREFIX$ c KEY-LINE-BUF VEC:APPEND
    c KEY-FETCH
    c KEY-LINE-BUF VEC:BYTES ;
