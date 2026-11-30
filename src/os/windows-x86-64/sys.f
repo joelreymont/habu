@@ -7,6 +7,12 @@
 \ may clobber rax, rcx, rdx, r8-r11 and xmm0-xmm5: WIN-CALL, saves rdx, r8, r9
 \ and r10 itself. xmm0-xmm5 are not kept.
 \
+\ THE FRAME. WIN-CALL, takes its n arguments as the caller pushed them, last
+\ first, so argument 1 is at [rsp], and drops them after the call. From the
+\ aligned rsp: the 32-byte home space, arguments 5..n, then the rsp of the four
+\ saves, which reloads rsp after the call since a callee returns with rsp as it
+\ was.
+\
 \ THE IMPORT SLOT. The image loads at its fixed base LINUX-LAYOUT:IMAGE-VA. A
 \ KERNEL32 function's address is read at run time from its IAT slot: the base,
 \ plus the IAT's RVA (the u32 at base + PE:IAT-RVA-OFF), plus PE:SLOT-OFF of
@@ -33,10 +39,7 @@ $8000 constant MEM-RELEASE
 
 \ ---- the call ----------------------------------------------------------------
 \ Calls KERNEL32 import `name` with the n arguments the caller pushed, last
-\ first, so argument 1 is at [rsp]; rax answers and the arguments are dropped.
-\ Frame from the aligned rsp: the 32-byte home space, arguments 5..n, then the
-\ rsp of the four saves, which reloads rsp after the call since a callee
-\ returns with rsp as it was.
+\ first; rax answers. Keeps every register but rax, rcx and r11.
 : WIN-CALL, ( str n -- ) {: name:str n:n :}
    name PE:IMPORT-ROW PE:SLOT-OFF {: slot:n :}
    n 4 - 0 max {: spill:n :}
@@ -66,9 +69,8 @@ $8000 constant MEM-RELEASE
    R8 ASM-SINK ENC-POP  RDX ASM-SINK ENC-POP
    n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
 
-\ Reads a byte in each page of [rsi, rsi + rdx), so a page the fault handler
-\ commits on touch is committed before kernel32 is handed the buffer: the kernel
-\ fails a call on an uncommitted page instead of faulting.
+\ Reads a byte of each page of [rsi, rsi + rdx) so the handler commits it first:
+\ kernel32 fails a call on an uncommitted page instead of faulting.
 : PROBE, ( -- )
    LBL LBL {: page:label done:label :}
    RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
@@ -83,8 +85,7 @@ $8000 constant MEM-RELEASE
 
 \ ---- the runtime's OS calls ----------------------------------------------------
 \ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
-\ written count are 32 bits wide, so both are read zero-extended. With rcx =
-\ -4096, `cmp rcx, rax` sets CF exactly when rax is in [-4095, -1].
+\ written count are 32 bits wide, so both are read zero-extended.
 : OS-WRITE, ( -- )
    LBL {: have:label :}
    PROBE,

@@ -12,7 +12,8 @@
 \ use when that is at least MIN-BLOCK. A region is REGION-BYTES, or as many
 \ 64 KiB pages as a larger request takes.
 \ STORAGE CLASS. PROCESS-WIDE: the lists are mutable and unlocked; a Wasm
-\ module or a Windows program runs one task. CALLER-OWNED: the caller frees each block it takes.
+\ module or a Windows program runs one task. CALLER-OWNED: the caller frees
+\ each block it takes.
 
 HB-TARGET-WASM? HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/error.f

@@ -1,11 +1,26 @@
 \ boot.f - the windows-x86-64 seam's boot words, package X64BOOT: the VM
-\ stacks, the DATA window and its fill from the PE carrier, and the vectored
-\ exception handler that commits DATA's pages on first touch.
+\ stacks, the DATA window and its fill from the PE carrier, the argument and
+\ environment vectors, and the vectored exception handler that commits DATA's
+\ pages on first touch.
 \
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA and each page
-\ is committed by the handler when code first touches it. A kernel32 call
-\ handed an uncommitted page fails instead of faulting: the seam's calls that
-\ pass a buffer probe it first (sys.f PROBE,).
+\ is committed by the handler when code first touches it.
+\
+\ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
+\ line and one block of NAME=value strings, both converted to UTF-8 by
+\ WideCharToMultiByte into one MAP-ANON, block: argv's na + 1 cells, the line's
+\ na bytes, envp's ne + 1 cells, the environment's ne bytes. Every argument and
+\ variable takes a byte of input, so the cell counts bound them. The line is
+\ split in place, in one pass, by the C runtime's rules, which never write more
+\ than they have read; three phases, with a quoted flag and a backslash count:
+\ - PROGRAM, argument 0: a quote flips quoted; a blank outside quotes ends it;
+\   any other byte, a backslash too, is written.
+\ - GAP: blanks are passed; any other byte opens an argument, quoted off.
+\ - ARGUMENT: a backslash is counted. A quote writes half the count; after an
+\   odd count the quote is written; after an even one, inside quotes a doubled
+\   quote writes one quote, else quoted flips. Any other byte writes the count,
+\   then a blank outside quotes ends the argument and any other byte is written.
+\ A NUL ends the line in every phase.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
@@ -21,9 +36,8 @@ package X64BOOT
 using X64ASM
 using X64CODE
 
-\ The handler's facts: the access violation's code, where EXCEPTION_RECORD
-\ holds ExceptionInformation[0], the access kind, and [1], the faulting
-\ address, and the page it commits.
+\ The access violation's code; ExceptionInformation[0], the access kind, and
+\ [1], the faulting address, as EXCEPTION_RECORD offsets; one commit's bytes.
 $C0000005 constant ACCESS-VIOLATION
 32 constant FAULT-KIND-AT
 40 constant FAULT-ADDRESS-AT
@@ -57,9 +71,8 @@ variable ARGS-BAD
    RAX RDI ASM-SINK ENC-CMP-RR  C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
-\ rax = rdi = DATA, the DATA-SIZE reservation at DATA-VA; then the handler
-\ that commits its pages is registered first in line, before any code touches
-\ DATA. Clobbers rcx and r11.
+\ rax = rdi = DATA, reserved at DATA-VA, and its commit-on-touch handler
+\ registered first in line before code touches DATA. Clobbers rcx and r11.
 : DATA-REGION, ( -- )
    X64CODE:LBL DATA-FAULT !
    PAGE-READWRITE PUSH-IMM,  MEM-RESERVE PUSH-IMM,
@@ -78,9 +91,8 @@ variable ARGS-BAD
    0 >R32 RAX PE:CARRIER-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX LINUX-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
-\ The cell runs the table's last record [from][to] names are stored first, then
-\ each page run [off][bytes] copies the carrier's next bytes, from its first
-\ on, to DATA + off; the handler commits DATA's pages as they are written.
+\ Stores the cell runs the table's last record [from][to] names, then copies
+\ each page run [off][bytes] from the carrier, in order, to DATA + off.
 : DATA-FILL, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
@@ -202,9 +214,11 @@ $5C constant BACKSLASH-BYTE
 
 \ r8 = na, the line's UTF-8 bytes with its NUL; r9 = ne, the block's.
 : ARGS-SIZES, ( -- )
-   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  -1 PUSH-IMM,  RBX TO-UTF8,
+   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
+   -1 PUSH-IMM,  RBX TO-UTF8,
    R8 RAX ASM-SINK ENC-MOV-RR
-   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  RDI ASM-SINK ENC-PUSH  RDX TO-UTF8,
+   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
+   RDI ASM-SINK ENC-PUSH  RDX TO-UTF8,
    R9 RAX ASM-SINK ENC-MOV-RR ;
 
 \ r10 = argv, the start of a block of 9 * (na + ne) + 16 bytes, stored in
@@ -258,9 +272,7 @@ $5C constant BACKSLASH-BYTE
    11 >R8 OUT-BYTE,  RCX ASM-SINK ENC-DEC  more JMP,
    done LBL, ;
 
-\ PROGRAM, argument 0, opened before its first byte: a quote flips quoted,
-\ a blank outside quotes ends it and goes to `gap`, a NUL goes to `end`;
-\ any other byte, a backslash too, is written.
+\ PROGRAM: argument 0, opened before its first byte; leaves to gap or end.
 : PROGRAM-ARG, ( label label -- ) {: gap:label end:label :}
    LBL LBL LBL LBL {: next:label flip:label blank:label write:label :}
    OPEN-ARG,
@@ -273,9 +285,7 @@ $5C constant BACKSLASH-BYTE
    END-STRING,  gap JMP,
    flip LBL,  R10 1 >IMM8 ASM-SINK ENC-XOR-RI8  next JMP, ;
 
-\ GAP, entered at `gap`: blanks are passed, a NUL goes to `done`, and any
-\ other byte opens an argument, quoted off and no backslashes counted, and
-\ is read again by ARGUMENT, which follows.
+\ GAP, entered at gap; falls into ARGUMENT, which reads the opening byte again.
 : GAP, ( label label -- ) {: gap:label done:label :}
    LBL {: skip:label :}
    skip LBL,  RSI ASM-SINK ENC-INC
@@ -285,9 +295,7 @@ $5C constant BACKSLASH-BYTE
    skip IF-BLANK,
    OPEN-ARG,  R10 ZERO-REG,  RDX ZERO-REG, ;
 
-\ ARGUMENT's quote after rdx backslashes: half of them are written. After an
-\ even count, a quote follows a quoted quote, which is passed, else quoted
-\ flips; after an odd count a quote is written. Then to `next`.
+\ ARGUMENT's quote after rdx backslashes; then to next.
 : QUOTE-ARG, ( label -- ) {: next:label :}
    LBL LBL {: lit:label flip:label :}
    RCX RDX ASM-SINK ENC-MOV-RR  RCX 1 >IMM8 ASM-SINK ENC-SHR-RI8
@@ -300,10 +308,7 @@ $5C constant BACKSLASH-BYTE
    lit LBL,  RDX ZERO-REG,  0 >R8 OUT-BYTE,  next JMP,
    flip LBL,  RDX ZERO-REG,  R10 1 >IMM8 ASM-SINK ENC-XOR-RI8  next JMP, ;
 
-\ ARGUMENT: a backslash is counted in rdx, a quote is QUOTE-ARG,'s. Any
-\ other byte writes the counted backslashes first: then a blank outside
-\ quotes ends the argument and goes to `gap`, a NUL goes to `end`, and any
-\ other byte is written.
+\ ARGUMENT: rdx counts backslashes; leaves to gap or end.
 : ARGUMENT, ( label label -- ) {: gap:label end:label :}
    LBL LBL LBL LBL {: next:label quote:label other:label blank:label :}
    LBL {: write:label :}
@@ -321,9 +326,8 @@ $5C constant BACKSLASH-BYTE
    blank LBL,  R10 R10 ASM-SINK ENC-TEST-RR  C-NE write JCC,
    END-STRING,  gap JMP, ;
 
-\ Splits the line at rbx in place, from rsi to rdi, its addresses from r8 =
-\ argv on, then a null; ARGC-CELL = r9, the count. r10 is the quoted flag.
-\ rbx = the block. The output never outruns the input it has read.
+\ Splits the line at rbx, reading rsi and writing rdi, its addresses from r8 =
+\ argv; ARGC-CELL = r9, r10 the quoted flag. Leaves rbx the environment.
 : SPLIT-LINE, ( -- )
    LBL LBL LBL {: gap:label end:label done:label :}
    RDI RBX ASM-SINK ENC-MOV-RR  RSI RBX ASM-SINK ENC-XCHG-RR
@@ -353,14 +357,8 @@ $5C constant BACKSLASH-BYTE
    done LBL,
    0 >IMM32 R8 MEM-AT ASM-SINK ENC-MOV-MI32 ;
 
-\ Builds what the Linux kernel hands a process (env-base.f): Windows gives
-\ one UTF-16 command line and one block of NAME=value strings. Both become
-\ UTF-8 through WideCharToMultiByte in one MAP-ANON, block: argv's na + 1
-\ cells, the line's na bytes, envp's ne + 1 cells, the environment's ne
-\ bytes. Every argument and variable takes a byte, so the cell counts bound
-\ them and the line is split in one pass, in place, by the C runtime's
-\ rules: PROGRAM-ARG,, GAP, and ARGUMENT, are the machine's three phases.
-\ Keeps every register but rax, rcx and r11.
+\ Fills ARGC-CELL, ARGV-CELL and ENVP-CELL. Keeps every register but rax, rcx
+\ and r11.
 : ARGS, ( -- )
    X64CODE:LBL ARGS-BAD !
    ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  ARGS-MAP,  ARGS-CONVERT,
