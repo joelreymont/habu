@@ -1225,6 +1225,50 @@ package SPARQL
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
 
+\ Sources with `rows`, their subjects unique: rdf:type and urn:label of a
+\ node, by k.node_rows' ok and labelled, and of a fact, by k.fact_rows' ok;
+\ node and fact are disjoint parts of id.
+: ROW-JOIN-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}]}" ;
+
+\ The statement of the query on ROW-JOIN-STORE with each `from` replaced
+\ by `to`.
+: ROW-JOIN-SQL ( str str str ^ALLOC:allocator -- str )
+   {: q:str from:str to:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: store:^ :}
+   ROW-JOIN-STORE from to store PAIR-REPLACE
+   q store VEC:BYTES al PAIR-SQL ;
+
+\ Two rows unions on one subject read one row of each F they share, one
+\ union of a branch per F testing both patterns' conditions in its ok,
+\ unless a subject slot is not unique or one reads two sources of one F.
+: TEST-ROW-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" SELECT * WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?k . ?s <urn:label> ?l }"
+   {: q:str :}
+   s" two rows unions on one subject are one union, a branch per F" T-LABEL
+   q s" ]}" s" ]}" al ROW-JOIN-SQL {: got:str :}
+   got s"  UNION ALL " STR:COUNT-SUB 1 T=
+   got s" k.node_rows AS u" STR:COUNT-SUB 1 T=
+   got s" k.fact_rows AS u" STR:COUNT-SUB 1 T=
+   got s" k.label AS" STR:COUNT-SUB 0 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
+   got s" k.name_term(u.kind) AS v1, u.label AS v2, (u.ok AND u.labelled AND "
+   STR:COUNT-SUB 1 T=
+   got s" u.flabel AS v2, (u.ok AND " STR:COUNT-SUB 1 T=
+   got s" ) AS t1 WHERE t1.ok)" STR:COUNT-SUB 1 T=
+   s" a subject slot that is not unique keeps two unions" T-LABEL
+   q s\" \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   s\" \"node\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   al ROW-JOIN-SQL {: loose:str :}
+   loose s"  UNION ALL " STR:COUNT-SUB 2 T=
+   loose s" k.node_rows AS u" STR:COUNT-SUB 2 T=
+   s" two sources of one F in a union keep two unions" T-LABEL
+   q s" ]}"
+   s\" , {\"from\": \"k.alias\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\"}}]}"
+   al ROW-JOIN-SQL {: twice:str :}
+   twice s"  UNION ALL " STR:COUNT-SUB 3 T=
+   twice s" k.node_rows AS u" STR:COUNT-SUB 3 T= ;
+
 \ A nested group that is its parent's only pattern adds its items and
 \ FILTERs to the parent's, unless the parent is an OPTIONAL's group.
 : TEST-MERGED ( ^ARENA:arena -- ) {: arena:^ :}
@@ -1244,7 +1288,8 @@ package SPARQL
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
-   [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH ;
+   [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
+   [: TEST-ROW-JOIN ;] ARENA:WITH ;
 
 TEST-EMIT
 

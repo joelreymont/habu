@@ -43,9 +43,13 @@
 \ first, are its column ok, which the group tests beside the meets on the
 \ union's columns. PostgreSQL pulls into a union's append only a branch of
 \ one table with no WHERE, so it can probe or hash such a union; it has no
-\ arms. A nested group, and a GRAPH of a named graph's IRI, with no
-\ OPTIONAL, MINUS, BIND or FILTER directly in it adds its items to its
-\ parent's, join being associative. So does a nested group that is the
+\ arms. Two rows unions of one run on one subject variable read one row of
+\ each F they share, as one union with a branch per such F, where each
+\ source's subject slot is a unique column, neither reads two sources of
+\ one F, and any two sources across them share F and subject slot or hold
+\ no subject in common. A nested group, and a GRAPH of a named graph's
+\ IRI, with no OPTIONAL, MINUS, BIND or FILTER directly in it adds its
+\ items to its parent's, join being associative. So does a nested group that is the
 \ only pattern of the group being folded (not an OPTIONAL's) or of such a
 \ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
 \ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
@@ -437,7 +441,8 @@ STRUCTURE choice DERIVE addr
 ;STRUCTURE
 
 \ A group's item: a triple's or BIND's node, or zero and a derived table.
-\ A triple's columns are its variables by part, made with its first choice.
+\ A triple's columns are its variables by part, made with its first choice,
+\ then those of each rows union JOIN-ROW folds into it.
 STRUCTURE item DERIVE addr
    FIELD node n
    FIELD data n  \ a VALUES's node, else 0
@@ -457,6 +462,9 @@ STRUCTURE item DERIVE addr
    \ else NULL-PTR.
    FIELD where ^clause
    FIELD folded bool  \ its step has joined it to the group's relation
+   \ The next rows union JOIN-ROW folded into the chain this item starts,
+   \ else NULL-PTR.
+   FIELD joined ^item
 ;STRUCTURE
 
 \ What a level stands for: a group, or a marker around the compile of a
@@ -1815,7 +1823,7 @@ defer EXISTS-SQL ( ^plan n -- )
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
    NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-UNION-TABLE !
-   NULL-PTR it ITEM-WHERE !
+   NULL-PTR it ITEM-WHERE ! NULL-PTR it ITEM-JOINED !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
@@ -3459,12 +3467,16 @@ STRUCTURE fixes DERIVE addr
    plan rs alias group RELATION-FROM @ where +TRIPLE-FROM
    plan triple recs alias occs where 0 SLOTS-SQL occs ;
 
+\ Adds the source's `rows` c under u to where.
+: +ROWS-OK ( ^plan ^source ^clause -- )
+   {: plan src:^ where:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" u." +SQL v src SOURCE-WHERE @ +SQL plan where v +CONDITION ;
+
 \ Writes the source's `rows` F as u, and its c first in where.
 : +ROWS-FROM ( ^plan ^source ^rel ^clause -- )
    {: plan src:^ from:^ where:^ :}
-   from src SOURCE-ROWS @ s" u" +FROM
-   plan NEW-SQL {: v:^ :}
-   v s" u." +SQL v src SOURCE-WHERE @ +SQL plan where v +CONDITION ;
+   from src SOURCE-ROWS @ s" u" +FROM plan src where +ROWS-OK ;
 
 \ One branch of a union: the triple over the records, of one description
 \ source, as r, a relation of its own; for a rows union it reads the
@@ -4110,6 +4122,69 @@ STRUCTURE fixes DERIVE addr
       ENDOF
    ;MATCH ;
 
+\ The first record of the item's live choices read from description
+\ source origin, else NULL-PTR.
+: ORIGIN-SOURCE ( ^plan ^item n -- ^source )
+   {: plan it:^ origin:n :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c ORIGIN origin = if
+            plan c CHOICE-SOURCE @ SOURCE@ unloop exit
+         then
+      then
+   loop NULL-PTR ;
+
+\ The description source of the item's live choices whose `rows` F and
+\ subject slot are src's, else -1.
+: ROW-ORIGIN ( ^plan ^item ^source -- n )
+   {: plan it:^ src:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ {: x:^ :}
+         x SOURCE-ROWS @ src SOURCE-ROWS @ STR:=
+         x SOURCE-S @ src SOURCE-S @ SAME-SLOT? and if
+            x SOURCE-ORIGIN @ unloop exit
+         then
+      then
+   loop -1 ;
+
+\ Whether each rows union folded into the item has a ROW-ORIGIN for
+\ description source origin.
+: JOINED-ALL? ( ^plan ^item n -- bool )
+   {: plan it:^ origin:n :}
+   it ITEM-JOINED @ NULL-PTR = if true exit then
+   plan it origin ORIGIN-SOURCE {: src:^ :}
+   it ITEM-JOINED @ begin dup NULL-PTR <> while
+      {: x:^ :}
+      plan x src ROW-ORIGIN 0< if false exit then
+      x ITEM-JOINED @
+   repeat drop true ;
+
+\ Branch b also reads the triple over the records from its row u: their
+\ `rows` c, then their slots after the subject, met in b's bindings.
+: +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
+   {: plan triple:n recs:^ b:^ :}
+   b RELATION-WHERE @ {: where:^ :}
+   plan plan recs 0 VEC:AT @ SOURCE@ where +ROWS-OK
+   plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
+   plan triple recs s" u" occs where 1 SLOTS-SQL
+   plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
+
+\ Branch b, of description source origin, reads each rows union folded
+\ into the item from its row.
+: +JOINED ( ^plan ^item n ^relation -- )
+   {: plan it:^ origin:n b:^ :}
+   plan it origin ORIGIN-SOURCE {: src:^ :}
+   it ITEM-JOINED @ begin dup NULL-PTR <> while
+      {: x:^ :}
+      plan x ITEM-NODE @ plan x plan x src ROW-ORIGIN LIVE-OF b +ROW-SLOTS
+      x ITEM-JOINED @
+   repeat drop ;
+
 \ Branch b over the records of description source origin, of a rows union
 \ where rows holds; what it reads in the work arena is cut back once b is
 \ built.
@@ -4119,12 +4194,13 @@ STRUCTURE fixes DERIVE addr
    work ARENA:MARK {: mark:n :}
    plan it origin LIVE-OF {: recs:^ :}
    plan it ITEM-NODE @ recs b rows SOURCE-BRANCH
+   plan it origin b +JOINED
    work mark ARENA:CUT ;
 
-\ Sets the item's branches, one per description source it reads, in the
-\ texts and their run's region unless ts is NULL-PTR, those of a rows union
-\ where rows holds. Each counts one read, the first the item's own, merged
-\ or not: it holds records.
+\ Sets the item's branches, one per description source it reads that
+\ JOINED-ALL? holds of, in the texts and their run's region unless ts is
+\ NULL-PTR, those of a rows union where rows holds. Each counts one read,
+\ the first the item's own, merged or not: it holds records.
 : BRANCHES ( ^plan ^item bool ^texts -- )
    {: plan it:^ rows:bool ts:^ :}
    ts NULL-PTR = if plan TEXTS else ts then {: tx:^ :}
@@ -4135,8 +4211,10 @@ STRUCTURE fixes DERIVE addr
    branches origins LEN VEC:RESERVE
    plan tx [:
       origins LEN 0 ?do
-         i 0<> if plan +READ then
-         plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
+         plan it origins i VEC:AT @ JOINED-ALL? if
+            branches VEC:COUNT 0<> if plan +READ then
+            plan it origins i VEC:AT @ branches VEC:PUSH rows ORIGIN-BRANCH
+         then
       loop ;] IN-TEXTS
    branches it ITEM-BRANCHES !
    work mark ARENA:CUT ;
@@ -7461,6 +7539,103 @@ STRUCTURE term-list DERIVE addr
       then
    loop plan it BRANCHES-READ? 0= ;
 
+\ Whether records x and y, live in one rows union, may read one row each:
+\ of one description source, one subject slot; of two, two `rows` Fs.
+: OWN-ROWS? ( ^source ^source -- bool )
+   {: x:^ y:^ :}
+   x SOURCE-ORIGIN @ y SOURCE-ORIGIN @ = if
+      x SOURCE-S @ y SOURCE-S @ SAME-SLOT? exit
+   then
+   x SOURCE-ROWS @ y SOURCE-ROWS @ STR:= 0= ;
+
+\ Whether every live record of the item reads its subject from a unique
+\ column, and each two are OWN-ROWS?.
+: ROWS-APART? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT CHOICE-ALIVE @ if
+         plan cs i VEC:AT CHOICE-SOURCE @ SOURCE@ {: x:^ :}
+         x SOURCE-S @ SLOT-UNIQUE? 0= if false unloop exit then
+         i 0 ?do
+            cs i VEC:AT CHOICE-ALIVE @ if
+               x plan cs i VEC:AT CHOICE-SOURCE @ SOURCE@ OWN-ROWS? 0= if
+                  false unloop unloop exit
+               then
+            then
+         loop
+      then
+   loop true ;
+
+\ Whether records x and y, of two rows unions, read their subject from one
+\ row, by one `rows` F and subject slot, or hold no subject in common.
+: ROW-PAIR? ( ^plan ^source ^source -- bool )
+   {: plan x:^ y:^ :}
+   x SOURCE-ROWS @ y SOURCE-ROWS @ STR:=
+   x SOURCE-S @ y SOURCE-S @ SAME-SLOT? and if true exit then
+   plan x SOURCE-S @ SLOT-KIND y SOURCE-S @ SLOT-KIND KINDS-COMPATIBLE? 0= ;
+
+\ Whether union items a and b, of one run, are rows unions of one subject
+\ variable that read one row of each `rows` F they share for it: each
+\ ROWS-APART?, and each two of their live records ROW-PAIR?.
+: SAME-ROW? ( ^plan ^item ^item -- bool )
+   {: plan a:^ b:^ :}
+   a ITEM-UNION @ b ITEM-UNION @ and 0= if false exit then
+   plan TREE {: state :}
+   state a ITEM-NODE @ 0 PART {: subject:n :}
+   state subject VARIABLE? 0= if false exit then
+   plan subject state b ITEM-NODE @ 0 PART SAME-NODE? 0= if false exit then
+   plan a ROWS-UNION? 0= if false exit then
+   plan b ROWS-UNION? 0= if false exit then
+   plan a ROWS-APART? 0= if false exit then
+   plan b ROWS-APART? 0= if false exit then
+   a ITEM-CHOICES @ {: ca:^ :} b ITEM-CHOICES @ {: cb:^ :}
+   ca VEC:COUNT 0 ?do
+      ca i VEC:AT CHOICE-ALIVE @ if
+         plan ca i VEC:AT CHOICE-SOURCE @ SOURCE@ {: x:^ :}
+         cb VEC:COUNT 0 ?do
+            cb i VEC:AT CHOICE-ALIVE @ if
+               plan x plan cb i VEC:AT CHOICE-SOURCE @ SOURCE@ ROW-PAIR? 0= if
+                  false unloop unloop exit
+               then
+            then
+         loop
+      then
+   loop true ;
+
+\ Folds rows union b into the chain a starts: a binds b's variables after
+\ its own, and b writes nothing of its own.
+: JOIN-ROW ( ^plan ^item ^item -- )
+   {: plan a:^ b:^ :}
+   a begin dup ITEM-JOINED @ NULL-PTR <> while ITEM-JOINED @ repeat
+   b swap ITEM-JOINED !
+   a ITEM-COLUMNS @ {: ac:^ :} b ITEM-COLUMNS @ {: bc:^ :}
+   plan ac VEC:COUNT bc VEC:COUNT + NEW-BINDINGS {: cols:^ :}
+   ac VEC:COUNT 0 ?do ac i VEC:AT cols COPY-BINDING loop
+   bc VEC:COUNT 0 ?do bc i VEC:AT cols COPY-BINDING loop
+   cols a ITEM-COLUMNS ! true b ITEM-FOLDED ! ;
+
+\ The first item among from up to at, not folded, that SAME-ROW? holds of
+\ with item at, else NULL-PTR.
+: ROW-TARGET ( ^plan ^VEC:vector<item> n n -- ^item )
+   {: plan items:^ from:n at:n :}
+   items at VEC:AT {: b:^ :}
+   at from ?do
+      items i VEC:AT {: a:^ :}
+      a ITEM-FOLDED @ 0= if
+         plan a b SAME-ROW? if a unloop exit then
+      then
+   loop NULL-PTR ;
+
+\ Folds each later rows union of items from..to into the first SAME-ROW?
+\ holds with: that one's branches read the two from one row of each F.
+: JOIN-ROWS ( ^plan ^VEC:vector<item> n n -- )
+   {: plan items:^ from:n to:n :}
+   to from ?do
+      plan items from i ROW-TARGET {: a:^ :}
+      a NULL-PTR <> if plan a items i VEC:AT JOIN-ROW then
+   loop ;
+
 \ Whether r SHARES-ALWAYS? with the item, and a branch PROBED one of
 \ those bindings.
 : PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
@@ -7693,16 +7868,20 @@ ENUM fold-on unlinked end ;ENUM
    rg NULL-PTR = if NULL-PTR exit then
    rg REGION-ALLOCATOR NEW-TRANSIENT ;
 
-\ Folds the run from..to in connected order, the unions' branches built
-\ first: LATE runs before each driver UNLINKED? holds of, and at the end.
-\ The unread unions' blocks go back for later runs once the run ends.
+\ Folds the run from..to in connected order, its rows unions joined and
+\ the unions' branches built first: LATE runs before each driver UNLINKED?
+\ holds of, and at the end. The unread unions' blocks go back for later
+\ runs once the run ends.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan items from to r CONNECT
+   plan items from to JOIN-ROWS
    plan items from to RUN-REGION {: rg:^ :} rg RUN-TEXTS {: ts:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if plan it plan it ROWS-UNION? ts BRANCHES then
+      it ITEM-UNION @ it ITEM-FOLDED @ 0= and if
+         plan it plan it ROWS-UNION? ts BRANCHES
+      then
    loop
    to from ?do
       items i VEC:AT {: it:^ :}

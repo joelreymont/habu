@@ -84,6 +84,26 @@ private
    s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED ;
 
+\ The store's description with four sources alone, each giving `rows`:
+\ rdfs:label and rdf:type of node's classes 10 and 11 and of its other
+\ nodes, things, each part's F all nodes, the things' a false row of
+\ subject 6 too; the rdf:type sources' Fs end in type.
+: ROW-JOIN-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: type:str a:^ :}
+   a TEXT-VEC {: sql:^ :}
+   s" select jsonb_set(s,'{sources}',format($j$[" sql VEC:APPEND
+   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node)\",\"where\":\"ok\"}},"
+   sql VEC:APPEND
+   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id NOT IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}},"
+   sql VEC:APPEND
+   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node%1$s)\",\"where\":\"ok\"}},"
+   sql VEC:APPEND
+   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id NOT IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node%1$s UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}}"
+   sql VEC:APPEND
+   s" ]$j$,$t$" sql VEC:APPEND  type sql VEC:APPEND
+   s" $t$)::jsonb)::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
+   sql $ s" 1048576" a DESCRIBED ;
+
 \ The store's description whose mark source reads, unscoped, also a row
 \ `from` lacks: subject 1, object 9.
 : UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
@@ -491,6 +511,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ whose statement reads a union from its sources' `rows`.
 : ROWS-ALIKE ( str str -- ) [: ROWS-ALIKE-IN ;] ARENA:WITH ;
 
+: ROW-JOIN-IN ( str str str n ^ARENA:arena -- )
+   {: q:str w:str type:str n:n a:^ :}
+   q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
+   pdoc $ w a UNQUOTE $ a false SAME? TTRUE
+   q type a ROW-JOIN-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" id IN (10,11) AS ok" STR:COUNT-SUB n T=
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ The query answers the expected document on the store and on
+\ ROW-JOIN-STORE of type, whose statement reads the classes' F n times.
+: ROW-JOIN ( str str str n -- ) [: ROW-JOIN-IN ;] ARENA:WITH ;
+
 \ A part before its parent, a list of datatypes one with an escape, a
 \ shape of any term.
 : SPELLED-SHAPES ( -- str )
@@ -890,6 +922,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s a t:10 MINUS { ?s ?p t:1 } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    ROWS-ALIKE ;
+
+\ Two rows unions on one subject answer as on the store, the false rows
+\ never seen: one union reading each F once where their sources share
+\ the Fs, two unions where they share none.
+: ROW-JOINS ( -- )
+   s" SELECT ?s ?l ?k WHERE { ?s rdfs:label ?l . ?s a ?k }" {: q:str :}
+   s" {'head':{'vars':['s','l','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Mill'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Spindle'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Bolt'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'b'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:41'},'l':{'type':'literal','value':'B'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'a'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:43'},'l':{'type':'literal','value':'é'},'k':{'type':'uri','value':'urn:test:12'}}]}}"
+   {: w:str :}
+   q w s" " 1 ROW-JOIN  q w s"  AS n" 2 ROW-JOIN ;
 
 \ Two triples of one constant subject, each its own FROM item of the mark
 \ source, share one EXISTS.
@@ -2840,7 +2881,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS STRING-KEYS
-   FIXED-KEYS UNSCOPED-READS ROWS-READS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   FIXED-KEYS UNSCOPED-READS ROWS-READS ROW-JOINS ONE-EXISTS TYPED-COLUMNS
+   DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS DISTINCT-CONSTANTS WIDE FORMS
