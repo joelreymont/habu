@@ -717,8 +717,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" W-CHECK-STOPPED" FIELD=
    0 s" ffi-call" 2 19 42 50 FX-PATH$ CANON$ FX$ AT-IN ;
 
-\ A program's word of a target predicate's spelling is no engine answer to
-\ --verify-only: its `[if]` is left to the run, as any other flag is.
+\ A program's word spelled as a target predicate or as `or` is no engine
+\ answer to --verify-only: its `[if]` is left to the run, as any other flag is.
 : TEST-PROGRAM-TARGET-WORD ( -- )
    s" a package's word of a target predicate's spelling" T-LABEL
    SB-RESET
@@ -740,11 +740,21 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 1 CHECK-EXIT
    GJA-LINE# @ 1 T=
    0 s" code" s" W-CHECK-STOPPED" FIELD=
-   0 s" [if]" 3 21 85 89 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" [if]" 3 21 85 89 FX-PATH$ CANON$ FX$ AT-IN
+   s" a package's or between target predicates" T-LABEL
+   SB-RESET
+   s" package P" SB-APPEND LF+
+   s" : or ( bool bool -- bool ) drop ;" SB-APPEND LF+
+   s" HB-TARGET-WASM? HB-TARGET-WASM? or [if] require target-absent.f [then]" SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" package-or.f" FIXTURE!
+   s" --verify-only" 1 CHECK-EXIT
+   GJA-LINE# @ 1 T=
+   0 s" code" s" W-CHECK-STOPPED" FIELD=
+   0 s" [if]" 3 36 79 83 FX-PATH$ CANON$ FX$ AT-IN ;
 
-\ --verify-only settles a top-level `[if]` whose flag joins target predicates
-\ with `or`, `and` and `0=`, as the load does: each line's flag is false on a
-\ Linux or macOS host, so the check skips both arms and reads on.
+\ --verify-only settles an `[if]` on target predicates joined by `or`, `and`
+\ and `0=`: on Linux and macOS each flag is false, so it skips both arms.
 : TEST-TARGET-FLAG-JOIN ( -- )
    s" target predicates joined by or, and and 0=" T-LABEL
    SB-RESET

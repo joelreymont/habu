@@ -680,8 +680,8 @@ forth.md: **Errors**, **Integer arithmetic**.
 - A file picks its target's file at its top level, `HB-TARGET-MACOS? [if]
   require src/lib/secret/macos.f [then]`, never from inside a word: a build
   rejects a load a word runs (`include: a word loaded or provided a file
-  during a build`). The verifier follows a `[if]` only after a target predicate, or one
-  and `0=`. A file that builds for some
+  during a build`). The verifier follows a `[if]` only after target predicates
+  joined by core `0=`, `or` and `and`. A file that builds for some
   targets only states them on its first code line, before its requires:
   `HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET`. `HB-TARGET-LINUX?` is
   every Linux, `HB-TARGET-LINUX-ARM64?` and `HB-TARGET-LINUX-X86-64?` one

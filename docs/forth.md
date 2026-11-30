@@ -1110,7 +1110,8 @@ named words, with one word that runs them in order.
   nested `[if]`s, those in comments and strings too:
   `HB-TARGET-MACOS? [if] require src/lib/secret/macos.f [then]`. There is no
   `[else]`; the other arm tests the negated flag. The source verifier follows a
-  `[if]` only right after a target predicate, or a predicate and `0=`. A word
+  `[if]` only right after target predicates joined by the engine's `0=`, `or`
+  and `and`. A word
   a build runs never loads or provides a file: hb's loader runs a top-level `require` or `provided`
   (src/habu/interpreter.f LOADER?), but a word's load or provide calls the
   build's own copy of the loader, whose loads and rows the linker never sees,
