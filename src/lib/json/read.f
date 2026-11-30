@@ -740,11 +740,8 @@ create UNESC-MAP
    lead UTF3-END >= lead UTF4-END < and if state lead SCAN-UTF4 exit then
    E-JSON-READ-STRING throw ;
 
-\ The offset of the first byte at or after pos that the cursor words must
-\ check - a quote, a control byte, a UTF-8 lead, or the backslash of a \u,
-\ invalid or unfinished escape - or the source length, and whether it stepped
-\ over a one-letter escape. Printable ASCII and those escapes need no other
-\ check.
+\ The offset at or after pos of the first quote, control byte, UTF-8 lead or
+\ backslash not of a one-letter escape, else the length; whether it passed one.
 : PLAIN-END ( str n -- n bool ) {: s:str pos:n :}
    false
    s STR:LEN pos ?do

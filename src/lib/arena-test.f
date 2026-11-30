@@ -725,10 +725,8 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 28. A CUT that ends two page chunks keeps the lower mapped and unmaps the
-\ upper; the next page growth takes the kept one, zeroed, and a larger growth
-\ or RELEASE unmaps it. `low`'s LIVE? runs before any give-back, so no check
-\ maps.
+\ 28. A CUT ending two page chunks keeps the lower, zeroed, for the next page
+\ growth and unmaps the upper; a larger growth or RELEASE unmaps the kept one.
 : KEPT-PAGE ( -- )
    s" kept page" T-LABEL
    FIRST RECORD - {: page:n :}

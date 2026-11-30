@@ -161,8 +161,7 @@ private
 
 
 \ A chunk of `size` bytes, counted in `mapped`: the kept one for a page, else a
-\ new mapping after the kept one is unmapped; a chunk the OS cannot map throws
-\ before a block or the top changes.
+\ new one after unmapping the kept one; a failed map throws, changing nothing.
 : TAKE-CHUNK ( ^arena n -- ^chunk )
    {: a:^ size:n :}
    a ARENA-KEPT @ {: kept:^chunk :}

@@ -28,34 +28,31 @@
 \ `{"type": t, "values": {c: a}}`, t a SQL array type, c a constant's
 \ text: an IRI, or the lexical form of a plain xsd:string literal (written
 \ `"x"` or `"x"^^xsd:string`), and a, a string, the SQL array literal of
-\ c's keys; a language-tagged or otherwise typed literal is never listed. A
-\ key set need list only the constants SPARQL:PARSE named.
+\ c's keys; a language-tagged or otherwise typed literal is never listed.
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
-\ column name of `from`, emitted as written, holding native values of a
-\ shape in `shapes`, or `{"term": t}`, a constant uri or literal term. A
-\ datatype, in `holds` or a term, is an IRI: no byte of it is a space, a
-\ control byte or one of "\<>{}|^`. A source's optional `unscoped`, another
-\ SQL FROM item the statement aliases, has rows that include `from`'s:
-\ where a slot keyed on column k holds a
-\ constant c, its rows whose k is one of c's keys are the `from` rows that
-\ are; where it holds a variable that an IN list of such constants limits,
-\ its rows whose k is one of their keys are the `from` rows that are; where
-\ `from` has a row whose subject column holds v, its rows whose subject
-\ column holds v are `from`'s rows that do. Every source of one `from`
+\ column name of `from`, emitted as written, holding native values of a shape
+\ in `shapes`, or `{"term": t}`, a constant uri or literal term. A datatype, in
+\ `holds` or a term, is an IRI: no byte of it is a space, a control byte or one
+\ of "\<>{}|^`. A source's optional `unscoped`, another SQL FROM item the
+\ statement aliases, has rows that include `from`'s: where a slot keyed on
+\ column k holds a constant c, its rows whose k is one of c's keys are the
+\ `from` rows that are; where it holds a variable that an IN list of such
+\ constants limits, its rows whose k is one of their keys are the `from` rows
+\ that are; where `from` has a row whose subject column holds v, its rows whose
+\ subject column holds v are `from`'s rows that do. Every source of one `from`
 \ gives the same `unscoped`, or none does. A source's optional `rows`,
 \ `{"from": F, "where": c}`, names another SQL FROM item F the statement
-\ aliases, holding every column the source's slots, keys, `only`s and
-\ `pair`s name, and c, a boolean column of F: F's rows where c is true are
-\ `from`'s rows, those columns holding the same values. PostgreSQL can
-\ probe a union of such sources by index only where it plans each F as one
-\ table with no row test, and columns of shapes of one root have one SQL
-\ type in every F. A column slot's optional
-\ `"key": {"col": k, "set": name}` names a key set in `keys`: a row holds
-\ constant c in the slot exactly where column k of `from` is one of c's
-\ keys, and a constant the set does not list is in no row of the slot. A
-\ keyed slot's shape holds IRIs or literals, never any term. A column
+\ aliases, holding every column the source's slots, keys, `only`s and `pair`s
+\ name, and c, a boolean column of F: F's rows where c is true are `from`'s
+\ rows, those columns holding the same values. PostgreSQL can probe a union of
+\ such sources by index only where it plans each F as one table with no row
+\ test, and columns of shapes of one root have one SQL type in every F. A
+\ column slot's optional `"key": {"col": k, "set": name}` names a key set in
+\ `keys`: a row holds constant c in the slot exactly where column k of `from`
+\ is one of c's keys, and a constant the set does not list is in no row of the
+\ slot. A keyed slot's shape holds IRIs or literals, never any term. A column
 \ slot's optional `"unique"`, a boolean, is true where no two rows of `from`,
 \ nor with `rows` two rows of F, hold one value in the column, and its optional
 \ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A slot
@@ -81,7 +78,6 @@ require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/map.f
-require src/lib/json.f
 require src/lib/json/write.f
 require src/lib/memory.f
 require src/lib/adt/option.f
@@ -215,9 +211,8 @@ STRUCTURE slot-read DERIVE addr
    FIELD notnull-at JSON:place
 ;STRUCTURE
 
-\ A term while it is read: `datatype` and `xml:lang` are checked at its
-\ `}`, where its type is known; a -text field is false for a value that
-\ is no string.
+\ A term while it is read; its `}`, where its type is known, checks
+\ `datatype` and `xml:lang`. A -text field is false for a value not a string.
 STRUCTURE term-read DERIVE addr
    FIELD seen n
    FIELD uri bool
@@ -677,9 +672,8 @@ STRUCTURE reading DERIVE addr
    ARENA:ALLOCATOR {: al:^ :}
    al [type] JSON:writer ALLOC:NEW al 0 [type] u8 VEC:NEW JSON:OPEN ;
 
-\ A term's text is its Results JSON object, compact: TERM-START's members,
-\ then `xml:lang` or `datatype` where it has one. Two terms are one exactly
-\ when their texts are equal.
+\ A term's text is its compact Results JSON object: TERM-START's members, then
+\ `xml:lang` or `datatype` if any. Terms are one exactly when their texts match.
 : TERM-START ( ^JSON:writer str str -- ^JSON:writer )
    {: writer kind:str value:str :}
    writer JSON:WRITE-OBJECT-START
@@ -799,8 +793,7 @@ STRUCTURE reading DERIVE addr
    tag LOWER? 0= if
       at s" a language tag in lower case" s" write it in lower case"
       JSON:REJECT-PLACE
-   then
-   tag ZERO? if at ZERO-REJECT then ;
+   then ;
 
 : CHECK-LITERAL ( ^term-read -- ) {: t:^ :}
    t TERM-READ-SEEN @ {: seen:n :}
@@ -1137,9 +1130,8 @@ STRUCTURE reading DERIVE addr
       s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
    then ;
 
-\ Rejects a `key` where the slot's shape holds any term: a set names an
-\ IRI by its text and a plain string by its lexical form, so there a name
-\ means both.
+\ Rejects a `key` on a shape holding any term: a set names an IRI by its
+\ text and a plain string by its lexical form, so a name there means both.
 : CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
    r SLOT-READ-SEEN @ 4 BIT? 0= if exit then
    rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT
@@ -1442,7 +1434,6 @@ STRUCTURE reading DERIVE addr
       JSON:READ-REJECT
    then
    begin JSON:READ-NEXT JSON:T-ARR-END <> while rd READ-SOURCE repeat
-
    rd KEEP-RECORDS
    rd INDEX-RECORDS ;
 

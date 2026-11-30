@@ -309,7 +309,6 @@ require src/lib/map.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
-require src/lib/json/value.f
 require src/lib/sparql/iri.f
 require src/lib/map-core.f
 require src/lib/sparql/pattern.f
@@ -1300,7 +1299,7 @@ defer EXISTS-SQL ( ^plan n -- )
       ENDOF
    ;MATCH ;
 
-\ A KNOWN term's text is TERM-START's members, then any `xml:lang` or `datatype`;
+\ A KNOWN term's text is TERM-START's members, then `xml:lang` or `datatype`;
 \ a value writes `"` as `\"`, and a tag or datatype holds no `"` or `\`.
 : TEXT-KNOWN ( ^plan str -- ^known-term )
    {: plan t:str :}
@@ -1662,9 +1661,8 @@ defer EXISTS-SQL ( ^plan n -- )
    state node TEXT$ state node NODE-DATATYPE$
    s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
 
-\ The constant's name in a key set: an IRI's whole text or a plain
-\ xsd:string literal's lexical form, and whether it has one. The name
-\ lasts until the next call; a headed IRI stays headed.
+\ The constant's key set name (an IRI's whole text, headed if headed, or a
+\ plain xsd:string's lexical form) until the next call, and whether it has one.
 : KEY-NAME ( ^plan n -- str bool )
    {: plan node:n :}
    plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
@@ -4237,9 +4235,8 @@ STRUCTURE fixes DERIVE addr
       j 1+ x ITEM-JOINED @
    repeat 2drop ;
 
-\ Branch b over the run of recs from k, of a rows union where rows holds, its
-\ bindings with room for more, the occurrences +JOINED adds from rs; answers
-\ its stop.
+\ Branch b over the run of recs from k, of a rows union where rows holds, with
+\ room for `more` bindings and +JOINED's occurrences from rs; answers its stop.
 : RUN-BRANCH
    ( n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> ^relation bool n
      -- n )

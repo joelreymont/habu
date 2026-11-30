@@ -11,6 +11,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/lex.f
 require src/lib/fmt.f
+require src/lib/allocator.f
 
 package SPARQL
 private
