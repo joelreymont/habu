@@ -16,13 +16,13 @@
 \ cover disjoint trees: getdirentries64 on a directory removed meanwhile
 \ answers -1 and the walk reports E-FS-DIR.
 
+require src/lib/os-file.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
 require src/lib/le.f
 require src/lib/span.f
-require src/lib/ffi-abi.f
 require src/lib/memory.f
 require src/lib/vector.f
 require src/lib/reason.f
@@ -109,23 +109,9 @@ $2F constant SLASH
    data-base FS-ABI:ERRNO-OFF + ! ;
 
 private
-\ The one fstat binding: libc's struct stat, not the normalized stat64 layout.
-PROCESS-SYMBOLS
-FUNCTION: FSTAT-CALL fstat ( n ^u8 -- i32 ) ;FUNCTION
-
-\ pread(fd, buf, count, offset), answering ssize_t: bytes read, 0 at end of
-\ file, or -1 with errno set.
-FUNCTION: PREAD-CALL pread ( n ^u8 n n -- n ) ;FUNCTION
-
 \ The most one pread asks: macOS answers EINVAL to a count above INT_MAX, so a
 \ longer range is read over several calls.
 $7FFFFFFF constant PREAD-MAX
-
-\ `strerror_r` is the XSI form on macOS, copying the text into the buffer, and the
-\ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
-FUNCTION: STRERROR-CALL strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: GNU-STRERROR-CALL strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
-FUNCTION: GETEUID-CALL geteuid ( -- u32 ) ;FUNCTION
 
 : NUL-AT ( str -- n )
    {: buf:str :}
@@ -141,8 +127,8 @@ public
 : ERRNO$ ( n -- str )
    {: e:n :}
    TEXT-BUF {: buf:^ :}
-   HB-TARGET-MACOS? 0= if e buf TEXT-CAP GNU-STRERROR-CALL dup ZLEN >str exit then
-   e buf TEXT-CAP STRERROR-CALL {: rc:n :}
+   HB-TARGET-MACOS? 0= if e buf TEXT-CAP OS-FILE:GNU-STRERROR dup ZLEN >str exit then
+   e buf TEXT-CAP OS-FILE:STRERROR {: rc:n :}
    rc ERANGE = if E-SPAN-CAPACITY throw then
    buf TEXT-CAP >str NUL-AT {: len:n :}
    \ An unknown errno answers EINVAL with a text the host cuts silently.
@@ -154,7 +140,7 @@ public
 
 \ The effective uid, the one the kernel's file permission checks use.
 : EUID ( -- n )
-   GETEUID-CALL ;
+   OS-FILE:GETEUID ;
 
 private
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
@@ -291,7 +277,7 @@ FRAME-DIR-OFF DIR-CAP + constant FRAME-BYTES
 
 : CLOSE-FD-AT ( ^n n -- ) {: ctx:^ d :}
    ctx d FD-PTR @ dup 0 >= if
-      close ctx d FD-CLEAR-AT
+      OS-FILE:CLOSE ctx d FD-CLEAR-AT
    else
       drop
    then ;
@@ -352,14 +338,14 @@ FRAME-DIR-OFF DIR-CAP + constant FRAME-BYTES
 public
 \ FS owns the length gate: a caller's path longer than PATH-CAP, stored or
 \ opened as given, is E-FS-PATH, the rejection every fs consumer tests for.
-\ FFI:CSTR owns the copy, the terminator and the 0-byte rejection (E-FFI-NUL),
-\ bounded by the destination's reach.
+\ OS-FILE:CSTR owns the copy, the terminator and the 0-byte rejection
+\ (E-FFI-NUL), bounded by the destination's reach.
 : PATHZ-INTO ( str SPAN:span<u8> -- ^u8 )
    {: s:str dst :}
    CAUSE-CLEAR
    s STR:LEN 0 < if E-FS-PATH throw then
    s STR:LEN PATH-CAP > if E-FS-PATH throw then
-   s dst FFI:CSTR ;
+   s dst OS-FILE:CSTR ;
 
 : >PATHZ ( str -- ^u8 )
    PATHZ-BUF PATHZ-INTO ;
@@ -391,7 +377,7 @@ private
 \ Whether stat answers for the NUL-terminated path, into STAT-BUF; it records no
 \ read.
 : STAT-Z? ( ^u8 -- bool )
-   STAT-BUF stat64 0 < if false exit then
+   STAT-BUF OS-FILE:STAT64 0 < if false exit then
    true ;
 
 \ Every target's struct stat holds st_ino at 8 as 64 bits and st_dev from 0,
@@ -402,7 +388,7 @@ private
 
 public
 : EXISTS? ( str -- bool )
-   READ-PATHZ 0 access 0= ;
+   READ-PATHZ 0 OS-FILE:ACCESS 0= ;
 
 : STAT-MODE@ ( -- n )
    STAT-BUF FS-ABI:STAT-MODE-OFF + LE:U16@ ;
@@ -431,16 +417,10 @@ public
 : TRY-STAT ( str -- bool ) READ-PATHZ STAT-Z? ;
 
 : TRY-LSTAT ( str -- bool )
-   READ-LPATHZ STAT-BUF lstat64 0 < if false exit then
+   READ-LPATHZ STAT-BUF OS-FILE:LSTAT64 0 < if false exit then
    true ;
 
 private
-\ fstatat(2): the NUL-terminated name relative to a directory descriptor (or
-\ AT-CWD) into a buffer of STAT-CAP bytes, in libc's struct stat layout,
-\ not lstat64's, so its mode is LIBC-MODE@'s to read.
-PROCESS-SYMBOLS
-FUNCTION: STAT-AT-CALL fstatat ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
-
 \ AT_SYMLINK_NOFOLLOW, fstatat's flag for the link itself, never its target.
 \ Darwin: xnu bsd/sys/fcntl.h. Linux: include/uapi/linux/fcntl.h, every arch.
 : AT-NOFOLLOW ( -- n )
@@ -510,7 +490,7 @@ public
    ;MATCH ;
 
 : EXECUTABLE? ( str -- bool )
-   READ-PATHZ X-OK access 0= ;
+   READ-PATHZ X-OK OS-FILE:ACCESS 0= ;
 
 : BASENAME ( str -- str ) {: s:str :}
    s STR:LEN begin dup 0 > while
@@ -560,11 +540,11 @@ private
    STR:= ;
 
 : IO-FAIL ( -- )
-   IO-FD @ close E-FS-IO throw ;
+   IO-FD @ OS-FILE:CLOSE E-FS-IO throw ;
 
 \ A FUNCTION: syscall saves no cause of its own.
 : ERRNO-FAIL ( n -- )
-   FFI:ERRNO data-base FS-ABI:ERRNO-OFF + ! throw ;
+   OS-FILE:ERRNO data-base FS-ABI:ERRNO-OFF + ! throw ;
 
 \ Throw n1 with n2 as this task's FS:ERRNO: a cause read before cleanup whose
 \ own primitives replaced it.
@@ -585,9 +565,9 @@ public
 : OPEN-FAIL ( str -- )
    s" " ERRNO ERRNO$ OPEN-STOP ;
 
-\ The same after a failed open of the path by a FUNCTION: call (FFI:ERRNO).
+\ The same after a failed open of the path by a libc call (OS-FILE:ERRNO).
 : OPEN-CALL-FAIL ( str -- )
-   FFI:ERRNO CAUSE!  OPEN-FAIL ;
+   OS-FILE:ERRNO CAUSE!  OPEN-FAIL ;
 
 private
 
@@ -597,11 +577,11 @@ private
 
 \ After a failed FUNCTION: call on the name under a directory descriptor.
 : OPEN-AT-FAIL ( str -- )
-   FFI:ERRNO CAUSE!  s"  in an open directory" ERRNO ERRNO$ OPEN-STOP ;
+   OS-FILE:ERRNO CAUSE!  s"  in an open directory" ERRNO ERRNO$ OPEN-STOP ;
 
 \ After a failed FUNCTION: call making an unnamed file in a directory.
 : TEMP-AT-FAIL ( -- )
-   FFI:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
+   OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
    REASON:OPEN
    s" cannot make a temporary file in an open directory: " REASON:APPEND
    why REASON:APPEND
@@ -610,7 +590,7 @@ private
 \ After a failed FUNCTION: call making a named temporary file in the directory
 \ the path names.
 : SIBLING-AT-FAIL ( str -- ) {: dir:str :}
-   FFI:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
+   OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
    REASON:OPEN
    s" cannot make a temporary file in " REASON:APPEND
    dir false REASON:QUOTE
@@ -640,18 +620,18 @@ private
 public
 : READ-ALL ( str ^u8 n -- n ) {: ps:str dst:^ cap :}
    cap 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
-   ps READ-PATHZ open-rd IO-FD !
+   ps READ-PATHZ OS-FILE:OPEN-RD IO-FD !
    IO-FD @ 0 < if ps OPEN-FAIL then
    dst cap READ-FILL {: got :}
-   got cap = if READ-MORE? if IO-FD @ close E-FS-CAPACITY throw then then
-   IO-FD @ close
+   got cap = if READ-MORE? if IO-FD @ OS-FILE:CLOSE E-FS-CAPACITY throw then then
+   IO-FD @ OS-FILE:CLOSE
    got ;
 
 private
 \ Close file, then throw E-FS-IO with cause as this task's FS:ERRNO.
 : PREAD-FAIL ( n n -- )
    {: file cause :}
-   file close
+   file OS-FILE:CLOSE
    E-FS-IO cause CAUSE-FAIL ;
 
 \ One pread of at most PREAD-MAX bytes of the rest of dst[0,len) into dst+done,
@@ -661,8 +641,8 @@ private
 : PREAD-STEP ( n n n ^u8 n -- n )
    {: done file off dst:^ len :}
    len done - PREAD-MAX min {: want :}
-   file dst done + want off done + PREAD-CALL {: got :}
-   got 0 < if file FFI:ERRNO PREAD-FAIL then
+   file dst done + want off done + OS-FILE:PREAD {: got :}
+   got 0 < if file OS-FILE:ERRNO PREAD-FAIL then
    got 0= got want > or if file 0 PREAD-FAIL then
    done got + ;
 
@@ -682,10 +662,10 @@ public
 : READ-AT ( str n ^u8 n -- )
    {: ps:str off dst:^ len :}
    off 0 < len 0 < or if CAUSE-CLEAR E-FS-CAPACITY throw then
-   ps READ-PATHZ open-rd {: file :}
+   ps READ-PATHZ OS-FILE:OPEN-RD {: file :}
    file 0 < if ps OPEN-FAIL then
    file off dst len PREAD-FILL
-   file close ;
+   file OS-FILE:CLOSE ;
 
 private
 \ The size field of libc's struct stat.
@@ -706,15 +686,15 @@ private
    20 + LE:U32@ ;
 
 : FSTAT-FAIL ( n n -- ) {: file cause :}
-   file close
+   file OS-FILE:CLOSE
    cause CAUSE!
    E-FS-STAT throw ;
 
 \ fstat into STAT-BUF. A failure is E-FS-STAT with errno its cause, and the
 \ descriptor stays open.
 : FD-FSTAT ( fd -- ) {: file:fd :}
-   file FD>N STAT-BUF FSTAT-CALL
-   0<> if FFI:ERRNO CAUSE! E-FS-STAT throw then ;
+   file FD>N STAT-BUF OS-FILE:FSTAT
+   0<> if OS-FILE:ERRNO CAUSE! E-FS-STAT throw then ;
 
 \ The modification time of libc's struct stat, seconds then nanoseconds.
 : LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
@@ -736,15 +716,12 @@ private
    csec buf FS-ABI:STAT-CTIME-SEC-OFF + LE:U64!
    cns buf FS-ABI:STAT-CTIME-NS-OFF + LE:U64! ;
 
-\ fpathconf(2) and its _PC_NAME_MAX: Darwin sys/unistd.h, glibc
-\ bits/confname.h.
-PROCESS-SYMBOLS
-FUNCTION: PATHCONF-CALL fpathconf ( n n -- n ) ;FUNCTION
+\ fpathconf's _PC_NAME_MAX: Darwin sys/unistd.h, glibc bits/confname.h.
 : PC-NAME-MAX ( -- n )
    HB-TARGET-MACOS? if 4 else 3 then ;
 
 : NAME-MAX-FAIL ( n -- ) {: limit:n :}
-   limit 0 < if FFI:ERRNO else 0 then CAUSE!
+   limit 0 < if OS-FILE:ERRNO else 0 then CAUSE!
    E-FS-STAT throw ;
 
 public
@@ -757,12 +734,12 @@ public
 \ A true flag hands the caller an open descriptor that READ-SIZED closes; a
 \ throw before READ-SIZED leaves it open.
 : OPEN-SIZED ( str -- fd n bool ) {: ps:str :}
-   ps READ-PATHZ O-NONBLOCK 0 open {: file :}
+   ps READ-PATHZ O-NONBLOCK 0 OS-FILE:OPEN {: file :}
    file 0 < if
       ERRNO ENOENT = if -1 >FD 0 false exit then
       ps OPEN-FAIL
    then
-   file STAT-BUF FSTAT-CALL 0<> if file FFI:ERRNO FSTAT-FAIL then
+   file STAT-BUF OS-FILE:FSTAT 0<> if file OS-FILE:ERRNO FSTAT-FAIL then
    STAT-BUF LIBC-MODE@ S-IFMT and S-IFREG <> if file 0 FSTAT-FAIL then
    file >FD STAT-BUF LIBC-SIZE@ true ;
 
@@ -772,7 +749,7 @@ private
 : ROOM-OR-CLOSE ( ^VEC:vector<u8> n -- )
    {: v:^ size :}
    [: v v VEC:COUNT size + VEC:RESERVE ;] catch
-   dup 0<> if IO-FD @ close throw then drop ;
+   dup 0<> if IO-FD @ OS-FILE:CLOSE throw then drop ;
 
 \ The span filled whole and nothing left after it; IO-FAIL closes.
 : FILL-EXACT ( SPAN:span<u8> -- )
@@ -791,7 +768,7 @@ public
    v size ROOM-OR-CLOSE
    [: v size VEC:EXTEND FILL-EXACT ;] catch
    dup 0<> if v old VEC:RESIZE throw then drop
-   IO-FD @ close ;
+   IO-FD @ OS-FILE:CLOSE ;
 
 \ The whole regular file at the path appended, true; false, the vector unchanged,
 \ when the path names nothing. A throw keeps COUNT and leaves no descriptor open.
@@ -818,8 +795,8 @@ public
 \ The longest name in bytes the descriptor's file system takes; the descriptor
 \ stays open. E-FS-STAT with its errno, or with 0 for no limit or a zero one.
 : FD-NAME-MAX ( fd -- n ) {: file:fd :}
-   FFI:ERRNO-CLEAR
-   file FD>N PC-NAME-MAX PATHCONF-CALL {: limit:n :}
+   OS-FILE:ERRNO-CLEAR
+   file FD>N PC-NAME-MAX OS-FILE:PATHCONF {: limit:n :}
    limit 0 <= if limit NAME-MAX-FAIL then
    limit ;
 
@@ -827,17 +804,17 @@ private
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}
    src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
-   ps >PATHZ flags MODE-0644 open IO-FD !
+   ps >PATHZ flags MODE-0644 OS-FILE:OPEN IO-FD !
    IO-FD @ 0 < if ps OPEN-FAIL then
-   ps FILE? 0= if IO-FD @ close ps NOT-FILE-FAIL then
+   ps FILE? 0= if IO-FD @ OS-FILE:CLOSE ps NOT-FILE-FAIL then
    0 IO-OFF !
    begin IO-OFF @ src STR:LEN < while
       IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str write IO-WR !
-      IO-WR @ 0 <= if IO-FD @ close E-FS-IO throw then
-      IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ close E-FS-IO throw then
+      IO-WR @ 0 <= if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
+      IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
       IO-OFF @ IO-WR @ + IO-OFF !
    repeat
-   IO-FD @ close ;
+   IO-FD @ OS-FILE:CLOSE ;
 
 public
 : WRITE-ALL ( str str -- )
@@ -848,7 +825,7 @@ public
 
 : OPEN-APPEND-FD ( str -- n ) {: ps:str :}
    ps EXISTS? if ps FILE? 0= if ps NOT-FILE-FAIL then then
-   ps >PATHZ O-WRONLY O-CREAT or O-APPEND or MODE-0644 open {: fd :}
+   ps >PATHZ O-WRONLY O-CREAT or O-APPEND or MODE-0644 OS-FILE:OPEN {: fd :}
    fd 0 < if ps OPEN-FAIL then
    fd ;
 
@@ -865,15 +842,9 @@ public
    DOTDOT-ENTRY? ;
 
 : OPEN-DIR-READ ( str -- n ) {: ps:str :}
-   ps READ-PATHZ open-rd dup 0 < if drop ps OPEN-FAIL then ;
+   ps READ-PATHZ OS-FILE:OPEN-RD dup 0 < if drop ps OPEN-FAIL then ;
 
 private
-\ openat(2) and unlinkat(2): the NUL-terminated name relative to a directory
-\ descriptor, or to the working directory for AT-CWD.
-PROCESS-SYMBOLS
-FUNCTION: OPEN-AT-CALL openat ( n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: UNLINK-AT-CALL unlinkat ( n ^u8 n -- i32 ) ;FUNCTION
-
 \ AT_FDCWD, the descriptor that names the working directory.
 : AT-CWD ( -- n )
    HB-TARGET-MACOS? if -2 else -100 then ;
@@ -961,7 +932,7 @@ private
    then ;
 
 : READ-DIR ( ^n -- bool ) {: ctx:^ :}
-   ctx FD@ ctx CUR-DIR ctx BASE@ getdirentries64
+   ctx FD@ ctx CUR-DIR ctx BASE@ OS-FILE:GETDIRENTRIES64
    dup 0 < if drop E-FS-DIR throw then
    dup ctx N! 0 > ;
 
@@ -979,7 +950,7 @@ private
    0 ctx BASE@ ! ;
 
 : CLOSE-CUR-DIR ( ^n -- ) {: ctx:^ :}
-   ctx FD@ close
+   ctx FD@ OS-FILE:CLOSE
    -1 ctx FD! ;
 
 : DIR-BLOCK-BEGIN ( ^n -- )

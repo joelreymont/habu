@@ -11,7 +11,9 @@
 \ TASK-LOCAL: a walk's work area, a TASK:+USERS row apart from every band a
 \ caller's path may live in; a name's NUL copy, FD-LINKZ's path and
 \ TRY-STAT-AT's stat, in fs.f's band.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/fs.f
+require src/lib/os-file.f
 require src/lib/fs-mutate.f
 require src/core/compile-reads.f
 require src/lib/task.f
@@ -134,13 +136,13 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 : A-OPEN-BASE ( ^u8 n ^u8 -- ) {: path:^ flags:n work:^ :}
    path c@ SLASH = if S\" /\z" else S\" .\z" then {: base:str :}
-   AT-CWD base STR:DATA flags OPEN-AT-CALL
+   AT-CWD base STR:DATA flags OS-FILE:OPEN-AT
    dup 0 < if drop base STR:DATA 1 >str OPEN-CALL-FAIL then
    work A-CUR! ;
 
 \ The component's NUL follows its bytes.
 : A-OPEN-NEXT ( ^u8 n str n -- ) {: work:^ parent:n name:str flags:n :}
-   parent name STR:DATA flags OPEN-AT-CALL
+   parent name STR:DATA flags OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    work A-NEXT!
    work A-CUR-CELL A-CLOSE-SLOT dup 0<> if CAUSE! E-FS-IO throw then drop
@@ -150,14 +152,14 @@ FUNCTION: A-CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 \ A file walk states its last entry before opening it: a FIFO or device open
 \ acts on it and a socket's errno differs by platform. A symlink opens to ELOOP.
 : A-ENTRY-CHECK ( ^u8 n str -- ) {: work:^ parent:n name:str :}
-   parent name STR:DATA work A-STAT-BUF AT-NOFOLLOW STAT-AT-CALL
+   parent name STR:DATA work A-STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
    0<> if name OPEN-AT-FAIL then
    work A-STAT-BUF LIBC-MODE@ S-IFMT and {: kind:n :}
    kind S-IFREG <> kind S-IFLNK <> and if E-FS-STAT throw then ;
 \ The opened file's own type: an entry swapped in after A-ENTRY-CHECK's stat is
 \ rejected here, a FIFO among them opened O_NONBLOCK so the open does not wait.
 : A-REGULAR ( ^u8 -- ) {: work:^ :}
-   work A-CUR@ work A-STAT-BUF FSTAT-CALL 0<> if E-FS-STAT ERRNO-FAIL then
+   work A-CUR@ work A-STAT-BUF OS-FILE:FSTAT 0<> if E-FS-STAT ERRNO-FAIL then
    work A-STAT-BUF LIBC-MODE@ S-IFMT and S-IFREG <> if E-FS-STAT throw then ;
 
 \ A-VALIDATE checks every component before the first open. Splitting ends each
@@ -263,7 +265,7 @@ public
 \ and the caller's. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : OPEN-DIR-FOLLOW ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
-   AT-CWD src >PATHZ A-FOLLOW-FLAGS OPEN-AT-CALL {: dir:n :}
+   AT-CWD src >PATHZ A-FOLLOW-FLAGS OS-FILE:OPEN-AT {: dir:n :}
    dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
@@ -371,7 +373,7 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
    {: dir:fd name:str flags:n :}
    COMPILE-READS:MISS
    name A-NAME? 0= if A-REJECT OPTION:NONE exit then
-   dir FD>N name >PATHZ flags OPEN-AT-CALL A-OPENED ;
+   dir FD>N name >PATHZ flags OS-FILE:OPEN-AT A-OPENED ;
 
 : A-DIGIT-COUNT ( n -- n )
    1 swap begin dup 9 > while 10 / swap 1+ swap repeat drop ;
@@ -387,7 +389,7 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
    $2D dst c!  v negate dst 1+ A-DIGITS 1+ ;
 : A-UNLINK ( fd str n -- bool ) {: dir:fd name:str flags:n :}
    name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ flags UNLINK-AT-CALL A-DONE ;
+   dir FD>N name >PATHZ flags OS-FILE:UNLINK-AT A-DONE ;
 
 : A-RENAME ( fd str fd str n -- bool )
    {: from:fd src:str to:fd dst:str flags:n :}
@@ -453,7 +455,7 @@ public
 : TRY-STAT-AT ( fd str -- bool ) {: dir:fd name:str :}
    COMPILE-READS:MISS
    name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ STAT-BUF AT-NOFOLLOW STAT-AT-CALL
+   dir FD>N name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
    A-DONE dup if LIBC>STAT then ;
 [then]
 

@@ -7,7 +7,9 @@
 \ during the stat) or not the caller's to stat (EACCES); any other stat failure
 \ is E-FS-STAT.
 \ STORAGE CLASS. CALLER-OWNED: each call maps and releases its own MEM; no state.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/fs.f
+require src/lib/os-file.f
 require src/core/compile-reads.f
 require src/lib/le.f
 require src/lib/memory.f
@@ -31,7 +33,7 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
    buffer STAT-INO-OFF + LE:U64@ ;
 
 : FD-IDENTITY ( fd ^u8 -- n n ) {: file buffer :}
-   file FD>N buffer FSTAT-CALL 0<> if E-FS-STAT throw then
+   file FD>N buffer OS-FILE:FSTAT 0<> if E-FS-STAT throw then
    buffer DEVICE-INODE ;
 
 : COMPARE-FDS ( fd fd ^u8 NUM:alloc-byte-len -- bool )

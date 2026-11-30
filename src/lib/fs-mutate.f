@@ -8,6 +8,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs.f
+require src/lib/os-file.f
 require src/lib/fd.f
 require src/lib/fs-identity.f
 require src/lib/ffi-abi.f
@@ -197,13 +198,13 @@ private
 \ already gone (ENOENT) is false: a missing root, or an entry removed since its
 \ directory was read. Any other failure is E-FS-STAT.
 : LSTAT-AT? ( n str -- bool ) {: parent:n name:str :}
-   parent name >PATHZ STAT-BUF AT-NOFOLLOW STAT-AT-CALL 0= if true exit then
+   parent name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT 0= if true exit then
    FFI:ERRNO ENOENT = if false exit then
    E-FS-STAT ERRNO-FAIL ;
 
 
 : UNLINK-AT ( n str n -- ) {: parent:n name:str flags:n :}
-   parent name >PATHZ flags UNLINK-AT-CALL 0= if exit then
+   parent name >PATHZ flags OS-FILE:UNLINK-AT 0= if exit then
    E-FS-IO ERRNO-FAIL ;
 
 
@@ -216,7 +217,7 @@ private
    ctx WALK-DEPTH@ 1 + {: d :}
    ctx d ENSURE-DEPTH
    d ctx WALK-DEPTH!
-   parent z OPEN-DIR-FLAGS OPEN-AT-CALL
+   parent z OPEN-DIR-FLAGS OS-FILE:OPEN-AT
    dup 0 < if drop name OPEN-AT-FAIL then
    ctx FD!
    0 ctx BASE@ ! ;
@@ -663,7 +664,7 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ Opened for search only: a directory the caller may write and search but not
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
-   AT-CWD s >PATHZ SEARCH-DIR-FLAGS OPEN-AT-CALL {: dir :}
+   AT-CWD s >PATHZ SEARCH-DIR-FLAGS OS-FILE:OPEN-AT {: dir :}
    dir 0 < if s OPEN-CALL-FAIL then
    dir ;
 
@@ -720,7 +721,7 @@ FUNCTION: FCNTL-CALL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 \ reopened to read; one the caller cannot list stays unsynced.
 : ATOMIC-SYNC-DIR ( n -- n ) {: dir :}
    HB-TARGET-LINUX? if
-      dir S\" .\z" STR:DATA OPEN-DIR-FLAGS OPEN-AT-CALL
+      dir S\" .\z" STR:DATA OPEN-DIR-FLAGS OS-FILE:OPEN-AT
    else dir then {: fd:n :}
    fd 0 < if
       FFI:ERRNO EACCES = if dir exit then
@@ -787,14 +788,14 @@ private
    dir name ;
 
 : ATOMIC-UNLINK ( n -- n ) {: dir :}
-   dir SIBLING-Z 0 UNLINK-AT-CALL 0<> if E-FS-IO ERRNO-FAIL then
+   dir SIBLING-Z 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then
    dir ;
 
 \ Unlinks sib, a NUL-terminated name in dir; a failure is reported under the
 \ prefix pre, never thrown, so the error that called the cleanup stands.
 : ATOMIC-DISCARD ( n str str -- ) {: dir pre:str sib:str :}
    CAUSE-CLEAR
-   [: dir sib STR:DATA 0 UNLINK-AT-CALL 0<> if E-FS-IO ERRNO-FAIL then ;]
+   [: dir sib STR:DATA 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then ;]
    catch {: clean-code:n :}
    clean-code 0<> if
       s" atomic replacement" s" cleanup" clean-code
@@ -986,7 +987,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
       1 pub +!
       slot SLOT-BYTES @ pub PUB-BYTES +!
    else
-      dir slot SLOT-SIB 0 UNLINK-AT-CALL 0<> if E-FS-IO ERRNO-FAIL then
+      dir slot SLOT-SIB 0 OS-FILE:UNLINK-AT 0<> if E-FS-IO ERRNO-FAIL then
    then
    0 slot SLOT-SIB-LEN ! ;
 
