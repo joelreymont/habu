@@ -91,16 +91,14 @@ using X64CODE
    X64CODE:LBL {: last:label :}
    X64CRASH:EMIT-FAULT-RECORD
    STACK-BAD @ >LABEL X64CODE:LBL,
-   s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   STACK-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
       s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
       EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
    DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI LINUX-LAYOUT:DATA-SIZE IMM64,
-   s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   DATA-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM64,
       s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"

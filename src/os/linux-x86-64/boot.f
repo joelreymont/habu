@@ -88,6 +88,13 @@ private
    ENGINE-GPR:X64-CP >R64 DBASE-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
 
+\ The failure lines of MAP-STACK, and DATA-REGION,, each followed by the size
+\ the mapping asked for.
+: STACK-BAD$ ( -- str )
+   s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
+: DATA-BAD$ ( -- str )
+   s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
+
 \ rax = rdi = DATA, the DATA-SIZE reservation at DATA-VA, as
 \ EM-MMAP-DATA-REGION maps it.
 : DATA-REGION, ( -- )
@@ -131,27 +138,6 @@ private
       issue JMP,
    issued X64CODE:LBL,
    RCX RAX MEM-AT ASM-SINK ENC-MOV-MR ;
-
-\ Store each cell run [off][n][n cells] in [r8, rsi) at DATA-VA + off, rdi the
-\ target and rcx the cells left.
-: STORE-RUNS, ( -- )
-   LBL LBL LBL {: more:label each:label done:label :}
-   more LBL,
-   R8 RSI ASM-SINK ENC-CMP-RR C-AE done JCC,
-   RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
-   RCX R8 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX LINUX-LAYOUT:DATA-VA VA>N IMM64,
-   RDI RAX ASM-SINK ENC-ADD-RR
-   R8 16 >IMM8 ASM-SINK ENC-ADD-RI8
-   each LBL,
-   RCX RCX ASM-SINK ENC-TEST-RR C-E more JCC,
-   RAX R8 MEM-AT ASM-SINK ENC-MOV-RM
-   RAX RDI MEM-AT ASM-SINK ENC-MOV-MR
-   R8 8 >IMM8 ASM-SINK ENC-ADD-RI8
-   RDI 8 >IMM8 ASM-SINK ENC-ADD-RI8
-   RCX ASM-SINK ENC-DEC
-   each JMP,
-   done LBL, ;
 
 \ The cell runs the table's last record [from][to] names are stored before any
 \ page run moves, since a move takes their pages; the syscall keeps rdi, rsi, r9.
