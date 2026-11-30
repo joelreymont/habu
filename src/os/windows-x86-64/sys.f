@@ -133,7 +133,10 @@ $8000 constant MEM-RELEASE
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
    RCX RAX ASM-SINK ENC-CMP-RR ;
 
-: PUSH-IMM, ( n -- )  RCX swap IMM32,  RCX ASM-SINK ENC-PUSH ;
+\ Pushes n as the next WIN-CALL, argument, through rcx.
+: PUSH-IMM, ( n -- ) {: v:n :}
+   v 0 >= v $FFFFFFFF <= and if RCX v IMM32, else RCX v IMM64, then
+   RCX ASM-SINK ENC-PUSH ;
 
 \ VirtualAlloc of the four arguments pushed; NULL answers -ENOMEM.
 : ALLOC, ( -- )  s" VirtualAlloc" 4 WIN-CALL,  12 NULL-FAILS, ;

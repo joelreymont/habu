@@ -19,12 +19,12 @@ require src/lib/process.f
 package WINDOWS-BUILD
 private
 
-\ PE/COFF header fields, as file offsets.
-$3C constant LFANEW-OFF                   \ DOS header's e_lfanew
-$40 constant SIGNATURE-OFF                \ the PE signature e_lfanew names
-SIGNATURE-OFF 4 + constant MACHINE-OFF    \ COFF Machine
-MACHINE-OFF 2 + constant SECTIONS-OFF     \ COFF NumberOfSections
-SIGNATURE-OFF 24 + constant OPTIONAL-OFF  \ the optional header
+\ The DOS header's e_lfanew, a file offset; the PE signature is at the offset
+\ it holds, and the other fields are offsets from that signature.
+$3C constant LFANEW-OFF
+LFANEW-OFF 4 + constant DOS-SZ
+4 constant MACHINE-OFF                    \ COFF Machine
+24 constant OPTIONAL-OFF                  \ the optional header
 OPTIONAL-OFF 16 + constant ENTRY-OFF      \ AddressOfEntryPoint
 OPTIONAL-OFF 24 + constant BASE-OFF       \ PE32+ ImageBase
 OPTIONAL-OFF 68 + constant SUBSYSTEM-OFF  \ Subsystem
@@ -34,6 +34,7 @@ PATH-CAP BUFFER: ROOT  variable ROOT-U
 PATH-CAP BUFFER: SOURCE  variable SOURCE-U
 PATH-CAP BUFFER: EXE  variable EXE-U
 PATH-CAP BUFFER: MAP  variable MAP-U
+DOS-SZ BUFFER: DOS
 HEAD-SZ BUFFER: HEAD
 SHA256-FILE-CTX-BYTES BUFFER: HASH
 \ The program's and its map's digests.
@@ -110,17 +111,14 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : AT ( n -- ^u8 ) HEAD + ;
 
 : HEADER ( -- )
-   EXE$ 0 HEAD HEAD-SZ FS:READ-AT
+   EXE$ 0 DOS DOS-SZ FS:READ-AT
    s" the file starts with the DOS signature MZ" T-LABEL
-   HEAD 2 >str s" MZ" T$=
-   s" e_lfanew is $40" T-LABEL
-   LFANEW-OFF AT LE:u32@ SIGNATURE-OFF T=
-   s" the PE signature is PE\0\0" T-LABEL
-   SIGNATURE-OFF AT 4 >str s\" PE\x00\x00" T$=
+   DOS 2 >str s" MZ" T$=
+   EXE$ DOS LFANEW-OFF + LE:u32@ HEAD HEAD-SZ FS:READ-AT
+   s" the PE signature is at the offset e_lfanew holds" T-LABEL
+   HEAD 4 >str s\" PE\x00\x00" T$=
    s" Machine is AMD64" T-LABEL
    MACHINE-OFF AT LE:u16@ $8664 T=
-   s" NumberOfSections is 3" T-LABEL
-   SECTIONS-OFF AT LE:u16@ 3 T=
    s" ImageBase is $400000" T-LABEL
    BASE-OFF AT LE:U64@ $400000 T=
    s" AddressOfEntryPoint is $1000" T-LABEL

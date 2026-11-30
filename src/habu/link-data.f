@@ -511,7 +511,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 \ An ELF or PE image's table and carrier: an engine's page runs and no cell runs, a
 \ stripped program's STORED-RUNS,.
-: ELF-RUNS, ( -- )
+: CARRIER-RUNS, ( -- )
    ENGINE? @ 0= if STORED-RUNS, exit then
    PAGE-RUNS,  0 NATIVE:U64,  0 NATIVE:U64, ;
 
@@ -534,7 +534,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ After PLACE-ROUTINES: at an 8-byte boundary the copy with the header cells
-\ written, as cell runs then the DATA list for a Mach-O image, as ELF-RUNS,
+\ written, as cell runs then the DATA list for a Mach-O image, as CARRIER-RUNS,
 \ then an empty list for an ELF or PE one.
 : DATA-IMAGE ( RTARGET:image -- )
    {: image:RTARGET:image :}
@@ -547,8 +547,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
-      elf OF ELF-RUNS, ENDOF
-      pe OF ELF-RUNS, ENDOF
+      elf OF CARRIER-RUNS, ENDOF
+      pe OF CARRIER-RUNS, ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND

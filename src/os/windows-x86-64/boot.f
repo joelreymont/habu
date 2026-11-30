@@ -35,10 +35,6 @@ variable DATA-FAULT
 \ and FAULT-STUBS, binds.
 variable ARGS-BAD
 
-\ Push n as the next WIN-CALL, argument, through rax.
-: ARG, ( n -- ) {: v:n :}
-   RAX v IMM64,  RAX ASM-SINK ENC-PUSH ;
-
 : STACK-BAD$ ( -- str )
    s" hb: reserving and committing a guarded VM stack failed; its size in bytes:" ;
 : DATA-BAD$ ( -- str )
@@ -46,22 +42,16 @@ variable ARGS-BAD
 : ARGS-BAD$ ( -- str )
    s" hb: reading the arguments and environment failed: Windows is out of memory" ;
 
-\ One guarded VM stack of `cap` bytes, its base in `dst`: a reservation of cap
-\ plus three guard pages with no access, then cap bytes committed read/write
-\ at the first PAGE-BYTES boundary at least one page in, so at least one
-\ inaccessible page lies below the base and one above base + cap. Either
-\ failure reaches `bad` with rsi = cap plus the three pages, the size its line
-\ prints. Clobbers rax, rcx, rsi, rdi and r11.
+\ dst = cap read/write bytes with a no-access page each side; either failure
+\ reaches bad with rsi = the reserved size. Clobbers rax, rcx, rsi, rdi, r11.
 : MAP-STACK, ( n r64 label -- ) {: cap:n dst:r64 bad:label :}
    cap STACK-ABI:PAGE-BYTES 3 * + {: span:n :}
-   PAGE-NOACCESS ARG,  MEM-RESERVE ARG,  span ARG,  0 ARG,
-   s" VirtualAlloc" 4 WIN-CALL,
+   span MAP-RESERVE,
    RSI span IMM64,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E bad JCC,
+   C-B bad JCC,
    RDI RAX STACK-ABI:PAGE-BYTES 2 * 1- MEM-OFF ASM-SINK ENC-LEA
    RDI STACK-ABI:PAGE-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
-   PAGE-READWRITE ARG,  MEM-COMMIT ARG,  cap ARG,  RDI ASM-SINK ENC-PUSH
-   s" VirtualAlloc" 4 WIN-CALL,
+   cap MAP-COMMIT,
    RAX RDI ASM-SINK ENC-CMP-RR  C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
@@ -70,12 +60,12 @@ variable ARGS-BAD
 \ DATA. Clobbers rcx and r11.
 : DATA-REGION, ( -- )
    X64CODE:LBL DATA-FAULT !
-   PAGE-READWRITE ARG,  MEM-RESERVE ARG,  LINUX-LAYOUT:DATA-SIZE ARG,
-   LINUX-LAYOUT:DATA-VA VA>N ARG,
+   PAGE-READWRITE PUSH-IMM,  MEM-RESERVE PUSH-IMM,
+   LINUX-LAYOUT:DATA-SIZE PUSH-IMM,  LINUX-LAYOUT:DATA-VA VA>N PUSH-IMM,
    s" VirtualAlloc" 4 WIN-CALL,
    RDI LINUX-LAYOUT:DATA-VA VA>N IMM64,
    RAX RDI ASM-SINK ENC-CMP-RR  C-NE DATA-BAD @ >LABEL JCC,
-   RAX DATA-FAULT @ >LABEL MOVABS,  RAX ASM-SINK ENC-PUSH  1 ARG,
+   RAX DATA-FAULT @ >LABEL MOVABS,  RAX ASM-SINK ENC-PUSH  1 PUSH-IMM,
    s" AddVectoredExceptionHandler" 2 WIN-CALL,
    RAX RDI ASM-SINK ENC-MOV-RR ;
 
@@ -139,7 +129,7 @@ variable ARGS-BAD
    RAX RCX ASM-SINK ENC-SUB-RR
    RCX LINUX-LAYOUT:DATA-SIZE IMM64,
    RAX RCX ASM-SINK ENC-CMP-RR  C-AE search JCC,
-   PAGE-READWRITE ARG,  MEM-COMMIT ARG,  COMMIT-BYTES ARG,
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,  COMMIT-BYTES PUSH-IMM,
    RCX RDX ASM-SINK ENC-MOV-RR
    RCX COMMIT-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
    RCX ASM-SINK ENC-PUSH
@@ -179,7 +169,7 @@ $5C constant BACKSLASH-BYTE
 \ rax = WideCharToMultiByte(CP-UTF8, 0, text, ...), its int zero-extended;
 \ the caller pushed arguments 8 down to 4 first.
 : TO-UTF8, ( r64 -- ) {: text:r64 :}
-   text ASM-SINK ENC-PUSH  0 ARG,  CP-UTF8 ARG,
+   text ASM-SINK ENC-PUSH  0 PUSH-IMM,  CP-UTF8 PUSH-IMM,
    s" WideCharToMultiByte" 8 WIN-CALL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR ;
 
@@ -213,9 +203,9 @@ $5C constant BACKSLASH-BYTE
 
 \ r8 = na, the line's UTF-8 bytes with its NUL; r9 = ne, the block's.
 : ARGS-SIZES, ( -- )
-   0 ARG,  0 ARG,  0 ARG,  0 ARG,  -1 ARG,  RBX TO-UTF8,
+   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  -1 PUSH-IMM,  RBX TO-UTF8,
    R8 RAX ASM-SINK ENC-MOV-RR
-   0 ARG,  0 ARG,  0 ARG,  0 ARG,  RDI ASM-SINK ENC-PUSH  RDX TO-UTF8,
+   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  RDI ASM-SINK ENC-PUSH  RDX TO-UTF8,
    R9 RAX ASM-SINK ENC-MOV-RR ;
 
 \ r10 = argv, the start of a block of 9 * (na + ne) + 16 bytes, stored in
@@ -230,14 +220,14 @@ $5C constant BACKSLASH-BYTE
 \ rbx = the line in UTF-8, past argv's na + 1 cells; envp = rbx + na,
 \ stored in ENVP-CELL; rsi = the block in UTF-8, past envp's ne + 1 cells.
 : ARGS-CONVERT, ( -- )
-   RCX RBX ASM-SINK ENC-MOV-RR
+   RAX RBX ASM-SINK ENC-MOV-RR
    RBX R10 R8 8 8 MEM-IDX ASM-SINK ENC-LEA
-   0 ARG,  0 ARG,  R8 ASM-SINK ENC-PUSH  RBX ASM-SINK ENC-PUSH
-   -1 ARG,  RCX TO-UTF8,
+   0 PUSH-IMM,  0 PUSH-IMM,  R8 ASM-SINK ENC-PUSH  RBX ASM-SINK ENC-PUSH
+   -1 PUSH-IMM,  RAX TO-UTF8,
    RSI RBX R8 1 0 MEM-IDX ASM-SINK ENC-LEA
    RSI ENVP-CELL CELL!
    RSI RSI R9 8 8 MEM-IDX ASM-SINK ENC-LEA
-   0 ARG,  0 ARG,  R9 ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
+   0 PUSH-IMM,  0 PUSH-IMM,  R9 ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
    RDI ASM-SINK ENC-PUSH  RDX TO-UTF8, ;
 
 \ eax = the byte at rsi, which it passes.
