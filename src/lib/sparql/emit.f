@@ -71,9 +71,9 @@
 \ own FROM in parentheses, its WHERE in the ON; any other is a derived
 \ table. An OPTIONAL whose group's solutions are a union's, each branch
 \ binding always a variable the bindings so far bind always, joins
-\ branch by branch, never as a rows union: the FROM becomes a UNION ALL, under a materialized
-\ CTE of the bindings so far, each row numbered, of a materialized CTE of
-\ each branch joined to it, the FILTERs in each join, and of its rows
+\ branch by branch, never as a rows union: the FROM becomes a UNION ALL, under a
+\ materialized CTE of the bindings so far, each row numbered, of a materialized
+\ CTE of each branch joined to it, the FILTERs in each join, and of its rows
 \ whose number that CTE does not carry, so each branch is read once.
 \ Where the bindings so far bind always each variable they share with the
 \ union, that CTE is the branches' arms, grouped as a joined union's are
@@ -99,9 +99,9 @@
 \ else have a given end, else of all, as PostgreSQL plans together only
 \ join_collapse_limit FROM items, in written order. A triple read from
 \ several description sources is a union of one branch per source. Where
-\ it is no rows union, the bindings so far bind always every variable it shares with them (an
-\ arm shows the CTE's value, where a maybe binding needs the first bound
-\ of the two), a branch binds one of those natively, of its root or
+\ it is no rows union, the bindings so far bind always every variable it shares
+\ with them (an arm shows the CTE's value, where a maybe binding needs the first
+\ bound of the two), a branch binds one of those natively, of its root or
 \ through its shape's `in` for a term (else every arm hashes), no EXISTS
 \ around it substitutes a binding, which a CTE at the WITH cannot read,
 \ and it has no given subject or object, which PostgreSQL pushes into each
@@ -191,8 +191,8 @@
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
 \ once, where it is made: a slot, GRAPH's variable, BIND's, a VALUES or
-\ subquery column, a walk's end. A variable it binds always is no slot's variable. A
-\ FILTER's and a BIND's expression read their scope through the
+\ subquery column, a walk's end. A variable it binds always is no slot's
+\ variable. A FILTER's and a BIND's expression read their scope through the
 \ substitution, and a nested EXISTS substitutes that scope, the innermost
 \ solution first.
 \
@@ -282,9 +282,9 @@
 \ BIND's do, over the solutions, each a maybe binding but an always bound
 \ aggregate's: COUNT's, a native SUM's, and with GROUP BY, whose every
 \ group has a solution, MIN's, MAX's or SAMPLE's of a variable the
-\ grouped solutions bind always. DISTINCT groups the projected columns. ORDER BY's keys
-\ number the solutions, and the number orders the slice, the running byte
-\ total and the document. The projection is one derived table, which the
+\ grouped solutions bind always. DISTINCT groups the projected columns. ORDER
+\ BY's keys number the solutions, and the number orders the slice, the running
+\ byte total and the document. The projection is one derived table, which the
 \ document or a subquery reads.
 \ A union's branches outlive its run only where a step after its fold
 \ may read them, which needs the union to be its group's one joined
