@@ -14,6 +14,7 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/memory.f
 require src/lib/span.f
+require src/lib/vector.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
 require src/lib/process.f
@@ -443,3 +444,11 @@ public
      none OF E-PROC-PATH throw ENDOF
      some OF ENDOF
    ;MATCH ;
+
+\ RESOLVE-EXECUTABLE's path appended to the vector; a rejection leaves it as it was.
+: RESOLVE-EXECUTABLE+ ( str ^VEC:vector<u8> -- )
+   {: cmd:str v:^ :}
+   v VEC:COUNT {: old:n :}
+   v PATH-CAP VEC:EXTEND SPAN:$ STR:DATA {: dst :}
+   [: cmd dst RESOLVE-EXECUTABLE old + v swap VEC:RESIZE ;] catch {: code:n :}
+   code 0<> if v old VEC:RESIZE code throw then ;

@@ -10,6 +10,8 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/test/guard-page.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/process-env.f
 require src/lib/task.f
 
@@ -557,6 +559,22 @@ public
 : PET-RESOLVE-MISSING-THROWS ( -- )
    [: PET-RESOLVE-MISSING ;] E-PROC-PATH TTHROWSQ ;
 
+\ RESOLVE-EXECUTABLE+ appends what RESOLVE-EXECUTABLE answers, and a missing
+\ command leaves the vector as it was.
+: PET-RESOLVE-APPEND ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" x" v VEC:APPEND
+   s" RESOLVE-EXECUTABLE+ appends RESOLVE-EXECUTABLE's path" T-LABEL
+   s" sh" v RESOLVE-EXECUTABLE+
+   s" sh" PET-PATH PET-RESOLVE {: n:n :}
+   v VEC:BYTES {: b:str :}
+   b STR:LEN n 1+ T=
+   b STR:DATA 1+ n >str PET-PATH n >str T$=
+   s" and a missing command throws, the vector as it was" T-LABEL
+   [: s" no-habu-process-env-test" v RESOLVE-EXECUTABLE+ ;] E-PROC-PATH TTHROWSQ
+   v VEC:COUNT n 1+ T=
+   v VEC:DELETE ;
+
 \ A length is checked before a byte of the caller's text is read. The text holds
 \ no `=` and ends at an inaccessible page, so a scan that runs first reads past
 \ it; a negative length, or one whose row would not fit a cell, is rejected unread.
@@ -745,6 +763,7 @@ public
    s" path-direct-hb" [: PET-PATH-DIRECT-HB ;] PET-CASE
    s" path-missing" [: PET-PATH-MISSING ;] PET-CASE
    s" resolve-missing" [: PET-RESOLVE-MISSING-THROWS ;] PET-CASE
+   s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE
    T-REPORT
    s" process-env-test: ok" type cr ;
 
