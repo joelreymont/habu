@@ -1447,10 +1447,18 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    BODY$ HELLO$ T$= ;
 
 
+\ libcurl answers CURLE_COULDNT_RESOLVE_HOST for a Unix-socket proxy path that
+\ does not fit sun_path, and a pool row's root leaves it no room: the socket
+\ goes under the short HB_SOCK_TMP the pool gives, else under the root.
+: ABSENT-DIR$ ( -- str )
+   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if exit then
+   drop ROOT$ ;
+
+
 \ The URL's host is off the loopback list, so the proxy is not bypassed.
 : UNIX-PROXY-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
-   s" absent.sock" ABSENT-BUF UNDER-ROOT {: u:n :}
+   ABSENT-DIR$ s" absent.sock" ABSENT-BUF FS:JOIN-PATH {: u:n :}
    SB-RESET s" socks5h://localhost" SB-APPEND
    ABSENT-BUF u >str SB-APPEND
    subject SB$ CURL:PROXY! EXPECT-OK
