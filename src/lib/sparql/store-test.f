@@ -190,14 +190,14 @@ package SPARQL
 : TEST-NOTNULL ( ^ARENA:arena -- ) {: arena :}
    s" a column's notnull is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": false}}]}"
-   arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT @ {: src:^ :}
    src SOURCE-S @ SLOT-NOTNULL? TTRUE
    src SOURCE-O @ SLOT-NOTNULL? TFALSE ;
 
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT @
    SOURCE-UNSCOPED @ s" u" T$=
    s" a source's unscoped is a string" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": 1}"
@@ -212,7 +212,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" sources of one from between another's agree" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   arena READ-STORE STORE-SOURCES @ 2 VEC:AT
+   arena READ-STORE STORE-SOURCES @ 2 VEC:AT @
    SOURCE-UNSCOPED @ s" u" T$=
    s" sources of one from between another's differ" T-LABEL
    s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"

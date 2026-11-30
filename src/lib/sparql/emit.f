@@ -1235,7 +1235,7 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan k:n :} plan PLAN-STORE @ STORE-SHAPES @ k VEC:AT ;
 
 : SOURCE@ ( ^plan n -- ^source )
-   {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT ;
+   {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT @ ;
 
 \ Appends `f(a)`.
 : +CALL ( ^rel str str -- )
