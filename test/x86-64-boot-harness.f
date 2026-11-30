@@ -2,13 +2,13 @@
 \ the whole kernel and runs one case against the DATA the boot mapped:
 \ BOOT-OPEN, stages the boot and the kernel, the case follows, and BOOT-CLOSE,
 \ exits 0 and writes the image.
+\ The seam root loads the x86-64 seam globally, so it comes before the peer
+\ harness, which would otherwise load it into its own private wordlist.
+require src/os/linux-x86-64/kernel.f
 require src/habu/boot-x64.f
 require src/arch/x86-64/rt.f
 require src/habu/kernel-x64.f
 require src/lib/vector.f
-\ boot-x64.f and kernel-x64.f load the x86-64 seam globally, so they come
-\ before the peer harness, which would otherwise load it into its own private
-\ wordlist.
 require test/x86-64-peer-harness.f
 require src/habu/primitive-registry.f
 require src/os/linux-x86-64/sys.f

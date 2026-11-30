@@ -4,6 +4,7 @@
 \ stubbed word and raises the signal on its own pid with rbp on a zeroed DATA
 \ window: a stub reading its words through the DATA register instead of their
 \ absolute addresses sends the signal on and the armed image dies of it.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/os/linux/layout.f
 require src/arch/x86-64/rt.f

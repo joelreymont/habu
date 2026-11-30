@@ -7,6 +7,7 @@ require src/lib/string.f
 require src/core/exit-status.f
 require src/habu/stack-abi.f
 require src/habu/fault-record.f
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/os/linux/layout.f
 require src/lib/fd.f

@@ -130,6 +130,24 @@ $200 constant AT-REMOVEDIR
    r R64>N {: n:n :}
    n >R32 n >R32 ASM-SINK ENC-XOR32-RR ;
 
+\ ---- the runtime's OS calls ----------------------------------------------------
+\ write(2): rdi the descriptor, rsi the address, rdx the length; rax and CF
+\ answer as SYS, leaves them.
+: OS-WRITE, ( -- )  NR-WRITE SYS, ;
+
+\ Ends the process with status rdi: exit_group, so every thread ends with it.
+\ Never returns.
+: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS, ;
+
+\ Blocks the calling thread for good: a ppoll of no descriptors and no timeout,
+\ entered again whenever a signal handler returns. Clobbers rax, rcx, rdx, rsi,
+\ rdi, r8, r10 and r11.
+: OS-PARK, ( -- )
+   LBL {: wait:label :}
+   wait LBL,
+   RDI ZERO-REG,  RSI ZERO-REG,  RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG,
+   NR-POLL SYS,  wait JMP, ;
+
 \ r(n) = this thread's tid. Clobbers rax, rcx and r11.
 : OS-THREAD-HANDLE ( n -- ) {: reg:n :}
    NR-GETTID SYS,  reg >R64 RAX ASM-SINK ENC-MOV-RR ;

@@ -1,6 +1,7 @@
 \ x86-64-kernel-callback.f - emitted SysV callback-entry E2E.
 \ In the qsort image libc calls a Habu comparator through ffi-call.
 require src/core/exit-status.f
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/lib/vector.f
 require src/arch/x86-64/rt.f

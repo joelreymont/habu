@@ -33,6 +33,7 @@ require src/lib/vector.f
 require src/core/include.f
 require src/habu/boot-files.f
 require src/compiler/target/model.f
+require src/compiler/target/native-binding.f
 require src/habu/linker.f
 require src/habu/link-data.f
 require src/compiler/target.f
@@ -598,6 +599,12 @@ SUM-U 32 + constant HEAD-U
    BETWEEN
    STARTUP
    TARGET @ RTARGET:ARCH@ CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ if
+      TARGET @ RTARGET:IMAGE@ MATCH RTARGET:image
+         elf OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
+         macho OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         pe OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         wasm OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+      ;MATCH
       s" src/arch/x86-64/kernel-object.f"
    else s" src/arch/arm64/kernel-object.f" then REQUIRE-FILE
    KERNEL-ENGINE? @ ['] KERNEL-WRITE WRITER execute ;

@@ -4,6 +4,7 @@
 \ descriptor: it enters the task's VM state, calls the task's xt and publishes
 \ DONE. The body pushes one cell through rax and zeroes every other scratch
 \ register, as an xt may, so an entry reading the descriptor from one faults.
+require src/os/linux-x86-64/kernel.f
 require test/x86-64-boot-harness.f
 require src/habu/task-abi.f
 require src/lib/vector.f

@@ -207,8 +207,8 @@ private
 : FAIL, ( label str n -- ) {: at:label t:str rc:n :}
    X64CODE:LBL {: msg:label :}
    at X64CODE:LBL,
-   X64ASM:RDI STDERR IMM,  X64ASM:RSI msg X64CODE:MOVABS,  X64ASM:RDX t STR:LEN IMM,  NR-WRITE SYS,
-   X64ASM:RDI rc IMM,  NR-EXIT-GROUP SYS,
+   X64ASM:RDI STDERR IMM,  X64ASM:RSI msg X64CODE:MOVABS,  X64ASM:RDX t STR:LEN IMM,  OS-WRITE,
+   X64ASM:RDI rc IMM,  OS-EXIT,
    msg t X64CODE:DATA-AFTER ;
 
 \ The width of the stub's one write: under PIPE_BUF, so a pipe takes it whole.
@@ -989,7 +989,7 @@ variable LEXITHOOK
    kernel 0= if
       \ No kernel follows to throw from: FAULT-THROW, has written the record, so
       \ exit as an uncaught memory fault.
-      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM,  NR-EXIT-GROUP SYS,
+      LFAULTREC @ >LABEL X64CODE:LBL,  RDI EXIT-STATUS:MEMORY-FAULT IMM,  OS-EXIT,
    then
    booted crash rest stub CLOSE, ;
 
@@ -1005,7 +1005,7 @@ variable LEXITHOOK
    go X64CODE:LBL,
    RAX ASM-SINK ENC-CALL-REG
    RDI ZERO-REG,  LEXITHOOK @ >LABEL CALL,
-   NR-EXIT-GROUP SYS,
+   OS-EXIT,
    none S\" hb: no entry\n" EXIT-STATUS:DISPATCH-UNSET FAIL,
    X64CODE:DATA-AFTER, ;
 

@@ -92,7 +92,7 @@ private
 : IMM32, ( r64 n -- ) {: r:r64 v:n :}
    r R64>N >R32 v >IMM32 ASM-SINK ENC-MOV32-RI32 ;
 
-: EXIT-GROUP, ( n -- ) {: rc:n :} RDI rc IMM32,  NR-EXIT-GROUP SYS, ;
+: EXIT-GROUP, ( n -- ) {: rc:n :} RDI rc IMM32,  OS-EXIT, ;
 
 : SAME? ( r64 r64 -- bool ) R64>N swap R64>N = ;
 
@@ -143,7 +143,7 @@ variable ROW-U
    first X64CODE:LBL,  BODY  X64CODE:RET,  last X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 : STDERR-WRITE, ( label n -- ) {: msg:label len:n :}
-   RDI STDERR IMM32,  RSI msg MOVABS,  RDX len IMM32,  NR-WRITE SYS, ;
+   RDI STDERR IMM32,  RSI msg MOVABS,  RDX len IMM32,  OS-WRITE, ;
 
 : STDERR-EXIT, ( str n -- ) {: t:str rc:n :}
    X64CODE:LBL {: msg:label :}
@@ -193,7 +193,7 @@ CELL 4 * constant DIAG-BYTES
    DIGITS,
    RDX RSP DIAG-BYTES MEM-OFF ASM-SINK ENC-LEA
    RDX RSI ASM-SINK ENC-SUB-RR
-   RDI STDERR IMM32,  NR-WRITE SYS,
+   RDI STDERR IMM32,  OS-WRITE,
    RSP DIAG-BYTES >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
 \ A code address is always sixteen hexadecimal digits on the error output.
@@ -212,7 +212,7 @@ CELL 4 * constant DIAG-BYTES
    RDX R64>N >R8 RSI MEM-AT ASM-SINK ENC-MOV8-MR
    RAX 4 >IMM8 ASM-SINK ENC-SHR-RI8
    RCX ASM-SINK ENC-DEC  C-NE next JCC,
-   RDI STDERR IMM32,  RDX 16 IMM32,  NR-WRITE SYS,
+   RDI STDERR IMM32,  RDX 16 IMM32,  OS-WRITE,
    RSP 16 >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
 \ Only an input buffer inside the file's owned bytes has a file line.
@@ -245,7 +245,7 @@ CELL 4 * constant DIAG-BYTES
    RDX SRCLOC:PATHLEN-CELL CELL@,
    RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
    RSI SRCLOC:PATH-CELL CELL@,
-   RDI STDERR IMM32,  NR-WRITE SYS,
+   RDI STDERR IMM32,  OS-WRITE,
    noline colon SOURCE-LINE,
    noline X64CODE:LBL,  colon 2 STDERR-WRITE,
    colon s" : " X64CODE:DATA-AFTER
@@ -278,7 +278,7 @@ CELL 4 * constant DIAG-BYTES
    RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RET,
    term X64CODE:LBL,
-   RDI 1 IMM32,  NR-WRITE SYS,
+   RDI 1 IMM32,  OS-WRITE,
    RET,
    end X64CODE:LBL, ;
 
@@ -1498,7 +1498,7 @@ private
    X64CODE:LBL {: wide:label :}
    RAX RDI lo negate MEM-OFF ASM-SINK ENC-LEA
    RAX 255 lo - >IMM32 ASM-SINK ENC-CMP-RI32  C-A wide JCC,
-   NR-EXIT-GROUP SYS,
+   OS-EXIT,
    wide X64CODE:LBL,
    EXIT-STATUS:UNCAUGHT EXIT-GROUP, ;
 
@@ -1731,10 +1731,10 @@ private
 \ and the VM registers only. The vector and the owner cell are the main region's,
 \ at DATA-VA; the handler chain it empties is this thread's. The thread that
 \ claims EXIT-OWNER-CELL runs the vector, again on an action's `die`; any other
-\ blocks for good, in a ppoll of no descriptors with no timeout.
+\ blocks for good.
 : EXIT-HOOK-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: wait:label owned:label none:label end:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: owned:label none:label end:label :}
    s" (LEXITHOOK)" EXIT-HOOK-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    EXIT-HOOK-LBL X64CODE:LBL,
    R11 SHARED-DATA,
@@ -1742,9 +1742,7 @@ private
    DATA-REG R11 EXIT-OWNER-CELL MEM-OFF ASM-SINK ENC-LOCK-CMPXCHG-MR
    RAX RAX ASM-SINK ENC-TEST-RR  C-E owned JCC,
    RAX DATA-REG ASM-SINK ENC-CMP-RR  C-E owned JCC,
-   wait X64CODE:LBL,
-   RDI ZERO-REG,  RSI ZERO-REG,  RDX ZERO-REG,  R10 ZERO-REG,  R8 ZERO-REG,
-   NR-POLL SYS,  wait JMP,
+   OS-PARK,
    owned X64CODE:LBL,
    RAX R11 EXIT-HOOK-CELL MOV-LOAD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
@@ -2093,9 +2091,9 @@ STACK-ABI:CATCH-BYTES CELL + constant CLOSED-ARM-OFF
    RAX POP,  RDX POP,  RSI POP,
    RAX ASM-SINK ENC-PUSH
    RDX RDX ASM-SINK ENC-TEST-RR  C-LE quiet JCC,
-   RDI STDERR IMM32,  NR-WRITE SYS,
+   RDI STDERR IMM32,  OS-WRITE,
    RCX STR:LF IMM32,  RCX ASM-SINK ENC-PUSH
-   RDI STDERR IMM32,  RSI RSP ASM-SINK ENC-MOV-RR  RDX 1 IMM32,  NR-WRITE SYS,
+   RDI STDERR IMM32,  RSI RSP ASM-SINK ENC-MOV-RR  RDX 1 IMM32,  OS-WRITE,
    RCX ASM-SINK ENC-POP
    quiet X64CODE:LBL, ;
 

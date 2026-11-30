@@ -1,8 +1,9 @@
 \ Cross-builds the x86-64 boot, X64BOOT's `_start`, into bare executables for an
 \ x86-64 peer.
 
-\ boot-x64.f loads the x86-64 seam, so it comes before the harness, which would
-\ otherwise load the seam into its own private wordlist.
+\ The x86-64 seam loads globally first, before the harness, which would
+\ otherwise load it into its own private wordlist.
+require src/os/linux-x86-64/sys.f
 require src/habu/boot-x64.f
 require src/habu/task-abi.f
 require src/core/exit-status.f
