@@ -14,13 +14,15 @@
 \ so an unused tail has no position. Every byte above the top in the newest
 \ chunk is zero. PEAK is the most chunk bytes the arena and its children have
 \ mapped at once, a child's first chunk counted as its parent's. CUT gives back
-\ each chunk made at or above its mark and zeroes the bytes above the mark in
-\ the chunk left newest. RELEASE gives back every chunk but the first, which a
-\ child leaves to its parent and a root arena zeroes and keeps for the next NEW
-\ while fewer than SPARE-N are kept, so a NEW paired with RELEASE maps nothing
-\ in steady state. No lock: one task uses an arena at a time. A handle used
-\ after RELEASE is undefined. An arena provides an allocator whose free does
-\ nothing and whose resize leaves a moved block's old bytes in place.
+\ each chunk made at or above its mark but keeps the lowest one-page one,
+\ zeroed, for the next growth of a page, and zeroes the bytes above the mark in
+\ the chunk left newest; a larger growth or RELEASE gives it back. RELEASE gives
+\ back every chunk but the first, which a child leaves to its parent and a root
+\ arena zeroes and keeps for the next NEW while fewer than SPARE-N are kept, so
+\ a NEW paired with RELEASE maps nothing in steady state. No lock: one task
+\ uses an arena at a time. A handle used after RELEASE is undefined. An arena
+\ provides an allocator whose free does nothing and whose resize leaves a moved
+\ block's old bytes in place.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 \ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
@@ -63,6 +65,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD floor n       \ the last MARK's answer or CUT's mark
    FIELD mapped n      \ chunk bytes it and its live children map
    FIELD peak n        \ the most `mapped` has been
+   FIELD kept ^chunk   \ a page chunk a CUT gave back, zeroed, for the next GROW
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
 
@@ -142,17 +145,46 @@ public
 private
 
 
-\ A new newest chunk with room for `bytes`, a cell multiple; a chunk the OS
-\ cannot map throws before the arena changes.
+\ Unmaps a one-page chunk, its record perhaps zeroed, size included.
+: UNMAP-PAGE ( ^chunk -- )
+   BYTE-VIEW PAGE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+
+\ Unmaps the kept chunk, which `mapped` counts until then.
+: UNMAP-KEPT ( ^arena -- )
+   {: a:^ :}
+   a ARENA-KEPT @ {: c:^ :}
+   c NULL-PTR = if exit then
+   NULL-PTR a ARENA-KEPT !
+   a PAGE negate ADD-MAPPED
+   c UNMAP-PAGE ;
+
+
+\ A chunk of `size` bytes, counted in `mapped`: the kept one for a page, else a
+\ new mapping after the kept one is unmapped; a chunk the OS cannot map throws
+\ before a block or the top changes.
+: TAKE-CHUNK ( ^arena n -- ^chunk )
+   {: a:^ size:n :}
+   a ARENA-KEPT @ {: kept:^chunk :}
+   size PAGE = kept NULL-PTR <> and if
+      NULL-PTR a ARENA-KEPT !
+      kept exit
+   then
+   a UNMAP-KEPT
+   size MAP-CHUNK {: c:^chunk :}
+   a size ADD-MAPPED
+   c ;
+
+
+\ A new newest chunk with room for `bytes`, a cell multiple.
 : GROW ( ^arena n -- )
    {: a:^ bytes:n :}
    bytes CHUNK-BYTES + WHOLE-PAGES {: size:n :}
-   size MAP-CHUNK {: c:^chunk :}
+   a size TAKE-CHUNK {: c:^chunk :}
    a ARENA-NEWEST @ c CHUNK-OLDER !
    a ARENA-TOP @ c CHUNK-BASE !
    size c CHUNK-SIZE !
-   c a ARENA-NEWEST !
-   a size ADD-MAPPED ;
+   c a ARENA-NEWEST ! ;
 
 
 \ `bytes`, a positive cell multiple, at the top.
@@ -226,20 +258,35 @@ private
    base ;
 
 
+\ Drops the newest chunk, whose used bytes end at position `end`, and answers
+\ its base. One of a page, zeroed, becomes the kept one in place of the old one.
+: CUT-NEWEST ( ^arena n -- n )
+   {: a:^ end:n :}
+   a ARENA-NEWEST @ {: c:^ :}
+   c CHUNK-SIZE @ PAGE <> if a DROP-NEWEST exit then
+   c CHUNK-BASE @ {: base:n :}
+   c CHUNK-OLDER @ a ARENA-NEWEST !
+   a UNMAP-KEPT
+   0 c BYTE-VIEW end base - CHUNK-BYTES + SPAN:MAKE SPAN:FILL
+   c a ARENA-KEPT !
+   base ;
+
+
 \ The first chunk's base, 0, is below every mark, so it stays.
 : CHOP ( ^arena n -- )
    {: a:^ mark:n :}
    a ARENA-TOP @
-   begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while drop a DROP-NEWEST repeat
+   begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while a swap CUT-NEWEST repeat
    mark - {: dirty:n :}
    0 a mark ADDRESS dirty SPAN:MAKE SPAN:FILL
    mark a ARENA-TOP ! ;
 
 
-\ Unmaps every chunk after the first and answers the first chunk's used
-\ bytes, its chunk record included.
+\ Unmaps the kept chunk and every chunk after the first and answers the first
+\ chunk's used bytes, its chunk record included.
 : DROP-LATER ( ^arena -- n )
    {: a:^ :}
+   a UNMAP-KEPT
    a ARENA-TOP @
    begin a ARENA-NEWEST @ CHUNK-OLDER @ NULL-PTR <> while drop a DROP-NEWEST repeat
    CHUNK-BYTES + ;
@@ -265,12 +312,6 @@ private
    loop false ;
 
 
-\ A root's first chunk is one page: GIVE-BACK zeroes its record, size included,
-\ first.
-: UNMAP-FIRST ( ^chunk -- )
-   BYTE-VIEW PAGE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
-
-
 \ The released root arena's first chunk, which holds its record, is zeroed and
 \ kept, or unmapped when every spare cell is full.
 : GIVE-BACK ( ^arena -- )
@@ -279,7 +320,7 @@ private
    a ARENA-NEWEST @ {: c:^ :}
    0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
    c NULL-PTR - KEEP-SPARE if exit then
-   c UNMAP-FIRST ;
+   c UNMAP-PAGE ;
 
 
 \ A chunk on `free` is zeroed but for its older and base cells.

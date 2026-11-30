@@ -19,29 +19,32 @@
 \ child's bytes, keeps a released child's or falls at a CUT; or that starts a
 \ chunk before the first is full to its last cell, sizes a chunk other than
 \ one page for a request that fits in one, after a large request too, gives a
-\ large request a chunk not its own size in whole pages, keeps a chunk a CUT
-\ ends or loses one it keeps, or moves a top block before its chunk is full or
-\ loses its bytes when it moves; or that leaves mapped a chunk its RELEASE, a
-\ parent's RELEASE or a CUT gives back; or whose RELEASE unmaps a first chunk
-\ while a spare cell is free, whose NEW maps a first chunk while one a RELEASE
-\ gave back is spare, or hands that one out not zeroed; or whose child maps a
-\ chunk while its blocks fit in its first; or whose parent keeps more than a
-\ cell for each child it opens and releases after the first, hands the next
-\ child a released child's first chunk not zeroed, or hands it one a CUT gave
-\ back; or that, in seeded walks of random steps, changes a live block's bytes,
-\ hands out or grows one with bytes not zeroed, runs an action twice, before the
-\ CUT, RESET or RELEASE that ends it or out of order, or whose PEAK falls, stays
+\ large request a chunk not its own size in whole pages, keeps mapped a chunk
+\ a CUT ends but the lowest one-page one or loses one it keeps, or moves a top
+\ block before its chunk is full or loses its bytes when it moves; or that
+\ leaves mapped a chunk its RELEASE, a parent's RELEASE or a CUT gives back; or
+\ whose CUT unmaps the lowest one-page chunk it ends, whose next growth of a
+\ page maps another or hands it out not zeroed, or whose larger growth or
+\ RELEASE leaves it mapped; or whose RELEASE unmaps a first chunk while a spare
+\ cell is free, whose NEW maps a first chunk while one a RELEASE gave back is
+\ spare, or hands that one out not zeroed; or whose child maps a chunk while
+\ its blocks fit in its first; or whose parent keeps more than a cell for each
+\ child it opens and releases after the first, hands the next child a released
+\ child's first chunk not zeroed, or hands it one a CUT gave back; or that, in
+\ seeded walks of random steps, changes a live block's bytes, hands out or grows
+\ one with bytes not zeroed, runs an action twice, before the CUT, RESET or
+\ RELEASE that ends it or out of order, or whose PEAK falls, stays
 \ below the bytes its blocks hold or passes the most the chunk rule lets its
 \ pieces and open arenas map.
 \ MODEL stamps each block, old copy, NEW-IN bump, action, child and mark it
 \ makes with a clock, so a CUT to a mark drops from the model what the mark's
 \ arena gained after the mark's stamp; a RESET or RELEASE drops all of it.
 \ An arena maps at most twice its pieces' stuck bytes + (pieces + 1) ×
-\ (RECORD - CELL) + FIRST + HEAD: each chunk past its first starts with a live
-\ piece's bump b, so the chunk before leaves a tail of at most b - CELL and the
-\ newest holds RECORD + b and under FIRST more; each position below the top is
-\ in a live piece. CHECK-PEAK's BOUND is the most, over the steps, of that sum
-\ over the open arenas.
+\ (RECORD - CELL) + 2 × FIRST + HEAD: each chunk past its first starts with a
+\ live piece's bump b, so the chunk before leaves a tail of at most b - CELL and
+\ the newest holds RECORD + b and under FIRST more; a CUT keeps at most a page
+\ more; each position below the top is in a live piece. CHECK-PEAK's BOUND is
+\ the most, over the steps, of that sum over the open arenas.
 
 require src/lib/test/assert.f
 require src/lib/span.f
@@ -722,6 +725,35 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
+\ 28. A CUT that ends two page chunks keeps the lower mapped and unmaps the
+\ upper; the next page growth takes the kept one, zeroed, and a larger growth
+\ or RELEASE unmaps it. `low`'s LIVE? runs before any give-back, so no check
+\ maps.
+: KEPT-PAGE ( -- )
+   s" kept page" T-LABEL
+   FIRST RECORD - {: page:n :}
+   ARENA:NEW {: a:^ :}
+   a ARENA:MARK {: mark:n :}
+   a page ARENA:ALLOC drop {: low:^ :}
+   a page ARENA:ALLOC drop {: up:^ :}
+   low page >str FILL-FF  up page >str FILL-FF
+   low MAPPED:LIVE? TTRUE
+   a mark ARENA:CUT
+   low MAPPED:LIVE? TTRUE  up MAPPED:LIVE? TFALSE
+   a page ARENA:ALLOC drop {: again:^ :}
+   again low = TTRUE
+   again page >str ZEROED? TTRUE
+   a mark ARENA:CUT
+   a BIG ARENA:ALLOC 2drop
+   low MAPPED:LIVE? TFALSE
+   a mark ARENA:CUT
+   a page ARENA:ALLOC drop {: last:^ :}
+   a mark ARENA:CUT
+   last MAPPED:LIVE? TTRUE
+   a ARENA:RELEASE
+   last MAPPED:LIVE? TFALSE ;
+
+
 \ MODEL's state: the arenas open, the pieces they hold and the marks saved,
 \ each stamped with the clock when it was made.
 STRUCTURE node DERIVE addr
@@ -1218,7 +1250,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    0 HANDLE ARENA:PEAK {: peak:n :}
    LIVE-BYTES {: held:n :}
    STUCK-BYTES 2 *  PIECE-N @ OPEN-N + RECORD CELL - * +
-   OPEN-N FIRST HEAD @ + * +  BOUND @ max BOUND !
+   OPEN-N FIRST 2 * HEAD @ + * +  BOUND @ max BOUND !
    peak LAST-PEAK @ < if peak LAST-PEAK @ s" PEAK fell" WRONG-N then
    peak held < if peak held s" PEAK below held bytes" WRONG-N then
    peak BOUND @ > if peak BOUND @ s" PEAK above bound" WRONG-N then
@@ -1264,7 +1296,7 @@ public
    MANY LARGE ACTIONS-ONCE RESET-ZEROES CHILDREN WITH-RELEASES ACTION-THROWS
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
-   KID-INSIDE KID-TURNS KID-ZEROED FREED-CUT MODEL T-REPORT ;
+   KID-INSIDE KID-TURNS KID-ZEROED FREED-CUT KEPT-PAGE MODEL T-REPORT ;
 
 RUN
 
