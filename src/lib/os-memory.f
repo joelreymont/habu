@@ -8,17 +8,28 @@
 \ once scaled, throws E-AVAILABLE stating which (REASON:TEXT$). A file it
 \ cannot open or read, or one over 16 KiB, throws FS's code (E-FS-OPEN,
 \ E-FS-IO, E-FS-CAPACITY).
+\ TOUCHED+ answers which host pages of a range in an anonymous private
+\ mapping the process has touched, so a caller reads only those: a byte
+\ outside them reads as zero, which holds only in anonymous memory. On Linux
+\ it reads the range's /proc/self/pagemap entries (proc(5)), 8 bytes per
+\ page at the page's index times 8, a chunk at a time; a page is touched when
+\ its entry sets bit 63 (present) or 62 (swapped). Bit 55 (soft-dirty) can be
+\ set on a page never touched, so the mask names those two only. A read that
+\ fails throws FS's code. On macOS it answers the whole range as one run.
 \ The FFI binding resolves at its first call in each process: a function
 \ address is scratch (src/lib/ffi-abi.f FN-LOOKUP).
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads the file into a
-\ MEM:WITH-BYTES scope.
+\ MEM:WITH-BYTES scope, TOUCHED+ the entries into one and its walk into a
+\ MEM:WITH-RECORD.
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
+require src/lib/le.f
 require src/lib/memory.f
 require src/lib/reason.f
 require src/lib/string.f
 require src/lib/string-option.f
+require src/lib/vector.f
 
 package OS-MEMORY
 private
@@ -81,6 +92,75 @@ $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
    MEMINFO$ buf MEMINFO-CAP FS:READ-ALL {: got:n :}
    buf got >str TEXT-BYTES ;
 
+$C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
+8 constant ENTRY    \ bytes per pagemap entry
+65536 constant CHUNK    \ bytes of entries read at once
+
+: PAGEMAP$ ( -- str ) s" /proc/self/pagemap" ;
+
+\ A walk over a range's pages; offsets are bytes from the range's start.
+STRUCTURE walk DERIVE addr
+   FIELD lead n    \ the first page's offset, 0 or below
+   FIELD len n
+   FIELD page n    \ host page bytes
+   FIELD runs ^VEC:vector<n>
+   FIELD inside bool    \ a run is open
+   FIELD from n    \ the open run's first page offset
+;STRUCTURE
+
+\ Appends the open run, ending at offset end, clipped to [0, len).
+: RUN+ ( ^walk n -- ) {: w:^ end:n :}
+   w WALK-FROM @ 0 max w WALK-RUNS @ VEC:PUSH !
+   end w WALK-LEN @ min w WALK-RUNS @ VEC:PUSH ! ;
+
+\ The offset of the walk's k-th page.
+: PAGE-AT ( ^walk n -- n ) {: w:^ k:n :}
+   k w WALK-PAGE @ * w WALK-LEAD @ + ;
+
+\ Opens a run at offset at when the page is touched, else closes the open one
+\ there.
+: STEP ( ^walk n bool -- ) {: w:^ at:n hit:bool :}
+   w WALK-INSIDE @ {: was:bool :}
+   hit was 0= and if at w WALK-FROM ! then
+   was hit 0= and if w at RUN+ then
+   hit w WALK-INSIDE ! ;
+
+: HIT? ( ^u8 n -- bool )
+   ENTRY * + LE:U64@ TOUCHED-BITS and 0<> ;
+
+\ Steps through the k entries in buf, the first of them the walk's page first.
+: ENTRIES ( ^walk ^u8 n n -- ) {: w:^ buf:^ first:n k:n :}
+   k 0 ?do
+      w  w first i + PAGE-AT  buf i HIT?  STEP
+   loop ;
+
+\ Reads the entries of the walk's k pages from page first on into buf, the
+\ walk's first page p in the host's numbering, and steps through them.
+: CHUNK+ ( ^walk ^u8 n n n -- ) {: w:^ buf:^ p:n first:n k:n :}
+   PAGEMAP$ p first + ENTRY * buf k ENTRY * FS:READ-AT
+   w buf first k ENTRIES ;
+
+: CHUNKS ( ^u8 NUM:alloc-byte-len ^walk n n -- )
+   {: buf:^ cap w:^ p:n count:n :}
+   count 0 ?do
+      w buf p i  CHUNK ENTRY / count i - min  CHUNK+
+   CHUNK ENTRY / +loop ;
+
+\ Walks the count pages from host page index p on.
+: WALK-PAGES ( ^walk n n -- ) {: w:^ p:n count:n :}
+   CHUNK MEM:BYTES-ALLOC-LEN
+   [: w p count CHUNKS ;] MEM:WITH-BYTES
+   w WALK-INSIDE @ if w w WALK-LEN @ RUN+ then ;
+
+: TOUCHED-LINUX ( ^walk ^u8 n ^VEC:vector<n> -- )
+   {: w:^ at:^ len:n v:^ :}
+   PAGE-SIZE-CALL {: ps:n :}
+   at NULL-PTR - {: a:n :}
+   a ps / {: p:n :}
+   p ps * a - w WALK-LEAD !
+   len w WALK-LEN !  ps w WALK-PAGE !  v w WALK-RUNS !
+   w p  a len + 1 - ps / p - 1 +  WALK-PAGES ;
+
 public
 
 : PAGE-SIZE ( -- n )
@@ -88,5 +168,12 @@ public
 
 : AVAILABLE ( -- n )
    MEMINFO-CAP MEM:BYTES-ALLOC-LEN [: READ-BYTES ;] MEM:WITH-BYTES ;
+
+\ Appends a `from to` pair of offsets from the address, ascending, per run of
+\ touched host pages among the n bytes there, each clipped to [0, n).
+: TOUCHED+ ( ^u8 n ^VEC:vector<n> -- ) {: at:^ len:n v:^ :}
+   len 0 <= if exit then
+   HB-TARGET-MACOS? if 0 v VEC:PUSH !  len v VEC:PUSH !  exit then
+   [type] walk [: at len v TOUCHED-LINUX ;] MEM:WITH-RECORD ;
 
 ;package

@@ -682,6 +682,10 @@ SUITE crypto-sha256
    src/lib/crypto/sha256-test.f
 ;SUITE
 
+SUITE os-memory
+   src/lib/os-memory-test.f
+;SUITE
+
 SUITE float-parse
    src/lib/float-test.f
    src/lib/fmath-test.f
