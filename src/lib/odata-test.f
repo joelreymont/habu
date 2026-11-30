@@ -8,13 +8,11 @@
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
 \ in a key, keyed by it; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
-\ leading to no set; sets and properties hidden by each rule, in listings and
-\ copies; the hidden names found in a query option's text; properties and
-\ navigations looked up by name; a constant annotation named like a
-\ restriction kept; a type and its set each declared twice read as one; the
-\ records of expanded navigations given in order, or rejected with
-\ COPY-ENTITY's texts; and records' key objects, read back by KEY, or
-\ rejected.
+\ leading to no set; properties and navigations looked up by name; a constant
+\ annotation named like a restriction kept; a type and its set each declared
+\ twice read as one; the records of expanded navigations given in order, or
+\ rejected with COPY-ENTITY's texts; and records' key objects, read back by
+\ KEY, or rejected.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -1031,95 +1029,6 @@ variable VALUE-LEN
    DESC$ S\"  navigation Orders to-many Orders\n navigation Orders to-many ArchivedOrders\n" T$=
    a ARENA:RELEASE ;
 
-: SERVES? ( ^ODATA:metadata str -- bool )
-   ODATA:ENTITY-SET MATCH nullable
-      none OF false ENDOF
-      some OF drop true ENDOF
-   ;MATCH ;
-
-: TEST-HIDE-SET ( -- )
-   0 DESC-LEN !
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/v2.xml" MODEL {: m:^ :}
-   m s" Customers" ODATA:HIDE-SET TTRUE
-   m s" Customers" ODATA:HIDE-SET TTRUE
-   m s" Parties" ODATA:HIDE-SET TFALSE
-   m s" Amount" ODATA:HIDE-PROPERTY TTRUE
-   m s" Nope" ODATA:HIDE-PROPERTY TFALSE
-   m s" Amount" ODATA:HIDE-SET TFALSE
-   m s" Customers" ODATA:HIDE-PROPERTY TFALSE
-   m [: SHOW-SET ;] ODATA:EACH-ENTITY-SET
-   DESC$ s" test/fixtures/odata/v2-hidden.txt" WANT READ T$=
-   m s" Buyer/Name" ODATA:HIDDEN-NAME$ TTRUE s" Buyer" T$=
-   a ARENA:RELEASE ;
-
-\ A2 shares A1's base A, so hiding A1 hides A2.
-: TEST-HIDE-FAMILY ( -- )
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/derived-keys.xml" MODEL {: m:^ :}
-   m s" A1s" ODATA:HIDE-SET TTRUE
-   m s" A2s" SERVES? TFALSE
-   a ARENA:RELEASE ;
-
-\ Year is in Order's key, so Order is hidden, and with it Customer's
-\ navigation Orders.
-: TEST-HIDE-KEY ( -- )
-   0 DESC-LEN !
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/v2.xml" MODEL {: m:^ :}
-   m s" Year" ODATA:HIDE-PROPERTY TTRUE
-   m s" Orders" SERVES? TFALSE
-   m s" ArchivedOrders" SERVES? TFALSE
-   m s" Customers" SET-NAMED SET !
-   m s" Customers" SET-TYPE [: SHOW-NAVIGATION ;] ODATA:EACH-NAVIGATION
-   DESC$ s" " T$=
-   a ARENA:RELEASE ;
-
-\ Hiding B hides A's navigation B, and so C, whose key is a property B, and
-\ the singleton Me of type B; the singleton Mine of the served type A is not
-\ reported.
-: TEST-HIDE-CASCADE ( -- )
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/hide-cascade.xml" MODEL {: m:^ :}
-   m s" Bs" ODATA:HIDE-SET TTRUE
-   m s" Cs" SERVES? TFALSE
-   m s" As" SERVES? TTRUE
-   m s" $root/Cs('1')/CID eq '1'" ODATA:HIDDEN-NAME$ TTRUE s" Cs" T$=
-   m s" $root/Me/BID eq '1'" ODATA:HIDDEN-NAME$ TTRUE s" Me" T$=
-   m s" $root/Mine/AID eq '1'" ODATA:HIDDEN-NAME$ TFALSE s" " T$=
-   a ARENA:RELEASE ;
-
-: FINDS ( ^ODATA:metadata str -- )
-   ODATA:HIDDEN-NAME$ TTRUE s" Amount" T$= ;
-
-: MISSES ( ^ODATA:metadata str -- ) ODATA:HIDDEN-NAME$ TFALSE s" " T$= ;
-
-: TEST-HIDDEN-NAME ( -- )
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/v2.xml" MODEL {: m:^ :}
-   m s" Amount" ODATA:HIDE-PROPERTY TTRUE
-   m s" Amount" FINDS
-   m s" Orders/Amount" FINDS
-   m s" Orders/any(o:o/Amount gt 1)" FINDS
-   m s" Name eq 'Amount'" FINDS
-   m s\" \xc3\xa9Amount" MISSES
-   m s" AmountDue" MISSES
-   m s" amount" MISSES
-   m s" 1Amount" MISSES
-   m s" " MISSES
-   a ARENA:RELEASE ;
-
-\ hide-names.xml declares Größe, a UTF-8 name.
-: GROSSE$ ( -- str ) s\" Gr\xc3\xb6\xc3\x9fe" ;
-
-: TEST-HIDE-NAMES ( -- )
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/hide-names.xml" MODEL {: m:^ :}
-   m GROSSE$ ODATA:HIDE-PROPERTY TTRUE
-   m s\" $select=Ab,Gr\xc3\xb6\xc3\x9fe" ODATA:HIDDEN-NAME$ TTRUE
-   GROSSE$ T$=
-   a ARENA:RELEASE ;
-
 : FOUND-PROPERTY$ ( ^ODATA:entity-type str -- str )
    ODATA:PROPERTY MATCH nullable
       none OF s" none" ENDOF
@@ -1147,34 +1056,6 @@ variable VALUE-LEN
    c s" Nope" FOUND-NAVIGATION$ s" none" T$=
    c s" Name" FOUND-NAVIGATION$ s" none" T$=
    c s" Household" FOUND-PROPERTY$ s" none" T$=
-   a s" test/fixtures/odata/hide-names.xml" MODEL {: h:^ :}
-   h GROSSE$ ODATA:HIDE-PROPERTY TTRUE
-   h s" Ts" SET-TYPE GROSSE$ FOUND-PROPERTY$ s" none" T$=
-   a ARENA:RELEASE ;
-
-\ A page of Customers with City, Amount and Name hidden, written plain
-\ against hide-page.txt.
-: HIDE-PAGE ( ^ODATA:metadata -- )
-   {: m:^ :}
-   m s" City" ODATA:HIDE-PROPERTY TTRUE
-   m s" Amount" ODATA:HIDE-PROPERTY TTRUE
-   m s" Name" ODATA:HIDE-PROPERTY TTRUE
-   m s" Customers" SET-TYPE {: t:^ :}
-   m s" test/fixtures/odata/v2-hide-page.json" BODY JSON:PARSE RECORDS
-   {: records :}
-   t records PLAIN s" test/fixtures/odata/hide-page.txt" WANT READ T$= ;
-
-: ORDER$ ( -- str ) s\" {\"OrderID\":\"1\",\"Year\":1}" ;
-: BUYER$ ( -- str )
-   s\" {\"d\":{\"OrderID\":\"1\",\"Year\":1,\"Buyer\":{\"PartyID\":\"C1\",\"Name\":\"A\"}}}" ;
-
-\ Buyer leads to the hidden Customer.
-: TEST-HIDE-COPY ( -- )
-   ARENA:NEW {: a:^ :}
-   a s" test/fixtures/odata/v2.xml" MODEL HIDE-PAGE
-   a s" test/fixtures/odata/v2.xml" MODEL {: m:^ :}
-   m s" Customers" ODATA:HIDE-SET TTRUE
-   m s" Orders" BUYER$ COPY-AS ORDER$ T$=
    a ARENA:RELEASE ;
 
 \ A record whose Referrer, a Party, expands 100000 levels deep is copied as
@@ -1229,14 +1110,7 @@ variable VALUE-LEN
    TEST-COPY-KEY
    TEST-FOREIGN-NAVIGATION
    TEST-UNREACHED-PAIR
-   TEST-HIDE-SET
-   TEST-HIDE-FAMILY
-   TEST-HIDE-KEY
-   TEST-HIDE-CASCADE
-   TEST-HIDDEN-NAME
-   TEST-HIDE-NAMES
    TEST-LOOKUPS
-   TEST-HIDE-COPY
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
    T-REPORT

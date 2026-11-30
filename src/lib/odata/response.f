@@ -276,7 +276,6 @@ STRUCTURE copy DERIVE addr
    FIELD depth n
    FIELD mapping SPAN:span<u8>
    FIELD type ^entity-type
-   FIELD model ^metadata
    BUFFER text ISO-BYTES
 ;STRUCTURE
 
@@ -634,11 +633,10 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    f FRAME-PROPERTY @ PROPERTY-NAME @ f s KEYED ;
 
 \ A member of a record of the frame's type, by its decoded name.
-: MEMBER ( ^JSON:writer str ^copy ^frame -- ^JSON:writer )
-   {: name:str c:^ f:^ :}
+: MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer )
+   {: name:str f:^ :}
    f FRAME-TYPE @ {: t:^ :}
    SLOT-DROPPED f FRAME-SLOT !
-   c COPY-MODEL @ name HIDDEN? if exit then
    t name DROPPED? if exit then
    t name FIND-PROPERTY {: p:^ :}
    p f FRAME-PROPERTY !
@@ -649,13 +647,8 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    n NULL-PTR <> if SLOT-NAV f FRAME-SLOT ! exit then
    name f SLOT-PLAIN KEYED ;
 
-\ A member of a copied object: dropped when hidden, else copied.
-: OBJECT-MEMBER ( ^JSON:writer str ^copy ^frame -- ^JSON:writer )
-   {: name:str c:^ f:^ :}
-   c COPY-MODEL @ name HIDDEN? if
-      SLOT-DROPPED f FRAME-SLOT ! exit
-   then
-   name f SLOT-PLAIN KEYED ;
+\ A member of a copied object, copied as it is.
+: OBJECT-MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer ) SLOT-PLAIN KEYED ;
 
 \ A V2 results object's member: `results` is read, others dropped.
 : RESULTS-NAME ( JSON:value ^frame -- )
@@ -681,14 +674,14 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    v s" __deferred" JSON:STRING= if NEST-SKIP f FRAME-NEST ! exit then
    c OPEN-EXPANDED
    f FRAME-NAVIGATION @ TO-MANY? if v f RESULTS-NAME exit then
-   v [: c f MEMBER ;] JSON:WITH-STRING ;
+   v [: f MEMBER ;] JSON:WITH-STRING ;
 
 : NAMED ( ^JSON:writer JSON:value ^copy -- ^JSON:writer )
    {: v c:^ :}
    c TOP {: f:^ :}
    f FRAME-NEST @ MATCH nest
-      entity OF v [: c f MEMBER ;] JSON:WITH-STRING ENDOF
-      object OF v [: c f OBJECT-MEMBER ;] JSON:WITH-STRING ENDOF
+      entity OF v [: f MEMBER ;] JSON:WITH-STRING ENDOF
+      object OF v [: f OBJECT-MEMBER ;] JSON:WITH-STRING ENDOF
       results OF v f RESULTS-NAME ENDOF
       expanded OF v c EXPANDED-NAME ENDOF
       entities OF ENDOF
@@ -745,7 +738,6 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    0 c COPY-DEPTH !
    room 0 SPAN:MAKE c COPY-MAPPING !
    t c COPY-TYPE !
-   t ENTITY-TYPE-MODEL @ c COPY-MODEL !
    c ;
 
 : COPY-IN ( ^JSON:writer ^u8 JSON:value ^entity-type -- ^JSON:writer )

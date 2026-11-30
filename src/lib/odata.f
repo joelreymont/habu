@@ -39,19 +39,8 @@
 \ set and a navigation property of its type. A V4 binding's Target names an
 \ entity set or a singleton; a binding to a singleton or along a containment
 \ path leads to no set, and NAVIGATION-TARGET answers none for it.
-\ HIDE-SET and HIDE-PROPERTY hide parts of a model, between METADATA and sharing
-\ it. A hidden set's type is hidden with every type of its inheritance tree, and
-\ so is a type whose key holds a hidden name; a navigation to a hidden type has
-\ its name hidden, and a hidden name hides every property and navigation of
-\ that name. ENTITY-SET and EACH-ENTITY-SET then pass over the sets of hidden
-\ types, EACH-PROPERTY and EACH-NAVIGATION over members of hidden names. Each
-\ answers false, changing nothing, when the model declares nothing it names.
-\ HIDDEN-NAME$ answers the first name in a query option's text that is hidden
-\ or names a set or singleton of a hidden type, borrowed from the text, and
-\ true, else an empty text and false: a name is a maximal run of ASCII
-\ letters, digits, `_` and bytes above 127, compared exactly, quoted text
-\ included. METADATA rejects a set, singleton, property or navigation name
-\ that is empty or holds any other byte.
+\ METADATA rejects a set, singleton, property or navigation name that is empty
+\ or holds a byte other than an ASCII letter, a digit, `_` or a byte above 127.
 \ PAGE reads a collection response by the model's version: V2
 \ `{"d":[...]}` or `{"d":{"results":[...],"__count":"N","__next":"url"}}`,
 \ V4 `{"value":[...],"@odata.count":N,"@odata.nextLink":"url"}`, 4.01's
@@ -82,8 +71,7 @@
 \ member whose name holds `@` is dropped. An expanded record is written by its
 \ navigation's target type, and a complex value, or each of a collection of
 \ them, by its complex type; a complex member holding anything else but null is
-\ rejected. A member of a hidden name is dropped at every depth, declared or
-\ not; other members the type does not declare are copied as they stand.
+\ rejected. Members the type does not declare are copied as they stand.
 \ A record that is no object is rejected. V2 and V4 bodies of the same
 \ records give the same members; a value both versions write in one JSON form
 \ gives the same bytes.
@@ -116,12 +104,11 @@
 \ path. EACH-PROPERTY's and EACH-NAVIGATION's scratch, a cell for the type and
 \ each base type, and NAVIGATION-TARGET's, two cells, are freed before they
 \ return on every path, the callback's throw included. The model also holds,
-\ in the caller's arena, an index of the names of its sets, singletons and
-\ members, at most 18 cells for each set, singleton and member and 9 more, and
-\ a map of navigation targets sized once by its bindings and association set
-\ Ends. The model is read-only once METADATA and the caller's hides return, so
-\ tasks may read it together; the arena's one-task rule covers METADATA and
-\ the hides. The source bytes are not kept.
+\ in the caller's arena, an index of the names of its sets and members, at
+\ most 16 cells for each set and member and 9 more, and a map of navigation
+\ targets sized once by its bindings and association set Ends. The model is
+\ read-only once METADATA returns, so tasks may read it together; the arena's
+\ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
 \ on every path. EXPAND takes no scratch; its work grows with the square of
