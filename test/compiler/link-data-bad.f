@@ -1,11 +1,11 @@
-\ arm64-link-data-bad.f - a program whose link LINKER:WRITE rejects, one per
+\ link-data-bad.f - a program whose link LINKER:WRITE rejects, one per
 \ process, chosen by the first script argument: `data`, a cell declared as a
 \ DATA pointer that holds an address outside the build's space, read by the
 \ entry, since a stripped link checks only the data its entry reaches; `eval`,
 \ an entry that calls `evaluate-closed`.
 \ The second argument is the kernel object the link adopts, the third the path
 \ it would write.
-\ test/compiler/arm64-link-data.f runs each and checks it.
+\ test/compiler/link-data.f runs each and checks it.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -17,14 +17,14 @@ require src/compiler/target/model.f
 require src/habu/linker.f
 require src/habu/link-data.f
 
-package ARM64-LINK-DATA-BAD
+package LINK-DATA-BAD
 
 CAST: ENTRY-XT ( n -- [ -- ] )
 
 : WORD-XT ( str -- [ -- ] ) XREF-FIND XREF-START ENTRY-XT ;
 
 : WRITE ( -- )
-   s" ARM64-LINK-DATA-BAD-ARMED" type cr
+   s" LINK-DATA-BAD-ARMED" type cr
    2 SCRIPT-ARGV$ LINKER:WRITE ;
 
 
@@ -32,13 +32,13 @@ CAST: ENTRY-XT ( n -- [ -- ] )
    s" variable LD-BAD  1 LD-BAD !  LD-BAD ptr-cell-mark" evaluate-closed
    s" : LD-BAD-READ ( -- ) LD-BAD @ drop ;" evaluate-closed
    s" LD-BAD-READ" WORD-XT  APP-ENTRY:XT!  WRITE
-   s" arm64-link-data-bad: the DATA pointer was not rejected" EXIT-STATUS:FAILURE die ;
+   s" link-data-bad: the DATA pointer was not rejected" EXIT-STATUS:FAILURE die ;
 
 
 : EVAL-BODY ( -- )
    s\" : LD-EV ( -- ) s\" \" evaluate-closed ;" evaluate-closed
    s" LD-EV" WORD-XT  APP-ENTRY:XT!  WRITE
-   s" arm64-link-data-bad: the evaluate-closed call was not rejected" EXIT-STATUS:FAILURE die ;
+   s" link-data-bad: the evaluate-closed call was not rejected" EXIT-STATUS:FAILURE die ;
 
 
 public
@@ -48,8 +48,8 @@ public
    0 SCRIPT-ARGV$ {: at:str :}
    at s" data" STR:= if s" app" RTARGET:HOST-TARGET [: DATA-BODY ;] LINKER:WITH exit then
    at s" eval" STR:= if s" app" RTARGET:HOST-TARGET [: EVAL-BODY ;] LINKER:WITH exit then
-   s" arm64-link-data-bad: the case is data or eval" EXIT-STATUS:FAILURE die ;
+   s" link-data-bad: the case is data or eval" EXIT-STATUS:FAILURE die ;
 
 ;package
 
-ARM64-LINK-DATA-BAD:RUN
+LINK-DATA-BAD:RUN

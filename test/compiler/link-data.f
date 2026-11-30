@@ -1,4 +1,4 @@
-\ arm64-link-data.f - a stripped program's DATA, written by LINKER:WRITE and
+\ link-data.f - a stripped program's DATA, written by LINKER:WRITE and
 \ run, its kernel the tree's kernel object. One build writes the programs. main
 \ prints `12 6 0 11 11 ld-text`: the word an xt cell holds, which reads a
 \ variable through a data address; the quotation an xt cell holds, stored as
@@ -13,7 +13,7 @@
 \ A second link of main writes the same bytes. On Linux, held sums a table it
 \ only reads, prints the sum, then blocks on stdin; while it blocks, its
 \ smaps shows the table's pages in DATA as file pages, not Anonymous ones.
-\ Each rejection (arm64-link-data-bad.f) dies, so each runs in its own child.
+\ Each rejection (link-data-bad.f) dies, so each runs in its own child.
 \ The data child also runs on copies of the kernel object, one with a code byte
 \ flipped, which fails its checksum, and one with a cell appended and its sum
 \ written again, whose layout hb does not read: its read stops the child before
@@ -42,7 +42,7 @@ require src/habu/linker.f
 require src/habu/link-data.f
 require tools/hb-build-core.f
 
-package ARM64-LINK-DATA
+package LINK-DATA
 
 CAST: ENTRY-XT ( n -- [ -- ] )
 
@@ -188,7 +188,7 @@ HB-TARGET-LINUX? 0= [if]
 
 : CHILD-RC ( CMD:command str str -- CMD:command n )
    {: name:str obj:str :}
-   s" --load" CMD:ARG+  s" test/compiler/arm64-link-data-bad.f" CMD:ARG+
+   s" --load" CMD:ARG+  s" test/compiler/link-data-bad.f" CMD:ARG+
    s" --" CMD:ARG+  name CMD:ARG+  obj CMD:ARG+
    s" bad" PROG$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
@@ -199,7 +199,7 @@ HB-TARGET-LINUX? 0= [if]
    {: name:str obj:str label:str err:str want:n :}
    name obj CHILD-RC {: rc:n :}
    label s" the child arms before the link" CHILD-LABEL
-   CMD:OUT$ s\" ARM64-LINK-DATA-BAD-ARMED\n" T$=
+   CMD:OUT$ s\" LINK-DATA-BAD-ARMED\n" T$=
    label s" the link's reason" CHILD-LABEL
    CMD:ERR$ err STR:CONTAINS? TTRUE
    label s" the link's status" CHILD-LABEL  rc want T= ;
@@ -409,4 +409,4 @@ public
 
 ;package
 
-ARM64-LINK-DATA:RUN
+LINK-DATA:RUN

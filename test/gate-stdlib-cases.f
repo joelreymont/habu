@@ -169,8 +169,39 @@ SUITE compiler-x86-64-asm
    test/compiler/x86-64-asm.f
 ;SUITE
 
-\ Tests that need an arm64 host live in test/gate-arm-cases.f; tests for every
-\ host stay here.
+\ link-place.f writes stripped programs from one build and runs them, checks
+\ that each map names only the words its entry reaches and that a second link
+\ gives the same bytes, and rejects a reached word a stripped program cannot run.
+SUITE link-place
+   test/compiler/link-place.f
+;SUITE
+
+\ link-data.f writes two stripped programs from one build and runs them,
+\ checking their DATA cells and DP ceiling, and runs the link's rejections.
+SUITE link-data
+   test/compiler/link-data.f
+;SUITE
+
+\ link-run.f writes four stripped programs from one build and runs them.
+SUITE link-run
+   test/compiler/link-run.f
+;SUITE
+
+\ file-objects.f builds three files into a program, runs it and counts the
+\ files the build compiled. warm-engine.f builds an engine warm after an edit
+\ and compares it with a cold build's, and sees a primitive row whose cells
+\ differ from hb's rejected.
+SUITE file-objects
+   test/file-objects.f
+   test/warm-engine.f
+;SUITE
+
+SUITE prop
+   test/prop-test.f
+;SUITE
+
+\ Tests that compare with arm64 machine code live in test/gate-arm-cases.f;
+\ tests for every host stay here.
 package STDLIB-GATE
 private
 : HOST-ROWS ( -- )

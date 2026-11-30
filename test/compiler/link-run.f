@@ -1,4 +1,4 @@
-\ arm64-link-run.f - LINKER:WRITE's stripped programs, run, their kernel the
+\ link-run.f - LINKER:WRITE's stripped programs, run, their kernel the
 \ tree's kernel object. One build stores each of four entries and writes a
 \ program for it: LR-HI prints `Hi` and exits 0; LR-THROW prints nothing and
 \ exits 3, its uncaught throw code; LR-XT stores a quotation with xt! at run
@@ -28,7 +28,7 @@ require src/habu/link-data.f
 require tools/hb-build-core.f
 require src/lib/process.f
 
-package ARM64-LINK-RUN
+package LINK-RUN
 
 CAST: ENTRY-XT ( n -- [ -- ] )
 
@@ -75,7 +75,7 @@ create PROG-BUF PATH-CAP allot
    {: file:str out:str want:n :}
    file PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ out STR:=  rc want =  and 0= if
-      s" arm64-link-run: " type file type s"  exited " type rc .
+      s" link-run: " type file type s"  exited " type rc .
       s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr
    then
    file T-LABEL  CMD:OUT$ out T$=
@@ -100,7 +100,7 @@ create PROG-BUF PATH-CAP allot
    file PROG$ IMAGE-TEXT-SIZE-OFF TEXT-LOAD 8 FS:READ-AT
    TEXT-LOAD LE:U64@ {: size:n :}
    size $20000 < 0= if
-      s" arm64-link-run: " type file type s"  has a text load of bytes: " type size .
+      s" link-run: " type file type s"  has a text load of bytes: " type size .
    then
    s" the text load is under 128 KiB: only the kernel code the program reaches is written"
       T-LABEL
@@ -263,4 +263,4 @@ public
 
 ;package
 
-ARM64-LINK-RUN:RUN
+LINK-RUN:RUN

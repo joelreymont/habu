@@ -1,6 +1,6 @@
-\ arm64-place.f - LINKER:WRITE's placement of a build's code, checked on the
+\ link-place.f - LINKER:WRITE's placement of a build's code, checked on the
 \ stripped programs one build writes after loading
-\ test/compiler/arm64-place-fixture.f, each run in its own process. run prints
+\ test/compiler/link-place-fixture.f, each run in its own process. run prints
 \ 11: PL-RUN's call, tail call and code address reach PL-LEAF, and its data
 \ address reaches PL-V, which the entry set to 1. tick prints 8: PL-TICK reaches
 \ PL-TOCK only through a code address. five prints 6: PL-FIVE's does> slot
@@ -10,7 +10,7 @@
 \ Each program's map names the fixture words its entry reaches and no other but
 \ five's PL-MAKE, whose emission holds the clause, and a second link of run
 \ writes the same bytes. A link rooted at PL-MAKE itself
-\ exits 70: test/compiler/arm64-place-unsafe-bad.f runs it in a child process.
+\ exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child process.
 \ Fixture words are PL- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -29,7 +29,7 @@ require src/habu/link-data.f
 require tools/hb-build-core.f
 require src/lib/process.f
 
-package ARM64-PLACE
+package LINK-PLACE
 
 CAST: ENTRY-XT ( n -- [ -- ] )
 
@@ -51,7 +51,7 @@ create PROG-BUF PATH-CAP allot
 
 
 : FIXTURE ( -- )
-   s" test/compiler/arm64-place-fixture.f" included
+   s" test/compiler/link-place-fixture.f" included
    s" : PL-GO-RUN ( -- ) 1 PL-V !  1 PL-RUN . ;" evaluate-closed
    s" : PL-GO-TICK ( -- ) 1 PL-TICK . ;" evaluate-closed
    s" : PL-GO-FIVE ( -- ) PL-FIVE . ;" evaluate-closed ;
@@ -81,7 +81,7 @@ create PROG-BUF PATH-CAP allot
    {: file:str out:str :}
    file PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ out STR:=  rc 0=  and 0= if
-      s" arm64-place: " type file type s"  exited " type rc .
+      s" link-place: " type file type s"  exited " type rc .
       s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr
    then
    file T-LABEL  CMD:OUT$ out T$=
@@ -146,11 +146,11 @@ create PROG-BUF PATH-CAP allot
 
 
 : UNSAFE-RUN ( CMD:command -- CMD:command )
-   s" --load" CMD:ARG+  s" test/compiler/arm64-place-unsafe-bad.f" CMD:ARG+
+   s" --load" CMD:ARG+  s" test/compiler/link-place-unsafe-bad.f" CMD:ARG+
    s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+  s" make" PROG$ CMD:ARG+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" rejection: the child arms before the link" T-LABEL
-   CMD:OUT$ s\" ARM64-PLACE-UNSAFE-ARMED\n" T$=
+   CMD:OUT$ s\" LINK-PLACE-UNSAFE-ARMED\n" T$=
    s" rejection: the child names the caller and the word" T-LABEL
    CMD:ERR$ s" error[E-CANNOT-RUN-STRIPPED]: `PL-MAKE` calls `create`" STR:CONTAINS? TTRUE
    s" rejection: the child exits 70 and writes no program" T-LABEL
@@ -177,4 +177,4 @@ public
 
 ;package
 
-ARM64-PLACE:RUN
+LINK-PLACE:RUN
