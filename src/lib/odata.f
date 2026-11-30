@@ -61,6 +61,13 @@
 \ for none, and the count, none when absent. COUNT-OPTION$ answers the query
 \ option that asks for that count: V2 `$inlinecount=allpages`, V4
 \ `$count=true`. V2? answers whether the model is a V2 service's.
+\ EXPAND appends the $expand value of comma-separated paths of /-separated
+\ navigation names: V2 the paths as given; V4 one tree, each navigation once
+\ under its parent in the order first given,
+\ `name($select=<children>;$expand=<children>)` for a navigation with
+\ children, whose `$select` trims each record a path passes through as V2's
+\ `$select` of the same paths does, left out when a path ends at it, and the
+\ bare name for one with none. No name is checked against the model.
 \ RECORD answers the record of a single-entity response: V2 `d`, V4 the
 \ body. Both reject a missing records member, and PAGE a count that is no
 \ non-negative integer and a V4 count or next link under both its names.
@@ -117,10 +124,12 @@
 \ the hides. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
-\ on every path. No module state.
+\ on every path. EXPAND takes no scratch; its work grows with the square of
+\ the paths' count times their depth and length. No module state.
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/odata/key.f
+require src/lib/odata/expand.f
 
 package ODATA
 seal-package

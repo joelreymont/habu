@@ -21,6 +21,7 @@ require src/lib/string.f
 require src/lib/fs.f
 require src/lib/arena.f
 require src/lib/reason.f
+require src/lib/odata/expand.f
 require src/lib/odata/key.f
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
@@ -738,6 +739,45 @@ variable VALUE-LEN
    v ODATA:KEY
    v VEC:BYTES ;
 
+\ The $expand value EXPAND appends to KEY-OUT, emptied first.
+: EXPAND$ ( ^ODATA:metadata str -- str ) {: m:^ paths:str :}
+   KEY-OUT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   m paths v ODATA:EXPAND
+   v VEC:BYTES ;
+
+\ A path of n `_A` segments EXPANDs without a rejection: each level but the
+\ last writes `_A($select=_A;$expand=` and `)`, 23 bytes, the last `_A`.
+: EXPAND-DEEP ( ^ARENA:arena ^ODATA:metadata n -- )
+   {: a:^ m:^ n:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: p:^ :}
+   s" _A" p VEC:APPEND
+   n 1 ?do s" /_A" p VEC:APPEND loop
+   m p VEC:BYTES EXPAND$ STR:LEN
+   n 1- 23 * 2 + T= ;
+
+: TEST-EXPAND ( -- )
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW KEY-OUT !
+   a s" test/fixtures/odata/v2.xml" MODEL {: m2:^ :}
+   a s" test/fixtures/odata/v4.xml" MODEL {: m4:^ :}
+   m2 s" to_Items/to_Notes,to_Items" EXPAND$ s" to_Items/to_Notes,to_Items" T$=
+   m4 s" _A,_A/_B" EXPAND$ s" _A($expand=_B)" T$=
+   m4 s" _A/_X,_AB/_X,_A" EXPAND$
+   s" _A($expand=_X),_AB($select=_X;$expand=_X)" T$=
+   m4 s" _P/_PI/_PIE" EXPAND$
+   s" _P($select=_PI;$expand=_PI($select=_PIE;$expand=_PIE))" T$=
+   m4 s" _Item/_ItemPartner,_Partner,_Item/_ItemPartner" EXPAND$
+   s" _Item($select=_ItemPartner;$expand=_ItemPartner),_Partner" T$=
+   m4 s" _A/_B/_C,_A/_D,_A/_B" EXPAND$
+   s" _A($select=_B,_D;$expand=_B($expand=_C),_D)" T$=
+   KEY-OUT @ {: v:^ :}
+   v 0 VEC:RESIZE  s" $expand=" v VEC:APPEND
+   m4 s" _A,_B" v ODATA:EXPAND
+   v VEC:BYTES s" $expand=_A,_B" T$=
+   a m4 3000 EXPAND-DEEP
+   a ARENA:RELEASE ;
+
 \ The key predicate of the set's type when its one key's value is VALUE.
 : PREDICATE$ ( ^ODATA:metadata str str -- str )
    str> VALUE-LEN ! VALUE-AT ! SET-TYPE [: drop VALUE$ ;] KEY$ ;
@@ -1164,6 +1204,7 @@ variable VALUE-LEN
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW LINK !
    TEST-V2
    TEST-V4
+   TEST-EXPAND
    TEST-DERIVED
    TEST-SINGLETON-TARGET
    TEST-REJECTIONS

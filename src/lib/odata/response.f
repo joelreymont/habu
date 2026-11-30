@@ -666,7 +666,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 \ A V2 navigation's object becomes, after its key, a results object or a
 \ record.
-: EXPAND ( ^JSON:writer ^copy -- ^JSON:writer )
+: OPEN-EXPANDED ( ^JSON:writer ^copy -- ^JSON:writer )
    {: c:^ :}
    c TOP {: f:^ :}
    f FRAME-NAVIGATION @ {: n:^ :}
@@ -679,7 +679,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    {: v c:^ :}
    c TOP {: f:^ :}
    v s" __deferred" JSON:STRING= if NEST-SKIP f FRAME-NEST ! exit then
-   c EXPAND
+   c OPEN-EXPANDED
    f FRAME-NAVIGATION @ TO-MANY? if v f RESULTS-NAME exit then
    v [: c f MEMBER ;] JSON:WITH-STRING ;
 
@@ -704,7 +704,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 : EXPANDED-END ( ^JSON:writer JSON:value ^copy -- ^JSON:writer )
    {: v c:^ :}
-   c EXPAND
+   c OPEN-EXPANDED
    c TOP {: f:^ :}
    f FRAME-NAVIGATION @ TO-MANY? if v f RESULTS-END exit then
    JSON:WRITE-OBJECT-END ;
