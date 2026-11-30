@@ -13,7 +13,8 @@
 \ an unreachable token endpoint is 503, keeping the attempt, which signs in once
 \ the endpoint is back; a stale session is renewed by its refresh token, 503 and
 \ kept while the token endpoint is unreachable, and dropped, 401 signed_out,
-\ when the issuer rejects the refresh; END clears the session cookie, with or
+\ when the issuer rejects the refresh; END from another Origin is 403
+\ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
 \ longer than idle, and the most milliseconds an idle holds admit a session; a
 \ target with a byte outside $21..$7E, or whose state would pass an eighth of a
@@ -338,7 +339,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER GIVEN ^VEC:vector<u8>
 
 : SIGNOUT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   asked answer WEB-SESSION:END
+   asked answer WEB-SESSION:END 0= if exit then
    answer 204 HTTP:STATUS! ;
 
 create LOG-PATH PATH-CAP allot      \ a case's stderr capture file
@@ -678,6 +679,11 @@ OVERLONG-LEN BUFFER: OVERLONG
 : ENDED ( -- )
    s" END drops the session and clears its cookie" T-LABEL
    ENDING SESSION-KEPT
+   s" END from another Origin is 403 origin_rejected, the session kept" T-LABEL
+   s" /signout" URL OPEN-AT s" __Host-session" ENDING$ COOKIE ADD
+   s" Origin: http://evil.example" ADD FINISH 403 s" origin_rejected" ANSWERED-AS
+   s" __Host-session" SET$ STR:LEN 0 T=
+   s" /api" ENDING-ASKED 200 T=
    s" /signout" ENDING-ASKED 204 T=
    s" __Host-session" SET$ CLEARED$ T$=
    s" the ended session's cookie is 401 signed_out" T-LABEL

@@ -30,8 +30,10 @@
 \ another guard's and its token expired, and leaves the vector empty.
 \ ADMIT-PAGE? ( same -- bool ) guards a page alike, answering in place of
 \ the 401 the 302 that sends the browser to the issuer to sign in.
-\ END ( HTTP:request HTTP:response -- ) drops the cookie's session and adds
-\ the Set-Cookie that clears the cookie; status and body stay the route's.
+\ END ( HTTP:request HTTP:response -- bool ): true has dropped the cookie's
+\ session and added the Set-Cookie that clears the cookie, status and body
+\ left to the route; false has answered 403 origin_rejected, as ADMIT? does,
+\ and kept both.
 \ All three run on an HTTP worker.
 \ A sign-in: the 302 names a fresh verifier's S256 challenge as nonce and
 \ code_challenge, and as state the challenge, `.` and the page's path and query
@@ -902,9 +904,10 @@ public
       unavailable OF answer 503 HTTP:STATUS! false ENDOF
    ;MATCH ;
 
-: END ( HTTP:request HTTP:response -- )
+: END ( HTTP:request HTTP:response -- bool )
    {: asked:HTTP:request answer:HTTP:response :}
+   asked answer ALLOWED? 0= if false exit then
    asked ENDED
-   answer s" Set-Cookie" SESSION-CLEARED HTTP:HEADER! ;
+   answer s" Set-Cookie" SESSION-CLEARED HTTP:HEADER! true ;
 
 ;package
