@@ -1198,8 +1198,13 @@ ENUM grant
 
 private
 
-\ The value must not lie in the vector: each append before it is read may move
-\ the block.
+\ n grown by the bytes PAIR+ appends to a form of n bytes. A form's pairs run
+\ through this to size EMPTIED's room, then through PAIR+ into it.
+: PAIR-LEN ( n str str -- n )
+   {: n:n k:str v:str :}
+   n k STR:LEN + 1 +  v URI:FORM-LEN +
+   n 0 > if 1 + then ;
+
 : PAIR+ ( str str ^VEC:vector<u8> -- )
    {: k:str v:str buf:^ :}
    buf VEC:COUNT 0 > if [char] & buf VEC:PUSH c! then
@@ -1208,51 +1213,63 @@ private
    v URI:FORM-LEN {: n:n :}
    v buf n VEC:EXTEND URI:FORM-ENCODE drop ;
 
-: CREDENTIALS+ ( ^VEC:vector<u8> -- )
-   {: buf:^ :}
-   s" client_id" CLIENT-ID @ SPAN:$ buf PAIR+
+: CREDENTIAL-PAIRS ( n [ n str str -- n ] -- n )
+   {: each :}
+   s" client_id" CLIENT-ID @ SPAN:$ each execute
    SECRET @ SPAN:LEN 0= if exit then
-   s" client_secret" SECRET @ SPAN:$ buf PAIR+ ;
+   s" client_secret" SECRET @ SPAN:$ each execute ;
 
-\ What the vector held is wiped, and it has room for twice TOKEN-CAP, an answer
+\ What the vector held is wiped; its room holds the n-byte form, then an answer
 \ and ISSUED's decode room: no secret or answer sits in storage a grow releases.
-: EMPTIED ( ^VEC:vector<u8> -- )
-   {: buf:^ :}
-   buf 0 VEC:RESIZE  buf TOKEN-CAP 2 * VEC:RESERVE ;
+: EMPTIED ( n ^VEC:vector<u8> -- )
+   {: n:n buf:^ :}
+   buf 0 VEC:RESIZE  buf n TOKEN-CAP 2 * max VEC:RESERVE ;
+
+: GRANT-PAIRS ( n [ n str str -- n ] str grant -- n )
+   {: each scope:str g :}
+   g MATCH grant
+      own OF
+         s" grant_type" s" client_credentials" each execute
+         each CREDENTIAL-PAIRS
+         s" scope" scope each execute ENDOF
+      for-person OF {: a:^ au:n :}
+         s" grant_type"
+         s" urn:ietf:params:oauth:grant-type:jwt-bearer" each execute
+         each CREDENTIAL-PAIRS
+         s" assertion" a au >str each execute
+         s" scope" scope each execute
+         s" requested_token_use" s" on_behalf_of" each execute ENDOF
+   ;MATCH ;
 
 : FORM ( str grant ^VEC:vector<u8> -- )
    {: scope:str g buf:^ :}
-   g MATCH grant
-      own OF
-         buf EMPTIED
-         s" grant_type" s" client_credentials" buf PAIR+
-         buf CREDENTIALS+
-         s" scope" scope buf PAIR+ ENDOF
-      for-person OF {: a:^ au:n :}
-         buf EMPTIED
-         s" grant_type" s" urn:ietf:params:oauth:grant-type:jwt-bearer" buf PAIR+
-         buf CREDENTIALS+
-         s" assertion" a au >str buf PAIR+
-         s" scope" scope buf PAIR+
-         s" requested_token_use" s" on_behalf_of" buf PAIR+ ENDOF
-   ;MATCH ;
+   0 [: PAIR-LEN ;] scope g GRANT-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] scope g GRANT-PAIRS drop ;
+
+: REFRESH-PAIRS ( n [ n str str -- n ] str str -- n )
+   {: each scope:str r:str :}
+   s" grant_type" s" refresh_token" each execute
+   each CREDENTIAL-PAIRS
+   s" refresh_token" r each execute
+   s" scope" scope each execute ;
 
 : REFRESH-FORM ( str str ^VEC:vector<u8> -- )
    {: scope:str r:str buf:^ :}
-   buf EMPTIED
-   s" grant_type" s" refresh_token" buf PAIR+
-   buf CREDENTIALS+
-   s" refresh_token" r buf PAIR+
-   s" scope" scope buf PAIR+ ;
+   0 [: PAIR-LEN ;] scope r REFRESH-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] scope r REFRESH-PAIRS drop ;
+
+: CODE-PAIRS ( n [ n str str -- n ] str str str -- n )
+   {: each code:str back:str verifier:str :}
+   s" grant_type" s" authorization_code" each execute
+   each CREDENTIAL-PAIRS
+   s" code" code each execute
+   s" redirect_uri" back each execute
+   s" code_verifier" verifier each execute ;
 
 : CODE-FORM ( str str str ^VEC:vector<u8> -- )
    {: code:str back:str verifier:str buf:^ :}
-   buf EMPTIED
-   s" grant_type" s" authorization_code" buf PAIR+
-   buf CREDENTIALS+
-   s" code" code buf PAIR+
-   s" redirect_uri" back buf PAIR+
-   s" code_verifier" verifier buf PAIR+ ;
+   0 [: PAIR-LEN ;] code back verifier CODE-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] code back verifier CODE-PAIRS drop ;
 
 : OPEN-LINE ( -- )  LOG:ERROR s" bearer" LOG:LINE ;
 
@@ -1466,7 +1483,7 @@ private
 \ took, logging the first that did not. IMDS must bypass proxies.
 : IMDS-SET? ( CURL:handle str str ^VEC:vector<u8> -- bool )
    {: h:CURL:handle o:str res:str buf:^ :}
-   buf EMPTIED  o buf VEC:APPEND
+   0 buf EMPTIED  o buf VEC:APPEND
    s" /metadata/identity/oauth2/token?api-version=2018-02-01&resource="
    buf VEC:APPEND  res buf URI:QUERY-ENCODE
    h buf VEC:BYTES CURL:URL!  buf 0 VEC:RESIZE
