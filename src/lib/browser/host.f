@@ -1,13 +1,12 @@
 \ host.f - BROWSER-HOST: the browser host's page served by Habu's HTTP server; the
-\ page-module turn protocol is the header of turn.js. The page's six files, beside
-\ this one, are read into dictionary buffers as it loads, so an application image
-\ serves them with no Habu tree at run time. ROUTES registers their GET routes; the
-\ caller registers /module.wasm, every path its module fetches, and starts the server.
-\ STORAGE CLASS. PROCESS-WIDE: buffers filled at load and only read after.
+\ page-module turn protocol is the header of turn.js. ROUTES registers the GET
+\ routes of the page's six files; the caller registers /module.wasm, every path
+\ its module fetches, and starts the server.
+\ STORAGE CLASS. PROCESS-WIDE: files laid down at load and only read after.
 
 require src/lib/error.f
 require src/lib/string.f
-require src/lib/fs.f
+require src/lib/embed.f
 require src/lib/net/http.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
@@ -15,43 +14,12 @@ require src/lib/net/http-router.f
 package BROWSER-HOST
 private
 
-\ The path of the named file beside this one; it holds only while this file
-\ loads.
-: PATH ( str -- str )
-   {: s:str :}
-   SOURCE-ROOT:ACTIVE-SOURCE drop drop SOURCE-ROOT:DIRNAME
-   s SOURCE-ROOT:JOIN ;
-
-\ The file at the path into the buffer of its size; a file that changed size
-\ since it was measured is E-FS-IO, or FS:READ-ALL's E-FS-CAPACITY.
-: READ ( str ^u8 n -- )
-   {: s:str dst:^ cap:n :}
-   s PATH {: path:str :}
-   path dst cap FS:READ-ALL cap <> if E-FS-IO throw then ;
-
-s" index.html" PATH FS:FILE-SIZE constant INDEX-U
-INDEX-U BUFFER: INDEX
-s" index.html" INDEX INDEX-U READ
-
-s" host.js" PATH FS:FILE-SIZE constant HOST-JS-U
-HOST-JS-U BUFFER: HOST-JS
-s" host.js" HOST-JS HOST-JS-U READ
-
-s" viewport.js" PATH FS:FILE-SIZE constant VIEWPORT-U
-VIEWPORT-U BUFFER: VIEWPORT
-s" viewport.js" VIEWPORT VIEWPORT-U READ
-
-s" turn.js" PATH FS:FILE-SIZE constant TURN-U
-TURN-U BUFFER: TURN
-s" turn.js" TURN TURN-U READ
-
-s" page.js" PATH FS:FILE-SIZE constant PAGE-U
-PAGE-U BUFFER: PAGE
-s" page.js" PAGE PAGE-U READ
-
-s" mcp.js" PATH FS:FILE-SIZE constant MCP-U
-MCP-U BUFFER: MCP
-s" mcp.js" MCP MCP-U READ
+s" index.html" EMBED:FILE INDEX
+s" host.js" EMBED:FILE HOST-JS
+s" viewport.js" EMBED:FILE VIEWPORT
+s" turn.js" EMBED:FILE TURN
+s" page.js" EMBED:FILE PAGE
+s" mcp.js" EMBED:FILE MCP
 
 : SEND ( HTTP:response str str -- )
    {: r:HTTP:response s:str type:str :}
@@ -59,22 +27,22 @@ s" mcp.js" MCP MCP-U READ
    r s HTTP:BODY! ;
 
 : INDEX-PAGE ( HTTP:request HTTP:response -- )
-   nip INDEX INDEX-U >str s" text/html; charset=utf-8" SEND ;
+   nip INDEX s" text/html; charset=utf-8" SEND ;
 
 : HOST-SCRIPT ( HTTP:request HTTP:response -- )
-   nip HOST-JS HOST-JS-U >str s" text/javascript; charset=utf-8" SEND ;
+   nip HOST-JS s" text/javascript; charset=utf-8" SEND ;
 
 : VIEWPORT-SCRIPT ( HTTP:request HTTP:response -- )
-   nip VIEWPORT VIEWPORT-U >str s" text/javascript; charset=utf-8" SEND ;
+   nip VIEWPORT s" text/javascript; charset=utf-8" SEND ;
 
 : TURN-SCRIPT ( HTTP:request HTTP:response -- )
-   nip TURN TURN-U >str s" text/javascript; charset=utf-8" SEND ;
+   nip TURN s" text/javascript; charset=utf-8" SEND ;
 
 : PAGE-SCRIPT ( HTTP:request HTTP:response -- )
-   nip PAGE PAGE-U >str s" text/javascript; charset=utf-8" SEND ;
+   nip PAGE s" text/javascript; charset=utf-8" SEND ;
 
 : MCP-SCRIPT ( HTTP:request HTTP:response -- )
-   nip MCP MCP-U >str s" text/javascript; charset=utf-8" SEND ;
+   nip MCP s" text/javascript; charset=utf-8" SEND ;
 
 public
 

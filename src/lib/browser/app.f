@@ -14,18 +14,17 @@
 \ script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob:;
 \ worker-src blob:; connect-src 'self'; img-src 'self' data:, so page.js
 \ shows an SVG from a data: URL. A page's descriptor may list
-\ connectDomains, which the host adds to connect-src. The eight files, beside
-\ this one, are read into dictionary buffers as it loads. A server whose view
-\ is its own view.js, not this one, answers CODE-TOOL$ with a _meta of its own
+\ connectDomains, which the host adds to connect-src. A server whose view is
+\ its own view.js, not this one, answers CODE-TOOL$ with a _meta of its own
 \ making, {"page":PAGE-ID$,"files":{FILE+ ...}}, whose view.js app.js starts.
-\ STORAGE CLASS. PROCESS-WIDE: buffers filled at load and only read after;
-\ PAGE+, FILE+, CODE-ID+ and CODE+ write only the caller's vector.
+\ STORAGE CLASS. PROCESS-WIDE: files and the page id laid down at load and only
+\ read after; PAGE+, FILE+, CODE-ID+ and CODE+ write only the caller's vector.
 
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/string-option.f
-require src/lib/fs.f
+require src/lib/embed.f
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/vector.f
@@ -37,51 +36,14 @@ require src/lib/xml/write.f
 package MCP-APP
 private
 
-\ The path of the named file beside this one; it holds only while this file
-\ loads.
-: PATH ( str -- str )
-   {: s:str :}
-   SOURCE-ROOT:ACTIVE-SOURCE drop drop SOURCE-ROOT:DIRNAME
-   s SOURCE-ROOT:JOIN ;
-
-
-\ A file that changed size since it was measured is E-FS-IO, or E-FS-CAPACITY.
-: READ ( str ^u8 n -- )
-   {: s:str dst:^ cap:n :}
-   s PATH {: path:str :}
-   path dst cap FS:READ-ALL cap <> if E-FS-IO throw then ;
-
-s" app.html" PATH FS:FILE-SIZE constant HTML-U
-HTML-U BUFFER: HTML
-s" app.html" HTML HTML-U READ
-
-s" app.js" PATH FS:FILE-SIZE constant APP-U
-APP-U BUFFER: APP
-s" app.js" APP APP-U READ
-
-s" view.html" PATH FS:FILE-SIZE constant VIEW-HTML-U
-VIEW-HTML-U BUFFER: VIEW-HTML
-s" view.html" VIEW-HTML VIEW-HTML-U READ
-
-s" view.js" PATH FS:FILE-SIZE constant VIEW-JS-U
-VIEW-JS-U BUFFER: VIEW-JS
-s" view.js" VIEW-JS VIEW-JS-U READ
-
-s" viewport.js" PATH FS:FILE-SIZE constant VIEWPORT-U
-VIEWPORT-U BUFFER: VIEWPORT
-s" viewport.js" VIEWPORT VIEWPORT-U READ
-
-s" turn.js" PATH FS:FILE-SIZE constant TURN-U
-TURN-U BUFFER: TURN
-s" turn.js" TURN TURN-U READ
-
-s" page.js" PATH FS:FILE-SIZE constant PAGE-U
-PAGE-U BUFFER: PAGE
-s" page.js" PAGE PAGE-U READ
-
-s" socket.js" PATH FS:FILE-SIZE constant SOCKET-U
-SOCKET-U BUFFER: SOCKET
-s" socket.js" SOCKET SOCKET-U READ
+s" app.html" EMBED:FILE HTML
+s" app.js" EMBED:FILE APP
+s" view.html" EMBED:FILE VIEW-HTML
+s" view.js" EMBED:FILE VIEW-JS
+s" viewport.js" EMBED:FILE VIEWPORT
+s" turn.js" EMBED:FILE TURN
+s" page.js" EMBED:FILE PAGE
+s" socket.js" EMBED:FILE SOCKET
 
 \ The page id: the lowercase hex SHA-256 of app.html's bytes, then app.js's.
 $40 constant ID-U
@@ -89,8 +51,8 @@ ID-U BUFFER: ID
 SHA256-CTX-BYTES SCRATCH-BUFFER: SHA
 $20 SCRATCH-BUFFER: DIGEST
 SHA SHA256-BEGIN
-SHA HTML HTML-U >str SHA256-FEED
-SHA APP APP-U >str SHA256-FEED
+SHA HTML SHA256-FEED
+SHA APP SHA256-FEED
 SHA DIGEST SHA256-END
 DIGEST ID SHA256>HEX
 
@@ -98,7 +60,7 @@ DIGEST ID SHA256>HEX
 \ follows the one before it.
 : MARK ( str n -- n )
    {: m:str from:n :}
-   HTML HTML-U >str m from STR:FIND-SUB-FROM MATCH option
+   HTML m from STR:FIND-SUB-FROM MATCH option
       none OF
          s" hb: src/lib/browser/app.html lacks a marker in order" EXIT-STATUS:INTERNAL die
       ENDOF
@@ -119,7 +81,7 @@ APP-AT APP-MARK STR:LEN + constant APP-END
 
 : GAP+ ( n n ^VEC:vector<u8> -- )
    {: from:n to:n v:^ :}
-   HTML from + to from - >str v VEC:APPEND ;
+   HTML STR:DATA from + to from - >str v VEC:APPEND ;
 
 
 \ The escaped title and the vector.
@@ -127,8 +89,8 @@ APP-AT APP-MARK STR:LEN + constant APP-END
    {: t:str v:^ :}
    0 TITLE-AT v GAP+  t v VEC:APPEND
    TITLE-END ID-AT v GAP+  ID ID-U >str v VEC:APPEND
-   ID-END APP-AT v GAP+  APP APP-U >str v BASE64:ENCODE+
-   APP-END HTML-U v GAP+ ;
+   ID-END APP-AT v GAP+  APP v BASE64:ENCODE+
+   APP-END HTML STR:LEN v GAP+ ;
 
 
 \ Escapes the title into a scratch vector before the page vector is touched,
@@ -143,12 +105,12 @@ APP-AT APP-MARK STR:LEN + constant APP-END
 \ CODE-ID+'s files, in its order, fed to the SHA-256 context.
 : FILES-FED ( ^u8 -- )
    {: sha:^ :}
-   sha VIEW-HTML VIEW-HTML-U >str SHA256-FEED
-   sha VIEW-JS VIEW-JS-U >str SHA256-FEED
-   sha TURN TURN-U >str SHA256-FEED
-   sha VIEWPORT VIEWPORT-U >str SHA256-FEED
-   sha PAGE PAGE-U >str SHA256-FEED
-   sha SOCKET SOCKET-U >str SHA256-FEED ;
+   sha VIEW-HTML SHA256-FEED
+   sha VIEW-JS SHA256-FEED
+   sha TURN SHA256-FEED
+   sha VIEWPORT SHA256-FEED
+   sha PAGE SHA256-FEED
+   sha SOCKET SHA256-FEED ;
 
 
 \ The scratch bytes hold the SHA-256 context, then the digest; the vector
@@ -207,12 +169,12 @@ public
    s\" {\"page\":\"" v VEC:APPEND  ID ID-U >str v VEC:APPEND
    s\" \",\"code\":\"" v VEC:APPEND  m v CODE-ID+
    s\" \",\"files\":{" v VEC:APPEND
-   s" view.html" VIEW-HTML VIEW-HTML-U >str v FILE+  s" ," v VEC:APPEND
-   s" view.js" VIEW-JS VIEW-JS-U >str v FILE+  s" ," v VEC:APPEND
-   s" turn.js" TURN TURN-U >str v FILE+  s" ," v VEC:APPEND
-   s" viewport.js" VIEWPORT VIEWPORT-U >str v FILE+  s" ," v VEC:APPEND
-   s" page.js" PAGE PAGE-U >str v FILE+  s" ," v VEC:APPEND
-   s" socket.js" SOCKET SOCKET-U >str v FILE+  s" ," v VEC:APPEND
+   s" view.html" VIEW-HTML v FILE+  s" ," v VEC:APPEND
+   s" view.js" VIEW-JS v FILE+  s" ," v VEC:APPEND
+   s" turn.js" TURN v FILE+  s" ," v VEC:APPEND
+   s" viewport.js" VIEWPORT v FILE+  s" ," v VEC:APPEND
+   s" page.js" PAGE v FILE+  s" ," v VEC:APPEND
+   s" socket.js" SOCKET v FILE+  s" ," v VEC:APPEND
    s" module" m v FILE+  s" }}" v VEC:APPEND ;
 
 ;package

@@ -721,6 +721,10 @@ SUITE reason
    src/lib/reason-test.f
 ;SUITE
 
+SUITE embed
+   src/lib/embed-test.f
+;SUITE
+
 SUITE hashmap
    src/lib/hashmap-test.f
 ;SUITE

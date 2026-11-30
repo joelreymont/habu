@@ -1,0 +1,2 @@
+EMBED:FILE fixture
+	a tab, a quote " and é
