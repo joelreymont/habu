@@ -7,12 +7,15 @@
 \ which shows its DP lies past its data, the string's body included. On a
 \ macOS host the program is PIE, and these hold only if the start-up slides
 \ each code cell once and no DATA cell; a Linux program loads at its link
-\ address. over allots until it catches E-DATA-SPACE, prints the bytes
-\ it allotted and rethrows uncaught: its DATA less the profiler band, the
-\ engine's part below DATA-START and its own data, which is under a step.
-\ A second link of main writes the same bytes. On Linux, held sums a table it
-\ only reads, prints the sum, then blocks on stdin; while it blocks, its
-\ smaps shows the table's pages in DATA as file pages, not Anonymous ones.
+\ address. main also reads 256 rows a fixture file defines, each a nonzero
+\ cell then 4000 zero bytes; its file is smaller than those zero bytes, so the
+\ link lays them after the data it stores. over allots until it catches
+\ E-DATA-SPACE, prints the bytes it allotted and rethrows uncaught: its DATA
+\ less the profiler band, the engine's part below DATA-START and its own data,
+\ which is under a step. A second link of main writes the same bytes. On
+\ Linux, held sums a table it only reads, prints the sum, then blocks on
+\ stdin; while it blocks, its smaps shows the table's pages in DATA as file
+\ pages, not Anonymous ones.
 \ Each rejection (link-data-bad.f) dies, so each runs in its own child.
 \ The data child also runs on copies of the kernel object, one with a code byte
 \ flipped, which fails its checksum, and one with a cell appended and its sum
@@ -66,8 +69,39 @@ $100000 constant OVER-STEP                \ over's first allot step, in bytes
    s"  LD-ST !  begin LD-ST @ 0 <> while [: LD-ST @ allot ;] catch dup 0= if drop LD-AL @ LD-ST @ + LD-AL ! else LD-RC ! LD-ST @ 2 / LD-ST ! then repeat LD-AL @ LD-U  LD-RC @ throw ;" SB-APPEND
    SB$ ;
 
+256 constant ROWS-N                      \ the rows file's rows
+4000 constant ROW-ZEROS                  \ the zero bytes a row allots
+
+: ROWS$ ( -- str ) s" ld-rows.f" PROG$ ;
+
+\ Row i: LD-R<i> holds 1, LD-Z<i> allots ROW-ZEROS bytes.
+: ROW-LINE ( n -- str )
+   {: i:n :}
+   SB-RESET
+   s" variable LD-R" SB-APPEND  i FMT:SB-INT
+   s"   1 LD-R" SB-APPEND  i FMT:SB-INT
+   s"  !  create LD-Z" SB-APPEND  i FMT:SB-INT
+   s"  " SB-APPEND  ROW-ZEROS FMT:SB-INT  s\"  allot\n" SB-APPEND
+   SB$ ;
+
+: SUM-LINE ( n -- str )
+   {: i:n :}
+   SB-RESET
+   s"    LD-R" SB-APPEND  i FMT:SB-INT
+   s"  @ + LD-Z" SB-APPEND  i FMT:SB-INT  s\"  c@ +\n" SB-APPEND
+   SB$ ;
+
+\ The rows file; LD-ROWS reads every row, so a caller reaches all of them.
+: ROWS-WRITE ( -- )
+   ROWS$ s" " FS:WRITE-ALL
+   ROWS-N 0 ?do ROWS$ i ROW-LINE FS:APPEND-FILE loop
+   ROWS$ s\" : LD-ROWS ( -- n ) 0\n" FS:APPEND-FILE
+   ROWS-N 0 ?do ROWS$ i SUM-LINE FS:APPEND-FILE loop
+   ROWS$ s\" ;\n" FS:APPEND-FILE ;
+
 \ LD-LEAF2 is reached only from the quotation LD-MAKE stores.
 : FIXTURE ( -- )
+   ROWS-WRITE  ROWS$ included
    s" variable LD-V  11 LD-V !" evaluate-closed
    s" : LD-PTR ( -- ) create here ptr-cell-mark 0 , does> ( -- ^^n ) ;" evaluate-closed
    s" : LD-CODE ( -- ) create 0 , does> ( -- ^[ n -- n ] ) ;" evaluate-closed
@@ -85,7 +119,7 @@ $100000 constant OVER-STEP                \ over's first allot step, in bytes
    s" : LD-U ( n -- ) dup 9 > if dup 10 / recurse then 10 mod 48 + emit ;" evaluate-closed
    s" : LD-U_ ( n -- ) LD-U 32 emit ;" evaluate-closed
    s" variable LD-AL  0 LD-AL !  variable LD-ST  variable LD-RC" evaluate-closed
-   s\" : LD-MAIN ( -- ) 1 LD-XT @ execute LD-U_  1 LD-Q @ execute LD-U_  LD-SCR @ LD-U_  LD-V @ LD-U_  LD-PV LD-U_  LD-FILL  s\" ld-text\" type cr ;" evaluate-closed
+   s\" : LD-MAIN ( -- ) LD-ROWS drop  1 LD-XT @ execute LD-U_  1 LD-Q @ execute LD-U_  LD-SCR @ LD-U_  LD-V @ LD-U_  LD-PV LD-U_  LD-FILL  s\" ld-text\" type cr ;" evaluate-closed
    OVER-SRC evaluate-closed ;
 
 
@@ -164,7 +198,11 @@ HB-TARGET-LINUX? 0= [if]
    s" main" RUN-PROG {: rc:n :}
    s" main: xt cell, quotation, scratch, plain, DATA pointer, text past DP" T-LABEL
    CMD:OUT$ s\" 12 6 0 11 11 ld-text\n" T$=
-   s" main exits 0" T-LABEL  rc 0 T= ;
+   s" main exits 0" T-LABEL  rc 0 T=
+   s" main" PROG$ FS:FILE-SIZE {: size:n :}
+   s" main's file is smaller than the zero bytes its rows allot" T-LABEL
+   \ A failure prints the size.
+   size  size ROWS-N ROW-ZEROS * 1- min  T= ;
 
 : RUN-OVER ( CMD:command -- CMD:command )
    s" over" RUN-PROG {: rc:n :}

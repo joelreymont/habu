@@ -414,9 +414,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 
 : CARRIER$ ( -- str ) 0 CARRIER CARRIER-N @ >str ;
 
-\ The copy in pages, the last one zero past the copy's end: the boot moves whole
-\ pages, and one image runs on every page size its machine's kernels have.
-: PAGE-BYTES ( -- n ) NATIVE:X64? ELF:PAGE-BYTES ;
+\ The copy in pages, the last one zero past the copy's end.
 : PAGE-CELLS ( -- n ) PAGE-BYTES CELL / ;
 : PAGES ( -- n ) COPY-N PAGE-CELLS 1- + PAGE-CELLS / ;
 

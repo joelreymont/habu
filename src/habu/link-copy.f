@@ -22,14 +22,17 @@
 \ body alone: a header body lies in the header, any other in the piece that
 \ first interned it, and every later piece spelling it shares it.
 \
-\ THE IMAGE'S DATA. A stripped program's is the header as the build left it,
-\ its bodies the program does not keep zeroed; then in build order the live
-\ units and the kept bodies whose unit is dead, a body with its length cell and
-\ the byte past it, each laid at the first offset past the one before that
-\ keeps its offset modulo a cell: a monotone map, so an interior or end address
-\ keeps its meaning and no kept byte's offset exceeds its build offset.
-\ The alignment bytes no unit holds are not laid. An address cell not read and
-\ a scratch cell hold zeros where they are laid, and the list names neither: a
+\ THE IMAGE'S DATA. A stripped program's is the header as the build left it, its
+\ bodies the program does not keep zeroed; then the stored region, the segments
+\ that hold a nonzero byte in the build (a live extent, a span of the live rest
+\ unit, a kept body whose unit is dead); then the zero region, the segments that
+\ hold none. A body goes with its length cell and the byte past it. Each region
+\ starts on REGION-UP's boundary and lays its segments in build order, each at
+\ the first offset past the one before that keeps its offset modulo a cell, so
+\ an interior address keeps its meaning. An address where data ends lies in its
+\ extent (above), so segments that touch may lie in different regions. The
+\ alignment bytes no unit holds are not laid. An address cell not read and a
+\ scratch cell hold zeros where they are laid, and the list names neither: a
 \ scratch row only tells a link to write its cell zero, which this copy has
 \ done. The list lies in the band when it fits, else from the first cell past
 \ the data, where the image's data then ends. An engine's is the space as is,
@@ -45,6 +48,10 @@ require src/compiler/native/emission.f
 require src/compiler/native/shadow.f
 require src/habu/linker.f
 require src/habu/link-band.f
+require src/compiler/target/model.f
+require src/habu/link-code.f
+require src/os/linux/layout.f
+require src/os/linux/elf.f
 
 package LINKER
 private
@@ -65,8 +72,8 @@ DYNAMIC-BUFFER STR-AT n              \ the build's string bodies, ascending
 DYNAMIC-BUFFER STR-KEPT n            \ 1 once body k is kept
 variable STR-N
 \ LAY-DATA's segments, in build order: build start from NULL-PTR, length,
-\ image offset.
-3 constant SEG-CELLS
+\ image offset, and 1 when the build holds a nonzero byte there.
+4 constant SEG-CELLS
 DYNAMIC-BUFFER SEGS n
 variable SEG-N
 variable LAID-END                    \ where LAY-DATA lays next; then the laid length
@@ -261,18 +268,22 @@ variable BODY-I                      \ STR-AT's next body to lay
 
 : SEG ( n n -- ^n ) swap SEG-CELLS * + SEGS ;
 
-\ The len bytes at build address start, laid at the first offset from LAID-END
-\ that keeps their offset modulo a cell.
+\ Whether the build's len bytes at build address start hold a nonzero byte.
+: NONZERO? ( n n -- bool )
+   {: start:n len:n :}
+   start BASE @ - SPACE-BYTES {: p:^u8 :}
+   len 0 ?do p i + c@ 0<> if true unloop exit then loop
+   false ;
+
+\ The len bytes at build address start as the next segment, laid later.
 : SEG+ ( n n -- )
    {: start:n len:n :}
    len 0= if exit then
-   LAID-END @ {: at:n :}
-   start BASE @ -  at -  CELL 1- and  at + {: img:n :}
    SEG-N @ {: s:n :}
    s 1 + SEG-CELLS * SEGS-RESERVE
-   start s 0 SEG !  len s 1 SEG !  img s 2 SEG !
-   1 SEG-N +!
-   img len + LAID-END ! ;
+   start s 0 SEG !  len s 1 SEG !  0 s 2 SEG !
+   start len NONZERO? if 1 else 0 then  s 3 SEG !
+   1 SEG-N +! ;
 
 \ BUILT-EXTS row b, laid when live.
 : LAY-EXT ( n -- )
@@ -327,8 +338,8 @@ variable BODY-I                      \ STR-AT's next body to lay
    n 0 ?do i i BY-START ! loop
    n 0 > if 0 BY-START n [: swap PIECE-SPAN drop swap PIECE-SPAN drop < ;] SORT:SORT! then ;
 
-\ From OPEN-DP in data order: the live extents, the bodies LAID? keeps, and when
-\ the rest unit is live each span no piece holds. A body lies in no live unit.
+\ The segments from OPEN-DP in data order: the live extents, the bodies LAID?
+\ keeps and, when the rest unit is live, each span no piece holds.
 : LAY-UNITS ( -- )
    SORT-EXTS  SORT-PIECES
    0 SEG-N !  0 EXT-I !  0 BODY-I !
@@ -346,10 +357,63 @@ variable BODY-I                      \ STR-AT's next body to lay
    rest  SPACE-END last >  and if last  SPACE-END last -  SEG+ then
    SPACE-END LAY-BELOW ;
 
-\ A stripped program's image data: the header, then LAY-UNITS' segments.
+: ELF? ( -- bool )
+   TARGET @ RTARGET:IMAGE@  RTARGET-IMAGE:ELF RTARGET-IMAGE:EQ ;
+
+\ An ELF image's page: the boot moves whole pages, and one image runs on every
+\ page size its machine's kernels have.
+: PAGE-BYTES ( -- n ) NATIVE:X64? ELF:PAGE-BYTES ;
+
+\ Image offset n rounded up to a region's start: in an ELF image a page, so no
+\ page holds bytes of two regions; in any other a cell.
+: REGION-UP ( n -- n )
+   ELF? if PAGE-BYTES else CELL then {: a:n :}
+   a 1- +  a negate and ;
+
+: REACH-REJECT ( n n -- )
+   {: v:n off:n :}
+   s" E-LINK-DATA-REACH" REJECTION:OPEN
+   s" the data address " REJECTION:EMIT-STR  v REJECTION:EMIT-N
+   s"  is laid at image offset " REJECTION:EMIT-STR  off REJECTION:EMIT-N
+   s" , past the two-word address form its code holds" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" keep the program's data under " REJECTION:EMIT-STR
+   LINUX-LAYOUT:DATA-LOW REJECTION:EMIT-N  s"  bytes" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Rejects segment s when an address in it below DATA-LOW from hb's data, which
+\ code holds in the two-word form, is laid at image offset DATA-LOW or past.
+: REACH-CK ( n -- )
+   {: s:n :}
+   ELF? 0= if exit then
+   s 0 SEG @ {: start:n :}
+   start s 1 SEG @ +  DATA-N LINUX-LAYOUT:DATA-LOW + 1-  min {: top:n :}
+   top start < if exit then
+   top start -  s 2 SEG @ + {: off:n :}
+   off LINUX-LAYOUT:DATA-LOW >= if top off REACH-REJECT then ;
+
+\ Segment s laid at the first offset from LAID-END that keeps its offset
+\ modulo a cell.
+: LAY-SEG ( n -- )
+   {: s:n :}
+   LAID-END @ {: at:n :}
+   s 0 SEG @ BASE @ -  at -  CELL 1- and  at + {: img:n :}
+   img s 2 SEG !
+   img s 1 SEG @ + LAID-END !
+   s REACH-CK ;
+
+\ From the next region start, each segment whose nonzero flag is f.
+: LAY-REGION ( n -- )
+   {: f:n :}
+   LAID-END @ REGION-UP LAID-END !
+   SEG-N @ 0 ?do i 3 SEG @ f = if i LAY-SEG then loop ;
+
+\ A stripped program's image data: the header, the stored region, then the
+\ zero region.
 : LAY-DATA ( -- )
    OPEN-DP @ BASE @ - LAID-END !
-   LAY-UNITS ;
+   LAY-UNITS
+   1 LAY-REGION  0 LAY-REGION ;
 
 
 \ The units the program reaches from the header, in rounds of reads until one
