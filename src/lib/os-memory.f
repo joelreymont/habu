@@ -5,9 +5,9 @@
 \ swapping, read at the call: Linux's /proc/meminfo line `MemAvailable: <n>
 \ kB` (proc(5), Linux 3.14 and later), n times 1024. A host with no such file
 \ or line, macOS among them, or a count that is not decimal kB fitting a cell
-\ once scaled, is logged and throws E-AVAILABLE. A file it cannot open or
-\ read, or one over 16 KiB, throws FS's code (E-FS-OPEN, E-FS-IO,
-\ E-FS-CAPACITY), not logged here.
+\ once scaled, throws E-AVAILABLE stating which (REASON:TEXT$). A file it
+\ cannot open or read, or one over 16 KiB, throws FS's code (E-FS-OPEN,
+\ E-FS-IO, E-FS-CAPACITY).
 \ The FFI binding resolves at its first call in each process: a function
 \ address is scratch (src/lib/ffi-abi.f FN-LOOKUP).
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads the file into a
@@ -15,8 +15,8 @@
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
-require src/lib/log.f
 require src/lib/memory.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/string-option.f
 
@@ -39,10 +39,8 @@ $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 : MEMINFO$ ( -- str ) s" /proc/meminfo" ;
 : KEY$ ( -- str ) s" MemAvailable:" ;
 
-: FAIL ( str -- ) {: why:str :}
-   LOG:ERROR s" os-memory" LOG:LINE why LOG:TEXT+
-   s" : " LOG:TEXT+ E-AVAILABLE LOG:CODE+ LOG:;LINE
-   E-AVAILABLE throw ;
+: FAIL ( str -- )
+   E-AVAILABLE REASON:THROW ;
 
 \ True when text holds KEY$ at offset i, at the start of a line.
 : KEY-AT? ( str n -- bool ) {: s:str i:n :}
