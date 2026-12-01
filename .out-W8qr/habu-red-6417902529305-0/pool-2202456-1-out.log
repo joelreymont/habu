@@ -1,0 +1,41 @@
+F566
+case: AD2: a.f's object holds N@'s address step
+TFAIL	assert	566	AD2: a.f's object holds N@'s address step
+assert: expected true got false
+file-objects: exited 70
+stdout: 
+stderr: error[E-CAST-LINEAR]: a cast's stored type would hold a linear value
+ --> /home/joel/Work/habu/.jj-ws.noindex/phil-red/.out-W8qr/habu-native-suite-6417843195248-0/pool-2202456-1-tmp/habu-file-objects-l-6419846996457-0/cast/b.f:4:30
+  |
+4 | : SLOT ( -- ^elem ) CAST-BUF FILE-OBJECTS-CAST:AT ;
+  |                              ^^^^^^^^^^^^^^^^^^^^ linear type for a stored variable
+  = expected: ^elem
+  = found: ^a
+  = declared: -- ^elem
+  = inferred: -- ^a
+  = help: pass a type that holds no linear value where a cast stores this type variable
+
+
+F868
+case: CA2: the build rejects AT at a linear type
+TFAIL	assert	868	CA2: the build rejects AT at a linear type
+assert: expected true got false
+file-objects: exited 70
+stdout: 
+stderr: error[E-CAST-LINEAR]: a cast's stored type would hold a linear value
+ --> /home/joel/Work/habu/.jj-ws.noindex/phil-red/.out-W8qr/habu-native-suite-6417843195248-0/pool-2202456-1-tmp/habu-file-objects-l-6419846996457-0/cast-cold/b.f:4:30
+  |
+4 | : SLOT ( -- ^elem ) CAST-BUF FILE-OBJECTS-CAST:AT ;
+  |                              ^^^^^^^^^^^^^^^^^^^^ linear type for a stored variable
+  = expected: ^elem
+  = found: ^a
+  = declared: -- ^elem
+  = inferred: -- ^a
+  = help: pass a type that holds no linear value where a cast stores this type variable
+
+
+F873
+case: CA3: the build rejects AT at a linear type
+TFAIL	assert	873	CA3: the build rejects AT at a linear type
+assert: expected true got false
+test: 3 failure(s)

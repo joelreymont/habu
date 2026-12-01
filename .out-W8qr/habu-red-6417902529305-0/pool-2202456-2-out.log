@@ -1,0 +1,34 @@
+F171
+TFAIL	assert	171	
+assert: expected -1 got 0
+F172
+TFAIL	assert	172	
+assert: expected 0 got 70
+F180
+TFAIL	assert	180	
+assert: expected true got false
+F181
+TFAIL	assert	181	
+assert: expected 70 got 0
+F182
+TFAIL	assert	182	
+assert: expected true got false
+F183
+TFAIL	assert	183	
+assert: expected 70 got 0
+F184
+TFAIL	assert	184	
+assert: expected true got false
+F185
+TFAIL	assert	185	
+assert: expected 70 got 0
+F186
+TFAIL	assert	186	
+assert: expected true got false
+F187
+TFAIL	assert	187	
+assert: expected 70 got 0
+F188
+TFAIL	assert	188	
+assert: expected true got false
+test: 11 failure(s)
