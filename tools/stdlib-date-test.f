@@ -7,6 +7,8 @@ require src/lib/string.f
 require src/lib/date.f
 require src/lib/test/assert.f
 require src/lib/task.f
+require src/lib/fmt.f
+require src/lib/property.f
 
 32 constant DATE-TEST-BUF-LEN
 
@@ -264,5 +266,91 @@ s" Sun Nov x6 08:49:37 1994" DATE-HTTP-BAD
 s" Sun Nov  6 08:49:37 199x" DATE-HTTP-BAD
 s" Sun Nov  6 0x:49:37 1994" DATE-HTTP-BAD
 s" Sun Nov- 6 08:49:37 1994" DATE-HTTP-BAD
+
+: DATE-WEEKDAY= ( n n n n -- )
+   {: y:n m:n d:n want:n :}
+   y m d DATE:YMD>DAYS DATE:DAYS>WEEKDAY want T= ;
+
+: DATE-EASTER= ( n n n -- )
+   {: y:n m:n d:n :}
+   y DATE:EASTER  y m d DATE:YMD>DAYS T= ;
+
+1970 1 1 4 DATE-WEEKDAY=
+2000 1 1 6 DATE-WEEKDAY=
+1900 1 1 1 DATE-WEEKDAY=
+1969 12 31 3 DATE-WEEKDAY=
+
+1818 3 22 DATE-EASTER=
+1943 4 25 DATE-EASTER=
+1961 4 2 DATE-EASTER=
+2000 4 23 DATE-EASTER=
+2008 3 23 DATE-EASTER=
+2019 4 21 DATE-EASTER=
+2024 3 31 DATE-EASTER=
+2025 4 20 DATE-EASTER=
+2038 4 25 DATE-EASTER=
+2100 3 28 DATE-EASTER=
+2285 3 22 DATE-EASTER=
+1583 4 10 DATE-EASTER=
+
+2000 constant DATE-PROP-CASES
+1826250 constant DATE-PROP-SPAN      \ days in 5000 years of 365
+TYPED-VARIABLE DATE-PROP-RUN PROP:config
+
+: DATE-PROP-OPEN ( -- )
+   DATE-PROP-CASES DATE-PROP-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED DATE-PROP-RUN PROP-CONFIG:SEED ! ;
+
+: DATE-PROP-NOTE ( str n -- )
+   {: what:str n:n :}
+   SB-RESET what SB-APPEND n FMT:SB-INT SB$ PROP:NOTE ;
+
+: DATE-WEEKDAY? ( n -- bool ) dup 1 >= swap 7 <= and ;
+
+\ The day after d falls on the next weekday, Sunday wrapping to Monday.
+: DATE-WEEKDAY-OK? ( -- bool )
+   DATE-PROP-SPAN 2 * 1+ PROP:RND% DATE-PROP-SPAN - {: d:n :}
+   s" day " d DATE-PROP-NOTE
+   d DATE:DAYS>WEEKDAY  d 1+ DATE:DAYS>WEEKDAY {: w:n next:n :}
+   w DATE-WEEKDAY?  next DATE-WEEKDAY? and
+   next  w 7 = if 1 else w 1+ then  = and ;
+
+\ Gauss's Easter algorithm with the Gregorian corrections: the day number
+\ of the year's Easter Sunday.
+: DATE-GAUSS-MOON ( n -- n n )   \ the year's M and N
+   100 / {: k:n :}
+   13 8 k * + 25 / {: p:n :}
+   k 4 / {: q:n :}
+   15 p - k + q - 30 mod  4 k + q - 7 mod ;
+
+: DATE-GAUSS-EASTER ( n -- n )
+   {: y:n :}
+   y DATE-GAUSS-MOON {: mm:n nn:n :}
+   19 y 19 mod * mm + 30 mod {: d:n :}
+   y 4 mod 2 *  y 7 mod 4 * +  d 6 * +  nn +  7 mod {: e:n :}
+   d 29 =  d 28 =  11 mm * 11 + 30 mod 19 < and  or
+   e 6 = and {: week-early:bool :}
+   y 3 22 DATE:YMD>DAYS d + e +
+   week-early if 7 - then ;
+
+\ Easter falls on a Sunday from March 22 to April 25, as Gauss has it.
+: DATE-EASTER-OK? ( -- bool )
+   9999 1583 - 1+ PROP:RND% 1583 + {: y:n :}
+   s" year " y DATE-PROP-NOTE
+   y DATE:EASTER {: e:n :}
+   e DATE:DAYS>WEEKDAY 7 =
+   e  y 3 22 DATE:YMD>DAYS >= and
+   e  y 4 25 DATE:YMD>DAYS <= and
+   e  y DATE-GAUSS-EASTER = and ;
+
+: DATE-PROPERTIES ( -- )
+   DATE-PROP-OPEN
+   s" weekday successor" T-LABEL
+   DATE-PROP-RUN [: DATE-WEEKDAY-OK? ;] PROP:CHECK TTRUE
+   s" easter" T-LABEL
+   DATE-PROP-RUN [: DATE-EASTER-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
+
+DATE-PROPERTIES
 
 T-REPORT

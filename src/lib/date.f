@@ -11,6 +11,8 @@
 \ cannot write; FORMAT-EPOCH-UTC also rejects negative epoch seconds.
 \ FORMAT-REFORM-YMD writes a day in the calendar of the 1582 reform, proleptic
 \ Julian before 1582-10-15 and Gregorian from it, with FORMAT-YMD's rejections.
+\ DAYS>WEEKDAY answers a day number's ISO weekday, 1 Monday to 7 Sunday;
+\ EASTER a year's Gregorian Easter Sunday as a day number.
 \ STORAGE CLASS. CALLER-OWNED: output goes to the caller's buffer; no module state.
 
 require src/lib/error.f
@@ -78,6 +80,20 @@ private
 1461 constant DATE-DAYS-JULIAN-CYCLE    \ four Julian years
 1460 constant DATE-JULIAN-LAST-DAY      \ a cycle's last day
 2 constant DATE-JULIAN-SHIFT            \ Julian 0000-03-01 is Gregorian 0000-02-28
+7 constant DATE-WEEK-DAYS
+3 constant DATE-EPOCH-WEEKDAY           \ 1970-01-01's ISO weekday, Thursday, less one
+\ The anonymous Gregorian computus's coefficients, named for the term they make.
+19 constant DATE-EASTER-A-MOD
+8 constant DATE-EASTER-F-BIAS
+25 constant DATE-EASTER-F-DIVISOR
+3 constant DATE-EASTER-G-DIVISOR
+15 constant DATE-EASTER-H-BIAS
+30 constant DATE-EASTER-H-MOD
+32 constant DATE-EASTER-L-BIAS
+11 constant DATE-EASTER-M-H
+22 constant DATE-EASTER-M-L
+451 constant DATE-EASTER-M-DIVISOR
+22 constant DATE-EASTER-MARCH-DAY       \ the earliest Easter Sunday, March 22
 60 constant DATE-SECONDS-MINUTE
 3600 constant DATE-SECONDS-HOUR
 public
@@ -141,6 +157,38 @@ public
    yoe era DATE-ERA-YEARS * + {: y:n :}
    doe  DATE-DAYS-YEAR yoe *  yoe DATE-LEAP-YEARS / +  yoe DATE-CENTURY-YEARS / -  - {: doy:n :}
    y doy MARCH-DOY>YMD ;
+
+\ The ISO weekday of a day number, 1 Monday to 7 Sunday.
+: DAYS>WEEKDAY ( n -- n )
+   DATE-EPOCH-WEEKDAY + DATE-WEEK-DAYS mod
+   dup 0 < if DATE-WEEK-DAYS + then 1+ ;
+
+private
+\ The terms h and l of the anonymous Gregorian computus ("Meeus/Jones/Butcher")
+\ of a year from 1 on.
+: EASTER-H ( n -- n ) {: y:n :}
+   y DATE-CENTURY-YEARS / {: b:n :}
+   b DATE-EASTER-F-BIAS + DATE-EASTER-F-DIVISOR / {: f:n :}
+   b f - 1+ DATE-EASTER-G-DIVISOR / {: g:n :}
+   y DATE-EASTER-A-MOD mod DATE-EASTER-A-MOD *  b +
+   b DATE-LEAP-YEARS / -  g -  DATE-EASTER-H-BIAS +
+   DATE-EASTER-H-MOD mod ;
+
+: EASTER-L ( n n -- n ) {: y:n h:n :}
+   y DATE-CENTURY-YEARS / DATE-LEAP-YEARS mod {: e:n :}
+   y DATE-CENTURY-YEARS mod {: c:n :}
+   e  c DATE-LEAP-YEARS /  + 2 *  DATE-EASTER-L-BIAS +
+   h -  c DATE-LEAP-YEARS mod -  DATE-WEEK-DAYS mod ;
+public
+
+\ The day number of the year's Gregorian Easter Sunday.
+: EASTER ( n -- n ) {: y:n :}
+   y EASTER-H {: h:n :}
+   y h EASTER-L {: l:n :}
+   y DATE-EASTER-A-MOD mod  h DATE-EASTER-M-H * +
+   l DATE-EASTER-M-L * +  DATE-EASTER-M-DIVISOR / {: m:n :}
+   y DATE-MAR DATE-EASTER-MARCH-DAY YMD>DAYS
+   h + l +  m DATE-WEEK-DAYS * - ;
 
 private
 1582 10 15 YMD>DAYS constant DATE-REFORM-DAY   \ the first Gregorian day
