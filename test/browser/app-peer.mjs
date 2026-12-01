@@ -15,6 +15,8 @@
 // error.
 // Headless Chrome then checks the handshake, whose ui/initialize declares the
 // inline and fullscreen display modes and which asks for no display mode, the
+// page's height told after view.js's start and again once its content
+// grows, the
 // view_code call, view.js's full-screen request after it and the
 // view_socket ask, that both notifications reach the module in the order
 // sent, that the tree gives way to the canvas in the 507 px frame, opened over
@@ -112,7 +114,10 @@ const base64 = (text) => Buffer.from(text).toString("base64");
 // replaces the body, and sends the two notifications. stranger posts a message
 // to the frame from a new sibling frame, so its source is not the frame's
 // parent. While both is set, the next ui/update-model-context is answered with
-// a result and an error.
+// a result and an error. A ui/notifications/size-changed from any frame lands
+// in no log: the frame's is recorded in window.sizes as its height and the
+// length of window.log when it arrived. view_code is answered in the frame's
+// next animation frame, so the frame renders before view.js starts.
 const parent = `<!doctype html><meta charset="utf-8"><iframe src="/app.html" style="width:507px;height:700px"></iframe>
 <script>
 const frame = document.querySelector("iframe");
@@ -139,6 +144,13 @@ window.log = [];
 window.replies = [];
 window.shown = [];
 window.both = false;
+window.sizes = [];
+window.addEventListener("message", (event) => {
+  const { source, data } = event;
+  if (data?.method !== "ui/notifications/size-changed") return;
+  if (source === frame.contentWindow) sizes.push({ height: data.params.height, after: log.length });
+  event.stopImmediatePropagation();
+});
 window.send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
 window.stranger = (message) => {
   const other = document.body.appendChild(document.createElement("iframe"));
@@ -154,7 +166,11 @@ window.addEventListener("message", ({ source, data }) => {
     send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(PARAMS)} });
   }
   if (both && data.method === "ui/update-model-context") { both = false; send({ id: data.id, result: answers[data.method], error: { code: -32603, message: "both" } }); }
-  else if ("id" in data) send({ id: data.id, result: answer(data) });
+  else if ("id" in data) {
+    const reply = () => send({ id: data.id, result: answer(data) });
+    if (data.params?.name === "view_code") frame.contentWindow.requestAnimationFrame(reply);
+    else reply();
+  }
 });
 // addTorn adds a page frame and answers its requests from the table, but to
 // a request of method it sends a teardown, then answer, then a ping whose
@@ -376,6 +392,9 @@ try {
   assert.deepEqual(mode.params, { mode: "fullscreen" });
   assert.deepEqual(coded.params, { name: "view_code", arguments: {} });
   assert.deepEqual(asked.params, { name: "view_socket", arguments: {} });
+  const [firstSize] = await evaluate("sizes");
+  assert.ok(firstSize?.after > handshake.length && firstSize.height > 0,
+    `the page's height is told after view.js's start: ${JSON.stringify(await evaluate("sizes"))}`);
   console.log(`Headless Chrome: handshake ${(await methods()).join(", ")}`);
   // The socket's view/open lands before the checks below read #text.
   const opened = "notified view/open {}";
@@ -524,6 +543,18 @@ try {
   await shows(`file data.bin ${readFileSync(data).length} 1`);
   await typed("read start", "chunk 1 0 1 0,1,2,");
   await typed("read end", "chunk 1 7 1 253,254,255,");
+
+  // view.html holds html and body at the frame's height; set to auto, they grow past the frame
+  // with a 1500 px div, and the page tells the host the new height.
+  const grown = await evaluate(`(() => { const d = frames[0].document;
+    d.documentElement.style.height = d.body.style.height = "auto";
+    d.body.appendChild(d.createElement("div")).style.height = "1500px";
+    return Math.round(d.documentElement.getBoundingClientRect().height); })()`);
+  assert.ok(grown >= 1500, `the grown page's height is ${grown}`);
+  const lastSize = async () => (await evaluate("sizes")).at(-1)?.height;
+  await until(async () => await lastSize() === grown)
+    .catch(async (error) => { throw new Error(`the last size-changed tells ${await lastSize()}, not ${grown}`, { cause: error }); });
+  console.log(`Headless Chrome: a page grown to ${grown} px tells its host ui/notifications/size-changed {height: ${grown}}`);
 
   await evaluate("send({ id: 99, method: 'ui/resource-teardown', params: {} })");
   await until(() => evaluate("replies.some((r) => r.id === 99)"));

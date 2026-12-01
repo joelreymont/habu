@@ -38,6 +38,10 @@
 //   ui/resource-teardown
 //          disposes the started view, then answers {}; any other host
 //          request is answered -32601
+//   size   from the first time view.js's start resolves until
+//          ui/resource-teardown, ui/notifications/size-changed {height},
+//          height the document element's height in CSS pixels, rounded, at
+//          once and on each change
 //
 // Start is a machine over phase, whose states are
 //   starting  waiting for ui/initialize's result
@@ -51,9 +55,9 @@
 // resolves, which delivers the held notifications. running goes to loading on
 // restart, which is a no-op in any other state. loading or mounting goes
 // to failed on any failure; a failure in starting goes to failed and is only
-// shown, by the bootstrap. Any state goes to torn on ui/resource-teardown. Each step after
-// an await runs only while the phase is still the one it set, and a start
-// that resolves after torn is disposed at once.
+// shown, by the bootstrap. Any state goes to torn on ui/resource-teardown.
+// Each step after an await runs only while the phase is still the one it
+// set, and a start that resolves after torn is disposed at once.
 const PROTOCOL = "2026-01-26";
 const VERSION = "1";
 const NOT_FOUND = -32601;
@@ -90,13 +94,23 @@ let title = "";
 let view = null; // view.js's started view, while running
 let initialized = null; // ui/initialize's result, handed to each view.js start
 const held = []; // host notifications that arrived before start resolved
+let height = -1; // the page's height last told to the host
+const sizer = new ResizeObserver(sized);
 
 // JSON-RPC 2.0 omits params when there are none: delivered as {}.
 function deliver({ method, params }) {
   view.notify(method, JSON.stringify(params ?? {}));
 }
 
+function sized() {
+  const h = Math.round(document.documentElement.getBoundingClientRect().height);
+  if (h === height) return;
+  height = h;
+  post({ method: "ui/notifications/size-changed", params: { height } });
+}
+
 function teardown() {
+  sizer.disconnect();
   if (phase === "running") view.dispose();
   view = null;
   held.length = 0;
@@ -177,6 +191,8 @@ async function mount(r, carried) {
   }
   phase = "running";
   view = started;
+  sizer.observe(document.documentElement, { box: "border-box" });
+  sized();
   for (const m of held.splice(0)) deliver(m);
 }
 
