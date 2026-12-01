@@ -1137,6 +1137,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t1.label = sparql_test.string(" 0
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    ON-NODES
+   \ A native comparison drops a NULL of its column: no null test beside it.
+   s" SELECT ?s WHERE { ?s rdfs:label ?l FILTER(?l IN ('Lathe', 'Mill')) }"
+   s" label IS NOT NULL" 0
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   ON-NODES
+   s" SELECT ?s ?w WHERE { ?s t:30 ?w FILTER(?w > 100) }"
+   s" .v IS NOT NULL" 0
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:2'},'w':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   ON-VALUES
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER(sameTerm(?w, 12)) }"
    s"  AND t1.v = sparql_test.number(" 1
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"

@@ -154,13 +154,13 @@
 \ column, a subject under an EXISTS that `from` holds it; so PostgreSQL's
 \ estimate multiplies in no clause of `from` that the constant makes
 \ redundant. Any other triple that reads the row reads it as it is.
-\ A slot's column that may hold
-\ NULL is tested `IS NOT NULL` at the end of its WHERE or ON, unless an `=`
-\ of that WHERE or
-\ ON reads it (a meeting, an IN's `=`s, a constant, a key match, a pair
-\ match, an equality a FILTER implies), since PostgreSQL would count the
-\ column's null fraction twice; a FILTER's own text is not read. The
-\ group's other FILTERs read the folded bindings. An
+\ A slot's column that may hold NULL is tested `IS NOT NULL` at the end of
+\ its WHERE or ON, unless an `=` of that WHERE or ON reads it (a meeting, an
+\ IN's `=`s, a constant, a key match, a pair match, an equality a FILTER
+\ implies) or a FILTER's conjunct there compares the column itself natively,
+\ not as an IN list's member, since PostgreSQL would count the column's null
+\ fraction twice; a FILTER's other text is not read. The group's other
+\ FILTERs read the folded bindings. An
 \ expression has two SQL forms, its term, JSONB, and its test, an SQL
 \ boolean; a FILTER and HAVING hold its test, all else its term. A
 \ comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
@@ -4912,7 +4912,31 @@ STRUCTURE fixes DERIVE addr
    else plan k list v +FIXED-OR then
    plan where v k BINDING-SQL @ NULL-PTR +STRICT ;
 
-\ Adds the native equalities the test's conjuncts imply.
+: +OPERAND-READ ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if exit then
+   b BINDING-SQL @ {: x:^ :} plan where x x SQL-LEN +CLAUSE-READ ;
+
+\ Reads the columns a lowered comparison drops a NULL of: each operand's,
+\ or IN's left one, as `1 IN (1, NULL)` holds; a DAY compares a call.
+: +COMPARED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE {: state :}
+   state e NODE-K N-BINARY <> if exit then
+   state e s" IN" INFIX? state e s" NOT IN" INFIX? or if
+      plan e IN-CLASS {: c:n :}
+      c 0= c DAY = or if exit then
+      plan state e NODE-A@ where +OPERAND-READ exit
+   then
+   state e s" = != < <= > >=" CALL-IN? 0= if exit then
+   plan e PAIR-CLASS {: c:n :}
+   c 0= c DAY = or if exit then
+   plan state e NODE-A@ where +OPERAND-READ
+   plan state e NODE-B@ where +OPERAND-READ ;
+
+\ Adds the native equalities the test's conjuncts imply and the reads of
+\ their native comparisons.
 : +IMPLIED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
@@ -4920,6 +4944,7 @@ STRUCTURE fixes DERIVE addr
       plan state e NODE-A@ where RECURSE
       plan state e NODE-B@ where RECURSE exit
    then
+   plan e where +COMPARED
    state e s" =" INFIX? if plan e where +EQUAL-FIXED exit then
    state e s" IN" INFIX? if plan e where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then
