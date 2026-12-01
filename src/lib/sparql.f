@@ -11,7 +11,10 @@
 \ returns. False from either: the query is rejected, the vector holds the
 \ text `L:C: expected X, found Y; FIX`, the query's line L and a caret
 \ under column C, and no quotation is run. A description not in the format
-\ throws JSON:E-MEMBER.
+\ throws JSON:E-MEMBER. SPARQL:LITERAL+ appends UTF-8 text as a string
+\ literal that reads back as exactly that text; it throws
+\ SPARQL:E-LITERAL, appending nothing, for text that is not UTF-8 or holds
+\ U+0000, which PARSE rejects in any string.
 \ CONTRACT. The statement takes its parameters as text, of the types the
 \ quotation is given, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -48,6 +51,7 @@ require src/lib/sparql/syntax.f
 require src/lib/reason.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/parse.f
+require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
 package SPARQL
@@ -82,6 +86,57 @@ public
    rc 0= if true exit then
    rc E-QUERY <> if rc throw then
    E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
+
+private
+
+\ The ECHAR escape of the byte, empty for one written as it is.
+: ECHAR ( n -- str )
+   {: byte:n :}
+   byte 34 = if s\" \\\"" exit then
+   byte 92 = if s\" \\\\" exit then
+   byte 10 = if s\" \\n" exit then
+   byte 13 = if s\" \\r" exit then
+   byte 9 = if s\" \\t" exit then
+   s" " ;
+
+\ The escape of the byte at the offset. A u or U after a backslash is
+\ written as its \u escape, or \u decoding would join it to the written \\.
+: ESCAPE ( str n -- str )
+   {: text:str at:n :}
+   text STR:DATA at + c@ {: byte:n :}
+   at 0= if byte ECHAR exit then
+   text STR:DATA at + 1- c@ 92 <> if byte ECHAR exit then
+   byte 117 = if s\" \\u0075" exit then
+   byte 85 = if s\" \\u0055" exit then
+   byte ECHAR ;
+
+\ The bytes LITERAL+ appends for the text, quotes included.
+: LITERAL-LEN ( str -- n )
+   {: text:str :}
+   2 text STR:LEN 0 ?do text i ESCAPE STR:LEN 1 max + loop ;
+
+\ Writes the byte at the offset at the position; answers the position
+\ after it.
+: PUT ( n str n SPAN:span<u8> -- n )
+   {: pos:n text:str at:n out :}
+   text at ESCAPE {: esc:str :}
+   esc STR:LEN 0= if
+      text STR:DATA at + c@ out pos SPAN:U8! pos 1+ exit
+   then
+   esc out pos SPAN:SKIP SPAN:COPY pos esc STR:LEN + ;
+
+public
+
+\ Appends the text as a SPARQL string literal, `"…"`: `"`, `\`, LF, CR
+\ and tab written as ECHAR escapes. Rejects text that is not UTF-8 or
+\ holds U+0000.
+: LITERAL+ ( str ^VEC:vector<u8> -- )
+   {: text:str out:^ :}
+   text UTF8:VALID? 0= text s\" \x00" STR:CONTAINS? or if E-LITERAL throw then
+   out text LITERAL-LEN VEC:EXTEND {: span :}
+   34 span 0 SPAN:U8!
+   1 text STR:LEN 0 ?do text i span PUT loop
+   {: last:n :} 34 span last SPAN:U8! ;
 
 seal-package
 ;package

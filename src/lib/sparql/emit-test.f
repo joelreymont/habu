@@ -27,6 +27,10 @@
 \ nothing else.
 \ A query SPARQL:PARSE rejects runs neither quotation and leaves its
 \ rejection text in the vector.
+\ SPARQL:LITERAL+ text, quotes, backslashes, escapes as text, controls and
+\ 4-byte characters among it, reads back through PARSE as exactly that
+\ text; text that is not UTF-8 or holds NUL throws E-LITERAL and appends
+\ nothing.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
 \ A compile leaves each node, extra cell and side text the parse made as it
@@ -1617,6 +1621,8 @@ TEST-EMIT
 ;package
 
 require src/lib/sparql.f
+require src/lib/property.f
+require src/lib/utf8-scalar.f
 
 package SPARQL-EMIT-TEST
 
@@ -1649,6 +1655,96 @@ package SPARQL-EMIT-TEST
    got s" x" al NAMED +
    got s" y" al NAMED +
    got s" |" STR:COUNT-SUB 2 / T= ;
+
+\ Appends `SELECT * WHERE { ?s ?p "…" }` with the text as its literal.
+: LITERAL-QUERY ( str ^VEC:vector<u8> -- ) {: text:str out:^ :}
+   s" SELECT * WHERE { ?s ?p " out VEC:APPEND
+   text out SPARQL:LITERAL+  s"  }" out VEC:APPEND ;
+
+\ Whether the names are the text's, once or twice.
+: ONLY-NAME? ( str str ^ALLOC:allocator -- bool )
+   {: names:str text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: key:^ :}
+   text key NAME+  names key VEC:BYTES STR:= if true exit then
+   text key NAME+  names key VEC:BYTES STR:= ;
+
+\ Appends `|name|` unless the name is xsd:string, which a plain literal
+\ also names.
+: LEXICAL+ ( str ^VEC:vector<u8> -- ) {: name:str out:^ :}
+   name s" http://www.w3.org/2001/XMLSchema#string" STR:= if exit then
+   name out NAME+ ;
+
+\ Whether PARSE accepts the text's literal query and gets exactly the text
+\ as its only plain literal.
+: BACK? ( str ^ARENA:arena -- bool ) {: text:str arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: query:^ :}
+   al 0 [type] u8 VEC:NEW {: names:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   text query LITERAL-QUERY
+   query VEC:BYTES sql [: names LEXICAL+ ;] [: drop ;] SPARQL:PARSE
+   0= if false exit then
+   names VEC:BYTES text al ONLY-NAME? ;
+
+: TEST-LITERAL ( ^ARENA:arena -- ) {: arena:^ :}
+   s" LITERAL+ text reads back through PARSE as itself" T-LABEL
+   s" " arena BACK? TTRUE  s\" \"" arena BACK? TTRUE
+   s\" \\" arena BACK? TTRUE  s\" a\\" arena BACK? TTRUE
+   s\" \n\r\t" arena BACK? TTRUE
+   s\" \\U00000022" arena BACK? TTRUE
+   s\" \\\\u0022" arena BACK? TTRUE
+   s" '''" arena BACK? TTRUE  s\" \"\"\"" arena BACK? TTRUE
+   s\" \xF0\x9F\x98\x80" arena BACK? TTRUE ;
+
+\ LITERAL+ throws E-LITERAL for the text and leaves the vector as it was.
+: REJECTED ( str ^ALLOC:allocator -- ) {: text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" x" out VEC:APPEND
+   [: text out SPARQL:LITERAL+ ;] SPARQL:E-LITERAL TTHROWSQ
+   out VEC:BYTES s" x" T$= ;
+
+: TEST-LITERAL-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" LITERAL+ rejects text that is not UTF-8 or holds NUL" T-LABEL
+   s\" \xFF" al REJECTED  s\" a\x80" al REJECTED  s\" a\x00b" al REJECTED ;
+
+\ A scalar of one byte: `"`, `\`, `u`, `U`, a control other than NUL or a
+\ printable.
+: DRAW-ASCII ( -- n )
+   6 PROP:RND% {: kind:n :}
+   kind 0= if 34 exit then
+   kind 1 = if 92 exit then
+   kind 2 = if 117 exit then
+   kind 3 = if 85 exit then
+   kind 4 = if 31 PROP:RND% 1+ exit then
+   95 PROP:RND% 32 + ;
+
+\ A scalar of two, three or four bytes, never a surrogate.
+: DRAW-WIDE ( -- n )
+   3 PROP:RND% {: kind:n :}
+   kind 0= if $780 PROP:RND% $80 + exit then
+   kind 1 = if $D000 PROP:RND% $800 + exit then
+   $100000 PROP:RND% $10000 + ;
+
+: DRAW-TEXT ( ^VEC:vector<u8> -- ) {: out:^ :}
+   begin 24 PROP:RND% 0<> while
+      4 PROP:RND% 0= if DRAW-WIDE else DRAW-ASCII then
+      out UTF8:APPEND-SCALAR
+   repeat ;
+
+: DRAWN-BACK? ( ^ARENA:arena -- bool ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   text DRAW-TEXT
+   s" text: " PROP:NOTE  text VEC:BYTES PROP:NOTE
+   text VEC:BYTES arena BACK? ;
+
+TYPED-VARIABLE LITERAL-RUN PROP:config
+
+: TEST-LITERAL-PROPERTY ( -- )
+   500 LITERAL-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED LITERAL-RUN PROP-CONFIG:SEED !
+   s" drawn UTF-8 text reads back through PARSE as itself" T-LABEL
+   LITERAL-RUN [: [: DRAWN-BACK? ;] ARENA:WITH ;] PROP:CHECK TTRUE ;
 
 : TEST-PARSE-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -1699,7 +1795,9 @@ package SPARQL-EMIT-TEST
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-PARSE-REJECTS ;] ARENA:WITH
-   [: TEST-TWICE ;] ARENA:WITH ;
+   [: TEST-TWICE ;] ARENA:WITH
+   [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
+   TEST-LITERAL-PROPERTY ;
 
 TEST-API
 

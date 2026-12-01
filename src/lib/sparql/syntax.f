@@ -42,6 +42,13 @@ private
 -10099 constant E-LAST
 -10001 s" rejected SPARQL query" ERROR:CODE E-QUERY
 
+public
+
+-10002 s" a SPARQL literal's text that is not UTF-8 or holds U+0000"
+   ERROR:CODE E-LITERAL
+
+private
+
 \ The reads, items, aliases and variables, a statement may have.
 \ PostgreSQL's planner memory grows with them and no setting of its own
 \ bounds it: a 4 KB query of nested OPTIONALs took 8 GB.
