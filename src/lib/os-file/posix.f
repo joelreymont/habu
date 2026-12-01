@@ -11,7 +11,6 @@ public
 EXPORT FFI:CSTR
 EXPORT FFI:CSTR!
 EXPORT FFI:ERRNO
-EXPORT FFI:ERRNO-CLEAR
 
 : OPEN ( ^u8 n n -- n ) open ;
 : OPEN-RD ( ^u8 -- n ) open-rd ;
@@ -43,13 +42,10 @@ FUNCTION: PREAD pread ( n ^u8 n n -- n ) ;FUNCTION
 \ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
 FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
-FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
 
 \ fstatat(2): the NUL-terminated name relative to a directory descriptor into a
 \ buffer of libc's struct stat, not lstat64's layout.
 FUNCTION: STAT-AT fstatat ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
-
-FUNCTION: PATHCONF fpathconf ( n n -- n ) ;FUNCTION
 
 \ openat(2) and unlinkat(2): the NUL-terminated name relative to a directory
 \ descriptor.

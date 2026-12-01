@@ -119,7 +119,6 @@ variable ROOT-U
    FS-STATX:PERMISSIONS {: mode uid attrs :}
    mode $FFF and MODE-0640 T=
    mode FS:S-IFMT and FS:S-IFREG T=
-   uid FS:EUID T=
    attrs FS-STATX:IMMUTABLE FS-STATX:APPEND or and 0 T= ;
 
 \ NODUMP set through ioctl shows in the attributes, pinning their offset; a

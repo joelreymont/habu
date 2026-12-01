@@ -961,7 +961,6 @@ FFI-MAX-ARGS constant ARG-MAX
 \ The longest type text IN-TOKEN or OUT-TOKEN records, nullable<u8>, fits.
 $10 constant TYPE-CAP
 6 constant X86-INT-REG-MAX                \ SysV rdi, rsi, rdx, rcx, r8, r9
-4 constant WINDOWS-INT-REG-MAX            \ Microsoft x64 rcx, rdx, r8, r9
 8 constant WINDOWS-ARG-MAX                \ the Windows seam's ffi-call-8
 
 \ An input's kind: a cell, a `^u8`, an `r` or an `f32`.
@@ -988,7 +987,8 @@ $10 constant TYPE-CAP
 7 constant R-U16
 8 constant R-U8
 
-\ C-REG: every argument in an integer register, the result not a float.
+\ C-REG: every argument an integer cell CALL-k passes, in registers on POSIX;
+\ the result not a float.
 0 constant C-REG
 1 constant C-ABI
 2 constant C-ABI-R
@@ -1408,7 +1408,6 @@ private
 
 : INT-REGS ( -- n )
    HB-TARGET-LINUX-X86-64? if X86-INT-REG-MAX exit then
-   HB-TARGET-WINDOWS? if WINDOWS-INT-REG-MAX exit then
    HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or if REG-MAX exit then
    E-FFI-LIBRARY throw ;
 
@@ -1701,7 +1700,8 @@ private
       i ARG-KIND@ K-POINTER = if postpone PTR>CELL then
    loop ;
 
-\ Appends CALL-k for argc arguments, at most INT-REGS in a C-REG call.
+\ Appends CALL-k for argc arguments: a POSIX C-REG call has at most INT-REGS,
+\ a Windows call WINDOWS-ARG-MAX.
 : REG-CALL-WORD ( n -- ) {: argc:n :}
    argc 0 = if postpone CALL-0 exit then
    argc 1 = if postpone CALL-1 exit then

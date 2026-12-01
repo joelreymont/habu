@@ -28,7 +28,7 @@ $3D constant EQUALS-BYTE
 \ r8 = the length of the name in the entry at rdi; an entry with no `=` past
 \ index 0 jumps to `miss`. Clobbers rax.
 : ENTRY-NAME-LEN, ( label -- ) {: miss:label :}
-   X64CODE:LBL X64CODE:LBL {: scan:label found:label :}
+   X64CODE:LBL {: scan:label :}
    R8 ZERO-REG,
    scan X64CODE:LBL,
    RAX RDI R8 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
@@ -85,7 +85,7 @@ $3D constant EQUALS-BYTE
    RDX POP,  RSI POP,  RDI POP,
    RDX NAME-MOST >IMM32 ASM-SINK ENC-CMP-RI32  C-A miss JCC,
    miss ENTRY-NAME-LEN,
-   PROBE,  SCRATCH,
+   SCRATCH,
    RDI R8 R9 TO-UTF16,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E differ JCC,
    RDI RAX ASM-SINK ENC-MOV-RR

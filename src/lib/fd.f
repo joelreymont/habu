@@ -2,13 +2,12 @@
 \ exact reads and full writes on blocking descriptors (the engine reports EAGAIN
 \ as a failed call), one write that never waits on a non-blocking descriptor,
 \ a bounded wait for a descriptor to turn readable, syncing, resizing, changing
-\ the mode and modification time of and seeking in a file, and a close-on-exec
-\ duplicate. A rejected PIPE, mark, read, write, wait, sync, resize, mode
-\ change, modification time, seek or duplicate, nanoseconds outside 0 to
-\ 999999999, a write that takes no byte and a count past the asked one are
-\ E-FS-IO, which TRY-WRITE-FULL answers as how far its write got; TRY-WRITE
-\ answers 0 for a full descriptor or a signal. A negative length or offset is
-\ E-SPAN-LENGTH.
+\ the mode and modification time of and seeking in a file. A rejected PIPE,
+\ mark, read, write, wait, sync, resize, mode change, modification time or
+\ seek, nanoseconds outside 0 to 999999999, a write that takes no byte and a
+\ count past the asked one are E-FS-IO, which TRY-WRITE-FULL answers as how far
+\ its write got; TRY-WRITE answers 0 for a full descriptor or a signal. A
+\ negative length or offset is E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE! or WITH-NOSIGPIPE is
 \ E-PROC-OUTPUT.
 \ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
@@ -353,13 +352,6 @@ public
    {: f:fd at:n :}
    at 0 < if E-SPAN-LENGTH throw then
    f FD>N at SEEK-SET OS-FILE:LSEEK 0 < if E-FS-IO ERRNO-FAIL then ;
-
-\ A new close-on-exec descriptor for the same open file description, sharing
-\ its offset and status flags; the caller closes it.
-: DUPLICATE ( fd -- fd )
-   FD>N F-DUPFD-CLOEXEC 0 OS-FILE:FCNTL {: new:n :}
-   new 0 < if E-FS-IO ERRNO-FAIL then
-   new >FD ;
 
 \ Marks the descriptor non-blocking, or leaves it so; a mark rejected or not kept
 \ restores its flags.

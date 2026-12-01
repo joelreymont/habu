@@ -620,7 +620,7 @@ SPN-ARGV0 constant SPN-LIFTED
    RSP 2 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    RAX PUSH, ;
 
-\ ( entry query -- n ): env-match by bytes, as habu1.f's BENVMATCH.
+\ ( entry query -- n ): env-match, comparing bytes.
 : ENV-MATCH-ROW ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: scan:label tail:label miss:label done:label :}

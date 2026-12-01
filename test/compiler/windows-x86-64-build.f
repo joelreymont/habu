@@ -2,9 +2,10 @@
 \ so it runs on every host and never runs the .exe. One program built cold,
 \ then warm into the same output directory, writes byte-identical files whose
 \ header is a console x64 PE at its fixed base. A program that opens a file
-\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS or
-\ with a float input is no Windows call, FFI:PROCESS-HANDLE is not defined there,
-\ and the target builds no engine: each is rejected.
+\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS, with
+\ a float input or with more than 8 C arguments is no Windows call,
+\ FFI:PROCESS-HANDLE is not defined there, and the target builds no engine: each
+\ is rejected; a FUNCTION: with 8 C arguments builds.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -160,6 +161,25 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    s" the rejection names the input" T-LABEL
    CMD:ERR$ s" found: the input at place 0, an r" STR:CONTAINS? TTRUE ;
 
+\ WideCharToMultiByte takes 8 arguments, as many as the Windows seam's frame
+\ holds; a ninth input is past it.
+: EIGHT-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\n: MAIN ( -- ) 0 0 0 0 0 0 0 0 W2M . ;" ;
+
+: NINE-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n n -- i32 ) ;FUNCTION\n: MAIN ( -- ) ;" ;
+
+: ARITY ( CMD:command -- CMD:command )
+   EIGHT-SRC s" eight.f" s" eight.exe" CASE!
+   s" a FUNCTION: with 8 C arguments builds" T-LABEL
+   BUILT
+   NINE-SRC s" nine.f" s" nine.exe" CASE!
+   s" a FUNCTION: with 9 C arguments is rejected" T-LABEL
+   s" error[E-FFI-ARITY]: a Windows call takes at most 8 C arguments" REJECTED
+   s" the rejection names the ninth input" T-LABEL
+   CMD:ERR$ s" found: 9 C arguments, the ninth from the input at place 8"
+   STR:CONTAINS? TTRUE ;
+
 : HANDLE-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\n: MAIN ( -- ) FFI:PROCESS-HANDLE . ;" ;
 
@@ -178,7 +198,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    rc EXIT-STATUS:USAGE T= ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS NO-PROCESS-HANDLE NO-ENGINE ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER REJECTIONS ARITY NO-PROCESS-HANDLE NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )

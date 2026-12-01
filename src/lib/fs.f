@@ -139,10 +139,6 @@ public
 : CAUSE-CLEAR ( -- )
    0 data-base FS-ABI:ERRNO-OFF + ! ;
 
-\ The effective uid, the one the kernel's file permission checks use.
-: EUID ( -- n )
-   OS-FILE:GETEUID ;
-
 private
 \ A region is a fresh zeroed mapping, so a new task's cells start at zero.
 \ layout.f loads before this file and cannot see STAT-CAP, READ-PROBE-CAP or
@@ -723,14 +719,6 @@ private
    csec buf FS-ABI:STAT-CTIME-SEC-OFF + LE:U64!
    cns buf FS-ABI:STAT-CTIME-NS-OFF + LE:U64! ;
 
-\ fpathconf's _PC_NAME_MAX: Darwin sys/unistd.h, glibc bits/confname.h.
-: PC-NAME-MAX ( -- n )
-   HB-TARGET-MACOS? if 4 else 3 then ;
-
-: NAME-MAX-FAIL ( n -- ) {: limit:n :}
-   limit 0 < if OS-FILE:ERRNO else 0 then CAUSE!
-   E-FS-STAT throw ;
-
 public
 \ Open a regular file for reading once and size it from that descriptor, so a
 \ writer renaming a new file over the path or a remover unlinking it cannot
@@ -798,14 +786,6 @@ public
 \ errno its cause, and the descriptor stays open.
 : FD-STAT ( fd -- )
    FD-FSTAT LIBC>STAT ;
-
-\ The longest name in bytes the descriptor's file system takes; the descriptor
-\ stays open. E-FS-STAT with its errno, or with 0 for no limit or a zero one.
-: FD-NAME-MAX ( fd -- n ) {: file:fd :}
-   OS-FILE:ERRNO-CLEAR
-   file FD>N PC-NAME-MAX OS-FILE:PATHCONF {: limit:n :}
-   limit 0 <= if limit NAME-MAX-FAIL then
-   limit ;
 
 private
 : WRITE-BY-FLAGS ( str str n -- ) {: ps:str src:str flags :}

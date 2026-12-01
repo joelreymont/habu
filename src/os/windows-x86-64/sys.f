@@ -87,7 +87,8 @@ $8000 constant MEM-RELEASE
    n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
 
 \ Reads a byte of each page of [rsi, rsi + rdx) so the handler commits it first:
-\ kernel32 fails a call on an uncommitted page instead of faulting.
+\ a call that hands the buffer to the kernel (WriteFile) fails on an uncommitted
+\ page instead of faulting.
 : PROBE, ( -- )
    LBL LBL {: page:label done:label :}
    RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
