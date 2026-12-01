@@ -15,8 +15,9 @@
 \ it alone. While it is clear a zero is loaded by an xor, which writes the
 \ codes; while it is set, by a mov, which does not.
 \
-\ The frame cell stays the loop index's home (`j` and the runtime read it); r12
-\ is a copy written beside every store of it. HELD says whether the code
+\ A loop frame holds the index, the limit and the r12 its push found, which
+\ LOOP-POP restores. The frame cell stays the loop index's home (`j` reads it);
+\ r12 is a copy written beside every store of it. HELD says whether the code
 \ emitted next may read r12: a loop head sets it, and so do `i` and a step once
 \ they load it. Every call clears it, since the callee may run a loop, and so
 \ do LOOP-POP and a unit's start. MARK clears it too, since a back edge may
@@ -787,6 +788,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 \ The index and limit of the innermost frame, below LTOP's address.
 -16 constant LIDX-OFF
 -8 constant LLIM-OFF
+-32 constant LSAVE-OFF                \ the r12 a push found
 
 : LOOP-J ( vreg -- )
    {: d:vreg :}
@@ -808,6 +810,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    RAX LTOP!
    s REG RAX LIDX-OFF MEM-OFF SINK ENC-MOV-MR
    l REG RAX LLIM-OFF MEM-OFF SINK ENC-MOV-MR
+   IDX RAX LSAVE-OFF MEM-OFF SINK ENC-MOV-MR
    IDX s REG SINK ENC-MOV-RR ;
 
 \ The head binds with r12 holding the index: the entry arrives from LOOP-PUSH
@@ -816,6 +819,8 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    LABEL:LOOP-OPEN  1 HELD ! ;
 
 : LOOP-POP ( -- )
+   RAX LTOP
+   IDX RAX LSAVE-OFF MEM-OFF SINK ENC-MOV-RM
    DATA-REG LOOPSP-CELL MEM-OFF
    STACK-ABI:LOOP-FRAME-BYTES negate >IMM8 SINK ENC-ADD-MI8
    0 HELD ! ;

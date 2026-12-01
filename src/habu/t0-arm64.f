@@ -22,8 +22,9 @@
 \ quotation's address is an `adr` relative to its own site and `recurse` a
 \ `bl` to byte 0: neither files a row.
 \
-\ The frame cell stays the index's home (`j` and the runtime read it); x29 is
-\ a copy written beside every store of it. HELD says whether the code emitted
+\ A loop frame holds the index, the limit and the x29 its push found, which
+\ LOOP-POP restores. The frame cell stays the index's home (`j` reads it); x29
+\ is a copy written beside every store of it. HELD says whether the code emitted
 \ next may read x29: a loop head sets it, and so do `i` and a step once they
 \ load it. Every call clears it, since the callee may run a loop, and so do
 \ LOOP-POP and a unit's start. MARK clears it too, since a back edge may come
@@ -638,6 +639,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 \ The index and limit of the innermost frame, below LTOP's address.
 -16 constant LIDX-OFF
 -8 constant LLIM-OFF
+-32 constant LSAVE-OFF                \ the x29 a push found
 
 : LOOP-J ( vreg -- )
    {: d:vreg :}
@@ -658,6 +660,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    ADR ADR STACK-ABI:LOOP-FRAME-BYTES ENC-ADDI W
    LTOP!
    s REG l REG ADR LIDX-OFF ENC-STP W
+   IDX ADR LSAVE-OFF true XFER
    IDX s REG ENC-MOV W ;
 
 \ The head binds with x29 holding the index: the entry arrives from LOOP-PUSH
@@ -667,6 +670,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 : LOOP-POP ( -- )
    LTOP
+   IDX ADR LSAVE-OFF false XFER
    ADR ADR STACK-ABI:LOOP-FRAME-BYTES ENC-SUBI W
    LTOP!
    0 HELD ! ;
