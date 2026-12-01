@@ -697,9 +697,12 @@
 \ the request's turn, and the request then checks each text itself. Those
 \ checks publish nothing: a document's list comes only from its own check, a
 \ turn after the answer. So each conversation writes its next turn once it
-\ hears d.f's list, which the request's own turn publishes; the request has
-\ then begun and reads what is written next by the time its first check is
-\ over.
+\ hears d.f's list, which the request's own turn publishes. The request's
+\ first references check is held by the gate its server checks through until
+\ the case releases it: once its next turn is in the pipe, a streamed turn once
+\ begun, since the server reads a message begun whole, and once its input has
+\ ended when the turn ends it. So the request reads that turn before the check
+\ is over however late the test writes it.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -721,6 +724,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
+require src/lib/ffi-abi.f
 require src/lib/engine-candidate.f
 require src/lib/uri.f
 require src/lib/content-length.f
@@ -1055,6 +1059,56 @@ variable OPEN-N
    LSP-CHECK:VERIFY-LOG$ STR:LEN 0= if drop drop exit then
    SAID ;
 
+\ ---- the refs-halt gate --------------------------------------------------------
+
+\ The server spawns each check on refs-halt/gate, which runs the engine with
+\ the same arguments; a references check (--of) first reads refs-halt/release,
+\ a FIFO the test holds open, so it waits there until RELEASE. RELEASE unlinks
+\ the FIFO before it closes the test's end, so no later check opens it and the
+\ waiting one reads its end.
+
+PROCESS-SYMBOLS
+FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
+
+384 constant FIFO-MODE                   \ 0600
+TYPED-VARIABLE GATED? bool               \ the server checks through the gate
+TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
+
+\ The text in single quotes, each quote in it written '\''.
+: QUOTED+ ( str -- )
+   {: s:str :}
+   s" '" TXT-B BYTES+
+   s STR:LEN 0 ?do
+      s STR:DATA i + 1 >str {: c:str :}
+      c s" '" STR:= if s" '\''" else c then TXT-B BYTES+
+   loop
+   s" '" TXT-B BYTES+ ;
+
+: GATE-TEXT ( -- )
+   ENGINE-CANDIDATE:PATH$ {: hb:str :}
+   TXT-B CLEAR
+   s\" #!/bin/sh\ncase \" $* \" in *\" --of \"*)\n" TXT-B BYTES+
+   s\"    { read -r _ < \"${0%/*}/release\"; } 2>/dev/null ;;\nesac\n"
+   TXT-B BYTES+
+   s" HABU_UNDER_TEST=" TXT-B BYTES+ hb QUOTED+
+   s"  exec " TXT-B BYTES+ hb QUOTED+ s\"  \"$@\"\n" TXT-B BYTES+ ;
+
+: ARM ( -- )
+   s" refs-halt" FIXTURE FS:MAKE-DIRS
+   GATE-TEXT
+   s" refs-halt/gate" FIXTURE TXT$ FS:WRITE-ALL
+   s" refs-halt/gate" FIXTURE FS:CHMOD-X
+   s" refs-halt/release" FIXTURE FS:>PATHZ FIFO-MODE MKFIFO-CALL
+   0 <> if E-FS-IO throw then
+   s" refs-halt/release" FIXTURE FS:OPEN-RDWR-NOFOLLOW GATE-W !
+   true GATED? ! ;
+
+: RELEASE ( -- )
+   GATED? @ 0= if exit then
+   false GATED? !
+   [: s" refs-halt/release" FIXTURE FS:REMOVE-FILE ;]
+   [: GATE-W @ FD>N close ;] finally ;
+
 \ ---- running the server -------------------------------------------------------
 
 : CONVERSATION ( str -- )
@@ -1069,6 +1123,9 @@ variable OPEN-N
    ENGINE-CANDIDATE:PATH$
    s" --load" PROC-ARGV+
    s" tools/lsp.f" PROC-ARGV+
+   GATED? @ if
+      s" HABU_UNDER_TEST" s" refs-halt/gate" FIXTURE PROC-ENV+
+   then
    PROC-ENV-INHERIT-MISSING ;
 
 : ARTIFACT$ ( str -- str )
@@ -1550,6 +1607,8 @@ variable OPEN-N
    mono-ns {: t0:n :}
    body catch {: code:n :}
    in-w FD>N close
+   \ A gate still held lets go once the input's end is in the pipe.
+   RELEASE
    code 0= if [: DRAINED ;] catch else code then {: why:n :}
    false OUT-OPEN !
    out-r FD>N close
@@ -6732,6 +6791,7 @@ variable PROBE-DECLS
    [: HALT-REFS ;] HALT-START
    s" 3" CANCELS
    SAY
+   RELEASE
    HEAR s" 3" -32800 REJECTED
    s" refs-halt/e.f" FIXTURE 1 CLEAN
    s" refs-halt/g.f" FIXTURE 1 CLEAN
@@ -6741,6 +6801,7 @@ variable PROBE-DECLS
    HALT-START
    s" refs-halt/h.f" FIXTURE TEXT-HH-NEW 2 CHANGES
    SAY
+   RELEASE
    HEAR s" 3" -32801 REJECTED
    s" refs-halt/e.f" FIXTURE 1 CLEAN
    s" refs-halt/g.f" FIXTURE 1 CLEAN
@@ -6756,6 +6817,7 @@ variable PROBE-DECLS
    s" refs-halt/u.f" s\" : UNRELATED ( -- n ) 1 ;\n" REFS-FILE
    s" refs-halt/u.f" FIXTURE s\" : UNRELATED ( -- n ) 1 ;\n" 1 OPENS
    SAY
+   RELEASE
    s" 3" SYMBOLS-START
    s" refs-halt/d.f" OPEN-URI 0 2 6 REF+
    s" refs-halt/e.f" OPEN-URI 1 14 18 REF+
@@ -6795,6 +6857,8 @@ variable PROBE-DECLS
    s\" \"refs-grow\"" PAIR-START
    BIG-QUIET
    s" src/lib/string.f" IN-TREE TXT$ 1 OPENS
+   PIECE
+   RELEASE
    STREAM
    s\" \"refs-grow\"" PAIR-ANSWER
    s" refs-halt/e.f" FIXTURE 1 CLEAN
@@ -6814,19 +6878,32 @@ variable PROBE-DECLS
    s\" \"def-grow\"" s" refs-halt/d.f" DISK-URI 0 2 6 LOCATED
    s" src/lib/string.f" IN-TREE 1 CLEAN ;
 
+: HALT-TALK ( str [ -- ] -- )
+   {: a:str turns :}
+   ARM
+   [: a turns TALK ;] [: RELEASE ;] finally ;
+
+: HALT-CUT ( str [ -- ] [ -- ] n -- )
+   {: a:str turns after rc:n :}
+   ARM
+   [: a turns after rc TALK-CUT ;] [: RELEASE ;] finally ;
+
+\ Each starts its own server, whose checks run through the gate.
 : REFS-HALTS ( -- )
-   s" references-cancel" [: REFS-CANCEL-TURNS ;] TALK
-   s" references-modified" [: REFS-MODIFIED-TURNS ;] TALK
-   s" rename-modified" [: RENAME-MODIFIED-TURNS ;] TALK
-   s" references-unrelated" [: REFS-UNRELATED-TURNS ;] TALK
-   s" references-growth" [: REFS-GROWTH-TURNS ;] TALK
-   s" definition-growth" [: DEF-GROWTH-TURNS ;] TALK ;
+   s" references-cancel" [: REFS-CANCEL-TURNS ;] HALT-TALK
+   s" references-modified" [: REFS-MODIFIED-TURNS ;] HALT-TALK
+   s" rename-modified" [: RENAME-MODIFIED-TURNS ;] HALT-TALK
+   s" references-unrelated" [: REFS-UNRELATED-TURNS ;] HALT-TALK
+   s" references-growth" [: REFS-GROWTH-TURNS ;] HALT-TALK
+   s" references-eof" [: REFS-EOF-TURNS ;] [: REFS-CUT-AFTER ;] 1 HALT-CUT
+   s" references-fault" [: REFS-FAULT-TURNS ;] [: REFS-CUT-AFTER ;]
+      EXIT-STATUS:UNCAUGHT HALT-CUT ;
 
 : TEST-CANCELS ( -- )
    s" cancel-completion" [: CANCEL-CMP-TURNS ;] TALK
    s" content-modified" [: MODIFIED-TURNS ;] TALK
    s" cancel-stray" [: STRAY-TURNS ;] TALK
-   REFS-HALTS ;
+   s" definition-growth" [: DEF-GROWTH-TURNS ;] TALK ;
 
 : COMPLETION-INCOMPLETE-TURNS ( -- )
    SESSION-INITIALIZE
@@ -7136,8 +7213,7 @@ public
    s" references-folders-empty" [: REFS-FE-TURNS ;] TALK
    s" hover-plaintext" [: HOVER-PLAIN-TURNS ;] TALK
    s" document-symbol-after-change" [: OUTLINE-AFTER-CHANGE-TURNS ;] TALK
-   s" references-eof" [: REFS-EOF-TURNS ;] [: REFS-CUT-AFTER ;] 1 TALK-CUT
-   s" references-fault" [: REFS-FAULT-TURNS ;] [: REFS-CUT-AFTER ;] EXIT-STATUS:UNCAUGHT TALK-CUT ;
+   REFS-HALTS ;
 
 : DEFAULT-CASES ( -- )
    s" unknown-method" [: UNKNOWN-METHOD-TURNS ;] TALK
