@@ -177,7 +177,7 @@ private
 
 : CALL-TEST+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
-   state call EXISTS-CALL? if plan call EXISTS-SQL exit then
+   state call EXISTS-CALL? if plan call EXISTS+ exit then
    state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
    plan call NAMED+ ;
 

@@ -707,8 +707,6 @@ defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the
 \ given items, which may be NULL-PTR, narrow it.
 defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
-\ An EXISTS or NOT EXISTS call as an SQL boolean.
-defer EXISTS-SQL ( ^plan n -- )
 
 : TREE ( ^plan -- ^syntax ) PLAN-SYNTAX @ ;
 
@@ -10165,8 +10163,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    loop ;
 
 : INSTALL-EMIT ( -- )
-   ['] GROUP is GROUP-SQL ['] EXISTS+ is EXISTS-SQL
-   ['] SELECT-ITEM is SUBQUERY-ITEM ;
+   ['] GROUP is GROUP-SQL ['] SELECT-ITEM is SUBQUERY-ITEM ;
 
 INSTALL-EMIT
 
