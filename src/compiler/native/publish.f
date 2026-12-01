@@ -180,14 +180,15 @@ create TRAILER TRAILER-BYTES allot
    off 0 <= if E-NPUB-OFFSET throw then
    idx fn size off ;
 
-\ Callers decide whether to consume checker facts.
-: PUBLISH-CODE ( -- n )
+\ Callers decide whether to consume checker facts. Trailer s holds a copy
+\ word's steps, whole instructions; an empty s is none.
+: PUBLISH-CODE ( str -- ) {: s:str :}
    PENDING-PROVE {: idx:n fn:n size:n :}
+   size s STR:LEN TRAILED-SIZE CODE-ROOM
    fn NSHADOW:SOURCE-FUNS
-   idx fn size 0 NULL-PTR 0 >str COMMIT-OWNED
+   idx fn size 0 s COMMIT-OWNED
    idx NSHADOW:PUBLISH
-   idx APPEND-PENDING
-   idx ;
+   idx APPEND-PENDING ;
 
 EXPORT CHECK:REC-WIDE-PUBLISH
 
@@ -196,10 +197,13 @@ public
 \ Each publishes the emission NEMIT holds sealed, so it runs before the
 \ backend's RETIRE clears it.
 : PUBLISH-PENDING ( -- )
-   PUBLISH-CODE drop  REC-WIDE-PUBLISH ;
+   NULL-PTR 0 >str PUBLISH-CODE  REC-WIDE-PUBLISH ;
 
 : PUBLISH-RAW ( -- )
-   PUBLISH-CODE drop ;
+   NULL-PTR 0 >str PUBLISH-CODE ;
+
+: PUBLISH-RAW-COPY ( str -- )
+   PUBLISH-CODE ;
 
 : PUBLISH-PENDING-DEFER ( n -- ) {: cell:n :}
    PENDING-PROVE {: idx:n fn:n size:n :}
@@ -210,15 +214,8 @@ public
    idx APPEND-PENDING
    REC-WIDE-PUBLISH ;
 
-\ A copy word with its steps' trailer, whole instructions.
-: PUBLISH-PENDING-COPY ( str -- ) {: s:str :}
-   PENDING-PROVE {: idx:n fn:n size:n :}
-   size s STR:LEN TRAILED-SIZE CODE-ROOM
-   fn NSHADOW:SOURCE-FUNS
-   idx fn size 0 s COMMIT-OWNED
-   idx NSHADOW:PUBLISH
-   idx APPEND-PENDING
-   REC-WIDE-PUBLISH ;
+: PUBLISH-PENDING-COPY ( str -- )
+   PUBLISH-CODE  REC-WIDE-PUBLISH ;
 
 : PUBLISH-PENDING-DOES ( n -- ) {: fun:n :}
    fun DOES-PROVE {: idx:n fn:n size:n off:n :}

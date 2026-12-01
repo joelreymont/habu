@@ -2070,10 +2070,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
    endcase ;
 
 \ ---- copy words --------------------------------------------------------------
-\ COPY WORDS. A copy word's body is at most COPY-MAX steps: an integer, real or
-\ character literal, a `constant`'s value, a data word's address, an operation
-\ INLINE lowers with no call over one-cell operands, and the steps of a copy
-\ word it mentions. A mention lowers the steps in the caller's registers
+\ COPY WORDS. A defined copy word's body is at most COPY-MAX steps: an integer,
+\ real or character literal, a `constant`'s value, a data word's address, an
+\ operation INLINE lowers with no call over one-cell operands, and the steps of
+\ a copy word it mentions. An element or movable child's fixed body publishes
+\ its steps, up to five. A mention lowers the steps in the caller's registers
 \ instead of a call (REPLAY); one whose last step is a comparison stays a call
 \ unless the caller's next row branches on it, since a flag costs more than a
 \ call. The publisher places the steps after the word's code (CODED$); their
@@ -2101,18 +2102,21 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 : RECORD-START ( -- )
    0 STEPS-N !
-   COPY-MAX STEP-OP-RESERVE  COPY-MAX STEP-VAL-RESERVE
    NDEFINITION:M-DOES @ 0<>  data-base BODY-ITEMS:EFFECT-CELL + @ 0<>  or
    if LOST else RECORDING then RECORDER ! ;
 
 : LOSE ( -- ) LOST RECORDER ! ;
 
-: STEP+ ( n n -- ) {: op:n v:n :}
-   RECORDER @ LOST = if exit then
+: ADD-STEP ( n n -- ) {: op:n v:n :}
    STEPS-N @ {: k:n :}
-   k COPY-MAX = if LOSE exit then
+   k 1+ STEP-OP-RESERVE  k 1+ STEP-VAL-RESERVE
    op k STEP-OP !  v k STEP-VAL !
    k 1+ STEPS-N ! ;
+
+: STEP+ ( n n -- ) {: op:n v:n :}
+   RECORDER @ LOST = if exit then
+   STEPS-N @ COPY-MAX = if LOSE exit then
+   op v ADD-STEP ;
 
 : LIT+ ( n -- ) NDICT:STEP-LIT swap STEP+ ;
 
@@ -2161,7 +2165,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 \ The recorded steps' trailer.
 : CODED$ ( -- str )
-   COPY-MAX LEB-MOST 1+ * 4 + CODED-RESERVE
+   STEPS-N @ LEB-MOST 1+ * 4 + CODED-RESERVE
    1  STEPS-N @ 0 ?do i CODE-STEP loop {: end:n :}
    end 1- 0 CODED c!
    end 3 + -4 and {: size:n :}
@@ -2483,7 +2487,8 @@ using NDEFINITION
 \ fixed body's kind.
 TYPED-VARIABLE BODY-KIND body
 variable FIXED-VAL                   \ the fixed body's value, dispatch cell or field id
-variable FIXED-ENTRY                 \ a routine body's routine, an element or movable body's stride
+\ A routine body's routine, an element or movable body's stride.
+variable FIXED-ENTRY
 
 \ ---- the runtime compiler ----------------------------------------------------
 \ INSTALL stores COMPILE in the cell the tier 0 `:` dispatches through
@@ -2666,9 +2671,9 @@ EXPORT CHECKER-TAPE:DISARM
    NEMIT:CLEAR ;
 
 \ A target word has no steps: its host walk is an error emission.
-: COPY-WORD? ( -- bool )
-   RECORDER @ RECORDING =
-   ndict@ XREF-REC XREF-FLAGS DNAME-TARGET and 0=  and ;
+: TARGET-FLAG? ( -- bool ) ndict@ XREF-REC XREF-FLAGS DNAME-TARGET and 0<> ;
+
+: COPY-WORD? ( -- bool ) RECORDER @ RECORDING =  TARGET-FLAG? 0= and ;
 
 \ A `does>` publication ends the split's checker frame, which RETRACT and
 \ SETTLE-UNIT read.
@@ -2692,8 +2697,8 @@ EXPORT CHECKER-TAPE:DISARM
       getter OF NPUB:PUBLISH-RAW ENDOF
       setter OF NPUB:PUBLISH-RAW ENDOF
       bytes OF NPUB:PUBLISH-RAW ENDOF
-      element OF NPUB:PUBLISH-RAW ENDOF
-      movable OF NPUB:PUBLISH-RAW ENDOF
+      element OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
+      movable OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
    ;MATCH ;
 
 : HOSTED ( [ -- ] -- )
@@ -2710,7 +2715,7 @@ EXPORT CHECKER-TAPE:DISARM
    NSHADOW:OPEN? 0= if false exit then
    NSHADOW:NATIVE? if false exit then
    SHADOW-ARCH EMIT-PROVIDED? 0= if false exit then
-   ndict@ XREF-REC XREF-FLAGS DNAME-TARGET and 0<> ;
+   TARGET-FLAG? ;
 
 \ n routines, one per unit the target walk built, in its order, every one
 \ naming the pending record by its entry, the same in every build that links
@@ -2796,15 +2801,23 @@ EXPORT TFAM:PF-CELLS@
 \ The index on top times stride bytes, unscaled for a stride of 1.
 : STRIDED ( n -- ) {: stride:n :}
    stride 1 = if exit then
-   stride PUSH-CONST  MUL2 ;
+   stride PUSH-CONST  MUL2
+   NDICT:STEP-LIT stride ADD-STEP  3 0 ADD-STEP ;
 
-\ A buffer child's value is its field id: it adds the field's offset to the
-\ record pointer on top and pushes the field's byte count, base below length
-\ as SPAN:MAKE lays a span. An element child's value is its elements' base, a
-\ movable child's the cell holding it; each adds the strided index to it.
+: ELEMENT-ADDR ( n -- ) {: val:n :}
+   val PUSH-ADDR  NDICT:STEP-ADDR val ADD-STEP ;
+
+: ELEMENT-ADD ( -- )
+   [: + ;] OP-ADD true ALU2  1 0 ADD-STEP ;
+
+\ A bytes child's value is its BUFFER field's id: it adds the field's offset to
+\ the record pointer on top and pushes the field's byte count, base below
+\ length as SPAN:MAKE lays a span. An element or movable body records the
+\ steps it lowers; 1, 3 and 5 are the operation codes of `+`, `*` and `@`.
 : FIXED-BODY ( -- )
    FIXED-VAL @ {: val:n :}
    RESET-STATE
+   0 STEPS-N !
    EMIT-OPEN
    BODY-KIND @ MATCH body
       compiled OF E-COMP-STATE throw ENDOF
@@ -2836,12 +2849,12 @@ EXPORT TFAM:PF-CELLS@
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       element OF
-         FIXED-ENTRY @ STRIDED  val PUSH-ADDR  [: + ;] OP-ADD true ALU2
+         FIXED-ENTRY @ STRIDED  val ELEMENT-ADDR  ELEMENT-ADD
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       movable OF
-         FIXED-ENTRY @ STRIDED  val PUSH-ADDR  CELL-W FETCH
-         [: + ;] OP-ADD true ALU2
+         FIXED-ENTRY @ STRIDED  val ELEMENT-ADDR  CELL-W FETCH  5 0 ADD-STEP
+         ELEMENT-ADD
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
    ;MATCH ;

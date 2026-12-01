@@ -7,10 +7,29 @@ require src/habu/boot-cells.f
 require src/habu/code-bytes.f
 require src/lib/fmt.f
 require tools/code-dump-arm.f
+require tools/code-dump-core.f
 require src/lib/test/runner.f
 
 package CODE-DUMP-ARM64-TEST
+public
+4 TYPED-BUFFER DUMP-TB n
+DYNAMIC-BUFFER DUMP-DB n
+: DUMP-TB@ ( n -- n ) DUMP-TB @ ;
+: DUMP-DB@ ( n -- n ) DUMP-DB @ ;
 private
+
+\ A buffer element access lowers in its caller: the stride's multiply, no call.
+: CHECK-ELEMENTS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" typed element access" GE-EXPECT-OK
+   s" mul" s" typed element stride" GE-EXPECT-OUT-HAS
+   s" bl" s" typed element without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" movable element access" GE-EXPECT-OK
+   s" mul" s" movable element stride" GE-EXPECT-OUT-HAS
+   s" bl" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
@@ -83,6 +102,7 @@ public
 : RUN ( -- )
    T-RESET
    s" code-dump-arm64" GT-START
+   CHECK-ELEMENTS
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;

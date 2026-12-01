@@ -389,7 +389,8 @@ public
 private
 
 \ ---- LBUF: the block -----------------------------------------------------------
-\ A deferred block's header cells; an unbound block reads 0 in all but STRIDE.
+\ A deferred block: four header cells, then KINDS and its class bytes; an
+\ unbound block's header reads 0 in all but STRIDE.
 public
 
 1 constant CAP        \ allotted elements
@@ -398,8 +399,8 @@ public
 
 private
 
-0 constant REGION     \ deferred: the region's address, marked; a build lays it apart
-4 constant KINDS      \ deferred: the count of class bytes after it, 0 or STRIDE
+0 constant REGION     \ the region's address, marked; a build lays it apart
+4 constant KINDS      \ the count of class bytes after it, 0 or STRIDE
 
 : REGION@ ( ^n -- ^n ) REGION ptr-field @ ;
 : REGION! ( ^n ^n -- ) REGION ptr-field ! ;

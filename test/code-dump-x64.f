@@ -61,6 +61,10 @@ public
 \ is a tail jump rather than its steps copied in.
 : DUMP-TAIL ( n -- n ) dup 0< if negate then ;
 : DUMP-TAIL-WRAP ( n -- n ) DUMP-TAIL ;
+4 TYPED-BUFFER DUMP-TB n
+DYNAMIC-BUFFER DUMP-DB n
+: DUMP-TB@ ( n -- n ) DUMP-TB @ ;
+: DUMP-DB@ ( n -- n ) DUMP-DB @ ;
 private
 
 : CHECK-MEM ( -- )
@@ -145,6 +149,17 @@ private
    [: FS-ADD 9 >str $6000 X64DIS:DIS1 drop ;] X64DIS:E-UNKNOWN TTHROWSQ
    [: FS-REG 4 >str $6000 X64DIS:DIS1 drop ;] X64DIS:E-UNKNOWN TTHROWSQ ;
 
+\ A buffer element access lowers in its caller: the stride's multiply, no call.
+: CHECK-ELEMENTS ( -- )
+   [: s" DUMP-TB@" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" typed element access" GE-EXPECT-OK
+   s" imul" s" typed element stride" GE-EXPECT-OUT-HAS
+   s" call" s" typed element without a call" GE-EXPECT-OUT-LACKS
+   [: s" DUMP-DB@" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" movable element access" GE-EXPECT-OK
+   s" imul" s" movable element stride" GE-EXPECT-OUT-HAS
+   s" call" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
+
 : CHECK-LIVE ( -- )
    [: s" DUMP-IMM" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" live copy word" GE-EXPECT-OK
@@ -211,7 +226,7 @@ public
    s" code-dump-x64" GT-START
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
-   CHECK-REJECTIONS CHECK-LIVE CHECK-RECORDS
+   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package

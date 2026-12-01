@@ -1768,15 +1768,14 @@ private
    EXIT-STATUS:REJECTED KEEP-DIE ;
 
 \ The room, code room and protected-wordlist tests of a name past the wall and
-\ the duplicate probe, each rejection placed at t, then the open.
-: DEF-OPEN-RECORD ( str str n n -- )
-   {: s:str t:str wid:n kind:n :}
+\ the duplicate probe, each rejection placed at t, then the open. hosted: the
+\ word answers on the host, so a target section leaves it unmarked.
+: DEF-OPEN-RECORD ( str str n n bool -- )
+   {: s:str t:str wid:n kind:n hosted:bool :}
    ndict@ DICT-CAP >= if s t REJECTION:DICTIONARY-FULL then
    s t 1 CODE-ROOM
    SEAL-NDICT@ 0<>  wid XREF-WID-PROTECTED?  and if s t SEALED-FAIL then
-   kind DKIND:MASK and {: dk:n :}
-   \ A value or an address in a target section stays unmarked: it answers on the host.
-   SECTION-CELL CELL@ 0<>  dk DKIND:ADDR <> and  dk DKIND:VAL <> and
+   SECTION-CELL CELL@ 0<>  hosted 0= and
    if kind DNAME-TARGET or else kind then {: k:n :}
    \ def-open names no word for a protected wordlist; its record stays unpublished, at ndict@.
    s wid k def-open  ndict@ t DECL+ ;
@@ -1790,7 +1789,8 @@ public
    s wid WL-PROBE XREF-FOUND? if
       t PKG-DUPLICATE
    then
-   s t wid kind DEF-OPEN-RECORD ;
+   kind DKIND:MASK and {: dk:n :}
+   s t wid kind  dk DKIND:ADDR =  dk DKIND:VAL = or  DEF-OPEN-RECORD ;
 private
 
 \ The capture seeded with the name, the spelling the checker is told.
@@ -2200,7 +2200,7 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
    ITEMS-RESET
    0 BODYLEN-CELL CELL!  BODY-ITEM-KIND:NAME 0 0 s ITEM+
    \ A rejected record opens no definition, whose end would drop the item.
-   [: tail TOKEN$ wid 0 DEF-OPEN-RECORD ;] catch {: rc:n :}
+   [: tail TOKEN$ wid 0 false DEF-OPEN-RECORD ;] catch {: rc:n :}
    rc 0<> if ITEMS-RESET rc throw then
    0 LOCN-CELL CELL!
    dense BODY-ITEMS:EFFECT-CELL CELL!
@@ -2500,8 +2500,8 @@ DYNAMIC-BUFFER STRING-TEXT u8
 \ The DATA address a created word's body pushes, as a number.
 : DEF-HERE ( -- n ) here NULL-PTR - ;
 
-\ The pending record's fixed body ( val entry kind ): entry is the routine a
-\ routine body calls, 0 for every other kind.
+\ The pending record's fixed body ( val entry kind ): entry is a routine body's
+\ routine or an element or movable body's stride, 0 for every other kind.
 : DEF-FIXED ( n n COMP:body -- )
    NCOMP-DISPATCH:COMP-LATCH-CELL CELL@ {: latch:n :}
    latch 0= if DEF-NO-COMPILER then
@@ -2663,11 +2663,17 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ANCHORED? if DNAME-ALLOC exit then
    0 ;
 
+\ The value, the address and the element and movable children answer on the host.
+: CHILD-HOSTED? ( n -- bool ) {: shape:n :}
+   shape CHILD-ABI:VALUE =  shape CHILD-ABI:STORED = or
+   shape CHILD-ABI:BUFFER = or  shape CHILD-ABI:DEFERRED = or
+   shape CHILD-ABI:DYNAMIC = or ;
+
 : CHILD-RECORD ( str n -- ) {: s:str shape:n :}
    s DEF-TARGET {: tail:str wid:n :}
    s DEF-NAME-PLACE {: p:str :}
    0 BODYLEN-CELL CELL!  s DEF-CAPTURE
-   tail p wid shape CHILD-KIND DEF-OPEN-RECORD ;
+   tail p wid shape CHILD-KIND  shape CHILD-HOSTED?  DEF-OPEN-RECORD ;
 
 \ The anchor is taken after CHILD, whose facts may open an intern segment
 \ at here.
