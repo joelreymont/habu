@@ -355,6 +355,15 @@ package SPARQL
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
+\ BIND(<urn:x> AS ?s), then k walks ?s <urn:p:i>* ?oi.
+: HEAVY-WALKS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{BIND(<urn:x> AS ?s)" q VEC:APPEND
+   k 0 ?do
+      i 1+ FMT:INT$ {: n:str :}
+      s"  ?s <urn:p:" q VEC:APPEND  n q VEC:APPEND
+      s" >* ?o" q VEC:APPEND  n q VEC:APPEND  s"  ." q VEC:APPEND
+   loop  s"  }" q VEC:APPEND ;
+
 \ The path from head, then ?v5 NOT IN k IRIs.
 : HEAVY-NOT-IN ( ^VEC:vector<u8> n str -- ) {: q:^ k:n head:str :}
    s" SELECT * WHERE{" q VEC:APPEND  head q VEC:APPEND
@@ -990,6 +999,7 @@ package SPARQL
    s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
+   s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY

@@ -639,8 +639,8 @@ STRUCTURE plan DERIVE addr
    \ The statement's text; while BRANCHES builds a run's branches, the run
    \ region's transient texts.
    FIELD texts ^texts
-   \ The texts COLUMN-OF makes its rels in: the statement's, or the
-   \ innermost frame's framed texts.
+   \ The texts COLUMN-OF makes its rels in: the statement's, the
+   \ innermost frame's framed texts, or while REST relabels, scratch texts.
    FIELD leaves ^texts
    \ AL's: the syntax's arena's; while BRANCHES, GROUP-FRAME or EXISTS+ runs
    \ in a region, the region's.
@@ -4079,6 +4079,14 @@ STRUCTURE fixes DERIVE addr
    always b BINDING-ALWAYS !
    copied b BINDING-SQL @ REL-COPIES ! ;
 
+\ Each binding of cols becomes, in place, its column of the derived table
+\ under alias.
+: RELABEL ( ^plan str ^VEC:vector<binding> -- )
+   {: plan alias:str cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
+   loop ;
+
 \ The columns cols of a derived table under alias as bindings there, of
 \ the allocator, with room for n bindings beyond them.
 : ALIASED-IN ( ^plan ^ALLOC:allocator str ^VEC:vector<binding> n
@@ -4163,9 +4171,7 @@ STRUCTURE fixes DERIVE addr
       ^clause -- )
    {: plan t:^ cols:^ r:^ on:^ :}
    plan t r RELATION-FROM @ +AS {: alias:str :}
-   cols VEC:COUNT 0 ?do
-      cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
-   loop plan r cols on ADOPT-ALL ;
+   plan alias cols RELABEL plan r cols on ADOPT-ALL ;
 
 \ Joins the derived table into r under the alias it answers, less what it
 \ SETTLED; columns meet by the plan's column binding: the item's stay for LATE.
@@ -6429,9 +6435,7 @@ STRUCTURE fixes DERIVE addr
    plan bs lead name shared cols ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
-   scope VEC:COUNT 0 ?do
-      scope i VEC:AT {: b:^ :} plan b alias b SET-COLUMN
-   loop
+   plan alias scope RELABEL
    cols VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias cols i VEC:AT SET-COLUMN
    loop
@@ -7051,16 +7055,18 @@ STRUCTURE fixes DERIVE addr
    plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
 
 \ r's solutions, less the bindings unread once the walk item folds,
-\ become CTE nameR, which r then reads.
-: REST ( ^plan ^item ^walk ^relation -- )
-   {: plan it:^ w:^ r:^ :}
+\ become CTE nameR, which r then reads; its bindings are leaves of ts.
+: REST ( ^plan ^item ^walk ^relation ^texts -- )
+   {: plan it:^ w:^ r:^ ts:^ :}
    plan it r DROP-BEFORE
    plan r SUBSELECT {: t:^ cols:^ :}
    plan w s" r" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
-   plan NEW-SQL {: from:^ :}
-   from plan NEW-CLAUSE plan plan TEXTS n TEXT-REL cols from +TABLE
-   r INIT-RELATION ;
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan plan TEXTS n TEXT-REL from +AS {: alias:str :}
+   plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
+   plan alias cols RELABEL leaves plan PLAN-LEAVES !
+   from where cols r INIT-RELATION ;
 
 \ Appends the given end's value as k, native where it has a shape. A KNOWN
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
@@ -7773,8 +7779,9 @@ STRUCTURE term-list DERIVE addr
    w c WALK-WITH! plan c r +SELECT
    plan c PARENS {: out:^ :}
    r RELATION-BINDINGS @ {: cols:^ :}
-   plan NEW-SQL {: from:^ :}
-   from plan NEW-CLAUSE plan out cols from +TABLE r INIT-RELATION ;
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan out from +AS {: alias:str :}
+   plan alias cols RELABEL from where cols r INIT-RELATION ;
 
 \ Whether the walk reads no outer binding: it has no rest and an empty
 \ substitution, so its seed is a constant or not given.
@@ -7837,13 +7844,19 @@ STRUCTURE term-list DERIVE addr
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
+   \ REST makes its leaves in rg: WRAP copies them before rg ends.
+   w WALK-REST @ if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else NULL-PTR then {: rg:^ :}
    plan w SHAREABLE? w WALK-SHARED !
    w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
       w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
       [: plan w STEPS
          plan w PAIRS-CTE
-         w WALK-REST @ if plan it w r REST then
+         w WALK-REST @ if
+            plan it w r rg REGION-ALLOCATOR NEW-TRANSIENT REST
+         then
          plan items at to w r SEEDS
          plan w WRITE-STEPS
          plan w WALK-CTE ;] {: write :}
@@ -7858,7 +7871,7 @@ STRUCTURE term-list DERIVE addr
    r RELATION-FROM @ {: from:^ :}
    from s"  CROSS JOIN " +SEP
    plan a cols r JOIN-TABLE drop
-   w WALK-REST @ if plan w r WRAP then ;
+   w WALK-REST @ if plan w r WRAP rg END-REGION then ;
 
 \ Whether the walk item has an end r binds always.
 : BOUND-END? ( ^plan ^item ^relation -- bool )
