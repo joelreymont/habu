@@ -208,7 +208,6 @@ $37F0 constant BPWN-CELL
 \ EVAL-TOP-CELL: the innermost evaluate frame, zero at rest. EVAL-PREV links
 \ each to the frame it nests in.
 $43C0 constant EVAL-TOP-CELL
-$F8 constant EVAL-FRAME-SIZE
 $40 constant EVAL-PREV
 $48 constant EVAL-PKG
 \ EVAL-INB: the outer evaluate's input-buffer start, which a nested evaluate restores.
@@ -231,9 +230,10 @@ public
 $A0 constant PEND
 \ NDICT: the dictionary count as the buffer began.
 $30 constant NDICT
-\ ROWS: the checker's record end as the buffer began, plus one, 0 when no owner
-\ records.
-$B0 constant ROWS
+\ CUT: the source owner's cut back to OWNER-MARK, its mark as the buffer began,
+\ 0 when no owner declares.
+$B0 constant CUT
+$F8 constant OWNER-MARK
 \ HELD: the checker's held facts count as the buffer began, plus one, 0 when no
 \ owner holds facts.
 $E8 constant HELD
@@ -248,6 +248,7 @@ $98 constant SECTION
 \ REQUIRES: the require registry's count as the buffer began.
 $F0 constant REQUIRES
 ;package
+EVAL-FRAME:OWNER-MARK CHECKER-OWNER-ABI:OWNER-MARK-SIZE + constant EVAL-FRAME-SIZE
 
 \ PATH-CELL / PATHLEN-CELL: the innermost open include frame's path, 0/0 with
 \ no include frame open: the root source stream's own text (stdin, tty or
@@ -633,10 +634,10 @@ CHECKER-OWNER-ABI:TRUSTED-TICK-OFF constant DECL-TRUSTED-TICK-OFF
 CHECKER-OWNER-ABI:PKG-RESYNC-OFF constant DECL-PKG-RESYNC-OFF
 \ The rest are called by the engine and the source verifier.
 CHECKER-OWNER-ABI:REC-WIDE-PUBLISH-OFF constant DECL-REC-WIDE-PUBLISH-OFF
-\ The cut back to the store end a definition or buffer began at, that end, and
-\ the held facts count.
-CHECKER-OWNER-ABI:RETRACT-ROWS-OFF constant DECL-RETRACT-ROWS-OFF
-CHECKER-OWNER-ABI:ROWS-END-OFF constant DECL-ROWS-END-OFF
+\ The cut back to the mark a buffer began at, that mark, and the held facts
+\ count.
+CHECKER-OWNER-ABI:CUT-OFF constant DECL-CUT-OFF
+CHECKER-OWNER-ABI:MARK-OFF constant DECL-MARK-OFF
 CHECKER-OWNER-ABI:HELD-END-OFF constant DECL-HELD-END-OFF
 CHECKER-OWNER-ABI:VERIFY-RECORD-SYM-OFF constant DECL-VERIFY-RECORD-SYM-OFF
 CHECKER-OWNER-ABI:VERIFY-FIND-SYM-OFF constant DECL-VERIFY-FIND-SYM-OFF

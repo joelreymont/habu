@@ -1663,79 +1663,99 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    THEN ;
 
 \ The source pre-pass learns definers in rows keyed by this checker's symbol ids
-\ and appends each new row at this count. A frame rewinds the count with the
-\ ids, so a scope that retires a symbol takes the row naming it.
+\ and appends each new row at this count.
 variable VERIFY-DEFINER-N   0 VERIFY-DEFINER-N !
-\ Its `parses:` rows are keyed by the same ids and rewound alike; their
-\ terminators' bytes lie past the rows that hold them, so the count bounds
-\ those bytes too.
+\ Its `parses:` rows are keyed by the same ids; their terminators' bytes lie
+\ past the rows that hold them, so the count bounds those bytes too.
 variable VERIFY-PARSES-N   0 VERIFY-PARSES-N !
 
-$0 constant RBF.UEND-OFF
-$8 constant RBF.NEND-OFF
-$10 constant RBF.SYMN-OFF
-$18 constant RBF.SYMU-OFF
-$20 constant RBF.CTN-OFF
-$28 constant RBF.CTU-OFF
-$30 constant RBF.LIN-OFF
-$38 constant RBF.VRECN-OFF
-$40 constant RBF.VRECF-OFF
-$48 constant RBF.VRECND-OFF
-$50 constant RBF.VNARGN-OFF
-$58 constant RBF.VRECU-OFF
-$60 constant RBF.CAND-OFF
-$68 constant RBF.VSIG-OFF
-$70 constant RBF.PKGMODE-OFF
-$78 constant RBF.PKGU-OFF
-$80 constant RBF.DFEREND-OFF
-$88 constant RBF.COORD-OFF
-$90 constant RBF.OVNDICT-OFF               \ the checker overlay's NDICT, log count,
-$98 constant RBF.OVLOG-OFF                 \ CP and WIDN (CHECKER-OVERLAY:MARKS)
-$A0 constant RBF.OVCP-OFF
-$A8 constant RBF.OVWIDN-OFF
-$B0 constant RBF.FLOOR-OFF
-$B8 constant RBF.VDEFN-OFF
-$C0 constant RBF.VPRSN-OFF
-$C8 constant RBF.PROWE-OFF                 \ the kept parses rows' end
-$D0 constant RBF.NDICT-OFF                 \ the dictionary's record count
-$D8 constant RBF.SIMMN-OFF                 \ the source-immediate table's row count
-$E0 constant RBF.PKGA-OFF                  \ the open package's name offset
-$E8 constant RBF.USE-OFF                   \ the import rows (CK-USE-SAVE)
+\ The row stores a scope's restore and a failed load's cut both take back; an
+\ RM-REC holds their ends.
+$0 constant RM.UEND
+$8 constant RM.NEND
+$10 constant RM.CTN
+$18 constant RM.CTU
+$20 constant RM.LIN
+$28 constant RM.VRECN
+$30 constant RM.VRECF
+$38 constant RM.VRECND
+$40 constant RM.VNARGN
+$48 constant RM.VRECU
+$50 constant RM.VDEFN
+$58 constant RM.VPRSN
+$60 constant RM.PROWE                      \ the kept parses rows' end
+$68 constant RM.DFEREND
+$70 constant RM.SIMMN                      \ the source-immediate table's row count
+$78 constant RM-REC
+
+: ROW-MARK ( ^n -- ) {: r:^ :}
+   UEND @ r RM.UEND + !
+   NORET-END @ r RM.NEND + !
+   CTN @ r RM.CTN + !
+   CT-STR-U @ r RM.CTU + !
+   LIN-NDECL @ r RM.LIN + !
+   VREC-N @ r RM.VRECN + !
+   VREC-FIELD-N @ r RM.VRECF + !
+   VREC-NODE-N @ r RM.VRECND + !
+   VNARG-N @ r RM.VNARGN + !
+   VREC-STR-U @ r RM.VRECU + !
+   VERIFY-DEFINER-N @ r RM.VDEFN + !
+   VERIFY-PARSES-N @ r RM.VPRSN + !
+   PROW-END @ r RM.PROWE + !
+   DFER-END @ r RM.DFEREND + !
+   SIMM-N @ r RM.SIMMN + ! ;
+
+\ A scope's cut too can take the record the live window names.
+: ROW-CUT ( ^n -- ) {: r:^ :}
+   r RM.UEND + @ CHECKER-RETRACT-ROWS
+   r RM.NEND + @ NORET-RESTORE-END
+   r RM.CTN + @ r RM.CTU + @ CT-REWIND
+   r RM.LIN + @ LIN-NDECL !
+   r RM.VRECN + @ r RM.VRECF + @ r RM.VRECND + @ r RM.VNARGN + @ r RM.VRECU + @
+   VREC-REWIND
+   r RM.VDEFN + @ VERIFY-DEFINER-N !
+   r RM.VPRSN + @ VERIFY-PARSES-N !
+   r RM.PROWE + @ PROW-REWIND
+   r RM.DFEREND + @ DFER-REWIND
+   r RM.SIMMN + @ SIMM-REWIND ;
+
+$0 constant RBF.SYMN-OFF
+$8 constant RBF.SYMU-OFF
+$10 constant RBF.CAND-OFF
+$18 constant RBF.VSIG-OFF
+$20 constant RBF.PKGMODE-OFF
+$28 constant RBF.PKGU-OFF
+$30 constant RBF.COORD-OFF
+$38 constant RBF.OVNDICT-OFF               \ the checker overlay's NDICT, log count,
+$40 constant RBF.OVLOG-OFF                 \ CP and WIDN (CHECKER-OVERLAY:MARKS)
+$48 constant RBF.OVCP-OFF
+$50 constant RBF.OVWIDN-OFF
+$58 constant RBF.FLOOR-OFF
+$60 constant RBF.NDICT-OFF                 \ the dictionary's record count
+$68 constant RBF.PKGA-OFF                  \ the open package's name offset
+$70 constant RBF.ROWS-OFF                  \ the row stores' mark (ROW-MARK)
+RBF.ROWS-OFF RM-REC + constant RBF.USE-OFF \ the import rows (CK-USE-SAVE)
 RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 \ RBF.COORD distinguishes an ordinary checker scope (-1) from a declaration
-\ frame's START tag. The declaration runner uses zero: declarations do not nest.
+\ frame's START tag.
 -1 constant RBF-NO-COORDINATOR
 
-: RBF.UEND ( ^a -- ^a ) RBF.UEND-OFF + ;
-: RBF.NEND ( ^a -- ^a ) RBF.NEND-OFF + ;
 : RBF.SYMN ( ^a -- ^a ) RBF.SYMN-OFF + ;
 : RBF.SYMU ( ^a -- ^a ) RBF.SYMU-OFF + ;
-: RBF.CTN ( ^a -- ^a ) RBF.CTN-OFF + ;
-: RBF.CTU ( ^a -- ^a ) RBF.CTU-OFF + ;
-: RBF.LIN ( ^a -- ^a ) RBF.LIN-OFF + ;
-: RBF.VRECN ( ^a -- ^a ) RBF.VRECN-OFF + ;
-: RBF.VRECF ( ^a -- ^a ) RBF.VRECF-OFF + ;
-: RBF.VRECND ( ^a -- ^a ) RBF.VRECND-OFF + ;
-: RBF.VNARGN ( ^a -- ^a ) RBF.VNARGN-OFF + ;
-: RBF.VRECU ( ^a -- ^a ) RBF.VRECU-OFF + ;
 : RBF.CAND ( ^a -- ^a ) RBF.CAND-OFF + ;
 : RBF.VSIG ( ^a -- ^a ) RBF.VSIG-OFF + ;
 : RBF.PKGMODE ( ^a -- ^a ) RBF.PKGMODE-OFF + ;
 : RBF.PKGU ( ^a -- ^a ) RBF.PKGU-OFF + ;
 : RBF.PKGA ( ^a -- ^a ) RBF.PKGA-OFF + ;
+: RBF.ROWS ( ^a -- ^a ) RBF.ROWS-OFF + ;
 : RBF.USE ( ^a -- ^a ) RBF.USE-OFF + ;
-: RBF.DFEREND ( ^a -- ^a ) RBF.DFEREND-OFF + ;
 : RBF.COORD ( ^a -- ^a ) RBF.COORD-OFF + ;
 : RBF.OVNDICT ( ^a -- ^a ) RBF.OVNDICT-OFF + ;
 : RBF.OVLOG ( ^a -- ^a ) RBF.OVLOG-OFF + ;
 : RBF.OVCP ( ^a -- ^a ) RBF.OVCP-OFF + ;
 : RBF.OVWIDN ( ^a -- ^a ) RBF.OVWIDN-OFF + ;
 : RBF.FLOOR ( ^a -- ^a ) RBF.FLOOR-OFF + ;
-: RBF.VDEFN ( ^a -- ^a ) RBF.VDEFN-OFF + ;
-: RBF.VPRSN ( ^a -- ^a ) RBF.VPRSN-OFF + ;
-: RBF.PROWE ( ^a -- ^a ) RBF.PROWE-OFF + ;
 : RBF.NDICT ( ^a -- ^a ) RBF.NDICT-OFF + ;
-: RBF.SIMMN ( ^a -- ^a ) RBF.SIMMN-OFF + ;
 
 16 constant RBF-CAP-INIT
 variable RBF-CAP-V   RBF-CAP-INIT RBF-CAP-V !
@@ -1766,18 +1786,9 @@ variable RBF-DEPTH   0 RBF-DEPTH !
 EXPORT CHECKER-OVERLAY:MARKS
 
 : RBF-SAVE-INTO ( ^n -- ) {: r:^ :}
-   UEND @ r RBF.UEND !
-   NORET-END @ r RBF.NEND !
+   r RBF.ROWS ROW-MARK
    SYM-N @ r RBF.SYMN !
    SYM-STR-U @ r RBF.SYMU !
-   CTN @ r RBF.CTN !
-   CT-STR-U @ r RBF.CTU !
-   LIN-NDECL @ r RBF.LIN !
-   VREC-N @ r RBF.VRECN !
-   VREC-FIELD-N @ r RBF.VRECF !
-   VREC-NODE-N @ r RBF.VRECND !
-   VNARG-N @ r RBF.VNARGN !
-   VREC-STR-U @ r RBF.VRECU !
    CHK-CAND @ r RBF.CAND !
    VSIG @ r RBF.VSIG !
    CHECKER-PACKAGE-MODE @ r RBF.PKGMODE !
@@ -1786,12 +1797,7 @@ EXPORT CHECKER-OVERLAY:MARKS
    r RBF.USE CK-USE-SCAN-N CK-USE-SAVE
    MARKS
    r RBF.OVWIDN !  r RBF.OVCP !  r RBF.OVLOG !  r RBF.OVNDICT !
-   DFER-END @ r RBF.DFEREND !
-   SIMM-N @ r RBF.SIMMN !
    PASS-FLOOR @ r RBF.FLOOR !
-   VERIFY-DEFINER-N @ r RBF.VDEFN !
-   VERIFY-PARSES-N @ r RBF.VPRSN !
-   PROW-END @ r RBF.PROWE !
    ndict@ r RBF.NDICT !
    RBF-NO-COORDINATOR r RBF.COORD ! ;
 
@@ -1808,26 +1814,42 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.USE CK-USE-RESTORE
    r RBF.OVNDICT @  r RBF.OVLOG @  r RBF.OVCP @  r RBF.OVWIDN @
    ROLLBACK
-   r RBF.UEND @ USIGS-RESTORE-END
-   r RBF.NEND @ NORET-RESTORE-END
+   r RBF.ROWS ROW-CUT
    r RBF.SYMN @ r RBF.SYMU @ SYM-REWIND
-   r RBF.CTN @ r RBF.CTU @ CT-REWIND
-   r RBF.LIN @ LIN-NDECL !
-   r RBF.VRECN @ r RBF.VRECF @ r RBF.VRECND @ r RBF.VNARGN @ r RBF.VRECU @ VREC-REWIND
    r RBF.CAND @ CHK-CAND !
    r RBF.VSIG @ VSIG !
    r RBF.PKGMODE @ CHECKER-PACKAGE-MODE !
    r RBF.PKGU @ CHECKER-PACKAGE-U !
-   r RBF.FLOOR @ PASS-FLOOR !
-   r RBF.VDEFN @ VERIFY-DEFINER-N !
-   r RBF.VPRSN @ VERIFY-PARSES-N !
-   r RBF.PROWE @ PROW-REWIND
-   r RBF.DFEREND @ DFER-REWIND
-   r RBF.SIMMN @ SIMM-REWIND ;
+   r RBF.FLOOR @ PASS-FLOOR ! ;
 
 EXPORT CHECKER-DECL-FRAME:EXT-FINALIZE
 EXPORT CHECKER-DECL-FRAME:EXT-RESTORE
 EXPORT CHECKER-DECL-FRAME:EXT-SAVE
+EXPORT CHECKER-DECL-FRAME:TF-MARK
+EXPORT CHECKER-DECL-FRAME:TF-REWIND
+EXPORT TFAM:TF-RBF-REC
+EXPORT SCHEMA-REG:SCH-CUT
+EXPORT SCHEMA-REG:SCH-MARK
+EXPORT SCHEMA-REG:SCH-RBF-REC
+
+\ A load's mark leaves out the symbol table: a row holds only a package,
+\ visibility and name, which a later load interns to the same id.
+RM-REC constant LM.SCH
+LM.SCH SCH-RBF-REC + constant LM.TF
+LM.TF TF-RBF-REC + CHECKER-OWNER-ABI:OWNER-MARK-SIZE <> [if]
+   s" checker: a load's mark does not fill OWNER-MARK-SIZE" EXIT-STATUS:INTERNAL die
+[then]
+
+: LOAD-MARK ( ^u8 -- ) CELL-VIEW {: r:^ :}
+   r ROW-MARK
+   r LM.SCH + SCH-MARK
+   r LM.TF + TF-MARK ;
+
+: LOAD-CUT ( ^u8 -- ) CELL-VIEW {: r:^ :}
+   r LM.SCH + SCH-CUT
+   r LM.TF + TF-REWIND
+   r ROW-CUT ;
+
 EXPORT CHECKER-DECL-FRAME:SCH-RBF-ENSURE
 EXPORT CHECKER-DECL-FRAME:TF-RBF-ENSURE
 
@@ -3736,8 +3758,6 @@ EXPORT CHECK:CHECKER-DECL-AT-OFF
 EXPORT CHECK:CHECKER-FIND-QUIET-SYM
 EXPORT CHECK:CHECKER-RECORD-CREATED
 EXPORT CHECK:CHECKER-RECORD-SYM?
-EXPORT CHECK:CHECKER-RETRACT-ROWS
-EXPORT CHECK:CHECKER-ROWS-END
 EXPORT CHECK:CHECKER-SOURCE-CLAUSE
 EXPORT CHECK:CHECKER-SYM-IDENTITY
 EXPORT CHECK:CHECKER-SYM-SOURCE
@@ -3749,6 +3769,8 @@ EXPORT CHECK:CHECKER-VERIFY-TOP-BINDING
 EXPORT CHECK:CHECKER-WITH-USES
 EXPORT CHECK:DP-CUT
 EXPORT CHECK:HELD-FACTS
+EXPORT CHECK:LOAD-CUT
+EXPORT CHECK:LOAD-MARK
 EXPORT CHECK:TRUST-DECL-ROW
 EXPORT CHECK:CHECKER-DECLARED-SHADOW
 EXPORT CHECK:WITH-TICK-ORDER
@@ -3787,8 +3809,8 @@ EXPORT CHECKER-RESOLVE:EACH-VISIBLE
 ' WITH-TICK-ORDER DECLARATIONS CHECKER-OWNER-ABI:WITH-TICK-ORDER-OFF + xt!
 ' TRUST-DECL-ROW DECLARATIONS CHECKER-OWNER-ABI:VERIFY-DECL-OFF + xt!
 ' CHECKER-DECLARED-SHADOW DECLARATIONS CHECKER-OWNER-ABI:VERIFY-SHADOW-OFF + xt!
-' CHECKER-RETRACT-ROWS DECLARATIONS CHECKER-OWNER-ABI:RETRACT-ROWS-OFF + xt!
-' CHECKER-ROWS-END DECLARATIONS CHECKER-OWNER-ABI:ROWS-END-OFF + xt!
+' LOAD-CUT DECLARATIONS CHECKER-OWNER-ABI:CUT-OFF + xt!
+' LOAD-MARK DECLARATIONS CHECKER-OWNER-ABI:MARK-OFF + xt!
 ' HELD-FACTS DECLARATIONS CHECKER-OWNER-ABI:HELD-END-OFF + xt!
 ' CHECKER-SOURCE-CLAUSE DECLARATIONS CHECKER-OWNER-ABI:VERIFY-SOURCE-CLAUSE-OFF + xt!
 ' CHECKER-VERIFY-TOP-BINDING DECLARATIONS CHECKER-OWNER-ABI:VERIFY-TOP-BINDING-OFF + xt!

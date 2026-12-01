@@ -1095,6 +1095,10 @@ SUITE address-cell-rollback
    test/address-cell-rollback.f
 ;SUITE
 
+SUITE load-rollback-types
+   test/load-rollback-types.f
+;SUITE
+
 SUITE address-cell-cap-grown
    test/address-cell-cap-grown.f
 ;SUITE

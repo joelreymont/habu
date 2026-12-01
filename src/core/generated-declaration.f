@@ -375,9 +375,9 @@ private
 ;package
 
 \ The checker-frame participant. DECL-MARK is the owner mark START stores in
-\ the declaration's rollback frame (checker.f RBF.COORD) and PREPARE and
-\ ROLLBACK match. Any value but RBF-NO-COORDINATOR marks a declaration frame,
-\ and declarations never nest, so one constant serves.
+\ the declaration's rollback frame and PREPARE and ROLLBACK match. Any value but
+\ RBF-NO-COORDINATOR marks a declaration frame, and declarations never nest, so
+\ one constant serves.
 package CHECKER-DECL-FRAME
 
 1 constant DECL-MARK

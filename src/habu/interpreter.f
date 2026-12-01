@@ -3077,32 +3077,31 @@ $38 constant FR-DP
 \ The frame on its way into the catch that links it; empty at rest.
 TYPED-VARIABLE FRAME-ARG ^u8
 
-\ The source owner's record end or held facts count, and its cut back to one:
-\ raw execution tokens in the owner record.
-CAST: AS-ROWS-END ( n -- [ -- n ] )
-CAST: AS-ROWS-CUT ( n -- [ n -- ] )
+\ The source owner's held facts count, and its mark of or cut back to what a
+\ buffer declares: raw execution tokens in the owner record.
+CAST: AS-HELD-END ( n -- [ -- n ] )
+CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 
-\ The checker's record end as a buffer begins, plus one, or 0 when no owner
-\ records rows.
-: ROWS-MARK ( -- n )
-   SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-ROWS-END-OFF PKG-OPERATION {: xt:n :}
+\ Writes the source owner's mark into frame f and answers its cut, or 0 when
+\ no owner declares.
+: OWNER-MARK ( ^u8 -- n ) {: f:^ :}
+   SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-MARK-OFF PKG-OPERATION {: xt:n :}
    xt 0= if 0 exit then
-   xt AS-ROWS-END execute 1+ ;
+   f EVAL-FRAME:OWNER-MARK + xt AS-AT-MARK execute
+   SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-CUT-OFF PKG-OPERATION ;
 
-\ Cut the checker's records back to the frame's mark, so no definition the
-\ rollback drops keeps a record.
-: ROWS-CUT ( ^u8 -- ) {: f:^ :}
-   f EVAL-FRAME:ROWS FR@ {: mark:n :}
-   mark 0= if exit then
-   SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-RETRACT-ROWS-OFF PKG-OPERATION {: xt:n :}
+\ Cut the owner's stores back to the frame's mark, so no name the rollback
+\ retires keeps a declaration.
+: OWNER-CUT ( ^u8 -- ) {: f:^ :}
+   f EVAL-FRAME:CUT FR@ {: xt:n :}
    xt 0= if exit then
-   mark 1- xt AS-ROWS-CUT execute ;
+   f EVAL-FRAME:OWNER-MARK + xt AS-AT-MARK execute ;
 
 \ The checker's held facts count, plus one, or 0 when no owner holds facts.
 : HELD-MARK ( -- n )
    SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-HELD-END-OFF PKG-OPERATION {: xt:n :}
    xt 0= if 0 exit then
-   xt AS-ROWS-END execute 1+ ;
+   xt AS-HELD-END execute 1+ ;
 
 \ The frame of a buffer. Its using depth is also the buffer's using floor.
 : FRAME-OPEN ( -- ^u8 )
@@ -3129,7 +3128,7 @@ CAST: AS-ROWS-CUT ( n -- [ n -- ] )
    USE-PKG-SAVE-CELL CELL@ snap PKGSNAP:FLOOR FR!
    PKG-OUTSIDE-CELL CELL@ f EVAL-FRAME:PKG-OUTSIDE FR!
    SECTION-CELL CELL@ f EVAL-FRAME:SECTION FR!
-   ROWS-MARK f EVAL-FRAME:ROWS FR!
+   f OWNER-MARK f EVAL-FRAME:CUT FR!
    HELD-MARK f EVAL-FRAME:HELD FR!
    f ;
 
@@ -3180,11 +3179,12 @@ CAST: AS-ROWS-CUT ( n -- [ n -- ] )
    f REMAINS? REJECTION:PEND ;
 
 \ A failed text keeps its code, records and data, which older data may point
-\ into: its records lose their names and its files leave the require registry.
+\ into: its records lose their names, the source owner takes back what it
+\ declared and its files leave the require registry.
 : FRAME-ROLLBACK-CODE ( n ^u8 -- )
    {: c:n f:^ :}
    DEF-ABORT
-   f ROWS-CUT
+   f OWNER-CUT
    BUILDING? if c f FAILED-PEND then
    f EVAL-FRAME:NDICT FR@ RETIRE-ABOVE
    0 COMMA-RUN-CELL CELL!

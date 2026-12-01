@@ -759,9 +759,9 @@
 \
 \ Rollback frames: every checker scope and candidate probe pushes a frame
 \ holding every mutable high-water mark, and its end pops it, so nested
-\ candidates and scopes cannot overwrite a parent's marks. Registries loaded
-\ after the checker keep parallel marks through the REG-EXT-RB words, in
-\ lockstep since every push pairs with one pop.
+\ candidates and scopes cannot overwrite a parent's marks. The family and
+\ schema stores, loaded after the checker, keep parallel marks pushed and
+\ popped with each frame.
 \
 \ Rejecting a definition: a body, a does> clause or a top-level token is
 \ checking, rejected or stopped. Every writer prints its record and throws
@@ -7532,8 +7532,8 @@ PERSISTED-PTR-VARIABLE VRI-AK-P   VRI-AK-BOOT VRI-AK-P !
 
 \ VNARG: flat per-node arg pool for persisted VR-PARAM nodes. A VR-PARAM node
 \ stores argc in VN.C, the arg-run start in VN.D and the family id in VN.H; the
-\ child node ids live at [start,start+argc). VNARG-N rewinds through the
-\ rollback frame (RBF.VNARGN) in lockstep with VREC-NODE-N.
+\ child node ids live at [start,start+argc). VNARG-N rewinds in lockstep with
+\ VREC-NODE-N.
 $200 constant VNARG-INIT
 create VNARG-BOOT VNARG-INIT cells allot
 PERSISTED-PTR-VARIABLE VNARG-P   VNARG-BOOT VNARG-P !
@@ -7698,9 +7698,9 @@ variable VRC-RVN
    node VREC-FIELD-N @ cells VREC-FIELDS + !
    VREC-FIELD-N @ 1 + VREC-FIELD-N ! ;
 
-\ The checker frame's restore and CHECKER-TRY-RECORD's rejections lower the five
-\ marks only through here. An image carries every store's slack, so the records
-\ it retires are zeroed first: a later image then bakes no retired record.
+\ Every lowering of the five marks comes through here. An image carries every
+\ store's slack, so the records it retires are zeroed first: a later image then
+\ bakes no retired record.
 : VREC-REWIND ( n n n n n -- ) {: rn:n fn:n dn:n an:n su:n :}
    VREC-NAME-A rn VREC-N @ ARENA-CELLS-ZERO   VREC-NAME-U rn VREC-N @ ARENA-CELLS-ZERO
    VREC-START rn VREC-N @ ARENA-CELLS-ZERO    VREC-COUNT rn VREC-N @ ARENA-CELLS-ZERO

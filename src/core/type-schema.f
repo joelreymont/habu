@@ -336,10 +336,9 @@ EXPORT CHECK:WRITE-WINDOW-CK
 : SCHEMA-XT ( -- n ) SCH-XT 0 0 0 SCHEMA-NEW ;
 : SCHEMA-XT? ( n -- bool ) SCHEMA-TAG@ SCH-XT = ;
 
-\ Rollback frame stack: the schema half of the checker's transactional rollback,
-\ pushed and popped in lockstep with checker.f's core frame through the
-\ REG-EXT-RB-* hooks. Rejecting a scope retires its nodes; later nodes reuse the
-\ ids.
+\ Rollback frame stack: the schema half of a checker scope's savepoint, pushed
+\ and popped with it. Rejecting a scope retires its nodes; later nodes reuse
+\ the ids.
 
 0 cells constant SCHRB.N-OFF
 1 cells constant SCHRB.ROOTN-OFF
@@ -369,9 +368,8 @@ variable SCH-RBF-DEPTH   0 SCH-RBF-DEPTH !
 
 \ ---- rewind to a recorded pair ----------------------------------------------
 \ Every place that lowers the schema counts comes through REWIND, which scrubs
-\ the retired nodes and roots and moves no frame depth: SCHEMA-ROLLBACK-RESTORE
-\ (the checker frame) and src/core/sumtype.f TDECL-RESTORE. SCHEMA-RESET runs
-\ at load, before REWIND exists, and scrubs itself.
+\ the retired nodes and roots and moves no frame depth. SCHEMA-RESET runs at
+\ load, before REWIND exists, and scrubs itself.
 
 : REWIND ( n n -- ) {: n:n rootn:n :}
    n SCH-N @ SCH-SCRUB
@@ -379,15 +377,20 @@ variable SCH-RBF-DEPTH   0 SCH-RBF-DEPTH !
    n SCH-N !
    rootn SCH-ROOT-N ! ;
 
-: SCHEMA-ROLLBACK-SAVE ( -- )      \ the stack has room: SCH-RBF-ENSURE ran first
-   SCH-RBF-CUR {: r:^ :}
+\ The schema counts' mark, an SCH-RBF-REC at r.
+: SCH-MARK ( ^n -- ) {: r:^ :}
    SCH-N @ r SCHRB.N !
-   SCH-ROOT-N @ r SCHRB.ROOTN !
+   SCH-ROOT-N @ r SCHRB.ROOTN ! ;
+
+: SCH-CUT ( ^n -- ) {: r:^ :}
+   r SCHRB.N @ r SCHRB.ROOTN @ REWIND ;
+
+: SCHEMA-ROLLBACK-SAVE ( -- )      \ the stack has room: SCH-RBF-ENSURE ran first
+   SCH-RBF-CUR SCH-MARK
    SCH-RBF-DEPTH @ 1 + SCH-RBF-DEPTH ! ;
 : SCHEMA-ROLLBACK-RESTORE ( -- )
    SCH-RBF-DEPTH @ 1 - SCH-RBF-DEPTH !
-   SCH-RBF-CUR {: r:^ :}
-   r SCHRB.N @ r SCHRB.ROOTN @ REWIND ;
+   SCH-RBF-CUR SCH-CUT ;
 : SCHEMA-ROLLBACK-FINALIZE ( -- )
    SCH-RBF-DEPTH @ 1 - SCH-RBF-DEPTH ! ;
 

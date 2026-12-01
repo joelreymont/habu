@@ -1435,7 +1435,7 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 
 \ Pops rows [newn, PF-N) before PF-N rewinds to newn, newest first. Chains that
 \ no longer cover exactly the live rows are dropped for a rebuild instead.
-\ Checker frames restore last saved first, so newn never lies above PF-N.
+\ Scopes and loads restore last saved first, so newn never lies above PF-N.
 : FVX-RETIRE ( n -- ) {: newn:n :}
    FVX-READY @ 0= IF EXIT THEN
    FVX-HI @ PF-N @ <> IF 0 FVX-READY ! EXIT THEN
@@ -1459,8 +1459,8 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
    id FVX-PUSH
    id 1 + FVX-HI ! ;
 
-\ THE field store rewind: a checker frame's restore puts the rows back to a
-\ saved mark through here.
+\ THE field store rewind: every restore puts the rows back to a saved mark
+\ through here.
 \ The index pops the retired rows before the scrub clears the owner cells it
 \ finds their buckets by.
 : PF-REWIND ( n n -- ) {: pfn:n commitn:n :}
@@ -2679,8 +2679,8 @@ TFAM-RESET
 \ The retired family, variant, param-kind and layout rows and pool bytes are
 \ scrubbed to zero, as PF-SCRUB does for field rows, after the indexes pop: the
 \ pops read the tail links and constructor symbols the scrub clears.
-\ Product-field rows and schema nodes have their own frames; a caller that owns
-\ them rewinds them after this (field rows through PF-REWIND).
+\ Product-field rows and schema nodes have their own frames, which a caller
+\ that owns them rewinds (field rows after this, through PF-REWIND).
 : TFAM-REWIND ( n n n n n -- ) {: tfamn:n stru:n pkn:n sumvn:n layn:n :}
    tfamn TFAM-N @ ENTRIES-RETIRED
    tfamn TFX-RETIRE                      \ unchain the rows before their ids go out of range
@@ -2778,23 +2778,28 @@ EXPORT SCHEMA-REG:SCHEMA-ROLLBACK-SAVE
 : TF-RELEASE ( -- )
    TF-RBF-DEPTH @ 1 - TF-RBF-DEPTH ! ;
 
-: TF-SAVE ( -- )      \ the stack has room: TF-RBF-ENSURE ran first
-   TF-RBF-CUR {: r:^ :}
+\ The family stores' marks, a TF-RBF-REC at r.
+: TF-MARK ( ^n -- ) {: r:^ :}
    TFAM-N @ r TFRB.TFAMN !
    TF-STR-U @ r TFRB.STRU !
    TF-PK-N @ r TFRB.PKN !
    SUMV-N @ r TFRB.SUMVN !
    PF-N @ r TFRB.PFN !
    LAY-N @ r TFRB.LAYN !
-   PF-COMMIT-N @ r TFRB.PFCOMMITN !
+   PF-COMMIT-N @ r TFRB.PFCOMMITN ! ;
+
+: TF-REWIND ( ^n -- ) {: r:^ :}
+   r TFRB.TFAMN @  r TFRB.STRU @  r TFRB.PKN @  r TFRB.SUMVN @  r TFRB.LAYN @
+   TFAM-REWIND                        \ retires the three indexes, then moves the counters
+   r TFRB.PFN @ r TFRB.PFCOMMITN @ PF-REWIND ;   \ the field rows added since the mark
+
+: TF-SAVE ( -- )      \ the stack has room: TF-RBF-ENSURE ran first
+   TF-RBF-CUR TF-MARK
    TF-RBF-DEPTH @ 1 + TF-RBF-DEPTH ! ;
 
 : TF-RESTORE-TOP ( ^n -- )
    TF-RELEASE
-   {: r:^ :}
-   r TFRB.TFAMN @  r TFRB.STRU @  r TFRB.PKN @  r TFRB.SUMVN @  r TFRB.LAYN @
-   TFAM-REWIND                        \ retires the three indexes, then moves the counters
-   r TFRB.PFN @ r TFRB.PFCOMMITN @ PF-REWIND ;   \ the field rows this rejected declaration added
+   TF-REWIND ;
 
 : TF-RESTORE ( -- )
    TF-RBF-TOP TF-RESTORE-TOP ;
