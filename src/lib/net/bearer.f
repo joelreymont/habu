@@ -19,8 +19,10 @@
 \ ID token passes OpenID Connect Core 3.1.3.7's checks; CURRENT keeps the
 \ client's own token per scope. IDENTITY-TOKEN appends a managed identity's
 \ token for a resource from Azure's metadata service at an origin (IMDS$),
-\ kept per origin and resource. Every other URL BEARER fetches or advertises
-\ is https, or http to a loopback IP literal for tests.
+\ and USER-IDENTITY-TOKEN the token of the user-assigned managed identity a
+\ client id names, each kept per origin, client id and resource. Every other
+\ URL BEARER fetches or advertises is https, or http to a loopback IP literal
+\ for tests.
 \ STORAGE CLASS. PROCESS-WIDE: the issuer, the apps APP! lists, the challenges,
 \ resource and scope METADATA! states, and the path METADATA-ROUTES routes,
 \ written before HTTP serves; the key set, read and replaced under KEYS-LOCK and
@@ -30,9 +32,9 @@
 \ HTTP:WORKER-SLOT holding each request's token and scratch, and the vector a
 \ slot's first REDEEM makes for the ID token it decodes; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; and the rows CURRENT
-\ keeps, one per scope, and IDENTITY-TOKEN keeps, one per origin and resource,
-\ written under ROWS-LOCK when linked and each under its own lock after;
-\ CLIENT! empties CURRENT's.
+\ keeps, one per scope, and IDENTITY-TOKEN and USER-IDENTITY-TOKEN keep, one
+\ per origin, client id and resource, written under ROWS-LOCK when linked and
+\ each under its own lock after; CLIENT! empties CURRENT's.
 \ TASK-LOCAL: the admitted request, TASK:+USER rows.
 \
 \ Key lookup: a worker looks for the token's kid in the cached key set under
@@ -1146,22 +1148,20 @@ private
 
 ENUM kept-state empty kept failed ;ENUM
 
-\ A kept token: CURRENT's for a scope, or, when identity is set,
-\ IDENTITY-TOKEN's for the resource in scope from the IMDS at origin. state
-\ says whether one is kept or the last ask failed; it is asked again once
-\ life seconds have passed since the epoch second before the kept token's
-\ ask; asks counts the asks ended, and region holds the row's lock.
+\ A kept token: CURRENT's, or with identity set IDENTITY-TOKEN's, or
+\ USER-IDENTITY-TOKEN's when client is not empty; region holds its lock.
 STRUCTURE row DERIVE addr
    FIELD next ^row
    FIELD identity bool
-   FIELD state kept-state
-   FIELD since n
-   FIELD life n
+   FIELD state kept-state  \ whether one is kept or the last ask failed
+   FIELD since n  \ the epoch second before the kept token's ask
+   FIELD life n  \ seconds after since when it is asked again
    FIELD code n
-   FIELD asks n
+   FIELD asks n  \ the asks ended
    FIELD region SPAN:span<u8>
-   FIELD origin ^VEC:vector<u8>
-   FIELD scope ^VEC:vector<u8>
+   FIELD origin ^VEC:vector<u8>  \ the IMDS's, for an identity row
+   FIELD client ^VEC:vector<u8>
+   FIELD scope ^VEC:vector<u8>  \ CURRENT's scope, or the identity's resource
    FIELD token ^VEC:vector<u8>
    FIELD answer ^VEC:vector<u8>
 ;STRUCTURE
@@ -1177,8 +1177,8 @@ ROWS-LOCK TASK:FACILITY-INIT
 : LISTED ( R [ R -- S ] -- S )
    ROWS-LOCK TASK:GET [: ROWS-LOCK TASK:RELEASE ;] finally ;
 
-\ Empties CURRENT's rows. The walk holds ROWS-LOCK: IDENTITY-TOKEN may link
-\ a row while CLIENT! runs.
+\ Empties CURRENT's rows. The walk holds ROWS-LOCK: IDENTITY-TOKEN or
+\ USER-IDENTITY-TOKEN may link a row while CLIENT! runs.
 : DROP-KEPT ( -- )
    [: NEWEST @
       begin dup NULL-PTR <> while
@@ -1500,14 +1500,16 @@ private
    code buf ANSWERED
    status map execute throw ;
 
-\ The IMDS request for the resource set on the handle, its URL built in the
-\ vector, then emptied to EMPTIED's room for RECEIVED; whether every setting
-\ took, logging the first that did not. IMDS must bypass proxies.
-: IMDS-SET? ( CURL:handle str str ^VEC:vector<u8> -- bool )
-   {: h:CURL:handle o:str res:str buf:^ :}
+\ The IMDS request set on the handle, the vector left empty with EMPTIED's
+\ room for RECEIVED; whether every setting took. IMDS must bypass proxies.
+: IMDS-SET? ( CURL:handle str str str ^VEC:vector<u8> -- bool )
+   {: h:CURL:handle o:str cid:str res:str buf:^ :}
    0 buf EMPTIED  o buf VEC:APPEND
    s" /metadata/identity/oauth2/token?api-version=2018-02-01&resource="
    buf VEC:APPEND  res buf URI:QUERY-ENCODE
+   cid STR:LEN 0<> if
+      s" &client_id=" buf VEC:APPEND  cid buf URI:QUERY-ENCODE
+   then
    h buf VEC:BYTES CURL:URL!  buf 0 VEC:RESIZE
    SET? 0= if false exit then
    h s" Metadata: true" CURL:HEADER+ SET? 0= if false exit then
@@ -1521,11 +1523,11 @@ private
    code 404 = code 410 = or if E-UNAVAILABLE exit then
    status STATUS-ERROR ;
 
-\ The resource's token from the IMDS at the origin, borrowed from the vector
-\ as TOKEN's, then its expires_in.
-: IMDS-TOKEN ( str str ^VEC:vector<u8> -- str n )
-   {: o:str res:str buf:^ :}
-   buf [: o res buf IMDS-SET? ;] [: IMDS-ERROR ;] ASKED
+\ The resource's token from the IMDS at the origin for the client id's
+\ identity, if any, borrowed from the vector as TOKEN's, then its expires_in.
+: IMDS-TOKEN ( str str str ^VEC:vector<u8> -- str n )
+   {: o:str cid:str res:str buf:^ :}
+   buf [: o cid res buf IMDS-SET? ;] [: IMDS-ERROR ;] ASKED
    buf false false ISSUED
    {: a:str r:str id:str secs:n :}
    a secs ;
@@ -1663,16 +1665,19 @@ public
 private
 
 : ROW-ORIGIN$ ( ^row -- str ) ROW-ORIGIN @ VEC:BYTES ;
+: ROW-CLIENT$ ( ^row -- str ) ROW-CLIENT @ VEC:BYTES ;
 : ROW-SCOPE$ ( ^row -- str ) ROW-SCOPE @ VEC:BYTES ;
 : ROW-KEPT$ ( ^row -- str ) ROW-TOKEN @ VEC:BYTES ;
 
-\ Under ROWS-LOCK: the row of the kind, origin and scope, else null.
-: FOUND ( bool str str -- ^row )
-   {: id:bool o:str scope:str :}
+\ Under ROWS-LOCK: the row of the kind, origin, client id and scope, else
+\ null.
+: FOUND ( bool str str str -- ^row )
+   {: id:bool o:str cid:str scope:str :}
    NEWEST @
    begin dup NULL-PTR <> while
       dup ROW-IDENTITY @ bool>n id bool>n =
       over ROW-ORIGIN$ o STR:= and
+      over ROW-CLIENT$ cid STR:= and
       over ROW-SCOPE$ scope STR:= and if exit then
       ROW-NEXT @
    repeat ;
@@ -1680,41 +1685,43 @@ private
 : EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
 \ The row's lock made ready in its zeroed region and its vectors made, the
-\ origin's and scope's holding them; a throw leaves what was made to UNMADE.
-: MADE ( bool str str ^row -- )
-   {: id:bool o:str scope:str r:^ :}
+\ texts appended; a throw leaves what was made to UNMADE.
+: MADE ( bool str str str ^row -- )
+   {: id:bool o:str cid:str scope:str r:^ :}
    id r ROW-IDENTITY !
    TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN r ROW-REGION !
    0 r ROW-REGION @ SPAN:FILL
    r ROW-REGION @ GUARD TASK:FACILITY-INIT
-   EMPTY r ROW-ORIGIN !  EMPTY r ROW-SCOPE !
+   EMPTY r ROW-ORIGIN !  EMPTY r ROW-CLIENT !  EMPTY r ROW-SCOPE !
    EMPTY r ROW-TOKEN !  EMPTY r ROW-ANSWER !
    o r ROW-ORIGIN @ VEC:APPEND
+   cid r ROW-CLIENT @ VEC:APPEND
    scope r ROW-SCOPE @ VEC:APPEND ;
 
 \ Frees what MADE made of an unlinked row, and the row.
 : UNMADE ( ^row -- )
    {: r:^ :}
-   r ROW-ORIGIN @ VEC:DELETE  r ROW-SCOPE @ VEC:DELETE
+   r ROW-ORIGIN @ VEC:DELETE  r ROW-CLIENT @ VEC:DELETE
+   r ROW-SCOPE @ VEC:DELETE
    r ROW-TOKEN @ VEC:DELETE
    r ROW-ANSWER @ VEC:DELETE  r ROW-REGION @ MEM:FREE-SPAN
    HEAP:ALLOCATOR r ALLOC:DELETE ;
 
-\ Under ROWS-LOCK: a new row for the kind, origin and scope, linked newest
-\ first and never freed; a throw leaves nothing allocated.
-: LINKED ( bool str str -- ^row )
-   {: id:bool o:str scope:str :}
+\ Under ROWS-LOCK: a new row for the kind, origin, client id and scope,
+\ linked newest first and never freed; a throw leaves nothing allocated.
+: LINKED ( bool str str str -- ^row )
+   {: id:bool o:str cid:str scope:str :}
    HEAP:ALLOCATOR [type] row ALLOC:NEW {: r:^ :}
-   [: id o scope r MADE ;] catch {: code:n :}
+   [: id o cid scope r MADE ;] catch {: code:n :}
    code 0<> if r UNMADE code throw then
    NEWEST @ r ROW-NEXT !
    r NEWEST !  r ;
 
 \ Under ROWS-LOCK.
-: ROW-FOR ( bool str str -- ^row )
-   {: id:bool o:str scope:str :}
-   id o scope FOUND dup NULL-PTR = if
-      drop id o scope LINKED
+: ROW-FOR ( bool str str str -- ^row )
+   {: id:bool o:str cid:str scope:str :}
+   id o cid scope FOUND dup NULL-PTR = if
+      drop id o cid scope LINKED
    then ;
 
 : FAILED? ( ^row -- bool )
@@ -1745,7 +1752,7 @@ private
 : ISSUED-FOR ( ^row -- str n )
    {: r:^ :}
    r ROW-IDENTITY @ if
-      r ROW-ORIGIN$ r ROW-SCOPE$ r ROW-ANSWER @ IMDS-TOKEN
+      r ROW-ORIGIN$ r ROW-CLIENT$ r ROW-SCOPE$ r ROW-ANSWER @ IMDS-TOKEN
    else
       r ROW-SCOPE$ BEARER-GRANT:OWN r ROW-ANSWER @ TOKEN
    then ;
@@ -1788,6 +1795,14 @@ private
    [: r seen WAITED r FRESH r ROW-KEPT$ q execute ;]
    [: r ROW-REGION @ GUARD TASK:RELEASE ;] finally ;
 
+\ E-OPERAND naming USER-IDENTITY-TOKEN's client id, which is empty.
+: CLIENT-EMPTY ( str -- )
+   {: cid:str :}
+   cid s" USER-IDENTITY-TOKEN's client id" SETTING
+   REASON:EXPECTED s" a client id" REASON:APPEND  cid FOUND-PART
+   s" state the user-assigned identity's client id" REASON:APPEND
+   E-OPERAND REASON:STOP ;
+
 public
 
 \ Runs the quotation on an access token for the scope, asked as the client
@@ -1804,9 +1819,10 @@ public
 : CURRENT ( str [ str -- ] -- )
    {: scope:str q :}
    STATED
-   false s" " scope [: ROW-FOR ;] LISTED q HELD ;
+   false s" " s" " scope [: ROW-FOR ;] LISTED q HELD ;
 
-\ Azure's metadata service (IMDS); production passes it to IDENTITY-TOKEN.
+\ Azure's metadata service (IMDS); production passes it to IDENTITY-TOKEN
+\ and USER-IDENTITY-TOKEN.
 : IMDS$ ( -- str ) s" http://169.254.169.254" ;
 
 \ Appends to the vector the managed identity's token for the resource (for
@@ -1821,7 +1837,15 @@ public
 \ when done.
 : IDENTITY-TOKEN ( str str ^VEC:vector<u8> -- )
    {: o:str res:str dest:^ :}
-   true o res [: ROW-FOR ;] LISTED
+   true o s" " res [: ROW-FOR ;] LISTED
+   [: dest VEC:APPEND ;] HELD ;
+
+\ As IDENTITY-TOKEN, for the user-assigned identity the client id names, kept
+\ per client id too; E-OPERAND for an empty client id, before any ask.
+: USER-IDENTITY-TOKEN ( str str str ^VEC:vector<u8> -- )
+   {: o:str cid:str res:str dest:^ :}
+   cid STR:LEN 0= if cid CLIENT-EMPTY then
+   true o cid res [: ROW-FOR ;] LISTED
    [: dest VEC:APPEND ;] HELD ;
 
 ;package

@@ -37,7 +37,10 @@
 \ a token appended after the vector's bytes and kept across CLIENT!, asked
 \ again when it lasts LEEWAY-S or less, asked once for four tasks at once,
 \ and a 404, a 410 and a 410 past TOKEN-CAP as E-UNAVAILABLE, a 400 as
-\ E-REJECTED.
+\ E-REJECTED. USER-IDENTITY-TOKEN on the IMDS route: E-OPERAND for an empty
+\ client id with no ask, asked once with the client id as client_id, and
+\ asked again for a second client id and by IDENTITY-TOKEN, with no
+\ client_id, a kept token never handed out for another identity.
 \ Run: bin/hb --load src/lib/net/test-issuer-test.f
 
 require src/lib/net/http-arena.f
@@ -637,6 +640,10 @@ URL-CAP BUFFER: RESOURCE
 variable RESOURCE-U
 : RESOURCE$ ( -- str ) RESOURCE RESOURCE-U @ >str ;
 : RESOURCE! ( str -- ) RESOURCE COPY RESOURCE-U ! ;
+variable CLIENT-SENT                \ the last admitted request's client_id presence, as bool>n
+URL-CAP BUFFER: CLIENT-ROW
+variable CLIENT-ROW-U
+: CLIENT-SENT$ ( -- str ) CLIENT-ROW CLIENT-ROW-U @ >str ;
 
 \ The token answer for the count, expires_in as a digit string as IMDS
 \ sends it.
@@ -660,10 +667,18 @@ variable RESOURCE-U
    asked s" api-version" s" 2018-02-01" v PARAM-IS? 0= if false exit then
    asked s" resource" RESOURCE$ v PARAM-IS? ;
 
+\ Records whether the request carried client_id, and its value decoded.
+: CLIENT-SEEN ( HTTP:request ^VEC:vector<u8> -- )
+   {: asked:HTTP:request v:^ :}
+   v 0 VEC:RESIZE
+   asked s" client_id" v HTTP:PARAM+ bool>n CLIENT-SENT !
+   v VEC:BYTES CLIENT-ROW COPY CLIENT-ROW-U ! ;
+
 : IMDS-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    asked v IMDS-ASKED? {: ok:bool :}
+   ok if asked v CLIENT-SEEN then
    v VEC:DELETE
    ok 0= if answer 400 HTTP:STATUS! exit then
    IMDS-STATUS @ {: status:n :}
@@ -1143,6 +1158,31 @@ TASKS!
    400 BEARER:E-REJECTED IMDS-THROWS
    200 IMDS-STATUS !  GOT 0 VEC:RESIZE ;
 
+\ Two user-assigned identities' client ids.
+: CLIENT-A$ ( -- str ) s" 5f1c0e7a-3b2d-4c9e-8a61-0d7e2b4f9c13" ;
+: CLIENT-B$ ( -- str ) s" a2d4f6e8-1b3c-4d5e-9f70-8c6b4a2e0d19" ;
+
+\ USER-IDENTITY-TOKEN's token for the identity, appended to GOT.
+: USER-IDENTITY ( str -- )
+   {: cid:str :}
+   ORIGIN$ cid RESOURCE$ GOT BEARER:USER-IDENTITY-TOKEN ;
+
+: BEARER-USER-IDENTITY ( -- )
+   s" https://api.botframework.com" RESOURCE!
+   3600 IMDS-ASKING
+   s" an empty client id is E-OPERAND and asks nothing" T-LABEL
+   [: s" " USER-IDENTITY ;] BEARER:E-OPERAND TTHROWSQ  IMDS-ASKS atomic@ 0 T=
+   s" USER-IDENTITY-TOKEN asks once with the identity's client_id" T-LABEL
+   GOT 0 VEC:RESIZE  CLIENT-A$ USER-IDENTITY GOT$ s" i1" T$=
+   IMDS-ASKS atomic@ 1 T=  CLIENT-SENT$ CLIENT-A$ T$=
+   s" a token kept for one client id is not handed to a second" T-LABEL
+   GOT 0 VEC:RESIZE  CLIENT-B$ USER-IDENTITY GOT$ s" i2" T$=
+   IMDS-ASKS atomic@ 2 T=  CLIENT-SENT$ CLIENT-B$ T$=
+   s" a user identity's kept token is not handed to IDENTITY-TOKEN" T-LABEL
+   GOT 0 VEC:RESIZE  IDENTITY GOT$ s" i3" T$=
+   IMDS-ASKS atomic@ 3 T=  CLIENT-SENT @ 0<> TFALSE
+   GOT 0 VEC:RESIZE ;
+
 \ Run once the server has stopped: its port is closed.
 : BEARER-UNREACHED ( -- )
    s" an endpoint on a closed loopback port is E-TRANSFER" T-LABEL
@@ -1240,7 +1280,7 @@ TASKS!
    ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
    DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CODES MINTS
-   BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-IDENTITY BEARER-FAULTS
+   BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
    HTTP:STOP
    BEARER-UNREACHED BEARER-LONG
    TOOL ;
