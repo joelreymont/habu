@@ -84,6 +84,7 @@ MAX-WORKERS TYPED-BUFFER SLOT-LIVE n SCRATCH-ONLY
 variable BODY-LIMIT
 DEFAULT-BODY-CAP BODY-LIMIT !
 variable BODY-TIMEOUT-MS             \ 0 shares START's deadline with the head
+SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 
 MAX-WORKERS TYPED-BUFFER IN-U n SCRATCH-ONLY \ bytes read into the input buffer
 MAX-WORKERS TYPED-BUFFER IN-AT n SCRATCH-ONLY \ bytes of it already consumed

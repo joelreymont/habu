@@ -19,6 +19,7 @@ private
 $2D constant DASH-BYTE
 10 constant DECIMAL
 $30 constant ZERO-BYTE
+1000 constant MS-PER-S
 
 MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
 
@@ -156,9 +157,16 @@ MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
    idx CRLF+ ;
 
 
+\ A kept answer states the idle deadline in whole seconds, rounded down, so a
+\ client that honours Keep-Alive retires the connection before the server
+\ closes it.
 : CONNECTION-HEADER ( n -- ) {: idx:n :}
    s" Connection: " idx OUT+
-   idx KEEP-ALIVE@ 0 <> if s" keep-alive" else s" close" then idx OUT+
+   idx KEEP-ALIVE@ 0= if s" close" idx OUT+ idx CRLF+ exit then
+   s" keep-alive" idx OUT+
+   idx CRLF+
+   s" Keep-Alive: timeout=" idx OUT+
+   IDLE-MS @ MS-PER-S / idx NUM$ idx OUT+
    idx CRLF+ ;
 
 

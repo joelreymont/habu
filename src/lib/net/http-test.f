@@ -101,6 +101,7 @@ $80 constant ETAG-CAP
 $200001 constant LARGE-CAP        \ odd, and past 1 MiB
 $100000 constant LARGE-CHUNK
 $1388 constant LARGE-IDLE-MS
+2500 constant PART-IDLE-MS         \ not whole seconds: a kept answer states 2
 $2000 constant SCRIPT-CAP
 13 constant CR
 10 constant LF
@@ -1217,6 +1218,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: keep-alive" W
+   s" Keep-Alive: timeout=0" W
    s" Content-Length: 23" W
    s" " W
    s" HTTP/1.1 200 OK" W
@@ -2027,6 +2029,20 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" abcd" s" /api/missing" POST-JSON 404 T=
    s" abcd" s" /api/ping" POST-JSON 405 T=
    s" GET" s" /api/ping" FETCH 200 T= ;
+
+
+: KEEP-ALIVE-TIMEOUT-CASE ( -- )
+   s" a kept answer states the idle in whole seconds" T-LABEL
+   LOOPBACK 0 ONE-WORKER PART-IDLE-MS SERVE-ON
+   REQ-RESET
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   RESPONSES 2 T=
+   S\" Connection: keep-alive\r\nKeep-Alive: timeout=2\r\n" HAS? TTRUE
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   TRACE-RESET ;
 
 
 \ The default is set after registration. One worker and one server answer all
@@ -3697,6 +3713,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    HOOK-TRACE-CASES
    LARGE-BODY-CASES
    ROUTE-CAP-CASES
+   KEEP-ALIVE-TIMEOUT-CASE
    BODY-TIMEOUT-CASES
    POLICY-CASES
    TRANSCRIPT-CASE
