@@ -1322,6 +1322,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ meets no branch.
    s" SELECT ?s WHERE { ?s a ?c FILTER(?c IN (t:10, t:11)) FILTER EXISTS { ?s a ?k OPTIONAL { { ?k rdfs:label ?w FILTER(?w = 'Machine') } UNION { ?k rdfs:label ?l FILTER(?l = 'Part') } FILTER(?s != t:2) } FILTER(!BOUND(?w) && !BOUND(?l)) } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   \ The label, one row by node's unique id, joins after the slice: 5 has
+   \ none.
+   s" SELECT ?l WHERE { ?s t:20 ?o OPTIONAL { ?s rdfs:label ?l } } ORDER BY DESC(?s) LIMIT 2"
+   s" {'head':{'vars':['l']},'results':{'bindings':[{},{'l':{'type':'literal','value':'Bolt'}}]}}"
+   ORDERED
+   \ The FILTER reads ?l before the slice, which takes 5 alone.
+   s" SELECT ?s ?l WHERE { ?s t:20 ?o OPTIONAL { ?s rdfs:label ?l } FILTER(!BOUND(?l)) } ORDER BY ?s LIMIT 1"
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   ORDERED
+   \ ?s ?p ?w reads several sources, which give 1 more than two rows, so
+   \ the slice takes two of 1's.
+   s" SELECT ?s WHERE { ?s a t:10 OPTIONAL { ?s ?p ?w } } ORDER BY ?s LIMIT 2"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:1'}}]}}"
    EXPECT ;
 
 : UNIONS ( -- )

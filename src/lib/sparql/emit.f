@@ -67,7 +67,14 @@
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
 \ WHERE, an OPTIONAL is a LEFT JOIN whose ON holds the meeting and the
-\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL's
+\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL of
+\ the statement's WHERE whose group is one triple, no path, reading one
+\ row by a unique subject slot of a variable the solutions so far bind
+\ always, and FILTERs reading only its variables and theirs bound always,
+\ joins after the slice of a SELECT with LIMIT or OFFSET that neither
+\ groups nor is DISTINCT, where nothing after it reads a variable it adds
+\ but as a projected name: it extends each solution by at most one row,
+\ and PostgreSQL never moves a LIMIT below a join. An OPTIONAL's
 \ group with an OPTIONAL in it, no BIND and no KNOWN binding joins as its
 \ own FROM in parentheses, its WHERE in the ON; any other is a derived
 \ table. An OPTIONAL whose group's solutions are a union's, each branch
@@ -471,6 +478,8 @@ STRUCTURE item DERIVE addr
    FIELD joined ^item
    FIELD union-columns ^VEC:vector<binding>  \ an unkept union's, else NULL-PTR
    FIELD probes ^VEC:vector<probe>  \ a union's, else NULL-PTR
+   \ An OPTIONAL's ROW-SUBJECT, else 0.
+   FIELD subject n
 ;STRUCTURE
 
 \ What a level stands for: a group, or a marker around the compile of a
@@ -655,6 +664,8 @@ STRUCTURE plan DERIVE addr
    \ outside a group's fold.
    FIELD collected ^VEC:vector<n>
    FIELD optional n  \ the group OPTIONAL-ITEM compiles, else 0
+   \ The OPTIONALs FOLD set aside to join after the slice, in fold order.
+   FIELD after-slice ^VEC:vector<^item>
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )
@@ -4948,6 +4959,31 @@ STRUCTURE fixes DERIVE addr
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
    r RELATION-BINDINGS @ it ITEM-COLUMNS ! it ;
 
+\ Whether the group's parts are FILTERs and one triple whose verb is no
+\ path.
+: ONE-TRIPLE? ( ^syntax n -- bool )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: k:n list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K {: kind:n :}
+      kind N-FILTER = if k else
+         kind N-TRIPLE = if
+            state state part NODE-B@ NODE-K N-PATH <>
+         else false then
+         if k 1+ else k 2 + then
+      then state list NODE-B@
+   repeat drop 1 = ;
+
+\ The subject of the OPTIONAL's group r when the group is ONE-TRIPLE? and
+\ r keeps one row, read by a unique subject slot, of a variable; else 0.
+: ROW-SUBJECT ( ^plan n ^relation -- n )
+   {: plan group:n r:^ :}
+   plan TREE {: state :}
+   r RELATION-ROWS @ LEN 1 <> if 0 exit then
+   state group ONE-TRIPLE? 0= if 0 exit then
+   r RELATION-ROWS @ 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
+   state s NODE-K N-VAR = if s else 0 then ;
+
 \ OPTIONAL { P }: P before the FILTERs it has not applied, which the
 \ LeftJoin holds, and the branches of P's solutions when they are a union's.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -4962,7 +4998,8 @@ STRUCTURE fixes DERIVE addr
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
-   r RELATION-UNION-TABLE @ it ITEM-UNION-TABLE ! ;
+   r RELATION-UNION-TABLE @ it ITEM-UNION-TABLE !
+   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
 
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
@@ -5802,8 +5839,14 @@ STRUCTURE fixes DERIVE addr
       dup 0 > if dup ls swap VEC:AT LEVEL-KIND @ STOP? 0= else false then
    while 1- repeat ;
 
+\ Marks what the OPTIONALs set aside to join after the slice read.
+: +AFTER-SLICE-READS ( ^plan ^VEC:vector<^item> -- )
+   {: plan late:^ :}
+   late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
+
 \ Marks what the scan's last level reads: a walk's steps their ends, a
-\ MINUS the items built before it, the statement its query's reads.
+\ MINUS the items built before it, the statement its query's reads and
+\ what joins after its slice.
 : +LOW-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
@@ -5815,6 +5858,7 @@ STRUCTURE fixes DERIVE addr
       steps OF plan l LEVEL-NODE @ +ENDS-READ ENDOF
       select OF
          plan l LEVEL-NODE @ +NAMES-READ plan l +QUERY-READS
+         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS
       ENDOF
    ;MATCH ;
 
@@ -6050,14 +6094,18 @@ STRUCTURE fixes DERIVE addr
    plan where v +CONDITION
    plan from where scope RELATION-OF ;
 
+\ Whether the list binds variable n always.
+: BINDS-ALWAYS? ( ^VEC:vector<binding> n -- bool )
+   {: bs:^ var:n :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if false exit then bs k VEC:AT BINDING-ALWAYS @ ;
+
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
    {: plan r:^ node:n :}
    plan node FOUND-VAR {: var:n :}
    var 0< if false exit then
-   r RELATION-BINDINGS @ var FIND-VAR {: k:n :}
-   k 0< if false exit then
-   r RELATION-BINDINGS @ k VEC:AT BINDING-ALWAYS @ ;
+   r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
 
 \ Whether each variable at or below node n is one r binds always.
 : ALL-BOUND? ( ^plan ^relation n -- bool )
@@ -6628,15 +6676,86 @@ STRUCTURE fixes DERIVE addr
    plan r value SURE? b BINDING-ALWAYS !
    plan b r RELATION-WHERE @ +OUTER ;
 
-: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- )
+\ Whether the query is a SELECT with LIMIT or OFFSET that neither GROUPS?
+\ nor is DISTINCT.
+: PLAIN-SLICE? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query NODE-K N-SELECT <> if false exit then
+   plan query GROUPS? if false exit then
+   state query NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
+   false state query NODE-D@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
+      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
+   repeat drop ;
+
+\ The item's columns, each bound always, then r's bindings, as a relation
+\ in the work arena.
+: HELD-RELATION ( ^plan ^item ^relation -- ^relation )
+   {: plan it:^ r:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL {: al:^ :}
+   al cols VEC:COUNT bs VEC:COUNT + BINDINGS-IN {: held:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS !
+   loop
+   bs VEC:COUNT 0 ?do bs i VEC:AT held COPY-BINDING loop
+   al NULL-PTR NULL-PTR held RELATION-IN ;
+
+\ Whether each variable the OPTIONAL's FILTERs read is its column or one
+\ r binds always: an item after it may bind any other.
+: FILTERS-HELD? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   it ITEM-FILTERS @ {: fs:^ :}
+   fs LEN 0= if true exit then
+   plan it r HELD-RELATION {: h:^ :}
+   fs LEN 0 ?do
+      plan h plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
+      if false unloop exit then
+   loop true ;
+
+\ Whether no variable of item it that r does not bind always is read
+\ after it but as a projected name.
+: ADDED-UNREAD? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   plan NEW-MARKS
+   plan ls 0 VEC:AT +QUERY-READS plan ls 1 VEC:AT it +FOLD-READS
+   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var BINDS-ALWAYS? 0= plan var LIVE? and
+      if false unloop exit then
+   loop true ;
+
+\ Whether the OPTIONAL, item it of the statement's WHERE, joins after a
+\ PLAIN-SLICE?: its ROW-SUBJECT is a variable r binds always, its
+\ FILTERs FILTERS-HELD? and its variables ADDED-UNREAD?.
+: AFTER-SLICE? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 2 <> it ITEM-SUBJECT @ 0= or if false exit then
+   plan ls 0 VEC:AT LEVEL-NODE @ PLAIN-SLICE? 0= if false exit then
+   plan r it ITEM-SUBJECT @ BOUND? 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it r FILTERS-HELD? if plan it r ADDED-UNREAD? else false then
+   work mark ARENA:CUT ;
+
+\ Whether r joined the item: an OPTIONAL AFTER-SLICE? holds of is set
+\ aside, and SELECT-SQL joins it.
+: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
    {: plan it:^ r:^ filters:^ :}
    it ITEM-MODE @ {: mode:n :}
-   mode N-OPTIONAL = if plan it r OPTIONAL-STEP exit then
-   mode N-MINUS = if plan it r MINUS-STEP exit then
+   mode N-OPTIONAL = if
+      plan it r AFTER-SLICE? if
+         it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
+      then plan it r OPTIONAL-STEP true exit
+   then
+   mode N-MINUS = if plan it r MINUS-STEP true exit then
    mode N-BIND = if
       plan it r it ITEM-NODE @ filters +ALIAS
       true r RELATION-BIND !
-   then ;
+   then true ;
 
 : SEED! ( ^walk n n bool bool -- )
    {: w:^ seed:n far:n inverse:bool rest:bool :}
@@ -8065,7 +8184,7 @@ ENUM fold-on unlinked end ;ENUM
       it ITEM-MODE @ {: mode:n :}
       mode 0<> mode N-PATH <> and if
          plan items rot i r RUN
-         plan it r filters FOLD true it ITEM-FOLDED ! i 1+
+         plan it r filters FOLD it ITEM-FOLDED ! i 1+
       then
    loop
    plan items rot items VEC:COUNT r RUN ;
@@ -9317,12 +9436,33 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop cols ;
 
+\ Appends ` x AS vK` for each binding of r the items read that cols
+\ lacks, and adds it to cols: the items join after the slice.
+: +CARRIED-COLUMNS ( ^plan ^relation ^VEC:vector<^item>
+      ^VEC:vector<binding> ^rel -- )
+   {: plan r:^ late:^ cols:^ v:^ :}
+   late LEN 0= if exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan NEW-MARKS
+   plan late +AFTER-SLICE-READS
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
+      plan var LIVE? cols var FIND-VAR 0< and if
+         b cols COPY-BINDING cols LAST {: c:^ :}
+         cols VEC:COUNT 1 > if v s" ," +SQL then
+         plan v c c BINDING-SHAPE @ +COLUMN
+      then
+   loop work mark ARENA:CUT ;
+
 \ The solutions of r the query projects, as a derived table of the
 \ projected variables in frame into, native where native: grouped,
 \ extended, made distinct, ordered and sliced. With ORDER BY its column i
 \ is a solution's place, DISTINCT's rank or row_number over the keys.
-: SELECTED ( ^plan n ^relation n -- ^rel ^VEC:vector<binding> bool )
-   {: plan query:n r:^ into:n :}
+\ Its columns carry what the items, which join after the slice, read.
+: SELECTED ( ^plan n ^relation n ^VEC:vector<^item>
+      -- ^rel ^VEC:vector<binding> bool )
+   {: plan query:n r:^ into:n late:^ :}
    plan query NAMES {: names:^ :}
    plan query r GROUPS {: s:^ :}
    plan query s EXTEND
@@ -9339,6 +9479,7 @@ ENUM fold-on unlinked end ;ENUM
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +SQL
    plan d names into v +PROJECTED {: cols:^ :}
+   plan d late cols v +CARRIED-COLUMNS
    rank EMPTY? 0= if
       cols VEC:COUNT 0<> if v s" ," +SQL then
       v s"  " +SQL v rank +REL v s"  AS i" +SQL
@@ -9368,10 +9509,12 @@ ENUM fold-on unlinked end ;ENUM
    plan PLAN-STORE @ STORE-LIMIT @ {: bytes:n :}
    plan NEW-SQL {: v:^ :}
    fixed bytes > if v ha bytes OVERSIZE v exit then
-   plan query r plan PLAN-FRAME @ SELECTED
+   plan PLAN-AFTER-SLICE @ {: late:^ :}
+   plan query r plan PLAN-FRAME @ late SELECTED
       {: t:^ cols:^ ranked:bool :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan from where plan t cols from +TABLE RELATION-OF {: p:^ :}
+   late VEC:COUNT 0 ?do plan late i VEC:AT @ p OPTIONAL-STEP loop
    v s" SELECT " +SQL v ha +PARAMETER
    v s" ||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}'" +SQL
    v s"  FROM (SELECT q.b,sparql.within(" +SQL v fixed 1- +INT
@@ -9418,7 +9561,7 @@ ENUM fold-on unlinked end ;ENUM
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
-   plan query plan query SOLUTIONS outer SELECTED drop
+   plan query plan query SOLUTIONS outer NULL-PTR SELECTED drop
       {: t:^ cols:^ :}
    plan POP-LEVEL
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
@@ -9484,6 +9627,7 @@ ENUM fold-on unlinked end ;ENUM
    al 0 [type] node-set VEC:NEW plan PLAN-SETS !
    al 0 [type] node-test VEC:NEW plan PLAN-TESTS !
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !
+   al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
    INDEXES plan PLAN-FRESH !

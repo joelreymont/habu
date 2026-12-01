@@ -1389,19 +1389,23 @@ package SPARQL
    s\" \"from\": \"k.e2\", \"rows\": {\"from\": \"k.e2_rows\", \"where\": \"ok\"},"
    out PAIR-REPLACE out VEC:BYTES ;
 
-\ The text after the first at in text up to the next space, empty where
-\ text holds no at.
-: WORD-AFTER ( str str -- str )
+\ The text after the first at in text, empty where text holds no at.
+: TEXT-AFTER ( str str -- str )
    {: text:str at:str :}
    0 begin dup text STR:LEN < while
       dup text TEXT-FROM at STR:STARTS-WITH? if
-         at STR:LEN + text TEXT-FROM {: rest:str :}
-         0 begin
-            dup rest STR:LEN < if rest STR:DATA over + c@ STR:SPACE <> else false then
-         while 1+ repeat
-         rest 0 rot STR:SLICE exit
+         at STR:LEN + text TEXT-FROM exit
       then 1+
    repeat drop s" " ;
+
+\ The text after the first at in text up to the next space, empty where
+\ text holds no at.
+: WORD-AFTER ( str str -- str )
+   TEXT-AFTER {: rest:str :}
+   0 begin
+      dup rest STR:LEN < if rest STR:DATA over + c@ STR:SPACE <> else false then
+   while 1+ repeat
+   rest 0 rot STR:SLICE ;
 
 \ A met union is joined by arms; with `rows` it reads each F alone with no
 \ WHERE, its conditions, `rows`' column first, a column ok its alias tests.
@@ -1500,6 +1504,63 @@ package SPARQL
    src al PAIR-SQL {: b:str :}
    b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 3 T=
    b s" NOT sparql.equal(" STR:COUNT-SUB 3 T= ;
+
+\ Sources of k.n by a unique subject: urn:t, urn:a and urn:b; urn:c of
+\ k.m by a subject that is not unique; urn:d of k.d1 and of k.d2.
+: LATE-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"b\", \"shape\": \"name\"}}, {\"from\": \"k.m\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"c\", \"shape\": \"id\"}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}]}" ;
+
+\ The query's statement on LATE-STORE after its LIMIT.
+: AFTER-LIMIT ( str ^ALLOC:allocator -- str )
+   LATE-STORE swap PAIR-SQL s" ::bigint)" TEXT-AFTER ;
+
+\ How many OPTIONALs join after the query's LIMIT.
+: LATE-JOINS ( str ^ALLOC:allocator -- n )
+   AFTER-LIMIT s"  LEFT JOIN " STR:COUNT-SUB ;
+
+\ Which OPTIONALs join after the slice: the first four cases do; each
+\ later one breaks one condition.
+: TEST-AFTER-SLICE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a one-row OPTIONAL joins after the slice" T-LABEL
+   s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } ORDER BY ?k LIMIT 5"
+   al LATE-JOINS 1 T=
+   s" its FILTER reads a variable carried past the slice" T-LABEL
+   s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?k) } } LIMIT 5"
+   al AFTER-LIMIT {: f:str :}
+   f s"  LEFT JOIN " STR:COUNT-SUB 1 T=  f s" NOT sparql.equal(" STR:COUNT-SUB 1 T=
+   s" the slice carries what it reads, the projection does not" T-LABEL
+   s" SELECT ?a (UUID() AS ?u) WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?k) } } LIMIT 5"
+   al AFTER-LIMIT {: g:str :}
+   g s" .v0 = " STR:COUNT-SUB 1 T=  g s" NULL::jsonb" STR:COUNT-SUB 0 T=
+   s" the group without it inlines its one source" T-LABEL
+   s" SELECT ?s ?a ?d WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } ?s <urn:d> ?d } LIMIT 5"
+   LATE-STORE al PAIR-SQL s" NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" DISTINCT keeps it before the slice" T-LABEL
+   s" SELECT DISTINCT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" GROUP BY keeps it before the slice" T-LABEL
+   s" SELECT ?k WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } GROUP BY ?k LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" an OPTIONAL in a subquery stays in it" T-LABEL
+   s" SELECT ?s ?a WHERE { { SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } } } LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" a union source keeps it before the slice" T-LABEL
+   s" SELECT ?s ?d WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:d> ?d } } LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" a maybe-bound subject keeps it before the slice" T-LABEL
+   s" SELECT ?s ?a WHERE { ?x <urn:t> ?k OPTIONAL { ?x <urn:c> ?s } OPTIONAL { ?s <urn:a> ?a } } LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" an ORDER BY reading its variable keeps it before the slice" T-LABEL
+   s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } ORDER BY ?a LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" a later FILTER reading its variable keeps it before the slice" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } FILTER(!BOUND(?a)) } LIMIT 5"
+   al LATE-JOINS 0 T=
+   s" its FILTER reading what a later triple binds keeps it before the slice"
+   T-LABEL
+   s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?b) } ?s <urn:b> ?b } LIMIT 5"
+   al LATE-JOINS 0 T= ;
 
 \ Sources: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
@@ -1614,7 +1675,7 @@ package SPARQL
    [: TEST-LOST-CLASS ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
-   [: TEST-KEPT ;] ARENA:WITH ;
+   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT
 
