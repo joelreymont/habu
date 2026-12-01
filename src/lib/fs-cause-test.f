@@ -151,7 +151,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 
 : ONE-NEW ( n -- str str ) drop s" new" s" a" ;
 : RO-CREATE ( -- )
-   s" ro" PATH 1 [: ONE-NEW ;] FS:ATOMIC-CREATE-FILES ;
+   s" ro" PATH 1 [: ONE-NEW ;] FS:ATOMIC-CREATE-FILES 2drop ;
 : FILL-THROW ( str -- ) drop s" fill stated" FILL-CODE REASON:THROW ;
 : STAGED-THROW ( -- )
    s" file" PATH [: FILL-THROW ;] FS:REPLACE-STAGED ;

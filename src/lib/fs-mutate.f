@@ -928,19 +928,20 @@ FUNCTION: SYNC-RANGE-CALL sync_file_range ( n n n n -- i32 ) ;FUNCTION
       fd 0 0 SFR-WRITE SYNC-RANGE-CALL drop
    then ;
 
-\ A group's slot: the sibling's descriptor, -1 when none is open; the
-\ sibling's name length, 0 when no sibling is left to publish or unlink;
-\ then the sibling's and the target's names, each NUL-terminated.
+\ A slot: sibling descriptor (-1 none open), name length (0 none to publish or
+\ unlink), byte count; then the sibling's and the target's names, NUL-ended.
 SIBLING-LEN-MAX 1+ constant SIB-ROOM
-2 cells SIB-ROOM + NAME-MAX 1+ + CELL 1- + CELL / cells constant SLOT-ROOM
+3 cells SIB-ROOM + NAME-MAX 1+ + CELL 1- + CELL / cells constant SLOT-ROOM
 
-\ The scope's bytes: the report prefix `<dir>/` in PREFIX-ROOM, then a cell
-\ counting the names PUBLISH renamed, then slots.
+\ The scope's bytes: the report prefix `<dir>/` in PREFIX-ROOM, a cell
+\ counting the names PUBLISH renamed, one summing their bytes, then slots.
 : PREFIX-ROOM ( n -- n ) CELL + CELL / cells ;
 
 : GROUP-SLOT ( ^u8 n -- ^n ) SLOT-ROOM * + CELL-VIEW ;
 : SLOT-SIB-LEN ( ^n -- ^n ) CELL + ;
-: SLOT-SIB ( ^n -- ^u8 ) BYTE-VIEW 2 cells + ;
+: SLOT-BYTES ( ^n -- ^n ) 2 cells + ;
+: SLOT-SIB ( ^n -- ^u8 ) BYTE-VIEW 3 cells + ;
+: PUB-BYTES ( ^n -- ^n ) CELL + ;
 : SLOT-NAME ( ^n -- ^u8 ) SLOT-SIB SIB-ROOM + ;
 
 : SLOT-EMPTY ( ^n -- ) {: slot:^ :}
@@ -961,6 +962,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    fd slot !
    SIBLING-Z slot SLOT-SIB sibu 1+ BYTE-COPY
    sibu slot SLOT-SIB-LEN !
+   src STR:LEN slot SLOT-BYTES !
    fd src ATOMIC-WRITE-FD
    fd HINT-WRITE ;
 
@@ -982,6 +984,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    slot SLOT-SIB-LEN @ 0= if exit then
    dir slot SLOT-SIB slot SLOT-NAME RENAME-NOREPLACE if
       1 pub +!
+      slot SLOT-BYTES @ pub PUB-BYTES +!
    else
       dir slot SLOT-SIB 0 UNLINK-AT-CALL 0<> if E-FS-IO ERRNO-FAIL then
    then
@@ -1008,14 +1011,15 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    size 0 ?do dir pre slots i GROUP-SLOT SLOT-ABANDON loop
    cause ;
 
-: CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUM:alloc-byte-len -- R )
+: CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUM:alloc-byte-len -- R n n )
    MEM:ALLOCATION>SPAN {: dir path:str count body buf :}
    path s" /" buf SUFFIX-PATH {: preu :}
    buf SPAN:$ STR:DATA {: pre:^ :}
    pre path STR:LEN PREFIX-ROOM + {: at:^ :}
    at CELL-VIEW {: pub:^ :}
    0 pub !
-   at CELL + {: slots:^ :}
+   0 pub PUB-BYTES !
+   at 2 cells + {: slots:^ :}
    count 0 ?do
       i  count i - ATOMIC-GROUP min {: first size :}
       size 0 ?do slots i GROUP-SLOT SLOT-EMPTY loop
@@ -1026,15 +1030,14 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
          dir pre preu >str slots size CREATE-ABANDON CAUSE!  code throw
       then
    ATOMIC-GROUP +loop
-   pub @ 0 > if dir ATOMIC-SYNC-DIR drop then ;
+   pub @ 0 > if dir ATOMIC-SYNC-DIR drop then
+   pub @  pub PUB-BYTES @ ;
 
-\ Stack-preserving under `catch`.
-: CREATE-RUN ( R n str n [ R n -- R str str ] -- R n str n [ R n -- R str str ] )
+: CREATE-RUN ( R n str n [ R n -- R str str ] -- R n n )
    {: dir path:str count body :}
    dir path count body
-   path STR:LEN PREFIX-ROOM CELL +  count ATOMIC-GROUP min SLOT-ROOM * +
-   MEM:BYTES-ALLOC-LEN [: CREATE-SCOPE ;] MEM:WITH-BYTES
-   dir path count body ;
+   path STR:LEN PREFIX-ROOM 2 cells +  count ATOMIC-GROUP min SLOT-ROOM * +
+   MEM:BYTES-ALLOC-LEN [: CREATE-SCOPE ;] MEM:WITH-BYTES ;
 
 public
 \ Creates each free name in directory path with the bytes body answers for
@@ -1042,19 +1045,19 @@ public
 \ body's answers need last only until its next call. Each name is one
 \ component: an empty one is E-FS-PATH, one over NAME_MAX bytes
 \ E-FS-CAPACITY. Count 0 does nothing; a negative count is E-FS-CAPACITY.
+\ It answers the count of names it published and the sum of their bytes.
 \ On return every name it published is on disk as ATOMIC-SYNC-DIR says. A throw unlinks
 \ its group's unpublished siblings, reporting on fd 2 one it cannot, and
 \ leaves earlier groups' names whole: one in FILL or SYNC publishes none of
 \ its group's names, one in PUBLISH keeps those it renamed; E-FS-SYNC leaves
 \ every name in place. A throw sets FS:ERRNO.
-: ATOMIC-CREATE-FILES ( R str n [ R n -- R str str ] -- R )
+: ATOMIC-CREATE-FILES ( R str n [ R n -- R str str ] -- R n n )
    {: path:str count body :}
    count 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
-   count 0= if exit then
+   count 0= if 0 0 exit then
    path OPEN-DIR-SEARCH {: dir :}
    dir path count body [: CREATE-RUN ;] catch {: code:n :}
    ERRNO {: cause :}
-   drop drop drop drop
    dir CLOSE-FD drop
    code 0<> if cause CAUSE!  code throw then ;
 

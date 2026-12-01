@@ -966,9 +966,12 @@ create MANY-GOT-BUF MANY-CAP allot
    MANY-DIR$ swap FMT:INT$ MANY-PATH-BUF FS:JOIN-PATH
    MANY-PATH-BUF swap >str ;
 
-\ File i's bytes: 97i + 1 of them, each its offset plus 7i.
+\ File i's byte count.
+: MANY-SIZE ( n -- n ) 97 * 1+ ;
+
+\ File i's bytes.
 : MANY-BYTES ( n -- str ) {: idx :}
-   idx 97 * 1+ {: size :}
+   idx MANY-SIZE {: size :}
    size 0 ?do i idx 7 * + 255 and MANY-BYTES-BUF i + c! loop
    MANY-BYTES-BUF size >str ;
 
@@ -993,21 +996,32 @@ create MANY-GOT-BUF MANY-CAP allot
    0 ?do i MANY-PATH$ FS:REMOVE-FILE loop
    MANY-DIR$ FS:REMOVE-DIR ;
 
+\ The byte sum CREATE-MANY's first call publishes.
+: MANY-PUBLISHED-BYTES ( -- n )
+   0 MANY-COUNT 0 ?do i MANY-TAKEN <> if i MANY-SIZE + then loop ;
+
 public
-\ FS:ATOMIC-CREATE-FILES over two groups: the name taken beforehand keeps its
-\ bytes, every other holds its own; a name taken since FILL keeps the bytes
-\ published first; and REMOVE-DIR shows no sibling stayed.
+\ FS:ATOMIC-CREATE-FILES over two groups: a name taken before it and one taken
+\ since FILL keep their bytes and go uncounted; REMOVE-DIR finds no sibling.
 : CREATE-MANY ( -- )
    FMT-ROOT$ s" many" MANY-DIR-BUF FS:JOIN-PATH MANY-DIR-U !
    MANY-DIR$ FS:MAKE-DIR
    MANY-TAKEN MANY-PATH$ s" taken" FS:WRITE-ALL
    MANY-DIR$ MANY-COUNT [: MANY-FILE ;] FS:ATOMIC-CREATE-FILES
+   {: published bytes :}
+   s" FS:ATOMIC-CREATE-FILES answers how many names it published" T-LABEL
+   published MANY-COUNT 1- T=
+   s" ... and the sum of their bytes" T-LABEL
+   bytes MANY-PUBLISHED-BYTES T=
    s" a name taken before FS:ATOMIC-CREATE-FILES keeps its bytes" T-LABEL
    MANY-TAKEN MANY-PATH$ MANY-GOT-BUF MANY-CAP FS:READ-ALL {: takenu :}
    MANY-GOT-BUF takenu >str s" taken" T$=
    s" every other name FS:ATOMIC-CREATE-FILES made holds its bytes" T-LABEL
    MANY-COUNT 0 ?do i MANY-TAKEN <> if i MANY-HOLDS then loop
-   MANY-DIR$ 2 [: MANY-TWICE ;] FS:ATOMIC-CREATE-FILES
+   MANY-DIR$ 2 [: MANY-TWICE ;] FS:ATOMIC-CREATE-FILES {: twice-pub twice-bytes :}
+   s" ... and counts no name taken since FILL" T-LABEL
+   twice-pub 1 T=
+   twice-bytes s" first" STR:LEN T=
    s" a name taken since FILL keeps the first file's bytes" T-LABEL
    MANY-DIR$ s" twice" MANY-PATH-BUF FS:JOIN-PATH {: twiceu :}
    MANY-PATH-BUF twiceu >str MANY-GOT-BUF MANY-CAP FS:READ-ALL {: gotu :}
@@ -1021,7 +1035,7 @@ public
 : CREATE-MANY-THROW ( -- )
    MANY-DIR$ FS:MAKE-DIR
    s" a body's throw passes through FS:ATOMIC-CREATE-FILES" T-LABEL
-   [: MANY-DIR$ MANY-COUNT [: MANY-THROWS ;] FS:ATOMIC-CREATE-FILES ;]
+   [: MANY-DIR$ MANY-COUNT [: MANY-THROWS ;] FS:ATOMIC-CREATE-FILES 2drop ;]
    E-FS-BAND TTHROWSQ
    s" ... and the first group's names hold their bytes" T-LABEL
    64 0 ?do i MANY-HOLDS loop

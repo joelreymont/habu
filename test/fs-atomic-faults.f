@@ -108,7 +108,7 @@ variable SIBLINGS
    s"    FS:REPLACE-CACHED ;] catch SHOW" P+
    S\"    s\" ATOMIC_MANY\" GETENV {: m :}" P+
    S\"    [: m 3 [: FMT:INT$ s\" many bytes\" ;]" P+
-   s"    FS:ATOMIC-CREATE-FILES ;] catch SHOW ;" P+
+   s"    FS:ATOMIC-CREATE-FILES 2drop ;] catch SHOW ;" P+
    s" GO" P+ ;
 
 : OLD-BYTES ( -- )
