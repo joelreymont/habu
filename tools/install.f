@@ -18,8 +18,10 @@
 \ `include: cannot open`. Installs hold a lock on habu-trees; a failed one is
 \ finished by running it again. The tool signs nothing (the build signs).
 \ When the root is a jj workspace, the tree's REVISION holds the id of the
-\ working-copy commit jj snapshots after the copy; that commit holds only the
-\ files jj tracks. When jj gives no id, the tree has no REVISION, a line says
+\ working-copy commit jj snapshots after the copy, or of its one parent when
+\ that commit changes nothing, so an install from a clean checkout names a
+\ commit others can fetch; that commit holds only the files jj tracks. When
+\ jj gives no id, the tree has no REVISION, a line says
 \ why, and the install goes on.
 
 require src/lib/fs.f
@@ -172,7 +174,9 @@ create MSG 64 allot
    s" -R" CMD:ARG+  SOURCE-ROOT:CWD$ CMD:ARG+
    s" --color" CMD:ARG+  s" never" CMD:ARG+
    s" --no-graph" CMD:ARG+
-   s" -T" CMD:ARG+  s" commit_id" CMD:ARG+ ;
+   s" -T" CMD:ARG+
+   s\" if(empty && parents.len() == 1, parents.map(|p| p.commit_id()).join(\q\q), commit_id)"
+   CMD:ARG+ ;
 
 : TIMED-OUT ( -- )
    NO-REV s" jj gave no answer in " type
