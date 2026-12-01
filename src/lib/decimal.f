@@ -7,9 +7,13 @@
 \ decimals after the point) and an unscaled integer in limbs of 18 decimal
 \ digits (base 10^18, the largest power of ten a signed cell holds), least
 \ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
-\ SAME?, MUL and ROUND follow PostgreSQL numeric's add_var, add_abs, sub_abs,
-\ cmp_abs, mul_var and round_var. MUL multiplies schoolbook in base 10^9, the
-\ halves of each limb, so a half-product fits a cell, carrying as it goes.
+\ SAME?, MUL, ROUND and DIV follow PostgreSQL numeric's add_var, add_abs,
+\ sub_abs, cmp_abs, mul_var, round_var and div_var. MUL multiplies schoolbook
+\ in base 10^9, the halves of each limb, so a half-product fits a cell,
+\ carrying as it goes. DIV divides by Knuth's algorithm D (TAOCP 4.3.1) in
+\ base 10^9 halves and rounds by the remainder: up when twice it is at least
+\ the divisor. A one-half divisor needs no short division: its second half
+\ reads as 0, so each estimate is exact.
 \ ADD shifts the first number's limbs up to the larger scale in place and reads
 \ the second shifted; SAME? reads the one of smaller scale shifted. SET takes
 \ PostgreSQL numeric's limits.
@@ -33,6 +37,7 @@ public
    ERROR:CODE E-TEXT
 -9462 s" a scale outside PostgreSQL numeric's 0 through 16383 decimals"
    ERROR:CODE E-SCALE
+-9463 s" a DECIMAL:DIV divisor of zero" ERROR:CODE E-DIVISOR
 
 STRUCTURE number OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
@@ -545,6 +550,124 @@ private
    REASON:FIX  s" round a factor first" REASON:APPEND
    E-SCALE REASON:STOP ;
 
+: DIVISOR ( -- )
+   REASON:OPEN  REASON:EXPECTED  s" a nonzero divisor" REASON:APPEND
+   REASON:FOUND  s" 0" REASON:APPEND
+   REASON:FIX  s" test the divisor first" REASON:APPEND
+   E-DIVISOR REASON:STOP ;
+
+\ A new vector of the halves of the integer shifted up n digits, one zero
+\ half above them, and zero halves up to at least the second n.
+: HALVES ( ^ALLOC:allocator ^VEC:vector<n> n n -- ^VEC:vector<n> )
+   {: al:^ v:^ d:n least:n :}
+   d SHIFT {: q:n p:n m:n :}
+   v q p m EXTENT {: k:n :}
+   al  k 2 * 1+  least max  [type] n VEC:NEW {: h:^ :}
+   k 0 ?do
+      v q p m i SHIFTED {: l:n :}
+      l HALF-BASE mod  h i 2 * VEC:AT !
+      l HALF-BASE /  h i 2 * 1+ VEC:AT !
+   loop h ;
+
+\ The halves times n, n below HALF-BASE; the product fits them.
+: TIMES ( ^VEC:vector<n> n -- )
+   {: v:^ d:n :}
+   0 v VEC:COUNT 0 ?do
+      v i VEC:AT @ d * +
+      dup HALF-BASE mod  v i VEC:AT !  HALF-BASE /
+   loop drop ;
+
+\ Quotient half j from u's two halves at j+n by v's top half, lowered while
+\ v's second half shows it too large; at most one too large after.
+: ESTIMATE ( ^VEC:vector<n> ^VEC:vector<n> n n -- n )
+   {: u:^ v:^ n:n j:n :}
+   u j n + LIMB HALF-BASE *  u j n + 1- LIMB +  v n 1- LIMB
+   {: num:n top:n :}
+   v n 2 - LIMB  u j n + 2 - LIMB {: next:n low:n :}
+   num top /  num top mod
+   begin
+      2dup {: qh:n rh:n :}
+      rh HALF-BASE <
+      qh HALF-BASE >=  qh next *  rh HALF-BASE * low +  >  or  and
+   while
+      swap 1-  swap top +
+   repeat drop ;
+
+\ u's halves from j lose qh times v's n halves; true when that went below
+\ zero, leaving the difference plus HALF-BASE to the n+1.
+: SUBTRACT ( ^VEC:vector<n> ^VEC:vector<n> n n n -- bool )
+   {: u:^ v:^ n:n j:n qh:n :}
+   0 0 n 1+ 0 ?do
+      {: carry:n borrow:n :}
+      qh v i LIMB *  carry + {: p:n :}
+      u i j + LIMB  p HALF-BASE mod -  borrow -
+      dup 0 < if HALF-BASE + 1 else 0 then
+      swap u i j + VEC:AT !
+      p HALF-BASE /  swap
+   loop
+   nip 0<> ;
+
+\ u's halves from j gain v's n halves; the carry out of the top is dropped.
+: ADD-BACK ( ^VEC:vector<n> ^VEC:vector<n> n n -- )
+   {: u:^ v:^ n:n j:n :}
+   0 n 1+ 0 ?do
+      u i j + LIMB +  v i LIMB +
+      dup HALF-BASE mod  u i j + VEC:AT !  HALF-BASE /
+   loop drop ;
+
+\ Quotient half j into q; an estimate one too large adds v back.
+: STEP ( ^VEC:vector<n> ^VEC:vector<n> ^VEC:vector<n> n n -- )
+   {: u:^ v:^ q:^ n:n j:n :}
+   u v n j ESTIMATE {: qh:n :}
+   u v n j qh SUBTRACT if u v n j ADD-BACK  qh 1- else qh then
+   q j VEC:AT ! ;
+
+\ q's halves become u over v, u keeping the remainder in its low halves; u
+\ and v are first scaled so v's top half is at least HALF-BASE / 2.
+: DIVIDE ( ^VEC:vector<n> ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: u:^ v:^ q:^ :}
+   v VEC:COUNT {: n:n :}
+   HALF-BASE  v n 1- LIMB 1+  / {: d:n :}
+   u d TIMES  v d TIMES
+   0  u VEC:COUNT n - 1-  do  u v q n i STEP  -1 +loop ;
+
+\ True when twice the remainder, u's low n halves, is at least v; u's low
+\ halves are doubled.
+: ROUNDS-UP? ( ^VEC:vector<n> ^VEC:vector<n> n -- bool )
+   {: u:^ v:^ n:n :}
+   0 n 1+ 0 ?do
+      u i LIMB 2 * +
+      dup HALF-BASE mod  u i VEC:AT !  HALF-BASE /
+   loop drop
+   0 n do
+      u i LIMB  v i LIMB {: a:n b:n :}
+      a b <> if a b > unloop exit then
+   -1 +loop true ;
+
+\ x becomes the halves u over v to n places, negative when x's and y's signs
+\ differ.
+: DIVIDED ( ^number ^number ^VEC:vector<n> ^VEC:vector<n> n -- )
+   {: x:^ y:^ u:^ v:^ n:n :}
+   \ Even, for PACK, and a limb more, so INCREMENT never allocates.
+   u VEC:COUNT  v VEC:COUNT -  1+ 2 / 1+ 2 * {: k:n :}
+   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: q:^ :}
+   u v q DIVIDE
+   u v v VEC:COUNT ROUNDS-UP? {: up:bool :}
+   q PACK  up if q INCREMENT then
+   x NEG? bool>n  y NEG? bool>n <>  q VEC:COUNT 0<>  and
+   {: neg:bool :}
+   x LIMBS VEC:DELETE  q x NUMBER-LIMBS !
+   n x NUMBER-SCALE !  neg x NUMBER-NEGATIVE ! ;
+
+\ x becomes x shifted up e digits, when e is positive, over the halves v, to
+\ n places.
+: DIVIDE-BY ( ^number ^number ^VEC:vector<n> n n -- )
+   {: x:^ y:^ v:^ e:n n:n :}
+   v TRIM
+   x NUMBER-ALLOCATOR @  x LIMBS  e 0 max  v VEC:COUNT 1+  HALVES
+   {: u:^ :}
+   [: x y u v n DIVIDED ;] [: u VEC:DELETE ;] finally ;
+
 public
 
 : NEW ( ^ALLOC:allocator -- ^number )
@@ -615,6 +738,16 @@ public
    up if v INCREMENT then
    n x NUMBER-SCALE !
    v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
+
+\ Half away from zero, to exactly n places; the second number may be the
+\ first; a rejected count or divisor leaves the first as it was.
+: DIV ( ^number ^number n -- )
+   {: x:^ y:^ n:n :}
+   n 0 <  n MOST-DECIMALS >  or if n PLACES then
+   y LIMBS VEC:COUNT 0= if DIVISOR then
+   y NUMBER-SCALE @ n +  x NUMBER-SCALE @ - {: e:n :}
+   x NUMBER-ALLOCATOR @  y LIMBS  e negate 0 max  0 HALVES {: v:^ :}
+   [: x y v e n DIVIDE-BY ;] [: v VEC:DELETE ;] finally ;
 
 : SAME? ( ^number ^number -- bool )
    {: x:^ y:^ :}

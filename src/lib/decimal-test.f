@@ -155,6 +155,11 @@ create LONG-SRC 1048600 allot
    a X @ DECIMAL:SET  b Y @ DECIMAL:SET
    X @ Y @ DECIMAL:MUL  want X= ;
 
+: QUOTIENT= ( str str n str -- )
+   {: a:str b:str places:n want:str :}
+   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
+   X @ Y @ places DECIMAL:DIV  want X= ;
+
 : ROUNDED= ( str n str -- )
    {: a:str places:n want:str :}
    a X @ DECIMAL:SET
@@ -164,6 +169,24 @@ create LONG-SRC 1048600 allot
    s" 123456789012345678.9" X @ DECIMAL:SET
    X @ X @ DECIMAL:MUL
    s" 15241578753238836750190519987501905.21" X= ;
+
+: SELF-QUOTIENT ( -- )
+   s" 123456789012345678.9" X @ DECIMAL:SET
+   X @ X @ 4 DECIMAL:DIV  s" 1.0000" X= ;
+
+\ A zero divisor is rejected and X keeps its value.
+: DIVISOR-REJECTED ( -- )
+   s" 7.25" X @ DECIMAL:SET  s" 0" Y @ DECIMAL:SET
+   [: X @ Y @ 2 DECIMAL:DIV ;] DECIMAL:E-DIVISOR TTHROWSQ
+   s" 7.25" X= ;
+
+\ A quotient's place count outside 0 through 16383 is rejected and X keeps
+\ its value.
+: DIV-PLACES-REJECTED ( n -- )
+   {: n:n :}
+   s" 7.25" X @ DECIMAL:SET  s" 2" Y @ DECIMAL:SET
+   [: X @ Y @ n DECIMAL:DIV ;] DECIMAL:E-SCALE TTHROWSQ
+   s" 7.25" X= ;
 
 \ A place count outside 0 through 16383 is rejected and X keeps its value.
 : PLACES-REJECTED ( n -- )
@@ -242,6 +265,7 @@ create LONG-SRC 1048600 allot
 TYPED-VARIABLE A ^VEC:vector<u8>
 TYPED-VARIABLE B ^VEC:vector<u8>
 TYPED-VARIABLE R ^VEC:vector<u8>
+TYPED-VARIABLE REST ^VEC:vector<u8>
 \ The operands' and the wanted texts.
 TYPED-VARIABLE X$ ^VEC:vector<u8>
 TYPED-VARIABLE Y$ ^VEC:vector<u8>
@@ -507,16 +531,95 @@ TYPED-VARIABLE WANT$ ^VEC:vector<u8>
    X @ places DECIMAL:ROUND
    X @ TEXT-OF GOT? ;
 
+\ v's columns move up n places, zeros below them.
+: RAISE ( ^VEC:vector<u8> n -- )
+   {: v:^ k:n :}
+   v VEC:COUNT {: c:n :}
+   k 0 ?do 0 v PUT loop
+   c 0 ?do  v c 1- i - COLUMN  v c 1- i - k + VEC:AT c!  loop
+   k 0 ?do 0 v i VEC:AT c! loop ;
+
+: AT-LEAST? ( ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: v:^ w:^ :}
+   v VEC:COUNT  w VEC:COUNT  max {: k:n :}
+   k 0 ?do
+      v k 1- i - COLUMN  w k 1- i - COLUMN {: a:n b:n :}
+      a b <> if a b > unloop exit then
+   loop true ;
+
+\ v becomes v minus w, w at most v.
+: LESS ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: v:^ w:^ :}
+   0 v VEC:COUNT 0 ?do
+      v i COLUMN  w i COLUMN -  swap -
+      dup 0 < if 10 + 1 else 0 then
+      swap v i VEC:AT c!
+   loop drop ;
+
+: TWICE ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   0 v VEC:COUNT 0 ?do
+      v i COLUMN 2 * +  dup 10 mod  v i VEC:AT c!  10 /
+   loop
+   dup 0<> if v PUT else drop then ;
+
+\ R becomes A over B by long division, one more when twice the remainder is
+\ at least B: half away from zero.
+: DIV-COLUMNS ( -- )
+   R @ EMPTY  REST @ EMPTY
+   A @ VEC:COUNT {: k:n :}
+   k 0 ?do 0 R @ PUT loop
+   k 0 ?do
+      REST @ 1 RAISE  A @ k 1- i - COLUMN  REST @ 0 VEC:AT c!
+      0 begin REST @ B @ AT-LEAST? while REST @ B @ LESS 1+ repeat
+      R @ k 1- i - VEC:AT c!
+      REST @  REST @ TOP 1+  VEC:RESIZE
+   loop
+   REST @ TWICE  REST @ B @ AT-LEAST? if R @ PLUS-ONE then ;
+
+\ w becomes a copy of v.
+: COPY ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: v:^ w:^ :}
+   w EMPTY  v VEC:COUNT 0 ?do v i COLUMN w PUT loop ;
+
+\ A becomes 2A+1 times B and B twice B, so A over B is the drawn A and a
+\ half: a tie, which random columns almost never give.
+: TIE ( -- )
+   A @ TWICE  A @ PLUS-ONE  MUL-COLUMNS  R @ A @ COPY  B @ TWICE ;
+
+\ x over y to n places = w from the columns: a over b = r, each raised so the
+\ quotient's columns are n places; a tie's x has n more places than y.
+: DIV-OK? ( -- bool )
+   A @ DRAW-COLUMNS  B @ DRAW-COLUMNS
+   B @ TOP 0 < if 1 B @ PUT then
+   2 PROP:RND% 0<> {: tie:bool :}
+   tie if TIE then
+   MOST-SCALE PROP:RND%  MOST-SCALE PROP:RND%
+   2 PROP:RND% 0<>  2 PROP:RND% 0<>
+   {: sb:n places:n na:bool nb:bool :}
+   tie if sb places + else MOST-SCALE PROP:RND% then {: sa:n :}
+   X$ @ EMPTY  Y$ @ EMPTY  WANT$ @ EMPTY
+   A @ 0 sa na X$ @ SPELL  B @ 0 sb nb Y$ @ SPELL
+   sb places + sa - {: e:n :}
+   A @  e 0 max RAISE  B @  e negate 0 max RAISE
+   DIV-COLUMNS
+   R @ 0 places  na bool>n nb bool>n <>  WANT$ @ SPELL
+   s"  / " WANT$ @ VEC:BYTES NAMED
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   X @ Y @ places DECIMAL:DIV
+   X @ TEXT-OF GOT? ;
+
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : OPEN ( -- )
-   BYTES A !  BYTES B !  BYTES R !  BYTES X$ !  BYTES Y$ !  BYTES WANT$ !
+   BYTES A !  BYTES B !  BYTES R !  BYTES REST !
+   BYTES X$ !  BYTES Y$ !  BYTES WANT$ !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
 
 : CLOSE ( -- )
-   A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE
+   A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE  REST @ VEC:DELETE
    X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE ;
 
 : NUMBER-CASES ( -- )
@@ -559,6 +662,24 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 999999999999999999" s" 999999999999999999"
    s" 999999999999999998000000000000000001" PRODUCT=
    SQUARE
+   s" 1" s" 3" 2 s" 0.33" QUOTIENT=
+   s" 2" s" 3" 2 s" 0.67" QUOTIENT=
+   s" -2" s" 3" 2 s" -0.67" QUOTIENT=
+   s" 1" s" 8" 2 s" 0.13" QUOTIENT=
+   s" -1" s" -8" 2 s" 0.13" QUOTIENT=
+   s" 1" s" -8" 2 s" -0.13" QUOTIENT=
+   s" 5" s" 2" 0 s" 3" QUOTIENT=
+   s" 0" s" 7" 3 s" 0.000" QUOTIENT=
+   s" -1" s" 3" 0 s" 0" QUOTIENT=
+   s" 1.5" s" 0.25" 1 s" 6.0" QUOTIENT=
+   s" 100" s" 1e-3" 0 s" 100000" QUOTIENT=
+   s" 123456789012345678901234567890123456789.5"
+   s" -98765432109876543210987.654321" 12
+   s" -1249999988609375.000142382812" QUOTIENT=
+   \ The estimate is one too large and algorithm D adds the divisor back.
+   s" 999999999000000000000000000" s" 999999999000000000000000001" 2
+   s" 1.00" QUOTIENT=
+   SELF-QUOTIENT
    s" 2.5" 2 s" 2.50" ROUNDED=
    s" 2.345" 2 s" 2.35" ROUNDED=
    s" -2.345" 2 s" -2.35" ROUNDED=
@@ -571,12 +692,14 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 1.5" 4 s" 1.5000" ROUNDED=
    -1 PLACES-REJECTED  16384 PLACES-REJECTED
    SCALE-REJECTED  SCALE-ADMITTED
+   DIVISOR-REJECTED  -1 DIV-PLACES-REJECTED  16384 DIV-PLACES-REJECTED
    OPEN
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
    s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
    s" decimal same" T-LABEL  PROPERTY-RUN [: SAME-OK? ;] PROP:CHECK TTRUE
    s" decimal product" T-LABEL  PROPERTY-RUN [: MUL-OK? ;] PROP:CHECK TTRUE
    s" decimal round" T-LABEL  PROPERTY-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE
+   s" decimal quotient" T-LABEL  PROPERTY-RUN [: DIV-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    CLOSE ;
 
