@@ -3,17 +3,19 @@
 \ A body is emitted with each branch in its short form, a hole, and placed
 \ with insertions, each a raw offset and a length, in raw order. FIXED+ inserts
 \ a run of the one fixed length SIZE is given. BRANCH+ inserts, after a
-\ branch's hole, the bytes the branch's final form has beyond it.
+\ branch's hole, the bytes the branch's final form has beyond it. CUT+ files a
+\ cut of length 0 at a raw offset; CUT! may set it to drop the bytes before it.
 \
 \ A placed offset is the raw one plus the insertions before it, found by binary
-\ search over their prefix sums. At one offset a branch's insertion comes
-\ before a fixed one. An instruction follows both (PLACED); a label follows the
-\ branch's and lands on the fixed one (LANDED). A longer branch can move
-\ another out of its form's reach, so SIZE asks for every length until none
-\ grows, and a length never shrinks.
+\ search over their prefix sums. At one offset a branch's insertion or a cut
+\ comes before a fixed one. An instruction follows all of them (PLACED); a
+\ label follows the branch's or the cut and lands on the fixed one (LANDED). A
+\ longer branch can move another out of its form's reach, so SIZE asks for
+\ every length until none grows, and a length never shrinks.
 \
-\ RESET starts a body; BRANCH+, TO! and FIXED+ file it while it is emitted;
-\ SIZE sizes it, after which PLACED, LANDED and COPY read it.
+\ RESET starts a body; BRANCH+, TO!, FIXED+ and CUT+ file it while it is
+\ emitted, and CUT! sets a cut before SIZE; SIZE sizes it, after which PLACED,
+\ LANDED and COPY read it.
 
 require src/lib/vector.f
 
@@ -26,25 +28,31 @@ DYNAMIC-BUFFER BR-LEN n               \ branch -> bytes beyond its hole
 
 private
 
+-1 constant FIXED
+-2 constant CUT
+
 variable NBR
 variable FIXED-LEN
 variable NINS                         \ insertions, in raw order
 DYNAMIC-BUFFER INS-AT n               \ insertion -> raw offset
-DYNAMIC-BUFFER INS-BR n               \ insertion -> branch, or -1 for a fixed one
+DYNAMIC-BUFFER INS-BR n               \ insertion -> branch, FIXED or CUT
+DYNAMIC-BUFFER INS-CUT n              \ cut -> minus the bytes it drops
 DYNAMIC-BUFFER INS-SUM n              \ insertion -> lengths before it; at NINS, all
 
 : INS+ ( n n -- ) {: at:n br:n :}
    NINS @ {: k:n :}
-   k 1 + INS-AT-RESERVE  k 1 + INS-BR-RESERVE
-   at k INS-AT !  br k INS-BR !
+   k 1 + INS-AT-RESERVE  k 1 + INS-BR-RESERVE  k 1 + INS-CUT-RESERVE
+   at k INS-AT !  br k INS-BR !  0 k INS-CUT !
    k 1 + NINS ! ;
 
-: INS-LEN ( n -- n ) INS-BR @ {: br:n :}
-   br 0 < if FIXED-LEN @ else br BR-LEN @ then ;
+: INS-LEN ( n -- n ) {: k:n :}
+   k INS-BR @ {: br:n :}
+   br FIXED = if FIXED-LEN @ exit then
+   br CUT = if k INS-CUT @ exit then
+   br BR-LEN @ ;
 
-\ Orders the insertions: by offset, a branch's before a fixed one.
 : INS-KEY ( n -- n ) {: k:n :}
-   k INS-AT @ 2 *  k INS-BR @ 0 < if 1 + then ;
+   k INS-AT @ 2 *  k INS-BR @ FIXED = if 1 + then ;
 
 \ How many insertions have a key below n.
 : INS-BELOW ( n -- n ) {: key:n :}
@@ -76,7 +84,13 @@ public
 
 : TO! ( n n -- ) BR-TO ! ;
 
-: FIXED+ ( n -- ) -1 INS+ ;
+: FIXED+ ( n -- ) FIXED INS+ ;
+
+\ A cut of length 0 at raw offset at; answers its number.
+: CUT+ ( n -- n ) NINS @ swap CUT INS+ ;
+
+\ Cut k drops the n bytes before its offset.
+: CUT! ( n n -- ) {: n:n k:n :} n negate k INS-CUT ! ;
 
 : BRANCHES ( -- n ) NBR @ ;
 
@@ -116,16 +130,21 @@ private
 
 \ The emitter writes a grown branch over its hole and its insertion.
 : INSERT ( ^VEC:vector<u8> str n -- ) {: dst:^ fixed:str k:n :}
-   k INS-BR @ 0 < if fixed dst VEC:APPEND exit then
+   k INS-BR @ FIXED = if fixed dst VEC:APPEND exit then
    dst  dst VEC:COUNT k INS-LEN +  VEC:ENSURE ;
 
 public
 
-\ The source body onto the destination, fixed's bytes at each fixed insertion.
+\ The source body onto the destination, fixed's bytes at each fixed insertion
+\ and none of a cut's.
 : COPY ( ^VEC:vector<u8> ^VEC:vector<u8> str -- ) {: src:^ dst:^ fixed:str :}
    0 NINS @ 0 ?do
       i INS-LEN 0 <> if
-         src dst rot i INS-AT @ PIECE  dst fixed i INSERT  i INS-AT @
+         i INS-BR @ CUT = if
+            src dst rot i INS-AT @ i INS-LEN + PIECE  i INS-AT @
+         else
+            src dst rot i INS-AT @ PIECE  dst fixed i INSERT  i INS-AT @
+         then
       then
    loop
    src dst rot src VEC:COUNT PIECE ;

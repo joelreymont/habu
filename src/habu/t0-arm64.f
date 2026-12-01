@@ -367,10 +367,13 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
-   s REG SP k SLOT-OFF true XFER ;
+   HERE-OFF {: at:n :}
+   s REG SP k SLOT-OFF true XFER
+   k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
+   k LOAD-SITE
    d REG SP k SLOT-OFF false XFER ;
 
 : ENV-OPEN ( -- )

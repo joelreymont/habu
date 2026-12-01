@@ -8,6 +8,9 @@
 \ branch, whose placeholder is its hole.
 \
 \ Frame, lowest first: env cell, record cells, slots (REC-OFF, SLOT-OFF).
+\ An emitter files each slot store with STORE-SITE and each slot load with
+\ LOAD-SITE. CLOSE cuts the stores of a slot no load in the unit reads, and
+\ ends the frame after the highest slot one reads: a slot no load reads costs no store.
 \
 \ Who calls what. The seam's cells hold OPEN, QUOT-OPEN, UNIT-OPEN, CLOSE,
 \ BYTES, SLOTS and REC-CELLS!. From OPEN or a unit's start until CLOSE the
@@ -53,6 +56,12 @@ private
 
 TYPED-VARIABLE EPI ^VEC:vector<u8> SCRATCH-ONLY \ the open unit's epilogue, built at CLOSE
 variable FRAME-CELLS                  \ machine-stack cells this unit uses
+variable NSTORE
+DYNAMIC-BUFFER STORE-CUT n            \ the open unit's slot stores: their cut,
+DYNAMIC-BUFFER STORE-SLOT n           \ slot and bytes
+DYNAMIC-BUFFER STORE-LEN n
+variable NREAD                        \ READ's cells this unit may have set
+DYNAMIC-BUFFER READ n                 \ slot -> nonzero once a load reads it
 variable REC-CELLS                    \ this unit's record cells
 variable BODY-AT                      \ OUT offset of the closing unit's raw offset 0
 variable NUNIT                        \ units begun in this emission
@@ -138,7 +147,35 @@ public
 
 : REC-CELLS! ( n -- ) BODY-EMPTY  REC-CELLS ! ;
 
+\ A store of slot k emitted from raw offset at to here.
+: STORE-SITE ( n n -- ) {: k:n at:n :}
+   NSTORE @ {: c:n :}
+   c 1 + STORE-CUT-RESERVE  c 1 + STORE-SLOT-RESERVE  c 1 + STORE-LEN-RESERVE
+   HERE-OFF RELAX:CUT+ c STORE-CUT !
+   k c STORE-SLOT !  HERE-OFF at - c STORE-LEN !
+   c 1 + NSTORE ! ;
+
+\ A load of slot k.
+: LOAD-SITE ( n -- ) {: k:n :}
+   k 1 + NREAD @ > if
+      k 1 + READ-RESERVE
+      k 1 + NREAD @ ?do 0 i READ ! loop
+      k 1 + NREAD !
+   then
+   1 k READ ! ;
+
 private
+
+: READ? ( n -- bool ) {: k:n :}
+   k NREAD @ < if k READ @ 0 <> exit then
+   false ;
+
+: CUT-UNREAD ( -- )
+   NSTORE @ 0 ?do
+      i STORE-SLOT @ READ? 0= if  i STORE-LEN @  i STORE-CUT @  RELAX:CUT!  then
+   loop
+   0 NREAD @ 0 ?do i READ? if drop i 1 + then loop
+   FRAME-CELLS @ min FRAME-CELLS ! ;
 
 : FRAME-BYTES ( -- n )
    ENV @ REC-CELLS @ + FRAME-CELLS @ + CELL * 15 + 15 invert and ;
@@ -183,7 +220,7 @@ private
    OUT-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   0 NPEND !  0 NPCALL !  0 NSELF !  RELAX:RESET
+   0 NPEND !  0 NPCALL !  0 NSELF !  0 NSTORE !  0 NREAD !  RELAX:RESET
    UNIT-RESET ;
 
 : EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
@@ -211,6 +248,7 @@ public
 : UNIT-OPEN ( -- ) UNIT-BEGIN ;
 
 : CLOSE ( -- )
+   CUT-UNREAD
    FRAME-BYTES {: bytes:n :}
    bytes OUT @ PROLOGUE
    OUT-OFF BODY-AT !

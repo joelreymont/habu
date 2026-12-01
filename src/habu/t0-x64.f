@@ -334,10 +334,13 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
-   s REG RSP k SLOT-OFF MEM-OFF SINK ENC-MOV-MR ;
+   HERE-OFF {: at:n :}
+   s REG RSP k SLOT-OFF MEM-OFF SINK ENC-MOV-MR
+   k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
+   k LOAD-SITE
    d REG RSP k SLOT-OFF MEM-OFF SINK ENC-MOV-RM ;
 
 : ENV-OPEN ( -- )
