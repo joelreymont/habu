@@ -2660,7 +2660,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ build rejects with E-CAST-LINEAR at the call of AT, b.f's line 4.
 : CAST-REJECTED ( CMD:command -- CMD:command n )
    s" b.f" NEST-PATH$ FAILING-BUILD {: rc:n :}
-   CMD:ERR$ s" error[E-CAST-LINEAR]: a cast's stored type would hold a linear value"
+   CMD:ERR$ s" error[E-CAST-LINEAR]: a stored type would hold a linear value"
    STR:CONTAINS? {: coded:bool :}
    CMD:ERR$ s" /b.f:4:30" STR:CONTAINS? coded and {: said:bool :}
    rc 0 =  said 0=  or if rc SHOW then

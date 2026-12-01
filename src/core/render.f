@@ -1206,8 +1206,8 @@ variable MDV-I   variable MDV-F
       MD-TYPE-WIDTH   of s" give the type the arguments its width reads, as `item<n>`; only one its width does not read, as its home region, may stay open" endof
       MD-TYPE-SCOPE   of s" write after `[type]` a type with no view, loan or scope in it, and keep the scoped value on the stack" endof
       MD-TYPE-MEMBER  of s" make the member a pointer, as `^item<b>`, or give it the record's home region, the first type variable the type spells" endof
-      MD-STORED-LINEAR of s" pass a type that holds no linear value where a cast stores this type variable" endof
-      MD-STORED-CLASS of s" pass a type that holds no atom and no width where a cast stores this type variable" endof
+      MD-STORED-LINEAR of s" pass a type that holds no linear value where memory stores this type variable" endof
+      MD-STORED-CLASS of s" pass a type that holds no atom and no width where memory stores this type variable" endof
       MD-IS-STORED    of s" declare the cell over the concrete type the callable stores, or install a callable whose type variable takes any type" endof
       MD-DIV-ZERO     of s" divide by a value that cannot be zero" endof
       MD-THROW-ZERO   of s" throw a nonzero code, as an error constant the package declares" endof
@@ -1321,9 +1321,9 @@ variable MDV-I   variable MDV-F
       MD-TYPE-WIDTH   of s" [type] names a type whose width is open" endof
       MD-TYPE-SCOPE   of s" [type] names a type open in a scope, which storage does not hold" endof
       MD-TYPE-MEMBER  of s" [type] names a type that lives in its home region's memory and holds a member by value that names another type variable outside a pointer" endof
-      MD-STORED-LINEAR of s" a cast's stored type would hold a linear value" endof
-      MD-STORED-CLASS of s" a cast's stored type would hand out an atom or a width" endof
-      MD-IS-STORED    of s" the callable takes only a cast's stored types where the cell takes any type" endof
+      MD-STORED-LINEAR of s" a stored type would hold a linear value" endof
+      MD-STORED-CLASS of s" a stored type would hand out an atom or a width" endof
+      MD-IS-STORED    of s" the callable takes only stored types where the cell takes any type" endof
       MD-DIV-ZERO     of s" zero divisor: a literal 0 divisor has no quotient" endof
       MD-THROW-ZERO   of s" zero throw code: 0 means no error, so `0 throw` always throws E-THROW-ZERO" endof
       MD-LINEAR-DROP  of s" a linear value is discarded here" endof

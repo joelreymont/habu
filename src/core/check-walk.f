@@ -2246,7 +2246,8 @@ package CHECKER-IDENTITY
 : PARSE ( str str -- ) {: ns:str ss:str :}
    NEW
    SGBAD-CLEAR
-   ss PARSE-SIG-RAW RAW-SIG!
+   RES-TRUE SIG-CAST!
+   [: ss PARSE-SIG-RAW ;] [: RES-FALSE SIG-CAST! ;] finally RAW-SIG!
    SGBAD-UNKNOWN? IF s" the signature names an unknown type" FAM-RAISE THEN
    SGBAD-ARITY? IF
       s" the signature gives the wrong number of arguments to the type family"

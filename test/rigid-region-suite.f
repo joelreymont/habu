@@ -333,18 +333,25 @@ s" C-RGPUSH ( -- ) RR-RVEC VEC:PUSH drop"  RR-CHECK -1 T=
 s" C-RGFIRST ( ^VEC:vector<rr-pair<a>> -- ^rr-pair<a> ) 0 VEC:AT"  RR-CHECK -1 T=
 s" CAST: RR>RGN ( ^u8 -- ^rr-pair<fresh-region-q> )"  TEST-EVAL:RC  0 T=
 \ (34) memory still holds no other atom, no width, no scope and no linear
-\ value bound to the region left open, and `@` reads no generic record.
+\ value bound to the region left open, and `@` reads no record with a linear
+\ argument.
 REJECTION:CAPTURE
 s" CAST: RR>EXT ( ^u8 -- ^rr-pair<fresh-extent-q> )"  TEST-EVAL:RC  70 T=
 s" the output hands out an atom" RR-DIAG? TTRUE
 REJECTION:CAPTURE
 s" CAST: RR>WID ( ^u8 -- ^rr-pair<width<n>> )"  TEST-EVAL:RC  70 T=
 s" the output is a width" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" TYPED-VARIABLE RR-TVP ^rr-pair<q>"  TEST-EVAL:RC  70 T=
+s" which no storage holds" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" CAST: RR>BOX ( t -- ^rr-pair<t> )"  TEST-EVAL:RC  70 T=
+s" the input may hold a linear value" RR-DIAG? TTRUE
 s" C-RGSCOPE [: RR-SH ;] swap 0 VEC:AT !"  RR-CHECK 0 T=
 s" scoped storage" RR-DIAG? TTRUE
 s" C-RGLIN 0 VEC:AT RR-PID RR-LUSE"  RR-CHECK 0 T=
 s" stored type would hold a linear value" RR-DIAG? TTRUE
-s" C-RGFETCH ( ^rr-pair<a> -- rr-pair<a> ) @"  RR-CHECK 0 T=
+s" C-RGFETCH ( ^rr-pair<RIGID-REGION:rr-tok> -- rr-pair<RIGID-REGION:rr-tok> ) @"  RR-CHECK 0 T=
 s" may be linear or exclusive, and memory holds neither" RR-DIAG? TTRUE
 \ (35) `[type]` of a record open in its region answers a width naming it,
 \ which allocates the record, or a pointer to it, in that region only.
@@ -384,14 +391,16 @@ s" public CAST: RR>PUBN ( n -- ALLOC:region<fresh-region-q> )"  TEST-EVAL:RC  70
 private
 s" mints a pointer or a quotation outside a private section" RR-DIAG? TTRUE
 \ A zeroed region handle is made alone, in a vector or as a field, and read back
-\ once `[type]` restricts its region; `@` of one that may be linear is rejected.
+\ once `[type]` or a pointer to its record restricts its region. A defer and the
+\ word `is` installs in it restrict a record's variable alike.
 s" C-FORGE ( ALLOC:region<c> -- ^ALLOC:region<c> ) [type] ALLOC:region<c> ALLOC:NEW-IN"  RR-CHECK -1 T=
 s" C-INVEC ( ALLOC:region<c> -- ^ALLOC:region<c> ) 1 [type] ALLOC:region<c> VEC:NEW-IN 0 VEC:AT"  RR-CHECK -1 T=
 s" C-HELD ( ALLOC:region<c> -- ^ALLOC:allocator ) [type] rr-hold<c> ALLOC:NEW-IN RR-HOLD-R @ ALLOC:>ALLOCATOR"  RR-CHECK -1 T=
-s" C-HELDV ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @"  RR-CHECK 0 T=
-s" memory holds neither" RR-DIAG? TTRUE
+s" C-HELDV ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @"  RR-CHECK -1 T=
+s" defer RR-DH ( ^rr-hold<a> -- ALLOC:region<a> ) : RR-WH ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @ ; : RR-SETH ( -- ) ['] RR-WH is RR-DH ;"  TEST-EVAL:RC  0 T=
 \ (38) a record holds another region's record only through a pointer; a generic
-\ word takes a closed width-in; only a restricted variable passes `byte-view`.
+\ word takes a closed width-in; a pointer's record restricts its variable, so
+\ it passes `byte-view` and a caller binding it to a linear type is rejected.
 s" C-CROSS ( ALLOC:region<c> ALLOC:region<d> -- ^rr-pair<d> ) drop [type] rr-two<c,d> ALLOC:NEW-IN RR-TWO-INNER"  RR-CHECK 0 T=
 s" field `inner` holds `rr-pair<d>`" RR-DIAG? TTRUE
 s" C-REF ( ALLOC:region<w> -- ^rr-ref<w,c> ) [type] rr-ref<w,c> ALLOC:NEW-IN"  RR-CHECK -1 T=
@@ -400,7 +409,19 @@ s" C-GWO ( width-in<c,rr-box<a>> -- n ) RR-GW"  RR-CHECK 0 T=
 s" takes width-in<q,t>; the stack holds width-in<c,rr-box<a>>" RR-DIAG? TTRUE
 REJECTION:CAPTURE
 s" : RR-H ( ^rr-pair<x> -- ^rr-pair<x> ^u8 ) dup byte-view ; : RR-K ( ^rr-pair<RIGID-REGION:rr-tok> -- ^rr-pair<RIGID-REGION:rr-tok> ^u8 ) RR-H ;"  TEST-EVAL:RC  70 T=
-s" takes ^a; the stack holds ^rr-pair<x>" RR-DIAG? TTRUE
+s" linear type for a stored variable" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" : RR-XH ( ^rr-pair<x> -- ^rr-pair<x> ) ; : RR-XK ( ^rr-pair<fresh-extent-q> -- ^rr-pair<fresh-extent-q> ) RR-XH ;"  TEST-EVAL:RC  70 T=
+s" atom or width for a stored variable" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" : RR-QH ( [ ^rr-pair<x> -- ] -- [ ^rr-pair<x> -- ] ) ; : RR-QK ( [ ^rr-pair<RIGID-REGION:rr-tok> -- ] -- [ ^rr-pair<RIGID-REGION:rr-tok> -- ] ) RR-QH ;"  TEST-EVAL:RC  70 T=
+s" linear type for a stored variable" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" : RR-FH ( rr-box<^rr-pair<x>> -- rr-box<^rr-pair<x>> ) ; : RR-FK ( rr-box<^rr-pair<RIGID-REGION:rr-tok>> -- rr-box<^rr-pair<RIGID-REGION:rr-tok>> ) RR-FH ;"  TEST-EVAL:RC  70 T=
+s" linear type for a stored variable" RR-DIAG? TTRUE
+REJECTION:CAPTURE
+s" : RR-NH ( ^^rr-pair<x> -- ^^rr-pair<x> ) ; : RR-NK ( ^^rr-pair<RIGID-REGION:rr-tok> -- ^^rr-pair<RIGID-REGION:rr-tok> ) RR-NH ;"  TEST-EVAL:RC  70 T=
+s" linear type for a stored variable" RR-DIAG? TTRUE
 \ (39) a declared output a callee's region specializes is offered the fresh name.
 s" C-RGOUT ( ^ALLOC:allocator -- ALLOC:region<c> ) ALLOC:>REGION"  RR-CHECK 0 T=
 s" declare `fresh-region-c` in its place: each call makes a new region" RR-DIAG? TTRUE

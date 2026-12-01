@@ -576,6 +576,12 @@ later that may hold a linear value is `E-CAST-LINEAR`, an atom or a width
 (`E-CAST-LINEAR`). Both identity declarers preserve the stack below their
 operand: `LINEAR: MINT ( R n -- R PKG:tok )` is valid, but different tails are
 `E-CAST-ARITY`.
+A variable in a layout family's type behind a pointer in a word's, `defer`'s
+or quotation row's effect (`p` in `( ^plan2<p> -- )`), a phantom one included,
+takes the restriction `[type]` gives it: `@` and `!` reach the record, and a
+caller binding `p` to a type that may hold a linear value is `E-CAST-LINEAR`,
+and one binding it to a type that hands out an atom or a width, a bare region
+atom aside, is `E-CAST-CLASS`.
 No storage is declared with a type that may hold a linear value (`E-BAD-STORAGE`,
 `stored type may hold a linear value`): a token or a type variable, or a
 quotation over a token, a type variable or different tails, at any depth

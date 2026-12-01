@@ -307,7 +307,7 @@
 \ declared quotation admits. QCON-BEGIN saves the contract's type and row
 \ variables before ordinary unification; QCON-OK? then checks that fitting the
 \ implementation did not specialize, narrow, or merge them, nor restrict a type
-\ variable to a cast's stored types (NLINEAR). Both `is` and a typed quotation
+\ variable to stored types (NLINEAR). Both `is` and a typed quotation
 \ cell use this same contract rule.
 \
 \ Declaration locations: the armed location (CHECKER-DECL-AT!) is the declaring
@@ -3476,7 +3476,7 @@ variable TWALK-D
 
 SCRATCH{
 variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
-\ 4 = a cast's stored type may hold a linear value, 5 = it hands out an atom or a width
+\ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
 }SCRATCH
 
@@ -5987,9 +5987,9 @@ private
 46 constant MD-IS-NOT-DEFER  \ an `is` target names a word that is not deferred (IS-TOK)
 47 constant MD-IS-MISSING    \ `is` ends the checked text with no target (IS-TOK)
 67 constant MD-TYPE-FORM     \ a body's `[type]` names no type storage holds, for a reason TYPE-LIT-WHY does not name
-68 constant MD-STORED-LINEAR \ a type bound to a cast's stored type variable may hold a linear value (TV! STORED-TERM-HIT)
+68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (TV! STORED-TERM-HIT)
 69 constant MD-STORED-CLASS  \ it hands out an atom or a width (TV! STORED-TERM-HIT)
-70 constant MD-IS-STORED     \ a callable's cast-stored type variable meets a cell's unrestricted one (QCON-OK?)
+70 constant MD-IS-STORED     \ a callable's stored type variable meets a cell's unrestricted one (QCON-OK?)
 71 constant MD-DIV-ZERO      \ a literal 0 at an input the callee always divides by (ZERO-AT?)
 72 constant MD-THROW-ZERO    \ a literal 0 at an input the callee always throws (ZERO-AT?)
 73 constant MD-FINALLY-CLEANUP \ a cleanup `finally` or a C2 invoke runs is not `[ -- ]` (CLEANUP-QUOT?, C2-FINISH-QUOT?)
@@ -8262,6 +8262,11 @@ variable SIG-STATES-FACTS   0 SIG-STATES-FACTS !
 variable SIG-FACTS-MODE   0 SIG-FACTS-MODE !
 : SIG-FACTS! ( bool -- ) SIG-FACTS-MODE ! ;
 
+\ While set, the signature parser reads a cast's signature, whose own rule
+\ restricts the variables its pointers' records hold.
+variable SIG-CAST-MODE   0 SIG-CAST-MODE !
+: SIG-CAST! ( bool -- ) SIG-CAST-MODE ! ;
+
 \ While set, a qualified type names the package its qualifier spells, never a
 \ part of the open package.
 variable SIG-EXACT-MODE   0 SIG-EXACT-MODE !
@@ -9531,12 +9536,47 @@ variable ROOT-SET-W
       drow rrow dfacts rfacts or
    ELSE PK! drow RR-SHARED @ dfacts THEN ;
 
+\ A pointer in an effect reaches a record memory holds, so the record's
+\ variables take only what memory holds, as `[type]`'s do.
+: PTR-RECORD-RESTRICT* ( n -- ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         P>REST R-RES
+      REPEAT drop EXIT
+   THEN
+   ISROW IF EXIT THEN
+   t T-RES {: x:n :}
+   x TAG T-PTR = IF
+      x PTR>INNER dup LAYOUT-PARAM? IF NLINEAR-SPREAD* EXIT THEN
+      TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+   THEN ;
+: PTR-RECORD-RESTRICT ( n -- ) TWALK-RESET PTR-RECORD-RESTRICT* ;
+
 \ The rules a signature's rows pass, parsed or built; a rejection sets SGBAD at
 \ the token S. HASR says the rows carry a return clause, whose check names
 \ the parse's text. SCOPE-SUPPLIED? reads the inputs from PD-IN and PR-IN.
 : SIG-ROWS-CHECK ( str n n n n bool bool -- )
    {: s:str din:n dout:n rin:n rout:n hasr:bool ctor:bool :}
    din PD-IN !  rin PR-IN !
+   SIG-CAST-MODE @ SIG-FACTS-MODE @ or 0= IF
+      din PTR-RECORD-RESTRICT  dout PTR-RECORD-RESTRICT
+      rin PTR-RECORD-RESTRICT  rout PTR-RECORD-RESTRICT
+   THEN
    SGBAD @ IF EXIT THEN
    \ The supplied check runs last and SGBAD-SET is first-wins, so its own kind
    \ is latched only when the return-clause, sort and forall checks passed.

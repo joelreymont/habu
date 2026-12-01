@@ -498,8 +498,8 @@ s" TD12-THROW ( tdres<n,n> -- ) throw" CHECK-QUIET-CANDIDATE! 0 T=
 \ type carries the family identity, and a var may bind a width-1 non-linear
 \ layout pointee under a ptr spine. Only LAYOUT-BUFFER may introduce a
 \ family-typed pointer. The one-cell ops are the exact W=1 lowering; pass 2
-\ lowers W>1 from the token's width fact. Linear, open-arg, and untyped or
-\ mismatched addresses fail closed.
+\ lowers W>1 from the token's width fact. Linear-arg, untyped and mismatched
+\ addresses fail closed.
 SUMTYPE tdmemu<a>
   VARIANT uno ;VARIANT
   VARIANT dos ;VARIANT
@@ -527,9 +527,10 @@ s" TDS2-WIDEF ( ^tdres<n,n> -- tdres<n,n> ) @" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDS2-WMIX ( tdres<n,n> ^tdmix<n,n> -- ) !" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDS2-WNIN ( n ^tdres<n,n> -- ) !" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDS2-WNOUT ( ^tdres<n,n> -- n ) @" CHECK-QUIET-CANDIDATE! 0 T=
-\ linear / open args stay fail-closed even at width 1.
+\ a linear arg stays fail-closed even at width 1; a pointer's record restricts
+\ an open one, so it stores.
 s" TDS1-LIN ( tdmemu<tdown> ^tdmemu<tdown> -- ) !" CHECK-QUIET-CANDIDATE! 0 T=
-s" TDS1-OPEN ( tdmemu<a> ^tdmemu<a> -- ) !" CHECK-QUIET-CANDIDATE! 0 T=
+s" TDS1-OPEN ( tdmemu<a> ^tdmemu<a> -- ) !" CHECK-QUIET-CANDIDATE! -1 T=
 \ executed round-trip: store an enum, fetch it, MATCH the fetched value.
 1 LAYOUT-BUFFER TDS1-BUF tdcolor
 : TDS1-P ( -- ^tdcolor ) 0 TDS1-BUF ;

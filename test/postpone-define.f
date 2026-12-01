@@ -8,12 +8,14 @@
 \ type that is not an effect. A definition the checker rejects at the
 \ definer's postpone ; is abandoned, and the next definition compiles. An
 \ effect holds at most 23 type parameters, numbered per effect however many
-\ the file made before. A STRUCTURE's AT answers its element in a package
+\ the file made before. A built effect's pointer to a generic record checks
+\ as its recorded text does. A STRUCTURE's AT answers its element in a package
 \ with its own `*` and `record-at`. The file is also a build source: MAIN
 \ prints the four answers.
 
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
+require src/lib/allocator.f
 
 package POSTPONE-DEFINER
 private
@@ -107,6 +109,15 @@ public
    1 literal
    postpone throw
    postpone ; ;
+
+private
+STRUCTURE pdplan<p> DERIVE addr FIELD rg ALLOC:region<p> ;STRUCTURE
+\ : NAME ( ^pdplan<p> -- ) drop ;
+: MAKE-PLAN-DROP ( str -- )
+   EFFECT:EMPTY s" pdplan" EFFECT:NAMED EFFECT:PTR EFFECT:IN define-word
+   postpone drop
+   postpone ; ;
+s" PLAN-DROP" MAKE-PLAN-DROP
 ;package
 
 package POSTPONE-USER

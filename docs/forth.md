@@ -750,6 +750,17 @@ multi-cell type rationale is `docs/design.md` "Types".
   n -- pair<t> ) …` compiles exactly like the `pair<u8>` row, and so does a row
   carrying an open instance of a family whose parameter is a payload cell
   (`FIELD it a`) below another value.
+- **A pointer's record takes only what memory holds.** Memory holds the
+  record a pointer reaches, so a variable in a layout family's type behind a
+  pointer in a word's, `defer`'s or quotation row's effect, a phantom one
+  included, takes the restriction `[type]` gives it:
+  `( ^plan2<p> -- ALLOC:region<p> ) PLAN2-RG @` loads, a caller binding `p` to
+  a type that may hold a linear value is `E-CAST-LINEAR`, and one binding it to
+  a type that hands out an atom or a width, a bare region atom aside, is
+  `E-CAST-CLASS`. A concrete argument is checked where `@` or `!` meets it
+  (`E-LINEAR-MEMORY`). A cast keeps its own rule below, and no storage is
+  declared with a type variable (`TYPED-VARIABLE V ^plan2<p>` is
+  `E-BAD-STORAGE`).
 - `CAST: NAME ( source -- destination )` declares a checked retype: a reader
   keyword with no body and no `;`, publishing `NAME` as an identity whose call
   sites emit nothing. A conversion that can reject is a checked word that
@@ -827,7 +838,7 @@ multi-cell type rationale is `docs/design.md` "Types".
     as a record's region variable (`^VEC:vector<node<q>>`). The restriction is
     saved with each effect that carries `t`, and a word's recursive calls
     meet the restrictions its whole body gives `t`. `is` rejects a callable
-    whose variable takes only a cast's stored types into a cell whose
+    whose variable takes only stored types into a cell whose
     variable takes any type (`E-CAST-LINEAR`).
     A view cast's element follows the same rule, so `( read-view<p,q,t> --
     ^u8 n )` is rejected; a scope or region variable binds a scope or a
