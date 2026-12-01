@@ -59,6 +59,11 @@ DEFTYPE WIDTH
 : CC-LE  ( -- cc ) 4 >CC ;
 : CC-GT  ( -- cc ) 5 >CC ;
 
+\ The float operations and comparisons, on cells holding a double's bits.
+ENUM fop add sub mul div sqrt ;ENUM
+ENUM fcc lt gt eq le ge ;ENUM
+$7FF8000000000000 constant NAN-MADE   \ the NaN a float operation makes
+
 : CELL-W ( -- width ) 8 >WIDTH ;
 : BYTE-W ( -- width ) 1 >WIDTH ;
 
@@ -416,6 +421,8 @@ ARCHES TYPED-BUFFER EMIT-CMP-LIT-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-FLAG-XT [ vreg vreg vreg cc -- ]
 ARCHES TYPED-BUFFER EMIT-FLAG-LIT-XT [ vreg vreg n cc -- ]
 ARCHES TYPED-BUFFER EMIT-IMM?-XT [ n -- bool ]
+ARCHES TYPED-BUFFER EMIT-FOP-XT [ vreg vreg fop -- ]
+ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
 
 \ Whether EMIT-OP-LIT, EMIT-MUL-LIT, EMIT-CMP-LIT, EMIT-FLAG-LIT and EMIT-OF-LIT
 \ take n as their immediate; each of them requires n to answer true.
@@ -479,6 +486,16 @@ ARCHES TYPED-BUFFER EMIT-IMM?-XT [ n -- bool ]
    d CACHE-DROP  d a b c CUR @ EMIT-FLAG-XT @ execute ;
 : EMIT-FLAG-LIT ( vreg vreg n cc -- ) {: d:vreg a:vreg v:n c:cc :}
    d CACHE-DROP  d a v c CUR @ EMIT-FLAG-LIT-XT @ execute ;
+
+\ EMIT-FOP replaces the double in d with d o s, or with o d when o is unary (s
+\ is then d); a NaN it makes from numbers is NAN-MADE, and of two quiet NaN
+\ operands d's is the answer. EMIT-FFLAG makes d the flag of a c b, false when
+\ either is a NaN. d may be a or b; every other vreg keeps its value, and both
+\ may overwrite the condition codes.
+: EMIT-FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
+   d CACHE-DROP  d s o CUR @ EMIT-FOP-XT @ execute ;
+: EMIT-FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
+   d CACHE-DROP  d a b c CUR @ EMIT-FFLAG-XT @ execute ;
 
 \ ---- memory ------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg width -- ]

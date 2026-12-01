@@ -31,15 +31,6 @@ using WCODE
 2 constant L-DIVISOR
 3 constant L-ACTUAL
 
-\ ---- floats
-\ A float body's locals after sp: the doubles a and b and the answer r.
-2 constant L-A
-3 constant L-B
-4 constant L-R
-
-\ The NaN every float operation that makes one answers.
-$7FF8000000000000 constant NAN-MADE
-
 \ ---- map-anon and munmap
 0 constant MEMORY-0
 
@@ -254,51 +245,13 @@ variable BUF-U
 \ ---- floats
 \ A real is one stack cell holding the double's bits, which f64.load and
 \ f64.store move unchanged.
-: FLOAT-LOCALS, ( -- )  2 U32,  1 U32,  I32 B,  3 U32,  F64 B, ;
 : DONE, ( -- )  0 I32,  OP-END B, ;
-
-: F@, ( n -- )
-   {: k:n :}
-   L-SP GET,  OP-F64-LOAD ALIGN-64 k SCELL MEM, ;
-
-\ Its eight bytes follow the opcode low first.
-: F64, ( n -- )
-   {: v:n :}
-   OP-F64-CONST B,  8 0 do  v i 8 * rshift $FF and B,  loop ;
-
-\ Over x and y on the Wasm stack: x when the double in local c is a NaN, else y.
-: IF-NAN, ( n -- )
-   {: c:n :}
-   c GET,  c GET,  OP-F64-NE B,  OP-SELECT B, ;
-
-\ select.f THE FLOATS' rule without a branch: r becomes NAN-MADE when it is a
-\ NaN, then the operand in local c when that is one.
-: CANON, ( -- )  NAN-MADE F64,  L-R GET,  L-R IF-NAN,  L-R SET, ;
-: PASS, ( n -- )  {: c:n :}  c GET,  L-R GET,  c IF-NAN,  L-R SET, ;
-
-\ ( a b -- r ) by the f64 opcode op; of two NaN operands a is the answer.
-: FARITH-BODY ( n -- )
-   {: op:n :}
-   FLOAT-LOCALS,  0 SP-AT,
-   1 F@,  L-A SET,  0 F@,  L-B SET,
-   L-A GET,  L-B GET,  op B,  L-R SET,
-   CANON,  L-B PASS,  L-A PASS,
-   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 1 SCELL MEM,
-   1 POP-CELLS,  DONE, ;
-
-: FSQRT-BODY ( -- )
-   FLOAT-LOCALS,  0 SP-AT,
-   0 F@,  L-A SET,
-   L-A GET,  OP-F64-SQRT B,  L-R SET,
-   CANON,  L-A PASS,
-   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 0 SCELL MEM,
-   DONE, ;
 
 \ The top cell, loaded by ld, turned by what the caller writes next, stored back
 \ by st: the top does not move.
 : IN-PLACE, ( n -- )
    {: ld:n :}
-   FLOAT-LOCALS,  0 SP-AT,
+   1 U32,  1 U32,  I32 B,  0 SP-AT,
    L-SP GET,  L-SP GET,  ld ALIGN-64 0 SCELL MEM, ;
 
 : ;IN-PLACE, ( n -- )  ALIGN-64 0 SCELL MEM,  DONE, ;
@@ -311,27 +264,6 @@ variable BUF-U
    OP-F64-LOAD IN-PLACE,
    OP-MISC B,  MISC-I64-TRUNC-SAT-F64-S U32,
    OP-I64-STORE ;IN-PLACE, ;
-
-\ The i32 predicate on the Wasm stack, over the i64 0 pushed before it, as a
-\ flag: 0 - extend_u(p), all ones for true.
-: FLAG, ( -- )  OP-I64-EXTEND-I32-U B,  OP-I64-SUB B, ;
-
-\ ( a b -- flag ) by the f64 compare op.
-: FCOMPARE-BODY ( n -- )
-   {: op:n :}
-   FLOAT-LOCALS,  0 SP-AT,
-   L-SP GET,  0 I64,  1 F@,  0 F@,  op B,  FLAG,
-   OP-I64-STORE ALIGN-64 1 SCELL MEM,
-   1 POP-CELLS,  DONE, ;
-
-\ ( a -- flag ) by op against +0.0, whose bits are zero: -0.0 equals it and is
-\ not below it.
-: FCOMPARE0-BODY ( n -- )
-   {: op:n :}
-   FLOAT-LOCALS,  0 SP-AT,
-   L-SP GET,  0 I64,  0 F@,  0 F64,  op B,  FLAG,
-   OP-I64-STORE ALIGN-64 0 SCELL MEM,
-   DONE, ;
 
 
 \ ---- map-anon and munmap
@@ -827,20 +759,8 @@ public
    name s" atomic-cas" STR:=CI if CAS-BODY BODY$ true exit then
    name s" atomic-add" STR:=CI if FETCH-ADD-BODY BODY$ true exit then
    \ ---- floats
-   name s" f+" STR:=CI if OP-F64-ADD FARITH-BODY BODY$ true exit then
-   name s" f-" STR:=CI if OP-F64-SUB FARITH-BODY BODY$ true exit then
-   name s" f*" STR:=CI if OP-F64-MUL FARITH-BODY BODY$ true exit then
-   name s" f/" STR:=CI if OP-F64-DIV FARITH-BODY BODY$ true exit then
-   name s" fsqrt" STR:=CI if FSQRT-BODY BODY$ true exit then
    name s" fnegate" STR:=CI if OP-F64-NEG FSIGN-BODY BODY$ true exit then
    name s" fabs" STR:=CI if OP-F64-ABS FSIGN-BODY BODY$ true exit then
-   name s" f<" STR:=CI if OP-F64-LT FCOMPARE-BODY BODY$ true exit then
-   name s" f>" STR:=CI if OP-F64-GT FCOMPARE-BODY BODY$ true exit then
-   name s" f=" STR:=CI if OP-F64-EQ FCOMPARE-BODY BODY$ true exit then
-   name s" f<=" STR:=CI if OP-F64-LE FCOMPARE-BODY BODY$ true exit then
-   name s" f>=" STR:=CI if OP-F64-GE FCOMPARE-BODY BODY$ true exit then
-   name s" f0<" STR:=CI if OP-F64-LT FCOMPARE0-BODY BODY$ true exit then
-   name s" f0=" STR:=CI if OP-F64-EQ FCOMPARE0-BODY BODY$ true exit then
    name s" s>f" STR:=CI if S>F-BODY BODY$ true exit then
    name s" f>s" STR:=CI if F>S-BODY BODY$ true exit then
    \ ---- map-anon and munmap

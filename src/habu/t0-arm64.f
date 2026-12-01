@@ -501,6 +501,41 @@ variable LINKED                       \ nonzero once this unit calls
 \ one no immediate field holds into x16.
 : IMM? ( n -- bool ) drop true ;
 
+\ ---- floats ------------------------------------------------------------------
+\ A vreg holds a double's bits. A float operation moves its operands into d0
+\ and d1, which no T0 code keeps a value in, as the kernel's float bodies do.
+0 constant FA
+1 constant FB
+
+: D-IN ( n vreg -- ) REG ENC-FMOVXD W ;
+
+: FOP ( vreg vreg fop -- )
+   {: d:vreg s:vreg o:fop :}
+   FA d D-IN
+   o MATCH fop
+      add OF FB s D-IN  FA FA FB ENC-FADD W ENDOF
+      sub OF FB s D-IN  FA FA FB ENC-FSUB W ENDOF
+      mul OF FB s D-IN  FA FA FB ENC-FMUL W ENDOF
+      div OF FB s D-IN  FA FA FB ENC-FDIV W ENDOF
+      sqrt OF FA FA ENC-FSQRT W ENDOF
+   ;MATCH
+   d REG FA ENC-FMOVDX W ;
+
+\ Each condition is false on fcmp's unordered flags, NZCV 0011.
+: FCC-COND ( fcc -- n )
+   MATCH fcc
+      lt OF C-MI ENDOF
+      gt OF C-GT ENDOF
+      eq OF C-EQ ENDOF
+      le OF C-LS ENDOF
+      ge OF C-GE ENDOF
+   ;MATCH ;
+
+: FFLAG ( vreg vreg vreg fcc -- )
+   {: d:vreg a:vreg b:vreg c:fcc :}
+   FA a D-IN  FB b D-IN  FA FB ENC-FCMP W
+   d REG c FCC-COND ENC-CSETM W ;
+
 \ ---- memory ------------------------------------------------------------------
 : LOAD ( vreg vreg width -- )
    {: d:vreg a:vreg w:width :}
@@ -714,6 +749,8 @@ variable LINKED                       \ nonzero once this unit calls
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !
    ['] FLAG-LIT k EMIT-FLAG-LIT-XT !
+   ['] FOP k EMIT-FOP-XT !
+   ['] FFLAG k EMIT-FFLAG-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] TOR k EMIT-TOR-XT !

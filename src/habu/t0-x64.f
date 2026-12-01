@@ -624,6 +624,57 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    a REG v CMP-R
    d c via FLAG-END ;
 
+\ ---- floats ------------------------------------------------------------------
+\ A vreg holds a double's bits, worked in xmm0 and xmm1, which no tier 0 code
+\ keeps a value in. An operation's first ucomisd sets PF where an operand is a
+\ NaN, and the SSE operation and moves after it leave the flags alone. SSE makes
+\ $FFF8000000000000 for a NaN from numbers where the language makes NAN-MADE:
+\ FCLOSE picks rax, NAN-MADE unless an operand was a NaN, where the answer is
+\ one.
+
+: FBIN ( vreg -- ) {: s:vreg :}
+   XMM1 s REG SINK ENC-MOVQ-XR  XMM0 XMM1 SINK ENC-UCOMISD-RR ;
+
+: FCLOSE ( vreg -- ) {: d:vreg :}
+   d REG {: r:r64 :}
+   r XMM0 SINK ENC-MOVQ-RX
+   RAX NAN-MADE >IMM64 SINK ENC-MOV-RI64
+   C-P RAX r SINK ENC-CMOVCC
+   XMM0 XMM0 SINK ENC-UCOMISD-RR
+   C-P r RAX SINK ENC-CMOVCC ;
+
+: FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
+   XMM0 d REG SINK ENC-MOVQ-XR
+   o MATCH fop
+      add OF s FBIN  XMM0 XMM1 SINK ENC-ADDSD-RR ENDOF
+      sub OF s FBIN  XMM0 XMM1 SINK ENC-SUBSD-RR ENDOF
+      mul OF s FBIN  XMM0 XMM1 SINK ENC-MULSD-RR ENDOF
+      div OF s FBIN  XMM0 XMM1 SINK ENC-DIVSD-RR ENDOF
+      sqrt OF XMM0 XMM0 SINK ENC-UCOMISD-RR  XMM0 XMM0 SINK ENC-SQRTSD-RR ENDOF
+   ;MATCH
+   d FCLOSE ;
+
+\ d's low byte where c holds for ucomisd x, y. An unordered pair sets ZF, PF
+\ and CF, so A and AE are false when either is a NaN.
+: FSET ( xmm xmm condition vreg -- ) {: x:xmm y:xmm c:condition d:vreg :}
+   x y SINK ENC-UCOMISD-RR  c d REG R64>N >R8 SINK ENC-SETCC ;
+
+\ a and b are read before d is zeroed, since d may be either; = also needs PF
+\ clear, so rax's zero replaces d's byte when the pair is unordered.
+: FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
+   XMM0 a REG SINK ENC-MOVQ-XR  XMM1 b REG SINK ENC-MOVQ-XR
+   d ZERO
+   c MATCH fcc
+      lt OF XMM1 XMM0 C-A d FSET ENDOF
+      gt OF XMM0 XMM1 C-A d FSET ENDOF
+      le OF XMM1 XMM0 C-AE d FSET ENDOF
+      ge OF XMM0 XMM1 C-AE d FSET ENDOF
+      eq OF
+         RAX R64>N >R32 dup SINK ENC-XOR32-RR
+         XMM0 XMM1 C-E d FSET  C-P d REG RAX SINK ENC-CMOVCC ENDOF
+   ;MATCH
+   d REG SINK ENC-NEG ;
+
 \ ---- memory ------------------------------------------------------------------
 : LOAD ( vreg vreg width -- )
    {: d:vreg a:vreg w:width :}
@@ -872,6 +923,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !
    ['] FLAG-LIT k EMIT-FLAG-LIT-XT !
+   ['] FOP k EMIT-FOP-XT !
+   ['] FFLAG k EMIT-FFLAG-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

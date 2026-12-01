@@ -52,16 +52,20 @@ using WCODE
 
 \ Locals: ctx (the unit's parameter), SP (the data stack pointer), AT (a return
 \ or loop word's address), ENV (the record a reading quotation was called with),
-\ REC (this unit's records), the vregs, CA and CB (the last compare), frame slot k.
+\ REC (this unit's records), the doubles FA, FB and FR (a float operation's
+\ operands and answer), the vregs, CA and CB (the last compare), frame slot k.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-AT
 3 constant L-ENV
 4 constant L-REC
-5 constant L-VREG
-20 constant L-CA
-21 constant L-CB
-22 constant L-SLOT
+5 constant L-FA
+6 constant L-FB
+7 constant L-FR
+8 constant L-VREG
+23 constant L-CA
+24 constant L-CB
+25 constant L-SLOT
 17 constant FIXED-I64                \ the i64 locals before the frame
 
 \ ---- the sink ------------------------------------------------------------------
@@ -147,12 +151,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    c I32,  c TOP@,  k I64,  OP-I64-ADD B,  0 ST64, ;
 
 \ A unit is a function (i32 ctx) -> (i32 status): four i32 locals, SP, AT, ENV
-\ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count CLOSE writes.
+\ and REC, three f64 locals, then FIXED-I64 + FRAME-CELLS i64 locals, a padded
+\ count CLOSE writes.
 : UNIT-BEGIN ( -- )
    HERE-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   2 B,  4 B,  I32 B,
+   3 B,  4 B,  I32 B,  3 B,  F64 B,
    HERE-OFF COUNT-AT !  FIXED-I64 PAD32,  I64 B,
    SP@,
    HERE-OFF BODY-AT ! ;
@@ -327,16 +332,65 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : CMP-LIT ( vreg n -- ) {: a:vreg v:n :}
    a GET-REG  L-CA SET,  v I64,  L-CB SET, ;
 
-\ Over 0, a and b on the Wasm stack: 0 minus the zero-extended i32 condition,
-\ -1 when it holds, else 0.
-: FLAG-END ( vreg cc -- ) {: d:vreg c:cc :}
-   c COND B,  OP-I64-EXTEND-I32-U B,  OP-I64-SUB B,  d SET-REG ;
+\ Over 0, a and b on the Wasm stack: 0 minus the zero-extended i32 condition
+\ compare op answers, -1 when it holds, else 0.
+: FLAG-END ( vreg n -- ) {: d:vreg op:n :}
+   op B,  OP-I64-EXTEND-I32-U B,  OP-I64-SUB B,  d SET-REG ;
 
 : FLAG ( vreg vreg vreg cc -- ) {: d:vreg a:vreg b:vreg c:cc :}
-   0 I64,  a GET-REG  b GET-REG  d c FLAG-END ;
+   0 I64,  a GET-REG  b GET-REG  d c COND FLAG-END ;
 
 : FLAG-LIT ( vreg vreg n cc -- ) {: d:vreg a:vreg v:n c:cc :}
-   0 I64,  a GET-REG  v I64,  d c FLAG-END ;
+   0 I64,  a GET-REG  v I64,  d c COND FLAG-END ;
+
+\ ---- floats --------------------------------------------------------------------
+\ A vreg holds a double's bits; each operation reinterprets them.
+
+: F-GET ( vreg -- ) GET-REG  OP-F64-REINTERPRET-I64 B, ;
+
+\ Its eight bytes follow the opcode low first.
+: F64, ( n -- ) {: v:n :}
+   OP-F64-CONST B,  8 0 do  v i 8 * rshift $FF and B,  loop ;
+
+\ Over x and y on the Wasm stack: x when the double in local c is a NaN, else y.
+: IF-NAN, ( n -- ) {: c:n :}
+   c GET,  c GET,  OP-F64-NE B,  OP-SELECT B, ;
+
+\ The NaN rule, a module's only copy of it, without a branch: FR becomes
+\ NAN-MADE when it is a NaN, then the operand in local c when that is one.
+: CANON, ( -- ) NAN-MADE F64,  L-FR GET,  L-FR IF-NAN,  L-FR SET, ;
+: PASS, ( n -- ) {: c:n :} c GET,  L-FR GET,  c IF-NAN,  L-FR SET, ;
+
+: FCC-CODE ( fcc -- n )
+   MATCH fcc
+      lt OF OP-F64-LT ENDOF
+      gt OF OP-F64-GT ENDOF
+      eq OF OP-F64-EQ ENDOF
+      le OF OP-F64-LE ENDOF
+      ge OF OP-F64-GE ENDOF
+   ;MATCH ;
+
+\ FR becomes FA op s under the rule, all but FA's pass.
+: FOP2, ( vreg n -- ) {: s:vreg op:n :}
+   s F-GET  L-FB SET,
+   L-FA GET,  L-FB GET,  op B,  L-FR SET,
+   CANON,  L-FB PASS, ;
+
+: FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
+   d F-GET  L-FA SET,
+   o MATCH fop
+      add OF s OP-F64-ADD FOP2, ENDOF
+      sub OF s OP-F64-SUB FOP2, ENDOF
+      mul OF s OP-F64-MUL FOP2, ENDOF
+      div OF s OP-F64-DIV FOP2, ENDOF
+      sqrt OF L-FA GET,  OP-F64-SQRT B,  L-FR SET,  CANON, ENDOF
+   ;MATCH
+   \ FA passes last, so of two NaN operands d is the answer.
+   L-FA PASS,
+   L-FR GET,  OP-I64-REINTERPRET-F64 B,  d SET-REG ;
+
+: FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
+   0 I64,  a F-GET  b F-GET  d c FCC-CODE FLAG-END ;
 
 \ ---- memory ------------------------------------------------------------------
 : LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
@@ -623,6 +677,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] FLAG k EMIT-FLAG-XT !
    ['] FLAG-LIT k EMIT-FLAG-LIT-XT !
    ['] IMM? k EMIT-IMM?-XT !
+   ['] FOP k EMIT-FOP-XT !
+   ['] FFLAG k EMIT-FFLAG-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

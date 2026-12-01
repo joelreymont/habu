@@ -860,6 +860,24 @@ variable PENDING
    drop
    TOP MAT  TOP REMOVE  0 c COMPARE-LIT ;
 
+: FOP2 ( fop -- ) {: o:fop :}
+   2 ENSURE
+   INTO-SECOND {: d:vreg s:vreg :}
+   d s o EMIT-FOP
+   TOP REMOVE ;
+
+: FOP1 ( fop -- ) {: o:fop :} 1 ENSURE TOP NO-ENTRY OWN dup o EMIT-FOP ;
+
+: FCMP2 ( fcc -- ) {: c:fcc :}
+   2 ENSURE
+   TOP 1- MAT TOP MAT  REMOVE2 {: a:vreg b:vreg :}
+   ALLOC {: d:vreg :}
+   d a b c EMIT-FFLAG
+   d PUSH-REG ;
+
+\ Against +0.0, whose bits are zero: -0.0 equals it and is not below it.
+: FCMP0 ( fcc -- ) 0 PUSH-CONST FCMP2 ;
+
 \ ---- opening and closing structures ------------------------------------------
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
    CS-N @ {: k:n :}
@@ -1809,6 +1827,9 @@ variable CATCH-REC                   \ catch's
    s" PTR>N" 50 OP-MAP  s" str>" 51 OP-MAP  s" chars" 52 OP-MAP
    s" NULL-PTR" 53 OP-MAP  s" u16@" 54 OP-MAP  s" u32@" 55 OP-MAP
    s" u16!" 56 OP-MAP  s" u32!" 57 OP-MAP  s" data-base" 58 OP-MAP
+   s" f+" 59 OP-MAP  s" f-" 60 OP-MAP  s" f*" 61 OP-MAP  s" f/" 62 OP-MAP
+   s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
+   s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
    s" catch" SEEDED CATCH-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2034,6 +2055,18 @@ DYNAMIC-BUFFER COUNT-SLOT n
       56 of a CELL1 2 >WIDTH STORE true endof
       57 of a CELL1 4 >WIDTH STORE true endof
       58 of PUSH-BASE true endof
+      59 of a CELL1 construct fop add FOP2 true endof
+      60 of a CELL1 construct fop sub FOP2 true endof
+      61 of a CELL1 construct fop mul FOP2 true endof
+      62 of a CELL1 construct fop div FOP2 true endof
+      63 of a CELL1 construct fcc lt FCMP2 true endof
+      64 of a CELL1 construct fcc gt FCMP2 true endof
+      65 of a CELL1 construct fcc eq FCMP2 true endof
+      66 of a CELL1 construct fcc le FCMP2 true endof
+      67 of a CELL1 construct fcc ge FCMP2 true endof
+      68 of a CELL1 construct fcc lt FCMP0 true endof
+      69 of a CELL1 construct fcc eq FCMP0 true endof
+      70 of a CELL1 construct fop sqrt FOP1 true endof
       NO-INLINE
    endcase ;
 

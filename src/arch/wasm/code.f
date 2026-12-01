@@ -83,6 +83,8 @@ $A3 constant OP-F64-DIV
 $A7 constant OP-I32-WRAP-I64
 $AD constant OP-I64-EXTEND-I32-U
 $B9 constant OP-F64-CONVERT-I64-S
+$BD constant OP-I64-REINTERPRET-F64
+$BF constant OP-F64-REINTERPRET-I64
 
 $FC constant OP-MISC                 \ the prefix each MISC- opcode follows
 6 constant MISC-I64-TRUNC-SAT-F64-S
