@@ -12,6 +12,7 @@ require src/lib/memory.f
 require src/lib/uri.f
 require src/lib/vector.f
 require src/lib/base64.f
+require src/lib/uuid.f
 require src/lib/reason.f
 require src/lib/odata/metadata.f
 
@@ -67,11 +68,9 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 : SHAPE-BYTE? ( u8 u8 -- bool )
    {: c:u8 k:u8 :}
    k [char] d = if c STR:DIGIT? exit then
-   k [char] x = if c STR:HEX-DIGIT? exit then
    c k = ;
 
-\ The bytes at AT match SHAPE: `d` a digit, `x` a hex digit, any other
-\ byte itself.
+\ The bytes at AT match SHAPE: `d` a digit, any other byte itself.
 : SHAPE ( str n str -- str n )
    {: s:str at:n pat:str :}
    at pat STR:LEN + s STR:LEN <= FITS
@@ -120,8 +119,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
       some OF dup lo >= swap hi <= and FITS ENDOF
    ;MATCH ;
 
-: GUID ( str -- )
-   0 s" xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" SHAPE WHOLE ;
+: GUID ( str -- ) UUID:TEXT? FITS ;
 
 : DECIMAL ( str -- ) 0 SIGN DIGIT-RUN FRACTION WHOLE ;
 : FLOAT ( str -- ) 0 SIGN DIGIT-RUN FRACTION EXPONENT WHOLE ;
