@@ -2249,22 +2249,31 @@ variable WARN-LINES
 
 
 \ ABANDON opens no cancel connection, so cancel-target reachability cannot
-\ affect it, and the SLEEPING check proves no cancel left the client: a cancel
-\ would have ended the sleep.
+\ affect it. The insert waits on w's lock when ABANDON runs, and the server
+\ does not watch a client while it waits on a lock, so the insert outlives
+\ its client and commits once w lets the lock go. A cancel would have failed
+\ it in its wait, so one row proves no cancel left the client, however long
+\ any step takes: no clock decides the outcome.
 : ABANDON-CASES ( -- )
    s" abandon closes a pending statement at once and sends no cancel" T-LABEL
+   OPEN {: w :}
+   w s" drop table if exists pqtabandon" EXEC-OK
+   w s" create table pqtabandon (id int)" EXEC-OK
+   w s" begin" EXEC-OK
+   w s" lock table pqtabandon in exclusive mode" EXEC-OK
    OPEN {: c :}
-   c s" set statement_timeout='1s'" EXEC-OK
    c BACKEND {: backend:n :}
-   c s" select pg_sleep(5)" SEND
+   c s" insert into pqtabandon values (1)" SEND
+   w backend AWAIT-LOCK
    mono-ns {: started:n :}
    c PG:ABANDON
    started ELAPSED-MS PROMPT-MS < TTRUE
    c PG:LIVE? TFALSE
-   OPEN {: w :}
-   w backend SLEEPING 1 T=
-   \ The statement_timeout and the dead client socket end the backend.
+   w s" rollback" EXEC-OK
+   \ The insert commits, then the backend finds its client gone and ends.
    w backend AWAIT-GONE
+   w s" select count(*) from pqtabandon" [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
+   w s" drop table pqtabandon" EXEC-OK
    s" abandon of a closed handle is E-HANDLE" T-LABEL
    c [: ABANDON-KEEP ;] catch {: stale code:n :}
    code E-HANDLE T=
