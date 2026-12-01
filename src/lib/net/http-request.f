@@ -759,20 +759,29 @@ private
    again ;
 
 
+: SIZE-TAIL? ( n n n -- bool ) {: idx:n at:n end:n :}
+   at end >= if true exit then
+   idx at AT-BYTE {: c:n :}
+   c SEMICOLON = if true exit then
+   c SP = c TAB = or 0= if false exit then
+   idx at 1+ end RECURSE ;
+
+
 : HEX-SCAN ( n n n n -- n ) {: idx:n at:n end:n value:n :}
    at end >= if value exit then
    idx at AT-BYTE {: c:n :}
-   c SEMICOLON = if value exit then
-   c STR:HEX-DIGIT? 0= if -1 exit then
+   c STR:HEX-DIGIT? 0= if idx at end SIZE-TAIL? if value else -1 then exit then
    c STR:HEX-DIGIT-VALUE {: digit:n :}
    value MEM-MAX-N digit - HEX-BASE / > if -1 exit then
    value HEX-BASE * digit + {: next:n :}
    idx at 1+ end next RECURSE ;
 
 
-\ The chunk size is the hex prefix of its framing line, up to any extension.
+\ A size line is one or more hex digits, optional spaces and tabs, then an
+\ extension or the line's end (RFC 9112 7.1); any other line answers -1.
 : CHUNK-SIZE ( n n n -- n ) {: idx:n at:n end:n :}
    end at <= if -1 exit then
+   idx at AT-BYTE STR:HEX-DIGIT? 0= if -1 exit then
    idx at end 0 HEX-SCAN ;
 
 

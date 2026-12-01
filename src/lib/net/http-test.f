@@ -1656,6 +1656,36 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" chunked" TRANSCRIBE ;
 
 
+: BAD-SIZE ( str -- )
+   {: line:str :}
+   REQ-RESET
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" REQ+
+   line REQ+
+   s\" \r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   line T-LABEL
+   s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
+   s" bad_request: " HAS? TTRUE ;
+
+
+\ A size line with no digit, or with more than blanks between its digits and
+\ its extension, is malformed, not the last chunk.
+: CHUNK-BAD-SIZE-CASE ( -- )
+   s" ;x" BAD-SIZE
+   s" 5 x" BAD-SIZE
+   T-LABEL-CLEAR ;
+
+
+\ Spaces and tabs may follow a chunk size, before its extension or line end.
+: CHUNK-SPACE-CASE ( -- )
+   REQ-RESET
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" REQ+
+   s\" 5 ;ext=1\r\nhello\r\n6\t\r\n world\r\n0\r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qbytes\q:11}" HAS? TTRUE ;
+
+
 \ An odd configured limit catches exact and one-past comparisons for both
 \ framings. The body is read through a real TCP connection and returned through
 \ a borrowed BODY$ byte, so its mapping must live through SEND. The worker
@@ -3636,6 +3666,8 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    LONG-SEGMENT-BODY-CASE
    CODING-CASE
    CHUNKED-CASE
+   CHUNK-BAD-SIZE-CASE
+   CHUNK-SPACE-CASE
    UNREAD-BODY-CASE
    CONTINUE-CASES
    SWALLOW-CASE
