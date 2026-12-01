@@ -389,14 +389,12 @@ public
 private
 
 \ ---- LBUF: the block -----------------------------------------------------------
-\ A buffer block's header cells; an unbound block reads 0 in all but STRIDE.
+\ A deferred block's header cells; an unbound block reads 0 in all but STRIDE.
 public
 
-0 constant OFF        \ fixed: the elements' byte offset from the block
 1 constant CAP        \ allotted elements
 2 constant CNT        \ live elements
 3 constant STRIDE     \ an element's width in cells
-4 constant HEAD-CELLS
 
 private
 
@@ -474,16 +472,6 @@ public
 
 private
 
-\ Element i of the block.
-: ELEMENT ( n ^n -- ^n )
-   {: i:n v:^ :}
-   v  v OFF cells + @ +  i v STRIDE cells + @ * cells + ;
-
-\ Element i of the deferred block.
-: DEFERRED-ELEMENT ( n ^n -- ^n )
-   {: i:n v:^ :}
-   v REGION@  i v STRIDE cells + @ * cells + ;
-
 \ Binds the block in the cell to count elements, as LDEFER-BIND does.
 : BIND ( n ^^n -- )
    {: count:n b:^ :}
@@ -496,8 +484,7 @@ private
    b @ {: v:^ :}
    count v  v STRIDE cells + @  LDEFER-GROW ;
 
-\ A buffer's children are made over these routines' entries.
-CAST: AS-ENTRY ( [ n ^n -- ^n ] -- n )
+\ A deferred buffer's companions are made over BIND's and GROW's entries.
 CAST: AS-RESIZE-ENTRY ( [ n ^^n -- ] -- n )
 
 CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )

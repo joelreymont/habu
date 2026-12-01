@@ -113,13 +113,6 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 : HEAD-CTL ( ^^a -- ^n ) CTL-OFF + byte-view cell-view ;
 : HEAD-WIDTH ( ^^a -- n ) WIDTH-OFF + byte-view cell-view @ ;
 
-\ Element idx of the record's storage. Growth can replace the storage, so it fetches the
-\ head on every access; the width is read inline so an access stays one call
-\ deep.
-: ELEMENT ( n ^^a -- ^a )
-   {: idx:n cb:^ :}
-   cb @  idx  cb WIDTH-OFF + byte-view cell-view @  * + ;
-
 \ Reserves count elements in the record the cell holds.
 : ENSURE ( n ^^^a -- )
    {: count:n b:^ :}

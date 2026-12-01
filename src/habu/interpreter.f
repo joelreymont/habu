@@ -2607,11 +2607,8 @@ EXPORT CHECK:REC-WIDE-PUBLISH
 
 \ The handle of a routine child's routine.
 : ROUTINE$ ( n -- str ) {: shape:n :}
-   shape CHILD-ABI:BUFFER = if s" private LBUF ELEMENT" exit then
-   shape CHILD-ABI:DEFERRED = if s" private LBUF DEFERRED-ELEMENT" exit then
    shape CHILD-ABI:BIND = if s" private LBUF BIND" exit then
    shape CHILD-ABI:GROW = if s" private LBUF GROW" exit then
-   shape CHILD-ABI:DYNAMIC = if s" private DYNAMIC-STORAGE ELEMENT" exit then
    shape CHILD-ABI:RESERVE = if s" private DYNAMIC-STORAGE ENSURE" exit then
    shape CHILD-ABI:RELEASE = if s" private DYNAMIC-STORAGE EMPTY" exit then
    shape CHILD-ABI:SLOT = if s" private TASK SLOT" exit then
