@@ -4,11 +4,12 @@
 \ credentials, On-Behalf-Of, the authorization code grant and the refresh
 \ grant, and signs RS256 with JWS-FIXTURE's key under kid "test-issuer".
 \ Issued tokens carry tid "test-tenant" for client credentials and codes.
-\ An access token's aud is the resource its scope names, and its azpacr is
-\ "0" for a public client, "1" for one that sent its secret. A person's access
-\ token carries scp: the text after the last `/` of each scope that is not
-\ OpenID Connect's, in order, .default left out; a list naming none grants
-\ access_as_user, the one permission each resource here exposes.
+\ An access token's aud is the id of the client stated with the App ID URI its
+\ scope names, else that resource, and its azpacr is "0" for a public client,
+\ "1" for one that sent its secret. A person's access token carries scp: the
+\ text after the last `/` of each scope that is not OpenID Connect's, in
+\ order, .default left out; a list naming none grants access_as_user, the one
+\ permission each resource here exposes.
 \ /authorize signs the person in at once as the login_hint's oid (a fixed one
 \ without it; "denied" declines) and redirects with a code, a JWS the issuer
 \ signed whose use is "code", which holds the request's redirect URI, PKCE
@@ -293,9 +294,18 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
       next
    again ;
 
-\ The resource the form's scope names, as Entra names the audience; empty
-\ when it names none.
-: AUDIENCE$ ( -- str ) SCOPE FIELD$ drop RESOURCE drop ;
+\ The audience Entra v2 gives a resource: the id of the client stated with it
+\ as App ID URI, else the resource itself.
+: AUD$ ( str -- str )
+   {: res:str :}
+   res STR:LEN 0= if res exit then
+   CLIENT-COUNT @ 0 ?do
+      i URI$ res STR:= if i ID$ unloop exit then
+   loop res ;
+
+\ The audience of the resource the form's scope names; empty when it names
+\ none.
+: AUDIENCE$ ( -- str ) SCOPE FIELD$ drop RESOURCE drop AUD$ ;
 
 
 \ Input's fault: a JSON reader code JSON:INPUT-FAULT? names, or malformed
@@ -561,8 +571,8 @@ private
 \ The presented token is an authorization code.
 : CODE? ( -- bool ) SLOT PRESENTED @ s" use" s" code" MEMBER-IS? ;
 
-\ The code grant's audience: the resource the code's scope names, else the
-\ client id; borrowed from NOTE.
+\ The code grant's audience: AUD$ of the resource the code's scope names, else
+\ the client id; borrowed from NOTE or the clients.
 : GRANTED$ ( -- str )
    NOTE VEC-OF {: v:^ :}
    v 0 VEC:RESIZE
@@ -570,7 +580,7 @@ private
       none OF ENDOF
       some OF v JSON:APPEND-STRING ENDOF
    ;MATCH
-   v VEC$ RESOURCE if exit then
+   v VEC$ RESOURCE if AUD$ exit then
    drop CLIENT-ID FIELD$ drop ;
 
 \ The ID token's claims (OpenID Connect Core 2): the code's person, tenant and

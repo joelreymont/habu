@@ -367,13 +367,13 @@ PAST-CAP BUFFER: OVERSIZE
 
 : CLIENT-CREDENTIALS ( -- )
    s" client credentials issue a token signed with the served key" T-LABEL
-   CREDENTIALS ASK s" api://up" ANSWERED
+   CREDENTIALS ASK s" app" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" app" T$=
    CLAIMS$ s" tid" MEMBER$ s" test-tenant" T$=
    s" a form media type in capitals with a charset is accepted" T-LABEL
    CREDENTIALS
    s" /token" s" Content-Type: Application/X-WWW-Form-URLEncoded ; charset=UTF-8" FORM$ POST
-   s" api://up" ANSWERED ;
+   s" app" ANSWERED ;
 
 : CLIENTS ( -- )
    s" a wrong secret is invalid_client" T-LABEL
@@ -508,7 +508,7 @@ PAST-CAP BUFFER: OVERSIZE
    LOCATION$ s" &state=st-1" STR:ENDS-WITH? TTRUE
    s" ?code=" SENT$ CODE-ROW COPY CODE-U !
    s" the code and its verifier redeem for tokens and an ID token" T-LABEL
-   BACK VERIFIER REDEEM s" api://up" ANSWERED
+   BACK VERIFIER REDEEM s" app" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-7" T$=
    CLAIMS$ s" tid" MEMBER$ s" test-tenant" T$=
    CLAIMS$ s" scp" MEMBER$ s" read" T$=
@@ -1237,7 +1237,7 @@ TASKS!
    0 SERVE-ON
    ADDRESSES
    HTTP:STOP
-   ISSUER$ s" api://up" KEYS-URL$ BEARER:ISSUER!
+   ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
    DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CODES MINTS
    BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-IDENTITY BEARER-FAULTS
