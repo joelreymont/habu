@@ -172,13 +172,14 @@ TASK:MIN-STACK TASK:TASK HALTEE
    TRUE-PATH [: SIGNAL-WATCH-BODY ;] PROCESS-PTY:WITH-TARGET ;
 
 \ Drive the same storm through the terminal's data descriptor, first a quiet
-\ deadline, then real bytes. No input is written to echo back.
+\ deadline while the target is still gated, so nothing can arrive in it, then
+\ real bytes once it is launched. No input is written to echo back.
 : SIGNAL-OUTPUT-BODY ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:LAUNCH
    1000 prof-rate 1000000 prof-on
    mono-ns {: started:n :}
    SIGNAL-BYTES @ 64 100 PROCESS-PTY:AWAIT-BYTES {: quiet:n :}
    mono-ns started - {: elapsed:n :}
+   PROCESS-PTY:LAUNCH
    \ A negative timeout is POLL's own unbounded wait, signals or not.
    SIGNAL-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES drop
    prof-off
