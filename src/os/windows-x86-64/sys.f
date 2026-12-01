@@ -86,27 +86,11 @@ $8000 constant MEM-RELEASE
    n WIN-UNFRAME,
    n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
 
-\ Reads a byte of each page of [rsi, rsi + rdx) so the handler commits it first:
-\ a call that hands the buffer to the kernel (WriteFile) fails on an uncommitted
-\ page instead of faulting.
-: PROBE, ( -- )
-   LBL LBL {: page:label done:label :}
-   RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   RAX RSI RDX 1 0 MEM-IDX ASM-SINK ENC-LEA       \ rax = the end
-   RCX RSI ASM-SINK ENC-MOV-RR
-   RCX -4096 >IMM32 ASM-SINK ENC-AND-RI32
-   page LBL,
-   R11 RCX MEM-AT ASM-SINK ENC-MOVZX-8-RM
-   RCX 4096 >IMM32 ASM-SINK ENC-ADD-RI32
-   RCX RAX ASM-SINK ENC-CMP-RR  C-B page JCC,
-   done LBL, ;
-
 \ ---- the runtime's OS calls ----------------------------------------------------
 \ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
 \ written count are 32 bits wide, so both are read zero-extended.
 : OS-WRITE, ( -- )
    LBL {: have:label :}
-   PROBE,
    RAX RDI ASM-SINK ENC-MOV-RR
    RDI 2 >IMM8 ASM-SINK ENC-CMP-RI8  C-A have JCC,
    RCX -10 >IMM32 ASM-SINK ENC-MOV-RI32

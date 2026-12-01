@@ -9,16 +9,17 @@
 \ section, which starts on a page and so needs no slide. The table is page
 \ runs [off][bytes], each moving the next bytes of that mapping to DATA + off,
 \ then one record [from][to], the carrier's cell runs as offsets from the
-\ mapping's start, CARRIER-VA or .data's address. A stripped program's carrier
-\ holds its stored region's bytes, then the cell runs of every other non-zero
-\ cell: a page run, when the region holds a byte, moves the slide and the
-\ stored bytes. An engine's holds the copy's ELF:PAGE-BYTES pages that hold a
-\ non-zero cell, in page runs, and no cell runs. The link also writes the
-\ header cells HEADER-CELLS names, and a Mach-O image lists the code ones. An
-\ engine's link adds the records: the target kernel's primitives, then the
-\ build's, each build record and wordlist id renumbered for the target
-\ (RECORD-IMAGE), and the record list. LINKER:WRITE writes the linked program;
-\ the other words are LINKER's own.
+\ mapping's start, CARRIER-VA or .data's address. A PE table ends with one more
+\ cell, the bytes from DATA-VA the static data spans, which start-up commits.
+\ A stripped program's carrier holds its stored region's bytes, then the cell
+\ runs of every other non-zero cell: a page run, when the region holds a byte,
+\ moves the slide and the stored bytes. An engine's holds the copy's
+\ ELF:PAGE-BYTES pages that hold a non-zero cell, in page runs, and no cell
+\ runs. The link also writes the header cells HEADER-CELLS names, and a Mach-O
+\ image lists the code ones. An engine's link adds the records: the target
+\ kernel's primitives, then the build's, each build record and wordlist id
+\ renumbered for the target (RECORD-IMAGE), and the record list.
+\ LINKER:WRITE writes the linked program; the other words are LINKER's own.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -568,9 +569,8 @@ variable COPY-RUN-AT
    s" build for a Linux or macOS target" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ After PLACE-ROUTINES: at an 8-byte boundary the copy with the header cells
-\ written, as cell runs then the DATA list for a Mach-O image, as CARRIER-RUNS,
-\ then an empty list for an ELF or PE one.
+\ After PLACE-ROUTINES: the copy, its header cells written, at an 8-byte
+\ boundary in the image format's table form, then the DATA list.
 : DATA-IMAGE ( RTARGET:image -- )
    {: image:RTARGET:image :}
    NATIVE:SIZE CODE-END !
@@ -584,7 +584,7 @@ variable COPY-RUN-AT
    image MATCH RTARGET:image
       macho OF 0 COPY-N ['] NATIVE:U64, RUNS, ENDOF
       elf OF CARRIER-RUNS, ENDOF
-      pe OF CARRIER-RUNS, ENDOF
+      pe OF CARRIER-RUNS,  DATA-IMAGE-LEN NATIVE:U64, ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF
    ;MATCH
    LIMAGE-END NATIVE:LABEL@ NATIVE:BIND

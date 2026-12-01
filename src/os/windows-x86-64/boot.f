@@ -1,10 +1,13 @@
 \ boot.f - the windows-x86-64 seam's boot words, package X64BOOT: the VM
-\ stacks, the DATA window and its fill from the PE carrier, the argument and
-\ environment vectors, and the vectored exception handler that commits DATA's
-\ pages on first touch.
+\ stacks, the DATA window, the commit of its static data and its fill from the
+\ PE carrier, the argument and environment vectors, and the vectored exception
+\ handler that commits DATA's other pages on first touch.
 \
-\ Windows never overcommits, so DATA is reserved whole at DATA-VA and each page
-\ is committed by the handler when code first touches it.
+\ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
+\ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
+\ fails with ERROR_NOACCESS, and no handler runs, so start-up commits the
+\ static data and `allot` the bytes it hands out. The handler commits any other
+\ page when code first touches it.
 \
 \ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
 \ line and one block of NAME=value strings, both converted to UTF-8 by
@@ -51,6 +54,10 @@ variable DATA-FAULT
 \ and FAULT-STUBS, binds.
 variable ARGS-BAD
 
+\ The label of the line a failed commit of the static data dies with, which
+\ DATA-FILL, makes and FAULT-STUBS, binds.
+variable COMMIT-BAD
+
 : STACK-BAD$ ( -- str )
    s" hb: reserving and committing a guarded VM stack failed; its size in bytes:" ;
 : DATA-BAD$ ( -- str )
@@ -91,14 +98,20 @@ variable ARGS-BAD
    0 >R32 RAX PE:CARRIER-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX FIXED-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
-\ Stores the cell runs the table's last record [from][to] names, then copies
-\ each page run [off][bytes] from the carrier, in order, to DATA + off.
+\ Commits DATA up to the table's last cell, rsi = it at COMMIT-BAD; then stores
+\ the cell runs the record [from][to] before it names, and the page runs.
 : DATA-FILL, ( label label -- )
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
+   LBL COMMIT-BAD !
    R9 last MOVABS,
-   R8 R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
    RSI R9 -8 MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI FIXED-LAYOUT:DATA-VA VA>N IMM64,
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH  ALLOC,
+   C-B COMMIT-BAD @ >LABEL JCC,
+   R8 R9 -24 MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI R9 -16 MEM-OFF ASM-SINK ENC-MOV-RM
    CARRIER-BASE,
    R8 RAX ASM-SINK ENC-ADD-RR
    RSI RAX ASM-SINK ENC-ADD-RR
@@ -108,7 +121,7 @@ variable ARGS-BAD
    R9 first MOVABS,
    more LBL,
    RAX last MOVABS,
-   RAX 16 >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX 24 >IMM8 ASM-SINK ENC-SUB-RI8
    R9 RAX ASM-SINK ENC-CMP-RR C-AE done JCC,
    RDI R9 MEM-AT ASM-SINK ENC-MOV-RM
    RCX R9 8 MEM-OFF ASM-SINK ENC-MOV-RM
@@ -119,7 +132,8 @@ variable ARGS-BAD
    more JMP,
    done LBL, ;
 
-\ Nothing: DATA-REGION, registered the handler, which DATA's first store needs.
+\ Nothing: DATA-REGION, registered the handler, which a page neither start-up
+\ nor `allot` commits needs.
 : INSTALL-CRASH, ( label label -- ) 2drop ;
 
 \ The vectored handler: a read or write fault inside DATA commits its page
@@ -152,6 +166,9 @@ variable ARGS-BAD
    failed LBL,
    s" hb: committing data memory failed; the faulting address:"
    EXIT-STATUS:SYSTEM RDX X64CRASH:DIE-LINE-VALUE,
+   COMMIT-BAD @ >LABEL LBL,
+   s" hb: committing the static data failed: Windows' commit limit is below its size in bytes:"
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
    ARGS-BAD @ >LABEL LBL,
    ARGS-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    last LBL, ;
@@ -376,6 +393,21 @@ $5C constant BACKSLASH-BYTE
 public
 
 : CB-SELF, ( -- ) ;
+
+\ `allot`'s grow path, rdx = the old DP and rdi = the new one, at or above it:
+\ commits [rdx, rdi). Keeps every register but rax, rcx and r11.
+: ALLOT-COMMIT, ( -- )
+   LBL {: done:label :}
+   RDX RDI ASM-SINK ENC-CMP-RR  C-E done JCC,
+   PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,
+   RCX RDI ASM-SINK ENC-MOV-RR  RCX RDX ASM-SINK ENC-SUB-RR  RCX ASM-SINK ENC-PUSH
+   RDX ASM-SINK ENC-PUSH
+   s" VirtualAlloc" 4 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE done JCC,
+   RAX RDI ASM-SINK ENC-MOV-RR  RAX RDX ASM-SINK ENC-SUB-RR
+   s" hb: committing the allotted data failed: Windows' commit limit is below its size in bytes:"
+   EXIT-STATUS:SYSTEM RAX X64CRASH:DIE-LINE-VALUE,
+   done LBL, ;
 
 \ No profiler entry: neither label is bound, and nothing refers to them.
 : SAMPLE-ENTRY, ( label label -- ) 2drop ;

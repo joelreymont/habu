@@ -877,6 +877,9 @@ public
 : CB-SELF, ( -- )
    X64ASM:RAX 0 X64CODE:ASM-SINK X64ASM:ENC-MOV-FS ;
 
+\ Nothing: a system call reads or writes an untouched page of DATA as code does.
+: ALLOT-COMMIT, ( -- ) ;
+
 ;using   \ FIXED-LAYOUT
 ;using
 ;using
