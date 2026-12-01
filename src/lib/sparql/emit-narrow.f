@@ -1,5 +1,19 @@
 \ Narrowing a triple's candidates before shape inference: pins and fixed
 \ term sets.
+\
+\ A variable a joined VALUES column with no UNDEF, or a BIND of a constant,
+\ fixes to a set of terms narrows as those constants would:
+\ before shape inference a joined triple loses each candidate whose slot
+\ at that variable holds none of them. Before shape inference a joined
+\ triple loses each candidate whose `cols` entry has `only` {k, N} once
+\ an IRI i is pinned in column k of its row, N does not list i and
+\ another entry's `only` on k of the slot lists it: the triple's own
+\ constant at a slot keyed on k pins it, and so does that of another
+\ joined triple of its subject whose every candidate reads the row by the
+\ same unique subject slot. A nested group's items
+\ are narrowed with its parent's joined items before it, as one group,
+\ the parent's items keeping their choices; an EXISTS group, a subquery
+\ and a walk step are narrowed alone.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -261,9 +275,8 @@ STRUCTURE pinned DERIVE addr
       then
    loop ;
 
-\ Kills the choices of the items and the given items an `only` leaves
-\ empty, by pins taken before any kill; the pins live in the work arena
-\ until it returns.
+\ Kills the choices of the items and given items an `only` leaves empty, by
+\ pins taken before any kill, which live in the work arena until it returns.
 : DROP-UNFILLED ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
    {: plan items:^ given:^ :}
    plan WORK-ARENA {: work:^ :}

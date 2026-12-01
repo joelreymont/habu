@@ -1,5 +1,17 @@
 \ The SPARQL compile's records and the plan's own words: its accessors,
 \ levels, SQL texts and WHERE clauses.
+\
+\ A relation is a FROM list and a WHERE, usable as a FROM item, and, for
+\ each variable in scope, a binding: always bound or maybe, and its form,
+\ a native column of one shape or a JSONB term, GENERIC or KNOWN (a term
+\ the compiler knows).
+\
+\ A slot's column that may hold NULL is tested `IS NOT NULL` at the end of
+\ its WHERE or ON, unless an `=` of that WHERE or ON reads it (a meeting, an
+\ IN's `=`s, a constant, a key match, a pair match, an equality a FILTER
+\ implies) or a FILTER's conjunct there compares the column itself natively,
+\ not as an IN list's member, since PostgreSQL would count the column's null
+\ fraction twice; a FILTER's other text is not read.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -17,11 +29,10 @@ private
 -1 constant GENERIC
 -2 constant KNOWN
 
-\ A parameter with a text: 0 and a string, or a term node and the JSON
-\ TERM-TEXT copied.
+\ A parameter with a text: 0 and a string, or a term node and its JSON text.
 STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
-\ A variable: NODE-NAME's key and label, and its frame: 0 for the query's
+\ A variable: its node's key and label, and its frame: 0 for the query's
 \ own, a subquery's serial for its own.
 STRUCTURE name DERIVE addr
    FIELD key n FIELD label str FIELD frame n
@@ -56,8 +67,8 @@ STRUCTURE layer DERIVE addr
    FIELD under ^layer
 ;STRUCTURE
 
-\ A variable's maybe bindings LOOKUP merged: the COALESCE's left and right
-\ operands' sql and shape, and the merged binding.
+\ A variable's maybe bindings merged by a lookup: the COALESCE's left and
+\ right operands' sql and shape, and the merged binding.
 STRUCTURE merged DERIVE addr
    FIELD var n
    FIELD left ^rel
@@ -142,7 +153,7 @@ STRUCTURE item DERIVE addr
    FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
-   FIELD union bool  \ whether UNION? holds of it once pruned
+   FIELD union bool  \ whether it is a source union once pruned
    \ A UNION/GRAPH chain's, an OPTIONAL's when its group's solutions are
    \ a chain's, else NULL-PTR.
    FIELD branches ^VEC:vector<relation>
@@ -166,7 +177,7 @@ STRUCTURE item DERIVE addr
    \ A union's read by branch as its query's WHERE: the GROUP BY variables
    \ each branch binds always to a KNOWN term no other binds; else NULL-PTR.
    FIELD apart ^VEC:vector<n>
-   \ An OPTIONAL's ROW-SUBJECT, else 0.
+   \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
 ;STRUCTURE
 ;MUTUAL
@@ -193,10 +204,10 @@ STRUCTURE walk DERIVE addr
    FIELD rooted bool  \ the steps hold an, the start's columns of the end's root
    FIELD held bool  \ the seed is a given term only an may hold
    \ Bit k, one per store shape, set where every relation of the steps
-   \ binds the start to columns of root k, as AN picks them.
+   \ binds the start to columns of root k.
    FIELD roots ^n
-   \ Bit k set where, in every relation, root k is the start's and HELD?
-   \ holds of the seed, a given KNOWN term, for end root k.
+   \ Bit k set where, in every relation, root k is the start's and only its
+   \ columns may hold the seed, a given known term, for end root k.
    FIELD helds ^n
    FIELD kind n  \ the seeds' form
    FIELD ctes ^ctes
@@ -214,10 +225,9 @@ STRUCTURE level DERIVE addr
    FIELD kind edge
    \ The group; a marker's MINUS, EXISTS call, steps' triple or query.
    FIELD node n
-   \ The group's list cell ITEMS compiles, a query's projection cell
-   \ EXTEND compiles, else 0.
+   \ A group's list cell or a query's projection cell compiled, else 0.
    FIELD cell n
-   FIELD object n  \ the object OBJECTS-ITEMS compiles, else 0
+   FIELD object n  \ the object of a triple's object list compiled, else 0
    \ A joined nested group's are its enclosing group's.
    FIELD items ^VEC:vector<item>
    FIELD filters ^VEC:vector<n>
@@ -229,7 +239,7 @@ STRUCTURE level DERIVE addr
 STRUCTURE marks DERIVE addr
    FIELD names ^u8
    FIELD blanks ^u8
-   FIELD depth n  \ the frame NEEDED marks; at the end, the CTE point's
+   FIELD depth n  \ the frame a read marks; at the end, the CTE point's
    FIELD all bool  \ that frame reads every variable
 ;STRUCTURE
 
@@ -237,7 +247,7 @@ STRUCTURE marks DERIVE addr
 \ stored.
 STRUCTURE aggregate DERIVE addr
    FIELD node n
-   FIELD digest n  \ the node's EXPRESSION-HASH
+   FIELD digest n  \ the node's expression hash
    FIELD sql ^rel  \ the call within the grouped query, its column above
    FIELD always bool  \ no group leaves it unbound
    FIELD native n  \ the shape whose column it reads natively, else -1
@@ -254,8 +264,7 @@ STRUCTURE node-set DERIVE addr
    FIELD kind n
 ;STRUCTURE
 
-\ An active graph's node test for a key of form kind: the rel NODE-SQL
-\ answers for them.
+\ An active graph's node test for a key of form kind.
 STRUCTURE node-test DERIVE addr
    FIELD graph str
    FIELD kind n
@@ -275,10 +284,10 @@ STRUCTURE plan DERIVE addr
    \ 4 B per node PARSE made: its term's parameter number, 0 for none.
    FIELD numbers ^u8
    FIELD variables ^VEC:vector<name>
-   \ At VAR-COUNT less a key, the newest variable with that key, else -1.
+   \ At the variable count less a key, the newest one with that key, else -1.
    FIELD heads ^VEC:vector<n>
-   FIELD reads n  \ MOST bounds it
-   FIELD choices n  \ MOST-CHOICES bounds it
+   FIELD reads n
+   FIELD choices n
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
@@ -289,36 +298,36 @@ STRUCTURE plan DERIVE addr
    FIELD region ^region
    FIELD ctes ^ctes  \ the statement's
    FIELD aggregates ^VEC:vector<aggregate>
-   FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
-   FIELD key-name ^VEC:vector<u8>  \ KEY-NAME's, refilled by each call
+   FIELD constant known-term  \ a node's term, refilled by each call
+   FIELD key-name ^VEC:vector<u8>  \ a constant's key name, refilled per call
    FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
    FIELD tests ^VEC:vector<node-test>  \ built, one per graph and key kind
    \ The shared walks written, none equal to another: a walk read several
    \ times, or on each outer row of a subquery, is computed once.
    FIELD walks ^VEC:vector<^walk>
-   \ COALESCED-PAIR's merged bindings; a frame's close drops those made in
-   \ it, since a cut rel's address may be reused.
+   \ The merged bindings of maybe binding pairs; a frame's close drops those
+   \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
    \ The statement's texts, or while a union's branches build in a region,
    \ that region's transient texts.
    FIELD texts ^texts
-   \ The texts COLUMN-OF makes its rels in: the statement's, the
-   \ innermost frame's framed texts, or while REST relabels, scratch texts.
+   \ The texts a column's rels are made in: the statement's, the innermost
+   \ frame's framed texts, or while a walk's rest relabels, scratch texts.
    FIELD leaves ^texts
-   \ AL's: the syntax's arena's; while BRANCHES, GROUP-FRAME or EXISTS+ runs
-   \ in a region, the region's.
+   \ The plan's allocator: the syntax's arena's, or while a union's branches,
+   \ a nested group or an EXISTS are built in a region, the region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ texts outside every region
    \ Blocks a region used, for later regions.
    FIELD spare ^block
    FIELD writer ^JSON:writer
-   \ While CONNECT orders a run, the variables each solution has.
+   \ While a run is put in connected order, the variables each solution has.
    FIELD bound ^VEC:vector<bool>
    FIELD empty ^rel  \ shared by every placeholder binding
-   \ Refilled for each derived table column met into a scope; MEET keeps
+   \ Refilled for each derived table column met into a scope; a meet keeps
    \ no pointer to it.
    FIELD column ^binding
-   FIELD fresh ^VEC:vector<n>  \ the variables EXPAND joins `x/y` on
+   FIELD fresh ^VEC:vector<n>  \ the variables a path's `x/y` joins on
    FIELD cursors ^cursors
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
@@ -326,8 +335,8 @@ STRUCTURE plan DERIVE addr
    \ The folding group's FILTERs as GROUP collected them, NULL-PTR
    \ outside a group's fold.
    FIELD collected ^VEC:vector<n>
-   FIELD optional n  \ the group OPTIONAL-ITEM compiles, else 0
-   \ The OPTIONALs FOLD set aside to join after the slice, in fold order.
+   FIELD optional n  \ the OPTIONAL's group being compiled, else 0
+   \ The OPTIONALs set aside to join after the slice, in fold order.
    FIELD after-slice ^VEC:vector<^item>
 ;STRUCTURE
 
@@ -361,7 +370,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : TOP-LEVEL ( ^plan -- ^level )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
 
-\ The folding group's pending FILTERs, which FOLD-ALL is given.
+\ The folding group's pending FILTERs.
 : GROUP-FILTERS ( ^plan -- ^VEC:vector<n> ) TOP-LEVEL LEVEL-FILTERS @ ;
 
 \ A record made here is read only until the word that asked for it
@@ -454,7 +463,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       then last e NEXT-CONDITION
    repeat drop false ;
 
-\ Adds the VOLATILE? condition to the clause without comparing it with
+\ Adds the volatile condition to the clause without comparing it with
 \ the others: each of its calls is its own evaluation.
 : +FRESH ( ^plan ^clause ^rel -- )
    {: plan c:^ a:^ :} plan c a a PTR>N +LISTED ;
@@ -515,9 +524,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       {: r:^ :} plan c r COL-SQL @ r COL-LEN @ +CLAUSE-READ r COL-NEXT @
    repeat drop ;
 
-\ Adds each condition of the inner clause to the clause unless one the
-\ clause held on entry writes its text; the inner clause decided between
-\ its own. Its reads and needs join the clause's.
+\ Adds each inner condition unless one the clause held on entry writes its
+\ text, the inner clause having decided among its own; reads and needs join.
 : ABSORB ( ^plan ^clause ^clause -- )
    {: plan c:^ inner:^ :}
    c FIRST-CONDITION {: first:^ :} c CLAUSE-LAST @ {: held:^ :}

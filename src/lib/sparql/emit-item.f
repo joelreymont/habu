@@ -1,5 +1,29 @@
 \ A group's members as items: closed groups, union flattening, GRAPH,
 \ OPTIONAL, MINUS, BIND, VALUES and path expansion.
+\
+\ A nested group, and a GRAPH of a named graph's IRI, with no OPTIONAL, MINUS,
+\ BIND or FILTER directly in it adds its items to its
+\ parent's, join being associative. So does a nested group that is the
+\ only pattern of the group being folded (not an OPTIONAL's) or of such a
+\ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
+\ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
+\ derived table.
+\
+\ Where a union's counts merge per FROM item, a branch whose solutions are
+\ another union's with constants added, such as GRAPH's
+\ variable bound to its graph, counts as that union's branches, each
+\ binding the constants.
+\
+\ An OPTIONAL's group with an OPTIONAL in it, no BIND
+\ and no known binding joins as its
+\ own FROM in parentheses, its WHERE in the ON; any other is a derived table.
+\
+\ A triple whose verb is a path expands before shape inference: `^p`
+\ swaps subject and object, `p/q` is two triples joined on a fresh
+\ variable, which no column carries once both are folded, `p|q|r` one
+\ UNION of its members, however `|` nests; `!(...)` matches the sources
+\ whose predicate is none of its IRIs, its inverse members with subject
+\ and object swapped, a UNION when it has both.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -51,8 +75,8 @@ STRUCTURE leaf DERIVE addr
       exit
    then plan r WRITE-WHOLE plan items plan r SUBSELECT false CHILD-ITEM ;
 
-\ A copy of the columns in the allocator: a sql rel not LASTING? as a rel
-\ of the texts, a spread and its recs copied, the rest as they are.
+\ A copy of the columns in the allocator: a sql rel that does not last the
+\ compile as one of the texts, a spread and its recs copied, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
       -- ^VEC:vector<binding> )
    {: cols:^ al:^ ts:^ :}
@@ -140,7 +164,7 @@ STRUCTURE leaf DERIVE addr
    loop false ;
 
 \ Whether r is its union's two or more branches with constants added: no
-\ condition, and each binding no branch makes is KNOWN.
+\ condition, and each binding no branch makes is known.
 : CARRIES? ( ^plan ^relation -- bool )
    {: plan r:^ :}
    r RELATION-BRANCHES @ {: bs:^ :}
@@ -205,7 +229,7 @@ STRUCTURE leaf DERIVE addr
    loop ;
 
 \ The given branches' leaves, in the work arena: the branches of each that
-\ CARRIES?, BRANCHES-OF into tx, with its constants, else the branch itself.
+\ CARRIES?, its union's branches in tx, with its constants, else the branch.
 : FLAT ( ^plan ^VEC:vector<relation> ^texts -- ^VEC:vector<leaf> )
    {: plan given:^ tx:^ :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
@@ -269,9 +293,8 @@ STRUCTURE leaf DERIVE addr
       plan r RELATION-BINDINGS @ own r RELATION-WHERE @ false MEET-ALL
    then plan branches r +RELATION ;
 
-\ GRAPH g { P } (SPARQL 1.1 section 18.5): P with each named graph that g
-\ can be active, a variable g bound to it. One branch is a derived table
-\ that keeps its columns' forms.
+\ GRAPH g { P } (SPARQL 1.1 section 18.5): P with each named graph g can be
+\ active, a variable g bound to it; a branch keeps its columns' forms.
 : GRAPH-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan TREE node NODE-A@ {: g:n :}
@@ -470,7 +493,7 @@ STRUCTURE leaf DERIVE addr
       then
    loop items swap VEC:RESIZE ;
 
-\ Whether each one-term row's term is UNTYPED? and no two rows hold one;
+\ Whether each one-term row's term is untyped and no two rows hold one;
 \ reading makes one node per term, so a set of term node indexes finds repeats.
 : DISTINCT-TERMS? ( ^plan n -- bool )
    {: plan rows:n :}
@@ -615,7 +638,7 @@ STRUCTURE leaf DERIVE addr
    loop -1 ;
 
 \ Whether triple n, verb no path, names the variable at a part that records
-\ of one source (HOLDS-TRIPLE?) read from one slot, where its IN lowers.
+\ of one source holding it read from one slot, where its IN lowers.
 : ONE-SLOT-READS? ( ^plan n str -- bool )
    {: plan t:n name:str :}
    plan TREE {: state :}
@@ -651,7 +674,7 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ Whether the one-variable VALUES at cell at, of distinct UNTYPED? terms, is
+\ Whether the one-variable VALUES at cell at, of distinct untyped terms, is
 \ `?v IN (terms)`: ?v ends no walk of top, a near triple reads it at one slot.
 : RESTRICTS? ( ^plan n n n n -- bool )
    {: plan top:n group:n at:n node:n :}
@@ -740,8 +763,7 @@ STRUCTURE leaf DERIVE addr
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
    NEW-ITEM N-PATH swap ITEM-MODE ! ;
 
-\ s path o expanded into items: `^` swaps s and o, `/` joins two triples
-\ on a fresh variable, which the plan records, a `|` chain is one UNION.
+\ s path o expanded into items; the plan records each `/`'s fresh variable.
 : EXPAND ( ^plan ^VEC:vector<item> n n n n -- )
    {: plan items:^ at:n s:n path:n o:n :}
    plan TREE {: state :}

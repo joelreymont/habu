@@ -1,4 +1,9 @@
 \ The statement's writer, its parameters and its literals.
+\
+\ The description's texts, a slot's `term`, a source's `graph` and a key
+\ set's keys, are string literals: the host wrote them, store.f checked
+\ them, and as parameters they would grow with the description past the
+\ PARAMETERS one call takes.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f

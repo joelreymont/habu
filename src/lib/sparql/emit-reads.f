@@ -1,5 +1,11 @@
 \ What is read after a point: marks, the bindings still needed and the
 \ unread ones dropped.
+\
+\ The CTE a union's arms join, a walk's rest, those of a union joined
+\ branch by branch and an evaluated BIND's or SELECT expression's, writes
+\ only the bindings read after it, decided from the items built and the
+\ syntax still ahead; an evaluated variable nothing reads and no
+\ substitution meets has no CTE.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -323,9 +329,8 @@ private
    {: plan late:^ :}
    late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
 
-\ Marks what the scan's last level reads: a walk's steps their ends, a
-\ MINUS the items built before it, the statement its query's reads and
-\ what joins after its slice.
+\ Marks what the scan's last level reads: a walk's steps their ends, a MINUS
+\ the items before it, the statement its reads and what joins after the slice.
 : +LOW-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
@@ -366,7 +371,7 @@ private
    top 1+ low 1+ ?do plan ls i VEC:AT i top = it +LEVEL-READS loop ;
 
 \ Whether the variable is read after the CTE point NEEDED marked; a
-\ fresh one is until SETTLED drops it.
+\ fresh one is until it is settled.
 : LIVE? ( ^plan n -- bool )
    {: plan var:n :}
    plan PLAN-FRESH @ var INDEXED? if true exit then

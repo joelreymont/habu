@@ -1,5 +1,27 @@
 \ A triple's SQL from its live candidates: keys, constants, pair match,
 \ slots, columns, readers, the subject's row and one record's relation.
+\
+\ A pattern's candidates group by the description source they
+\ were read from: one group is that
+\ source's FROM item, several a UNION ALL of one branch per group, and
+\ where a group's candidates read several columns at a slot, a variable
+\ binds their COALESCE, a native binding meets it through the columns of
+\ its root, and a constant is held by one of them. A pattern of one such
+\ group whose subject slot is a unique column reads the row an
+\ earlier pattern of its subject reads from that source's FROM item by
+\ that column.
+\
+\ A constant IRI predicate at a slot keyed on column k and a constant object at
+\ a column whose `pair` is on k are one pair match, `call(k, col) =
+\ ANY(call(keys, in(term)))`, so PostgreSQL estimates them from the pair's
+\ statistics, not as two independent clauses. A subject's row reads its source's
+\ `unscoped` FROM item where it has one when the triple that opens it, or a
+\ later driver of its run before the first sharing no variable with the bindings
+\ so far, holds a constant IRI or plain string through a key, a variable its
+\ group's keyed IN list limits there, with that list's key match, or a constant
+\ subject at one column, a subject under an EXISTS that `from` holds it; so
+\ PostgreSQL's estimate multiplies in no clause of `from` that the constant
+\ makes redundant. Any other triple that reads the row reads it as it is.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -132,7 +154,7 @@ private
    where s"  = ANY(" +SQL plan node k where +KEY-ARRAY where s" )" +SQL ;
 
 \ Whether a slot keyed by key in the shape holds constant c through the
-\ key: c has a key name (KEY-NAME) and the shape holds it.
+\ key: c has a key name and the shape holds it.
 : KEY-HOLDS? ( ^plan ^key n n -- bool )
    {: plan key:^ shape:n c:n :}
    key NULL-PTR = if false exit then
@@ -187,10 +209,8 @@ private
    v keys +REL v s" }'::" +SQL
    v plan key KEY-SET@ KEY-SET-TYPE @ +SQL v s" )" +SQL ;
 
-\ Appends to where that the column slot holds none of the IRIs of the
-\ predicate !(...), `(col IN (...)) IS NOT TRUE`, nothing for none. A
-\ member outside the shape has a NULL `in`, which `IS NOT TRUE` reads as
-\ not matched.
+\ Appends to where that column slot holds none of !(...)'s IRIs, nothing for
+\ none; IS NOT TRUE reads a NULL `in`, a member outside the shape, unmatched.
 : +NOT-IN ( ^plan n slot str ^rel -- )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node NODE-A@ {: list:n :}
@@ -204,9 +224,8 @@ private
       plan TREE each NODE-B@ dup 0<> if where s" ," +SQL then
    repeat drop where s" )) IS NOT TRUE" +SQL ;
 
-\ Appends to where that the column slot holds the constant, through its
-\ key when it has one; for a predicate !(...), a predicate other than its
-\ IRIs. Answers where's length up to the end of the column it reads.
+\ Appends to where that column slot holds the constant, by its key if any, or
+\ for !(...) none of its IRIs; answers where's length to the column's end.
 : +CONSTANT ( ^plan n slot str ^rel -- n )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node NEGATED? 0= if
@@ -339,7 +358,7 @@ private
    loop ;
 
 \ The form of the records' columns at slot k: their one shape, the root
-\ of shapes of one root that differ, else GENERIC.
+\ of shapes of one root that differ, else generic.
 : COLUMNS-FORM ( ^plan ^VEC:vector<n> n -- n )
    {: plan recs:^ k:n :}
    plan recs 0 k SLOT-SHAPE
@@ -350,7 +369,7 @@ private
    loop ;
 
 \ The records' columns at slot k under the alias as one value of their
-\ form, a leaf: COALESCE of the columns, or of their terms for GENERIC.
+\ form, a leaf: COALESCE of the columns, or of their terms for generic.
 : COALESCE-COLUMNS ( ^plan ^VEC:vector<n> n str -- n ^rel )
    {: plan recs:^ k:n alias:str :}
    plan recs k COLUMNS-FORM {: form:n :}
@@ -388,15 +407,14 @@ private
       plan node sl alias v +COLUMN-COND
    loop v s" )" +SQL plan where v +CONDITION ;
 
-\ The list copied where AL allocates.
+\ The list copied by the plan's allocator.
 : KEEP-LIST ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
    {: plan list:^ :}
    plan AL list LEN [type] n VEC:NEW {: out:^ :}
    list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
 
-\ Slot k over several columns: a variable binds their COALESCE, and one
-\ of them is not null or holds the constant. A spread keeps its own copy
-\ of recs, which may be in the work arena.
+\ Slot k over several columns: a variable binds their COALESCE, one not null,
+\ or one holds the constant; a spread copies recs, maybe in the work arena.
 : +COLUMNS ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
       ^clause -- )
    {: plan node:n recs:^ k:n alias:str occs:^ where:^ :}
@@ -595,9 +613,8 @@ private
    v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
-\ Adds to where that slot k the records read under alias is a member of
-\ the list, its key match, which makes the source's `unscoped` rows
-\ `from`'s.
+\ Adds to where that slot k of the records under alias is in the list, by its
+\ key match, which makes the source's `unscoped` rows `from`'s.
 : +SLOT-IN ( ^plan ^VEC:vector<n> n n str ^clause -- )
    {: plan recs:^ k:n list:n alias:str where:^ :}
    plan recs 0 VEC:AT @ k RECORD-SLOT {: sl :}
@@ -714,7 +731,7 @@ STRUCTURE reader DERIVE addr
    loop {: origin:^ :}
    plan x origin LIVE-OF ;
 
-\ The records JOIN-STEP reads the item by when it is a triple not folded
+\ The records a join step reads the item by when it is a triple not folded
 \ of one description source, else NULL-PTR.
 : JOINED-RECS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan x:^ :}

@@ -1,5 +1,29 @@
 \ Path walks: their seeds, node tests and node CTE, steps and recursive
 \ CTE.
+\
+\ `p+`, `p*` and `p?` are walks, each a WITH RECURSIVE CTE of p's steps from its
+\ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end or one
+\ the substitution binds always, its value, else the distinct values of an end
+\ the solutions so far bind always, which are then written once as a CTE both
+\ read, else every subject of p's steps for `+` and every subject and object in
+\ the active graph for `*` and `?`; from the object end the walk steps
+\ backwards. `*` and `?` add each seed as its own end. A walk's steps, when its
+\ operand has a walk in it, are a CTE at the statement's WITH, which reads no
+\ scope, so a nested path writes each walk once; the active graph's subjects and
+\ objects are one CTE there, which the seeds of every walk from every node read.
+\ The node test and the node CTE leave out a column read that implies another of
+\ the active graph (one FROM item, one column under shapes of one root, every
+\ column the other tests non-null tested too), the first of equal ones kept. A
+\ FROM item's constants, of the term reads whose rows pass alike, are one list,
+\ each term once, read when a row of it passes their tests: one VALUES branch
+\ and one `IN (...) AND EXISTS (...)` test, not a scan per constant. Where one
+\ of the steps' start and end forms is a term, the CTE carries n, the end in the
+\ start form, converted once per end so that a step compares columns, not a term
+\ the host parses per pair scanned; where the steps hold an, the start's columns
+\ of the end's root, each branch's when they are a union, a further step
+\ compares an with the end instead, and the first step an with the seed when the
+\ seeds' form is of that root, or with the root's `in` of a given term only
+\ those columns may hold.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -52,7 +76,7 @@ private
 : WALK-CTE-NAME ( ^plan ^walk str -- str )
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
 
-\ The variable's native shape in the list, else GENERIC.
+\ The variable's native shape in the list, else generic.
 : SHAPE-OF ( ^VEC:vector<binding> n -- n )
    {: bs:^ var:n :}
    bs var FIND-VAR {: k:n :}
@@ -116,7 +140,7 @@ private
    k 0< if plan NEW-SQL exit then
    plan end bs k VEC:AT AN ;
 
-\ Whether a column of kind x, holding term s when KNOWN, cannot hold
+\ Whether a column of kind x, holding term s when known, cannot hold
 \ term t or is of the end's root.
 : ROOT-FOR? ( ^plan n n str str -- bool )
    {: plan end:n x:n s:str t:str :}
@@ -182,8 +206,8 @@ private
    plan w WALK-HELDS @ hs k 0= FOLD-BITS
    work mark ARENA:CUT ;
 
-\ The seed's term where it is a given KNOWN term, else empty. A constant's
-\ text is a work-arena copy: TERM-TEXT would number it before the steps'.
+\ The seed's term where it is a given known term, else empty. A constant's
+\ text is a work-arena copy: as a parameter it would number before the steps'.
 : HELD-SEED ( ^plan ^walk -- str )
    {: plan w:^ :}
    w WALK-SEED @ {: node:n :}
@@ -203,9 +227,8 @@ private
    else bs LEN 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop then
    work mark ARENA:CUT ;
 
-\ Sets whether the steps hold an and whether the seed is a given term
-\ only an may hold: the end's root's bits in the walk's roots and helds,
-\ which a source union's first pass folds, else this word.
+\ Sets whether the steps hold an and whether the seed is a given term only an
+\ may hold: the end's root's bits in the walk's roots and helds.
 : ROOTS! ( ^plan ^walk ^relation -- )
    {: plan w:^ r:^ :}
    false w WALK-ROOTED ! false w WALK-HELD !
@@ -259,7 +282,7 @@ private
    plan alias cols RELABEL leaves plan PLAN-LEAVES !
    from where cols r INIT-RELATION ;
 
-\ Appends the given end's value as k, native where it has a shape. A KNOWN
+\ Appends the given end's value as k, native where it has a shape. A known
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
 : GIVEN-SEEDS ( ^plan ^walk ^rel -- )
    {: plan w:^ v:^ :}
@@ -545,8 +568,7 @@ STRUCTURE term-list DERIVE addr
    plan build [: n swap q execute false ;] ONCE drop n 1+ ;
 
 \ Runs q on each node branch of the active graph and its index, one alive
-\ at a time: a branch per read NODE-READ? keeps, its bindings alone if bare,
-\ then per term list, each binding only var; answers their count.
+\ at a time: per read NODE-READ? keeps, per term list; answers their count.
 : EACH-NODE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
       ^VEC:vector<u8> bool [ n ^relation -- ] -- n )
    {: plan down:n up:n var:n kept:^ lists:^ reds:^ bare:bool q :}
@@ -564,8 +586,8 @@ STRUCTURE term-list DERIVE addr
       plan [: >r plan l down up var r> LIST-BRANCH ;] q NODE-ONCE
    loop ;
 
-\ The node branches as one UNION ALL derived table, its columns, of AL,
-\ and the branches' count; a column's form is final only after every branch.
+\ The node branches as one UNION ALL derived table, its columns in the plan's
+\ allocator, and their count; a column's form is final after every branch.
 : NODE-TABLE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
       ^VEC:vector<u8> -- ^rel ^VEC:vector<binding> n )
    {: plan down:n up:n var:n kept:^ lists:^ reds:^ :}
@@ -583,9 +605,8 @@ STRUCTURE term-list DERIVE addr
    work mark ARENA:CUT
    out cols count ;
 
-\ Appends to the statement's WITH the CTE of the active graph's nodes,
-\ k their column; answers its name and k's form, empty when no source
-\ is in the graph.
+\ Appends to the statement's WITH the active graph's node CTE, k its column;
+\ answers its name and k's form, empty when no source is in the graph.
 : NODE-CTE ( ^plan ^walk -- str n )
    {: plan w:^ :}
    plan w NODE-TRIPLES {: down:n up:n var:n :}
@@ -674,9 +695,8 @@ STRUCTURE term-list DERIVE addr
    lists VEC:COUNT 0 ?do plan lists i VEC:AT down up k t +LIST-TEST loop
    t EMPTY? if t s" false" +TEXT then t ;
 
-\ NEW-NODE-TEST's rel for the active graph and the walk's kind, built
-\ once for both: its text is the same for every walk, since the key is
-\ always `x.k`.
+\ NEW-NODE-TEST's rel for the active graph and the walk's kind, built once
+\ for both: every walk's text is the same, its key always `x.k`.
 : NODE-SQL ( ^plan ^walk -- ^rel )
    {: plan w:^ :}
    plan PLAN-TESTS @ {: tests:^ :}
@@ -759,11 +779,8 @@ STRUCTURE term-list DERIVE addr
    plan w s" s" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
 
-\ Appends to the rel the join to the walk's pairs p on the condition,
-\ `true` when empty: ` JOIN nameP AS p ON` it, else ` CROSS JOIN LATERAL
-\ (SELECT * FROM` the query ` AS p WHERE` it ` OFFSET 0) AS p`. The fence
-\ keeps PostgreSQL from flattening the lookup into a hash join that scans
-\ every pair on each step: a 1,000-node `p+` took 1.1 s that way.
+\ Appends the join to the walk's pairs p, ON the condition or `true`; OFFSET 0
+\ fences a lookup from a hash join, which took 1.1 s on a 1,000-node `p+`.
 : +STEP ( ^rel ^walk ^rel -- )
    {: out:^ w:^ c:^ :}
    w WALK-ONCE @ {: once:bool :}
@@ -855,7 +872,7 @@ STRUCTURE term-list DERIVE addr
    then plan v r +FROM-WHERE ;
 
 \ Writes the steps `(SELECT [a,]b[,an] ...)` into the walk's body after SEEDS,
-\ whose form SEED-AT reads: holding an, one ANY-OF pass's branch each.
+\ whose form SEED-AT reads: holding an, one pass's branch each.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-STEPS @ {: rp:^ :}
@@ -940,9 +957,8 @@ STRUCTURE term-list DERIVE addr
    plan TEXTS s" (" TEXT-REL {: out:^ :}
    out r +REL out s" )" +TEXT out ;
 
-\ The walk's answer as a derived table and its columns: its rows, and
-\ for `*` and `?` each seed as its own end, the zero-length path. An end
-\ is native where the seeds and the steps' ends share a shape.
+\ The walk's answer as a derived table and its columns; an end is native
+\ where the seeds and the steps' ends share a shape.
 : ANSWER ( ^plan ^walk -- ^rel ^VEC:vector<binding> )
    {: plan w:^ :}
    w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
@@ -1018,15 +1034,15 @@ STRUCTURE term-list DERIVE addr
       then
    loop false ;
 
-\ A copy of the walk in AL, which SHARE reads after a region the walk is in
-\ ends.
+\ A copy of the walk in the plan's allocator, which SHARE reads after a
+\ region the walk is in ends.
 : KEPT-WALK ( ^plan ^walk -- ^walk )
    {: plan w:^ :}
    plan AL [type] walk ALLOC:NEW {: c:^ :}
    w BYTE-VIEW c BYTE-VIEW [type] walk width>n BYTE-COPY c ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to,
-\ its ends meeting the substitution; r then drops the variables SETTLED by it.
+\ its ends meeting the substitution; r then drops the variables it settles.
 : WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}

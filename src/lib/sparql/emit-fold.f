@@ -1,5 +1,50 @@
 \ A group's fold: its join, OPTIONAL and MINUS steps, the OPTIONAL after a
 \ slice, rows unions, connected order, GROUP and EXISTS.
+\
+\ A rows union, one every source of which gives `rows` and whose branches no
+\ step after its fold reads, has each branch read the
+\ source's `rows` F alone, with no WHERE: its conditions, the `rows` column
+\ first, are its column ok, which the group tests beside the meets on the
+\ union's columns. PostgreSQL pulls into a union's append only a branch of
+\ one table with no WHERE, so it can probe or hash such a union; it has no
+\ arms. Two rows unions of one run on one subject variable read one row of
+\ each F, as one union with a branch per F, where each source's subject
+\ slot is a unique column, neither reads two sources of one F, and any two
+\ sources across them share F and subject slot or hold no subject in common.
+\
+\ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
+\ FROM of CROSS JOINs: a joined item meets the bindings so far in the
+\ WHERE, an OPTIONAL is a LEFT JOIN whose ON holds the meeting and the
+\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL of
+\ the statement's WHERE whose group is one triple, no path, reading one
+\ row by a unique subject slot of a variable the solutions so far bind
+\ always, and FILTERs reading only its variables and theirs bound always,
+\ joins after the slice of a SELECT with LIMIT or OFFSET that neither
+\ groups nor is DISTINCT, where nothing after it reads a variable it adds
+\ but as a projected name: it extends each solution by at most one row,
+\ and PostgreSQL never moves a LIMIT below a join.
+\
+\ The joined items up to the next OPTIONAL, MINUS
+\ or BIND fold in connected order,
+\ next the first written of those that share a variable with the bindings
+\ so far and have a given end, a derived table having one, else share one,
+\ else have a given end, else of all, as PostgreSQL plans together only
+\ join_collapse_limit FROM items, in written order.
+\
+\ A union that is no rows union joins by arms where the bindings so far
+\ bind always every variable it shares with them (an arm shows the CTE's
+\ value, where a maybe binding needs the first bound of the two), a branch
+\ binds one of those natively, of its root or through its shape's `in` for
+\ a term (else every arm hashes), no EXISTS around it substitutes a
+\ binding, which a CTE at the WITH cannot read, and it has no given subject
+\ or object, which PostgreSQL pushes into each branch itself. Such a union,
+\ and a walk with an end the solutions so far bind always, fold before the
+\ first joined item, in connected order, that shares no variable with
+\ them, whose rows would multiply the arms' CTE or the walk's seeds; any
+\ other union or walk folds after the joined items up to the next
+\ OPTIONAL, MINUS or BIND, a union not joined by arms as one derived table.
+\
+\ The group's other FILTERs read the folded bindings.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
@@ -28,8 +73,8 @@ require src/lib/sparql/emit-walk.f
 package SPARQL
 private
 
-\ Joins item at, a derived table or a triple of one description source,
-\ into r less SETTLED; the drivers after it before index to join this r.
+\ Joins item at, a derived table or a triple of one description source, into
+\ r less settled variables; the drivers after it before index to join this r.
 : JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
@@ -62,7 +107,7 @@ private
    plan on where ABSORB ;
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
-\ unless it joins BY-BRANCH. An empty FROM is one empty row.
+\ unless it joins branch by branch. An empty FROM is one empty row.
 : OPTIONAL-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
@@ -141,10 +186,10 @@ private
    plan plan scope COPY-SCOPE occs cond false MEET-ALL
    sharing 1 = if plan scope occs cond +BOUND-BOTH then
    plan v cond +WHERE v s" )" +SQL
-   \ Its text names the alias made for its own SUBSELECT.
+   \ Its text names the alias made for its own subselect.
    plan r RELATION-WHERE @ v +NAMED ;
 
-\ Whether the query is a SELECT with LIMIT or OFFSET that neither GROUPS?
+\ Whether the query is a SELECT with LIMIT or OFFSET that neither groups
 \ nor is DISTINCT.
 : PLAIN-SLICE? ( ^plan n -- bool )
    {: plan query:n :}
@@ -197,8 +242,7 @@ private
    loop true ;
 
 \ Whether the OPTIONAL, item it of the statement's WHERE, joins after a
-\ PLAIN-SLICE?: its ROW-SUBJECT is a variable r binds always, its
-\ FILTERs FILTERS-HELD? and its variables ADDED-UNREAD?.
+\ PLAIN-SLICE?.
 : AFTER-SLICE? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan PLAN-LEVELS @ {: ls:^ :}
@@ -210,7 +254,7 @@ private
    work mark ARENA:CUT ;
 
 \ Whether r joined the item: an OPTIONAL AFTER-SLICE? holds of is set
-\ aside, and SELECT-SQL joins it.
+\ aside, to join after the slice.
 : FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
    {: plan it:^ r:^ filters:^ :}
    it ITEM-MODE @ {: mode:n :}
@@ -396,8 +440,8 @@ private
    work mark ARENA:CUT
    to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
-\ Whether r SHARES-ALWAYS? with the item and a branch reads one of r's keys:
-\ a GENERIC key is a term, which any native binding reads through `in`.
+\ Whether r shares the item's variables always and a branch reads one of r's
+\ keys; a generic key is a term, which a native binding reads by `in`.
 : PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan it r SHARES-ALWAYS? 0= if false exit then
@@ -426,14 +470,14 @@ private
    plan state triple NODE-A@ GIVEN?
    plan state triple NODE-C@ GIVEN? or 0= ;
 
-\ Whether the union item joins r by arms, as the header says when.
+\ Whether the union item joins r by arms.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan it DISTRIBUTABLE? 0= if false exit then
    plan it r PROBED-ALWAYS? ;
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
-\ one derived table; r then drops the variables SETTLED by it.
+\ one derived table; r then drops the variables it settles.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? 0= if
@@ -604,8 +648,8 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop to ;
 
-\ Counts the union item's reads, one per source after the first for it
-\ and each rows union joined into its chain; rejects past MOST.
+\ Counts the union item's reads, one per source after the first for it and
+\ each rows union joined into its chain; rejects past a statement's bound.
 : +UNION-READS ( ^plan ^item -- )
    {: plan it:^ :}
    1 it ITEM-JOINED @ begin dup NULL-PTR <> while
@@ -687,9 +731,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    repeat drop
    xs VEC:COUNT 0= if NULL-PTR else xs then ;
 
-\ Folds the union item's probes, its columns into cols and the roots of a
-\ walk whose steps read it by one pass; of an item read by branch, records
-\ which GROUP BY variables are apart.
+\ Folds the union item's probes, its columns into cols and a one-pass walk's
+\ roots; read by branch, it records which GROUP BY variables are apart.
 : UNION-COLUMNS ( ^plan ^item bool ^VEC:vector<binding> -- )
    {: plan it:^ rows:bool cols:^ :}
    plan it BRANCHES-READ? if plan STEPS-WALK else NULL-PTR then {: w:^ :}
@@ -708,7 +751,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    work mark ARENA:CUT ;
 
 \ Counts the union item's reads and folds its probes and columns, pointing
-\ it at itself where BRANCHES-READ?.
+\ it at itself where a step after its fold reads its branches.
 : UNION-START ( ^plan ^item -- )
    {: plan it:^ :}
    plan PLAN-COLLECTED @ it ITEM-COLLECTED !

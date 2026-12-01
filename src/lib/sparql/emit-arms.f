@@ -1,4 +1,38 @@
 \ A union joined by arms, and an OPTIONAL joined branch by branch.
+\
+\ An OPTIONAL whose group's solutions are a union's, each branch binding always
+\ a variable the bindings so far bind always, joins
+\ branch by branch, never as a rows union: the FROM becomes a UNION ALL, under a
+\ materialized CTE of the bindings so far, each row numbered, of a materialized
+\ CTE of each branch joined to it, the FILTERs in each join, and of its rows
+\ whose number that CTE does not carry, so each branch is read once.
+\ Where the bindings so far bind always each variable they share with the
+\ union, that CTE is the branches' arms, grouped as a joined union's are
+\ below, under the FILTERs. Each join meets the variables both sides
+\ bind always by a strict `=`, which PostgreSQL can hash or merge;
+\ a LEFT JOIN's ON meets a variable a branch leaves unbound by
+\ `IS NULL OR`, which it tests row by row,
+\ running the union once per row on the left.
+\
+\ A union joined by arms has the bindings so far as a CTE at the statement's
+\ WITH and is a UNION ALL of arms: PostgreSQL plans each arm's join itself, an
+\ index probe or a hash. The CTE's rows carry each pending FILTER whose
+\ variables they bind always and that calls no RAND, UUID or STRUUID. An arm
+\ joins the CTE to the branches of one FROM item that meet it alike: each shared
+\ variable bound in all of them to one text in one shape, spread and always, or
+\ to a constant in each, and at least one not to a constant. One branch is
+\ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its WHERE and
+\ meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>, <columns>), ...) AS
+\ x(ok, ...) WHERE <meet> AND x.ok`, a row per branch, its ok the branch's WHERE
+\ and its constants' tests of the CTE's row. The columns are the bindings the
+\ branches add that something after the union reads. The CTE is at the WITH,
+\ since one inside the union's derived table would stop PostgreSQL flattening
+\ the union. Rows one item gives, a source read with no constant end, are
+\ inlined with the FILTERs they carry, so PostgreSQL plans each arm's scan, in
+\ parallel workers too; any others, several items' included, are materialized,
+\ computed once, since inlined into each arm their joins are planned again there
+\ and lose their index probes, though PostgreSQL then runs the arms in one
+\ process.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -32,7 +66,7 @@ private
    loop false ;
 
 \ Whether every branch of the OPTIONAL's union group is ANCHORED? in the
-\ scope: by a source union's always columns, else by an ANY-OF pass.
+\ scope: by a source union's always columns, else by a pass over its branches.
 : BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ scope:^ :}
    it ITEM-BRANCHES @ {: bs:^ :} it ITEM-UNION-ITEM @ {: u:^ :}
@@ -379,7 +413,7 @@ private
    plan state triple NODE-C@ GIVEN? or 0= ;
 
 \ Joins the union item into r by arms, with the union's columns read off the
-\ branches: r reads the arms' UNION ALL, its own columns first, less SETTLED.
+\ branches: r reads the arms' UNION ALL, own columns first, less settled ones.
 : DISTRIBUTE ( ^plan ^item ^VEC:vector<relation> ^relation -- )
    {: plan it:^ bs:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
@@ -392,7 +426,7 @@ private
    plan bs shared LEADERS {: lead:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    \ Each branch binds every variable of the triple, and a MET one the CTE
-   \ does not share as its branch does: MEET copies it.
+   \ does not share as its branch does: the meet copies it.
    plan plan WORK-AL bs COLUMNS-IN {: cols:^ :}
    plan it cols DROP-UNREAD
    plan scope cols SETTLED {: done:^ :}

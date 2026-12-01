@@ -1,5 +1,16 @@
 \ An expression under a name, BIND's or SELECT's: its identity, its SQL,
 \ its aggregate and the CTE that evaluates it.
+\
+\ A BIND's variable is its expression, written at each read; one
+\ that calls RAND, UUID, STRUUID or
+\ a value-building function outside an aggregate, or that PostgreSQL
+\ would plan as more than MOST-COPIED bytes, is a column of a derived
+\ table of the bindings so far: each solution then evaluates a building
+\ call once, which its share of the byte limit counts on. Each of the
+\ group's FILTERs whose every variable, an EXISTS's included, those
+\ bindings bind always and that calls no RAND, UUID or STRUUID holds in
+\ that table, which no condition outside it reaches: there it keeps the
+\ same rows, and such a variable keeps its value through the items after.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -22,9 +33,8 @@ require src/lib/sparql/emit-arms.f
 package SPARQL
 private
 
-\ The bytes a read of a BIND's variable may copy. A BIND read twice by the
-\ next doubles them; as LATERAL items PostgreSQL pulls up, a chain of 100
-\ each read once took its planner 2.9 GB.
+\ The bytes a read of a BIND's variable may copy, doubled by a BIND read
+\ twice; a chain of 100 LATERAL BINDs took PostgreSQL's planner 2.9 GB.
 4096 constant MOST-COPIED
 
 \ An ORDER BY or GROUP BY key's expression and its EXPRESSION-HASH.
@@ -47,8 +57,8 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    state a TEXT$ state b TEXT$ STR:=
    state a NODE-FLAGS@ state b NODE-FLAGS@ = and ;
 
-\ Whether expressions a and b are one: terms SAME-NODE? finds one, or one
-\ head over parts that are one.
+\ Whether expressions a and b are one: one term, or one head over parts that
+\ are one.
 : SAME-EXPRESSION? ( ^plan n n -- bool )
    {: plan a:n b:n :}
    a b = if true exit then
@@ -246,9 +256,8 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE bs r INIT-RELATION ;
 
-\ +EVALUATED of r's bindings read after item it (NULL-PTR: an Extend step,
-\ whose expressions may read the plan's aggregates); false, binding
-\ nothing, when neither a later reader nor the substitution does.
+\ +EVALUATED of r's bindings read after item it, NULL-PTR an Extend step;
+\ false, binding nothing, where no later reader or the substitution reads.
 : +LIVE-EVALUATED ( ^plan ^item ^relation n ^rel -- bool )
    {: plan it:^ r:^ var:n x:^ :}
    plan WORK-ARENA {: work:^ :}

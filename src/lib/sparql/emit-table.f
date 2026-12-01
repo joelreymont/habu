@@ -1,5 +1,17 @@
 \ Relations as FROM items: columns, select lists, presented columns, the
 \ UNION ALL text, subselects, aliases and adoption.
+\
+\ A union's column is native where every branch binding
+\ it has a shape of one root, the
+\ root's where they differ, NULL where a branch does not bind it.
+\
+\ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
+\ 18.6): each binding of a variable that solution binds meets its binding
+\ once, where it is made: a slot, GRAPH's variable, BIND's, a VALUES or
+\ subquery column, a walk's end. A variable it binds always is no slot's
+\ variable. A FILTER's and a BIND's expression read their scope through the
+\ substitution, and a nested EXISTS substitutes that scope, the innermost
+\ solution first.
 
 require src/lib/sparql/store.f
 require src/lib/vector.f
@@ -128,8 +140,8 @@ private
    bs VEC:COUNT 1- k ?do bs i VEC:AT bs i 1+ VEC:AT MOVE-BINDING loop
    bs bs VEC:COUNT 1- VEC:RESIZE ;
 
-\ The variables EXPAND made that both the scope and occs bind: occs is
-\ the second of the two items that mention each, so nothing reads it later.
+\ The fresh variables a path made that the scope and occs bind: occs is the
+\ second of the two items that mention each, so nothing reads them later.
 : SETTLED ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
       -- ^VEC:vector<n> )
    {: plan scope:^ occs:^ :}
@@ -475,7 +487,7 @@ STRUCTURE chain DERIVE addr
    loop
    s 0 ?do list i VEC:AT scope i VEC:AT MOVE-BINDING loop ;
 
-\ Meets the optional list into r's bindings as MEET-ALL does; a list longer
+\ Meets each binding of the optional list into r's bindings; a list longer
 \ than the scope is consumed: r adopts it, the scope's bindings first.
 : ADOPT-ALL ( ^plan ^relation ^VEC:vector<binding> ^clause -- )
    {: plan r:^ list:^ where:^ :}
@@ -501,7 +513,7 @@ STRUCTURE chain DERIVE addr
    plan alias cols RELABEL plan r cols on ADOPT-ALL ;
 
 \ Joins the derived table into r under the alias it answers, less what it
-\ SETTLED; columns meet by the plan's column binding: the item's stay for LATE.
+\ SETTLED, meeting by the plan's column binding; the item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}

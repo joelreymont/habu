@@ -1,5 +1,13 @@
 \ Variables and their bindings: syntax tests, aliases, the relations and
 \ bindings made, layers, shapes and the meeting of two bindings.
+\
+\ Two always bindings of a variable meet as equal,
+\ a native one the anchor: native
+\ `=` within a shape and between a part and a shape it is within, `col =
+\ in(term)` against a term, JSONB `=` between terms. A maybe binding
+\ meets also where either is NULL, and the variable is then the first
+\ bound of the two. Each condition is written once, a volatile one
+\ (RAND, UUID, STRUUID) at each writing.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -44,7 +52,7 @@ private
 
 : NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
 
-\ Rejects the query when n reads more than those so far pass MOST.
+\ Rejects the query when n more reads pass a statement's bound on reads.
 : CHECK-READS ( ^plan n -- )
    {: plan more:n :}
    plan PLAN-READS @ more + MOST > if
@@ -278,8 +286,8 @@ private
       ENDOF
    ;MATCH ;
 
-\ A KNOWN term's text is TERM-START's members, then `xml:lang` or `datatype`;
-\ a value writes `"` as `\"`, and a tag or datatype holds no `"` or `\`.
+\ A known term's text is its Results JSON object; a value writes `"` as `\"`,
+\ and a tag or datatype holds no `"` or `\`.
 : TEXT-KNOWN ( ^plan str -- ^known-term )
    {: plan t:str :}
    plan PLAN-CONSTANT {: term:^ :}
@@ -296,7 +304,7 @@ private
    else s" http://www.w3.org/2001/XMLSchema#string" then then
    term KNOWN-TERM-DATATYPE ! term ;
 
-\ Whether shape k holds the KNOWN term.
+\ Whether shape k holds the known term.
 : HOLDS-KNOWN? ( ^plan n str -- bool )
    {: plan k:n t:str :}
    plan k plan t TEXT-KNOWN HOLDS? ;
@@ -326,7 +334,7 @@ private
    plan a BINDING-SHAPE @ a BINDING-TERM @ b BINDING-SHAPE @ b BINDING-TERM @
    KINDS-COMPATIBLE? ;
 
-\ A binding's rank as an anchor: native, then KNOWN, then GENERIC.
+\ A binding's rank as an anchor: native, then known, then generic.
 : RANK ( ^binding -- n )
    BINDING-SHAPE @ {: shape:n :}
    shape -1 > if 2 exit then
@@ -353,7 +361,7 @@ private
    k 1 = if src SOURCE-P @ @ exit then
    src SOURCE-O @ @ ;
 
-\ The column's shape and no term, or KNOWN and the term's text.
+\ The column's shape and no term, or known and the term's text.
 : SLOT-KIND ( slot -- n str )
    MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool :} shape s" " ENDOF
@@ -394,7 +402,7 @@ private
    v cs +SPLICE v s" )" +SQL v ;
 
 \ The condition that bindings a and o, higher-ranked first, hold one term:
-\ empty if one, `false` if none fits; native meets GENERIC by its root.
+\ empty if one, `false` if none fits; native meets generic by its root.
 : SAME-SQL ( ^plan ^binding ^binding -- ^rel )
    {: plan a:^ o:^ :}
    plan a o COMPATIBLE? 0= if plan TEXTS s" false" TEXT-REL exit then
@@ -483,7 +491,7 @@ private
    sure if s o TAKE true s BINDING-ALWAYS ! exit then
    plan s o COALESCED ;
 
-\ A copy of b in AL, COALESCED with o.
+\ A copy of b in the plan's allocator, COALESCED with o.
 : COALESCED-COPY ( ^plan ^binding ^binding -- ^binding )
    {: plan b:^ o:^ :}
    plan 1 NEW-BINDINGS {: m:^ :}
@@ -491,7 +499,7 @@ private
    plan s o COALESCED s ;
 
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
-\ where both operands' rels STAYS?.
+\ where neither operand's rel is in scratch texts.
 : COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
    {: plan b:^ o:^ :}
    b BINDING-SQL @ STAYS? o BINDING-SQL @ STAYS? and 0= if

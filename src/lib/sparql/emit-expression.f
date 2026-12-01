@@ -1,12 +1,11 @@
 \ An expression has two SQL forms, a term (JSONB) and a test (an SQL
-\ boolean), NULL in either for an error. A boolean-valued expression is
-\ written as its test, and its term is sparql.boolean of it; any other is
-\ written as its term, and its test is sparql.ebv of it. CASE and COALESCE
-\ keep SPARQL's selected terms and short-circuiting. A SPARQL function is
-\ `sparql.` and the parser's name for it, one of a fixed list, in lower
-\ case.
+\ boolean), NULL in either for an error; a FILTER and HAVING hold its test,
+\ all else its term. A boolean-valued expression is written as its test, and
+\ its term is sparql.boolean of it; any other is written as its term, and its
+\ test is sparql.ebv of it. CASE and COALESCE keep SPARQL's selected terms
+\ and short-circuiting. A SPARQL function is `sparql.` and the parser's name
+\ for it, one of a fixed list, in lower case.
 
-require src/lib/sparql/emit.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
@@ -14,7 +13,6 @@ require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
-require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f

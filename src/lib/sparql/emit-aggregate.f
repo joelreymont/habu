@@ -1,5 +1,28 @@
 \ Grouping: aggregates, ORDER BY keys, GROUP_CONCAT, HAVING and group
 \ keys.
+\
+\ A query that GROUP BY or an aggregate groups reads its groups, a derived
+\ table grouped on its keys' anchors, native where native, whose columns
+\ hold the aggregates and whose HAVING holds its conditions. SUM, AVG,
+\ MIN and MAX without DISTINCT of a variable bound always to a column of
+\ a numeric shape holding xsd:integer and xsd:decimal, and MIN and MAX of
+\ one of a text shape holding xsd:string, aggregate the column: SUM and
+\ AVG are sparql.number of its sum and of that over the count, in SPARQL's
+\ datatype, an integer 0 for no solution, and MIN and MAX the shape's
+\ `out` of its min or max, text compared COLLATE "C". Any other goes
+\ through its runtime aggregate, or any_value for SAMPLE, DISTINCT always,
+\ which holds one term or one running total per group, DISTINCT dropping
+\ duplicates of sparql.normalize of the operand. GROUP_CONCAT is
+\ string_agg beside sparql.concat_bound, which raises past its share of
+\ the byte limit. A query with a GROUP_CONCAT groups a derived table of
+\ its solutions whose columns hold every GROUP_CONCAT's operand term, each
+\ of its ORDER BY keys and every group key's term, which the aggregates,
+\ the GROUP BY and the grouped SELECT read: each is evaluated once, so a
+\ volatile key or operand gives one value to every reader. A
+\ GROUP_CONCAT DISTINCT reads a derived table above that one whose
+\ row_number over its group's keys and sparql.normalize of its value,
+\ in ORDER BY's order, keeps each value's first row: string_agg's
+\ DISTINCT compares value text, merging "a" with "a"@en.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -68,9 +91,8 @@ private
    {: plan v:^ r:^ call:n :}
    v plan r call OPERAND-BINDING +BINDING ;
 
-\ The shape the call reads natively over r, else -1: SUM, AVG, MIN or
-\ MAX without DISTINCT of a variable r binds always to a column of a
-\ NUMBERS? shape, or MIN or MAX of a STRINGS? one.
+\ The shape the call reads natively over r, else -1; a text shape only for
+\ MIN and MAX.
 : NATIVE-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
@@ -92,9 +114,8 @@ private
    v s" ,0),CASE WHEN max(" +SQL v s" min_scale" c +APPLY
    v s" )>0 THEN 'decimal' ELSE 'integer' END)" +SQL v ;
 
-\ AVG over column c as sparql.avg answers it: the sum's canonical
-\ value over the count, unbound where the sum's text is past the 16,383
-\ bytes sparql.numeric reads, an integer 0 for no value.
+\ AVG over column c as sparql.avg answers it: unbound where the sum's text
+\ passes sparql.numeric's 16,383 bytes, an integer 0 for no value.
 : AVG-SQL ( ^plan ^rel -- ^rel )
    {: plan c:^ :}
    plan NEW-SQL {: cnt:^ :} cnt s" count" c +APPLY
@@ -223,9 +244,8 @@ private
    v s" ," +SQL plan v sep +SEPARATOR
    v s" ," +SQL v plan PLAN-SHARE @ +INT ;
 
-\ GROUP_CONCAT over CONCAT-ROWS's columns. sparql.concat_bound is
-\ written first: an aggregate that sorts its own input is fed in
-\ statement order.
+\ GROUP_CONCAT over CONCAT-ROWS's columns. sparql.concat_bound is written
+\ first: an aggregate that sorts its own input is fed in statement order.
 : CONCAT-SQL ( ^plan n -- ^rel )
    {: plan call:n :}
    plan TREE call NODE-B@ {: sep:n :}
@@ -263,7 +283,8 @@ private
    state call NODE-FLAGS@ F-DISTINCT and 0<> if v s" DISTINCT " +SQL then
    plan v r call +COUNTED v s" ),'integer')" +SQL v ;
 
-\ Whether every group of r's solutions binds the aggregate call.
+\ Whether every group of r's solutions binds the aggregate call; with GROUP
+\ BY, every group has a solution.
 : BOUND-CALL? ( ^plan n ^relation n -- bool )
    {: plan query:n r:^ call:n :}
    plan TREE {: state :}
@@ -511,9 +532,8 @@ private
       state each NODE-B@
    repeat drop false ;
 
-\ Appends a FIRSTS? call's column `fK` of call node K: 1 on the first
-\ row of each group's value, in its ORDER BY's order, the group's keys
-\ parts.
+\ Appends a FIRSTS? call's column `fK` of call node K: 1 on the first row
+\ of each group's value, in its ORDER BY's order, the group's keys parts.
 : +FIRST ( ^plan ^rel ^rel n -- )
    {: plan v:^ parts:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
@@ -555,9 +575,8 @@ private
    plan from plan NEW-CLAUSE bs RELATION-OF {: s:^ :}
    r RELATION-EMPTY @ s RELATION-EMPTY ! s ;
 
-\ r's solutions with the columns KEY-TERM and CONCAT-SQL read, a derived
-\ table, and above it the FIRSTS? calls' columns where the query has
-\ one; r itself when no call is a GROUP_CONCAT.
+\ r's solutions as a derived table of the columns KEY-TERM and CONCAT-SQL
+\ read, then FIRSTS? calls' columns above it if any; r with no GROUP_CONCAT.
 : CONCAT-ROWS ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan TREE query QUERY-AGGREGATES {: calls:n :}

@@ -1,4 +1,25 @@
-\ Grouping a union branch by branch.
+\ Grouping a union branch by branch, and the solutions SELECT and ASK read.
+\
+\ Where the grouped solutions are one union's of two
+\ or more branches and no key or
+\ aggregate calls EXISTS, each branch groups on its own, on its keys'
+\ anchors as the whole query does, and presents its columns as the
+\ union's columns do. Where every aggregate is COUNT without DISTINCT,
+\ every GROUP BY key binds a variable and two of the branches' sources
+\ read one FROM item with keys equal in text and shape root, the
+\ partial counts regroup, those alike counted in one scan, each filtered
+\ by its conditions. Else, where a GROUP BY variable binds each branch
+\ always to a term no other branch binds it to, each group lies in one
+\ branch: the branches' groups are the groups, and a WHERE over them
+\ holds the conditions. Else, where every aggregate is COUNT, MIN, MAX or
+\ SAMPLE without DISTINCT and every GROUP BY key binds a variable, the
+\ branches' partial groups regroup: COUNT sums its counts, 0 for none;
+\ MIN and MAX take the first of their partials in ORDER BY's order,
+\ which an unbound leads as in the whole, or where the union's column is
+\ native the min or max of their native partials, and SAMPLE any bound
+\ one; a branch with no solution keeps no partial. SUM and AVG add
+\ doubles one by one, so regrouping changes their answer, and DISTINCT
+\ meets across branches: those group the whole union.
 
 require src/lib/map.f
 require src/lib/sparql/syntax.f
@@ -75,9 +96,8 @@ STRUCTURE keyed DERIVE addr
       keys s" ," +SEP keys b gs i VEC:AT BRANCH-KEY +BINDING
    loop ;
 
-\ Branch b as cols present it, as CONCAT-ROWS reads it, and gb, read for its
-\ bindings; keys gets KEYS-OF's terms, then each gb column, BRANCH-KEY's
-\ unless the query has a GROUP_CONCAT.
+\ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys
+\ gets the key terms, then gb's columns, by BRANCH-KEY without a GROUP_CONCAT.
 : KEY-BRANCH ( ^plan n ^relation ^VEC:vector<binding> ^rel
       -- ^relation ^relation )
    {: plan query:n b:^ cols:^ keys:^ :}
@@ -214,9 +234,8 @@ STRUCTURE keyed DERIVE addr
       plan b gs i VEC:AT KEY-ROOT rs at i + VEC:AT !
    loop work mark ARENA:CUT ;
 
-\ Leaves ls of r and READ-COLUMNS of r, in the work arena; with a GROUP
-\ BY, each leaf's key text, in the statement's texts so it outlasts its
-\ leaf's cut, and its keys' roots.
+\ Leaves ls and r's READ-COLUMNS in the work arena; with a GROUP BY, each
+\ leaf's keys' roots and key text, in the statement's texts to outlast a cut.
 : KEYED-BRANCHES ( ^plan n ^relation ^VEC:vector<leaf> -- ^keyed )
    {: plan query:n r:^ ls:^ :}
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
@@ -322,8 +341,8 @@ STRUCTURE keyed DERIVE addr
       plan ks k i ONE-SCAN? if true unloop exit then
    loop false ;
 
-\ KEYED-BRANCHES of FLAT of bs, made once two leaves are ONE-FROM?, where
-\ two are ONE-SCAN?; else NULL-PTR.
+\ KEYED-BRANCHES of bs's leaves, made once two are ONE-FROM?, where two are
+\ ONE-SCAN?; else NULL-PTR.
 : SCANNED ( ^plan n ^relation ^VEC:vector<relation> ^texts -- ^keyed )
    {: plan query:n r:^ bs:^ tx:^ :}
    plan bs tx FLAT {: ls:^ :}
@@ -333,8 +352,8 @@ STRUCTURE keyed DERIVE addr
       plan ks i SHARES-SCAN? if ks unloop exit then
    loop NULL-PTR ;
 
-\ Appends `(` and the groups of r's branches, of bs or union item u, by one
-\ ANY-OF pass; given ks, their partial counts per FROM item and keys.
+\ Appends `(` and the groups of r's branches, of bs or union item u, in one
+\ pass; given ks, their partial counts per FROM item and keys.
 : +BRANCHES ( ^plan n ^rel ^relation ^VEC:vector<relation> ^item bool
       ^keyed -- )
    {: plan query:n from:^ r:^ bs:^ u:^ partial:bool ks:^ :}
@@ -343,9 +362,8 @@ STRUCTURE keyed DERIVE addr
    plan bs u [: plan query from r partial +BRANCH-GROUPS false ;] ANY-OF
    drop ;
 
-\ The aggregate call over the partials in column c: the sum of COUNT's
-\ counts, the min or max of the native partials of a call native in
-\ shape k, else the aggregate of the partial terms.
+\ The aggregate call over the partials in column c: COUNT sums them, a call
+\ native in shape k takes their min or max, any other aggregates the terms.
 : COMBINED-SQL ( ^plan n ^rel n -- ^rel )
    {: plan call:n c:^ k:n :}
    plan TREE {: state :}
@@ -517,9 +535,8 @@ STRUCTURE keyed DERIVE addr
    then
    plan items 0 1 s JOIN-STEP ;
 
-\ The solutions SELECT and ASK read: the groups when GROUP BY or an
-\ aggregate groups the query, else r's solutions that HAVING keeps, joined
-\ with the trailing VALUES.
+\ The solutions SELECT and ASK read: the groups if the query groups, else r's
+\ solutions that HAVING keeps, joined with the trailing VALUES.
 : GROUPS ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan TREE {: state :}

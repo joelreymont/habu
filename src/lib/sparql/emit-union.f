@@ -1,5 +1,25 @@
 \ A source union's branches: who may read them in each branch, building
 \ them and their UNION ALL.
+\
+\ A chain of UNIONs is one UNION ALL derived table of its groups that are not
+\ statically empty, written again at each read: as a
+\ CTE PostgreSQL plans it per read alike, or materialized loses its probes.
+\
+\ A triple read from several description sources is a
+\ union of one branch per source.
+\
+\ A source union's branches are never kept: each use builds them from the
+\ union's item under the FILTERs its group had when it started, one at a time,
+\ or together in a region scoped to the step that reads them together: an
+\ OPTIONAL joined branch by branch, a join by arms, or a grouped union's counts.
+\ Its first pass folds its columns. A step after its fold may read its branches
+\ only where it is its group's one joined item: the group is an OPTIONAL's, or
+\ has no FILTER and is a walk's steps or, where the query groups and may group
+\ per branch, its WHERE or a union, GRAPH or path member in the WHERE or in
+\ nested groups the WHERE joins. There the fold joins the union's table empty,
+\ and each step that reads the relation whole, not branch by branch, writes it
+\ first; one that reads only the branches leaves it empty and unread. Elsewhere
+\ its fold builds its branches again, to write its table or to join by arms.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -48,9 +68,8 @@ private
       state each NODE-B@
    repeat drop false ;
 
-\ Whether the query may group a union of n branches per branch, which
-\ writes each key and aggregate per branch: none may call EXISTS; their
-\ copies stay in MOST.
+\ Whether the query may group a union of n branches per branch, writing each
+\ key and aggregate per branch.
 : BY-BRANCHES? ( ^plan n n -- bool )
    {: plan query:n branches:n :}
    branches 2 < if false exit then
@@ -193,7 +212,7 @@ private
    to from ?do recs i VEC:AT @ run i from - VEC:AT ! loop run ;
 
 \ Branch b, whose first record is src, reads each rows union folded into the
-\ item from its one run of src's F, which PRUNE leaves, in its rs entry.
+\ item from its one run of src's F, which pruning leaves, in its rs entry.
 : +JOINED ( ^plan ^item ^VEC:vector<^VEC:vector<n>> ^source ^relation -- )
    {: plan it:^ rs:^ src:^ b:^ :}
    src SOURCE-ORIGIN @ ORIGIN-ROWS @ {: f:str :}
@@ -251,8 +270,8 @@ private
       repeat drop ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
-\ Runs q with the plan's AL and TEXTS on a relation build makes with those
-\ of a region of its own, ended after q; answers q's answer. Regions nest.
+\ Runs q with the plan's allocator and texts on a relation build makes with
+\ those of a region of its own, ended after q; answers q's answer. Regions nest.
 : ONCE ( ^plan [ ^relation -- ] [ ^relation -- bool ] -- bool )
    {: plan build q :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION

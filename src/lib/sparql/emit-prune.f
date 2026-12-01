@@ -1,4 +1,10 @@
 \ Shape inference to a fixpoint.
+\
+\ Shape inference keeps a candidate only while each of its always-bound
+\ variables meets a live candidate of every other joined item binding it
+\ always (one shape, or a part and its root; a shape and a term it holds;
+\ two terms that are one), to a fixpoint; a joined item left with none
+\ makes the group empty, with no SQL.
 
 require src/lib/vector.f
 require src/lib/sort.f
@@ -9,7 +15,7 @@ require src/lib/sparql/emit-candidate.f
 package SPARQL
 private
 
-\ A kind as KIND@ answers it: a shape, then a term where KNOWN.
+\ A slot's kind: a shape, then a term where known.
 STRUCTURE kind-key DERIVE addr
    FIELD shape n
    FIELD term str
@@ -422,9 +428,8 @@ STRUCTURE pruning DERIVE addr
    items VEC:COUNT 0 ?do items i VEC:AT q execute loop
    given LEN 0 ?do given i VEC:AT q execute loop ;
 
-\ Kills each choice another item, given ones included, cannot support,
-\ until none changes; its scratch lives in the work arena until it
-\ returns.
+\ Kills each choice another item, given ones included, cannot support, until
+\ none changes; its scratch lives in the work arena until it returns.
 : PRUNE ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
    {: plan items:^ given:^ :}
    items VEC:COUNT given LEN + 2 < if exit then

@@ -1,5 +1,39 @@
 \ FILTERs: native comparison classes, implied equalities and the tests
 \ they add.
+\
+\ A comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
+\ lowers to SQL's own on the native columns, which an index on the
+\ column (a date's, one on its `day`) serves, when one operand is a
+\ natively bound variable and all are numbers, all strings, all
+\ instants, all times or all dates: a variable bound to a column of a
+\ numeric shape holding xsd:integer and xsd:decimal or an xsd:integer or
+\ xsd:decimal literal, a variable bound to a text shape holding
+\ xsd:string or a literal with no language tag and no datatype but
+\ xsd:string, a variable bound to a timestamptz shape holding
+\ xsd:dateTime or an xsd:dateTime literal, a variable bound to a time
+\ shape holding xsd:time or an xsd:time literal whose zone is none, `Z`,
+\ `+00:00` or `-00:00`, or one variable bound to a shape with a `day`
+\ holding no datatype but xsd:date, xsd:gYear and xsd:gYearMonth,
+\ compared as its `day`, and xsd:date literals; two date variables stay
+\ generic: the generic call finds a year's or month's term equal to
+\ itself, its `day` NULL. An instant or date literal is read by
+\ sparql.instant, as the generic call reads it: a value without a zone
+\ as UTC's, where a cast reads it in the session's zone; a time literal
+\ by sparql.time_of_day. A date compares as date with timestamp, never
+\ timestamptz, which reads the session's zone; a year's or month's `day`
+\ is NULL, as the generic call is. Strings order by code point, as
+\ SPARQL's do: COLLATE "C", which only an index COLLATE "C" serves; `=`,
+\ `!=`, IN and NOT IN take the columns' one deterministic collation,
+\ under which strings are equal exactly when their code points are, so
+\ an index on the column serves them. A lowered comparison answers as
+\ the generic call does; an unbound operand and an ill-typed number,
+\ instant, time or date are NULL in both. Each other conjunct of such a
+\ test that is `=` of a natively bound variable and an IRI or a plain or
+\ language-tagged string, either way round, IN a list of only those, or
+\ sameTerm of it and any constant also adds the native equality it
+\ implies. A keyed native binding's implied equality with an IRI or a
+\ plain string is its key match, one for an IN list, which a lowered `=`
+\ or IN of it adds too. The test stays and decides.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -50,10 +84,8 @@ private
       literals OF iri other ONLY$? ENDOF
    ;MATCH ;
 
-\ Whether shape k holds xsd:integer and xsd:decimal, its values numeric.
-\ A float or double column stays generic: its native sum raises on
-\ overflow, where sparql.sum answers unbound, and its min and max do
-\ not tell -0 from 0, which ORDER BY's order does.
+\ Whether shape k holds xsd:integer and xsd:decimal; a float or double stays
+\ generic: its sum raises on overflow, and its min and max tie -0 with 0.
 : NUMBERS? ( ^plan n -- bool )
    s" numeric" s" http://www.w3.org/2001/XMLSchema#integer"
    s" http://www.w3.org/2001/XMLSchema#decimal" CLASS? ;
@@ -226,7 +258,7 @@ private
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
-\ Appends that native binding k is constant c: where KEY-FITS?, the key
+\ Appends that native binding k is constant c: where its key fits, the key
 \ match the store makes the same; c's parameter is numbered even for `false`.
 : +FIXED-TERM ( ^plan ^rel ^binding n -- )
    {: plan v:^ k:^ c:n :}
@@ -254,7 +286,7 @@ private
    repeat drop v s" )" +SQL ;
 
 \ Adds that variable e is constant c, when they are such and e native;
-\ where keyed is set, only as the key match KEY-FITS? allows.
+\ where keyed is set, only as a key match that fits.
 : +FIXED ( ^plan n n bool ^clause -- )
    {: plan e:n c:n keyed:bool where:^ :}
    plan TREE c CONSTANT? 0= if exit then
@@ -282,8 +314,8 @@ private
    plan state list NODE-A@ state state list NODE-B@ NODE-A@
       false where +FIXED-EITHER ;
 
-\ Adds that native a of `a IN (list)` is one of its UNTYPED? constants: a key
-\ match where KEYED-LIST?, else, unless IN-CLASS lowers it, +FIXED-TERM ORed.
+\ Adds that native a of `a IN (list)` is one of its untyped constants: a key
+\ match for a keyed list, else, unless IN-CLASS lowers it, +FIXED-TERM ORed.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
@@ -340,8 +372,8 @@ private
 \ Whether PARSE marked node n volatile.
 : VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
 
-\ Whether node n, evaluated in place, makes a BUILDS? call; its own
-\ query's aggregate calls are columns of the grouped SELECT.
+\ Whether node n, evaluated in place, makes a call whose value can outgrow its
+\ arguments; its query's aggregate calls are columns of the grouped SELECT.
 : BUILT? ( ^syntax n -- bool ) NODE-FLAGS@ F-BUILDS and 0<> ;
 
 \ Adds the expression's test, then the equalities it implies.

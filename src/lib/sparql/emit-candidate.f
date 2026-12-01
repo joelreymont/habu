@@ -116,9 +116,8 @@ private
    has 0= if false exit then
    plan k KEY-SET@ name SET-LISTS? ;
 
-\ Whether a constant of the pattern fits the slot: a column whose shape
-\ holds it and whose key set, if it has a key, lists it; or the slot's
-\ own term; a predicate !(...) of IRIs, a slot outside them.
+\ Whether the pattern's constant fits the slot: a column whose shape holds it
+\ and any key set lists it, the slot's own term, or for !(...) one outside it.
 : FITS? ( ^plan n slot -- bool )
    {: plan node:n sl :}
    plan TREE node NEGATED? if
