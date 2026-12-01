@@ -67,7 +67,10 @@
 \ Edm.DateTime or Edm.DateTimeOffset becomes UTC `YYYY-MM-DDThh:mm:ssZ` in the
 \ reform calendar (Julian before 1582-10-15, Gregorian from it), as SAP writes
 \ it, `.fff` before the Z when ms is no whole second, the offset's minutes taken
-\ off; such a member holding anything else but null is rejected. V4: every
+\ off; such a member holding anything else but null is rejected. In a member
+\ the type declares Edm.Time, `PT[nH][nM][n[.f]S]`, one part at least, below
+\ 24 hours, becomes V4's Edm.TimeOfDay `hh:mm:ss`, the seconds' fraction as
+\ given; such a member holding anything else but null is rejected. V4: every
 \ member whose name holds `@` is dropped. An expanded record is written by its
 \ navigation's target type, and a complex value, or each of a collection of
 \ them, by its complex type; a complex member holding anything else but null is
@@ -77,11 +80,11 @@
 \ gives the same bytes.
 \ COPY-KEY writes one record's key object, each key property of its type
 \ once, in key order, with a string of the text KEY reads for it: a V2
-\ Edm.DateTime or Edm.DateTimeOffset member's UTC text as COPY-ENTITY writes
-\ it, another string decoded, a number or boolean as its JSON text; other
-\ members are read past, and a record that is no object, a key member it
-\ lacks or holds as null, an object or an array, and a dated member holding a
-\ value COPY-ENTITY rejects are rejected.
+\ Edm.DateTime, Edm.DateTimeOffset or Edm.Time member's text as COPY-ENTITY
+\ writes it, another string decoded, a number or boolean as its JSON text;
+\ other members are read past, and a record that is no object, a key member it
+\ lacks or holds as null, an object or an array, and such a V2 member holding
+\ a value COPY-ENTITY rejects are rejected.
 \ EACH-EXPANDED calls a quotation with each record a record's expanded
 \ navigation holds, in order: none for an absent or null member or a V2
 \ `{"__deferred":...}`, the object of a to-one navigation, and each element of
@@ -93,10 +96,11 @@
 \ KEY appends to a vector an entity's key predicate from its key values'
 \ text, each checked against its property's type and written in the version's
 \ literal form, a V4 enumeration value as the type's qualified name and the
-\ member names in single quotes: a value that does not fit its type is E-KEY,
-\ with REASON text naming the property, its type and, for a type the document
-\ declares, the value, thrown straight after the callback that gave it; a
-\ rejection leaves the vector as it was.
+\ member names in single quotes, a V2 Edm.Time value as the time of day
+\ `hh:mm[:ss[.f]]`: a value that does not fit its type is E-KEY, with REASON
+\ text naming the property, its type and, for a type the document declares,
+\ the value, thrown straight after the callback that gave it; a rejection
+\ leaves the vector as it was.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,

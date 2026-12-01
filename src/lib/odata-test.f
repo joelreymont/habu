@@ -808,7 +808,9 @@ variable VALUE-LEN
    s" (datetime'2024-03-05T10%3A30%3A00.123')" WRITES
    m s" DateTimeOffset" s" 2024-03-05T10:30:00Z"
    s" (datetimeoffset'2024-03-05T10%3A30%3A00Z')" WRITES
-   m s" Time" s" PT10H30M00S" s" (time'PT10H30M00S')" WRITES
+   m s" Time" s" 10:30:00" s" (time'PT10H30M00S')" WRITES
+   m s" Time" s" 10:30" s" (time'PT10H30M00S')" WRITES
+   m s" Time" s" 10:30:00.5" s" (time'PT10H30M00.5S')" WRITES
    m s" Binary" s" AQL/" s" (X'0102FF')" WRITES
    m s" Int32" s" 4.2"
    s" expected a `Edm.Int32` value for key property `K`, found `4.2`; give `K` a value in that type's form"
@@ -821,6 +823,9 @@ variable VALUE-LEN
    REJECTS-KEY
    m s" DateTime" s" /Date(1709634600000)/"
    s" expected a `Edm.DateTime` value for key property `K`, found `/Date(1709634600000)/`; give `K` a value in that type's form"
+   REJECTS-KEY
+   m s" Time" s" PT10H30M00S"
+   s" expected a `Edm.Time` value for key property `K`, found `PT10H30M00S`; give `K` a value in that type's form"
    REJECTS-KEY ;
 
 : V4-KEYS ( ^ODATA:metadata -- )
@@ -933,8 +938,56 @@ variable VALUE-LEN
    v VEC:DELETE
    a ARENA:RELEASE ;
 
+: CLOCKED-V2$ ( -- str )
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"At\" Type=\"Edm.Time\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+\ The record of Ts whose At is the JSON text AT, written plain.
+: TIMED-RECORD ( ^ODATA:metadata ^VEC:vector<u8> str -- str )
+   {: m:^ v:^ at:str :}
+   v 0 VEC:RESIZE
+   s\" {\"d\":{\"Id\":\"1\",\"At\":" v VEC:APPEND
+   at v VEC:APPEND  s" }}" v VEC:APPEND
+   m s" Ts" v VEC:BYTES COPY-AS ;
+
+: TIME-READS ( ^ODATA:metadata ^VEC:vector<u8> str str -- )
+   {: m:^ v:^ at:str want:str :}
+   m v at TIMED-RECORD {: got:str :}
+   v 0 VEC:RESIZE
+   s\" {\"Id\":\"1\",\"At\":" v VEC:APPEND
+   want v VEC:APPEND  s" }" v VEC:APPEND
+   got v VEC:BYTES T$= ;
+
+: TIME-REJECTS ( ^ODATA:metadata ^VEC:vector<u8> str -- )
+   {: m:^ v:^ at:str :}
+   [: m v at TIMED-RECORD drop ;] ODATA:E-RESPONSE TTHROWSQ
+   REASON:RELEASE ;
+
+: TEST-TIME-OF-DAY ( -- )
+   ARENA:NEW {: a:^ :}
+   a CLOCKED-V2$ ODATA:METADATA {: m:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   m v s\" \"PT10H29M27S\"" s\" \"10:29:27\"" TIME-READS
+   m v s\" \"PT0S\"" s\" \"00:00:00\"" TIME-READS
+   m v s\" \"PT9H5M\"" s\" \"09:05:00\"" TIME-READS
+   m v s\" \"PT10H29M27.5S\"" s\" \"10:29:27.5\"" TIME-READS
+   m v s" null" s" null" TIME-READS
+   m v s\" \"P1DT1H\"" TIME-REJECTS
+   m v s\" \"-PT1H\"" TIME-REJECTS
+   m v s\" \"PT\"" TIME-REJECTS
+   m v s\" \"10:29:27\"" TIME-REJECTS
+   m v s" 5" TIME-REJECTS
+   m v s" {}" TIME-REJECTS
+   [: m v s\" \"PT24H\"" TIMED-RECORD drop ;] ODATA:E-RESPONSE TTHROWSQ
+   s\" 1:21: expected PThhHmmMssS or null for member `At` of type Edm.Time, found `\"PT24H\"`; write the value as a duration below 24 hours, such as PT10H29M27S, or null"
+   SAID
+   v VEC:DELETE
+   a ARENA:RELEASE ;
+
 : KEYED-V2$ ( -- str )
    s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Name\"/><PropertyRef Name=\"At\"/></Key><Property Name=\"Name\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"At\" Type=\"Edm.DateTime\" Nullable=\"false\"/><Property Name=\"Note\" Type=\"Edm.String\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+: TIME-KEYED-V2$ ( -- str )
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"At\"/></Key><Property Name=\"At\" Type=\"Edm.Time\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
 
 : KEYED-V4$ ( -- str )
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Id\"/><PropertyRef Name=\"Name\"/></Key><Property Name=\"Id\" Type=\"Edm.Int32\" Nullable=\"false\"/><Property Name=\"Name\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
@@ -999,6 +1052,11 @@ variable VALUE-LEN
 : TEST-COPY-KEY ( -- )
    ARENA:NEW {: a:^ :}
    a KEYED-V2$ ODATA:METADATA V2-KEY-OBJECTS
+   a TIME-KEYED-V2$ ODATA:METADATA {: tm:^ :}
+   tm s\" {\"At\":\"PT10H29M27S\"}" KEY-OBJECT$ s\" {\"At\":\"10:29:27\"}" T$=
+   tm s\" {\"At\":\"PT24H\"}"
+   s\" 1:7: expected PThhHmmMssS for member `At` of type Edm.Time, found `\"PT24H\"`; write the value as a duration below 24 hours, such as PT10H29M27S"
+   KEY-REJECTS
    a KEYED-V4$ ODATA:METADATA
    s\" {\"Name\":\"x\",\"Id\":42}" KEY-OBJECT$
    s\" {\"Id\":\"42\",\"Name\":\"x\"}" T$=
@@ -1107,6 +1165,7 @@ variable VALUE-LEN
    TEST-KEYS
    TEST-SHARED-NAMES
    TEST-REFORM-CALENDAR
+   TEST-TIME-OF-DAY
    TEST-COPY-KEY
    TEST-FOREIGN-NAVIGATION
    TEST-UNREACHED-PAIR

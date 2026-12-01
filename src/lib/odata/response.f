@@ -251,8 +251,8 @@ CAST: >ENVELOPE ( ^u8 -- ^envelope )
 ENUM nest entity entities results expanded object array skip wrong ;ENUM
 
 \ What a value is read as: the root, a copied member, an element, a dropped,
-\ dated, complex or navigation member, `results`, or an array's record.
-ENUM slot root plain element dropped dated complex nav results record
+\ timed, complex or navigation member, `results`, or an array's record.
+ENUM slot root plain element dropped timed complex nav results record
 ;ENUM
 
 \ A wrong frame rejects its container as its `fault`; `done` is set at a
@@ -376,6 +376,15 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    p PROPERTY-TYPE @ {: ty:str :}
    ty s" Edm.DateTime" STR:= ty s" Edm.DateTimeOffset" STR:= or ;
 
+: TIME? ( ^property -- bool ) PROPERTY-TYPE @ s" Edm.Time" STR:= ;
+
+\ A declared V2 Edm.DateTime, Edm.DateTimeOffset or Edm.Time.
+: TIMED? ( ^entity-type ^property -- bool )
+   {: t:^ p:^ :}
+   t p DATED? if true exit then
+   p NULL-PTR = if false exit then
+   t TYPE-V2? if p TIME? else false then ;
+
 : COMPLEX? ( ^property -- bool )
    {: p:^ :}
    p NULL-PTR = if false exit then
@@ -466,6 +475,108 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    s" ` of type " p PROPERTY-TYPE @ null DATE-FIX$
    JOINED-REJECT ;
 
+: TIME-WANT$ ( bool -- str )
+   if s" PThhHmmMssS or null for member `" exit then
+   s" PThhHmmMssS for member `" ;
+
+: TIME-FIX$ ( bool -- str )
+   if
+      s" write the value as a duration below 24 hours, such as PT10H29M27S, or null"
+      exit
+   then
+   s" write the value as a duration below 24 hours, such as PT10H29M27S" ;
+
+\ NULL is true where the member may be null.
+: TIME-REJECT ( JSON:value ^property bool -- )
+   {: v p:^ null:bool :}
+   v null TIME-WANT$ p PROPERTY-NAME @
+   s" ` of type " p PROPERTY-TYPE @ null TIME-FIX$
+   JOINED-REJECT ;
+
+\ Rejects the value of a member TIMED? holds, which may be null.
+: TIMED-REJECT ( JSON:value ^property -- )
+   {: v p:^ :}
+   p TIME? if v p true TIME-REJECT else v p true DATE-REJECT then ;
+
+\ The index after the digits from AT on, AT itself for none.
+: DIGITS-END ( str n -- n )
+   {: s:str at:n :}
+   at begin
+      dup s STR:LEN < if dup s STR:DATA + c@ STR:DIGIT? else false then
+   while 1+ repeat ;
+
+\ The index after `.` and one or more digits at AT, AT itself for none.
+: FRACTION-END ( str n -- n )
+   {: s:str at:n :}
+   at s STR:LEN < if s STR:DATA at + c@ [char] . = else false then 0= if
+      at exit
+   then
+   s at 1+ DIGITS-END {: end:n :}
+   end at 1+ > if end else at then ;
+
+\ The value of the digits, a day's seconds for any larger, so no cell
+\ overflows.
+: CAPPED ( str -- n )
+   {: s:str :}
+   0 s STR:LEN 0 ?do
+      10 * s STR:DATA i + c@ [char] 0 - + DATE:SECONDS-DAY min
+   loop ;
+
+\ An optional `1*digit C`, `1*digit [. 1*digit] S` for C `S`, at AT: the
+\ index after it and TOTAL plus its value in UNIT seconds; AT and TOTAL for
+\ none.
+: TIME-PART ( str n n u8 n -- str n n )
+   {: s:str at:n total:n c:u8 unit:n :}
+   s at DIGITS-END {: end:n :}
+   c [char] S = if s end FRACTION-END else end then {: stop:n :}
+   stop s STR:LEN < if s STR:DATA stop + c@ c = else false then
+   end at > and 0= if s at total exit then
+   s STR:DATA at + end at - >str CAPPED unit * total + {: sum:n :}
+   s stop 1+ sum ;
+
+\ The whole seconds into the day of `PT[nH][nM][n[.f]S]`, one part at least,
+\ below 24 hours; none for any other text.
+: TIME-SECONDS ( str -- option<n> )
+   {: s:str :}
+   s s" PT" STR:STARTS-WITH? 0= if OPTION:NONE exit then
+   s 2 0 [char] H 3600 TIME-PART [char] M 60 TIME-PART [char] S 1 TIME-PART
+   {: rest:str at:n sum:n :}
+   at 2 > at rest STR:LEN = and sum DATE:SECONDS-DAY < and 0= if
+      OPTION:NONE exit
+   then
+   sum OPTION:SOME ;
+
+\ `hh:mm:ss` of N seconds into the day, written into OUT.
+: HMS-TEXT ( n ^u8 -- str )
+   {: n:n out:^ :}
+   n 3600 / 2 out 0 DATE:WIDTH!  [char] : out 2 + c!
+   n 3600 mod 60 / 2 out 3 DATE:WIDTH!  [char] : out 5 + c!
+   n 60 mod 2 out 6 DATE:WIDTH!
+   out 8 >str ;
+
+\ The seconds' fraction with its point, before the closing `S`, of a text
+\ TIME-SECONDS reads; empty for none.
+: FRACTION$ ( str -- str )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ [char] . = if
+         s STR:DATA i + s STR:LEN i - 1- >str unloop exit
+      then
+   loop
+   s STR:DATA 0 >str ;
+
+\ A V2 Edm.Time's duration text as V4's Edm.TimeOfDay, its fraction as given.
+: TIME-TEXT ( ^JSON:writer str JSON:value ^property ^u8 bool -- ^JSON:writer )
+   {: text:str v p:^ out:^ null:bool :}
+   text TIME-SECONDS MATCH option
+      none OF v p null TIME-REJECT ENDOF
+      some OF
+         out HMS-TEXT {: hms:str :}
+         JSON:WRITE-STRING-START hms JSON:WRITE-STRING-PART
+         text FRACTION$ JSON:WRITE-STRING-PART JSON:WRITE-STRING-END
+      ENDOF
+   ;MATCH ;
+
 : NAV-KEY ( ^JSON:writer ^navigation -- ^JSON:writer )
    {: n:^ :}
    JSON:WRITE-COMMA n NAVIGATION-NAME @ JSON:WRITE-KEY ;
@@ -508,7 +619,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 : WRONG ( JSON:value slot ^frame -- )
    {: v s:slot f:^ :}
    s MATCH slot
-      dated OF v f FRAME-PROPERTY @ true DATE-REJECT ENDOF
+      timed OF v f FRAME-PROPERTY @ TIMED-REJECT ENDOF
       complex OF v f FRAME-PROPERTY @ COMPLEX-REJECT ENDOF
       nav OF v f FRAME-NAVIGATION @ NAV-REJECT ENDOF
       results OF v RESULTS-REJECT ENDOF
@@ -531,10 +642,21 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    v JSON:STRING? 0= if v p null DATE-REJECT then
    v [: v p out null KEY-DATE-TEXT ;] JSON:WITH-STRING ;
 
-: DATED ( ^JSON:writer JSON:value ^frame ^copy -- ^JSON:writer )
+: KEY-TIME ( ^JSON:writer JSON:value ^property ^u8 bool -- ^JSON:writer )
+   {: v p:^ out:^ null:bool :}
+   v JSON:STRING? 0= if v p null TIME-REJECT then
+   v [: v p out null TIME-TEXT ;] JSON:WITH-STRING ;
+
+\ The text of a non-null value of a member TIMED? holds.
+: KEY-TIMED ( ^JSON:writer JSON:value ^property ^u8 bool -- ^JSON:writer )
+   {: v p:^ out:^ null:bool :}
+   p TIME? if v p out null KEY-TIME exit then
+   v p out null KEY-DATE ;
+
+: TIMED ( ^JSON:writer JSON:value ^frame ^copy -- ^JSON:writer )
    {: v f:^ c:^ :}
    v JSON:NULL? if JSON:WRITE-NULL exit then
-   v f FRAME-PROPERTY @ c COPY-TEXT SPAN:$ STR:DATA true KEY-DATE ;
+   v f FRAME-PROPERTY @ c COPY-TEXT SPAN:$ STR:DATA true KEY-TIMED ;
 
 : COPIED ( ^JSON:writer JSON:value -- ^JSON:writer )
    {: w v :}
@@ -548,7 +670,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    s MATCH slot
       plain OF v COPIED ENDOF
       element OF JSON:WRITE-COMMA v COPIED ENDOF
-      dated OF v f c DATED ENDOF
+      timed OF v f c TIMED ENDOF
       complex OF
          v JSON:NULL? if JSON:WRITE-NULL else v s f WRONG then
       ENDOF
@@ -600,7 +722,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
       plain OF c OPEN-OBJECT ENDOF
       element OF JSON:WRITE-COMMA c OPEN-OBJECT ENDOF
       dropped OF c PUSH-SKIP ENDOF
-      dated OF c SLOT-DATED PUSH-WRONG ENDOF
+      timed OF c SLOT-TIMED PUSH-WRONG ENDOF
       complex OF c COMPLEX-OBJECT ENDOF
       nav OF c NAV-OBJECT ENDOF
       results OF c SLOT-RESULTS PUSH-WRONG ENDOF
@@ -615,7 +737,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
       plain OF c OPEN-ARRAY ENDOF
       element OF JSON:WRITE-COMMA c OPEN-ARRAY ENDOF
       dropped OF c PUSH-SKIP ENDOF
-      dated OF c SLOT-DATED PUSH-WRONG ENDOF
+      timed OF c SLOT-TIMED PUSH-WRONG ENDOF
       complex OF c COMPLEX-ARRAY ENDOF
       nav OF c NAV-ARRAY ENDOF
       results OF c c TOP-TYPE OPEN-RECORDS ENDOF
@@ -640,7 +762,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    t name DROPPED? if exit then
    t name FIND-PROPERTY {: p:^ :}
    p f FRAME-PROPERTY !
-   t p DATED? if f SLOT-DATED PROPERTY-KEYED exit then
+   t p TIMED? if f SLOT-TIMED PROPERTY-KEYED exit then
    p COMPLEX? if f SLOT-COMPLEX PROPERTY-KEYED exit then
    t name FIND-NAVIGATION {: n:^ :}
    n f FRAME-NAVIGATION !
@@ -812,7 +934,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 : KEY-TEXT ( ^JSON:writer JSON:value ^entity-type ^property ^u8 -- ^JSON:writer )
    {: v t:^ p:^ out:^ :}
    v KEYLESS? if v p KEY-UNEXPECTED then
-   t p DATED? if v p out false KEY-DATE exit then
+   t p TIMED? if v p out false KEY-TIMED exit then
    v JSON:STRING? if
       v [: JSON:WRITE-STRING ;] JSON:WITH-STRING exit
    then

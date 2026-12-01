@@ -126,7 +126,6 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 : UTC ( str -- ) 0 STAMP [char] Z PAST WHOLE ;
 : DATE-OFFSET ( str -- ) 0 STAMP ZONE WHOLE ;
 : DATE ( str -- ) 0 s" dddd-dd-dd" SHAPE WHOLE ;
-: TIME ( str -- ) 0 [char] P PAST CLOCK WHOLE ;
 
 : TIME-OF-DAY ( str -- )
    0 s" dd:dd" SHAPE {: s:str at:n :}
@@ -235,6 +234,16 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    then
    s DATE-OFFSET p s ESCAPED ;
 
+\ V2 writes a time of day as `time'PThhHmmMss[.f]S'`, seconds `00` for none.
+: TIME ( ^predicate str -- )
+   {: p:^ s:str :}
+   s TIME-OF-DAY
+   p s" time'PT" RAW p s STR:DATA 2 >str RAW
+   p s" H" RAW p s STR:DATA 3 + 2 >str RAW p s" M" RAW
+   s STR:LEN 5 > if s STR:DATA 6 + s STR:LEN 6 - >str else s" 00" then
+   p swap RAW
+   p s" S'" RAW ;
+
 \ The index of the first comma at or after AT, the length for none.
 : COMMA-END ( str n -- n )
    {: s:str at:n :}
@@ -286,7 +295,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
       single OF s FLOAT p s s" f" V2-SUFFIXED ENDOF
       date-time OF s UTC p s" datetime" s STR:DATA s STR:LEN 1- >str TAGGED ENDOF
       date-time-offset OF p s DATE-TIME-OFFSET ENDOF
-      time OF s TIME p s" time" s TAGGED ENDOF
+      time OF p s TIME ENDOF
       date OF s DATE p s ESCAPED ENDOF
       time-of-day OF s TIME-OF-DAY p s ESCAPED ENDOF
       duration OF s DURATION p s" duration" s TAGGED ENDOF
