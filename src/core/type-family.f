@@ -311,6 +311,7 @@ EXPORT CHECK:TVK-REGION!
 EXPORT CHECK:TVK-SCOPE!
 EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
+EXPORT CHECK:TYPE-USE-CHECK
 EXPORT CHECK:UNMAKE-SEED-LAYOUT
 EXPORT CHECK:WIDTH-FAM
 EXPORT CHECK:WIDTH-IN-FAM
@@ -391,8 +392,12 @@ variable TF-PK-N   0 TF-PK-N !
 18 cells constant TF.ENTRY-OFF
 \ TF.AT-SYM: the checker symbol of the family's generated AT, 0 when it has none.
 19 cells constant TF.AT-SYM-OFF
+\ TF.FILE: the require check's id of the file that declared the family, 0 for
+\ no file's; TF.SEAL: the seal in force when its source declared it, 0 for none.
+20 cells constant TF.FILE-OFF
+21 cells constant TF.SEAL-OFF
 
-20 cells constant TF-REC
+22 cells constant TF-REC
 
 : TF.PKG-OFF ( ^a -- ^a ) TF.PKG-OFF-AT + ;
 : TF.PKG-U ( ^a -- ^a ) TF.PKG-U-OFF + ;
@@ -416,6 +421,8 @@ variable TF-PK-N   0 TF-PK-N !
 : TF.OPAQUE ( ^a -- ^a ) TF.OPAQUE-OFF + ;
 : TF.ENTRY ( ^a -- ^a ) TF.ENTRY-OFF + ;
 : TF.AT-SYM ( ^a -- ^a ) TF.AT-SYM-OFF + ;
+: TF.FILE ( ^a -- ^a ) TF.FILE-OFF + ;
+: TF.SEAL ( ^a -- ^a ) TF.SEAL-OFF + ;
 
 
 \ Each boot store holds the built-in families this file declares, so a written
@@ -746,6 +753,8 @@ variable TFX-CUR              \ private bucket-walk cursor
    0 r TF.OPAQUE !
    0 r TF.ENTRY !
    0 r TF.AT-SYM !
+   REQUIRES:FILE@ r TF.FILE !
+   REQUIRES:SEAL@ r TF.SEAL !
    id TFX-ADD                             \ the row's tail is written: it can be found now
    arity TFAM-PK-RESERVE
    id ;
@@ -1898,7 +1907,7 @@ private
 EXPORT CHECK:ATOM-TOK?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE$
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
-EXPORT CHECK:CON-OF
+EXPORT CHECK:CT-FIND
 EXPORT CHECK:CT-NAME$
 EXPORT CHECK:CTN
 EXPORT CHECK:FRESH-ATOM-TOK?
@@ -1915,7 +1924,7 @@ EXPORT TFAM:TFAM-FIND-IN
 : RESERVED? ( str -- bool ) {: s:str :}
    s STR:LEN 1 = IF RES-TRUE EXIT THEN
    s VREC-FIND IF drop RES-TRUE EXIT THEN drop
-   s CON-OF 0 <> IF RES-TRUE EXIT THEN
+   s CT-FIND 0 <> IF RES-TRUE EXIT THEN
    s ATOM-TOK? IF RES-TRUE EXIT THEN
    s XT-TOK? IF RES-TRUE EXIT THEN
    s FRESH-ATOM-TOK? IF RES-TRUE EXIT THEN
@@ -3332,6 +3341,8 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    ER-NUM {: arity:n :}
    ps vis ts arity kind TFAM-DECL {: id:n :}
    id ix ENTRY!
+   ix REQUIRES:RECORD-FILE id TF-REC@ TF.FILE !
+   0 id TF-REC@ TF.SEAL !
    arity 0 ?do id i ER-NUM TFAM-PK! loop
    id ER-NUM TFAM-LAYOUT!
    ER-NUM {: drv:n :}
@@ -3561,13 +3572,9 @@ variable TFQ-COLON
    ns TFQ-SPLIT? 0= IF 0 RES-FALSE EXIT THEN
    TFQ-BUF TFQ-U @ >str ps TFAM-QUAL-IN SR-FOUND = ;
 
-\ The family token ns names in package ps and how it resolved; an ambiguous
-\ public tail (E-TFAM-AMBIG) answers SR-AMBIG.
-: TFAM-SIG-RESOLVE ( str str -- n n )
+\ The family source token ns names in package ps and how it resolved.
+: TFAM-SCOPE-RESOLVE ( str str -- n n )
    {: ps:str ns:str :}
-   SIG-FACTS-MODE @ IF   \ facts may start "@:"
-      ns TFAM-FIND-SPELLED IF SR-FOUND ELSE SR-ABSENT THEN EXIT
-   THEN
    ns TF-HIDDEN? IF 0 SR-ABSENT EXIT THEN
    ns TFQ-SPLIT? IF
       SIG-EXACT-MODE @ IF TFQ-BUF TFQ-U @ >str ps TFAM-QUAL-IN EXIT THEN
@@ -3577,6 +3584,25 @@ variable TFQ-COLON
    rc 0= IF id flag IF SR-FOUND ELSE SR-ABSENT THEN EXIT THEN
    rc E-TFAM-AMBIG = IF 0 SR-AMBIG EXIT THEN
    rc throw ;
+
+\ The require check of source token t, which names family id.
+: TFAM-REQUIRE-CK ( str n -- ) {: t:str id:n :}
+   id TF-REC@ {: r:^ :}
+   t  r TF.ENTRY @  r TF.FILE @  r TF.SEAL @  TYPE-USE-CHECK ;
+
+\ The family token ns names in package ps and how it resolved, SR-AMBIG for an
+\ ambiguous public tail; the require check judges it at source token t.
+: TFAM-TOKEN-RESOLVE ( str str str -- n n )
+   {: ps:str ns:str t:str :}
+   SIG-FACTS-MODE @ IF   \ facts may start "@:"
+      ns TFAM-FIND-SPELLED IF SR-FOUND ELSE SR-ABSENT THEN EXIT
+   THEN
+   ps ns TFAM-SCOPE-RESOLVE {: id:n sr:n :}
+   sr SR-FOUND = IF t id TFAM-REQUIRE-CK THEN
+   id sr ;
+
+\ The family source token ns names in package ps, judged at ns.
+: TFAM-SIG-RESOLVE ( str str -- n n ) {: ps:str ns:str :} ps ns ns TFAM-TOKEN-RESOLVE ;
 
 \ The checker's TFAM-RESOLVE-XT target: an ambiguous tail fails the parse as
 \ SGBAD's ambiguous kind, with the using slots that offer it.
@@ -4305,15 +4331,8 @@ EXPORT CHECK:OK
    extra 0 > IF extra MWIN-CELLS! EXIT THEN
    extra 0 < IF TFC-XPAD-NARROW-REJECT THEN ;   \ add-only lowering cannot remove the surplus
 
-\ MATCH sees only a SUM or ENUM family: TFAM-MATCH-FAM and TFL-MATCH-FAM? reject
-\ any other kind (MD-FAM-KIND) before an arm is recorded, and a product's UNMAKE
-\ records no pad fact. So `rt T-WIDTH 1 -` needs no kind guard.
-\
-\ The compiler models the stack cell by cell and needs the pad count itself:
-\ MWIN-CELLS! files it under this `of` token. An arm whose term is not closed
-\ latches nothing: the cell-accurate consumer then rejects the definition by
-\ name. A niche family counts its bundle, so its empty arm files one pad and the
-\ other none.
+\ MATCH sees only SUM and ENUM families, so `TFC-BUNDLE-CELLS 1 -` needs no
+\ kind guard; a niche family's empty arm files one pad, an open term none.
 : TFAM-MATCH-PADS-RECORD ( n n -- ) {: vid:n term:n :}
    term T-RES {: rt:n :}
    rt TYPE-REP-CLOSED? 0= IF EXIT THEN           \ open value/row: leave declared width; scope identities do not affect padding
@@ -4334,9 +4353,13 @@ EXPORT CHECK:OK
    id TFAM-SUM? id TFAM-ENUM? or 0= IF MD-CON-KIND MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    id RES-TRUE ;
 
-: TFAM-CONSTRUCT-FAM ( str -- n bool ) {: ns:str :}   \ folded family token -> id
+\ The active package's family source token t names, ns its folded spelling,
+\ judged by the require check at t.
+: TFAM-CONSTRUCT-FAM ( str str -- n bool ) {: t:str ns:str :}
    TFAM-ACTIVE-PKG$ ns TFAM-FIND 0= IF drop MD-CON-FAM MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
-   TFAM-CONSTRUCT-KIND ;
+   {: id:n :}
+   t id TFAM-REQUIRE-CK
+   id TFAM-CONSTRUCT-KIND ;
 
 \ A node's family under the owner rule a spelled one meets: the active
 \ package's own.
@@ -4622,8 +4645,9 @@ EXPORT CHECK:OK
    id TFAM-SUM? id TFAM-ENUM? or 0= IF MD-FAM-KIND MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    id RES-TRUE ;
 
-: TFAM-MATCH-FAM ( str -- n bool ) {: ns:str :}   \ folded family token
-   TFAM-ACTIVE-PKG$ ns TFAM-SIG-RESOLVE {: id:n sr:n :}
+\ The family source token t names, ns its folded spelling.
+: TFAM-MATCH-FAM ( str str -- n bool ) {: t:str ns:str :}
+   TFAM-ACTIVE-PKG$ ns t TFAM-TOKEN-RESOLVE {: id:n sr:n :}
    sr SR-AMBIG = IF MD-FAM-AMBIG MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    sr SR-FOUND <> IF MD-FAM-UNKNOWN MDIAG-COMPILE! 0 RES-FALSE EXIT THEN
    id TFAM-MATCH-KIND ;
@@ -4706,12 +4730,6 @@ EXPORT CHECK:OK
 
 : TFL-CON-FAM? ( str -- n bool ) {: ns:str :}   \ owner-only scope
    TFAM-ACTIVE-PKG$ ns TFL-FOLD$ TFAM-FIND 0= IF drop 0 RES-FALSE EXIT THEN
-   {: id:n :}
-   id TFL-SUMKIND? 0= IF 0 RES-FALSE EXIT THEN
-   id RES-TRUE ;
-
-: TFL-MATCH-FAM? ( str -- n bool ) {: ns:str :}   \ signature scope
-   TFAM-ACTIVE-PKG$ ns TFL-FOLD$ TFAM-SIG-RESOLVE SR-FOUND <> IF drop 0 RES-FALSE EXIT THEN
    {: id:n :}
    id TFL-SUMKIND? 0= IF 0 RES-FALSE EXIT THEN
    id RES-TRUE ;

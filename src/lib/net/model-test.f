@@ -39,6 +39,7 @@ require src/lib/net/tcp4.f
 require src/lib/json/value.f
 require src/lib/json/write.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 package MODEL-FIXTURE
 private

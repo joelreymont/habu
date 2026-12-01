@@ -17,6 +17,7 @@ require src/lib/process.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
+require src/lib/adt/result.f
 
 package GENIO-TEST
 private

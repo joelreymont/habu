@@ -14,6 +14,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/process-env.f
 require src/lib/task.f
+require src/lib/adt/result.f
 
 $8000 constant PET-CAP
 $20000 constant PET-EARLY-IN-CAP

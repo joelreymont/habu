@@ -29,6 +29,7 @@ require src/lib/test/stderr.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
+require src/lib/adt/result.f
 
 package SECRET-LINUX-TEST
 private

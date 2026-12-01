@@ -22,6 +22,7 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/model.f
 require src/lib/net/test-model.f
+require src/lib/adt/result.f
 
 package TEST-MODEL-TEST
 private

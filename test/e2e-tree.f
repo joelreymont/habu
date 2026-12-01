@@ -13,6 +13,7 @@ require src/lib/process-env.f
 require src/lib/process-cwd.f
 require src/lib/process.f
 require test/pcap-result.f
+require src/lib/adt/result.f
 
 package E2E-TREE
 private

@@ -9,6 +9,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/fs-list.f
+require src/lib/adt/result.f
 
 create FLT-ROOT-BUF PATH-CAP allot
 create FLT-PATH-BUF PATH-CAP allot

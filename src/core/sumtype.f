@@ -118,6 +118,7 @@ EXPORT TFAM:TFAM-REWIND
 EXPORT TFAM:TFAM-SCH-ARITY
 EXPORT TFAM:TFAM-SCH-WIDTH
 EXPORT TFAM:TFAM-SIG-RESOLVE
+EXPORT TFAM:TFAM-TOKEN-RESOLVE
 EXPORT TFAM:TFAM-SLOTS!
 EXPORT TFAM:TFAM-SLOTS@
 EXPORT TFAM:TFAM-SUM?
@@ -227,6 +228,7 @@ EXPORT CHECK:CHECKER-REC-SYM
 EXPORT CHECK:CHECKER-RECORD-SYM
 EXPORT CHECK:CHECKER-SIG-UNRES-TAKE
 EXPORT CHECK:CON-OF
+EXPORT CHECK:CON-OF-TOKEN
 EXPORT CHECK:CT-INT?
 EXPORT CHECK:CTL-STATABLE
 EXPORT CHECK:DELIM?
@@ -781,12 +783,12 @@ defer TDECL-NAME-PREFLIGHT-XT ( str -- )
 \ A bare family payload is one logical schema root whose physical width is the
 \ referenced closed width: an arity-0 layout family (sum/enum/product) or cell
 \ family (nominal scalar, the reference a signature admits). Resolution is
-\ signature scope (TFAM-SIG-RESOLVE): a private family in another package never
-\ resolves. A resolved id equal to the declared family is the qualified
-\ self-reference and rejects recursive. A family UNSTORED-REASON names, linear
-\ payloads and evidence families are rejected.
+\ signature scope: a private family in another package never resolves. A
+\ resolved id equal to the declared family is the qualified self-reference and
+\ rejects recursive. A family UNSTORED-REASON names, linear payloads and
+\ evidence families are rejected.
 : TDECL-PAY-FAM? ( str -- n bool ) {: s:str :}
-   TFAM-ACTIVE-PKG$ s TFAM-SIG-RESOLVE {: id:n sr:n :}
+   TFAM-ACTIVE-PKG$ s  s TDECL-PLACED-TOK  TFAM-TOKEN-RESOLVE {: id:n sr:n :}
    sr SR-FOUND <> IF sr s TDECL-AMBIG-REJECT 0 RES-FALSE EXIT THEN
    s id UNSTORED-REASON IF E-TDECL-PAYLOAD TDECL-THROW THEN drop drop drop
    id TDECL-CUR-FAM @ = IF
@@ -816,7 +818,7 @@ defer TDECL-NAME-PREFLIGHT-XT ( str -- )
          TDECL-SELF-FIX$ E-TDECL-RECURSIVE TDECL-THROW
    THEN
    s STR:LEN 1 = IF s TDECL-LETTER EXIT THEN
-   s CON-OF dup 0 <> IF SCHEMA-CON EXIT THEN drop
+   s  s TDECL-PLACED-TOK  CON-OF-TOKEN dup 0 <> IF SCHEMA-CON EXIT THEN drop
    s TDECL-PAY-FAM? IF 0 0 SCHEMA-APP EXIT THEN drop
    s TDECL-ABSENT-MAY? IF s TDECL-SRC SIG-UNRES! 0 EXIT THEN
    s s" unknown payload type"
@@ -853,7 +855,7 @@ defer TDV-ELEM-XT ( str -- n nominal )   \ forward ref for the ELEM<->ARGS<->QUO
 \ The layout or cell family a payload token names, arity left to TDV-ARGS-BUILD.
 \ One with a scope or region parameter is rejected: a SUMTYPE header lists none.
 : TDECL-VPAY-FAM? ( str -- n bool ) {: s:str :}
-   TFAM-ACTIVE-PKG$ s TFAM-SIG-RESOLVE {: id:n sr:n :}
+   TFAM-ACTIVE-PKG$ s  s TDECL-PLACED-TOK  TFAM-TOKEN-RESOLVE {: id:n sr:n :}
    sr SR-FOUND <> IF sr s TDECL-AMBIG-REJECT 0 RES-FALSE EXIT THEN
    id TFAM-NONVALUE-PARAM? IF
       s s" takes a scope or region, which a `SUMTYPE` payload cannot hold"
@@ -1068,7 +1070,7 @@ variable TYPE-LEVEL
       SCHEMA-PTR EXIT THEN
    s TDECL-VPAY-APP? IF EXIT THEN drop
    s STR:LEN 1 = IF s TDECL-PAY-ELEM EXIT THEN
-   s CON-OF dup 0 <> IF drop s TDECL-PAY-ELEM EXIT THEN drop
+   s  s TDECL-PLACED-TOK  CON-OF-TOKEN dup 0 <> IF drop s TDECL-PAY-ELEM EXIT THEN drop
    s TDECL-ABSENT-MAY? IF
       s TDECL-SRC SIG-UNRES!
       TDECL-NEXT dup s" <" STR:= IF drop TDECL-VPAY-LOOSE-APP

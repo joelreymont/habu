@@ -21,6 +21,7 @@ require src/lib/fd.f
 require src/lib/process-argv.f
 require src/lib/process.f
 require src/lib/ffi-abi.f
+require src/lib/adt/result.f
 
 variable FMT-ROOT-U
 variable FMT-REMOVE-U

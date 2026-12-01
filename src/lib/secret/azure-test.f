@@ -30,9 +30,11 @@ require src/lib/string.f
 require src/lib/task.f
 require src/lib/vector.f
 require src/lib/net/http.f
+require src/lib/net/http-arena.f
 require src/lib/json.f
 require src/lib/reason.f
 require src/lib/json/read.f
+require src/lib/adt/result.f
 
 package SECRET-AZURE-TEST
 private

@@ -10,6 +10,7 @@ require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/result.f
 
 package FS-ANCHORED-TEST
 

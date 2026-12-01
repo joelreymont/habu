@@ -18,6 +18,7 @@ require src/lib/spawn.f
 require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/test/fd-limit.f
+require src/lib/adt/result.f
 
 variable PT-R
 variable PT-W

@@ -25,6 +25,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/pg.f
+require src/lib/adt/result.f
 
 package PG-TEST
 

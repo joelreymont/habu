@@ -6,6 +6,7 @@ require src/lib/f64-text.f
 require src/lib/json.f
 require src/lib/ieee754.f
 require src/lib/json/read.f
+require src/lib/adt/result.f
 
 package WNUM
 private

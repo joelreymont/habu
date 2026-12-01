@@ -10,6 +10,7 @@ EXPORT TFAM:TFAM-CHILD-ROWS
 EXPORT TFAM:TFAM-DECL-PARAM-COUNT
 EXPORT TFAM:TFAM-EXACT-RESOLVE
 EXPORT TFAM:TFAM-PARSE-RESOLVE
+EXPORT TFAM:TFAM-REQUIRE-CK
 EXPORT TFAM:TFAM-STORED-ROWS
 EXPORT TFAM:TFQ-SPLIT?
 
@@ -400,11 +401,15 @@ CAST: >BYTES ( n -- ^u8 )
 : NAMED-FAMILY ( n n -- n n )
    {: a:n u:n :}
    a u BUILT-IN dup 0 <> if 0 exit then drop
+   a >BYTES u >str {: s:str :}
    SGBAD-CLEAR
-   TFAM-ACTIVE-PKG$ a >BYTES u >str
-   a >BYTES u >str TFQ-SPLIT? if TFAM-EXACT-RESOLVE
-   else TFAM-PARSE-RESOLVE then
-   if 0 swap exit then
+   s TFQ-SPLIT? {: qual:bool :}
+   TFAM-ACTIVE-PKG$ s
+   qual if TFAM-EXACT-RESOLVE else TFAM-PARSE-RESOLVE then
+   if {: id:n :}
+      qual if s id TFAM-REQUIRE-CK then
+      0 id exit
+   then
    drop
    SGBAD-AMBIG? if a >BYTES u >str NAMED-AMBIG then
    s" E-UNKNOWN-SIGNATURE-TYPE" REJECTION:OPEN

@@ -22,6 +22,7 @@ require src/lib/net/mcp.f
 require src/lib/net/mcp-routes.f
 require src/lib/net/test-issuer.f
 require src/lib/net/http-router.f
+require src/lib/net/http-arena.f
 
 package MCP-ROUTES-TEST
 private

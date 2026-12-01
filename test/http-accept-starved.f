@@ -17,6 +17,7 @@ require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/net/tcp4.f
 require src/lib/net/http.f
+require src/lib/net/http-arena.f
 require src/lib/test/fd-limit.f
 
 package HTTP-ACCEPT-STARVED-TEST

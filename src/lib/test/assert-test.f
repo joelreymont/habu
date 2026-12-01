@@ -10,6 +10,7 @@ require src/lib/process-argv.f
 require src/lib/test/runner.f
 require src/lib/task.f
 require src/core/exit-status.f
+require src/lib/adt/result.f
 
 TASK:MIN-STACK TASK:TASK TAT-COUNT-A
 TASK:MIN-STACK TASK:TASK TAT-COUNT-B

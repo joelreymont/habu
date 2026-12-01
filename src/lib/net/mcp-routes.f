@@ -19,6 +19,7 @@ require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/net/bearer.f
 require src/lib/net/mcp.f
+require src/lib/net/http-arena.f
 
 package MCP
 private

@@ -10,6 +10,7 @@ require src/lib/process-argv.f
 require src/lib/codesign.f
 require src/core/sha256.f
 require src/core/exit-status.f
+require src/lib/adt/result.f
 
 64 constant SEED-SHA256-HEX-U
 10000 constant SEED-SMOKE-TIMEOUT-MS

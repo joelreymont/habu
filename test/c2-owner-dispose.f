@@ -6,6 +6,7 @@ require src/lib/memory.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/fmt.f
+require src/lib/adt/result.f
 
 package C2-OWNER-DISPOSE
 private

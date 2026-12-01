@@ -38,6 +38,7 @@ require src/lib/process-command.f
 require src/lib/json/write.f
 require src/lib/json/value.f
 require src/lib/reason.f
+require src/lib/adt/result.f
 
 \ Test-image hooks: TEST-PREOPEN initializes START-READY first, so the real
 \ startup initializer rejects after the job queue has opened.

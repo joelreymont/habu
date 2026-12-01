@@ -14,6 +14,7 @@ require src/lib/task.f
 require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 package PROCESS-TASK-TEST
 

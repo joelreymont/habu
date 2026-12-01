@@ -14,6 +14,7 @@ require src/lib/aio.f
 require src/lib/fsm.f
 require src/lib/pg.f
 require src/lib/vector.f
+require src/lib/adt/result.f
 
 \ PG's row readers: -9320..-9329. Minted
 \ here, beside the words that throw them (docs/forth-card.md § 6). A reader

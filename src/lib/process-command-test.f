@@ -19,6 +19,7 @@ require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/fd-lock.f
 require src/lib/ffi-abi.f
+require src/lib/adt/result.f
 
 package CMD-TEST
 private

@@ -378,9 +378,9 @@ EXPORT CHECKER-TAPE:K-MATCH
    0= IF drop K-MATCH -1 0 EVENT!  MATCH-ABANDON EXIT THEN
    MATCH-FAM-STEP ;
 
-: MATCH-FAM-TOK ( str -- )
-   {: s:str :}
-   s TFAM-MATCH-FAM MATCH-FAM-FOUND ;
+: MATCH-FAM-TOK ( str str -- )
+   {: t:str s:str :}
+   t s TFAM-MATCH-FAM MATCH-FAM-FOUND ;
 
 EXPORT CHECKER-TAPE:K-MATCH-END
 
@@ -437,8 +437,8 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 
 : MATCH-OF-TOK ( str -- ) s" of" STR:= MATCH-OF ;
 
-: MATCH-TOK ( str -- ) {: s:str :}
-   CHECKER-MATCH-MODE @ 1 = IF s MATCH-FAM-TOK EXIT THEN
+: MATCH-TOK ( str str -- ) {: t:str s:str :}   \ source token, folded
+   CHECKER-MATCH-MODE @ 1 = IF t s MATCH-FAM-TOK EXIT THEN
    CHECKER-MATCH-MODE @ 2 = IF s MATCH-VARIANT-TOK EXIT THEN
    CHECKER-MATCH-MODE @ 4 = IF s MATCH-SKIP-TOK EXIT THEN
    s MATCH-OF-TOK ;
@@ -450,10 +450,9 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
    IF CONFAM ! ELSE drop 0 OK !  -1 CONFAM !  CONSTRUCT-NONE THEN
    2 CONM ! ;
 
-: CONSTRUCT-TOK ( str -- )
+: CONSTRUCT-VARIANT ( str -- )
    {: s:str :}
-   EV-OPERAND                          \ the family compiles nothing, nor does a variant of no family
-   CONM @ 1 = IF s TFAM-CONSTRUCT-FAM CONSTRUCT-FAM-FOUND EXIT THEN
+   EV-OPERAND                          \ a variant of no family compiles nothing
    CONFAM @ 0 < 0= IF
       s CONFAM @ TFAM-MATCH-VARIANT IF                           \ latch variant SUMV id for the mismatch capture
          dup CVLIVE !  K-CONSTRUCT CONFAM @ rot EV-VARIANT
@@ -462,6 +461,13 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
       -1 CVLIVE !                                                      \ variant leaves scope with the step
    THEN
    0 CONM ! ;
+
+: CONSTRUCT-TOK ( str str -- ) {: t:str s:str :}   \ source token, folded
+   CONM @ 1 = IF
+      EV-OPERAND                       \ the family compiles nothing
+      t s TFAM-CONSTRUCT-FAM CONSTRUCT-FAM-FOUND EXIT
+   THEN
+   s CONSTRUCT-VARIANT ;
 
 \ The call, judged as a call the body spelled.
 : POSTPONE-CALL ( ^n n -- ) {: run:^ sym:n :}
@@ -544,10 +550,10 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    {: unj ok-in unck-in pin-in :}
    TOK0 @ IF NAME-TOK ELSE
    s STR:DATA MODE-TOK? IF ELSE
-   CONM @ 0 <> IF TKF TKFU @ >str CONSTRUCT-TOK ELSE
+   CONM @ 0 <> IF s TKF TKFU @ >str CONSTRUCT-TOK ELSE
    CHECKER-MATCH-MODE @ 0 <> IF
       CHECKER-MATCH-MODE @ 4 = IF LITERAL-PAYLOAD-STEP THEN
-      TKF TKFU @ >str MATCH-TOK
+      s TKF TKFU @ >str MATCH-TOK
    ELSE
    s BODY-LOC-REF? IF ELSE
    TKF TKFU @ >str PARSE-LIT? IF TKF TKFU @ >str CHAR-LIT-TOK ELSE
@@ -724,7 +730,7 @@ EXPORT CHECKER-ITEMS:ITEM-CELL@
 \ construct awaits; V is a TYPE's schema node.
 : ITEM-CONSTRUCT ( n n -- ) {: v:n kind:n :}
    CONM @ 2 = IF
-      kind BODY-ITEM-KIND:OPERAND = IF TKF TKFU @ >str CONSTRUCT-TOK EXIT THEN
+      kind BODY-ITEM-KIND:OPERAND = IF TKF TKFU @ >str CONSTRUCT-VARIANT EXIT THEN
       CONSTRUCT-VARIANT-NONE EXIT
    THEN
    EV-OPERAND

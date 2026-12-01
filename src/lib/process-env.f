@@ -20,6 +20,7 @@ require src/lib/fs.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/adt/option.f
+require src/lib/adt/result.f
 require src/lib/process-chunks.f
 require src/lib/spawn.f
 

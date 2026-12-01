@@ -81,6 +81,7 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/mcp.f
 require src/lib/net/bearer.f
+require src/lib/net/http-arena.f
 require src/core/exit-status.f
 require src/lib/process.f
 require src/lib/process-argv.f

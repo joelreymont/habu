@@ -4,6 +4,7 @@ require src/lib/memory.f
 require src/lib/c2-memory.f
 require src/lib/task.f
 require src/lib/test/wait.f
+require src/lib/adt/result.f
 
 \ A package's own `+`, `@` and `!`, defined before a DERIVE init, capture none
 \ of the accessors it makes: each reads and writes its own field.

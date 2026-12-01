@@ -11,6 +11,7 @@ require src/lib/task.f
 require src/lib/reason.f
 require src/lib/test/wait.f
 require src/lib/test/eval.f
+require src/lib/adt/result.f
 
 package REASON-TEST
 

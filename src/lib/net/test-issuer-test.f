@@ -73,6 +73,7 @@ require src/lib/net/bearer.f
 require src/lib/json/read.f
 require src/lib/task.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 package TEST-ISSUER-TEST
 private

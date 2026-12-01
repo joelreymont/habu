@@ -2860,10 +2860,15 @@ create CT-WIDTH-BOOT CT-CAP-INIT cells allot
 create CT-SIGN-BOOT CT-CAP-INIT cells allot
 create CT-PKG-A-BOOT CT-CAP-INIT cells allot
 create CT-PKG-U-BOOT CT-CAP-INIT cells allot
+create CT-ENTRY-BOOT CT-CAP-INIT cells allot   \ a linear type's type entry: record index + 1, 0 for none
+create CT-FILE-BOOT CT-CAP-INIT cells allot    \ the require check's id of its declaring file, 0 for none
+create CT-SEAL-BOOT CT-CAP-INIT cells allot    \ the seal in force when its source declared it, 0 for none
 create CT-STR-BOOT CT-STR-INIT allot
 PERSISTED-PTR-VARIABLE CT-NAME-A-P   PERSISTED-PTR-VARIABLE CT-NAME-U-P   PERSISTED-PTR-VARIABLE CT-CLASS-P
 PERSISTED-PTR-VARIABLE CT-WIDTH-P    PERSISTED-PTR-VARIABLE CT-SIGN-P     PERSISTED-PTR-VARIABLE CT-STR-P
 PERSISTED-PTR-VARIABLE CT-PKG-A-P    PERSISTED-PTR-VARIABLE CT-PKG-U-P
+PERSISTED-PTR-VARIABLE CT-ENTRY-P    PERSISTED-PTR-VARIABLE CT-FILE-P
+PERSISTED-PTR-VARIABLE CT-SEAL-P
 variable CTN
 variable CT-STR-U
 variable CT-J
@@ -2876,7 +2881,9 @@ PTR-VARIABLE CT-DST
    CT-NAME-A-BOOT CT-NAME-A-P !   CT-NAME-U-BOOT CT-NAME-U-P !
    CT-CLASS-BOOT CT-CLASS-P !     CT-WIDTH-BOOT CT-WIDTH-P !
    CT-SIGN-BOOT CT-SIGN-P !       CT-STR-BOOT CT-STR-P !
-   CT-PKG-A-BOOT CT-PKG-A-P !     CT-PKG-U-BOOT CT-PKG-U-P ! ;
+   CT-PKG-A-BOOT CT-PKG-A-P !     CT-PKG-U-BOOT CT-PKG-U-P !
+   CT-ENTRY-BOOT CT-ENTRY-P !     CT-FILE-BOOT CT-FILE-P !
+   CT-SEAL-BOOT CT-SEAL-P ! ;
 CT-ARENA-BOOT
 : CT-NAME-A ( -- ^n ) CT-NAME-A-P @ ;
 : CT-NAME-U ( -- ^n ) CT-NAME-U-P @ ;
@@ -2885,6 +2892,9 @@ CT-ARENA-BOOT
 : CT-SIGN ( -- ^n ) CT-SIGN-P @ ;
 : CT-PKG-A ( -- ^n ) CT-PKG-A-P @ ;
 : CT-PKG-U ( -- ^n ) CT-PKG-U-P @ ;
+: CT-ENTRY ( -- ^n ) CT-ENTRY-P @ ;
+: CT-FILE ( -- ^n ) CT-FILE-P @ ;
+: CT-SEAL ( -- ^n ) CT-SEAL-P @ ;
 : CT-STR ( -- ^u8 ) CT-STR-P @ ;
 
 1 CTN !
@@ -2908,6 +2918,8 @@ EXPORT CHECKER-REG:GROW
    CT-CLASS-P ob nb GROW    CT-WIDTH-P ob nb GROW
    CT-SIGN-P ob nb GROW
    CT-PKG-A-P ob nb GROW    CT-PKG-U-P ob nb GROW
+   CT-ENTRY-P ob nb GROW    CT-FILE-P ob nb GROW
+   CT-SEAL-P ob nb GROW
    nc CT-CAP-V ! ;
 
 : CT-ENSURE ( n -- ) {: need:n :}
@@ -2953,6 +2965,9 @@ EXPORT CHECKER-REG:GROW
    sign code cells CT-SIGN + !
    0 code cells CT-PKG-A + !
    0 code cells CT-PKG-U + !
+   0 code cells CT-ENTRY + !
+   0 code cells CT-FILE + !
+   0 code cells CT-SEAL + !
    code CT-ADVANCE ;
 
 \ It zeroes what it retires, so an image bakes no retired type, and sets
@@ -2965,6 +2980,8 @@ EXPORT CHECKER-REG:GROW
    CT-CLASS ctn CTN @ ARENA-CELLS-ZERO    CT-WIDTH ctn CTN @ ARENA-CELLS-ZERO
    CT-SIGN ctn CTN @ ARENA-CELLS-ZERO
    CT-PKG-A ctn CTN @ ARENA-CELLS-ZERO    CT-PKG-U ctn CTN @ ARENA-CELLS-ZERO
+   CT-ENTRY ctn CTN @ ARENA-CELLS-ZERO    CT-FILE ctn CTN @ ARENA-CELLS-ZERO
+   CT-SEAL ctn CTN @ ARENA-CELLS-ZERO
    CT-STR ctu +  CT-STR-U @ ctu - >span ARENA-ZERO
    ctn CTN !
    ctu CT-STR-U ! ;
@@ -3013,6 +3030,9 @@ CT-WIDTH-P CT-CAP-V CELL CTN STORE+
 CT-SIGN-P CT-CAP-V CELL CTN STORE+
 CT-PKG-A-P CT-CAP-V CELL CTN STORE+
 CT-PKG-U-P CT-CAP-V CELL CTN STORE+
+CT-ENTRY-P CT-CAP-V CELL CTN STORE+
+CT-FILE-P CT-CAP-V CELL CTN STORE+
+CT-SEAL-P CT-CAP-V CELL CTN STORE+
 CT-STR-P CT-STR-CAP-V 1 CT-STR-U STORE+
 LIN-NDECL 0 CELL-ROW+
 ENTRIES-PENDING 0 CELL-ROW+
@@ -3050,6 +3070,9 @@ ENTRIES-PENDING 0 CELL-ROW+
 
 : CT-NAME= ( str n -- bool ) {: s:str code:n :}
    code CT-NAME$ s STR:= ;
+
+: CT-ENTRY! ( n n -- ) {: ix:n code:n :} ix 1 + code cells CT-ENTRY + ! ;
+: CT-FILE! ( n n -- ) {: id:n code:n :} id code cells CT-FILE + ! ;
 
 ;package
 package CHECKER-RESOLVE
@@ -3212,6 +3235,7 @@ EXPORT BOOT:TYPES-WL
    ix -1 = IF 0 EXIT THEN
    CTN @ {: code:n :}
    s ix FACTS@ ENTRY-PKG$ CT-LINEAR-SET
+   ix code CT-ENTRY!
    code ;
 
 : CT-FIND ( str -- n ) {: s:str :}
@@ -7470,12 +7494,18 @@ variable VREC-STR-CAP-V   VREC-STR-INIT VREC-STR-CAP-V !
 
 \ VREC-NAME-A holds offsets into VREC-STR, as VR-ATOM/VR-PARAM node VN.A cells
 \ do, so a pool relocation and a snapshot bake leave stored names alone.
+\ VREC-ENTRY holds a record's type entry, its record index + 1, VREC-FILE the
+\ require check's id of the file that declared it, and VREC-SEAL the seal in
+\ force when its source declared it; 0 for none.
 create VREC-NAME-A-BOOT VREC-CAP-INIT cells allot
 create VREC-NAME-U-BOOT VREC-CAP-INIT cells allot
 create VREC-START-BOOT VREC-CAP-INIT cells allot
 create VREC-COUNT-BOOT VREC-CAP-INIT cells allot
 create VREC-TVN-BOOT VREC-CAP-INIT cells allot
 create VREC-RVN-BOOT VREC-CAP-INIT cells allot
+create VREC-ENTRY-BOOT VREC-CAP-INIT cells allot
+create VREC-FILE-BOOT VREC-CAP-INIT cells allot
+create VREC-SEAL-BOOT VREC-CAP-INIT cells allot
 create VREC-FIELDS-BOOT VREC-FIELD-INIT cells allot
 create VRN-TAG-BOOT VREC-NODE-INIT cells allot
 create VRN-A-BOOT VREC-NODE-INIT cells allot
@@ -7490,6 +7520,8 @@ create VRN-I-BOOT VREC-NODE-INIT cells allot
 create VREC-STR-BOOT VREC-STR-INIT allot
 PERSISTED-PTR-VARIABLE VREC-NAME-A-P   PERSISTED-PTR-VARIABLE VREC-NAME-U-P   PERSISTED-PTR-VARIABLE VREC-START-P
 PERSISTED-PTR-VARIABLE VREC-COUNT-P    PERSISTED-PTR-VARIABLE VREC-TVN-P      PERSISTED-PTR-VARIABLE VREC-RVN-P
+PERSISTED-PTR-VARIABLE VREC-ENTRY-P   PERSISTED-PTR-VARIABLE VREC-FILE-P
+PERSISTED-PTR-VARIABLE VREC-SEAL-P
 PERSISTED-PTR-VARIABLE VREC-FIELDS-P
 PERSISTED-PTR-VARIABLE VRN-TAG-P   PERSISTED-PTR-VARIABLE VRN-A-P   PERSISTED-PTR-VARIABLE VRN-B-P   PERSISTED-PTR-VARIABLE VRN-C-P
 PERSISTED-PTR-VARIABLE VRN-D-P     PERSISTED-PTR-VARIABLE VRN-E-P   PERSISTED-PTR-VARIABLE VRN-F-P   PERSISTED-PTR-VARIABLE VRN-G-P
@@ -7499,6 +7531,8 @@ PERSISTED-PTR-VARIABLE VRN-H-P     PERSISTED-PTR-VARIABLE VRN-I-P   PERSISTED-PT
    VREC-NAME-A-BOOT VREC-NAME-A-P !   VREC-NAME-U-BOOT VREC-NAME-U-P !
    VREC-START-BOOT VREC-START-P !     VREC-COUNT-BOOT VREC-COUNT-P !
    VREC-TVN-BOOT VREC-TVN-P !         VREC-RVN-BOOT VREC-RVN-P !
+   VREC-ENTRY-BOOT VREC-ENTRY-P !     VREC-FILE-BOOT VREC-FILE-P !
+   VREC-SEAL-BOOT VREC-SEAL-P !
    VREC-FIELDS-BOOT VREC-FIELDS-P !
    VRN-TAG-BOOT VRN-TAG-P !   VRN-A-BOOT VRN-A-P !   VRN-B-BOOT VRN-B-P !
    VRN-C-BOOT VRN-C-P !       VRN-D-BOOT VRN-D-P !   VRN-E-BOOT VRN-E-P !
@@ -7512,6 +7546,9 @@ VREC-ARENA-BOOT
 : VREC-COUNT ( -- ^n ) VREC-COUNT-P @ ;
 : VREC-TVN ( -- ^n ) VREC-TVN-P @ ;
 : VREC-RVN ( -- ^n ) VREC-RVN-P @ ;
+: VREC-ENTRY ( -- ^n ) VREC-ENTRY-P @ ;
+: VREC-FILE ( -- ^n ) VREC-FILE-P @ ;
+: VREC-SEAL ( -- ^n ) VREC-SEAL-P @ ;
 : VREC-FIELDS ( -- ^n ) VREC-FIELDS-P @ ;
 : VRN-TAG ( -- ^n ) VRN-TAG-P @ ;
 : VRN-A ( -- ^n ) VRN-A-P @ ;   : VRN-B ( -- ^n ) VRN-B-P @ ;
@@ -7569,6 +7606,8 @@ variable VRC-RVN
    VREC-NAME-A-P ob nb GROW   VREC-NAME-U-P ob nb GROW
    VREC-START-P ob nb GROW    VREC-COUNT-P ob nb GROW
    VREC-TVN-P ob nb GROW      VREC-RVN-P ob nb GROW
+   VREC-ENTRY-P ob nb GROW    VREC-FILE-P ob nb GROW
+   VREC-SEAL-P ob nb GROW
    nc VREC-CAP-V ! ;
 : VREC-ENSURE ( -- )
    VREC-N @ VREC-CAP-V @ < IF exit THEN
@@ -7620,6 +7659,15 @@ variable VRC-RVN
 
 : VREC-RVN@ ( n -- n )
    cells VREC-RVN + @ ;
+
+: VREC-ENTRY@ ( n -- n )
+   cells VREC-ENTRY + @ ;
+
+: VREC-FILE@ ( n -- n )
+   cells VREC-FILE + @ ;
+
+: VREC-SEAL@ ( n -- n )
+   cells VREC-SEAL + @ ;
 
 : VREC-MATCH? ( str n -- bool ) {: s:str id:n :}
    id VREC-NAME$ s STR:= ;
@@ -7696,13 +7744,14 @@ variable VRC-RVN
    node VREC-FIELD-N @ cells VREC-FIELDS + !
    VREC-FIELD-N @ 1 + VREC-FIELD-N ! ;
 
-\ Every lowering of the five marks comes through here. An image carries every
-\ store's slack, so the records it retires are zeroed first: a later image then
-\ bakes no retired record.
+\ Every lowering of the five marks comes through here. It zeroes what it
+\ retires, which an image would bake.
 : VREC-REWIND ( n n n n n -- ) {: rn:n fn:n dn:n an:n su:n :}
    VREC-NAME-A rn VREC-N @ ARENA-CELLS-ZERO   VREC-NAME-U rn VREC-N @ ARENA-CELLS-ZERO
    VREC-START rn VREC-N @ ARENA-CELLS-ZERO    VREC-COUNT rn VREC-N @ ARENA-CELLS-ZERO
    VREC-TVN rn VREC-N @ ARENA-CELLS-ZERO      VREC-RVN rn VREC-N @ ARENA-CELLS-ZERO
+   VREC-ENTRY rn VREC-N @ ARENA-CELLS-ZERO    VREC-FILE rn VREC-N @ ARENA-CELLS-ZERO
+   VREC-SEAL rn VREC-N @ ARENA-CELLS-ZERO
    VREC-FIELDS fn VREC-FIELD-N @ ARENA-CELLS-ZERO
    VRN-TAG dn VREC-NODE-N @ ARENA-CELLS-ZERO
    VRN-A dn VREC-NODE-N @ ARENA-CELLS-ZERO    VRN-B dn VREC-NODE-N @ ARENA-CELLS-ZERO
@@ -8317,9 +8366,28 @@ PTR-VARIABLE SB variable SL variable SI PTR-VARIABLE SS
 
 : VAR-OF ( n -- n ) 97 - SLOT>VAR ;
 
-\ Concrete width types get distinct con codes; n stays the generic int (con 1),
-\ which the unifier lets subsume any int-family code. r (3) is float.
-: CON-OF ( str -- n ) CT-FIND ;   \ multi-char name -> con code, or 0
+\ A prefix probe observes only misses in the token it just captured; earlier
+\ body text is the caller's and may still await its own `;`.
+variable CHECKER-PREFIX-ACTIVE
+
+\ Judges token t, naming a type (entry e, file id, seal stamp), only where the
+\ reader's source spells it, outside facts text and a prefix probe.
+: TYPE-USE-CHECK ( str n n n -- ) {: t:str e:n id:n seal:n :}
+   SIG-FACTS-MODE @ 0 <> IF EXIT THEN
+   CHECKER-PREFIX-ACTIVE @ 0 <> IF EXIT THEN
+   t STR:DATA REJECTION:PLACES-IN? 0= IF EXIT THEN
+   t e id seal REQUIRES:CHECK-TYPE ;
+
+\ The con code of type name s, 0 for none; source token t, naming a linear
+\ type, is judged by the require check.
+: CON-OF-TOKEN ( str str -- n ) {: s:str t:str :}
+   s CT-FIND {: code:n :}
+   code 0 <> IF
+      t  code cells CT-ENTRY + @  code cells CT-FILE + @  code cells CT-SEAL + @
+      TYPE-USE-CHECK
+   THEN
+   code ;
+: CON-OF ( str -- n ) {: s:str :} s s CON-OF-TOKEN ;
 : SGBAD-CLEAR ( -- )
    -1 SGBAD-AR-DECL !
    -1 SGBAD-AR-GOT !
@@ -8639,7 +8707,10 @@ variable PKHAVE
 
 : CT-ADD-LINEAR ( str str -- ) {: s:str ps:str :}
    s TYPE-RESERVED? IF s CHECKER-LINEAR-TAKEN  EXIT-STATUS:REJECTED REJECTION:STOP THEN
-   s ps CT-LINEAR-SET ;
+   CTN @ {: code:n :}
+   s ps CT-LINEAR-SET
+   REQUIRES:FILE@ code CT-FILE!
+   REQUIRES:SEAL@ code cells CT-SEAL + ! ;
 
 \ A linear type's type entry text, the form CHECK:HEAD$ states.
 private
@@ -8971,7 +9042,11 @@ variable SQUOT-N   0 SQUOT-N !
    THEN
    facts 0 <> IF s SGBAD-SYNTAX! THEN
    s s" [" STR:= IF s SIG-TYPE row MK-PUSH facts EXIT THEN
-   s VREC-FIND IF row swap VREC-PUSH-FIELDS facts EXIT THEN drop
+   s VREC-FIND IF
+      {: id:n :}
+      s  id VREC-ENTRY@  id VREC-FILE@  id VREC-SEAL@  TYPE-USE-CHECK
+      row id VREC-PUSH-FIELDS facts EXIT
+   THEN drop
    s SIG-TYPE row PUSH-LOGICAL facts ;
 
 \ Answers a stack side's row on TAIL and the facts it states, 0 when none.
@@ -10142,6 +10217,9 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
    0 id cells VREC-COUNT + !
    0 id cells VREC-TVN + !
    0 id cells VREC-RVN + !
+   0 id cells VREC-ENTRY + !
+   REQUIRES:FILE@ id cells VREC-FILE + !
+   REQUIRES:SEAL@ id cells VREC-SEAL + !
    id ;
 
 : VREC-FINISH ( n -- ) {: id:n :}
@@ -19654,10 +19732,6 @@ EXPORT CHECKER-RESOLVE:EXPORT-KEYWORD
    WALK-USED @ 0 <>  sym 0 <>  and IF s sym EXPORT-USED THEN
    s EXPORT-SEALED? IF s EXPORT-SEALED THEN
    s EXPORT-UNDEFINED ;
-
-\ A prefix probe observes only misses in the token it just captured; earlier
-\ body text is the caller's and may still await its own `;`.
-variable CHECKER-PREFIX-ACTIVE
 
 \ The require check of a call outside a prefix probe that the source read spells,
 \ by REC's slot; with no record, by the file of SYM's effect record.

@@ -11,6 +11,7 @@ require src/lib/zip-types.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
+require src/lib/adt/result.f
 
 package ZIP-TEST
 using ZIP

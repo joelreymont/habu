@@ -4,6 +4,7 @@
 \    … RUN-ARGV-CAPTURE PCAP-RESULT:>N RC ! ERR-U ! OUT-U !
 
 require src/lib/process.f
+require src/lib/adt/result.f
 
 package PCAP-RESULT
 public

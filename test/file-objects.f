@@ -1954,7 +1954,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : WRITE-TASK ( -- )
    L$ s" task" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s" 1" WRITE-DATA
-   s\" require src/lib/fs.f\nrequire src/lib/task.f\npackage FILE-OBJECTS-TASK\n1 BUFFER: B\n" SRC+
+   s\" require src/lib/fs.f\nrequire src/lib/task.f\nrequire src/lib/adt/result.f\n" SRC+
+   s\" package FILE-OBJECTS-TASK\n1 BUFFER: B\n" SRC+
    s\" TASK:MIN-STACK TASK:TASK READER\n: READ-D ( -- ) s\" " SRC+
    s" d.txt" NEST-PATH$ SRC+
    s\" \" B 1 FS:READ-ALL drop 0 TASK:RETURN ;\n" SRC+
@@ -2053,7 +2054,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    L$ s" zip" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s\" PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" SRC+
    s" z.zip" NEST-WRITE
-   s\" require src/lib/zip.f\npackage FILE-OBJECTS-ZIP\n: COUNTED ( -- n ) s\" " SRC+
+   s\" require src/lib/zip.f\nrequire src/lib/zip-types.f\n" SRC+
+   s\" package FILE-OBJECTS-ZIP\n: COUNTED ( -- n ) s\" " SRC+
    s" z.zip" NEST-PATH$ SRC+
    s\" \" ZIP:OPEN {: z:ZIP:archive :} z ZIP:COUNT z ZIP:CLOSE ;\n" SRC+
    s\" public COUNTED constant K ;package\n" SRC+  s" f.f" NEST-WRITE
@@ -2380,7 +2382,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/process-tree.f\n" SRC+
    s\" require src/lib/net/http.f\nrequire src/lib/net/http-response.f\nrequire src/lib/net/http-router.f\n" SRC+
    s\" require src/lib/net/http-static.f\nrequire src/lib/net/tcp4.f\nrequire src/lib/pty.f\n" SRC+
-   s\" require src/lib/heap.f\nrequire src/lib/vector.f\n" SRC+
+   s\" require src/lib/heap.f\nrequire src/lib/vector.f\nrequire src/lib/adt/result.f\n" SRC+
    s\" require src/lib/secret.f\nrequire src/lib/secret/dir.f\n" SRC+
    s\" require src/arch/wasm/link.f\nrequire src/lib/pty-harness.f\n" SRC+
    s\" require src/lib/line-editor.f\nrequire src/lib/task.f\nrequire src/lib/aio.f\n" SRC+
@@ -2464,7 +2466,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" : B-STEP ( -- n ) 1 BT NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
    s\" : R-AT ( -- n ) 0 BT BOX:REST NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
    s" stride.f" NEST-WRITE
-   s" blob.f" REQUIRE+
+   s" blob.f" REQUIRE+  s" turn.f" REQUIRE+
    s\" : W ( box<turn> -- n ) drop 7 ;\n" SRC+
    s\" : B-LEN ( -- n ) 0 BB BLOB:B SPAN:LEN ;\n" SRC+
    s\" : B-AT ( -- n ) 0 BB BLOB:B SPAN:$ str> drop NULL-PTR -  0 BB NULL-PTR -  - ;\n" SRC+
@@ -2561,10 +2563,10 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    L$ s" packaged" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
    NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    false WRITE-TURNS
-   s\" using TURNS\n4 TYPED-BUFFER BT turn\n" SRC+
+   s" t.f" REQUIRE+  s\" using TURNS\n4 TYPED-BUFFER BT turn\n" SRC+
    s\" : B-STEP ( -- n ) 1 BT NULL-PTR -  0 BT NULL-PTR -  - ;\n" SRC+
    s\" : W ( turn -- n ) drop 7 ;\n;using\n" SRC+  s" bare.f" NEST-WRITE
-   s\" 4 TYPED-BUFFER UT TURNS:box<TURNS:turn>\n" SRC+
+   s" t.f" REQUIRE+  s\" 4 TYPED-BUFFER UT TURNS:box<TURNS:turn>\n" SRC+
    s\" : U-STEP ( -- n ) 1 UT NULL-PTR -  0 UT NULL-PTR -  - ;\n" SRC+
    s\" : V ( TURNS:box<TURNS:turn> -- n ) drop 8 ;\n" SRC+
    s" boxed.f" NEST-WRITE

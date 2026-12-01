@@ -38,6 +38,7 @@
 \
 \ CHECK records each record it judges, with ASKS, the requires files made so
 \ far, as a compile read, so a link can judge the part's calls again.
+\ A type's name is judged as a call of a word of its file (CHECK-TYPE).
 
 package REQUIRES
 private
@@ -489,10 +490,13 @@ public
 : RECORD-FILE ( n -- n )
    STAMP-SYNC FILE-OF ;
 
+\ The design seal: 0 while unsealed, else the record count when it sealed.
+: SEAL@ ( -- n ) data-base POLICY-NDICT-CELL + @ ;
+
 \ Whether the current file may call the record at dictionary index idx; a
 \ negative idx is no record's, and is below the seal's count.
 : ALLOWED? ( n -- bool ) {: idx:n :}
-   idx  data-base POLICY-NDICT-CELL + @  < if 0 0= exit then
+   idx SEAL@ < if 0 0= exit then
    idx RECORD-FILE CALLABLE? ;
 
 \ Rejects the token t, bound to the record at dictionary index idx, unless
@@ -508,6 +512,14 @@ public
 : CHECK-FILE ( str n -- ) {: t:str id:n :}
    id CALLABLE? if exit then
    t id UNREQUIRED ;
+
+\ Rejects type name t unless this file may call its file's words, by entry
+\ e - 1 (a link judges the read again) or file id; 0 0 and a pre-seal stamp pass.
+: CHECK-TYPE ( str n n n -- ) {: t:str e:n id:n seal:n :}
+   e 0 <> if t e 1 - CHECK exit then
+   SEAL@ {: now:n :}
+   now 0 <>  seal now <> and if exit then
+   t id CHECK-FILE ;
 
 \ The image's records [first, end) are file id's: a build's end file states
 \ each run of one file's records.

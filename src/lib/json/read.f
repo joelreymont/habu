@@ -14,6 +14,7 @@ require src/lib/span.f
 require src/lib/string.f
 require src/lib/f64-text.f
 require src/lib/adt/option.f
+require src/lib/adt/result.f
 require src/lib/utf16.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f

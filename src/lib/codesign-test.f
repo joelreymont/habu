@@ -13,6 +13,7 @@ require src/lib/le.f
 require src/lib/be.f
 require src/lib/process-env.f
 require src/lib/codesign.f
+require src/lib/adt/result.f
 
 package CODESIGN-TEST
 

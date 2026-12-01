@@ -20,6 +20,7 @@ require tools/chain-run.f
 require src/lib/tree-copy.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
+require src/lib/adt/result.f
 
 package PRODUCT-HOST-TEST
 

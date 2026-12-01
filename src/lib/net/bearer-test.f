@@ -41,6 +41,7 @@ require src/lib/net/http-arena.f
 require src/lib/net/bearer.f
 require src/lib/reason.f
 require src/lib/json/write.f
+require src/lib/adt/result.f
 
 \ White-box reads no public word answers, defined into BEARER-TEST so BEARER's
 \ public surface gains nothing.

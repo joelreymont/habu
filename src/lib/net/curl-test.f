@@ -37,6 +37,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
+require src/lib/adt/result.f
 
 \ White-box: reopens CURL; CURL-TEST: words land in CURL-TEST, the rest in
 \ CURL.

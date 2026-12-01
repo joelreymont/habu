@@ -10,6 +10,7 @@ require src/lib/fs-list.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/fs.f
+require src/lib/adt/result.f
 
 package FS-NOREPLACE-TEST
 

@@ -14,6 +14,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/adt/result.f
 
 package LOAD-ARGV-TEST
 

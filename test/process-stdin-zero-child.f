@@ -7,6 +7,7 @@
 \ the spawn's alone.
 
 require src/lib/process.f
+require src/lib/adt/result.f
 
 package PROC-STDIN-ZERO-CHILD
 

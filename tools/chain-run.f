@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/codesign.f
 require src/core/exit-status.f
+require src/lib/adt/result.f
 
 package CHAIN-RUN
 

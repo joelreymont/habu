@@ -8,6 +8,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/core/exit-status.f
+require src/lib/adt/result.f
 
 package C-LIBRARY
 

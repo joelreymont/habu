@@ -8,6 +8,7 @@ require src/lib/f64-text.f
 require test/gate-common.f
 require src/habu/interpreter.f
 require src/lib/ieee754.f
+require src/lib/adt/result.f
 
 package INTERPRETER-NUMBER-TEST
 

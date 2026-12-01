@@ -14,6 +14,7 @@ require src/lib/fmt.f
 require src/lib/span.f
 require src/lib/process.f
 require src/lib/os-limit.f
+require src/lib/adt/result.f
 
 package SVG-PDF-TEST
 private

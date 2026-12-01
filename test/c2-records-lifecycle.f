@@ -5,6 +5,7 @@ require src/lib/c2-memory.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require test/c2-records-types.f
+require src/lib/adt/result.f
 
 package C2-RECORDS-LIFECYCLE
 private

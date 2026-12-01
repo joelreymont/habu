@@ -9,6 +9,7 @@ require src/lib/test/assert.f
 require src/lib/task.f
 require src/lib/fmt.f
 require src/lib/property.f
+require src/lib/adt/result.f
 
 32 constant DATE-TEST-BUF-LEN
 

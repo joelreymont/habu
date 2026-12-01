@@ -6,7 +6,11 @@
 \ include reads: its calls are judged and its words are callable only from
 \ files that require its includer. The include case loads word.f
 \ through sibling.f, which good.f then finds known. A word of a file hb
-\ carries beyond the boot prefix is judged the same way. A program whose MAIN
+\ carries beyond the boot prefix is judged the same way, and so is a family a
+\ file names in a stack effect, a FIELD, a typed local, a MATCH, a SUMTYPE
+\ payload or a definer's qualified EFFECT:NAMED, and a linear type, at its
+\ token, cold and warm, and a value record in a stack effect and a construct's
+\ global or package family, cold. A program whose MAIN
 \ is in a file its source requires builds, plain and under --repl, since the
 \ build's own glue that names MAIN is no file's. After an edit a warm build
 \ into the cold build's out root rejects as a cold build does: a require
@@ -22,7 +26,8 @@
 \ whether or not a `using` shadows it. It checks the rest after a definer it
 \ rejects. A text a word evaluates and a body a definer renders are no file's:
 \ their calls are not judged and a require the text makes grants the file that
-\ evaluates it nothing, while the words they define are that file's. The
+\ evaluates it nothing, while the words they define are that file's. So are
+\ the types a definer's own text or its generates: row names. The
 \ file's own tokens are judged after such a text, one that throws too, and in
 \ such a body. A scan
 \ that follows no requires, of a buffer or the child's --index, is judged as
@@ -199,6 +204,61 @@ private
       evaluate-closed ;]
    catch ;
 
+: TYPE-SIG-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-sig.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-FIELD-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-field.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-LOCAL-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-local.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-MATCH-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-match.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-LIN-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-lin.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-REC-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-rec.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-NAMED-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-named.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-PAY-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-pay.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-LIT-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-lit-use.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-CON-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-con.f\" required"
+      evaluate-closed ;]
+   catch ;
+
+: TYPE-CON-PKG-RC ( -- n )
+   [: s\" s\" test/fixtures/require-check/type-con-pkg.f\" required"
+      evaluate-closed ;]
+   catch ;
+
 : HAS ( str -- )
    {: s:str :}
    REJECTION:BUFFER$ s STR:CONTAINS? TTRUE ;
@@ -286,6 +346,23 @@ private
 : REST-LAST-HEAD ( -- str )
    s" error[E-UNREQUIRED]: `RQC-DEFINER:MAKE` is defined in `test/fixtures/require-check/definer.f`, which `test/fixtures/require-check/definer-rest.f` does not require" ;
 
+\ A load's rc is the rejection of fixture w's name t of a type.f type at
+\ line and column p, with the help a call's rejection gives.
+: TYPE-REJECTED ( n str str str -- )
+   {: rc:n t:str w:str p:str :}
+   rc EXIT-STATUS:REJECTED T=
+   SB-RESET  s" error[E-UNREQUIRED]: `" SB-APPEND  t SB-APPEND
+   s" ` is defined in `test/fixtures/require-check/type.f`, which `test/fixtures/require-check/"
+   SB-APPEND  w SB-APPEND  s" ` does not require" SB-APPEND  SB$ HAS
+   SB-RESET  s" require-check/" SB-APPEND  w SB-APPEND  s" :" SB-APPEND
+   p SB-APPEND  SB$ HAS
+   SB-RESET
+   s" = help: add `require test/fixtures/require-check/type.f` to `test/fixtures/require-check/"
+   SB-APPEND  w SB-APPEND  s" `" SB-APPEND  SB$ HAS ;
+
+: TYPE-PAY-HEAD ( -- str )
+   s" error[E-UNREQUIRED]: `RQC-TYPE:kind` is defined in `test/fixtures/require-check/type.f`, which `test/fixtures/require-check/type-pay.f` does not require" ;
+
 PATH-CAP BUFFER: DIR   variable DIR-U
 PATH-CAP BUFFER: PROG  variable PROG-U
 : DIR$ ( -- str ) DIR DIR-U @ >str ;
@@ -350,7 +427,11 @@ PATH-CAP BUFFER: JOINED   PATH-CAP BUFFER: FIX-PATH
    s" top-main.f" COPY-IN  s" top-part.f" COPY-IN  s" top-a.f" COPY-IN
    s" top-word.f" COPY-IN
    s" text-main.f" COPY-IN  s" text-a.f" COPY-IN  s" text-b.f" COPY-IN
-   s" text-own.f" COPY-IN  s" text-inc.f" COPY-IN  s" text-part.f" COPY-IN ;
+   s" text-own.f" COPY-IN  s" text-inc.f" COPY-IN  s" text-part.f" COPY-IN
+   s" ty-main.f" COPY-IN  s" ty-part.f" COPY-IN  s" ty-a.f" COPY-IN
+   s" ty-word.f" COPY-IN
+   s" tl-main.f" COPY-IN  s" tl-part.f" COPY-IN  s" tl-a.f" COPY-IN
+   s" tl-word.f" COPY-IN ;
 
 \ The build command the file d runs builds DIR$'s file a, its out root DIR$'s.
 : BUILD-BY ( CMD:command str str -- CMD:command n )
@@ -493,8 +574,23 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and it builds again once a text does" T-LABEL
    s" text-inc.f" COPY-IN  s" text-inc.f" COLD-BUILDS ;
 
+: TY-CASE ( CMD:command -- CMD:command )
+   s" a part's family that its file no longer requires rejects warm" T-LABEL
+   s" ty-main.f" COLD-BUILDS  s" ty-a-edit.f" s" ty-a.f" COPY-AS
+   s" ty-main.f"
+   s" RQC-WARM-TY:kind" s" ty-word.f" s" ty-part.f" REJECTS
+   s" /ty-part.f:3:20" ERR-HAS ;
+
+: TL-CASE ( CMD:command -- CMD:command )
+   s" and so does a linear type's" T-LABEL
+   s" tl-main.f" COLD-BUILDS  s" tl-a-edit.f" s" tl-a.f" COPY-AS
+   s" tl-main.f"
+   s" rqc-warm-lin" s" tl-word.f" s" tl-part.f" REJECTS
+   s" /tl-part.f:3:20" ERR-HAS ;
+
 : WARM-CASES ( CMD:command -- CMD:command )
-   KERNEL-CASE  INC-CASE  DROP-CASE  MOVE-CASE  ORDER-CASE  TOP-CASE  TEXT-CASE ;
+   KERNEL-CASE  INC-CASE  DROP-CASE  MOVE-CASE  ORDER-CASE  TOP-CASE  TEXT-CASE
+   TY-CASE  TL-CASE ;
 
 \ The text of s past the first b.
 : AFTER ( str str -- str )
@@ -679,6 +775,11 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/trusted-twice.f"
    s" error[E-DOES-TWICE]: `does>` appears twice in one definition"
    s" require-check/trusted-twice.f:5:41" VERIFY-REJECTS
+   s" and a family a SUMTYPE payload names, at its token" T-LABEL
+   s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
+   s" require-check/type-pay.f:5:15" VERIFY-REJECTS
+   s" test/fixtures/require-check/type-gen-use.f"
+   s" and passes a type a definer's generates: row names" VERIFIES
    s" test/fixtures/require-check/text-good.f"
    s" and passes a call only evaluated text makes" VERIFIES
    s" test/fixtures/require-check/built-good.f"
@@ -868,6 +969,42 @@ public
    s" error[E-UNREQUIRED]: `BUF:N>BLEN` is defined in `src/lib/byte-buffer.f`, which `test/fixtures/require-check/carried-bad.f` does not require"
    HAS ;
 
+: TYPE-CASE ( -- )
+   s" a family named in a stack effect only another file's require loaded is rejected"
+   T-LABEL
+   REJECTION:CAPTURE  TYPE-SIG-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-sig.f" s" 4:18" TYPE-REJECTED
+   s" and in a FIELD" T-LABEL
+   REJECTION:CAPTURE  TYPE-FIELD-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-field.f" s" 3:45" TYPE-REJECTED
+   s" and in a typed local" T-LABEL
+   REJECTION:CAPTURE  TYPE-LOCAL-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-local.f" s" 3:47" TYPE-REJECTED
+   s" and in a MATCH" T-LABEL
+   REJECTION:CAPTURE  TYPE-MATCH-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-match.f" s" 4:27" TYPE-REJECTED
+   s" and a global family in a construct" T-LABEL
+   REJECTION:CAPTURE  TYPE-CON-RC  REJECTION:BUFFER-OFF
+   s" rqc-type-gk" s" type-con.f" s" 3:33" TYPE-REJECTED
+   s" and its package's family in a construct" T-LABEL
+   REJECTION:CAPTURE  TYPE-CON-PKG-RC  REJECTION:BUFFER-OFF
+   s" kind" s" type-con-pkg.f" s" 4:24" TYPE-REJECTED
+   s" and a linear type in a stack effect" T-LABEL
+   REJECTION:CAPTURE  TYPE-LIN-RC  REJECTION:BUFFER-OFF
+   s" rqc-type-lin" s" type-lin.f" s" 3:18" TYPE-REJECTED
+   s" and a value record in a stack effect" T-LABEL
+   REJECTION:CAPTURE  TYPE-REC-RC  REJECTION:BUFFER-OFF
+   s" rqc-type-rec" s" type-rec.f" s" 3:18" TYPE-REJECTED
+   s" and a family a definer names by EFFECT:NAMED qualified" T-LABEL
+   REJECTION:CAPTURE  TYPE-NAMED-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-named.f" s" 5:32" TYPE-REJECTED
+   s" and in a SUMTYPE payload, at its token" T-LABEL
+   REJECTION:CAPTURE  TYPE-PAY-RC  REJECTION:BUFFER-OFF
+   s" RQC-TYPE:kind" s" type-pay.f" s" 5:15" TYPE-REJECTED
+   s" a type or word only a definer's own text names needs no require" T-LABEL
+   REJECTION:CAPTURE  TYPE-LIT-RC  REJECTION:BUFFER-OFF
+   0 T=  REJECTION:BUFFER$ STR:LEN 0 T= ;
+
 ;package
 
 T-RESET
@@ -897,6 +1034,10 @@ RQC-TEST:CARRIED-CASE
 s" it loads once it requires the carried file" T-LABEL
 require test/fixtures/require-check/carried-good.f
 RQC-CARRIED-GOOD:TOUCH TTRUE
+RQC-TEST:TYPE-CASE
+s" it loads once it requires the family's file" T-LABEL
+require test/fixtures/require-check/type-good.f
+RQC-TYPE-GOOD 1 T=
 RQC-TEST:PROGRAM-CASE
 RQC-TEST:WARM-CASE
 RQC-TEST:PATH-CASE

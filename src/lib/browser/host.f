@@ -10,6 +10,7 @@ require src/lib/embed.f
 require src/lib/net/http.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
+require src/lib/net/http-arena.f
 
 package BROWSER-HOST
 private

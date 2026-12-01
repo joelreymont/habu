@@ -15,6 +15,7 @@ require src/lib/process-argv.f
 require src/lib/ieee754.f
 require src/lib/f64-text.f
 require src/lib/os-cpu.f
+require src/lib/adt/result.f
 
 package OS-CPU-TEST
 

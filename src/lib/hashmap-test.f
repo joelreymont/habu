@@ -6,6 +6,7 @@ require src/lib/test/assert.f
 require src/lib/hashmap.f
 require src/lib/fmt.f
 require src/lib/task.f
+require src/lib/adt/result.f
 
 8 constant HMT-CAP
 create HMT-K HMT-CAP cells allot

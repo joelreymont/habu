@@ -316,6 +316,12 @@ PATH-CAP 1 + BUFFER: AT-BUF
    s" allow-root-scope-seal" HARNESS!
    s" " 0 s" error[E-POLICY]: the source policy is already sealed" s" test/policy/allow-root-scope-seal.f:14:" S\" 70\n70\n70\n70\n\n" SAYS ;
 
+\ A sealed design names a type the host's admitted package declares, in a
+\ stack effect and a typed local, with no require, as it calls its words.
+: TYPED ( -- )
+   s" allow-root-type" HARNESS!
+   s" typed/host" 0 s" " s" " RUNS ;
+
 \ A require a SOURCE-ROOT:WITH body made resolved under the body's root: the
 \ help spells the require that resolves from the reader instead.
 : SCOPED-IN ( CMD:command -- CMD:command )
@@ -345,7 +351,7 @@ public
    LOADERS KEYWORDS SCOPES WIDENING
    BODIES MODELED
    NAMES
-   HARNESSES BOUND SEAM CONFINED SCOPED BUILT
+   HARNESSES BOUND SEAM CONFINED TYPED SCOPED BUILT
    T-REPORT ;
 
 ;package

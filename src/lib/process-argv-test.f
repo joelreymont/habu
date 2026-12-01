@@ -11,6 +11,7 @@ require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 variable PAT-IN-R
 variable PAT-IN-W

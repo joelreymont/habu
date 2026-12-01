@@ -213,9 +213,9 @@ private
   module packages plus one public-interface package; only truly external code
   writes the qualifier.
 - A multi-file package reopens per file. Each file requires the files whose
-  words it calls, even when the loader lists every file in order
-  (`bin/hb --load app/core.f app/api.f`): a listed file that calls another's
-  words without requiring it is rejected with `E-UNREQUIRED`:
+  words it calls and whose types it names, even when the loader lists every
+  file in order (`bin/hb --load app/core.f app/api.f`): a listed file that
+  calls another's words without requiring it is rejected with `E-UNREQUIRED`:
 
 ```forth
 \ app/core.f
@@ -2497,7 +2497,8 @@ sections above.
 - **A file calls only what it requires itself.** `a.f` requires
   `src/lib/fs.f`; `b.f` requires `a.f` and calls `FS:EXISTS?`: that token is
   `E-UNREQUIRED`, help `add require src/lib/fs.f to b.f`, though a.f's
-  require loaded fs.f. The rule is direct, not transitive, so a verdict rests
+  require loaded fs.f. A type another file declares (a family, a linear type,
+  a value record) is judged the same way at each token that names it. The rule is direct, not transitive, so a verdict rests
   on the file's own text and a facade that only requires others grants
   nothing. Text an `include` reads is the includer's. Text a word evaluates,
   or a definer renders, is no file's, since the file's own text does not show
@@ -2507,8 +2508,9 @@ sections above.
   A word such a text defines is the file's being read, and a file it loads is
   judged as itself. The boot prefix's words, a kernel primitive, a REPL or
   stdin definition and a word below a policy's seal, which its host admitted,
-  are callable from any file. A word of a file outside an open source root is
-  callable from any file under it.
+  are callable from any file, and a type declared before the seal is named
+  from any file. A word or type of a file outside an open source root is
+  callable or named from any file under it.
 
 - **An immediate in a checked body runs while the body compiles.** Its effect
   is no step of the body, so it must be `( -- )`; it reads the tokens its

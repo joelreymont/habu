@@ -34,6 +34,7 @@ require src/lib/test/fd-limit.f
 require src/lib/date.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
+require src/lib/adt/result.f
 
 \ ACCEPT-STALLED is ACCEPT with a stall run once the handshake holds its slot,
 \ as a worker the OS keeps off the processor would.

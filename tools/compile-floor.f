@@ -11,6 +11,7 @@ require src/lib/argv.f
 require src/lib/time-cpu.f
 require src/lib/fd.f
 require src/core/exit-status.f
+require src/lib/adt/result.f
 
 -7701 s" the mean tier-0 compile time of a trivial definition is above the floor given"
    ERROR:FAULT E-FLOOR-EXCEEDED

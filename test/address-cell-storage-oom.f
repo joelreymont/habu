@@ -5,6 +5,7 @@ require src/lib/test/assert.f
 require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require src/lib/process.f
+require src/lib/adt/result.f
 package ADDRESS-CELL-STORAGE-OOM
 create OUT 1024 allot
 create ERR 4096 allot

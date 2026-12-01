@@ -12,6 +12,7 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/test/fifo.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 package GATE-SIGNAL-ROW
 

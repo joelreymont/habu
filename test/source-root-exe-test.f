@@ -16,6 +16,7 @@ require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/process.f
+require src/lib/adt/result.f
 
 using SOURCE-ROOT
 package SOURCE-ROOT-EXE-TEST

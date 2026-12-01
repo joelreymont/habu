@@ -29,6 +29,7 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
+require src/lib/adt/result.f
 
 package PG-TEST
 

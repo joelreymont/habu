@@ -6,6 +6,7 @@
 require src/lib/error.f
 require src/lib/fmt.f
 require src/lib/process-pty-io.f
+require src/lib/process-pty-handle.f
 require src/lib/pty-harness.f
 require src/lib/prelude.f
 require src/lib/string.f

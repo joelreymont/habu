@@ -5124,6 +5124,7 @@ EXPORT CHECK:LINEAR?
 EXPORT CHECK:LINEAR-ENTRY
 EXPORT CHECK:TYPE-NAME$
 EXPORT CHECK:LINEAR-TEXT$
+EXPORT CHECK:CT-ENTRY!
 
 \ A type entry for each family and linear type the piece declared, none for a linear type
 \ its compile read from an entry; its name sits at CP, so `here` stays.
@@ -5142,6 +5143,7 @@ EXPORT CHECK:LINEAR-TEXT$
             ndict@ {: ix:n :}
             i TYPE-NAME$ TYPE-SOURCE TYPES-WL PUBLISH-ALIAS
             i LINEAR-TEXT$ ix FACTS!
+            ix i CT-ENTRY!
          then
       then
    loop ;

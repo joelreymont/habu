@@ -323,7 +323,7 @@ variable STAGED-FILES
 \ table is process-wide, and hb starts with the main thread's vector armed.
 : CASE-TASK-ADD ( -- )
    s" task-add.f" s" task-add-tree" CASE-PATHS
-   S\" require src/lib/task.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
+   S\" require src/lib/task.f\nrequire src/lib/adt/result.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
    S\" : CHILD-WORK ( -- ) CHILD-TREE FS:CLEANUP-TREE+ 0 TASK:RETURN ;\n" TEXT+
    S\" : CHILD-MAIN ( -- ) CHILD-TREE FS:MAKE-DIR [: CHILD-WORK ;] CHILD-TASK TASK:ACTIVATE\n" TEXT+
    S\"    CHILD-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF . ENDOF ;MATCH ;\n" TEXT+
@@ -338,7 +338,7 @@ variable STAGED-FILES
 \ so the action the main thread added removes the tree.
 : CASE-TASK-DIE ( -- )
    s" task-die.f" s" task-die-tree" CASE-PATHS
-   S\" require src/lib/task.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
+   S\" require src/lib/task.f\nrequire src/lib/adt/result.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
    S\" : CHILD-WORK ( -- ) s\q task: dying\q 3 die ;\n" TEXT+
    S\" : CHILD-MAIN ( -- ) CHILD-TREE FS:MAKE-DIR CHILD-TREE FS:CLEANUP-TREE+\n" TEXT+
    S\"    [: CHILD-WORK ;] CHILD-TASK TASK:ACTIVATE\n" TEXT+
@@ -434,7 +434,7 @@ variable STAGED-FILES
 : CASE-BUILD-TASK ( -- )
    s" build-task.f" s" build-task-out" CASE-PATHS
    0 TEXT-U !
-   S\" require src/lib/task.f\nrequire src/lib/at-exit.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
+   S\" require src/lib/task.f\nrequire src/lib/adt/result.f\nrequire src/lib/at-exit.f\n$10000 TASK:TASK CHILD-TASK\n" TEXT+
    S\" : BYE ( -- ) s\q bye\q type cr ;\n: WORK ( -- ) s\q task: dying\q 3 die ;\n" TEXT+
    S\" : GO ( -- ) [: BYE ;] AT-EXIT:ADD [: WORK ;] CHILD-TASK TASK:ACTIVATE\n" TEXT+
    S\"    CHILD-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH ;\n" TEXT+
@@ -610,7 +610,7 @@ variable AWAY-KERNELS
 \ The task and the two cleanups both build sources start with.
 : CLEANUPS-TEXT ( -- )
    0 TEXT-U !
-   S\" require src/lib/task.f\nTASK:MIN-STACK TASK:TASK CHILD-TASK\nvariable CHILD-MARK\n" TEXT+
+   S\" require src/lib/task.f\nrequire src/lib/adt/result.f\nTASK:MIN-STACK TASK:TASK CHILD-TASK\nvariable CHILD-MARK\n" TEXT+
    S\" : CHILD-FIRST ( -- ) CHILD-MARK @ 10 * 1 + CHILD-MARK ! ;\n" TEXT+
    S\" : CHILD-SECOND ( -- ) CHILD-MARK @ 10 * 2 + CHILD-MARK ! ;\n" TEXT+ ;
 
@@ -665,7 +665,7 @@ variable AWAY-KERNELS
 \ A load whose task registers CLEAN on itself and is joined.
 : SELF-CLEAN-TEXT ( -- )
    0 TEXT-U !
-   S\" require src/lib/task.f\nTASK:MIN-STACK TASK:TASK CHILD-TASK\n" TEXT+
+   S\" require src/lib/task.f\nrequire src/lib/adt/result.f\nTASK:MIN-STACK TASK:TASK CHILD-TASK\n" TEXT+
    S\" : CLEAN ( -- ) s\q cleaned\q type cr ;\n" TEXT+
    S\" : SEED ( -- ) ['] CLEAN TASK:SELF TASK:AT-EXIT 0 TASK:RETURN ;\n" TEXT+
    S\" : GO ( [ -- ] -- ) CHILD-TASK TASK:ACTIVATE CHILD-TASK TASK:JOIN\n" TEXT+

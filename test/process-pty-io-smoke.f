@@ -3,6 +3,7 @@
 
 require src/core/exit-status.f
 require src/lib/process-pty-io.f
+require src/lib/process-pty-handle.f
 require src/lib/prelude.f
 require src/lib/process-fork.f
 require src/lib/test/assert.f
@@ -14,6 +15,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/vector.f
 require src/habu/profiler.f
+require src/lib/adt/result.f
 
 package PTY-IO-SMOKE
 

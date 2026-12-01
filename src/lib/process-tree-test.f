@@ -21,6 +21,7 @@ require src/lib/process-tree.f
 require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/task.f
+require src/lib/adt/result.f
 
 package PROC-TREE-TEST
 

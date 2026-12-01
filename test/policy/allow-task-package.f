@@ -1,5 +1,6 @@
 \ allow-task-package.f - a task admits a package after the main thread admitted
 \ another, then a second task rejects one publishing a keyword, as main does.
+require src/lib/adt/result.f
 require src/lib/vocabulary.f
 require src/lib/task.f
 

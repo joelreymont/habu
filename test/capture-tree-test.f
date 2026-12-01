@@ -13,6 +13,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/fd.f
+require src/lib/adt/result.f
 
 package CAPTURE-TREE-TEST
 

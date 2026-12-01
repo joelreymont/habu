@@ -28,6 +28,7 @@ require src/lib/net/http-router.f
 require src/lib/time.f
 require src/lib/reason.f
 require src/lib/byte-buffer.f
+require src/lib/adt/result.f
 
 package HTTP
 
