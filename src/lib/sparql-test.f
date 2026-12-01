@@ -1050,7 +1050,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    \ A chain joins from its given end, whatever the written order.
    s" SELECT ?c WHERE { ?b t:25 ?c . ?a t:25 ?b . t:50 t:25 ?a }"
-   s"  WHERE t1.s = sparql_test.id($2) AND t1.p = sparql_test.id($1) AND t2.p = sparql_test.id($1) AND t1.o = t2.s AND "
+   s"  WHERE t1.s = sparql_test.id($1) AND t1.p = sparql_test.id($2) AND t2.p = sparql_test.id($2) AND t1.o = t2.s AND "
    s" {'head':{'vars':['c']},'results':{'bindings':[{'c':{'type':'uri','value':'urn:test:50'}}]}}"
    HOLDS
    s" SELECT ?l ?w WHERE { ?s rdfs:label ?l { ?s t:30 ?w FILTER(?w < 100) } }"
@@ -2480,7 +2480,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ The label branch groups on its native column, which the union
    \ presents as a term.
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s t:20 ?o } UNION { t:1 rdfs:label ?o } } GROUP BY ?o"
-   s" SELECT sparql_test.string_term(u.label) AS v1, count(*) AS a0 FROM sparql_test.node AS u WHERE u.id = sparql_test.id($2) AND u.label IS NOT NULL GROUP BY u.label)"
+   s" SELECT sparql_test.string_term(u.label) AS v1, count(*) AS a0 FROM sparql_test.node AS u WHERE u.id = sparql_test.id($3) AND u.label IS NOT NULL GROUP BY u.label)"
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'Lathe'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    HOLDS
    \ A group of ?s spans both graphs: the partials combine.

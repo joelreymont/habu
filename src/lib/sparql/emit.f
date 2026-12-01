@@ -869,6 +869,7 @@ defer EXISTS-SQL ( ^plan n -- )
 \ Adds the column to those to test IS NOT NULL unless it is one already.
 : +NEED ( ^plan ^clause ^rel -- )
    {: plan c:^ sql:^ :}
+   c NULL-PTR = if exit then
    plan sql REL-HASH {: h:n :}
    NULL-PTR c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       nip {: n:^ :}
@@ -2527,6 +2528,7 @@ STRUCTURE pruning DERIVE addr
       plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
    else occs var shape sql t BIND occs LAST then {: b:^ :}
    b sp k al DESCRIBED
+   w NULL-PTR = if exit then
    plan b o w +MEETS 0= nl and
    plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
    if plan w sql +NEED then ;
@@ -2689,6 +2691,7 @@ STRUCTURE pruning DERIVE addr
 \ column at the end of where.
 : +HELD-CONSTANT ( ^plan n slot str ^clause -- )
    {: plan node:n sl alias:str where:^ :}
+   where NULL-PTR = if exit then
    plan NEW-SQL {: v:^ :}
    plan TREE node NEGATED? if
       plan where plan sl alias SLOT-SQL +NEED
@@ -2728,6 +2731,7 @@ STRUCTURE pruning DERIVE addr
 \ records' slots that PAIRED? pairs, as one condition.
 : +PAIRED ( ^plan n ^VEC:vector<n> str ^clause -- )
    {: plan triple:n recs:^ alias:str where:^ :}
+   where NULL-PTR = if exit then
    recs 0 VEC:AT @ {: r:n :}
    plan r 1 RECORD-SLOT SLOT-KEY MATCH nullable
       none OF ENDOF
@@ -2834,6 +2838,7 @@ STRUCTURE pruning DERIVE addr
 \ columns at slot k.
 : +ANY-COLUMN ( ^plan n ^VEC:vector<n> n str ^clause -- )
    {: plan node:n recs:^ k:n alias:str where:^ :}
+   where NULL-PTR = if exit then
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL
    recs LEN 0 ?do
@@ -3762,6 +3767,7 @@ STRUCTURE fixes DERIVE addr
 \ Adds the source's `rows` c under u to where.
 : +ROWS-OK ( ^plan ^source ^clause -- )
    {: plan src:^ where:^ :}
+   where NULL-PTR = if exit then
    plan NEW-SQL {: v:^ :}
    v s" u." +SQL v src SOURCE-ORIGIN @ ORIGIN-WHERE @ +SQL
    plan where v +CONDITION ;
@@ -3772,15 +3778,18 @@ STRUCTURE fixes DERIVE addr
    from src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
    plan src where +ROWS-OK ;
 
-\ Branch r, a relation of its own, of the triple over one source's records,
-\ its bindings with room for n more; where rows holds it reads `rows` F.
-: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n -- )
-   {: plan triple:n recs:^ r:^ rows:bool more:n :}
+\ Branch r, its own relation, of the triple over one source's records, room
+\ for n more bindings; reads `rows` F where rows holds; bindings alone if bare.
+: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n bool -- )
+   {: plan triple:n recs:^ r:^ rows:bool more:n bare:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
-   else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
+   bare if NULL-PTR NULL-PTR
+   else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
+   bare 0= if
+      rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
+      else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
+   then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
@@ -4544,14 +4553,14 @@ STRUCTURE wrap DERIVE addr
 \ FILTERs of its item's group, with room for `more` bindings and rs's.
 : RUN-BRANCH
    ( n n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> ^relation bool
-     n -- )
-   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool more:n :}
+     n bool -- )
+   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool more:n bare:bool :}
    plan PLAN-COLLECTED @ {: outer:^ :}
    it ITEM-COLLECTED @ plan PLAN-COLLECTED !
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan recs k stop RUN-COPY {: run:^ :}
-   plan it ITEM-NODE @ run b rows more SOURCE-BRANCH
+   plan it ITEM-NODE @ run b rows more bare SOURCE-BRANCH
    plan it rs plan run 0 VEC:AT @ SOURCE@ b +JOINED
    work mark ARENA:CUT
    outer plan PLAN-COLLECTED ! ;
@@ -4579,7 +4588,7 @@ STRUCTURE wrap DERIVE addr
    plan tx [:
       0 begin dup recs VEC:COUNT < while
          dup plan recs rot RUN-STOP tuck
-         plan it recs rs branches VEC:PUSH false more RUN-BRANCH
+         plan it recs rs branches VEC:PUSH false more false RUN-BRANCH
       repeat drop ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
@@ -4595,17 +4604,17 @@ STRUCTURE wrap DERIVE addr
    b q execute
    rg END-REGION ;
 
-\ Runs q on each branch, of a rows union where rows holds, and its first
-\ record's index, one branch alive at a time, until q answers true.
-: ANY-BRANCH ( ^plan ^item bool [ n ^relation -- bool ] -- bool )
-   {: plan it:^ rows:bool q :}
+\ Runs q on each branch, bindings alone if bare, of a rows union where rows
+\ holds, and its first record's index, one alive at a time, till q answers true.
+: ANY-BRANCH ( ^plan ^item bool bool [ n ^relation -- bool ] -- bool )
+   {: plan it:^ rows:bool bare:bool q :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
    false 0 begin over 0= over recs VEC:COUNT < and while
       nip {: k:n :} plan recs k RUN-STOP {: stop:n :}
-      plan [: >r k stop plan it recs rs r> rows more RUN-BRANCH ;]
+      plan [: >r k stop plan it recs rs r> rows more bare RUN-BRANCH ;]
       [: k swap q execute ;] ONCE stop
    repeat drop
    work mark ARENA:CUT ;
@@ -4626,7 +4635,7 @@ STRUCTURE wrap DERIVE addr
    plan WORK-AL 1 [type] ^rel VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    out s" (" +TEXT
-   plan it ok [: plan out cols ok ch +UNION-BRANCH false ;]
+   plan it ok false [: plan out cols ok ch +UNION-BRANCH false ;]
    ANY-BRANCH drop
    out s" )" +TEXT
    work mark ARENA:CUT ;
@@ -4665,7 +4674,7 @@ STRUCTURE wrap DERIVE addr
 : ANY-OF ( ^plan ^VEC:vector<relation> ^item [ n ^relation -- bool ]
       -- bool )
    {: plan bs:^ u:^ q :}
-   u NULL-PTR <> if plan u false q ANY-BRANCH exit then
+   u NULL-PTR <> if plan u false false q ANY-BRANCH exit then
    bs LEN 0 ?do
       i bs i VEC:AT q execute if true unloop exit then
    loop false ;
@@ -7597,7 +7606,7 @@ STRUCTURE term-list DERIVE addr
    {: plan l:^ down:n up:n out:^ :}
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
    plan
-   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false 0
+   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false 0 false
       SOURCE-BRANCH ;]
    [: out s" EXISTS (SELECT 1" +TEXT plan out rot +FROM-WHERE
       out s" )" +TEXT false ;] ONCE drop ;
@@ -7623,7 +7632,7 @@ STRUCTURE term-list DERIVE addr
 \ listed variables it binds always.
 : NODE-BRANCH ( ^relation ^plan n n ^VEC:vector<n> -- )
    {: r:^ plan triple:n s:n kept:^ :}
-   plan triple plan s RECORD r false 0 SOURCE-BRANCH
+   plan triple plan s RECORD r false 0 false SOURCE-BRANCH
    plan kept r KEEP-READ ;
 
 : NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
@@ -7707,7 +7716,7 @@ STRUCTURE term-list DERIVE addr
 \ inside it for the column's index; that `=` drops its NULL.
 : EXISTS-BRANCH ( ^relation ^plan n n n ^binding -- )
    {: r:^ plan triple:n rec:n var:n k:^ :}
-   plan triple plan rec RECORD r false 0 SOURCE-BRANCH
+   plan triple plan rec RECORD r false 0 false SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
@@ -8650,7 +8659,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    w NULL-PTR = if s" " else plan w HELD-SEED then {: t:str :}
    plan it NEW-UNSHARED {: xs:^ :}
-   plan it rows [: w NULL-PTR <> if 2dup plan w t +WALK-ROOTS then
+   plan it rows true [: w NULL-PTR <> if 2dup plan w t +WALK-ROOTS then
       plan it cols xs +BRANCH-OF false ;] ANY-BRANCH drop
    xs NULL-PTR <> if
       plan AL 0 [type] n VEC:NEW {: ap:^ :} ap it ITEM-APART !
@@ -8668,7 +8677,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan NEW-SQL {: out:^ :}
    plan AL 0 [type] wrap VEC:NEW {: ws:^ :}
    out s" (" +TEXT
-   plan it rows [: dup plan it rot +PROBES
+   plan it rows false [: dup plan it rot +PROBES
       plan out cols ws rows +FOLDED false ;]
    ANY-BRANCH drop
    out s" )" +TEXT plan cols ws CLOSE-FORMS out ;
