@@ -32,7 +32,6 @@ require src/lib/error.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
-require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/arch/wasm/leb.f
@@ -122,48 +121,30 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : GET-REG ( vreg -- ) REG GET, ;
 : SET-REG ( vreg -- ) REG SET, ;
 
-\ SP is loaded from the context at a unit's start and after each call; SYNC
-\ is the only write of the context's top.
+\ SP, the offset of the data stack's top cell in its region, is loaded from the
+\ context at a unit's start and after each call; SYNC alone writes the context's top.
 : SP@, ( -- )
    L-CTX GET,  OP-I32-LOAD ALIGN-32 WPROF:CTX-STACK-TOP MEM,  L-SP SET, ;
 
 : SYNC ( -- )
    L-CTX GET,  L-SP GET,  OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM, ;
 
-\ The address of the cell k cells above SP; k stays out of the memory offset,
-\ which is unsigned.
-: CELL-AT, ( n -- ) {: k:n :}
+\ Cell k is t0.f's, cell -1 the top, at SP + 8(-1-k). CELL-AT, answers the memarg
+\ offset; a memarg offset is unsigned, so for k >= 0 it subtracts 8(k+1) from SP.
+: CELL-AT, ( n -- n ) {: k:n :}
    L-SP GET,
-   k 0= if exit then
-   k CELL-BYTES * I32,  OP-I32-ADD B, ;
+   k 0< if  k 1 + negate CELL-BYTES *  WPROF:STACK-BASE +  exit then
+   k 1 + CELL-BYTES * I32,  OP-I32-SUB B,  WPROF:STACK-BASE ;
 
-: LD64, ( -- ) OP-I64-LOAD ALIGN-64 0 MEM, ;
-: ST64, ( -- ) OP-I64-STORE ALIGN-64 0 MEM, ;
+: LD64, ( n -- ) {: off:n :} OP-I64-LOAD ALIGN-64 off MEM, ;
+: ST64, ( n -- ) {: off:n :} OP-I64-STORE ALIGN-64 off MEM, ;
 
-\ A stack's top is an i64 in the DATA cell c native code keeps it in, the return
-\ stack's a depth in cells, the loop's the address past its innermost frame.
-: TOP@, ( n -- ) I32,  LD64, ;
+\ A stack's top is an i64 in the DATA cell c native code keeps it in; for the
+\ return and loop stacks, the offset in its region of the top cell or frame.
+: TOP@, ( n -- ) I32,  0 LD64, ;
 
 : TOP+!, ( n n -- ) {: c:n k:n :}
-   c I32,  c TOP@,  k I64,  OP-I64-ADD B,  ST64, ;
-
-\ A fault records its kind and the i64 address the caller writes between
-\ FAULT-KIND, and FAULT-ADDR,; FAULT-END, then traps, as a stack-bounds fault.
-: FAULT-KIND, ( n -- ) {: kind:n :}
-   L-CTX GET,  kind I32,  OP-I32-STORE ALIGN-32 WPROF:CTX-FAULT-KIND MEM,
-   L-CTX GET, ;
-
-: FAULT-ADDR, ( -- )
-   OP-I64-STORE ALIGN-64 WPROF:CTX-FAULT-ADDR MEM, ;
-
-: FAULT-END, ( -- )  FAULT-ADDR,  OP-UNREACHABLE B, ;
-
-\ The check follows the move's stores, so a failed one has written at most that
-\ move's cells past it.
-: ROOM ( -- )
-   L-SP GET,  WPROF:STACK-END I32,  OP-I32-GT-U B,  OP-IF OPENER,
-   EXIT-STATUS:STACK-BOUNDS FAULT-KIND,  L-SP GET,  OP-I64-EXTEND-I32-U B,
-   FAULT-END,  END, ;
+   c I32,  c TOP@,  k I64,  OP-I64-ADD B,  0 ST64, ;
 
 \ A unit is a function (i32 ctx) -> (i32 status): four i32 locals, SP, AT, ENV
 \ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count CLOSE writes.
@@ -195,7 +176,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : REC-RELEASE ( -- )
    REC-CELLS @ 0= if exit then
-   RDEPTH-AT REC-CELLS @ negate TOP+!, ;
+   RTOP-AT REC-CELLS @ CELL-BYTES * TOP+!, ;
 
 \ Status 0 is a return.
 : RETURN ( -- )
@@ -244,27 +225,30 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    OP-I64-CONST B,  HERE-OFF n UNIT-REF !  0 PAD64,  d SET-REG ;
 
 : SPILL ( vreg n -- ) {: s:vreg k:n :}
-   k CELL-AT,  s GET-REG  ST64, ;
+   k CELL-AT, {: off:n :}  s GET-REG  off ST64, ;
 
 : SPILL-LIT ( n n -- ) {: v:n k:n :}
-   k CELL-AT,  v I64,  ST64, ;
+   k CELL-AT, {: off:n :}  v I64,  off ST64, ;
 
 : FILL ( vreg n -- ) {: d:vreg k:n :}
-   k CELL-AT,  LD64,  d SET-REG ;
+   k CELL-AT, LD64,  d SET-REG ;
 
+\ The top moves k cells up: SP falls 8k bytes.
 : DSP+ ( n -- ) {: k:n :}
    k 0= if exit then
-   k CELL-AT,  L-SP SET,
-   k 0 > if ROOM then ;
+   L-SP GET,  k CELL-BYTES * negate I32,  OP-I32-ADD B,  L-SP SET, ;
 
+\ The move comes first, so the cell stored lies at or past SP and needs no
+\ subtraction.
 : PUSH ( vreg n -- ) {: s:vreg k:n :}
-   s 0 SPILL  k DSP+ ;
+   k DSP+  s k negate SPILL ;
 
 : PUSH-LIT ( n n -- ) {: v:n k:n :}
-   v 0 SPILL-LIT  k DSP+ ;
+   k DSP+  v k negate SPILL-LIT ;
 
+\ The load comes first, for the same reason.
 : POP ( vreg n -- ) {: d:vreg k:n :}
-   k negate DSP+  d 0 FILL ;
+   d k negate FILL  k negate DSP+ ;
 
 : MOV ( vreg vreg -- ) {: d:vreg s:vreg :}
    s GET-REG  d SET-REG ;
@@ -361,7 +345,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    n 1 = if OP-I64-LOAD8-U ALIGN-8 0 MEM, then
    n 2 = if OP-I64-LOAD16-U ALIGN-8 0 MEM, then
    n 4 = if OP-I64-LOAD32-U ALIGN-8 0 MEM, then
-   n 8 = if LD64, then
+   n 8 = if 0 LD64, then
    d SET-REG ;
 
 : STORE ( vreg vreg width -- ) {: s:vreg a:vreg w:width :}
@@ -370,7 +354,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    n 1 = if OP-I64-STORE8 ALIGN-8 0 MEM, then
    n 2 = if OP-I64-STORE16 ALIGN-8 0 MEM, then
    n 4 = if OP-I64-STORE32 ALIGN-8 0 MEM, then
-   n 8 = if ST64, then ;
+   n 8 = if 0 ST64, then ;
 
 \ ---- calls -------------------------------------------------------------------
 : CALL-SITE ( n n n -- ) {: kind:n to:n loc:n :}
@@ -461,12 +445,10 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ ---- the return stack ----------------------------------------------------------
 \ One task: the stacks are WPROF's fixed regions.
 
-\ AT becomes the address one cell past the return stack's top.
-: RTOP ( -- )
-   RDEPTH-AT TOP@,  OP-I32-WRAP-I64 B,  3 I32,  OP-I32-SHL B,
-   WPROF:RETURN-BASE I32,  OP-I32-ADD B,  L-AT SET, ;
+\ AT becomes the return stack's top, the offset of its top cell.
+: RTOP ( -- ) RTOP-AT TOP@,  OP-I32-WRAP-I64 B,  L-AT SET, ;
 
-\ AT moves down k bytes; a memory offset is unsigned.
+\ AT moves down k bytes, wrapping below 0.
 : AT-, ( n -- ) {: k:n :}
    L-AT GET,  k I32,  OP-I32-SUB B,  L-AT SET, ;
 
@@ -476,39 +458,36 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : AT-LOAD ( vreg n -- ) {: d:vreg off:n :}
    L-AT GET,  OP-I64-LOAD ALIGN-64 off MEM,  d SET-REG ;
 
-\ Wasm memory has no guard page, so a push checks before its stores.
-: BOUND ( n -- ) {: most:n :}
-   L-AT GET,  most I32,  OP-I32-GT-U B,  OP-IF OPENER,
-   EXIT-STATUS:STACK-BOUNDS FAULT-KIND,  L-AT GET,  OP-I64-EXTEND-I32-U B,
-   FAULT-END,  END, ;
+\ The memory offset of the cell k cells above AT on the return stack.
+: RCELL ( n -- n ) CELL-BYTES *  WPROF:RETURN-BASE + ;
 
 : TOR ( ^vreg n -- ) {: p:^ n:n :}
-   RTOP
-   WPROF:RETURN-BASE STACK-ABI:RETURN-BYTES +  n CELL-BYTES * -  BOUND
-   n 0 ?do  p i VREG-AT  i CELL-BYTES * AT-STORE  loop
-   RDEPTH-AT n TOP+!, ;
+   RTOP  n CELL-BYTES * AT-,
+   n 0 ?do  p i VREG-AT  n 1 - i - RCELL AT-STORE  loop
+   RTOP-AT n CELL-BYTES * negate TOP+!, ;
 
 : RFROM ( ^vreg n -- ) {: p:^ n:n :}
-   RDEPTH-AT n negate TOP+!,
    RTOP
-   n 0 ?do  p i VREG-AT  i CELL-BYTES * AT-LOAD  loop ;
+   n 0 ?do  p i VREG-AT  n 1 - i - RCELL AT-LOAD  loop
+   RTOP-AT n CELL-BYTES * TOP+!, ;
 
 : RFETCH ( ^vreg n n -- ) {: p:^ n:n k:n :}
-   RTOP  n k + CELL-BYTES * AT-,
-   n 0 ?do  p i VREG-AT  i CELL-BYTES * AT-LOAD  loop ;
+   RTOP
+   n 0 ?do  p i VREG-AT  n k + 1 - i - RCELL AT-LOAD  loop ;
 
 \ ---- records -------------------------------------------------------------------
 : BODY-EMPTY ( -- ) HERE-OFF BODY-AT @ <> if E-T0-UNIT throw then ;
 
-\ TOR's entry without its stores: REC is the first of n cells taken.
+\ TOR's entry: REC is the offset of the n cells taken. Its first cell is stored
+\ now: a recursion before the record's stores would run the offset past its base.
 : REC-CELLS! ( n -- ) {: n:n :}
    BODY-EMPTY
    n REC-CELLS !
    n 0<> if
-      RTOP
-      WPROF:RETURN-BASE STACK-ABI:RETURN-BYTES +  n CELL-BYTES * -  BOUND
+      RTOP  n CELL-BYTES * AT-,
+      L-AT GET,  0 I64,  OP-I64-STORE ALIGN-64 0 RCELL MEM,
       L-AT GET,  L-REC SET,
-      RDEPTH-AT n TOP+!,
+      RTOP-AT n CELL-BYTES * negate TOP+!,
    then
    HERE-OFF BODY-AT ! ;
 
@@ -520,12 +499,12 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    HERE-OFF BODY-AT ! ;
 
 : REC-STORE ( vreg n -- ) {: s:vreg n:n :}
-   L-REC GET,  s GET-REG  OP-I64-STORE ALIGN-64 n CELL-BYTES * MEM, ;
+   L-REC GET,  s GET-REG  OP-I64-STORE ALIGN-64 n RCELL MEM, ;
 
 \ The record's address in the lower half, $80000000 in the upper.
 : REC-QUOT ( n vreg -- ) {: n:n d:vreg :}
    L-REC GET,  OP-I64-EXTEND-I32-U B,
-   $8000000000000000 n CELL-BYTES * + I64,  OP-I64-ADD B,  d SET-REG ;
+   $8000000000000000 n RCELL + I64,  OP-I64-ADD B,  d SET-REG ;
 
 : ENV-LOAD ( vreg n -- ) {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
@@ -535,22 +514,24 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 0 constant INDEX-OFF
 8 constant LIMIT-OFF
 
+\ AT becomes the loop stack's top, the offset of the innermost frame.
 : LTOP ( -- ) LTOP-AT TOP@,  OP-I32-WRAP-I64 B,  L-AT SET, ;
 
-\ AT becomes the frame k levels out of the innermost.
-: FRAME ( n -- ) LTOP  1 + STACK-ABI:LOOP-FRAME-BYTES * AT-, ;
+\ AT becomes the loop top; answers the memory offset of field off of the frame
+\ k levels out of the innermost.
+: FRAME ( n n -- n ) {: k:n off:n :}
+   LTOP  k STACK-ABI:LOOP-FRAME-BYTES *  off +  WPROF:LOOP-BASE + ;
 
-: LIMIT, ( -- ) L-AT GET,  OP-I64-LOAD ALIGN-64 LIMIT-OFF MEM, ;
+: LIMIT, ( -- ) L-AT GET,  OP-I64-LOAD ALIGN-64 WPROF:LOOP-BASE LIMIT-OFF + MEM, ;
 
 : LOOP-PUSH ( vreg vreg -- ) {: s:vreg l:vreg :}
-   LTOP
-   WPROF:LOOP-BASE STACK-ABI:LOOP-BYTES +  STACK-ABI:LOOP-FRAME-BYTES -  BOUND
-   s INDEX-OFF AT-STORE  l LIMIT-OFF AT-STORE
-   LTOP-AT STACK-ABI:LOOP-FRAME-BYTES TOP+!, ;
+   LTOP  STACK-ABI:LOOP-FRAME-BYTES AT-,
+   s WPROF:LOOP-BASE INDEX-OFF + AT-STORE  l WPROF:LOOP-BASE LIMIT-OFF + AT-STORE
+   LTOP-AT STACK-ABI:LOOP-FRAME-BYTES negate TOP+!, ;
 
-: LOOP-POP ( -- ) LTOP-AT STACK-ABI:LOOP-FRAME-BYTES negate TOP+!, ;
-: LOOP-I ( vreg -- ) 0 FRAME  INDEX-OFF AT-LOAD ;
-: LOOP-J ( vreg -- ) 1 FRAME  INDEX-OFF AT-LOAD ;
+: LOOP-POP ( -- ) LTOP-AT STACK-ABI:LOOP-FRAME-BYTES TOP+!, ;
+: LOOP-I ( vreg -- ) 0 INDEX-OFF FRAME AT-LOAD ;
+: LOOP-J ( vreg -- ) 1 INDEX-OFF FRAME AT-LOAD ;
 
 : HEAD-PUSH ( n -- ) {: at:n :}
    CF-N @ {: k:n :}
@@ -568,8 +549,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : LEAVE, ( -- ) CF-DO DEPTH-OF BR, ;
 
 : LOOP-NEXT ( vreg -- ) {: t:vreg :}
-   0 FRAME
-   t INDEX-OFF AT-LOAD  t 1 OP-I64-ADD LIT-OP  t INDEX-OFF AT-STORE
+   0 INDEX-OFF FRAME {: at:n :}
+   t at AT-LOAD  t 1 OP-I64-ADD LIT-OP  t at AT-STORE
    t GET-REG  LIMIT,  OP-I64-LT-S B,  CF-DO-HEAD DEPTH-OF BR-IF, ;
 
 \ `+loop` skips equal bounds only: its `?do` compare becomes i64.eq.
@@ -581,10 +562,10 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ With t = index - limit before the step, the index crossed the boundary when
 \ (t xor t + s) and (t xor s) is negative.
 : LOOP-STEP ( vreg vreg -- ) {: s:vreg t:vreg :}
-   0 FRAME
-   t INDEX-OFF AT-LOAD  t GET-REG  LIMIT,  OP-I64-SUB B,  t SET-REG
-   L-AT GET,  L-AT GET,  OP-I64-LOAD ALIGN-64 INDEX-OFF MEM,  s GET-REG  OP-I64-ADD B,
-   OP-I64-STORE ALIGN-64 INDEX-OFF MEM,
+   0 INDEX-OFF FRAME {: at:n :}
+   t at AT-LOAD  t GET-REG  LIMIT,  OP-I64-SUB B,  t SET-REG
+   L-AT GET,  L-AT GET,  OP-I64-LOAD ALIGN-64 at MEM,  s GET-REG  OP-I64-ADD B,
+   OP-I64-STORE ALIGN-64 at MEM,
    t GET-REG  t GET-REG  s GET-REG  OP-I64-ADD B,  OP-I64-XOR B,
    t GET-REG  s GET-REG  OP-I64-XOR B,  OP-I64-AND B,
    0 I64,  OP-I64-GE-S B,  CF-DO-HEAD DEPTH-OF BR-IF,

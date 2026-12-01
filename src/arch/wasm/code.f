@@ -99,8 +99,9 @@ $40 constant EMPTY-TYPE              \ a block, loop or if taking and leaving no
 2 constant ALIGN-32
 3 constant ALIGN-64
 
-\ Tier 0's return stack depth and loop stack top, i64 cells in a module's memory.
-WPROF:DATA-VA RSP-CELL + constant RDEPTH-AT
+\ Tier 0's return and loop stack tops, i64 cells in a module's memory, each an
+\ offset in its WPROF region.
+WPROF:DATA-VA RSP-CELL + constant RTOP-AT
 WPROF:DATA-VA LOOPSP-CELL + constant LTOP-AT
 
 ;package

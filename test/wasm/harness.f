@@ -8,7 +8,8 @@
 \ a trap and 3 for a compile or link error. OUT$ answers the OUT bytes the run
 \ wrote and ERR$ the ERR bytes, the stderr after run.mjs's own lines; THROW-CODE
 \ its full throw code, 0 unless it exited 1; FAULT-KIND and FAULT-ADDR the kind
-\ and address of the fault that trapped, else 0; MEMORY-START and MEMORY-END the
+\ and address of the fault that trapped, else 0; TRAP$ run.mjs's first stderr
+\ line, after a trap the host's report of it; MEMORY-START and MEMORY-END the
 \ module's memory bytes before its run and after it, 0 for a module that did not
 \ link.
 
@@ -179,6 +180,7 @@ public
 : THROW-CODE ( -- n )  CODE @ ;
 : FAULT-KIND ( -- n )  KIND @ ;
 : FAULT-ADDR ( -- n )  ADDR @ ;
+: TRAP$ ( -- str )  FIRST-LINE ;
 : MEMORY-START ( -- n )  MEM-START @ ;
 : MEMORY-END ( -- n )  MEM-END @ ;
 

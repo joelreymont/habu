@@ -551,37 +551,53 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    SB$ s" catch.f" SOURCE! ;
 
 
+\ An overrun traps on its own access, leaving OUT as it was; bun's call stack
+\ running out first would end the run with a RangeError.
+: OVERRUN ( -- )
+   WASM-HARNESS:OUT$ s" m" T$=
+   WASM-HARNESS:TRAP$ s" RuntimeError: Out of bounds memory access" STR:STARTS-WITH? TTRUE ;
+
 \ The frames are wide: a recursion of one cell a level exhausts bun's call
 \ stack before a 64 KiB region.
 : BOUNDS-CASES ( -- )
    SB-RESET
    S\" : P8 ( n -- n n n n n n n n n ) dup dup dup dup dup dup dup dup ;\n" SB-APPEND
    S\" : D8 ( n n n n n n n n -- ) 2drop 2drop 2drop 2drop ;\n" SB-APPEND
-   S\" : DEEP ( n -- ) P8 P8 P8 P8 recurse D8 D8 D8 D8 ;\n: MAIN ( -- ) 0 DEEP ;\n" SB-APPEND
+   S\" : DEEP ( n -- ) P8 P8 P8 P8 recurse D8 D8 D8 D8 ;\n: MAIN ( -- ) s\" m\" type 0 DEEP ;\n" SB-APPEND
    SB$ s" sdata.f" SOURCE!
-   s" a data stack past its region faults with STACK-BOUNDS above its end and traps" T-LABEL
+   s" a data stack past its region traps on the access past it" T-LABEL
    s" sdata.wasm" BUILD 0 T=
    RAN 2 T=
-   WASM-HARNESS:FAULT-KIND 102 T=
-   WASM-HARNESS:FAULT-ADDR WPROF:STACK-END > TTRUE
+   OVERRUN
    SB-RESET
    S\" : DEEP ( n -- ) dup >r dup >r dup >r dup >r dup >r dup >r dup >r dup >r " SB-APPEND
    S\" dup >r dup >r dup >r dup >r dup >r dup >r dup >r dup >r recurse " SB-APPEND
    S\" r> drop r> drop r> drop r> drop r> drop r> drop r> drop r> drop " SB-APPEND
    S\" r> drop r> drop r> drop r> drop r> drop r> drop r> drop r> drop ;\n" SB-APPEND
-   S\" : MAIN ( -- ) 0 DEEP ;\n" SB-APPEND
+   S\" : MAIN ( -- ) s\" m\" type 0 DEEP ;\n" SB-APPEND
    SB$ s" sret.f" SOURCE!
-   s" a return stack past its region faults with STACK-BOUNDS at its end and traps" T-LABEL
+   s" a return stack past its region traps on the access past it" T-LABEL
    s" sret.wasm" BUILD 0 T=
    RAN 2 T=
-   WASM-HARNESS:FAULT-KIND 102 T=
-   WASM-HARNESS:FAULT-ADDR WPROF:LOOP-BASE T=
-   S\" : DEEP ( -- ) 1 0 do recurse loop ;\n: MAIN ( -- ) DEEP ;\n" s" sloop.f" SOURCE!
-   s" a loop stack past its region faults with STACK-BOUNDS at its end and traps" T-LABEL
+   OVERRUN
+   S\" : DEEP ( -- ) 1 0 do recurse loop ;\n: MAIN ( -- ) s\" m\" type DEEP ;\n" s" sloop.f" SOURCE!
+   s" a loop stack past its region traps on the access past it" T-LABEL
    s" sloop.wasm" BUILD 0 T=
    RAN 2 T=
-   WASM-HARNESS:FAULT-KIND 102 T=
-   WASM-HARNESS:FAULT-ADDR WPROF:DATA-VA T= ;
+   OVERRUN
+   SB-RESET
+   S\" : DEEP ( n -- ) {: n:n :}\n" SB-APPEND
+   S\"    n n n n n n n n {: a:n b:n c:n d:n e:n f:n g:n h:n :}\n" SB-APPEND
+   S\"    n 1 + recurse\n" SB-APPEND
+   S\"    [: a b + c + d + e + f + g + h + n + drop ;] execute\n" SB-APPEND
+   S\"    [: h g + f + e + d + c + b + a + n + drop ;] execute\n" SB-APPEND
+   S\"    [: a c + e + g + b + d + f + h + n + drop ;] execute ;\n" SB-APPEND
+   S\" : MAIN ( -- ) s\" m\" type 0 DEEP ;\n" SB-APPEND
+   SB$ s" srec.f" SOURCE!
+   s" a return stack past its region through records traps on the access past it" T-LABEL
+   s" srec.wasm" BUILD 0 T=
+   RAN 2 T=
+   OVERRUN ;
 
 
 \ Package G in grow.f: a cell row reserved, then reserved larger.

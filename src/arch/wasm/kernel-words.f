@@ -87,7 +87,7 @@ public
 
 \ `.s` prints every stack cell as `.` does, the deepest first, and keeps them.
 : DOT-S ( -- )
-   depth 0 ?do  WPROF:STACK-BASE i CELL * + >DATA @ DOT  loop ;
+   depth 0 ?do  WPROF:STACK-END i 1 + CELL * - >DATA @ DOT  loop ;
 
 : F-DOT ( r -- )
    {: x:r :}

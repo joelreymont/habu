@@ -178,7 +178,7 @@ PATH-CAP BUFFER: FILE
    ;MATCH ;
 
 : ENDED-LINE ( str -- )
-   s" the module trapped and has ended: Error: " SB-APPEND  LINE ;
+   s" the module trapped and has ended: RuntimeError: " SB-APPEND  LINE ;
 
 \ Writes the expected text and the actual bytes as this name in DIR's expected
 \ and actual directories, then compares them.
@@ -228,8 +228,8 @@ PATH-CAP BUFFER: FILE
    HOST 1 T=
    ERR-LINE$ {: t:str :}
    t STR:DATA TRAP t STR:LEN BYTE-COPY  t STR:LEN TRAP-U !
-   s" trapped: the host names the fault the fixture's trap recorded" T-LABEL
-   TRAP$ s" fault kind 102 at " STR:STARTS-WITH? TTRUE
+   s" trapped: the host reports the Wasm trap of the fixture's overrun" T-LABEL
+   TRAP$ s" Out of bounds memory access" STR:STARTS-WITH? TTRUE
    HELLO  ID1$ STATE-LINE
    s" trapped: after a trap the module prints nothing more" T-LABEL
    OUT$ s" trapped.out" SAME
@@ -272,7 +272,7 @@ PATH-CAP BUFFER: FILE
    s" early trap: neither reply answers text" T-LABEL
    OUT$ s" early-trap.out" SAME
    SB-RESET  TRAP$ LINE
-   s" Error: " SB-APPEND  TRAP$ SB-APPEND  s" ; Error: " SB-APPEND  TRAP$ ENDED-LINE
+   s" RuntimeError: " SB-APPEND  TRAP$ SB-APPEND  s" ; Error: " SB-APPEND  TRAP$ ENDED-LINE
    s" early trap: reported at once, then with the rejection of its sibling" T-LABEL
    ERR$ s" early-trap.err" SAME ;
 
@@ -285,7 +285,7 @@ PATH-CAP BUFFER: FILE
    s" reply failure: no reply answers text and no later request is made" T-LABEL
    OUT$ s" reply-failure.out" SAME
    SB-RESET  KIND99$ LINE
-   s" Error: " SB-APPEND  KIND99$ SB-APPEND  s" ; Error: " SB-APPEND  TRAP$ LINE
+   s" Error: " SB-APPEND  KIND99$ SB-APPEND  s" ; RuntimeError: " SB-APPEND  TRAP$ LINE
    TRAP$ ENDED-LINE
    s" reply failure: an invalid record, both reasons, then the later turn rejected" T-LABEL
    ERR$ s" reply-failure.err" SAME ;

@@ -19,8 +19,8 @@ using WCODE
 3 constant CELL-SHIFT                \ log2 of CELL-BYTES
 10 constant LEB-MOST
 
-\ The locals: ctx, the parameter; the stack address the routine works at; a
-\ store's address.
+\ The locals: ctx, the parameter; SP, the data stack offset the routine works
+\ at; a store's address.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-ADDR
@@ -94,7 +94,7 @@ WPROF:DATA-VA TEXT-STAMP-CELL + constant TEXT-STAMP-AT
 
 \ ---- catch and finally
 2 constant L-STATUS                  \ the first callee's status
-3 constant L-RDEPTH                  \ the return depth and the loop top as the routine began
+3 constant L-RTOP                    \ the return and loop tops as the routine began
 4 constant L-LTOP
 5 constant L-CLEANUP                 \ finally's cleanup xt
 6 constant L-BODY-CODE               \ finally's body's throw code
@@ -136,16 +136,34 @@ variable BUF-U
 : SP!, ( -- )
    L-CTX GET,  L-SP GET,  OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM, ;
 
+\ The memarg offset of the data stack cell k cells deeper than SP.
+: SCELL ( n -- n )  CELL-BYTES *  WPROF:STACK-BASE + ;
+
+\ SP becomes the context's top moved k cells toward the region's end; a k below
+\ 0 makes room for -k cells of results.
+: SP-AT, ( n -- )
+   {: k:n :}
+   WPROF:CTX-STACK-TOP CTX@,
+   k 0<> if  k CELL-BYTES * I32,  OP-I32-ADD B,  then
+   L-SP SET, ;
+
+\ The top becomes SP moved k cells toward the region's end, past the cells the
+\ routine took and did not answer.
+: POP-CELLS, ( n -- )
+   {: k:n :}
+   k 0<> if  L-SP GET,  k CELL-BYTES * I32,  OP-I32-ADD B,  L-SP SET,  then
+   SP!, ;
+
 \ A store ( x a -- ) by opcode op of alignment al.
 : STORE-BODY ( n n -- )
    {: op:n al:n :}
    2 U32,  1 U32,  I32 B,  1 U32,  I64 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 2 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-ADDR SET,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-ADDR SET,
    L-ADDR GET,  OP-I32-WRAP-I64 B,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,
    op al 0 MEM,
-   SP!,
+   2 POP-CELLS,
    0 I32,  OP-END B, ;
 
 
@@ -153,29 +171,25 @@ variable BUF-U
 \ A module runs one task, so each atomic is the plain access and `fence` does
 \ nothing.
 
-\ The cell stored at SP is the routine's one result: the top moves past it.
-: ONE-RESULT, ( -- )
-   L-SP GET,  CELL-BYTES I32,  OP-I32-ADD B,  L-SP SET,  SP!, ;
-
 
 \ `/` or `mod` by op; a zero divisor traps in div_s or rem_s. With neg1 a divisor
 \ of -1 answers 0 - a: div_s traps on MIN-N / -1.
 : DIVIDE-BODY ( n bool -- )
    {: op:n neg1:bool :}
    2 U32,  1 U32,  I32 B,  1 U32,  I64 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 2 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-DIVISOR SET,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-DIVISOR SET,
    neg1 if
       L-DIVISOR GET,  -1 I64,  OP-I64-EQ B,  IF,
-         L-SP GET,  0 I64,  L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-I64-SUB B,
-         OP-I64-STORE ALIGN-64 0 MEM,
-         ONE-RESULT,  0 I32,  OP-RETURN B,
+         L-SP GET,  0 I64,  L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  OP-I64-SUB B,
+         OP-I64-STORE ALIGN-64 1 SCELL MEM,
+         1 POP-CELLS,  0 I32,  OP-RETURN B,
       OP-END B,
    then
    L-SP GET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-DIVISOR GET,  op B,
-   OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-DIVISOR GET,  op B,
+   OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,
    0 I32,  OP-END B, ;
 
 \ `cell-view`, `byte-view` and `PTR>N` ( a -- a ) leave the address as it is;
@@ -186,54 +200,54 @@ variable BUF-U
 \ ( str -- n ) stores the length over the base.
 : DATA-BODY ( -- )
    1 U32,  1 U32,  I32 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,  L-SP SET,  SP!,
+   1 SP-AT,  SP!,
    0 I32,  OP-END B, ;
 
 : LEN-BODY ( -- )
    1 U32,  1 U32,  I32 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 2 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,
-   OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   0 SP-AT,
+   L-SP GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,
+   OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,
    0 I32,  OP-END B, ;
 
 \ A load ( a -- x ) by opcode op of alignment al.
 : LOAD-BODY ( n n -- )
    {: op:n al:n :}
    1 U32,  1 U32,  I32 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,  L-SP SET,
+   0 SP-AT,
    L-SP GET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-I32-WRAP-I64 B,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  OP-I32-WRAP-I64 B,
    op al 0 MEM,
-   OP-I64-STORE ALIGN-64 0 MEM,
+   OP-I64-STORE ALIGN-64 0 SCELL MEM,
    0 I32,  OP-END B, ;
 
 \ atomic-cas ( expected new a -- actual ).
 : CAS-BODY ( -- )
    2 U32,  1 U32,  I32 B,  2 U32,  I64 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 3 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES 2 * MEM,  L-ADDR SET,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-ADDR SET,
    L-ADDR GET,  OP-I32-WRAP-I64 B,  OP-I64-LOAD ALIGN-64 0 MEM,  L-ACTUAL SET,
-   L-ACTUAL GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-I64-EQ B,  IF,
+   L-ACTUAL GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  OP-I64-EQ B,  IF,
       L-ADDR GET,  OP-I32-WRAP-I64 B,
-      L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,
+      L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,
       OP-I64-STORE ALIGN-64 0 MEM,
    OP-END B,
-   L-SP GET,  L-ACTUAL GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   L-SP GET,  L-ACTUAL GET,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
+   2 POP-CELLS,
    0 I32,  OP-END B, ;
 
 \ atomic-add ( delta a -- old ) stores old + delta at a.
 : FETCH-ADD-BODY ( -- )
    2 U32,  1 U32,  I32 B,  2 U32,  I64 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 2 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-ADDR SET,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-ADDR SET,
    L-ADDR GET,  OP-I32-WRAP-I64 B,  OP-I64-LOAD ALIGN-64 0 MEM,  L-ACTUAL SET,
    L-ADDR GET,  OP-I32-WRAP-I64 B,
-   L-ACTUAL GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-I64-ADD B,
+   L-ACTUAL GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  OP-I64-ADD B,
    OP-I64-STORE ALIGN-64 0 MEM,
-   L-SP GET,  L-ACTUAL GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   L-SP GET,  L-ACTUAL GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,
    0 I32,  OP-END B, ;
 
 
@@ -243,13 +257,9 @@ variable BUF-U
 : FLOAT-LOCALS, ( -- )  2 U32,  1 U32,  I32 B,  3 U32,  F64 B, ;
 : DONE, ( -- )  0 I32,  OP-END B, ;
 
-: SP-AT, ( n -- )
-   {: back:n :}
-   WPROF:CTX-STACK-TOP CTX@,  back I32,  OP-I32-SUB B,  L-SP SET, ;
-
 : F@, ( n -- )
-   {: off:n :}
-   L-SP GET,  OP-F64-LOAD ALIGN-64 off MEM, ;
+   {: k:n :}
+   L-SP GET,  OP-F64-LOAD ALIGN-64 k SCELL MEM, ;
 
 \ Its eight bytes follow the opcode low first.
 : F64, ( n -- )
@@ -269,29 +279,29 @@ variable BUF-U
 \ ( a b -- r ) by the f64 opcode op; of two NaN operands a is the answer.
 : FARITH-BODY ( n -- )
    {: op:n :}
-   FLOAT-LOCALS,  CELL-BYTES 2 * SP-AT,
-   0 F@,  L-A SET,  CELL-BYTES F@,  L-B SET,
+   FLOAT-LOCALS,  0 SP-AT,
+   1 F@,  L-A SET,  0 F@,  L-B SET,
    L-A GET,  L-B GET,  op B,  L-R SET,
    CANON,  L-B PASS,  L-A PASS,
-   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,  DONE, ;
+   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,  DONE, ;
 
 : FSQRT-BODY ( -- )
-   FLOAT-LOCALS,  CELL-BYTES SP-AT,
+   FLOAT-LOCALS,  0 SP-AT,
    0 F@,  L-A SET,
    L-A GET,  OP-F64-SQRT B,  L-R SET,
    CANON,  L-A PASS,
-   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 0 MEM,
+   L-SP GET,  L-R GET,  OP-F64-STORE ALIGN-64 0 SCELL MEM,
    DONE, ;
 
 \ The top cell, loaded by ld, turned by what the caller writes next, stored back
 \ by st: the top does not move.
 : IN-PLACE, ( n -- )
    {: ld:n :}
-   FLOAT-LOCALS,  CELL-BYTES SP-AT,
-   L-SP GET,  L-SP GET,  ld ALIGN-64 0 MEM, ;
+   FLOAT-LOCALS,  0 SP-AT,
+   L-SP GET,  L-SP GET,  ld ALIGN-64 0 SCELL MEM, ;
 
-: ;IN-PLACE, ( n -- )  ALIGN-64 0 MEM,  DONE, ;
+: ;IN-PLACE, ( n -- )  ALIGN-64 0 SCELL MEM,  DONE, ;
 
 : FSIGN-BODY ( n -- )  OP-F64-LOAD IN-PLACE,  B,  OP-F64-STORE ;IN-PLACE, ;
 : S>F-BODY ( -- )  OP-I64-LOAD IN-PLACE,  OP-F64-CONVERT-I64-S B,  OP-F64-STORE ;IN-PLACE, ;
@@ -309,34 +319,22 @@ variable BUF-U
 \ ( a b -- flag ) by the f64 compare op.
 : FCOMPARE-BODY ( n -- )
    {: op:n :}
-   FLOAT-LOCALS,  CELL-BYTES 2 * SP-AT,
-   L-SP GET,  0 I64,  0 F@,  CELL-BYTES F@,  op B,  FLAG,
-   OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,  DONE, ;
+   FLOAT-LOCALS,  0 SP-AT,
+   L-SP GET,  0 I64,  1 F@,  0 F@,  op B,  FLAG,
+   OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,  DONE, ;
 
 \ ( a -- flag ) by op against +0.0, whose bits are zero: -0.0 equals it and is
 \ not below it.
 : FCOMPARE0-BODY ( n -- )
    {: op:n :}
-   FLOAT-LOCALS,  CELL-BYTES SP-AT,
+   FLOAT-LOCALS,  0 SP-AT,
    L-SP GET,  0 I64,  0 F@,  0 F64,  op B,  FLAG,
-   OP-I64-STORE ALIGN-64 0 MEM,
+   OP-I64-STORE ALIGN-64 0 SCELL MEM,
    DONE, ;
 
 
 \ ---- map-anon and munmap
-\ Room for n bytes of cells past SP, as src/habu/t0-wasm.f ROOM: an end above
-\ WPROF:STACK-END records EXIT-STATUS:STACK-BOUNDS with that address and traps.
-: STACK-ROOM, ( n -- )
-   {: n:n :}
-   L-SP GET,  n I32,  OP-I32-ADD B,  WPROF:STACK-END I32,  OP-I32-GT-U B,  IF,
-      L-CTX GET,  EXIT-STATUS:STACK-BOUNDS I32,
-      OP-I32-STORE ALIGN-32 WPROF:CTX-FAULT-KIND MEM,
-      L-CTX GET,  L-SP GET,  n I32,  OP-I32-ADD B,  OP-I64-EXTEND-I32-U B,
-      OP-I64-STORE ALIGN-64 WPROF:CTX-FAULT-ADDR MEM,
-      OP-UNREACHABLE B,
-   OP-END B, ;
-
 : BLOCK, ( -- )  OP-BLOCK B,  EMPTY-TYPE B, ;
 : LOOP, ( -- )  OP-LOOP B,  EMPTY-TYPE B, ;
 \ A branch to the label n blocks, loops or ifs out from here, 0 the innermost.
@@ -418,12 +416,12 @@ variable BUF-U
 
 \ map-anon ( bytes -- ptr ior ): MAP-RUN,'s run, 0 -1 when rejected.
 : MAP-BODY ( -- )
-   ALLOC-LOCALS,  CELL-BYTES SP-AT,  CELL-BYTES 2 * STACK-ROOM,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-BYTES SET,
+   ALLOC-LOCALS,  -1 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-BYTES SET,
    MAP-RUN,
-   L-SP GET,  L-PTR GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 CELL-BYTES MEM,
-   L-SP GET,  CELL-BYTES 2 * I32,  OP-I32-ADD B,  L-SP SET,  SP!,
+   L-SP GET,  L-PTR GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 0 SCELL MEM,
+   SP!,
    DONE, ;
 
 \ Where munmap's scan stopped: a cur starting before the freed run's end overlaps
@@ -479,12 +477,12 @@ variable BUF-U
 
 \ munmap ( addr bytes -- ior ): UNMAP-RUN,'s ior.
 : UNMAP-BODY ( -- )
-   ALLOC-LOCALS,  CELL-BYTES 2 * SP-AT,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-PTR SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-BYTES SET,
+   ALLOC-LOCALS,  0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-PTR SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-BYTES SET,
    UNMAP-RUN,
-   L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,  DONE, ;
+   L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,  DONE, ;
 
 
 \ ---- env-match
@@ -497,11 +495,11 @@ variable BUF-U
 \ the query's bytes and `=` follows them, else -1.
 : ENV-MATCH-BODY ( -- )
    2 U32,  1 U32,  I32 B,  4 U32,  I64 B,
-   CELL-BYTES 3 * SP-AT,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-ENTRY SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-QUERY SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES 2 * MEM,  L-QLEN SET,
-   L-SP GET,  -1 I64,  OP-I64-STORE ALIGN-64 0 MEM,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  L-ENTRY SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-QUERY SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-QLEN SET,
+   L-SP GET,  -1 I64,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
    BLOCK,
       BLOCK,
          LOOP,
@@ -511,9 +509,9 @@ variable BUF-U
          OP-END B,
       OP-END B,
       L-ENTRY L-QLEN BYTE@,  $3D I64,  OP-I64-NE B,  0 BR-IF,
-      L-SP GET,  L-QLEN GET,  1 I64,  OP-I64-ADD B,  OP-I64-STORE ALIGN-64 0 MEM,
+      L-SP GET,  L-QLEN GET,  1 I64,  OP-I64-ADD B,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
    OP-END B,
-   ONE-RESULT,  DONE, ;
+   2 POP-CELLS,  DONE, ;
 
 
 \ ---- emit, write and die
@@ -595,15 +593,15 @@ variable BUF-U
 \ emit ( c -- ) appends c's low byte to OUT.
 : EMIT-BODY ( -- )
    STREAM-LOCALS,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,  L-SP SET,
+   0 SP-AT,
    OUT-STREAM BYTE-ROOM,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,
    WPROF:CTX-OUT-LEN BYTE-STORE,
-   SP!,
+   1 POP-CELLS,
    0 I32,  OP-END B, ;
 
-\ Appends to the stream the L-NEED bytes at the address in the cell at SP plus
-\ off, grown first.
+\ Appends to the stream the L-NEED bytes at the address in the cell at memory
+\ offset off past SP, grown first.
 : APPEND, ( n n n n n -- )
    {: off:n len:n base:n cap:n fixed:n :}
    len base cap fixed STREAM-ROOM,
@@ -617,15 +615,15 @@ variable BUF-U
 \ write ( fd a u -- u ) appends the u bytes at a to ERR for descriptor 2, else to
 \ OUT.
 : WRITE-BODY ( -- )
-   STREAM-LOCALS,  CELL-BYTES 3 * SP-AT,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES 2 * MEM,  L-NEED SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  2 I64,  OP-I64-EQ B,  IF,
-      CELL-BYTES ERR-STREAM APPEND,
+   STREAM-LOCALS,  0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-NEED SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  2 I64,  OP-I64-EQ B,  IF,
+      1 SCELL ERR-STREAM APPEND,
    OP-ELSE B,
-      CELL-BYTES OUT-STREAM APPEND,
+      1 SCELL OUT-STREAM APPEND,
    OP-END B,
-   L-SP GET,  L-NEED GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,  DONE, ;
+   L-SP GET,  L-NEED GET,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
+   2 POP-CELLS,  DONE, ;
 
 
 \ ---- throw, die and execute
@@ -650,10 +648,10 @@ variable SITES-N
 \ code of 0 becomes -9854, E-THROW-ZERO.
 : THROW-BODY ( -- )
    2 U32,  1 U32,  I32 B,  1 U32,  I64 B,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,  L-SP SET,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  L-CODE SET,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-CODE SET,
    L-CODE GET,  OP-I64-EQZ B,  IF,  -9854 I64,  L-CODE SET,  OP-END B,
-   SP!,
+   1 POP-CELLS,
    COUNT-THROW,
    L-CTX GET,  L-CODE GET,  OP-I64-STORE ALIGN-64 WPROF:CTX-THROW-CODE MEM,
    1 I32,  OP-END B, ;
@@ -664,35 +662,35 @@ variable SITES-N
 \ consumes.
 : DIE-BODY ( -- )
    STREAM-LOCALS,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES 3 * I32,  OP-I32-SUB B,  L-SP SET,
-   L-CTX GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES 2 * MEM,
+   0 SP-AT,
+   L-CTX GET,  L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,
    OP-I64-STORE ALIGN-64 WPROF:CTX-THROW-CODE MEM,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 CELL-BYTES MEM,  L-NEED SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-NEED SET,
    L-NEED GET,  0 I64,  OP-I64-NE B,  IF,
-      0 ERR-STREAM APPEND,
+      2 SCELL ERR-STREAM APPEND,
       ERR-STREAM BYTE-ROOM,  10 I64,  WPROF:CTX-ERR-LEN BYTE-STORE,
    OP-END B,
    OP-UNREACHABLE B,  OP-END B, ;
 
 
-\ Pops a cell and calls a table slot for its status: a zero upper half leaves the slot below
-\ it; exactly $80000000 a record's address, stored in ctx.env, slot in cell 0; any other traps.
+\ Pops a cell, SP left at it, and calls a table slot for its status: a zero upper half leaves
+\ the slot below it; $80000000 a record's address, kept in ctx.env, slot in cell 0; else traps.
 : DISPATCH, ( -- )
    L-CTX GET,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,
-   OP-LOCAL-TEE B,  L-SP U32,
+   WPROF:CTX-STACK-TOP CTX@,  OP-LOCAL-TEE B,  L-SP U32,
+   CELL-BYTES I32,  OP-I32-ADD B,
    OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM,
    L-CTX GET,
-   L-SP GET,  OP-I32-LOAD ALIGN-32 HIGH-HALF MEM,
+   L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL HIGH-HALF + MEM,
    OP-IF B,  I32 B,
-      L-SP GET,  OP-I32-LOAD ALIGN-32 HIGH-HALF MEM,
+      L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL HIGH-HALF + MEM,
       -2147483648 I32,  OP-I32-NE B,          \ $80000000 as i32.const's signed operand
       IF,  OP-UNREACHABLE B,  OP-END B,
-      L-CTX GET,  L-SP GET,  OP-I32-LOAD ALIGN-32 0 MEM,
+      L-CTX GET,  L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL MEM,
       OP-I32-STORE ALIGN-32 WPROF:CTX-ENV MEM,
-      L-SP GET,  OP-I32-LOAD ALIGN-32 0 MEM,  OP-I32-LOAD ALIGN-32 0 MEM,
+      L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL MEM,  OP-I32-LOAD ALIGN-32 0 MEM,
    OP-ELSE B,
-      L-SP GET,  OP-I32-LOAD ALIGN-32 0 MEM,
+      L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL MEM,
    OP-END B,
    OP-CALL-INDIRECT B,  TYPE-PAD,  TABLE0 B, ;
 
@@ -708,11 +706,11 @@ variable SITES-N
 \ A throw leaves the return and loop stacks as deep as inside the thrown body;
 \ a caught one restores the tops saved before it, as the native handler frame does.
 : TOPS-SAVE, ( -- )
-   0 I32,  OP-I64-LOAD ALIGN-64 RDEPTH-AT MEM,  L-RDEPTH SET,
+   0 I32,  OP-I64-LOAD ALIGN-64 RTOP-AT MEM,  L-RTOP SET,
    0 I32,  OP-I64-LOAD ALIGN-64 LTOP-AT MEM,  L-LTOP SET, ;
 
 : TOPS-RESTORE, ( -- )
-   0 I32,  L-RDEPTH GET,  OP-I64-STORE ALIGN-64 RDEPTH-AT MEM,
+   0 I32,  L-RTOP GET,  OP-I64-STORE ALIGN-64 RTOP-AT MEM,
    0 I32,  L-LTOP GET,  OP-I64-STORE ALIGN-64 LTOP-AT MEM, ;
 
 
@@ -725,13 +723,12 @@ variable SITES-N
    L-STATUS GET,  IF,
       TOPS-RESTORE,
       L-SP GET,  L-CTX GET,  OP-I64-LOAD ALIGN-64 WPROF:CTX-THROW-CODE MEM,
-      OP-I64-STORE ALIGN-64 0 MEM,
-      ONE-RESULT,  0 I32,  OP-RETURN B,
+      OP-I64-STORE ALIGN-64 0 SCELL MEM,
+      SP!,  0 I32,  OP-RETURN B,
    OP-END B,
-   WPROF:CTX-STACK-TOP CTX@,  L-SP SET,
-   CELL-BYTES STACK-ROOM,
-   L-SP GET,  0 I64,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   -1 SP-AT,
+   L-SP GET,  0 I64,  OP-I64-STORE ALIGN-64 0 SCELL MEM,
+   SP!,
    0 I32,  OP-END B, ;
 
 
@@ -742,20 +739,19 @@ variable SITES-N
 : FINALLY-BODY ( -- )
    2 U32,  2 U32,  I32 B,  5 U32,  I64 B,
    L-CTX GET,
-   WPROF:CTX-STACK-TOP CTX@,  CELL-BYTES I32,  OP-I32-SUB B,
-   OP-LOCAL-TEE B,  L-SP U32,
+   WPROF:CTX-STACK-TOP CTX@,  OP-LOCAL-TEE B,  L-SP U32,
+   CELL-BYTES I32,  OP-I32-ADD B,
    OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM,
-   L-SP GET,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-LOCAL-TEE B,  L-CLEANUP U32,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  OP-LOCAL-TEE B,  L-CLEANUP U32,
    OP-I64-EQZ B,  IF,  OP-UNREACHABLE B,  OP-END B,
    TOPS-SAVE,
    DISPATCH,  L-STATUS SET,
    L-CTX GET,  OP-I64-LOAD ALIGN-64 WPROF:CTX-THROW-CODE MEM,  L-BODY-CODE SET,
    0 I32,  OP-I64-LOAD ALIGN-64 THROWS-AT MEM,  L-COUNT SET,
-   L-STATUS GET,  IF,  SP!,  TOPS-RESTORE,  OP-END B,
-   WPROF:CTX-STACK-TOP CTX@,  L-SP SET,
-   CELL-BYTES STACK-ROOM,
-   L-SP GET,  L-CLEANUP GET,  OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,
+   L-STATUS GET,  IF,  1 POP-CELLS,  TOPS-RESTORE,  OP-END B,
+   -1 SP-AT,
+   L-SP GET,  L-CLEANUP GET,  OP-I64-STORE ALIGN-64 0 SCELL MEM,
+   SP!,
    DISPATCH,
    L-STATUS GET,  IF,
       L-CTX GET,  L-BODY-CODE GET,  OP-I64-STORE ALIGN-64 WPROF:CTX-THROW-CODE MEM,
@@ -776,16 +772,15 @@ variable SITES-N
 
 
 \ ---- depth
-\ depth ( -- n ) pushes the count of cells from ctx's stack base to its top.
+\ depth ( -- n ) pushes the count of cells from ctx's stack top to its base.
 : DEPTH-BODY ( -- )
    1 U32,  1 U32,  I32 B,
-   WPROF:CTX-STACK-TOP CTX@,  L-SP SET,
-   CELL-BYTES STACK-ROOM,
+   -1 SP-AT,
    L-SP GET,
-   L-SP GET,  WPROF:CTX-STACK-BASE CTX@,  OP-I32-SUB B,  OP-I64-EXTEND-I32-U B,
+   WPROF:CTX-STACK-BASE CTX@,  WPROF:CTX-STACK-TOP CTX@,  OP-I32-SUB B,  OP-I64-EXTEND-I32-U B,
    CELL-SHIFT I64,  OP-I64-SHR-U B,
-   OP-I64-STORE ALIGN-64 0 MEM,
-   ONE-RESULT,  DONE, ;
+   OP-I64-STORE ALIGN-64 0 SCELL MEM,
+   SP!,  DONE, ;
 
 \ The count of call_indirect sites in the last body ROUTINE-BODY answered, and
 \ site k's offset in it.

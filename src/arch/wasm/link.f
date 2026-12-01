@@ -8,9 +8,9 @@
 \ buffers until RESET, and the module LINK answers until the next LINK.
 \
 \ THE WRAPPERS. The exports are memory and the wrappers. run initializes the
-\ task DATA stack header, zeroes its return depth and puts the loop stack's
-\ top at its base, so a throw uncaught inside a loop leaves no frame for the
-\ next host turn; it stores WPROF's stack base in ctx's stack base and top and
+\ task DATA stack header and empties the return and loop stacks, so a throw
+\ uncaught inside a loop leaves no frame for the next host turn; it stores the
+\ empty data stack's offset, WPROF's STACK-BYTES, in ctx's stack base and top and
 \ 0 in its out-len and err-len, on the instance's first run WPROF's OUT and
 \ ERR in ctx's base and cap fields, which a grown stream keeps across runs,
 \ calls the entry with WPROF's ctx base and answers its status; throw-code
@@ -322,14 +322,14 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    WPROF:DATA-VA off + I32-CONST  v I64-CONST
    OP-I64-STORE PUT-BYTE  ALIGN-64 PUT-U32  0 PUT-U32 ;
 
-\ The data stack's first cell := local k, an i64.
+\ The data stack's first cell, at its region's end, := local k, an i64.
 : STACK-CELL! ( n -- )
    {: k:n :}
-   WPROF:STACK-BASE I32-CONST  OP-LOCAL-GET PUT-BYTE  k PUT-U32
+   WPROF:STACK-END CELL-BYTES - I32-CONST  OP-LOCAL-GET PUT-BYTE  k PUT-U32
    OP-I64-STORE PUT-BYTE  ALIGN-64 PUT-U32  0 PUT-U32 ;
 
 : STACK-CELL@ ( -- )
-   WPROF:STACK-BASE I32-CONST
+   WPROF:STACK-END CELL-BYTES - I32-CONST
    OP-I64-LOAD PUT-BYTE  ALIGN-64 PUT-U32  0 PUT-U32 ;
 
 \ ctx's field at off, read by a load of the alignment al.
@@ -343,10 +343,10 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    0 PUT-U32
    WPROF:STACK-BASE STACK-ABI:BASE-CELL DATA-CELL!
    WPROF:STACK-BYTES STACK-ABI:CAP-CELL DATA-CELL!
-   0 RSP-CELL DATA-CELL!
-   WPROF:LOOP-BASE LOOPSP-CELL DATA-CELL!
-   WPROF:STACK-BASE WPROF:CTX-STACK-BASE CTX!
-   WPROF:STACK-BASE WPROF:CTX-STACK-TOP CTX!
+   STACK-ABI:RETURN-BYTES RSP-CELL DATA-CELL!
+   STACK-ABI:LOOP-BYTES LOOPSP-CELL DATA-CELL!
+   WPROF:STACK-BYTES WPROF:CTX-STACK-BASE CTX!
+   WPROF:STACK-BYTES WPROF:CTX-STACK-TOP CTX!
    0 WPROF:CTX-OUT-LEN CTX!
    0 WPROF:CTX-ERR-LEN CTX!
    OP-I32-LOAD ALIGN-32 WPROF:CTX-OUT-CAP CTX@  OP-I32-EQZ PUT-BYTE
@@ -399,7 +399,7 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
 \ stack's first cell, empty between runs, and leaves the address there, ior above.
 : RESERVE-BODY ( -- )
    0 PUT-U32
-   WPROF:STACK-BASE CELL-BYTES + WPROF:CTX-STACK-TOP CTX!
+   WPROF:STACK-BYTES CELL-BYTES - WPROF:CTX-STACK-TOP CTX!
    0 STACK-CELL!
    WPROF:CTX-BASE I32-CONST
    OP-CALL PUT-BYTE  RES-FN @ FN-IDX @ PUT-U32

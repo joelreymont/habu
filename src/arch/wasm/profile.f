@@ -35,8 +35,8 @@ ERR-BASE OUT-BASE - constant OUT-CAP          \ the bytes OUT starts with
 \ ERR, takes no memory.
 STACK-BASE ERR-BASE - constant ERR-CAP
 
-\ The return stack and the DO frames follow the data stack, each its STACK-ABI
-\ size; a push checks its region's end, since Wasm memory has no guard page.
+\ Each stack grows down from its region's end, its pointer an offset in the region
+\ that each access adds to the base in its memarg: below 0 it passes 4 GiB and traps.
 STACK-END constant RETURN-BASE
 RETURN-BASE STACK-ABI:RETURN-BYTES + constant LOOP-BASE
 
@@ -46,6 +46,7 @@ LOOP-BASE STACK-ABI:LOOP-BYTES + constant DATA-VA
 PAGES-MAX PAGE-BYTES * DATA-VA - constant DATA-MAX
 
 \ One eight-byte slot per field, so i64 and i32 fields are all naturally aligned.
+\ The data stack's empty pointer and its pointer, offsets in its region.
 0 constant CTX-STACK-BASE
 8 constant CTX-STACK-TOP
 16 constant CTX-OUT-LEN

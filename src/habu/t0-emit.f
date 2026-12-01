@@ -5,6 +5,15 @@
 \ WASM in src/habu/t0-wasm.f).
 \ The front end names values by vreg (0 .. EMIT-VREGS - 1), never by machine
 \ register, so the types, constants and rules here hold on every target.
+\
+\ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
+\ the boundary between limit - 1 and limit in the step's direction; `?do` enters
+\ while start < limit, and EMIT-LOOP-STEP makes the entry of its level skip equal
+\ bounds only. EMIT-LOOP-OPEN opens a
+\ level; EMIT-LOOP-NEXT, EMIT-LOOP-STEP and EMIT-LEAVE, branch to the innermost
+\ level's head or past its end; EMIT-LOOP-CLOSE lands its exits on the pop of
+\ its frame. The loop words write no vreg but those passed in, so values in the
+\ others live across every head, back edge and exit.
 
 require src/lib/error.f
 require src/lib/type/deftype.f
@@ -335,7 +344,7 @@ ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 \ The running task's data base, `data-base`'s value.
 : EMIT-BASE ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-BASE-XT @ execute ;
 
-\ The data stack grows up. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
+\ Up is the data stack's growth, whichever way a target lays it out. EMIT-SPILL, EMIT-SPILL-LIT and EMIT-FILL address the
 \ cell k cells above the stack pointer without moving it; EMIT-DSP+ moves it by
 \ k cells. EMIT-PUSH and EMIT-PUSH-LIT store at the pointer then move it up k
 \ cells, and EMIT-POP moves it down k cells then loads: with k 1 a push and a
@@ -569,12 +578,8 @@ ARCHES TYPED-BUFFER EMIT-RFETCH-XT [ ^vreg n n -- ]
 : CACHE-DROPS ( ^vreg n -- ) {: p:^ n:n :}
    n 0 ?do p i VREG-AT CACHE-DROP loop ;
 
-\ The return stack grows up from STACK-ABI:RETURN-BASE-CELL and is RSP-CELL
-\ cells deep. Each operation moves the cells of the n vregs at p, at most
-\ EMIT-VREGS, the first the deepest of n adjacent slots, and reads the depth
-\ once: EMIT-TOR stores them in the slots above the top and EMIT-RFROM loads the
-\ top n slots, each writing the depth once; EMIT-RFETCH loads the n slots whose
-\ highest is k under the top and writes nothing.
+\ The n vregs at p, at most EMIT-VREGS, are n adjacent slots, the first the deepest;
+\ EMIT-RFETCH copies the n whose nearest the top is k slots under it.
 : EMIT-TOR ( ^vreg n -- ) CUR @ EMIT-TOR-XT @ execute ;
 : EMIT-RFROM ( ^vreg n -- )
    2dup CACHE-DROPS  CUR @ EMIT-RFROM-XT @ execute ;
@@ -592,18 +597,8 @@ ARCHES TYPED-BUFFER EMIT-LOOP-NEXT-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-STEP-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
-\ The DO/LOOP frames live on the DATA loop stack, where `j`, catch and
-\ tier 0 find them: LOOPSP-CELL holds the address where the innermost 16-byte
-\ frame ends, the stack's base while none is open. A frame holds the index, whose
-\ home it is, then the limit, and the frame outside it ends where it starts.
-\ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
-\ the boundary between limit - 1 and limit in the step's direction; `?do` enters
-\ while start < limit, and EMIT-LOOP-STEP makes the entry of its level skip equal
-\ bounds only. EMIT-LOOP-OPEN opens a
-\ level; EMIT-LOOP-NEXT, EMIT-LOOP-STEP and EMIT-LEAVE, branch to the innermost
-\ level's head or past its end; EMIT-LOOP-CLOSE lands its exits on the pop of
-\ its frame. The loop words write no vreg but those passed in, so values in the
-\ others live across every head, back edge and exit.
+\ The DO/LOOP frames live on the DATA loop stack, where `j`, catch and tier 0 find
+\ them through LOOPSP-CELL.
 
 \ Push a frame of index s and limit l; pop the innermost frame.
 : EMIT-LOOP-PUSH ( vreg vreg -- ) CUR @ EMIT-LOOP-PUSH-XT @ execute ;
