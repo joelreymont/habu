@@ -17,6 +17,10 @@
 \ cannot see, or one still inside exec while two installs pass) fails
 \ `include: cannot open`. Installs hold a lock on habu-trees; a failed one is
 \ finished by running it again. The tool signs nothing (the build signs).
+\ When the root is a jj workspace, the tree's REVISION holds the id of the
+\ working-copy commit jj snapshots after the copy; that commit holds only the
+\ files jj tracks. When jj gives no id, the tree has no REVISION, a line says
+\ why, and the install goes on.
 
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -26,6 +30,13 @@ require src/lib/fs-identity.f
 require src/lib/process-tree.f
 require src/core/include.f
 require src/core/exit-status.f
+require src/lib/error.f
+require src/lib/fmt.f
+require src/lib/process.f
+require src/lib/process-env.f
+require src/lib/process-command.f
+require src/lib/vector.f
+require src/lib/heap.f
 
 package INSTALL
 
@@ -38,6 +49,7 @@ create ENTRY PATH-CAP allot         variable ENTRY-U
 create ENTRY-HB PATH-CAP allot      variable ENTRY-HB-U
 create TO PATH-CAP allot            variable TO-U
 create FROM PATH-CAP allot          variable FROM-U
+create JJ PATH-CAP allot            variable JJ-U
 create MSG 64 allot
 
 : LIB$ ( -- str ) LIB LIB-U @ >str ;
@@ -49,6 +61,7 @@ create MSG 64 allot
 : ENTRY-HB$ ( -- str ) ENTRY-HB ENTRY-HB-U @ >str ;
 : TO$ ( -- str ) TO TO-U @ >str ;
 : FROM$ ( -- str ) FROM FROM-U @ >str ;
+: JJ$ ( -- str ) JJ JJ-U @ >str ;
 
 
 \ A tree-relative name as a path in the new tree and as a working-directory
@@ -137,6 +150,73 @@ create MSG 64 allot
    FROM! FROM$ [: CARRY? ;] [: CARRY ;] FS:WALK-FILES-IF ;
 
 
+30000 constant JJ-WAIT-MS
+
+: NO-REV ( -- ) s" install: no revision recorded: " type ;
+
+: NO-REV-N ( str n -- ) {: why:str n:n :}
+   NO-REV why type n FMT:.INT cr ;
+
+: EXITED ( CMD:command n ^VEC:vector<u8> -- CMD:command )
+   {: rc:n v:^ :}
+   rc 0<> if s" jj exited with status " rc NO-REV-N exit then
+   CMD:OUT$ {: id:str :}
+   id STR:LEN 0= if NO-REV s" jj printed no id" type cr exit then
+   id v VEC:APPEND ;
+
+: SIGNALED ( n -- ) {: sig:n :}
+   s" jj was killed by signal " sig NO-REV-N ;
+
+: JJ-ARGS ( CMD:command -- CMD:command )
+   s" log" CMD:ARG+  s" -r" CMD:ARG+  s" @" CMD:ARG+
+   s" -R" CMD:ARG+  SOURCE-ROOT:CWD$ CMD:ARG+
+   s" --color" CMD:ARG+  s" never" CMD:ARG+
+   s" --no-graph" CMD:ARG+
+   s" -T" CMD:ARG+  s" commit_id" CMD:ARG+ ;
+
+: TIMED-OUT ( -- )
+   NO-REV s" jj gave no answer in " type
+   JJ-WAIT-MS 1000 / FMT:.INT s"  s" type cr ;
+
+: ASK ( CMD:command ^VEC:vector<u8> -- CMD:command )
+   {: v:^ :}
+   JJ-ARGS  JJ$ JJ-WAIT-MS >MS CMD:RUN-OUTCOME
+   MATCH PROCESS:ending
+     exited OF v EXITED ENDOF
+     signaled OF SIGNALED ENDOF
+     timeout OF TIMED-OUT ENDOF
+   ;MATCH ;
+
+: ASK-JJ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   [: v ASK ;] CMD:WITH-COMMAND ;
+
+: FOUND? ( -- bool )
+   s" jj" JJ FIND-EXECUTABLE MATCH option
+     none OF false ENDOF
+     some OF JJ-U ! true ENDOF
+   ;MATCH ;
+
+: FAILED ( n -- ) {: rc:n :}
+   NO-REV rc ERROR:TEXT$ type
+   s"  (error " type rc FMT:.INT s" )" type cr ;
+
+\ Only asking jj is caught; a failed write of REVISION fails the install.
+: ANSWER ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   [: v ASK-JJ ;] catch {: rc:n :}
+   rc 0<> if rc FAILED exit then
+   v VEC:COUNT 0= if exit then
+   s" REVISION" TO!  TO$ v VEC:BYTES FS:WRITE-ALL ;
+
+: RECORD ( -- )
+   FOUND? 0= if
+      NO-REV s" jj could not start: not on PATH" type cr exit
+   then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v ANSWER ;] [: v VEC:DELETE ;] finally ;
+
+
 \ The answer FS:MKTEMP-DIR-IN gives is transient, so TREE copies it.
 : BUILD ( -- )
    LIB-TREES$ s" tree" FS:MKTEMP-DIR-IN {: dir:str :}
@@ -146,7 +226,8 @@ create MSG 64 allot
    s" src" CARRY-TREE  s" tools" CARRY-TREE  s" test" CARRY-TREE
    s" bin" TO! TO$ FS:MAKE-DIRS
    s" bin/hb.map" FROM! FROM$ CARRY
-   s" bin/hb" FROM! FROM$ CARRY  TO$ FS:CHMOD-X ;
+   s" bin/hb" FROM! FROM$ CARRY  TO$ FS:CHMOD-X
+   RECORD ;
 
 : PUBLISH ( -- )
    TREE$ LIB-U @ BELOW NEXT$ FS:MAKE-SYMLINK
