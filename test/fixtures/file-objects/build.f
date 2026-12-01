@@ -597,21 +597,28 @@ CAST: >ANSWER ( n -- [ -- n ] )
 RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
 
 : FULL-A$ ( str -- str ) s" a.f" FIRST-BUF FILE-IN ;
+: FULL-FREE$ ( str -- str ) s" free.f" THIRD-BUF FILE-IN ;
 : FULL-B$ ( str -- str ) s" b.f" SECOND-BUF FILE-IN ;
 
-\ The directory's a.f, which creates words until the number of records the text spells is free, counted from DICT-CAP,
-\ which a.f cannot spell, as a literal.
-: FULL-A! ( str str -- )
-   {: d:str free:str :}
+\ The directory's a.f, whose FILL creates words named from a number until the number of records it is given is free,
+\ counted from DICT-CAP, which a.f cannot spell, as a literal. a.f leaves 64 records free.
+: FULL-A! ( str -- )
+   {: d:str :}
    d FULL-A$ s\" package FILE-OBJECTS-FULL\ncreate NB 15000 allot\n: ENTRY ( n n -- ) {: k:n at:n :}\n" FS:WRITE-ALL
    d FULL-A$ s\"    15 0 do  s\" create F000000 \" str> drop i + c@  NB at 15 * + i + c!  loop\n" FS:APPEND-FILE
    d FULL-A$ s\"    k  6 0 do  dup 10 mod 48 +  NB at 15 * 13 + i - + c!  10 /  loop drop ;\n" FS:APPEND-FILE
    d FULL-A$ s\" : CHUNK ( n n -- ) {: first:n k:n :}\n   k 0 ?do  first i +  i ENTRY  loop\n" FS:APPEND-FILE
-   d FULL-A$ s\"    NB k 15 * >str evaluate-closed ;\n: FILL ( n -- )\n   " FS:APPEND-FILE
+   d FULL-A$ s\"    NB k 15 * >str evaluate-closed ;\npublic\n: FILL ( n n -- ) {: free:n first:n :}\n   " FS:APPEND-FILE
    d FULL-A$ DICT-CAP FMT:INT$ FS:APPEND-FILE
-   d FULL-A$ s\"  ndict@ - swap - {: t:n :}\n   t 0 ?do  i  t i - 1000 min  CHUNK  1000 +loop ;\n" FS:APPEND-FILE
-   d FULL-A$ free FS:APPEND-FILE
-   d FULL-A$ s\"  FILL\n;package\n" FS:APPEND-FILE ;
+   d FULL-A$ s\"  ndict@ - free - {: t:n :}\n   t 0 ?do  first i +  t i - 1000 min  CHUNK  1000 +loop ;\n" FS:APPEND-FILE
+   d FULL-A$ s\" 64 0 FILL\n;package\n" FS:APPEND-FILE ;
+
+\ The directory's free.f, which takes a.f's free records until the number the text spells is free, its words named
+\ past a.f's.
+: FULL-FREE! ( str str -- )
+   {: d:str free:str :}
+   d FULL-FREE$ free FS:WRITE-ALL
+   d FULL-FREE$ s\"  900000 FILE-OBJECTS-FULL:FILL\n" FS:APPEND-FILE ;
 
 \ The directory's b.f, three words spelling no name of a.f's.
 : FULL-B! ( str -- )
@@ -619,12 +626,12 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    d FULL-B$ s\" : FILE-OBJECTS-FULL-ONE ( -- n ) 1 ;\n: FILE-OBJECTS-FULL-TWO ( -- n ) 2 ;\n" FS:WRITE-ALL
    d FULL-B$ s\" : FILE-OBJECTS-FULL-THREE ( -- n ) 3 ;\n" FS:APPEND-FILE ;
 
-\ A build of the directory's a.f and b.f, the records it prints captured.
+\ A build of the directory's a.f, free.f and b.f, the records it prints captured.
 : FULL-BUILD ( str -- n )
    SEQ-DIR!
    REJECTION:QUIET @ {: q:n :}
    0 REJECTION:QUIET !  REJECTION:CAPTURE
-   [: s" app" RTARGET:HOST-TARGET [: SEQ-DIR$ FULL-A$ included  SEQ-DIR$ FULL-B$ included ;] LINKER:WITH ;]
+   [: s" app" RTARGET:HOST-TARGET [: SEQ-DIR$ FULL-A$ included  SEQ-DIR$ FULL-FREE$ included  SEQ-DIR$ FULL-B$ included ;] LINKER:WITH ;]
    catch RESULT
    REJECTION:BUFFER-OFF  q REJECTION:QUIET ! ;
 
@@ -644,21 +651,21 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    w k >str c k >str STR:= 0= if false exit then
    w k + wu k - >str c k + 5 + wu k - >str STR:= ;
 
-\ a.f leaves eight records free, b.f links, and then two, fewer than b.f's three: b.f's object must not link past the
-\ dictionary's end, so b.f compiles and is rejected as a cold build of the same sources is. A fourth build, after
-\ that caught rejection, links a.f and is rejected the same way. full-cold holds them.
+\ free.f leaves eight records free, b.f links, and then two, fewer than b.f's three: b.f's object must not link past
+\ the dictionary's end, so b.f compiles and is rejected as a cold build of the same sources is. a.f, unchanged, links
+\ warm. A fourth build, after that caught rejection, links a.f and is rejected the same way. full-cold holds them.
 : BY-FULL ( -- )
    s" full" DIR$ FS:MAKE-DIR  s" full-cold" DIR$ FS:MAKE-DIR
-   s" full" s" 8" FULL-A!  s" full" FULL-B!
+   s" full" FULL-A!  s" full" s" 8" FULL-FREE!  s" full" FULL-B!
    s" full" FULL-BUILD {: one:n :}
    s" full" FULL-BUILD {: two:n :}
-   s" full" s" 2" FULL-A!
+   s" full" s" 2" FULL-FREE!
    s" full" FULL-BUILD {: three:n :}
    REJECTION:BUFFER$ {: r:str :}
    r STR:LEN RECORD-CAP min {: u:n :}
    r STR:DATA WARM-RECORD u BYTE-COPY  u WARM-RECORD-U !
    s" full" FULL-BUILD {: four:n :}
-   s" full-cold" s" 2" FULL-A!  s" full-cold" FULL-B!
+   s" full-cold" FULL-A!  s" full-cold" s" 2" FULL-FREE!  s" full-cold" FULL-B!
    s" full-cold" FULL-BUILD {: cold:n :}
    s" full: compiled " one two three RESULTS.  space four FMT:.INT  s"  cold " type cold FMT:.INT
    s"  same record " type  SAME-RECORD? bool>n FMT:.INT cr ;

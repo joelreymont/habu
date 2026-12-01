@@ -69,7 +69,7 @@ package FILE-OBJECTS-TEST
 45 constant MOVED-CALL                   \ the moved sequence's four.f's +3 part's, which calls W,
 46 constant MOVED-LAST                   \ and its last part's
 47 constant TAILS                        \ TAIL$'s tails
-52 constant FILES-C                     \ build C's objects
+54 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
@@ -349,7 +349,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ writes; a rejected file writes none, and count.f's holds its INPUT.
 : CHECK-STOP ( -- )
    s" C" WHICH!
-   s" the build wrote fifty-two objects" LABEL  C$ OBJECTS FILES-C T=
+   s" the build wrote fifty-four objects" LABEL  C$ OBJECTS FILES-C T=
    C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT
    C$ s" C" 0 FOUND? 0= if exit then
    FOUND$ BYTES-B CAP FS:READ-ALL {: u:n :}
@@ -398,8 +398,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    STATE-W STATE-W-U @ >str s\" own: compiled 2 0 2 0 q 42 42 43 43 cold 2 q 43\n" STR:CONTAINS? TTRUE
    s" the through builds compile 4, 0, 3 and 0 files, the edited quotation's Q as a cold build's" LABEL
    STATE-W STATE-W-U @ >str s\" through: compiled 4 0 3 0 q 42 42 43 43 cold 4 q 43\n" STR:CONTAINS? TTRUE
-   s" the full builds compile 2 and 0 files, then are rejected twice with 90 and the record a cold build prints" LABEL
-   STATE-W STATE-W-U @ >str s\" full: compiled 2 0 90 90 cold 90 same record -1\n" STR:CONTAINS? TTRUE ;
+   s" the full builds compile 3 and 0 files, then are rejected twice with 90 and the record a cold build prints" LABEL
+   STATE-W STATE-W-U @ >str s\" full: compiled 3 0 90 90 cold 90 same record -1\n" STR:CONTAINS? TTRUE ;
 
 \ A's map lists RUN as a word main.f loaded; a map lists only the code its
 \ program holds.
