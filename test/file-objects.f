@@ -71,7 +71,9 @@ package FILE-OBJECTS-TEST
 47 constant ZERO-EXTENT                  \ zero-extent.f's, a 1 MiB buffer nothing writes,
 48 constant ZERO-EXTENT-MAIN             \ and zero-extent-main.f's
 49 constant ADDR-A                       \ the address sequence's a.f's
-50 constant TAILS                        \ TAIL$'s tails
+50 constant VREC-DECL                    \ the value-record sequence's vr.f's
+51 constant VREC-MID                     \ and vr-mid.f's
+52 constant TAILS                        \ TAIL$'s tails
 54 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -271,6 +273,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent.f.hfo" exit then
    i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
    i ADDR-A = if s" /addr/a.f.hfo" exit then
+   i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
+   i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -2216,14 +2220,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\"    FIELD next ^mtlink\n;STRUCTURE\n;MUTUAL\n;package\n" SRC+  s" mt.f" NEST-WRITE
    s" " WRITE-MT-MAIN ;
 
-\ MT3: tools/hb-build.f's build of mt-main.f to L's prog-mt, in a fresh hb whose out root,
-\ mutual/out, is empty: the boundary under test is a build that reads no object.
-: MUTUAL-COLD ( CMD:command -- CMD:command bool )
+\ tools/hb-build.f's build of the nest's file main to L's prog-cold, in a fresh hb whose out
+\ root, the nest's out, is empty: the boundary under test is a build that reads no object.
+: NEST-COLD ( CMD:command str -- CMD:command bool ) {: main:str :}
    s" out" NEST-PATH$ FS:MAKE-DIR
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
-   s" --" CMD:ARG+  s" mt-main.f" NEST-PATH$ CMD:ARG+
-   s" -o" CMD:ARG+  L$ s" prog-mt" IN$ CMD:ARG+
+   s" --" CMD:ARG+  main NEST-PATH$ CMD:ARG+
+   s" -o" CMD:ARG+  L$ s" prog-cold" IN$ CMD:ARG+
    s" HABU_OUT" s" out" NEST-PATH$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N BUILT? ;
@@ -2241,9 +2245,36 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" MT2" WHICH!  s" mt-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
    s" the build links mt.f" MUTUAL-TYPES LINKED
    s" the build compiles mt-main.f" MUTUAL-MAIN COMPILED
-   s" MT3" WHICH!  MUTUAL-COLD 0= if exit then
-   s" the program has MT3's bytes" LABEL  L$ s" prog" L$ s" prog-mt" SAME-FILE? TTRUE
-   s" the map has MT3's bytes" LABEL  L$ s" prog.map" L$ s" prog-mt.map" SAME-FILE? TTRUE ;
+   s" MT3" WHICH!  s" mt-main.f" NEST-COLD 0= if exit then
+   s" the program has MT3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
+   s" the map has MT3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
+
+\ The value-record sequence: vr.f declares file-objects-vrec; vr-mid.f names it
+\ in a stack effect, and the text given follows; vr-main.f's MAIN prints 7.
+: WRITE-VR-MID ( str -- ) {: c:str :}
+   s" vr.f" REQUIRE+  s\" : VREC-ID ( file-objects-vrec -- file-objects-vrec ) ;\n" SRC+
+   c SRC+  s" vr-mid.f" NEST-WRITE ;
+
+: WRITE-VREC ( -- )
+   L$ s" vrec" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s\" VALUE-RECORD file-objects-vrec x n END-VALUE-RECORD\n" SRC+  s" vr.f" NEST-WRITE
+   s" " WRITE-VR-MID
+   s" vr-mid.f" REQUIRE+  s\" : MAIN ( -- ) 7 . ;\n" SRC+  s" vr-main.f" NEST-WRITE ;
+
+\ A warm build reads vr.f's value record from its type entry: VR2 links vr.f,
+\ compiles the edited vr-mid.f, and writes VR3's cold program and map.
+: VREC-CASE ( CMD:command -- CMD:command )
+   WRITE-VREC
+   s" VR" WHICH!  s" vr-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s\" 7\n" s" the program prints 7" PRINTS-RUN
+   VREC-DECL KEEP  VREC-MID KEEP
+   s\" : VREC-TWO ( -- n ) 2 ;\n" WRITE-VR-MID
+   s" VR2" WHICH!  s" vr-main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s" the build links vr.f" VREC-DECL LINKED
+   s" the build compiles vr-mid.f" VREC-MID COMPILED
+   s" VR3" WHICH!  s" vr-main.f" NEST-COLD 0= if exit then
+   s" the program has VR3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
+   s" the map has VR3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
 
 \ The divisor sequence's dz-callee.f: package FILE-OBJECTS-DIVISOR's public
 \ HALVE, which divides by its top input when the flag is true, else drops it.
@@ -2777,7 +2808,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
       MOVED-CASE COPY-CASE ADDR-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READ-CASE LIST-CASE LINK-CASE TASK-CASE
       SAMEFILE-CASE ANCHORED-CASE SPAWN-CASE ZIP-CASE KIND-CASE ARENA-CASE PFIELD-CASE
-      MUTUAL-CASE
+      MUTUAL-CASE VREC-CASE
       DIVISOR-CASE ROUTE-CASE DEVICE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE
       EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE TARGET-CASE ;]
    CMD:WITH-COMMAND ;

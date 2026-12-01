@@ -4145,7 +4145,39 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    src HAS-SYM? IF src REC-AT recurse THEN
    ix src ALIAS-READ ;
 
-: FACTS-READ-INSTALL ( -- ) [: READ-BOUND ;] is FACTS-READ-XT ;
+\ Copies the inputs of row x, pushes over its tail, into the open value record,
+\ bottom first.
+: READ-FIELDS ( n -- ) {: x:n :}
+   x R-RES {: p:n :}
+   p TAG S-PUSH <> IF EXIT THEN
+   p P>REST RECURSE
+   p P>TYPE VREC-COPY VREC-FIELD! ;
+
+variable READ-VREC                   \ the id READ-RECORD answers
+
+\ The fields are the inputs of the effect after `record `; its compile checked
+\ them, so a text that does not read back is an engine defect.
+: RECORD-BODY ( str n -- ) {: s:str ix:n :}
+   ix FACTS@ {: t:str :}
+   RECORD-HEAD$ STR:LEN {: hu:n :}
+   s" " SIGSCOPE!  RES-TRUE SIG-FACTS!
+   t STR:DATA hu +  t STR:LEN hu -  >str READ-ROWS {: din:n dout:n rin:n rout:n ok:bool :}
+   ok 0= IF s" checker: a value record's type entry does not read back" EXIT-STATUS:INTERNAL die THEN
+   s VREC-BEGIN {: id:n :}
+   VREC-COPY-RESET
+   din READ-FIELDS
+   id VREC-FINISH
+   ix id VREC-ENTRY!
+   id READ-VREC ! ;
+
+: READ-RECORD ( str n -- n ) {: s:str ix:n :}
+   ix [: s ix  READ-ENTER  [: RECORD-BODY ;] [: READ-LEAVE ;] finally ;]
+   READ-AS
+   READ-VREC @ ;
+
+: FACTS-READ-INSTALL ( -- )
+   [: READ-BOUND ;] is FACTS-READ-XT
+   [: READ-RECORD ;] is VREC-READ-XT ;
 FACTS-READ-INSTALL
 
 : WORDLIST-PACKAGE ( n -- n bool )

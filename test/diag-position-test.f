@@ -26,8 +26,10 @@ require src/lib/ffi-abi.f
 package DIAG-POSITION-TEST
 
 PATH-CAP 1+ 4 * constant CAP
+\ bytes: a fixture holds a value record one field too deep, 6 bytes a field
+EFFECT-DEPTH-MAX 1 + 6 * 64 + CAP max constant FX-CAP
 
-create FX CAP allot
+create FX FX-CAP allot
 create EMPTY 1 allot
 create BASE PATH-CAP allot
 create FX-P CAP allot
@@ -89,9 +91,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ The bytes of s end the fixture text, built in place for a fixture longer
 \ than the string builder holds.
 : FX+ ( str -- ) {: s:str :}
-   FX-U @ s STR:LEN + CAP > IF E-STR-CAPACITY throw THEN
+   FX-U @ s STR:LEN + FX-CAP > IF E-STR-CAPACITY throw THEN
    s STR:DATA FX FX-U @ + s STR:LEN BYTE-COPY
    FX-U @ s STR:LEN + FX-U ! ;
+
+: FX+C ( n -- ) {: c:n :}
+   FX-U @ 1 + FX-CAP > IF E-STR-CAPACITY throw THEN
+   c FX FX-U @ + c!  FX-U @ 1 + FX-U ! ;
 
 \ PATH with every link resolved: the checker names a required file so, and
 \ --verify-only its subject too.
@@ -1213,6 +1219,27 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" x" 1 21 20 21 AT
    1 s" code" s" E-UNDEFINED" FIELD=
    1 s" zork" 2 17 57 61 AT ;
+
+\ Field i is ` abc n`, its name i in base 26 as three letters.
+: VREC-FIELD+ ( n -- ) {: i:n :}
+   32 FX+C
+   i 676 / 26 mod 97 + FX+C  i 26 / 26 mod 97 + FX+C  i 26 mod 97 + FX+C
+   s"  n" FX+ ;
+
+\ The effect taking k fields of `n` is k + 1 levels deep, each field a
+\ field<vr,name,n>, so field EFFECT-DEPTH-MAX is the first past the limit.
+: TEST-PREPASS-VALUE-RECORD-DEEP ( -- )
+   s" a VALUE-RECORD too deep to record under --verify-only" T-LABEL
+   BASE$ s" vrec-deep.f" FX-P FS:JOIN-PATH FX-PU !
+   0 FX-U !  s" VALUE-RECORD vr" FX+
+   EFFECT-DEPTH-MAX 1 + 0 ?do i VREC-FIELD+ loop
+   S\"  END-VALUE-RECORD\n" FX+  FX-PATH$ FX$ FS:WRITE-ALL
+   EFFECT-DEPTH-MAX 1 - 6 * 16 + {: bs:n :}
+   s" --verify-only" CHECK
+   s" E-BAD-DECLARATION" REJECTED-AS
+   SB-RESET  s" past " SB-APPEND  EFFECT-DEPTH-MAX FMT:SB-U  s"  levels" SB-APPEND
+   0 s" label" SB$ FIELD=
+   0 FX bs + 3 >str 1 bs 1 + bs bs 3 + FX-PATH$ CANON$ FX$ AT-IN ;
 
 : TEST-PREPASS-OPEN ( -- )
    s" an unclosed VALUE-RECORD under --verify-only" T-LABEL
@@ -5015,6 +5042,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-ENUM-CLOSE
    TEST-STRUCTURE
    TEST-PREPASS-NOMINAL
+   TEST-PREPASS-VALUE-RECORD-DEEP
    TEST-STDIN-DECLARATION
    TEST-VALUE-RECORD-LOAD
    TEST-VALUE-RECORD-NO-TYPE

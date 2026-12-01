@@ -719,6 +719,21 @@ LOCSHOW-INSTALL
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
+\ Value record id's type entry text, `record ( F1 F2 -- ) TAGS`: the facts text
+\ of an effect that takes the record's fields in order and gives nothing.
+: RECORD-TEXT$ ( n -- str ) {: id:n :}
+   FRESH MK-ROW {: r:n :}
+   r id VREC-PUSH-FIELDS {: din:n :}
+   0 TEXT-LEN !  1 DEST !  RECORD-HEAD$ EMIT-STR
+   din r 0 0 RES-FALSE REND-FACTS {: t:str :}
+   RQM @ 0 <> IF
+      0 TEXT-LEN !  1 DEST !
+      s" checker: facts text cannot say value record " EMIT-STR  id VREC-NAME$ EMIT-STR
+      0 DEST !  TEXT TEXT-LEN @ >str EXIT-STATUS:INTERNAL die
+   THEN
+   t ;
+
+
 : CTL-FLAG-TAG ( n n -- )
    {: ctl:n bit:n :}
    ctl 1 bit lshift and 0= IF EXIT THEN

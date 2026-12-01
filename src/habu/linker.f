@@ -411,6 +411,7 @@ variable FILE-REC
 variable FILE-HELD
 variable FILE-TFAM                   \ TFAM-N@ as the running piece starts
 variable FILE-TYPES                  \ CHECK:TYPE-END as the running piece starts
+variable FILE-VRECS                  \ CHECK:VREC-N as the running piece starts
 variable FILE-ROW
 variable FILE-EM
 variable FILE-DP
@@ -483,7 +484,7 @@ WORD-CELLS 8 * constant WORD-BYTES
 3 constant KIND-DOES                 \ a `does>` definer's `;does` record
 4 constant KIND-PRIVATE              \ a package gaining its private wordlist after its record
 5 constant KIND-SEALED               \ an earlier file's package this file sealed
-6 constant KIND-TYPE                 \ a type entry: a family's record in the types wordlist
+6 constant KIND-TYPE                 \ a type entry: a type's record in the types wordlist
 
 \ NAMES maps each name the build's records define, by NAME-SUM, to the record (INDEX-RECS) and, when private, its
 \ package's key (NAME-PKG). HIT marks what the running source names: timed records in HIT-STAMPS, whole pieces in HITS.
@@ -5035,6 +5036,7 @@ EXPORT CHECK:STORES-OPEN
 
 
 EXPORT CHECK:TYPE-END
+EXPORT CHECK:VREC-N
 
 \ As a file's load or its piece after a request starts; no request no part made started it until LOAD sets TOP-EV.
 \ After an unclean cut (NEST) ENTRY-ROOT is the requested file's root, but that part is UNLINKABLE, so its INPUT never
@@ -5042,7 +5044,7 @@ EXPORT CHECK:TYPE-END
 : MARKS ( -- )
    -1 TOP-EV !
    ndict@ FILE-REC !  HELD-FACTS FILE-HELD !  0 RETIRED-N !  false HOLDS-HEADER !
-   TFAM-N@ FILE-TFAM !  TYPE-END FILE-TYPES !
+   TFAM-N@ FILE-TFAM !  TYPE-END FILE-TYPES !  VREC-N @ FILE-VRECS !
    NSHADOW:TRIM  NSHADOW:RECORDS FILE-ROW !  NSHADOW:EMISSIONS FILE-EM !
    POINTER-STORAGE:ALIGN-APART here NULL-PTR - FILE-DP !
    WIDN-CELL HOST@ FILE-WID !     \ hb's DATA, where namespace-record and namespace-private mint ids
@@ -5125,9 +5127,13 @@ EXPORT CHECK:LINEAR-ENTRY
 EXPORT CHECK:TYPE-NAME$
 EXPORT CHECK:LINEAR-TEXT$
 EXPORT CHECK:CT-ENTRY!
+EXPORT CHECK:VREC-ENTRY@
+EXPORT CHECK:VREC-ENTRY!
+EXPORT CHECK:VREC-NAME$
+EXPORT CHECK:RECORD-TEXT$
 
-\ A type entry for each family and linear type the piece declared, none for a linear type
-\ its compile read from an entry; its name sits at CP, so `here` stays.
+\ A type entry for each family, linear type and value record the piece
+\ declared and read from none; its name sits at CP, so `here` stays.
 : TYPE-ENTRIES ( -- )
    TFAM-N@ FILE-TFAM @ ?do
       i ENTRY? 0= if
@@ -5145,6 +5151,14 @@ EXPORT CHECK:CT-ENTRY!
             i LINEAR-TEXT$ ix FACTS!
             ix i CT-ENTRY!
          then
+      then
+   loop
+   VREC-N @ FILE-VRECS @ ?do
+      i VREC-ENTRY@ 0= if
+         ndict@ {: ix:n :}
+         i VREC-NAME$ TYPE-SOURCE TYPES-WL PUBLISH-ALIAS
+         i RECORD-TEXT$ ix FACTS!
+         ix i VREC-ENTRY!
       then
    loop ;
 

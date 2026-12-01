@@ -431,7 +431,9 @@ PATH-CAP BUFFER: JOINED   PATH-CAP BUFFER: FIX-PATH
    s" ty-main.f" COPY-IN  s" ty-part.f" COPY-IN  s" ty-a.f" COPY-IN
    s" ty-word.f" COPY-IN
    s" tl-main.f" COPY-IN  s" tl-part.f" COPY-IN  s" tl-a.f" COPY-IN
-   s" tl-word.f" COPY-IN ;
+   s" tl-word.f" COPY-IN
+   s" tr-main.f" COPY-IN  s" tr-part.f" COPY-IN  s" tr-a.f" COPY-IN
+   s" tr-word.f" COPY-IN ;
 
 \ The build command the file d runs builds DIR$'s file a, its out root DIR$'s.
 : BUILD-BY ( CMD:command str str -- CMD:command n )
@@ -588,9 +590,16 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" rqc-warm-lin" s" tl-word.f" s" tl-part.f" REJECTS
    s" /tl-part.f:3:20" ERR-HAS ;
 
+: TR-CASE ( CMD:command -- CMD:command )
+   s" and so does a value record's" T-LABEL
+   s" tr-main.f" COLD-BUILDS  s" tr-a-edit.f" s" tr-a.f" COPY-AS
+   s" tr-main.f"
+   s" rqc-warm-rec" s" tr-word.f" s" tr-part.f" REJECTS
+   s" /tr-part.f:3:20" ERR-HAS ;
+
 : WARM-CASES ( CMD:command -- CMD:command )
    KERNEL-CASE  INC-CASE  DROP-CASE  MOVE-CASE  ORDER-CASE  TOP-CASE  TEXT-CASE
-   TY-CASE  TL-CASE ;
+   TY-CASE  TL-CASE  TR-CASE ;
 
 \ The text of s past the first b.
 : AFTER ( str str -- str )

@@ -3179,6 +3179,8 @@ variable HB-CEILING   0 HB-CEILING !
 \ A linear type's type entry is named for the type, its text `linear pkg`, `-`
 \ for none; a family's text starts with a number.
 : HEAD$ ( -- str ) s" linear " ;
+\ A value record's entry is named for the record; its text starts `record `.
+: RECORD-HEAD$ ( -- str ) s" record " ;
 : ENTRY-PKG$ ( str -- str ) {: s:str :}
    HEAD$ STR:LEN {: hu:n :}
    s STR:DATA hu + s STR:LEN hu - >str {: p:str :}
@@ -3206,10 +3208,11 @@ EXPORT CHECKER-RESOLVE:REC-AT
    u 0 < u size off - > or IF s" checker: facts text outside DATA" EXIT-STATUS:INTERNAL die THEN
    a u >str ;
 
-: LINEAR-TEXT? ( str -- bool ) {: s:str :}
-   HEAD$ STR:LEN {: hu:n :}
-   s STR:LEN hu < IF RES-FALSE EXIT THEN
-   s STR:DATA hu >str HEAD$ STR:= ;
+: HEAD? ( str str -- bool ) {: s:str h:str :}
+   s STR:LEN h STR:LEN < IF RES-FALSE EXIT THEN
+   s STR:DATA h STR:LEN >str h STR:= ;
+: LINEAR-TEXT? ( str -- bool ) HEAD$ HEAD? ;
+: RECORD-TEXT? ( str -- bool ) RECORD-HEAD$ HEAD? ;
 
 EXPORT CHECKER-RESOLVE:CK-REC-NAME$
 EXPORT CHECKER-RESOLVE:REC>INDEX
@@ -3217,17 +3220,19 @@ EXPORT CHECKER-RESOLVE:xref-search-wl
 
 EXPORT BOOT:TYPES-WL
 
-\ The probe is no dependency of the part: the part that reads every pending entry
-\ probes each one's name, which its source need not spell.
-: LINEAR-ENTRY ( str -- n ) {: s:str :}
+\ The type entry named s whose text starts with h, -1 for none. A probe is no
+\ dependency: reading the pending entries probes names no source spells.
+: HEAD-ENTRY ( str str -- n ) {: s:str h:str :}
    TYPES-WL {: wid:n :}
    wid 0= IF -1 EXIT THEN
    s wid xref-search-wl {: rec:^ :}
    rec NULL-PTR = IF -1 EXIT THEN
    rec CK-REC-NAME$ s STR:= 0= IF -1 EXIT THEN
    rec REC>INDEX {: ix:n :}
-   ix FACTS@ LINEAR-TEXT? 0= IF -1 EXIT THEN
+   ix FACTS@ h HEAD? 0= IF -1 EXIT THEN
    ix ;
+: LINEAR-ENTRY ( str -- n ) HEAD$ HEAD-ENTRY ;
+: RECORD-ENTRY ( str -- n ) RECORD-HEAD$ HEAD-ENTRY ;
 
 \ The compile that wrote the entry checked the name.
 : READ-LINEAR ( str -- n ) {: s:str :}
@@ -3368,6 +3373,68 @@ variable TWALK-D
    x PAY {: pid:n :}
    pid cells PARAMWG + @ TWALK-GEN @ <> IF -1 EXIT THEN
    pid cells PARAMWC + @ ;
+
+: E-RES ( n -- n ) {: x:n :}
+   x TAG S-ROW = x TAG S-PUSH = or if x R-RES else x T-RES then ;
+
+\ TERM-DEPTH: the depth EFFECT-DEPTH-MAX bounds for a recursive walk of a
+\ recorded term. A row of k plain entries is k deep.
+variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
+
+: TERM-DEPTH* ( n n -- )
+   {: t:n lvl:n :}
+   lvl TD-MAX @ max TD-MAX !
+   t 0=  lvl EFFECT-DEPTH-MAX >  or IF EXIT THEN
+   t E-RES {: x:n :}
+   x TAG S-PUSH = IF
+      lvl x                             \ ( level row ): each entry a level below the last
+      BEGIN dup TAG S-PUSH = WHILE
+         swap 1 + swap
+         2dup P>TYPE swap RECURSE
+         P>REST R-RES
+      REPEAT 2drop EXIT
+   THEN
+   lvl 1 + {: in:n :}
+   x TAG T-QUOT = IF
+      x Q>DIN in RECURSE  x Q>DOUT in RECURSE
+      x Q>RIN in RECURSE  x Q>ROUT in RECURSE  EXIT
+   THEN
+   x TAG T-PTR = IF x PTR>INNER in RECURSE EXIT THEN
+   x TAG T-FORALL = IF
+      x F>BODY in RECURSE  x F>PARENT in RECURSE  x F>SECOND in RECURSE  EXIT
+   THEN
+   x TAG T-PARAM = IF
+      \ A param term's height answers a repeat visit only where the walk is not cut,
+      \ so a depth past EFFECT-DEPTH-MAX is counted as a fresh walk counts it.
+      x TWALK-CTX {: h:n :}
+      h 0 >=  lvl h + EFFECT-DEPTH-MAX <=  and IF
+         lvl h + TD-MAX @ max TD-MAX !  EXIT
+      THEN
+      TD-MAX @ {: outer:n :}  lvl TD-MAX !
+      0 BEGIN dup x PARAM>ARGC < WHILE  \ data-stack index (RECURSE-safe)
+         x over PARAM>ARG in RECURSE
+         1 +
+      REPEAT drop
+      TD-MAX @ {: deep:n :}
+      deep EFFECT-DEPTH-MAX <= IF x deep lvl - TWALK-PASS THEN
+      deep outer max TD-MAX !
+   THEN ;
+
+: TERM-DEPTH ( n -- n )
+   TWALK-RESET  0 TD-MAX !  0 TERM-DEPTH*  TD-MAX @ ;
+
+: ROWS-DEPTH ( n n n n -- n )
+   {: in:n out:n rin:n rout:n :}
+   in TERM-DEPTH  out TERM-DEPTH max  rin TERM-DEPTH max  rout TERM-DEPTH max ;
+
+: ROW-DROP-1 ( n -- n )
+   R-RES dup TAG S-PUSH <> IF s" checker: hidden group underruns row" EXIT-STATUS:INTERNAL die THEN
+   P>REST ;
+: ROW-DROP-N ( n n -- n ) {: w:n :}
+   0 BEGIN dup w < WHILE
+      swap ROW-DROP-1 swap
+      1 +
+   REPEAT drop ;
 
 \ Whether t holds v (any? false: the occurs check) or any unresolved variable;
 \ rep skips variables no layout depends on: scopes, fixed read views, quotations.
@@ -7494,18 +7561,15 @@ variable VREC-STR-CAP-V   VREC-STR-INIT VREC-STR-CAP-V !
 
 \ VREC-NAME-A holds offsets into VREC-STR, as VR-ATOM/VR-PARAM node VN.A cells
 \ do, so a pool relocation and a snapshot bake leave stored names alone.
-\ VREC-ENTRY holds a record's type entry, its record index + 1, VREC-FILE the
-\ require check's id of the file that declared it, and VREC-SEAL the seal in
-\ force when its source declared it; 0 for none.
 create VREC-NAME-A-BOOT VREC-CAP-INIT cells allot
 create VREC-NAME-U-BOOT VREC-CAP-INIT cells allot
 create VREC-START-BOOT VREC-CAP-INIT cells allot
 create VREC-COUNT-BOOT VREC-CAP-INIT cells allot
 create VREC-TVN-BOOT VREC-CAP-INIT cells allot
 create VREC-RVN-BOOT VREC-CAP-INIT cells allot
-create VREC-ENTRY-BOOT VREC-CAP-INIT cells allot
-create VREC-FILE-BOOT VREC-CAP-INIT cells allot
-create VREC-SEAL-BOOT VREC-CAP-INIT cells allot
+create VREC-ENTRY-BOOT VREC-CAP-INIT cells allot   \ a record's type entry: record index + 1, 0 for none
+create VREC-FILE-BOOT VREC-CAP-INIT cells allot    \ the require check's id of its declaring file, 0 for none
+create VREC-SEAL-BOOT VREC-CAP-INIT cells allot    \ the seal in force when its source declared it, 0 for none
 create VREC-FIELDS-BOOT VREC-FIELD-INIT cells allot
 create VRN-TAG-BOOT VREC-NODE-INIT cells allot
 create VRN-A-BOOT VREC-NODE-INIT cells allot
@@ -7672,13 +7736,21 @@ variable VRC-RVN
 : VREC-MATCH? ( str n -- bool ) {: s:str id:n :}
    id VREC-NAME$ s STR:= ;
 
+: VREC-ENTRY! ( n n -- ) {: ix:n id:n :} ix 1 + id cells VREC-ENTRY + ! ;
+
+\ Answers the id of value record s, registered from type entry ix.
+defer VREC-READ-XT ( str n -- n nominal )
+
 : VREC-FIND ( str -- n bool ) {: s:str :}
    0 VREC-I !
    BEGIN VREC-I @ VREC-N @ < WHILE
       s VREC-I @ VREC-MATCH? IF VREC-I @ RES-TRUE EXIT THEN
       VREC-I @ 1 + VREC-I !
    REPEAT
-   0 RES-FALSE ;
+   ENTRIES-PENDING @ 0= IF 0 RES-FALSE EXIT THEN
+   s RECORD-ENTRY {: ix:n :}
+   ix 0 < IF 0 RES-FALSE EXIT THEN
+   s ix VREC-READ-XT RES-TRUE ;
 
 : VREC-NODE-SLOT ( n ^a -- ^a ) {: id:n base:^ :}
    base id cells + ;
@@ -7745,8 +7817,9 @@ variable VRC-RVN
    VREC-FIELD-N @ 1 + VREC-FIELD-N ! ;
 
 \ Every lowering of the five marks comes through here. It zeroes what it
-\ retires, which an image would bake.
+\ retires, which an image would bake; one a type entry holds is read again.
 : VREC-REWIND ( n n n n n -- ) {: rn:n fn:n dn:n an:n su:n :}
+   VREC-N @ rn ?do  i VREC-ENTRY@ 0 <> IF -1 ENTRIES-PENDING ! THEN  loop
    VREC-NAME-A rn VREC-N @ ARENA-CELLS-ZERO   VREC-NAME-U rn VREC-N @ ARENA-CELLS-ZERO
    VREC-START rn VREC-N @ ARENA-CELLS-ZERO    VREC-COUNT rn VREC-N @ ARENA-CELLS-ZERO
    VREC-TVN rn VREC-N @ ARENA-CELLS-ZERO      VREC-RVN rn VREC-N @ ARENA-CELLS-ZERO
@@ -10268,6 +10341,7 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 4 constant VREC-WHY-TYPE     \ a field's type is missing or bad
 5 constant VREC-WHY-SCOPED   \ a field's type has a scoped dependency
 6 constant VREC-WHY-EMPTY    \ no field
+7 constant VREC-WHY-DEPTH    \ the effect taking its fields is too deep to record
 
 \ A rejected field is answered, not died on. VREC-AT is the byte offset in the
 \ field text of the field being parsed; VREC-TYPE-A U is its type's token, empty
@@ -10290,11 +10364,15 @@ variable VREC-TYPE-U
 : VREC-TYPE-REJECT ( str -- n n )
    VREC-BAD-TOKEN  VREC-WHY-TYPE VREC-REJECT ;
 
+\ Starts reading field text f from its first token.
+: VREC-READ-OPEN ( str -- ) {: f:str :}
+   f STR:DATA SB! f STR:LEN SL ! 0 SI !
+   PKRESET NMAP-RESET ROWMAP-RESET FAM-RESET SGBAD-CLEAR ;
+
 : VREC-PARSE-FIELDS ( n str str -- n n )
    {: id:n rec:str fields:str :}
    SIG-UNRES-CLEAR
-   fields STR:DATA SB! fields STR:LEN SL ! 0 SI !
-   PKRESET NMAP-RESET ROWMAP-RESET FAM-RESET SGBAD-CLEAR
+   fields VREC-READ-OPEN
    VREC-COPY-RESET
    fields STR:LEN VREC-AT !
    0 VREC-TYPE-U !
@@ -10313,12 +10391,44 @@ variable VREC-TYPE-U
       SGBAD @ IF fields VREC-TYPE-REJECT EXIT THEN
    AGAIN ;
 
+\ The byte offset in field text f of the name of its field k, from 0; the
+\ fields before it are read as VREC-PARSE-FIELDS read them.
+: VREC-FIELD-AT ( str n -- n ) {: f:str k:n :}
+   f VREC-READ-OPEN
+   k BEGIN dup 0 > WHILE
+      NEXT-SIG-TOK drop  NEXT-SIG-TOK SIG-TYPE drop  1 -
+   REPEAT drop
+   NEXT-SIG-TOK STR:DATA f STR:DATA - ;
+
+\ Whether the effect ( F1 .. Fk -- ) taking the first k of the cnt fields
+\ row s pushes on row t is deeper than an effect holds.
+: VREC-PREFIX-DEEP? ( n n n n -- bool ) {: k:n s:n t:n cnt:n :}
+   s cnt k - ROW-DROP-N  t 0 0 ROWS-DEPTH  EFFECT-DEPTH-MAX > ;
+
+\ The least k whose effect is too deep, by halves: each field deepens it.
+: VREC-DEEP-SEARCH ( n n n -- n ) {: s:n t:n cnt:n :}
+   0 cnt BEGIN 2dup swap - 1 > WHILE
+      2dup + 2 /  dup s t cnt VREC-PREFIX-DEEP?
+      IF nip ELSE rot drop swap THEN
+   REPEAT nip ;
+
+\ How many of record id's first fields make the effect taking them too deep;
+\ 0 when the effect taking every field fits.
+: VREC-DEEP-COUNT ( n -- n ) {: id:n :}
+   FRESH MK-ROW {: t:n :}
+   t id VREC-PUSH-FIELDS {: s:n :}
+   id VREC-COUNT@ {: cnt:n :}
+   cnt s t cnt VREC-PREFIX-DEEP? 0= IF 0 EXIT THEN
+   s t cnt VREC-DEEP-SEARCH ;
+
 : VREC-DEFINE ( n str str -- n n )
    {: id:n rec:str fields:str :}
    id rec fields VREC-PARSE-FIELDS {: at:n why:n :}
    why 0 <> IF at why EXIT THEN
    VREC-FIELD-N @ id VREC-START@ = IF fields STR:LEN VREC-WHY-EMPTY EXIT THEN
    id VREC-FINISH
+   id VREC-DEEP-COUNT {: k:n :}
+   k 0 <> IF fields k 1 - VREC-FIELD-AT VREC-WHY-DEPTH EXIT THEN
    at 0 ;
 
 \ Registers the record, or leaves every record table as it found it and
@@ -10420,6 +10530,15 @@ variable VREC-TYPE-U
       VREC-TYPE-A @ VREC-TYPE-U @ >str REJECTION:AT  s" scoped type" REJECTION:EMIT-STR
       REJECTION:HELP  s" give the field a type that names no callback scope"
       REJECTION:EMIT-STR
+   THEN
+   why VREC-WHY-DEPTH = IF
+      s" value record `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+      s" ` is too deep to record" REJECTION:EMIT-STR
+      t REJECTION:AT  s" past " REJECTION:EMIT-STR
+      EFFECT-DEPTH-MAX REJECTION:EMIT-U  s"  levels" REJECTION:EMIT-STR
+      REJECTION:HELP  s" split the record: an effect holds at most "
+      REJECTION:EMIT-STR  EFFECT-DEPTH-MAX REJECTION:EMIT-U
+      s"  levels" REJECTION:EMIT-STR
    THEN ;
 
 \ VALUE-RECORD's registrar: a bad record is rejected at the field at fault, or
@@ -11597,9 +11716,6 @@ PTR-VARIABLE ELET-WAIT-P   variable ELET-WAIT-CAP   variable ELET-WAIT-N
    s STR:DATA E-WBASE E-WEND@ + s STR:LEN >span ARENA-COPY
    E-WEND@ s STR:LEN + UALIGN E-WEND! ;
 
-: E-RES ( n -- n ) {: x:n :}
-   x TAG S-ROW = x TAG S-PUSH = or if x R-RES else x T-RES then ;
-
 : ELET-FREE ( -- n )
    VAR-LETTERS 0 ?do
       ELET-MASK @ 1 i lshift and 0= IF
@@ -12119,56 +12235,6 @@ UIX-RESET
    endcase
    E-INTERN ;
 : E-COPY ( n -- n ) TWALK-RESET E-COPY* ;
-
-\ TERM-DEPTH: the depth EFFECT-DEPTH-MAX bounds for a recursive walk of a
-\ recorded term. A row of k plain entries is k deep.
-variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
-
-: TERM-DEPTH* ( n n -- )
-   {: t:n lvl:n :}
-   lvl TD-MAX @ max TD-MAX !
-   t 0=  lvl EFFECT-DEPTH-MAX >  or IF EXIT THEN
-   t E-RES {: x:n :}
-   x TAG S-PUSH = IF
-      lvl x                             \ ( level row ): each entry a level below the last
-      BEGIN dup TAG S-PUSH = WHILE
-         swap 1 + swap
-         2dup P>TYPE swap RECURSE
-         P>REST R-RES
-      REPEAT 2drop EXIT
-   THEN
-   lvl 1 + {: in:n :}
-   x TAG T-QUOT = IF
-      x Q>DIN in RECURSE  x Q>DOUT in RECURSE
-      x Q>RIN in RECURSE  x Q>ROUT in RECURSE  EXIT
-   THEN
-   x TAG T-PTR = IF x PTR>INNER in RECURSE EXIT THEN
-   x TAG T-FORALL = IF
-      x F>BODY in RECURSE  x F>PARENT in RECURSE  x F>SECOND in RECURSE  EXIT
-   THEN
-   x TAG T-PARAM = IF
-      \ A param term's height answers a repeat visit only where the walk is not cut,
-      \ so a depth past EFFECT-DEPTH-MAX is counted as a fresh walk counts it.
-      x TWALK-CTX {: h:n :}
-      h 0 >=  lvl h + EFFECT-DEPTH-MAX <=  and IF
-         lvl h + TD-MAX @ max TD-MAX !  EXIT
-      THEN
-      TD-MAX @ {: outer:n :}  lvl TD-MAX !
-      0 BEGIN dup x PARAM>ARGC < WHILE  \ data-stack index (RECURSE-safe)
-         x over PARAM>ARG in RECURSE
-         1 +
-      REPEAT drop
-      TD-MAX @ {: deep:n :}
-      deep EFFECT-DEPTH-MAX <= IF x deep lvl - TWALK-PASS THEN
-      deep outer max TD-MAX !
-   THEN ;
-
-: TERM-DEPTH ( n -- n )
-   TWALK-RESET  0 TD-MAX !  0 TERM-DEPTH*  TD-MAX @ ;
-
-: ROWS-DEPTH ( n n n n -- n )
-   {: in:n out:n rin:n rout:n :}
-   in TERM-DEPTH  out TERM-DEPTH max  rin TERM-DEPTH max  rout TERM-DEPTH max ;
 
 \ --- immutable effect content interning ---------------------------------------
 \ Entries identify content, never bindings. The index is transient; rebuilding
@@ -21065,15 +21131,6 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    output output P>REST P-COPY {: copy:n :}
    proof copy P-PROOF!
    copy DCUR ! ;
-
-: ROW-DROP-1 ( n -- n )
-   R-RES dup TAG S-PUSH <> IF s" checker: hidden group underruns row" EXIT-STATUS:INTERNAL die THEN
-   P>REST ;
-: ROW-DROP-N ( n n -- n ) {: w:n :}
-   0 BEGIN dup w < WHILE
-      swap ROW-DROP-1 swap
-      1 +
-   REPEAT drop ;
 
 \ An expanded hidden group's cell count is its registry width.
 : WF-POS-RECORD ( n n -- n ) {: node:n off:n :}

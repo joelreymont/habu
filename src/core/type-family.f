@@ -313,6 +313,7 @@ EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:TYPE-USE-CHECK
 EXPORT CHECK:UNMAKE-SEED-LAYOUT
+EXPORT CHECK:VREC-FIND
 EXPORT CHECK:WIDTH-FAM
 EXPORT CHECK:WIDTH-IN-FAM
 EXPORT CHECK:WRITE-WINDOW-CK
@@ -3389,6 +3390,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
 EXPORT CHECKER-RESOLVE:REC>INDEX
 EXPORT CHECK:FACTS@
 EXPORT CHECK:LINEAR-TEXT?
+EXPORT CHECK:RECORD-TEXT?
 EXPORT CHECK:NMAP-SLOT
 EXPORT CHECK:SGBAD-AMBIG!
 EXPORT CHECK:SIG-SCOPE$
@@ -3406,8 +3408,10 @@ EXPORT BOOT:TYPES-WL
    wid 0= IF NULL-PTR EXIT THEN
    ps ns EN-NAME wid xref-search-wl {: rec:^ :}
    rec NULL-PTR = IF NULL-PTR EXIT THEN
-   \ A linear type's entry shares the wordlist; its text starts `linear`, which is no family.
-   rec REC>INDEX FACTS@ LINEAR-TEXT? IF NULL-PTR EXIT THEN
+   \ A linear type's and a value record's entries share the wordlist; their texts
+   \ start `linear` and `record`, which are no family.
+   rec REC>INDEX FACTS@ {: t:str :}
+   t LINEAR-TEXT?  t RECORD-TEXT?  or IF NULL-PTR EXIT THEN
    rec ;
 
 \ Reads record rec's type entry into the registry: its head, then each family it
@@ -3442,8 +3446,8 @@ EXPORT BOOT:TYPES-WL
    TFAM-FIND ;
 
 
-\ Reads every type entry the family registry or the type table lacks, so no
-\ lookup inside a declaration that follows reads one.
+\ Reads every type entry the family registry, the type table or the value
+\ record table lacks, so no lookup inside a declaration that follows reads one.
 : READ-PENDING ( -- )
    ENTRIES-PENDING @ 0= IF EXIT THEN
    TYPES-WL {: wid:n :}
@@ -3451,11 +3455,14 @@ EXPORT BOOT:TYPES-WL
       ndict@ 0 ?do
          i REC-AT {: rec:^ :}
          rec CK-REC-WID wid = IF
-            i FACTS@ LINEAR-TEXT? IF
+            i FACTS@ {: t:str :}
+            t LINEAR-TEXT? IF
                rec CK-REC-NAME$ CT-FIND drop
+            ELSE t RECORD-TEXT? IF
+               rec CK-REC-NAME$ VREC-FIND drop drop
             ELSE
                rec CK-REC-NAME$ SPLIT-NAME drop TFAM-FIND drop drop
-            THEN
+            THEN THEN
          THEN
       loop
    THEN
