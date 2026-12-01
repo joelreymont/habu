@@ -37,8 +37,8 @@
 \ column name of `from`, emitted as written, holding native values of a shape
 \ in `shapes`, or `{"term": t}`, a constant uri or literal term. A datatype, in
 \ `holds` or a term, is an IRI: no byte of it is a space, a control byte or one
-\ of "\<>{}|^`. A source's optional `unscoped`, another SQL FROM item the
-\ statement aliases, has rows that include `from`'s: where a slot keyed on
+\ of "\<>{}|^`. A source's optional `unscoped`, another SQL FROM item
+\ the statement aliases, has rows that include `from`'s: where a slot keyed on
 \ column k holds a constant c, its rows whose k is one of c's keys are the
 \ `from` rows that are; where it holds a variable that an IN list of such
 \ constants limits, its rows whose k is one of their keys are the `from` rows

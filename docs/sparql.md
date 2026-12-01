@@ -10,7 +10,9 @@ over its own tables and views.
 
 A host parses the query first. PARSE gives the name of each constant the
 query holds, so the host's request for the store description can list in
-each key set only the members those names have; then, in PARSE's body, the
+each key set only the members those names have, and can leave out a source
+whose predicate is an IRI PARSE did not name unless READS-ALL? holds of the
+parsed query; every named graph keeps a source. Then, in PARSE's body, the
 host fetches that description and compiles the parsed query against it. A
 query PARSE rejects costs the host no database round trip.
 

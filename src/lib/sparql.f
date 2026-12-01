@@ -38,11 +38,13 @@
 \ column slot with a `key` holds a constant, an IRI or a plain xsd:string
 \ literal by its lexical form, exactly in the rows whose key column is one
 \ of its keys in the key set, and a constant the set does not list in none.
-\ A key set lists at least the members whose constant PARSE named. At most
-\ one of a `cols` slot's columns is non-null in a row, and it holds the
-\ slot's value. `from`, `in`, `out`, `day`, every `col` and a key set's
-\ `type` are host SQL, emitted as written; query text reaches SQL only
-\ inside parameters.
+\ A key set lists at least the members whose constant PARSE named. A
+\ description may leave out a source whose predicate is an IRI PARSE did
+\ not name, unless SPARQL:READS-ALL? holds of the query; every named
+\ graph keeps a source. At most one of a `cols` slot's columns is
+\ non-null in a row, and it holds the slot's value. `from`, `in`, `out`,
+\ `day`, every `col` and a key set's `type` are host SQL, emitted as
+\ written; query text reaches SQL only inside parameters.
 \ STORAGE CLASS. CALLER-OWNED: PARSE releases all it and COMPILE allocate
 \ when its second quotation returns.
 
@@ -51,6 +53,8 @@ require src/lib/sparql/syntax.f
 require src/lib/reason.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/parse.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/segs.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
@@ -73,6 +77,51 @@ private
    q @ QUERY-UNMAKE named TERM-NAMES
    q body execute true ;
 
+\ Whether the node is a path of operator `*` or `?`.
+: ANY-LENGTH? ( ^syntax n -- bool )
+   {: state node:n :}
+   node 0= if false exit then
+   state node s" *" OPERATOR? state node s" ?" OPERATOR? or ;
+
+\ Whether each object of the N-OBJECTS run is a constant.
+: CONSTANT-OBJECTS? ( ^syntax n -- bool )
+   {: state run:n :}
+   state state run NODE-C@ CONSTANT? 0= if false exit then
+   state run NODE-D@ begin dup 0<> while
+      {: cell:n :}
+      state state cell NODE-A@ CONSTANT? 0= if false exit then
+      state cell NODE-B@
+   repeat drop true ;
+
+\ Whether each triple of the triple or N-OBJECTS run has a constant end.
+: CONSTANT-END? ( ^syntax n -- bool )
+   {: state t:n :}
+   state state t NODE-A@ CONSTANT? if true exit then
+   state t NODE-K N-OBJECTS = if state t CONSTANT-OBJECTS? exit then
+   state state t NODE-C@ CONSTANT? ;
+
+\ Whether the verb of the triple or N-OBJECTS run is a variable, or a
+\ `*` or `?` path where some triple of it has no constant end.
+: OPEN-VERB? ( ^syntax n -- bool )
+   {: state t:n :}
+   state t NODE-B@ {: verb:n :}
+   state verb NODE-K N-VAR = if true exit then
+   state verb ANY-LENGTH? state t CONSTANT-END? 0= and ;
+
+\ Whether the path is a negated set or has a `*` or `?` path as operand.
+: OPEN-PATH? ( ^syntax n -- bool )
+   {: state path:n :}
+   state path NEGATED? if true exit then
+   state state path NODE-A@ ANY-LENGTH?
+   state state path NODE-B@ ANY-LENGTH? or ;
+
+: OPEN-NODE? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K {: kind:n :}
+   kind N-TRIPLE = kind N-OBJECTS = or if state node OPEN-VERB? exit then
+   kind N-PATH = if state node OPEN-PATH? exit then
+   false ;
+
 public
 
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
@@ -86,6 +135,14 @@ public
    rc 0= if true exit then
    rc E-QUERY <> if rc throw then
    E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
+
+\ Whether a verb may read a predicate the query does not name: a variable, a
+\ negated set, or a `*` or `?` not the whole verb of a constant-ended triple.
+: READS-ALL? ( ^query -- bool )
+   @ QUERY-UNMAKE {: state:^ :}
+   state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i OPEN-NODE? if true unloop exit then
+   loop false ;
 
 private
 

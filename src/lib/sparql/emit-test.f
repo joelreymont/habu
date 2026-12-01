@@ -33,6 +33,11 @@
 \ nothing.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
+\ SPARQL:READS-ALL? holds of a variable verb, a negated set, and a `*` or
+\ `?` path other than a whole verb with a constant end, also where one
+\ object of several is not; of a query where it fails, COMPILE appends the
+\ same on test/sparql/wide-store.json as on it without the sources whose
+\ `p` is an IRI the query does not name.
 \ A compile leaves each node, extra cell and side text the parse made as it
 \ was, on those queries, on one with a headed IRI and on one of more than a
 \ segment of nodes whose literals' datatypes are prefixed names; it leaves the
@@ -1864,9 +1869,126 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
    store al SAME-TWICE ;
 
+\ Asserts that READS-ALL? of the query, which PARSE accepts, is the flag.
+: READS ( str bool ^ALLOC:allocator -- )
+   {: query:str want:bool al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   query sql [: drop ;] [: SPARQL:READS-ALL? want xor TFALSE ;]
+   SPARQL:PARSE TTRUE ;
+
+: TEST-READS-ALL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" READS-ALL? holds of a variable verb" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o }" true al READS
+   s" SELECT * WHERE { ?s <urn:a> ?o OPTIONAL { ?o ?p ?x } }" true al READS
+   s" SELECT * WHERE { { ?s <urn:a> ?o } UNION { ?s ?p ?o } }" true al READS
+   s" READS-ALL? holds of a negated set" T-LABEL
+   s" SELECT * WHERE { ?s !(<urn:p>) ?o }" true al READS
+   s" READS-ALL? holds of * or ? with no constant end" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p>* ?o }" true al READS
+   s" SELECT * WHERE { ?s <urn:p>? ?o }" true al READS
+   s" SELECT * WHERE { <urn:a> <urn:p>/<urn:q>* ?o }" true al READS
+   s" SELECT * WHERE { ?s <urn:p>* <urn:b>, ?o }" true al READS
+   s" READS-ALL? fails of named predicates" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o }" false al READS
+   s" SELECT * WHERE { ?s a ?t }" false al READS
+   s" SELECT * WHERE { ?s <urn:p>/<urn:q> ?o }" false al READS
+   s" SELECT * WHERE { ?s <urn:p>+ ?o }" false al READS
+   s" READS-ALL? fails of * from a constant end" T-LABEL
+   s" SELECT * WHERE { <urn:a> <urn:p>* ?o }" false al READS
+   s" SELECT * WHERE { ?s <urn:p>? <urn:b>, <urn:c> }" false al READS ;
+
+\ Whether the text is among the names, each written `|name|`.
+: LISTED? ( str str ^ALLOC:allocator -- bool )
+   {: text:str names:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: key:^ :}
+   text key NAME+  names key VEC:BYTES STR:COUNT-SUB 0 > ;
+
+\ Whether the source's `p` is an IRI the names do not list.
+: UNNAMED? ( JSON:value str ^ALLOC:allocator -- bool )
+   {: source names:str al:^ :}
+   source s" /p/term/type" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF s" uri" JSON:STRING= ENDOF
+   ;MATCH 0= if false exit then
+   source s" /p/term/value" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF [: names al LISTED? 0= ;] JSON:WITH-STRING ENDOF
+   ;MATCH ;
+
+\ Appends the source, after a comma unless it is the array's first.
+: +SOURCE ( JSON:value ^VEC:vector<u8> -- ) {: source out:^ :}
+   out VEC:BYTES s" [" STR:ENDS-WITH? 0= if s" , " out VEC:APPEND then
+   source JSON:TEXT$ out VEC:APPEND ;
+
+\ Appends the source unless its `p` is an IRI the names do not list.
+: KEEP-SOURCE ( JSON:value str ^ALLOC:allocator ^VEC:vector<u8> -- )
+   {: source names:str al:^ out:^ :}
+   source names al UNNAMED? 0= if source out +SOURCE then ;
+
+\ Appends the store's member, `"name": value`, and a comma.
+: +MEMBER ( JSON:value str ^VEC:vector<u8> -- )
+   {: store name:str out:^ :}
+   s\" \"" out VEC:APPEND name out VEC:APPEND s\" \": " out VEC:APPEND
+   store name JSON:GET JSON:TEXT$ out VEC:APPEND s" , " out VEC:APPEND ;
+
+\ The store without the sources whose `p` is an IRI the names do not list.
+: NAMED-STORE ( str str ^ALLOC:allocator -- str )
+   {: text:str names:str al:^ :}
+   text JSON:PARSE {: store :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" {" out VEC:APPEND
+   store s" keys" out +MEMBER  store s" bytes" out +MEMBER
+   store s" shapes" out +MEMBER
+   s\" \"sources\": [" out VEC:APPEND
+   store s" sources" JSON:GET
+   [: names al out KEEP-SOURCE ;] JSON:EACH
+   s" ]}" out VEC:APPEND out VEC:BYTES ;
+
+\ Compiles the query on the store and on it without the sources of IRIs
+\ not named, into a and pa and into b and pb; the latter has fewer.
+: BOTH ( ^SPARQL:query str ^VEC:vector<u8> ^ALLOC:allocator ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: q:^ store:str names:^ al:^ a:^ pa:^ b:^ pb:^ :}
+   q SPARQL:READS-ALL? TFALSE
+   store names VEC:BYTES al NAMED-STORE {: kept:str :}
+   kept STR:LEN store STR:LEN < TTRUE
+   q store a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
+   q kept b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+
+\ The query, READS-ALL? false, appends the same statement and parameters on
+\ the store and on it without the sources of IRIs it does not name.
+: SAME-NAMED ( str str ^ALLOC:allocator -- )
+   {: query:str store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: names:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}  al 0 [type] u8 VEC:NEW {: pa:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}  al 0 [type] u8 VEC:NEW {: pb:^ :}
+   query sql [: names NAME+ ;] [: store names al a pa b pb BOTH ;]
+   SPARQL:PARSE TTRUE
+   a VEC:COUNT 0 > TTRUE
+   a VEC:BYTES b VEC:BYTES T$=  pa VEC:BYTES pb VEC:BYTES T$= ;
+
+: TEST-NAMED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   s" a query READS-ALL? fails of compiles the same on its named sources" T-LABEL
+   s" SELECT * WHERE { ?s <urn:zen:choice> ?o }" store al SAME-NAMED
+   s" SELECT * WHERE { ?s a ?t }" store al SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice>/<urn:zen:evidence> ?o }"
+   store al SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice>+ ?o }" store al SAME-NAMED
+   s" SELECT * WHERE { <urn:a> <urn:zen:choice>* ?o }" store al SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice>? <urn:b> }" store al SAME-NAMED
+   s" SELECT * WHERE { VALUES ?s { <urn:a> } ?s <urn:zen:choice>+ ?o }"
+   store al SAME-NAMED
+   s" SELECT ?g WHERE { GRAPH ?g { ?s <urn:zen:choice> ?o } }"
+   store al SAME-NAMED ;
+
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-PARSE-REJECTS ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH
+   [: TEST-READS-ALL ;] ARENA:WITH [: TEST-NAMED ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
