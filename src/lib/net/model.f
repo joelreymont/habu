@@ -322,8 +322,8 @@ ENUM key-fault
 \ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
 \ the send's key failed, in its read or at the provider; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
-\ faults; connection, connects, sent-us, response-status, version, received
-\ and first-byte, CURL's CONNECTION-ID, CONNECTS, SENT-US, RESPONSE-STATUS,
+\ faults; connection, connects, sent-bytes, response-status, version, received
+\ and first-byte, CURL's CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS,
 \ HTTP-VERSION, RECEIVED and FIRST-BYTE-US of the last transfer that ended,
 \ connection below 0 while none has.
 STRUCTURE receipt DERIVE addr
@@ -347,7 +347,7 @@ STRUCTURE receipt DERIVE addr
    FIELD ending option<ending>
    FIELD connection n
    FIELD connects n
-   FIELD sent-us n
+   FIELD sent-bytes n
    FIELD response-status n
    FIELD version n
    FIELD received n
@@ -3486,7 +3486,7 @@ ENUM poll none fed spoiled done ;ENUM
    {: h:CURL:handle r :}
    h CURL:CONNECTION-ID r RECEIPT-CONNECTION !
    h CURL:CONNECTS r RECEIPT-CONNECTS !
-   h CURL:SENT-US r RECEIPT-SENT-US !
+   h CURL:SENT r RECEIPT-SENT-BYTES !
    h CURL:RESPONSE-STATUS r RECEIPT-RESPONSE-STATUS !
    h CURL:HTTP-VERSION r RECEIPT-VERSION !
    h CURL:RECEIVED r RECEIPT-RECEIVED !
@@ -4198,7 +4198,7 @@ private
    id 0 < if s" ; no connection" LOG:TEXT+ exit then
    s" ; connection " LOG:TEXT+ id LOG:INT+
    r RECEIPT-CONNECTS @ 0<> {: opened:bool :}
-   r RECEIPT-SENT-US @ 0= if
+   r RECEIPT-SENT-BYTES @ 0= if
       opened if s"  new" LOG:TEXT+ then
       s" , request never sent" LOG:TEXT+ exit
    then
@@ -4737,7 +4737,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    {: r :}
    -1 r RECEIPT-CONNECTION !
    0 r RECEIPT-CONNECTS !
-   0 r RECEIPT-SENT-US !
+   0 r RECEIPT-SENT-BYTES !
    0 r RECEIPT-RESPONSE-STATUS !
    0 r RECEIPT-VERSION !
    0 r RECEIPT-RECEIVED !

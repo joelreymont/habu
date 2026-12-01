@@ -29,7 +29,7 @@
 \ successful transfer maps a close failure to 23, and then a reply cut inside
 \ its header block to 18.
 \
-\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT-US, RESPONSE-STATUS, HTTP-VERSION,
+\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS, HTTP-VERSION,
 \ RECEIVED and FIRST-BYTE-US read an idle handle's last transfer, a failed one
 \ included.
 \
@@ -196,7 +196,7 @@ INFO-LONG 26 + constant INFO-CONNECTS     \ CURLINFO_NUM_CONNECTS
 INFO-LONG 46 + constant INFO-VERSION      \ CURLINFO_HTTP_VERSION
 INFO-OFF 8 + constant INFO-RECEIVED       \ CURLINFO_SIZE_DOWNLOAD_T
 INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
-INFO-OFF 53 + constant INFO-SENT          \ CURLINFO_PRETRANSFER_TIME_T
+INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -2527,9 +2527,10 @@ public
 \ or connected none.
 : CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
 
-\ The microseconds from an idle handle's last transfer's start until its
-\ request's head was sent, 0 when it never was.
-: SENT-US ( handle -- n ) INFO-SENT IDLE-INFO ;
+\ The request bytes an idle handle's last transfer sent, 0 when it sent
+\ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot
+\ tell.
+: SENT ( handle -- n ) INFO-SENT IDLE-INFO ;
 
 \ The HTTP status of an idle handle's last reply, 0 when no status came.
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
@@ -2542,7 +2543,7 @@ public
 : RECEIVED ( handle -- n ) INFO-RECEIVED IDLE-INFO ;
 
 \ The microseconds from an idle handle's last transfer's start to its first
-\ byte received, 0 for none.
+\ byte received, 0 when a sent request got none; meaningless when SENT is 0.
 : FIRST-BYTE-US ( handle -- n ) INFO-FIRST-BYTE IDLE-INFO ;
 
 
