@@ -74,6 +74,14 @@ variable MOD-U
 : BUILD-REPL ( str -- n )
    START  s" --repl" ARG+  WASM+  SRC+  MOD+  DRIVER ;
 
+\ `hb-build --names` of the source to the name, for Wasm and for the host
+\ target, each answering its exit status.
+: BUILD-NAMES ( str -- n )
+   START  WASM+  s" --names" ARG+  SRC+  MOD+  DRIVER ;
+
+: BUILD-HOST-NAMES ( str -- n )
+   START  s" --names" ARG+  SRC+  MOD+  DRIVER ;
+
 : RAN ( -- n )
    MOD MOD-U @ >str WASM-HARNESS:VALID? TTRUE
    MOD MOD-U @ >str WASM-HARNESS:RUN ;
@@ -767,6 +775,42 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    end 7 - true s" past.f" ACCESS!
    s" past.wasm" ACCESS 2 T= ;
 
+\ The section at POS, POS past it: its content, and whether it is the custom
+\ section named `name`. The data image holds the bytes `name` and `MAIN`
+\ without --names, so only the section tells the builds apart.
+: SECTION ( str -- str bool )
+   {: m:str :}
+   m STR:DATA POS @ + c@ {: id:n :}
+   1 POS +!  m U32> {: n:n :}
+   m STR:DATA POS @ + n >str {: s:str :}
+   n POS +!
+   s  id 0=  s STR:DATA s STR:LEN 5 min >str S\" \x04name" STR:= and ;
+
+\ The module's custom section named `name`, else an empty span.
+: NAME-SECTION ( str -- str )
+   {: m:str :}
+   8 POS !
+   begin POS @ m STR:LEN < while
+      m SECTION if exit then  drop
+   repeat
+   m STR:DATA 0 >str ;
+
+: NAMES-CASE ( -- )
+   LOOPS!
+   s" a Wasm build with --names runs as without and its name section names MAIN" T-LABEL
+   s" loops-names.wasm" BUILD-NAMES 0 T=
+   RAN 0 T=
+   WASM-HARNESS:OUT$ LOOPS-HOST$ T$=
+   MOD MOD-U @ >str FS:FILE-SIZE {: u:n :}
+   u MODULE-RESERVE
+   MOD MOD-U @ >str 0 MODULE u FS:READ-ALL u T=
+   0 MODULE u >str {: m:str :}
+   m NAME-SECTION s" MAIN" STR:CONTAINS? TTRUE
+   s" --names on the host target is rejected with 64 and no module" T-LABEL
+   s" loops-names" BUILD-HOST-NAMES 64 T=
+   s" error[E-BUILD-USAGE]: `--names` applies to Wasm builds only" ERR-HAS
+   NO-MODULE ;
+
 public
 
 : RUN ( -- )
@@ -793,6 +837,7 @@ public
    FATAL-CASE
    CELL-CASES
    MEMORY-CASES
+   NAMES-CASE
    T-REPORT ;
 
 false [if] \ off until dot habu-add-the-checks-a49d054d

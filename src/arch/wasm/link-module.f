@@ -24,6 +24,8 @@ require src/arch/wasm/code.f
 package LINKER
 private
 
+TYPED-VARIABLE WASM-NAMES? bool
+
 package WASM
 private
 
@@ -218,6 +220,25 @@ variable KERNEL-N                    \ the kernel routines this link added
    s" call a word src/arch/wasm/kernel-words.f provides instead, or build for a native target"
    REJECTION:EMIT-STR ;
 
+\ Shadow record s's entry function, by the name the program's map gives
+\ the record.
+: RECORD-NAME+ ( n -- )
+   {: s:n :}
+   s NSHADOW:EMISSION@ {: e:n :}
+   e PLACED @ 0= if exit then
+   e  s NSHADOW:ENTRY@  OWN-FUNCTION {: j:n :}
+   j 0< if exit then
+   e FIRST @ j + {: h:n :}
+   h DEAD @ 0<> if exit then
+   s NSHADOW:RECORD@ XREF-REC XREF-NAME$  h WLINK:NAME! ;
+
+\ A quotation's function, which no word enters, stays unnamed.
+: NAMES+ ( -- )
+   NSHADOW:RECORDS 0 ?do  i RECORD-NAME+  loop
+   KERNEL-N @ 0 ?do
+      i KERNEL-HOST @ NAME-AT  i KERNEL-HANDLE @ WLINK:NAME!
+   loop ;
+
 : REJECTIONS ( -- )
    REJECTED-N @ 0= if exit then
    REJECTED-N @ 0 ?do
@@ -261,8 +282,15 @@ public
    entry CALLEE {: h:n :}
    s" map-anon" NAMED-ENTRY KERNEL-FUNCTION WLINK:RESERVE!
    REJECTIONS
+   WASM-NAMES? @ if NAMES+ then
    0 COPY-AT DATA-IMAGE-LEN >str WLINK:DATA!
    path  h WLINK:LINK  FS:ATOMIC-WRITE-FILE ;
 
 ;package
+
+public
+
+\ Whether each Wasm module linked after this carries a name section.
+: WASM-NAMES! ( bool -- ) WASM-NAMES? ! ;
+
 ;package

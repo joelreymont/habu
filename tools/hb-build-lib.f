@@ -18,6 +18,7 @@ require src/lib/adt/option.f
 require src/lib/build-out.f
 require src/compiler/target/model.f
 require src/habu/linker.f
+require src/arch/wasm/link-module.f
 require tools/hb-build-core.f
 require tools/hb-build-report.f
 require tools/image-size-lib.f
@@ -49,6 +50,7 @@ variable HBB-ENGINE
 variable HBB-JSON
 variable HBB-REPORT-JSON
 variable HBB-SIZE-REPORT
+variable HBB-NAMES
 TYPED-VARIABLE HBB-TARGET RTARGET:resolved-target
 variable HBB-START-NS
 variable HBB-ELAPSED-NS
@@ -138,6 +140,7 @@ variable HBB-ELAPSED-NS
    0 HBB-JSON !
    0 HBB-REPORT-JSON !
    0 HBB-SIZE-REPORT !
+   0 HBB-NAMES !
    RTARGET:HOST-TARGET HBB-TARGET ! ;
 
 : HBB-INC-I ( -- )
@@ -167,6 +170,7 @@ variable HBB-ELAPSED-NS
    HBB-I @ s" --json-errors" HBB-ARG= if -1 HBB-JSON ! HBB-INC-I true exit then
    HBB-I @ s" --report-json" HBB-ARG= if -1 HBB-REPORT-JSON ! HBB-INC-I true exit then
    HBB-I @ s" --size-report" HBB-ARG= if -1 HBB-SIZE-REPORT ! HBB-INC-I true exit then
+   HBB-I @ s" --names" HBB-ARG= if -1 HBB-NAMES ! HBB-INC-I true exit then
    HBB-I @ s" --target" HBB-ARG= if HBB-TARGET-OPTION true exit then
    HBB-I @ HBB-ARG$ s" --" STR:= if HBB-INC-I false exit then
    HBB-ENGINE @ if HBB-I @ s" -o" HBB-ARG= if false exit then then
@@ -376,11 +380,23 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    mono-ns HBB-START-NS !
    HB-BUILD:RESET ;
 
+: HBB-NAMES-WASM-ONLY ( -- )
+   s" E-BUILD-USAGE" REJECTION:OPEN
+   s" `--names` applies to Wasm builds only, and this build's target is "
+   REJECTION:EMIT-STR
+   HBB-TARGET @ RTARGET:PROFILE@ RTARGET:PLATFORM-NAME REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" drop `--names`, or build with `--target wasm`; a native program's map names its words"
+   REJECTION:EMIT-STR
+   EXIT-STATUS:USAGE REJECTION:STOP ;
+
 \ hb, a stripped program, or under --repl hb with the source's files, is linked
 \ in this process (tools/hb-build-core.f) into HBB-GOT$; under --json-errors
 \ the checker prints its rejections as JSON.
 : HBB-LINK ( -- )
    HBB-JSON @ 0<> REJECTION:JSON !
+   HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
+   HBB-NAMES @ 0<> LINKER:WASM-NAMES!
    HBB-ENGINE @ if
       [: HBB-PREPARE-TMP HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
    else

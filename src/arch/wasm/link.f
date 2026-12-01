@@ -23,15 +23,17 @@
 \
 \ THE SECTIONS. In the specification's order: type, function, table when a slot
 \ was added, memory, export, element from slot 1, code, and data, one active
-\ segment per run of the image. Memory's minimum is the pages holding the DATA
-\ region and the image, its maximum memory32's 65536, which map-anon grows
-\ toward. No global is declared (ctx lives in memory at WPROF's ctx base),
-\ nothing is imported and no start function runs.
+\ segment per run of the image, then, once NAME! named a function, the custom
+\ section "name" with its function names, by index. Memory's minimum is the
+\ pages holding the DATA region and the image, its maximum memory32's 65536,
+\ which map-anon grows toward. No global is declared (ctx lives in memory at
+\ WPROF's ctx base), nothing is imported and no start function runs.
 
 require src/lib/prelude.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/span.f
+require src/lib/utf8-scalar.f
 require src/arch/wasm/leb.f
 require src/habu/layout.f
 require src/arch/wasm/profile.f
@@ -72,6 +74,8 @@ $6D736100 constant MAGIC             \ "\0asm", low byte first
 9 constant SEC-ELEMENT
 10 constant SEC-CODE
 11 constant SEC-DATA
+0 constant SEC-CUSTOM
+1 constant NAMES-FUNCTION            \ the name section's function names subsection
 $60 constant FUNC-FORM               \ a function type's first byte
 $70 constant FUNCREF
 1 constant LIMITS-MAX                \ limits stating a maximum as well
@@ -115,6 +119,11 @@ DYNAMIC-BUFFER FN-RANK n             \ its origin's place in index order
 DYNAMIC-BUFFER FN-IDX n              \ its index, once LINK has numbered it
 DYNAMIC-BUFFER FN-TYPE n             \ its type's index, likewise
 DYNAMIC-BUFFER FN-POS n              \ where LINK wrote its body in the module
+DYNAMIC-BUFFER FN-NAME-AT n          \ its name in NAMES
+DYNAMIC-BUFFER FN-NAME-LEN n         \ its name's length, 0 for none
+DYNAMIC-BUFFER NAMES u8              \ every name, in the order given
+SCRATCH-VARIABLE NAMES-U
+SCRATCH-VARIABLE NNAMED              \ the functions named
 SCRATCH-VARIABLE NCALLS
 DYNAMIC-BUFFER CALL-FN n             \ each call site's caller
 DYNAMIC-BUFFER CALL-AT n             \ its field, from the start of the body
@@ -476,6 +485,25 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
       i RUN-AT @ IMAGE  i RUN-LEN @ >str PUT-BYTES
    loop ;
 
+: NAME$ ( n -- str )
+   {: k:n :}
+   k FN-NAME-AT @ NAMES  k FN-NAME-LEN @ >str ;
+
+: PUT-NAME ( n -- )
+   {: k:n :}
+   k FN-NAME-LEN @ 0= if exit then
+   k FN-IDX @ PUT-U32
+   k FN-NAME-LEN @ PUT-U32  k NAME$ PUT-BYTES ;
+
+: FUNCTION-NAMES ( -- )
+   NNAMED @ PUT-U32
+   [: PUT-NAME ;] IN-ORDER ;
+
+: NAME-SEC ( -- )
+   s" name" {: id:str :}
+   id STR:LEN PUT-U32  id PUT-BYTES
+   NAMES-FUNCTION PUT-BYTE  [: FUNCTION-NAMES ;] SIZED ;
+
 : WRITE-MODULE ( -- )
    MAGIC PUT-LE32  VERSION PUT-LE32
    SEC-TYPE [: TYPE-SEC ;] SECTION
@@ -485,7 +513,8 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    SEC-EXPORT [: EXPORT-SEC ;] SECTION
    NSLOTS @ 0 > if  SEC-ELEMENT [: ELEMENT-SEC ;] SECTION  then
    SEC-CODE [: CODE-SEC ;] SECTION
-   SEC-DATA [: DATA-SEC ;] SECTION ;
+   SEC-DATA [: DATA-SEC ;] SECTION
+   NNAMED @ 0 > if  SEC-CUSTOM [: NAME-SEC ;] SECTION  then ;
 
 \ ---- reading the rows ------------------------------------------------------------
 \ An entry, site, cell or slot naming no function, image byte or slot, and an
@@ -633,7 +662,8 @@ SCRATCH-VARIABLE RUN-LAST            \ its last non-zero byte's offset
    {: k:n :}
    k 1+ FN-AT-RESERVE  k 1+ FN-LEN-RESERVE  k 1+ FN-IN-RESERVE  k 1+ FN-OUT-RESERVE
    k 1+ FN-VAR-RESERVE  k 1+ FN-RANK-RESERVE  k 1+ FN-IDX-RESERVE
-   k 1+ FN-TYPE-RESERVE  k 1+ FN-POS-RESERVE ;
+   k 1+ FN-TYPE-RESERVE  k 1+ FN-POS-RESERVE
+   k 1+ FN-NAME-AT-RESERVE  k 1+ FN-NAME-LEN-RESERVE ;
 
 : CALL-ROW+ ( n n n n -- )
    {: f:n at:n t:n slot:n :}
@@ -647,7 +677,7 @@ public
 
 : RESET ( -- )
    0 NF !  0 BODIES-U !  0 NCALLS !  0 NADDRS !  0 IMAGE-U !  0 NCELLS !  0 NSLOTS !
-   0 NINDS !  0 RESERVES !  0 NRUNS ! ;
+   0 NINDS !  0 RESERVES !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
 
 \ A body as a code entry holds it (local declarations, code, end), the lanes in and out
 \ its emission row states, its frame variant and its origin; answers its handle,
@@ -662,6 +692,7 @@ public
    s  BODIES-U @ BODIES s STR:LEN SPAN:MAKE  SPAN:COPY
    BODIES-U @ k FN-AT !  s STR:LEN k FN-LEN !
    in k FN-IN !  out k FN-OUT !  var k FN-VAR !  o RANK k FN-RANK !
+   0 k FN-NAME-LEN !
    s STR:LEN BODIES-U +!
    1 NF +!
    k ;
@@ -724,6 +755,18 @@ public
    f k SLOT-FN !
    1 NSLOTS +!
    k FIRST-SLOT + ;
+
+\ Function f's name in the module's name section; a function named already
+\ keeps its first name, and an empty name or one that is not UTF-8 names none.
+: NAME! ( str n -- )
+   {: s:str f:n :}
+   f RESOLVED drop
+   s STR:LEN 0=  s UTF8:VALID? 0= or  f FN-NAME-LEN @ 0<> or if exit then
+   NAMES-U @ s STR:LEN + NAMES-RESERVE
+   s  NAMES-U @ NAMES s STR:LEN SPAN:MAKE  SPAN:COPY
+   NAMES-U @ f FN-NAME-AT !  s STR:LEN f FN-NAME-LEN !
+   s STR:LEN NAMES-U +!
+   1 NNAMED +! ;
 
 \ The module exports reserve, calling map-anon, function f, tier 0's routine in
 \ the aligned frame: ( bytes -- address ior ).
