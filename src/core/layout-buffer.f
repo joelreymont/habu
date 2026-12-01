@@ -415,7 +415,7 @@ private
    count 0 ?do base i wc * cells + kinds wc >str MARK-CELLS loop ;
 
 \ ---- DEFER-LAYOUT-BUFFER: a column sized by the model at build time ----------
-\ The accessor reads the region cell on every call, so an index survives
+\ The accessor reads the region cell on every access, so an index survives
 \ NAME-BIND and NAME-GROW; a pointer an accessor answered dangles across them.
 
 \ Retiring a moved column clears its old cells' declarations and bytes after
@@ -505,11 +505,11 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 : CHILD ( str n n str -- n )
    data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
 
-\ Makes the buffer child NAME over TYPE and answers its effect handle.
+\ Makes the buffer child NAME over TYPE, of elements LBUF-W cells wide, and
+\ answers its effect handle.
 : BUFFER-CHILD ( str str -- n )
    {: name:str type:str :}
-   name CHILD-ABI:BUFFER ['] ELEMENT AS-ENTRY
-   type CHILD ;
+   name CHILD-ABI:BUFFER LBUF-W @ cells type CHILD ;
 
 \ Lays a deferred block's KINDS cell and class bytes, classified once here for
 \ every bind to mark by.
@@ -528,16 +528,14 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
    ['] GROW AS-RESIZE-ENTRY s" " CHILD drop  v LDEFER-CELL ;
 
 \ ---- LAYOUT-BUFFER ------------------------------------------------------------
-\ Makes the buffer child NAME and lays its block: the header, bound to LBUF-N
-\ elements of LBUF-W cells, then the elements, which the checker binds.
+\ Makes the buffer child NAME and lays its block: LBUF-N elements of LBUF-W
+\ cells and no header, which the checker binds from the child's own address.
 : LBUF-CHILD ( str str bool bool -- )
    {: name:str type:str hasaddr:bool scratch:bool :}
    name type BUFFER-CHILD {: handle:n :}
    here {: v:^ :}
-   HEAD-CELLS cells ,  LBUF-N @ ,  LBUF-N @ ,  LBUF-W @ ,
    scratch if LBUF-BYTES @ SCRATCH-ALLOT else LBUF-BYTES @ allot then
-   v HEAD-CELLS cells + {: base:^ :}
-   handle base LBUF-N @ type hasaddr STORAGE-BIND ;
+   handle v LBUF-N @ type hasaddr STORAGE-BIND ;
 
 global
 
@@ -575,8 +573,7 @@ INTRINSIC-DECLARATION INTRINSIC
    LBUF-W !  drop
    name type MIXED-SAVED? if exit then
    type STORAGE-HAS-ADDRESS? {: hasaddr:bool :}
-   name CHILD-ABI:DEFERRED ['] DEFERRED-ELEMENT AS-ENTRY
-   type CHILD {: handle:n :}
+   name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD {: handle:n :}
    here {: v:^ :}
    here ptr-cell-mark 0 ,  0 ,  0 ,  LBUF-W @ ,
    type hasaddr LAY-KINDS

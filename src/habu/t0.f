@@ -2483,7 +2483,7 @@ using NDEFINITION
 \ fixed body's kind.
 TYPED-VARIABLE BODY-KIND body
 variable FIXED-VAL                   \ the fixed body's value, dispatch cell or field id
-variable FIXED-ENTRY                 \ the routine a routine body calls
+variable FIXED-ENTRY                 \ a routine body's routine, an element or movable body's stride
 
 \ ---- the runtime compiler ----------------------------------------------------
 \ INSTALL stores COMPILE in the cell the tier 0 `:` dispatches through
@@ -2692,6 +2692,8 @@ EXPORT CHECKER-TAPE:DISARM
       getter OF NPUB:PUBLISH-RAW ENDOF
       setter OF NPUB:PUBLISH-RAW ENDOF
       bytes OF NPUB:PUBLISH-RAW ENDOF
+      element OF NPUB:PUBLISH-RAW ENDOF
+      movable OF NPUB:PUBLISH-RAW ENDOF
    ;MATCH ;
 
 : HOSTED ( [ -- ] -- )
@@ -2762,7 +2764,9 @@ EXPORT CHECKER-TAPE:DISARM
    kind COMP-BODY:ROUTINE COMP-BODY:EQ or
    kind COMP-BODY:GETTER COMP-BODY:EQ or
    kind COMP-BODY:SETTER COMP-BODY:EQ or
-   kind COMP-BODY:BYTES COMP-BODY:EQ or ;
+   kind COMP-BODY:BYTES COMP-BODY:EQ or
+   kind COMP-BODY:ELEMENT COMP-BODY:EQ or
+   kind COMP-BODY:MOVABLE COMP-BODY:EQ or ;
 
 EXPORT TFAM:PF-BYTE-OFF@
 EXPORT TFAM:PF-BYTES@
@@ -2789,9 +2793,15 @@ EXPORT TFAM:PF-CELLS@
    loop
    0 k NIP-CELLS ;
 
+\ The index on top times stride bytes, unscaled for a stride of 1.
+: STRIDED ( n -- ) {: stride:n :}
+   stride 1 = if exit then
+   stride PUSH-CONST  MUL2 ;
+
 \ A buffer child's value is its field id: it adds the field's offset to the
 \ record pointer on top and pushes the field's byte count, base below length
-\ as SPAN:MAKE lays a span.
+\ as SPAN:MAKE lays a span. An element child's value is its elements' base, a
+\ movable child's the cell holding it; each adds the strided index to it.
 : FIXED-BODY ( -- )
    FIXED-VAL @ {: val:n :}
    RESET-STATE
@@ -2823,6 +2833,15 @@ EXPORT TFAM:PF-CELLS@
       bytes OF
          val PF-BYTE-OFF@ PUSH-CONST  [: + ;] OP-ADD true ALU2
          val PF-BYTES@ PUSH-CONST
+         SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
+      ENDOF
+      element OF
+         FIXED-ENTRY @ STRIDED  val PUSH-ADDR  [: + ;] OP-ADD true ALU2
+         SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
+      ENDOF
+      movable OF
+         FIXED-ENTRY @ STRIDED  val PUSH-ADDR  CELL-W FETCH
+         [: + ;] OP-ADD true ALU2
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
    ;MATCH ;

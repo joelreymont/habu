@@ -138,7 +138,7 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 private
 
 CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
-\ The children are made over the entries of ELEMENT, ENSURE and EMPTY.
+\ The routine children are made over their routines' entries.
 CAST: AS-ENTRY ( [ R -- S ] -- n )
 
 : CHILD ( str n n str -- n )
@@ -171,7 +171,7 @@ EXPORT CHECK:STG-NO-NAME
       ns ts CHECKER-STORAGE-TYPE-REJECT exit
    then
    {: bytes:n :}
-   ns CHILD-ABI:DYNAMIC ['] ELEMENT AS-ENTRY ts CHILD drop
+   ns CHILD-ABI:DYNAMIC bytes ts CHILD drop
    here {: v:^ :}
    WIDTH-OFF SCRATCH-ALLOT  bytes ,
    ns s" -RESERVE" LBUF:LBUF-SUFFIXED CHILD-ABI:RESERVE

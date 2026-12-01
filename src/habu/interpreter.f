@@ -2649,6 +2649,9 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:UNMAKE = or
    shape CHILD-ABI:NOMINAL-IN = or
    shape CHILD-ABI:NOMINAL-OUT = or if COMP-BODY:CAST 0 exit then
+   shape CHILD-ABI:BUFFER = if COMP-BODY:ELEMENT param exit then
+   shape CHILD-ABI:DEFERRED =
+   shape CHILD-ABI:DYNAMIC = or if COMP-BODY:MOVABLE param exit then
    COMP-BODY:ROUTINE shape param ROUTINE ;
 
 : CHILD-ANCHORED? ( n -- bool ) {: shape:n :}

@@ -172,6 +172,8 @@ public
       getter OF E-NDICT-KIND throw ENDOF
       setter OF E-NDICT-KIND throw ENDOF
       bytes OF E-NDICT-KIND throw ENDOF
+      element OF E-NDICT-KIND throw ENDOF
+      movable OF E-NDICT-KIND throw ENDOF
    ;MATCH
    entry CK-ENTRY-VALUE ;
 

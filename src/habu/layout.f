@@ -511,8 +511,9 @@ $38F0 constant REWIND-CELL
 \ A FIELD child's parameter is a committed field id, an INDEX child's a family
 \ id, a VALUE child's the number it answers. STORED to ARENA-DISPOSE and
 \ DEFERRED are storage children: STORED's parameter is 0, or its type's node
-\ when the declaration spells none, that of the others their routine's entry,
-\ and the effects of STORED, BUFFER, DEFERRED, DYNAMIC, SLOT, SLOTS, WORK,
+\ when the declaration spells none, BUFFER's, DEFERRED's and DYNAMIC's their
+\ element's width in bytes, that of the others their routine's entry, and the
+\ effects of STORED, BUFFER, DEFERRED, DYNAMIC, SLOT, SLOTS, WORK,
 \ WORKS, ARENA-NEW and ARENA-DISPOSE answer `^t` for the type t the declaration
 \ spells or STORED's node is; HEAP-NEW answers it and HEAP-RELEASE takes it. An
 \ INIT-GET or INIT-SET child's parameter is the committed field id it reads or

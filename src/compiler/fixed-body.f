@@ -7,12 +7,14 @@
 \ its data address and calls its fixed routine, a getter pushes its field's
 \ cells read from the base of the view on top and a setter stores them there,
 \ a bytes child adds its BUFFER field's offset to the top cell and pushes its
-\ byte count; compiled is an ordinary body. A new kind goes last: a kind's
-\ number is its order.
+\ byte count, an element child pops n and pushes its elements' base plus n
+\ times its stride, a movable child the same from the base its first cell
+\ holds; compiled is an ordinary body. A new kind goes last: a kind's number
+\ is its order.
 
 require src/lib/prelude.f
 
 package COMP
 public
-ENUM body DERIVE eq compiled value address deferred cast offset index routine getter setter bytes ;ENUM
+ENUM body DERIVE eq compiled value address deferred cast offset index routine getter setter bytes element movable ;ENUM
 ;package
