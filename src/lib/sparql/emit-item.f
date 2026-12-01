@@ -1,0 +1,864 @@
+\ A group's members as items: closed groups, union flattening, GRAPH,
+\ OPTIONAL, MINUS, BIND, VALUES and path expansion.
+
+require src/lib/sparql/store.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/expression.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
+require src/lib/hashmap.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
+require src/lib/sparql/emit-narrow.f
+require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-union.f
+require src/lib/sparql/emit-filter.f
+
+package SPARQL
+private
+
+\ A branch of a union, as FLAT lists it, and the constants the branch
+\ carrying it adds, NULL-PTR for none.
+STRUCTURE leaf DERIVE addr
+   FIELD branch ^relation  FIELD constants ^VEC:vector<binding>
+;STRUCTURE
+
+\ The group with its FILTERs on all its bindings; a FILTER leaves its
+\ solutions no union's.
+: CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
+   {: plan group:n given:^ :}
+   plan group given GROUP-SQL {: r:^ filters:^ :}
+   filters VEC:COUNT 0<> if
+      plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
+      NULL-PTR r RELATION-UNION-ITEM !
+   then
+   filters VEC:COUNT 0 ?do
+      plan r RELATION-BINDINGS @ filters i VEC:AT @ r RELATION-WHERE @
+         +FILTER
+   loop r ;
+
+\ A nested group: its relation as a derived table.
+: GROUP-ITEM ( ^plan ^VEC:vector<item> ^relation -- )
+   {: plan items:^ r:^ :}
+   r RELATION-EMPTY @ if
+      plan items plan NEW-SQL r RELATION-BINDINGS @ true CHILD-ITEM
+      exit
+   then plan r WRITE-WHOLE plan items plan r SUBSELECT false CHILD-ITEM ;
+
+\ A copy of the columns in the allocator: a sql rel not LASTING? as a rel
+\ of the texts, a spread and its recs copied, the rest as they are.
+: COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
+      -- ^VEC:vector<binding> )
+   {: cols:^ al:^ ts:^ :}
+   al cols VEC:COUNT BINDINGS-IN {: copy:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      b BINDING-SQL @ {: sql:^ :}
+      sql LASTING? 0= if
+         ts NEW-REL {: v:^ :} v sql +REL v b BINDING-SQL !
+      then
+      b BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR <> if
+         al [type] spread ALLOC:NEW {: c:^ :}
+         sp SPREAD-SLOT @ c SPREAD-SLOT ! sp SPREAD-ALIAS @ c SPREAD-ALIAS !
+         sp SPREAD-RECS @ {: recs:^ :}
+         al recs LEN [type] n VEC:NEW {: rs:^ :}
+         recs LEN 0 ?do recs i VEC:AT @ rs i VEC:AT ! loop
+         rs c SPREAD-RECS ! c b BINDING-SPREAD !
+      then
+   loop copy ;
+
+\ A nested group as a derived table, its columns and whether it is empty,
+\ in a frame ended once the columns are copied out via the work arena.
+: GROUP-FRAME ( ^plan n ^VEC:vector<item>
+      -- ^rel ^VEC:vector<binding> bool )
+   {: plan group:n given:^ :}
+   plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: rg:^ :}
+   plan AL {: al:^ :} plan PLAN-LEAVES @ {: leaves:^ :}
+   plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
+   rg REGION-ALLOCATOR plan PLAN-AL !
+   rg REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
+   rg plan PLAN-REGION !
+   plan group given CLOSED {: r:^ :}
+   r RELATION-EMPTY @ {: empty:bool :}
+   empty if plan NEW-SQL r RELATION-BINDINGS @
+   else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: wal:^ :}
+   cols wal wal NEW-TRANSIENT COPY-COLUMNS {: kept:^ :}
+   al plan PLAN-AL ! leaves plan PLAN-LEAVES ! enclosing plan PLAN-REGION !
+   plan PLAN-MERGES @ merges VEC:RESIZE
+   rg END-REGION
+   kept al leaves COPY-COLUMNS {: copy:^ :}
+   work mark ARENA:CUT
+   t copy empty ;
+
+\ Adds a copy of r, not statically empty, to the branches; the copy keeps
+\ r's union: its chain's branches, or its source union's item and table.
+: +RELATION ( ^plan ^VEC:vector<relation> ^relation -- )
+   {: plan branches:^ r:^ :}
+   branches VEC:PUSH {: c:^ :}
+   r RELATION-FROM @ r RELATION-WHERE @ r RELATION-BINDINGS @
+   c INIT-RELATION
+   r RELATION-BRANCHES @ c RELATION-BRANCHES !
+   r RELATION-UNION-ITEM @ c RELATION-UNION-ITEM !
+   r RELATION-UNION-TABLE @ c RELATION-UNION-TABLE !
+   false c RELATION-EMPTY ! ;
+
+\ Adds the group to the branches unless it is statically empty.
+: +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
+   {: plan branches:^ group:n given:^ :}
+   plan group given CLOSED {: r:^ :}
+   r RELATION-EMPTY @ if exit then
+   plan branches r +RELATION ;
+
+\ How many branches a solutions' union has: its source union item's
+\ sources where it has one, else its kept branches.
+: BRANCH-COUNT ( ^plan ^VEC:vector<relation> ^item -- n )
+   {: plan bs:^ u:^ :}
+   u NULL-PTR <> if plan u ORIGIN-COUNT else bs LEN then ;
+
+\ Whether a branch binds var: of a source union item, a column of its
+\ union's columns, else of the kept branches' bindings.
+: MADE? ( ^VEC:vector<relation> ^item n -- bool )
+   {: bs:^ u:^ var:n :}
+   u NULL-PTR <> if
+      u ITEM-UNION-COLUMNS @ var FIND-VAR -1 > exit
+   then
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
+      if true unloop exit then
+   loop false ;
+
+\ Whether r is its union's two or more branches with constants added: no
+\ condition, and each binding no branch makes is KNOWN.
+: CARRIES? ( ^plan ^relation -- bool )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   r RELATION-UNION-ITEM @ {: u:^ :}
+   plan bs u BRANCH-COUNT 2 < if false exit then
+   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
+   r RELATION-BINDINGS @ {: own:^ :}
+   own VEC:COUNT 0 ?do
+      own i VEC:AT {: b:^ :}
+      bs u b BINDING-VAR @ MADE? 0= b BINDING-SHAPE @ KNOWN <> and
+      if false unloop exit then
+   loop true ;
+
+\ The bindings of r that none of its union's branches makes, in the
+\ work arena; NULL-PTR for none.
+: CONSTANTS ( ^plan ^relation -- ^VEC:vector<binding> )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   r RELATION-UNION-ITEM @ {: u:^ :}
+   r RELATION-BINDINGS @ {: own:^ :}
+   NULL-PTR own VEC:COUNT 0 ?do
+      own i VEC:AT {: c:^ :}
+      bs u c BINDING-VAR @ MADE? 0= if
+         dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
+         c over COPY-BINDING
+      then
+   loop ;
+
+\ The leaf's branch binding its constants too: the branch itself where
+\ it has none, else a relation in the work arena.
+: CARRIED ( ^plan ^leaf -- ^relation )
+   {: plan f:^ :}
+   f LEAF-BRANCH @ {: b:^ :} f LEAF-CONSTANTS @ {: cs:^ :}
+   cs NULL-PTR = if b exit then
+   plan WORK-AL {: al:^ :} al 0 BINDINGS-IN {: list:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do bs i VEC:AT list COPY-BINDING loop
+   cs VEC:COUNT 0 ?do cs i VEC:AT list COPY-BINDING loop
+   al [type] relation ALLOC:NEW {: c:^ :}
+   b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION c ;
+
+: +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
+   {: flat:^ b:^ cs:^ :}
+   flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS ! ;
+
+\ Adds r's branches bs to flat, each with r's constants.
+: +CARRIED ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<relation> -- )
+   {: plan flat:^ r:^ bs:^ :}
+   plan r CONSTANTS {: cs:^ :}
+   bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
+
+\ How many leaves FLAT lists for the given branches, or BRANCH-COUNT's for
+\ source union item u, whose branches carry none.
+: FLAT-COUNT ( ^plan ^VEC:vector<relation> ^item -- n )
+   {: plan given:^ u:^ :}
+   u NULL-PTR <> if plan given u BRANCH-COUNT exit then
+   0 given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      plan r CARRIES? if
+         plan r RELATION-BRANCHES @ r RELATION-UNION-ITEM @ BRANCH-COUNT
+      else 1 then +
+   loop ;
+
+\ The given branches' leaves, in the work arena: the branches of each that
+\ CARRIES?, BRANCHES-OF into tx, with its constants, else the branch itself.
+: FLAT ( ^plan ^VEC:vector<relation> ^texts -- ^VEC:vector<leaf> )
+   {: plan given:^ tx:^ :}
+   plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
+   flat plan given NULL-PTR FLAT-COUNT VEC:RESERVE
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      plan r CARRIES? if
+         plan r RELATION-BRANCHES @ r RELATION-UNION-ITEM @ tx BRANCHES-OF
+         {: bs:^ :} plan flat r bs +CARRIED
+      else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
+   loop flat ;
+
+\ The branches, none statically empty, as one UNION ALL derived table
+\ and as the item's branches.
+: UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> -- )
+   {: plan items:^ branches:^ :}
+   branches VEC:COUNT 0= if
+      plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
+   then plan items plan branches false UNION-TABLE false CHILD-ITEM
+   branches items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
+
+\ A chain of UNIONs: one UNION ALL derived table of its groups.
+: UNION-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan TREE {: state :}
+   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
+   branches swap VEC:RESERVE
+   plan branches leaf items +GROUP
+   spine begin dup NULL-PTR <> while
+      {: at:^ :}
+      plan branches state at LINK-NODE @ NODE-B@ items +GROUP
+      at LINK-NEXT @
+   repeat drop
+   plan items branches UNION-CHILD ;
+
+\ Whether GRAPH g reads source k's named graph: any for a variable g, an
+\ IRI's own.
+: READS? ( ^plan n n -- bool )
+   {: plan g:n k:n :}
+   plan TREE g VARIABLE? if true exit then
+   plan g plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ TERM-SAME? ;
+
+\ The GRAPH's group with source k's graph active, a variable g joined with
+\ that graph, to the branches unless statically empty.
+: +GRAPH ( ^plan ^VEC:vector<relation> n n ^VEC:vector<item> -- )
+   {: plan branches:^ node:n k:n given:^ :}
+   plan TREE {: state :}
+   plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
+   plan PLAN-GRAPH @ {: outer:str :}
+   t plan PLAN-GRAPH !
+   plan state node NODE-B@ given CLOSED {: r:^ :}
+   outer plan PLAN-GRAPH !
+   r RELATION-EMPTY @ if exit then
+   state node NODE-A@ {: g:n :}
+   state g VARIABLE? if
+      plan 0 NEW-BINDINGS {: own:^ :}
+      own plan g VAR KNOWN plan t TERM-LITERAL t BIND
+      plan own LAST r RELATION-WHERE @ +OUTER
+      plan r RELATION-BINDINGS @ own r RELATION-WHERE @ false MEET-ALL
+   then plan branches r +RELATION ;
+
+\ GRAPH g { P } (SPARQL 1.1 section 18.5): P with each named graph that g
+\ can be active, a variable g bound to it. One branch is a derived table
+\ that keeps its columns' forms.
+: GRAPH-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan TREE node NODE-A@ {: g:n :}
+   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
+   firsts VEC:COUNT 0 ?do
+      firsts i VEC:AT @ {: k:n :}
+      plan g k READS? if plan branches node k items +GRAPH then
+   loop
+   branches VEC:COUNT 1 = if
+      plan items branches 0 VEC:AT GROUP-ITEM exit
+   then plan items branches UNION-CHILD ;
+
+\ An OPTIONAL's group as a derived table.
+: SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
+   {: plan items:^ r:^ :}
+   plan items 0 NEW-ITEM {: it:^ :}
+   N-OPTIONAL it ITEM-MODE !
+   plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! it ;
+
+\ Whether an OPTIONAL of the items binds b's variable, which b reads
+\ through several columns: each later meeting repeats b's COALESCE.
+: MET-SPREAD? ( ^VEC:vector<item> ^binding -- bool )
+   {: items:^ b:^ :}
+   b BINDING-SPREAD @ NULL-PTR = if false exit then
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-MODE @ N-OPTIONAL = if
+         it ITEM-COLUMNS @ b BINDING-VAR @ FIND-VAR -1 >
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether r's FROM holds a join, each binding is NULL on a row a LEFT JOIN
+\ extends with NULLs and none is MET-SPREAD? in the group's items so far.
+: AS-IS? ( ^VEC:vector<item> ^relation -- bool )
+   {: items:^ r:^ :}
+   r RELATION-OPTIONAL @ 0= r RELATION-BIND @ or if false exit then
+   r RELATION-BRANCHES @ NULL-PTR <> if false exit then
+   r RELATION-UNION-ITEM @ NULL-PTR <> if false exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      b BINDING-SHAPE @ KNOWN = if false unloop exit then
+      items b MET-SPREAD? if false unloop exit then
+   loop true ;
+
+\ An OPTIONAL's or MINUS's group as it is: its FROM, its bindings and its
+\ WHERE.
+: AS-IS-ITEM ( ^plan ^VEC:vector<item> ^relation n -- ^item )
+   {: plan items:^ r:^ mode:n :}
+   plan items 0 NEW-ITEM {: it:^ :}
+   mode it ITEM-MODE !
+   r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
+   r RELATION-BINDINGS @ it ITEM-COLUMNS ! it ;
+
+\ Whether the group's parts are FILTERs and one triple whose verb is no
+\ path.
+: ONE-TRIPLE? ( ^syntax n -- bool )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: k:n list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K {: kind:n :}
+      kind N-FILTER = if k else
+         kind N-TRIPLE = if
+            state state part NODE-B@ NODE-K N-PATH <>
+         else false then
+         if k 1+ else k 2 + then
+      then state list NODE-B@
+   repeat drop 1 = ;
+
+\ The subject of the OPTIONAL's group r when the group is ONE-TRIPLE? and
+\ r keeps one row, read by a unique subject slot, of a variable; else 0.
+: ROW-SUBJECT ( ^plan n ^relation -- n )
+   {: plan group:n r:^ :}
+   plan TREE {: state :}
+   r RELATION-ROWS @ LEN 1 <> if 0 exit then
+   state group ONE-TRIPLE? 0= if 0 exit then
+   r RELATION-ROWS @ 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
+   state s NODE-K N-VAR = if s else 0 then ;
+
+\ OPTIONAL { P }: P before the FILTERs it has not applied, which the
+\ LeftJoin holds, and the branches of P's solutions when they are a union's.
+: OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan PLAN-OPTIONAL @ {: outer:n :}
+   plan TREE node NODE-A@ {: group:n :}
+   group plan PLAN-OPTIONAL !
+   plan group items GROUP-SQL {: r:^ filters:^ :}
+   outer plan PLAN-OPTIONAL !
+   r RELATION-EMPTY @ if exit then
+   items r AS-IS? if plan items r N-OPTIONAL AS-IS-ITEM
+   else plan items r SIDE-ITEM then
+   {: it:^ :} filters it ITEM-FILTERS !
+   r RELATION-BRANCHES @ it ITEM-BRANCHES !
+   r RELATION-UNION-ITEM @ it ITEM-UNION-ITEM !
+   r RELATION-UNION-TABLE @ it ITEM-UNION-TABLE !
+   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+
+: MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan EDGE-MINUS node NULL-PTR NULL-PTR PUSH-LEVEL
+   plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
+   plan POP-LEVEL
+   r RELATION-EMPTY @ if exit then
+   plan items r N-MINUS AS-IS-ITEM drop ;
+
+\ BIND: an item whose place in the fold is its Extend.
+: BIND-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   N-BIND plan items node NEW-ITEM ITEM-MODE ! ;
+
+\ The data block's columns: each variable a term, always bound unless an
+\ UNDEF is in its column.
+: DATA-COLUMNS ( ^plan n -- ^VEC:vector<binding> )
+   {: plan node:n :}
+   plan TREE {: state :}
+   plan 0 NEW-BINDINGS {: cols:^ :}
+   0 state node NODE-A@ begin dup 0<> while
+      {: k:n list:n :}
+      cols plan state list NODE-A@ VAR GENERIC plan PLAN-EMPTY @ s" " BIND
+      state state node NODE-B@ k UNDEF-AT? 0= cols LAST BINDING-ALWAYS !
+      k 1+ state list NODE-B@
+   repeat 2drop cols ;
+
+\ Appends the row `(t,...)`, each term a parameter, UNDEF NULL.
+: +DATA-ROW ( ^plan ^rel n -- )
+   {: plan v:^ row:n :}
+   plan TREE {: state :}
+   v s" (" +SQL
+   row begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: term:n :}
+      list row <> if v s" ," +SQL then
+      state term NODE-K N-UNDEF = if v s" NULL::jsonb" +SQL
+      else plan v term +TERM-ARG then
+      state list NODE-B@
+   repeat drop v s" )" +SQL ;
+
+\ The data block as a derived table, `(SELECT * FROM (VALUES ...) AS
+\ d(vK,...))`; with no variables, one empty solution per row.
+: DATA-TABLE ( ^plan n ^VEC:vector<binding> -- ^rel )
+   {: plan node:n cols:^ :}
+   plan TREE {: state :}
+   state node NODE-B@ {: rows:n :}
+   plan NEW-SQL {: v:^ :}
+   cols VEC:COUNT 0= if
+      v s" (SELECT FROM generate_series(1," +SQL
+      v state rows LIST-LENGTH +INT v s" ))" +SQL
+      v exit
+   then
+   v s" (SELECT * FROM (VALUES " +SQL
+   rows begin dup 0<> while
+      {: list:n :}
+      list rows <> if v s" ," +SQL then
+      plan v state list NODE-A@ +DATA-ROW
+      state list NODE-B@
+   repeat drop
+   v s" ) AS d(" +SQL
+   cols VEC:COUNT 0 ?do
+      i 0<> if v s" ," +SQL then
+      v cols i VEC:AT BINDING-VAR @ +NAME
+   loop v s" ))" +SQL v ;
+
+\ VALUES: its data block as a joined derived table; one with no rows is
+\ statically empty.
+: VALUES-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan node DATA-COLUMNS {: cols:^ :}
+   plan TREE node NODE-B@ 0= if
+      plan items plan NEW-SQL cols true CHILD-ITEM
+   else
+      plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
+      plan items t cols false CHILD-ITEM
+   then node items dup VEC:COUNT 1- VEC:AT ITEM-DATA ! ;
+
+\ A VALUES its IN filter lowers, as an item that only narrows: columns would
+\ number its variable before later triples' and rename the SQL's columns.
+: NARROWING-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan items 0 PUSH-ITEM {: it:^ :}
+   NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS it ITEM-COLUMNS !
+   true it -1 NEW-CHOICE CHOICE-ALIVE !
+   node it ITEM-DATA ! ;
+
+: NARROWING? ( ^item -- bool )
+   {: it:^ :} it ITEM-DATA @ 0<> it ITEM-TABLE @ NULL-PTR = and ;
+
+\ Drops the items NARROWING? holds of, the others kept in order.
+: DROP-NARROWING ( ^VEC:vector<item> -- )
+   {: items:^ :}
+   [type] item width>n {: w:n :}
+   0 items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it NARROWING? 0= if
+         it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+
+      then
+   loop items swap VEC:RESIZE ;
+
+\ Whether each one-term row's term is UNTYPED? and no two rows hold one;
+\ reading makes one node per term, so a set of term node indexes finds repeats.
+: DISTINCT-TERMS? ( ^plan n -- bool )
+   {: plan rows:n :}
+   plan TREE {: state :}
+   0 rows begin dup 0<> while
+      {: k:n list:n :} k 1+  state list NODE-B@
+   repeat drop {: n:n :}
+   n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: keys:^ :}
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: used:^ :}
+   rows begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-A@ {: t:n :}
+      plan t UNTYPED? 0= if work mark ARENA:CUT false exit then
+      keys used cap t HM:PROBE cells {: at:n :}
+      used at + @ 0<> if work mark ARENA:CUT false exit then
+      1 used at + !  t keys at + !
+      state list NODE-B@
+   repeat drop work mark ARENA:CUT true ;
+
+: VAR-NAMED? ( ^syntax n str -- bool )
+   {: state node:n name:str :}
+   state node NODE-K N-VAR <> if false exit then
+   state node TEXT$ name STR:= ;
+
+\ Whether pattern n, a triple or one with more objects, names the variable.
+: BINDS? ( ^syntax n str -- bool )
+   {: state t:n name:str :}
+   state t NODE-K {: k:n :}
+   k N-TRIPLE <> k N-OBJECTS <> and if false exit then
+   state state t NODE-A@ name VAR-NAMED? if true exit then
+   state state t NODE-B@ name VAR-NAMED? if true exit then
+   state state t NODE-C@ name VAR-NAMED? if true exit then
+   k N-OBJECTS <> if false exit then
+   state t NODE-D@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ name VAR-NAMED? if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether item n's solutions depend on the variables bound before it.
+: ORDERED? ( ^syntax n -- bool )
+   NODE-K dup N-OPTIONAL = over N-MINUS = or swap N-BIND = or ;
+
+\ Whether the path has a walk in it.
+: WALKED? ( ^syntax n -- bool )
+   {: state path:n :}
+   path begin {: node:n :}
+      state node NODE-K N-PATH <> if false exit then
+      state node TEXT$ {: op:str :}
+      op s" +" STR:= op s" *" STR:= or op s" ?" STR:= or if true exit then
+      op s" !" STR:= if false exit then
+      state node NODE-B@ dup 0<> if
+         state swap RECURSE if true exit then
+      else drop then
+      state node NODE-A@
+   again ;
+
+\ Whether pattern n has a walk with the variable at an end.
+: WALK-END? ( ^syntax n str -- bool )
+   {: state t:n name:str :}
+   state t name BINDS? 0= if false exit then
+   state state t NODE-B@ WALKED? ;
+
+\ Whether the group's patterns are all joined.
+: JOINED? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ NODE-K {: k:n :}
+      k N-OPTIONAL = k N-MINUS = or k N-BIND = or k N-FILTER = or
+      if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ The nested group that is the group's only pattern, the rest FILTERs,
+\ else 0.
+: SOLE-GROUP ( ^syntax n -- n )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: found:n list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-FILTER = if found else
+         k N-GROUP = found 0= and 0= if 0 exit then
+         node
+      then
+      state list NODE-B@
+   repeat drop ;
+
+\ Whether ITEMS adds the nested group's items to top's: JOINED? admits
+\ it, or it ends a chain of SOLE-GROUPs from top, no OPTIONAL's group.
+: MERGED? ( ^plan n n -- bool )
+   {: plan top:n node:n :}
+   plan TREE {: state :}
+   state node JOINED? if true exit then
+   top plan PLAN-OPTIONAL @ = if false exit then
+   top begin state swap SOLE-GROUP dup 0<> while
+      dup node = if drop true exit then
+   repeat drop false ;
+
+\ The index of the source whose named graph a GRAPH <iri> of a joined
+\ group makes active, else -1.
+: JOINED-GRAPH ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node NODE-A@ {: g:n :}
+   state g VARIABLE? state state node NODE-B@ JOINED? 0= or
+   if -1 exit then
+   plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
+   firsts VEC:COUNT 0 ?do
+      firsts i VEC:AT @ {: k:n :}
+      plan g k READS? if k unloop exit then
+   loop -1 ;
+
+\ Whether a pattern of the group, or of a group or GRAPH group ITEMS
+\ merges into top's items, has a walk with the variable at an end.
+: WALK-ENDED? ( ^plan n n str -- bool )
+   {: plan top:n group:n name:str :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node name WALK-END? if true exit then
+      state node NODE-K N-GROUP = if
+         plan top node MERGED? if
+            plan top node name RECURSE if true exit then
+         then
+      then
+      state node NODE-K N-GRAPH = if
+         plan node JOINED-GRAPH 0< 0= if
+            plan top state node NODE-B@ name RECURSE if true exit then
+         then
+      then
+      state list NODE-B@
+   repeat drop false ;
+
+\ The part of triple n that names the variable, else -1.
+: NAMED-PART ( ^syntax n str -- n )
+   {: state t:n name:str :}
+   3 0 do
+      state state t i PART name VAR-NAMED? if i unloop exit then
+   loop -1 ;
+
+\ Whether triple n, verb no path, names the variable at a part that records
+\ of one source (HOLDS-TRIPLE?) read from one slot, where its IN lowers.
+: ONE-SLOT-READS? ( ^plan n str -- bool )
+   {: plan t:n name:str :}
+   plan TREE {: state :}
+   state t NODE-K {: kind:n :}
+   kind N-TRIPLE <> kind N-OBJECTS <> and if false exit then
+   state state t NODE-B@ NODE-K N-PATH = if false exit then
+   state t name NAMED-PART {: k:n :}
+   k 0< if false exit then
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   INDEXES
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan t i HOLDS-TRIPLE? if plan swap i +WORK-INDEX then
+   loop {: recs:^ :}
+   recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
+   if plan recs k ONE-SLOT? else false then
+   work mark ARENA:CUT ;
+
+\ Whether a triple of the group before list cell at, or after it with no
+\ ORDERED? item between, reads the variable from one slot.
+: BOUND-NEAR? ( ^plan n n str -- bool )
+   {: plan group:n at:n name:str :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup at <> while
+      {: list:n :}
+      plan state list NODE-A@ name ONE-SLOT-READS? if true exit then
+      state list NODE-B@
+   repeat
+   state swap NODE-B@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: item:n :}
+      plan item name ONE-SLOT-READS? if true exit then
+      state item ORDERED? if false exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether the one-variable VALUES at cell at, of distinct UNTYPED? terms, is
+\ `?v IN (terms)`: ?v ends no walk of top, a near triple reads it at one slot.
+: RESTRICTS? ( ^plan n n n n -- bool )
+   {: plan top:n group:n at:n node:n :}
+   plan TREE {: state :}
+   state node NODE-A@ {: names:n :}
+   state names NODE-B@ 0<> if false exit then
+   state node NODE-B@ {: rows:n :}
+   rows 0= if false exit then
+   plan rows DISTINCT-TERMS? 0= if false exit then
+   state state names NODE-A@ TEXT$ {: name:str :}
+   plan top top name WALK-ENDED? if false exit then
+   plan group at name BOUND-NEAR? ;
+
+\ The FILTER `?v IN (t, ...)` of the one-variable VALUES' terms, placed
+\ at the VALUES.
+: IN-FILTER ( ^plan n -- n )
+   {: plan node:n :}
+   plan TREE {: state :}
+   0 state node NODE-B@ begin dup 0<> while
+      {: tail:n list:n :}
+      state state state list NODE-A@ NODE-A@ tail CONS
+      state list NODE-B@
+   repeat drop state swap REVERSE {: terms:n :}
+   state state node NODE-A@ NODE-A@ {: var:n :}
+   state N-BINARY s" IN" var terms OPERATOR-NODE {: e:n :}
+   state N-FILTER e UNARY-NODE {: f:n :}
+   state node NODE-TOKEN@ {: at:n :}
+   state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
+
+\ A triple node s p o, placed at node at's token.
+: TRIPLE-NODE ( ^plan n n n n -- n )
+   {: plan at:n s:n p:n o:n :}
+   plan TREE {: state :}
+   state N-TRIPLE s p BINARY-NODE {: t:n :}
+   state t o NODE-C!
+   state t state at NODE-TOKEN@ NODE-TOKEN! t ;
+
+: GROUP-NODE ( ^plan n -- n )
+   {: plan triple:n :}
+   plan TREE {: state :}
+   state N-GROUP ADD-NODE {: g:n :}
+   state triple 0 CONS state g rot NODE-A! g ;
+
+\ The two triples' groups as a UNION item.
+: ALTERNATIVE ( ^plan ^VEC:vector<item> n n -- )
+   {: plan items:^ left:n right:n :}
+   plan TREE N-UNION plan left GROUP-NODE plan right GROUP-NODE
+      BINARY-NODE {: u:n :}
+   plan items u UNION-ITEM ;
+
+\ s !(...) o: the forward members' triple, the inverse members' with s
+\ and o swapped, or a UNION of the two (SPARQL 1.1 section 18.2.2.9).
+: NEGATED-ITEM ( ^plan ^VEC:vector<item> n n n n -- )
+   {: plan items:^ at:n s:n path:n o:n :}
+   plan TREE {: state :}
+   state path NODE-A@ {: list:n :}
+   state list false MEMBERS {: ahead:n :}
+   state list true MEMBERS {: back:n :}
+   state N-PATH s" !" ahead 0 OPERATOR-NODE {: fwd:n :}
+   state N-PATH s" !" back 0 OPERATOR-NODE {: inv:n :}
+   back 0= if plan items plan at s fwd o TRIPLE-NODE TRIPLE-ITEM exit then
+   ahead 0= if plan items plan at o inv s TRIPLE-NODE TRIPLE-ITEM exit then
+   plan items plan at s fwd o TRIPLE-NODE plan at o inv s TRIPLE-NODE
+   ALTERNATIVE ;
+
+\ The members of path's `|` chain.
+: CHAIN-MEMBERS ( ^syntax n -- n )
+   {: state path:n :}
+   state path s" |" OPERATOR? 0= if 1 exit then
+   state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE + ;
+
+\ Union u, 0 for none, and the groups of s m o for each member m of
+\ path's `|` chain, in written order, nested left as a written UNION.
+: PATH-UNION ( ^plan n n n n n -- n )
+   {: plan u:n at:n s:n path:n o:n :}
+   plan TREE {: state :}
+   state path s" |" OPERATOR? if
+      plan u at s state path NODE-A@ o RECURSE {: v:n :}
+      plan v at s state path NODE-B@ o RECURSE exit
+   then
+   plan plan at s path o TRIPLE-NODE GROUP-NODE {: g:n :}
+   u 0= if g exit then
+   state N-UNION u g BINARY-NODE ;
+
+\ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
+: WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
+   NEW-ITEM N-PATH swap ITEM-MODE ! ;
+
+\ s path o expanded into items: `^` swaps s and o, `/` joins two triples
+\ on a fresh variable, which the plan records, a `|` chain is one UNION.
+: EXPAND ( ^plan ^VEC:vector<item> n n n n -- )
+   {: plan items:^ at:n s:n path:n o:n :}
+   plan TREE {: state :}
+   state path NODE-K N-PATH <> if
+      plan items plan at s path o TRIPLE-NODE TRIPLE-ITEM exit
+   then
+   state path NODE-A@ {: x:n :}
+   state path NODE-B@ {: y:n :}
+   state path s" ^" OPERATOR? if plan items at o x s RECURSE exit then
+   state path s" /" OPERATOR? if
+      state ANONYMOUS {: f:n :}
+      plan items at s x f RECURSE
+      plan items at f y o RECURSE
+      plan [: plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! ;]
+         IN-STATEMENT exit
+   then
+   state path s" |" OPERATOR? if
+      \ Each member reads at least once: reject a long chain before it is built.
+      plan state path CHAIN-MEMBERS CHECK-READS
+      plan items plan 0 at s path o PATH-UNION UNION-ITEM exit
+   then
+   state path NEGATED? if plan items at s path o NEGATED-ITEM exit then
+   plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
+
+: PATTERN-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ triple:n :}
+   plan TREE {: state :}
+   state triple NODE-B@ {: verb:n :}
+   state verb NODE-K N-PATH <> if plan items triple TRIPLE-ITEM exit then
+   plan items triple state triple NODE-A@ verb state triple NODE-C@
+   EXPAND ;
+
+\ The triple of s p and each object, a further one at its list cell.
+: OBJECTS-ITEMS ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ run:n :}
+   plan TREE {: state :}
+   state run NODE-A@ state run NODE-B@ {: s:n p:n :}
+   state run NODE-C@ {: first:n :}
+   first plan TOP-LEVEL LEVEL-OBJECT !
+   plan items plan run s p first TRIPLE-NODE PATTERN-ITEM
+   state run NODE-D@ begin dup 0<> while
+      {: cell:n :} state cell NODE-A@ {: o:n :}
+      o plan TOP-LEVEL LEVEL-OBJECT !
+      plan items plan cell s p o TRIPLE-NODE PATTERN-ITEM
+      state cell NODE-B@
+   repeat drop ;
+
+\ The object of the member's rdf:rest triple: the next member's blank
+\ node, else the run's rdf:nil.
+: REST-OBJECT ( ^syntax n n -- n )
+   {: state run:n cell:n :}
+   state cell NODE-D@ {: next:n :}
+   next 0<> if next exit then
+   state run NODE-D@ ;
+
+\ Each member's rdf:first and rdf:rest triples, at its list cell.
+: COLLECTION-ITEMS ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ run:n :}
+   plan TREE {: state :}
+   state run NODE-B@ state run NODE-C@ {: first:n rest:n :}
+   state run NODE-A@ {: head:n :}
+   state state head NODE-VALUE@ CELL head
+   begin dup 0<> while
+      {: b:n cell:n :} state cell NODE-A@ {: m:n :}
+      plan items plan cell b first m TRIPLE-NODE PATTERN-ITEM
+      state run cell REST-OBJECT {: next:n :}
+      plan items plan cell b rest next TRIPLE-NODE PATTERN-ITEM
+      next state cell NODE-B@
+   repeat 2drop ;
+
+\ The group's items and FILTERs; top is the group GROUP folds, to whose
+\ items a joined group or GRAPH group in it adds its own.
+: ITEMS ( ^plan n n ^VEC:vector<item> ^VEC:vector<n> -- )
+   {: plan top:n group:n items:^ filters:^ :}
+   plan TREE {: state :}
+   plan PLAN-GRAPH @ {: outer:str :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      list plan TOP-LEVEL LEVEL-CELL !
+      state node NODE-K case
+         N-TRIPLE of plan items node PATTERN-ITEM endof
+         N-OBJECTS of plan items node OBJECTS-ITEMS endof
+         N-COLLECTION of plan items node COLLECTION-ITEMS endof
+         N-GROUP of
+            plan top node MERGED? if
+               plan EDGE-GROUP node items filters PUSH-LEVEL
+               plan top node items filters RECURSE
+               plan POP-LEVEL
+            else plan items plan node items GROUP-FRAME CHILD-ITEM then
+         endof
+         N-UNION of plan items node UNION-ITEM endof
+         N-OPTIONAL of plan items node OPTIONAL-ITEM endof
+         N-MINUS of plan items node MINUS-ITEM endof
+         N-GRAPH of
+            plan node JOINED-GRAPH {: k:n :}
+            k 0< if plan items node GRAPH-ITEM else
+               plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
+               plan PLAN-GRAPH !
+               state node NODE-B@ {: inner:n :}
+               plan EDGE-GROUP inner items filters PUSH-LEVEL
+               plan top inner items filters RECURSE
+               plan POP-LEVEL
+               outer plan PLAN-GRAPH !
+            then
+         endof
+         N-BIND of plan items node BIND-ITEM endof
+         N-VALUES of
+            plan top group list node RESTRICTS? if
+               plan node IN-FILTER filters VEC:PUSH !
+               plan items node NARROWING-ITEM
+            else plan items node VALUES-ITEM then
+         endof
+         N-SELECT of plan items node SUBQUERY-ITEM endof
+         \ N-FILTER: a group holds no other pattern.
+         node filters VEC:PUSH !
+      endcase
+      state list NODE-B@
+   repeat drop ;
+
+;package

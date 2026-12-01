@@ -1,0 +1,417 @@
+\ What is read after a point: marks, the bindings still needed and the
+\ unread ones dropped.
+
+require src/lib/sparql/parse.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-table.f
+
+package SPARQL
+private
+
+\ Marks for a CTE point in the work arena, the outermost frame depth 1.
+: NEW-MARKS ( ^plan -- )
+   {: plan :}
+   plan WORK-AL {: al:^ :}
+   al [type] marks ALLOC:NEW {: m:^ :}
+   al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-NAMES !
+   al plan PLAN-VARIABLES @ VEC:COUNT ALLOC:BYTES drop m MARKS-BLANKS !
+   1 m MARKS-DEPTH ! false m MARKS-ALL !
+   m plan PLAN-MARKS ! ;
+
+: +NUMBER-READ ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-MARKS @ {: m:^ :}
+   m MARKS-DEPTH @ m MARKS-NAMES @ k + c! ;
+
+: +BLANK-READ ( ^plan n -- )
+   {: plan var:n :} 1 plan PLAN-MARKS @ MARKS-BLANKS @ var + c! ;
+
+: BLANK-VAR? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ 1 < ;
+
+\ The syntax number of a variable's name.
+: NAME-NUMBER ( ^plan n -- n )
+   {: plan var:n :}
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ ;
+
+: +VAR-READ ( ^plan n -- )
+   {: plan var:n :}
+   plan var BLANK-VAR? if plan var +BLANK-READ exit then
+   plan plan var NAME-NUMBER +NUMBER-READ ;
+
+\ Marks a variable or blank node read; another term reads nothing.
+: +TERM-READ ( ^plan n -- )
+   {: plan node:n :}
+   plan TREE node NODE-K {: kind:n :}
+   kind N-VAR = if plan plan TREE node NODE-VALUE@ +NUMBER-READ exit then
+   kind N-BNODE <> if exit then
+   plan node plan PLAN-FRAME @ FIND-IN {: var:n :}
+   var -1 > if plan var +BLANK-READ then ;
+
+\ Whether node n is COUNT(DISTINCT *), which reads every variable.
+: ALL-COUNTED? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-CALL <> if false exit then
+   state node NODE-FLAGS@ {: flags:n :}
+   flags F-STAR and 0<> flags F-DISTINCT and 0<> and ;
+
+: +NAMES-READ ( ^plan n -- )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query QUERY-NAMES begin dup 0<> while
+      {: list:n :} plan state list NODE-A@ +TERM-READ
+      state list NODE-B@
+   repeat drop ;
+
+\ Marks each variable at or below node n read, an EXISTS's group's too,
+\ but of a subquery only its names and of an alias only its expression.
+: +NODE-READS ( ^plan n -- )
+   {: plan top:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      plan node +TERM-READ
+      state node ALL-COUNTED? if true plan PLAN-MARKS @ MARKS-ALL ! then
+      state node NODE-K {: kind:n :}
+      kind N-SELECT = if plan node +NAMES-READ then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      kind N-SELECT = if 0 else
+         kind N-ALIAS <> if plan one RECURSE then
+         plan two RECURSE plan three RECURSE next
+      then
+   repeat drop ;
+
+\ Marks the variables pattern n binds that the bindings around it meet;
+\ MINUS and FILTER bind none.
+: +SCOPE-READS ( ^plan n -- )
+   {: plan part:n :}
+   plan TREE {: state :}
+   state part NODE-K case
+      N-GROUP of
+         state part NODE-A@ begin dup 0<> while
+            {: list:n :} plan state list NODE-A@ RECURSE
+            state list NODE-B@
+         repeat drop
+      endof
+      N-UNION of
+         plan state part NODE-A@ RECURSE plan state part NODE-B@ RECURSE
+      endof
+      N-OPTIONAL of plan state part NODE-A@ RECURSE endof
+      N-GRAPH of
+         plan state part NODE-A@ +TERM-READ
+         plan state part NODE-B@ RECURSE
+      endof
+      N-BIND of plan state part NODE-B@ +TERM-READ endof
+      N-SELECT of plan part +NAMES-READ endof
+      N-MINUS of endof
+      N-FILTER of endof
+      \ A triple, an object list, a collection or a VALUES.
+      plan part +NODE-READS
+   endcase ;
+
+: +GROUP-FILTER-READS ( ^plan n -- )
+   {: plan group:n :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-FILTER = if plan part +NODE-READS then
+      state list NODE-B@
+   repeat drop ;
+
+\ Marks what a part after the one compiling reads of it.
+: +PART-READS ( ^plan n -- )
+   {: plan part:n :}
+   plan TREE {: state :}
+   state part NODE-K case
+      N-OPTIONAL of
+         plan part +SCOPE-READS
+         plan state part NODE-A@ +GROUP-FILTER-READS
+      endof
+      N-MINUS of plan state part NODE-A@ +SCOPE-READS endof
+      N-BIND of plan state part NODE-A@ +NODE-READS endof
+      N-FILTER of plan part +NODE-READS endof
+      plan part +SCOPE-READS
+   endcase ;
+
+: +FILTER-READS ( ^plan ^VEC:vector<n> -- )
+   {: plan fs:^ :}
+   fs LEN 0 ?do plan fs i VEC:AT @ +NODE-READS loop ;
+
+: +COLUMN-READS ( ^plan ^VEC:vector<binding> -- )
+   {: plan cols:^ :}
+   cols LEN 0 ?do plan cols i VEC:AT BINDING-VAR @ +VAR-READ loop ;
+
+: +ENDS-READ ( ^plan n -- )
+   {: plan triple:n :}
+   plan TREE {: state :}
+   plan state triple NODE-A@ +TERM-READ
+   plan state triple NODE-C@ +TERM-READ ;
+
+\ Marks what the item reads as it folds: a walk's ends, a BIND's
+\ expression, else its columns and an OPTIONAL's FILTERs.
+: +ITEM-READS ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-MODE @ {: mode:n :}
+   mode N-PATH = if plan it ITEM-NODE @ +ENDS-READ exit then
+   mode N-BIND = if
+      plan plan TREE it ITEM-NODE @ NODE-A@ +NODE-READS exit
+   then
+   plan it ITEM-COLUMNS @ +COLUMN-READS
+   mode N-OPTIONAL = if plan it ITEM-FILTERS @ +FILTER-READS then ;
+
+\ Marks what an item built around the pattern compiling reads of it: an
+\ OPTIONAL's columns, a BIND's variable, a MINUS nothing, else as folding.
+: +BUILT-READS ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-MODE @ {: mode:n :}
+   mode N-MINUS = if exit then
+   mode N-BIND = if
+      plan plan TREE it ITEM-NODE @ NODE-B@ +TERM-READ exit
+   then
+   mode N-OPTIONAL = if plan it ITEM-COLUMNS @ +COLUMN-READS exit then
+   plan it +ITEM-READS ;
+
+: +ITEMS-BUILT ( ^plan ^level -- )
+   {: plan l:^ :}
+   l LEVEL-ITEMS @ {: items:^ :}
+   items LEN 0 ?do plan items i VEC:AT +BUILT-READS loop ;
+
+\ Marks object o of a path triple or object list when it is the subject.
+: +PATH-AHEAD ( ^plan n n -- )
+   {: plan part:n o:n :}
+   plan TREE {: state :}
+   state state part NODE-B@ NODE-K N-PATH <> if exit then
+   state state part NODE-A@ o ONE-NAME? if plan o +TERM-READ then ;
+
+\ Marks the subject and the objects after object o of an object list,
+\ which its later triples read, while one remains.
+: +OBJECTS-AHEAD ( ^plan n n -- )
+   {: plan run:n object:n :}
+   plan TREE {: state :}
+   state run NODE-A@ {: s:n :}
+   state run NODE-C@ object =
+   state run NODE-D@ begin dup 0<> while
+      {: seen:bool cell:n :} state cell NODE-A@ {: o:n :}
+      seen if plan o +TERM-READ plan s +TERM-READ then
+      seen o object = or state cell NODE-B@
+   repeat 2drop ;
+
+\ Marks the later reads of the part a level compiles: an object list's,
+\ a path triple's object that is its subject, a GRAPH's g.
+: +PART-AHEAD ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan TREE {: state :}
+   state l LEVEL-CELL @ NODE-A@ {: part:n :}
+   state part NODE-K {: kind:n :}
+   kind N-GRAPH = if plan state part NODE-A@ +TERM-READ exit then
+   kind N-TRIPLE = if plan part state part NODE-C@ +PATH-AHEAD exit then
+   kind N-OBJECTS <> if exit then
+   l LEVEL-OBJECT @ {: o:n :}
+   plan part o +OBJECTS-AHEAD plan part o +PATH-AHEAD ;
+
+: +PARTS-AFTER ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan TREE {: state :}
+   state l LEVEL-CELL @ NODE-B@ begin dup 0<> while
+      {: list:n :} plan state list NODE-A@ +PART-READS
+      state list NODE-B@
+   repeat drop ;
+
+\ Marks what a group around the pattern compiling reads of it.
+: +AROUND-READS ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan l +ITEMS-BUILT
+   plan l LEVEL-FILTERS @ +FILTER-READS
+   plan l +PARTS-AFTER plan l +PART-AHEAD ;
+
+\ Marks what the folding group reads after item it: its items neither
+\ folded nor it, and its pending FILTERs.
+: +FOLD-READS ( ^plan ^level ^item -- )
+   {: plan l:^ it:^ :}
+   l LEVEL-ITEMS @ {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-FOLDED @ 0= x it <> and if plan x +ITEM-READS then
+   loop
+   plan l LEVEL-FILTERS @ +FILTER-READS ;
+
+: +PROJECTION-READS ( ^plan n -- )
+   {: plan list:n :}
+   plan TREE {: state :}
+   list begin dup 0<> while
+      {: cell:n :} state cell NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if plan e +NODE-READS then
+      state cell NODE-B@
+   repeat drop ;
+
+\ Marks what the query's modifiers read: ORDER BY's, and unless only
+\ that, GROUP BY's and HAVING's.
+: +MODIFIER-READS ( ^plan n bool -- )
+   {: plan query:n every:bool :}
+   plan TREE {: state :}
+   state query NODE-D@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: m:n :}
+      state m NODE-K {: k:n :}
+      k N-GROUPBY = k N-HAVING = or {: grouping:bool :}
+      k N-LIMIT = k N-OFFSET = or {: slice:bool :}
+      grouping every and grouping slice or 0= or if
+         plan m +NODE-READS
+      then state list NODE-B@
+   repeat drop ;
+
+\ Marks what a query reads after the pattern compiling: its expressions,
+\ modifiers and trailing VALUES, or at a projection the later ones and ORDER BY.
+: +QUERY-READS ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan TREE {: state :}
+   l LEVEL-NODE @ {: query:n :}
+   l LEVEL-CELL @ {: cell:n :}
+   cell 0= if
+      plan state query NODE-A@ +PROJECTION-READS
+      plan query true +MODIFIER-READS
+      plan state query QUERY-VALUES@ +NODE-READS exit
+   then
+   plan state cell NODE-B@ +PROJECTION-READS
+   plan query false +MODIFIER-READS ;
+
+\ Enters a subquery's frame: each projected name read outside is read
+\ inside, every one with DISTINCT; then the query's own reads.
+: +SUBQUERY-READS ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan TREE {: state :}
+   plan PLAN-MARKS @ {: m:^ :}
+   l LEVEL-NODE @ {: query:n :}
+   m MARKS-DEPTH @ {: d:n :} m MARKS-ALL @ {: all:bool :}
+   d 1+ m MARKS-DEPTH ! false m MARKS-ALL !
+   state query QUERY-NAMES begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
+      m MARKS-NAMES @ k + c@ d = all or if plan k +NUMBER-READ then
+      state list NODE-B@
+   repeat drop
+   state query NODE-FLAGS@ F-DISTINCT and 0<> if
+      plan query +NAMES-READ
+   then plan l +QUERY-READS ;
+
+\ Whether the reads of a level of the kind stop the scan for those
+\ around it: a marker of what a CTE point there has already met.
+: STOP? ( edge -- bool )
+   MATCH edge
+      group OF false ENDOF
+      minus OF true ENDOF
+      exists OF true ENDOF
+      steps OF true ENDOF
+      select OF false ENDOF
+   ;MATCH ;
+
+\ The level the scan stops at: the innermost STOP? one, else the
+\ outermost.
+: STOP-LEVEL ( ^plan -- n )
+   PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- begin
+      dup 0 > if dup ls swap VEC:AT LEVEL-KIND @ STOP? 0= else false then
+   while 1- repeat ;
+
+\ Marks what the OPTIONALs set aside to join after the slice read.
+: +AFTER-SLICE-READS ( ^plan ^VEC:vector<^item> -- )
+   {: plan late:^ :}
+   late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
+
+\ Marks what the scan's last level reads: a walk's steps their ends, a
+\ MINUS the items built before it, the statement its query's reads and
+\ what joins after its slice.
+: +LOW-READS ( ^plan n -- )
+   {: plan low:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls low VEC:AT {: l:^ :}
+   l LEVEL-KIND @ MATCH edge
+      group OF ENDOF
+      minus OF plan ls low 1- VEC:AT +ITEMS-BUILT ENDOF
+      exists OF ENDOF
+      steps OF plan l LEVEL-NODE @ +ENDS-READ ENDOF
+      select OF
+         plan l LEVEL-NODE @ +NAMES-READ plan l +QUERY-READS
+         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS
+      ENDOF
+   ;MATCH ;
+
+\ Marks what a level above the scan's last reads, the innermost folding.
+: +LEVEL-READS ( ^plan ^level bool ^item -- )
+   {: plan l:^ inner:bool it:^ :}
+   l LEVEL-KIND @ MATCH edge
+      group OF
+         inner if plan l it +FOLD-READS else plan l +AROUND-READS then
+      ENDOF
+      minus OF ENDOF
+      exists OF ENDOF
+      steps OF ENDOF
+      select OF plan l +SUBQUERY-READS ENDOF
+   ;MATCH ;
+
+\ Marks what is read once the item, NULL-PTR for an Extend step, has
+\ folded: the levels down to the scan's last, outermost first.
+: NEEDED ( ^plan ^item -- )
+   {: plan it:^ :}
+   plan NEW-MARKS
+   plan STOP-LEVEL {: low:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- {: top:n :}
+   plan low +LOW-READS
+   top 1+ low 1+ ?do plan ls i VEC:AT i top = it +LEVEL-READS loop ;
+
+\ Whether the variable is read after the CTE point NEEDED marked; a
+\ fresh one is until SETTLED drops it.
+: LIVE? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan PLAN-FRESH @ var INDEXED? if true exit then
+   plan PLAN-MARKS @ {: m:^ :}
+   plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
+   m MARKS-ALL @ if true exit then
+   m MARKS-NAMES @ plan var NAME-NUMBER + c@ m MARKS-DEPTH @ = ;
+
+: DROP-DEAD ( ^plan ^relation -- )
+   {: plan r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   INDEXES bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      plan var LIVE? 0= if plan swap var +WORK-INDEX then
+   loop r swap FORGET-ALL ;
+
+\ r drops the bindings unread once item it, which reads them, has folded.
+: DROP-BEFORE ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it NEEDED plan it +ITEM-READS plan r DROP-DEAD
+   work mark ARENA:CUT ;
+
+\ Each relation drops the bindings unread once item it has folded.
+: DROP-AFTER ( ^plan ^item ^VEC:vector<relation> -- )
+   {: plan it:^ rs:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it NEEDED
+   rs VEC:COUNT 0 ?do plan rs i VEC:AT DROP-DEAD loop
+   work mark ARENA:CUT ;
+
+\ The list keeps only its bindings read once item it has folded, or by
+\ an OPTIONAL's FILTERs as it folds, in order.
+: DROP-UNREAD ( ^plan ^item ^VEC:vector<binding> -- )
+   {: plan it:^ list:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it NEEDED
+   it ITEM-MODE @ N-OPTIONAL = if plan it ITEM-FILTERS @ +FILTER-READS then
+   0 list VEC:COUNT 0 ?do
+      list i VEC:AT {: o:^ :}
+      plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
+   loop list swap VEC:RESIZE
+   work mark ARENA:CUT ;
+
+;package
