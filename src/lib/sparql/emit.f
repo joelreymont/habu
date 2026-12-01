@@ -7378,13 +7378,6 @@ STRUCTURE wrap DERIVE addr
    plan w WALK-NODE @ n q x TRIPLE-NODE
    plan w WALK-NODE @ x q n TRIPLE-NODE plan n VAR ;
 
-\ Whether slots a and b of one FROM item read one value: one column
-\ under shapes of one root.
-: ONE-VALUE? ( ^plan slot slot -- bool )
-   {: plan a b :}
-   a SLOT-COL b SLOT-COL STR:=
-   plan a SLOT-KIND drop b SLOT-KIND drop ONE-ROOT? and ;
-
 \ Whether the slot is column c and may hold NULL.
 : NULLABLE-ON? ( slot str -- bool )
    {: sl c:str :}
@@ -7395,33 +7388,35 @@ STRUCTURE wrap DERIVE addr
       term OF drop false ENDOF
    ;MATCH ;
 
-\ Whether read (r, e) tests column c IS NOT NULL: another slot of record
-\ r may hold NULL there, and the end's `=` does not read c.
-: NEEDS? ( ^plan n n str -- bool )
-   {: plan r:n e:n c:str :}
-   plan r e RECORD-SLOT SLOT-COL c STR:= if false exit then
-   3 0 do
-      plan r i RECORD-SLOT c NULLABLE-ON? if true unloop exit then
-   loop false ;
+\ Slot sl's column where one of a b c may hold NULL there and the end's
+\ `=` does not read it, ec the end's column; else s" ".
+: TESTED-COL ( slot slot slot slot str -- str )
+   {: a b c sl ec:str :}
+   sl SLOT-COL {: col:str :}
+   col STR:LEN 0= col ec STR:= or if s" " exit then
+   a col NULLABLE-ON? b col NULLABLE-ON? or c col NULLABLE-ON? or
+   if col else s" " then ;
+
+\ Read (r, e)'s columns tested IS NOT NULL by slot of record r, s" " none.
+: READ-TESTS ( ^plan n n -- str str str )
+   {: plan r:n e:n :}
+   plan r 0 RECORD-SLOT plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT {: a b c :}
+   e 0= if a else e 1 = if b else c then then SLOT-COL {: ec:str :}
+   a b c a ec TESTED-COL a b c b ec TESTED-COL a b c c ec TESTED-COL ;
+
+: COL-IN? ( str str str str -- bool )
+   {: col:str p:str q:str w:str :}
+   col STR:LEN 0= col p STR:= or col q STR:= or col w STR:= or ;
+
+\ Whether each non-empty column of the first three is one of the last three.
+: COLS-WITHIN? ( str str str str str str -- bool )
+   {: a:str b:str c:str p:str q:str w:str :}
+   a p q w COL-IN? b p q w COL-IN? and c p q w COL-IN? and ;
 
 \ Whether read (r, e) tests IS NOT NULL every column read (j, f) tests.
 : TESTS-WITHIN? ( ^plan n n n n -- bool )
    {: plan r:n e:n j:n f:n :}
-   3 0 do
-      plan j i RECORD-SLOT SLOT-COL {: c:str :}
-      plan j f c NEEDS? plan r e c NEEDS? 0= and
-      if false unloop exit then
-   loop true ;
-
-\ Whether every row giving read (r, e) its triple gives read (j, f) its
-\ own with the same end value.
-: IMPLIES? ( ^plan n n n n -- bool )
-   {: plan r:n e:n j:n f:n :}
-   plan r SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
-   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
-   plan plan r e RECORD-SLOT plan j f RECORD-SLOT ONE-VALUE? and
-   0= if false exit then
-   plan r e j f TESTS-WITHIN? ;
+   plan j f READ-TESTS plan r e READ-TESTS COLS-WITHIN? ;
 
 \ Whether read (r, e) is in the active graph and its end can hold a
 \ value of the kind.
@@ -7431,13 +7426,16 @@ STRUCTURE wrap DERIVE addr
    plan r e RECORD-SLOT SLOT-KIND {: x:n s:str :}
    plan x s kind s" " KINDS-COMPATIBLE? ;
 
-\ Whether read (r, e) implies read (j, f) that is earlier or does not
-\ imply (r, e).
-: ABSORBED? ( ^plan n n n n -- bool )
-   {: plan r:n e:n j:n f:n :}
-   plan r e j f IMPLIES? 0= if false exit then
-   j r < j r = f e < and or if true exit then
-   plan j f r e IMPLIES? 0= ;
+: TESTS@ ( ^VEC:vector<str> n -- str str str )
+   {: tests:^ x:n :}
+   tests x 3 * VEC:AT @ tests x 3 * 1+ VEC:AT @ tests x 3 * 2 + VEC:AT @ ;
+
+\ Whether read x implies read y of its run that is earlier or does not imply x.
+: ABSORBED? ( ^VEC:vector<str> n n -- bool )
+   {: tests:^ x:n y:n :}
+   tests y TESTS@ tests x TESTS@ COLS-WITHIN? 0= if false exit then
+   y x < if true exit then
+   tests x TESTS@ tests y TESTS@ COLS-WITHIN? 0= ;
 
 \ Read k is end e = k mod 2 * 2 of record r = k / 2.
 : READ-REC ( n -- n ) 2 / ;
@@ -7485,20 +7483,18 @@ STRUCTURE run-key DERIVE addr
    loop order VEC:COUNT ;
 
 \ Whether read x is absorbed by another read of order's run lo..hi.
-: RUN-ABSORBED? ( ^plan ^VEC:vector<n> n n n -- bool )
-   {: plan order:^ lo:n hi:n x:n :}
+: RUN-ABSORBED? ( ^VEC:vector<str> ^VEC:vector<n> n n n -- bool )
+   {: tests:^ order:^ lo:n hi:n x:n :}
    hi lo ?do
-      order i VEC:AT @ {: y:n :}
-      plan x READ-REC x READ-END y READ-REC y READ-END ABSORBED?
-      if true unloop exit then
+      tests x order i VEC:AT @ ABSORBED? if true unloop exit then
    loop false ;
 
 \ Marks in reds each read of order's run lo..hi absorbed by another.
-: MARK-RUN ( ^plan ^VEC:vector<n> n n ^VEC:vector<u8> -- )
-   {: plan order:^ lo:n hi:n reds:^ :}
+: MARK-RUN ( ^VEC:vector<str> ^VEC:vector<n> n n ^VEC:vector<u8> -- )
+   {: tests:^ order:^ lo:n hi:n reds:^ :}
    hi lo ?do
       order i VEC:AT @ {: x:n :}
-      plan order lo hi x RUN-ABSORBED? if 1 reds x VEC:AT c! then
+      tests order lo hi x RUN-ABSORBED? if 1 reds x VEC:AT c! then
    loop ;
 
 : +RUN-KEY ( ^plan ^VEC:vector<run-key> ^VEC:vector<n> n -- )
@@ -7515,7 +7511,10 @@ STRUCTURE run-key DERIVE addr
    plan WORK-AL n [type] u8 VEC:NEW {: reds:^ :}
    plan WORK-AL n [type] run-key VEC:NEW {: keys:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: order:^ :}
+   plan WORK-AL n 3 * [type] str VEC:NEW {: tests:^ :}
    n 0 ?do
+      plan i READ-REC i READ-END READ-TESTS
+      tests i 3 * 2 + VEC:AT ! tests i 3 * 1+ VEC:AT ! tests i 3 * VEC:AT !
       plan i READ-SHAPE@ 0 >= plan plan i READ-REC SOURCE@ GRAPH-FITS? and
       if plan keys order i +RUN-KEY then
    loop
@@ -7523,7 +7522,7 @@ STRUCTURE run-key DERIVE addr
    order 0 VEC:AT len [: keys -rot READ-KEY< ;] SORT:SORT!
    0 begin dup len < while
       {: lo:n :} keys order lo KEY-RUN-END {: hi:n :}
-      plan order lo hi reds MARK-RUN hi
+      tests order lo hi reds MARK-RUN hi
    repeat drop reds ;
 
 \ Whether read (r, e) reads its end from a term, not a column.
