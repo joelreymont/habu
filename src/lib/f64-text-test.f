@@ -43,6 +43,11 @@ create LONG 8192 allot
 : ROUNDTRIP ( n -- ) {: bits:n :}
    bits BITS>F64 FORMAT-OK OUTPUT swap >str PARSE-OK F64>BITS bits T= ;
 
+\ Bits of a finite double: an all-ones exponent (infinity, NaN) moves one
+\ binade down.
+: FINITE ( n -- n )
+   dup $7FF0000000000000 and $7FF0000000000000 = if $0010000000000000 xor then ;
+
 : ERROR-CODE ( result<r,fault> -- n )
    MATCH result
       ok OF drop 0 ENDOF
@@ -121,10 +126,9 @@ create LONG 8192 allot
    s" 1e-323" PARSE-BITS 2 T= s" 3e-324" PARSE-BITS 1 T=
    $5A OUTPUT c! 1.5 OUTPUT 2 FORMAT FORMAT-ERROR 4 T= OUTPUT c@ $5A T=
    2 ROUNDTRIP $FFFFFFFFFFFFF ROUNDTRIP $FFEFFFFFFFFFFFFF ROUNDTRIP
-   2048 0 do
-      i 6364136223846793005 * 1442695040888963407 +
-      $FFEFFFFFFFFFFFFF and ROUNDTRIP
-   loop
+   0 2048 0 do
+      6364136223846793005 * 1442695040888963407 + dup FINITE ROUNDTRIP
+   loop drop
    T-REPORT ;
 
 RUN
