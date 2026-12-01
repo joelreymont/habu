@@ -18,8 +18,9 @@
 // mods, x, y. Kinds: 0 start, 1 bytes, 2 pointer, 3 answered, 4 typed, 5 moved,
 // 6 released, 7 wheel, 8 key, 9 resize, 10 control, 11 load, 12 focus,
 // 13 highlight, 14 notified, 15 tick, 16 file, 17 chunk, 18 picked,
-// 19 occluded, 20 light, 21 set. c and d are the drawing buffer's width and height
-// in device pixels except for answered, file, chunk, picked and occluded.
+// 19 occluded, 20 light, 21 set, 22 inflated. c and d are the drawing buffer's
+// width and height in device pixels except for answered, file, chunk, picked,
+// occluded and inflated.
 //   bytes, typed, key: a, b name the fetched bytes, the field's text or
 //     KeyboardEvent.key (sent only while the canvas has focus, or by a page
 //     control that names a key: a press of a toolbar button or item, record
@@ -73,6 +74,9 @@
 //     the value's text, all UTF-8: a range's integer in decimal on each input,
 //     a text row's text on change. The page keeps no value of its own: the
 //     module answers with a new toolbar
+//   inflated: a, b the inflate record's expanded bytes, c its id; buttons 1,
+//     or 0 when its bytes are not raw deflate or expand past its limit, with
+//     a, b String(error)
 // buttons is the pointer's bitset; mods are Shift 1, Control 2, Alt 4, Meta 8.
 // x and y are 0 for every kind but wheel.
 // The host writes all 72 bytes on every event; a field that does not apply is 0.
@@ -250,8 +254,12 @@
 //     oriented by its vertex normal, is painted the cap's colour, unlit; a
 //     triangle that takes its own normal (record 13) faces the eye. The
 //     ground, the shadow and the key test are not cut: a row casts whole
+//   21 inflate: a, b a span of a u64 limit, then raw deflate bytes; c a
+//     positive i64 id. The host expands the bytes as DecompressionStream
+//     ("deflate-raw") does, natively and off the module's run, stopping as
+//     soon as they pass the limit, and answers one inflated event
 // A post or request is answered for every HTTP status. Request, rpc, read,
-// pick and occlude records are tagged. A host that takes tagged records, or
+// pick, occlude and inflate records are tagged. A host that takes tagged records, or
 // fetches and posts from a run that throws, provides error(error): the first
 // reply failure of a turn reaches it at once, each further one as an
 // AggregateError of all of them. An occlude that fails, the device lost,
@@ -263,7 +271,7 @@
 // module named in hello, calls run() and handles the records the run left in
 // [out-base, out-base + out-len), in order. The first run has no event: the
 // module's event block is zero, which reads as start. Fetch, post, request,
-// rpc, read, pick and occlude records are requests: as the records are read,
+// rpc, read, pick, occlude and inflate records are requests: as the records are read,
 // each is decoded and each body copied, since later runs rewrite the storage
 // they name and growth detaches it, and a pick is made as it is read, so no
 // later record changes what it reads. An occlude starts as it is read, so its
@@ -323,10 +331,11 @@ const PICKED = 18n;
 const OCCLUDED = 19n;
 const LIGHT = 20n;
 const SET = 21n;
+const INFLATED = 22n;
 const LIGHT_VALUES = 12; // the light event's f32s
 const ID_BYTES = 16;
 
-const PROTOCOL = 8n;
+const PROTOCOL = 9n;
 
 // Records.
 const HELLO = 0n;
@@ -350,12 +359,17 @@ const GROUND = 17n;
 const TOOLBAR = 18n;
 const LABELS = 19n;
 const SECTION = 20n;
-const TAGGED = new Set([REQUEST, RPC, READ, PICK, OCCLUDE]);
+const INFLATE = 21n;
+const TAGGED = new Set([REQUEST, RPC, READ, PICK, OCCLUDE, INFLATE]);
 const BOX_BYTES = 24n; // an occlude's box: six f32
 const GROUND_BYTES = 40n; // a ground's plane and studio axes: ten f32
 const FIT_BYTES = 84n; // a ground with the key light's fit: 21 f32
 const SECTION_BYTES = 20n; // a section's plane, four f32, and colour, four bytes
 const CAST_ONLY = 2; // a draw row's flags bit 1
+// Raw deflate goes to DecompressionStream this many bytes at a time: it
+// expands a whole chunk, up to about 1032 times its size, before a read can
+// cancel it.
+const INFLATE_SLICE = 16384;
 // The members a toolbar row of each kind may state.
 const TOOLBAR_MEMBERS = new Map([
   ["button", new Set(["key", "label", "kind", "group", "pressed", "icon", "shortcut"])],
@@ -411,6 +425,31 @@ function outcome(text) {
   if (keys.length === 1 && keys[0] === "result") return [1n, response.result];
   if (keys.length === 1 && keys[0] === "error") return [2n, response.error];
   throw new TypeError("an rpc response must be {\"result\":…} or {\"error\":…}");
+}
+
+// Inflate id's raw deflate bytes expanded, as the pieces the stream gave;
+// rejected, the stream cancelled, as soon as they pass limit bytes.
+async function expand(bytes, limit, id) {
+  let at = 0;
+  const input = new ReadableStream({
+    pull(c) {
+      if (at < bytes.length) c.enqueue(bytes.subarray(at, at += INFLATE_SLICE));
+      else c.close();
+    },
+  }, { highWaterMark: 0 });
+  const reader = input.pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const pieces = [];
+  let size = 0n;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return pieces;
+    size += BigInt(value.byteLength);
+    if (size > limit) {
+      await reader.cancel();
+      throw new RangeError(`inflate ${id} expands past its limit of ${limit} bytes`);
+    }
+    pieces.push(value);
+  }
 }
 
 export class Module {
@@ -607,7 +646,7 @@ export class Module {
     await Promise.all([...tagged, legacy]);
   }
 
-  async answer({ kind, path, body, method, params, id, file, offset, length, count, started }) {
+  async answer({ kind, path, body, method, params, id, file, offset, length, count, started, limit }) {
     if (kind === FETCH) {
       const bytes = await this.host.fetch(path);
       await this.turn([BYTES, this.place(bytes), bytes.length, ...this.host.size(), 0, 0]);
@@ -654,6 +693,16 @@ export class Module {
       if (bytes.length !== count)
         throw new RangeError(`occlude ${id} gave ${bytes.length} bytes for ${count} boxes`);
       await this.turn([OCCLUDED, this.place(bytes), bytes.length, 0, id, ...this.host.size()]);
+    } else if (kind === INFLATE) {
+      let done, pieces;
+      try {
+        pieces = await expand(body, limit, id);
+        done = 1n;
+      } catch (error) {
+        [done, pieces] = [0n, [encoder.encode(String(error))]];
+      }
+      const size = pieces.reduce((n, piece) => n + piece.byteLength, 0);
+      await this.turn([INFLATED, this.place(...pieces), size, id, 0, done, 0]);
     } else {
       const { status, bytes } = await this.host.post(path, body);
       await this.turn([ANSWERED, this.place(bytes), bytes.length, status, 0, 0, 0]);
@@ -699,6 +748,7 @@ export class Module {
         else if (kind === READ) requests.push(this.read(a, b, c));
         else if (kind === PICK) requests.push(this.pick(a, b, c));
         else if (kind === OCCLUDE) requests.push(this.occlude(a, b, c));
+        else if (kind === INFLATE) requests.push(this.inflate(a, b, c));
         else this.record(kind, a, b, c);
       }
     } catch (e) {
@@ -817,6 +867,15 @@ export class Module {
     return { kind: OCCLUDE, id, count, started: this.host.occlude(boxes, id) };
   }
 
+  // A tagged inflate: the u64 limit, then a copy of the raw deflate bytes.
+  inflate(a, b, id) {
+    if (id <= 0n) throw new RangeError(`an inflate needs a positive id, got ${id}`);
+    const s = this.span(a, b);
+    if (b < 8n) throw new RangeError(`an inflate's limit needs 8 bytes, got ${b}`);
+    const limit = new DataView(s.buffer, s.byteOffset, s.byteLength).getBigUint64(0, true);
+    return { kind: INFLATE, id, limit, body: s.slice(8) };
+  }
+
   // Writes the event's cells, 0 in each one past those it gives.
   write(event) {
     if (this.event === null) throw new Error("an event before the module's hello");
@@ -850,7 +909,7 @@ export class Module {
     return out;
   }
 
-  // Every record but a request, an rpc, a read, a pick or an occlude.
+  // Every record but a request, an rpc, a read, a pick, an occlude or an inflate.
   record(kind, a, b, c) {
     switch (kind) {
       case HELLO:

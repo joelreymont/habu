@@ -1,7 +1,8 @@
-\ app.f - real Wasm fixture for the turn protocol's rpc, after and read records
-\ and its notified, tick, file and chunk events, built by `tools/hb-build.f --
-\ --target wasm`, whose entry is MAIN. Each event it reads answers a text record
-\ naming its fields; typed text names the record to make. A key event answers
+\ app.f - real Wasm fixture for the turn protocol's rpc, after, read and
+\ inflate records and its notified, tick, file, chunk and inflated events,
+\ built by `tools/hb-build.f -- --target wasm`, whose entry is MAIN. Each
+\ event it reads answers a text record naming its fields, but a chunk read
+\ for INFLATING; typed text names the record to make. A key event answers
 \ key <text> <mods>, so a page control's key turn shows; typed "svg" sends an
 \ svg record and "draw" a draw of 0 rows, which removes it, so a page shows
 \ what it does while a drawing stands in the canvas's place. Typed "toolbar"
@@ -29,6 +30,10 @@ variable TEXT-U
 \ The last file event's number and size.
 variable FILE-NO
 variable FILE-SIZE
+\ Typed "inflate <limit>" reads the last file whole; its chunk is then sent as
+\ inflate 9 under that limit in place of its chunk text.
+TYPED-VARIABLE INFLATING bool
+variable INFLATE-LIMIT
 \ A draw's matrix, all zeros; a draw of 0 rows reads it and draws nothing.
 64 BUFFER: MATRIX
 
@@ -101,6 +106,17 @@ variable FILE-SIZE
    12 file offset length RECORD ;
 
 
+: INFLATE ( n -- )
+   {: id:n :}
+   21 SPAN BYTES>N SPAN-U @ id RECORD ;
+
+
+\ The decimal digits [at, at + u) as a number.
+: DECIMAL ( n n -- n )
+   {: at:n u:n :}
+   0  u 0 ?do  10 *  at i + >BYTES c@ 48 - +  loop ;
+
+
 : IS? ( n n str -- bool )
    {: at:n u:n t:str :}
    u t STR:LEN <> if false exit then
@@ -159,6 +175,13 @@ variable FILE-SIZE
    at u s" read end" IS? if FILE-NO @ FILE-SIZE @ 3 - 3 READ exit then
    at u s" read past" IS? if FILE-NO @ FILE-SIZE @ 2 - 3 READ exit then
    at u s" read unknown" IS? if FILE-NO @ 1+ 0 1 READ exit then
+   \ Two bytes of reserved block type 3, which are not raw deflate.
+   at u s" inflate junk" IS? if
+      0 SPAN-U !  64 SPAN-CELL  $FF SPAN-C  $FF SPAN-C  10 INFLATE exit then
+   at u s" inflate zero id" IS? if 0 SPAN-U !  64 SPAN-CELL  0 INFLATE exit then
+   u 8 > if at 8 s" inflate " IS? if
+      at 8 + u 8 - DECIMAL INFLATE-LIMIT !  true INFLATING !
+      FILE-NO @ 0 FILE-SIZE @ READ exit then then
    at u s" svg" IS? if SVG exit then
    at u s" tree" IS? if TREE exit then
    at u s" toolbar" IS? if TOOLBAR exit then
@@ -212,12 +235,29 @@ variable FILE-SIZE
    3 EVENT@ SAY-N  4 EVENT@ DIGITS  TEXT-RECORD ;
 
 
+\ The chunk's bytes after its inflate's u64 limit, sent as inflate 9.
+: INFLATE-CHUNK ( n n -- )
+   {: at:n u:n :}
+   false INFLATING !
+   0 SPAN-U !  INFLATE-LIMIT @ SPAN-CELL
+   u 0 ?do at i + >BYTES c@ SPAN-C loop
+   9 INFLATE ;
+
+
 \ chunk <file> <offset> <buttons> <each byte in decimal, then a comma>
 : CHUNK ( -- )
    1 EVENT@ 2 EVENT@ {: at:n u:n :}
+   INFLATING @ if at u INFLATE-CHUNK exit then
    0 TEXT-U !
    s" chunk " SAY  3 EVENT@ SAY-N  4 EVENT@ SAY-N  5 EVENT@ SAY-N
    u 0 ?do at i + >BYTES c@ DIGITS 44 SAY-C loop
+   TEXT-RECORD ;
+
+
+\ inflated <id> <buttons> <the expanded bytes or the failure>
+: INFLATED ( -- )
+   0 TEXT-U !
+   s" inflated " SAY  3 EVENT@ SAY-N  5 EVENT@ SAY-N  1 EVENT@ 2 EVENT@ SAY-AT
    TEXT-RECORD ;
 
 
@@ -234,7 +274,8 @@ variable FILE-SIZE
    kind 14 = if NOTIFIED exit then
    kind 15 = if TICK exit then
    kind 16 = if FILE exit then
-   kind 17 = if CHUNK exit then ;
+   kind 17 = if CHUNK exit then
+   kind 22 = if INFLATED exit then ;
 
 public
 

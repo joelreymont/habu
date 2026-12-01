@@ -1,5 +1,5 @@
-\ app-test.f - the turn protocol's rpc, after and read records and its notified,
-\ tick, file and chunk events under bun: src/lib/browser/host-cli.mjs runs
+\ app-test.f - the turn protocol's rpc, after, read and inflate records and its
+\ notified, tick, file, chunk and inflated events under bun: src/lib/browser/host-cli.mjs runs
 \ test/browser/app.f's module through src/lib/browser/turn.js.
 \ test/wasm/device.f runs it, as does `bin/hb --load test/browser/app-test.f`
 \ from the tree's root. Chrome runs only when the test is loaded with
@@ -11,6 +11,7 @@
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
@@ -21,6 +22,7 @@ require test/wasm/harness.f
 require test/browser/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/zlib.f
 require src/lib/browser/app.f
 
 package BROWSER-APP-TEST
@@ -46,6 +48,9 @@ variable CHROME-U
 TYPED-VARIABLE WASM ^VEC:vector<u8>
 TYPED-VARIABLE PAGE ^VEC:vector<u8>
 TYPED-VARIABLE CODE ^VEC:vector<u8>
+TYPED-VARIABLE DEFLATED ^VEC:vector<u8>
+\ mesh.deflate's size.
+variable DEFLATED-U
 \ A rejected case's expected output, kept apart from SB, which labels build in.
 CAP BUFFER: BEFORE
 variable BEFORE-U
@@ -57,6 +62,8 @@ variable BEFORE-U
 : METHOD$ ( -- str )  s" ui/notifications/tool-résult" ;
 : DATA$ ( -- str )  s\" \x00\x01\x02\x03\x04\x05\x06\xFD\xFE\xFF" ;
 : NAME$ ( -- str )  s" naïve.bin" ;
+\ A mesh block's text: it repeats, so its raw deflate is shorter.
+: PAYLOAD$ ( -- str )  s" mesh block 7, mesh block 7, mesh block 7, mesh block 7: Zürich" ;
 \ The composed page's title, which HTML must escape and the view must pass
 \ to the host as it is, with its space run, LF and CR.
 : TITLE$ ( -- str )  s\" Zürich  <part>\x0A& \"co\"\x0D" ;
@@ -77,6 +84,18 @@ variable BEFORE-U
    u ;
 
 
+: BYTES ( -- ^VEC:vector<u8> )  HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+
+\ PAYLOAD$ as raw deflate, made natively, in mesh.deflate.
+: DEFLATED! ( -- )
+   BYTES DEFLATED !
+   PAYLOAD$ DEFLATED @ ZLIB:DEFLATE-RAW
+   DEFLATED @ VEC:BYTES {: d:str :}
+   d STR:LEN DEFLATED-U !
+   d s" mesh.deflate" FILE!
+   DEFLATED @ VEC:DELETE ;
+
+
 : SETUP ( -- )
    s" browser-app" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
@@ -87,7 +106,8 @@ variable BEFORE-U
    RESULT$ s" result.json" FILE!
    ERROR$ s" error.json" FILE!
    PARAMS$ s" params.json" FILE!
-   DATA$ s" data.bin" FILE! ;
+   DATA$ s" data.bin" FILE!
+   DEFLATED! ;
 
 
 : ARG+ ( str -- )  PROC-ARGV+ ;
@@ -136,6 +156,10 @@ variable BEFORE-U
 : TICK+ ( -- )  s" --tick" ARG+ ;
 : NOTIFY+ ( -- )  s" --notify" ARG+  METHOD$ ARG+  s" params.json" FILE-ARG+ ;
 : FILE+ ( -- )  s" --file" ARG+  NAME$ ARG+  s" data.bin" FILE-ARG+ ;
+
+\ Typed "inflate <limit>": the module reads mesh.deflate and inflates it.
+: INFLATE+ ( n -- )
+   SB-RESET  s" inflate " SB-APPEND  FMT:SB-INT  SB$ TYPED+ ;
 
 : LINE ( str -- )
    SB-APPEND  10 SB-APPEND-C ;
@@ -227,11 +251,13 @@ variable BEFORE-U
    OUT$ s" file.out" SAME ;
 
 
-\ Each answered, notified, file and chunk run frees its delivery.
+\ Each answered, notified, file, chunk and inflated run frees its delivery.
 : FREED-CASE ( -- )
    s" freed: four rounds of deliveries end with the memory one does"
    MOD MOD-U @ >str [: s" rpc" TYPED+  s" 1" s" result.json" ANSWER-RPC+
-      NOTIFY+  FILE+  s" read start" TYPED+ ;]
+      NOTIFY+  FILE+  s" read start" TYPED+
+      s" --file" ARG+  s" mesh.deflate" ARG+  s" mesh.deflate" FILE-ARG+
+      PAYLOAD$ STR:LEN INFLATE+ ;]
    BROWSER-MEMORY-TEST:FREED ;
 
 
@@ -279,6 +305,7 @@ variable BEFORE-U
    s" array params" s" params JSON must be an object" REJECT
    s" bad json" s" params JSON is invalid" REJECT
    s" zero id" s" an rpc needs a positive id" REJECT
+   s" inflate zero id" s" an inflate needs a positive id" REJECT
    s" read past" s" outside file 1's 10" REJECT-READ
    s" read unknown" s" which no file event delivered" REJECT-READ
    \ TextDecoder's wording is the engine's.
@@ -306,8 +333,6 @@ variable BEFORE-U
       some OF ENDOF
    ;MATCH CHROME-U ! ;
 
-: BYTES ( -- ^VEC:vector<u8> )  HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
-
 : PAGE! ( -- )
    MOD MOD-U @ >str FS:FILE-SIZE {: wu:n :}
    BYTES WASM !  WASM @ wu VEC:ENSURE
@@ -322,6 +347,32 @@ variable BEFORE-U
    w CODE @ MCP-APP:CODE+
    CODE @ VEC:BYTES s" code.json" FILE!
    CODE @ VEC:DELETE  WASM @ VEC:DELETE ;
+
+
+: READ-LINE ( -- )
+   s" read 1 0 " SB-APPEND  DEFLATED-U @ FMT:SB-INT  10 SB-APPEND-C ;
+
+: INFLATE-CASE ( -- )
+   HOST-OPEN  s" --file" ARG+  s" mesh.deflate" ARG+  s" mesh.deflate" FILE-ARG+
+   PAYLOAD$ STR:LEN INFLATE+  PAYLOAD$ STR:LEN 1- INFLATE+
+   s" inflate: every turn, read and inflate runs" T-LABEL
+   HOST SUCCEEDED
+   HELLO  s" text file mesh.deflate " SB-APPEND  DEFLATED-U @ FMT:SB-INT  s"  1" LINE
+   READ-LINE  s" text inflated 9 1 " SB-APPEND  PAYLOAD$ LINE
+   READ-LINE  s" text inflated 9 0 RangeError: inflate 9 expands past its limit of " SB-APPEND
+   PAYLOAD$ STR:LEN 1- FMT:SB-INT  s"  bytes" LINE
+   s" inflate: native raw deflate expands at its exact limit; past it answers buttons 0" T-LABEL
+   OUT$ s" inflate.out" SAME ;
+
+
+\ The failure's wording is the engine's.
+: JUNK-CASE ( -- )
+   HOST-OPEN  s" inflate junk" TYPED+
+   s" inflate junk: the turn runs" T-LABEL
+   HOST SUCCEEDED
+   HELLO  s" text inflated 10 0 " SB-APPEND
+   s" inflate junk: bytes that are not raw deflate answer buttons 0" T-LABEL
+   OUT$ SB$ STR:STARTS-WITH? TTRUE ;
 
 
 : CHROME-CASE ( -- )
@@ -359,6 +410,8 @@ public
    NOTIFY-CASE
    FILE-CASE
    FREED-CASE
+   INFLATE-CASE
+   JUNK-CASE
    MALFORMED-CASES
    CHROME-CASE
    T-REPORT ;
