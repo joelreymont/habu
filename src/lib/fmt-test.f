@@ -51,6 +51,9 @@ using FMT
 : NEG-U-CASE ( -- )        SB-RESET -1 SB-U ;
 : OVERFLOW-FIX-CASE ( -- ) SB-RESET 1000000000000000000.0 2 SB-FIX ;     \ 1e18 * 10^2 overflows i64
 : OVERFLOW-2P63-CASE ( -- ) SB-RESET 4611686018427387904.0 2.0 f* 0 SB-FIX ;  \ boundary is exclusive at 2^63
+: FIX-HIGH-CASE ( -- ) SB-RESET 0.0 19 SB-FIX ;
+: FIX-LOW-CASE ( -- ) SB-RESET 1234.5 -1 SB-FIX ;
+: PFN-HIGH-CASE ( -- ) 0.0 20 F.N ;
 : SCALED-LOW-CASE ( -- ) 1 -1 SB-SCALED ;
 : SCALED-HIGH-CASE ( -- ) 1 19 SB-SCALED ;
 : SCI-LOW-CASE ( -- ) 1.0 -1 SB-SCI ;
@@ -106,6 +109,7 @@ using FMT
    9.999   2 s" 10.00"  T-FIX         \ round half-up carries into the integer part
    45.0    0 s" 45"     T-FIX         \ zero places omits the point
    0.0     2 s" 0.00"   T-FIX
+   0.0    18 s" 0.000000000000000000" T-FIX  \ 18 places, the most SB-FIX writes
    9223372036854774784.0 0 s" 9223372036854774784" T-FIX  \ 2^63-1024: largest scaled magnitude that fits
    0.0 16 s" 0.0000000000000000e0" T-SCI
    -0.0 16 s" -0.0000000000000000e0" T-SCI
@@ -163,6 +167,12 @@ using FMT
    [: 0 22 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: OVERFLOW-FIX-CASE ;]  E-FMT-OVERFLOW TTHROWSQ
    [: OVERFLOW-2P63-CASE ;] E-FMT-OVERFLOW TTHROWSQ \ exactly 2^63 does not fit i64
+   [: FIX-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
+   SB$ s" " T$=
+   [: FIX-LOW-CASE ;] E-FMT-DOMAIN TTHROWSQ
+   SB$ s" " T$=
+   [: PFN-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
+   SB$ s" " T$=
    [: SCI-LOW-CASE ;] E-FMT-DOMAIN TTHROWSQ
    [: SCI-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
    [: SCI-INF-CASE ;] E-FMT-DOMAIN TTHROWSQ

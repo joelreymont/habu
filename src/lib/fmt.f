@@ -176,39 +176,10 @@ public
 
 private
 
-400 constant FL-EXP-MAX                     \ past binary64's range both ways
-22 constant FL-SCALE-CHUNK                  \ 10^0 through 10^22 are exact binary64
-
 : POW10+ ( n -- r ) {: k:n :}
    1.0 k 0 ?do
       10.0 f*
    loop ;
-
-
-: FL-CLAMP-EXP ( n -- n ) {: k :}
-   k FL-EXP-MAX > if FL-EXP-MAX exit then
-   k FL-EXP-MAX negate < if FL-EXP-MAX negate exit then
-   k ;
-
-
-: FL-SCALE-UP ( r n -- r ) {: k:n :}
-   k FL-SCALE-CHUNK / 0 ?do FL-SCALE-CHUNK POW10+ f* loop
-   k FL-SCALE-CHUNK mod POW10+ f* ;
-
-
-: FL-SCALE-DOWN ( r n -- r ) {: k:n :}
-   k FL-SCALE-CHUNK / 0 ?do FL-SCALE-CHUNK POW10+ f/ loop
-   k FL-SCALE-CHUNK mod POW10+ f/ ;
-
-
-: FL-SCALE-F ( r n -- r ) FL-CLAMP-EXP {: k:n :}
-   dup 0.0 f= if exit then
-   k 0 >= if k FL-SCALE-UP else k negate FL-SCALE-DOWN then ;
-
-\ Binary64 rounds each chunk's product or quotient, so the result need not be
-\ the nearest double.
-: POW10 ( n -- r )
-   1.0 swap FL-SCALE-F ;
 
 : POW10I ( n -- n ) {: k :}
    1  0 FMT-IX !
@@ -232,13 +203,14 @@ private
 : FIT-I64 ( r -- )
    STR:MAX-I64 s>f f< 0= if E-FMT-OVERFLOW throw then ;
 
-\ SB-FIX appends a float with exactly k decimal places, rounded half-up (k=0
-\ omits the point).
+\ SB-FIX appends a float with exactly k decimal places, k from 0 through 18,
+\ rounded half-up (k=0 omits the point).
 public
 
 : SB-FIX ( r n -- ) {: k :}
+   k 0 < k 18 > or if E-FMT-DOMAIN throw then
    dup f0< if STR:MINUS SB-APPEND-C fnegate then
-   k POW10 f*  0.5 f+                       \ rounded scaled magnitude ( r >= 0 )
+   k POW10+ f*  0.5 f+                      \ rounded scaled magnitude ( r >= 0 )
    dup FIT-I64
    f>s {: scaled:n :}
    k POW10I {: ps :}
