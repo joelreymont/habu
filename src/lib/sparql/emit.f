@@ -4012,17 +4012,29 @@ STRUCTURE fixes DERIVE addr
          c BINDING-SHAPE @ +PRESENTED
    loop u ;
 
-\ The NULL chain of presented columns cs, a rel of out's texts: piece k
-\ is column k as a branch binding none of it writes it, `, NULL AS vK`.
-: NULL-CHAIN ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
+\ A NULL chain: a rel of columns, each a text that may take several
+\ pieces, and the last piece of each.
+STRUCTURE chain DERIVE addr
+   FIELD rel ^rel
+   FIELD ends ^VEC:vector<^piece>
+;STRUCTURE
+
+\ The NULL chain of presented columns cs, of out's texts: column k as a
+\ branch binding none of it writes it, `, NULL AS vK`.
+: NULL-CHAIN ( ^plan ^rel ^VEC:vector<binding> -- ^chain )
    {: plan out:^ cs:^ :}
-   out REL-TEXTS @ NEW-REL {: ch:^ :}
+   out REL-TEXTS @ {: ts:^ :} ts TEXTS-AL @ {: al:^ :}
+   ts NEW-REL {: ch:^ :}
+   al cs VEC:COUNT [type] ^piece VEC:NEW {: ends:^ :}
    cs VEC:COUNT 0 ?do
       i 0<> if ch s" ," +SQL then
       cs i VEC:AT {: c:^ :}
       ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL
       ch s"  AS " +SQL ch c BINDING-VAR @ +NAME ch NULL-PTR END-OPEN
-   loop ch ;
+      ch REL-LAST @ ends i VEC:AT !
+   loop
+   al [type] chain ALLOC:NEW {: chain:^ :}
+   ch chain CHAIN-REL ! ends chain CHAIN-ENDS ! chain ;
 
 \ Appends `, x AS vK`, presented column k, with no comma before column 0.
 : +COLUMN-AT ( ^plan ^rel ^VEC:vector<binding> n -- )
@@ -4030,15 +4042,21 @@ STRUCTURE fixes DERIVE addr
    k 0<> if out s" ," +SQL then
    cs k VEC:AT {: c:^ :} plan out c c BINDING-SHAPE @ +COLUMN ;
 
-: NTH-PIECE ( ^rel n -- ^piece )
-   {: r:^ k:n :} r REL-FIRST @ k 0 ?do r swap NEXT-PIECE loop ;
+: COLUMN-LAST ( ^chain n -- ^piece )
+   {: c:^ k:n :} c CHAIN-ENDS @ k VEC:AT @ ;
 
-\ The bytes of the rel's pieces k up to j.
-: RUN-BYTES ( ^rel n n -- n )
-   {: r:^ k:n j:n :}
-   0 r k NTH-PIECE j k - 0 ?do
-      {: m:n p:^ :} m p PIECE-TEXT @ STR:LEN + r p NEXT-PIECE
-   loop drop ;
+: COLUMN-FIRST ( ^chain n -- ^piece )
+   {: c:^ k:n :}
+   k 0= if c CHAIN-REL @ REL-FIRST @ exit then
+   c k 1- COLUMN-LAST PIECE-NEXT @ ;
+
+\ The bytes of the chain's columns k up to j.
+: RUN-BYTES ( ^chain n n -- n )
+   {: c:^ k:n j:n :}
+   c j 1- COLUMN-LAST {: last:^ :}
+   0 c k COLUMN-FIRST begin dup last <> while
+      {: m:n p:^ :} m p PIECE-TEXT @ STR:LEN + p PIECE-NEXT @
+   repeat PIECE-TEXT @ STR:LEN + ;
 
 \ The first of the columns cs from k on that bindings bs bind, else
 \ their count.
@@ -4050,16 +4068,17 @@ STRUCTURE fixes DERIVE addr
 
 \ Appends presented columns k up to j, none of which the branch binds: a
 \ view of their NULL chain pieces if longer than its rel and piece.
-: +RUN ( ^plan ^rel ^VEC:vector<binding> ^rel n n -- )
+: +RUN ( ^plan ^rel ^VEC:vector<binding> ^chain n n -- )
    {: plan out:^ cs:^ ch:^ k:n j:n :}
    ch k j RUN-BYTES [type] rel width>n [type] piece width>n + > if
-      out ch ch k NTH-PIECE ch j 1- NTH-PIECE 0 +SPAN exit
+      out ch CHAIN-REL @ ch k COLUMN-FIRST ch j 1- COLUMN-LAST 0 +SPAN exit
    then
    j k ?do plan out cs i +COLUMN-AT loop ;
 
 \ Appends the columns of u, branch b presented, from k on, and answers
 \ the NULL chain: ch, else made on the first column b binds none of.
-: +PRESENTED-LIST ( ^plan ^rel ^relation ^relation n ^rel -- ^rel )
+: +PRESENTED-LIST ( ^plan ^rel ^relation ^relation n ^chain
+      -- ^chain )
    {: plan out:^ b:^ u:^ from:n ch:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    u RELATION-BINDINGS @ {: cs:^ :}
@@ -4089,8 +4108,8 @@ STRUCTURE fixes DERIVE addr
 
 \ Appends `SELECT <cols> FROM ... WHERE ...` of r as cols presents it, x as
 \ rn unless empty, the WHERE as ok where ok holds; answers the NULL chain.
-: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool ^rel
-      -- ^rel )
+: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool ^chain
+      -- ^chain )
    {: plan out:^ r:^ cols:^ x:str ok:bool ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
@@ -4102,7 +4121,8 @@ STRUCTURE fixes DERIVE addr
 
 \ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns,
 \ then arm a's as cols presents them; answers the NULL chain.
-: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> ^rel -- ^rel )
+: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> ^chain
+      -- ^chain )
    {: plan out:^ a:^ alias:str cols:^ ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
@@ -4553,8 +4573,8 @@ STRUCTURE fixes DERIVE addr
 
 \ Appends branch b, at record k, of the union of columns cols to out, its
 \ WHERE a column ok where ok holds; ch holds the NULL chain.
-: +UNION-BRANCH ( n ^relation ^plan ^rel ^VEC:vector<binding> bool ^^rel
-      -- )
+: +UNION-BRANCH ( n ^relation ^plan ^rel ^VEC:vector<binding> bool
+      ^^chain -- )
    {: k:n b:^ plan out:^ cols:^ ok:bool ch:^ :}
    k 0<> if out s"  UNION ALL " +TEXT then
    plan out b cols s" " ok ch @ +BRANCH ch ! ;
@@ -4564,7 +4584,7 @@ STRUCTURE fixes DERIVE addr
 : +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool -- )
    {: plan out:^ it:^ cols:^ ok:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL 1 [type] ^rel VEC:NEW 0 VEC:AT {: ch:^ :}
+   plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    out s" (" +TEXT
    plan it ok false [: plan out cols ok ch +UNION-BRANCH false ;]
@@ -7623,7 +7643,7 @@ STRUCTURE term-list DERIVE addr
    [: >r 0= >r plan cols r> r> +BRANCH-COLUMNS ;] EACH-NODE {: count:n :}
    plan NEW-SQL {: out:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL 1 [type] ^rel VEC:NEW 0 VEC:AT {: ch:^ :}
+   plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    out s" (" +TEXT
    plan down up var kept lists reds false

@@ -1353,6 +1353,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?x WHERE { { t:1 rdfs:label ?x } UNION { t:1 t:30 ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'Lathe'}},{'x':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   \ The last branch binds none of five columns, so it writes five NULLs;
+   \ one NULL column's text here crosses a chunk end and takes two pieces.
+   s" SELECT ?a ?b ?c ?l ?w WHERE { { OPTIONAL { t:1 t:80 ?c . } t:2 ^t:80 ?c . ?a t:20 t:3 . } UNION { ?a t:20 t:4 . } UNION { { { t:5 t:20 ?a . ?b t:20 ?a . ?a rdfs:label ?l . FILTER( ?l != 'Lathe' ) } ?c t:30 1 . ?c t:30 ?w . } UNION { { ?c rdfs:label 'Lathe' . } UNION { ?a a ?b . } } UNION { t:1 rdfs:label 'Mill' . } } }"
+   s" {'head':{'vars':['a','b','c','l','w']},'results':{'bindings':[{'c':{'type':'uri','value':'urn:test:1'}},{'a':{'type':'uri','value':'urn:test:1'},'b':{'type':'uri','value':'urn:test:10'}},{'a':{'type':'uri','value':'urn:test:2'},'b':{'type':'uri','value':'urn:test:10'}},{'a':{'type':'uri','value':'urn:test:3'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:4'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:5'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:40'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:41'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:42'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:43'},'b':{'type':'uri','value':'urn:test:12'}}]}}"
    EXPECT ;
 
 : MINUSES ( -- )
