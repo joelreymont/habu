@@ -12,6 +12,8 @@ require src/compiler/fixed-body.f
 require src/core/checker.f
 require src/compiler/native/checker-owner.f
 require src/compiler/workspace.f
+require src/lib/le.f
+require src/arch/wasm/leb.f
 
 package NDICT
 EXPORT BOOT:data-base
@@ -342,8 +344,44 @@ public
    rec XREF-START  rec XREF-LEN +  >TRAILER-CELL BYTE-VIEW {: at:^ :}
    at  at c@ 4 + -4 and >str ;
 
-: COPY-STEPS ( ^n -- str )
-   COPY-TRAILER STR:DATA {: at:^ :}  at 1+  at c@ >str ;
+private
+\ Trailer t's steps, after its count byte; none for an empty t.
+: TRAILER-STEPS ( str -- str ) {: t:str :}
+   t STR:LEN 0= if t exit then
+   t STR:DATA 1+  t STR:DATA c@  >str ;
+public
+
+: COPY-STEPS ( ^n -- str ) COPY-TRAILER TRAILER-STEPS ;
+
+\ A step is its code, then its value: an operation's code (1..58) has none,
+\ STEP-LIT a signed LEB128 literal, STEP-ADDR a data address in 8 bytes, low
+\ byte first, which a saved object and an image relocate in place.
+0 constant STEP-LIT
+255 constant STEP-ADDR
+
+\ The step at offset at of steps s: its code, its value, 0 for an operation,
+\ and the next step's offset.
+: STEP-NEXT ( str n -- n n n ) {: s:str at:n :}
+   s STR:DATA at + c@ {: op:n :}
+   s STR:DATA at 1+ + {: a:^ :}
+   op STEP-LIT = if
+      a  s STR:LEN at 1+ -  >str WLEB:S64@ {: v:n len:n :}
+      op v  at 1+ len + exit
+   then
+   op STEP-ADDR = if  op  a LE:U64@  at 9 + exit  then
+   op 0  at 1+ ;
+
+\ Q runs on each address step of trailer t, given the offset of its 8 bytes
+\ from t's start and its value.
+: EACH-ADDR-STEP ( R str [ R n n -- R ] -- R )
+   {: t:str q :}
+   t TRAILER-STEPS {: s:str :}
+   0 begin dup s STR:LEN < while
+      {: at:n :}
+      s at STEP-NEXT {: op:n v:n next:n :}
+      op STEP-ADDR = if  at 2 + v q execute  then
+      next
+   repeat drop ;
 
 \ ---- and the engine word a does> body leaves through --------------------------
 private

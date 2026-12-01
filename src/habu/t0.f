@@ -2039,30 +2039,28 @@ DYNAMIC-BUFFER COUNT-SLOT n
 
 \ ---- copy words --------------------------------------------------------------
 \ COPY WORDS. A copy word's body is at most COPY-MAX steps: an integer, real or
-\ character literal, a `constant`'s value, an operation INLINE lowers with no
-\ call over one-cell operands, and the steps of a copy word it mentions. A
-\ mention lowers the steps in the caller's registers instead of a call
-\ (REPLAY); one whose last step is a comparison stays a call unless the
-\ caller's next row branches on it, since a flag costs more than a call. The
-\ publisher places after the word's code the steps' byte count, the steps, each
-\ its operation's code or STEP-LIT and the literal's signed LEB128, and zero
-\ bytes to a whole instruction (CODED$); the count is one byte, so COPY-MAX is
-\ at most 23.
+\ character literal, a `constant`'s value, a data word's address, an operation
+\ INLINE lowers with no call over one-cell operands, and the steps of a copy
+\ word it mentions. A mention lowers the steps in the caller's registers
+\ instead of a call (REPLAY); one whose last step is a comparison stays a call
+\ unless the caller's next row branches on it, since a flag costs more than a
+\ call. The publisher places the steps after the word's code (CODED$); their
+\ byte count is one byte, so COPY-MAX is at most 23.
 \
 \ The recorder reads the definition's rows as the walk lowers them and is
-\ RECORDING or LOST. Its inputs: a literal (LIT+) or an operation (OP+) adds a
-\ step, a replayed mention (REPLAY) adds its steps, and any other row, a wide
-\ operand, an operation of UNSTEPPED? or a step past COPY-MAX (LOSE) goes to
-\ LOST, which no input leaves. A walk starts RECORDING, a `does>` definer's
-\ and a `define-word` product's LOST. PUBLISH-IT reads the state once, at `;`.
+\ RECORDING or LOST. Its inputs: a literal (LIT+), a data address (ADDR-STEP+)
+\ or an operation (OP+) adds a step, a replayed mention (REPLAY) adds its
+\ steps, and any other row, a wide operand, an operation of UNSTEPPED? or a
+\ step past COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
+\ RECORDING, a `does>` definer's and a `define-word` product's LOST.
+\ PUBLISH-IT reads the state once, at `;`.
 4 constant COPY-MAX
 0 constant LOST
 1 constant RECORDING
 variable RECORDER
 variable STEPS-N                     \ the steps recorded
 DYNAMIC-BUFFER STEP-OP n
-DYNAMIC-BUFFER STEP-VAL n            \ a literal step's value
-0 constant STEP-LIT                  \ a literal's STEP-OP, no operation's code
+DYNAMIC-BUFFER STEP-VAL n            \ a literal's or address's value
 10 constant LEB-MOST                 \ the bytes of the longest signed LEB128
 DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
 variable GIVEN-N                     \ the steps of the word mentioned
@@ -2084,7 +2082,9 @@ DYNAMIC-BUFFER GIVEN-VAL n
    op k STEP-OP !  v k STEP-VAL !
    k 1+ STEPS-N ! ;
 
-: LIT+ ( n -- ) STEP-LIT swap STEP+ ;
+: LIT+ ( n -- ) NDICT:STEP-LIT swap STEP+ ;
+
+: ADDR-STEP+ ( n -- ) NDICT:STEP-ADDR swap STEP+ ;
 
 \ How many operands operation code compares: `0=` `0<` one, `=` `<` `>` `<>`
 \ `<=` `>=` two, any other operation none.
@@ -2095,7 +2095,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 \ Whether the last k steps are literals.
 : LITS? ( n -- bool ) {: k:n :}
    STEPS-N @ k < if false exit then
-   true  STEPS-N @ dup k - ?do i STEP-OP @ STEP-LIT = and loop ;
+   true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
 \ `/` and `mod`, which may lower to a call, and `2>r` `2r>` `2r@`, which use the
 \ return stack.
@@ -2121,8 +2121,10 @@ DYNAMIC-BUFFER GIVEN-VAL n
    code 0 STEP+ ;
 
 : CODE-STEP ( n n -- n ) {: at:n k:n :}
-   k STEP-OP @  at CODED c!
-   k STEP-OP @ STEP-LIT <> if at 1+ exit then
+   k STEP-OP @ {: op:n :}
+   op at CODED c!
+   op NDICT:STEP-ADDR = if  k STEP-VAL @  at 1+ CODED LE:U64!  at 9 + exit  then
+   op NDICT:STEP-LIT <> if at 1+ exit then
    k STEP-VAL @  at 1+ CODED LEB-MOST SPAN:MAKE  WLEB:S64!  at 1+ + ;
 
 \ The recorded steps' trailer.
@@ -2143,14 +2145,11 @@ DYNAMIC-BUFFER GIVEN-VAL n
    0 GIVEN-N !
    0 begin dup s STR:LEN < while
       {: at:n :}
+      s at NDICT:STEP-NEXT {: op:n v:n next:n :}
       GIVEN-N @ {: k:n :}
-      s STR:DATA at + c@ {: op:n :}
-      op k GIVEN-OP !  0 k GIVEN-VAL !
-      op STEP-LIT = if
-         s STR:DATA at 1+ +  s STR:LEN at 1+ -  >str WLEB:S64@ {: v:n len:n :}
-         v k GIVEN-VAL !  at 1+ len +
-      else at 1+ then
+      op k GIVEN-OP !  v k GIVEN-VAL !
       k 1+ GIVEN-N !
+      next
    repeat drop ;
 
 : GIVEN-COMPARES? ( -- bool )
@@ -2169,7 +2168,8 @@ DYNAMIC-BUFFER GIVEN-VAL n
 : LOWER-STEP ( n -- ) {: k:n :}
    GIVEN-N @ 1- k - STEPS-LEFT !
    k GIVEN-OP @ {: op:n :}
-   op STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
+   op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
+   op NDICT:STEP-ADDR = if k GIVEN-VAL @ -1 PUSH-ADDR exit then
    TXT$ op INLINE drop ;
 
 : REPLAY ( -- )
@@ -2254,7 +2254,7 @@ EXPORT CHECK:WF-N@
       to COMP-BODY:VALUE NDICT:BOUND-VALUE dup LIT+ PUSH-CONST exit
    then
    kind DKIND:ADDR = if
-      LOSE  to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  r PUSH-ADDR exit
+      to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  r PUSH-ADDR exit
    then
    ORD @ 1- {: at:n :}
    at MEMBER-INLINE? if LOSE exit then

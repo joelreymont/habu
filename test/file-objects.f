@@ -70,7 +70,8 @@ package FILE-OBJECTS-TEST
 46 constant MOVED-LAST                   \ and its last part's
 47 constant ZERO-EXTENT                  \ zero-extent.f's, a 1 MiB buffer nothing writes,
 48 constant ZERO-EXTENT-MAIN             \ and zero-extent-main.f's
-49 constant TAILS                        \ TAIL$'s tails
+49 constant ADDR-A                       \ the address sequence's a.f's
+50 constant TAILS                        \ TAIL$'s tails
 54 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -269,6 +270,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i MOVED-LAST = if s" /moved/four.f+5.hfo" exit then
    i ZERO-EXTENT = if s" /test/fixtures/file-objects/zero-extent.f.hfo" exit then
    i ZERO-EXTENT-MAIN = if s" /test/fixtures/file-objects/zero-extent-main.f.hfo" exit then
+   i ADDR-A = if s" /addr/a.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -1516,6 +1518,45 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" CP3" WHICH!  s" main.f" s" prog-cp-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-cp" L$ s" prog-cp-cold" SAME-FILE? TTRUE ;
 
+\ The address sequence's p.f, whose data is the text's cells.
+: WRITE-ADDR-P ( str -- ) {: v:str :}
+   s" package FILE-OBJECTS-ADDR-P public " SRC+  v SRC+  s\"  ;package\n" SRC+
+   s" p.f" NEST-WRITE ;
+
+\ main.f requires p.f, then a.f, whose copy word N@ reads its variable N, then b.f's B, which
+\ mentions N@; MAIN stores 7 in N and prints B.
+: WRITE-ADDR ( -- )
+   L$ s" addr" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   s" variable P" WRITE-ADDR-P
+   s\" package FILE-OBJECTS-ADDR public variable N : N@ ( -- n ) N @ ; ;package\n" SRC+
+   s" a.f" NEST-WRITE
+   s" a.f" REQUIRE+
+   s\" package FILE-OBJECTS-ADDR-B public : B ( -- n ) FILE-OBJECTS-ADDR:N@ ; ;package\n" SRC+
+   s" b.f" NEST-WRITE
+   s" p.f" REQUIRE+  s" a.f" REQUIRE+  s" b.f" REQUIRE+
+   s\" : MAIN ( -- ) 7 FILE-OBJECTS-ADDR:N ! FILE-OBJECTS-ADDR-B:B . ;\n" SRC+
+   s" main.f" NEST-WRITE ;
+
+\ N@'s steps field as a.f's object holds it: its 8-byte length 12, the steps' count byte 10, then
+\ an address step, its code 255 and its 8 bytes, which an object leaves zero.
+: N@-FIELD ( -- str ) s\" \x0C\x00\x00\x00\x00\x00\x00\x00\x0A\xFF\x00\x00\x00\x00\x00\x00\x00\x00" ;
+
+\ Guards a copy word's address steps: N@ is a copy word whose steps hold N's address; after p.f grows
+\ by a cell, which moves N, AD2 links a.f and its image, which links hb's files, has the bytes of
+\ AD3's, a cold build's, and prints N's 7.
+: ADDR-CASE ( CMD:command -- CMD:command )
+   WRITE-ADDR
+   s" AD" WHICH!  s" main.f" s" prog-ad" F$ true OUT-RC BUILT? 0= if exit then
+   ADDR-A KEEP
+   s" variable P variable Q" WRITE-ADDR-P
+   s" AD2" WHICH!  s" main.f" s" prog-ad" F$ true OUT-RC BUILT? 0= if exit then
+   s" the build links a.f" ADDR-A LINKED
+   s" a.f's object holds N@'s address step" LABEL  ADDR-A N@-FIELD OBJECT-HOLDS? TTRUE
+   s" prog-ad" s\" 7\n" s" the image prints N" NEST-RUN
+   s" cold" NEST-PATH$ FS:MAKE-DIR
+   s" AD3" WHICH!  s" main.f" s" prog-ad-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
+   s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
+
 \ prog-n's inode and change time, seconds and nanoseconds.
 : PROG-N-STAMP ( -- n n n )
    L$ s" prog-n" IN$ FS:PATH-IDENTITY nip
@@ -2731,7 +2772,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE EXPORT-CASE
-      MOVED-CASE COPY-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
+      MOVED-CASE COPY-CASE ADDR-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READ-CASE LIST-CASE LINK-CASE TASK-CASE
       SAMEFILE-CASE ANCHORED-CASE SPAWN-CASE ZIP-CASE KIND-CASE ARENA-CASE PFIELD-CASE
       MUTUAL-CASE

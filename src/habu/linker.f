@@ -1773,17 +1773,28 @@ variable SHADOW-AT                   \ SHADOW-ROW's cursor in the shadow rows
    row NSHADOW:ENTRY@ 0<> if -1 exit then
    row NSHADOW:EMISSION@ ;
 
+\ An address step's value v, whose 8 bytes in PIECES start at offset at: the bytes zero, then
+\ the value's data reference.
+: STEP-REF+ ( n n -- )
+   {: at:n v:n :}
+   0  PIECES @ at VEC:AT  LE:U64!
+   v DATA-REF+ 0= if E-COMP-STATE throw then ;
+
 \ The record's dispatch cell, a defer's trailer cell, as a data reference, 5 for none; then a
-\ copy word's steps trailer as a field, empty for any other word.
+\ copy word's steps trailer as a field, empty for any other word, each address step's 8 bytes zero,
+\ and after it each address step's data reference in order (MAKE-DEF).
 : DISPATCH+ ( ^n -- )
    {: rec:^ :}
    rec NDICT:TRAILER-CELL {: cell:n :}
    cell 0= if 5 PIECES @ U64+ else
       cell DATA-REF+ 0= if E-COMP-STATE throw then
    then
-   rec XREF-FLAGS DNAME-COPY and 0<> if
-      rec NDICT:COPY-TRAILER
-   else NULL-PTR 0 >str then PIECES @ FIELD+ ;
+   rec XREF-FLAGS DNAME-COPY and 0= if  NULL-PTR 0 >str PIECES @ FIELD+ exit  then
+   \ The trailer follows the field's 8-byte length.
+   PIECES @ VEC:COUNT 8 + {: base:n :}
+   rec NDICT:COPY-TRAILER {: t:str :}
+   t PIECES @ FIELD+
+   t [: swap base + swap STEP-REF+ ;] NDICT:EACH-ADDR-STEP ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
 
@@ -3489,6 +3500,11 @@ variable RD-AT
    file 0<> if  r PRIVATE? 0= if BAD then  then ;
 
 
+\ The data references DISPATCH+ wrote after steps trailer t: one per address step.
+: ADDR-REFS ( str -- n )
+   {: t:str :}
+   0  t [: 2drop 1 + ;] NDICT:EACH-ADDR-STEP ;
+
 \ Entry i: its offset into ENTRY-OFFS, then its fields (RECORD+, LATE+, SEAL+); a record's index
 \ is RECS-N as it starts.
 : ENTRY-CK ( n -- )
@@ -3503,7 +3519,7 @@ variable RD-AT
    then
    kind KIND-SEALED = if SEALED-CK exit then
    SKIP-NAME  8 RD-SKIP  ROLE-CK
-   kind KIND-DEF = if SKIP-REF SKIP-NAME then
+   kind KIND-DEF = if  SKIP-REF  RD-NAME ADDR-REFS 0 ?do SKIP-REF loop  then
    kind KIND-PACKAGE = if 8 RD-SKIP then
    kind KIND-ALIAS = if 24 RD-SKIP then
    kind KIND-DOES = if 8 RD-SKIP then
@@ -4573,6 +4589,14 @@ EXPORT TFAM:TFAM-N@
    1 begin e over OWN-FUN-AT off <> while 1 + repeat ;
 
 
+\ Steps trailer t as DISPATCH+ wrote it, each address step's bytes the address its data
+\ reference, read from offset at on, resolves to.
+: RESOLVED-STEPS ( n str -- str )
+   {: at:n t:str :}
+   at RD-OPEN
+   t [: drop  RD-REF RESOLVE ;] MAPPED-STEPS ;
+
+
 \ Entry i, a definition (RECORD+), as the next record, placed and published, a KIND-DOES entry after it its companion;
 \ its emission is the file's next, since each earlier MAKE-DEF of the piece published its COPIES. A cross build's
 \ target copy e is filled and taken first, then the host copy h, which the build's process runs.
@@ -4587,6 +4611,7 @@ EXPORT TFAM:TFAM-N@
    ROLE-WID {: wid:n :}
    RD-REF {: tag:n x:n y:n z:n w:n :}
    RD-NAME {: steps:str :}
+   RD-AT @ {: refs:n :}
    i 1 + ENTRIES-N @ < if i 1 + ENTRY-OFFS @ OBJ@ KIND-DOES = else false then {: does:bool :}
    does if
       i 1 + ENTRY-OFFS @  RD-OPEN
@@ -4631,7 +4656,7 @@ EXPORT TFAM:TFAM-N@
       tag 5 <> if
          copy s >str false  tag x y z w RESOLVE  NPUB:IMPORT-PENDING-DEFER
       else steps STR:LEN 0<> if
-         copy s >str false  steps  NPUB:IMPORT-PENDING-COPY
+         copy s >str false  refs steps RESOLVED-STEPS  NPUB:IMPORT-PENDING-COPY
       else
          copy s >str false NPUB:IMPORT-PENDING
       then then

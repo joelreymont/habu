@@ -34,6 +34,9 @@ DYNAMIC-BUFFER TRAILERS n
 \ Emission e's copy word, whose steps trailer follows its code, -1 for none (LAYOUT).
 DYNAMIC-BUFFER STEPPED n
 
+\ A copy word's steps trailer, its addresses mapped (MAPPED-STEPS).
+DYNAMIC-BUFFER STEPS-OUT u8
+
 \ The band's first byte, where the kernel ends, and the byte after its last (LAYOUT).
 variable BAND-AT
 variable BAND-END
@@ -494,8 +497,21 @@ variable UNSAFE-COUNT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 
+\ Steps trailer t in STEPS-OUT, each address step's 8 bytes its value through map.
+: MAPPED-STEPS ( str [ n -- n ] -- str )
+   {: t:str map :}
+   t STR:LEN STEPS-OUT-RESERVE
+   t STR:DATA  0 STEPS-OUT  t STR:LEN  BYTE-COPY
+   t [: map execute  swap STEPS-OUT LE:U64! ;] NDICT:EACH-ADDR-STEP
+   0 STEPS-OUT  t STR:LEN  >str ;
+
+\ Copy word rec's steps trailer, each address step's 8 bytes its address through data.
+: PLACE-STEPS ( ^n [ n -- n ] -- )
+   {: rec:^ data :}
+   rec NDICT:COPY-TRAILER data MAPPED-STEPS NATIVE:BYTES, ;
+
 \ Emission e's code, then a defer's trailer, DEFER-MAGIC and its dispatch cell
-\ through data, or a copy word's, its host record's bytes.
+\ through data, or a copy word's, its host record's steps (PLACE-STEPS).
 : PLACE-ONE ( n [ n -- n ] -- )
    {: e:n data :}
    e NSHADOW:SIZE NATIVE:SPACE {: dst:^ :}
@@ -505,7 +521,7 @@ variable UNSAFE-COUNT
    e TRAILERS @ {: cell:n :}
    cell 0<> if DEFER-MAGIC NATIVE:U64,  cell data execute NATIVE:U64, then
    e STEPPED @ {: r:n :}
-   r 0 >= if r XREF-REC NDICT:COPY-TRAILER NATIVE:BYTES, then ;
+   r 0 >= if r XREF-REC data PLACE-STEPS then ;
 
 
 \ Each placed emission at the offset LAYOUT gave it, its data addresses
