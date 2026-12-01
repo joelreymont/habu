@@ -7,6 +7,12 @@
 \ with its parameter and compares the document with the expected one as
 \ JSON, the bindings as a multiset or, for ORDERED, in order; an expected
 \ document writes `'` for `"`.
+\ Two properties draw queries over host.sql. A drawn query is a tape of
+\ cells: LIMIT and OFFSET, 0 for none, then the WHERE group. A group is its
+\ part count and parts; a part is a triple (P-TRIPLE, verb code, subject,
+\ object), a FILTER (P-FILTER, count, then op, left and right of each
+\ comparison), an OPTIONAL (P-OPTIONAL, group), a union (P-UNION, count,
+\ groups) or a nested group (P-NESTED, group).
 \ Loaded without the argument, the file dies naming the harness.
 
 require src/lib/test/assert.f
@@ -18,6 +24,7 @@ require test/sparql/server.f
 require src/lib/vector.f
 require src/lib/json/value.f
 require src/lib/json/equal.f
+require src/lib/property.f
 
 package SPARQL-TEST
 private
@@ -121,6 +128,11 @@ private
    {: q:str store:^ a:^ :}
    a TEXT-VEC {: sql:^ :}
    sql q store $ sql COMPILE ;
+
+\ The statement the query compiles to on the store, and whether it compiled.
+: QUERY-SQL ( str ^ARENA:arena -- ^VEC:vector<u8> bool )
+   {: q:str a:^ :}
+   q a PREFIXED $ s" 1048576" a STORE a COMPILED ;
 
 \ The expected document with each `'` read as `"`.
 : UNQUOTE ( str ^ARENA:arena -- ^VEC:vector<u8> )
@@ -1455,7 +1467,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: a:^ :}
    a TEXT-VEC {: q:^ :} s"  . ?s t:20" s" " 300 q WIDE-QUERY
    s" a query of 600 reads" T-LABEL
-   q $ a PREFIXED $ s" 1048576" a STORE a COMPILED {: sql:^ ok:bool :}
+   q $ a QUERY-SQL {: sql:^ ok:bool :}
    ok TFALSE
    sql $ s" : expected at most 512 patterns, sources they match and variables, found the end of the query; split the query, or state predicates so that fewer sources match"
    STR:CONTAINS? TTRUE ;
@@ -1925,7 +1937,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    32 0 do q i FREE+ loop
    s"  }, 'a', 'b')) AS ?c) WHERE { ?s t:20 ?o }" q VEC:APPEND
    s" a GROUP_CONCAT of an EXISTS of 32 patterns" T-LABEL
-   q $ a PREFIXED $ s" 1048576" a STORE a COMPILED nip TTRUE ;
+   q $ a QUERY-SQL nip TTRUE ;
 
 \ A GROUP_CONCAT of an EXISTS of 32 patterns every source matches passes
 \ what a statement may read.
@@ -2903,6 +2915,553 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','r']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:5'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    ALONE ;
 
+0 constant P-TRIPLE
+1 constant P-FILTER
+2 constant P-OPTIONAL
+3 constant P-UNION
+4 constant P-NESTED
+
+\ Terms index TERMS: 0-2 node variables, 3-9 node IRIs, then the label and
+\ weight variables, four labels and four numbers.
+10 constant LABEL-VAR
+11 constant WEIGHT-VAR
+12 constant LABELS
+16 constant NUMBERS
+
+: TERMS ( -- str )
+   s" ?a ?b ?c t:1 t:2 t:3 t:4 t:5 t:10 t:11 ?l ?w 'Lathe' 'Mill' 'Spindle' 'Bolt' 1 12 100 1000" ;
+
+: VERBS ( -- str ) s" t:20 t:21 a rdfs:label t:30 t:80" ;
+6 constant VERB-COUNT
+3 constant LABEL-VERB
+4 constant WEIGHT-VERB
+
+: OPS ( -- str ) s" = != < >" ;
+
+: CODE+ ( n ^VEC:vector<n> -- ) VEC:PUSH ! ;
+
+: DRAW-NODE ( -- n )
+   3 PROP:RND% 2 < if 3 PROP:RND% exit then
+   7 PROP:RND% 3 + ;
+
+: LABEL-OBJECT ( -- n )
+   2 PROP:RND% 0= if LABEL-VAR exit then 4 PROP:RND% LABELS + ;
+
+: WEIGHT-OBJECT ( -- n )
+   2 PROP:RND% 0= if WEIGHT-VAR exit then 4 PROP:RND% NUMBERS + ;
+
+\ The object of the verb: a label of rdfs:label, a number of t:30, else
+\ a node.
+: DRAW-OBJECT ( n -- n )
+   {: verb:n :}
+   verb LABEL-VERB = if LABEL-OBJECT exit then
+   verb WEIGHT-VERB = if WEIGHT-OBJECT exit then
+   DRAW-NODE ;
+
+\ A verb code is p + 8q + 64form over VERBS' p and q: form 0 is p, the
+\ others the paths p+, p*, p/q, ^p and p|q.
+1 constant V-PLUS
+2 constant V-STAR
+3 constant V-SEQ
+4 constant V-INVERSE
+5 constant V-ALT
+
+: CODE-P ( n -- n ) 8 mod ;
+: CODE-Q ( n -- n ) 8 / 8 mod ;
+: CODE-FORM ( n -- n ) 64 / ;
+
+\ A path: + and * walk t:20 or t:21, p/q starts on a node's verb.
+: DRAW-PATH ( -- n )
+   5 PROP:RND% 1+ {: form:n :}
+   form V-SEQ > if VERB-COUNT else form V-SEQ = if 3 else 2 then then
+   PROP:RND%  VERB-COUNT PROP:RND% 8 * +  form 64 * + ;
+
+: DRAW-VERB ( -- n )
+   3 PROP:RND% 2 < if VERB-COUNT PROP:RND% exit then DRAW-PATH ;
+
+\ The verb a drawn object suits: q of p/q, else p.
+: LAST-VERB ( n -- n )
+   dup CODE-FORM V-SEQ = if CODE-Q else CODE-P then ;
+
+\ The variables triples drawn before bind in the group being drawn and the
+\ groups enclosing it, a bit per term.
+variable BOUND
+
+: BOUND? ( n n -- bool ) rshift 1 and 0<> ;
+
+\ Marks the term bound when it is a variable.
+: BOUND+ ( n -- )
+   {: t:n :}
+   t 3 <  t LABEL-VAR =  or  t WEIGHT-VAR =  or if
+      BOUND @  1 t lshift  or BOUND !
+   then ;
+
+\ The store's triples whose verb is in VERBS and whose ends are in TERMS,
+\ as their indices; LOAD-FACTS fills it before a property draws.
+STRUCTURE fact DERIVE addr
+   FIELD verb n FIELD subject n FIELD object n
+;STRUCTURE
+64 constant FACT-CAP
+FACT-CAP TYPED-BUFFER FACTS fact
+variable FACT-COUNT
+
+: END-OF ( n -- n )
+   {: t:n :}
+   3 PROP:RND% 0= if t exit then
+   t LABELS < if 3 PROP:RND% exit then
+   t NUMBERS < if LABEL-VAR else WEIGHT-VAR then ;
+
+\ A triple of the store: its verb and an end of each.
+: FACT-TRIPLE ( -- n n n )
+   FACT-COUNT @ PROP:RND% FACTS {: f:^ :}
+   f FACT-VERB @  f FACT-SUBJECT @ END-OF  f FACT-OBJECT @ END-OF ;
+
+\ Of ^p the subject is p's object and the object a node.
+: DRAW-ENDS ( n -- n n )
+   {: verb:n :}
+   verb CODE-FORM V-INVERSE = if
+      verb CODE-P DRAW-OBJECT  DRAW-NODE exit
+   then DRAW-NODE  verb LAST-VERB DRAW-OBJECT ;
+
+: DRAW-TRIPLE ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   DRAW-VERB {: verb:n :}
+   verb CODE-FORM 0= if 3 PROP:RND% 2 < else false then
+   if FACT-TRIPLE else verb dup DRAW-ENDS then {: v:n s:n o:n :}
+   P-TRIPLE q CODE+  v q CODE+  s q CODE+  o q CODE+
+   s BOUND+  o BOUND+ ;
+
+\ A comparison of the variable: a weight with a number, a label with a
+\ label, a node variable with a node.
+: TEST-OF ( ^VEC:vector<n> n -- )
+   {: q:^ v:n :}
+   v WEIGHT-VAR = if
+      4 PROP:RND% q CODE+  v q CODE+
+      4 PROP:RND% NUMBERS + q CODE+ exit
+   then
+   4 PROP:RND% 0<> if 1 else 0 then q CODE+  v q CODE+
+   v LABEL-VAR = if 4 PROP:RND% LABELS + else DRAW-NODE then q CODE+ ;
+
+: DRAW-TEST ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   3 PROP:RND% {: kind:n :}
+   kind 1 = if WEIGHT-VAR else
+      kind 2 = if LABEL-VAR else 3 PROP:RND% then
+   then {: v:n :}  q v TEST-OF ;
+
+\ How many variables the set holds; their terms are below LABELS.
+: BOUND-COUNT ( n -- n )
+   {: set:n :}
+   0 LABELS 0 ?do set i BOUND? if 1+ then loop ;
+
+\ The kth variable the set holds, for k below their count.
+: BOUND-AT ( n n -- n )
+   {: set:n k:n :}
+   k LABELS 0 ?do
+      set i BOUND? if dup 0= if drop i unloop exit then 1- then
+   loop ;
+
+\ A comparison of one of the variables BOUND holds.
+: BOUND-TEST ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   BOUND @ {: set:n :}
+   set  set BOUND-COUNT PROP:RND%  BOUND-AT {: v:n :}  q v TEST-OF ;
+
+\ A FILTER of at most three comparisons the quotation draws.
+: FILTER-OF ( ^VEC:vector<n> [ ^VEC:vector<n> -- ] -- )
+   {: q:^ test :}
+   P-FILTER q CODE+  q VEC:COUNT {: at:n :}  0 q CODE+
+   0 begin
+      q test execute 1+
+      dup 3 < if 2 PROP:RND% 0<> else false then
+   0= until
+   q at VEC:AT ! ;
+
+\ A group's FILTER: for three draws in four, when BOUND holds a variable,
+\ each comparison's left side is one BOUND holds.
+: GROUP-FILTER ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   BOUND @ 0<> if 4 PROP:RND% 0<> else false then
+   if q [: BOUND-TEST ;] FILTER-OF exit then
+   q [: DRAW-TEST ;] FILTER-OF ;
+
+\ The parts a query may still draw; past them each group ends at its first
+\ part, a triple, so a draw stays within the compiler's size limit.
+variable PARTS-LEFT
+
+\ A draw of 3 or more, less two, is the kind, so P-FILTER to P-NESTED keep
+\ their order; at depth 4 only a triple or a FILTER.
+: PART-KIND ( n -- n )
+   PARTS-LEFT @ 1 < if drop P-TRIPLE exit then
+   4 < if 7 else 4 then PROP:RND%
+   dup 3 < if drop P-TRIPLE exit then 2 - ;
+
+\ A nested group of one to three triples and a FILTER drawn over the
+\ variables bound before it, which are out of its scope.
+: DRAW-NESTED ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   BOUND @ {: outer:n :}
+   P-NESTED q CODE+  3 PROP:RND% 1+ {: len:n :}
+   len 1+ q CODE+  len 0 ?do q DRAW-TRIPLE loop
+   outer BOUND !  q GROUP-FILTER
+   len 1+ negate PARTS-LEFT +!  outer BOUND ! ;
+
+\ For one draw of three, an OPTIONAL's group of one nested group.
+: LONE-NESTED? ( ^VEC:vector<n> -- bool )
+   {: q:^ :}
+   3 PROP:RND% 0<> if false exit then
+   1 q CODE+  q DRAW-NESTED  true ;
+
+: DRAW-GROUP ( ^VEC:vector<n> n -- )
+   {: q:^ depth:n :}
+   BOUND @ {: outer:n :}
+   q VEC:COUNT {: at:n :}  0 q CODE+
+   depth 1 = if 6 else 3 then {: most:n :}
+   0 begin
+      depth PART-KIND {: part:n :}
+      dup 0= part P-FILTER = and if P-TRIPLE else part then {: kind:n :}
+      kind P-TRIPLE = if q DRAW-TRIPLE then
+      kind P-FILTER = if q GROUP-FILTER then
+      kind P-OPTIONAL = if
+         P-OPTIONAL q CODE+
+         q LONE-NESTED? 0= if q depth 1+ RECURSE then
+      then
+      kind P-NESTED = if q DRAW-NESTED then
+      kind P-UNION = if
+         P-UNION q CODE+  2 PROP:RND% 2 + dup q CODE+
+         0 ?do q depth 1+ RECURSE loop
+      then
+      -1 PARTS-LEFT +!
+      1+ dup most <  PARTS-LEFT @ 0 >  and
+      if 3 PROP:RND% 0<> else false then
+   0= until q at VEC:AT !  outer BOUND ! ;
+
+: NTH-WORD ( str n -- str )
+   {: s:str k:n :}
+   0 k 0 ?do s STR:SPACE rot STR:SPLIT-NEXT drop nip loop
+   s STR:SPACE rot STR:SPLIT-NEXT 2drop ;
+
+: TERM+ ( n ^VEC:vector<u8> -- )
+   {: t:n out:^ :}
+   s"  " out VEC:APPEND  TERMS t NTH-WORD out VEC:APPEND ;
+
+: VERB-NAME+ ( n ^VEC:vector<u8> -- )
+   {: k:n out:^ :} VERBS k NTH-WORD out VEC:APPEND ;
+
+\ Appends the verb or path the code names.
+: VERB+ ( n ^VEC:vector<u8> -- )
+   {: code:n out:^ :}
+   code CODE-FORM {: form:n :}
+   form V-INVERSE = if s" ^" out VEC:APPEND then
+   code CODE-P out VERB-NAME+
+   form V-PLUS = if s" +" out VEC:APPEND then
+   form V-STAR = if s" *" out VEC:APPEND then
+   form V-SEQ = if s" /" out VEC:APPEND code CODE-Q out VERB-NAME+ then
+   form V-ALT = if s" |" out VEC:APPEND code CODE-Q out VERB-NAME+ then ;
+
+\ Appends the triple whose part is at the offset.
+: TRIPLE+ ( ^VEC:vector<n> n ^VEC:vector<u8> -- )
+   {: q:^ at:n out:^ :}
+   q at 2 + VEC:AT @ out TERM+
+   s"  " out VEC:APPEND  q at 1+ VEC:AT @ out VERB+
+   q at 3 + VEC:AT @ out TERM+  s"  ." out VEC:APPEND ;
+
+\ Rewrites: a run's triples or a union's branches reordered, a run nested,
+\ a FILTER split in two, an empty group joined after every part.
+0 constant R-ORDER
+1 constant R-SWAP
+2 constant R-NEST
+3 constant R-SPLIT
+4 constant R-EMPTY
+5 constant REWRITE-KINDS
+
+variable SITE-KIND      \ the rewrite a rendering makes, -1 for none
+variable SITE-AT        \ the index of its site among that kind's
+REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
+
+\ Whether the rendering makes the kind's rewrite; counts a site of it.
+: KIND? ( n -- bool )
+   {: kind:n :}
+   1 kind SITE-COUNTS +!  kind SITE-KIND @ = ;
+
+\ Whether the next site of the kind is the one to rewrite; counts it.
+: SITE? ( n -- bool )
+   {: kind:n :}
+   kind SITE-COUNTS @ {: k:n :}  kind KIND?  k SITE-AT @ =  and ;
+
+\ The next rendering rewrites site at of kind; it counts sites from 0.
+: AIM-AT ( n n -- )
+   SITE-AT ! SITE-KIND !  REWRITE-KINDS 0 ?do 0 i SITE-COUNTS ! loop ;
+
+\ A kind with a site in the last rendering and the index of one.
+: DRAW-SITE ( -- n n )
+   REWRITE-KINDS PROP:RND%
+   begin dup SITE-COUNTS @ 0= while 1+ REWRITE-KINDS mod repeat
+   dup SITE-COUNTS @ PROP:RND% ;
+
+\ A rotation of n places and, for three or more, a reversal that together
+\ change their order.
+: DRAW-ORDER ( n -- n bool )
+   {: len:n :}
+   len 3 < if 1 false exit then
+   2 PROP:RND% 0<> {: rev:bool :}
+   rev if len PROP:RND% else len 1- PROP:RND% 1+ then rev ;
+
+\ Which of len places goes jth, rotated by d and reversed when rev.
+: ORDERED-AT ( n n bool n -- n )
+   {: len:n d:n rev:bool j:n :}
+   rev if len 1- j - else j then d + len mod ;
+
+\ Joins an empty group here when the rendering makes R-EMPTY's rewrite,
+\ which rewrites every site and reads no site index.
+: EMPTY+ ( ^VEC:vector<u8> -- )
+   {: out:^ :} R-EMPTY KIND? if s"  { }" out VEC:APPEND then ;
+
+: TRIPLES+ ( ^VEC:vector<n> n n ^VEC:vector<u8> -- )
+   {: q:^ at:n len:n out:^ :}
+   len 1 > if R-ORDER SITE? else false then
+   if len DRAW-ORDER else 0 false then {: d:n rev:bool :}
+   R-NEST SITE? {: nest:bool :}
+   nest if s"  {" out VEC:APPEND then
+   len 0 ?do
+      len d rev i ORDERED-AT 4 * at +  q swap out TRIPLE+
+      i len 1- < if out EMPTY+ then
+   loop
+   nest if s"  }" out VEC:APPEND then ;
+
+\ How many of the left parts from the offset are triples in a row.
+: RUN-LEN ( ^VEC:vector<n> n n -- n )
+   {: q:^ at:n left:n :}
+   0 begin
+      dup left < if q over 4 * at + VEC:AT @ P-TRIPLE = else false then
+   while 1+ repeat ;
+
+\ Appends the run of triples at the offset; the parts left after it and
+\ its end.
+: RUN-PART ( ^VEC:vector<n> n n ^VEC:vector<u8> -- n n )
+   {: q:^ left:n at:n out:^ :}
+   q at left RUN-LEN {: len:n :}
+   q at len out TRIPLES+
+   left len -  at len 4 * + ;
+
+\ Appends comparison k of the FILTER at the offset.
+: TEST+ ( ^VEC:vector<n> n n ^VEC:vector<u8> -- )
+   {: q:^ at:n k:n out:^ :}
+   at 2 + k 3 * + {: c:n :}
+   q c 1+ VEC:AT @ out TERM+
+   s"  " out VEC:APPEND  OPS q c VEC:AT @ NTH-WORD out VEC:APPEND
+   q c 2 + VEC:AT @ out TERM+ ;
+
+\ Appends the FILTER at the offset; its end.
+: FILTER+ ( ^VEC:vector<n> n ^VEC:vector<u8> -- n )
+   {: q:^ at:n out:^ :}
+   q at 1+ VEC:AT @ {: len:n :}
+   len 1 > if R-SPLIT SITE? else false then
+   if len 1- PROP:RND% 1+ else len then {: cut:n :}
+   s"  FILTER(" out VEC:APPEND
+   len 0 ?do
+      i cut = if s"  ) FILTER(" out VEC:APPEND
+      else i 0<> if s"  &&" out VEC:APPEND then then
+      q at i out TEST+
+   loop s"  )" out VEC:APPEND
+   at 2 + len 3 * + ;
+
+\ The end of the group at the offset.
+: GROUP-END ( ^VEC:vector<n> n -- n )
+   {: q:^ at:n :}
+   at 1+  q at VEC:AT @ 0 ?do
+      q over VEC:AT @ {: kind:n :}
+      kind P-TRIPLE = if 4 + then
+      kind P-FILTER = if q over 1+ VEC:AT @ 3 * 2 + + then
+      kind P-OPTIONAL =  kind P-NESTED =  or if q swap 1+ RECURSE then
+      kind P-UNION = if
+         q over 1+ VEC:AT @ swap 2 + swap 0 ?do q swap RECURSE loop
+      then
+   loop ;
+
+\ The offset of branch k of the union at the offset, its end for k its
+\ count.
+: BRANCH-AT ( ^VEC:vector<n> n n -- n )
+   {: q:^ at:n k:n :}
+   at 2 +  k 0 ?do q swap GROUP-END loop ;
+
+\ Appends the group at the offset; its end.
+: GROUP+ ( ^VEC:vector<n> n ^VEC:vector<u8> -- n )
+   {: q:^ at:n out:^ :}
+   s"  {" out VEC:APPEND
+   q at VEC:AT @  at 1+
+   begin over 0 > while
+      q over VEC:AT @ {: kind:n :}
+      kind P-TRIPLE = if q -rot out RUN-PART else
+         swap 1- swap
+         kind P-FILTER = if q swap out FILTER+ then
+         kind P-OPTIONAL = if
+            s"  OPTIONAL" out VEC:APPEND  1+ q swap out RECURSE
+         then
+         kind P-NESTED = if 1+ q swap out RECURSE then
+         kind P-UNION = if
+            q over 1+ VEC:AT @ {: ways:n :}
+            ways 1 > if R-SWAP SITE? else false then
+            if ways DRAW-ORDER else 0 false then {: d:n rev:bool :}
+            ways 0 ?do
+               i 0<> if s"  UNION" out VEC:APPEND then
+               q over ways d rev i ORDERED-AT BRANCH-AT
+               q swap out RECURSE drop
+            loop
+            q swap ways BRANCH-AT
+         then
+      then
+      out EMPTY+
+   repeat nip
+   s"  }" out VEC:APPEND ;
+
+: DRAW-SLICE ( ^VEC:vector<n> -- )
+   {: q:^ :}
+   3 PROP:RND% 2 < if 0 q CODE+ 0 q CODE+ exit then
+   4 PROP:RND% 1+ q CODE+
+   2 PROP:RND% 0= if 3 PROP:RND% 1+ else 0 then q CODE+ ;
+
+: DIGIT+ ( n ^VEC:vector<u8> -- )
+   {: k:n out:^ :} s" 0 1 2 3 4" k NTH-WORD out VEC:APPEND ;
+
+\ Ordering by every variable makes the slice one set: ORDER BY tells apart
+\ every two terms the store binds, none of them language-tagged.
+: SLICE+ ( ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: q:^ out:^ :}
+   q 0 VEC:AT @ {: limit:n :}  q 1 VEC:AT @ {: offset:n :}
+   limit 0= if exit then
+   s"  ORDER BY ?a ?b ?c ?l ?w LIMIT " out VEC:APPEND  limit out DIGIT+
+   offset 0= if exit then
+   s"  OFFSET " out VEC:APPEND  offset out DIGIT+ ;
+
+: QUERY+ ( ^VEC:vector<n> ^VEC:vector<u8> -- )
+   {: q:^ out:^ :}
+   s" SELECT ?a ?b ?c ?l ?w WHERE" out VEC:APPEND
+   q 2 out GROUP+ drop  q out SLICE+ ;
+
+\ A drawn query: its tape and, rendered with no rewrite, its text.
+: DRAW-QUERY ( ^ARENA:arena -- ^VEC:vector<n> ^VEC:vector<u8> )
+   {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] n VEC:NEW {: q:^ :}
+   16 PARTS-LEFT !  0 BOUND !  q DRAW-SLICE  q 1 DRAW-GROUP
+   -1 0 AIM-AT  a TEXT-VEC {: text:^ :}  q text QUERY+
+   q text ;
+
+\ The query's document on the store, empty when it does not compile.
+: DOC ( str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: q:str a:^ :}
+   q a QUERY-SQL {: sql:^ ok:bool :}
+   a TEXT-VEC {: doc:^ :}
+   ok if sql $ doc RUN drop then doc ;
+
+\ The term TERMS holds at t, an IRI, label or number, as an answer's.
+: TERM-JSON ( n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: t:n a:^ :}
+   TERMS t NTH-WORD {: w:str :}  a TEXT-VEC {: out:^ :}
+   t LABELS < if
+      s" {'type':'uri','value':'urn:test:" out VEC:APPEND
+      w 2 w STR:LEN 2 - STR:SLICE out VEC:APPEND  s" '}" out VEC:APPEND
+   else t NUMBERS < if
+      s" {'type':'literal','value':" out VEC:APPEND  w out VEC:APPEND
+      s" }" out VEC:APPEND
+   else
+      s" {'type':'literal','value':'" out VEC:APPEND  w out VEC:APPEND
+      s" ','datatype':'http://www.w3.org/2001/XMLSchema#integer'}"
+      out VEC:APPEND
+   then then
+   out $ a UNQUOTE ;
+
+\ The index in TERMS of an answer's term, -1 when TERMS lacks it.
+: TERM-INDEX ( JSON:value ^ARENA:arena -- n )
+   {: v a:^ :}
+   v JSON:TEXT$ {: got:str :}
+   NUMBERS 4 + 3 ?do
+      i LABEL-VAR <  i WEIGHT-VAR >  or if
+         i a TERM-JSON $ got JSON:VALUE= if i unloop exit then
+      then
+   loop -1 ;
+
+\ Keeps the binding's triple of verb k when TERMS holds both its ends.
+: FACT+ ( n JSON:value ^ARENA:arena -- )
+   {: k:n b a:^ :}
+   b s" s" JSON:GET a TERM-INDEX {: s:n :}
+   b s" o" JSON:GET a TERM-INDEX {: o:n :}
+   s 0<  o 0<  or  FACT-COUNT @ FACT-CAP =  or if exit then
+   FACT-COUNT @ FACTS {: f:^ :}
+   k f FACT-VERB !  s f FACT-SUBJECT !  o f FACT-OBJECT !
+   1 FACT-COUNT +! ;
+
+\ Keeps the store's triples of verb k.
+: VERB-FACTS ( n ^ARENA:arena -- )
+   {: k:n a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?s ?o WHERE { ?s " q VEC:APPEND  k q VERB-NAME+
+   s"  ?o } ORDER BY ?s ?o" q VEC:APPEND
+   q $ a DOC $ JSON:PARSE s" results" JSON:GET s" bindings" JSON:GET
+   [: k swap a FACT+ ;] JSON:EACH ;
+
+: FACTS-ON ( ^ARENA:arena -- )
+   {: a:^ :}
+   0 FACT-COUNT !  VERB-COUNT 0 ?do i a VERB-FACTS loop ;
+
+\ Fills FACTS from the store; the table holds them all.
+: LOAD-FACTS ( -- )
+   [: FACTS-ON ;] ARENA:WITH
+   FACT-COUNT @ 0 >  FACT-COUNT @ FACT-CAP <  and TTRUE ;
+
+\ A drawn query and a rewrite SPARQL's algebra says keeps its meaning
+\ answer the same rows, in the same order when sliced.
+: KEEPS? ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a DRAW-QUERY {: q:^ one:^ :}
+   DRAW-SITE AIM-AT  a TEXT-VEC {: two:^ :}  q two QUERY+
+   one $ PROP:NOTE  s"  / " PROP:NOTE  two $ PROP:NOTE
+   one $ a DOC $  two $ a DOC $  a  q 0 VEC:AT @ 0<>  SAME? ;
+
+: DELIMITER? ( n -- bool )
+   {: c:n :}
+   c [char] { =  c [char] } =  or  c [char] ( =  or  c [char] ) =  or
+   c [char] ' =  or ;
+
+: DELIMITERS ( str -- n )
+   {: s:str :}
+   0 s STR:LEN 0 ?do s STR:DATA i + c@ DELIMITER? if 1+ then loop ;
+
+\ The text without its kth bracket or quote.
+: UNDELIMITED ( str n ^ARENA:arena -- ^VEC:vector<u8> )
+   {: s:str k:n a:^ :}
+   a TEXT-VEC {: out:^ :}
+   0 s STR:LEN 0 ?do
+      s STR:DATA i + c@ {: c:n :}
+      c DELIMITER? if
+         dup k <> if c out VEC:PUSH c! then 1+
+      else c out VEC:PUSH c! then
+   loop drop out ;
+
+\ A drawn query compiles, and less one of its brackets or quotes is
+\ rejected.
+: UNBALANCED? ( ^ARENA:arena -- bool )
+   {: a:^ :}
+   a DRAW-QUERY nip {: one:^ :}
+   one $  one $ DELIMITERS PROP:RND%  a UNDELIMITED {: cut:^ :}
+   one $ PROP:NOTE  s"  / " PROP:NOTE  cut $ PROP:NOTE
+   one $ a QUERY-SQL nip  cut $ a QUERY-SQL nip 0=  and ;
+
+TYPED-VARIABLE DRAWS PROP:config
+
+: DRAWS! ( n -- )
+   DRAWS PROP-CONFIG:COUNT !  PROP:DEFAULT-SEED DRAWS PROP-CONFIG:SEED ! ;
+
+: REWRITES ( -- )
+   300 DRAWS!
+   s" a drawn query answers as its rewrite does" T-LABEL  LOAD-FACTS
+   DRAWS [: [: KEEPS? ;] ARENA:WITH ;] PROP:CHECK TTRUE ;
+
+: UNBALANCED ( -- )
+   300 DRAWS!
+   s" a drawn query less a bracket or quote is rejected" T-LABEL  LOAD-FACTS
+   DRAWS [: [: UNBALANCED? ;] ARENA:WITH ;] PROP:CHECK TTRUE ;
+
 : SESSION ( -- )
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
@@ -2918,7 +3477,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
-   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS ;
+   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
+   REWRITES UNBALANCED ;
 
 T-RESET
 s" sparql-test" ' SESSION MAIN
