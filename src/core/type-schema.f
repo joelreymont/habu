@@ -379,8 +379,7 @@ variable SCH-RBF-DEPTH   0 SCH-RBF-DEPTH !
    n SCH-N !
    rootn SCH-ROOT-N ! ;
 
-: SCHEMA-ROLLBACK-SAVE ( -- )
-   SCH-RBF-ENSURE
+: SCHEMA-ROLLBACK-SAVE ( -- )      \ the stack has room: SCH-RBF-ENSURE ran first
    SCH-RBF-CUR {: r:^ :}
    SCH-N @ r SCHRB.N !
    SCH-ROOT-N @ r SCHRB.ROOTN !
