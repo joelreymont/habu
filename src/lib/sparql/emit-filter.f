@@ -1,0 +1,371 @@
+\ FILTERs: native comparison classes, implied equalities and the tests
+\ they add.
+
+require src/lib/sparql/store.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/expression.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-triple.f
+
+package SPARQL
+private
+
+\ A layer of the scope's own bindings over the substitution, with no
+\ condition: each slot meets it.
+: SEEN ( ^plan ^VEC:vector<binding> -- ^layer )
+   {: plan scope:^ :} plan scope plan PLAN-OUTER @ NEW-LAYER ;
+
+\ Whether the datatypes are iri and other alone.
+: ONLY$? ( ^VEC:vector<datatype> str str -- bool )
+   {: list:^ iri:str other:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ {: d:str :}
+      d iri STR:= d other STR:= or 0= if false unloop exit then
+   loop list iri LISTED$? list other LISTED$? and ;
+
+\ Whether the datatypes are xsd:date, xsd:gYear and xsd:gYearMonth alone.
+: DATES$? ( ^VEC:vector<datatype> -- bool )
+   {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ {: d:str :}
+      d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+      d s" http://www.w3.org/2001/XMLSchema#gYear" STR:= or
+      d s" http://www.w3.org/2001/XMLSchema#gYearMonth" STR:= or
+      0= if false unloop exit then
+   loop true ;
+
+\ Whether shape k has type t and holds iri and other literals alone.
+: CLASS? ( ^plan n str str str -- bool )
+   {: plan k:n t:str iri:str other:str :}
+   plan k SHAPE@ {: y:^ :}
+   y SHAPE-TYPE @ t STR:=CI 0= if false exit then
+   y SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF false ENDOF
+      literals OF iri other ONLY$? ENDOF
+   ;MATCH ;
+
+\ Whether shape k holds xsd:integer and xsd:decimal, its values numeric.
+\ A float or double column stays generic: its native sum raises on
+\ overflow, where sparql.sum answers unbound, and its min and max do
+\ not tell -0 from 0, which ORDER BY's order does.
+: NUMBERS? ( ^plan n -- bool )
+   s" numeric" s" http://www.w3.org/2001/XMLSchema#integer"
+   s" http://www.w3.org/2001/XMLSchema#decimal" CLASS? ;
+
+\ Whether shape k holds strings, its values text.
+: STRINGS? ( ^plan n -- bool )
+   s" text" s" http://www.w3.org/2001/XMLSchema#string"
+   s" http://www.w3.org/2001/XMLSchema#string" CLASS? ;
+
+\ Whether shape k holds xsd:dateTime alone, its values instants.
+: INSTANTS? ( ^plan n -- bool )
+   s" timestamptz" s" http://www.w3.org/2001/XMLSchema#dateTime"
+   s" http://www.w3.org/2001/XMLSchema#dateTime" CLASS? ;
+
+\ Whether shape k holds xsd:time alone, its values times of day.
+: TIMES? ( ^plan n -- bool )
+   s" time" s" http://www.w3.org/2001/XMLSchema#time"
+   s" http://www.w3.org/2001/XMLSchema#time" CLASS? ;
+
+\ Whether shape k has a `day` and holds the datatypes DATES$? admits,
+\ its values dates.
+: DAYS? ( ^plan n -- bool )
+   SHAPE@ {: y:^ :}
+   y SHAPE-DAY @ STR:LEN 0= if false exit then
+   y SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF false ENDOF
+      literals OF DATES$? ENDOF
+   ;MATCH ;
+
+\ The expression's binding, a variable's in the plan's scope, when
+\ native; else NULL-PTR.
+: NATIVE-VAR ( ^plan n -- ^binding )
+   {: plan e:n :}
+   plan TREE e NODE-K N-VAR <> if NULL-PTR exit then
+   plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+   b NULL-PTR = if b exit then
+   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
+
+\ The classes of a comparison's operands that compare natively.
+1 constant NUMERIC
+2 constant TEXTUAL
+3 constant INSTANT
+4 constant DAY
+5 constant TIME
+
+\ Whether the time has no zone or UTC's, which keeps it on its day; an
+\ ill-formed one that passes is NULL natively and generically.
+: UTC-TIME? ( str -- bool )
+   {: t:str :}
+   t s" Z" STR:ENDS-WITH? t s" +00:00" STR:ENDS-WITH? or
+   t s" -00:00" STR:ENDS-WITH? or if true exit then
+   t STR:LEN 6 < if true exit then
+   t STR:DATA t STR:LEN + 6 - c@ {: c:n :}
+   c [char] + <> c [char] - <> and ;
+
+\ The literal's class, 0 for none.
+: LITERAL-CLASS ( ^plan n -- n )
+   {: plan e:n :}
+   plan TREE e NODE-K N-LITERAL <> if 0 exit then
+   plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ {: d:str :}
+   d s" http://www.w3.org/2001/XMLSchema#integer" STR:=
+   d s" http://www.w3.org/2001/XMLSchema#decimal" STR:= or
+   if NUMERIC exit then
+   d s" http://www.w3.org/2001/XMLSchema#string" STR:=
+   if TEXTUAL exit then
+   d s" http://www.w3.org/2001/XMLSchema#dateTime" STR:=
+   if INSTANT exit then
+   d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+   if DAY exit then
+   d s" http://www.w3.org/2001/XMLSchema#time" STR:=
+   plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
+
+\ Operand e's class: a natively bound variable's shape's, else a
+\ literal's.
+: OPERAND-CLASS ( ^plan n -- n )
+   {: plan e:n :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if plan e LITERAL-CLASS exit then
+   b BINDING-SHAPE @ {: y:n :}
+   plan y NUMBERS? if NUMERIC exit then
+   plan y STRINGS? if TEXTUAL exit then
+   plan y INSTANTS? if INSTANT exit then
+   plan y DAYS? if DAY exit then
+   plan y TIMES? if TIME else 0 then ;
+
+\ Folds operand e into class c of the operands before it, -1 before the
+\ first: 0 once two differ or one has none.
+: JOIN-CLASS ( ^plan n n -- n )
+   {: plan c:n e:n :}
+   plan e OPERAND-CLASS {: x:n :}
+   c 0< if x exit then
+   c x = if c else 0 then ;
+
+\ The binding of the comparison's first natively bound operand, else
+\ NULL-PTR.
+: PAIR-NATIVE ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then drop
+   plan state e NODE-B@ NATIVE-VAR ;
+
+\ The class the comparison's operands share, else 0, as for no natively
+\ bound operand or two for DAY.
+: PAIR-CLASS ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   plan e PAIR-NATIVE NULL-PTR = if 0 exit then
+   plan plan -1 state e NODE-A@ JOIN-CLASS state e NODE-B@ JOIN-CLASS
+   {: c:n :}
+   c DAY <> if c exit then
+   plan state e NODE-A@ NATIVE-VAR NULL-PTR =
+   plan state e NODE-B@ NATIVE-VAR NULL-PTR = or if c else 0 then ;
+
+\ The binding of the first natively bound operand of `a IN (list)`,
+\ else NULL-PTR.
+: IN-NATIVE ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then drop
+   state e NODE-B@ begin dup 0<> while
+      {: each:n :}
+      plan state each NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then
+      drop state each NODE-B@
+   repeat drop NULL-PTR ;
+
+\ How many of `a IN (list)`'s operands are natively
+\ bound.
+: NATIVES ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ NATIVE-VAR NULL-PTR <> if 1 else 0 then
+   state e NODE-B@ begin dup 0<> while
+      {: c:n each:n :}
+      plan state each NODE-A@ NATIVE-VAR NULL-PTR <>
+      if c 1 + else c then state each NODE-B@
+   repeat drop ;
+
+\ The class `a IN (list)`'s operands share, else 0, as for an empty
+\ list (SQL's IN takes none), no natively bound operand, or two for DAY.
+: IN-CLASS ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-B@ 0= if 0 exit then
+   plan e IN-NATIVE NULL-PTR = if 0 exit then
+   plan -1 state e NODE-A@ JOIN-CLASS
+   state e NODE-B@ begin dup 0<> while
+      {: c:n each:n :}
+      plan c state each NODE-A@ JOIN-CLASS state each NODE-B@
+   repeat drop {: c:n :}
+   c DAY = plan e NATIVES 1 > and if 0 else c then ;
+
+\ Appends `f(` the term node's value `,` its datatype `)`: SQL reader f
+\ of a literal's value, such as sparql.instant.
+: +READ-LITERAL ( ^plan ^rel str n -- )
+   {: plan v:^ f:str e:n :}
+   v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
+   plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
+
+\ Appends operand e of class c: a variable's column or `day`; a number
+\ through sparql.numeric, as k's `in` is NULL for a term k's shape lacks.
+: +NATIVE ( ^plan ^rel n ^binding n -- )
+   {: plan v:^ c:n k:^ e:n :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR <> c DAY = and if
+      v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
+   then
+   b NULL-PTR <> if v b +BINDING exit then
+   c NUMERIC = if plan v s" sparql.numeric" e +CALL-TERM exit then
+   c INSTANT = if plan v s" sparql.instant" e +READ-LITERAL exit then
+   c TIME = if plan v s" sparql.time_of_day" e +READ-LITERAL exit then
+   c DAY = if
+      v s" timezone('UTC'," +SQL plan v s" sparql.instant" e +READ-LITERAL
+      v s" )" +SQL exit
+   then
+   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
+
+\ Appends that native binding k is constant c: where KEY-FITS?, the key
+\ match the store makes the same; c's parameter is numbered even for `false`.
+: +FIXED-TERM ( ^plan ^rel ^binding n -- )
+   {: plan v:^ k:^ c:n :}
+   plan k c KEY-FITS? if
+      plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop exit
+   then
+   plan c TERM-PARAMETER drop
+   k BINDING-SHAPE @ {: shape:n :}
+   plan shape plan c NODE-KNOWN HOLDS? 0= if v s" false" +SQL exit then
+   v k +BINDING v s"  = " +SQL
+   plan v plan shape SHAPE@ SHAPE-IN @ c +CALL-TERM ;
+
+: FIXED-SQL ( ^plan ^binding n -- ^rel )
+   {: plan k:^ c:n :} plan NEW-SQL {: v:^ :} plan v k c +FIXED-TERM v ;
+
+\ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
+: +FIXED-OR ( ^plan ^binding n ^rel -- )
+   {: plan k:^ list:n v:^ :}
+   v s" (" +SQL
+   list begin dup 0<> while
+      {: each:n :}
+      each list <> if v s"  OR " +SQL then
+      plan v k plan TREE each NODE-A@ +FIXED-TERM
+      plan TREE each NODE-B@
+   repeat drop v s" )" +SQL ;
+
+\ Adds that variable e is constant c, when they are such and e native;
+\ where keyed is set, only as the key match KEY-FITS? allows.
+: +FIXED ( ^plan n n bool ^clause -- )
+   {: plan e:n c:n keyed:bool where:^ :}
+   plan TREE c CONSTANT? 0= if exit then
+   plan e NATIVE-VAR {: k:^ :}
+   k NULL-PTR = if exit then
+   keyed plan k c KEY-FITS? 0= and if exit then
+   plan where plan k c FIXED-SQL k BINDING-SQL @ NULL-PTR +STRICT ;
+
+: +FIXED-EITHER ( ^plan n n bool ^clause -- )
+   {: plan a:n b:n keyed:bool where:^ :}
+   plan a b keyed where +FIXED plan b a keyed where +FIXED ;
+
+\ A lowered comparison (PAIR-CLASS) is its own native equality, so it
+\ adds only a key match.
+: +EQUAL-FIXED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE e NODE-A@ {: a:n :} plan TREE e NODE-B@ {: b:n :}
+   plan a UNTYPED? plan b UNTYPED? or 0= if exit then
+   plan a b plan e PAIR-CLASS 0<> where +FIXED-EITHER ;
+
+: +SAME-FIXED ( ^plan n ^clause -- )
+   {: plan call:n where:^ :}
+   plan TREE {: state :}
+   state call NODE-A@ {: list:n :}
+   plan state list NODE-A@ state state list NODE-B@ NODE-A@
+      false where +FIXED-EITHER ;
+
+\ Adds that native a of `a IN (list)` is one of its UNTYPED? constants: a key
+\ match where KEYED-LIST?, else, unless IN-CLASS lowers it, +FIXED-TERM ORed.
+: +IN-FIXED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE {: state :}
+   state e NODE-B@ {: list:n :}
+   plan list ALL-UNTYPED? 0= if exit then
+   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
+   k NULL-PTR = if exit then
+   k BINDING-KEY @ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
+   plan key shape list KEYED-LIST? {: keyed:bool :}
+   keyed 0= plan e IN-CLASS 0<> and if exit then
+   plan NEW-SQL {: v:^ :}
+   keyed if plan key shape k BINDING-ALIAS @ list v +KEYED-IN
+   else plan k list v +FIXED-OR then
+   plan where v k BINDING-SQL @ NULL-PTR +STRICT ;
+
+: +OPERAND-READ ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if exit then
+   b BINDING-SQL @ {: x:^ :} plan where x x SQL-LEN +CLAUSE-READ ;
+
+\ Reads the columns a lowered comparison drops a NULL of: each operand's,
+\ or IN's left one, as `1 IN (1, NULL)` holds; a DAY compares a call.
+: +COMPARED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE {: state :}
+   state e NODE-K N-BINARY <> if exit then
+   state e s" IN" INFIX? state e s" NOT IN" INFIX? or if
+      plan e IN-CLASS {: c:n :}
+      c 0= c DAY = or if exit then
+      plan state e NODE-A@ where +OPERAND-READ exit
+   then
+   state e s" = != < <= > >=" CALL-IN? 0= if exit then
+   plan e PAIR-CLASS {: c:n :}
+   c 0= c DAY = or if exit then
+   plan state e NODE-A@ where +OPERAND-READ
+   plan state e NODE-B@ where +OPERAND-READ ;
+
+\ Adds the native equalities the test's conjuncts imply and the reads of
+\ their native comparisons.
+: +IMPLIED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan state e NODE-A@ where RECURSE
+      plan state e NODE-B@ where RECURSE exit
+   then
+   plan e where +COMPARED
+   state e s" =" INFIX? if plan e where +EQUAL-FIXED exit then
+   state e s" IN" INFIX? if plan e where +IN-FIXED exit then
+   state e NODE-K N-CALL <> if exit then
+   state e s" SAMETERM" CALL-IS? if plan e where +SAME-FIXED then ;
+
+\ Whether PARSE marked node n volatile.
+: VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
+
+\ Whether node n, evaluated in place, makes a BUILDS? call; its own
+\ query's aggregate calls are columns of the grouped SELECT.
+: BUILT? ( ^syntax n -- bool ) NODE-FLAGS@ F-BUILDS and 0<> ;
+
+\ Adds the expression's test, then the equalities it implies.
+: +TEST ( ^plan ^VEC:vector<binding> n ^clause -- )
+   {: plan scope:^ e:n where:^ :}
+   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan NEW-SQL {: v:^ :}
+   plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
+   plan e SQL-TEST out plan PLAN-OUT !
+   plan TREE e VOLATILE? if plan where v +FRESH
+   else plan where v +CONDITION then
+   plan e where +IMPLIED outer plan PLAN-SCOPE ! ;
+
+: +FILTER ( ^plan ^VEC:vector<binding> n ^clause -- )
+   {: plan scope:^ filter:n where:^ :}
+   plan scope plan TREE filter NODE-A@ where +TEST ;
+
+\ Adds to where the FILTERs, an OPTIONAL's, on the scope's bindings.
+: +OPTIONAL-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause
+      -- )
+   {: plan scope:^ filters:^ where:^ :}
+   filters LEN 0 ?do
+      plan scope filters i VEC:AT @ where +FILTER
+   loop ;
+
+;package
