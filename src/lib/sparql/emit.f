@@ -341,9 +341,9 @@ private
 \ TERM-TEXT copied.
 STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
-\ A variable's name, or `_:` and a blank node's label or `#` and number,
-\ and its frame: 0 for the query's own, a subquery's serial for its own.
-STRUCTURE name DERIVE addr FIELD text str FIELD frame n ;STRUCTURE
+\ A variable: NODE-NAME's key and label, and its frame: 0 for the query's
+\ own, a subquery's serial for its own.
+STRUCTURE name DERIVE addr FIELD key n FIELD label str FIELD frame n ;STRUCTURE
 
 \ A GENERIC binding's columns: slot k of the records under the alias, at
 \ most one non-null in a row.
@@ -1083,6 +1083,23 @@ defer EXISTS-SQL ( ^plan n -- )
 : VARIABLE? ( ^syntax n -- bool )
    NODE-K dup N-VAR = swap N-BNODE = or ;
 
+\ A variable or blank node's name: a variable's number, at least 1, or minus
+\ a made blank node's serial, with no label; else 0 and the blank's label.
+: NODE-NAME ( ^syntax n -- n str )
+   {: state node:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ s" " exit then
+   state node NODE-FLAGS@ F-GENERATED and 0<> if
+      state node NODE-VALUE@ negate s" " exit
+   then 0 state node TEXT$ ;
+
+\ Whether nodes a and b are one variable or blank node's.
+: ONE-NAME? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a NODE-K state b NODE-K <> if false exit then
+   state a VARIABLE? 0= if false exit then
+   state a NODE-NAME state b NODE-NAME {: ka:n la:str kb:n lb:str :}
+   ka kb = la lb STR:= and ;
+
 \ Whether the node is a path of the operator.
 : OPERATOR? ( ^syntax n str -- bool )
    {: state node:n op:str :}
@@ -1090,14 +1107,6 @@ defer EXISTS-SQL ( ^plan n -- )
    state node TEXT$ op STR:= ;
 
 : NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
-
-: VAR-NAME ( ^plan n -- str )
-   {: plan node:n :}
-   plan TREE {: state :}
-   state node NODE-K N-VAR = if state node TEXT$ exit then
-   state node NODE-FLAGS@ F-GENERATED and 0<> if
-      state s" _:#" state node NODE-VALUE@ FMT:INT$ JOIN$ exit
-   then state s" _:" state node TEXT$ JOIN$ ;
 
 \ Rejects the query when n reads more than those so far pass MOST.
 : CHECK-READS ( ^plan n -- )
@@ -1123,32 +1132,32 @@ defer EXISTS-SQL ( ^plan n -- )
          s" state predicates so that fewer sources match" TOO-MANY
    then fit plan PLAN-CHOICES +! ;
 
-: NAMED? ( ^name str n -- bool )
-   {: v:^ name:str frame:n :}
-   v NAME-FRAME @ frame = v NAME-TEXT @ name STR:= and ;
-
-\ The variable of the name in the frame, or -1.
-: FIND-VAR-ID ( ^plan str n -- n )
-   {: plan name:str frame:n :}
+\ The variable of the node in the frame, or -1.
+: FIND-IN ( ^plan n n -- n )
+   {: plan node:n frame:n :}
+   plan TREE node NODE-NAME {: key:n label:str :}
    plan PLAN-VARIABLES @ {: vars:^ :}
    vars VEC:COUNT 0 ?do
-      vars i VEC:AT name frame NAMED? if i unloop exit then
+      vars i VEC:AT {: v:^ :}
+      v NAME-KEY @ key = v NAME-FRAME @ frame = and if
+         v NAME-LABEL @ label STR:= if i unloop exit then
+      then
    loop -1 ;
 
-\ The variable of the name in the frame, added if new.
-: VAR-ID ( ^plan str n -- n )
-   {: plan name:str frame:n :}
-   plan name frame FIND-VAR-ID {: k:n :}
+\ The variable of the node in the frame, added if new.
+: VAR-IN ( ^plan n n -- n )
+   {: plan node:n frame:n :}
+   plan node frame FIND-IN {: k:n :}
    k 0 >= if k exit then
    plan +READ
    plan PLAN-VARIABLES @ {: vars:^ :}
    vars VEC:PUSH {: v:^ :}
-   name v NAME-TEXT ! frame v NAME-FRAME !
+   plan TREE node NODE-NAME v NAME-LABEL ! v NAME-KEY ! frame v NAME-FRAME !
    vars VEC:COUNT 1- ;
 
 : VAR ( ^plan n -- n )
    {: plan node:n :}
-   plan plan node VAR-NAME plan PLAN-FRAME @ VAR-ID ;
+   plan node plan PLAN-FRAME @ VAR-IN ;
 
 \ A leaf of `alias.vK`.
 : COLUMN-OF ( ^plan str n -- ^rel )
@@ -2780,7 +2789,7 @@ STRUCTURE pruning DERIVE addr
    state e s" IN" INFIX? 0= if 0 exit then
    state e NODE-A@ {: a:n :}
    state a VARIABLE? 0= if 0 exit then
-   plan a VAR-NAME plan v VAR-NAME STR:= 0= if 0 exit then
+   state a v ONE-NAME? 0= if 0 exit then
    state e NODE-B@ {: list:n :}
    plan list ALL-UNTYPED? 0= if 0 exit then
    plan key shape list KEYED-LIST? if list else 0 then ;
@@ -2894,7 +2903,7 @@ STRUCTURE reader DERIVE addr
    {: plan a:n b:n :}
    plan TREE a VARIABLE? {: var:bool :}
    plan TREE b VARIABLE? var xor if false exit then
-   var if plan a VAR-NAME plan b VAR-NAME STR:= exit then
+   var if plan TREE a b ONE-NAME? exit then
    a b = ;
 
 \ Whether the node is an operator, call, list cell or ORDER BY condition
@@ -3277,7 +3286,7 @@ STRUCTURE fixes DERIVE addr
 : FOUND-VAR ( ^plan n -- n )
    {: plan node:n :}
    plan TREE node VARIABLE? 0= if -1 exit then
-   plan plan node VAR-NAME plan PLAN-FRAME @ FIND-VAR-ID ;
+   plan node plan PLAN-FRAME @ FIND-IN ;
 
 \ Adds the fixes of VALUES item f: each column with no UNDEF of a
 \ variable the frame has.
@@ -5475,39 +5484,17 @@ STRUCTURE fixes DERIVE addr
 
 : BLANK-VAR? ( ^plan n -- bool )
    {: plan var:n :}
-   plan PLAN-VARIABLES @ var VEC:AT NAME-TEXT @ s" _:" STR:STARTS-WITH? ;
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ 1 < ;
 
 \ The syntax number of a variable's name.
 : NAME-NUMBER ( ^plan n -- n )
    {: plan var:n :}
-   plan PLAN-VARIABLES @ var VEC:AT NAME-TEXT @ {: text:str :}
-   plan TREE dup N-VAR text FIRST-NAME NODE-VALUE@ ;
+   plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ ;
 
 : +VAR-READ ( ^plan n -- )
    {: plan var:n :}
    plan var BLANK-VAR? if plan var +BLANK-READ exit then
    plan plan var NAME-NUMBER +NUMBER-READ ;
-
-\ Whether the name is the blank node's as VAR-NAME writes it, which
-\ copies it into the syntax arena.
-: BLANK-NAME? ( ^syntax n str -- bool )
-   {: state node:n name:str :}
-   state node NODE-FLAGS@ F-GENERATED and 0<> if
-      s" _:#" state node NODE-VALUE@ FMT:INT$
-   else s" _:" state node TEXT$ then {: head:str tail:str :}
-   name STR:LEN head STR:LEN tail STR:LEN + =
-   name head STR:STARTS-WITH? and name tail STR:ENDS-WITH? and ;
-
-\ The variable of the blank node in the frame compiling, or -1.
-: FIND-BLANK ( ^plan n -- n )
-   {: plan node:n :}
-   plan PLAN-VARIABLES @ {: vars:^ :}
-   vars VEC:COUNT 0 ?do
-      vars i VEC:AT {: v:^ :}
-      v NAME-FRAME @ plan PLAN-FRAME @ = if
-         plan TREE node v NAME-TEXT @ BLANK-NAME? if i unloop exit then
-      then
-   loop -1 ;
 
 \ Marks a variable or blank node read; another term reads nothing.
 : +TERM-READ ( ^plan n -- )
@@ -5515,7 +5502,7 @@ STRUCTURE fixes DERIVE addr
    plan TREE node NODE-K {: kind:n :}
    kind N-VAR = if plan plan TREE node NODE-VALUE@ +NUMBER-READ exit then
    kind N-BNODE <> if exit then
-   plan node FIND-BLANK {: var:n :}
+   plan node plan PLAN-FRAME @ FIND-IN {: var:n :}
    var -1 > if plan var +BLANK-READ then ;
 
 \ Whether node n is COUNT(DISTINCT *), which reads every variable.
@@ -5646,24 +5633,12 @@ STRUCTURE fixes DERIVE addr
    l LEVEL-ITEMS @ {: items:^ :}
    items LEN 0 ?do plan items i VEC:AT +BUILT-READS loop ;
 
-\ Whether nodes s and o are one variable.
-: SAME-ENDS? ( ^plan n n -- bool )
-   {: plan s:n o:n :}
-   plan TREE {: state :}
-   state s NODE-K state o NODE-K <> if false exit then
-   state o NODE-K N-VAR = if
-      state s NODE-VALUE@ state o NODE-VALUE@ = exit
-   then
-   state o NODE-K N-BNODE <> if false exit then
-   plan s FIND-BLANK {: k:n :}
-   k -1 > k plan o FIND-BLANK = and ;
-
 \ Marks object o of a path triple or object list when it is the subject.
 : +PATH-AHEAD ( ^plan n n -- )
    {: plan part:n o:n :}
    plan TREE {: state :}
    state state part NODE-B@ NODE-K N-PATH <> if exit then
-   plan state part NODE-A@ o SAME-ENDS? if plan o +TERM-READ then ;
+   state state part NODE-A@ o ONE-NAME? if plan o +TERM-READ then ;
 
 \ Marks the subject and the objects after object o of an object list,
 \ which its later triples read, while one remains.
@@ -8032,7 +8007,7 @@ ENUM fold-on unlinked end ;ENUM
    v s" ROW(" +SQL
    false bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
-      vars b BINDING-VAR @ VEC:AT NAME-TEXT @ s" _:" STR:STARTS-WITH? 0= if
+      vars b BINDING-VAR @ VEC:AT NAME-KEY @ 0 > if
          if v s" ," +SQL then v b +BINDING true
       then
    loop drop v s" )" +SQL ;
@@ -9179,7 +9154,7 @@ ENUM fold-on unlinked end ;ENUM
       bs plan node VAR FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT cols COPY-BINDING cols LAST {: c:^ :}
-         plan plan node VAR-NAME into VAR-ID c BINDING-VAR !
+         plan node into VAR-IN c BINDING-VAR !
          cols VEC:COUNT 1 > if v s" ," +SQL then
          plan v c c BINDING-SHAPE @ +COLUMN
       then

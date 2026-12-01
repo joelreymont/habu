@@ -269,6 +269,12 @@ package SPARQL
    s" SELECT * WHERE{?s<urn:zen:state>?x." q VEC:APPEND
    q k HEAVY-TRIPLES  s" }" q VEC:APPEND ;
 
+\ A blank node labelled with k+1 b's, of every source.
+: HEAVY-BLANK ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{_:b" q VEC:APPEND
+   k 0 ?do s" b" q VEC:APPEND loop
+   s"  ?p ?o}" q VEC:APPEND ;
+
 : HEAVY-CHAIN ( ^VEC:vector<u8> n str -- ) {: q:^ k:n head:str :}
    head q VEC:APPEND
    k 0 ?do
@@ -955,6 +961,7 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
    many q sql TEST-MET-BRANCHES
    s" 400 sources" many q sql buf HEAVY-MANY
+   s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
    s" 400 rows" rows q sql buf HEAVY-MANY
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
