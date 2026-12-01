@@ -1969,52 +1969,49 @@ defer EXISTS-SQL ( ^plan n -- )
       list i VEC:AT @ k = if true unloop exit then
    loop false ;
 
-\ A kind as KINDS-COMPATIBLE? tells kinds apart: a shape, GENERIC, or a
-\ KNOWN term.
-STRUCTURE class DERIVE addr
+\ A kind as KIND@ answers it: a shape, then a term where KNOWN.
+STRUCTURE kind-key DERIVE addr
    FIELD shape n
    FIELD term str
 ;STRUCTURE
 
-\ A class a site's choices take and its number of live choices there.
+\ A kind a site's choices take, how many of them are live, and the site's
+\ place in its domain's sites.
 STRUCTURE tally DERIVE addr
-   FIELD class n
+   FIELD kind kind-key
    FIELD live n
+   FIELD place n
 ;STRUCTURE
 
-\ A variable and its sites.
+\ A variable, its sites, and their tallies ordered by KEY<, then site.
 STRUCTURE domain DERIVE addr
    FIELD var n
    FIELD sites ^VEC:vector<n>
    FIELD queued bool
+   FIELD holdings ^VEC:vector<^tally>
 ;STRUCTURE
 
-\ Where an item binds a variable always, its kind'th column: a tally per class
-\ its choices take, ascending by class, and each choice's index in held.
+\ Where an item binds a variable always, its kind'th column: held, a tally
+\ per kind, and sorted, the item's choice numbers, both ascending by KEY<.
 STRUCTURE site DERIVE addr
    FIELD item ^item
    FIELD kind n
    FIELD first n  \ the item's first site; an item's sites are consecutive
    FIELD domain n
    FIELD held ^VEC:vector<tally>
-   FIELD index ^VEC:vector<n>
+   FIELD index ^VEC:vector<n>  \ each choice's tally's index in held
+   FIELD sorted ^VEC:vector<n>
 ;STRUCTURE
 
-\ The queue's domains from head on are unswept.
+\ The queue's domains from head on are unswept; keys is CLASSIFY's scratch.
 STRUCTURE pruning DERIVE addr
    FIELD plan ^plan
-   FIELD classes ^VEC:vector<class>
-   FIELD shaped ^VEC:vector<n>  \ each shape's class, then GENERIC's; -1 if none
-   FIELD terms ^n  \ MAP: a KNOWN term's class; NULL-PTR before the first
    FIELD sites ^VEC:vector<site>
    FIELD domains ^VEC:vector<domain>
    FIELD queue ^VEC:vector<n>
    FIELD head n
-   FIELD counts ^VEC:vector<n>  \ per class: live sites in the sweep, else 0
+   FIELD keys ^VEC:vector<kind-key>
 ;STRUCTURE
-
-: CLASS@ ( ^pruning n -- ^class )
-   {: w:^ k:n :} w PRUNING-CLASSES @ k VEC:AT ;
 
 : SITE@ ( ^pruning n -- ^site )
    {: w:^ k:n :} w PRUNING-SITES @ k VEC:AT ;
@@ -2027,47 +2024,8 @@ STRUCTURE pruning DERIVE addr
    plan WORK-AL {: al:^ :}
    al [type] pruning ALLOC:NEW {: w:^ :}
    plan w PRUNING-PLAN !
-   al 0 [type] class VEC:NEW w PRUNING-CLASSES !
-   plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 1+ {: len:n :}
-   al len [type] n VEC:NEW {: shaped:^ :}
-   len 0 ?do -1 shaped i VEC:AT ! loop
-   shaped w PRUNING-SHAPED !
-   NULL-PTR w PRUNING-TERMS !
    al 0 [type] site VEC:NEW w PRUNING-SITES !
    al 0 [type] domain VEC:NEW w PRUNING-DOMAINS ! w ;
-
-: NEW-CLASS ( ^pruning n str -- n )
-   {: w:^ y:n t:str :}
-   w PRUNING-CLASSES @ {: cs:^ :}
-   cs VEC:COUNT {: k:n :}
-   cs VEC:PUSH {: c:^ :}
-   y c CLASS-SHAPE ! t c CLASS-TERM ! k ;
-
-\ The work arena holds the map; the term's bytes outlive it.
-: ADD-TERM ( ^pruning str -- n )
-   {: w:^ t:str :}
-   w PRUNING-TERMS w PRUNING-PLAN @ WORK-ARENA MAP:ROOM
-   w KNOWN t NEW-CLASS {: k:n :}
-   k w PRUNING-TERMS @ t MAP:SET k ;
-
-: KNOWN-CLASS ( ^pruning str -- n )
-   {: w:^ t:str :}
-   w PRUNING-TERMS @ {: m:^ :}
-   m NULL-PTR = if w t ADD-TERM exit then
-   m t MAP:GET MATCH option
-     none OF w t ADD-TERM ENDOF
-     some OF ENDOF
-   ;MATCH ;
-
-\ The class of the shape and term, new on its first use.
-: CLASS-OF ( ^pruning n str -- n )
-   {: w:^ y:n t:str :}
-   y KNOWN = if w t KNOWN-CLASS exit then
-   w PRUNING-SHAPED @ {: shaped:^ :}
-   y GENERIC = if shaped VEC:COUNT 1- else y then {: at:n :}
-   shaped at VEC:AT {: e:^ :}
-   e @ 0< if w y t NEW-CLASS e ! then
-   e @ ;
 
 \ The index of the variable's domain, new on its first use.
 : DOMAIN-OF ( ^pruning n -- n )
@@ -2106,37 +2064,79 @@ STRUCTURE pruning DERIVE addr
    {: w:^ s:^ :}
    w s SITE-DOMAIN @ DOMAIN@ DOMAIN-SITES @ LEN 1 > ;
 
-\ The index of class k in the site's held, else -1.
-: HELD-AT ( ^site n -- n )
-   {: s:^ k:n :}
-   s SITE-HELD @ {: held:^ :}
-   held VEC:COUNT {: len:n :}
-   0 len [: held swap VEC:AT TALLY-CLASS @ k < ;] SORT:PARTITION-POINT
-   {: at:n :}
-   at len < if held at VEC:AT TALLY-CLASS @ k = if at exit then then
-   -1 ;
+\ The most choices a shared site's item has.
+: MOST-SHARED ( ^pruning -- n )
+   {: w:^ :}
+   0 w PRUNING-SITES @ VEC:COUNT 0 ?do
+      w i SITE@ {: s:^ :}
+      w s SHARED? if s SITE-ITEM @ ITEM-CHOICES @ VEC:COUNT max then
+   loop ;
 
-: CLASSIFY ( ^pruning ^site -- )
+: +SCRATCH ( ^pruning -- )
+   {: w:^ :}
+   w PRUNING-PLAN @ WORK-AL {: al:^ :}
+   w MOST-SHARED {: len:n :}
+   al len [type] kind-key VEC:NEW w PRUNING-KEYS ! ;
+
+: KEY@ ( ^kind-key -- n str )
+   {: k:^ :} k KIND-KEY-SHAPE @ k KIND-KEY-TERM @ ;
+
+: KEY! ( ^kind-key n str -- )
+   {: k:^ y:n s:str :} y k KIND-KEY-SHAPE ! s k KIND-KEY-TERM ! ;
+
+: KEY< ( n str n str -- bool )
+   {: x:n s:str y:n t:str :}
+   x y <> if x y < exit then
+   s t STR:< ;
+
+\ Whether choice a's key sorts before choice b's.
+: ORDER< ( ^VEC:vector<kind-key> n n -- bool )
+   {: keys:^ a:n b:n :}
+   keys a VEC:AT KEY@ keys b VEC:AT KEY@ KEY< ;
+
+\ Fills keys with each choice's kind and makes the site's sorted;
+\ answers the choice count.
+: SORT-KEYS ( ^pruning ^site -- n )
    {: w:^ s:^ :}
    w PRUNING-PLAN @ {: plan :}
    s SITE-ITEM @ {: it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      w plan it cs i VEC:AT s SITE-KIND @ KIND@ CLASS-OF {: c:n :}
-      plan s SITE-INDEX @ c +WORK-INDEX s SITE-INDEX !
+   cs VEC:COUNT {: len:n :}
+   w PRUNING-KEYS @ {: keys:^ :}
+   plan WORK-AL len [type] n VEC:NEW {: sorted:^ :}
+   sorted s SITE-SORTED !
+   len 0 ?do
+      keys i VEC:AT plan it cs i VEC:AT s SITE-KIND @ KIND@ KEY!
+      i sorted i VEC:AT !
    loop
-   s SITE-INDEX @ {: index:^ :}
-   plan WORK-AL 0 [type] n VEC:NEW {: sorted:^ :}
-   index VEC:COUNT 0 ?do index i VEC:AT @ sorted VEC:PUSH ! loop
-   sorted 0 VEC:AT sorted VEC:COUNT [: < ;] SORT:SORT!
-   plan WORK-AL 0 [type] tally VEC:NEW {: held:^ :}
-   held s SITE-HELD !
-   sorted VEC:COUNT 0 ?do
-      sorted i VEC:AT @ {: c:n :}
-      i 0= if true else sorted i 1- VEC:AT @ c <> then
-      if c held VEC:PUSH TALLY-CLASS ! then
-   loop
-   index VEC:COUNT 0 ?do index i VEC:AT {: e:^ :} s e @ HELD-AT e ! loop ;
+   sorted 0 VEC:AT len [: keys -rot ORDER< ;] SORT:SORT!
+   len ;
+
+\ Whether the j'th choice in the site's sorted starts a run of equal keys.
+: RUN-START? ( ^pruning ^site n -- bool )
+   {: w:^ s:^ j:n :}
+   j 0= if true exit then
+   s SITE-SORTED @ {: sorted:^ :}
+   w PRUNING-KEYS @ sorted j 1- VEC:AT @ sorted j VEC:AT @ ORDER< ;
+
+: CLASSIFY ( ^pruning ^site -- )
+   {: w:^ s:^ :}
+   w s SORT-KEYS {: len:n :}
+   0 len 0 ?do w s i RUN-START? if 1+ then loop {: runs:n :}
+   w PRUNING-PLAN @ WORK-AL {: al:^ :}
+   al runs [type] tally VEC:NEW {: held:^ :}
+   al len [type] n VEC:NEW {: index:^ :}
+   held s SITE-HELD ! index s SITE-INDEX !
+   w PRUNING-KEYS @ {: keys:^ :}
+   s SITE-SORTED @ {: sorted:^ :}
+   -1 len 0 ?do
+      sorted i VEC:AT @ {: ch:n :}
+      w s i RUN-START? if
+         1+ dup held swap VEC:AT {: t:^ :}
+         t TALLY-KIND keys ch VEC:AT KEY@ KEY!
+      then
+      dup index ch VEC:AT !
+   loop drop ;
 
 : COUNT-LIVE ( ^pruning ^site -- )
    {: w:^ s:^ :}
@@ -2161,33 +2161,18 @@ STRUCTURE pruning DERIVE addr
    w PRUNING-PLAN @ w PRUNING-QUEUE @ k +WORK-INDEX
    w PRUNING-QUEUE ! ;
 
-: CLASSES-COMPATIBLE? ( ^pruning n n -- bool )
-   {: w:^ x:n y:n :}
-   w x CLASS@ {: c:^ :} w y CLASS@ {: o:^ :}
-   w PRUNING-PLAN @ c CLASS-SHAPE @ c CLASS-TERM @
-      o CLASS-SHAPE @ o CLASS-TERM @ KINDS-COMPATIBLE? ;
-
-\ Whether class k is compatible with a live class of the site.
-: SITE-SUPPORTS? ( ^pruning ^site n -- bool )
-   {: w:^ s:^ k:n :}
+\ Whether a live kind of the site is compatible with the key.
+: SITE-SUPPORTS? ( ^pruning ^site n str -- bool )
+   {: w:^ s:^ y:n t:str :}
    s SITE-HELD @ {: held:^ :}
-   s k HELD-AT {: at:n :}
-   at 0< 0= if held at VEC:AT TALLY-LIVE @ 0<> if true exit then then
    held VEC:COUNT 0 ?do
-      held i VEC:AT {: t:^ :}
-      t TALLY-LIVE @ 0<> if
-         w t TALLY-CLASS @ k CLASSES-COMPATIBLE? if true unloop exit then
+      held i VEC:AT {: o:^ :}
+      o TALLY-LIVE @ 0<> if
+         w PRUNING-PLAN @ o TALLY-KIND KEY@ y t KINDS-COMPATIBLE? if
+            true unloop exit
+         then
       then
    loop false ;
-
-: SUPPORTED? ( ^pruning ^domain n -- bool )
-   {: w:^ d:^ k:n :}
-   d DOMAIN-SITES @ {: list:^ :}
-   list LEN 0 ?do
-      w w list i VEC:AT @ SITE@ k SITE-SUPPORTS? 0= if
-         false unloop exit
-      then
-   loop true ;
 
 \ Counts choice ch out of the site.
 : LOSE ( ^pruning ^site n -- )
@@ -2207,52 +2192,181 @@ STRUCTURE pruning DERIVE addr
       w o SHARED? if w o ch LOSE then
    loop ;
 
-\ Kills the site's live choices of class k.
-: KILL-AT ( ^pruning ^site n -- )
-   {: w:^ s:^ k:n :}
-   s k HELD-AT {: at:n :}
-   at 0< if exit then
-   s SITE-HELD @ at VEC:AT TALLY-LIVE @ 0= if exit then
+\ The tally of the j'th choice in the site's sorted.
+: SORTED-TALLY ( ^site n -- ^tally )
+   {: s:^ j:n :}
+   s SITE-HELD @ s SITE-INDEX @ s SITE-SORTED @ j VEC:AT @ VEC:AT @ VEC:AT ;
+
+\ Kills the tally's live choices by walking their run in the site's
+\ sorted, found by binary search.
+: KILL-AT ( ^pruning ^site ^tally -- )
+   {: w:^ s:^ t:^ :}
+   t TALLY-LIVE @ 0= if exit then
    s SITE-ITEM @ ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT CHOICE-ALIVE @ s SITE-INDEX @ i VEC:AT @ at = and if
-         w s i KILL
+   s SITE-SORTED @ {: sorted:^ :}
+   t TALLY-KIND KEY@ {: y:n u:str :}
+   sorted VEC:COUNT {: len:n :}
+   0 len [: s swap SORTED-TALLY TALLY-KIND KEY@ y u KEY< ;]
+   SORT:PARTITION-POINT
+   len swap ?do
+      s i SORTED-TALLY t <> if unloop exit then
+      sorted i VEC:AT @ {: ch:n :}
+      cs ch VEC:AT CHOICE-ALIVE @ if w s ch KILL then
+   loop ;
+
+: NTH-SITE ( ^pruning ^domain n -- ^site )
+   {: w:^ d:^ k:n :} w d DOMAIN-SITES @ k VEC:AT @ SITE@ ;
+
+\ Puts the k'th site's tallies into hs from j; answers the index after them.
+: +SITE-TALLIES ( ^site n ^VEC:vector<^tally> n -- n )
+   {: s:^ k:n hs:^ j:n :}
+   s SITE-HELD @ {: held:^ :}
+   held VEC:COUNT 0 ?do
+      held i VEC:AT {: t:^ :}
+      k t TALLY-PLACE ! t hs j i + VEC:AT !
+   loop j held VEC:COUNT + ;
+
+\ Fills hs with the sites' helds in site order, and b with their runs'
+\ starts and then hs's count.
+: +RUNS ( ^pruning ^domain ^VEC:vector<^tally> ^VEC:vector<n> -- )
+   {: w:^ d:^ hs:^ b:^ :}
+   d DOMAIN-SITES @ LEN {: len:n :}
+   0 len 0 ?do
+      dup b i VEC:AT ! {: j:n :}
+      w d i NTH-SITE i hs j +SITE-TALLIES
+   loop b len VEC:AT ! ;
+
+: TALLY< ( ^tally ^tally -- bool )
+   {: a:^ b:^ :} a TALLY-KIND KEY@ b TALLY-KIND KEY@ KEY< ;
+
+\ Whether the merge of src's runs [i, mid) and [j, hi) takes i next.
+: TAKE-LEFT? ( ^VEC:vector<^tally> n n n n -- bool )
+   {: src:^ i:n mid:n j:n hi:n :}
+   i mid < 0= if false exit then
+   j hi < 0= if true exit then
+   src j VEC:AT @ src i VEC:AT @ TALLY< 0= ;
+
+\ Merges src's runs [lo, mid) and [mid, hi) into dst from lo.
+: MERGE-RUNS ( ^VEC:vector<^tally> ^VEC:vector<^tally> n n n -- )
+   {: src:^ dst:^ lo:n mid:n hi:n :}
+   lo mid hi lo ?do
+      2dup {: a:n c:n :}
+      src a mid c hi TAKE-LEFT? if
+         src a VEC:AT @ dst i VEC:AT ! swap 1+ swap
+      else
+         src c VEC:AT @ dst i VEC:AT ! 1+
       then
+   loop 2drop ;
+
+\ Merges the r runs b bounds in pairs from src into dst, an odd last run
+\ as is; makes b the merged runs' bounds and answers their count.
+: MERGE-PASS ( ^VEC:vector<n> n ^VEC:vector<^tally>
+      ^VEC:vector<^tally> -- n )
+   {: b:^ r:n src:^ dst:^ :}
+   r 1+ 2 / {: half:n :}
+   half 0 ?do
+      b i 2 * VEC:AT @ {: lo:n :}
+      b i 2 * 1+ VEC:AT @ {: mid:n :}
+      b i 2 * 2 + r min VEC:AT @ {: hi:n :}
+      src dst lo mid hi MERGE-RUNS
+      lo b i VEC:AT !
+   loop
+   b r VEC:AT @ b half VEC:AT ! half ;
+
+\ Merges the r runs b bounds, from src and dst in turn; answers the one
+\ holding them merged.
+: MERGE-ALL ( ^VEC:vector<n> n ^VEC:vector<^tally>
+      ^VEC:vector<^tally> -- ^VEC:vector<^tally> )
+   {: b:^ r:n src:^ dst:^ :}
+   r 2 < if src exit then
+   b b r src dst MERGE-PASS dst src RECURSE ;
+
+\ Merges the sites' helds once, the left run first on equal keys: held
+\ never changes after CLASSIFY.
+: +HOLDINGS ( ^pruning ^domain -- )
+   {: w:^ d:^ :}
+   d DOMAIN-SITES @ LEN {: len:n :}
+   0 len 0 ?do w d i NTH-SITE SITE-HELD @ VEC:COUNT + loop {: all:n :}
+   w PRUNING-PLAN @ {: plan :}
+   plan WORK-AL all [type] ^tally VEC:NEW {: hs:^ :}
+   hs d DOMAIN-HOLDINGS !
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL len 1+ [type] n VEC:NEW {: b:^ :}
+   plan WORK-AL all [type] ^tally VEC:NEW {: tmp:^ :}
+   w d hs b +RUNS
+   b len hs tmp MERGE-ALL tmp = if
+      all 0 ?do tmp i VEC:AT @ hs i VEC:AT ! loop
+   then work mark ARENA:CUT ;
+
+: +SHARED-HOLDINGS ( ^pruning -- )
+   {: w:^ :}
+   w PRUNING-DOMAINS @ {: ds:^ :}
+   ds VEC:COUNT 0 ?do
+      ds i VEC:AT {: d:^ :}
+      d DOMAIN-SITES @ LEN 1 > if w d +HOLDINGS then
    loop ;
 
-: KILL-CLASS ( ^pruning ^domain n -- )
-   {: w:^ d:^ k:n :}
-   d DOMAIN-SITES @ {: list:^ :}
-   list LEN 0 ?do
-      w w list i VEC:AT @ SITE@ k KILL-AT
+\ The end of the run of equal keys in hs that starts at lo.
+: SAME-KEY-END ( ^VEC:vector<^tally> n -- n )
+   {: hs:^ lo:n :}
+   hs lo VEC:AT @ TALLY-KIND KEY@ {: y:n t:str :}
+   hs VEC:COUNT lo 1+ ?do
+      y t hs i VEC:AT @ TALLY-KIND KEY@ KEY< if i unloop exit then
+   loop hs VEC:COUNT ;
+
+: RUN-LIVE ( ^VEC:vector<^tally> n n -- n )
+   {: hs:^ lo:n hi:n :}
+   0 hi lo ?do hs i VEC:AT @ TALLY-LIVE @ 0<> if 1+ then loop ;
+
+\ The k'th site's tally in the run [j, hi) of hs when the run starts with it,
+\ else NULL-PTR.
+: RUN-TALLY ( ^VEC:vector<^tally> n n n -- ^tally )
+   {: hs:^ j:n hi:n k:n :}
+   j hi < 0= if NULL-PTR exit then
+   hs j VEC:AT @ {: t:^ :}
+   t TALLY-PLACE @ k = if t else NULL-PTR then ;
+
+\ Whether the k'th site has no live tally of the key (u, else NULL-PTR) and
+\ no live kind compatible with it.
+: LACKS? ( ^pruning ^domain ^tally n n str -- bool )
+   {: w:^ d:^ u:^ k:n y:n t:str :}
+   u NULL-PTR <> if u TALLY-LIVE @ 0<> if false exit then then
+   w w d k NTH-SITE y t SITE-SUPPORTS? 0= ;
+
+: UNSUPPORTED? ( ^pruning ^domain n n -- bool )
+   {: w:^ d:^ lo:n hi:n :}
+   d DOMAIN-HOLDINGS @ {: hs:^ :}
+   hs lo VEC:AT @ TALLY-KIND KEY@ {: y:n t:str :}
+   lo d DOMAIN-SITES @ LEN 0 ?do
+      {: j:n :} hs j hi i RUN-TALLY {: u:^ :}
+      w d u i y t LACKS? if true unloop exit then
+      u NULL-PTR <> if j 1+ else j then
+   loop drop false ;
+
+: KILL-RUN ( ^pruning ^domain n n -- )
+   {: w:^ d:^ lo:n hi:n :}
+   hi lo ?do
+      d DOMAIN-HOLDINGS @ i VEC:AT @ {: u:^ :}
+      w w d u TALLY-PLACE @ NTH-SITE u KILL-AT
    loop ;
 
-\ Kills the choices giving the variable an unsupported class. A class live at
-\ every site supports itself; a kill that makes a count stale requeues d.
+\ A key live at every site supports itself.
+: SWEEP-RUN ( ^pruning ^domain n n -- )
+   {: w:^ d:^ lo:n hi:n :}
+   d DOMAIN-HOLDINGS @ lo hi RUN-LIVE {: live:n :}
+   live 0= live d DOMAIN-SITES @ LEN = or if exit then
+   w d lo hi UNSUPPORTED? if w d lo hi KILL-RUN then ;
+
+\ Kills the choices giving the variable an unsupported kind, judging each
+\ key once; a kill that ends a live count requeues d, so d is judged again.
 : SWEEP ( ^pruning ^domain -- )
    {: w:^ d:^ :}
    false d DOMAIN-QUEUED !
-   d DOMAIN-SITES @ {: list:^ :}
-   w PRUNING-COUNTS @ {: counts:^ :}
-   list LEN 0 ?do
-      w list i VEC:AT @ SITE@ SITE-HELD @ {: held:^ :}
-      held VEC:COUNT 0 ?do
-         held i VEC:AT {: t:^ :}
-         t TALLY-LIVE @ 0<> if 1 counts t TALLY-CLASS @ VEC:AT +! then
-      loop
-   loop
-   list LEN 0 ?do
-      w list i VEC:AT @ SITE@ SITE-HELD @ {: held:^ :}
-      held VEC:COUNT 0 ?do
-         held i VEC:AT TALLY-CLASS @ {: k:n :}
-         counts k VEC:AT {: e:^ :}
-         e @ {: c:n :}
-         c 0<> if
-            0 e !
-            c list LEN < if w d k SUPPORTED? 0= if w d k KILL-CLASS then then
-         then
-      loop
-   loop ;
+   d DOMAIN-HOLDINGS @ {: hs:^ :}
+   0 begin dup hs VEC:COUNT < while
+      hs over SAME-KEY-END {: lo:n hi:n :} w d lo hi SWEEP-RUN hi
+   repeat drop ;
 
 : DRAIN ( ^pruning -- )
    {: w:^ :}
@@ -2278,10 +2392,10 @@ STRUCTURE pruning DERIVE addr
    work ARENA:MARK {: mark:n :}
    plan NEW-PRUNING {: w:^ :}
    items given [: w swap +SITES ;] EACH-ITEM
+   w +SCRATCH
    w [: CLASSIFY ;] EACH-SHARED
-   plan WORK-AL w PRUNING-CLASSES @ VEC:COUNT [type] n VEC:NEW
-   w PRUNING-COUNTS !
    w [: COUNT-LIVE ;] EACH-SHARED
+   w +SHARED-HOLDINGS
    w [: SITE-DOMAIN @ ENQUEUE ;] EACH-SHARED
    w DRAIN work mark ARENA:CUT ;
 
