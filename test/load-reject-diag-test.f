@@ -1180,6 +1180,30 @@ undefine include
    S\" `using LRD-HOLD` … `;using`\n\n" SB-APPEND
    70 ASSERT-REJECTED ;
 
+\ The part LRD-OWNER:LRD-HID hides package LRD-HID, which holds lrd-len.
+: UNDEF-HIDDEN-EXPECT ( -- )
+   SB-RESET
+   s" error[E-UNDEFINED]: cannot find word `LRD-HID:lrd-len`" SB-APPEND
+   S\" \n --> " SB-APPEND  BODY$ SB-APPEND
+   S\" :8:18\n  |\n8 | : LRD-USE ( -- ) LRD-HID:lrd-len ;\n" SB-APPEND
+   S\"   |                  ^^^^^^^^^^^^^^^ not found\n" SB-APPEND
+   s"   = help: rename the part `LRD-OWNER:LRD-HID`, " SB-APPEND
+   S\" which hides package `LRD-HID` here\n\n" SB-APPEND ;
+
+: TEST-UNDEF-HIDDEN ( -- )
+   s" a qualified word a part hides is told to rename the part" T-LABEL
+   SB-RESET
+   S\" package LRD-HID\npublic\n: lrd-len ( -- ) ;\n;package\n" SB-APPEND
+   S\" package LRD-OWNER\npackage LRD-HID\n;package\n" SB-APPEND
+   S\" : LRD-USE ( -- ) LRD-HID:lrd-len ;\n;package\n" SB-APPEND
+   BODY$ SB$ FS:WRITE-ALL
+   BODY$ RUN
+   UNDEF-HIDDEN-EXPECT  70 ASSERT-REJECTED
+   s" tools/check.f tells a qualified word a part hides to rename the part"
+   T-LABEL
+   BODY$ CHECK-RUN
+   UNDEF-HIDDEN-EXPECT  70 ASSERT-REJECTED ;
+
 \ The keyword starts line 1, which holds LINE.
 : BODY-ONLY-EXPECT ( str str -- ) {: word:str line:str :}
    SB-RESET
@@ -1584,6 +1608,7 @@ variable LONG-U
    TEST-CAPTURE-SEALED
    TEST-RECURSE-HELP
    TEST-UNDEF-HOLDER
+   TEST-UNDEF-HIDDEN
    TEST-BODY-ONLY
    TEST-TOP-LOCALS-END
    TEST-TRUSTED-TICK

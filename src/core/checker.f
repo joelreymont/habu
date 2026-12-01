@@ -12942,7 +12942,7 @@ EXPORT CHECKER-RESOLVE:PART-ROW
    s PACKAGE-NAME$ ROW-TAIL$ {: t:str :}
    t  t HEAD-ROW row = ;
 
-\ S is the tail of a used package that a part of the open package hides.
+\ S names a package that a part of the open package hides.
 : EMIT-HIDER ( str -- ) {: s:str :}
    s" rename the part `" REJECTION:EMIT-STR
    s PART-ROW CK-REC-NAME$ REJECTION:EMIT-STR

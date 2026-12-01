@@ -2410,6 +2410,19 @@ PTR-VARIABLE HOLDER-FIRST
 : QUALIFIED ( str -- ) {: t:str :}
    96 EMIT1  HOLDER-FIRST @ CK-REC-NAME$ EMIT-STR
    58 EMIT1  t EMIT-STR  96 EMIT1 ;
+\ The top-level package H of t, written `H:T`, and whether H holds T publicly
+\ while a part of the open package named H hides it.
+: HIDDEN-HOLDER ( str -- str bool ) {: t:str :}
+   t CHECKER-COLON-SCAN {: cn:n ci:n :}
+   cn 1 <>  ci 0 =  or  ci t STR:LEN 1 - =  or IF t RES-FALSE EXIT THEN
+   t STR:DATA ci >str {: h:str :}
+   t STR:DATA ci + 1 +  t STR:LEN ci - 1 - >str {: w:str :}
+   h PART-ROW NULL-PTR = IF h RES-FALSE EXIT THEN
+   h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: row:^ :}
+   row NULL-PTR = IF h RES-FALSE EXIT THEN
+   row @ {: wid:n :}
+   wid 0= IF h RES-FALSE EXIT THEN
+   row CK-REC-NAME$  w wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> ;
 \ The help for t, which nothing defines and which closes no locals list,
 \ used in the body of d, empty outside one: a body's own name is found only
 \ after its `;`. Names fold case.
@@ -2431,6 +2444,8 @@ PTR-VARIABLE HOLDER-FIRST
       s" ` is the word this definition defines: " EMIT-STR
       s" call it from its own body with `recurse`" EMIT-STR EXIT
    THEN
+   t HIDDEN-HOLDER IF EMIT-HIDER EXIT THEN
+   drop
    t RES-FALSE HOLDER-SCAN
    HOLDER-N @ 0= IF
       s" define `" EMIT-STR  t EMIT-STR
