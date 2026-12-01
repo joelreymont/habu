@@ -685,9 +685,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    1 s" message" s" rendered source may change what it does" FIELD-HAS
    1 s" W" 2 10 39 40 FX-PATH$ CANON$ FX$ AT-IN ;
 
-\ A quotation that reads a local, stored where it outlives the local, differs
-\ from its slot only in the locals it reads, which no rendered row shows: the
-\ E-LOCAL-ESCAPE writes no expected or found rows that would read the same.
+\ A stored quotation that reads a local differs from its slot only in the
+\ locals it reads, which no row or effect shows: E-LOCAL-ESCAPE writes none.
 : TEST-LOCAL-ESCAPE-ROWS ( -- )
    s" a stored quotation that reads a local" T-LABEL
    SB-RESET
@@ -702,7 +701,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 GJA-LINE$ GJA-PARSE s" notes" GJA-FIELD? 0= IF drop EXIT THEN
    {: notes:SPAN:span<u8> :}
    notes s" expected" FIELD-ABSENT
-   notes s" found" FIELD-ABSENT ;
+   notes s" found" FIELD-ABSENT
+   notes s" declared" FIELD-ABSENT
+   notes s" inferred" FIELD-ABSENT ;
 
 \ --verify-only fails a body whose trusted-only tick it meets under unknown
 \ order: it stops there.

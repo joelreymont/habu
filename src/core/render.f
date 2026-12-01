@@ -2247,6 +2247,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    SGIN @ INFERRED-FROM TRIM-SPACE ;
 : EFFECT-NOTES? ( n -- bool ) {: k:n :}
    RECEFF-ON? TOP-STEP @ 0= and 0= IF RES-FALSE EXIT THEN
+   \ The caller's effects say nothing of a quotation that outlives its locals.
+   MDIAG @ MD-LOCAL-ESCAPE = IF RES-FALSE EXIT THEN
    k RF-MISMATCH =  k RF-RETURN = or  k RF-NP = or  REJECTION-UNCHECKABLE? or
    k RF-REASON =  DEXP @ 0 <>  MDIAG @ MD-UNDERFLOW = or  and  or ;
 : EFFECT-NOTES ( -- )
