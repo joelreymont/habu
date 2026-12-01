@@ -17,8 +17,7 @@
 \ else three, `movz lsl32`, `movk lsl16`, `movk`; every one is emitted so the
 \ publisher can rewrite it in place. A code address is `adrp`
 \ and `add` relative to where the code runs, `adrp d, 0; add d, d, 0` until
-\ PATCH writes it for a placed emission or the link for any other. A data
-\ address's row carries the origin ADDR-DATA takes, a code address's -1. A
+\ PATCH writes it for a placed emission or the link for any other. A
 \ quotation's address is an `adr` relative to its own site and `recurse` a
 \ `bl` to byte 0: neither files a row.
 \
@@ -268,7 +267,7 @@ variable LINKED                       \ nonzero once this unit calls
    OUT-OFF {: at:n :}
    NCBSTUB:SLOT@ CB-ID OUT @ LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
-   OUT-OFF NEMIT:ADDR-CODE thunk -1 EMIT-ADDR-ROW+
+   OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-ROW+
    TMP 0 ENC-ADRP OUT @ W32+  TMP TMP 0 ENC-ADDI OUT @ W32+
    TMP ENC-BR OUT @ W32+
    at ;
@@ -292,21 +291,21 @@ variable LINKED                       \ nonzero once this unit calls
 \ ---- values ------------------------------------------------------------------
 : LIT ( n vreg -- ) REG LIT-R ;
 
-: ADDR-DATA ( n n vreg -- )
-   {: v:n o:n d:vreg :}
-   HERE-OFF NEMIT:ADDR-DATA v o PEND+
+: ADDR-DATA ( n vreg -- )
+   {: v:n d:vreg :}
+   HERE-OFF NEMIT:ADDR-DATA v PEND+
    v LOW-DATA? if v d REG LOW-CHAIN exit then
    v d REG DATA-CHAIN ;
 
 : ADDR-CODE ( n vreg -- )
    {: v:n d:vreg :}
-   HERE-OFF NEMIT:ADDR-CODE v -1 PEND+
+   HERE-OFF NEMIT:ADDR-CODE v PEND+
    d REG 0 ENC-ADRP W  d REG d REG 0 ENC-ADDI W ;
 
 \ `adr rd, 0` until ADR-PUT writes the distance to unit n.
 : ADDR-QUOT ( n vreg -- )
    {: n:n d:vreg :}
-   HERE-OFF ADDR-QUOT-KIND n -1 PEND+
+   HERE-OFF ADDR-QUOT-KIND n PEND+
    d REG 0 ENC-ADR W ;
 
 : DSP+ ( n -- ) {: k:n :}  DSP DSP k CELL * ADD-IMM ;

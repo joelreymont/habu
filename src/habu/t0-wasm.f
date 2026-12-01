@@ -214,19 +214,18 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : LIT ( n vreg -- ) {: v:n d:vreg :}
    v I64,  d SET-REG ;
 
-: ADDR ( n n vreg n -- ) {: v:n o:n d:vreg kind:n :}
-   HERE-OFF kind v o EMIT-ADDR-ROW+
+: ADDR ( n vreg n -- ) {: v:n d:vreg kind:n :}
+   HERE-OFF kind v EMIT-ADDR-ROW+
    OP-I64-CONST B,  v PAD64,  d SET-REG ;
 
-: ADDR-DATA ( n n vreg -- ) NEMIT:ADDR-DATA ADDR ;
+: ADDR-DATA ( n vreg -- ) NEMIT:ADDR-DATA ADDR ;
 
-: ADDR-CODE ( n vreg -- ) {: v:n d:vreg :}
-   v -1 d NEMIT:ADDR-CODE ADDR ;
+: ADDR-CODE ( n vreg -- ) NEMIT:ADDR-CODE ADDR ;
 
 \ The site's field holds 0 until QUOT-OPEN writes unit n's offset.
 : ADDR-QUOT ( n vreg -- ) {: n:n d:vreg :}
    n 1 + UNIT-REF-RESERVE
-   HERE-OFF ADDR-QUOT-KIND n -1 EMIT-ADDR-ROW+
+   HERE-OFF ADDR-QUOT-KIND n EMIT-ADDR-ROW+
    OP-I64-CONST B,  HERE-OFF n UNIT-REF !  0 PAD64,  d SET-REG ;
 
 : SPILL ( vreg n -- ) {: s:vreg k:n :}

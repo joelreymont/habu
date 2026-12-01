@@ -4570,7 +4570,7 @@ EXPORT TFAM:TFAM-N@
       RD-REF RESOLVE {: v:n :}
       k 0= if NEMIT:ADDR-CODE else NEMIT:ADDR-DATA then {: nk:n :}
       v  e EM-ARCH  copy  s  site  nk  ADDRESS!
-      site nk v -1 NEMIT:ADDR-SITE+
+      site nk v NEMIT:ADDR-SITE+
    loop
    RD-U64 {: p:n :}
    p 0 >= if

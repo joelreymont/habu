@@ -1380,10 +1380,9 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    k 0= if exit then
    k cells PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
-\ Push data address v, whose row files origin o.
-: PUSH-ADDR ( n n -- ) {: v:n o:n :}
+: PUSH-ADDR ( n -- ) {: v:n :}
    ROOM ALLOC {: r:vreg :}
-   v o r EMIT-ADDR-DATA
+   v r EMIT-ADDR-DATA
    r PUSH-REG ;
 
 : PUSH-BASE ( -- ) ROOM ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
@@ -1408,8 +1407,8 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ ---- strings -----------------------------------------------------------------
 \ A string is one row whose span is the payload; the checker reports its body,
 \ decoded for an escaped literal (src/core/checker.f CHECKER-TAPE:STRING), and
-\ the tape copies it. Bytes are interned (INTERN:INTERN-SOURCE), so equal bodies
-\ share an address, and the address row files the origin interning answers.
+\ the tape copies it. Bytes are interned (INTERN:STRING), so equal bodies
+\ share an address.
 
 DYNAMIC-BUFFER STR-BUF u8           \ a decoded or counted body before interning
 
@@ -1421,17 +1420,17 @@ EXPORT CHECKER-TAPE:K-PRINTED-STRING
    kind K-STRING =  kind K-COUNTED-STRING = or
    kind K-PRINTED-STRING = or ;
 
-\ String row k's interned address, its source origin and its length.
-: INTERN-BODY ( n bool -- n n n ) {: k:n counted:bool :}
+\ String row k's interned address and its length.
+: INTERN-BODY ( n bool -- n n ) {: k:n counted:bool :}
    TXT$ k ROW-OFF @ + {: s:^ :}
    k ROW-AT @ {: body:n :}
    k ROW-U @ {: u:n :}
-   body 0< u 0= or counted 0= and if s u >str INTERN:INTERN-SOURCE u exit then
+   body 0< u 0= or counted 0= and if s u >str INTERN:STRING u exit then
    counted if 1 else 0 then {: at:n :}
    at u + STR-BUF-RESERVE
    body 0< if s at STR-BUF u BYTE-COPY else body BODIES at STR-BUF u BYTE-COPY then
    counted if u 0 STR-BUF c! then
-   0 STR-BUF at u + >str INTERN:INTERN-SOURCE u ;
+   0 STR-BUF at u + >str INTERN:STRING u ;
 
 \ `."` and `is` call the engine's `type` and `xt!` whatever the source's
 \ package scope.
@@ -1441,8 +1440,8 @@ CAST: XT>N ( xt -- n )
 : DO-STRING ( n -- ) {: k:n :}
    k ROW-KIND @ {: kind:n :}
    kind K-COUNTED-STRING = {: counted:bool :}
-   k counted INTERN-BODY {: v:n o:n u:n :}
-   v o PUSH-ADDR
+   k counted INTERN-BODY {: v:n u:n :}
+   v PUSH-ADDR
    counted if exit then
    u PUSH-CONST
    kind K-PRINTED-STRING = if ['] type XT>N k ROW-OFF @ DO-CALL then ;
@@ -1456,7 +1455,7 @@ CAST: XT>N ( xt -- n )
    r 0< if tok NO-DEFER then
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
-   cell r PUSH-ADDR
+   cell PUSH-ADDR
    ['] xt! XT>N loc DO-CALL ;
 
 \ ---- quotations --------------------------------------------------------------
@@ -1635,7 +1634,7 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
 : DOES-TAIL ( -- )
    NQ @ NESTED @ + CLAUSE !
    EMPTY-CLAUSE @ if 0 PUSH-CONST else CLAUSE @ PUSH-UNIT then
-   NDEFINITION:M-DOES-SIG @ NDEFINITION:M-DOES-SIG-U @ >str INTERN:INTERN-SOURCE PUSH-ADDR
+   NDEFINITION:M-DOES-SIG @ NDEFINITION:M-DOES-SIG-U @ >str INTERN:STRING PUSH-ADDR
    NDEFINITION:M-DOES-SIG-U @ PUSH-CONST
    SPILL-ALL
    NDICT:DOES-PATCH-ENTRY CUT @ NDEFINITION:DOES-SPAN - EMIT-CALL ;
@@ -2202,7 +2201,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    GIVEN-N @ 1- k - STEPS-LEFT !
    k GIVEN-OP @ {: op:n :}
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
-   op NDICT:STEP-ADDR = if k GIVEN-VAL @ -1 PUSH-ADDR exit then
+   op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
    TXT$ op INLINE drop ;
 
 : REPLAY ( -- )
@@ -2287,7 +2286,7 @@ EXPORT CHECK:WF-N@
       to COMP-BODY:VALUE NDICT:BOUND-VALUE dup LIT+ PUSH-CONST exit
    then
    kind DKIND:ADDR = if
-      to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  r PUSH-ADDR exit
+      to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  PUSH-ADDR exit
    then
    ORD @ 1- {: at:n :}
    at MEMBER-INLINE? if LOSE exit then
@@ -2800,9 +2799,9 @@ EXPORT TFAM:PF-CELLS@
    BODY-KIND @ MATCH body
       compiled OF E-COMP-STATE throw ENDOF
       value OF val PUSH-CONST  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF
-      address OF val -1 PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
+      address OF val PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
       deferred OF
-         val -1 PUSH-ADDR  CELL-W FETCH
+         val PUSH-ADDR  CELL-W FETCH
          SPILL-ALL  ['] execute XT>N 0 EMIT-CALL
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
@@ -2816,7 +2815,7 @@ EXPORT TFAM:PF-CELLS@
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       routine OF
-         val -1 PUSH-ADDR  SPILL-ALL  FIXED-ENTRY @ 0 EMIT-CALL
+         val PUSH-ADDR  SPILL-ALL  FIXED-ENTRY @ 0 EMIT-CALL
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
       getter OF val GET-CELLS  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF

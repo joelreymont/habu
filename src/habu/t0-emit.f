@@ -112,13 +112,11 @@ TYPED-VARIABLE CUR-ABI CTARGET:abi
 \ ---- the rows ----------------------------------------------------------------
 \ THE ROWS. EMIT-CALL-ROW+ files a call or tail site ( at kind target loc ),
 \ kind NEMIT:CALL or NEMIT:TAIL, loc the calling token's byte offset in the body
-\ text. EMIT-ADDR-ROW+ files an address site ( at kind target origin ), kind
-\ NEMIT:ADDR-DATA, NEMIT:ADDR-CODE or ADDR-QUOT-KIND; a data address's origin
-\ comes with it through EMIT-ADDR-DATA, and a code or quotation address's is
-\ -1. at is the instruction's first byte from the emission's byte 0. A
-\ quotation's target is its unit number. An emitter whose quotation address
-\ is relative to its own site (arm64's `adr`, x86-64's RIP-relative `lea`)
-\ files no row for it.
+\ text. EMIT-ADDR-ROW+ files an address site ( at kind target ), kind
+\ NEMIT:ADDR-DATA, NEMIT:ADDR-CODE or ADDR-QUOT-KIND. at is the instruction's
+\ first byte from the emission's byte 0. A quotation's target is its unit
+\ number. An emitter whose quotation address is relative to its own site
+\ (arm64's `adr`, x86-64's RIP-relative `lea`) files no row for it.
 variable N-UNITS
 DYNAMIC-BUFFER UNIT-AT n
 variable N-CALLS
@@ -130,7 +128,6 @@ variable N-ADDRS
 DYNAMIC-BUFFER ADDR-AT n
 DYNAMIC-BUFFER ADDR-KIND-AT n
 DYNAMIC-BUFFER ADDR-TO n
-DYNAMIC-BUFFER ADDR-ORIGIN n
 variable SLOT-AT                      \ the patch slot's offset, or -1
 variable STUB-AT                      \ the callback stub's offset once stamped, or -1
 
@@ -157,11 +154,10 @@ variable PLACED-AT
    at k CALL-AT !  kind k CALL-KIND-AT !  to k CALL-TO !  loc k CALL-LOC !
    k 1+ N-CALLS ! ;
 
-: EMIT-ADDR-ROW+ ( n n n n -- ) {: at:n kind:n to:n origin:n :}
+: EMIT-ADDR-ROW+ ( n n n -- ) {: at:n kind:n to:n :}
    N-ADDRS @ {: k:n :}
    k 1+ ADDR-AT-RESERVE  k 1+ ADDR-KIND-AT-RESERVE  k 1+ ADDR-TO-RESERVE
-   k 1+ ADDR-ORIGIN-RESERVE
-   at k ADDR-AT !  kind k ADDR-KIND-AT !  to k ADDR-TO !  origin k ADDR-ORIGIN !
+   at k ADDR-AT !  kind k ADDR-KIND-AT !  to k ADDR-TO !
    k 1+ N-ADDRS ! ;
 
 : EMIT-PATCH-SLOT! ( n -- ) SLOT-AT ! ;
@@ -312,7 +308,7 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 
 \ ---- values ------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-LIT-XT [ n vreg -- ]
-ARCHES TYPED-BUFFER EMIT-ADDR-DATA-XT [ n n vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ADDR-DATA-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ADDR-CODE-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ADDR-QUOT-XT [ n vreg -- ]
 ARCHES TYPED-BUFFER EMIT-BASE-XT [ vreg -- ]
@@ -330,8 +326,7 @@ ARCHES TYPED-BUFFER EMIT-SLOT-STORE-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SLOT-LOAD-XT [ vreg n -- ]
 
 : EMIT-LIT ( n vreg -- ) dup CACHE-DROP  CUR @ EMIT-LIT-XT @ execute ;
-\ Data address v, whose address row files origin o (THE ROWS).
-: EMIT-ADDR-DATA ( n n vreg -- )
+: EMIT-ADDR-DATA ( n vreg -- )
    dup CACHE-DROP  CUR @ EMIT-ADDR-DATA-XT @ execute ;
 : EMIT-ADDR-CODE ( n vreg -- )
    dup CACHE-DROP  CUR @ EMIT-ADDR-CODE-XT @ execute ;
@@ -715,7 +710,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
    loop
    N-ADDRS @ 0 ?do
       i EMIT-ADDR-ROW {: at:n kind:n to:n :}
-      at  kind NEMIT-KIND  to kind NEMIT-VALUE  i ADDR-ORIGIN @  NEMIT:ADDR-SITE+
+      at  kind NEMIT-KIND  to kind NEMIT-VALUE  NEMIT:ADDR-SITE+
    loop
    NEMIT:SEAL ;
 

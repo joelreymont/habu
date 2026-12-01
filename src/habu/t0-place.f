@@ -67,9 +67,8 @@ variable BODY-AT                      \ OUT offset of the closing unit's raw off
 variable NUNIT                        \ units begun in this emission
 variable NPEND
 DYNAMIC-BUFFER PEND-AT n              \ the open unit's address rows: raw first
-DYNAMIC-BUFFER PEND-KIND n            \ byte, kind, target, origin
+DYNAMIC-BUFFER PEND-KIND n            \ byte, kind, target
 DYNAMIC-BUFFER PEND-TO n
-DYNAMIC-BUFFER PEND-ORIGIN n
 variable NPCALL
 DYNAMIC-BUFFER PCALL-AT n             \ the open unit's call and tail rows: raw
 DYNAMIC-BUFFER PCALL-KIND n           \ first byte, kind, target, loc
@@ -96,11 +95,10 @@ public
 
 \ ---- the open unit's sites ---------------------------------------------------
 \ Each site is at the raw offset of its instruction's first byte.
-: PEND+ ( n n n n -- ) {: at:n kind:n to:n origin:n :}
+: PEND+ ( n n n -- ) {: at:n kind:n to:n :}
    NPEND @ {: k:n :}
    k 1 + PEND-AT-RESERVE  k 1 + PEND-KIND-RESERVE  k 1 + PEND-TO-RESERVE
-   k 1 + PEND-ORIGIN-RESERVE
-   at k PEND-AT !  kind k PEND-KIND !  to k PEND-TO !  origin k PEND-ORIGIN !
+   at k PEND-AT !  kind k PEND-KIND !  to k PEND-TO !
    k 1 + NPEND ! ;
 
 : PCALL+ ( n n n n -- ) {: at:n kind:n to:n loc:n :}
@@ -187,19 +185,18 @@ private
 : LANDED ( n -- n ) RELAX:LANDED BODY-AT @ + ;
 
 \ ---- the closed unit's sites -------------------------------------------------
-: FILE-ADDR ( n n n n -- ) {: at:n kind:n to:n origin:n :}
+: FILE-ADDR ( n n n -- ) {: at:n kind:n to:n :}
    kind ADDR-QUOT-KIND = if
       \ Unit 0 is the emission's entry, at OUT's start, and no QUOT-OPEN
       \ opens it.
       to 0= if at 0 ADR-PUT exit then
       to 1 + QUOT-SITE-RESERVE  at to QUOT-SITE ! exit
    then
-   at kind to origin EMIT-ADDR-ROW+ ;
+   at kind to EMIT-ADDR-ROW+ ;
 
 : FILE-ADDRS ( -- )
    NPEND @ 0 ?do
-      i PEND-AT @ PLACED  i PEND-KIND @  i PEND-TO @  i PEND-ORIGIN @
-      FILE-ADDR
+      i PEND-AT @ PLACED  i PEND-KIND @  i PEND-TO @  FILE-ADDR
    loop ;
 
 : FILE-CALLS ( -- )

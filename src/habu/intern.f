@@ -1,7 +1,7 @@
 \ intern.f - the permanent address of a string literal's bytes; equal bodies
 \ within a segment share one. Bodies live in DATA, since a DATA address means the
 \ same after a snapshot restore and an mmap one does not. Tier 0 interns
-\ through INTERN-SOURCE. A build's data space keeps its strings at `here`.
+\ through STRING. A build's data space keeps its strings at `here`.
 \
 \ A segment is an owner record, its row tables and an arena. The store opens the
 \ next segment at `here` when the last cannot take a body, and a capture opens
@@ -174,10 +174,6 @@ public
    k 0 >= if BASE k ROW-OFF + exit then
    s ADD {: row:n :}
    BASE row ROW-OFF + ;
-
-\ The second result is the origin its callers file beside the address: -1, none.
-: INTERN-SOURCE ( str -- n n )
-   STRING -1 ;
 
 seal-package
 

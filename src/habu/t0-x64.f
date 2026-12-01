@@ -141,9 +141,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 \ The site loads 0 until its value is written; a code address, or a low data
 \ address, fits `mov r32, imm32`.
-: ADDR ( n n vreg n -- )
-   {: v:n o:n d:vreg kind:n :}
-   PLACE:HERE-OFF kind v o PLACE:PEND+
+: ADDR ( n vreg n -- )
+   {: v:n d:vreg kind:n :}
+   PLACE:HERE-OFF kind v PLACE:PEND+
    kind NEMIT:ADDR-CODE =  v EMIT-LOW-DATA?  or if
       d REG X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 SINK X64ASM:ENC-MOV32-RI32 exit
    then
@@ -247,7 +247,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    OUT-OFF {: at:n :}
    NCBSTUB:SLOT@ R10 OUT @ LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
-   PLACE:OUT-OFF NEMIT:ADDR-CODE thunk -1 EMIT-ADDR-ROW+
+   PLACE:OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-ROW+
    X64ASM:RAX X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 PLACE:OUT @ X64ASM:ENC-MOV32-RI32
    X64ASM:RAX PLACE:OUT @ X64ASM:ENC-JMP-REG
    at ;
@@ -271,16 +271,14 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    {: v:n d:vreg :}
    v d REG LIT-R ;
 
-: ADDR-DATA ( n n vreg -- ) NEMIT:ADDR-DATA ADDR ;
+: ADDR-DATA ( n vreg -- ) NEMIT:ADDR-DATA ADDR ;
 
-: ADDR-CODE ( n vreg -- )
-   {: v:n d:vreg :}
-   v -1 d NEMIT:ADDR-CODE ADDR ;
+: ADDR-CODE ( n vreg -- ) NEMIT:ADDR-CODE ADDR ;
 
 \ `lea r, [rip]` until ADR-PUT writes the distance to unit n.
 : ADDR-QUOT ( n vreg -- )
    {: n:n d:vreg :}
-   HERE-OFF ADDR-QUOT-KIND n -1 PEND+
+   HERE-OFF ADDR-QUOT-KIND n PEND+
    d REG 0 MEM-RIP SINK ENC-LEA ;
 
 : PUSH ( vreg n -- ) {: s:vreg k:n :}
