@@ -1,0 +1,575 @@
+\ Variables and their bindings: syntax tests, aliases, the relations and
+\ bindings made, layers, shapes and the meeting of two bindings.
+
+require src/lib/sparql/store.f
+require src/lib/fmt.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/iri.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+
+package SPARQL
+private
+
+: VARIABLE? ( ^syntax n -- bool )
+   NODE-K dup N-VAR = swap N-BNODE = or ;
+
+\ A variable or blank node's name: a variable's number, at least 1, or minus
+\ a made blank node's serial, with no label; else 0 and the blank's label.
+: NODE-NAME ( ^syntax n -- n str )
+   {: state node:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ s" " exit then
+   state node NODE-FLAGS@ F-GENERATED and 0<> if
+      state node NODE-VALUE@ negate s" " exit
+   then 0 state node TEXT$ ;
+
+\ Whether nodes a and b are one variable or blank node's.
+: ONE-NAME? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a NODE-K state b NODE-K <> if false exit then
+   state a VARIABLE? 0= if false exit then
+   state a NODE-NAME state b NODE-NAME {: ka:n la:str kb:n lb:str :}
+   ka kb = la lb STR:= and ;
+
+\ Whether the node is a path of the operator.
+: OPERATOR? ( ^syntax n str -- bool )
+   {: state node:n op:str :}
+   state node NODE-K N-PATH <> if false exit then
+   state node TEXT$ op STR:= ;
+
+: NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
+
+\ Rejects the query when n reads more than those so far pass MOST.
+: CHECK-READS ( ^plan n -- )
+   {: plan more:n :}
+   plan PLAN-READS @ more + MOST > if
+      plan MOST-TEXT TOO-MANY
+   then ;
+
+\ Counts one more read.
+: +READ ( ^plan -- )
+   {: plan :} plan 1 CHECK-READS 1 plan PLAN-READS +! ;
+
+\ Choices a compile builds, one per record a pattern fits;
+\ so many fit in the 1 MiB a compile maps.
+2048 constant MOST-CHOICES
+
+\ Rejects the query when n choices more than those so far pass
+\ MOST-CHOICES, else counts them.
+: +CANDIDATES ( ^plan n -- )
+   {: plan fit:n :}
+   plan PLAN-CHOICES @ fit + MOST-CHOICES > if
+      plan s" at most 2048 sources matched, counted once per pattern"
+         s" state predicates so that fewer sources match" TOO-MANY
+   then fit plan PLAN-CHOICES +! ;
+
+\ Heads with room for each key the syntax holds so far, all -1.
+: NEW-HEADS ( ^ALLOC:allocator ^syntax -- ^VEC:vector<n> )
+   {: al:^ state :}
+   state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: room:n :}
+   al room [type] n VEC:NEW {: heads:^ :}
+   room 0 ?do -1 heads i VEC:AT ! loop heads ;
+
+\ The newest variable with the key, or -1.
+: KEY-HEAD ( ^plan n -- n )
+   {: plan key:n :}
+   plan TREE VAR-COUNT key - {: at:n :}
+   plan PLAN-HEADS @ {: heads:^ :}
+   at heads VEC:COUNT < if heads at VEC:AT @ else -1 then ;
+
+\ The variable of the node in the frame, or -1, along its key's chain.
+: FIND-IN ( ^plan n n -- n )
+   {: plan node:n frame:n :}
+   plan TREE node NODE-NAME {: key:n label:str :}
+   plan PLAN-VARIABLES @ {: vars:^ :}
+   plan key KEY-HEAD
+   begin dup 0 >= while
+      vars over VEC:AT {: v:^ :}
+      v NAME-FRAME @ frame =
+      v NAME-LABEL @ label STR:= and if exit then
+      drop v NAME-PREV @
+   repeat ;
+
+\ Makes variable k, the newest, the head of its key's chain.
+: LINK-VAR ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-VARIABLES @ k VEC:AT {: v:^ :}
+   plan TREE VAR-COUNT v NAME-KEY @ - {: at:n :}
+   plan PLAN-HEADS @ {: heads:^ :}
+   begin heads VEC:COUNT at <= while -1 heads VEC:PUSH ! repeat
+   heads at VEC:AT {: head:^ :}
+   head @ v NAME-PREV !  k head ! ;
+
+\ The variable of the node in the frame, added if new.
+: VAR-IN ( ^plan n n -- n )
+   {: plan node:n frame:n :}
+   plan node frame FIND-IN {: k:n :}
+   k 0 >= if k exit then
+   plan +READ
+   plan PLAN-VARIABLES @ {: vars:^ :}
+   vars VEC:PUSH {: v:^ :}
+   plan TREE node NODE-NAME v NAME-LABEL ! v NAME-KEY ! frame v NAME-FRAME !
+   plan vars VEC:COUNT 1- LINK-VAR
+   vars VEC:COUNT 1- ;
+
+: VAR ( ^plan n -- n )
+   {: plan node:n :}
+   plan node plan PLAN-FRAME @ VAR-IN ;
+
+\ A leaf of `alias.vK`.
+: COLUMN-OF ( ^plan str n -- ^rel )
+   {: plan alias:str var:n :}
+   plan PLAN-LEAVES @ NEW-REL {: v:^ :} v alias var +NAME-OF v ;
+
+\ The number of the first of count new aliases, each counted a read.
+: TAKE-ALIASES ( ^plan n -- n )
+   {: plan count:n :}
+   count 0 ?do plan +READ loop
+   plan PLAN-SERIAL @ 1+ count plan PLAN-SERIAL +! ;
+
+\ The alias of number k, `tK`.
+: ALIAS-AT ( ^plan n -- str )
+   {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
+
+: NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
+
+: LEN ( ^VEC:vector<t> -- n )
+   dup NULL-PTR = if drop 0 exit then VEC:COUNT ;
+
+\ No bindings, with room for n.
+: BINDINGS-IN ( ^ALLOC:allocator n -- ^VEC:vector<binding> )
+   {: al:^ k:n :}
+   al 0 [type] binding VEC:NEW {: list:^ :}
+   list k VEC:RESERVE list ;
+
+: NEW-BINDINGS ( ^plan n -- ^VEC:vector<binding> )
+   {: plan k:n :} plan AL k BINDINGS-IN ;
+
+\ r becomes the FROM, the WHERE and the bindings, with no rows, no
+\ branches, no OPTIONAL and no BIND; its emptiness stays.
+: INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
+   {: from:^ where:^ bs:^ r:^ :}
+   from r RELATION-FROM ! where r RELATION-WHERE !
+   bs r RELATION-BINDINGS !
+   NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-BRANCHES !
+   NULL-PTR r RELATION-UNION-ITEM ! NULL-PTR r RELATION-UNION-TABLE !
+   false r RELATION-OPTIONAL ! false r RELATION-BIND ! ;
+
+: RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>
+      -- ^relation )
+   {: al:^ from:^ where:^ bs:^ :}
+   al [type] relation ALLOC:NEW {: r:^ :}
+   from where bs r INIT-RELATION r ;
+
+: RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
+      -- ^relation )
+   {: plan from:^ where:^ bs:^ :} plan AL from where bs RELATION-IN ;
+
+\ A relation of an empty FROM, WHERE and bindings.
+: NEW-RELATION ( ^plan -- ^relation )
+   {: plan :}
+   plan plan NEW-SQL plan NEW-CLAUSE plan 0 NEW-BINDINGS RELATION-OF ;
+
+\ b reads no slot's key.
+: UNKEYED ( ^binding -- )
+   {: b:^ :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS ! ;
+
+\ b binds var in the shape to sql and the term, always, through no key.
+: SET-BINDING ( ^binding n n ^rel str -- )
+   {: b:^ var:n shape:n sql:^ term:str :}
+   var b BINDING-VAR ! shape b BINDING-SHAPE !
+   sql b BINDING-SQL ! term b BINDING-TERM !
+   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
+
+\ Appends a binding as SET-BINDING fills it.
+: BIND ( ^VEC:vector<binding> n n ^rel str -- )
+   {: list:^ var:n shape:n sql:^ term:str :}
+   list VEC:PUSH var shape sql term SET-BINDING ;
+
+\ The index of variable n's first binding in the list, or -1.
+: FIND-VAR ( ^VEC:vector<binding> n -- n )
+   {: list:^ var:n :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT BINDING-VAR @ var = if i unloop exit then
+   loop -1 ;
+
+: NEW-LAYER ( ^plan ^VEC:vector<binding> ^layer -- ^layer )
+   {: plan bs:^ under:^ :}
+   plan AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! under l LAYER-UNDER ! l ;
+
+\ Whether any layer of the scope binds a variable.
+: BINDS-ANY? ( ^layer -- bool )
+   begin dup NULL-PTR <> while
+      dup LAYER-BINDINGS @ VEC:COUNT 0<> if drop true exit then
+      LAYER-UNDER @
+   repeat drop false ;
+
+: SHAPE@ ( ^plan n -- ^shape )
+   {: plan k:n :} plan PLAN-STORE @ STORE-SHAPES @ k VEC:AT ;
+
+: SOURCE@ ( ^plan n -- ^source )
+   {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT ;
+
+\ Appends `f(a)`.
+: +CALL ( ^rel str str -- )
+   {: v:^ f:str a:str :}
+   v f +SQL v s" (" +SQL v a +SQL v s" )" +SQL ;
+
+\ Appends `f(` the rel `)`.
+: +APPLY ( ^rel str ^rel -- )
+   {: v:^ f:str a:^ :}
+   v f +SQL v s" (" +SQL v a +SPLICE v s" )" +SQL ;
+
+\ Appends the binding's value.
+: +BINDING ( ^rel ^binding -- ) BINDING-SQL @ +SPLICE ;
+
+\ Appends `f(` the binding's value `)`.
+: +CALL-OF ( ^rel str ^binding -- )
+   {: v:^ f:str b:^ :}
+   v f +SQL v s" (" +SQL v b +BINDING v s" )" +SQL ;
+
+\ Appends `f(` the term node's parameter `)`.
+: +CALL-TERM ( ^plan ^rel str n -- )
+   {: plan v:^ f:str node:n :}
+   v f +SQL v s" (" +SQL plan v node +TERM-ARG v s" )" +SQL ;
+
+\ Appends the binding's value as a JSONB term.
+: +TERM ( ^plan ^rel ^binding -- )
+   {: plan v:^ b:^ :}
+   b BINDING-SHAPE @ {: shape:n :}
+   shape 0< if v b +BINDING exit then
+   v plan shape SHAPE@ SHAPE-OUT @ b +CALL-OF ;
+
+\ The shape's root: itself when it is within none.
+: ROOT ( ^plan n -- n ) SHAPE@ SHAPE-ROOT @ ;
+
+\ Whether x and y are shapes of one root.
+: ONE-ROOT? ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   x 0< y 0< or if false exit then
+   plan x ROOT plan y ROOT = ;
+
+\ The form of x and y, shapes of one root: their shape, else the root.
+: UNITED ( ^plan n n -- n )
+   {: plan x:n y:n :}
+   x y = if x else plan x ROOT then ;
+
+: LISTED$? ( ^VEC:vector<datatype> str -- bool )
+   {: list:^ w:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ w STR:= if true unloop exit then
+   loop false ;
+
+\ Whether shape k holds the term.
+: HOLDS? ( ^plan n ^known-term -- bool )
+   {: plan k:n term:^ :}
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF true ENDOF
+      uris OF term KNOWN-TERM-URI @ ENDOF
+      literals OF {: list:^ :}
+         term KNOWN-TERM-URI @ if false
+         else list term KNOWN-TERM-DATATYPE @ LISTED$? then
+      ENDOF
+   ;MATCH ;
+
+\ A KNOWN term's text is TERM-START's members, then `xml:lang` or `datatype`;
+\ a value writes `"` as `\"`, and a tag or datatype holds no `"` or `\`.
+: TEXT-KNOWN ( ^plan str -- ^known-term )
+   {: plan t:str :}
+   plan PLAN-CONSTANT {: term:^ :}
+   t s\" {\"type\":\"uri\"" STR:STARTS-WITH? {: uri:bool :}
+   uri term KNOWN-TERM-URI !
+   uri if s" " term KNOWN-TERM-DATATYPE ! term exit then
+   t STR:LEN 2 - {: close:n :}  \ the last string's closing `"`
+   close begin 1- t STR:DATA over + c@ [char] " = until {: open:n :}
+   t 0 open 1+ STR:SLICE {: before:str :}
+   before s\" ,\"datatype\":\"" STR:ENDS-WITH? if
+      t open 1+ close open - 1- STR:SLICE
+   else before s\" ,\"xml:lang\":\"" STR:ENDS-WITH? if
+      s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+   else s" http://www.w3.org/2001/XMLSchema#string" then then
+   term KNOWN-TERM-DATATYPE ! term ;
+
+\ Whether shape k holds the KNOWN term.
+: HOLDS-KNOWN? ( ^plan n str -- bool )
+   {: plan k:n t:str :}
+   plan k plan t TEXT-KNOWN HOLDS? ;
+
+\ Whether shape x is within shape y, directly or through parts.
+: WITHIN? ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   plan x SHAPE@ SHAPE-PARENT @
+   begin dup 0< 0= while
+      dup y = if drop true exit then
+      plan swap SHAPE@ SHAPE-PARENT @
+   repeat drop false ;
+
+\ Whether shape x, term s and shape y, term t can hold one term: equal terms,
+\ a shape and a term it holds, a shape and itself or one it is within.
+: KINDS-COMPATIBLE? ( ^plan n str n str -- bool )
+   {: plan x:n s:str y:n t:str :}
+   x GENERIC = y GENERIC = or if true exit then
+   x KNOWN = y KNOWN = and if s t STR:= exit then
+   x KNOWN = if plan y s HOLDS-KNOWN? exit then
+   y KNOWN = if plan x t HOLDS-KNOWN? exit then
+   x y = if true exit then
+   plan x y WITHIN? plan y x WITHIN? or ;
+
+: COMPATIBLE? ( ^plan ^binding ^binding -- bool )
+   {: plan a:^ b:^ :}
+   plan a BINDING-SHAPE @ a BINDING-TERM @ b BINDING-SHAPE @ b BINDING-TERM @
+   KINDS-COMPATIBLE? ;
+
+\ A binding's rank as an anchor: native, then KNOWN, then GENERIC.
+: RANK ( ^binding -- n )
+   BINDING-SHAPE @ {: shape:n :}
+   shape -1 > if 2 exit then
+   shape KNOWN = if 1 else 0 then ;
+
+: LAST ( ^VEC:vector<binding> -- ^binding ) dup VEC:COUNT 1- VEC:AT ;
+
+: COPY-BINDING ( ^binding ^VEC:vector<binding> -- )
+   {: b:^ list:^ :}
+   list b BINDING-VAR @ b BINDING-SHAPE @ b BINDING-SQL @
+   b BINDING-TERM @ BIND list LAST {: c:^ :}
+   b BINDING-ALWAYS @ c BINDING-ALWAYS !
+   b BINDING-SPREAD @ c BINDING-SPREAD !
+   b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS ! ;
+
+: COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: plan scope:^ :}
+   plan scope VEC:COUNT NEW-BINDINGS {: copy:^ :}
+   scope VEC:COUNT 0 ?do scope i VEC:AT copy COPY-BINDING loop copy ;
+
+: SLOT@ ( ^source n -- slot )
+   {: src:^ k:n :}
+   k 0= if src SOURCE-S @ @ exit then
+   k 1 = if src SOURCE-P @ @ exit then
+   src SOURCE-O @ @ ;
+
+\ The column's shape and no term, or KNOWN and the term's text.
+: SLOT-KIND ( slot -- n str )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} shape s" " ENDOF
+      term OF {: t:str :} KNOWN t ENDOF
+   ;MATCH ;
+
+\ Appends the slot under the alias: its column, or its term's reference.
+: +SLOT-SQL ( ^rel slot str -- )
+   {: v:^ sl alias:str :}
+   sl MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :}
+         v alias +SQL v s" ." +SQL v c +SQL
+      ENDOF
+      term OF {: t:str :} v t +TERM-LITERAL ENDOF
+   ;MATCH ;
+
+: RECORD-SLOT ( ^plan n n -- slot )
+   {: plan r:n k:n :} plan r SOURCE@ k SLOT@ ;
+
+: SLOT-SHAPE ( ^plan ^VEC:vector<n> n n -- n )
+   {: plan recs:^ j:n k:n :}
+   plan recs j VEC:AT @ k RECORD-SLOT SLOT-KIND drop ;
+
+\ The spread's columns whose shape is one root with shape x: one alone,
+\ several in COALESCE, empty for none.
+: ROOT-COLUMNS ( ^plan n ^spread -- ^rel )
+   {: plan x:n sp:^ :}
+   sp SPREAD-RECS @ {: recs:^ :} sp SPREAD-SLOT @ {: k:n :}
+   plan NEW-SQL {: cs:^ :}
+   0 recs LEN 0 ?do
+      plan plan recs i k SLOT-SHAPE x ONE-ROOT? if
+         cs s" ," +SEP 1+
+         cs plan recs i VEC:AT @ k RECORD-SLOT
+         sp SPREAD-ALIAS @ +SLOT-SQL
+      then
+   loop 2 < if cs exit then
+   plan NEW-SQL {: v:^ :} v s" COALESCE(" +SQL
+   v cs +SPLICE v s" )" +SQL v ;
+
+\ The condition that bindings a and o, higher-ranked first, hold one term:
+\ empty if one, `false` if none fits; native meets GENERIC by its root.
+: SAME-SQL ( ^plan ^binding ^binding -- ^rel )
+   {: plan a:^ o:^ :}
+   plan a o COMPATIBLE? 0= if plan TEXTS s" false" TEXT-REL exit then
+   plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= if
+      plan NEW-SQL exit
+   then
+   a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and if
+      plan NEW-SQL exit
+   then
+   a RANK o RANK < if o a else a o then {: x:^ y:^ :}
+   x BINDING-SHAPE @ {: shape:n :}
+   plan NEW-SQL {: v:^ :}
+   v x +BINDING v s"  = " +SQL
+   shape -1 > y BINDING-SHAPE @ 0< and if
+      y BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR = if
+         v plan shape SHAPE@ SHAPE-IN @ y +CALL-OF v exit
+      then
+      plan shape sp ROOT-COLUMNS {: cs:^ :}
+      cs EMPTY? if plan TEXTS s" false" TEXT-REL exit then
+      v cs +REL
+   else v y +BINDING then v ;
+
+\ The constant's value, a binding outside any scope.
+: CONSTANT-VALUE ( ^plan n -- ^binding )
+   {: plan node:n :}
+   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   b -1 KNOWN plan node TERM-ARG plan node TERM-TEXT SET-BINDING b ;
+
+: +NULL-OR ( ^rel ^binding -- )
+   {: v:^ b:^ :}
+   b BINDING-ALWAYS @ if exit then
+   v b +BINDING v s"  IS NULL OR " +SQL ;
+
+\ Adds to where that s and o meet: one term, or a maybe one NULL.
+\ Answers whether that is a strict `=`, which drops a NULL of either.
+: +MEETS ( ^plan ^binding ^binding ^clause -- bool )
+   {: plan s:^ o:^ where:^ :}
+   plan s o SAME-SQL {: eq:^ :}
+   eq EMPTY? if false exit then
+   s BINDING-ALWAYS @ o BINDING-ALWAYS @ and if
+      plan where eq s BINDING-SQL @ o BINDING-SQL @ +STRICT true exit
+   then
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL
+   plan where v +CONDITION false ;
+
+\ s takes o's sql and what describes it.
+: TAKE ( ^binding ^binding -- )
+   {: s:^ o:^ :}
+   o BINDING-SHAPE @ s BINDING-SHAPE !
+   o BINDING-SQL @ s BINDING-SQL !
+   o BINDING-SPREAD @ s BINDING-SPREAD !
+   o BINDING-TERM @ s BINDING-TERM !
+   o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS ! ;
+
+\ b reads sql, which its spread and key do not describe.
+: SET-SQL ( ^rel ^binding -- )
+   {: sql:^ b:^ :}
+   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
+
+\ s becomes the first bound of maybe bindings s and o: native where their
+\ shapes share a root, of the root where they differ, else a term.
+: COALESCED ( ^plan ^binding ^binding -- )
+   {: plan s:^ o:^ :}
+   s BINDING-SHAPE @ {: x:n :} o BINDING-SHAPE @ {: y:n :}
+   plan NEW-SQL {: v:^ :}
+   v s" COALESCE(" +SQL
+   plan x y ONE-ROOT? if
+      v s +BINDING v s" ," +SQL v o +BINDING
+      plan x y UNITED s BINDING-SHAPE !
+   else
+      plan v s +TERM v s" ," +SQL plan v o +TERM
+      GENERIC s BINDING-SHAPE !
+   then
+   v s" )" +SQL v s SET-SQL ;
+
+\ s becomes its variable's value once o joins it; under an OPTIONAL o's
+\ side may be missing.
+: MERGE ( ^plan ^binding ^binding bool -- )
+   {: plan s:^ o:^ optional:bool :}
+   o BINDING-ALWAYS @ optional 0= and {: sure:bool :}
+   s BINDING-ALWAYS @ if
+      sure o RANK s RANK > and if s o TAKE then exit
+   then
+   sure if s o TAKE true s BINDING-ALWAYS ! exit then
+   plan s o COALESCED ;
+
+\ A copy of b in AL, COALESCED with o.
+: COALESCED-COPY ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   plan 1 NEW-BINDINGS {: m:^ :}
+   b m COPY-BINDING m LAST {: s:^ :}
+   plan s o COALESCED s ;
+
+\ COALESCED-COPY of maybe bindings b and o, made once in the statement
+\ where both operands' rels STAYS?.
+: COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   b BINDING-SQL @ STAYS? o BINDING-SQL @ STAYS? and 0= if
+      plan b o COALESCED-COPY exit
+   then
+   plan PLAN-MERGES @ {: ms:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT {: e:^ :}
+      e MERGED-VAR @ b BINDING-VAR @ =
+      e MERGED-LEFT @ b BINDING-SQL @ = and
+      e MERGED-LEFT-SHAPE @ b BINDING-SHAPE @ = and
+      e MERGED-RIGHT @ o BINDING-SQL @ = and
+      e MERGED-RIGHT-SHAPE @ o BINDING-SHAPE @ = and if
+         e MERGED-BINDING @ unloop exit
+      then
+   loop
+   ms VEC:PUSH {: e:^ :}
+   b BINDING-VAR @ e MERGED-VAR !
+   b BINDING-SQL @ e MERGED-LEFT ! b BINDING-SHAPE @ e MERGED-LEFT-SHAPE !
+   o BINDING-SQL @ e MERGED-RIGHT ! o BINDING-SHAPE @ e MERGED-RIGHT-SHAPE !
+   plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
+   e MERGED-BINDING @ ;
+
+\ b's variable's binding once o joins it, as MERGE would leave b: o where
+\ b would take it, b where b stays, else COALESCED-PAIR's.
+: JOINED ( ^plan ^binding ^binding -- ^binding )
+   {: plan b:^ o:^ :}
+   o BINDING-ALWAYS @ if
+      b BINDING-ALWAYS @ 0= o RANK b RANK > or if o else b then exit
+   then
+   b BINDING-ALWAYS @ if b exit then
+   plan b o COALESCED-PAIR ;
+
+\ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
+\ first layer binding it joins its bindings into the under's answer.
+: LOOKUP ( ^plan ^layer n -- ^binding )
+   {: plan scope:^ var:n :}
+   scope begin dup NULL-PTR <> while
+      {: l:^ :}
+      l LAYER-BINDINGS @ {: bs:^ :}
+      bs var FIND-VAR {: k:n :}
+      k -1 > if
+         plan l LAYER-UNDER @ var RECURSE {: b:^ :}
+         b NULL-PTR = if bs k VEC:AT exit then
+         b bs VEC:COUNT k ?do
+            bs i VEC:AT {: o:^ :}
+            o BINDING-VAR @ var = if plan swap o JOINED then
+         loop exit
+      then
+      l LAYER-UNDER @
+   repeat drop NULL-PTR ;
+
+\ Joins o into the scope, its condition to where unless that is NULL-PTR;
+\ an OPTIONAL's ON drops no row of the scope.
+: MEET ( ^plan ^VEC:vector<binding> ^binding ^clause bool -- )
+   {: plan scope:^ o:^ where:^ optional:bool :}
+   scope o BINDING-VAR @ FIND-VAR {: k:n :}
+   k 0< if
+      o scope COPY-BINDING
+      optional if false scope LAST BINDING-ALWAYS ! then exit
+   then
+   scope k VEC:AT {: s:^ :}
+   where NULL-PTR <> if plan s o where +MEETS drop then
+   plan s o optional MERGE ;
+
+: MEET-ALL ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
+      ^clause bool -- )
+   {: plan scope:^ list:^ where:^ optional:bool :}
+   list VEC:COUNT 0 ?do
+      plan scope list i VEC:AT where optional MEET
+   loop ;
+
+\ The occurrences joined into one binding per variable, their conditions
+\ to where, with room for n more.
+: JOINS ( ^plan ^VEC:vector<binding> ^clause n
+      -- ^VEC:vector<binding> )
+   {: plan list:^ where:^ more:n :}
+   plan list VEC:COUNT more + NEW-BINDINGS {: scope:^ :}
+   plan scope list where false MEET-ALL scope ;
+
+;package

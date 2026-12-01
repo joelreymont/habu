@@ -7,6 +7,9 @@
 \ case.
 
 require src/lib/sparql/emit.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+require src/lib/sparql/emit-binding.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f

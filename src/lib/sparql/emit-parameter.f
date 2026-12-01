@@ -1,0 +1,220 @@
+\ The statement's writer, its parameters and its literals.
+
+require src/lib/sparql/store.f
+require src/lib/json/write.f
+require src/lib/fmt.f
+require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
+require src/lib/sparql/iri.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/lex.f
+require src/lib/siphash.f
+require src/lib/sparql/emit-plan.f
+
+package SPARQL
+private
+
+
+\ The parameters one PostgreSQL call takes.
+65535 constant PARAMETERS
+
+: WRITER ( ^plan -- ^JSON:writer )
+   PLAN-WRITER @ JSON:RESET ;
+
+\ The writer's text, copied at its length: the next write reuses the writer.
+: WRITER$ ( ^plan ^JSON:writer -- str )
+   {: plan w :}
+   plan TREE w JSON:WRITTEN$ COPY$ ;
+
+: TYPE$ ( ^syntax n -- str )
+   NODE-K N-IRI = if s" uri" else s" literal" then ;
+
+\ A headed IRI's term, its value written as the head's bytes then the text.
+: HEADED-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
+   {: writer state term:n :}
+   writer JSON:WRITE-OBJECT-START
+   s" type" s" uri" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" value" JSON:WRITE-KEY JSON:WRITE-STRING-START
+   state term HEAD$ JSON:WRITE-STRING-PART
+   state term TEXT$ JSON:WRITE-STRING-PART
+   JSON:WRITE-STRING-END JSON:WRITE-OBJECT-END ;
+
+: WRITE-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
+   {: writer state term:n :}
+   state term NODE-C@ 0<> if writer state term HEADED-TERM exit then
+   writer state term TYPE$ state term TEXT$ TERM-START
+   state term NODE-B@ dup 0<> if
+      {: language:n :}
+      s" xml:lang" state language TEXT$ +TERM-MEMBER
+   else drop state term NODE-A@ dup 0<> if
+      state swap IRI$ {: dtype:str :}
+      dtype s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if
+         s" datatype" dtype +TERM-MEMBER
+      then
+   else drop then then JSON:WRITE-OBJECT-END ;
+
+\ The literal node's datatype IRI.
+: NODE-DATATYPE$ ( ^syntax n -- str )
+   {: state term:n :}
+   state term NODE-B@ 0<> if
+      s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" exit
+   then
+   state term NODE-A@ {: datatype:n :}
+   datatype 0= if s" http://www.w3.org/2001/XMLSchema#string" exit then
+   state datatype IRI$ ;
+
+\ The IRI or literal node's JSON text, valid until the plan's writer is
+\ next used.
+: TERM-JSON ( ^plan n -- str )
+   {: plan node:n :}
+   plan WRITER plan TREE node WRITE-TERM JSON:WRITTEN$ ;
+
+\ The IRI or literal node's term, valid until the next call.
+: NODE-KNOWN ( ^plan n -- ^known-term )
+   {: plan node:n :}
+   plan TREE {: state :}
+   plan PLAN-CONSTANT {: term:^ :}
+   state node NODE-K N-IRI = {: uri:bool :}
+   uri term KNOWN-TERM-URI !
+   uri if s" " else state node NODE-DATATYPE$ then
+   term KNOWN-TERM-DATATYPE ! term ;
+
+\ Rejects the whole query: what it may have at most, and the fix.
+: TOO-MANY ( ^plan str str -- )
+   {: plan most:str fix:str :}
+   plan TREE dup SYNTAX-SOURCE @ str> nip most fix REJECT-TOKEN ;
+
+: PARAMETER@ ( ^plan n -- ^n )
+   {: plan k:n :} plan PLAN-ARGUMENTS @ k 1- SEG-AT ;
+
+\ Parameter k's text, empty for a term TERM-TEXT has not copied.
+: PARAMETER-TEXT ( ^plan n -- str )
+   {: plan k:n :}
+   plan k PARAMETER@ @ {: v:n :}
+   v 0< 0= if s" " exit then
+   plan PLAN-TEXTED @ v invert SEG-AT ARGUMENT-TEXT @ ;
+
+\ Parameter k's term node, 0 for a string.
+: PARAMETER-NODE ( ^plan n -- n )
+   {: plan k:n :}
+   plan k PARAMETER@ @ {: v:n :}
+   v 0< 0= if v exit then
+   plan PLAN-TEXTED @ v invert SEG-AT ARGUMENT-NODE @ ;
+
+\ Appends the node, 0 for a string, and the text to texted; the value of
+\ their parameter.
+: +TEXTED ( ^plan n str -- n )
+   {: plan node:n text:str :}
+   plan PLAN-TEXTED @ {: all:^ :}
+   all SEG-PUSH {: a:^ :}
+   node a ARGUMENT-NODE ! text a ARGUMENT-TEXT !
+   all SEG-COUNT 1- invert ;
+
+\ A new parameter of the value; its number.
+: NEW-PARAMETER ( ^plan n -- n )
+   {: plan v:n :}
+   plan PLAN-ARGUMENTS @ {: args:^ :}
+   args SEG-COUNT PARAMETERS = if
+      plan s" at most 65535 parameters, shared by its constants, names and answer texts"
+         s" split the query" TOO-MANY
+   then
+   v args SEG-PUSH ! args SEG-COUNT ;
+
+\ The term node's parameter number in this compile, given at its first use.
+: TERM-PARAMETER ( ^plan n -- n )
+   {: plan node:n :}
+   plan PLAN-NUMBERS @ node ENTRY {: at :}
+   at LE:U32@ {: k:n :}
+   k 0<> if k exit then
+   plan node NEW-PARAMETER {: new:n :}
+   new at LE:U32! new ;
+
+\ The IRI or literal node's JSON text, copied once into its parameter's
+\ argument: it lives as long as the plan.
+: TERM-TEXT ( ^plan n -- str )
+   {: plan node:n :}
+   plan node TERM-PARAMETER {: k:n :}
+   plan k PARAMETER-TEXT {: had:str :}
+   had STR:LEN 0<> if had exit then
+   plan TREE plan node TERM-JSON COPY$ {: text:str :}
+   plan node text +TEXTED plan k PARAMETER@ ! text ;
+
+: ABSORB-TEXT ( ^SIPHASH:state str -- )
+   {: sip text:str :}
+   sip text STR:LEN SIPHASH:ABSORB-WORD sip text SIPHASH:ABSORB$ ;
+
+: STRING-HASH ( ^plan str -- n )
+   {: plan text:str :}
+   plan PLAN-STRINGS INTERNS-HASH {: sip :}
+   sip text ABSORB-TEXT sip SIPHASH:FINISH ;
+
+\ The string's parameter number, added on its first use. The text must
+\ live as long as the plan.
+: STRING-PARAMETER ( ^plan str -- n )
+   {: plan text:str :}
+   plan PLAN-STRINGS {: table:^ :}
+   table plan text STRING-HASH
+      [: plan swap PARAMETER-TEXT text STR:= ;]
+      INTERNED {: found:n :}
+   found 0<> if found exit then
+   plan plan 0 text +TEXTED NEW-PARAMETER {: k:n :}
+   table k
+      [: plan swap PARAMETER-TEXT plan swap STRING-HASH ;]
+      +INTERN k ;
+
+\ PostgreSQL's pg_type OID of text.
+25 constant TEXT-OID
+
+\ PostgreSQL's pg_type OID of jsonb.
+3802 constant JSONB-OID
+
+\ Appends parameter k, `$k`.
+: +PARAMETER ( ^rel n -- )
+   {: v:^ k:n :} v s" $" +SQL v k +INT ;
+
+\ Appends the term node's parameter, JSONB.
+: +TERM-ARG ( ^plan ^rel n -- )
+   {: plan v:^ node:n :} v plan node TERM-PARAMETER +PARAMETER ;
+
+\ A leaf of the term node's parameter, JSONB.
+: TERM-ARG ( ^plan n -- ^rel )
+   {: plan node:n :} plan NEW-SQL {: v:^ :} plan v node +TERM-ARG v ;
+
+\ Appends the text inside an E'' literal, each `\` and `'` doubled: `\'`
+\ is rejected under backslash_quote off and unsafe in a multibyte encoding.
+: +ESCAPED ( ^rel str -- )
+   {: v:^ t:str :}
+   0 t STR:LEN 0 ?do
+      t STR:DATA i + c@ {: b:n :}
+      b [char] \ = b [char] ' = or if
+         {: from:n :} v t from i 1+ from - STR:SLICE +SQL
+         b v +BYTE c! i 1+
+      then
+   loop {: from:n :}
+   v t from t STR:LEN from - STR:SLICE +SQL ;
+
+\ Appends the description's JSON term as an E'' literal, untyped.
+: +TERM-STRING ( ^rel str -- )
+   {: v:^ t:str :} v s" E'" +SQL v t +ESCAPED v s" '" +SQL ;
+
+\ Appends the description's JSON term as a literal, JSONB.
+: +TERM-LITERAL ( ^rel str -- )
+   {: v:^ t:str :} v t +TERM-STRING v s" ::jsonb" +SQL ;
+
+\ A leaf of the description's JSON term as a literal.
+: TERM-LITERAL ( ^plan str -- ^rel )
+   {: plan t:str :} plan NEW-SQL {: v:^ :} v t +TERM-LITERAL v ;
+
+\ Appends the string's parameter, text.
+: +TEXT-ARG ( ^plan ^rel str -- )
+   {: plan v:^ text:str :} v plan text STRING-PARAMETER +PARAMETER ;
+
+: STRING+ ( ^plan str -- )
+   {: plan a:str :} plan plan PLAN-OUT @ a +TEXT-ARG ;
+
+\ Appends the number's parameter, text.
+: +NUMBER-ARG ( ^plan ^rel n -- )
+   {: plan v:^ value:n :}
+   plan v plan TREE s" " value FMT:INT$ JOIN$ +TEXT-ARG ;
+
+;package

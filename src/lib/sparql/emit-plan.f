@@ -1,0 +1,576 @@
+\ The SPARQL compile's records and the plan's own words: its accessors,
+\ levels, SQL texts and WHERE clauses.
+
+require src/lib/sparql/store.f
+require src/lib/json/write.f
+require src/lib/fmt.f
+require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
+require src/lib/vector.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
+require src/lib/sparql/write.f
+
+package SPARQL
+private
+
+-1 constant GENERIC
+-2 constant KNOWN
+
+\ A parameter with a text: 0 and a string, or a term node and the JSON
+\ TERM-TEXT copied.
+STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
+
+\ A variable: NODE-NAME's key and label, and its frame: 0 for the query's
+\ own, a subquery's serial for its own.
+STRUCTURE name DERIVE addr
+   FIELD key n FIELD label str FIELD frame n
+   FIELD prev n  \ the variable with its key made before it, else -1
+;STRUCTURE
+
+\ A GENERIC binding's columns: slot k of the records under the alias, at
+\ most one non-null in a row.
+STRUCTURE spread DERIVE addr
+   FIELD recs ^VEC:vector<n>
+   FIELD slot n
+   FIELD alias str
+;STRUCTURE
+
+\ Nothing appends to sql once it is stored, and copies are set only on a
+\ rel no other binding holds.
+STRUCTURE binding DERIVE addr
+   FIELD var n
+   FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
+   FIELD sql ^rel
+   FIELD term str  \ a KNOWN term's text
+   FIELD always bool
+   FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
+   FIELD key ^key  \ sql's slot's key, else NULL-PTR
+   FIELD alias str  \ the FROM item key is read under, empty with no key
+;STRUCTURE
+
+\ A scope's layer of bindings over the one under it, NULL-PTR outermost; no
+\ layer changes under another.
+STRUCTURE layer DERIVE addr
+   FIELD bindings ^VEC:vector<binding>
+   FIELD under ^layer
+;STRUCTURE
+
+\ A variable's maybe bindings LOOKUP merged: the COALESCE's left and right
+\ operands' sql and shape, and the merged binding.
+STRUCTURE merged DERIVE addr
+   FIELD var n
+   FIELD left ^rel
+   FIELD left-shape n
+   FIELD right ^rel
+   FIELD right-shape n
+   FIELD binding ^binding
+;STRUCTURE
+
+\ A row the FROM reads once under the alias: of the FROM item `from`, by
+\ a unique column slot, for the subject node.
+STRUCTURE subject-row DERIVE addr
+   FIELD node n
+   FIELD from str
+   FIELD slot slot
+   FIELD alias str
+;STRUCTURE
+
+STRUCTURE col DERIVE addr
+   FIELD sql ^rel  FIELD len n  FIELD next ^col
+;STRUCTURE
+
+\ digest: sql's REL-HASH, or its address where its text names an alias
+\ made for it, is volatile or is compared with no other condition.
+STRUCTURE condition DERIVE addr
+   FIELD sql ^rel  FIELD digest n  FIELD next ^condition
+;STRUCTURE
+
+\ A WHERE, ON or HAVING.
+STRUCTURE clause DERIVE addr
+   \ A piece per condition, its separator then the condition as its child.
+   FIELD text ^rel
+   \ Its conditions in a ring, NULL-PTR for none, the last added, whose
+   \ next is the first.
+   FIELD last ^condition
+   \ Columns a strict condition of it drops a NULL of, each the first len
+   \ bytes of sql.
+   FIELD reads ^col
+   FIELD needs ^col  \ columns to test IS NOT NULL, oldest first
+   FIELD al ^ALLOC:allocator  \ of it, its conditions and its columns
+;STRUCTURE
+
+\ One way an item matches: a source's index, or -1 for a derived table.
+STRUCTURE choice DERIVE addr
+   FIELD source n
+   FIELD alive bool
+;STRUCTURE
+
+\ A variable some branch of a union item binds natively, and a bit per store
+\ shape: bit k is set where a key of root k can probe such a branch.
+STRUCTURE probe DERIVE addr FIELD var n FIELD roots ^n ;STRUCTURE
+
+\ rows are NULL-PTR until the first is kept; branches are a UNION/GRAPH
+\ chain's when its solutions are the relation's, else NULL-PTR.
+MUTUAL relation item
+STRUCTURE relation DERIVE addr
+   FIELD from ^rel
+   FIELD where ^clause
+   FIELD bindings ^VEC:vector<binding>
+   FIELD rows ^VEC:vector<subject-row>
+   FIELD empty bool
+   FIELD branches ^VEC:vector<relation>
+   \ The source union item whose branches are these solutions', else
+   \ NULL-PTR.
+   FIELD union-item ^item
+   \ The union's table the fold joined into from empty, until a step writes
+   \ it; NULL-PTR where the fold wrote it or joined none.
+   FIELD union-table ^rel
+   FIELD optional bool  \ an OPTIONAL LEFT JOINed into from
+   FIELD bind bool  \ a BIND bound a variable here
+;STRUCTURE
+
+\ A group's item: a triple's or BIND's node, or zero and a derived table.
+\ A triple's columns are its variables by part, made with its first choice.
+STRUCTURE item DERIVE addr
+   FIELD node n
+   FIELD data n  \ a VALUES's node, else 0
+   \ Zero for a joined item, else N-OPTIONAL, N-MINUS, N-BIND or N-PATH.
+   FIELD mode n
+   FIELD table ^rel  \ NULL-PTR for a VALUES that only narrows
+   FIELD columns ^VEC:vector<binding>
+   FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
+   FIELD choices ^VEC:vector<choice>  \ in record order
+   FIELD graph str  \ the active graph's term
+   FIELD union bool  \ whether UNION? holds of it once pruned
+   \ A UNION/GRAPH chain's, an OPTIONAL's when its group's solutions are
+   \ a chain's, else NULL-PTR.
+   FIELD branches ^VEC:vector<relation>
+   \ The source union item whose branches are these solutions', else
+   \ NULL-PTR; a union item read by branch points at itself.
+   FIELD union-item ^item
+   \ A union's: the FILTERs pending in its group when it started, which
+   \ its branches build under; else NULL-PTR.
+   FIELD collected ^VEC:vector<n>
+   \ An OPTIONAL's group's, else NULL-PTR.
+   FIELD union-table ^rel
+   \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is,
+   \ else NULL-PTR.
+   FIELD where ^clause
+   FIELD folded bool  \ its step has joined it to the group's relation
+   \ The next rows union folded into this item's chain, else NULL-PTR; the
+   \ chain's first item binds their columns after its own.
+   FIELD joined ^item
+   FIELD union-columns ^VEC:vector<binding>  \ a union's, else NULL-PTR
+   FIELD probes ^VEC:vector<probe>  \ a union's, else NULL-PTR
+   \ A union's read by branch as its query's WHERE: the GROUP BY variables
+   \ each branch binds always to a KNOWN term no other binds; else NULL-PTR.
+   FIELD apart ^VEC:vector<n>
+   \ An OPTIONAL's ROW-SUBJECT, else 0.
+   FIELD subject n
+;STRUCTURE
+;MUTUAL
+
+\ A walk's triple, the end it starts from (seed) and the end it reaches
+\ (far); its CTEs are named name and a letter.
+STRUCTURE walk DERIVE addr
+   FIELD node n
+   FIELD seed n
+   FIELD far n
+   FIELD inverse bool
+   FIELD rest bool
+   FIELD op str
+   FIELD operand n
+   FIELD name str
+   FIELD pairs ^rel  \ the steps' table
+   FIELD steps ^relation  \ the steps' relation, NULL-PTR when empty
+   FIELD a n  \ the variable of the steps' first end
+   FIELD b n  \ the variable of the steps' second end
+   FIELD body ^rel  \ the steps' query, which pairs reads or names
+   FIELD once bool  \ pairs is a CTE
+   FIELD start n  \ the form of the steps' first end
+   FIELD end n  \ the form of the steps' second end
+   FIELD rooted bool  \ the steps hold an, the start's columns of the end's root
+   FIELD held bool  \ the seed is a given term only an may hold
+   \ Bit k, one per store shape, set where every relation of the steps
+   \ binds the start to columns of root k, as AN picks them.
+   FIELD roots ^n
+   \ Bit k set where, in every relation, root k is the start's and HELD?
+   \ holds of the seed, a given KNOWN term, for end root k.
+   FIELD helds ^n
+   FIELD kind n  \ the seeds' form
+   FIELD ctes ^ctes
+   FIELD shared bool  \ its CTEs are the statement's
+   FIELD graph str  \ a shared walk's active graph
+;STRUCTURE
+
+\ What a level stands for: a group, or a marker around the compile of a
+\ MINUS's group, an EXISTS's, a walk's steps or a query's solutions.
+ENUM edge group minus exists steps select ;ENUM
+
+\ A pattern enclosing the one compiling. A marker's items and filters
+\ are NULL-PTR.
+STRUCTURE level DERIVE addr
+   FIELD kind edge
+   \ The group; a marker's MINUS, EXISTS call, steps' triple or query.
+   FIELD node n
+   \ The group's list cell ITEMS compiles, a query's projection cell
+   \ EXTEND compiles, else 0.
+   FIELD cell n
+   FIELD object n  \ the object OBJECTS-ITEMS compiles, else 0
+   \ A joined nested group's are its enclosing group's.
+   FIELD items ^VEC:vector<item>
+   FIELD filters ^VEC:vector<n>
+   FIELD walk ^walk  \ the walk whose steps it compiles, else NULL-PTR
+;STRUCTURE
+
+\ What a CTE point reads after it: by syntax number the depth of the
+\ frame reading a name, 0 for none; by variable whether a `_:` name is.
+STRUCTURE marks DERIVE addr
+   FIELD names ^u8
+   FIELD blanks ^u8
+   FIELD depth n  \ the frame NEEDED marks; at the end, the CTE point's
+   FIELD all bool  \ that frame reads every variable
+;STRUCTURE
+
+\ An aggregate call node and its SQL. Nothing appends to sql once it is
+\ stored.
+STRUCTURE aggregate DERIVE addr
+   FIELD node n
+   FIELD digest n  \ the node's EXPRESSION-HASH
+   FIELD sql ^rel  \ the call within the grouped query, its column above
+   FIELD always bool  \ no group leaves it unbound
+   FIELD native n  \ the shape whose column it reads natively, else -1
+;STRUCTURE
+
+\ Whether a constant node is an IRI and, if not, its datatype IRI.
+STRUCTURE known-term DERIVE addr FIELD uri bool FIELD datatype str ;STRUCTURE
+
+\ An active graph's every subject and object: the statement's CTE name
+\ of them, empty when no source is in the graph, and the form of its k.
+STRUCTURE node-set DERIVE addr
+   FIELD graph str
+   FIELD name str
+   FIELD kind n
+;STRUCTURE
+
+\ An active graph's node test for a key of form kind: the rel NODE-SQL
+\ answers for them.
+STRUCTURE node-test DERIVE addr
+   FIELD graph str
+   FIELD kind n
+   FIELD test ^rel
+;STRUCTURE
+
+\ An expression is written to out and reads the bindings in scope and the
+\ aggregates.
+STRUCTURE plan DERIVE addr
+   FIELD syntax ^syntax
+   FIELD store ^store
+   FIELD share n  \ the bytes each value-building call's value may hold
+   \ Parameter k's value: a term node, or the invert of its place in texted.
+   FIELD arguments ^segs<n>
+   FIELD texted ^segs<argument>  \ the parameters with a text
+   FIELD strings interns  \ the string parameters' numbers by text
+   \ 4 B per node PARSE made: its term's parameter number, 0 for none.
+   FIELD numbers ^u8
+   FIELD variables ^VEC:vector<name>
+   \ At VAR-COUNT less a key, the newest variable with that key, else -1.
+   FIELD heads ^VEC:vector<n>
+   FIELD reads n  \ MOST bounds it
+   FIELD choices n  \ MOST-CHOICES bounds it
+   FIELD serial n
+   FIELD frame n  \ the variables'
+   FIELD graph str  \ the active graph's text, empty for the default graph
+   FIELD out ^rel
+   FIELD scope ^layer
+   FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
+   \ The innermost frame's or EXISTS's, NULL-PTR outside both.
+   FIELD region ^region
+   FIELD ctes ^ctes  \ the statement's
+   FIELD aggregates ^VEC:vector<aggregate>
+   FIELD constant known-term  \ NODE-KNOWN's, refilled by each call
+   FIELD key-name ^VEC:vector<u8>  \ KEY-NAME's, refilled by each call
+   FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
+   FIELD tests ^VEC:vector<node-test>  \ built, one per graph and key kind
+   \ The shared walks written, none equal to another: a walk read several
+   \ times, or on each outer row of a subquery, is computed once.
+   FIELD walks ^VEC:vector<^walk>
+   \ COALESCED-PAIR's merged bindings; a frame's close drops those made in
+   \ it, since a cut rel's address may be reused.
+   FIELD merges ^VEC:vector<merged>
+   \ The statement's texts, or while a union's branches build in a region,
+   \ that region's transient texts.
+   FIELD texts ^texts
+   \ The texts COLUMN-OF makes its rels in: the statement's, the
+   \ innermost frame's framed texts, or while REST relabels, scratch texts.
+   FIELD leaves ^texts
+   \ AL's: the syntax's arena's; while BRANCHES, GROUP-FRAME or EXISTS+ runs
+   \ in a region, the region's.
+   FIELD al ^ALLOC:allocator
+   FIELD statement ^texts  \ texts outside every region
+   \ Blocks a region used, for later regions.
+   FIELD spare ^block
+   FIELD writer ^JSON:writer
+   \ While CONNECT orders a run, the variables each solution has.
+   FIELD bound ^VEC:vector<bool>
+   FIELD empty ^rel  \ shared by every placeholder binding
+   \ Refilled for each derived table column met into a scope; MEET keeps
+   \ no pointer to it.
+   FIELD column ^binding
+   FIELD fresh ^VEC:vector<n>  \ the variables EXPAND joins `x/y` on
+   FIELD cursors ^cursors
+   \ The patterns enclosing the one compiling, outermost first.
+   FIELD levels ^VEC:vector<level>
+   FIELD marks ^marks  \ in the work arena until the CTE point cuts it
+   \ The folding group's FILTERs as GROUP collected them, NULL-PTR
+   \ outside a group's fold.
+   FIELD collected ^VEC:vector<n>
+   FIELD optional n  \ the group OPTIONAL-ITEM compiles, else 0
+   \ The OPTIONALs FOLD set aside to join after the slice, in fold order.
+   FIELD after-slice ^VEC:vector<^item>
+;STRUCTURE
+
+defer SQL-EXPRESSION ( ^plan n -- )
+\ The expression as an SQL boolean, its effective boolean value.
+defer SQL-TEST ( ^plan n -- )
+\ A group's `{ SELECT ... }`, the node, as a joined item.
+defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
+\ A group's relation before its FILTERs, and the FILTER nodes; the
+\ given items, which may be NULL-PTR, narrow it.
+defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
+
+: TREE ( ^plan -- ^syntax ) PLAN-SYNTAX @ ;
+
+: AL ( ^plan -- ^ALLOC:allocator ) PLAN-AL @ ;
+
+: WORK-ARENA ( ^plan -- ^ARENA:arena ) TREE SYNTAX-WORK @ ;
+
+\ A pushed level stays until the word that pushed it pops it.
+: PUSH-LEVEL ( ^plan edge n ^VEC:vector<item> ^VEC:vector<n> -- )
+   {: plan kind:edge node:n items:^ filters:^ :}
+   plan PLAN-LEVELS @ VEC:PUSH {: l:^ :}
+   kind l LEVEL-KIND ! node l LEVEL-NODE !
+   items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
+   NULL-PTR l LEVEL-WALK ! ;
+
+: POP-LEVEL ( ^plan -- )
+   PLAN-LEVELS @ dup VEC:COUNT 1- VEC:RESIZE ;
+
+\ Valid until the next push.
+: TOP-LEVEL ( ^plan -- ^level )
+   PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
+
+\ The folding group's pending FILTERs, which FOLD-ALL is given.
+: GROUP-FILTERS ( ^plan -- ^VEC:vector<n> ) TOP-LEVEL LEVEL-FILTERS @ ;
+
+\ A record made here is read only until the word that asked for it
+\ returns; that word, or one around it, cuts the work arena back.
+: WORK-AL ( ^plan -- ^ALLOC:allocator ) WORK-ARENA ARENA:ALLOCATOR ;
+
+: TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
+
+\ TEXTS's allocator: a rel's WITH list lives as long as the rel.
+: SQL-AL ( ^plan -- ^ALLOC:allocator ) TEXTS TEXTS-AL @ ;
+
+\ Runs q with TEXTS ts and AL its allocator, then puts both back.
+: IN-TEXTS ( ^plan ^texts [ -- ] -- )
+   {: plan ts:^ q :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
+   q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
+
+\ Runs q with AL and TEXTS the statement's, for what the plan reads after
+\ the region q may run in ends.
+: IN-STATEMENT ( ^plan [ -- ] -- )
+   {: plan q :}
+   plan plan PLAN-STATEMENT @ q IN-TEXTS ;
+
+: NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
+
+\ An empty clause of the allocator; its text is a rel of TEXTS.
+: CLAUSE-IN ( ^plan ^ALLOC:allocator -- ^clause )
+   {: plan al:^ :}
+   al [type] clause ALLOC:NEW {: c:^ :}
+   plan NEW-SQL c CLAUSE-TEXT !
+   NULL-PTR c CLAUSE-LAST ! NULL-PTR c CLAUSE-READS !
+   NULL-PTR c CLAUSE-NEEDS ! al c CLAUSE-AL ! c ;
+
+: NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
+
+: CLAUSE-EMPTY? ( ^clause -- bool )
+   {: c:^ :}
+   c CLAUSE-TEXT @ EMPTY? c CLAUSE-NEEDS @ NULL-PTR = and ;
+
+: NEW-COL ( ^ALLOC:allocator ^rel n -- ^col )
+   {: al:^ sql:^ k:n :}
+   al [type] col ALLOC:NEW {: c:^ :}
+   sql c COL-SQL ! k c COL-LEN ! NULL-PTR c COL-NEXT ! c ;
+
+\ Records that a strict condition of the clause reads the first n bytes
+\ of sql.
+: +CLAUSE-READ ( ^plan ^clause ^rel n -- )
+   {: plan c:^ sql:^ k:n :}
+   c CLAUSE-AL @ sql k NEW-COL {: r:^ :}
+   c CLAUSE-READS @ r COL-NEXT ! r c CLAUSE-READS ! ;
+
+: REL-HASH ( ^plan ^rel -- n )
+   {: plan a:^ :}
+   plan WORK-ARENA plan PLAN-STRINGS INTERNS-KEY a DIGEST ;
+
+\ A ring of one condition, whose digest is h.
+: NEW-CONDITION ( ^ALLOC:allocator ^rel n -- ^condition )
+   {: al:^ a:^ h:n :}
+   al [type] condition ALLOC:NEW {: e:^ :}
+   a e CONDITION-SQL ! h e CONDITION-DIGEST ! e e CONDITION-NEXT ! e ;
+
+\ The clause's first condition, NULL-PTR for none.
+: FIRST-CONDITION ( ^clause -- ^condition )
+   CLAUSE-LAST @ dup NULL-PTR <> if CONDITION-NEXT @ then ;
+
+\ The condition after e in the ring whose last is last, NULL-PTR after
+\ it.
+: NEXT-CONDITION ( ^condition ^condition -- ^condition )
+   {: last:^ e:^ :}
+   e last = if NULL-PTR else e CONDITION-NEXT @ then ;
+
+\ Adds the condition, whose digest is h, to the clause.
+: +LISTED ( ^plan ^clause ^rel n -- )
+   {: plan c:^ a:^ h:n :}
+   c CLAUSE-AL @ a h NEW-CONDITION {: e:^ :} c CLAUSE-LAST @ {: last:^ :}
+   last NULL-PTR <> if
+      last CONDITION-NEXT @ e CONDITION-NEXT ! e last CONDITION-NEXT !
+   then e c CLAUSE-LAST !
+   c CLAUSE-TEXT @ {: t:^ :} t s"  AND " +SEP t a +REL ;
+
+\ Whether a condition from first through last, NULL-PTR for none, has
+\ digest h and writes the rel's text.
+: WRITES? ( ^plan ^condition ^condition ^rel n -- bool )
+   {: plan first:^ last:^ a:^ h:n :}
+   first begin dup NULL-PTR <> while
+      {: e:^ :}
+      e CONDITION-DIGEST @ h = if
+         plan PLAN-CURSORS @ e CONDITION-SQL @ a REL= if true exit then
+      then last e NEXT-CONDITION
+   repeat drop false ;
+
+\ Adds the VOLATILE? condition to the clause without comparing it with
+\ the others: each of its calls is its own evaluation.
+: +FRESH ( ^plan ^clause ^rel -- )
+   {: plan c:^ a:^ :} plan c a a PTR>N +LISTED ;
+
+\ Adds the condition, whose text names an alias made for it, to the
+\ clause: it equals no other, aliases being unique within a compile.
+: +NAMED ( ^plan ^clause ^rel -- )
+   {: plan c:^ a:^ :} plan c a a PTR>N +LISTED ;
+
+\ Adds the condition to the clause unless it is empty or a condition of
+\ the clause writes its text.
+: +CONDITION ( ^plan ^clause ^rel -- )
+   {: plan c:^ a:^ :}
+   a EMPTY? if exit then
+   plan a REL-HASH {: h:n :}
+   plan c FIRST-CONDITION c CLAUSE-LAST @ a h WRITES? if exit then
+   plan c a h +LISTED ;
+
+\ Adds the strict condition a, which drops a NULL of the whole of x and
+\ of y, NULL-PTR for none; they are read even when a repeats.
+: +STRICT ( ^plan ^clause ^rel ^rel ^rel -- )
+   {: plan c:^ a:^ x:^ y:^ :}
+   a EMPTY? if exit then
+   plan c a +CONDITION
+   x NULL-PTR <> if plan c x x SQL-LEN +CLAUSE-READ then
+   y NULL-PTR <> if plan c y y SQL-LEN +CLAUSE-READ then ;
+
+\ Adds the condition of a constant or key match, whose first n bytes are
+\ the column it drops a NULL of.
+: +HELD ( ^plan ^clause ^rel n -- )
+   {: plan c:^ a:^ k:n :}
+   plan c a +CONDITION plan c a k +CLAUSE-READ ;
+
+\ Whether the column writes sql's text, whose digest is h.
+: COL-WRITES? ( ^plan ^col ^rel n -- bool )
+   {: plan col:^ sql:^ h:n :}
+   plan col COL-SQL @ REL-HASH h <> if false exit then
+   plan PLAN-CURSORS @ col COL-SQL @ sql REL= ;
+
+\ Adds the column to those to test IS NOT NULL unless it is one already.
+: +NEED ( ^plan ^clause ^rel -- )
+   {: plan c:^ sql:^ :}
+   c NULL-PTR = if exit then
+   plan sql REL-HASH {: h:n :}
+   NULL-PTR c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      nip {: n:^ :}
+      plan n sql h COL-WRITES? if exit then
+      n n COL-NEXT @
+   repeat drop {: tail:^ :}
+   c CLAUSE-AL @ sql sql SQL-LEN NEW-COL {: n:^ :}
+   tail NULL-PTR = if n c CLAUSE-NEEDS !
+   else n tail COL-NEXT ! then ;
+
+\ Adds the inner clause's reads to the clause's.
+: +READS ( ^plan ^clause ^clause -- )
+   {: plan c:^ inner:^ :}
+   inner CLAUSE-READS @ begin dup NULL-PTR <> while
+      {: r:^ :} plan c r COL-SQL @ r COL-LEN @ +CLAUSE-READ r COL-NEXT @
+   repeat drop ;
+
+\ Adds each condition of the inner clause to the clause unless one the
+\ clause held on entry writes its text; the inner clause decided between
+\ its own. Its reads and needs join the clause's.
+: ABSORB ( ^plan ^clause ^clause -- )
+   {: plan c:^ inner:^ :}
+   c FIRST-CONDITION {: first:^ :} c CLAUSE-LAST @ {: held:^ :}
+   inner FIRST-CONDITION begin dup NULL-PTR <> while
+      {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+      e CONDITION-DIGEST @ {: h:n :}
+      plan first held a h WRITES? 0= if plan c a h +LISTED then
+      inner CLAUSE-LAST @ e NEXT-CONDITION
+   repeat drop
+   plan c inner +READS
+   inner CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      {: n:^ :} plan c n COL-SQL @ +NEED n COL-NEXT @
+   repeat drop ;
+
+\ Whether a strict condition of the clause reads the column n.
+: CLAUSE-READ? ( ^plan ^clause ^col -- bool )
+   {: plan c:^ n:^ :}
+   c CLAUSE-READS @ begin dup NULL-PTR <> while
+      {: r:^ :}
+      r COL-LEN @ n COL-LEN @ = if
+         plan PLAN-CURSORS @ r COL-SQL @ r COL-LEN @ n COL-SQL @ HEAD=
+         if true exit then
+      then r COL-NEXT @
+   repeat drop false ;
+
+\ Appends to out the clause as it is now, then the null test of each
+\ column to test that no strict condition of it reads.
+: +CLAUSE ( ^plan ^rel ^clause -- )
+   {: plan out:^ c:^ :}
+   c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
+   t EMPTY? c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      {: n:^ :}
+      plan c n CLAUSE-READ? 0= if
+         0= if out s"  AND " +SQL then
+         out n COL-SQL @ +SPLICE out s"  IS NOT NULL" +SQL false
+      then n COL-NEXT @
+   repeat drop drop ;
+
+\ Appends ` WHERE ` and the clause as it is now, unless it is empty.
+: +WHERE ( ^plan ^rel ^clause -- )
+   {: plan out:^ c:^ :}
+   c CLAUSE-EMPTY? if exit then
+   out s"  WHERE " +TEXT plan out c +CLAUSE ;
+
+: +INT ( ^rel n -- ) FMT:INT$ +SQL ;
+
+\ Appends `vK`, variable K's column in a derived table.
+: +NAME ( ^rel n -- ) {: v:^ var:n :} v s" v" +SQL v var +INT ;
+
+\ Appends `alias.vK`.
+: +NAME-OF ( ^rel str n -- )
+   {: v:^ alias:str var:n :} v alias +SQL v s" ." +SQL v var +NAME ;
+
+: SQL+ ( ^plan str -- ) {: plan a:str :} plan PLAN-OUT @ a +SQL ;
+
+;package
