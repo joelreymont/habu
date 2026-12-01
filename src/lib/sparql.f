@@ -53,6 +53,8 @@ require src/lib/sparql/syntax.f
 require src/lib/reason.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/segs.f

@@ -57,6 +57,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/emit.f
+require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
 
 package SPARQL

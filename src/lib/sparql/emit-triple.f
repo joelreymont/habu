@@ -1,0 +1,809 @@
+\ A triple's SQL from its live candidates: keys, constants, pair match,
+\ slots, columns, readers, the subject's row and one record's relation.
+
+require src/lib/sparql/store.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+
+package SPARQL
+private
+
+\ The description source the choice's record was read from.
+: ORIGIN ( ^plan ^choice -- ^origin )
+   CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ;
+
+\ How many description sources the item's live choices read; one source's
+\ are consecutive.
+: ORIGIN-COUNT ( ^plan ^item -- n )
+   {: plan it:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   0 NULL-PTR cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if plan c ORIGIN tuck <> if swap 1+ swap then then
+   loop drop ;
+
+\ The records of the item's live choices read from description source
+\ origin, in the work arena.
+: LIVE-OF ( ^plan ^item ^origin -- ^VEC:vector<n> )
+   {: plan it:^ origin:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   INDEXES cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c ORIGIN origin = if
+            plan swap c CHOICE-SOURCE @ +WORK-INDEX
+         then
+      then
+   loop ;
+
+\ Whether a joined item has no live choice.
+: DEAD? ( ^VEC:vector<item> -- bool )
+   {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-MODE @ 0= it LIVE-COUNT 0= and if true unloop exit then
+   loop false ;
+
+\ b's sql reads spread sp, or the slot keyed by k under alias.
+: DESCRIBED ( ^binding ^spread ^key str -- )
+   {: b:^ sp:^ k:^ alias:str :}
+   sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS ! ;
+
+\ Binds var into occs (spread sp, key k as al, NULL-PTR none), alone where the
+\ substitution binds it always, and meets that; nl: the column may hold NULL.
+: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str
+      bool ^clause -- )
+   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str nl:bool w:^ :}
+   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   o NULL-PTR = if
+      occs var shape sql t BIND occs LAST sp k al DESCRIBED
+      nl if plan w sql +NEED then exit
+   then
+   o BINDING-ALWAYS @ if
+      plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
+   else occs var shape sql t BIND occs LAST then {: b:^ :}
+   b sp k al DESCRIBED
+   w NULL-PTR = if exit then
+   plan b o w +MEETS 0= nl and
+   plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
+   if plan w sql +NEED then ;
+
+\ Adds to where that b meets the substitution's binding of its variable.
+: +OUTER ( ^plan ^binding ^clause -- )
+   {: plan b:^ where:^ :}
+   plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP {: o:^ :}
+   o NULL-PTR = if exit then
+   plan b o where +MEETS drop ;
+
+\ The column slot's key, none for a term slot.
+: SLOT-KEY ( slot -- nullable<key> )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} k ENDOF
+      term OF drop NULLABLE:NONE ENDOF
+   ;MATCH ;
+
+\ Whether the slot is a column keyed on column k.
+: KEYED-ON? ( slot str -- bool )
+   {: sl k:str :}
+   sl SLOT-KEY MATCH nullable
+      none OF false ENDOF
+      some OF {: key:^ :} key KEY-COL @ k STR:= ENDOF
+   ;MATCH ;
+
+\ The column slot's `pair`, none for a term slot.
+: SLOT-PAIR ( slot -- nullable<pair> )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} r ENDOF
+      term OF drop NULLABLE:NONE ENDOF
+   ;MATCH ;
+
+\ Whether slot q has a `pair` on the column slot p is keyed on.
+: PAIRED-ON? ( slot slot -- bool )
+   {: p q :}
+   q SLOT-PAIR MATCH nullable
+      none OF false ENDOF
+      some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
+   ;MATCH ;
+
+\ Appends the constant's keys in the key's set, `E'<keys>'::<type>`.
+: +KEY-ARRAY ( ^plan n ^key ^rel -- )
+   {: plan node:n k:^ where:^ :}
+   plan k KEY-SET@ {: set:^ :}
+   plan node KEY-NAME drop {: name:str :}
+   where s" E'" +SQL
+   where set name KEYS$ +ESCAPED
+   where s" '::" +SQL where set KEY-SET-TYPE @ +SQL ;
+
+: +KEY-COL ( ^rel ^key str -- )
+   {: where:^ k:^ alias:str :}
+   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
+
+\ Appends `<alias>.<col> = ANY(E'<keys>'::<type>)`, the constant's keys, to
+\ where; answers where's length up to the column's end.
+: +KEY-MATCH ( ^plan n ^key str ^rel -- n )
+   {: plan node:n k:^ alias:str where:^ :}
+   where k alias +KEY-COL where SQL-LEN
+   where s"  = ANY(" +SQL plan node k where +KEY-ARRAY where s" )" +SQL ;
+
+\ Whether a slot keyed by key in the shape holds constant c through the
+\ key: c has a key name (KEY-NAME) and the shape holds it.
+: KEY-HOLDS? ( ^plan ^key n n -- bool )
+   {: plan key:^ shape:n c:n :}
+   key NULL-PTR = if false exit then
+   plan c KEY-NAME nip 0= if false exit then
+   plan shape plan c NODE-KNOWN HOLDS? ;
+
+\ Whether native binding k holds constant c through its key.
+: KEY-FITS? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   plan k BINDING-KEY @ k BINDING-SHAPE @ c KEY-HOLDS? ;
+
+\ Whether c has a key name or is a term the shape does not hold: a member
+\ of an IN list a slot keyed in the shape matches through its keys.
+: KEYABLE? ( ^plan n n -- bool )
+   {: plan shape:n c:n :}
+   plan c KEY-NAME nip if true exit then
+   plan shape plan c NODE-KNOWN HOLDS? 0= ;
+
+\ Whether key is a key and each member of the list is KEYABLE? in the
+\ shape: a slot keyed by key in the shape matches the list by its keys.
+: KEYED-LIST? ( ^plan ^key n n -- bool )
+   {: plan key:^ shape:n list:n :}
+   key NULL-PTR = if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan shape plan TREE each NODE-A@ KEYABLE? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
+\ Appends constant c's keys in key's set, their array literal's elements,
+\ after `,` unless the rel is empty; nothing where KEY-HOLDS? fails.
+: +KEYS-OF ( ^plan ^key n n ^rel -- )
+   {: plan key:^ shape:n c:n v:^ :}
+   plan key shape c KEY-HOLDS? 0= if exit then
+   plan key KEY-SET@ plan c KEY-NAME drop KEYS$ {: t:str :}
+   t STR:LEN 2 - {: len:n :}
+   len 0= if exit then
+   v s" ," +SEP v t 1 len STR:SLICE +ESCAPED ;
+
+\ Appends that the slot keyed by key in the shape, under alias, is in the
+\ list: `<alias>.<col> = ANY(E'{<keys>}'::<type>)`, `false` for no keys.
+: +KEYED-IN ( ^plan ^key n str n ^rel -- )
+   {: plan key:^ shape:n alias:str list:n v:^ :}
+   plan NEW-SQL {: keys:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan key shape plan TREE each NODE-A@ keys +KEYS-OF
+      plan TREE each NODE-B@
+   repeat drop
+   keys EMPTY? if v s" false" +SQL exit then
+   v key alias +KEY-COL v s"  = ANY(E'{" +SQL
+   v keys +REL v s" }'::" +SQL
+   v plan key KEY-SET@ KEY-SET-TYPE @ +SQL v s" )" +SQL ;
+
+\ Appends to where that the column slot holds none of the IRIs of the
+\ predicate !(...), `(col IN (...)) IS NOT TRUE`, nothing for none. A
+\ member outside the shape has a NULL `in`, which `IS NOT TRUE` reads as
+\ not matched.
+: +NOT-IN ( ^plan n slot str ^rel -- )
+   {: plan node:n sl alias:str where:^ :}
+   plan TREE node NODE-A@ {: list:n :}
+   list 0= if exit then
+   sl SLOT-KIND {: shape:n t:str :}
+   plan shape SHAPE@ SHAPE-IN @ {: f:str :}
+   where s" (" +SQL where sl alias +SLOT-SQL where s"  IN (" +SQL
+   list begin dup 0<> while
+      {: each:n :}
+      plan where f plan TREE each NODE-A@ +CALL-TERM
+      plan TREE each NODE-B@ dup 0<> if where s" ," +SQL then
+   repeat drop where s" )) IS NOT TRUE" +SQL ;
+
+\ Appends to where that the column slot holds the constant, through its
+\ key when it has one; for a predicate !(...), a predicate other than its
+\ IRIs. Answers where's length up to the end of the column it reads.
+: +CONSTANT ( ^plan n slot str ^rel -- n )
+   {: plan node:n sl alias:str where:^ :}
+   plan TREE node NEGATED? 0= if
+      sl SLOT-KEY MATCH nullable
+         none OF ENDOF
+         some OF {: k:^ :}
+            plan node k alias where +KEY-MATCH exit
+         ENDOF
+      ;MATCH
+   then
+   sl SLOT-KIND {: shape:n t:str :}
+   plan shape SHAPE@ SHAPE-IN @ {: f:str :}
+   where sl alias +SLOT-SQL where SQL-LEN {: k:n :}
+   plan TREE node NEGATED? 0= if
+      where s"  = " +SQL
+      plan where f node +CALL-TERM k exit
+   then
+   where s"  IS NOT NULL" +SQL
+   plan TREE node NODE-A@ 0= if k exit then
+   where s"  AND " +SQL plan node sl alias where +NOT-IN k ;
+
+\ The constant a column slot holds, to where; a negated one tests the
+\ column at the end of where.
+: +HELD-CONSTANT ( ^plan n slot str ^clause -- )
+   {: plan node:n sl alias:str where:^ :}
+   where NULL-PTR = if exit then
+   plan NEW-SQL {: v:^ :}
+   plan TREE node NEGATED? if
+      plan where plan sl alias SLOT-SQL +NEED
+      plan node sl alias v +NOT-IN plan where v +CONDITION exit
+   then
+   plan node sl alias v +CONSTANT {: k:n :} plan where v k +HELD ;
+
+\ Appends the pair match of the predicate IRI's keys under key k and the
+\ object constant at slot sl.
+: +PAIR-MATCH ( ^plan n n ^key slot ^pair str ^rel -- )
+   {: plan pred:n obj:n k:^ sl r:^ alias:str v:^ :}
+   sl SLOT-KIND drop {: shape:n :}
+   r PAIR-CALL @ {: f:str :}
+   v f +SQL v s" (" +SQL v k alias +KEY-COL
+   v s" , " +SQL v sl alias +SLOT-SQL
+   v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
+   plan pred k v +KEY-ARRAY v s" , " +SQL
+   plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM v s" ))" +SQL ;
+
+\ Adds to where the pair match of the triple's predicate, keyed by k,
+\ and its object at slot sl, which drops a NULL of both columns.
+: +PAIR-AT ( ^plan n ^key slot str ^clause -- )
+   {: plan triple:n k:^ sl alias:str where:^ :}
+   plan TREE {: state :}
+   plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
+   x k alias +KEY-COL
+   sl SLOT-PAIR MATCH nullable
+      none OF ENDOF
+      some OF {: r:^ :}
+         plan state triple 1 PART state triple 2 PART k sl r alias v
+         +PAIR-MATCH
+      ENDOF
+   ;MATCH
+   plan where v x plan sl alias SLOT-SQL +STRICT ;
+
+\ Adds to where the triple's constant predicate and object, at the
+\ records' slots that PAIRED? pairs, as one condition.
+: +PAIRED ( ^plan n ^VEC:vector<n> str ^clause -- )
+   {: plan triple:n recs:^ alias:str where:^ :}
+   where NULL-PTR = if exit then
+   recs 0 VEC:AT @ {: r:n :}
+   plan r 1 RECORD-SLOT SLOT-KEY MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         plan triple k plan r 2 RECORD-SLOT alias where +PAIR-AT
+      ENDOF
+   ;MATCH ;
+
+\ The column slot's key, NULL-PTR for none.
+: KEY-OF ( slot -- ^key )
+   SLOT-KEY MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ A variable's occurrence of the slot under alias to occs, through the
+\ slot's key when it has one; a constant a column holds, to where.
+: +SLOT ( ^plan n slot str ^VEC:vector<binding> ^clause -- )
+   {: plan node:n sl alias:str occs:^ where:^ :}
+   sl SLOT-KIND {: shape:n t:str :}
+   plan TREE node VARIABLE? if
+      plan sl alias SLOT-SQL {: sql:^ :}
+      shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
+      sl KEY-OF {: k:^ :}
+      k NULL-PTR = if s" " else alias then {: al:str :}
+      plan occs plan node VAR shape sql t NULL-PTR k al null where
+      OCCUR exit
+   then
+   shape -1 > if plan node sl alias where +HELD-CONSTANT then ;
+
+: SLOT-COL ( slot -- str )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} c ENDOF
+      term OF drop s" " ENDOF
+   ;MATCH ;
+
+\ Whether two slots of one FROM item are one: a column of one name and
+\ shape, or a term of one description source.
+: SAME-SLOT? ( slot slot -- bool )
+   {: a b :}
+   a SLOT-COL b SLOT-COL STR:=
+   a SLOT-KIND drop b SLOT-KIND drop = and ;
+
+\ Whether a record of the list has record r's slot k.
+: SLOT-LISTED? ( ^plan ^VEC:vector<n> n n -- bool )
+   {: plan list:^ r:n k:n :}
+   plan r k RECORD-SLOT {: sl :}
+   list LEN 0 ?do
+      plan list i VEC:AT @ k RECORD-SLOT sl SAME-SLOT? if
+         true unloop exit
+      then
+   loop false ;
+
+\ Of the records, the first of each different slot k: one record is its
+\ own, else a list in the work arena.
+: DISTINCT-AT ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
+   {: plan recs:^ k:n :}
+   recs LEN 1 = if recs exit then
+   INDEXES recs LEN 0 ?do
+      recs i VEC:AT @ {: r:n :}
+      {: out:^ :}
+      plan out r k SLOT-LISTED? if out
+      else plan out r +WORK-INDEX then
+   loop ;
+
+\ The form of the records' columns at slot k: their one shape, the root
+\ of shapes of one root that differ, else GENERIC.
+: COLUMNS-FORM ( ^plan ^VEC:vector<n> n -- n )
+   {: plan recs:^ k:n :}
+   plan recs 0 k SLOT-SHAPE
+   recs LEN 1 ?do
+      {: form:n :} plan recs i k SLOT-SHAPE {: y:n :}
+      plan form y ONE-ROOT? 0= if GENERIC unloop exit then
+      plan form y UNITED
+   loop ;
+
+\ The records' columns at slot k under the alias as one value of their
+\ form, a leaf: COALESCE of the columns, or of their terms for GENERIC.
+: COALESCE-COLUMNS ( ^plan ^VEC:vector<n> n str -- n ^rel )
+   {: plan recs:^ k:n alias:str :}
+   plan recs k COLUMNS-FORM {: form:n :}
+   plan NEW-SQL {: v:^ :}
+   v s" COALESCE(" +SQL
+   recs LEN 0 ?do
+      i 0<> if v s" ," +SQL then
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      form 0< if
+         v plan plan recs i k SLOT-SHAPE SHAPE@ SHAPE-OUT @ +SQL
+         v s" (" +SQL v sl alias +SLOT-SQL v s" )" +SQL
+      else v sl alias +SLOT-SQL then
+   loop v s" )" +SQL form v ;
+
+\ Appends to where what one column slot needs for the node: not null for
+\ a variable, the constant held otherwise.
+: +COLUMN-COND ( ^plan n slot str ^rel -- )
+   {: plan node:n sl alias:str where:^ :}
+   plan TREE node VARIABLE? if
+      where sl alias +SLOT-SQL where s"  IS NOT NULL" +SQL exit
+   then
+   where s" (" +SQL plan node sl alias where +CONSTANT drop
+   where s" )" +SQL ;
+
+\ Adds to where `(c1 OR ...)`, each the need of one of the records'
+\ columns at slot k.
+: +ANY-COLUMN ( ^plan n ^VEC:vector<n> n str ^clause -- )
+   {: plan node:n recs:^ k:n alias:str where:^ :}
+   where NULL-PTR = if exit then
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL
+   recs LEN 0 ?do
+      i 0<> if v s"  OR " +SQL then
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      plan node sl alias v +COLUMN-COND
+   loop v s" )" +SQL plan where v +CONDITION ;
+
+\ The list copied where AL allocates.
+: KEEP-LIST ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
+   {: plan list:^ :}
+   plan AL list LEN [type] n VEC:NEW {: out:^ :}
+   list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
+
+\ Slot k over several columns: a variable binds their COALESCE, and one
+\ of them is not null or holds the constant. A spread keeps its own copy
+\ of recs, which may be in the work arena.
+: +COLUMNS ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
+      ^clause -- )
+   {: plan node:n recs:^ k:n alias:str occs:^ where:^ :}
+   plan TREE node VARIABLE? if
+      plan recs k alias COALESCE-COLUMNS {: form:n sql:^ :}
+      NULL-PTR form 0< if
+         drop plan AL [type] spread ALLOC:NEW {: sp:^ :}
+         plan recs KEEP-LIST sp SPREAD-RECS !
+         k sp SPREAD-SLOT !
+         alias sp SPREAD-ALIAS ! sp
+      then {: sp:^ :}
+      plan occs plan node VAR form sql s" " sp NULL-PTR s" " false where
+      OCCUR
+   then
+   plan node recs k alias where +ANY-COLUMN ;
+
+\ How many of the triple's variable parts from part first on OCCUR binds
+\ into occs: those the substitution does not always bind.
+: OCCURRENCES ( ^plan n n -- n )
+   {: plan triple:n first:n :}
+   plan TREE {: state :}
+   0 3 first do
+      state triple i PART {: node:n :}
+      state node VARIABLE? if
+         plan plan PLAN-OUTER @ plan node VAR LOOKUP {: o:^ :}
+         o NULL-PTR = if 1+ else o BINDING-ALWAYS @ 0= if 1+ then then
+      then
+   loop ;
+
+\ Whether the records read the triple's constant IRI predicate and constant
+\ object at one slot each, the object's paired on the predicate's key column.
+: PAIRED? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   state state triple 1 PART NODE-K N-IRI <> if false exit then
+   state state triple 2 PART VARIABLE? if false exit then
+   plan recs 1 DISTINCT-AT LEN 1 <> if false exit then
+   plan recs 2 DISTINCT-AT LEN 1 <> if false exit then
+   recs 0 VEC:AT @ {: r:n :}
+   plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT PAIRED-ON? ;
+
+\ The triple's part k for the records under the alias: one slot where
+\ they read one column or term there, else their several columns.
+: +PART-SQL ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
+      ^clause -- )
+   {: plan triple:n recs:^ k:n alias:str occs:^ where:^ :}
+   plan TREE triple k PART {: node:n :}
+   plan recs k DISTINCT-AT {: cols:^ :}
+   cols LEN 1 = if
+      plan node plan cols 0 VEC:AT @ k RECORD-SLOT alias occs where
+      +SLOT exit
+   then plan node cols k alias occs where +COLUMNS ;
+
+\ The triple's slots from part first on for the records, of one description
+\ source, under the alias. A paired predicate's condition is its object's.
+: SLOTS-SQL ( ^plan n ^VEC:vector<n> str ^VEC:vector<binding>
+      ^clause n -- )
+   {: plan triple:n recs:^ alias:str occs:^ where:^ first:n :}
+   plan triple recs PAIRED? {: paired:bool :}
+   3 first do
+      paired i 0<> and if
+         i 2 = if plan triple recs alias where +PAIRED then
+      else plan triple recs i alias occs where +PART-SQL then
+   loop ;
+
+: +FROM ( ^rel str str -- )
+   {: from:^ item:str alias:str :}
+   from s"  CROSS JOIN " +SEP from item +TEXT
+   from s"  AS " +TEXT from alias +TEXT ;
+
+: SLOT-UNIQUE? ( slot -- bool )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :} u ENDOF
+      term OF drop false ENDOF
+   ;MATCH ;
+
+\ Whether the records read part k from one slot.
+: ONE-SLOT? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan recs:^ k:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan recs k DISTINCT-AT LEN work mark ARENA:CUT 1 = ;
+
+\ Whether the records read one subject slot, a unique column.
+: UNIQUE-SUBJECT? ( ^plan ^VEC:vector<n> -- bool )
+   {: plan recs:^ :}
+   plan recs 0 ONE-SLOT? 0= if false exit then
+   plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
+
+\ Whether the node is an infix expression of the operator.
+: INFIX? ( ^syntax n str -- bool )
+   {: state node:n op:str :}
+   state node NODE-K N-BINARY <> if false exit then
+   state node TEXT$ op STR:= ;
+
+: CONSTANT? ( ^syntax n -- bool )
+   NODE-K dup N-IRI = swap N-LITERAL = or ;
+
+\ Whether the node is a constant that `=` finds equal to no other term.
+: UNTYPED? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node CONSTANT? 0= if false exit then
+   state node NODE-K N-IRI = if true exit then
+   state node NODE-B@ 0<> if true exit then
+   state node NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+
+\ Whether the list of expressions is not empty and each is UNTYPED?.
+: ALL-UNTYPED? ( ^plan n -- bool )
+   {: plan list:n :}
+   list 0= if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan plan TREE each NODE-A@ UNTYPED? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
+: HAS-KEY? ( slot -- bool )
+   SLOT-KEY MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+\ Whether +CONSTANT matches a constant of the triple through a key, or
+\ PAIRED? pairs it: the records read it from one slot with a key.
+: PINS-KEY? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   3 0 do
+      plan state triple i PART KEY-NAME nip
+      plan recs i ONE-SLOT? and
+      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
+      if true unloop exit then
+   loop false ;
+
+\ The list of a conjunct of test e, through `&&` alone, that is `v IN
+\ (list)`, ALL-UNTYPED? and KEYED-LIST? for key and the shape; 0 for none.
+: CONJUNCT-IN ( ^plan n n ^key n -- n )
+   {: plan e:n v:n key:^ shape:n :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan state e NODE-A@ v key shape RECURSE
+      dup 0<> if exit then drop
+      plan state e NODE-B@ v key shape RECURSE exit
+   then
+   state e s" IN" INFIX? 0= if 0 exit then
+   state e NODE-A@ {: a:n :}
+   state a VARIABLE? 0= if 0 exit then
+   state a v ONE-NAME? 0= if 0 exit then
+   state e NODE-B@ {: list:n :}
+   plan list ALL-UNTYPED? 0= if 0 exit then
+   plan key shape list KEYED-LIST? if list else 0 then ;
+
+\ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
+: GROUP-IN ( ^plan n ^key n -- n )
+   {: plan v:n key:^ shape:n :}
+   plan PLAN-COLLECTED @ {: fs:^ :}
+   fs LEN 0 ?do
+      plan plan TREE fs i VEC:AT @ NODE-A@ v key shape CONJUNCT-IN
+      dup 0<> if unloop exit then drop
+   loop 0 ;
+
+\ The part of the triple holding a variable the records read from one
+\ slot with a key, and the list GROUP-IN finds for it; -1 and 0 for none.
+: KEYED-IN-SLOT ( ^plan n ^VEC:vector<n> -- n n )
+   {: plan triple:n recs:^ :}
+   plan TREE {: state :}
+   3 0 do
+      state triple i PART {: v:n :}
+      state v VARIABLE? plan recs i ONE-SLOT? and
+      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and if
+         plan recs 0 VEC:AT @ i RECORD-SLOT {: sl :}
+         plan v sl KEY-OF sl SLOT-KIND drop GROUP-IN {: list:n :}
+         list 0<> if i list unloop exit then
+      then
+   loop -1 0 ;
+
+\ Whether the triple's subject is a constant the records read from one
+\ column.
+: PINS-SUBJECT? ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan triple:n recs:^ :}
+   plan TREE dup triple 0 PART VARIABLE? if false exit then
+   plan recs 0 ONE-SLOT? 0= if false exit then
+   plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
+
+\ Adds to where that `from` holds the triple's constant subject, which
+\ makes the source's `unscoped` rows of that subject `from`'s.
+: +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
+   {: plan triple:n src:^ where:^ :}
+   plan TREE triple 0 PART {: node:n :}
+   src SOURCE-S @ @ {: sl :}
+   plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
+   plan NEW-SQL {: v:^ :}
+   v s" EXISTS (SELECT FROM " +SQL
+   v src SOURCE-ORIGIN @ ORIGIN-FROM @ +TEXT
+   v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
+   plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
+
+\ Adds to where that slot k the records read under alias is a member of
+\ the list, its key match, which makes the source's `unscoped` rows
+\ `from`'s.
+: +SLOT-IN ( ^plan ^VEC:vector<n> n n str ^clause -- )
+   {: plan recs:^ k:n list:n alias:str where:^ :}
+   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   sl KEY-OF {: key:^ :}
+   plan NEW-SQL {: v:^ :}
+   plan key sl SLOT-KIND drop alias list v +KEYED-IN
+   plan where v plan sl alias SLOT-SQL NULL-PTR +STRICT ;
+
+\ A triple that reads a FROM item under one alias, and its records.
+STRUCTURE reader DERIVE addr
+   FIELD triple n
+   FIELD recs ^VEC:vector<n>
+;STRUCTURE
+
+: +READER ( n ^VEC:vector<n> ^VEC:vector<reader> -- )
+   {: triple:n recs:^ rs:^ :}
+   rs VEC:PUSH {: r:^ :}
+   triple r READER-TRIPLE ! recs r READER-RECS ! ;
+
+\ The triple over the records as the one reader, in the work arena.
+: NEW-READERS ( ^plan n ^VEC:vector<n> -- ^VEC:vector<reader> )
+   {: plan triple:n recs:^ :}
+   plan WORK-AL 0 [type] reader VEC:NEW {: rs:^ :}
+   triple recs rs +READER rs ;
+
+\ The first reader the test holds of, else NULL-PTR.
+: FIRST-READER ( ^plan ^VEC:vector<reader>
+      [ ^plan n ^VEC:vector<n> -- bool ] -- ^reader )
+   {: plan rs:^ test :}
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT {: r:^ :}
+      plan r READER-TRIPLE @ r READER-RECS @ test execute
+      if r unloop exit then
+   loop NULL-PTR ;
+
+\ Writes the FROM item a row's readers read through: the source's
+\ `unscoped` where any is PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?.
+: +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^rel ^clause -- )
+   {: plan rs:^ alias:str from:^ where:^ :}
+   plan rs 0 VEC:AT READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
+   src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
+   wide STR:LEN 0= if from own alias +FROM exit then
+   plan rs [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
+      from wide alias +FROM exit
+   then
+   plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
+   kr NULL-PTR <> if
+      kr READER-RECS @ {: krecs:^ :}
+      plan kr READER-TRIPLE @ krecs KEYED-IN-SLOT {: k:n list:n :}
+      from wide alias +FROM plan krecs k list alias where +SLOT-IN exit
+   then
+   plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
+   sr NULL-PTR = if from own alias +FROM exit then
+   from wide alias +FROM
+   plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
+
+\ Whether two nodes are one variable, or constants that are one term.
+: SAME-NODE? ( ^plan n n -- bool )
+   {: plan a:n b:n :}
+   plan TREE a VARIABLE? {: var:bool :}
+   plan TREE b VARIABLE? var xor if false exit then
+   var if plan TREE a b ONE-NAME? exit then
+   a b = ;
+
+\ Whether the row is the source's by its subject slot for the node.
+: ROW-OF? ( ^plan ^subject-row n ^source -- bool )
+   {: plan row:^ node:n src:^ :}
+   row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   0= if false exit then
+   row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? 0= if
+      false exit
+   then
+   plan row SUBJECT-ROW-NODE @ node SAME-NODE? ;
+
+\ The group's row the records read for the subject node, else -1.
+: FIND-ROW ( ^plan n ^VEC:vector<n> ^relation -- n )
+   {: plan node:n recs:^ group:^ :}
+   plan recs UNIQUE-SUBJECT? 0= if -1 exit then
+   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+   group RELATION-ROWS @ {: rows:^ :}
+   rows LEN 0 ?do
+      plan rows i VEC:AT node src ROW-OF? if i unloop exit then
+   loop -1 ;
+
+\ The group's rows, made at the first kept.
+: ROWS ( ^plan ^relation -- ^VEC:vector<subject-row> )
+   {: plan group:^ :}
+   group RELATION-ROWS @ dup NULL-PTR = if
+      drop plan AL 0 [type] subject-row VEC:NEW
+      dup group RELATION-ROWS !
+   then ;
+
+\ Keeps the row the records read under the alias for the subject node
+\ when their subject slot is unique.
+: KEEP-ROW ( ^plan n ^VEC:vector<n> str ^relation -- )
+   {: plan node:n recs:^ alias:str group:^ :}
+   plan recs UNIQUE-SUBJECT? 0= if exit then
+   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+   plan group ROWS VEC:PUSH {: row:^ :}
+   node row SUBJECT-ROW-NODE !
+   src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
+   src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
+   alias row SUBJECT-ROW-ALIAS ! ;
+
+\ The records of the item's live choices of its first description
+\ source, in the work arena.
+: LIVE-RECS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan x:^ :}
+   x ITEM-CHOICES @ {: cs:^ :}
+   NULL-PTR cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if drop plan c ORIGIN leave then
+   loop {: origin:^ :}
+   plan x origin LIVE-OF ;
+
+\ The records JOIN-STEP reads the item by when it is a triple not folded
+\ of one description source, else NULL-PTR.
+: JOINED-RECS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan x:^ :}
+   x ITEM-FOLDED @ x ITEM-MODE @ 0<> or x ITEM-NODE @ 0= or if
+      NULL-PTR exit
+   then
+   plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
+   plan x LIVE-RECS ;
+
+\ Adds the item to the readers when FIND-ROW finds the group's row k for
+\ its records.
+: +ROW-READER ( ^plan ^item n ^relation ^VEC:vector<reader> -- )
+   {: plan x:^ k:n group:^ rs:^ :}
+   plan x JOINED-RECS {: recs:^ :}
+   recs NULL-PTR = if exit then
+   x ITEM-NODE @ {: triple:n :}
+   plan TREE triple 0 PART {: node:n :}
+   plan node recs group FIND-ROW k <> if exit then
+   triple recs rs +READER ;
+
+\ The readers of the group's last kept row: the triple, then each later
+\ driver of its run whose subject is its variable, which r keeps it for.
+: READERS ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
+      -- ^VEC:vector<reader> )
+   {: plan items:^ at:n to:n recs:^ group:^ :}
+   items at VEC:AT ITEM-NODE @ {: triple:n :}
+   plan triple recs NEW-READERS {: rs:^ :}
+   plan recs UNIQUE-SUBJECT? 0= if rs exit then
+   plan TREE {: state :}
+   state state triple 0 PART VARIABLE? 0= if rs exit then
+   group RELATION-ROWS @ LEN 1- {: k:n :}
+   to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop rs ;
+
+\ A pattern whose live choices are records of one description source, and
+\ its occurrences: it reads its subject's row in the group, else joins it.
+: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
+      -- ^VEC:vector<binding> )
+   {: plan items:^ at:n to:n recs:^ group:^ :}
+   items at VEC:AT ITEM-NODE @ {: triple:n :}
+   group RELATION-WHERE @ {: where:^ :}
+   plan TREE triple 0 PART {: node:n :}
+   plan node recs group FIND-ROW {: k:n :}
+   k -1 > if
+      plan plan triple 1 OCCURRENCES NEW-BINDINGS {: occs:^ :}
+      group RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @ {: kept:str :}
+      plan triple recs kept occs where 1 SLOTS-SQL occs exit
+   then
+   plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
+   plan NEXT-ALIAS {: alias:str :}
+   plan node recs alias group KEEP-ROW
+   plan items at to recs group READERS {: rs:^ :}
+   plan rs alias group RELATION-FROM @ where +TRIPLE-FROM
+   plan triple recs alias occs where 0 SLOTS-SQL occs ;
+
+\ Adds the source's `rows` c under u to where.
+: +ROWS-OK ( ^plan ^source ^clause -- )
+   {: plan src:^ where:^ :}
+   where NULL-PTR = if exit then
+   plan NEW-SQL {: v:^ :}
+   v s" u." +SQL v src SOURCE-ORIGIN @ ORIGIN-WHERE @ +SQL
+   plan where v +CONDITION ;
+
+\ Writes the source's `rows` F as u, and its c first in where.
+: +ROWS-FROM ( ^plan ^source ^rel ^clause -- )
+   {: plan src:^ from:^ where:^ :}
+   from src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
+   plan src where +ROWS-OK ;
+
+\ Branch r, its own relation, of the triple over one source's records, room
+\ for n more bindings; reads `rows` F where rows holds; bindings alone if bare.
+: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n bool -- )
+   {: plan triple:n recs:^ r:^ rows:bool more:n bare:bool :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   bare if NULL-PTR NULL-PTR
+   else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
+   bare 0= if
+      rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
+      else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
+   then
+   \ Room for one occurrence of each part.
+   plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
+   plan triple recs s" u" occs where 0 SLOTS-SQL
+   from where plan occs where more JOINS r INIT-RELATION
+   work mark ARENA:CUT ;
+
+\ Record k alone.
+: RECORD ( ^plan n -- ^VEC:vector<n> )
+   {: plan k:n :}
+   plan INDEXES k +INDEX ;
+
+;package
