@@ -243,6 +243,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
       MAP-REJECT-CASE
    s" test/program-diagnostic-map-big.f"
       S\" gave no 2305843009213693952 bytes of storage for a dynamic buffer\n"
+      MAP-REJECT-CASE
+   s" test/program-diagnostic-map-count.f"
+      S\" gave no storage for 2305843009213693952 elements of 8 bytes for a dynamic buffer\n"
       MAP-REJECT-CASE ;
 
 create BIG-PATH PATH-CAP allot

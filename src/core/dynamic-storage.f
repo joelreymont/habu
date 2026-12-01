@@ -82,6 +82,9 @@ CAST: >STORAGE ( ^u8 -- ^a )
 public
 
 : RESERVE ( n ^^a ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
+   width 0 > if count MAX-BYTES width / > if
+      count width s" a dynamic buffer" REJECTION:MAP-PASS-ELEMENTS
+   then then
    count width * {: need:n :}
    ctl @ {: old:n :}
    need old <= if exit then

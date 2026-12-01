@@ -1431,6 +1431,17 @@ public
    THEN
    cap EMIT-U  s"  bytes a path may have" EMIT-STR ;
 
+private
+
+\ Ends an E-MEM-MAP record with its help line and throws it.
+: MAP-END ( -- )
+   HELP
+   s" raise the process's address-space limit (ulimit -v), or reserve less storage"
+   EMIT-STR
+   SAVE  E-MEM-MAP PASS ;
+
+public
+
 \ Throws E-MEM-MAP carrying the record of n bytes the system did not give for what
 \ the first str names, while loading the file the second names, if any.
 : MAP-PASS-FILE ( n str str -- ) {: bytes:n s:str f:str :}
@@ -1439,15 +1450,21 @@ public
    s"  bytes of storage" EMIT-STR
    s STR:LEN 0 > if s"  for " EMIT-STR  s EMIT-STR then
    f STR:LEN 0 > if s" file" NOTE  f EMIT-STR then
-   HELP
-   s" raise the process's address-space limit (ulimit -v), or reserve less storage"
-   EMIT-STR
-   SAVE  E-MEM-MAP PASS ;
+   MAP-END ;
 
 \ Throws E-MEM-MAP carrying the record of n bytes the system did not give for what
-\ a u names, if anything.
+\ the str names, if anything.
 : MAP-PASS ( n str -- )
    s" " MAP-PASS-FILE ;
+
+\ Throws E-MEM-MAP carrying the record of n elements of n bytes each the system
+\ did not give for what the str names.
+: MAP-PASS-ELEMENTS ( n n str -- ) {: count:n width:n s:str :}
+   s" E-MEM-MAP" OPEN
+   s" the system gave no storage for " EMIT-STR  count EMIT-U
+   s"  elements of " EMIT-STR  width EMIT-U
+   s"  bytes for " EMIT-STR  s EMIT-STR
+   MAP-END ;
 
 private
 65536 constant LINES-CHUNK
