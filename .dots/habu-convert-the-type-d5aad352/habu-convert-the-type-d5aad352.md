@@ -12,6 +12,5 @@ Acceptance: every SUMTYPE site is an ENUM or a STRUCTURE; SUMTYPE's front end an
 
 Not part of this: binder heads (NAME<a,b>), a carrier NEWTYPE and an owner-construction clause. They were planned with this conversion and dropped (habu-cut-enum-to-b83a478f, habu-checker-sealed-destructure-d967fc03).
 
-Child: habu-nest-generated-family-70b2f31a.
 
 Files: src/core/sumtype.f, src/core/enum-decl.f, src/core/structure-decl.f, the declaration sites. Verify: build, generation convergence and bin/hb --load test/run.f. Depends: none. Ownership: declaration front ends. Claim: unassigned (stale claim reset 2026-10-22).
