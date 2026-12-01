@@ -658,8 +658,8 @@ multi-cell type rationale is `docs/design.md` "Types".
   `;MUTUAL` and names the member. A pointer to a member with a scope or region
   parameter is rejected at the pointee's name: in the pointer's own field
   when that member already takes one, else in the member's field that first
-  uses a parameter as a scope or region. Comments stay out of it, as out of
-  any declaration body: write them above `MUTUAL`. An `ENUM` or `SUMTYPE` is not a member.
+  uses a parameter as a scope or region.
+  An `ENUM` or `SUMTYPE` is not a member.
 - **`construct family variant` builds a variant inside the owning package.**
   Its two operands are read before locals and dictionary lookup, so they never
   resolve as either, and fold case like other body tokens. The family must
