@@ -2282,6 +2282,44 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    md MD-TYPE-FORM =  md MD-TYPE-LINEAR = or  md MD-TYPE-QUOT = or
    md MD-TYPE-WIDTH = or  md MD-TYPE-SCOPE = or  md MD-TYPE-MEMBER = or ;
 
+\ An `n` or `r` a signature or declaration writes as a family argument, facing
+\ a fresh atom, was taken for a type variable; `f` parses as `bool`, so it has
+\ no note.
+: FRESH-ATOM? ( n -- bool ) {: t:n :}
+   t TAG T-ATOM <> IF RES-FALSE EXIT THEN
+   t ATOM>K 0 <> ;
+: LETTER-CON? ( n -- bool ) {: t:n :}
+   t TAG T-CON <> IF RES-FALSE EXIT THEN
+   t PAY CC-N =  t PAY CC-R =  or ;
+\ That con of expected type e, as written, against found type a, else 0.
+: LETTER-CON ( n n -- n ) {: e:n a:n :}
+   a T-RES {: at:n :}
+   e TAG T-PTR =  at TAG T-PTR =  and IF e PTR>INNER at PTR>INNER RECURSE EXIT THEN
+   e TAG T-PARAM <>  at TAG T-PARAM <>  or IF 0 EXIT THEN
+   e PARAM>FAM at PARAM>FAM <>  e PARAM>ARGC at PARAM>ARGC <>  or IF 0 EXIT THEN
+   e PARAM>ARGC 0 ?do
+      e i PARAM>ARG  at i PARAM>ARG T-RES
+      over LETTER-CON?  over FRESH-ATOM?  and IF drop PAY unloop EXIT THEN
+      RECURSE  dup 0 <> IF unloop EXIT THEN  drop
+   loop 0 ;
+\ The first such con of expected row e and found row a, cell by cell.
+: ROW-LETTER-CON ( n n -- n ) {: e:n a:n :}
+   e R-RES {: en:n :}  a R-RES {: an:n :}
+   en TAG S-PUSH <>  an TAG S-PUSH <>  or IF 0 EXIT THEN
+   en P>TYPE an P>TYPE LETTER-CON  dup 0 <> IF EXIT THEN  drop
+   en P>REST an P>REST RECURSE ;
+: LETTER-NOTE ( -- )
+   AT-PIN  DEXP @ DACT @ ROW-LETTER-CON  ;AT-PIN {: c:n :}
+   c 0= IF EXIT THEN
+   s" note" REJECTION:NOTE  96 EMIT1
+   c CC-N = IF
+      s" n` is the integer type" EMIT-STR
+   ELSE
+      s" r` is the float type" EMIT-STR
+   THEN
+   s" , not a type variable: to take any type there, name it another letter"
+   EMIT-STR ;
+
 : DIAG-NOTES ( -- )
    DKIND {: k:n :}
    k RF-IMM = IF PIN-TOK$ IMM-NOTES THEN
@@ -2299,7 +2337,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" found" REJECTION:NOTE  AT-PIN  MDIAG-CELL @ REND-TYPE  ;AT-PIN
    THEN
    k RF-REASON = IF FORMS-NOTE THEN
-   k EFFECT-NOTES? IF EFFECT-NOTES THEN ;
+   k EFFECT-NOTES? IF EFFECT-NOTES THEN
+   k RF-MISMATCH = IF LETTER-NOTE THEN ;
 
 \ The help for a body whose end does not fit its signature: the row it should
 \ leave after its last word, or the effect it has when a signature can spell it.

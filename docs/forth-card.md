@@ -113,7 +113,9 @@ learned by rejection**.
 
 Every definition carries `( before -- after )` and the checker reads it as the
 signature. Type tokens only (`n`, `u8`, `bool`, `xt`, `^a`, `^u8`, `idx`,
-`len`, `fd`, `rc`), never role prose like `( got want -- )`.
+`len`, `fd`, `rc`), never role prose like `( got want -- )`. `n`, `f` and
+`r` are the integer, flag and float types, never type variables:
+`( ALLOC:region<r> -- )` takes no fresh region (`E-MISMATCH`).
 `xt` is a ticked engine primitive's token (`['] type`), which checked code
 cannot execute: `E-EXEC-OPAQUE-XT`.
 `width<t>` is one cell holding the bytes `t` takes in storage; `width>n` reads

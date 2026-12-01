@@ -309,13 +309,15 @@ variable BIG-U
 
 : COVER-ROWS ( -- )
    s" test/program-diagnostic-cover.f" {: path:str :}
-   path s" program-diagnostic-cover.f:5:45" DIAGNOSTIC
+   path s" program-diagnostic-cover.f:7:45" DIAGNOSTIC
    S\" error[E-MISMATCH]: `!` takes str ^str; the stack holds ^u8 n ^str\n" path GE-EXPECT-ERR-HAS
    S\" = expected: str ^str\n  = found: ^u8 n ^str\n" path GE-EXPECT-ERR-HAS
    S\" error[E-MISMATCH]: `PDC-LEN` takes str; the stack holds ^u8 n\n" path GE-EXPECT-ERR-HAS
    S\" = expected: str\n  = found: ^u8 n\n" path GE-EXPECT-ERR-HAS
    s" = help: give `PDC-LEN` str: convert or replace the value before it" path GE-EXPECT-ERR-HAS
-   s" = help: give `PDC-TWO` n n: convert or replace the value before it" path GE-EXPECT-ERR-HAS ;
+   S\" = inferred: n --\n   = help: give `PDC-TWO` n n: convert or replace the value before it" path GE-EXPECT-ERR-HAS
+   S\" = note: `r` is the float type, not a type variable: to take any type there, name it another letter\n   = help: give `PDC-IN-FLOAT`" path GE-EXPECT-ERR-HAS
+   S\" = inferred: --\n   = help: give `PDC-PAIR`" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and

@@ -2524,6 +2524,12 @@ sections above.
   ] actual: ^box [ ^box -- ]`). Declared `( a [ a -- ] -- )`, the same
   call certifies.
 
+- **`n` and `r` in a family argument are the integer and float types.**
+  `: IN-FLOAT ( ALLOC:region<r> -- ) drop ;` takes no fresh region: the
+  call is `E-MISMATCH`, with a note that `r` is the float type, not a type
+  variable, and to name a type variable another letter; `n` gets the same
+  note.
+
 - **`OPAQUE` belongs in a package's field-bearing `STRUCTURE` header.** After
   the first field, it is `header clause after the first field`; twice, `a
   second OPAQUE clause in one declaration`; without fields, `opaque requires a
