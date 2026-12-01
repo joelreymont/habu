@@ -1,6 +1,6 @@
 \ heap.f - the heap: libc's calloc, realloc and free as an allocator, so a
 \ container made with ALLOCATOR runs on the system allocator. Wasm and Windows
-\ have no libc: there src/lib/heap/tlsf.f gives the record its functions.
+\ have no libc: there the core's BLOCK-HEAP gives the record its functions.
 \ STORAGE CLASS. PROCESS-WIDE: two records, ALLOCATOR's and WIPING's over it,
 \ filled at load and only read after, so tasks share them; CALLER-OWNED: the
 \ caller frees each block it takes.
@@ -8,7 +8,7 @@
 require src/lib/error.f
 require src/lib/span.f
 require src/lib/allocator.f
-HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if] require src/lib/heap/tlsf.f [then]
+HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if] require src/core/block-heap.f [then]
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/ffi-abi.f [then]
 
 package HEAP
@@ -37,6 +37,24 @@ FUNCTION: FREE-CALL free ( ^u8 -- ) ;FUNCTION
 
 
 : FREE-BYTES ( ^u8 ^u8 -- ) {: st:^ p:^ :} p FREE-CALL ;
+[then]
+
+HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if]
+: ALLOC-BYTES ( ^u8 n -- ^u8 ) {: st:^ len:n :} len BLOCK-HEAP:TAKE ;
+
+
+\ A block that cannot grow where it lies moves; a rejected take leaves it as it
+\ was.
+: RESIZE-BYTES ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ p:^ old:n new:n :}
+   p old new BLOCK-HEAP:REFIT if p exit then
+   new BLOCK-HEAP:TAKE {: moved:^ :}
+   p moved old BYTE-COPY
+   p BLOCK-HEAP:FREE
+   moved ;
+
+
+: FREE-BYTES ( ^u8 ^u8 -- ) {: st:^ p:^ :} p BLOCK-HEAP:FREE ;
 [then]
 
 TYPED-VARIABLE RECORD ALLOC:allocator

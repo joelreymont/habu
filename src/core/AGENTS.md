@@ -12,6 +12,8 @@ Load order is the engine's prefix list, `src/habu/boot-files.f` (FILL).
   `generated-declaration*.f`.
 - `structures.f`, `enums.f`, `layout-buffer*.f`, `pointer-storage.f`,
   `dynamic-storage.f`, `exec-vector.f` — storage and vector definers.
+- `block-heap.f` — the block heap small dynamic storage and, on Wasm and
+  Windows, the library heap take their blocks from.
 - `include.f` — `include` and `require`; `top-row.f` — the typed top-level row;
   `render.f` — diagnostics; `check-walk.f` — the checker's walk, after the
   registry and `render.f`; `engine-error.f` — the dictionary-occurrence and OS memory codes;

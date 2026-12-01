@@ -18,7 +18,7 @@ require test/wasm/harness.f
 package WASM-HEAP-TEST
 private
 
-$100000 constant REGION            \ HEAP's private REGION-BYTES, 1 MiB
+$100000 constant REGION            \ BLOCK-HEAP's private REGION-BYTES, 1 MiB
 
 PATH-CAP BUFFER: DIR
 variable DIR-U

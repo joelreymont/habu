@@ -103,6 +103,7 @@ private
    DECL COMMON s" src/core/structure-make.f" ROW
    DECL COMMON s" src/core/structure-decl.f" ROW
    DECL COMMON s" src/core/enum-decl.f" ROW
+   DYNAMIC COMMON s" src/core/block-heap.f" ROW
    DYNAMIC COMMON s" src/core/dynamic-storage.f" ROW
    CORE COMMON s" src/os/env-base.f" ROW
    CORE COMMON s" src/core/include.f" ROW
