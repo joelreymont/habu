@@ -21,6 +21,10 @@ $7FFFFFFFFFFFFFFF constant MAX-BYTES
 
 $10000 constant OWN-MAP
 
+\ Whether a capacity is a BLOCK-HEAP block's. CELL-CEIL wraps a need within a
+\ cell of MAX-BYTES below zero, a size only the mapping can reject.
+: SMALL? ( n -- bool ) {: cap:n :} cap 0 >= cap OWN-MAP < and ;
+
 \ Keep the existing cell-rounded capacity contract: 100 byte elements reserve
 \ 104 addressable bytes; COPY below preserves every capacity byte.
 : CELL-CEIL ( n -- n ) {: bytes:n :}
@@ -46,13 +50,13 @@ CAST: >STORAGE ( ^u8 -- ^a )
 
 \ Zeroed storage of a capacity, and its return, by the capacity's kind.
 : TAKE ( n -- ^a ) {: cap:n :}
-   cap OWN-MAP < if cap BLOCK-HEAP:TAKE >STORAGE exit then
+   cap SMALL? if cap BLOCK-HEAP:TAKE >STORAGE exit then
    cap map-anon 0< if
       drop cap s" a dynamic buffer" REJECTION:MAP-PASS
    then ;
 
 : GIVE ( ^a n -- ) {: p:^ cap:n :}
-   cap OWN-MAP < if p byte-view BLOCK-HEAP:FREE exit then
+   cap SMALL? if p byte-view BLOCK-HEAP:FREE exit then
    p cap munmap 0< if
       s" dynamic storage: unmapping this process's own mapping failed"
       EXIT-STATUS:SYSTEM die
@@ -63,8 +67,8 @@ CAST: >STORAGE ( ^u8 -- ^a )
 : GROW ( n ^^a ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
-   \ cap exceeds old, so a cap below OWN-MAP makes both blocks.
-   old 0 <> cap OWN-MAP < and if
+   \ cap exceeds old, so a small cap makes both blocks.
+   old 0 <> cap SMALL? and if
       cb @ byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
    then
    cap TAKE {: fresh:^ :}
