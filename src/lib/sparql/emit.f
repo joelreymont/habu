@@ -54,8 +54,9 @@
 \ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
 \ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
 \ derived table. A chain of UNIONs is one UNION ALL derived table of its
-\ groups that are not statically empty. Where a union's counts merge per
-\ FROM item, a branch whose solutions are another union's with constants
+\ groups that are not statically empty, written again at each read: as a
+\ CTE PostgreSQL plans it per read alike, or materialized loses its
+\ probes. Where a union's counts merge per FROM item, a branch whose solutions are another union's with constants
 \ added, such as GRAPH's variable bound to its graph, counts as that
 \ union's branches, each binding the constants. A union's column is
 \ native where every branch binding it has a shape of one root, the
