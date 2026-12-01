@@ -1,6 +1,7 @@
 \ uri.f - file URIs (RFC 8089) decoded to the paths they name, paths encoded,
-\ bytes encoded as a web form or a query component and decoded from a form
-\ or a fragment (RFC 3986 section 3.5, without its `#`),
+\ bytes encoded as a web form, as a query component or with each byte the
+\ caller picks as `%XX`, bytes decoded from a form or a fragment (RFC 3986
+\ section 3.5, without its `#`),
 \ whether a request path holds a dot segment, and http(s) URLs read: one's
 \ origin, whether a text is an origin alone, whether one is secure, a
 \ reference resolved against one, two compared by origin, and the request
@@ -508,17 +509,22 @@ public
       s SEGMENT-STEP if 2drop true exit then
    repeat drop DOTS? ;
 
-\ Appends the bytes as an RFC 3986 query component: unreserved bytes as they
-\ are, every other byte, a space included, as upper-case `%XX`.
-: QUERY-ENCODE ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
+\ Appends the bytes, each one the quotation does not keep as upper-case
+\ `%XX`.
+: PERCENT-ENCODE+ ( str [ n -- bool ] ^VEC:vector<u8> -- )
+   {: s:str kept v:^ :}
    s STR:LEN 0 < if E-SPAN-LENGTH throw then
-   s [: UNRESERVED? ;] ENCODED-LEN {: len:n :}
+   s kept ENCODED-LEN {: len:n :}
    v VEC:COUNT {: at:n :}
    v at len + s STR:DATA VEC:MAKE-ROOM {: src:^ :}
    v at len + VEC:ENSURE
    v VEC:BYTES STR:DATA {: out:^ :}
-   at s STR:LEN 0 ?do src i + c@ out rot [: UNRESERVED? ;] ENCODE-BYTE loop drop ;
+   at s STR:LEN 0 ?do src i + c@ out rot kept ENCODE-BYTE loop drop ;
+
+\ Appends the bytes as an RFC 3986 query component: unreserved bytes as they
+\ are, every other byte, a space included, as upper-case `%XX`.
+: QUERY-ENCODE ( str ^VEC:vector<u8> -- )
+   [: UNRESERVED? ;] swap PERCENT-ENCODE+ ;
 
 \ The path and query of an http(s) URL: its bytes from the authority's end
 \ to the first `#` or the end; no copy. An empty path stays empty, where

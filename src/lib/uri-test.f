@@ -1,6 +1,7 @@
 \ uri-test.f - file URIs decoded to paths, paths encoded to file URIs, bytes
-\ encoded as a web form or a query component and decoded from a form or a
-\ fragment, request paths checked for a dot segment, and http(s) URLs
+\ encoded as a web form, as a query component or with each byte a caller picks
+\ as `%XX`, bytes decoded from a form or a fragment, request paths checked
+\ for a dot segment, and http(s) URLs
 \ resolved, compared, sliced and checked for an origin alone, through
 \ src/lib/uri.f.
 \ Run: bin/hb --load src/lib/uri-test.f
@@ -13,6 +14,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/uri.f
 require src/lib/test/counting-allocator.f
+require src/lib/property.f
 
 package URI-TEST
 using SPAN
@@ -24,6 +26,15 @@ using SPAN
 3 BUFFER: WANT                    \ one byte's form encoding
 $A5 constant CANARY
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
+4 BUFFER: EDGES
+256 BUFFER: KEEP                  \ a drawn keep set: 0 or 1 per byte
+2 BUFFER: PAIR                    \ one byte's two hex digits
+3 constant ESCAPE-WIDTH           \ `%` and two hex digits
+64 constant MOST-PLAIN
+200 constant PROPERTY-CASES
+TYPED-VARIABLE PLAIN ^VEC:vector<u8>
+TYPED-VARIABLE ENCODED ^VEC:vector<u8>
+TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : PATH$ ( str -- str )
    DST URI:FILE>PATH {: u:n :}
@@ -488,6 +499,88 @@ TYPED-VARIABLE DECODED ^VEC:vector<u8>
    v VEC:SPAN $ s" a b/a%20b%2F" T$=
    v VEC:DELETE ;
 
+: KEY-KEPT? ( n -- bool )
+   dup [char] % <> swap [char] / <> and ;
+
+\ A key part's `%` and `/` escaped; $00, $7F, $80 and $FF escaped after the
+\ bytes already there; an empty text appending nothing.
+: PERCENT-ENCODES ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" a/b%" [: KEY-KEPT? ;] v URI:PERCENT-ENCODE+
+   v VEC:SPAN $ s" a%2Fb%25" T$=
+   $00 EDGES c!  $7F EDGES 1+ c!  $80 EDGES 2 + c!  $FF EDGES 3 + c!
+   EDGES 4 >str [: drop false ;] v URI:PERCENT-ENCODE+
+   v VEC:SPAN $ s" a%2Fb%25%00%7F%80%FF" T$=
+   s" " [: drop false ;] v URI:PERCENT-ENCODE+
+   v VEC:SPAN $ s" a%2Fb%25%00%7F%80%FF" T$=
+   v VEC:DELETE ;
+
+: KEEP? ( n -- bool )
+   {: c:n :}
+   KEEP c + c@ 0<> ;
+
+: DRAW-KEEP ( -- )
+   256 0 do 2 PROP:RND% KEEP i + c! loop ;
+
+: DRAW-PLAIN ( -- )
+   PLAIN @ 0 VEC:RESIZE
+   MOST-PLAIN PROP:RND% 0 ?do 256 PROP:RND% PLAIN @ VEC:PUSH c! loop ;
+
+\ An upper-case hex digit's value, or -1.
+: HEX-VALUE ( n -- n )
+   {: c:n :}
+   -1 16 0 do HEX$ STR:DATA i + c@ c = if drop i then loop ;
+
+: ESCAPED ( str n -- n )   \ the byte `%XX` spells at that offset, or -1
+   {: e:str at:n :}
+   at ESCAPE-WIDTH + e STR:LEN > if -1 exit then
+   e STR:DATA at + c@ [char] % <> if -1 exit then
+   e STR:DATA at + 1+ c@ HEX-VALUE {: hi:n :}
+   e STR:DATA at + 2 + c@ HEX-VALUE {: lo:n :}
+   hi 0 < lo 0 < or if -1 exit then
+   hi 16 * lo + ;
+
+\ The offset after the byte's encoding at that offset of the encoded text, or
+\ -1 when the text does not spell it there.
+: SPELLS ( n str n -- n )
+   {: b:n e:str at:n :}
+   at 0 < if -1 exit then
+   b KEEP? 0= if e at ESCAPED b = if at ESCAPE-WIDTH + else -1 then exit then
+   at e STR:LEN < 0= if -1 exit then
+   e STR:DATA at + c@ b = if at 1+ else -1 then ;
+
+: HEX-NOTE ( str -- )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ {: b:n :}
+      HEX$ STR:DATA b 4 rshift + c@ PAIR c!
+      HEX$ STR:DATA b $F and + c@ PAIR 1+ c!
+      PAIR 2 >str PROP:NOTE
+   loop ;
+
+\ Each plain byte, in order, is the next encoded byte when the drawn keep set
+\ keeps it and the next upper-case `%XX` decoded when it does not, and the
+\ encoded text ends with the last of them.
+: PERCENT-OK? ( -- bool )
+   DRAW-KEEP DRAW-PLAIN
+   ENCODED @ 0 VEC:RESIZE
+   PLAIN @ VEC:BYTES [: KEEP? ;] ENCODED @ URI:PERCENT-ENCODE+
+   PLAIN @ VEC:BYTES {: p:str :}
+   ENCODED @ VEC:BYTES {: e:str :}
+   s" plain " PROP:NOTE  p HEX-NOTE  s"  encoded " PROP:NOTE  e HEX-NOTE
+   0 p STR:LEN 0 ?do p STR:DATA i + c@ e rot SPELLS loop
+   e STR:LEN = ;
+
+: PERCENT-PROPERTY ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PLAIN !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ENCODED !
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" percent-encode" T-LABEL
+   PROPERTY-RUN [: PERCENT-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
+   PLAIN @ VEC:DELETE  ENCODED @ VEC:DELETE ;
+
 : MAIN ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DECODED !
    T-RESET
@@ -517,6 +610,8 @@ TYPED-VARIABLE DECODED ^VEC:vector<u8>
    REQUEST-TARGETS
    QUERY-ENCODES
    QUERY-OWN
+   PERCENT-ENCODES
+   PERCENT-PROPERTY
    T-REPORT
    DECODED @ VEC:DELETE
    s" uri-test: ok" type cr ;
