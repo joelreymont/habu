@@ -25,7 +25,8 @@
 \ connected or rejected; CLOSE abandons it at any earlier point. CONNECT and the
 \ WITH- scopes wait through AIO:AWAIT. One operation may be
 \ pending per connection; a send copies its statement and parameters. A SQL
-\ rejection is the result's `failed` outcome with SQLSTATE and message. A
+\ rejection is the result's `failed` outcome with SQLSTATE and message, and
+\ DETAIL$ reads its DETAIL. A
 \ TASK:HALT ends a wait and leaves the connection to the task's own cleanup:
 \ CLOSE, or ABANDON under a halt. Each WITH- word runs one operation and
 \ the body over its result, then clears it whether the body returns or throws;
@@ -141,6 +142,7 @@ LINEAR: RESULT>N ( PG:result -- n )
 8 constant PGRES-COPY-BOTH
 $43 constant PG-DIAG-SQLSTATE             \ 'C'
 $4D constant PG-DIAG-MESSAGE-PRIMARY      \ 'M'
+$44 constant PG-DIAG-MESSAGE-DETAIL       \ 'D'
 0 constant NOTIFY-RELNAME                 \ PGnotify.relname's cell, libpq-fe.h
 2 constant NOTIFY-EXTRA                   \ PGnotify.extra's cell, libpq-fe.h: past the C int be_pid, padded to a cell
 0 constant TEXT-RESULT                    \ PQexecParams resultFormat
@@ -2047,6 +2049,12 @@ public
 
 : OUTCOME ( PG:result -- PG:result outcome )
    PEEK CLASSIFY ;
+
+
+\ A failure's DETAIL, in the result's bytes; empty when it has none or libpq
+\ made the result. It may hold a key's values: decide on it, never log it.
+: DETAIL$ ( PG:result -- PG:result str )
+   PEEK RES-PG@ PG-DIAG-MESSAGE-DETAIL LIB-RESULT-ERROR-FIELD FIELD$ ;
 
 
 : ROWS ( PG:result -- PG:result count )

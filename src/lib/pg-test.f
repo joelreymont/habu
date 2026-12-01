@@ -659,11 +659,18 @@ TYPED-VARIABLE HELD-ID n
    [: OUTCOME-TAG TAG-FAILED T=
       FAILED-SQLSTATE$ s" P0001" T$=
       FAILED-MESSAGE$ s" m" T$= ;] WITH-RESULT
+   s" a failure raised with a DETAIL answers its text" T-LABEL
+   c s" select report_f()"
+   [: OUTCOME-TAG TAG-FAILED T= DETAIL$ s" d" T$= ;] WITH-RESULT
+   s" a failure raised without a DETAIL has an empty one" T-LABEL
+   c s" do $$ begin raise exception 'm'; end $$"
+   [: OUTCOME-TAG TAG-FAILED T= DETAIL$ s" " T$= ;] WITH-RESULT
    s" a comment-only statement fails with an empty report" T-LABEL
    c s" -- only a comment"
    [: OUTCOME-TAG TAG-FAILED T=
       FAILED-SQLSTATE$ s" " T$=
-      FAILED-MESSAGE$ s" " T$= ;] WITH-RESULT
+      FAILED-MESSAGE$ s" " T$=
+      DETAIL$ s" " T$= ;] WITH-RESULT
    c ;
 
 
