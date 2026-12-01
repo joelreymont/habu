@@ -21,7 +21,7 @@ DYNAMIC-BUFFER CELLROW n
 STRUCTURE triple DERIVE addr FIELD a n FIELD b n FIELD c n ;STRUCTURE
 DYNAMIC-BUFFER WIDE triple
 \ A control record no definer made, as a downstream table's: a declared head
-\ and DYNAMIC-STORAGE:CONTROL-CELLS (two) cells; a shorter block would overlap
+\ and DYNAMIC-STORAGE:CONTROL-CELLS (one) cell; a shorter block would overlap
 \ its neighbour's cells.
 PTR-VARIABLE RAW-CTRL
 create RAW-CTL DYNAMIC-STORAGE:CONTROL-CELLS cells allot

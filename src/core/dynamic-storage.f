@@ -1,18 +1,18 @@
 \ dynamic-storage.f - checked transient allocation behind DYNAMIC-BUFFER
 \ and HEAP. A buffer's storage is a BLOCK-HEAP block below 64 KiB of capacity
 \ and its own mapping from 64 KiB; a HEAP record is a block. A buffer record
-\ is a head cell holding the storage (`^^a`) and two control cells right
-\ behind it, the capacity (`^n`) and a cell nothing reads; a DYNAMIC-BUFFER's
-\ element width in bytes fills that cell and the next. No word stores through
-\ a view of a pointer cell; COPY alone reads one as a number, to skip a zero.
-\ Release zeroes the record, so no process address survives capture; the head
-\ and the capacity are scratch, so a save or a file's object holds every
-\ record released even while this process keeps them. It loads below the
-\ core-prefix mark: rewound generated declarations call it.
+\ is a head cell holding the storage (`^^a`) and the control cell right behind
+\ it, the capacity (`^n`); a DYNAMIC-BUFFER's element width in bytes follows
+\ them. No word stores through a view of a pointer cell; COPY alone reads one
+\ as a number, to skip a zero. Release zeroes the record, so no process
+\ address survives capture; the head and the control cell are scratch, so a
+\ save or a file's object holds every record released even while this
+\ process keeps them. It loads below the core-prefix mark: rewound generated
+\ declarations call it.
 package DYNAMIC-STORAGE
 public
 
-2 constant CONTROL-CELLS
+1 constant CONTROL-CELLS
 
 private
 EXPORT BOOT:data-base
@@ -32,12 +32,8 @@ $10000 constant OWN-MAP
    old MAX-BYTES 2 / > if need CELL-CEIL exit then
    need old 2 * 64 max max CELL-CEIL ;
 
-\ The old and fresh storage do not overlap. Every capacity is CELL-CEIL'd, so
-\ the byte count is a cell multiple and copying whole cells preserves the
-\ entire capacity, a fractional element's tail included. The cells move as
-\ `a`, so pointers move as pointers. The destination is fresh storage, which
-\ reads zero already: no zero cell is written, so a page of zeroes holds no
-\ memory.
+\ A capacity is whole cells, so copying cells keeps a fractional element's tail.
+\ Fresh storage reads zero: a zero cell is skipped and its page stays untouched.
 : COPY ( ^a ^a n -- ) {: src:^ dst:^ bytes:n :}
    bytes CELL / 0 ?do
       src i cells + BYTE-VIEW CELL-VIEW @ 0 <> if
@@ -62,9 +58,8 @@ CAST: >STORAGE ( ^u8 -- ^a )
       EXIT-STATUS:SYSTEM die
    then ;
 
-\ The record changes only once fresh storage is taken. The pointer is stored
-\ before the capacity and the old storage given back last, so a fork child
-\ never holds a capacity its storage lacks or a freed pointer.
+\ Fresh storage is taken first, then pointer, capacity and the old storage's
+\ return: a fork child holds no capacity its storage lacks and no freed pointer.
 : GROW ( n ^^a ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
@@ -98,7 +93,7 @@ public
 
 private
 
-\ Each routine takes a DYNAMIC-BUFFER's block by its head, or by the cell
+\ Each routine takes a DYNAMIC-BUFFER's record by its head, or by the cell
 \ holding the head, last.
 1 cells constant CTL-OFF
 CONTROL-CELLS 1+ cells constant WIDTH-OFF
@@ -106,20 +101,20 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 : HEAD-CTL ( ^^a -- ^n ) CTL-OFF + byte-view cell-view ;
 : HEAD-WIDTH ( ^^a -- n ) WIDTH-OFF + byte-view cell-view @ ;
 
-\ Element idx of the block. Growth can replace the storage, so it fetches the
+\ Element idx of the record's storage. Growth can replace the storage, so it fetches the
 \ head on every access; the width is read inline so an access stays one call
 \ deep.
 : ELEMENT ( n ^^a -- ^a )
    {: idx:n cb:^ :}
    cb @  idx  cb WIDTH-OFF + byte-view cell-view @  * + ;
 
-\ Reserves count elements in the block the cell holds.
+\ Reserves count elements in the record the cell holds.
 : ENSURE ( n ^^^a -- )
    {: count:n b:^ :}
    b @ {: cb:^ :}
    count cb  cb HEAD-CTL  cb HEAD-WIDTH  RESERVE ;
 
-\ Releases the block the cell holds.
+\ Releases the record the cell holds.
 : EMPTY ( ^^^a -- ) @ dup HEAD-CTL RELEASE ;
 
 \ A HEAP child's routines, each taking the cell holding its record's width in
@@ -166,19 +161,14 @@ EXPORT CHECK:STG-NO-NAME
    {: bytes:n :}
    ns CHILD-ABI:DYNAMIC ['] ELEMENT AS-ENTRY ts CHILD drop
    here {: v:^ :}
-   \ The width fills the second control cell too: there a build of the next
-   \ layout, one control cell, reads it.
-   CTL-OFF CELL + SCRATCH-ALLOT  bytes ,  bytes ,
+   WIDTH-OFF SCRATCH-ALLOT  bytes ,
    ns s" -RESERVE" LBUF:LBUF-SUFFIXED CHILD-ABI:RESERVE
    ['] ENSURE AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL
    ns s" -RELEASE" LBUF:LBUF-SUFFIXED CHILD-ABI:RELEASE
    ['] EMPTY AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL ;
 
-\ `HEAP NAME t` declares NAME-NEW ( -- ^t ), a fresh zero-filled record of
-\ `t`, and NAME-RELEASE ( ^t -- ), which frees it; a pointer kept across
-\ RELEASE is stale, and releasing it again can free whatever was taken there
-\ since. Nothing registers a record: release it before an image save. Each
-\ child holds the declared type's width.
+\ NAME-NEW ( -- ^t ) takes a zeroed record and NAME-RELEASE ( ^t -- ) frees it;
+\ a second release corrupts the heap. Each child holds the declared type's width.
 : DECLARE-HEAP ( -- )
    SRCLOC:TOKEN$ >str {: run:str :}
    LBUF:STORAGE-LINE-TOKEN {: ns:str :}
