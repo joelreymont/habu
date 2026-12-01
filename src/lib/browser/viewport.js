@@ -1046,11 +1046,18 @@ function setup(canvas, context, device, release, fail) {
       { shaderLocation: 0, offset: 0, format: "float32x3" },
       { shaderLocation: 1, offset: 12, format: "float32x3" }] }],
   };
+  // The box test may answer a hidden box visible, never a visible one
+  // hidden. A box face flush with a drawn surface is rasterized from other
+  // corners than the surface, so its depth rounds apart from the surface's,
+  // farther at some samples, and on a surface tilted against the view a
+  // small box can lose every sample; the bias moves boxes toward the camera
+  // by a depth unit plus the face's depth slope per pixel, covering that.
   const occluder = device.createRenderPipeline({
     layout: "auto",
     vertex: boxVertex,
     primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal",
+      depthBias: -1, depthBiasSlopeScale: -1, depthBiasClamp: 0 },
     multisample: { count: 4 },
   });
   // The key test and the caster pass write no pixel: a render pass needs an

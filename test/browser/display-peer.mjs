@@ -614,7 +614,22 @@ async function browser() {
     const many = (await state()).text;
     assert.equal(many, "occluded 0100 4096 9",
       `4096 open boxes pass and the hidden last one fails, got ${many}`);
-    console.log(`Headless Chrome occlude: ${occluded}, ${edges}, ${many}`);
+    // display.f's flush: 64 small boxes from the left square's own z, seen
+    // face on through the identity, then tilted against the view; however a
+    // box's depth and the square's round, each box passes. metal draws the
+    // metal draw again for the cases after.
+    const flushed = `occluded ${"01".repeat(64)} 11`;
+    await command("flush");
+    const facing = (await state()).text;
+    assert.equal(facing, flushed, `every box flush with the square passes, got ${facing}`);
+    await command("tilt");
+    await command("flush");
+    const tilted = (await state()).text;
+    assert.equal(tilted, flushed,
+      `every box flush with the tilted square passes, got ${tilted}`);
+    await command("metal");
+    console.log(`Headless Chrome occlude: ${occluded}, ${edges}, ${many}, flush ` +
+      `face on and tilted ${[facing, tilted].map((t) => t.split(" ")[1].match(/../g).filter((b) => b === "01").length)} of 64`);
     await evaluate(`(() => { window.texts = []; window.text = subject.host.text;
       subject.host.text = (s) => { texts.push(s); text(s); }; })()`);
     await command("pick");

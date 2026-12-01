@@ -26,7 +26,11 @@
 \ occlude 10 of four boxes about the caster display-peer.mjs draws, x and y
 \ -0.25 to 0.25 and z 0 to 0.5: behind it from the whole softbox, beside it,
 \ around the whole scene, across the light's near plane, and behind it from
-\ the key's centre alone. Typed "pick", after
+\ the key's centre alone. Typed "flush" sends occlude 11 of an 8 by 8 grid of
+\ boxes over the left square, each 0.02 wide from x -0.88 and y -0.38 by
+\ steps of 0.1, from the square's own z 0.5 to 0.7. Typed "tilt" draws the
+\ left square alone through the identity with depth z + x / 4 + y / 8, so
+\ the square is tilted against the view. Typed "pick", after
 \ "draw", picks with ids 1 to 4 a pixel of the left square's face 1, of the
 \ right square's face 0, of the background and one below the canvas, over the
 \ flat triangle's plane. Typed "nearer", after
@@ -88,6 +92,7 @@ CAST: BYTES>N ( ^u8 -- n )
 360 BUFFER: METAL-ROWS
 8 BUFFER: WORDS
 64 BUFFER: MATRIX
+64 BUFFER: TILTED
 64 BUFFER: SHIFTED
 40 BUFFER: PLANE
 48 BUFFER: LIGHT
@@ -492,6 +497,27 @@ TYPED-VARIABLE SHOWN held
    {: v:r p i:n :}
    v F32:NARROW  p i 4 * +  F32-BUF:STORE ;
 
+: FLUSH-BOX ( n n -- )
+   \ Box 8 row + column of FLUSH's grid.
+   {: row:n column:n :}
+   column s>f 0.1 f* -0.88 f+ {: x:r :}
+   row s>f 0.1 f* -0.38 f+ {: y:r :}
+   row 8 * column + 6 * {: k:n :}
+   x BOXES k F32!  y BOXES k 1+ F32!  0.5 BOXES k 2 + F32!
+   x 0.02 f+ BOXES k 3 + F32!  y 0.02 f+ BOXES k 4 + F32!
+   0.7 BOXES k 5 + F32! ;
+
+: FLUSH ( -- )
+   8 0 do 8 0 do j i FLUSH-BOX loop loop
+   16 BOXES BYTES>N 64 24 * 11 RECORD ;
+
+: TILT ( -- )
+   \ Row 0 through x, y and depth z + x / 4 + y / 8, column-major.
+   16 0 do 0.0 TILTED i F32! loop
+   1.0 TILTED 0 F32!  1.0 TILTED 5 F32!  1.0 TILTED 10 F32!
+   1.0 TILTED 15 F32!  0.25 TILTED 2 F32!  0.125 TILTED 6 F32!
+   INSTANCE-ROWS 1 TILTED RENDER ;
+
 : LIGHT! ( -- )
    1 EVENT@ >BYTES LIGHT 48 BYTE-COPY ;
 
@@ -559,6 +585,8 @@ TYPED-VARIABLE SHOWN held
    s" edges" IS? if EDGES exit then
    s" many" IS? if MANY exit then
    s" key" IS? if KEYED exit then
+   s" flush" IS? if FLUSH exit then
+   s" tilt" IS? if TILT exit then
    s" pick" IS? if PICKS exit then
    s" nearer" IS? if NEARER exit then
    s" seam" IS? if SEAM exit then
