@@ -6,7 +6,7 @@
 
 \ TFAM's words are private except its error codes; an engine package takes one
 \ with `EXPORT TFAM:NAME`. The inner packages this file opens (TYPE-NAME,
-\ TYPE-FIELD, CHECKER-DECL-FRAME, SCHEMA-REG) are top-level packages, not
+\ TYPE-FIELD, SCHEMA-REG) are top-level packages, not
 \ parts of TFAM, since a `package` inside an open one opens a part of it: each
 \ inner block closes TFAM, reopens it after, and EXPORTs what it calls.
 package TFAM
@@ -2679,7 +2679,7 @@ TFAM-RESET
 \ The retired family, variant, param-kind and layout rows and pool bytes are
 \ scrubbed to zero, as PF-SCRUB does for field rows, after the indexes pop: the
 \ pops read the tail links and constructor symbols the scrub clears.
-\ Product-field rows and schema nodes have their own frames, which a caller
+\ Product-field rows and schema nodes have marks of their own, which a caller
 \ that owns them rewinds (field rows after this, through PF-REWIND).
 : TFAM-REWIND ( n n n n n -- ) {: tfamn:n stru:n pkn:n sumvn:n layn:n :}
    tfamn TFAM-N @ ENTRIES-RETIRED
@@ -2698,13 +2698,8 @@ TFAM-RESET
    sumvn SUMV-N !
    layn LAY-N ! ;
 
-\ rollback frame stack, pushed and popped in lockstep with checker.f's core
-\ frame. Each scope or candidate saves the family/variant/field/layout marks and
-\ the string-pool and param-kind ends; a reject pops them, leaving no row or
-\ interned name behind. Restoring the counters is retirement for the scans
-\ (PF-FIND/LAY-FIND scan [0,N)); the indexed lookups unchain from the same
-\ restore (TFX-RETIRE, SVX-TRUNCATE, VNX-RETIRE) and the field owner index from
-\ the PF-REWIND that follows (FVX-RETIRE).
+\ A family mark: the counts a scope's or a load's cut moves back. A count moved
+\ back retires the rows past it from PF-FIND and LAY-FIND, which scan [0,N).
 
 0 cells constant TFRB.TFAMN-OFF
 1 cells constant TFRB.STRU-OFF
@@ -2723,61 +2718,6 @@ TFAM-RESET
 : TFRB.LAYN ( ^a -- ^a ) TFRB.LAYN-OFF + ;
 : TFRB.PFCOMMITN ( ^a -- ^a ) TFRB.PFCOMMITN-OFF + ;
 
-
-16 constant TF-RBF-CAP-INIT
-variable TF-RBF-CAP-V   TF-RBF-CAP-INIT TF-RBF-CAP-V !
-create TF-RBF-BOOT   TF-RBF-CAP-INIT TF-RBF-REC * allot
-\ Private: `0 TF-RBF-P !` from a program took the engine down with SIGSEGV
-\ (rc 134) inside the next declaration.
-PERSISTED-PTR-VARIABLE TF-RBF-P    TF-RBF-BOOT TF-RBF-P !
-: TF-RBF-BASE ( -- ^n ) TF-RBF-P @ ;
-
-variable TF-RBF-DEPTH   0 TF-RBF-DEPTH !
-
-: TF-RBF-GROW ( -- )
-   TF-RBF-CAP-V @ 2 * {: nc:n :}
-   TF-RBF-P  TF-RBF-CAP-V @ TF-RBF-REC *  nc TF-RBF-REC *  GROW
-   nc TF-RBF-CAP-V ! ;
-
-: TF-RBF-ENSURE ( -- )
-   TF-RBF-DEPTH @ TF-RBF-CAP-V @ < IF exit THEN
-   TF-RBF-GROW ;
-: TF-RBF-CUR ( -- ^n ) TF-RBF-DEPTH @ TF-RBF-REC * TF-RBF-BASE + ;
-: TF-RBF-TOP ( -- ^n )
-   TF-RBF-DEPTH @ 1 - TF-RBF-REC * TF-RBF-BASE + ;
-
-;package
-
-package CHECKER-DECL-FRAME
-EXPORT TFAM:LAY-N
-EXPORT TFAM:PF-COMMIT-N
-EXPORT TFAM:PF-N
-EXPORT TFAM:PF-REWIND
-EXPORT TFAM:SUMV-N
-EXPORT TFAM:TF-PK-N
-EXPORT TFAM:TF-RBF-CUR
-EXPORT TFAM:TF-RBF-DEPTH
-EXPORT TFAM:TF-RBF-ENSURE
-EXPORT TFAM:TF-RBF-TOP
-EXPORT TFAM:TF-STR-U
-EXPORT TFAM:TFAM-N
-EXPORT TFAM:TFAM-REWIND
-EXPORT TFAM:TFRB.LAYN
-EXPORT TFAM:TFRB.PFCOMMITN
-EXPORT TFAM:TFRB.PFN
-EXPORT TFAM:TFRB.PKN
-EXPORT TFAM:TFRB.STRU
-EXPORT TFAM:TFRB.SUMVN
-EXPORT TFAM:TFRB.TFAMN
-EXPORT SCHEMA-REG:SCH-RBF-DEPTH
-EXPORT SCHEMA-REG:SCH-RBF-ENSURE
-EXPORT SCHEMA-REG:SCHEMA-ROLLBACK-FINALIZE
-EXPORT SCHEMA-REG:SCHEMA-ROLLBACK-RESTORE
-EXPORT SCHEMA-REG:SCHEMA-ROLLBACK-SAVE
-
-: TF-RELEASE ( -- )
-   TF-RBF-DEPTH @ 1 - TF-RBF-DEPTH ! ;
-
 \ The family stores' marks, a TF-RBF-REC at r.
 : TF-MARK ( ^n -- ) {: r:^ :}
    TFAM-N @ r TFRB.TFAMN !
@@ -2792,51 +2732,6 @@ EXPORT SCHEMA-REG:SCHEMA-ROLLBACK-SAVE
    r TFRB.TFAMN @  r TFRB.STRU @  r TFRB.PKN @  r TFRB.SUMVN @  r TFRB.LAYN @
    TFAM-REWIND                        \ retires the three indexes, then moves the counters
    r TFRB.PFN @ r TFRB.PFCOMMITN @ PF-REWIND ;   \ the field rows added since the mark
-
-: TF-SAVE ( -- )      \ the stack has room: TF-RBF-ENSURE ran first
-   TF-RBF-CUR TF-MARK
-   TF-RBF-DEPTH @ 1 + TF-RBF-DEPTH ! ;
-
-: TF-RESTORE-TOP ( ^n -- )
-   TF-RELEASE
-   TF-REWIND ;
-
-: TF-RESTORE ( -- )
-   TF-RBF-TOP TF-RESTORE-TOP ;
-
-: TF-FINALIZE ( -- )
-   TF-RELEASE ;
-
-\ One SAVE/RESTORE pair the checker's core RBF-PUSH/POP drives, so TFAM and
-\ SCHEMA frames stay in lockstep with core marks.
-: EXT-SAVE ( -- )
-   TF-SAVE
-   SCHEMA-ROLLBACK-SAVE ;
-
-: EXT-RESTORE ( -- )
-   SCHEMA-ROLLBACK-RESTORE
-   TF-RESTORE ;
-
-: EXT-FINALIZE ( -- )
-   SCHEMA-ROLLBACK-FINALIZE
-   TF-FINALIZE ;
-
-: TYPES-READY ( n -- bool ) {: depth:n :}
-   TF-RBF-DEPTH @ depth =
-   SCH-RBF-DEPTH @ depth = and ;
-
-: TYPES-RESTORE ( -- )
-   SCHEMA-ROLLBACK-RESTORE
-   TF-RBF-TOP TF-RESTORE-TOP ;
-
-: TYPES-RELEASE ( -- )
-   SCHEMA-ROLLBACK-FINALIZE
-   TF-RELEASE ;
-
-;package
-
-package TFAM
-private
 
 : REG-EXT-AOT-INSTALL ( -- )
    [: TFAM-NAME$ ;] is REG-EXT-AOT-FAMILY-NAME-XT ;

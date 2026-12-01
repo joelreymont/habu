@@ -336,9 +336,8 @@ EXPORT CHECK:WRITE-WINDOW-CK
 : SCHEMA-XT ( -- n ) SCH-XT 0 0 0 SCHEMA-NEW ;
 : SCHEMA-XT? ( n -- bool ) SCHEMA-TAG@ SCH-XT = ;
 
-\ Rollback frame stack: the schema half of a checker scope's savepoint, pushed
-\ and popped with it. Rejecting a scope retires its nodes; later nodes reuse
-\ the ids.
+\ A schema mark: the counts a scope's or a load's cut moves back. A cut retires
+\ the nodes past them; later nodes reuse the ids.
 
 0 cells constant SCHRB.N-OFF
 1 cells constant SCHRB.ROOTN-OFF
@@ -348,28 +347,10 @@ EXPORT CHECK:WRITE-WINDOW-CK
 : SCHRB.N ( ^a -- ^a ) SCHRB.N-OFF + ;
 : SCHRB.ROOTN ( ^a -- ^a ) SCHRB.ROOTN-OFF + ;
 
-
-16 constant SCH-RBF-CAP-INIT
-variable SCH-RBF-CAP-V   SCH-RBF-CAP-INIT SCH-RBF-CAP-V !
-create SCH-RBF-BOOT   SCH-RBF-CAP-INIT SCH-RBF-REC * allot
-PERSISTED-PTR-VARIABLE SCH-RBF-P    SCH-RBF-BOOT SCH-RBF-P !
-: SCH-RBF-BASE ( -- ^n ) SCH-RBF-P @ ;
-
-variable SCH-RBF-DEPTH   0 SCH-RBF-DEPTH !
-
-: SCH-RBF-GROW ( -- )
-   SCH-RBF-CAP-V @ 2 * {: nc:n :}
-   SCH-RBF-P  SCH-RBF-CAP-V @ SCH-RBF-REC *  nc SCH-RBF-REC *  GROW
-   nc SCH-RBF-CAP-V ! ;
-: SCH-RBF-ENSURE ( -- )
-   SCH-RBF-DEPTH @ SCH-RBF-CAP-V @ < IF exit THEN
-   SCH-RBF-GROW ;
-: SCH-RBF-CUR ( -- ^n ) SCH-RBF-DEPTH @ SCH-RBF-REC * SCH-RBF-BASE + ;
-
 \ ---- rewind to a recorded pair ----------------------------------------------
 \ Every place that lowers the schema counts comes through REWIND, which scrubs
-\ the retired nodes and roots and moves no frame depth. SCHEMA-RESET runs at
-\ load, before REWIND exists, and scrubs itself.
+\ the retired nodes and roots. SCHEMA-RESET runs at load, before REWIND
+\ exists, and scrubs itself.
 
 : REWIND ( n n -- ) {: n:n rootn:n :}
    n SCH-N @ SCH-SCRUB
@@ -384,14 +365,5 @@ variable SCH-RBF-DEPTH   0 SCH-RBF-DEPTH !
 
 : SCH-CUT ( ^n -- ) {: r:^ :}
    r SCHRB.N @ r SCHRB.ROOTN @ REWIND ;
-
-: SCHEMA-ROLLBACK-SAVE ( -- )      \ the stack has room: SCH-RBF-ENSURE ran first
-   SCH-RBF-CUR SCH-MARK
-   SCH-RBF-DEPTH @ 1 + SCH-RBF-DEPTH ! ;
-: SCHEMA-ROLLBACK-RESTORE ( -- )
-   SCH-RBF-DEPTH @ 1 - SCH-RBF-DEPTH !
-   SCH-RBF-CUR SCH-CUT ;
-: SCHEMA-ROLLBACK-FINALIZE ( -- )
-   SCH-RBF-DEPTH @ 1 - SCH-RBF-DEPTH ! ;
 
 ;package

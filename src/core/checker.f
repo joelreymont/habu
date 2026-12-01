@@ -759,9 +759,7 @@
 \
 \ Rollback frames: every checker scope and candidate probe pushes a frame
 \ holding every mutable high-water mark, and its end pops it, so nested
-\ candidates and scopes cannot overwrite a parent's marks. The family and
-\ schema stores, loaded after the checker, keep parallel marks pushed and
-\ popped with each frame.
+\ candidates and scopes cannot overwrite a parent's marks.
 \
 \ Rejecting a definition: a body, a does> clause or a top-level token is
 \ checking, rejected or stopped. Every writer prints its record and throws

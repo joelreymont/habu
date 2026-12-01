@@ -1719,6 +1719,13 @@ $78 constant RM-REC
    r RM.DFEREND + @ DFER-REWIND
    r RM.SIMMN + @ SIMM-REWIND ;
 
+EXPORT TFAM:TF-MARK
+EXPORT TFAM:TF-REWIND
+EXPORT TFAM:TF-RBF-REC
+EXPORT SCHEMA-REG:SCH-CUT
+EXPORT SCHEMA-REG:SCH-MARK
+EXPORT SCHEMA-REG:SCH-RBF-REC
+
 $0 constant RBF.SYMN-OFF
 $8 constant RBF.SYMU-OFF
 $10 constant RBF.CAND-OFF
@@ -1734,7 +1741,9 @@ $58 constant RBF.FLOOR-OFF
 $60 constant RBF.NDICT-OFF                 \ the dictionary's record count
 $68 constant RBF.PKGA-OFF                  \ the open package's name offset
 $70 constant RBF.ROWS-OFF                  \ the row stores' mark (ROW-MARK)
-RBF.ROWS-OFF RM-REC + constant RBF.USE-OFF \ the import rows (CK-USE-SAVE)
+RBF.ROWS-OFF RM-REC + constant RBF.SCH-OFF
+RBF.SCH-OFF SCH-RBF-REC + constant RBF.TF-OFF
+RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import rows (CK-USE-SAVE)
 RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 \ RBF.COORD distinguishes an ordinary checker scope (-1) from a declaration
 \ frame's START tag.
@@ -1748,6 +1757,8 @@ RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 : RBF.PKGU ( ^a -- ^a ) RBF.PKGU-OFF + ;
 : RBF.PKGA ( ^a -- ^a ) RBF.PKGA-OFF + ;
 : RBF.ROWS ( ^a -- ^a ) RBF.ROWS-OFF + ;
+: RBF.SCH ( ^a -- ^a ) RBF.SCH-OFF + ;
+: RBF.TF ( ^a -- ^a ) RBF.TF-OFF + ;
 : RBF.USE ( ^a -- ^a ) RBF.USE-OFF + ;
 : RBF.COORD ( ^a -- ^a ) RBF.COORD-OFF + ;
 : RBF.OVNDICT ( ^a -- ^a ) RBF.OVNDICT-OFF + ;
@@ -1772,6 +1783,7 @@ variable RBF-DEPTH   0 RBF-DEPTH !
    RBF-DEPTH @ RBF-CAP-V @ < IF exit THEN
    RBF-GROW ;
 : RBF-CUR ( -- ^n )       RBF-DEPTH @ RBF-REC * RBF-BASE + ;
+: RBF-TOP ( -- ^n )       RBF-DEPTH @ 1 - RBF-REC * RBF-BASE + ;
 
 \ An import savepoint: the row count, then the reachable rows. Nested neutral
 \ scopes may overwrite any prefix, not just append imports. The names the rows
@@ -1787,6 +1799,8 @@ EXPORT CHECKER-OVERLAY:MARKS
 
 : RBF-SAVE-INTO ( ^n -- ) {: r:^ :}
    r RBF.ROWS ROW-MARK
+   r RBF.SCH SCH-MARK
+   r RBF.TF TF-MARK
    SYM-N @ r RBF.SYMN !
    SYM-STR-U @ r RBF.SYMU !
    CHK-CAND @ r RBF.CAND !
@@ -1822,16 +1836,6 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.PKGU @ CHECKER-PACKAGE-U !
    r RBF.FLOOR @ PASS-FLOOR ! ;
 
-EXPORT CHECKER-DECL-FRAME:EXT-FINALIZE
-EXPORT CHECKER-DECL-FRAME:EXT-RESTORE
-EXPORT CHECKER-DECL-FRAME:EXT-SAVE
-EXPORT CHECKER-DECL-FRAME:TF-MARK
-EXPORT CHECKER-DECL-FRAME:TF-REWIND
-EXPORT TFAM:TF-RBF-REC
-EXPORT SCHEMA-REG:SCH-CUT
-EXPORT SCHEMA-REG:SCH-MARK
-EXPORT SCHEMA-REG:SCH-RBF-REC
-
 \ A load's mark leaves out the symbol table: a row holds only a package,
 \ visibility and name, which a later load interns to the same id.
 RM-REC constant LM.SCH
@@ -1850,32 +1854,24 @@ LM.TF TF-RBF-REC + CHECKER-OWNER-ABI:OWNER-MARK-SIZE <> [if]
    r LM.TF + TF-REWIND
    r ROW-CUT ;
 
-EXPORT CHECKER-DECL-FRAME:SCH-RBF-ENSURE
-EXPORT CHECKER-DECL-FRAME:TF-RBF-ENSURE
-
-\ Every stack grows before any depth rises: a grow that throws leaves the three
-\ depths in step.
 : RBF-PUSH ( -- )
-   RBF-ENSURE TF-RBF-ENSURE SCH-RBF-ENSURE
+   RBF-ENSURE
    RBF-CUR RBF-SAVE-INTO
-   RBF-DEPTH @ 1 + RBF-DEPTH !
-   EXT-SAVE ;
+   RBF-DEPTH @ 1 + RBF-DEPTH ! ;
 
 EXPORT CHECKER-OVERLAY:CLOSE-SCOPE
 
-: RBF-POP-WITH ( [ -- ] -- )
+: RBF-POP ( -- )
    0 UWIN-VALID !
-   execute
+   RBF-TOP {: r:^ :}
+   r RBF.SCH SCH-CUT
+   r RBF.TF TF-REWIND
    RBF-DEPTH @ CLOSE-SCOPE
    RBF-DEPTH @ 1 - RBF-DEPTH !
    RBF-CUR RBF-RESTORE-FROM
    RBF-CUR RBF.NDICT @ RBF-FACTS-FORGET ;
 
-: RBF-POP ( -- )
-   [: EXT-RESTORE ;] RBF-POP-WITH ;
-
 : RBF-FINALIZE ( -- )     \ keep every published row and release the live savepoint
-   EXT-FINALIZE
    RBF-DEPTH @ CLOSE-SCOPE
    RBF-DEPTH @ 1 - RBF-DEPTH ! ;
 
@@ -1886,27 +1882,18 @@ EXPORT CHECK:RBF-BASE
 EXPORT CHECK:RBF-DEPTH
 EXPORT CHECK:RBF.COORD
 EXPORT CHECK:RBF-NO-COORDINATOR
-EXPORT CHECK:RBF-POP-WITH
+EXPORT CHECK:RBF-POP
 EXPORT CHECK:RBF-PUSH
+EXPORT CHECK:RBF-TOP
 
 : FRAME ( n -- ^n )
    RBF-REC * RBF-BASE + ;
-
-: TOP ( -- ^n )
-   RBF-DEPTH @ 1 - FRAME ;
 
 : ORDINARY? ( n -- bool )
    FRAME RBF.COORD @ RBF-NO-COORDINATOR = ;
 
 : DECL-AT? ( n n -- bool ) {: idx:n depth:n :}
    idx FRAME RBF.COORD @ depth = ;
-
-: TOP-MATCH? ( n -- bool ) {: depth:n :}
-   RBF-DEPTH @ 0= IF 0 0= 0= EXIT THEN
-   RBF-DEPTH @ 1 - depth DECL-AT? ;
-
-: RESTORE-TOP ( -- )         \ declaration-owned pop: no product-field rejection
-   [: TYPES-RESTORE ;] RBF-POP-WITH ;
 
 \ Is there one more leaked ordinary scope below the ones already counted?
 : ORDINARY-BELOW? ( n -- n bool )
@@ -1921,19 +1908,19 @@ EXPORT CHECK:RBF-PUSH
 
 : POP-ORDINARY ( n -- )
    BEGIN dup 0 > WHILE
-      RESTORE-TOP
+      RBF-POP
       1 -
    REPEAT
    drop ;
 
 : START ( n -- ) {: depth:n :}
    RBF-PUSH
-   TOP {: r:^ :}
+   RBF-TOP {: r:^ :}
    depth r RBF.COORD ! ;
 
 : PREPARE ( n -- bool ) {: depth:n :}
-   depth TOP-MATCH? 0= IF 0 0= 0= EXIT THEN
-   RBF-DEPTH @ TYPES-READY ;
+   RBF-DEPTH @ 0= IF 0 0= 0= EXIT THEN
+   RBF-DEPTH @ 1 - depth DECL-AT? ;
 
 : FRAME-MISMATCH ( -- )
    s" checker: declaration rollback frame mismatch" EXIT-STATUS:INTERNAL die ;
@@ -1947,11 +1934,10 @@ EXPORT CHECK:RBF-PUSH
    idx 0 < IF FRAME-MISMATCH THEN
    idx depth DECL-AT? 0= IF FRAME-MISMATCH THEN
    leaked POP-ORDINARY
-   RESTORE-TOP ;
+   RBF-POP ;
 
 \ The declaration runner releases after its participant commits succeed.
 : RELEASE ( -- )
-   TYPES-RELEASE
    RBF-DEPTH @ 1 - RBF-DEPTH ! ;
 
 ;package

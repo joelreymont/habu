@@ -286,8 +286,8 @@ ED-RESET
 \ publishes constructors too.
 \ The packed memory descriptor (TDECL-LAYOUT-DESC) needs the variant count and the
 \ slot width bound first; a `POLICY stack-cell-tag` family bakes none. LAY-ADD
-\ lands in the checker participant's savepoint (TF-SAVE carries LAY-N), so a later
-\ reject retires the descriptor with the family.
+\ lands in the checker participant's savepoint, so a later reject retires the
+\ descriptor with the family.
 : ED-CLOSE ( -- )
    DECL-REJECT:AT-FAMILY
    NVAR @ 0= IF
