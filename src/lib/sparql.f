@@ -2,28 +2,30 @@
 \ the parsed query to one PostgreSQL statement on the store a host
 \ describes (src/lib/sparql/store.f). PARSE takes the query text, a vector
 \ and two quotations. True: the first quotation is run on each constant's
-\ name, an IRI's whole text or a plain xsd:string literal's lexical form, a
-\ text perhaps twice, then the second on the parsed query, which lasts
+\ name, an IRI's whole text or a plain xsd:string literal's lexical form,
+\ a text perhaps twice, then the second on the parsed query, which lasts
 \ until it returns. COMPILE takes the parsed query, the description, a
 \ vector and a quotation. True: the statement is appended to the vector
-\ and the quotation is run on each of its parameters' texts, $1's first;
-\ a text is valid until the quotation returns. False from either: the
-\ query is rejected, the vector holds the text `L:C: expected X, found Y;
-\ FIX`, the query's line L and a caret under column C, and no quotation is
-\ run. A description not in the format throws JSON:E-MEMBER.
-\ CONTRACT. The statement takes its parameters as text and answers one row of
-\ one text, the SPARQL Results JSON document; once the document passes the
-\ description's `bytes` it raises SQLSTATE 54000, and so does a value the
-\ statement builds once it passes its share of them: all of them in a query
-\ with at most 16 calls of CONCAT, REPLACE, UCASE, LCASE, ENCODE_FOR_URI,
-\ IRI, URI and GROUP_CONCAT, else 16 times them over the calls, rounded
-\ down. The host runs it on PostgreSQL 18 or later, in a transaction where
-\ the sources are scoped, schema sparql holds src/lib/sparql/runtime.sql
-\ from this tree and enable_hashagg is off: HashAggregate checks work_mem
-\ only when it makes a group, so the GROUP_CONCAT texts of many groups grow
-\ together unchecked. Each source row whose slot columns are non-null, for a
-\ `cols` slot the one holding its value, is one triple of its graph, none
-\ twice within a graph.
+\ and the quotation is run on each of its parameters' text and PostgreSQL
+\ type (a pg_type OID), $1's first; a text is valid until the quotation
+\ returns. False from either: the query is rejected, the vector holds the
+\ text `L:C: expected X, found Y; FIX`, the query's line L and a caret
+\ under column C, and no quotation is run. A description not in the format
+\ throws JSON:E-MEMBER.
+\ CONTRACT. The statement takes its parameters as text, of the types the
+\ quotation is given, and answers one row of one text, the SPARQL Results
+\ JSON document; once the document passes the description's `bytes` it
+\ raises SQLSTATE 54000, and so does a value the statement builds once it
+\ passes its share of them: all of them in a query with at most 16 calls
+\ of CONCAT, REPLACE, UCASE, LCASE, ENCODE_FOR_URI, IRI, URI and
+\ GROUP_CONCAT, else 16 times them over the calls, rounded down. The host
+\ runs it on PostgreSQL 18 or later, in a transaction where the sources
+\ are scoped, schema sparql holds src/lib/sparql/runtime.sql from this
+\ tree and enable_hashagg is off: HashAggregate checks work_mem only when
+\ it makes a group, so the GROUP_CONCAT texts of many groups grow together
+\ unchecked. Each source row whose slot columns are non-null, for a `cols`
+\ slot the one holding its value, is one triple of its graph, none twice
+\ within a graph.
 \ A shape's `in` and `day` are strict and immutable, `in` NULL for every
 \ term outside its `holds`, its `out` canonical, the two inverse, native
 \ `=` term identity; a shape `within` another is a part of it, and
@@ -72,7 +74,7 @@ public
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
    [: PARSE-WITH ;] ARENA:WITH ;
 
-: COMPILE ( ^query str ^VEC:vector<u8> [ str -- ] -- bool )
+: COMPILE ( ^query str ^VEC:vector<u8> [ str n -- ] -- bool )
    {: q:^ store:str sql:^ params :}
    q @ QUERY-UNMAKE {: state:^ :}
    [: state store sql params COMPILE-IN ;] catch

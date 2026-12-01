@@ -1028,6 +1028,12 @@ defer EXISTS-SQL ( ^plan n -- )
       [: plan swap PARAMETER-TEXT plan swap STRING-HASH ;]
       +INTERN k ;
 
+\ PostgreSQL's pg_type OID of text.
+25 constant TEXT-OID
+
+\ PostgreSQL's pg_type OID of jsonb.
+3802 constant JSONB-OID
+
 \ Appends parameter k, `$k`.
 : +PARAMETER ( ^rel n -- )
    {: v:^ k:n :} v s" $" +SQL v k +INT ;
@@ -9287,29 +9293,7 @@ ENUM fold-on unlinked end ;ENUM
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items plan t cols SUBSTITUTED cols false CHILD-ITEM ;
 
-\ Appends `ARRAY[$a,...]<cast>` of the parameters that are terms, or of the
-\ others, after `,` when sep; nothing for none. Answers whether it or sep wrote.
-: +ARRAY ( ^plan bool str bool ^rel -- bool )
-   {: plan term:bool cast:str sep:bool v:^ :}
-   sep if s" ,ARRAY[$" else s" ARRAY[$" then {: open:str :}
-   false plan PLAN-ARGUMENTS @ SEG-COUNT 0 ?do
-      plan i 1+ PARAMETER-NODE term if 0<> else 0= then if
-         v over if s" ,$" else open then +SQL v i 1+ +INT drop true
-      then
-   loop
-   dup if v s" ]" +SQL v cast +SQL then sep or ;
-
-\ Types every parameter, used or not (emission drops SQL it wrote): parse
-\ analysis reads t0, which nothing references, before the query.
-: +TYPES ( ^plan -- ^cte )
-   {: plan :}
-   plan NEW-SQL {: v:^ :}
-   v s" (SELECT " +SQL
-   plan true s" ::jsonb[]" false v +ARRAY {: some:bool :}
-   plan false s" ::text[]" some v +ARRAY drop v s" )" +SQL
-   plan AL s" t0" CTE-AS-PLAIN false v NEW-CTE ;
-
-\ The statement: t0 and the plan's CTEs, then the query's text.
+\ The statement: the plan's CTEs, then the query's text.
 : STATEMENT ( ^plan -- ^rel )
    {: plan :}
    plan TREE {: state :}
@@ -9320,9 +9304,7 @@ ENUM fold-on unlinked end ;ENUM
    kind N-SELECT = if plan query r SELECT-SQL
    else plan query r ASK-SQL then {: t:^ :}
    plan POP-LEVEL
-   plan +TYPES {: t0:^ :}
-   plan PLAN-CTES @ CTES-FIRST @ t0 CTE-NEXT !
-   t0 t REL-WITH ! t ;
+   plan PLAN-CTES @ CTES-FIRST @ t REL-WITH ! t ;
 
 \ The values one solution builds hold at most so many times the store's
 \ byte limit, shared among the query's value-building calls.
@@ -9343,9 +9325,9 @@ ENUM fold-on unlinked end ;ENUM
    bytes calls / BUILT-LIMITS *
    bytes calls mod BUILT-LIMITS * calls / + ;
 
-\ Appends the query's statement to the vector, counted first so the arena
-\ holds no copy; each parameter's text is valid until the quotation returns.
-: EMIT ( ^syntax ^store ^VEC:vector<u8> [ str -- ] -- )
+\ Appends the query's statement, counted first so the arena holds no copy; the
+\ quotation gets each parameter's type and its text, valid until it returns.
+: EMIT ( ^syntax ^store ^VEC:vector<u8> [ str n -- ] -- )
    {: state store:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
@@ -9384,8 +9366,8 @@ ENUM fold-on unlinked end ;ENUM
    plan PLAN-ARGUMENTS @ {: args:^ :}
    args SEG-COUNT 0 ?do
       plan i 1+ PARAMETER-NODE {: node:n :}
-      node 0<> if plan node TERM-JSON
-      else plan i 1+ PARAMETER-TEXT then
+      node 0<> if plan node TERM-JSON JSONB-OID
+      else plan i 1+ PARAMETER-TEXT TEXT-OID then
       params execute
    loop ;
 
@@ -9397,7 +9379,7 @@ INSTALL-EMIT
 
 \ Emits a fork of the query on the store, read with the scratch cut back
 \ to its mark before the emit.
-: COMPILE-FORK ( ^syntax str ^VEC:vector<u8> [ str -- ] n -- )
+: COMPILE-FORK ( ^syntax str ^VEC:vector<u8> [ str n -- ] n -- )
    {: state:^ store:str sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
@@ -9407,7 +9389,7 @@ INSTALL-EMIT
 
 \ Compiles in frames of the query's arena and of its scratch, both cut on
 \ return, so the parse's bytes and position stay as they were.
-: COMPILE-IN ( ^syntax str ^VEC:vector<u8> [ str -- ] -- )
+: COMPILE-IN ( ^syntax str ^VEC:vector<u8> [ str n -- ] -- )
    {: state:^ store:str sql:^ params :}
    state SYNTAX-ARENA @ {: arena:^ :}
    state SYNTAX-WORK @ {: work:^ :}

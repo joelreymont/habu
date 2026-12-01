@@ -63,7 +63,7 @@ package SPARQL
    {: query:str store:str sql:^ arena:^ :}
    sql 0 VEC:RESIZE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
-      store sql [: drop ;] COMPILE-IN ;] catch
+      store sql [: 2drop ;] COMPILE-IN ;] catch
    HEAVY-OK? arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
@@ -1031,7 +1031,7 @@ package SPARQL
 
 : PAIR-COMPILE ( str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str sql:^ arena:^ :}
-   query arena PARSE-IN store sql [: drop ;] COMPILE-IN ;
+   query arena PARSE-IN store sql [: 2drop ;] COMPILE-IN ;
 
 \ The statement the query compiles to on the store text.
 : PAIR-SQL ( str str ^ALLOC:allocator -- str )
@@ -1340,12 +1340,12 @@ package SPARQL
    s" nested groups beside a VALUES keep their columns" T-LABEL
    s" SELECT * WHERE { VALUES ?s { <urn:a> <urn:b> } { ?s <urn:p:1> ?o FILTER(?o != <urn:c>) } { ?s <urn:p:2> ?x FILTER(?x != <urn:c>) } }"
    src al PAIR-SQL
-   s" WITH t0 AS (SELECT ARRAY[$1,$2,$3]::jsonb[],ARRAY[$4,$5,$6,$7]::text[]) SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
+   s" SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
    T$=
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
    src al PAIR-SQL
-   s" WITH t0 AS (SELECT ARRAY[$1,$2,$3]::text[]) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
    T$= ;
 
 \ IN-LATE-STORE with `rows` on its two sources of urn:e.
@@ -1526,7 +1526,7 @@ package SPARQL
 
 : COMPILE-INTO ( ^syntax str ^ALLOC:allocator -- )
    {: state:^ store:str al:^ :}
-   state store al 0 [type] u8 VEC:NEW [: drop ;] COMPILE-IN ;
+   state store al 0 [type] u8 VEC:NEW [: 2drop ;] COMPILE-IN ;
 
 \ The allocator is outside the query's arena, so only the compiles can
 \ move that arena's position or peak.
@@ -1640,8 +1640,8 @@ package SPARQL-EMIT-TEST
 \ and pb.
 : TWICE ( ^SPARQL:query str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
    {: q:^ store:str a:^ pa:^ b:^ pb:^ :}
-   q store a [: pa NAME+ ;] SPARQL:COMPILE TTRUE
-   q store b [: pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+   q store a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
+   q store b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
 
 \ The query, parsed once and compiled twice on the store, appends the same
 \ statement and parameters both times.

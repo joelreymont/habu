@@ -95,7 +95,7 @@ public
    {: query:str store:str sql:^ :}
    CONN @ PG:PARAMS false COMPILE-OK !
    query sql [: drop ;]
-   [: store sql [: CONN @ swap PG:TEXT+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
+   [: store sql [: CONN @ -rot PG:TYPED+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
    SPARQL:PARSE COMPILE-OK @ and ;
 
 : HAS? ( JSON:value str -- bool )

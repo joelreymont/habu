@@ -8,11 +8,6 @@ over its own tables and views.
 
 ## Entry
 
-```forth
-SPARQL:PARSE ( query:str out:^VEC:vector<u8> names:[ str -- ] body:[ ^SPARQL:query -- ] -- bool )
-SPARQL:COMPILE ( query:^SPARQL:query store:str sql:^VEC:vector<u8> params:[ str -- ] -- bool )
-```
-
 A host parses the query first. PARSE gives the name of each constant the
 query holds, so the host's request for the store description can list in
 each key set only the members those names have; then, in PARSE's body, the
