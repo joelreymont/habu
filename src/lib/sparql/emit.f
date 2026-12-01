@@ -826,12 +826,19 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan c:^ a:^ k:n :}
    plan c a +CONDITION plan c a k +CLAUSE-READ ;
 
+\ Whether the column writes sql's text, whose digest is h.
+: COL-WRITES? ( ^plan ^col ^rel n -- bool )
+   {: plan col:^ sql:^ h:n :}
+   plan col COL-SQL @ REL-HASH h <> if false exit then
+   plan PLAN-CURSORS @ col COL-SQL @ sql REL= ;
+
 \ Adds the column to those to test IS NOT NULL unless it is one already.
 : +NEED ( ^plan ^clause ^rel -- )
    {: plan c:^ sql:^ :}
+   plan sql REL-HASH {: h:n :}
    NULL-PTR c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       nip {: n:^ :}
-      plan PLAN-CURSORS @ n COL-SQL @ sql REL= if exit then
+      plan n sql h COL-WRITES? if exit then
       n n COL-NEXT @
    repeat drop {: tail:^ :}
    c CLAUSE-AL @ sql sql SQL-LEN NEW-COL {: n:^ :}
