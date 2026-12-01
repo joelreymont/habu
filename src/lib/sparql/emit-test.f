@@ -2,10 +2,11 @@
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
 \ a column, the 400 also each with `rows` of its own, on ones of 2 and of
-\ 400 each with `rows` and a subject shape of its own, on one of 400 sources
-\ whose objects are constants, and on ones whose keyed predicate's key set
-\ has 2,000 members or each name of the longest IN list of short names,
-\ the latter also beside two more sets that list the same.
+\ 400 each with `rows` and a subject shape of its own, on ones of 400
+\ sources whose objects are constants or `cols` of seven columns, with and
+\ without an `only` and a `pair` on each entry, and on ones whose keyed
+\ predicate's key set has 2,000 members or each name of the longest IN list
+\ of short names, the latter also beside two more sets that list the same.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -296,6 +297,24 @@ package SPARQL
 : HEAVY-COLUMN ( ^VEC:vector<u8> n -- ) drop {: d:^ :}
    s\" {\"col\": \"o\", \"shape\": \"id\"}" d VEC:APPEND ;
 
+\ A `cols` of seven columns, o1 to o7, each entry's members after `col`
+\ and `shape` in more.
+: HEAVY-COLS-WITH ( ^VEC:vector<u8> str -- ) {: d:^ more:str :}
+   s\" {\"cols\": [" d VEC:APPEND
+   7 0 ?do
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"col\": \"o" d VEC:APPEND  i 1+ FMT:INT$ d VEC:APPEND
+      s\" \", \"shape\": \"id\"" d VEC:APPEND  more d VEC:APPEND
+      s" }" d VEC:APPEND
+   loop  s" ]}" d VEC:APPEND ;
+
+: HEAVY-COLS ( ^VEC:vector<u8> n -- ) drop s" " HEAVY-COLS-WITH ;
+
+\ HEAVY-COLS, each entry with an `only` and a `pair` on column k.
+: HEAVY-KEYED-COLS ( ^VEC:vector<u8> n -- ) drop
+   s\" , \"only\": {\"col\": \"k\", \"set\": \"ks\"}, \"pair\": {\"col\": \"k\", \"call\": \"f\"}"
+   HEAVY-COLS-WITH ;
+
 : HEAVY-CONSTANT ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c:" d VEC:APPEND
    k FMT:INT$ d VEC:APPEND  s\" \"}}" d VEC:APPEND ;
@@ -306,14 +325,16 @@ package SPARQL
    s\" , \"rows\": {\"from\": \"t.rows_" d VEC:APPEND  k FMT:INT$ d VEC:APPEND
    s\" \", \"where\": \"ok\"}" d VEC:APPEND ;
 
-\ n sources of one table: urn:seed, then urn:p:1 up to urn:p:<n-1>, each
-\ object, and the members after it, made by object.
-: HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
-   {: d:^ k:n object :}
+\ n sources of one table after the members in head: urn:seed, then
+\ urn:p:1 up to urn:p:<n-1>, each object, and the members after it, made
+\ by object.
+: HEAVY-SOURCES-AFTER
+      ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] str -- str )
+   {: d:^ k:n object head:str :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND
-   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": ["
-   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, " d VEC:APPEND
+   head d VEC:APPEND  s\" \"sources\": [" d VEC:APPEND
    k 0 ?do
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": "
@@ -326,6 +347,9 @@ package SPARQL
       s\" \"}}, \"o\": " d VEC:APPEND  d i object execute
       s" }" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+: HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
+   s" " HEAVY-SOURCES-AFTER ;
 
 \ n sources of one table, the i-th of predicate urn:p:<i> with `rows`
 \ t.rows_<i> and a unique subject column of shape s<i>, each its own.
@@ -391,6 +415,14 @@ package SPARQL
       s"  ?s <urn:p:" q VEC:APPEND  n q VEC:APPEND
       s" >* ?o" q VEC:APPEND  n q VEC:APPEND  s"  ." q VEC:APPEND
    loop  s"  }" q VEC:APPEND ;
+
+\ k triples <urn:c> !<urn:q>+ ?y<i>, each a negated path from one subject.
+: HEAVY-NEGATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   k 0 ?do
+      i 0<> if s"  . " q VEC:APPEND then
+      s" <urn:c> !<urn:q>+ ?y" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
 
 \ The path from head, then ?v5 NOT IN k IRIs.
 : HEAVY-NOT-IN ( ^VEC:vector<u8> n str -- ) {: q:^ k:n head:str :}
@@ -1038,6 +1070,13 @@ package SPARQL
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES {: cols:str :}
+   s" 400 cols" cols q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   s" 400 cols negated" cols q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-KEYED-COLS ;]
+   s\" \"keys\": {\"ks\": {\"type\": \"text[]\", \"values\": {\"urn:a\": \"{a}\"}}}, "
+   HEAVY-SOURCES-AFTER {: keyed:str :}
+   s" 400 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY

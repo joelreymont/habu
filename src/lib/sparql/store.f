@@ -144,30 +144,33 @@ ENUM slot
       term OF drop false ENDOF
    ;MATCH ;
 
-\ A record: a source of the description, or one combination of its `cols`
-\ slots' columns; origin indexes the description's source.
-STRUCTURE source DERIVE addr
+\ A description source; its records are from first to before end in the
+\ store's sources.
+STRUCTURE origin DERIVE addr
    FIELD from str
    FIELD unscoped str  \ empty for a source without one
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD graph str  \ empty for the default graph
-   FIELD s slot
-   FIELD p slot
-   FIELD o slot
-   FIELD origin n
+   FIELD first n
+   FIELD end n
 ;STRUCTURE
 
-\ The records a description source makes: from first to before end in the
-\ store's sources.
-STRUCTURE origin DERIVE addr FIELD first n FIELD end n ;STRUCTURE
+\ A record: one combination of its origin's slot alternatives, which the
+\ store's arena holds once for each origin, or once for a run of
+\ consecutive origins whose alternatives at one position are equal.
+STRUCTURE source DERIVE addr
+   FIELD s ^slot
+   FIELD p ^slot
+   FIELD o ^slot
+   FIELD origin ^origin
+;STRUCTURE
 
 STRUCTURE store DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
    FIELD keys ^VEC:vector<key-set>
-   FIELD sources ^VEC:vector<^source>
-   FIELD origins ^VEC:vector<origin>  \ at each record's origin
+   FIELD sources ^VEC:vector<source>
    \ Records whose `p` is a term, by its text, a uri's being its value
    \ alone, then record order: one IRI's records are a run.
    FIELD terms ^VEC:vector<n>
@@ -234,11 +237,15 @@ STRUCTURE source-read DERIVE addr
    FIELD graph str
 ;STRUCTURE
 
-\ A description source's records, in PLACE-ENTRY's order.
-STRUCTURE record-block DERIVE addr FIELD records ^VEC:vector<^source> ;STRUCTURE
+\ A description source's origin, first and end unset, and its records in
+\ PLACE-ENTRY's order, origin unset.
+STRUCTURE record-block DERIVE addr
+   FIELD origin origin
+   FIELD records ^VEC:vector<source>
+;STRUCTURE
 
-\ What only the read needs, in work but the store: the compile cuts work
-\ after the read, and no store record points in.
+\ What only the read needs, in work but what the store keeps: the compile
+\ cuts work after the read, and no store record points in.
 STRUCTURE reading DERIVE addr
    FIELD store ^store
    FIELD arena ^ARENA:arena
@@ -260,6 +267,11 @@ STRUCTURE reading DERIVE addr
    FIELD s ^VEC:vector<slot>  \ s, p and o: the source's slots' alternatives
    FIELD p ^VEC:vector<slot>
    FIELD o ^VEC:vector<slot>
+   \ The previous source's s, p and o alternatives as the store keeps them,
+   \ empty before the first source.
+   FIELD kept-s ^VEC:vector<slot>
+   FIELD kept-p ^VEC:vector<slot>
+   FIELD kept-o ^VEC:vector<slot>
    FIELD slot ^slot-read
    FIELD entry ^slot-read
    FIELD term ^term-read
@@ -1294,28 +1306,28 @@ STRUCTURE reading DERIVE addr
    r SLOT-READ-SEEN @ 3 BIT? if r alts COLS-END exit then
    rd r alts ONE-END ;
 
-\ Writes the slot into the record's slot pos: 0 s, 1 p, 2 o.
-: SLOT! ( slot ^source n -- )
+\ Points the record's slot pos at the slot: 0 s, 1 p, 2 o.
+: SLOT! ( ^slot ^source n -- )
    {: sl r:^ pos:n :}
    pos 0= if sl r SOURCE-S ! exit then
    pos 1 = if sl r SOURCE-P ! exit then
    sl r SOURCE-O ! ;
 
-\ Writes the slot, entry e of w, into slot pos of the records r of list
-\ whose (r / inner) mod w is e.
-: PLACE-ENTRY ( slot n n n n ^VEC:vector<^source> -- )
-   {: sl pos:n e:n w:n inner:n list:^ :}
+\ Points slot pos of the records r of list whose (r / inner) mod w is e
+\ at the slot, entry e of w.
+: PLACE-ENTRY ( ^slot n n n n ^VEC:vector<source> -- )
+   {: sl:^ pos:n e:n w:n inner:n list:^ :}
    list VEC:COUNT e inner * ?do
       i {: at:n :}
-      inner 0 ?do sl list at i + VEC:AT @ pos SLOT! loop
+      inner 0 ?do sl list at i + VEC:AT pos SLOT! loop
    inner w * +loop ;
 
-\ Writes alts, a slot's alternatives, into slot pos of list's records;
+\ Points slot pos of list's records at alts, a slot's alternatives;
 \ inner as PLACE-ENTRY takes it.
-: PLACE-SLOT ( ^VEC:vector<slot> n n ^VEC:vector<^source> -- )
+: PLACE-SLOT ( ^VEC:vector<slot> n n ^VEC:vector<source> -- )
    {: alts:^ pos:n inner:n list:^ :}
    alts VEC:COUNT {: w:n :}
-   w 0 ?do alts i VEC:AT @ pos i w inner list PLACE-ENTRY loop ;
+   w 0 ?do alts i VEC:AT pos i w inner list PLACE-ENTRY loop ;
 
 : TERM-SLOT? ( slot -- bool )
    MATCH slot
@@ -1323,26 +1335,103 @@ STRUCTURE reading DERIVE addr
       term OF drop true ENDOF
    ;MATCH ;
 
-\ Adds a block of count records of the source in the store's arena, their
-\ slots unset; the block's list of them is in work.
-: ADD-BLOCK ( ^reading n -- ^VEC:vector<^source> ) {: rd:^ count:n :}
+\ Adds the source's block, its count records in work with their slots
+\ unset.
+: ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
    rd READING-SOURCE @ {: src:^ :}
-   rd READING-BLOCKS @ {: blocks:^ :}
-   blocks VEC:COUNT {: origin:n :}
-   rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   rd READING-WORK @ ARENA:ALLOCATOR count [type] ^source VEC:NEW {: list:^ :}
-   list blocks VEC:PUSH RECORD-BLOCK-RECORDS !
-   count 0 ?do
-      al [type] source ALLOC:NEW {: row:^ :}
-      row list i VEC:AT !
-      src SOURCE-READ-FROM @ row SOURCE-FROM !
-      src SOURCE-READ-UNSCOPED @ row SOURCE-UNSCOPED !
-      src SOURCE-READ-ROWS @ row SOURCE-ROWS !
-      src SOURCE-READ-WHERE @ row SOURCE-WHERE !
-      src SOURCE-READ-GRAPH @ row SOURCE-GRAPH !
-      origin row SOURCE-ORIGIN !
-   loop
+   rd READING-BLOCKS @ VEC:PUSH {: b:^ :}
+   rd READING-WORK @ ARENA:ALLOCATOR count [type] source VEC:NEW
+   {: list:^ :}
+   list b RECORD-BLOCK-RECORDS !
+   b RECORD-BLOCK-ORIGIN {: org:^ :}
+   src SOURCE-READ-FROM @ org ORIGIN-FROM !
+   src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
+   src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
+   src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
+   src SOURCE-READ-GRAPH @ org ORIGIN-GRAPH !
    list ;
+
+: KEY= ( nullable<key> nullable<key> -- bool )
+   {: a b :}
+   a MATCH nullable
+      none OF
+         b MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH
+      ENDOF
+      some OF {: x:^ :}
+         b MATCH nullable
+            none OF false ENDOF
+            some OF {: y:^ :}
+               x KEY-COL @ y KEY-COL @ STR:= x KEY-SET @ y KEY-SET @ = and
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+: PAIR= ( nullable<pair> nullable<pair> -- bool )
+   {: a b :}
+   a MATCH nullable
+      none OF
+         b MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH
+      ENDOF
+      some OF {: x:^ :}
+         b MATCH nullable
+            none OF false ENDOF
+            some OF {: y:^ :}
+               x PAIR-COL @ y PAIR-COL @ STR:=
+               x PAIR-CALL @ y PAIR-CALL @ STR:= and
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+: BOOL= ( bool bool -- bool ) bool>n swap bool>n = ;
+
+\ Whether the slot is a column equal in every field to the one given.
+: COLUMN=
+      ( str n nullable<key> nullable<key> nullable<pair> bool bool slot
+        -- bool )
+   {: c:str sh:n k o r u:bool nn:bool sl :}
+   sl MATCH slot
+      column OF {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool :}
+         c c2 STR:= sh sh2 = and
+         k k2 KEY= and  o o2 KEY= and  r r2 PAIR= and
+         u u2 BOOL= and  nn nn2 BOOL= and
+      ENDOF
+      term OF drop false ENDOF
+   ;MATCH ;
+
+: TERM= ( str slot -- bool )
+   {: t:str sl :}
+   sl MATCH slot
+      column OF 2drop 2drop 2drop drop false ENDOF
+      term OF t STR:= ENDOF
+   ;MATCH ;
+
+\ Whether two slots are equal in every field, strings by their text.
+: SLOT= ( slot slot -- bool )
+   {: a b :}
+   a MATCH slot
+      column OF b COLUMN= ENDOF
+      term OF b TERM= ENDOF
+   ;MATCH ;
+
+: SAME-ALTS? ( ^VEC:vector<slot> ^VEC:vector<slot> -- bool )
+   {: a:^ b:^ :}
+   a VEC:COUNT b VEC:COUNT <> if false exit then
+   a VEC:COUNT 0 ?do
+      a i VEC:AT @ b i VEC:AT @ SLOT= 0= if false unloop exit then
+   loop true ;
+
+\ alts in the store's arena: last's vector where its slots equal alts',
+\ else an exact copy, which last then holds.
+: KEEP-ALTS ( ^reading ^VEC:vector<slot> ^^VEC:vector<slot>
+      -- ^VEC:vector<slot> )
+   {: rd:^ alts:^ last:^ :}
+   last @ alts SAME-ALTS? if last @ exit then
+   rd READING-ARENA @ ARENA:ALLOCATOR alts VEC:COUNT [type] slot VEC:NEW
+   {: kept:^ :}
+   alts VEC:COUNT 0 ?do alts i VEC:AT @ kept i VEC:AT ! loop
+   kept last ! kept ;
 
 \ Notes the source's graph, a named one new to the store at its first
 \ record.
@@ -1361,9 +1450,9 @@ STRUCTURE reading DERIVE addr
    rd READING-P @ VEC:COUNT {: wp:n :}  rd READING-O @ VEC:COUNT {: wo:n :}
    rd READING-S @ VEC:COUNT wp * wo * {: count:n :}
    rd count ADD-BLOCK {: list:^ :}
-   rd READING-S @ 0 wp wo * list PLACE-SLOT
-   rd READING-P @ 1 wo list PLACE-SLOT
-   rd READING-O @ 2 1 list PLACE-SLOT
+   rd rd READING-S @ rd READING-KEPT-S KEEP-ALTS 0 wp wo * list PLACE-SLOT
+   rd rd READING-P @ rd READING-KEPT-P KEEP-ALTS 1 wo list PLACE-SLOT
+   rd rd READING-O @ rd READING-KEPT-O KEEP-ALTS 2 1 list PLACE-SLOT
    rd INDEX-GRAPH
    count rd READING-RECORDS +!
    rd READING-P @ 0 VEC:AT @ TERM-SLOT? if rd READING-TERMS else rd READING-COLUMNS then
@@ -1382,7 +1471,7 @@ STRUCTURE reading DERIVE addr
       ENDOF
       some OF ENDOF
    ;MATCH {: first:n :}
-   blocks first VEC:AT RECORD-BLOCK-RECORDS @ 0 VEC:AT @ SOURCE-UNSCOPED @
+   blocks first VEC:AT RECORD-BLOCK-ORIGIN ORIGIN-UNSCOPED @
    src SOURCE-READ-UNSCOPED @ STR:= if exit then
    s" the `unscoped` of the other sources of its `from`"
    s" give every source of this `from` the same `unscoped`, or none"
@@ -1477,7 +1566,7 @@ STRUCTURE reading DERIVE addr
 \ The text of record k's `p` term, empty for a column.
 : P-TEXT ( ^store n -- str )
    {: store:^ k:n :}
-   store STORE-SOURCES @ k VEC:AT @ SOURCE-P @ MATCH slot
+   store STORE-SOURCES @ k VEC:AT SOURCE-P @ @ MATCH slot
       column OF 2drop 2drop 2drop drop s" " ENDOF
       term OF ENDOF
    ;MATCH ;
@@ -1494,25 +1583,30 @@ STRUCTURE reading DERIVE addr
    store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
    store STORE-SOURCES @ {: list:^ :}
    list VEC:COUNT 0 ?do
-      list i VEC:AT @ SOURCE-P @ TERM-SLOT? if terms else columns then
+      list i VEC:AT SOURCE-P @ @ TERM-SLOT? if terms else columns then
       VEC:PUSH i swap !
    loop
    terms VEC:COUNT {: k:n :}
    k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then ;
 
-\ Points the store's sources from first on at block k's records, as origin
-\ k's; answers the record after them.
-: KEEP-BLOCK ( ^store n ^VEC:vector<^source> n -- n )
-   {: store:^ first:n list:^ k:n :}
+\ Keeps the block's origin at org and its sources as the store's from
+\ first on, which point at it; answers the record after them.
+: KEEP-BLOCK ( ^store n ^record-block ^origin -- n )
+   {: store:^ first:n b:^ org:^ :}
+   b RECORD-BLOCK-RECORDS @ {: list:^ :}
    list VEC:COUNT {: count:n :}
-   store STORE-ORIGINS @ k VEC:AT {: org:^ :}
+   b RECORD-BLOCK-ORIGIN @ org !
    first org ORIGIN-FIRST !  first count + org ORIGIN-END !
    store STORE-SOURCES @ {: to:^ :}
-   count 0 ?do list i VEC:AT @  to first i + VEC:AT !  loop
+   count 0 ?do
+      to first i + VEC:AT {: r:^ :}
+      list i VEC:AT @ r !  org r SOURCE-ORIGIN !
+   loop
    first count + ;
 
 \ Makes the store's vectors over its records, exact, the small ones first,
-\ so they share a chunk; INDEX-RECORDS fills terms and columns.
+\ so they share a chunk, and the origins the records point at; INDEX-RECORDS
+\ fills terms and columns.
 : KEEP-RECORDS ( ^reading -- ) {: rd:^ :}
    rd READING-STORE @ {: store:^ :}
    rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
@@ -1524,10 +1618,10 @@ STRUCTURE reading DERIVE addr
    al graphs VEC:COUNT [type] n VEC:NEW {: kept:^ :}
    graphs VEC:COUNT 0 ?do graphs i VEC:AT @ kept i VEC:AT ! loop
    kept store STORE-GRAPHS !
-   al blocks VEC:COUNT [type] origin VEC:NEW store STORE-ORIGINS !
-   al rd READING-RECORDS @ [type] ^source VEC:NEW store STORE-SOURCES !
+   al blocks VEC:COUNT [type] origin VEC:NEW {: origins:^ :}
+   al rd READING-RECORDS @ [type] source VEC:NEW store STORE-SOURCES !
    0 blocks VEC:COUNT 0 ?do
-      store swap blocks i VEC:AT RECORD-BLOCK-RECORDS @ i KEEP-BLOCK
+      store swap blocks i VEC:AT origins i VEC:AT KEEP-BLOCK
    loop drop ;
 
 : READ-SOURCES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -1620,7 +1714,10 @@ STRUCTURE reading DERIVE addr
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] slot VEC:NEW rd READING-S !
    al 0 [type] slot VEC:NEW rd READING-P !
-   al 0 [type] slot VEC:NEW rd READING-O ! ;
+   al 0 [type] slot VEC:NEW rd READING-O !
+   al 0 [type] slot VEC:NEW rd READING-KEPT-S !
+   al 0 [type] slot VEC:NEW rd READING-KEPT-P !
+   al 0 [type] slot VEC:NEW rd READING-KEPT-O ! ;
 
 \ A reading in work of a store in arena.
 : NEW-READING ( ^ARENA:arena ^ARENA:arena -- ^reading ) {: arena work :}

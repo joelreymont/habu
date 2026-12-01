@@ -1341,7 +1341,7 @@ defer EXISTS-SQL ( ^plan n -- )
    {: plan k:n :} plan PLAN-STORE @ STORE-SHAPES @ k VEC:AT ;
 
 : SOURCE@ ( ^plan n -- ^source )
-   {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT @ ;
+   {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT ;
 
 \ Appends `f(a)`.
 : +CALL ( ^rel str str -- )
@@ -1476,9 +1476,9 @@ defer EXISTS-SQL ( ^plan n -- )
 
 : SLOT@ ( ^source n -- slot )
    {: src:^ k:n :}
-   k 0= if src SOURCE-S @ exit then
-   k 1 = if src SOURCE-P @ exit then
-   src SOURCE-O @ ;
+   k 0= if src SOURCE-S @ @ exit then
+   k 1 = if src SOURCE-P @ @ exit then
+   src SOURCE-O @ @ ;
 
 \ The column's shape and no term, or KNOWN and the term's text.
 : SLOT-KIND ( slot -- n str )
@@ -1821,7 +1821,8 @@ defer EXISTS-SQL ( ^plan n -- )
    ;MATCH ;
 
 : GRAPH-FITS? ( ^plan ^source -- bool )
-   {: plan src:^ :} src SOURCE-GRAPH @ plan PLAN-GRAPH @ STR:= ;
+   {: plan src:^ :}
+   src SOURCE-ORIGIN @ ORIGIN-GRAPH @ plan PLAN-GRAPH @ STR:= ;
 
 \ The part of the triple holding its kind'th variable.
 : VAR-PART ( ^syntax n n -- n )
@@ -2472,22 +2473,23 @@ STRUCTURE pruning DERIVE addr
    w DRAIN work mark ARENA:CUT ;
 
 \ The description source the choice's record was read from.
-: ORIGIN ( ^plan ^choice -- n ) CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ;
+: ORIGIN ( ^plan ^choice -- ^origin )
+   CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ;
 
 \ How many description sources the item's live choices read; one source's
 \ are consecutive.
 : ORIGIN-COUNT ( ^plan ^item -- n )
    {: plan it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
-   0 -1 cs VEC:COUNT 0 ?do
+   0 NULL-PTR cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if plan c ORIGIN tuck <> if swap 1+ swap then then
    loop drop ;
 
 \ The records of the item's live choices read from description source
 \ origin, in the work arena.
-: LIVE-OF ( ^plan ^item n -- ^VEC:vector<n> )
-   {: plan it:^ origin:n :}
+: LIVE-OF ( ^plan ^item ^origin -- ^VEC:vector<n> )
+   {: plan it:^ origin:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
    INDEXES cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -3039,10 +3041,11 @@ STRUCTURE pruning DERIVE addr
 : +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
    {: plan triple:n src:^ where:^ :}
    plan TREE triple 0 PART {: node:n :}
-   src SOURCE-S @ {: sl :}
+   src SOURCE-S @ @ {: sl :}
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    plan NEW-SQL {: v:^ :}
-   v s" EXISTS (SELECT FROM " +SQL v src SOURCE-FROM @ +TEXT
+   v s" EXISTS (SELECT FROM " +SQL
+   v src SOURCE-ORIGIN @ ORIGIN-FROM @ +TEXT
    v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
@@ -3089,8 +3092,8 @@ STRUCTURE reader DERIVE addr
 : +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^rel ^clause -- )
    {: plan rs:^ alias:str from:^ where:^ :}
    plan rs 0 VEC:AT READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   src SOURCE-UNSCOPED @ {: wide:str :}
-   src SOURCE-FROM @ {: own:str :}
+   src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
+   src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
    wide STR:LEN 0= if from own alias +FROM exit then
    plan rs [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
       from wide alias +FROM exit
@@ -3192,8 +3195,9 @@ STRUCTURE reader DERIVE addr
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
    {: plan row:^ node:n src:^ :}
-   row SUBJECT-ROW-FROM @ src SOURCE-FROM @ STR:= 0= if false exit then
-   row SUBJECT-ROW-SLOT @ src SOURCE-S @ SAME-SLOT? 0= if
+   row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   0= if false exit then
+   row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? 0= if
       false exit
    then
    plan row SUBJECT-ROW-NODE @ node SAME-NODE? ;
@@ -3227,9 +3231,8 @@ STRUCTURE reader DERIVE addr
 
 \ Whether one of the slots the description source's slot j reads to has
 \ an `only` on column k that lists the node.
-: ORIGIN-LISTS? ( ^plan n n str n -- bool )
-   {: plan origin:n j:n k:str node:n :}
-   plan PLAN-STORE @ STORE-ORIGINS @ origin VEC:AT {: org:^ :}
+: ORIGIN-LISTS? ( ^plan ^origin n str n -- bool )
+   {: plan org:^ j:n k:str node:n :}
    org ORIGIN-END @ org ORIGIN-FIRST @ ?do
       plan  plan i j RECORD-SLOT  k node ONLY-LISTS?
       if true unloop exit then
@@ -3257,9 +3260,10 @@ STRUCTURE reader DERIVE addr
 \ slot m keyed on column k.
 : ROW-SLOT? ( ^source ^source n str -- bool )
    {: ra:^ r:^ m:n k:str :}
-   ra SOURCE-FROM @ r SOURCE-FROM @ STR:= 0= if false exit then
-   ra SOURCE-S @ r SOURCE-S @ SAME-SLOT?
-   ra SOURCE-S @ SLOT-UNIQUE? and
+   ra SOURCE-ORIGIN @ ORIGIN-FROM @ r SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   0= if false exit then
+   ra SOURCE-S @ @ r SOURCE-S @ @ SAME-SLOT?
+   ra SOURCE-S @ @ SLOT-UNIQUE? and
    ra m SLOT@ k KEYED-ON? and ;
 
 \ Whether every live choice of the item reads r's row, slot m keyed on
@@ -3685,8 +3689,8 @@ STRUCTURE fixes DERIVE addr
    plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan group ROWS VEC:PUSH {: row:^ :}
    node row SUBJECT-ROW-NODE !
-   src SOURCE-FROM @ row SUBJECT-ROW-FROM !
-   src SOURCE-S @ row SUBJECT-ROW-SLOT !
+   src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
+   src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS ! ;
 
 \ The records of the item's live choices of its first description
@@ -3694,10 +3698,10 @@ STRUCTURE fixes DERIVE addr
 : LIVE-RECS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan x:^ :}
    x ITEM-CHOICES @ {: cs:^ :}
-   -1 cs VEC:COUNT 0 ?do
+   NULL-PTR cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if drop plan c ORIGIN leave then
-   loop {: origin:n :}
+   loop {: origin:^ :}
    plan x origin LIVE-OF ;
 
 \ The records JOIN-STEP reads the item by when it is a triple not folded
@@ -3759,12 +3763,14 @@ STRUCTURE fixes DERIVE addr
 : +ROWS-OK ( ^plan ^source ^clause -- )
    {: plan src:^ where:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" u." +SQL v src SOURCE-WHERE @ +SQL plan where v +CONDITION ;
+   v s" u." +SQL v src SOURCE-ORIGIN @ ORIGIN-WHERE @ +SQL
+   plan where v +CONDITION ;
 
 \ Writes the source's `rows` F as u, and its c first in where.
 : +ROWS-FROM ( ^plan ^source ^rel ^clause -- )
    {: plan src:^ from:^ where:^ :}
-   from src SOURCE-ROWS @ s" u" +FROM plan src where +ROWS-OK ;
+   from src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
+   plan src where +ROWS-OK ;
 
 \ Branch r, a relation of its own, of the triple over one source's records,
 \ its bindings with room for n more; where rows holds it reads `rows` F.
@@ -4489,7 +4495,8 @@ STRUCTURE wrap DERIVE addr
 
 : ROWS< ( ^plan n n -- bool )
    {: plan x:n y:n :}
-   plan x SOURCE@ SOURCE-ROWS @ plan y SOURCE@ SOURCE-ROWS @ STR:< ;
+   plan x SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+   plan y SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:< ;
 
 \ Whether record x comes before y by `rows` F, then ascending.
 : RECORD< ( ^plan n n -- bool )
@@ -4506,7 +4513,7 @@ STRUCTURE wrap DERIVE addr
 \ The end of the run of recs from k read from one description source.
 : RUN-STOP ( ^plan ^VEC:vector<n> n -- n )
    {: plan recs:^ k:n :}
-   plan recs k VEC:AT @ SOURCE@ SOURCE-ORIGIN @ {: o:n :}
+   plan recs k VEC:AT @ SOURCE@ SOURCE-ORIGIN @ {: o:^ :}
    recs VEC:COUNT k 1+ ?do
       plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ o <> if i unloop exit then
    loop recs VEC:COUNT ;
@@ -4521,12 +4528,13 @@ STRUCTURE wrap DERIVE addr
 \ item from its one run of src's F, which PRUNE leaves, in its rs entry.
 : +JOINED ( ^plan ^item ^VEC:vector<^VEC:vector<n>> ^source ^relation -- )
    {: plan it:^ rs:^ src:^ b:^ :}
-   src SOURCE-ROWS @ {: f:str :}
+   src SOURCE-ORIGIN @ ORIGIN-ROWS @ {: f:str :}
    0 it ITEM-JOINED @ begin dup NULL-PTR <> while
       {: j:n x:^ :}
       rs j VEC:AT @ {: recs:^ :}
       0 recs VEC:COUNT
-      [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ROWS @ f STR:< ;]
+      [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+         f STR:< ;]
       SORT:PARTITION-POINT {: k:n :}
       plan x ITEM-NODE @ plan recs k plan recs k RUN-STOP RUN-COPY b +ROW-SLOTS
       j 1+ x ITEM-JOINED @
@@ -5221,14 +5229,14 @@ STRUCTURE wrap DERIVE addr
 : READS? ( ^plan n n -- bool )
    {: plan g:n k:n :}
    plan TREE g VARIABLE? if true exit then
-   plan g plan k SOURCE@ SOURCE-GRAPH @ TERM-SAME? ;
+   plan g plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ TERM-SAME? ;
 
 \ The GRAPH's group with source k's graph active, a variable g joined with
 \ that graph, to the branches unless statically empty.
 : +GRAPH ( ^plan ^VEC:vector<relation> n n ^VEC:vector<item> -- )
    {: plan branches:^ node:n k:n given:^ :}
    plan TREE {: state :}
-   plan k SOURCE@ SOURCE-GRAPH @ {: t:str :}
+   plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
    plan PLAN-GRAPH @ {: outer:str :}
    t plan PLAN-GRAPH !
    plan state node NODE-B@ given CLOSED {: r:^ :}
@@ -5599,16 +5607,12 @@ STRUCTURE wrap DERIVE addr
    k 0< if false exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   -1 INDEXES
+   INDEXES
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      {: from:n recs:^ :}
-      plan t i HOLDS-TRIPLE? if
-         plan i SOURCE@ SOURCE-ORIGIN @ {: o:n :}
-         from -1 = from o = or if o else -2 then
-         plan recs i +WORK-INDEX
-      else from recs then
-   loop {: from:n recs:^ :}
-   from 0< if false else plan recs k ONE-SLOT? then
+      plan t i HOLDS-TRIPLE? if plan swap i +WORK-INDEX then
+   loop {: recs:^ :}
+   recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
+   if plan recs k ONE-SLOT? else false then
    work mark ARENA:CUT ;
 
 \ Whether a triple of the group before list cell at, or after it with no
@@ -5815,7 +5819,8 @@ STRUCTURE wrap DERIVE addr
          N-GRAPH of
             plan node JOINED-GRAPH {: k:n :}
             k 0< if plan items node GRAPH-ITEM else
-               plan k SOURCE@ SOURCE-GRAPH @ plan PLAN-GRAPH !
+               plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
+               plan PLAN-GRAPH !
                state node NODE-B@ {: inner:n :}
                plan EDGE-GROUP inner items filters PUSH-LEVEL
                plan top inner items filters RECURSE
@@ -7412,7 +7417,8 @@ STRUCTURE wrap DERIVE addr
 \ own with the same end value.
 : IMPLIES? ( ^plan n n n n -- bool )
    {: plan r:n e:n j:n f:n :}
-   plan r SOURCE@ SOURCE-FROM @ plan j SOURCE@ SOURCE-FROM @ STR:=
+   plan r SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
+   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
    plan plan r e RECORD-SLOT plan j f RECORD-SLOT ONE-VALUE? and
    0= if false exit then
    plan r e j f TESTS-WITHIN? ;
@@ -7450,7 +7456,7 @@ STRUCTURE run-key DERIVE addr
 : RUN-KEY ( ^plan n -- str str n )
    {: plan k:n :}
    plan k READ-REC k READ-END RECORD-SLOT {: sl :}
-   plan k READ-REC SOURCE@ SOURCE-FROM @ sl SLOT-COL
+   plan k READ-REC SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ sl SLOT-COL
    plan sl SLOT-KIND drop ROOT ;
 
 : READ-KEY< ( ^VEC:vector<run-key> n n -- bool )
@@ -7544,7 +7550,8 @@ STRUCTURE term-list DERIVE addr
 \ columns IS NOT NULL: a row passes both or neither.
 : ROWS-ALIKE? ( ^plan n n n n -- bool )
    {: plan r:n e:n j:n f:n :}
-   plan r SOURCE@ SOURCE-FROM @ plan j SOURCE@ SOURCE-FROM @ STR:=
+   plan r SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
+   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
    0= if false exit then
    plan r e j f TESTS-WITHIN? plan j f r e TESTS-WITHIN? and ;
 
@@ -8160,13 +8167,14 @@ STRUCTURE term-list DERIVE addr
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
-         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ROWS @ STR:LEN 0=
+         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+         STR:LEN 0=
          if false unloop exit then
       then
    loop plan it BRANCHES-READ? 0= ;
 
 \ A column's shape index: ROW-HEADS admits only unique column subjects.
-: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ SLOT-KIND drop ;
+: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ @ SLOT-KIND drop ;
 
 : SUBJECT< ( ^plan n n -- bool )
    {: plan x:n y:n :} plan x SUBJECT-SHAPE plan y SUBJECT-SHAPE < ;
@@ -8181,9 +8189,9 @@ STRUCTURE term-list DERIVE addr
    0 begin dup recs VEC:COUNT < while
       {: k:n :}
       plan recs k RUN-STOP {: stop:n :}
-      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ {: first :}
+      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ @ {: first :}
       stop k ?do
-         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ {: s :}
+         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ @ {: s :}
          s SLOT-UNIQUE? 0= s first SAME-SLOT? 0= or
          if NULL-PTR unloop exit then
       loop
@@ -8193,8 +8201,8 @@ STRUCTURE term-list DERIVE addr
    n 2 < if hs exit then
    hs 0 VEC:AT n [: plan -rot ROWS< ;] SORT:SORT!
    n 1 ?do
-      plan hs i 1- VEC:AT @ SOURCE@ SOURCE-ROWS @
-      plan hs i VEC:AT @ SOURCE@ SOURCE-ROWS @ STR:=
+      plan hs i 1- VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+      plan hs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:=
       if NULL-PTR unloop exit then
    loop
    hs 0 VEC:AT n [: plan -rot SUBJECT< ;] SORT:SORT! hs ;
@@ -8211,8 +8219,8 @@ STRUCTURE term-list DERIVE addr
       hs k VEC:AT @ {: h:n :}
       plan h SUBJECT-SHAPE s <> if true exit then
       plan h SOURCE@ {: y:^ :}
-      y SOURCE-ROWS @ r SOURCE-ROWS @ STR:=
-      y SOURCE-S @ r SOURCE-S @ SAME-SLOT? and 0= if false exit then
+      y SOURCE-ORIGIN @ ORIGIN-ROWS @ r SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:=
+      y SOURCE-S @ @ r SOURCE-S @ @ SAME-SLOT? and 0= if false exit then
       k 1+
    repeat drop true ;
 
@@ -8472,6 +8480,7 @@ ENUM fold-on unlinked end ;ENUM
 : COPY-RUN ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<item> )
    {: plan items:^ from:n to:n :}
    plan WORK-AL 0 [type] item VEC:NEW {: run:^ :}
+   run to from - VEC:RESERVE
    to from ?do items i VEC:AT run VEC:PUSH COPY-ITEM loop run ;
 
 \ Puts the joined items among from..to, r's next items, in connected order
