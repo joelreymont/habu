@@ -3465,16 +3465,20 @@ $748f82ee , $78a5636f , $84c87814 , $8cc70208 , $90befffa , $a4506ceb , $bef9a3f
       14 SP i 8 * STR,
    LOOP ;
 
-\ Linux states the SHA-256 instructions in AT_HWCAP (16) bit 6, HWCAP_SHA2: the
-\ auxiliary vector's type and value pairs follow envp's NULL.
-: SHA2-PROBE, ( label -- )
-   {: none:label :}
+\ x14 = the value of type n in Linux's auxiliary vector, the pairs after envp's
+\ NULL; branches to the label at AT_NULL or with no envp.
+: AUX-VALUE, ( label n -- )
+   {: none:label type:n :}
    LBL LBL {: env:label aux:label :}
    12 XREG-RBASE ENVP-CELL LDR,  12 none CBZ,
    env LBL,  13 12 0 LDR,  12 12 8 ADDI,  13 env CBNZ,
    aux LBL,  13 12 0 LDR,  14 12 8 LDR,  12 12 16 ADDI,
-   13 none CBZ,  13 16 CMPI,  C-NE aux BCOND,
-   14 14 $40 ANDI,  14 none CBZ, ;
+   13 none CBZ,  13 type CMPI,  C-NE aux BCOND, ;
+
+\ Linux states the SHA-256 instructions in AT_HWCAP (16) bit 6, HWCAP_SHA2.
+: SHA2-PROBE, ( label -- )
+   {: none:label :}
+   none 16 AUX-VALUE,  14 14 $40 ANDI,  14 none CBZ, ;
 
 \ Four rounds: v4-v7 hold the next 16 schedule words, x12 walks the constants.
 : SHA256-QUAD, ( n -- )
@@ -3512,6 +3516,19 @@ $748f82ee , $78a5636f , $84c87814 , $8cc70208 , $90befffa , $a4506ceb , $bef9a3f
    SP SP 256 ADDI,  done B,
    none LBL,  15 0 MOVZ,
    done LBL,  15 G-PUSH ;
+
+\ macOS maps 16 KiB pages; Linux arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says,
+\ the largest without it, so a count of pages never falls short.
+: BPAGEBYTES ( -- )
+   HB-TARGET-LINUX-ARM64? IF
+      LBL LBL {: none:label done:label :}
+      none 6 AUX-VALUE,  done B,
+      none LBL,  14 STACK-ABI:PAGE-BYTES LIT64,
+      done LBL,
+   ELSE
+      14 16384 LIT64,
+   THEN
+   14 G-PUSH ;
 
 ;package
 
@@ -3937,6 +3954,7 @@ package ENGINE-EMIT
    s" wide-mark" ['] BWIDEMARK FPRIM
    s" record-facts!" ['] BRECFACTS FPRIM
    s" sha256-blocks" ['] BSHA256BLOCKS FPRIM
+   s" page-bytes" ['] BPAGEBYTES FPRIM-L
    s" rep-mark" ['] BREPMARK FPRIM
    s" policy-admit" ['] BPOLICYADMIT FPRIM
    s" policy-seal" ['] BPOLICYSEAL FPRIM

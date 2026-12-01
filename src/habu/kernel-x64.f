@@ -2689,6 +2689,8 @@ private
    s" cp@" [: CP-REG PUSH, ;] PRIM
    s" dbase@" [: DBASE-REG PUSH, ;] PRIM
    s" data-base" [: DATA-REG PUSH, ;] PRIM
+   \ Linux x86-64 and Windows map 4 KiB pages.
+   s" page-bytes" [: RAX 4096 IMM32,  RAX PUSH, ;] PRIM
    s" NULL-PTR" [: RAX RAX ASM-SINK ENC-XOR-RR  RAX PUSH, ;] PRIM
    s" rbase" [: RAX RBASE-CELL CELL@,  RAX PUSH, ;] PRIM
    s" ndict@" [: NDICT-REG PUSH, ;] PRIM
