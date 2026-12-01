@@ -1,5 +1,6 @@
 \ uuid-test.f - UUID:TEXT? accepts the 8-4-4-4-12 hex form in any case and
-\ rejects every other length, digit, hyphen place and wrapping.
+\ rejects every other length, digit, hyphen place and wrapping; UUID:LOWER?
+\ accepts it in lower case only.
 \ Run: bin/hb --load src/lib/uuid-test.f
 
 require src/lib/string.f
@@ -27,10 +28,21 @@ package UUID-TEST
    s" braces" T-LABEL
    s" {258EAFA5-E914-47DA-95CA-C5AB0DC85B11}" UUID:TEXT? TFALSE ;
 
+: LOWER ( -- )
+   s" lower case only" T-LABEL
+   s" 258eafa5-e914-47da-95ca-c5ab0dc85b11" UUID:LOWER? TTRUE
+   s" 258EAFA5-E914-47DA-95CA-C5AB0DC85B11" UUID:LOWER? TFALSE
+   s" 258eafa5-e914-47da-95ca-c5ab0dc85b1F" UUID:LOWER? TFALSE
+   s" not a UUID in lower case" T-LABEL
+   s" 258eafa5-e914-47da-95ca-c5ab0dc85b1" UUID:LOWER? TFALSE
+   s" 258eafa5-e914-47da-95ca-c5ab0dc85b1g" UUID:LOWER? TFALSE
+   s" 258eafa50e914-47da-95ca-c5ab0dc85b11" UUID:LOWER? TFALSE ;
+
 : MAIN ( -- )
    T-RESET
    ACCEPTS
    REJECTS
+   LOWER
    T-REPORT ;
 
 MAIN
