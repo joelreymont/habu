@@ -1155,15 +1155,6 @@ private
    TFM-EPOCH+
    id ;
 
-\ Constructor package name (docs/forth.md "Structures And Enums").
-\ Uppercase every segment (package and family tail), double a literal '-' inside
-\ each, join with single '-'. Escaping the tail too makes the map injective:
-\ canonical segments never start or end with '-', so hyphen runs inside escaped
-\ segments stay even-length and interior and each single '-' decodes uniquely.
-\ Package `a-b` family `c` derives `A--B-C`; `a`+`b-c` derives `A-B--C`;
-\ top-level `a-b-c` derives `A--B--C`; top level derives the bare escaped tail
-\ (`result` -> `RESULT`).
-
 PTR-VARIABLE TF-CTOR-P           \ the derived name, grown on demand
 SCRATCH-VARIABLE TF-CTOR-CAP     \ TF-CTOR-P's room, in cells
 variable TF-CTOR-U               \ derived-name length
@@ -1175,36 +1166,16 @@ variable TF-CTOR-U               \ derived-name length
    TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
    TF-CTOR-BUF TF-CTOR-U @ + c!
    TF-CTOR-U @ 1 + TF-CTOR-U ! ;
-: TF-CTOR-ESC ( str -- ) {: s:str :}   \ one uppercased '-'->'--' escaped segment
-   0 BEGIN dup s STR:LEN < WHILE
-      {: i:n :}
-      s STR:DATA i + c@ dup 45 = IF
-         drop 45 TF-CTOR-C, 45 TF-CTOR-C,
-      ELSE TF-UPPER-C TF-CTOR-C, THEN
-      i 1 +
-   REPEAT drop ;
 : TF-CTOR-TAIL ( str -- ) {: s:str :}      \ raw uppercased private tail
    0 BEGIN dup s STR:LEN < WHILE
       {: i:n :}
       s STR:DATA i + c@ TF-UPPER-C TF-CTOR-C,
       i 1 +
    REPEAT drop ;
-: TF-CTOR-BUILD-ESCAPED ( str str -- )   \ (pkg tail)
-   {: ps:str ts:str :}
-   0 TF-CTOR-U !
-   ps STR:LEN 0 > IF ps TF-CTOR-ESC  45 TF-CTOR-C, THEN
-   ts TF-CTOR-ESC ;
-
-\ The tail must already be canonical lowercase.
-
-: TF-CTOR-PKG$ ( str str -- str )
-   {: ps:str ts:str :}
-   ps ts TF-CTOR-BUILD-ESCAPED
-   TF-CTOR-BUF TF-CTOR-U @ >str ;
 
 \ Two spellings, on purpose:
-\   public   PKG-FAMILY:MEMBER  in the reserved constructor namespace
-\                               TF-CTOR-PKG$ derives, escaped.
+\   public   PKG-FAMILY:MEMBER  in the reserved constructor namespace,
+\                               escaped.
 \   private  FAMILY-MEMBER      in the declaring package's private wordlist:
 \                               uppercased family tail, '-', uppercased member.
 \ The private form needs no package segment or escaping: every use is inside the

@@ -12921,6 +12921,107 @@ EXPORT CHECKER-RESOLVE:PART-ROW
       1 +
    REPEAT drop ;
 
+;package
+package CHECKER-RESOLVE
+EXPORT CHECK:CHECKER-COLON-SCAN
+
+\ A holder is the namespace a declaration's generated words land in; a public
+\ family's is its constructor package (docs/forth.md "Structures And Enums").
+\ Uppercase every segment (package and family tail), double a literal '-' inside
+\ each, join with single '-'. Escaping the tail too makes the map injective:
+\ canonical segments never start or end with '-', so hyphen runs inside escaped
+\ segments stay even-length and interior and each single '-' decodes uniquely.
+\ Package `a-b` family `c` derives `A--B-C`; `a`+`b-c` derives `A-B--C`;
+\ top-level `a-b-c` derives `A--B--C`; top level derives the bare escaped tail
+\ (`result` -> `RESULT`).
+
+PTR-VARIABLE HOLDER-P            \ the derived name, grown on demand
+SCRATCH-VARIABLE HOLDER-CAP      \ HOLDER-P's room, in cells
+variable HOLDER-U                \ derived-name length
+: HOLDER-BUF ( -- ^u8 ) HOLDER-P @ ;
+
+: HOLDER-C, ( n -- )
+   HOLDER-P HOLDER-CAP  HOLDER-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
+   HOLDER-BUF HOLDER-U @ + c!
+   HOLDER-U @ 1 + HOLDER-U ! ;
+: HOLDER-ESC ( str -- ) {: s:str :}   \ one uppercased '-'->'--' escaped segment
+   0 BEGIN dup s STR:LEN < WHILE
+      {: i:n :}
+      s STR:DATA i + c@ dup 45 = IF
+         drop 45 HOLDER-C, 45 HOLDER-C,
+      ELSE STR:ASCII-UPPER HOLDER-C, THEN
+      i 1 +
+   REPEAT drop ;
+
+\ The tail must already be canonical lowercase.
+: HOLDER$ ( str str -- str ) {: ps:str ts:str :}   \ (pkg tail)
+   0 HOLDER-U !
+   ps STR:LEN 0 > IF ps HOLDER-ESC  45 HOLDER-C, THEN
+   ts HOLDER-ESC
+   HOLDER-BUF HOLDER-U @ >str ;
+
+0 constant HOLDER-FREE
+1 constant HOLDER-BY-PART
+2 constant HOLDER-BY-FAMILY
+3 constant HOLDER-BY-PART-FAMILY
+4 constant HOLDER-BY-PACKAGE
+
+\ What takes holder cs, given its CHECKER-COLON-SCAN: a part of the open
+\ package, else a part's family or a package (top-level holder). A part's holder
+\ that no part takes answers free here even when a family of the enclosing
+\ package makes it, which only the family store can tell.
+: HOLDER-STATE ( str n n -- n ) {: cs:str cn:n ci:n :}
+   cn 0 = IF
+      cs PART-ROW {: top:^ :}
+      top NULL-PTR = IF
+         cs HEAD-ROW NULL-PTR = IF HOLDER-FREE EXIT THEN
+         HOLDER-BY-PACKAGE EXIT
+      THEN
+      top CELL + @ 0 = IF HOLDER-BY-PART-FAMILY EXIT THEN
+      HOLDER-BY-PART EXIT
+   THEN
+   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-ROW {: row:^ :}
+   row NULL-PTR = IF HOLDER-FREE EXIT THEN
+   HOLDER-BY-PART ;
+
+\ The cause and help a rejection writes for holder state n, both empty when
+\ the holder is free.
+: HOLDER-WHY ( n -- str str ) {: by:n :}
+   by HOLDER-BY-PART = IF
+      s" a part of this package already bears its constructor package's name"
+      s" rename the family or that part" EXIT THEN
+   by HOLDER-BY-FAMILY = IF
+      s" a family of the enclosing package already makes a constructor package of this name"
+      s" rename this family or the part" EXIT THEN
+   by HOLDER-BY-PART-FAMILY = IF
+      s" a family of a part of this package already makes a constructor package of this name"
+      s" rename this family or that part's family" EXIT THEN
+   by HOLDER-BY-PACKAGE = IF
+      s" a package already bears its constructor package's name"
+      s" rename this family or that package" EXIT THEN
+   s" " s" " ;
+
+PTR-VARIABLE HOLDER-WORD-P       \ the word's name, grown on demand
+SCRATCH-VARIABLE HOLDER-WORD-CAP \ HOLDER-WORD-P's room, in cells
+variable HOLDER-WORD-U           \ the name's length
+
+: HOLDER-WORD-C, ( n -- )
+   HOLDER-WORD-P HOLDER-WORD-CAP  HOLDER-WORD-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
+   HOLDER-WORD-P @ HOLDER-WORD-U @ + c!
+   HOLDER-WORD-U @ 1 + HOLDER-WORD-U ! ;
+
+\ The word tail ts names in holder h, which is spelled past its part's `A:`;
+\ its own buffer, so h may be the one HOLDER$ answered.
+: HOLDER-WORD$ ( str str -- str ) {: h:str ts:str :}
+   0 HOLDER-WORD-U !
+   h CHECKER-COLON-SCAN nip 1 + {: skip:n :}
+   h STR:LEN skip ?do h STR:DATA i + c@ HOLDER-WORD-C, loop
+   58 HOLDER-WORD-C,
+   ts STR:LEN 0 ?do ts STR:DATA i + c@ STR:ASCII-UPPER HOLDER-WORD-C, loop
+   HOLDER-WORD-P @ HOLDER-WORD-U @ >str ;
+;package
+package CHECK
+
 \ A name's tail as written: past its one inner colon, if it has one.
 : ROW-TAIL$ ( str -- str ) {: s:str :}
    s CHECKER-COLON-SCAN {: cn:n ci:n :}
@@ -14766,7 +14867,6 @@ variable CHECKER-QBAD-TOK
 ;package
 package CHECKER-RESOLVE
 EXPORT CHECK:CHECKER-QUALIFIED?
-EXPORT CHECK:CHECKER-COLON-SCAN
 EXPORT CHECK:CHECKER-QTAIL$
 EXPORT CHECK:ARENA-BYTES-ENSURE
 EXPORT CHECK:ALLDIG?

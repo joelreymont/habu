@@ -63,7 +63,6 @@ EXPORT TFAM:SUMV-SCH-COUNT@
 EXPORT TFAM:SUMV-SCH-START@
 EXPORT TFAM:SUMV-TAG@
 EXPORT TFAM:TF-CANON?
-EXPORT TFAM:TF-CTOR-PKG$
 EXPORT TFAM:TF-CTOR-PRIV$
 EXPORT TFAM:TF-GRAMMAR-KEYWORD?
 EXPORT TFAM:TF-INTERN
@@ -1350,61 +1349,27 @@ private
 EXPORT BOOT:data-base
 EXPORT CHECK:CHECKER-COLON-SCAN
 EXPORT CHECKER-RESOLVE:HEAD-ROW
-EXPORT CHECKER-RESOLVE:PART-ROW
-
-0 constant TDECL-CTOR-FREE
-1 constant TDECL-BY-PART
-2 constant TDECL-BY-FAMILY
-3 constant TDECL-BY-PART-FAMILY
-4 constant TDECL-BY-PACKAGE
-
-\ What takes the name: a source's part, else a part's family or a package no
-\ family made (top-level family) or a family of the enclosing package (part's).
-: TDECL-CTOR-HOLDER ( str n n -- n ) {: cs:str cn:n ci:n :}
-   cn 0 = IF
-      cs PART-ROW {: top:^ :}
-      top NULL-PTR = IF
-         cs HEAD-ROW {: pkg:^ :}
-         pkg NULL-PTR = IF TDECL-CTOR-FREE EXIT THEN
-         cs TFAM-CTOR-PKG? IF TDECL-CTOR-FREE EXIT THEN
-         TDECL-BY-PACKAGE EXIT
-      THEN
-      top CELL + @ 0 = IF TDECL-BY-PART-FAMILY EXIT THEN
-      TDECL-BY-PART EXIT
-   THEN
-   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-ROW {: row:^ :}
-   row NULL-PTR = IF
-      cs TFAM-CTOR-PKG? IF TDECL-BY-FAMILY EXIT THEN
-      TDECL-CTOR-FREE EXIT
-   THEN
-   row CELL + @ 0 = IF TDECL-CTOR-FREE EXIT THEN
-   TDECL-BY-PART ;
+EXPORT CHECKER-RESOLVE:HOLDER$
+EXPORT CHECKER-RESOLVE:HOLDER-BY-FAMILY
+EXPORT CHECKER-RESOLVE:HOLDER-BY-PACKAGE
+EXPORT CHECKER-RESOLVE:HOLDER-FREE
+EXPORT CHECKER-RESOLVE:HOLDER-STATE
+EXPORT CHECKER-RESOLVE:HOLDER-WHY
+EXPORT CHECKER-RESOLVE:HOLDER-WORD$
 
 \ A part's family makes its constructor package a part with no private wordlist.
 \ TF-INTERN may move the pool TFAM-PKG$ and TFAM-NAME$ read, so it runs last.
 : TDECL-CTOR-PUBLISH ( n n n -- ) {: fam:n vstart:n count:n :}
    fam TFAM-GEN-PUBLIC? 0= IF EXIT THEN
    TDN-A @ TDN-U @ >str TDECL-TOK!
-   fam TFAM-PKG$ fam TFAM-NAME$ TF-CTOR-PKG$ {: cs:str :}
+   fam TFAM-PKG$ fam TFAM-NAME$ HOLDER$ {: cs:str :}
    cs CHECKER-COLON-SCAN {: cn:n ci:n :}
-   cs cn ci TDECL-CTOR-HOLDER {: by:n :}
-   by TDECL-BY-PART = IF
-      fam TFAM-NAME$ s" a part of this package already bears its constructor package's name"
-         s" rename the family or that part" E-TDECL-NAME TDECL-THROW-AT
-   THEN
-   by TDECL-BY-FAMILY = IF
-      fam TFAM-NAME$
-         s" a family of the enclosing package already makes a constructor package of this name"
-         s" rename this family or the part" E-TDECL-NAME TDECL-THROW-AT
-   THEN
-   by TDECL-BY-PART-FAMILY = IF
-      fam TFAM-NAME$
-         s" a family of a part of this package already makes a constructor package of this name"
-         s" rename this family or that part's family" E-TDECL-NAME TDECL-THROW-AT
-   THEN
-   by TDECL-BY-PACKAGE = IF
-      cs s" a package already bears its constructor package's name"
-         s" rename this family or that package" E-TDECL-NAME TDECL-THROW-AT
+   cs cn ci HOLDER-STATE {: st:n :}
+   st HOLDER-FREE =  cn 0 <> and  cs TFAM-CTOR-PKG? and
+   IF HOLDER-BY-FAMILY ELSE st THEN {: by:n :}
+   by HOLDER-FREE <> IF
+      by HOLDER-BY-PACKAGE = IF cs ELSE fam TFAM-NAME$ THEN
+      by HOLDER-WHY E-TDECL-NAME TDECL-THROW-AT
    THEN
    cn 0 <> IF cs RES-FALSE CHECKER-OVERLAY:NS-ENSURE drop THEN
    cs TF-INTERN {: coff:n :}
@@ -1908,11 +1873,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 : TDGEN-DRV-REF ( n str -- ) {: fam:n ts:str :}
    fam TFAM-GEN-PUBLIC? 0= IF
       fam TFAM-NAME$ ts TF-CTOR-PRIV$ TDGEN-APP EXIT THEN
-   fam TFAM-VAR-START@ SUMV-CTOR-PKG$ {: cs:str :}
-   cs CHECKER-COLON-SCAN nip 1 + {: skip:n :}
-   cs STR:DATA skip +  cs STR:LEN skip - >str TDGEN-APP
-   58 TDGEN-C,
-   ts TDGEN-UPPER ;
+   fam TFAM-VAR-START@ SUMV-CTOR-PKG$ ts HOLDER-WORD$ TDGEN-APP ;
 : TDGEN-DRV-NAME ( n str -- ) {: fam:n ts:str :}   \ the name alone
    TDGEN-CLEAR  fam ts TDGEN-DRV-REF ;
 : TDGEN-KW ( str -- ) 0 ITEM-ABI:KEYWORD TDGEN-ITEM ;
