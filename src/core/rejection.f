@@ -32,6 +32,10 @@ dup constant TEXT-CAP-OFF  1 cells +
 dup constant TEXT-LEN-OFF  1 cells +
 dup constant DEST-OFF  1 cells +
 dup constant IN-JSON-OFF  1 cells +
+dup constant UTF-NEED-OFF  1 cells +
+dup constant UTF-LO-OFF  1 cells +
+dup constant UTF-HI-OFF  1 cells +
+dup constant UTF-N-OFF  1 cells +
 dup constant PART-OFF  1 cells +
 dup constant BUF-ON-OFF  1 cells +
 dup constant BUF-FD-OFF  1 cells +
@@ -101,6 +105,7 @@ dup constant LABELS-CAP-OFF  1 cells +
 dup constant LABELS-U-OFF  1 cells +
 dup constant CELLS-BYTES
 dup constant BYTE-BUF-OFF  1 ROUND +
+dup constant UTF-BUF-OFF  3 ROUND +
 dup constant NUM-BUF-OFF  20 ROUND +
 dup constant FILE-BUF-OFF  PATH-CAP 1 + ROUND +
 dup constant LABEL-BUF-OFF  PATH-CAP ROUND +
@@ -290,14 +295,66 @@ private
    c JSON-ESCAPE$ {: e:str :}
    e STR:LEN 0= IF c EMIT-RAW ELSE e RAW-STR THEN ;
 
+\ The UTF-8 machine of a JSON string. READY: a byte below $80 is
+\ written, a lead byte is held and enters NEED, any other byte
+\ writes U+FFFD. NEED wants UTF-NEED more bytes, the next in
+\ UTF-LO..UTF-HI (Unicode Table 3-7): one inside is held, and the
+\ last writes the UTF-N held bytes and returns to READY; one
+\ outside writes one U+FFFD for them and is taken again in READY,
+\ as is the string's end. Each maximal ill-formed subpart becomes
+\ one U+FFFD (Unicode section 3.9), so the string is UTF-8.
+: UTF-NEED ( -- ^n ) UTF-NEED-OFF CELL-AT ;       \ 0 in READY
+: UTF-LO ( -- ^n ) UTF-LO-OFF CELL-AT ;
+: UTF-HI ( -- ^n ) UTF-HI-OFF CELL-AT ;
+: UTF-N ( -- ^n ) UTF-N-OFF CELL-AT ;
+: UTF-BUF ( -- ^u8 ) BLOCK UTF-BUF-OFF + ;
+
+\ The bytes after lead byte c and the bounds of the first; 0 bytes
+\ for a byte that starts no sequence.
+: UTF-LEAD ( u8 -- n n n ) {: c:u8 :}
+   c $C2 < IF 0 0 0 EXIT THEN
+   c $E0 < IF 1 $80 $BF EXIT THEN
+   c $E0 = IF 2 $A0 $BF EXIT THEN
+   c $ED = IF 2 $80 $9F EXIT THEN
+   c $F0 < IF 2 $80 $BF EXIT THEN
+   c $F0 = IF 3 $90 $BF EXIT THEN
+   c $F4 < IF 3 $80 $BF EXIT THEN
+   c $F4 = IF 3 $80 $8F EXIT THEN
+   0 0 0 ;
+\ Holds byte c, after which n more are wanted, the next in lo..hi.
+: UTF-HOLD ( u8 n n n -- ) {: c:u8 n:n lo:n hi:n :}
+   c UTF-BUF UTF-N @ + c!  UTF-N @ 1 + UTF-N !
+   n UTF-NEED !  lo UTF-LO !  hi UTF-HI ! ;
+: UTF-READY ( -- )   0 UTF-NEED !  0 UTF-N ! ;
+: UTF-BAD ( -- )
+   $EF EMIT-RAW  $BF EMIT-RAW  $BD EMIT-RAW  UTF-READY ;
+: UTF-WHOLE ( -- )
+   UTF-N @ 0 ?do UTF-BUF i + c@ EMIT-RAW loop  UTF-READY ;
+: UTF-START ( u8 -- ) {: c:u8 :}
+   c $80 < IF c JSON-CHAR EXIT THEN
+   c UTF-LEAD {: n:n lo:n hi:n :}
+   n 0= IF UTF-BAD EXIT THEN
+   c n lo hi UTF-HOLD ;
+: UTF-NEXT ( u8 -- ) {: c:u8 :}
+   c UTF-LO @ <  c UTF-HI @ >  or IF
+      UTF-BAD  c UTF-START  EXIT
+   THEN
+   c UTF-NEED @ 1 - $80 $BF UTF-HOLD
+   UTF-NEED @ 0= IF UTF-WHOLE THEN ;
+: JSON-BYTE ( u8 -- ) {: c:u8 :}
+   UTF-NEED @ 0= IF c UTF-START ELSE c UTF-NEXT THEN ;
+
 public
-\ Between JSON-OPEN and JSON-CLOSE every byte is escaped: a package may be named `\`.
+\ Between JSON-OPEN and JSON-CLOSE every byte is escaped, as a
+\ package may be named `\`, and the bytes are made UTF-8.
 : EMIT1 {: c :}
    PART @ DROP-PART = IF EXIT THEN
    PART @ GAP-PART = IF  LABEL-PART PART !  32 EMIT-RAW  THEN
-   IN-JSON @ 0= 0= IF c JSON-CHAR ELSE c EMIT-RAW THEN ;
+   IN-JSON @ 0= 0= IF c JSON-BYTE ELSE c EMIT-RAW THEN ;
 : JSON-OPEN ( -- )   34 EMIT-RAW  -1 IN-JSON ! ;
-: JSON-CLOSE ( -- )  0 IN-JSON !  34 EMIT-RAW ;
+: JSON-CLOSE ( -- )
+   UTF-NEED @ 0= 0= IF UTF-BAD THEN
+   0 IN-JSON !  34 EMIT-RAW ;
 
 private
 : FD ( -- n ) BUF-FD @ 2 xor ;
