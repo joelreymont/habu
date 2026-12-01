@@ -351,6 +351,23 @@ package SPARQL
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
+\ The path from head, then ?v5 NOT IN k IRIs.
+: HEAVY-NOT-IN ( ^VEC:vector<u8> n str -- ) {: q:^ k:n head:str :}
+   s" SELECT * WHERE{" q VEC:APPEND  head q VEC:APPEND
+   s"  FILTER(?v5 NOT IN (" q VEC:APPEND
+   k 0 ?do
+      i 0<> if s" ," q VEC:APPEND then
+      s" <urn:x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND
+   loop  s" ))}" q VEC:APPEND ;
+
+\ A zero-length path from an unbound ?v0 seeds from every node.
+: HEAVY-NODES ( ^VEC:vector<u8> n -- )
+   s" ?v0 (!<urn:p:251>+)? ?v5" HEAVY-NOT-IN ;
+
+\ A zero-length path from a BIND's ?v0 tests that it is a node.
+: HEAVY-NODE-TEST ( ^VEC:vector<u8> n -- )
+   s" BIND(<urn:x> AS ?v0) ?v0 (!<urn:p:251>)* ?v5" HEAVY-NOT-IN ;
+
 \ Key set c<suffix> of k members, member i the IRI iri appends, with
 \ keys {<i>}.
 : HEAVY-SET ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] str -- )
@@ -967,6 +984,8 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
    al q sql TEST-ROW-FOLD
    s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
+   s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY

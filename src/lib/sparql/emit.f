@@ -4288,17 +4288,16 @@ STRUCTURE fixes DERIVE addr
       repeat drop ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
-\ Runs q on the branch over the run of recs from k, built in a region of
-\ its own that ends after q; answers q's answer.
-: BRANCH-ONCE ( ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> bool
-      n n [ n ^relation -- bool ] -- bool )
-   {: plan it:^ recs:^ rs:^ rows:bool more:n k:n q :}
+\ Runs q with the plan's AL and TEXTS on a relation build makes with those
+\ of a region of its own, ended after q; answers q's answer. Regions nest.
+: ONCE ( ^plan [ ^relation -- ] [ ^relation -- bool ] -- bool )
+   {: plan build q :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    ts TEXTS-AL @ [type] relation ALLOC:NEW {: b:^ :}
-   plan ts [: k plan it recs rs b rows more RUN-BRANCH drop ;] IN-TEXTS
-   k b q execute
+   plan ts [: b build execute ;] IN-TEXTS
+   b q execute
    rg END-REGION ;
 
 \ Runs q on each branch, of a rows union where rows holds, and its first
@@ -4311,7 +4310,8 @@ STRUCTURE fixes DERIVE addr
    plan it LIVE-RECORDS {: recs:^ :}
    false 0 begin over 0= over recs VEC:COUNT < and while
       nip {: k:n :}
-      plan it recs rs rows more k q BRANCH-ONCE
+      plan [: >r k plan it recs rs r> rows more RUN-BRANCH drop ;]
+      [: k swap q execute ;] ONCE
       plan recs k RUN-STOP
    repeat drop
    work mark ARENA:CUT ;
@@ -7002,9 +7002,11 @@ STRUCTURE term-list DERIVE addr
 : +ROW-EXISTS ( ^plan ^term-list n n ^rel -- )
    {: plan l:^ down:n up:n out:^ :}
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
-   plan AL [type] relation ALLOC:NEW {: r:^ :}
-   plan triple plan l TERM-LIST-REC @ RECORD r false 0 SOURCE-BRANCH
-   out s" EXISTS (SELECT 1" +TEXT plan out r +FROM-WHERE out s" )" +TEXT ;
+   plan
+   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false 0
+      SOURCE-BRANCH ;]
+   [: out s" EXISTS (SELECT 1" +TEXT plan out rot +FROM-WHERE
+      out s" )" +TEXT false ;] ONCE drop ;
 
 \ r becomes the list's node CTE branch `FROM (VALUES (t1),...) AS c(k)
 \ WHERE EXISTS (...)`, var bound to `c.k::jsonb`, the cast written once.
@@ -7023,36 +7025,71 @@ STRUCTURE term-list DERIVE addr
    bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
    from where bs r INIT-RELATION ;
 
-\ The active graph's nodes: a UNION ALL of a branch per read NODE-READ?
-\ keeps and per term list, binding only a fresh variable, and it.
-: NODE-BRANCHES ( ^plan ^walk -- ^VEC:vector<relation> n )
-   {: plan w:^ :}
-   plan w NODE-TRIPLES {: down:n up:n var:n :}
-   plan INDEXES var +INDEX {: kept:^ :}
-   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
-   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      plan i 0 GENERIC NODE-READ? if
-         plan down plan i RECORD branches VEC:PUSH false 0 SOURCE-BRANCH
+\ r becomes the triple's branch over source s's records, binding only the
+\ listed variables it binds always.
+: NODE-BRANCH ( ^relation ^plan n n ^VEC:vector<n> -- )
+   {: r:^ plan triple:n s:n kept:^ :}
+   plan triple plan s RECORD r false 0 SOURCE-BRANCH
+   plan kept r KEEP-READ ;
+
+: NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
+   {: n:n plan build q :}
+   plan build [: n swap q execute false ;] ONCE drop n 1+ ;
+
+\ Runs q on each node branch of the active graph and its index, one alive
+\ at a time: a branch per read NODE-READ? keeps, then per term list, each
+\ binding only var; answers their count.
+: EACH-NODE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
+      [ n ^relation -- ] -- n )
+   {: plan down:n up:n var:n kept:^ lists:^ q :}
+   0 plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      i {: s:n :}
+      plan s 0 GENERIC NODE-READ? if
+         plan [: plan down s kept NODE-BRANCH ;] q NODE-ONCE
       then
-      plan i 2 GENERIC NODE-READ? if
-         plan up plan i RECORD branches VEC:PUSH false 0 SOURCE-BRANCH
+      plan s 2 GENERIC NODE-READ? if
+         plan [: plan up s kept NODE-BRANCH ;] q NODE-ONCE
       then
    loop
-   branches VEC:COUNT 0 ?do plan kept branches i VEC:AT KEEP-READ loop
-   plan GENERIC TERM-LISTS {: lists:^ :}
    lists VEC:COUNT 0 ?do
-      plan lists i VEC:AT down up var branches VEC:PUSH LIST-BRANCH
-   loop
-   branches var ;
+      lists i VEC:AT {: l:^ :}
+      plan [: >r plan l down up var r> LIST-BRANCH ;] q NODE-ONCE
+   loop ;
+
+\ The node branches' union columns, of AL, and the branches' count.
+: NODE-COLUMNS ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
+      -- ^VEC:vector<binding> n )
+   {: plan down:n up:n var:n kept:^ lists:^ :}
+   plan AL 0 BINDINGS-IN {: cols:^ :}
+   plan down up var kept lists
+   [: swap 0= plan cols 2swap swap +BRANCH-COLUMNS ;] EACH-NODE
+   cols swap ;
+
+\ The node branches as one UNION ALL derived table of columns cols.
+: NODE-UNION ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
+      ^VEC:vector<binding> -- ^rel )
+   {: plan down:n up:n var:n kept:^ lists:^ cols:^ :}
+   plan NEW-SQL {: out:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 1 [type] ^rel VEC:NEW 0 VEC:AT {: ch:^ :}
+   NULL-PTR ch !
+   out s" (" +TEXT
+   plan down up var kept lists
+   [: plan out cols false ch +UNION-BRANCH ;] EACH-NODE drop
+   out s" )" +TEXT
+   work mark ARENA:CUT out ;
 
 \ Appends to the statement's WITH the CTE of the active graph's nodes,
 \ k their column; answers its name and k's form, empty when no source
 \ is in the graph.
 : NODE-CTE ( ^plan ^walk -- str n )
    {: plan w:^ :}
-   plan w NODE-BRANCHES {: branches:^ var:n :}
-   branches VEC:COUNT 0= if s" " GENERIC exit then
-   plan branches false UNION-TABLE {: t:^ cols:^ :}
+   plan w NODE-TRIPLES {: down:n up:n var:n :}
+   plan INDEXES var +INDEX {: kept:^ :}
+   plan GENERIC TERM-LISTS {: lists:^ :}
+   plan down up var kept lists NODE-COLUMNS {: cols:^ count:n :}
+   count 0= if s" " GENERIC exit then
+   plan down up var kept lists cols NODE-UNION {: t:^ :}
    plan NEXT-ALIAS {: name:str :}
    plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
    body s" n" var +NAME-OF body s"  AS k FROM " +TEXT
@@ -7077,18 +7114,23 @@ STRUCTURE term-list DERIVE addr
       IN-STATEMENT
    set NODE-SET-NAME @ set NODE-SET-KIND @ ;
 
-\ Appends ` OR `-joined EXISTS of the triple over record rec, var's slot
-\ meeting k inside it for the column's index; that `=` drops its NULL.
-: +EXISTS ( ^plan n n n ^binding ^rel -- )
-   {: plan triple:n rec:n var:n k:^ out:^ :}
-   plan AL [type] relation ALLOC:NEW {: r:^ :}
+\ r becomes the triple's branch over record rec, var's slot meeting k
+\ inside it for the column's index; that `=` drops its NULL.
+: EXISTS-BRANCH ( ^relation ^plan n n n ^binding -- )
+   {: r:^ plan triple:n rec:n var:n k:^ :}
    plan triple plan rec RECORD r false 0 SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
-   plan r RELATION-WHERE @ same b BINDING-SQL @ k BINDING-SQL @ +STRICT
-   out s"  OR " +SEP out s" EXISTS (SELECT 1" +TEXT
-   plan out r +FROM-WHERE out s" )" +TEXT ;
+   plan r RELATION-WHERE @ same b BINDING-SQL @ k BINDING-SQL @ +STRICT ;
+
+\ Appends ` OR `-joined `EXISTS (SELECT 1 FROM ... WHERE ...)` of the
+\ triple over record rec, var's slot meeting k.
+: +EXISTS ( ^plan n n n ^binding ^rel -- )
+   {: plan triple:n rec:n var:n k:^ out:^ :}
+   plan [: plan triple rec var k EXISTS-BRANCH ;]
+   [: out s"  OR " +SEP out s" EXISTS (SELECT 1" +TEXT
+      plan out rot +FROM-WHERE out s" )" +TEXT false ;] ONCE drop ;
 
 \ Appends ` OR `-joined `(k IN (t1,...) AND EXISTS (...))` of the list,
 \ each term in k's form: the shape's `in` of it where k is native.
