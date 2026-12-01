@@ -17,11 +17,13 @@ require tools/lsp-diag.f
 package LSP-CHECK
 using LSP-DOCS
 
-private
+public
 
 \ A deadlock guard and nothing else: a check measured 43 ms for one definition
 \ and 433 ms for tools/check-core.f's whole closure.
 60000 constant CHECK-MS
+
+private
 
 10 constant LF
 

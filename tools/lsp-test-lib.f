@@ -683,20 +683,13 @@
 \ prints after `artifact:` keeps each case's input, output and stderr byte for
 \ byte, plus the fixtures. `exits` records each process exit. A shared session
 \ also has SESSION.trace.in, .trace.out and .trace.err for the full exchange;
-\ rerun the driver for the same timed turns with fresh fixtures. A conversation
-\ whose wait ran out keeps what was read before it.
+\ rerun the driver for the same timed turns with fresh fixtures.
 \
 \ What a conversation proves is what the server writes and how it exits, and
-\ none of that changes when the host is busy, so the time one run of the server
-\ may take is a deadlock guard and nothing else: a server that is merely slow
-\ must never reach it. The capture bounds a conversation run through it whole.
-\ A conversation over pipes the test holds bounds each wait for output against
-\ one deadline after its reads start: CONVERSATION-MS, or CHECKED-MS for a
-\ diagnostics conversation, whose server checks documents and whose test checks
-\ them too inside that bound. The wait for the server's exit once it has ended
-\ stdout and stderr is not bounded. Past its bound, any kind kills the server
-\ and fails by name. The suite's CPU and wall budgets bound a sequence of stuck
-\ conversations.
+\ none of that changes when the host is busy, so no wait in a conversation has
+\ a clock: a conversation waits for its server however long it runs, compiling
+\ its own source on a starved host included. A server that hangs is named by
+\ its WAIT line.
 \
 \ The refs-halt cases test the input that comes while a request checks the
 \ files it gathers from. The documents are opened and the request asked in one
@@ -714,10 +707,8 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/test/assert.f
-require src/lib/test/eval.f
 require tools/lsp-check.f
 require src/lib/test/ending.f
-require src/lib/test/subject.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/heap.f
@@ -750,9 +741,6 @@ using BUF
 
 \ ---- storage ------------------------------------------------------------------
 
-8000 constant CONVERSATION-MS
-60000 constant CHECKED-MS
-
 $10000 constant OUT-CAP
 $1000 constant ERR-CAP
 32000 constant BIG-LINES                 \ big-frame's document, 22 bytes a line escaped
@@ -781,7 +769,6 @@ TYPED-VARIABLE IN-W fd                   \ a held conversation's ends of the ser
 TYPED-VARIABLE OUT-R fd                  \ stdout
 TYPED-VARIABLE ERR-R fd                  \ and stderr,
 TYPED-VARIABLE OUT-OPEN bool             \ whether its stdout end is still open,
-variable DEADLINE                        \ the mono-ns time its waits run out,
 variable SENT                            \ and the bytes of its input written
 
 PATH-CAP 3 * 7 + SPAN-BUFFER: URI-SPAN  \ a file URI: file:// and each byte escaped
@@ -1121,33 +1108,12 @@ variable OPEN-N
    s" .out" TRACE$ OUT$ FS:APPEND-FILE
    s" .err" TRACE$ ERR$ FS:APPEND-FILE ;
 
-\ The server ended so, and must have exited with this code; past its deadline,
-\ the conversation and what the server wrote are printed.
+\ The server ended so, and must have exited with this code; otherwise the
+\ conversation and what the server wrote are printed.
 : EXITED ( PROCESS:ending n -- )
    {: r want:n :}
    LABEL$ T-LABEL IN$ OUT$ ERR$ r want T-ENDING-EXITED=
    r PROCESS:ENDING>RC RC>N ARCHIVE ;
-
-\ Exercise this adapter's timeout arm without waiting for a slow server.
-: TIMEOUT-EXIT-PROBE ( -- )
-   s" timed-out conversation" CONVERSATION
-   s" timeout input" IN+
-   s" timeout stdout" dup STR:LEN OUT-LEN ! OUT-SPAN SPAN:COPY
-   s" timeout stderr" dup STR:LEN ERR-LEN ! ERR-SPAN SPAN:COPY
-   PROCESS-ENDING:TIMEOUT 0 EXITED ;
-
-: TEST-EXIT-TIMEOUT ( -- )
-   s" LSP timeout reports the conversation and both streams" T-LABEL
-   s" package LSP-TEST TIMEOUT-EXIT-PROBE ;package" {: src:str :}
-   src OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN
-   CONVERSATION-MS >MS SUBJECT:RUN {: outu:len erru:len r :}
-   src OUT-SPAN SPAN:$ STR:DATA outu LEN>N >str
-   ERR-SPAN SPAN:$ STR:DATA erru LEN>N >str r EXIT-STATUS:UNCAUGHT T-ENDING-EXITED=
-   OUT-SPAN SPAN:$ STR:DATA outu LEN>N >str s" timed-out conversation" STR:CONTAINS? TTRUE
-   OUT-SPAN SPAN:$ STR:DATA outu LEN>N >str s" timeout input" STR:CONTAINS? TTRUE
-   OUT-SPAN SPAN:$ STR:DATA outu LEN>N >str s" timeout stdout" STR:CONTAINS? TTRUE
-   OUT-SPAN SPAN:$ STR:DATA outu LEN>N >str s" timeout stderr" STR:CONTAINS? TTRUE
-   ERR-SPAN SPAN:$ STR:DATA erru LEN>N >str E-PROC-TIMEOUT TEST-EVAL:THROWN-HEAD$ STR:CONTAINS? TTRUE ;
 
 : TOOK ( n -- )
    {: ns:n :}
@@ -1169,7 +1135,7 @@ variable OPEN-N
    {: rc:n :}
    IN$ STR:LEN PROCESS:STDIN-CHUNK-CAP <= s" input past one write" HOLDS
    mono-ns {: t0:n :}
-   STAGED IN$ OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN CONVERSATION-MS >MS
+   STAGED IN$ OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN PROCESS:WAIT-FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME {: o:len e:len r :}
    mono-ns t0 - TOOK
    o LEN>N OUT-LEN !
@@ -1260,58 +1226,56 @@ variable OPEN-N
    {: i:fd o:fd e:fd :}
    STAGED i o e PROC-SPAWN-ARGV-ENV-IO ;
 
-\ Waits until the descriptor holds a byte or its end; past the deadline, a
-\ mono-ns time, it throws E-PROC-TIMEOUT.
-: AWAIT ( fd n -- )
-   PROCESS:LEFT-MS PROCESS:POLL-IN-OR-TIMEOUT drop ;
+\ Waits until the descriptor holds a byte or its end, however long that takes:
+\ a negative ms is an unbounded poll.
+: AWAIT ( fd -- )
+   -1 >MS PROCESS:POLL-IN-OR-TIMEOUT drop ;
 
 \ A wait promises one byte, and READ-EXACT reads until its span is full, so each
 \ read asks for one.
-: BYTE ( n fd SPAN:span<u8> n -- bool )
-   {: got:n f:fd dst deadline:n :}
-   f deadline AWAIT
+: BYTE ( n fd SPAN:span<u8> -- bool )
+   {: got:n f:fd dst :}
+   f AWAIT
    f dst got SPAN:SKIP 1 SPAN:TAKE FD:READ-EXACT MATCH FD:fill
       full OF true ENDOF
       eof OF drop false ENDOF
    ;MATCH ;
 
-: DRAIN ( fd SPAN:span<u8> ^n n -- )
-   {: f:fd dst len:^ deadline:n :}
+: DRAIN ( fd SPAN:span<u8> ^n -- )
+   {: f:fd dst len:^ :}
    len @ begin
       dup len !
-      dup dst SPAN:LEN < if dup f dst deadline BYTE else false then
+      dup dst SPAN:LEN < if dup f dst BYTE else false then
    while 1+ repeat drop ;
 
 : KILLED ( pid -- PROCESS:status )
    dup PROCESS:SIGKILL PROCESS:KILL-RAW drop
    PROCESS:WAIT ;
 
-\ The server's outcome once its output is read. A wait that ran out kills it,
-\ and the outcome is a timeout, as a capture's is; any other throw goes on.
+\ The server's outcome once its output is read. A throw while reading kills it
+\ and goes on.
 : SETTLED ( n pid -- PROCESS:ending )
    {: code:n pid :}
    code 0= if pid PROCESS:WAIT PROCESS:STATUS>ENDING exit then
    pid KILLED drop
-   code E-PROC-TIMEOUT <> if code throw then
-   PROCESS-ENDING:TIMEOUT ;
+   code throw ;
 
-: FIRST-BYTE ( fd fd n -- )
-   {: in-w:fd out-r:fd deadline:n :}
-   out-r deadline [: 2dup AWAIT ;] catch {: code:n :}
-   2drop
+: FIRST-BYTE ( fd fd -- )
+   {: in-w:fd out-r:fd :}
+   out-r [: dup AWAIT ;] catch {: code:n :}
+   drop
    in-w FD>N close
    code 0<> if code throw then ;
 
 : HEAR-AT-ONCE ( fd fd fd -- fd fd fd )
    {: in-w:fd out-r:fd err-r:fd :}
-   CONVERSATION-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
-   in-w out-r deadline FIRST-BYTE
-   out-r OUT-SPAN OUT-LEN deadline DRAIN
-   err-r ERR-SPAN ERR-LEN deadline DRAIN
+   in-w out-r FIRST-BYTE
+   out-r OUT-SPAN OUT-LEN DRAIN
+   err-r ERR-SPAN ERR-LEN DRAIN
    in-w out-r err-r ;
 
 : HEAR-ERR ( fd -- fd )
-   dup ERR-SPAN ERR-LEN CONVERSATION-MS >MS PROCESS:DEADLINE-AT DRAIN ;
+   dup ERR-SPAN ERR-LEN DRAIN ;
 
 \ The reply to initialize starts while the input stays open: a server that
 \ waited for more input, or for its end, would never answer a client waiting
@@ -1495,7 +1459,7 @@ variable OPEN-N
 
 : WRITABLE ( -- )
    IN-W @ FD:POLLOUT PROCESS:PFD!
-   1 DEADLINE @ PROCESS:LEFT-MS PROCESS:POLL drop ;
+   1 -1 >MS PROCESS:POLL drop ;
 
 : PIECE ( -- )
    IN$ {: a:str :}
@@ -1504,13 +1468,13 @@ variable OPEN-N
    IN-W @ a STR:DATA SENT @ + k >str FD:WRITE-FULL
    k SENT +! ;
 
-\ Writes the input not yet written piece by piece, so a server that stopped
-\ reading cannot hold the test past DEADLINE.
+\ Writes the input not yet written piece by piece, each once the pipe has room
+\ for it.
 : STREAM ( -- )
    begin SENT @ IN$ STR:LEN < while PIECE repeat ;
 
-\ A long turn, including one with long document paths, is streamed under the
-\ same deadline rather than rejected by the test.
+\ A long turn, including one with long document paths, is streamed rather than
+\ rejected by the test.
 : SAY ( -- )
    IN$ {: a:str :}
    a STR:LEN SENT @ - {: left:n :}
@@ -1532,25 +1496,16 @@ variable OPEN-N
 : HEAR ( -- )
    begin
       WHOLE? 0= OUT-LEN @ OUT-SPAN SPAN:LEN < and OUT-OPEN @ and if
-         OUT-LEN @ OUT-R @ OUT-SPAN DEADLINE @ BYTE
+         OUT-LEN @ OUT-R @ OUT-SPAN BYTE
       else false then
    while 1 OUT-LEN +! repeat ;
-
-\ The text must not live in SB, where HEAR builds frame headers.
-: HEAR-FOR ( str -- )
-   {: t:str :}
-   [: HEAR ;] catch {: code:n :}
-   code E-PROC-TIMEOUT = if
-      LABEL$ type s" : waiting for " type t type cr
-   then
-   code 0<> if code throw then ;
 
 : PUBLISHED ( str -- )
    {: u:str :}
    MSG-CLEAR
    s\" {\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" MSG+
    u MSG+ s\" ,\"diagnostics\":[]}}" MSG+
-   MSG$ HEAR-FOR
+   HEAR
    MSG$ HEARD ;
 
 : SESSION-CAPABILITIES ( -- )  SHARED? @ 0= if HEAR CAPABILITIES then ;
@@ -1560,21 +1515,20 @@ variable OPEN-N
 : LOGGED ( -- )
    begin
       ERR-LEN @ WANT$ STR:LEN < ERR-LEN @ ERR-SPAN SPAN:LEN < and if
-         ERR-LEN @ ERR-R @ ERR-SPAN DEADLINE @ BYTE
+         ERR-LEN @ ERR-R @ ERR-SPAN BYTE
       else false then
    while 1 ERR-LEN +! repeat ;
 
 : DRAINED ( -- )
-   OUT-R @ OUT-SPAN OUT-LEN DEADLINE @ DRAIN
-   ERR-R @ ERR-SPAN ERR-LEN DEADLINE @ DRAIN ;
+   OUT-R @ OUT-SPAN OUT-LEN DRAIN
+   ERR-R @ ERR-SPAN ERR-LEN DRAIN ;
 
 : FINISHED ( [ -- ] -- )
    execute
    SIGN-OFF
    SAY ;
 
-\ Holds the conversation BODY writes, every wait against one deadline
-\ CHECKED-MS from its start.
+\ Holds the conversation BODY writes.
 : HELD-BY ( [ -- ] n -- bool )
    {: body rc:n :}
    FD:PIPE-PAIR {: in-r:fd in-w:fd :}
@@ -1594,7 +1548,6 @@ variable OPEN-N
    err-r ERR-R !
    0 SENT !
    mono-ns {: t0:n :}
-   CHECKED-MS >MS PROCESS:DEADLINE-AT DEADLINE !
    body catch {: code:n :}
    in-w FD>N close
    code 0= if [: DRAINED ;] catch else code then {: why:n :}
@@ -1602,12 +1555,8 @@ variable OPEN-N
    out-r FD>N close
    err-r FD>N close
    mono-ns t0 - TOOK
-   why 0= why E-PROC-TIMEOUT = or if
-      why pid SETTLED
-   else
-      pid KILLED PROCESS:STATUS>ENDING
-   then {: r :}
-   why E-PROC-TIMEOUT <> if
+   why 0= if pid PROCESS:WAIT else pid KILLED then PROCESS:STATUS>ENDING {: r :}
+   why 0<> if
       SB-RESET LABEL$ SB-APPEND s" : throw" SB-APPEND SB$ T-LABEL
       why 0 T=
    then
@@ -1626,10 +1575,10 @@ variable PACKET-NEXT                     \ where the check's next packet starts
 
 \ The test's own check of the text as the file at PATH, with the documents open
 \ that OPEN gives, whose packets and prose the server's check of them must
-\ publish and write, given what is left of the conversation's time.
+\ publish and write, given the time the server gives the same check.
 : CHECKS-WITH ( str str [ [ str str -- ] -- ] -- )
    0 PACKET-NEXT !
-   DEADLINE @ PROCESS:LEFT-MS true LSP-CHECK:VERIFY-BYTES MATCH LSP-CHECK:verdict
+   LSP-CHECK:CHECK-MS >MS true LSP-CHECK:VERIFY-BYTES MATCH LSP-CHECK:verdict
       verified OF ENDOF
       rejected OF ENDOF
       engine-provided OF ENDOF
@@ -1752,7 +1701,7 @@ variable PACKET-NEXT                     \ where the check's next packet starts
 
 : PUBLISHES ( -- )
    s" ]}}" EXP+
-   EXP$ HEAR-FOR
+   HEAR
    EXP$ HEARD ;
 
 \ A batch of independent opens can publish in any order.
@@ -1761,18 +1710,11 @@ variable PACKET-NEXT                     \ where the check's next packet starts
 3 TYPED-BUFFER PUB-USED bool
 variable PUB-COUNT
 
-: BATCH-WAIT$ ( n n -- str )
-   {: heard:n count:n :}
-   MSG-CLEAR
-   s" a publication of the batch, " MSG+ heard INT$ MSG+
-   s"  of " MSG+ count INT$ MSG+ s"  heard" MSG+
-   MSG$ ;
-
 : PUBLISH-BATCH ( n -- )
    {: count:n :}
    count PUB-COUNT !
    count 0 ?do
-      i count BATCH-WAIT$ HEAR-FOR NEXT-BODY {: body:str :}
+      HEAR NEXT-BODY {: body:str :}
       body STR:DATA PUB-BODIES i ptr-field !
       body STR:LEN i PUB-LENS !
       false i PUB-USED !
@@ -1817,7 +1759,6 @@ variable PUB-COUNT
    s CONVERSATION
    SHARED? @ 0= if turns HELD exit then
    0 SENT !
-   CHECKED-MS >MS PROCESS:DEADLINE-AT DEADLINE !
    s" " ARTIFACT$ FS:MAKE-DIR
    turns execute
    LOGGED
@@ -1955,7 +1896,7 @@ variable PUB-COUNT
    s\" \"message\":\"1:112: expected a member name not used before in " MSG+
    s\" this object, found `\\\"textDocument\\\"`; " MSG+
    s\" remove the repeated member\"}}" MSG+
-   MSG$ HEAR-FOR
+   HEAR
    MSG$ HEARD ;
 
 : BAD-CHANGES ( -- )
@@ -4124,7 +4065,7 @@ create WAS-B HDR-BYTES allot
    s\" package R\npublic\ninclude id-inc.f\n;package\n: ID-R ( -- n ) R:K ;\n" ;
 
 : ID-CHECK ( str str -- bool )
-   [: drop ;] CHECKED-MS >MS true LSP-CHECK:VERIFY-BYTES MATCH LSP-CHECK:verdict
+   [: drop ;] LSP-CHECK:CHECK-MS >MS true LSP-CHECK:VERIFY-BYTES MATCH LSP-CHECK:verdict
       verified OF true ENDOF
       rejected OF false ENDOF
       engine-provided OF false ENDOF
@@ -6920,8 +6861,7 @@ variable PROBE-DECLS
    SESSION-CASES @ execute
    false SHARED? !
    SESSION$ CONVERSATION
-   0 SENT !
-   CHECKED-MS >MS PROCESS:DEADLINE-AT DEADLINE ! ;
+   0 SENT ! ;
 
 : SESSION-RUN ( str [ -- ] [ -- renders nominal roots ] -- )
    {: a:str init cases :}
@@ -7228,7 +7168,6 @@ public
 
 : TEST ( -- )
    TEST-INIT
-   TEST-EXIT-TIMEOUT
    TEST-LIFECYCLE
    TEST-ANSWERS-AT-ONCE
    TEST-EXIT-WITHOUT-SHUTDOWN
