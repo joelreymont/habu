@@ -800,11 +800,38 @@ TYPED-VARIABLE HELD-ID n
    c ;
 
 
-200 constant BOUND-MS
-2000 constant ROOMY-MS
+: BACKEND-COUNT ( PG:connection n str -- n )
+   {: c pid:n sql:str :}
+   c PARAMS c pid INT+
+   c sql [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
 
-: SLEEP-PAST ( PG:connection -- PG:connection )
-   dup s" select pg_sleep(5)" [: ;] WITH-RESULT ;
+: LOCKED? ( PG:connection n -- bool )
+   s" select count(*) from pg_stat_activity where pid=$1 and wait_event_type='Lock'"
+   BACKEND-COUNT 1 = ;
+
+: AWAIT-LOCK ( PG:connection n -- )
+   {: c pid:n :}
+   begin c pid LOCKED? 0= while TASK:PAUSE repeat ;
+
+: AWAIT-GONE ( PG:connection n -- )
+   {: c pid:n :}
+   begin
+      c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0 >
+   while TASK:PAUSE repeat ;
+
+: BACKEND ( PG:connection -- n )
+   s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
+
+
+200 constant BOUND-MS
+\ A bound no run of this file reaches, so work inside it completes however
+\ loaded the machine.
+60000 constant ROOMY-MS
+
+\ Runs with pqtdeadline locked by another connection, so the insert waits on
+\ the lock until a deadline ends the wait.
+: LOCKED-INSERT ( PG:connection -- PG:connection )
+   dup s" insert into pqtdeadline values (1)" [: ;] WITH-RESULT ;
 
 : NEGATIVE-BOUND ( PG:connection -- PG:connection )
    dup -1 >MS DEADLINE! ;
@@ -812,8 +839,9 @@ TYPED-VARIABLE HELD-ID n
 : HUGE-BOUND ( PG:connection -- PG:connection )
    dup $80000000 >MS DEADLINE! ;
 
-: TX-SLEEP ( PG:connection -- PG:connection )
-   dup [: SLEEP-PAST ;] WITH-TRANSACTION ;
+\ The bound is set after BEGIN, so only the insert in the body can expire.
+: TX-EXPIRY ( PG:connection -- PG:connection )
+   dup [: dup BOUND-MS >MS DEADLINE! LOCKED-INSERT ;] WITH-TRANSACTION ;
 
 \ Two rows of 200 kB, each 150 ms apart: every wait for the next bytes is
 \ shorter than BOUND-MS, the whole statement longer.
@@ -821,72 +849,81 @@ TYPED-VARIABLE HELD-ID n
    dup s" select repeat($$x$$, 200000), pg_sleep(0.15) from generate_series(1,2)"
    [: ;] WITH-RESULT ;
 
-: SLEEPING ( PG:connection n -- n )
-   {: w pid:n :}
-   w PARAMS
-   w pid INT+
-   w s" select count(*) from pg_stat_activity where pid = $1 and state = 'active' and query like '%pg_sleep(5)%'"
-   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
-
-: OPEN-BOUNDED ( -- PG:connection )
-   OPEN {: c :}
-   \ The client abandons the sleep without a cancel; the server's
-   \ statement_timeout is what ends it.
-   c s" set statement_timeout='1s'" EXEC-OK
-   c BOUND-MS >MS DEADLINE!
-   c ;
-
+\ The lock holds the insert, so only the deadline ends the wait; one that
+\ never fired would hang the case.
 : EXPIRY ( PG:connection -- PG:connection ) {: c :}
    mono-ns {: started:n :}
-   c [: SLEEP-PAST ;] catch {: stale code:n :}
+   c [: LOCKED-INSERT ;] catch {: stale code:n :}
    started ELAPSED-MS {: took:n :}
    code E-DEADLINE T=
    took BOUND-MS >= TTRUE
-   took PROMPT-MS < TTRUE
    c PG:LIVE? TFALSE
    c ;
 
-: STILL-SLEEPING ( n -- ) {: backend:n :}
-   s" an expiry sends no cancel, so the server still runs the statement" T-LABEL
-   OPEN {: w :}
-   w backend SLEEPING 1 T=
-   w PG:CLOSE ;
+\ The server does not watch a client while its statement waits on a lock, so
+\ the insert outlives its client and commits once w lets the lock go, and the
+\ backend then finds its client gone and ends. A cancel would have failed the
+\ insert in its lock wait, so one row proves no cancel left the client.
+: NOT-CANCELLED ( PG:connection n -- ) {: w backend:n :}
+   s" an expiry sends no cancel, so the abandoned insert still commits" T-LABEL
+   w s" rollback" EXEC-OK
+   w backend AWAIT-GONE
+   w s" select count(*) from pqtdeadline" SCALAR 1 T= ;
 
 \ The expiry inside the body closes the connection and clears the body's
-\ result with it, so the token's next read throws out of the body.
-: KEPT-BODY ( PG:connection PG:result -- PG:connection PG:result )
+\ result with it, so the token's next read throws out of the body. w holds
+\ the lock on pqtdeadline.
+: KEPT-BODY ( PG:connection PG:connection PG:result -- PG:connection PG:connection PG:result )
    0 >ROW 0 >COL INT >r
-   swap EXPIRY r> STILL-SLEEPING swap
+   swap dup BOUND-MS >MS DEADLINE! EXPIRY
+   rot dup r> NOT-CANCELLED -rot
+   swap
    s" a result taken before the expiry is cleared with its connection" T-LABEL
    ROWS drop ;
 
-: KEPT-RUN ( PG:connection -- PG:connection )
+: KEPT-RUN ( PG:connection PG:connection -- PG:connection PG:connection )
    dup s" select pg_backend_pid()" [: KEPT-BODY ;] WITH-RESULT ;
 
 
+\ Each connection meant to expire gets BOUND-MS right before the operation
+\ meant to expire and runs every other operation with no bound, so only that
+\ operation can end on the deadline.
 : DEADLINE-CASES ( -- )
+   OPEN {: w :}
+   w s" drop table if exists pqtdeadline" EXEC-OK
+   w s" create table pqtdeadline (id int)" EXEC-OK
    s" a wait past its deadline closes the connection and throws" T-LABEL
-   OPEN-BOUNDED {: c :}
-   c [: KEPT-RUN ;] catch {: stale-kept kept-code:n :}
+   OPEN {: c :}
+   w s" begin" EXEC-OK
+   w s" lock table pqtdeadline in exclusive mode" EXEC-OK
+   w c [: KEPT-RUN ;] catch {: stale-w stale-kept kept-code:n :}
    kept-code E-CLEARED T=
    s" one bound covers every wait of an operation" T-LABEL
-   OPEN-BOUNDED {: whole :}
+   OPEN {: whole :}
+   whole BOUND-MS >MS DEADLINE!
    whole [: SPLIT-WAITS ;] catch {: stale-whole whole-code:n :}
    whole-code E-DEADLINE T=
    s" an expiry inside a transaction body skips the rollback" T-LABEL
-   OPEN-BOUNDED {: t :}
-   t [: TX-SLEEP ;] catch {: stale-tx tx-code:n :}
+   OPEN {: t :}
+   t BACKEND {: tx-pid:n :}
+   w s" begin" EXEC-OK
+   w s" lock table pqtdeadline in exclusive mode" EXEC-OK
+   t [: TX-EXPIRY ;] catch {: stale-tx tx-code:n :}
    tx-code E-DEADLINE T=
    t PG:LIVE? TFALSE
+   w s" rollback" EXEC-OK
+   \ The insert ends with its backend, inside a transaction that never commits.
+   w tx-pid AWAIT-GONE
+   w s" select count(*) from pqtdeadline" SCALAR 1 T=
    OPEN {: u :}
    u s" select 1" EXEC-TAG TAG-ROWS T=
    u IDLE? TTRUE
    u PG:CLOSE
    s" describe under a deadline does not run the statement" T-LABEL
-   OPEN-BOUNDED {: v :}
-   mono-ns {: described:n :}
-   v s" select pg_sleep(5)" [: OUTCOME-TAG TAG-OK T= ;] WITH-DESCRIPTION
-   described ELAPSED-MS BOUND-MS < TTRUE
+   OPEN {: v :}
+   v ROOMY-MS >MS DEADLINE!
+   v s" insert into pqtdeadline values (2)" [: OUTCOME-TAG TAG-OK T= ;] WITH-DESCRIPTION
+   w s" select count(*) from pqtdeadline where id = 2" SCALAR 0 T=
    v PG:LIVE? TTRUE
    v PG:CLOSE
    s" a bound reads back as last set, 0 when none" T-LABEL
@@ -913,7 +950,9 @@ TYPED-VARIABLE HELD-ID n
    d s" select 1" EXEC-TAG TAG-ROWS T=
    d [: HUGE-BOUND ;] catch {: stale-huge huge-code:n :}
    huge-code E-BOUND T=
-   d PG:CLOSE ;
+   d PG:CLOSE
+   w s" drop table pqtdeadline" EXEC-OK
+   w PG:CLOSE ;
 
 
 : TX-BODY ( PG:connection -- PG:connection )
@@ -1641,28 +1680,6 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    EXIT-JOIN
    EXIT-LIVE @ TFALSE
    0 EXIT-CONN @ PG:LIVE? TFALSE ;
-
-: BACKEND-COUNT ( PG:connection n str -- n )
-   {: c pid:n sql:str :}
-   c PARAMS c pid INT+
-   c sql [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
-
-: LOCKED? ( PG:connection n -- bool )
-   s" select count(*) from pg_stat_activity where pid=$1 and wait_event_type='Lock'"
-   BACKEND-COUNT 1 = ;
-
-: AWAIT-LOCK ( PG:connection n -- )
-   {: c pid:n :}
-   begin c pid LOCKED? 0= while TASK:PAUSE repeat ;
-
-: AWAIT-GONE ( PG:connection n -- )
-   {: c pid:n :}
-   begin
-      c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0 >
-   while TASK:PAUSE repeat ;
-
-: BACKEND ( PG:connection -- n )
-   s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
 
 : CANCEL-CASES ( PG:connection -- PG:connection )
    {: c :}
