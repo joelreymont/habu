@@ -29,6 +29,7 @@ public
    s s" false" STR:=CI if s" WKWORDS:NO" exit then
    s s" NULL-PTR" STR:=CI if s" WKWORDS:NIL" exit then
    s s" data-base" STR:=CI if s" WKWORDS:DATA-START" exit then
+   s s" page-bytes" STR:=CI if s" WKWORDS:PAGE" exit then
    s s" +!" STR:=CI if s" WKWORDS:ADD-STORE" exit then
    s s" BYTE-COPY-LEN" STR:=CI if s" WKWORDS:COPY-LEN" exit then
    s s" BYTE-COPY" STR:=CI if s" WKWORDS:COPY-BYTES" exit then

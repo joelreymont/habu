@@ -34,6 +34,8 @@ public
 : DATA-START ( -- ^n )
    WPROF:DATA-VA >DATA ;
 
+: PAGE ( -- n ) WPROF:PAGE-BYTES ;
+
 : ADD-STORE ( n ^n -- )
    {: amount:n cell:^ :}
    cell @ amount + cell ! ;

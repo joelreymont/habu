@@ -82,10 +82,12 @@ STRUCTURE arena OPAQUE DERIVE addr
 
 private
 
-\ The page macOS arm64 maps: on pages no larger, PEAK never counts less than
-\ the kernel maps.
-16384 constant GRANULE
-65536 constant LARGEST             \ the most a chain chunk grows to
+EXPORT BOOT:page-bytes
+
+\ The running process's page, at least 16 KiB so 4 KiB pages map no more
+\ often: PEAK never counts less than the kernel maps.
+: GRANULE ( -- n ) page-bytes 16384 max ;
+: LARGEST ( -- n ) GRANULE 4 * ;  \ the most a chain chunk grows to
 ARENA-BYTES constant EMPTY         \ an empty arena's position
 
 \ Each cell is 0 or a zeroed first chunk no arena holds. A task takes or gives

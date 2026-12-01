@@ -56,6 +56,7 @@ require src/lib/span.f
 require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/memory.f
+require src/lib/os-memory.f
 require src/lib/task.f
 require src/lib/adt/result.f                 \ a halted task's join answer is MATCHed
 require src/lib/test/wait.f
@@ -68,12 +69,13 @@ package ARENA-TEST
 variable BAD                       \ failed checks inside a loop
 variable ORDER                     \ the ids actions saw in run order, a digit each
 
-16384 constant FIRST               \ a granule: a first chunk's bytes
-65536 constant LARGEST             \ the most a chain chunk grows to
+\ A granule, the host's page but 16 KiB at least: a first chunk's bytes.
+: FIRST ( -- n ) OS-MEMORY:PAGE-SIZE 16384 max ;
+: LARGEST ( -- n ) FIRST 4 * ;     \ the most a chain chunk grows to
 3 cells constant RECORD            \ a chunk's record
 4 cells constant ALONE-RECORD      \ the record a block alone bumps
-FIRST 5 * constant BIG             \ a request past the first chunk
-FIRST 10 * constant BIGGER         \ a request past the first chunk and BIG
+: BIG ( -- n ) FIRST 5 * ;         \ a request past the first chunk
+: BIGGER ( -- n ) FIRST 10 * ;     \ a request past the first chunk and BIG
 
 : CHECK ( bool -- ) 0= if 1 BAD +! then ;
 : ALIGNED? ( ^u8 -- bool ) NULL-PTR - CELL mod 0= ;

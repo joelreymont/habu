@@ -327,6 +327,24 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WASM-HARNESS:OUT$ SHA-HOST$ T$= ;
 
 
+\ The program arena.f prints a new arena's PEAK, then its PEAK after two
+\ requests of 40000 bytes, the second past the first chunk's room.
+: ARENA! ( -- )
+   SB-RESET
+   S\" require src/lib/arena.f\n: MAIN ( -- ) ARENA:NEW {: a:^ARENA:arena :}\n" SB-APPEND
+   S\"    a ARENA:PEAK .  a 40000 ARENA:ALLOC 2drop  a 40000 ARENA:ALLOC 2drop\n" SB-APPEND
+   S\"    a ARENA:PEAK .  a ARENA:RELEASE ;\n" SB-APPEND
+   SB$ s" arena.f" SOURCE! ;
+
+\ Wasm maps 64 KiB pages: the first chunk is one and the next is two.
+: ARENA-CASE ( -- )
+   ARENA!
+   s" an arena's PEAK counts the whole 64 KiB pages a module maps" T-LABEL
+   s" arena.wasm" BUILD 0 T=
+   RAN 0 T=
+   WASM-HARNESS:OUT$ S\" 65536\n196608\n" T$= ;
+
+
 \ The program nan.f prints the bits of a made NaN, then of a NaN operand on the
 \ left, on the right, the left of two, and under a unary word.
 : NAN! ( -- )
@@ -841,6 +859,7 @@ public
    FLOAT-CASE
    LOOP-CASE
    SHA-CASE
+   ARENA-CASE
    NAN-CASE
    TWICE-CASE
    DEFER-CASE
