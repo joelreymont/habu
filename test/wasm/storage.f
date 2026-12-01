@@ -132,6 +132,18 @@ public
    q p SAME .
    q 65536 munmap . ;
 
+\ A 64 KiB buffer at memory's end, doubled to 8 MiB, stays and keeps its byte;
+\ memory grows by the buffer alone, so the next page maps right past its end.
+: DOUBLING ( -- )
+   65536 BYTES-RESERVE
+   0 BYTES FIRST !
+   77 0 BYTES c!
+   8 1 do  65536 i lshift BYTES-RESERVE  loop
+   0 BYTES FIRST @ SAME .
+   0 BYTES c@ .
+   65536 map-anon . {: q:^ :}
+   q byte-view 0 BYTES - . ;
+
 private
 
 \ A page grows into the first page of the three-page free run after it, cleared

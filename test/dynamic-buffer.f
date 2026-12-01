@@ -157,6 +157,25 @@ TYPED-VARIABLE DB-RUN PROP:config
    DB-MODEL-P @
    DB-MOST cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
+\ Elements from..to-1 of CELLROW hold their indices, and how many below count
+\ do not.
+: CELL-FILL ( n n -- ) {: from:n to:n :} to from ?do i i CELLROW ! loop ;
+: CELL-MISSES ( n -- n ) {: count:n :} 0 count 0 ?do i CELLROW @ i <> if 1+ then loop ;
+: CELL-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 8 / CELLROW-RESERVE ;
+
+\ Doubling from one cell to 8 MiB keeps every element: from 64 KiB on, each
+\ growth resizes the buffer's mapping, and a resize it rejects keeps them too.
+: GROWN-ROWS ( -- )
+   21 0 ?do
+      1 i lshift {: count:n :}
+      count CELLROW-RESERVE
+      count 2 / count CELL-FILL
+      count CELL-MISSES 0 T=
+   loop
+   ['] CELL-MAP-FAIL E-MEM-MAP TTHROWS
+   1 20 lshift CELL-MISSES 0 T=
+   CELLROW-RELEASE ;
+
 \ A resize keeps the first min(old, new) bytes; a new size not above zero
 \ answers the address and -1 and leaves the mapping as it was.
 : MREMAP-ROWS ( -- )
@@ -204,6 +223,7 @@ TYPED-VARIABLE DB-RUN PROP:config
    ADDRS-RELEASE
    BYTE-ROWS
    DB-PROPERTY
+   GROWN-ROWS
    MREMAP-ROWS
    WIDE-ROWS
    T-REPORT ;

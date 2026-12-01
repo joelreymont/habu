@@ -83,6 +83,11 @@ variable FILE-U
 : REJECTED$ ( -- str )
    S\" 0\n-1\n-1\n-1\n-1\n-1\n0\n0\n1\n0\n" ;
 
+\ Whether the buffer stayed, its first byte, the next map's ior and its distance
+\ from the buffer.
+: DOUBLING$ ( -- str )
+   S\" 1\n77\n0\n8388608\n" ;
+
 \ FOLLOWED's lines, SHORT's, MOVED's, SHRUNK's and UNRESIZED's.
 : REMAP$ ( -- str )
    S\" 0\n0\n0\n0\n1\n5\n0\n0\n131072\n0\n0\n0\n0\n1\n5\n0\n6\n0\n196608\n0\n0\n0\n0\n9\n0\n1\n0\n0\n1\n3\n0\n65536\n0\n-1\n1\n-1\n1\n-1\n1\n7\n0\n65536\n" ;
@@ -106,6 +111,8 @@ public
    s" WSTORE:INSIDE" s" inside" INSIDE$ TRAPPED ENTRY-CASE
    s" a zero length, an unaligned address, a negative length, a length past 2^32 and an address past 2^32 are rejected" T-LABEL
    s" WSTORE:REJECTED" s" rejected" REJECTED$ 0 ENTRY-CASE
+   s" a buffer doubled to 8 MiB at memory's end stays in place and grows memory by itself alone" T-LABEL
+   s" WSTORE:DOUBLING" s" doubling" DOUBLING$ 0 ENTRY-CASE
    s" a run grows in place into a free run after it and through memory's end, moves, shrinks, and keeps its place on a size it rejects or memory cannot hold" T-LABEL
    s" WSTORE:REMAP" s" remap" REMAP$ 0 ENTRY-CASE
    T-REPORT ;

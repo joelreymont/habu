@@ -62,14 +62,19 @@ CAST: >STORAGE ( ^u8 -- ^a )
       EXIT-STATUS:SYSTEM die
    then ;
 
-\ Fresh storage is taken first, then pointer, capacity and the old storage's
-\ return: a fork child holds no capacity its storage lacks and no freed pointer.
+\ Pointer before capacity: a fork child holds no capacity its storage lacks;
+\ fresh before the old's return and a remap in the fork lock: no freed storage.
 : GROW ( n ^^a ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
    \ cap exceeds old, so a small cap makes both blocks.
    old 0 <> cap SMALL? and if
       cb @ byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
+   then
+   old SMALL? 0= if
+      [: cb @ old cap mremap dup 0< if nip else drop cb ! cap ctl ! 0 then ;]
+      BLOCK-HEAP:ACROSS-FORK 0< if cap s" a dynamic buffer" REJECTION:MAP-PASS then
+      exit
    then
    cap TAKE {: fresh:^ :}
    old 0= if fresh cb ! cap ctl ! exit then

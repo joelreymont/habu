@@ -268,8 +268,8 @@ public
    UNLOCK ;
 
 
-\ Runs a fork with the lock held: a child forked mid-change could neither wait
-\ for that task nor resume it. Parent and child each unlock their own copy.
+\ Runs the quotation with the lock held, so a fork lands before or after it,
+\ never inside. Parent and child each unlock their own copy.
 : ACROSS-FORK ( [ -- n ] -- n )
    LOCK [: UNLOCK ;] finally ;
 
