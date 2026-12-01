@@ -12,6 +12,7 @@ require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-alias.f
+require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f

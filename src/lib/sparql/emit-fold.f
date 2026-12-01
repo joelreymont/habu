@@ -1,0 +1,838 @@
+\ A group's fold: its join, OPTIONAL and MINUS steps, the OPTIONAL after a
+\ slice, rows unions, connected order, GROUP and EXISTS.
+
+require src/lib/sparql/store.f
+require src/lib/map.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/map-core.f
+require src/lib/sparql/expression.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
+require src/lib/sort.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
+require src/lib/sparql/emit-narrow.f
+require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-union.f
+require src/lib/sparql/emit-filter.f
+require src/lib/sparql/emit-item.f
+require src/lib/sparql/emit-reads.f
+require src/lib/sparql/emit-arms.f
+require src/lib/sparql/emit-alias.f
+require src/lib/sparql/emit-walk.f
+
+package SPARQL
+private
+
+\ Joins item at, a derived table or a triple of one description source,
+\ into r less SETTLED; the drivers after it before index to join this r.
+: JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
+   {: plan items:^ at:n to:n r:^ :}
+   items at VEC:AT {: it:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   it ITEM-NODE @ 0<> if
+      plan WORK-ARENA {: work:^ :}
+      work ARENA:MARK {: mark:n :}
+      plan it LIVE-RECS {: recs:^ :}
+      plan items at to recs r SINGLE-SQL {: occs:^ :}
+      plan scope occs SETTLED {: done:^ :}
+      plan scope occs r RELATION-WHERE @ false MEET-ALL
+      r done FORGET-ALL
+      work mark ARENA:CUT exit
+   then
+   r RELATION-FROM @ {: from:^ :}
+   from s"  CROSS JOIN " +SEP
+   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
+
+\ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
+\ in on: a group in parentheses, its WHERE in on, else a derived table.
+: +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- )
+   {: plan it:^ r:^ on:^ :}
+   it ITEM-WHERE @ {: where:^ :}
+   where NULL-PTR = if
+      plan it ITEM-TABLE @ it ITEM-COLUMNS @ r on ADOPT-TABLE exit
+   then
+   r RELATION-FROM @ {: from:^ :}
+   from s" (" +TEXT from it ITEM-TABLE @ +VIEW from s" )" +TEXT
+   plan r it ITEM-COLUMNS @ on ADOPT-ALL
+   plan on where ABSORB ;
+
+\ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
+\ unless it joins BY-BRANCH. An empty FROM is one empty row.
+: OPTIONAL-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
+   plan it ITEM-UNION-TABLE @ it ITEM-BRANCHES @ it ITEM-UNION-ITEM @
+   WRITE-UNION
+   r RELATION-FROM @ {: from:^ :}
+   from EMPTY? if
+      plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
+   then
+   from s"  LEFT JOIN " +TEXT true r RELATION-OPTIONAL !
+   plan NEW-CLAUSE {: on:^ :}
+   plan it r on +OPTIONAL-TABLE
+   plan r RELATION-BINDINGS @ it ITEM-FILTERS @ on +OPTIONAL-FILTERS
+   from s"  ON " +TEXT
+   on CLAUSE-EMPTY? if from s" true" +TEXT exit then
+   plan from on +CLAUSE ;
+
+\ How the scope shares a variable with the list: 0 not at all, 1 where
+\ both sides are bound, 2 with both sides always bound.
+: SHARING ( ^VEC:vector<binding> ^VEC:vector<binding> -- n )
+   {: scope:^ list:^ :}
+   0 list VEC:COUNT 0 ?do
+      list i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         scope k VEC:AT BINDING-ALWAYS @ o BINDING-ALWAYS @ and if
+            drop 2 unloop exit
+         then drop 1
+      then
+   loop ;
+
+: +NOT-NULL ( ^rel ^binding -- )
+   {: v:^ b:^ :}
+   b BINDING-ALWAYS @ if exit then
+   v s"  AND " +SEP v b +BINDING v s"  IS NOT NULL" +SQL ;
+
+\ Adds to where that some variable of occs the scope binds is bound on
+\ both sides.
+: +BOUND-BOTH ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
+      ^clause -- )
+   {: plan scope:^ occs:^ where:^ :}
+   plan NEW-SQL {: any:^ :}
+   occs VEC:COUNT 0 ?do
+      occs i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         plan NEW-SQL {: both:^ :}
+         both scope k VEC:AT +NOT-NULL both o +NOT-NULL
+         any s"  OR " +SEP any s" (" +SQL
+         any both +REL any s" )" +SQL
+      then
+   loop
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL v any +REL v s" )" +SQL plan where v +CONDITION ;
+
+\ Minus: NOT EXISTS a row of P that meets the scope with a shared
+\ variable bound on both sides; nothing when no variable can be.
+: MINUS-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   scope cols SHARING {: sharing:n :}
+   sharing 0= if exit then
+   \ Cuts the item's own column list: nothing reads it after.
+   scope cols KEEP-MET
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] relation ALLOC:NEW {: u:^ :}
+   it ITEM-TABLE @ it ITEM-WHERE @ cols u INIT-RELATION
+   plan u SUBSELECT {: t:^ ts:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" NOT EXISTS (SELECT 1 FROM " +SQL
+   plan t ts v +TABLE {: occs:^ :}
+   work mark ARENA:CUT
+   plan NEW-CLAUSE {: cond:^ :}
+   plan plan scope COPY-SCOPE occs cond false MEET-ALL
+   sharing 1 = if plan scope occs cond +BOUND-BOTH then
+   plan v cond +WHERE v s" )" +SQL
+   \ Its text names the alias made for its own SUBSELECT.
+   plan r RELATION-WHERE @ v +NAMED ;
+
+\ Whether the query is a SELECT with LIMIT or OFFSET that neither GROUPS?
+\ nor is DISTINCT.
+: PLAIN-SLICE? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query NODE-K N-SELECT <> if false exit then
+   plan query GROUPS? if false exit then
+   state query NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
+   false state query NODE-D@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
+      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
+   repeat drop ;
+
+\ The item's columns, each bound always, then r's bindings, as a relation
+\ in the work arena.
+: HELD-RELATION ( ^plan ^item ^relation -- ^relation )
+   {: plan it:^ r:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL {: al:^ :}
+   al cols VEC:COUNT bs VEC:COUNT + BINDINGS-IN {: held:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS !
+   loop
+   bs VEC:COUNT 0 ?do bs i VEC:AT held COPY-BINDING loop
+   al NULL-PTR NULL-PTR held RELATION-IN ;
+
+\ Whether each variable the OPTIONAL's FILTERs read is its column or one
+\ r binds always: an item after it may bind any other.
+: FILTERS-HELD? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   it ITEM-FILTERS @ {: fs:^ :}
+   fs LEN 0= if true exit then
+   plan it r HELD-RELATION {: h:^ :}
+   fs LEN 0 ?do
+      plan h plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
+      if false unloop exit then
+   loop true ;
+
+\ Whether no variable of item it that r does not bind always is read
+\ after it but as a projected name.
+: ADDED-UNREAD? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   plan NEW-MARKS
+   plan ls 0 VEC:AT +QUERY-READS plan ls 1 VEC:AT it +FOLD-READS
+   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var BINDS-ALWAYS? 0= plan var LIVE? and
+      if false unloop exit then
+   loop true ;
+
+\ Whether the OPTIONAL, item it of the statement's WHERE, joins after a
+\ PLAIN-SLICE?: its ROW-SUBJECT is a variable r binds always, its
+\ FILTERs FILTERS-HELD? and its variables ADDED-UNREAD?.
+: AFTER-SLICE? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 2 <> it ITEM-SUBJECT @ 0= or if false exit then
+   plan ls 0 VEC:AT LEVEL-NODE @ PLAIN-SLICE? 0= if false exit then
+   plan r it ITEM-SUBJECT @ BOUND? 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it r FILTERS-HELD? if plan it r ADDED-UNREAD? else false then
+   work mark ARENA:CUT ;
+
+\ Whether r joined the item: an OPTIONAL AFTER-SLICE? holds of is set
+\ aside, and SELECT-SQL joins it.
+: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
+   {: plan it:^ r:^ filters:^ :}
+   it ITEM-MODE @ {: mode:n :}
+   mode N-OPTIONAL = if
+      plan it r AFTER-SLICE? if
+         it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
+      then plan it r OPTIONAL-STEP true exit
+   then
+   mode N-MINUS = if plan it r MINUS-STEP true exit then
+   mode N-BIND = if
+      plan it r it ITEM-NODE @ filters +ALIAS
+      true r RELATION-BIND !
+   then true ;
+
+\ Whether the walk item has an end r binds always.
+: BOUND-END? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan TREE {: state :}
+   it ITEM-NODE @ {: triple:n :}
+   plan r state triple NODE-A@ BOUND?
+   plan r state triple NODE-C@ BOUND? or ;
+
+\ Whether the item is a joined triple whose live choices come from
+\ several description sources.
+: UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-MODE @ 0<> it ITEM-NODE @ 0= or if false exit then
+   plan it ORIGIN-COUNT 1 > ;
+
+\ Whether the union item is a rows union: every description source of its
+\ live choices gives `rows`, and no step after its fold reads its branches.
+: ROWS-UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-UNION @ 0= if false exit then
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+         STR:LEN 0=
+         if false unloop exit then
+      then
+   loop plan it BRANCHES-READ? 0= ;
+
+\ A column's shape index: ROW-HEADS admits only unique column subjects.
+: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ @ SLOT-KIND drop ;
+
+: SUBJECT< ( ^plan n n -- bool )
+   {: plan x:n y:n :} plan x SUBJECT-SHAPE plan y SUBJECT-SHAPE < ;
+
+\ One live record of each description source of the item, sorted by
+\ SUBJECT<, in the work arena; NULL-PTR when they cannot read one row each.
+: ROW-HEADS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan it:^ :}
+   plan it LIVE-RECORDS {: recs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: hs:^ :}
+   hs plan it ORIGIN-COUNT VEC:RESERVE
+   0 begin dup recs VEC:COUNT < while
+      {: k:n :}
+      plan recs k RUN-STOP {: stop:n :}
+      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ @ {: first :}
+      stop k ?do
+         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ @ {: s :}
+         s SLOT-UNIQUE? 0= s first SAME-SLOT? 0= or
+         if NULL-PTR unloop exit then
+      loop
+      recs k VEC:AT @ hs VEC:PUSH ! stop
+   repeat drop
+   hs VEC:COUNT {: n:n :}
+   n 2 < if hs exit then
+   hs 0 VEC:AT n [: plan -rot ROWS< ;] SORT:SORT!
+   n 1 ?do
+      plan hs i 1- VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+      plan hs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:=
+      if NULL-PTR unloop exit then
+   loop
+   hs 0 VEC:AT n [: plan -rot SUBJECT< ;] SORT:SORT! hs ;
+
+\ Whether each head of hs (sorted by SUBJECT<) of subject shape s reads x's
+\ `rows` F and subject slot; heads' Fs differ, so the scan ends by the second.
+: ROW-AT? ( ^plan ^VEC:vector<n> n n -- bool )
+   {: plan hs:^ x:n s:n :}
+   plan x SOURCE@ {: r:^ :}
+   hs VEC:COUNT {: n:n :}
+   0 n [: plan hs rot VEC:AT @ SUBJECT-SHAPE s < ;] SORT:PARTITION-POINT
+   begin dup n < while
+      {: k:n :}
+      hs k VEC:AT @ {: h:n :}
+      plan h SUBJECT-SHAPE s <> if true exit then
+      plan h SOURCE@ {: y:^ :}
+      y SOURCE-ORIGIN @ ORIGIN-ROWS @ r SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:=
+      y SOURCE-S @ @ r SOURCE-S @ @ SAME-SLOT? and 0= if false exit then
+      k 1+
+   repeat drop true ;
+
+\ Whether ROW-AT? holds at shape s and each shape s is within; s may be
+\ -1, no shape.
+: ROWS-ABOVE? ( ^plan ^VEC:vector<n> n n -- bool )
+   {: plan hs:^ x:n s:n :}
+   s begin dup 0< 0= while
+      {: t:n :}
+      plan hs x t ROW-AT? 0= if false exit then
+      plan t SHAPE@ SHAPE-PARENT @
+   repeat drop true ;
+
+\ The item's ROW-HEADS when it can fold with another: a rows union whose
+\ subject is a variable; else NULL-PTR.
+: FOLD-HEADS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan it:^ :}
+   it ITEM-UNION @ 0= if NULL-PTR exit then
+   plan TREE {: state :}
+   state it ITEM-NODE @ 0 PART {: subject:n :}
+   state subject VARIABLE? 0= if NULL-PTR exit then
+   plan it ROWS-UNION? 0= if NULL-PTR exit then
+   plan it ROW-HEADS ;
+
+\ Whether rows unions a and b, with heads ha and hb, read one row per F for
+\ one subject: any subject shapes one or within the other have one F and slot.
+: SAME-ROW? ( ^plan ^item ^item ^VEC:vector<n> ^VEC:vector<n> -- bool )
+   {: plan a:^ b:^ ha:^ hb:^ :}
+   plan TREE {: state :}
+   plan state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
+   0= if false exit then
+   ha VEC:COUNT 0 ?do
+      ha i VEC:AT @ {: x:n :}
+      plan hb x plan x SUBJECT-SHAPE ROWS-ABOVE? 0= if false unloop exit then
+   loop
+   hb VEC:COUNT 0 ?do
+      hb i VEC:AT @ {: y:n :}
+      plan ha y plan plan y SUBJECT-SHAPE SHAPE@ SHAPE-PARENT @ ROWS-ABOVE?
+      0= if false unloop exit then
+   loop true ;
+
+\ Links rows union b at the end of the chain a starts.
+: JOIN-ROW ( ^item ^item -- )
+   {: a:^ b:^ :}
+   a begin dup ITEM-JOINED @ NULL-PTR <> while ITEM-JOINED @ repeat
+   b swap ITEM-JOINED ! true b ITEM-FOLDED ! ;
+
+\ The first item from up to at, not folded, that SAME-ROW? holds of with
+\ item at, else NULL-PTR; hs holds each item's FOLD-HEADS from from.
+: ROW-TARGET
+   ( ^plan ^VEC:vector<item> ^VEC:vector<^VEC:vector<n>> n n -- ^item )
+   {: plan items:^ hs:^ from:n at:n :}
+   hs at from - VEC:AT @ {: hb:^ :}
+   hb NULL-PTR = if NULL-PTR exit then
+   items at VEC:AT {: b:^ :}
+   at from ?do
+      items i VEC:AT {: a:^ :}
+      hs i from - VEC:AT @ {: ha:^ :}
+      ha NULL-PTR <> a ITEM-FOLDED @ 0= and if
+         plan a b ha hb SAME-ROW? if a unloop exit then
+      then
+   loop NULL-PTR ;
+
+\ Each chain's first item binds its chain's columns, its own first.
+: JOIN-COLUMNS ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-JOINED @ NULL-PTR = it ITEM-FOLDED @ or if exit then
+   0 it begin dup NULL-PTR <> while
+      {: x:^ :} x ITEM-COLUMNS @ VEC:COUNT + x ITEM-JOINED @
+   repeat drop {: k:n :}
+   plan k NEW-BINDINGS {: cols:^ :}
+   it begin dup NULL-PTR <> while
+      {: x:^ :} x ITEM-COLUMNS @ {: xc:^ :}
+      xc VEC:COUNT 0 ?do xc i VEC:AT cols COPY-BINDING loop
+      x ITEM-JOINED @
+   repeat drop
+   cols it ITEM-COLUMNS ! ;
+
+\ Folds each later rows union of items from..to into the first SAME-ROW?
+\ holds with: that one's branches read the two from one row of each F.
+: JOIN-ROWS ( ^plan ^VEC:vector<item> n n -- )
+   {: plan items:^ from:n to:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan WORK-AL to from - [type] ^VEC:vector<n> VEC:NEW {: hs:^ :}
+   to from ?do plan items i VEC:AT FOLD-HEADS hs i from - VEC:AT ! loop
+   to from ?do
+      plan items hs from i ROW-TARGET {: a:^ :}
+      a NULL-PTR <> if a items i VEC:AT JOIN-ROW then
+   loop
+   work mark ARENA:CUT
+   to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
+
+\ Whether r SHARES-ALWAYS? with the item and a branch reads one of r's keys:
+\ a GENERIC key is a term, which any native binding reads through `in`.
+: PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan it r SHARES-ALWAYS? 0= if false exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   it ITEM-PROBES @ {: xs:^ :}
+   xs VEC:COUNT 0 ?do
+      xs i VEC:AT {: x:^ :}
+      bs x PROBE-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT BINDING-SHAPE @ {: form:n :}
+         form GENERIC = if true unloop exit then
+         form 0< 0= if
+            x PROBE-ROOTS @ plan form ROOT BIT-SET?
+            if true unloop exit then
+         then
+      then
+   loop false ;
+
+\ Whether the union item may join by arms whatever it is joined to.
+: DISTRIBUTABLE? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-OUTER @ BINDS-ANY? if false exit then
+   plan it ROWS-UNION? if false exit then
+   plan TREE {: state :}
+   it ITEM-NODE @ {: triple:n :}
+   plan state triple NODE-A@ GIVEN?
+   plan state triple NODE-C@ GIVEN? or 0= ;
+
+\ Whether the union item joins r by arms, as the header says when.
+: DISTRIBUTED? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan it DISTRIBUTABLE? 0= if false exit then
+   plan it r PROBED-ALWAYS? ;
+
+\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
+\ one derived table; r then drops the variables SETTLED by it.
+: UNION-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan it r DISTRIBUTED? 0= if
+      plan it plan it ROWS-UNION? r UNION-SQL exit
+   then
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   {: rg:^ :}
+   plan it rg REGION-ALLOCATOR NEW-TRANSIENT BRANCHES {: bs:^ :}
+   plan it bs r DISTRIBUTE
+   rg END-REGION ;
+
+\ The inputs a run's waiting unions and walks fold on: before a driver
+\ UNLINKED? holds of, and at the run's end.
+ENUM fold-on unlinked end ;ENUM
+
+\ The one place a waiting union or walk's fold is decided: at end every
+\ one; at unlinked a union DISTRIBUTED? or a walk BOUND-END? of r.
+: READY? ( ^plan ^item fold-on ^relation -- bool )
+   {: plan it:^ input:fold-on r:^ :}
+   it ITEM-FOLDED @ if false exit then
+   input MATCH fold-on
+      unlinked OF
+         it ITEM-UNION @ if plan it r DISTRIBUTED?
+         else plan it r BOUND-END? then
+      ENDOF
+      end OF true ENDOF
+   ;MATCH ;
+
+\ Folds each walk among items from..to that READY? takes on the input,
+\ under its item's graph.
+: WALKS ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
+   {: plan items:^ from:n to:n input:fold-on r:^ :}
+   plan PLAN-GRAPH @ {: outer:str :}
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-MODE @ N-PATH = if
+         plan it input r READY? if
+            it ITEM-GRAPH @ plan PLAN-GRAPH !
+            plan items i to r WALK-STEP
+            outer plan PLAN-GRAPH !
+            true it ITEM-FOLDED !
+         then
+      then
+   loop ;
+
+\ Folds each union among items from..to that READY? takes on the input,
+\ then WALKS on it.
+: LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
+   {: plan items:^ from:n to:n input:fold-on r:^ :}
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ if
+         plan it input r READY? if
+            plan it r UNION-STEP true it ITEM-FOLDED !
+         then
+      then
+   loop
+   plan items from to input r WALKS ;
+
+\ Marks each variable the list binds always.
+: +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
+   {: list:^ bound:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: b:^ :}
+      b BINDING-ALWAYS @ if
+         true bound b BINDING-VAR @ VEC:AT !
+      then
+   loop ;
+
+\ Marks in the plan's bound, until the next call, each variable r or a layer
+\ binds always; an inner layer's binding is always where an outer one is.
+: BOUND-NOW ( ^plan ^relation -- ^VEC:vector<bool> )
+   {: plan r:^ :}
+   plan PLAN-BOUND @ {: bound:^ :}
+   bound 0 VEC:RESIZE
+   bound plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   plan PLAN-OUTER @ begin dup NULL-PTR <> while
+      dup LAYER-BINDINGS @ bound +ALWAYS LAYER-UNDER @
+   repeat drop
+   r RELATION-BINDINGS @ bound +ALWAYS bound ;
+
+: GIVEN-END? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-NODE @ {: triple:n :}
+   triple 0= if true exit then
+   plan TREE {: state :}
+   plan state triple NODE-A@ GIVEN? if true exit then
+   plan state triple NODE-C@ GIVEN? ;
+
+\ For each item: 1 when it has a given end, 0 when not, -1 for a walk.
+: ENDS ( ^plan ^VEC:vector<item> -- ^VEC:vector<n> )
+   {: plan items:^ :}
+   INDEXES items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-MODE @ N-PATH = if -1
+      else plan it GIVEN-END? if 1 else 0 then then
+      {: end:n :} plan swap end +WORK-INDEX
+   loop ;
+
+: SHARES? ( ^item ^VEC:vector<bool> -- bool )
+   {: it:^ bound:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      bound cols i VEC:AT BINDING-VAR @ VEC:AT @ if
+         true unloop exit
+      then
+   loop false ;
+
+\ The first item of the highest rank, -1 in ends out of the running.
+: NEXT-ITEM
+      ( ^VEC:vector<item> ^VEC:vector<n> ^VEC:vector<bool> -- n )
+   {: items:^ ends:^ bound:^ :}
+   -1 -1 items VEC:COUNT 0 ?do
+      ends i VEC:AT @ {: end:n :}
+      end -1 > if
+         items i VEC:AT bound SHARES? if end 2 + else end then
+         {: best:n at:n rank:n :}
+         rank best > if rank i else best at then
+      then
+   loop nip ;
+
+: COPY-ITEM ( ^item ^item -- )
+   {: from:^ to:^ :} from @ to ! ;
+
+\ Copies of items from..to.
+: COPY-RUN ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<item> )
+   {: plan items:^ from:n to:n :}
+   plan WORK-AL 0 [type] item VEC:NEW {: run:^ :}
+   run to from - VEC:RESERVE
+   to from ?do items i VEC:AT run VEC:PUSH COPY-ITEM loop run ;
+
+\ Puts the joined items among from..to, r's next items, in connected order
+\ from a work-arena run of their copies; a walk keeps its place.
+: CONNECT ( ^plan ^VEC:vector<item> n n ^relation -- )
+   {: plan items:^ from:n to:n r:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan items from to COPY-RUN {: run:^ :}
+   plan run ENDS {: ends:^ :}
+   plan r BOUND-NOW {: bound:^ :}
+   to from ?do
+      items i VEC:AT {: place:^ :}
+      place ITEM-MODE @ 0= if
+         run ends bound NEXT-ITEM {: k:n :}
+         run k VEC:AT {: it:^ :}
+         it place COPY-ITEM
+         it ITEM-COLUMNS @ bound +ALWAYS
+         -1 ends k VEC:AT !
+      then
+   loop work mark ARENA:CUT ;
+
+\ Whether the item shares no variable with r's bindings so far.
+: UNLINKED? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   it plan r BOUND-NOW SHARES? 0= ;
+
+\ The first driver after item at, of a run ending before to, that
+\ UNLINKED? will hold of, before which LATE may rebuild r; else to.
+: LINKED-END ( ^plan ^VEC:vector<item> n n ^relation -- n )
+   {: plan items:^ at:n to:n r:^ :}
+   plan r BOUND-NOW {: bound:^ :}
+   items at VEC:AT ITEM-COLUMNS @ bound +ALWAYS
+   to at 1+ ?do
+      items i VEC:AT {: x:^ :}
+      x DRIVER? if
+         x bound SHARES? 0= if i unloop exit then
+         x ITEM-COLUMNS @ bound +ALWAYS
+      then
+   loop to ;
+
+\ Counts the union item's reads, one per source after the first for it
+\ and each rows union joined into its chain; rejects past MOST.
+: +UNION-READS ( ^plan ^item -- )
+   {: plan it:^ :}
+   1 it ITEM-JOINED @ begin dup NULL-PTR <> while
+      swap 1+ swap ITEM-JOINED @
+   repeat drop {: per:n :}
+   plan it ORIGIN-COUNT 1- per * {: reads:n :}
+   plan reads CHECK-READS reads plan PLAN-READS +! ;
+
+\ Valid until the next push.
+: UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
+
+\ The walk whose steps the level under the top compiles, else NULL-PTR;
+\ sets its start's variable, found as their compile numbered it.
+: STEPS-WALK ( ^plan -- ^walk )
+   {: plan :}
+   plan UNDER-LEVEL {: l:^ :}
+   l LEVEL-WALK @ {: w:^ :}
+   w NULL-PTR = if w exit then
+   plan TREE {: state :} l LEVEL-NODE @ {: t:n :}
+   w WALK-INVERSE @ if state t NODE-C@ else state t NODE-A@ then
+   plan swap FOUND-VAR w WALK-A ! w ;
+
+\ Whether branch b binds var always to a term terms lacks, which joins it;
+\ the terms outlive the branch.
+: UNSHARED? ( ^relation n ^n -- bool )
+   {: b:^ var:n terms:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT {: x:^ :}
+   x BINDING-SHAPE @ KNOWN <> x BINDING-ALWAYS @ 0= or if false exit then
+   x BINDING-TERM @ {: t:str :}
+   terms t MAP:HAS? if false exit then
+   0 terms t MAP:SET true ;
+
+\ A GROUP BY variable and the terms a union's branches so far bind it to,
+\ while UNSHARED? holds of each; terms is NULL-PTR after.
+STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
+
+\ Drops each variable of xs that UNSHARED? does not hold of in branch b.
+: +UNSHARED ( ^VEC:vector<unshared> ^relation -- )
+   {: xs:^ b:^ :}
+   xs VEC:COUNT 0 ?do
+      xs i VEC:AT {: x:^ :} x UNSHARED-TERMS @ {: terms:^ :}
+      terms NULL-PTR <> if
+         b x UNSHARED-VAR @ terms UNSHARED? 0=
+         if NULL-PTR x UNSHARED-TERMS ! then
+      then
+   loop ;
+
+\ Folds branch b, number k, of the union item into its probes and its
+\ columns cols, and into xs unless it is NULL-PTR.
+: +BRANCH-OF ( n ^relation ^plan ^item ^VEC:vector<binding>
+      ^VEC:vector<unshared> -- )
+   {: k:n b:^ plan it:^ cols:^ xs:^ :}
+   plan it b +PROBES
+   plan cols k 0= b +BRANCH-COLUMNS
+   xs NULL-PTR <> if xs b +UNSHARED then ;
+
+\ Where the item is read by branch and its group is a select's WHERE, which
+\ alone groups its branches, that select's GROUP BY variables; else NULL-PTR.
+: NEW-UNSHARED ( ^plan ^item -- ^VEC:vector<unshared> )
+   {: plan it:^ :}
+   it ITEM-UNION-ITEM @ it <> if NULL-PTR exit then
+   plan UNDER-LEVEL LEVEL-QUERY {: query:n :}
+   query 0= if NULL-PTR exit then
+   plan TREE {: state :}
+   state query GROUP-BY-NODE {: grouping:n :}
+   grouping 0= if NULL-PTR exit then
+   plan WORK-ARENA {: work:^ :} plan it ORIGIN-COUNT 2 * {: cap:n :}
+   plan WORK-AL 0 [type] unshared VEC:NEW {: xs:^ :}
+   state grouping NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-VAR = if
+         xs VEC:PUSH {: x:^ :} plan e VAR x UNSHARED-VAR !
+         \ One term per branch fills it half at most.
+         work cap >COUNT MAP:IN x UNSHARED-TERMS !
+      then state list NODE-B@
+   repeat drop
+   xs VEC:COUNT 0= if NULL-PTR else xs then ;
+
+\ Folds the union item's probes, its columns into cols and the roots of a
+\ walk whose steps read it by one pass; of an item read by branch, records
+\ which GROUP BY variables are apart.
+: UNION-COLUMNS ( ^plan ^item bool ^VEC:vector<binding> -- )
+   {: plan it:^ rows:bool cols:^ :}
+   plan it BRANCHES-READ? if plan STEPS-WALK else NULL-PTR then {: w:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   w NULL-PTR = if s" " else plan w HELD-SEED then {: t:str :}
+   plan it NEW-UNSHARED {: xs:^ :}
+   plan it rows true [: w NULL-PTR <> if 2dup plan w t +WALK-ROOTS then
+      plan it cols xs +BRANCH-OF false ;] ANY-BRANCH drop
+   xs NULL-PTR <> if
+      plan AL 0 [type] n VEC:NEW {: ap:^ :} ap it ITEM-APART !
+      xs VEC:COUNT 0 ?do
+         xs i VEC:AT {: x:^ :}
+         x UNSHARED-TERMS @ NULL-PTR <> if x UNSHARED-VAR @ ap VEC:PUSH ! then
+      loop
+   then
+   work mark ARENA:CUT ;
+
+\ Counts the union item's reads and folds its probes and columns, pointing
+\ it at itself where BRANCHES-READ?.
+: UNION-START ( ^plan ^item -- )
+   {: plan it:^ :}
+   plan PLAN-COLLECTED @ it ITEM-COLLECTED !
+   plan it +UNION-READS
+   plan AL 0 [type] probe VEC:NEW it ITEM-PROBES !
+   plan it ROWS-UNION? {: rows:bool :}
+   plan it BRANCHES-READ? if it it ITEM-UNION-ITEM ! then
+   plan AL 0 BINDINGS-IN {: cols:^ :} cols it ITEM-UNION-COLUMNS !
+   plan it rows cols UNION-COLUMNS ;
+
+\ Folds the run from..to in connected order once its rows unions are joined and
+\ its unions started: LATE before each driver UNLINKED? holds of, and at end.
+: RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
+   {: plan items:^ from:n to:n r:^ :}
+   plan items from to r CONNECT
+   plan items from to JOIN-ROWS
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-UNION @ it ITEM-FOLDED @ 0= and if
+         plan it UNION-START
+      then
+   loop
+   to from ?do
+      items i VEC:AT {: it:^ :}
+      it DRIVER? if
+         plan it r UNLINKED? if
+            plan items from to FOLD-ON-UNLINKED r LATE
+         then
+         plan items i to r LINKED-END {: end:n :}
+         plan items i end r JOIN-STEP
+         true it ITEM-FOLDED !
+      then
+   loop
+   plan items from to FOLD-ON-END r LATE ;
+
+\ Folds the items run by run: joins commute; a left join, a minus and an
+\ Extend read the solutions so far, so each ends a run.
+: FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
+      -- )
+   {: plan items:^ r:^ filters:^ :}
+   0 items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      plan it UNION? it ITEM-UNION !
+      it ITEM-MODE @ {: mode:n :}
+      mode 0<> mode N-PATH <> and if
+         plan items rot i r RUN
+         plan it r filters FOLD it ITEM-FOLDED ! i 1+
+      then
+   loop
+   plan items rot items VEC:COUNT r RUN ;
+
+\ r's solutions are a union's when r folded that one joined item alone;
+\ else r reads the items' branches whole.
+: KEEP-BRANCHES ( ^plan ^VEC:vector<item> ^relation -- )
+   {: plan items:^ r:^ :}
+   items VEC:COUNT 1 = if items 0 VEC:AT ITEM-MODE @ 0= else false then
+   if
+      items 0 VEC:AT {: it:^ :}
+      it ITEM-BRANCHES @ r RELATION-BRANCHES !
+      it ITEM-UNION-ITEM @ r RELATION-UNION-ITEM ! exit
+   then
+   items VEC:COUNT 0 ?do
+      items i VEC:AT ITEM-BRANCHES @ {: bs:^ :}
+      bs NULL-PTR <> if
+         bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
+      then
+   loop ;
+
+\ The group's items folded in order, and its FILTERs the fold has not applied.
+: GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
+   {: plan group:n given:^ :}
+   plan PLAN-COLLECTED @ {: outer:^ :}
+   NULL-PTR plan PLAN-COLLECTED !
+   plan AL 0 [type] item VEC:NEW {: items:^ :}
+   plan AL 0 [type] n VEC:NEW {: filters:^ :}
+   plan EDGE-GROUP group items filters PUSH-LEVEL
+   plan group group items filters ITEMS
+   plan items given NARROW
+   items DROP-NARROWING
+   plan NEW-RELATION {: r:^ :}
+   items DEAD? r RELATION-EMPTY !
+   r RELATION-EMPTY @ 0= if
+      \ The fold only drops FILTERs, so an empty list stays as collected.
+      filters VEC:COUNT 0= if filters else plan filters KEEP-LIST then
+      plan PLAN-COLLECTED !
+      plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
+   then
+   outer plan PLAN-COLLECTED !
+   plan POP-LEVEL r filters ;
+
+\ [NOT] EXISTS (SELECT 1 ...) of the relation in a new rel of the
+\ statement's texts.
+: EXISTS-REL ( ^plan ^relation bool -- ^rel )
+   {: plan r:^ negated:bool :}
+   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
+   negated if v s" NOT " +SQL then
+   v s" EXISTS (SELECT 1" +SQL
+   plan v r +FROM-WHERE v s" )" +SQL v ;
+
+\ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
+\ substitution, written in the statement's texts; its records in a region.
+: EXISTS+ ( ^plan n -- )
+   {: plan call:n :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan PLAN-OUTER @ {: outer:^ :}
+   plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: rg:^ :}
+   rg plan PLAN-REGION !
+   plan PLAN-SCOPE @ plan PLAN-OUTER !
+   plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
+   plan plan TREE call NODE-A@ NULL-PTR CLOSED
+   plan POP-LEVEL
+   outer plan PLAN-OUTER !
+   dup RELATION-EMPTY @ {: empty:bool :}
+   empty if
+      drop negated if out s" true" +SQL else out s" false" +SQL then
+   else plan swap negated EXISTS-REL out swap +REL then
+   al plan PLAN-AL ! was plan PLAN-TEXTS !
+   enclosing plan PLAN-REGION !
+   rg END-REGION ;
+
+;package

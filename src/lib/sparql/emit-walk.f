@@ -1,0 +1,1063 @@
+\ Path walks: their seeds, node tests and node CTE, steps and recursive
+\ CTE.
+
+require src/lib/sparql/store.f
+require src/lib/sparql/syntax.f
+require src/lib/vector.f
+require src/lib/sparql/iri.f
+require src/lib/sparql/pattern.f
+require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
+require src/lib/sort.f
+require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
+require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
+require src/lib/sparql/emit-narrow.f
+require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-union.f
+require src/lib/sparql/emit-item.f
+require src/lib/sparql/emit-reads.f
+require src/lib/sparql/emit-arms.f
+
+package SPARQL
+private
+
+: SEED! ( ^walk n n bool bool -- )
+   {: w:^ seed:n far:n inverse:bool rest:bool :}
+   seed w WALK-SEED ! far w WALK-FAR !
+   inverse w WALK-INVERSE ! rest w WALK-REST ! ;
+
+\ The walk of the triple: from a given end, else from an end r binds
+\ always, the subject first; else from every node.
+: NEW-WALK ( ^plan n ^relation -- ^walk )
+   {: plan triple:n r:^ :}
+   plan TREE {: state :}
+   plan AL [type] walk ALLOC:NEW {: w:^ :}
+   triple w WALK-NODE !
+   state triple NODE-B@ {: path:n :}
+   state path TEXT$ w WALK-OP !
+   state path NODE-A@ w WALK-OPERAND !
+   plan NEXT-ALIAS w WALK-NAME !
+   state triple NODE-A@ {: s:n :} state triple NODE-C@ {: o:n :}
+   plan s GIVEN? if w s o false false SEED! w exit then
+   plan o GIVEN? if w o s true false SEED! w exit then
+   plan r s BOUND? if w s o false true SEED! w exit then
+   plan r o BOUND? if w o s true true SEED! w exit then
+   w s o false false SEED! w ;
+
+: PLUS? ( ^walk -- bool ) WALK-OP @ s" +" STR:= ;
+
+: WALK-CTE-NAME ( ^plan ^walk str -- str )
+   {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
+
+\ The variable's native shape in the list, else GENERIC.
+: SHAPE-OF ( ^VEC:vector<binding> n -- n )
+   {: bs:^ var:n :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if GENERIC exit then
+   bs k VEC:AT BINDING-SHAPE @ dup 0< if drop GENERIC then ;
+
+\ A value of the shape at sql, a leaf of its bytes, outside any scope.
+: VALUE ( ^plan n str -- ^binding )
+   {: plan shape:n s:str :}
+   plan NEW-SQL {: v:^ :} v s +SQL
+   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   b -1 shape v s" " SET-BINDING b ;
+
+\ A given end's value: the constant, or the substitution's binding.
+: GIVEN ( ^plan n -- ^binding )
+   {: plan node:n :}
+   plan node OUTER-ALWAYS {: b:^ :}
+   b NULL-PTR = if plan node CONSTANT-VALUE else b then ;
+
+\ Appends the variable's value in the list in the form, ` AS ` and name.
+: +PAIR ( ^plan ^rel ^VEC:vector<binding> n n str -- )
+   {: plan v:^ bs:^ var:n form:n name:str :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if v s" NULL::jsonb" +SQL else plan v bs k VEC:AT form +VALUE then
+   v s"  AS " +SQL v name +SQL ;
+
+\ Sets a rel of the steps' query text as the walk's pairs, until PAIRS-CTE,
+\ which makes the rel a CTE of the statement where the walk is once.
+: PAIRS! ( ^plan ^walk str -- )
+   {: plan w:^ t:str :}
+   plan TREE w WALK-OPERAND @ WALKED? w WALK-ONCE !
+   [: plan TEXTS t TEXT-REL w WALK-PAIRS ! ;] {: make :}
+   w WALK-ONCE @ if plan make IN-STATEMENT else make execute then ;
+
+\ Makes the walk's pairs CTE nameP when its operand has a walk in it, which
+\ each step would otherwise walk again, its text growing exponentially.
+: PAIRS-CTE ( ^plan ^walk -- )
+   {: plan w:^ :}
+   w WALK-ONCE @ 0= if exit then
+   plan w s" p" WALK-CTE-NAME {: n:str :}
+   plan [: plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @
+      +CTE ;] IN-STATEMENT
+   plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
+
+\ The columns of the end's root that b, a binding of the steps' start,
+\ reads: b when native of that root, else its spread's, if any.
+: AN ( ^plan n ^binding -- ^rel )
+   {: plan end:n b:^ :}
+   plan NEW-SQL {: v:^ :}
+   plan b BINDING-SHAPE @ end ONE-ROOT? if v b +BINDING v exit then
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if v exit then
+   plan end sp ROOT-COLUMNS ;
+
+\ AN of relation r's binding of the start's variable var, empty where r
+\ binds none.
+: REL-AN ( ^plan n n ^relation -- ^rel )
+   {: plan end:n var:n r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if plan NEW-SQL exit then
+   plan end bs k VEC:AT AN ;
+
+\ Whether a column of kind x, holding term s when KNOWN, cannot hold
+\ term t or is of the end's root.
+: ROOT-FOR? ( ^plan n n str str -- bool )
+   {: plan end:n x:n s:str t:str :}
+   plan x s KNOWN t KINDS-COMPATIBLE? 0= if true exit then
+   plan x end ONE-ROOT? ;
+
+\ Whether of the columns b, a binding of the steps' start, reads, only
+\ those of the end's root may hold term t.
+: HELD? ( ^plan n str ^binding -- bool )
+   {: plan end:n t:str b:^ :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if
+      plan end b BINDING-SHAPE @ b BINDING-TERM @ t ROOT-FOR? exit
+   then
+   sp SPREAD-RECS @ {: recs:^ :} sp SPREAD-SLOT @ {: k:n :}
+   recs LEN 0 ?do
+      plan recs i VEC:AT @ k RECORD-SLOT SLOT-KIND {: x:n s:str :}
+      plan end x s t ROOT-FOR? 0= if false unloop exit then
+   loop true ;
+
+\ Sets in rs the root of shape x, which b, a binding of the steps' start,
+\ reads, and in hs where HELD? holds of it and t, unless t is empty.
+: +START-ROOT ( ^plan ^n ^n str ^binding n -- )
+   {: plan rs:^ hs:^ t:str b:^ x:n :}
+   x 0< if exit then
+   plan x ROOT {: root:n :}
+   rs root BIT-SET? if exit then
+   rs root +BIT
+   t STR:LEN 0= if exit then
+   plan root t b HELD? if hs root +BIT then ;
+
+\ +START-ROOT of each shape AN picks columns of b by: its own and its
+\ spread's slots'.
+: +START-ROOTS ( ^plan ^n ^n str ^binding -- )
+   {: plan rs:^ hs:^ t:str b:^ :}
+   plan rs hs t b b BINDING-SHAPE @ +START-ROOT
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if exit then
+   sp SPREAD-RECS @ {: recs:^ :} sp SPREAD-SLOT @ {: k:n :}
+   recs LEN 0 ?do
+      plan rs hs t b plan recs i k SLOT-SHAPE +START-ROOT
+   loop ;
+
+\ Sets bits to new where first holds, else to the bits both hold.
+: FOLD-BITS ( ^plan ^n ^n bool -- )
+   {: plan bits:^ new:^ first:bool :}
+   plan BIT-CELLS 0 ?do
+      new i cells + @ {: x:n :} bits i cells + {: at:^ :}
+      first if x else at @ x and then at !
+   loop ;
+
+\ Folds relation r of the steps, number k, into the walk's roots and its
+\ helds, which stay clear where the seed's term t is empty.
+: +WALK-ROOTS ( n ^relation ^plan ^walk str -- )
+   {: k:n r:^ plan w:^ t:str :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan WORK-AL NEW-BITS {: rs:^ :}
+   plan plan WORK-AL NEW-BITS {: hs:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs w WALK-A @ FIND-VAR {: x:n :}
+   x -1 > if plan rs hs t bs x VEC:AT +START-ROOTS then
+   plan w WALK-ROOTS @ rs k 0= FOLD-BITS
+   plan w WALK-HELDS @ hs k 0= FOLD-BITS
+   work mark ARENA:CUT ;
+
+\ The seed's term where it is a given KNOWN term, else empty. A constant's
+\ text is a work-arena copy: TERM-TEXT would number it before the steps'.
+: HELD-SEED ( ^plan ^walk -- str )
+   {: plan w:^ :}
+   w WALK-SEED @ {: node:n :}
+   plan node GIVEN? 0= if s" " exit then
+   plan node OUTER-ALWAYS {: b:^ :}
+   b NULL-PTR = if plan node TERM-JSON plan WORK-ARENA ARENA:COPY exit then
+   b BINDING-SHAPE @ KNOWN = if b BINDING-TERM @ else s" " then ;
+
+\ Folds the steps' relation r, or the branches it keeps, into the walk's
+\ roots and helds.
+: FOLD-ROOTS ( ^plan ^walk ^relation -- )
+   {: plan w:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan w HELD-SEED {: t:str :}
+   r RELATION-BRANCHES @ {: bs:^ :}
+   bs NULL-PTR = if 0 r plan w t +WALK-ROOTS
+   else bs LEN 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop then
+   work mark ARENA:CUT ;
+
+\ Sets whether the steps hold an and whether the seed is a given term
+\ only an may hold: the end's root's bits in the walk's roots and helds,
+\ which a source union's first pass folds, else this word.
+: ROOTS! ( ^plan ^walk ^relation -- )
+   {: plan w:^ r:^ :}
+   false w WALK-ROOTED ! false w WALK-HELD !
+   w WALK-END @ {: end:n :}
+   end 0< w WALK-START @ GENERIC <> or if exit then
+   r RELATION-UNION-ITEM @ NULL-PTR = if plan w r FOLD-ROOTS then
+   plan end ROOT {: root:n :}
+   w WALK-ROOTS @ root BIT-SET? w WALK-ROOTED !
+   w WALK-HELDS @ root BIT-SET? w WALK-HELD ! ;
+
+\ The walk's steps, fresh a to b, b to a when inverse: their relation,
+\ their ends' forms and whether they hold an; WRITE-STEPS writes them.
+: STEPS ( ^plan ^walk -- )
+   {: plan w:^ :}
+   plan TREE {: state :}
+   state ANONYMOUS {: a:n :} state ANONYMOUS {: b:n :}
+   w WALK-INVERSE @ if b a else a b then {: x:n y:n :}
+   plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
+   plan t GROUP-NODE {: g:n :}
+   plan plan AL NEW-BITS w WALK-ROOTS !
+   plan plan AL NEW-BITS w WALK-HELDS !
+   plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
+   w plan TOP-LEVEL LEVEL-WALK !
+   plan g NULL-PTR CLOSED {: rp:^ :}
+   plan POP-LEVEL
+   rp RELATION-EMPTY @ if
+      GENERIC w WALK-START ! GENERIC w WALK-END !
+      NULL-PTR w WALK-STEPS !
+      plan w s" (SELECT NULL::jsonb AS a,NULL::jsonb AS b WHERE false)"
+         PAIRS! exit
+   then
+   rp RELATION-BINDINGS @ {: bs:^ :}
+   plan a VAR {: av:n :} plan b VAR {: bv:n :}
+   av w WALK-A ! bv w WALK-B !
+   bs av SHAPE-OF w WALK-START ! bs bv SHAPE-OF w WALK-END !
+   plan w rp ROOTS!
+   rp w WALK-STEPS !
+   plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
+
+\ r's solutions, less the bindings unread once the walk item folds,
+\ become CTE nameR, which r then reads; its bindings are leaves of ts.
+: REST ( ^plan ^item ^walk ^relation ^texts -- )
+   {: plan it:^ w:^ r:^ ts:^ :}
+   plan it r DROP-BEFORE
+   plan r SUBSELECT {: t:^ cols:^ :}
+   plan w s" r" WALK-CTE-NAME {: n:str :}
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan plan TEXTS n TEXT-REL from +AS {: alias:str :}
+   plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
+   plan alias cols RELABEL leaves plan PLAN-LEAVES !
+   from where cols r INIT-RELATION ;
+
+\ Appends the given end's value as k, native where it has a shape. A KNOWN
+\ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
+: GIVEN-SEEDS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   plan w WALK-SEED @ GIVEN {: b:^ :}
+   b BINDING-SHAPE @ dup 0< if drop GENERIC then {: kind:n :}
+   kind w WALK-KIND !
+   plan v b kind +VALUE v s"  AS k" +SQL ;
+
+\ Whether SEEDS takes the seeds from the steps' first ends: `+` from no
+\ given end and no end the solutions so far bind always.
+: PAIR-SEEDED? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   w PLUS? w WALK-REST @ 0= and
+   plan w WALK-SEED @ GIVEN? 0= and ;
+
+: PAIR-SEEDS ( ^walk ^rel -- )
+   {: w:^ out:^ :}
+   w WALK-START @ w WALK-KIND !
+   out s" p.a AS k FROM " +TEXT
+   out w WALK-PAIRS @ +REL out s"  AS p" +TEXT ;
+
+\ Triples n q x and x q n of fresh variables at the walk's node, and n's
+\ variable: a node of a source is n in either.
+: NODE-TRIPLES ( ^plan ^walk -- n n n )
+   {: plan w:^ :}
+   plan TREE {: state :}
+   state ANONYMOUS {: n:n :}
+   state ANONYMOUS {: q:n :}
+   state ANONYMOUS {: x:n :}
+   plan w WALK-NODE @ n q x TRIPLE-NODE
+   plan w WALK-NODE @ x q n TRIPLE-NODE plan n VAR ;
+
+\ Whether the slot is column c and may hold NULL.
+: NULLABLE-ON? ( slot str -- bool )
+   {: sl c:str :}
+   sl MATCH slot
+      column OF {: col:str shape:n k o r u:bool nn:bool :}
+         col c STR:= nn 0= and
+      ENDOF
+      term OF drop false ENDOF
+   ;MATCH ;
+
+\ Slot sl's column where one of a b c may hold NULL there and the end's
+\ `=` does not read it, ec the end's column; else s" ".
+: TESTED-COL ( slot slot slot slot str -- str )
+   {: a b c sl ec:str :}
+   sl SLOT-COL {: col:str :}
+   col STR:LEN 0= col ec STR:= or if s" " exit then
+   a col NULLABLE-ON? b col NULLABLE-ON? or c col NULLABLE-ON? or
+   if col else s" " then ;
+
+\ Read (r, e)'s columns tested IS NOT NULL by slot of record r, s" " none.
+: READ-TESTS ( ^plan n n -- str str str )
+   {: plan r:n e:n :}
+   plan r 0 RECORD-SLOT plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT {: a b c :}
+   e 0= if a else e 1 = if b else c then then SLOT-COL {: ec:str :}
+   a b c a ec TESTED-COL a b c b ec TESTED-COL a b c c ec TESTED-COL ;
+
+: COL-IN? ( str str str str -- bool )
+   {: col:str p:str q:str w:str :}
+   col STR:LEN 0= col p STR:= or col q STR:= or col w STR:= or ;
+
+\ Whether each non-empty column of the first three is one of the last three.
+: COLS-WITHIN? ( str str str str str str -- bool )
+   {: a:str b:str c:str p:str q:str w:str :}
+   a p q w COL-IN? b p q w COL-IN? and c p q w COL-IN? and ;
+
+\ Whether read (r, e) tests IS NOT NULL every column read (j, f) tests.
+: TESTS-WITHIN? ( ^plan n n n n -- bool )
+   {: plan r:n e:n j:n f:n :}
+   plan j f READ-TESTS plan r e READ-TESTS COLS-WITHIN? ;
+
+\ Whether read (r, e) is in the active graph and its end can hold a
+\ value of the kind.
+: NODE-SLOT? ( ^plan n n n -- bool )
+   {: plan r:n e:n kind:n :}
+   plan plan r SOURCE@ GRAPH-FITS? 0= if false exit then
+   plan r e RECORD-SLOT SLOT-KIND {: x:n s:str :}
+   plan x s kind s" " KINDS-COMPATIBLE? ;
+
+: TESTS@ ( ^VEC:vector<str> n -- str str str )
+   {: tests:^ x:n :}
+   tests x 3 * VEC:AT @ tests x 3 * 1+ VEC:AT @ tests x 3 * 2 + VEC:AT @ ;
+
+\ Whether read x implies read y of its run that is earlier or does not imply x.
+: ABSORBED? ( ^VEC:vector<str> n n -- bool )
+   {: tests:^ x:n y:n :}
+   tests y TESTS@ tests x TESTS@ COLS-WITHIN? 0= if false exit then
+   y x < if true exit then
+   tests x TESTS@ tests y TESTS@ COLS-WITHIN? 0= ;
+
+\ Read k is end e = k mod 2 * 2 of record r = k / 2.
+: READ-REC ( n -- n ) 2 / ;
+: READ-END ( n -- n ) 2 mod 2 * ;
+
+: READ-SHAPE@ ( ^plan n -- n )
+   {: plan k:n :} plan k READ-REC k READ-END RECORD-SLOT SLOT-KIND drop ;
+
+STRUCTURE run-key DERIVE addr
+   FIELD from str
+   FIELD col str
+   FIELD root n
+;STRUCTURE
+
+\ Read k's key; its shape is 0 or more.
+: RUN-KEY ( ^plan n -- str str n )
+   {: plan k:n :}
+   plan k READ-REC k READ-END RECORD-SLOT {: sl :}
+   plan k READ-REC SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ sl SLOT-COL
+   plan sl SLOT-KIND drop ROOT ;
+
+: READ-KEY< ( ^VEC:vector<run-key> n n -- bool )
+   {: keys:^ x:n y:n :}
+   keys x VEC:AT {: p:^ :} keys y VEC:AT {: q:^ :}
+   p RUN-KEY-FROM @ q RUN-KEY-FROM @ {: a:str b:str :}
+   a b STR:= 0= if a b STR:< exit then
+   p RUN-KEY-COL @ q RUN-KEY-COL @ {: c:str d:str :}
+   c d STR:= 0= if c d STR:< exit then
+   p RUN-KEY-ROOT @ q RUN-KEY-ROOT @ {: u:n v:n :}
+   u v <> if u v < exit then x y < ;
+
+: SAME-KEY? ( ^VEC:vector<run-key> n n -- bool )
+   {: keys:^ x:n y:n :}
+   keys x VEC:AT {: p:^ :} keys y VEC:AT {: q:^ :}
+   p RUN-KEY-FROM @ q RUN-KEY-FROM @ STR:=
+   p RUN-KEY-COL @ q RUN-KEY-COL @ STR:= and
+   p RUN-KEY-ROOT @ q RUN-KEY-ROOT @ = and ;
+
+\ The end of the run of order's reads from k of one key.
+: KEY-RUN-END ( ^VEC:vector<run-key> ^VEC:vector<n> n -- n )
+   {: keys:^ order:^ k:n :}
+   order k VEC:AT @ {: x:n :}
+   order VEC:COUNT k 1+ ?do
+      keys x order i VEC:AT @ SAME-KEY? 0= if i unloop exit then
+   loop order VEC:COUNT ;
+
+\ Whether read x is absorbed by another read of order's run lo..hi.
+: RUN-ABSORBED? ( ^VEC:vector<str> ^VEC:vector<n> n n n -- bool )
+   {: tests:^ order:^ lo:n hi:n x:n :}
+   hi lo ?do
+      tests x order i VEC:AT @ ABSORBED? if true unloop exit then
+   loop false ;
+
+\ Marks in reds each read of order's run lo..hi absorbed by another.
+: MARK-RUN ( ^VEC:vector<str> ^VEC:vector<n> n n ^VEC:vector<u8> -- )
+   {: tests:^ order:^ lo:n hi:n reds:^ :}
+   hi lo ?do
+      order i VEC:AT @ {: x:n :}
+      tests order lo hi x RUN-ABSORBED? if 1 reds x VEC:AT c! then
+   loop ;
+
+: +RUN-KEY ( ^plan ^VEC:vector<run-key> ^VEC:vector<n> n -- )
+   {: plan keys:^ order:^ k:n :}
+   plan k RUN-KEY keys k VEC:AT {: p:^ :}
+   p RUN-KEY-ROOT ! p RUN-KEY-COL ! p RUN-KEY-FROM !
+   k order VEC:PUSH ! ;
+
+\ A byte per read, in the work arena, 1 for a column read the header's
+\ rule leaves out; only the reads of one SAME-KEY? run imply each other.
+: REDUNDANT-READS ( ^plan -- ^VEC:vector<u8> )
+   {: plan :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 2 * {: n:n :}
+   plan WORK-AL n [type] u8 VEC:NEW {: reds:^ :}
+   plan WORK-AL n [type] run-key VEC:NEW {: keys:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: order:^ :}
+   plan WORK-AL n 3 * [type] str VEC:NEW {: tests:^ :}
+   n 0 ?do
+      plan i READ-REC i READ-END READ-TESTS
+      tests i 3 * 2 + VEC:AT ! tests i 3 * 1+ VEC:AT ! tests i 3 * VEC:AT !
+      plan i READ-SHAPE@ 0 >= plan plan i READ-REC SOURCE@ GRAPH-FITS? and
+      if plan keys order i +RUN-KEY then
+   loop
+   order VEC:COUNT {: len:n :}
+   order 0 VEC:AT len [: keys -rot READ-KEY< ;] SORT:SORT!
+   0 begin dup len < while
+      {: lo:n :} keys order lo KEY-RUN-END {: hi:n :}
+      tests order lo hi reds MARK-RUN hi
+   repeat drop reds ;
+
+\ Whether read (r, e) reads its end from a term, not a column.
+: TERM-READ? ( ^plan n n -- bool )
+   RECORD-SLOT SLOT-KIND drop KNOWN = ;
+
+\ Whether the node test and the node CTE write read (r, e) for the kind
+\ on its own: a column read reds does not mark.
+: NODE-READ? ( ^plan ^VEC:vector<u8> n n n -- bool )
+   {: plan reds:^ r:n e:n kind:n :}
+   plan r e kind NODE-SLOT? 0= if false exit then
+   plan r e TERM-READ? if false exit then
+   reds r 2 * e 2 / + VEC:AT c@ 0= ;
+
+\ Term reads of one FROM item whose row tests match: read (rec, end) the
+\ first, terms their terms, each once.
+STRUCTURE term-list DERIVE addr
+   FIELD rec n
+   FIELD end n
+   FIELD terms ^VEC:vector<str>
+;STRUCTURE
+
+\ Whether reads (r, e) and (j, f) read one FROM item and test the same
+\ columns IS NOT NULL: a row passes both or neither.
+: ROWS-ALIKE? ( ^plan n n n n -- bool )
+   {: plan r:n e:n j:n f:n :}
+   plan r SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
+   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   0= if false exit then
+   plan r e j f TESTS-WITHIN? plan j f r e TESTS-WITHIN? and ;
+
+: TERM-LISTED? ( ^VEC:vector<str> str -- bool )
+   {: ts:^ t:str :}
+   ts VEC:COUNT 0 ?do ts i VEC:AT @ t STR:= if true unloop exit then loop
+   false ;
+
+\ Adds read (r, e)'s term to the list whose reads its rows pass alike, a
+\ new one when none is, unless the list holds the term.
+: +TERM-LIST ( ^plan ^VEC:vector<term-list> n n -- )
+   {: plan lists:^ r:n e:n :}
+   plan r e RECORD-SLOT SLOT-KIND {: x:n t:str :}
+   lists VEC:COUNT 0 ?do
+      lists i VEC:AT {: l:^ :}
+      plan r e l TERM-LIST-REC @ l TERM-LIST-END @ ROWS-ALIKE? if
+         l TERM-LIST-TERMS @ {: ts:^ :}
+         ts t TERM-LISTED? 0= if t ts VEC:PUSH ! then
+         unloop exit
+      then
+   loop
+   lists VEC:PUSH {: l:^ :}
+   r l TERM-LIST-REC ! e l TERM-LIST-END !
+   plan AL 0 [type] str VEC:NEW {: ts:^ :}
+   t ts VEC:PUSH ! ts l TERM-LIST-TERMS ! ;
+
+\ The term lists of the active graph's term reads whose end can hold a
+\ value of the kind.
+: TERM-LISTS ( ^plan n -- ^VEC:vector<term-list> )
+   {: plan kind:n :}
+   plan AL 0 [type] term-list VEC:NEW {: lists:^ :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan i 0 kind NODE-SLOT? plan i 0 TERM-READ? and if
+         plan lists i 0 +TERM-LIST
+      then
+      plan i 2 kind NODE-SLOT? plan i 2 TERM-READ? and if
+         plan lists i 2 +TERM-LIST
+      then
+   loop lists ;
+
+\ Appends `EXISTS (SELECT 1 FROM ... WHERE ...)`, whether a row gives the
+\ list's reads their triples, down's for a subject, up's for an object.
+: +ROW-EXISTS ( ^plan ^term-list n n ^rel -- )
+   {: plan l:^ down:n up:n out:^ :}
+   l TERM-LIST-END @ 0= if down else up then {: triple:n :}
+   plan
+   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false 0 false
+      SOURCE-BRANCH ;]
+   [: out s" EXISTS (SELECT 1" +TEXT plan out rot +FROM-WHERE
+      out s" )" +TEXT false ;] ONCE drop ;
+
+\ r becomes the list's node CTE branch `FROM (VALUES (t1),...) AS c(k)
+\ WHERE EXISTS (...)`, var bound to `c.k::jsonb`, the cast written once.
+: LIST-BRANCH ( ^plan ^term-list n n n ^relation -- )
+   {: plan l:^ down:n up:n var:n r:^ :}
+   l TERM-LIST-TERMS @ {: ts:^ :}
+   plan NEW-SQL {: from:^ :}
+   from s" (VALUES " +TEXT
+   ts VEC:COUNT 0 ?do
+      i 0<> if from s" ," +SQL then
+      from s" (" +SQL from ts i VEC:AT @ +TERM-STRING from s" )" +SQL
+   loop from s" ) AS c(k)" +SQL
+   plan NEW-SQL {: test:^ :} plan l down up test +ROW-EXISTS
+   plan NEW-CLAUSE {: where:^ :} plan where test +CONDITION
+   plan 1 NEW-BINDINGS {: bs:^ :}
+   bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
+   from where bs r INIT-RELATION ;
+
+\ r becomes the triple's branch over source s's records, binding only the
+\ listed variables it binds always; bindings alone if bare.
+: NODE-BRANCH ( ^relation ^plan n n ^VEC:vector<n> bool -- )
+   {: r:^ plan triple:n s:n kept:^ bare:bool :}
+   plan triple plan s RECORD r false 0 bare SOURCE-BRANCH
+   plan kept r KEEP-READ ;
+
+: NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
+   {: n:n plan build q :}
+   plan build [: n swap q execute false ;] ONCE drop n 1+ ;
+
+\ Runs q on each node branch of the active graph and its index, one alive
+\ at a time: a branch per read NODE-READ? keeps, its bindings alone if bare,
+\ then per term list, each binding only var; answers their count.
+: EACH-NODE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
+      ^VEC:vector<u8> bool [ n ^relation -- ] -- n )
+   {: plan down:n up:n var:n kept:^ lists:^ reds:^ bare:bool q :}
+   0 plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      i {: s:n :}
+      plan reds s 0 GENERIC NODE-READ? if
+         plan [: plan down s kept bare NODE-BRANCH ;] q NODE-ONCE
+      then
+      plan reds s 2 GENERIC NODE-READ? if
+         plan [: plan up s kept bare NODE-BRANCH ;] q NODE-ONCE
+      then
+   loop
+   lists VEC:COUNT 0 ?do
+      lists i VEC:AT {: l:^ :}
+      plan [: >r plan l down up var r> LIST-BRANCH ;] q NODE-ONCE
+   loop ;
+
+\ The node branches as one UNION ALL derived table, its columns, of AL,
+\ and the branches' count; a column's form is final only after every branch.
+: NODE-TABLE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
+      ^VEC:vector<u8> -- ^rel ^VEC:vector<binding> n )
+   {: plan down:n up:n var:n kept:^ lists:^ reds:^ :}
+   plan AL 0 BINDINGS-IN {: cols:^ :}
+   plan down up var kept lists reds true
+   [: >r 0= >r plan cols r> r> +BRANCH-COLUMNS ;] EACH-NODE {: count:n :}
+   plan NEW-SQL {: out:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
+   NULL-PTR ch !
+   out s" (" +TEXT
+   plan down up var kept lists reds false
+   [: plan out cols false ch +UNION-BRANCH ;] EACH-NODE drop
+   out s" )" +TEXT
+   work mark ARENA:CUT
+   out cols count ;
+
+\ Appends to the statement's WITH the CTE of the active graph's nodes,
+\ k their column; answers its name and k's form, empty when no source
+\ is in the graph.
+: NODE-CTE ( ^plan ^walk -- str n )
+   {: plan w:^ :}
+   plan w NODE-TRIPLES {: down:n up:n var:n :}
+   plan INDEXES var +INDEX {: kept:^ :}
+   plan GENERIC TERM-LISTS {: lists:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan REDUNDANT-READS {: reds:^ :}
+   plan down up var kept lists reds NODE-TABLE
+   {: t:^ cols:^ count:n :}
+   count 0= if work mark ARENA:CUT s" " GENERIC exit then
+   work mark ARENA:CUT
+   plan NEXT-ALIAS {: name:str :}
+   plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
+   body s" n" var +NAME-OF body s"  AS k FROM " +TEXT
+   body t +REL body s"  AS n)" +TEXT
+   plan AL plan PLAN-CTES @ name CTE-AS-PLAIN false body +CTE
+   name cols var SHAPE-OF ;
+
+\ The active graph's node CTE and k's form, written by the first walk
+\ that seeds from every node there and read by the later ones.
+: NODES ( ^plan ^walk -- str n )
+   {: plan w:^ :}
+   plan PLAN-SETS @ {: sets:^ :}
+   sets VEC:COUNT 0 ?do
+      sets i VEC:AT {: set:^ :}
+      set NODE-SET-GRAPH @ plan PLAN-GRAPH @ STR:= if
+         set NODE-SET-NAME @ set NODE-SET-KIND @ unloop exit
+      then
+   loop
+   sets VEC:PUSH {: set:^ :}
+   plan PLAN-GRAPH @ set NODE-SET-GRAPH !
+   plan [: plan w NODE-CTE set NODE-SET-KIND ! set NODE-SET-NAME ! ;]
+      IN-STATEMENT
+   set NODE-SET-NAME @ set NODE-SET-KIND @ ;
+
+\ r becomes the triple's branch over record rec, var's slot meeting k
+\ inside it for the column's index; that `=` drops its NULL.
+: EXISTS-BRANCH ( ^relation ^plan n n n ^binding -- )
+   {: r:^ plan triple:n rec:n var:n k:^ :}
+   plan triple plan rec RECORD r false 0 false SOURCE-BRANCH
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs bs var FIND-VAR VEC:AT {: b:^ :}
+   plan b k SAME-SQL {: same:^ :}
+   plan r RELATION-WHERE @ same b BINDING-SQL @ k BINDING-SQL @ +STRICT ;
+
+\ Appends ` OR `-joined `EXISTS (SELECT 1 FROM ... WHERE ...)` of the
+\ triple over record rec, var's slot meeting k.
+: +EXISTS ( ^plan n n n ^binding ^rel -- )
+   {: plan triple:n rec:n var:n k:^ out:^ :}
+   plan [: plan triple rec var k EXISTS-BRANCH ;]
+   [: out s"  OR " +SEP out s" EXISTS (SELECT 1" +TEXT
+      plan out rot +FROM-WHERE out s" )" +TEXT false ;] ONCE drop ;
+
+\ Appends ` OR `-joined `(k IN (t1,...) AND EXISTS (...))` of the list,
+\ each term in k's form: the shape's `in` of it where k is native.
+: +LIST-TEST ( ^plan ^term-list n n ^binding ^rel -- )
+   {: plan l:^ down:n up:n k:^ out:^ :}
+   k BINDING-SHAPE @ {: shape:n :}
+   l TERM-LIST-TERMS @ {: ts:^ :}
+   out s"  OR " +SEP out s" (" +SQL out k +BINDING out s"  IN (" +SQL
+   ts VEC:COUNT 0 ?do
+      i 0<> if out s" ," +SQL then
+      shape 0< if out ts i VEC:AT @ +TERM-LITERAL
+      else
+         out plan shape SHAPE@ SHAPE-IN @ +SQL out s" (" +SQL
+         out ts i VEC:AT @ +TERM-LITERAL out s" )" +SQL
+      then
+   loop
+   out s" ) AND " +SQL plan l down up out +ROW-EXISTS out s" )" +SQL ;
+
+\ That `x.k` of the walk's kind is an active-graph node: an EXISTS per
+\ read NODE-READ? keeps and a test per term list, else `false`.
+: NEW-NODE-TEST ( ^plan ^walk -- ^rel )
+   {: plan w:^ :}
+   w WALK-KIND @ {: kind:n :}
+   plan kind s" x.k" VALUE {: k:^ :}
+   plan w NODE-TRIPLES {: down:n up:n var:n :}
+   plan NEW-SQL {: t:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan REDUNDANT-READS {: reds:^ :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan reds i 0 kind NODE-READ? if plan down i var k t +EXISTS then
+      plan reds i 2 kind NODE-READ? if plan up i var k t +EXISTS then
+   loop work mark ARENA:CUT
+   plan kind TERM-LISTS {: lists:^ :}
+   lists VEC:COUNT 0 ?do plan lists i VEC:AT down up k t +LIST-TEST loop
+   t EMPTY? if t s" false" +TEXT then t ;
+
+\ NEW-NODE-TEST's rel for the active graph and the walk's kind, built
+\ once for both: its text is the same for every walk, since the key is
+\ always `x.k`.
+: NODE-SQL ( ^plan ^walk -- ^rel )
+   {: plan w:^ :}
+   plan PLAN-TESTS @ {: tests:^ :}
+   tests VEC:COUNT 0 ?do
+      tests i VEC:AT {: t:^ :}
+      t NODE-TEST-GRAPH @ plan PLAN-GRAPH @ STR:=
+      t NODE-TEST-KIND @ w WALK-KIND @ = and if
+         t NODE-TEST-TEST @ unloop exit
+      then
+   loop
+   tests VEC:PUSH {: t:^ :}
+   plan PLAN-GRAPH @ t NODE-TEST-GRAPH ! w WALK-KIND @ t NODE-TEST-KIND !
+   plan [: plan w NEW-NODE-TEST t NODE-TEST-TEST ! ;] IN-STATEMENT
+   t NODE-TEST-TEST @ ;
+
+\ Whether the node is variable var.
+: VAR-IS? ( ^plan n n -- bool )
+   {: plan node:n var:n :}
+   plan TREE node VARIABLE? 0= if false exit then
+   plan node VAR var = ;
+
+\ Whether the item binds var to a node of its graph: a joined triple's
+\ subject or object, or a walk's end when none is given: one answers itself.
+: NODE-END? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   plan TREE {: state :}
+   it ITEM-NODE @ {: triple:n :}
+   it ITEM-MODE @ N-PATH = if
+      plan state triple NODE-A@ GIVEN? plan state triple NODE-C@ GIVEN? or
+      if false exit then
+   else it JOINED-TRIPLE? 0= if false exit then then
+   plan state triple NODE-A@ var VAR-IS?
+   plan state triple NODE-C@ var VAR-IS? or ;
+
+\ Whether an item of the walk's graph binds var to a node there: one before
+\ index at, or a joined triple before to, which the run joins too.
+: NODE? ( ^plan ^VEC:vector<item> n n n -- bool )
+   {: plan items:^ var:n at:n to:n :}
+   items at VEC:AT ITEM-GRAPH @ {: graph:str :}
+   to 0 ?do
+      items i VEC:AT {: it:^ :}
+      i at < it JOINED-TRIPLE? or it ITEM-GRAPH @ graph STR:= and if
+         plan it var NODE-END? if true unloop exit then
+      then
+   loop false ;
+
+\ Appends to out the values r binds the seed to; for `*` and `?`, unless
+\ NODE? holds, only the graph's nodes: a seed answers itself at length zero.
+: REST-SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation ^rel -- )
+   {: plan items:^ at:n to:n w:^ r:^ out:^ :}
+   plan w WALK-SEED @ VAR {: var:n :}
+   r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
+   plan w s" r" WALK-CTE-NAME {: n:str :}
+   w PLUS? plan items var at to NODE? or if
+      out n var +NAME-OF out s"  AS k FROM " +TEXT out n +TEXT exit
+   then
+   out s" k FROM (SELECT " +TEXT out n var +NAME-OF
+   out s"  AS k FROM " +TEXT out n +TEXT out s" ) AS x" +TEXT
+   out s"  WHERE (" +TEXT out plan w NODE-SQL +REL out s" )" +TEXT ;
+
+\ Appends to the rel the active graph's nodes as k, none when no source
+\ is in the graph.
+: NODE-SEEDS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   plan w NODES {: t:str kind:n :}
+   kind w WALK-KIND !
+   t STR:LEN 0= if v s" NULL::jsonb AS k WHERE false" +SQL exit then
+   v s" k FROM " +SQL v t +SQL ;
+
+\ Adds to the walk's CTEs nameS, the distinct seeds k the walk at index
+\ at in items, in a run ending before index to, starts from.
+: SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation -- )
+   {: plan items:^ at:n to:n w:^ r:^ :}
+   plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
+   plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
+   else plan w PAIR-SEEDED? if w body PAIR-SEEDS
+   else w WALK-REST @ if plan items at to w r body REST-SEEDS
+   else plan w body NODE-SEEDS then then then
+   body s" )" +TEXT
+   plan w s" s" WALK-CTE-NAME {: n:str :}
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
+
+\ Appends to the rel the join to the walk's pairs p on the condition,
+\ `true` when empty: ` JOIN nameP AS p ON` it, else ` CROSS JOIN LATERAL
+\ (SELECT * FROM` the query ` AS p WHERE` it ` OFFSET 0) AS p`. The fence
+\ keeps PostgreSQL from flattening the lookup into a hash join that scans
+\ every pair on each step: a 1,000-node `p+` took 1.1 s that way.
+: +STEP ( ^rel ^walk ^rel -- )
+   {: out:^ w:^ c:^ :}
+   w WALK-ONCE @ {: once:bool :}
+   once if out s"  JOIN " +TEXT
+   else out s"  CROSS JOIN LATERAL (SELECT * FROM " +TEXT then
+   out w WALK-PAIRS @ +REL out s"  AS p" +TEXT
+   once if out s"  ON " +TEXT else out s"  WHERE " +TEXT then
+   c EMPTY? if out s" true" +TEXT else out c +REL then
+   once 0= if out s"  OFFSET 0) AS p" +TEXT then ;
+
+\ Appends ` AS n`, the step end p.b in the steps' start form.
+: +KEY ( ^plan ^rel ^walk -- )
+   {: plan v:^ w:^ :}
+   w WALK-START @ {: start:n :}
+   v s" ," +SQL
+   start 0< if
+      plan v plan w WALK-END @ s" p.b" VALUE start +VALUE
+   else v plan start SHAPE@ SHAPE-IN @ s" p.b" +CALL then
+   v s"  AS n" +SQL ;
+
+\ Whether a step from at reads p.an: the steps hold an and at's shape is
+\ of the end's root.
+: AN-AT? ( ^plan ^walk ^binding -- bool )
+   {: plan w:^ at:^ :}
+   w WALK-ROOTED @ plan at BINDING-SHAPE @ w WALK-END @ ONE-ROOT? and ;
+
+\ A step's pairs p start at at: `p.an = at`, which an index serves, where
+\ AN-AT? holds, else p.a meets at.
+: STEP-FROM ( ^plan ^walk ^binding -- ^rel )
+   {: plan w:^ at:^ :}
+   plan w at AN-AT? if
+      plan plan plan w WALK-END @ ROOT s" p.an" VALUE at SAME-SQL exit
+   then
+   plan plan w WALK-START @ s" p.a" VALUE at SAME-SQL ;
+
+\ The seed as the first step meets it: s.k in the seeds' form, or the
+\ end's root's `in` of it where it is a term only an may hold.
+: SEED-AT ( ^plan ^walk -- ^binding )
+   {: plan w:^ :}
+   w WALK-HELD @ 0= if plan w WALK-KIND @ s" s.k" VALUE exit then
+   plan w WALK-END @ ROOT {: root:n :}
+   plan NEW-SQL {: v:^ :}
+   v plan root SHAPE@ SHAPE-IN @ s" s.k" +CALL
+   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   b -1 root v s" " SET-BINDING b ;
+
+\ Whether the walk steps more than once: it is not `?`.
+: MORE? ( ^walk -- bool ) WALK-OP @ s" ?" STR:= 0= ;
+
+\ Whether a further step starts from n, the end in the start form: one of
+\ the steps' forms is a term and they hold no an.
+: KEY? ( ^walk -- bool )
+   {: w:^ :}
+   w WALK-START @ 0< w WALK-END @ 0< xor
+   w MORE? and w WALK-ROOTED @ 0= and ;
+
+\ The end a further step starts from: w.n where KEY?, else w.e.
+: NEXT-AT ( ^plan ^walk -- ^binding )
+   {: plan w:^ :}
+   w KEY? if plan w WALK-START @ s" w.n" VALUE exit then
+   plan w WALK-END @ s" w.e" VALUE ;
+
+\ Whether a step reads p.an: the first or a further one.
+: AN-READ? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   plan w plan w SEED-AT AN-AT? if true exit then
+   w MORE? 0= if false exit then
+   plan w plan w NEXT-AT AN-AT? ;
+
+\ Whether PAIR-SEEDS or a step reads p.a.
+: A-READ? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   plan w PAIR-SEEDED? if true exit then
+   plan w plan w SEED-AT AN-AT? 0= if true exit then
+   w MORE? 0= if false exit then
+   plan w plan w NEXT-AT AN-AT? 0= ;
+
+\ Appends `SELECT [a,]b[,an]`, the columns a reader reads, and r's FROM
+\ and WHERE: r's steps from variable x to y.
+: +PAIRS ( ^plan ^walk ^rel ^relation n n -- )
+   {: plan w:^ v:^ r:^ x:n y:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   v s" SELECT " +SQL
+   plan w A-READ? if plan v bs x w WALK-START @ s" a," +PAIR then
+   plan v bs y w WALK-END @ s" b" +PAIR
+   plan w AN-READ? if
+      v s" ," +SQL v plan w WALK-END @ x r REL-AN +REL
+      v s"  AS an" +SQL
+   then plan v r +FROM-WHERE ;
+
+\ Writes the steps `(SELECT [a,]b[,an] ...)` into the walk's body after SEEDS,
+\ whose form SEED-AT reads: holding an, one ANY-OF pass's branch each.
+: WRITE-STEPS ( ^plan ^walk -- )
+   {: plan w:^ :}
+   w WALK-STEPS @ {: rp:^ :}
+   rp NULL-PTR = if exit then
+   w WALK-BODY @ {: v:^ :}
+   w WALK-A @ {: av:n :} w WALK-B @ {: bv:n :}
+   rp RELATION-BRANCHES @ rp RELATION-UNION-ITEM @ {: bs:^ u:^ :}
+   v s" (" +SQL
+   w WALK-ROOTED @ 0= bs NULL-PTR = u NULL-PTR = and or if
+      plan rp WRITE-WHOLE plan w v rp av bv +PAIRS
+   else
+      plan bs u [: >r 0<> if v s"  UNION ALL " +SQL then
+         plan w v r> av bv +PAIRS false ;] ANY-OF drop
+   then v s" )" +TEXT ;
+
+\ Whether nameW carries the seed k, which a part reads: it is not given.
+: SEED-READ? ( ^plan ^walk -- bool )
+   {: plan w:^ :} plan w WALK-SEED @ GIVEN? 0= ;
+
+\ Adds nameW([k,]e[, n]) to the walk's CTEs: the seed k where SEED-READ?, and
+\ the ends e of one step for `?`, else of each further step, UNION (distinct).
+: WALK-CTE ( ^plan ^walk -- )
+   {: plan w:^ :}
+   plan w SEED-READ? {: k:bool :}
+   plan w s" s" WALK-CTE-NAME {: s:str :}
+   plan w s" w" WALK-CTE-NAME {: n:str :}
+   plan NEW-SQL {: v:^ :}
+   v s" (SELECT " +SQL k if v s" s.k AS k," +SQL then
+   v s" p.b AS e" +SQL w KEY? if plan v w +KEY then
+   v s"  FROM " +SQL v s +SQL v s"  AS s" +SQL
+   v w plan w plan w SEED-AT STEP-FROM +STEP
+   w MORE? if
+      v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
+      v s" p.b" +SQL w KEY? if plan v w +KEY then
+      v s"  FROM " +SQL v n +SQL v s"  AS w" +SQL
+      v w plan w plan w NEXT-AT STEP-FROM +STEP
+   then v s" )" +TEXT
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
+
+\ An end of the walk whose value in a part is b: a constant meets b; a
+\ variable's first end is a column of the form, a later one meets it.
+: +END ( ^plan n ^binding n ^VEC:vector<binding> ^VEC:vector<binding>
+      ^rel ^clause -- )
+   {: plan node:n b:^ form:n seen:^ cols:^ list:^ cond:^ :}
+   plan TREE node VARIABLE? 0= if
+      plan b plan node CONSTANT-VALUE SAME-SQL {: eq:^ :}
+      plan cond eq b BINDING-SQL @ NULL-PTR +STRICT exit
+   then
+   plan node VAR {: var:n :}
+   seen var FIND-VAR {: k:n :}
+   k -1 > if
+      seen k VEC:AT {: s:^ :} plan s b SAME-SQL {: eq:^ :}
+      plan cond eq s BINDING-SQL @ b BINDING-SQL @ +STRICT exit
+   then
+   b seen COPY-BINDING var seen LAST BINDING-VAR !
+   cols var form plan PLAN-EMPTY @ s" " BIND
+   list s" ," +SEP plan list b form +VALUE
+   list s"  AS " +SQL list var +NAME ;
+
+\ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer
+\ whose start is k and end e, the end in the form; answers its columns.
+: +PART ( ^plan ^walk str ^binding ^binding n ^rel
+      -- ^VEC:vector<binding> )
+   {: plan w:^ t:str k:^ e:^ form:n v:^ :}
+   plan 0 NEW-BINDINGS {: seen:^ :} plan 0 NEW-BINDINGS {: cols:^ :}
+   plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
+   plan w SEED-READ? if
+      plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond +END
+   then
+   plan w WALK-FAR @ e form seen cols list cond +END
+   v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
+   plan v cond +WHERE cols ;
+
+\ Gives the rel the walk's CTE list as its WITH; the final write writes
+\ the list as it then stands.
+: WALK-WITH! ( ^walk ^rel -- )
+   {: w:^ r:^ :}
+   w WALK-CTES @ CTES-FIRST @ r REL-WITH ! ;
+
+: PARENS ( ^plan ^rel -- ^rel )
+   {: plan r:^ :}
+   plan TEXTS s" (" TEXT-REL {: out:^ :}
+   out r +REL out s" )" +TEXT out ;
+
+\ The walk's answer as a derived table and its columns: its rows, and
+\ for `*` and `?` each seed as its own end, the zero-length path. An end
+\ is native where the seeds and the steps' ends share a shape.
+: ANSWER ( ^plan ^walk -- ^rel ^VEC:vector<binding> )
+   {: plan w:^ :}
+   w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
+   w PLUS? kind end = or if end else GENERIC then {: form:n :}
+   plan NEW-SQL {: v:^ :}
+   plan w plan w s" w" WALK-CTE-NAME plan kind s" k" VALUE plan end s" e" VALUE
+      form v +PART {: cols:^ :}
+   w PLUS? 0= if
+      v s"  UNION " +SQL
+      plan w plan w s" s" WALK-CTE-NAME plan kind s" k" VALUE
+         plan kind s" k" VALUE form v +PART drop
+   then
+   w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
+   plan v PARENS cols ;
+
+\ r, reading nameR joined with the walk, becomes one derived table under
+\ the walk's CTEs.
+: WRAP ( ^plan ^walk ^relation -- )
+   {: plan w:^ r:^ :}
+   plan NEW-SQL {: c:^ :}
+   w c WALK-WITH! plan c r +SELECT
+   plan c PARENS {: out:^ :}
+   r RELATION-BINDINGS @ {: cols:^ :}
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan out from +AS {: alias:str :}
+   plan alias cols RELABEL from where cols r INIT-RELATION ;
+
+\ Whether the walk reads no outer binding: it has no rest and an empty
+\ substitution, so its seed is a constant or not given.
+: SHAREABLE? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   w WALK-REST @ if false exit then
+   plan PLAN-OUTER @ BINDS-ANY? 0= ;
+
+\ Whether paths a and b are one path: one operator over equal operands, or
+\ one term, which the query holds once.
+: SAME-PATH? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   a b = if true exit then
+   a 0= b 0= or if false exit then
+   state a NODE-K {: k:n :}
+   state b NODE-K k <> if false exit then
+   k N-PATH = if
+      state a TEXT$ state b TEXT$ STR:= 0= if false exit then
+   else k N-LIST <> if false exit then then
+   state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
+   state state a NODE-B@ state b NODE-B@ RECURSE ;
+
+\ Whether shared walks a and b write one nameP, nameS and nameW, names
+\ aside: one walk from one seed, a constant or none, in one graph.
+: SAME-WALK? ( ^plan ^walk ^walk -- bool )
+   {: plan a:^ b:^ :}
+   plan TREE {: state :}
+   a WALK-OP @ b WALK-OP @ STR:= 0= if false exit then
+   a WALK-INVERSE @ b WALK-INVERSE @ xor if false exit then
+   a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
+   a WALK-SEED @ {: x:n :} b WALK-SEED @ {: y:n :}
+   x y = state x VARIABLE? state y VARIABLE? and or 0= if false exit then
+   state a WALK-OPERAND @ b WALK-OPERAND @ SAME-PATH? ;
+
+\ Whether the shared walk is equal to one written before; if so, it takes
+\ that one's CTE names and the forms its answer reads.
+: SHARE ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   plan PLAN-GRAPH @ w WALK-GRAPH !
+   plan PLAN-WALKS @ {: ws:^ :}
+   ws VEC:COUNT 0 ?do
+      ws i VEC:AT @ {: e:^ :}
+      plan e w SAME-WALK? if
+         e WALK-NAME @ w WALK-NAME ! e WALK-KIND @ w WALK-KIND !
+         e WALK-START @ w WALK-START ! e WALK-END @ w WALK-END !
+         true unloop exit
+      then
+   loop false ;
+
+\ A copy of the walk in AL, which SHARE reads after a region the walk is in
+\ ends.
+: KEPT-WALK ( ^plan ^walk -- ^walk )
+   {: plan w:^ :}
+   plan AL [type] walk ALLOC:NEW {: c:^ :}
+   w BYTE-VIEW c BYTE-VIEW [type] walk width>n BYTE-COPY c ;
+
+\ Joins to r the walk at index at in items, of a run ending before index to,
+\ its ends meeting the substitution; r then drops the variables SETTLED by it.
+: WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
+   {: plan items:^ at:n to:n r:^ :}
+   items at VEC:AT {: it:^ :}
+   plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
+   \ REST makes its leaves in rg: WRAP copies them before rg ends.
+   w WALK-REST @ if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else NULL-PTR then {: rg:^ :}
+   plan w SHAREABLE? w WALK-SHARED !
+   w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
+      w WALK-CTES !
+   w WALK-SHARED @ if plan w SHARE else false then 0= if
+      [: plan w STEPS
+         plan w PAIRS-CTE
+         w WALK-REST @ if
+            plan it w r rg REGION-ALLOCATOR NEW-TRANSIENT REST
+         then
+         plan items at to w r SEEDS
+         plan w WRITE-STEPS
+         plan w WALK-CTE ;] {: write :}
+      \ The statement's CTEs hold the steps' and seeds' rels.
+      w WALK-SHARED @ if
+         plan [: write execute plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;]
+            IN-STATEMENT
+      else write execute then
+   then
+   plan w ANSWER {: t:^ cols:^ :}
+   plan t cols SUBSTITUTED {: a:^ :}
+   r RELATION-FROM @ {: from:^ :}
+   from s"  CROSS JOIN " +SEP
+   plan a cols r JOIN-TABLE drop
+   w WALK-REST @ if plan w r WRAP rg END-REGION then ;
+
+;package
