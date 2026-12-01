@@ -11,6 +11,8 @@ require src/lib/json/read.f
 require src/lib/reason.f
 require src/lib/allocator.f
 require src/lib/error.f
+require src/lib/fmt.f
+require src/lib/property.f
 
 package DECIMAL-TEST
 private
@@ -198,6 +200,218 @@ create LONG-SRC 1048600 allot
    X @ X @ DECIMAL:ADD
    s" 246913578024691357.8" X= ;
 
+60 constant MOST-COLUMNS
+40 constant MOST-SCALE
+
+\ Digit columns, least significant first.
+TYPED-VARIABLE A ^VEC:vector<u8>
+TYPED-VARIABLE B ^VEC:vector<u8>
+TYPED-VARIABLE R ^VEC:vector<u8>
+\ The operands' and the wanted texts.
+TYPED-VARIABLE X$ ^VEC:vector<u8>
+TYPED-VARIABLE Y$ ^VEC:vector<u8>
+TYPED-VARIABLE WANT$ ^VEC:vector<u8>
+
+: BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+
+: PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+
+: EMPTY ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
+
+\ Nines and zeros come up more than other digits: carries run on nines.
+: DIGIT ( -- n )
+   14 PROP:RND% dup 9 > if 11 > if 0 else 9 then then ;
+
+: MORE? ( ^VEC:vector<u8> -- bool )
+   VEC:COUNT MOST-COLUMNS <  24 PROP:RND% 0<>  and ;
+
+: COLUMN ( ^VEC:vector<u8> n -- n )
+   {: v:^ at:n :}
+   at 0 <  at v VEC:COUNT >=  or if 0 else v at VEC:AT c@ then ;
+
+\ The highest nonzero column, -1 for zero.
+: TOP ( ^VEC:vector<u8> -- n )
+   {: v:^ :}
+   v VEC:COUNT begin
+      1- dup 0 >= if v over COLUMN 0= else false then
+   0= until ;
+
+\ The zero columns below the first nonzero one, at most n.
+: LOW-ZEROS ( ^VEC:vector<u8> n -- n )
+   {: v:^ most:n :}
+   0 begin dup most < if v over COLUMN 0= else false then while 1+ repeat ;
+
+\ The number's text as DECIMAL writes it: the columns from n up, n decimals.
+: SPELL ( ^VEC:vector<u8> n n bool ^VEC:vector<u8> -- )
+   {: v:^ from:n scale:n neg:bool out:^ :}
+   v TOP {: top:n :}
+   neg  top from >=  and if 45 out PUT then
+   top from scale + < if 48 out PUT else
+      from scale +  top do v i COLUMN 48 + out PUT -1 +loop
+   then
+   scale 0= if exit then
+   46 out PUT
+   from  from scale + 1-  do v i COLUMN 48 + out PUT -1 +loop ;
+
+\ One column of a + b = r by column addition; the carry in and out.
+: SUM-COLUMN ( n n n -- n )
+   {: carry:n x:n y:n :}
+   x A @ PUT  y B @ PUT
+   x y + carry + dup 10 mod R @ PUT  10 / ;
+
+\ How many low columns stay zero, so the operands' scales can differ.
+: ZEROED ( -- n )
+   3 PROP:RND% 0= if 0 else 30 PROP:RND% then ;
+
+\ The column above which an operand is zero, so a difference can lose limbs.
+: ENDED ( -- n )
+   3 PROP:RND% 0= if MOST-COLUMNS else MOST-COLUMNS PROP:RND% then ;
+
+: DIGIT-IN ( n n -- n )
+   {: from:n to:n :}
+   A @ VEC:COUNT {: at:n :}
+   at from >=  at to <  and if DIGIT else 0 then ;
+
+: SUM-COLUMNS ( -- )
+   A @ EMPTY  B @ EMPTY  R @ EMPTY
+   ZEROED ENDED ZEROED ENDED {: za:n ha:n zb:n hb:n :}
+   0 begin A @ MORE? while za ha DIGIT-IN  zb hb DIGIT-IN  SUM-COLUMN repeat
+   dup 0<> if 0 0 SUM-COLUMN then drop ;
+
+: SET-X ( ^VEC:vector<u8> ^DECIMAL:number -- ) swap VEC:BYTES swap DECIMAL:SET ;
+
+: TEXT-OF ( ^DECIMAL:number -- str )
+   DECODED @ EMPTY  DECODED @ DECIMAL:TEXT+  DECODED @ VEC:BYTES ;
+
+\ Names the case: the operands, the word between them and the wanted text.
+: NAMED ( str str -- )
+   {: op:str want:str :}
+   X$ @ VEC:BYTES PROP:NOTE  op PROP:NOTE  Y$ @ VEC:BYTES PROP:NOTE
+   s"  wants " PROP:NOTE  want PROP:NOTE ;
+
+: GOT? ( str -- bool )
+   {: got:str :}
+   s"  got " PROP:NOTE  got PROP:NOTE
+   got WANT$ @ VEC:BYTES STR:= ;
+
+\ x + y = w from the columns: a + b = r, or r + -a = b, either order and sign.
+: SUM-OK? ( -- bool )
+   SUM-COLUMNS
+   2 PROP:RND% 0<>  2 PROP:RND% 0<>  2 PROP:RND% 0<>
+   {: diff:bool neg:bool swapped:bool :}
+   diff if R @ A @ B @ else A @ B @ R @ then {: xv:^ yv:^ wv:^ :}
+   MOST-SCALE PROP:RND% {: scale:n :}
+   xv scale LOW-ZEROS  scale 1+ PROP:RND% min
+   yv scale LOW-ZEROS  scale 1+ PROP:RND% min {: tx:n ty:n :}
+   swapped if Y$ @ X$ @ else X$ @ Y$ @ then {: xs:^ ys:^ :}
+   xs EMPTY  ys EMPTY  WANT$ @ EMPTY
+   xv tx scale tx - neg xs SPELL
+   yv ty scale ty - neg diff if 0= then ys SPELL
+   wv  tx ty min  scale tx ty min -  neg  WANT$ @ SPELL
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   s"  + " WANT$ @ VEC:BYTES NAMED
+   X @ Y @ DECIMAL:ADD
+   X @ TEXT-OF GOT? ;
+
+: DRAW-NUMBER ( -- n bool )
+   A @ EMPTY
+   begin A @ MORE? while DIGIT A @ PUT repeat
+   MOST-SCALE PROP:RND%  2 PROP:RND% 0<> ;
+
+: ZEROS+ ( n ^VEC:vector<u8> -- )
+   {: k:n out:^ :}
+   k 0 ?do 48 out PUT loop ;
+
+\ The mantissa: n digits, the columns from n up last, and a point before the
+\ last n of them.
+: MANTISSA+ ( n n n ^VEC:vector<u8> -- )
+   {: len:n from:n decimals:n out:^ :}
+   A @ VEC:COUNT from - {: m:n :}
+   len 0 ?do
+      len i - decimals = if 46 out PUT then
+      len i - m > if 48 else A @ from len i - 1- + COLUMN 48 + then out PUT
+   loop
+   decimals 0=  2 PROP:RND% 0<>  and if 46 out PUT then ;
+
+: EXPONENT+ ( n ^VEC:vector<u8> -- )
+   {: e:n out:^ :}
+   e 0=  2 PROP:RND% 0=  and if exit then
+   2 PROP:RND% 0= if 101 else 69 then out PUT
+   e 0 < if 45 out PUT else 2 PROP:RND% 0<> if 43 out PUT then then
+   3 PROP:RND% out ZEROS+
+   e abs FMT:INT$ out VEC:APPEND ;
+
+\ Another spelling of the number in A: a sign, leading zeros, the point moved
+\ and an exponent that moves it back; low zeros of an integer go to the exponent.
+: RESPELL ( n bool ^VEC:vector<u8> -- )
+   {: scale:n neg:bool out:^ :}
+   scale 0= if A @ A @ VEC:COUNT LOW-ZEROS  A @ VEC:COUNT 1+ PROP:RND% min else 0 then
+   {: z:n :}
+   A @ VEC:COUNT z - {: m:n :}
+   m 4 + PROP:RND% {: decimals:n :}
+   m decimals max  3 PROP:RND% + 1 max {: len:n :}
+   neg if 45 out PUT else 2 PROP:RND% 0<> if 43 out PUT then then
+   len z decimals out MANTISSA+
+   decimals scale - z + out EXPONENT+ ;
+
+\ SET of any spelling writes the one text.
+: TEXT-OK? ( -- bool )
+   DRAW-NUMBER {: scale:n neg:bool :}
+   X$ @ EMPTY  Y$ @ EMPTY  WANT$ @ EMPTY
+   A @ 0 scale neg WANT$ @ SPELL
+   scale neg X$ @ RESPELL
+   s" " WANT$ @ VEC:BYTES NAMED
+   X$ @ X @ SET-X
+   X @ TEXT-OF GOT? ;
+
+\ B becomes A with one column changed.
+: CHANGED ( -- )
+   B @ EMPTY
+   A @ VEC:COUNT 0 ?do A @ i COLUMN B @ PUT loop
+   A @ VEC:COUNT 1+ PROP:RND% {: at:n :}
+   at B @ VEC:COUNT = if 0 B @ PUT then
+   B @ at COLUMN  1+ 9 PROP:RND% +  10 mod  B @ at VEC:AT c! ;
+
+: SAME-BOTH? ( bool -- bool )
+   {: want:bool :}
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   X @ Y @ DECIMAL:SAME? bool>n want bool>n =
+   Y @ X @ DECIMAL:SAME? bool>n want bool>n =  and ;
+
+\ More decimals: zeros after the point leave the value.
+: PADDED ( n ^VEC:vector<u8> -- )
+   {: scale:n out:^ :}
+   20 PROP:RND% {: k:n :}
+   scale 0=  k 0 >  and if 46 out PUT then
+   k out ZEROS+ ;
+
+\ Equal values at any two scales are the same; a changed column is not, and a
+\ flipped sign is not unless the value is zero.
+: SAME-OK? ( -- bool )
+   DRAW-NUMBER {: scale:n neg:bool :}
+   X$ @ EMPTY  Y$ @ EMPTY
+   A @ 0 scale neg X$ @ SPELL
+   3 PROP:RND% {: kind:n :}
+   kind 0= if A @ 0 scale neg Y$ @ SPELL then
+   kind 1 = if CHANGED  B @ 0 scale neg Y$ @ SPELL then
+   kind 2 = if A @ 0 scale neg 0= Y$ @ SPELL then
+   scale Y$ @ PADDED
+   kind 0=  kind 2 =  A @ TOP 0 <  and  or {: want:bool :}
+   s"  same as " want if s" true" else s" false" then NAMED
+   want SAME-BOTH? ;
+
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+
+: OPEN ( -- )
+   BYTES A !  BYTES B !  BYTES R !  BYTES X$ !  BYTES Y$ !  BYTES WANT$ !
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
+
+: CLOSE ( -- )
+   A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE
+   X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE ;
+
 : NUMBER-CASES ( -- )
    s" 999999999999999999" s" 1" s" 1000000000000000000" SUM=
    s" 1.5" s" -2.25" s" -0.75" SUM=
@@ -230,7 +444,13 @@ create LONG-SRC 1048600 allot
    s" 1e-16384" REJECTED  s" 1e131072" REJECTED
    REASON=  CAPPED-REASON
    REJECTED-GROWTH
-   s" -12.340" s" -12.340" SET= ;
+   s" -12.340" s" -12.340" SET=
+   OPEN
+   s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
+   s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
+   s" decimal same" T-LABEL  PROPERTY-RUN [: SAME-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
+   CLOSE ;
 
 public
 : RUN ( -- )

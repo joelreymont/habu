@@ -1,31 +1,62 @@
-\ property.f - checked helpers for property-based tests in `package PROP`.
+\ property.f - property-based tests in `package PROP`.
 \ The PRNG is a deterministic LCG, so a seed reproduces a run.
 \ A property that runs generated checked source owns its own audited `evaluate`
 \ boundary; generators stay checked.
-\ STORAGE CLASS. PROCESS-WIDE: seed, count and the source buffer are static;
-\ one task runs a property at a time.
+\
+\ CHECK runs a property, a `[ -- bool ]` that draws its case through RND% and
+\ RND, once per case; a case fails when the property answers false or throws.
+\ A draw depends on MODE:
+\   PLAIN      from the LCG, nothing recorded; at load and after CHECK.
+\   DRAWING    from the LCG, appended to SEEN; while CHECK runs a case.
+\   REPLAYING  from the candidate tape TRY, held below the bound asked for and
+\              zero past its end, appended to SEEN; from the first failing
+\              case until CHECK returns.
+\ CHECK catches every throw of the property and returns in PLAIN.
+\
+\ Reduction: BEST starts as the failing case's tape. Two passes repeat until a
+\ round changes nothing: delete drops each run of k draws, k from the largest
+\ power of two that fits down to 1, from the tape's end to its start; lower
+\ tries each draw at zero, else halves it toward the lowest value that still
+\ fails. A candidate replaces BEST only when the property fails and the tape
+\ it drew is shorter than BEST, or as long and lower at the first difference.
+\ That order has no infinite descent, so reduction ends. BEST is replayed
+\ last, so the note and the test's own state are those of the reported case.
+\
+\ A generator fed zeros ends and yields its simplest value: a repeat stops on
+\ a zero draw, and a list draws a continue flag before each element
+\ (`begin 24 PROP:RND% 0<> while ... repeat`), so deleting draws removes one
+\ element anywhere. A list whose length is drawn first reduces from its tail
+\ and by value.
+\
+\ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note and source
+\ buffer are static; one task runs a property at a time.
 
 require src/lib/error.f
+require src/lib/fmt.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package PROP
 
 public
 
 1 constant DEFAULT-SEED
-250 constant DEFAULT-COUNT
-50000 constant MAX-COUNT
+
+\ How many cases a property runs and the seed its first case starts from.
+STRUCTURE config DERIVE addr
+   FIELD count n
+   FIELD seed n
+;STRUCTURE
 
 private
+
+50000 constant MAX-COUNT
 
 $7FFFFFFF constant PROP-SEED-MASK
 1103515245 constant PROP-LCG-A
 12345 constant PROP-LCG-C
 
-public
-
 4096 constant BUF-CAP
-
-private
 
 255 constant PROP-BYTE-MAX
 48 constant PROP-ZERO
@@ -35,6 +66,45 @@ variable PROP-COUNT
 
 create PROP-BUF BUF-CAP allot
 variable PROP-BUF-LEN
+
+0 constant PLAIN
+1 constant DRAWING
+2 constant REPLAYING
+
+variable MODE
+variable CODE
+variable CHANGED
+variable POS
+TYPED-VARIABLE SEEN-VEC ^VEC:vector<n>
+TYPED-VARIABLE BEST-VEC ^VEC:vector<n>
+TYPED-VARIABLE TRY-VEC ^VEC:vector<n>
+TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
+
+: TAPE ( ^^VEC:vector<n> -- ^VEC:vector<n> )
+   {: cell:^ :}
+   cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] n VEC:NEW cell ! then
+   cell @ ;
+
+: SEEN ( -- ^VEC:vector<n> ) SEEN-VEC TAPE ;
+: BEST ( -- ^VEC:vector<n> ) BEST-VEC TAPE ;
+: TRY ( -- ^VEC:vector<n> ) TRY-VEC TAPE ;
+
+: NOTED ( -- ^VEC:vector<u8> )
+   NOTE-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NOTE-VEC ! then
+   NOTE-VEC @ ;
+
+: COPY ( ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: a:^ b:^ :}
+   b a VEC:COUNT VEC:RESIZE
+   a VEC:COUNT 0 ?do a i VEC:AT @  b i VEC:AT ! loop ;
+
+: SMALLER? ( ^VEC:vector<n> ^VEC:vector<n> -- bool )
+   {: a:^ b:^ :}
+   a VEC:COUNT b VEC:COUNT <> if a VEC:COUNT b VEC:COUNT < exit then
+   a VEC:COUNT 0 ?do
+      a i VEC:AT @  b i VEC:AT @ {: x:n y:n :}
+      x y <> if x y < unloop exit then
+   loop false ;
 
 : PROP-CHECK-SEED ( n -- ) {: seed :}
    seed 0 < if E-PROP-SEED throw then
@@ -46,9 +116,6 @@ variable PROP-BUF-LEN
 
 public
 
-: DEFAULTS ( -- n n )
-   DEFAULT-SEED DEFAULT-COUNT ;
-
 : RUN-RESET ( n n -- ) {: seed:n count:n :}
    seed PROP-CHECK-SEED
    count PROP-CHECK-COUNT
@@ -59,25 +126,43 @@ public
    dup PROP-CHECK-SEED
    PROP-SEED ! ;
 
-: SEED@ ( -- n )
-   PROP-SEED @ ;
-
 : COUNT@ ( -- n )
    PROP-COUNT @ ;
 
-: RND ( -- n )
+private
+
+: STEP ( -- n )
    PROP-SEED @ PROP-LCG-A * PROP-LCG-C + PROP-SEED-MASK and
    dup PROP-SEED ! ;
 
+\ Fold the high bits into the short-cycling low bits before bounding.
+\ This permutation keeps the full 31-bit range and the seed sequence.
+: FRESH ( n -- n ) STEP dup 16 rshift xor swap mod ;
+
+: REPLAYED ( n -- n )
+   {: bound:n :}
+   SEEN VEC:COUNT {: at:n :}
+   at TRY VEC:COUNT < if TRY at VEC:AT @ bound 1- min else 0 then ;
+
+: KEPT ( n -- n )
+   MODE @ PLAIN <> if dup SEEN VEC:PUSH ! then ;
+
+public
+
+: RND ( -- n )
+   MODE @ REPLAYING = if PROP-SEED-MASK 1+ REPLAYED else STEP then KEPT ;
+
 : RND% ( n -- n ) {: bound:n :}
    bound 0 <= if E-PROP-GENERATOR throw then
-   \ Fold the high bits into the short-cycling low bits before bounding.
-   \ This permutation keeps the full 31-bit range and the seed sequence.
-   RND dup 16 rshift xor bound mod ;
+   MODE @ REPLAYING = if bound REPLAYED else bound FRESH then KEPT ;
+
+private
 
 : BUF-CHECK-ROOM ( n -- ) {: add:n :}
    add 0 < if E-PROP-CAPACITY throw then
    add BUF-CAP PROP-BUF-LEN @ - > if E-PROP-CAPACITY throw then ;
+
+public
 
 : BUF-RESET ( -- )
    0 PROP-BUF-LEN ! ;
@@ -104,5 +189,114 @@ public
 
 : BUF$ ( -- str )
    PROP-BUF PROP-BUF-LEN @ >str ;
+
+\ Adds to the text that names the running case in a failure's report.
+: NOTE ( str -- )
+   NOTED VEC:APPEND ;
+
+private
+
+: FAILS? ( [ -- bool ] -- bool )
+   {: p :}
+   SEEN 0 VEC:RESIZE  NOTED 0 VEC:RESIZE
+   p catch {: code:n :}
+   code CODE !
+   code 0<> if drop true exit then
+   0= ;
+
+: ACCEPT? ( [ -- bool ] -- bool )
+   {: p :}
+   p FAILS? if SEEN BEST SMALLER? else false then
+   dup if SEEN BEST COPY  true CHANGED ! then ;
+
+\ TRY becomes BEST without the n draws from n.
+: WITHOUT ( n n -- )
+   {: at:n k:n :}
+   TRY 0 VEC:RESIZE
+   BEST VEC:COUNT 0 ?do
+      i at <  i at k + >=  or if BEST i VEC:AT @  TRY VEC:PUSH ! then
+   loop ;
+
+: DELETE-BY ( [ -- bool ] n -- )
+   {: p k:n :}
+   BEST VEC:COUNT k - POS !
+   begin POS @ 0 >= while
+      POS @ k WITHOUT  p ACCEPT? drop
+      POS @ k -  BEST VEC:COUNT k -  min POS !
+   repeat ;
+
+: DELETE-PASS ( [ -- bool ] -- )
+   {: p :}
+   1 begin dup 2 * BEST VEC:COUNT <= while 2 * repeat
+   begin dup 0 > while p over DELETE-BY  2 / repeat drop ;
+
+\ TRY becomes BEST with draw n set to n.
+: WITH ( n n -- )
+   {: at:n v:n :}
+   BEST TRY COPY  v TRY at VEC:AT ! ;
+
+: GAP? ( n n -- bool )
+   {: at:n lo:n :}
+   at BEST VEC:COUNT < if BEST at VEC:AT @ lo - 1 > else false then ;
+
+: LOWER ( [ -- bool ] n -- )
+   {: p at:n :}
+   at BEST VEC:COUNT >= if exit then
+   BEST at VEC:AT @ 0= if exit then
+   at 0 WITH  p ACCEPT? drop
+   0 begin at over GAP? while
+      dup BEST at VEC:AT @ + 2 / {: lo:n mid:n :}
+      at mid WITH  p ACCEPT? if lo else mid then
+   repeat drop ;
+
+: LOWER-PASS ( [ -- bool ] -- )
+   {: p :}
+   BEST VEC:COUNT 0 ?do
+      i BEST VEC:COUNT < if p i LOWER then
+   loop ;
+
+: REDUCE ( [ -- bool ] -- )
+   {: p :}
+   SEEN BEST COPY
+   REPLAYING MODE !
+   begin
+      false CHANGED !
+      p DELETE-PASS  p LOWER-PASS
+   CHANGED @ 0= until
+   BEST TRY COPY  p FAILS? drop ;
+
+\ The seed is the LCG's state when the failing case began, so a CHECK from it
+\ fails at case 1.
+: REPORT ( n n n -- )
+   {: seed:n at:n count:n :}
+   s" prop: case " type at 1+ FMT:.INT s"  of " type count FMT:.INT
+   s"  failed, seed " type seed FMT:.INT
+   s" ; its smallest failing form:" type cr
+   NOTED VEC:COUNT 0 > if s" prop:   " type NOTED VEC:BYTES type cr then
+   CODE @ 0<> if
+      s" prop:   threw " type CODE @ FMT:.INT space
+      CODE @ ERROR:NAME$ type cr
+   then
+   s" prop:   rerun: seed " type seed FMT:.INT cr ;
+
+public
+
+\ Runs the config's cases from its seed; false after a failing one, reduced
+\ and reported.
+: CHECK ( ^config [ -- bool ] -- bool )
+   {: cfg:^config p :}
+   cfg PROP-CONFIG:SEED @ SEED!
+   cfg PROP-CONFIG:COUNT @ {: count:n :}
+   count 1 < if E-PROP-SEED throw then
+   true count 0 ?do
+      DRAWING MODE !
+      PROP-SEED @ {: seed:n :}
+      p FAILS? if
+         p REDUCE
+         seed i count REPORT
+         drop false leave
+      then
+   loop
+   PLAIN MODE ! ;
 
 ;package

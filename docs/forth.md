@@ -2312,10 +2312,8 @@ T-REPORT
   (it runs a `( -- )` quotation) or another `catch` with the
   exact code; top-level scripts that cannot push quotations use `' WORD
   TTHROWS`; diagnostics are captured and matched by substring.
-- Property generators use `src/lib/property.f`: `PROP:SEED!` makes a run
-  reproducible, and `PROP:RND%` bounds a draw without inheriting the raw
-  generator's short low-bit cycles. The generator is deterministic, not
-  independent or cryptographic randomness.
+- Property tests use `src/lib/property.f`; its header states how `PROP:CHECK`
+  runs and reduces a property and how to write a generator.
 - A claimed false reject is shown by a reduced program the checker rejects
   though its body keeps the declared effect.
 
