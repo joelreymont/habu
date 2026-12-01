@@ -10,7 +10,6 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/vector.f
 require src/lib/utf8-scalar.f
-require src/lib/utf16.f
 
 package JSON
 
@@ -22,12 +21,10 @@ public
 ENUM writer-layout fresh valued opened separated keyed quoting ;ENUM
 
 \ out is the caller's vector, NULL before OPEN and after CLOSE. indent is the
-\ spaces per nesting level; 0 is compact. ascii is the mode WRITE-ASCII! sets.
-\ depth counts the open containers.
+\ spaces per nesting level; 0 is compact. depth counts the open containers.
 STRUCTURE writer
   FIELD out ^VEC:vector<u8>
   FIELD indent n
-  FIELD ascii bool
   FIELD depth n
   FIELD layout writer-layout
 ;STRUCTURE
@@ -56,11 +53,8 @@ private
 1 constant JW-COLON-N            \ a compact key's separator, `:`
 2 constant JW-COLON-SP-N         \ an indented key's separator, `: `
 6 constant JW-U-N                \ one \uXXXX escape
-12 constant JW-PAIR-N            \ a surrogate pair's two escapes
 
 117 constant JW-U-C              \ the u of \uXXXX
-$7F constant JW-DEL
-$FFFF constant JW-BMP-LAST       \ the last scalar one UTF-16 unit holds
 
 create JW-KEY-SEP JW-COLON-C c, JW-SP c,   \ each separator is a prefix of it
 
@@ -86,7 +80,7 @@ create JW-ESC-W
 
 \ The output vector, NULL before OPEN and after CLOSE.
 : JW-OUT@ ( ^writer -- ^VEC:vector<u8> )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   @ JSON-WRITER:UNMAKE {: v:^ indent:n depth:n layout:writer-layout :}
    v ;
 
 \ The output vector, or E-JSON-WRITE-STATE before OPEN and after CLOSE.
@@ -97,17 +91,13 @@ create JW-ESC-W
 
 \ indent, depth, layout. Unchecked: also reads a closed writer.
 : JW-LAYOUT@ ( ^writer -- n n writer-layout )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   @ JSON-WRITER:UNMAKE {: v:^ indent:n depth:n layout:writer-layout :}
    indent depth layout ;
-
-: JW-ASCII@ ( ^writer -- bool )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
-   ascii ;
 
 : JW-LAYOUT! ( ^writer n writer-layout -- )
    {: w depth:n layout:writer-layout :}
-   w @ JSON-WRITER:UNMAKE 2drop {: v:^ indent:n ascii:bool :}
-   v indent ascii depth layout JSON-WRITER:MAKE w ! ;
+   w @ JSON-WRITER:UNMAKE 2drop {: v:^ indent:n :}
+   v indent depth layout JSON-WRITER:MAKE w ! ;
 
 : JW-SPAN ( str -- ) {: s:str :}
    s STR:LEN 0 < if E-JSON-WRITE-SOURCE throw then
@@ -239,7 +229,7 @@ public
    {: w v:^ :}
    v NULL-PTR = if E-JSON-WRITE-OUTPUT throw then
    v 0 VEC:RESIZE
-   v 0 false 0 construct writer-layout fresh
+   v 0 0 construct writer-layout fresh
    JSON-WRITER:MAKE w !
    w ;
 
@@ -252,7 +242,7 @@ public
 \ Reads only the writer, so the caller may have deleted the vector already.
 : CLOSE ( ^writer -- ) {: w :}
    w JW-OUT drop
-   NULL-PTR 0 false 0 construct writer-layout fresh
+   NULL-PTR 0 0 construct writer-layout fresh
    JSON-WRITER:MAKE w ! ;
 
 \ The span stays valid until the next write.
@@ -270,15 +260,8 @@ public
    {: w indent:n :}
    indent 0 < if E-JSON-WRITE-BYTE throw then
    w JW-OUT drop
-   w @ JSON-WRITER:UNMAKE {: v:^ old:n ascii:bool depth:n layout:writer-layout :}
-   v indent ascii depth layout JSON-WRITER:MAKE w !
-   w ;
-
-: WRITE-ASCII! ( ^writer bool -- ^writer )
-   {: w ascii:bool :}
-   w JW-OUT drop
-   w @ JSON-WRITER:UNMAKE {: v:^ indent:n old:bool depth:n layout:writer-layout :}
-   v indent ascii depth layout JSON-WRITER:MAKE w !
+   w @ JSON-WRITER:UNMAKE {: v:^ old:n depth:n layout:writer-layout :}
+   v indent depth layout JSON-WRITER:MAKE w !
    w ;
 
 private
@@ -293,10 +276,6 @@ private
 : JW-ESC-N ( str -- n ) {: s:str :}
    JW-ESC-W BYTE-VIEW {: w:^ :}
    0 s STR:LEN 0 ?do s STR:DATA i + c@ w + c@ + loop ;
-
-\ The escaped width of byte c.
-: JW-ESC-W@ ( n -- n )
-   JW-ESC-W BYTE-VIEW + c@ ;
 
 \ The letter after the backslash in a two-byte escape of c, or 0 for \u00XX.
 : JW-ESC-LETTER ( n -- n ) {: c:n :}
@@ -353,57 +332,6 @@ private
    u JW-RADIX >= if u JW-RADIX / RECURSE then
    u JW-RADIX mod JW-ZERO + JW-C ;
 
-\ The scalar at cursor i of valid UTF-8, and the cursor after it.
-: JW-SCALAR@ ( str n -- n n )
-   UTF8:NEXT MATCH UTF8:scalar-step
-      scalar OF ENDOF
-      raw-byte OF 2drop E-JSON-WRITE-BYTE throw ENDOF
-   ;MATCH ;
-
-\ A scalar's escaped width in ASCII mode.
-: JW-ASCII-W ( n -- n ) {: c:n :}
-   c JW-BMP-LAST > if JW-PAIR-N exit then
-   c JW-DEL >= if JW-U-N exit then
-   c JW-ESC-W@ ;
-
-: JW-ASCII-N-STEP ( n n str -- n n )
-   {: sum:n i:n s:str :}
-   s i JW-SCALAR@ {: c:n next:n :}
-   sum c JW-ASCII-W + next ;
-
-\ At most six per source byte, as the byte table's widths.
-: JW-ASCII-N ( str -- n ) {: s:str :}
-   0 0 begin dup s STR:LEN < while s JW-ASCII-N-STEP repeat drop ;
-
-: JW-PAIR ( SPAN:span<u8> n n -- n ) {: s at:n c:n :}
-   c UTF16:SCALAR>PAIR {: high:n low:n :}
-   s at high JW-U4 {: mid:n :}
-   s mid low JW-U4 ;
-
-\ Write scalar c at at in ASCII mode; answer the offset after it.
-: JW-ASCII-ESC ( SPAN:span<u8> n n -- n ) {: s at:n c:n :}
-   c JW-BMP-LAST > if s at c JW-PAIR exit then
-   c JW-DEL >= if s at c JW-U4 exit then
-   c JW-ESC-W@ JW-PLAIN-N > if s at c JW-ESC exit then
-   c s at SPAN:U8! at 1+ ;
-
-: JW-ASCII-STEP ( n n str SPAN:span<u8> -- n n )
-   {: at:n i:n t:str s :}
-   t i JW-SCALAR@ {: c:n next:n :}
-   s at c JW-ASCII-ESC next ;
-
-: JW-ASCII-INTO ( str SPAN:span<u8> -- )
-   {: t:str s :}
-   0 0 begin dup t STR:LEN < while t s JW-ASCII-STEP repeat 2drop ;
-
-: JW-BODY-N ( ^writer str -- n ) {: w s:str :}
-   w JW-ASCII@ if s JW-ASCII-N else s JW-ESC-N then ;
-
-: JW-BODY-INTO ( ^writer str SPAN:span<u8> -- )
-   {: w t:str s :}
-   w JW-ASCII@ if t s JW-ASCII-INTO exit then
-   t s JW-ESC-INTO ;
-
 \ Each source byte needs at least one output byte, so reject a span longer than
 \ the output can grow to before reading it, then text that is not UTF-8. A quoted
 \ string or key is a token, so its width reserves any due break with it; a
@@ -416,7 +344,7 @@ private
    w t off JW-REBASE {: src:str :}
    src UTF8:VALID? 0= if E-JSON-WRITE-BYTE throw then
    quoted if 1 JW-QUOTE-N else 0 0 then {: lead:n delims:n :}
-   w src JW-BODY-N {: body:n :}
+   src JW-ESC-N {: body:n :}
    body delims JW-SIZE+ {: width:n :}
    w width sep JW-SIZE+ quoted if JW-TOKEN else JW-ROOM then drop
    w JW-OUT width sep + VEC:EXTEND {: s :}
@@ -425,7 +353,7 @@ private
       JW-DQ s width 1- SPAN:U8!
    then
    w t off JW-REBASE {: from:str :}
-   w from s lead body SPAN:SUB JW-BODY-INTO
+   from s lead body SPAN:SUB JW-ESC-INTO
    JW-KEY-SEP sep >str s width SPAN:SKIP SPAN:COPY
    w ;
 
