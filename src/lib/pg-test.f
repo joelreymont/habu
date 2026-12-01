@@ -461,6 +461,21 @@ TYPED-VARIABLE HELD-ID n
    c FIVE-BYTES 5 >str BINARY+
    c s" select $1::text || ':' || length($2::bytea)"
    [: 0 >ROW 0 >COL TEXT$ s" ab:5" T$= ;] WITH-RESULT
+   s" a typed parameter needs no cast or use" T-LABEL
+   c PARAMS
+   c s" unused" 25 TYPED+
+   c s\" {\"a\":1}" 3802 TYPED+
+   c 1 INT+
+   c s" select ($2->>'a')::int + $3"
+   [: 0 >ROW 0 >COL TEXT$ s" 2" T$= ;] WITH-RESULT
+   s" typed and binary parameters share one statement" T-LABEL
+   c PARAMS
+   c s" unused" 25 TYPED+
+   c FIVE-BYTES 5 >str BINARY+
+   c s\" {\"a\":1}" 3802 TYPED+
+   c 1 INT+
+   c s" select (($3->>'a')::int + $4 + length($2::bytea))::text"
+   [: 0 >ROW 0 >COL TEXT$ s" 7" T$= ;] WITH-RESULT
    s" an empty binary parameter is zero bytes, not NULL" T-LABEL
    c PARAMS
    c HEX-BYTES 0 >str BINARY+

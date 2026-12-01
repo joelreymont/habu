@@ -13,10 +13,10 @@
 \
 \ Each connection stages a call in one OS mapping, its arena, sized to the call
 \ being built: the statement bytes, every parameter with its NUL and the
-\ paramValues array, with no fixed ceiling. The arena is released the moment
-\ libpq returns, and by the next PARAMS and CLOSE. Parameters are recorded as
-\ offsets, never pointers, so growing the arena may move it without
-\ invalidating anything staged.
+\ value, length, format and type arrays libpq reads, with no fixed ceiling. The
+\ arena is released the moment libpq returns, and by the next PARAMS and CLOSE.
+\ Parameters are recorded as offsets, never pointers, so growing the arena may
+\ move it without invalidating anything staged.
 \
 \ CONNECT-START, SEND and POLL let one task drive many connections: the caller
 \ owns readiness and deadlines (libpq ignores connect_timeout while polling),
@@ -152,6 +152,7 @@ $100000000 constant HANDLE-STRIDE         \ low 32 bits name the registry slot
 $7FFFFFFF constant GENERATION-MAX         \ positive signed handle, high 31 bits
 $FFFFFFFFFFFFFFF8 constant CELL-MASK      \ round an arena offset up to a cell
 -1 constant NO-OFFSET                     \ a NULL parameter has no arena bytes
+0 constant NO-TYPE                        \ PostgreSQL infers the parameter's type
 -1 constant TEXT-LEN                      \ a text or NULL parameter: format 0
 $7FFFFFFF constant BINARY-MAX             \ a libpq parameter length is a C int
 4 constant INT-BYTES                      \ a C int's size
@@ -169,6 +170,12 @@ SCRATCH-VARIABLE CONN-CAPACITY
 SCRATCH-VARIABLE RESULT-CAPACITY
 SCRATCH-VARIABLE CONFIGURED                \ 1 once CONFIGURE published the registry
 
+\ A staged parameter: its arena offset, TEXT-LEN or its binary length, and
+\ its pg_type OID or NO-TYPE.
+STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
+
+CAST: >PARAM ( ^u8 -- ^param )
+
 DYNAMIC-BUFFER CONN-PG ^u8
 DYNAMIC-BUFFER CONN-GEN n
 DYNAMIC-BUFFER CONN-LIVE n
@@ -181,9 +188,8 @@ DYNAMIC-BUFFER CONN-ARENA-U n
 DYNAMIC-BUFFER CONN-LAST-RESULT ^u8
 DYNAMIC-BUFFER CONN-PENDING n
 DYNAMIC-BUFFER CONN-CONNECTING n
-DYNAMIC-BUFFER CONN-PARAM-OFFS ^n
-DYNAMIC-BUFFER CONN-PARAM-LENS ^n
-DYNAMIC-BUFFER CONN-PARAM-OFFS-CAP n
+DYNAMIC-BUFFER CONN-PARAMS ^param
+DYNAMIC-BUFFER CONN-PARAM-CAP n
 DYNAMIC-BUFFER CONN-VERB n
 DYNAMIC-BUFFER CONN-BOUND n
 DYNAMIC-BUFFER CONN-COPY-ROW ^u8
@@ -301,14 +307,9 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
    slot CONN-CHECK
    slot CONN-ARENA ;
 
-: PARAM-OFFS-CELL ( n -- ^^n ) {: slot:n :}
+: PARAMS-CELL ( n -- ^^param ) {: slot:n :}
    slot CONN-CHECK
-   slot CONN-PARAM-OFFS ;
-
-: PARAM-LENS-CELL ( n -- ^^n )
-   {: slot:n :}
-   slot CONN-CHECK
-   slot CONN-PARAM-LENS ;
+   slot CONN-PARAMS ;
 
 : DRAIN-LAST-CELL ( n -- ^^u8 ) {: slot:n :}
    slot CONN-CHECK
@@ -333,10 +334,8 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 
 : ARENA-BASE ( n -- ^u8 )   ARENA-CELL @ ;
 : ARENA-BASE! ( ^u8 n -- ) {: p slot:n :}   p slot ARENA-CELL ! ;
-: PARAM-OFFS ( n -- ^n )   PARAM-OFFS-CELL @ ;
-: PARAM-OFFS! ( ^n n -- ) {: p slot:n :}   p slot PARAM-OFFS-CELL ! ;
-: PARAM-LENS ( n -- ^n )   PARAM-LENS-CELL @ ;
-: PARAM-LENS! ( ^n n -- ) {: p slot:n :}   p slot PARAM-LENS-CELL ! ;
+: PARAMS@ ( n -- ^param )   PARAMS-CELL @ ;
+: PARAMS! ( ^param n -- ) {: p slot:n :}   p slot PARAMS-CELL ! ;
 
 \ The generation publishes the slot's owner: written with release after the
 \ owner and read with acquire before it, so a reader that sees a generation
@@ -356,8 +355,8 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 : ARENA-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-ARENA-CAP ! ;
 : ARENA-U@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-ARENA-U @ ;
 : ARENA-U! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-ARENA-U ! ;
-: PARAM-OFFS-CAP@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-PARAM-OFFS-CAP @ ;
-: PARAM-OFFS-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-PARAM-OFFS-CAP ! ;
+: PARAM-CAP@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-PARAM-CAP @ ;
+: PARAM-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-PARAM-CAP ! ;
 : BOUND@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-BOUND @ ;
 : BOUND! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-BOUND ! ;
 : FORMAT@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-RESULT-FORMAT @ ;
@@ -367,29 +366,12 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 
 : PARAM-CHECK ( n n -- ) {: slot:n idx:n :}
    idx 0 < if E-CAPACITY throw then
-   idx slot PARAM-OFFS-CAP@ >= if E-CAPACITY throw then ;
+   idx slot PARAM-CAP@ >= if E-CAPACITY throw then ;
 
 
-: PARAM-OFF@ ( n n -- n ) {: slot:n idx:n :}
+: PARAM-REC ( n n -- ^param ) {: slot:n idx:n :}
    slot idx PARAM-CHECK
-   slot PARAM-OFFS idx cells + @ ;
-
-
-: PARAM-OFF! ( n n n -- ) {: v:n slot:n idx:n :}
-   slot idx PARAM-CHECK
-   v slot PARAM-OFFS idx cells + ! ;
-
-
-: PARAM-LEN@ ( n n -- n )
-   {: slot:n idx:n :}
-   slot idx PARAM-CHECK
-   slot PARAM-LENS idx cells + @ ;
-
-
-: PARAM-LEN! ( n n n -- )
-   {: v:n slot:n idx:n :}
-   slot idx PARAM-CHECK
-   v slot PARAM-LENS idx cells + ! ;
+   slot PARAMS@ idx PARAM-AT ;
 
 
 : RES-CHECK ( n -- ) {: slot:n :}
@@ -554,55 +536,46 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
    slot ARENA-RELEASE ;
 
 
-\ The offset and length mappings outlive CLOSE and go with the registry.
-: PARAM-OFFS-RELEASE ( n -- )
+: RECS-LEN ( n -- NUM:alloc-byte-len )
+   PARAM-BYTES * MEM:BYTES-ALLOC-LEN ;
+
+
+\ The record mapping outlives CLOSE and goes with the registry.
+: PARAMS-RELEASE ( n -- )
    {: slot:n :}
-   slot PARAM-OFFS-CAP@ {: cap:n :}
-   cap 0<> if
-      slot PARAM-OFFS cap MEM:CELLS-ALLOC-COUNT MEM:RELEASE-CELLS
-      slot PARAM-LENS cap MEM:CELLS-ALLOC-COUNT MEM:RELEASE-CELLS
-   then
-   NULL-PTR slot PARAM-OFFS!
-   NULL-PTR slot PARAM-LENS!
-   0 slot PARAM-OFFS-CAP! ;
+   slot PARAM-CAP@ {: cap:n :}
+   cap 0<> if slot PARAMS@ BYTE-VIEW cap RECS-LEN MEM:RELEASE-BYTES then
+   NULL-PTR slot PARAMS!
+   0 slot PARAM-CAP! ;
 
 
-: PARAM-CELLS ( n -- ^n )   MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS ;
-
-\ catch's preserving shape: a mapping and its count in, a new one out.
-: SECOND-CELLS ( ^n n -- ^n n )   nip dup PARAM-CELLS swap ;
-
-
-\ Offsets and lengths share one capacity. A failed second mapping releases
-\ the first, so a throw leaves both lists as they were.
 : PARAM-GROW ( n n -- )
    {: slot:n cap:n :}
-   cap PARAM-CELLS {: offs :}
-   offs cap ['] SECOND-CELLS catch nip {: lens code:n :}
-   code 0<> if offs cap MEM:CELLS-ALLOC-COUNT MEM:RELEASE-CELLS code throw then
+   cap RECS-LEN MEM:ALLOC-BYTES drop >PARAM {: recs:^param :}
    slot PARAM-N@ {: used:n :}
    used 0 > if
-      slot PARAM-OFFS BYTE-VIEW offs BYTE-VIEW used cells BYTE-COPY
-      slot PARAM-LENS BYTE-VIEW lens BYTE-VIEW used cells BYTE-COPY
+      slot PARAMS@ BYTE-VIEW recs BYTE-VIEW used PARAM-BYTES * BYTE-COPY
    then
-   slot PARAM-OFFS-RELEASE
-   offs slot PARAM-OFFS!
-   lens slot PARAM-LENS!
-   cap slot PARAM-OFFS-CAP! ;
+   slot PARAMS-RELEASE
+   recs slot PARAMS!
+   cap slot PARAM-CAP! ;
 
 
 : PARAM-ROOM ( n -- ) {: slot:n :}
    slot PARAM-N@ {: used:n :}
    used PARAM-MAX >= if E-CAPACITY throw then
-   used slot PARAM-OFFS-CAP@ < if exit then
-   slot slot PARAM-OFFS-CAP@ cells used 1 + cells ARENA-FIT CELL / PARAM-GROW ;
+   used slot PARAM-CAP@ < if exit then
+   slot slot PARAM-CAP@ PARAM-BYTES * used 1 + PARAM-BYTES * ARENA-FIT
+   PARAM-BYTES / PARAM-GROW ;
 
 
-: PARAM-OFF+ ( n n n -- )
-   {: off:n len:n slot:n :}
+: PARAM-OFF+ ( n n n n -- )
+   {: off:n len:n oid:n slot:n :}
    slot PARAM-N@ {: idx:n :}
-   off slot idx PARAM-OFF!
-   len slot idx PARAM-LEN!
+   slot idx PARAM-REC {: rec:^param :}
+   off rec PARAM-OFF !
+   len rec PARAM-LEN !
+   oid rec PARAM-TYPE !
    idx 1 + slot PARAM-N! ;
 
 
@@ -614,7 +587,7 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 
 : PARAM-PTR ( n n -- ^u8 )
    {: slot:n idx:n :}
-   slot slot idx PARAM-OFF@ ARENA-ARG ;
+   slot slot idx PARAM-REC PARAM-OFF @ ARENA-ARG ;
 
 
 : FILL-PARAM-ARRAY ( n n -- ) {: slot:n off:n :}
@@ -633,7 +606,7 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
    {: slot:n lens:n fmts:n :}
    slot ARENA-BASE {: base :}
    slot PARAM-N@ 0 ?do
-      slot i PARAM-LEN@ FORMAT-PAIR
+      slot i PARAM-REC PARAM-LEN @ FORMAT-PAIR
       base fmts + i INT-BYTES * + LE:U32!
       base lens + i INT-BYTES * + LE:U32!
    loop ;
@@ -642,30 +615,49 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 : BINARY? ( n -- bool )
    {: slot:n :}
    slot PARAM-N@ 0 ?do
-      slot i PARAM-LEN@ TEXT-LEN <> if true unloop exit then
+      slot i PARAM-REC PARAM-LEN @ TEXT-LEN <> if true unloop exit then
    loop
    false ;
 
 
-\ The pointer array, then with a binary parameter C ints of lengths and formats
-\ (else NO-OFFSET: all text), appended last against the arena's final base.
-: PARAM-ARRAY ( n -- n n n )
+: TYPED? ( n -- bool )
+   {: slot:n :}
+   slot PARAM-N@ 0 ?do
+      slot i PARAM-REC PARAM-TYPE @ NO-TYPE <> if true unloop exit then
+   loop
+   false ;
+
+
+: FILL-TYPES ( n n -- )
+   {: slot:n types:n :}
+   slot ARENA-BASE types + {: arr :}
+   slot PARAM-N@ 0 ?do
+      slot i PARAM-REC PARAM-TYPE @  arr i INT-BYTES * + LE:U32!
+   loop ;
+
+
+: WRITTEN ( n bool -- n ) {: off:n kept:bool :}
+   kept if off else NO-OFFSET then ;
+
+
+\ The pointer array, then C int lengths and formats if a parameter is binary and
+\ u32 OIDs if one is typed, else NO-OFFSET; appended last, at the final base.
+: PARAM-ARRAY ( n -- n n n n )
    {: slot:n :}
    slot ARENA-U@ CELL 1 - + CELL-MASK and {: off:n :}
-   slot PARAM-N@ {: count:n :}
-   off count cells + {: lens:n :}
-   lens count INT-BYTES * + {: fmts:n :}
+   slot PARAM-N@ INT-BYTES * {: ints:n :}
+   off slot PARAM-N@ cells + {: lens:n :}
+   lens ints + {: fmts:n :}
    slot BINARY? {: binary:bool :}
-   binary if fmts count INT-BYTES * + else lens then {: end:n :}
+   slot TYPED? {: typed:bool :}
+   binary if fmts ints + else lens then {: types:n :}
+   typed if types ints + else types then {: end:n :}
    slot end slot ARENA-U@ - ARENA-ENSURE
    end slot ARENA-U!
    slot off FILL-PARAM-ARRAY
-   binary if
-      slot lens fmts FILL-LENS-FORMATS
-      off lens fmts
-   else
-      off NO-OFFSET NO-OFFSET
-   then ;
+   binary if slot lens fmts FILL-LENS-FORMATS then
+   typed if slot types FILL-TYPES then
+   off lens binary WRITTEN fmts binary WRITTEN types typed WRITTEN ;
 
 
 : PACK-HANDLE ( n n -- n ) {: gen:n slot:n :}
@@ -741,7 +733,7 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 \ Only a registry CONFIGURE published holds mappings: a partial reserve made none.
 : RELEASE-CONN-MAPPINGS ( -- )
    CONFIGURED @ 0= if exit then
-   CONN-CAP 0 ?do i PARAM-OFFS-RELEASE loop ;
+   CONN-CAP 0 ?do i PARAMS-RELEASE loop ;
 
 
 \ DYNAMIC-BUFFER owns allocation, bounds and release, including cleanup after a
@@ -760,9 +752,8 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
    CONN-LAST-RESULT-RELEASE
    CONN-PENDING-RELEASE
    CONN-CONNECTING-RELEASE
-   CONN-PARAM-OFFS-RELEASE
-   CONN-PARAM-LENS-RELEASE
-   CONN-PARAM-OFFS-CAP-RELEASE
+   CONN-PARAMS-RELEASE
+   CONN-PARAM-CAP-RELEASE
    CONN-VERB-RELEASE
    CONN-BOUND-RELEASE
    CONN-COPY-ROW-RELEASE
@@ -794,9 +785,8 @@ FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
    CONN-CAP CONN-LAST-RESULT-RESERVE
    CONN-CAP CONN-PENDING-RESERVE
    CONN-CAP CONN-CONNECTING-RESERVE
-   CONN-CAP CONN-PARAM-OFFS-RESERVE
-   CONN-CAP CONN-PARAM-LENS-RESERVE
-   CONN-CAP CONN-PARAM-OFFS-CAP-RESERVE
+   CONN-CAP CONN-PARAMS-RESERVE
+   CONN-CAP CONN-PARAM-CAP-RESERVE
    CONN-CAP VERB-CAP * CELL / CONN-VERB-RESERVE
    CONN-CAP CONN-BOUND-RESERVE
    CONN-CAP CONN-COPY-ROW-RESERVE
@@ -1391,7 +1381,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 \ The result slot is claimed BEFORE libpq runs, so a full registry rejects
 \ without ever leaving a PGresult nobody can clear.
-: CLAIM-STATEMENT ( n -- n n n n )
+: CLAIM-STATEMENT ( n -- n n n n n )
    {: slot:n :}
    slot PARAM-ARRAY CLAIM-RES-SLOT ;
 
@@ -1407,9 +1397,10 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot IDLE-CHECK
    s STR:LEN 0 <= if E-STATEMENT throw then
    s slot ARENA-CSTR {: sql-off:n :}
-   slot CLAIM-STATEMENT {: arr-off:n lens-off:n fmts-off:n res:n :}
+   slot CLAIM-STATEMENT {: arr-off:n lens-off:n fmts-off:n types-off:n res:n :}
    slot ARENA-BASE {: base :}
-   slot CONN-PG@ base sql-off + slot PARAM-N@ NULL-ARG base arr-off +
+   slot CONN-PG@ base sql-off + slot PARAM-N@ slot types-off ARENA-ARG
+   base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
    slot FORMAT@ LIB-SEND-QUERY-PARAMS {: sent:n :}
    sent 0= if slot res SEND-FAILED then
@@ -1422,7 +1413,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot IDLE-CHECK
    s STR:LEN 0 <= if E-STATEMENT throw then
    s slot ARENA-CSTR {: name-off:n :}
-   slot CLAIM-STATEMENT {: arr-off:n lens-off:n fmts-off:n res:n :}
+   slot CLAIM-STATEMENT nip {: arr-off:n lens-off:n fmts-off:n res:n :}
    slot ARENA-BASE {: base :}
    slot CONN-PG@ base name-off + slot PARAM-N@ base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
@@ -1812,10 +1803,8 @@ public
    CONN-SLOT FINISH-SLOT ;
 
 
-\ PARAMS empties the list and sets the result form back to text; TEXT+, INT+,
-\ NULL+, BINARY+ and F64+ append $1, $2, ...; a send that goes out consumes both,
-\ but a call rejected before its send leaves them for the next call that does
-\ not begin with PARAMS.
+\ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,
+\ ...) and sets the result form to text; a call that is not sent keeps both.
 : PARAMS ( connection -- )
    CONN-SLOT dup IDLE-CHECK RESET-STAGED ;
 
@@ -1832,25 +1821,31 @@ public
    BINARY-FORMAT slot FORMAT! ;
 
 
-: TEXT+ ( connection str -- ) {: handle:connection s:str :}
+\ Stages the text as a parameter of pg_type OID n (25 text, 3802 jsonb): a
+\ sent statement need not cast or use it; a prepared one keeps its types.
+: TYPED+ ( connection str n -- )
+   {: handle:connection s:str oid:n :}
    handle CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
    slot PARAM-ROOM
-   s slot ARENA-CSTR TEXT-LEN slot PARAM-OFF+ ;
+   s slot ARENA-CSTR TEXT-LEN oid slot PARAM-OFF+ ;
+
+
+: TEXT+ ( connection str -- )   NO-TYPE TYPED+ ;
 
 
 : INT+ ( connection n -- ) {: handle:connection value:n :}
    handle CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
    slot PARAM-ROOM
-   value slot ARENA-INT TEXT-LEN slot PARAM-OFF+ ;
+   value slot ARENA-INT TEXT-LEN NO-TYPE slot PARAM-OFF+ ;
 
 
 : NULL+ ( connection -- ) {: handle:connection :}
    handle CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
    slot PARAM-ROOM
-   NO-OFFSET TEXT-LEN slot PARAM-OFF+ ;
+   NO-OFFSET TEXT-LEN NO-TYPE slot PARAM-OFF+ ;
 
 
 \ The bytes are the binary form of the type PostgreSQL infers from a cast or
@@ -1861,7 +1856,7 @@ public
    slot IDLE-CHECK
    slot PARAM-ROOM
    s STR:LEN BINARY-MAX > if E-CAPACITY throw then
-   s slot ARENA-BYTES s STR:LEN slot PARAM-OFF+ ;
+   s slot ARENA-BYTES s STR:LEN NO-TYPE slot PARAM-OFF+ ;
 
 
 \ The float's IEEE 754 bits, big-endian: float8's binary form, which a
@@ -1870,7 +1865,7 @@ public
    handle CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
    slot PARAM-ROOM
-   value IEEE754:F64>BITS slot ARENA-U64 F64-LEN slot PARAM-OFF+ ;
+   value IEEE754:F64>BITS slot ARENA-U64 F64-LEN NO-TYPE slot PARAM-OFF+ ;
 
 
 : SEND ( connection str -- ) {: handle:connection s:str :}
