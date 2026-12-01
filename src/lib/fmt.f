@@ -65,6 +65,18 @@ BAND-AGREE
    dup 0 < if E-FMT-DOMAIN throw then
    0 FMT-NUM-U !  DIGITS>NUM ;
 
+\ Exactly `width` decimal digits, zero-padded; a value of more digits or below
+\ zero is E-FMT-DOMAIN before any byte lands.
+: PAD>NUM ( n n -- )
+   {: value:n width:n :}
+   width FMT-NUM-CAP > if E-FMT-DOMAIN throw then
+   value 0 < if E-FMT-DOMAIN throw then
+   1 value begin dup 10 >= while 10 / swap 1+ swap repeat drop {: k:n :}
+   k width > if E-FMT-DOMAIN throw then
+   0 FMT-NUM-U !
+   width k - 0 ?do FMT-ZERO NUM-C+ loop
+   value DIGITS>NUM ;
+
 : HEX-C+ ( n -- )
    dup 10 < if FMT-ZERO + else 10 - FMT-A + then NUM-C+ ;
 
@@ -327,6 +339,8 @@ public
 \ Value then width: exactly width upper-case digits; SB untouched, valid until
 \ FMT's next render.
 : HEX-WIDTH$ ( n n -- str )   HEX-WIDTH>NUM NUM$ ;
+\ Value then width; SB untouched, valid until FMT's next render.
+: PAD$ ( n n -- str )   PAD>NUM NUM$ ;
 : F.N ( r n -- )  SB-RESET SB-FIX SB$ type ;   \ unbounded width: assembled in the shared builder
 
 ;package

@@ -422,4 +422,7 @@ public
    s k RFC850-TEMPLATE TEMPLATE? IF s STR:DATA k >str now RFC850 exit THEN
    OPTION:NONE ;
 
+\ The UTC year, month and day of epoch seconds, before 1970 too.
+: EPOCH>YMD ( n -- n n n )   DAY-SECOND drop DAYS>YMD ;
+
 ;package

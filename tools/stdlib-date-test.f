@@ -95,6 +95,11 @@ TASK:SEMAPHORE DATE-START
    seconds DATE-TEST-BUF DATE-TEST-BUF-LEN DATE:FORMAT-EPOCH-UTC
    s T$= ;
 
+: DATE-EPOCH-YMD= ( n n n n -- )
+   {: seconds:n y:n m:n d:n :}
+   seconds DATE:EPOCH>YMD {: gy:n gm:n gd:n :}
+   gy y T=  gm m T=  gd d T= ;
+
 : DATE-N-BAD ( -- )
    s" 98x6" STR:DATA 0 4 DATE:N MATCH option
      none OF -1 ENDOF
@@ -144,6 +149,9 @@ s" 2026/06/16" DATE-PARSE-BAD
 
 0 s" 1970-01-01T00:00:00Z" DATE-TIMESTAMP=
 90061 s" 1970-01-02T01:01:01Z" DATE-TIMESTAMP=
+90061 1970 1 2 DATE-EPOCH-YMD=
+-1 1969 12 31 DATE-EPOCH-YMD=
+253402300799 9999 12 31 DATE-EPOCH-YMD=
 
 \ FORMAT-YMD writes four year digits, so it formats years 0 through 9999 and
 \ rejects any other year rather than writing its low four digits.

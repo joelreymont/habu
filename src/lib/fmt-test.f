@@ -42,6 +42,8 @@ using FMT
    INT$ s T$=  SB$ s" sb-sentinel" T$= ;
 : T-OCT ( n n str -- ) {: s:str :}       \ ( value width expect )
    OCT-WIDTH$ s T$= ;
+: T-PAD ( n n str -- ) {: s:str :}       \ ( value width expect )
+   PAD$ s T$= ;
 \ F.N has no bounded width and does build in the shared builder, so its text is
 \ still readable through SB$ after the call.
 : T-PFN ( r n str -- ) {: s:str :}      \ ( value places expect )
@@ -131,6 +133,11 @@ using FMT
    -7 s" -7" T-INT$
    $1ED 4 s" 0755" T-OCT
    $3FF 4 s" 1777" T-OCT
+   5 3 s" 005" T-PAD
+   0 1 s" 0" T-PAD
+   999 3 s" 999" T-PAD
+   7 21 s" 000000000000000000007" T-PAD
+   STR:MAX-I64 19 s" 9223372036854775807" T-PAD
    0 4 s" 0000" T-OCT
    STR:MAX-I64 21 s" 777777777777777777777" T-OCT
    2.5     1 s" 2.5"    T-PFN
@@ -151,6 +158,10 @@ using FMT
    [: -1 21 OCT-WIDTH$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: 0 0 OCT-WIDTH$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: 0 22 OCT-WIDTH$ drop ;] E-FMT-DOMAIN TTHROWSQ
+   [: 1000 3 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
+   [: -1 3 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
+   [: 0 0 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
+   [: 0 22 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: OVERFLOW-FIX-CASE ;]  E-FMT-OVERFLOW TTHROWSQ
    [: OVERFLOW-2P63-CASE ;] E-FMT-OVERFLOW TTHROWSQ \ exactly 2^63 does not fit i64
    [: SCI-LOW-CASE ;] E-FMT-DOMAIN TTHROWSQ
