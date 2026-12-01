@@ -20,8 +20,8 @@ package INT-CONVERT-TEST
    REJECTION:BUFFER$ code STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ note STR:CONTAINS? TTRUE  REJECTION:BUFFER-OFF ;
 
-: LOW8 ( -- u8 ) 300 >U8 ;
-: LOW16 ( -- u16 ) 70000 >U16 ;
+: LOW8 ( -- u8 ) 428 >U8 ;
+: LOW16 ( -- u16 ) 127344 >U16 ;
 : LOW32 ( -- u32 ) -1 >U32 ;
 : WIDE ( -- i64 ) -1 >I64 ;
 
@@ -29,8 +29,8 @@ T-RESET
 
 \ Values: a wrong mask, a sign-extending mask or a conversion that changes the
 \ cell answers another number.
-LOW8 44 T=
-LOW16 4464 T=
+LOW8 172 T=
+LOW16 61808 T=
 LOW32 $FFFFFFFF T=
 WIDE -1 T=
 
