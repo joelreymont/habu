@@ -305,29 +305,44 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" PASS: no deferred sample names its own word as its caller" type cr
    s" PASS: prof-report attributes every deferred sample" type cr ;
 
-: GDB-PROF-RATE-RUN ( str -- )   \ run GDB-BUSY under one prof-on line
+\ Runs GDB-BUSY under one prof-on line, which prints the ns from before prof-on
+\ to after prof-off (outer) and those GDB-BUSY took (inner).
+: GDB-PROF-RATE-RUN ( str -- )
    {: arm:str :}
    GE-HB-RESET
    GDB-SRC-PROF
-   s" : GDB-BUSY ( -- ) 80000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
+   s" : GDB-BUSY ( -- ) 800000000 begin 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
+   s" : GDB-SPANS ( n n n n -- ) {: a:n b:n c:n d:n :}" GE-SRC-LINE
+   s\"    s\" outer \" type d a - .  s\" inner \" type c b - . cr ;" GE-SRC-LINE
    arm GE-SRC-LINE
    GDB-PROF-RUN ;
 
+\ The samples weigh whole intervals of armed time, which a late signal does not
+\ shorten, so at usec they come to at most outer; GDB-BUSY being nearly all of
+\ it, at least half of inner.
+: GDB-RATE-HELD? ( n -- bool ) {: usec:n :}
+   GT-OUT$ GDB-SAMPLES usec * 1000 * {: took:n :}
+   took  GT-OUT$ s" outer" GDB-FIELD <=
+   took 2 *  GT-OUT$ s" inner" GDB-FIELD >= and ;
+
 : GDB-PROFILER-RATE ( -- )
-   s" 100 prof-rate 0 prof-on GDB-BUSY prof-off prof-report" GDB-PROF-RATE-RUN
+   s" 100 prof-rate mono-ns 0 prof-on mono-ns GDB-BUSY mono-ns prof-off mono-ns GDB-SPANS prof-report"
+   GDB-PROF-RATE-RUN
    s" profiler non-default rate" GE-EXPECT-OK
    GT-OUT$ s" usec" GDB-FIELD 100 <> if
       s" prof-rate did not take: the report names another interval" GE-FAIL
    then
-   GT-OUT$ GDB-SAMPLES {: fast:n :}
-   s" 0 prof-on GDB-BUSY prof-off prof-report" GDB-PROF-RATE-RUN
+   100 GDB-RATE-HELD? 0= if
+      s" the samples at 100 us do not weigh the time armed" GE-FAIL
+   then
+   s" mono-ns 0 prof-on mono-ns GDB-BUSY mono-ns prof-off mono-ns GDB-SPANS prof-report"
+   GDB-PROF-RATE-RUN
    s" profiler default rate" GE-EXPECT-OK
    GT-OUT$ s" usec" GDB-FIELD 1000 <> if
       s" the default sampling interval is not 1000 us" GE-FAIL
    then
-   GT-OUT$ GDB-SAMPLES {: slow:n :}
-   fast slow 2 * <= if
-      s" a ten-times shorter interval did not take more samples" GE-FAIL
+   1000 GDB-RATE-HELD? 0= if
+      s" the samples at the default 1000 us do not weigh the time armed" GE-FAIL
    then
    s" PASS: prof-rate sets the interval the next prof-on arms" type cr ;
 
