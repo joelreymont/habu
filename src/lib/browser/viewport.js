@@ -970,41 +970,69 @@ function grouped(rows, count, origin) {
 }
 
 // The renderer holds each mesh by handle as a vertex buffer of its 12-byte
-// vertices and an index buffer of its u16 triangles, and its origin; draw
-// writes the rows, each with its mesh's origin, to an instance buffer and
-// issues one indexed, instanced draw per handle, and
-// highlight writes the words to a storage buffer. Each buffer is padded to
-// the 4 bytes WebGPU's sizes and writes need, and the instance and highlight
-// buffers grow when a write needs more. draw samples 4 times per pixel: into
-// a 4x colour texture resolved into the canvas's, then discarded, against a
-// 4x depth texture, both of the drawing buffer's size, which draw makes
-// again when that size has changed. The depth texture keeps the last draw's
-// depth, the matrix buffer its matrix and the view buffer the last view
-// viewer gave, the identity matrix's before any, with the right, up and back
-// of the ground held then. While a ground is held, marks exist with area, the
-// caster pass's attachment SHADOW_SIDE square, and with shade and clears,
-// half the drawing buffer's size rounded up, which a draw that shades makes
-// again when that size has changed. section keeps a section record's plane
-// and colour as cut's eight f32s, which each draw writes to the cut buffer,
-// so a pick or occlude reads the last draw's section. Each draw that shades writes light and
-// shadeMatrix, so these stay the last such draw's until the next, and occlude
-// after a resize answers the last draw. clears is made, and cleared outside
-// the catcher, with every ray clear (ALL_CLEAR), as V is 1 there and marks are
-// made empty. A draw while a ground of 21 is held first draws every row into
-// marks along the key, ORs the marks into their levels, draws V into shade
-// and its clear rays into clears, then draws the catcher first in its main
-// pass, which draws only the rows that are not cast-only; so does a pick's
-// probe. With no ground or no shadow a cast-only row draws nothing.
-// occlude draws its boxes against the depth, and their footprints into shade's
-// pixels against clears when the last draw drew a shadow and marks are held,
-// in passes of at most QUERIES occlusion queries, one per box, and reads
-// the resolved sample counts back through buffers of its own, released once
-// read, so a box passes a test when any sample does. pick,
-// single-sample, submits its probe draw of the last draw's runs before it
-// returns, so queue order puts it after that draw and before any later write,
-// and maps the pixel by the drawing buffer's size when it is called, the size
-// pointer events give. A buffer destroyed while a submitted pick uses it lives
-// until the pick's work completes (WebGPU's destroy).
+// vertices and an index buffer of its u16 triangles, and its origin. draw
+// takes its rows, matrix, view, section, light and highlight words as its
+// record is read; a submitted draw writes the rows, each with its mesh's
+// origin, to an instance buffer and its words to a storage buffer, and
+// issues one indexed, instanced draw per handle. Each buffer is padded to
+// the 4 bytes WebGPU's sizes and writes need, and the instance and
+// highlight buffers grow when a write needs more. A draw samples 4 times
+// per pixel: into a 4x colour texture resolved into the canvas's, then
+// discarded, against a 4x depth texture, both of the drawing buffer's size,
+// which a submitted draw makes again when that size has changed. The depth
+// texture keeps the last draw submitted's depth, the matrix buffer its matrix
+// and the view buffer its view: the last view viewer gave, the identity
+// matrix's before any, with the right, up and back of the ground held then.
+// While a ground is held, marks exist with area, the caster pass's attachment
+// SHADOW_SIDE square, and with shade and clears, half the drawing buffer's
+// size rounded up, which a submitted draw that shades makes again when that
+// size has changed. section keeps a section record's plane and colour as
+// cut's eight f32s, which each submitted draw writes to the cut buffer, so a
+// pick or occlude reads the last draw's section. Each submitted draw that
+// shades writes light and shadeMatrix, so these stay the last such draw's
+// until the next, and occlude after a resize answers the last draw. clears is
+// made, and cleared outside the catcher, with every ray clear (ALL_CLEAR), as
+// V is 1 there and marks are made empty. A draw while a ground of 21 is held
+// first draws every row into marks along the key, ORs the marks into their
+// levels, draws V into shade and its clear rays into clears, then draws the
+// catcher first in its main pass, which draws only the rows that are not
+// cast-only; so does a pick's probe. With no ground or no shadow a cast-only
+// row draws nothing. occlude draws its boxes against the depth, and their
+// footprints into shade's pixels against clears when the last draw drew a
+// shadow and marks are held, in passes of at most QUERIES occlusion queries,
+// one per box, and reads the resolved sample counts back through buffers of
+// its own, released once read, so a box passes a test when any sample does.
+// pick, single-sample, submits its probe draw of the last draw's runs before
+// it returns, so queue order puts it after that draw and before any later
+// write, and maps the pixel by the drawing buffer's size when it is called,
+// the size pointer events give. A buffer destroyed while a submitted pick uses
+// it lives until the pick's work completes (WebGPU's destroy).
+//
+// The renderer holds a draw back while another is on the GPU, unless a need
+// submits it: a machine over state, step(input, value) its one entry. The
+// states are
+//   idle     no draw on the GPU
+//   busy     last is submitted and its done has not arrived
+//   waiting  a draw is on the GPU and last, a later draw, is not submitted
+//   ended    the renderer is released
+// and the inputs
+//   draw     a draw record was read; last is its frame
+//   done     the GPU finished draw n submitted (onSubmittedWorkDone)
+//   need     a pick or occlude is about to submit, or a ground of none is
+//            about to destroy the shadow targets
+//   release  renderer.release
+// The table:
+//   idle     draw: submit, busy
+//   busy     draw: waiting
+//            done n: idle when n is sent
+//   waiting  draw: none, as last is already replaced
+//            done n: when n is sent, idle, then submit, busy
+//            need: submit, busy
+// Every state but ended goes to ended on release; every other pairing is
+// none. An older done arrives only after a need put two draws on the GPU, and
+// dones settle in submission order, so none reaches idle early. A throw while
+// a record is read leaves the state; a throw in a done reaches fail with the
+// state idle.
 function setup(canvas, context, device, release, fail) {
   device.lost.then((info) => fail(`WebGPU device lost: ${info.message}`));
   device.addEventListener("uncapturederror", (e) => fail(`WebGPU: ${e.error.message}`));
@@ -1189,7 +1217,9 @@ function setup(canvas, context, device, release, fail) {
     size = Math.max(size, 2 * (buffer?.size ?? 0));
     return device.createBuffer({ size, usage });
   };
-  const highlight = (bits) => {
+  let highlit = new Uint32Array(0);
+  const highlight = (bits) => { highlit = bits; };
+  const written = (bits) => {
     const before = words;
     words = grown(words, Math.max(4, bits.byteLength), STORAGE | COPY_DST);
     if (bits.byteLength) device.queue.writeBuffer(words, 0, bits);
@@ -1202,7 +1232,6 @@ function setup(canvas, context, device, release, fail) {
         { binding: 11, resource: { buffer: cut } }],
     });
   };
-  highlight(new Uint32Array(0));
 
   // A buffer holding the u16s, its size rounded up to 4 bytes, at least 4.
   const filled = (u16s, usage) => {
@@ -1239,7 +1268,10 @@ function setup(canvas, context, device, release, fail) {
   const ground = (held) => {
     fit = held && held.slice();
     if (fit && !shadows) shadowMap();
-    if (!fit && shadows) unshadow();
+    if (!fit && shadows) {
+      step("need");
+      unshadow();
+    }
   };
 
   // A section's plane, four f32, and colour, its r, g and b bytes, held for
@@ -1249,28 +1281,35 @@ function setup(canvas, context, device, release, fail) {
       new Float32Array(8);
   };
 
-  // The last draw's runs of drawn rows and its matrix, copied, as a pick
-  // reads them, and whether it drew a shadow; null before the first.
+  // The last draw read: the frame submit draws and a pick or occlude reads;
+  // null before the first.
   let last = null;
 
   // rows, count instance rows of held meshes (turn.js); 0 rows clears.
   const draw = (rows, count, clip) => {
     const [ordered, runs, casts] = grouped(rows, count,
       (h) => meshes.get(h).origin);
+    const copy = new Float32Array(clip.slice().buffer);
+    seen = viewer(copy) ?? seen;
+    const axes = fit ? [...seen.slice(0, 4), ...fit.subarray(4, 7), 0,
+      ...fit.subarray(0, 3), 0, ...fit.subarray(7, 10), 0] : seen;
+    const keyed = fit !== null && fit.length === 21 ? lit(fit, keyAxes(axes)) : null;
+    last = { ordered, runs, casts, count, clip: copy, view: Float32Array.from(axes),
+      cut: sectioned, light: keyed, cast: keyed !== null, words: highlit };
+    step("draw");
+  };
 
-    last = { runs, clip: new Float32Array(clip.slice().buffer) };
+  // Draws last: writes its buffers, encodes and submits its passes.
+  const submit = () => {
+    const { ordered, runs, casts, count, clip, cast } = last;
     if (count) {
       instances = grown(instances, ordered.byteLength, VERTEX | COPY_DST);
       device.queue.writeBuffer(instances, 0, ordered);
     }
     device.queue.writeBuffer(matrix, 0, clip);
-    device.queue.writeBuffer(cut, 0, sectioned);
-    seen = viewer(last.clip) ?? seen;
-    const axes = fit ? [...seen.slice(0, 4), ...fit.subarray(4, 7), 0,
-      ...fit.subarray(0, 3), 0, ...fit.subarray(7, 10), 0] : seen;
-    device.queue.writeBuffer(view, 0, Float32Array.from(axes));
-    const cast = fit !== null && fit.length === 21;
-    last.cast = cast;
+    device.queue.writeBuffer(cut, 0, last.cut);
+    device.queue.writeBuffer(view, 0, last.view);
+    written(last.words);
     const encoder = device.createCommandEncoder();
     if (cast) {
       const [w, h] = [Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2)];
@@ -1280,7 +1319,7 @@ function setup(canvas, context, device, release, fail) {
         shaded();
       }
       const { area, marks, shade, clears } = shadows;
-      device.queue.writeBuffer(light, 0, lit(fit, keyAxes(axes)));
+      device.queue.writeBuffer(light, 0, last.light);
       // shade's texel is two pixels square, so it overruns an odd canvas.
       device.queue.writeBuffer(shadeMatrix, 0,
         windowed(0, 0, 2 * shade.width, 2 * shade.height));
@@ -1347,7 +1386,43 @@ function setup(canvas, context, device, release, fail) {
     }
     pass.end();
     device.queue.submit([encoder.finish()]);
+    const n = ++sent;
+    const settle = () => step("done", n);
+    device.queue.onSubmittedWorkDone().then(settle, settle).catch(fail);
   };
+
+  let state = "idle";
+  let sent = 0; // the draws submitted
+  const none = () => {};
+  const sending = () => {
+    submit();
+    state = "busy";
+  };
+  const ended = () => { state = "ended"; };
+  // state -> input -> transition(value); every input in every state.
+  const table = {
+    idle: { draw: sending, done: none, need: none, release: ended },
+    busy: {
+      draw: () => { state = "waiting"; },
+      done: (n) => { if (n === sent) state = "idle"; },
+      need: none,
+      release: ended,
+    },
+    waiting: {
+      draw: none,
+      done: (n) => {
+        if (n !== sent) return;
+        state = "idle";
+        sending();
+      },
+      need: sending,
+      release: ended,
+    },
+    ended: { draw: none, done: none, need: none, release: none },
+  };
+  function step(input, value) {
+    table[state][input](value);
+  }
 
   // boxes, six f32 each, lowest corner then highest -> a byte per box: 1 when
   // any of its samples passed the last draw's depth, plus 2 when a ray of V
@@ -1355,6 +1430,7 @@ function setup(canvas, context, device, release, fail) {
   const occlude = async (boxes) => {
     const count = boxes.length / 6;
     if (count === 0) return new Uint8Array(0);
+    step("need");
     const held = device.createBuffer({ size: boxes.byteLength, usage: VERTEX, mappedAtCreation: true });
     new Float32Array(held.getMappedRange()).set(boxes);
     held.unmap();
@@ -1421,6 +1497,7 @@ function setup(canvas, context, device, release, fail) {
     if (!last?.runs.length || x < 0n || y < 0n || x >= BigInt(width) ||
         y >= BigInt(height))
       return NONE;
+    step("need");
     device.queue.writeBuffer(probeMatrix, 0, windowed(Number(x), Number(y), 1, 1));
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
@@ -1451,7 +1528,11 @@ function setup(canvas, context, device, release, fail) {
     }
   };
 
-  return { mesh, unmesh, highlight, ground, section, draw, pick, occlude, release };
+  return { mesh, unmesh, highlight, ground, section, draw, pick, occlude,
+    release: () => {
+      step("release");
+      release();
+    } };
 }
 
 function modifiers(e) {

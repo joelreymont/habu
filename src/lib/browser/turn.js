@@ -102,9 +102,10 @@
 //     and casts. c a column-major f32 4x4 matrix to clip space (x, y in [-1,
 //     1], z in [0, 1], 0 nearest). A draw cuts its rows by the section held
 //     (record 20). A draw of 0 rows clears, names no handle and needs no
-//     words; a draw removes a shown SVG. A host may draw the last draw's rows
-//     again on its own, so records 6 and 14 keep them valid until the next
-//     draw
+//     words; a draw removes a shown SVG. A host may draw a draw after later
+//     records, with the state its record saw, and skip one a later draw
+//     follows before it is drawn. A host may draw the last draw's rows again
+//     on its own, so records 6 and 14 keep them valid until the next draw
 //   3 text: a, b UTF-8 text
 //   4 post: span a, b whose first c bytes are the path and the rest the body
 //   5 tree: a, b strict UTF-8 JSON rows {key, parent, label} with an optional

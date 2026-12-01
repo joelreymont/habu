@@ -247,9 +247,14 @@ async function browser() {
         fit: image && getComputedStyle(image).objectFit, text: document.querySelector('#text').textContent,
         error: document.querySelector('#text').className, script: window.svgScript ?? 0 };
     })()`);
+    // Waits until the GPU has drawn the last draw, which the host may hold
+    // back: an occlude first submits a held draw, then answers after it.
+    const settle = () => evaluate(
+      "(async () => { await subject.host.occlude(Float32Array.of(0, 0, 0, 1, 1, 1)); })()");
     // The screenshot's RGB at each clip-space [x, y] of the canvas, as the
-    // page decodes it.
+    // page decodes it, once the last draw is drawn.
     const pixels = async (points) => {
+      await settle();
       const { data } = await call("Page.captureScreenshot", { format: "png" });
       return evaluate(`(async () => {
         const image = new Image();
@@ -567,6 +572,7 @@ async function browser() {
       [mark, [[cssWidth / 2, cssHeight / 2], [cssWidth / 4, cssHeight / 4]][k]]))
       assert.ok(Math.abs(x - wantX) <= 0.5 && Math.abs(y - wantY) <= 0.5,
         `${text}'s bottom centre at ${x}, ${y}, not ${wantX}, ${wantY}`);
+    await settle();
     const labelShot = await call("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(output, "labels.png"), Buffer.from(labelShot.data, "base64"));
     // Resized after still, the module draws nothing, yet the labels follow
@@ -781,6 +787,7 @@ async function browser() {
         Math.max(...c) - Math.min(...c) <= 20;
       await command("ground");
       await evaluate(`box(${JSON.stringify(down)})`);
+      await settle();
       const shot = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(output, "shadow.png"), Buffer.from(shot.data, "base64"));
       const [shade, mirror, far, top] = await pixels(points);
@@ -843,7 +850,7 @@ async function browser() {
       assert.equal(sights, "occluded 01030303 10",
         `the key test fails behind the caster and passes beside it, around it and ` +
         `past it from the softbox's edge, got ${sights}`);
-      // A resize before the next draw leaves both tests the last draw's.
+      // A resize after the last draw is drawn leaves both tests that draw's.
       // After an SVG display.f's resize turn draws nothing, so occlude runs
       // between them. At 2 by 2 pixels shade would be one pixel, whose centre
       // lies under the caster, and depth would have samples no small box covers.
@@ -855,12 +862,14 @@ async function browser() {
       };
       await command("red");
       await evaluate(`box(${JSON.stringify(down)}, 0.5)`);
+      await settle();
       await sized("2px");
       await command("key");
       const shrunk = (await state()).text;
       assert.equal(shrunk, sights, `occlude after a resize answers the last draw's, got ${shrunk}`);
       // Each draw after a resize shades at the buffer's size.
       await evaluate(`box(${JSON.stringify(down)})`);
+      await settle();
       await sized("");
       await evaluate(`box(${JSON.stringify(down)})`);
       const [regrown, regrownMirror] = await pixels(points);
@@ -918,6 +927,29 @@ async function browser() {
       await evaluate(`box(${JSON.stringify(down)})`);
       const [none] = await pixels(points);
       assert.deepEqual(none, background, `with no ground the floor is white, got ${none}`);
+      // Three draws in one task while the GPU may be busy: at most one frame
+      // is drawn at once, and the GPU's finish draws the last with no pick or
+      // occlude to submit it.
+      await evaluate(`(() => {
+        const get = GPUCanvasContext.prototype.getCurrentTexture;
+        window.painted = 0;
+        window.unwrap = () => { GPUCanvasContext.prototype.getCurrentTexture = get; };
+        GPUCanvasContext.prototype.getCurrentTexture = function () { painted++; return get.call(this); };
+        for (const k of [0.5, 0.75, 1]) box(${JSON.stringify(down)}, k);
+        window.atOnce = painted; })()`);
+      const atOnce = await evaluate("atOnce");
+      assert.ok(atOnce <= 1, `three draws in one task drew ${atOnce} frames at once, not at most 1`);
+      await until(() => evaluate("painted > atOnce"));
+      await evaluate("unwrap()");
+      // A pick after two draws in one task reads the second, held back while
+      // the first is on the GPU: the corner box's rows miss the centre.
+      const corner = [0.6, 0.6, 0, 0.9, 0.9, 0.3];
+      await evaluate(`boxes(${JSON.stringify(down)}, [${JSON.stringify(corner)}])`);
+      await settle();
+      const heldPick = await evaluate(`(() => { const c = document.querySelector("canvas");
+        boxes(${JSON.stringify(down)}, [${JSON.stringify(corner)}]); box(${JSON.stringify(down)});
+        return subject.host.pick(BigInt(Math.floor(c.width / 2)), BigInt(Math.floor(c.height / 2))); })()`);
+      assert.deepEqual(heldPick, [0, 0, 0x3E800000], `a pick after two draws reads the second, got ${heldPick}`);
       console.log(`Headless Chrome ground: shadow ${shade}, mirror ${mirror}, far ${far}, ` +
         `box ${top}, row darkest ${row[darkest]} rising at most ${rise}, orbited ${turned}, ` +
         `1e-12 scale ${tiny}, key ${sights}, after a resize ${shrunk} and ${regrown}, tilted ${leaning}, ` +
