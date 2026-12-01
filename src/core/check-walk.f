@@ -624,7 +624,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    DVERD @ VERDICT-DEFERRED = {: left:bool :}
    left IF din dout rin rout SGHASR @ RES-TRUE STORED-DERIVE-ROWS THEN
    SGA @ SGU @ >str  at
-   din dout rin rout external  left  USIG-ADD-ROWS drop
+   din dout rin rout external  left IF NS-LEFT ELSE 0 THEN  USIG-ADD-ROWS drop
    DL-TAKE ;
 
 \ The name of the program's entry CHECK:ENTRY! states, none when empty.

@@ -154,6 +154,16 @@ public
 START
 CHECK-CAST
 
+\ A rejected body proves nothing about the quotation it takes, so its row keeps
+\ the declared block, and a caller may pass it a quotation that reads a local.
+: CHECK-QUOT-LOCAL ( -- )
+   FINISH 1 <> if s" native rejected body kept its quotation" 1 die then ;
+
+START
+: QUOT-BAD ( [ -- ] -- ) execute 1 ;
+: QUOT-LOCAL ( -- ) 5 {: x:n :} [: x drop ;] QUOT-BAD ;
+CHECK-QUOT-LOCAL
+
 ;package
 
 : GLOBAL-START ( -- ) CHECK:MULTI-ERR-BEGIN ;

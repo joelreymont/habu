@@ -3527,8 +3527,7 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
 SCRATCH{
 variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
 }SCRATCH
-\ A kept quotation may outlive its caller, so its block reads no local. A signature with
-\ no body counts each as kept; one whose body is left to the run leaves each.
+\ A kept quotation may outlive its caller, so its block reads no local.
 : KEEP-QUOTS* ( n -- ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -13339,15 +13338,16 @@ package CHECK
    s" `: only a checked `:` definition binds a callback scope" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Records the rows of signature text SA; LEFT, the check left the body they declare
-\ to the run. Answers the row's outcome.
-: USIG-ADD-ROWS ( str str n n n n bool bool -- n )
-   {: ss:str at:str din dout rin rout external:bool left:bool :}
+\ Records signature text SA's rows, its quotations' blocks set to ns: NS-KEPT
+\ with no body, NS-LEFT for a body left to the run, 0 for a rejected one.
+: USIG-ADD-ROWS ( str str n n n n bool n -- n )
+   {: ss:str at:str din dout rin rout external:bool ns:n :}
    SGBAD @ if ss at USIG-ADD-BAD CHECKER-ROW:REJECTED exit then
    SIG-UNRES @ IF CHECKER-ROW:QUIET EXIT THEN
    ss din dout rin rout SGBAD-UNFIT!
    SGBAD @ if ss at USIG-ADD-BAD CHECKER-ROW:REJECTED exit then
-   left IF din LEAVE-QUOTS  dout LEAVE-QUOTS ELSE din KEEP-QUOTS  dout KEEP-QUOTS THEN
+   ns NS-KEPT = IF din KEEP-QUOTS  dout KEEP-QUOTS THEN
+   ns NS-LEFT = IF din LEAVE-QUOTS  dout LEAVE-QUOTS THEN
    din dout rin rout SGHASR @ external E-ADD-EFFECT
    CHECKER-ROW:KEPT ;
 
@@ -13364,7 +13364,7 @@ package CHECK
    rin SCHEME-TYPE? or rout SCHEME-TYPE? or  SGBAD @ 0= and IF
       ss at USIG-SCHEME-REJECT
    THEN
-   ss at din dout rin rout external RES-FALSE USIG-ADD-ROWS ;
+   ss at din dout rin rout external NS-KEPT USIG-ADD-ROWS ;
 
 : USIG-SYM@ ( ^u8 -- n )
    ER.SYM @ ;
