@@ -352,7 +352,10 @@ STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
 \ A variable: NODE-NAME's key and label, and its frame: 0 for the query's
 \ own, a subquery's serial for its own.
-STRUCTURE name DERIVE addr FIELD key n FIELD label str FIELD frame n ;STRUCTURE
+STRUCTURE name DERIVE addr
+   FIELD key n FIELD label str FIELD frame n
+   FIELD prev n  \ the variable with its key made before it, else -1
+;STRUCTURE
 
 \ A GENERIC binding's columns: slot k of the records under the alias, at
 \ most one non-null in a row.
@@ -614,6 +617,8 @@ STRUCTURE plan DERIVE addr
    \ 4 B per node PARSE made: its term's parameter number, 0 for none.
    FIELD numbers ^u8
    FIELD variables ^VEC:vector<name>
+   \ At VAR-COUNT less a key, the newest variable with that key, else -1.
+   FIELD heads ^VEC:vector<n>
    FIELD reads n  \ MOST bounds it
    FIELD choices n  \ MOST-CHOICES bounds it
    FIELD serial n
@@ -1158,17 +1163,42 @@ defer EXISTS-SQL ( ^plan n -- )
          s" state predicates so that fewer sources match" TOO-MANY
    then fit plan PLAN-CHOICES +! ;
 
-\ The variable of the node in the frame, or -1.
+\ Heads with room for each key the syntax holds so far, all -1.
+: NEW-HEADS ( ^ALLOC:allocator ^syntax -- ^VEC:vector<n> )
+   {: al:^ state :}
+   state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: room:n :}
+   al room [type] n VEC:NEW {: heads:^ :}
+   room 0 ?do -1 heads i VEC:AT ! loop heads ;
+
+\ The newest variable with the key, or -1.
+: KEY-HEAD ( ^plan n -- n )
+   {: plan key:n :}
+   plan TREE VAR-COUNT key - {: at:n :}
+   plan PLAN-HEADS @ {: heads:^ :}
+   at heads VEC:COUNT < if heads at VEC:AT @ else -1 then ;
+
+\ The variable of the node in the frame, or -1, along its key's chain.
 : FIND-IN ( ^plan n n -- n )
    {: plan node:n frame:n :}
    plan TREE node NODE-NAME {: key:n label:str :}
    plan PLAN-VARIABLES @ {: vars:^ :}
-   vars VEC:COUNT 0 ?do
-      vars i VEC:AT {: v:^ :}
-      v NAME-KEY @ key = v NAME-FRAME @ frame = and if
-         v NAME-LABEL @ label STR:= if i unloop exit then
-      then
-   loop -1 ;
+   plan key KEY-HEAD
+   begin dup 0 >= while
+      vars over VEC:AT {: v:^ :}
+      v NAME-FRAME @ frame =
+      v NAME-LABEL @ label STR:= and if exit then
+      drop v NAME-PREV @
+   repeat ;
+
+\ Makes variable k, the newest, the head of its key's chain.
+: LINK-VAR ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-VARIABLES @ k VEC:AT {: v:^ :}
+   plan TREE VAR-COUNT v NAME-KEY @ - {: at:n :}
+   plan PLAN-HEADS @ {: heads:^ :}
+   begin heads VEC:COUNT at <= while -1 heads VEC:PUSH ! repeat
+   heads at VEC:AT {: head:^ :}
+   head @ v NAME-PREV !  k head ! ;
 
 \ The variable of the node in the frame, added if new.
 : VAR-IN ( ^plan n n -- n )
@@ -1179,6 +1209,7 @@ defer EXISTS-SQL ( ^plan n -- )
    plan PLAN-VARIABLES @ {: vars:^ :}
    vars VEC:PUSH {: v:^ :}
    plan TREE node NODE-NAME v NAME-LABEL ! v NAME-KEY ! frame v NAME-FRAME !
+   plan vars VEC:COUNT 1- LINK-VAR
    vars VEC:COUNT 1- ;
 
 : VAR ( ^plan n -- n )
@@ -9753,6 +9784,7 @@ ENUM fold-on unlinked end ;ENUM
    al [type] n SEG-NEW plan PLAN-ARGUMENTS !
    al [type] argument SEG-NEW plan PLAN-TEXTED !
    al 0 [type] name VEC:NEW plan PLAN-VARIABLES !
+   al state NEW-HEADS plan PLAN-HEADS !
    NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
