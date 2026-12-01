@@ -891,7 +891,7 @@ ERRNO-SET-FN-CELL !
 \ loads for each, and the first call opens them in the order written until one
 \ opens.
 \ LIBRARY takes one literal, an absolute path or an unversioned name, and
-\ rejects one spelled in the other target's convention. THE SELECTION BELONGS TO
+\ rejects one spelled in another target's convention. THE SELECTION BELONGS TO
 \ THE SCOPE THAT STATES IT: the package section or global scope the declarations
 \ land in. There is no default: a declaration with no selection in its own scope
 \ is E-FFI-LIBRARY, so a file cannot inherit a library an earlier file selected
@@ -1723,7 +1723,7 @@ private
 
 \ ---- the row this declaration takes ----------------------------------------
 
-\ A library name spelled in the other target's convention is rejected where it
+\ A library name spelled in another target's convention is rejected where it
 \ is stated, not at the first call in whatever module declared it. A rendered
 \ name passes by construction.
 : TARGET-HELP$ ( -- str )
@@ -1738,7 +1738,10 @@ private
    then
    E-FFI-LIBRARY throw ;
 
-: SPELLED$ ( -- str ) s" ' is spelled for the other target" ;
+\ The rejection's tail naming the system whose convention spells path.
+: SPELLED$ ( str -- str )
+   s" .dylib" STR:ENDS-WITH? if s" ' is spelled for macOS" exit then
+   s" ' is spelled for Linux" ;
 
 : BASENAME ( str -- str ) {: path:str :}
    0 path STR:LEN 0 ?do path STR:DATA i + c@ [char] / = if drop i 1+ then loop
@@ -1759,11 +1762,11 @@ private
    then
    E-FFI-LIBRARY throw ;
 
-\ A path in the other target's spelling.
+\ A path in another target's spelling.
 : SPELLING-REJECT ( str -- ) {: path:str :}
    s" E-FFI-LIBRARY" REJECTION:OPEN
    s" library '" REJECTION:EMIT-STR  path REJECTION:EMIT-STR
-   SPELLED$ REJECTION:EMIT-STR
+   path SPELLED$ REJECTION:EMIT-STR
    TARGET-HELP$ HELP-STOP ;
 
 : CHECK-SPELLING ( str -- ) {: path:str :}

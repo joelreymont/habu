@@ -577,14 +577,15 @@ create FFI-T-LONG FFI-T-LONG-U allot
    FFI-T-SRC CODEGEN:CONTENTS ;
 
 : FFI-T-FOREIGN-LIBRARY ( -- )
-   s" a library name spelled for the other target is rejected by name" T-LABEL
+   s" a library name spelled for another target is rejected by name" T-LABEL
    FFI-T-FOREIGN-SRC$ 70 FFI-T-RUN-EXITS
    {: outu:len erru:len :}
    outu LEN>N 0 T=
    s" the record names the rejected name and this target" T-LABEL
    SB-RESET s" error[E-FFI-LIBRARY]: library '" SB-APPEND
    FFI-T-FOREIGN-NAME$ SB-APPEND
-   s" ' is spelled for the other target" SB-APPEND
+   HB-TARGET-MACOS? if s" ' is spelled for Linux" else s" ' is spelled for macOS" then
+   SB-APPEND
    erru FFI-T-ERR$ SB$ STR:CONTAINS? TTRUE
    SB-RESET s" = help: name it with VERSIONED-LIBRARY, which spells it for " SB-APPEND
    FFI-T-TARGET$ SB-APPEND

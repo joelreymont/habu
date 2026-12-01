@@ -90,17 +90,17 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    DECL-DIAG:HAS? TTRUE
    DECL-DIAG:OFF ;
 
-\ A library name spelled in the other target's convention.
+\ A library name spelled in another target's convention.
 : FFI-T-FOREIGN$ ( -- str )
    HB-TARGET-MACOS? if s" LIBRARY libx.so.5" exit then
    s" LIBRARY libx.5.dylib" ;
 
 : FFI-T-FOREIGN-HEAD$ ( -- str )
    HB-TARGET-MACOS? if
-      s" error[E-FFI-LIBRARY]: library 'libx.so.5' is spelled for the other target"
+      s" error[E-FFI-LIBRARY]: library 'libx.so.5' is spelled for Linux"
       exit
    then
-   s" error[E-FFI-LIBRARY]: library 'libx.5.dylib' is spelled for the other target" ;
+   s" error[E-FFI-LIBRARY]: library 'libx.5.dylib' is spelled for macOS" ;
 
 : FFI-T-FOREIGN-HELP$ ( -- str )
    HB-TARGET-MACOS? if
@@ -109,7 +109,7 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    s" = help: name it with VERSIONED-LIBRARY, which spells it for linux" ;
 
 : FFI-T-FOREIGN ( -- )
-   s" LIBRARY with a name spelled for the other target prints its record" T-LABEL
+   s" LIBRARY with a name spelled for another target prints its record" T-LABEL
    DECL-DIAG:PROSE
    FFI-T-FOREIGN$ TEST-EVAL:RC 70 T=
    FFI-T-FOREIGN-HEAD$ DECL-DIAG:HAS? TTRUE
