@@ -150,9 +150,8 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 : RSTR ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ EMIT1 1 + REPEAT drop ;
 
-\ RFOLD emits the case-folded spelling. Diagnostics name identifiers folded; only
-\ a declaring-package name reaches the renderer unfolded, because TFAM-DECL
-\ interns the spelling the source `package` line typed.
+\ RFOLD emits the case-folded spelling, as diagnostics name identifiers: a
+\ declaring-package name and a declared effect arrive as the source typed them.
 : RFOLD ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ STR:ASCII-LOWER EMIT1 1 + REPEAT drop ;
 
@@ -2251,7 +2250,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    k RF-MISMATCH =  k RF-RETURN = or  k RF-NP = or  REJECTION-UNCHECKABLE? or
    k RF-REASON =  DEXP @ 0 <>  MDIAG @ MD-UNDERFLOW = or  and  or ;
 : EFFECT-NOTES ( -- )
-   s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE EMIT-STR
+   s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE RFOLD
    s" inferred" REJECTION:NOTE
    MDIAG @ MD-TAIL-ESCAPE = IF TCAP-INF$ SIG-RTRIM EMIT-STR EXIT THEN
    DECLARABLE ;

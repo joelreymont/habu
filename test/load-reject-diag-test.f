@@ -554,6 +554,12 @@ undefine include
    91 s" ^^^^^^^^^^^^ makes `a` a concrete type here"
    S\" = declared: n -- lrd-box<a>\n  = inferred: n -- lrd-box<n>\n  = help: declare a concrete type in place of `a`, or keep the body generic over `a`"
    PARAMETRIC-REJECT
+   s" a declared qualified type is spelled as the inferred one" T-LABEL
+   s" package LRD-PK public NEWTYPE lrd-cell n CAST: LRD-MK ( n -- lrd-cell ) ;package : LRD-QUAL ( LRD-PK:lrd-cell -- a ) drop 1 LRD-PK:LRD-MK ;"
+   s" declared type variable `a` is specialized to family `lrd-pk:lrd-cell`; a declared effect must stay parametric over its quantifier"
+   125 s" ^^^^^^^^^^^^^ makes `a` family `lrd-pk:lrd-cell` here"
+   S\" = declared: lrd-pk:lrd-cell -- a\n  = inferred: lrd-pk:lrd-cell -- lrd-pk:lrd-cell\n  = help: declare family `lrd-pk:lrd-cell` in place of `a`, or keep the body generic over `a`"
+   PARAMETRIC-REJECT
    s" raw storage cannot restrict a declared generic input" T-LABEL
    s" create LRD-RAW 1 cells allot : LRD-RAW-PUT ( a -- ) LRD-RAW ! ;"
    s" declared type variable `a` is restricted by raw storage; its declared kind must stay unchanged"
