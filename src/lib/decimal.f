@@ -6,8 +6,10 @@
 \ or exponent. A number holds a value of any size exactly: a sign, a scale (the
 \ decimals after the point) and an unscaled integer in limbs of 18 decimal
 \ digits (base 10^18, the largest power of ten a signed cell holds), least
-\ significant first, with no high zero limb; zero has no limbs and no sign. ADD
-\ and SAME? follow PostgreSQL numeric's add_var, add_abs, sub_abs and cmp_abs.
+\ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
+\ SAME?, MUL and ROUND follow PostgreSQL numeric's add_var, add_abs, sub_abs,
+\ cmp_abs, mul_var and round_var. MUL multiplies schoolbook in base 10^9, the
+\ halves of each limb, so a half-product fits a cell, carrying as it goes.
 \ ADD shifts the first number's limbs up to the larger scale in place and reads
 \ the second shifted; SAME? reads the one of smaller scale shifted. SET takes
 \ PostgreSQL numeric's limits.
@@ -29,6 +31,8 @@ public
 -9460 s" a negative length, or a null address with a nonzero length" ERROR:CODE E-SOURCE
 -9461 s" a text that is not a decimal number within PostgreSQL numeric's limits"
    ERROR:CODE E-TEXT
+-9462 s" a scale outside PostgreSQL numeric's 0 through 16383 decimals"
+   ERROR:CODE E-SCALE
 
 STRUCTURE number OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
@@ -459,6 +463,88 @@ private
    v k VEC:RESIZE
    k 0 ?do 0 v i VEC:AT ! loop ;
 
+1000000000 constant HALF-BASE
+
+\ Half n of the integer in base 10^9; an even n is a limb's low half.
+: HALF ( ^VEC:vector<n> n -- n )
+   {: v:^ i:n :}
+   v i 2 / LIMB
+   i 2 mod 0= if HALF-BASE mod else HALF-BASE / then ;
+
+\ Halves r gain d times b's halves from half n up; the half above b's top
+\ there is still zero.
+: MUL-ROW ( ^VEC:vector<n> n ^VEC:vector<n> n -- )
+   {: r:^ d:n b:^ at:n :}
+   b VEC:COUNT 2 * {: k:n :}
+   0 k 0 ?do
+      r at i + VEC:AT @ +  b i HALF d * +
+      dup HALF-BASE mod  r at i + VEC:AT !
+      HALF-BASE /
+   loop
+   r at k + VEC:AT ! ;
+
+\ Halves r, zero, become the halves of a times b.
+: PRODUCT ( ^VEC:vector<n> ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: r:^ a:^ b:^ :}
+   a VEC:COUNT 2 * 0 ?do
+      a i HALF {: d:n :}
+      d 0<> if r d b i MUL-ROW then
+   loop ;
+
+\ Halves into limbs in place: limb k reads halves 2k and 2k+1, not yet
+\ overwritten.
+: PACK ( ^VEC:vector<n> -- )
+   {: v:^ :}
+   v VEC:COUNT 2 / {: k:n :}
+   k 0 ?do
+      v i 2 * 1+ VEC:AT @ HALF-BASE *
+      v i 2 * VEC:AT @ +  v i VEC:AT !
+   loop
+   v k VEC:RESIZE  v TRIM ;
+
+\ The integer shifted down n digits; the dropped digits are lost.
+: DROP-DIGITS ( ^VEC:vector<n> n -- )
+   {: v:^ d:n :}
+   d SHIFT {: q:n p:n m:n :}
+   v VEC:COUNT q - 0 max {: k:n :}
+   k 0 ?do
+      v i q + LIMB m /  v i q + 1+ LIMB m mod p *  +
+      v i VEC:AT !
+   loop
+   v k VEC:RESIZE  v TRIM ;
+
+\ The integer plus one; the room for one more limb is reserved.
+: INCREMENT ( ^VEC:vector<n> -- )
+   {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT @ 1+ {: l:n :}
+      l BASE < if l v i VEC:AT ! unloop exit then
+      0 v i VEC:AT !
+   loop
+   1 v VEC:PUSH ! ;
+
+\ Appends `0 through MOST-DECIMALS places`.
+: PLACE-RANGE ( -- )
+   s" 0 through " REASON:APPEND
+   MOST-DECIMALS FMT:INT$ REASON:APPEND  s"  places" REASON:APPEND ;
+
+\ Rejects a place count n outside 0 through MOST-DECIMALS.
+: PLACES ( n -- )
+   {: n:n :}
+   REASON:OPEN  REASON:EXPECTED  PLACE-RANGE
+   REASON:FOUND  n FMT:INT$ REASON:APPEND
+   REASON:FIX  s" round to " REASON:APPEND  PLACE-RANGE
+   E-SCALE REASON:STOP ;
+
+\ Rejects a product of n decimals, past MOST-DECIMALS.
+: DECIMALS ( n -- )
+   {: n:n :}
+   REASON:OPEN  REASON:EXPECTED  s" at most " REASON:APPEND
+   MOST-DECIMALS FMT:INT$ REASON:APPEND  s"  decimals" REASON:APPEND
+   REASON:FOUND  n FMT:INT$ REASON:APPEND
+   REASON:FIX  s" round a factor first" REASON:APPEND
+   E-SCALE REASON:STOP ;
+
 public
 
 : NEW ( ^ALLOC:allocator -- ^number )
@@ -500,6 +586,35 @@ public
    c 0= if a 0 VEC:RESIZE  false x NUMBER-NEGATIVE ! exit then
    a b q p m  c 0 <  SUB-ABS
    c 0 < if y NEG? x NUMBER-NEGATIVE ! then ;
+
+\ The second number may be the first; a rejected scale leaves the first as
+\ it was.
+: MUL ( ^number ^number -- )
+   {: x:^ y:^ :}
+   x NUMBER-SCALE @  y NUMBER-SCALE @ + {: s:n :}
+   s MOST-DECIMALS > if s DECIMALS then
+   x LIMBS VEC:COUNT  y LIMBS VEC:COUNT  + 2 * {: k:n :}
+   x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: r:^ :}
+   r x LIMBS y LIMBS PRODUCT  r PACK
+   x LIMBS VEC:DELETE  r x NUMBER-LIMBS !
+   s x NUMBER-SCALE !
+   x NEG? bool>n  y NEG? bool>n <>  r VEC:COUNT 0<>  and
+   x NUMBER-NEGATIVE ! ;
+
+\ Half away from zero, to exactly n places; a rejected count or growth
+\ leaves the number as it was.
+: ROUND ( ^number n -- )
+   {: x:^ n:n :}
+   n 0 <  n MOST-DECIMALS >  or if n PLACES then
+   x NUMBER-SCALE @ {: s:n :}
+   n s >= if x n RESCALE exit then
+   x LIMBS {: v:^ :}
+   v  v VEC:COUNT 1+  VEC:RESERVE
+   v s n - 1- DIGIT 5 >= {: up:bool :}
+   v s n - DROP-DIGITS
+   up if v INCREMENT then
+   n x NUMBER-SCALE !
+   v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
 
 : SAME? ( ^number ^number -- bool )
    {: x:^ y:^ :}

@@ -150,6 +150,41 @@ create LONG-SRC 1048600 allot
    a X @ DECIMAL:SET  b Y @ DECIMAL:SET
    X @ Y @ DECIMAL:SAME? bool>n  want bool>n T= ;
 
+: PRODUCT= ( str str str -- )
+   {: a:str b:str want:str :}
+   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
+   X @ Y @ DECIMAL:MUL  want X= ;
+
+: ROUNDED= ( str n str -- )
+   {: a:str places:n want:str :}
+   a X @ DECIMAL:SET
+   X @ places DECIMAL:ROUND  want X= ;
+
+: SQUARE ( -- )
+   s" 123456789012345678.9" X @ DECIMAL:SET
+   X @ X @ DECIMAL:MUL
+   s" 15241578753238836750190519987501905.21" X= ;
+
+\ A place count outside 0 through 16383 is rejected and X keeps its value.
+: PLACES-REJECTED ( n -- )
+   {: n:n :}
+   s" 7.25" X @ DECIMAL:SET
+   [: X @ n DECIMAL:ROUND ;] DECIMAL:E-SCALE TTHROWSQ
+   s" 7.25" X= ;
+
+\ A product of 18000 decimals is rejected and X keeps its value.
+: SCALE-REJECTED ( -- )
+   s" 1e-9000" X @ DECIMAL:SET  s" 1e-9000" Y @ DECIMAL:SET
+   [: X @ Y @ DECIMAL:MUL ;] DECIMAL:E-SCALE TTHROWSQ
+   X @ Y @ DECIMAL:SAME? TTRUE ;
+
+\ A product of 16000 decimals is within the limit.
+: SCALE-ADMITTED ( -- )
+   s" 1e-8000" X @ DECIMAL:SET  s" 1e-8000" Y @ DECIMAL:SET
+   X @ Y @ DECIMAL:MUL
+   s" 1e-16000" Y @ DECIMAL:SET
+   X @ Y @ DECIMAL:SAME? TTRUE ;
+
 \ The text is rejected and X keeps its value.
 : REJECTED ( str -- )
    {: s:str :}
@@ -400,6 +435,78 @@ TYPED-VARIABLE WANT$ ^VEC:vector<u8>
    s"  same as " want if s" true" else s" false" then NAMED
    want SAME-BOTH? ;
 
+\ R becomes A times B by column multiplication.
+: MUL-COLUMNS ( -- )
+   R @ EMPTY
+   A @ VEC:COUNT  B @ VEC:COUNT + 0 ?do 0 R @ PUT loop
+   A @ VEC:COUNT 0 ?do
+      A @ i COLUMN {: d:n :}
+      0 B @ VEC:COUNT 0 ?do
+         R @ j i + COLUMN +  B @ i COLUMN d * +
+         dup 10 mod  R @ j i + VEC:AT c!  10 /
+      loop
+      R @ i B @ VEC:COUNT + VEC:AT c!
+   loop ;
+
+: DRAW-COLUMNS ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v EMPTY  begin v MORE? while DIGIT v PUT repeat ;
+
+\ x times y = w from the columns: a times b = r, the scales added.
+: MUL-OK? ( -- bool )
+   A @ DRAW-COLUMNS  B @ DRAW-COLUMNS  MUL-COLUMNS
+   MOST-SCALE PROP:RND%  MOST-SCALE PROP:RND%
+   2 PROP:RND% 0<>  2 PROP:RND% 0<>
+   {: sa:n sb:n na:bool nb:bool :}
+   X$ @ EMPTY  Y$ @ EMPTY  WANT$ @ EMPTY
+   A @ 0 sa na X$ @ SPELL  B @ 0 sb nb Y$ @ SPELL
+   na bool>n nb bool>n <> {: neg:bool :}
+   R @ 0 sa sb + neg WANT$ @ SPELL
+   s"  x " WANT$ @ VEC:BYTES NAMED
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   X @ Y @ DECIMAL:MUL
+   X @ TEXT-OF GOT? ;
+
+\ The columns of v plus one.
+: PLUS-ONE ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   0 begin {: at:n :}
+      at v VEC:COUNT = if 0 v PUT then
+      v at COLUMN 9 = if
+         0 v at VEC:AT c!  at 1+ false
+      else
+         v at COLUMN 1+  v at VEC:AT c!  0 true
+      then
+   until drop ;
+
+\ R becomes A at the first scale rounded to the second, half away from zero,
+\ its scale the second.
+: ROUND-COLUMNS ( n n -- )
+   {: scale:n places:n :}
+   R @ EMPTY
+   places scale >= if
+      places scale - 0 ?do 0 R @ PUT loop
+      A @ VEC:COUNT 0 ?do A @ i COLUMN R @ PUT loop
+      exit
+   then
+   scale places - {: d:n :}
+   A @ VEC:COUNT d ?do A @ i COLUMN R @ PUT loop
+   A @ d 1- COLUMN 5 >= if R @ PLUS-ONE then ;
+
+\ ROUND of the text gives the text rounded digit by digit.
+: ROUND-OK? ( -- bool )
+   DRAW-NUMBER {: scale:n neg:bool :}
+   scale 6 + PROP:RND% {: places:n :}
+   scale places ROUND-COLUMNS
+   X$ @ EMPTY  Y$ @ EMPTY  WANT$ @ EMPTY
+   A @ 0 scale neg X$ @ SPELL
+   places FMT:INT$ Y$ @ VEC:APPEND
+   R @ 0 places neg WANT$ @ SPELL
+   s"  to " WANT$ @ VEC:BYTES NAMED
+   X$ @ X @ SET-X
+   X @ places DECIMAL:ROUND
+   X @ TEXT-OF GOT? ;
+
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 
@@ -445,10 +552,31 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    REASON=  CAPPED-REASON
    REJECTED-GROWTH
    s" -12.340" s" -12.340" SET=
+   s" 0" s" -12.5" s" 0.0" PRODUCT=
+   s" -1.5" s" 0.25" s" -0.375" PRODUCT=
+   s" -2" s" -3.5" s" 7.0" PRODUCT=
+   s" 1.5" s" 0.25" s" 0.375" PRODUCT=
+   s" 999999999999999999" s" 999999999999999999"
+   s" 999999999999999998000000000000000001" PRODUCT=
+   SQUARE
+   s" 2.5" 2 s" 2.50" ROUNDED=
+   s" 2.345" 2 s" 2.35" ROUNDED=
+   s" -2.345" 2 s" -2.35" ROUNDED=
+   s" 0.5" 0 s" 1" ROUNDED=
+   s" -0.5" 0 s" -1" ROUNDED=
+   s" 0.4999" 0 s" 0" ROUNDED=
+   s" -0.4999" 0 s" 0" ROUNDED=
+   s" 999.995" 2 s" 1000.00" ROUNDED=
+   s" 999999999999999999.5" 0 s" 1000000000000000000" ROUNDED=
+   s" 1.5" 4 s" 1.5000" ROUNDED=
+   -1 PLACES-REJECTED  16384 PLACES-REJECTED
+   SCALE-REJECTED  SCALE-ADMITTED
    OPEN
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
    s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
    s" decimal same" T-LABEL  PROPERTY-RUN [: SAME-OK? ;] PROP:CHECK TTRUE
+   s" decimal product" T-LABEL  PROPERTY-RUN [: MUL-OK? ;] PROP:CHECK TTRUE
+   s" decimal round" T-LABEL  PROPERTY-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    CLOSE ;
 
