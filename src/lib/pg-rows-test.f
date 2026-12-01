@@ -23,6 +23,10 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/allocator.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/reason.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
 
@@ -796,6 +800,271 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    CONN @ s" select count(*) from pg_tables where tablename = 'third_ddl_q'" PG:ONE-INT 0 T= ;
 
 
+-77 constant COPY-THROW
+$10000 constant PIECE-LEN         \ the most a sending body answers at once
+100000 constant BIG-ROWS          \ about 110 bytes each in CSV
+
+variable COPY-N                   \ the rows a WITH-COPY-OUT body has taken
+variable PIECE-AT                 \ the bytes a sending body has answered
+
+
+: WITH-BYTES ( [ ^VEC:vector<u8> -- ] -- ) {: body :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
+   [: v body execute ;] [: v VEC:DELETE ;] finally ;
+
+
+: CSV-LINE$ ( n -- str ) {: i:n :}
+   i 0= if S\" id,note\n" exit then
+   i 1 = if S\" 1,plain\n" exit then
+   i 2 = if S\" 2,\qa,b \q\qq\q\q\nline\q\n" exit then
+   S\" 3,last\n" ;
+
+
+: KEEP-LINE ( str ^VEC:vector<u8> -- ) {: s:str v :}
+   s COPY-N @ CSV-LINE$ T$=
+   1 COPY-N +!
+   s v VEC:APPEND ;
+
+
+: KEEP-ROW ( str ^VEC:vector<u8> -- )
+   VEC:APPEND
+   1 COPY-N +! ;
+
+
+: NEXT-PIECE ( ^VEC:vector<u8> -- str bool ) {: v :}
+   v VEC:BYTES {: all:str :}
+   PIECE-AT @ {: at:n :}
+   at all STR:LEN >= if s" " false exit then
+   all STR:LEN at - PIECE-LEN min {: u:n :}
+   at u + PIECE-AT !
+   all STR:DATA at + u >str true ;
+
+
+: SEND-ALL ( str ^VEC:vector<u8> -- ) {: s:str v :}
+   0 PIECE-AT !
+   CONN @ s [: v NEXT-PIECE ;] PG:WITH-COPY-IN ;
+
+
+: SEND-TEXT ( str str -- ) {: sql:str data:str :}
+   [: dup data swap VEC:APPEND sql swap SEND-ALL ;] WITH-BYTES ;
+
+
+: COUNT-OF ( str -- n ) {: s:str :}
+   CONN @ PG:PARAMS
+   CONN @ s PG:ONE-INT ;
+
+
+: CSV-IN$ ( -- str )
+   s" copy copy_dst from stdin (format csv, header match)" ;
+
+
+: CSV-CASES ( ^VEC:vector<u8> -- ) {: v :}
+   s" create temp table copy_src (id int, note text)" RUN
+   S\" insert into copy_src values (1, 'plain'), (2, 'a,b \qq\q' || chr(10) || 'line'), (3, 'last')" RUN
+   s" create temp table copy_dst (id int, note text)" RUN
+   s" a table copies out as CSV, its header and each row one line" T-LABEL
+   0 COPY-N !
+   CONN @ s" copy (select * from copy_src order by id) to stdout (format csv, header)"
+   [: v KEEP-LINE ;] PG:WITH-COPY-OUT
+   COPY-N @ 4 T=
+   s" the same bytes copy back in with HEADER MATCH" T-LABEL
+   CSV-IN$ v SEND-ALL
+   s" select count(*) from copy_dst" COUNT-OF 3 T=
+   s" select count(*) from copy_dst join copy_src using (id, note)" COUNT-OF 3 T= ;
+
+
+: BAD-LINE ( -- )
+   CSV-IN$ S\" id,note\nx,bad\n" SEND-TEXT ;
+
+
+: THROWING-PIECE ( -- str bool )
+   PIECE-AT @ 0<> if
+      s" the sending body stated this" COPY-THROW REASON:THROW
+   then
+   1 PIECE-AT !
+   S\" id,note\n9,sent\n" true ;
+
+
+: THROWN-COPY ( -- )
+   0 PIECE-AT !
+   CONN @ CSV-IN$ [: THROWING-PIECE ;] PG:WITH-COPY-IN ;
+
+
+: FAILED-COPY-CASES ( -- )
+   s" a CSV line the server rejects is E-QUERY with its text" T-LABEL
+   [: BAD-LINE ;] PG:E-QUERY TTHROWSQ
+   PG:REJECTED$ s" 22P02: " STR:STARTS-WITH? TTRUE
+   s" the connection is usable after the rejected copy" T-LABEL
+   s" select count(*) from copy_dst" COUNT-OF 3 T=
+   s" a throw out of the sending body aborts the copy and goes on" T-LABEL
+   [: THROWN-COPY ;] COPY-THROW TTHROWSQ
+   COPY-THROW REASON:TEXT$ s" the sending body stated this" T$=
+   s" the connection is usable after the aborted copy, which added nothing" T-LABEL
+   s" select count(*) from copy_dst" COUNT-OF 3 T= ;
+
+
+: THROWING-ROW ( str -- )
+   drop s" the receiving body stated this" COPY-THROW REASON:THROW ;
+
+: COUNT-ROW ( str -- )   drop 1 COPY-N +! ;
+
+: DROP-ROW ( str -- )   drop ;
+
+: NO-PIECE ( -- str bool )   s" " false ;
+
+
+\ Many rows are left to drop after the first.
+: OUT-THROWN ( -- )
+   CONN @ s" copy (select i from generate_series(1, 100000) i) to stdout"
+   [: THROWING-ROW ;] PG:WITH-COPY-OUT ;
+
+
+\ The failure comes at the last row, after the rows before it reach the body.
+: OUT-FAILED ( -- )
+   0 COPY-N !
+   CONN @ s" copy (select 1 / (10000 - i) from generate_series(1, 10000) i) to stdout"
+   [: COUNT-ROW ;] PG:WITH-COPY-OUT ;
+
+
+: OUT-FAILURE-CASES ( -- )
+   s" a throw out of the receiving body drops the rows left and goes on" T-LABEL
+   [: OUT-THROWN ;] COPY-THROW TTHROWSQ
+   COPY-THROW REASON:TEXT$ s" the receiving body stated this" T$=
+   s" the connection is usable after the dropped rows" T-LABEL
+   s" select count(*) from copy_src" COUNT-OF 3 T=
+   s" a copy out the server fails midway is E-QUERY with its text" T-LABEL
+   [: OUT-FAILED ;] PG:E-QUERY TTHROWSQ
+   COPY-N @ 0 > TTRUE
+   PG:REJECTED$ s" 22012: " STR:STARTS-WITH? TTRUE
+   s" the connection is usable after the failed copy out" T-LABEL
+   s" select count(*) from copy_src" COUNT-OF 3 T= ;
+
+
+\ B ends A's backend in the body's first turn, so aborting the copy is lost.
+: ENDING-PIECE ( n -- str bool )
+   END-A s" the body threw after the loss" COPY-THROW REASON:THROW ;
+
+: LOST-COPY ( n -- ) {: pid:n :}
+   LOST-A @ s" copy copy_lost from stdin (format csv)"
+   [: pid ENDING-PIECE ;] PG:WITH-COPY-IN ;
+
+
+: LOST-COPY-CASES ( -- )
+   s" a loss while aborting a body's throw keeps the throw and closes" T-LABEL
+   OPEN-AB
+   LOST-A @ dup PG:PARAMS
+   s" create temp table copy_lost (i int)" PG:EXEC
+   A-PID {: pid:n :}
+   [: pid LOST-COPY ;] COPY-THROW TTHROWSQ
+   COPY-THROW REASON:TEXT$ s" the body threw after the loss" T$=
+   LOST-A @ PG:LIVE? TFALSE
+   CLOSE-LOST ;
+
+
+TASK:MIN-STACK TASK:TASK HALT-TASK
+1 TYPED-BUFFER HALT-CONN PG:connection
+TYPED-VARIABLE HALT-LIVE bool
+variable HALT-ASKED               \ the pieces the halting body was asked for
+1000 constant HALT-PIECES         \ the pieces it answers unless halted
+
+
+\ The second piece's few bytes go out without a wait, so only the copy's own
+\ halt point can serve the halt it asks for before the third.
+: HALTING-PIECE ( -- str bool )
+   1 HALT-ASKED +!
+   HALT-ASKED @ 2 = if HALT-TASK TASK:HALT then
+   HALT-ASKED @ HALT-PIECES > if s" " false exit then
+   S\" 1,x\n" true ;
+
+
+: HALT-CLEAN ( -- )
+   0 HALT-CONN @ PG:LIVE? dup HALT-LIVE !
+   if 0 HALT-CONN @ PG:CLOSE then ;
+
+
+: HALT-COPY ( -- )
+   CONNINFO$ OPEN 0 HALT-CONN !
+   0 HALT-CONN @ s" copy copy_halt from stdin (format csv)"
+   [: HALTING-PIECE ;] PG:WITH-COPY-IN
+   0 TASK:RETURN ;
+
+
+: HALT-CASES ( -- )
+   s" create table copy_halt (i int, t text)" RUN
+   s" a sending body that halts its task ends the copy at the next piece" T-LABEL
+   0 HALT-ASKED !
+   ['] HALT-CLEAN HALT-TASK TASK:AT-EXIT
+   ['] HALT-COPY HALT-TASK TASK:ACTIVATE
+   HALT-TASK TASK:JOIN MATCH result
+      ok OF drop PG:E-EXEC throw ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH
+   HALT-ASKED @ 2 T=
+   s" the halt leaves the connection to the task's cleanup, which closes it" T-LABEL
+   HALT-LIVE @ TTRUE
+   0 HALT-CONN @ PG:LIVE? TFALSE
+   s" select count(*) from copy_halt" COUNT-OF 0 T= ;
+
+
+: IN-GIVEN-OUT ( -- )
+   CONN @ CSV-IN$ [: DROP-ROW ;] PG:WITH-COPY-OUT ;
+
+: OUT-GIVEN-IN ( -- )
+   CONN @ s" copy copy_src to stdout" [: NO-PIECE ;] PG:WITH-COPY-IN ;
+
+: SELECT-GIVEN-OUT ( -- )
+   CONN @ s" select 1" [: DROP-ROW ;] PG:WITH-COPY-OUT ;
+
+
+: NO-OUT$ ( -- str )   s" the statement starts no COPY TO STDOUT" ;
+
+
+: MISFIT-CASES ( -- )
+   s" a COPY FROM STDIN given WITH-COPY-OUT is E-QUERY" T-LABEL
+   [: IN-GIVEN-OUT ;] PG:E-QUERY TTHROWSQ
+   PG:REJECTED$ NO-OUT$ T$=
+   s" a COPY TO STDOUT given WITH-COPY-IN is E-QUERY" T-LABEL
+   [: OUT-GIVEN-IN ;] PG:E-QUERY TTHROWSQ
+   PG:REJECTED$ s" the statement starts no COPY FROM STDIN" T$=
+   s" a statement that is no COPY is E-QUERY" T-LABEL
+   [: SELECT-GIVEN-OUT ;] PG:E-QUERY TTHROWSQ
+   PG:REJECTED$ NO-OUT$ T$=
+   s" the connection is usable after each" T-LABEL
+   s" select count(*) from copy_dst" COUNT-OF 3 T= ;
+
+
+: BIG-SUM$ ( -- str )
+   s" select ((select md5(string_agg(i || ',' || t, ';' order by i)) from copy_big) = (select md5(string_agg(i || ',' || t, ';' order by i)) from copy_big2))::int" ;
+
+
+: BIG-ROUND-TRIP ( ^VEC:vector<u8> -- ) {: v :}
+   s" ten megabytes copy out a row at a time" T-LABEL
+   0 COPY-N !
+   CONN @ s" copy copy_big to stdout (format csv)" [: v KEEP-ROW ;]
+   PG:WITH-COPY-OUT
+   COPY-N @ BIG-ROWS T=
+   s" and back in, the same rows" T-LABEL
+   s" copy copy_big2 from stdin (format csv)" v SEND-ALL
+   s" select count(*) from copy_big2" COUNT-OF BIG-ROWS T=
+   BIG-SUM$ COUNT-OF 1 T= ;
+
+
+: BIG-CASES ( -- )
+   s" create temp table copy_big as select i, md5(i::text) || repeat('x', 70) as t from generate_series(1, 100000) i" RUN
+   s" create temp table copy_big2 (i int, t text)" RUN
+   [: BIG-ROUND-TRIP ;] WITH-BYTES ;
+
+
+: COPY-CASES ( -- )
+   [: CSV-CASES ;] WITH-BYTES
+   FAILED-COPY-CASES
+   OUT-FAILURE-CASES
+   LOST-COPY-CASES
+   HALT-CASES
+   MISFIT-CASES
+   BIG-CASES ;
+
+
 : SESSION ( -- )
    CONNINFO$ OPEN CONN !
    SEED
@@ -818,6 +1087,7 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    TEXTLESS-FAILURES
    COMMIT-REJECTED
    SUCCESS-EMPTIES
+   COPY-CASES
    DECLARATION-CASES
    TASK-CASES
    CONN @ PG:CLOSE ;

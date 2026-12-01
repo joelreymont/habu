@@ -1,5 +1,7 @@
 \ pg.f - PostgreSQL over libpq, bound through the FFI FUNCTION: declarer;
-\ src/lib/pg-rows.f reopens PG with OPEN, EXEC, QUERY and the row readers.
+\ src/lib/pg-rows.f reopens PG with OPEN, EXEC, QUERY and the row readers, and
+\ with WITH-COPY-OUT and WITH-COPY-IN, which stream a COPY's data out of and into
+\ the server.
 \ A connection handle and a linear PG:result token name a slot in a process-wide
 \ registry CONFIGURE sizes, holding the libpq pointer, the owning task and a
 \ generation: a stale handle is E-CLEARED, another task's E-HANDLE (docs/design.md
@@ -79,7 +81,7 @@ public
    ERROR:CODE E-TRANSACTION
 -9256 s" a handle another task owns or an image restore invalidated, a scope's token cleared or not handed back"
    ERROR:CODE E-HANDLE
--9257 s" more live connections or results than CONFIGURE declared, a parameter past PostgreSQL's 65535, or a declaration out of range or changed after use"
+-9257 s" more live connections or results than CONFIGURE declared, a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
    ERROR:CODE E-CAPACITY
 -9259 s" an empty statement or name, parameters where a statement takes none, a poll with nothing pending, or an operation while the connection connects or another is pending"
    ERROR:CODE E-STATEMENT
@@ -156,7 +158,7 @@ $FFFFFFFFFFFFFFF8 constant CELL-MASK      \ round an arena offset up to a cell
 -1 constant NO-OFFSET                     \ a NULL parameter has no arena bytes
 0 constant NO-TYPE                        \ PostgreSQL infers the parameter's type
 -1 constant TEXT-LEN                      \ a text or NULL parameter: format 0
-$7FFFFFFF constant BINARY-MAX             \ a libpq parameter length is a C int
+$7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piece's length as a C int
 4 constant INT-BYTES                      \ a C int's size
 8 constant F64-LEN                        \ float8's binary form
 3 constant LOGIN-N                        \ dbname, password and the NULL ending each array
@@ -276,6 +278,7 @@ FUNCTION: LIB-NOTIFIES PQnotifies ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-FREEMEM PQfreemem ( ^u8 -- ) ;FUNCTION
 FUNCTION: LIB-PUT-COPY-END PQputCopyEnd ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-GET-COPY-DATA PQgetCopyData ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 
 
 : NULL-ARG ( -- ^u8 )
@@ -1231,23 +1234,30 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    0 ;
 
 
+\ The events to wait for before PQgetResult, 0 once it cannot block.
+: RESULT-EVENTS ( n -- n ) {: slot:n :}
+   slot CONN-PG@ LIB-FLUSH {: flushing:n :}
+   flushing 0 < if slot CONN-LOST then
+   flushing 0<> if AIO:READABLE AIO:WRITABLE or exit then
+   slot CONN-PG@ LIB-IS-BUSY 0<> if AIO:READABLE exit then
+   0 ;
+
+
 \ Drains only while PQisBusy promises PQgetResult cannot block; the result
 \ DRAIN-STEP keeps survives across progress calls until QUERY-DONE takes it.
 : POLL-QUERY ( n -- progress ) {: slot:n :}
    slot CONN-PG@ LIB-CONSUME-INPUT 0= if
       slot CONN-LOST
    then
-   slot CONN-PG@ LIB-FLUSH {: flushing:n :}
-   flushing 0 < if slot CONN-LOST then
-   flushing 0<> if slot AIO:READABLE AIO:WRITABLE or WAITING exit then
+   slot RESULT-EVENTS {: before:n :}
+   before 0<> if slot before WAITING exit then
    begin
-      slot CONN-PG@ LIB-IS-BUSY 0<> if
-         slot AIO:READABLE WAITING exit
-      then
       slot CONN-PG@ LIB-GET-RESULT {: pg :}
       pg NULL-ADDR? if slot QUERY-DONE exit then
       pg slot DRAIN-STEP {: events:n :}
       events 0<> if slot events WAITING exit then
+      \ No flush here: PQflush answers -1 once libpq has dropped the connection.
+      slot CONN-PG@ LIB-IS-BUSY 0<> if slot AIO:READABLE WAITING exit then
    again ;
 
 
@@ -1295,13 +1305,20 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    socket events deadline ;
 
 
+\ A failed wait leaves the protocol mid-exchange, so it closes the connection.
+: WAIT-OR-ABANDON ( fd n n n -- )
+   {: socket:fd events:n slot:n deadline:n :}
+   socket events deadline [: WAIT-EVENT ;] catch {: code:n :}
+   2drop drop   \ WAIT-EVENT's cells, stale after a caught throw
+   code 0<> if slot ABANDON-SLOT OP-START code throw then ;
+
+
 : WAIT-PROGRESS ( n n -- progress )
    {: slot:n deadline:n :}
    begin
       slot POLL-SLOT MATCH progress
          waiting OF
-            deadline [: WAIT-EVENT ;] catch {: code:n :} 2drop drop   \ the waiting payload is stale after a caught throw and unused
-            code 0<> if slot ABANDON-SLOT OP-START code throw then
+            slot deadline WAIT-OR-ABANDON
          ENDOF
          connected OF PG-PROGRESS:CONNECTED exit ENDOF
          completed OF PG-PROGRESS:COMPLETED exit ENDOF
@@ -1887,8 +1904,8 @@ public
    handle OP-SLOT s PREPARED-START ;
 
 
-\ A COPY fails: FROM STDIN with the server's 57014; TO STDOUT with 0A000 and the
-\ report "COPY is not supported" though its whole script ran and stands.
+\ A COPY sent here fails: FROM STDIN with the server's 57014; TO STDOUT with 0A000
+\ and the report "COPY is not supported" though its whole script ran and stands.
 
 \ WITH-RESULT runs exactly one statement on the extended protocol.
 : WITH-RESULT ( R connection str [ R PG:result -- S PG:result ] -- S )
