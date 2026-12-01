@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-11-25T16:11:51.692643+01:00"
 ---
 
-Problem: emit.f is over 4,000 lines with a hand-made item union and a defer for load order alone. Acceptance: walks, query level and base are their own files and item is an ENUM. Depends: every other emit.f lane.
+Problem: src/lib/sparql/emit.f is 10,000 lines of every subject of the compile, so a change's reach is the whole file. Acceptance: emit.f holds the query level alone and each other subject (the compile's records, bindings, candidates, pruning, triples, narrowing, tables, unions, FILTERs, items, reads, arms, aliases, walks, the fold, grouping) is its own file that requires what it calls, with its algorithm in its own header; no defer serves load order alone; the random corpus's statements and peaks are unchanged. Depends: none.
