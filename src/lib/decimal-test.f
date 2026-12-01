@@ -208,6 +208,51 @@ create LONG-SRC 1048600 allot
    s" 1e-16000" Y @ DECIMAL:SET
    X @ Y @ DECIMAL:SAME? TTRUE ;
 
+131072 constant MOST-WHOLE
+
+\ v gains n copies of the digit.
+: REPEATED ( ^VEC:vector<u8> n n -- )
+   {: v:^ ch:n k:n :}
+   k 0 ?do ch v VEC:PUSH c! loop ;
+
+\ A sum past 131072 whole digits is rejected and X keeps its value; one at
+\ the limit, or with an operand at it, is not.
+: SUM-OVERFLOW ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED
+   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
+   [: X @ Y @ DECIMAL:ADD ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X=
+   s" -1" Y @ DECIMAL:SET  X @ Y @ DECIMAL:ADD
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED  v 56 1 REPEATED
+   v VEC:BYTES X=
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED
+   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
+   X @ Y @ DECIMAL:ADD
+   v 0 VEC:RESIZE  v 49 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
+   v VEC:BYTES X= ;
+
+\ A product past 131072 whole digits is rejected and X keeps its value.
+: MUL-OVERFLOW ( -- )
+   s" 1e65536" X @ DECIMAL:SET  s" 1e65536" Y @ DECIMAL:SET
+   [: X @ Y @ DECIMAL:MUL ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   X @ Y @ DECIMAL:SAME? TTRUE
+   s" 1e65535" X @ DECIMAL:SET  X @ Y @ DECIMAL:MUL
+   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
+
+\ A quotient past 131072 whole digits is rejected and X keeps its value.
+: DIV-OVERFLOW ( -- )
+   s" 1e131071" X @ DECIMAL:SET  s" 0.1" Y @ DECIMAL:SET
+   [: X @ Y @ 0 DECIMAL:DIV ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE
+   s" 1" Y @ DECIMAL:SET  X @ Y @ 0 DECIMAL:DIV
+   s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
+
+: OVERFLOW-REJECTED ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v SUM-OVERFLOW ;] [: v VEC:DELETE ;] finally
+   MUL-OVERFLOW  DIV-OVERFLOW ;
+
 \ The text is rejected and X keeps its value.
 : REJECTED ( str -- )
    {: s:str :}
@@ -691,7 +736,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 999999999999999999.5" 0 s" 1000000000000000000" ROUNDED=
    s" 1.5" 4 s" 1.5000" ROUNDED=
    -1 PLACES-REJECTED  16384 PLACES-REJECTED
-   SCALE-REJECTED  SCALE-ADMITTED
+   SCALE-REJECTED  SCALE-ADMITTED  OVERFLOW-REJECTED
    DIVISOR-REJECTED  -1 DIV-PLACES-REJECTED  16384 DIV-PLACES-REJECTED
    OPEN
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE

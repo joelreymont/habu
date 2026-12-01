@@ -14,9 +14,11 @@
 \ base 10^9 halves and rounds by the remainder: up when twice it is at least
 \ the divisor. A one-half divisor needs no short division: its second half
 \ reads as 0, so each estimate is exact.
-\ ADD shifts the first number's limbs up to the larger scale in place and reads
-\ the second shifted; SAME? reads the one of smaller scale shifted. SET takes
-\ PostgreSQL numeric's limits.
+\ ADD shifts the first number's limbs up to the larger scale in place, or a
+\ copy's when an operand has the most whole digits, and reads the second
+\ shifted; SAME? reads the one of smaller scale shifted. SET takes PostgreSQL
+\ numeric's limits; ADD, MUL and DIV keep them, rejecting with E-SCALE or
+\ E-OVERFLOW and leaving the first number as it was.
 \ STORAGE CLASS. CALLER-OWNED: the caller's allocator holds each number and its
 \ limbs; the module keeps no state.
 
@@ -38,6 +40,8 @@ public
 -9462 s" a scale outside PostgreSQL numeric's 0 through 16383 decimals"
    ERROR:CODE E-SCALE
 -9463 s" a DECIMAL:DIV divisor of zero" ERROR:CODE E-DIVISOR
+-9464 s" a result past PostgreSQL numeric's 131072 whole digits"
+   ERROR:CODE E-OVERFLOW
 
 STRUCTURE number OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
@@ -550,6 +554,26 @@ private
    REASON:FIX  s" round a factor first" REASON:APPEND
    E-SCALE REASON:STOP ;
 
+\ Rejects a result of n whole digits, past MOST-WHOLE.
+: WHOLE ( n -- )
+   {: n:n :}
+   REASON:OPEN  REASON:EXPECTED  s" at most " REASON:APPEND
+   MOST-WHOLE FMT:INT$ REASON:APPEND  s"  whole digits" REASON:APPEND
+   REASON:FOUND  n FMT:INT$ REASON:APPEND
+   REASON:FIX  s" divide or scale an operand first" REASON:APPEND
+   E-OVERFLOW REASON:STOP ;
+
+\ The whole digits of an integer of n decimals.
+: WHOLE-OF ( ^VEC:vector<n> n -- n )
+   swap DIGIT-COUNT swap - 0 max ;
+
+\ Rejects a new vector of n decimals past MOST-WHOLE whole digits, deleting
+\ it.
+: KEPT ( ^VEC:vector<n> n -- )
+   {: v:^ s:n :}
+   v s WHOLE-OF {: w:n :}
+   w MOST-WHOLE > if v VEC:DELETE  w WHOLE then ;
+
 : DIVISOR ( -- )
    REASON:OPEN  REASON:EXPECTED  s" a nonzero divisor" REASON:APPEND
    REASON:FOUND  s" 0" REASON:APPEND
@@ -654,6 +678,7 @@ private
    u v q DIVIDE
    u v v VEC:COUNT ROUNDS-UP? {: up:bool :}
    q PACK  up if q INCREMENT then
+   q n KEPT
    x NEG? bool>n  y NEG? bool>n <>  q VEC:COUNT 0<>  and
    {: neg:bool :}
    x LIMBS VEC:DELETE  q x NUMBER-LIMBS !
@@ -696,7 +721,9 @@ public
    scale x NUMBER-SCALE !
    s 0 AT MINUS =  sig 0<>  and  x NUMBER-NEGATIVE ! ;
 
-: ADD ( ^number ^number -- )
+private
+
+: SUM ( ^number ^number -- )
    {: x:^ y:^ :}
    x NUMBER-SCALE @  y NUMBER-SCALE @  max {: s:n :}
    x LIMBS  x s SHIFT-TO EXTENT  y LIMBS  y s SHIFT-TO EXTENT  max 1+ {: k:n :}
@@ -710,7 +737,43 @@ public
    a b q p m  c 0 <  SUB-ABS
    c 0 < if y NEG? x NUMBER-NEGATIVE ! then ;
 
-\ The second number may be the first; a rejected scale leaves the first as
+\ True when the number has MOST-WHOLE whole digits: a sum with it may pass.
+: FULL? ( ^number -- bool )
+   dup LIMBS  swap NUMBER-SCALE @  WHOLE-OF  MOST-WHOLE >= ;
+
+\ The second number becomes the first's value.
+: COPY ( ^number ^number -- )
+   {: x:^ c:^ :}
+   x LIMBS  c LIMBS {: v:^ w:^ :}
+   w  v VEC:COUNT  VEC:RESIZE
+   v VEC:COUNT 0 ?do v i VEC:AT @  w i VEC:AT ! loop
+   x NUMBER-SCALE @ c NUMBER-SCALE !
+   x NEG? c NUMBER-NEGATIVE ! ;
+
+\ The first number takes the second's value; the second takes its limbs.
+: TAKE ( ^number ^number -- )
+   {: x:^ c:^ :}
+   x LIMBS  c LIMBS x NUMBER-LIMBS !  c NUMBER-LIMBS !
+   c NUMBER-SCALE @ x NUMBER-SCALE !
+   c NEG? x NUMBER-NEGATIVE ! ;
+
+\ x becomes x plus y, summed in the new number c.
+: SUM-IN ( ^number ^number ^number -- )
+   {: x:^ y:^ c:^ :}
+   x c COPY  c y SUM
+   c LIMBS  c NUMBER-SCALE @  WHOLE-OF {: w:n :}
+   w MOST-WHOLE > if w WHOLE then
+   x c TAKE ;
+
+public
+
+: ADD ( ^number ^number -- )
+   {: x:^ y:^ :}
+   x FULL?  y FULL?  or 0= if x y SUM exit then
+   x NUMBER-ALLOCATOR @ NEW {: c:^ :}
+   [: x y c SUM-IN ;] [: c DELETE ;] finally ;
+
+\ The second number may be the first; a rejected product leaves the first as
 \ it was.
 : MUL ( ^number ^number -- )
    {: x:^ y:^ :}
@@ -718,7 +781,7 @@ public
    s MOST-DECIMALS > if s DECIMALS then
    x LIMBS VEC:COUNT  y LIMBS VEC:COUNT  + 2 * {: k:n :}
    x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: r:^ :}
-   r x LIMBS y LIMBS PRODUCT  r PACK
+   r x LIMBS y LIMBS PRODUCT  r PACK  r s KEPT
    x LIMBS VEC:DELETE  r x NUMBER-LIMBS !
    s x NUMBER-SCALE !
    x NEG? bool>n  y NEG? bool>n <>  r VEC:COUNT 0<>  and
@@ -740,7 +803,7 @@ public
    v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
 
 \ Half away from zero, to exactly n places; the second number may be the
-\ first; a rejected count or divisor leaves the first as it was.
+\ first; a rejected count, divisor or quotient leaves the first as it was.
 : DIV ( ^number ^number n -- )
    {: x:^ y:^ n:n :}
    n 0 <  n MOST-DECIMALS >  or if n PLACES then
