@@ -2243,8 +2243,7 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   the interpret-mode string literals that keep their text (all but `."`)
   advance the dictionary pointer. Past the DATA reservation the kernel throws
   `E-DATA-SPACE`, which a `catch` receives. Hold bulk data in
-  `MEM:ALLOC-BYTES` or a `DYNAMIC-BUFFER`, which map their own pages, not in
-  the dictionary. On a
+  `MEM:ALLOC-BYTES` or a `DYNAMIC-BUFFER`, not in the dictionary. On a
   task's thread every one of these sinks exits before it writes, as do
   `evaluate` and `evaluate-closed`; the main thread uses them while tasks run
   (the `src/lib/task.f` header).
@@ -2351,7 +2350,7 @@ runtime or analysis layer.
   and reacquire pointers. A growing reserve copies the whole old capacity, so
   stale cells beyond the old count survive: a column whose zero is a default is
   cleared over the newly exposed range by the reserving word.
-  `NAME-RELEASE` frees the mapping and is safe to repeat. Mappings are
+  `NAME-RELEASE` frees the storage and is safe to repeat. The storage is
   transient: release before saving an image; image-retained values use
   dictionary storage. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
   `index`, read and written with `c@`/`c!`, never cell `@`; `count NAME-RESERVE`
@@ -2393,15 +2392,15 @@ runtime or analysis layer.
   (`E-DUPLICATE-DEFINITION`). Nothing is defined when any check
   rejects, under `--all-errors` too.
 - **`HEAP NAME Type` for a record with its own lifetime**: `NAME-NEW ( --
-  ^Type )` answers a fresh zero-filled record on its own OS mapping, rounded up
-  to a page, and `NAME-RELEASE ( ^Type -- )` unmaps it. A pointer kept
-  across NAME-RELEASE is stale, and releasing the same record twice can unmap
-  whatever was mapped there since: a release is not safe to repeat. Nothing
+  ^Type )` answers a fresh zero-filled record and `NAME-RELEASE ( ^Type -- )`
+  frees it. A pointer kept across NAME-RELEASE is stale, and releasing the
+  same record twice corrupts the heap, so later NAME-NEWs can answer one
+  record twice: a release is not safe to repeat. Nothing
   registers a record, so capture has no live-record check: release it before
   saving an image (a stripped image rejects a typed cell holding one). The
   declaration passes the storage definers' name gate and rejects a sub-cell
   element other than `u8` and an unknown type, defining nothing. The words
-  that map and unmap a record are `DYNAMIC-STORAGE`'s private words, so a
+  that take and free a record are `DYNAMIC-STORAGE`'s private words, so a
   record's size always comes from the declared type; a record of a STRUCTURE
   type enters no other generic-pointer word.
 - **Runtime-sized buffers use OS mappings.** `create … allot` consumes

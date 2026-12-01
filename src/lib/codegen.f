@@ -1,6 +1,6 @@
 \ codegen.f - a shared growing byte buffer for building text: a generated word's
 \ name, or a generator tool's output. STORAGE CLASS. CALLER-OWNED: each buffer's
-\ header is its definer's dictionary storage and its text a dynamic mapping that
+\ header is its definer's dictionary storage and its text dynamic storage that
 \ grows as text is appended, so CONTENTS holds only until the next append; the
 \ module keeps no state.
 
@@ -19,7 +19,7 @@ $100 constant CB-FIRST
 CAST: CB-HEAD ( ^n -- ^^u8 )
 : CB-CTL   ( ^n -- ^n )  CELL + ;
 
-\ The mapping, reserved at first use: the length cell and CB-FIRST bytes.
+\ The storage, reserved at first use: the length cell and CB-FIRST bytes.
 : CB-MAP ( ^n -- ^u8 ) {: d:^ :}
    d CB-CTL @ 0= if
       CELL CB-FIRST + d CB-HEAD d CB-CTL 1 DYNAMIC-STORAGE:RESERVE
@@ -29,7 +29,7 @@ CAST: CB-HEAD ( ^n -- ^^u8 )
 : CB-LEN!  ( n ^n -- )  CB-MAP CELL-VIEW ! ;
 : CB-DATA  ( ^n -- ^u8 )  CB-MAP CELL + ;   \ content bytes past the length
 
-\ Room for one more byte. RESERVE at least doubles a mapping it grows and keeps
+\ Room for one more byte. RESERVE at least doubles storage it grows and keeps
 \ its bytes.
 : CB-ROOM ( ^n -- ) {: d:^ :}
    CELL d CB-LEN@ + 1 + d CB-HEAD d CB-CTL 1 DYNAMIC-STORAGE:RESERVE ;

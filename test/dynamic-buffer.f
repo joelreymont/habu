@@ -24,7 +24,7 @@ DYNAMIC-BUFFER WIDE triple
 \ and DYNAMIC-STORAGE:CONTROL-CELLS (two) cells; a shorter block would overlap
 \ its neighbour's cells.
 PTR-VARIABLE RAW-CTRL
-create RAW-CTL 0 , 0 ,
+create RAW-CTL DYNAMIC-STORAGE:CONTROL-CELLS cells allot
 create MARK 8 allot
 variable RAW
 
@@ -74,7 +74,7 @@ variable DB-EVAL-U
 : WIDE-ROWS ( -- )
    0 WIDE-RESERVE
    1 WIDE-RESERVE                         \ capacity 64, two complete elements
-   7 0 WIDE TRIPLE-A byte-view 63 + c!    \ fractional tail belongs to mapping
+   7 0 WIDE TRIPLE-A byte-view 63 + c!    \ fractional tail belongs to the block
    1 WIDE drop
    ['] WIDE-MAP-FAIL E-MEM-MAP TTHROWS
    0 WIDE TRIPLE-A byte-view 63 + c@ 7 T=

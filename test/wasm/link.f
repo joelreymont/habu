@@ -280,8 +280,8 @@ IMAGE-LEN BUFFER: IMAGE-BUF            \ byte i holds i
    s" data cells hold the same, low byte first; the image's trailing zeros are in no segment" T-LABEL
    S-DATA SECTION$ s" 01004180a0140b11081005000000000008090a0b0c0d0e0f01" T$= ;
 
-\ Zero images of up to 3 MB: a DYNAMIC-BUFFER maps its own pages, which start
-\ zeroed, where a BUFFER: would hold them in the dictionary.
+\ Zero images of up to 3 MB: a DYNAMIC-BUFFER's storage starts zeroed and
+\ lies outside the dictionary, where a BUFFER: would hold them.
 DYNAMIC-BUFFER BIG u8
 
 : ZEROS ( n -- ^u8 )

@@ -76,18 +76,16 @@ public
 
 \ One buffer's life as on the native target. 100 bytes hold index 103: the
 \ capacity is the request rounded up to a cell. Growing to 70000 bytes maps two
-\ pages at P+1, copies the old page's bytes and frees it. A rejected reserve
-\ throws its code and keeps the mapping and its capacity: 4 GiB, which
-\ memory.grow rejects, and 2^48 bytes, more pages than memory32 has. Reserving
-\ a released buffer again takes its two pages back, cleared.
+\ pages past the heap's region, copies the block's bytes and frees the block. A
+\ rejected reserve throws its code and keeps the mapping and its capacity:
+\ 4 GiB, which memory.grow rejects, and 2^48 bytes, more pages than memory32 has.
+\ Reserving a released buffer again takes its two pages back, cleared.
 : BUFFER ( -- )
    GROW REJECT REUSE
    BYTES-RELEASE CELLS-RELEASE PTRS-RELEASE ;
 
-\ One-page neighbours A, B, C, freed as A, C, B, join into one run. BYTES is held first:
-\ a first reserve maps the registry's page after its own (src/core/dynamic-storage.f REG-ROOM).
+\ One-page neighbours A, B, C, freed as A, C, B, join into one run.
 : HOLES ( -- )
-   1 BYTES-RESERVE
    65536 A-RESERVE  65536 B-RESERVE  65536 C-RESERVE
    0 A FIRST !  0 B SECOND !
    5 100 B c!
@@ -100,7 +98,7 @@ public
    0 B FIRST @ SAME .
    131072 C-RESERVE
    0 C SECOND @ SAME .
-   B-RELEASE  C-RELEASE  BYTES-RELEASE ;
+   B-RELEASE  C-RELEASE ;
 
 \ TWICE frees a mapped page twice, and INSIDE the second of two neighbouring
 \ pages again after both joined one run. Each run then overlaps a free one, so

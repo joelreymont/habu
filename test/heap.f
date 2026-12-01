@@ -3,7 +3,7 @@
 \ its contents across another record's NEW and RELEASE; a record holding a
 \ JSON:cursor runs a reader with no cast; a record holds an arena by pointer;
 \ a rejected declaration (a sub-cell element, an unknown type) defines
-\ nothing; checked code can neither call nor tick MAP-RECORD or UNMAP-RECORD
+\ nothing; checked code can neither call nor tick TAKE-RECORD or FREE-RECORD
 \ outside DYNAMIC-STORAGE; a record pointer enters no generic-pointer word that
 \ reads a cell; and tools/check.f --verify-only certifies a word using a HEAP's
 \ words instead of deferring the rest of the source to the run.
@@ -26,8 +26,8 @@ package DYNAMIC-STORAGE
 CAST: N>RECORD ( n -- ^a )
 public
 variable RELEASED
-: MAP-RECORD ( ^n -- ^a ) drop 0 N>RECORD ;
-: UNMAP-RECORD ( ^a ^n -- ) 2drop 1 RELEASED ! ;
+: TAKE-RECORD ( ^n -- ^a ) drop 0 N>RECORD ;
+: FREE-RECORD ( ^a ^n -- ) 2drop 1 RELEASED ! ;
 ;package
 
 STRUCTURE cap DERIVE addr FIELD id n ;STRUCTURE
@@ -126,12 +126,12 @@ variable EVAL-U
    s" WORSE-NEW" UNDEFINED? TTRUE ;
 
 
-\ MAP-RECORD trusts the width its cell holds, so the record runtime words are
+\ TAKE-RECORD trusts the width its cell holds, so the record runtime words are
 \ DYNAMIC-STORAGE's private words: outside it a tick or a call is undefined.
 : CALLS ( -- )
    s" checked code neither calls nor ticks the record runtime words" T-LABEL
-   s" ' DYNAMIC-STORAGE:MAP-RECORD drop" EVAL 70 T=
-   s" : Z7 ( -- ) NULL-PTR 16 DYNAMIC-STORAGE:UNMAP-RECORD ;" EVAL 70 T=
+   s" ' DYNAMIC-STORAGE:TAKE-RECORD drop" EVAL 70 T=
+   s" : Z7 ( -- ) NULL-PTR 16 DYNAMIC-STORAGE:FREE-RECORD ;" EVAL 70 T=
    s" Z7" UNDEFINED? TTRUE
    s" a record pointer enters no generic-pointer word that reads a cell" T-LABEL
    s" : Z4 ( ^note -- ) 16 TAKE ;" EVAL 70 T=

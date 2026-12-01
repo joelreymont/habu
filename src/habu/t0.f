@@ -2560,9 +2560,8 @@ EXPORT CHECKER-TAPE:EVENT
    MARK-LOST
    KEEP-MEASURES ;
 
-\ The buffers keep their mappings, grown to the largest definition seen: the
-\ counts bound every read. Image capture unmaps them through the dynamic
-\ storage registry.
+\ The buffers keep their storage, grown to the largest definition seen: the
+\ counts bound every read. Their records are scratch, so a save holds them released.
 : FORGET-MEASURES ( -- )
    0 MEASURES !  0 BIND-COUNT !  0 HEAD-BINDS ! ;
 

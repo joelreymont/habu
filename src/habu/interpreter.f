@@ -2616,10 +2616,10 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:RELEASE = if s" private DYNAMIC-STORAGE EMPTY" exit then
    shape CHILD-ABI:SLOT = if s" private TASK SLOT" exit then
    shape CHILD-ABI:HEAP-NEW = if
-      s" private DYNAMIC-STORAGE MAP-RECORD" exit
+      s" private DYNAMIC-STORAGE TAKE-RECORD" exit
    then
    shape CHILD-ABI:HEAP-RELEASE = if
-      s" private DYNAMIC-STORAGE UNMAP-RECORD" exit
+      s" private DYNAMIC-STORAGE FREE-RECORD" exit
    then
    shape CHILD-ABI:SLOTS = if s" private TASK SLOT-AT" exit then
    shape CHILD-ABI:WORK = if s" private CWORK WORK" exit then

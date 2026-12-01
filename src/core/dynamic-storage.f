@@ -1,13 +1,14 @@
 \ dynamic-storage.f - checked transient allocation behind DYNAMIC-BUFFER
-\ and HEAP. A buffer record is a head cell holding the mapping (`^^a`)
-\ and the control block right behind it (capacity and registry slot + 1;
-\ `^n`); a DYNAMIC-BUFFER's block follows them with its element width in
-\ bytes. No word stores through a view of a pointer cell; COPY alone reads
-\ one as a number, to skip a zero. Release zeroes the record, so no process
-\ address survives capture; the head and the control cells are scratch, so a
-\ save or a file's object holds every record released and the registry empty
-\ even while this process keeps them. It loads below the core-prefix mark:
-\ rewound generated declarations call it.
+\ and HEAP. A buffer's storage is a BLOCK-HEAP block below 64 KiB of capacity
+\ and its own mapping from 64 KiB; a HEAP record is a block. A buffer record
+\ is a head cell holding the storage (`^^a`) and two control cells right
+\ behind it, the capacity (`^n`) and a cell nothing reads; a DYNAMIC-BUFFER's
+\ element width in bytes fills that cell and the next. No word stores through
+\ a view of a pointer cell; COPY alone reads one as a number, to skip a zero.
+\ Release zeroes the record, so no process address survives capture; the head
+\ and the capacity are scratch, so a save or a file's object holds every
+\ record released even while this process keeps them. It loads below the
+\ core-prefix mark: rewound generated declarations call it.
 package DYNAMIC-STORAGE
 public
 
@@ -18,7 +19,7 @@ EXPORT BOOT:data-base
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
 
-$40 constant REG-INIT
+$10000 constant OWN-MAP
 
 \ Keep the existing cell-rounded capacity contract: 100 byte elements reserve
 \ 104 addressable bytes; COPY below preserves every capacity byte.
@@ -31,12 +32,12 @@ $40 constant REG-INIT
    old MAX-BYTES 2 / > if need CELL-CEIL exit then
    need old 2 * 64 max max CELL-CEIL ;
 
-\ The old and fresh mappings do not overlap. Every capacity is CELL-CEIL'd and
-\ every registry extent is whole rows of cells, so the byte count is a cell
-\ multiple and copying whole cells preserves the entire capacity, a fractional
-\ element's tail included. The cells move as `a`, so pointers move as pointers.
-\ The destination is a fresh map-anon mapping, which reads zero already: no
-\ zero cell is written, so a page of zeroes holds no memory.
+\ The old and fresh storage do not overlap. Every capacity is CELL-CEIL'd, so
+\ the byte count is a cell multiple and copying whole cells preserves the
+\ entire capacity, a fractional element's tail included. The cells move as
+\ `a`, so pointers move as pointers. The destination is fresh storage, which
+\ reads zero already: no zero cell is written, so a page of zeroes holds no
+\ memory.
 : COPY ( ^a ^a n -- ) {: src:^ dst:^ bytes:n :}
    bytes CELL / 0 ?do
       src i cells + BYTE-VIEW CELL-VIEW @ 0 <> if
@@ -44,113 +45,40 @@ $40 constant REG-INIT
       then
    loop ;
 
-\ One registry per runtime instance. Empty capacity is retained until capture,
-\ so the pointer itself is the authority on whether the mapping is live.
-\ Membership follows live allocation, a precompiled reserve after restore
-\ included. Row i holds a record's head address at cell 2i and its control
-\ block's address at cell 2i+1; REG-CAP counts rows.
-PTR-U8-TABLE-VARIABLE REG
-variable REG-CAP   REG-CAP scratch-cell-mark
-variable REG-U   REG-U scratch-cell-mark
-here data-base - negate 7 and allot
-variable MUTEX
+\ A block holds whatever the record's element type is.
+CAST: >STORAGE ( ^u8 -- ^a )
 
-: LOCK ( -- ) begin 0 1 MUTEX atomic-cas 0= until ;
-: UNLOCK ( -- ) 0 MUTEX atomic! ;
-
-: REG-BYTES ( n -- n ) 2 cells * ;
-: ROW-HEAD ( n -- ^^^a ) 2 * REG @ swap ptr-field ;
-: ROW-CTL ( n -- ^^n ) 2 * 1+ REG @ swap ptr-field ;
-: REG-ENTRY ( n -- ^^a ) ROW-HEAD @ ;
-: REG-CTL ( n -- ^n ) ROW-CTL @ ;
-
-\ The control block's cell after the capacity, which is its first cell.
-: SLOT ( ^n -- ^n ) CELL + ;
-
-: REG-MAP ( n -- ^^u8 )
-   REG-BYTES {: bytes:n :}
-   bytes map-anon 0< if
-      drop bytes s" the dynamic storage registry" REJECTION:MAP-PASS
+\ Zeroed storage of a capacity, and its return, by the capacity's kind.
+: TAKE ( n -- ^a ) {: cap:n :}
+   cap OWN-MAP < if cap BLOCK-HEAP:TAKE >STORAGE exit then
+   cap map-anon 0< if
+      drop cap s" a dynamic buffer" REJECTION:MAP-PASS
    then ;
 
-\ Capacity is secured before RESERVE publishes either mapping or membership.
-\ A failed grow leaves the old registry and every handle intact.
-: REG-ROOM ( -- )
-   REG @ NULL-PTR = if
-      REG-INIT REG-MAP REG !
-      REG-INIT REG-CAP !
-      exit
-   then
-   REG-U @ REG-CAP @ < if exit then
-   REG-CAP @ {: old:n :}
-   old 2 * {: cap:n :}
-   cap REG-MAP {: fresh:^ :}
-   REG @ fresh old REG-BYTES COPY
-   \ GROW holds the lock, and the exit actions die runs may take it.
-   REG @ old REG-BYTES munmap 0< if
-      UNLOCK
+: GIVE ( ^a n -- ) {: p:^ cap:n :}
+   cap OWN-MAP < if p byte-view BLOCK-HEAP:FREE exit then
+   p cap munmap 0< if
       s" dynamic storage: unmapping this process's own mapping failed"
       EXIT-STATUS:SYSTEM die
-   then
-   fresh REG !
-   cap REG-CAP ! ;
+   then ;
 
-: REGISTER ( ^^a ^n -- ) {: cb:^ ctl:^ :}
-   cb REG-U @ ROW-HEAD !
-   ctl REG-U @ ROW-CTL !
-   REG-U @ 1+ dup ctl SLOT ! REG-U ! ;
-
-\ Swap removal is bounded and repairs the moved record's private slot.
-: UNREGISTER ( ^n -- ) {: ctl:^ :}
-   ctl SLOT @ 1- {: at:n :}
-   REG-U @ 1- {: last:n :}
-   at last <> if
-      last REG-ENTRY at ROW-HEAD !
-      last REG-CTL {: moved:^ :}
-      moved at ROW-CTL !
-      at 1+ moved SLOT !
-   then
-   NULL-PTR last ROW-HEAD !
-   NULL-PTR last ROW-CTL !
-   last REG-U !
-   0 ctl SLOT ! ;
-
-\ The mapping and its capacity change together: PUBLISH and RELEASE are their
-\ only writers, each under LOCK.
-: PUBLISH ( ^a n ^^a ^n -- )
-   {: fresh:^ cap:n cb:^ ctl:^ :}
-   fresh cb !
-   cap ctl ! ;
-
-\ Nothing in the record changes until every fallible operation has succeeded.
+\ The record changes only once fresh storage is taken. The pointer is stored
+\ before the capacity and the old storage given back last, so a fork child
+\ never holds a capacity its storage lacks or a freed pointer.
 : GROW ( n ^^a ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
-   cap map-anon 0< if
-      drop cap s" a dynamic buffer" REJECTION:MAP-PASS
-   then {: fresh:^ :}
-   old 0= if
-      \ Distinct controls may allocate concurrently. Keep their mapping work
-      \ outside the lock; registry room and publication form one commit.
-      LOCK
-      [: REG-ROOM ;] catch {: rc:n :}
-      rc 0 <> if
-         UNLOCK fresh cap munmap drop rc throw
-      then
-      fresh cap cb ctl PUBLISH
-      cb ctl REGISTER
-      UNLOCK
-      exit
+   \ cap exceeds old, so a cap below OWN-MAP makes both blocks.
+   old 0 <> cap OWN-MAP < and if
+      cb @ byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
    then
-   cb @ fresh old COPY
-   LOCK
-   cb @ old munmap 0< if
-      UNLOCK
-      s" dynamic storage: unmapping this process's own mapping failed"
-      EXIT-STATUS:SYSTEM die
-   then
-   fresh cap cb ctl PUBLISH
-   UNLOCK ;
+   cap TAKE {: fresh:^ :}
+   old 0= if fresh cb ! cap ctl ! exit then
+   cb @ {: was:^ :}
+   was fresh old COPY
+   fresh cb !
+   cap ctl !
+   was old GIVE ;
 
 public
 
@@ -163,27 +91,10 @@ public
 : RELEASE ( ^^a ^n -- ) {: cb:^ ctl:^ :}
    ctl @ {: cap:n :}
    cap 0= if exit then
-   LOCK
-   cb @ cap munmap 0< if
-      UNLOCK
-      s" dynamic storage: unmapping this process's own mapping failed"
-      EXIT-STATUS:SYSTEM die
-   then
-   ctl UNREGISTER
-   NULL-PTR cb !
+   cb @ {: was:^ :}
    0 ctl !
-   UNLOCK ;
-
-
-\ Runs a fork with the registry held; PROC-FORK:RAW is its caller. Growth,
-\ release and membership changes each take several stores under this lock, and a
-\ child forked mid-change could neither wait for that task nor carry on where it
-\ stopped. Held, nobody is inside when the process is copied, and parent and
-\ child each free their own copy.
-: ACROSS-FORK ( [ -- n ] -- n )
-   LOCK [: UNLOCK ;] finally ;
-
-: REGISTERED-N ( -- n ) REG-U @ ;
+   NULL-PTR cb !
+   was cap GIVE ;
 
 private
 
@@ -195,7 +106,7 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 : HEAD-CTL ( ^^a -- ^n ) CTL-OFF + byte-view cell-view ;
 : HEAD-WIDTH ( ^^a -- n ) WIDTH-OFF + byte-view cell-view @ ;
 
-\ Element idx of the block. Growth can replace the mapping, so it fetches the
+\ Element idx of the block. Growth can replace the storage, so it fetches the
 \ head on every access; the width is read inline so an access stays one call
 \ deep.
 : ELEMENT ( n ^^a -- ^a )
@@ -212,18 +123,10 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 : EMPTY ( ^^^a -- ) @ dup HEAD-CTL RELEASE ;
 
 \ A HEAP child's routines, each taking the cell holding its record's width in
-\ bytes last: a zero-filled record on its own mapping, and its unmap.
-: MAP-RECORD ( ^n -- ^a )
-   @ {: bytes:n :}
-   bytes map-anon 0< if
-      drop bytes s" a heap record" REJECTION:MAP-PASS
-   then ;
+\ bytes last: a zero-filled record, a block, and its return.
+: TAKE-RECORD ( ^n -- ^a ) @ BLOCK-HEAP:TAKE >STORAGE ;
 
-: UNMAP-RECORD ( ^a ^n -- )
-   @ munmap 0< if
-      s" dynamic storage: unmapping this process's own mapping failed"
-      EXIT-STATUS:SYSTEM die
-   then ;
+: FREE-RECORD ( ^a ^n -- ) drop byte-view BLOCK-HEAP:FREE ;
 
 private
 
@@ -263,18 +166,19 @@ EXPORT CHECK:STG-NO-NAME
    {: bytes:n :}
    ns CHILD-ABI:DYNAMIC ['] ELEMENT AS-ENTRY ts CHILD drop
    here {: v:^ :}
-   WIDTH-OFF SCRATCH-ALLOT  bytes ,
+   \ The width fills the second control cell too: there a build of the next
+   \ layout, one control cell, reads it.
+   CTL-OFF CELL + SCRATCH-ALLOT  bytes ,  bytes ,
    ns s" -RESERVE" LBUF:LBUF-SUFFIXED CHILD-ABI:RESERVE
    ['] ENSURE AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL
    ns s" -RELEASE" LBUF:LBUF-SUFFIXED CHILD-ABI:RELEASE
    ['] EMPTY AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL ;
 
 \ `HEAP NAME t` declares NAME-NEW ( -- ^t ), a fresh zero-filled record of
-\ `t`, and NAME-RELEASE ( ^t -- ), which unmaps it; a pointer kept across
-\ RELEASE is stale, and releasing it again can unmap whatever was mapped there
+\ `t`, and NAME-RELEASE ( ^t -- ), which frees it; a pointer kept across
+\ RELEASE is stale, and releasing it again can free whatever was taken there
 \ since. Nothing registers a record: release it before an image save. Each
-\ record is its own OS mapping, so the OS rounds it up to a page; each child
-\ holds the declared type's width.
+\ child holds the declared type's width.
 : DECLARE-HEAP ( -- )
    SRCLOC:TOKEN$ >str {: run:str :}
    LBUF:STORAGE-LINE-TOKEN {: ns:str :}
@@ -293,9 +197,9 @@ EXPORT CHECK:STG-NO-NAME
    then
    {: bytes:n :}
    ns s" -NEW" LBUF:LBUF-SUFFIXED CHILD-ABI:HEAP-NEW
-   ['] MAP-RECORD AS-ENTRY ts CHILD drop  bytes ,
+   ['] TAKE-RECORD AS-ENTRY ts CHILD drop  bytes ,
    ns s" -RELEASE" LBUF:LBUF-SUFFIXED CHILD-ABI:HEAP-RELEASE
-   ['] UNMAP-RECORD AS-ENTRY ts CHILD drop  bytes , ;
+   ['] FREE-RECORD AS-ENTRY ts CHILD drop  bytes , ;
 
 global
 

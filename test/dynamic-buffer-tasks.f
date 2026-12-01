@@ -1,5 +1,4 @@
-\ Independent buffers grow and release on four native tasks at once, and the
-\ allocation registry returns to its base count once they end.
+\ Independent buffers grow and release on four native tasks at once.
 require src/lib/test/assert.f
 require src/lib/task.f
 
@@ -16,7 +15,6 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 TASK:MIN-STACK TASK:TASK WORKER-D
 variable READY
 variable START
-variable BASE-N
 250 constant ROUNDS-N
 
 : GATE ( -- )
@@ -62,14 +60,10 @@ variable BASE-N
 
 : RUN ( -- )
    T-RESET
-   s" four tasks churn buffers and leave the registry at its base" T-LABEL
-   \ The first task activation registers a buffer the runtime keeps.
-   [: ;] WORKER-A TASK:ACTIVATE  WORKER-A JOIN 0 T=
-   DYNAMIC-STORAGE:REGISTERED-N BASE-N !
+   s" four tasks churn buffers" T-LABEL
    [: ['] CHURN-A SPIN ;] [: ['] CHURN-B SPIN ;]
    [: ['] CHURN-C SPIN ;] [: ['] CHURN-D SPIN ;] START-ALL
    JOIN-ALL
-   DYNAMIC-STORAGE:REGISTERED-N BASE-N @ T=
    T-REPORT ;
 
 RUN
