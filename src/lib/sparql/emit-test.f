@@ -350,6 +350,29 @@ package SPARQL
       s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
+\ n sources of one table, the i-th in graph urn:g<i> of predicate
+\ urn:p:<i>, its object an id column oa or a text column oc.
+: HEAVY-GRAPH-SOURCES ( ^VEC:vector<u8> n -- str )
+   {: d:^ k:n :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND  s\" \"out\": \"t.term\", \"holds\": \"uri\"}, " d VEC:APPEND
+   s\" \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": "
+   d VEC:APPEND
+   s\" [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": ["
+   d VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"from\": \"t.facts\", \"graph\": {\"type\": \"uri\", "
+      d VEC:APPEND  s\" \"value\": \"urn:g" d VEC:APPEND  n d VEC:APPEND
+      s\" \"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, " d VEC:APPEND
+      s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:"
+      d VEC:APPEND  n d VEC:APPEND
+      s\" \"}}, \"o\": {\"cols\": [{\"col\": \"oa\", \"shape\": \"id\"}, "
+      d VEC:APPEND
+      s\" {\"col\": \"oc\", \"shape\": \"str\"}]}}" d VEC:APPEND
+   loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
 \ k triples ?s ?p<i> ?o<i> on one subject.
 : HEAVY-ONE-SUBJECT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{" q VEC:APPEND
@@ -385,6 +408,11 @@ package SPARQL
 \ A zero-length path from a BIND's ?v0 tests that it is a node.
 : HEAVY-NODE-TEST ( ^VEC:vector<u8> n -- )
    s" BIND(<urn:x> AS ?v0) ?v0 (!<urn:p:251>)* ?v5" HEAVY-NOT-IN ;
+
+\ A walk in each named graph seeded by an IRI k characters long.
+: HEAVY-GRAPH-WALK ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { GRAPH ?g { ?x !<urn:z>+ <urn:c" q VEC:APPEND
+   k 5 - 0 ?do s" x" q VEC:APPEND loop  s" > } }" q VEC:APPEND ;
 
 \ Key set c<suffix> of k members, member i the IRI iri appends, with
 \ keys {<i>}.
@@ -757,6 +785,10 @@ package SPARQL
    q k s" SAMPLE" HEAVY-SELECT
    s"  WHERE { ?s ?p ?o } GROUP BY ?s" q VEC:APPEND ;
 
+\ k MINs of the predicate.
+: HEAVY-P-MINS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q k s" MIN" HEAVY-SELECT  s"  WHERE { ?s ?o ?v }" q VEC:APPEND ;
+
 : HEAVY-ONE-COUNTS ( ^VEC:vector<u8> n ^VEC:vector<u8> ^VEC:vector<n> -- )
    {: q:^ k:n names:^ ends:^ :}
    q HEAVY-PREFIXES  q k s" COUNT" HEAVY-SELECT
@@ -1005,6 +1037,7 @@ package SPARQL
    s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
+   s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
@@ -1061,7 +1094,11 @@ package SPARQL
    al 0 [type] u8 VEC:NEW most 3 [: HEAVY-U-NAME ;] HEAVY-KEY-SET
    {: three:str :}
    s" short keys in three sets" three q sql [: HEAVY-SHORT-IN ;]
-   HEAVY-SHAPE ;
+   HEAVY-SHAPE
+   al 0 [type] u8 VEC:NEW 40 HEAVY-GRAPH-SOURCES {: graphs:str :}
+   \ A walk's seed under GRAPH ?g is kept once, never once per graph.
+   15000 s" graph walk seed" graphs q sql [: HEAVY-GRAPH-WALK ;]
+   HEAVY-ACCEPTED ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
@@ -1236,6 +1273,35 @@ package SPARQL
    d2 s" sparql.in(" STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ A union's branches rebuilt while another group folds take the key match
+\ of their own group's FILTERs, and none of the folding group's.
+: TEST-IN-REBUILD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL's union written later keeps its key match" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } } }"
+   IN-BRANCH-STORE al PAIR-SQL {: a:str :}
+   a s" k.d1_all AS u WHERE " LAST-BRANCH
+   s" u.p = ANY(E'{1,2,3}'::bigint[]) AND u.s = t1.v1 AND u.o IS NOT NULL"
+   T$=
+   a s" k.d2 AS u WHERE " LAST-BRANCH
+   s" u.s = t1.v1 AND u.predicate IS NOT NULL AND u.o IS NOT NULL" T$=
+   s" a rebuilt union takes no key match from an outer FILTER" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v } FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   IN-BRANCH-STORE al PAIR-SQL {: b:str :}
+   b s" CROSS JOIN k.d1 AS u WHERE " LAST-BRANCH
+   s" t15.v1 = u.s AND (t15.v2 IS NULL OR t15.v2 = u.o) AND u.predicate IS NOT NULL AND u.o IS NOT NULL"
+   T$=
+   b s" {1,2,3}" STR:COUNT-SUB 0 T= ;
+
+\ A walk joined to a union of two sources links the union by its ends.
+: TEST-UNION-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk after a source union links it by its ends" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
+   IN-BRANCH-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_all AS u WHERE u.p = ANY(E'{4}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = ANY(E'{4}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7) AS q) AS r"
+   T$= ;
+
 \ The query on IN-ROW-STORE reads k.fact_all once, as t1, its key match once.
 : ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
@@ -1392,6 +1458,23 @@ package SPARQL
    src al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6) AS q) AS r"
    T$= ;
+
+\ Sources each binding the GROUP BY variable to a constant of its own
+\ group on their own, by a count whose scans differ or by a SAMPLE.
+: TEST-APART-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" a count per apart constant groups each source" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t3.v1,$3,t3.v3))::text AS b FROM (SELECT t2.v1 AS v1, (t2.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t2) AS t3) AS q) AS r"
+   T$=
+   s" a sample per apart constant groups each source" T-LABEL
+   s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t3.v1,$3,t3.v3))::text AS b FROM (SELECT t2.v1 AS v1, (t2.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t2) AS t3) AS q) AS r"
+   T$=
+   s" a sample per shared column regroups the sources" T-LABEL
+   s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
+   s" GROUP BY " STR:COUNT-SUB 5 T= ;
 
 \ IN-LATE-STORE with `rows` on its two sources of urn:e.
 : ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
@@ -1591,6 +1674,28 @@ package SPARQL
    got s" FROM fc " STR:COUNT-SUB 1 T=
    got s" FROM fd " STR:COUNT-SUB 0 T= ;
 
+\ Objects: t.facts's, t.more's and t.other's an id or a text column, t.nat's
+\ an id column; t.other holds urn:q, the others urn:p.
+: ROOTED-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.more\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.nat\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A walk seeded by its end joins each step source on the end's id column.
+: TEST-ROOTED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk to a constant over one source joins on its id column" T-LABEL
+   s" SELECT * WHERE { ?x <urn:q>+ <urn:c> }" ROOTED-STORE al PAIR-SQL
+   {: one:str :}
+   one s" p.an = " STR:COUNT-SUB 2 T=
+   one s" .o_ref AS an FROM t.other " STR:COUNT-SUB 2 T=
+   s" a walk to a constant over a source union joins each on its id column"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:p>+ <urn:c> }" ROOTED-STORE al PAIR-SQL
+   {: all:str :}
+   all s" p.an = " STR:COUNT-SUB 2 T=
+   all s" u.o_ref AS an FROM t.facts " STR:COUNT-SUB 2 T=
+   all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 2 T=
+   all s" u.o AS an FROM t.nat " STR:COUNT-SUB 2 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -1685,11 +1790,13 @@ package SPARQL
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
-   [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
+   [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
+   [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
-   [: TEST-LOST-CLASS ;] ARENA:WITH
+   [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
+   [: TEST-ROOTED ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT
