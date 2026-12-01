@@ -1413,6 +1413,15 @@ public
    row c ROWS-BUF APPEND$
    c FORGET-GEN-REPLAY ;
 
+\ The effort a later chat for the purpose sends: its PURPOSE-MODEL! row's when
+\ it has one, else EFFORT!'s; empty when it sends none. The text lasts until
+\ the call's rows or effort change.
+: PURPOSE-EFFORT$ ( str ^call -- str )
+   {: p:str c :}
+   p c ROW-OF {: r:n :}
+   r 0<> if r 1- 2 c ROW$ exit then
+   c EFFORT-BUF BUFFER$ ;
+
 \ The embedding model, its dimensions and the deadline in milliseconds that
 \ ends each embedding call, connect included.
 : EMBEDDING-MODEL! ( str n n ^call -- )

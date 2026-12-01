@@ -2872,6 +2872,18 @@ create ROW-NAME 1 allot
    s" model" SENT s" row-model" STR-IS ;
 
 
+\ A purpose's effort is its row's, an empty one included, else the call's.
+: PURPOSE-EFFORTS ( -- )
+   s" extract" s" row-model" s" xhigh" s" " M MODEL:PURPOSE-MODEL!
+   s" plain" s" row-model" s" " s" " M MODEL:PURPOSE-MODEL!
+   s" extract" M MODEL:PURPOSE-EFFORT$ s" xhigh" T$=
+   s" plain" M MODEL:PURPOSE-EFFORT$ s" " T$=
+   s" other" M MODEL:PURPOSE-EFFORT$ s" " T$=
+   s" medium" M MODEL:EFFORT!
+   s" other" M MODEL:PURPOSE-EFFORT$ s" medium" T$=
+   s" plain" M MODEL:PURPOSE-EFFORT$ s" " T$= ;
+
+
 \ The last request names no prompt cache key.
 : NO-CACHE-KEY ( -- )
    MODEL-PEER:SENT$ JSON:PARSE OBJECT s" prompt_cache_key" HAS? 0= ASSERT ;
@@ -5391,6 +5403,8 @@ variable COUNTED-U
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE
    SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
+   M MODEL:CLOSE
+   SETUP PURPOSE-EFFORTS
    M MODEL:CLOSE
    SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
    M MODEL:CLOSE
