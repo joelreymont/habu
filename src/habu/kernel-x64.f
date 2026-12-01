@@ -420,16 +420,19 @@ variable HEAD-ROW-CELL
    dst row REC-NAME MEM-OFF ASM-SINK ENC-MOV-RM
    inline X64CODE:LBL, ;
 
-\ A folded compare of `len` bytes: a mismatch jumps to `miss`, a match falls
-\ through.
+\ A compare of `len` bytes, exact when rdx is the types wordlist, else folded:
+\ a mismatch jumps to `miss`, a match falls through.
 : SAME-NAME, ( r64 r64 r64 r64 r64 r64 label -- )
    {: a:r64 b:r64 len:r64 cur:r64 x:r64 y:r64 miss:label :}
-   X64CODE:LBL X64CODE:LBL {: next:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: next:label done:label exact:label :}
    cur ZERO-REG,
    next X64CODE:LBL,
    cur len ASM-SINK ENC-CMP-RR  C-GE done JCC,
-   x a cur 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM  x FOLD,
-   y b cur 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM  y FOLD,
+   x a cur 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   y b cur 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+   RDX DATA-REG BOOT:TYPES-WL-CELL MEM-OFF ASM-SINK ENC-CMP-RM  C-E exact JCC,
+   x FOLD,  y FOLD,
+   exact X64CODE:LBL,
    x y ASM-SINK ENC-CMP-RR  C-NE miss JCC,
    cur ASM-SINK ENC-INC
    next JMP,
@@ -3430,7 +3433,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RCX RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,   \ so do their slots
    fits X64CODE:LBL, ;
 
-\ Reject a live record of the frame's folded name in the frame's wid: the
+\ Reject a live record of the frame's name in the frame's wid: the
 \ one-wordlist search's probe, FIND-LBL, answers it in rax.
 : FRESH, ( -- )
    RDI RSP DW-NAME MOV-LOAD,  RSI RSP DW-LEN MOV-LOAD,  RDX RSP DW-WID MOV-LOAD,

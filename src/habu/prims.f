@@ -612,7 +612,7 @@ EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRI
 \
 \ The three record writers store a name of at least one byte: up to DNAME-INL
 \ bytes inline, a longer one at CP rounded up to a code slot, 4 bytes on ARM64
-\ and 16 on x86-64, as `:` stores one. Each rejects an empty name, a live (folded name, wid) pair,
+\ and 16 on x86-64, as `:` stores one. Each rejects an empty name, a name the wid already holds,
 \ NDICT at DICT-CAP, a name copy that would reach the code ceiling (REGION -
 \ $4000 above DBASE, compared unsigned) and a pending definition, whose record
 \ occupies slot NDICT.

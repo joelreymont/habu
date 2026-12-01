@@ -2249,15 +2249,17 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the program has MT3's bytes" LABEL  L$ s" prog" L$ s" prog-cold" SAME-FILE? TTRUE
    s" the map has MT3's bytes" LABEL  L$ s" prog.map" L$ s" prog-cold.map" SAME-FILE? TTRUE ;
 
-\ The value-record sequence: vr.f declares file-objects-vrec; vr-mid.f names it
-\ in a stack effect, and the text given follows; vr-main.f's MAIN prints 7.
+\ The value-record sequence: vr.f declares types named alike but for case;
+\ vr-mid.f names file-objects-vrec in an effect, then c; vr-main.f prints 7.
 : WRITE-VR-MID ( str -- ) {: c:str :}
    s" vr.f" REQUIRE+  s\" : VREC-ID ( file-objects-vrec -- file-objects-vrec ) ;\n" SRC+
    c SRC+  s" vr-mid.f" NEST-WRITE ;
 
 : WRITE-VREC ( -- )
    L$ s" vrec" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" VALUE-RECORD file-objects-vrec x n END-VALUE-RECORD\n" SRC+  s" vr.f" NEST-WRITE
+   s\" VALUE-RECORD file-objects-vrec x n END-VALUE-RECORD\n" SRC+
+   s\" VALUE-RECORD FILE-OBJECTS-VREC y n z n END-VALUE-RECORD\n" SRC+
+   s\" DEFLINEAR file-objects-lin\nDEFLINEAR FILE-OBJECTS-LIN\n" SRC+  s" vr.f" NEST-WRITE
    s" " WRITE-VR-MID
    s" vr-mid.f" REQUIRE+  s\" : MAIN ( -- ) 7 . ;\n" SRC+  s" vr-main.f" NEST-WRITE ;
 
@@ -2677,34 +2679,40 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the build compiles main.f's last part" OPENED-LAST COMPILED
    s\" 2\n" s" the program prints a cold build's number" PRINTS-RUN ;
 
-\ The built sequence's main.f: it runs lib.f's MAKE-EAT and prints 42 when the
-\ flag is true, else 41.
+\ The built sequence's main.f: it runs lib.f's MAKE-EAT, declares a record whose
+\ field names PL:plbox, and prints 42 when the flag is true, else 41.
 : WRITE-EAT ( bool -- )
    {: warm:bool :}
    s" lib.f" REQUIRE+  s\" s\" BOX-EAT\" PL:MAKE-EAT\n" SRC+
+   s\" STRUCTURE eatbox FIELD b ^PL:plbox ;STRUCTURE\n" SRC+
    s" : MAIN ( -- ) " SRC+  warm if s" 42" SRC+ else s" 41" SRC+ then
    s\"  . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
-\ lib.f's definer MAKE-EAT names PL's plbox by its spelling. It is written
-\ once: a rewritten file is compiled again, which reads its entry.
+\ lib.f declares package pl, whose plbox its definer MAKE-EAT names pl:plbox. It
+\ is written once: a rewritten file is compiled again, which reads its entry.
 : WRITE-BUILT ( -- )
    L$ s" built" NEST-DIR FS:JOIN-PATH NEST-DIR-U !
    NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" package PL\npublic\nSTRUCTURE plbox FIELD v n ;STRUCTURE\n" SRC+
+   s\" package pl\npublic\nSTRUCTURE plbox FIELD v n ;STRUCTURE\n" SRC+
    s\" : MAKE-EAT ( str -- )\n" SRC+
-   s\"    s\" PL:plbox\" EFFECT:NAMED EFFECT:PTR {: p :}\n" SRC+
+   s\"    s\" pl:plbox\" EFFECT:NAMED EFFECT:PTR {: p :}\n" SRC+
    s\"    EFFECT:EMPTY p EFFECT:IN define-word\n" SRC+
    s\"    postpone drop\n   postpone ; ;\n;package\n" SRC+  s" lib.f" NEST-WRITE
    false WRITE-EAT ;
 
 \ Guards a family a definer finds by spelling in a linked object's entry, which
-\ only a warm build leaves unread: BI2 builds main.f's edit and prints 42.
+\ only a warm build leaves unread: BI2 builds main.f's edit and prints 42, and
+\ its image, whose REPL keeps eatbox's entry, has the bytes of BI3's, a cold
+\ build's.
 : BUILT-CASE ( CMD:command -- CMD:command )
    WRITE-BUILT
-   s" BI" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
+   s" BI" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
    true WRITE-EAT
-   s" BI2" WHICH!  s" main.f" NEST-PATH$ FIXTURE-BUILD 0= if exit then
-   s\" 42\n\n" s" the program prints the edited number" PRINTS-RUN ;
+   s" BI2" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
+   s\" 42\n\n" s" the program prints the edited number" PRINTS-RUN
+   s" cold" NEST-PATH$ FS:MAKE-DIR
+   s" BI3" WHICH!  s" main.f" s" prog-bi-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
+   s" the program has a cold build's bytes" LABEL  L$ s" prog" L$ s" prog-bi-cold" SAME-FILE? TTRUE ;
 
 \ A directory of L's of that name, holding the cast sequence's a.f: package
 \ FILE-OBJECTS-CAST's private generic cast >ELEM and its public generic AT.

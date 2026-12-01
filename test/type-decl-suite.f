@@ -2062,6 +2062,15 @@ s" undefine TDRV:TAG"
 s" package tdrv"
    s" error[E-CTOR-PROTECTED]: `tdrv` bears the name of the constructor package of the family `tdrv`,"
    s" constructor package" TDT-REJ
+\ the family's package prints lower case, as a rendered type prints it.
+package TDCP
+public
+ENUM tdce red green ;ENUM
+private
+;package
+s" package TDCP-TDCE"
+   s" error[E-CTOR-PROTECTED]: `TDCP-TDCE` bears the name of the constructor package of the family `tdcp:tdce`,"
+   s" constructor package" TDT-REJ
 
 \ grammar negatives: deferred/unknown features, kind gates, name collision,
 \ missing feature token (DERIVE eats exactly one feature token).

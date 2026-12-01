@@ -191,15 +191,15 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    fam 0 >=  fam TFAM-N@ <  and ;
 
 
-\ Exact: both sides read a package's one interned spelling. Facts text (RFACTS?)
-\ names every package but "" ("@" included), so it reads back with no scope.
+\ Facts text (RFACTS?) names every package but "" ("@" included), so it
+\ reads back with no scope.
 : FAM-FOREIGN? ( n -- f )
    {: fam:n :}
    fam TFAM-PKG$ {: ps:str :}
    ps STR:LEN 0 = IF RES-FALSE EXIT THEN
    RFACTS? IF RES-TRUE EXIT THEN
    ps s" @" STR:= IF RES-FALSE EXIT THEN
-   ps TFAM-ACTIVE-PKG$ STR:= 0= ;
+   ps TFAM-ACTIVE-PKG$ STR:=CI 0= ;
 
 
 \ The package folds: packages compare case-insensitively (TFAM-PKG-MATCH?).

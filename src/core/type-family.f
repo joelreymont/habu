@@ -162,9 +162,13 @@ EXPORT CHECKER-REG:GROW
    off ;
 : TF-OFF$ ( n n -- str ) {: off:n u:n :}
    TF-STR off + u >str ;
+\ Package names compare ignoring case, so the registry and the type entries
+\ hold a package in upper case.
+: TF-UPPER ( ^u8 n -- ) {: a:^ u:n :}
+   u 0 ?do a i + c@ STR:ASCII-UPPER  a i + c! loop ;
 
-\ canonical tail validation. Declarations accept only lowercase tokens; the
-\ registry never folds case, so an uppercase/mixed-case token is rejected here.
+\ Canonical tail validation: the registry keeps a tail as written, so a
+\ declaration takes only a lowercase tail and rejects any other here.
 
 : TF-LOWER? ( n -- bool ) {: c:n :} c 97 >= c 122 <= and ;   \ a-z
 : TF-DIGIT? ( n -- bool ) {: c:n :} c 48 >= c 57 <= and ;    \ 0-9
@@ -736,6 +740,7 @@ variable TFX-CUR              \ private bucket-walk cursor
    TFX-ENSURE                             \ before the slot is committed; see TFX-ADD
    TFAM-N @ {: id:n :}
    ps TF-INTERN {: poff:n :}
+   TF-STR poff + ps STR:LEN TF-UPPER
    ns TF-INTERN {: noff:n :}
    id 1 + TFAM-N !                        \ commit the slot before writing it (VREC style)
    id TF-REC@ {: r:^ :}
@@ -3072,6 +3077,7 @@ create ET-CH 8 allot
    0 EN-N !
    ps STR:LEN 0 <> IF
       ps EN-BUF EN-CAP EN-N ENTRY-S,
+      EN-BUF @ EN-N @ TF-UPPER
       s" :" EN-BUF EN-CAP EN-N ENTRY-S,
    THEN
    ns EN-BUF EN-CAP EN-N ENTRY-S,

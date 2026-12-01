@@ -782,7 +782,7 @@ package DEFWRITE
    1 bad CBZ,
    12 1 0 ADDI,  bad NAME-ROOM ;
 
-\ A live record for the folded name x0/x1 in wordlist x2. WLFIND keeps x0, x1,
+\ A live record for the name x0/x1 in wordlist x2. WLFIND keeps x0, x1,
 \ x2 and x13, and clobbers x3-x12 and x14-x17.
 : FRESH, ( label -- ) {: bad:label :}
    WLFIND:LENTRY LABEL@ BL,  12 bad CBNZ, ;

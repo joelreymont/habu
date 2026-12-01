@@ -358,7 +358,7 @@ private
 \ A part opens only in the text that opens its package.
 DECL-DIAG:PROSE
 s" package SDRESB package SDRESB-PT ;package ;package" TEST-EVAL:RC 70 T=
-s" error[E-CTOR-PROTECTED]: `SDRESB:SDRESB-PT` bears the name of the constructor package of the family `SDRESB:pt`" DECL-DIAG:HAS? TTRUE
+s" error[E-CTOR-PROTECTED]: `SDRESB:SDRESB-PT` bears the name of the constructor package of the family `sdresb:pt`" DECL-DIAG:HAS? TTRUE
 s" as `package SDRESB-PT-WORDS`" DECL-DIAG:HAS? TTRUE
 s" SDRESB-PT" s" constructor package" DECL-DIAG:CAUSE? TTRUE
 package SDRESC
@@ -396,7 +396,7 @@ private
 ;package
 DECL-DIAG:PROSE
 s" package SDRESI-PT ;package" TEST-EVAL:RC 70 T=
-s" error[E-CTOR-PROTECTED]: `SDRESI-PT` bears the name of the constructor package of the family `SDRESI:pt`" DECL-DIAG:HAS? TTRUE
+s" error[E-CTOR-PROTECTED]: `SDRESI-PT` bears the name of the constructor package of the family `sdresi:pt`" DECL-DIAG:HAS? TTRUE
 s" SDRESI-PT" s" constructor package" DECL-DIAG:CAUSE? TTRUE
 \ A SUMTYPE before it leaves no name the STRUCTURE's rejection reads.
 package SDRESG

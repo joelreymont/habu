@@ -3227,7 +3227,6 @@ EXPORT BOOT:TYPES-WL
    wid 0= IF -1 EXIT THEN
    s wid xref-search-wl {: rec:^ :}
    rec NULL-PTR = IF -1 EXIT THEN
-   rec CK-REC-NAME$ s STR:= 0= IF -1 EXIT THEN
    rec REC>INDEX {: ix:n :}
    ix FACTS@ h HEAD? 0= IF -1 EXIT THEN
    ix ;
@@ -14881,7 +14880,10 @@ CTOR-PROT-DEFAULTS
    96 REJECTION:EMIT1  s REJECTION:EMIT-STR
    s" ` bears the name of the constructor package of the family `"
    REJECTION:EMIT-STR
-   ps STR:LEN 0 <> IF ps REJECTION:EMIT-STR  58 REJECTION:EMIT1 THEN
+   ps STR:LEN 0 <> IF
+      ps STR:LEN 0 ?do ps STR:DATA i + c@ STR:ASCII-LOWER REJECTION:EMIT1 loop
+      58 REJECTION:EMIT1
+   THEN
    ns REJECTION:EMIT-STR
    s" `, so no source may open it" REJECTION:EMIT-STR
    t REJECTION:AT  s" constructor package" REJECTION:EMIT-STR

@@ -3667,9 +3667,11 @@ public
 \ and needs the row for the sealed-WID gate. WLFIND:LPAIR looks up the
 \ two-part name `first:second` without composing it: x9 = first, x10 = its
 \ length (not 0), x0/x1 = second. Both keep x0, x1, x2 and x13.
+\ Names compare exactly in the types wordlist and folded in every other; the
+\ hash folds them everywhere, so names alike but for case share a chain.
 \ The scan answers the last matching row; the hash probe, insert-once with one
 \ slot per (name, wid), answers the first validated row. They agree only where
-\ a wid holds one live row per folded name:
+\ a wid holds one live row per name as it compares names:
 \   - a real wordlist (the global wid, a package's private or public wid, a
 \     package-row marker) is guarded by duplicate walls at its definers;
 \   - WL:RETIRED is not a wordlist: xref.f XREF:RETIRE stamps it onto rows
@@ -3692,15 +3694,16 @@ package WLFIND
    30 SP 0 LDR,  2 SP 8 LDR,  SP SP 16 ADDI,
    done LBL,  RET, ;
 
+\ r's A-Z to lower case when x17 is 1; x17 = 0 leaves r as it is.
 : FOLD, ( n -- ) {: r:n :}
-   3 r $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 5 LSLI,  r r 3 ORR, ;
+   3 r $41 SUBI,  3 $1A CMPI,  3 C-CC CSET,  3 3 17 AND,  3 3 5 LSLI,  r r 3 ORR, ;
 
-\ The record name at x16, of the name's whole length, against the name: x0/x1
-\ when x10 is 0, else x9's first x10-1 bytes, `:`, then x0/x1 (the entries
-\ set x10). Clobbers x3, x4, x7, x15 and x16.
+\ Record name x16 against x0/x1, or x9's first x10-1 bytes, `:`, x0/x1 (x10
+\ set): exact in the types wordlist, else folded. Clobbers x3 x4 x7 x15-x17.
 : SAME, ( label label -- ) {: miss:label hit:label :}
    LBL LBL LBL {: first:label colon:label second:label :}
    7 0 MOVZ,
+   4 XREG-RBASE BOOT:TYPES-WL-CELL LDR,  2 4 CMP,  17 C-NE CSET,
    10 second CBZ,
    first LBL,
       15 7 1 ADDI,  15 10 CMP,  C-GE colon BCOND,

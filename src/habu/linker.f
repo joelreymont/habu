@@ -858,7 +858,8 @@ PTR-VARIABLE OBJ-BASE
 \ ---- dependencies by name -------------------------------------------------------
 \ A spelled record with a time gets a WORDS row; one without names its piece whole, as do the pieces that changed it.
 
-\ FNV-1a over the name folded to upper case, as the dictionary compares names; never 0.
+\ FNV-1a over the name folded to upper case, so a sum matches every spelling a
+\ lookup may take as the name; never 0.
 : NAME-SUM ( str -- n )
    {: s:str :}
    FNV:BASIS32  s STR:LEN 0 ?do
