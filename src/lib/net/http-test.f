@@ -1594,7 +1594,8 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" Host: [::1]:80" PING-LINE HOST-SERVED
    s" Host: [1:2:3:4:5:6:7:8]" PING-LINE HOST-SERVED
    s" Host: [::ffff:1.2.3.255]" PING-LINE HOST-SERVED
-   s" Host: [v1.a:b]" PING-LINE HOST-SERVED ;
+   s" Host: [v1.a:b]" PING-LINE HOST-SERVED
+   T-LABEL-CLEAR ;
 
 
 : BIG-HEADER-CASE ( -- )
