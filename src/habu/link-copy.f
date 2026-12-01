@@ -65,12 +65,24 @@ DYNAMIC-BUFFER ROW-REACHED n         \ 1 once BUILT row r's piece is reached
 DYNAMIC-BUFFER UNIT-LIVE n           \ 1 once unit u is live
 DYNAMIC-BUFFER CELL-UNIT n           \ address row i's cell's unit
 DYNAMIC-BUFFER CELL-READ n           \ 1 once address row i is read
+DYNAMIC-BUFFER CELL-OFF n            \ address row i's cell's offset
 DYNAMIC-BUFFER BY-OFF n              \ the address rows in offset order
-DYNAMIC-BUFFER REC-READ n            \ 1 once live record r's data addresses are read
+\ UNIT-ROWS holds the address rows by unit, each unit's in offset order;
+\ unit u's run starts at UNIT-AT slot u and ends at slot u + 1.
+DYNAMIC-BUFFER UNIT-AT n
+DYNAMIC-BUFFER UNIT-ROWS n
+DYNAMIC-BUFFER UNIT-Q n              \ the units gone live, in order
+variable UNIT-QN
+variable UNIT-I                      \ UNIT-Q's next unit to read
+DYNAMIC-BUFFER PIECE-Q n             \ the pieces reached, in order
+variable PIECE-QN
+variable PIECE-I                     \ PIECE-Q's next piece to read
+variable REC-I                       \ LIVE-WORK's next record to read
 DYNAMIC-BUFFER BY-START n            \ the BUILT rows in data order
+DYNAMIC-BUFFER HELD-BY n             \ BY-START's rows holding data, in order
+variable HELD-N
 DYNAMIC-BUFFER BY-EXT n              \ the BUILT-EXTS rows in data order
 variable CELLS-N                     \ the address rows UNITS saw
-variable WENT-LIVE                   \ 1 once a unit or piece went live this round
 variable KEPT-N                      \ the rows the program keeps
 variable LIST-OFF                    \ the list's byte offset in the image's data
 DYNAMIC-BUFFER STR-AT n              \ the build's string bodies, ascending
@@ -110,6 +122,16 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    b EXT-SPAN {: start:n len:n :}
    v start len + < if b else -1 then ;
 
+\ The BUILT row whose data holds v, -1 for none: pieces' spans do not overlap,
+\ so the last held span starting at or below v is the only candidate.
+: PIECE-OF ( n -- n )
+   {: v:n :}
+   0 HELD-N @ [: HELD-BY @ PIECE-SPAN drop v <= ;] SORT:PARTITION-POINT
+   1 - {: k:n :}
+   k 0< if -1 exit then
+   k HELD-BY @ {: row:n :}
+   row PIECE-SPAN nip v > if row else -1 then ;
+
 \ The unit holding the byte at data address v, -1 outside the space or in a
 \ piece's alignment bytes.
 : UNIT-OF ( n -- n )
@@ -117,20 +139,22 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    v BASE @ - {: off:n :}
    off 0<  off SPACE-SIZE @ >= or if -1 exit then
    v OPEN-DP @ < if HEADER-UNIT exit then
-   v DP-ROW {: row:n hit:bool :}
-   hit if v row EXT-HOLDING else REST-UNIT then ;
+   v PIECE-OF {: row:n :}
+   row 0< if REST-UNIT else v row EXT-HOLDING then ;
 
 
 : ROW-REACH ( n -- )
    {: row:n :}
    row ROW-REACHED @ 0<> if exit then
-   1 row ROW-REACHED !  1 WENT-LIVE ! ;
+   1 row ROW-REACHED !
+   row PIECE-QN @ PIECE-Q !  1 PIECE-QN +! ;
 
 : REACH-UNIT ( n -- )
    {: u:n :}
    u 0< if exit then
    u UNIT-LIVE? if exit then
-   1 u UNIT-LIVE !  1 WENT-LIVE !
+   1 u UNIT-LIVE !
+   u UNIT-QN @ UNIT-Q !  1 UNIT-QN +!
    u BUILT-EXTS-N @ < if u 0 BUILT-EXT @ ROW-REACH then ;
 
 
@@ -171,30 +195,84 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    v UNIT-OF REACH-UNIT ;
 
 
-\ Address row n's cell's offset.
-: NTH-OFF ( n -- n )
-   {: n:n :}
-   CELL-ROWS drop n cells + @ ROW-OFF ;
+\ BY-START, and HELD-BY its rows whose span holds a byte.
+: SORT-PIECES ( -- )
+   BUILT-N {: n:n :}
+   n BY-START-RESERVE
+   n 0 ?do i i BY-START ! loop
+   n 0 > if
+      0 BY-START n [: swap PIECE-SPAN drop swap PIECE-SPAN drop < ;] SORT:SORT!
+   then
+   n HELD-BY-RESERVE  0 HELD-N !
+   n 0 ?do
+      i BY-START @ {: row:n :}
+      row PIECE-SPAN < if  row HELD-N @ HELD-BY !  1 HELD-N +!  then
+   loop ;
 
-\ Each address row's cell's unit; no unit live, no piece reached.
+\ UNIT-AT slot u + 1 counts unit u's address rows.
+: COUNT-ROWS ( n -- )
+   {: units:n :}
+   units 1 + UNIT-AT-RESERVE
+   units 1 + 0 ?do 0 i UNIT-AT ! loop
+   CELLS-N @ 0 ?do
+      i CELL-UNIT @ {: u:n :}
+      u 0 >= if 1 u 1 + UNIT-AT +! then
+   loop ;
+
+\ Each count summed with those before it: slot u is unit u's first slot.
+: SUM-COUNTS ( n -- )
+   {: units:n :}
+   units 0 ?do  i UNIT-AT @  i 1 + UNIT-AT +!  loop ;
+
+\ Each address row in offset order at its unit's next slot, which leaves
+\ slot u where unit u's rows end.
+: PLACE-ROWS ( -- )
+   CELLS-N @ UNIT-ROWS-RESERVE
+   CELLS-N @ 0 ?do
+      i BY-OFF @ {: k:n :}
+      k CELL-UNIT @ {: u:n :}
+      u 0 >= if  k u UNIT-AT @ UNIT-ROWS !  1 u UNIT-AT +!  then
+   loop ;
+
+\ Each end moved up a slot, so slot u is unit u's first slot again.
+: SHIFT-STARTS ( n -- )
+   {: units:n :}
+   units 0 ?do  units i - 1 - UNIT-AT @  units i - UNIT-AT !  loop
+   0 0 UNIT-AT ! ;
+
+\ UNIT-ROWS from BY-OFF: each unit's rows, counted, then placed past the
+\ units before it.
+: BUCKETS ( n -- )
+   {: units:n :}
+   units COUNT-ROWS  units SUM-COUNTS
+   PLACE-ROWS  units SHIFT-STARTS ;
+
+\ Each address row's cell's unit and UNIT-ROWS; no unit live, no piece
+\ reached.
 : UNITS ( -- )
+   SORT-PIECES
    BUILT-N ROW-REACHED-RESERVE
+   BUILT-N PIECE-Q-RESERVE  0 PIECE-QN !
    BUILT-N 0 ?do 0 i ROW-REACHED ! loop
    BUILT-EXTS-N @ 2 + {: units:n :}
    units UNIT-LIVE-RESERVE
+   units UNIT-Q-RESERVE  0 UNIT-QN !
    units 0 ?do 0 i UNIT-LIVE ! loop
    CELL-ROWS {: rows:^ count:n :}
    count CELLS-N !
-   count CELL-UNIT-RESERVE  count CELL-READ-RESERVE
+   count CELL-UNIT-RESERVE  count CELL-READ-RESERVE  count CELL-OFF-RESERVE
    count 0 ?do
-      rows i cells + @ ROW-OFF BASE @ + UNIT-OF  i CELL-UNIT !
+      rows i cells + @ ROW-OFF {: off:n :}
+      off i CELL-OFF !
+      off BASE @ + UNIT-OF  i CELL-UNIT !
       0 i CELL-READ !
    loop
    count BY-OFF-RESERVE
    count 0 ?do i i BY-OFF ! loop
-   count 0 > if 0 BY-OFF count [: swap NTH-OFF swap NTH-OFF < ;] SORT:SORT! then
-   NSHADOW:RECORDS REC-READ-RESERVE
-   NSHADOW:RECORDS 0 ?do 0 i REC-READ ! loop ;
+   count 0 > if
+      0 BY-OFF count [: swap CELL-OFF @ swap CELL-OFF @ < ;] SORT:SORT!
+   then
+   units BUCKETS ;
 
 
 : READ-ROW ( n -- )
@@ -231,17 +309,26 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    off STORED? 0= if true exit then
    off STORED-LIVE? ;
 
-\ Rows are read in offset order: a cold build lists them in mark order and an
-\ object in extent order.
-: READ-CELLS ( -- )
+\ Unit u's rows not yet read that are live, each read. A unit's rows are read
+\ in offset order: a cold build lists them in mark order and an object in
+\ extent order.
+: READ-UNIT ( n -- )
+   {: u:n :}
    CELL-ROWS {: rows:^ count:n :}
    count CELLS-N @ <> if E-COMP-STATE throw then
-   count 0 ?do
-      i BY-OFF @ {: k:n :}
+   u 1 + UNIT-AT @  u UNIT-AT @ ?do
+      i UNIT-ROWS @ {: k:n :}
       rows k cells + @ {: row:n :}
       k CELL-READ @ 0= if
          k row ROW-LIVE? if  1 k CELL-READ !  row READ-ROW  then
       then
+   loop ;
+
+\ A reached piece may make header cells it stored live (STORED-LIVE?).
+: READ-STORED ( n -- )
+   {: row:n :}
+   HSTORES-N @ 0 ?do
+      i HSTORE-ROW @ row = if  HEADER-UNIT READ-UNIT  unloop exit  then
    loop ;
 
 
@@ -260,15 +347,9 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
 \ Live record r's data addresses, in its range, and its piece reached.
 : READ-REC ( n -- )
    {: r:n :}
-   1 r REC-READ !
    r NSHADOW:EMISSION@  r NSHADOW:ENTRY@  r RANGE-END
    ['] REACH-ADDRESS EACH-DATA
    r NSHADOW:RECORD@ REC-ROW@ if ROW-REACH else drop then ;
-
-: READ-RECS ( -- )
-   NSHADOW:RECORDS 0 ?do
-      i LIVE @ 0<>  i REC-READ @ 0= and if i READ-REC then
-   loop ;
 
 
 \ The build's DP, where the space's data ends.
@@ -346,16 +427,10 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    n 0 ?do i i BY-EXT ! loop
    n 0 > if 0 BY-EXT n [: swap EXT-SPAN drop swap EXT-SPAN drop < ;] SORT:SORT! then ;
 
-: SORT-PIECES ( -- )
-   BUILT-N {: n:n :}
-   n BY-START-RESERVE
-   n 0 ?do i i BY-START ! loop
-   n 0 > if 0 BY-START n [: swap PIECE-SPAN drop swap PIECE-SPAN drop < ;] SORT:SORT! then ;
-
 \ The segments from OPEN-DP in data order: the live extents, the bodies LAID?
 \ keeps and, when the rest unit is live, each span no piece holds.
 : LAY-UNITS ( -- )
-   TAKE-RUNS  SORT-EXTS  SORT-PIECES
+   TAKE-RUNS  SORT-EXTS
    0 SEG-N !  0 EXT-I !  0 BODY-I !
    REST-UNIT UNIT-LIVE? {: rest:bool :}
    OPEN-DP @
@@ -438,16 +513,26 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    0 LAY-REGIONS ;
 
 
-\ The units the program reaches from the header, in rounds of reads until one
-\ makes no unit live and reaches no piece.
+\ One queued read; false when none is left.
+: WORK ( -- bool )
+   UNIT-I @ UNIT-QN @ < if
+      UNIT-I @ UNIT-Q @  1 UNIT-I +!  READ-UNIT true exit
+   then
+   PIECE-I @ PIECE-QN @ < if
+      PIECE-I @ PIECE-Q @  1 PIECE-I +!  READ-STORED true exit
+   then
+   REC-I @ LIVE-COUNT @ < if
+      REC-I @ LIVE-WORK @  1 REC-I +!  READ-REC true exit
+   then
+   false ;
+
+\ The units the program reaches from the header. Reads only add to what
+\ is live, so their order changes only which rejection the link reports.
 : REACH-DATA ( -- )
    UNITS  STRINGS
+   0 UNIT-I !  0 PIECE-I !  0 REC-I !
    HEADER-UNIT REACH-UNIT
-   begin
-      0 WENT-LIVE !
-      READ-CELLS  READ-RECS
-      WENT-LIVE @ 0=
-   until
+   begin WORK 0= until
    ENGINE? @ 0= if LAY-DATA then ;
 
 

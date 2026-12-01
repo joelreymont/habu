@@ -50,12 +50,12 @@ variable PLACING                     \ the emission being placed
 DYNAMIC-BUFFER EM-FIRST n
 DYNAMIC-BUFFER REC-NEXT n
 
-\ PLACED per emission and LIVE per record, 1 once marked; MAKE-LIVE pushes
-\ each record it marks once.
+\ PLACED per emission and LIVE per record, 1 once marked.
 DYNAMIC-BUFFER PLACED n
 DYNAMIC-BUFFER LIVE n
-DYNAMIC-BUFFER LIVE-WORK n
-variable LIVE-COUNT
+DYNAMIC-BUFFER LIVE-WORK n           \ every record MAKE-LIVE marked, in order
+variable LIVE-COUNT                  \ LIVE-WORK's length
+variable LIVE-I                      \ LIVE-WORK's next record DRAIN reads
 variable WALKING                     \ the live record whose range is read
 
 \ The dictionary records named for a kernel word a stripped program cannot run.
@@ -228,7 +228,7 @@ variable UNSAFE-COUNT
    recs LIVE-RESERVE  recs LIVE-WORK-RESERVE
    ems 0 ?do 0 i PLACED ! loop
    recs 0 ?do 0 i LIVE ! loop
-   0 LIVE-COUNT ! ;
+   0 LIVE-COUNT !  0 LIVE-I ! ;
 
 
 \ The open shadow's machine is Wasm.
@@ -347,14 +347,14 @@ variable UNSAFE-COUNT
 
 
 : LIVE-STEP ( -- )
-   -1 LIVE-COUNT +!
-   LIVE-COUNT @ LIVE-WORK @ {: r:n :}
+   LIVE-I @ LIVE-WORK @ {: r:n :}
+   1 LIVE-I +!
    r WALKING !
    r NSHADOW:EMISSION@  r NSHADOW:ENTRY@  r RANGE-END  ['] LIVE-TARGET EACH-TARGET ;
 
 
 : DRAIN ( -- )
-   begin LIVE-COUNT @ 0 > while LIVE-STEP repeat ;
+   begin LIVE-I @ LIVE-COUNT @ < while LIVE-STEP repeat ;
 
 
 \ Emission e's record whose range [ENTRY@, RANGE-END) holds byte off, or -1.
