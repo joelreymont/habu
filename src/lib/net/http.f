@@ -69,8 +69,9 @@ TASK:SEMAPHORE START-READY
 
 \ A kept-alive connection's life once it has been answered with nothing of a
 \ next request in its slot's input (SERVE-UNTIL-CLOSED):
-\   served - a worker's SERVING row. PARK-CONNECTION parks it, or closes it
-\            plainly when every row is taken or the listener takes none.
+\   served - a worker's SERVING row, whose slot holds a row below for it.
+\            PARK-CONNECTION parks it, or closes it through the lingering
+\            close when the listener takes no more rows or the poll fails.
 \   parked - a row below, the slot's no more, polled into the listener's group
 \            by the worker to IDLE-MS past the answer. Readable, it is queued,
 \            waiting for ROOM as an accepted connection does; past its
@@ -79,15 +80,21 @@ TASK:SEMAPHORE START-READY
 \   queued - a connection job: a worker takes it and it is served again, or
 \            a stop closes it unserved.
 \   closed - its descriptor given back.
-\ A row's phase is written under PARK-LOCK; only the listener writes a row
-\ that is not vacant, and only it reads a polled row's ticket.
-ENUM parking vacant polled ;ENUM
+\ A row's phase, written under PARK-LOCK until PARK-OPEN is clear:
+\   vacant - no connection's.
+\   held   - a worker slot's HELD-ROW, taken before an answer that keeps the
+\            connection is sent: an answer with no row to take closes it.
+\            The worker parks the connection in it or makes it vacant again.
+\   polled - a parked connection's; the listener vacates it and alone reads
+\            its ticket.
+ENUM parking vacant held polled ;ENUM
 
 PARK-SLOTS TYPED-BUFFER PARK-PHASE parking SCRATCH-ONLY
 PARK-SLOTS TYPED-BUFFER PARK-CONN TCP4:connection SCRATCH-ONLY
 PARK-SLOTS TYPED-BUFFER PARK-TICKET AIO:ticket SCRATCH-ONLY
 TASK:FACILITY PARK-LOCK
 SCRATCH-VARIABLE PARK-OPEN        \ set while the listener takes rows; under PARK-LOCK
+MAX-WORKERS TYPED-BUFFER HELD-ROW n SCRATCH-ONLY  \ the slot's held row, -1 for none
 
 \ What STOP wakes once it has raised the flag; the listener polls it.
 TYPED-VARIABLE WAKER AIO:waker SCRATCH-ONLY
@@ -428,6 +435,50 @@ private
    construct served answered ;
 
 
+: PARK-UNLOCK ( -- )
+   PARK-LOCK TASK:RELEASE ;
+
+
+: VACANT? ( n -- bool )
+   PARK-PHASE @
+   MATCH parking
+      vacant OF true ENDOF
+      held OF false ENDOF
+      polled OF false ENDOF
+   ;MATCH ;
+
+
+: VACATE ( n -- ) {: at:n :}
+   construct parking vacant at PARK-PHASE ! ;
+
+
+\ Under PARK-LOCK: the first vacant row, or -1 when every row is taken.
+: FREE-ROW ( -- n )
+   PARK-SLOTS 0 ?do i VACANT? if i unloop exit then loop
+   -1 ;
+
+
+\ Under PARK-LOCK. The slot keeps its row across its connection's requests.
+: HOLD-ROW ( n -- ) {: idx:n :}
+   PARK-OPEN @ 0= if 0 idx KEEP-ALIVE! exit then
+   idx HELD-ROW @ 0 >= if exit then
+   FREE-ROW {: at:n :}
+   at 0 < if 0 idx KEEP-ALIVE! exit then
+   construct parking held at PARK-PHASE !
+   at idx HELD-ROW ! ;
+
+
+\ The slot's held row is vacant again; nothing under the lock pauses. Only
+\ the slot's worker writes HELD-ROW, so it is read before the lock.
+: LET-GO ( n -- ) {: idx:n :}
+   idx HELD-ROW @ {: at:n :}
+   at 0 < if exit then
+   PARK-LOCK TASK:GET
+   at VACATE
+   PARK-UNLOCK
+   -1 idx HELD-ROW ! ;
+
+
 \ A connection its handler took is the taker's, which closes it. A body read
 \ that did not complete is answered with that read's rejection (REJECT), whatever
 \ the handler set; a body the handler did not read in full leaves unread bytes
@@ -439,6 +490,10 @@ private
    then
    idx BODY-REJECTED? if conn idx idx READ-RESULT @ REJECTION-STATUS REJECT exit then
    idx BODY-UNREAD? if 0 idx KEEP-ALIVE! then
+   idx KEEP-ALIVE@ 0 <> if
+      PARK-LOCK TASK:GET
+      idx [: HOLD-ROW ;] [: PARK-UNLOCK ;] finally
+   then
    conn idx SENT 0= if construct served silent exit then
    idx KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;
@@ -483,54 +538,29 @@ private
    [: SERVE-ONE-RUN ;] [: SELF-SLOT ACCESS-LOG  SELF-SLOT SLOT-FINISH ;] finally ;
 
 
-: PARK-UNLOCK ( -- )
-   PARK-LOCK TASK:RELEASE ;
-
-
-: VACANT? ( n -- bool )
-   PARK-PHASE @
-   MATCH parking
-      vacant OF true ENDOF
-      polled OF false ENDOF
-   ;MATCH ;
-
-
-: VACATE ( n -- ) {: at:n :}
-   construct parking vacant at PARK-PHASE ! ;
-
-
-\ Under PARK-LOCK: the first vacant row, or -1 when every row is taken.
-: FREE-ROW ( -- n )
-   PARK-SLOTS 0 ?do i VACANT? if i unloop exit then loop
-   -1 ;
-
-
 \ The row's poll, armed by the worker into the listener's group.
 : ROW-POLL ( n -- AIO:ticket ) {: at:n :}
    at PARK-CONN @ TCP4:CONNECTION-FD AIO:READABLE IDLE-MS @ >MS at LISTENING
    AIO:POLL-INTO ;
 
 
-\ Under PARK-LOCK: true once the connection is a polled row and no longer the
-\ slot's. PARK-CONN is stored before the poll: UNPARK reads it once that fires.
+\ Under PARK-LOCK: true once the slot's held row is polled; a kept answer holds
+\ one. PARK-CONN is stored before the poll: UNPARK reads it once that fires.
 : PARK-PUT ( TCP4:connection n -- bool ) {: conn:TCP4:connection idx:n :}
    PARK-OPEN @ 0= if false exit then
-   FREE-ROW {: at:n :}
-   at 0 < if false exit then
+   idx HELD-ROW @ {: at:n :}
    conn at PARK-CONN !
    at [: ROW-POLL ;] catch {: code:n :}
    code 0<> if drop false exit then
    at PARK-TICKET !
    construct parking polled at PARK-PHASE !
+   -1 idx HELD-ROW !
    0 idx SERVING-LIVE !
    true ;
 
 
-\ The slot gives the connection up under the lock it is handed over in, and
-\ nothing there pauses, so no halt falls between: a worker's exit never closes
-\ a connection the listener holds. One that finds no row is closed here through
-\ the lingering close, so a next request already sent draws no reset over the
-\ answer the peer is still reading.
+\ Handed over under PARK-LOCK, where nothing pauses, so a worker's exit never
+\ closes a parked connection; one not parked takes the lingering close.
 : PARK-CONNECTION ( TCP4:connection n -- ) {: conn:TCP4:connection idx:n :}
    PARK-LOCK TASK:GET
    conn idx [: PARK-PUT ;] [: PARK-UNLOCK ;] finally
@@ -567,9 +597,10 @@ private
    SELF-SLOT {: idx:n :}
    conn idx SERVING !
    1 idx SERVING-LIVE !
+   -1 idx HELD-ROW !
    idx CONNECTION-RESET
-   conn idx SERVE-UNTIL-CLOSED
-   0 idx SERVING-LIVE ! ;
+   [: conn idx SERVE-UNTIL-CLOSED  0 idx SERVING-LIVE ! ;]
+   [: idx LET-GO ;] finally ;
 
 
 \ The quotations live in rows declared to hold quotations, which is the
@@ -991,6 +1022,7 @@ variable EXIT-HOOK-N
    at PARK-PHASE @
    MATCH parking
       vacant OF exit ENDOF
+      held OF exit ENDOF   \ its connection is the worker's
       polled OF at PARK-TICKET @ UNWAIT ENDOF
    ;MATCH
    at PARK-CONN @ CLOSE-CONNECTION
@@ -1252,11 +1284,16 @@ MEM-MAX-N NS-PER-MS / constant MAX-DEADLINE-MS
    0 JOB-N ! ;
 
 
-\ Every row left once no task is: those of a listener the stop killed, whose
-\ polls AIO gave back as that task ended.
+\ Every row left once no task is: a polled one of a listener the stop killed,
+\ whose poll AIO gave back as it ended; a held one's connection is its worker's.
 : DRAIN-PARKED ( -- )
    PARK-SLOTS 0 ?do
-      i VACANT? 0= if i PARK-CONN @ CLOSE-CONNECTION i VACATE then
+      i PARK-PHASE @
+      MATCH parking
+         vacant OF ENDOF
+         held OF i VACATE ENDOF
+         polled OF i PARK-CONN @ CLOSE-CONNECTION i VACATE ENDOF
+      ;MATCH
    loop ;
 
 

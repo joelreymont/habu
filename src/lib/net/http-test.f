@@ -60,6 +60,7 @@ package HTTP
    LEFT-COUNT atomic@ ;
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 : HTTP-TEST:FILLED ( -- n ) JOB-SLOTS 1+ ;
+: HTTP-TEST:ROWS ( -- n ) PARK-SLOTS ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
 \ A stop leaves the slot's late budget as its last deadline left it, so this
 \ answers once the server has stopped.
@@ -2441,6 +2442,34 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
    held TCP4:CLOSE DROP-TCP-STATUS ;
 
 
+HTTP-TEST:ROWS TYPED-BUFFER KEPT-CONN TCP4:connection
+
+
+: KEEP-ONE ( n -- ) {: at:n :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn at KEPT-CONN !
+   conn PING-KEPT ;
+
+
+\ Its own server: one worker parks the rows in order, and an idle bound far past
+\ the case's keeps them parked while one more keep-alive request is answered.
+: FULL-PARKING-CASE ( -- )
+   TRACE-RESET
+   LOOPBACK 0 ONE-WORKER LARGE-IDLE-MS SERVE-ON
+   HTTP-TEST:ROWS 0 ?do i KEEP-ONE loop
+   RAW-OPEN {: late:TCP4:connection :}
+   late PING-KEPT
+   s" a keep-alive answer with no parking row closes" T-LABEL
+   s" Connection: close" HAS? TTRUE
+   late CLOSED-WITHIN? TTRUE
+   late TCP4:CLOSE DROP-TCP-STATUS
+   s" and a parked connection still answers" T-LABEL
+   0 KEPT-CONN @ PING-KEPT
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   HTTP-TEST:ROWS 0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+
+
 HTTP-TEST:FILLED TYPED-BUFFER QUEUED-CONN TCP4:connection
 variable OPENED
 
@@ -3724,6 +3753,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    PARKED-WORKER-CASE
    SATURATED-STOP-CASE
    IDLE-STOP-CASE
+   FULL-PARKING-CASE
    IDLE-CALL-CASE
    FULL-QUEUE-CASE
    SENDING-PEER-CASE
