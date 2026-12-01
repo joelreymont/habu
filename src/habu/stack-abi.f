@@ -34,7 +34,7 @@ $4808 constant LOOP-BASE-CELL
 \ and an overflow would run into ordinary memory before faulting.
 PAGE-BYTES constant RETURN-BYTES
 RETURN-BYTES 8 / constant RETURN-CELLS
-32 constant LOOP-FRAME-BYTES
+16 constant LOOP-FRAME-BYTES
 PAGE-BYTES constant LOOP-BYTES
 LOOP-BYTES LOOP-FRAME-BYTES / constant LOOP-FRAMES
 
@@ -47,7 +47,7 @@ $48 constant CATCH-CAP
 $50 constant CATCH-BUSY
 $58 constant CATCH-ACTIVE
 $60 constant CATCH-IDX                \ x29 or r12, the innermost loop index
-$70 constant CATCH-BYTES
+$70 constant CATCH-BYTES  \ the cell at $68 keeps the frame a multiple of 16
 
 \ THE MACHINE STACK IS THE OS THREAD'S OWN, so its guard is the kernel's and its
 \ overflow faults with sp at or in that guard, where the kernel cannot build a

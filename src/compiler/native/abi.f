@@ -20,16 +20,11 @@ public
 
 \ `n` general registers from `base`, machine-free: a run crossing a reserved
 \ register is rejected by the contract that holds state in it (NEFF:ROUTINE).
-\ Only pressure fixtures state a run; production asks SCRATCH.
+\ Only pressure fixtures state a run.
 : POOL ( n n -- NEFF:gprs )
    {: base:n n:n :}
    NEFF:GPR-NONE
    n 0 ?do base i + NEFF:GPR-REG NEFF:GPR-WITH loop ;
-
-\ The set is not a run: src/habu/layout.f claims x19, x20, x26, x27 and x28, so
-\ it holds twenty-five registers on Linux and twenty-four on Darwin (x18).
-: SCRATCH ( -- NEFF:gprs )
-   A64M:MACHINE NEFF:GPR-ALL ;
 
 \ At n of zero the list is empty and an empty list is silent, so every constructor
 \ below declares NEFF-CONV:DSTACK rather than leaving the list to say it.
@@ -53,9 +48,6 @@ public
    NEFF:TRAITS-NONE
    NEFF:TRAITS-NONE NEFF-LINK:PRESERVED spills FRAME-FOR
    0 A64M:MACHINE NEFF:ROUTINE ;
-
-: LEAF ( NEFF:gprs n n -- NEFF:routine )
-   0 LEAF-FRAMED ;
 
 \ The direct-call trait is what the selector builds the frame and the link save
 \ from. `link preserved` does not change: a caller has to make it true.

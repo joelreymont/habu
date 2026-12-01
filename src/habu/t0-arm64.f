@@ -22,20 +22,11 @@
 \ quotation's address is an `adr` relative to its own site and `recurse` a
 \ `bl` to byte 0: neither files a row.
 \
-\ A loop frame holds the index, the limit and the x29 its push found, which
-\ LOOP-POP restores. The frame cell stays the index's home (`j` reads it); x29
-\ is a copy written beside every store of it. HELD says whether the code emitted
-\ next may read x29: a loop head sets it, and so do `i` and a step once they
-\ load it. Every call clears it, since the callee may run a loop, and so do
-\ LOOP-POP and a unit's start. MARK clears it too, since a back edge may come
-\ from code that wrote x29. A forward branch records HELD where it is emitted
-\ (BR-HELD), and RESOLVE keeps HELD only when both the branch and the code
-\ falling in held x29. Both hold the same frame's index: structured control
-\ lands a forward branch while the frame it was emitted in is innermost,
-\ `leave` and `?do`'s entry before that frame's LOOP-POP and a branch opened
-\ outside a loop after that loop's LOOP-POP. While HELD is clear, `i`, `loop`
-\ and `+loop` load x29 from the frame first. A rejected token discards the
-\ whole emission, and OPEN begins the next one clear.
+\ x29 holds the innermost open loop's index wherever its level is open, and
+\ every body preserves x29: LOOP-PUSH saves the x29 it finds in the frame it
+\ pushes, beside the limit, and LOOP-POP loads it back. So a call in a loop
+\ body leaves the index in x29, `j` reads the saved x29 of the innermost
+\ frame, and catch saves x29 for a throw to restore.
 
 require src/lib/error.f
 require src/lib/le.f
@@ -59,7 +50,7 @@ using PLACE
 16 constant TMP
 17 constant ADR
 30 constant LR
-29 constant IDX
+ENGINE-GPR:A64-INDEX constant IDX
 9 constant CB-ID                      \ x9, the stub's slot for its thunk
 4 constant INSN                       \ the bytes of one instruction word
 31 constant SP                        \ as a base or an add/sub operand
@@ -68,10 +59,10 @@ using PLACE
 
 \ Registers. x19 is the data stack and grows up. x19, x20 (XREG-RBASE), x26, x27
 \ and x28 are the engine's; compiled code writes none of them except x19 as
-\ the stack. x18 is Darwin's. x29 caches the innermost loop index, and any
-\ callee may write it. x16 and x17 are this file's temporaries, a literal and
-\ an address, and hold no value between two of its words. A body is entered
-\ by `bl` or `blr` and leaves by `ret` through x30.
+\ the stack. x18 is Darwin's. x29 is the innermost loop index. x16 and x17 are
+\ this file's temporaries, a literal and an address, and hold no value between
+\ two of its words. A body is entered by `bl` or `blr` and leaves by `ret`
+\ through x30.
 \
 \ The machine register of each vreg; an index past it throws E-LAYOUT-BOUNDS.
 NVREG TYPED-BUFFER REGS n
@@ -112,8 +103,6 @@ C-GT CC-GT CC>N CONDS !
 ' ENC-LSRI SH-RIGHT SHIFTER>N SH-RI !
 
 variable LINKED                       \ nonzero once this unit calls
-variable HELD                         \ nonzero while x29 holds the index
-DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 0 constant FORM-B
 1 constant FORM-BCOND
@@ -235,7 +224,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    ADR ADR TMP 3 ENC-ADD-LSL W ;
 
 \ ---- PLACE's hooks -----------------------------------------------------------
-: UNIT-RESET ( -- ) 0 LINKED !  0 HELD ! ;
+: UNIT-RESET ( -- ) 0 LINKED ! ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    LINKED @ if LR XZR SP -16 ENC-STPPRE buf W32+ then
@@ -558,7 +547,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 \ ---- calls -------------------------------------------------------------------
 : CALL ( n n -- )
    {: to:n loc:n :}
-   1 LINKED !  0 HELD !
+   1 LINKED !
    HERE-OFF NEMIT:CALL to loc PCALL+
    0 ENC-BL W ;
 
@@ -571,7 +560,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 
 : CALL-SELF ( -- )
-   1 LINKED !  0 HELD !
+   1 LINKED !
    HERE-OFF SELF+
    0 ENC-BL W ;
 
@@ -581,17 +570,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 \ A branch of the form, with its condition or register, to a raw offset or -1.
 : BRANCH ( n n n -- LABEL:branch )
-   INSN BR+ {: b:LABEL:branch :}
-   b LABEL:BRANCH>N {: k:n :}
-   k 1 + BR-HELD-RESERVE
-   HELD @ k BR-HELD !
-   b ;
-
-: RESOLVE ( LABEL:branch -- ) {: b:LABEL:branch :}
-   b LABEL:BRANCH>N BR-HELD @ HELD @ and HELD !
-   b PLACE:RESOLVE ;
-
-: MARK ( -- LABEL:head ) 0 HELD !  PLACE:MARK ;
+   INSN BR+ ;
 
 : FWD-JUMP ( -- LABEL:branch ) FORM-B 0 -1 BRANCH ;
 : FWD-BCOND ( n -- LABEL:branch ) FORM-BCOND swap -1 BRANCH ;
@@ -636,55 +615,36 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 : LTOP ( -- ) ADR XREG-RBASE LOOPSP-CELL ENC-LDR W ;
 : LTOP! ( -- ) ADR XREG-RBASE LOOPSP-CELL ENC-STR W ;
 
-\ The index and limit of the innermost frame, below LTOP's address.
--16 constant LIDX-OFF
+\ The saved x29 and the limit of the innermost frame, below LTOP's address.
+-16 constant LSAVED-OFF
 -8 constant LLIM-OFF
--32 constant LSAVE-OFF                \ the x29 a push found
 
 : LOOP-J ( vreg -- )
    {: d:vreg :}
    LTOP
-   d REG ADR LIDX-OFF STACK-ABI:LOOP-FRAME-BYTES - false XFER ;
-
-\ x17 the address past the innermost frame, and x29 its index unless HELD
-\ says it holds it already.
-: FRAME-IDX ( -- )
-   LTOP
-   HELD @ if exit then
-   IDX ADR LIDX-OFF false XFER
-   1 HELD ! ;
+   d REG ADR LSAVED-OFF false XFER ;
 
 : LOOP-PUSH ( vreg vreg -- )
    {: s:vreg l:vreg :}
    LTOP
    ADR ADR STACK-ABI:LOOP-FRAME-BYTES ENC-ADDI W
    LTOP!
-   s REG l REG ADR LIDX-OFF ENC-STP W
-   IDX ADR LSAVE-OFF true XFER
+   IDX l REG ADR LSAVED-OFF ENC-STP W
    IDX s REG ENC-MOV W ;
-
-\ The head binds with x29 holding the index: the entry arrives from LOOP-PUSH
-\ and every back edge from LOOP-NEXT or LOOP-STEP.
-: LOOP-OPEN ( vreg vreg bool -- )
-   LABEL:LOOP-OPEN  1 HELD ! ;
 
 : LOOP-POP ( -- )
    LTOP
-   IDX ADR LSAVE-OFF false XFER
+   IDX ADR LSAVED-OFF false XFER
    ADR ADR STACK-ABI:LOOP-FRAME-BYTES ENC-SUBI W
-   LTOP!
-   0 HELD ! ;
+   LTOP! ;
 
-: LOOP-I ( vreg -- )
-   HELD @ 0= if FRAME-IDX then
-   REG IDX ENC-MOV W ;
+: LOOP-I ( vreg -- ) REG IDX ENC-MOV W ;
 
 \ The step is x29's, so this target leaves the free vreg alone.
 : LOOP-NEXT ( vreg LABEL:head -- )
    nip {: m:LABEL:head :}
-   FRAME-IDX
    IDX IDX 1 ENC-ADDI W
-   IDX ADR LIDX-OFF true XFER
+   LTOP
    TMP ADR LLIM-OFF false XFER
    IDX TMP ENC-CMP W
    C-LT m BACK-BCOND ;
@@ -694,11 +654,10 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 : LOOP-STEP ( vreg vreg LABEL:head -- )
    {: s:vreg t:vreg m:LABEL:head :}
    s REG {: sr:n :}  t REG {: r:n :}
-   FRAME-IDX
+   LTOP
    TMP ADR LLIM-OFF false XFER
    r IDX TMP ENC-SUB W
    IDX IDX sr ENC-ADD W
-   IDX ADR LIDX-OFF true XFER
    TMP r sr ENC-ADD W
    TMP TMP r ENC-EOR W
    sr sr r ENC-EOR W
@@ -783,13 +742,13 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    ['] LOOP-POP k EMIT-LOOP-POP-XT !
    ['] LOOP-I k EMIT-LOOP-I-XT !
    ['] LOOP-J k EMIT-LOOP-J-XT !
-   ['] LOOP-OPEN k EMIT-LOOP-OPEN-XT !
+   ['] LABEL:LOOP-OPEN k EMIT-LOOP-OPEN-XT !
    ['] LABEL:LEAVE, k EMIT-LEAVE,-XT !
    ['] LABEL:LOOP-NEXT k EMIT-LOOP-NEXT-XT !
    ['] LABEL:LOOP-STEP k EMIT-LOOP-STEP-XT !
    ['] LABEL:LOOP-CLOSE k EMIT-LOOP-CLOSE-XT !
    ['] IMM? k EMIT-IMM?-XT !
-   ['] MARK k LABEL:MARK-XT !
+   ['] PLACE:MARK k LABEL:MARK-XT !
    ['] FWD-JUMP k LABEL:FWD-JUMP-XT !
    ['] FWD-ZERO k LABEL:FWD-ZERO-XT !
    ['] FWD-NE k LABEL:FWD-NE-XT !
@@ -799,7 +758,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    ['] BACK-JUMP k LABEL:BACK-JUMP-XT !
    ['] BACK-ZERO k LABEL:BACK-ZERO-XT !
    ['] BACK-CC k LABEL:BACK-CC-XT !
-   ['] RESOLVE k LABEL:RESOLVE-XT !
+   ['] PLACE:RESOLVE k LABEL:RESOLVE-XT !
    ['] ENTRY-EQ k LABEL:ENTRY-EQ-XT !
    ['] LOOP-NEXT k LABEL:LOOP-NEXT-XT !
    ['] LOOP-STEP k LABEL:LOOP-STEP-XT !

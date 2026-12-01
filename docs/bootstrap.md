@@ -119,8 +119,10 @@ calls a word hb carries (the linker) by a name or effect its own change gives
 it, a change to where the image writer puts what the tree's kernel reads,
 such as the GOT's offset in the read-write tail (the link writes with the
 running hb's writer, src/habu/link-data.f EMIT-IMAGE, while the kernel build
-loads the tree's src/os/linux/elf.f), or a change to which files a build
-loads or their order, needs a stage: the tool itself runs the words hb carries
+loads the tree's src/os/linux/elf.f), a change that makes compiled code rely
+on a register that bodies the running hb lowered do not keep (the loop index
+register), or a change to which files a build loads or their order, needs a
+stage: the tool itself runs the words hb carries
 (outside a build, `require` of a file hb carries loads nothing), though inside
 the build each `require` loads the tree's file (src/habu/linker.f
 REQUIRE-FRESH). Build the stage first, from a revision that adds the change but

@@ -598,9 +598,9 @@ ARCHES TYPED-BUFFER EMIT-LOOP-STEP-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
 \ The DO/LOOP frames live on the DATA loop stack, where `j`, catch and tier 0 find
-\ them through LOOPSP-CELL.
+\ them through LOOPSP-CELL; each target's T0 states a frame's layout.
 
-\ Push a frame of index s and limit l; pop the innermost frame.
+\ Push a loop's frame, starting at s with limit l; pop the innermost frame.
 : EMIT-LOOP-PUSH ( vreg vreg -- ) CUR @ EMIT-LOOP-PUSH-XT @ execute ;
 : EMIT-LOOP-POP ( -- ) CUR @ EMIT-LOOP-POP-XT @ execute ;
 

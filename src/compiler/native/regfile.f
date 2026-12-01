@@ -112,7 +112,6 @@ public
 
 \ ---- the description ---------------------------------------------------------
 \ The only constructor; every reader takes a value that passed through it.
-\ NABI:SCRATCH in abi.f is the convention's allocatable set, not a machine fact.
 : FILE ( n NREGFILE:regs NREGFILE:regs n NREGFILE:regs NREGFILE:regs n -- NREGFILE:file )
    {: gn:n gr:NREGFILE:regs gc:NREGFILE:regs
       fn:n fr:NREGFILE:regs fc:NREGFILE:regs w:n :}

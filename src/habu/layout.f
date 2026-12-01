@@ -8,7 +8,8 @@
 
 \ The general registers the running engine occupies.
 \ A compiled routine that writes one of these destroys the engine, except
-\ X64-INDEX, which any callee may write.
+\ A64-INDEX and X64-INDEX, the loop index, which each routine restores before
+\ it returns.
 \ A register claimed here is rejected by every GPR allocation path.
 \ Both targets' registers are declared on every target: this file cannot branch
 \ at top level and an ARM64 engine emits x86-64 code.
@@ -16,8 +17,10 @@ package ENGINE-GPR
 public
 
 19 constant A64-DSTACK
+29 constant A64-INDEX
 
 1 A64-DSTACK lshift
+1 A64-INDEX lshift or
 1 XREG-RBASE lshift or
 1 DBASE lshift or
 1 NDICT lshift or
@@ -26,7 +29,7 @@ constant A64-MASK
 
 \ Each is the twin of the ARM64 register named beside it.
 3 constant X64-DSTACK          \ rbx, the data stack pointer: A64-DSTACK
-12 constant X64-INDEX          \ r12, the innermost loop index: t0-arm64's x29
+12 constant X64-INDEX          \ r12, the innermost loop index: A64-INDEX
 5 constant X64-RBASE           \ rbp, the user area: XREG-RBASE, x20
 13 constant X64-DBASE          \ r13, the code region the records live in: DBASE
 14 constant X64-NDICT          \ r14, the dictionary record count: NDICT

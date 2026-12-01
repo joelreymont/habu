@@ -15,20 +15,11 @@
 \ it alone. While it is clear a zero is loaded by an xor, which writes the
 \ codes; while it is set, by a mov, which does not.
 \
-\ A loop frame holds the index, the limit and the r12 its push found, which
-\ LOOP-POP restores. The frame cell stays the loop index's home (`j` reads it);
-\ r12 is a copy written beside every store of it. HELD says whether the code
-\ emitted next may read r12: a loop head sets it, and so do `i` and a step once
-\ they load it. Every call clears it, since the callee may run a loop, and so
-\ do LOOP-POP and a unit's start. MARK clears it too, since a back edge may
-\ come from code that wrote r12. A forward branch records HELD where it is
-\ emitted (BR-HELD), and RESOLVE keeps HELD only when both the branch and the
-\ code falling in held r12, or takes the branch's alone after GONE. Both hold
-\ the same frame's index: structured control lands a forward branch while the
-\ frame it was emitted in is innermost, `leave` and `?do`'s entry before that
-\ frame's LOOP-POP and a branch opened outside a loop after that loop's
-\ LOOP-POP. While HELD is clear, `i`, `loop` and `+loop` load r12 from the
-\ frame first.
+\ r12 holds the innermost open loop's index wherever its level is open, and
+\ every body preserves r12: LOOP-PUSH saves the r12 it finds in the frame it
+\ pushes, beside the limit, and LOOP-POP loads it back. So a call in a loop
+\ body leaves the index in r12, `j` reads the saved r12 of the innermost
+\ frame, and catch saves r12 for a throw to restore.
 \
 \ AHEAD says by how many cells the data stack's top lies above rbx, negative
 \ below: x86-64 has no writeback, so a push or pop moves AHEAD and SETTLE emits
@@ -96,12 +87,10 @@ using PLACE
    E-OPERAND throw ;
 
 variable FLAGS                        \ nonzero while the condition codes are held
-variable HELD                         \ nonzero while r12 holds the index
 variable AHEAD
 variable STEPPED                      \ nonzero when the last access moved rbx
 variable GONE                         \ nonzero while the code emitted next is unreachable
 DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
-DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 0 constant FORM-JMP
 1 constant FORM-JCC
@@ -109,8 +98,8 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 : SINK ( -- ^VEC:vector<u8> ) RAW @ ;
 
 \ A body's contract: rbp is DATA, rbx the data stack pointer, r12 the loop
-\ index, which any callee may write, and r13-r15 the other engine registers;
-\ compiled code writes rbx as the stack and r12, and none of the others. The
+\ index and r13-r15 the other engine registers; compiled code writes rbx as
+\ the stack and r12 as the loop words do, and none of the others. The
 \ vregs are rcx rdx rsi rdi r8-r11; rax is this file's temporary and holds no
 \ value between two of its words. A body is entered by `call`, leaves by `ret`
 \ and saves nothing; its frame on the machine stack is its own cells rounded to
@@ -205,7 +194,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    DSP AHEAD @ k + CELL * MEM-OFF ;
 
 \ ---- PLACE's hooks -----------------------------------------------------------
-: UNIT-RESET ( -- ) 0 FLAGS !  0 HELD !  0 AHEAD !  0 STEPPED !  0 GONE ! ;
+: UNIT-RESET ( -- ) 0 FLAGS !  0 AHEAD !  0 STEPPED !  0 GONE ! ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    bytes 0= if exit then
@@ -656,7 +645,6 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 \ ---- calls -------------------------------------------------------------------
 : CALL ( n n -- ) {: to:n loc:n :}
    SETTLE
-   0 HELD !
    HERE-OFF NEMIT:CALL to loc PCALL+
    0 >REL SINK ENC-CALL-REL32 ;
 
@@ -668,7 +656,6 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 
 : CALL-SELF ( -- )
    SETTLE
-   0 HELD !
    HERE-OFF SELF+
    0 >REL SINK ENC-CALL-REL32 ;
 
@@ -681,23 +668,20 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    to 0 >= if SETTLE then
    form arg to BRANCH-HOLE BR+ {: b:LABEL:branch :}
    b LABEL:BRANCH>N {: k:n :}
-   k 1 + BR-AHEAD-RESERVE  k 1 + BR-HELD-RESERVE
+   k 1 + BR-AHEAD-RESERVE
    AHEAD @ k BR-AHEAD !
-   HELD @ k BR-HELD !
    b ;
 
 : RESOLVE ( LABEL:branch -- ) {: b:LABEL:branch :}
    b LABEL:BRANCH>N {: k:n :}
    k BR-AHEAD @ {: a:n :}
-   k BR-HELD @ {: h:n :}
-   GONE @ if a AHEAD !  h HELD !
-   else AHEAD @ a - RBX+  h HELD @ and HELD ! then
+   GONE @ if a AHEAD ! else AHEAD @ a - RBX+ then
    0 GONE !
    b PLACE:RESOLVE ;
 
 : MARK ( -- LABEL:head )
    GONE @ if 0 AHEAD ! else SETTLE then
-   0 HELD !  0 GONE !  PLACE:MARK ;
+   0 GONE !  PLACE:MARK ;
 
 : FWD-JUMP ( -- LABEL:branch ) FORM-JMP 0 -1 BRANCH  1 GONE ! ;
 
@@ -785,57 +769,38 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
 : LTOP! ( r64 -- ) {: r:r64 :}
    r DATA-REG LOOPSP-CELL MEM-OFF SINK ENC-MOV-MR ;
 
-\ The index and limit of the innermost frame, below LTOP's address.
--16 constant LIDX-OFF
+\ The saved r12 and the limit of the innermost frame, below LTOP's address.
+-16 constant LSAVED-OFF
 -8 constant LLIM-OFF
--32 constant LSAVE-OFF                \ the r12 a push found
 
 : LOOP-J ( vreg -- )
    {: d:vreg :}
    RAX LTOP
-   d REG RAX LIDX-OFF STACK-ABI:LOOP-FRAME-BYTES - MEM-OFF SINK ENC-MOV-RM ;
-
-\ rax the address past the innermost frame, and r12 its index unless HELD
-\ says it holds it already.
-: FRAME-IDX ( -- )
-   RAX LTOP
-   HELD @ if exit then
-   IDX RAX LIDX-OFF MEM-OFF SINK ENC-MOV-RM
-   1 HELD ! ;
+   d REG RAX LSAVED-OFF MEM-OFF SINK ENC-MOV-RM ;
 
 : LOOP-PUSH ( vreg vreg -- )
    {: s:vreg l:vreg :}
    RAX LTOP
    RAX STACK-ABI:LOOP-FRAME-BYTES >IMM8 SINK ENC-ADD-RI8
    RAX LTOP!
-   s REG RAX LIDX-OFF MEM-OFF SINK ENC-MOV-MR
+   IDX RAX LSAVED-OFF MEM-OFF SINK ENC-MOV-MR
    l REG RAX LLIM-OFF MEM-OFF SINK ENC-MOV-MR
-   IDX RAX LSAVE-OFF MEM-OFF SINK ENC-MOV-MR
    IDX s REG SINK ENC-MOV-RR ;
-
-\ The head binds with r12 holding the index: the entry arrives from LOOP-PUSH
-\ and every back edge from LOOP-NEXT or LOOP-STEP.
-: LOOP-OPEN ( vreg vreg bool -- )
-   LABEL:LOOP-OPEN  1 HELD ! ;
 
 : LOOP-POP ( -- )
    RAX LTOP
-   IDX RAX LSAVE-OFF MEM-OFF SINK ENC-MOV-RM
+   IDX RAX LSAVED-OFF MEM-OFF SINK ENC-MOV-RM
    DATA-REG LOOPSP-CELL MEM-OFF
-   STACK-ABI:LOOP-FRAME-BYTES negate >IMM8 SINK ENC-ADD-MI8
-   0 HELD ! ;
+   STACK-ABI:LOOP-FRAME-BYTES negate >IMM8 SINK ENC-ADD-MI8 ;
 
-: LOOP-I ( vreg -- )
-   HELD @ 0= if FRAME-IDX then
-   REG IDX SINK ENC-MOV-RR ;
+: LOOP-I ( vreg -- ) REG IDX SINK ENC-MOV-RR ;
 
 \ The step is r12's, so this target leaves the free vreg alone.
 : LOOP-NEXT ( vreg LABEL:head -- )
    nip {: m:LABEL:head :}
    SETTLE
-   FRAME-IDX
    IDX SINK ENC-INC
-   IDX RAX LIDX-OFF MEM-OFF SINK ENC-MOV-MR
+   RAX LTOP
    IDX RAX LLIM-OFF MEM-OFF SINK ENC-CMP-RM
    C-L m BACK-JCC ;
 
@@ -845,11 +810,10 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    {: s:vreg t:vreg m:LABEL:head :}
    s REG {: sr:r64 :}  t REG {: r:r64 :}
    SETTLE
-   FRAME-IDX
+   RAX LTOP
    r IDX SINK ENC-MOV-RR
    r RAX LLIM-OFF MEM-OFF SINK ENC-SUB-RM
    IDX sr SINK ENC-ADD-RR
-   IDX RAX LIDX-OFF MEM-OFF SINK ENC-MOV-MR
    RAX r SINK ENC-MOV-RR
    RAX sr SINK ENC-ADD-RR
    RAX r SINK ENC-XOR-RR
@@ -936,7 +900,7 @@ DYNAMIC-BUFFER BR-HELD n              \ the HELD each branch was emitted under
    ['] LOOP-POP k EMIT-LOOP-POP-XT !
    ['] LOOP-I k EMIT-LOOP-I-XT !
    ['] LOOP-J k EMIT-LOOP-J-XT !
-   ['] LOOP-OPEN k EMIT-LOOP-OPEN-XT !
+   ['] LABEL:LOOP-OPEN k EMIT-LOOP-OPEN-XT !
    ['] LABEL:LEAVE, k EMIT-LEAVE,-XT !
    ['] LABEL:LOOP-NEXT k EMIT-LOOP-NEXT-XT !
    ['] LABEL:LOOP-STEP k EMIT-LOOP-STEP-XT !

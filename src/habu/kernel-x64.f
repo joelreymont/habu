@@ -113,10 +113,10 @@ variable REWIND-NDICT-CELL
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
 
 \ A BODY'S CONTRACT. rbp is DATA, rbx the data stack, r13-r15 the other VM
-\ registers and r12 the loop index, which any callee may write; rax rcx rdx rsi
-\ rdi and r8-r11 are scratch. A body is entered by `call` and leaves by the
-\ `ret` PRIM appends, so it calls a helper without a frame: one definer serves
-\ where habu1.f needs FPRIM and FPRIM-L.
+\ registers and r12 the loop index, which each body restores before it returns;
+\ rax rcx rdx rsi rdi and r8-r11 are scratch. A body is entered by `call` and
+\ leaves by the `ret` PRIM appends, so it calls a helper without a frame: one
+\ definer serves where habu1.f needs FPRIM and FPRIM-L.
 \
 \ The row being registered. Every body registers under a name src/habu/prims.f
 \ specifies: SPEC-CHECK checks each body, and ENGINE-PRIMS:COMPLETE rejects a
@@ -753,12 +753,14 @@ public
 \ in rdi rsi rdx rcx r8 r9 and xmm0..7, and the r10 cells at rax (a count >= 0)
 \ as its stack arguments; the answer is in rax/rdx or xmm0. al is set to n, the
 \ bound on vector arguments a variadic callee reads to decide whether it saves
-\ xmm0..7. The entry rsp waits in r12, so a fault in the copy throws with the
-\ data stack pointer in its register. The other VM registers survive by the
-\ callee-saved rule; rax rcx rdx rsi rdi, r8-r12 and the XMM registers do not.
-\ No private cell occupies the published Habu data stack while C calls back.
+\ xmm0..7. The loop index is pushed and r12 holds the rsp under it, so a fault
+\ in the copy throws with the data stack pointer in its register. The other VM
+\ registers survive by the callee-saved rule; rax rcx rdx rsi rdi, r8-r11 and
+\ the XMM registers do not. No private cell occupies the published Habu data
+\ stack while C calls back.
 : SYSV-CALL, ( n -- ) {: vecs:n :}
    X64CODE:LBL X64CODE:LBL {: copy:label called:label :}
+   INDEX-REG ASM-SINK ENC-PUSH
    INDEX-REG RSP ASM-SINK ENC-MOV-RR
    R11 ASM-SINK ENC-PUSH
    R11 R10 ASM-SINK ENC-MOV-RR  R11 3 >IMM8 ASM-SINK ENC-SHL-RI8
@@ -771,10 +773,11 @@ public
    R11 RSP R10 CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
    C-NE copy JCC,
    called X64CODE:LBL,
-   R11 INDEX-REG CELL negate MEM-OFF ASM-SINK ENC-MOV-RM  \ the function below the entry rsp
+   R11 INDEX-REG CELL negate MEM-OFF ASM-SINK ENC-MOV-RM  \ the function, under the saved r12
    RAX vecs IMM32,
    R11 ASM-SINK ENC-CALL-REG
-   RSP INDEX-REG ASM-SINK ENC-MOV-RR ;
+   RSP INDEX-REG ASM-SINK ENC-MOV-RR
+   INDEX-REG ASM-SINK ENC-POP ;
 
 \ Call the C function at rax with its integer register arguments only:
 \ SYSV-CALL,'s zero-cell case, with no vector arguments.
@@ -783,8 +786,8 @@ public
 
 \ The catch frame, STACK-ABI:CATCH-BYTES on the machine stack and chained
 \ through HND-CELL, laid out as habu1.f BCATCH lays it. The shared ABI names
-\ its saved pending definition, stack extent and output-device cells;
-\ the remaining byte offsets are below.
+\ its saved pending definition, stack extent, output-device cells and loop
+\ index register; the remaining byte offsets are below.
 0 constant CATCH-PREV       \ the handler this one hides
 8 constant CATCH-DSP        \ the data stack pointer once the xt is popped
 16 constant CATCH-MSP       \ rsp at CAUGHT,'s entry, above the frame
@@ -941,7 +944,7 @@ private
    RCX RSP STACK-ABI:CATCH-BUSY MOV-STORE,
    RCX DATA-REG GENIO-ABI:ACTIVE-CELL MOV-LOAD,
    RCX RSP STACK-ABI:CATCH-ACTIVE MOV-STORE,
-   R12 RSP STACK-ABI:CATCH-IDX MOV-STORE,
+   INDEX-REG RSP STACK-ABI:CATCH-IDX MOV-STORE,
    RSP DATA-REG HND-CELL MOV-STORE,
    CALLABLE,  RAX ASM-SINK ENC-CALL-REG
    RCX RSP CATCH-PREV MOV-LOAD,  RCX DATA-REG HND-CELL MOV-STORE,
@@ -974,7 +977,7 @@ private
    RCX DATA-REG GENIO-ABI:ACTIVE-CELL MOV-STORE,
    RCX RDX CATCH-RDEPTH MOV-LOAD,  RCX DATA-REG RSP-CELL MOV-STORE,
    RCX RDX CATCH-LTOP MOV-LOAD,  RCX DATA-REG LOOPSP-CELL MOV-STORE,
-   R12 RDX STACK-ABI:CATCH-IDX MOV-LOAD,
+   INDEX-REG RDX STACK-ABI:CATCH-IDX MOV-LOAD,
    RCX RDX CATCH-PREV MOV-LOAD,  RCX DATA-REG HND-CELL MOV-STORE,
    RCX RDX CATCH-RET MOV-LOAD,
    RSI RDX CATCH-RESUME MOV-LOAD,

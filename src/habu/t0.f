@@ -1122,9 +1122,9 @@ variable PENDING
    1 DEAD ! ;
 
 \ ---- loops -------------------------------------------------------------------
-\ The index's home is the runtime frame EMIT-LOOP-PUSH makes. EMIT-LOOP-CLOSE
-\ lands the `leave` exits and the `?do` entry on the frame's pop, so every way
-\ out leaves through that pop in the level's layout.
+\ EMIT-LOOP-PUSH makes the level's runtime frame. EMIT-LOOP-CLOSE lands the
+\ `leave` exits and the `?do` entry on the frame's pop, so every way out leaves
+\ through that pop in the level's layout.
 \ A `do` level's layout L is the virtual stack under the start and limit, so it
 \ holds at most EMIT-VREGS - 2 entries: the closer's step and scratch vregs lie
 \ outside it, and the emitter's loop words touch no other vreg.
