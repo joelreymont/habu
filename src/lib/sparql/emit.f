@@ -1110,11 +1110,14 @@ defer EXISTS-SQL ( ^plan n -- )
 \ is rejected under backslash_quote off and unsafe in a multibyte encoding.
 : +ESCAPED ( ^rel str -- )
    {: v:^ t:str :}
-   t STR:LEN 0 ?do
+   0 t STR:LEN 0 ?do
       t STR:DATA i + c@ {: b:n :}
-      b [char] \ = b [char] ' = or if b v +BYTE c! then
-      b v +BYTE c!
-   loop ;
+      b [char] \ = b [char] ' = or if
+         {: from:n :} v t from i 1+ from - STR:SLICE +SQL
+         b v +BYTE c! i 1+
+      then
+   loop {: from:n :}
+   v t from t STR:LEN from - STR:SLICE +SQL ;
 
 \ Appends the description's JSON term as an E'' literal, untyped.
 : +TERM-STRING ( ^rel str -- )
@@ -2776,9 +2779,11 @@ STRUCTURE pruning DERIVE addr
       then
    loop false ;
 
-\ Of the records, the first of each different slot k, in the work arena.
+\ Of the records, the first of each different slot k: one record is its
+\ own, else a list in the work arena.
 : DISTINCT-AT ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
    {: plan recs:^ k:n :}
+   recs LEN 1 = if recs exit then
    INDEXES recs LEN 0 ?do
       recs i VEC:AT @ {: r:n :}
       {: out:^ :}
@@ -3770,7 +3775,8 @@ STRUCTURE fixes DERIVE addr
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
    else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
-   plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
+   \ Room for one occurrence of each part.
+   plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
    from where plan occs where more JOINS r INIT-RELATION
    work mark ARENA:CUT ;
@@ -4465,7 +4471,7 @@ STRUCTURE wrap DERIVE addr
    {: plan triple:n recs:^ b:^ :}
    b RELATION-WHERE @ {: where:^ :}
    plan plan recs 0 VEC:AT @ SOURCE@ where +ROWS-OK
-   plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
+   plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 1 SLOTS-SQL
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
 
