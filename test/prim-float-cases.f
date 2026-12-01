@@ -2,7 +2,7 @@
 \ in table order, as test/prim-cases.f holds the integer rows; the file defines
 \ no word. Columns are integers: a runner passes each input through s>f and each
 \ real answer through f>s, except s>f's input and f>s's answer. A flag is 0 or
-\ 1. Fractional semantics belong to src/lib/float-test.f and f64 text.
+\ 1.
 
 \ A runner includes the file (never require) with CASES, ;CASES and the shapes
 \ NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R ( n n -- ) in scope; NN-N,

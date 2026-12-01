@@ -6,7 +6,7 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
-require src/lib/float.f
+require src/lib/f64-text.f
 require src/lib/argv.f
 require src/lib/time-cpu.f
 require src/lib/fd.f
@@ -139,9 +139,9 @@ variable BOUND-US                  \ ratchet floor in us; read only when a floor
 \ The mean carries the cores, so ratchet on a quiet machine.
 
 : FLOOR-US ( str -- n )       \ "0.5" -> 500
-   STR>FLOAT MATCH option
-     none OF s" floor must be a decimal number of milliseconds" ARGV:FAIL ENDOF
-     some OF US-PER-MS s>f f* f>s ENDOF
+   F64-TEXT:PARSE MATCH result
+     ok OF US-PER-MS s>f f* f>s ENDOF
+     err OF drop s" floor must be a decimal number of milliseconds" ARGV:FAIL ENDOF
    ;MATCH ;
 
 : RATCHET ( -- )

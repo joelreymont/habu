@@ -8,7 +8,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/memory.f
 require src/lib/span.f
-require src/lib/float.f
+require src/lib/f64-text.f
 require src/lib/task.f
 require src/lib/pg.f
 require src/lib/vector.f
@@ -282,9 +282,9 @@ public
 : COL-REAL ( PG:result n -- PG:result r ) {: c:n :}
    0 >ROW c >COL NOT-BINARY
    0 >ROW c >COL NULL? if 0.0 exit then
-   c CELL$ STR>FLOAT MATCH option
-      none OF E-ROW throw ENDOF
-      some OF ENDOF
+   c CELL$ F64-TEXT:PARSE MATCH result
+      ok OF ENDOF
+      err OF drop E-ROW throw ENDOF
    ;MATCH ;
 
 

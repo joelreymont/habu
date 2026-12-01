@@ -4,7 +4,6 @@
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
-require src/lib/float.f
 require src/lib/memory.f
 require src/lib/ffi-abi.f
 require src/lib/log.f
@@ -13,6 +12,7 @@ require src/lib/time-cpu.f
 require src/lib/json.f
 require src/lib/reason.f
 require src/lib/fmt.f
+require src/lib/ieee754.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/ending.f
@@ -362,12 +362,24 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    s" READ-U64 on a string throws E-JSON-READ-STATE" T-LABEL
    [: JRT-HI-SRC$ JRT-U64-OF ;] E-JSON-READ-STATE TTHROWSQ ;
 
+: JRT-FLOAT-BITS ( str n -- ) {: want:n :}
+   JRT-OPEN-A
+   JSON:READ-NEXT JSON:T-FLOAT T=
+   JSON:READ-FLOAT IEEE754:F64>BITS want T=
+   JSON:READ-CLOSE ;
+
+: JRT-FLOAT-OF ( str -- )
+   JRT-OPEN-A JSON:READ-NEXT drop JSON:READ-FLOAT drop JSON:READ-CLOSE ;
+
 : JRT-TEST-FLOATS ( -- )
    s" READ-FLOAT reads fractions and exponents" T-LABEL
    s" 3.14" 3.14 JRT-SCALAR-FLOAT
    s" 1e9" 1000000000.0 JRT-SCALAR-FLOAT
    s" -2.5E-3" -0.0025 JRT-SCALAR-FLOAT
-   s" 0.5" 0.5 JRT-SCALAR-FLOAT ;
+   s" 0.5" 0.5 JRT-SCALAR-FLOAT
+   s" READ-FLOAT rounds past 18 fraction digits and rejects an overflow" T-LABEL
+   s" 0.0034733502503517667" $3F6C7424B77336DF JRT-FLOAT-BITS
+   [: s" 1e400" JRT-FLOAT-OF ;] E-JSON-READ-NUMBER TTHROWSQ ;
 
 : JRT-TEST-LITERALS ( -- )
    s" true, false and null read as their own token kinds" T-LABEL
@@ -981,10 +993,10 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    [: s" [1,2" s" [2]" JSON:VALUE= drop ;] E-JSON-READ-EOF TTHROWSQ
    [: s" [2]" s" [1,2" JSON:VALUE= drop ;] E-JSON-READ-EOF TTHROWSQ ;
 
-\ Numbers compare by value on their lexemes, past STR>FLOAT's digit and exponent
-\ limits; an exponent past a signed cell, stated or scaled, throws.
+\ Numbers compare by value on their lexemes; an exponent past a signed cell,
+\ stated or scaled, throws.
 : JRT-TEST-VALUE-EQ-NUMBERS ( -- )
-   s" VALUE= compares numbers by value past STR>FLOAT's digit and exponent limits" T-LABEL
+   s" VALUE= compares numbers by value" T-LABEL
    s" 0.0017453292519943296" s" 1.7453292519943296e-3" JSON:VALUE= TTRUE
    s" 1e400" s" 10E399" JSON:VALUE= TTRUE
    s" 100" s" 1e2" JSON:VALUE= TTRUE

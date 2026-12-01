@@ -5,7 +5,6 @@
 \ STORAGE CLASS. TASK-LOCAL: the work buffers. No conversion yields.
 
 require src/lib/error.f
-require src/lib/fmath.f
 require src/lib/ieee754.f
 require src/lib/memory.f
 require src/lib/string.f
@@ -26,6 +25,7 @@ private
 -9869 constant E-LAST
 -9860 s" a number needs more limbs than its capacity" ERROR:CODE E-LIMBS
 $7FFFFFFFFFFFFFFF constant MAGNITUDE-MASK
+$7FF0000000000000 constant EXPONENT-MASK
 \ FORMAT's work: its length cell at 112, its text at 128, its number at BIG-AT.
 \ PARSE's work is its number alone, of the limbs LIMBS gives.
 512 constant BIG-AT
@@ -261,7 +261,9 @@ public
 \ A shortest round-trip plain decimal, no terminator; equally close shortest
 \ decimals resolve away from zero, as Rust Display does.
 : FORMAT ( r ^u8 n -- result<n,fault> ) {: value:r out:^ capacity:n :}
-   value FMATH:FINITE? 0= if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
+   value IEEE754:F64>BITS MAGNITUDE-MASK and EXPONENT-MASK < 0= if
+      F64--TEXT-FAULT:NONFINITE RESULT:ERR exit
+   then
    capacity 0 < if F64--TEXT-FAULT:CAPACITY RESULT:ERR exit then
    value IEEE754:F64>BITS out capacity
    FORMAT-BYTES BYTES-ALLOC-LEN [: FORMAT-COPY ;] WITH-BYTES ;

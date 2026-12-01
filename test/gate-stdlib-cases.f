@@ -682,8 +682,7 @@ SUITE os-memory
    src/lib/os-memory-test.f
 ;SUITE
 
-SUITE float-parse
-   src/lib/float-test.f
+SUITE fmath
    src/lib/fmath-test.f
    src/lib/fmath-basis-test.f
 ;SUITE

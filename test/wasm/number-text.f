@@ -2,9 +2,8 @@
 \ reaches STEP through its checked entry, including JSON's float accessor.
 require src/lib/string.f
 require src/lib/fmt.f
-require src/lib/float.f
+require src/lib/f64-text.f
 require src/lib/json.f
-require src/lib/adt/option.f
 require src/lib/ieee754.f
 require src/lib/json/read.f
 
@@ -14,22 +13,21 @@ private
 TYPED-VARIABLE READER-SPACE JSON:cursor
 
 : PARSED? ( str -- bool )
-   STR>FLOAT MATCH option
-      none OF false ENDOF
-      some OF drop true ENDOF
+   F64-TEXT:PARSE MATCH result
+      ok OF drop true ENDOF
+      err OF drop false ENDOF
    ;MATCH ;
 
 : SHOW ( bool -- )
    if -1 else 0 then . ;
 
-\ Allow normalization's repeated binary64 scaling a relative error of 1e-12.
-\ This checks the persisted finite value, rather than only the text's shape.
+\ SB-SCI's 16 places are 17 significant digits, which name one double.
 : ROUNDTRIP? ( r -- bool )
    {: want:r :}
    SB-RESET want 16 FMT:SB-SCI
-   SB$ STR>FLOAT MATCH option
-      none OF false ENDOF
-      some OF want f- fabs want fabs f/ 0.000000000001 f< ENDOF
+   SB$ F64-TEXT:PARSE MATCH result
+      ok OF IEEE754:F64>BITS want IEEE754:F64>BITS = ENDOF
+      err OF drop false ENDOF
    ;MATCH ;
 
 : BAD-INF ( -- )

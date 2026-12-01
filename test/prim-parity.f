@@ -269,11 +269,8 @@ $3A constant COLON-B
    ns s" /mod" STR:= IF a b PRIM-REF:DIVREM EXIT THEN
    s" divmod reference" ns NO-ARM ;
 
-\ Source has no float literals: a float case is integers the arm converts with
-\ `s>f`/`f>s`, which pins presence and integral behaviour (fractional semantics:
-\ src/lib/float-test.f). RR-R, RR-F and R-R cast a double's bits instead,
-\ reaching infinities, NaN and signed zeros.
-\ No row of these has a reference, so the shapes run the primitive alone.
+\ RR-R, RR-F and R-R cast a double's bits, reaching infinities, NaN and signed
+\ zeros; no row of them has a reference, so the shapes run the primitive alone.
 : RR-R-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    a IEEE754:BITS>F64 b IEEE754:BITS>F64 {: x:r y:r :}
    ns s" f+" STR:= IF x y f+ IEEE754:F64>BITS EXIT THEN

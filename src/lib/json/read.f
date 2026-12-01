@@ -12,7 +12,7 @@ require src/lib/error.f
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/string.f
-require src/lib/float.f
+require src/lib/f64-text.f
 require src/lib/adt/option.f
 require src/lib/utf16.f
 require src/lib/utf8-scalar.f
@@ -34,7 +34,7 @@ ERROR:CODE E-JSON-READ-ESCAPE
 ERROR:CODE E-JSON-READ-SURROGATE
 -3905 s" a byte other than white space after the top-level value"
 ERROR:CODE E-JSON-READ-TRAILING
--3906 s" a malformed number token or an integer overflow"
+-3906 s" a malformed number token, or a number outside the reading word's range"
 ERROR:CODE E-JSON-READ-NUMBER
 -3907 s" the input ended where a value, container or key belongs"
 ERROR:CODE E-JSON-READ-EOF
@@ -1051,13 +1051,13 @@ private
    state CURSOR-KIND @ dup T-INT = swap T-FLOAT = or 0= if
       state s" a number" KIND-REJECT
    then
-   state RAW-SPAN$ STR>FLOAT MATCH option
-     none OF
-        state s" a number a binary64 float can be read from"
-        s" write the number with fewer digits or an exponent nearer zero"
+   state RAW-SPAN$ F64-TEXT:PARSE MATCH result
+     ok OF ENDOF
+     err OF
+        drop state s" a number a binary64 float can hold"
+        s" write a number of magnitude at most 1.7976931348623157e308"
         E-JSON-READ-NUMBER REJECT-TOKEN
      ENDOF
-     some OF ENDOF
    ;MATCH ;
 
 public
