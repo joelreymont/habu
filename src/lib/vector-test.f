@@ -152,10 +152,18 @@ TYPED-VARIABLE AL ALLOC:allocator
 : DELETE-SOME ( -- )
    FREES @ {: f0:n :}  TOP @ {: h:n :}  ALLOCS @ {: a0:n :}
    AL 3 [type] n VEC:NEW {: v:^ :}
-   ALLOCS @ a0 - 2 T=  LAST-N @ 3 cells T=
+   ALLOCS @ a0 - 1 T=
+   LAST-N @  [type] VEC:vector<n> width>n 3 cells +  >= TTRUE
+   v VEC:DELETE  FREES @ f0 - 1 T=  f0 FREED-AT @ h T= ;
+
+\ POOL puts the first growth's block right after the bare header NEW made.
+: DELETE-GROWN ( -- )
+   FREES @ {: f0:n :}  TOP @ {: h:n :}
+   AL 0 [type] n VEC:NEW {: v:^ :}
+   v VEC:PUSH drop
+   v 0 VEC:AT BYTE-VIEW NULL-PTR -  POOL NULL-PTR -  - {: d:n :}
    v VEC:DELETE  FREES @ f0 - 2 T=
-   f0 FREED-AT @  h [type] VEC:vector<n> width>n +  T=
-   f0 1 + FREED-AT @ h T= ;
+   f0 FREED-AT @ d T=  f0 1 + FREED-AT @ h T= ;
 
 : DELETE-NONE ( -- )
    FREES @ {: f0:n :}  TOP @ {: h:n :}  ALLOCS @ {: a0:n :}
@@ -164,14 +172,14 @@ TYPED-VARIABLE AL ALLOC:allocator
    v VEC:DELETE  FREES @ f0 - 1 T=  f0 FREED-AT @ h T= ;
 
 : DELETES ( -- )
-   s" VEC:DELETE frees the data, then the header, through the vector's allocator" T-LABEL
-   DELETE-SOME  DELETE-NONE ;
+   s" VEC:DELETE frees the header's block, and first the elements' block once growth moved them" T-LABEL
+   DELETE-SOME  DELETE-NONE  DELETE-GROWN ;
 
 : REJECTED ( -- )
-   s" a rejected data request frees the header" T-LABEL
-   FREES @ {: f0:n :}  TOP @ {: h:n :}  ALLOCS @ {: a0:n :}
+   s" a rejected request leaves nothing to free" T-LABEL
+   FREES @ {: f0:n :}  ALLOCS @ {: a0:n :}
    [: AL 1000 [type] n VEC:NEW drop ;] E-MEM-SIZE TTHROWSQ
-   ALLOCS @ a0 - 2 T=  FREES @ f0 - 1 T=  f0 FREED-AT @ h T= ;
+   ALLOCS @ a0 - 1 T=  FREES @ f0 - 0 T= ;
 
 : REJECTED-GROWTH ( -- )
    s" a growth the allocator rejects leaves the vector as it was" T-LABEL
@@ -207,9 +215,9 @@ MOST CELL * constant MODEL-BYTES
 MODEL-BYTES BUFFER: MODEL
 variable MODEL-LEN
 
-\ NEW makes two blocks and an operation at most one, of under twice MOST
+\ NEW makes one block and an operation at most one, of under twice MOST
 \ elements.
-OPS-MOST 2 +  MODEL-BYTES 2 * CELL +  * constant MOVER-BYTES
+OPS-MOST 1 +  MODEL-BYTES 2 * CELL +  * constant MOVER-BYTES
 MOVER-BYTES BUFFER: MOVER-POOL
 variable MOVER-TOP
 TYPED-VARIABLE MOVER ALLOC:allocator

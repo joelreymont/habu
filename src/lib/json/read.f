@@ -1635,17 +1635,20 @@ STRUCTURE keys DERIVE addr
    keys KEYS-PLACES @ VEC:DELETE
    keys KEYS-ROOM @ VEC:DELETE ;
 
-\ Each vector starts with element 0, so AT 0 is its base; the table's
-\ is its count, 0 keys held.
+\ The elements each vector starts with: the keys of a small document fit, so
+\ its parse grows no vector.
+32 constant KEYS-FIRST
+
+\ AT 0 is each vector's base; the table's is its count, 0 keys held.
 : KEYS-OPEN ( ^keys -- )
    {: keys:^ :}
    HEAP:ALLOCATOR {: al:^ :}
-   al 1 [type] n VEC:NEW keys KEYS-TABLE !
-   al 1 [type] n VEC:NEW keys KEYS-INDICES !
-   al 1 [type] n VEC:NEW keys KEYS-SPARE !
+   al KEYS-FIRST [type] n VEC:NEW keys KEYS-TABLE !
+   al KEYS-FIRST [type] n VEC:NEW keys KEYS-INDICES !
+   al KEYS-FIRST [type] n VEC:NEW keys KEYS-SPARE !
    al CLASS-COUNT 2 * [type] n VEC:NEW keys KEYS-CLASSES !
-   al 1 [type] n VEC:NEW keys KEYS-PLACES !
-   al 1 [type] u8 VEC:NEW keys KEYS-ROOM ! ;
+   al KEYS-FIRST [type] n VEC:NEW keys KEYS-PLACES !
+   al KEYS-FIRST cells [type] u8 VEC:NEW keys KEYS-ROOM ! ;
 
 : RUN-KEYS ( R ^keys [ R ^keys -- S ] -- S )
    over KEYS-OPEN execute ;

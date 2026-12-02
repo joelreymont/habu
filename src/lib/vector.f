@@ -1,6 +1,9 @@
 \ vector.f - package VEC: a typed vector<t> that takes its elements from an
 \ allocator it keeps and grows through it. COUNT elements are live; growth
 \ doubles the room the block holds, so n pushes make about log2 n resize calls.
+\ NEW takes one block, the header with the first elements after it; the first
+\ growth moves the elements to a block of their own, which later growth
+\ resizes. The header never moves.
 \ A bad count is E-VEC-CAPACITY. AT trusts its index: the caller keeps it within
 \ 0 to COUNT - 1.
 \ STORAGE CLASS. CALLER-OWNED: the caller frees a vector with DELETE.
@@ -18,14 +21,16 @@ MEM-MAX-CELLS constant VEC-MAX-CELLS
 public
 
 \ A typed vector: its allocator, its elements' bytes, their count, the elements
-\ the bytes hold and the bytes each takes. The bytes of elements from count to
-\ room are zero. No field holds a `t`, so every vector<t> has one layout.
+\ the bytes hold, the bytes each takes and whether the bytes share the header's
+\ block. The bytes of elements from count to room are zero. No field holds a
+\ `t`, so every vector<t> has one layout.
 STRUCTURE vector<t> OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD data ^u8
    FIELD count n
    FIELD room n
    FIELD width n
+   FIELD shared bool
 ;STRUCTURE
 
 private
@@ -33,6 +38,10 @@ private
 CAST: >ELEM ( ^u8 -- ^t )
 CAST: >VECTOR ( ^u8 -- ^vector<t> )
 CAST: VECTOR> ( ^vector<t> -- ^u8 )
+
+\ The header's bytes, a multiple of 16 so the elements after it keep the
+\ alignment of a heap block.
+: HEAD ( -- n ) [type] vector<u8> width>n 15 + -16 and ;
 
 \ The most elements of n bytes that VEC-MAX-CELLS cells hold. COUNT and the
 \ room passed CHECK-COUNT when they were set, so RESERVE and ENSURE skip its
@@ -50,13 +59,26 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    r  v VECTOR-WIDTH @ MOST 2 /  > if k exit then
    k  r 2 *  max ;
 
+\ The block holds r elements, at least COUNT. Elements in the header's block
+\ stay there for no more room than it holds, else move to a block of their own.
+: REBLOCK ( ^vector<t> n -- )
+   {: v:^ r:n :}
+   v VECTOR-WIDTH @ {: w:n :}
+   v VECTOR-ALLOCATOR @ {: al:^ :}
+   v VECTOR-SHARED @ if
+      r v VECTOR-ROOM @ <= if r v VECTOR-ROOM ! exit then
+      al r w * ALLOC:BYTES drop {: p:^ :}
+      v VECTOR-DATA @  p  v VECTOR-COUNT @ w *  BYTE-COPY
+      p v VECTOR-DATA !  false v VECTOR-SHARED !
+   else
+      al  v VECTOR-DATA @  v VECTOR-ROOM @ w *  r w *
+      ALLOC:RESIZE drop  v VECTOR-DATA !
+   then
+   r v VECTOR-ROOM ! ;
+
 : GROW ( ^vector<t> n -- )
    {: v:^ k:n :}
-   v k ROOM-FOR {: r:n :}
-   v VECTOR-WIDTH @ {: w:n :}
-   v VECTOR-ALLOCATOR @  v VECTOR-DATA @  v VECTOR-ROOM @ w *  r w *
-   ALLOC:RESIZE drop  v VECTOR-DATA !
-   r v VECTOR-ROOM ! ;
+   v  v k ROOM-FOR  REBLOCK ;
 
 : CUT ( ^vector<t> n -- )
    {: v:^ k:n :}
@@ -66,15 +88,13 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    k v VECTOR-COUNT ! ;
 
 \ k zeroed elements of wn bytes each, or E-VEC-CAPACITY for a negative k or more
-\ bytes than VEC-MAX-CELLS cells; a rejected data request frees the header, then
-\ rethrows.
+\ bytes than VEC-MAX-CELLS cells.
 : MAKE ( ^ALLOC:allocator n n -- ^vector<t> )
    {: al:^ k:n wn:n :}
    k wn CHECK-COUNT
-   al [type] vector<u8> width>n ALLOC:BYTES drop >VECTOR {: v:^ :}
+   al HEAD k wn * + ALLOC:BYTES drop >VECTOR {: v:^ :}
    al v VECTOR-ALLOCATOR !
-   [: al k wn * ALLOC:BYTES drop v VECTOR-DATA ! ;] catch {: code:n :}
-   code 0<> if al v VECTOR> ALLOC:FREE code throw then
+   k wn * 0<> if  v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !  then
    k v VECTOR-COUNT !  k v VECTOR-ROOM !  wn v VECTOR-WIDTH !
    v ;
 
@@ -96,7 +116,7 @@ public
    {: v:^ :}
    v NULL-PTR = if exit then
    v VECTOR-ALLOCATOR @ {: al:^ :}
-   al v VECTOR-DATA @ ALLOC:FREE
+   v VECTOR-SHARED @ 0= if al v VECTOR-DATA @ ALLOC:FREE then
    al v VECTOR> ALLOC:FREE ;
 
 \ Room for n elements, COUNT kept; the block may move. Until COUNT passes n,
@@ -155,12 +175,8 @@ public
 \ move.
 : TRIM ( ^vector<t> n -- )
    {: v:^ k:n :}
-   v VECTOR-WIDTH @ {: w:n :}
-   k w CHECK-COUNT
-   k v VECTOR-COUNT @ max {: r:n :}
-   v VECTOR-ALLOCATOR @  v VECTOR-DATA @  v VECTOR-ROOM @ w *  r w *
-   ALLOC:RESIZE drop  v VECTOR-DATA !
-   r v VECTOR-ROOM ! ;
+   k v VECTOR-WIDTH @ CHECK-COUNT
+   v  k v VECTOR-COUNT @ max  REBLOCK ;
 
 \ Reserves room for n elements and answers where the bytes at the address lie
 \ afterwards: an address in the old block, live elements or not, keeps its offset.
