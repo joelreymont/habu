@@ -17,10 +17,13 @@
 \ its entry sets bit 63 (present) or 62 (swapped). Bit 55 (soft-dirty) can be
 \ set on a page never touched, so the mask names those two only. A read that
 \ fails throws FS's code. On macOS it answers the whole range as one run.
+\ On Windows, whose data region commits a page on its first read or write, it
+\ answers the runs of VirtualQuery's regions whose State is MEM_COMMIT,
+\ adjacent ones merged; a VirtualQuery that answers 0 throws E-TOUCHED.
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads the file, or on
 \ Windows the status record, into a MEM:WITH-BYTES scope, PAGE-SIZE on Windows
-\ the system record into one, TOUCHED+ the entries into one and its walk into
-\ a MEM:WITH-RECORD.
+\ the system record into one, TOUCHED+ the entries, or on Windows the region
+\ record, into one and its walk into a MEM:WITH-RECORD.
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
@@ -37,13 +40,13 @@ private
 -9319 constant E-LAST
 public
 -9310 s" the host reports no available memory" ERROR:FAULT E-AVAILABLE
+-9311 s" the host cannot say which pages of a range are touched" ERROR:FAULT E-TOUCHED
 
 private
 
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) ;FUNCTION
-[then]
 
 16384 constant MEMINFO-CAP    \ bytes; the file is under 2 KiB
 1024 constant KB
@@ -51,6 +54,7 @@ $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 
 : MEMINFO$ ( -- str ) s" /proc/meminfo" ;
 : KEY$ ( -- str ) s" MemAvailable:" ;
+[then]
 
 : FAIL ( str -- )
    E-AVAILABLE REASON:THROW ;
@@ -59,11 +63,16 @@ HB-TARGET-WINDOWS? [if]
 LIBRARY KERNEL32.dll
 FUNCTION: SYSTEM-INFO GetSystemInfo ( ^u8 -- ) ;FUNCTION
 FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: REGION-QUERY VirtualQuery ( n ^u8 n -- n ) ;FUNCTION
 
 48 constant INFO-BYTES      \ SYSTEM_INFO
 4 constant INFO-PAGE        \ its dwPageSize, u32
 64 constant STATUS-BYTES    \ MEMORYSTATUSEX, also its dwLength
 16 constant STATUS-AVAIL    \ its ullAvailPhys, u64
+48 constant REGION-BYTES    \ MEMORY_BASIC_INFORMATION; BaseAddress at 0
+24 constant REGION-SIZE     \ its RegionSize, u64
+32 constant REGION-STATE    \ its State, u32
+$1000 constant MEM-COMMIT   \ the State of a committed region
 
 : INFO-PAGE@ ( ^u8 NUM:alloc-byte-len -- n )
    drop {: buf:^ :}
@@ -79,6 +88,7 @@ FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) ;FUNCTION
    buf STATUS-AVAIL + LE:U64@ ;
 [then]
 
+HB-TARGET-WINDOWS? 0= [if]
 \ True when text holds KEY$ at offset i, at the start of a line.
 : KEY-AT? ( str n -- bool ) {: s:str i:n :}
    i 0 > if s STR:DATA i + 1- c@ STR:LF <> if false exit then then
@@ -117,12 +127,7 @@ FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) ;FUNCTION
    MEMINFO$ FS:FILE? 0= if s" the host has no /proc/meminfo" FAIL then
    MEMINFO$ buf MEMINFO-CAP FS:READ-ALL {: got:n :}
    buf got >str TEXT-BYTES ;
-
-$C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
-8 constant ENTRY    \ bytes per pagemap entry
-65536 constant CHUNK    \ bytes of entries read at once
-
-: PAGEMAP$ ( -- str ) s" /proc/self/pagemap" ;
+[then]
 
 \ A walk over a range's pages; offsets are bytes from the range's start.
 STRUCTURE walk DERIVE addr
@@ -139,9 +144,9 @@ STRUCTURE walk DERIVE addr
    w WALK-FROM @ 0 max w WALK-RUNS @ VEC:PUSH !
    end w WALK-LEN @ min w WALK-RUNS @ VEC:PUSH ! ;
 
-\ The offset of the walk's k-th page.
-: PAGE-AT ( ^walk n -- n ) {: w:^ k:n :}
-   k w WALK-PAGE @ * w WALK-LEAD @ + ;
+\ Appends the open run, if any, ending at the range's end.
+: CLOSE-RUN ( ^walk -- ) {: w:^ :}
+   w WALK-INSIDE @ if w w WALK-LEN @ RUN+ then ;
 
 \ Opens a run at offset at when the page is touched, else closes the open one
 \ there.
@@ -151,8 +156,19 @@ STRUCTURE walk DERIVE addr
    was hit 0= and if w at RUN+ then
    hit w WALK-INSIDE ! ;
 
+HB-TARGET-WINDOWS? 0= [if]
+$C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
+8 constant ENTRY    \ bytes per pagemap entry
+65536 constant CHUNK    \ bytes of entries read at once
+
+: PAGEMAP$ ( -- str ) s" /proc/self/pagemap" ;
+
 : HIT? ( ^u8 n -- bool )
    ENTRY * + LE:U64@ TOUCHED-BITS and 0<> ;
+
+\ The offset of the walk's k-th page.
+: PAGE-AT ( ^walk n -- n ) {: w:^ k:n :}
+   k w WALK-PAGE @ * w WALK-LEAD @ + ;
 
 \ Steps through the k entries in buf, the first of them the walk's page first.
 : ENTRIES ( ^walk ^u8 n n -- ) {: w:^ buf:^ first:n k:n :}
@@ -176,7 +192,7 @@ STRUCTURE walk DERIVE addr
 : WALK-PAGES ( ^walk n n -- ) {: w:^ p:n count:n :}
    CHUNK MEM:BYTES-ALLOC-LEN
    [: w p count CHUNKS ;] MEM:WITH-BYTES
-   w WALK-INSIDE @ if w w WALK-LEN @ RUN+ then ;
+   w CLOSE-RUN ;
 
 : TOUCHED-LINUX ( ^walk ^u8 n ^VEC:vector<n> -- )
    {: w:^ at:^ len:n v:^ :}
@@ -186,6 +202,40 @@ STRUCTURE walk DERIVE addr
    p ps * a - w WALK-LEAD !
    len w WALK-LEN !  ps w WALK-PAGE !  v w WALK-RUNS !
    w p  a len + 1 - ps / p - 1 +  WALK-PAGES ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ The base and the end of the region holding address p, its record in buf.
+: REGION ( ^u8 n -- n n ) {: buf:^ p:n :}
+   p buf REGION-BYTES REGION-QUERY 0= if
+      s" VirtualQuery failed" E-TOUCHED REASON:THROW
+   then
+   buf LE:U64@  dup buf REGION-SIZE + LE:U64@ + ;
+
+: COMMITTED? ( ^u8 -- bool )
+   REGION-STATE + LE:U32@ MEM-COMMIT = ;
+
+\ Steps the walk through the region holding address p, offsets counted from
+\ address a; answers the region's end.
+: REGION-STEP ( n ^walk ^u8 n -- n ) {: p:n w:^ buf:^ a:n :}
+   buf p REGION {: base:n end:n :}
+   w  base a -  buf COMMITTED?  STEP
+   end ;
+
+\ Steps the walk through the regions from address a to the range's end.
+: REGIONS ( ^walk ^u8 n -- ) {: w:^ buf:^ a:n :}
+   a w WALK-LEN @ + {: last:n :}
+   a begin dup last < while
+      w buf a REGION-STEP
+   repeat drop
+   w CLOSE-RUN ;
+
+: TOUCHED-WINDOWS ( ^walk ^u8 n ^VEC:vector<n> -- )
+   {: w:^ at:^ len:n v:^ :}
+   len w WALK-LEN !  v w WALK-RUNS !
+   REGION-BYTES MEM:BYTES-ALLOC-LEN
+   [: drop w swap at NULL-PTR - REGIONS ;] MEM:WITH-BYTES ;
+[then]
 
 public
 
@@ -204,9 +254,17 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ Appends a `from to` pair of offsets from the address, ascending, per run of
 \ touched host pages among the n bytes there, each clipped to [0, n).
+HB-TARGET-WINDOWS? [if]
+: TOUCHED+ ( ^u8 n ^VEC:vector<n> -- ) {: at:^ len:n v:^ :}
+   len 0 <= if exit then
+   [type] walk [: at len v TOUCHED-WINDOWS ;] MEM:WITH-RECORD ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
 : TOUCHED+ ( ^u8 n ^VEC:vector<n> -- ) {: at:^ len:n v:^ :}
    len 0 <= if exit then
    HB-TARGET-MACOS? if 0 v VEC:PUSH !  len v VEC:PUSH !  exit then
    [type] walk [: at len v TOUCHED-LINUX ;] MEM:WITH-RECORD ;
+[then]
 
 ;package
