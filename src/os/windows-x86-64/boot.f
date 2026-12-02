@@ -426,7 +426,10 @@ $5C constant BACKSLASH-BYTE
 
 public
 
-: CB-SELF, ( -- ) ;
+\ rax = this thread's pointer: gs:$30 is its TEB's own address, NT_TIB.Self,
+\ page-aligned and never 0 or 1.
+: CB-SELF, ( -- )
+   RAX $30 ASM-SINK ENC-MOV-GS ;
 
 \ `allot`'s grow path, rdx = the old DP and rdi = the new one, at or above it:
 \ commits [rdx, rdi). Keeps every register but rax, rcx and r11.

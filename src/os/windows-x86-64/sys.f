@@ -45,8 +45,10 @@ $8000 constant MEM-RELEASE
    RAX R11 ASM-SINK ENC-ADD-RR
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM ;
 
+32 constant HOME-BYTES              \ the home space a Win64 callee may write
+
 \ The frame's home space and arguments 5..n, in bytes; the entry rsp sits above.
-: FRAME-BYTES ( n -- n ) 4 - 0 max 8 * 32 + ;
+: FRAME-BYTES ( n -- n ) 4 - 0 max 8 * HOME-BYTES + ;
 
 \ With rax argument 1's address and argument i at rax + 8 * (i - 1): saves rdx,
 \ r8, r9 and r10, builds THE FRAME and loads rcx, rdx, r8 and r9. rax and r10
@@ -61,7 +63,7 @@ $8000 constant MEM-RELEASE
    R11 RSP saved MEM-OFF ASM-SINK ENC-MOV-MR
    n 4 - 0 max 0 ?do
       RCX RAX i 4 + 8 * MEM-OFF ASM-SINK ENC-MOV-RM
-      RCX RSP i 8 * 32 + MEM-OFF ASM-SINK ENC-MOV-MR
+      RCX RSP i 8 * HOME-BYTES + MEM-OFF ASM-SINK ENC-MOV-MR
    loop
    n 0 > if RCX RAX 0 MEM-OFF ASM-SINK ENC-MOV-RM then
    n 1 > if RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM then

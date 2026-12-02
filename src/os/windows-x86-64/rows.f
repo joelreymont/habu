@@ -7,12 +7,14 @@
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/task-abi.f
+require src/habu/fault-record.f
 require src/habu/primitive-registry.f
 require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/rt.f
 require src/os/windows-x86-64/sys.f
+require src/os/windows-x86-64/boot.f
 require src/habu/kernel-x64.f
 
 package X64KERNEL
@@ -259,8 +261,8 @@ $7FFFFFFF constant READ-MOST
 
 public
 
-\ The Windows seam answers only these rows, the FFI rows and task-entry; a
-\ reached call to any other row is the link's E-LINK-FOREIGN-WORD.
+\ The seam answers these rows, FFI,'s and TASK,'s alone: a reached call to any
+\ other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
@@ -274,10 +276,90 @@ public
 
 private
 
-\ With rax argument 1's address and r10 the function: call it under the
-\ Microsoft convention with n argument cells, push the answer.
+\ Outbound C calls publish a per-thread VM frame for callback-entry.
+0 constant CBO-ARG
+8 constant CBO-COUNT
+16 constant CBO-FN
+24 constant CBO-CLAIM
+32 constant CBO-XDS
+40 constant CBO-DBASE
+48 constant CBO-NDICT
+56 constant CBO-CP
+64 constant CBO-BYTES
+
+\ Claims the region for this thread before publishing its VM frame; a nested
+\ call keeps the claim, another thread dies 106. Keeps rax, r10 and r11.
+: CB-ENTER, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: held:label busy:label done:label past:label :}
+   RSP CBO-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX RSP CBO-ARG MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 RSP CBO-COUNT MEM-OFF ASM-SINK ENC-MOV-MR
+   R11 RSP CBO-FN MEM-OFF ASM-SINK ENC-MOV-MR
+   X64BOOT:CB-SELF,
+   R9 RAX ASM-SINK ENC-MOV-RR
+   R8 DATA-REG CB-OWNER MEM-OFF ASM-SINK ENC-LEA
+   RCX R8 MEM-AT ASM-SINK ENC-MOV-RM
+   RCX R9 ASM-SINK ENC-CMP-RR  C-E held JCC,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-NE busy JCC,
+   RAX ZERO-REG,
+   R9 R8 MEM-AT ASM-SINK ENC-LOCK-CMPXCHG-MR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE busy JCC,
+   RCX 1 IMM32,  done JMP,
+   held X64CODE:LBL,  RCX ZERO-REG,
+   done X64CODE:LBL,
+   RCX RSP CBO-CLAIM MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX DATA-REG CB-XDS MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RSP CBO-XDS MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX DATA-REG CB-DBASE MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RSP CBO-DBASE MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX DATA-REG CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RSP CBO-NDICT MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX DATA-REG CB-CP MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RSP CBO-CP MEM-OFF ASM-SINK ENC-MOV-MR
+   DSP DATA-REG CB-XDS MEM-OFF ASM-SINK ENC-MOV-MR
+   DBASE-REG DATA-REG CB-DBASE MEM-OFF ASM-SINK ENC-MOV-MR
+   NDICT-REG DATA-REG CB-NDICT MEM-OFF ASM-SINK ENC-MOV-MR
+   CP-REG DATA-REG CB-CP MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RSP CBO-ARG MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 RSP CBO-COUNT MEM-OFF ASM-SINK ENC-MOV-RM
+   R11 RSP CBO-FN MEM-OFF ASM-SINK ENC-MOV-RM
+   past JMP,
+   busy X64CODE:LBL,
+   \ r12 = the record's `in`, the return address; FAULT-OPEN, moves rsp.
+   INDEX-REG RSP CBO-BYTES MEM-OFF ASM-SINK ENC-MOV-RM
+   s" E-CALLBACK" FAULT-RECORD:CB-CONTEXT-BUSY$ X64CRASH:FAULT-OPEN,
+   RDI INDEX-REG ASM-SINK ENC-MOV-RR  RSI DBASE-REG ASM-SINK ENC-MOV-RR
+   RDX NDICT-REG ASM-SINK ENC-MOV-RR  X64CRASH:FAULT-IN,
+   FAULT-RECORD:CB-CONTEXT-BUSY-HELP$ EXIT-STATUS:CALLBACK X64CRASH:FAULT-STOP,
+   past X64CODE:LBL, ;
+
+\ Restores the previous frame before releasing a claim; x86 stores are
+\ ordered, so the release needs no fence. Keeps every register but r8.
+: CB-LEAVE, ( -- )
+   X64CODE:LBL {: kept:label :}
+   R8 RSP CBO-XDS MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 DATA-REG CB-XDS MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 RSP CBO-DBASE MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 DATA-REG CB-DBASE MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 RSP CBO-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 DATA-REG CB-NDICT MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 RSP CBO-CP MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 DATA-REG CB-CP MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 RSP CBO-CLAIM MEM-OFF ASM-SINK ENC-MOV-RM
+   RSP CBO-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
+   R8 R8 ASM-SINK ENC-TEST-RR  C-E kept JCC,
+   R8 ZERO-REG,
+   R8 DATA-REG CB-OWNER MEM-OFF ASM-SINK ENC-MOV-MR
+   kept X64CODE:LBL, ;
+
+\ Calls r10 under the Microsoft convention with n argument cells from rax up,
+\ all read before a callback can push over them, and pushes the answer.
 : FFI-CALL, ( n -- ) {: n:n :}
-   n WIN-FRAME,  R10 ASM-SINK ENC-CALL-REG  n WIN-UNFRAME,  RAX PUSH, ;
+   CB-ENTER,
+   n WIN-FRAME,  R10 ASM-SINK ENC-CALL-REG  n WIN-UNFRAME,
+   CB-LEAVE,
+   RAX PUSH, ;
 
 \ ffi-call-n ( argbuf nargs fn -- ret ): argbuf's eight cells, whatever nargs
 \ is.
@@ -292,27 +374,25 @@ private
    RAX DSP ASM-SINK ENC-MOV-RR
    k FFI-CALL, ;
 
-\ ffi-call-abi(-r) ( argbuf fpbuf stackbuf nstack fn -- n|r ): argument k < 4
-\ is argbuf[k] in rcx, rdx, r8 or r9 and fpbuf[k] in xmm0-3, the callee
-\ reading the one its type names; the stack above the home space takes
-\ max(nstack, 0) stackbuf cells in order. rdi holds the entry rsp across the
-\ call, as the callee keeps it.
+\ ffi-call-abi(-r) ( argbuf fpbuf stackbuf nstack fn -- n|r ): argbuf[k] and
+\ fpbuf[k] fill both registers of argument k < 4, stackbuf the rest in order.
 : FFI-CALL-ABI-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: counted:label next:label copied:label :}
    R10 POP,  R11 POP,  RSI POP,  RDX POP,  RAX POP,
    R11 R11 ASM-SINK ENC-TEST-RR  C-GE counted JCC,
    R11 ZERO-REG,
    counted X64CODE:LBL,
-   RDI RSP ASM-SINK ENC-MOV-RR
+   CB-ENTER,
+   RDI RSP ASM-SINK ENC-MOV-RR                    \ the callee keeps rdi
    RCX R11 ASM-SINK ENC-MOV-RR  RCX 3 >IMM8 ASM-SINK ENC-SHL-RI8
    RSP RCX ASM-SINK ENC-SUB-RR
-   RSP 32 >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP HOME-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
    next X64CODE:LBL,
    R11 R11 ASM-SINK ENC-TEST-RR  C-E copied JCC,
    R11 ASM-SINK ENC-DEC
    RCX RSI R11 8 0 MEM-IDX ASM-SINK ENC-MOV-RM
-   RCX RSP R11 8 32 MEM-IDX ASM-SINK ENC-MOV-MR
+   RCX RSP R11 8 HOME-BYTES MEM-IDX ASM-SINK ENC-MOV-MR
    next JMP,
    copied X64CODE:LBL,
    ARG-REGS 0 ?do  i >XMM RDX i CELL * MEM-OFF ASM-SINK ENC-MOVSD-RM  loop
@@ -321,7 +401,8 @@ private
    R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM
    R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM
    R10 ASM-SINK ENC-CALL-REG
-   RSP RDI ASM-SINK ENC-MOV-RR ;
+   RSP RDI ASM-SINK ENC-MOV-RR
+   CB-LEAVE, ;
 
 \ The Microsoft x64 twin of linux-x86-64/rows.f TASK-ENTRY,: a thread start
 \ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
@@ -383,6 +464,197 @@ private
    entry X64CODE:LBL,  TASK-ENTRY,
    done X64CODE:LBL, ;
 
+0 constant CBT-INTEGER
+$40 constant CBT-FLOATS
+CB-FRAME-STACK constant CBT-STACK
+$88 constant CBT-SLOT
+$90 constant CBT-ROW
+$98 constant CBT-REGION
+$A0 constant CBT-ROW-CLAIM
+$A8 constant CBT-OWNER-CLAIM
+$B0 constant CBT-OUTER
+$B8 constant CBT-SELF
+$C8 constant CBT-BYTES              \ entry rsp becomes 16-byte aligned
+\ C's return address, above the band, the saved xmm and the eight pushes.
+CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
+
+\ Dies 106 at the label with the slot and C's return address; rbx and r12
+\ carry them across FAULT-OPEN,, which moves rsp and never writes either.
+: CB-DIE, ( str str label -- ) {: msg:str help:str at:label :}
+   at X64CODE:LBL,
+   RBX RSP CBT-SLOT MEM-OFF ASM-SINK ENC-MOV-RM
+   R12 RSP CBT-LR MEM-OFF ASM-SINK ENC-MOV-RM
+   s" E-CALLBACK" msg X64CRASH:FAULT-OPEN,
+   s" slot" RBX X64CRASH:FAULT-NUMBER,
+   s" caller" R12 X64CRASH:FAULT-ADDRESS,
+   help EXIT-STATUS:CALLBACK X64CRASH:FAULT-STOP, ;
+
+\ ZF is set when rax holds a caller row's owner. It clobbers rcx.
+: CALLER-OWNER?, ( -- )
+   RCX RAX ASM-SINK ENC-MOV-RR
+   RCX 3 >IMM8 ASM-SINK ENC-AND-RI8
+   RCX CB-ROW-CALLER >IMM8 ASM-SINK ENC-CMP-RI8 ;
+
+\ The band: C's register arguments, the slot and this thread's pointer. C's
+\ stack arguments start past its return address and home space.
+: CB-SAVE-ARGS, ( -- )
+   RCX RSP CBT-INTEGER MEM-OFF ASM-SINK ENC-MOV-MR
+   RDX RSP CBT-INTEGER CELL + MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 RSP CBT-INTEGER 2 CELL * + MEM-OFF ASM-SINK ENC-MOV-MR
+   R9 RSP CBT-INTEGER 3 CELL * + MEM-OFF ASM-SINK ENC-MOV-MR
+   ARG-REGS 0 ?do  i >XMM RSP CBT-FLOATS i CELL * + MEM-OFF
+      ASM-SINK ENC-MOVSD-MR  loop
+   RAX RSP CBT-LR CELL + HOME-BYTES + MEM-OFF ASM-SINK ENC-LEA
+   RAX RSP CBT-STACK MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 RSP CBT-SLOT MEM-OFF ASM-SINK ENC-MOV-MR
+   X64BOOT:CB-SELF,
+   RAX RSP CBT-SELF MEM-OFF ASM-SINK ENC-MOV-MR ;
+
+\ A caller row is entered by adding 4 to its owner, claim 2, and left by
+\ subtracting 4; its region is this thread's own, which CB-TLS-GET answers.
+: CB-THUNK, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL
+   {: row-read:label row-wait:label row-held:label owner-held:label
+      owner-kept:label row-kept:label no-table:label row-busy:label
+      unbound:label owner-busy:label no-frame:label no-xt:label
+      defined:label done:label row-claimed:label caller-row:label
+      region-found:label caller-leave:label no-region:label :}
+   SAVE-VM,  SAVE-XMM,
+   RSP CBT-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
+   CB-SAVE-ARGS,
+   R11 SHARED-DATA,
+   R11 R11 CB-ROWS MEM-OFF ASM-SINK ENC-MOV-RM
+   R11 R11 ASM-SINK ENC-TEST-RR  C-E no-table JCC,
+   R10 RSP CBT-SLOT MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R10 CB-ROW-BYTES >IMM8 ASM-SINK ENC-IMUL-RRI8
+   R11 R10 ASM-SINK ENC-ADD-RR
+   R11 RSP CBT-ROW MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 R11 CB-ROW-OWNER MEM-OFF ASM-SINK ENC-LEA
+   R9 RSP CBT-SELF MEM-OFF ASM-SINK ENC-MOV-RM
+   row-read X64CODE:LBL,
+   RAX R8 MEM-AT ASM-SINK ENC-MOV-RM
+   CALLER-OWNER?,  C-E caller-row JCC,
+   RAX R9 ASM-SINK ENC-CMP-RR  C-E row-held JCC,
+   RAX CB-ROW-BUSY >IMM8 ASM-SINK ENC-CMP-RI8  C-E row-wait JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE row-busy JCC,
+   R9 R8 MEM-AT ASM-SINK ENC-LOCK-CMPXCHG-MR
+   CALLER-OWNER?,  C-E row-read JCC,
+   RAX CB-ROW-BUSY >IMM8 ASM-SINK ENC-CMP-RI8  C-E row-wait JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE row-busy JCC,
+   R10 1 IMM32,  row-claimed JMP,
+   row-held X64CODE:LBL,  R10 ZERO-REG,
+   row-claimed X64CODE:LBL,
+   R10 RSP CBT-ROW-CLAIM MEM-OFF ASM-SINK ENC-MOV-MR
+   R11 RSP CBT-ROW MEM-OFF ASM-SINK ENC-MOV-RM
+   R11 R11 MEM-AT ASM-SINK ENC-MOV-RM
+   R11 R11 ASM-SINK ENC-TEST-RR  C-E unbound JCC,
+   region-found X64CODE:LBL,
+   R11 RSP CBT-REGION MEM-OFF ASM-SINK ENC-MOV-MR
+   R8 R11 CB-OWNER MEM-OFF ASM-SINK ENC-LEA
+   RAX R8 MEM-AT ASM-SINK ENC-MOV-RM
+   RAX R9 ASM-SINK ENC-CMP-RR  C-E owner-held JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE owner-busy JCC,
+   R9 R8 MEM-AT ASM-SINK ENC-LOCK-CMPXCHG-MR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE owner-busy JCC,
+   R10 1 IMM32,  done JMP,
+   owner-held X64CODE:LBL,  R10 ZERO-REG,
+   done X64CODE:LBL,
+   R10 RSP CBT-OWNER-CLAIM MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 R11 CB-XDS MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R10 ASM-SINK ENC-TEST-RR  C-E no-frame JCC,
+   R8 SHARED-DATA,
+   R8 R8 CB-XTS MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 R8 ASM-SINK ENC-TEST-RR  C-E no-xt JCC,
+   R10 RSP CBT-SLOT MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R10 5 CELL * >IMM8 ASM-SINK ENC-IMUL-RRI8     \ five cells per descriptor
+   R8 R8 R10 1 0 MEM-IDX ASM-SINK ENC-MOV-RM
+   R8 R8 ASM-SINK ENC-TEST-RR  C-E no-xt JCC,
+   R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-MR
+   RSP R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   DSP R11 CB-XDS MEM-OFF ASM-SINK ENC-MOV-RM
+   DATA-REG R11 ASM-SINK ENC-MOV-RR
+   DBASE-REG R11 CB-DBASE MEM-OFF ASM-SINK ENC-MOV-RM
+   NDICT-REG R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
+   CP-REG R11 CB-CP MEM-OFF ASM-SINK ENC-MOV-RM
+   CODE-SYNC,  R8 ASM-SINK ENC-CALL-REG
+   R11 RSP CBT-REGION MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 NDICT-REG ASM-SINK ENC-CMP-RR  C-NE defined JCC,
+   R10 R11 CB-CP MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 CP-REG ASM-SINK ENC-CMP-RR  C-NE defined JCC,
+   R10 RSP CBT-OUTER MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R11 CB-FRAME MEM-OFF ASM-SINK ENC-MOV-MR
+   R10 RSP CBT-OWNER-CLAIM MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R10 ASM-SINK ENC-TEST-RR  C-E owner-kept JCC,
+   R10 ZERO-REG,
+   R10 R11 CB-OWNER MEM-OFF ASM-SINK ENC-MOV-MR
+   owner-kept X64CODE:LBL,
+   R10 RSP CBT-ROW-CLAIM MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 R10 ASM-SINK ENC-TEST-RR  C-E row-kept JCC,
+   R11 RSP CBT-ROW MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 1 >IMM8 ASM-SINK ENC-CMP-RI8  C-NE caller-leave JCC,
+   R10 ZERO-REG,
+   R10 R11 CB-ROW-OWNER MEM-OFF ASM-SINK ENC-MOV-MR
+   row-kept X64CODE:LBL,
+   RAX RSP CBT-INTEGER MEM-OFF ASM-SINK ENC-MOV-RM
+   XMM0 RSP CBT-FLOATS MEM-OFF ASM-SINK ENC-MOVSD-RM
+   RSP CBT-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
+   RESTORE-XMM,  RESTORE-VM,
+   RET,
+   \ rax is the owner read, r8 its cell; rsp is 16-byte aligned for the C call,
+   \ which takes the key in rcx and may write the home space under rsp.
+   caller-row X64CODE:LBL,
+      RCX RAX 4 MEM-OFF ASM-SINK ENC-LEA
+      RCX R8 MEM-AT ASM-SINK ENC-LOCK-CMPXCHG-MR  C-NE row-read JCC,
+      R10 2 IMM32,  R10 RSP CBT-ROW-CLAIM MEM-OFF ASM-SINK ENC-MOV-MR
+      R11 SHARED-DATA,
+      RAX R11 CB-TLS-GET MEM-OFF ASM-SINK ENC-MOV-RM
+      RAX RAX ASM-SINK ENC-TEST-RR  C-E unbound JCC,
+      RCX R11 CB-TLS-KEY MEM-OFF ASM-SINK ENC-MOV-RM
+      RSP HOME-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+      RAX ASM-SINK ENC-CALL-REG                     \ C: rax rcx rdx r8-r11 are lost
+      RSP HOME-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
+      RAX RAX ASM-SINK ENC-TEST-RR  C-E no-region JCC,
+      R11 RAX ASM-SINK ENC-MOV-RR
+      R9 RSP CBT-SELF MEM-OFF ASM-SINK ENC-MOV-RM
+      region-found JMP,
+   \ r11 is the row.
+   caller-leave X64CODE:LBL,
+      RAX R11 CB-ROW-OWNER MEM-OFF ASM-SINK ENC-MOV-RM
+      RCX RAX -4 MEM-OFF ASM-SINK ENC-LEA
+      RCX R11 CB-ROW-OWNER MEM-OFF ASM-SINK ENC-LOCK-CMPXCHG-MR  C-NE caller-leave JCC,
+      row-kept JMP,
+   row-wait X64CODE:LBL,  ASM-SINK ENC-NOP  row-read JMP,
+   FAULT-RECORD:CB-NO-TABLE$ FAULT-RECORD:CB-NO-TABLE-HELP$ no-table CB-DIE,
+   FAULT-RECORD:CB-ROW-BUSY$ FAULT-RECORD:CB-ROW-BUSY-HELP$ row-busy CB-DIE,
+   FAULT-RECORD:CB-UNBOUND$ FAULT-RECORD:CB-UNBOUND-HELP$ unbound CB-DIE,
+   FAULT-RECORD:CB-NO-REGION$ FAULT-RECORD:CB-NO-REGION-HELP$ no-region CB-DIE,
+   FAULT-RECORD:CB-OWNER-BUSY$ FAULT-RECORD:CB-OWNER-BUSY-HELP$
+      owner-busy CB-DIE,
+   FAULT-RECORD:CB-NO-FRAME$ FAULT-RECORD:CB-NO-FRAME-HELP$ no-frame CB-DIE,
+   FAULT-RECORD:CB-NO-XT$ FAULT-RECORD:CB-NO-XT-HELP$ no-xt CB-DIE,
+   FAULT-RECORD:CB-DEFINED$ FAULT-RECORD:CB-DEFINED-HELP$ defined CB-DIE, ;
+
+variable CB-THUNK-CELL
+: CB-THUNK-LBL ( -- label ) CB-THUNK-CELL @ >LABEL ;
+
+\ Answers the shared thunk; every callback stub is compiler-owned.
+: CALLBACK-ENTRY-BODY ( -- )
+   RAX CB-THUNK-LBL MOVABS,  RAX PUSH, ;
+
+\ Saved callback stubs name this exact kernel entry. Its record follows the
+\ public primitive's completed record, so their code spans are disjoint.
+: CB-THUNK-HELPER, ( -- )
+   X64CODE:LBL {: end:label :}
+   s" (CALLBACK-THUNK)" CB-THUNK-LBL LABEL>N end LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
+   CB-THUNK-LBL X64CODE:LBL,  CB-THUNK,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
+
 public
 
 : FFI, ( -- )
@@ -402,7 +674,10 @@ public
    s" ffi-call-abi-r"
       [: FFI-CALL-ABI-BODY  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX PUSH, ;] PRIM ;
 : TASK, ( -- )
-   s" task-entry" [: TASK-ENTRY-BODY ;] PRIM ;
+   s" task-entry" [: TASK-ENTRY-BODY ;] PRIM
+   X64CODE:LBL CB-THUNK-CELL !
+   s" callback-entry" [: CALLBACK-ENTRY-BODY ;] PRIM
+   CB-THUNK-HELPER, ;
 : PROFILER, ( -- ) ;
 
 ;using

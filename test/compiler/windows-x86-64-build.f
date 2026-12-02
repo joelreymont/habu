@@ -5,7 +5,7 @@
 \ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS is
 \ no Windows call, FFI:PROCESS-HANDLE is not defined there, and the target
 \ builds no engine: each is rejected; a FUNCTION: with 8 C arguments, with 10,
-\ or with float inputs and result, builds.
+\ or with float inputs and result, builds, as does a CALLBACK: of 5 arguments.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -164,6 +164,10 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : FLOAT-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\n: MAIN ( -- ) 2.0 10.0 POW f>s . ;" ;
 
+\ The fifth argument is past Win64's four argument registers.
+: CALLBACK-SRC ( -- str )
+   s\" require src/lib/ffi-callback.f\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n: MAIN ( -- ) ;" ;
+
 : ARITY ( CMD:command -- CMD:command )
    EIGHT-SRC s" eight.f" s" eight.exe" CASE!
    s" a FUNCTION: with 8 C arguments builds" T-LABEL
@@ -173,6 +177,9 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    BUILT
    FLOAT-SRC s" float.f" s" float.exe" CASE!
    s" a FUNCTION: with float inputs and result builds" T-LABEL
+   BUILT
+   CALLBACK-SRC s" callback.f" s" callback.exe" CASE!
+   s" a CALLBACK: with 5 arguments, one a float, builds" T-LABEL
    BUILT ;
 
 : HANDLE-SRC ( -- str )

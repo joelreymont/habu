@@ -396,8 +396,8 @@ $40C0 constant UNCGH-CELL
 \   CB-XDS..CB-CP  the VM frame an outbound FFI core publishes after its pops and
 \                  restores after its BLR, LIFO
 \                  through the core's own $30 stack frame. CB-XDS 0 = no frame.
-\   CB-OWNER       the thread pointer (TPIDR_EL0 on Linux, TPIDRRO_EL0 on macOS)
-\                  of the one thread allowed on this region; 0 = free.
+\   CB-OWNER       the thread pointer of the one thread allowed on this region;
+\                  0 = free.
 \   CB-FRAME       the live marshal frame of the innermost callback.
 \   CB-XTS/ROWS    growable descriptor and binding tables, read through the
 \                  main region at absolute address DATA-VA.
@@ -424,10 +424,11 @@ CB-END CB-XDS - constant CB-BAND-BYTES
 \ The host's key getter's address and the key, in the main region only.
 $4330 constant CB-TLS-GET
 $4338 constant CB-TLS-KEY
-\ The marshal frame CB-FRAME names while a dispatch runs: x0..x7 as C passed
-\ them, then d0..d7 from CB-FRAME-FLOATS. The dispatch leaves its result in the
-\ x0 or the d0 slot, and the thunk returns both.
+\ CB-FRAME's marshal frame: C's integer argument registers, then its float ones
+\ from here; a result goes in the first slot of either, and C gets both.
 $40 constant CB-FRAME-FLOATS
+\ On Win64, the address of argument 4, C's first stack argument.
+$80 constant CB-FRAME-STACK
 \ Dict-name hash index: twice DICT-CAP u32 slots; live keys fill half at most.
 \ HIDX-MIX spreads one name's sequential wids, which a bare XOR packs in a run.
 DICT-BITS 1 + constant HIDX-BITS

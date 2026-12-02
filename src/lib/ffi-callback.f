@@ -1,6 +1,27 @@
 \ ffi-callback.f - C callbacks into checked Habu: CALLBACK: NAME ( in -- out )
 \ clauses ;CALLBACK declares a C entry; FFI-CB:ENTRY binds it to a context
 \ (src/lib/task.f CONTEXT-BIND) and answers the C function pointer.
+\ CALLBACK: NAME ( in -- out ) clauses ;CALLBACK generates
+\   NAME           ( -- FFI-CB:callback )  the descriptor;
+\   NAME-BODY      a TYPED-VARIABLE holding the checked body, typed from the
+\                  declaration (i32/u32 read as n, ^u8 as ^u8);
+\   NAME-ENTRY     ( -- n ) the address of the C entry, the one C calls;
+\   NAME-DISPATCH  ( -- ) reads the arguments from the marshal frame, runs the
+\                  body under catch and leaves the result for C, or the declared
+\                  fallback after a throw; a body never stored throws
+\                  E-FFI-CALLBACK-STATE.
+\ Arguments are n, i32, u32, r, ^u8 and str (a pointer and a length), in
+\ registers only, at most INT-REGS integer and FLOAT-REGS float ones; on Win64
+\ any number, by position. A result is n, i32, u32, r or none; a value result
+\ needs `n FALLBACK` (r: `r FFALLBACK`), the answer C gets when the body
+\ throws. The throw code is kept for FAULT@ until CLEAR.
+\ The body may call C again, but a nested call shares the task's FFI scratch,
+\ so a scratch area C reads through a pointer is not safe across it. It may
+\ not UNBIND its own slot, keep a ^u8 argument past its return, or define:
+\ exit $4F with a task live, exit 106 otherwise. TASK:PAUSE inside it only
+\ yields, so TASK:HALT and TASK:KILL take effect after C returns.
+\ A declaration defines words: declare every callback before the first task
+\ starts.
 \ STORAGE CLASS. PROCESS-WIDE: the slots, descriptor and dispatch tables and
 \ fault cells are one set for the image. The tables grow contiguously and never
 \ give a slot back, so a C pointer stays valid; binding rows are task.f's.
@@ -44,9 +65,14 @@ CAST: ENTRY-XT ( n -- [ -- n ] )
 1 constant R-VALUE
 2 constant R-FLOAT
 
-\ Integer argument registers: eight on AAPCS64, six on SysV.
+\ Integer argument registers: eight on AAPCS64, six on SysV, four on Win64.
 : INT-REGS ( -- n )
+   HB-TARGET-WINDOWS? if 4 exit then
    HB-TARGET-LINUX-X86-64? if 6 else 8 then ;
+
+\ Win64 passes argument k in integer register k or xmm k, by its type, so one
+\ position counts both kinds; SysV and AAPCS64 count each kind apart.
+: POSITIONAL? ( -- bool ) HB-TARGET-WINDOWS? ;
 
 \ The marshal frame is C's register file as the engine's thunk parked it, and a
 \ pointer argument is whatever address C passed.
@@ -125,10 +151,17 @@ CAST: >ENTRY-XT ( n -- [ -- ] )
 : FRAME ( -- n )
    data-base CB-FRAME + @ ;
 
+\ Argument i's cell, off its register file's offset in the frame; on Win64,
+\ argument 4 on is in the caller's stack.
+: ARG-CELL ( n n -- n ) {: i:n off:n :}
+   POSITIONAL? i INT-REGS >= and if
+      FRAME CB-FRAME-STACK + N>CELLS @  i INT-REGS - cells +  exit
+   then
+   FRAME off + i cells + ;
+
 public
 
-: ARG@ ( n -- n ) {: i:n :}
-   FRAME i cells + N>CELLS @ ;
+: ARG@ ( n -- n ) 0 ARG-CELL N>CELLS @ ;
 
 : I32-ARG@ ( n -- n )
    ARG@ $FFFFFFFF and dup $80000000 and 0 <> if $FFFFFFFF00000000 or then ;
@@ -139,8 +172,7 @@ public
 : PTR-ARG@ ( n -- ^u8 )
    ARG@ N>BYTES ;
 
-: FARG@ ( n -- r ) {: i:n :}
-   FRAME CB-FRAME-FLOATS + i cells + N>FLOATS @ ;
+: FARG@ ( n -- r ) CB-FRAME-FLOATS ARG-CELL N>FLOATS @ ;
 
 : RESULT! ( n -- )
    FRAME N>CELLS ! ;
@@ -225,10 +257,8 @@ CODEGEN:BUFFER ROW-TEXT              \ the body's row
 5 constant BY-STR                    \ a str's pointer; BY-LEN reads its length
 6 constant BY-LEN
 
-\ The argument reads, in order: each one's register index and reader (BY-*).
-INT-REGS FLOAT-REGS + TYPED-BUFFER READ-AT n
-INT-REGS FLOAT-REGS + TYPED-BUFFER READ-BY n
-variable READS
+\ The argument reads, in order: each one's reader (BY-*), a byte.
+CODEGEN:BUFFER READS
 
 variable RES-KIND
 variable FB-SET
@@ -292,17 +322,24 @@ variable OPEN
    s WORD-NAME CODEGEN:APPEND-STRING
    WORD-NAME CODEGEN:CONTENTS ;
 
-: ARG+ ( n n -- ) {: i:n by:n :}
-   i READS @ READ-AT !
-   by READS @ READ-BY !
-   1 READS +! ;
+: ARG+ ( n -- ) READS CODEGEN:APPEND-BYTE ;
+: READ-COUNT ( -- n ) READS CODEGEN:CONTENTS STR:LEN ;
+: READ-BY ( n -- n ) READS CODEGEN:CONTENTS STR:DATA + c@ ;
+
+\ The index ARG@ or FARG@ reads the next integer or float argument at, after i
+\ integer and f float ones.
+: INT-AT ( n n -- n ) {: i:n f:n :} POSITIONAL? if i f + else i then ;
+: FLOAT-AT ( n n -- n ) {: i:n f:n :} POSITIONAL? if i f + else f then ;
+
+\ Whether n arguments of one kind fill a register file of cap; none on Win64.
+: FULL? ( n n -- bool ) >= POSITIONAL? 0= and ;
 
 \ One integer argument read by reader BY. The input words carry two counts on
 \ the stack: the integer, then the float arguments read so far.
 : INT+ ( n n n -- n n )
    {: i:n f:n by:n :}
-   i INT-REGS >= if INT-REGS s"  integer arguments" TOO-MANY then
-   i by ARG+
+   i INT-REGS FULL? if INT-REGS s"  integer arguments" TOO-MANY then
+   by ARG+
    i 1 + f ;
 
 : IN-TOKEN ( n n str -- n n )
@@ -319,8 +356,8 @@ variable OPEN
       i f BY-PTR INT+ exit
    then
    s s" r" STR:= if
-      f FLOAT-REGS >= if FLOAT-REGS s"  float arguments" TOO-MANY then
-      f BY-R ARG+
+      f FLOAT-REGS FULL? if FLOAT-REGS s"  float arguments" TOO-MANY then
+      BY-R ARG+
       i f 1 + exit
    then
    s" unknown argument type " s
@@ -373,16 +410,18 @@ variable OPEN
    1 SLOTS +!
    k ;
 
-: READ-ITEMS ( n -- ) {: j:n :}
-   j READ-AT @ literal
-   j READ-BY @ {: by:n :}
-   by BY-N = if postpone ARG@ exit then
-   by BY-I32 = if postpone I32-ARG@ exit then
-   by BY-U32 = if postpone U32-ARG@ exit then
-   by BY-PTR = if postpone PTR-ARG@ exit then
-   by BY-STR = if postpone PTR-ARG@ exit then
-   by BY-LEN = if postpone ARG@  postpone >str exit then
-   postpone FARG@ ;
+\ Compiles the read of the next argument by reader BY, after i integer and f
+\ float ones.
+: READ-ITEMS ( n n n -- n n ) {: i:n f:n by:n :}
+   by BY-R = if  i f FLOAT-AT literal  postpone FARG@  i f 1 + exit  then
+   i f INT-AT literal
+   by BY-N = if postpone ARG@ then
+   by BY-I32 = if postpone I32-ARG@ then
+   by BY-U32 = if postpone U32-ARG@ then
+   by BY-PTR = if postpone PTR-ARG@ then
+   by BY-STR = if postpone PTR-ARG@ then
+   by BY-LEN = if postpone ARG@  postpone >str then
+   i 1 + f ;
 
 : STORE-ITEM ( -- )
    RES-KIND @ R-VALUE = if postpone RESULT! exit then
@@ -407,7 +446,7 @@ variable OPEN
 \ The body's row: the arguments as it takes them, then its result.
 : BODY-ROW ( -- str )
    ROW-TEXT CODEGEN:RESET
-   READS @ 0 ?do i READ-BY @ ARG-TYPE$ ROW+ loop
+   READ-COUNT 0 ?do i READ-BY ARG-TYPE$ ROW+ loop
    s" --" ROW+
    RES-KIND @ R-FLOAT = if s" r" ROW+ then
    RES-KIND @ R-VALUE = if s" n" ROW+ then
@@ -458,7 +497,7 @@ variable OPEN
    P-DISPATCH OPEN-PRODUCT
    s" [:" EFFECT:KEYWORD
    body compile,  postpone BODY-CHECK
-   READS @ 0 ?do i READ-ITEMS loop
+   0 0 READ-COUNT 0 ?do i READ-BY READ-ITEMS loop 2drop
    body compile,  postpone @  postpone execute
    STORE-ITEM
    s" ;]" EFFECT:KEYWORD
@@ -502,7 +541,7 @@ public
 \ Reads NAME ( in -- out ) from the tokens src gives and answers the name as
 \ src gave it.
 : READ-CALLBACK ( [ -- str ] -- str ) {: src :}
-   R-NONE RES-KIND !  0 READS !
+   R-NONE RES-KIND !  READS CODEGEN:RESET
    \ A name may sit on a later line, so only '(' says it is missing.
    src TOK@ dup s" (" STR:= if
       s" expected a callback name, found " s" ("
@@ -569,26 +608,6 @@ public
 
 global
 
-\ CALLBACK: NAME ( in -- out ) clauses ;CALLBACK generates
-\   NAME           ( -- FFI-CB:callback )  the descriptor;
-\   NAME-BODY      a TYPED-VARIABLE holding the checked body, typed from the
-\                  declaration (i32/u32 read as n, ^u8 as ^u8);
-\   NAME-ENTRY     ( -- n ) the address of the C entry, the one C calls;
-\   NAME-DISPATCH  ( -- ) reads the arguments from the marshal frame, runs the
-\                  body under catch and leaves the result for C, or the declared
-\                  fallback after a throw; a body never stored throws
-\                  E-FFI-CALLBACK-STATE.
-\ Arguments are register arguments only: n, i32, u32, r and ^u8, at most
-\ INT-REGS integer and FLOAT-REGS float ones. A result is n, i32, u32, r or
-\ none; a value result needs `n FALLBACK` (r: `r FFALLBACK`), the answer C gets
-\ when the body throws. The throw code is kept for FAULT@ until CLEAR.
-\ The body may call C again, but a nested call shares the task's FFI scratch,
-\ so a scratch area C reads through a pointer is not safe across it. It may
-\ not UNBIND its own slot, keep a ^u8 argument past its return, or define:
-\ exit $4F with a task live, exit 106 otherwise. TASK:PAUSE inside it only
-\ yields, so TASK:HALT and TASK:KILL take effect after C returns.
-\ A declaration defines words: declare every callback before the first task
-\ starts.
 : CALLBACK: ( -- )
    OPEN-CALLBACK ;
 INTRINSIC-TOP-ONLY INTRINSIC
