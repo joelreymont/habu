@@ -3,15 +3,17 @@
 \ A property that runs generated checked source owns its own audited `evaluate`
 \ boundary; generators stay checked.
 \
-\ CHECK runs a property, a `[ -- bool ]` that draws its case through RND% and
-\ RND, once per case; a case fails when the property answers false or throws.
+\ CHECK runs a property, a `[ -- bool ]` that draws its case through RND%,
+\ BETWEEN, MORE? and RND, once per case; a case fails when the property
+\ answers false or throws.
 \ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
 \ the report prints in place of the code.
 \
 \ A draw asks for a range lo..hi. Its rank is a value's distance from the
 \ range's simplest value: lo when lo >= 0, hi when hi <= 0, else 0, then
 \ 1, -1, 2, -2, ... out from zero, on along the longer side once the
-\ shorter one ends. A tape holds each draw's value with its range.
+\ shorter one ends. A tape holds each draw's value with its range, and marks
+\ a draw of MORE?, which starts a list element.
 \ A draw depends on MODE:
 \   PLAIN      from the LCG, nothing recorded; at load and after CHECK.
 \   DRAWING    from the LCG, appended to SEEN; while CHECK runs a case.
@@ -21,11 +23,13 @@
 \              returns.
 \ CHECK catches every throw of the property and returns in PLAIN.
 \
-\ Reduction: BEST starts as the failing case's tape. Two passes repeat until a
-\ round changes nothing: delete drops each run of k draws, k from the largest
-\ power of two that fits down to 1, from the tape's end to its start; lower
-\ tries each draw at rank zero, else halves its rank toward the lowest that
-\ still fails. A candidate replaces BEST only when the property fails and the
+\ Reduction: BEST starts as the failing case's tape. Three passes repeat until
+\ a round changes nothing: elements drops, from each mark, the draws up to
+\ each later mark and then to the end, marks from the tape's end to its
+\ start; delete drops each run of k draws, k from the largest power of two
+\ that fits down to 1, from the tape's end to its start; lower tries each
+\ draw at rank zero, else halves its rank toward the lowest that still
+\ fails. A candidate replaces BEST only when the property fails and the
 \ tape it drew is shorter than BEST, or as long and of lower rank at the first
 \ difference. That order has no infinite descent, so reduction ends. A value
 \ replays wherever its range still holds it, so a changed draw that picks a
@@ -34,17 +38,15 @@
 \ reported case.
 \
 \ A generator fed zeros ends and yields its simplest value: a repeat stops on
-\ a zero draw, and a list draws a continue flag before each element
-\ (`begin 24 PROP:RND% 0<> while ... repeat`). Deleting the tape's last draws
-\ drops or simplifies the list's last elements. Deleting a run of draws as
-\ long as one element's, flag included, drops one element wherever the run
-\ starts when the elements draw alike; runs are powers of two long, so only
-\ an element that takes a power of two of draws is sure to drop this way. A
-\ list whose length is drawn first reduces from its tail and by value. A draw
-\ that says where in what earlier draws built (a cut, an index, a count), or
-\ a part named by its position, changes meaning when an earlier part is
-\ deleted, so reduction stalls: draw it beside the part it concerns, from
-\ that part's own size.
+\ a zero draw, and a list draws MORE? before each element
+\ (`begin 24 PROP:MORE? while ... repeat`). In the reported case, deleting
+\ any element whole, or any run of adjacent elements, however many draws
+\ each takes, makes the case pass or draw no smaller tape. A list whose
+\ length is drawn first reduces from its tail and by value. A draw that says
+\ where in what earlier draws built (a cut, an index, a count), or a part
+\ named by its position, changes meaning when an earlier part is deleted, so
+\ reduction stalls: draw it beside the part it concerns, from that part's
+\ own size.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
 \ source buffer are static; one task runs a property at a time.
@@ -98,11 +100,13 @@ variable CODE
 variable CHANGED
 variable POS
 
-\ A draw on a tape: the value it gave and the range lo..hi it asked for.
+\ A draw on a tape: the value it gave, the range lo..hi it asked for and
+\ whether MORE? drew it, starting a list element.
 STRUCTURE draw DERIVE addr
    FIELD val n
    FIELD lo n
    FIELD hi n
+   FIELD mark bool
 ;STRUCTURE
 
 TYPED-VARIABLE SEEN-VEC ^VEC:vector<draw>
@@ -132,7 +136,8 @@ TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
    {: from:^ to:^ :}
    from DRAW-VAL @ to DRAW-VAL !
    from DRAW-LO @ to DRAW-LO !
-   from DRAW-HI @ to DRAW-HI ! ;
+   from DRAW-HI @ to DRAW-HI !
+   from DRAW-MARK @ to DRAW-MARK ! ;
 
 : COPY ( ^VEC:vector<draw> ^VEC:vector<draw> -- )
    {: a:^ b:^ :}
@@ -234,7 +239,11 @@ private
    MODE @ PLAIN <> if
       SEEN VEC:PUSH {: d:^ :}
       v d DRAW-VAL !  lo d DRAW-LO !  hi d DRAW-HI !
+      false d DRAW-MARK !
    then v ;
+
+: MARKED ( -- )
+   MODE @ PLAIN <> if true SEEN SEEN VEC:COUNT 1- VEC:AT DRAW-MARK ! then ;
 
 \ One draw from lo..hi; fresh, the value of the rank FRESH gives.
 : DRAWN ( n n -- n )
@@ -260,6 +269,10 @@ public
    {: lo:n hi:n :}
    lo hi > if E-PROP-GENERATOR throw then
    lo hi DRAWN ;
+
+\ Whether a list goes on, false one time in n, as `n RND% 0<>`; the draw
+\ starts an element, which reduction may delete whole.
+: MORE? ( n -- bool ) RND% 0<> MARKED ;
 
 private
 
@@ -405,6 +418,36 @@ private
    1 begin dup 2 * BEST VEC:COUNT <= while 2 * repeat
    begin dup 0 > while p over DELETE-BY  2 / repeat drop ;
 
+\ Whether BEST's draw n starts an element.
+: MARKED? ( n -- bool )
+   {: at:n :}
+   at BEST VEC:COUNT < if BEST at VEC:AT DRAW-MARK @ else false then ;
+
+\ The first element start in BEST after n, else BEST's count; past it, n 1+.
+: NEXT-END ( n -- n )
+   {: at:n :}
+   at BEST VEC:COUNT >= if at 1+ exit then
+   BEST VEC:COUNT at 1+ ?do i MARKED? if i unloop exit then loop
+   BEST VEC:COUNT ;
+
+\ Deletes from the element start n up to each later start, then to the end;
+\ after a deletion holds, from n again.
+: DROP-FROM ( [ -- bool ] n -- )
+   {: p at:n :}
+   at NEXT-END
+   begin dup BEST VEC:COUNT <=  at MARKED? and while
+      at over at - WITHOUT
+      p ACCEPT? if drop at then NEXT-END
+   repeat drop ;
+
+: ELEMENT-PASS ( [ -- bool ] -- )
+   {: p :}
+   BEST VEC:COUNT 1- POS !
+   begin POS @ 0 >= while
+      POS @ MARKED? if p POS @ DROP-FROM then
+      POS @ 1-  BEST VEC:COUNT 1-  min POS !
+   repeat ;
+
 \ TRY becomes BEST with draw n set to the value of rank n in its range.
 : WITH ( n n -- )
    {: at:n k:n :}
@@ -437,7 +480,7 @@ private
    REPLAYING MODE !
    begin
       false CHANGED !
-      p DELETE-PASS  p LOWER-PASS
+      p ELEMENT-PASS  p DELETE-PASS  p LOWER-PASS
    CHANGED @ 0= until
    BEST TRY COPY  p FAILS? drop ;
 

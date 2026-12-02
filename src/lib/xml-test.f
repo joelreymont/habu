@@ -1210,7 +1210,7 @@ TYPED-VARIABLE FILL-CONFIG PROP:config
    2 PROP:RND% 0= if LETTER drop exit then
    s"  " ;
 
-: MORE? ( n n -- bool ) < 24 PROP:RND% 0<> and ;
+: MORE? ( n n -- bool ) < 24 PROP:MORE? and ;
 
 : BODY ( [ -- str ] -- str )
    {: piece :}

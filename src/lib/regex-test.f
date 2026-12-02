@@ -259,7 +259,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : DRAW-TEXT ( -- )
    0 TEXT-LEN !
-   begin TEXT-LEN @ MOST-TEXT <  24 PROP:RND% 0<>  and while
+   begin TEXT-LEN @ MOST-TEXT <  24 PROP:MORE?  and while
       TEXT-CHAR TEXT TEXT-LEN @ + c!  1 TEXT-LEN +!
    repeat ;
 

@@ -386,7 +386,7 @@ TYPED-VARIABLE WALKED ^VEC:vector<u8>
 
 \ A run of space, tab, LF and CR.
 : DRAW-BLANKS ( -- )
-   begin 3 PROP:RND% 0<> while
+   begin 3 PROP:MORE? while
       4 PROP:RND% s\"  \t\n\r" STR:DATA + c@ DOC-C+
    repeat ;
 
@@ -394,14 +394,14 @@ TYPED-VARIABLE WALKED ^VEC:vector<u8>
 
 \ One digit or more.
 : DRAW-DIGITS ( -- )
-   DRAW-DIGIT  begin 2 PROP:RND% 0<> while DRAW-DIGIT repeat ;
+   DRAW-DIGIT  begin 2 PROP:MORE? while DRAW-DIGIT repeat ;
 
 \ A number: sign, integer, fraction and exponent, each part drawn.
 : DRAW-NUMBER ( -- )
    2 PROP:RND% 0<> if 45 DOC-C+ then
    10 PROP:RND% {: d:n :}
    d 48 + DOC-C+
-   d 0<> if begin 2 PROP:RND% 0<> while DRAW-DIGIT repeat then
+   d 0<> if begin 2 PROP:MORE? while DRAW-DIGIT repeat then
    2 PROP:RND% 0<> if 46 DOC-C+ DRAW-DIGITS then
    2 PROP:RND% 0= if exit then
    2 PROP:RND% 0= if 101 else 69 then DOC-C+
@@ -479,7 +479,7 @@ TYPED-VARIABLE WALKED ^VEC:vector<u8>
    c UESC+ ;
 
 : DRAW-TAIL ( -- )
-   0 begin dup TAIL-MOST <  3 PROP:RND% 0<>  and while
+   0 begin dup TAIL-MOST <  3 PROP:MORE?  and while
       DRAW-SCALAR SPELL  1+
    repeat drop ;
 
@@ -514,7 +514,7 @@ TYPED-VARIABLE WALKED ^VEC:vector<u8>
    obj if 123 s" {;" else 91 s" [;" then
    WANT @ VEC:APPEND {: open:n :}
    open DOC-C+  DRAW-BLANKS
-   0 begin dup ROUND-MOST <  4 PROP:RND% 0<>  and while
+   0 begin dup ROUND-MOST <  4 PROP:MORE?  and while
       dup 0 > if 44 DOC-C+  DRAW-BLANKS then
       obj if dup DRAW-MEMBER-NAME then
       d 1- RECURSE  DRAW-BLANKS

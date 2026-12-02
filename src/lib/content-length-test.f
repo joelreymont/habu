@@ -165,14 +165,14 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    u 10 mod [char] 0 + BYTE+ ;
 
 : BLANKS+ ( -- )
-   begin 4 PROP:RND% 0<> while
+   begin 4 PROP:MORE? while
       2 PROP:RND% 0= if SP-BYTE else TAB-BYTE then BYTE+
    repeat ;
 
 \ None, a few, or more than a cell has digits.
 : ZEROS+ ( -- )
    3 PROP:RND% {: kind:n :}
-   kind 1 = if begin 3 PROP:RND% 0<> while [char] 0 BYTE+ repeat then
+   kind 1 = if begin 3 PROP:MORE? while [char] 0 BYTE+ repeat then
    kind 2 = if 18 4 PROP:RND% + 0 ?do [char] 0 BYTE+ loop then ;
 
 \ CR LF, else a bare LF or CR CR LF.

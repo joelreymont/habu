@@ -137,7 +137,7 @@ TYPED-VARIABLE DB-RUN PROP:config
 
 : DB-OK? ( -- bool )
    DB-EMPTY
-   begin 24 PROP:RND% 0<> while
+   begin 24 PROP:MORE? while
       8 PROP:RND% {: op:n :}
       op 4 < if
          DB-STORE

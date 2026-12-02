@@ -270,7 +270,7 @@ variable PAST
    BYTE-ENDS @ 0 VEC:RESIZE  UNIT-ENDS @ 0 VEC:RESIZE
    false HAS-STRAY !
    0 END+
-   0 begin UNIT-ENDS @ VEC:COUNT ELEMENTS-MOST <=  8 PROP:RND% 0<>  and while
+   0 begin UNIT-ENDS @ VEC:COUNT ELEMENTS-MOST <=  8 PROP:MORE?  and while
       ELEMENT+ +  dup END+
    repeat drop
    16 PROP:RND% 1+ PAST ! ;

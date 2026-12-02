@@ -1233,7 +1233,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 \ A case's op list stops at its first failed check: PROP:FAIL throws.
 : WALK-STEPS ( -- )
-   begin GO-ON PROP:RND% 0<> while
+   begin GO-ON PROP:MORE? while
       ONE-STEP AFTER-STEP
    repeat
    SWEEP ;

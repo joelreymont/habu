@@ -121,7 +121,7 @@ variable HMR-AT
 
 : HMR-FILL ( bool -- )
    {: pair:bool :}
-   begin HMR-N @ HMR-CAP @ <  32 PROP:RND% 0<>  and while
+   begin HMR-N @ HMR-CAP @ <  32 PROP:MORE?  and while
       pair HMR-STEP
    repeat ;
 

@@ -381,7 +381,7 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
 
 : BUFT-MODEL-OK? ( -- bool )
    BUFT-START
-   begin 24 PROP:RND% 0<> while
+   begin 24 PROP:MORE? while
       BUFT-OP  BUFT-SAME
    repeat true ;
 

@@ -41,7 +41,7 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
    255 PROP:RND% dup STR:LF >= if 1+ then ;
 
 : DRAW-LINE ( -- )
-   begin 4 PROP:RND% 0<> while BYTE TEXT @ VEC:PUSH c! repeat
+   begin 4 PROP:MORE? while BYTE TEXT @ VEC:PUSH c! repeat
    TEXT @ VEC:COUNT ENDS @ VEC:PUSH !
    STR:LF TEXT @ VEC:PUSH c! ;
 
@@ -55,7 +55,7 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
 
 : DRAW-TEXT ( -- str )
    TEXT @ 0 VEC:RESIZE  ENDS @ 0 VEC:RESIZE
-   begin 6 PROP:RND% 0<> while DRAW-LINE repeat
+   begin 6 PROP:MORE? while DRAW-LINE repeat
    CUT  TEXT @ VEC:BYTES ;
 
 : NOTE-TEXT ( str -- )

@@ -803,7 +803,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    STREAM-BUF want STR:LEN >str want s" streamed bytes" PROP:AGREE$ ;
 
 : DRAW-DATA ( -- str )
-   0 begin dup MOST-DATA <  24 PROP:RND% 0<>  and while
+   0 begin dup MOST-DATA <  24 PROP:MORE?  and while
       256 PROP:RND% over DRAWN + c!  1+
    repeat {: len:n :}
    DRAWN len >str ;
@@ -860,7 +860,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 
 : EDIT-OPS ( ZIP:archive -- )
    {: archive:ZIP:archive :}
-   begin EDITS @ MOST-EDITS <  24 PROP:RND% 0<>  and while
+   begin EDITS @ MOST-EDITS <  24 PROP:MORE?  and while
       archive EDIT-OP  1 EDITS +!
    repeat
    archive ZIP:COUNT MEMBERS @ s" COUNT" PROP:AGREE
@@ -894,7 +894,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    MODEL-RESET
    EDITS$ ORIGINAL$ FS:WRITE-ALL
    0 SESSIONS !
-   begin SESSIONS @ MOST-SESSIONS <  24 PROP:RND% 0<>  and while
+   begin SESSIONS @ MOST-SESSIONS <  24 PROP:MORE?  and while
       SESSION  1 SESSIONS +!
    repeat
    READ-BACK

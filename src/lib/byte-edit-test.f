@@ -94,7 +94,7 @@ variable WRONG-CODES
 : MODEL$ ( -- str ) MODEL MODEL-LEN @ >str ;
 
 : ORIGINAL-DRAW ( -- )
-   0 begin dup ORIGINAL-MOST <  4 PROP:RND% 0<>  and while
+   0 begin dup ORIGINAL-MOST <  4 PROP:MORE?  and while
       26 PROP:RND% [char] a +  over ORIGINAL + c!  1+
    repeat ORIGINAL-LEN ! ;
 
@@ -107,7 +107,7 @@ variable WRONG-CODES
 \ Replacement bytes are upper case, so they stand apart from the source's.
 : PUT-DRAW ( -- str )
    POOL POOL-LEN @ + {: base:^ :}
-   0 begin dup PUT-MOST <  3 PROP:RND% 0<>  and while
+   0 begin dup PUT-MOST <  3 PROP:MORE?  and while
       26 PROP:RND% [char] A +  over base + c!  1+
    repeat {: k:n :}
    POOL-LEN @ k + POOL-LEN !
@@ -161,7 +161,7 @@ variable WRONG-CODES
    ORIGINAL-DRAW  MODEL-RESET
    s\" source \"" PROP:NOTE  ORIGINAL$ PROP:NOTE  s\" \"; " PROP:NOTE
    ORIGINAL$ OPEN
-   begin EDIT-COUNT @ EDITS-MOST <  4 PROP:RND% 0<>  and while
+   begin EDIT-COUNT @ EDITS-MOST <  4 PROP:MORE?  and while
       EARLY-DRAW EDIT-DRAW  EDIT-COUNT @ 1+ EDIT-COUNT !
    repeat
    EARLY-DRAW

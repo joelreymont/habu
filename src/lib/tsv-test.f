@@ -132,7 +132,7 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
 
 : DRAW-FIELD ( -- str )
    FIELD @ 0 VEC:RESIZE
-   begin 4 PROP:RND% 0<> while BYTE FIELD @ VEC:PUSH c! repeat
+   begin 4 PROP:MORE? while BYTE FIELD @ VEC:PUSH c! repeat
    FIELD @ VEC:BYTES ;
 
 \ Writes line at, k drawn fields, to OUT and its transcript to WANT.
@@ -162,7 +162,7 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
    OUT @ 0 VEC:RESIZE  WANT @ 0 VEC:RESIZE
    4 PROP:RND% 1+ {: k:n :}
    k HEADER
-   2 begin 6 PROP:RND% 0<> while dup k DRAW-ROW 1+ repeat drop
+   2 begin 6 PROP:MORE? while dup k DRAW-ROW 1+ repeat drop
    CUT ;
 
 : KEEP ( ^VEC:vector<str> n -- )

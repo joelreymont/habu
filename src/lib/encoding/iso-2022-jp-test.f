@@ -114,7 +114,7 @@ TYPED-VARIABLE IJT-NOTE ^VEC:vector<u8>
 
 : IJT-CASE ( -- )
    IJT-IN @ 0 VEC:RESIZE  IJT-WANT @ 0 VEC:RESIZE
-   0 0 begin dup IJT-CHARS-MOST <  8 PROP:RND% 0<>  and while
+   0 0 begin dup IJT-CHARS-MOST <  8 PROP:MORE?  and while
       swap IJT-CHAR+ swap 1+
    repeat drop drop ;
 

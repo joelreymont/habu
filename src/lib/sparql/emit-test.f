@@ -1960,7 +1960,7 @@ package SPARQL-EMIT-TEST
    $100000 PROP:RND% $10000 + ;
 
 : DRAW-TEXT ( ^VEC:vector<u8> -- ) {: out:^ :}
-   begin 24 PROP:RND% 0<> while
+   begin 24 PROP:MORE? while
       4 PROP:RND% 0= if DRAW-WIDE else DRAW-ASCII then
       out UTF8:APPEND-SCALAR
    repeat ;

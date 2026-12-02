@@ -172,7 +172,7 @@ create CLASSES
 
 : DRAW ( -- )
    0 DRAWN-LEN !
-   begin DRAWN-LEN @ MOST-BYTES <  24 PROP:RND% 0<>  and while
+   begin DRAWN-LEN @ MOST-BYTES <  24 PROP:MORE?  and while
       DRAW-BYTE DRAWN DRAWN-LEN @ 1+ + c!  1 DRAWN-LEN +!
    repeat
    CANARY DRAWN c!  CANARY DRAWN DRAWN-LEN @ 1+ + c! ;

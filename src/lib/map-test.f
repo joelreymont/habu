@@ -458,7 +458,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : MT-MIX-OK? ( -- bool )
    MT-MIX-MAP MT-MIX-CAP >COUNT $5EED $C0DE INIT-KEYED
    MT-MIX-KEYS 0 ?do -1 i MT-LIST! loop
-   0 begin dup MT-MIX-OPS <  128 PROP:RND% 0<>  and while
+   0 begin dup MT-MIX-OPS <  128 PROP:MORE?  and while
       MT-MIX-OP MT-MIX-SWEEP  1+
    repeat drop
    true ;
@@ -518,7 +518,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 
 : MT-DRAW-BYTES ( -- str )
    MT-POOL MT-POOL-LEN @ + {: at:^ :}
-   0 begin dup MT-PROP-KEY-MOST <  24 PROP:RND% 0<>  and while
+   0 begin dup MT-PROP-KEY-MOST <  24 PROP:MORE?  and while
       2 PROP:RND% 97 + over at + c!  1+
    repeat {: len:n :}
    len MT-POOL-LEN +!
@@ -612,7 +612,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    {: a:^ :}
    a 8 >COUNT  PROP:RND PROP:RND  IN-KEYED
    MT-ROOM-MAP !
-   begin MT-OPS @ MT-PROP-OPS <  24 PROP:RND% 0<>  and while
+   begin MT-OPS @ MT-PROP-OPS <  24 PROP:MORE?  and while
       a MT-PROP-OP  1 MT-OPS +!
    repeat
    MT-PROP-SWEEP ;

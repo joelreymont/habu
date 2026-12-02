@@ -170,7 +170,7 @@ TYPED-VARIABLE TRUNC-RUN PROP:config
    2 PROP:RND% 0<> GEN-FRAMED !
    GEN-FRAMED @ if $78 GEN-C+ $01 GEN-C+ then
    begin
-      GEN-COUNT @ GEN-BLOCKS 1- <  24 PROP:RND% 0<>  and
+      GEN-COUNT @ GEN-BLOCKS 1- <  24 PROP:MORE?  and
    while 0 GEN-BLOCK repeat
    1 GEN-BLOCK
    GEN-FRAMED @ 0= if exit then

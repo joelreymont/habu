@@ -171,7 +171,7 @@ variable DECODED-LEN
 : DRAW-BYTES ( -- )
    BYTES @ {: v:^ :}
    v 0 VEC:RESIZE
-   begin v VEC:COUNT MOST-BYTES <  24 PROP:RND% 0<>  and while
+   begin v VEC:COUNT MOST-BYTES <  24 PROP:MORE?  and while
       256 PROP:RND% v VEC:PUSH c!
    repeat ;
 
@@ -193,7 +193,7 @@ variable DECODED-LEN
 : DRAW-TEXT ( bool -- ) {: url:bool :}
    TEXT @ {: v:^ :}
    v 0 VEC:RESIZE
-   begin v VEC:COUNT MOST-CHARS <  24 PROP:RND% 0<>  and while
+   begin v VEC:COUNT MOST-CHARS <  24 PROP:MORE?  and while
       66 PROP:RND% url SYMBOL v VEC:PUSH c!
    repeat
    3 PROP:RND% 0 ?do [char] = v VEC:PUSH c! loop ;

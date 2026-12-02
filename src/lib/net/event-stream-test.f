@@ -88,7 +88,7 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
 
 : DRAW-VALUE ( -- str )
    VALUE @ 0 VEC:RESIZE
-   begin VALUE @ VEC:COUNT VALUE-MOST <  3 PROP:RND% 0<>  and while
+   begin VALUE @ VEC:COUNT VALUE-MOST <  3 PROP:MORE?  and while
       6 PROP:RND% SCALAR$ VALUE APPEND
    repeat
    VALUE @ VEC:BYTES ;
@@ -166,7 +166,7 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    TYPE-BUF @ 0 VEC:RESIZE  DATA-BUF @ 0 VEC:RESIZE
    false AFTER-CR !  CUTS @ 0 VEC:RESIZE
    2 PROP:RND% 0<> if s\" \xEF\xBB\xBF" TEXT APPEND  0 CUT+ then
-   0 begin dup LINES-MOST <  6 PROP:RND% 0<>  and while
+   0 begin dup LINES-MOST <  6 PROP:MORE?  and while
       LINE+ 1+
    repeat drop ;
 

@@ -686,9 +686,9 @@ variable MISSED
 : RANGES-OK? ( -- bool )
    0 MISSED !
    DRAW-DOC OPEN
-   begin 6 PROP:RND% 0<> while SOURCE-CASE repeat
+   begin 6 PROP:MORE? while SOURCE-CASE repeat
    XML:SOURCE-OWN {: owner :}
-   begin 6 PROP:RND% 0<> while owner OWNER-CASE repeat
+   begin 6 PROP:MORE? while owner OWNER-CASE repeat
    owner XML:OWNER-CLOSE
    MISSED @ 0= ;
 

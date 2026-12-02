@@ -1724,7 +1724,7 @@ variable V6-TARGET
    ODD? 0= if 3 PROP:RND% 1+ 0 ?do HEX-DIGIT+ loop then
    ODD? 0= if [char] . PROP:BUF-C+ then
    ODD? 0= if FUTURE-BYTE+ then
-   begin 4 PROP:RND% 0<> while FUTURE-BYTE+ repeat ;
+   begin 4 PROP:MORE? while FUTURE-BYTE+ repeat ;
 
 : ESCAPE+ ( -- )
    [char] % PROP:BUF-C+
@@ -1742,7 +1742,7 @@ variable V6-TARGET
 
 : REG-NAME+ ( -- )
    ODD? 0= if NAME-BYTE+ then
-   begin 4 PROP:RND% 0<> while NAME-BYTE+ repeat ;
+   begin 4 PROP:MORE? while NAME-BYTE+ repeat ;
 
 : LITERAL+ ( -- )
    [char] [ PROP:BUF-C+
@@ -1752,7 +1752,7 @@ variable V6-TARGET
 : PORT+ ( -- )
    3 PROP:RND% 0= if exit then
    [char] : PROP:BUF-C+
-   begin 3 PROP:RND% 0<> while 10 PROP:RND% PROP:DIGIT+ repeat
+   begin 3 PROP:MORE? while 10 PROP:RND% PROP:DIGIT+ repeat
    ODD? if [char] a PROP:BUF-C+ then ;
 
 \ A Host value: a reg-name, a dotted quad or an IP-literal, then a port.
@@ -1998,7 +1998,7 @@ variable V6-TARGET
    DIGIT-COUNT {: digits:n :}
    digits 0 > if 15 PROP:RND% 1+ HEX+ then
    digits 1 > if digits 1- 0 ?do HEX-DIGIT+ loop then
-   begin 3 PROP:RND% 0<> while TAIL-BYTE+ repeat ;
+   begin 3 PROP:MORE? while TAIL-BYTE+ repeat ;
 
 : HEX-VALUE ( n -- n )
    {: c:n :}

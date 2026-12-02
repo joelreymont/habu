@@ -145,7 +145,7 @@ TYPED-VARIABLE Q-PROPERTY-RUN PROP:config
 
 : Q-STEPS ( QUEUE:queue n -- )
    {: q:QUEUE:queue cap:n :}
-   0 begin dup Q-STEPS-MOST <  32 PROP:RND% 0<>  and while
+   0 begin dup Q-STEPS-MOST <  32 PROP:MORE?  and while
       q cap Q-STEP  1+
    repeat drop ;
 

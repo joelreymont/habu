@@ -250,7 +250,7 @@ TYPED-VARIABLE LEX-RUN PROP:config
 : GEN-SOURCE ( -- )
    GEN-B @ FIX-RESET  WANT-V @ 0 VEC:RESIZE
    GEN-BLANKS
-   0 begin dup LEX-ITEMS-MOST <  6 PROP:RND% 0<>  and while
+   0 begin dup LEX-ITEMS-MOST <  6 PROP:MORE?  and while
       GEN-ITEM  4 PROP:RND% 3 =  and 0= if
          s\"  \t\n\r" DRAW-BYTE GEN-C+  GEN-BLANKS
       then

@@ -1124,7 +1124,7 @@ variable PARTS
    k 10 = if $100000 PROP:RND% $10000 + 4 UTF8+ exit then
    256 PROP:RND% BYTE+ ;
 
-: DRAW-VALUE ( -- ) begin 8 PROP:RND% 0<> while DRAW-BYTE repeat ;
+: DRAW-VALUE ( -- ) begin 8 PROP:MORE? while DRAW-BYTE repeat ;
 
 : SOUND-AND ( bool -- ) SOUND @ and SOUND ! ;
 

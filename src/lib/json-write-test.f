@@ -569,7 +569,7 @@ $80 constant JWT-EVERY-N
 \ into JWT-STR-WANT; JWT-STR-CUTS lists offsets between scalars to split it at.
 : JWT-STR-DRAW ( -- )
    PROP:BUF-RESET  JWT-STR-WANT @ 0 VEC:RESIZE  JWT-STR-CUTS @ 0 VEC:RESIZE
-   0 begin dup JWT-STR-MAX-N <  16 PROP:RND% 0<>  and while
+   0 begin dup JWT-STR-MAX-N <  16 PROP:MORE?  and while
       PROP:BUF$ STR:LEN {: from:n :}
       3 PROP:RND% 1 = if from JWT-STR-CUTS @ VEC:PUSH ! then
       JWT-STR-SCALAR {: c:n :}

@@ -874,7 +874,7 @@ TYPED-VARIABLE JRT-KEY-CODES ^VEC:vector<n>
 \ code.
 : JRT-KEY+ ( n ^VEC:vector<u8> -- n ) {: bound:n out:^ :}
    34 out JRT-C+
-   0 0 begin dup JRT-KEY-MOST <  3 PROP:RND% 0<>  and while
+   0 0 begin dup JRT-KEY-MOST <  3 PROP:MORE?  and while
       bound PROP:RND% {: idx:n :}
       idx JRT-SCALAR out JRT-SPELL-SCALAR
       swap 10 * idx 1+ +  swap 1+
@@ -893,7 +893,7 @@ TYPED-VARIABLE JRT-KEY-CODES ^VEC:vector<n>
    out 0 VEC:RESIZE  codes 0 VEC:RESIZE
    9 PROP:RND% 1+ {: bound:n :}
    123 out JRT-C+
-   begin codes VEC:COUNT JRT-MEMBERS-MOST <  6 PROP:RND% 0<>  and while
+   begin codes VEC:COUNT JRT-MEMBERS-MOST <  6 PROP:MORE?  and while
       codes VEC:COUNT 0 > if 44 out JRT-C+ then
       bound out JRT-KEY+  codes VEC:PUSH !
       58 out JRT-C+
@@ -1031,7 +1031,7 @@ TYPED-VARIABLE JRT-NUM-D ^VEC:vector<u8>
 : JRT-NUM-DIGIT ( -- n ) 13 PROP:RND% dup 9 > if drop 0 then ;
 
 : JRT-MAGNITUDE ( -- n )
-   0 begin dup JRT-NUM-CAP 10 / <  6 PROP:RND% 0<>  and while
+   0 begin dup JRT-NUM-CAP 10 / <  6 PROP:MORE?  and while
       10 * JRT-NUM-DIGIT +
    repeat ;
 

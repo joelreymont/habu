@@ -418,7 +418,7 @@ variable BEFORE-CAP
 
 : RUN-OPS ( [ -- bool ] -- bool )
    {: step :}
-   0 begin dup OPS-MOST <  8 PROP:RND% 0<>  and while
+   0 begin dup OPS-MOST <  8 PROP:MORE?  and while
       step execute 0= if drop false exit then
       1+
    repeat drop true ;
