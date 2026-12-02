@@ -25,6 +25,9 @@ $3D constant EQUALS-BYTE
 \ UTF-8 bytes: a longer query names none, and every count fits an int.
 98301 constant NAME-MOST
 1000000000 constant NS-PER-S
+\ FILETIME counts 100 ns ticks from 1601; 1970 is this many seconds later.
+10000000 constant TICKS-PER-S
+11644473600 constant S-1601-TO-1970
 109 constant ERROR-BROKEN-PIPE
 \ ReadFile counts in a DWORD; a longer request reads at most this, as Linux's
 \ read caps a request near 2^31.
@@ -124,6 +127,14 @@ $7FFFFFFF constant READ-MOST
    RCX ASM-SINK ENC-POP  RCX ASM-SINK ENC-DIV
    RAX PUSH, ;
 
+\ ( -- seconds ) The system time in whole seconds since 1970, floored as
+\ gettimeofday's seconds are: ticks / 10^7 from 1601, then shifted to 1970.
+: EPOCH-ROW ( -- )
+   s" GetSystemTimeAsFileTime" QUERY-CELL,
+   RDX ZERO-REG,  RCX TICKS-PER-S IMM32,  RCX ASM-SINK ENC-DIV
+   RCX S-1601-TO-1970 IMM64,  RAX RCX ASM-SINK ENC-SUB-RR
+   RAX PUSH, ;
+
 \ ( -- pid ) GetCurrentProcessId answers a DWORD.
 : GETPID-ROW ( -- )
    s" GetCurrentProcessId" 0 WIN-CALL,
@@ -172,6 +183,7 @@ public
    s" munmap" [: MUNMAP-ROW ;] PRIM
    s" mremap" [: MREMAP-ROW ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM
+   s" epoch-seconds" [: EPOCH-ROW ;] PRIM
    s" mono-ns" [: MONO-ROW ;] PRIM
    s" getpid" [: GETPID-ROW ;] PRIM ;
 
