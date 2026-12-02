@@ -14,6 +14,14 @@
 \ Bisection finds the largest size k a family accepts within the cap and
 \ the largest size p it parses, each falling once with size; the peak is
 \ checked at k, at k+1, at p and at the largest size whose text fits.
+\ A compile's peak is not monotone in size, so those sizes miss maxima:
+\ const maps 1,048,576 at its rejected size 506 and at most 557,056 at
+\ the sizes checked. Too slow for the suite, HABU_SPARQL_SIZES=I/N numbers
+\ the families and shapes from 0 as they run and compiles each whose
+\ number modulo N is I at every size up to the largest whose text fits,
+\ printing the greatest peak, the first size with it and whether that
+\ size was accepted; it runs as one process per I:
+\   HABU_SPARQL_SIZES=I/N hb --load src/lib/sparql/emit-test.f </dev/null
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
 \ On a store whose keyed sources have `unscoped`, a triple whose variable
@@ -397,16 +405,18 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
    s" " HEAVY-SOURCES-AFTER ;
 
-\ n sources of one table, the i-th of predicate urn:p:<i> with `rows`
-\ t.rows_<i> and a unique subject column of shape s<i>, each its own.
+\ n sources of one table, the i-th of predicate urn:p:<i>, `rows` t.rows_<i>
+\ and a unique subject column of its own shape s<i> over t.id_<i>, t.term_<i>.
 : HEAVY-OWN-ROWS ( ^VEC:vector<u8> n -- str )
    {: d:^ k:n :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND  s\" \"out\": \"t.term\", \"holds\": \"uri\"}" d VEC:APPEND
    k 0 ?do
-      s\" , \"s" d VEC:APPEND  i FMT:INT$ d VEC:APPEND
-      s\" \": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}"
-      d VEC:APPEND
+      i FMT:INT$ {: n:str :}
+      s\" , \"s" d VEC:APPEND  n d VEC:APPEND
+      s\" \": {\"in\": \"t.id_" d VEC:APPEND  n d VEC:APPEND
+      s\" \", \"out\": \"t.term_" d VEC:APPEND  n d VEC:APPEND
+      s\" \", \"holds\": \"uri\"}" d VEC:APPEND
    loop  s\" }, \"sources\": [" d VEC:APPEND
    k 0 ?do
       i FMT:INT$ {: n:str :}
@@ -989,9 +999,76 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    top k 1+ > if top check execute then
    p k 1+ > p top < and if p check execute then ;
 
+\ Slice HEAVY-SLICE of HEAVY-SLICES, 0 when HABU_SPARQL_SIZES is unset.
+variable HEAVY-SLICE
+variable HEAVY-SLICES
+variable HEAVY-NEXT
+
+: HEAVY-SLICE-USAGE ( -- )
+   s" HABU_SPARQL_SIZES is I/N, 0 <= I < N" EXIT-STATUS:USAGE die ;
+
+: HEAVY-SLICE-N ( str -- n )
+   STR:>NUMBER? MATCH option
+     none OF HEAVY-SLICE-USAGE ENDOF
+     some OF ENDOF
+   ;MATCH ;
+
+\ text is `I/N`, its `/` at at.
+: HEAVY-SLICE-SPLIT ( str n -- )
+   {: text:str at:n :}
+   text 0 at STR:SLICE HEAVY-SLICE-N HEAVY-SLICE !
+   text at 1+ text STR:LEN at - 1- STR:SLICE HEAVY-SLICE-N
+   HEAVY-SLICES !
+   HEAVY-SLICE @ 0< HEAVY-SLICE @ HEAVY-SLICES @ >= or
+   if HEAVY-SLICE-USAGE then ;
+
+: HEAVY-SLICE-READ ( -- )
+   s" HABU_SPARQL_SIZES" GETENV {: text:str :}
+   text STR:LEN 0= if exit then
+   text [char] / STR:INDEX-OF MATCH option
+     none OF HEAVY-SLICE-USAGE ENDOF
+     some OF text swap IDX>N HEAVY-SLICE-SPLIT ENDOF
+   ;MATCH ;
+
+HEAVY-SLICE-READ
+
+\ The greatest of peak, at, ok and size k's, the earlier on a tie.
+: HEAVY-MORE ( n n bool n bool n -- n n bool )
+   {: peak:n at:n ok:bool k:n k-ok:bool k-peak:n :}
+   k-peak peak > if k-peak k k-ok else peak at ok then ;
+
+: HEAVY-EVERY-LABEL ( str n n n bool ^VEC:vector<u8> -- str )
+   {: name:str sizes:n peak:n at:n ok:bool q:^ :}
+   q 0 VEC:RESIZE  name q VEC:APPEND
+   s"  sizes=" q VEC:APPEND  sizes FMT:INT$ q VEC:APPEND
+   s"  max=" q VEC:APPEND  peak FMT:INT$ q VEC:APPEND
+   s"  at k=" q VEC:APPEND  at FMT:INT$ q VEC:APPEND
+   ok if s"  accepted" else s"  rejected" then q VEC:APPEND
+   q VEC:BYTES ;
+
+: HEAVY-EVERY
+   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: name:str store:^ q:^ sql:^ make :}
+   q make HEAVY-TOP {: top:n :}
+   -1 0 false
+   top 1+ 0 ?do
+      i  i q make HEAVY-TEXT store sql HEAVY-COMPILE  HEAVY-MORE
+   loop {: peak:n at:n ok:bool :}
+   name top 1+ peak at ok q HEAVY-EVERY-LABEL
+   dup type cr  T-LABEL
+   peak HEAVY-MAP <= TTRUE ;
+
+: HEAVY-SLICED
+   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: name:str store:^ q:^ sql:^ make :}
+   HEAVY-NEXT @ HEAVY-SLICES @ mod HEAVY-SLICE @ =
+   1 HEAVY-NEXT +!
+   if name store q sql make HEAVY-EVERY then ;
+
 : HEAVY-FAMILY
    ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
    {: name:str store:^ q:^ sql:^ make :}
+   HEAVY-SLICES @ 0<> if name store q sql make HEAVY-SLICED exit then
    q make HEAVY-TOP {: top:n :}
    0 top [: store q sql make HEAVY-ACCEPTS? ;] HEAVY-UPTO {: k:n :}
    k  k top [: q make HEAVY-PARSES? ;] HEAVY-UPTO  top
@@ -1000,6 +1077,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-SHAPE
    ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
    {: name:str store:^ q:^ sql:^ make :}
+   HEAVY-SLICES @ 0<> if name store q sql make HEAVY-SLICED exit then
    q make HEAVY-TOP  name store q sql make HEAVY-CHECK ;
 
 \ A count over sources of one FROM item scans it once, each source's
