@@ -14,6 +14,7 @@ require src/lib/vector.f
 require src/lib/base64.f
 require src/lib/uuid.f
 require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/odata/metadata.f
 
 package ODATA
@@ -121,6 +122,13 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 
 : GUID ( str -- ) UUID:TEXT? FITS ;
 
+\ Each integer kind's range, which INTEGER checks and RANGE-FORM states.
+: BYTE-RANGE ( -- n n ) 0 255 ;
+: SBYTE-RANGE ( -- n n ) -128 127 ;
+: INT16-RANGE ( -- n n ) -32768 32767 ;
+: INT32-RANGE ( -- n n ) -2147483648 2147483647 ;
+: INT64-RANGE ( -- n n ) $8000000000000000 $7FFFFFFFFFFFFFFF ;
+
 : DECIMAL ( str -- ) 0 SIGN DIGIT-RUN FRACTION WHOLE ;
 : FLOAT ( str -- ) 0 SIGN DIGIT-RUN FRACTION EXPONENT WHOLE ;
 : UTC ( str -- ) 0 STAMP [char] Z PAST WHOLE ;
@@ -223,7 +231,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 
 : INT64 ( ^predicate str -- )
    {: p:^ s:str :}
-   s $8000000000000000 $7FFFFFFFFFFFFFFF INTEGER
+   s INT64-RANGE INTEGER
    p s s" L" V2-SUFFIXED ;
 
 \ V2 writes ISO 8601 UTC tagged, V4 any offset bare.
@@ -285,10 +293,10 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
       boolean OF s BOOLEAN p s ESCAPED ENDOF
       guid OF s GUID p s" guid" s V2-TAGGED ENDOF
       binary OF p s BINARY ENDOF
-      byte OF p s 0 255 INTEGRAL ENDOF
-      sbyte OF p s -128 127 INTEGRAL ENDOF
-      int16 OF p s -32768 32767 INTEGRAL ENDOF
-      int32 OF p s -2147483648 2147483647 INTEGRAL ENDOF
+      byte OF p s BYTE-RANGE INTEGRAL ENDOF
+      sbyte OF p s SBYTE-RANGE INTEGRAL ENDOF
+      int16 OF p s INT16-RANGE INTEGRAL ENDOF
+      int32 OF p s INT32-RANGE INTEGRAL ENDOF
       int64 OF p s INT64 ENDOF
       decimal OF s DECIMAL p s s" M" V2-SUFFIXED ENDOF
       double OF s FLOAT p s s" d" V2-SUFFIXED ENDOF
@@ -309,14 +317,14 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 : SAY-TYPE ( ^property -- )
    PROPERTY-TYPE$ false REASON:QUOTE ;
 
-\ The value does not fit the property's type.
+\ The value does not fit the property's type; the fix goes on to name the
+\ type's form.
 : VALUE-TEXT ( ^property str -- )
    {: pr:^ s:str :}
    s" expected a " REASON:APPEND pr SAY-TYPE
    s"  value for key property " REASON:APPEND pr SAY-NAME
    REASON:FOUND s QUOTE
-   REASON:FIX s" give " REASON:APPEND pr SAY-NAME
-   s"  a value in that type's form" REASON:APPEND ;
+   REASON:FIX s" give " REASON:APPEND pr SAY-NAME s"  " REASON:APPEND ;
 
 \ The property's type is one the document does not declare.
 : UNDECLARED-TEXT ( ^property -- )
@@ -327,6 +335,83 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    REASON:FIX s" give METADATA a document that declares " REASON:APPEND
    pr SAY-TYPE ;
 
+: RANGE-FORM ( n n -- )
+   {: lo:n hi:n :}
+   s" an integer from " REASON:APPEND lo FMT:INT$ REASON:APPEND
+   s"  to " REASON:APPEND hi FMT:INT$ REASON:APPEND
+   s" , such as `42`" REASON:APPEND ;
+
+\ The example is the first member in MEMBERS, none for a type without one.
+: ENUM-FORM ( ^enum-type -- )
+   {: e:^ :}
+   e ENUM-TYPE-FLAGS @ if
+      s" one or more member names of that type joined by `,`"
+   else
+      s" a member name of that type"
+   then REASON:APPEND
+   e ENUM-TYPE-MEMBERS @ {: m:^ :}
+   m NULL-PTR = if exit then
+   s" , such as " REASON:APPEND m ENUM-MEMBER-NAME @ false REASON:QUOTE ;
+
+: UTC-FORM ( -- )
+   s" an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z`, such as `2026-12-01T00:00:00Z`"
+   REASON:APPEND ;
+
+: OFFSET-FORM ( -- )
+   s" an ISO 8601 timestamp `yyyy-mm-ddThh:mm:ss[.fff]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   REASON:APPEND ;
+
+: CLOCK-FORM ( -- )
+   s" a time of day `hh:mm[:ss[.fff]]`, such as `10:30:00`" REASON:APPEND ;
+
+: FLOAT-FORM ( -- )
+   s" a number with an optional sign, fraction and exponent, such as `1.5e3`"
+   REASON:APPEND ;
+
+: BINARY-FORM ( bool -- )
+   if s" standard base64 with its `=` padding, such as `AQL/`"
+   else s" base64url, its `=` padding optional, such as `AQL_`"
+   then REASON:APPEND ;
+
+\ The rejection of value S for key K; its fix names the form KEY reads for
+\ K's kind, in V2 when the flag is true, with a value KEY takes.
+: KEY-REJECTION ( ^key-ref str bool -- )
+   {: k:^ s:str v2:bool :}
+   k KEY-REF-PROPERTY @ {: pr:^ :}
+   k KEY-REF-KIND @ MATCH key-kind
+      string OF pr s VALUE-TEXT
+         s" any text, such as `A-1`" REASON:APPEND ENDOF
+      boolean OF pr s VALUE-TEXT
+         s" `true` or `false`" REASON:APPEND ENDOF
+      guid OF pr s VALUE-TEXT
+         s" a GUID, 8-4-4-4-12 hex digits joined by `-`, such as `0050568d-393c-1ed4-9d97-e2a6e1c5e8a1`"
+         REASON:APPEND ENDOF
+      binary OF pr s VALUE-TEXT v2 BINARY-FORM ENDOF
+      byte OF pr s VALUE-TEXT BYTE-RANGE RANGE-FORM ENDOF
+      sbyte OF pr s VALUE-TEXT SBYTE-RANGE RANGE-FORM ENDOF
+      int16 OF pr s VALUE-TEXT INT16-RANGE RANGE-FORM ENDOF
+      int32 OF pr s VALUE-TEXT INT32-RANGE RANGE-FORM ENDOF
+      int64 OF pr s VALUE-TEXT INT64-RANGE RANGE-FORM ENDOF
+      decimal OF pr s VALUE-TEXT
+         s" a number with an optional sign and fraction, such as `-1.50`"
+         REASON:APPEND ENDOF
+      double OF pr s VALUE-TEXT FLOAT-FORM ENDOF
+      single OF pr s VALUE-TEXT FLOAT-FORM ENDOF
+      date-time OF pr s VALUE-TEXT UTC-FORM ENDOF
+      date-time-offset OF pr s VALUE-TEXT
+         v2 if UTC-FORM else OFFSET-FORM then ENDOF
+      time OF pr s VALUE-TEXT CLOCK-FORM ENDOF
+      date OF pr s VALUE-TEXT
+         s" an ISO 8601 date `yyyy-mm-dd`, such as `2026-12-01`" REASON:APPEND
+      ENDOF
+      time-of-day OF pr s VALUE-TEXT CLOCK-FORM ENDOF
+      duration OF pr s VALUE-TEXT
+         s" an ISO 8601 duration `[-]P[nD][T[nH][nM][n[.f]S]]` with one part at least, such as `P1DT2H`"
+         REASON:APPEND ENDOF
+      enumeration OF pr s VALUE-TEXT k KEY-REF-ENUM-TYPE @ ENUM-FORM ENDOF
+      undeclared OF pr UNDECLARED-TEXT ENDOF
+   ;MATCH ;
+
 : REJECT ( [ -- ] -- )
    REASON:OPEN execute E-KEY REASON:STOP ;
 
@@ -335,13 +420,7 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 : CHECKED-LITERAL ( ^predicate ^key-ref str -- )
    {: p:^ k:^ s:str :}
    [: p k s LITERAL ;] catch {: code:n :}
-   code E-KEY = if
-      k KEY-REF-KIND @ KEY-KIND-UNDECLARED KEY-KIND-EQ if
-         [: k KEY-REF-PROPERTY @ UNDECLARED-TEXT ;]
-      else
-         [: k KEY-REF-PROPERTY @ s VALUE-TEXT ;]
-      then REJECT
-   then
+   code E-KEY = if [: k s p PREDICATE-V2 @ KEY-REJECTION ;] REJECT then
    code 0<> if code throw then ;
 
 \ The separator and the name go before the callback, so E-KEY follows the

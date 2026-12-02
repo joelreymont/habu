@@ -4,7 +4,8 @@
 \ records written plain and compared with one expected text, the V4 page
 \ also in 4.01's spelling; a binding to a singleton leading to no set; each
 \ corrupted copy rejected with its reason text, two with document text cut; and
-\ ODATA:KEY's literal for each type a key may hold, in both versions, over
+\ ODATA:KEY's literal for each type a key may hold, and its rejection naming the
+\ type's form with a value it takes, in both versions, over
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
 \ in a key, keyed by it; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
@@ -898,6 +899,48 @@ variable VALUE-LEN
    ODATA:E-KEY REASON:TEXT$ want T$=
    REASON:RELEASE ;
 
+: V2-FORMS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Boolean" s" yes"
+   s" expected a `Edm.Boolean` value for key property `K`, found `yes`; give `K` `true` or `false`"
+   REJECTS-KEY
+   m s" Byte" s" 256"
+   s" expected a `Edm.Byte` value for key property `K`, found `256`; give `K` an integer from 0 to 255, such as `42`"
+   REJECTS-KEY
+   m s" Byte" s" 42" s" (42)" WRITES
+   m s" SByte" s" 128"
+   s" expected a `Edm.SByte` value for key property `K`, found `128`; give `K` an integer from -128 to 127, such as `42`"
+   REJECTS-KEY
+   m s" SByte" s" 42" s" (42)" WRITES
+   m s" Int16" s" 32768"
+   s" expected a `Edm.Int16` value for key property `K`, found `32768`; give `K` an integer from -32768 to 32767, such as `42`"
+   REJECTS-KEY
+   m s" Int16" s" 42" s" (42)" WRITES
+   m s" Int32" s" 42" s" (42)" WRITES
+   m s" Int64" s" 9223372036854775808"
+   s" expected a `Edm.Int64` value for key property `K`, found `9223372036854775808`; give `K` an integer from -9223372036854775808 to 9223372036854775807, such as `42`"
+   REJECTS-KEY
+   m s" Int64" s" 42" s" (42L)" WRITES
+   m s" Decimal" s" 1e3"
+   s" expected a `Edm.Decimal` value for key property `K`, found `1e3`; give `K` a number with an optional sign and fraction, such as `-1.50`"
+   REJECTS-KEY
+   m s" Decimal" s" -1.50" s" (-1.50M)" WRITES
+   m s" Double" s" .5"
+   s" expected a `Edm.Double` value for key property `K`, found `.5`; give `K` a number with an optional sign, fraction and exponent, such as `1.5e3`"
+   REJECTS-KEY
+   m s" Single" s" 1.5x"
+   s" expected a `Edm.Single` value for key property `K`, found `1.5x`; give `K` a number with an optional sign, fraction and exponent, such as `1.5e3`"
+   REJECTS-KEY
+   m s" Single" s" 1.5e3" s" (1.5e3f)" WRITES
+   m s" DateTimeOffset" s" 2024-03-05T10:30:00+01:00"
+   s" expected a `Edm.DateTimeOffset` value for key property `K`, found `2024-03-05T10:30:00+01:00`; give `K` an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z`, such as `2026-12-01T00:00:00Z`"
+   REJECTS-KEY
+   m s" DateTimeOffset" s" 2026-12-01T00:00:00Z"
+   s" (datetimeoffset'2026-12-01T00%3A00%3A00Z')" WRITES
+   m s" Binary" s" AQL_"
+   s" expected a `Edm.Binary` value for key property `K`, found `AQL_`; give `K` standard base64 with its `=` padding, such as `AQL/`"
+   REJECTS-KEY ;
+
 : V2-KEYS ( ^ODATA:metadata -- )
    {: m:^ :}
    m s" String" s" 1012732" s" ('1012732')" WRITES
@@ -921,20 +964,49 @@ variable VALUE-LEN
    m s" Time" s" 10:30:00.5" s" (time'PT10H30M00.5S')" WRITES
    m s" Binary" s" AQL/" s" (X'0102FF')" WRITES
    m s" Int32" s" 4.2"
-   s" expected a `Edm.Int32` value for key property `K`, found `4.2`; give `K` a value in that type's form"
+   s" expected a `Edm.Int32` value for key property `K`, found `4.2`; give `K` an integer from -2147483648 to 2147483647, such as `42`"
    REJECTS-KEY
    m s" Int32" s\" 4\xE2\x80\xAE2"
-   s" expected a `Edm.Int32` value for key property `K`, found `4U+202E2`; give `K` a value in that type's form"
+   s" expected a `Edm.Int32` value for key property `K`, found `4U+202E2`; give `K` an integer from -2147483648 to 2147483647, such as `42`"
    REJECTS-KEY
    m s" Guid" s" 0050568d393c1ed49d97e2a6e1c5e8a1"
-   s" expected a `Edm.Guid` value for key property `K`, found `0050568d393c1ed49d97e2a6e1c5e8a1`; give `K` a value in that type's form"
+   s" expected a `Edm.Guid` value for key property `K`, found `0050568d393c1ed49d97e2a6e1c5e8a1`; give `K` a GUID, 8-4-4-4-12 hex digits joined by `-`, such as `0050568d-393c-1ed4-9d97-e2a6e1c5e8a1`"
    REJECTS-KEY
    m s" DateTime" s" /Date(1709634600000)/"
-   s" expected a `Edm.DateTime` value for key property `K`, found `/Date(1709634600000)/`; give `K` a value in that type's form"
+   s" expected a `Edm.DateTime` value for key property `K`, found `/Date(1709634600000)/`; give `K` an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z`, such as `2026-12-01T00:00:00Z`"
    REJECTS-KEY
+   m s" DateTime" s" 2026-12-01T00:00:00"
+   s" expected a `Edm.DateTime` value for key property `K`, found `2026-12-01T00:00:00`; give `K` an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z`, such as `2026-12-01T00:00:00Z`"
+   REJECTS-KEY
+   m s" DateTime" s" 2026-12-01T00:00:00Z"
+   s" (datetime'2026-12-01T00%3A00%3A00')" WRITES
    m s" Time" s" PT10H30M00S"
-   s" expected a `Edm.Time` value for key property `K`, found `PT10H30M00S`; give `K` a value in that type's form"
-   REJECTS-KEY ;
+   s" expected a `Edm.Time` value for key property `K`, found `PT10H30M00S`; give `K` a time of day `hh:mm[:ss[.fff]]`, such as `10:30:00`"
+   REJECTS-KEY
+   m V2-FORMS ;
+
+: V4-FORMS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" DateTimeOffset" s" 2024-03-05T10:30:00"
+   s" expected a `Edm.DateTimeOffset` value for key property `K`, found `2024-03-05T10:30:00`; give `K` an ISO 8601 timestamp `yyyy-mm-ddThh:mm:ss[.fff]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   REJECTS-KEY
+   m s" DateTimeOffset" s" 2026-12-01T00:00:00+01:00"
+   s" (2026-12-01T00%3A00%3A00%2B01%3A00)" WRITES
+   m s" Date" s" 2024-3-5"
+   s" expected a `Edm.Date` value for key property `K`, found `2024-3-5`; give `K` an ISO 8601 date `yyyy-mm-dd`, such as `2026-12-01`"
+   REJECTS-KEY
+   m s" Date" s" 2026-12-01" s" (2026-12-01)" WRITES
+   m s" TimeOfDay" s" 10h30"
+   s" expected a `Edm.TimeOfDay` value for key property `K`, found `10h30`; give `K` a time of day `hh:mm[:ss[.fff]]`, such as `10:30:00`"
+   REJECTS-KEY
+   m s" TimeOfDay" s" 10:30:00" s" (10%3A30%3A00)" WRITES
+   m s" Duration" s" PT"
+   s" expected a `Edm.Duration` value for key property `K`, found `PT`; give `K` an ISO 8601 duration `[-]P[nD][T[nH][nM][n[.f]S]]` with one part at least, such as `P1DT2H`"
+   REJECTS-KEY
+   m s" Binary" s" AQL/"
+   s" expected a `Edm.Binary` value for key property `K`, found `AQL/`; give `K` base64url, its `=` padding optional, such as `AQL_`"
+   REJECTS-KEY
+   m s" Binary" s" AQL_" s" (binary'AQL_')" WRITES ;
 
 : V4-KEYS ( ^ODATA:metadata -- )
    {: m:^ :}
@@ -960,20 +1032,23 @@ variable VALUE-LEN
    m s" ByAccess" s" Read,Write" s" (keys.Access'Read%2CWrite')" WRITES
    m s" BySku" s" A-1" s" ('A-1')" WRITES
    m s" ByColor" s" Green"
-   s" expected a `keys.Color` value for key property `K`, found `Green`; give `K` a value in that type's form"
+   s" expected a `keys.Color` value for key property `K`, found `Green`; give `K` a member name of that type, such as `Blue`"
    REJECTS-KEY
    m s" ByColor" s" Red,Blue"
-   s" expected a `keys.Color` value for key property `K`, found `Red,Blue`; give `K` a value in that type's form"
+   s" expected a `keys.Color` value for key property `K`, found `Red,Blue`; give `K` a member name of that type, such as `Blue`"
    REJECTS-KEY
+   m s" ByColor" s" Blue" s" (keys.Color'Blue')" WRITES
    m s" ByAccess" s" Read,Exec"
-   s" expected a `keys.Access` value for key property `K`, found `Read,Exec`; give `K` a value in that type's form"
+   s" expected a `keys.Access` value for key property `K`, found `Read,Exec`; give `K` one or more member names of that type joined by `,`, such as `Write`"
    REJECTS-KEY
+   m s" ByAccess" s" Write" s" (keys.Access'Write')" WRITES
    m s" ByOutside" s" Red"
    s" expected `K` to have a type the document declares, found `C.Color`; give METADATA a document that declares `C.Color`"
    REJECTS-KEY
    m s" Guid" s" {0050568d-393c-1ed4-9d97-e2a6e1c5e8a1}"
-   s" expected a `Edm.Guid` value for key property `K`, found `{0050568d-393c-1ed4-9d97-e2a6e1c...`; give `K` a value in that type's form"
-   REJECTS-KEY ;
+   s" expected a `Edm.Guid` value for key property `K`, found `{0050568d-393c-1ed4-9d97-e2a6e1c...`; give `K` a GUID, 8-4-4-4-12 hex digits joined by `-`, such as `0050568d-393c-1ed4-9d97-e2a6e1c5e8a1`"
+   REJECTS-KEY
+   m V4-FORMS ;
 
 : ORDER-VALUE ( ^ODATA:property -- str )
    ODATA:PROPERTY-NAME$ s" Year" STR:= if s" 2024" else s" it's a/b" then ;
