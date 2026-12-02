@@ -374,6 +374,10 @@ private
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ INTERNS-INIT
+   al [type] condition ALLOC:NEW {: no:^ :}
+   plan TEXTS s" false" TEXT-REL {: f:^ :}
+   f no CONDITION-SQL !  plan f REL-HASH no CONDITION-DIGEST !
+   no plan PLAN-FALSE !
    al 0 [type] node-set VEC:NEW plan PLAN-SETS !
    al 0 [type] node-test VEC:NEW plan PLAN-TESTS !
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !

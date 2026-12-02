@@ -286,13 +286,12 @@ private
    v k +BINDING v s"  = " +SQL
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM ;
 
-\ Appends ` OR ` where a term came before.
+\ Appends ` OR ` after a disjunct, else the list's `(`.
 : +OR ( ^rel bool -- ) {: v:^ before:bool :}
-   before if v s"  OR " +SQL then ;
+   before if v s"  OR " +SQL else v s" (" +SQL then ;
 
-\ Appends, after ` OR ` where before is set, that native binding k is
-\ constant c where k can hold c; else only numbers c's parameter. Answers
-\ whether it appended.
+\ Appends +OR of before, then that native binding k is constant c, where k
+\ can hold c; else only numbers c's parameter. Answers whether it appended.
 : +FIXED-TERM ( ^plan ^rel ^binding n bool -- bool )
    {: plan v:^ k:^ c:n before:bool :}
    plan k c KEY-FITS? if
@@ -302,16 +301,15 @@ private
    v before +OR plan v k c true +HELD-TERM true ;
 
 \ Appends that binding k is a member of the list, `(<fixed> OR ...)` of
-\ the members k can hold, `(false)` for none.
+\ the members k can hold, `false` for none.
 : +FIXED-OR ( ^plan ^binding n ^rel -- )
    {: plan k:^ list:n v:^ :}
-   v s" (" +SQL
    false list begin dup 0<> while
       {: any:bool each:n :}
       plan v k plan TREE each NODE-A@ any +FIXED-TERM any or
       plan TREE each NODE-B@
    repeat drop
-   0= if v s" false" +SQL then v s" )" +SQL ;
+   if v s" )" +SQL else v s" false" +SQL then ;
 
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )

@@ -2376,10 +2376,19 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    d s" .st = t.txt($1)" STR:COUNT-SUB 1 T=
    d s" .st = t.txt($2)" STR:COUNT-SUB 0 T=
    d s"  OR false" STR:COUNT-SUB 0 T=
-   s" a VALUES of only an unlisted text reads no source" T-LABEL
+   s" a VALUES of only an unlisted text writes its clause as false alone"
+   T-LABEL
    s\" SELECT ?s ?o WHERE { VALUES ?o { \"C-100\" } ?s <urn:state> ?o }"
    VALUES-STORE al PAIR-SQL {: e:str :}
-   e s" t.f" STR:COUNT-SUB 0 T=  e s"  AND false)" STR:COUNT-SUB 1 T=
+   e s" t.f" STR:COUNT-SUB 0 T=
+   e s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
+   e s" sparql.in" STR:COUNT-SUB 0 T=
+   s" a FILTER IN of only unlisted texts writes its clause as false alone"
+   T-LABEL
+   s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o IN (\"C-100\", \"zz\")) }"
+   VALUES-STORE al PAIR-SQL {: f:str :}
+   f s" t.f AS t1 WHERE false)" STR:COUNT-SUB 1 T=
+   f s" sparql.in" STR:COUNT-SUB 0 T=
    al TEST-TERM-VALUES ;
 
 : TEST-EMIT ( -- )

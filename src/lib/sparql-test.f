@@ -934,7 +934,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" pid = ANY(E'{700,701}'::bigint[])"
    FACTS-70 [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:99)) }"
-   s" AND false AND"
+   s" WHERE false"
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[]}}"
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p = t:70)"
@@ -1246,11 +1246,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    \ No column holds the constant.
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?l = 'Lathe'@en) }"
-   s"  AND false" 1
+   s" WHERE false" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?l = t:1) }"
-   s"  AND false" 1
+   s" WHERE false" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[]}}"
    ON-NODES
    \ `=` of a number is true of other terms, and a disjunct or a negation

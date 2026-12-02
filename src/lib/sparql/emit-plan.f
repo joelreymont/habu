@@ -364,6 +364,8 @@ STRUCTURE plan DERIVE addr
    \ While a run is put in connected order, the variables each solution has.
    FIELD bound ^VEC:vector<bool>
    FIELD empty ^rel  \ shared by every placeholder binding
+   \ The condition `false`, with its digest.
+   FIELD false ^condition
    \ Refilled for each derived table column met into a scope; a meet keeps
    \ no pointer to it.
    FIELD column ^binding
@@ -648,10 +650,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       then r COL-NEXT @
    repeat drop false ;
 
-\ Appends to out the clause as it is now, then the null test of each
-\ column to test that no strict condition of it reads.
+\ Appends to out `false` alone where the clause holds it, else the clause
+\ as it is now, then the null test of each column no strict condition reads.
 : +CLAUSE ( ^plan ^rel ^clause -- )
    {: plan out:^ c:^ :}
+   plan PLAN-FALSE @ {: f:^ :}
+   plan c f CONDITION-SQL @ f CONDITION-DIGEST @ WRITES?
+   if out s" false" +TEXT exit then
    c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
    t EMPTY? c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :}
