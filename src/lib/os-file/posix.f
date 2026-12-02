@@ -74,6 +74,22 @@ EXPORT FFI:ERRNO
    HB-TARGET-MACOS? if $40000000 OPEN-DIR-FLAGS or exit then
    $200000 OPEN-DIR-FLAGS or ;
 
+\ SEARCH-DIR-FLAGS without O_NOFOLLOW, so every link is followed: Darwin's
+\ O_SEARCH|O_DIRECTORY|O_CLOEXEC, Linux's O_PATH|O_DIRECTORY|O_CLOEXEC, whose
+\ O_DIRECTORY arm64's asm/fcntl.h overrides.
+: FOLLOW-DIR-FLAGS ( -- n )
+   HB-TARGET-MACOS? if $40000000 $100000 or $1000000 or exit then
+   HB-TARGET-X86-64? if $200000 $10000 or $80000 or exit then
+   $200000 $4000 or $80000 or ;
+
+\ O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|O_NOCTTY: a FIFO opens without
+\ waiting for a writer, a link is ELOOP. Darwin: xnu bsd/sys/fcntl.h. Linux
+\ arm64: arch/arm64 asm/fcntl.h overrides the generic nofollow bit.
+: READ-NOFOLLOW-FLAGS ( -- n )
+   HB-TARGET-MACOS? if $100 $1000000 or $4 or $20000 or exit then
+   HB-TARGET-X86-64? if $20000 $80000 or $800 or $100 or exit then
+   $8000 $80000 or $800 or $100 or ;
+
 \ Habu's portable `open` flags do not include O_EXCL. The host's
 \ exclusive-create flags below go to libc's open, so creation stays one syscall.
 

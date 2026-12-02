@@ -366,6 +366,10 @@ $102 constant RDWR-NOFOLLOW-FLAGS
 $100100 constant OPEN-DIR-FLAGS
 \ OPEN-DIR-FLAGS with O_SEARCH: the directory only names later calls' files.
 $40100100 constant SEARCH-DIR-FLAGS
+\ SEARCH-DIR-FLAGS without O_NOFOLLOW, so every link is followed.
+$40100000 constant FOLLOW-DIR-FLAGS
+\ O_RDONLY|O_NOFOLLOW: a link is ELOOP.
+$100 constant READ-NOFOLLOW-FLAGS
 
 private
 $80000000 constant GENERIC-READ

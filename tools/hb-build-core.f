@@ -369,10 +369,11 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
          s" src/lib/os-file.f" REQUIRE-FILE
          s" src/lib/task.f" REQUIRE-FILE
          s" src/lib/ffi-callback.f" REQUIRE-FILE
-         \ The seal rejects fs.f's EXPORT BOOT:data-base; fs-mutate.f and the
-         \ fs-identity.f it requires reopen fs.f's FS.
+         \ The seal rejects fs.f's EXPORT BOOT:data-base; fs-mutate.f, the
+         \ fs-identity.f it requires and fs-anchored.f reopen fs.f's FS.
          s" src/lib/fs.f" REQUIRE-FILE
          s" src/lib/fs-mutate.f" REQUIRE-FILE
+         s" src/lib/fs-anchored.f" REQUIRE-FILE
       then
       exit
    then

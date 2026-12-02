@@ -1,18 +1,17 @@
-\ fs-anchored.f - descriptor-anchored lookup, and on Linux the opens, links,
-\ renames, removals, directories and stats of one name under a directory
-\ descriptor, and the path an open descriptor names. A walk owns its task's
-\ work area and two fds. Each component opens relative to the live parent with
-\ O_NOFOLLOW (directories also O_DIRECTORY), so a replaced symlink cannot
-\ redirect a lookup and an open directory stays the anchor across a rename.
-\ The walk does not prove the anchor is the intended root, nor guard a lookup
-\ against cross-root renames, hard links, mounts or content changes.
+\ fs-anchored.f - descriptor-anchored lookup; the stat, removal and new-name
+\ rename of one name under a directory descriptor; on Linux also its other
+\ opens, links, renames, removals and directories, and the path an open
+\ descriptor names. A walk owns its task's work area and two fds. Each
+\ component opens relative to the live parent with O_NOFOLLOW (directories
+\ also O_DIRECTORY), so a replaced symlink cannot redirect a lookup and an
+\ open directory stays the anchor across a rename. The walk does not prove
+\ the anchor is the intended root, nor guard a lookup against cross-root
+\ renames, hard links, mounts or content changes.
 \ Programs outside this tree call its public words.
 \ STORAGE CLASS. CALLER-OWNED: every descriptor answered is the caller's.
 \ TASK-LOCAL: a walk's work area, a TASK:+USERS row apart from every band a
 \ caller's path may live in; a name's NUL copy, FD-LINKZ's path and
 \ TRY-STAT-AT's stat, in fs.f's band.
-HB-TARGET-MACOS? HB-TARGET-LINUX? or
-   HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/fs.f
 require src/lib/os-file.f
 require src/lib/fs-mutate.f
@@ -37,9 +36,6 @@ A-STAT-OFF STAT-CAP + constant A-WORK-BYTES
 A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
 4 constant A-INTERRUPTED
 
-PROCESS-SYMBOLS
-FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
-
 : A-SLOT ( ^u8 n -- ^n ) {: work:^ idx:n :}
    work CELL-VIEW idx cells + ;
 : A-CUR@ ( ^u8 -- n ) A-CUR-CELL A-SLOT @ ;
@@ -61,7 +57,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    file 0 < if 0 exit then
    -1 work idx A-SLOT !
    file OS-FILE:CLOSE-ERRNO 0= if 0 exit then
-   FFI:ERRNO ;
+   OS-FILE:ERRNO ;
 : A-CLEANUP ( ^u8 -- n ) {: work:^ :}
    work A-NEXT-CELL A-CLOSE-SLOT {: first:n :}
    work A-CUR-CELL A-CLOSE-SLOT {: second:n :}
@@ -80,14 +76,6 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    cause CAUSE!
    code 0<> if code throw then ;
 
-\ O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|O_NOCTTY, READ-FILE-AT's last
-\ component. Darwin: xnu bsd/sys/fcntl.h. Linux arm64: arch/arm64 asm/fcntl.h
-\ overrides the generic nofollow bit; x86-64 uses the generic bits.
-: A-FILE-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $100 $1000000 or $4 or $20000 or exit then
-   HB-TARGET-X86-64? if $20000 $80000 or $800 or $100 or exit then
-   $8000 $80000 or $800 or $100 or ;
-
 : A-SNAPSHOT ( str ^u8 -- ^u8 )
    {: src:str work:^ :}
    src STR:LEN 0 <= src STR:LEN PATH-CAP > or if E-FS-PATH throw then
@@ -95,7 +83,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    src dst PATHZ-CAP SPAN:MAKE FFI:CSTR ;
 : A-COMPONENT-END ( str n -- n ) {: path:str at:n :}
    at begin dup path STR:LEN < while
-      path STR:DATA over + c@ SLASH = if exit then
+      path STR:DATA over + c@ SEPARATOR? if exit then
       1+
    repeat ;
 \ Whether path's bytes from up to stop are a name: not empty, . or ..
@@ -110,13 +98,12 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    A-COMPONENT? 0= if E-FS-PATH throw then ;
 : A-VALIDATE ( str bool -- n )
    {: path:str base:bool :}
-   path STR:DATA c@ SLASH = {: absolute:bool :}
-   absolute base 0= and if E-FS-PATH throw then
-   path STR:LEN 1 = base and if
-      absolute if 1 exit then
-      path STR:DATA c@ DOT = if 1 exit then
+   path ROOT-END {: start:n :}
+   start 0<> base 0= and if E-FS-PATH throw then
+   base if
+      start path STR:LEN = if start exit then
+      path STR:LEN 1 = path STR:DATA c@ DOT = and if 1 exit then
    then
-   absolute if 1 else 0 then {: start:n :}
    start begin dup path STR:LEN < while
       {: at:n :}
       path at A-COMPONENT-END {: stop:n :}
@@ -124,20 +111,21 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
       stop path STR:LEN < if stop 1 + else stop then
    repeat
    drop
-   path STR:DATA path STR:LEN 1 - + c@ SLASH = if E-FS-PATH throw then
+   path STR:DATA path STR:LEN 1 - + c@ SEPARATOR? if E-FS-PATH throw then
    start ;
 
 \ A directory the walk passes through needs search permission only, as
 \ the kernel's own lookup does.
 : A-FLAGS ( bool bool -- n ) {: last:bool file:bool :}
    last 0= if SEARCH-DIR-FLAGS exit then
-   file if A-FILE-FLAGS exit then
+   file if OS-FILE:READ-NOFOLLOW-FLAGS exit then
    OPEN-DIR-FLAGS ;
 
-: A-OPEN-BASE ( ^u8 n ^u8 -- ) {: path:^ flags:n work:^ :}
-   path c@ SLASH = if S\" /\z" else S\" .\z" then {: base:str :}
-   AT-CWD base STR:DATA flags 0 OS-FILE:OPEN-AT
-   dup 0 < if drop base STR:DATA 1 >str OPEN-CALL-FAIL then
+: A-OPEN-BASE ( str n ^u8 -- ) {: path:str flags:n work:^ :}
+   path STR:DATA path ROOT-END >str {: root:str :}
+   root STR:LEN 0= if s" ." else root then {: base:str :}
+   AT-CWD base >PATHZ flags 0 OS-FILE:OPEN-AT
+   dup 0 < if drop base OPEN-CALL-FAIL then
    work A-CUR! ;
 
 \ The component's NUL follows its bytes.
@@ -184,7 +172,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    {: src:str work:^ :}
    src work A-SNAPSHOT {: path:^ :}
    path src STR:LEN >str true A-VALIDATE {: start:n :}
-   path start src STR:LEN = false A-FLAGS work A-OPEN-BASE
+   path src STR:LEN >str start src STR:LEN = false A-FLAGS work A-OPEN-BASE
    path src STR:LEN >str start work -1 false A-WALK
    src work ;
 : A-OPEN-AT-RUN ( fd str ^u8 bool -- fd str ^u8 bool )
@@ -216,18 +204,19 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    then
    cause ;
 
-: A-READ-STEP ( ^u8 ^u8 n -- n ) {: work:^ dst:^ count:n :}
+: A-READ-STEP ( ^u8 ^u8 n n -- n ) {: work:^ dst:^ count:n off:n :}
    begin
-      work A-CUR@ dst count A-READ-CALL {: got:n :}
+      work A-CUR@ dst count off OS-FILE:PREAD {: got:n :}
       got 0 >= if got exit then
-      FFI:ERRNO dup A-INTERRUPTED = if drop else CAUSE! E-FS-IO throw then
+      OS-FILE:ERRNO dup A-INTERRUPTED = if drop else CAUSE! E-FS-IO throw then
    again ;
-\ The bytes read into the room until it fills or read answers 0, and whether
-\ read answered 0.
-: A-READ-FILL ( ^u8 str -- n bool ) {: work:^ room:str :}
+\ The bytes read into the room, which starts at the file's offset n, until it
+\ fills or read answers 0, and whether read answered 0.
+: A-READ-FILL ( ^u8 str n -- n bool ) {: work:^ room:str from:n :}
    0 begin dup room STR:LEN < while
       {: done:n :}
-      work room STR:DATA done + room STR:LEN done - A-READ-STEP {: got:n :}
+      work room STR:DATA done + room STR:LEN done - from done + A-READ-STEP
+      {: got:n :}
       got 0= if done true exit then
       got room STR:LEN done - > if E-FS-IO throw then
       done got +
@@ -239,7 +228,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    work A-STAT-BUF LIBC-SIZE@ 1 + begin
       {: room:n :}
       v VEC:COUNT {: at:n :}
-      work v room VEC:EXTEND SPAN:$ A-READ-FILL {: got:n ended:bool :}
+      work v room VEC:EXTEND SPAN:$ at base - A-READ-FILL {: got:n ended:bool :}
       ended if v at got + VEC:RESIZE exit then
       v VEC:COUNT base -
    again ;
@@ -249,15 +238,6 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
    work v A-READ-CONTENT
    anchor src v work ;
 
-\ openat's flags for OPEN-DIR-FOLLOW, without O_NOFOLLOW. Darwin: O_SEARCH
-\ (O_EXEC $40000000 with O_DIRECTORY)|O_CLOEXEC, xnu bsd/sys/fcntl.h. Linux:
-\ O_PATH|O_DIRECTORY|O_CLOEXEC, include/uapi/asm-generic/fcntl.h; arm64's
-\ asm/fcntl.h overrides O_DIRECTORY, x86-64 uses the generic bits.
-: A-FOLLOW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $40000000 $100000 or $1000000 or exit then
-   HB-TARGET-X86-64? if $200000 $10000 or $80000 or exit then
-   $200000 $4000 or $80000 or ;
-
 public
 \ A directory the user configured, its path resolved as the kernel resolves
 \ it, every link followed; a path inside a tree the program does not trust
@@ -265,15 +245,16 @@ public
 \ and the caller's. A failure is E-FS-OPEN with its errno in FS:ERRNO.
 : OPEN-DIR-FOLLOW ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
-   AT-CWD src >PATHZ A-FOLLOW-FLAGS 0 OS-FILE:OPEN-AT {: dir:n :}
+   AT-CWD src >PATHZ OS-FILE:FOLLOW-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir:n :}
    dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
-\ / for an absolute path, . for a relative one; the returned descriptor is the
-\ caller's. The AT words borrow their anchor and reject absolute paths. An
-\ empty, negative or over-PATH-CAP path and an empty, repeated, trailing, . or
-\ .. component throw E-FS-PATH, a NUL E-FFI-NUL (.cache and a..b are
-\ ordinary names). A failed syscall leaves its errno in FS:ERRNO, a rejection 0.
+\ The walk starts at the path's root, or at . for a relative path; the returned
+\ descriptor is the caller's. The AT words borrow their anchor and reject
+\ absolute paths. An empty, negative or over-PATH-CAP path and an empty,
+\ repeated, trailing, . or .. component throw E-FS-PATH, a NUL E-FFI-NUL
+\ (.cache and a..b are ordinary names). A failed syscall leaves its errno in
+\ FS:ERRNO, a rejection 0.
 : OPEN-DIR ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
    0 CAUSE!
@@ -331,10 +312,48 @@ public
    0 CAUSE!
    FD>N OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO ERRNO-FAIL then ;
 
+private
+: A-NAME? ( str -- bool ) {: name:str :}
+   name STR:LEN 0 <= name STR:LEN PATH-CAP > or if false exit then
+   name 0 A-COMPONENT-END name STR:LEN <> if false exit then
+   name NUL-AT name STR:LEN <> if false exit then
+   name STR:DATA 0 name STR:LEN A-COMPONENT? ;
+
+: A-REJECT ( -- ) EINVAL CAUSE! ;
+: A-DONE ( n -- bool )
+   0= if 0 CAUSE! true exit then
+   OS-FILE:ERRNO CAUSE! false ;
+
+: A-UNLINK ( fd str n -- bool ) {: dir:fd name:str flags:n :}
+   name A-NAME? 0= if A-REJECT false exit then
+   dir FD>N name >PATHZ flags OS-FILE:UNLINK-AT A-DONE ;
+
+: A-RENAME ( fd str fd str bool -- bool )
+   {: from:fd src:str to:fd dst:str replace:bool :}
+   src A-NAME? dst A-NAME? and 0= if A-REJECT false exit then
+   from FD>N src >PATHZ to FD>N dst >PATHZ2
+   replace if OS-FILE:RENAME-AT else OS-FILE:RENAME-AT-NOREPLACE then A-DONE ;
+
+public
+\ Descriptors are borrowed. A name empty, . or .., over PATH-CAP, or with a
+\ separator or NUL is EINVAL. FS:ERRNO: the errno, else 0. A rename names the
+\ source, then the target.
+
+\ An existing target is EEXIST, both entries kept.
+: TRY-RENAME-NEW-AT ( fd str fd str -- bool )
+   false A-RENAME ;
+: TRY-REMOVE-FILE-AT ( fd str -- bool )
+   0 A-UNLINK ;
+\ The entry itself, never a symlink's target, into the buffer STAT-MODE@
+\ and the rest read.
+: TRY-STAT-AT ( fd str -- bool ) {: dir:fd name:str :}
+   COMPILE-READS:MISS
+   name A-NAME? 0= if A-REJECT false exit then
+   dir FD>N name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
+   A-DONE dup if LIBC>STAT then ;
 
 HB-TARGET-LINUX? [if]
 private
-EXPORT OS-FILE:NO-REPLACE
 PROCESS-SYMBOLS
 FUNCTION: A-LINK-CALL linkat ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: A-MKDIR-CALL mkdirat ( n ^u8 n -- i32 ) ;FUNCTION
@@ -356,16 +375,6 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
 : A-TEMP-FLAGS ( -- n )
    A-TMPFILE A-DIRECTORY or A-RDWR or A-NOFOLLOW or A-CLOEXEC or ;
 
-: A-NAME? ( str -- bool ) {: name:str :}
-   name STR:LEN 0 <= name STR:LEN PATH-CAP > or if false exit then
-   name 0 A-COMPONENT-END name STR:LEN <> if false exit then
-   name NUL-AT name STR:LEN <> if false exit then
-   name STR:DATA 0 name STR:LEN A-COMPONENT? ;
-
-: A-REJECT ( -- ) EINVAL CAUSE! ;
-: A-DONE ( n -- bool )
-   0= if 0 CAUSE! true exit then
-   FFI:ERRNO CAUSE! false ;
 : A-OPENED ( n -- option<fd> ) {: rc:n :}
    rc 0 < if FFI:ERRNO CAUSE! OPTION:NONE exit then
    0 CAUSE! rc >FD OPTION:SOME ;
@@ -388,23 +397,13 @@ $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
 : A-SIGNED ( n ^u8 -- n ) {: v:n dst:^ :}
    v 0 >= if v dst A-DIGITS exit then
    $2D dst c!  v negate dst 1+ A-DIGITS 1+ ;
-: A-UNLINK ( fd str n -- bool ) {: dir:fd name:str flags:n :}
-   name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ flags OS-FILE:UNLINK-AT A-DONE ;
-
-: A-RENAME ( fd str fd str n -- bool )
-   {: from:fd src:str to:fd dst:str flags:n :}
-   src A-NAME? dst A-NAME? and 0= if A-REJECT false exit then
-   from FD>N src >PATHZ to FD>N dst >PATHZ2 flags
-   OS-FILE:RENAMEAT2 A-DONE ;
 
 public
-\ Descriptors are borrowed; opens add O_NOFOLLOW|O_CLOEXEC. A name empty, . or
-\ .., over PATH-CAP, or with / or NUL is EINVAL. FS:ERRNO: the errno, else 0.
+\ Opens add O_NOFOLLOW|O_CLOEXEC.
 
 \ An existing file, O_RDWR|O_NONBLOCK, a symlink ELOOP; nothing is created.
 : TRY-OPEN-WRITE-AT ( fd str -- option<fd> )
-   A-FILE-FLAGS A-RDWR or A-OPEN-NAME ;
+   OS-FILE:READ-NOFOLLOW-FLAGS A-RDWR or A-OPEN-NAME ;
 \ O_PATH: any kind of entry, a symlink itself included, pinning its inode.
 : TRY-OPEN-ENTRY-AT ( fd str -- option<fd> )
    A-ENTRY-FLAGS A-OPEN-NAME ;
@@ -436,14 +435,9 @@ public
    name A-NAME? 0= if A-REJECT false exit then
    file FD>N S\" \z" STR:DATA dir FD>N name >PATHZ
    A-EMPTY-PATH A-LINK-CALL A-DONE ;
-\ Source then target; an existing target is replaced.
+\ An existing target is replaced.
 : TRY-RENAME-AT ( fd str fd str -- bool )
-   0 A-RENAME ;
-\ An existing target is EEXIST, both entries kept.
-: TRY-RENAME-NEW-AT ( fd str fd str -- bool )
-   NO-REPLACE A-RENAME ;
-: TRY-REMOVE-FILE-AT ( fd str -- bool )
-   0 A-UNLINK ;
+   true A-RENAME ;
 \ An empty directory.
 : TRY-REMOVE-DIR-AT ( fd str -- bool )
    AT-REMOVEDIR A-UNLINK ;
@@ -451,13 +445,6 @@ public
 : TRY-MAKE-DIR-AT ( fd str n -- bool ) {: dir:fd name:str mode:n :}
    name A-NAME? 0= if A-REJECT false exit then
    dir FD>N name >PATHZ mode A-MKDIR-CALL A-DONE ;
-\ The entry itself, never a symlink's target, into the buffer STAT-MODE@
-\ and the rest read.
-: TRY-STAT-AT ( fd str -- bool ) {: dir:fd name:str :}
-   COMPILE-READS:MISS
-   name A-NAME? 0= if A-REJECT false exit then
-   dir FD>N name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT
-   A-DONE dup if LIBC>STAT then ;
 [then]
 
 ;package
