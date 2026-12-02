@@ -15,6 +15,7 @@ require src/lib/task.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/fd-lock.f
+require src/lib/os-file.f
 require src/lib/process-chunks.f
 require src/habu/spawn-abi.f
 require src/lib/os-process.f
@@ -30,10 +31,6 @@ TASK:+USER ERRNO-CELL n
 
 LINEAR: MINT ( ^n -- PROCESS:request )
 LINEAR: ERASE ( PROCESS:request -- ^n )
-
-\ fcntl's F_GETFD and the errno of a closed fd, on Darwin and Linux alike.
-1 constant F-GETFD
-9 constant EBADF
 
 \ The byte that ends an environment row's name.
 $3D constant EQUAL-BYTE
@@ -199,9 +196,6 @@ HERM-AT 1+ constant RECORD-CELLS
    h pid ;
 
 
-: OPEN? ( n -- bool ) F-GETFD 0 fcntl 0 >= ;
-
-
 \ A stdio slot no FD set keeps the parent's fd only while that fd is open, so a
 \ parent running with a closed stdio fd still spawns; an FD naming a closed
 \ parent fd fails the spawn with EBADF.
@@ -210,7 +204,7 @@ HERM-AT 1+ constant RECORD-CELLS
    h SET @ 1 slot lshift and 0<> if exit then
    h MAP @ slot VEC:AT @ {: parent :}
    parent 0 < if exit then
-   parent OPEN? if exit then
+   parent OS-FILE:OPEN? if exit then
    -1 h slot MAP! ;
 
 
@@ -360,8 +354,8 @@ public
 \ EBADF in ERRNO, for a caller that checks before it opens descriptors that
 \ could take the closed number. An open fd passes and leaves ERRNO as it was.
 : CHECK-FD ( fd -- )
-   FD>N OPEN? if exit then
-   EBADF ERRNO-CELL !
+   FD>N OS-FILE:OPEN? if exit then
+   OS-FILE:EBADF ERRNO-CELL !
    E-PROC-SPAWN throw ;
 
 

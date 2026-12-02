@@ -211,6 +211,7 @@ public
 $7FFFFFFF constant MAX-POLL-MS
 
 private
+1 constant F-GETFD
 2 constant F-SETFD
 3 constant F-GETFL
 4 constant F-SETFL
@@ -230,6 +231,9 @@ public
 
 \ Marks the descriptor close-on-exec: 0.
 : CLOEXEC! ( n -- n ) F-SETFD FD-CLOEXEC fcntl ;
+
+\ Whether the descriptor is open.
+: OPEN? ( n -- bool ) F-GETFD 0 fcntl 0 >= ;
 
 \ Whether the descriptor is non-blocking: 1 or 0.
 : NONBLOCK? ( n -- n ) {: fd :}

@@ -4,7 +4,7 @@
 \ to the running image (/proc/self/exe on Linux, on macOS one whose vnode
 \ matches the main executable's mapped vnode), never from the pathname, which
 \ another file can take. The caches and query buffers are scratch, so a build
-\ leaves them out.
+\ leaves them out. KEY$ is not built for Windows, where no engine runs.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -22,6 +22,23 @@ PATH-CAP 1 + constant OWN-PATH-CAP
 OWN-PATH-CAP SCRATCH-BUFFER: OWN-PATH-BUF
 SCRATCH-VARIABLE OWN-PATH-U
 SCRATCH-VARIABLE OWN-PATH-DONE
+
+public
+
+\ Throws E-ENGINE-PATH where the OS will not report the pathname (a sandbox, no
+\ /proc) or it is longer than PATH-CAP, which a count filling OWN-PATH-BUF shows.
+: OWN-PATH ( -- str )
+   OWN-PATH-DONE @ 0= if
+      OWN-PATH-BUF OWN-PATH-CAP OS-PROCESS:OWN-PATH
+      dup 0 <= over OWN-PATH-CAP >= or if
+         drop E-ENGINE-PATH throw
+      then
+      OWN-PATH-U !  -1 OWN-PATH-DONE !
+   then
+   OWN-PATH-BUF OWN-PATH-U @ >str ;
+
+HB-TARGET-WINDOWS? 0= [if]
+private
 
 64 constant EID-KEY-LEN
 
@@ -45,22 +62,6 @@ FS:PATHZ-CAP SCRATCH-BUFFER: EID-PATHZ
 32 constant EID-FD-INO
 EID-REGION-BYTES SCRATCH-BUFFER: EID-MAPPED
 EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
-
-public
-
-\ Throws E-ENGINE-PATH where the OS will not report the pathname (a sandbox, no
-\ /proc) or it is longer than PATH-CAP, which a count filling OWN-PATH-BUF shows.
-: OWN-PATH ( -- str )
-   OWN-PATH-DONE @ 0= if
-      OWN-PATH-BUF OWN-PATH-CAP OS-PROCESS:OWN-PATH
-      dup 0 <= over OWN-PATH-CAP >= or if
-         drop E-ENGINE-PATH throw
-      then
-      OWN-PATH-U !  -1 OWN-PATH-DONE !
-   then
-   OWN-PATH-BUF OWN-PATH-U @ >str ;
-
-private
 
 : OPEN-RUNNING ( -- n )
    HB-TARGET-LINUX? if
@@ -120,5 +121,7 @@ public
       -1 EID-KEY-DONE !
    then
    EID-KEY EID-KEY-U @ >str ;
+
+[then]
 
 ;package

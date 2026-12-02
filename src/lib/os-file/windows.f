@@ -45,6 +45,7 @@ FUNCTION: CREATE-PIPE CreateNamedPipeW ( ^u8 n n n n n n n -- n )
 FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FILE-TYPE GetFileType ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-HANDLE-INFO SetHandleInformation ( n n n -- i32 ) ;FUNCTION
+FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
 FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: CANCEL-IO CancelIoEx ( n n -- i32 ) ;FUNCTION
@@ -988,11 +989,16 @@ public
 
 private
 1 constant HANDLE-FLAG-INHERIT
+\ The DWORD GetHandleInformation answers the handle's flags in.
+4 SCRATCH-BUFFER: HANDLE-FLAGS
 
 public
 \ Keeps the handle from a child: 0.
 : CLOEXEC! ( n -- n )
    HANDLE-FLAG-INHERIT 0 SET-HANDLE-INFO 0<> OUTCOME ANSWER ;
+
+\ Whether the handle is open.
+: OPEN? ( n -- bool ) HANDLE-FLAGS HANDLE-INFO 0<> ;
 
 \ Whether the handle is marked non-blocking: 1 or 0.
 : NONBLOCK? ( n -- n ) {: h :}
