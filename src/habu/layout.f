@@ -82,9 +82,10 @@ REGION DICT-SIZE - constant BYTES
 \ is its side effects. The definer stamps the kind; every reader asks the record.
 \ The two-bit kind is an enum: a `constant` pushes a number, a `create`d or
 \ `variable` word a DATA address the link rewrites to the image's, so folding
-\ the second as the first bakes in the building engine's address. CAST: uses the
-\ remaining kind for a declared identity retype: its body stays callable, but a
-\ compiled mention only renames the checked value.
+\ the second as the first bakes in the building engine's address. The remaining
+\ kind marks an identity retype (a CAST: word, or a MAKE, UNMAKE or NOMINAL-IN/OUT
+\ child): its body stays callable, but a compiled mention only renames the
+\ checked value.
 \ A stamped record's body is the definer's own.
 \ Band: bits 50-51 of the record flags cell [16].
 package DKIND

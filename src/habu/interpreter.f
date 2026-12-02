@@ -2630,6 +2630,14 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    data-base BOOT:IMAGE-BASE-CELL + @ 0= if param exit then
    shape ROUTINE$ HANDLE-REC XREF-START ;
 
+\ A product's MAKE and UNMAKE, a DEFTYPE converter and a payload-free family's
+\ TAG only retype the cells on the stack: their body is a cast.
+: CHILD-CAST? ( n -- bool ) {: shape:n :}
+   shape CHILD-ABI:MAKE =
+   shape CHILD-ABI:UNMAKE = or
+   shape CHILD-ABI:NOMINAL-IN = or
+   shape CHILD-ABI:NOMINAL-OUT = or ;
+
 \ A shape is a CHILD-ABI constant: those left are the routine children's.
 : CHILD-BODY ( n n -- COMP:body n ) {: shape:n param:n :}
    shape CHILD-ABI:CELL-OFF =
@@ -2642,10 +2650,7 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:INIT-GET = if COMP-BODY:GETTER 0 exit then
    shape CHILD-ABI:INIT-SET = if COMP-BODY:SETTER 0 exit then
    shape CHILD-ABI:SPAN = if COMP-BODY:BYTES 0 exit then
-   shape CHILD-ABI:MAKE =
-   shape CHILD-ABI:UNMAKE = or
-   shape CHILD-ABI:NOMINAL-IN = or
-   shape CHILD-ABI:NOMINAL-OUT = or if COMP-BODY:CAST 0 exit then
+   shape CHILD-CAST? if COMP-BODY:CAST 0 exit then
    shape CHILD-ABI:BUFFER = if COMP-BODY:ELEMENT param exit then
    shape CHILD-ABI:DEFERRED =
    shape CHILD-ABI:DYNAMIC = or if COMP-BODY:MOVABLE param exit then
@@ -2656,9 +2661,11 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:DEFERRED = or ;
 
 \ A value child is recorded as a constant, which a call folds to its number, a
-\ STORED child as an address, which a call folds to an inline push.
+\ STORED child as an address, which a call folds to an inline push, and a cast
+\ child as a cast, whose call compiles nothing.
 : CHILD-KIND ( n -- n ) {: shape:n :}
    shape CHILD-ABI:VALUE = if DKIND:VAL exit then
+   shape CHILD-CAST? if DKIND:CAST exit then
    shape CHILD-ABI:STORED = if DKIND:ADDR DNAME-ALLOC or exit then
    shape CHILD-ANCHORED? if DNAME-ALLOC exit then
    0 ;
