@@ -25,7 +25,7 @@
 \ language tag rdf:langString, and no other.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
-\ nothing else.
+\ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
 \ A query SPARQL:PARSE rejects runs neither quotation and leaves its
 \ rejection text in the vector.
 \ SPARQL:LITERAL+ text, quotes, backslashes, escapes as text, controls and
@@ -1893,8 +1893,6 @@ package SPARQL-EMIT-TEST
    names VEC:BYTES {: got:str :}
    got s" urn:full" al NAMED
    got s" urn:ex:p" al NAMED +
-   got s" urn:ex:" al NAMED +
-   got s" http://www.w3.org/2001/XMLSchema#" al NAMED +
    got s" http://www.w3.org/2001/XMLSchema#string" al NAMED +
    got s" http://www.w3.org/2001/XMLSchema#integer" al NAMED +
    got s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" al NAMED +
@@ -1913,6 +1911,26 @@ package SPARQL-EMIT-TEST
    al 0 [type] u8 VEC:NEW {: key:^ :}
    text key NAME+  names key VEC:BYTES STR:= if true exit then
    text key NAME+  names key VEC:BYTES STR:= ;
+
+\ The names PARSE hands for the query.
+: NAMES-OF ( str ^ALLOC:allocator -- str ) {: query:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: names:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   query sql [: names NAME+ ;] [: drop ;] SPARQL:PARSE TTRUE
+   names VEC:BYTES ;
+
+: TEST-HEADS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" PARSE names a PREFIX's or BASE's IRI only where a term is it" T-LABEL
+   s" PREFIX ex: <urn:ex:> SELECT * WHERE { ?s ex:p ?o }" al NAMES-OF
+   s" urn:ex:p" al ONLY-NAME? TTRUE
+   s" BASE <http://x/> SELECT * WHERE { ?s <p> ?o }" al NAMES-OF
+   s" http://x/p" al ONLY-NAME? TTRUE
+   s" PREFIX ex: <urn:ex:> SELECT * WHERE { ?s ex:p <urn:ex:>, ex: }"
+   al NAMES-OF {: got:str :}
+   got s" urn:ex:p" al NAMED
+   got s" urn:ex:" al NAMED +
+   got s" |" STR:COUNT-SUB 2 / T= ;
 
 \ Appends `|name|` unless the name is xsd:string, which a plain literal
 \ also names.
@@ -2156,7 +2174,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    store al SAME-NAMED ;
 
 : TEST-API ( -- )
-   [: TEST-NAMES ;] ARENA:WITH [: TEST-PARSE-REJECTS ;] ARENA:WITH
+   [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
+   [: TEST-PARSE-REJECTS ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH
    [: TEST-READS-ALL ;] ARENA:WITH [: TEST-NAMED ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH

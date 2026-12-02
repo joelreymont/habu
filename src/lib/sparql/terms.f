@@ -316,8 +316,18 @@ private
    size 0 ?do text i + dup c@ STR:ASCII-LOWER swap c! loop
    state N-LITERAL tag TEXT-NODE ;
 
-\ The IRI or literal node of the key, made when the query has none yet;
-\ its text follows the first keep bytes of the head, 0 for none.
+\ A new IRI or literal node of the key, in no table; its text follows the
+\ first keep bytes of the head, 0 for none.
+: NEW-TERM ( ^syntax n n n str n str -- n )
+   {: state kind:n head:n keep:n text:str datatype:n language:str :}
+   state kind text TEXT-NODE {: term:n :}
+   state term datatype NODE-A!
+   state term head NODE-C! state term keep NODE-D!
+   language str> nip 0<> if
+      state language LANGUAGE-NODE state term rot NODE-B!
+   then term ;
+
+\ The IRI or literal node of the key, made when the query has none yet.
 : SHARED-TERM ( ^syntax n n n str n str -- n )
    {: state kind:n head:n keep:n text:str datatype:n language:str :}
    state head keep HEAD-BYTES {: bytes:str :}
@@ -325,12 +335,7 @@ private
    state SYNTAX-INTERNS {: table:^ :}
    table hash [: state kind bytes text datatype language SAME-TERM? ;]
       INTERNED dup 0<> if exit then drop
-   state kind text TEXT-NODE {: term:n :}
-   state term datatype NODE-A!
-   state term head NODE-C! state term keep NODE-D!
-   language str> nip 0<> if
-      state language LANGUAGE-NODE state term rot NODE-B!
-   then
+   state kind head keep text datatype language NEW-TERM {: term:n :}
    table hash term +INTERN term ;
 
 \ The IRI that is the head's first n bytes then the text.
@@ -372,15 +377,19 @@ private
    prefix state prefix IRI$ str> nip
    state text colon 1+ + size colon - 1- >str false DECODE$ ;
 
-\ The current token, an IRI or a prefixed name, as an IRI node.
-: IRI-TERM ( ^syntax -- n )
+\ The current token, an IRI or a prefixed name, as a head IRI node, the
+\ bytes of it kept and the rest.
+: IRI-PARTS ( ^syntax -- n n str )
    {: state :}
    state TOKEN$ str> {: text size:n :}
    state TOKEN-K T-IRI = if
-      state text 1+ size 2 - >str RESOLVE-IRI
-   else state text size >str EXPAND-NAME
-   then {: head:n keep:n tail:str :}
-   state head keep tail HEADED-IRI state NEXT-TOKEN ;
+      state text 1+ size 2 - >str RESOLVE-IRI exit
+   then state text size >str EXPAND-NAME ;
+
+\ The current token, an IRI or a prefixed name, as an IRI node.
+: IRI-TERM ( ^syntax -- n )
+   {: state :}
+   state state IRI-PARTS HEADED-IRI state NEXT-TOKEN ;
 
 \ An IRI or prefixed name; the quotation tests whether the current token
 \ may follow one.
@@ -543,7 +552,9 @@ private
          s" remove this declaration" REJECT
    then
    state NEXT-TOKEN state DECLARED-IRI
-   state IRI-TERM {: iri:n :}
+   \ In no table: the table's terms are the constants named to the host.
+   state N-IRI state IRI-PARTS 0 s" " NEW-TERM {: iri:n :}
+   state NEXT-TOKEN
    state N-PREFIX name TEXT-NODE {: prefix:n :}
    state prefix iri NODE-VALUE!
    state hash prefix +FIRST-NAME ;
@@ -564,7 +575,9 @@ private
    state DECLARED-IRI
    state SYNTAX-DECLARED-BASE @ 0= if state BASE-SCHEME then
    state TOKEN$ str> 2 - swap 1+ swap >str {: written:str :}
-   state state IRI-TERM written DECLARE-BASE ;
+   \ In no table, as a PREFIX's IRI.
+   state N-IRI state IRI-PARTS 0 s" " NEW-TERM {: iri:n :}
+   state NEXT-TOKEN state iri written DECLARE-BASE ;
 
 : PROLOGUE ( ^syntax -- )
    {: state :}
