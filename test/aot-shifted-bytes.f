@@ -1,13 +1,12 @@
 \ A stripped build keeps bytes no span declares as bytes, and checks a declared
 \ cell whatever window it lies in.
-\ The first subject lays two ERROR:CODE rows whose text is the 8 address bytes
-\ of a block it allocates at load and keeps, so the builder has that address
-\ mapped wherever it lands. Each row starts aligned and its header is whole
-\ cells, so the 9-byte name E-SHIFTED puts the address in an undeclared window
-\ that is not cell-aligned and the 8-byte name E-ALIGN8 puts it in an aligned
-\ undeclared window. Bytes are not an address by type, so the build
-\ succeeds and the application runs and exits 0. MAIN does not read the rows;
-\ the build keeps them all the same.
+\ The first subject lays in data space the 8 address bytes of a block it
+\ allocates at load and keeps, so the builder has that address mapped wherever
+\ it lands: once a byte past a cell boundary, an undeclared window that is not
+\ cell-aligned, and once at a boundary, an aligned undeclared window. Each copy
+\ is the text of an ERROR:CODE row, which points at it. Bytes are not an
+\ address by type, so the build succeeds and the application runs and exits 0.
+\ MAIN does not read the rows; the build keeps them all the same.
 \ The second subject stores a dictionary-record address in a declared DATA
 \ cell laid with `allot`. The record lies outside hb's data and the build's
 \ space, so the linker rejects the file's object, which cannot name it.
@@ -120,10 +119,10 @@ create WANT PATH-CAP 2 * allot
 variable WANT-U
 : WANT$ ( -- str ) WANT WANT-U @ >str ;
 
-\ The text is the kept block's own first 8 bytes, so no image byte but the
-\ rows' holds the address. KEPT is a PTR-VARIABLE, which a save writes as null.
+\ KEPT is a PTR-VARIABLE, which a save writes as null, so no image byte but the
+\ two texts holds the address.
 : SOURCE$ ( -- str )
-   S\" require src/lib/error.f\nrequire src/lib/memory.f\nPTR-VARIABLE KEPT\n64 MEM-ALLOC-BYTES drop KEPT !\n: LAY ( -- ) KEPT @ NULL-PTR - {: a:n :} 8 0 do a i 8 * rshift $FF and KEPT @ i + c! loop ;\nLAY\n-110001 KEPT @ 8 >str ERROR:CODE E-SHIFTED\n-110002 KEPT @ 8 >str ERROR:CODE E-ALIGN8\n: MAIN ( -- ) s\q ok\q type cr ;\n" ;
+   S\" require src/lib/error.f\nrequire src/lib/memory.f\nPTR-VARIABLE KEPT\n64 MEM-ALLOC-BYTES drop KEPT !\n: LAY ( -- ) KEPT @ NULL-PTR - {: a:n :} 8 0 do a i 8 * rshift $FF and c, loop ;\nalign 1 allot\n-110001 here BYTE-VIEW LAY 8 >str ERROR:CODE E-SHIFTED\nalign\n-110002 here BYTE-VIEW LAY 8 >str ERROR:CODE E-ALIGN8\n: MAIN ( -- ) s\q ok\q type cr ;\n" ;
 
 : RECORD-SOURCE$ ( -- str )
    S\" require src/habu/xref.f\n1 PERSISTED-PTR-U8-TABLE T\n0 XREF-REC BYTE-VIEW T 0 ptr-field !\n: MAIN ( -- ) s\q ok\q type cr ;\n" ;

@@ -398,7 +398,8 @@ require src/os/env-base.f
 -9609 constant E-T0-LAST
 
 \ HEAD and each row's first cell are declared address cells holding the newest
-\ row and the row before, NULL-PTR for none, so the linker relocates them.
+\ row and the row before, NULL-PTR for none, and a row's sixth cell one holding
+\ its text's bytes, so the linker relocates them.
 package ERROR
 
 private
@@ -416,11 +417,11 @@ PERSISTED-PTR-VARIABLE HEAD
 
 
 : ROW-NAME$ ( ^n -- str ) {: r:^ :}
-   r 5 cells + BYTE-VIEW r 2 cells + @ >str ;
+   r 6 cells + BYTE-VIEW r 2 cells + @ >str ;
 
 
 : ROW-TEXT$ ( ^n -- str ) {: r:^ :}
-   r 5 cells + BYTE-VIEW r 2 cells + @ + r 3 cells + @ >str ;
+   r 5 ptr-field @ r 3 cells + @ >str ;
 
 
 : FIND ( n -- ^n ) {: code:n :}
@@ -506,8 +507,9 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
    begin here NULL-PTR - 1 cells 1- and 0<> while 0 c, repeat ;
 
 
-\ A row is five cells, the previous row, the code, the qualified name's length,
-\ the text's length and the fault flag (-1 or 0), then the name and the text.
+\ A row is six cells, the previous row, the code, the qualified name's length,
+\ the text's length, the fault flag (-1 or 0) and the text's bytes, then the
+\ name. The text stays where its literal laid it, in data space.
 : ROW, ( n str str str bool -- )
    {: code:n p:str name:str text:str fault:bool :}
    datum
@@ -518,10 +520,11 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
    p STR:LEN name STR:LEN + p STR:LEN 0<> if 1+ then ,
    text STR:LEN ,
    fault bool>n ,
+   here ptr-cell-mark 0 ,
+   text STR:DATA at 5 ptr-field !
    p BYTES,
    p STR:LEN 0<> if s" :" BYTES, then
    name BYTES,
-   text BYTES,
    PAD,
    at HEAD ! ;
 
@@ -555,12 +558,14 @@ parses: MINTED 1
 public
 
 \ A name the wordlist holds is E-DUPLICATE-DEFINITION; a keyword or a number
-\ is rejected as any definition's name is.
+\ is rejected as any definition's name is. The text is kept, not copied, so it
+\ must be a literal or other data that lives as long as the program.
 : CODE ( n str -- )  false DECLARE ;
 generates: CODE ( -- n )
 
 \ Declares a code as CODE does, rejections included, and marks it a fault: a
 \ defect in the program or its environment rather than in what its caller gave.
+\ Its text is kept as CODE keeps it.
 : FAULT ( n str -- )  true DECLARE ;
 generates: FAULT ( -- n )
 
