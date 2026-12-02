@@ -519,7 +519,7 @@ DOTTED-AUTHORITY
 
 \ Whether the lexer reads the token at offset n.
 : LEXES? ( ^syntax n -- bool )
-   LEX-AT TOKEN-KIND @ T-REJECTED <> ;
+   LEX-AT TOKEN-REJECTED @ 0= ;
 
 \ How many tokens the lexer reads from the query's start, up to one it
 \ rejects.
@@ -1474,6 +1474,52 @@ DOTTED-AUTHORITY
    \ A parser mistake at the token before a lexer one.
    s\" SELECT * WHERE { ?s ?p } \"abc"
    s\" 1:24: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n1 | SELECT * WHERE { ?s ?p } \"abc\n                           ^"
+      2 REJECTS-FIXES
+   \ A parser mistake at the start of a token the lexer rejects, which
+   \ shows the token up to its rejection.
+   s\" SELECT * WHERE { ?s ?p ?o } \"abc"
+   s\" 1:29: expected the end of the query, found `\"abc`; remove the text from here on\n1 | SELECT * WHERE { ?s ?p ?o } \"abc\n                                ^"
+      REJECTS
+   s\" SELECT * WHERE { ?s ?p ?o } ab\\c"
+   s\" 1:29: expected the end of the query, found `ab\\`; remove the text from here on\n1 | SELECT * WHERE { ?s ?p ?o } ab\\c\n                                ^"
+      REJECTS
+   s\" SELECT * WHERE { ?s ?p ?o } ex:a\\q"
+   s\" 1:29: expected the end of the query, found `ex:a\\q`; remove the text from here on\n1 | SELECT * WHERE { ?s ?p ?o } ex:a\\q\n                                ^"
+      REJECTS
+   s\" SELECT * WHERE { ?s ?p ?o } \"a\\qb\""
+   s\" 1:29: expected the end of the query, found `\"a\\`; remove the text from here on\n1 | SELECT * WHERE { ?s ?p ?o } \"a\\qb\"\n                                ^"
+      REJECTS
+   s\" SELECT * WHERE { ?s ?p ?o } ex:a%zz"
+   s\" 1:29: expected the end of the query, found `ex:a%`; remove the text from here on\n1 | SELECT * WHERE { ?s ?p ?o } ex:a%zz\n                                ^"
+      REJECTS
+   s\" ASK { ?s ?p ?o } LIMIT \"abc"
+   s\" 1:24: expected a non-negative integer, found `\"abc`; replace it with a non-negative integer\n1 | ASK { ?s ?p ?o } LIMIT \"abc\n                           ^"
+      REJECTS
+   \ A name's undeclared or malformed prefix before a bad escape in it.
+   s\" SELECT * WHERE { ?s ex:a\\q ?o }"
+   s\" 1:21: expected a declared prefix, found `ex:a\\q`; declare it with PREFIX ex: <...>\n1 | SELECT * WHERE { ?s ex:a\\q ?o }\n                        ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s <urn:p> \"x\"^^ex:a\\q }"
+   s\" 1:23: expected a declared prefix, found `ex:a\\q`; declare it with PREFIX ex: <...>\n1 | ASK { ?s <urn:p> \"x\"^^ex:a\\q }\n                          ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s <urn:p> ?o FILTER(ex:f\\q(?o)) }"
+   s\" 1:28: expected a declared prefix, found `ex:f\\q`; declare it with PREFIX ex: <...>\n1 | ASK { ?s <urn:p> ?o FILTER(ex:f\\q(?o)) }\n                               ^"
+      2 REJECTS-FIXES
+   s\" PREFIX ex:a\\q <urn:x> ASK {}"
+   s\" 1:8: expected a prefix such as ex:, found `ex:a\\q`; end the prefix name at its colon\n1 | PREFIX ex:a\\q <urn:x> ASK {}\n           ^"
+      REJECTS
+   s\" PREFIX ex: <urn:x> PREFIX ex:a\\q <urn:y> ASK {}"
+   s\" 1:27: expected a prefix such as ex:, found `ex:a\\q`; end the prefix name at its colon\n1 | PREFIX ex: <urn:x> PREFIX ex:a\\q <urn:y> ASK {}\n                              ^"
+      2 REJECTS-FIXES
+   \ A call's mistake before a bad escape after it.
+   s\" SELECT * WHERE { ?s ?p ?o FILTER(STRLEN(?o, ?s) \"x\\q\") }"
+   s\" 1:34: expected 1 argument, found `STRLEN`; call STRLEN with 1 argument\n1 | SELECT * WHERE { ?s ?p ?o FILTER(STRLEN(?o, ?s) \"x\\q\") }\n                                     ^"
+      REJECTS
+   s\" SELECT * WHERE { ?s ?p ?o FILTER(BOUND(1) \"x\\q\") }"
+   s\" 1:40: expected a variable, found `1`; pass BOUND a variable\n1 | SELECT * WHERE { ?s ?p ?o FILTER(BOUND(1) \"x\\q\") }\n                                           ^"
+      4 REJECTS-FIXES
+   s\" SELECT (COUNT(?x ; \"x\\q\") AS ?n) WHERE { }"
+   s\" 1:18: expected , or ), found `;`; replace it with ,\n1 | SELECT (COUNT(?x ; \"x\\q\") AS ?n) WHERE { }\n                     ^"
       3 REJECTS-FIXES
    \ A long string no quote closes.
    s\" ASK { ?s ?p \"\"\"a }"
@@ -1511,8 +1557,8 @@ DOTTED-AUTHORITY
    s\" 1:10: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ex:p \"\\u12\" }\n             ^"
       2 REJECTS-FIXES
    s\" ASK { ?s ?p ?o } } # \\uZZZZ"
-   s\" 1:18: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p ?o } } # \\uZZZZ\n                     ^"
-      2 REJECTS-FIXES
+   s\" 1:18: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p ?o } } # \\uZZZZ\n                     ^"
+      1 REJECTS-FIXES
    \ A bad escape in a comment.
    s\" ASK { ?s ?p ?o } # \\uZZZZ"
    s\" 1:20: expected a hex digit (\\u takes 4, \\U 8), found `\\u`; write \\u with 4 hex digits, as in \\u00E9\n1 | ASK { ?s ?p ?o } # \\uZZZZ\n                       ^"
@@ -1522,19 +1568,23 @@ DOTTED-AUTHORITY
    s\" 1:10: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ex:p \"\\xFF\" }\n             ^"
       2 REJECTS-FIXES
    s\" ASK { ?s ?p ?o } } # \xFF"
-   s\" 1:18: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p ?o } } # \\xFF\n                     ^"
-      2 REJECTS-FIXES
+   s\" 1:18: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p ?o } } # \\xFF\n                     ^"
+      1 REJECTS-FIXES
    s\" ASK { ?s ?p \"\\u00E9\" } } # \xFF"
-   s\" 1:24: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p \"\\u00E9\" } } # \\xFF\n                           ^"
-      2 REJECTS-FIXES
+   s\" 1:24: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p \"\\u00E9\" } } # \\xFF\n                           ^"
+      1 REJECTS-FIXES
    \ A byte not in UTF-8 in a comment.
    s\" ASK { ?s ?p ?o } # \xFF"
    s\" 1:20: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o } # \\xFF\n                       ^"
       REJECTS
+   \ A byte not in UTF-8 right after a token the parser rejects.
+   s\" ASK { ?s ?p ?o )\xFF }"
+   s\" 1:17: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o )\\xFF }\n                    ^"
+      REJECTS
    \ A percent escape without two hex digits.
-   s\" ASK { ?s ?p ex:a%2x }"
-   s\" 1:17: expected a hex digit after %, found `%`; write % as \\% or follow it with two hex digits\n1 | ASK { ?s ?p ex:a%2x }\n                    ^"
-      2 REJECTS-FIXES
+   s\" PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }"
+   s\" 1:36: expected a hex digit after %, found `%`; write % as \\% or follow it with two hex digits\n1 | PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }\n                                       ^"
+      REJECTS
    \ A string escape SPARQL lacks.
    s\" ASK { ?s ?p \"a\\q\" }"
    s\" 1:15: expected an escape: \\t \\b \\n \\r \\f \\\" \\' or \\\\, found `\\`; write a backslash as \\\\\n1 | ASK { ?s ?p \"a\\q\" }\n                  ^"
@@ -1552,8 +1602,15 @@ DOTTED-AUTHORITY
    s\" 1:7: expected a variable name after $, found `$×`; write a name after $, as in $x\n1 | ASK { $× ?p ?o }\n          ^"
       REJECTS
    \ A local name escape of a letter.
-   s\" ASK { ?s ?p ex:a\\q }"
-   s\" 1:18: expected a character a local name escapes: _~.-!$&'()*+,;=/?#@%, found `q`; remove the backslash\n1 | ASK { ?s ?p ex:a\\q }\n                     ^"
+   s\" PREFIX ex: <urn:x> ASK { ?s ?p ex:a\\q }"
+   s\" 1:37: expected a character a local name escapes: _~.-!$&'()*+,;=/?#@%, found `q`; remove the backslash\n1 | PREFIX ex: <urn:x> ASK { ?s ?p ex:a\\q }\n                                        ^"
+      REJECTS
+   \ A rejected name or string is not decoded.
+   s\" PREFIX ex: <urn:x> ASK { ?s ?p ex:a\\"
+   s\" 1:37: expected a character a local name escapes: _~.-!$&'()*+,;=/?#@%, found the end of the query; remove the backslash\n1 | PREFIX ex: <urn:x> ASK { ?s ?p ex:a\\\n                                        ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s ?p \""
+   s\" 1:14: expected the string's closing quote, found the end of the query; close the string with the quote that opens it\n1 | ASK { ?s ?p \"\n                 ^"
       2 REJECTS-FIXES
    \ A prefix ending in a dot.
    s\" PREFIX ex: <urn:x:> ASK { ?s ex.:p ?o }"

@@ -2709,9 +2709,44 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    16381 s" " s\" \n" s" SELECT * WHERE { ?s ?p ?o }"
    s\" 16382:4: expected at most 16,384 characters, found `E`; shorten the query\n16382 | SELECT * WHERE { ?s ?p ?o }\n           ^"
    al CUT-REJECTS
+   s" a keyword after a whole query across the cut is rejected for length" T-LABEL
+   16354 s" SELECT * WHERE { ?s ?p ?o }" s\" \n" s" LIMIT 1"
+   s\" 16355:4: expected at most 16,384 characters, found `I`; shorten the query\n16355 | LIMIT 1\n           ^"
+   al CUT-REJECTS
+   s" a word no keyword begins across the cut is rejected for length"
+      T-LABEL
+   16366 s" ASK { ?s ?p ?o }" s\" \n" s" ZZZZ"
+   s\" 16367:3: expected at most 16,384 characters, found `Z`; shorten the query\n16367 | ZZZZ\n          ^"
+   al CUT-REJECTS
+   s" a variable across the cut after an object is rejected for length"
+      T-LABEL
+   16365 s" " s" #" s\" \nASK { ?s ?p ?o ?object }"
+   s\" 2:19: expected at most 16,384 characters, found `j`; shorten the query\n2 | ASK { ?s ?p ?o ?object }\n                      ^"
+   al CUT-REJECTS
+   s" EXISTS across the cut after NOT is rejected for length" T-LABEL
+   16350 s" " s" #"
+   s\" \nASK { ?s ?p ?o FILTER(?o) NOT EXISTS { ?s ?p ?o } }"
+   s\" 2:34: expected at most 16,384 characters, found `S`; shorten the query\n2 | ASK { ?s ?p ?o FILTER(?o) NOT EXISTS { ?s ?p ?o } }\n                                     ^"
+   al CUT-REJECTS
+   s" a number across the cut after a sign is rejected for length" T-LABEL
+   16352 s" " s" #" s\" \nSELECT * WHERE { VALUES ?x { +123 } }"
+   s\" 2:32: expected at most 16,384 characters, found `2`; shorten the query\n2 | SELECT * WHERE { VALUES ?x { +123 } }\n                                   ^"
+   al CUT-REJECTS
+   s" an operator across the cut is rejected for length" T-LABEL
+   16368 s" " s" #" s\" \nASK { BIND(?a || ?b AS ?c) }"
+   s\" 2:16: expected at most 16,384 characters, found `|`; shorten the query\n2 | ASK { BIND(?a || ?b AS ?c) }\n                   ^"
+   al CUT-REJECTS
+   s" a word that ends at the cut is rejected for length" T-LABEL
+   16374 s" " s" #" s\" \nCONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }"
+   s\" 2:10: expected at most 16,384 characters, found ` `; shorten the query\n2 | CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }\n             ^"
+   al CUT-REJECTS
    s" an escape across the cut is rejected for length" T-LABEL
    16356 s" " s" #" s\" \nSELECT * WHERE { ?s ?p \"\\u00E9\" }"
    s\" 2:28: expected at most 16,384 characters, found `0`; shorten the query\n2 | SELECT * WHERE { ?s ?p \"\\u00E9\" }\n                               ^"
+   al CUT-REJECTS
+   s" an escape cut at its backslash is rejected for length" T-LABEL
+   16370 s" " s" #" s\" \nASK { ?s ?p \\u003Fo }"
+   s\" 2:14: expected at most 16,384 characters, found `u`; shorten the query\n2 | ASK { ?s ?p \\u003Fo }\n                 ^"
    al CUT-REJECTS
    s" an IRI across the cut is rejected for length" T-LABEL
    16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p <urn:object> }"
@@ -2720,6 +2755,24 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" a bad escape before the cut wins" T-LABEL
    16400 s\" SELECT * WHERE { ?s ?p \"\\u12\" }\n" s" #" s" "
    s\" 1:25: expected a hex digit (\\u takes 4, \\U 8), found `\\u12`; write \\u with 4 hex digits, as in \\u00E9\n1 | SELECT * WHERE { ?s ?p \"\\u12\" }\n                            ^"
+   al CUT-REJECTS
+   s" an IRI across the cut after a condition is rejected for length"
+      T-LABEL
+   16356 s" " s" #" s\" \nASK { ?s ?p ?o FILTER(?o) <urn:s> ?p ?o }"
+   s\" 2:28: expected at most 16,384 characters, found `u`; shorten the query\n2 | ASK { ?s ?p ?o FILTER(?o) <urn:s> ?p ?o }\n                               ^"
+   al CUT-REJECTS
+   s" SEPARATOR across the cut is rejected for length" T-LABEL
+   16352 s" " s" #"
+   s\" \nSELECT (GROUP_CONCAT(?x ; SEPARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }"
+   s\" 2:32: expected at most 16,384 characters, found `A`; shorten the query\n2 | SELECT (GROUP_CONCAT(?x ; SEPARATOR=\", \") AS ?n) WHERE { ?s ?p ?x }\n                                   ^"
+   al CUT-REJECTS
+   s" an undeclared prefix wins over its name's escape at the cut" T-LABEL
+   16365 s" " s" #" s\" \nASK { ?s ?p ex:a\\qx }"
+   s\" 2:13: expected a declared prefix, found `ex:a\\q`; declare it with PREFIX ex: <...>\n2 | ASK { ?s ?p ex:a\\qx }\n                ^"
+   al CUT-REJECTS
+   s" a problem before the cut is fixed as if the query ended there" T-LABEL
+   16364 s" " s" #" s\" \nASK { ?s ?p ?o ?x .5 }"
+   s\" 2:16: expected . or } after a triple, found `?x`; write , before it\n2 | ASK { ?s ?p ?o ?x .5 }\n                   ^"
    al CUT-REJECTS
    s" a variable as a VALUES value is rejected" T-LABEL
    0 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "

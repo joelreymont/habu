@@ -344,9 +344,11 @@ defer SUBQUERY ( ^syntax -- n )
       state ANY-TERM s" put the pattern before it in braces" REJECT
    then state ANY-TERM s" remove it" REJECT ;
 
-\ The kind of the token at decoded offset n, 0 at the end; a scan.
+\ The kind of the token at decoded offset n, 0 at the end or a rejected
+\ token; a scan.
 : KIND-AT ( ^syntax n -- n )
-   LEX-AT TOKEN-KIND @ ;
+   LEX-AT {: token :}
+   token SCAN-END? if 0 exit then token TOKEN-KIND @ ;
 
 : NUMBER-AT? ( ^syntax n -- bool )
    KIND-AT T-INTEGER T-DOUBLE BETWEEN? ;

@@ -150,9 +150,12 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 : PRECEDENCE ( ^syntax -- n )
    TOKEN$ OPERATOR-RANK ;
 
-\ The text of the token at decoded offset n, empty at the end; a scan.
+\ The text of the token at decoded offset n, empty at the end or for a
+\ rejected token; a scan.
 : TOKEN-AT$ ( ^syntax n -- str )
-   LEX-AT TOKEN-TEXT @ ;
+   LEX-AT {: token :}
+   token TOKEN-REJECTED @ if s" " exit then
+   token TOKEN-TEXT @ ;
 
 \ The decoded offset of the token after the closer of the bracket at
 \ offset n, else that of the end or of a rejected token; a scan.
@@ -650,6 +653,7 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state :}
    state PRECEDENCE 0= if false exit then
    state s" NOT" IS$ 0= if true exit then
+   state state state SYNTAX-NEXT TOKEN-OFFSET THROW-CUT
    state NEXT-TOKEN$ s" EXISTS" STR:=CI 0= ;
 
 \ Rejects an operator after the condition that starts at decoded offset

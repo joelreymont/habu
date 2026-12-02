@@ -184,6 +184,7 @@ INSTALL-LAYOUTS
 STRUCTURE token DERIVE addr
    FIELD kind n
    FIELD text str
+   FIELD rejected bool
 ;STRUCTURE
 
 \ Where an escape ends, in the decoded query and in the query as written.
@@ -232,6 +233,7 @@ STRUCTURE syntax DERIVE addr
    FIELD source str
    FIELD original str
    FIELD pending str  \ what a read past an early end throws, else empty
+   FIELD cut-token n  \ the start of the token lexed to an early end, else -1
    FIELD escapes ^VEC:vector<escape>
    FIELD position n
    FIELD word-end n
@@ -343,7 +345,8 @@ STRUCTURE syntax DERIVE addr
 : NEXT-TOKEN$ ( ^syntax -- str )
    SYNTAX-NEXT TOKEN-TEXT @ ;
 
-\ Rejects at the lexer's position, found the character there.
+\ Rejects at the lexer's position, found the character there; the
+\ position is then past it, as REJECT-SPAN leaves it past what it found.
 : REJECT-BYTE ( ^syntax str str -- )
    {: state x:str f:str :}
    state SYNTAX-SOURCE @ {: source:str :}
@@ -351,6 +354,7 @@ STRUCTURE syntax DERIVE addr
    state SYNTAX-POSITION @ {: at:n :}
    at size >= if 0 else source at UTF8:SUBPART-END at - then
       {: wide:n :}
+   at wide + state SYNTAX-POSITION !
    state at x text at + wide >str f REJECTED ;
 
 \ Rejects at byte n, found the bytes from n to the lexer's position.
@@ -377,8 +381,11 @@ STRUCTURE syntax DERIVE addr
    code REASON:TEXT$ state SYNTAX-ARENA @ ARENA:COPY
    state SYNTAX-PENDING ! true ;
 
+\ Throws the kept rejection, the lexer's position then at the source's end.
 : THROW-PENDING ( ^syntax -- )
-   SYNTAX-PENDING @ E-QUERY REASON:THROW ;
+   {: state :}
+   state SYNTAX-SOURCE @ STR:LEN state SYNTAX-POSITION !
+   state SYNTAX-PENDING @ E-QUERY REASON:THROW ;
 
 : ENDS-EARLY? ( ^syntax -- bool )
    SYNTAX-PENDING @ STR:LEN 0<> ;
@@ -739,6 +746,7 @@ STRUCTURE syntax DERIVE addr
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !
    state CUT-SOURCE
+   -1 state SYNTAX-CUT-TOKEN !
    arena ARENA:ALLOCATOR 0 [type] escape VEC:NEW
       state SYNTAX-ESCAPES !
    arena ARENA:ALLOCATOR [type] n SEG-NEW state SYNTAX-EXTRAS !

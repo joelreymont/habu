@@ -15,10 +15,16 @@ private
    SYNTAX-CURRENT TOKEN-KIND @ 0= ;
 
 : TOKEN$ ( ^syntax -- str )
-   SYNTAX-CURRENT TOKEN-TEXT @ ;
+   {: state :}
+   state state SYNTAX-CURSOR @ THROW-CUT
+   state SYNTAX-CURRENT TOKEN-TEXT @ ;
 
+\ The current token's kind; a token rejected without one throws its
+\ rejection.
 : TOKEN-K ( ^syntax -- n )
-   SYNTAX-CURRENT TOKEN-KIND @ ;
+   {: state :}
+   state SYNTAX-CURRENT TOKEN-KIND @ {: kind:n :}
+   kind T-REJECTED = if state THROW-REJECTED then kind ;
 
 : IS$ ( ^syntax str -- bool )
    {: state text:str :}
@@ -374,6 +380,7 @@ private
    name str> {: text size:n :}
    name 58 CHAR-OFF {: colon:n :}
    state text colon >str PREFIX-IRI {: prefix:n :}
+   state THROW-REJECTED
    prefix state prefix IRI$ str> nip
    state text colon 1+ + size colon - 1- >str false DECODE$ ;
 
@@ -419,6 +426,7 @@ private
 \ A string token's value, decoded; the token is read.
 : STRING-VALUE ( ^syntax -- str )
    {: state :}
+   state THROW-REJECTED
    state TOKEN$ str> {: text size:n :}
    size 6 >= if
       text c@ text 1+ c@ = text c@ text 2 + c@ = and
@@ -466,10 +474,9 @@ private
    {: state :}
    state s" +" IS$ state s" -" IS$ or 0= if false exit then
    state SYNTAX-NEXT {: token :}
-   token TOKEN-KIND @ T-INTEGER T-DOUBLE BETWEEN? 0= if
-      false exit
-   then
-   state TOKEN$ str> + token TOKEN-TEXT @ str> drop = ;
+   state TOKEN$ str> + token TOKEN-TEXT @ str> drop <> if false exit then
+   state state token TOKEN-OFFSET THROW-CUT
+   token TOKEN-KIND @ T-INTEGER T-DOUBLE BETWEEN? ;
 
 : SIGNED-NUMBER ( ^syntax -- n )
    {: state :}

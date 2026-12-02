@@ -247,15 +247,18 @@ private
    state s" SELECT or ASK" state FORM-FIX REJECT ;
 
 \ The fix of text after the query: a modifier out of order, a stray token
-\ in a modifier's list, or extra text.
+\ before a list's end, else the rest; a rejected token is neither.
 : END-FIX ( ^syntax -- str )
    {: state :}
+   s" remove the text from here on" {: rest:str :}
+   state SYNTAX-CURRENT TOKEN-REJECTED @ if rest exit then
    state TOKEN$ MODIFIER? if
       s" write GROUP BY, HAVING, ORDER BY, LIMIT and OFFSET in that order, each once"
       exit
    then
+   state SYNTAX-NEXT TOKEN-REJECTED @ if rest exit then
    state NEXT-TOKEN$ LIST-END? if s" remove it" exit then
-   s" remove the text from here on" ;
+   rest ;
 
 \ Lexes and parses the query, without validating it.
 : READ-QUERY ( ^syntax -- )

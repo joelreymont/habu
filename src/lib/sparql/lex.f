@@ -2,10 +2,18 @@
 \ when it holds no \u or \U escape or byte not in UTF-8, else an arena copy.
 \ String and local-name escapes are decoded later, when reading terms.
 \ The parser lexes each token as it reads on; a token lexed again from its
-\ start reads as it did then. A token lexed ahead that the lexer rejects is
-\ rejected only when the parser reads it, so a parser rejection before it wins.
+\ start reads as it did then. A token is accepted, rejected with the kind the
+\ lexer had fixed before it rejected, or rejected without a kind (T-REJECTED).
+\ A rejected token's text ends past what its rejection found. Its rejection
+\ is thrown when the parser leaves it, asks the kind it lacks, or reads its
+\ text when cut, so a parser rejection before it or at its start wins. A
+\ source that ends early, cut for its length or at a bad escape or byte, is
+\ judged only before that end: a parser rejection at the start of the token
+\ lexed to it, or one a look at that token decides, is that token's own,
+\ whatever it might have become.
 
 require src/lib/sparql/syntax.f
+require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
@@ -23,8 +31,12 @@ private
 9 constant T-DOUBLE
 10 constant T-LANG
 11 constant T-PUNCT
-\ The rest of the query, from a token the lexer rejects.
+\ A token the lexer rejects before it knows its kind.
 12 constant T-REJECTED
+
+\ The token being lexed is of kind n, kept if the lexer then rejects it.
+: KIND! ( ^syntax n -- )
+   swap SYNTAX-NEXT TOKEN-KIND ! ;
 
 \ The byte at offset n, -1 outside the source.
 : SOURCE-BYTE ( ^syntax n -- n )
@@ -232,6 +244,7 @@ private
    {: state kind:n start:n :}
    state SYNTAX-NEXT {: token :}
    kind token TOKEN-KIND !
+   false token TOKEN-REJECTED !
    state SYNTAX-SOURCE @ str> drop start +
    state SYNTAX-POSITION @ start - >str token TOKEN-TEXT ! ;
 
@@ -318,6 +331,7 @@ private
 
 : SCAN-STRING ( ^syntax -- )
    {: state :}
+   state T-STRING KIND!
    state SYNTAX-POSITION @ {: start:n :}
    state PEEK {: quote:n :}
    state quote 3 QUOTED? if 3 else 1 then {: width:n :}
@@ -395,6 +409,7 @@ private
 
 : SCAN-VARIABLE ( ^syntax -- )
    {: state :}
+   state T-VAR KIND!
    state SYNTAX-POSITION @ {: start:n :}
    state STEP
    begin state PEEK -1 <> while
@@ -472,7 +487,7 @@ private
    state state SYNTAX-POSITION @ SCALAR-AT LABEL-START? 0= if
       state start s" a blank node label after _:"
          s" write a label after _:, as in _:b1" REJECT-SPAN
-   then
+   then state T-BNODE KIND!
    begin state NAME-STEP? while repeat
    state start TRIM-DOTS
    state T-BNODE start TOKEN! ;
@@ -498,6 +513,7 @@ private
       state s" a name character" s" remove the character"
          REJECT-BYTE
    then
+   state T-NAME KIND!
    state STEP state SCAN-LOCAL
    state T-NAME start TOKEN! ;
 
@@ -663,21 +679,31 @@ private
       some OF drop state SCAN-PUNCT ENDOF
    ;MATCH ;
 
+\ Keeps decoded offset n as the start of the token lexed to an early end:
+\ the first token whose rejection, str, is the one that end keeps.
+: CUT-TOKEN! ( ^syntax n str -- )
+   {: state start:n caught:str :}
+   state SYNTAX-CUT-TOKEN @ 0 >= if exit then
+   caught state SYNTAX-PENDING @ STR:= 0= if exit then
+   start state SYNTAX-CUT-TOKEN ! ;
+
 \ Lexes the token at the position, and the white space after it, as the
-\ next token; at the end of a source that does not end early, one of kind
-\ 0 and no text. A token the lexer rejects is a T-REJECTED one, the lexer
-\ then at the end.
+\ next: kind 0 at a whole source's end; rejected, the lexer is at the end.
 : LEX-NEXT ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
    state SOURCE-PEEK -1 =  state ENDS-EARLY? 0=  and if
       state 0 start TOKEN! exit
    then
+   state T-REJECTED KIND!
    [: state LEX-ONE ;] catch {: code:n :}
    code 0= if state SKIP-WHITE exit then
    code E-QUERY <> if code throw then
-   state SYNTAX-SOURCE @ str> nip state SYNTAX-POSITION !
-   state T-REJECTED start TOKEN! ;
+   state start code REASON:TEXT$ CUT-TOKEN!
+   state SYNTAX-NEXT {: next :}
+   state next TOKEN-KIND @ start TOKEN!
+   true next TOKEN-REJECTED !
+   state SYNTAX-SOURCE @ str> nip state SYNTAX-POSITION ! ;
 
 \ Lexes on from decoded offset n, a token's start or the query's.
 : LEX-FROM ( ^syntax n -- )
@@ -694,17 +720,21 @@ private
 : TOKEN-COPY ( ^token ^token -- )
    {: from to :}
    from TOKEN-KIND @ to TOKEN-KIND !
-   from TOKEN-TEXT @ to TOKEN-TEXT ! ;
+   from TOKEN-TEXT @ to TOKEN-TEXT !
+   from TOKEN-REJECTED @ to TOKEN-REJECTED ! ;
+
+\ Throws the current token's rejection, if it has one, by lexing it again.
+: THROW-REJECTED ( ^syntax -- )
+   {: state :}
+   state SYNTAX-CURRENT TOKEN-REJECTED @ 0= if exit then
+   state state SYNTAX-CURSOR @ LEX-FROM state LEX-ONE ;
 
 : NEXT-TOKEN ( ^syntax -- )
    {: state :}
+   state THROW-REJECTED
    state SYNTAX-CURRENT state SYNTAX-PREVIOUS TOKEN-COPY
    state SYNTAX-NEXT state SYNTAX-CURRENT TOKEN-COPY
    state state SYNTAX-CURRENT TOKEN-OFFSET state SYNTAX-CURSOR !
-   \ Lexing it again throws the lexer's rejection.
-   state SYNTAX-CURRENT TOKEN-KIND @ T-REJECTED = if
-      state state SYNTAX-CURSOR @ LEX-FROM state LEX-ONE
-   then
    state LEX-NEXT ;
 
 \ The decoded offset of the token before the current one.
@@ -723,7 +753,7 @@ private
 \ Whether a scan stops at the token: the end, or a rejected one, past
 \ which a source that ends early lexes only rejected tokens.
 : SCAN-END? ( ^token -- bool )
-   TOKEN-KIND @ dup 0= swap T-REJECTED = or ;
+   dup TOKEN-KIND @ 0= swap TOKEN-REJECTED @ or ;
 
 \ The decoded offset of the token after the one at offset n.
 : PAST-TOKEN ( ^syntax n -- n )
@@ -744,9 +774,11 @@ private
    state SYNTAX-NEXT {: next :}
    next TOKEN-KIND @ {: kind:n :}
    next TOKEN-TEXT @ {: text:str :}
+   next TOKEN-REJECTED @ {: rejected:bool :}
    scan execute
    at state SYNTAX-POSITION !  end state SYNTAX-WORD-END !
-   kind next TOKEN-KIND !  text next TOKEN-TEXT ! ;
+   kind next TOKEN-KIND !  text next TOKEN-TEXT !
+   rejected next TOKEN-REJECTED ! ;
 
 : LEX ( ^syntax -- )
    {: state :}
@@ -754,11 +786,18 @@ private
    state 0 LEX-FROM state SKIP-WHITE
    state LEX-NEXT state NEXT-TOKEN ;
 
+\ At decoded offset n, the start of the token lexed to an early end, throws
+\ that token's own rejection.
+: THROW-CUT ( ^syntax n -- )
+   {: state at:n :}
+   at state SYNTAX-CUT-TOKEN @ = if state at LEX-FROM state LEX-ONE then ;
+
 \ Rejects at the token at decoded offset n, found its text; at the query's
 \ length, at its end.
 : REJECT-TOKEN ( ^syntax n str str -- )
    {: state at:n x:str f:str :}
    state at LEX-FROM state LEX-NEXT
+   state at THROW-CUT
    state at x state SYNTAX-NEXT TOKEN-TEXT @ f REJECTED ;
 
 \ Rejects at the parser's current token.
