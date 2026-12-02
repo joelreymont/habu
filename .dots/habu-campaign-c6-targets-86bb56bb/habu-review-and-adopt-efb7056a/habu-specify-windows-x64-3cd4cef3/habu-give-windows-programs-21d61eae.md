@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-12-02T13:08:01.901598+01:00"
 ---
 
-Problem: Habu's local time (src/lib/date-zone.f:1-3) reads the IANA database under /usr/share/zoneinfo, which Windows does not have, so dots' local time (dots/main.f:1054-1055) has no Habu word on Windows. Acceptance: a windows-x86-64 program converts an epoch to local time in a named zone (Europe/Zurich, America/New_York, across a DST change) with the same answers as on Linux. Depends: none. Claim: unassigned.
+Problem: DATE:ZONE and DATE:LOCAL>EPOCH (src/lib/date-zone.f) read the IANA database's TZif files under TZDIR or /usr/share/zoneinfo, which Windows does not have, so on windows-x86-64 ZONE rejects every name. Acceptance: on windows-x86-64, ZONE and LOCAL>EPOCH answer as on Linux for Europe/Zurich, America/New_York and Australia/Lord_Howe across DST changes, far past and far future instants. Depends: none. Claim: unassigned.
