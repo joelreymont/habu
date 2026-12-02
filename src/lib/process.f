@@ -526,8 +526,10 @@ private
    1 deadline LEFT-MS MS>N deadline POLL-RESTART drop
    w close ;
 
-\ Never throws. Asks only a child that catches SIGTERM; unreaped, its pid names
-\ no other process when its tree is killed.
+public
+\ Kills the child's tree and never throws: a child that catches SIGTERM gets it
+\ first and up to END-GRACE-MS to end. The caller reaps the child; unreaped,
+\ its pid names no other process when its tree is killed.
 : END-TREE ( pid -- ) {: pid:pid :}
    pid CATCHES-TERM? if
       pid SIGTERM KILL-RAW drop
@@ -535,7 +537,6 @@ private
    then
    pid KILL-TREE ;
 
-public
 \ Ends the capture child's tree and reaps the child; only the reap throws
 \ (E-PROC-WAIT). It waits up to END-GRACE-MS on a child that catches SIGTERM.
 : KILL-CAPTURE ( -- )
