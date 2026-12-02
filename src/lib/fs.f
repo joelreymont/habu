@@ -92,9 +92,10 @@ EXPORT OS-FILE:ENOTEMPTY
 EXPORT OS-FILE:ESTALE
 EXPORT OS-FILE:ENODATA
 
-\ Read at once after an E-FS-* or E-FS-LIST-* throw from fs.f, fs-list.f, fs-anchored.f or
-\ an fs-mutate.f word that says so, an E-TASK-THREAD from task.f, or an E-GET or E-SET
-\ from os-limit.f: the throw's host errno, or 0 for a semantic rejection.
+\ Read at once after an E-FS-* or E-FS-LIST-* throw from fs.f, fs-list.f,
+\ fs-anchored.f, fs-identity.f or an fs-mutate.f word that says so, an
+\ E-TASK-THREAD from task.f, or an E-GET or E-SET from os-limit.f: the throw's
+\ host errno, or 0 for a semantic rejection.
 : ERRNO ( -- n )
    data-base FS-ABI:ERRNO-OFF + @ ;
 

@@ -50,15 +50,15 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
    path output 0 SPAN:AT STAT-CALL 0= if 0 exit then
    FFI:ERRNO ;
 
-: STAT-EXISTS? ( n -- bool ) {: errno:n :}
+: STAT-EXISTS? ( str n -- bool ) {: text:str errno:n :}
    errno 0= if true exit then
    errno ENOENT = if false exit then
-   E-FS-STAT throw ;
+   errno CAUSE!  text errno ERRNO$ STAT-STOP ;
 
-: STAT-INSPECTED? ( n -- bool ) {: errno:n :}
+: STAT-INSPECTED? ( str n -- bool ) {: text:str errno:n :}
    errno 0= if true exit then
    errno ENOENT = errno ESRCH = or errno EACCES = or if false exit then
-   E-FS-STAT throw ;
+   errno CAUSE!  text errno ERRNO$ STAT-STOP ;
 
 
 \ The work buffer is one span split in two: the stat block the foreign call
@@ -77,18 +77,19 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
 
 : COMPARE-IDENTITIES ( str str ^u8 NUM:alloc-byte-len -- bool )
    ALLOCATION>SPAN {: left:str right:str work :}
-   left work IDENTITY STAT-EXISTS? {: left-device:n left-inode:n left-exists:bool :}
-   right work IDENTITY STAT-EXISTS? {: right-device:n right-inode:n right-exists:bool :}
+   left work IDENTITY left swap STAT-EXISTS? {: left-device:n left-inode:n left-exists:bool :}
+   right work IDENTITY right swap STAT-EXISTS? {: right-device:n right-inode:n right-exists:bool :}
    left-exists right-exists and left-device right-device = and left-inode right-inode = and ;
 
 
 : LOOKUP-IDENTITY ( str ^u8 NUM:alloc-byte-len -- n n )
    ALLOCATION>SPAN {: text:str work :}
-   text work IDENTITY 0<> if E-FS-STAT throw then ;
+   text work IDENTITY {: errno:n :}
+   errno 0<> if errno CAUSE!  text errno ERRNO$ STAT-STOP then ;
 
 : INSPECT-IDENTITY ( str ^u8 NUM:alloc-byte-len -- n n bool )
    ALLOCATION>SPAN {: text:str work :}
-   text work IDENTITY STAT-INSPECTED? ;
+   text work IDENTITY text swap STAT-INSPECTED? ;
 
 : SAME-OPEN-FILE? ( fd fd -- bool )
    STAT-CAP BYTES-ALLOC-LEN [: COMPARE-FDS ;] WITH-BYTES ;

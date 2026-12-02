@@ -22,6 +22,9 @@ require src/lib/process-argv.f
 require src/lib/process.f
 require src/lib/ffi-abi.f
 require src/lib/adt/result.f
+require src/lib/reason.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 variable FMT-ROOT-U
 variable FMT-REMOVE-U
@@ -660,9 +663,22 @@ public
    FMT-BROKEN-LINK FS:REMOVE-FILE
    FMT-LINK FS:REMOVE-FILE ;
 
+\ The text the last E-FS-STAT stated: head, the path in backquotes, then tail.
+: FMT-STAT-TEXT ( str str str -- ) {: head:str path:str tail:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   head want VEC:APPEND  s" `" want VEC:APPEND  path want VEC:APPEND
+   s" `" want VEC:APPEND  tail want VEC:APPEND
+   E-FS-STAT REASON:TEXT$ want VEC:BYTES T$=
+   REASON:RELEASE
+   want VEC:DELETE ;
+
 : FMT-TEST-ATOMIC-DANGLING-LINK ( -- )
    s" no-such-link-target.txt" FMT-BROKEN-LINK FS:MAKE-SYMLINK
+   s" an atomic write through a dangling link is E-FS-STAT" T-LABEL
    [: FMT-BROKEN-LINK s" rejected" FS:ATOMIC-WRITE-FILE ;] E-FS-STAT TTHROWSQ
+   s" " FMT-BROKEN-LINK
+   s"  is a symbolic link whose target cannot be resolved: No such file or directory"
+   FMT-STAT-TEXT
    FMT-BROKEN-LINK FS:SYMLINK? TTRUE
    FMT-BROKEN-TARGET FS:EXISTS? TFALSE
    FMT-BROKEN-LINK FS:REMOVE-FILE ;
@@ -812,6 +828,27 @@ public
    FMT-PARENT-BOUND-BUF FMT-PARENT-BOUND-U FMT-COPY!
    s" src/lib/fs-mutate.f" FS:ATOMIC-TARGET FMT-PARENT-BOUND T$=
    FMT-PARENT-BOUND-BUF c@ FS:SLASH T= ;
+
+\ FMT-BROKEN-TARGET names nothing, so neither spelling under it resolves.
+: FMT-ATOMIC-NO-DIR ( -- )
+   FMT-BROKEN-TARGET s" x" FMT-COLLIDE-BUF FS:JOIN-PATH FMT-COLLIDE-U !
+   FMT-COLLIDE FS:ATOMIC-TARGET drop ;
+
+: FMT-ATOMIC-NO-NAME ( -- )
+   FMT-BROKEN-TARGET FMT-COLLIDE-BUF FMT-COLLIDE-U FMT-COPY!
+   FS:SLASH FMT-COLLIDE-BUF FMT-COLLIDE-U @ + c!
+   FMT-COLLIDE-U @ 1+ FMT-COLLIDE-U !
+   FMT-COLLIDE FS:ATOMIC-TARGET drop ;
+
+: FMT-TEST-ATOMIC-UNRESOLVED ( -- )
+   s" an atomic target in a missing directory is E-FS-STAT" T-LABEL
+   [: FMT-ATOMIC-NO-DIR ;] E-FS-STAT TTHROWSQ
+   s" cannot resolve the directory of " FMT-COLLIDE
+   s" : No such file or directory" FMT-STAT-TEXT
+   s" an atomic target with no file name is E-FS-STAT" T-LABEL
+   [: FMT-ATOMIC-NO-NAME ;] E-FS-STAT TTHROWSQ
+   s" " FMT-COLLIDE s"  names no file; pass a path that ends in a file name"
+   FMT-STAT-TEXT ;
 
 \ Binding an absent basename through a parent link must keep the directory
 \ selected at bind time even if that link changes before the staged rename.
@@ -1381,6 +1418,17 @@ public
 : FMT-PATH-IDENTITY-MISSING ( -- )
    FMT-BROKEN-TARGET FS:PATH-IDENTITY 2drop ;
 
+\ A path under a regular file: its stat fails with ENOTDIR.
+: FMT-UNDER-FILE ( -- str )
+   FMT-LINK-TARGET s" x" FMT-COLLIDE-BUF FS:JOIN-PATH FMT-COLLIDE-U !
+   FMT-COLLIDE ;
+
+: FMT-SAMEFILE-NOTDIR ( -- )
+   FMT-UNDER-FILE FMT-LINK-TARGET FS:SAMEFILE drop ;
+
+: FMT-TRY-IDENTITY-NOTDIR ( -- )
+   FMT-UNDER-FILE FS:TRY-PATH-IDENTITY drop 2drop ;
+
 : FMT-PATH-IDENTITY-NUL ( -- )
    S\" a\zb" FS:PATH-IDENTITY 2drop ;
 
@@ -1396,6 +1444,14 @@ public
    other-dev dev = other-ino ino = and TFALSE
    s" a missing path has no identity" T-LABEL
    [: FMT-PATH-IDENTITY-MISSING ;] E-FS-STAT TTHROWSQ
+   s" cannot read the status of " FMT-BROKEN-TARGET
+   s" : No such file or directory" FMT-STAT-TEXT
+   s" a path under a file is not compared" T-LABEL
+   [: FMT-SAMEFILE-NOTDIR ;] E-FS-STAT TTHROWSQ
+   s" cannot read the status of " FMT-COLLIDE s" : Not a directory" FMT-STAT-TEXT
+   s" a path under a file is not inspected" T-LABEL
+   [: FMT-TRY-IDENTITY-NOTDIR ;] E-FS-STAT TTHROWSQ
+   s" cannot read the status of " FMT-COLLIDE s" : Not a directory" FMT-STAT-TEXT
    s" a path holding a NUL has no identity" T-LABEL
    [: FMT-PATH-IDENTITY-NUL ;] E-FFI-NUL TTHROWSQ ;
 
@@ -1495,6 +1551,9 @@ create FMT-ROOT-PATH-BUF PATH-CAP allot
    [: FMT-REMOVE-TREE-NOTDIR ;] catch FS:ERRNO {: code:n cause:n :}
    s" FS:REMOVE-TREE of a root under a file throws E-FS-STAT" T-LABEL
    code E-FS-STAT T=
+   s" cannot read the status of "
+   FMT-ROOT-PATH-BUF FMT-LINK-DIR-FILE STR:LEN 2 + >str
+   s" : Not a directory" FMT-STAT-TEXT
    s" FS:ERRNO names ENOTDIR" T-LABEL
    cause FMT-ENOTDIR T=
    [: FMT-REMOVE-FILE-SLASH ;] catch FS:ERRNO {: fcode:n fcause:n :}
@@ -2228,6 +2287,7 @@ public
    FMT-TEST-ATOMIC-LINK-MODE
    FMT-TEST-ATOMIC-DANGLING-LINK
    FMT-TEST-ATOMIC-RELATIVE
+   FMT-TEST-ATOMIC-UNRESOLVED
    FMT-TEST-ATOMIC-PARENT-LINK
    FMT-TEST-STAGED-CONTEXT
    FMT-TEST-STAGED-MODE

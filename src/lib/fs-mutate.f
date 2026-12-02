@@ -183,7 +183,7 @@ private
 : LSTAT-AT? ( n str -- bool ) {: parent:n name:str :}
    parent name >PATHZ STAT-BUF AT-NOFOLLOW OS-FILE:STAT-AT 0= if true exit then
    OS-FILE:ERRNO ENOENT = if false exit then
-   E-FS-STAT ERRNO-FAIL ;
+   OS-FILE:ERRNO CAUSE!  name ERRNO ERRNO$ STAT-STOP ;
 
 
 : UNLINK-AT ( n str n -- ) {: parent:n name:str flags:n :}
@@ -524,7 +524,13 @@ private
    then {: parent:^ :}
    parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
-   u 0 < if E-FS-STAT ERRNO-FAIL then
+   u 0 < if
+      OS-FILE:ERRNO CAUSE!  ERRNO ERRNO$ {: why:str :}
+      REASON:OPEN
+      s" cannot resolve the directory of " REASON:APPEND  path false REASON:QUOTE
+      s" : " REASON:APPEND  why REASON:APPEND
+      E-FS-STAT REASON:STOP
+   then
    PATHZ2-BUF SPAN:$ STR:DATA u >str ;
 
 public
@@ -539,11 +545,26 @@ public
    input PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
    u 0 >= if PATHZ2-BUF SPAN:$ STR:DATA u >str exit then
-   input path STR:LEN >str SYMLINK? if E-FS-STAT throw then
+   OS-FILE:ERRNO {: e:n :}
+   input path STR:LEN >str SYMLINK? if
+      e CAUSE!  e ERRNO$ {: why:str :}
+      REASON:OPEN
+      path false REASON:QUOTE
+      s"  is a symbolic link whose target cannot be resolved: " REASON:APPEND
+      why REASON:APPEND
+      E-FS-STAT REASON:STOP
+   then
    input path STR:LEN >str ATOMIC-BASE-OFF {: off:n :}
-   path STR:LEN off - 0= if CAUSE-CLEAR E-FS-STAT throw then
+   path STR:LEN off - 0= if
+      CAUSE-CLEAR
+      REASON:OPEN
+      path false REASON:QUOTE
+      s"  names no file; pass a path that ends in a file name" REASON:APPEND
+      E-FS-STAT REASON:STOP
+   then
    input off + path STR:LEN off - >str ATOMIC-PATH SPAN:COPY
-   input path STR:LEN >str PARENT-REAL
+   \ The caller's path, not input: PARENT-REAL's >PATHZ writes over input.
+   path PARENT-REAL
    ATOMIC-PATH SPAN:$ STR:DATA path STR:LEN off - >str
    PATHZ2-BUF PATH-CAP SPAN:TAKE JOIN-PATH-INTO {: targetu:n :}
    PATHZ2-BUF SPAN:$ STR:DATA targetu >str ;
