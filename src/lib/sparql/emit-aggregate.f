@@ -79,17 +79,23 @@ private
    sep 0= if plan v s"  " +TEXT-ARG exit then
    plan v plan TREE sep TEXT$ +TEXT-ARG ;
 
-\ The binding in r of the call's operand, a variable r binds.
-: OPERAND-BINDING ( ^plan ^relation n -- ^binding )
-   {: plan r:^ call:n :}
-   plan TREE {: state :}
+\ The binding in r of node e, a variable r binds.
+: VAR-BINDING ( ^plan ^relation n -- ^binding )
+   {: plan r:^ e:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   bs bs plan state state call NODE-A@ NODE-A@ VAR FIND-VAR VEC:AT ;
+   bs bs plan e VAR FIND-VAR VEC:AT ;
+
+\ The shape of r's binding of node e, a variable r binds always, else -1.
+: BOUND-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ e:n :}
+   plan r e BOUND? 0= if -1 exit then
+   plan r e VAR-BINDING BINDING-SHAPE @ ;
 
 \ Appends the value of the call's operand in r.
 : +OPERAND ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ call:n :}
-   v plan r call OPERAND-BINDING +BINDING ;
+   plan TREE {: state :}
+   v plan r state state call NODE-A@ NODE-A@ VAR-BINDING +BINDING ;
 
 \ The shape the call reads natively over r, else -1; a text shape only for
 \ MIN and MAX.
@@ -98,8 +104,7 @@ private
    plan TREE {: state :}
    state call NODE-FLAGS@ F-DISTINCT and 0<> if -1 exit then
    state call s" SUM AVG MIN MAX" CALL-IN? 0= if -1 exit then
-   plan r state state call NODE-A@ NODE-A@ BOUND? 0= if -1 exit then
-   plan r call OPERAND-BINDING BINDING-SHAPE @ {: k:n :}
+   plan r state state call NODE-A@ NODE-A@ BOUND-SHAPE {: k:n :}
    k 0< if -1 exit then
    plan k NUMBERS? if k exit then
    state call s" MIN MAX" CALL-IN? plan k STRINGS? and if k exit then
@@ -156,11 +161,27 @@ private
    state m NODE-K N-ORDER <> if false exit then
    plan seen state m NODE-A@ SEEN? 0= ;
 
-\ Appends ORDER BY condition m's key over r.
+\ The shape of ORDER BY condition m's column over r, else -1: one whose
+\ values order as sparql.order orders their terms, text by code point.
+: ORDER-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ m:n :}
+   plan r plan TREE m NODE-A@ BOUND-SHAPE {: k:n :}
+   k 0< if -1 exit then
+   plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or
+   if k else -1 then ;
+
+\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, else
+\ sparql.order of its term. An always bound column holds no NULL.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
+   plan TREE m NODE-A@ {: e:n :}
+   plan r m ORDER-SHAPE {: k:n :}
+   k -1 > if
+      v plan r e VAR-BINDING +BINDING
+      plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
+   then
    v s" sparql.order(" +SQL
-   v plan r plan TREE m NODE-A@ EXPRESSION-SQL +REL v s" )" +SQL ;
+   v plan r e EXPRESSION-SQL +REL v s" )" +SQL ;
 
 \ Appends ` DESC` where ORDER BY condition m is descending.
 : +DESC ( ^syntax ^rel n -- )

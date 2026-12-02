@@ -1816,6 +1816,32 @@ package SPARQL
    all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 2 T=
    all s" u.o AS an FROM t.nat " STR:COUNT-SUB 2 T= ;
 
+\ Objects: t.w's a numeric column, t.n's a text column, t.i's an instant one.
+: TYPED-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}]}" ;
+
+\ ORDER BY a variable of a numeric, text or instant shape sorts its column.
+: TEST-ORDER-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a numeric variable orders by its column" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY DESC(?x) LIMIT 10"
+   TYPED-STORE al PAIR-SQL {: num:str :}
+   num s" sparql.order(" STR:COUNT-SUB 0 T=
+   num s" ORDER BY t1.o DESC LIMIT " STR:COUNT-SUB 1 T=
+   s" a text variable orders by its column, by code point" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:n> ?x } ORDER BY ?x LIMIT 10"
+   TYPED-STORE al PAIR-SQL {: txt:str :}
+   txt s" sparql.order(" STR:COUNT-SUB 0 T=
+   txt s\" ORDER BY t1.o COLLATE \"C\" LIMIT " STR:COUNT-SUB 1 T=
+   s" an instant variable orders by its column" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:i> ?x } ORDER BY DESC(?x) LIMIT 10"
+   TYPED-STORE al PAIR-SQL {: ts:str :}
+   ts s" sparql.order(" STR:COUNT-SUB 0 T=
+   ts s" ORDER BY t1.o DESC LIMIT " STR:COUNT-SUB 1 T=
+   s" an expression key orders by its term" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
+   TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -1917,7 +1943,7 @@ package SPARQL
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
-   [: TEST-ROOTED ;] ARENA:WITH
+   [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT
