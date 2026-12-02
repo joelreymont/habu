@@ -1,11 +1,13 @@
 \ ws-frame-test.f - the RFC 6455 frame codec: section 5.7's examples byte for
-\ byte, every length form at its edges, round trips, short headers, rejections.
+\ byte, every length form at its edges, rejections, and two properties: every
+\ header round-trips with its prefixes short, and masking twice restores.
 \ Run: bin/hb --load src/lib/net/ws-frame-test.f
 \ Frames are hex, as section 5.7 prints them. A decoded header is checked by
 \ encoding it again: the RFC's examples pin the encoder byte for byte.
 
 require src/lib/test/assert.f
 require src/lib/span.f
+require src/lib/property.f
 require src/lib/net/ws-frame.f
 
 package WS-FRAME-TEST
@@ -13,10 +15,17 @@ package WS-FRAME-TEST
 $A5 constant CANARY
 $37FA213D constant RFC-KEY        \ the masking key of section 5.7's examples
 $7FFFFFFFFFFFFFFF constant LEN-MAX
+$FFFFFFFF constant KEY-MAX
+125 constant LEN7-MAX
+$FFFF constant LEN16-MAX
+16 constant PAYLOAD-MAX
+2000 constant PROPERTY-CASES
 
 WS:HEADER-MAX SPAN-BUFFER: OUT
 32 SPAN-BUFFER: HEX
 16 SPAN-BUFFER: STAGED
+PAYLOAD-MAX SPAN-BUFFER: CLEAR
+TYPED-VARIABLE PROPERTY-RUN PROP:config
 variable STAGED-LEN
 variable BOUND
 TYPED-VARIABLE WHO WS:sender
@@ -110,9 +119,6 @@ TYPED-VARIABLE WHO WS:sender
    RFC-KEY STAGED 5 SPAN:TAKE WS:MASK
    s" Hello masked" T-LABEL
    STAGED SPAN:$ STR:DATA 5 >str HEX$ s" 7f9f4d5158" T$=
-   RFC-KEY STAGED 5 SPAN:TAKE WS:MASK
-   s" and masked again" T-LABEL
-   STAGED SPAN:$ STR:DATA 5 >str s" Hello" T$=
    s" a negative key" T-LABEL
    [: -1 STAGED WS:MASK ;] E-WS-MASK TTHROWSQ
    s" a key past 32 bits" T-LABEL
@@ -137,58 +143,111 @@ TYPED-VARIABLE WHO WS:sender
    true WS-OPCODE:BINARY $123456789A 0 WS-HEADER:MAKE WS-SENDER:SERVER
    s" 827f000000123456789a" ENCODES
    true WS-OPCODE:BINARY LEN-MAX 0 WS-HEADER:MAKE WS-SENDER:SERVER
-   s" 827f7fffffffffffffff" ENCODES
-   s" 827d" WS-SENDER:SERVER LEN-MAX 2 DECODES
-   s" 827e007e" WS-SENDER:SERVER LEN-MAX 4 DECODES
-   s" 827effff" WS-SENDER:SERVER LEN-MAX 4 DECODES
-   s" 827f000000123456789a" WS-SENDER:SERVER LEN-MAX 10 DECODES
-   s" 827f7fffffffffffffff" WS-SENDER:SERVER LEN-MAX 10 DECODES ;
+   s" 827f7fffffffffffffff" ENCODES ;
 
-: TRIP ( WS:header WS:sender -- ) {: h who :}
-   h who OUT WS:ENCODE-HEADER {: n:n :}
-   n OUT$ STAGED SPAN:COPY
-   n STAGED-LEN !
-   who WHO !
-   LEN-MAX BOUND !
-   STAGED$ HEX$ T-LABEL
-   DECODE-STAGED MATCH WS:decoded
-      need OF drop s" a need, not a frame" T-FAIL-AS ENDOF
-      frame OF {: back got:n :}
-         got n T=
-         STAGED$ HEX$ T-LABEL
-         back who OUT WS:ENCODE-HEADER OUT$ STAGED$ T$=
-      ENDOF
+\ n random bits, drawn 31 at a time.
+: BITS ( n -- n )
+   0 swap begin dup 0 > while
+      dup 31 min >r
+      swap r@ lshift  1 r@ lshift PROP:RND% or
+      swap r> -
+   repeat drop ;
+
+\ A value in lo..hi at a drawn count of bits from lo or from hi, so each
+\ edge is drawn often and zero draws give lo.
+: NEAR ( n n n -- n ) {: lo:n hi:n bits:n :}
+   2 PROP:RND% {: side:n :}
+   bits 1+ PROP:RND% BITS  hi lo - 1+ mod {: off:n :}
+   side 0= if lo off + else hi off - then ;
+
+: NTH-OPCODE ( n -- WS:opcode ) {: i:n :}
+   i 0= if WS-OPCODE:CONTINUATION exit then
+   i 1 = if WS-OPCODE:TEXT exit then
+   i 2 = if WS-OPCODE:BINARY exit then
+   i 3 = if WS-OPCODE:CLOSE exit then
+   i 4 = if WS-OPCODE:PING exit then
+   WS-OPCODE:PONG ;
+
+: OPCODE-AT ( WS:opcode -- n )
+   MATCH WS:opcode
+      continuation OF 0 ENDOF
+      text OF 1 ENDOF
+      binary OF 2 ENDOF
+      close OF 3 ENDOF
+      ping OF 4 ENDOF
+      pong OF 5 ENDOF
    ;MATCH ;
 
-: TRIPS ( bool WS:opcode n n -- ) {: fin:bool op len:n key:n :}
-   fin op len 0 WS-HEADER:MAKE WS-SENDER:SERVER TRIP
-   fin op len key WS-HEADER:MAKE WS-SENDER:CLIENT TRIP ;
+\ A control frame's length takes the 7-bit form; another's takes any form.
+: LENGTH ( bool -- n ) {: control:bool :}
+   control if 0 else 3 PROP:RND% then {: form:n :}
+   form 0= if 0 LEN7-MAX 7 NEAR exit then
+   form 1 = if LEN7-MAX 1+ LEN16-MAX 16 NEAR exit then
+   LEN16-MAX 1+ LEN-MAX 63 NEAR ;
 
-: ROUND-TRIP ( -- )
-   true WS-OPCODE:TEXT 0 0 TRIPS
-   false WS-OPCODE:TEXT 125 $FFFFFFFF TRIPS
-   true WS-OPCODE:CONTINUATION 126 $01020304 TRIPS
-   false WS-OPCODE:CONTINUATION 65535 RFC-KEY TRIPS
-   true WS-OPCODE:BINARY 65536 $80000001 TRIPS
-   false WS-OPCODE:BINARY LEN-MAX $00FF00FF TRIPS
-   true WS-OPCODE:CLOSE 125 $DEADBEEF TRIPS
-   true WS-OPCODE:PING 0 1 TRIPS
-   true WS-OPCODE:PONG 1 $7FFFFFFF TRIPS ;
+\ A header a sender may write: a control frame is final.
+: DRAWN ( -- WS:header WS:sender )
+   6 PROP:RND% {: i:n :}
+   i 3 >= {: control:bool :}
+   control  2 PROP:RND% 0<>  or {: fin:bool :}
+   control LENGTH {: len:n :}
+   2 PROP:RND% 0<> {: client:bool :}
+   client if 0 KEY-MAX 32 NEAR else 0 then {: key:n :}
+   s" fin " fin bool>n PROP:NOTE-N  s" opcode " i PROP:NOTE-N
+   s" len " len PROP:NOTE-N  s" key " key PROP:NOTE-N
+   client if s" client" else s" server" then PROP:NOTE
+   fin i NTH-OPCODE len key WS-HEADER:MAKE
+   client if WS-SENDER:CLIENT else WS-SENDER:SERVER then ;
+
+: SAME? ( WS:header WS:header -- bool ) {: a b :}
+   a WS-HEADER:UNMAKE {: af:bool ao al:n ak:n :}
+   b WS-HEADER:UNMAKE {: bf:bool bo bl:n bk:n :}
+   af bool>n bf bool>n =  ao OPCODE-AT bo OPCODE-AT =  and
+   al bl =  and  ak bk =  and ;
 
 \ Too few bytes answer the count the whole header takes: 2 until the second
 \ byte says how long the rest is.
+: PREFIX-OK? ( WS:sender n n -- bool ) {: who n:n k:n :}
+   k OUT$ who LEN-MAX WS:DECODE-HEADER MATCH WS:decoded
+      need OF k 2 < if 2 else n then = ENDOF
+      frame OF drop drop false ENDOF
+   ;MATCH ;
+
+: SHORT-OK? ( WS:sender n -- bool ) {: who n:n :}
+   n 0 ?do who n i PREFIX-OK? 0= if false unloop exit then loop
+   true ;
+
+: TRIP-OK? ( -- bool )
+   DRAWN {: h who :}
+   h who OUT WS:ENCODE-HEADER {: n:n :}
+   n OUT$ who LEN-MAX WS:DECODE-HEADER MATCH WS:decoded
+      need OF drop false ENDOF
+      frame OF {: back got:n :} back h SAME?  got n =  and ENDOF
+   ;MATCH
+   who n SHORT-OK? and ;
+
+: CLEAR$ ( n -- str )
+   CLEAR SPAN:$ STR:DATA swap >str ;
+
+: MASK-OK? ( -- bool )
+   0 KEY-MAX 32 NEAR {: key:n :}
+   PAYLOAD-MAX 1+ PROP:RND% {: len:n :}
+   len 0 ?do 256 PROP:RND% $FF and CLEAR i SPAN:U8! loop
+   s" key " key PROP:NOTE-N  s" payload " PROP:NOTE  len CLEAR$ HEX$ PROP:NOTE
+   len CLEAR$ STAGED SPAN:COPY
+   key STAGED len SPAN:TAKE WS:MASK
+   key STAGED len SPAN:TAKE WS:MASK
+   STAGED SPAN:$ STR:DATA len >str  len CLEAR$ STR:= ;
+
+: PROPERTIES ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" a header round-trips and its prefixes are short" T-LABEL
+   PROPERTY-RUN [: TRIP-OK? ;] PROP:CHECK TTRUE
+   s" masking twice restores the payload" T-LABEL
+   PROPERTY-RUN [: MASK-OK? ;] PROP:CHECK TTRUE ;
+
 : SHORT ( -- )
-   s" " WS-SENDER:SERVER 2 NEEDS
-   s" 81" WS-SENDER:SERVER 2 NEEDS
-   s" 827e" WS-SENDER:SERVER 4 NEEDS
-   s" 827e01" WS-SENDER:SERVER 4 NEEDS
-   s" 827f" WS-SENDER:SERVER 10 NEEDS
-   s" 827f00000000000001" WS-SENDER:SERVER 10 NEEDS
-   s" 8185" WS-SENDER:CLIENT 6 NEEDS
-   s" 818537fa21" WS-SENDER:CLIENT 6 NEEDS
-   s" 82fe0100" WS-SENDER:CLIENT 8 NEEDS
-   s" 82ff" WS-SENDER:CLIENT 14 NEEDS
-   s" 82ff0000000000010000" WS-SENDER:CLIENT 14 NEEDS
    s" a negative count" T-LABEL
    [: 0 OUT$ STR:DATA -1 >str WS-SENDER:SERVER LEN-MAX WS:DECODE-HEADER drop ;]
    E-SPAN-LENGTH TTHROWSQ ;
@@ -300,7 +359,7 @@ public
 
 : RUN ( -- )
    T-RESET
-   RFC-ENCODE RFC-DECODE MASKS UNMASKS LENGTHS ROUND-TRIP SHORT
+   RFC-ENCODE RFC-DECODE MASKS UNMASKS LENGTHS PROPERTIES SHORT
    FIRST-BYTE SECOND-BYTE NOT-MINIMAL AT-BOUND ENCODE-REJECTIONS CAPACITY CLOSES ;
 
 ;package
