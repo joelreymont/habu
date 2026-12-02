@@ -3005,21 +3005,34 @@ variable LOOKUPS    \ COUNT-GET's lookups
    repeat ;
 
 
+\ SB holds the warning of a send the peer answers with FLEX-OUT$ that goes
+\ again with no tier.
+: TIER-OUT-LINE ( -- )
+   s" warn" CHAT-ID-LINE
+   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: " SB-APPEND
+   MODEL-PEER:FLEX-OUT$ SB-APPEND
+   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   s" ; sent again with no tier" SB-APPEND ;
+
+
 \ With TIER-RESEND! a call that ends E-TIER at a tier it named is sent once
-\ more naming none, each send recorded and looked up in the journal: CHAT and
-\ AWAIT give the second send's reply, CALL-ID names its row, 0 when it has
-\ none, and SERVE answers false while it is out, the tier the call's or a
-\ purpose row's. A CANCEL then ends the call E-CANCELLED. A second E-TIER, a
-\ failed recorder or a stopped call ends it; off, or with no tier named, E-TIER
-\ ends the call after one request. It leaves the call open with the setting
-\ off and its tier flex, recording as TIERS does.
+\ more naming none, after TIER-OUT-LINE's warning, each send recorded and
+\ looked up in the journal: CHAT and AWAIT give the second send's reply,
+\ CALL-ID names its row, 0 when it has none, and SERVE answers false while it
+\ is out, the tier the call's or a purpose row's. A CANCEL then ends the call
+\ E-CANCELLED. A second E-TIER, a failed recorder or a stopped call ends it;
+\ off, or with no tier named, E-TIER ends the call after one request. It
+\ leaves the call open with the setting off and its tier flex, recording as
+\ TIERS does.
 : TIER-RESENDS ( -- )
    true M MODEL:TIER-RESEND!
    0 [: COUNT-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
    0 LOOKUPS !
+   TIER-OUT-LINE SB$ LOGGED? 0= ASSERT
    RESEND-MARK
    PURPOSE s" flex-then" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
+   SB-LOGGED
    ROWS-SINCE 2 = ASSERT
    LOOKUPS @ 2 = ASSERT
    M MODEL:CALL-ID ROWS-MADE @ = ASSERT
@@ -4324,15 +4337,16 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ With TIER-RESEND! on, a CANCEL of a send that landed E-TIER at the flex
 \ tier, before the tier machine senses it, answers true and keeps it from
 \ being sent again: AWAIT throws E-CANCELLED, the tier_unavailable row
-\ followed by a cancelled one, and the send's line, naming the note, is
-\ written once.
+\ followed by a cancelled one, and the send's warning that it goes again,
+\ naming the note, is written once and stands, as a rest's line does.
 : LANDED-TIER-CANCEL ( -- )
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: "
+   s" warn" s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: "
    ID-NOTED MODEL-PEER:FLEX-OUT$ SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   s" ; sent again with no tier" SB-APPEND
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
    PURPOSE s" flex-then" PREP CANCELLED-LANDING MODEL:E-CANCELLED = ASSERT

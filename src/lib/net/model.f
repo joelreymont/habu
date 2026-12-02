@@ -4496,14 +4496,30 @@ ENUM record-event kept faulted ;ENUM
 : CUT-UNSENT ( ^call -- ) dup KEEP-UNSENT LAND-CUT ;
 : CUT-FAILED ( ^call -- ) dup KEEP-REPORT LAND-CUT ;
 
+\ The code of the line a failed send keeps, 0 for none, which it then no
+\ longer keeps.
+: TAKE-REPORT ( ^call -- n )
+   RECEIPT {: r :}
+   r RECEIPT-REPORT @
+   0 r RECEIPT-REPORT ! ;
+
 \ Writes the line a failed send keeps, if any, once.
 : REPORT-SENT ( ^call -- )
    {: c :}
-   c RECEIPT {: r :}
-   r RECEIPT-REPORT @ {: code:n :}
+   c TAKE-REPORT {: code:n :}
    code 0= if exit then
-   0 r RECEIPT-REPORT !
    code c REPORT ;
+
+\ REPORT-SENT for a send that ended E-TIER at the tier it named and goes again
+\ naming none: a warning, since the resend recovers with no person.
+: TIER-REPORT ( ^call -- )
+   {: c :}
+   c TAKE-REPORT {: code:n :}
+   code 0= if exit then
+   LOG:WARN s" model" LOG:LINE
+   code c REPORT+
+   s" ; sent again with no tier" LOG:TEXT+
+   LOG:;LINE ;
 
 \ Lands a call once its run ends: what each ending reports, records, saves and
 \ leaves as the outcome. Settling runs in SETTLE, the rest in ACCOUNT.
@@ -4895,15 +4911,17 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    c LEDGER-RESET
    c SEND-BEGUN ;
 
-\ Sends a call that ended E-TIER once more with no tier, after the landed
-\ send's line. A stop or CANCEL since the send landed lands the call
-\ E-CANCELLED with its cancelled record; a halt of its starter due there, or
-\ a fault beginning it, leaves it landed with that send's outcome or the
-\ fault. Stepped each time a send of the call has landed and been recorded.
+\ Sends a call that ended E-TIER once more with no tier. A stop or CANCEL
+\ since the send landed lands the call E-CANCELLED with its cancelled record;
+\ a halt of its starter due there, or a fault beginning it, leaves it landed
+\ with that send's outcome or the fault. The landed send's line, a warning,
+\ is written when the machine decides to send again, and stands when the
+\ send is then kept from going. Stepped each time a send of the call has
+\ landed and been recorded.
 FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
    IN preferred  TIER-SENSE
       settled   -            >done
-      tier-out  REPORT-SENT  >resuming
+      tier-out  TIER-REPORT  >resuming
       halted    -            >done
    IN resuming  TIER-STANDARD ( begin-event )
       begun    SEND-STANDARD  >standard
