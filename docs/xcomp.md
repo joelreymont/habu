@@ -184,7 +184,7 @@ and a shadow rejection rejects the definition.
 
 ### The OS seam
 
-`src/os/linux-x86-64/` is a seam of the same shape as `src/os/linux/`
+`src/os/linux-x86-64/` is a seam of the same shape as `src/os/linux-aarch64/`
 (Porting). Both Linux targets and windows-x86-64 share
 `src/os/fixed-layout.f`, so DATA pointers need no translation between the two
 Linux hosts or into a Windows program. Seam
@@ -461,7 +461,7 @@ enforce the order; the target image file implements the format, and
   both Linux seams write the same header kinds and dynamic tags, and the
   architecture owns `e_machine`, the interpreter and the GOT relocation type.
 - Windows x64 writes a PE32+ program at a fixed base and signs nothing
-  (`src/os/windows-x86-64/pe.f`).
+  (`src/os/windows/pe.f`).
 
 Headers are rebuilt from constants and native refresh reaches a byte-for-byte
 fixpoint on every target. Snapshot trailer offsets come only from

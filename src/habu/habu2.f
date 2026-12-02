@@ -43,10 +43,10 @@ require src/habu/habu1.f
 require src/habu/primitive-registry.f
 require src/habu/rt.f
 HB-TARGET-LINUX? [if]
-   require src/os/linux/sys.f
+   require src/os/linux-aarch64/sys.f
 [then]
 HB-TARGET-MACOS? [if]
-   require src/os/macos/sys.f
+   require src/os/macos-aarch64/sys.f
 [then]
 using A64ASM
 using A64ICODE

@@ -30,10 +30,10 @@ require src/habu/prof-abi.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 HB-TARGET-LINUX? [if]
-   require src/os/linux/sys.f
+   require src/os/linux-aarch64/sys.f
 [then]
 HB-TARGET-MACOS? [if]
-   require src/os/macos/sys.f
+   require src/os/macos-aarch64/sys.f
 [then]
 using SYSCALL
 package CRASH

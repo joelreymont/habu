@@ -39,7 +39,7 @@ require src/os/macos/macho.f
 require src/os/macos/sign2.f
 require src/os/linux/elf.f
 require src/os/linux/sign.f
-require src/os/windows-x86-64/pe.f
+require src/os/windows/pe.f
 require src/habu/driver-io.f
 require src/habu/linker.f
 require src/habu/link-band.f

@@ -19,21 +19,21 @@ require src/habu/xref.f
 
 HB-TARGET-LINUX? [if]
    require src/os/fixed-layout.f
-   require src/os/linux/sys.f
+   require src/os/linux-aarch64/sys.f
 [then]
-HB-TARGET-MACOS? [if] require src/os/macos/sys.f [then]
+HB-TARGET-MACOS? [if] require src/os/macos-aarch64/sys.f [then]
 
 require src/os/script-argv.f
 require src/habu/rt.f
 require src/habu/crash.f
 
 HB-TARGET-LINUX? [if]
-   require src/os/linux/proc-watch.f
-   require src/os/linux/proc-control.f
+   require src/os/linux-aarch64/proc-watch.f
+   require src/os/linux-aarch64/proc-control.f
 [then]
 HB-TARGET-MACOS? [if]
-   require src/os/macos/proc-watch.f
-   require src/os/macos/proc-control.f
+   require src/os/macos-aarch64/proc-watch.f
+   require src/os/macos-aarch64/proc-control.f
 [then]
 
 require src/habu/habu1.f

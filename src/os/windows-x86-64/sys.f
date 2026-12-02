@@ -22,7 +22,7 @@
 \ bytes written and CF clear, or rax -EIO and CF set. One error stands for
 \ every failure.
 
-require src/os/windows-x86-64/pe.f
+require src/os/windows/pe.f
 require src/os/fixed-layout.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f

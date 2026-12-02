@@ -10,7 +10,7 @@ require src/lib/vector.f
 require src/arch/x86-64/icode.f
 require src/habu/boot-x64.f
 HB-TARGET-WINDOWS? [if]
-   require src/os/windows-x86-64/pe.f
+   require src/os/windows/pe.f
 [then]
 
 package KERNEL-OBJECT

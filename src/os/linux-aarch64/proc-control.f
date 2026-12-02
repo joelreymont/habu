@@ -6,7 +6,7 @@
 \ -errno in x0, so publishing x0 unchanged is exactly the -errno contract.
 
 require src/habu/rt.f
-require src/os/linux/sys.f
+require src/os/linux-aarch64/sys.f
 
 using RT
 using SYSCALL

@@ -3,7 +3,7 @@
 
 require src/arch/arm64/mnem.f
 require src/habu/rt.f
-require src/os/linux/sys.f
+require src/os/linux-aarch64/sys.f
 
 using A64ASM
 using A64ICODE

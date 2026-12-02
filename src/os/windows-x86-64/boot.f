@@ -31,7 +31,7 @@ require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/windows-x86-64/sys.f
-require src/os/windows-x86-64/pe.f
+require src/os/windows/pe.f
 require src/os/fixed-layout.f
 require src/habu/boot-x64.f
 
