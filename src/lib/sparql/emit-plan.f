@@ -538,19 +538,23 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       {: r:^ :} plan c r COL-SQL @ r COL-LEN @ +CLAUSE-READ r COL-NEXT @
    repeat drop ;
 
-\ Adds each inner condition unless one of the clause writes its text, no
-\ two of the inner clause's being equal; reads and needs join.
-: ABSORB ( ^plan ^clause ^clause -- )
-   {: plan c:^ inner:^ :}
+\ Adds each inner condition unless one of w writes its text, no two of the
+\ inner clause's being equal; reads and needs join.
+: +UNWRITTEN ( ^plan ^clause ^clause ^clause -- )
+   {: plan c:^ inner:^ w:^ :}
    inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
       inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
       e CONDITION-DIGEST @ {: h:n :}
-      plan c a h WRITES? 0= if plan c a h +LISTED then
+      plan w a h WRITES? 0= if plan c a h +LISTED then
    loop
    plan c inner +READS
    inner CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :} plan c n COL-SQL @ +NEED n COL-NEXT @
    repeat drop ;
+
+\ Adds each inner condition unless one of the clause writes its text.
+: ABSORB ( ^plan ^clause ^clause -- )
+   {: plan c:^ inner:^ :} plan c inner c +UNWRITTEN ;
 
 \ Whether a strict condition of the clause reads the column n.
 : CLAUSE-READ? ( ^plan ^clause ^col -- bool )

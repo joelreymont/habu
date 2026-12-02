@@ -6,12 +6,15 @@
 \ CTE PostgreSQL plans it per read alike, or materialized loses its probes.
 \
 \ A triple read from several description sources is a
-\ union of one branch per source.
+\ union of one branch per source. With a constant subject, a run of them over
+\ one FROM text that share conditions is one branch: those conditions once,
+\ then a LATERAL VALUES row per source of its other conditions and columns.
 \
 \ A source union's branches are never kept: each use builds them from the
 \ union's item under the FILTERs its group had when it started, one at a time,
 \ or together in a region scoped to the step that reads them together: an
-\ OPTIONAL joined branch by branch, a join by arms, or a grouped union's counts.
+\ OPTIONAL joined branch by branch, a join by arms, a grouped union's counts,
+\ or a constant subject's union, built a branch at a time in two passes.
 \ Its first pass folds its columns. A step after its fold may read its branches
 \ only where it is its group's one joined item: the group is an OPTIONAL's, or
 \ has no FILTER and is a walk's steps or, where the query groups and may group
@@ -28,6 +31,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
+require src/lib/sparql/write.f
 require src/lib/sort.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
@@ -305,10 +309,204 @@ private
    k 0<> if out s"  UNION ALL " +TEXT then
    plan out b cols s" " ok ch @ +BRANCH ch ! ;
 
-\ Appends `(`, the item's branches by one ANY-BRANCH pass as the union of
-\ columns cols, and `)`; where ok holds, of a rows union, WHERE column ok.
+\ Whether the triple's subject is a constant and two consecutive description
+\ sources of the item's live choices give one `from`.
+: FUSES? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan TREE dup it ITEM-NODE @ 0 PART VARIABLE? if false exit then
+   it ITEM-CHOICES @ {: cs:^ :}
+   NULL-PTR cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c ORIGIN {: prev:^ o:^ :}
+         prev NULL-PTR <> prev o <> and if
+            prev ORIGIN-FROM @ o ORIGIN-FROM @ STR:=
+            if true unloop exit then
+         then o
+      then
+   loop drop false ;
+
+\ Branch b's conditions shared does not write, and all its reads and needs,
+\ a clause of the work arena.
+: OWN ( ^plan ^relation ^clause -- ^clause )
+   {: plan b:^ shared:^ :}
+   plan plan WORK-AL CLAUSE-IN {: c:^ :}
+   plan c b RELATION-WHERE @ shared +UNWRITTEN c ;
+
+\ Runs q on each branch of recs from up to to, built by build one alive at
+\ a time, and its first record's index.
+: EACH-BRANCH
+      ( ^plan ^VEC:vector<n> n n [ n n ^relation -- ] [ n ^relation -- ] -- )
+   {: plan recs:^ from:n to:n build q :}
+   from begin dup to < while
+      {: k:n :} plan recs k RUN-STOP {: stop:n :}
+      plan [: >r k stop r> build execute ;]
+      [: k swap q execute false ;] ONCE drop stop
+   repeat drop ;
+
+\ Pass 1's open run of branches of one FROM text: its first branch's FROM
+\ and those of its conditions every branch since writes, copied into the
+\ run's region, and its branches so far.
+STRUCTURE fusing DERIVE addr
+   FIELD region ^region  \ NULL-PTR while no run is open
+   FIELD from ^rel
+   FIELD common ^VEC:vector<^condition>
+   FIELD count n
+;STRUCTURE
+
+\ A run of branches of one FROM text, from the run before it up to stop, a
+\ record index: its FROM and the conditions they all write, shared, else
+\ NULL-PTR when each branch is written whole.
+STRUCTURE from-run DERIVE addr
+   FIELD stop n
+   FIELD from ^rel
+   FIELD shared ^clause
+;STRUCTURE
+
+\ A copy of the rel in the texts.
+: COPY-REL ( ^texts ^rel -- ^rel )
+   {: ts:^ a:^ :} ts NEW-REL {: c:^ :} c a +REL c ;
+
+\ The conditions of the clause, copied into the texts, but those whose
+\ digest is their text's address: such a one equals no other, and another
+\ build may reuse the address.
+: COPY-CONDITIONS ( ^texts ^clause -- ^VEC:vector<^condition> )
+   {: ts:^ w:^ :}
+   ts TEXTS-AL @ {: al:^ :} al 0 [type] ^condition VEC:NEW {: cs:^ :}
+   w CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      w i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+      e CONDITION-DIGEST @ {: h:n :}
+      h a PTR>N <> if
+         al [type] condition ALLOC:NEW {: d:^ :}
+         ts a COPY-REL d CONDITION-SQL ! h d CONDITION-DIGEST ! d cs VEC:PUSH !
+      then
+   loop cs ;
+
+\ Opens p's run at branch b, b's FROM and conditions copied into a region
+\ of the run's own.
+: OPEN-RUN ( ^plan ^fusing ^relation -- )
+   {: plan p:^ b:^ :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   rg p FUSING-REGION ! 1 p FUSING-COUNT !
+   ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
+   ts b RELATION-WHERE @ COPY-CONDITIONS p FUSING-COMMON ! ;
+
+\ Keeps of p's common conditions those branch b's WHERE writes; counts b.
+: NARROW-COMMON ( ^plan ^fusing ^relation -- )
+   {: plan p:^ b:^ :}
+   b RELATION-WHERE @ {: w:^ :} p FUSING-COMMON @ {: cs:^ :}
+   0 cs VEC:COUNT 0 ?do
+      cs i VEC:AT @ {: e:^ :}
+      plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? if e over cs swap VEC:AT ! 1+ then
+   loop cs swap VEC:RESIZE
+   1 p FUSING-COUNT +! ;
+
+\ p's common conditions as a clause, copied out of its region.
+: SHARED-COPY ( ^plan ^fusing -- ^clause )
+   {: plan p:^ :}
+   plan NEW-CLAUSE {: c:^ :} p FUSING-COMMON @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT @ {: e:^ :}
+      plan c plan TEXTS e CONDITION-SQL @ COPY-REL e CONDITION-DIGEST @
+      +LISTED
+   loop c ;
+
+\ Ends p's open run, if any, at record stop as the last of runs, shared
+\ where it has two branches or more and a common condition, and its region.
+: CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> -- )
+   {: plan p:^ stop:n runs:^ :}
+   p FUSING-REGION @ {: rg:^ :}
+   rg NULL-PTR = if exit then
+   runs VEC:PUSH {: r:^ :} stop r FROM-RUN-STOP ! NULL-PTR r FROM-RUN-SHARED !
+   p FUSING-COUNT @ 1 > p FUSING-COMMON @ VEC:COUNT 0<> and if
+      plan TEXTS p FUSING-FROM @ COPY-REL r FROM-RUN-FROM !
+      plan p SHARED-COPY r FROM-RUN-SHARED !
+   then rg END-REGION NULL-PTR p FUSING-REGION ! ;
+
+\ Pass 1 at branch b, at record k: narrows p's run where b's FROM is its,
+\ else ends the run at k and opens one at b.
+: PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> n ^relation -- )
+   {: plan p:^ runs:^ k:n b:^ :}
+   p FUSING-REGION @ NULL-PTR <> if
+      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
+      if plan p b NARROW-COMMON exit then
+   then plan p k runs CLOSE-RUN plan p b OPEN-RUN ;
+
+\ The runs of recs' branches, each built by build, of AL and TEXTS.
+: FROM-RUNS ( ^plan ^VEC:vector<n> [ n n ^relation -- ]
+      -- ^VEC:vector<from-run> )
+   {: plan recs:^ build :}
+   plan AL 0 [type] from-run VEC:NEW {: runs:^ :}
+   plan WORK-AL [type] fusing ALLOC:NEW {: p:^ :} NULL-PTR p FUSING-REGION !
+   plan recs 0 recs VEC:COUNT build
+   [: >r >r plan p runs r> r> PROBE-BRANCH ;] EACH-BRANCH
+   plan p recs VEC:COUNT runs CLOSE-RUN runs ;
+
+\ Appends branch b, at record j of a run from record k, as a VALUES row of
+\ v: its conditions shared does not write, and its columns cols.
+: +FUSED-ROW ( n ^relation ^plan ^rel ^clause n ^VEC:vector<binding> -- )
+   {: j:n b:^ plan v:^ shared:^ k:n cols:^ :}
+   j k <> if v s" , " +SQL then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan WORK-AL NEW-TRANSIENT
+   [: plan v plan b shared OWN b cols +VALUES-ROW ;] IN-TEXTS
+   work mark ARENA:CUT ;
+
+\ Appends run r's branches of recs, from record k, each built by build, as
+\ one branch at k of the union of columns cols: the header's VALUES form.
+: +FUSED-RUN ( ^plan ^rel ^VEC:vector<n> n ^from-run [ n n ^relation -- ]
+      ^VEC:vector<binding> ^^chain -- )
+   {: plan out:^ recs:^ k:n r:^ build cols:^ ch:^ :}
+   r FROM-RUN-SHARED @ {: shared:^ :}
+   plan NEW-SQL {: v:^ :} v r FROM-RUN-FROM @ +VIEW
+   v s"  CROSS JOIN LATERAL (VALUES " +TEXT
+   plan recs k r FROM-RUN-STOP @ build
+   [: plan v shared k cols +FUSED-ROW ;] EACH-BRANCH
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   k plan v shared cols VALUES-RELATION plan out cols false ch
+   +UNION-BRANCH work mark ARENA:CUT ;
+
+\ Appends recs' branches, each built by build, as the union of columns
+\ cols: pass 1 finds their runs, pass 2 builds them again to write each run,
+\ one with shared conditions by +FUSED-RUN.
+: +BY-RUNS ( ^plan ^rel ^VEC:vector<n> [ n n ^relation -- ]
+      ^VEC:vector<binding> ^^chain -- )
+   {: plan out:^ recs:^ build cols:^ ch:^ :}
+   plan recs build FROM-RUNS {: runs:^ :}
+   0 runs VEC:COUNT 0 ?do
+      {: k:n :} runs i VEC:AT {: r:^ :}
+      r FROM-RUN-SHARED @ NULL-PTR = if
+         plan recs k r FROM-RUN-STOP @ build
+         [: plan out cols false ch +UNION-BRANCH ;] EACH-BRANCH
+      else plan out recs k r build cols ch +FUSED-RUN then
+      r FROM-RUN-STOP @
+   loop drop ;
+
+\ Appends `(`, the item's branches by +BY-RUNS as the union of columns cols,
+\ the runs in a region of their own, and `)`.
+: +FUSED-UNION ( ^plan ^rel ^item ^VEC:vector<binding> -- )
+   {: plan out:^ it:^ cols:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
+   NULL-PTR ch !
+   plan it JOINED-RECORDS {: rs:^ more:n :}
+   plan it LIVE-RECORDS {: recs:^ :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
+   out s" (" +TEXT
+   plan tx [:
+      plan out recs [: >r plan it recs rs r> false more false RUN-BRANCH ;]
+      cols ch +BY-RUNS ;] IN-TEXTS
+   out s" )" +TEXT
+   rg END-REGION work mark ARENA:CUT ;
+
+\ Appends `(`, the item's branches by +FUSED-UNION where FUSES? holds of
+\ no rows union, else by one ANY-BRANCH pass as the union of columns cols,
+\ and `)`; where ok holds, of a rows union, WHERE column ok.
 : +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool -- )
    {: plan out:^ it:^ cols:^ ok:bool :}
+   ok 0= if plan it FUSES? if plan out it cols +FUSED-UNION exit then then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !

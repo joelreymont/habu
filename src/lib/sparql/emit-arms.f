@@ -148,31 +148,6 @@ private
    plan ok meet +READS
    plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN ;
 
-\ Appends clause ok as one condition, `true` for none.
-: +OK ( ^plan ^rel ^clause -- )
-   {: plan out:^ ok:^ :}
-   out SQL-LEN {: len:n :} plan out ok +CLAUSE
-   out SQL-LEN len = if out s" true" +SQL then ;
-
-\ Appends `(<ok's +OK>, <cols as the union presents m>)`.
-: +VALUES-ROW ( ^plan ^rel ^clause ^relation ^VEC:vector<binding> -- )
-   {: plan out:^ ok:^ m:^ cols:^ :}
-   out s" (" +SQL plan out ok +OK
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan m cols PRESENTED RELATION-BINDINGS @ {: vs:^ :}
-   vs VEC:COUNT 0 ?do
-      out s" , " +SQL
-      vs i VEC:AT {: v:^ :} plan out v v BINDING-SHAPE @ +VALUE
-   loop work mark ARENA:CUT out s" )" +SQL ;
-
-\ Appends ` AS x(ok, <cols' names>)`.
-: +VALUES-NAMES ( ^rel str ^VEC:vector<binding> -- )
-   {: out:^ x:str cols:^ :}
-   out s"  AS " +TEXT out x +TEXT out s" (ok" +SQL
-   cols VEC:COUNT 0 ?do
-      out s" , " +SQL out cols i VEC:AT BINDING-VAR @ +NAME
-   loop out s" )" +SQL ;
-
 \ The arm of group leader k under alias c of CTE name: the header's VALUES
 \ form over k's MET bound to x's cols, each led MET cut after its row.
 : GROUP-ARM ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n str str
@@ -193,12 +168,7 @@ private
          plan from led e cols +VALUES-ROW
          work mark ARENA:CUT
       then
-   loop from s" )" +SQL
-   plan NEXT-ALIAS {: x:str :} from x cols +VALUES-NAMES
-   plan NEW-SQL {: flag:^ :} flag x +SQL flag s" .ok" +SQL
-   m RELATION-WHERE @ {: where:^ :} plan where flag +NAMED
-   plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
-   RELATION-IN ;
+   loop plan from m RELATION-WHERE @ cols VALUES-RELATION ;
 
 \ The outer rows, CTE name of columns cols, that meet no branch: those
 \ whose row number rn no row of CTE met carries.

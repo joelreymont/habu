@@ -363,6 +363,31 @@ STRUCTURE chain DERIVE addr
    plan out u +FROM-WHERE
    work mark ARENA:CUT nc ;
 
+\ Appends clause ok as one condition, `true` for none.
+: +OK ( ^plan ^rel ^clause -- )
+   {: plan out:^ ok:^ :}
+   out SQL-LEN {: len:n :} plan out ok +CLAUSE
+   out SQL-LEN len = if out s" true" +SQL then ;
+
+\ Appends `(<ok's +OK>, <cols as the union presents m>)`.
+: +VALUES-ROW ( ^plan ^rel ^clause ^relation ^VEC:vector<binding> -- )
+   {: plan out:^ ok:^ m:^ cols:^ :}
+   out s" (" +SQL plan out ok +OK
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan m cols PRESENTED RELATION-BINDINGS @ {: vs:^ :}
+   vs VEC:COUNT 0 ?do
+      out s" , " +SQL
+      vs i VEC:AT {: v:^ :} plan out v v BINDING-SHAPE @ +VALUE
+   loop work mark ARENA:CUT out s" )" +SQL ;
+
+\ Appends ` AS x(ok, <cols' names>)`.
+: +VALUES-NAMES ( ^rel str ^VEC:vector<binding> -- )
+   {: out:^ x:str cols:^ :}
+   out s"  AS " +TEXT out x +TEXT out s" (ok" +SQL
+   cols VEC:COUNT 0 ?do
+      out s" , " +SQL out cols i VEC:AT BINDING-VAR @ +NAME
+   loop out s" )" +SQL ;
+
 \ Appends the branches as the union of columns cols presents them, each
 \ WHERE a column ok where ok holds.
 : +UNION-ALL ( ^plan ^rel ^VEC:vector<relation> ^VEC:vector<binding> bool
@@ -438,6 +463,17 @@ STRUCTURE chain DERIVE addr
 
 : ALIASED ( ^plan str ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan alias:str cols:^ :} plan plan AL alias cols 0 ALIASED-IN ;
+
+\ Closes the VALUES from ends in as x(ok, <cols>) and answers the relation
+\ over from whose WHERE, where, gains x.ok, of the work arena.
+: VALUES-RELATION ( ^plan ^rel ^clause ^VEC:vector<binding> -- ^relation )
+   {: plan from:^ where:^ cols:^ :}
+   from s" )" +SQL
+   plan NEXT-ALIAS {: x:str :} from x cols +VALUES-NAMES
+   plan NEW-SQL {: ok:^ :} ok x +SQL ok s" .ok" +SQL
+   plan where ok +NAMED
+   plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
+   RELATION-IN ;
 
 \ Appends the derived table under a new alias to from and answers its
 \ columns as bindings there, and the alias.

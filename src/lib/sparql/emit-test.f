@@ -410,14 +410,30 @@ package SPARQL
       s\" {\"col\": \"oc\", \"shape\": \"str\"}]}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
-\ k triples ?s ?p<i> ?o<i> on one subject.
-: HEAVY-ONE-SUBJECT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+\ k triples <subject> ?p<i> ?o<i>.
+: HEAVY-SUBJECT-OF ( ^VEC:vector<u8> n str -- )
+   {: q:^ k:n subject:str :}
    s" SELECT * WHERE{" q VEC:APPEND
    k 0 ?do
       i FMT:INT$ {: n:str :}
       i 0<> if s"  . " q VEC:APPEND then
-      s" ?s ?p" q VEC:APPEND  n q VEC:APPEND
+      subject q VEC:APPEND  s"  ?p" q VEC:APPEND  n q VEC:APPEND
       s"  ?o" q VEC:APPEND  n q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
+
+\ k triples ?s ?p<i> ?o<i> on one subject.
+: HEAVY-ONE-SUBJECT ( ^VEC:vector<u8> n -- ) s" ?s" HEAVY-SUBJECT-OF ;
+
+\ k triples <urn:x> ?p<i> ?o<i>.
+: HEAVY-CONST-SUBJECT ( ^VEC:vector<u8> n -- )
+   s" <urn:x>" HEAVY-SUBJECT-OF ;
+
+\ <urn:x> ?p ?o and k FILTERs STR(?o)!="<i>".
+: HEAVY-SUBJECT-FILTERS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{<urn:x> ?p ?o" q VEC:APPEND
+   k 0 ?do
+      s\"  FILTER(STR(?o)!=\"" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s\" \")" q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
 \ BIND(<urn:x> AS ?s), then k walks ?s <urn:p:i>* ?oi.
@@ -999,6 +1015,17 @@ package SPARQL
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
+\ A constant subject's sources of one FROM item are one branch: their
+\ common condition once, a VALUES row per source.
+: TEST-FUSED ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" constant subject one branch" T-LABEL
+   s" SELECT * WHERE { <urn:x> ?p ?o }" store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
+   text s"  UNION ALL " STR:COUNT-SUB 0 T=
+   text s" u.s = t.id($1)" STR:COUNT-SUB 1 T= ;
+
 \ Three triples on one subject over HEAVY-OWN-ROWS of 100 sources read one
 \ rows union, a branch per source.
 : TEST-ROW-FOLD ( ^ALLOC:allocator ^VEC:vector<u8> ^VEC:vector<u8> -- )
@@ -1072,8 +1099,11 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: buf:^ :}
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
    many q sql TEST-MET-BRANCHES
+   many sql TEST-FUSED
    s" 400 sources" many q sql buf HEAVY-MANY
    s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
+   s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
+   HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
    s" 400 rows" rows q sql buf HEAVY-MANY
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
@@ -1137,6 +1167,8 @@ package SPARQL
    {: constants:str :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
+   s" 400 constants subject filters" constants q sql
+   [: HEAVY-SUBJECT-FILTERS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2000 1 [: HEAVY-URN-C ;] HEAVY-KEY-SET
    {: keyed:str :}
    s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE

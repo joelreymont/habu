@@ -997,7 +997,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
    LATHE ALIKE
    s" SELECT ?p ?o WHERE { VALUES ?p { rdfs:label <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> t:21 t:30 t:31 } t:1 ?p ?o }"
-   s"  LATERAL " LATHE WITHOUT
+   s" .*, " LATHE WITHOUT
    s" SELECT ?p ?o WHERE { VALUES ?s { t:1 } ?s ?p ?o }"
    s" = sparql_test.id(t3.v0)" s" FROM t2 AS t3 CROSS JOIN " LATHE BOTH
    s" SELECT ?s ?o WHERE { VALUES ?p { t:21 } ?s ?p ?o }"
