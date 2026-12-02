@@ -21,10 +21,10 @@
 \ while HTTP serves. The info line a
 \ tools/call and a resources/read log, without arguments, and, after MCP:LOG, each
 \ message's line after its answer with its outcome and no arguments, a method's error
-\ with its message, a body's throw with the reason it stated, as its -32603 message
-\ also states; this file run as `-- debug` at HABU_LOG_LEVEL=debug, in a child
-\ engine, logs a tools/call's arguments under its id, cut past 4096 bytes, and a tool
-\ error's text.
+\ with its message, a body's throw with the reason it stated, a path, which its -32603
+\ message, the code with its declared name and text, does not hold; this file run as
+\ `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a tools/call's
+\ arguments under its id, cut past 4096 bytes, and a tool error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
 \ MCP:ANSWER on a request worker into a vector holding old text: a tools/call written as
 \ HANDLE sends it, a notification leaving it empty, a message that is not JSON-RPC or not
@@ -261,30 +261,19 @@ TASK:MIN-STACK TASK:TASK STALLER
    {: code:n :}
    code ERROR:TEXT$ code STATED-W+ ;
 
-\ The -32603 response to the request id's throw of the code with the text,
-\ in W; the text is written as given, so it comes JSON-escaped.
-: STATED-BODY ( n str n -- str )
-   {: id:n text:str code:n :}
-   W-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":" W+  id FMT:INT$ W+
-   S\" ,\"error\":{\"code\":-32603,\"message\":\"" W+
-   text code STATED-W+  S\" \"}}" W+  W$ ;
-
 \ The -32603 response to the request id's throw of the code, with its
-\ declared text.
+\ declared name and text, in W; the text is written as given, so it comes
+\ JSON-escaped.
 : FAULT-BODY ( n n -- str )
    {: id:n code:n :}
-   id code ERROR:TEXT$ code STATED-BODY ;
+   W-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":" W+  id FMT:INT$ W+
+   S\" ,\"error\":{\"code\":-32603,\"message\":\"" W+
+   code FAULT-W+  S\" \"}}" W+  W$ ;
 
 \ A message's throw answered by HANDLE as -32603, status 500.
 : FAULTED ( n n n -- )
    {: status:n id:n code:n :}
    status 500 id code FAULT-BODY ANSWERED ;
-
-\ A message's throw of the code with a stated reason, the text, answered by
-\ HANDLE as -32603, status 500.
-: STATED ( n n str n -- )
-   {: status:n id:n text:str code:n :}
-   status 500 id text code STATED-BODY ANSWERED ;
 
 : SERVER ( -- )
    S\" \"_meta\":{\"io.modelcontextprotocol/serverInfo\":" SB-APPEND
@@ -404,8 +393,7 @@ TASK:MIN-STACK TASK:TASK STALLER
 : METHOD-UNSHAPED ( -- )
    s" a registered method's METHOD-ERROR with data that is not an object is answered -32603" T-LABEL
    LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":98,\"method\":\"events/unsubscribe\"}" POST
-   98 s" data 1:1: expected a JSON object, found `[`; write it as one object"
-   MCP:E-SCHEMA STATED ;
+   98 MCP:E-SCHEMA FAULTED ;
 
 \ The request after the notification runs the body once.
 : METHOD-NOTIFIED ( -- )
@@ -549,7 +537,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"params\":{\"name\":\"shape\",\"arguments\":{\"flat\":true}}}" SB-APPEND SB$ POST
    s" result 1:1: expected a JSON object, as the tool's outputSchema has type `object`, found `[`; answer one JSON object"
    {: want:str :}
-   22 want MCP:E-SCHEMA STATED
+   22 MCP:E-SCHEMA FAULTED
    SHAPE-CODE atomic@ MCP:E-SCHEMA T=
    SHAPE-TEXT SHAPE-LEN want KEPT= ;
 
@@ -611,7 +599,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    0 META-CODE atomic!
    s" meta 1:1: expected a JSON object, found `[`; write it as one object"
    {: want:str :}
-   27 S\" {\"flat\":true}" LEGACY-FRAMED 27 want MCP:E-SCHEMA STATED
+   27 S\" {\"flat\":true}" LEGACY-FRAMED 27 MCP:E-SCHEMA FAULTED
    META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN want KEPT= ;
 
@@ -620,8 +608,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" RESULT-META meta that repeats a top-level key is answered -32603" T-LABEL
    0 META-CODE atomic!
    29 S\" {\"twice\":true}" LEGACY-FRAMED
-   29 S\" meta 1:8: expected each top-level member once, found `\\\"a\\\"`; remove the repeated member, keeping one"
-   MCP:E-SCHEMA STATED
+   29 MCP:E-SCHEMA FAULTED
    META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN
    S\" meta 1:8: expected each top-level member once, found `\"a\"`; remove the repeated member, keeping one"
@@ -632,8 +619,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" RESULT-META meta naming serverInfo, escaped, is answered -32603" T-LABEL
    0 META-CODE atomic!
    28 S\" {\"io.modelcontextprotocol\\/serverInfo\":{}}" LEGACY-FRAMED
-   28 S\" meta 1:2: expected no member `io.modelcontextprotocol/serverInfo`, found `\\\"io.modelcontextprotocol\\\\/server...`; remove it: the server writes its own"
-   MCP:E-SCHEMA STATED
+   28 MCP:E-SCHEMA FAULTED
    META-CODE atomic@ MCP:E-SCHEMA T=
    META-TEXT META-LEN
    S\" meta 1:2: expected no member `io.modelcontextprotocol/serverInfo`, found `\"io.modelcontextprotocol\\/server...`; remove it: the server writes its own"
@@ -708,7 +694,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    {: label:str args:str want:str :}
    label T-LABEL
    0 BLOCKS-CODE atomic!
-   44 args false PICTURED-CALL 44 want MCP:E-SCHEMA STATED
+   44 args false PICTURED-CALL 44 MCP:E-SCHEMA FAULTED
    BLOCKS-CODE atomic@ MCP:E-SCHEMA T=
    BLOCKS-TEXT BLOCKS-LEN want KEPT= ;
 
@@ -963,8 +949,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" a body giving a result text that is not JSON is answered -32603" T-LABEL
    LEGACY
    S\" {\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"tools/call\",\"params\":{\"name\":\"raw\"}}" POST
-   19 s" 1:1: expected `null`, found `not`; write the word in full and in lower case, or quote the text as a string"
-   E-JSON-READ-MALFORMED STATED ;
+   19 E-JSON-READ-MALFORMED FAULTED ;
 
 
 : SILENT ( -- )
@@ -2078,7 +2063,10 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    p pu >str MCP:RESULT-ERROR
    a ARENA:RELEASE ;
 
-\ "freed" gives FREED-ERROR, "stated" throws with a stated reason, a "late"
+\ The reason "stated" throws with: a server path no caller may be shown.
+: STATED-PATH ( -- str ) s" /tmp/originals/41" ;
+
+\ "freed" gives FREED-ERROR, "stated" throws with STATED-PATH as its reason, a "late"
 \ key (quoted: "later" holds late) throws after its result, "now" answers at
 \ once, "fail" throws after HOLD, "mute" HOLDs for WAKE-MUTE, anything else
 \ HOLDs for WAKE.
@@ -2086,7 +2074,7 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    {: args:str :}
    args s" freed" STR:CONTAINS? if FREED-ERROR exit then
    args s" stated" STR:CONTAINS? if
-      REASON:OPEN s" node 41" REASON:APPEND MCP:E-STATE REASON:STOP
+      REASON:OPEN STATED-PATH REASON:APPEND MCP:E-STATE REASON:STOP
    then
    args S\" \"late\"" STR:CONTAINS? if WAIT-RESULT MCP:E-STATE throw then
    args s" now" STR:CONTAINS? if WAIT-RESULT exit then
@@ -2358,14 +2346,13 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    W$ ERROR-LOGGED ;
 
 : STATED-CALL ( -- )
-   LEGACY S\" {\"stated\":1}" WAIT-LEGACY POST
-   500 60 s" node 41" MCP:E-STATE STATED-BODY ANSWERED ;
+   LEGACY S\" {\"stated\":1}" WAIT-LEGACY POST 60 MCP:E-STATE FAULTED ;
 
 : LOGGED-STATED ( -- )
-   s" a body's stated reason is the -32603 message and its fault line's text" T-LABEL
+   s" a body's stated reason, a path, is its fault line's text, never its -32603 message" T-LABEL
    [: STATED-CALL ;] CAPTURED
    W-RESET S\"  tools/call wait -> fault " W+
-   s" node 41" MCP:E-STATE STATED-W+
+   STATED-PATH MCP:E-STATE STATED-W+
    W$ ERROR-LOGGED ;
 
 : LOGGED-MUTE ( -- )

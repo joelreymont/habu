@@ -20,9 +20,11 @@
 \ included), `error <code>` alone for a body JSON-RPC does not read as a message, `held`
 \ for a call HOLD kept, `notified` for a notification, `rejected <status>` for a body
 \ read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
-\ or `fault <code> <name>: <text>` for a throw answered -32603, the message it was
-\ answered: text is the reason the throw stated, else the code's declared text;
-\ `<code>: <text>` with no declared name, the code alone with no text either. A tools/call with
+\ or `fault <code> <name>: <text>` for a throw answered -32603: text is the reason
+\ the throw stated, else the code's declared text; `<code>: <text>` with no declared
+\ name, the code alone with no text either. The -32603 reply's message has the same
+\ form with the declared text alone, never the stated reason, which may hold a path or
+\ other internals no caller is shown. A tools/call with
 \ params.arguments then writes `req <id> arguments <arguments>` at debug, as sent, and a
 \ tool error and an unread body write `req <id> tool error: <text>` and
 \ `req <id> error <code>: <text>` there: all may hold what an info line must not. A text
@@ -37,6 +39,7 @@
 \ methods, by its body: the body reads the request's params with METHOD-PARAMS and
 \ the caller's claims with BEARER:CLAIM$, and answers once, with RESULT or with
 \ METHOD-ERROR's JSON-RPC error; its throw is answered -32603 as a tool body's is,
+\ its message the code with its declared name and text,
 \ and a notification of one gets no reply.
 \ A tool body gets the arguments' object, borrowed for the call, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
@@ -296,8 +299,8 @@ HTTP:MAX-WORKERS TYPED-BUFFER FINISHED ^VEC:vector<u8> SCRATCH-ONLY
 \ Each worker's vector, where HANDLE writes its response, which the HTTP
 \ response borrows until it is sent; NULL-PTR until its first HANDLE.
 HTTP:MAX-WORKERS TYPED-BUFFER REPLIES ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's vector, where a -32603 reply's message is written; NULL-PTR
-\ until its first.
+\ Each worker's vector, where a fault's message, a -32603 reply's or a fault
+\ line's, is written; NULL-PTR until its first.
 HTTP:MAX-WORKERS TYPED-BUFFER FAULT-TEXTS ^VEC:vector<u8> SCRATCH-ONLY
 \ Each worker's vector, where a method error's message is copied for its log
 \ line, written after the body returns; NULL-PTR until its first.
@@ -1503,14 +1506,13 @@ CAST: HELD>N ( held -- n )
    why STR:LEN 0<> if why exit then
    code ERROR:TEXT$ ;
 
-\ The worker's -32603 message: `<code> <name>: <text>`, text STATED$;
+\ The worker's fault message for the code with the text: `<code> <name>: <text>`;
 \ `<code>: <text>` with no declared name, the number alone with no text either.
 : FAULT$ ( str n -- str )
-   {: why:str code:n :}
+   {: text:str code:n :}
    SLOT FAULT-TEXTS WORKER-VEC {: v:^ :}
    v 0 VEC:RESIZE  code FMT:INT$ v VEC:APPEND
    code ERROR:NAME$ {: name:str :}
-   why code STATED$ {: text:str :}
    name STR:LEN 0<> if s"  " v VEC:APPEND  name v VEC:APPEND then
    name STR:LEN text STR:LEN or 0= if v VEC:BYTES exit then
    s" : " v VEC:APPEND  text v VEC:APPEND
@@ -1531,7 +1533,7 @@ CAST: HELD>N ( held -- n )
       status 0= if s" unanswered" LOG:TEXT+ exit then
       s" rejected " LOG:TEXT+  status LOG:INT+ exit
    then
-   code 0<> if s" fault " LOG:TEXT+  why code FAULT$ TEXT-CUT+ exit then
+   code 0<> if s" fault " LOG:TEXT+  why code STATED$ code FAULT$ TEXT-CUT+ exit then
    STAGE-SENT STAGE? if
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
    then
@@ -1683,12 +1685,13 @@ CAST: HELD>N ( held -- n )
    STAGE-IDLE STAGE? code E-INPUT = and if 0 exit then
    code ;
 
-\ The -32603 reply to the code and the reason its throw stated, status 500,
-\ in place of what ANSWER-W holds.
-: INTERNAL ( str n -- )
-   {: why:str code:n :}
+\ The -32603 reply to the code, status 500, in place of what ANSWER-W holds:
+\ its message the code with its declared name and text, never the reason its
+\ throw stated, which only the log line holds.
+: INTERNAL ( n -- )
+   {: code:n :}
    SLOT ANSWER-W JSON:RESET drop
-   500 -32603 why code FAULT$ BAD ;
+   500 -32603 code ERROR:TEXT$ code FAULT$ BAD ;
 
 \ The response ANSWER-W holds once the quotation has written it, sent on the
 \ row's connection with the slot's status; a throw closes the connection.
@@ -1699,15 +1702,15 @@ CAST: HELD>N ( held -- n )
    idx KEEPS KEEP-CONN @ SLOT STATUS @ s" application/json"
    SLOT ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
 
-: KEPT-FAULT ( n str n -- )
-   {: idx:n why:str code:n :}
-   idx [: why code INTERNAL VEC-REPLY ;] KEPT-SEND ;
+: KEPT-FAULT ( n n -- )
+   {: idx:n code:n :}
+   idx [: code INTERNAL VEC-REPLY ;] KEPT-SEND ;
 
 \ A body's throw after HOLD: the -32603 response goes on the connection HOLD
 \ took, the stage stays at holding, and the row is freed.
-: HELD-FAULT ( str n -- )
-   SLOT HOLDING @ {: why:str code:n idx:n :}
-   [: idx why code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
+: HELD-FAULT ( n -- )
+   SLOT HOLDING @ {: code:n idx:n :}
+   [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
 
 \ A caught code and its text: E-INPUT before the reply began is -32602 with the
 \ text, a rejected body read throws on, any other is -32603 in any reply's place.
@@ -1716,8 +1719,8 @@ CAST: HELD>N ( held -- n )
    code 0= if exit then
    code READ-REJECTED? if code throw then
    code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
-   STAGE-HOLDING STAGE? if why code HELD-FAULT exit then
-   why code INTERNAL SEND ;
+   STAGE-HOLDING STAGE? if code HELD-FAULT exit then
+   code INTERNAL SEND ;
 
 
 \ WORKER-SLOT's E-HTTP-HANDLE, on a task that is no request worker, as E-STATE.
