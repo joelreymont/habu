@@ -90,22 +90,27 @@
 //     u16s, record 13, an integer below 2^24 so exact in f32, which lets a
 //     host fit bounds to the same integers its shader places) to world, then
 //     u32s: a held mesh handle, the instance's id, flags (bit 0 every face
-//     selected, bit 1 cast-only, the others 0), the highlight word where the
-//     instance's face bits start, or 0xFFFFFFFF for none, the colour, its
-//     bytes r, g, b (sRGB-encoded) and 0, and one whose low u16 is metallic and
-//     high u16 roughness, each 0 to 65535 for 0 to 1. A row's offset plus the
-//     words its mesh's faces need (record 13) is at most the highlight's word
-//     count, and that sum is the words the row needs. A cast-only row casts the
-//     ground's shadow (record 17) and is otherwise not drawn: it leaves no
-//     colour and no depth, and no pick or occlude's view test sees it; its
-//     other fields are checked as any row's. A row with bit 1 clear is drawn
-//     and casts. c a column-major f32 4x4 matrix to clip space (x, y in [-1,
-//     1], z in [0, 1], 0 nearest). A draw cuts its rows by the section held
-//     (record 20). A draw of 0 rows clears, names no handle and needs no
-//     words; a draw removes a shown SVG. A host may draw a draw after later
-//     records, with the state its record saw, and skip one a later draw
-//     follows before it is drawn. A host may draw the last draw's rows again
-//     on its own, so records 6 and 14 keep them valid until the next draw
+//     selected, bit 1 cast-only, bit 2 marker, never both bits 1 and 2, the
+//     others 0), the highlight word where the instance's face bits start, or
+//     0xFFFFFFFF for none, the colour, its bytes r, g, b (sRGB-encoded) and 0,
+//     and one whose low u16 is metallic and high u16 roughness, each 0 to 65535
+//     for 0 to 1. A row's offset plus the words its mesh's faces need (record
+//     13) is at most the highlight's word count, and that sum is the words the
+//     row needs. A cast-only row casts the ground's shadow (record 17) and is
+//     otherwise not drawn: it leaves no colour and no depth, and no pick or
+//     occlude's view test sees it; its other fields are checked as any row's.
+//     A marker row is drawn over the model: after every other row,
+//     depth-tested only against the draw's marker rows, never cut by the
+//     section, casting no shadow and hiding nothing from occlude's view test;
+//     a pick at its pixels answers it before any row that is not a marker.
+//     Any other row is drawn and casts. c a column-major f32 4x4 matrix to clip
+//     space (x, y in [-1, 1], z in [0, 1], 0 nearest). A draw cuts its rows but
+//     its marker rows by the section held (record 20). A draw of 0 rows clears,
+//     names no handle and needs no words; a draw removes a shown SVG. A host
+//     may draw a draw after later records, with the state its record saw, and
+//     skip one a later draw follows before it is drawn. A host may draw the
+//     last draw's rows again on its own, so records 6 and 14 keep them valid
+//     until the next draw
 //   3 text: a, b UTF-8 text
 //   4 post: span a, b whose first c bytes are the path and the rest the body
 //   5 tree: a, b strict UTF-8 JSON rows {key, parent, label} with an optional
@@ -335,7 +340,7 @@ const INFLATED = 22n;
 const LIGHT_VALUES = 12; // the light event's f32s
 const ID_BYTES = 16;
 
-const PROTOCOL = 9n;
+const PROTOCOL = 10n;
 
 // Records.
 const HELLO = 0n;
@@ -366,6 +371,7 @@ const GROUND_BYTES = 40n; // a ground's plane and studio axes: ten f32
 const FIT_BYTES = 84n; // a ground with the key light's fit: 21 f32
 const SECTION_BYTES = 20n; // a section's plane, four f32, and colour, four bytes
 const CAST_ONLY = 2; // a draw row's flags bit 1
+const MARKER = 4; // a draw row's flags bit 2
 // Raw deflate goes to DecompressionStream this many bytes at a time: it
 // expands a whole chunk, up to about 1032 times its size, before a read can
 // cancel it.
@@ -1217,9 +1223,12 @@ export class Module {
       const offset = v.getUint32(at + 60, true);
       if (!this.meshes.has(handle))
         throw new Error(`a draw of handle ${handle}, which is not held`);
-      if (flags > (1 | CAST_ONLY))
+      if (flags > (1 | CAST_ONLY | MARKER))
         throw new Error(`a draw's flags ${flags} set a bit other than bits ` +
-          "0 and 1");
+          "0, 1 and 2");
+      if ((flags & (CAST_ONLY | MARKER)) === (CAST_ONLY | MARKER))
+        throw new Error(`a draw's flags ${flags} set both bit 1, cast-only, ` +
+          "and bit 2, marker: a marker row is drawn and casts no shadow");
       if (rows[at + 67] !== 0)
         throw new Error(`a draw row's colour byte 3 is ${rows[at + 67]}, ` +
           "not 0");

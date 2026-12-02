@@ -738,9 +738,11 @@ async function browser() {
     // seen straight down through x / 2, y / 2. The key, from the studio's
     // front left, casts the box's shadow up and right on screen. A draw
     // through another matrix first has display.f fit the ground to it.
-    // boxes(m, list, flags) draws mesh 100's box as each of list's [lowest x,
-    // y, z, highest x, y, z], a row each, with the rows' flags; box(m, k,
-    // flags) draws the unit box scaled by k about the world's origin.
+    // marked(m, list) draws mesh 100's box as each [box, flags, id, colour]
+    // of list, in its order, a box being its [lowest x, y, z, highest x, y,
+    // z]; boxes(m, list, flags) draws each box of list, orange, with id 0 and
+    // the rows' flags; box(m, k, flags) draws the unit box scaled by k about
+    // the world's origin.
     async function shadowed() {
       const unitBox = [-0.5, -0.5, 0, 0.5, 0.5, 1];
       await evaluate(`(() => {
@@ -758,20 +760,21 @@ async function browser() {
           triangles.set([0, 1, 2, 0, 2, 3].map((k) => 4 * f + k), 6 * f);
         }
         subject.host.mesh(100, 24, 12, [0, 0, 0], new Uint16Array(vertices.buffer), triangles);
-        window.boxes = (m, list, flags = 0) => {
-          const rows = list.map((b) => {
+        window.marked = (m, list) => {
+          const rows = list.map(([b, flags, id, colour]) => {
             const row = new DataView(new ArrayBuffer(72));
             [b[3] - b[0], 0, 0, 0, b[4] - b[1], 0, 0, 0, b[5] - b[2], b[0], b[1], b[2]]
               .forEach((v, j) => row.setFloat32(4 * j, v, true));
-            row.setUint32(48, 100, true); row.setUint32(56, flags, true);
-            row.setUint32(60, 0xFFFFFFFF, true);
-            [0xff, 0x73, 0x14].forEach((v, j) => row.setUint8(64 + j, v));
+            row.setUint32(48, 100, true); row.setUint32(52, id, true);
+            row.setUint32(56, flags, true); row.setUint32(60, 0xFFFFFFFF, true);
+            colour.forEach((v, j) => row.setUint8(64 + j, v));
             row.setUint16(70, 32768, true);
-            return new Uint8Array(row.buffer);
+            return Array.from(new Uint8Array(row.buffer));
           });
-          subject.host.draw(Uint8Array.from(rows.flatMap((r) => Array.from(r))),
-            rows.length, Float32Array.from(m));
+          subject.host.draw(Uint8Array.from(rows.flat()), rows.length, Float32Array.from(m));
         };
+        window.boxes = (m, list, flags = 0) =>
+          marked(m, list.map((b) => [b, flags, 0, [0xff, 0x73, 0x14]]));
         window.box = (m, k = 1, flags = 0) =>
           boxes(m, [${JSON.stringify(unitBox)}.map((v) => k * v)], flags);
       })()`);
@@ -867,10 +870,18 @@ async function browser() {
       await command("key");
       const shrunk = (await state()).text;
       assert.equal(shrunk, sights, `occlude after a resize answers the last draw's, got ${shrunk}`);
-      // Each draw after a resize shades at the buffer's size.
+      // Each draw after a resize shades at the buffer's size, and a marker
+      // draw after one drawn at the old size draws its markers at the new.
+      const pin = JSON.stringify([[unitBox, 4, 1, [0x14, 0xff, 0x73]]]);
       await evaluate(`box(${JSON.stringify(down)})`);
       await settle();
+      await evaluate(`marked(${JSON.stringify(down)}, ${pin})`);
+      await settle();
       await sized("");
+      await evaluate(`marked(${JSON.stringify(down)}, ${pin})`);
+      const [resizedMarker] = await pixels([[0, 0]]);
+      assert.ok(resizedMarker[1] > resizedMarker[0] && resizedMarker[1] > resizedMarker[2],
+        `a marker drawn after a resize shows at the centre, got ${resizedMarker}`);
       await evaluate(`box(${JSON.stringify(down)})`);
       const [regrown, regrownMirror] = await pixels(points);
       assert.ok(grey(regrown), `after resizes and a draw the floor is in shadow, got ${regrown}`);
@@ -950,11 +961,50 @@ async function browser() {
         boxes(${JSON.stringify(down)}, [${JSON.stringify(corner)}]); box(${JSON.stringify(down)});
         return subject.host.pick(BigInt(Math.floor(c.width / 2)), BigInt(Math.floor(c.height / 2))); })()`);
       assert.deepEqual(heldPick, [0, 0, 0x3E800000], `a pick after two draws reads the second, got ${heldPick}`);
+      // Marker rows (flags bit 2) are drawn over the model. Inside the orange
+      // unit box, a green marker at z 0.5..0.6 and after it in the rows a blue
+      // one at z 0.2..0.4: the centre shows the green one, nearer of the two
+      // though drawn first, and a pick there answers it. The section keeping
+      // x >= 0.5 cuts the orange box and neither marker. A marker casts no
+      // shadow and hides no box from occlude's view test.
+      const [orange, blue, green] = [[0xff, 0x73, 0x14], [0x14, 0x73, 0xff], [0x14, 0xff, 0x73]];
+      const markers = [[unitBox, 0, 1, orange], [[-0.1, -0.1, 0.5, 0.1, 0.1, 0.6], 4, 3, green],
+        [[-0.2, -0.2, 0.2, 0.2, 0.2, 0.4], 4, 2, blue]];
+      const centrePick = () => evaluate(`(() => { const c = document.querySelector("canvas");
+        return subject.host.pick(BigInt(Math.floor(c.width / 2)), BigInt(Math.floor(c.height / 2))); })()`);
+      const greenest = (c) => c[1] > c[0] && c[1] > c[2];
+      const bluest = (c) => c[2] > c[0] && c[2] > c[1];
+      await evaluate(`marked(${JSON.stringify(down)}, ${JSON.stringify(markers)})`);
+      const [overCentre, overBlue] = await pixels([[0, 0], [0.075, 0.075]]);
+      assert.ok(greenest(overCentre), `the nearer marker shows over the box at the centre, got ${overCentre}`);
+      assert.ok(bluest(overBlue), `the farther marker shows over the box beside it, got ${overBlue}`);
+      const markPick = await centrePick();
+      assert.equal(markPick[0], 3, `a pick at the centre answers the nearer marker, got ${markPick}`);
+      await evaluate(`subject.host.section([1, 0, 0, -0.5], Uint8Array.of(0xc0, 0x30, 0x60))`);
+      await evaluate(`marked(${JSON.stringify(down)}, ${JSON.stringify(markers)})`);
+      const [cutCentre, cutBox] = await pixels([[0, 0], [-0.15, 0.15]]);
+      assert.ok(greenest(cutCentre), `the section leaves the marker whole, got ${cutCentre}`);
+      assert.deepEqual(cutBox, background, `and cuts the box beside it away, got ${cutBox}`);
+      const cutPick = await centrePick();
+      assert.equal(cutPick[0], 3, `a pick on the section's cut side answers the marker, got ${cutPick}`);
+      await evaluate(`subject.host.section(null, null)`);
+      await command("ground");
+      await evaluate(`marked(${JSON.stringify(down)}, [[${JSON.stringify(unitBox)}, 4, 1, ${JSON.stringify(orange)}]])`);
+      const [unshaded] = await pixels(points);
+      assert.deepEqual(unshaded, background, `a marker casts no shadow, got ${unshaded}`);
+      await command("ground-none");
+      await evaluate(`marked(${JSON.stringify(down)}, [[${JSON.stringify(unitBox)}, 4, 1, ${JSON.stringify(orange)}]])`);
+      const underMarker = await evaluate(`(async () => Array.from(await subject.host.occlude(
+        Float32Array.of(-0.2, -0.2, 0.1, 0.2, 0.2, 0.2))))()`);
+      assert.deepEqual(underMarker, [1], `a box under a marker passes the view test, got ${underMarker}`);
       console.log(`Headless Chrome ground: shadow ${shade}, mirror ${mirror}, far ${far}, ` +
         `box ${top}, row darkest ${row[darkest]} rising at most ${rise}, orbited ${turned}, ` +
-        `1e-12 scale ${tiny}, key ${sights}, after a resize ${shrunk} and ${regrown}, tilted ${leaning}, ` +
+        `1e-12 scale ${tiny}, key ${sights}, after a resize ${shrunk} and ${regrown}, ` +
+        `marker ${resizedMarker}, tilted ${leaning}, ` +
         `from below ${under}, outside the view bare ${bare} and cast-only ${outside}, ` +
-        `cast-only in view shade ${castShade} top ${castTop} pick ${castPick}, no ground ${none}`);
+        `cast-only in view shade ${castShade} top ${castTop} pick ${castPick}, no ground ${none}, ` +
+        `markers ${overCentre} over ${overBlue} pick ${markPick}, cut ${cutCentre} beside ${cutBox} ` +
+        `pick ${cutPick}, shadow ${unshaded}, box under ${underMarker}`);
     }
 
     // The share V of the key's softbox the ground z = 0 sees at each [x, y]

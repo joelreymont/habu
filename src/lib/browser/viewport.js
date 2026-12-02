@@ -99,9 +99,11 @@
 // which keeps every point. fs and hit discard a fragment at p where
 // n·p + d < 0; while a section is held, fs paints the cap's colour, unlit, on
 // a fragment whose triangle faces away from V, the triangle's own normal
-// turned to the side of its vertex normal, unless that normal is zero.
+// turned to the side of its vertex normal, unless that normal is zero. A
+// marker's fragment (flags bit 2) is neither discarded nor capped.
 // The key casts the instances' soft shadow on the ground: caster draws every
-// row, cast-only (flags bit 1) or not, into the map, SHADOW_SIDE square, by
+// row but the markers, cast-only (flags bit 1) or not, into the map,
+// SHADOW_SIDE square, by
 // light.clip, whose x and y run along the key softbox's tangents and cover
 // M, the ground record's, and whose depth runs away from the key over the
 // casters' nearest to farthest key z; stamp, its fragment, sets in marks,
@@ -113,9 +115,12 @@
 // ground draws the catcher, the quad light.corners on the plane, whose
 // fragment, shadow, reads V there. Slice k
 // of 64 holds the heights T 2^((k - 64) / 10) to T 2^((k - 63) / 10), T the
-// casters' greatest height, and slice 0 every height below. vs, a pick's
-// probe and so the depth occlude's view test reads take only the rows whose
-// bit 1 is clear. The fit is the ground record's, never the rows', so a row
+// casters' greatest height, and slice 0 every height below. The main pass, a
+// pick's probe and so the depth occlude's view test reads take only the rows
+// whose bits 1 and 2 are clear; a marker pass after each takes the markers,
+// against a depth of its own cleared to 1, so a marker is drawn and picked
+// over every other row and hides nothing from occlude. The fit is the ground
+// record's, never the rows', so a row
 // outside the view still shades the ground in view, and the map's texel is
 // the same whichever rows a module sends. The ground is not in the map: the
 // plane's depth at light x, y is light.ground.x x + light.ground.y y +
@@ -146,6 +151,7 @@ const KEY = [-0.4, 0.6, 0.7];
 const KEY_BOX = [0.45, 0.27];
 const SHADOW_SIDE = 1024;
 const ALL_CLEAR = 0xFFFF; // clears' bits for a pixel's 16 rays all clear
+const MARKER = 4; // a row's flags bit 2: it is drawn over the model
 const SHADER = `
 @group(0) @binding(0) var<uniform> clip: mat4x4<f32>;
 @group(0) @binding(1) var<storage, read> words: array<u32>;
@@ -251,6 +257,11 @@ fn kept(p: vec3<f32>) -> bool {
   return dot(cut.plane.xyz, p) + cut.plane.w >= 0.0;
 }
 
+// Whether the row's flags are a marker's.
+fn marker(bits: vec2<u32>) -> bool {
+  return (bits.x & ${MARKER}u) != 0u;
+}
+
 fn selected(face: u32, bits: vec2<u32>) -> bool {
   if ((bits.x & 1u) != 0u) { return true; }
   if (bits.y == 0xFFFFFFFFu) { return false; }
@@ -347,9 +358,11 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
 
 @fragment fn fs(c: Corner) -> @location(0) vec4<f32> {
   let flat = normalize(cross(dpdx(c.world), dpdy(c.world)));
-  if (!kept(c.world)) { discard; }
+  let whole = marker(c.bits);
+  if (!whole && !kept(c.world)) { discard; }
   let toward = normalize(view.eye.xyz - c.world * view.eye.w);
-  if (cut.paint.w != 0.0 && dot(flat, c.n) * dot(flat, toward) < 0.0) {
+  if (!whole && cut.paint.w != 0.0 &&
+      dot(flat, c.n) * dot(flat, toward) < 0.0) {
     return vec4<f32>(cut.paint.rgb, 1.0);
   }
   let w = select(normalize(c.n), flat, dot(c.n, c.n) == 0.0);
@@ -371,7 +384,7 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
 }
 
 @fragment fn hit(c: Corner) -> @location(0) vec4<u32> {
-  if (!kept(c.world)) { discard; }
+  if (!marker(c.bits) && !kept(c.world)) { discard; }
   return vec4<u32>(c.id, c.face, bitcast<u32>(c.at.z), 1u);
 }
 
@@ -937,23 +950,24 @@ async function gpu(canvas, fail) {
   }
 }
 
-// The rows regrouped, the drawn rows (flags bit 1 clear) then the cast-only
-// rows, each by handle, each handle in the order it first appears, each row
-// followed by origin(handle)'s three u32s in PLACED bytes; and the [handle,
-// first, count] runs over the drawn rows and over the cast-only rows.
+// The rows regrouped, the drawn rows (flags bits 1 and 2 clear), the cast-only
+// rows (bit 1) and the markers (bit 2), each by handle, each handle in the
+// order it first appears, each row followed by origin(handle)'s three u32s in
+// PLACED bytes; and the [handle, first, count] runs over each of the three.
 function grouped(rows, count, origin) {
   const v = new DataView(rows.buffer, rows.byteOffset, rows.byteLength);
-  const groups = [new Map(), new Map()];
+  const groups = [new Map(), new Map(), new Map()];
   for (let i = 0; i < count; i++) {
     const handle = v.getUint32(i * ROW + 48, true);
-    const group = groups[v.getUint32(i * ROW + 56, true) & CAST_ONLY ? 1 : 0];
+    const flags = v.getUint32(i * ROW + 56, true);
+    const group = groups[flags & CAST_ONLY ? 1 : flags & MARKER ? 2 : 0];
     if (!group.has(handle)) group.set(handle, []);
     group.get(handle).push(i);
   }
   const ordered = new Uint8Array(count * PLACED);
   const out = new DataView(ordered.buffer);
   let at = 0;
-  const [runs, casts] = groups.map((group) => {
+  const [runs, casts, markers] = groups.map((group) => {
     const list = [];
     for (const [handle, rowsOf] of group) {
       list.push([handle, at, rowsOf.length]);
@@ -966,7 +980,7 @@ function grouped(rows, count, origin) {
     }
     return list;
   });
-  return [ordered, runs, casts];
+  return [ordered, runs, casts, markers];
 }
 
 // The renderer holds each mesh by handle as a vertex buffer of its 12-byte
@@ -993,16 +1007,25 @@ function grouped(rows, count, origin) {
 // until the next, and occlude after a resize answers the last draw. clears is
 // made, and cleared outside the catcher, with every ray clear (ALL_CLEAR), as
 // V is 1 there and marks are made empty. A draw while a ground of 21 is held
-// first draws every row into marks along the key, ORs the marks into their
-// levels, draws V into shade and its clear rays into clears, then draws the
-// catcher first in its main pass, which draws only the rows that are not
-// cast-only; so does a pick's probe. With no ground or no shadow a cast-only
-// row draws nothing. occlude draws its boxes against the depth, and their
+// first draws every row but the markers into marks along the key, ORs the
+// marks into their levels, draws V into shade and its clear rays into clears,
+// then draws the
+// catcher first in its main pass, which draws only the rows that are neither
+// cast-only nor markers; so does a pick's probe. With no ground or no shadow a
+// cast-only row draws nothing. A draw with markers keeps its main pass's colour
+// and draws them over it in a pass of their own that resolves it into the
+// canvas's, against overlay, a 4x depth texture of the drawing buffer's size
+// cleared to 1, made by a submitted draw with markers when none of the drawing
+// buffer's size is held, and released by a submitted draw without markers; a
+// pick's probe likewise draws them over its texel in a
+// pass of their own, against its texel depth cleared again. occlude draws its
+// boxes against the depth, and their
 // footprints into shade's pixels against clears when the last draw drew a
 // shadow and marks are held, in passes of at most QUERIES occlusion queries,
 // one per box, and reads the resolved sample counts back through buffers of
 // its own, released once read, so a box passes a test when any sample does.
-// pick, single-sample, submits its probe draw of the last draw's runs before
+// pick, single-sample, submits its probe draws of the last draw's runs and
+// markers before
 // it returns, so queue order puts it after that draw and before any later
 // write, and maps the pixel by the drawing buffer's size when it is called,
 // the size pointer events give. A buffer destroyed while a submitted pick uses
@@ -1204,6 +1227,7 @@ function setup(canvas, context, device, release, fail) {
   });
   let depth = depthTexture();
   let color = colorTexture();
+  let overlay = null;
   // A held handle -> { vertices, indices, count, origin }.
   const meshes = new Map();
   let instances = null;
@@ -1287,21 +1311,21 @@ function setup(canvas, context, device, release, fail) {
 
   // rows, count instance rows of held meshes (turn.js); 0 rows clears.
   const draw = (rows, count, clip) => {
-    const [ordered, runs, casts] = grouped(rows, count,
+    const [ordered, runs, casts, markers] = grouped(rows, count,
       (h) => meshes.get(h).origin);
     const copy = new Float32Array(clip.slice().buffer);
     seen = viewer(copy) ?? seen;
     const axes = fit ? [...seen.slice(0, 4), ...fit.subarray(4, 7), 0,
       ...fit.subarray(0, 3), 0, ...fit.subarray(7, 10), 0] : seen;
     const keyed = fit !== null && fit.length === 21 ? lit(fit, keyAxes(axes)) : null;
-    last = { ordered, runs, casts, count, clip: copy, view: Float32Array.from(axes),
+    last = { ordered, runs, casts, markers, count, clip: copy, view: Float32Array.from(axes),
       cut: sectioned, light: keyed, cast: keyed !== null, words: highlit };
     step("draw");
   };
 
   // Draws last: writes its buffers, encodes and submits its passes.
   const submit = () => {
-    const { ordered, runs, casts, count, clip, cast } = last;
+    const { ordered, runs, casts, markers, count, clip, cast } = last;
     if (count) {
       instances = grown(instances, ordered.byteLength, VERTEX | COPY_DST);
       device.queue.writeBuffer(instances, 0, ordered);
@@ -1359,13 +1383,20 @@ function setup(canvas, context, device, release, fail) {
       depth = depthTexture();
       color = colorTexture();
     }
+    const canvasView = context.getCurrentTexture().createView();
+    const marked = markers.length > 0;
+    if (overlay && (!marked || overlay.width !== canvas.width || overlay.height !== canvas.height)) {
+      overlay.destroy();
+      overlay = null;
+    }
+    if (marked && !overlay) overlay = depthTexture();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: color.createView(),
-        resolveTarget: context.getCurrentTexture().createView(),
+        resolveTarget: marked ? undefined : canvasView,
         clearValue: [1, 1, 1, 1],
         loadOp: "clear",
-        storeOp: "discard",
+        storeOp: marked ? "store" : "discard",
       }],
       depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
     });
@@ -1374,22 +1405,37 @@ function setup(canvas, context, device, release, fail) {
       pass.setBindGroup(0, shadows.catcher);
       pass.draw(6);
     }
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bind);
-    if (count) pass.setVertexBuffer(1, instances);
-    for (const [handle, first, n] of runs) {
-      const { vertices, indices, count: indexCount } =
-        meshes.get(handle);
-      pass.setVertexBuffer(0, vertices);
-      pass.setIndexBuffer(indices, "uint16");
-      pass.drawIndexed(indexCount, n, 0, 0, first);
-    }
+    drawn(pass, pipeline, bind, count ? instances : null, runs);
     pass.end();
+    if (marked) {
+      const over = encoder.beginRenderPass({
+        colorAttachments: [{ view: color.createView(), resolveTarget: canvasView,
+          loadOp: "load", storeOp: "discard" }],
+        depthStencilAttachment: { view: overlay.createView(), depthClearValue: 1,
+          depthLoadOp: "clear", depthStoreOp: "discard" },
+      });
+      drawn(over, pipeline, bind, instances, markers);
+      over.end();
+    }
     device.queue.submit([encoder.finish()]);
     const n = ++sent;
     const settle = () => step("done", n);
     device.queue.onSubmittedWorkDone().then(settle, settle).catch(fail);
   };
+
+  // Encodes into pass, through pipeline and bind group, one indexed instanced
+  // draw of each [handle, first, count] run of the instance buffer placed.
+  function drawn(pass, through, group, placed, list) {
+    pass.setPipeline(through);
+    pass.setBindGroup(0, group);
+    if (placed) pass.setVertexBuffer(1, placed);
+    for (const [handle, first, n] of list) {
+      const { vertices, indices, count } = meshes.get(handle);
+      pass.setVertexBuffer(0, vertices);
+      pass.setIndexBuffer(indices, "uint16");
+      pass.drawIndexed(count, n, 0, 0, first);
+    }
+  }
 
   let state = "idle";
   let sent = 0; // the draws submitted
@@ -1494,28 +1540,24 @@ function setup(canvas, context, device, release, fail) {
   // [instance, face, depthBits] at pixel x, y (BigInts) of the last draw.
   const pick = async (x, y) => {
     const [width, height] = [canvas.width, canvas.height];
-    if (!last?.runs.length || x < 0n || y < 0n || x >= BigInt(width) ||
-        y >= BigInt(height))
+    if (!(last?.runs.length || last?.markers.length) || x < 0n || y < 0n ||
+        x >= BigInt(width) || y >= BigInt(height))
       return NONE;
     step("need");
     device.queue.writeBuffer(probeMatrix, 0, windowed(Number(x), Number(y), 1, 1));
     const encoder = device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: texel.createView(), clearValue: [0, 0, 0, 0],
-        loadOp: "clear", storeOp: "store" }],
-      depthStencilAttachment: { view: texelDepth.createView(),
-        depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
-    });
-    pass.setPipeline(prober);
-    pass.setBindGroup(0, probeBind);
-    pass.setVertexBuffer(1, instances);
-    for (const [handle, first, n] of last.runs) {
-      const { vertices, indices, count } = meshes.get(handle);
-      pass.setVertexBuffer(0, vertices);
-      pass.setIndexBuffer(indices, "uint16");
-      pass.drawIndexed(count, n, 0, 0, first);
+    // The drawn rows, then any markers over them.
+    const passes = [[last.runs, "clear"], ...(last.markers.length ? [[last.markers, "load"]] : [])];
+    for (const [list, loadOp] of passes) {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: texel.createView(), clearValue: [0, 0, 0, 0],
+          loadOp, storeOp: "store" }],
+        depthStencilAttachment: { view: texelDepth.createView(),
+          depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+      });
+      drawn(pass, prober, probeBind, instances, list);
+      pass.end();
     }
-    pass.end();
     const read = device.createBuffer({ size: 16, usage: MAP_READ | COPY_DST });
     encoder.copyTextureToBuffer({ texture: texel }, { buffer: read }, [1, 1]);
     device.queue.submit([encoder.finish()]);
