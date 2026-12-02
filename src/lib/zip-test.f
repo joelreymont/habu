@@ -240,7 +240,11 @@ TASK:SEMAPHORE ZIP-START
    archive 2 s" über.txt" NAME=
    archive 3 s" ä" NAME=
    archive 4 s" été.txt" NAME=
-   archive ZIP:CLOSE BAD-PATH-NAME ;
+   archive ZIP:CLOSE
+   INPUT$ SEPARATORS$ FS:WRITE-ALL INPUT$ ZIP:OPEN {: made:ZIP:archive :}
+   made 0 s" dir/a.txt" NAME=
+   made 1 S\" x\\y.txt" NAME=
+   made ZIP:CLOSE BAD-PATH-NAME ;
 
 : FRAMING-CASE ( str str -- )
    {: before:str after:str :}

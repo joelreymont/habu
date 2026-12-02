@@ -154,7 +154,7 @@ create CP437-HIGH
 
 \ Bit 11 is APPNOTE 4.4.4's; OPEN checked a flagged name and a matching
 \ Unicode Path name as UTF-8.
-: NAME-COPY ( ^n n -- str )
+: NAME-DECODE ( ^n n -- str )
    {: node:^ idx:n :}
    node idx MEMBER-AT {: member:^ :}
    node member CENTRAL-NAME {: raw:str :}
@@ -165,6 +165,30 @@ create CP437-HIGH
    found if node path BYTES-COPY exit then
    raw UTF8:VALID? if node raw BYTES-COPY exit then
    node raw CP437-COPY ;
+
+\ The hosts of APPNOTE 4.4.2.2 whose file systems hold no \ in a name.
+0 constant HOST-MS-DOS
+6 constant HOST-HPFS
+10 constant HOST-NTFS
+14 constant HOST-VFAT
+
+\ The host is the high byte of the central record's version made by.
+: DOS-HOST? ( ^u8 -- bool )
+   4 + U16@ 8 rshift {: host:n :}
+   host HOST-MS-DOS = host HOST-HPFS = or
+   host HOST-NTFS = or host HOST-VFAT = or ;
+
+\ Rewrites the archive-owned copy NAME-DECODE made.
+: SLASHES ( str -- str ) {: name:str :}
+   name STR:LEN 0 ?do
+      name STR:DATA i + c@ [char] \ = if [char] / name STR:DATA i + c! then
+   loop name ;
+
+\ APPNOTE 4.4.17.1 separates a path's parts with / only; archivers on a DOS
+\ host wrote \ there.
+: NAME-COPY ( ^n n -- str ) {: node:^ idx:n :}
+   node idx NAME-DECODE
+   node node idx MEMBER-AT CENTRAL-PTR DOS-HOST? if SLASHES then ;
 
 : MEMBER-SIZE ( ^n n -- n ) MEMBER-AT PLAIN-SIZE @ ;
 
@@ -410,6 +434,7 @@ public
 
 \ Always UTF-8: flag bit 11's bytes, else a matching version 1 Unicode
 \ Path field's name, else the bytes if UTF-8, else read as code page 437.
+\ Each \ is / in a name made on an MS-DOS, OS/2 HPFS, NTFS or VFAT host.
 : NAME$ ( archive entry -- str )
    swap ARCHIVE-NODE dup rot ENTRY-INDEX NAME-COPY ;
 
