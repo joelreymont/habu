@@ -160,10 +160,7 @@ variable SERIAL
 : ADD-NODE ( ^n ^^n -- ) {: node:^ head:^ :}
    head @ node LINK ! node head ! ;
 
-\ ptr-field's pointee is one cell and a zstream is wider: an inflating
-\ input's cell 2 holds its stream's address.
-CAST: >STREAM-CELL ( ^n -- ^^ZLIB:zstream )
-: INPUT-STREAM ( ^n -- ^^ZLIB:zstream ) 2 cells + >STREAM-CELL ;
+: INPUT-STREAM ( ^n -- ^^ZLIB:zstream ) 2 ptr-field ;
 : INPUT-OWNER ( ^n -- ^^n ) 3 ptr-field ;
 : INPUT-OFF ( ^n -- ^n ) 5 cells + ;
 : INPUT-LEN ( ^n -- ^n ) 6 cells + ;

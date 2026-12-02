@@ -147,7 +147,7 @@ PERSISTED-PTR-VARIABLE INDEX
 : PE-PTR-E       A-VAR-E CODE, A-PTR CODE, ;
 : PE-PTR-N       A-NUM CODE, A-PTR CODE, ;
 : PE-PTR-U8      A-U8 CODE, A-PTR CODE, ;
-: PE-PTR-PTR-B   A-VAR-B CODE, A-PTR CODE, A-PTR CODE, ;
+: PE-PTR-PTR-B-STORED A-VAR-B CODE, A-STORED CODE, A-PTR CODE, A-PTR CODE, ;
 : PE-PTR-A-RAW   A-VAR-A CODE, A-RAW CODE, A-PTR CODE, ;
 : PE-PTR-A-DBASE A-VAR-A CODE, A-DBASE CODE, A-PTR CODE, ;
 : PE-PTR-A-NULL  A-VAR-A CODE, A-NULL CODE, A-PTR CODE, ;
@@ -442,7 +442,7 @@ EPRIM: scratch-cell-mark PE-PTR-A PE-IN EPRIM;
 \ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
 \ value and declares the cell as ptr-cell-mark declares it.
 EPRIM: ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI EPRIM;
-EPRIM: ptr-field  PE-PTR-A PE-IN PE-N PE-IN  PE-PTR-PTR-B PE-OUT EPRIM;
+EPRIM: ptr-field  PE-PTR-A-STORED PE-IN PE-N PE-IN  PE-PTR-PTR-B-STORED PE-OUT EPRIM;
 \ Explicit memory views preserve address bits while changing the access type.
 EPRIM: byte-view  PE-PTR-A-STORED PE-IN PE-PTR-U8 PE-OUT EPRIM;
 EPRIM: cell-view  PE-PTR-U8 PE-IN PE-PTR-N PE-OUT EPRIM;
