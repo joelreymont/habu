@@ -120,7 +120,21 @@ variable SAVED-FLAGS                 \ hb's newest record's flags (NEWEST-FLAGS)
 \ hb's GENIO-ABI band: a device a build selects has its handler in the space.
 GENIO-ABI:END GENIO-ABI:OUT-CELL - BUFFER: SAVED-ROUTING
 
+\ The u bytes at lo go back to hb's window as its reservation had them, fresh and lazy: true when
+\ they did. A munmap would leave a hole in the window.
+HB-TARGET-WINDOWS? 0= [if]
 $40 constant NORESERVE               \ macOS MAP_NORESERVE
+: RENEW ( n n -- bool ) {: lo:n u:n :}
+   lo u MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED NORESERVE or MEM-ANON-FD MEM-OFF-ZERO mmap lo = ;
+[then]
+
+\ DATA's handler commits a decommitted page again, zeroed, on its next touch.
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: VIRTUAL-FREE VirtualFree ( n n n -- i32 ) ;FUNCTION
+$4000 constant MEM-DECOMMIT
+: RENEW ( n n -- bool ) MEM-DECOMMIT VIRTUAL-FREE 0<> ;
+[then]
 
 : HOST ( n -- ^n )
    {: off:n :}
@@ -150,15 +164,11 @@ $40 constant NORESERVE               \ macOS MAP_NORESERVE
 : CELL-VALUE ( n -- n ) ROW-OFF SPACE-AT @ ;
 
 \ Runs only while IMAGE-BASE-CELL is 0 (before IMAGE-IN or after IMAGE-OUT), so no marker reaches
-\ the space's table and its index and grown rows are released unlocked. The span goes back to hb's
-\ window as its reservation had it, fresh and lazy: a munmap would leave a hole in it.
+\ the space's table and its index and grown rows are released unlocked.
 : UNMAP ( -- )
    ADDRESS-CELLS:INDEX-CELL SPACE-AT ADDRESS-CELLS:INDEX-RELEASE
    RELOC:XTCELL-N-CELL SPACE-AT ADDRESS-CELLS:ROWS-RELEASE
-   BASE @ ROUTED-BYTES - {: lo:n :}
-   lo  SPACE-SIZE @ ROUTED-BYTES +  MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED NORESERVE or
-   MEM-ANON-FD MEM-OFF-ZERO mmap
-   lo <> if E-MEM-UNMAP throw then ;
+   BASE @ ROUTED-BYTES -  SPACE-SIZE @ ROUTED-BYTES +  RENEW 0= if E-MEM-UNMAP throw then ;
 
 \ A build for another target than hb's own.
 : CROSS? ( -- bool ) TARGET @ RTARGET:HOST-TARGET RTARGET:SAME? 0= ;
@@ -266,6 +276,7 @@ KEY-BYTES BUFFER: FILE-KEY
 3 8 * constant STAMP-BYTES
 STAMP-BYTES BUFFER: INPUT-STAMP      \ the source's stamp (INPUT!)
 
+HB-TARGET-WINDOWS? 0= [if]
 \ clock_gettime writes a struct timespec: seconds, then nanoseconds, eight bytes each.
 $10 constant TIMESPEC-BYTES
 TIMESPEC-BYTES BUFFER: CLOCK-SPEC
@@ -277,6 +288,19 @@ FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 )
 : NOW ( -- n )
    0 CLOCK-SPEC CLOCK-GETTIME-CALL 0<> if E-COMP-STATE throw then
    CLOCK-SPEC LE:U64@ 1000000000 *  CLOCK-SPEC 8 + LE:U64@ + ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ A FILETIME: a u64 count of 100 ns ticks since 1601.
+8 BUFFER: FILE-TIME
+116444736000000000 constant EPOCH-TICKS     \ ticks from 1601 to 1970
+LIBRARY KERNEL32.dll
+FUNCTION: FILE-TIME-CALL GetSystemTimePreciseAsFileTime ( ^u8 -- ) ;FUNCTION
+
+\ Nanoseconds since the epoch: a piece's time.
+: NOW ( -- n )
+   FILE-TIME FILE-TIME-CALL  FILE-TIME LE:U64@ EPOCH-TICKS - 100 * ;
+[then]
 
 DYNAMIC-BUFFER ENTRY-OFFS n          \ a read object's entries' offsets in OBJECT (PART-FRESH?)
 DYNAMIC-BUFFER GRANTS n              \ the built packages a checked piece gives a private wordlist, by record
@@ -4909,8 +4933,7 @@ EXPORT CHECK:PLACE-FACTS
       REJECTION:EMIT-STR
       REJECTION:SAVE  E-DATA-SPACE REJECTION:PASS
    then
-   lo  hi lo -  MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED NORESERVE or  MEM-ANON-FD MEM-OFF-ZERO mmap
-   lo <> if hi lo - s" the linker's space" REJECTION:MAP-PASS then
+   lo  hi lo -  RENEW 0= if hi lo - s" the linker's space" REJECTION:MAP-PASS then
    base BASE !  hi base - SPACE-SIZE !
    construct step mapped PROGRESS !
    LAY-ADDRESS-HEADER ;
