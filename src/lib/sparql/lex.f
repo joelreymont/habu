@@ -1,9 +1,9 @@
 \ Tokens retain spans in the codepoint-decoded query: the query as given
 \ when it holds no \u or \U escape, else an arena copy.
 \ String and local-name escapes are decoded later, when reading terms.
-\ LEX reads the whole query once, so a lexer rejection precedes any parser
-\ one, and keeps no token; the parser then lexes each token again as it
-\ reads on. A token lexed from its start reads as in that first pass.
+\ The parser lexes each token as it reads on; a token lexed again from its
+\ start reads as it did then. A token lexed ahead that the lexer rejects is
+\ rejected only when the parser reads it, so a parser rejection before it wins.
 
 require src/lib/sparql/syntax.f
 require src/lib/utf8-scalar.f
@@ -23,6 +23,8 @@ private
 9 constant T-DOUBLE
 10 constant T-LANG
 11 constant T-PUNCT
+\ The rest of the query, from a token the lexer rejects.
+12 constant T-REJECTED
 
 : AT-BYTE ( ^syntax n -- n )
    {: state offset:n :}
@@ -634,13 +636,17 @@ private
    ;MATCH ;
 
 \ Lexes the token at the position, and the white space after it, as the
-\ next token; at the end, one of kind 0 and no text.
+\ next token; at the end, one of kind 0 and no text. A token the lexer
+\ rejects is a T-REJECTED one, the lexer then at the end.
 : LEX-NEXT ( ^syntax -- )
    {: state :}
-   state PEEK -1 = if
-      state 0 state SYNTAX-POSITION @ TOKEN! exit
-   then
-   state LEX-ONE state SKIP-WHITE ;
+   state SYNTAX-POSITION @ {: start:n :}
+   state PEEK -1 = if state 0 start TOKEN! exit then
+   [: state LEX-ONE ;] catch {: code:n :}
+   code 0= if state SKIP-WHITE exit then
+   code E-QUERY <> if code throw then
+   state SYNTAX-SOURCE @ str> nip state SYNTAX-POSITION !
+   state T-REJECTED start TOKEN! ;
 
 \ Lexes on from decoded offset n, a token's start or the query's.
 : LEX-FROM ( ^syntax n -- )
@@ -664,6 +670,10 @@ private
    state SYNTAX-CURRENT state SYNTAX-PREVIOUS TOKEN-COPY
    state SYNTAX-NEXT state SYNTAX-CURRENT TOKEN-COPY
    state state SYNTAX-CURRENT TOKEN-OFFSET state SYNTAX-CURSOR !
+   \ Lexing it again throws the lexer's rejection.
+   state SYNTAX-CURRENT TOKEN-KIND @ T-REJECTED = if
+      state state SYNTAX-CURSOR @ LEX-FROM state LEX-ONE
+   then
    state LEX-NEXT ;
 
 \ The decoded offset of the token before the current one.
@@ -705,8 +715,6 @@ private
 : LEX ( ^syntax -- )
    {: state :}
    state CODEPOINT-ESCAPES
-   state SKIP-WHITE
-   begin state PEEK -1 <> while state LEX-NEXT repeat
    state 0 LEX-FROM state SKIP-WHITE
    state LEX-NEXT state NEXT-TOKEN ;
 

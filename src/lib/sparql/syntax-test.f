@@ -518,10 +518,7 @@ DOTTED-AUTHORITY
 
 \ Whether the lexer reads the token at offset n.
 : LEXES? ( ^syntax n -- bool )
-   {: state at:n :}
-   [: state at LEX-AT drop ;] catch {: code:n :}
-   code 0<>  code E-QUERY <>  and if code throw then
-   code 0= ;
+   LEX-AT TOKEN-KIND @ T-REJECTED <> ;
 
 \ How many tokens the lexer reads from the query's start, up to one it
 \ rejects.
@@ -1305,12 +1302,20 @@ DOTTED-AUTHORITY
    code 0<>  code E-QUERY <>  and if code throw then
    state ;
 
+\ Lexes the whole query, without parsing it.
+: LEX-ALL ( ^syntax -- )
+   {: state :}
+   state LEX
+   begin state SYNTAX-CURRENT TOKEN-KIND @ 0<> while
+      state NEXT-TOKEN
+   repeat ;
+
 \ The stage that rejects q, which does not parse: 1 the lexer, 2 the
 \ parser, 3 the validator.
 : STAGE ( str ^ARENA:arena -- n )
    {: q:str arena :}
    q arena SYNTAX-NEW {: lexed :}
-   [: lexed LEX ;] catch {: a:n :}
+   [: lexed LEX-ALL ;] catch {: a:n :}
    a 0<>  a E-QUERY <>  and if a throw then
    a 0<> if 1 exit then
    q arena SYNTAX-NEW {: read :}
@@ -1461,6 +1466,14 @@ DOTTED-AUTHORITY
    s\" SELECT * WHERE { ?s ?p \"abc }"
    s\" 1:29: expected the string's closing quote, found `}`; close the string with the quote that opens it\n1 | SELECT * WHERE { ?s ?p \"abc }\n                                ^"
       REJECTS
+   \ A parser mistake before a lexer one.
+   s\" ASK { ?s ?p . ?s ?p \"abc }"
+   s\" 1:13: expected a variable, IRI, prefixed name, literal or blank node, found `.`; write a term such as ?x or <iri> here\n1 | ASK { ?s ?p . ?s ?p \"abc }\n                ^"
+      2 REJECTS-FIXES
+   \ A parser mistake at the token before a lexer one.
+   s\" SELECT * WHERE { ?s ?p } \"abc"
+   s\" 1:24: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n1 | SELECT * WHERE { ?s ?p } \"abc\n                           ^"
+      3 REJECTS-FIXES
    \ A long string no quote closes.
    s\" ASK { ?s ?p \"\"\"a }"
    s\" 1:18: expected the string's closing quote, found `}`; close the string with the quote that opens it\n1 | ASK { ?s ?p \"\"\"a }\n                     ^"
