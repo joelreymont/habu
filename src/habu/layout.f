@@ -1071,7 +1071,8 @@ TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a 
 ;package
 
 \ OS-FILE-ABI is the Windows OS-FILE library's per-task block: its cells,
-\ then each call's buffers, each on a cell, at offsets from its base.
+\ then each call's buffers, each on a cell but WIDE-B, at offsets from its
+\ base.
 package OS-FILE-ABI
 public
 \ Each WTF-8 byte makes at most one UTF-16 unit, so a path of PATH-CAP bytes
@@ -1107,7 +1108,9 @@ GOT-OFF GOT-BYTES + 7 + 8 / 8 * constant POS-OFF
 POS-OFF POS-BYTES + constant IOSB-OFF
 IOSB-OFF IOSB-BYTES + constant PIPE-NAME-OFF
 PIPE-NAME-OFF PIPE-NAME-BYTES + constant WIDE-A-OFF
-WIDE-A-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant WIDE-B-OFF
+WIDE-A-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant RECORD-OFF
+\ FILE_RENAME_INFO's 20 bytes before FileName, which is WIDE-B.
+RECORD-OFF 20 + constant WIDE-B-OFF
 WIDE-B-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant END
 : BYTES ( -- n ) HB-TARGET-WINDOWS? if END exit then 0 ;
 ;package

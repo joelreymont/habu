@@ -135,7 +135,7 @@ private
 \ kept, if dst names an entry. File systems without it (NFS, 9p) throw E-FS-IO.
 : RENAME-NOREPLACE ( n ^u8 ^u8 -- bool )
    {: dir src:^ dst:^ :}
-   dir src dst OS-FILE:RENAME-AT-NOREPLACE
+   dir src dir dst OS-FILE:RENAME-AT-NOREPLACE
    0= if true exit then
    OS-FILE:ERRNO EEXIST = if false exit then
    E-FS-IO ERRNO-FAIL ;

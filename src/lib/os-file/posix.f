@@ -412,9 +412,9 @@ private
 
 public
 1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
-: RENAME-AT-NOREPLACE ( n ^u8 ^u8 -- n ) {: dir src:^ dst:^ :}
-   HB-TARGET-MACOS? if dir src dir dst RENAME-EXCL RENAMEATX-NP
-   else dir src dir dst NO-REPLACE RENAMEAT2 then ;
+: RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
+   HB-TARGET-MACOS? if from src to dst RENAME-EXCL RENAMEATX-NP
+   else from src to dst NO-REPLACE RENAMEAT2 then ;
 
 \ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
 : SYNCFS? ( -- bool ) HB-TARGET-LINUX? ;

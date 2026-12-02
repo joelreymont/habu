@@ -60,10 +60,6 @@ FUNCTION: GET-ATTRIBUTES GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-DIRECTORY CreateDirectoryW ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FINAL-PATH GetFinalPathNameByHandleW ( n ^u8 n n -- i32 )
 ;FUNCTION
-FUNCTION: DELETE-FILE DeleteFileW ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: REMOVE-DIRECTORY RemoveDirectoryW ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SET-ATTRIBUTES SetFileAttributesW ( ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: MOVE-FILE MoveFileExW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-POINTER SetFilePointerEx ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
@@ -107,6 +103,8 @@ FUNCTION: CREATE-RELATIVE NtCreateFile ( ^u8 n ^u8 ^u8 n n n n n n n -- i32 )
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) ;FUNCTION
+FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
+;FUNCTION
 
 create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
 \ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
@@ -1139,50 +1137,7 @@ $C00000BA constant IS-DIRECTORY
    status $FFFFFFFF and IS-DIRECTORY = if -1 EISDIR exit then
    -1 status STATUS>WIN WIN>ERRNO ;
 
-\ The name under the directory handle dir, or under the working directory for
-\ AT-CWD, as a NUL-terminated UTF-16 path at dst; "." is the directory itself.
-\ The answer is 0 or the errno.
-: AT-WIDE ( n ^u8 ^u8 -- n ) {: dir name:^ dst:^ :}
-   dir AT-CWD = if name dst >WIDE exit then
-   dir dst WIDE-UNITS 0 FINAL-PATH {: len :}
-   len 0= if FAILED nip exit then
-   \ A larger answer is the size the path needs; the name needs the
-   \ separator and a NUL besides.
-   len WIDE-UNITS 2 - > if ENAMETOOLONG exit then
-   name c@ [char] . = name 1+ c@ 0= and if 0 exit then
-   [char] \ dst len 2 * + LE:U16!
-   name dst len 1+ 2 * + WIDE-UNITS len 1+ - >WIDE-CAP ;
-
-\ Removes the entry WIDE-A names: a directory under AT-REMOVEDIR, and a
-\ reparse point on a directory, which is a link, by RemoveDirectoryW; anything
-\ else by DeleteFileW. A read-only entry is made writable first, and is
-\ read-only again if the removal fails.
-: REMOVE-WIDE ( n -- n n ) {: flags :}
-   WIDE-A GET-ATTRIBUTES {: attrs :}
-   attrs -1 = if FAILED exit then
-   attrs ATTR-READONLY and 0<> {: ro :}
-   ro if
-      attrs ATTR-READONLY invert and {: rest :}
-      rest 0= if ATTR-NORMAL else rest then {: plain :}
-      WIDE-A plain SET-ATTRIBUTES 0= if FAILED exit then
-   then
-   flags AT-REMOVEDIR and 0<>
-   attrs ATTR-REPARSE and 0<> attrs ATTR-DIRECTORY and 0<> and or
-   if WIDE-A REMOVE-DIRECTORY else WIDE-A DELETE-FILE then
-   0<> if 0 0 exit then
-   FAILED
-   ro if WIDE-A attrs SET-ATTRIBUTES drop then ;
-
-\ The name under dir removed with the flags: the path's outcome.
-: REMOVE-AT ( n ^u8 n -- n n ) {: dir name:^ flags :}
-   dir name WIDE-A AT-WIDE {: e :}
-   e 0<> if -1 e exit then
-   flags REMOVE-WIDE ;
-
 public
-: UNLINK ( ^u8 -- n ) AT-CWD swap 0 REMOVE-AT ROW ;
-: RMDIR ( ^u8 -- n ) AT-CWD swap AT-REMOVEDIR REMOVE-AT ROW ;
-
 \ fstatat(2) into the stat64 layout, which the LIBC- readers read; the link
 \ itself under AT-NOFOLLOW.
 : STAT-AT ( n ^u8 ^u8 n -- n ) {: dir name:^ buf:^ flags :}
@@ -1200,32 +1155,6 @@ public
    OPEN-UNDER {: h e :}
    e 0<> if -1 e LIBC exit then
    h flags OPEN-CHECKED LIBC ;
-
-: UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
-
-private
-\ src under from into WIDE-A and dst under to into WIDE-B: 0 or the errno.
-: WIDE-PAIR ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
-   from src WIDE-A AT-WIDE {: e :}
-   e 0<> if e exit then
-   to dst WIDE-B AT-WIDE ;
-
-1 constant REPLACE-EXISTING
-8 constant WRITE-THROUGH
-
-\ src under from renamed to dst under to, the rename on disk before the
-\ answer; flags is 0 or REPLACE-EXISTING.
-: MOVE-AT ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ flags :}
-   from src to dst WIDE-PAIR {: e :}
-   e 0<> if -1 e exit then
-   WIDE-A WIDE-B flags WRITE-THROUGH or MOVE-FILE 0<> OUTCOME ;
-
-public
-: RENAME ( ^u8 ^u8 -- n ) {: src:^ dst:^ :}
-   AT-CWD src AT-CWD dst REPLACE-EXISTING MOVE-AT ROW ;
-: RENAME-AT ( n ^u8 n ^u8 -- n ) REPLACE-EXISTING MOVE-AT LIBC ;
-: RENAME-AT-NOREPLACE ( n ^u8 ^u8 -- n ) {: dir src:^ dst:^ :}
-   dir src dir dst 0 MOVE-AT LIBC ;
 
 private
 \ A second handle on h's object, file or directory, with access, and 0; or -1
@@ -1278,6 +1207,13 @@ private
    mode OWNER-WRITE and 0= if rest ATTR-READONLY or else rest then {: want :}
    want 0= if ATTR-NORMAL else want then ;
 
+\ Sets h's attributes, through a second handle when h lacks
+\ FILE_WRITE_ATTRIBUTES: 0 0, or -1 and the errno.
+: ATTRS! ( n n -- n n ) {: h attrs :}
+   BASIC 32 ZERO
+   attrs BASIC BASIC-ATTRS + LE:U32!
+   h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS ;
+
 public
 \ Only the owner-write bit counts, as READONLY; an unchanged file is not
 \ written. A READONLY file still grants FILE_WRITE_ATTRIBUTES.
@@ -1287,9 +1223,150 @@ public
    BASIC BASIC-ATTRS + LE:U32@ {: attrs :}
    attrs mode MODE-ATTRIBUTES {: want :}
    want attrs = if 0 exit then
-   BASIC 32 ZERO
-   want BASIC BASIC-ATTRS + LE:U32!
-   h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS LIBC ;
+   h want ATTRS! LIBC ;
+
+private
+$10000 constant DELETE-ACCESS
+\ NtCreateFile's FILE_OPEN_FOR_BACKUP_INTENT, CreateFileW's backup semantics.
+$4000 constant BACKUP-INTENT
+
+\ The entry name names under dir, or the path name for AT-CWD, a link itself,
+\ opened to be removed or renamed: the handle and 0, or -1 and the errno.
+: OPEN-ENTRY ( n ^u8 -- n n ) {: dir name:^ :}
+   dir AT-CWD <> if
+      dir name DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE BACKUP-INTENT or
+      OPEN-UNDER exit
+   then
+   name WIDE-A >WIDE {: bad :}
+   bad 0<> if -1 bad exit then
+   WIDE-A DELETE-ACCESS FILE-READ-ATTRIBUTES or SHARE-ALL 0 OPEN-EXISTING
+   BACKUP-SEMANTICS OPEN-REPARSE or 0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if FAILED exit then
+   h 0 ;
+
+\ unlinkat's check of the entry h holds: EISDIR for a directory without
+\ AT-REMOVEDIR, ENOTDIR for a non-directory, a link included, with it; else 0.
+: KIND-ERRNO ( n n -- n ) {: h flags :}
+   h TAG@ 0= if FAILED nip exit then
+   TAG LE:U32@ ATTR-DIRECTORY and 0<> LINK? 0= and {: dir:bool :}
+   flags AT-REMOVEDIR and 0<> {: rmdir:bool :}
+   dir rmdir 0= and if EISDIR exit then
+   dir 0= rmdir and if ENOTDIR exit then
+   0 ;
+
+\ The information a rename or removal sets: FILE_RENAME_INFO, whose name is
+\ WIDE-B, or FILE_DISPOSITION_INFO or _EX.
+: RECORD ( -- ^u8 ) BLOCK OS-FILE-ABI:RECORD-OFF + ;
+3 constant RENAME-INFO
+22 constant RENAME-EX-INFO
+\ NtSetInformationFile's FileRenameInformation and FileRenameInformationEx.
+10 constant RENAME-CLASS
+65 constant RENAME-EX-CLASS
+4 constant DISPOSITION-INFO
+21 constant DISPOSITION-EX-INFO
+\ FILE_DISPOSITION_FLAG_DELETE, _POSIX_SEMANTICS and
+\ _IGNORE_READONLY_ATTRIBUTE: the name goes now, though a handle holds it.
+$13 constant DISPOSE-FLAGS
+\ FILE_RENAME_FLAG_POSIX_SEMANTICS and _IGNORE_READONLY_ATTRIBUTE; REPLACE is
+\ _REPLACE_IF_EXISTS, and the plain class's ReplaceIfExists.
+$42 constant RENAME-FLAGS
+1 constant REPLACE
+87 constant ERROR-INVALID-PARAMETER
+50 constant ERROR-NOT-SUPPORTED
+
+\ Whether a call's Win32 error is the want of an _EX class, as on FAT and
+\ exFAT.
+: NO-EX? ( n -- bool ) {: code :}
+   code ERROR-INVALID-PARAMETER = code ERROR-NOT-SUPPORTED = or ;
+
+\ h's entry removed by the plain class, which a READONLY file denies:
+\ READONLY is cleared first, and set again if the removal fails. TAG holds
+\ the entry's attributes.
+: DISPOSE-PLAIN ( n -- n n ) {: h :}
+   TAG LE:U32@ {: attrs :}
+   attrs ATTR-READONLY and 0<> {: ro:bool :}
+   ro if
+      h attrs OWNER-WRITE MODE-ATTRIBUTES ATTRS! {: rc e :}
+      e 0<> if rc e exit then
+   then
+   1 RECORD LE:U32!
+   h DISPOSITION-INFO RECORD 1 SET-FILE-INFO 0<> OUTCOME {: rc e :}
+   e 0<> ro and if h attrs ATTRS! 2drop then
+   rc e ;
+
+\ h's entry removed: 0 0, or -1 and the errno.
+: DISPOSE ( n -- n n ) {: h :}
+   DISPOSE-FLAGS RECORD LE:U32!
+   h DISPOSITION-EX-INFO RECORD 4 SET-FILE-INFO 0<> if 0 0 exit then
+   FFI:ERRNO NO-EX? 0= if FAILED exit then
+   h DISPOSE-PLAIN ;
+
+\ unlinkat(2) by the entry's handle.
+: REMOVE-AT ( n ^u8 n -- n n ) {: dir name:^ flags :}
+   dir name OPEN-ENTRY {: h e :}
+   e 0<> if -1 e exit then
+   h flags KIND-ERRNO {: bad :}
+   bad 0<> if -1 bad else h DISPOSE then
+   h CLOSE-HANDLE drop ;
+
+\ RECORD for dst under the directory handle to, or the path dst for AT-CWD,
+\ with flags: 0 or the errno.
+: RECORD! ( n ^u8 n -- n ) {: to dst:^ flags :}
+   dst WIDE-B >WIDE {: bad :}
+   bad 0<> if bad exit then
+   flags RECORD LE:U64!
+   to AT-CWD = if 0 else to then RECORD 8 + LE:U64!
+   WIDE-B WIDE-LEN 2 * RECORD 16 + LE:U32!
+   0 ;
+
+\ RECORD's bytes: its fields, the name and the name's NUL.
+: RECORD-BYTES ( -- n ) RECORD 16 + LE:U32@ 22 + ;
+
+\ NtSetInformationFile's status as 0 or its Win32 error.
+: STATUS-CODE ( n -- n ) {: status :}
+   status 0 >= if 0 exit then
+   status STATUS>WIN ;
+
+\ RECORD set on h: 0 or the Win32 error. SetFileInformationByHandle's class
+\ win reads a name without a root as a Win32 path, a relative one under the
+\ working directory, and answers ERROR_INVALID_PARAMETER for any with one, so
+\ under a root it is NtSetInformationFile's class nt.
+: RENAME-SET ( n n n -- n ) {: h win nt :}
+   RECORD 8 + LE:U64@ 0<> if
+      h IOSB RECORD RECORD-BYTES nt SET-INFORMATION STATUS-CODE exit
+   then
+   h win RECORD RECORD-BYTES SET-FILE-INFO 0<> if 0 exit then
+   FFI:ERRNO ;
+
+\ A Win32 error as an outcome: 0 0, or -1 and its errno.
+: CODE-OUTCOME ( n -- n n ) {: code :}
+   code 0= if 0 0 exit then
+   -1 code WIN>ERRNO ;
+
+\ h's entry renamed to dst under to; replace is REPLACE or 0.
+: RENAME-HANDLE ( n n ^u8 n -- n n ) {: h to dst:^ replace :}
+   to dst replace RENAME-FLAGS or RECORD! {: bad :}
+   bad 0<> if -1 bad exit then
+   h RENAME-EX-INFO RENAME-EX-CLASS RENAME-SET {: code :}
+   code NO-EX? 0= if code CODE-OUTCOME exit then
+   replace RECORD LE:U64!
+   h RENAME-INFO RENAME-CLASS RENAME-SET CODE-OUTCOME ;
+
+\ renameat(2) by the source's handle; replace is REPLACE or 0.
+: RENAME-ENTRY ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ replace :}
+   from src OPEN-ENTRY {: h e :}
+   e 0<> if -1 e exit then
+   h to dst replace RENAME-HANDLE
+   h CLOSE-HANDLE drop ;
+
+public
+: UNLINK ( ^u8 -- n ) AT-CWD swap 0 REMOVE-AT ROW ;
+: RMDIR ( ^u8 -- n ) AT-CWD swap AT-REMOVEDIR REMOVE-AT ROW ;
+: UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
+: RENAME ( ^u8 ^u8 -- n ) {: src:^ dst:^ :}
+   AT-CWD src AT-CWD dst REPLACE RENAME-ENTRY ROW ;
+: RENAME-AT ( n ^u8 n ^u8 -- n ) REPLACE RENAME-ENTRY LIBC ;
+: RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) 0 RENAME-ENTRY LIBC ;
 
 private
 6 constant END-OF-FILE-INFO
@@ -1442,7 +1519,8 @@ public
    e 0<> if -1 else 0 then e LIBC ;
 
 : LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
-   AT-CWD old AT-CWD new WIDE-PAIR {: e :}
+   old WIDE-A >WIDE {: bad :}
+   bad 0= if new WIDE-B >WIDE else bad then {: e :}
    e 0<> if -1 e LIBC exit then
    WIDE-B WIDE-A 0 HARD-LINK 0<> OUTCOME LIBC ;
 
