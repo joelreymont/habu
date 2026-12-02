@@ -1787,8 +1787,8 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
 
 : ROUND-CANCEL ( PG:connection n -- PG:connection )
    ['] ROUND-COME? TEST-WAIT:POLL
-   ['] ROUND-SLEEPS? TEST-WAIT:POLL drop
-   0 CROSS-CONN @ PG:CANCEL ;
+   ['] ROUND-SLEEPS? TEST-WAIT:POLL {: k:n :}
+   0 CROSS-CONN @ k 1 = if 0 else ROOMY-MS then >MS PG:CANCEL ;
 
 : CROSS-CANCEL ( -- )
    OPEN
@@ -1829,10 +1829,10 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
    s" the cancelled statement's connection stays usable" T-LABEL
    c s" select 1" EXEC-TAG TAG-ROWS T=
    s" a cancel with no statement pending or after close does nothing" T-LABEL
-   c PG:CANCEL
+   c 0 >MS PG:CANCEL
    c s" select 1" EXEC-TAG TAG-ROWS T=
    c PG:CLOSE
-   c PG:CANCEL ;
+   c 0 >MS PG:CANCEL ;
 
 
 : UNREAD-BODY ( PG:connection -- PG:connection )
@@ -2002,13 +2002,79 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    c POLL-CONNECTED drop
    c s" select 1" SEND
    s" CANCEL does nothing on a connection whose server sent no cancel key" T-LABEL
-   c PG:CANCEL
+   c 0 >MS PG:CANCEL
    s" a failed send throws E-EXEC and closes the connection" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
    c RESULT-POLL CLEAR
    c [: SEND-SELECT ;] catch {: held code:n :}
    code E-EXEC T=
    c PG:LIVE? TFALSE
+   peer TCP4:CLOSE STATUS-ERRNO 0 T=
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+
+\ A peer's replies with a cancel key: AuthenticationOk, BackendKeyData with
+\ process id 1 and key 1, and ReadyForQuery.
+28 constant KEYED-LEN
+KEYED-LEN BUFFER: KEYED-BYTES
+
+: FILL-KEYED ( -- )
+   $52 KEYED-BYTES c!  8 KEYED-BYTES 4 + c!
+   $4B KEYED-BYTES 9 + c!  12 KEYED-BYTES 13 + c!
+   1 KEYED-BYTES 17 + c!  1 KEYED-BYTES 21 + c!
+   $5A KEYED-BYTES 22 + c!  5 KEYED-BYTES 26 + c!
+   $49 KEYED-BYTES 27 + c! ;
+
+: STILL-WAITING? ( PG:connection -- bool )
+   PG:POLL MATCH PG:progress
+      waiting OF 2drop true ENDOF
+      completed OF CLEAR false ENDOF
+      connected OF drop false ENDOF
+      rejected OF drop false ENDOF
+   ;MATCH ;
+
+1 TYPED-BUFFER SILENT-CONN PG:connection
+
+: UNBOUNDED-CANCEL ( -- )
+   0 SILENT-CONN @ 0 >MS PG:CANCEL
+   0 TASK:RETURN ;
+
+\ A cancel object the halted cancel kept would make the next CANCEL do nothing.
+: HALT-CANCEL ( TCP4:listener -- ) {: lis :}
+   ['] UNBOUNDED-CANCEL SILENT-WORKER TASK:ACTIVATE
+   lis AWAIT-QUEUED
+   SILENT-WORKER TASK:HALT
+   AWAIT-SILENT-DONE
+   SILENT-WORKER TASK:JOIN MATCH result
+      ok OF drop E-EXEC throw ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH ;
+
+\ The cancel's own connection waits in the listen backlog, which the test
+\ never accepts, so only CANCEL's bound or a halt ends its wait for the server.
+: SILENT-CANCEL-CASES ( -- )
+   FILL-KEYED
+   LISTENER {: lis :}
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   c POLL-CONNECTED drop
+   c s" select 1" SEND
+   s" a halt during CANCEL's wait gives its cancel object back" T-LABEL
+   c 0 SILENT-CONN !
+   lis HALT-CANCEL
+   s" a cancel the server never answers ends at its bound with E-DEADLINE" T-LABEL
+   mono-ns {: started:n :}
+   [: c BOUND-MS >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
+   started ELAPSED-MS {: took:n :}
+   took BOUND-MS >= TTRUE
+   took BOUND-MS PROMPT-MS + < TTRUE
+   c STILL-WAITING? TTRUE
+   s" a bound outside 0..WAIT-MAX is E-BOUND" T-LABEL
+   [: c -1 >MS PG:CANCEL ;] E-BOUND TTHROWSQ
+   [: c $80000000 >MS PG:CANCEL ;] E-BOUND TTHROWSQ
+   \ CLOSE's cancel would wait on the silent server.
+   c PG:ABANDON
    peer TCP4:CLOSE STATUS-ERRNO 0 T=
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
@@ -2513,7 +2579,7 @@ PW-RIGHT!
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES IDENTITY-CASES
-   HALT-CONNECT-CASES FAILED-SEND-CASES SERVER-CASES ;
+   HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES SERVER-CASES ;
 
 T-RESET
 MAIN

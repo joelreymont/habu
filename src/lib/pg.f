@@ -85,8 +85,9 @@ public
    ERROR:CODE E-CAPACITY
 -9259 s" an empty statement or name, parameters where a statement takes none, a poll with nothing pending, or an operation while the connection connects or another is pending"
    ERROR:CODE E-STATEMENT
--9560 s" a wait past the connection's DEADLINE! bound, which closed it" ERROR:CODE E-DEADLINE
--9561 s" a DEADLINE! bound outside 0..WAIT-MAX ms, or a negative NOTIFIED? or NOTIFIED wait"
+-9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it, or CANCEL's, which left it open with the request perhaps sent"
+   ERROR:CODE E-DEADLINE
+-9561 s" a DEADLINE! or CANCEL bound outside 0..WAIT-MAX ms, or a negative NOTIFIED? or NOTIFIED wait"
    ERROR:CODE E-BOUND
 
 NEWTYPE connection
@@ -170,7 +171,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 $30 constant DIGIT-ZERO
 0 constant NO-DEADLINE                    \ an operation on a connection with no bound
 1000000 constant NS-PER-MS
-$7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIED poll waits, in ms; DEADLINE!'s largest bound
+$7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIED poll waits, in ms; BOUND>N's largest bound
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
 
 SCRATCH-VARIABLE CONN-CAPACITY
@@ -252,6 +253,9 @@ FUNCTION: LIB-SET-NOTICE-PROCESSOR PQsetNoticeProcessor
    ( ^u8 n ^u8 -- n ) ;FUNCTION
 FUNCTION: LIB-CANCEL-CREATE PQcancelCreate ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-CANCEL-BLOCKING PQcancelBlocking ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-CANCEL-START PQcancelStart ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-CANCEL-POLL PQcancelPoll ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-CANCEL-SOCKET PQcancelSocket ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-CANCEL-FINISH PQcancelFinish ( ^u8 -- ) ;FUNCTION
 FUNCTION: LIB-CANCEL-RESET PQcancelReset ( ^u8 -- ) ;FUNCTION
 FUNCTION: LIB-CANCEL-STATUS PQcancelStatus ( ^u8 -- i32 ) ;FUNCTION
@@ -907,13 +911,6 @@ CAST: N>CANCEL ( n -- ^u8 )
    held N>CANCEL LIB-CANCEL-FINISH ;
 
 
-\ Dispatches through a taken object and gives it back, even when dispatch failed.
-: SEND-CANCEL ( n n -- ) {: held:n slot:n :}
-   held N>CANCEL ['] DISPATCH-CANCEL catch {: kept code:n :}
-   held slot CANCEL-GIVE
-   code 0<> if code throw then ;
-
-
 \ PQfinish alone lets a pending statement run on after the client exits.
 : CANCEL-PENDING ( n -- n )
    {: slot:n :}
@@ -1373,13 +1370,23 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot POLL-QUERY ;
 
 
+: BOUND>N ( ms -- n )
+   MS>N {: v:n :}
+   v 0 < v WAIT-MAX > or if E-BOUND throw then
+   v ;
+
+
+\ The deadline a bound of that many ms sets from now; 0 sets none.
+: DEADLINE-AFTER ( n -- n )
+   {: bound:n :}
+   bound 0= if NO-DEADLINE exit then
+   mono-ns bound NS-PER-MS * + ;
+
+
 \ An operation's deadline on the monotonic clock, fixed when it starts so one
 \ bound covers every wait the operation makes.
 : OP-DEADLINE ( n -- n )
-   {: slot:n :}
-   slot BOUND@ {: bound:n :}
-   bound 0= if NO-DEADLINE exit then
-   mono-ns bound NS-PER-MS * + ;
+   BOUND@ DEADLINE-AFTER ;
 
 
 \ The milliseconds left before a deadline, rounded up so a poll cannot end
@@ -1928,6 +1935,49 @@ public
    CONN-SLOT FINISH-SLOT ;
 
 
+\ What the cancel's next poll waits for, 0 once the server has closed it.
+: CANCEL-NEXT ( ^u8 -- n ) {: cancel :}
+   cancel LIB-CANCEL-POLL {: status:n :}
+   status PGRES-POLLING-READING = if AIO:READABLE exit then
+   status PGRES-POLLING-WRITING = if AIO:WRITABLE exit then
+   status PGRES-POLLING-OK <> if
+      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
+   then
+   0 ;
+
+
+\ Waits on the cancel's socket, which may change between polls.
+: CANCEL-WAIT ( ^u8 n n -- ) {: cancel events:n deadline:n :}
+   cancel LIB-CANCEL-SOCKET {: socket:n :}
+   socket 0 < if cancel LOG:ERROR CANCEL-FAILED E-EXEC throw then
+   socket >FD events deadline WAIT-EVENT 2drop drop ;
+
+
+\ Drives a started cancel to its end. libpq asks for writable readiness before
+\ the first poll.
+: CANCEL-DRIVE ( ^u8 n -- ) {: cancel deadline:n :}
+   AIO:WRITABLE
+   begin dup 0<> while
+      cancel swap deadline CANCEL-WAIT
+      cancel CANCEL-NEXT
+   repeat drop ;
+
+
+\ Starts the cancel and drives it to its end or the deadline.
+: DISPATCH-BOUNDED ( ^u8 n -- ) {: cancel deadline:n :}
+   cancel LIB-CANCEL-START 0= if
+      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
+   then
+   cancel deadline CANCEL-DRIVE ;
+
+
+\ Dispatches through a taken object and gives it back reset on every exit, a
+\ halt's unwind included.
+: SEND-CANCEL ( n n n -- ) {: held:n slot:n deadline:n :}
+   [: held N>CANCEL deadline DISPATCH-BOUNDED ;]
+   [: held slot CANCEL-GIVE ;] finally ;
+
+
 \ CANCEL asks the server to stop the statement pending on a connection, from
 \ any task, the owner's or another: with none pending, the connection
 \ connecting or closed, its cancel object not made at connect (logged then), or
@@ -1935,19 +1985,22 @@ public
 \ then fails with SQLSTATE 57014 unless the cancel reaches the server before
 \ the statement starts or after it ends, and the connection stays usable. It
 \ dispatches through the cancel object the owner made at connect, never the
-\ owner's PGconn, and waits as CLOSE's cancel does, up to the connection's
-\ connect_timeout (with none set, PG imposes no deadline), in the calling task.
-\ It cannot undo a statement the server already completed, and a cancel that
-\ crosses the statement's end may stop the owner's next one. A failed dispatch
-\ throws E-EXEC and leaves the connection as it was.
-: CANCEL ( connection -- ) {: handle:connection :}
+\ owner's PGconn, and waits in the calling task through AIO, never blocking
+\ its thread: ms bounds the whole wait from when CANCEL starts, 0 sets no
+\ bound and one outside 0..WAIT-MAX ms is E-BOUND. Past the bound it throws
+\ E-DEADLINE. It cannot undo a statement the server already completed, and a
+\ cancel that crosses the statement's end may stop the owner's next one. A
+\ failed dispatch throws E-EXEC; either throw leaves the connection open, and a
+\ request already sent may still stop its statement.
+: CANCEL ( connection ms -- ) {: handle:connection bound:ms :}
+   bound BOUND>N DEADLINE-AFTER {: deadline:n :}
    handle NAMED-SLOT {: slot:n :}
    slot NO-CONN = if exit then
    slot CANCEL-TAKE {: held:n :}
    held 0= if exit then
    \ The slot may have been closed and reopened since the check above.
    handle NAMED-SLOT slot =  slot CONN-PENDING atomic@ 0<>  and
-   if held slot SEND-CANCEL else held slot CANCEL-GIVE then ;
+   if held slot deadline SEND-CANCEL else held slot CANCEL-GIVE then ;
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,
@@ -2107,9 +2160,7 @@ public
 : DEADLINE! ( connection ms -- )
    {: handle:connection bound:ms :}
    handle CONN-SLOT {: slot:n :}
-   bound MS>N {: v:n :}
-   v 0 < v WAIT-MAX > or if E-BOUND throw then
-   v slot BOUND! ;
+   bound BOUND>N slot BOUND! ;
 
 
 : DEADLINE@ ( connection -- ms )
