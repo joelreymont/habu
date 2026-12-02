@@ -19,7 +19,8 @@ package MAP
 32 constant MT-SPREAD-CAP                \ 26 letters with room to spread
 13 constant MT-MIX-CAP                   \ half the 26 letters: the mix runs full
 26 constant MT-MIX-KEYS
-10000 constant MT-MIX-OPS
+256 constant MT-MIX-OPS                  \ the most steps a mix case takes
+100 constant MT-MIX-CASES
 
 variable MT-CASE
 variable MT-FAIL
@@ -28,6 +29,7 @@ variable MT-EACH-SUM
 variable MT-EACH-LAST                   \ slot of the entry EACH visited last
 variable MT-COL-N
 TYPED-VARIABLE MT-ROOM-MAP ^n
+TYPED-VARIABLE MT-MIX-RUN PROP:config
 
 create MT-MAP MT-CAP >COUNT CELL-COUNT COUNT>N cells allot
 create MT-FULL-MAP MT-FULL-CAP >COUNT CELL-COUNT COUNT>N cells allot
@@ -383,39 +385,63 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : MT-LIST-MASK ( -- n )
    0 MT-MIX-KEYS 0 ?do i MT-LIST@ 0 >= if 1 i lshift or then loop ;
 
-: MT-MIX-CHECK-KEY ( n -- ) {: k :}
-   k MT-LIST@ {: want :}
-   want 0 < if MT-MIX-MAP k MT-LETTER 1 >str MT-ASSERT-MISS exit then
-   MT-MIX-MAP k MT-LETTER 1 >str want MT-ASSERT-HIT ;
+: MT-MIX-KEY ( n -- str )
+   MT-LETTER 1 >str ;
+
+: MT-MIX-GET ( str -- n )
+   {: key:str :}
+   MT-MIX-MAP key GET MATCH option
+     none OF -1 ENDOF
+     some OF ENDOF
+   ;MATCH ;
+
+: MT-MIX-CHECK-KEY ( n -- )
+   {: k :}
+   k MT-MIX-KEY {: key:str :}
+   key MT-MIX-GET  k MT-LIST@  key PROP:AGREE
+   MT-MIX-MAP key HAS? bool>n  k MT-LIST@ 0 >= bool>n  <> if
+      s" HAS? disagrees with GET" PROP:FAIL
+   then ;
 
 \ A SET of a new key into a full map throws and leaves the list as it was.
 : MT-MIX-SET ( n n -- ) {: v k :}
    k MT-LIST@ 0 <  MT-LIST-COUNT MT-MIX-CAP =  and if
-      [: v MT-MIX-MAP k MT-LETTER 1 >str SET ;] catch
-      E-MAP-FULL MT= exit
+      [: v MT-MIX-MAP k MT-MIX-KEY SET ;] catch
+      E-MAP-FULL s" SET into a full map" PROP:AGREE exit
    then
-   v MT-MIX-MAP k MT-LETTER 1 >str SET
+   v MT-MIX-MAP k MT-MIX-KEY SET
    v k MT-LIST! ;
 
 : MT-MIX-REMOVE ( n -- ) {: k :}
-   MT-MIX-MAP k MT-LETTER 1 >str REMOVE bool>n
-   k MT-LIST@ 0 >= bool>n MT=
+   MT-MIX-MAP k MT-MIX-KEY REMOVE bool>n
+   k MT-LIST@ 0 >= bool>n  s" REMOVE" PROP:AGREE
    -1 k MT-LIST! ;
 
+\ Every step draws a value, so a step and its continue flag are four draws,
+\ a run the reduction deletes whole.
 : MT-MIX-OP ( -- )
    MT-MIX-KEYS PROP:RND% {: k :}
+   k MT-MIX-KEY {: key:str :}
+   1000000 PROP:RND% {: v :}
    3 PROP:RND% case
-      0 of 1000000 PROP:RND% k MT-MIX-SET endof
-      1 of k MT-MIX-REMOVE endof
+      0 of
+         s" set " PROP:NOTE  key PROP:NOTE  s"  " v PROP:NOTE-N
+         v k MT-MIX-SET
+      endof
+      1 of
+         s" remove " PROP:NOTE  key PROP:NOTE  s" ; " PROP:NOTE
+         k MT-MIX-REMOVE
+      endof
+      s" get " PROP:NOTE  key PROP:NOTE  s" ; " PROP:NOTE
       k MT-MIX-CHECK-KEY
    endcase ;
 
 \ Counts EACH's visits and ORs their letters' bits: with the count equal to the
 \ list's, the mask equal to the list's means each entry was visited once.
 : MT-MIX-RECORD ( str n -- ) {: key:str value :}
-   key STR:LEN 1 MT=
+   key STR:LEN 1 s" EACH key length" PROP:AGREE
    key STR:DATA c@ 97 - {: k :}
-   k MT-LIST@ value MT=
+   value k MT-LIST@ s" EACH value" PROP:AGREE
    MT-EACH-SUM @ 1 k lshift or MT-EACH-SUM !
    MT-EACH-COUNT @ 1 + MT-EACH-COUNT ! ;
 
@@ -423,18 +449,25 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    MT-MIX-KEYS 0 ?do i MT-MIX-CHECK-KEY loop
    MT-EACH-RESET
    MT-MIX-MAP [: MT-MIX-RECORD ;] EACH
-   MT-EACH-COUNT @ MT-LIST-COUNT MT=
-   MT-EACH-SUM @ MT-LIST-MASK MT=
-   MT-MIX-MAP MT-MAP-COUNT@ MT-LIST-COUNT MT= ;
+   MT-EACH-COUNT @ MT-LIST-COUNT s" EACH visits" PROP:AGREE
+   MT-EACH-SUM @ MT-LIST-MASK s" EACH letters" PROP:AGREE
+   MT-MIX-MAP MT-MAP-COUNT@ MT-LIST-COUNT s" COUNT@" PROP:AGREE ;
 
-\ A seeded mix of SET, REMOVE and GET over 26 keys in 13 slots, checked after
-\ every step against a plain list of the entries present.
-: MT-TEST-MAP-MIX ( -- )
-   MT-FILL-LETTERS
+\ SET, REMOVE and GET over 26 keys in 13 slots, checked after every step
+\ against a plain list of the entries present.
+: MT-MIX-OK? ( -- bool )
    MT-MIX-MAP MT-MIX-CAP >COUNT $5EED $C0DE INIT-KEYED
    MT-MIX-KEYS 0 ?do -1 i MT-LIST! loop
-   $3A7 MT-MIX-OPS PROP:RUN-RESET
-   PROP:COUNT@ 0 ?do MT-MIX-OP MT-MIX-SWEEP loop ;
+   0 begin dup MT-MIX-OPS <  128 PROP:RND% 0<>  and while
+      MT-MIX-OP MT-MIX-SWEEP  1+
+   repeat drop
+   true ;
+
+: MT-TEST-MAP-MIX ( -- )
+   MT-FILL-LETTERS
+   MT-MIX-CASES MT-MIX-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED MT-MIX-RUN PROP-CONFIG:SEED !
+   MT-MIX-RUN [: MT-MIX-OK? ;] PROP:CHECK MT-ASSERT ;
 
 64 constant MT-PROP-OPS
 24 constant MT-PROP-KEY-MOST             \ three SipHash blocks

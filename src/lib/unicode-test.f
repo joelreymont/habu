@@ -8,6 +8,7 @@ using PROP
 256 constant CAPACITY
 create OUTPUT CAPACITY allot
 create SECOND-BUF CAPACITY allot
+TYPED-VARIABLE FOLD-RUN PROP:config
 
 : FOLDED= ( str str -- )
    {: expected:str :}
@@ -73,16 +74,25 @@ create SECOND-BUF CAPACITY allot
       s" abc 019" swap
    endcase ;
 
+\ Text of up to 15 chunks folds to FOLDED-BYTES bytes, matches its fold under
+\ CASEFOLD= and folds to itself again.
+: FOLD-OK? ( -- bool )
+   PROP:BUF-RESET 16 RND% 0 ?do CHUNK$ BUF+ loop
+   s" text [" NOTE  BUF$ NOTE  s" ]; " NOTE
+   BUF$ OUTPUT CAPACITY UNICODE:FOLD {: size:n :}
+   OUTPUT size >str {: folded:str :}
+   BUF$ FOLDED-BYTES size s" FOLDED-BYTES" AGREE
+   BUF$ folded CASEFOLD= 0= if
+      s" text and its fold differ under CASEFOLD=" FAIL
+   then
+   folded SECOND-BUF CAPACITY UNICODE:FOLD {: repeated:n :}
+   SECOND-BUF repeated >str folded s" second fold" AGREE$
+   true ;
+
 : RANDOM-FOLDS ( -- )
-   913 2048 RUN-RESET
-   COUNT@ 0 ?do
-      PROP:BUF-RESET 16 RND% 0 ?do CHUNK$ BUF+ loop
-      BUF$ OUTPUT CAPACITY UNICODE:FOLD {: size:n :}
-      BUF$ FOLDED-BYTES size T=
-      BUF$ OUTPUT size >str CASEFOLD= TTRUE
-      OUTPUT size >str SECOND-BUF CAPACITY UNICODE:FOLD {: repeated:n :}
-      OUTPUT size >str SECOND-BUF repeated >str T$=
-   loop ;
+   2048 FOLD-RUN PROP-CONFIG:COUNT !
+   913 FOLD-RUN PROP-CONFIG:SEED !
+   FOLD-RUN [: FOLD-OK? ;] CHECK TTRUE ;
 
 : EQUAL ( str str -- )
    over over CASEFOLD= TTRUE
