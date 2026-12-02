@@ -1,53 +1,57 @@
 require src/lib/test/assert.f
 require src/lib/property.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/unicode.f
 
 package UNICODE-TEST
 using UNICODE
 using PROP
-256 constant CAPACITY
-create OUTPUT CAPACITY allot
-create SECOND-BUF CAPACITY allot
+TYPED-VARIABLE OUT ^VEC:vector<u8>
+TYPED-VARIABLE SECOND ^VEC:vector<u8>
 TYPED-VARIABLE FOLD-RUN PROP:config
+
+: NEW-VECTORS ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SECOND ! ;
+
+: DELETE-VECTORS ( -- )
+   OUT @ VEC:DELETE SECOND @ VEC:DELETE ;
 
 : FOLDED= ( str str -- )
    {: expected:str :}
    dup FOLDED-BYTES expected STR:LEN T=
-   OUTPUT CAPACITY UNICODE:FOLD
-   OUTPUT swap >str expected T$= ;
+   OUT @ 0 VEC:RESIZE
+   OUT @ UNICODE:FOLD
+   OUT @ VEC:BYTES expected T$= ;
 
 : LOWERED= ( str str -- )
    {: expected:str :}
    dup expected LOWERS-TO? TTRUE
    dup LOWERED-BYTES expected STR:LEN T=
-   OUTPUT CAPACITY UNICODE:LOWER
-   OUTPUT swap >str expected T$= ;
+   OUT @ 0 VEC:RESIZE
+   OUT @ UNICODE:LOWER
+   OUT @ VEC:BYTES expected T$= ;
 
 : CANARY! ( -- )
-   CAPACITY 0 ?do $55 OUTPUT i + c! loop ;
+   OUT @ 0 VEC:RESIZE s" ab" OUT @ VEC:APPEND ;
 
 : CANARY= ( -- )
-   CAPACITY 0 ?do OUTPUT i + c@ $55 T= loop ;
+   OUT @ VEC:BYTES s" ab" T$= ;
 
 : FOLD-PREFLIGHT ( -- )
    CANARY!
-   [: s" İ" OUTPUT 2 UNICODE:FOLD drop ;] E-CAPACITY TTHROWSQ CANARY=
-   [: s" x" OUTPUT -1 UNICODE:FOLD drop ;] E-CAPACITY TTHROWSQ CANARY=
-   [: s\" x\xFF" OUTPUT CAPACITY UNICODE:FOLD drop ;] E-UTF8 TTHROWSQ CANARY=
+   [: s\" x\xFF" OUT @ UNICODE:FOLD ;] E-UTF8 TTHROWSQ CANARY=
    [: s\" \xC0\xAF" FOLDED-BYTES drop ;] E-UTF8 TTHROWSQ
-   s" İ" OUTPUT 3 UNICODE:FOLD 3 T=
-   OUTPUT 3 >str s\" i\xCC\x87" T$=
+   s" İ" OUT @ UNICODE:FOLD
+   OUT @ VEC:BYTES s\" abi\xCC\x87" T$=
    s" Straße" s" strasse" FOLDED= ;
 
 : LOWER-PREFLIGHT ( -- )
    CANARY!
-   [: s" İ" OUTPUT 2 UNICODE:LOWER drop ;] E-CAPACITY TTHROWSQ CANARY=
-   [: s\" x\xFF" OUTPUT CAPACITY UNICODE:LOWER drop ;] E-UTF8 TTHROWSQ CANARY=
+   [: s\" x\xFF" OUT @ UNICODE:LOWER ;] E-UTF8 TTHROWSQ CANARY=
    [: s\" \xC0\xAF" LOWERED-BYTES drop ;] E-UTF8 TTHROWSQ
-   [: s" xy" OUTPUT 1 UNICODE:LOWER drop ;] E-CAPACITY TTHROWSQ CANARY=
    [: s" x" STR:DATA -1 >str LOWERED-BYTES drop ;] E-UTF8 TTHROWSQ
-   s" İ" OUTPUT 3 UNICODE:LOWER 3 T=
-   OUTPUT 3 >str s\" i\xCC\x87" T$=
    s" Az" s" Az" LOWERS-TO? TFALSE
    s" STRASSE" s" straße" LOWERS-TO? TFALSE
    s" Straße" s" Straße" LOWERS-TO? TFALSE
@@ -80,14 +84,14 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    PROP:BUF-RESET
    0 begin dup 15 <  11 MORE?  and while CHUNK$ BUF+ 1+ repeat drop
    s" text [" NOTE  BUF$ NOTE  s" ]; " NOTE
-   BUF$ OUTPUT CAPACITY UNICODE:FOLD {: size:n :}
-   OUTPUT size >str {: folded:str :}
-   BUF$ FOLDED-BYTES size s" FOLDED-BYTES" AGREE
+   OUT @ 0 VEC:RESIZE BUF$ OUT @ UNICODE:FOLD
+   OUT @ VEC:BYTES {: folded:str :}
+   BUF$ FOLDED-BYTES folded STR:LEN s" FOLDED-BYTES" AGREE
    BUF$ folded CASEFOLD= 0= if
       s" text and its fold differ under CASEFOLD=" FAIL
    then
-   folded SECOND-BUF CAPACITY UNICODE:FOLD {: repeated:n :}
-   SECOND-BUF repeated >str folded s" second fold" AGREE$
+   SECOND @ 0 VEC:RESIZE folded SECOND @ UNICODE:FOLD
+   SECOND @ VEC:BYTES folded s" second fold" AGREE$
    true ;
 
 : RANDOM-FOLDS ( -- )
@@ -120,6 +124,7 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    s\" x\xFF" INVALID ;
 
 T-RESET
+NEW-VECTORS
 s" " s" " EQUAL
 s" AbCd" s" aBcD" EQUAL
 s" УКРАЇНА Ґ Є І Ї" s" україна ґ є і ї" EQUAL
@@ -184,6 +189,7 @@ s" @AZ[`az{ MiXeD" s" @az[`az{ mixed" LOWERED=
 LOWER-PREFLIGHT
 SAME-LOWER
 RANDOM-FOLDS
+DELETE-VECTORS
 T-REPORT
 ;using
 ;using

@@ -10,6 +10,8 @@ require src/lib/prelude.f
 require src/lib/string.f
 require src/lib/memory.f
 require src/lib/fs.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/unicode.f
 require tools/unicode/case-generate.f
 require src/lib/unicode/case-data.f
@@ -44,7 +46,8 @@ DYNAMIC-BUFFER PROP-TRUTH n
 DYNAMIC-BUFFER PROP-TABLE n
 create INPUT CAPACITY allot
 create WANT CAPACITY allot
-create GOT CAPACITY allot
+\ The mapping under check; CHECK-ALL-SCALARS makes and deletes it.
+TYPED-VARIABLE GOT ^VEC:vector<u8>
 
 : UNICODE-PATH$ ( -- str )
    s" data/unicode/16.0.0/UnicodeData.txt" ;
@@ -226,22 +229,26 @@ create GOT CAPACITY allot
    WANT count 0 ?do cp 4 * i + 1+ truth execute @ swap ENCODE loop
    WANT - ;
 
-: CHECK-MAP ( n n [ str ^u8 n -- n ] [ n -- ^n ] -- )
+: CHECK-MAP ( n n [ str ^VEC:vector<u8> -- ] [ n -- ^n ] -- )
    {: cp:n size:n map truth :}
-   INPUT size >str GOT CAPACITY map execute {: got:n :}
+   GOT @ 0 VEC:RESIZE
+   INPUT size >str GOT @ map execute
    cp truth EXPECTED {: want:n :}
-   GOT got >str WANT want >str STR:= 0= if MISMATCH then ;
+   GOT @ VEC:BYTES WANT want >str STR:= 0= if MISMATCH then ;
 
 \ Lowers INPUT up to an end into GOT; answers the lowercase's length.
 : LOWER-INPUT ( ^u8 -- n ) {: end:^ :}
-   INPUT end INPUT - >str GOT CAPACITY UNICODE:LOWER ;
+   GOT @ 0 VEC:RESIZE
+   INPUT end INPUT - >str GOT @ UNICODE:LOWER
+   GOT @ VEC:COUNT ;
 
 \ Whether the U+03A3 lowered at an offset of GOT's got bytes became final
 \ sigma, U+03C2.
 : FINAL? ( n n -- bool ) {: got:n at:n :}
    at 0 < at 2 + got > or if MISMATCH then
-   GOT at + c@ $CF <> if MISMATCH then
-   GOT at + 1+ c@ $82 = ;
+   GOT @ VEC:BYTES STR:DATA at + {: p:^ :}
+   p c@ $CF <> if MISMATCH then
+   p 1+ c@ $82 = ;
 
 : SIGMA-AFTER? ( n -- bool )
    INPUT ENCODE $3A3 swap ENCODE LOWER-INPUT dup 2 - FINAL? ;
@@ -275,7 +282,9 @@ create GOT CAPACITY allot
    cp CHECK-SIGMA ;
 
 : CHECK-ALL-SCALARS ( -- )
-   SCALAR-COUNT 0 ?do i SCALAR? if i CHECK-SCALAR then loop ;
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT !
+   SCALAR-COUNT 0 ?do i SCALAR? if i CHECK-SCALAR then loop
+   GOT @ VEC:DELETE ;
 
 \ Marks a range table's bit, checking that each range is a run of scalars
 \ that starts past the gap after the one before it.

@@ -2,14 +2,16 @@
 \ and full lowercasing, from the pinned Unicode 16.0.0 case data generated
 \ into src/lib/unicode/case-data.f. CASEFOLD= compares whole UTF-8 spans by
 \ full case folding (Straße equals STRASSE), with no normalization, keeping
-\ embedded NULs. FOLD writes a span's full case folding and LOWER its full
-\ lowercase (Straße folds to strasse but lowercases to straße). LOWERS-TO?
-\ tells whether a span's full lowercase is another span byte for byte, and
-\ LOWER= whether two spans' full lowercases are the same bytes. No language
-\ applies: each scalar maps by itself except U+03A3, which lowers by
-\ Final_Sigma as Rust's str::to_lowercase decides it, to ς when, past
-\ Case_Ignorable scalars, a Cased scalar precedes it and none follows.
-\ Every word walks a span's mapped scalars with NEXT and allocates nothing.
+\ embedded NULs. FOLD appends a span's full case folding to a vector and
+\ LOWER its full lowercase, the span lying outside that vector, whose growth
+\ releases it (Straße folds to strasse but lowercases to straße).
+\ LOWERS-TO? tells whether a span's full lowercase is another span byte for
+\ byte, and LOWER= whether two spans' full lowercases are the same bytes. No
+\ language applies: each scalar maps by itself except U+03A3,
+\ which lowers by Final_Sigma as Rust's str::to_lowercase decides it, to ς
+\ when, past Case_Ignorable scalars, a Cased scalar precedes it and none
+\ follows. Every word walks a span's mapped scalars with NEXT; only FOLD and
+\ LOWER allocate, growing the vector they append to.
 \ STORAGE CLASS. PROCESS-WIDE read-only tables; any task may call.
 
 require src/lib/unicode/class.f
@@ -17,14 +19,14 @@ require src/lib/unicode/table.f
 require src/lib/unicode/case-data.f
 require src/lib/utf8-scalar.f
 require src/lib/string.f
+require src/lib/span.f
+require src/lib/vector.f
 
 package UNICODE
 
 public
 
 -9150 s" a negative length or malformed UTF-8" ERROR:CODE E-UTF8
--9154 s" the destination is shorter than the mapped text: pass a larger destination"
-   ERROR:CODE E-CAPACITY
 
 EXPORT UNICODE-CLASS:WHITE-SPACE?
 EXPORT UNICODE-CLASS:ALPHABETIC?
@@ -147,8 +149,9 @@ $1FFFFF constant TARGET-MASK
       size cp UTF8:SCALAR-WIDTH + next left
    again ;
 
-: WALK-WRITE ( str n ^u8 -- )
-   {: text:str mode:n out:^ :}
+\ Writes a valid span's walk into a span of its WALK-LENGTH bytes.
+: WALK-WRITE ( str n SPAN:span<u8> -- )
+   SPAN:$ STR:DATA {: text:str mode:n out:^ :}
    out 0 0 begin
       {: to:^ at:n rest:n :}
       at rest text mode NEXT {: next:n left:n cp:n more:bool :}
@@ -156,14 +159,12 @@ $1FFFFF constant TARGET-MASK
       cp to UTF8:SCALAR! next left
    again ;
 
-\ Writes a span's walk only when the destination holds all of it.
-: MAP-INTO ( str ^u8 n n -- n )
-   {: text:str out:^ capacity:n mode:n :}
+\ Appends a span's walk; malformed UTF-8 throws E-UTF8 before the vector
+\ changes.
+: MAP-INTO ( str ^VEC:vector<u8> n -- )
+   {: text:str v:^ mode:n :}
    text VALID-UTF8
-   text mode WALK-LENGTH {: size:n :}
-   capacity size < if E-CAPACITY throw then
-   text mode out WALK-WRITE
-   size ;
+   text mode v text mode WALK-LENGTH VEC:EXTEND WALK-WRITE ;
 
 \ Whether two valid spans' walks answer the same scalars.
 : SAME-WALKS? ( str n str n -- bool )
@@ -188,13 +189,13 @@ public
 : FOLDED-BYTES ( str -- n )
    dup VALID-UTF8 FOLDING WALK-LENGTH ;
 
-: FOLD ( str ^u8 n -- n )
+: FOLD ( str ^VEC:vector<u8> -- )
    FOLDING MAP-INTO ;
 
 : LOWERED-BYTES ( str -- n )
    dup VALID-UTF8 LOWERING WALK-LENGTH ;
 
-: LOWER ( str ^u8 n -- n )
+: LOWER ( str ^VEC:vector<u8> -- )
    LOWERING MAP-INTO ;
 
 : LOWERS-TO? ( str str -- bool )
