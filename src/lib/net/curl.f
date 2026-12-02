@@ -72,6 +72,7 @@ require src/lib/task.f
 require src/lib/time.f
 require src/lib/fs.f
 require src/lib/fd.f
+require src/lib/os-socket.f
 require src/lib/aio.f
 require src/lib/log.f
 require src/lib/adt/result.f
@@ -217,7 +218,7 @@ PROTO-HTTP PROTO-HTTPS or constant PROTO-WEB
 $08 constant CELL-BYTES
 
 \ Per-task cells that foreign calls read or fill.
-$58 TASK:+USERS IO-STORAGE u8
+$C8 TASK:+USERS IO-STORAGE u8
 : INFO-CELL ( -- ^u8 ) 0 IO-STORAGE ;
 : BUF-CELL ( -- ^u8 ) $08 IO-STORAGE ;
 : LEN-CELL ( -- ^u8 ) $10 IO-STORAGE ;
@@ -225,9 +226,9 @@ $58 TASK:+USERS IO-STORAGE u8
 : HLEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
 : ADDRESS-BUF ( -- ^u8 ) $30 IO-STORAGE ;
-: ADDRESS-LEN ( -- ^u8 ) $40 IO-STORAGE ;
-: TYPE-CELL ( -- ^u8 ) $48 IO-STORAGE ;
-: TYPE-LEN ( -- ^u8 ) $50 IO-STORAGE ;
+: ADDRESS-LEN ( -- ^u8 ) $B0 IO-STORAGE ;
+: TYPE-CELL ( -- ^u8 ) $B8 IO-STORAGE ;
+: TYPE-LEN ( -- ^u8 ) $C0 IO-STORAGE ;
 
 
 \ CURL* and FILE* are OPAQUE here, and so is curl_slist* outside SLIST-RELEASE;
@@ -278,10 +279,6 @@ FUNCTION: RELEASE free ( n -- ) ;FUNCTION
 FUNCTION: NEW-STATE calloc ( n n -- n ) ;FUNCTION
 FUNCTION: MEMSTREAM open_memstream ( ^u8 ^u8 -- n ) ;FUNCTION
 FUNCTION: COPY-OUT memcpy ( ^u8 n n -- n ) ;FUNCTION
-FUNCTION: SOCKET-NEW socket ( n n n -- i32 ) ;FUNCTION
-FUNCTION: OPTION-SET setsockopt ( n n n str -- i32 ) ;FUNCTION
-FUNCTION: NAME-GET getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: OPTION-GET getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -649,27 +646,14 @@ SCRATCH-VARIABLE GLOBAL-DONE
 60 constant DEAD-SECONDS                  \ keepalive period, unacknowledged-data limit
 0 constant SOCKOPT-OK                     \ CURL_SOCKOPT_OK
 1 constant SOCKOPT-ERROR                  \ CURL_SOCKOPT_ERROR
-6 constant IPPROTO-TCP
 2 constant AF-INET
 1 constant SOCK-STREAM
-$10 constant ADDRESS-BYTES                \ a struct sockaddr; getsockname cuts a longer one
-
-\ Linux's TCP_USER_TIMEOUT counts milliseconds, Darwin's TCP_RXT_CONNDROPTIME
-\ seconds.
-: DROP-OPTION ( -- n ) HB-TARGET-LINUX? if 18 else $80 then ;
-: DROP-AFTER ( -- n )
-   HB-TARGET-LINUX? if DEAD-SECONDS 1000 * else DEAD-SECONDS then ;
-
-: AF-INET6 ( -- n ) HB-TARGET-LINUX? if 10 else 30 then ;
-: SOCKET-LEVEL ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
-: TYPE-OPTION ( -- n ) HB-TARGET-LINUX? if 3 else $1008 then ;
-
-\ A sockaddr's family is a u16 at 0 on Linux; Darwin's byte 0 is the length.
-: FAMILY ( -- n )
-   HB-TARGET-LINUX? if ADDRESS-BUF LE:U16@ else ADDRESS-BUF 1+ c@ then ;
+\ A sockaddr_storage: Winsock's getsockname fails on a buffer too short for
+\ the address, where POSIX's cuts the address.
+128 constant ADDRESS-BYTES
 
 : IP? ( n -- bool ) {: family:n :}
-   family AF-INET = family AF-INET6 = or ;
+   family AF-INET = family OS-SOCKET:AF-INET6 = or ;
 
 
 \ `: ` and the host's text for errno e; nothing for 0, no host reason.
@@ -685,10 +669,10 @@ $10 constant ADDRESS-BYTES                \ a struct sockaddr; getsockname cuts 
 
 
 : LIMIT-SET ( n -- n ) {: fd:n :}
-   DROP-AFTER OPTION-CELL LE:U32!
-   fd IPPROTO-TCP DROP-OPTION OPTION-CELL 4 >str OPTION-SET
+   DEAD-SECONDS OS-SOCKET:DROP-AFTER OPTION-CELL LE:U32!
+   fd OS-SOCKET:IPPROTO-TCP OS-SOCKET:DROP-OPTION OPTION-CELL 4 >str OS-SOCKET:OPTION!
    0= if SOCKOPT-OK exit then
-   fd FFI:ERRNO s" setsockopt" SOCKET-FAILED ;
+   fd OS-SOCKET:ERRNO s" setsockopt" SOCKET-FAILED ;
 
 
 \ int sockopt(void *easy, curl_socket_t fd, curlsocktype) on
@@ -700,13 +684,14 @@ CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
 : SOCKET-LIMIT ( n n n -- n ) drop {: easy:n fd:n :}
    easy CONNECTION-READ
    ADDRESS-BYTES ADDRESS-LEN LE:U32!
-   fd ADDRESS-BUF ADDRESS-LEN NAME-GET 0<> if
-      fd FFI:ERRNO s" getsockname" SOCKET-FAILED exit
+   fd ADDRESS-BUF ADDRESS-LEN OS-SOCKET:LOCAL-NAME 0<> if
+      fd OS-SOCKET:ERRNO s" getsockname" SOCKET-FAILED exit
    then
-   FAMILY IP? 0= if SOCKOPT-OK exit then
+   ADDRESS-BUF OS-SOCKET:FAMILY@ IP? 0= if SOCKOPT-OK exit then
    4 TYPE-LEN LE:U32!
-   fd SOCKET-LEVEL TYPE-OPTION TYPE-CELL TYPE-LEN OPTION-GET 0<> if
-      fd FFI:ERRNO s" getsockopt" SOCKET-FAILED exit
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-TYPE TYPE-CELL TYPE-LEN
+   OS-SOCKET:OPTION@ 0<> if
+      fd OS-SOCKET:ERRNO s" getsockopt" SOCKET-FAILED exit
    then
    TYPE-CELL LE:U32@ SOCK-STREAM <> if SOCKOPT-OK exit then
    fd LIMIT-SET ;
@@ -960,20 +945,20 @@ private
 : SOCKADDR-BYTES ( ^u8 -- str ) {: at :}
    at LE:U32@ {: family:n :}
    family AF-INET = if at 20 + 4 >str exit then
-   family AF-INET6 = if at 24 + 16 >str exit then
+   family OS-SOCKET:AF-INET6 = if at 24 + 16 >str exit then
    at 0 >str ;
 
 
 \ curl_socket_t opensocket(void *state, curlsocktype, struct curl_sockaddr *).
 \ CURL_SOCKET_BAD, -1, makes libcurl try its next address; a throw answers it.
-CALLBACK: OPEN-SOCKET ( n n ^u8 -- i32 ) -1 FALLBACK ;CALLBACK
+CALLBACK: OPEN-SOCKET ( n n ^u8 -- n ) -1 FALLBACK ;CALLBACK
 
 \ A public address gets the socket libcurl's own opener would make.
 : SOCKET-CHECK ( n n ^u8 -- n ) {: state:n kind:n at :}
    at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
       1 state STATE-REJECTED! -1 exit
    then
-   at LE:U32@ at 4 + LE:U32@ at 8 + LE:U32@ SOCKET-NEW ;
+   at LE:U32@ at 4 + LE:U32@ at 8 + LE:U32@ OS-SOCKET:SOCKET ;
 ' SOCKET-CHECK OPEN-SOCKET-BODY !
 
 

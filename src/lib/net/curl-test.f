@@ -31,6 +31,7 @@ require test/host-threads.f
 require src/lib/net/tcp4.f
 require src/lib/net/udp4.f
 require src/lib/net/datagram.f            \ a receive, which UDP4 lacks
+require src/lib/os-socket.f
 require src/lib/net/curl.f
 require src/lib/arena.f
 require src/lib/heap.f
@@ -76,7 +77,7 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 : CURL-TEST:HOLD ( -- n ) STREAM-HOLD-BYTES ;
 
 
-: CURL-TEST:DROP-AFTER ( -- n ) DROP-AFTER ;
+: CURL-TEST:DROP-AFTER ( -- n ) DEAD-SECONDS OS-SOCKET:DROP-AFTER ;
 
 
 \ Takes the HTTPS limit off a PUBLIC-ONLY! handle; the address check stays.
