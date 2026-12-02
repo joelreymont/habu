@@ -1,5 +1,6 @@
 \ date.f - Gregorian UTC dates, in `package DATE`, the one date module for the
-\ stdlib and the tool CLIs. PARSE-YMD accepts exactly YYYY-MM-DD.
+\ stdlib and the tool CLIs. PARSE-YMD accepts exactly YYYY-MM-DD, PARSE-HMS
+\ exactly HH:MM:SS (hours 00-23, minutes and seconds 00-59).
 \ PARSE-HTTP accepts the three forms RFC 9110 section 5.6.7 makes a recipient
 \ accept: IMF-fixdate, RFC 850 and asctime. Each form is a template whose `_`
 \ bytes hold fields and whose other bytes must match. A day name is checked
@@ -8,7 +9,7 @@
 \ no more than 50 calendar years after now.
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
-\ cannot write; FORMAT-EPOCH-UTC also rejects negative epoch seconds.
+\ cannot write: FORMAT-EPOCH-UTC writes the seconds EPOCH-MIN..EPOCH-MAX.
 \ FORMAT-REFORM-YMD writes a day in the calendar of the 1582 reform, proleptic
 \ Julian before 1582-10-15 and Gregorian from it, with FORMAT-YMD's rejections.
 \ DAYS>WEEKDAY answers a day number's ISO weekday, 1 Monday to 7 Sunday;
@@ -268,9 +269,9 @@ public
 : FORMAT-EPOCH-UTC ( n ^u8 n -- str )
    {: seconds:n dst:^ cap:n :}
    cap TIME-LEN < IF E-TIME-CAPACITY throw THEN
-   seconds 0 < IF E-TIME-RANGE throw THEN
-   seconds SECONDS-DAY / dst cap FORMAT-YMD drop
-   seconds SECONDS-DAY mod {: rem:n :}
+   seconds 0 < IF seconds SECONDS-DAY 1- - ELSE seconds THEN SECONDS-DAY / {: days:n :}   \ floor
+   days dst cap FORMAT-YMD drop
+   seconds days SECONDS-DAY * - {: rem:n :}
    DATE-T-CHAR dst DATE-T-POS + c!
    rem DATE-SECONDS-HOUR / DATE-PART-LEN dst DATE-HOUR-POS WIDTH!
    rem DATE-SECONDS-HOUR mod {: minute-rem:n :}
@@ -281,6 +282,9 @@ public
    second DATE-PART-LEN dst DATE-SECOND-POS WIDTH!
    DATE-Z-CHAR dst DATE-Z-POS + c!
    dst TIME-LEN >str ;
+
+0 1 1 YMD>DAYS SECONDS-DAY * constant EPOCH-MIN                    \ 0000-01-01T00:00:00Z
+9999 12 31 YMD>DAYS 1+ SECONDS-DAY * 1- constant EPOCH-MAX        \ 9999-12-31T23:59:59Z
 
 private
 3 constant DATE-NAME-LEN                \ a month or short day name
@@ -294,6 +298,7 @@ private
 60 constant DATE-LEAP-SECOND
 3 constant DATE-CLOCK-MINUTE            \ offsets in HH:MM:SS
 6 constant DATE-CLOCK-SECOND
+8 constant DATE-CLOCK-LEN
 2 constant DATE-STAMP-DAY               \ offsets after the day name
 5 constant DATE-STAMP-MONTH
 9 constant DATE-STAMP-YEAR
@@ -363,6 +368,18 @@ private
         ;MATCH
      ENDOF
    ;MATCH ;
+
+public
+: PARSE-HMS ( str -- option<n> )
+   {: s:str :}   \ SOME seconds into the day, NONE on bad HH:MM:SS or a second 60
+   s STR:LEN DATE-CLOCK-LEN <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-MINUTE 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-SECOND DATE-PART-LEN N MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 CLOCK THEN ENDOF
+   ;MATCH ;
+private
 
 : MOMENT ( n n n n -- option<n> )
    {: y:n m:n d:n s:n :}   \ SOME epoch seconds, s seconds into the day
