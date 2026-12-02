@@ -115,16 +115,20 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan AL 0 [type] hashed VEC:NEW {: seen:^ :}
    seen plan TREE list LIST-LENGTH VEC:RESERVE seen ;
 
-\ The expression's SQL over the relation's bindings through the
-\ substitution, a rel.
-: EXPRESSION-SQL ( ^plan ^relation n -- ^rel )
-   {: plan r:^ e:n :}
+\ Appends the expression's SQL over the relation's bindings through the
+\ substitution to v, its scope as long-lived as v's texts.
+: +EXPRESSION ( ^plan ^rel ^relation n -- )
+   {: plan v:^ r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
    plan PLAN-OUT @ {: out:^ :}
-   plan NEW-SQL {: v:^ :}
-   plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
-   plan e SQL-EXPRESSION
-   outer plan PLAN-SCOPE ! out plan PLAN-OUT ! v ;
+   v REL-TEXTS @ TEXTS-AL @ {: al:^ :}
+   al plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   v plan PLAN-OUT ! plan e SQL-EXPRESSION
+   outer plan PLAN-SCOPE ! out plan PLAN-OUT ! ;
+
+: EXPRESSION-SQL ( ^plan ^relation n -- ^rel )
+   {: plan r:^ e:n :}
+   plan NEW-SQL {: v:^ :} plan v r e +EXPRESSION v ;
 
 \ The index of the plan's aggregate that is one with the call of hash h,
 \ or -1.

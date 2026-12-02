@@ -150,7 +150,7 @@ public
    loop ;
 
 \ Maps of one capacity and key given the same SETs and REMOVEs in one order
-\ store them alike; a map of keys from outside takes INIT's secret key.
+\ store them alike; a map of keys from outside takes a secret key.
 : INIT-KEYED ( ^a count n n -- )
    {: m:^ cap k0 k1 :}
    k0 m HASH-K0-OFF HEADER-FIELD !

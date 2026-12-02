@@ -2,13 +2,15 @@
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
 \ a column, the 400 also each with `rows` of its own, on ones of 2 and of
-\ 400 each with `rows` and a subject shape of its own, on ones of 400
-\ sources whose objects are constants or `cols` of seven columns, with and
-\ without an `only` and a `pair` on each entry, and on ones whose keyed
-\ predicate's key set has 2,000 members or each name of the longest IN list
-\ of short names, the latter also beside two more sets that list the same,
-\ and on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose columns a constant
-\ meets through their digest.
+\ 400 each with `rows` and a subject shape of its own, on one of 504
+\ sources of a table each sharing one `rows`, their subjects and objects
+\ nullable, for COUNT(STR(?o)), on ones of 400 sources whose objects are
+\ constants or `cols` of seven columns, with and without an `only` and a
+\ `pair` on each entry, and on ones whose keyed predicate's key set has
+\ 2,000 members or each name of the longest IN list of short names, the
+\ latter also beside two more sets that list the same, and on
+\ DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose columns a constant meets
+\ through their digest.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -424,6 +426,32 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       d VEC:APPEND  s\" \"value\": \"urn:p:" d VEC:APPEND  n d VEC:APPEND
       s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+\ n sources, the i-th of table t.a<i> and predicate urn:p:<i>, each with
+\ `rows` t.r where c1, its subject and its object column object_value_<i>
+\ nullable.
+: HEAVY-SHARED-ROWS ( ^VEC:vector<u8> n -- str )
+   {: d:^ k:n :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": ["
+   d VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"from\": \"t.a" d VEC:APPEND  n d VEC:APPEND
+      s\" \", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, "
+      d VEC:APPEND
+      s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, "
+      d VEC:APPEND
+      s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:"
+      d VEC:APPEND  n d VEC:APPEND
+      s\" \"}}, \"o\": {\"col\": \"object_value_" d VEC:APPEND
+      n d VEC:APPEND  s\" \", \"shape\": \"id\"}}" d VEC:APPEND
+   loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+: HEAVY-COUNT-STR ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }" q VEC:APPEND ;
 
 \ n sources of one table, the i-th in graph urn:g<i> of predicate
 \ urn:p:<i>, its object an id column oa or a text column oc.
@@ -1075,8 +1103,8 @@ HEAVY-SLICE-READ
    HEAVY-SLICES @ 0<> if name store q sql make HEAVY-SLICED exit then
    q make HEAVY-TOP  name store q sql make HEAVY-CHECK ;
 
-\ A count over sources of one FROM item scans it once, each source's
-\ count filtered by its conditions.
+\ A count over sources of one FROM item scans it once, their counts one
+\ sum per row.
 : TEST-ONE-SCAN ( ^scoped ^VEC:vector<u8> -- )
    {: store:^ sql:^ :}
    s" one scan" T-LABEL
@@ -1084,15 +1112,15 @@ HEAVY-SLICE-READ
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
-   text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
+   text s" sum(CASE WHEN " STR:COUNT-SUB 0 T<> ;
 
 \ Sources of t.a and t.b, of predicates urn:a and urn:b, both with `rows`
 \ F t.r, each its own c.
 : SHARED-ROWS-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
-\ A count over sources of two FROM items and one `rows` F scans F once,
-\ each source's count filtered by its c.
+\ A count over sources of two FROM items and one `rows` F scans F once, its
+\ WHERE the OR of each source's c.
 : TEST-SHARED-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" shared rows scan" T-LABEL
@@ -1102,6 +1130,45 @@ HEAVY-SLICE-READ
    sql VEC:BYTES {: text:str :}
    text s" t.r AS u WHERE (u.c1) OR (u.c2) HAVING" STR:COUNT-SUB 1 T=
    text s" t.r AS u" STR:COUNT-SUB 1 T= ;
+
+\ Sources of t.a, t.b and t.c, of predicates urn:a, urn:b and urn:c, each
+\ with `rows` F t.r and c c1; t.c's o may be NULL.
+: ONE-WHERE-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.c\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A count over sources whose conditions start alike tests that condition
+\ once in the WHERE and once in the sum per row, the rest of each under it.
+: TEST-ONE-WHERE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" one where scan" T-LABEL
+   ONE-WHERE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
+   HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" u.c1" STR:COUNT-SUB 2 T=
+   text s" CASE WHEN u.c1 THEN 2 + " STR:COUNT-SUB 1 T=
+   text s" FILTER" STR:COUNT-SUB 0 T=
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p <urn:k> } GROUP BY ?s"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: rest:str :}
+   rest s" CASE WHEN u.c1 THEN CASE WHEN u.o = t.id(" STR:COUNT-SUB 1 T=
+   rest s" WHERE (u.c1 AND (u.o = t.id(" STR:COUNT-SUB 1 T= ;
+
+\ A count of a variable adds the sources that bind it always to a plain
+\ count; an expression, and the others, keep the operand's null test.
+: TEST-OPERAND-SCAN ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" operand scan" T-LABEL
+   ONE-WHERE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT (COUNT(?x) AS ?n) WHERE { { ?s ?p ?x } UNION { ?s ?q ?o } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" CASE WHEN u.c1 THEN 2 + " STR:COUNT-SUB 1 T=
+   text s" (t.id(NULL::jsonb)) IS NOT NULL THEN 2 " STR:COUNT-SUB 1 T=
+   s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (sparql.str(t.term(u.o))) IS NOT NULL THEN 2 "
+   STR:COUNT-SUB 1 T= ;
 
 \ Sources of t.a, of predicates urn:a and urn:b, both with `rows` F t.r.
 : ONE-FROM-ROWS-STORE ( -- str )
@@ -1312,6 +1379,8 @@ HEAVY-SLICE-READ
    [: TEST-NAME-ORDER ;] ARENA:WITH
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
+   arena sql TEST-ONE-WHERE
+   arena sql TEST-OPERAND-SCAN
    arena sql TEST-ONE-FROM-ROWS
    store sql TEST-ROOT-SCANS
    store sql TEST-CONSTANT-SCANS
@@ -1353,6 +1422,9 @@ HEAVY-SLICE-READ
    HEAVY-ACCEPTED
    s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;] HEAVY-FAMILY
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 504 HEAVY-SHARED-ROWS
+   s" {}" arena SCOPED-READ {: shared:^ :}
+   1 s" 504 shared rows" shared q sql [: HEAVY-COUNT-STR ;] HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
    s" 400 cols" cols q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
@@ -1900,7 +1972,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
    s" a count per apart constant scans the sources once" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t4.v1,$3,t4.v3))::text AS b FROM (SELECT t3.v1 AS v1, (t3.a0) AS v3 FROM (SELECT t2.v1 AS v1, sparql.number(coalesce(sum(t2.a0),0),'integer') AS a0 FROM (SELECT x.v1, x.a0 FROM (SELECT count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c0, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c1, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c2, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c3, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c4, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c5, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c6, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c7 FROM t.facts AS u WHERE (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb, s.c1), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, s.c3), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, s.c5), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, s.c7)) AS x(ok, v1, a0) WHERE x.ok) AS t2 GROUP BY t2.v1) AS t3) AS t4) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t4.v1,$3,t4.v3))::text AS b FROM (SELECT t3.v1 AS v1, (t3.a0) AS v3 FROM (SELECT t2.v1 AS v1, sparql.number(coalesce(sum(t2.a0),0),'integer') AS a0 FROM (SELECT x.v1, x.a0 FROM (SELECT count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c0, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c1, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c2, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c3, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c4, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c5, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c6, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c7 FROM t.facts AS u WHERE (u.s IS NOT NULL AND u.o IS NOT NULL)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb, s.c1), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, s.c3), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, s.c5), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, s.c7)) AS x(ok, v1, a0) WHERE x.ok) AS t2 GROUP BY t2.v1) AS t3) AS t4) AS q) AS r"
    T$=
    s" a sample per apart constant groups each source" T-LABEL
    s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL

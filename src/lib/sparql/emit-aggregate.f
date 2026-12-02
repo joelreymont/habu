@@ -74,7 +74,7 @@ private
    state e NODE-K N-VAR = if
       bs plan e VAR FIND-VAR {: k:n :}
       k -1 > if v bs k VEC:AT +BINDING exit then
-   then v plan r e EXPRESSION-SQL +REL ;
+   then plan v r e +EXPRESSION ;
 
 \ Appends GROUP_CONCAT's SEPARATOR, the literal node, or zero for its
 \ default, a space.
@@ -185,7 +185,7 @@ private
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
    v s" sparql.order(" +SQL
-   v plan r e EXPRESSION-SQL +REL v s" )" +SQL ;
+   plan v r e +EXPRESSION v s" )" +SQL ;
 
 \ Appends ` DESC` where ORDER BY condition m is descending.
 : +DESC ( ^syntax ^rel n -- )
@@ -247,7 +247,7 @@ private
    plan TREE {: state :}
    state call NODE-FLAGS@ F-DISTINCT and 0<> {: unique:bool :}
    unique if v s" DISTINCT sparql.normalize(" +SQL then
-   v plan r state state call NODE-A@ NODE-A@ EXPRESSION-SQL +REL
+   plan v r state state call NODE-A@ NODE-A@ +EXPRESSION
    unique if v s" )" +SQL then ;
 
 \ Ends sparql.concat_bound's call: `)`, and for FIRSTS? the filter on

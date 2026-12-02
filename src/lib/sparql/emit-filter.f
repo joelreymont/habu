@@ -55,8 +55,10 @@ private
 
 \ A layer of the scope's own bindings over the substitution, with no
 \ condition: each slot meets it.
-: SEEN ( ^plan ^VEC:vector<binding> -- ^layer )
-   {: plan scope:^ :} plan scope plan PLAN-OUTER @ NEW-LAYER ;
+: SEEN ( ^ALLOC:allocator ^plan ^VEC:vector<binding> -- ^layer )
+   {: al:^ plan scope:^ :}
+   al [type] layer ALLOC:NEW {: l:^ :}
+   scope l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l ;
 
 \ Whether the datatypes are iri and other alone.
 : ONLY$? ( ^VEC:vector<datatype> str str -- bool )
@@ -512,7 +514,7 @@ private
    plan PLAN-SCOPE @ {: outer:^ :}
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :}
-   plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
+   plan AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
    plan e +CONJUNCTS out plan PLAN-OUT !
    plan TREE e VOLATILE? if plan where v +FRESH
    else plan where v +CONDITION then

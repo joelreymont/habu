@@ -221,11 +221,6 @@ private
       list i VEC:AT BINDING-VAR @ var = if i unloop exit then
    loop -1 ;
 
-: NEW-LAYER ( ^plan ^VEC:vector<binding> ^layer -- ^layer )
-   {: plan bs:^ under:^ :}
-   plan AL [type] layer ALLOC:NEW {: l:^ :}
-   bs l LAYER-BINDINGS ! under l LAYER-UNDER ! l ;
-
 \ Whether any layer of the scope binds a variable.
 : BINDS-ANY? ( ^layer -- bool )
    begin dup NULL-PTR <> while

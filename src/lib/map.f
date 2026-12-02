@@ -19,16 +19,12 @@ public
    {: m:^ cap :}
    m cap ENTROPY:RANDOM ENTROPY:RANDOM INIT-KEYED ;
 
-private
-
 : IN-KEYED ( ^ARENA:arena count n n -- ^n )
    {: a:^ cap:count k0 k1 :}
    cap CELL-COUNT COUNT>N cells {: bytes:n :}
    a bytes ARENA:ALLOC drop CELL-VIEW {: m:^ :}
    m cap k0 k1 INIT-KEYED
    m ;
-
-public
 
 : IN ( ^ARENA:arena count -- ^n )
    ENTROPY:RANDOM ENTROPY:RANDOM IN-KEYED ;

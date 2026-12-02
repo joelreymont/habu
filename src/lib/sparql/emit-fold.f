@@ -721,13 +721,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    state query GROUP-BY-NODE {: grouping:n :}
    grouping 0= if NULL-PTR exit then
    plan WORK-ARENA {: work:^ :} plan it ORIGIN-COUNT 2 * {: cap:n :}
+   plan PLAN-STRINGS INTERNS-KEY {: k0:n k1:n :}
    plan WORK-AL 0 [type] unshared VEC:NEW {: xs:^ :}
    state grouping NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
       state e NODE-K N-VAR = if
          xs VEC:PUSH {: x:^ :} plan e VAR x UNSHARED-VAR !
          \ One term per branch fills it half at most.
-         work cap >COUNT MAP:IN x UNSHARED-TERMS !
+         work cap >COUNT k0 k1 MAP:IN-KEYED x UNSHARED-TERMS !
       then state list NODE-B@
    repeat drop
    xs VEC:COUNT 0= if NULL-PTR else xs then ;

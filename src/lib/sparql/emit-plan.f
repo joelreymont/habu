@@ -650,21 +650,41 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       then r COL-NEXT @
    repeat drop false ;
 
-\ Appends to out `false` alone where the clause holds it, else the clause
-\ as it is now, then the null test of each column no strict condition reads.
-: +CLAUSE ( ^plan ^rel ^clause -- )
-   {: plan out:^ c:^ :}
+\ Whether the clause holds `false`.
+: HOLDS-FALSE? ( ^plan ^clause -- bool )
+   {: plan c:^ :}
    plan PLAN-FALSE @ {: f:^ :}
-   plan c f CONDITION-SQL @ f CONDITION-DIGEST @ WRITES?
-   if out s" false" +TEXT exit then
-   c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
-   t EMPTY? c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+   plan c f CONDITION-SQL @ f CONDITION-DIGEST @ WRITES? ;
+
+\ Appends to out the null test of each column of the clause no strict
+\ condition reads, each after ` AND ` but the first where first.
+: +NULL-TESTS ( ^plan ^rel ^clause bool -- )
+   {: plan out:^ c:^ first:bool :}
+   first c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :}
       plan c n CLAUSE-READ? 0= if
          0= if out s"  AND " +SQL then
          out n COL-SQL @ +SPLICE out s"  IS NOT NULL" +SQL false
       then n COL-NEXT @
    repeat drop drop ;
+
+\ Appends to out `false` alone where the clause holds it, else the clause
+\ as it is now, then the null test of each column no strict condition reads.
+: +CLAUSE ( ^plan ^rel ^clause -- )
+   {: plan out:^ c:^ :}
+   plan c HOLDS-FALSE? if out s" false" +TEXT exit then
+   c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
+   plan out c t EMPTY? +NULL-TESTS ;
+
+\ Appends to out the clause's conditions from its second on, then its
+\ null tests, as +CLAUSE writes them.
+: +AFTER-FIRST ( ^plan ^rel ^clause -- )
+   {: plan out:^ c:^ :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   k 1+ 2 ?do
+      i 2 > if out s"  AND " +SQL then
+      out c i CONDITION-OF CONDITION-SQL @ +REL
+   loop plan out c k 2 < +NULL-TESTS ;
 
 \ Appends ` WHERE ` and the clause as it is now, unless it is empty.
 : +WHERE ( ^plan ^rel ^clause -- )
