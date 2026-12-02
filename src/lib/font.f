@@ -10,7 +10,6 @@ require src/lib/utf8-scalar.f
 require src/lib/float32.f
 require src/lib/ieee754.f
 require src/lib/le.f
-require src/lib/memory.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/task.f
@@ -361,25 +360,24 @@ TASK:+USER H-SEEN n
    bottom top - MAX-EXACT-F32 <= and 0= if E-EXTENT throw then
    right left - 0 > bottom top - 0 > and 0= if E-RENDER throw then
    left top right bottom ;
+\ A box lives within one word, so it comes from the heap, not a mapping.
+: NEW-BOX ( -- ^u8 ) HEAP:ALLOCATOR EXTENTS-BYTES ALLOC:BYTES drop ;
+: DROP-BOX ( ^u8 -- ) HEAP:ALLOCATOR swap ALLOC:FREE ;
 : FINAL-BOX? ( ^u8 n n n n -- bool )
    {: draw:^ x0:n y0:n x1:n y1:n :}
-   EXTENTS-BYTES MEM-ALLOC-BYTES {: box:^ cap:n :}
-   draw box DRAW-EXTENTS 0= if
-      box cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
-      false exit
-   then
+   NEW-BOX {: box:^ :}
+   draw box DRAW-EXTENTS 0= if box DROP-BOX false exit then
    box F32@ x0 s>f f=
    box 4 + F32@ y0 s>f f= and
    box 8 + F32@ x1 x0 - s>f f= and
    box 12 + F32@ y1 y0 - s>f f= and {: exact:bool :}
-   box cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
-   exact ;
+   box DROP-BOX exact ;
 
 : BOX-RENDER ( ^u8 ^u8 ^u8 n -- ^u8 r r r r )
    {: font:^ buf:^ draw:^ ink:n :}
-   EXTENTS-BYTES MEM-ALLOC-BYTES {: box:^ cap:n :}
+   NEW-BOX {: box:^ :}
    draw box DRAW-EXTENTS 0= if
-      box cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+      box DROP-BOX
       ink 0<> if E-GLYPH throw then
       EMPTY-SVG$ 0 NULL-PTR NULL-PTR BLOB-CREATE
       0.0 0.0 0.0 0.0 exit
@@ -388,7 +386,7 @@ TASK:+USER H-SEEN n
    box 4 + F32@ EDGE-LOW {: top:n :}
    box F32@ box 8 + F32@ f+ EDGE-HIGH {: right:n :}
    box 4 + F32@ box 12 + F32@ f+ EDGE-HIGH {: bottom:n :}
-   box cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+   box DROP-BOX
 
    \ The first render contains the exact decimal path coordinates. Rendering
    \ clears the draw context, so the shaped run is drawn once more below.
@@ -400,13 +398,13 @@ TASK:+USER H-SEEN n
    font buf draw DRAW-ALL
    left hx min top hy min right hr max bottom hb max CHECK-BOX
       {: x0:n y0:n x1:n y1:n :}
-   EXTENTS-BYTES MEM-ALLOC-BYTES {: final-box:^ final-cap:n :}
+   NEW-BOX {: final-box:^ :}
    x0 s>f final-box F32!
    y0 s>f final-box 4 + F32!
    x1 x0 - s>f final-box 8 + F32!
    y1 y0 - s>f final-box 12 + F32!
    draw final-box DRAW-SET-EXTENTS
-   final-box final-cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+   final-box DROP-BOX
    draw x0 y0 x1 y1 FINAL-BOX? 0= if E-RENDER throw then
    draw DRAW-RENDER
    x0 s>f y1 negate s>f x1 x0 - s>f y1 y0 - s>f ;
