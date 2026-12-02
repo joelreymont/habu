@@ -327,12 +327,11 @@ STRUCTURE leaf DERIVE addr
       then
    loop false ;
 
-\ Whether r's FROM holds a join, each binding is NULL on a row a LEFT JOIN
-\ extends with NULLs and none is MET-SPREAD? in the group's items so far.
+\ Whether r's FROM holds an OPTIONAL's LEFT JOIN, so no union's branches,
+\ each binding is NULL on rows it extends and none MET-SPREAD? in items.
 : AS-IS? ( ^VEC:vector<item> ^relation -- bool )
    {: items:^ r:^ :}
    r RELATION-OPTIONAL @ 0= r RELATION-BIND @ or if false exit then
-   r RELATION-BRANCHES @ NULL-PTR <> if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
