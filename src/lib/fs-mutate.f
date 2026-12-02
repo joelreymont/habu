@@ -664,13 +664,15 @@ private
 : ATOMIC-SYNC-DIR ( n -- n )
    dup OS-FILE:DIR-SYNC 0<> if E-FS-SYNC ERRNO-FAIL then ;
 
-: SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
-   path >PATHZ OS-FILE:OPEN-RD {: fd :}
+: SYNC-FD ( str n [ n -- n ] -- ) {: path:str fd sync :}
    fd 0 < if path OPEN-FAIL then
    fd sync catch {: code:n :}
    drop
    fd CLOSE-FD drop
    code 0<> if code throw then ;
+
+: SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
+   path path >PATHZ OS-FILE:OPEN-RD sync SYNC-FD ;
 
 : SYNC-ENTRY ( str -- )
    [: dup OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;] SYNC-PATH ;
@@ -1299,18 +1301,20 @@ public
 
 private
 \ The sibling is umasked 0644, or 0600 over a regular file; once open for the
-\ sync it takes that file's mode plus fill's execute bits, which may deny reads.
+\ sync it takes that file's mode plus fill's execute bits. The handle is opened
+\ for writing first: Windows denies a flush through a handle opened after the
+\ mode makes the file read-only.
 : STAGED-SYNC ( str n bool -- )
    {: tmp:str mode:n durable:bool :}
    mode 0 >= if
       tmp TRY-STAT 0= if E-FS-IO throw then
       STAT-MODE@ MODE-EXEC and mode or
    else -1 then {: kept:n :}
-   tmp [:
+   tmp tmp >PATHZ O-WRONLY 0 OS-FILE:OPEN [:
       kept 0 >= if
          dup kept OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then
       then
-      durable if ATOMIC-SYNC else ORDER-SYNC then ;] SYNC-PATH ;
+      durable if ATOMIC-SYNC else ORDER-SYNC then ;] SYNC-FD ;
 
 \ Stack-preserving under `catch`, the sibling left to remove.
 : STAGED-RUN ( R str str n bool [ R str -- R ] -- R str str n bool [ R str -- R ] )
