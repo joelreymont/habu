@@ -2112,6 +2112,9 @@ private
    SP SP $A0 ADDI, RET,
    done LBL, ;
 
+: BWRITE-ENTRY ( -- ) 9 0 MOVZ,  9 G-PUSH ;
+: BCLOSE-ENTRY ( -- ) 9 0 MOVZ,  9 G-PUSH ;
+
 \ The thunk's frame on C's stack: C's callee-saved set at [sp..$A0), the
 \ marshal frame CB-FRAME names (x0..x7, then d0..d7 from CB-FRAME-FLOATS),
 \ and the thunk's own state. Checked code may hold state in x21..x25 and
@@ -3994,6 +3997,8 @@ package ENGINE-EMIT
    s" ffi-call-7" [: 7 BFFI-CALL-K ;] FPRIM
    s" ffi-call-8" [: 8 BFFI-CALL-K ;] FPRIM
    s" task-entry" ['] BTASK-ENTRY FPRIM
+   s" write-entry" ['] BWRITE-ENTRY FPRIM
+   s" close-entry" ['] BCLOSE-ENTRY FPRIM
    s" dlopen-entry" ['] LIBC-OS:DLOPEN-ENTRY FPRIM
    s" dlsym-entry" ['] LIBC-OS:DLSYM-ENTRY FPRIM
    LBL LCALLBACKTHUNK !

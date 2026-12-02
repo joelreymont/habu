@@ -464,6 +464,56 @@ private
    entry X64CODE:LBL,  TASK-ENTRY,
    done X64CODE:LBL, ;
 
+\ A thread-pool work routine on the WRITE-ABI frame in rcx, which it leaves
+\ alone once DONE is set; the BOOL and GetLastError's code are 32 bits wide.
+: WRITE-ENTRY, ( -- )
+   RBX ASM-SINK ENC-PUSH
+   RBX RCX ASM-SINK ENC-MOV-RR
+   RAX RBX WRITE-ABI:OVL-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   RAX RBX WRITE-ABI:MOVED-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   RAX RBX WRITE-ABI:LEN-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   RAX RBX WRITE-ABI:DATA-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   RAX RBX WRITE-ABI:HANDLE-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   s" WriteFile" 5 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RBX WRITE-ABI:ANSWER-OFF MOV-STORE,
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RBX WRITE-ABI:CAUSE-OFF MOV-STORE,
+   RAX RBX WRITE-ABI:DONE-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   s" SetEvent" 1 WIN-CALL,
+   RBX ASM-SINK ENC-POP
+   RAX ZERO-REG,
+   RET, ;
+
+\ write-entry ( -- n ): the routine's address; the routine lies inside the
+\ row's record.
+: WRITE-ENTRY-BODY ( -- )
+   X64CODE:LBL X64CODE:LBL {: entry:label done:label :}
+   RAX entry MOVABS,  RAX PUSH,  done JMP,
+   entry X64CODE:LBL,  WRITE-ENTRY,
+   done X64CODE:LBL, ;
+
+\ A thread-pool wait callback on the WRITE-ABI frame in rcx, which it leaves
+\ alone once DONE is set, so the frame may then be freed.
+: CLOSE-ENTRY, ( -- )
+   RBX ASM-SINK ENC-PUSH
+   RBX RCX ASM-SINK ENC-MOV-RR
+   RAX RBX WRITE-ABI:HANDLE-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   s" CloseHandle" 1 WIN-CALL,
+   RAX RBX WRITE-ABI:DONE-OFF MOV-LOAD,  RAX ASM-SINK ENC-PUSH
+   s" SetEvent" 1 WIN-CALL,
+   RBX ASM-SINK ENC-POP
+   RET, ;
+
+\ close-entry ( -- n ): the routine's address; the routine lies inside the
+\ row's record.
+: CLOSE-ENTRY-BODY ( -- )
+   X64CODE:LBL X64CODE:LBL {: entry:label done:label :}
+   RAX entry MOVABS,  RAX PUSH,  done JMP,
+   entry X64CODE:LBL,  CLOSE-ENTRY,
+   done X64CODE:LBL, ;
+
 0 constant CBT-INTEGER
 $40 constant CBT-FLOATS
 CB-FRAME-STACK constant CBT-STACK
@@ -675,6 +725,8 @@ public
       [: FFI-CALL-ABI-BODY  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX PUSH, ;] PRIM ;
 : TASK, ( -- )
    s" task-entry" [: TASK-ENTRY-BODY ;] PRIM
+   s" write-entry" [: WRITE-ENTRY-BODY ;] PRIM
+   s" close-entry" [: CLOSE-ENTRY-BODY ;] PRIM
    X64CODE:LBL CB-THUNK-CELL !
    s" callback-entry" [: CALLBACK-ENTRY-BODY ;] PRIM
    CB-THUNK-HELPER, ;

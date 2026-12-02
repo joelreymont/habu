@@ -85,9 +85,11 @@ public
       15 of s" ReadFile" endof
       16 of s" GetLastError" endof
       17 of s" GetSystemTimeAsFileTime" endof
+      18 of s" SetEvent" endof
+      19 of s" CloseHandle" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-18 constant IMPORTS
+20 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )

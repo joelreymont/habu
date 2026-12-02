@@ -1171,6 +1171,8 @@ public
 
 : TASK, ( -- )
    s" task-entry" [: TASK-ENTRY-BODY ;] PRIM
+   s" write-entry" [: RAX ZERO-REG,  RAX PUSH, ;] PRIM
+   s" close-entry" [: RAX ZERO-REG,  RAX PUSH, ;] PRIM
    X64CODE:LBL CB-THUNK-CELL !
    s" callback-entry" [: CALLBACK-ENTRY-BODY ;] PRIM
    CB-THUNK-HELPER, ;

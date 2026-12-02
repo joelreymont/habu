@@ -777,6 +777,10 @@ EPRIM: sha256-blocks PE-PTR-N PE-IN PE-STR PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: ffi-call       PE-PTR-A PE-IN PE-N PE-IN PE-N PE-IN  PE-N PE-OUT
    ETRUSTED-ONLY EPRIM;
 EPPRIM: TASK task-entry PE-N PE-OUT ECLOSE-PRIVATE
+\ The native routines that run a Windows pipe write and close on the thread
+\ pool; only a Windows target calls them, so other seams answer 0.
+EPPRIM: OS-FILE write-entry PE-N PE-OUT ECLOSE-PRIVATE
+EPPRIM: OS-FILE close-entry PE-N PE-OUT ECLOSE-PRIVATE
 EPRIM: dlopen-entry PE-N PE-OUT EPRIM;
 EPRIM: dlsym-entry PE-N PE-OUT EPRIM;
 \ callback-entry answers the shared raw C thunk a compiler-owned stub branches to.

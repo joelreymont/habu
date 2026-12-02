@@ -10,23 +10,33 @@
 \ back unchanged: a surrogate pair is always the four-byte character it
 \ encodes, never two three-byte surrogates.
 \ A marked WRITE to an overlapped handle goes through the handle's write
-\ record, made at its first such write and freed at CLOSE, so a write that
-\ would wait stays in flight. The record's machine has the states IDLE,
-\ IN-FLIGHT and BROKEN. Any WRITE or POLL first observes an IN-FLIGHT write
-\ without waiting: ended well, IDLE; failed, BROKEN. IDLE takes a marked
-\ WRITE of up to PIPE-BYTES and answers the bytes: done at once it stays
-\ IDLE, pending it is IN-FLIGHT, failed with EPIPE it is BROKEN. IN-FLIGHT
-\ answers a marked WRITE EAGAIN; an unmarked WRITE or CLOSE waits for its
-\ end. BROKEN is final, since a server end whose client left gets no other:
-\ every WRITE answers EPIPE. POLL asking POLLOUT reports POLLOUT for IDLE
-\ and POLLERR for BROKEN, as Linux does for a write end with no reader, and
-\ waits on IN-FLIGHT's event after the reads'. CLOSE frees the record, so a
-\ CLOSE must not race a WRITE or POLL of the same handle, as on POSIX a
-\ closed descriptor's number may be reused at once.
+\ record, made at its first such write, so a write that would wait stays in
+\ flight. Windows cancels a pending write when the thread that started it
+\ exits, so the record's write starts on a thread-pool thread, which Windows
+\ does not end while I/O it started is pending: a task's end cancels nothing.
+\ The record's machine has the states IDLE, IN-FLIGHT, BROKEN and CLOSING.
+\ Any WRITE, POLL or CLOSE first frees each CLOSING record whose handle its
+\ wait has closed, then observes the handle's IN-FLIGHT write without
+\ waiting: ended well, IDLE; failed, BROKEN.
+\ IDLE takes a marked WRITE of up to PIPE-BYTES and answers the bytes: done
+\ at once it stays IDLE, pending it is IN-FLIGHT. A write that fails, or that
+\ Windows does not queue, answers its errno: EPIPE makes it BROKEN, any other
+\ leaves it IDLE. IN-FLIGHT answers a marked WRITE EAGAIN; an unmarked WRITE
+\ waits for its end. BROKEN is final, since a server end whose client left
+\ gets no other: every WRITE answers EPIPE.
+\ POLL asking POLLOUT reports POLLOUT for IDLE and POLLERR for BROKEN, as
+\ Linux does for a write end with no reader, and waits on IN-FLIGHT's event
+\ after the reads'. CLOSE takes the handle out of the table. It frees an
+\ IDLE or BROKEN record and closes the handle; IN-FLIGHT becomes CLOSING
+\ and CLOSE returns at once, a thread-pool wait closing the handle when the
+\ write ends (CLOSE waits for the end when Windows makes no wait). A write
+\ in flight when the process ends is lost; the bytes already in the pipe
+\ stay for the reader. A CLOSE must not race a WRITE or POLL of the same
+\ handle, as on POSIX a closed descriptor's number may be reused at once.
 \ STORAGE CLASS. TASK-LOCAL: CAUSE, POLL's slots and every call's buffers, in
 \ the running task's OS-FILE-ABI block. PROCESS-WIDE: the marked handles'
-\ table and their write records, under TABLE-LOCK, and PIPES, which one
-\ atomic add advances.
+\ table, their write records and the CLOSING records, under TABLE-LOCK, and
+\ PIPES, which one atomic add advances.
 \ CALLER-OWNED: every buffer and handle a word takes or answers. PREAD and
 \ PWRITE must not race a call that moves the same handle's file pointer.
 
@@ -69,6 +79,10 @@ FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
 FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: CANCEL-IO CancelIoEx ( n n -- i32 ) ;FUNCTION
 FUNCTION: IO-RESULT GetOverlappedResult ( n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: REGISTER-WAIT RegisterWaitForSingleObject ( ^u8 n n n n n -- i32 )
+;FUNCTION
+FUNCTION: UNREGISTER-WAIT UnregisterWait ( n -- i32 ) ;FUNCTION
+FUNCTION: QUEUE-WORK QueueUserWorkItem ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
@@ -458,7 +472,7 @@ variable HELD-COUNT
 : LOCKED ( R [ R -- S ] -- S )
    TABLE-LOCK SRW-LOCK  [: TABLE-LOCK SRW-UNLOCK ;] finally ;
 
-\ The words up to UNHOLD run holding TABLE-LOCK.
+\ The words up to MARKED? run holding TABLE-LOCK.
 \ The handle's index in HELD, or -1.
 : HELD-AT ( n -- n ) {: h :}
    HELD-COUNT @ 0 ?do i HELD @ h = if i unloop exit then loop -1 ;
@@ -488,7 +502,6 @@ variable HELD-COUNT
 : TABLE-MARK! ( n bool -- ) {: h on:bool :}
    on if 1 else 0 then h TABLE-ADD MARKS ! ;
 
-: UNHOLD ( n -- ^u8 ) [: TABLE-DROP ;] LOCKED ;
 : MARKED? ( n -- bool ) [: TABLE-MARKED? ;] LOCKED ;
 : MARK! ( n bool -- ) [: TABLE-MARK! ;] LOCKED ;
 
@@ -552,8 +565,12 @@ public
    ev ovl OVL-EVENT + LE:U64!
    ev 0<> ;
 
+private
+: OVL-EVENT@ ( ^u8 -- n ) OVL-EVENT + LE:U64@ ;
+
+public
 : OVL-CLOSE ( ^u8 -- ) {: ovl:^ :}
-   ovl OVL-EVENT + LE:U64@ CLOSE-HANDLE drop
+   ovl OVL-EVENT@ CLOSE-HANDLE drop
    0 ovl OVL-EVENT + LE:U64! ;
 
 \ Cancels handle n's read on the OVERLAPPED and waits for it to end, so the
@@ -606,42 +623,66 @@ private
 0 constant IDLE
 1 constant IN-FLIGHT
 2 constant BROKEN
+3 constant CLOSING
 
-\ A write record: its OVERLAPPED, its state, the DWORD its write moved and
-\ PIPE-BYTES of buffer.
+\ A write record: its OVERLAPPED, state, the DWORD its write moved, the thread
+\ pool's wait, the next CLOSING record, its WRITE-ABI frame, then the buffer.
 OVL-BYTES constant STATE-OFF
 STATE-OFF 1 cells + constant MOVED-OFF
-MOVED-OFF 1 cells + constant BUF-OFF
+MOVED-OFF 1 cells + constant WAIT-OFF
+WAIT-OFF 1 cells + constant LINK-OFF
+LINK-OFF 1 cells + constant FRAME-OFF
+FRAME-OFF WRITE-ABI:BYTES + constant BUF-OFF
 BUF-OFF PIPE-BYTES + constant REC-BYTES
 
+CAST: >LINK ( ^n -- ^^u8 )
 : REC-STATE ( ^u8 -- ^n ) STATE-OFF + cell-view ;
 : REC-MOVED ( ^u8 -- ^u8 ) MOVED-OFF + ;
+: REC-WAIT ( ^u8 -- ^u8 ) WAIT-OFF + ;
+: REC-NEXT ( ^u8 -- ^^u8 ) LINK-OFF + cell-view >LINK ;
 : REC-BUF ( ^u8 -- ^u8 ) BUF-OFF + ;
+\ The frame's cell at a WRITE-ABI offset.
+: REC-FRAME ( ^u8 n -- ^u8 ) FRAME-OFF + + ;
 
 $1000 constant MEM-COMMIT
 $2000 constant MEM-RESERVE
 $8000 constant MEM-RELEASE
 4 constant PAGE-READWRITE
 996 constant ERROR-IO-INCOMPLETE
+$FFFFFFFF constant INFINITE
+8 constant WT-EXECUTE-ONLY-ONCE
+$80 constant WT-EXECUTE-IN-PERSISTENT-THREAD
+\ The first CLOSING record, each linking the next.
+TYPED-VARIABLE CLOSINGS ^u8 SCRATCH-ONLY
 
 \ The address VirtualAlloc answered, as the pointer of the pages it made.
 CAST: MAPPED>PTR ( n -- ^u8 )
 
+\ NULL-PTR and the errno, the record's pages released.
+: UNMAPPED ( ^u8 n -- ^u8 n ) {: rec:^ e :}
+   rec 0 MEM-RELEASE VIRTUAL-FREE drop  NULL-PTR e ;
+
 \ A new IDLE write record and 0, or NULL-PTR and the errno. It is
 \ VirtualAlloc's own pages, which nothing moves while a write is in flight.
-: REC-NEW ( -- ^u8 n )
+\ Its frame's DONE is an auto-reset event and its data, moved and OVERLAPPED
+\ cells are the record's own.
+: REC-ALLOC ( -- ^u8 n )
    0 REC-BYTES MEM-COMMIT MEM-RESERVE or PAGE-READWRITE VIRTUAL-ALLOC
    {: at :}
    at 0= if FAILED nip NULL-PTR swap exit then
    at MAPPED>PTR {: rec:^ :}
-   rec OVL-OPEN 0= if
-      FAILED nip {: e :}
-      rec 0 MEM-RELEASE VIRTUAL-FREE drop
-      NULL-PTR e exit
-   then
+   rec OVL-OPEN 0= if rec FAILED nip UNMAPPED exit then
+   0 0 0 0 CREATE-EVENT {: done :}
+   done 0= if FAILED nip {: e :} rec OVL-CLOSE  rec e UNMAPPED exit then
+   done rec WRITE-ABI:DONE-OFF REC-FRAME LE:U64!
+   rec REC-BUF PTR>N rec WRITE-ABI:DATA-OFF REC-FRAME LE:U64!
+   rec REC-MOVED PTR>N rec WRITE-ABI:MOVED-OFF REC-FRAME LE:U64!
+   rec PTR>N rec WRITE-ABI:OVL-OFF REC-FRAME LE:U64!
    IDLE rec REC-STATE !  rec 0 ;
 
-: REC-FREE ( ^u8 -- ) dup OVL-CLOSE 0 MEM-RELEASE VIRTUAL-FREE drop ;
+: REC-FREE ( ^u8 -- ) {: rec:^ :}
+   rec WRITE-ABI:DONE-OFF REC-FRAME LE:U64@ CLOSE-HANDLE drop
+   rec OVL-CLOSE  rec 0 MEM-RELEASE VIRTUAL-FREE drop ;
 
 \ An IN-FLIGHT write observed without waiting.
 : REC-OBSERVE ( n ^u8 -- ) {: h rec:^ :}
@@ -654,19 +695,41 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 : REC-AWAIT ( n ^u8 -- ) {: h rec:^ :}
    h rec PTR>N rec REC-MOVED 1 IO-RESULT drop ;
 
-\ An IDLE record's write of up to PIPE-BYTES of data: the bytes it took and
-\ 0, or -1 and the errno.
+\ An IDLE record's write: the bytes it took and 0, or -1 and the errno. The
+\ caller's TABLE-LOCK spans WriteFile's return, never the write's end.
 : REC-START ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
    len PIPE-BYTES min {: take :}
    data rec REC-BUF take BYTE-COPY
-   h rec REC-BUF take rec REC-MOVED rec PTR>N WRITE-FILE 0<>
+   h rec WRITE-ABI:HANDLE-OFF REC-FRAME LE:U64!
+   take rec WRITE-ABI:LEN-OFF REC-FRAME LE:U64!
+   write-entry rec FRAME-OFF + WT-EXECUTE-IN-PERSISTENT-THREAD QUEUE-WORK 0=
+   if FAILED exit then
+   1 rec WRITE-ABI:DONE-OFF REC-FRAME PTR>N 0 INFINITE WAIT-ANY drop
+   rec WRITE-ABI:ANSWER-OFF REC-FRAME LE:U64@ 0<>
    if rec REC-MOVED LE:U32@ 0 exit then
-   FFI:ERRNO ERROR-IO-PENDING <> if
-      FAILED dup EPIPE = if BROKEN rec REC-STATE ! then exit
+   rec WRITE-ABI:CAUSE-OFF REC-FRAME LE:U64@ {: cause :}
+   cause ERROR-IO-PENDING <> if
+      -1 cause WIN>ERRNO dup EPIPE = if BROKEN rec REC-STATE ! then exit
    then
    IN-FLIGHT rec REC-STATE !  take 0 ;
 
-\ The words up to WRITE-EVENT run holding TABLE-LOCK.
+\ The words up to REAP run holding TABLE-LOCK.
+\ Whether close-entry has run: REC-START's wait takes write-entry's set of DONE.
+: REC-CLOSED? ( ^u8 -- bool )
+   1 swap WRITE-ABI:DONE-OFF REC-FRAME PTR>N 0 0 WAIT-ANY 0= ;
+
+\ The CLOSING record at link, unlinked and freed once its wait's callback has
+\ closed the handle: the next link.
+: REAP-AT ( ^^u8 -- ^^u8 ) {: link:^ :}
+   link @ {: rec:^ :}
+   rec REC-CLOSED? 0= if rec REC-NEXT exit then
+   rec REC-NEXT @ link !
+   rec REC-WAIT LE:U64@ UNREGISTER-WAIT drop
+   rec REC-FREE  link ;
+
+: TABLE-REAP ( -- )
+   CLOSINGS begin dup @ NULL-PTR <> while REAP-AT repeat drop ;
+
 \ The handle's record, observed, and its state; NULL-PTR and IDLE for none.
 : TABLE-OBSERVED ( n -- ^u8 n ) {: h :}
    h HELD-AT {: at :}
@@ -685,7 +748,7 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    at 0 < if NULL-PTR EBADF exit then
    at RECS @ {: rec:^ :}
    rec NULL-PTR <> if rec 0 exit then
-   REC-NEW {: made:^ e :}
+   REC-ALLOC {: made:^ e :}
    made at RECS !  made e ;
 
 : TABLE-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
@@ -700,8 +763,28 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 : TABLE-EVENT ( n -- n bool )
    TABLE-OBSERVED {: rec:^ state :}
    state IN-FLIGHT <> if 0 state BROKEN = exit then
-   rec OVL-EVENT + LE:U64@ false ;
+   rec OVL-EVENT@ false ;
 
+\ Makes the IN-FLIGHT record CLOSING, a thread-pool wait running close-entry
+\ on the frame when its write ends: false when Windows made no wait.
+: REC-CLOSING ( n ^u8 -- bool ) {: h rec:^ :}
+   h rec WRITE-ABI:HANDLE-OFF REC-FRAME LE:U64!
+   rec REC-WAIT rec OVL-EVENT@ close-entry rec FRAME-OFF + PTR>N
+   INFINITE WT-EXECUTE-ONLY-ONCE REGISTER-WAIT 0= if false exit then
+   CLOSING rec REC-STATE !
+   CLOSINGS @ rec REC-NEXT !  rec CLOSINGS !  true ;
+
+\ The handle out of the table: its record for REC-END, or NULL-PTR, and
+\ whether the handle is still to close.
+: TABLE-RELEASE ( n -- ^u8 bool ) {: h :}
+   TABLE-REAP
+   h TABLE-DROP {: rec:^ :}
+   rec NULL-PTR = if rec true exit then
+   h rec REC-OBSERVE
+   rec REC-STATE @ IN-FLIGHT <> if rec true exit then
+   h rec REC-CLOSING if NULL-PTR false else rec true then ;
+
+: REAP ( -- ) [: TABLE-REAP ;] LOCKED ;
 : WRITE-EVENT ( n -- n ) [: TABLE-EVENT drop ;] LOCKED ;
 
 \ An unmarked WRITE on an overlapped handle: its record's write in flight
@@ -713,15 +796,19 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    h data len [: GOT IO-OVL PTR>N WRITE-FILE 0<> ;]
    [: MOVED ;] TRANSFER ;
 
-\ Frees the handle's record, out of the table, once its write ends.
+\ Frees a record out of the table once its write ends.
 : REC-END ( n ^u8 -- ) {: h rec:^ :}
    rec NULL-PTR = if exit then
    rec REC-STATE @ IN-FLIGHT = if h rec REC-AWAIT then
    rec REC-FREE ;
 
-: RELEASE ( n -- ) dup UNHOLD REC-END ;
+\ Whether the handle is still to close.
+: RELEASE ( n -- bool ) {: h :}
+   h [: TABLE-RELEASE ;] LOCKED {: rec:^ open:bool :}
+   h rec REC-END  open ;
 
 : WRITE-CORE ( n str -- n n ) {: fd text:str :}
+   REAP
    fd HANDLE-OF {: h :}
    text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
    h OVERLAPPED? 0= if h data len GOT 0 WRITE-FILE 0<> MOVED exit then
@@ -734,9 +821,11 @@ public
 \ write(2) through libc: a failure's cause is in ERRNO.
 : WRITE-ERRNO ( n str -- n ) WRITE-CORE LIBC ;
 
-: CLOSE ( n -- ) HANDLE-OF dup RELEASE CLOSE-HANDLE drop ;
+: CLOSE ( n -- )
+   HANDLE-OF dup RELEASE if CLOSE-HANDLE drop else drop then ;
 : CLOSE-ERRNO ( n -- n )
-   HANDLE-OF dup RELEASE CLOSE-HANDLE 0<> OUTCOME LIBC ;
+   HANDLE-OF dup RELEASE 0= if drop 0 exit then
+   CLOSE-HANDLE 0<> OUTCOME LIBC ;
 
 private
 \ The stat64 layout's fields FS-ABI does not name.
@@ -1600,7 +1689,6 @@ CAST: >FLAG ( ^n -- ^bool )
    ARMED @ 0 ?do i DISARM-SLOT loop
    0 ARMED !  0 WRITES !  false SETTLED ! ;
 
-$FFFFFFFF constant INFINITE
 1000000 constant NS-PER-MS
 
 \ The ms left before the mono-ns deadline, rounded up; INFINITE for none.
@@ -1634,6 +1722,7 @@ public
 \ without end for a negative n. A pipe's read end PIPE made, and a write end
 \ whose write is in flight, is waited on; a file or device is always ready.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
+   REAP
    ms 0 < if -1 else ms NS-PER-MS * mono-ns + then {: deadline :}
    begin fds nfds deadline POLL-PASS 0= while drop repeat ;
 

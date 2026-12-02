@@ -823,6 +823,9 @@ private
       u
    then ;
 
+: CLOSE-STDIN-DONE ( n -- ) {: inu :}
+   IN-OFF @ inu >= if IN-W CLOSE-CELL then ;
+
 : BROKEN-STDIN? ( n -- bool ) {: events :}
    events FD:POLLERR and 0= 0= if 0 0= exit then
    events FD:POLLHUP and 0= 0= if 0 0= exit then
@@ -839,11 +842,10 @@ private
    IN-W @ src STR:DATA IN-OFF @ + chunk LEN>N >str OS-FILE:WRITE {: wrote :}
    wrote 0 < if exit then
    wrote chunk LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
-   IN-OFF @ wrote + IN-OFF ! ;
+   IN-OFF @ wrote + IN-OFF !
+   src STR:LEN CLOSE-STDIN-DONE ;
 
 public
-\ The end closes at the POLLOUT after its last byte, so the close waits on no
-\ write in flight.
 : WRITE-STDIN ( str -- ) {: src:str :}
    IN-W @ 0 < if exit then
    IN-OFF @ src STR:LEN >= if IN-W CLOSE-CELL exit then

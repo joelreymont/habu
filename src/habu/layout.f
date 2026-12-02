@@ -1112,6 +1112,21 @@ WIDE-B-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant END
 : BYTES ( -- n ) HB-TARGET-WINDOWS? if END exit then 0 ;
 ;package
 
+\ The frame write-entry and close-entry use on thread-pool threads: WriteFile's
+\ five arguments in order, then what the call left, then the event set last.
+package WRITE-ABI
+public
+0 constant HANDLE-OFF
+8 constant DATA-OFF
+16 constant LEN-OFF
+24 constant MOVED-OFF
+32 constant OVL-OFF
+40 constant ANSWER-OFF                  \ WriteFile's BOOL
+48 constant CAUSE-OFF                   \ GetLastError's code after it
+56 constant DONE-OFF
+64 constant BYTES
+;package
+
 \ A `defer NAME ( E )` in src/core/checker.f before the checker defines
 \ `trust-decl` and `checker-defer` cannot register itself, so the Habu loop's
 \ `defer` copies the qualified name and effect signature into a slot here;
