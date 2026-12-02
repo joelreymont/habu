@@ -564,31 +564,6 @@ public
 4 constant LOCK-NB
 8 constant LOCK-UN
 
-private
-\ The :habu-lock stream of the directory handle dir, named in WIDE-A after
-\ dir's final path and created when absent: its handle and 0, or -1 and the
-\ errno.
-: LOCK-STREAM ( n -- n n ) {: dir :}
-   dir WIDE-A WIDE-UNITS 0 FINAL-PATH {: len :}
-   len 0= if FAILED exit then
-   len WIDE-UNITS >= if -1 ENAMETOOLONG exit then
-   s\" :habu-lock\z" STR:DATA WIDE-A len 2 * + WIDE-UNITS len - >WIDE-CAP
-   {: bad :}
-   bad 0<> if -1 bad exit then
-   WIDE-A GENERIC-READ SHARE-ALL 0 OPEN-ALWAYS ATTR-NORMAL 0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
-   h 0 ;
-
-public
-\ A descriptor to FLOCK the directory by, links followed: its :habu-lock
-\ stream, since LockFileEx rejects a directory's handle.
-: OPEN-LOCK-DIR ( ^u8 -- n )
-   O-SEARCH O-DIRECTORY or 0 OPEN-CORE {: dir e :}
-   e 0<> if -1 e LIBC exit then
-   dir LOCK-STREAM {: h err :}
-   dir CLOSE-HANDLE drop
-   h err LIBC ;
-
 \ The HANDLE descriptor n names: 0, 1 and 2 name this process's standard
 \ input, output and error, 0 when it has none; any other value is itself.
 : HANDLE-OF ( n -- n ) {: v :}
@@ -1141,7 +1116,21 @@ $C00000BA constant IS-DIRECTORY
    status $FFFFFFFF and IS-DIRECTORY = if -1 EISDIR exit then
    -1 status STATUS>WIN WIN>ERRNO ;
 
+\ The :habu-lock stream of the directory handle dir, created when absent: its
+\ handle and 0, or -1 and the errno.
+: LOCK-STREAM ( n -- n n )
+   s\" :habu-lock\z" STR:DATA GENERIC-READ ATTR-NORMAL NT-OPEN-IF 0 OPEN-UNDER ;
+
 public
+\ A descriptor to FLOCK the directory by, links followed: its :habu-lock
+\ stream, since LockFileEx rejects a directory's handle.
+: OPEN-LOCK-DIR ( ^u8 -- n )
+   O-SEARCH O-DIRECTORY or 0 OPEN-CORE {: dir e :}
+   e 0<> if -1 e LIBC exit then
+   dir LOCK-STREAM {: h err :}
+   dir CLOSE-HANDLE drop
+   h err LIBC ;
+
 \ fstatat(2) into the stat64 layout, which the LIBC- readers read; the link
 \ itself under AT-NOFOLLOW.
 : STAT-AT ( n ^u8 ^u8 n -- n ) {: dir name:^ buf:^ flags :}

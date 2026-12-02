@@ -86,11 +86,15 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
       path STR:DATA over + c@ SEPARATOR? if exit then
       1+
    repeat ;
-\ Whether path's bytes from up to stop are a name: not empty, . or ..
+\ Whether path's bytes from up to stop are a name: not empty, . or .., nor
+\ on Windows holding :, where x:y names stream y of entry x.
 : A-COMPONENT? ( ^u8 n n -- bool ) {: path:^ from:n stop:n :}
    stop from - {: u:n :}
    u 0= if false exit then
    path from + {: name:^ :}
+   HB-TARGET-WINDOWS? if
+      name u >str [char] : STR:COUNT-CHAR 0<> if false exit then
+   then
    u 1 = if name c@ DOT <> exit then
    u 2 = if name c@ DOT = name 1 + c@ DOT = and 0= exit then
    true ;
@@ -252,9 +256,9 @@ public
 \ The walk starts at the path's root, or at . for a relative path; the returned
 \ descriptor is the caller's. The AT words borrow their anchor and reject
 \ absolute paths. An empty, negative or over-PATH-CAP path and an empty,
-\ repeated, trailing, . or .. component throw E-FS-PATH, a NUL E-FFI-NUL
-\ (.cache and a..b are ordinary names). A failed syscall leaves its errno in
-\ FS:ERRNO, a rejection 0.
+\ repeated, trailing, . or .. component, and on Windows one holding :, throw
+\ E-FS-PATH, a NUL E-FFI-NUL (.cache and a..b are ordinary names). A failed
+\ syscall leaves its errno in FS:ERRNO, a rejection 0.
 : OPEN-DIR ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
    0 CAUSE!
@@ -336,8 +340,8 @@ private
 
 public
 \ Descriptors are borrowed. A name empty, . or .., over PATH-CAP, or with a
-\ separator or NUL is EINVAL. FS:ERRNO: the errno, else 0. A rename names the
-\ source, then the target.
+\ separator, a NUL or on Windows a : is EINVAL. FS:ERRNO: the errno, else 0. A
+\ rename names the source, then the target.
 
 \ An existing target is EEXIST, both entries kept.
 : TRY-RENAME-NEW-AT ( fd str fd str -- bool )
