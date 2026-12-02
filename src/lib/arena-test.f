@@ -1226,7 +1226,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : START-WALK ( -- )
    0 PIECE-N !  0 SAVE-N !  0 RAN-N !  0 WANT-N !  0 CLOCK !
-   0 LAST-PEAK !  0 BOUND !
+   0 LAST-PEAK !  0 BOUND !  0 NEXT-ID !  0 NEXT-TAG !
    NODE-CAP 0 ?do i CLOSE-NODE loop
    ARENA:NEW 0 -1 OPEN-NODE ;
 
