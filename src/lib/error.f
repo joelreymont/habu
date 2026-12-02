@@ -805,7 +805,7 @@ generates: FAULT ( -- n )
 -9275 s" libcrypto rejected the keyed hash, or answered a digest of the wrong width" ERROR:FAULT E-CRYPTO-MAC
 -9277 s" an RS256 key whose encoding, import or validation was rejected" ERROR:CODE E-CRYPTO-KEY
 -9278 s" RS256 verification setup or operation failed" ERROR:FAULT E-CRYPTO-VERIFY
--9279 s" RS256 signing setup or generation failed" ERROR:FAULT E-CRYPTO-SIGN
+-9279 s" RS256 key generation, signing setup or signing failed" ERROR:FAULT E-CRYPTO-SIGN
 -9280 s" a word that needs the facility before INIT, or a second INIT without RELEASE" ERROR:CODE E-SIGNAL-STATE
 -9281 s" the published stub cells read zero: no baked stub, or not the main task" ERROR:FAULT E-SIGNAL-ABI
 -9282 s" a signal number outside the range sigaction installs" ERROR:CODE E-SIGNAL-NUMBER

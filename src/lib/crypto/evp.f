@@ -1,8 +1,9 @@
-\ crypto/evp.f - HMAC-SHA-256, RS256, AES-256-GCM, random bytes (RANDOM+)
-\ and a constant-time compare (SAME?) over OpenSSL 3's libcrypto. No key
-\ management: rotation, storage format, JWS serialization and key selection
-\ belong above it. A word that makes bytes appends them to the caller's
-\ vector; on failure COUNT is what it was and earlier bytes stay.
+\ crypto/evp.f - HMAC-SHA-256, RS256 signatures and keys, AES-256-GCM, random
+\ bytes (RANDOM+) and a constant-time compare (SAME?) over OpenSSL 3's
+\ libcrypto. It makes an RS256 key but keeps none: rotation, storage format,
+\ JWS serialization and key selection belong above it. A word that makes bytes
+\ appends them to the caller's vector; on failure COUNT is what it was and
+\ earlier bytes stay.
 \ SEAL appends a fresh random 12-byte nonce, the ciphertext, as long as the
 \ text, and the 16-byte tag. OPEN appends the text only when that tag checks
 \ under the key and the additional data: a changed byte of nonce, ciphertext,
@@ -15,8 +16,8 @@
 \ row; its out-parameter bytes, the MAC, the signature, the nonce and the tag
 \ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
 \ its text into room the vector makes at once, keeping a moved input's place,
-\ so an input may lie in the vector; RANDOM+ writes into such room too. Input
-\ spans are borrowed per call and nothing is kept between calls.
+\ so an input may lie in the vector; RANDOM+ and RS256-KEYGEN write into such
+\ room too. Input spans are borrowed per call and nothing is kept between calls.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/string.f
@@ -43,7 +44,7 @@ $800 constant RS256-MAX-BYTES             \ RSA 16384-bit signature
 
 private
 
-1 constant OSSL-OK                        \ every libcrypto call declared below answers 1 for success
+1 constant OSSL-OK                        \ a status-returning libcrypto call's success
 $7FFFFFFF constant MAX-SPAN               \ every length this package passes is a C int
 
 \ Nothing here dereferences a libcrypto handle, so each is n: every target's
@@ -61,6 +62,9 @@ FUNCTION: BN-FREE BN_free ( n -- ) ;FUNCTION
 FUNCTION: BN-BITS BN_num_bits ( n -- i32 ) ;FUNCTION
 FUNCTION: BN-COMPARE BN_ucmp ( n n -- i32 ) ;FUNCTION
 FUNCTION: BN-BIT? BN_is_bit_set ( n n -- i32 ) ;FUNCTION
+\ C writes the number over input 2, big-endian, left-padded to input 3's
+\ length, and answers that length.
+FUNCTION: BN-TO-BYTES BN_bn2binpad ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: PARAM-BLD-NEW OSSL_PARAM_BLD_new ( -- n ) ;FUNCTION
 FUNCTION: PARAM-BLD-FREE OSSL_PARAM_BLD_free ( n -- ) ;FUNCTION
 FUNCTION: PARAM-PUSH-BN OSSL_PARAM_BLD_push_BN ( n ^u8 n -- i32 ) ;FUNCTION
@@ -69,6 +73,10 @@ FUNCTION: PARAM-FREE OSSL_PARAM_free ( n -- ) ;FUNCTION
 FUNCTION: PKEY-CTX-FROM-NAME EVP_PKEY_CTX_new_from_name ( n ^u8 ^u8 -- n ) ;FUNCTION
 FUNCTION: PKEY-CTX-FROM-KEY EVP_PKEY_CTX_new_from_pkey ( n n ^u8 -- n ) ;FUNCTION
 FUNCTION: PKEY-CTX-FREE EVP_PKEY_CTX_free ( n -- ) ;FUNCTION
+FUNCTION: PKEY-KEYGEN-INIT EVP_PKEY_keygen_init ( n -- i32 ) ;FUNCTION
+FUNCTION: PKEY-RSA-BITS EVP_PKEY_CTX_set_rsa_keygen_bits ( n n -- i32 ) ;FUNCTION
+\ C stores the new key's handle in the cell at input 2.
+FUNCTION: PKEY-GENERATE EVP_PKEY_generate ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: PKEY-FROMDATA-INIT EVP_PKEY_fromdata_init ( n -- i32 ) ;FUNCTION
 FUNCTION: PKEY-FROMDATA EVP_PKEY_fromdata ( n ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: PKEY-FREE EVP_PKEY_free ( n -- ) ;FUNCTION
@@ -81,6 +89,14 @@ FUNCTION: PKEY-PUBLIC-CHECK EVP_PKEY_public_check ( n -- i32 ) ;FUNCTION
 FUNCTION: PKEY-PAIR-CHECK EVP_PKEY_pairwise_check ( n -- i32 ) ;FUNCTION
 FUNCTION: BIO-FROM-DATA BIO_new_mem_buf ( str -- n ) ;FUNCTION
 FUNCTION: BIO-FREE BIO_free ( n -- i32 ) ;FUNCTION
+FUNCTION: BIO-MEM BIO_s_mem ( -- n ) ;FUNCTION
+FUNCTION: BIO-NEW BIO_new ( n -- n ) ;FUNCTION
+FUNCTION: BIO-PENDING BIO_ctrl_pending ( n -- n ) ;FUNCTION
+\ C moves at most input 3's count of bytes over input 2 and answers how many.
+FUNCTION: BIO-READ BIO_read ( n ^u8 n -- i32 ) ;FUNCTION
+\ Inputs 3 to 7 name a cipher and a passphrase; zeros write the key
+\ unencrypted.
+FUNCTION: PEM-WRITE-P8 PEM_write_bio_PKCS8PrivateKey ( n n n n n n n -- i32 ) ;FUNCTION
 FUNCTION: PEM-READ PEM_read_bio_ex ( n ^u8 ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: CRYPTO-FREE CRYPTO_free ( n n n -- ) ;FUNCTION
 FUNCTION: CRYPTO-CLEAR-FREE CRYPTO_clear_free ( n n n n -- ) ;FUNCTION
@@ -169,6 +185,7 @@ STRUCTURE signer DERIVE addr
    FIELD bld n
    FIELD param n
    FIELD import-ctx n
+   FIELD gen-ctx n
    FIELD key n
    FIELD check-ctx n
    FIELD bio n
@@ -240,7 +257,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    0 PARAM-BLD-FREE 0 BN-FREE ;
 
 : RS-CLEAR ( -- )
-   0 0 0 0 0 0 0 0 0 0 0
+   0 0 0 0 0 0 0 0 0 0 0 0
    0 0 0 0 0 0 0 0 0 0 0 SIGNER-MAKE SIGNER ! ;
 
 : RS-OPEN ( -- )
@@ -259,6 +276,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    SIGNER SIGNER-PEM-HEADER @ 0 0 CRYPTO-FREE
    SIGNER SIGNER-PEM-LABEL @ 0 0 CRYPTO-FREE
    SIGNER SIGNER-BIO @ BIO-FREE drop
+   SIGNER SIGNER-GEN-CTX @ PKEY-CTX-FREE
    SIGNER SIGNER-IMPORT-CTX @ PKEY-CTX-FREE
    SIGNER SIGNER-PARAM @ PARAM-FREE
    SIGNER SIGNER-BLD @ PARAM-BLD-FREE
@@ -596,6 +614,52 @@ CAST: RS>BYTES ( n -- ^u8 )
    k msg RS-SIGN-INTO
    SIG-BUF k >str v VEC:APPEND ;
 
+2048 constant KEYGEN-BITS
+
+: RS-GENERATE ( -- )
+   0 RSA-NAME DEFAULT-PROPS PKEY-CTX-FROM-NAME
+   dup SIGNER SIGNER-GEN-CTX ! 0= if
+      s" EVP_PKEY_CTX_new_from_name failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-GEN-CTX @ PKEY-KEYGEN-INIT OSSL-OK <> if
+      s" EVP_PKEY_keygen_init failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-GEN-CTX @ KEYGEN-BITS PKEY-RSA-BITS OSSL-OK <> if
+      s" EVP_PKEY_CTX_set_rsa_keygen_bits failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-GEN-CTX @ SIGNER SIGNER-KEY BYTE-VIEW PKEY-GENERATE
+   OSSL-OK <> if s" EVP_PKEY_generate failed" E-SIGN FAILED then ;
+
+: RS-KEYGEN-WRITE ( n n ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: len:n k:n pem:^ modulus:^ :}
+   SIGNER SIGNER-MODULUS @ modulus k VEC:EXTEND SPAN:$ STR:DATA k BN-TO-BYTES
+   k <> if
+      s" BN_bn2binpad wrote the modulus at the wrong width" E-SIGN FAILED
+   then
+   SIGNER SIGNER-BIO @ pem len VEC:EXTEND SPAN:$ STR:DATA len BIO-READ
+   len <> if s" BIO_read read less than the PEM" E-SIGN FAILED then ;
+
+: RS-KEYGEN-RUN ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: pem:^ modulus:^ :}
+   RS-GENERATE
+   RS-KEY@ BN-NAME SIGNER SIGNER-MODULUS BYTE-VIEW PKEY-GET-BN OSSL-OK <> if
+      s" EVP_PKEY_get_bn_param failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-MODULUS @ BN-BITS 7 + 8 / {: k:n :}
+   BIO-MEM BIO-NEW dup SIGNER SIGNER-BIO ! 0= if
+      s" BIO_new failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-BIO @ RS-KEY@ 0 0 0 0 0 PEM-WRITE-P8 OSSL-OK <> if
+      s" PEM_write_bio_PKCS8PrivateKey failed" E-SIGN FAILED
+   then
+   SIGNER SIGNER-BIO @ BIO-PENDING {: len:n :}
+   pem VEC:COUNT {: pem-old:n :}
+   modulus VEC:COUNT {: modulus-old:n :}
+   [: len k pem modulus RS-KEYGEN-WRITE ;] catch {: rc:n :}
+   rc 0<> if
+      modulus modulus-old VEC:RESIZE pem pem-old VEC:RESIZE rc throw
+   then ;
+
 \ AES-256-GCM (NIST SP 800-38D). EVP_CipherInit_ex's last input is 1 to
 \ encrypt, 0 to decrypt; an update with input 2 zero takes additional data.
 FUNCTION: AES-256-GCM EVP_aes_256_gcm ( -- n ) ;FUNCTION
@@ -742,6 +806,14 @@ public
    RS-OPEN
    msg v
    [: RS-SIGN-RUN ;] [: RS-CLOSE ;] finally ;
+
+\ A new RSA-2048 key, exponent 65537 (libcrypto's default), appended: its PEM,
+\ unencrypted PKCS#8, to the first vector, its 256-byte modulus to the second.
+: RS256-KEYGEN ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: pem:^ modulus:^ :}
+   RS-OPEN
+   pem modulus
+   [: RS-KEYGEN-RUN ;] [: RS-CLOSE ;] finally ;
 
 \ The text sealed under a 32-byte key and the additional data, appended as
 \ nonce, ciphertext and tag.

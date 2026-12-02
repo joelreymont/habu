@@ -521,6 +521,60 @@ variable RSA-ISSUE-N
       3 SCRIPT-ARGV$ RSA-E 3 >str FS:WRITE-ALL
    then ;
 
+create RSA-MADE-E 1 c, 0 c, 1 c,
+
+: RSA-MADE-VERIFY? ( ^VEC:vector<u8> -- bool )
+   VEC:BYTES RSA-MADE-E 3 >str s" made" RSA-OUT RSA-BYTES >str
+   CRYPTO:RS256-VERIFY? ;
+
+\ Two made keys: the first's PEM signs, and only the first's modulus verifies.
+: RSA-KEYGEN-CASE ( -- )
+   s" a made key signs, verifies under its own modulus only, and is new" T-LABEL
+   NEW-VEC {: pem:^ :}  NEW-VEC {: modulus:^ :}
+   NEW-VEC {: other-pem:^ :}  NEW-VEC {: other:^ :}
+   pem modulus CRYPTO:RS256-KEYGEN
+   other-pem other CRYPTO:RS256-KEYGEN
+   modulus VEC:COUNT RSA-BYTES T=
+   other VEC:COUNT RSA-BYTES T=
+   modulus VEC:BYTES other VEC:BYTES STR:= TFALSE
+   pem VEC:BYTES s" made" RSA-OUT SIGN-TO RSA-BYTES T=
+   modulus RSA-MADE-VERIFY? TTRUE
+   other RSA-MADE-VERIFY? TFALSE
+   pem VEC:DELETE modulus VEC:DELETE other-pem VEC:DELETE other VEC:DELETE ;
+
+\ GROWTHLESS: heap blocks that never grow.
+TYPED-VARIABLE GROWTHLESS ALLOC:allocator
+
+: GRANT ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   HEAP:ALLOCATOR len ALLOC:BYTES drop ;
+
+: DENY ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ block:^ old:n new:n :}
+   E-MEM-SIZE throw ;
+
+: RELEASE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   HEAP:ALLOCATOR p ALLOC:FREE ;
+
+: ONE-BYTE ( ^ALLOC:allocator -- ^VEC:vector<u8> )
+   0 [type] u8 VEC:NEW {: v:^ :}  $A5 v VEC:PUSH c!  v ;
+
+\ A keygen whose vector cannot grow throws; both vectors keep their one byte.
+: KEYGEN-REJECTED ( ^ALLOC:allocator ^ALLOC:allocator -- )
+   {: pem-al:^ modulus-al:^ :}
+   pem-al ONE-BYTE {: pem:^ :}  modulus-al ONE-BYTE {: modulus:^ :}
+   [: pem modulus CRYPTO:RS256-KEYGEN ;] E-MEM-SIZE TTHROWSQ
+   pem VEC:COUNT 1 T=  modulus VEC:COUNT 1 T=
+   pem 0 VEC:AT c@ $A5 T=  modulus 0 VEC:AT c@ $A5 T=
+   pem VEC:DELETE modulus VEC:DELETE ;
+
+: RSA-KEYGEN-REJECTIONS ( -- )
+   s" a keygen whose modulus cannot grow leaves both vectors" T-LABEL
+   HEAP:ALLOCATOR GROWTHLESS KEYGEN-REJECTED
+   s" a keygen whose PEM cannot grow leaves both vectors" T-LABEL
+   GROWTHLESS HEAP:ALLOCATOR KEYGEN-REJECTED ;
+
 
 \ Two tasks repeatedly sign distinct messages under distinct private keys.
 \ They exercise the task-local ownership record and the FFI argument staging.
@@ -1328,6 +1382,7 @@ create LOG-TEXT LOG-CAP allot
    s" " s" " CRYPTO:SAME? TTRUE ;
 
 : RUN ( -- )
+   NULL-PTR [: GRANT ;] [: DENY ;] [: RELEASE ;] GROWTHLESS ALLOC:INIT
    RSA-VECTORS
    RSA-LARGE-VECTOR
    RSA-E3-VECTOR
@@ -1340,6 +1395,8 @@ create LOG-TEXT LOG-CAP allot
    RSA-SIGNATURE-CASES
    RSA-OUTPUT-CASES
    RSA-NONCE-TRIP
+   RSA-KEYGEN-CASE
+   RSA-KEYGEN-REJECTIONS
    MAC-VECTORS
    MAC-KEEPS
    GCM-VECTORS
