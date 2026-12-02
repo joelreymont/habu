@@ -60,7 +60,6 @@ FUNCTION: LIST-INIT InitializeProcThreadAttributeList ( n n n ^u8 -- i32 )
 FUNCTION: LIST-SET UpdateProcThreadAttribute ( ^u8 n n ^u8 n n n -- i32 )
 ;FUNCTION
 FUNCTION: LIST-DELETE DeleteProcThreadAttributeList ( ^u8 -- ) ;FUNCTION
-FUNCTION: MODULE-PATH GetModuleFileNameW ( n ^u8 n -- u32 ) ;FUNCTION
 FUNCTION: NAME-ORDER CompareStringOrdinal ( ^u8 n ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: PROCESS-ID GetProcessId ( n -- u32 ) ;FUNCTION
 
@@ -75,6 +74,10 @@ FUNCTION: CTRL-HANDLER SetConsoleCtrlHandler ( n n -- i32 ) ;FUNCTION
 FUNCTION: EXIT-PROCESS ExitProcess ( n -- ) ;FUNCTION
 FUNCTION: LAST-ERROR! SetLastError ( n -- ) ;FUNCTION
 FUNCTION: MODULE-BASE GetModuleHandleW ( n -- ^u8 ) ;FUNCTION
+\ The image's current pathname: process, flags, the name, its size in and out
+\ in UTF-16 units.
+FUNCTION: IMAGE-NAME QueryFullProcessImageNameW ( n n ^u8 ^u8 -- i32 )
+;FUNCTION
 
 LIBRARY ntdll.dll
 \ STATUS_SUCCESS, 0, when the view at the second address is of the file whose
@@ -575,23 +578,28 @@ public
    job CLOSE-HANDLE drop ;
 
 private
+122 constant SHORT-BUFFER               \ ERROR_INSUFFICIENT_BUFFER
+
 : SLASH ( ^u8 n -- ) {: buf:^ len :}
    len 0 ?do buf i + c@ 92 = if 47 buf i + c! then loop ;
 
-: MODULE ( ^u8 n ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ cap w:^ :}
-   0 w cap 1+ MODULE-PATH {: units :}
-   units 0= if FAILED exit then
-   units cap 1+ >= if cap exit then
-   w units buf cap OS-FILE:WIDE> {: len :}
+\ The area holds IMAGE-NAME's size at 0 and the name from 8.
+: IMAGE-PATH ( ^u8 n ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ cap w:^ :}
+   cap 1+ w LE:U32!
+   SELF 0 w 8 + w IMAGE-NAME 0= if
+      FFI:ERRNO SHORT-BUFFER = if cap exit then
+      FAILED exit
+   then
+   w 8 + w LE:U32@ buf cap OS-FILE:WIDE> {: len :}
    len 0 < if cap exit then
    buf len SLASH len ;
 
 public
-\ The running program's pathname in WTF-8 with `/` as the separator, into
-\ the buffer of the given capacity: its bytes, the capacity when it does not
-\ fit, or the cause negated.
+\ The running program's pathname, its current one after a rename, in WTF-8
+\ with `/` as the separator, into the buffer of the given capacity: its
+\ bytes, the capacity when it does not fit, or the cause negated.
 : OWN-PATH ( ^u8 n -- n )
-   dup WIDE-BYTES MEM:BYTES-ALLOC-LEN [: MODULE ;] MEM:WITH-BYTES ;
+   dup WIDE-BYTES 8 + MEM:BYTES-ALLOC-LEN [: IMAGE-PATH ;] MEM:WITH-BYTES ;
 
 private
 2 constant SIGINT
