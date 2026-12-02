@@ -9,6 +9,8 @@
 \ instant n - o has offset o is a reading. Two distinct readings are `twice`,
 \ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
 \ n - o2. Transitions closer than two days apart are outside this rule.
+\ EPOCH>LOCAL answers instant n's local date and time counted as if UTC: n
+\ plus the offset in effect at n.
 \ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
 \ ZONE frees its scratch on every path; no module state. PROCESS-WIDE: the
 \ Windows form's FUNCTION: rows; its per-call ICU cells live in
@@ -111,5 +113,8 @@ ENUM occurs DERIVE eq once twice never ;ENUM
    r1 if a a DATE-OCCURS:ONCE exit then
    r2 if b b DATE-OCCURS:ONCE exit then
    a b DATE-OCCURS:NEVER ;
+
+: EPOCH>LOCAL ( n ^zone -- n ) {: t:n z:^ :}
+   z t OFFSET-AT t + ;
 
 ;package

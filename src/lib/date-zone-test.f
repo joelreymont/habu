@@ -1,9 +1,10 @@
-\ date-zone-test.f - DATE:ZONE and DATE:LOCAL>EPOCH in child engines: GETENV
+\ date-zone-test.f - DATE:ZONE, DATE:LOCAL>EPOCH and DATE:EPOCH>LOCAL in
+\ child engines: GETENV
 \ reads the environment a process started with, so the TZDIR a case needs is
 \ set when its child starts. One child reads test/fixtures/zoneinfo, the other
 \ the host's database with TZDIR unset. A child prints a line per case, a
-\ local time's answer or a rejection's code and text, and its output is
-\ compared whole.
+\ local time's answer, an instant's local time or a rejection's code and text,
+\ and its output is compared whole.
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -26,8 +27,9 @@ CODEGEN:BUFFER WANT
 : W+ ( str -- )  WANT CODEGEN:APPEND-STRING ;
 : W-LINE ( -- )  10 WANT CODEGEN:APPEND-BYTE ;
 
-\ The child's words: AT prints a zone's answer for a local time, REJECTS the
-\ code and REASON text ZONE throws for a name.
+\ The child's words: AT prints a zone's answer for a local time, LOCAL-AT the
+\ local time of a UTC instant, REJECTS the code and REASON text ZONE throws
+\ for a name.
 : PRELUDE ( -- )
    PROG CODEGEN:RESET  WANT CODEGEN:RESET
    s" require src/lib/date.f" L+
@@ -46,6 +48,10 @@ CODEGEN:BUFFER WANT
    s"    {: first:n second:n o:DATE:occurs :}" L+
    s"    name type space o OCCURS$ type first UTC. second UTC. cr" L+
    s"    a ARENA:RELEASE ;" L+
+   s" : LOCAL-AT ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
+   s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
+   s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:EPOCH>LOCAL" L+
+   S\"    name type s\"  local\" type UTC. cr a ARENA:RELEASE ;" L+
    s" : REJECTS ( str -- ) {: name:str :}" L+
    s"    ARENA:NEW {: a:^ :}" L+
    s"    [: a name DATE:ZONE drop ;] catch {: code:n :}" L+
@@ -59,6 +65,13 @@ CODEGEN:BUFFER WANT
    S\" s\" " P+ name P+ S\" \" " P+
    y P# m P# d P# h P# mi P# s" AT" P+ P-LINE
    name W+ s"  " W+ want W+ W-LINE ;
+
+\ A UTC instant at a zone, and the local time the child must print for it.
+: INSTANT ( str n n n n n str -- )
+   {: name:str y:n m:n d:n h:n mi:n want:str :}
+   S\" s\" " P+ name P+ S\" \" " P+
+   y P# m P# d P# h P# mi P# s" LOCAL-AT" P+ P-LINE
+   name W+ s"  local " W+ want W+ W-LINE ;
 
 \ A name ZONE rejects; the REASON text it must state follows, ended by W-LINE.
 : REJECTS ( str -- ) {: name:str :}
@@ -116,7 +129,15 @@ CODEGEN:BUFFER WANT
    s" Europe/Berlin" 2040 3 25 2 30
    s" never 2040-03-25T01:30:00Z 2040-03-25T00:30:00Z" LOCAL
    s" Europe/Berlin" 2040 10 28 2 30
-   s" twice 2040-10-28T00:30:00Z 2040-10-28T01:30:00Z" LOCAL ;
+   s" twice 2040-10-28T00:30:00Z 2040-10-28T01:30:00Z" LOCAL
+   s" Europe/Berlin" 2026 1 15 11 0 s" 2026-01-15T12:00:00Z" INSTANT
+   s" Europe/Berlin" 2026 3 29 0 59 s" 2026-03-29T01:59:00Z" INSTANT
+   s" Europe/Berlin" 2026 3 29 1 0 s" 2026-03-29T03:00:00Z" INSTANT
+   s" Europe/Berlin" 2026 10 25 0 30 s" 2026-10-25T02:30:00Z" INSTANT
+   s" Europe/Berlin" 2026 10 25 1 30 s" 2026-10-25T02:30:00Z" INSTANT
+   s" Australia/Lord_Howe" 2026 10 3 15 45 s" 2026-10-04T02:45:00Z" INSTANT
+   s" Slim/Sydney" 2040 7 1 2 0 s" 2040-07-01T12:00:00Z" INSTANT
+   s" Slim/Tehran" 2026 6 1 7 30 s" 2026-06-01T12:00:00Z" INSTANT ;
 
 \ Slim/ holds what `zic -b slim` builds from slim.zi: no transition
 \ after 2008, so each answer here comes from the footer's rule.
