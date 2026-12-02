@@ -3,20 +3,21 @@
 \ deflate the whole stream, inflate at most the count it is given. A failure
 \ rethrows its code and leaves COUNT as it was, earlier bytes intact. The
 \ source must not lie in the vector's block: growing it may move the block.
-\ WITH-INFLATE-RAW lends a raw inflater its body feeds in pieces through
-\ INFLATE-STEP. libz allocates from init to the matching *End, which every
-\ path reaches.
+\ INFLATE-RAW-OPEN answers a raw inflater, fed in pieces through INFLATE-STEP,
+\ that INFLATE-CLOSE ends; WITH-INFLATE-RAW lends one to its body. libz
+\ allocates from init to the matching *End, which every path of a one-shot
+\ word and of WITH-INFLATE-RAW reaches.
 \ STORAGE CLASS. TASK-LOCAL: the one-shot words' z_stream and the overflow
 \ byte are TASK:+USER rows, cleared after every call, so no address survives
-\ into a saved image. SCOPE-OWNED: a WITH-INFLATE-RAW stream belongs to its
-\ scope, a MEM:WITH-RECORD record whose libz state lives in heap memory from
-\ open to end.
+\ into a saved image. CALLER-OWNED: an INFLATE-RAW-OPEN stream and its libz
+\ state live in heap memory until INFLATE-CLOSE.
 
 require src/lib/error.f
 require src/lib/le.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
-require src/lib/memory.f
+require src/lib/allocator.f
+require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
 
@@ -250,11 +251,6 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- u32 ) ;FUNCTION
 
 : RUN-BODY ( R ^zstream [ R ^zstream -- S ] -- S ) execute ;
 
-: INFLATE-SCOPE ( R ^zstream [ R ^zstream -- S ] -- S )
-   {: z:^ body :}
-   z RAW-WINDOW INFLATE-OPEN
-   z body [: RUN-BODY ;] [: z BYTE-VIEW C-INFLATE-END END-CHECK ;] finally ;
-
 public
 
 \ The finalized IEEE CRC-32 of bytes whose earlier part's CRC-32 is crc,
@@ -284,11 +280,26 @@ public
 \ preset dictionary is rejected.
 : INFLATE-FRAMED ( str ^VEC:vector<u8> n -- ) FRAMED-WINDOW INFLATE-FOR ;
 
-\ Runs the body on a stream opened as a raw inflater, window bits -15, and ends
-\ the stream when the body returns or throws; a failed open runs no body.
+\ A stream opened as a raw inflater, window bits -15; a failed open frees
+\ what it took.
+: INFLATE-RAW-OPEN ( -- ^zstream )
+   HEAP:ALLOCATOR [type] zstream ALLOC:NEW {: z:^ :}
+   [: z RAW-WINDOW INFLATE-OPEN ;] catch {: code:n :}
+   code 0<> if HEAP:ALLOCATOR z ALLOC:DELETE code throw then z ;
+
+\ Ends a stream INFLATE-RAW-OPEN answered and frees it, even when libz
+\ reports the end failed.
+: INFLATE-CLOSE ( ^zstream -- ) {: z:^ :}
+   z BYTE-VIEW C-INFLATE-END {: status:n :}
+   HEAP:ALLOCATOR z ALLOC:DELETE
+   status END-CHECK ;
+
+\ Runs the body on a raw inflater and ends it when the body returns or
+\ throws; a failed open runs no body.
 : WITH-INFLATE-RAW ( R [ R ^zstream -- S ] -- S )
    {: body :}
-   [type] zstream [: body INFLATE-SCOPE ;] MEM:WITH-RECORD ;
+   INFLATE-RAW-OPEN {: z:^ :}
+   z body [: RUN-BODY ;] [: z INFLATE-CLOSE ;] finally ;
 
 \ Answers the source bytes used, the bytes made and true at the stream's end,
 \ using no byte past it. 0 0 false: libz cannot move without more input or room.

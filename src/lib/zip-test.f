@@ -14,6 +14,9 @@ require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/property.f
+require src/lib/zlib.f
+require src/lib/vector.f
+require src/lib/heap.f
 
 package ZIP-TEST
 using ZIP
@@ -524,7 +527,7 @@ $10000 constant WIDE-COUNT
    BOUNDARY-BASE 6 1 BOUNDARY-BYTE 85 1 BOUNDARY-BYTE BOUNDARY-SAVE
    BOUNDARY-BAD-READ
    BOUNDARY-BASE 8 99 BOUNDARY-BYTE 87 99 BOUNDARY-BYTE BOUNDARY-SAVE
-   [: BOUNDARY-OPEN ;] E-OPEN TTHROWSQ ;
+   BOUNDARY-BAD-READ ;
 : BOUNDARY-READ-ERRORS ( -- )
    BOUNDARY-BASE 93 $52 BOUNDARY-BYTE BOUNDARY-SAVE
    BOUNDARY-BAD-READ BOUNDARY-BAD-CLOSE
@@ -640,7 +643,96 @@ $10000 constant WIDE-COUNT
    WIDE-BOUNDARY-BASE 2 $364 2 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
    WIDE-BOUNDARY-BASE 1 $366 4 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD ;
 
-\ Different member sizes expose a concurrent zip_stat_index scratch collision.
+\ A deflated member whose packed stream spans more than one 16 KiB refill:
+\ the high bytes of a 32-bit LCG, which deflate cannot shrink.
+$5000 constant INFLATED-LEN
+INFLATED-LEN $100 + constant INFLATED-ROOM
+create INFLATED-PLAIN INFLATED-LEN allot
+create INFLATED-OUT INFLATED-LEN allot
+create INFLATED-PACKED INFLATED-ROOM allot
+variable INFLATED-PACKED-LEN
+variable INFLATED-CRC
+
+: INFLATED-PLAIN$ ( -- str ) INFLATED-PLAIN INFLATED-LEN >str ;
+: INFLATED-NAME$ ( -- str ) s" big.bin" ;
+
+: INFLATED-SETUP ( -- )
+   1 INFLATED-LEN 0 ?do
+      1103515245 * 12345 + $FFFFFFFF and
+      dup 16 rshift $FF and INFLATED-PLAIN i + c!
+   loop drop
+   0 INFLATED-PLAIN$ ZLIB:CRC32-FEED INFLATED-CRC !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: packed:^ :}
+   INFLATED-PLAIN$ packed ZLIB:DEFLATE-RAW
+   packed VEC:BYTES {: bytes:str :}
+   bytes STR:LEN $4000 > TTRUE
+   bytes STR:LEN INFLATED-ROOM min {: len:n :}
+   bytes STR:DATA INFLATED-PACKED len BYTE-COPY len INFLATED-PACKED-LEN !
+   packed VEC:DELETE ;
+
+\ Method, CRC-32, both sizes and name length: the fields a local and a central
+\ header share, placed from the CRC at off.
+: INFLATED-FIELDS ( n n -- ) {: off:n size:n :}
+   8 off 6 - 2 BOUNDARY-NUM!
+   INFLATED-CRC @ off 4 BOUNDARY-NUM!
+   size off 4 + 4 BOUNDARY-NUM!
+   INFLATED-LEN off 8 + 4 BOUNDARY-NUM!
+   INFLATED-NAME$ STR:LEN off 12 + 2 BOUNDARY-NUM! ;
+
+\ The one-member archive in RAW whose records give packed size n, the bytes
+\ past the stream zero; answers its length.
+: INFLATED-ARCHIVE ( n -- n ) {: size:n :}
+   INFLATED-NAME$ {: name:str :}
+   30 name STR:LEN + {: data-at:n :}
+   data-at size + {: central:n :}
+   central 46 + name STR:LEN + {: end:n :}
+   end 22 + 0 ?do i 0 BOUNDARY-BYTE loop
+   $04034B50 0 4 BOUNDARY-NUM! 20 4 2 BOUNDARY-NUM!
+   14 size INFLATED-FIELDS
+   name STR:DATA RAW 30 + name STR:LEN BYTE-COPY
+   INFLATED-PACKED RAW data-at + INFLATED-PACKED-LEN @ size min BYTE-COPY
+   $02014B50 central 4 BOUNDARY-NUM! $314 central 4 + 2 BOUNDARY-NUM!
+   20 central 6 + 2 BOUNDARY-NUM!
+   central 16 + size INFLATED-FIELDS
+   name STR:DATA RAW central + 46 + name STR:LEN BYTE-COPY
+   $06054B50 end 4 BOUNDARY-NUM! 1 end 8 + 2 BOUNDARY-NUM!
+   1 end 10 + 2 BOUNDARY-NUM! 46 name STR:LEN + end 12 + 4 BOUNDARY-NUM!
+   central end 16 + 4 BOUNDARY-NUM!
+   end 22 + ;
+
+: INFLATED-PIECES ( ZIP:archive -- ) {: archive:ZIP:archive :}
+   archive archive 0 ENTRY ZIP:OPEN-ENTRY {: input:ZIP:input :}
+   0 begin dup INFLATED-LEN < while
+      dup {: off:n :}
+      input INFLATED-OUT off + INFLATED-LEN off - 7 min SPAN:MAKE ZIP:READ-IN
+      dup 0= if E-READ throw then +
+   repeat drop
+   input STREAM-BUF 1 SPAN:MAKE ZIP:READ-IN 0 T=
+   input ZIP:CLOSE-ENTRY
+   INFLATED-OUT INFLATED-LEN >str INFLATED-PLAIN$ T$= ;
+
+\ A throw is caught so that it fails under the case's label.
+: INFLATED-READS ( ZIP:archive -- ZIP:archive )
+   dup 0 INFLATED-PLAIN$ MEMBER= dup INFLATED-PIECES ;
+
+\ Block type 3, set by OR $06 on the first packed byte, is reserved.
+: INFLATED-MEMBER ( -- )
+   s" a deflated member past one refill reads whole and in 7-byte pieces"
+   T-LABEL
+   INFLATED-SETUP
+   INFLATED-PACKED-LEN @ INFLATED-ARCHIVE BOUNDARY-SAVE
+   BOUNDARY-PATH$ ZIP:OPEN {: archive:ZIP:archive :}
+   archive [: INFLATED-READS ;] catch 0 T= drop
+   archive ZIP:CLOSE
+   s" a deflated member truncated, padded or corrupt is E-READ" T-LABEL
+   INFLATED-PACKED-LEN @ 1- INFLATED-ARCHIVE BOUNDARY-SAVE BOUNDARY-BAD-READ
+   INFLATED-PACKED-LEN @ 1+ INFLATED-ARCHIVE BOUNDARY-SAVE BOUNDARY-BAD-READ
+   INFLATED-PACKED-LEN @ INFLATED-ARCHIVE
+   30 INFLATED-NAME$ STR:LEN + {: first:n :}
+   first RAW first + c@ $06 or BOUNDARY-BYTE BOUNDARY-SAVE BOUNDARY-BAD-READ
+   T-LABEL-CLEAR ;
+
+\ Two tasks read a stored and a deflated member at once through no shared scratch.
 : TASK-READ-ONE ( str n str str -- )
    {: path:str idx:n name:str data:str :}
    path ZIP:OPEN {: archive:ZIP:archive :}
@@ -916,7 +1008,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    FILE-CRC-CLOSE FILE-CRC-READ FILE-SIZE-ERRORS
    FILE-INPUT-RETIRE FILE-INSTALL-FAILURE
    BOUNDARY-OPEN-ERRORS BOUNDARY-READ-ERRORS BOUNDARY-DISAGREEMENT BOUNDARY-CURSORS
-   BOUNDARY-ZIP64-CASES COMPRESSED-SIZES WIDE-EOCD-CASES
+   BOUNDARY-ZIP64-CASES COMPRESSED-SIZES WIDE-EOCD-CASES INFLATED-MEMBER
    FILE-REPLACE TASK-READERS NAME-DECODING
    FS:CLEANUP-RUN T-REPORT ;
 

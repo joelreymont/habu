@@ -5,7 +5,6 @@ require src/lib/string.f
 require src/lib/zip.f
 require src/lib/zip-test-fixture.f
 require src/lib/test/assert.f
-require src/lib/zip-ffi.f
 require src/lib/zip-state.f
 require src/lib/zip-types.f
 require src/lib/task.f
@@ -49,7 +48,7 @@ TASK:SEMAPHORE LOCK-RELEASE
 
 
 \ A halt requested while disposal waits takes effect after the node is
-\ unregistered and freed, or its C object is discarded twice.
+\ unregistered and freed, or what it owns is released twice.
 : HOLD-ZIP-LOCK ( -- )
    STATE-GET
    1 LOCK-HELD atomic!

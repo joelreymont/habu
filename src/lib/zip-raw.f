@@ -1,7 +1,6 @@
-\ zip-raw.f - byte-preserving ZIP framing; libzip only decompresses members.
+\ zip-raw.f - byte-preserving ZIP framing.
 \ STORAGE CLASS. CALLER-OWNED: works on the archive handle's own buffers.
 \ TASK-LOCAL: the patch bytes, src/lib/zip-state.f's PATCH row.
-require src/lib/zip-ffi.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fd.f

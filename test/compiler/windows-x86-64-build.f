@@ -109,7 +109,7 @@ IMAGE-CAP BUFFER: IMAGE
 \ CALL-k passes; SPAWN's 10 and POW's floats are staged for ffi-call-abi and
 \ ffi-call-abi-r. FIVE's fifth argument is past Win64's four argument registers;
 \ DATE:ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float; EDITS
-\ reaches zip.dll's rows and the file calls a ZIP edit makes; the FS-LOCK calls
+\ reaches zlib1.dll's rows and the file calls a ZIP edit makes; the FS-LOCK calls
 \ reach the lock rows; STOPS, the console handler, pipe-state and ExitProcess
 \ rows signal.f calls.
 : PROGRAM-SRC ( -- str )

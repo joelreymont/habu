@@ -1,20 +1,21 @@
-\ zip.f - indexed ZIP reading and byte-preserving replacement; libzip
-\ (src/lib/zip-ffi.f) decompresses. Every word checks that the archive is live
-\ (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a member.
-\ ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes or report a libzip
-\ failure, and E-SIZE a caller's length too; a host fault ZIP sees keeps the
-\ host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO).
-\ STORAGE CLASS. TASK-LOCAL: libzip's stat record and the drain bytes,
-\ src/lib/zip-state.f's TASK:+USER rows. A handle owns its buffers, entries and inputs and has one task
-\ owner. PROCESS-WIDE: the identity registry and serial, src/lib/zip-state.f.
+\ zip.f - indexed ZIP reading and byte-preserving replacement; ZLIB inflates a
+\ deflated member. Every word checks that the archive
+\ is live (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a
+\ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
+\ a caller's length too; a host fault ZIP sees keeps the host's code
+\ (FS:MKTEMP's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
+\ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
+\ row. A handle owns its buffers, entries and inputs and has one task owner; an
+\ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
+\ src/lib/zip-state.f.
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/zip-raw.f
+require src/lib/zlib.f
 require src/lib/span.f
 require src/core/compile-reads.f
 require src/lib/fd.f
 require src/lib/ffi-abi.f
-require src/lib/zip-ffi.f
 require src/lib/zip-state.f
 require src/lib/zip-types.f
 require src/lib/utf8-scalar.f
@@ -68,13 +69,6 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    -1 node SOURCE-FD !
    fd OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then ;
 
-: NATIVE-STORED? ( ^n -- bool ) {: node:^ :}
-   node MEMBER-COUNT @ 0 ?do
-      node node i MEMBER-AT CENTRAL-PTR {: central:^ :}
-      central 8 + U16@ 1 and 0<>
-      central $A + U16@ 0<> or if false unloop exit then
-   loop true ;
-
 : OPEN-WORK ( ^n str n -- ^n str n )
    {: node:^ path:str flags:n :}
    flags node MODE !
@@ -90,11 +84,6 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    mapped NULL? if E-FS-IO throw then
    mapped node RAW-PTR !
    node PARSE-RAW
-   node NATIVE-STORED? 0= if
-      node SOURCE-PTR @ flags C-OPEN {: czip:^ :}
-      czip NULL? if E-OPEN throw then czip node OBJECT !
-      czip C-COUNT node MEMBER-COUNT @ <> if E-OPEN throw then
-   then
    node $10000 BUFFER-ALLOC node RAW-SCRATCH !
    node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
    if E-FS-IO throw then
@@ -177,33 +166,42 @@ create CP437-HIGH
    raw UTF8:VALID? if node raw BYTES-COPY exit then
    node raw CP437-COPY ;
 
-: MEMBER-SIZE ( ^n n -- n ) {: node:^ idx:n :}
-   node OBJECT @ NULL? if node idx MEMBER-AT PLAIN-SIZE @ exit then
-   node OBJECT @ idx STAT C-STAT 0 <> if E-READ throw then
-   STAT ENTRY-STAT-VALID @ STAT-SIZE-VALID and 0= if E-READ throw then
-   STAT ENTRY-STAT-SIZE @ dup SIZE-CHECK ;
+: MEMBER-SIZE ( ^n n -- n ) MEMBER-AT PLAIN-SIZE @ ;
+
+\ The central record's flags and method (APPNOTE 4.4.4, 4.4.5): flag bit 0
+\ marks an encrypted member, method 0 a stored one, 8 a deflated one.
+: MEMBER-KIND ( ^n ^n -- n ) {: owner:^ member:^ :}
+   member REPLACED? if 0 exit then
+   owner member CENTRAL-PTR {: central:^ :}
+   central 8 + U16@ 1 and 0<> if E-READ throw then
+   central $A + U16@ {: method:n :}
+   method 0= if 2 exit then
+   method 8 = if 3 exit then
+   E-READ throw ;
+
+: STREAM-OPEN ( ^n -- ^n ) {: node:^ :}
+   ZLIB:INFLATE-RAW-OPEN node INPUT-STREAM ! node ;
 
 : OPEN-INPUT ( ^n n -- input ) {: owner:^ idx:n :}
    owner idx MEMBER-AT {: member:^ :}
+   owner member MEMBER-KIND {: kind:n :}
    NEXT-ID {: ident:n :}
-   NODE-ALLOC {: node:^ :}
+   kind 3 = if INFLATE-NODE-ALLOC else NODE-ALLOC then {: node:^ :}
+   kind 3 = if
+      node [: STREAM-OPEN ;] catch {: code:n :}
+      drop code 0<> if node NODE-FREE code throw then
+   then
    ident node ID !
    owner node INPUT-OWNER !
    0 node INPUT-CRC !
+   kind node INPUT-KIND !
    member REPLACED? if
       member REPLACEMENT @ node INPUT-DATA !
       member REPLACE-LEN @ node INPUT-LEN !
       member REPLACE-CRC @ node INPUT-EXPECT !
    else
-      owner OBJECT @ NULL? if
-         member PAYLOAD-OFF @ node INPUT-PAYLOAD !
-         member PACKED-SIZE @ node INPUT-COMPRESSED !
-         2 node INPUT-KIND !
-      else
-         owner OBJECT @ idx C-FOPEN {: file:^ :}
-         file NULL? if node NODE-FREE E-READ throw then
-         file node INPUT-OBJECT !
-      then
+      member PAYLOAD-OFF @ node INPUT-PAYLOAD !
+      member PACKED-SIZE @ node INPUT-COMPRESSED !
       member PLAIN-SIZE @ node INPUT-LEN !
       owner member CENTRAL-PTR $10 + U32@ node INPUT-EXPECT !
    then
@@ -228,10 +226,42 @@ create CP437-HIGH
    node INPUT-KIND @ 2 = if
       node INPUT-OFF @ node INPUT-COMPRESSED @ <> if E-READ throw then
    then
+   node INPUT-KIND @ 3 = if
+      node INPUT-PHASE @ STREAM-ENDED <> if E-READ throw then
+      node INPUT-FED @ node INPUT-COMPRESSED @ <> if E-READ throw then
+      node INPUT-POS @ node INPUT-FILL @ <> if E-READ throw then
+   then
    node INPUT-KIND @ 1 <> if
       node INPUT-CRC @ node INPUT-EXPECT @ <> if E-READ throw then
    then
-   1 node INPUT-DONE ! ;
+   DONE node INPUT-PHASE ! ;
+
+: REFILL ( ^n -- ) {: node:^ :}
+   node INPUT-COMPRESSED @ node INPUT-FED @ - PACKED-ROOM min {: len:n :}
+   node INPUT-OWNER @ node INPUT-PAYLOAD @ node INPUT-FED @ + len
+      node INPUT-PACKED RAW-READ
+   node INPUT-FED @ len + node INPUT-FED !
+   0 node INPUT-POS ! len node INPUT-FILL ! ;
+
+\ Invalid deflate data is the member's bytes disagreeing with its records.
+: DATA-CODE ( n -- n ) dup ZLIB:E-DATA = if drop E-READ then ;
+
+: INFLATE-PIECE ( ^n ^u8 n -- n n bool ) {: node:^ dst:^ cap:n :}
+   node INPUT-STREAM @
+   node INPUT-PACKED node INPUT-POS @ + node INPUT-FILL @ node INPUT-POS @ - >str
+   dst cap SPAN:MAKE [: ZLIB:INFLATE-STEP ;] catch
+   dup 0<> if nip nip nip DATA-CODE throw then drop ;
+
+\ 0 at the stream's end or where libz cannot move on, which INPUT-END rejects.
+: INFLATE-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
+   begin node INPUT-PHASE @ LIVE = while
+      node INPUT-POS @ node INPUT-FILL @ = if node REFILL then
+      node dst cap INFLATE-PIECE {: used:n made:n end:bool :}
+      node INPUT-POS @ used + node INPUT-POS !
+      end if STREAM-ENDED node INPUT-PHASE ! then
+      made 0<> if made exit then
+      used 0= if 0 exit then
+   repeat 0 ;
 
 : INPUT-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
    node INPUT-KIND @ 1 = if
@@ -244,13 +274,9 @@ create CP437-HIGH
       node INPUT-OWNER @ SNAP-FD @ dst len
          node INPUT-PAYLOAD @ node INPUT-OFF @ + OS-FILE:PREAD exit
    then
-   node INPUT-DATA @ {: data:^ :}
-   data NULL? if
-      node INPUT-OBJECT @ dst cap C-FREAD
-   else
-      node INPUT-LEN @ node INPUT-OFF @ - cap min {: got:n :}
-      data node INPUT-OFF @ + dst got BYTE-COPY got
-   then ;
+   node INPUT-KIND @ 3 = if node dst cap INFLATE-BYTES exit then
+   node INPUT-LEN @ node INPUT-OFF @ - cap min {: got:n :}
+   node INPUT-DATA @ node INPUT-OFF @ + dst got BYTE-COPY got ;
 
 
 \ The most one read takes: macOS read and pread answer -1 (EINVAL) to a count
@@ -260,14 +286,13 @@ $7FFFFFFF constant PIECE-MAX
 
 : READ-INNER ( ^n SPAN:span<u8> -- n )
    {: node:^ dst :}
-   node INPUT-DONE @ 0<> if 0 exit then
+   node INPUT-PHASE @ DONE = if 0 exit then
    dst SPAN:$ {: whole:str :}
    whole STR:DATA whole STR:LEN PIECE-MAX min {: data:^ cap:n :}
    cap 0= if 0 exit then
    node data cap INPUT-BYTES {: got:n :}
-   \ A negative count is the host's for kinds 1 and 2; from C-FREAD it is
-   \ libzip's and does not tell the bytes from the host.
-   got 0 < if node INPUT-KIND @ 0= if E-READ throw then E-FS-IO throw then
+   \ Only kinds 1 and 2 answer a negative count: the host's.
+   got 0 < if E-FS-IO throw then
    got cap > if E-READ throw then
    got 0= if node INPUT-END 0 exit then
    node INPUT-OFF @ got SAFE+ dup node INPUT-LEN @ > if E-READ throw then
@@ -279,7 +304,7 @@ $7FFFFFFF constant PIECE-MAX
 
 : DISCARD-INPUT ( ^n -- n ) {: node:^ :}
    node UNREGISTER-INPUT
-   node CLOSE-INPUT-OBJECT
+   node CLOSE-INPUT
    node NODE-FREE ;
 
 : READ-IN-TRY ( ^n SPAN:span<u8> -- ^n SPAN:span<u8> ) {: node:^ dst :}
@@ -319,6 +344,7 @@ $7FFFFFFF constant PIECE-MAX
 : READ-COPY ( ^n n -- str ) {: node:^ idx:n :}
    node idx MEMBER-AT {: member:^ :}
    member REPLACED? if member REPLACEMENT @ member REPLACE-LEN @ >str exit then
+   node member MEMBER-KIND drop
    node idx MEMBER-SIZE {: len:n :}
    node len BUFFER-ALLOC {: buf:^ :}
    node idx OPEN-INPUT INPUT-NODE {: input:^ :}
@@ -360,8 +386,9 @@ public
 \ new output). Both copy the input once to a private snapshot in the temporary
 \ directory, so later changes to the input path change nothing. No end record
 \ is ZIP:E-OPEN; a snapshot that cannot be made keeps the host's code; either
-\ releases what it made, and there is no in-memory fallback. An all-stored
-\ unencrypted archive reads members from the snapshot; any other opens libzip.
+\ releases what it made, and there is no in-memory fallback. Members are read
+\ from the snapshot; an encrypted member, or one neither stored nor deflated,
+\ is ZIP:E-READ when read.
 : OPEN ( str -- archive ) READONLY-FLAG OPEN-CHECKED ;
 : EDIT ( str -- archive ) 0 OPEN-CHECKED ;
 : OPEN-FILE ( str -- archive ) OPEN ;
