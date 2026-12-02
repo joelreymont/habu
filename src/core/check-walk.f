@@ -4005,10 +4005,11 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    REPEAT drop
    last PE-LAST !  RES-TRUE ;
 
-\ A text's control bits beside the ones storing an effect derives from its rows.
+\ A text's control bits beside the ones storing an effect derives from its rows,
+\ and the symbol's CTL-RENDERS, an axiom a text written for another word lacks.
 : READ-FLAGS ( n n -- n )
    {: sym:n ctl:n :}
-   sym CTL-FLAGS-SYM  CTL-BARRIER EFFECT-EXTERNAL or  and
+   sym CTL-FLAGS-SYM  CTL-BARRIER EFFECT-EXTERNAL or CTL-RENDERS or  and
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER invert and  or ;
 
 \ Links record ix, sym's, with sym's newest effect and control entry. With no
