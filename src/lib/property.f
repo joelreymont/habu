@@ -7,31 +7,44 @@
 \ RND, once per case; a case fails when the property answers false or throws.
 \ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
 \ the report prints in place of the code.
+\
+\ A draw asks for a range lo..hi. Its rank is a value's distance from the
+\ range's simplest value: lo when lo >= 0, hi when hi <= 0, else 0, then
+\ 1, -1, 2, -2, ... out from zero, on along the longer side once the
+\ shorter one ends. A tape holds each draw's value with its range.
 \ A draw depends on MODE:
 \   PLAIN      from the LCG, nothing recorded; at load and after CHECK.
 \   DRAWING    from the LCG, appended to SEEN; while CHECK runs a case.
-\   REPLAYING  from the candidate tape TRY, held below the bound asked for and
-\              zero past its end, appended to SEEN; from the first failing
-\              case until CHECK returns.
+\   REPLAYING  the value at its place on the candidate tape TRY when the
+\              range asked for holds it, else the range's simplest value,
+\              appended to SEEN; from the first failing case until CHECK
+\              returns.
 \ CHECK catches every throw of the property and returns in PLAIN.
 \
 \ Reduction: BEST starts as the failing case's tape. Two passes repeat until a
 \ round changes nothing: delete drops each run of k draws, k from the largest
 \ power of two that fits down to 1, from the tape's end to its start; lower
-\ tries each draw at zero, else halves it toward the lowest value that still
-\ fails. A candidate replaces BEST only when the property fails and the tape
-\ it drew is shorter than BEST, or as long and lower at the first difference.
-\ That order has no infinite descent, so reduction ends. BEST is replayed
-\ last, so the note and the test's own state are those of the reported case.
+\ tries each draw at rank zero, else halves its rank toward the lowest that
+\ still fails. A candidate replaces BEST only when the property fails and the
+\ tape it drew is shorter than BEST, or as long and of lower rank at the first
+\ difference. That order has no infinite descent, so reduction ends. A value
+\ replays wherever its range still holds it, so a changed draw that picks a
+\ later draw's range, such as a coin, leaves that later value as it was.
+\ BEST is replayed last, so the note and the test's own state are those of the
+\ reported case.
 \
 \ A generator fed zeros ends and yields its simplest value: a repeat stops on
 \ a zero draw, and a list draws a continue flag before each element
-\ (`begin 24 PROP:RND% 0<> while ... repeat`), so deleting draws removes one
-\ element anywhere. A list whose length is drawn first reduces from its tail
-\ and by value. A draw that says where in what earlier draws built (a cut, an
-\ index, a count), or a part named by its position, changes meaning when an
-\ earlier part is deleted, so reduction stalls: draw it beside the part it
-\ concerns, from that part's own size.
+\ (`begin 24 PROP:RND% 0<> while ... repeat`). Deleting the tape's last draws
+\ drops or simplifies the list's last elements. Deleting a run of draws as
+\ long as one element's, flag included, drops one element wherever the run
+\ starts when the elements draw alike; runs are powers of two long, so only
+\ an element that takes a power of two of draws is sure to drop this way. A
+\ list whose length is drawn first reduces from its tail and by value. A draw
+\ that says where in what earlier draws built (a cut, an index, a count), or
+\ a part named by its position, changes meaning when an earlier part is
+\ deleted, so reduction stalls: draw it beside the part it concerns, from
+\ that part's own size.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
 \ source buffer are static; one task runs a property at a time.
@@ -84,20 +97,28 @@ variable MODE
 variable CODE
 variable CHANGED
 variable POS
-TYPED-VARIABLE SEEN-VEC ^VEC:vector<n>
-TYPED-VARIABLE BEST-VEC ^VEC:vector<n>
-TYPED-VARIABLE TRY-VEC ^VEC:vector<n>
+
+\ A draw on a tape: the value it gave and the range lo..hi it asked for.
+STRUCTURE draw DERIVE addr
+   FIELD val n
+   FIELD lo n
+   FIELD hi n
+;STRUCTURE
+
+TYPED-VARIABLE SEEN-VEC ^VEC:vector<draw>
+TYPED-VARIABLE BEST-VEC ^VEC:vector<draw>
+TYPED-VARIABLE TRY-VEC ^VEC:vector<draw>
 TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
 TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 
-: TAPE ( ^^VEC:vector<n> -- ^VEC:vector<n> )
+: TAPE ( ^^VEC:vector<draw> -- ^VEC:vector<draw> )
    {: cell:^ :}
-   cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] n VEC:NEW cell ! then
+   cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] draw VEC:NEW cell ! then
    cell @ ;
 
-: SEEN ( -- ^VEC:vector<n> ) SEEN-VEC TAPE ;
-: BEST ( -- ^VEC:vector<n> ) BEST-VEC TAPE ;
-: TRY ( -- ^VEC:vector<n> ) TRY-VEC TAPE ;
+: SEEN ( -- ^VEC:vector<draw> ) SEEN-VEC TAPE ;
+: BEST ( -- ^VEC:vector<draw> ) BEST-VEC TAPE ;
+: TRY ( -- ^VEC:vector<draw> ) TRY-VEC TAPE ;
 
 : TEXT ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
    {: cell:^ :}
@@ -107,16 +128,56 @@ TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 : NOTED ( -- ^VEC:vector<u8> ) NOTE-VEC TEXT ;
 : REASON ( -- ^VEC:vector<u8> ) REASON-VEC TEXT ;
 
-: COPY ( ^VEC:vector<n> ^VEC:vector<n> -- )
+: COPY-DRAW ( ^draw ^draw -- )
+   {: from:^ to:^ :}
+   from DRAW-VAL @ to DRAW-VAL !
+   from DRAW-LO @ to DRAW-LO !
+   from DRAW-HI @ to DRAW-HI ! ;
+
+: COPY ( ^VEC:vector<draw> ^VEC:vector<draw> -- )
    {: a:^ b:^ :}
    b a VEC:COUNT VEC:RESIZE
-   a VEC:COUNT 0 ?do a i VEC:AT @  b i VEC:AT ! loop ;
+   a VEC:COUNT 0 ?do a i VEC:AT  b i VEC:AT COPY-DRAW loop ;
 
-: SMALLER? ( ^VEC:vector<n> ^VEC:vector<n> -- bool )
+\ The value of rank k in lo..hi, lo < 0 < hi.
+: OUTWARD ( n n n -- n )
+   {: lo:n hi:n k:n :}
+   hi lo negate min {: side:n :}
+   k side 2 * > if
+      hi side > if k side - else side k - then exit
+   then
+   k 1 and 0<> if k 1+ 2 / else k 2 / negate then ;
+
+\ The rank of v in lo..hi, lo < 0 < hi.
+: INWARD ( n n n -- n )
+   {: lo:n hi:n v:n :}
+   hi lo negate min {: side:n :}
+   v abs side > if v abs side + exit then
+   v 0 > if v 2 * 1- else v -2 * then ;
+
+\ The value of rank k in lo..hi.
+: RANKED ( n n n -- n )
+   {: lo:n hi:n k:n :}
+   lo 0 >= if lo k + exit then
+   hi 0 <= if hi k - exit then
+   lo hi k OUTWARD ;
+
+\ The rank of v in lo..hi.
+: RANK ( n n n -- n )
+   {: lo:n hi:n v:n :}
+   lo 0 >= if v lo - exit then
+   hi 0 <= if hi v - exit then
+   lo hi v INWARD ;
+
+: RANK@ ( ^draw -- n )
+   {: d:^ :}
+   d DRAW-LO @  d DRAW-HI @  d DRAW-VAL @ RANK ;
+
+: SMALLER? ( ^VEC:vector<draw> ^VEC:vector<draw> -- bool )
    {: a:^ b:^ :}
    a VEC:COUNT b VEC:COUNT <> if a VEC:COUNT b VEC:COUNT < exit then
    a VEC:COUNT 0 ?do
-      a i VEC:AT @  b i VEC:AT @ {: x:n y:n :}
+      a i VEC:AT RANK@  b i VEC:AT RANK@ {: x:n y:n :}
       x y <> if x y < unloop exit then
    loop false ;
 
@@ -159,46 +220,46 @@ private
    bound PROP-SEED-MASK 1+ <= if MIXED bound mod exit then
    MIXED 32 lshift  MIXED 1 lshift xor  MIXED xor  bound mod ;
 
-: REPLAYED ( n -- n )
-   {: bound:n :}
+: REPLAYED ( n n -- n )
+   {: lo:n hi:n :}
    SEEN VEC:COUNT {: at:n :}
-   at TRY VEC:COUNT < if TRY at VEC:AT @ bound 1- min else 0 then ;
+   at TRY VEC:COUNT < if
+      TRY at VEC:AT DRAW-VAL @ {: v:n :}
+      v lo >=  v hi <=  and if v exit then
+   then
+   lo hi 0 RANKED ;
 
-: KEPT ( n -- n )
-   MODE @ PLAIN <> if dup SEEN VEC:PUSH ! then ;
+: KEPT ( n n n -- n )
+   {: v:n lo:n hi:n :}
+   MODE @ PLAIN <> if
+      SEEN VEC:PUSH {: d:^ :}
+      v d DRAW-VAL !  lo d DRAW-LO !  hi d DRAW-HI !
+   then v ;
+
+\ One draw from lo..hi; fresh, the value of the rank FRESH gives.
+: DRAWN ( n n -- n )
+   {: lo:n hi:n :}
+   hi lo - 1+ {: size:n :}
+   size 0 <= if E-PROP-GENERATOR throw then
+   MODE @ REPLAYING = if
+      lo hi REPLAYED
+   else
+      lo hi size FRESH RANKED
+   then lo hi KEPT ;
 
 public
 
 : RND ( -- n )
-   MODE @ REPLAYING = if PROP-SEED-MASK 1+ REPLAYED else STEP then KEPT ;
+   MODE @ REPLAYING = if 0 PROP-SEED-MASK REPLAYED else STEP then
+   0 PROP-SEED-MASK KEPT ;
 
-: RND% ( n -- n ) {: bound:n :}
-   bound 0 <= if E-PROP-GENERATOR throw then
-   MODE @ REPLAYING = if bound REPLAYED else bound FRESH then KEPT ;
+: RND% ( n -- n ) 1- 0 swap DRAWN ;
 
-private
-
-\ Value k of lo..hi, lo < 0 < hi, counted out from zero: 0, 1, -1, 2,
-\ -2, ..., then on along the longer side once the shorter one ends.
-: OUTWARD ( n n n -- n )
-   {: lo:n hi:n k:n :}
-   hi lo negate min {: side:n :}
-   k side 2 * > if
-      hi side > if k side - else side k - then exit
-   then
-   k 1 and 0<> if k 1+ 2 / else k 2 / negate then ;
-
-public
-
-\ A value from lo to hi inclusive from one RND% draw. A lower draw gives
-\ a value nearer zero, so reduction moves the value toward zero.
+\ A value from lo to hi inclusive from one draw.
 : BETWEEN ( n n -- n )
    {: lo:n hi:n :}
    lo hi > if E-PROP-GENERATOR throw then
-   hi lo - 1+ RND% {: k:n :}
-   lo 0 >= if lo k + exit then
-   hi 0 <= if hi k - exit then
-   lo hi k OUTWARD ;
+   lo hi DRAWN ;
 
 private
 
@@ -328,7 +389,7 @@ private
    {: at:n k:n :}
    TRY 0 VEC:RESIZE
    BEST VEC:COUNT 0 ?do
-      i at <  i at k + >=  or if BEST i VEC:AT @  TRY VEC:PUSH ! then
+      i at <  i at k + >=  or if BEST i VEC:AT  TRY VEC:PUSH COPY-DRAW then
    loop ;
 
 : DELETE-BY ( [ -- bool ] n -- )
@@ -344,22 +405,23 @@ private
    1 begin dup 2 * BEST VEC:COUNT <= while 2 * repeat
    begin dup 0 > while p over DELETE-BY  2 / repeat drop ;
 
-\ TRY becomes BEST with draw n set to n.
+\ TRY becomes BEST with draw n set to the value of rank n in its range.
 : WITH ( n n -- )
-   {: at:n v:n :}
-   BEST TRY COPY  v TRY at VEC:AT ! ;
+   {: at:n k:n :}
+   BEST TRY COPY  TRY at VEC:AT {: d:^ :}
+   d DRAW-LO @  d DRAW-HI @  k RANKED  d DRAW-VAL ! ;
 
 : GAP? ( n n -- bool )
    {: at:n lo:n :}
-   at BEST VEC:COUNT < if BEST at VEC:AT @ lo - 1 > else false then ;
+   at BEST VEC:COUNT < if BEST at VEC:AT RANK@ lo - 1 > else false then ;
 
 : LOWER ( [ -- bool ] n -- )
    {: p at:n :}
    at BEST VEC:COUNT >= if exit then
-   BEST at VEC:AT @ 0= if exit then
+   BEST at VEC:AT RANK@ 0= if exit then
    at 0 WITH  p ACCEPT? drop
    0 begin at over GAP? while
-      dup BEST at VEC:AT @ + 2 / {: lo:n mid:n :}
+      dup BEST at VEC:AT RANK@ + 2 / {: lo:n mid:n :}
       at mid WITH  p ACCEPT? if lo else mid then
    repeat drop ;
 
