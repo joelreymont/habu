@@ -14,20 +14,21 @@
 \ flight. Windows cancels a pending write when the thread that started it
 \ exits, so a write that may wait starts on a thread-pool thread, which
 \ Windows does not end while I/O it started is pending: a task's end cancels
-\ nothing. The record keeps an estimate of the pipe's room, and a write
-\ that fits it does not wait, so the calling thread makes it.
+\ nothing. The record keeps an estimate of the pipe's room, and a write of 1
+\ or more bytes that fits it does not wait, so the calling thread makes it.
 \ The record's machine has the states IDLE, IN-FLIGHT, BROKEN and CLOSING.
 \ Any WRITE, POLL or CLOSE first frees each CLOSING record whose handle its
 \ wait has closed, then observes the handle's IN-FLIGHT write without
 \ waiting: ended well, IDLE; failed, BROKEN.
 \ IDLE takes a marked WRITE of n bytes and answers the bytes moved. When n
 \ does not fit the estimate, the estimate becomes the pipe's write quota, 0
-\ when Windows does not answer it. Above 0, the calling thread writes as
-\ many of the n bytes as the estimate holds, waiting for one Windows queues
-\ anyway, and the record stays IDLE. At 0 the thread pool writes up to
-\ PIPE-BYTES: done at once it stays IDLE, pending it is IN-FLIGHT. A write
-\ that fails, or that Windows does not queue, answers its errno: EPIPE makes
-\ it BROKEN, any other leaves it IDLE. IN-FLIGHT answers a marked WRITE
+\ when Windows does not answer it. When n is above 0 and fits, the calling
+\ thread writes all n bytes, waiting for one Windows leaves pending anyway,
+\ and the record stays IDLE. Else the estimate empties and the thread pool
+\ writes up to PIPE-BYTES: done at once it stays IDLE, pending it is
+\ IN-FLIGHT. A write that fails, or that the pool does not take, answers its
+\ errno: EPIPE makes it BROKEN, any other leaves it IDLE. An unmarked WRITE
+\ empties the estimate in every state. IN-FLIGHT answers a marked WRITE
 \ EAGAIN; an unmarked WRITE waits for its end. BROKEN is final, since a pipe
 \ whose reader left gets no other: every WRITE answers EPIPE.
 \ POLL asking POLLOUT reports POLLOUT for IDLE and POLLERR for BROKEN, as
@@ -717,7 +718,7 @@ CAST: >LINK ( ^n -- ^^u8 )
 : REC-WAIT ( ^u8 -- ^u8 ) WAIT-OFF + ;
 : REC-NEXT ( ^u8 -- ^^u8 ) LINK-OFF + cell-view >LINK ;
 \ The room estimate, at most the bytes the pipe has room for: the reader only
-\ raises the room, and only the record's writes lower it.
+\ raises the room, and every write lowers the estimate or empties it.
 : REC-ROOM ( ^u8 -- ^n ) ROOM-OFF + cell-view ;
 : REC-BUF ( ^u8 -- ^u8 ) BUF-OFF + ;
 \ The frame's cell at a WRITE-ABI offset.
@@ -779,10 +780,10 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 : REC-FAILED ( ^u8 n -- n n ) {: rec:^ cause :}
    -1 cause WIN>ERRNO dup EPIPE = if BROKEN rec REC-STATE ! then ;
 
-\ An IDLE record's write on the thread pool: the bytes it took and 0, or -1
-\ and the errno. The caller's TABLE-LOCK spans WriteFile's return, never the
-\ write's end.
+\ An IDLE record's pool write: the bytes it took and 0, or -1 and the errno.
+\ The caller's TABLE-LOCK spans WriteFile's return, never the write's end.
 : REC-START ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
+   0 rec REC-ROOM !
    len PIPE-BYTES min {: take :}
    data rec REC-BUF take BYTE-COPY
    h rec WRITE-ABI:HANDLE-OFF REC-FRAME LE:U64!
@@ -796,33 +797,35 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    cause ERROR-IO-PENDING <> if rec cause REC-FAILED exit then
    IN-FLIGHT rec REC-STATE !  take 0 ;
 
-\ An IDLE record's write of bytes the room estimate holds, on this thread:
-\ the bytes it moved and 0, or -1 and the errno.
+\ An IDLE record's write of bytes the room estimate holds, on this thread: the
+\ bytes moved and 0, or -1 and the errno. TABLE-LOCK spans the write's end.
 : REC-INLINE ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
-   h data len rec REC-MOVED rec PTR>N WRITE-FILE 0<>
-   FFI:ERRNO ERROR-IO-PENDING = or
-   if h rec PTR>N rec REC-MOVED 1 IO-RESULT 0<> else false then
+   h data len rec REC-MOVED rec PTR>N WRITE-FILE 0= if
+      FFI:ERRNO ERROR-IO-PENDING <> if rec FFI:ERRNO REC-FAILED exit then
+      0 rec REC-ROOM !
+   then
+   h rec PTR>N rec REC-MOVED 1 IO-RESULT
    0= if rec FFI:ERRNO REC-FAILED exit then
    rec REC-MOVED LE:U32@ {: moved :}
-   rec REC-ROOM @ moved - rec REC-ROOM !  moved 0 ;
+   rec REC-ROOM @ moved - 0 max rec REC-ROOM !  moved 0 ;
 
 24 constant PIPE-LOCAL-INFO             \ FilePipeLocalInformation
 40 constant PIPE-LOCAL-BYTES
 28 constant WRITE-QUOTA-OFF             \ its WriteQuotaAvailable, a ULONG
 
-\ The free bytes of the pipe's buffer the write end h sees, or 0 when
-\ Windows does not answer, as for a file or a pipe's server end.
+\ A lower bound on the bytes a write to h takes without waiting; 0 when
+\ Windows does not answer, as for a file.
 : WRITE-QUOTA ( n -- n )
    IOSB INFO PIPE-LOCAL-BYTES PIPE-LOCAL-INFO QUERY-FILE 0<>
    if 0 exit then
    INFO WRITE-QUOTA-OFF + LE:U32@ ;
 
-\ The bytes of len an IDLE record writes inline: all when the room estimate
-\ holds them, else as many as the write quota, which becomes the estimate.
+\ The bytes of len an IDLE record writes inline: all when the room estimate,
+\ refreshed from the write quota when short, holds them, else 0.
 : REC-FIT ( n ^u8 n -- n ) {: h rec:^ len :}
    len rec REC-ROOM @ <= if len exit then
    h WRITE-QUOTA {: quota :}
-   quota rec REC-ROOM !  len quota min ;
+   quota rec REC-ROOM !  len quota <= if len else 0 then ;
 
 \ The words up to REAP run holding TABLE-LOCK.
 \ Whether close-entry has run: REC-START's wait takes write-entry's set of DONE.
@@ -852,6 +855,15 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 
 \ Whether the handle's record is BROKEN.
 : TABLE-BROKEN? ( n -- bool ) TABLE-OBSERVED nip BROKEN = ;
+
+\ TABLE-OBSERVED for an unmarked write, which the room estimate cannot see.
+: TABLE-UNMARKED ( n -- ^u8 n ) TABLE-OBSERVED {: rec:^ state :}
+   rec NULL-PTR <> if 0 rec REC-ROOM ! then  rec state ;
+
+\ Empties the estimate in the start's hold, so no quota refresh falls between.
+: UNMARKED-START ( n ^u8 n -- bool ) {: h data:^ len :}
+   h TABLE-UNMARKED drop drop
+   h data len GOT IO-OVL PTR>N WRITE-FILE 0<> ;
 
 \ The handle's record, made at its first marked WRITE, and 0; or NULL-PTR
 \ and the errno.
@@ -903,11 +915,10 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 \ An unmarked WRITE on an overlapped handle: its record's write in flight
 \ is waited for, and one that failed answers EPIPE.
 : WAITED-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
-   h [: TABLE-OBSERVED ;] LOCKED {: rec:^ state :}
+   h [: TABLE-UNMARKED ;] LOCKED {: rec:^ state :}
    state IN-FLIGHT = if h rec REC-AWAIT then
    h [: TABLE-BROKEN? ;] LOCKED if -1 EPIPE exit then
-   h data len [: GOT IO-OVL PTR>N WRITE-FILE 0<> ;]
-   [: MOVED ;] TRANSFER ;
+   h data len [: [: UNMARKED-START ;] LOCKED ;] [: MOVED ;] TRANSFER ;
 
 \ Frees a record out of the table once its write ends.
 : REC-END ( n ^u8 -- ) {: h rec:^ :}
@@ -926,12 +937,12 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    REAP
    fd HANDLE-OF {: h :}
    text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
+   h MARKED? if h data len [: TABLE-WRITE ;] LOCKED exit then
    h OVERLAPPED? 0= if
       h data len GOT 0 WRITE-FILE 0<> MOVED {: rc e :}
       e 0= rc 0= and len 0<> and if -1 EAGAIN exit then
       rc e exit
    then
-   h MARKED? if h data len [: TABLE-WRITE ;] LOCKED exit then
    h data len WAITED-WRITE ;
 
 public
@@ -1773,9 +1784,8 @@ variable PIPES                          \ the pipe names this process made
    FFI:ERRNO {: code :}
    code ERROR-ACCESS-DENIED = code ERROR-PIPE-BUSY = or ;
 
-\ A new pipe's server end, with the flags given, its name in WIDE-A, and 0;
-\ or -1 and the errno. A name an instance outside this process holds moves
-\ on to the next.
+\ A new pipe's server end with the flags given, named in WIDE-A, and 0; or -1
+\ and the errno. A name another process's instance holds moves on to the next.
 : NEW-PIPE ( n -- n n ) {: flags :}
    begin
       1 PIPES atomic-add 1+ PIPE-WIDE {: e :}
@@ -1786,9 +1796,8 @@ variable PIPES                          \ the pipe names this process made
       NAME-TAKEN? 0= if FAILED exit then
    again ;
 
-\ The read end, the server end with the first flags given, the write end,
-\ the client end with the second, and 0; or -1 -1 and the errno negated.
-\ Neither is inherited. A server end is denied a query of the write quota.
+\ The server read end with the first flags, the client write end, which alone
+\ answers WRITE-QUOTA, with the second; and 0, or -1 -1 and the errno negated.
 : PIPE-ENDS ( n n -- n n n ) {: srv-flags cli-flags :}
    srv-flags NEW-PIPE {: srv e :}
    e 0<> if -1 -1 e negate exit then
