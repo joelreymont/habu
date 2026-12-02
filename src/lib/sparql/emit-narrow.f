@@ -1,8 +1,10 @@
 \ Narrowing a triple's candidates before shape inference: pins and fixed
 \ term sets.
 \
-\ A variable a joined VALUES column with no UNDEF, or a BIND of a constant,
-\ fixes to a set of terms narrows as those constants would:
+\ A variable fixed to a set of terms, by a joined VALUES column with no
+\ UNDEF, a BIND of a constant or, where neither fixes it, its first
+\ FILTER conjunct `=` of it and a constant `=` finds equal to no other
+\ term, narrows as those constants would:
 \ before shape inference a joined triple loses each candidate whose slot
 \ at that variable holds none of them. Before shape inference a joined
 \ triple loses each candidate whose `cols` entry has `only` {k, N} once
@@ -293,8 +295,9 @@ STRUCTURE pinned DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ A VALUES item's column or, with no item and column -1, a BIND's constant
-\ term, fixing a variable; next indexes the variable's next fix, else -1.
+\ A VALUES item's column or, with no item and column -1, a BIND's or a
+\ FILTER equality's constant term, fixing a variable; next indexes the
+\ variable's next fix, else -1.
 STRUCTURE fix DERIVE addr
    FIELD item ^item
    FIELD column n
@@ -355,6 +358,29 @@ STRUCTURE fixes DERIVE addr
    v 0< if exit then
    fx v NULL-PTR -1 value +FIX ;
 
+\ Adds the fix of `a = b` when a is a variable with no fix and b UNTYPED?:
+\ any one fix is a condition a's slot must meet, so one suffices.
+: +EQUAL-FIX ( ^plan ^fixes n n -- )
+   {: plan fx:^ a:n b:n :}
+   plan b UNTYPED? 0= if exit then
+   plan a FOUND-VAR {: v:n :}
+   v 0< if exit then
+   fx FIXES-HEADS @ v VEC:AT @ 0 >= if exit then
+   fx v NULL-PTR -1 b +FIX ;
+
+\ Adds the fixes of FILTER test e: each conjunct, through `&&` alone,
+\ that is `=` of a variable and an UNTYPED? constant.
+: +FILTER-FIXES ( ^plan ^fixes n -- )
+   {: plan fx:^ e:n :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan fx state e NODE-A@ RECURSE
+      plan fx state e NODE-B@ RECURSE exit
+   then
+   state e s" =" INFIX? 0= if exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan fx a b +EQUAL-FIX plan fx b a +EQUAL-FIX ;
+
 : +FIXES ( ^plan ^fixes ^item -- )
    {: plan fx:^ it:^ :}
    it ITEM-KIND @ {: k:kind :}
@@ -363,10 +389,11 @@ STRUCTURE fixes DERIVE addr
    then
    k KIND-BIND KIND-EQ if plan fx it +BIND-FIX then ;
 
-\ The fixes of the VALUES and BINDs of the items and the given items, in
-\ the work arena.
-: FIXES ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- ^fixes )
-   {: plan items:^ given:^ :}
+\ The fixes of the VALUES and BINDs of the items and the given items, then
+\ of the group's FILTER nodes, in the work arena.
+: FIXES ( ^plan ^VEC:vector<item> ^VEC:vector<item> ^VEC:vector<n>
+      -- ^fixes )
+   {: plan items:^ given:^ filters:^ :}
    plan WORK-AL {: al:^ :}
    al [type] fixes ALLOC:NEW {: fx:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
@@ -374,7 +401,10 @@ STRUCTURE fixes DERIVE addr
    n 0 ?do -1 heads i VEC:AT ! loop
    heads fx FIXES-HEADS !
    al 0 [type] fix VEC:NEW fx FIXES-LIST !
-   items given [: >r plan fx r> +FIXES ;] EACH-ITEM fx ;
+   items given [: >r plan fx r> +FIXES ;] EACH-ITEM
+   filters VEC:COUNT 0 ?do
+      plan fx plan TREE filters i VEC:AT @ NODE-A@ +FILTER-FIXES
+   loop fx ;
 
 \ Whether a term in column k of the data block's rows fits the slot.
 : COLUMN-FITS? ( ^plan n n slot -- bool )
@@ -451,13 +481,14 @@ STRUCTURE fixes DERIVE addr
       then
    loop ;
 
-\ Kills each choice of the items and the given items UNFIXED? holds of;
-\ the fixes live in the work arena until it returns.
-: DROP-UNFIXED ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan items:^ given:^ :}
+\ Kills each choice of the items and the given items UNFIXED? holds of,
+\ by the fixes of them and the FILTERs, in the work arena until it returns.
+: DROP-UNFIXED ( ^plan ^VEC:vector<item> ^VEC:vector<item>
+      ^VEC:vector<n> -- )
+   {: plan items:^ given:^ filters:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan items given FIXES {: fx:^ :}
+   plan items given filters FIXES {: fx:^ :}
    fx FIXES-LIST @ VEC:COUNT 0<> if
       items given [:
          dup JOINED-TRIPLE? if
@@ -495,13 +526,15 @@ STRUCTURE fixes DERIVE addr
    loop drop ;
 
 \ Narrows the items as one group with the given items, which may be
-\ NULL-PTR; the given items keep their choices.
-: NARROW ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan items:^ given:^ :}
+\ NULL-PTR, under the group's FILTER nodes; the given items keep their
+\ choices.
+: NARROW ( ^plan ^VEC:vector<item> ^VEC:vector<item> ^VEC:vector<n>
+      -- )
+   {: plan items:^ given:^ filters:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan given ALIVE-FLAGS {: flags:^ :}
-   plan items given DROP-UNFIXED
+   plan items given filters DROP-UNFIXED
    plan items given DROP-UNFILLED plan items given PRUNE
    given flags RESTORE-ALIVE work mark ARENA:CUT ;
 

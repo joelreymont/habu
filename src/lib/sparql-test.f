@@ -1156,13 +1156,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT ;
 
 : FILTER-EQUALITIES ( -- )
-   \ A conjunct adds the native equality it implies.
+   \ An equality conjunct becomes the native equality it implies.
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?s = t:1) }"
-   s"  AND t1.v0 = sparql_test.id("
+   s" t1.v0 = sparql_test.id("
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}}]}}"
    HOLDS
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(t:1 = ?s) }"
-   s"  AND t1.id = sparql_test.id(" 1
+   s" t1.id = sparql_test.id(" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}}]}}"
    ON-NODES
    \ A string `=` or IN on a text column lowers to the comparison alone.
@@ -1204,7 +1204,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l','m']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'},'m':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l OPTIONAL { ?s a ?k } FILTER(?k = t:10) }"
-   s"  AND t3.v2 = sparql_test.id(" 1
+   s" t3.v2 = sparql_test.id(" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER EXISTS { ?s a ?k FILTER(?s = t:1) } }"
@@ -1212,7 +1212,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}}]}}"
    ON-NODES
    s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s a ?k } GROUP BY ?k HAVING(?k = t:10)"
-   s"  AND t1.kind = sparql_test.id(" 1
+   s" t1.kind = sparql_test.id(" 1
    s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:10'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    ON-NODES
    \ Dropping a repeated key, or merging calls that differ only in DISTINCT or

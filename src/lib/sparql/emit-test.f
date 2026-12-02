@@ -18,7 +18,10 @@
 \ its group's keyed IN list limits reads `unscoped` with that list's key
 \ match, once on the row of its subject it shares with other triples.
 \ A VALUES or a BIND of a constant term narrows a triple's sources as
-\ that constant written in the triple would.
+\ that constant written in the triple would, and so does a FILTER
+\ conjunct `=` of the variable and a constant `=` finds equal to no other
+\ term; a FILTER `||`, `!=`, or `=` of a literal of another datatype
+\ narrows nothing.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
@@ -457,14 +460,17 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s\" \")" q VEC:APPEND
    loop  s" }" q VEC:APPEND ;
 
-\ BIND(<urn:x> AS ?s), then k walks ?s <urn:p:i>* ?oi.
-: HEAVY-WALKS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+\ BIND(<urn:x> AS ?s), then k walks ?s <urn:p:i>* ?oi, the group open.
+: HEAVY-WALK-LIST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{BIND(<urn:x> AS ?s)" q VEC:APPEND
    k 0 ?do
       i 1+ FMT:INT$ {: n:str :}
       s"  ?s <urn:p:" q VEC:APPEND  n q VEC:APPEND
       s" >* ?o" q VEC:APPEND  n q VEC:APPEND  s"  ." q VEC:APPEND
-   loop  s"  }" q VEC:APPEND ;
+   loop ;
+
+: HEAVY-WALKS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q k HEAVY-WALK-LIST  s"  }" q VEC:APPEND ;
 
 \ k triples <urn:c> !<urn:q>+ ?y<i>, each a negated path from one subject.
 : HEAVY-NEGATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -646,6 +652,15 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-INT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    k FMT:INT$ q VEC:APPEND ;
 
+\ FILTER(1&&2&&...&&k): no conjunct repeats another, so none is dropped
+\ as a repeat.
+: HEAVY-AND-CHAIN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s"  FILTER(" q VEC:APPEND
+   q k s" &&" [: 1+ HEAVY-INT ;] HEAVY-LIST  s" )" q VEC:APPEND ;
+
+: HEAVY-WALKS-AND ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q 10 HEAVY-WALK-LIST  q k HEAVY-AND-CHAIN  s"  }" q VEC:APPEND ;
+
 \ k as a bijective base-52 numeral: a, ..., z, A, ..., Z, aa, ab, ...
 : HEAVY-LOCAL ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    k 52 >= if q k 52 / 1- RECURSE then
@@ -801,6 +816,16 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-IN-INT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE { ?s ?p ?o FILTER(?o IN (" q VEC:APPEND
    q k s" , " [: HEAVY-INT ;] HEAVY-LIST  s" )) }" q VEC:APPEND ;
+
+\ 17 triples ?sI ?p ?o, then a FILTER of k+1 conjuncts ?o = "".
+: HEAVY-EQUALS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE {" q VEC:APPEND
+   17 0 ?do
+      s"  ?s" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ?p ?o ." q VEC:APPEND
+   loop
+   s\" FILTER(?o=\"\"" q VEC:APPEND  q s\" &&?o=\"\"" k HEAVY-REPEAT
+   s" ) }" q VEC:APPEND ;
 
 : HEAVY-VAR-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE { ?a ?p ?o" q VEC:APPEND  q k HEAVY-FILTER-SUM
@@ -1185,6 +1210,9 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
+   \ A FILTER's `&&` chain writes one condition, never one per conjunct.
+   q [: HEAVY-WALKS-AND ;] HEAVY-TOP s" 400 own rows walks and" own q sql
+   [: HEAVY-WALKS-AND ;] HEAVY-ACCEPTED
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
@@ -1225,6 +1253,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-SHAPE
    s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-SHAPE
    s" in-int" store q sql [: HEAVY-IN-INT ;] HEAVY-SHAPE
+   s" equals" store q sql [: HEAVY-EQUALS ;] HEAVY-SHAPE
    s" var-sum" store q sql [: HEAVY-VAR-SUM ;] HEAVY-SHAPE
    s" one-sum" store q sql [: HEAVY-ONE-SUM ;] HEAVY-SHAPE
    s" prefix-names" store q sql [: HEAVY-PREFIX-NAMES ;] HEAVY-SHAPE
@@ -1594,6 +1623,48 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    {: m:str :}
    m s" k.direct" STR:COUNT-SUB 0 T=  m s" k.fact AS" STR:COUNT-SUB 2 T=
    m s" k.type AS" STR:COUNT-SUB 1 T= ;
+
+\ Sources: urn:p to a `cols` of a text and an integer entry.
+: EQUAL-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
+
+\ The query, labelled, reads only the text entry.
+: READS-TEXT ( str str ^ALLOC:allocator -- )
+   {: label:str q:str al:^ :}
+   label T-LABEL
+   q EQUAL-STORE al PAIR-SQL {: got:str :}
+   got s" o_num" STR:COUNT-SUB 0 T=
+   got s" .o_text = k.text(" STR:COUNT-SUB 1 T= ;
+
+\ The query, labelled, reads either entry.
+: READS-BOTH ( str str ^ALLOC:allocator -- )
+   {: label:str q:str al:^ :}
+   label T-LABEL
+   q EQUAL-STORE al PAIR-SQL {: got:str :}
+   got s" (t1.o_text IS NOT NULL OR t1.o_num IS NOT NULL)"
+   STR:COUNT-SUB 1 T= ;
+
+: TEST-FILTER-FIXED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a FILTER of ?o = text reads only the text entry"
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = \"x\") }"
+   al READS-TEXT
+   s" a FILTER of ?o = text is its native equality alone" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = \"x\") }"
+   EQUAL-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 0 T=
+   s" a FILTER of text = ?o reads only the text entry"
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(\"x\" = ?o) }"
+   al READS-TEXT
+   s" a FILTER conjunct ?o = text reads only the text entry"
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = \"x\" && ?s != <urn:a>) }"
+   al READS-TEXT
+   s" a FILTER || of equalities reads either entry"
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = \"x\" || ?o = \"y\") }"
+   al READS-BOTH
+   s" a FILTER != reads either entry"
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o != \"x\") }" al READS-BOTH
+   s" a FILTER = of a number reads either entry"
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = 5) }" al READS-BOTH ;
 
 \ Sources: urn:p from shape a to a and from b to c, urn:r from a and from b
 \ to a, urn:q from a to a; no shape is within another.
@@ -2044,6 +2115,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
+   [: TEST-FILTER-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH

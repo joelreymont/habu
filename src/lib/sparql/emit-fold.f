@@ -828,7 +828,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
    plan group group items filters ITEMS
-   plan items given NARROW
+   plan items given filters NARROW
    items DROP-NARROWING
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY !

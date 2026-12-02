@@ -33,7 +33,11 @@
 \ sameTerm of it and any constant also adds the native equality it
 \ implies. A keyed native binding's implied equality with an IRI or a
 \ plain string is its key match, one for an IN list, which a lowered `=`
-\ or IN of it adds too. The test stays and decides.
+\ or IN of it adds too. Each other native equality or IN of a column with a
+\ `digest` f, implied or lowered, but a `day` compare, also adds f(column) =
+\ f(value), or f(column) IN their f. Each conjunct of the test stays and
+\ decides, except such an `=` that is not lowered, which its implied
+\ equality states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -376,6 +380,33 @@ private
 \ arguments; its query's aggregate calls are columns of the grouped SELECT.
 : BUILT? ( ^syntax n -- bool ) NODE-FLAGS@ F-BUILDS and 0<> ;
 
+\ Whether e is a native variable and c an UNTYPED? constant.
+: FIXED-PAIR? ( ^plan n n -- bool )
+   {: plan e:n c:n :}
+   plan c UNTYPED? 0= if false exit then
+   plan e NATIVE-VAR NULL-PTR <> ;
+
+\ Whether `=` node e is not lowered and of a native variable and an UNTYPED?
+\ constant, so that the equality +EQUAL-FIXED adds is its test exactly.
+: EXACT-FIXED? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e s" =" INFIX? 0= if false exit then
+   plan e PAIR-CLASS 0<> if false exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
+
+\ Appends to the rel in PLAN-OUT each conjunct of test e's `&&` chain but
+\ those EXACT-FIXED?, joined by AND.
+: +CONJUNCTS ( ^plan n -- )
+   {: plan e:n :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan state e NODE-A@ RECURSE
+      plan state e NODE-B@ RECURSE exit
+   then
+   plan e EXACT-FIXED? if exit then
+   plan PLAN-OUT @ s"  AND " +SEP  plan e SQL-TEST ;
+
 \ Adds the expression's test, then the equalities it implies.
 : +TEST ( ^plan ^VEC:vector<binding> n ^clause -- )
    {: plan scope:^ e:n where:^ :}
@@ -383,7 +414,7 @@ private
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :}
    plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
-   plan e SQL-TEST out plan PLAN-OUT !
+   plan e +CONJUNCTS out plan PLAN-OUT !
    plan TREE e VOLATILE? if plan where v +FRESH
    else plan where v +CONDITION then
    plan e where +IMPLIED outer plan PLAN-SCOPE ! ;
