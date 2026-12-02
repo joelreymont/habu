@@ -52,7 +52,7 @@ PROCESS:NO-PID IDLE !
 \ SIGKILL the child the cell holds, reap it and clear the cell.
 : END-CHILD ( ^n -- ) {: cell:^ :}
    cell @ PROCESS:NO-PID = if exit then
-   cell @ PROCESS:SIGKILL kill drop
+   cell @ >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
    cell @ >PID PROCESS:WAIT drop
    PROCESS:NO-PID cell ! ;
 
@@ -127,18 +127,24 @@ PROCESS:NO-PID IDLE !
 : PID1-READ ( -- ) 1 CPU drop ;
 
 : REJECTS ( -- )
-   SPIN @ GONE !
-   SPIN END-CHILD
-   s" reaped: a reaped child's pid throws E-PROC-OUTPUT" T-LABEL
-   [: GONE-READ ;] E-PROC-OUTPUT TTHROWSQ
+   \ The reaped pid is the spinner's, which Windows does not start.
+   HB-TARGET-WINDOWS? 0= if
+      SPIN @ GONE !
+      SPIN END-CHILD
+      s" reaped: a reaped child's pid throws E-PROC-OUTPUT" T-LABEL
+      [: GONE-READ ;] E-PROC-OUTPUT TTHROWSQ
+   then
    s" low: pid 0 throws E-PROC-OUTPUT" T-LABEL
    [: PID0-READ ;] E-PROC-OUTPUT TTHROWSQ
    s" low: pid 1 throws E-PROC-OUTPUT" T-LABEL
    [: PID1-READ ;] E-PROC-OUTPUT TTHROWSQ ;
 
 : BODY ( -- )
-   SPINS
-   IDLES
+   \ The children are /bin/sh and /bin/sleep, which Windows lacks.
+   HB-TARGET-WINDOWS? 0= if
+      SPINS
+      IDLES
+   then
    REJECTS ;
 
 : RUN ( -- )

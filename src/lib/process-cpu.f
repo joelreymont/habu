@@ -11,10 +11,13 @@
 \ ri_system_time at 16 and 24 count mach absolute time units, which
 \ mach_timebase_info's numer/denom scales to nanoseconds; a zombie answers its
 \ final times, a reaped pid ESRCH and another user's process EPERM.
+\ Windows: OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION opens pid,
+\ answering a null handle for no such process; GetProcessTimes fills four
+\ FILETIMEs, creation, exit, kernel and user time, each counting 100 ns units.
 \ STORAGE CLASS. CALLER-OWNED: constants only; each call's out-parameters are
 \ a MEM:WITH-BYTES scope, so tasks on several threads call it at once.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 
 require src/lib/error.f
 require src/lib/ffi-abi.f
@@ -27,9 +30,8 @@ private
 
 1000000000 constant NS-PER-S
 
-PROCESS-SYMBOLS
-
 HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
 FUNCTION: CPUCLOCKID clock_getcpuclockid ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CLOCK-GET clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
 
@@ -49,6 +51,7 @@ FUNCTION: CLOCK-GET clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
 [then]
 
 HB-TARGET-MACOS? [if]
+PROCESS-SYMBOLS
 FUNCTION: PID-RUSAGE proc_pid_rusage ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
 
@@ -68,6 +71,33 @@ TIMEBASE-AT 8 + constant BUF-BYTES  \ then u32 numer, u32 denom
    buf TIMEBASE-AT + {: base:^ :}
    base TIMEBASE-INFO 0<> if E-PROC-OUTPUT throw then
    units base LE:U32@ * base 4 + LE:U32@ / ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: OPEN-PROCESS OpenProcess ( n n n -- n ) ;FUNCTION
+FUNCTION: PROCESS-TIMES GetProcessTimes ( n ^u8 ^u8 ^u8 ^u8 -- i32 )
+;FUNCTION
+FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
+
+$1000 constant QUERY-LIMITED        \ PROCESS_QUERY_LIMITED_INFORMATION
+100 constant NS-PER-UNIT
+8 constant EXIT-AT
+16 constant KERNEL-AT
+24 constant USER-AT
+32 constant BUF-BYTES
+
+: TIMES ( n ^u8 -- n ) {: handle:n buf:^ :}
+   handle buf buf EXIT-AT + buf KERNEL-AT + buf USER-AT + PROCESS-TIMES ;
+
+: READ ( n ^u8 NUM:alloc-byte-len -- n )
+   drop {: pid:n buf:^ :}
+   QUERY-LIMITED 0 pid OPEN-PROCESS {: handle:n :}
+   handle 0= if E-PROC-OUTPUT throw then
+   handle buf TIMES {: ok:n :}
+   handle CLOSE-HANDLE drop
+   ok 0= if E-PROC-OUTPUT throw then
+   buf KERNEL-AT + LE:U64@ buf USER-AT + LE:U64@ + NS-PER-UNIT * ;
 [then]
 
 public
