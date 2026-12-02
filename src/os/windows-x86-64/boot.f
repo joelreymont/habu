@@ -10,8 +10,8 @@
 \ page when code first touches it.
 \
 \ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
-\ line and one block of NAME=value strings, both converted to UTF-8 by
-\ WideCharToMultiByte into one MAP-ANON, block: argv's na + 1 cells, the line's
+\ line and one block of NAME=value strings, both converted to WTF-8 by
+\ TO-WTF8, into one MAP-ANON, block: argv's na + 1 cells, the line's
 \ na bytes, envp's ne + 1 cells, the environment's ne bytes. Every argument and
 \ variable takes a byte of input, so the cell counts bound them. The line is
 \ split in place, in one pass, by the C runtime's rules, which never write more
@@ -193,49 +193,90 @@ $5C constant BACKSLASH-BYTE
    RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP
    RDX ASM-SINK ENC-POP  RBX ASM-SINK ENC-POP ;
 
-\ rax = WideCharToMultiByte(CP-UTF8, 0, text, ...), its int zero-extended;
-\ the caller pushed arguments 8 down to 4 first.
-: TO-UTF8, ( r64 -- ) {: text:r64 :}
-   text ASM-SINK ENC-PUSH  0 PUSH-IMM,  CP-UTF8 PUSH-IMM,
-   s" WideCharToMultiByte" 8 WIN-CALL,
-   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR ;
+\ Writes the byte register's value at rdi, which it passes.
+: OUT-BYTE, ( r8 -- ) {: r:r8 :}
+   r RDI MEM-AT ASM-SINK ENC-MOV8-MR  RDI ASM-SINK ENC-INC ;
 
-\ rdi = the UTF-16 units of the block at rdx through its closing NUL: each
-\ string is passed through its NUL until an empty one.
-: ENV-UNITS, ( -- )
-   LBL LBL LBL {: next:label skip:label done:label :}
-   RCX RDX ASM-SINK ENC-MOV-RR
+\ Writes the byte in cl at rdi when write is true; rdi passes it either way.
+: OUT, ( bool -- ) {: write:bool :}
+   write if 1 >R8 OUT-BYTE, else RDI ASM-SINK ENC-INC then ;
+
+\ The lead byte (rax >> shift) | mark, out.
+: LEAD, ( n n bool -- ) {: shift:n mark:n write:bool :}
+   write if
+      RCX RAX ASM-SINK ENC-MOV-RR
+      RCX shift >IMM8 ASM-SINK ENC-SHR-RI8
+      RCX mark >IMM32 ASM-SINK ENC-OR-RI32
+   then
+   write OUT, ;
+
+\ The continuation byte of rax's six bits from bit shift up, out.
+: CONT, ( n bool -- ) {: shift:n write:bool :}
+   write if
+      RCX RAX ASM-SINK ENC-MOV-RR
+      shift 0 > if RCX shift >IMM8 ASM-SINK ENC-SHR-RI8 then
+      RCX $3F >IMM8 ASM-SINK ENC-AND-RI8
+      RCX $80 >IMM32 ASM-SINK ENC-OR-RI32
+   then
+   write OUT, ;
+
+\ rdi passes the WTF-8 bytes of the UTF-16 string at rsi through its NUL, and
+\ writes them when write is true; rsi passes the string. WTF-8, not UTF-8: a
+\ lone surrogate keeps its own three bytes rather than U+FFFD, since a program
+\ must name what it was given. Clobbers rax, rcx and r11.
+: TO-WTF8, ( bool -- ) {: write:bool :}
+   LBL LBL LBL LBL {: next:label bmp:label two:label one:label :}
+   LBL LBL LBL {: c12:label c6:label c0:label :}
    next LBL,
-   RAX RCX MEM-AT ASM-SINK ENC-MOVZX-16-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   skip LBL,
-   RAX RCX MEM-AT ASM-SINK ENC-MOVZX-16-RM
-   RCX 2 >IMM8 ASM-SINK ENC-ADD-RI8
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE skip JCC,
-   next JMP,
-   done LBL,
-   RCX RDX ASM-SINK ENC-SUB-RR
-   RCX 1 >IMM8 ASM-SINK ENC-SHR-RI8
-   RDI RCX 1 MEM-OFF ASM-SINK ENC-LEA ;
+   RAX RSI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RSI 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   RCX RAX ASM-SINK ENC-MOV-RR
+   RCX $FC00 >IMM32 ASM-SINK ENC-AND-RI32
+   RCX $D800 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE bmp JCC,
+   RCX RSI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   R11 RCX ASM-SINK ENC-MOV-RR
+   R11 $FC00 >IMM32 ASM-SINK ENC-AND-RI32
+   R11 $DC00 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE bmp JCC,
+   RSI 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   RAX 10 >IMM8 ASM-SINK ENC-SHL-RI8
+   RAX RCX ASM-SINK ENC-ADD-RR
+   RAX $10000 $D800 10 lshift - $DC00 - >IMM32 ASM-SINK ENC-ADD-RI32
+   18 $F0 write LEAD,  c12 JMP,
+   bmp LBL,
+   RAX $80 >IMM32 ASM-SINK ENC-CMP-RI32  C-B one JCC,
+   RAX $800 >IMM32 ASM-SINK ENC-CMP-RI32  C-B two JCC,
+   12 $E0 write LEAD,  c6 JMP,
+   two LBL,  6 $C0 write LEAD,  c0 JMP,
+   c12 LBL,  12 write CONT,
+   c6 LBL,  6 write CONT,
+   c0 LBL,  0 write CONT,  next JMP,
+   one LBL,  write if RCX RAX ASM-SINK ENC-MOV-RR then  write OUT,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE next JCC, ;
 
-\ rbx = the command line, rdx = the environment block, rdi its units. A
-\ NULL block jumps to ARGS-BAD.
+\ TO-WTF8, of each string of the block at rsi up to its empty one, then a NUL.
+: BLOCK-TO-WTF8, ( bool -- ) {: write:bool :}
+   LBL LBL {: next:label last:label :}
+   next LBL,
+   RAX RSI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E last JCC,
+   write TO-WTF8,  next JMP,
+   last LBL,  write if RCX ZERO-REG, then  write OUT, ;
+
+\ rbx = the command line, rdx = the environment block. A NULL block jumps to
+\ ARGS-BAD.
 : ARGS-READ, ( -- )
    s" GetCommandLineW" 0 WIN-CALL,
    RBX RAX ASM-SINK ENC-MOV-RR
    s" GetEnvironmentStringsW" 0 WIN-CALL,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E ARGS-BAD @ >LABEL JCC,
-   RDX RAX ASM-SINK ENC-MOV-RR
-   ENV-UNITS, ;
+   RDX RAX ASM-SINK ENC-MOV-RR ;
 
-\ r8 = na, the line's UTF-8 bytes with its NUL; r9 = ne, the block's.
+\ r8 = na, the line's WTF-8 bytes with its NUL; r9 = ne, the block's.
 : ARGS-SIZES, ( -- )
-   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
-   -1 PUSH-IMM,  RBX TO-UTF8,
-   R8 RAX ASM-SINK ENC-MOV-RR
-   0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
-   RDI ASM-SINK ENC-PUSH  RDX TO-UTF8,
-   R9 RAX ASM-SINK ENC-MOV-RR ;
+   RSI RBX ASM-SINK ENC-MOV-RR  RDI ZERO-REG,  false TO-WTF8,
+   R8 RDI ASM-SINK ENC-MOV-RR
+   RSI RDX ASM-SINK ENC-MOV-RR  RDI ZERO-REG,  false BLOCK-TO-WTF8,
+   R9 RDI ASM-SINK ENC-MOV-RR ;
 
 \ r10 = argv, the start of a block of 9 * (na + ne) + 16 bytes, stored in
 \ ARGV-CELL. A failed mapping jumps to ARGS-BAD.
@@ -246,26 +287,19 @@ $5C constant BACKSLASH-BYTE
    R10 RAX ASM-SINK ENC-MOV-RR
    R10 ARGV-CELL CELL! ;
 
-\ rbx = the line in UTF-8, past argv's na + 1 cells; envp = rbx + na,
-\ stored in ENVP-CELL; rsi = the block in UTF-8, past envp's ne + 1 cells.
+\ rbx = the line in WTF-8, past argv's na + 1 cells; envp = rbx + na,
+\ stored in ENVP-CELL; rsi = the block in WTF-8, past envp's ne + 1 cells.
 : ARGS-CONVERT, ( -- )
-   RAX RBX ASM-SINK ENC-MOV-RR
-   RBX R10 R8 8 8 MEM-IDX ASM-SINK ENC-LEA
-   0 PUSH-IMM,  0 PUSH-IMM,  R8 ASM-SINK ENC-PUSH  RBX ASM-SINK ENC-PUSH
-   -1 PUSH-IMM,  RAX TO-UTF8,
-   RSI RBX R8 1 0 MEM-IDX ASM-SINK ENC-LEA
-   RSI ENVP-CELL CELL!
-   RSI RSI R9 8 8 MEM-IDX ASM-SINK ENC-LEA
-   0 PUSH-IMM,  0 PUSH-IMM,  R9 ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
-   RDI ASM-SINK ENC-PUSH  RDX TO-UTF8, ;
+   RDI R10 R8 8 8 MEM-IDX ASM-SINK ENC-LEA
+   RSI RBX ASM-SINK ENC-MOV-RR  RBX RDI ASM-SINK ENC-MOV-RR  true TO-WTF8,
+   RDI ENVP-CELL CELL!
+   RDI RDI R9 8 8 MEM-IDX ASM-SINK ENC-LEA
+   RSI RDX ASM-SINK ENC-MOV-RR  RDX RDI ASM-SINK ENC-MOV-RR  true BLOCK-TO-WTF8,
+   RSI RDX ASM-SINK ENC-MOV-RR ;
 
 \ eax = the byte at rsi, which it passes.
 : NEXT-BYTE, ( -- )
    RAX RSI MEM-AT ASM-SINK ENC-MOVZX-8-RM  RSI ASM-SINK ENC-INC ;
-
-\ Writes the byte register's value at rdi, which it passes.
-: OUT-BYTE, ( r8 -- ) {: r:r8 :}
-   r RDI MEM-AT ASM-SINK ENC-MOV8-MR  RDI ASM-SINK ENC-INC ;
 
 : END-STRING, ( -- )  RCX ZERO-REG,  1 >R8 OUT-BYTE, ;
 

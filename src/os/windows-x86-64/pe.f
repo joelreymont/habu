@@ -75,19 +75,18 @@ public
       6 of s" VirtualFree" endof
       7 of s" GetCommandLineW" endof
       8 of s" GetEnvironmentStringsW" endof
-      9 of s" WideCharToMultiByte" endof
-      10 of s" LoadLibraryW" endof
-      11 of s" GetProcAddress" endof
-      12 of s" MultiByteToWideChar" endof
-      13 of s" CompareStringOrdinal" endof
-      14 of s" QueryPerformanceCounter" endof
-      15 of s" QueryPerformanceFrequency" endof
-      16 of s" GetCurrentProcessId" endof
-      17 of s" ReadFile" endof
-      18 of s" GetLastError" endof
+      9 of s" LoadLibraryW" endof
+      10 of s" GetProcAddress" endof
+      11 of s" MultiByteToWideChar" endof
+      12 of s" CompareStringOrdinal" endof
+      13 of s" QueryPerformanceCounter" endof
+      14 of s" QueryPerformanceFrequency" endof
+      15 of s" GetCurrentProcessId" endof
+      16 of s" ReadFile" endof
+      17 of s" GetLastError" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-19 constant IMPORTS
+18 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
