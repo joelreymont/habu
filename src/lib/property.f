@@ -175,6 +175,30 @@ public
 
 private
 
+\ Value k of lo..hi, lo < 0 < hi, counted out from zero: 0, 1, -1, 2,
+\ -2, ..., then on along the longer side once the shorter one ends.
+: OUTWARD ( n n n -- n )
+   {: lo:n hi:n k:n :}
+   hi lo negate min {: side:n :}
+   k side 2 * > if
+      hi side > if k side - else side k - then exit
+   then
+   k 1 and 0<> if k 1+ 2 / else k 2 / negate then ;
+
+public
+
+\ A value from lo to hi inclusive from one RND% draw. A lower draw gives
+\ a value nearer zero, so reduction moves the value toward zero.
+: BETWEEN ( n n -- n )
+   {: lo:n hi:n :}
+   lo hi > if E-PROP-GENERATOR throw then
+   hi lo - 1+ RND% {: k:n :}
+   lo 0 >= if lo k + exit then
+   hi 0 <= if hi k - exit then
+   lo hi k OUTWARD ;
+
+private
+
 : BUF-CHECK-ROOM ( n -- ) {: add:n :}
    add 0 < if E-PROP-CAPACITY throw then
    add BUF-CAP PROP-BUF-LEN @ - > if E-PROP-CAPACITY throw then ;

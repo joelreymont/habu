@@ -778,17 +778,18 @@ TYPED-VARIABLE BOUND-RUN PROP:config
    {: va:n ea:n vb0:n eb:n :}
    op 2 = if
       2 PROP:RND% 0= if
-         1081 PROP:RND% 600 -  1081 PROP:RND% 600 -
+         -600 480 PROP:BETWEEN  -600 480 PROP:BETWEEN
       else
-         71 PROP:RND% 570 -  141 PROP:RND% 1140 -  over -
+         -570 -500 PROP:BETWEEN
+         -1140 -1000 PROP:BETWEEN  over -
       then
    else
       2 PROP:RND% 0= if
-         2005 PROP:RND% 1044 -
+         -1044 960 PROP:BETWEEN
       else
-         45 PROP:RND% 1044 -
+         -1044 -1000 PROP:BETWEEN
       then
-      dup 61 PROP:RND% 30 - +
+      dup -30 30 PROP:BETWEEN +
    then {: ka:n kb0:n :}
    op 2 < 8 PROP:RND% 7 = and {: cancel:bool :}
    cancel if ka else kb0 then {: kb:n :}

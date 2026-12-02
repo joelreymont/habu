@@ -140,7 +140,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    OUTPUT len >str {: text:str :}
    text SPLIT
    SIG-LEN @ 0= if
-      2 PROP:RND% 0<> if 2001 PROP:RND% 1000 - else 0 then
+      2 PROP:RND% 0<> if -1000 1000 PROP:BETWEEN else 0 then
    else SIG-POWER @ then
    bits 0 < RESPELL
    s" spelling " PROP:NOTE  PROP:BUF$ PROP:NOTE  s"  of " PROP:NOTE  text PROP:NOTE

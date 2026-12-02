@@ -160,8 +160,8 @@ TYPED-VARIABLE SCALE-RUN PROP:config
    x s>f y s>f f/  UNIT @ POW2 f* ;
 
 : DRAW ( -- )
-   2094 PROP:RND% 1074 - {: a:n :}
-   1961 PROP:RND% 1000 - UNIT !
+   -1074 1019 PROP:BETWEEN {: a:n :}
+   -1000 960 PROP:BETWEEN UNIT !
    8 SMALL SHIFT !
    9 0 ?do 8 SMALL i cells MAT + ! loop
    3 0 ?do

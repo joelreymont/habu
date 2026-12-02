@@ -310,7 +310,7 @@ TYPED-VARIABLE DATE-PROP-RUN PROP:config
 
 \ The day after d falls on the next weekday, Sunday wrapping to Monday.
 : DATE-WEEKDAY-OK? ( -- bool )
-   DATE-PROP-SPAN 2 * 1+ PROP:RND% DATE-PROP-SPAN - {: d:n :}
+   DATE-PROP-SPAN negate DATE-PROP-SPAN PROP:BETWEEN {: d:n :}
    s" day " d DATE-PROP-NOTE
    d DATE:DAYS>WEEKDAY  d 1+ DATE:DAYS>WEEKDAY {: w:n next:n :}
    w DATE-WEEKDAY?  next DATE-WEEKDAY? and
