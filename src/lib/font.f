@@ -11,6 +11,8 @@ require src/lib/float32.f
 require src/lib/ieee754.f
 require src/lib/le.f
 require src/lib/memory.f
+require src/lib/allocator.f
+require src/lib/heap.f
 require src/lib/task.f
 require src/lib/string.f
 require src/lib/string-option.f
@@ -129,10 +131,9 @@ TASK:+USER H-SEEN n
 : BH ( ^n -- ^n ) 6 cells + ;
 
 : NEW-NODE ( ^u8 -- ^n ) {: object:^ :}
-   NODE-CELLS MEM-ALLOC-CELLS {: node:^ :}
+   HEAP:ALLOCATOR NODE-CELLS cells ALLOC:BYTES drop CELL-VIEW {: node:^ :}
    NULL-PTR node LINK ! object node OBJECT ! node ;
-: DROP-NODE ( ^n -- )
-   BYTE-VIEW NODE-CELLS cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+: DROP-NODE ( ^n -- ) HEAP:ALLOCATOR swap BYTE-VIEW ALLOC:FREE ;
 : NEXT-ID ( -- n )
    SERIAL @ 1+ dup 0 <= if E-HANDLE throw then
    dup SERIAL ! ;
