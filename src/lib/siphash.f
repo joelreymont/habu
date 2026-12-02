@@ -17,8 +17,7 @@ $646F72616E646F6D constant INIT1
 $6C7967656E657261 constant INIT2
 $7465646279746573 constant INIT3
 $FF constant FINAL-MARK            \ xored into v2 before the finalization rounds
-2 constant C-ROUNDS                \ the 2 of SipHash-2-4: rounds per block
-4 constant D-ROUNDS                \ the 4: finalization rounds
+4 constant D-ROUNDS                \ the 4 of SipHash-2-4: finalization rounds
 8 constant BLOCK-BYTES
 7 constant BLOCK-MASK
 56 constant LEN-SHIFT              \ the message length's low byte tops the last block
@@ -34,40 +33,31 @@ STRUCTURE state OPAQUE DERIVE addr
 ;STRUCTURE
 private
 
-: ROTL ( n n -- n )
-   {: x:n k:n :}
-   x k lshift  x 64 k - rshift  or ;
-
-
+\ One SipRound, wholly on the stack: a call per step or rotation would cost
+\ more than the step. A half-step takes a b to a+b and (b rotl k) xor a+b.
 : ROUND ( n n n n -- n n n n )
-   {: v0:n v1:n v2:n v3:n :}
-   v0 v1 + {: a0:n :}
-   v1 13 ROTL a0 xor {: a1:n :}
-   a0 32 ROTL {: b0:n :}
-   v2 v3 + {: a2:n :}
-   v3 16 ROTL a2 xor {: a3:n :}
-   b0 a3 + {: c0:n :}
-   a3 21 ROTL c0 xor {: c3:n :}
-   a2 a1 + {: c2:n :}
-   a1 17 ROTL c2 xor {: c1:n :}
-   c0 c1 c2 32 ROTL c3 ;
+   tuck +  swap dup 16 lshift swap 48 rshift or  over xor
+   2swap                                  \ v2 v3 v0 v1
+   tuck +  swap dup 13 lshift swap 51 rshift or  over xor
+   swap dup 32 lshift swap 32 rshift or  swap
+   -rot swap                              \ v2 v1 v0 v3
+   tuck +  swap dup 21 lshift swap 43 rshift or  over xor
+   2swap                                  \ v0 v3 v2 v1
+   tuck +  swap dup 17 lshift swap 47 rshift or  over xor
+   swap dup 32 lshift swap 32 rshift or  swap
+   swap rot ;
 
 
-: ROUNDS ( n n n n n -- n n n n )
-   {: count:n :}
-   count 0 ?do ROUND loop ;
+: ROUNDS ( n n n n n -- n n n n ) 0 ?do ROUND loop ;
 
 
+\ One block m: the 2 of SipHash-2-4 is its two rounds.
 : MIX ( n n n n n -- n n n n )
-   {: v0:n v1:n v2:n v3:n m:n :}
-   v0 v1 v2 v3 m xor C-ROUNDS ROUNDS {: w0:n w1:n w2:n w3:n :}
-   w0 m xor w1 w2 w3 ;
+   dup >r xor  ROUND ROUND  2swap swap r> xor swap 2swap ;
 
 
 : FINAL ( n n n n n -- n )
-   MIX {: v0:n v1:n v2:n v3:n :}
-   v0 v1 v2 FINAL-MARK xor v3 D-ROUNDS ROUNDS {: w0:n w1:n w2:n w3:n :}
-   w0 w1 xor w2 xor w3 xor ;
+   MIX  swap FINAL-MARK xor swap  D-ROUNDS ROUNDS  xor xor xor ;
 
 
 : KEYED ( n n -- n n n n )
@@ -88,6 +78,27 @@ private
 : PARTIAL@ ( str -- n )
    {: s:str :}
    0 s STR:LEN 0 ?do s STR:DATA i + c@ i 8 * lshift or loop ;
+
+
+\ Ors bytes that fit the open block into the tail, low byte first, and mixes
+\ the block they fill.
+: ABSORB-PART ( ^state str -- )
+   {: s:^ part:str :}
+   part STR:LEN 0= if exit then
+   s STATE-LEN @ {: len:n :}
+   part PARTIAL@  len BLOCK-MASK and 8 * lshift
+   s STATE-TAIL @ or {: tail:n :}
+   len part STR:LEN + {: end:n :}
+   end s STATE-LEN !
+   end BLOCK-MASK and 0= if s V@ tail MIX s V! 0 else tail then
+   s STATE-TAIL ! ;
+
+
+\ Mixes n bytes, whole blocks, into a state at a block boundary.
+: BLOCKS ( ^state ^u8 n -- )
+   {: s:^ from:^ n:n :}
+   s V@  n 0 ?do from i + LE:U64@ MIX BLOCK-BYTES +loop  s V!
+   s STATE-LEN @ n + s STATE-LEN ! ;
 
 public
 
@@ -122,11 +133,13 @@ public
 
 
 : ABSORB$ ( ^state str -- )
-   {: sip text:str :}
+   {: s:^ text:str :}
    text str> {: bytes size:n :}
-   size 7 invert and {: whole:n :}
-   whole 0 ?do sip bytes i + LE:U64@ ABSORB-WORD 8 +loop
-   size whole ?do sip bytes i + c@ ABSORB-BYTE loop ;
+   s STATE-LEN @ negate BLOCK-MASK and  size min {: lead:n :}
+   size lead - BLOCK-MASK invert and {: whole:n :}
+   s bytes lead >str ABSORB-PART
+   s bytes lead + whole BLOCKS
+   s  bytes lead + whole +  size lead - whole -  >str ABSORB-PART ;
 
 
 : FINISH ( ^state -- n )
