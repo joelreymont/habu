@@ -352,7 +352,7 @@ private
 \ and hand the call its known values on top.
 : COPY-WRITE-ONE ( n SPAN:span<u8> n n n -- n )
    {: off buf in out u :}
-   out buf off SPAN:SKIP  u off - SPAN:TAKE SPAN:$ write {: wr :}
+   out buf off SPAN:SKIP  u off - SPAN:TAKE SPAN:$ OS-FILE:WRITE {: wr :}
    wr 0 <= if in out E-FS-IO COPY-THROW then
    wr u off - > if in out E-FS-IO COPY-THROW then
    off wr + ;
@@ -363,7 +363,7 @@ private
    repeat drop ;
 
 : COPY-READ-ONE ( SPAN:span<u8> n n -- n ) {: buf in out :}
-   in buf read {: rd :}
+   in buf OS-FILE:READ {: rd :}
    rd 0 < if in out E-FS-IO COPY-THROW then
    rd COPY-CAP > if in out E-FS-IO COPY-THROW then
    rd ;
@@ -500,7 +500,7 @@ private
 : ATOMIC-WRITE-FD ( n str -- ) {: fd src:str :}
    0 begin dup src STR:LEN < while
       {: off:n :}
-      fd src STR:DATA off + src STR:LEN off - >str write {: wr:n :}
+      fd src STR:DATA off + src STR:LEN off - >str OS-FILE:WRITE {: wr:n :}
       wr 0 <= if E-FS-IO throw then
       wr src STR:LEN off - > if E-FS-IO throw then
       off wr +

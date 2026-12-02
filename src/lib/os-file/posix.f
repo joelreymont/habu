@@ -190,6 +190,8 @@ public
 : RMDIR ( ^u8 -- n ) rmdir ;
 : REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
 : CLOSE ( n -- ) close ;
+: READ ( n SPAN:span<u8> -- n ) read ;
+: WRITE ( n str -- n ) write ;
 
 PROCESS-SYMBOLS
 \ close(2) through libc: a failure's cause is in ERRNO.
@@ -221,7 +223,8 @@ FUNCTION: STAT-AT fstatat ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: OPEN-AT openat ( n ^u8 n n -- i32 ) 3 VARIADIC ;FUNCTION
 FUNCTION: UNLINK-AT unlinkat ( n ^u8 n -- i32 ) ;FUNCTION
 
-FUNCTION: WRITE write ( n str -- n ) ;FUNCTION
+\ write(2) through libc: a failure's cause is in ERRNO.
+FUNCTION: WRITE-ERRNO write ( n str -- n ) ;FUNCTION
 \ open(2) through libc: a failure's cause is in ERRNO, where OPEN's row leaves
 \ it in the task's errno cell.
 FUNCTION: OPEN-ERRNO open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION

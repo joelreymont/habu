@@ -617,7 +617,7 @@ private
 : READ-FILL ( ^u8 n -- n ) {: dst:^ cap :}
    0 IO-LEN !
    begin IO-LEN @ cap < while
-      IO-FD @ dst IO-LEN @ + cap IO-LEN @ - SPAN:MAKE read IO-RD !
+      IO-FD @ dst IO-LEN @ + cap IO-LEN @ - SPAN:MAKE OS-FILE:READ IO-RD !
       IO-RD @ 0 < if IO-FAIL then
       IO-RD @ cap IO-LEN @ - > if IO-FAIL then
       IO-RD @ 0= if IO-LEN @ exit then
@@ -626,7 +626,7 @@ private
    IO-LEN @ ;
 
 : READ-MORE? ( -- bool )
-   IO-FD @ READ-PROBE READ-PROBE-CAP SPAN:MAKE read IO-RD !
+   IO-FD @ READ-PROBE READ-PROBE-CAP SPAN:MAKE OS-FILE:READ IO-RD !
    IO-RD @ 0 < if IO-FAIL then
    IO-RD @ 0 > ;
 
@@ -783,7 +783,7 @@ private
    ps FILE? 0= if IO-FD @ OS-FILE:CLOSE ps NOT-FILE-FAIL then
    0 IO-OFF !
    begin IO-OFF @ src STR:LEN < while
-      IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str write IO-WR !
+      IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str OS-FILE:WRITE IO-WR !
       IO-WR @ 0 <= if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
       IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
       IO-OFF @ IO-WR @ + IO-OFF !

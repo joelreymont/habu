@@ -211,7 +211,7 @@ public
    {: f:fd src:str :}
    src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if 0 exit then
-   f FD>N src OS-FILE:WRITE {: k:n :}
+   f FD>N src OS-FILE:WRITE-ERRNO {: k:n :}
    k src STR:LEN > if E-FS-IO throw then
    k 0 > if k exit then
    k 0= if E-FS-IO throw then
