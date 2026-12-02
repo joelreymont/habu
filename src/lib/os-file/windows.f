@@ -3,7 +3,7 @@
 \ errno numbers: a row-named word leaves the cause in the task's FS-ABI errno
 \ cell as the rows do, a libc-named one in ERRNO. A descriptor is a HANDLE; a
 \ path is NUL-terminated UTF-8, converted to UTF-16 for each call.
-\ STORAGE CLASS. PROCESS-WIDE: WIDE-A, INFO, TAG, GOT and CAUSE, since a
+\ STORAGE CLASS. PROCESS-WIDE: every SCRATCH-BUFFER and CAUSE, since a
 \ Windows program runs no tasks; CALLER-OWNED: every buffer and handle a word
 \ takes or answers.
 
@@ -33,6 +33,11 @@ FUNCTION: FINAL-PATH GetFinalPathNameByHandleW ( n ^u8 n n -- i32 )
 FUNCTION: DELETE-FILE DeleteFileW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: REMOVE-DIRECTORY RemoveDirectoryW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-ATTRIBUTES SetFileAttributesW ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: MOVE-FILE MoveFileExW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
+FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
+;FUNCTION
+FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 
 public
 \ Linux's errno numbers (asm-generic/errno.h), in which a Windows program's
@@ -482,5 +487,110 @@ public
    flags mode OPEN-WIDE LIBC ;
 
 : UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
+
+private
+WIDE-UNITS 2 * SCRATCH-BUFFER: WIDE-B
+
+\ src under from into WIDE-A and dst under to into WIDE-B: 0 or the errno.
+: WIDE-PAIR ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
+   from src WIDE-A AT-WIDE {: e :}
+   e 0<> if e exit then
+   to dst WIDE-B AT-WIDE ;
+
+1 constant REPLACE-EXISTING
+8 constant WRITE-THROUGH
+
+\ src under from renamed to dst under to, the rename on disk before the
+\ answer; flags is 0 or REPLACE-EXISTING.
+: MOVE-AT ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ flags :}
+   from src to dst WIDE-PAIR {: e :}
+   e 0<> if -1 e exit then
+   WIDE-A WIDE-B flags WRITE-THROUGH or MOVE-FILE 0<> OUTCOME ;
+
+public
+: RENAME ( ^u8 ^u8 -- n ) {: src:^ dst:^ :}
+   AT-CWD src AT-CWD dst REPLACE-EXISTING MOVE-AT ROW ;
+: RENAME-AT ( n ^u8 n ^u8 -- n ) REPLACE-EXISTING MOVE-AT LIBC ;
+: RENAME-AT-NOREPLACE ( n ^u8 ^u8 -- n ) {: dir src:^ dst:^ :}
+   dir src dir dst 0 MOVE-AT LIBC ;
+
+\ FlushFileBuffers writes the drive's cache through as well, so the three
+\ syncs are one.
+: FSYNC ( n -- n ) FLUSH-FILE 0<> OUTCOME LIBC ;
+: FULL-SYNC ( n -- n ) FSYNC ;
+: ORDER-SYNC ( n -- n ) FSYNC ;
+\ Windows has no directory flush; MOVE-AT's rename is on disk already.
+: DIR-SYNC ( n -- n ) drop 0 ;
+: WRITEBACK-HINT ( n -- ) drop ;
+: SYNCFS? ( -- bool ) false ;
+
+private
+38 constant ENOSYS
+
+public
+: SYNCFS ( n -- n ) drop -1 ENOSYS LIBC ;
+
+private
+: ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
+
+\ FILE_BASIC_INFO: four FILETIMEs, which 0 leaves as they are, then the
+\ attributes at 32, which 0 also leaves; FILE_ATTRIBUTE_NORMAL clears them.
+40 SCRATCH-BUFFER: BASIC
+0 constant BASIC-INFO
+32 constant BASIC-ATTRS
+
+\ The attributes a mode gives a file with attrs: READONLY without the
+\ owner-write bit.
+: MODE-ATTRIBUTES ( n n -- n ) {: attrs mode :}
+   attrs ATTR-READONLY ATTR-NORMAL or invert and {: rest :}
+   mode OWNER-WRITE and 0= if rest ATTR-READONLY or else rest then {: want :}
+   want 0= if ATTR-NORMAL else want then ;
+
+public
+\ Only the owner-write bit counts, as READONLY; an unchanged file is not
+\ written.
+: FCHMOD ( n n -- n ) {: h mode :}
+   h BASIC-INFO BASIC 40 FILE-INFO-EX 0= if FAILED LIBC exit then
+   BASIC BASIC-ATTRS + LE:U32@ {: attrs :}
+   attrs mode MODE-ATTRIBUTES {: want :}
+   want attrs = if 0 exit then
+   BASIC 32 ZERO
+   want BASIC BASIC-ATTRS + LE:U32!
+   h BASIC-INFO BASIC 40 SET-FILE-INFO 0<> OUTCOME LIBC ;
+
+private
+6 constant END-OF-FILE-INFO
+8 SCRATCH-BUFFER: END-OF-FILE
+
+public
+: FTRUNCATE ( n n -- n ) {: h len :}
+   len END-OF-FILE LE:U64!
+   h END-OF-FILE-INFO END-OF-FILE 8 SET-FILE-INFO 0<> OUTCOME LIBC ;
+
+private
+\ OVERLAPPED: the offset's low and high halves at 16 and 20, the rest 0.
+32 SCRATCH-BUFFER: OVL
+38 constant ERROR-HANDLE-EOF
+
+public
+\ ReadFile at the offset, which also moves the handle's file pointer there
+\ and past the bytes read; at or past the end it answers 0.
+: PREAD ( n ^u8 n n -- n ) {: h buf:^ len off :}
+   OVL 32 ZERO
+   off $FFFFFFFF and OVL 16 + LE:U32!
+   off 32 rshift OVL 20 + LE:U32!
+   h buf len IO-MAX min GOT OVL PTR>N READ-FILE 0<> {: ok :}
+   ok 0= FFI:ERRNO ERROR-HANDLE-EOF = and if 0 exit then
+   ok MOVED LIBC ;
+
+: LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
+   AT-CWD old AT-CWD new WIDE-PAIR {: e :}
+   e 0<> if -1 e LIBC exit then
+   WIDE-B WIDE-A 0 HARD-LINK 0<> OUTCOME LIBC ;
+
+\ The rows: Windows has neither, so a program that calls one is rejected
+\ when it is linked.
+: CHMOD ( ^u8 n -- n ) chmod ;
+: SYMLINK ( ^u8 ^u8 -- n ) symlink ;
 
 ;package
