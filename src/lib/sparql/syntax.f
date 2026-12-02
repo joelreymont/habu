@@ -377,10 +377,10 @@ STRUCTURE syntax DERIVE addr
 
 : LAYOUT ( ^syntax n -- n ) NODE-K LAYOUTS @ ;
 
-\ Where node n's kind keeps the field.
-: PLACE-OF ( ^syntax n n -- n )
-   {: state index:n part:n :}
-   state index LAYOUT part 4 * rshift 15 and ;
+\ Where the node's kind keeps the field.
+: PLACE-OF ( ^node n -- n )
+   {: node part:n :}
+   node KIND-BITS PACKED@ LAYOUTS @ part 4 * rshift 15 and ;
 
 \ How many extra cells node n's fields take.
 : FIELD-CELLS ( ^syntax n -- n ) LAYOUT 20 rshift ;
@@ -393,7 +393,7 @@ STRUCTURE syntax DERIVE addr
 : PART@ ( ^syntax n n -- n )
    {: state index:n part:n :}
    state index NODE {: node :}
-   state index part PLACE-OF {: place:n :}
+   node part PLACE-OF {: place:n :}
    place IN-NONE = if 0 exit then
    place IN-A = if node NODE-A @ exit then
    node EXTRA? if state node place IN-B - EXTRA @ exit then
@@ -420,7 +420,7 @@ STRUCTURE syntax DERIVE addr
 : PART! ( ^syntax n n n -- )
    {: state index:n part:n value:n :}
    state index NODE {: node :}
-   state index part PLACE-OF {: place:n :}
+   node part PLACE-OF {: place:n :}
    place IN-NONE = if exit then
    place IN-A = if value node NODE-A ! exit then
    node EXTRA? 0= if

@@ -9,7 +9,8 @@ require src/lib/vector.f
 package SPARQL
 private
 
-32 constant SEG-N
+5 constant SEG-SHIFT
+1 SEG-SHIFT lshift constant SEG-N
 
 STRUCTURE segs<t> DERIVE addr
    FIELD allocator ^ALLOC:allocator
@@ -34,8 +35,8 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
 \ Trusts its index: the caller keeps it below SEG-COUNT.
 : SEG-AT ( ^segs<t> n -- ^t )
    {: s:^ i:n :}
-   s SEGS-SEGMENTS @ i SEG-N / VEC:AT @
-   i SEG-N mod s SEGS-WIDTH @ * +  >SEG-ELEM ;
+   s SEGS-SEGMENTS @ i SEG-SHIFT rshift VEC:AT @
+   i SEG-N 1- and s SEGS-WIDTH @ * +  >SEG-ELEM ;
 
 \ Elements past the count are zero: a segment comes zeroed, and the count
 \ never falls.
