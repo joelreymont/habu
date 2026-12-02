@@ -662,24 +662,26 @@ private
    WORK-BUF CANON-BUF r BYTE-COPY  r CANON-U !  e ;
 
 \ The length of the longest prefix of the absolute a u, cut at a segment end,
-\ the canon resolves segment by segment, its real path in CANON-BUF; 0 if none.
+\ the canon resolves segment by segment from the path's root, its real path in
+\ CANON-BUF; 0 if none.
 : CANON-PREFIX ( str -- n )
    {: s:str :}
-   s STR:DATA 1 >str TRY-CANON 0= if 0 exit then
-   0 begin dup s STR:LEN < while
+   s PATH-ROOT-END {: r:n :}
+   s STR:DATA r >str TRY-CANON 0= if 0 exit then
+   r 1- begin dup s STR:LEN < while
       dup s rot CANON-STEP
-      2dup = if drop 1 max exit then
+      2dup = if drop r max exit then
       nip
    repeat ;
 
-\ The file system root always resolves through realpath; only a supplied canon
+\ A path's root always resolves through realpath; only a supplied canon
 \ (SOURCE-INPUT:USE) can answer that no directory above a path does.
 : EXISTING-PARENT ( -- n )
    JOIN-BUF  JOIN-BUF JOIN-U @ >str PARENT-U >str  CANON-PREFIX
    dup 0= if
       s" SOURCE-INPUT:CANON" JOIN-BUF JOIN-U @ >str JOIN-BUF JOIN-U @ >str
       s" has no directory above it that the supplied canon resolves"
-      s" have the canon given to `SOURCE-INPUT:USE` or `SOURCE-INPUT:WITH` answer true for `/`"
+      s" have the canon given to `SOURCE-INPUT:USE` or `SOURCE-INPUT:WITH` answer true for the path's root"
       PATH-DIE
    then ;
 
@@ -1813,7 +1815,7 @@ public
 \ helped as a command-line path. Public for check.f's and the verifier's walks.
 : MISSING-SOURCE ( str str bool -- )
    {: s:str p:str entry:bool :}
-   entry  s STR:DATA c@ 47 =  or if
+   entry  s PATH-ABSOLUTE?  or if
       p CWD$ s JOIN UNSEARCHABLE-SOURCE
    else
       p CURRENT$ s JOIN UNSEARCHABLE-SOURCE
@@ -1825,7 +1827,7 @@ public
    96 REJECTION:EMIT1
    p STR:LEN 0 <> if p REJECTION:AT  s" not found" REJECTION:EMIT-STR then
    s" searched" REJECTION:NOTE
-   entry  s STR:DATA c@ 47 =  or if
+   entry  s PATH-ABSOLUTE?  or if
       CWD$ s JOIN CANONICAL drop REJECTION:EMIT-STR
    else
       CURRENT$ s JOIN CANONICAL drop REJECTION:EMIT-STR
