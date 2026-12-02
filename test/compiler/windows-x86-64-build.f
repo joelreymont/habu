@@ -2,10 +2,10 @@
 \ so it runs on every host and never runs the .exe. One program built cold,
 \ then warm into the same output directory, writes byte-identical files whose
 \ header is a console x64 PE at its fixed base. A program that opens a file
-\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS or
-\ with a float input is no Windows call, FFI:PROCESS-HANDLE is not defined
-\ there, and the target builds no engine: each is rejected; a FUNCTION: with 8
-\ C arguments, or with 10, builds.
+\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS is
+\ no Windows call, FFI:PROCESS-HANDLE is not defined there, and the target
+\ builds no engine: each is rejected; a FUNCTION: with 8 C arguments, with 10,
+\ or with float inputs and result, builds.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -141,10 +141,6 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : PROCESS-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID GetCurrentProcessId ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PID . ;" ;
 
-\ The Windows seam's calls pass integer cells only.
-: FLOAT-SRC ( -- str )
-   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: NAP Sleep ( r -- ) ;FUNCTION\n: MAIN ( -- ) ;" ;
-
 : REJECTIONS ( CMD:command -- CMD:command )
    OPEN-SRC s" open.f" s" open.exe" CASE!
    s" a program that opens a file is rejected at the link" T-LABEL
@@ -154,12 +150,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    s" error[E-FFI-LIBRARY]: Windows has no process-wide symbols" REJECTED
    s" the rejection names the fix" T-LABEL
    CMD:ERR$ s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll"
-   STR:CONTAINS? TTRUE
-   FLOAT-SRC s" float.f" s" float.exe" CASE!
-   s" a FUNCTION: with a float input is rejected" T-LABEL
-   s" error[E-FFI-SYNTAX]: a Windows call takes no float input" REJECTED
-   s" the rejection names the input" T-LABEL
-   CMD:ERR$ s" found: the input at place 0, an r" STR:CONTAINS? TTRUE ;
+   STR:CONTAINS? TTRUE ;
 
 \ WideCharToMultiByte takes 8 arguments, the most CALL-k passes; CreateProcessW
 \ takes 10, staged for ffi-call-abi.
@@ -169,12 +160,19 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : TEN-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\n: MAIN ( -- ) 0 0 0 0 0 0 0 0 0 0 SPAWN . ;" ;
 
+\ pow takes and returns floats, staged for ffi-call-abi-r.
+: FLOAT-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\n: MAIN ( -- ) 2.0 10.0 POW f>s . ;" ;
+
 : ARITY ( CMD:command -- CMD:command )
    EIGHT-SRC s" eight.f" s" eight.exe" CASE!
    s" a FUNCTION: with 8 C arguments builds" T-LABEL
    BUILT
    TEN-SRC s" ten.f" s" ten.exe" CASE!
    s" a FUNCTION: with 10 C arguments builds" T-LABEL
+   BUILT
+   FLOAT-SRC s" float.f" s" float.exe" CASE!
+   s" a FUNCTION: with float inputs and result builds" T-LABEL
    BUILT ;
 
 : HANDLE-SRC ( -- str )

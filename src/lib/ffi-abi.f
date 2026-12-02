@@ -124,6 +124,10 @@ CAST: CELL>PTR ( n -- ^u8 )
    p PTR>CELL idx VALUE! ;
 : FLOAT! ( r n -- ) {: v:r idx:n :}
    v idx FFI-FSLOT ! ;
+\ A Windows variadic float in register position idx goes in both registers:
+\ a variadic callee reads the integer one.
+: FLOAT-BOTH! ( r n -- ) {: v:r idx:n :}
+   v idx FLOAT!  v IEEE754:F64>BITS idx VALUE! ;
 : FLOAT32! ( r n -- ) {: value:r idx:n :}
    value F32:NARROW idx FFI-F32SLOT ! ;
 : STACK-VALUE! ( n n -- )
@@ -1524,11 +1528,12 @@ private
    C-REG ;
 
 \ ---- what a Windows call takes -----------------------------------------------
-\ A Windows declaration takes integer C arguments and an integer or pointer
-\ result. Up to eight ride CALL-k, the seam placing them under the Microsoft
-\ x64 convention; more are staged for ffi-call-abi, the first four in rcx,
-\ rdx, r8 and r9 and the rest in stack slots in order. Anything else is
-\ rejected at ;FUNCTION, naming what it holds.
+\ A Windows declaration takes no record by value, which is rejected at
+\ ;FUNCTION. Up to eight integer arguments with an integer or pointer result
+\ ride CALL-k, the seam placing them under the Microsoft x64 convention. Any
+\ other call is staged for ffi-call-abi(-r) by position: argument k < 4 at
+\ slot k of FFI-BUF or FFI-FBUF by its kind, a variadic float at both, and
+\ the rest in stack slots in order.
 
 \ The effect's place of C argument idx; a str's length is at its str's.
 : ARG-PLACE ( n -- n ) {: idx:n :}
@@ -1551,39 +1556,23 @@ private
    s" PROCESS-SYMBOLS" REJECTION:EMIT-STR
    s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll" HELP-END ;
 
-: WINDOWS-FLOAT ( n -- ) {: idx:n :}
-   s" E-FFI-SYNTAX" s" a Windows call takes no float input"
-   s" integer and pointer inputs" WINDOWS-OPEN
-   idx INPUT-AT
-   idx ARG-KIND@ K-FLOAT32 = if s" , an f32" else s" , an r" then
-   REJECTION:EMIT-STR
-   s" call a C function that takes the value through a ^u8" HELP-END ;
-
 : WINDOWS-RECORD ( n -- ) {: idx:n :}
    s" E-FFI-SYNTAX" s" a Windows call takes no record by value"
-   s" integer and pointer inputs" WINDOWS-OPEN
+   s" scalar and pointer inputs" WINDOWS-OPEN
    idx INPUT-AT  s" , a record of " REJECTION:EMIT-STR
    idx ARG-SBYTES@ REJECTION:EMIT-U  s"  bytes (STRUCT-ARG)" REJECTION:EMIT-STR
    s" call a C function that takes the record's address" HELP-END ;
 
-: WINDOWS-ARG ( n -- ) {: idx:n :}
-   idx ARG-KIND@ FLOAT-KIND? if idx WINDOWS-FLOAT then
-   idx ARG-SBYTES@ 0 > if idx WINDOWS-RECORD then ;
-
 : WINDOWS-RESULT ( -- )
-   STRUCT-BYTES @ 0 > if
-      s" E-FFI-SYNTAX" s" a Windows call returns no record by value"
-      s" an integer or pointer result" WINDOWS-OPEN
-      s" a record of " REJECTION:EMIT-STR  STRUCT-BYTES @ REJECTION:EMIT-U
-      s"  bytes (STRUCT-RESULT)" REJECTION:EMIT-STR
-      s" call a C function that writes the record through a ^u8" HELP-END
-   then
-   RES-KIND @ R-FLOAT = RES-KIND @ R-FLOAT32 = or 0= if exit then
-   s" E-FFI-SYNTAX" s" a Windows call returns no float"
-   s" an integer or pointer result" WINDOWS-OPEN
-   RES-KIND @ R-FLOAT32 = if s" an f32 result" else s" an r result" then
-   REJECTION:EMIT-STR
-   s" call a C function that returns the value through a ^u8" HELP-END ;
+   STRUCT-BYTES @ 0 <= if exit then
+   s" E-FFI-SYNTAX" s" a Windows call returns no record by value"
+   s" a scalar or pointer result" WINDOWS-OPEN
+   s" a record of " REJECTION:EMIT-STR  STRUCT-BYTES @ REJECTION:EMIT-U
+   s"  bytes (STRUCT-RESULT)" REJECTION:EMIT-STR
+   s" call a C function that writes the record through a ^u8" HELP-END ;
+
+: FLOAT-INPUTS ( -- n )
+   0 ARG-N @ 0 ?do i ARG-KIND@ FLOAT-KIND? if 1+ then loop ;
 
 : WINDOWS-PLACE ( n -- ) {: i:n :}
    i WINDOWS-REGS < if i else i WINDOWS-REGS - cells 1+ negate then
@@ -1591,11 +1580,12 @@ private
 
 : WINDOWS-PLAN ( -- n n )
    WINDOWS-PROCESS
-   ARG-N @ 0 ?do i WINDOWS-ARG loop
+   ARG-N @ 0 ?do i ARG-SBYTES@ 0 > if i WINDOWS-RECORD then loop
    WINDOWS-RESULT
-   C-ARGS WINDOWS-ARG-MAX <= if 0 C-REG exit then
+   FLOAT-INPUTS  C-ARGS WINDOWS-ARG-MAX -  CALL-KIND {: kind:n :}
+   kind C-REG = if 0 C-REG exit then
    C-ARGS 0 ?do i WINDOWS-PLACE loop
-   C-ARGS WINDOWS-REGS -  C-ABI ;
+   C-ARGS WINDOWS-REGS - 0 max  kind ;
 
 \ Answers the stack cells the call takes and the call it rides.
 : PLAN-CALL ( -- n n )
@@ -1628,7 +1618,11 @@ private
    i ARG-REG@ literal postpone VALUE! ;
 
 : STAGE-FLOAT ( n -- ) {: i:n :}
-   i ARG-REG@ literal postpone FLOAT! ;
+   i ARG-REG@ literal
+   HB-TARGET-WINDOWS? i VAR-START @ VARIADIC? and if
+      postpone FLOAT-BOTH! exit
+   then
+   postpone FLOAT! ;
 
 : STAGE-FLOAT32 ( n -- ) {: i:n :}
    i ARG-REG@ literal postpone FLOAT32! ;

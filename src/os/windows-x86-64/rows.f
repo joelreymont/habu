@@ -34,6 +34,7 @@ $3D constant EQUALS-BYTE
 \ ReadFile counts in a DWORD; a longer request reads at most this, as Linux's
 \ read caps a request near 2^31.
 $7FFFFFFF constant READ-MOST
+4 constant ARG-REGS                        \ rcx, rdx, r8, r9; xmm0-3
 
 \ r8 = the length of the name in the entry at rdi; an entry with no `=` past
 \ index 0 jumps to `miss`. Clobbers rax.
@@ -176,9 +177,8 @@ $7FFFFFFF constant READ-MOST
 
 public
 
-\ The Windows seam answers only these rows, the integer FFI rows and
-\ task-entry; a reached call to any other row is the link's
-\ E-LINK-FOREIGN-WORD.
+\ The Windows seam answers only these rows, the FFI rows and task-entry; a
+\ reached call to any other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
@@ -210,13 +210,14 @@ private
    RAX DSP ASM-SINK ENC-MOV-RR
    k FFI-CALL, ;
 
-\ ffi-call-abi ( argbuf fpbuf stackbuf nstack fn -- n ): rcx, rdx, r8 and r9
-\ take argbuf[0..4), and the stack above the home space max(nstack, 0)
-\ stackbuf cells in order; fpbuf passes nowhere. rdi holds the entry rsp
-\ across the call, as the callee keeps it.
+\ ffi-call-abi(-r) ( argbuf fpbuf stackbuf nstack fn -- n|r ): argument k < 4
+\ is argbuf[k] in rcx, rdx, r8 or r9 and fpbuf[k] in xmm0-3, the callee
+\ reading the one its type names; the stack above the home space takes
+\ max(nstack, 0) stackbuf cells in order. rdi holds the entry rsp across the
+\ call, as the callee keeps it.
 : FFI-CALL-ABI-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: counted:label next:label copied:label :}
-   R10 POP,  R11 POP,  RSI POP,  DROP,  RAX POP,
+   R10 POP,  R11 POP,  RSI POP,  RDX POP,  RAX POP,
    R11 R11 ASM-SINK ENC-TEST-RR  C-GE counted JCC,
    R11 ZERO-REG,
    counted X64CODE:LBL,
@@ -232,13 +233,13 @@ private
    RCX RSP R11 8 32 MEM-IDX ASM-SINK ENC-MOV-MR
    next JMP,
    copied X64CODE:LBL,
+   ARG-REGS 0 ?do  i >XMM RDX i CELL * MEM-OFF ASM-SINK ENC-MOVSD-RM  loop
    RCX RAX 0 MEM-OFF ASM-SINK ENC-MOV-RM
    RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM
    R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM
    R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM
    R10 ASM-SINK ENC-CALL-REG
-   RSP RDI ASM-SINK ENC-MOV-RR
-   RAX PUSH, ;
+   RSP RDI ASM-SINK ENC-MOV-RR ;
 
 \ The Microsoft x64 twin of linux-x86-64/rows.f TASK-ENTRY,: a thread start
 \ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
@@ -300,7 +301,9 @@ public
    s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-abi" [: FFI-CALL-ABI-BODY ;] PRIM ;
+   s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] PRIM
+   s" ffi-call-abi-r"
+      [: FFI-CALL-ABI-BODY  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX PUSH, ;] PRIM ;
 : TASK, ( -- )
    s" task-entry" [: TASK-ENTRY-BODY ;] PRIM ;
 : PROFILER, ( -- ) ;
