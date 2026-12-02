@@ -111,8 +111,7 @@ private
 : OPTIONAL-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
-   plan it ITEM-UNION-TABLE @ it ITEM-BRANCHES @ it ITEM-UNION-ITEM @
-   WRITE-UNION
+   plan it ITEM-BRANCHES @ WRITE-UNION
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
@@ -713,7 +712,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ alone groups its branches, that select's GROUP BY variables; else NULL-PTR.
 : NEW-UNSHARED ( ^plan ^item -- ^VEC:vector<unshared> )
    {: plan it:^ :}
-   it ITEM-UNION-ITEM @ it <> if NULL-PTR exit then
+   it ITEM-BRANCHES @ NULL-PTR = if NULL-PTR exit then
    plan UNDER-LEVEL LEVEL-QUERY {: query:n :}
    query 0= if NULL-PTR exit then
    plan TREE {: state :}
@@ -750,15 +749,17 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    then
    work mark ARENA:CUT ;
 
-\ Counts the union item's reads and folds its probes and columns, pointing
-\ it at itself where a step after its fold reads its branches.
+\ Counts the union item's reads and folds its probes and columns, giving it
+\ branches built from it where a step after its fold reads them.
 : UNION-START ( ^plan ^item -- )
    {: plan it:^ :}
    plan PLAN-COLLECTED @ it ITEM-COLLECTED !
    plan it +UNION-READS
    plan AL 0 [type] probe VEC:NEW it ITEM-PROBES !
    plan it ROWS-UNION? {: rows:bool :}
-   plan it BRANCHES-READ? if it it ITEM-UNION-ITEM ! then
+   plan it BRANCHES-READ? if
+      plan AL NULL-PTR it NEW-BRANCHES it ITEM-BRANCHES !
+   then
    plan AL 0 BINDINGS-IN {: cols:^ :} cols it ITEM-UNION-COLUMNS !
    plan it rows cols UNION-COLUMNS ;
 
@@ -809,14 +810,13 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan items:^ r:^ :}
    items VEC:COUNT 1 = if items 0 VEC:AT ITEM-MODE @ 0= else false then
    if
-      items 0 VEC:AT {: it:^ :}
-      it ITEM-BRANCHES @ r RELATION-BRANCHES !
-      it ITEM-UNION-ITEM @ r RELATION-UNION-ITEM ! exit
+      items 0 VEC:AT ITEM-BRANCHES @ r RELATION-BRANCHES ! exit
    then
    items VEC:COUNT 0 ?do
-      items i VEC:AT ITEM-BRANCHES @ {: bs:^ :}
-      bs NULL-PTR <> if
-         bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
+      items i VEC:AT ITEM-BRANCHES @ {: b:^ :}
+      b NULL-PTR <> if
+         b BRANCHES-KEPT @ {: bs:^ :}
+         bs LEN 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
       then
    loop ;
 

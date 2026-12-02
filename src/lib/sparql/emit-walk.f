@@ -222,9 +222,12 @@ private
    {: plan w:^ r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan w HELD-SEED {: t:str :}
-   r RELATION-BRANCHES @ {: bs:^ :}
-   bs NULL-PTR = if 0 r plan w t +WALK-ROOTS
-   else bs LEN 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop then
+   r RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR = if 0 r plan w t +WALK-ROOTS
+   else
+      b BRANCHES-KEPT @ {: bs:^ :}
+      bs LEN 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop
+   then
    work mark ARENA:CUT ;
 
 \ Sets whether the steps hold an and whether the seed is a given term only an
@@ -234,7 +237,9 @@ private
    false w WALK-ROOTED ! false w WALK-HELD !
    w WALK-END @ {: end:n :}
    end 0< w WALK-START @ GENERIC <> or if exit then
-   r RELATION-UNION-ITEM @ NULL-PTR = if plan w r FOLD-ROOTS then
+   r RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR = if true else b BRANCHES-ITEM @ NULL-PTR = then
+   if plan w r FOLD-ROOTS then
    plan end ROOT {: root:n :}
    w WALK-ROOTS @ root BIT-SET? w WALK-ROOTED !
    w WALK-HELDS @ root BIT-SET? w WALK-HELD ! ;
@@ -879,12 +884,12 @@ STRUCTURE term-list DERIVE addr
    rp NULL-PTR = if exit then
    w WALK-BODY @ {: v:^ :}
    w WALK-A @ {: av:n :} w WALK-B @ {: bv:n :}
-   rp RELATION-BRANCHES @ rp RELATION-UNION-ITEM @ {: bs:^ u:^ :}
+   rp RELATION-BRANCHES @ {: b:^ :}
    v s" (" +SQL
-   w WALK-ROOTED @ 0= bs NULL-PTR = u NULL-PTR = and or if
+   w WALK-ROOTED @ 0= b NULL-PTR = or if
       plan rp WRITE-WHOLE plan w v rp av bv +PAIRS
    else
-      plan bs u [: >r 0<> if v s"  UNION ALL " +SQL then
+      plan b [: >r 0<> if v s"  UNION ALL " +SQL then
          plan w v r> av bv +PAIRS false ;] ANY-OF drop
    then v s" )" +TEXT ;
 

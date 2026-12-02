@@ -69,12 +69,13 @@ private
 \ scope: by a source union's always columns, else by a pass over its branches.
 : BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ scope:^ :}
-   it ITEM-BRANCHES @ {: bs:^ :} it ITEM-UNION-ITEM @ {: u:^ :}
-   plan bs u BRANCH-COUNT 0= if false exit then
+   it ITEM-BRANCHES @ {: b:^ :}
+   plan b BRANCH-COUNT 0= if false exit then
+   b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR <> if
       scope u ITEM-UNION-COLUMNS @ ANCHORED? if true exit then
    then
-   plan bs u [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
+   plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
 
 \ Appends branch b's FROM to from, and to where its WHERE, its meeting
 \ with the scope and the FILTERs; the scope takes b's bindings.
@@ -524,13 +525,13 @@ private
    plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
-   it ITEM-UNION-ITEM @ {: u:^ :}
-   u NULL-PTR <> if
+   it ITEM-BRANCHES @ {: b:^ :}
+   b BRANCHES-ITEM @ NULL-PTR <> if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else NULL-PTR then {: rg:^ :}
    rg NULL-PTR <> if rg REGION-ALLOCATOR NEW-TRANSIENT else NULL-PTR then
    {: ts:^ :}
-   plan it ITEM-BRANCHES @ u ts BRANCHES-OF {: bs:^ :}
+   plan b ts BRANCHES-OF {: bs:^ :}
    plan it r SHARES-ALWAYS? if
       plan it r bs name arms nums +GROUPED-ARMS
    else

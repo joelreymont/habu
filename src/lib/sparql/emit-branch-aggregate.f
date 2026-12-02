@@ -341,25 +341,24 @@ STRUCTURE keyed DERIVE addr
       plan ks k i ONE-SCAN? if true unloop exit then
    loop false ;
 
-\ KEYED-BRANCHES of bs's leaves, made once two are ONE-FROM?, where two are
-\ ONE-SCAN?; else NULL-PTR.
-: SCANNED ( ^plan n ^relation ^VEC:vector<relation> ^texts -- ^keyed )
-   {: plan query:n r:^ bs:^ tx:^ :}
-   plan bs tx FLAT {: ls:^ :}
+\ KEYED-BRANCHES of the leaves of b's kept branches, made once two are
+\ ONE-FROM?, where two are ONE-SCAN?; else NULL-PTR.
+: SCANNED ( ^plan n ^relation ^branches ^texts -- ^keyed )
+   {: plan query:n r:^ b:^ tx:^ :}
+   plan b tx FLAT {: ls:^ :}
    plan ls SHARE-FROM? 0= if NULL-PTR exit then
    plan query r ls KEYED-BRANCHES {: ks:^ :}
    ks KEYED-LEAVES @ LEN 0 ?do
       plan ks i SHARES-SCAN? if ks unloop exit then
    loop NULL-PTR ;
 
-\ Appends `(` and the groups of r's branches, of bs or union item u, in one
-\ pass; given ks, their partial counts per FROM item and keys.
-: +BRANCHES ( ^plan n ^rel ^relation ^VEC:vector<relation> ^item bool
-      ^keyed -- )
-   {: plan query:n from:^ r:^ bs:^ u:^ partial:bool ks:^ :}
+\ Appends `(` and the groups of r's branches b in one pass; given ks, their
+\ partial counts per FROM item and keys.
+: +BRANCHES ( ^plan n ^rel ^relation ^branches bool ^keyed -- )
+   {: plan query:n from:^ r:^ b:^ partial:bool ks:^ :}
    from s" (" +TEXT
    ks NULL-PTR <> if plan query from ks +SCANS exit then
-   plan bs u [: plan query from r partial +BRANCH-GROUPS false ;] ANY-OF
+   plan b [: plan query from r partial +BRANCH-GROUPS false ;] ANY-OF
    drop ;
 
 \ The aggregate call over the partials in column c: COUNT sums them, a call
@@ -385,29 +384,27 @@ STRUCTURE keyed DERIVE addr
       COMBINED-SQL a AGGREGATE-SQL !
    loop ;
 
-\ The groups of r's branches, of bs or source union item u, each grouped
-\ on its own, HAVING over them.
-: SPLIT ( ^plan n ^relation ^VEC:vector<relation> ^item -- ^relation )
-   {: plan query:n r:^ bs:^ u:^ :}
+\ The groups of r's branches b, each grouped on its own, HAVING over them.
+: SPLIT ( ^plan n ^relation ^branches -- ^relation )
+   {: plan query:n r:^ b:^ :}
    plan NEW-RELATION {: g:^ :}
    plan query r g plan NEW-SQL KEYS-OF
    plan query r AGGREGATES
    g RELATION-FROM @ {: from:^ :}
-   plan query from r bs u false NULL-PTR +BRANCHES
+   plan query from r b false NULL-PTR +BRANCHES
    plan from g CLOSE-GROUPS
    plan query g g RELATION-WHERE @ HAVING-SQL g ;
 
-\ The groups of the partial groups of r's branches, of bs or source union
-\ item u, combined; given ks, the partials are +SCANS of ks.
-: COMBINED ( ^plan n ^relation ^VEC:vector<relation> ^item ^keyed
-      -- ^relation )
-   {: plan query:n r:^ bs:^ u:^ ks:^ :}
+\ The groups of the partial groups of r's branches b, combined; given ks,
+\ the partials are +SCANS of ks.
+: COMBINED ( ^plan n ^relation ^branches ^keyed -- ^relation )
+   {: plan query:n r:^ b:^ ks:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
    plan query r g keys KEYS-OF
    plan query r AGGREGATES
    plan NEW-RELATION {: p:^ :}
    p RELATION-FROM @ {: from:^ :}
-   plan query from r bs u true ks +BRANCHES
+   plan query from r b true ks +BRANCHES
    plan from g CLOSE-GROUPS
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
@@ -416,17 +413,17 @@ STRUCTURE keyed DERIVE addr
 : BRANCHED? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
    plan query
-   plan r RELATION-BRANCHES @ r RELATION-UNION-ITEM @ BRANCH-COUNT
+   plan r RELATION-BRANCHES @ BRANCH-COUNT
    BY-BRANCHES? ;
 
-\ Whether each kept branch of bs binds var always to a term no other
-\ binds it to.
-: APART? ( ^plan ^VEC:vector<relation> n -- bool )
-   {: plan bs:^ var:n :}
+\ Whether each kept branch of b binds var always to a term no other binds
+\ it to.
+: APART? ( ^plan ^branches n -- bool )
+   {: plan b:^ var:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ One entry per branch fills it half at most.
-   work bs LEN 2 * >COUNT MAP:IN {: terms:^ :}
-   plan bs NULL-PTR [: nip var terms UNSHARED? 0= ;] ANY-OF 0=
+   work b BRANCHES-KEPT @ LEN 2 * >COUNT MAP:IN {: terms:^ :}
+   plan b [: nip var terms UNSHARED? 0= ;] ANY-OF 0=
    work mark ARENA:CUT ;
 
 \ Whether source union item u records var among its apart variables.
@@ -437,10 +434,11 @@ STRUCTURE keyed DERIVE addr
       ap i VEC:AT @ var = if true unloop exit then
    loop false ;
 
-\ Whether a GROUP BY variable is apart in r's branches: as source union
-\ item u records, else APART? in bs.
-: SPLIT? ( ^plan n ^VEC:vector<relation> ^item -- bool )
-   {: plan query:n bs:^ u:^ :}
+\ Whether a GROUP BY variable of the query is apart in branches b: as their
+\ source union item records, else APART?.
+: SPLIT? ( ^plan n ^branches -- bool )
+   {: plan query:n b:^ :}
+   b BRANCHES-ITEM @ {: u:^ :}
    plan TREE {: state :}
    state query GROUP-BY-NODE {: grouping:n :}
    grouping 0= if false exit then
@@ -448,7 +446,7 @@ STRUCTURE keyed DERIVE addr
       {: list:n :} state list NODE-A@ {: e:n :}
       state e NODE-K N-VAR = if
          plan e VAR {: var:n :}
-         u NULL-PTR <> if u var APART-IN? else plan bs var APART? then
+         u NULL-PTR <> if u var APART-IN? else plan b var APART? then
          if true exit then
       then state list NODE-B@
    repeat drop false ;
@@ -472,49 +470,47 @@ STRUCTURE keyed DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
-\ The groups of r's branches, of bs or source union item u, by SPLIT where
-\ split, else by COMBINED with no scan; else NULL-PTR.
-: EACH-GROUPED ( ^plan n ^relation ^VEC:vector<relation> ^item bool
-      -- ^relation )
-   {: plan query:n r:^ bs:^ u:^ split:bool :}
-   split if plan query r bs u SPLIT exit then
-   plan query COMBINES? if plan query r bs u NULL-PTR COMBINED exit then
+\ The groups of r's branches b, by SPLIT where split, else by COMBINED with
+\ no scan; else NULL-PTR.
+: EACH-GROUPED ( ^plan n ^relation ^branches bool -- ^relation )
+   {: plan query:n r:^ b:^ split:bool :}
+   split if plan query r b SPLIT exit then
+   plan query COMBINES? if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
-\ COMBINED of SCANNED's counts of r's branches, of bs or union item u, built
-\ in a region; else the groups EACH-GROUPED answers from that region.
-: SCAN-GROUPED ( ^plan n ^relation ^VEC:vector<relation> ^item
-      -- ^relation )
-   {: plan query:n r:^ bs:^ u:^ :}
+\ COMBINED of SCANNED's counts of r's branches b, built in a region; else
+\ the groups EACH-GROUPED answers from that region.
+: SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
+   {: plan query:n r:^ b:^ :}
    plan query PER-BRANCH
-   plan bs u FLAT-COUNT * MOST > if NULL-PTR exit then
+   plan b FLAT-COUNT * MOST > if NULL-PTR exit then
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
-   plan bs u ts BRANCHES-OF {: given:^ :}
+   b BRANCHES-ITEM @ NULL-PTR = if b
+   else ts TEXTS-AL @ plan b ts BRANCHES-OF NULL-PTR NEW-BRANCHES then
+   {: given:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan query r given ts SCANNED {: ks:^ :}
-   ks NULL-PTR <> if plan query r bs u ks COMBINED
-   else plan query r given NULL-PTR plan query bs u SPLIT? EACH-GROUPED then
+   ks NULL-PTR <> if plan query r b ks COMBINED
+   else plan query r given plan query b SPLIT? EACH-GROUPED then
    work mark ARENA:CUT rg END-REGION ;
 
-\ The groups of r's branches, of bs or source union item u, each on its
-\ own, where that answers as grouping the whole union does; else NULL-PTR.
-: BRANCH-GROUPED ( ^plan n ^relation ^VEC:vector<relation> ^item
-      -- ^relation )
-   {: plan query:n r:^ bs:^ u:^ :}
+\ The groups of r's branches b, each on its own, where that answers as
+\ grouping the whole union does; else NULL-PTR.
+: BRANCH-GROUPED ( ^plan n ^relation ^branches -- ^relation )
+   {: plan query:n r:^ b:^ :}
    plan query COMBINES? plan query COUNTS-ONLY? and if
-      plan query r bs u SCAN-GROUPED {: g:^ :}
+      plan query r b SCAN-GROUPED {: g:^ :}
       g NULL-PTR <> if g exit then
-   then plan query r bs u plan query bs u SPLIT? EACH-GROUPED ;
+   then plan query r b plan query b SPLIT? EACH-GROUPED ;
 
 \ The groups over r's solutions: BRANCH-GROUPED's where r is a union's,
 \ else r's grouped whole.
 : GROUPED ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan query r BRANCHED? if
-      plan query r r RELATION-BRANCHES @ r RELATION-UNION-ITEM @
-      BRANCH-GROUPED {: g:^ :}
+      plan query r r RELATION-BRANCHES @ BRANCH-GROUPED {: g:^ :}
       g NULL-PTR <> if g exit then
    then
    plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}

@@ -121,22 +121,26 @@ STRUCTURE choice DERIVE addr
 \ shape: bit k is set where a key of root k can probe such a branch.
 STRUCTURE probe DERIVE addr FIELD var n FIELD roots ^n ;STRUCTURE
 
-\ rows are NULL-PTR until the first is kept; branches are a UNION/GRAPH
-\ chain's when its solutions are the relation's, else NULL-PTR.
-MUTUAL relation item
+\ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
+\ or ones built already, else those a source union item builds.
+MUTUAL relation item branches
+STRUCTURE branches DERIVE addr
+   FIELD kept ^VEC:vector<relation>  \ NULL-PTR where item builds them
+   FIELD item ^item  \ the source union item, else NULL-PTR
+   \ The source union's table the fold joined empty, until a step writes it;
+   \ NULL-PTR where the fold joined none.
+   FIELD table ^rel
+;STRUCTURE
+
+\ rows are NULL-PTR until the first is kept; branches are NULL-PTR unless
+\ its solutions are a union's.
 STRUCTURE relation DERIVE addr
    FIELD from ^rel
    FIELD where ^clause
    FIELD bindings ^VEC:vector<binding>
    FIELD rows ^VEC:vector<subject-row>
    FIELD empty bool
-   FIELD branches ^VEC:vector<relation>
-   \ The source union item whose branches are these solutions', else
-   \ NULL-PTR.
-   FIELD union-item ^item
-   \ The union's table the fold joined into from empty, until a step writes
-   \ it; NULL-PTR where the fold wrote it or joined none.
-   FIELD union-table ^rel
+   FIELD branches ^branches
    FIELD optional bool  \ an OPTIONAL LEFT JOINed into from
    FIELD bind bool  \ a BIND bound a variable here
 ;STRUCTURE
@@ -154,17 +158,12 @@ STRUCTURE item DERIVE addr
    FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
    FIELD union bool  \ whether it is a source union once pruned
-   \ A UNION/GRAPH chain's, an OPTIONAL's when its group's solutions are
-   \ a chain's, else NULL-PTR.
-   FIELD branches ^VEC:vector<relation>
-   \ The source union item whose branches are these solutions', else
-   \ NULL-PTR; a union item read by branch points at itself.
-   FIELD union-item ^item
+   \ A UNION/GRAPH chain's, a source union's read by branch, an OPTIONAL's
+   \ when its group's solutions are a union's; else NULL-PTR.
+   FIELD branches ^branches
    \ A union's: the FILTERs pending in its group when it started, which
    \ its branches build under; else NULL-PTR.
    FIELD collected ^VEC:vector<n>
-   \ An OPTIONAL's group's, else NULL-PTR.
-   FIELD union-table ^rel
    \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is,
    \ else NULL-PTR.
    FIELD where ^clause

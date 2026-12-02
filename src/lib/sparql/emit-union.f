@@ -318,41 +318,42 @@ private
    out s" )" +TEXT
    work mark ARENA:CUT ;
 
-\ Writes the union's table t unless it is NULL-PTR or written: of source
-\ union item u by +UNION-OF where u is one, else of the branches.
-: WRITE-UNION ( ^plan ^rel ^VEC:vector<relation> ^item -- )
-   {: plan t:^ branches:^ u:^ :}
+\ Writes b's source union table by +UNION-OF unless b is NULL-PTR or the
+\ table is NULL-PTR or written.
+: WRITE-UNION ( ^plan ^branches -- )
+   {: plan b:^ :}
+   b NULL-PTR = if exit then
+   b BRANCHES-TABLE @ {: t:^ :}
    t NULL-PTR = if exit then
    t EMPTY? 0= if exit then
-   u NULL-PTR <> if
-      plan t u u ITEM-UNION-COLUMNS @ false +UNION-OF exit
-   then
-   plan t branches plan branches COLUMNS false +UNION-TEXT ;
+   b BRANCHES-ITEM @ {: u:^ :}
+   plan t u u ITEM-UNION-COLUMNS @ false +UNION-OF ;
 
 \ Writes the union tables r reads whole, its branches' before its own,
 \ which reads them.
 : WRITE-WHOLE ( ^plan ^relation -- )
    {: plan r:^ :}
-   r RELATION-BRANCHES @ {: bs:^ :}
-   r RELATION-UNION-ITEM @ {: u:^ :}
-   u NULL-PTR = bs NULL-PTR <> and if
-      bs VEC:COUNT 0 ?do plan bs i VEC:AT RECURSE loop
-   then plan r RELATION-UNION-TABLE @ bs u WRITE-UNION ;
+   r RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR = if exit then
+   b BRANCHES-KEPT @ {: bs:^ :}
+   bs LEN 0 ?do plan bs i VEC:AT RECURSE loop
+   plan b WRITE-UNION ;
 
-\ The branches of source union item u, built into tx, where u is one,
-\ else the branches bs; u's branches are read, so it is no rows union.
-: BRANCHES-OF ( ^plan ^VEC:vector<relation> ^item ^texts
-      -- ^VEC:vector<relation> )
-   {: plan bs:^ u:^ tx:^ :}
-   u NULL-PTR = if bs exit then
+\ b's branches: a source union item's built into tx, where b has one, else
+\ the kept ones; the item's branches are read, so it is no rows union.
+: BRANCHES-OF ( ^plan ^branches ^texts -- ^VEC:vector<relation> )
+   {: plan b:^ tx:^ :}
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR = if b BRANCHES-KEPT @ exit then
    plan u tx BRANCHES ;
 
-\ Runs q on each branch of u by one ANY-BRANCH pass, read so no rows union,
-\ else of bs, until q answers true; q's number is 0 for the first branch.
-: ANY-OF ( ^plan ^VEC:vector<relation> ^item [ n ^relation -- bool ]
-      -- bool )
-   {: plan bs:^ u:^ q :}
+\ Runs q on each of b's branches, an item's by one ANY-BRANCH pass as no rows
+\ union, until q answers true; q's number is 0 for the first branch.
+: ANY-OF ( ^plan ^branches [ n ^relation -- bool ] -- bool )
+   {: plan b:^ q :}
+   b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR <> if plan u false false q ANY-BRANCH exit then
+   b BRANCHES-KEPT @ {: bs:^ :}
    bs LEN 0 ?do
       i bs i VEC:AT q execute if true unloop exit then
    loop false ;
@@ -365,7 +366,7 @@ private
    it ITEM-UNION-COLUMNS @ {: cols:^ :}
    plan it BRANCHES-READ? if
       plan NEW-SQL {: t:^ :}
-      t group RELATION-UNION-TABLE !
+      t it ITEM-BRANCHES @ BRANCHES-TABLE !
       plan t cols group JOIN-TABLE drop exit
    then
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF

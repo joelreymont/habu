@@ -165,7 +165,6 @@ private
    from r RELATION-FROM ! where r RELATION-WHERE !
    bs r RELATION-BINDINGS !
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-BRANCHES !
-   NULL-PTR r RELATION-UNION-ITEM ! NULL-PTR r RELATION-UNION-TABLE !
    false r RELATION-OPTIONAL ! false r RELATION-BIND ! ;
 
 : RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>
@@ -173,6 +172,12 @@ private
    {: al:^ from:^ where:^ bs:^ :}
    al [type] relation ALLOC:NEW {: r:^ :}
    from where bs r INIT-RELATION r ;
+
+\ Branches in al: kept, or none and those source union item u builds.
+: NEW-BRANCHES ( ^ALLOC:allocator ^VEC:vector<relation> ^item -- ^branches )
+   {: al:^ kept:^ u:^ :}
+   al [type] branches ALLOC:NEW {: b:^ :}
+   kept b BRANCHES-KEPT ! u b BRANCHES-ITEM ! NULL-PTR b BRANCHES-TABLE ! b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )

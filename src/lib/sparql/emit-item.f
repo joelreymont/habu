@@ -60,7 +60,6 @@ STRUCTURE leaf DERIVE addr
    plan group given GROUP-SQL {: r:^ filters:^ :}
    filters VEC:COUNT 0<> if
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
-      NULL-PTR r RELATION-UNION-ITEM !
    then
    filters VEC:COUNT 0 ?do
       plan r RELATION-BINDINGS @ filters i VEC:AT @ r RELATION-WHERE @
@@ -126,16 +125,13 @@ STRUCTURE leaf DERIVE addr
    work mark ARENA:CUT
    t copy empty ;
 
-\ Adds a copy of r, not statically empty, to the branches; the copy keeps
-\ r's union: its chain's branches, or its source union's item and table.
+\ Adds a copy of r, not statically empty, to the branches.
 : +RELATION ( ^plan ^VEC:vector<relation> ^relation -- )
    {: plan branches:^ r:^ :}
    branches VEC:PUSH {: c:^ :}
    r RELATION-FROM @ r RELATION-WHERE @ r RELATION-BINDINGS @
    c INIT-RELATION
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
-   r RELATION-UNION-ITEM @ c RELATION-UNION-ITEM !
-   r RELATION-UNION-TABLE @ c RELATION-UNION-TABLE !
    false c RELATION-EMPTY ! ;
 
 \ Adds the group to the branches unless it is statically empty.
@@ -145,19 +141,23 @@ STRUCTURE leaf DERIVE addr
    r RELATION-EMPTY @ if exit then
    plan branches r +RELATION ;
 
-\ How many branches a solutions' union has: its source union item's
-\ sources where it has one, else its kept branches.
-: BRANCH-COUNT ( ^plan ^VEC:vector<relation> ^item -- n )
-   {: plan bs:^ u:^ :}
-   u NULL-PTR <> if plan u ORIGIN-COUNT else bs LEN then ;
+\ How many branches b has, 0 for NULL-PTR: its source union item's sources
+\ where it has one, else its kept branches.
+: BRANCH-COUNT ( ^plan ^branches -- n )
+   {: plan b:^ :}
+   b NULL-PTR = if 0 exit then
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if plan u ORIGIN-COUNT else b BRANCHES-KEPT @ LEN then ;
 
-\ Whether a branch binds var: of a source union item, a column of its
+\ Whether a branch of b binds var: of a source union item, a column of its
 \ union's columns, else of the kept branches' bindings.
-: MADE? ( ^VEC:vector<relation> ^item n -- bool )
-   {: bs:^ u:^ var:n :}
+: MADE? ( ^branches n -- bool )
+   {: b:^ var:n :}
+   b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR <> if
       u ITEM-UNION-COLUMNS @ var FIND-VAR -1 > exit
    then
+   b BRANCHES-KEPT @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
       if true unloop exit then
@@ -167,14 +167,13 @@ STRUCTURE leaf DERIVE addr
 \ condition, and each binding no branch makes is known.
 : CARRIES? ( ^plan ^relation -- bool )
    {: plan r:^ :}
-   r RELATION-BRANCHES @ {: bs:^ :}
-   r RELATION-UNION-ITEM @ {: u:^ :}
-   plan bs u BRANCH-COUNT 2 < if false exit then
+   r RELATION-BRANCHES @ {: b:^ :}
+   plan b BRANCH-COUNT 2 < if false exit then
    r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
    r RELATION-BINDINGS @ {: own:^ :}
    own VEC:COUNT 0 ?do
-      own i VEC:AT {: b:^ :}
-      bs u b BINDING-VAR @ MADE? 0= b BINDING-SHAPE @ KNOWN <> and
+      own i VEC:AT {: c:^ :}
+      b c BINDING-VAR @ MADE? 0= c BINDING-SHAPE @ KNOWN <> and
       if false unloop exit then
    loop true ;
 
@@ -182,12 +181,11 @@ STRUCTURE leaf DERIVE addr
 \ work arena; NULL-PTR for none.
 : CONSTANTS ( ^plan ^relation -- ^VEC:vector<binding> )
    {: plan r:^ :}
-   r RELATION-BRANCHES @ {: bs:^ :}
-   r RELATION-UNION-ITEM @ {: u:^ :}
+   r RELATION-BRANCHES @ {: b:^ :}
    r RELATION-BINDINGS @ {: own:^ :}
    NULL-PTR own VEC:COUNT 0 ?do
       own i VEC:AT {: c:^ :}
-      bs u c BINDING-VAR @ MADE? 0= if
+      b c BINDING-VAR @ MADE? 0= if
          dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
          c over COPY-BINDING
       then
@@ -216,28 +214,28 @@ STRUCTURE leaf DERIVE addr
    plan r CONSTANTS {: cs:^ :}
    bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
 
-\ How many leaves FLAT lists for the given branches, or BRANCH-COUNT's for
-\ source union item u, whose branches carry none.
-: FLAT-COUNT ( ^plan ^VEC:vector<relation> ^item -- n )
-   {: plan given:^ u:^ :}
-   u NULL-PTR <> if plan given u BRANCH-COUNT exit then
+\ How many leaves FLAT lists for b's kept branches, or BRANCH-COUNT's for a
+\ source union's, whose branches carry none.
+: FLAT-COUNT ( ^plan ^branches -- n )
+   {: plan b:^ :}
+   b BRANCHES-ITEM @ NULL-PTR <> if plan b BRANCH-COUNT exit then
+   b BRANCHES-KEPT @ {: given:^ :}
    0 given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
-      plan r CARRIES? if
-         plan r RELATION-BRANCHES @ r RELATION-UNION-ITEM @ BRANCH-COUNT
-      else 1 then +
+      plan r CARRIES? if plan r RELATION-BRANCHES @ BRANCH-COUNT else 1 then +
    loop ;
 
-\ The given branches' leaves, in the work arena: the branches of each that
-\ CARRIES?, its union's branches in tx, with its constants, else the branch.
-: FLAT ( ^plan ^VEC:vector<relation> ^texts -- ^VEC:vector<leaf> )
-   {: plan given:^ tx:^ :}
+\ The leaves of b's kept branches, in the work arena: a branch that CARRIES?
+\ gives its union's branches in tx, with its constants; any other, itself.
+: FLAT ( ^plan ^branches ^texts -- ^VEC:vector<leaf> )
+   {: plan b:^ tx:^ :}
+   b BRANCHES-KEPT @ {: given:^ :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
-   flat plan given NULL-PTR FLAT-COUNT VEC:RESERVE
+   flat plan b FLAT-COUNT VEC:RESERVE
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         plan r RELATION-BRANCHES @ r RELATION-UNION-ITEM @ tx BRANCHES-OF
+         plan r RELATION-BRANCHES @ tx BRANCHES-OF
          {: bs:^ :} plan flat r bs +CARRIED
       else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
    loop flat ;
@@ -249,7 +247,8 @@ STRUCTURE leaf DERIVE addr
    branches VEC:COUNT 0= if
       plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
    then plan items plan branches false UNION-TABLE false CHILD-ITEM
-   branches items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
+   plan AL branches NULL-PTR NEW-BRANCHES
+   items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
 
 \ A chain of UNIONs: one UNION ALL derived table of its groups.
 : UNION-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -334,7 +333,6 @@ STRUCTURE leaf DERIVE addr
    {: items:^ r:^ :}
    r RELATION-OPTIONAL @ 0= r RELATION-BIND @ or if false exit then
    r RELATION-BRANCHES @ NULL-PTR <> if false exit then
-   r RELATION-UNION-ITEM @ NULL-PTR <> if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
@@ -390,8 +388,6 @@ STRUCTURE leaf DERIVE addr
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
-   r RELATION-UNION-ITEM @ it ITEM-UNION-ITEM !
-   r RELATION-UNION-TABLE @ it ITEM-UNION-TABLE !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
 
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
