@@ -37,7 +37,8 @@
 \ suggests, of an engine file whose name its own root holds, of a file whose
 \ path holds blanks and after the file moves its root, and is told a file
 \ only the working directory holds by its name there, unless the engine root
-\ holds that name.
+\ holds that name. It is told a file hb carries by its name from a root that
+\ lacks that name where the engine root's src is a symlink.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -730,7 +731,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    g k u w REJECTED-FROM  g k u w FOLLOWED-FROM ;
 
 : PATH-CASES ( CMD:command -- CMD:command )
-   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE  ROOTED-CASE ;
+   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE
+   ROOTED-CASE ;
 
 \ check.f --verify-only of the file f: its rc.
 : VERIFY ( CMD:command str -- CMD:command n )
@@ -1022,7 +1024,36 @@ public
    REJECTION:CAPTURE  CARRIED-RC  REJECTION:BUFFER-OFF
    EXIT-STATUS:REJECTED T=
    s" error[E-UNREQUIRED]: `BUF:N>BLEN` is defined in `src/lib/byte-buffer.f`, which `test/fixtures/require-check/carried-bad.f` does not require"
-   HAS ;
+   HAS
+   s" = help: add `require src/lib/byte-buffer.f`" HAS ;
+
+PATH-CAP BUFFER: SAVED   variable SAVED-U
+: SAVED$ ( -- str ) SAVED SAVED-U @ >str ;
+
+\ DIR$'s linked/engine, the engine root, holds the suite's engine src through
+\ a symlink; linked/reader/main.f calls a word of a file hb carries.
+: LINKED-HELP ( -- )
+   s" linked/engine" IN-DIR FS:MAKE-DIRS
+   s" linked/reader" IN-DIR FS:MAKE-DIRS
+   SB-RESET  SAVED$ SB-APPEND  s" /src" SB-APPEND
+   SB$ s" linked/engine/src" IN-DIR FS:MAKE-SYMLINK
+   s" linked/reader/main.f" IN-DIR
+   s\" : RQC-LINKED ( -- bool ) s\q .\q FS:EXISTS? ;\n" FS:WRITE-ALL
+   s" linked/engine" IN-DIR SOURCE-ROOT:ENGINE!
+   REJECTION:CAPTURE
+   [: s" linked/reader/main.f" IN-DIR required ;] catch
+   REJECTION:BUFFER-OFF
+   EXIT-STATUS:REJECTED T=
+   s" = help: add `require src/lib/fs.f`" HAS ;
+
+: LINKED-CASE ( -- )
+   s" an engine file is told by its name where the engine root's src is a symlink"
+   T-LABEL
+   s" habu-require-linked" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   SOURCE-ROOT:ENGINE$ {: e:str :}
+   e STR:DATA SAVED e STR:LEN BYTE-COPY  e STR:LEN SAVED-U !
+   [: LINKED-HELP ;] [: SAVED$ SOURCE-ROOT:ENGINE!  REMOVE ;] finally ;
 
 : TYPE-CASE ( -- )
    s" a family named in a stack effect only another file's require loaded is rejected"
@@ -1097,4 +1128,5 @@ RQC-TEST:PROGRAM-CASE
 RQC-TEST:WARM-CASE
 RQC-TEST:PATH-CASE
 RQC-TEST:VERIFY-CASE
+RQC-TEST:LINKED-CASE
 T-REPORT

@@ -23,17 +23,19 @@
 \ under an address-space limit runs, maps nothing.
 \
 \ A diagnostic spells the missing require for its reader: an engine root's file
-\ by its name there, unless that root holds that name; any other as the
-\ reader's require of the file nearest it is spelled, where that spelling names
-\ a directory above both and, read under the root the reader's next require
-\ resolves under, still names that file, as one a SOURCE-ROOT:WITH body made
-\ under another root does not; else by its path from the root the reader's next
-\ require resolves under, through `..` where it is not below it, unless, for the
-\ engine root, else the working directory, that root lies outside it and the
-\ loader's search for its path below it, from that root, selects that file: a
-\ climb from a root inside it stays inside it and holds wherever it moves; or
-\ by its canonical path where the reader has no root. `require` reads one
-\ token, so a path with a blank is spelled for `required`.
+\ by its name there where the reader has no root or its require of that name
+\ selects the file the engine root's own require of it does; another file as
+\ the reader's require of the file nearest it is spelled, where that spelling
+\ names a directory above both and, read under the root the reader's next
+\ require resolves under, still names that file, as one a SOURCE-ROOT:WITH body
+\ made under another root does not, else by its canonical path where the reader
+\ has no root; else either by its path from the reader's root, the one its next
+\ require resolves under, through `..` where it is not below it, unless the
+\ reader's root lies outside the engine root, else the working directory, and
+\ the loader's search for the file's path below that directory, from the
+\ reader's root, selects the file: a climb from a root inside it stays inside
+\ it and holds wherever it moves. `require` reads one token, so a path with a
+\ blank is spelled for `required`.
 \
 \ The edges, (requirer, required) pairs, are an open-addressed set of cells
 \ at most half full: each pair is one key, the requirer's id above bit 32. A
@@ -74,6 +76,8 @@ PERSISTED-PTR-VARIABLE POLICY-BYTES  \ the policy's root (POLICY-ROOT!)
 PERSISTED-PTR-VARIABLE POLICY-LEN
 PTR-VARIABLE JOINED                  \ the bytes of UNDER
 SCRATCH-VARIABLE JOINED-CAP          \ in bytes
+PTR-VARIABLE KEPT                    \ the bytes of KEPT$
+SCRATCH-VARIABLE KEPT-CAP            \ in bytes
 \ The image's: PATH-ROWS for ids to IMAGE-N, then their path bytes; and SPAN-N
 \ spans of records, each its first, its end and their file's id.
 PERSISTED-PTR-VARIABLE IMAGE-PATHS
@@ -262,15 +266,6 @@ private
    0 b u + c!
    b u >str ;
 
-: HOLDS? ( str str -- bool )
-   UNDER STR:DATA 0 access 0= ;
-
-\ The path p of a file, canonical where root r holds an engine file's name.
-: FROM-ROOT ( str str -- str ) {: p:str r:str :}
-   p PORTABLE? 0= if p exit then
-   r p HOLDS? 0= if p exit then
-   ENGINE$ p UNDER ;
-
 : POLICY$ ( -- str ) POLICY-BYTES @ BYTE-VIEW  POLICY-LEN @ @ >str ;
 
 create REAL-BUF PATH-CAP 1 + SCRATCH-ALLOT
@@ -368,6 +363,23 @@ private
 : FINDS? ( str str str -- bool ) {: t:str s:str r:str :}
    r s SELECTED {: f:str found:bool :}
    found  f t STR:=  and ;
+
+\ A copy of s, until the next.
+: KEPT$ ( str -- str ) {: s:str :}
+   s STR:LEN 1 + {: u:n :}
+   KEPT KEPT-CAP u u ARENA-ROOM
+   KEPT @ BYTE-VIEW {: b:^ :}
+   s STR:DATA b s STR:LEN >span ARENA-COPY
+   b s STR:LEN >str ;
+
+\ Path p; for an engine file's, p under the engine root unless a require of p
+\ under root r selects what the engine root's own does, both answers canonical.
+: FROM-ROOT ( str str -- str ) {: p:str r:str :}
+   p PORTABLE? 0= if p exit then
+   ENGINE$ p SELECTED {: e:str found:bool :}
+   \ Kept, as the second search reuses the bytes of the first's answer.
+   found if e KEPT$ p r FINDS? if p exit then then
+   ENGINE$ p UNDER ;
 
 \ Whether directory r is directory d or below it.
 : WITHIN? ( str str -- bool ) {: r:str d:str :}
