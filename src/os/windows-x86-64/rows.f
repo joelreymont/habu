@@ -24,6 +24,7 @@ $3D constant EQUALS-BYTE
 \ A NAME=value variable holds at most 32767 UTF-16 units, each at most three
 \ UTF-8 bytes: a longer query names none, and every count fits an int.
 98301 constant NAME-MOST
+1000000000 constant NS-PER-S
 
 \ r8 = the length of the name in the entry at rdi; an entry with no `=` past
 \ index 0 jumps to `miss`. Clobbers rax.
@@ -102,17 +103,41 @@ $3D constant EQUALS-BYTE
    done X64CODE:LBL,
    RDX PUSH, ;
 
+\ rax = the cell KERNEL32 function `name` fills through its one argument, a
+\ pointer to a machine-stack cell.
+: QUERY-CELL, ( str -- ) {: name:str :}
+   0 PUSH-IMM,  RCX RSP ASM-SINK ENC-MOV-RR  RCX ASM-SINK ENC-PUSH
+   name 1 WIN-CALL,
+   RAX ASM-SINK ENC-POP ;
+
+\ ( -- ns ) The performance counter in nanoseconds: count * 10^9 / frequency
+\ through rdx:rax, whose quotient fits 64 bits for 584 years of uptime.
+\ Neither query fails on Windows XP or later.
+: MONO-ROW ( -- )
+   s" QueryPerformanceFrequency" QUERY-CELL,  RAX ASM-SINK ENC-PUSH
+   s" QueryPerformanceCounter" QUERY-CELL,
+   RCX NS-PER-S IMM32,  RCX ASM-SINK ENC-MUL
+   RCX ASM-SINK ENC-POP  RCX ASM-SINK ENC-DIV
+   RAX PUSH, ;
+
+\ ( -- pid ) GetCurrentProcessId answers a DWORD.
+: GETPID-ROW ( -- )
+   s" GetCurrentProcessId" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX PUSH, ;
+
 public
 
-\ The Windows seam answers only the rows a minimal program reaches and the
-\ integer FFI rows; a reached call to any other row is the link's
-\ E-LINK-FOREIGN-WORD.
+\ The Windows seam answers only these rows and the integer FFI rows; a reached
+\ call to any other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
    s" mremap" [: MREMAP-ROW ;] PRIM
-   s" env-match" [: ENV-MATCH-ROW ;] PRIM ;
+   s" env-match" [: ENV-MATCH-ROW ;] PRIM
+   s" mono-ns" [: MONO-ROW ;] PRIM
+   s" getpid" [: GETPID-ROW ;] PRIM ;
 
 private
 

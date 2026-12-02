@@ -80,9 +80,12 @@ public
       11 of s" GetProcAddress" endof
       12 of s" MultiByteToWideChar" endof
       13 of s" CompareStringOrdinal" endof
+      14 of s" QueryPerformanceCounter" endof
+      15 of s" QueryPerformanceFrequency" endof
+      16 of s" GetCurrentProcessId" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-14 constant IMPORTS
+17 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
