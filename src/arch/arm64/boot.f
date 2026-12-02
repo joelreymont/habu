@@ -7,7 +7,7 @@
 \ the record image into its dictionary band and slides the record list, then
 \ builds the name index and enters the engine's main. Its caller binds the
 \ tail's labels.
-HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or ?TARGET
+HB-TARGET-ARM64? HB-TARGET-LINUX? HB-TARGET-MACOS? or and ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
 require src/lib/string.f
@@ -17,7 +17,7 @@ require src/arch/arm64/mnem.f
 require src/habu/layout.f
 require src/habu/xref.f
 
-HB-TARGET-LINUX-ARM64? [if]
+HB-TARGET-LINUX? [if]
    require src/os/fixed-layout.f
    require src/os/linux/sys.f
 [then]
@@ -27,7 +27,7 @@ require src/os/script-argv.f
 require src/habu/rt.f
 require src/habu/crash.f
 
-HB-TARGET-LINUX-ARM64? [if]
+HB-TARGET-LINUX? [if]
    require src/os/linux/proc-watch.f
    require src/os/linux/proc-control.f
 [then]
@@ -67,7 +67,7 @@ using SYSCALL
          1 1 8 ADDI,  3 3 8 ADDI,  4 4 1 SUBI,  each B,
    done LBL, ;
 
-HB-TARGET-LINUX-ARM64? [if]
+HB-TARGET-LINUX? [if]
 \ The cell runs the table's last record [from][to] names are stored before any
 \ page run moves, since a move takes their pages. A failed move dies.
 : PLACE-RUNS, ( label label label -- )
