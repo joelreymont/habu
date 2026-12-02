@@ -28,6 +28,21 @@ package STDLIB-GATE
       then
    loop ;
 
+\ A scratch directory inside the source tree is the tree's: the loader takes a
+\ test's scratch file for one of the tree's, and the tests of files outside the
+\ tree fail.
+: SUITE-CHECK-TMPDIR ( -- )
+   s" TMPDIR" GETENV {: t:str :}
+   t STR:LEN 0= if exit then
+   SOURCE-ROOT:ENGINE$ {: e:str :}
+   t SOURCE-ROOT:CANONICAL drop {: c:str :}
+   c e STR:STARTS-WITH? 0= if exit then
+   c STR:LEN e STR:LEN > if c STR:DATA e STR:LEN + c@ [char] / <> if exit then then
+   2 s" test/run.f: TMPDIR `" write drop  2 c write drop
+   2 s" ` lies inside the source tree `" write drop  2 e write drop
+   2 S\" `: tests of files outside the tree would find their scratch files inside it\n" write drop
+   s" set TMPDIR to a directory outside the source tree" EXIT-STATUS:USAGE die ;
+
 \ The spawn path is relative, as the gate runs in the checkout; the variable is
 \ absolute: ENGINE-CANDIDATE:PATH$ joins a relative one to its reader's own CWD.
 : PRODUCT-SPAWN$ ( -- str )
@@ -68,6 +83,7 @@ package STDLIB-GATE
 \ rows.
 : SUITE-SETUP ( -- )
    SUITE-CHECK-ARGS
+   SUITE-CHECK-TMPDIR
    LOAD-GRAPH:READ
    ENTRY-GUARD:CHECK
    GT-POOL-CATCH-SIGNALS
