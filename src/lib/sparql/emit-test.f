@@ -1040,7 +1040,8 @@ package SPARQL
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
 \ A constant subject's sources of one FROM item are one branch: their
-\ common condition once, a VALUES row per source.
+\ common condition once, a VALUES row per source, with no ok where no
+\ source has a condition of its own.
 : TEST-FUSED ( str ^VEC:vector<u8> -- )
    {: store:str sql:^ :}
    s" constant subject one branch" T-LABEL
@@ -1048,7 +1049,25 @@ package SPARQL
    sql VEC:BYTES {: text:str :}
    text s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    text s"  UNION ALL " STR:COUNT-SUB 0 T=
-   text s" u.s = t.id($1)" STR:COUNT-SUB 1 T= ;
+   text s" u.s = t.id($1)" STR:COUNT-SUB 1 T=
+   text s" .ok" STR:COUNT-SUB 0 T=
+   text s" (true, " STR:COUNT-SUB 0 T= ;
+
+\ A need every such source has, of ?o's column, is tested once.
+: TEST-FUSED-NEED ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" constant subject one need" T-LABEL
+   s" SELECT * WHERE { <urn:x> ?p ?o FILTER(isIRI(?o)) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" u.o IS NOT NULL" STR:COUNT-SUB 1 T= ;
+
+\ A need of ?o's column that each source's own comparison of ?o with its
+\ predicate reads is tested nowhere.
+: TEST-FUSED-READ ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" constant subject read need" T-LABEL
+   s" SELECT * WHERE { <urn:x> ?o ?o }" store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" u.o IS NOT NULL" STR:COUNT-SUB 0 T= ;
 
 \ Three triples on one subject over HEAVY-OWN-ROWS of 100 sources read one
 \ rows union, a branch per source.
@@ -1126,6 +1145,8 @@ package SPARQL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
    many q sql TEST-MET-BRANCHES
    many sql TEST-FUSED
+   many sql TEST-FUSED-NEED
+   many sql TEST-FUSED-READ
    s" 400 sources" many q sql buf HEAVY-MANY
    s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
    s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]

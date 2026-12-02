@@ -326,8 +326,8 @@ private
       then
    loop drop false ;
 
-\ Branch b's conditions shared does not write, and all its reads and needs,
-\ a clause of the work arena.
+\ Branch b's conditions shared does not write and needs shared does not
+\ have, and all its reads, a clause of the work arena.
 : OWN ( ^plan ^relation ^clause -- ^clause )
    {: plan b:^ shared:^ :}
    plan plan WORK-AL CLAUSE-IN {: c:^ :}
@@ -344,23 +344,23 @@ private
       [: k swap q execute false ;] ONCE drop stop
    repeat drop ;
 
-\ Pass 1's open run of branches of one FROM text: its first branch's FROM
-\ and those of its conditions every branch since writes, copied into the
-\ run's region, and its branches so far.
+\ Pass 1's open run of branches of one FROM text, copied into its region:
+\ its first branch's FROM and what every branch since has in common.
 STRUCTURE fusing DERIVE addr
    FIELD region ^region  \ NULL-PTR while no run is open
    FIELD from ^rel
    FIELD common ^VEC:vector<^condition>
-   FIELD count n
+   FIELD needs ^VEC:vector<^col>  \ written ones
+   FIELD most n  \ CLAUSE-WRITES of its branch with the most
+   FIELD count n  \ its branches so far
 ;STRUCTURE
 
-\ A run of branches of one FROM text, from the run before it up to stop, a
-\ record index: its FROM and the conditions they all write, shared, else
-\ NULL-PTR when each branch is written whole.
+\ A run of branches of one FROM text, from the run before it to record stop.
 STRUCTURE from-run DERIVE addr
    FIELD stop n
    FIELD from ^rel
-   FIELD shared ^clause
+   FIELD shared ^clause  \ what all write; NULL-PTR: each written whole
+   FIELD ok bool  \ whether its VALUES rows carry ok
 ;STRUCTURE
 
 \ A copy of the rel in the texts.
@@ -382,17 +382,55 @@ STRUCTURE from-run DERIVE addr
       then
    loop cs ;
 
-\ Opens p's run at branch b, b's FROM and conditions copied into a region
-\ of the run's own.
+\ Whether the clause writes its need n: no strict condition of it reads n.
+: WRITES-NEED? ( ^plan ^clause ^col -- bool ) CLAUSE-READ? 0= ;
+
+\ How many conditions and written needs the clause has.
+: CLAUSE-WRITES ( ^plan ^clause -- n )
+   {: plan w:^ :}
+   w CLAUSE-CONDITIONS @ VEC:COUNT
+   w CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      {: n:^ :} plan w n WRITES-NEED? if 1+ then n COL-NEXT @
+   repeat drop ;
+
+\ The needs the clause writes, copied into the texts.
+: COPY-NEEDS ( ^plan ^texts ^clause -- ^VEC:vector<^col> )
+   {: plan ts:^ w:^ :}
+   ts TEXTS-AL @ {: al:^ :} al 0 [type] ^col VEC:NEW {: ns:^ :}
+   w CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      {: n:^ :}
+      plan w n WRITES-NEED? if
+         ts n COL-SQL @ COPY-REL {: a:^ :}
+         al a n COL-LEN @ NEW-COL {: d:^ :}
+         n COL-DIGEST @ d COL-DIGEST ! d ns VEC:PUSH !
+      then n COL-NEXT @
+   repeat drop ns ;
+
+\ Opens p's run at branch b, b's FROM, conditions and written needs
+\ copied into a region of the run's own.
 : OPEN-RUN ( ^plan ^fusing ^relation -- )
    {: plan p:^ b:^ :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    rg p FUSING-REGION ! 1 p FUSING-COUNT !
+   b RELATION-WHERE @ {: w:^ :}
    ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
-   ts b RELATION-WHERE @ COPY-CONDITIONS p FUSING-COMMON ! ;
+   ts w COPY-CONDITIONS p FUSING-COMMON !
+   plan ts w COPY-NEEDS p FUSING-NEEDS !
+   plan w CLAUSE-WRITES p FUSING-MOST ! ;
 
-\ Keeps of p's common conditions those branch b's WHERE writes; counts b.
+\ Keeps of the needs ns those the clause also writes.
+: NARROW-NEEDS ( ^plan ^VEC:vector<^col> ^clause -- )
+   {: plan ns:^ w:^ :}
+   0 ns VEC:COUNT 0 ?do
+      ns i VEC:AT @ {: n:^ :}
+      plan w n COL-SQL @ n COL-DIGEST @ NEEDS?
+      plan w n WRITES-NEED? and
+      if n over ns swap VEC:AT ! 1+ then
+   loop ns swap VEC:RESIZE ;
+
+\ Keeps of p's common conditions those branch b's WHERE writes, and of its
+\ needs those that WHERE writes; counts b.
 : NARROW-COMMON ( ^plan ^fusing ^relation -- )
    {: plan p:^ b:^ :}
    b RELATION-WHERE @ {: w:^ :} p FUSING-COMMON @ {: cs:^ :}
@@ -400,9 +438,11 @@ STRUCTURE from-run DERIVE addr
       cs i VEC:AT @ {: e:^ :}
       plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? if e over cs swap VEC:AT ! 1+ then
    loop cs swap VEC:RESIZE
+   plan p FUSING-NEEDS @ w NARROW-NEEDS
+   plan w CLAUSE-WRITES p FUSING-MOST @ max p FUSING-MOST !
    1 p FUSING-COUNT +! ;
 
-\ p's common conditions as a clause, copied out of its region.
+\ p's common conditions and needs as a clause, copied out of its region.
 : SHARED-COPY ( ^plan ^fusing -- ^clause )
    {: plan p:^ :}
    plan NEW-CLAUSE {: c:^ :} p FUSING-COMMON @ {: cs:^ :}
@@ -410,47 +450,61 @@ STRUCTURE from-run DERIVE addr
       cs i VEC:AT @ {: e:^ :}
       plan c plan TEXTS e CONDITION-SQL @ COPY-REL e CONDITION-DIGEST @
       +LISTED
+   loop
+   p FUSING-NEEDS @ {: ns:^ :}
+   ns VEC:COUNT 0 ?do
+      plan c plan TEXTS ns i VEC:AT @ COL-SQL @ COPY-REL +NEED
    loop c ;
 
 \ Ends p's open run, if any, at record stop as the last of runs, shared
-\ where it has two branches or more and a common condition, and its region.
-: CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> -- )
-   {: plan p:^ stop:n runs:^ :}
+\ where it has two branches or more and a common condition or need, and
+\ its region. Its rows carry ok unless columns holds, VALUES needing a
+\ column, and no branch writes more than the common conditions and needs,
+\ each of which a branch writes once.
+: CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> bool -- )
+   {: plan p:^ stop:n runs:^ columns:bool :}
    p FUSING-REGION @ {: rg:^ :}
    rg NULL-PTR = if exit then
    runs VEC:PUSH {: r:^ :} stop r FROM-RUN-STOP ! NULL-PTR r FROM-RUN-SHARED !
-   p FUSING-COUNT @ 1 > p FUSING-COMMON @ VEC:COUNT 0<> and if
+   p FUSING-COMMON @ VEC:COUNT p FUSING-NEEDS @ VEC:COUNT + {: common:n :}
+   p FUSING-MOST @ common <> columns 0= or r FROM-RUN-OK !
+   common 0<> p FUSING-COUNT @ 1 > and if
       plan TEXTS p FUSING-FROM @ COPY-REL r FROM-RUN-FROM !
       plan p SHARED-COPY r FROM-RUN-SHARED !
    then rg END-REGION NULL-PTR p FUSING-REGION ! ;
 
 \ Pass 1 at branch b, at record k: narrows p's run where b's FROM is its,
-\ else ends the run at k and opens one at b.
-: PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> n ^relation -- )
-   {: plan p:^ runs:^ k:n b:^ :}
+\ else ends the run at k, as CLOSE-RUN of columns, and opens one at b.
+: PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> bool n ^relation -- )
+   {: plan p:^ runs:^ columns:bool k:n b:^ :}
    p FUSING-REGION @ NULL-PTR <> if
       plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
       if plan p b NARROW-COMMON exit then
-   then plan p k runs CLOSE-RUN plan p b OPEN-RUN ;
+   then plan p k runs columns CLOSE-RUN plan p b OPEN-RUN ;
 
-\ The runs of recs' branches, each built by build, of AL and TEXTS.
+\ The runs of recs' branches, each built by build, of AL and TEXTS, of a
+\ union of columns cols.
 : FROM-RUNS ( ^plan ^VEC:vector<n> [ n n ^relation -- ]
-      -- ^VEC:vector<from-run> )
-   {: plan recs:^ build :}
+      ^VEC:vector<binding> -- ^VEC:vector<from-run> )
+   {: plan recs:^ build cols:^ :}
+   cols VEC:COUNT 0<> {: columns:bool :}
    plan AL 0 [type] from-run VEC:NEW {: runs:^ :}
    plan WORK-AL [type] fusing ALLOC:NEW {: p:^ :} NULL-PTR p FUSING-REGION !
    plan recs 0 recs VEC:COUNT build
-   [: >r >r plan p runs r> r> PROBE-BRANCH ;] EACH-BRANCH
-   plan p recs VEC:COUNT runs CLOSE-RUN runs ;
+   [: >r >r plan p runs columns r> r> PROBE-BRANCH ;] EACH-BRANCH
+   plan p recs VEC:COUNT runs columns CLOSE-RUN runs ;
 
-\ Appends branch b, at record j of a run from record k, as a VALUES row of
-\ v: its conditions shared does not write, and its columns cols.
-: +FUSED-ROW ( n ^relation ^plan ^rel ^clause n ^VEC:vector<binding> -- )
-   {: j:n b:^ plan v:^ shared:^ k:n cols:^ :}
+\ Appends branch b, at record j of run r from record k, as a VALUES row of
+\ v: its OWN clause where r's rows carry ok, then its columns cols.
+: +FUSED-ROW ( n ^relation ^plan ^rel ^from-run n ^VEC:vector<binding>
+      -- )
+   {: j:n b:^ plan v:^ r:^ k:n cols:^ :}
    j k <> if v s" , " +SQL then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan WORK-AL NEW-TRANSIENT
-   [: plan v plan b shared OWN b cols +VALUES-ROW ;] IN-TEXTS
+   plan plan WORK-AL NEW-TRANSIENT [:
+      plan v r FROM-RUN-OK @ if plan b r FROM-RUN-SHARED @ OWN
+      else NULL-PTR then b cols +VALUES-ROW
+   ;] IN-TEXTS
    work mark ARENA:CUT ;
 
 \ Appends run r's branches of recs, from record k, each built by build, as
@@ -462,10 +516,10 @@ STRUCTURE from-run DERIVE addr
    plan NEW-SQL {: v:^ :} v r FROM-RUN-FROM @ +VIEW
    v s"  CROSS JOIN LATERAL (VALUES " +TEXT
    plan recs k r FROM-RUN-STOP @ build
-   [: plan v shared k cols +FUSED-ROW ;] EACH-BRANCH
+   [: plan v r k cols +FUSED-ROW ;] EACH-BRANCH
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   k plan v shared cols VALUES-RELATION plan out cols false ch
-   +UNION-BRANCH work mark ARENA:CUT ;
+   k plan v shared cols r FROM-RUN-OK @ VALUES-RELATION
+   plan out cols false ch +UNION-BRANCH work mark ARENA:CUT ;
 
 \ Appends recs' branches, each built by build, as the union of columns
 \ cols: pass 1 finds their runs, pass 2 builds them again to write each run,
@@ -473,7 +527,7 @@ STRUCTURE from-run DERIVE addr
 : +BY-RUNS ( ^plan ^rel ^VEC:vector<n> [ n n ^relation -- ]
       ^VEC:vector<binding> ^^chain -- )
    {: plan out:^ recs:^ build cols:^ ch:^ :}
-   plan recs build FROM-RUNS {: runs:^ :}
+   plan recs build cols FROM-RUNS {: runs:^ :}
    0 runs VEC:COUNT 0 ?do
       {: k:n :} runs i VEC:AT {: r:^ :}
       r FROM-RUN-SHARED @ NULL-PTR = if

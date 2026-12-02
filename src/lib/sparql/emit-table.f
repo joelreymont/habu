@@ -369,28 +369,37 @@ STRUCTURE chain DERIVE addr
    out SQL-LEN {: len:n :} plan out ok +CLAUSE
    out SQL-LEN len = if out s" true" +SQL then ;
 
+\ Appends each binding's value, a comma between two.
+: +VALUE-LIST ( ^plan ^rel ^VEC:vector<binding> -- )
+   {: plan out:^ vs:^ :}
+   vs VEC:COUNT 0 ?do
+      i 0<> if out s" , " +SQL then
+      vs i VEC:AT {: v:^ :} plan out v v BINDING-SHAPE @ +VALUE
+   loop ;
+
 \ Appends `, <value>` for each binding.
 : +VALUES-OF ( ^plan ^rel ^VEC:vector<binding> -- )
    {: plan out:^ vs:^ :}
-   vs VEC:COUNT 0 ?do
-      vs i VEC:AT {: v:^ :}
-      out s" , " +SQL plan out v v BINDING-SHAPE @ +VALUE
-   loop ;
+   vs VEC:COUNT 0<> if out s" , " +SQL then plan out vs +VALUE-LIST ;
 
-\ Appends `(<ok's +OK>, <cols as the union presents m>)`.
+\ Appends `(<ok's +OK>, <cols as the union presents m>)`, with no ok
+\ where ok is NULL-PTR.
 : +VALUES-ROW ( ^plan ^rel ^clause ^relation ^VEC:vector<binding> -- )
    {: plan out:^ ok:^ m:^ cols:^ :}
-   out s" (" +SQL plan out ok +OK
+   out s" (" +SQL ok NULL-PTR <> if plan out ok +OK then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan m cols PRESENTED RELATION-BINDINGS @ {: vs:^ :}
-   plan out vs +VALUES-OF work mark ARENA:CUT out s" )" +SQL ;
+   ok NULL-PTR = if plan out vs +VALUE-LIST else plan out vs +VALUES-OF then
+   work mark ARENA:CUT out s" )" +SQL ;
 
-\ Appends ` AS x(ok, <cols' names>)`.
-: +VALUES-NAMES ( ^rel str ^VEC:vector<binding> -- )
-   {: out:^ x:str cols:^ :}
-   out s"  AS " +TEXT out x +TEXT out s" (ok" +SQL
+\ Appends ` AS x(ok, <cols' names>)`, with no ok where ok is false.
+: +VALUES-NAMES ( ^rel str ^VEC:vector<binding> bool -- )
+   {: out:^ x:str cols:^ ok:bool :}
+   out s"  AS " +TEXT out x +TEXT out s" (" +SQL
+   ok if out s" ok" +SQL then
    cols VEC:COUNT 0 ?do
-      out s" , " +SQL out cols i VEC:AT BINDING-VAR @ +NAME
+      i 0<> ok or if out s" , " +SQL then
+      out cols i VEC:AT BINDING-VAR @ +NAME
    loop out s" )" +SQL ;
 
 \ Appends the branches as the union of columns cols presents them, each
@@ -469,14 +478,16 @@ STRUCTURE chain DERIVE addr
 : ALIASED ( ^plan str ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan alias:str cols:^ :} plan plan AL alias cols 0 ALIASED-IN ;
 
-\ Closes the VALUES from ends in as x(ok, <cols>) and answers the relation
-\ over from whose WHERE, where, gains x.ok, of the work arena.
-: VALUES-RELATION ( ^plan ^rel ^clause ^VEC:vector<binding> -- ^relation )
-   {: plan from:^ where:^ cols:^ :}
+\ Closes from's VALUES as x([ok,] <cols>) and answers the work arena's
+\ relation over from and where, which gains x.ok where ok holds.
+: VALUES-RELATION ( ^plan ^rel ^clause ^VEC:vector<binding> bool
+      -- ^relation )
+   {: plan from:^ where:^ cols:^ ok:bool :}
    from s" )" +SQL
-   plan NEXT-ALIAS {: x:str :} from x cols +VALUES-NAMES
-   plan NEW-SQL {: ok:^ :} ok x +SQL ok s" .ok" +SQL
-   plan where ok +NAMED
+   plan NEXT-ALIAS {: x:str :} from x cols ok +VALUES-NAMES
+   ok if
+      plan NEW-SQL {: a:^ :} a x +SQL a s" .ok" +SQL plan where a +NAMED
+   then
    plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
    RELATION-IN ;
 

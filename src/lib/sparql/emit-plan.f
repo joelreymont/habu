@@ -517,15 +517,24 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    col COL-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ col COL-SQL @ sql REL= ;
 
+\ Whether a column of the clause to test writes sql's text, whose digest
+\ is h.
+: NEEDS? ( ^plan ^clause ^rel n -- bool )
+   {: plan c:^ sql:^ h:n :}
+   c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
+      {: n:^ :}
+      plan n sql h COL-WRITES? if true exit then
+      n COL-NEXT @
+   repeat drop false ;
+
 \ Adds the column to those to test IS NOT NULL unless it is one already.
 : +NEED ( ^plan ^clause ^rel -- )
    {: plan c:^ sql:^ :}
    c NULL-PTR = if exit then
    plan sql REL-HASH {: h:n :}
+   plan c sql h NEEDS? if exit then
    NULL-PTR c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
-      nip {: n:^ :}
-      plan n sql h COL-WRITES? if exit then
-      n n COL-NEXT @
+      nip dup COL-NEXT @
    repeat drop {: tail:^ :}
    c CLAUSE-AL @ sql sql SQL-LEN NEW-COL {: n:^ :} h n COL-DIGEST !
    tail NULL-PTR = if n c CLAUSE-NEEDS !
@@ -538,8 +547,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       {: r:^ :} plan c r COL-SQL @ r COL-LEN @ +CLAUSE-READ r COL-NEXT @
    repeat drop ;
 
-\ Adds each inner condition unless one of w writes its text, no two of the
-\ inner clause's being equal; reads and needs join.
+\ Adds each inner condition no condition of w writes, the inner ones being
+\ distinct, each inner need w lacks, and every inner read.
 : +UNWRITTEN ( ^plan ^clause ^clause ^clause -- )
    {: plan c:^ inner:^ w:^ :}
    inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
@@ -549,10 +558,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    loop
    plan c inner +READS
    inner CLAUSE-NEEDS @ begin dup NULL-PTR <> while
-      {: n:^ :} plan c n COL-SQL @ +NEED n COL-NEXT @
+      {: n:^ :} n COL-SQL @ {: a:^ :}
+      plan w a n COL-DIGEST @ NEEDS? 0= if plan c a +NEED then
+      n COL-NEXT @
    repeat drop ;
 
-\ Adds each inner condition unless one of the clause writes its text.
+\ Adds each inner condition and need unless the clause has one writing its
+\ text; reads join.
 : ABSORB ( ^plan ^clause ^clause -- )
    {: plan c:^ inner:^ :} plan c inner c +UNWRITTEN ;
 

@@ -168,7 +168,7 @@ private
          plan from led e cols +VALUES-ROW
          work mark ARENA:CUT
       then
-   loop plan from m RELATION-WHERE @ cols VALUES-RELATION ;
+   loop plan from m RELATION-WHERE @ cols true VALUES-RELATION ;
 
 \ The outer rows, CTE name of columns cols, that meet no branch: those
 \ whose row number rn no row of CTE met carries.
