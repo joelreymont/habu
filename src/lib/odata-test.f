@@ -7,7 +7,8 @@
 \ ODATA:KEY's literal for each type a key may hold, and its rejection naming the
 \ type's form with a value it takes, in both versions, over
 \ keys-v2.xml and keys-v4.xml, which hold one set per type the version writes
-\ in a key, keyed by it; a record copied as sets whose types share a member
+\ in a key, keyed by it, string keys of one to three parts drawn by a
+\ property and read back; a record copied as sets whose types share a member
 \ name with types they do not derive from; a navigation of another type
 \ leading to no set; properties and navigations looked up by name; a constant
 \ annotation named like a restriction kept; a type and its set each declared
@@ -28,6 +29,7 @@ require src/lib/odata/key.f
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/test/assert.f
+require src/lib/property.f
 require src/lib/xml/scalar.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -943,7 +945,6 @@ variable VALUE-LEN
 
 : V2-KEYS ( ^ODATA:metadata -- )
    {: m:^ :}
-   m s" String" s" 1012732" s" ('1012732')" WRITES
    m s" Boolean" s" true" s" (true)" WRITES
    m s" Byte" s" 255" s" (255)" WRITES
    m s" SByte" s" -128" s" (-128)" WRITES
@@ -1010,7 +1011,6 @@ variable VALUE-LEN
 
 : V4-KEYS ( ^ODATA:metadata -- )
    {: m:^ :}
-   m s" String" s" 1012732" s" ('1012732')" WRITES
    m s" Boolean" s" false" s" (false)" WRITES
    m s" Byte" s" 0" s" (0)" WRITES
    m s" SByte" s" 127" s" (127)" WRITES
@@ -1030,7 +1030,6 @@ variable VALUE-LEN
    m s" Binary" s" AQI=" s" (binary'AQI%3D')" WRITES
    m s" ByColor" s" Red" s" (keys.Color'Red')" WRITES
    m s" ByAccess" s" Read,Write" s" (keys.Access'Read%2CWrite')" WRITES
-   m s" BySku" s" A-1" s" ('A-1')" WRITES
    m s" ByColor" s" Green"
    s" expected a `keys.Color` value for key property `K`, found `Green`; give `K` a member name of that type, such as `Blue`"
    REJECTS-KEY
@@ -1063,12 +1062,179 @@ variable VALUE-LEN
    v VEC:BYTES
    s" Orders(Year=2024,OrderID='it%27%27s%20a%2Fb')" T$= ;
 
+\ The string-key property: KEY's predicate for drawn values, read back by
+\ the test, gives each key property its own value, the parts in key order.
+500 constant STRING-KEY-CASES
+TYPED-VARIABLE STRING-KEY-RUN PROP:config
+3 TYPED-BUFFER KEY-MODELS ^ODATA:metadata  \ keys-v2, keys-v4, PARTS-V4$
+TYPED-VARIABLE DRAWN ^VEC:vector<u8>      \ the values, one after another
+3 TYPED-BUFFER PART-END n                 \ the index past each value
+TYPED-VARIABLE DECODED ^VEC:vector<u8>
+variable AT                               \ the predicate's next byte
+TYPED-VARIABLE SOUND bool
+variable PARTS
+
+\ Three's key order, C, A, B, is not its property order.
+: PARTS-V4$ ( -- str )
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Two\"><Key><PropertyRef Name=\"A\"/><PropertyRef Name=\"B\"/></Key><Property Name=\"A\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"B\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityType Name=\"Three\"><Key><PropertyRef Name=\"C\"/><PropertyRef Name=\"A\"/><PropertyRef Name=\"B\"/></Key><Property Name=\"A\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"B\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"C\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\"><EntitySet Name=\"Two\" EntityType=\"N.Two\"/><EntitySet Name=\"Three\" EntityType=\"N.Three\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+\ The model and the name of the set the property draws as N.
+: STRING-SET ( n -- ^ODATA:metadata str )
+   {: i:n :}
+   i 2 < if i KEY-MODELS @ s" String" exit then
+   i 2 = if 1 KEY-MODELS @ s" BySku" exit then
+   2 KEY-MODELS @  i 3 = if s" Two" else s" Three" then ;
+
+: KEY-COUNT ( ^ODATA:entity-type -- n )
+   0 PARTS !  [: drop 1 PARTS +! ;] ODATA:EACH-KEY  PARTS @ ;
+
+\ The value of property K or A is value 0, of B 1, of C 2.
+: PART-OF ( ^ODATA:property -- n )
+   ODATA:PROPERTY-NAME$ STR:DATA c@ {: c:n :}
+   c [char] K = if 0 else c [char] A - then ;
+
+: PART$ ( n -- str )
+   {: i:n :}
+   i 0= if 0 else i 1- PART-END @ then {: from:n :}
+   DRAWN @ VEC:BYTES STR:DATA from +
+   i PART-END @ from - >str ;
+
+: BYTE+ ( n -- ) DRAWN @ VEC:PUSH c! ;
+
+\ Scalar U as UTF-8 of LEN bytes, 2 to 4.
+: UTF8+ ( n n -- )
+   {: u:n len:n :}
+   len 2 = if $C0 else len 3 = if $E0 else $F0 then then
+   u len 1- 6 * rshift or BYTE+
+   len 1- 0 ?do
+      u len 2 - i - 6 * rshift $3F and $80 or BYTE+
+   loop ;
+
+: PLAIN$ ( -- str ) s" aZ09-._~" ;
+: ODD$ ( -- str ) s" '/%&#+ " ;   \ ends in a space
+
+\ One byte or scalar of a value: a plain byte, one OData or a URL treats
+\ apart, UTF-8 of 2, 3 or 4 bytes, or any byte.
+: DRAW-BYTE ( -- )
+   12 PROP:RND% {: k:n :}
+   k 0= if PLAIN$ STR:DATA 8 PROP:RND% + c@ BYTE+ exit then
+   k 8 < if ODD$ STR:DATA k 1- + c@ BYTE+ exit then
+   k 8 = if $780 PROP:RND% $80 + 2 UTF8+ exit then
+   k 9 = if $D000 PROP:RND% $800 + 3 UTF8+ exit then
+   k 10 = if $100000 PROP:RND% $10000 + 4 UTF8+ exit then
+   256 PROP:RND% BYTE+ ;
+
+: DRAW-VALUE ( -- ) begin 8 PROP:RND% 0<> while DRAW-BYTE repeat ;
+
+: SOUND-AND ( bool -- ) SOUND @ and SOUND ! ;
+
+: BYTE@ ( str n -- n )
+   {: s:str j:n :}
+   j s STR:LEN < if s STR:DATA j + c@ else -1 then ;
+
+\ The predicate's byte at AT, -1 past its end; AT moves past it.
+: BYTE-AT ( str -- n ) AT @ BYTE@  1 AT +! ;
+
+: EXPECT ( str n -- ) {: s:str c:n :} s BYTE-AT c = SOUND-AND ;
+
+: UNRESERVED? ( n -- bool )
+   {: c:n :}
+   c STR:ALNUM?  c [char] - = or  c [char] . = or
+   c [char] _ = or  c [char] ~ = or ;
+
+: UPPER-HEX? ( n -- bool )
+   {: c:n :}
+   c STR:DIGIT?  c [char] A >=  c [char] F <= and  or ;
+
+: NIBBLE ( str -- n )
+   BYTE-AT {: c:n :}
+   c UPPER-HEX? dup SOUND-AND
+   if c STR:HEX-DIGIT-VALUE else 0 then ;
+
+\ The byte after a `%`: two upper-case hex digits, of a byte that is not
+\ unreserved (RFC 3986 2.1 and 2.3), so a value has one spelling.
+: ESCAPED-BYTE ( str -- n )
+   {: s:str :}
+   s NIBBLE 4 lshift  s NIBBLE or {: b:n :}
+   b UNRESERVED? 0= SOUND-AND  b ;
+
+\ DECODED becomes the bytes from AT to the raw byte STOP, read past.
+: DECODE ( str n -- )
+   {: s:str stop:n :}
+   DECODED @ 0 VEC:RESIZE
+   begin s BYTE-AT dup stop <>  over 0 >= and while
+      dup [char] % = if
+         drop s ESCAPED-BYTE
+      else
+         dup UNRESERVED? SOUND-AND
+      then DECODED @ VEC:PUSH c!
+   repeat 0 >= SOUND-AND ;
+
+\ SOUND stays only when D is V with each `'` written twice.
+: DOUBLED ( str str -- )
+   {: d:str v:str :}
+   0 v STR:LEN 0 ?do
+      v STR:DATA i + c@ {: b:n :}
+      d over BYTE@ b = SOUND-AND 1+
+      b [char] ' = if d over BYTE@ b = SOUND-AND 1+ then
+   loop d STR:LEN = SOUND-AND ;
+
+\ One part: its name and `=` when the key has more, then its value quoted.
+\ Past the first part AT is beyond the `(`.
+: READ-PART ( ^ODATA:property str n -- )
+   {: p:^ s:str parts:n :}
+   AT @ 1 > if s [char] , EXPECT then
+   parts 1 > if
+      s [char] = DECODE
+      DECODED @ VEC:BYTES p ODATA:PROPERTY-NAME$ STR:= SOUND-AND
+   then
+   s [char] ' EXPECT  s [char] ' DECODE
+   DECODED @ VEC:BYTES p PART-OF PART$ DOUBLED ;
+
+\ Whether the predicate reads back as the drawn values, in key order.
+: READS-BACK? ( ^ODATA:entity-type str n -- bool )
+   {: t:^ s:str parts:n :}
+   0 AT !  true SOUND !
+   s [char] ( EXPECT
+   t [: s parts READ-PART ;] ODATA:EACH-KEY
+   s [char] ) EXPECT
+   AT @ s STR:LEN = SOUND-AND  SOUND @ ;
+
+: NOTE-VALUES ( n str n -- )
+   {: which:n set:str parts:n :}
+   s" set " which PROP:NOTE-N  set PROP:NOTE  s" ; values" PROP:NOTE
+   parts 0 ?do s"  `" PROP:NOTE  i PART$ PROP:NOTE  s" `" PROP:NOTE loop ;
+
+: STRING-KEY-OK? ( -- bool )
+   5 PROP:RND% {: which:n :}
+   which STRING-SET {: m:^ set:str :}
+   m set SET-TYPE {: t:^ :}
+   t KEY-COUNT {: parts:n :}
+   DRAWN @ 0 VEC:RESIZE
+   parts 0 ?do DRAW-VALUE  DRAWN @ VEC:COUNT i PART-END ! loop
+   which set parts NOTE-VALUES
+   t [: PART-OF PART$ ;] KEY$ {: got:str :}
+   s" ; KEY wrote " PROP:NOTE  got PROP:NOTE
+   t got parts READS-BACK? ;
+
+: STRING-KEYS ( ^ARENA:arena -- )
+   {: a:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW DRAWN !
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW DECODED !
+   a PARTS-V4$ ODATA:METADATA 2 KEY-MODELS !
+   STRING-KEY-CASES STRING-KEY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED STRING-KEY-RUN PROP-CONFIG:SEED !
+   s" string keys read back" T-LABEL
+   STRING-KEY-RUN [: STRING-KEY-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
+
 : TEST-KEYS ( -- )
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW KEY-OUT !
-   a s" test/fixtures/odata/keys-v2.xml" MODEL V2-KEYS
-   a s" test/fixtures/odata/keys-v4.xml" MODEL V4-KEYS
+   a s" test/fixtures/odata/keys-v2.xml" MODEL dup 0 KEY-MODELS ! V2-KEYS
+   a s" test/fixtures/odata/keys-v4.xml" MODEL dup 1 KEY-MODELS ! V4-KEYS
    a s" test/fixtures/odata/v2.xml" MODEL MULTI-KEY
+   a STRING-KEYS
    KEY-OUT @ VEC:DELETE
    a ARENA:RELEASE ;
 
