@@ -117,27 +117,11 @@ private
    RCX RSP CELL MEM-OFF ASM-SINK ENC-LEA  RCX ARGV-CELL CELL!
    RCX RCX RAX CELL CELL MEM-IDX ASM-SINK ENC-LEA  RCX ENVP-CELL CELL! ;
 
-\ An engine's definition occurrence allocation (layout.f DEF-OCC), which no
-\ stripped program reads: a fresh mapping whatever DATA the image carried,
-\ whose pointer DATA-INIT's caller could not have restored. The records already
-\ counted, [0,NDICT), take the first numbers in order, as ARM64's EM-DEF-OCC
-\ LINIT issues them: slot i+1 holds i+1, and the first cell, the last number
-\ issued, holds NDICT. Without them a linked record has no selectable
-\ occurrence.
 : OCC-INIT, ( -- )
-   X64CODE:LBL X64CODE:LBL {: issue:label issued:label :}
    RDI ZERO-REG,
    DEF-OCC:STATE-BYTES PROT-RW MAP-ANON-PRIVATE MMAP,
    C-B OCC-BAD @ >LABEL JCC,
-   RAX DEF-OCC:PTR-CELL CELL!
-   RCX ZERO-REG,
-   issue X64CODE:LBL,
-      RCX ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-CMP-RR  C-AE issued JCC,
-      RCX ASM-SINK ENC-INC
-      RCX RAX RCX CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
-      issue JMP,
-   issued X64CODE:LBL,
-   RCX RAX MEM-AT ASM-SINK ENC-MOV-MR ;
+   OCC-FILL, ;
 
 \ The cell runs the table's last record [from][to] names are stored before any
 \ page run moves, since a move takes their pages; the syscall keeps rdi, rsi, r9.

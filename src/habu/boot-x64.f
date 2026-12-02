@@ -59,6 +59,25 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 
 : ALIAS-DELTA, ( -- ) DELTA-REG REGION-ALIAS:DELTA-CELL CELL! ;
 
+\ An engine's definition occurrence allocation (layout.f DEF-OCC) at rax, which
+\ no stripped program reads: a fresh allocation whatever DATA the image carried,
+\ whose pointer DATA-INIT's caller could not have restored. The records already
+\ counted, [0,NDICT), take the first numbers in order, as ARM64's EM-DEF-OCC
+\ LINIT issues them: slot i+1 holds i+1, and the first cell, the last number
+\ issued, holds NDICT. Without them a linked record has no selectable
+\ occurrence. Clobbers rcx.
+: OCC-FILL, ( -- )
+   X64CODE:LBL X64CODE:LBL {: issue:label issued:label :}
+   RAX DEF-OCC:PTR-CELL CELL!
+   RCX ZERO-REG,
+   issue X64CODE:LBL,
+      RCX ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-CMP-RR  C-AE issued JCC,
+      RCX ASM-SINK ENC-INC
+      RCX RAX RCX CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
+      issue JMP,
+   issued X64CODE:LBL,
+   RCX RAX MEM-AT ASM-SINK ENC-MOV-MR ;
+
 \ Bind a failure at the label: one write of its line, newline included, to fd 2,
 \ then exit with the status. The line is readable before any region exists.
 : FAIL, ( label str n -- ) {: at:label t:str rc:n :}

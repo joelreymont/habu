@@ -1,8 +1,8 @@
 \ boot.f - the windows-x86-64 seam's boot words, package X64BOOT: the VM
 \ stacks, the DATA window, the commit of its static data and its fill from the
 \ PE carrier, the argument and environment vectors, the vectored exception
-\ handler that commits DATA's other pages on first touch, and the console stop
-\ stub.
+\ handler that commits DATA's other pages on first touch, the console stop
+\ stub, and an engine's code region and definition occurrence table.
 \
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
 \ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
@@ -470,10 +470,49 @@ $5C constant BACKSLASH-BYTE
    ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  ARGS-MAP,  ARGS-CONVERT,
    SPLIT-LINE,  ENV-VECTOR,  ARGS-RESTORE, ;
 
-\ An engine build alone runs these, and the builder rejects one for this
-\ target: they emit nothing.
-: CODE-REGION, ( -- ) ;
-: OCC-INIT, ( -- ) ;
+$40 constant PAGE-EXECUTE-READWRITE
+2 constant FILE-MAP-WRITE
+4 constant FILE-MAP-READ
+$20 constant FILE-MAP-EXECUTE
+
+\ r13 = the region, a pagefile section of REGION bytes viewed read/execute at
+\ image base + REGION-OFF; r12 = its read/write view, where Windows places it,
+\ - r13; r15 = past its records; r14 = 0. The views keep the section once its
+\ handle closes. A failure unmaps and closes what it made, then jumps to
+\ REGION-BAD. Clobbers rax, rcx, r8 and r11.
+: CODE-REGION, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: unview:label close:label done:label :}
+   DBASE-REG RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
+   0 PUSH-IMM,  REGION PUSH-IMM,  0 PUSH-IMM,
+   PAGE-EXECUTE-READWRITE PUSH-IMM,  0 PUSH-IMM,  -1 PUSH-IMM,   \ INVALID_HANDLE_VALUE
+   s" CreateFileMappingW" 6 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E REGION-BAD @ >LABEL JCC,
+   R8 RAX ASM-SINK ENC-MOV-RR
+   DBASE-REG ASM-SINK ENC-PUSH  REGION PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
+   FILE-MAP-READ FILE-MAP-EXECUTE or PUSH-IMM,  R8 ASM-SINK ENC-PUSH
+   s" MapViewOfFileEx" 6 WIN-CALL,
+   RAX DBASE-REG ASM-SINK ENC-CMP-RR  C-NE close JCC,
+   0 PUSH-IMM,  REGION PUSH-IMM,  0 PUSH-IMM,  0 PUSH-IMM,
+   FILE-MAP-WRITE PUSH-IMM,  R8 ASM-SINK ENC-PUSH
+   s" MapViewOfFileEx" 6 WIN-CALL,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E unview JCC,
+   DELTA-REG RAX ASM-SINK ENC-MOV-RR
+   DELTA-REG DBASE-REG ASM-SINK ENC-SUB-RR
+   R8 ASM-SINK ENC-PUSH  s" CloseHandle" 1 WIN-CALL,
+   ENGINE-GPR:X64-CP >R64 DBASE-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
+   ENGINE-GPR:X64-NDICT >R64 ZERO-REG,
+   done JMP,
+   unview X64CODE:LBL,  DBASE-REG ASM-SINK ENC-PUSH  s" UnmapViewOfFile" 1 WIN-CALL,
+   close X64CODE:LBL,  R8 ASM-SINK ENC-PUSH  s" CloseHandle" 1 WIN-CALL,
+   REGION-BAD @ >LABEL JMP,
+   done X64CODE:LBL, ;
+
+: OCC-INIT, ( -- )
+   RSI DEF-OCC:STATE-BYTES IMM64,  MAP-ANON,
+   C-B OCC-BAD @ >LABEL JCC,
+   OCC-FILL, ;
+
+\ A Windows engine has no breakpoint trap or handler: these emit nothing.
 : BP-HANDLER, ( label label -- ) 2drop ;
 : TRAP, ( label label -- ) 2drop ;
 

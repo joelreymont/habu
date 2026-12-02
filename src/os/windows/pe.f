@@ -87,9 +87,12 @@ public
       17 of s" GetSystemTimeAsFileTime" endof
       18 of s" SetEvent" endof
       19 of s" CloseHandle" endof
+      20 of s" CreateFileMappingW" endof
+      21 of s" MapViewOfFileEx" endof
+      22 of s" UnmapViewOfFile" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-20 constant IMPORTS
+23 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
