@@ -32,10 +32,11 @@
 \ takes bytes of its parent or maps more than its first chunk while its blocks
 \ fit in it; or whose parent maps more for children it opens and releases one
 \ at a time than one first chunk, or hands the next child a released child's
-\ first chunk not zeroed; or that, in seeded walks of random steps, changes a
-\ live block's bytes, a child's included across its parent's CUT, hands out or
-\ grows one with bytes not zeroed, runs an action twice, before the CUT, RESET
-\ or RELEASE that ends it or out of order, lets NEW-IN move its parent's
+\ first chunk not zeroed; or that, in random op lists checked against MODEL,
+\ changes a live block's bytes, a child's included across its parent's CUT,
+\ hands out or grows one with bytes not zeroed, not cell-aligned or shared
+\ with another live block, runs an action twice, before the CUT, RESET or
+\ RELEASE that ends it or out of order, lets NEW-IN move its parent's
 \ position, or whose PEAK falls, stays below the bytes its blocks hold or
 \ passes the most the chunk rule lets its pieces and open arenas map.
 \ MODEL stamps each block, old copy, action, child and mark it makes with a
@@ -132,33 +133,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    a ARENA:RELEASE ;
 
 
-\ 2. A request larger than the first chunk.
-: LARGE ( -- )
-   s" large" T-LABEL
-   ARENA:NEW {: a:^ :}
-   a BIGGER ARENA:ALLOC {: p:^ pn:n :}
-   pn BIGGER T=
-   p pn >str ZEROED? TTRUE
-   p pn >str FILL-FF
-   a 16 ARENA:ALLOC >str ZEROED? TTRUE
-   p pn + 1- c@ $FF T=
-   a ARENA:RELEASE ;
-
-
-\ 3. Actions run once each, newest first, on their own allocations.
-: ACTIONS-ONCE ( -- )
-   s" actions-once" T-LABEL
-   0 ORDER !
-   ARENA:NEW {: a:^ :}
-   a 1 TAGGED a 2 TAGGED a 3 TAGGED
-   ORDER @ 0 T=
-   a ARENA:RESET
-   ORDER @ 321 T=
-   a ARENA:RELEASE
-   ORDER @ 321 T= ;
-
-
-\ 4. RESET keeps the handle and zeroes what was written.
+\ 2. RESET keeps the handle and zeroes what was written.
 : RESET-ZEROES ( -- )
    s" reset-zeroes" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -172,58 +147,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    a ARENA:RELEASE ;
 
 
-\ 5. Children: released by a parent's RELEASE and RESET before its own
-\ actions run, never twice, and a middle child released first unlinks itself.
-\ A child RESET stays linked and runs no action twice; the oldest child
-\ released first unlinks itself too.
-: CHILDREN ( -- )
-   s" children" T-LABEL
-   0 ORDER !
-   ARENA:NEW {: p:^ :}
-   p 6 TAGGED
-   p ARENA:NEW-IN 1 TAGGED
-   p ARENA:NEW-IN {: mid:^ :}
-   mid 2 TAGGED
-   p ARENA:NEW-IN 3 TAGGED
-   mid ARENA:RELEASE
-   ORDER @ 2 T=
-   p ARENA:RELEASE
-   ORDER @ 2316 T=
-   0 ORDER !
-   ARENA:NEW {: r:^ :}
-   r 7 TAGGED
-   r ARENA:NEW-IN {: kid:^ :}
-   kid ARENA:NEW-IN 5 TAGGED
-   kid 4 TAGGED
-   r ARENA:RESET
-   ORDER @ 547 T=
-   r 8 ARENA:ALLOC >str ZEROED? TTRUE
-   r ARENA:RELEASE
-   ORDER @ 547 T=
-   0 ORDER !
-   ARENA:NEW {: q:^ :}
-   q ARENA:NEW-IN {: son:^ :}
-   son 4 TAGGED
-   son ARENA:RESET
-   ORDER @ 4 T=
-   son 5 TAGGED
-   q 6 TAGGED
-   q ARENA:RELEASE
-   ORDER @ 456 T=
-   0 ORDER !
-   ARENA:NEW {: s:^ :}
-   s 9 TAGGED
-   s ARENA:NEW-IN {: oldest:^ :}
-   oldest 1 TAGGED
-   s ARENA:NEW-IN 2 TAGGED
-   s ARENA:NEW-IN 3 TAGGED
-   oldest ARENA:RELEASE
-   ORDER @ 1 T=
-   s ARENA:RELEASE
-   ORDER @ 1329 T= ;
-
-
-\ 6. WITH releases on return and when the body throws.
+\ 3. WITH releases on return and when the body throws.
 : WITH-RELEASES ( -- )
    s" with" T-LABEL
    0 ORDER !
@@ -237,7 +161,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 : THROW-SIZE ( ^u8 -- ) drop E-MEM-SIZE throw ;
 : THROW-DIV ( ^u8 -- ) drop E-DIV-ZERO throw ;
 
-\ 7. A throwing action stops none of the others; RESET rethrows the first code.
+\ 4. A throwing action stops none of the others; RESET rethrows the first code.
 : ACTION-THROWS ( -- )
    s" action-throws" T-LABEL
    0 ORDER !
@@ -252,7 +176,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    ORDER @ 31 T= ;
 
 
-\ 8. A chunk the OS cannot map and RELEASE of NULL-PTR.
+\ 5. A chunk the OS cannot map and RELEASE of NULL-PTR.
 : EDGES ( -- )
    s" edges" T-LABEL
    NULL-PTR ARENA:RELEASE
@@ -263,7 +187,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    a ARENA:RELEASE ;
 
 
-\ 9. A run-time record holds an arena in a field, and an action typed for a
+\ 6. A run-time record holds an arena in a field, and an action typed for a
 \ record runs through a private cast to `[ ^u8 -- ]`.
 STRUCTURE root DERIVE addr FIELD store ^ARENA:arena FIELD id n ;STRUCTURE
 STRUCTURE item DERIVE addr FIELD id n ;STRUCTURE
@@ -300,7 +224,7 @@ public
 private
 
 
-\ 10. A RESET halted inside an action leaves that action out of the RELEASE
+\ 7. A RESET halted inside an action leaves that action out of the RELEASE
 \ after it: the halt unwinds past every catch.
 variable HALT-READY
 variable HALT-SEEN                 \ the halting action has run once
@@ -366,7 +290,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    far 20 + BIG 20 - >str ZEROED? TTRUE ;
 
 
-\ 11. ALLOC:RESIZE through an arena's allocator: in place, by a move, after a
+\ 8. ALLOC:RESIZE through an arena's allocator: in place, by a move, after a
 \ shrink and past a chunk.
 : RESIZES ( -- )
    s" resize" T-LABEL
@@ -376,7 +300,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 12. COPY answers the bytes at a new address bumped from the arena; an empty
+\ 9. COPY answers the bytes at a new address bumped from the arena; an empty
 \ string answers an empty string and leaves the next allocation in place.
 : COPIES ( -- )
    s" copy" T-LABEL
@@ -392,7 +316,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 13. CUT back: the position is the mark's, the action since it ran once, the
+\ 10. CUT back: the position is the mark's, the action since it ran once, the
 \ bytes before it kept and those after zeroed.
 : CUTS ( -- )
    s" cut" T-LABEL
@@ -428,7 +352,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a block mark ;
 
 
-\ 14. After a CUT to a MARK a block then shrank in place under, MARK answers
+\ 11. After a CUT to a MARK a block then shrank in place under, MARK answers
 \ it, the next bytes sit at it and an action registered since the shrink runs.
 : CUT-SHRUNK ( -- )
    s" cut-shrunk" T-LABEL
@@ -451,7 +375,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    ORDER @ 1 T= ;
 
 
-\ 15. CUT leaves every child, made before its mark or after, its bytes and
+\ 12. CUT leaves every child, made before its mark or after, its bytes and
 \ its blocks alone; RESET ends them, the newer first.
 : CUT-KIDS ( -- )
    s" cut-kids" T-LABEL
@@ -478,7 +402,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    ORDER @ 21 T= ;
 
 
-\ 16. PEAK counts a child's bytes in its parent, a released child's no more,
+\ 13. PEAK counts a child's bytes in its parent, a released child's no more,
 \ and stays at a CUT.
 : PEAKS ( -- )
    s" peak" T-LABEL
@@ -502,7 +426,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 17. Blocks fill the first chunk to its last cell, adjacent; one cell more
+\ 14. Blocks fill the first chunk to its last cell, adjacent; one cell more
 \ starts a chunk of two granules, and every earlier block keeps its bytes.
 : FILLS ( -- )
    s" fill" T-LABEL
@@ -530,7 +454,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:PEAK before - ;
 
 
-\ 18. Each next chunk is twice the newest, up to LARGEST.
+\ 15. Each next chunk is twice the newest, up to LARGEST.
 : GROWTH ( -- )
    s" growth" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -539,7 +463,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 19. A request of a granule or more that does not fit in the newest chunk is
+\ 16. A request of a granule or more that does not fit in the newest chunk is
 \ mapped alone in the whole granules it needs and bumps its record; the newest
 \ chunk goes on filling. One that fits is bumped there.
 : ALONE ( -- )
@@ -580,7 +504,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a 1000 FRESH  a 1000 FRESH  a $11000 FRESH  a $12000 FRESH ;
 
 
-\ 20. The same sizes after a CUT to a mark in the first chunk, below the blocks
+\ 17. The same sizes after a CUT to a mark in the first chunk, below the blocks
 \ alone, leave PEAK as it was and read zero; a CUT above a block alone keeps
 \ it and its bytes and unmaps the one born above the mark.
 : CUT-CHUNKS ( -- )
@@ -613,7 +537,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    b ARENA:RELEASE ;
 
 
-\ 21. The top block grows in place up to the newest chunk's end, then moves to
+\ 18. The top block grows in place up to the newest chunk's end, then moves to
 \ a new chunk keeping its bytes, the grown bytes zero.
 : RESIZE-CHUNK ( -- )
    s" resize chunk" T-LABEL
@@ -643,7 +567,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    held ARENA:RELEASE ;
 
 
-\ 22. A chunk a RELEASE, a parent's RELEASE or a CUT gives back is unmapped to
+\ 19. A chunk a RELEASE, a parent's RELEASE or a CUT gives back is unmapped to
 \ its last page; `home`'s LIVE? runs before any give-back, so no check maps.
 : GIVEN-BACK ( -- )
    s" given back" T-LABEL
@@ -669,7 +593,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 23. While a spare cell is free, RELEASE keeps a first chunk mapped and the
+\ 20. While a spare cell is free, RELEASE keeps a first chunk mapped and the
 \ next NEW takes it, zeroed. `a`'s NEW takes a spare or finds none, so a
 \ cell is free at its RELEASE.
 : SPARE-FIRST ( -- )
@@ -689,7 +613,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    ORDER @ 1 T= ;
 
 
-\ 24. A child takes none of its parent's bytes: NEW-IN and RELEASE leave the
+\ 21. A child takes none of its parent's bytes: NEW-IN and RELEASE leave the
 \ parent's position as it was, and its PEAK rises by the child's first chunk
 \ alone while the child's blocks fit in it.
 : KID-INSIDE ( -- )
@@ -722,7 +646,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:PEAK  a ARENA:RELEASE ;
 
 
-\ 25. A parent that opens a child, allocates in itself and releases the child,
+\ 22. A parent that opens a child, allocates in itself and releases the child,
 \ 1,000 times, maps no more than its blocks and one first chunk.
 : KID-TURNS ( -- )
    s" kid turns" T-LABEL
@@ -736,7 +660,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 : FIRST-ROOM ( ^ARENA:arena -- n ) ARENA:MARK FIRST RECORD - swap - ;
 
 
-\ 26. A released child's first chunk, written full, is kept spare and is the
+\ 23. A released child's first chunk, written full, is kept spare and is the
 \ next child's, zeroed.
 : KID-ZEROED ( -- )
    s" kid zeroed" T-LABEL
@@ -762,7 +686,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    low up ;
 
 
-\ 27. A CUT ending two chunks keeps the lower, zeroed, for the next growth and
+\ 24. A CUT ending two chunks keeps the lower, zeroed, for the next growth and
 \ unmaps the upper; RELEASE unmaps the kept one.
 : KEPT-CHUNK ( -- )
    s" kept chunk" T-LABEL
@@ -820,7 +744,9 @@ STRUCTURE saved DERIVE addr
 8 constant NODE-CAP
 256 constant PIECE-CAP
 64 constant SAVE-CAP
-5000 constant STEPS
+100 constant GO-ON                 \ a case's op list goes on with odds 99 in 100
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 NODE-CAP TYPED-BUFFER NODES node
 PIECE-CAP TYPED-BUFFER PIECES piece
@@ -835,9 +761,8 @@ variable WANT-N
 variable CLOCK
 variable NEXT-ID
 variable NEXT-TAG
-variable SEED-AT
 variable STEP-AT
-variable FAILED                    \ 1 once a check of this walk failed
+variable FAILED                    \ 1 once a check of this case failed
 variable LAST-PEAK
 variable BOUND                     \ the most PEAK may be
 variable HEAD                      \ an empty arena's position: its record's bytes
@@ -851,21 +776,25 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : HANDLE ( n -- ^ARENA:arena ) NODES NODE-ARENA @ ;
 
 
+\ A case's note names each op as it runs, `name node operands;`, then what
+\ the first failed check of the case found.
+: SAY ( str -- ) PROP:NOTE ;
+: SAY-N ( n -- ) s"  " SAY FMT:INT$ SAY ;
+: SAID ( -- ) s" ; " SAY ;
+
 : WHERE ( str -- )
    {: what:str :}
-   s" model seed " type SEED-AT @ FMT:.INT
-   s"  step " type STEP-AT @ FMT:.INT
-   s" : " type what type ;
+   s" at step " SAY STEP-AT @ FMT:INT$ SAY s" : " SAY what SAY ;
 
-: COUNTED ( -- ) cr 1 BAD +! 1 FAILED ! ;
+: COUNTED ( -- ) SAID 1 FAILED ! ;
 : WRONG ( str -- ) WHERE COUNTED ;
 
 
 : WRONG-N ( n n str -- )
    {: got:n want:n what:str :}
    what WHERE
-   s"  got " type got FMT:.INT
-   s"  want " type want FMT:.INT COUNTED ;
+   s"  got" SAY got SAY-N
+   s"  want" SAY want SAY-N COUNTED ;
 
 : AGREE ( n n str -- )
    {: got:n want:n what:str :}
@@ -1050,17 +979,44 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : IN-USE ( -- n ) 0 IN-USE-FROM ;
 
 
-\ A size: 1-64 70%, 65-4,096 15%, near a granule 8%, near 64 KiB 4%, else past
-\ it.
-: DRAW ( n n -- n ) over - 1+ PROP:RND% + ;
+\ The largest size drawn: three of the largest chain chunk.
+: MOST-SIZE ( -- n ) LARGEST 3 * ;
 
+\ How many octaves 2^e to 2^(e+1) - 1 start at or below MOST-SIZE.
+: OCTAVES ( -- n )
+   0 begin 1 over lshift MOST-SIZE <= while 1+ repeat ;
+
+\ A size in an octave drawn with even odds, at most MOST-SIZE.
 : DRAW-SIZE ( -- n )
-   100 PROP:RND% {: r:n :}
-   r 70 < if 1 64 DRAW exit then
-   r 85 < if 65 4096 DRAW exit then
-   r 93 < if 12000 20000 DRAW exit then
-   r 97 < if 60000 70000 DRAW exit then
-   100000 300000 DRAW ;
+   1 OCTAVES PROP:RND% lshift {: low:n :}
+   low low PROP:RND% + MOST-SIZE min ;
+
+
+\ True when the `len` bytes at `p` and piece `r`'s share a byte.
+: OVERLAPS? ( ^u8 n ^piece -- bool )
+   {: p:^ len:n r:^ :}
+   r PIECE-BASE @ {: b:^ :}
+   p b r PIECE-LEN @ + <  b p len + < and ;
+
+\ A block or an action's block, which the arena must keep apart.
+: LIVE? ( ^piece -- bool )
+   PIECE-KIND @ dup K-BLOCK = swap K-ACTION = or ;
+
+: CLASH? ( ^u8 n n -- bool )
+   {: p:^ len:n j:n :}
+   j PIECES {: r:^piece :}
+   r LIVE? if p len r OVERLAPS? else false then ;
+
+\ The `len` bytes handed out at `p` are cell-aligned and share none with a
+\ held piece but piece `self`, the one resized, -1 for none.
+: CHECK-PLACED ( ^u8 n n -- )
+   {: p:^ len:n self:n :}
+   p ALIGNED? 0= if s" block not cell-aligned" WRONG exit then
+   PIECE-N @ 0 ?do
+      i self <> if
+         p len i CLASH? if s" blocks overlap" WRONG unloop exit then
+      then
+   loop ;
 
 
 : ADD-BLOCK ( ^u8 n n -- )
@@ -1073,9 +1029,11 @@ variable HEAD                      \ an empty arena's position: its record's byt
    ROOM? 0= if exit then
    IN-USE {: k:n :}
    DRAW-SIZE {: want:n :}
+   s" alloc" SAY k SAY-N want SAY-N SAID
    k HANDLE want ARENA:ALLOC {: p:^ len:n :}
    len want s" ALLOC length" AGREE
    p len 0 HOLDS? 0= if s" ALLOC bytes not zero" WRONG then
+   p len -1 CHECK-PLACED
    p len k ADD-BLOCK ;
 
 
@@ -1103,13 +1061,16 @@ variable HEAD                      \ an empty arena's position: its record's byt
    tag r PIECE-FILL !  q new tag FILL-TAG ;
 
 
-: RESIZE-PIECE ( ^piece n -- )
-   {: r:^ k:n :}
+: RESIZE-PIECE ( n n -- )
+   {: j:n k:n :}
+   j PIECES {: r:^piece :}
    r PIECE-BASE @ r PIECE-LEN @ {: p:^ old:n :}
    DRAW-SIZE {: new:n :}
+   s" resize" SAY k SAY-N old SAY-N new SAY-N SAID
    k HANDLE ARENA:ALLOCATOR p old new ALLOC:RESIZE {: q:^ len:n :}
    len new s" resize length" AGREE
    q old new r PIECE-FILL @ RESIZED? 0= if s" resize bytes" WRONG then
+   q len j CHECK-PLACED
    \ The old bytes stay until a CUT below the old stamp, moved or grown in place.
    new old > if p r PIECE-MOST @ 0 K-COPY k r PIECE-BORN @ ADD-PIECE then
    r q new MOVED ;
@@ -1119,7 +1080,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    IN-USE {: k:n :}
    k CHOOSE-BLOCK {: j:n :}
    j 0< if exit then
-   j PIECES k RESIZE-PIECE ;
+   j k RESIZE-PIECE ;
 
 
 : STEP-MARK ( -- )
@@ -1127,16 +1088,16 @@ variable HEAD                      \ an empty arena's position: its record's byt
    IN-USE {: k:n :}
    SAVE-N @ SAVES {: m:^ :}
    k m SAVED-OWNER !  k HANDLE ARENA:MARK m SAVED-POS !
-   TICK m SAVED-BORN !  1 SAVE-N +! ;
+   TICK m SAVED-BORN !  1 SAVE-N +!
+   s" mark" SAY k SAY-N m SAVED-POS @ SAY-N SAID ;
 
 
 : BLOCK? ( ^piece -- bool ) PIECE-KIND @ K-BLOCK = ;
 
 : LOST ( ^piece -- )
    {: r:^ :}
-   s" block bytes changed" WHERE
-   s" , len " type r PIECE-LEN @ FMT:.INT
-   s"  tag " type r PIECE-FILL @ FMT:.INT COUNTED ;
+   s" block bytes changed, len" WHERE r PIECE-LEN @ SAY-N
+   s"  tag" SAY r PIECE-FILL @ SAY-N COUNTED ;
 
 
 : TAGGED? ( ^piece bool -- bool )
@@ -1161,6 +1122,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    SAVE-N @ 0= if exit then
    SAVE-N @ PROP:RND% SAVES {: m:^ :}
    m SAVED-OWNER @ m SAVED-POS @ m SAVED-BORN @ {: k:n pos:n c:n :}
+   s" cut" SAY k SAY-N pos SAY-N SAID
    k c SETTLE-MODEL
    k HANDLE pos ARENA:CUT  SWEEP ;
 
@@ -1168,8 +1130,10 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : STEP-DISPOSE ( -- )
    ROOM? 0= if exit then
    IN-USE {: k:n :}
+   s" dispose" SAY k SAY-N SAID
    k HANDLE CELL [: RAN ;] ARENA:ALLOC-DISPOSE {: p:^ len:n :}
    p len 0 HOLDS? 0= if s" ALLOC-DISPOSE bytes not zero" WRONG then
+   p len -1 CHECK-PLACED
    1 NEXT-ID +!  NEXT-ID @ {: id:n :}
    id p CELL-VIEW !
    p len id K-ACTION k TICK ADD-PIECE ;
@@ -1186,6 +1150,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    j 0< if exit then
    IN-USE {: k:n :}
    k NODES NODE-DEPTH @ 3 >= if exit then
+   s" kid" SAY k SAY-N j SAY-N SAID
    k HANDLE ARENA:MARK {: at:n :}
    k HANDLE ARENA:NEW-IN j k OPEN-NODE
    k HANDLE ARENA:MARK at s" NEW-IN moved its parent's position" AGREE ;
@@ -1195,17 +1160,21 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : STEP-DROP-KID ( -- )
    NODE-CAP 1- PROP:RND% 1+ {: j:n :}
    j NODES NODE-OPEN @ 0= if exit then
+   s" release" SAY j SAY-N SAID
    j -1 SETTLE-MODEL  j CLOSE-NODE
    j HANDLE ARENA:RELEASE  SWEEP ;
 
 : STEP-RESET ( -- )
    IN-USE {: k:n :}
+   s" reset" SAY k SAY-N SAID
    k -1 SETTLE-MODEL
    k HANDLE ARENA:RESET  SWEEP ;
 
 
+\ The root closes before its RELEASE, so a NEW that throws leaves none open.
 : STEP-RENEW ( -- )
-   0 -1 SETTLE-MODEL
+   s" renew" SAY SAID
+   0 -1 SETTLE-MODEL  0 CLOSE-NODE
    0 HANDLE ARENA:RELEASE
    ARENA:NEW 0 -1 OPEN-NODE
    0 LAST-PEAK !  0 BOUND ! ;
@@ -1234,8 +1203,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : LIVE-IN ( ^piece -- n )
    {: r:^ :}
-   r PIECE-KIND @ dup K-BLOCK = swap K-ACTION = or
-   if r PIECE-LEN @ EXTENT else 0 then ;
+   r LIVE? if r PIECE-LEN @ EXTENT else 0 then ;
 
 \ The bytes the live blocks under the root hold now.
 : LIVE-BYTES ( -- n ) 0 PIECE-N @ 0 ?do i PIECES LIVE-IN + loop ;
@@ -1268,41 +1236,50 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : AFTER-STEP ( -- )
    CHECK-RUNS
-   STEP-AT @ 100 mod 0= CHECK-BLOCKS
+   false CHECK-BLOCKS
    CHECK-PEAK ;
 
-: START-WALK ( n -- )
-   dup SEED-AT ! PROP:SEED!
+: START-WALK ( -- )
    0 PIECE-N !  0 SAVE-N !  0 RAN-N !  0 WANT-N !  0 CLOCK !
    0 FAILED !  0 LAST-PEAK !  0 BOUND !
    NODE-CAP 0 ?do i CLOSE-NODE loop
    ARENA:NEW 0 -1 OPEN-NODE ;
 
 
-\ A walk stops at its first failed step: the model no longer matches.
-: WALK ( n -- )
+\ A case's op list stops at its first failed step: the model no longer
+\ matches.
+: WALK-STEPS ( -- )
+   0 STEP-AT !
+   begin GO-ON PROP:RND% 0<>  FAILED @ 0= and while
+      ONE-STEP AFTER-STEP  1 STEP-AT +!
+   repeat
+   FAILED @ 0= if SWEEP then ;
+
+: END-WALK ( -- )
+   0 NODES NODE-OPEN @ 0= if exit then
+   0 -1 SETTLE-MODEL  0 CLOSE-NODE  0 HANDLE ARENA:RELEASE ;
+
+\ The root's RELEASE ends every case, whether its steps return or throw.
+: WALK-OK? ( -- bool )
    START-WALK
-   STEPS 0 ?do
-      i STEP-AT !  ONE-STEP AFTER-STEP
-      FAILED @ 0<> if leave then
-   loop
-   0 -1 SETTLE-MODEL  0 HANDLE ARENA:RELEASE
-   FAILED @ 0= if CHECK-RUNS then ;
+   [: WALK-STEPS ;] [: END-WALK ;] finally
+   FAILED @ 0= if CHECK-RUNS then
+   FAILED @ 0= ;
 
 
-\ 28. Four seeded walks of random steps, each checked against the model.
+\ 25. Random op lists, each checked against the model after every op.
 : MODEL ( -- )
    s" model" T-LABEL
-   0 BAD !
    ARENA:NEW dup ARENA:MARK HEAD !  ARENA:RELEASE
-   1 WALK  42 WALK  1009 WALK  65537 WALK
-   BAD @ 0 T= ;
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   PROPERTY-RUN [: WALK-OK? ;] PROP:CHECK TTRUE ;
 
 public
 
 : RUN ( -- )
    T-RESET
-   MANY LARGE ACTIONS-ONCE RESET-ZEROES CHILDREN WITH-RELEASES ACTION-THROWS
+   MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
    KID-INSIDE KID-TURNS KID-ZEROED KEPT-CHUNK MODEL T-REPORT ;
