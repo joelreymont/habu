@@ -1,13 +1,12 @@
 # Cross-compilation and targets
 
 How Habu builds for a machine other than the one running it: the roles of the
-build host, the compiler product and the output target, the rules every backend
-keeps, the shape of each non-host target (x86-64, Wasm, freestanding ARM32 and
-C66x), and the procedure for a new port. Each file's header states its own
-part; this page holds what spans files. The ARM64 host engine is
-[architecture.md](architecture.md).
+build host and the target, the rules every backend keeps, the shape of each
+non-host target (x86-64, Wasm, freestanding ARM32 and C66x), and the procedure
+for a new port. Each file's header states its own part; this page holds what
+spans files. The ARM64 host engine is [architecture.md](architecture.md).
 
-## Build host, product and target
+## Build host and target
 
 The **execution platform** is the process ABI of the running `hb`, not the
 physical machine: an x86-64 process under an emulator on ARM hardware is an
@@ -15,11 +14,12 @@ x86-64 compiler.
 
 An emitter's implementation target and the instructions it writes are
 distinct: code that builds an x86-64 instruction is ordinary Habu compiled for
-the product's host. The running compiler supplies every body that executes
-during a build; product-host definitions never replace them mid-build.
+the target. The running compiler supplies every body that executes
+during a build; definitions compiled for the target never replace them
+mid-build.
 
 A cross-build never tests an output by launching it through a host process
-API: a Linux x86-64 product built on ARM64 is run on an x86-64 machine.
+API: a Linux x86-64 target built on ARM64 is run on an x86-64 machine.
 
 ## Target contract
 
@@ -60,6 +60,9 @@ is SwiftX's ([swiftx.md](swiftx.md)), with the differences stated below.
   rejecting it there would put every caller of a target word in a target
   section too. `'` names a target word without calling it: its token can be
   stored in data, and executing the token on the host is the same rejection.
+- A `FUNCTION:` row is a target word: its import names the target's
+  library. What top level needs from the C library, the heap among it,
+  the running engine supplies as primitives.
 - A host word reaches a build's data through data words (in an engine package
   also `data-base`), never through an address the target's layout fixes:
   during a build that address is the host's own memory.
@@ -210,7 +213,7 @@ Cross-build first, self-host second.
 1. **The engine compiles through tier 0.** A small hand-written kernel is
    bound to the `src/habu/prims.f` names; the outer interpreter, definers,
    packages, source loading and `MAIN` are checked Habu captured into both
-   products. There is no x86 copy of `habu2.f`.
+   targets. There is no x86 copy of `habu2.f`.
 2. **The ARM64 engine cross-builds through tier 0.** Loading the prefix
    executes on the host, so the host cannot switch its contract; while a
    shadow is open tier 0 walks each definition for the target and then for
@@ -231,7 +234,7 @@ Cross-build first, self-host second.
 - The FFI suite under SysV, the task suite and the guard-page suite.
 - A native x86-64 build records the emission it published and reaches the same
   image, engine and names sidecar, across three generations before a
-  product is promoted.
+  target is promoted.
 
 ## Wasm
 
@@ -386,7 +389,7 @@ out an image, loads it or talks to a board. The decisions:
 `src/arch/tic6x/` holds the constructors, the per-instruction resource facts,
 an execute-packet simulator and a scheduled helper writer. A correct simulator
 fixture is evidence for its subset, not for vendor libraries or silicon. A
-product must still obey register-pair layout, delay slots, call-clobber rules,
+target must still obey register-pair layout, delay slots, call-clobber rules,
 stack alignment and relocation ranges.
 
 ## Embedded encoders
@@ -489,4 +492,4 @@ bring up `bin/hb` on the target machine and let it select its own sources.
 ### Future ports
 
 Bring up another host by cross-building with an existing Habu compiler and
-running the product there.
+running the target there.

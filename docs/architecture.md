@@ -150,7 +150,7 @@ kernel's primitives.
 
 **A build names the platform it runs on and the platform it produces.** Any
 `hb` builds `hb` for every required host
-([xcomp.md](xcomp.md#build-host-product-and-target)). The build runs any
+([xcomp.md](xcomp.md#build-host-and-target)). The build runs any
 word but one its source defines in a target section, and compiles every word
 for the target ([xcomp.md](xcomp.md#host-and-target-words)).
 Building for a platform never runs on it: `hb` on a macOS ARM64 machine

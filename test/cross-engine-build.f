@@ -1,8 +1,9 @@
 \ cross-engine-build.f - `hb-build --target` for the aarch64 OS this host is not,
-\ of the engine and of a program with a callback, spawned from the tree's root
-\ because hb-build.f reads its argv. Neither file it writes is run. A program
-\ whose top level binds its callback is rejected: binding runs TASK's MAIN-BASE,
-\ a target word; so is one whose top level calls a FUNCTION: word.
+\ of the engine, of a program with a callback and of one whose top level takes,
+\ resizes and frees a heap block, spawned from the tree's root because
+\ hb-build.f reads its argv. Neither file it writes is run. A program whose top
+\ level binds its callback is rejected: binding runs TASK's MAIN-BASE, a target
+\ word; so is one whose top level calls a FUNCTION: word.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -113,6 +114,15 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection is E-TARGET-WORD" T-LABEL  classed TTRUE
    s" the rejection names MAIN-BASE on the binding's line" T-LABEL  placed TTRUE ;
 
+: HEAP-SOURCE$ ( -- str )
+   S\" require src/lib/allocator.f\nrequire src/lib/heap.f\nHEAP:ALLOCATOR 16 ALLOC:BYTES drop\ndup 7 swap c!\nHEAP:ALLOCATOR swap 16 4096 ALLOC:RESIZE drop\nHEAP:ALLOCATOR swap ALLOC:FREE\n: MAIN ( -- ) ;\n" ;
+
+: HEAP-CASE ( CMD:command -- CMD:command )
+   SRC$ HEAP-SOURCE$ FS:WRITE-ALL
+   SRC$ PROG$ BUILD {: rc:n :}
+   rc 0<> if rc SHOW then
+   s" the heap program's cross-build exits 0" T-LABEL  rc 0 T= ;
+
 \ A program whose top level calls a FUNCTION: word on line 4.
 : FFI-SOURCE$ ( -- str )
    S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: GETPID-CALL getpid ( -- i32 ) ;FUNCTION\n0 drop GETPID-CALL drop\n: MAIN ( -- ) ;\n" ;
@@ -128,7 +138,7 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" the rejection names GETPID-CALL on the call's line" T-LABEL  placed TTRUE
    s" the FFI program's cross-build fails" T-LABEL  rc 0<> TTRUE ;
 
-: CHECKS ( -- ) [: ENGINE-CASE PROGRAM-CASE BIND-CASE FFI-CASE ;] CMD:WITH-COMMAND ;
+: CHECKS ( -- ) [: ENGINE-CASE PROGRAM-CASE BIND-CASE HEAP-CASE FFI-CASE ;] CMD:WITH-COMMAND ;
 
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
 

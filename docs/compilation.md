@@ -69,7 +69,7 @@ A rejected definition leaves no word behind.
 It loads the sources, runs a word's host body when the build needs its value,
 compiles each definition for the product's platform through that platform's
 codegen, keeps build-time data as product data, and links the image from
-them ([Build host, product and target](xcomp.md#build-host-product-and-target)).
+them ([Build host and target](xcomp.md#build-host-and-target)).
 [Cross-compilation](architecture.md#cross-compilation) says which platforms a
 build names. A stripped application image carries its code and data with no
 compiler, dictionary or REPL ([Images](architecture.md#images)). The test
