@@ -10,6 +10,7 @@ require src/lib/span.f
 require src/lib/vector.f
 require src/lib/source-lex.f
 require src/lib/fmt.f                        \ FMT:.INT - one-line number text
+require src/lib/property.f
 
 package LINT-LEX-TEST
 private
@@ -29,8 +30,10 @@ $22 constant DQUOTE
 \ The fixtures are vectors RUN makes and frees.
 TYPED-VARIABLE LEX-B ^VEC:vector<u8>
 TYPED-VARIABLE BAD-B ^VEC:vector<u8>
-TYPED-VARIABLE ESC-B ^VEC:vector<u8>
 TYPED-VARIABLE ROW-B ^VEC:vector<u8>
+\ The drawn source and the tokens it holds, LEX-CELLS cells each.
+TYPED-VARIABLE GEN-B ^VEC:vector<u8>
+TYPED-VARIABLE WANT-V ^VEC:vector<n>
 9000 constant BIG-LEX-TOKENS
 TYPED-VARIABLE BIG-LEX-A ^u8
 variable BIG-LEX-U
@@ -74,42 +77,6 @@ variable BIG-LEX-U
    DQUOTE BAD-B @ FIX-C+
    s"  nope" BAD-B @ VEC:APPEND
    BAD-B @ FIX$ ;
-
-: ESC-FIX-RESET  ( -- )  ESC-B @ FIX-RESET ;
-: ESC-FIX+  ( str -- )  ESC-B @ VEC:APPEND ;
-: ESC-FIX-C+  ( n -- )  ESC-B @ FIX-C+ ;
-: ESC-FIX$  ( -- str )  ESC-B @ FIX$ ;
-
-\ `: E S\" a\" b" dup ;` - the S\" opener honours backslash escapes, so the
-\ escaped quote at byte 10 must NOT close the literal. Building it byte-wise
-\ keeps the fixture out of this file's own string syntax.
-: ESC-OPENER$  ( -- str )
-   ESC-FIX-RESET
-   s" : E S" ESC-FIX+  92 ESC-FIX-C+  DQUOTE ESC-FIX-C+
-   s"  a" ESC-FIX+     92 ESC-FIX-C+  DQUOTE ESC-FIX-C+
-   s"  b" ESC-FIX+     DQUOTE ESC-FIX-C+
-   s"  dup ;" ESC-FIX+
-   ESC-FIX$ ;
-
-\ `: P s" a\" c ;` - the plain s" opener does NOT honour backslash escapes, so
-\ the same byte pair closes the literal at byte 9.
-: PLAIN-OPENER$  ( -- str )
-   ESC-FIX-RESET
-   s" : P s" ESC-FIX+  DQUOTE ESC-FIX-C+
-   s"  a" ESC-FIX+     92 ESC-FIX-C+  DQUOTE ESC-FIX-C+
-   s"  c ;" ESC-FIX+
-   ESC-FIX$ ;
-
-\ `: Q s" : FORGED ;" s" " dup ;` - two literals, the first holding text that
-\ would be a definition if it were ever tokenized and the second holding
-\ nothing at all.
-: PAYLOAD-FIX$  ( -- str )
-   ESC-FIX-RESET
-   s" : Q s" ESC-FIX+  DQUOTE ESC-FIX-C+
-   s"  : FORGED ;" ESC-FIX+  DQUOTE ESC-FIX-C+
-   s"  s" ESC-FIX+  DQUOTE ESC-FIX-C+  $20 ESC-FIX-C+  DQUOTE ESC-FIX-C+
-   s"  dup ;" ESC-FIX+
-   ESC-FIX$ ;
 
 \ Rows are built byte-wise: a primitive can be NAMED `s"`, `s\"` or `."`, and
 \ writing those names as literals here would end this file's own strings.
@@ -178,32 +145,182 @@ variable REG-I
    repeat drop ;
 
 : INIT-FIXTURES  ( -- )
-   FIX-NEW LEX-B !  FIX-NEW BAD-B !  FIX-NEW ESC-B !  FIX-NEW ROW-B !
+   FIX-NEW LEX-B !  FIX-NEW BAD-B !  FIX-NEW ROW-B !  FIX-NEW GEN-B !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW WANT-V !
    INIT-LEX-FIX
    INIT-BIG-LEX ;
 
 : FREE-FIXTURES  ( -- )
-   LEX-B @ VEC:DELETE  BAD-B @ VEC:DELETE
-   ESC-B @ VEC:DELETE  ROW-B @ VEC:DELETE ;
+   LEX-B @ VEC:DELETE  BAD-B @ VEC:DELETE  ROW-B @ VEC:DELETE
+   GEN-B @ VEC:DELETE  WANT-V @ VEC:DELETE ;
 
-: TEST-LEXER  ( -- )
-   LEX-FIX$ LINT-LEX:SOURCE
-   LINT-LEX:ERROR? 0= ASSERT
-   LINT-LEX:COUNT 7 ASSERT=
-   0 LINT-LEX:KIND@ LINT-LEX:WORD ASSERT=    0 LINT-LEX:TOKEN s" :" ASSERT$
-   0 LINT-LEX:BYTE@ 0 ASSERT=  0 LINT-LEX:LINE@ 1 ASSERT=  0 LINT-LEX:COL@ 1 ASSERT=
-   1 LINT-LEX:KIND@ LINT-LEX:WORD ASSERT=    1 LINT-LEX:TOKEN s" SQ" ASSERT$
-   1 LINT-LEX:BYTE@ 2 ASSERT=  1 LINT-LEX:LINE@ 1 ASSERT=  1 LINT-LEX:COL@ 3 ASSERT=
-   2 LINT-LEX:KIND@ LINT-LEX:COMMENT ASSERT= 2 LINT-LEX:CONTENT s"  n -- n " ASSERT$
-   2 LINT-LEX:BYTE@ 5 ASSERT=  2 LINT-LEX:LINE@ 1 ASSERT=  2 LINT-LEX:COL@ 6 ASSERT=
-   3 LINT-LEX:TOKEN STR:LEN 2 ASSERT=  3 LINT-LEX:TOKEN STR:DATA c@ 115 ASSERT=  3 LINT-LEX:TOKEN STR:DATA 1+ c@ DQUOTE ASSERT=
-   3 LINT-LEX:BYTE@ 16 ASSERT=  3 LINT-LEX:LINE@ 1 ASSERT=  3 LINT-LEX:COL@ 17 ASSERT=
-   4 LINT-LEX:TOKEN s" dup" ASSERT$
-   4 LINT-LEX:BYTE@ 33 ASSERT=  4 LINT-LEX:LINE@ 1 ASSERT=  4 LINT-LEX:COL@ 34 ASSERT=
-   5 LINT-LEX:TOKEN STR:LEN 2 ASSERT=  5 LINT-LEX:TOKEN STR:DATA c@ 99 ASSERT=  5 LINT-LEX:TOKEN STR:DATA 1+ c@ DQUOTE ASSERT=
-   5 LINT-LEX:BYTE@ 48 ASSERT=  5 LINT-LEX:LINE@ 2 ASSERT=  5 LINT-LEX:COL@ 1 ASSERT=
-   6 LINT-LEX:TOKEN s" ;" ASSERT$
-   6 LINT-LEX:BYTE@ 54 ASSERT=  6 LINT-LEX:LINE@ 2 ASSERT=  6 LINT-LEX:COL@ 7 ASSERT= ;
+\ ---- SOURCE against the tokens of drawn source -------------------------------
+\ The generator writes words, numbers, string literals, `\` and `(` comments
+\ and blank runs, and records each token it writes: kind, byte, length, and
+\ CONTENT's byte and length, -1 for a word's. A literal or a paren comment may
+\ touch the item after it. A line and column count the bytes before them.
+
+500 constant LEX-CASES
+TYPED-VARIABLE LEX-RUN PROP:config
+16 constant LEX-ITEMS-MOST
+6 constant LEX-RUN-MOST
+5 constant LEX-CELLS
+
+: GEN-C+ ( n -- ) GEN-B @ FIX-C+ ;
+: GEN-AT ( -- n ) GEN-B @ VEC:COUNT ;
+: WANT-N+ ( n -- ) WANT-V @ VEC:PUSH ! ;
+
+: WANT+ ( n n n n n -- )
+   {: kind:n byte:n len:n cb:n cl:n :}
+   kind WANT-N+  byte WANT-N+  len WANT-N+  cb WANT-N+  cl WANT-N+ ;
+
+: WANT@ ( n n -- n ) {: k:n f:n :}
+   WANT-V @ k LEX-CELLS * f + VEC:AT @ ;
+
+: MORE? ( n -- bool )
+   LEX-RUN-MOST <  3 PROP:RND% 0<>  and ;
+
+: DRAW-BYTE ( str -- n ) {: set:str :}
+   set STR:DATA  set STR:LEN PROP:RND%  + c@ ;
+
+\ Bytes drawn from set while a continue flag holds.
+: GEN-RUN ( str -- ) {: set:str :}
+   0 begin dup MORE? while set DRAW-BYTE GEN-C+ 1+ repeat drop ;
+
+: GEN-BLANKS ( -- ) s\"  \t\n\r" GEN-RUN ;
+
+: GEN-WORD ( -- )
+   GEN-AT {: at:n :}
+   s" xZ-);" DRAW-BYTE GEN-C+
+   s\" xZ-);(\"\\:" GEN-RUN
+   LINT-LEX:WORD at  GEN-AT at -  -1 0 WANT+ ;
+
+: GEN-NUMBER ( -- )
+   GEN-AT {: at:n :}
+   3 PROP:RND% {: sign:n :}
+   sign 1 = if 45 GEN-C+ then
+   sign 2 = if 36 GEN-C+ then
+   s" 0123456789" DRAW-BYTE GEN-C+
+   s" 0123456789" GEN-RUN
+   LINT-LEX:WORD at  GEN-AT at -  -1 0 WANT+ ;
+
+\ An escaped literal's byte, raw or a whole escape.
+: GEN-ESC-UNIT ( -- )
+   6 PROP:RND% {: u:n :}
+   u 3 < if s" a (" STR:DATA u + c@ GEN-C+ exit then
+   92 GEN-C+  s\" \"\\n" STR:DATA u 3 - + c@ GEN-C+ ;
+
+: GEN-PAYLOAD ( bool -- ) {: esc:bool :}
+   esc 0= if s\" a ():;\\" GEN-RUN exit then
+   0 begin dup MORE? while GEN-ESC-UNIT 1+ repeat drop ;
+
+: GEN-LITERAL ( -- )
+   GEN-AT {: at:n :}
+   s" sScC." DRAW-BYTE GEN-C+
+   2 PROP:RND% 0<> {: esc:bool :}
+   esc if 92 GEN-C+ then
+   DQUOTE GEN-C+
+   GEN-AT at - {: len:n :}
+   s\"  \t" DRAW-BYTE GEN-C+
+   GEN-AT {: cb:n :}
+   esc GEN-PAYLOAD
+   LINT-LEX:WORD at len cb  GEN-AT cb -  WANT+
+   DQUOTE GEN-C+ ;
+
+: GEN-LINE-COMMENT ( -- )
+   92 GEN-C+  s\" a \"(\\" GEN-RUN  10 GEN-C+ ;
+
+: GEN-PAREN-COMMENT ( -- )
+   GEN-AT {: at:n :}
+   40 GEN-C+  s\"  \t\n" DRAW-BYTE GEN-C+
+   s\" a (\"\\:\n" GEN-RUN
+   GEN-AT at 1+ - {: cl:n :}
+   41 GEN-C+
+   LINT-LEX:COMMENT at  GEN-AT at -  at 1+ cl WANT+ ;
+
+\ One item; true when the next may touch it.
+: GEN-ITEM ( -- bool )
+   5 PROP:RND% {: kind:n :}
+   kind 0= if GEN-WORD false exit then
+   kind 1 = if GEN-NUMBER false exit then
+   kind 2 = if GEN-LITERAL true exit then
+   kind 3 = if GEN-LINE-COMMENT false exit then
+   GEN-PAREN-COMMENT true ;
+
+: GEN-SOURCE ( -- )
+   GEN-B @ FIX-RESET  WANT-V @ 0 VEC:RESIZE
+   GEN-BLANKS
+   0 begin dup LEX-ITEMS-MOST <  6 PROP:RND% 0<>  and while
+      GEN-ITEM  4 PROP:RND% 3 =  and 0= if
+         s\"  \t\n\r" DRAW-BYTE GEN-C+  GEN-BLANKS
+      then
+      1+
+   repeat drop ;
+
+\ The source with its control bytes spelled as escapes.
+: NOTE-SOURCE ( str -- ) {: s:str :}
+   s\" source \"" PROP:NOTE
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ {: c:n :}
+      c 10 = if s" \n" PROP:NOTE else
+      c 9 = if s" \t" PROP:NOTE else
+      c 13 = if s" \r" PROP:NOTE else
+         s STR:DATA i + 1 >str PROP:NOTE
+      then then then
+   loop
+   s\" \"; " PROP:NOTE ;
+
+: LINE-AT ( str n -- n ) {: s:str b:n :}
+   1 b 0 ?do s STR:DATA i + c@ 10 = if 1+ then loop ;
+
+: COL-AT ( str n -- n ) {: s:str b:n :}
+   b begin
+      dup 0 > if s STR:DATA over 1- + c@ 10 <> else false then
+   while 1- repeat
+   b swap - 1+ ;
+
+: CONTENT-OK? ( str n -- bool ) {: s:str k:n :}
+   k LINT-LEX:CONTENT {: c:str :}
+   c STR:LEN k 4 WANT@ <> if false exit then
+   k 3 WANT@ 0< if true exit then
+   c STR:DATA  s STR:DATA k 3 WANT@ +  = ;
+
+: TOKEN-OK? ( str n -- bool ) {: s:str k:n :}
+   k 1 WANT@ {: b:n :}
+   k LINT-LEX:TOKEN {: t:str :}
+   k LINT-LEX:KIND@ k 0 WANT@ <> if false exit then
+   k LINT-LEX:BYTE@ b <> if false exit then
+   t STR:DATA  s STR:DATA b +  <> if false exit then
+   t STR:LEN k 2 WANT@ <> if false exit then
+   k LINT-LEX:LINE@ s b LINE-AT <> if false exit then
+   k LINT-LEX:COL@ s b COL-AT <> if false exit then
+   s k CONTENT-OK? ;
+
+: TOKENS-OK? ( str -- bool ) {: s:str :}
+   LINT-LEX:COUNT  WANT-V @ VEC:COUNT LEX-CELLS /  <> if
+      s" token count " LINT-LEX:COUNT PROP:NOTE-N  false exit
+   then
+   LINT-LEX:COUNT 0 ?do
+      s i TOKEN-OK? 0= if s" token " i PROP:NOTE-N  false unloop exit then
+   loop
+   true ;
+
+: LEX-OK? ( -- bool )
+   GEN-SOURCE
+   GEN-B @ FIX$ {: s:str :}
+   s NOTE-SOURCE
+   s LINT-LEX:SOURCE
+   LINT-LEX:ERROR? if
+      s" error " LINT-LEX:ERROR-KIND@ PROP:NOTE-N  false exit
+   then
+   s TOKENS-OK? ;
+
+\ SOURCE reads drawn source into the tokens written, each at its byte, line
+\ and column, with its CONTENT.
+: TEST-LEXER-PROPERTY ( -- )
+   LEX-CASES LEX-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED LEX-RUN PROP-CONFIG:SEED !
+   LEX-RUN [: LEX-OK? ;] PROP:CHECK ASSERT ;
 
 \ A left parenthesis attached to the rest of a token is a Forth name, while a
 \ standalone parenthesis still opens an inert comment.  The fake definers in
@@ -386,7 +503,8 @@ variable REG-I
    LINT-LEX:ERROR-KIND@ LINT-LEX:BAD-STRING ASSERT=
    LINT-LEX:ERROR-BYTE@ 6 ASSERT=
    LINT-LEX:ERROR-LINE@ 1 ASSERT=
-   LINT-LEX:ERROR-COL@ 7 ASSERT= ;
+   LINT-LEX:ERROR-COL@ 7 ASSERT=
+   2 LINT-LEX:CONTENT STR:LEN 0 ASSERT= ;
 
 \ SOURCE clears prior state before every scan, so a good file scanned after a
 \ malformed one reports no diagnostic and a full, exact token table. The
@@ -417,53 +535,6 @@ variable REG-I
    LINT-LEX:COUNT 7 ASSERT=
    0 LINT-LEX:TOKEN s" :" ASSERT$
    6 LINT-LEX:TOKEN s" ;" ASSERT$ ;
-
-\ Escaped-quote spans: the S\" opener treats \" as literal text, the plain s"
-\ opener does not. The token that follows each literal pins where it closed, so
-\ neither can be satisfied by counting quotes.
-: TEST-LEXER-ESC-QUOTE ( -- )
-   ESC-OPENER$ LINT-LEX:SOURCE
-   LINT-LEX:ERROR? 0= ASSERT
-   LINT-LEX:COUNT 5 ASSERT=
-   2 LINT-LEX:TOKEN STR:LEN 3 ASSERT=
-   2 LINT-LEX:BYTE@ 4 ASSERT=  2 LINT-LEX:COL@ 5 ASSERT=
-   3 LINT-LEX:TOKEN s" dup" ASSERT$
-   3 LINT-LEX:BYTE@ 15 ASSERT=  3 LINT-LEX:LINE@ 1 ASSERT=  3 LINT-LEX:COL@ 16 ASSERT=
-   4 LINT-LEX:TOKEN s" ;" ASSERT$
-   4 LINT-LEX:BYTE@ 19 ASSERT=
-   PLAIN-OPENER$ LINT-LEX:SOURCE
-   LINT-LEX:ERROR? 0= ASSERT
-   LINT-LEX:COUNT 5 ASSERT=
-   2 LINT-LEX:TOKEN STR:LEN 2 ASSERT=
-   2 LINT-LEX:BYTE@ 4 ASSERT=
-   3 LINT-LEX:TOKEN s" c" ASSERT$
-   3 LINT-LEX:BYTE@ 11 ASSERT=  3 LINT-LEX:COL@ 12 ASSERT=
-   4 LINT-LEX:TOKEN s" ;" ASSERT$
-   4 LINT-LEX:BYTE@ 13 ASSERT= ;
-
-\ A string literal's payload is reported through CONTENT, the same reader a
-\ paren comment's body uses, and it is still not tokenized: the token count and
-\ the token after each literal pin that. Reporting the bytes is what lets a
-\ consumer reason about a quoted NAME - the checker's concrete type table is
-\ written that way - without falling back to substring search over the source.
-: TEST-LEXER-STRING-PAYLOAD ( -- )
-   PAYLOAD-FIX$ LINT-LEX:SOURCE
-   LINT-LEX:ERROR? 0= ASSERT
-   LINT-LEX:COUNT 6 ASSERT=
-   2 LINT-LEX:KIND@ LINT-LEX:WORD ASSERT=
-   2 LINT-LEX:CONTENT s" : FORGED ;" ASSERT$
-   3 LINT-LEX:CONTENT STR:LEN 0 ASSERT=
-   4 LINT-LEX:TOKEN s" dup" ASSERT$
-   4 LINT-LEX:CONTENT STR:LEN 0 ASSERT=
-   0 LINT-LEX:CONTENT STR:LEN 0 ASSERT=
-   ESC-OPENER$ LINT-LEX:SOURCE
-   2 LINT-LEX:CONTENT STR:LEN 5 ASSERT=
-   2 LINT-LEX:CONTENT STR:DATA c@ [char] a ASSERT=
-   PLAIN-OPENER$ LINT-LEX:SOURCE
-   2 LINT-LEX:CONTENT STR:LEN 2 ASSERT=
-   UNTERM-FIX$ LINT-LEX:SOURCE
-   LINT-LEX:ERROR? ASSERT
-   2 LINT-LEX:CONTENT STR:LEN 0 ASSERT= ;
 
 \ src/core/checker.f names primitives `s"`, `c"`, `."`, `s\"`, `c\"`, `.\"`, `[']`
 \ and `[char]`. The engine reads a row name with `parse-name`, so none of those
@@ -701,7 +772,7 @@ variable REG-I
 : RUN  ( -- )
    1 TEST-N !
    INIT-FIXTURES
-   TEST-LEXER
+   TEST-LEXER-PROPERTY
    TEST-LEXER-PAREN-NAME
    TEST-LEXER-PAREN-CALL
    TEST-LEXER-OPERAND-NAMES-NOTHING
@@ -711,8 +782,6 @@ variable REG-I
    TEST-LEXER-LOCAL-RESCAN
    TEST-LEXER-ENGINE-DELIMS
    TEST-LEXER-NO-ERROR
-   TEST-LEXER-ESC-QUOTE
-   TEST-LEXER-STRING-PAYLOAD
    TEST-LEXER-UNTERM-QUOTE
    TEST-LEXER-REUSE-AFTER-ERROR
    TEST-LEXER-RELEASE
