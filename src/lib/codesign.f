@@ -2,8 +2,8 @@
 \ comparison (package CODESIGN) for build drivers. On macOS the words run
 \ /usr/bin/codesign with the identity of team TEAM$, never ad hoc: no tool is
 \ E-BUILD-COMMAND, a nonzero status E-BUILD-STATUS, a host without the
-\ identity E-IDENTITY. Linux has no signer, and an ELF file is a Linux
-\ executable on any host: FORCE sets the executable bit. A missing artifact or
+\ identity E-IDENTITY. Linux and Windows have no signer, nor has an ELF or PE
+\ file on any host: FORCE sets the executable bit. A missing artifact or
 \ empty path is E-BUILD-PATH, another target E-BUILD-SOURCE.
 \ STORAGE CLASS. PROCESS-WIDE: per-run capture buffers and the identity found
 \ once per process; one task signs at a time.
@@ -290,11 +290,11 @@ create CODESIGN-REQ CODESIGN-REQ-HEAD STR:LEN TEAM$ STR:LEN + 1 + allot
    s  PROC-ARGV+
    CODESIGN-RUN-OK ;
 
-: CODESIGN-LINUX-VERIFY-RC ( str -- n )
+: CODESIGN-UNSIGNED-VERIFY-RC ( str -- n )
    CODESIGN-EXPECT-EXECUTABLE
    0 ;
 
-: CODESIGN-LINUX-FORCE ( str -- )
+: CODESIGN-UNSIGNED-FORCE ( str -- )
    dup CODESIGN-EXPECT-FILE
    FS:CHMOD-X ;
 
@@ -306,16 +306,23 @@ SCRATCH-VARIABLE CODESIGN-MAGIC-FD
 : CODESIGN-ELF-MAG ( -- str )
    s\" \x7FELF" ;
 
+: CODESIGN-PE-MAG ( -- str )
+   s" MZ" ;
+
+: CODESIGN-MAGIC-UNSIGNED? ( str -- bool ) {: m:str :}
+   m CODESIGN-ELF-MAG STR:= if true exit then
+   m CODESIGN-PE-MAG STR:STARTS-WITH? ;
+
 : CODESIGN-MAGIC-READ ( -- bool )
    CODESIGN-MAGIC-FD @ >FD CODESIGN-MAGIC FD:READ-EXACT MATCH FD:fill
-      full OF CODESIGN-MAGIC SPAN:$ CODESIGN-ELF-MAG STR:= ENDOF
+      full OF CODESIGN-MAGIC SPAN:$ CODESIGN-MAGIC-UNSIGNED? ENDOF
       eof OF drop false ENDOF
    ;MATCH ;
 
 : CODESIGN-MAGIC-CLOSE ( -- )
    CODESIGN-MAGIC-FD @ OS-FILE:CLOSE ;
 
-: CODESIGN-ELF? ( str -- bool ) {: s:str :}
+: CODESIGN-ELF-OR-PE? ( str -- bool ) {: s:str :}
    s STR:LEN 0 <= if false exit then
    s FS:FILE? 0= if false exit then
    s FS:OPEN-SIZED {: f:fd size:n found:bool :}
@@ -323,20 +330,20 @@ SCRATCH-VARIABLE CODESIGN-MAGIC-FD
    f FD>N CODESIGN-MAGIC-FD !
    [: CODESIGN-MAGIC-READ ;] [: CODESIGN-MAGIC-CLOSE ;] finally ;
 
-\ A Linux host, or an ELF file built for one on a Mac (--target).
-: CODESIGN-LINUX? ( str -- bool ) {: s:str :}
-   HB-TARGET-LINUX? if true exit then
-   s CODESIGN-ELF? ;
+\ A Linux or Windows host, or an ELF or PE file built for one elsewhere.
+: CODESIGN-UNSIGNED? ( str -- bool ) {: s:str :}
+   HB-TARGET-LINUX? HB-TARGET-WINDOWS? or if true exit then
+   s CODESIGN-ELF-OR-PE? ;
 
 public
 
 : VERIFY-RC ( str -- n ) {: s:str :}
-   s CODESIGN-LINUX? if s CODESIGN-LINUX-VERIFY-RC exit then
+   s CODESIGN-UNSIGNED? if s CODESIGN-UNSIGNED-VERIFY-RC exit then
    HB-TARGET-MACOS? if s CODESIGN-MACOS-VERIFY-ARGS CODESIGN-RUN exit then
    CODESIGN-TARGET-UNKNOWN ;
 
 : VERIFY ( str -- ) {: s:str :}
-   s CODESIGN-LINUX? if
+   s CODESIGN-UNSIGNED? if
       s CODESIGN-EXPECT-EXECUTABLE
       exit
    then
@@ -348,21 +355,21 @@ public
    CODESIGN-TARGET-UNKNOWN ;
 
 : FORCE ( str -- ) {: s:str :}
-   s CODESIGN-LINUX? if s CODESIGN-LINUX-FORCE exit then
+   s CODESIGN-UNSIGNED? if s CODESIGN-UNSIGNED-FORCE exit then
    HB-TARGET-MACOS? if s CODESIGN-MACOS-FORCE exit then
    CODESIGN-TARGET-UNKNOWN ;
 
-\ Whether a file carries a valid signature of team TEAM$. An ELF file has no
-\ signer: true when it is executable, E-BUILD-PATH when it is not.
+\ Whether a file carries a valid signature of team TEAM$. An unsigned image has
+\ no signer: true when it is executable, E-BUILD-PATH when it is not.
 : TEAM-SIGNED? ( str -- bool ) {: s:str :}
-   s CODESIGN-LINUX? if s CODESIGN-LINUX-VERIFY-RC 0= exit then
+   s CODESIGN-UNSIGNED? if s CODESIGN-UNSIGNED-VERIFY-RC 0= exit then
    HB-TARGET-MACOS? if s CODESIGN-MACOS-TEAM? exit then
    CODESIGN-TARGET-UNKNOWN ;
 
 \ Signs a file for the team unless it already carries a valid team signature,
 \ so an install keeps the one its build made; a written image's own is ad hoc.
 : ENSURE ( str -- ) {: s:str :}
-   s CODESIGN-LINUX? 0= HB-TARGET-MACOS? and if
+   s CODESIGN-UNSIGNED? 0= HB-TARGET-MACOS? and if
       s TEAM-SIGNED? if exit then
    then
    s FORCE
@@ -372,7 +379,7 @@ public
 \ codesign names the signature after the file, so the name a writer happened to
 \ use would travel inside the image.
 : SIGN-AS ( str str -- ) {: s:str id:str :}
-   s CODESIGN-LINUX? if
+   s CODESIGN-UNSIGNED? if
       s FORCE
       s VERIFY
       exit
