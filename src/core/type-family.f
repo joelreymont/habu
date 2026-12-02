@@ -4255,8 +4255,9 @@ TFAM-MEMBERS-INSTALL
    shape CHILD-ABI:MAKE = IF pay value ELSE value pay THEN
    0 ;
 
-\ A DEFTYPE converter's rows over FAM, between its base (n, or the one field of
-\ a family over a base) and the nominal. Its body is a cast: the value is unread.
+\ A DEFTYPE converter's, or a payload-free family's TAG's, rows over FAM,
+\ between its base (n, or the one field of a family over a base) and the
+\ nominal. Its body is a cast: the value is unread.
 : NOMINAL-ROWS ( n n -- n n n ) {: shape:n fam:n :}
    FRESH MK-ROW {: base:n :}
    fam TFAM-FLD-COUNT@ 1 = IF

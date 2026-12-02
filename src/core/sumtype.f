@@ -1756,13 +1756,22 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 : TDPLAN-PROD? ( n -- bool ) {: kind:n :}
    kind TDPLAN-MAKE =  kind TDPLAN-UNMAKE = or ;
 
-\ The CHILD-ABI shape of a MAKE or UNMAKE row's word.
-: TDPLAN-SHAPE ( n -- n )
-   TDPLAN-MAKE = IF CHILD-ABI:MAKE ELSE CHILD-ABI:UNMAKE THEN ;
+\ Whether row N's word is a cast: a product's MAKE or UNMAKE, or the TAG of a
+\ payload-free family, whose stack cell is its tag.
+: TDPLAN-CAST? ( n -- bool ) {: row:n :}
+   row TDPLAN-KIND@ {: kind:n :}
+   kind TDPLAN-PROD? IF RES-TRUE EXIT THEN
+   kind TDPLAN-TAG =  row TDPLAN-FAM@ TFAM-SLOTS@ 0=  and ;
 
-\ Registers row N's MAKE or UNMAKE effect, as CHILD-RUN would.
-: TDPLAN-PROD-REG ( n -- ) {: row:n :}
-   row TDPLAN-KIND@ TDPLAN-SHAPE  row TDPLAN-FAM@
+\ The CHILD-ABI shape of cast row N's word: a TAG is its family's NOMINAL-OUT.
+: TDPLAN-SHAPE ( n -- n ) TDPLAN-KIND@ {: kind:n :}
+   kind TDPLAN-MAKE = IF CHILD-ABI:MAKE EXIT THEN
+   kind TDPLAN-UNMAKE = IF CHILD-ABI:UNMAKE EXIT THEN
+   CHILD-ABI:NOMINAL-OUT ;
+
+\ Registers cast row N's effect, as CHILD-RUN would.
+: TDPLAN-CAST-REG ( n -- ) {: row:n :}
+   row TDPLAN-SHAPE  row TDPLAN-FAM@
    TFAM-CHILD-ROWS {: din:n dout:n val:n :}
    row TDPLAN-NAME$ din dout RES-FALSE CHECKER-CHILD-ROWS drop ;
 
@@ -1814,8 +1823,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 \ Each row registers the effect its kind gives.
 : TDPLAN-PREFLIGHT-ROWS ( -- )
    TDPLAN-N @ 0 ?do
-      i TDPLAN-KIND@ TDPLAN-PROD? IF
-         i TDPLAN-PROD-REG
+      i TDPLAN-CAST? IF
+         i TDPLAN-CAST-REG
       ELSE
          i TDPLAN-NAME$  i TDECL-DRV-EFFECT EFFECT-ROWS 2drop
          i TDPLAN-SYM@ SUMV-FROM-CTOR-SYM nip  CHECKER-CHILD-ROWS drop
@@ -1857,7 +1866,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 \ compiled: no pending window, no engine lowering, so equality is semantic and
 \ layout-policy agnostic. Derived eq consumes both operands.
 \  - TAG ( fam -- n ): declaration-order tag, which any checked MATCH already
-\    observes. Enums and sums only.
+\    observes. Enums and sums only; a payload-free family's is a cast, since
+\    its stack cell is the tag.
 \  - EQ ( fam fam -- bool ): payload-free families compare tags; payload sums
 \    compare diagonally (outer MATCH binds one value's payloads to locals,
 \    inner MATCH the other's; the same-variant arm compares with `=`,
@@ -2087,6 +2097,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    row TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND TDGEN-ITEM
    TDECL-BUILT-END ;
 : TDECL-DRV-BUILD ( n n -- ) {: fam:n row:n :}
+   row TDPLAN-CAST? IF row TDPLAN-NAME$ row TDPLAN-SHAPE fam TDECL-CHILD EXIT THEN
    row TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-CTOR = IF fam row TDECL-CTOR-BUILD EXIT THEN
    kind TDPLAN-TAG = IF fam row TDECL-TAG-BUILD EXIT THEN
@@ -2094,9 +2105,6 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    kind TDPLAN-HASH = IF fam row TDECL-HASH-BUILD EXIT THEN
    kind TDPLAN-FROM-TAG = IF fam row TDECL-FROM-TAG-BUILD EXIT THEN
    kind TDPLAN-VARIANT-NAME = IF fam row TDECL-NAME-BUILD EXIT THEN
-   kind TDPLAN-PROD? IF
-      row TDPLAN-NAME$ kind TDPLAN-SHAPE fam TDECL-CHILD EXIT
-   THEN
    s" sumtype: no builder for this plan row" EXIT-STATUS:INTERNAL die ;
 
 : TDECL-GEN-EVAL ( n -- ) {: fam:n :}

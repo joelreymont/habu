@@ -519,8 +519,9 @@ $38F0 constant REWIND-CELL
 \ INIT-GET or INIT-SET child's parameter is the committed field id it reads or
 \ writes through its receiver. A MAKE or UNMAKE child's parameter is its
 \ product family: MAKE takes the fields and answers the value, UNMAKE the reverse.
-\ A NOMINAL-IN or NOMINAL-OUT child's parameter is its DEFTYPE family:
-\ NOMINAL-IN takes n and answers the nominal, NOMINAL-OUT the reverse. A SPAN
+\ A NOMINAL-IN or NOMINAL-OUT child's parameter is its DEFTYPE family, or for
+\ a payload-free family's TAG that family: NOMINAL-IN takes n and answers the
+\ nominal, NOMINAL-OUT the reverse. A SPAN
 \ child's parameter is the committed field id of a BUFFER field: it takes
 \ `^F<..>` and answers the field's bytes as `SPAN:span<u8>`.
 
