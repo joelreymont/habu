@@ -1072,6 +1072,17 @@ HIDE-OFF 8 + constant TEXT-A-OFF
 TEXT-A-OFF 8 + constant TEXT-U-OFF
 ;package
 
+\ OS-TASK-ABI is src/lib/os-task/posix.f's per-task timespecs, a request and
+\ a remainder of two cells each, a band because the engine bakes that file.
+package OS-TASK-ABI
+public
+4 cells constant BYTES
+REASON-ABI:END constant START
+START BYTES + constant END
+START constant REQ-OFF
+REQ-OFF 2 cells + constant REM-OFF
+;package
+
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so
 \ no DATA offset grows with PATH-CAP. Offsets are from the block's base.
 package FS-PATH-ABI

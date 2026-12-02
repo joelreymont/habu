@@ -29,9 +29,8 @@
 \ only words whose code is kept.
 \ TASK:NEW defines nothing. Task-local storage: a band in src/habu/layout.f for
 \ a module the engine bakes, else TASK:+USER and TASK:+USERS slots.
-\ STORAGE CLASS. TASK-LOCAL: REJECTION's block; SLEEP's timespecs (TASK:+USER
-\ rows). PROCESS-WIDE: semaphore pool, AT-EXIT rows, TCB chain and
-\ pool, callback rows; a CAS per move.
+\ STORAGE CLASS. TASK-LOCAL: REJECTION's block. PROCESS-WIDE: semaphore pool,
+\ AT-EXIT rows, TCB chain and pool, callback rows; a CAS per move.
 \
 \ CLEANUPS. A registration is declared when the main thread makes it on a
 \ defined task that is EMPTY, and a program carries its row. Every other is a
@@ -82,8 +81,8 @@
 s" src/lib/error.f" required
 s" src/lib/memory.f" required
 s" src/lib/ffi-abi.f" required
+require src/lib/os-task.f
 require src/core/exit-status.f
-require src/lib/le.f
 s" src/lib/adt/result.f" required
 require src/habu/data-floor.f
 require src/habu/task-abi.f
@@ -117,14 +116,12 @@ using TASK-ABI
 CAST: >SEM ( ^n -- sem )
 CAST: SEM-REC ( sem -- ^n )
 
-$8 constant TASK-CELL
 $10000 constant TASK-MIN-STACK
 $10000 constant TASK-REGION-BYTES
-$80 constant TASK-MUTEX-BYTES
 
 BEGIN-STRUCTURE TASK-FACILITY-SIZE
    CELL +FIELD FACILITY.OWNER
-   TASK-MUTEX-BYTES +FIELD FACILITY.MUTEX
+   OS-TASK:LOCK-BYTES +FIELD FACILITY.MUTEX
 END-STRUCTURE
 
 NULL-PTR FACILITY.OWNER NULL-PTR - constant TASK-FACILITY-OWNER-OFF
@@ -132,13 +129,8 @@ NULL-PTR FACILITY.MUTEX NULL-PTR - constant TASK-FACILITY-MUTEX-OFF
 TASK-FACILITY-SIZE constant TASK-FACILITY-BYTES
 
 $7FFFFFFF constant TASK-SEM-MAX          \ SEM_VALUE_MAX
-$04 constant TASK-EINTR
-$0B constant TASK-EAGAIN
-$6E constant TASK-ETIMEDOUT              \ Linux
-1 constant TASK-CLOCK-MONOTONIC          \ Linux clockid_t
 
 1000000 constant TASK-NS-PER-MS
-1000000000 constant TASK-NS-PER-S
 $7FFFFFFFFFFFFFFF constant TASK-NS-MAX             \ the latest mono-ns deadline a cell holds
 
 TASK-ABI:EMPTY constant TASK-EMPTY
@@ -187,57 +179,7 @@ CAST: TASK-CELL>XT-SLOT ( ^n -- ^[ -- ] )
 : TCB.USER-XT ( ^n -- ^[ -- ] )
    TCB.USER-XT-CELL TASK-CELL>XT-SLOT ;
 
-\ ---- host semaphore bindings ----------------------------------------
-\ sem_wait blocks inside the call; that is safe because the generated body
-\ passes its arguments from the calling task's own data stack.
 PROCESS-SYMBOLS
-
-FUNCTION: SEM-INIT-CALL sem_init ( ^u8 n n -- i32 ) ;FUNCTION
-FUNCTION: SEM-WAIT-CALL sem_wait ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SEM-POST-CALL sem_post ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SEM-DESTROY-CALL sem_destroy ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SEM-TRYWAIT-CALL sem_trywait ( ^u8 -- i32 ) ;FUNCTION
-
-\ sem_clockwait (glibc 2.30) takes an absolute deadline on the named clock.
-FUNCTION: SEM-CLOCKWAIT-CALL sem_clockwait ( ^u8 n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
-
-\ Darwin's unnamed POSIX semaphore entry points are ENOSYS stubs. A Mach
-\ semaphore is a process-owned port name stored in the same record. Its wait
-\ result is a kernel return code, never errno. semaphore_timedwait takes a
-\ relative mach_timespec_t { unsigned tv_sec; int tv_nsec } by value, one
-\ register with tv_sec in the low half; a zero timespec tries once.
-14 constant MACH-ABORTED
-49 constant MACH-TIMED-OUT
-0 constant MACH-FIFO
-$FFFFFFFF constant MACH-SEC-MAX
-FUNCTION: MACH-TASK task_self_trap ( -- u32 ) ;FUNCTION
-FUNCTION: MACH-SEM-CREATE semaphore_create ( n ^u8 n n -- i32 ) ;FUNCTION
-FUNCTION: MACH-SEM-DESTROY semaphore_destroy ( n n -- i32 ) ;FUNCTION
-FUNCTION: MACH-SEM-WAIT semaphore_wait ( n -- i32 ) ;FUNCTION
-FUNCTION: MACH-SEM-SIGNAL semaphore_signal ( n -- i32 ) ;FUNCTION
-FUNCTION: MACH-SEM-TIMEDWAIT semaphore_timedwait ( n n -- i32 ) ;FUNCTION
-
-FUNCTION: NANOSLEEP-CALL nanosleep ( ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SCHED-YIELD-CALL sched_yield ( -- i32 ) ;FUNCTION
-FUNCTION: MUNMAP-CALL munmap ( ^u8 n -- i32 ) ;FUNCTION
-
-\ pthread_create writes the pthread_t into the TCB's THREAD cell and passes the
-\ TCB to the entry (TASK-ABI's code address, null attribute); pthread_join
-\ writes the thread's exit value into the TCB's RET cell.
-FUNCTION: PTHREAD-CREATE-CALL pthread_create ( ^u8 n n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: PTHREAD-JOIN-CALL pthread_join ( n ^u8 -- i32 ) ;FUNCTION
-
-\ A FACILITY's lock: one pthread_mutex_t of TASK-MUTEX-BYTES in its record.
-FUNCTION: MUTEX-LOCK-CALL pthread_mutex_lock ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: MUTEX-UNLOCK-CALL pthread_mutex_unlock ( ^u8 -- i32 ) ;FUNCTION
-
-\ pthread_key_create writes the key into the cell, 8 bytes on macOS and 4 on
-\ Linux; the second argument is the destructor, 0 for none.
-FUNCTION: KEY-CREATE-CALL pthread_key_create ( ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: KEY-DELETE-CALL pthread_key_delete ( n -- i32 ) ;FUNCTION
-FUNCTION: SETSPECIFIC-CALL pthread_setspecific ( n n -- i32 ) ;FUNCTION
-FUNCTION: GETSPECIFIC-CALL pthread_getspecific ( n -- n ) ;FUNCTION
 
 HB-TARGET-LINUX? [if]
 FUNCTION: EPOLL-CREATE-CALL epoll_create1 ( n -- i32 ) ;FUNCTION
@@ -252,18 +194,14 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : TASK-CAUSE! ( n -- )
    data-base FS-ABI:ERRNO-OFF + ! ;
 
-\ For a call that answers the error number itself: the pthread_* calls.
+\ For an OS-TASK answer: 0, else the errno, or -1 when the host gave none.
 : TASK-RC0 ( n -- )
-   dup 0 <> if dup TASK-CAUSE! E-TASK-THREAD throw then
-   drop ;
+   dup 0= if drop exit then
+   0 max TASK-CAUSE! E-TASK-THREAD throw ;
 
 \ For a call that answers -1 and sets errno.
 : TASK-RC-ERRNO ( n -- )
    0 <> if FFI:ERRNO TASK-CAUSE! E-TASK-THREAD throw then ;
-
-\ For a Mach semaphore call, whose kern_return_t is no errno.
-: MACH-RC0 ( n -- )
-   0 <> if 0 TASK-CAUSE! E-TASK-THREAD throw then ;
 
 : TASK-CHECK-SIZE ( n -- )
    dup TASK-MIN-STACK < if E-TASK-SIZE throw then
@@ -320,11 +258,7 @@ host
 : SEM-INIT ( n sem -- ) {: value:n s:sem :}
    value SEM-COUNT-CHECK
    s SEM-LIVE? if E-TASK-SEM-STATE throw then
-   HB-TARGET-MACOS? if
-      MACH-TASK s SEM-OBJ MACH-FIFO value MACH-SEM-CREATE MACH-RC0
-   else
-      s SEM-OBJ 0 value SEM-INIT-CALL TASK-RC-ERRNO
-   then
+   s SEM-OBJ value OS-TASK:SEM-INIT TASK-RC0
    s SEM>N s SEM-GUARD atomic! ;
 
 \ POSIX leaves destroying a semaphore that still has blocked waiters undefined,
@@ -332,48 +266,18 @@ host
 : SEM-DESTROY ( sem -- ) {: s:sem :}
    s SEM-LIVE? 0= if exit then
    0 s SEM-GUARD atomic!
-   HB-TARGET-MACOS? if
-      MACH-TASK s SEM-OBJ LE:U32@ MACH-SEM-DESTROY MACH-RC0
-      0 s SEM-OBJ LE:U32!
-   else s SEM-OBJ SEM-DESTROY-CALL TASK-RC-ERRNO then ;
+   s SEM-OBJ OS-TASK:SEM-DESTROY TASK-RC0 ;
 
-\ Observes no TASK:HALT until signalled. A signal interrupts the wait without
-\ consuming a count, so an aborted wait retries.
-: MACH-WAIT ( sem -- ) {: s:sem :}
-   begin
-      s SEM-OBJ LE:U32@ MACH-SEM-WAIT
-      dup 0= if drop exit then
-      MACH-ABORTED <> if 0 TASK-CAUSE! E-TASK-THREAD throw then
-   again ;
+\ Observes no TASK:HALT until signalled.
+: SEM-WAIT ( sem -- )
+   SEM-OBJ OS-TASK:SEM-WAIT TASK-RC0 ;
 
-: SEM-WAIT ( sem -- ) {: s:sem :}
-   HB-TARGET-MACOS? if s MACH-WAIT exit then
-   begin
-      s SEM-OBJ SEM-WAIT-CALL 0= if exit then
-      FFI:ERRNO TASK-EINTR <> if FFI:ERRNO TASK-CAUSE! E-TASK-THREAD throw then
-   again ;
+: SEM-SIGNAL ( sem -- )
+   SEM-OBJ OS-TASK:SEM-POST TASK-RC0 ;
 
-: SEM-SIGNAL ( sem -- ) {: s:sem :}
-   HB-TARGET-MACOS? if s SEM-OBJ LE:U32@ MACH-SEM-SIGNAL MACH-RC0
-   else s SEM-OBJ SEM-POST-CALL TASK-RC-ERRNO then ;
-
-\ True when it took a count. A timeout means the count was zero; an aborted
-\ wait retries as MACH-WAIT does.
-: MACH-TRY-WAIT ( sem -- bool ) {: s:sem :}
-   begin
-      s SEM-OBJ LE:U32@ 0 MACH-SEM-TIMEDWAIT
-      dup 0= if drop true exit then
-      dup MACH-TIMED-OUT = if drop false exit then
-      MACH-ABORTED <> if 0 TASK-CAUSE! E-TASK-THREAD throw then
-   again ;
-
-: SEM-TRY-WAIT ( sem -- bool ) {: s:sem :}
-   HB-TARGET-MACOS? if s MACH-TRY-WAIT exit then
-   begin
-      s SEM-OBJ SEM-TRYWAIT-CALL 0= if 0 0= exit then
-      FFI:ERRNO TASK-EAGAIN = if 0 0= 0= exit then
-      FFI:ERRNO TASK-EINTR <> if FFI:ERRNO TASK-CAUSE! E-TASK-THREAD throw then
-   again ;
+\ True when it took a count.
+: SEM-TRY-WAIT ( sem -- bool )
+   SEM-OBJ OS-TASK:SEM-TRY-WAIT ;
 
 \ ---- the semaphore pool ------------------------------------------------------
 \ A chunk is a mapping of a link, TASK-SEM-POOL-N used cells and as many
@@ -853,7 +757,7 @@ SCRATCH-VARIABLE CALLER-KEY
 : KEY-NEW ( ^u8 NUM:alloc-byte-len -- n )
    drop {: cell:^ :}
    0 cell CELL-VIEW !
-   cell 0 KEY-CREATE-CALL KEY-RC0
+   cell OS-TASK:KEY-NEW KEY-RC0
    cell CELL-VIEW @ ;
 
 
@@ -863,14 +767,14 @@ SCRATCH-VARIABLE CALLER-KEY
    1 cells MEM:BYTES-ALLOC-LEN [: KEY-NEW ;] MEM:WITH-BYTES {: key:n :}
    0 key 1 + CALLER-KEY atomic-cas {: seen:n :}
    seen 0= if key exit then
-   key KEY-DELETE-CALL KEY-RC0
+   key OS-TASK:KEY-FREE KEY-RC0
    seen 1 - ;
 
 
 \ Once: a task's thread and the main thread keep one region for life.
 : CALLER-REGISTER ( n -- ) {: key:n :}
-   key GETSPECIFIC-CALL 0<> if exit then
-   key data-base FFI:>CELL SETSPECIFIC-CALL KEY-RC0 ;
+   key OS-TASK:KEY@ 0<> if exit then
+   key data-base FFI:>CELL OS-TASK:KEY! KEY-RC0 ;
 
 
 \ A row names the region a C call through its slot enters (CB-ROW-REGION, 0
@@ -976,7 +880,7 @@ variable ROW-N
          exit
       then
       seen CB-ROW-BUSY = if
-         SCHED-YIELD-CALL TASK-RC-ERRNO
+         OS-TASK:YIELD TASK-RC0
       else
          k reg seen ROW-INSIDE? if
             s" task: a callback slot naming the ending task is in flight"
@@ -1007,7 +911,7 @@ variable ROW-N
    -1 MAIN-BASE TASKS-LIVE-CELL + atomic-add drop ;
 
 : TASK-MUNMAP-SPAN ( str -- )
-   dup STR:DATA swap STR:LEN MUNMAP-CALL TASK-RC-ERRNO ;
+   OS-TASK:UNMAP TASK-RC0 ;
 
 \ AN EMPTY TCB HOLDS NOTHING THIS PROCESS TOOK BUT ITS PARK, which outlives every
 \ release (PARK-CREATE). The five cells cleared last are what the run
@@ -1280,17 +1184,11 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    old BYTE-VIEW MEM:RELEASE-SCOPES
    old BYTE-VIEW oldu >str TASK-MUNMAP-SPAN ;
 
-: TASK-PTHREAD-CREATE-RC ( ^n -- n ) {: tcb:^ :}
-   tcb TCB.THREAD BYTE-VIEW 0 PTHREAD-ENTRY tcb BYTE-VIEW PTHREAD-CREATE-CALL ;
-
-: TASK-PTHREAD-JOIN-CALL ( ^n -- ) {: tcb:^ :}
-   tcb TCB.THREAD @ tcb TCB.RET BYTE-VIEW PTHREAD-JOIN-CALL TASK-RC0 ;
-
 \ EMPTY is a release store, as DONE is: a TASK:FREE on another
 \ thread that reads it (TASK-STATE@, an acquire load) clears the record, so
 \ every store TASK-RELEASE-MEM made has to be visible before it.
 : TASK-JOIN-RELEASE ( ^n -- ) {: tcb:^ :}
-   tcb TASK-PTHREAD-JOIN-CALL
+   tcb OS-TASK:THREAD-JOIN TASK-RC0
    TASK-LIVE-
    tcb TASK-RELEASE-MEM
    TASK-EMPTY tcb TCB.STATUS atomic! ;
@@ -1357,7 +1255,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ (E-FFI-DLSYM) and the arguments are staged and bounds-checked ahead of it.
    \ The caught body hands the TCB back, as checked catch needs a body that
    \ leaves the stack it took.
-   tcb [: dup TASK-PTHREAD-CREATE-RC TASK-RC0 ;] catch nip
+   tcb [: dup OS-TASK:THREAD-START TASK-RC0 ;] catch nip
    dup 0 <> if tcb TASK-CREATE-ROLLBACK throw then
    drop ;
 
@@ -1398,7 +1296,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 
 : PAUSE ( -- )
    0 HALT-UNWIND
-   SCHED-YIELD-CALL TASK-RC-ERRNO ;
+   OS-TASK:YIELD TASK-RC0 ;
 
 \ The request is observed at TASK:PAUSE, so HALT wakes a task parked in
 \ TASK:WAIT itself: the task re-checks its state as the hint protocol requires
@@ -1464,7 +1362,7 @@ HB-TARGET-LINUX? 0= [if]
       dup 0<>
    while
       CB-ROW-BUSY <> if E-TASK-STATE throw then
-      SCHED-YIELD-CALL TASK-RC-ERRNO
+      OS-TASK:YIELD TASK-RC0
    repeat
    drop
    k ROW ROW-REGION atomic@ 0 <> if
@@ -1764,48 +1662,27 @@ CAST: >SLOT-AT ( n -- ^t )
 : FACILITY-OWNER! ( n ^n -- )
    FACILITY-OWNER atomic! ;
 
-\ PTHREAD_MUTEX_INITIALIZER: Darwin's _PTHREAD_MUTEX_SIG_init then zeros, glibc's zeros.
 : FACILITY-INIT ( ^n -- ) {: f:^ :}
    0 f FACILITY-OWNER!
-   f FACILITY-MUTEX {: m:^ :}
-   TASK-MUTEX-BYTES TASK-CELL / 0 ?do 0 m i cells + ! loop
-   HB-TARGET-MACOS? if $32AAABA7 m ! then ;
-
-\ A zero Darwin signature is no mutex: set the initializer's from 0 only, so a
-\ lost race, or a signature a lock already wrote, leaves a held mutex alone.
-: MUTEX-READY ( ^n -- ) {: m:^ :}
-   HB-TARGET-MACOS? if 0 $32AAABA7 m atomic-cas drop then ;
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK-INIT ;
 
 : GET ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner = if exit then
-   f FACILITY-MUTEX MUTEX-READY
-   f FACILITY-MUTEX BYTE-VIEW MUTEX-LOCK-CALL TASK-RC0
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:LOCK TASK-RC0
    owner f FACILITY-OWNER! ;
 
 : RELEASE ( ^n -- ) {: f:^ :}
    TASK-OWNER {: owner:n :}
    f FACILITY-OWNER@ owner <> if exit then
    0 f FACILITY-OWNER!
-   f FACILITY-MUTEX BYTE-VIEW MUTEX-UNLOCK-CALL TASK-RC0 ;
+   f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK TASK-RC0 ;
 
 : SEMAPHORE ( -- )
    create SEMAPHORE-BYTES SCRATCH-ALLOT
    does> ( -- TASK:sem ) CELL-VIEW >SEM ;
 
 \ ---- sleeping ----------------------------------------------------------------
-\ Each task sleeps on its own request and remainder.
-TASK:+USER SLEEP-REQ timespec
-TASK:+USER SLEEP-REM timespec
-
-: SPEC! ( n ^timespec -- ) {: ns:n spec:^timespec :}
-   ns TASK-NS-PER-S /   spec TASK-TIMESPEC:SEC !
-   ns TASK-NS-PER-S mod spec TASK-TIMESPEC:NSEC ! ;
-
-: SPEC@ ( ^timespec -- n ) {: spec:^timespec :}
-   spec TASK-TIMESPEC:SEC @ TASK-NS-PER-S *
-   spec TASK-TIMESPEC:NSEC @ + ;
-
 \ The bound is tested by division before the multiply and the add, so neither
 \ can wrap.
 : SLEEP-DEADLINE-AT ( ms -- n ) {: timeout:ms :}
@@ -1820,60 +1697,17 @@ TASK:+USER SLEEP-REM timespec
    deadline now <= if 0 exit then
    deadline now - ;
 
-: SLEEP-CALL ( -- n )
-   SLEEP-REQ BYTE-VIEW SLEEP-REM BYTE-VIEW NANOSLEEP-CALL
-   0= if 0 exit then
-   FFI:ERRNO ;
-
-\ nanosleep reports EINTR with the time it did not serve: the retry asks for
-\ exactly that remainder, so no signal can shorten the sleep. The remainder is
-\ capped by what is left of an absolute deadline taken before the first call,
-\ so no storm of signals can stretch the total either.
 : TASK-SLEEP ( ms -- ) {: timeout:ms :}
    timeout MS>N 0= if exit then
-   timeout SLEEP-DEADLINE-AT {: deadline:n :}
-   timeout MS>N TASK-NS-PER-MS * SLEEP-REQ SPEC!
-   begin
-      SLEEP-CALL dup 0= if drop exit then
-      dup TASK-EINTR <> if dup TASK-CAUSE! E-TASK-THREAD throw then drop
-      SLEEP-REM SPEC@ deadline SLEEP-LEFT-NS min {: next:n :}
-      next 0 <= if exit then
-      next SLEEP-REQ SPEC!
-   again ;
+   timeout SLEEP-DEADLINE-AT drop        \ rejects a deadline no cell holds
+   timeout MS>N TASK-NS-PER-MS * OS-TASK:SLEEP-NS TASK-RC0 ;
 
 \ ---- parking until woken or a deadline ---------------------------------------
-\ A wait longer than tv_sec can hold asks for the most it can and leaves the
-\ rest to the caller's next turn.
-: MACH-SPEC ( n -- n ) {: ns:n :}
-   ns TASK-NS-PER-S / MACH-SEC-MAX > if MACH-SEC-MAX exit then
-   ns TASK-NS-PER-S /   ns TASK-NS-PER-S mod 32 lshift or ;
-
-: MACH-WAIT-NS ( n sem -- bool ) {: ns:n s:sem :}
-   s SEM-OBJ LE:U32@ ns MACH-SPEC MACH-SEM-TIMEDWAIT
-   dup 0= if drop true exit then
-   dup MACH-TIMED-OUT = swap MACH-ABORTED = or if false exit then
-   0 TASK-CAUSE! E-TASK-THREAD throw ;
-
-\ The deadline is CLOCK_MONOTONIC's own now plus ns, written into SLEEP's
-\ request: a task is in SLEEP or here, never both. The caller measured ns
-\ against its own mono-ns, so now plus ns may pass TASK-NS-MAX and is clamped
-\ there; the caller judges its deadline by mono-ns and waits again if the
-\ clamped wait ends before it.
-: POSIX-WAIT-NS ( n sem -- bool ) {: ns:n s:sem :}
-   TASK-CLOCK-MONOTONIC SLEEP-REQ BYTE-VIEW CLOCK-GETTIME-CALL TASK-RC-ERRNO
-   SLEEP-REQ SPEC@ {: now:n :}
-   ns TASK-NS-MAX now - min now + SLEEP-REQ SPEC!
-   s SEM-OBJ TASK-CLOCK-MONOTONIC SLEEP-REQ BYTE-VIEW SEM-CLOCKWAIT-CALL
-   0= if true exit then
-   FFI:ERRNO dup TASK-ETIMEDOUT = swap TASK-EINTR = or if false exit then
-   FFI:ERRNO TASK-CAUSE! E-TASK-THREAD throw ;
-
 \ One bounded wait on a semaphore: true when it took a count, false when the
 \ time ran out or a signal cut the wait short. Either false sends the caller
 \ back to its own deadline, so neither needs telling apart here.
 : SEM-WAIT-NS ( n sem -- bool )
-   HB-TARGET-MACOS? if MACH-WAIT-NS exit then
-   POSIX-WAIT-NS ;
+   SEM-OBJ OS-TASK:SEM-WAIT-NS ;
 
 \ Each wait asks for what is left of the one deadline, so neither a signal nor
 \ an early host timer moves the total; a hint the last wait misses stays counted.

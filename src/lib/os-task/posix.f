@@ -1,0 +1,257 @@
+\ os-task/posix.f - OS-TASK on macOS and Linux: pthreads, POSIX semaphores on
+\ Linux and Mach semaphores on macOS, nanosleep, sched_yield and munmap.
+
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+require src/lib/ffi-abi.f
+require src/lib/le.f
+require src/habu/layout.f
+require src/habu/task-abi.f
+
+package OS-TASK
+EXPORT BOOT:data-base
+EXPORT TASK:task-entry
+
+$04 constant EINTR
+$0B constant EAGAIN
+$6E constant ETIMEDOUT                   \ Linux
+1 constant CLOCK-MONOTONIC               \ Linux clockid_t
+1000000000 constant NS-PER-S
+\ The latest mono-ns deadline a cell holds.
+$7FFFFFFFFFFFFFFF constant NS-MAX
+
+\ sem_wait blocks inside the call; that is safe because the generated body
+\ passes its arguments from the calling task's own data stack.
+PROCESS-SYMBOLS
+
+FUNCTION: SEM-INIT-CALL sem_init ( ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: SEM-WAIT-CALL sem_wait ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SEM-POST-CALL sem_post ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SEM-DESTROY-CALL sem_destroy ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SEM-TRYWAIT-CALL sem_trywait ( ^u8 -- i32 ) ;FUNCTION
+
+\ sem_clockwait (glibc 2.30) takes an absolute deadline on the named clock.
+FUNCTION: SEM-CLOCKWAIT-CALL sem_clockwait ( ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
+
+\ Darwin's unnamed POSIX semaphore entry points are ENOSYS stubs. A Mach
+\ semaphore is a process-owned port name stored in the same record. Its wait
+\ result is a kernel return code, never errno. semaphore_timedwait takes a
+\ relative mach_timespec_t { unsigned tv_sec; int tv_nsec } by value, one
+\ register with tv_sec in the low half; a zero timespec tries once.
+14 constant MACH-ABORTED
+49 constant MACH-TIMED-OUT
+0 constant MACH-FIFO
+$FFFFFFFF constant MACH-SEC-MAX
+FUNCTION: MACH-TASK task_self_trap ( -- u32 ) ;FUNCTION
+FUNCTION: MACH-SEM-CREATE semaphore_create ( n ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: MACH-SEM-DESTROY semaphore_destroy ( n n -- i32 ) ;FUNCTION
+FUNCTION: MACH-SEM-WAIT semaphore_wait ( n -- i32 ) ;FUNCTION
+FUNCTION: MACH-SEM-SIGNAL semaphore_signal ( n -- i32 ) ;FUNCTION
+FUNCTION: MACH-SEM-TIMEDWAIT semaphore_timedwait ( n n -- i32 ) ;FUNCTION
+
+FUNCTION: NANOSLEEP-CALL nanosleep ( ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SCHED-YIELD-CALL sched_yield ( -- i32 ) ;FUNCTION
+FUNCTION: MUNMAP-CALL munmap ( ^u8 n -- i32 ) ;FUNCTION
+
+\ pthread_create writes the pthread_t into the TCB's THREAD cell and passes the
+\ TCB to the entry (TASK-ABI's code address, null attribute); pthread_join
+\ writes the thread's exit value into the TCB's RET cell.
+FUNCTION: PTHREAD-CREATE-CALL pthread_create ( ^u8 n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: PTHREAD-JOIN-CALL pthread_join ( n ^u8 -- i32 ) ;FUNCTION
+
+FUNCTION: MUTEX-LOCK-CALL pthread_mutex_lock ( ^u8 -- i32 ) ;FUNCTION
+
+\ pthread_key_create writes the key into the cell, 8 bytes on macOS and 4 on
+\ Linux; the second argument is the destructor, 0 for none.
+FUNCTION: KEY-CREATE-CALL pthread_key_create ( ^u8 n -- i32 ) ;FUNCTION
+
+public
+PROCESS-SYMBOLS
+FUNCTION: UNLOCK pthread_mutex_unlock ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: KEY-FREE pthread_key_delete ( n -- i32 ) ;FUNCTION
+FUNCTION: KEY! pthread_setspecific ( n n -- i32 ) ;FUNCTION
+FUNCTION: KEY@ pthread_getspecific ( n -- n ) ;FUNCTION
+
+private
+\ A failed libc call's cause: errno, -1 when it is 0.
+: LIBC-ERR ( -- n )
+   FFI:ERRNO dup 0= if drop -1 then ;
+
+\ A libc call that answers -1 and sets errno.
+: LIBC-RC ( n -- n )
+   0= if 0 exit then
+   LIBC-ERR ;
+
+\ A Mach call, whose kern_return_t is no errno.
+: MACH-RC ( n -- n )
+   0<> if -1 exit then
+   0 ;
+
+\ Sets the cause FS:ERRNO answers after the E-TASK-THREAD it throws.
+: FAIL ( n -- )
+   data-base FS-ABI:ERRNO-OFF + !
+   E-TASK-THREAD throw ;
+
+\ The task's timespecs, struct timespec on an LP64 host: a sleep's request
+\ and remainder; a timed wait's deadline in the request, since a task is in
+\ SLEEP-NS or SEM-WAIT-NS, never both.
+: REQ ( -- ^n )
+   data-base OS-TASK-ABI:REQ-OFF + ;
+
+: REM ( -- ^n )
+   data-base OS-TASK-ABI:REM-OFF + ;
+
+: SPEC! ( n ^n -- ) {: ns:n spec:^ :}
+   ns NS-PER-S /   spec !
+   ns NS-PER-S mod spec 1 cells + ! ;
+
+: SPEC@ ( ^n -- n ) {: spec:^ :}
+   spec @ NS-PER-S *
+   spec 1 cells + @ + ;
+
+: LEFT-NS ( n -- n ) {: deadline:n :}
+   mono-ns {: now:n :}
+   deadline now <= if 0 exit then
+   deadline now - ;
+
+\ PTHREAD_MUTEX_INITIALIZER's Darwin signature.
+$32AAABA7 constant DARWIN-MUTEX-SIG
+
+public
+\ A lock's bytes: room for a pthread_mutex_t on either host.
+$80 constant LOCK-BYTES
+
+\ PTHREAD_MUTEX_INITIALIZER: Darwin's _PTHREAD_MUTEX_SIG_init then zeros,
+\ glibc's zeros.
+: LOCK-INIT ( ^u8 -- )
+   CELL-VIEW {: m:^ :}
+   LOCK-BYTES 1 cells / 0 ?do 0 m i cells + ! loop
+   HB-TARGET-MACOS? if DARWIN-MUTEX-SIG m ! then ;
+
+\ A zero Darwin signature is no mutex: set the initializer's from 0 only, so a
+\ lost race, or a signature a lock already wrote, leaves a held mutex alone.
+: LOCK ( ^u8 -- n ) {: m:^ :}
+   HB-TARGET-MACOS? if 0 DARWIN-MUTEX-SIG m CELL-VIEW atomic-cas drop then
+   m MUTEX-LOCK-CALL ;
+
+: KEY-NEW ( ^u8 -- n )
+   0 KEY-CREATE-CALL ;
+
+: THREAD-START ( ^n -- n ) {: tcb:^ :}
+   tcb TASK-ABI:TCB.THREAD BYTE-VIEW 0 task-entry tcb BYTE-VIEW
+   PTHREAD-CREATE-CALL ;
+
+: THREAD-JOIN ( ^n -- n ) {: tcb:^ :}
+   tcb TASK-ABI:TCB.THREAD @ tcb TASK-ABI:TCB.RET BYTE-VIEW
+   PTHREAD-JOIN-CALL ;
+
+: YIELD ( -- n )
+   SCHED-YIELD-CALL LIBC-RC ;
+
+: UNMAP ( str -- n )
+   dup STR:DATA swap STR:LEN MUNMAP-CALL LIBC-RC ;
+
+\ nanosleep reports EINTR with the time it did not serve: the retry asks for
+\ exactly that remainder, so no signal can shorten the sleep. The remainder is
+\ capped by what is left of an absolute deadline taken before the first call,
+\ so no storm of signals can stretch the total either.
+: SLEEP-NS ( n -- n ) {: ns:n :}
+   mono-ns {: now:n :}
+   ns NS-MAX now - min now + {: deadline:n :}
+   ns REQ SPEC!
+   begin
+      REQ BYTE-VIEW REM BYTE-VIEW NANOSLEEP-CALL 0= if 0 exit then
+      FFI:ERRNO dup EINTR <> if exit then drop
+      REM SPEC@ deadline LEFT-NS min {: next:n :}
+      next 0 <= if 0 exit then
+      next REQ SPEC!
+   again ;
+
+: SEM-INIT ( ^u8 n -- n ) {: obj:^ value:n :}
+   HB-TARGET-MACOS? if
+      MACH-TASK obj MACH-FIFO value MACH-SEM-CREATE MACH-RC exit
+   then
+   obj 0 value SEM-INIT-CALL LIBC-RC ;
+
+\ The Mach port name is cleared once the semaphore is gone.
+: SEM-DESTROY ( ^u8 -- n ) {: obj:^ :}
+   HB-TARGET-MACOS? if
+      MACH-TASK obj LE:U32@ MACH-SEM-DESTROY MACH-RC
+      dup 0= if 0 obj LE:U32! then
+      exit
+   then
+   obj SEM-DESTROY-CALL LIBC-RC ;
+
+: SEM-POST ( ^u8 -- n ) {: obj:^ :}
+   HB-TARGET-MACOS? if obj LE:U32@ MACH-SEM-SIGNAL MACH-RC exit then
+   obj SEM-POST-CALL LIBC-RC ;
+
+private
+\ A signal interrupts the wait without consuming a count, so an aborted wait
+\ retries.
+: MACH-WAIT ( ^u8 -- n ) {: obj:^ :}
+   begin
+      obj LE:U32@ MACH-SEM-WAIT
+      dup 0= if exit then
+      MACH-ABORTED <> if -1 exit then
+   again ;
+
+\ True when it took a count. A timeout means the count was zero; an aborted
+\ wait retries as MACH-WAIT does.
+: MACH-TRY-WAIT ( ^u8 -- bool ) {: obj:^ :}
+   begin
+      obj LE:U32@ 0 MACH-SEM-TIMEDWAIT
+      dup 0= if drop true exit then
+      dup MACH-TIMED-OUT = if drop false exit then
+      MACH-ABORTED <> if 0 FAIL then
+   again ;
+
+\ A wait longer than tv_sec can hold asks for the most it can and leaves the
+\ rest to the caller's next turn.
+: MACH-SPEC ( n -- n ) {: ns:n :}
+   ns NS-PER-S / MACH-SEC-MAX > if MACH-SEC-MAX exit then
+   ns NS-PER-S /   ns NS-PER-S mod 32 lshift or ;
+
+: MACH-WAIT-NS ( n ^u8 -- bool ) {: ns:n obj:^ :}
+   obj LE:U32@ ns MACH-SPEC MACH-SEM-TIMEDWAIT
+   dup 0= if drop true exit then
+   dup MACH-TIMED-OUT = swap MACH-ABORTED = or if false exit then
+   0 FAIL ;
+
+\ The deadline is CLOCK_MONOTONIC's own now plus ns. The caller measured ns
+\ against its own mono-ns, so now plus ns may pass NS-MAX and is clamped
+\ there; the caller judges its deadline by mono-ns and waits again if the
+\ clamped wait ends before it.
+: POSIX-WAIT-NS ( n ^u8 -- bool ) {: ns:n obj:^ :}
+   CLOCK-MONOTONIC REQ BYTE-VIEW CLOCK-GETTIME-CALL 0<> if FFI:ERRNO FAIL then
+   REQ SPEC@ {: now:n :}
+   ns NS-MAX now - min now + REQ SPEC!
+   obj CLOCK-MONOTONIC REQ BYTE-VIEW SEM-CLOCKWAIT-CALL
+   0= if true exit then
+   FFI:ERRNO dup ETIMEDOUT = swap EINTR = or if false exit then
+   FFI:ERRNO FAIL ;
+
+public
+: SEM-WAIT ( ^u8 -- n ) {: obj:^ :}
+   HB-TARGET-MACOS? if obj MACH-WAIT exit then
+   begin
+      obj SEM-WAIT-CALL 0= if 0 exit then
+      FFI:ERRNO EINTR <> if LIBC-ERR exit then
+   again ;
+
+\ True when it took a count.
+: SEM-TRY-WAIT ( ^u8 -- bool ) {: obj:^ :}
+   HB-TARGET-MACOS? if obj MACH-TRY-WAIT exit then
+   begin
+      obj SEM-TRYWAIT-CALL 0= if true exit then
+      FFI:ERRNO EAGAIN = if false exit then
+      FFI:ERRNO EINTR <> if FFI:ERRNO FAIL then
+   again ;
+
+\ One bounded wait: true when it took a count, false when the time ran out
+\ or a signal cut the wait short.
+: SEM-WAIT-NS ( n ^u8 -- bool )
+   HB-TARGET-MACOS? if MACH-WAIT-NS exit then
+   POSIX-WAIT-NS ;
+
+;package
