@@ -299,14 +299,15 @@ private
    state node state node NODE-FLAGS@ f or NODE-FLAGS! ;
 
 \ Flags f node top and each node after it through last on the walk
-\ NODE-PARTS goes on.
-: FLAG-THROUGH ( ^syntax n n n -- )
+\ NODE-PARTS goes on, unless last is 0; f if it flagged them, else 0.
+: FLAG-THROUGH ( ^syntax n n n -- n )
    {: state top:n last:n f:n :}
+   last 0= if 0 exit then
    top begin
       state over f +FLAG
       dup last <> while
       state swap NODE-PARTS nip nip nip
-   repeat drop ;
+   repeat drop f ;
 
 \ Whether a part of node n is flagged f.
 : PARTS-FLAGGED? ( ^syntax n n -- bool )
@@ -318,36 +319,48 @@ private
    three 0<> if state three NODE-FLAGS@ f and 0<> or then
    next 0<> if state next NODE-FLAGS@ f and 0<> or then ;
 
-\ Flags f each node at or below top that makes a test call, but not by
-\ its own query's aggregate calls unless through; whether top is flagged.
-: FLAG-CALLS ( ^syntax n n bool [ ^syntax n -- bool ] -- bool )
-   {: state top:n f:n through:bool test :}
-   0 top begin dup 0<> while
-      {: node:n :}
+\ Whether nested query n, run in place, runs an aggregate call that
+\ builds: the call's parts, which the query's own parts hold, are flagged.
+: AGGREGATES-BUILD? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-SELECT <> if false exit then
+   false state node QUERY-AGGREGATES begin dup 0<> while
+      {: list:n :}
+      state list NODE-A@ {: agg:n :}
+      state agg BUILDS? or
+      state agg F-BUILDS PARTS-FLAGGED? or
+      state list NODE-B@
+   repeat drop ;
+
+\ Node if flags hold f, else last.
+: HIT ( n n n n -- n )
+   {: last:n node:n flags:n f:n :}
+   flags f and 0<> if node else last then ;
+
+\ Flags F-VOLATILE each node at or below top that calls VOLATILE-CALL?,
+\ and F-BUILDS each that calls BUILDS?, but not by its own query's
+\ aggregate calls; the flags top got.
+: FLAG-CALLS ( ^syntax n -- n )
+   {: state top:n :}
+   0 0 top begin dup 0<> while
+      {: volatile:n builds:n node:n :}
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      state one f through test RECURSE
-      state two f through test RECURSE or
-      state three f through test RECURSE or
-      through 0= state node AGGREGATE-CALL? and if
-         drop state next f through test RECURSE drop 0
+      state one RECURSE state two RECURSE or
+      state three RECURSE or
+      state node VOLATILE-CALL? if F-VOLATILE or then
+      state node AGGREGATE-CALL? if
+         \ Its call builds nothing here: the rest is walked on its own.
+         state next RECURSE or F-VOLATILE and
+         volatile node rot F-VOLATILE HIT builds 0
       else
-         state node test execute or
-         \ Running a nested query in place runs its aggregate calls, whose parts
-         \ its own parts hold and have flagged.
-         through 0= state node NODE-K N-SELECT = and if
-            state node QUERY-AGGREGATES begin dup 0<> while
-               {: list:n :}
-               state list NODE-A@ {: agg:n :}
-               state agg test execute or
-               state agg f PARTS-FLAGGED? or
-               state list NODE-B@
-            repeat drop
-         then
-         if drop node then next
+         state node BUILDS? state node AGGREGATES-BUILD? or
+         if F-BUILDS or then {: flags:n :}
+         volatile node flags F-VOLATILE HIT
+         builds node flags F-BUILDS HIT next
       then
-   repeat drop {: last:n :}
-   last 0= if false exit then
-   state top last f FLAG-THROUGH true ;
+   repeat drop {: volatile:n builds:n :}
+   state top volatile F-VOLATILE FLAG-THROUGH
+   state top builds F-BUILDS FLAG-THROUGH or ;
 
 \ The term interns' slots live in the syntax's work arena: the constants
 \ are named from them before it is reset.
@@ -357,8 +370,7 @@ private
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
-   state root F-VOLATILE true [: VOLATILE-CALL? ;] FLAG-CALLS drop
-   state root F-BUILDS false [: BUILDS? ;] FLAG-CALLS drop
+   state root FLAG-CALLS drop
    state ;
 
 : INSTALL-PARSER ( -- )
