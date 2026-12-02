@@ -2,7 +2,7 @@
 \ The path buffer, pollfd table, probe byte and capture record are TASK:+USER
 \ rows per task, so any number of tasks run children at once; the STOP vector is
 \ a process-wide policy. Spawn requests
-\ are src/lib/spawn.f's, tree kills src/lib/process-tree.f's; process-argv.f,
+\ are src/lib/spawn.f's, tree kills OS-PROCESS's; process-argv.f,
 \ process-env.f and process-cwd.f add spawn shapes.
 \
 \ SPAWN. A spawned child joins its request's process group before it execs, by
@@ -51,7 +51,6 @@ s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY, /dev/nu
 s" src/lib/span.f" required
 s" src/lib/ffi-abi.f" required
 s" src/lib/spawn.f" required                 \ PROCESS:request and PROCESS:SPAWN, the spawn every RAW word makes
-s" src/lib/process-tree.f" required          \ PROC-TREE:KILL-TREE ends a capture child's tree
 
 \ pcap - a bounded capture's two output lengths: captured on a clean exit, failed
 \ on a nonzero completion with its code (a nonzero exit code or 128+signal, never
@@ -496,18 +495,14 @@ private
 
 : WALK-REPORT ( n -- )
    {: code:n :}
-   s" process: process tree of a killed child not walked, throw "
+   s" process: process tree of a killed child not ended, code "
    code CODE-REPORT ;
 
 public
-\ Never throws. A spawned child leads a process group of its own unless it is
-\ REAPED, and so does each process it spawns, so no kill of its pid or group
-\ reaches them; src/lib/process-tree.f KILL-TREE freezes the tree before it
-\ lists it. A walk that throws has still killed every member it found, the
-\ child first, so the caller reaps the child all the same. The pid rides
-\ through the catch, so both arms leave the same depth.
+\ Never throws. A kill that fails has still ended the child, so the caller
+\ reaps it all the same.
 : KILL-TREE ( pid -- )
-   [: dup PROC-TREE:KILL-TREE ;] catch WALK-REPORT drop ;
+   PID>N OS-PROCESS:KILL-TREE WALK-REPORT ;
 
 private
 \ SIGNAL:SIGTERM's number: src/lib/signal.f requires this file.
@@ -516,7 +511,7 @@ private
 10000 constant END-GRACE-MS
 
 : CATCHES-TERM? ( pid -- bool ) {: pid:pid :}
-   [: pid SIGTERM PROC-TREE:CATCHES? ;] catch {: v code:n :}
+   [: pid PID>N SIGTERM OS-PROCESS:CATCHES? ;] catch {: v code:n :}
    code 0= if v exit then
    s" process: signals of a killed child not read, throw " code CODE-REPORT
    false ;
@@ -531,8 +526,8 @@ private
    1 deadline LEFT-MS MS>N deadline POLL-RESTART drop
    w close ;
 
-\ Never throws. Asks only a child that catches SIGTERM (PROC-TREE:CATCHES? says
-\ why); unreaped, its pid names no other process when its tree is killed.
+\ Never throws. Asks only a child that catches SIGTERM; unreaped, its pid names
+\ no other process when its tree is killed.
 : END-TREE ( pid -- ) {: pid:pid :}
    pid CATCHES-TERM? if
       pid SIGTERM KILL-RAW drop

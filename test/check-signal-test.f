@@ -297,12 +297,11 @@ PROCESS:NO-FD FEED-WR !
    s" the late check.f's output:" type cr
    LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str type cr ;
 
-\ check.f names each step of its answer that threw (tools/check-core.f
-\ CHK-SAY-THROW), and src/lib/process.f a walk of the child's tree it could not
-\ finish (PROCESS:WALK-REPORT).
+\ What check.f prints for a step of its answer that threw, and the process
+\ library for a child's tree it could not end.
 : LOG-THREW? ( -- bool )
    LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str {: s:str :}
-   s s" threw" STR:CONTAINS? s s" not walked" STR:CONTAINS? or ;
+   s s" threw" STR:CONTAINS? s s" not ended" STR:CONTAINS? or ;
 
 \ The ways a stopped check.f can leak, each asserted here:
 \ - an orphaned child: check.f's child leads its own process group, so a

@@ -1,9 +1,10 @@
-\ os-process/posix.f - OS-PROCESS on macOS and Linux: the process rows and
-\ libc's process calls.
+\ os-process/posix.f - OS-PROCESS on macOS and Linux: the process rows,
+\ libc's process calls and src/lib/process-tree.f's walks.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/span.f
+require src/lib/process-tree.f
 
 package OS-PROCESS
 
@@ -53,6 +54,15 @@ FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ The row proc-watch-open: a descriptor that reads ready once the pid ends, or
 \ the negated errno.
 : WATCH ( n -- n ) proc-watch-open ;
+
+\ PROC-TREE:KILL-TREE of the pid: 0, or the code its walk threw.
+: KILL-TREE ( n -- n )
+   >PID [: dup PROC-TREE:KILL-TREE ;] catch nip ;
+
+\ PROC-TREE:CATCHES?: whether the pid runs a handler for the signal.
+: CATCHES? ( n n -- bool )
+   {: pid sig :}
+   pid >PID sig PROC-TREE:CATCHES? ;
 
 \ The kernel's byte count for the running program's pathname in the buffer of
 \ the given capacity; zero or negative when it rejects.

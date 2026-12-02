@@ -409,7 +409,7 @@ variable IDLE-COPY-U
 : WALK-LINES$ ( n -- str ) {: walks:n :}
    SB-RESET
    walks 0 ?do
-      s" process: process tree of a killed child not walked, throw " SB-APPEND
+      s" process: process tree of a killed child not ended, code " SB-APPEND
       E-PROC-OUTPUT FMT:SB-INT
       $0A SB-APPEND-C
    loop

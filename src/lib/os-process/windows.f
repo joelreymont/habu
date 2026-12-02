@@ -1,6 +1,11 @@
 \ os-process/windows.f - OS-PROCESS on Windows over KERNEL32. A pid is the
 \ child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees the end
 \ close. A wait status is the POSIX exited form, the exit code shifted left 8.
+\ Each child SPAWN makes runs in a job of its own: made suspended and resumed
+\ once in the job, so every process it starts is in the job too, since the job
+\ allows no breakaway. A kill of any signal but 0 ends the job with exit code
+\ 128 + signal, as a POSIX shell reads a signalled child; no child ever reads
+\ as signalled.
 \ A failure's cause is GetLastError in Linux's errno numbers.
 \ SPAWN reads a SPAWN-ABI request. Windows numbers no descriptor past the
 \ three standard handles, so a request with NFDS past 3 answers EINVAL. A slot
@@ -23,9 +28,10 @@
 \ parsing lets an argument run a command. The environment is one UTF-16
 \ block, its rows sorted by name, ordinal and ignoring case, as CreateProcessW
 \ requires.
-\ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows; CALLER-OWNED: every request
-\ and buffer a word takes; SCOPE-OWNED: the MEM:WITH-BYTES area each call of
-\ SPAWN, WAIT-STATUS and OWN-PATH makes.
+\ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows and the job table, under
+\ JOB-LOCK; CALLER-OWNED: every request and buffer a word takes; SCOPE-OWNED:
+\ the MEM:WITH-BYTES area each call of SPAWN, WAIT-STATUS, WATCH and OWN-PATH
+\ makes.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -33,6 +39,7 @@ require src/lib/os-file.f
 require src/lib/memory.f
 require src/lib/le.f
 require src/habu/spawn-abi.f
+require src/lib/task.f
 
 package OS-PROCESS
 
@@ -58,12 +65,20 @@ FUNCTION: NAME-ORDER CompareStringOrdinal ( ^u8 n ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: PROCESS-ID GetProcessId ( n -- u32 ) ;FUNCTION
 
 private
+FUNCTION: NEW-JOB CreateJobObjectW ( n n -- n ) ;FUNCTION
+FUNCTION: JOIN-JOB AssignProcessToJobObject ( n n -- i32 ) ;FUNCTION
+FUNCTION: END-JOB TerminateJobObject ( n n -- i32 ) ;FUNCTION
+FUNCTION: END-PROCESS TerminateProcess ( n n -- i32 ) ;FUNCTION
+FUNCTION: RESUME ResumeThread ( n -- u32 ) ;FUNCTION
+
 $FFFFFFFF constant INFINITE
 258 constant WAIT-TIMEOUT
 6 constant ERROR-INVALID-HANDLE
+9 constant SIGKILL
 2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
 1 constant LESS-THAN                    \ CSTR_LESS_THAN
 $20002 constant HANDLE-LIST             \ PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+$4 constant SUSPENDED                   \ CREATE_SUSPENDED
 $200 constant NEW-GROUP                 \ CREATE_NEW_PROCESS_GROUP
 $400 constant UNICODE-ENV               \ CREATE_UNICODE_ENVIRONMENT
 $80000 constant EXTENDED-INFO           \ EXTENDED_STARTUPINFO_PRESENT
@@ -279,6 +294,72 @@ LIST-AT LIST-CAP + constant PARTS-AT
       else drop then
    loop ;
 
+\ ---- the jobs ------------------------------------------------------------------
+
+\ Each child's HANDLE and its job's, until the child is reaped.
+DYNAMIC-BUFFER CHILDREN n
+DYNAMIC-BUFFER JOBS n
+variable JOB-COUNT
+TASK:FACILITY JOB-LOCK
+JOB-LOCK TASK:FACILITY-INIT
+
+: LOCKED ( R [ R -- S ] -- S )
+   JOB-LOCK TASK:GET [: JOB-LOCK TASK:RELEASE ;] finally ;
+
+\ The child's row in the table, or -1.
+: JOB-AT ( n -- n ) {: h :}
+   JOB-COUNT @ 0 ?do i CHILDREN @ h = if i unloop exit then loop -1 ;
+
+: RECORD-JOB ( n n -- ) {: h job :}
+   JOB-COUNT @ {: at :}
+   at 1+ CHILDREN-RESERVE  at 1+ JOBS-RESERVE
+   h at CHILDREN !  job at JOBS !
+   at 1+ JOB-COUNT ! ;
+
+\ Closes the child's job and drops its row, the last row taking its place.
+: FORGET-JOB ( n -- ) JOB-AT {: at :}
+   at 0 < if exit then
+   at JOBS @ CLOSE-HANDLE drop
+   JOB-COUNT @ 1- {: last :}
+   last CHILDREN @ at CHILDREN !  last JOBS @ at JOBS !
+   last JOB-COUNT ! ;
+
+: CLOSE-CHILD ( n -- )
+   dup [: FORGET-JOB ;] LOCKED  CLOSE-HANDLE drop ;
+
+\ Ends the child's job, or the child if the job will not end, with the exit
+\ code: 0, the negated ESRCH for a HANDLE with no job, or the cause negated.
+: TERMINATE ( n n -- n ) {: h code :}
+   h JOB-AT {: at :}
+   at 0 < if OS-FILE:ESRCH negate exit then
+   at JOBS @ code END-JOB 0<> if 0 exit then
+   FAILED  h code END-PROCESS drop ;
+
+\ Assigns the suspended child to the job and resumes it: 0, or the cause
+\ negated.
+: JOINED ( n n n -- n ) {: h thread job :}
+   job h JOIN-JOB 0= if FAILED exit then
+   thread RESUME $FFFFFFFF = if FAILED exit then
+   0 ;
+
+\ The suspended child in a job of its own, resumed: 0 and the job, or the
+\ cause negated and 0.
+: JOB-FOR ( n n -- n n ) {: h thread :}
+   0 0 NEW-JOB {: job :}
+   job 0= if FAILED 0 exit then
+   h thread job JOINED {: e :}
+   e 0<> if job CLOSE-HANDLE drop e 0 exit then
+   0 job ;
+
+\ The child CreateProcessW made suspended, in its job and running: its
+\ HANDLE, or the cause negated with the child, which never ran, ended and
+\ closed. The thread's HANDLE is closed.
+: ADOPT ( n n -- n ) {: h thread :}
+   h thread JOB-FOR {: e job :}
+   thread CLOSE-HANDLE drop
+   e 0<> if h 1 END-PROCESS drop  h CLOSE-HANDLE drop  e exit then
+   h job [: RECORD-JOB ;] LOCKED  h ;
+
 \ ---- the spawn -----------------------------------------------------------------
 
 \ The attribute list naming the count handles: 0 or the cause negated.
@@ -341,18 +422,17 @@ LIST-AT LIST-CAP + constant PARTS-AT
    over CWD@ NULL-PTR = if 2drop 0 exit then CWD-W PTR>N ;
 
 : FLAGS ( ^n n -- n ) {: req:^ count :}
-   UNICODE-ENV
+   UNICODE-ENV SUSPENDED or
    req PGROUP@ 0= if NEW-GROUP or then
    count 0<> if EXTENDED-INFO or then ;
 
 \ CreateProcessW over the prepared area: the process HANDLE, or the cause
-\ negated. The thread's HANDLE is closed.
+\ negated.
 : START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
    req area PATH-W req area CMD-W 0 0 count 0<> if 1 else 0 then
    req count FLAGS req area SORTED-W req area DIRECTORY
    area area PI-AT + CREATE-PROCESS 0= if FAILED exit then
-   area PI-AT + 8 + LE:U64@ CLOSE-HANDLE drop
-   area PI-AT + LE:U64@ ;
+   area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ ADOPT ;
 
 \ With the duplicates made: their attribute list, then the child.
 : INHERIT ( ^n ^u8 -- n ) {: req:^ area:^ :}
@@ -404,23 +484,23 @@ private
 : REAP ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h buf:^ :}
    h INFINITE WAIT-ONE 0<> if FAILED exit then
    h buf EXIT-CODE 0= if FAILED exit then
-   h CLOSE-HANDLE drop
+   h CLOSE-CHILD
    buf STATUS! buf LE:U32@ ;
 
 public
-\ Waits for the child to end and closes its HANDLE: its wait status, or the
-\ cause negated.
+\ Waits for the child to end and closes its HANDLE and job: its wait status,
+\ or the cause negated.
 : WAIT-STATUS ( n -- n )
    8 MEM:BYTES-ALLOC-LEN [: REAP ;] MEM:WITH-BYTES ;
 
 \ The HANDLE once the child ended, its wait status in the four bytes at buf
-\ and the HANDLE closed; 0 while it runs; else the cause negated.
+\ and the HANDLE and job closed; 0 while it runs; else the cause negated.
 : TRY-STATUS ( n ^u8 -- n ) {: h buf:^ :}
    h 0 WAIT-ONE {: got :}
    got WAIT-TIMEOUT = if 0 exit then
    got 0<> if FAILED exit then
    h buf EXIT-CODE 0= if FAILED exit then
-   buf STATUS!  h CLOSE-HANDLE drop  h ;
+   buf STATUS!  h CLOSE-CHILD  h ;
 
 \ 0 until WAIT-STATUS or TRY-STATUS closes the HANDLE, ended child or not,
 \ as kill(pid, 0) answers for an unreaped one; then the negated ESRCH.
@@ -428,6 +508,28 @@ public
    PROCESS-ID 0<> if 0 exit then
    FFI:ERRNO ERROR-INVALID-HANDLE = if OS-FILE:ESRCH negate exit then
    0 ;
+
+\ ALIVE? for signal 0, else the child's job ended: Windows delivers no signal.
+: KILL ( n n -- n ) {: h sig :}
+   sig 0= if h ALIVE? exit then
+   h 128 sig + [: TERMINATE ;] LOCKED ;
+
+\ Ends the child's job: 0, or the cause negated.
+: KILL-TREE ( n -- n ) SIGKILL KILL ;
+
+\ No process runs a handler for a signal KILL sends: it ends the job.
+: CATCHES? ( n n -- bool ) 2drop false ;
+
+private
+: DUPLICATED ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h cell:^ :}
+   SELF h SELF cell 0 0 SAME-ACCESS DUPLICATE 0= if FAILED exit then
+   cell LE:U64@ ;
+
+public
+\ A duplicate of the child's HANDLE, signalled once the child ends, or the
+\ cause negated.
+: WATCH ( n -- n )
+   8 MEM:BYTES-ALLOC-LEN [: DUPLICATED ;] MEM:WITH-BYTES ;
 
 private
 : SLASH ( ^u8 n -- ) {: buf:^ len :}
