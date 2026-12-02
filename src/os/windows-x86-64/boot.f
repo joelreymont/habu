@@ -146,17 +146,8 @@ variable COMMIT-BAD
 2 constant SIGINT
 15 constant SIGTERM
 
-\ Bind the console stop stub at the first label and its `ret` at the second.
-\ It is a `BOOL WINAPI HandlerRoutine(DWORD)`, the event in ecx and the answer
-\ in eax, on a thread Windows starts, so it runs no Habu code. A signal not
-\ STUBBED, or a zero fd word, answers FALSE, so the next handler, Windows'
-\ default, ends the process. Otherwise the four-byte number goes to the fd
-\ word's handle in one WriteFile whose result it ignores; after CTRL_CLOSE,
-\ CTRL_LOGOFF and CTRL_SHUTDOWN it parks the thread, since Windows ends the
-\ process once their handler returns. It reads the three words by their
-\ absolute address, since its rbp is no task's DATA, and the locked add orders
-\ the loads after it. rdx holds the signal and r8 the event; it keeps rbx rbp
-\ rdi rsi and r12-r15, as a Win64 callee must.
+\ Binds the console stop stub at the first label and its `ret` at the second: a
+\ Win64 HandlerRoutine, event in ecx and BOOL in eax, that runs no Habu code.
 : SIGNAL-STUB, ( label label -- ) {: at:label last:label :}
    LBL LBL LBL {: mapped:label pass:label deny:label :}
    at LBL,
@@ -170,32 +161,35 @@ variable COMMIT-BAD
    RCX CTRL-SHUTDOWN-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
    deny JMP,
    mapped LBL,
-   R8 RCX ASM-SINK ENC-MOV-RR
-   1 FLIGHT-ADD,
+   R8 RCX ASM-SINK ENC-MOV-RR       \ r8 the event, rdx the signal
+   1 FLIGHT-ADD,                    \ locked: the loads below follow it
+   \ The words by absolute address: rbp is no task's DATA.
    RAX SIGNAL-ABI:STUBBED-CELL ABI-WORD-VA IMM64,
    R9 RAX MEM-AT ASM-SINK ENC-MOV-RM
    RCX RDX ASM-SINK ENC-MOV-RR  RCX ASM-SINK ENC-DEC
    R9 ASM-SINK ENC-SHR-CL
-   R9 1 >IMM8 ASM-SINK ENC-AND-RI8  C-E pass JCC,
+   R9 1 >IMM8 ASM-SINK ENC-AND-RI8  C-E pass JCC,  \ not STUBBED
    RAX FD-WORD-VA IMM64,
    R9 RAX MEM-AT ASM-SINK ENC-MOV-RM
-   R9 R9 ASM-SINK ENC-TEST-RR  C-E pass JCC,
+   R9 R9 ASM-SINK ENC-TEST-RR  C-E pass JCC,       \ disarmed
    RDX ASM-SINK ENC-PUSH                           \ the number
    RDX ASM-SINK ENC-PUSH                           \ the written DWORD
    R11 RSP ASM-SINK ENC-MOV-RR
    0 PUSH-IMM,  R11 ASM-SINK ENC-PUSH  SIGNO-BYTES PUSH-IMM,
    R11 8 >IMM8 ASM-SINK ENC-ADD-RI8  R11 ASM-SINK ENC-PUSH
    R9 ASM-SINK ENC-PUSH
+   \ The pipe is PIPE_NOWAIT: a full one drops the number, as on POSIX.
    s" WriteFile" 5 WIN-CALL,
    RSP RSP 16 MEM-OFF ASM-SINK ENC-LEA
    -1 FLIGHT-ADD,
    RAX 1 IMM32,
    R8 CTRL-CLOSE-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-B last JCC,
+   \ Windows ends the process once a close, logoff or shutdown handler returns.
    OS-PARK,
    pass LBL,
    -1 FLIGHT-ADD,
    deny LBL,
-   RAX ZERO-REG,
+   RAX ZERO-REG,                    \ FALSE: Windows' default runs
    last LBL,  RET, ;
 
 \ The vectored handler: a read or write fault inside DATA commits its page

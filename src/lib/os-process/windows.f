@@ -28,10 +28,10 @@
 \ parsing lets an argument run a command. The environment is one UTF-16
 \ block, its rows sorted by name, ordinal and ignoring case, as CreateProcessW
 \ requires.
-\ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows and the job table, under
-\ JOB-LOCK; CALLER-OWNED: every request and buffer a word takes; SCOPE-OWNED:
-\ the MEM:WITH-BYTES area each call of SPAWN, WAIT-STATUS, WATCH, OWN-PATH
-\ and NEW-REAPER makes.
+\ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows, the job table under
+\ JOB-LOCK, and the scratch flags HANDLER-ON and CTRL-C-OFF; CALLER-OWNED:
+\ every request and buffer a word takes; SCOPE-OWNED: the MEM:WITH-BYTES area
+\ each call of SPAWN, WAIT-STATUS, WATCH, OWN-PATH and NEW-REAPER makes.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -70,6 +70,9 @@ FUNCTION: JOIN-JOB AssignProcessToJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-JOB TerminateJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-PROCESS TerminateProcess ( n n -- i32 ) ;FUNCTION
 FUNCTION: RESUME ResumeThread ( n -- u32 ) ;FUNCTION
+FUNCTION: CTRL-HANDLER SetConsoleCtrlHandler ( n n -- i32 ) ;FUNCTION
+FUNCTION: EXIT-PROCESS ExitProcess ( n -- ) ;FUNCTION
+FUNCTION: LAST-ERROR! SetLastError ( n -- ) ;FUNCTION
 
 $FFFFFFFF constant INFINITE
 258 constant WAIT-TIMEOUT
@@ -582,5 +585,55 @@ public
 \ fit, or the cause negated.
 : OWN-PATH ( ^u8 n -- n )
    dup WIDE-BYTES MEM:BYTES-ALLOC-LEN [: MODULE ;] MEM:WITH-BYTES ;
+
+private
+2 constant SIGINT
+15 constant SIGTERM
+87 constant INVALID-PARAMETER           \ ERROR_INVALID_PARAMETER, read as EINVAL
+SCRATCH-VARIABLE HANDLER-ON             \ 1 once the stub is a console handler
+SCRATCH-VARIABLE CTRL-C-OFF             \ 1 while its own Ctrl-C ignore holds
+
+\ SetConsoleCtrlHandler of a handler, or NULL, and add: 0 or -1.
+: CTRL! ( n n -- n )
+   CTRL-HANDLER 0= if -1 else 0 then ;
+
+: HANDLER ( n -- n ) {: stub :}
+   HANDLER-ON @ 0<> if 0 exit then
+   stub 1 CTRL! dup 0= if 1 HANDLER-ON ! then ;
+
+\ The Ctrl-C ignore this process set, undone: 0 or -1.
+: CTRL-C-ON ( -- n )
+   CTRL-C-OFF @ 0= if 0 exit then
+   0 0 CTRL! dup 0= if 0 CTRL-C-OFF ! then ;
+
+public
+\ SIGINT or SIGTERM: the stub made a console handler once and, for SIGINT, an
+\ ignore this process set undone: 0 or -1. Any other: 0, and never delivered.
+: CATCH-SIGNAL ( n n -- n ) {: sig stub :}
+   sig SIGINT <> sig SIGTERM <> and if 0 exit then
+   stub HANDLER 0<> if -1 exit then
+   sig SIGINT <> if 0 exit then
+   CTRL-C-ON ;
+
+\ SIGINT: SetConsoleCtrlHandler(NULL, TRUE): 0 or -1. SIGTERM: -1, errno EINVAL:
+\ Windows ignores only Ctrl-C, never Ctrl-Break or a close. Any other: 0.
+: IGNORE-SIGNAL ( n -- n ) {: sig :}
+   sig SIGTERM = if INVALID-PARAMETER LAST-ERROR! -1 exit then
+   sig SIGINT <> if 0 exit then
+   0 1 CTRL! dup 0= if 1 CTRL-C-OFF ! then ;
+
+\ For SIGINT, this process's ignore undone: 0 or -1. Else 0: the stub declines
+\ a signal that is not caught, and Windows' default runs.
+: DEFAULT-SIGNAL ( n -- n )
+   SIGINT = if CTRL-C-ON exit then 0 ;
+
+\ 1 for SIGINT while this process's own ignore holds, else 0: an inherited
+\ ignore cannot be read.
+: SIGNAL-IGNORED? ( n -- n )
+   SIGINT = if CTRL-C-OFF @ exit then 0 ;
+
+\ ExitProcess(128 + signal), a POSIX shell's status for a signalled process.
+: END-AS ( n -- )
+   128 + EXIT-PROCESS ;
 
 ;package

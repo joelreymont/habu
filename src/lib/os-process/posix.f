@@ -1,5 +1,7 @@
 \ os-process/posix.f - OS-PROCESS on macOS and Linux: the process rows,
 \ libc's process calls and src/lib/process-tree.f's walks.
+\ STORAGE CLASS. PROCESS-WIDE: SA-ACT and SA-OLD, scratch each signal call
+\ fills.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
@@ -23,6 +25,7 @@ private
 PROCESS-SYMBOLS
 FUNCTION: WAITPID waitpid ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 public
 PROCESS-SYMBOLS
@@ -69,5 +72,79 @@ FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 : OWN-PATH ( ^u8 n -- n ) {: buf:^ cap :}
    HB-TARGET-MACOS? if getpid buf cap SELF-PATH exit then
    PROC-SELF-EXE buf cap SPAN:MAKE readlink ;
+
+private
+\ struct sigaction: the handler at 0, sa_flags at $88 of $98 bytes on glibc and
+\ at $0C of $10 on macOS; a cell written there ends before glibc's sa_restorer.
+$98 constant SA-LINUX-BYTES
+$88 constant SA-LINUX-FLAGS-OFF
+$10 constant SA-MACOS-BYTES
+$0C constant SA-MACOS-FLAGS-OFF
+SA-LINUX-BYTES SA-MACOS-BYTES max constant SA-BUF-BYTES
+
+: SA-FLAGS-OFF ( -- n )
+   HB-TARGET-LINUX? if
+      SA-LINUX-FLAGS-OFF
+   else
+      SA-MACOS-FLAGS-OFF
+   then ;
+
+\ The same flag, spelled differently: a Linux $10000000 installed on macOS is
+\ SA_SIGINFO|SA_NOCLDWAIT|SA_NODEFER and not SA_RESTART at all.
+: SA-RESTART ( -- n )
+   HB-TARGET-LINUX? if $10000000 else 2 then ;
+
+0 constant SA-NO-FLAGS
+0 constant SIG-DFL
+1 constant SIG-IGN
+
+create SA-ACT SA-BUF-BYTES allot
+create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is dead
+
+: SA-CLEAR ( -- )
+   0 SA-ACT SA-BUF-BYTES SPAN:MAKE SPAN:FILL ;
+
+: SA-HANDLER! ( n -- )
+   SA-ACT cell-view ! ;
+
+: SA-FLAGS! ( n -- )
+   SA-ACT SA-FLAGS-OFF + cell-view ! ;
+
+: SIGACTION ( n -- n )
+   SA-ACT SA-OLD SIGACTION-CALL ;
+
+\ SIG-DFL or SIG-IGN: an action the kernel takes itself, so no flags.
+: ACTION! ( n -- )
+   SA-CLEAR
+   SA-HANDLER!
+   SA-NO-FLAGS SA-FLAGS! ;
+
+public
+\ sigaction of the signal to the handler at the address, with SA_RESTART so a
+\ read, write or wait a program is blocked in resumes after it: 0 or -1.
+: CATCH-SIGNAL ( n n -- n ) {: sig stub :}
+   SA-CLEAR
+   stub SA-HANDLER!
+   SA-RESTART SA-FLAGS!
+   sig SIGACTION ;
+
+\ sigaction of the signal to SIG_IGN: 0 or -1.
+: IGNORE-SIGNAL ( n -- n )
+   SIG-IGN ACTION! SIGACTION ;
+
+\ sigaction of the signal to SIG_DFL: 0 or -1.
+: DEFAULT-SIGNAL ( n -- n )
+   SIG-DFL ACTION! SIGACTION ;
+
+\ sigaction with no new action: 1 when the signal is ignored, 0 when not, -1
+\ when the call failed.
+: SIGNAL-IGNORED? ( n -- n )
+   NULL-PTR SA-OLD SIGACTION-CALL 0 <> if -1 exit then
+   SA-OLD cell-view @ SIG-IGN = if 1 else 0 then ;
+
+\ kill(getpid(), signal), which returns when the signal is ignored or caught, or
+\ another thread took it.
+: END-AS ( n -- )
+   getpid swap kill drop ;
 
 ;package

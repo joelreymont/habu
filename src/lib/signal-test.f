@@ -547,8 +547,15 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" WAIT on a read end poll rejects names the poll, not a timeout" T-LABEL
    [: QUIET-MS >MS SIGNAL:WAIT drop ;] E-SIGNAL-POLL TTHROWSQ
 
-   s" ... and RELEASE names the close it could not make" T-LABEL
-   [: SIGNAL:RELEASE drop ;] E-SIGNAL-CLOSE TTHROWSQ ;
+   FD-WORD @ MAIN-FD-WORD !
+   s" ... and RELEASE names the read it could not make" T-LABEL
+   [: SIGNAL:RELEASE drop ;] E-SIGNAL-READ TTHROWSQ
+
+   s" ... and the facility is released" T-LABEL
+   [: SIGNAL:FD drop ;] E-SIGNAL-STATE TTHROWSQ
+
+   s" ... with the write end it had armed closed" T-LABEL
+   MAIN-FD-WORD @ FD-OPEN? 0= TTRUE ;
 
 \ SIGUSR1 carries SIG_DFL here (case eleven), and its default action ends the
 \ process: a raise the ignore did not take ends this run with that signal.
@@ -650,6 +657,20 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" ... once its exit actions removed the path it registered" T-LABEL
    DIE-PATH DIE-PATH-U @ >str FS:EXISTS? 0= TTRUE ;
 
+\ The read end closed under it, RELEASE's drain read fails, and DIE-OF still
+\ ends the child by the signal.
+: BROKEN-DIE-CHILD ( -- )
+   SIGNAL:INIT
+   SIGNAL:SIGTERM SIGNAL:CATCH
+   SIGNAL:FD FD>N close-rc drop
+   s" signal-test: stopped" SIGNAL:SIGTERM SIGNAL:DIE-OF ;
+
+: BROKEN-DIE-CASE ( -- )
+   s" package SIGNAL-TEST BROKEN-DIE-CHILD ;package" PROCESS:WAIT-FOREVER
+   SUBJECT:RUN {: out:str err:str done :}
+   s" a child whose drain read fails still dies of its signal" T-LABEL
+   s" BROKEN-DIE-CHILD" out err done SIGNAL:SIGTERM T-ENDING-SIGNALED= ;
+
 \ RELEASE cleared the stub's bit, so a stub still installed sends the signal
 \ on. SA_RESETHAND puts SIG_DFL back as the stub enters, so the child dies of
 \ it: a stub that wrote it to the re-armed pipe would leave the child running.
@@ -695,6 +716,7 @@ public
    IGNORE-CASE
    FORK-CASE
    DIE-OF-CASE
+   BROKEN-DIE-CASE
    RESEND-CASE
    T-REPORT ;
 

@@ -808,9 +808,9 @@ generates: FAULT ( -- n )
 -9279 s" RS256 key generation, signing setup or signing failed" ERROR:FAULT E-CRYPTO-SIGN
 -9280 s" a word that needs the facility before INIT, or a second INIT without RELEASE" ERROR:CODE E-SIGNAL-STATE
 -9281 s" the published stub cells read zero: no baked stub, or not the main task" ERROR:FAULT E-SIGNAL-ABI
--9282 s" a signal number outside the range sigaction installs" ERROR:CODE E-SIGNAL-NUMBER
--9283 s" sigaction failed at the install or the restore" ERROR:FAULT E-SIGNAL-INSTALL
--9284 s" the self-pipe answered short of the four-byte signal number" ERROR:FAULT E-SIGNAL-READ
+-9282 s" a signal number outside 1 to 64" ERROR:CODE E-SIGNAL-NUMBER
+-9283 s" the host rejected a signal's install, restore or query: sigaction on POSIX, SetConsoleCtrlHandler on Windows, where SIGTERM cannot be ignored" ERROR:FAULT E-SIGNAL-INSTALL
+-9284 s" the self-pipe's read failed or answered short of the four-byte signal number" ERROR:FAULT E-SIGNAL-READ
 -9285 s" poll of the self-pipe's read end failed with an errno" ERROR:FAULT E-SIGNAL-POLL
 -9286 s" closing an end of the self-pipe failed" ERROR:FAULT E-SIGNAL-CLOSE
 -9291 s" the host's wait failed: epoll_wait on Linux, WaitForMultipleObjects or WSAPoll on Windows" ERROR:FAULT E-AIO-WAIT

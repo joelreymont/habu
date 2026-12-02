@@ -1,7 +1,8 @@
 \ signal.f - process signals delivered to a program on a self-pipe.
-\ No Forth word is async-signal-safe: the handler is the engine's stub
-\ (src/habu/crash.f EMIT-SIGNAL-HANDLER), which writes the four-byte signal
-\ number to the descriptor the process-wide fd word holds.
+\ No Forth word is async-signal-safe: the handler is the engine's stub, a
+\ signal handler on POSIX and a console control handler on Windows, which
+\ writes the four-byte signal number to the descriptor the process-wide fd
+\ word holds.
 \ PROCESS-WIDE: one pipe, one caught set and one armed fd word, owned by the task
 \ that ran INIT (NEED-OWNER); the staging span WAIT and TAKE read into is per task.
 \ The facility's cells are scratch: a built program starts unarmed and runs INIT.
@@ -11,9 +12,11 @@
 \ (its CAUGHT and STUBBED bits) or IGNORED (its CAUGHT bit only).
 \   OFF  INIT      -> ON         the pipe opened, then the fd word armed
 \   ON   CATCH n   -> n STUBBED  the STUBBED bit set, then the stub installed
-\   ON   IGNORE n  -> n IGNORED  SIG_IGN installed, then the STUBBED bit cleared
+\   ON   IGNORE n  -> n IGNORED  the ignore installed, then the STUBBED bit cleared
 \   ON   RELEASE   -> OFF        defaults back, fd word 0, stubs waited out, pipe
-\                                drained and closed
+\                                drained and closed: a number written before
+\                                DISARM is drained, a later signal reaches its
+\                                default, and no stub writes after the close
 \   ON   fork      -> child OFF  CHILD-RESET: in-flight count 0, stubs back to
 \                                default, fd word 0, pipe closed; ignores kept
 \   OFF  fork      -> child OFF  CHILD-RESET: in-flight count 0
@@ -21,14 +24,17 @@
 \ The stub runs in either state, on any thread, between a +1 and a -1 of the
 \ in-flight count. Each transition keeps one invariant: while the stub is a
 \ signal's disposition, its STUBBED bit is set and the fd word is nonzero, since
-\ a stub that finds either clear sends the signal on, back to itself.
+\ a stub that finds either clear passes the signal on: the POSIX stub sends it
+\ back to itself, the Windows one declines it and Windows' default runs.
 
 s" src/lib/error.f" required
-s" src/lib/process.f" required                \ PROCESS:KILL-RAW, PROCESS:NO-FD, PROCESS:DEADLINE-AT and PROCESS:LEFT-MS
+s" src/lib/process.f" required                \ PROCESS:NO-FD, PROCESS:DEADLINE-AT and PROCESS:LEFT-MS
 s" src/lib/fd.f" required                     \ FD:PIPE, the close-on-exec self-pipe, FD:NONBLOCK! and FD:POLLIN
 s" src/lib/aio.f" required                    \ the WAIT window's POLL and AWAIT
 s" src/lib/task.f" required                   \ TASK:+USER carries the staging span, TASK:SELF-N the owner
-s" src/lib/ffi-abi.f" required                \ sigaction is declared here, not assumed
+require src/lib/os-file.f
+require src/lib/fs.f
+require src/lib/os-process.f                 \ the host's signal calls
 require src/habu/layout.f                 \ package SIGNAL-ABI publishes the two cells
 require src/lib/fork-child.f                 \ CHILD-RESET, registered below
 require src/lib/at-exit.f                    \ AT-EXIT:RUN-NOW, which DIE-OF runs
@@ -65,53 +71,18 @@ SUMTYPE signal-result
 
 private
 
-\ struct sigaction is not one record. glibc on both Linux ABIs lays out sa_handler at 0,
-\ a 128-byte mask at 8, sa_flags at $88 and sa_restorer at $90, $98 bytes in
-\ all; macOS lays out the handler at 0, a four-byte mask at 8 and sa_flags at
-\ $0C, $10 bytes in all. Only the handler and the flags are ever spelled, so the
-\ one value that has to follow the host is the flags offset. The buffers are the
-\ larger record, which makes the cell write at either offset land inside them:
-\ on glibc it covers the int and the padding after it and stops short of the
-\ restorer, on macOS it covers the int and four bytes past a record the kernel
-\ reads only $10 of.
-$98 constant SA-LINUX-BYTES
-$88 constant SA-LINUX-FLAGS-OFF
-$10 constant SA-MACOS-BYTES
-$0C constant SA-MACOS-FLAGS-OFF
-SA-LINUX-BYTES SA-MACOS-BYTES max constant SA-BUF-BYTES
-
-: SA-FLAGS-OFF ( -- n )
-   HB-TARGET-LINUX? if
-      SA-LINUX-FLAGS-OFF
-   else
-      SA-MACOS-FLAGS-OFF
-   then ;
-
-\ The same flag, spelled differently: a Linux $10000000 installed on macOS is
-\ SA_SIGINFO|SA_NOCLDWAIT|SA_NODEFER and not SA_RESTART at all.
-: SA-RESTART ( -- n )
-   HB-TARGET-LINUX? if $10000000 else 2 then ;
-
-0 constant SA-NO-FLAGS
-0 constant SIG-DFL
-1 constant SIG-IGN
-
 4 constant SIGNO-BYTES             \ the width the stub writes, and under PIPE_BUF
 1 constant SIG-MIN
 
-\ The range sigaction installs on the wider of the two hosts. macOS stops at 31,
-\ where a number between 32 and 64 passes this check and is rejected by sigaction
-\ itself: E-SIGNAL-INSTALL rather than E-SIGNAL-NUMBER, named either way.
+\ The range Linux installs; macOS's install rejects 32 to 64, which pass here:
+\ E-SIGNAL-INSTALL rather than E-SIGNAL-NUMBER.
 64 constant SIG-MAX
-
-create SA-ACT SA-BUF-BYTES allot
-create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is dead
 
 \ The two values kept from the main task's region, and the pipe they arm.
 \ FD-WORD-A holds a POINTER and is declared as one: a raw `variable` read through
 \ `0 ptr-field` is a raw base the pointer rule rejects, and PTR-VARIABLE gives
 \ the slot the pointer type outright, for the cost of a bare cell load.
-SCRATCH-VARIABLE STUB-A            \ the stub's runtime address, as sa_handler
+SCRATCH-VARIABLE STUB-A            \ the stub's runtime address
 PTR-VARIABLE FD-WORD-A             \ the ADDRESS of the process-wide fd word
 SCRATCH-VARIABLE CAUGHT            \ bit (sig-1) per signal RELEASE restores
 SCRATCH-VARIABLE READ-FD-CELL
@@ -121,11 +92,6 @@ SCRATCH-VARIABLE READY             \ 1 from INIT to RELEASE, else 0
 
 \ One staging span per task: WAIT reads the number into its own row.
 8 TASK:+USERS SIGNO-STORAGE u8
-
-PROCESS-SYMBOLS
-
-FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
-;FUNCTION
 
 : ZERO-BYTES ( ^u8 n -- ) {: a:^ u :}
    0 begin dup u < while
@@ -139,10 +105,8 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
 : FD-WORD ( -- ^n )
    FD-WORD-A @ ;
 
-\ Bit (sig-1) per signal CHILD-RESET resets, set before the stub goes in and
-\ cleared after it is replaced: a stub that finds its bit clear is no longer the
-\ disposition, and sends the signal on to the one in force. A rejected CATCH's
-\ bit stays: sigaction rejects its reset too.
+\ Bit (sig-1) per signal CHILD-RESET resets: set before the stub goes in and
+\ cleared after it is replaced. A rejected CATCH's reset is rejected too.
 : STUBBED ( -- ^n )
    FD-WORD 1 cells + ;
 
@@ -183,36 +147,8 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
    sig SIG-MIN < if E-SIGNAL-NUMBER throw then
    sig SIG-MAX > if E-SIGNAL-NUMBER throw then ;
 
-: SA-HANDLER! ( n -- )
-   SA-ACT cell-view ! ;
-
-: SA-FLAGS! ( n -- )
-   SA-ACT SA-FLAGS-OFF + cell-view ! ;
-
-: SIGACTION-RC ( n -- n ) {: sig:n :}
-   sig SA-ACT SA-OLD SIGACTION-CALL ;
-
-: SIGACTION! ( n -- )
-   SIGACTION-RC 0 <> if E-SIGNAL-INSTALL throw then ;
-
-\ SA_RESTART so a read, write or wait a program is blocked in resumes after a
-\ caught signal. The WAIT window does not need it: a signal reaches no thread
-\ parked in poll(2). WAIT keeps a deadline for the lost race, not for -EINTR.
-: INSTALL-STUB ( n -- ) {: sig:n :}
-   SA-ACT SA-BUF-BYTES ZERO-BYTES
-   STUB-A @ SA-HANDLER!
-   SA-RESTART SA-FLAGS!
-   sig SIGACTION! ;
-
-\ SIG-DFL or SIG-IGN: an action the kernel takes itself, so no flags.
-: ACTION! ( n -- )
-   SA-ACT SA-BUF-BYTES ZERO-BYTES
-   SA-HANDLER!
-   SA-NO-FLAGS SA-FLAGS! ;
-
-: INSTALL-ACTION ( n n -- ) {: sig:n action:n :}
-   action ACTION!
-   sig SIGACTION! ;
+: NEED-INSTALLED ( n -- )
+   0 <> if E-SIGNAL-INSTALL throw then ;
 
 : EACH-IN ( n [ n -- ] -- ) {: set:n q :}
    SIG-MAX 1+ SIG-MIN ?do
@@ -220,7 +156,7 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
    loop ;
 
 : RESTORE-ALL ( -- )
-   CAUGHT @ [: SIG-DFL INSTALL-ACTION ;] EACH-IN
+   CAUGHT @ [: OS-PROCESS:DEFAULT-SIGNAL NEED-INSTALLED ;] EACH-IN
    0 CAUGHT !
    0 STUBBED ! ;
 
@@ -230,13 +166,13 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
 : MARK-PIPE ( fd fd -- fd fd )
    over FD:NONBLOCK! dup FD:NONBLOCK! ;
 
-\ Both ends are non-blocking: a full pipe rejects the stub's write rather than park
-\ the signalled thread, and a read that lost the bytes to another task is rejected.
+\ Non-blocking ends: a read that lost its bytes to another task is rejected, and
+\ so is a write to a full pipe.
 : OPEN-PIPE ( -- )
    FD:PIPE {: r:fd w:fd :}
    r w [: MARK-PIPE ;] catch {: code:n :}
    2drop
-   code 0<> if r FD>N close w FD>N close code throw then
+   code 0<> if r FD>N OS-FILE:CLOSE w FD>N OS-FILE:CLOSE code throw then
    r FD>N READ-FD-CELL !
    w FD>N WRITE-FD-CELL ! ;
 
@@ -252,11 +188,11 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
 : CHILD-RESET ( -- )
    FD-WORD-A @ NULL-PTR <> if 0 FLIGHT ! then
    READY @ 0= if exit then
-   STUBBED @ [: SIG-DFL ACTION! SIGACTION-RC drop ;] EACH-IN
+   STUBBED @ [: OS-PROCESS:DEFAULT-SIGNAL drop ;] EACH-IN
    0 STUBBED !
    DISARM
-   READ-FD-CELL @ close
-   WRITE-FD-CELL @ close
+   READ-FD-CELL @ OS-FILE:CLOSE
+   WRITE-FD-CELL @ OS-FILE:CLOSE
    FORGET-FDS
    0 CAUGHT !
    0 READY ! ;
@@ -265,12 +201,12 @@ FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
    [: CHILD-RESET ;] FORK-CHILD:REGISTER ;
 REGISTER-RESET
 
-\ Both ends are closed before either failure is named, so a rejected close never
-\ leaks the other end.
-: CLOSE-PIPE ( n n -- ) {: r:n w:n :}
-   r close-rc {: rrc:n :}
-   w close-rc {: wrc:n :}
-   rrc 0 <> wrc 0 <> or if E-SIGNAL-CLOSE throw then ;
+\ Both ends are closed whatever either close answers, so a rejected close never
+\ leaks the other end: E-SIGNAL-CLOSE when either was rejected, else 0.
+: CLOSE-PIPE ( n n -- n ) {: r:n w:n :}
+   r OS-FILE:CLOSE-ERRNO {: rrc:n :}
+   w OS-FILE:CLOSE-ERRNO {: wrc:n :}
+   rrc 0 <> wrc 0 <> or if E-SIGNAL-CLOSE else 0 then ;
 
 \ One window of the read end, waited out in the task's own AIO queue: a POLL
 \ with ms as its own deadline, and an AWAIT. A signal does not cut the window
@@ -289,39 +225,43 @@ REGISTER-RESET
       rejected OF drop E-SIGNAL-POLL throw ENDOF
    ;MATCH ;
 
-\ Four bytes is under PIPE_BUF, so the pipe takes the number whole or not at
-\ all: a short read is a torn number the stub guarantees against, not a partial
-\ delivery to be resumed.
+\ Four bytes is under PIPE_BUF, and a Windows pipe moved only in fours has room
+\ in fours, so the number lands whole or not at all: a short read is torn.
 \
-\ A REJECTED read is an empty pipe. The engine collapses every failed syscall but
-\ poll to a bare -1 (src/habu/habu1.f, "THE ERRNO RULE FOR THIS FILE'S SYSCALL
-\ WRAPPERS"), so there is no errno here to branch on - and on a non-blocking
-\ descriptor this facility owns, reading four bytes into its own span with a
-\ write end held open for the facility's life, EAGAIN is the only rejection the
-\ kernel has left. Under WAIT, the bytes poll saw went to another task. EINTR
-\ cannot appear: a read of a non-blocking pipe never sleeps.
+\ EAGAIN is an empty pipe; under WAIT, the bytes poll saw went to another task.
 -1 constant SIGNO-REJECTED
 
 : SIGNO@ ( -- n )
    SIGNO-BUF CELL ZERO-BYTES
-   READ-FD FD>N SIGNO-BUF SIGNO-BYTES SPAN:MAKE read {: got:n :}
-   got 0 < if SIGNO-REJECTED exit then
+   READ-FD FD>N SIGNO-BUF SIGNO-BYTES SPAN:MAKE OS-FILE:READ
+   {: got:n :}
+   got 0 < if FS:ERRNO OS-FILE:EAGAIN = if SIGNO-REJECTED exit then E-SIGNAL-READ throw then
    got SIGNO-BYTES <> if E-SIGNAL-READ throw then
    SIGNO-BUF cell-view @ ;
 
-\ Every number left on the read end, keeping the last; 0 when it holds none.
-\ The read end is non-blocking, so the read that finds it empty is rejected.
-: DRAIN ( -- n )
-   0 begin SIGNO@ dup SIGNO-REJECTED <> while nip repeat drop ;
+\ Every number left on the read end, keeping the last (0 when it holds none),
+\ and 0; or 0 and the code of the read that failed.
+: DRAIN ( -- n n )
+   0 [: begin SIGNO@ dup SIGNO-REJECTED <> while nip repeat drop ;] catch
+   {: code:n :}
+   code 0<> if drop 0 then
+   code ;
 
 : NEED-READY ( -- )
    READY @ 0= if E-SIGNAL-STATE throw then ;
 
-\ CATCH, IGNORE, IGNORED? and RELEASE share SA-ACT, SA-OLD and the caught set,
-\ so the facility has one owner, the task that ran INIT. FD, PENDING?, WAIT and
-\ TAKE touch none of the three and are callable from any task.
+\ CATCH, IGNORE, IGNORED?, RELEASE and DIE-OF share the host's signal scratch and
+\ the caught set, so only INIT's task runs them; FD, PENDING?, WAIT and TAKE, any.
 : NEED-OWNER ( -- )
    TASK:SELF-N OWNER @ <> if E-SIGNAL-STATE throw then ;
+
+\ Ends the process as signal n whatever q threw, and throws that on only when
+\ the end returns. A bare `catch` after `public : CATCH` is SIGNAL:CATCH.
+: END-AFTER ( [ -- ] n -- ) {: q sig:n :}
+   q catch {: code:n :}
+   sig OS-PROCESS:DEFAULT-SIGNAL drop
+   sig OS-PROCESS:END-AS
+   code 0<> if code throw then ;
 
 public
 
@@ -342,7 +282,7 @@ public
    NEED-OWNER
    sig SIG-CHECK
    sig STUBBED+
-   sig INSTALL-STUB
+   sig STUB-A @ OS-PROCESS:CATCH-SIGNAL NEED-INSTALLED
    sig CAUGHT+ ;
 
 \ Discard signal n: the kernel drops it and nothing reaches the descriptor. A
@@ -353,20 +293,19 @@ public
    NEED-READY
    NEED-OWNER
    sig SIG-CHECK
-   sig SIG-IGN INSTALL-ACTION
+   sig OS-PROCESS:IGNORE-SIGNAL NEED-INSTALLED
    sig STUBBED-
    sig CAUGHT+ ;
 
-\ TRUE when signal n is ignored. A process starts with its caller's ignored
-\ signals still ignored (nohup's SIGHUP, the SIGINT of a background job under a
-\ shell without job control), and a CATCH over one undoes that choice, so a
-\ program that means to honour it asks first.
+\ TRUE when signal n is ignored; off Windows an inherited ignore counts, and a
+\ CATCH over it undoes it, so a program that honours it asks first.
 : IGNORED? ( n -- bool ) {: sig:n :}
    NEED-READY
    NEED-OWNER
    sig SIG-CHECK
-   sig NULL-PTR SA-OLD SIGACTION-CALL 0 <> if E-SIGNAL-INSTALL throw then
-   SA-OLD cell-view @ SIG-IGN = ;
+   sig OS-PROCESS:SIGNAL-IGNORED? {: got:n :}
+   got 0 < if E-SIGNAL-INSTALL throw then
+   got 1 = ;
 
 \ The read end, for a program that polls it beside its sockets.
 : FD ( -- fd )
@@ -409,20 +348,20 @@ public
    fence
    begin FLIGHT atomic@ 0<> while TASK:PAUSE repeat ;
 
-\ The last caught signal not yet taken, or 0. Restoring before DISARM and
-\ waiting out the stubs after it sends each signal to the pipe before DRAIN or
-\ to its default, and leaves no stub to write after the close.
+\ The last caught signal not yet taken, or 0. A failure before DISARM leaves it ON;
+\ after it, RELEASE ends OFF, then throws a drain read's failure, else a close's.
 : RELEASE ( -- n )
    NEED-READY
    NEED-OWNER
    RESTORE-ALL
    DISARM
-   AWAIT-STUBS
-   DRAIN {: last:n :}
+   AWAIT-STUBS DRAIN {: last:n held:n :}
    READ-FD-CELL @ WRITE-FD-CELL @ {: r:n w:n :}
    FORGET-FDS
    0 READY !
-   r w CLOSE-PIPE
+   r w CLOSE-PIPE {: closed:n :}
+   held 0<> if held throw then
+   closed 0<> if closed throw then
    last ;
 
 \ SIGTERM, SIGINT and SIGHUP ask a process to stop. Under the default action a
@@ -457,9 +396,8 @@ public
 \ second signal, then the process dies OF the signal, as an uncaught one ends it.
 : DIE-OF ( str n -- ) {: msg:str sig:n :}
    AT-EXIT:RUN-NOW
-   RELEASE drop
-   getpid >PID sig PROCESS:KILL-RAW drop
-   \ Reached only when another thread took the signal: a shell's status for it.
+   [: RELEASE drop ;] sig END-AFTER
+   \ The signal did not end the process here: a shell's status for it.
    msg 128 sig + die ;
 
 ;package

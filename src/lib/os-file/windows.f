@@ -72,6 +72,10 @@ FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: CREATE-PIPE CreateNamedPipeW ( ^u8 n n n n n n n -- n )
 ;FUNCTION
 FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: PIPE-STATE GetNamedPipeHandleStateW ( n ^u8 n n n n n -- i32 )
+;FUNCTION
+FUNCTION: SET-PIPE-STATE SetNamedPipeHandleState ( n ^u8 n n -- i32 )
+;FUNCTION
 FUNCTION: FILE-TYPE GetFileType ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-HANDLE-INFO SetHandleInformation ( n n n -- i32 ) ;FUNCTION
 FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) ;FUNCTION
@@ -140,7 +144,7 @@ EXPORT FFI:CSTR!
 39 constant ENOTEMPTY
 116 constant ESTALE
 61 constant ENODATA
-\ "Try again": a non-blocking read that would wait.
+\ "Try again": a non-blocking read or write that would wait.
 11 constant EAGAIN
 
 private
@@ -573,13 +577,16 @@ private
 : MOVED ( bool -- n n ) OUTCOME dup 0= if nip GOT LE:U32@ swap then ;
 
 109 constant ERROR-BROKEN-PIPE
+232 constant ERROR-NO-DATA
 997 constant ERROR-IO-PENDING
 995 constant ERROR-OPERATION-ABORTED
 5 constant ERROR-ACCESS-DENIED
 
-\ ReadFile's outcome: a pipe whose writer is gone is at end of file.
+\ ReadFile's outcome: a pipe whose writer is gone is at end of file, and an
+\ empty synchronous pipe end in PIPE_NOWAIT answers EAGAIN.
 : READ-OUTCOME ( bool -- n n )
    dup 0= FFI:ERRNO ERROR-BROKEN-PIPE = and if drop 0 0 exit then
+   dup 0= FFI:ERRNO ERROR-NO-DATA = and if drop -1 EAGAIN exit then
    MOVED ;
 
 : ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
@@ -840,11 +847,17 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    h [: TABLE-RELEASE ;] LOCKED {: rec:^ open:bool :}
    h rec REC-END  open ;
 
+\ A synchronous pipe end in PIPE_NOWAIT writes what fits, so a write that
+\ moved none of a nonzero length is EAGAIN.
 : WRITE-CORE ( n str -- n n ) {: fd text:str :}
    REAP
    fd HANDLE-OF {: h :}
    text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
-   h OVERLAPPED? 0= if h data len GOT 0 WRITE-FILE 0<> MOVED exit then
+   h OVERLAPPED? 0= if
+      h data len GOT 0 WRITE-FILE 0<> MOVED {: rc e :}
+      e 0= rc 0= and len 0<> and if -1 EAGAIN exit then
+      rc e exit
+   then
    h MARKED? if h data len [: TABLE-WRITE ;] LOCKED exit then
    h data len WAITED-WRITE ;
 
@@ -1540,6 +1553,9 @@ private
 $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
+3 constant TYPE-PIPE
+\ The wait-mode bit of a pipe end's state.
+1 constant PIPE-NOWAIT
 231 constant ERROR-PIPE-BUSY
 
 variable PIPES                          \ the pipe names this process made
@@ -1607,6 +1623,19 @@ private
 \ The DWORD GetHandleInformation answers the handle's flags in.
 4 SCRATCH-BUFFER: HANDLE-FLAGS
 
+: SYNC-PIPE? ( n -- bool ) {: h :}
+   h FILE-TYPE TYPE-PIPE = h OVERLAPPED? 0= and ;
+
+\ The pipe end's state into GOT: 0, or the errno negated.
+: PIPE-STATE@ ( n -- n ) GOT 0 0 0 0 0 PIPE-STATE 0<> OUTCOME ANSWER ;
+
+\ Sets the pipe end's wait mode, keeping its read mode: 0, or the errno negated.
+: PIPE-WAIT! ( n bool -- n ) {: h on:bool :}
+   h PIPE-STATE@ {: rc :}
+   rc 0<> if rc exit then
+   GOT LE:U32@ PIPE-NOWAIT invert and on if PIPE-NOWAIT or then GOT LE:U32!
+   h GOT 0 0 SET-PIPE-STATE 0<> OUTCOME ANSWER ;
+
 public
 \ Keeps the handle from a child: 0.
 : CLOEXEC! ( n -- n )
@@ -1615,17 +1644,23 @@ public
 \ Whether the handle is open.
 : OPEN? ( n -- bool ) HANDLE-OF HANDLE-FLAGS HANDLE-INFO 0<> ;
 
-\ Whether the handle is marked non-blocking: 1 or 0.
+\ Whether the handle is non-blocking: 1 or 0. A marked handle is, and so is a
+\ synchronous pipe end in PIPE_NOWAIT.
 : NONBLOCK? ( n -- n ) HANDLE-OF {: h :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
-   h MARKED? if 1 else 0 then ;
+   h MARKED? if 1 exit then
+   h SYNC-PIPE? 0= if 0 exit then
+   h PIPE-STATE@ {: rc :}
+   rc 0<> if rc exit then
+   GOT LE:U32@ PIPE-NOWAIT and 0<> if 1 else 0 then ;
 
-\ Sets or clears the mark: 0. Only an overlapped handle can answer EAGAIN
-\ where it would wait, so any other drops the mark, as NONBLOCK? shows.
+\ Sets or clears non-blocking, 0: a synchronous pipe end's wait mode, else the
+\ mark, which only an overlapped handle keeps, since only it can answer EAGAIN.
 : NONBLOCK! ( n bool -- n ) swap HANDLE-OF swap {: h on:bool :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
+   h SYNC-PIPE? if h on PIPE-WAIT! exit then
    h on h OVERLAPPED? and MARK!
    0 ;
 
@@ -1639,7 +1674,6 @@ private
 8 constant POLLERR
 16 constant POLLHUP
 32 constant POLLNVAL
-3 constant TYPE-PIPE
 \ struct pollfd: int fd, short events, short revents.
 8 constant POLLFD-BYTES
 4 constant EVENTS-OFF
