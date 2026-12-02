@@ -56,7 +56,9 @@
 \ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A slot
 \ `{"cols": [e1, e2, ...]}` lists two or more column slots without `key` or
 \ `notnull`: at most one of their columns is non-null in a row, and it holds the
-\ slot's value; a row where all are null holds no triple.
+\ slot's value; a row where all are null holds no triple. Its optional
+\ `"notnull"`, a boolean, is true where every row of `from` holds a value
+\ in one of its columns.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
@@ -152,6 +154,7 @@ STRUCTURE origin DERIVE addr
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD graph str  \ empty for the default graph
+   FIELD notnull n  \ bit k where slot k, 0 s to 2 o, is a `notnull` `cols`
    FIELD first n
    FIELD end n
 ;STRUCTURE
@@ -239,6 +242,7 @@ STRUCTURE source-read DERIVE addr
    FIELD rows str
    FIELD where str
    FIELD graph str
+   FIELD notnull n
 ;STRUCTURE
 
 \ A description source's origin, first and end unset, and its records in
@@ -1219,10 +1223,6 @@ STRUCTURE reading DERIVE addr
       s" remove `unique`: it belongs on a column slot or a column of `cols`"
       JSON:REJECT-PLACE
    then
-   seen 8 BIT? if
-      r SLOT-READ-NOTNULL-AT @ s" no `notnull` beside `cols`"
-      s" remove `notnull`: it belongs on a column slot" JSON:REJECT-PLACE
-   then
    alts VEC:COUNT 2 < if
       r SLOT-READ-COLS-AT @ s" at least two columns"
       s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
@@ -1340,6 +1340,7 @@ STRUCTURE reading DERIVE addr
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-GRAPH @ org ORIGIN-GRAPH !
+   src SOURCE-READ-NOTNULL @ org ORIGIN-NOTNULL !
    list ;
 
 : KEY= ( nullable<key> nullable<key> -- bool )
@@ -1517,6 +1518,14 @@ STRUCTURE reading DERIVE addr
    k 5 = if rd READING-P @ exit then
    rd READING-O @ ;
 
+\ Sets bit k-4 of the source's notnull where slot member k, just read, is
+\ a `cols` with `notnull`.
+: +NOTNULL ( ^reading n -- ) {: rd:^ k:n :}
+   rd READING-SLOT @ {: r:^ :}
+   r SLOT-READ-SEEN @ 3 BIT? r SLOT-READ-NOTNULL @ and 0= if exit then
+   rd READING-SOURCE @ SOURCE-READ-NOTNULL {: m:^ :}
+   m @ k 4 - BIT or m ! ;
+
 : SOURCE-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    rd SCRATCH$ SOURCE-INDEX {: k:n :}
@@ -1529,11 +1538,12 @@ STRUCTURE reading DERIVE addr
    k 1 = if rd STRING$ src SOURCE-READ-UNSCOPED ! exit then
    k 2 = if rd READ-ROWS exit then
    k 3 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
-   rd rd k ALTS READ-SLOT ;
+   rd rd k ALTS READ-SLOT rd k +NOTNULL ;
 
 : SOURCE-START ( ^reading -- ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    0 src SOURCE-READ-SEEN !
+   0 src SOURCE-READ-NOTNULL !
    s" " src SOURCE-READ-UNSCOPED !
    s" " src SOURCE-READ-ROWS !
    s" " src SOURCE-READ-WHERE !

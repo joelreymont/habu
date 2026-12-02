@@ -23,6 +23,8 @@
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
 \ language tag rdf:langString, and no other.
+\ A variable over a `cols` declared `notnull` tests none of its columns
+\ set.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -1917,6 +1919,29 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
    TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
 
+\ Objects: t.c's a `cols` of an id and a text column, then the tail.
+: COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]"
+   out VEC:APPEND tail out VEC:APPEND
+   s" }}]}" out VEC:APPEND out VEC:BYTES ;
+
+\ How often the query's statement on the store tests o_ref or o_text.
+: EITHER-SET ( str str ^ALLOC:allocator -- n )
+   PAIR-SQL s" .o_ref IS NOT NULL OR " STR:COUNT-SUB ;
+
+\ A variable over a `cols` declared `notnull` needs no column set.
+: TEST-COLS-NOTNULL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" , \"notnull\": true" al COLS-STORE {: held:str :}
+   s" " al COLS-STORE {: open:str :}
+   s" a notnull cols tests none of its columns set" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" {: all:str :}
+   s" SELECT ?o WHERE { ?s <urn:p> ?o }" {: one:str :}
+   all held al EITHER-SET 0 T=  one held al EITHER-SET 0 T=
+   s" a cols not declared notnull tests one set" T-LABEL
+   all open al EITHER-SET 1 T=  one open al EITHER-SET 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -2023,6 +2048,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
+   [: TEST-COLS-NOTNULL ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT

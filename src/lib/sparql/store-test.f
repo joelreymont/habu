@@ -188,10 +188,6 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"unique\": true}}"
    s" 1:125: expected no `unique` beside `cols`, found `true`; remove `unique`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS
-   s" cols has no notnull beside it" T-LABEL
-   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"notnull\": true}}"
-   s" 1:126: expected no `notnull` beside `cols`, found `true`; remove `notnull`: it belongs on a column slot"
-   arena ST-SOURCE-REJECTS
    s" cols has no shape beside it, in either order" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"shape\": \"id\"}}"
    s\" 1:124: expected no `shape` beside `cols`, found `\"id\"`; remove it: each column of `cols` names its shape"
@@ -244,7 +240,11 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": false}}]}"
    arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
    src SOURCE-S @ @ SLOT-NOTNULL? TTRUE
-   src SOURCE-O @ @ SLOT-NOTNULL? TFALSE ;
+   src SOURCE-O @ @ SLOT-NOTNULL? TFALSE
+   s" a cols's notnull is read, into its origin alone" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"id\"}], \"notnull\": true}}]}"
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   SOURCE-ORIGIN @ ORIGIN-NOTNULL @ 2 BIT T= ;
 
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL

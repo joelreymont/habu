@@ -400,11 +400,20 @@ private
    where s" (" +SQL plan node sl alias where +CONSTANT drop
    where s" )" +SQL ;
 
+\ Whether every record's origin declares its `cols` at slot k `notnull`.
+: COLS-NOTNULL? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan recs:^ k:n :}
+   recs LEN 0 ?do
+      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-NOTNULL @
+      k BIT? 0= if false unloop exit then
+   loop true ;
+
 \ Adds to where `(c1 OR ...)`, each the need of one of the records'
-\ columns at slot k.
+\ columns at slot k; nothing for a variable COLS-NOTNULL? holds of.
 : +ANY-COLUMN ( ^plan n ^VEC:vector<n> n str ^clause -- )
    {: plan node:n recs:^ k:n alias:str where:^ :}
    where NULL-PTR = if exit then
+   plan TREE node VARIABLE? plan recs k COLS-NOTNULL? and if exit then
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL
    recs LEN 0 ?do
@@ -419,8 +428,8 @@ private
    plan AL list LEN [type] n VEC:NEW {: out:^ :}
    list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
 
-\ Slot k over several columns: a variable binds their COALESCE, one not null,
-\ or one holds the constant; a spread copies recs, maybe in the work arena.
+\ Slot k over several columns: a variable binds their COALESCE, or one holds
+\ the constant; a spread copies recs, maybe in the work arena.
 : +COLUMNS ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
       ^clause -- )
    {: plan node:n recs:^ k:n alias:str occs:^ where:^ :}
