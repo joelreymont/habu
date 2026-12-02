@@ -3,14 +3,17 @@
 \ history ring. The session owns prompts, pending definitions and recovery;
 \ this file owns editing. A line longer than LLINE-MAX is rejected by name and
 \ read again, never truncated.
-\ STORAGE CLASS. PROCESS-WIDE: the termios copies, the line and the history
-\ ring (one terminal per process).
+\ STORAGE CLASS. PROCESS-WIDE: the terminal mode copies, the line and the
+\ history ring (one terminal per process).
+
+HB-TARGET-WINDOWS? [if] require src/lib/ffi-abi.f [then]
 
 package LINE-EDITOR
 private
 
-create TIOB0 80 SCRATCH-ALLOT   \ original (canonical) termios, saved at READ-LINE
-create TIOB 80 SCRATCH-ALLOT    \ working termios
+\ A termios, or on Windows the console's input mode at 0 and output mode at 4.
+create TIOB0 80 SCRATCH-ALLOT   \ original (canonical) mode, saved at READ-LINE
+create TIOB 80 SCRATCH-ALLOT    \ working mode
 create KB 8 SCRATCH-ALLOT       \ 1-byte key buffer
 create LBUF 256 SCRATCH-ALLOT   \ line under edit
 create HIST 4096 SCRATCH-ALLOT  \ history ring: 16 slots x 256 ([len][bytes])
@@ -28,16 +31,6 @@ SCRATCH-VARIABLE DONE           \ 0 editing, 1 accepted, 2 eof
 \ LBUF holds 256 bytes and a history slot spends its first on the length.
 255 constant LLINE-MAX
 
-\ Linux's termios is one struct on every architecture, so one Linux value
-\ serves aarch64 and x86-64.
-: TIO-GET ( -- n ) HB-TARGET-MACOS? if $40487413 else $5401 then ;
-: TIO-SET ( -- n ) HB-TARGET-MACOS? if $80487414 else $5402 then ;
-: RAW-MASK ( -- n ) HB-TARGET-MACOS? if $188 else $B then ;
-: LFLAG-OFF ( -- n ) HB-TARGET-MACOS? if 24 else 12 then ;
-: VMIN-OFF ( -- n ) HB-TARGET-MACOS? if 48 else 23 then ;
-: VTIME-OFF ( -- n ) HB-TARGET-MACOS? if 49 else 22 then ;
-: LFLAG-32? ( -- bool ) HB-TARGET-MACOS? if false else true then ;
-
 : HS@ ( -- ^u8 )
    HS @ ;
 
@@ -54,6 +47,56 @@ SCRATCH-VARIABLE DONE           \ 0 editing, 1 accepted, 2 eof
    x 8 rshift $FF and a 1 + c!
    x 16 rshift $FF and a 2 + c!
    x 24 rshift $FF and a 3 + c! ;
+
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
+FUNCTION: CONSOLE-MODE GetConsoleMode ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-CONSOLE-MODE SetConsoleMode ( n n -- i32 ) ;FUNCTION
+
+\ Processed, line and echo input; virtual-terminal input; processed and
+\ virtual-terminal output, so the console reads and writes escape sequences.
+$7 constant COOKED-IN
+$200 constant VT-IN
+$5 constant VT-OUT
+
+: IN-HANDLE ( -- n )  -10 STD-HANDLE ;
+: OUT-HANDLE ( -- n )  -11 STD-HANDLE ;
+
+: MODES@ ( ^u8 -- ) {: a:^ :}
+   IN-HANDLE a CONSOLE-MODE drop
+   OUT-HANDLE a 4 + CONSOLE-MODE drop ;
+
+: MODES! ( ^u8 -- ) {: a:^ :}
+   IN-HANDLE a TIO32@ SET-CONSOLE-MODE drop
+   OUT-HANDLE a 4 + TIO32@ SET-CONSOLE-MODE drop ;
+
+: MODE-SAVE ( -- )  TIOB0 MODES@ ;
+
+: RAW-ON ( -- )
+   TIOB MODES@
+   TIOB TIO32@  COOKED-IN invert and  VT-IN or  TIOB TIO32!
+   TIOB 4 + TIO32@  VT-OUT or  TIOB 4 + TIO32!
+   TIOB MODES! ;
+
+: RAW-OFF ( -- )  TIOB0 MODES! ;
+
+public
+
+\ GetConsoleMode fails on a pipe, a file and NUL.
+: TTY? ( -- bool )  IN-HANDLE TIOB CONSOLE-MODE 0<> ;
+
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+\ Linux's termios is one struct on every architecture, so one Linux value
+\ serves aarch64 and x86-64.
+: TIO-GET ( -- n ) HB-TARGET-MACOS? if $40487413 else $5401 then ;
+: TIO-SET ( -- n ) HB-TARGET-MACOS? if $80487414 else $5402 then ;
+: RAW-MASK ( -- n ) HB-TARGET-MACOS? if $188 else $B then ;
+: LFLAG-OFF ( -- n ) HB-TARGET-MACOS? if 24 else 12 then ;
+: VMIN-OFF ( -- n ) HB-TARGET-MACOS? if 48 else 23 then ;
+: VTIME-OFF ( -- n ) HB-TARGET-MACOS? if 49 else 22 then ;
+: LFLAG-32? ( -- bool ) HB-TARGET-MACOS? if false else true then ;
 
 : TIO-LFLAG-U8 ( -- ^u8 )
    TIOB LFLAG-OFF + ;
@@ -76,9 +119,12 @@ SCRATCH-VARIABLE DONE           \ 0 editing, 1 accepted, 2 eof
 
 : RAW-OFF ( -- )  0 TIO-SET TIOB0 ioctl drop ;
 
+: MODE-SAVE ( -- )  0 TIO-GET TIOB0 ioctl drop ;
+
 public
 
 : TTY? ( -- bool )  0 TIO-GET TIOB ioctl 0 = ;
+[then]
 
 \ Reads descriptor 0 whatever the task's output device. A read answering 0
 \ (hangup) or -1 (any failure, EINTR included) leaves no byte in KB: end of input.
@@ -191,7 +237,7 @@ public
 \ whole lines.
 : READ-LINE ( -- str )
    TTY? 0= IF NULL$ exit THEN
-   0 TIO-GET TIOB0 ioctl drop
+   MODE-SAVE
    begin
       RAW-ON  CLEARLN  HN @ HV !  0 DONE !  REDRAW
       begin KEY DOKEY DONE @ 0 = 0= until

@@ -20,6 +20,10 @@ require src/lib/task.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/line-editor.f
+HB-TARGET-WINDOWS? [if]
+require src/lib/ffi-abi.f
+require src/lib/os-file.f
+[then]
 
 package GENIO
 
@@ -219,6 +223,23 @@ private
 : TERMINAL-ACCEPT ( ^u8 n -- n ) {: bytes:^ cap:n :}
    -1 ;
 
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- u32 ) ;FUNCTION
+
+\ poll(2)'s POLLIN; SCRATCH holds one struct pollfd: int fd, short events,
+\ short revents.
+1 constant POLLIN
+
+\ A console's handle is signalled while its input buffer holds a record;
+\ poll(2) would answer a console as always ready.
+: TERMINAL-READY? ( -- bool )
+   LINE-EDITOR:TTY? if STDIN-FD OS-FILE:HANDLE-OF 0 WAIT-ONE 0= exit then
+   0 SCRATCH-CELL !  POLLIN SCRATCH 4 + c!
+   SCRATCH 1 0 OS-FILE:POLL 1 < if false exit then
+   SCRATCH 6 + c@ POLLIN and 0<> ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 : FIONREAD ( -- n )
    HB-TARGET-LINUX? if FIONREAD-LINUX exit then
    HB-TARGET-MACOS? if FIONREAD-MACOS exit then
@@ -228,6 +249,7 @@ private
    0 SCRATCH-CELL !
    STDIN-FD FIONREAD SCRATCH ioctl 0 <> if false exit then
    SCRATCH-CELL @ 0 > ;
+[then]
 
 : TERMINAL-NOTHING ( -- ) ;
 
