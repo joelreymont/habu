@@ -2717,6 +2717,10 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p <urn:object> }"
    s\" 2:27: expected at most 16,384 characters, found `n`; shorten the query\n2 | SELECT * WHERE { ?s ?p <urn:object> }\n                              ^"
    al CUT-REJECTS
+   s" a bad escape before the cut wins" T-LABEL
+   16400 s\" SELECT * WHERE { ?s ?p \"\\u12\" }\n" s" #" s" "
+   s\" 1:25: expected a hex digit (\\u takes 4, \\U 8), found `\\u12`; write \\u with 4 hex digits, as in \\u00E9\n1 | SELECT * WHERE { ?s ?p \"\\u12\" }\n                            ^"
+   al CUT-REJECTS
    s" a variable as a VALUES value is rejected" T-LABEL
    0 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "
    CUT-VALUES al CUT-REJECTS

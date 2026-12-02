@@ -231,7 +231,7 @@ STRUCTURE syntax DERIVE addr
    FIELD next token
    FIELD source str
    FIELD original str
-   FIELD cut n  \ where the query as written was cut, 0 if it was not
+   FIELD pending str  \ what a read past an early end throws, else empty
    FIELD escapes ^VEC:vector<escape>
    FIELD position n
    FIELD word-end n
@@ -367,6 +367,31 @@ STRUCTURE syntax DERIVE addr
       raw-byte OF nip ENDOF
    ;MATCH ;
 
+\ Runs the quotation; when it rejects the query, keeps the rejection as
+\ the one a read past the source's end throws, and answers true.
+: KEEP-PENDING ( ^syntax [ -- ] -- bool )
+   {: state reject :}
+   reject catch {: code:n :}
+   code 0= if false exit then
+   code E-QUERY <> if code throw then
+   code REASON:TEXT$ state SYNTAX-ARENA @ ARENA:COPY
+   state SYNTAX-PENDING ! true ;
+
+: THROW-PENDING ( ^syntax -- )
+   SYNTAX-PENDING @ E-QUERY REASON:THROW ;
+
+: ENDS-EARLY? ( ^syntax -- bool )
+   SYNTAX-PENDING @ STR:LEN 0<> ;
+
+\ Rejects the query at its character at offset n, the first past
+\ MOST-CHARS.
+: REJECT-LENGTH ( ^syntax n -- )
+   {: state at:n :}
+   state SYNTAX-ORIGINAL @ {: text:str :}
+   text at UTF8:SUBPART-END at - {: wide:n :}
+   state at s" at most 16,384 characters"
+   text str> drop at + wide >str s" shorten the query" REJECT-WRITTEN ;
+
 \ Ends the source before the query's first character past MOST-CHARS.
 : CUT-SOURCE ( ^syntax -- )
    {: state :}
@@ -376,17 +401,8 @@ STRUCTURE syntax DERIVE addr
       dup text STR:LEN = if leave then text swap CHAR-END
    loop {: at:n :}
    at text STR:LEN = if exit then
-   at state SYNTAX-CUT !
+   state [: state at REJECT-LENGTH ;] KEEP-PENDING drop
    text str> drop at >str state SYNTAX-SOURCE ! ;
-
-\ Rejects the query at its first character past MOST-CHARS.
-: REJECT-LENGTH ( ^syntax -- )
-   {: state :}
-   state SYNTAX-ORIGINAL @ {: text:str :}
-   state SYNTAX-CUT @ {: at:n :}
-   text at UTF8:SUBPART-END at - {: wide:n :}
-   state at s" at most 16,384 characters"
-   text str> drop at + wide >str s" shorten the query" REJECT-WRITTEN ;
 
 : NODE ( ^syntax n -- ^node )
    swap SYNTAX-NODES @ swap SEG-AT ;

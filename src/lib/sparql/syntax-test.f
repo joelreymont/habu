@@ -1506,6 +1506,31 @@ DOTTED-AUTHORITY
    s\" ASK { ?s ?p \"\\u00E9\\U0001F600\\uD800\" }"
    s\" 1:30: expected a Unicode scalar value: at most 10FFFF, not D800 to DFFF, found `\\uD800`; write the character itself or one \\U escape, as in \\U0001F600\n1 | ASK { ?s ?p \"\\u00E9\\U0001F600\\uD800\" }\n                                 ^"
       REJECTS
+   \ A parser mistake before a bad escape.
+   s\" ASK { ?s ex:p \"\\u12\" }"
+   s\" 1:10: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ex:p \"\\u12\" }\n             ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s ?p ?o } } # \\uZZZZ"
+   s\" 1:18: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p ?o } } # \\uZZZZ\n                     ^"
+      2 REJECTS-FIXES
+   \ A bad escape in a comment.
+   s\" ASK { ?s ?p ?o } # \\uZZZZ"
+   s\" 1:20: expected a hex digit (\\u takes 4, \\U 8), found `\\u`; write \\u with 4 hex digits, as in \\u00E9\n1 | ASK { ?s ?p ?o } # \\uZZZZ\n                       ^"
+      REJECTS
+   \ A parser mistake before a byte not in UTF-8, after an escape too.
+   s\" ASK { ?s ex:p \"\xFF\" }"
+   s\" 1:10: expected a declared prefix, found `ex:p`; declare it with PREFIX ex: <...>\n1 | ASK { ?s ex:p \"\\xFF\" }\n             ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s ?p ?o } } # \xFF"
+   s\" 1:18: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p ?o } } # \\xFF\n                     ^"
+      2 REJECTS-FIXES
+   s\" ASK { ?s ?p \"\\u00E9\" } } # \xFF"
+   s\" 1:24: expected the end of the query, found `}`; remove it\n1 | ASK { ?s ?p \"\\u00E9\" } } # \\xFF\n                           ^"
+      2 REJECTS-FIXES
+   \ A byte not in UTF-8 in a comment.
+   s\" ASK { ?s ?p ?o } # \xFF"
+   s\" 1:20: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o } # \\xFF\n                       ^"
+      REJECTS
    \ A percent escape without two hex digits.
    s\" ASK { ?s ?p ex:a%2x }"
    s\" 1:17: expected a hex digit after %, found `%`; write % as \\% or follow it with two hex digits\n1 | ASK { ?s ?p ex:a%2x }\n                    ^"

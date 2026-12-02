@@ -1,5 +1,5 @@
 \ Tokens retain spans in the codepoint-decoded query: the query as given
-\ when it holds no \u or \U escape, else an arena copy.
+\ when it holds no \u or \U escape or byte not in UTF-8, else an arena copy.
 \ String and local-name escapes are decoded later, when reading terms.
 \ The parser lexes each token as it reads on; a token lexed again from its
 \ start reads as it did then. A token lexed ahead that the lexer rejects is
@@ -38,13 +38,11 @@ private
    dup SYNTAX-POSITION @ SOURCE-BYTE ;
 
 \ The byte at offset n, -1 outside the source; a read past the end of a
-\ cut source rejects the query for its length.
+\ source that ends early throws the rejection kept with it.
 : AT-BYTE ( ^syntax n -- n )
    {: state offset:n :}
-   state offset SOURCE-BYTE {: byte:n :}
-   byte -1 =  offset 0 >= and  state SYNTAX-CUT @ 0<> and if
-      state REJECT-LENGTH
-   then byte ;
+   state offset SOURCE-BYTE dup -1 <> if exit then
+   offset 0 >= state ENDS-EARLY? and if state THROW-PENDING then ;
 
 : PEEK ( ^syntax -- n )
    dup SYNTAX-POSITION @ AT-BYTE ;
@@ -143,10 +141,9 @@ private
    state state SYNTAX-POSITION @ 1+ AT-BYTE
    case 117 of 4 endof 85 of 8 endof 0 swap endcase ;
 
-: ESCAPED-SCALAR ( ^syntax -- n n )
-   {: state :}
-   state ESCAPE-DIGITS {: digits:n :}
-   digits 0= if state SCALAR exit then
+\ Decodes the \u or \U escape of n hex digits at the position.
+: ESCAPED-SCALAR ( ^syntax n -- n n )
+   {: state digits:n :}
    state SYNTAX-POSITION @ {: offset:n :}
    2 state SYNTAX-POSITION +!
    state offset digits HEX-DIGITS {: point:n :}
@@ -157,67 +154,65 @@ private
          REJECT-SPAN
    then point state SYNTAX-POSITION @ ;
 
-\ The offset past the hex digits from offset n.
-: HEX-END ( ^syntax n -- n )
-   {: state at:n :}
-   at begin state over SOURCE-BYTE HEX? while 1+ repeat ;
-
-\ Whether a cut source ends inside an escape whose \ is at the position:
-\ right after the \, or among the hex digits of a \u or \U.
-: ESCAPE-CUT? ( ^syntax -- bool )
+\ Whether the position holds the \ of a \u or \U escape or a \ that ends
+\ the source.
+: ESCAPE-STOP? ( ^syntax -- bool )
    {: state :}
-   state SYNTAX-CUT @ 0= if false exit then
    state SOURCE-PEEK 92 <> if false exit then
-   state SYNTAX-POSITION @ {: at:n :}
-   state SYNTAX-SOURCE @ STR:LEN {: size:n :}
-   at 1+ size = if true exit then
-   at 2 + state ESCAPE-DIGITS + size >
-   state at 2 + HEX-END size = and ;
+   state state SYNTAX-POSITION @ 1+ SOURCE-BYTE
+   dup 117 = over 85 = or swap -1 = or ;
 
-\ Whether the escape pass ends at the position.
-: ESCAPES-END? ( ^syntax -- bool )
-   dup SOURCE-PEEK -1 = if drop true exit then ESCAPE-CUT? ;
-
-\ Past each code point before the first \u or \U escape, or before the \
-\ of an escape a cut source ends inside; false at the end.
+\ Past each code point before the first escape or byte not in UTF-8,
+\ rejecting nothing; whether one is at the position.
 : TO-ESCAPE? ( ^syntax -- bool )
    {: state :}
-   begin state ESCAPES-END? 0= while
-      state ESCAPE-DIGITS 0<> if true exit then
-      state SCALAR nip state SYNTAX-POSITION !
-   repeat state SOURCE-PEEK -1 <> ;
+   begin state SOURCE-PEEK -1 <> while
+      state ESCAPE-STOP? if true exit then
+      state SYNTAX-SOURCE @ state SYNTAX-POSITION @ UTF8:NEXT
+      MATCH UTF8:scalar-step
+         scalar OF nip state SYNTAX-POSITION ! ENDOF
+         raw-byte OF 2drop true exit ENDOF
+      ;MATCH
+   repeat false ;
 
-\ Decodes from the first escape, at the position, into a copy holding the
-\ bytes before it, up to where the pass ends. Read only original input; an
-\ emitted backslash is never rescanned. Each escape's end is recorded and
-\ kept with the copy, so a rejection places itself in the original, during
-\ this pass too.
-: DECODE-ESCAPES ( ^syntax -- )
-   {: state :}
+\ Appends the character at the position to the copy, past it.
+: DECODE-CHAR ( ^syntax ^VEC:vector<u8> ^VEC:vector<escape> -- )
+   {: state out shifts :}
+   state ESCAPE-DIGITS {: digits:n :}
+   digits 0= if state SCALAR else state digits ESCAPED-SCALAR then
+      {: point:n next:n :}
+   point out UTF8:APPEND-SCALAR  next state SYNTAX-POSITION !
+   digits 0= if exit then
+   shifts VEC:PUSH {: pair :}
+   out VEC:COUNT pair ESCAPE-DECODED !  next pair ESCAPE-ORIGINAL ! ;
+
+\ Decodes from the position into a copy that ends where decoding does. An
+\ emitted backslash is never rescanned; escape ends place a rejection.
+: DECODE-ESCAPES ( ^syntax ^VEC:vector<u8> ^VEC:vector<escape> -- )
+   {: state out shifts :}
    state SYNTAX-SOURCE @ str> {: text size:n :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR {: alloc :}
-   alloc size ALLOC:BYTES drop {: out :}
-   state SYNTAX-POSITION @ {: start:n :}
-   text out start BYTE-COPY
-   alloc 0 [type] escape VEC:NEW {: shifts :}
-   start begin state ESCAPES-END? 0= while
-      {: used:n :}
-      state ESCAPE-DIGITS 0<> {: escape:bool :}
-      state ESCAPED-SCALAR {: point:n next:n :}
-      point out used + UTF8:SCALAR! out - {: wrote:n :}
-      escape if
-         shifts VEC:PUSH {: pair :}
-         wrote pair ESCAPE-DECODED ! next pair ESCAPE-ORIGINAL !
-      then
-      next state SYNTAX-POSITION ! wrote
-   repeat out swap >str state SYNTAX-SOURCE !
-   shifts state SYNTAX-ESCAPES ! ;
+   out size VEC:RESERVE
+   text state SYNTAX-POSITION @ >str out VEC:APPEND
+   begin state SOURCE-PEEK -1 <> while
+      state out shifts DECODE-CHAR
+   repeat ;
+
+\ The copy, which has room once decoding starts, is the source the pass
+\ leaves.
+: PASS-SOURCE! ( ^syntax ^VEC:vector<u8> ^VEC:vector<escape> -- )
+   {: state out shifts :}
+   out VEC:CAP 0= if exit then
+   shifts state SYNTAX-ESCAPES !  out VEC:BYTES state SYNTAX-SOURCE ! ;
 
 \ SPARQL 1.1 section 19.2 precedes the grammar, even in comments.
 : CODEPOINT-ESCAPES ( ^syntax -- )
    {: state :}
-   state TO-ESCAPE? if state DECODE-ESCAPES then
-   0 state SYNTAX-POSITION ! ;
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR {: alloc :}
+   alloc 0 [type] u8 VEC:NEW {: out :}
+   alloc 0 [type] escape VEC:NEW {: shifts :}
+   state [: state TO-ESCAPE? if state out shifts DECODE-ESCAPES then ;]
+      KEEP-PENDING drop
+   state out shifts PASS-SOURCE!  0 state SYNTAX-POSITION ! ;
 
 : SKIP-COMMENT ( ^syntax -- )
    {: state :}
@@ -669,12 +664,13 @@ private
    ;MATCH ;
 
 \ Lexes the token at the position, and the white space after it, as the
-\ next token; at the end of a whole source, one of kind 0 and no text. A
-\ token the lexer rejects is a T-REJECTED one, the lexer then at the end.
+\ next token; at the end of a source that does not end early, one of kind
+\ 0 and no text. A token the lexer rejects is a T-REJECTED one, the lexer
+\ then at the end.
 : LEX-NEXT ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
-   state SOURCE-PEEK -1 =  state SYNTAX-CUT @ 0=  and if
+   state SOURCE-PEEK -1 =  state ENDS-EARLY? 0=  and if
       state 0 start TOKEN! exit
    then
    [: state LEX-ONE ;] catch {: code:n :}
@@ -725,7 +721,7 @@ private
    state at LEX-FROM state LEX-NEXT state SYNTAX-NEXT ;
 
 \ Whether a scan stops at the token: the end, or a rejected one, past
-\ which a cut query lexes only rejected tokens.
+\ which a source that ends early lexes only rejected tokens.
 : SCAN-END? ( ^token -- bool )
    TOKEN-KIND @ dup 0= swap T-REJECTED = or ;
 
