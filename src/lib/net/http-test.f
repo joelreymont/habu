@@ -1,8 +1,7 @@
 \ http-test.f - the HTTP/1.1 server answered over a real loopback port.
 \ CURL is the client for ordinary responses; raw TCP4 sends what a well-behaved
 \ client cannot and reads heads CURL does not hand back. A pinned raw head is
-\ compared whole through build/http-transcript.txt; that server runs one worker,
-\ so every request id and error body length repeats.
+\ compared whole through build/http-transcript.txt.
 \ HOST-PROPERTY and CHUNK-SIZE-PROPERTY draw Host values and chunk-size lines,
 \ each part well formed or broken in one way, send each over a fresh
 \ connection and check the answer against a model of the grammar built here:
@@ -111,7 +110,6 @@ $100000 constant LARGE-CHUNK
 $1388 constant LARGE-IDLE-MS
 2500 constant PART-IDLE-MS         \ not whole seconds: a kept answer states 2
 $2000 constant SCRIPT-CAP
-13 constant CR
 10 constant LF
 $2F constant SLASH
 $2E constant DOT-BYTE
@@ -1089,15 +1087,54 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    SCRIPT-U @ 1+ SCRIPT-U ! ;
 
 
-: HEAD+ ( n n -- ) {: from:n to:n :}
-   to from ?do
-      RES @ i VEC:AT c@ {: byte:n :}
-      byte CR <> if byte SCRIPT+C then
-   loop ;
-
-
 : BLANK-LINE$ ( -- str )
    S\" \r\n\r\n" ;
+
+
+: LENGTH-NAME$ ( -- str )
+   s" Content-Length: " ;
+
+
+: RES-SLICE ( n n -- str ) {: from:n to:n :}
+   from RES-FROM STR:DATA to from - >str ;
+
+
+\ Where the head line at `at` ends: its CR LF, or `to`.
+: LINE-END ( n n -- n ) {: at:n to:n :}
+   at RES-FROM S\" \r\n" STR:FIND-SUB
+   MATCH option
+      some OF {: off:idx :} off IDX>N at + to min ENDOF
+      none OF to ENDOF
+   ;MATCH ;
+
+
+: COUNTS-BODY? ( str n -- bool ) {: line:str body:n :}
+   line LENGTH-NAME$ STR:STARTS-WITH? 0= if false exit then
+   LENGTH-NAME$ STR:LEN {: name:n :}
+   line STR:DATA name + line STR:LEN name - >str
+   body FMT:INT$ STR:= ;
+
+
+\ A length equal to the body's is written <body>, so no
+\ request id's length reaches the transcript.
+: LINE+ ( str n -- ) {: line:str body:n :}
+   line body COUNTS-BODY? if
+      LENGTH-NAME$ SCRIPT+ s" <body>" SCRIPT+
+   else
+      line SCRIPT+
+   then
+   LF SCRIPT+C ;
+
+
+: HEAD+ ( n n n -- ) {: from:n to:n body:n :}
+   from
+   begin
+      {: at:n :}
+      at to LINE-END {: end:n :}
+      at end RES-SLICE body LINE+
+      end to >= if exit then
+      end 2 +
+   again ;
 
 
 : HEAD-START ( n -- n ) {: at:n :}
@@ -1116,6 +1153,16 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    ;MATCH ;
 
 
+\ The bytes after the head ending at `stop`, up to the next
+\ head or the end of what was read.
+: BODY-LEN ( n -- n ) {: stop:n :}
+   RES @ VEC:COUNT {: count:n :}
+   stop BLANK-LINE$ STR:LEN + count min {: from:n :}
+   from HEAD-START {: next:n :}
+   next 0 < if count from - exit then
+   next from - ;
+
+
 \ The case's name, then the status line and headers of every response the last
 \ raw exchange read, each followed by a blank line.
 : TRANSCRIBE ( str -- ) {: name:str :}
@@ -1126,8 +1173,8 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
       at HEAD-START {: start:n :}
       start 0 < if exit then
       start HEAD-END {: stop:n :}
-      start stop HEAD+
-      LF SCRIPT+C LF SCRIPT+C
+      start stop stop BODY-LEN HEAD+
+      LF SCRIPT+C
       stop
    again ;
 
@@ -1149,26 +1196,26 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 23" W
+   s" Content-Length: <body>" W
    s" " W
    s" == not-found" W
    s" HTTP/1.1 404 Not Found" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 53" W
+   s" Content-Length: <body>" W
    s" " W
    s" == not-allowed" W
    s" HTTP/1.1 405 Method Not Allowed" W
    s" Allow: GET" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 74" W
+   s" Content-Length: <body>" W
    s" " W
    s" == handler-fault" W
    s" HTTP/1.1 500 Internal Server Error" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 66" W
+   s" Content-Length: <body>" W
    s" " W
    s" == static-file" W
    s" HTTP/1.1 200 OK" W
@@ -1176,7 +1223,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" Cache-Control: no-cache" W
    s" Content-Type: text/html; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 40" W
+   s" Content-Length: <body>" W
    s" " W
    s" == static-not-modified" W
    s" HTTP/1.1 304 Not Modified" W
@@ -1190,67 +1237,67 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" Cache-Control: no-cache" W
    s" Content-Type: text/javascript; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 24" W
+   s" Content-Length: <body>" W
    s" " W
    s" == bad-request" W
    s" HTTP/1.1 400 Bad Request" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 76" W
+   s" Content-Length: <body>" W
    s" " W
    s" == headers-too-large" W
    s" HTTP/1.1 431 Request Header Fields Too Large" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 95" W
+   s" Content-Length: <body>" W
    s" " W
    s" == body-too-large" W
    s" HTTP/1.1 413 Content Too Large" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 84" W
+   s" Content-Length: <body>" W
    s" " W
    s" == not-implemented" W
    s" HTTP/1.1 501 Not Implemented" W
    s" Content-Type: text/plain; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 85" W
+   s" Content-Length: <body>" W
    s" " W
    s" == chunked" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 12" W
+   s" Content-Length: <body>" W
    s" " W
    s" == keep-alive" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: keep-alive" W
    s" Keep-Alive: timeout=0" W
-   s" Content-Length: 23" W
+   s" Content-Length: <body>" W
    s" " W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 32" W
+   s" Content-Length: <body>" W
    s" " W
    s" == split-head-1" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 23" W
+   s" Content-Length: <body>" W
    s" " W
    s" == split-head-2" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 23" W
+   s" Content-Length: <body>" W
    s" " W
    s" == split-head-3" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 23" W
+   s" Content-Length: <body>" W
    s" " W
    s" == policy-asset" W
    s" HTTP/1.1 200 OK" W
@@ -1258,7 +1305,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" Cache-Control: public, max-age=31536000, immutable" W
    s" Content-Type: text/javascript; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 24" W
+   s" Content-Length: <body>" W
    s" " W
    s" == policy-client-route" W
    s" HTTP/1.1 200 OK" W
@@ -1266,25 +1313,25 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" Cache-Control: no-cache" W
    s" Content-Type: text/html; charset=utf-8" W
    s" Connection: close" W
-   s" Content-Length: 40" W
+   s" Content-Length: <body>" W
    s" " W
    s" == policy-not-found" W
    s" HTTP/1.1 404 Not Found" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 79" W
+   s" Content-Length: <body>" W
    s" " W
    s" == policy-bad-request" W
    s" HTTP/1.1 400 Bad Request" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 101" W
+   s" Content-Length: <body>" W
    s" " W
    s" == policy-handler-fault" W
    s" HTTP/1.1 500 Internal Server Error" W
    s" Content-Type: application/json" W
    s" Connection: close" W
-   s" Content-Length: 91" W
+   s" Content-Length: <body>" W
    s" " W ;
 
 
@@ -1351,8 +1398,7 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
 
 
 \ The first of two pairs named session answers, decoded; a pair with no "="
-\ answers its empty value. It runs after the transcribed requests, whose error
-\ bodies carry request ids.
+\ answers its empty value.
 : PARAM-CASES ( -- )
    s" GET" s" /api/params?a=1&session=4f2c%2Dx+y&b&session=2" FETCH 200 T=
    RES$ s" session=[4f2c-x y] true, b=[] true, missing=[] false" T$=
@@ -4148,6 +4194,6 @@ T-RESET
 LIFECYCLE
 FS:CLEANUP-RUN
 T-REPORT
-s" http-test: ok" type LF emit   \ CR here is the package constant 13, not `cr`
+s" http-test: ok" type LF emit
 
 ;package
