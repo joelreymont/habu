@@ -453,22 +453,23 @@ STRUCTURE from-run DERIVE addr
    loop
    p FUSING-NEEDS @ {: ns:^ :}
    ns VEC:COUNT 0 ?do
-      plan c plan TEXTS ns i VEC:AT @ COL-SQL @ COPY-REL +NEED
+      ns i VEC:AT @ {: n:^ :}
+      plan c plan TEXTS n COL-SQL @ COPY-REL n COL-DIGEST @ +NEED
    loop c ;
 
 \ Ends p's open run, if any, at record stop as the last of runs, shared
-\ where it has two branches or more and a common condition or need, and
-\ its region. Its rows carry ok unless columns holds, VALUES needing a
-\ column, and no branch writes more than the common conditions and needs,
-\ each of which a branch writes once.
+\ where two branches or more have a condition in common.
 : CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> bool -- )
    {: plan p:^ stop:n runs:^ columns:bool :}
    p FUSING-REGION @ {: rg:^ :}
    rg NULL-PTR = if exit then
    runs VEC:PUSH {: r:^ :} stop r FROM-RUN-STOP ! NULL-PTR r FROM-RUN-SHARED !
-   p FUSING-COMMON @ VEC:COUNT p FUSING-NEEDS @ VEC:COUNT + {: common:n :}
+   p FUSING-COMMON @ VEC:COUNT {: conds:n :}
+   conds p FUSING-NEEDS @ VEC:COUNT + {: common:n :}
+   \ Distinct conditions and needs: none is a branch's own where the most is
+   \ the common count. A VALUES row needs a column, so a union of none keeps ok.
    p FUSING-MOST @ common <> columns 0= or r FROM-RUN-OK !
-   common 0<> p FUSING-COUNT @ 1 > and if
+   conds 0<> p FUSING-COUNT @ 1 > and if
       plan TEXTS p FUSING-FROM @ COPY-REL r FROM-RUN-FROM !
       plan p SHARED-COPY r FROM-RUN-SHARED !
    then rg END-REGION NULL-PTR p FUSING-REGION ! ;

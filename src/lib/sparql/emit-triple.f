@@ -88,7 +88,7 @@ private
    plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    o NULL-PTR = if
       occs var shape sql t BIND occs LAST sp k al d DESCRIBED
-      nl if plan w sql +NEED then exit
+      nl w NULL-PTR <> and if plan w sql plan sql REL-HASH +NEED then exit
    then
    o BINDING-ALWAYS @ if
       plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
@@ -97,7 +97,7 @@ private
    w NULL-PTR = if exit then
    plan b o w +MEETS 0= nl and
    plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
-   if plan w sql +NEED then ;
+   if plan w sql plan sql REL-HASH +NEED then ;
 
 \ Adds to where that b meets the substitution's binding of its variable.
 : +OUTER ( ^plan ^binding ^clause -- )
@@ -273,7 +273,8 @@ private
    where NULL-PTR = if exit then
    plan NEW-SQL {: v:^ :}
    plan TREE node NEGATED? if
-      plan where plan sl alias SLOT-SQL +NEED
+      plan sl alias SLOT-SQL {: col:^ :}
+      plan where col plan col REL-HASH +NEED
       plan node sl alias v +NOT-IN plan where v +CONDITION exit
    then
    plan node sl alias v +CONSTANT {: k:n :} plan where v k +HELD ;

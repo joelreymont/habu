@@ -1110,14 +1110,6 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" u.o IS NOT NULL" STR:COUNT-SUB 1 T= ;
 
-\ A need of ?o's column that each source's own comparison of ?o with its
-\ predicate reads is tested nowhere.
-: TEST-FUSED-READ ( ^scoped ^VEC:vector<u8> -- )
-   {: store:^ sql:^ :}
-   s" constant subject read need" T-LABEL
-   s" SELECT * WHERE { <urn:x> ?o ?o }" store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" u.o IS NOT NULL" STR:COUNT-SUB 0 T= ;
-
 \ Three triples on one subject over HEAVY-OWN-ROWS of 100 sources read one
 \ rows union, a branch per source.
 : TEST-ROW-FOLD ( ^ARENA:arena ^VEC:vector<u8> ^VEC:vector<u8> -- )
@@ -1201,7 +1193,6 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    many q sql TEST-MET-BRANCHES
    many sql TEST-FUSED
    many sql TEST-FUSED-NEED
-   many sql TEST-FUSED-READ
    s" 400 sources" many q sql buf HEAVY-MANY
    s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
    s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
@@ -1749,6 +1740,28 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
    s" GROUP BY " STR:COUNT-SUB 5 T= ;
 
+\ src with the subject column of urn:p:1's and urn:p:3's sources s2.
+: SPLIT-SUBJECTS ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   src s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   s\" \"s2\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   half PAIR-REPLACE
+   half VEC:BYTES s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
+   s\" \"s2\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ A constant subject's sources of one FROM item whose subject columns
+\ differ, sharing no other condition, are each their own branch.
+: TEST-UNSHARED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   al SPLIT-SUBJECTS {: src:str :}
+   s" a constant subject of other columns is not fused" T-LABEL
+   s" SELECT * WHERE { <urn:x> ?p ?o }" src al PAIR-SQL {: text:str :}
+   text s"  UNION ALL " STR:COUNT-SUB 3 T=
+   text s" VALUES" STR:COUNT-SUB 0 T= ;
+
 \ IN-LATE-STORE with `rows` on its two sources of urn:e.
 : ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: half:^ :}
@@ -2281,6 +2294,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
+   [: TEST-UNSHARED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH

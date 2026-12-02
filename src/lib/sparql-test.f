@@ -69,6 +69,13 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's two node sources, the rdf:type one's object the constant
+\ t:11 in place of kind.
+: CONSTANT-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')),'{sources,1,o}',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:11')))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description with its value source alone.
 : VALUE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
@@ -380,6 +387,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ On the value source alone, the query answers the expected document and
 \ its statement names t n times.
 : ON-VALUES ( str str n str -- ) [: ON-VALUES-IN ;] ARENA:WITH ;
+
+: ON-CONSTANT-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a CONSTANT-STORE a TIMES-ON ;
+
+\ On CONSTANT-STORE, the query answers the expected document and its
+\ statement names t n times.
+: ON-CONSTANT ( str str n str -- ) [: ON-CONSTANT-IN ;] ARENA:WITH ;
 
 \ On the node sources alone, the query answers the expected document and
 \ its statement names their table n times.
@@ -868,6 +882,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ A variable predicate reads every default-graph source.
 : ALL-SOURCES ( -- )
    s" SELECT ?p ?o WHERE { t:1 ?p ?o }" LATHE EXPECT ;
+
+\ A fused run lifts no source's own need: t:5, whose label is NULL, still
+\ answers its constant rdf:type.
+: CONSTANT-OBJECT ( -- )
+   s" SELECT ?p ?o WHERE { t:5 ?p ?o }" s" CROSS JOIN LATERAL (VALUES " 1
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}}]}}"
+   ON-CONSTANT ;
 
 \ A listed predicate matches through its key column; an unlisted one
 \ reads no branch of the keyed source.
@@ -3494,9 +3515,9 @@ TYPED-VARIABLE DRAWS PROP:config
 : SESSION ( -- )
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
-   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES KEY-SETS STRING-KEYS
-   FIXED-KEYS UNSCOPED-READS ROWS-READS ROW-JOINS ONE-EXISTS TYPED-COLUMNS
-   DRIVEN JOINS
+   SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
+   STRING-KEYS FIXED-KEYS UNSCOPED-READS ROWS-READS ROW-JOINS ONE-EXISTS
+   TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED CONSTANTS DISTINCT-CONSTANTS WIDE FORMS

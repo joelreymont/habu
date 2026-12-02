@@ -530,11 +530,11 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       n COL-NEXT @
    repeat drop false ;
 
-\ Adds the column to those to test IS NOT NULL unless it is one already.
-: +NEED ( ^plan ^clause ^rel -- )
-   {: plan c:^ sql:^ :}
+\ Adds the column sql, whose digest is h, to those to test IS NOT NULL
+\ unless it is one already.
+: +NEED ( ^plan ^clause ^rel n -- )
+   {: plan c:^ sql:^ h:n :}
    c NULL-PTR = if exit then
-   plan sql REL-HASH {: h:n :}
    plan c sql h NEEDS? if exit then
    NULL-PTR c CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       nip dup COL-NEXT @
@@ -562,7 +562,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    plan c inner +READS
    inner CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :} n COL-SQL @ {: a:^ :}
-      plan w a n COL-DIGEST @ NEEDS? 0= if plan c a +NEED then
+      n COL-DIGEST @ {: h:n :}
+      plan w a h NEEDS? 0= if plan c a h +NEED then
       n COL-NEXT @
    repeat drop ;
 
