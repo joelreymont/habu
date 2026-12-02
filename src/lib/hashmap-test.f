@@ -1,4 +1,5 @@
-\ hashmap-test.f - coverage for HM:HASH64 / HM:PROBE / HM:PROBE-PAIR / HM:CLEAR.
+\ hashmap-test.f - coverage for HM:HASH64 / HM:PROBE / HM:PROBE-PAIR / HM:CLEAR,
+\ with probing checked against a model of drawn tables as a property.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -7,6 +8,7 @@ require src/lib/hashmap.f
 require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/adt/result.f
+require src/lib/property.f
 
 8 constant HMT-CAP
 create HMT-K HMT-CAP cells allot
@@ -31,17 +33,126 @@ create HMT-KB HMT-CAP cells allot
    key HMT-SLOT {: s:n :}
    HMT-U s cells + @ 0= if key HMT-K s cells + ! -1 HMT-U s cells + ! then ;
 
-\ full-table fixture: a power-of-two table with every slot occupied by a distinct
-\ key, so probing an absent key must exhaust the scan and throw rather than hang.
-4 constant HMF-CAP
-create HMF-K HMF-CAP cells allot
-create HMF-U HMF-CAP cells allot
-: HMF-FILL ( -- )                     \ slots written directly, so the fill owes the hash nothing
-   HMF-U HMF-CAP HM:CLEAR
-   0 HMF-K 0 cells + !  -1 HMF-U 0 cells + !
-   1 HMF-K 1 cells + !  -1 HMF-U 1 cells + !
-   2 HMF-K 2 cells + !  -1 HMF-U 2 cells + !
-   3 HMF-K 3 cells + !  -1 HMF-U 3 cells + ! ;
+\ ---- property ----------------------------------------------------------------
+\ Model: distinct keys drawn into a 2^k table each land in an empty slot and
+\ probe to it afterwards; an absent key answers an empty slot, or throws
+\ E-HM-FULL once every slot is used. A pair's key is its two cells; a single
+\ key keeps the second at 0.
+
+2000 constant HMR-CASES
+TYPED-VARIABLE HMR-RUN PROP:config
+256 constant HMR-MOST                 \ cap at k = 8
+create HMR-K HMR-MOST cells allot
+create HMR-KB HMR-MOST cells allot
+create HMR-U HMR-MOST cells allot
+create HMR-MA HMR-MOST cells allot    \ model: each inserted key
+create HMR-MB HMR-MOST cells allot
+create HMR-MS HMR-MOST cells allot    \ and the slot it landed in
+variable HMR-N
+variable HMR-CAP
+variable HMR-AT
+
+: HMR-PROBE ( n n bool -- n )
+   {: a:n b:n pair:bool :}
+   pair if HMR-K HMR-KB HMR-U HMR-CAP @ a b HM:PROBE-PAIR exit then
+   HMR-K HMR-U HMR-CAP @ a HM:PROBE ;
+
+: HMR-IN? ( n -- bool ) {: s:n :} s 0 >=  s HMR-CAP @ <  and ;
+
+: HMR-HAS? ( n n -- bool )
+   {: a:n b:n :}
+   HMR-N @ 0 ?do
+      HMR-MA i cells + @ a =  HMR-MB i cells + @ b =  and
+      if true unloop exit then
+   loop false ;
+
+\ Where PROBE starts; it biases the draw only, so it is no oracle.
+: HMR-HOME ( n n bool -- n )
+   {: a:n b:n pair:bool :}
+   a  pair if HM:HASH64 b xor then  HM:HASH64  HMR-CAP @ 1- and ;
+
+\ The first x from start whose key, (x, 0) or (a, x), starts at home.
+: HMR-NEAR ( n n n bool -- n )
+   {: start:n a:n home:n pair:bool :}
+   start begin
+      pair if a over else dup 0 then pair HMR-HOME home <>
+   while 1+ repeat ;
+
+\ A fresh key, or half the time one sharing an inserted key's home, and for
+\ a pair its first cell too, so chains grow long and wrap past the end.
+: HMR-DRAW ( bool -- n n )
+   {: pair:bool :}
+   HMR-N @ 0=  2 PROP:RND% 0=  or if
+      PROP:RND  pair if PROP:RND else 0 then exit
+   then
+   HMR-N @ PROP:RND% cells {: j:n :}
+   HMR-MA j + @ {: a:n :}
+   a  HMR-MB j + @  pair HMR-HOME {: home:n :}
+   PROP:RND a home pair HMR-NEAR {: x:n :}
+   pair if a x else x 0 then ;
+
+\ An absent key answers an empty slot, which it then fills.
+: HMR-ADD ( n n bool -- bool )
+   {: a:n b:n pair:bool :}
+   a b pair HMR-PROBE {: s:n :}
+   s HMR-IN? 0= if false exit then
+   HMR-U s cells + @ 0<> if false exit then
+   a HMR-K s cells + !  b HMR-KB s cells + !  -1 HMR-U s cells + !
+   HMR-N @ cells {: m:n :}
+   a HMR-MA m + !  b HMR-MB m + !  s HMR-MS m + !
+   HMR-N @ 1+ HMR-N !  true ;
+
+: HMR-STEP ( bool -- bool )
+   {: pair:bool :}
+   pair HMR-DRAW {: a:n b:n :}
+   a b HMR-HAS? if true exit then
+   s" key " a PROP:NOTE-N  pair if s" and " b PROP:NOTE-N then
+   a b pair HMR-ADD ;
+
+: HMR-FILL ( bool -- bool )
+   {: pair:bool :}
+   begin HMR-N @ HMR-CAP @ <  32 PROP:RND% 0<>  and while
+      pair HMR-STEP 0= if false exit then
+   repeat true ;
+
+\ Each inserted key probes to the slot it landed in.
+: HMR-KEPT? ( bool -- bool )
+   {: pair:bool :}
+   HMR-N @ 0 ?do
+      HMR-MA i cells + @  HMR-MB i cells + @  pair HMR-PROBE
+      HMR-MS i cells + @ <> if false unloop exit then
+   loop true ;
+
+: HMR-FREE ( n -- n ) begin dup 0 HMR-HAS? while 1+ repeat ;
+
+\ One more absent key answers an empty slot, or E-HM-FULL in a full table.
+: HMR-ABSENT? ( bool -- bool )
+   {: pair:bool :}
+   PROP:RND HMR-FREE {: x:n :}
+   s" absent " x PROP:NOTE-N
+   [: x 0 pair HMR-PROBE HMR-AT ! ;] catch {: code:n :}
+   HMR-N @ HMR-CAP @ = if code E-HM-FULL = exit then
+   code 0<> if false exit then
+   HMR-AT @ HMR-IN? 0= if false exit then
+   HMR-U HMR-AT @ cells + @ 0= ;
+
+: HMR-OK? ( bool -- bool )
+   {: pair:bool :}
+   8 PROP:RND% 1+ {: k:n :}
+   s" k " k PROP:NOTE-N
+   1 k lshift HMR-CAP !
+   HMR-U HMR-CAP @ HM:CLEAR  0 HMR-N !
+   pair HMR-FILL 0= if false exit then
+   pair HMR-KEPT?  pair HMR-ABSENT?  and ;
+
+: HMR-PROPERTIES ( -- )
+   HMR-CASES HMR-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED HMR-RUN PROP-CONFIG:SEED !
+   s" PROBE keeps every key of a drawn table" T-LABEL
+   HMR-RUN [: false HMR-OK? ;] PROP:CHECK TTRUE
+   s" PROBE-PAIR keeps every pair of a drawn table" T-LABEL
+   HMR-RUN [: true HMR-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 
 \ Probe-length regression. A hash whose entropy never reaches the bits PROBE
@@ -163,18 +274,15 @@ create HMC-BU HMC-CAP cells allot
    5  HMT-SLOT 5 T=
    17 HMT-SLOT 6 T=
    4  HMT-SLOT 7 T=
-   5 HMT-SLOT 5 T=
-   HMT-U 3 cells + @ 0 T=
-   HMT-U 99 HMT-SLOT cells + @ 0 T=
    HMT-U HMT-CAP HM:CLEAR
    HMT-U 5 cells + @ 0 T=
-   [: HMF-FILL  HMF-K HMF-U HMF-CAP 99 HM:PROBE drop ;] E-HM-FULL TTHROWSQ
    \ cap=0 makes the mask an identity that returns an out-of-bounds slot: rejected
    [: HMT-K HMT-U 0 12345 HM:PROBE drop ;] E-HM-CAP TTHROWSQ
    \ cap=3 is not a power of two, so the mask probes only a subset: rejected
    [: HMT-K HMT-U 3 5 HM:PROBE drop ;] E-HM-CAP TTHROWSQ
    [: HMT-U 3 HM:CLEAR ;] E-HM-CAP TTHROWSQ
    HMT-PAIRS
+   HMR-PROPERTIES
    \ key entropy confined to the low 12 bits: the dense frame-index shape
    s" low 12-bit keys stay under the probe bound" T-LABEL
    0 HMP-PROBES HMP-UNDER-BOUND
