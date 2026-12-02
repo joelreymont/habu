@@ -639,6 +639,7 @@ generates: FAULT ( -- n )
 -2601 s" the buffer is shorter than the date or time text" ERROR:CODE E-TIME-CAPACITY
 -2602 s" reading the clock failed" ERROR:FAULT E-TIME-CLOCK
 -2603 s" a time zone name the host's database does not hold, or a malformed zone file" ERROR:CODE E-ZONE
+-2604 s" an ICU time zone call failed" ERROR:FAULT E-ZONE-ICU
 -2700 s" a property test's seed or run count is out of range" ERROR:CODE E-PROP-SEED
 -2701 s" a property generator was given a bound below 1, a byte or digit out of range, or a range that is empty or holds more values than a cell counts" ERROR:CODE E-PROP-GENERATOR
 -2703 s" a generated value does not fit the property test's buffer" ERROR:CODE E-PROP-CAPACITY

@@ -7,7 +7,8 @@
 \ not defined there, and the target builds no engine: each is rejected; a
 \ FUNCTION: with 8 C arguments, with 10, or with float inputs and result,
 \ builds, and so do a CALLBACK: of 5 arguments and a program that waits
-\ through AIO.
+\ through AIO. A program that converts a local time at a zone builds, with
+\ DATE's Windows form.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -174,6 +175,10 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : CALLBACK-SRC ( -- str )
    s\" require src/lib/ffi-callback.f\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n: MAIN ( -- ) ;" ;
 
+\ ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float.
+: ZONE-SRC ( -- str )
+   s\" require src/lib/date-zone.f\nrequire src/lib/arena.f\n: MAIN ( -- ) ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE ;" ;
+
 : WAIT-SRC ( -- str )
    s\" require src/lib/aio.f\nrequire src/lib/fd.f\n: MAIN ( -- ) 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ;" ;
 
@@ -192,6 +197,9 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    BUILT
    WAIT-SRC s" wait.f" s" wait.exe" CASE!
    s" a program that waits through AIO builds" T-LABEL
+   BUILT
+   ZONE-SRC s" zone.f" s" zone.exe" CASE!
+   s" a program that converts a local time builds" T-LABEL
    BUILT ;
 
 : HANDLE-SRC ( -- str )

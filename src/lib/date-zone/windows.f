@@ -1,0 +1,124 @@
+\ date-zone/windows.f - DATE's zone record on Windows, asked of ICU in
+\ icu.dll. LOOKUP accepts exactly the names in ICU's list of system zone IDs
+\ and keeps the name as UTF-16. OFFSET-AT opens a Gregorian calendar on that
+\ ID, sets the instant and answers ZONE_OFFSET plus DST_OFFSET; no transition
+\ is copied out of ICU. Each ICU sequence is checked once at its end: ICU
+\ calls return at once on a failed status, and a status above 0 throws
+\ E-ZONE-ICU. The zone data ships with Windows and may be older than a Linux
+\ host's tzdata: a zone whose rules changed since answers the older rules, and
+\ ICU's list holds legacy names, such as Asia/Calcutta, that have no TZif file.
+\ ICU takes an instant as a double of milliseconds, exact to 2^53 ms. Past
+\ that, EXACT moves the instant back by whole 400-year Gregorian cycles: past
+\ its last transition ICU's offset repeats with that cycle. An instant before
+\ the first transition answers the zone's first offset however it rounds.
+
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/ffi-abi.f
+require src/lib/memory.f
+require src/lib/le.f
+require src/lib/utf16.f
+require src/lib/vector.f
+require src/lib/arena.f
+require src/lib/reason.f
+
+package DATE
+
+private
+
+LIBRARY icu.dll
+
+\ UErrorCode, the enums and int32_t are i32; a status is in and out.
+FUNCTION: ICU-ZONES ucal_openTimeZoneIDEnumeration ( i32 ^u8 ^u8 ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-NEXT uenum_next ( ^u8 ^u8 ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-ZONES-CLOSE uenum_close ( ^u8 -- ) ;FUNCTION
+FUNCTION: ICU-OPEN ucal_open ( ^u8 i32 ^u8 i32 ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-MILLIS! ucal_setMillis ( ^u8 r ^u8 -- ) ;FUNCTION
+FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) ;FUNCTION
+FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) ;FUNCTION
+
+0 constant ZONE-TYPE-ANY
+1 constant ZONE-GREGORIAN
+15 constant ZONE-OFFSET-FIELD          \ ms
+16 constant ZONE-DST-FIELD             \ ms
+4 constant ZONE-STATUS-LEN
+4 constant ZONE-LENGTH-AT              \ an ID's length, after the status
+8 constant ZONE-CELLS-LEN
+\ 2^53 ms in whole seconds.
+9007199254740 constant ZONE-EXACT-SECONDS
+DATE-DAYS-ERA SECONDS-DAY * constant ZONE-ERA-SECONDS
+
+public
+
+STRUCTURE zone OPAQUE DERIVE addr
+   FIELD id ^VEC:vector<u8>             \ the name's UTF-16LE units
+;STRUCTURE
+
+private
+ARENA ZONES zone
+
+: REJECT-ICU ( n str -- ) {: status:n calls:str :}
+   REASON:OPEN
+   REASON:EXPECTED calls REASON:APPEND s"  to succeed" REASON:APPEND
+   REASON:FOUND status ICU-ERROR$ dup ZLEN >str REASON:APPEND
+   s"  (" REASON:APPEND status FMT:INT$ REASON:APPEND s" )" REASON:APPEND
+   REASON:FIX s" free memory, or repair Windows' icu.dll" REASON:APPEND
+   E-ZONE-ICU REASON:STOP ;
+
+: STATUS-CHECK ( ^u8 str -- ) {: cells:^ calls:str :}
+   cells LE:S32@ {: status:n :}
+   status 0 > if status calls REJECT-ICU then ;
+
+: REJECT-UNKNOWN ( str -- )
+   NAME-FOUND s" , which ICU's list of zones does not hold" REASON:APPEND
+   s" check the name; a zone newer than this Windows' ICU data needs a Windows update"
+   NAME-FIX ;
+
+: NEXT-ID ( ^u8 ^u8 -- ^u8 ) {: en:^ cells:^ :}
+   en cells ZONE-LENGTH-AT + cells ICU-NEXT ;
+
+: LISTED? ( ^u8 str ^u8 -- bool ) {: en:^ name:str cells:^ :}
+   begin en cells NEXT-ID dup NULL-PTR = 0= while
+      cells ZONE-LENGTH-AT + LE:S32@ >str name STR:= if true exit then
+   repeat drop false ;
+
+: SCAN ( ^u8 str -- bool ) {: cells:^ name:str :}
+   0 cells LE:U32!
+   ZONE-TYPE-ANY NULL-PTR NULL-PTR cells ICU-ZONES {: en:^ :}
+   [: en name cells LISTED? ;] [: en ICU-ZONES-CLOSE ;] finally
+   cells s" `ucal_openTimeZoneIDEnumeration` and `uenum_next`" STATUS-CHECK ;
+
+: KNOWN? ( str -- bool ) {: name:str :}
+   ZONE-CELLS-LEN MEM:BYTES-ALLOC-LEN
+   [: drop name SCAN ;] MEM:WITH-BYTES ;
+
+: ASK ( ^u8 ^zone r -- n ) {: cells:^ z:^ ms:r :}
+   0 cells LE:U32!
+   z ZONE-ID @ VEC:BYTES {: id:str :}
+   id STR:DATA id STR:LEN 2 / NULL-PTR ZONE-GREGORIAN cells ICU-OPEN
+   {: cal:^ :}
+   [: cal ms cells ICU-MILLIS!
+      cal ZONE-OFFSET-FIELD cells ICU-FIELD
+      cal ZONE-DST-FIELD cells ICU-FIELD + ;]
+   [: cal ICU-CLOSE ;] finally
+   cells s" `ucal_open`, `ucal_setMillis` and `ucal_get`" STATUS-CHECK
+   1000 / ;
+
+: EXACT ( n -- n ) {: t:n :}
+   t ZONE-EXACT-SECONDS <= if t exit then
+   t ZONE-EXACT-SECONDS - 1- ZONE-ERA-SECONDS / 1+ ZONE-ERA-SECONDS *
+   t swap - ;
+
+: OFFSET-AT ( ^zone n -- n ) {: z:^ t:n :}
+   t EXACT s>f 1000.0 f* {: ms:r :}
+   ZONE-STATUS-LEN MEM:BYTES-ALLOC-LEN
+   [: drop z ms ASK ;] MEM:WITH-BYTES ;
+
+: LOOKUP ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
+   name KNOWN? 0= if name REJECT-UNKNOWN then
+   arena ZONES-NEW {: z:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   name v UTF16:APPEND-UTF8>LE
+   v z ZONE-ID !  z ;
+
+;package

@@ -2,15 +2,17 @@
 \ ZONE accepts a name that is non-empty, does not start with `/`, holds no
 \ `..` segment and spells only ASCII letters, digits, `_`, `+`, `-` and `/`;
 \ the host's form looks it up. The form is date-zone/posix.f on macOS and
-\ Linux; it is included, not required, so a file that requires this one may
-\ name its `zone`.
+\ Linux and date-zone/windows.f on Windows; it is included, not required, so
+\ a file that requires this one may name its `zone`.
 \ LOCAL>EPOCH takes n, the local date and time counted as if UTC. Let o1 be the
 \ offset in effect at instant n - 86400 and o2 at n + 86400; each o whose
 \ instant n - o has offset o is a reading. Two distinct readings are `twice`,
 \ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
 \ n - o2. Transitions closer than two days apart are outside this rule.
 \ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
-\ ZONE frees its scratch on every path; no module state.
+\ ZONE frees its scratch on every path; no module state. PROCESS-WIDE: the
+\ Windows form's FUNCTION: rows; its per-call ICU cells live in
+\ MEM:WITH-BYTES scopes.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/error.f
@@ -84,6 +86,7 @@ private
 
 ;package
 
+HB-TARGET-WINDOWS? [if] include src/lib/date-zone/windows.f [then]
 HB-TARGET-WINDOWS? 0= [if] include src/lib/date-zone/posix.f [then]
 
 package DATE
