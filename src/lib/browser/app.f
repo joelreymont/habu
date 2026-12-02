@@ -17,8 +17,12 @@
 \ connectDomains, which the host adds to connect-src. A server whose view is
 \ its own view.js, not this one, answers CODE-TOOL$ with a _meta of its own
 \ making, {"page":PAGE-ID$,"files":{FILE+ ...}}, whose view.js app.js starts.
+\ TAB-PAGE+ is a host page for a browser tab, for a client that renders no
+\ MCP App: tab.js, inline, hosts the app page in a sandboxed iframe and
+\ carries its requests to a relay URL, as tab.js's header states.
 \ STORAGE CLASS. PROCESS-WIDE: files and the page id laid down at load and only
-\ read after; PAGE+, FILE+, CODE-ID+ and CODE+ write only the caller's vector.
+\ read after; PAGE+, FILE+, CODE-ID+, CODE+ and TAB-PAGE+ write only the
+\ caller's vector.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -44,6 +48,7 @@ s" viewport.js" EMBED:FILE VIEWPORT
 s" turn.js" EMBED:FILE TURN
 s" page.js" EMBED:FILE PAGE
 s" socket.js" EMBED:FILE SOCKET
+s" tab.js" EMBED:FILE TAB
 
 \ The page id: the lowercase hex SHA-256 of app.html's bytes, then app.js's.
 $40 constant ID-U
@@ -123,6 +128,60 @@ APP-AT APP-MARK STR:LEN + constant APP-END
    v ID-U VEC:EXTEND SPAN:$ STR:DATA {: hex:^ :}
    dg hex SHA256>HEX ;
 
+\ tab.js is inline in TAB-PAGE+'s page, where a "</" could end its script
+\ element and a "<!" change how the element is read.
+: INLINE ( str -- )
+   {: s:str :}
+   s s" </" STR:CONTAINS?  s s" <!" STR:CONTAINS?  or if
+      s" hb: src/lib/browser/tab.js holds </ or <!" EXIT-STATUS:INTERNAL die
+   then ;
+
+TAB INLINE
+
+\ The vector a host page's text before its body's attributes is appended to.
+: TAB-HEAD+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   s\" <!doctype html>\n<html lang=\"en\">\n<head>\n" v VEC:APPEND
+   s\" <meta charset=\"utf-8\">\n" v VEC:APPEND
+   s\" <meta name=\"viewport\" content=\"width=device-width," v VEC:APPEND
+   s\"  initial-scale=1\">\n<title></title>\n</head>\n<body" v VEC:APPEND ;
+
+
+\ An attribute's name, its escaped value and the vector ` data-<name>="<value>"`
+\ is appended to.
+: DATA+ ( str str ^VEC:vector<u8> -- )
+   {: name:str val:str v:^ :}
+   s"  data-" v VEC:APPEND  name v VEC:APPEND  s\" =\"" v VEC:APPEND
+   val v VEC:APPEND  s\" \"" v VEC:APPEND ;
+
+
+\ The vector the host page's text after its body's attributes is appended to.
+: TAB-TAIL+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   s\" >\n<div id=\"text\">loading</div>\n" v VEC:APPEND
+   s\" <script type=\"module\">\n" v VEC:APPEND  TAB v VEC:APPEND
+   s\" </script>\n</body>\n</html>\n" v VEC:APPEND ;
+
+
+\ The text escaped for an attribute's value into a new vector of the
+\ allocator's; the escaped bytes.
+: ATTR ( str ^ALLOC:allocator -- str )
+   {: t:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: s:^ :}
+   t s XML:ESCAPE-ATTR  s VEC:BYTES ;
+
+
+\ Escapes TAB-PAGE+'s values in the arena before the page vector is touched,
+\ so a value ESCAPE-ATTR rejects leaves the page vector as it was.
+: TAB-ESCAPED ( str str str str ^VEC:vector<u8> ^ARENA:arena -- )
+   ARENA:ALLOCATOR {: uri:str url:str tool:str args:str v:^ al:^ :}
+   uri al ATTR  url al ATTR  tool al ATTR  args al ATTR
+   {: u:str r:str t:str a:str :}
+   v TAB-HEAD+
+   s" uri" u v DATA+  s" relay" r v DATA+
+   s" tool" t v DATA+  s" arguments" a v DATA+
+   v TAB-TAIL+ ;
+
 public
 
 \ The page id, PAGE+'s page's: the SHA-256 of app.html's bytes, then app.js's,
@@ -176,5 +235,20 @@ public
    s" page.js" PAGE v FILE+  s" ," v VEC:APPEND
    s" socket.js" SOCKET v FILE+  s" ," v VEC:APPEND
    s" module" m v FILE+  s" }}" v VEC:APPEND ;
+
+\ The app page's ui:// URI, the relay URL, a tool's name, its arguments as
+\ a JSON object's text and the vector a host page for a browser tab is
+\ appended to. The page states the four as its body's data-uri, data-relay,
+\ data-tool and data-arguments, each escaped as an attribute's value, and
+\ runs tab.js as an inline module script: it reads the app page over the
+\ relay, mounts it in a sandboxed iframe, answers its host requests or
+\ relays them, and calls the tool once the app page is initialized,
+\ posting its result to it. A relative relay URL is resolved against the
+\ page's. The app page, an iframe's srcdoc, inherits the page's
+\ Content-Security-Policy, so a policy sent with the page allows inline
+\ scripts and all the app page needs. A value that is not XML text is
+\ rejected and appends nothing.
+: TAB-PAGE+ ( str str str str ^VEC:vector<u8> -- )
+   [: TAB-ESCAPED ;] ARENA:WITH ;
 
 ;package
