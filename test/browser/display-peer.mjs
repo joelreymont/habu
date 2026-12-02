@@ -803,6 +803,21 @@ async function browser() {
         return subject.host.pick(BigInt(Math.floor((x + 1) * c.width / 2)),
           BigInt(Math.floor((1 - y) * c.height / 2))); })()`);
       assert.deepEqual(picked, [-1, 0, 0x3F800000], `a pick on the shadow answers none, got ${picked}`);
+      // A section keeping x >= 0.6 cuts the whole box away: it casts no
+      // shadow, and a box wholly on the cut side fails the key test too.
+      await evaluate(`subject.host.section([1, 0, 0, -0.6], Uint8Array.of(0xc0, 0x30, 0x60));
+        box(${JSON.stringify(down)})`);
+      await settle();
+      const [cutFloor] = await pixels(points);
+      assert.deepEqual(cutFloor, background,
+        `the floor behind a box the section cuts away is white, got ${cutFloor}`);
+      const cutKey = await evaluate(`(async () => Array.from(await subject.host.occlude(
+        Float32Array.of(-5, -5, -5, 0.55, 5, 5))))()`);
+      assert.deepEqual(cutKey, [0],
+        `a box wholly on the cut side fails both tests, got ${cutKey}`);
+      // section(null) holds from the next draw: the box drawn whole again.
+      await evaluate(`subject.host.section(null, null); box(${JSON.stringify(down)})`);
+      await settle();
       // The canvas's pixel row through the shadow's floor point: its greys are
       // the traced rays', and from its darkest pixel out to each end the
       // penumbra brightens without a band or a step.

@@ -102,7 +102,7 @@
 // in pick's one texel, with 1 in its fourth channel to tell a hit from the
 // clear. cut is the section (turn.js record 20) the last draw held: its plane
 // n, d and its cap's paint, encoded r, g, b and 1, or all zeros for none,
-// which keeps every point. fs and hit discard a fragment at p where
+// which keeps every point. fs, hit and stamp discard a fragment at p where
 // n·p + d < 0; while a section is held, fs paints the cap's colour, unlit, on
 // a fragment whose triangle faces away from V, the triangle's own normal
 // turned to the side of its vertex normal, unless that normal is zero. A
@@ -140,7 +140,8 @@
 // clear does.
 // occlude's key test draws each box's 64 footprints, one per ray, the ground
 // whose ray can cross it, in shade's pixels, where crossed passes when the ray
-// is one of the pixel's, its bit in clears is set and it crosses the box.
+// is one of the pixel's, its bit in clears is set and it crosses the box; a
+// box whose eight corners all lie on the side cut cuts away has none.
 // box draws one occlude box per instance, under the camera's matrix, as the
 // 12 triangles of its faces:
 // vertex k takes corner corners[k], whose bit j picks the highest coordinate j
@@ -408,14 +409,15 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
   return vec4<u32>(c.id, c.face, bitcast<u32>(c.at.z), 1u);
 }
 
-// The height above the plane along the key over T, and the triangle's
-// corners in map texel x, y and height share.
+// The height above the plane along the key over T, the triangle's corners
+// in map texel x, y and height share, and the point in world.
 struct Cast {
   @builtin(position) @invariant at: vec4<f32>,
   @location(0) @interpolate(linear) height: f32,
   @location(1) @interpolate(flat) a: vec3<f32>,
   @location(2) @interpolate(flat) b: vec3<f32>,
   @location(3) @interpolate(flat) c: vec3<f32>,
+  @location(4) world: vec3<f32>,
 }
 
 // An instance's row as caster reads it.
@@ -427,12 +429,12 @@ struct Row {
   @location(9) origin: vec3<u32>,
 }
 
-// Vertex i of the mesh by light.clip, as placed takes it to world.
-fn vertexAt(row: Row, i: u32) -> vec4<f32> {
+// Vertex i of the mesh in world, as placed takes it there.
+fn vertexAt(row: Row, i: u32) -> vec3<f32> {
   let w = 3u * i;
   let grid = vec3<u32>(verts[w] & 0xFFFFu, verts[w] >> 16u, verts[w + 1u] & 0xFFFFu);
   let g = vec3<f32>(grid + row.origin);
-  return light.clip * vec4<f32>(row.c0 * g.x + row.c1 * g.y + row.c2 * g.z + row.c3, 1.0);
+  return row.c0 * g.x + row.c1 * g.y + row.c2 * g.z + row.c3;
 }
 
 fn onMap(q: vec4<f32>) -> vec3<f32> {
@@ -440,17 +442,19 @@ fn onMap(q: vec4<f32>) -> vec3<f32> {
 }
 
 // Vertex v of a non-indexed draw of the mesh's triangles: corner v % 3 of
-// triangle v / 3.
+// triangle v / 3, by light.clip.
 @vertex fn caster(@builtin(vertex_index) v: u32, row: Row) -> Cast {
   let t = v - v % 3u;
   var q: array<vec4<f32>, 3>;
+  var w: array<vec3<f32>, 3>;
   for (var k = 0u; k < 3u; k++) {
     let i = t + k;
-    q[k] = vertexAt(row, (tris[i / 2u] >> (16u * (i & 1u))) & 0xFFFFu);
+    w[k] = vertexAt(row, (tris[i / 2u] >> (16u * (i & 1u))) & 0xFFFFu);
+    q[k] = light.clip * vec4<f32>(w[k], 1.0);
   }
   let p = q[v % 3u];
   return Cast(p, (plane(p.xy) - p.z) / light.reach.z, onMap(q[0]), onMap(q[1]),
-    onMap(q[2]));
+    onMap(q[2]), w[v % 3u]);
 }
 
 // Level l of marks, after every level below it: its first texel, then its
@@ -528,9 +532,12 @@ fn reached(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, lo: vec2<f32>, h: f32) -> v
 
 // A fragment marks the slices of the heights its triangle reaches in its
 // texel, so a steep face leaves no gap between texel centres, and a mark
-// lies within a texel and a slice of a point of the triangle.
+// lies within a texel and a slice of a point of the triangle. A fragment
+// whose point the section cuts away marks nothing, as fs discards it, so only
+// the side kept casts; a texel the plane crosses marks its triangle's
+// heights there when its centre's point is kept.
 @fragment fn stamp(f: Cast) {
-  if (f.height > 0.0) {
+  if (f.height > 0.0 && kept(f.world)) {
     let p = vec2<u32>(f.at.xy);
     let band = reached(f.a, f.b, f.c, floor(f.at.xy), f.height);
     let m = span(slice(band.x), slice(band.y));
@@ -715,11 +722,17 @@ struct Reach {
 // grown box's corners in map texels, widened the other way by how far the ray
 // goes between its lowest and highest height shares, each 0 or more,
 // cut to the catcher's, and laid on the catcher's plane: light x, y is affine
-// along it, so the catcher's corners place it.
+// along it, so the catcher's corners place it. A box whose eight corners the
+// section all cuts away has no footprint: every vertex lies outside clip
+// space, as stamp marks nothing of it.
 @vertex fn footprint(@builtin(vertex_index) v: u32, @location(0) lo: vec3<f32>,
     @location(1) hi: vec3<f32>) -> Reach {
   let k = v % 6u;
   let r = v / 6u;
+  if (cutAway(lo, hi)) {
+    return Reach(vec4<f32>(2.0, 2.0, 2.0, 1.0), vec3<f32>(0.0), lo, hi,
+      vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), r);
+  }
   let m = mat3x3<f32>(light.clip[0].xyz, light.clip[1].xyz, light.clip[2].xyz);
   let inv = transpose(mat3x3<f32>(cross(m[1], m[2]), cross(m[2], m[0]),
     cross(m[0], m[1]))) * (1.0 / dot(m[0], cross(m[1], m[2])));
@@ -791,17 +804,21 @@ fn worldCorner(c: u32, lo: vec3<f32>, hi: vec3<f32>) -> vec3<f32> {
   return select(lo, hi, high);
 }
 
+// Whether the section cuts away all eight corners of the box lo to hi.
+fn cutAway(lo: vec3<f32>, hi: vec3<f32>) -> bool {
+  for (var c = 0u; c < 8u; c++) {
+    if (kept(worldCorner(c, lo, hi))) { return false; }
+  }
+  return true;
+}
+
 fn corner(c: u32, lo: vec3<f32>, hi: vec3<f32>) -> vec4<f32> {
   return clip * vec4<f32>(worldCorner(c, lo, hi), 1.0);
 }
 
 @vertex fn box(@builtin(vertex_index) k: u32, @location(0) lo: vec3<f32>,
     @location(1) hi: vec3<f32>) -> @builtin(position) vec4<f32> {
-  var away = 0u;
-  for (var c = 0u; c < 8u; c++) {
-    if (!kept(worldCorner(c, lo, hi))) { away++; }
-  }
-  if (away == 8u) { return vec4<f32>(2.0, 2.0, 2.0, 1.0); }
+  if (cutAway(lo, hi)) { return vec4<f32>(2.0, 2.0, 2.0, 1.0); }
   var near = 0u;
   for (var c = 0u; c < 8u; c++) {
     if (corner(c, lo, hi).z < 0.0) { near++; }
@@ -1033,10 +1050,11 @@ function grouped(rows, count, origin) {
 // SHADOW_SIDE square, and with shade and clears, half the drawing buffer's
 // size rounded up, which a submitted draw that shades makes again when that
 // size has changed. section keeps a section record's plane and colour as
-// cut's eight f32s, which each submitted draw writes to the cut buffer, so a
-// pick or occlude reads the last draw's section. Each submitted draw that
-// shades writes light and shadeMatrix, so these stay the last such draw's
-// until the next, and occlude after a resize answers the last draw. clears is
+// cut's eight f32s, which each submitted draw writes to the cut buffer, so
+// its shadow, and a pick or occlude, reads the last draw's section. Each
+// submitted draw that shades writes light and shadeMatrix, so these stay the
+// last such draw's until the next, and occlude after a resize answers the
+// last draw. clears is
 // made, and cleared outside the catcher, with every ray clear (ALL_CLEAR), as
 // V is 1 there and marks are made empty. A draw while a ground of 21 is held
 // first draws every row but the markers into marks along the key, ORs the
@@ -1220,7 +1238,7 @@ function setup(canvas, context, device, release, fail) {
     shadows.catcher = bound(catcher, [[0, { buffer: matrix }], [2, { buffer: view }],
       [3, { buffer: light }], [8, shadows.shade.createView()], [9, filtered]]);
     shadows.key = bound(keyOccluder, [[0, { buffer: shadeMatrix }], [3, { buffer: light }],
-      [10, shadows.clears.createView()]]);
+      [10, shadows.clears.createView()], [11, { buffer: cut }]]);
   };
   const shadowMap = () => {
     const area = device.createTexture({ size: [SHADOW_SIDE, SHADOW_SIDE],
@@ -1229,7 +1247,8 @@ function setup(canvas, context, device, release, fail) {
     const marks = device.createBuffer({ size: 8 * (4 * SHADOW_SIDE ** 2 - 1) / 3,
       usage: STORAGE | COPY_DST });
     shadows = { area, marks,
-      caster: bound(caster, [[3, { buffer: light }], [4, { buffer: marks }]]),
+      caster: bound(caster, [[3, { buffer: light }], [4, { buffer: marks }],
+        [11, { buffer: cut }]]),
       halves: halvings.map((b) => bound(halver, [[5, { buffer: marks }], [6, { buffer: b }]])),
       seen: bound(shader, [[0, { buffer: shadeMatrix }], [3, { buffer: light }],
         [7, { buffer: marks }]]) };

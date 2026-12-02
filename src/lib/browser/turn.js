@@ -187,8 +187,9 @@
 //     view. A box whose eight corners the draw's section all cuts away fails
 //     the view test; a box the section's plane crosses is tested whole. A box
 //     passes the key test when a ray the draw traced from the ground in view
-//     to the key's softbox, past every caster, crosses it: a box that fails,
-//     added to the next draw's casters, leaves that draw's ground as it is.
+//     to the key's softbox, past every caster, crosses it and the draw's
+//     section keeps a corner of it: a box that fails, added to the next
+//     draw's casters, leaves that draw's ground as it is.
 //     After a draw of 0 rows nothing is drawn, so every box in view passes
 //     the view test, and until the next draw after a ground of b 0 every
 //     traced ray is clear for the key test; both tests after a resize answer
@@ -258,7 +259,8 @@
 //     whose triangle faces away from the eye, the triangle's own plane
 //     oriented by its vertex normal, is painted the cap's colour, unlit; a
 //     triangle that takes its own normal (record 13) faces the eye. The
-//     ground, the shadow and the key test are not cut: a row casts whole
+//     ground is not cut, and only the points kept cast the shadow, to within
+//     a texel of the shadow map where the plane crosses a caster
 //   21 inflate: a, b a span of a u64 limit, then raw deflate bytes; c a
 //     positive i64 id. The host expands the bytes as DecompressionStream
 //     ("deflate-raw") does, natively and off the module's run, stopping as
