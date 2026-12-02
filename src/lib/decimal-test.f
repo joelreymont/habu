@@ -365,16 +365,13 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 : TEXT-OF ( ^DECIMAL:number -- str )
    DECODED @ EMPTY  DECODED @ DECIMAL:TEXT+  DECODED @ VEC:BYTES ;
 
-\ Names the case: the operands, the word between them and the wanted text.
-: NAMED ( str str -- )
-   {: op:str want:str :}
-   X$ @ VEC:BYTES PROP:NOTE  op PROP:NOTE  Y$ @ VEC:BYTES PROP:NOTE
-   s"  wants " PROP:NOTE  want PROP:NOTE ;
+\ Names the case: the operands and the word between them.
+: NAMED ( str -- )
+   {: op:str :}
+   X$ @ VEC:BYTES PROP:NOTE  op PROP:NOTE  Y$ @ VEC:BYTES PROP:NOTE ;
 
-: GOT? ( str -- bool )
-   {: got:str :}
-   s"  got " PROP:NOTE  got PROP:NOTE
-   got WANT$ @ VEC:BYTES STR:= ;
+: AGREES ( str -- )
+   WANT$ @ VEC:BYTES s" text" PROP:AGREE$ ;
 
 \ x + y = w from the columns: a + b = r, or r + -a = b, either order and sign.
 : SUM-OK? ( -- bool )
@@ -391,9 +388,9 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    yv ty scale ty - neg diff if 0= then ys SPELL
    wv  tx ty min  scale tx ty min -  neg  WANT$ @ SPELL
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   s"  + " WANT$ @ VEC:BYTES NAMED
+   s"  + " NAMED
    X @ Y @ DECIMAL:ADD
-   X @ TEXT-OF GOT? ;
+   X @ TEXT-OF AGREES true ;
 
 : DRAW-NUMBER ( -- n bool )
    A @ EMPTY
@@ -442,9 +439,9 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    X$ @ EMPTY  Y$ @ EMPTY  WANT$ @ EMPTY
    A @ 0 scale neg WANT$ @ SPELL
    scale neg X$ @ RESPELL
-   s" " WANT$ @ VEC:BYTES NAMED
+   s" " NAMED
    X$ @ X @ SET-X
-   X @ TEXT-OF GOT? ;
+   X @ TEXT-OF AGREES true ;
 
 \ B becomes A with one column changed.
 : CHANGED ( -- )
@@ -454,11 +451,11 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    at B @ VEC:COUNT = if 0 B @ PUT then
    B @ at COLUMN  1+ 9 PROP:RND% +  10 mod  B @ at VEC:AT c! ;
 
-: SAME-BOTH? ( bool -- bool )
+: SAME-BOTH ( bool -- )
    {: want:bool :}
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
-   X @ Y @ DECIMAL:SAME? bool>n want bool>n =
-   Y @ X @ DECIMAL:SAME? bool>n want bool>n =  and ;
+   X @ Y @ DECIMAL:SAME? bool>n  want bool>n  s" x SAME? y" PROP:AGREE
+   Y @ X @ DECIMAL:SAME? bool>n  want bool>n  s" y SAME? x" PROP:AGREE ;
 
 \ More decimals: zeros after the point leave the value.
 : PADDED ( n ^VEC:vector<u8> -- )
@@ -479,8 +476,8 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    kind 2 = if A @ 0 scale neg 0= Y$ @ SPELL then
    scale Y$ @ PADDED
    kind 0=  kind 2 =  A @ TOP 0 <  and  or {: want:bool :}
-   s"  same as " want if s" true" else s" false" then NAMED
-   want SAME-BOTH? ;
+   s"  same as " NAMED
+   want SAME-BOTH true ;
 
 \ R becomes A times B by column multiplication.
 : MUL-COLUMNS ( -- )
@@ -509,10 +506,10 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    A @ 0 sa na X$ @ SPELL  B @ 0 sb nb Y$ @ SPELL
    na bool>n nb bool>n <> {: neg:bool :}
    R @ 0 sa sb + neg WANT$ @ SPELL
-   s"  x " WANT$ @ VEC:BYTES NAMED
+   s"  x " NAMED
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
    X @ Y @ DECIMAL:MUL
-   X @ TEXT-OF GOT? ;
+   X @ TEXT-OF AGREES true ;
 
 \ The columns of v plus one.
 : PLUS-ONE ( ^VEC:vector<u8> -- )
@@ -549,10 +546,10 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    A @ 0 scale neg X$ @ SPELL
    places FMT:INT$ Y$ @ VEC:APPEND
    R @ 0 places neg WANT$ @ SPELL
-   s"  to " WANT$ @ VEC:BYTES NAMED
+   s"  to " NAMED
    X$ @ X @ SET-X
    X @ places DECIMAL:ROUND
-   X @ TEXT-OF GOT? ;
+   X @ TEXT-OF AGREES true ;
 
 \ v's columns move up n places, zeros below them.
 : RAISE ( ^VEC:vector<u8> n -- )
@@ -627,10 +624,10 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    A @  e 0 max RAISE  B @  e negate 0 max RAISE
    DIV-COLUMNS
    R @ 0 places  na bool>n nb bool>n <>  WANT$ @ SPELL
-   s"  / " WANT$ @ VEC:BYTES NAMED
+   s"  / " NAMED
    X$ @ X @ SET-X  Y$ @ Y @ SET-X
    X @ Y @ places DECIMAL:DIV
-   X @ TEXT-OF GOT? ;
+   X @ TEXT-OF AGREES true ;
 
 \ The byte in the plain text and the underscored one.
 : BOTH+ ( n -- )
@@ -745,9 +742,8 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    Y$ @ VEC:BYTES {: t:str :}
    GOT$ @ EMPTY  s" exact " GOT$ @ VEC:APPEND  t DECIMAL:EXACT ANSWER+
    s"  integer " GOT$ @ VEC:APPEND  t DECIMAL:INTEGER ANSWER+
-   s" `" PROP:NOTE  t PROP:NOTE  s" ` wants " PROP:NOTE
-   WANT$ @ VEC:BYTES PROP:NOTE
-   GOT$ @ VEC:BYTES GOT? ;
+   s" `" PROP:NOTE  t PROP:NOTE  s" `" PROP:NOTE
+   GOT$ @ VEC:BYTES WANT$ @ VEC:BYTES s" answers" PROP:AGREE$ true ;
 
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config

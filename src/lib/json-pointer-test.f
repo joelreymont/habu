@@ -185,11 +185,11 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
    DRAW-DOC {: members:n :}
    members DRAW-POINTER {: found:bool :}
    PTR @ VEC:BYTES PROP:NOTE  s"  in " PROP:NOTE  DOC @ VEC:BYTES PROP:NOTE
-   s"  wants " PROP:NOTE  WANT @ VEC:BYTES PROP:NOTE
    DOC @ VEC:BYTES  PTR @ VEC:BYTES  JSON:POINTER-SPAN {: at:n len:n hit:bool :}
-   found 0= if hit 0= exit then
-   hit 0= if false exit then
-   DOC @ VEC:BYTES STR:DATA at + len >str  WANT @ VEC:BYTES STR:= ;
+   hit bool>n  found bool>n  s" found" PROP:AGREE
+   found if
+      DOC @ VEC:BYTES STR:DATA at + len >str  WANT @ VEC:BYTES  s" span" PROP:AGREE$
+   then true ;
 
 : BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 

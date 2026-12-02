@@ -913,11 +913,11 @@ TYPED-VARIABLE JRT-KEY-CODES ^VEC:vector<n>
    JRT-OBJECT
    JRT-OBJ @ VEC:BYTES {: t:str :}
    JRT-FIRST-REPEAT {: want:n :}
-   t PROP:NOTE  s"  wants " PROP:NOTE  want FMT:INT$ PROP:NOTE
+   t PROP:NOTE
    t JSON:READ-REPEAT MATCH option
      none OF -1 ENDOF
      some OF ENDOF
-   ;MATCH want = ;
+   ;MATCH want s" first repeat" PROP:AGREE true ;
 
 : JRT-REPEAT ( str n -- ) {: t:str want:n :}
    t JSON:READ-REPEAT MATCH option

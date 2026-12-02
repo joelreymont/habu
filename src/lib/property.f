@@ -28,7 +28,10 @@
 \ a zero draw, and a list draws a continue flag before each element
 \ (`begin 24 PROP:RND% 0<> while ... repeat`), so deleting draws removes one
 \ element anywhere. A list whose length is drawn first reduces from its tail
-\ and by value.
+\ and by value. A draw that says where in what earlier draws built (a cut, an
+\ index, a count), or a part named by its position, changes meaning when an
+\ earlier part is deleted, so reduction stalls: draw it beside the part it
+\ concerns, from that part's own size.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
 \ source buffer are static; one task runs a property at a time.

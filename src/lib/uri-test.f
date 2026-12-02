@@ -28,7 +28,6 @@ $A5 constant CANARY
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
 4 BUFFER: EDGES
 256 BUFFER: KEEP                  \ a drawn keep set: 0 or 1 per byte
-2 BUFFER: PAIR                    \ one byte's two hex digits
 3 constant ESCAPE-WIDTH           \ `%` and two hex digits
 64 constant MOST-PLAIN
 200 constant PROPERTY-CASES
@@ -549,15 +548,6 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    at e STR:LEN < 0= if -1 exit then
    e STR:DATA at + c@ b = if at 1+ else -1 then ;
 
-: HEX-NOTE ( str -- )
-   {: s:str :}
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ {: b:n :}
-      HEX$ STR:DATA b 4 rshift + c@ PAIR c!
-      HEX$ STR:DATA b $F and + c@ PAIR 1+ c!
-      PAIR 2 >str PROP:NOTE
-   loop ;
-
 \ Each plain byte, in order, is the next encoded byte when the drawn keep set
 \ keeps it and the next upper-case `%XX` decoded when it does not, and the
 \ encoded text ends with the last of them.
@@ -567,7 +557,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    PLAIN @ VEC:BYTES [: KEEP? ;] ENCODED @ URI:PERCENT-ENCODE+
    PLAIN @ VEC:BYTES {: p:str :}
    ENCODED @ VEC:BYTES {: e:str :}
-   s" plain " PROP:NOTE  p HEX-NOTE  s"  encoded " PROP:NOTE  e HEX-NOTE
+   s" plain " PROP:NOTE  p PROP:NOTE  s"  encoded " PROP:NOTE  e PROP:NOTE
    0 p STR:LEN 0 ?do p STR:DATA i + c@ e rot SPELLS loop
    e STR:LEN = ;
 

@@ -605,10 +605,8 @@ $80 constant JWT-EVERY-N
    how 1 = if s" {" e VEC:APPEND then
    s\" \"" e VEC:APPEND  JWT-STR-WANT @ VEC:BYTES e VEC:APPEND  s\" \"" e VEC:APPEND
    how 1 = if s" :" e VEC:APPEND then
-   how FMT:INT$ PROP:NOTE  s"  wants " PROP:NOTE  e VEC:BYTES PROP:NOTE
-   how JWT-STR-WRITE {: got:str :}
-   s"  got " PROP:NOTE  got PROP:NOTE
-   got e VEC:BYTES STR:= ;
+   s" how " how PROP:NOTE-N
+   how JWT-STR-WRITE  e VEC:BYTES  s" written" PROP:AGREE$ true ;
 
 : JWT-TEST-TEXT ( -- )
    500 JWT-STR-RUN PROP-CONFIG:COUNT !

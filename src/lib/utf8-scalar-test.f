@@ -237,18 +237,11 @@ create CLASSES
    {: s:str :}
    true 0 begin dup s STR:LEN < while s swap VALID-STEP repeat drop ;
 
-: HEX-NOTE ( n -- )
-   {: b:n :}
-   s" 0123456789ABCDEF" STR:DATA {: digits:^ :}
-   digits b 4 rshift + 1 >str PROP:NOTE
-   digits b $F and + 1 >str PROP:NOTE
-   s"  " PROP:NOTE ;
-
 \ Every cursor decodes as the model says, VALID? agrees with the model's
 \ walk, no character takes a byte past the span and neither canary is written.
 : DECODES? ( -- bool )
    DRAW SOURCE {: s:str :}
-   s STR:LEN 0 ?do s i BYTE-AT HEX-NOTE loop
+   s" bytes " PROP:NOTE  s PROP:NOTE
    s MODEL-VALID? bool>n  s UTF8:VALID? bool>n  =
    s STR:LEN 0 ?do s i STEP-OK? and loop
    CANARIES-KEPT? and ;

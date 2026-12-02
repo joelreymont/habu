@@ -137,7 +137,6 @@ variable LINE-AT                  \ where the model's last line starts
 variable SEEN                     \ the block's Content-Length, -1 while none
 variable RUNNING                  \ a count's value so far
 WHOLE-CAP SPAN-BUFFER: WHOLE
-create NOTE-CELL 1 allot
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : STREAM+ ( str -- )
@@ -474,17 +473,9 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : NOTE-N ( n -- )
    SB-RESET FMT:SB-INT SB$ PROP:NOTE ;
 
-: NOTE-BYTE ( n -- )
-   {: c:n :}
-   c CR-BYTE = if s" \r" PROP:NOTE exit then
-   c LF-BYTE = if s" \n" PROP:NOTE exit then
-   c TAB-BYTE = if s" \t" PROP:NOTE exit then
-   c SP-BYTE < c 126 > or if s" ." PROP:NOTE exit then
-   c NOTE-CELL c!  NOTE-CELL 1 >str PROP:NOTE ;
-
 : NOTE-CASE ( -- )
    s" maximum " PROP:NOTE  MOST @ NOTE-N  s"  buffer " PROP:NOTE  BUF-U @ NOTE-N
-   s"  stream " PROP:NOTE  STREAM-U @ 0 ?do i BYTE@ NOTE-BYTE loop ;
+   s"  stream " PROP:NOTE  STREAM STREAM-U @ >str PROP:NOTE ;
 
 : REJECTED ( -- )
    READER-NEXT -5 s" read after a rejection" PROP:AGREE ;

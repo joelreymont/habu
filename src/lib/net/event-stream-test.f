@@ -58,7 +58,8 @@ variable CALLS
 \ A stream is an optional BOM, then lines: blank, a field (data, event, id,
 \ retry or the unknown dat) or a comment, each ended by LF, CR or CRLF. The
 \ model, kept as the lines are drawn, dispatches at each blank line by the
-\ HTML algorithm; FEED gets the stream in drawn pieces, then FINISH.
+\ HTML algorithm; FEED gets the stream in pieces, cut where drawn beside the
+\ BOM and each line, then FINISH.
 
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
@@ -67,7 +68,7 @@ TYPED-VARIABLE VALUE ^VEC:vector<u8>
 TYPED-VARIABLE TYPE-BUF ^VEC:vector<u8>
 TYPED-VARIABLE DATA-BUF ^VEC:vector<u8>
 TYPED-VARIABLE AFTER-CR bool
-TYPED-VARIABLE SHOWN ^VEC:vector<u8>
+TYPED-VARIABLE CUTS ^VEC:vector<n>
 
 12 constant LINES-MOST
 4 constant VALUE-MOST
@@ -141,7 +142,7 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
    end 1 <> if BYTE-LF TEXT @ VEC:PUSH c! then
    end 1 = AFTER-CR ! ;
 
-: LINE+ ( -- )
+: LINE-BODY+ ( -- )
    7 PROP:RND% {: kind:n :}
    kind 0= if MODEL-BLANK true END+ exit then
    kind 5 = if
@@ -149,42 +150,40 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
    then
    kind kind FIELD+ MODEL-FIELD  false END+ ;
 
+\ Draws a cut into the part from start to TEXT's end, counted back from that
+\ end, zero for none, so it keeps its place when an earlier part is deleted.
+: CUT+ ( n -- )
+   {: start:n :}
+   TEXT @ VEC:COUNT {: end:n :}
+   end start - 1+ PROP:RND% {: back:n :}
+   back 0<> if end back - CUTS @ VEC:PUSH ! then ;
+
+: LINE+ ( -- )
+   TEXT @ VEC:COUNT  LINE-BODY+  CUT+ ;
+
 : STREAM ( -- )
    RESET  TEXT @ 0 VEC:RESIZE
    TYPE-BUF @ 0 VEC:RESIZE  DATA-BUF @ 0 VEC:RESIZE
-   false AFTER-CR !
-   2 PROP:RND% 0<> if s\" \xEF\xBB\xBF" TEXT APPEND then
+   false AFTER-CR !  CUTS @ 0 VEC:RESIZE
+   2 PROP:RND% 0<> if s\" \xEF\xBB\xBF" TEXT APPEND  0 CUT+ then
    0 begin dup LINES-MOST <  6 PROP:RND% 0<>  and while
       LINE+ 1+
    repeat drop ;
 
-: SHOWN+ ( n -- )
-   {: c:n :}
-   c BYTE-LF = if s" \n" SHOWN APPEND exit then
-   c BYTE-CR = if s" \r" SHOWN APPEND exit then
-   c BYTE-SP <  c 126 >  or if
-      s" \x" SHOWN APPEND  c 2 FMT:HEX-WIDTH$ SHOWN APPEND exit
-   then
-   c SHOWN @ VEC:PUSH c! ;
-
-\ Notes the stream with CR, LF and bytes outside ASCII escaped.
 : NOTE-STREAM ( -- )
-   SHOWN @ 0 VEC:RESIZE
-   TEXT @ VEC:BYTES {: t:str :}
-   t STR:LEN 0 ?do t STR:DATA i + c@ SHOWN+ loop
-   s" stream " PROP:NOTE  SHOWN @ VEC:BYTES PROP:NOTE  s" ; " PROP:NOTE ;
+   s" stream " PROP:NOTE  TEXT @ VEC:BYTES PROP:NOTE  s" ; " PROP:NOTE ;
 
-\ Feeds TEXT in drawn pieces, then its rest.
+\ Feeds TEXT in pieces ended at the cuts, then its rest.
 : FEED-CUTS ( SSE:decoder -- )
    {: d:SSE:decoder :}
    TEXT @ VEC:BYTES {: t:str :}
-   0 begin 4 PROP:RND% 0<> while
+   0 CUTS @ VEC:COUNT 0 ?do
       {: at:n :}
-      t STR:LEN at - 1+ PROP:RND% {: len:n :}
-      s" piece " len PROP:NOTE-N
-      d t STR:DATA at + len >str SEND
-      at len +
-   repeat
+      CUTS @ i VEC:AT @ {: to:n :}
+      s" cut " to PROP:NOTE-N
+      d t STR:DATA at + to at - >str SEND
+      to
+   loop
    {: last:n :}
    d t STR:DATA last + t STR:LEN last - >str SEND ;
 
@@ -192,16 +191,17 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
    STREAM NOTE-STREAM
    A-OPEN {: d:SSE:decoder :}
    [: d FEED-CUTS  d SSE:FINISH ;] [: d SSE:CLOSE ;] finally
-   GOT @ VEC:BYTES WANT @ VEC:BYTES STR:= ;
+   GOT @ VEC:BYTES WANT @ VEC:BYTES s" events" PROP:AGREE$ true ;
 
 : FEED-PROPERTY ( -- )
-   TEXT FRESH  VALUE FRESH  TYPE-BUF FRESH  DATA-BUF FRESH  SHOWN FRESH
+   TEXT FRESH  VALUE FRESH  TYPE-BUF FRESH  DATA-BUF FRESH
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW CUTS !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
    s" FEED at any cuts dispatches the events of the line model" T-LABEL
    PROPERTY-RUN [: FEED-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
-   SHOWN @ VEC:DELETE  DATA-BUF @ VEC:DELETE  TYPE-BUF @ VEC:DELETE
+   CUTS @ VEC:DELETE  DATA-BUF @ VEC:DELETE  TYPE-BUF @ VEC:DELETE
    VALUE @ VEC:DELETE  TEXT @ VEC:DELETE ;
 
 : TWO-DECODERS ( -- )

@@ -1409,10 +1409,8 @@ TYPED-VARIABLE FILL-CONFIG PROP:config
    FILL-DOC @ VEC:BYTES {: doc:str :}
    doc doc STR:LEN FILL-LIMIT $7FFFFFFFFFFFFFFF INPUT-SET
    s" document " PROP:NOTE  doc PROP:NOTE
-   s"  want " PROP:NOTE  FILL-WANT @ VEC:BYTES PROP:NOTE
    GOT-READ
-   s"  got " PROP:NOTE  FILL-GOT @ VEC:BYTES PROP:NOTE
-   FILL-WANT @ VEC:BYTES FILL-GOT @ VEC:BYTES STR:= ;
+   FILL-GOT @ VEC:BYTES  FILL-WANT @ VEC:BYTES  s" read" PROP:AGREE$ true ;
 
 : REFILLS ( -- )
    s" an input reader at every refill size" T-LABEL
