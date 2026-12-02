@@ -9,11 +9,11 @@
 \ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
 \ the report prints in place of the code.
 \
-\ A draw asks for a range lo..hi. Its rank is a value's distance from the
-\ range's simplest value: lo when lo >= 0, hi when hi <= 0, else 0, then
-\ 1, -1, 2, -2, ... out from zero, on along the longer side once the
-\ shorter one ends. A tape holds each draw's value with its range, and marks
-\ a draw of MORE?, which starts a list element.
+\ A draw asks for a range lo..hi. A value's rank is its place in the range,
+\ counted from 0 at the simplest value: up from lo when lo >= 0, down from hi
+\ when hi <= 0, else 0, 1, -1, 2, -2, ... and on along the longer side once
+\ the shorter one ends. A tape holds each draw's value with its range, and
+\ marks a draw of MORE?, which starts a list element.
 \ A draw depends on MODE:
 \   PLAIN      from the LCG, nothing recorded; at load and after CHECK.
 \   DRAWING    from the LCG, appended to SEEN; while CHECK runs a case.
@@ -37,8 +37,9 @@
 \ BEST is replayed last, so the note and the test's own state are those of the
 \ reported case.
 \
-\ A generator fed zeros ends and yields its simplest value: a repeat stops on
-\ a zero draw, and a list draws MORE? before each element
+\ A generator whose every draw gives its range's simplest value ends and
+\ yields its simplest value: a repeat stops on a draw of rank zero, and a list
+\ draws MORE? before each element
 \ (`begin 24 PROP:MORE? while ... repeat`). In the reported case, deleting
 \ from any element's start 1, 2, 4, ... whole elements, however many draws
 \ each takes, or all draws to the tape's end, makes the case pass or draw no
@@ -55,6 +56,8 @@
 require src/lib/error.f
 require src/lib/fmt.f
 require src/lib/heap.f
+require src/lib/reason.f
+require src/lib/unicode/visible.f
 require src/lib/vector.f
 
 package PROP
@@ -82,7 +85,6 @@ $7FFFFFFF constant PROP-SEED-MASK
 255 constant PROP-BYTE-MAX
 48 constant PROP-ZERO
 34 constant QUOTE
-92 constant BACKSLASH
 
 -2702 s" a property case failed with a reason" ERROR:CODE E-CASE-FAILED
 
@@ -314,57 +316,44 @@ public
 
 private
 
-: ESCAPED? ( n -- bool )
-   {: c:n :}
-   c STR:SPACE <  c 126 >  or  c BACKSLASH =  or ;
-
-\ The index of the first byte from n that ESCAPED? holds, else the length.
-: PLAIN-END ( str n -- n )
-   {: s:str at:n :}
-   s STR:LEN at ?do
-      s STR:DATA i + c@ ESCAPED? if i unloop exit then
-   loop s STR:LEN ;
-
-: ESCAPE+ ( n ^VEC:vector<u8> -- )
-   {: c:n v:^ :}
-   s" \x" v VEC:APPEND  c 2 FMT:HEX-WIDTH$ v VEC:APPEND ;
-
-\ Appends the bytes, each one ESCAPED? holds written as \xHH, so a report
-\ line shows every byte and stays one line.
-: ESCAPED+ ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
-   0 begin dup s STR:LEN < while
-      {: at:n :}
-      s at PLAIN-END {: end:n :}
-      s at end at - STR:SLICE v VEC:APPEND
-      end s STR:LEN < if s STR:DATA end + c@ v ESCAPE+  end 1+ else end then
-   repeat drop ;
-
-: REASON+ ( str -- ) REASON ESCAPED+ ;
+: REASON+ ( str -- ) REASON UNICODE-VISIBLE:APPEND ;
 : START-REASON ( str -- ) REASON 0 VEC:RESIZE  REASON+ ;
 
-: QUOTED+ ( str -- )
-   QUOTE REASON VEC:PUSH c!  REASON+  QUOTE REASON VEC:PUSH c! ;
+: CASE-FAILED ( -- )
+   REASON VEC:BYTES E-CASE-FAILED REASON:THROW ;
+
+\ Appends the text in quotes, a quote inside written \x22.
+: QUOTED+ ( str -- ) {: s:str :}
+   QUOTE REASON VEC:PUSH c!
+   0 s STR:LEN 0 ?do
+      s STR:DATA i + c@ QUOTE = if
+         {: from:n :}
+         s from i from - STR:SLICE REASON+  s" \x22" REASON VEC:APPEND
+         i 1+
+      then
+   loop {: from:n :}
+   s from s STR:LEN from - STR:SLICE REASON+
+   QUOTE REASON VEC:PUSH c! ;
 
 : UNEQUAL ( n n str -- )
    {: got:n want:n what:str :}
    what START-REASON
    s" : got " REASON+  got FMT:INT$ REASON+
    s"  want " REASON+  want FMT:INT$ REASON+
-   E-CASE-FAILED throw ;
+   CASE-FAILED ;
 
 : UNEQUAL$ ( str str str -- )
    {: got:str want:str what:str :}
    what START-REASON
    s" : got " REASON+  got QUOTED+  s"  want " REASON+  want QUOTED+
-   E-CASE-FAILED throw ;
+   CASE-FAILED ;
 
 public
 
-\ Adds to the text that names the running case in a failure's report, each
-\ byte outside printable ASCII, and the backslash, written as \xHH.
+\ Adds the text, its controls and invalid bytes escaped, to the note that
+\ names the running case in a failure's report.
 : NOTE ( str -- )
-   NOTED ESCAPED+ ;
+   NOTED UNICODE-VISIBLE:APPEND ;
 
 \ Notes "label n; ".
 : NOTE-N ( str n -- )
@@ -372,16 +361,17 @@ public
    label NOTE  n FMT:INT$ NOTE  s" ; " NOTE ;
 
 \ Ends the running case as failed; the report prints the reason. Outside
-\ CHECK it is a throw of a code private to PROP.
+\ CHECK it throws a code private to PROP with the reason as its text.
 : FAIL ( str -- )
-   START-REASON  E-CASE-FAILED throw ;
+   START-REASON  CASE-FAILED ;
 
 \ Fails the case with "what: got G want W" unless got equals want.
 : AGREE ( n n str -- )
    {: got:n want:n what:str :}
    got want <> if got want what UNEQUAL then ;
 
-\ AGREE for two texts, each quoted and escaped as NOTE escapes.
+\ AGREE for two texts, each quoted and escaped as NOTE escapes, a quote
+\ inside written \x22.
 : AGREE$ ( str str str -- )
    {: got:str want:str what:str :}
    got want STR:= 0= if got want what UNEQUAL$ then ;

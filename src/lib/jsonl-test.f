@@ -6,7 +6,6 @@ require src/lib/string.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/property.f
-require src/lib/unicode/visible.f
 require src/lib/test/assert.f
 require src/lib/jsonl.f
 
@@ -27,7 +26,6 @@ private
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 TYPED-VARIABLE TEXT ^VEC:vector<u8>
 TYPED-VARIABLE ENDS ^VEC:vector<n>
-TYPED-VARIABLE SHOWN ^VEC:vector<u8>
 
 : FRESH ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
@@ -60,8 +58,7 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
 
 : NOTE-TEXT ( str -- )
    {: text:str :}
-   SHOWN @ 0 VEC:RESIZE  text SHOWN @ UNICODE-VISIBLE:APPEND
-   s" text `" PROP:NOTE  SHOWN @ VEC:BYTES PROP:NOTE  s" `; " PROP:NOTE ;
+   s" text `" PROP:NOTE  text PROP:NOTE  s" `; " PROP:NOTE ;
 
 \ Drawn line at of the text and the position after it.
 : WANT ( str n -- str n )
@@ -97,11 +94,11 @@ TYPED-VARIABLE SHOWN ^VEC:vector<u8>
    s" drawn lines split back into themselves" T-LABEL
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
-   FRESH TEXT !  FRESH SHOWN !
+   FRESH TEXT !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW ENDS !
    PROPERTY-RUN [: SPLITS-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
-   TEXT @ VEC:DELETE  SHOWN @ VEC:DELETE  ENDS @ VEC:DELETE ;
+   TEXT @ VEC:DELETE  ENDS @ VEC:DELETE ;
 
 public
 : RUN ( -- )

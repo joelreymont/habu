@@ -11,7 +11,6 @@ require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/property.f
-require src/lib/unicode/visible.f
 require src/lib/tsv.f
 require src/lib/test/assert.f
 
@@ -109,7 +108,6 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 TYPED-VARIABLE FIELD ^VEC:vector<u8>
 TYPED-VARIABLE WANT ^VEC:vector<u8>
 TYPED-VARIABLE GOT ^VEC:vector<u8>
-TYPED-VARIABLE SHOWN ^VEC:vector<u8>
 TYPED-VARIABLE LINES ^VEC:vector<n>
 TYPED-VARIABLE FIELDS ^VEC:vector<str>
 
@@ -187,8 +185,7 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
 
 : NOTE-TEXT ( str -- )
    {: text:str :}
-   SHOWN @ 0 VEC:RESIZE  text SHOWN @ UNICODE-VISIBLE:APPEND
-   s" text `" PROP:NOTE  SHOWN @ VEC:BYTES PROP:NOTE  s" `" PROP:NOTE ;
+   s" text `" PROP:NOTE  text PROP:NOTE  s" `" PROP:NOTE ;
 
 \ A wiping decode vector holding drawn bytes.
 : USED ( -- ^VEC:vector<u8> )
@@ -209,12 +206,12 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
    s" written rows read back as their fields" T-LABEL
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
-   FRESH OUT !  FRESH FIELD !  FRESH WANT !  FRESH GOT !  FRESH SHOWN !
+   FRESH OUT !  FRESH FIELD !  FRESH WANT !  FRESH GOT !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW LINES !
    HEAP:ALLOCATOR 0 [type] str VEC:NEW FIELDS !
    PROPERTY-RUN [: ROUND-TRIP-OK? ;] PROP:CHECK TTRUE
    OUT @ VEC:DELETE  FIELD @ VEC:DELETE  WANT @ VEC:DELETE
-   GOT @ VEC:DELETE  SHOWN @ VEC:DELETE
+   GOT @ VEC:DELETE
    LINES @ VEC:DELETE  FIELDS @ VEC:DELETE ;
 
 public
