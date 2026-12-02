@@ -823,9 +823,6 @@ private
       u
    then ;
 
-: CLOSE-STDIN-DONE ( n -- ) {: inu :}
-   IN-OFF @ inu >= if IN-W CLOSE-CELL then ;
-
 : BROKEN-STDIN? ( n -- bool ) {: events :}
    events FD:POLLERR and 0= 0= if 0 0= exit then
    events FD:POLLHUP and 0= 0= if 0 0= exit then
@@ -836,14 +833,14 @@ private
 \ reading. The engine collapses every write errno to -1 and the caller has
 \ already asked poll whether the reader is gone, so the offset stays and the
 \ next POLLOUT under the deadline resumes; a short write advances by what
-\ landed. Closing here would truncate the child's stdin.
+\ landed. Closing here would truncate the child's stdin. The end closes at
+\ the POLLOUT after its last byte, so the close waits on no write in flight.
 : WRITE-STDIN-ACTIVE ( str -- ) {: src:str :}
    src STR:LEN IN-OFF @ - >LEN STDIN-CHUNK {: chunk :}
    IN-W @ src STR:DATA IN-OFF @ + chunk LEN>N >str write {: wrote :}
    wrote 0 < if exit then
    wrote chunk LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
-   IN-OFF @ wrote + IN-OFF !
-   src STR:LEN CLOSE-STDIN-DONE ;
+   IN-OFF @ wrote + IN-OFF ! ;
 
 public
 : WRITE-STDIN ( str -- ) {: src:str :}

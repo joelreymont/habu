@@ -9,9 +9,24 @@
 \ three bytes ED A0 80 to ED BF BF, so any UTF-16 name converts to bytes and
 \ back unchanged: a surrogate pair is always the four-byte character it
 \ encodes, never two three-byte surrogates.
+\ A marked WRITE to an overlapped handle goes through the handle's write
+\ record, made at its first such write and freed at CLOSE, so a write that
+\ would wait stays in flight. The record's machine has the states IDLE,
+\ IN-FLIGHT and BROKEN. Any WRITE or POLL first observes an IN-FLIGHT write
+\ without waiting: ended well, IDLE; failed, BROKEN. IDLE takes a marked
+\ WRITE of up to PIPE-BYTES and answers the bytes: done at once it stays
+\ IDLE, pending it is IN-FLIGHT, failed with EPIPE it is BROKEN. IN-FLIGHT
+\ answers a marked WRITE EAGAIN; an unmarked WRITE or CLOSE waits for its
+\ end. BROKEN is final, since a server end whose client left gets no other:
+\ every WRITE answers EPIPE. POLL asking POLLOUT reports POLLOUT for IDLE
+\ and POLLERR for BROKEN, as Linux does for a write end with no reader, and
+\ waits on IN-FLIGHT's event after the reads'. CLOSE frees the record, so a
+\ CLOSE must not race a WRITE or POLL of the same handle, as on POSIX a
+\ closed descriptor's number may be reused at once.
 \ STORAGE CLASS. TASK-LOCAL: CAUSE, POLL's slots and every call's buffers, in
 \ the running task's OS-FILE-ABI block. PROCESS-WIDE: the marked handles'
-\ table, under TABLE-LOCK, and PIPES, which one atomic add advances.
+\ table and their write records, under TABLE-LOCK, and PIPES, which one
+\ atomic add advances.
 \ CALLER-OWNED: every buffer and handle a word takes or answers. PREAD and
 \ PWRITE must not race a call that moves the same handle's file pointer.
 
@@ -63,6 +78,8 @@ FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
    ;FUNCTION
 FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- ^u8 ) ;FUNCTION
 FUNCTION: UNMAP-VIEW UnmapViewOfFile ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: VIRTUAL-ALLOC VirtualAlloc ( n n n n -- n ) ;FUNCTION
+FUNCTION: VIRTUAL-FREE VirtualFree ( ^u8 n n -- i32 ) ;FUNCTION
 
 LIBRARY ntdll.dll
 FUNCTION: OPEN-RELATIVE NtOpenFile ( ^u8 n ^u8 ^u8 n n -- i32 ) ;FUNCTION
@@ -427,9 +444,11 @@ $80 constant OWNER-WRITE
    flags mode OPEN-WIDE ;
 
 \ The handles NONBLOCK! has marked or cleared, each with its mark in MARKS: 1
-\ while marked non-blocking.
+\ while marked non-blocking; and in RECS its write record, NULL-PTR before its
+\ first marked WRITE.
 DYNAMIC-BUFFER HELD n
 DYNAMIC-BUFFER MARKS n
+DYNAMIC-BUFFER RECS ^u8
 variable HELD-COUNT
 \ An SRWLOCK, zero when free: any task may use or close a handle another
 \ made, so every access to the table holds it.
@@ -448,17 +467,19 @@ variable HELD-COUNT
 : TABLE-ADD ( n -- n ) {: h :}
    h HELD-AT dup 0 >= if exit then drop
    HELD-COUNT @ {: at :}
-   at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE
-   h at HELD !  0 at MARKS !
+   at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE  at 1+ RECS-RESERVE
+   h at HELD !  0 at MARKS !  NULL-PTR at RECS !
    at 1+ HELD-COUNT !
    at ;
 
-\ Drops the handle, the last entry taking its place.
-: TABLE-DROP ( n -- ) HELD-AT {: at :}
-   at 0 < if exit then
+\ Drops the handle, the last entry taking its place: its write record.
+: TABLE-DROP ( n -- ^u8 ) HELD-AT {: at :}
+   at 0 < if NULL-PTR exit then
+   at RECS @ {: rec:^ :}
    HELD-COUNT @ 1- {: last :}
    last HELD @ at HELD !  last MARKS @ at MARKS !
-   last HELD-COUNT ! ;
+   last RECS @ at RECS !
+   last HELD-COUNT !  rec ;
 
 : TABLE-MARKED? ( n -- bool ) HELD-AT {: at :}
    at 0 < if false exit then
@@ -467,7 +488,7 @@ variable HELD-COUNT
 : TABLE-MARK! ( n bool -- ) {: h on:bool :}
    on if 1 else 0 then h TABLE-ADD MARKS ! ;
 
-: UNHOLD ( n -- ) [: TABLE-DROP ;] LOCKED ;
+: UNHOLD ( n -- ^u8 ) [: TABLE-DROP ;] LOCKED ;
 : MARKED? ( n -- bool ) [: TABLE-MARKED? ;] LOCKED ;
 : MARK! ( n bool -- ) [: TABLE-MARK! ;] LOCKED ;
 
@@ -482,10 +503,6 @@ public
    v 0 < v 2 > or if v exit then
    -10 v - STD-HANDLE {: h :}
    h -1 = if 0 else h then ;
-
-: CLOSE ( n -- ) HANDLE-OF dup UNHOLD CLOSE-HANDLE drop ;
-: CLOSE-ERRNO ( n -- n )
-   HANDLE-OF dup UNHOLD CLOSE-HANDLE 0<> OUTCOME LIBC ;
 
 private
 \ ReadFile and WriteFile count in a DWORD; a longer span is a short transfer.
@@ -580,20 +597,144 @@ public
    h data len GOT 0 READ-FILE 0<> READ-OUTCOME ROW ;
 
 private
+\ Linux's 64 KiB of pipe buffer.
+65536 constant PIPE-BYTES
+
+\ A write record's states.
+0 constant IDLE
+1 constant IN-FLIGHT
+2 constant BROKEN
+
+\ A write record: its OVERLAPPED, its state, the DWORD its write moved and
+\ PIPE-BYTES of buffer.
+OVL-BYTES constant STATE-OFF
+STATE-OFF 1 cells + constant MOVED-OFF
+MOVED-OFF 1 cells + constant BUF-OFF
+BUF-OFF PIPE-BYTES + constant REC-BYTES
+
+: REC-STATE ( ^u8 -- ^n ) STATE-OFF + cell-view ;
+: REC-MOVED ( ^u8 -- ^u8 ) MOVED-OFF + ;
+: REC-BUF ( ^u8 -- ^u8 ) BUF-OFF + ;
+
+$1000 constant MEM-COMMIT
+$2000 constant MEM-RESERVE
+$8000 constant MEM-RELEASE
+4 constant PAGE-READWRITE
+996 constant ERROR-IO-INCOMPLETE
+
+\ The address VirtualAlloc answered, as the pointer of the pages it made.
+CAST: MAPPED>PTR ( n -- ^u8 )
+
+\ A new IDLE write record and 0, or NULL-PTR and the errno. It is
+\ VirtualAlloc's own pages, which nothing moves while a write is in flight.
+: REC-NEW ( -- ^u8 n )
+   0 REC-BYTES MEM-COMMIT MEM-RESERVE or PAGE-READWRITE VIRTUAL-ALLOC
+   {: at :}
+   at 0= if FAILED nip NULL-PTR swap exit then
+   at MAPPED>PTR {: rec:^ :}
+   rec OVL-OPEN 0= if
+      FAILED nip {: e :}
+      rec 0 MEM-RELEASE VIRTUAL-FREE drop
+      NULL-PTR e exit
+   then
+   IDLE rec REC-STATE !  rec 0 ;
+
+: REC-FREE ( ^u8 -- ) dup OVL-CLOSE 0 MEM-RELEASE VIRTUAL-FREE drop ;
+
+\ An IN-FLIGHT write observed without waiting.
+: REC-OBSERVE ( n ^u8 -- ) {: h rec:^ :}
+   rec REC-STATE @ IN-FLIGHT <> if exit then
+   h rec PTR>N rec REC-MOVED 0 IO-RESULT 0<>
+   if IDLE rec REC-STATE ! exit then
+   FFI:ERRNO ERROR-IO-INCOMPLETE = if exit then
+   BROKEN rec REC-STATE ! ;
+
+: REC-AWAIT ( n ^u8 -- ) {: h rec:^ :}
+   h rec PTR>N rec REC-MOVED 1 IO-RESULT drop ;
+
+\ An IDLE record's write of up to PIPE-BYTES of data: the bytes it took and
+\ 0, or -1 and the errno.
+: REC-START ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
+   len PIPE-BYTES min {: take :}
+   data rec REC-BUF take BYTE-COPY
+   h rec REC-BUF take rec REC-MOVED rec PTR>N WRITE-FILE 0<>
+   if rec REC-MOVED LE:U32@ 0 exit then
+   FFI:ERRNO ERROR-IO-PENDING <> if
+      FAILED dup EPIPE = if BROKEN rec REC-STATE ! then exit
+   then
+   IN-FLIGHT rec REC-STATE !  take 0 ;
+
+\ The words up to WRITE-EVENT run holding TABLE-LOCK.
+\ The handle's record, observed, and its state; NULL-PTR and IDLE for none.
+: TABLE-OBSERVED ( n -- ^u8 n ) {: h :}
+   h HELD-AT {: at :}
+   at 0 < if NULL-PTR IDLE exit then
+   at RECS @ {: rec:^ :}
+   rec NULL-PTR = if rec IDLE exit then
+   h rec REC-OBSERVE
+   rec rec REC-STATE @ ;
+
+\ Whether the handle's record is BROKEN.
+: TABLE-BROKEN? ( n -- bool ) TABLE-OBSERVED nip BROKEN = ;
+
+\ The handle's record, made at its first marked WRITE, and 0; or NULL-PTR
+\ and the errno.
+: TABLE-REC ( n -- ^u8 n ) HELD-AT {: at :}
+   at 0 < if NULL-PTR EBADF exit then
+   at RECS @ {: rec:^ :}
+   rec NULL-PTR <> if rec 0 exit then
+   REC-NEW {: made:^ e :}
+   made at RECS !  made e ;
+
+: TABLE-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
+   h TABLE-BROKEN? if -1 EPIPE exit then
+   h TABLE-REC {: rec:^ e :}
+   e 0<> if -1 e exit then
+   rec REC-STATE @ IN-FLIGHT = if -1 EAGAIN exit then
+   h rec data len REC-START ;
+
+\ The event of the handle's write in flight, or 0, and whether its record
+\ is BROKEN.
+: TABLE-EVENT ( n -- n bool )
+   TABLE-OBSERVED {: rec:^ state :}
+   state IN-FLIGHT <> if 0 state BROKEN = exit then
+   rec OVL-EVENT + LE:U64@ false ;
+
+: WRITE-EVENT ( n -- n ) [: TABLE-EVENT drop ;] LOCKED ;
+
+\ An unmarked WRITE on an overlapped handle: its record's write in flight
+\ is waited for, and one that failed answers EPIPE.
+: WAITED-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
+   h [: TABLE-OBSERVED ;] LOCKED {: rec:^ state :}
+   state IN-FLIGHT = if h rec REC-AWAIT then
+   h [: TABLE-BROKEN? ;] LOCKED if -1 EPIPE exit then
+   h data len [: GOT IO-OVL PTR>N WRITE-FILE 0<> ;]
+   [: MOVED ;] TRANSFER ;
+
+\ Frees the handle's record, out of the table, once its write ends.
+: REC-END ( n ^u8 -- ) {: h rec:^ :}
+   rec NULL-PTR = if exit then
+   rec REC-STATE @ IN-FLIGHT = if h rec REC-AWAIT then
+   rec REC-FREE ;
+
+: RELEASE ( n -- ) dup UNHOLD REC-END ;
+
 : WRITE-CORE ( n str -- n n ) {: fd text:str :}
    fd HANDLE-OF {: h :}
    text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
-   h OVERLAPPED? if
-      h data len [: GOT IO-OVL PTR>N WRITE-FILE 0<> ;]
-      [: MOVED ;] TRANSFER exit
-   then
-   h data len GOT 0 WRITE-FILE 0<> MOVED ;
+   h OVERLAPPED? 0= if h data len GOT 0 WRITE-FILE 0<> MOVED exit then
+   h MARKED? if h data len [: TABLE-WRITE ;] LOCKED exit then
+   h data len WAITED-WRITE ;
 
 public
 : WRITE ( n str -- n ) WRITE-CORE ROW ;
 
 \ write(2) through libc: a failure's cause is in ERRNO.
 : WRITE-ERRNO ( n str -- n ) WRITE-CORE LIBC ;
+
+: CLOSE ( n -- ) HANDLE-OF dup RELEASE CLOSE-HANDLE drop ;
+: CLOSE-ERRNO ( n -- n )
+   HANDLE-OF dup RELEASE CLOSE-HANDLE 0<> OUTCOME LIBC ;
 
 private
 \ The stat64 layout's fields FS-ABI does not name.
@@ -1230,13 +1371,12 @@ private
 : KNOWN ( n -- n ) FILE-TYPE 0= FFI:ERRNO 0<> and if EBADF else 0 then ;
 
 \ A pipe's server end: an overlapped first instance of a byte pipe that only
-\ local clients reach, with Linux's 64 KiB of buffer.
+\ local clients reach, with PIPE-BYTES of buffer.
 1 constant ACCESS-INBOUND
 2 constant ACCESS-OUTBOUND
 $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
-65536 constant PIPE-BYTES
 231 constant ERROR-PIPE-BUSY
 
 variable PIPES                          \ the pipe names this process made
@@ -1333,6 +1473,7 @@ public
 private
 1 constant POLLIN
 4 constant POLLOUT
+8 constant POLLERR
 16 constant POLLHUP
 32 constant POLLNVAL
 3 constant TYPE-PIPE
@@ -1346,7 +1487,8 @@ private
 : ROW-EVENTS ( ^u8 n -- n ) POLLFD EVENTS-OFF + LE:U16@ ;
 
 \ A pipe's revents, read without waiting: POLLHUP once it is empty and its
-\ writer gone. A write end, which cannot be peeked, is writable.
+\ writer gone. A write end, which cannot be peeked, is writable unless its
+\ write is in flight, and POLLERR once its record is BROKEN.
 : PIPE-REVENTS ( n n -- n ) {: h events :}
    h 0 0 0 GOT 0 PEEK-PIPE 0<> if
       GOT LE:U32@ 0<> if POLLIN else 0 then
@@ -1354,7 +1496,10 @@ private
       FFI:ERRNO ERROR-BROKEN-PIPE = if POLLHUP else 0 then
    then
    events POLLIN and POLLHUP or and
-   events POLLOUT and or ;
+   events POLLOUT and 0= if exit then
+   h [: TABLE-EVENT ;] LOCKED {: ev broken:bool :}
+   broken if POLLERR or exit then
+   ev 0= if POLLOUT or then ;
 
 \ A handle's revents, read without waiting; a file or device is always
 \ ready.
@@ -1379,14 +1524,16 @@ private
 \ pipe has bytes or its writer is gone.
 OS-FILE-ABI:MAX-WAIT constant MAX-WAIT
 : SLOT-OVLS ( -- ^u8 ) BLOCK OS-FILE-ABI:SLOT-OVLS-OFF + ;
-\ HANDLE[], each slot's event.
+\ HANDLE[]: each slot's event, then each armed write's.
 : EVENTS ( -- ^u8 ) BLOCK OS-FILE-ABI:EVENTS-OFF + ;
 \ Each slot's handle, 0 when done.
 : PENDING ( -- ^u8 ) BLOCK OS-FILE-ABI:PENDING-OFF + ;
 \ Slots in use.
 : ARMED ( -- ^n ) OS-FILE-ABI:ARMED-OFF BLOCK-CELL ;
+\ Write events in HANDLE[] after the slots'.
+: WRITES ( -- ^n ) OS-FILE-ABI:WRITES-OFF BLOCK-CELL ;
 CAST: >FLAG ( ^n -- ^bool )
-\ A read ended as it began.
+\ A read ended as it began, or a write was no longer in flight.
 : SETTLED ( -- ^bool ) OS-FILE-ABI:SETTLED-OFF BLOCK-CELL >FLAG ;
 
 : SLOT-OVL ( n -- ^u8 ) SLOT-OVLS swap OVL-BYTES * + ;
@@ -1414,10 +1561,33 @@ CAST: >FLAG ( ^n -- ^bool )
    h OVERLAPPED? 0= if EINVAL exit then
    h ARM ;
 
-: ARM-ALL ( ^u8 n -- n ) {: fds:^ nfds :}
+\ Puts the handle's write event in the wait set after the reads': 0, or
+\ EINVAL past MAX-WAIT. A write no longer in flight settles the wait.
+: ARM-WRITE ( n -- n )
+   WRITE-EVENT {: ev :}
+   ev 0= if true SETTLED ! 0 exit then
+   ARMED @ WRITES @ + {: k :}
+   k MAX-WAIT = if EINVAL exit then
+   ev EVENTS k SLOT LE:U64!
+   WRITES @ 1+ WRITES !  0 ;
+
+\ Row i's write, when it asks POLLOUT: 0 or the errno.
+: ROW-ARM-WRITE ( ^u8 n -- n ) {: fds:^ i :}
+   fds i ROW-FD {: h :}
+   h 0 < fds i ROW-EVENTS POLLOUT and 0= or if 0 exit then
+   h ARM-WRITE ;
+
+\ arm on each row: 0, or the first errno.
+: EACH-ROW ( ^u8 n [ ^u8 n -- n ] -- n ) {: fds:^ nfds arm :}
    nfds 0 ?do
-      fds i ROW-ARM dup 0<> if unloop exit then drop
+      fds i arm execute dup 0<> if unloop exit then drop
    loop 0 ;
+
+\ Every row's read, then every row's write.
+: ARM-ALL ( ^u8 n -- n ) {: fds:^ nfds :}
+   fds nfds [: ROW-ARM ;] EACH-ROW {: e :}
+   e 0<> if e exit then
+   fds nfds [: ROW-ARM-WRITE ;] EACH-ROW ;
 
 : DISARM-SLOT ( n -- ) {: k :}
    PENDING k SLOT LE:U64@ {: h :}
@@ -1426,7 +1596,7 @@ CAST: >FLAG ( ^n -- ^bool )
 
 : DISARM ( -- )
    ARMED @ 0 ?do i DISARM-SLOT loop
-   0 ARMED !  false SETTLED ! ;
+   0 ARMED !  0 WRITES !  false SETTLED ! ;
 
 $FFFFFFFF constant INFINITE
 1000000 constant NS-PER-MS
@@ -1436,11 +1606,12 @@ $FFFFFFFF constant INFINITE
    deadline 0 < if INFINITE exit then
    deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / ;
 
-\ Waits up to ms for an armed read to end: 0 or the errno.
+\ Waits up to ms for an armed read or write to end: 0 or the errno.
 : WAIT-ARMED ( n -- n ) {: ms :}
    SETTLED @ if 0 exit then
-   ARMED @ 0= if ms SLEEP 0 exit then
-   ARMED @ EVENTS PTR>N 0 ms WAIT-ANY -1 = if FAILED nip exit then
+   ARMED @ WRITES @ + {: count :}
+   count 0= if ms SLEEP 0 exit then
+   count EVENTS PTR>N 0 ms WAIT-ANY -1 = if FAILED nip exit then
    0 ;
 
 \ One pass of POLL: its answer and whether it is final. A pass whose wait
@@ -1458,8 +1629,8 @@ $FFFFFFFF constant INFINITE
 
 public
 \ poll(2) over n struct pollfd rows in its layout, waiting at most n ms, or
-\ without end for a negative n. A pipe's read end PIPE made is waited on; a
-\ file or device is always ready.
+\ without end for a negative n. A pipe's read end PIPE made, and a write end
+\ whose write is in flight, is waited on; a file or device is always ready.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
    ms 0 < if -1 else ms NS-PER-MS * mono-ns + then {: deadline :}
    begin fds nfds deadline POLL-PASS 0= while drop repeat ;

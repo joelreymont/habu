@@ -1090,7 +1090,8 @@ PATH-CAP 1 + constant WIDE-UNITS
 64 constant PIPE-NAME-BYTES
 0 constant CAUSE-OFF
 CAUSE-OFF 1 cells + constant ARMED-OFF
-ARMED-OFF 1 cells + constant SETTLED-OFF
+ARMED-OFF 1 cells + constant WRITES-OFF
+WRITES-OFF 1 cells + constant SETTLED-OFF
 SETTLED-OFF 1 cells + constant SLOT-OVLS-OFF
 SLOT-OVLS-OFF MAX-WAIT OVL-BYTES * + constant EVENTS-OFF
 EVENTS-OFF MAX-WAIT cells + constant PENDING-OFF
