@@ -1,10 +1,11 @@
-\ datagram.f - datagram sockets of any address family, on Linux and macOS,
-\ through OS-SOCKET's calls. A socket is blocking and close-on-exec; a
-\ receive try never blocks, and RECEIVE waits between tries in AIO.
+\ datagram.f - datagram sockets of any address family, on Linux, macOS and
+\ Windows, through OS-SOCKET's calls. A socket is close-on-exec and, off
+\ Windows, blocking; a receive try never blocks, and RECEIVE waits between
+\ tries in AIO.
 \ RECEIVE's timeout: zero makes one try and never reaches AIO; a
 \ negative one waits with no deadline; any other is the milliseconds the call
 \ may wait in all.
-\ STORAGE CLASS. TASK-LOCAL on macOS: two 4-byte TASK:+USERS rows hold
+\ STORAGE CLASS. TASK-LOCAL off Linux: two 4-byte TASK:+USERS rows hold
 \ getsockopt's answer and its length; none on Linux. The vector and the
 \ address buffers are caller-owned.
 require src/lib/error.f
@@ -78,7 +79,7 @@ HB-TARGET-LINUX? [if]
 [then]
 
 
-HB-TARGET-MACOS? [if]
+HB-TARGET-LINUX? 0= [if]
 \ getsockopt's int answer and its socklen_t.
 4 TASK:+USERS VALUE-ROW u8
 4 TASK:+USERS LEN-ROW u8
@@ -91,9 +92,8 @@ HB-TARGET-MACOS? [if]
    fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-RCVBUF OPTION-VALUE OPTION-LEN
    OS-SOCKET:OPTION@ ;
 
-\ BSD recvfrom answers only the bytes copied: read the whole datagram, then
-\ append at most n of it, never waiting. The room is reserved before
-\ the scratch block, so the append neither allocates nor throws.
+\ Reads the whole datagram, as BSD's recvfrom answers only the bytes copied and
+\ Winsock's EMSGSIZE. The room is reserved first, so the append cannot throw.
 : TRY ( n ^VEC:vector<u8> n ^u8 ^u8 -- n errno )
    {: fd:n v:^ most:n from from-len :}
    v  v VEC:COUNT most +  VEC:RESERVE
@@ -138,6 +138,13 @@ HB-TARGET-MACOS? [if]
    else fd DATAGRAM-OPEN--RESULT:OPENED then ;
 
 
+\ Waits until socket n may send; `failed` when poll cannot wait.
+: ROOM ( n -- status ) {: fd:n :}
+   fd FD:POLLOUT -1 OS-SOCKET:POLL nip {: rc:n :}
+   rc 0 < if rc negate >ERRNO DATAGRAM-STATUS:FAILED exit then
+   DATAGRAM-STATUS:OK ;
+
+
 public
 
 
@@ -156,13 +163,22 @@ public
    ;MATCH ;
 
 
-\ Sends the payload to the sockaddr of that length. Success means the OS
-\ accepted the whole datagram, not that it arrived.
+\ Success means the OS accepted the whole datagram, not that it arrived.
+\ Windows' socket is non-blocking: its EAGAIN waits for room and sends again.
 : SEND ( n str str -- status )
    {: fd:n sockaddr:str bytes:str :}
-   fd bytes 0 sockaddr OS-SOCKET:SEND-TO 0 < if
-      LAST-ERROR DATAGRAM-STATUS:FAILED
-   else DATAGRAM-STATUS:OK then ;
+   begin
+      fd bytes 0 sockaddr OS-SOCKET:SEND-TO 0 >= if
+         DATAGRAM-STATUS:OK exit
+      then
+      LAST-ERROR dup ERRNO>N FD:EAGAIN# <> HB-TARGET-WINDOWS? 0= or if
+         DATAGRAM-STATUS:FAILED exit
+      then
+      drop fd ROOM MATCH status
+         ok OF ENDOF
+         failed OF DATAGRAM-STATUS:FAILED exit ENDOF
+      ;MATCH
+   again ;
 
 
 \ Appends at most n bytes of one datagram; `truncated` carries the

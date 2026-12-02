@@ -1,4 +1,4 @@
-\ udp4.f - Linux and Darwin IPv4 datagrams through DATAGRAM and OS-SOCKET;
+\ udp4.f - IPv4 datagrams through DATAGRAM and OS-SOCKET;
 \ no protocol, sequencing or retry policy. Calls must not nest within
 \ one task; close sockets before image capture: they are process resources.
 \ STORAGE CLASS. TASK-LOCAL: the endpoint storage is two TASK:+USERS rows

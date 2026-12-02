@@ -1,6 +1,7 @@
 \ udp.f - unix-domain datagram sockets named by a path or, on Linux, an
-\ abstract name written @name. Linux and macOS. CLOSE does not remove a
-\ path's socket file.
+\ abstract name written @name. Linux and macOS; Windows has no unix-domain
+\ datagram socket, so OPEN there fails. CLOSE does not remove a path's
+\ socket file.
 \ A name sun_path cannot hold throws E-SPAN-CAPACITY.
 \ STORAGE CLASS. TASK-LOCAL: the socket address is one TASK:+USERS row; the
 \ payload and the vector are caller-owned.
@@ -42,8 +43,8 @@ private
 $40 constant AT-SIGN
 
 
-HB-TARGET-LINUX? [if]
-\ sockaddr_un: a u16 sun_family, then sun_path.
+HB-TARGET-MACOS? 0= [if]
+\ sockaddr_un: a u16 sun_family, then sun_path, on Linux and Windows.
 110 constant SOCKADDR-BYTES
 [then]
 

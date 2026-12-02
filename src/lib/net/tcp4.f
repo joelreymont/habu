@@ -1,6 +1,6 @@
-\ tcp4.f - Linux and Darwin IPv4 stream sockets through OS-SOCKET's calls;
-\ no protocol, framing, name resolution or connection policy. Every
-\ connection this module makes is non-blocking.
+\ tcp4.f - IPv4 stream sockets through OS-SOCKET's calls; no protocol,
+\ framing, name resolution or connection policy. Every connection this
+\ module makes is non-blocking.
 \ STORAGE CLASS. TASK-LOCAL: the endpoint storage is three task-local rows; the
 \ payload spans the transfers take are caller-owned.
 require src/lib/error.f
@@ -221,9 +221,9 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    fd SOCKADDR SOCKADDR-BYTES >str OS-SOCKET:BIND ;
 
 
-: REUSEADDR-RAW ( n -- n ) {: fd:n :}
+: LISTEN-OPTION-RAW ( n -- n ) {: fd:n :}
    1 OPTION LE:U32!
-   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-REUSEADDR OPTION 4 >str
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:LISTEN-OPTION OPTION 4 >str
    OS-SOCKET:OPTION! ;
 
 
@@ -448,13 +448,12 @@ public
 
 
 \ BIND returns an owned listener; the caller closes it exactly once. Port zero
-\ asks the OS for an ephemeral port, which LOCAL then reports. SO_REUSEADDR
-\ permits an immediate restart while the prior server peer remains in TIME_WAIT.
-\ A listener stays blocking.
+\ asks the OS for an ephemeral port, which LOCAL then reports. A listener
+\ stays blocking.
 : BIND ( address port -- bind-result )
    ENDPOINT! SOCKET-RAW dup 0 < if drop LAST-ERROR TCP4-BIND--RESULT:FAILED exit then
    {: fd:n :}
-   fd REUSEADDR-RAW 0 < if fd BIND-FAILED exit then
+   fd LISTEN-OPTION-RAW 0 < if fd BIND-FAILED exit then
    fd BIND-RAW 0 < if fd BIND-FAILED exit then
    fd >LISTENER TCP4-BIND--RESULT:BOUND ;
 
@@ -595,6 +594,8 @@ public
    fd OS-SOCKET:FIONREAD OPTION OS-SOCKET:QUEUED QUEUED ;
 
 
+\ Winsock reports no count of bytes written and not yet acknowledged.
+HB-TARGET-WINDOWS? 0= [if]
 \ The bytes this end has written that the connection still holds, unsent or
 \ sent and not yet acknowledged: Darwin's SO_NWRITE, Linux's SIOCOUTQ.
 : UNSENT ( connection -- queue-result )
@@ -605,6 +606,7 @@ public
       OS-SOCKET:OPTION@ QUEUED exit
    then
    fd OS-SOCKET:SIOCOUTQ OPTION OS-SOCKET:QUEUED QUEUED ;
+[then]
 
 
 \ Answers whether a READ would return at once. `ready` includes the end of
