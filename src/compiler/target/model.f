@@ -1,8 +1,7 @@
-\ Fixed build target and action values. CTARGET remains the wire and digest owner.
+\ Build targets: names, profiles and the core contract each resolves to.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/compiler/target.f
-require src/compiler/digest.f
 
 package RTARGET
 public
@@ -23,20 +22,6 @@ ENUM native-profile-id DERIVE eq
    linux-x64
 ;ENUM
 
-ENUM foreign-abi DERIVE eq
-   darwin-arm64
-   linux-arm64
-   linux-x64
-   windows-arm64
-   windows-x64
-   wasm
-;ENUM
-
-ENUM runtime DERIVE eq
-   native-v1
-   wasm-v1
-;ENUM
-
 ENUM image DERIVE eq
    macho
    elf
@@ -44,37 +29,9 @@ ENUM image DERIVE eq
    wasm
 ;ENUM
 
-ENUM habu-abi DERIVE eq
-   cell64-v1
-;ENUM
-
 STRUCTURE resolved-target
    FIELD profile profile-id
    FIELD features CTARGET:features
-;STRUCTURE
-
-STRUCTURE execution-platform
-   FIELD native native-profile-id
-;STRUCTURE
-
-STRUCTURE emitter-set DERIVE eq
-   FIELD bits n
-;STRUCTURE
-
-STRUCTURE compiler-product
-   FIELD executable-target resolved-target
-   FIELD enabled-emitters emitter-set
-   FIELD default-output-profile profile-id
-;STRUCTURE
-
-STRUCTURE build-action
-   FIELD execution-platform execution-platform
-   FIELD body-target resolved-target
-;STRUCTURE
-
-STRUCTURE build-identity
-   FIELD target resolved-target
-   FIELD action-inputs CDIGEST:digest
 ;STRUCTURE
 
 ENUM core-result
@@ -118,36 +75,6 @@ private
       x86-64-pc-windows-msvc OF CTARGET-PTR--WIDTH:BITS64 ENDOF
    ;MATCH ;
 
-: PROFILE-FOREIGN ( profile-id -- foreign-abi )
-   MATCH profile-id
-      aarch64-apple-darwin OF RTARGET-FOREIGN--ABI:DARWIN-ARM64 ENDOF
-      aarch64-unknown-linux-gnu OF RTARGET-FOREIGN--ABI:LINUX-ARM64 ENDOF
-      x86-64-unknown-linux-gnu OF RTARGET-FOREIGN--ABI:LINUX-X64 ENDOF
-      aarch64-pc-windows-msvc OF RTARGET-FOREIGN--ABI:WINDOWS-ARM64 ENDOF
-      x86-64-pc-windows-msvc OF RTARGET-FOREIGN--ABI:WINDOWS-X64 ENDOF
-      wasm32-unknown-unknown OF RTARGET-FOREIGN--ABI:WASM ENDOF
-      wasm64-unknown-unknown OF RTARGET-FOREIGN--ABI:WASM ENDOF
-   ;MATCH ;
-
-\ No Windows profile links with another target: CORE implements no Windows
-\ foreign calling convention.
-: FOREIGN-KNOWN? ( profile-id -- bool )
-   {: p:profile-id :}
-   p RTARGET-PROFILE--ID:AARCH64-PC-WINDOWS-MSVC RTARGET-PROFILE--ID:EQ if false exit then
-   p RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC RTARGET-PROFILE--ID:EQ if false exit then
-   true ;
-
-: PROFILE-RUNTIME ( profile-id -- runtime )
-   MATCH profile-id
-      wasm32-unknown-unknown OF RTARGET-RUNTIME:WASM-V1 ENDOF
-      wasm64-unknown-unknown OF RTARGET-RUNTIME:WASM-V1 ENDOF
-      aarch64-apple-darwin OF RTARGET-RUNTIME:NATIVE-V1 ENDOF
-      aarch64-unknown-linux-gnu OF RTARGET-RUNTIME:NATIVE-V1 ENDOF
-      x86-64-unknown-linux-gnu OF RTARGET-RUNTIME:NATIVE-V1 ENDOF
-      aarch64-pc-windows-msvc OF RTARGET-RUNTIME:NATIVE-V1 ENDOF
-      x86-64-pc-windows-msvc OF RTARGET-RUNTIME:NATIVE-V1 ENDOF
-   ;MATCH ;
-
 : PROFILE-IMAGE ( profile-id -- image )
    MATCH profile-id
       aarch64-apple-darwin OF RTARGET-IMAGE:MACHO ENDOF
@@ -158,9 +85,6 @@ private
       wasm32-unknown-unknown OF RTARGET-IMAGE:WASM ENDOF
       wasm64-unknown-unknown OF RTARGET-IMAGE:WASM ENDOF
    ;MATCH ;
-
-: PROFILE-HABU ( profile-id -- habu-abi )
-   drop RTARGET-HABU--ABI:CELL64-V1 ;
 
 : PROFILE-ENDIAN ( profile-id -- CTARGET:endian )
    drop CTARGET-ENDIAN:LITTLE ;
@@ -253,8 +177,6 @@ private
    HB-TARGET-LINUX-X86-64? if RTARGET-NATIVE--PROFILE--ID:LINUX-X64 exit then
    s" rtarget: the engine was built for no host it knows" EXIT-STATUS:INTERNAL die ;
 
-\ The action owner calls HOST before opening the target source window. A
-\ product engine later calls this same mapping against its own baked flags.
 : HOST-PROFILE ( -- native-profile-id )
    DETECT-NATIVE-PROFILE ;
 
@@ -263,17 +185,6 @@ private
       darwin-arm64 OF RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN ENDOF
       linux-arm64 OF RTARGET-PROFILE--ID:AARCH64-UNKNOWN-LINUX-GNU ENDOF
       linux-x64 OF RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU ENDOF
-   ;MATCH ;
-
-: EMITTER-BIT ( CTARGET:arch -- n )
-   MATCH CTARGET:arch
-      aarch64 OF 1 ENDOF
-      ptx OF 2 ENDOF
-      a32 OF 4 ENDOF
-      thumb2 OF 8 ENDOF
-      c66x OF 16 ENDOF
-      x86-64 OF 32 ENDOF
-      wasm OF 64 ENDOF
    ;MATCH ;
 
 public
@@ -309,19 +220,8 @@ public
    x PROFILE@ y PROFILE@ RTARGET-PROFILE--ID:EQ
    x FEATURES@ y FEATURES@ CTARGET-FEATURES:EQ and ;
 
-: WITH-FEATURES ( resolved-target CTARGET:features -- resolved-target )
-   {: target:resolved-target extra:CTARGET:features :}
-   target ARCH@ CTARGET:ARCH-MASK extra CTARGET:HAS? 0= if E-CTGT-FEATURE throw then
-   target PROFILE@ target FEATURES@ extra CTARGET:WITH RTARGET-RESOLVED--TARGET:MAKE ;
-
-: HOST ( -- execution-platform )
-   HOST-PROFILE RTARGET-EXECUTION--PLATFORM:MAKE ;
-
 : HOST-TARGET ( -- resolved-target )
    HOST-PROFILE NATIVE-PROFILE dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
-
-: EXECUTION-TARGET ( execution-platform -- resolved-target )
-   RTARGET-EXECUTION--PLATFORM:UNMAKE NATIVE-PROFILE dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
 
 : CORE ( resolved-target -- core-result )
    {: target:resolved-target :}
@@ -338,67 +238,5 @@ public
    ;MATCH
    p PROFILE-ENDIAN p PROFILE-PTR target FEATURES@ CTARGET:CONTRACT
    RTARGET-CORE--RESULT:SUPPORTED ;
-
-: NO-EMITTERS ( -- emitter-set )
-   0 RTARGET-EMITTER--SET:MAKE ;
-
-: EMITTER ( CTARGET:arch -- emitter-set )
-   EMITTER-BIT RTARGET-EMITTER--SET:MAKE ;
-
-: EMITTER-WITH ( emitter-set emitter-set -- emitter-set )
-   RTARGET-EMITTER--SET:UNMAKE swap RTARGET-EMITTER--SET:UNMAKE or
-   RTARGET-EMITTER--SET:MAKE ;
-
-: PRODUCT ( resolved-target emitter-set profile-id -- compiler-product )
-   RTARGET-COMPILER--PRODUCT:MAKE ;
-
-: DEFAULT ( compiler-product -- resolved-target )
-   RTARGET-COMPILER--PRODUCT:UNMAKE nip nip
-   dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
-
-: FOR-COMPILER ( execution-platform compiler-product -- build-action )
-   RTARGET-COMPILER--PRODUCT:UNMAKE drop drop
-   RTARGET-BUILD--ACTION:MAKE ;
-
-: FOR-OUTPUT ( execution-platform resolved-target -- build-action )
-   RTARGET-BUILD--ACTION:MAKE ;
-
-: BODY-TARGET@ ( build-action -- resolved-target )
-   RTARGET-BUILD--ACTION:UNMAKE nip ;
-
-: EXECUTION@ ( build-action -- execution-platform )
-   RTARGET-BUILD--ACTION:UNMAKE drop ;
-
-: BUILD-IDENTITY ( resolved-target CDIGEST:digest -- build-identity )
-   RTARGET-BUILD--IDENTITY:MAKE ;
-
-: SAME-BUILD-IDENTITY? ( build-identity build-identity -- bool )
-   RTARGET-BUILD--IDENTITY:UNMAKE {: yt:resolved-target yd:CDIGEST:digest :}
-   RTARGET-BUILD--IDENTITY:UNMAKE {: xt:resolved-target xd:CDIGEST:digest :}
-   xt yt SAME? xd yd CDIGEST-DIGEST:EQ and ;
-
-: LINK-COMPATIBLE? ( resolved-target resolved-target -- bool )
-   {: x:resolved-target y:resolved-target :}
-   x PROFILE@ {: xp:profile-id :}
-   y PROFILE@ {: yp:profile-id :}
-   xp FOREIGN-KNOWN? yp FOREIGN-KNOWN? and 0= if false exit then
-   xp PROFILE-ARCH yp PROFILE-ARCH CTARGET-ARCH:EQ
-   xp PROFILE-ENDIAN yp PROFILE-ENDIAN CTARGET-ENDIAN:EQ and
-   xp PROFILE-PTR yp PROFILE-PTR CTARGET-PTR--WIDTH:EQ and
-   xp PROFILE-HABU yp PROFILE-HABU RTARGET-HABU--ABI:EQ and
-   xp PROFILE-FOREIGN yp PROFILE-FOREIGN RTARGET-FOREIGN--ABI:EQ and
-   xp PROFILE-RUNTIME yp PROFILE-RUNTIME RTARGET-RUNTIME:EQ and ;
-
-: RUNTIME-ADMISSIBLE? ( resolved-target resolved-target -- bool )
-   {: selected:resolved-target required:resolved-target :}
-   selected required LINK-COMPATIBLE? 0= if false exit then
-   selected FEATURES@ required FEATURES@ CTARGET:HAS? ;
-
-: EXECUTABLE-HERE? ( execution-platform resolved-target -- bool )
-   {: execution:execution-platform target:resolved-target :}
-   execution EXECUTION-TARGET {: host:resolved-target :}
-   host target LINK-COMPATIBLE?
-   host PROFILE@ PROFILE-IMAGE target PROFILE@ PROFILE-IMAGE RTARGET-IMAGE:EQ and
-   target PROFILE@ PROFILE-RUNTIME RTARGET-RUNTIME:NATIVE-V1 RTARGET-RUNTIME:EQ and ;
 
 ;package

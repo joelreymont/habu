@@ -9,29 +9,17 @@ part; this page holds what spans files. The ARM64 host engine is
 
 ## Build host, product and target
 
-Three roles stay separate, and `src/compiler/target/model.f` gives each its own
-type:
-
-- The **execution platform** is the process ABI of the running `hb`, not the
-  physical machine: an x86-64 process under an emulator on ARM hardware is an
-  x86-64 compiler.
-- A **compiler product** records its executable target, its enabled emitter
-  families and its default output profile. Enabled emitters are product
-  composition, not an application dependency: an application built by a
-  product with five backends carries none of them.
-- A **build action** pairs the execution platform with the target its bodies
-  are compiled for; `tools/build-target.f` scopes one action around the native
-  build entry and restores the pending selection on return or throw.
+The **execution platform** is the process ABI of the running `hb`, not the
+physical machine: an x86-64 process under an emulator on ARM hardware is an
+x86-64 compiler.
 
 An emitter's implementation target and the instructions it writes are
 distinct: code that builds an x86-64 instruction is ordinary Habu compiled for
 the product's host. The running compiler supplies every body that executes
 during a build; product-host definitions never replace them mid-build.
 
-Execution is a separate action. A cross-build never tests an output by
-launching it through a host process API: only a link-compatible target with the
-host's image format and the native runtime runs here, and a Linux x86-64
-product built on ARM64 is run on an x86-64 machine.
+A cross-build never tests an output by launching it through a host process
+API: a Linux x86-64 product built on ARM64 is run on an x86-64 machine.
 
 ## Target contract
 
@@ -39,18 +27,9 @@ product built on ARM64 is run on an x86-64 machine.
 architecture, ABI, byte order, pointer width and features. It rejects only
 incoherent combinations, so a contract can be declared before any backend for
 it exists; an architecture with no loaded backend is rejected at the first
-compiler stage. A named profile fixes the architecture, pointer width, foreign
-ABI, runtime, image format and Habu ABI.
-
-Three questions have three answers and must not be merged: whether two targets
-link together (architecture, byte order, pointer width, Habu ABI, foreign ABI
-and runtime), whether a runtime admits a target (link-compatible, with every
-required feature), and whether two builds are the same (same resolved target
-and same action inputs). The Habu ABI (internal calls, value conventions,
-execution-token representation), the foreign ABI (C marshalling) and the image
-format are separate fields, because one overloaded `abi` field would decide all
-three. A structurally coherent target can still be unsupported by the installed
-backend; the two errors stay distinct.
+compiler stage. A named profile fixes the architecture, pointer width and image
+format. A structurally coherent target can still be unsupported by the
+installed backend; the two errors stay distinct.
 
 ## Host and target words
 
