@@ -1,18 +1,27 @@
-\ fmath-test.f - exact integer roots and quotients at their boundaries, and
-\ measured float-math behavior.
+\ fmath-test.f - exact integer roots and quotients at their
+\ boundaries, and measured float-math behavior. ADD-, SUB-
+\ and MUL-BOUND are checked against exact integers: an
+\ operand is v*2^k and its error e*2^k, |v| and e below
+\ 2^30; in units of 2^u, the operands' common unit for a sum
+\ and their product's for a product, the result and every
+\ corner of the error box are integers below 2^62, and the
+\ bound must cover the largest corner's distance from the
+\ result.
 
 require src/lib/test/assert.f
 require src/lib/fmath.f
 require src/lib/ieee754.f
+require src/lib/property.f
 
 package FMATH-TEST
 
-: F2-N ( n -- r ) {: exponent:n :}
-   exponent 0 < if
-      1.0 exponent negate 0 ?do 0.5 f* loop
+\ 2^k for k in -1074..1023.
+: F2-N ( n -- r ) {: k:n :}
+   k -1022 < if
+      1 k 1074 + lshift
    else
-      1.0 exponent 0 ?do 2.0 f* loop
-   then ;
+      k 1023 + 52 lshift
+   then IEEE754:BITS>F64 ;
 
 : FNEAR? ( r r r -- bool ) {: got:r want:r tolerance:r :}
    got want f- fabs tolerance f<= ;
@@ -679,47 +688,122 @@ public
    [: BAD-DEG-SINCOS-INF-ERROR ;] FMATH:E-DOMAIN TTHROWSQ
    [: BAD-DEG-SINCOS-NAN-ERROR ;] FMATH:E-DOMAIN TTHROWSQ ;
 
-\ These cases use exact binary inputs and known real endpoints, so the checks
-\ detect an under-enclosed result without duplicating the bound formulas.
+$7FFFFFFFFFFFFFFF constant MAX-N
+$4000000000000000 constant UNITS-MAX
+TYPED-VARIABLE BOUND-RUN PROP:config
+
+: SCALED ( n n -- r ) {: v:n k:n :} v s>f k F2-N f* ;
+
+\ |x| = m * 2^(s+u).
+: PARTS ( r n -- n n ) {: x:r u:n :}
+   x IEEE754:F64>BITS {: bits:n :}
+   bits 52 rshift $7FF and {: ef:n :}
+   bits $FFFFFFFFFFFFF and {: m:n :}
+   ef 0= if m -1074 u - exit then
+   m $10000000000000 or ef 1075 - u - ;
+
+: NEGATIVE? ( r -- bool ) IEEE754:F64>BITS 0< ;
+: NONFINITE? ( r -- bool )
+   IEEE754:F64>BITS 52 rshift $7FF and $7FF = ;
+
+\ x / 2^u and whether it is an integer below 2^62.
+: UNITS ( r n -- n bool ) {: x:r u:n :}
+   x u PARTS {: m:n s:n :}
+   s 0< if
+      s negate 62 min {: t:n :}
+      m t rshift  m 1 t lshift 1- and 0=
+   else
+      s 62 min {: t:n :}
+      m t lshift
+      m UNITS-MAX t rshift <=  s 62 <= m 0= or and
+   then {: q:n ok:bool :}
+   x NEGATIVE? if q negate else q then
+   ok x NONFINITE? 0= and ;
+
+\ n <= x / 2^u, exactly, for n >= 0.
+: COVERS? ( n r n -- bool ) {: n:n x:r u:n :}
+   x NEGATIVE? x NONFINITE? or if false exit then
+   x u PARTS {: m:n s:n :}
+   s 0< if n  m s negate 62 min rshift <= exit then
+   s 62 > if m 0<> n 0= or exit then
+   m MAX-N s rshift > if true exit then
+   n  m s lshift <= ;
+
+: MANT ( -- n )
+   31 PROP:RND% {: w:n :} 1 w lshift PROP:RND% ;
+: ERR ( -- n ) 2 PROP:RND% 0= if 0 else MANT then ;
+: SIGNED ( n -- n ) 2 PROP:RND% 0<> if negate then ;
+
+\ The largest |(va + sa*ea) * (vb + sb*eb) - q| over signs
+\ sa and sb.
+: CORNERS ( n n n n n -- n ) {: va:n ea:n vb:n eb:n q:n :}
+   va ea + vb eb + * q - abs
+   va ea + vb eb - * q - abs max
+   va ea - vb eb + * q - abs max
+   va ea - vb eb - * q - abs max ;
+
+\ op 0 adds, 1 subtracts, 2 multiplies.
+: BOUND-CASE ( n n n n n n n -- bool )
+   {: op:n va:n ea:n ka:n vb:n eb:n kb:n :}
+   s" op " op PROP:NOTE-N
+   s" va " va PROP:NOTE-N  s" ea " ea PROP:NOTE-N
+   s" ka " ka PROP:NOTE-N  s" vb " vb PROP:NOTE-N
+   s" eb " eb PROP:NOTE-N  s" kb " kb PROP:NOTE-N
+   va ka SCALED  ea ka SCALED  vb kb SCALED  eb kb SCALED
+   {: a:r xa:r b:r xb:r :}
+   op 0= if
+      a xa b xb FMATH:ADD-BOUND
+   else op 1 = if
+      a xa b xb FMATH:SUB-BOUND
+   else
+      a xa b xb FMATH:MUL-BOUND
+   then then {: r:r e:r :}
+   op 2 = if ka kb + else ka kb min then {: u:n :}
+   r u UNITS {: q:n ok:bool :}
+   op 2 = if
+      va ea vb eb q CORNERS
+   else
+      va ka u - lshift
+      vb kb u - lshift  op 1 = if negate then  +  q - abs
+      ea ka u - lshift +  eb kb u - lshift +
+   then
+   e u COVERS?  ok and ;
+
+\ Exponents within 30 of each other, half near the subnormal
+\ range; an error is zero half the time and an eighth of the
+\ sums cancel exactly.
+: BOUND-OK? ( -- bool )
+   3 PROP:RND% {: op:n :}
+   MANT SIGNED ERR MANT SIGNED ERR
+   {: va:n ea:n vb0:n eb:n :}
+   op 2 = if
+      2 PROP:RND% 0= if
+         1081 PROP:RND% 600 -  1081 PROP:RND% 600 -
+      else
+         71 PROP:RND% 570 -  141 PROP:RND% 1140 -  over -
+      then
+   else
+      2 PROP:RND% 0= if
+         2005 PROP:RND% 1044 -
+      else
+         45 PROP:RND% 1044 -
+      then
+      dup 61 PROP:RND% 30 - +
+   then {: ka:n kb0:n :}
+   op 2 < 8 PROP:RND% 7 = and {: cancel:bool :}
+   cancel if ka else kb0 then {: kb:n :}
+   cancel if op 0= if va negate else va then else vb0 then
+   {: vb:n :}
+   op va ea ka vb eb kb BOUND-CASE ;
+
+\ The product (2^30 - 1)^2 * 2^-1081 lies in the first
+\ normal binade, where only the rounding term covers its
+\ error.
 : ARITHMETIC-BOUNDS ( -- )
-   1.0 0.0 -53 F2-N 0.0 FMATH:ADD-BOUND
-      {: sum:r sum-error:r :}
-   sum 1.0 f= TTRUE
-   sum-error -53 F2-N f>= TTRUE
-   sum sum-error 1.0 0.0 FMATH:SUB-BOUND
-      {: cancelled:r cancel-error:r :}
-   cancelled 0.0 f= TTRUE
-   cancel-error -53 F2-N f>= TTRUE
-
-   -1.0 0.0 -53 F2-N 0.0 FMATH:SUB-BOUND
-      {: negative:r negative-error:r :}
-   negative -1.0 f= TTRUE
-   negative-error -53 F2-N f>= TTRUE
-
-   -2.0 0.25 -3.0 0.5 FMATH:MUL-BOUND
-      {: product:r product-error:r :}
-   product 6.0 f= TTRUE
-   product-error 1.875 f>= TTRUE  \ (-2.25)*(-3.5) = 7.875
-
-   0.0 1.0 0.0 -53 F2-N FMATH:ADD-BOUND
-      {: zero-sum:r sum-bound:r :}
-   zero-sum 0.0 f= TTRUE
-   sum-bound 1.0 f> TTRUE  \ real input error can be 1 + 2^-53
-
-   0.0 1.0 -52 F2-N f+ 0.0 1.0 -52 F2-N f+
-      FMATH:MUL-BOUND {: zero-product:r product-bound:r :}
-   zero-product 0.0 f= TTRUE
-   product-bound 1.0 -51 F2-N f+ f> TTRUE
-      \ (1 + 2^-52)^2 exceeds the rounded 1 + 2^-51
-
-   -1074 F2-N 0.0 0.5 0.0 FMATH:MUL-BOUND
-      {: under:r under-error:r :}
-   under 0.0 f= TTRUE
-   under-error -1074 F2-N f>= TTRUE
-   0.0 -1074 F2-N 0.0 0.5 FMATH:MUL-BOUND
-      {: uncertain-zero:r uncertain-error:r :}
-   uncertain-zero 0.0 f= TTRUE
-   uncertain-error -1074 F2-N f>= TTRUE ;
+   2 1073741823 0 -540 1073741823 0 -541 BOUND-CASE TTRUE
+   2000 BOUND-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED BOUND-RUN PROP-CONFIG:SEED !
+   BOUND-RUN [: BOUND-OK? ;] PROP:CHECK TTRUE ;
 
 : BAD-ADD-VALUE ( -- ) POS-INF 0.0 1.0 0.0 FMATH:ADD-BOUND 2drop ;
 : BAD-SUB-VALUE ( -- ) NAN 0.0 1.0 0.0 FMATH:SUB-BOUND 2drop ;

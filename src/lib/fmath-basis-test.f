@@ -1,8 +1,18 @@
-\ Observable exact basis maps, final rounding, and rejected domains.
+\ Observable exact basis maps, final rounding, and rejected
+\ domains. SCALE3 is checked against exact rationals: the
+\ frame is 2^a times an integer matrix M, entries in
+\ [-8, 8], with origin O*2^k; p is P*2^k and s is S*2^js,
+\ |O| and |P| below 2^20, |S| <= 16, js in [-8, 8]. With
+\ W = M diag(S) adj(M) (P - O), coordinate i is
+\ (O_i det M + W_i 2^js) / det M times 2^k, numerator and
+\ denominator integers below 2^53, so one IEEE division
+\ rounds it once. A singular M is rejected. Every case
+\ starts from scratch full of set bits.
 require src/lib/fmath.f
 require src/lib/test/assert.f
 require src/lib/fmath-basis.f
 require src/lib/ieee754.f
+require src/lib/property.f
 
 package FBASIS-TEST
 
@@ -76,19 +86,117 @@ FBASIS:WORK-CELLS SPAN-CELLS: WORK
    IEEE754:F64>BITS 0 T=
    IEEE754:F64>BITS 2 T= ;
 
-\ Each coordinate needs the original determinant after the prior quotient.
-: LARGE-COORDS ( -- )
-   IDENTITY
-   $4630000000000000 BITS dup dup FRAME
-   2.0 3.0 4.0 WORK FBASIS:SCALE3
-   IEEE754:F64>BITS $4650000000000000 T=
-   IEEE754:F64>BITS $4648000000000000 T=
-   IEEE754:F64>BITS $4640000000000000 T= ;
+create MAT 9 cells allot
+create ORIGIN 3 cells allot
+create POINT 3 cells allot
+create FACTOR 3 cells allot
+create ADJ 9 cells allot
+create VV 3 cells allot
+create WV 3 cells allot
+create INPUT 6 cells allot
+variable DET
+variable SHIFT
+variable UNIT
+TYPED-VARIABLE SCALE-RUN PROP:config
 
-: SINGULAR ( -- )
-   IDENTITY 0.0 10 SET
-   1.0 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3
-   drop drop drop ;
+: M@ ( n n -- n ) swap 3 * + cells MAT + @ ;
+: O@ ( n -- n ) cells ORIGIN + @ ;
+: P@ ( n -- n ) cells POINT + @ ;
+: S@ ( n -- n ) cells FACTOR + @ ;
+: ADJ@ ( n n -- n ) swap 3 * + cells ADJ + @ ;
+: V@ ( n -- n ) cells VV + @ ;
+: W@ ( n -- n ) cells WV + @ ;
+: IN ( n -- r ) cells INPUT + @ BITS ;
+: POW2 ( n -- r ) {: k:n :}
+   k -1022 < if
+      1 k 1074 + lshift
+   else
+      k 1023 + 52 lshift
+   then BITS ;
+: SCALED ( n n -- r ) {: v:n k:n :} v s>f k POW2 f* ;
+: SMALL ( n -- n )
+   1+ PROP:RND%  2 PROP:RND% 0<> if negate then ;
+: WIDE ( -- n )
+   1 21 PROP:RND% lshift PROP:RND%
+   2 PROP:RND% 0<> if negate then ;
+: CALL ( -- r r r )
+   0 IN 1 IN 2 IN FRAME 3 IN 4 IN 5 IN WORK FBASIS:SCALE3 ;
+
+: DETERMINANT ( -- n )
+   0 0 M@  1 1 M@ 2 2 M@ *  1 2 M@ 2 1 M@ * -  *
+   0 1 M@  1 0 M@ 2 2 M@ *  1 2 M@ 2 0 M@ * -  * -
+   0 2 M@  1 0 M@ 2 1 M@ *  1 1 M@ 2 0 M@ * -  * + ;
+
+\ adj(M)[r][c] by the cyclic cofactor formula.
+: ADJUGATE ( -- )
+   3 0 ?do 3 0 ?do
+      j {: r:n :} i {: c:n :}
+      c 1+ 3 mod r 1+ 3 mod M@
+      c 2 + 3 mod r 2 + 3 mod M@ *
+      c 1+ 3 mod r 2 + 3 mod M@
+      c 2 + 3 mod r 1+ 3 mod M@ * -
+      r 3 * c + cells ADJ + !
+   loop loop ;
+
+\ W = M diag(S) adj(M) (P - O).
+: MAP ( -- )
+   ADJUGATE
+   3 0 ?do
+      0  3 0 ?do  j i ADJ@  i P@ i O@ -  * +  loop
+      i S@ *  i cells VV + !
+   loop
+   3 0 ?do
+      0  3 0 ?do  j i M@ i V@ * +  loop  i cells WV + !
+   loop ;
+
+: WANT ( n -- r ) {: i:n :}
+   i O@ DET @ * {: od:n :}
+   SHIFT @ 0< if
+      od SHIFT @ negate lshift  i W@ +
+      DET @ SHIFT @ negate lshift
+   else
+      i W@ SHIFT @ lshift  od +  DET @
+   then {: x:n y:n :}
+   x s>f y s>f f/  UNIT @ POW2 f* ;
+
+: DRAW ( -- )
+   2094 PROP:RND% 1074 - {: a:n :}
+   1961 PROP:RND% 1000 - UNIT !
+   8 SMALL SHIFT !
+   9 0 ?do 8 SMALL i cells MAT + ! loop
+   3 0 ?do
+      WIDE i cells ORIGIN + !  WIDE i cells POINT + !
+      16 SMALL i cells FACTOR + !
+   loop
+   s" a " a PROP:NOTE-N  s" unit " UNIT @ PROP:NOTE-N
+   s" shift " SHIFT @ PROP:NOTE-N
+   3 0 ?do 3 0 ?do s" m " j i M@ PROP:NOTE-N loop loop
+   3 0 ?do
+      s" o " i O@ PROP:NOTE-N  s" p " i P@ PROP:NOTE-N
+      s" s " i S@ PROP:NOTE-N
+   loop
+   3 0 ?do
+      3 0 ?do j i M@ a SCALED  j 4 * i + SET loop
+      i O@ UNIT @ SCALED  i 4 * 3 + SET
+      i P@ UNIT @ SCALED IEEE754:F64>BITS  i cells INPUT + !
+      i S@ SHIFT @ SCALED IEEE754:F64>BITS
+      i 3 + cells INPUT + !
+   loop
+   FBASIS:WORK-CELLS 0 ?do -1 WORK i SPAN:CELL! loop ;
+
+: SCALE-OK? ( -- bool )
+   DRAW DETERMINANT DET !
+   DET @ 0= if
+      [: CALL drop drop drop ;] catch FMATH:E-DOMAIN = exit
+   then
+   MAP CALL {: x:r y:r z:r :}
+   x 0 WANT f=  y 1 WANT f= and  z 2 WANT f= and ;
+
+: SCALE-PROPERTY ( -- )
+   500 SCALE-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED SCALE-RUN PROP-CONFIG:SEED !
+   SCALE-RUN [: SCALE-OK? ;] PROP:CHECK TTRUE ;
+
 : NONFINITE ( -- )
    IDENTITY $7FF0000000000000 BITS 0 SET
    1.0 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3
@@ -103,7 +211,6 @@ FBASIS:WORK-CELLS SPAN-CELLS: WORK
    1.0 1.0 1.0 WORK FBASIS:SCALE3 drop drop drop ;
 
 : REJECTIONS ( -- )
-   [: SINGULAR ;] FMATH:E-DOMAIN TTHROWSQ
    [: NONFINITE ;] FMATH:E-DOMAIN TTHROWSQ
    [: OVERFLOW ;] FMATH:E-OUTPUT TTHROWSQ
    [: ALIAS ;] FMATH:E-DOMAIN TTHROWSQ
@@ -111,8 +218,10 @@ FBASIS:WORK-CELLS SPAN-CELLS: WORK
 
 public
 : RUN ( -- )
+   T-RESET
    TINY-AND-PIVOT ROTATED-AXIS UNDERFLOW-RECOVERY SUBNORMAL-TIE
-   LARGE-COORDS REJECTIONS ;
+   SCALE-PROPERTY REJECTIONS
+   T-REPORT ;
 
 ;package
 

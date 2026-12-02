@@ -194,6 +194,11 @@ public
 : NOTE ( str -- )
    NOTED VEC:APPEND ;
 
+\ Notes "label n; ".
+: NOTE-N ( str n -- )
+   {: label:str n:n :}
+   label NOTE  n FMT:INT$ NOTE  s" ; " NOTE ;
+
 private
 
 : FAILS? ( [ -- bool ] -- bool )

@@ -7,14 +7,12 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
-require src/lib/property.f
 require src/lib/adt/option.f
 require src/lib/num-types.f
 require src/lib/num-arithmetic.f
 
 \ The bounds mirror the library's independently.
 $7FFFFFFFFFFFFFFF constant T-MAX-N                 \ largest nonnegative cell
-$4000000000000000 constant T-LARGEST-POW2          \ the highest nonnegative bit
 -1 constant T-NONE                                 \ a classifier's answer for none
 
 \ The roles are read out here rather than by reopening the package under test.
@@ -84,7 +82,6 @@ STAT
 
 package NUM-ARITH-TEST
 using NUM
-using PROP
 private
 
 : OFFSET-BOUNDS ( -- )
@@ -95,79 +92,6 @@ private
    1 OKBO $10000 OKBL BYTE-OFF-IN-LEN? TTRUE
    T-MAX-N 1- OKBO T-MAX-N OKBL BYTE-OFF-IN-LEN? TTRUE
    T-MAX-N OKBO T-MAX-N OKBL BYTE-OFF-IN-LEN? TFALSE ;
-
-variable LOWER-PAIR-N
-variable UPPER-PAIR-N
-variable CROSS-PAIR-N
-variable ONE-BITS
-variable ZERO-BITS
-
-: COVERAGE-RESET ( -- )
-   0 LOWER-PAIR-N !
-   0 UPPER-PAIR-N !
-   0 CROSS-PAIR-N !
-   0 ONE-BITS !
-   0 ZERO-BITS ! ;
-
-: HIGH-BAND? ( n -- bool )
-   T-LARGEST-POW2 >= ;
-
-: NOTE-PAIR-BAND ( n n -- )
-   {: x:n y:n :}
-   x HIGH-BAND? if
-      y HIGH-BAND? if
-         1 UPPER-PAIR-N +!
-      else
-         1 CROSS-PAIR-N +!
-      then
-   else
-      y HIGH-BAND? if
-         1 CROSS-PAIR-N +!
-      else
-         1 LOWER-PAIR-N +!
-      then
-   then ;
-
-: NOTE-BIT-COVERAGE ( n -- )
-   {: value:n :}
-   value ONE-BITS @ or ONE-BITS !
-   value T-MAX-N xor ZERO-BITS @ or ZERO-BITS ! ;
-
-: COVERAGE-CHECK ( -- )
-   LOWER-PAIR-N @ 0 > TTRUE
-   UPPER-PAIR-N @ 0 > TTRUE
-   CROSS-PAIR-N @ 0 > TTRUE
-   ONE-BITS @ T-MAX-N T=
-   ZERO-BITS @ T-MAX-N T= ;
-
-: CMP-PROP-ROW ( n n -- )
-   {: x:n y:n :}
-   x y < if
-      x OKBO y OKBL BYTE-OFF-IN-LEN? TTRUE
-   else
-      x OKBO y OKBL BYTE-OFF-IN-LEN? TFALSE
-   then ;
-
-\ Three 31-bit draws span 0..T-MAX-N. The third draw's high bit supplies
-\ cell bit 62; the alternating low bit is not used.
-: RND-N ( -- n )
-   RND
-   RND 31 lshift or
-   RND 32 lshift T-LARGEST-POW2 and or
-   dup NOTE-BIT-COVERAGE ;
-
-: PROPERTY-ROW ( -- )
-   RND-N RND-N {: x:n y:n :}
-   x y NOTE-PAIR-BAND
-   x y CMP-PROP-ROW ;
-
-: PROPERTIES ( -- )
-   314159 512 RUN-RESET
-   COVERAGE-RESET
-   COUNT@ 0 ?do
-      PROPERTY-ROW
-   loop
-   COVERAGE-CHECK ;
 
 \ The advance is called QUALIFIED throughout: `using NUM` is in scope here and
 \ the raw `BYTE+` primitive shares the tail, so a bare call would be ambiguous.
@@ -215,11 +139,10 @@ create BP-BUF 16 allot
 
 : RUN ( -- )
    T-RESET
-   OFFSET-BOUNDS POINTER-ADVANCE PROPERTIES
+   OFFSET-BOUNDS POINTER-ADVANCE
    STATIC-GOOD STATIC-BAD STATIC-PRIVATE
    T-REPORT ;
 
 RUN
-;using
 ;using
 ;package

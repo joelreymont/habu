@@ -1,4 +1,8 @@
 \ byte-buffer-test.f - focused tests for the owned growable byte buffer.
+\ The property drives BUFT-PROP-BUF through random
+\ operations beside a model of its bytes, length and
+\ capacity; lengths reach four pages, so blocks cross from
+\ the heap to a mapping and back.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -10,14 +14,10 @@ require src/lib/property.f
 
 create BUFT-BUF BUF:HDR-BYTES allot
 create BUFT-REL-BUF BUF:HDR-BYTES allot
-create BUFT-BIG-BUF BUF:HDR-BYTES allot
 create BUFT-EMPTY-BUF BUF:HDR-BYTES allot
-create BUFT-NEW-BUF BUF:HDR-BYTES allot
-create BUFT-CHUNK 1024 allot
-create BUFT-REF 4096 allot
+create BUFT-PROP-BUF BUF:HDR-BYTES allot
 
 32 constant BUFT-CAP0
-2097152 constant BUFT-BIG-N
 STACK-ABI:PAGE-BYTES constant BUFT-PAGE      \ the smallest capacity BUF maps
 100 constant BUFT-SMALL-N
 16 constant BUFT-SMALL-CAP
@@ -41,46 +41,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
 : BUFT-FRESH ( n -- )  BUFT-BUF BUF:DISPOSE  BUFT-BUF swap BUF:N>BLEN BUF:INIT ;
 : BUFT-REL-INIT ( n -- )  BUFT-REL-BUF BUF:DISPOSE  BUFT-REL-BUF swap BUF:N>BLEN BUF:INIT ;
 
-: BUFT-GROW ( -- )
-   2 BUFT-FRESH
-   BUFT-BUF BUFT-TLEN 0 T=
-   BUFT-BUF BUFT-TCAP 2 T=
-   65 BUFT-BUF BUF:APPEND-BYTE
-   66 BUFT-BUF BUF:APPEND-BYTE                 \ 'B' fills the 2-byte cap
-   67 BUFT-BUF BUF:APPEND-BYTE                 \ 'C' grows (2 -> 4)
-   BUFT-BUF BUFT-TLEN 3 T=
-   BUFT-BUF BUFT-TCAP 4 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" ABC" T$= ;
-
-: BUFT-APPEND-SPAN ( -- )
-   4 BUFT-FRESH
-   s" ab" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   s" cdef" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN    \ 2+4 = 6 > 4: grows to 8
-   BUFT-BUF BUFT-TLEN 6 T=
-   BUFT-BUF BUFT-TCAP 8 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abcdef" T$= ;
-
-\ A borrowed source can be this buffer's own active prefix or a substring.
-\ Growth must keep that source's block until the append has copied its bytes.
-: BUFT-APPEND-SELF ( -- )
-   64 BUFT-FRESH
-   s" 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-   BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str
-   s" 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-   T$=
-   8 BUFT-FRESH
-   s" abcd" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abcdabcd" T$= ;
-
-: BUFT-APPEND-PART ( -- )
-   8 BUFT-FRESH
-   s" abcdefgh" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ drop 2 + 3 BUF:N>BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abcdefghcde" T$= ;
-
 \ Reacquire the active span after growth; stored row offsets remain valid.
 : BUFT-CONTENT ( -- )
    8 BUFT-FRESH
@@ -92,80 +52,10 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    s" defghijk" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
    BUFT-BUF BUF:SPAN off len SPAN:SUB SPAN:$ s" bc" T$= ;
 
-: BUFT-RESERVE ( -- )
-   4 BUFT-FRESH
-   s" xy" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF 100 BUF:N>BLEN BUF:RESERVE            \ exact: cap becomes 100, not doubled
-   BUFT-BUF BUFT-TCAP 100 T=
-   BUFT-BUF BUFT-TLEN 2 T=
-   BUFT-BUF 50 BUF:N>BLEN BUF:RESERVE            \ 50 <= 100: no-op
-   BUFT-BUF BUFT-TCAP 100 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" xy" T$= ;
-
-: BUFT-RESET ( -- )
-   BUFT-BUF BUF:DISPOSE
-   BUFT-BUF 16 BUF:N>BLEN BUF:RESET
-   BUFT-BUF BUFT-TCAP 16 T=
-   BUFT-BUF BUFT-TLEN 0 T=
-   BUFT-BUF 100 BUF:N>BLEN BUF:RESERVE
-   s" xy" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF 16 BUF:N>BLEN BUF:RESET
-   BUFT-BUF BUFT-TLEN 0 T=
-   BUFT-BUF BUFT-TCAP 100 T=
-   s" xy" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF 200 BUF:N>BLEN BUF:RESET
-   BUFT-BUF BUFT-TLEN 0 T=
-   BUFT-BUF BUFT-TCAP 200 T= ;
-
-\ RESIZE sets the capacity exactly, either way, and keeps the active bytes.
-: BUFT-RESIZE ( -- )
-   4 BUFT-FRESH
-   s" xy" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF 100 BUF:N>BLEN BUF:RESIZE
-   BUFT-BUF BUFT-TCAP 100 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" xy" T$=
-   BUFT-BUF BUF:CLEAR
-   BUFT-BUF 16 BUF:N>BLEN BUF:RESIZE
-   BUFT-BUF BUFT-TCAP 16 T=
-   BUFT-BUF BUFT-TLEN 0 T=
-   s" ab" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" ab" T$= ;
-
-: BUFT-ENSURE ( -- )
-   8 BUFT-FRESH
-   s" abc" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   BUFT-BUF 9 BUF:N>BLEN BUF:ENSURE
-   BUFT-BUF BUFT-TCAP 16 T=
-   BUFT-BUF BUFT-TLEN 3 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abc" T$= ;
-
-: BUFT-GROW-TAIL ( -- )
-   4 BUFT-FRESH
-   BUFT-BUF 3 BUF:N>BLEN BUF:GROW {: s :}
-   s SPAN:LEN 3 T=
-   s SPAN:$ STR:DATA BUFT-BUF BUF:SPAN$ drop = TTRUE
-   s" abc" s SPAN:COPY
-   BUFT-BUF 2 BUF:N>BLEN BUF:GROW {: t :}       \ 3+2 = 5 > 4: doubles to 8
-   BUFT-BUF BUFT-TCAP 8 T=
-   BUFT-BUF BUFT-TLEN 5 T=
-   t SPAN:LEN 2 T=
-   t SPAN:$ STR:DATA BUFT-BUF BUF:SPAN$ drop 3 + = TTRUE
-   s" de" t SPAN:COPY
-   BUFT-BUF 0 BUF:N>BLEN BUF:GROW SPAN:LEN 0 T=  \ zero keeps the capacity
-   BUFT-BUF BUFT-TCAP 8 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abcde" T$= ;
-
 : BUFT-GROW-TAIL-OVERFLOW ( -- )
    2 BUFT-FRESH
    65 BUFT-BUF BUF:APPEND-BYTE
    BUFT-BUF MEM-MAX-N BUF:N>BLEN BUF:GROW SPAN:LEN drop ;
-
-: BUFT-REPLACE ( -- )
-   8 BUFT-FRESH
-   s" hi" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
-   s" replacement" BUFT-BLEN BUFT-BUF BUF:REPLACE
-   BUFT-BUF BUFT-TLEN 11 T=
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" replacement" T$= ;
 
 : BUFT-CLEAR ( -- )
    8 BUFT-FRESH
@@ -282,11 +172,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    BUFT-EMPTY-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abc" T$=
    BUFT-EMPTY-BUF BUF:DISPOSE ;
 
-: BUFT-APPEND-NEW ( -- )
-   s" abc" BUFT-BLEN BUFT-NEW-BUF BUF:APPEND-SPAN
-   BUFT-NEW-BUF BUF:SPAN$ BUFT-BL>RAW >str s" abc" T$=
-   BUFT-NEW-BUF BUF:DISPOSE ;
-
 : BUFT-GROW-FAIL-ATOMIC ( -- )
    BUFT-CAP0 BUFT-REL-INIT
    s" keep" BUFT-BLEN BUFT-REL-BUF BUF:APPEND-SPAN
@@ -302,19 +187,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    2 BUFT-FRESH
    65 BUFT-BUF BUF:APPEND-BYTE
    s" x" STR:DATA MEM-MAX-N BUF:N>BLEN BUFT-BUF BUF:APPEND-SPAN ;  \ 1 + MAX-BYTES wraps below zero
-
-: BUFT-CHUNK-FILL ( -- )
-   1024 0 ?do  i 255 and  BUFT-CHUNK i +  c!  loop ;
-: BUFT-BIG-FILL ( -- )
-   BUFT-BIG-BUF 16 BUF:N>BLEN BUF:INIT
-   BUFT-CHUNK-FILL
-   2048 0 ?do  BUFT-CHUNK 1024 BUF:N>BLEN BUFT-BIG-BUF BUF:APPEND-SPAN  loop
-   BUFT-BIG-BUF BUFT-TLEN BUFT-BIG-N T=
-   BUFT-BIG-BUF BUFT-TCAP BUFT-PAGE > TTRUE                      \ grew from a heap block to a mapping
-   BUFT-BIG-BUF BUF:SPAN$ BUFT-BL>RAW {: data:^ len:n :}
-   len BUFT-BIG-N T=
-   0 len 0 ?do  data i + c@ i 255 and <> if 1 + then  loop  0 T=
-   BUFT-BIG-BUF BUF:DISPOSE ;
 
 : BUFT-SMALL-AT ( n -- ^u8 )  BUF:HDR-BYTES * BUFT-SMALL + ;
 
@@ -347,47 +219,200 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    0 BUFT-SMALL-N 0 ?do  i BUFT-BASE-NEW? if 1 + then  loop
    16 <= TTRUE ;
 
-: BUFT-PROP ( -- )
-   16 BUFT-FRESH
-   7 256 PROP:RUN-RESET
-   PROP:COUNT@ 0 ?do
-      256 PROP:RND% {: b:n :}
-      b  BUFT-REF i +  c!
-      b BUFT-BUF BUF:APPEND-BYTE
-      i 1 + BUFT-BUF BUFT-TLEN T=
-      BUFT-BUF BUFT-TCAP  BUFT-BUF BUFT-TLEN  >= TTRUE
+BUFT-PAGE 4 * constant BUFT-MOST
+200 constant BUFT-CASES
+\ BUFT-MOST source bytes
+PTR-VARIABLE BUFT-POOL-P
+\ BUFT-MOST bytes, the model's content
+PTR-VARIABLE BUFT-MODEL-P
+variable BUFT-M-LEN
+variable BUFT-M-CAP
+\ The last GROW answered a span as long as it was asked.
+TYPED-VARIABLE BUFT-GROW-OK bool
+TYPED-VARIABLE BUFT-PROP-RUN PROP:config
+
+: BUFT-POOL ( -- ^u8 ) BUFT-POOL-P @ ;
+: BUFT-MODEL ( -- ^u8 ) BUFT-MODEL-P @ ;
+: BUFT-ROOM ( -- n ) BUFT-MOST BUFT-M-LEN @ - ;
+
+\ A length on a log scale, so most draws are short and a few
+\ span pages.
+: BUFT-SIZE ( n -- n ) {: most:n :}
+   19 PROP:RND% {: k:n :}
+   1 k lshift PROP:RND% most min ;
+
+: BUFT-POOL-AT ( n -- ^u8 ) {: u:n :}
+   BUFT-MOST u - 1+ PROP:RND% BUFT-POOL + ;
+
+\ Capacity after a need: ENSURE, GROW and appends double
+\ from a nonzero capacity until it holds the need; a header
+\ with no block takes the need.
+: BUFT-M-NEED ( n -- ) {: need:n :}
+   need BUFT-M-CAP @ <= if exit then
+   BUFT-M-CAP @ 0= if need BUFT-M-CAP ! exit then
+   BUFT-M-CAP @ begin dup need < while 2 * repeat
+   BUFT-M-CAP ! ;
+
+: BUFT-M-RESERVE ( n -- ) BUFT-M-CAP @ max BUFT-M-CAP ! ;
+
+: BUFT-M-APPEND ( ^u8 n -- ) {: src:^ u:n :}
+   BUFT-M-LEN @ u + BUFT-M-NEED
+   src BUFT-MODEL BUFT-M-LEN @ + u BYTE-COPY
+   u BUFT-M-LEN +! ;
+
+: BUFT-DO-BYTE ( -- )
+   256 PROP:RND% {: b:n :}
+   s" byte " b PROP:NOTE-N
+   BUFT-ROOM 0= if exit then
+   b BUFT-PROP-BUF BUF:APPEND-BYTE
+   BUFT-M-LEN @ 1+ BUFT-M-NEED
+   b BUFT-MODEL BUFT-M-LEN @ + c!
+   1 BUFT-M-LEN +! ;
+
+: BUFT-DO-APPEND ( -- )
+   BUFT-ROOM BUFT-SIZE {: u:n :}
+   u BUFT-POOL-AT {: src:^ :}
+   s" append " u PROP:NOTE-N
+   src u BUF:N>BLEN BUFT-PROP-BUF BUF:APPEND-SPAN
+   src u BUFT-M-APPEND ;
+
+\ The source is the buffer's own bytes, which growth moves.
+: BUFT-DO-SELF ( -- )
+   BUFT-M-LEN @ 1+ PROP:RND% {: at:n :}
+   BUFT-M-LEN @ at -  BUFT-ROOM min  1+ PROP:RND% {: u:n :}
+   s" self from " at PROP:NOTE-N  s" self " u PROP:NOTE-N
+   BUFT-PROP-BUF BUF:SPAN$ drop at + u BUF:N>BLEN
+   BUFT-PROP-BUF BUF:APPEND-SPAN
+   BUFT-MODEL at + u BUFT-M-APPEND ;
+
+: BUFT-DO-GROW ( -- )
+   BUFT-ROOM BUFT-SIZE {: u:n :}
+   u BUFT-POOL-AT {: src:^ :}
+   s" grow " u PROP:NOTE-N
+   BUFT-PROP-BUF u BUF:N>BLEN BUF:GROW {: s :}
+   s SPAN:LEN u = BUFT-GROW-OK !
+   src u >str s SPAN:COPY
+   src u BUFT-M-APPEND ;
+
+: BUFT-DO-RESERVE ( -- )
+   BUFT-MOST BUFT-SIZE {: n:n :}
+   s" reserve " n PROP:NOTE-N
+   BUFT-PROP-BUF n BUF:N>BLEN BUF:RESERVE
+   n BUFT-M-RESERVE ;
+
+\ Half the needs are the capacity times a power of two,
+\ where doubling stops.
+: BUFT-DO-ENSURE ( -- )
+   2 PROP:RND% 0= if
+      BUFT-MOST BUFT-SIZE
+   else
+      BUFT-M-CAP @ 4 PROP:RND% lshift
+   then
+   {: n:n :}
+   s" ensure " n PROP:NOTE-N
+   BUFT-PROP-BUF n BUF:N>BLEN BUF:ENSURE
+   n BUFT-M-NEED ;
+
+: BUFT-DO-RESIZE ( -- )
+   BUFT-ROOM BUFT-SIZE BUFT-M-LEN @ + 1 max {: n:n :}
+   s" resize " n PROP:NOTE-N
+   BUFT-PROP-BUF n BUF:N>BLEN BUF:RESIZE
+   n BUFT-M-CAP ! ;
+
+: BUFT-DO-CLEAR ( -- )
+   s" clear; " PROP:NOTE
+   BUFT-PROP-BUF BUF:CLEAR
+   0 BUFT-M-LEN ! ;
+
+: BUFT-DO-REPLACE ( -- )
+   BUFT-MOST BUFT-SIZE {: u:n :}
+   u BUFT-POOL-AT {: src:^ :}
+   s" replace " u PROP:NOTE-N
+   src u BUF:N>BLEN BUFT-PROP-BUF BUF:REPLACE
+   u BUFT-M-RESERVE
+   src BUFT-MODEL u BYTE-COPY
+   u BUFT-M-LEN ! ;
+
+: BUFT-DO-DISPOSE ( -- )
+   s" dispose; " PROP:NOTE
+   BUFT-PROP-BUF BUF:DISPOSE
+   0 BUFT-M-LEN !  0 BUFT-M-CAP ! ;
+
+: BUFT-DO-CUT ( -- )
+   BUFT-M-LEN @ 1+ PROP:RND% {: n:n :}
+   s" length " n PROP:NOTE-N
+   n BUF:N>BLEN BUFT-PROP-BUF BUF:LEN!
+   n BUFT-M-LEN ! ;
+
+: BUFT-DO-RESET ( -- )
+   BUFT-MOST BUFT-SIZE {: n:n :}
+   s" reset " n PROP:NOTE-N
+   BUFT-PROP-BUF n BUF:N>BLEN BUF:RESET
+   0 BUFT-M-LEN !  n BUFT-M-RESERVE ;
+
+: BUFT-OP ( -- )
+   12 PROP:RND% {: op:n :}
+   op 0 = if BUFT-DO-BYTE exit then
+   op 1 = if BUFT-DO-APPEND exit then
+   op 2 = if BUFT-DO-SELF exit then
+   op 3 = if BUFT-DO-GROW exit then
+   op 4 = if BUFT-DO-RESERVE exit then
+   op 5 = if BUFT-DO-ENSURE exit then
+   op 6 = if BUFT-DO-RESIZE exit then
+   op 7 = if BUFT-DO-CLEAR exit then
+   op 8 = if BUFT-DO-REPLACE exit then
+   op 9 = if BUFT-DO-DISPOSE exit then
+   op 10 = if BUFT-DO-CUT exit then
+   BUFT-DO-RESET ;
+
+: BUFT-SAME? ( -- bool )
+   BUFT-PROP-BUF BUFT-TLEN BUFT-M-LEN @ =
+   BUFT-PROP-BUF BUFT-TCAP BUFT-M-CAP @ = and
+   BUFT-GROW-OK @ and  dup 0= if exit then drop
+   BUFT-PROP-BUF BUF:SPAN$ BUFT-BL>RAW >str
+   BUFT-MODEL BUFT-M-LEN @ >str  STR:= ;
+
+\ A case opens on a header with no block, or one INIT gave a
+\ drawn capacity.
+: BUFT-START ( -- )
+   BUFT-PROP-BUF BUF:DISPOSE  0 BUFT-M-LEN !  0 BUFT-M-CAP !
+   true BUFT-GROW-OK !
+   2 PROP:RND% 0= if exit then
+   BUFT-MOST BUFT-SIZE 1 max {: cap:n :}
+   s" init " cap PROP:NOTE-N
+   BUFT-PROP-BUF cap BUF:N>BLEN BUF:INIT
+   cap BUFT-M-CAP ! ;
+
+: BUFT-MODEL-OK? ( -- bool )
+   BUFT-START
+   begin 24 PROP:RND% 0<> while
+      BUFT-OP  BUFT-SAME? 0= if false exit then
+   repeat true ;
+
+: BUFT-RELEASE ( ^u8 -- )
+   BUFT-MOST MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+: BUFT-PROPERTY ( -- )
+   BUFT-MOST MEM-ALLOC-BYTES drop BUFT-POOL-P !
+   BUFT-MOST MEM-ALLOC-BYTES drop BUFT-MODEL-P !
+   BUFT-MOST 0 ?do
+      i 7 *  i 9 rshift +  255 and  BUFT-POOL i + c!
    loop
-   BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str  BUFT-REF PROP:COUNT@ >str  T$= ;
+   BUFT-CASES BUFT-PROP-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED BUFT-PROP-RUN PROP-CONFIG:SEED !
+   BUFT-PROP-RUN [: BUFT-MODEL-OK? ;] PROP:CHECK TTRUE
+   BUFT-PROP-BUF BUF:DISPOSE
+   BUFT-POOL BUFT-RELEASE  BUFT-MODEL BUFT-RELEASE ;
 
 : BUFT-RUN ( -- )
    T-RESET
    s" shared byte-length conversions admit zero and the full nonnegative range" T-LABEL
    0 BUF:N>BLEN BUF:BLEN>N 0 T=
    MEM-MAX-N BUF:N>BLEN BUF:BLEN>N MEM-MAX-N T=
-   s" a byte appended past the capacity doubles it and keeps the bytes" T-LABEL
-   BUFT-GROW
-   s" a span appended past the capacity grows it to fit" T-LABEL
-   BUFT-APPEND-SPAN
-   s" the buffer's own content appends to itself across growth" T-LABEL
-   BUFT-APPEND-SELF
-   s" part of the buffer's own content appends to itself" T-LABEL
-   BUFT-APPEND-PART
    s" a range past the length is rejected, and offsets saved before growth stay valid" T-LABEL
    BUFT-CONTENT
-   s" reserve sets the capacity exactly and never shrinks it" T-LABEL
-   BUFT-RESERVE
-   s" reset empties the buffer and only ever raises its capacity" T-LABEL
-   BUFT-RESET
-   s" resize sets the capacity exactly either way and keeps the bytes" T-LABEL
-   BUFT-RESIZE
    s" resize to zero capacity is rejected" T-LABEL
    [: BUFT-BUF 0 BUF:N>BLEN BUF:RESIZE ;] E-BUF-CAPACITY TTHROWSQ
-   s" ensure past the capacity doubles it and keeps the bytes" T-LABEL
-   BUFT-ENSURE
-   s" grow hands back the new tail, doubling the capacity when it must" T-LABEL
-   BUFT-GROW-TAIL
-   s" replace swaps the whole content for a longer text" T-LABEL
-   BUFT-REPLACE
    s" clear empties the buffer and keeps its capacity and block" T-LABEL
    BUFT-CLEAR
    s" wipe zeroes the whole capacity, and a disposed buffer wipes as empty" T-LABEL
@@ -410,8 +435,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    BUFT-SMALL-REUSE
    s" a fresh or disposed header stays empty through reset to zero and dispose, and an append makes its block" T-LABEL
    [: BUFT-EMPTY ;] catch 0 T=
-   s" a span appended to a header never initialised grows it to fit" T-LABEL
-   BUFT-APPEND-NEW
    s" a failed growth leaves the buffer as it was" T-LABEL
    BUFT-GROW-FAIL-ATOMIC
    s" init with zero capacity is rejected" T-LABEL
@@ -423,10 +446,8 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    s" a rejected grow leaves the length where it was" T-LABEL
    BUFT-BUF BUF:SPAN$ BUFT-BL>RAW >str s" A" T$=
    BUFT-REL-BUF BUF:DISPOSE
-   s" two megabytes appended in chunks grow from a heap block to a mapping and keep every byte" T-LABEL
-   BUFT-BIG-FILL
-   s" random bytes appended one at a time keep their order" T-LABEL
-   BUFT-PROP
+   s" a buffer matches its model through random operations across a page" T-LABEL
+   BUFT-PROPERTY
    s" init and append-span accept a typed byte length" T-LABEL
    s" BOK-INIT ( ^a NUM:byte-len -- ) BUF:INIT" CHECK-QUIET-CANDIDATE! -1 T=
    s" BOK-SPAN ( ^u8 NUM:byte-len ^a -- ) BUF:APPEND-SPAN" CHECK-QUIET-CANDIDATE! -1 T=

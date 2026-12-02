@@ -4,6 +4,7 @@ require src/arch/tic6x/sim.f
 require src/arch/tic6x/eabi.f
 require src/lib/ieee754.f
 require src/lib/fmt.f                        \ FMT:.INT - one-line number text
+require src/lib/property.f
 
 package C6XEABI-TEST
 private
@@ -195,16 +196,8 @@ variable SWEEP-OK
 
 \ ---- float32 division against the host's IEEE arithmetic --------------------------
 
-40 constant FLOAT-COUNT
-create FLOATS
-   $00000000 , $80000000 , $00000001 , $80000001 , $00000002 , $007FFFFF , $00800000 , $00400000 ,
-   $3F800000 , $40000000 , $40400000 , $3DCCCCCD , $3EAAAAAB , $40E00000 , $0DA24260 , $7149F2CA ,
-   $7F7FFFFF , $7F800000 , $FF800000 , $7FC00000 , $7F800001 , $FFC00001 , $12345678 , $40490FDB ,
-   $C2F6E979 , $5F3759DF , $33800000 , $4B800000 , $7E000000 , $01000000 , $BF800000 , $C0000000 ,
-   $3F7FFFFF , $3F800001 , $34000000 , $4F000000 , $00000003 , $807FFFFF , $7F000000 , $00FFFFFF ,
 variable EXPECTED-BITS
 
-: FLOAT ( n -- n ) cells FLOATS + @ ;
 : F-EXPONENT ( n -- n ) 23 rshift 255 and ;
 : F-FRACTION ( n -- n ) $7FFFFF and ;
 : NAN? ( n -- bool ) dup F-EXPONENT 255 = swap F-FRACTION 0 <> and ;
@@ -255,31 +248,71 @@ variable NORMAL-SHIFT
    y INF? x ZERO? or if sign exit then
    x F32>R y F32>R f/ R>F32 ;
 
+\ Exponents at the low edge, the top or the bias; fractions
+\ small, near all ones, of three top bits (exact quotients)
+\ or random (every normalising shift).
+: EXPONENT ( n -- n ) {: top:n :}
+   4 PROP:RND% {: c:n :}
+   c 0= if 3 PROP:RND% exit then
+   c 1 = if top 3 PROP:RND% - exit then
+   c 2 = if 3 PROP:RND% top 2 / + exit then
+   top 1+ PROP:RND% ;
+\ Uniform below 2^w, w <= 52.
+: BELOW ( n -- n ) {: w:n :}
+   w 26 <= if 1 w lshift PROP:RND% exit then
+   1 26 lshift PROP:RND% w 26 - lshift
+   1 w 26 - lshift PROP:RND% or ;
+: FRACTION ( n -- n ) {: bits:n :}
+   5 PROP:RND% {: c:n :}
+   c 0= if 0 exit then
+   c 1 = if 2 PROP:RND% 1+ exit then
+   c 2 = if 1 bits lshift 1- 3 PROP:RND% - exit then
+   c 3 = if 8 PROP:RND% bits 3 - lshift exit then
+   bits 1+ PROP:RND% BELOW ;
+\ y's exponent independent of x's, or placed so the
+\ quotient's biased exponent lies in [-61, 2], across the
+\ subnormal range, or near overflow.
+: DIVISOR-EXPONENT ( n n -- n ) {: ex:n top:n :}
+   4 PROP:RND% {: c:n :}
+   c 1 = if
+      ex top 2 / + 64 PROP:RND% + 2 - top min 0 max exit
+   then
+   c 2 = if
+      ex top 2 / - 4 PROP:RND% + top min 0 max exit
+   then
+   top EXPONENT ;
+\ x and y of a format with an exponent field below top + 1
+\ and bits of fraction.
+: OPERANDS ( n n -- n n ) {: top:n bits:n :}
+   bits 23 = if 31 else 63 then {: sign:n :}
+   top EXPONENT {: ex:n :}
+   2 PROP:RND% sign lshift  ex bits lshift or
+   bits FRACTION or
+   2 PROP:RND% sign lshift
+   ex top DIVISOR-EXPONENT bits lshift or
+   bits FRACTION or ;
+: NOTE-OPERANDS ( n n n -- ) {: x:n y:n digits:n :}
+   s" x=$" PROP:NOTE x digits FMT:HEX-WIDTH$ PROP:NOTE
+   s"  y=$" PROP:NOTE y digits FMT:HEX-WIDTH$ PROP:NOTE ;
+
+4000 constant FLOAT-CASES-N
+TYPED-VARIABLE FLOAT-RUN PROP:config
+
+: DIVF-OK? ( -- bool )
+   255 23 OPERANDS {: x:n y:n :}
+   x y 8 NOTE-OPERANDS
+   x y CALL-HELPER
+   4 A@ x y DIVF-ORACLE = UNTOUCHED? and ;
+
 : FLOAT-CASES ( -- )
+   FLOAT-CASES-N FLOAT-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED FLOAT-RUN PROP-CONFIG:SEED !
    8 LOAD-HELPER
-   FLOAT-COUNT 0 ?do FLOAT-COUNT 0 ?do
-      i FLOAT {: x:n :} j FLOAT {: y:n :}
-      x y CALL-HELPER
-      4 A@ x y DIVF-ORACLE = UNTOUCHED? and s" divf" CHECK
-   loop loop ;
+   FLOAT-RUN [: DIVF-OK? ;] PROP:CHECK TTRUE ;
 
 
 \ ---- float64 division against the host's IEEE arithmetic --------------------------
 
-40 constant DOUBLE-COUNT
-create DOUBLES
-   $0000000000000000 , $8000000000000000 , $0000000000000001 , $000FFFFFFFFFFFFF ,
-   $0010000000000000 , $3FF0000000000000 , $4000000000000000 , $4008000000000000 ,
-   $3FB999999999999A , $3FD5555555555555 , $401C000000000000 , $01A56E1FC2F8F359 ,
-   $7E37E43C8800759C , $7FEFFFFFFFFFFFFF , $7FF0000000000000 , $FFF0000000000000 ,
-   $7FF8000000000000 , $7FF0000000000001 , $123456789ABCDEF0 , $400921FB54442D18 ,
-   $C05EDD2F1A9FBE77 , $5FE0000000000000 , $3C00000000000000 , $4340000000000000 ,
-   $7FD0000000000000 , $0020000000000000 , $BFF0000000000000 , $C000000000000000 ,
-   $3FEFFFFFFFFFFFFF , $3FF0000000000001 , $3E80000000000000 , $41F0000000000000 ,
-   $0000000000000003 , $800FFFFFFFFFFFFF , $7FE0000000000000 , $001FFFFFFFFFFFFF ,
-   $4000000000000001 , $3FF8000000000000 , $0008000000000000 , $4059000000000000 ,
-
-: DOUBLE ( n -- n ) cells DOUBLES + @ ;
 : D-EXPONENT ( n -- n ) 52 rshift $7FF and ;
 : D-FRACTION ( n -- n ) $FFFFFFFFFFFFF and ;
 : D-NAN? ( n -- bool ) dup D-EXPONENT $7FF = swap D-FRACTION 0 <> and ;
@@ -301,13 +334,17 @@ create DOUBLES
    RESET FILL-REGISTERS x LOW 4 A! x HIGH 5 A! y LOW 4 B! y HIGH 5 B!
    PROGRAM$ CALL drop ;
 
+: DIVD-OK? ( -- bool )
+   2047 52 OPERANDS {: x:n y:n :}
+   x y 16 NOTE-OPERANDS
+   x y CALL-DIVD
+   5 A@ 32 lshift 4 A@ or x y DIVD-ORACLE = UNTOUCHED? and ;
+
 : DOUBLE-CASES ( -- )
+   FLOAT-CASES-N FLOAT-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED FLOAT-RUN PROP-CONFIG:SEED !
    9 LOAD-HELPER
-   DOUBLE-COUNT 0 ?do DOUBLE-COUNT 0 ?do
-      i DOUBLE {: x:n :} j DOUBLE {: y:n :}
-      x y CALL-DIVD
-      5 A@ 32 lshift 4 A@ or x y DIVD-ORACLE = UNTOUCHED? and s" divd" CHECK
-   loop loop ;
+   FLOAT-RUN [: DIVD-OK? ;] PROP:CHECK TTRUE ;
 
 
 : REJECTIONS ( -- )

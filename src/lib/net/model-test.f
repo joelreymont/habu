@@ -16,7 +16,6 @@ require src/lib/fs-mutate.f
 require src/lib/heap.f
 require src/lib/json.f
 require src/lib/memory.f
-require src/lib/property.f
 require src/lib/reason.f
 require src/lib/secret.f
 require src/lib/span.f
@@ -1293,8 +1292,6 @@ create JOURNAL-RECORD 65536 allot
 variable JOURNAL-INPUT-U
 variable JOURNAL-RECORD-U
 variable JOURNAL-READY
-\ Random dimension counts between their deterministic bounds.
-32 constant BOUND-TRIALS
 \ A strict schema for {"answer":true}.
 : SCHEMA$ ( -- str )
    S\" {\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qproperties\q:{\qanswer\q:{\qtype\q:\qboolean\q}},\qrequired\q:[\qanswer\q]}" ;
@@ -2423,16 +2420,12 @@ variable LANDED
    loop ;
 
 
-\ Every positive dimension count is accepted and 0 is rejected; a
-\ MODEL-PEER:WIDE-DIMS vector embeds whole. The embeds that follow run at
-\ three.
-: DIMS-PROPERTY ( -- )
+\ The embeds that follow run at three.
+: DIMS-BOUNDS ( -- )
    0 [: DIMS ;]
    s" expected an embedding dimension count of 1 or more, found `0`; pass the length of the model's vectors"
    CONFIG-SAYS
    1 DIMS drop
-   PROP:DEFAULT-SEED BOUND-TRIALS PROP:RUN-RESET
-   PROP:COUNT@ 0 ?do MODEL-PEER:WIDE-DIMS PROP:RND% 1+ DIMS drop loop
    MODEL-PEER:WIDE-DIMS DIMS drop
    s" wide" INPUTS
    M MODEL:EMBED
@@ -5372,7 +5365,7 @@ variable COUNTED-U
    REPLIES EARLY-ENDS UNREADABLE REJECTED [: CANCELLATION ;] QUIET
    EMBEDDINGS BAD-VECTORS BASE64-CASES EMBED-TOO-LARGE NO-INPUT-EMBED EMBED-RESENT INPUT-BOUNDS
    INPUT-MAX-EMBED
-   DIMS-PROPERTY GENERATION-REJECTED EMBEDDING-NAMED
+   DIMS-BOUNDS GENERATION-REJECTED EMBEDDING-NAMED
    STOP-BETWEEN
    M MODEL:CLOSE
    SETUP

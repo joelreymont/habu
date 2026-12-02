@@ -1,6 +1,13 @@
-\ Dynamic typed storage uses the real compiler, allocator and accessor.
+\ Dynamic typed storage uses the real compiler, allocator
+\ and accessor. The property keeps a model of CELLROW beside
+\ it, the cells it holds and how many are reserved: a
+\ reserve keeps every cell and fresh cells read zero, a
+\ release empties it. Counts reach DB-MOST cells, past where
+\ storage leaves the heap for a mapping.
 require src/lib/test/assert.f
 require src/lib/adt/option.f
+require src/lib/memory.f
+require src/lib/property.f
 
 package DYNAMIC-BUFFER-TEST
 
@@ -89,15 +96,66 @@ variable DB-EVAL-U
    RAW-CTRL RAW-CTL DYNAMIC-STORAGE:RELEASE
    RAW-CTL @ 0 T= ;
 
-\ Every element admitted before the byte one keeps its old accessor: a bare
-\ cell's is `( n -- ^n )` over whole cells.
-: CELL-ROWS ( -- )
-   4 CELLROW-RESERVE
-   5 0 CELLROW !
-   6 3 CELLROW !
-   0 CELLROW @ 5 T=
-   3 CELLROW @ 6 T=
-   CELLROW-RELEASE ;
+32768 constant DB-MOST
+300 constant DB-CASES
+PTR-VARIABLE DB-MODEL-P                   \ DB-MOST cells
+variable DB-COUNT
+TYPED-VARIABLE DB-RUN PROP:config
+
+: DB-MODEL ( n -- ^n ) cells DB-MODEL-P @ + CELL-VIEW ;
+
+: DB-STORE ( -- )
+   DB-COUNT @ 1 max PROP:RND% {: at:n :}
+   PROP:RND {: v:n :}
+   DB-COUNT @ 0= if exit then
+   s" store at " at PROP:NOTE-N
+   v at CELLROW !  v at DB-MODEL ! ;
+
+\ A count on a log scale, so most are small and a few reach
+\ a mapping.
+: DB-RESERVE ( -- )
+   16 PROP:RND% {: k:n :}
+   1 k lshift PROP:RND% {: n:n :}
+   s" reserve " n PROP:NOTE-N
+   n CELLROW-RESERVE
+   DB-COUNT @ n max DB-COUNT ! ;
+
+: DB-EMPTY ( -- )
+   CELLROW-RELEASE
+   DB-COUNT @ 0 ?do  0 i DB-MODEL !  loop
+   0 DB-COUNT ! ;
+
+: DB-RELEASE ( -- )
+   s" release; " PROP:NOTE  DB-EMPTY ;
+
+: DB-SAME? ( -- bool )
+   true DB-COUNT @ 0 ?do
+      i CELLROW @  i DB-MODEL @  <> if drop false leave then
+   loop ;
+
+: DB-OK? ( -- bool )
+   DB-EMPTY
+   begin 24 PROP:RND% 0<> while
+      8 PROP:RND% {: op:n :}
+      op 4 < if
+         DB-STORE
+      else op 7 < if
+         DB-RESERVE
+      else
+         DB-RELEASE
+      then then
+      DB-SAME? 0= if false exit then
+   repeat true ;
+
+: DB-PROPERTY ( -- )
+   DB-MOST cells MEM-ALLOC-BYTES drop DB-MODEL-P !
+   DB-CASES DB-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED DB-RUN PROP-CONFIG:SEED !
+   s" cells match their model through random reserves, stores and releases" T-LABEL
+   DB-RUN [: DB-OK? ;] PROP:CHECK TTRUE
+   CELLROW-RELEASE
+   DB-MODEL-P @
+   DB-MOST cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 : RUN ( -- )
    T-RESET
@@ -127,15 +185,10 @@ variable DB-EVAL-U
    s" BAD-TOKEN-POINTER ( -- ^token ) RAW" CHECK! 0 T=
    s" BAD-DYNAMIC-DEF ( -- ) DYNAMIC-BUFFER X n" CHECK! 0 T=
    TOKENS-RELEASE
-   TOKENS-RELEASE
-   1 TOKENS-RESERVE
-   7 TOKEN 0 TOKENS !
-   0 TOKENS @ TOKEN-N 7 T=
-   TOKENS-RELEASE
    OPTIONS-RELEASE
    ADDRS-RELEASE
    BYTE-ROWS
-   CELL-ROWS
+   DB-PROPERTY
    WIDE-ROWS
    T-REPORT ;
 
