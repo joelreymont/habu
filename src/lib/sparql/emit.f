@@ -149,7 +149,7 @@ private
          inner s" ," +SEP plan inner b b BINDING-SHAPE @ +COLUMN
          cols s" ," +SEP cols s" p" var +NAME-OF
          b ds COPY-BINDING
-         plan alias var COLUMN-OF ds LAST SET-SQL
+         plan alias var COLUMN-OF ds LAST true SET-SQL
       then
    loop
    d RELATION-FROM @ {: from:^ :}

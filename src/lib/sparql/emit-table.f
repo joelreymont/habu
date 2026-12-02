@@ -452,9 +452,8 @@ STRUCTURE chain DERIVE addr
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS @ {: always:bool :} c COPIED {: copied:n :}
-   b var c BINDING-SHAPE @ plan alias var COLUMN-OF
-      c BINDING-TERM @ SET-BINDING
-   always b BINDING-ALWAYS !
+   var b BINDING-VAR ! always b BINDING-ALWAYS ! b c TAKE
+   plan alias var COLUMN-OF b true SET-SQL
    copied b BINDING-SQL @ REL-COPIES ! ;
 
 \ Each binding of cols becomes, in place, its column of the derived table

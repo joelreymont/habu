@@ -58,6 +58,7 @@ STRUCTURE binding DERIVE addr
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
    FIELD key ^key  \ sql's slot's key, else NULL-PTR
    FIELD alias str  \ the FROM item key is read under, empty with no key
+   FIELD digest str  \ sql's column's `digest`, empty with none
 ;STRUCTURE
 
 \ A scope's layer of bindings over the one under it, NULL-PTR outermost; no

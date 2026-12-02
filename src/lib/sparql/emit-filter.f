@@ -262,21 +262,35 @@ private
    then
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
-\ Appends that native binding k is constant c: where its key fits, the key
-\ match the store makes the same; c's parameter is numbered even for `false`.
+\ Whether native binding k's shape holds constant c.
+: HOLDS-CONSTANT? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   plan k BINDING-SHAPE @ plan c NODE-KNOWN HOLDS? ;
+
+\ Adds condition v on native binding k, which drops a NULL of k.
+: +STRICT-ON ( ^plan ^clause ^rel ^binding -- )
+   BINDING-SQL @ NULL-PTR +STRICT ;
+
+\ Appends the key match of native binding k with constant c, which its
+\ key fits: the store makes it the same as k = c.
+: +KEY-TERM ( ^plan ^rel ^binding n -- )
+   {: plan v:^ k:^ c:n :}
+   plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop ;
+
+\ Appends that native binding k, which no key fits, is constant c: k = in(c)
+\ where held, else `false`; c's parameter is numbered even for `false`.
+: +HELD-TERM ( ^plan ^rel ^binding n bool -- )
+   {: plan v:^ k:^ c:n held:bool :}
+   plan c TERM-PARAMETER drop
+   held 0= if v s" false" +SQL exit then
+   v k +BINDING v s"  = " +SQL
+   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM ;
+
+\ Appends that native binding k is constant c.
 : +FIXED-TERM ( ^plan ^rel ^binding n -- )
    {: plan v:^ k:^ c:n :}
-   plan k c KEY-FITS? if
-      plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop exit
-   then
-   plan c TERM-PARAMETER drop
-   k BINDING-SHAPE @ {: shape:n :}
-   plan shape plan c NODE-KNOWN HOLDS? 0= if v s" false" +SQL exit then
-   v k +BINDING v s"  = " +SQL
-   plan v plan shape SHAPE@ SHAPE-IN @ c +CALL-TERM ;
-
-: FIXED-SQL ( ^plan ^binding n -- ^rel )
-   {: plan k:^ c:n :} plan NEW-SQL {: v:^ :} plan v k c +FIXED-TERM v ;
+   plan k c KEY-FITS? if plan v k c +KEY-TERM exit then
+   plan v k c plan k c HOLDS-CONSTANT? +HELD-TERM ;
 
 \ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
 : +FIXED-OR ( ^plan ^binding n ^rel -- )
@@ -289,27 +303,54 @@ private
       plan TREE each NODE-B@
    repeat drop v s" )" +SQL ;
 
-\ Adds that variable e is constant c, when they are such and e native;
-\ where keyed is set, only as a key match that fits.
+\ Appends `d(x)` for operand x of class c.
+: +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
+   {: plan v:^ d:str c:n k:^ x:n :}
+   v d +SQL v s" (" +SQL plan v c k x +NATIVE v s" )" +SQL ;
+
+\ Adds `d(k) = d(x)` for native k's digest d, operand x of class c.
+: +VALUE-DIGEST ( ^plan ^binding n n ^clause -- )
+   {: plan k:^ c:n x:n where:^ :}
+   k BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0= if exit then
+   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY v s"  = " +SQL
+   plan v d c k x +DIGEST-NATIVE plan where v k +STRICT-ON ;
+
+\ Adds that variable e, native as k, is constant c: its key match where k's
+\ key fits c, else +HELD-TERM unless lowered; if c is held, the digest compare.
 : +FIXED ( ^plan n n bool ^clause -- )
-   {: plan e:n c:n keyed:bool where:^ :}
+   {: plan e:n c:n lowered:bool where:^ :}
    plan TREE c CONSTANT? 0= if exit then
    plan e NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
-   keyed plan k c KEY-FITS? 0= and if exit then
-   plan where plan k c FIXED-SQL k BINDING-SQL @ NULL-PTR +STRICT ;
+   plan k c KEY-FITS? if
+      plan NEW-SQL {: v:^ :} plan v k c +KEY-TERM
+      plan where v k +STRICT-ON exit
+   then
+   plan k c HOLDS-CONSTANT? {: held:bool :}
+   lowered 0= if
+      plan NEW-SQL {: v:^ :} plan v k c held +HELD-TERM
+      plan where v k +STRICT-ON
+   then
+   held if plan k 0 c where +VALUE-DIGEST then ;
 
 : +FIXED-EITHER ( ^plan n n bool ^clause -- )
-   {: plan a:n b:n keyed:bool where:^ :}
-   plan a b keyed where +FIXED plan b a keyed where +FIXED ;
+   {: plan a:n b:n lowered:bool where:^ :}
+   plan a b lowered where +FIXED plan b a lowered where +FIXED ;
 
-\ A lowered comparison (PAIR-CLASS) is its own native equality, so it
-\ adds only a key match.
+\ A lowered `=` is its own native equality: with an untyped constant it adds
+\ +FIXED's key match or digest compare, with a typed one but a DAY the latter.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE e NODE-A@ {: a:n :} plan TREE e NODE-B@ {: b:n :}
-   plan a UNTYPED? plan b UNTYPED? or 0= if exit then
-   plan a b plan e PAIR-CLASS 0<> where +FIXED-EITHER ;
+   plan e PAIR-CLASS {: c:n :}
+   plan a UNTYPED? plan b UNTYPED? or if
+      plan a b c 0<> where +FIXED-EITHER exit
+   then
+   c 0= c DAY = or if exit then
+   plan TREE b CONSTANT? if b else a then {: x:n :}
+   plan TREE x CONSTANT? 0= if exit then
+   plan plan e PAIR-NATIVE c x where +VALUE-DIGEST ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
    {: plan call:n where:^ :}
@@ -318,22 +359,72 @@ private
    plan state list NODE-A@ state state list NODE-B@ NODE-A@
       false where +FIXED-EITHER ;
 
-\ Adds that native a of `a IN (list)` is one of its untyped constants: a key
-\ match for a keyed list, else, unless IN-CLASS lowers it, +FIXED-TERM ORed.
+\ Adds `d(k) IN (` ins `)` for native k's digest d, a condition on k.
+: +IN-DIGEST ( ^plan ^binding str ^rel ^clause -- )
+   {: plan k:^ d:str ins:^ where:^ :}
+   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY
+   v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL
+   plan where v k +STRICT-ON ;
+
+\ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any;
+\ none where k's key fits one, whose key match holds where k = in(c) need not.
+: +DIGEST-IN ( ^plan ^binding n ^clause -- )
+   {: plan k:^ list:n where:^ :}
+   k BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0= if exit then
+   plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ {: f:str :}
+   plan NEW-SQL {: ins:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan TREE each NODE-A@ {: c:n :}
+      plan k c KEY-FITS? if exit then
+      plan k c HOLDS-CONSTANT? if
+         ins s" ," +SEP ins d +SQL ins s" (" +SQL
+         plan ins f c +CALL-TERM ins s" )" +SQL
+      then plan TREE each NODE-B@
+   repeat drop
+   ins EMPTY? if exit then
+   plan k d ins where +IN-DIGEST ;
+
+\ Adds `d(k) IN (d(x1), ...)` for native k's digest d, each member xi of
+\ class c written as +NATIVE writes it; nothing unless each is a constant.
+: +VALUES-DIGEST ( ^plan ^binding n n ^clause -- )
+   {: plan k:^ c:n list:n where:^ :}
+   k BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0= if exit then
+   plan NEW-SQL {: ins:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan TREE each NODE-A@ {: x:n :}
+      plan TREE x CONSTANT? 0= if exit then
+      ins s" ," +SEP plan ins d c k x +DIGEST-NATIVE
+      plan TREE each NODE-B@
+   repeat drop
+   plan k d ins where +IN-DIGEST ;
+
+\ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
+\ an untyped one's key match if keyed, else +FIXED-OR unless lowered, d(a) IN.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e NODE-B@ {: list:n :}
-   plan list ALL-UNTYPED? 0= if exit then
    plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
+   plan list ALL-UNTYPED? 0= if
+      plan e IN-CLASS {: c:n :}
+      c 0= c DAY = or if exit then
+      plan k c list where +VALUES-DIGEST exit
+   then
    k BINDING-KEY @ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
-   plan key shape list KEYED-LIST? {: keyed:bool :}
-   keyed 0= plan e IN-CLASS 0<> and if exit then
-   plan NEW-SQL {: v:^ :}
-   keyed if plan key shape k BINDING-ALIAS @ list v +KEYED-IN
-   else plan k list v +FIXED-OR then
-   plan where v k BINDING-SQL @ NULL-PTR +STRICT ;
+   plan key shape list KEYED-LIST? if
+      plan NEW-SQL {: v:^ :}
+      plan key shape k BINDING-ALIAS @ list v +KEYED-IN
+      plan where v k +STRICT-ON exit
+   then
+   plan e IN-CLASS 0= if
+      plan NEW-SQL {: v:^ :} plan k list v +FIXED-OR
+      plan where v k +STRICT-ON
+   then plan k list where +DIGEST-IN ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}

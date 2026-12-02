@@ -6,7 +6,9 @@
 \ sources whose objects are constants or `cols` of seven columns, with and
 \ without an `only` and a `pair` on each entry, and on ones whose keyed
 \ predicate's key set has 2,000 members or each name of the longest IN list
-\ of short names, the latter also beside two more sets that list the same.
+\ of short names, the latter also beside two more sets that list the same,
+\ and on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose columns a constant
+\ meets through their digest.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -28,6 +30,10 @@
 \ language tag rdf:langString, and no other.
 \ A variable over a `cols` declared `notnull` tests none of its columns
 \ set.
+\ A constant a column with a `digest` d must equal is also compared through
+\ d, outside a negated property set, and so is a term VALUES, BIND or a
+\ filter's `=` or IN gives the column's variable, read through a derived
+\ table too, unless its binding merges sources.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -1928,6 +1934,164 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?b) } ?s <urn:b> ?b } LIMIT 5"
    al LATE-JOINS 0 T= ;
 
+\ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
+\ shape str, and predicate column p to column v.
+: DIGEST-BASE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.one\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_name\", \"shape\": \"str\"}]}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"v\", \"shape\": \"str\"}}]}" ;
+
+\ DIGEST-BASE with `digest` md5 on o, o_text and p.
+: DIGEST-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   al 0 [type] u8 VEC:NEW {: c:^ :}
+   DIGEST-BASE s\" {\"col\": \"o\", \"shape\": \"str\"}"
+   s\" {\"col\": \"o\", \"shape\": \"str\", \"digest\": \"md5\"}" a PAIR-REPLACE
+   a VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\"}"
+   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"digest\": \"md5\"}" b PAIR-REPLACE
+   b VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\"}"
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\"}" c PAIR-REPLACE c VEC:BYTES ;
+
+: TEST-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al DIGEST-STORE {: dg:str :}
+   s\" SELECT ?s WHERE { ?s <urn:a> \"x\" }" {: qa:str :}
+   s\" SELECT ?s WHERE { ?s <urn:b> \"x\" }" {: qb:str :}
+   s" a column with a digest compares the constant through it too" T-LABEL
+   qa dg al PAIR-SQL
+   s" u.o = t.txt($1) AND md5(u.o) = md5(t.txt($1)) AND " STR:COUNT-SUB 1 T=
+   s" a column of cols compares through its own digest, if any" T-LABEL
+   qb dg al PAIR-SQL
+   s" ((u.o_text = t.txt($1) AND md5(u.o_text) = md5(t.txt($1))) OR (u.o_name = t.txt($1)))"
+   STR:COUNT-SUB 1 T=
+   s" without a digest a column compares the constant alone" T-LABEL
+   qa DIGEST-BASE al PAIR-SQL s" md5(" STR:COUNT-SUB 0 T=
+   qb DIGEST-BASE al PAIR-SQL s" md5(" STR:COUNT-SUB 0 T=
+   s" a negated property set's column compares without its digest" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s !<urn:z> ?o }" {: qn:str :}
+   qn dg al PAIR-SQL qn DIGEST-BASE al PAIR-SQL T$=
+   s" an IN list a member's key fits compares no member through a digest"
+   T-LABEL
+   al 0 [type] u8 VEC:NEW {: w:^ :}
+   IN-STORE s\" \"key\": {\"col\": \"w\""
+   s\" \"digest\": \"md5\", \"key\": {\"col\": \"w\"" w PAIR-REPLACE
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER(?o IN (\"x\", \"y\"@en)) }"
+   w VEC:BYTES IN-KEYS al PAIR-KEYED-SQL s" md5(" STR:COUNT-SUB 0 T= ;
+
+\ DIGEST-STORE with t.facts' predicate the term urn:f, so urn:a reads
+\ t.one alone.
+: DIGEST-ONE-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al DIGEST-STORE s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\"}"
+   s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:f\"}}" a PAIR-REPLACE
+   a VEC:BYTES ;
+
+\ DIGEST-ONE-STORE with shape str of type text, and urn:n to t.nums'
+\ column n, with digest hash_numeric, of shape num, numbers of type numeric.
+: TYPED-DIGEST-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   al 0 [type] u8 VEC:NEW {: c:^ :}
+   al DIGEST-ONE-STORE s\" #string\"]}" s\" #string\"], \"type\": \"text\"}"
+   a PAIR-REPLACE
+   a VEC:BYTES s\" \"shapes\": {"
+   s\" \"shapes\": {\"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, "
+   b PAIR-REPLACE
+   b VEC:BYTES s\" \"sources\": ["
+   s\" \"sources\": [{\"from\": \"t.nums\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"digest\": \"hash_numeric\"}}, "
+   c PAIR-REPLACE c VEC:BYTES ;
+
+\ head, k repeats of item, then tail.
+: HEAVY-REPEATED ( ^VEC:vector<u8> n str str str -- )
+   {: q:^ k:n head:str item:str tail:str :}
+   head q VEC:APPEND  q item k HEAVY-REPEAT  tail q VEC:APPEND ;
+
+: HEAVY-IN-ONES ( ^VEC:vector<u8> n -- )
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n IN (1" s" ,1" s" )) }"
+   HEAVY-REPEATED ;
+
+: HEAVY-EQUAL-ONES ( ^VEC:vector<u8> n -- )
+   s" SELECT ?s WHERE{?s<urn:n>?n FILTER(?n=1" s" &&?n=1" s" )}"
+   HEAVY-REPEATED ;
+
+: HEAVY-EQUAL-EMPTY ( ^VEC:vector<u8> n -- )
+   s\" SELECT ?s WHERE{?s<urn:a>?o FILTER(?o=\"\"" s\" &&?o=\"\""
+   s" )}" HEAVY-REPEATED ;
+
+: HEAVY-IN-EMPTY ( ^VEC:vector<u8> n -- )
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o IN (\"\"" s\" ,\"\""
+   s" )) }" HEAVY-REPEATED ;
+
+\ A constant met through a column's digest, of each lowered and unlowered
+\ form, IN and `=`.
+: TEST-DIGEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al TYPED-DIGEST-STORE s" {}" arena SCOPED-READ {: typed:^ :}
+   al DIGEST-ONE-STORE s" {}" arena SCOPED-READ {: one:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" typed digest in" typed q sql [: HEAVY-IN-ONES ;] HEAVY-SHAPE
+   s" typed digest equals" typed q sql [: HEAVY-EQUAL-ONES ;] HEAVY-SHAPE
+   s" digest equals" one q sql [: HEAVY-EQUAL-EMPTY ;] HEAVY-SHAPE
+   s" digest in" one q sql [: HEAVY-IN-EMPTY ;] HEAVY-SHAPE ;
+
+: TEST-BOUND-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al DIGEST-STORE {: dg:str :}
+   s" a value VALUES or BIND binds meets a column through its digest" T-LABEL
+   s\" SELECT ?s WHERE { VALUES ?o { \"x\" } ?s <urn:a> ?o }" dg al PAIR-SQL
+   s" AND md5(u.o) = md5(t.txt(t" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { BIND(\"x\" AS ?o) ?s <urn:a> ?o }" dg al PAIR-SQL
+   s" AND md5(u.o) = md5(t.txt(t" STR:COUNT-SUB 1 T=
+   al DIGEST-ONE-STORE {: one:str :}
+   s" a filter's constant meets a column through its digest" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }" one al PAIR-SQL
+   s" t1.o = t.txt($1) AND md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s" a column renamed through a derived table keeps its digest" T-LABEL
+   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o } }"
+   one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} MINUS { ?s <urn:a> ?o } }"
+   one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o FILTER(?o = \"x\") } }"
+   one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o } FILTER(?o = \"x\") }"
+   one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") }"
+   one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { { SELECT DISTINCT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") }"
+   one al PAIR-SQL s" AND md5(t4.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s" a group key keeps its column's digest" T-LABEL
+   s\" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?o } GROUP BY ?o HAVING(?o = \"x\")"
+   one al PAIR-SQL s" AND md5(t1.o) = md5(t.txt($2))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?o WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?o } GROUP BY ?o } FILTER(?o = \"x\") }"
+   one al PAIR-SQL s" AND md5(t4.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s" a value merged over two sources has no digest" T-LABEL
+   s\" SELECT ?s WHERE { { ?s <urn:a> ?o } UNION { ?s <urn:c> ?o } FILTER(?o = \"x\") }"
+   dg al PAIR-SQL s" = md5(t.txt(" STR:COUNT-SUB 0 T=
+   s" an IN list or a VALUES of one slot meets a column through its digest"
+   T-LABEL
+   s" md5(t1.o) IN (md5(t.txt($1)),md5(t.txt($2)))" {: two:str :}
+   s\" SELECT ?s WHERE { VALUES ?o { \"x\" \"y\" } ?s <urn:a> ?o }"
+   one al PAIR-SQL two STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o VALUES ?o { \"x\" \"y\" } }"
+   one al PAIR-SQL two STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o IN (\"x\")) }"
+   one al PAIR-SQL s" md5(t1.o) IN (md5(t.txt($1)))" STR:COUNT-SUB 1 T=
+   al TYPED-DIGEST-STORE {: typed:str :}
+   s" a lowered `=` or IN of a string meets a column through its digest"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }"
+   typed al PAIR-SQL s" md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { VALUES ?o { \"x\" } ?s <urn:a> ?o }"
+   typed al PAIR-SQL s" md5(t1.o) IN (md5(t.txt($1)))" STR:COUNT-SUB 1 T=
+   s" a lowered `=` or IN of a number meets a column through its digest"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 5) }"
+   typed al PAIR-SQL s" hash_numeric(t1.n) = hash_numeric(sparql.numeric($1))" STR:COUNT-SUB
+   1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n IN (5, 6)) }" typed al PAIR-SQL
+   s" hash_numeric(t1.n) IN (hash_numeric(sparql.numeric($1)),hash_numeric(sparql.numeric($2)))"
+   STR:COUNT-SUB 1 T= ;
+
 \ Sources: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
 : HELD-STORE ( -- str )
@@ -2120,7 +2284,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
-   [: TEST-COLS-NOTNULL ;] ARENA:WITH
+   [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-DIGEST ;] ARENA:WITH
+   [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
 
 TEST-EMIT

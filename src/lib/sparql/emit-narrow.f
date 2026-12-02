@@ -48,7 +48,7 @@ STRUCTURE pinned DERIVE addr
 \ The column slot's `only`, none for a term slot.
 : SLOT-ONLY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} o ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} o ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 

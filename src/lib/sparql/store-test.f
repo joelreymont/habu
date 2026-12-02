@@ -246,6 +246,29 @@ package SPARQL
    arena READ-STORE STORE-SOURCES @ 0 VEC:AT
    SOURCE-ORIGIN @ ORIGIN-NOTNULL @ 2 BIT T= ;
 
+: TEST-READ-DIGEST ( ^ARENA:arena -- ) {: arena :}
+   s" a column's and a column of cols's digest is read" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"digest\": \"md5\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"digest\": \"h\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
+   arena READ-STORE STORE-SOURCES @ {: list:^ :}
+   list 0 VEC:AT SOURCE-S @ @ SLOT-DIGEST s" md5" T$=
+   list 0 VEC:AT SOURCE-O @ @ SLOT-DIGEST s" h" T$=
+   list 1 VEC:AT SOURCE-O @ @ SLOT-DIGEST s" " T$=
+   s" a digest is a string that is not empty" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"digest\": \"\"}}"
+   s\" 1:140: expected a SQL function name, found `\"\"`; name the function the column is indexed through"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"digest\": 1}}"
+   s" 1:140: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no digest" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"digest\": \"md5\"}}"
+   s\" 1:152: expected no `digest` on a term slot, found `\"md5\"`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" cols has no digest beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"digest\": \"md5\"}}"
+   s\" 1:125: expected no `digest` beside `cols`, found `\"md5\"`; remove `digest`: it belongs on a column slot or a column of `cols`"
+   arena ST-SOURCE-REJECTS ;
+
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
@@ -472,7 +495,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
-   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique` or `notnull`, found `\"uniq\"`; remove the member: a slot has no other"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull` or `digest`, found `\"uniq\"`; remove the member: a slot has no other"
    arena ST-SOURCE-REJECTS
    s" sources comes after shapes" T-LABEL
    s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"
@@ -507,6 +530,7 @@ package SPARQL
    [: TEST-SLOT-REJECTS ;] ARENA:WITH
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
+   [: TEST-READ-DIGEST ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH

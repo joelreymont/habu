@@ -324,7 +324,7 @@ private
 : NULLABLE-ON? ( slot str -- bool )
    {: sl c:str :}
    sl MATCH slot
-      column OF {: col:str shape:n k o r u:bool nn:bool :}
+      column OF {: col:str shape:n k o r u:bool nn:bool d:str :}
          col c STR:= nn 0= and
       ENDOF
       term OF drop false ENDOF

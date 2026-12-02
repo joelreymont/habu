@@ -46,7 +46,7 @@ private
 : OUTSIDE? ( ^VEC:vector<str> slot -- bool )
    {: ts:^ sl :}
    sl MATCH slot
-      column OF 2drop 2drop 2drop drop true ENDOF
+      column OF 2drop 2drop 2drop 2drop true ENDOF
       term OF {: t:str :} ts t LISTED? 0= ENDOF
    ;MATCH ;
 
@@ -283,7 +283,7 @@ STRUCTURE part-test DERIVE addr
    pt PART-TEST-MEMBERS @ {: ts:^ :}
    ts NULL-PTR <> if ts sl OUTSIDE? exit then
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
          plan shape k pt PART-TEST-KNOWN
          pt PART-TEST-KEY @ pt PART-TEST-KEYED @ COLUMN-TAKES?
       ENDOF
@@ -296,7 +296,7 @@ STRUCTURE part-test DERIVE addr
 : TERM-FITS? ( ^plan n slot -- bool )
    {: plan node:n sl :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
          plan shape k plan node NODE-KNOWN
          k MATCH nullable
             none OF s" " false ENDOF

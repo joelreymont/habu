@@ -72,25 +72,28 @@ private
       it JOINED-ITEM? it LIVE-COUNT 0= and if true unloop exit then
    loop false ;
 
-\ b's sql reads spread sp, or the slot keyed by k under alias.
-: DESCRIBED ( ^binding ^spread ^key str -- )
-   {: b:^ sp:^ k:^ alias:str :}
-   sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS ! ;
+\ b's sql reads spread sp, or the slot keyed by k under alias; its column
+\ has digest d.
+: DESCRIBED ( ^binding ^spread ^key str str -- )
+   {: b:^ sp:^ k:^ alias:str d:str :}
+   sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS !
+   d b BINDING-DIGEST ! ;
 
-\ Binds var into occs (spread sp, key k as al, NULL-PTR none), alone where the
-\ substitution binds it always, and meets that; nl: the column may hold NULL.
-: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str
+\ Binds var into occs as DESCRIBED, alone where the substitution binds it
+\ always, and meets that; nl: the column may hold NULL.
+: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str str
       bool ^clause -- )
-   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str nl:bool w:^ :}
+   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str d:str
+      nl:bool w:^ :}
    plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    o NULL-PTR = if
-      occs var shape sql t BIND occs LAST sp k al DESCRIBED
+      occs var shape sql t BIND occs LAST sp k al d DESCRIBED
       nl if plan w sql +NEED then exit
    then
    o BINDING-ALWAYS @ if
       plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
    else occs var shape sql t BIND occs LAST then {: b:^ :}
-   b sp k al DESCRIBED
+   b sp k al d DESCRIBED
    w NULL-PTR = if exit then
    plan b o w +MEETS 0= nl and
    plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
@@ -106,7 +109,7 @@ private
 \ The column slot's key, none for a term slot.
 : SLOT-KEY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} k ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} k ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
@@ -121,7 +124,7 @@ private
 \ The column slot's `pair`, none for a term slot.
 : SLOT-PAIR ( slot -- nullable<pair> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} r ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} r ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
@@ -230,6 +233,16 @@ private
       plan TREE each NODE-B@ dup 0<> if where s" ," +SQL then
    repeat drop where s" )) IS NOT TRUE" +SQL ;
 
+\ Appends ` AND d(column) = d(f(term))` for the slot's digest d, nothing
+\ for none.
+: +COLUMN-DIGEST ( ^plan n slot str ^rel str -- )
+   {: plan node:n sl alias:str where:^ f:str :}
+   sl SLOT-DIGEST {: d:str :}
+   d STR:LEN 0= if exit then
+   where s"  AND " +SQL where d +SQL where s" (" +SQL
+   where sl alias +SLOT-SQL where s" ) = " +SQL where d +SQL
+   where s" (" +SQL plan where f node +CALL-TERM where s" )" +SQL ;
+
 \ Appends to where that column slot holds the constant, by its key if any, or
 \ for !(...) none of its IRIs; answers where's length to the column's end.
 : +CONSTANT ( ^plan n slot str ^rel -- n )
@@ -246,8 +259,8 @@ private
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    where sl alias +SLOT-SQL where SQL-LEN {: k:n :}
    plan TREE node NEGATED? 0= if
-      where s"  = " +SQL
-      plan where f node +CALL-TERM k exit
+      where s"  = " +SQL plan where f node +CALL-TERM
+      plan node sl alias where f +COLUMN-DIGEST k exit
    then
    where s"  IS NOT NULL" +SQL
    plan TREE node NODE-A@ 0= if k exit then
@@ -323,14 +336,14 @@ private
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
       sl KEY-OF {: k:^ :}
       k NULL-PTR = if s" " else alias then {: al:str :}
-      plan occs plan node VAR shape sql t NULL-PTR k al null where
-      OCCUR exit
+      plan occs plan node VAR shape sql t NULL-PTR k al
+      sl SLOT-DIGEST null where OCCUR exit
    then
    shape -1 > if plan node sl alias where +HELD-CONSTANT then ;
 
 : SLOT-COL ( slot -- str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} c ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} c ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
 
@@ -441,8 +454,8 @@ private
          k sp SPREAD-SLOT !
          alias sp SPREAD-ALIAS ! sp
       then {: sp:^ :}
-      plan occs plan node VAR form sql s" " sp NULL-PTR s" " false where
-      OCCUR
+      plan occs plan node VAR form sql s" " sp NULL-PTR s" " s" " false
+      where OCCUR
    then
    plan node recs k alias where +ANY-COLUMN ;
 
@@ -502,7 +515,7 @@ private
 
 : SLOT-UNIQUE? ( slot -- bool )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} u ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} u ENDOF
       term OF drop false ENDOF
    ;MATCH ;
 

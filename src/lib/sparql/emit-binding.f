@@ -188,16 +188,17 @@ private
    {: plan :}
    plan plan NEW-SQL plan NEW-CLAUSE plan 0 NEW-BINDINGS RELATION-OF ;
 
-\ b reads no slot's key.
-: UNKEYED ( ^binding -- )
-   {: b:^ :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS ! ;
+\ b reads no slot's key and, unless kept, no column with a digest.
+: UNKEYED ( ^binding bool -- )
+   {: b:^ kept:bool :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS !
+   kept 0= if s" " b BINDING-DIGEST ! then ;
 
 \ b binds var in the shape to sql and the term, always, through no key.
 : SET-BINDING ( ^binding n n ^rel str -- )
    {: b:^ var:n shape:n sql:^ term:str :}
    var b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
+   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! b false UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -353,7 +354,8 @@ private
    b BINDING-TERM @ BIND list LAST {: c:^ :}
    b BINDING-ALWAYS @ c BINDING-ALWAYS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
-   b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS ! ;
+   b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS !
+   b BINDING-DIGEST @ c BINDING-DIGEST ! ;
 
 : COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan scope:^ :}
@@ -369,7 +371,7 @@ private
 \ The column's shape and no term, or known and the term's text.
 : SLOT-KIND ( slot -- n str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :} shape s" " ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} shape s" " ENDOF
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
@@ -377,7 +379,7 @@ private
 : +SLOT-SQL ( ^rel slot str -- )
    {: v:^ sl alias:str :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
          v alias +SQL v s" ." +SQL v c +SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
@@ -406,6 +408,14 @@ private
    plan NEW-SQL {: v:^ :} v s" COALESCE(" +SQL
    v cs +SPLICE v s" )" +SQL v ;
 
+\ Appends ` AND d(x) = d(f(y))` for x's digest d, nothing for none.
+: +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )
+   {: plan v:^ x:^ y:^ f:str :}
+   x BINDING-DIGEST @ {: d:str :}
+   d STR:LEN 0= if exit then
+   v s"  AND " +SQL v d x BINDING-SQL @ +APPLY v s"  = " +SQL
+   v d +SQL v s" (" +SQL v f y +CALL-OF v s" )" +SQL ;
+
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ empty if one, `false` if none fits; native meets generic by its root.
 : SAME-SQL ( ^plan ^binding ^binding -- ^rel )
@@ -424,7 +434,8 @@ private
    shape -1 > y BINDING-SHAPE @ 0< and if
       y BINDING-SPREAD @ {: sp:^ :}
       sp NULL-PTR = if
-         v plan shape SHAPE@ SHAPE-IN @ y +CALL-OF v exit
+         plan shape SHAPE@ SHAPE-IN @ {: f:str :}
+         v f y +CALL-OF plan v x y f +DIGEST-OF v exit
       then
       plan shape sp ROOT-COLUMNS {: cs:^ :}
       cs EMPTY? if plan TEXTS s" false" TEXT-REL exit then
@@ -462,12 +473,14 @@ private
    o BINDING-SQL @ s BINDING-SQL !
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
-   o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS ! ;
+   o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS !
+   o BINDING-DIGEST @ s BINDING-DIGEST ! ;
 
-\ b reads sql, which its spread and key do not describe.
-: SET-SQL ( ^rel ^binding -- )
-   {: sql:^ b:^ :}
-   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b UNKEYED ;
+\ b reads sql, which its spread and key do not describe; kept: sql reads
+\ b's column through a derived table, so its digest still holds.
+: SET-SQL ( ^rel ^binding bool -- )
+   {: sql:^ b:^ kept:bool :}
+   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ s becomes the first bound of maybe bindings s and o: native where their
 \ shapes share a root, of the root where they differ, else a term.
@@ -483,7 +496,7 @@ private
       plan v s +TERM v s" ," +SQL plan v o +TERM
       GENERIC s BINDING-SHAPE !
    then
-   v s" )" +SQL v s SET-SQL ;
+   v s" )" +SQL v s false SET-SQL ;
 
 \ s becomes its variable's value once o joins it; under an OPTIONAL o's
 \ side may be missing.

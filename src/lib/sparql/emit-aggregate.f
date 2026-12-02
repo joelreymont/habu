@@ -397,7 +397,7 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    bs plan e VAR FIND-VAR {: k:n :}
    k 0< gs plan e VAR FIND-VAR -1 > or if exit then
-   bs k VEC:AT gs COPY-BINDING gs LAST UNKEYED ;
+   bs k VEC:AT gs COPY-BINDING gs LAST true UNKEYED ;
 
 : GROUP-KEYS ( ^plan n ^relation ^relation ^rel bool -- )
    {: plan exprs:n r:^ g:^ keys:^ concat:bool :}
@@ -416,7 +416,7 @@ private
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
       gs i VEC:AT {: b:^ :}
-      plan alias b BINDING-VAR @ COLUMN-OF b SET-SQL
+      plan alias b BINDING-VAR @ COLUMN-OF b true SET-SQL
    loop
    plan alias RENAME-AGGREGATES ;
 
