@@ -46,6 +46,7 @@ require src/lib/json.f
 require src/lib/utf8-scalar.f
 require src/lib/crypto/evp.f
 require src/lib/crypto/jws-fixture.f
+require src/lib/crypto/jws.f
 require src/lib/net/http.f
 require src/lib/uri.f
 require src/lib/net/http-arena.f
@@ -82,8 +83,6 @@ variable EXPONENT-U
 
 JWS-FIXTURE:MODULUS$ MODULUS-ROW JWS-FIXTURE:MODULUS$ STR:LEN RAW MODULUS-U !
 JWS-FIXTURE:EXPONENT$ EXPONENT-ROW JWS-FIXTURE:EXPONENT$ STR:LEN RAW EXPONENT-U !
-
-: HEADER$ ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"test-issuer\",\"typ\":\"JWT\"}" ;
 
 : VEC$ ( ^VEC:vector<u8> -- str ) VEC:BYTES ;
 : NEW-VEC ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
@@ -363,30 +362,20 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
    {: path:str :}
    SB-RESET s" http://127.0.0.1:" SB-APPEND HTTP:PORT FMT:SB-U path SB-APPEND SB$ ;
 
-\ The signature's first byte changed, so the key made no such signature.
+\ The first character of the third segment, the signature, changed to another
+\ base64url character, so the signature decodes to bytes the key did not make.
 : FLIPPED ( ^VEC:vector<u8> -- )
-   VEC:SPAN SPAN:$ STR:DATA {: at :}
-   at c@ 1 xor at c! ;
-
-\ The signature over the vector's text appended as its third segment, by way
-\ of a vector this word makes and deletes; forged when the flag is true.
-: SIGNED+ ( ^VEC:vector<u8> bool -- )
-   {: v:^ forge:bool :}
-   NEW-VEC {: sig:^ :}
-   [: JWS-FIXTURE:PEM$ v VEC$ sig CRYPTO:RS256-SIGN
-      forge if sig FLIPPED then
-      [char] . v VEC:PUSH c!
-      sig VEC$ v BASE64:ENCODE-URL+ ;]
-   [: sig VEC:DELETE ;] finally ;
+   VEC:BYTES {: t:str :}
+   t t 0 [char] . FIND 1+ [char] . FIND 1+ {: at:n :}
+   t STR:DATA at + {: c:^ :}
+   c c@ [char] A = if [char] B else [char] A then c c! ;
 
 \ MINT's JWS, its signature forged when the flag is true.
 : JWS ( str ^VEC:vector<u8> bool -- str )
    {: claims:str v:^ forge:bool :}
    v 0 VEC:RESIZE
-   HEADER$ v BASE64:ENCODE-URL+
-   [char] . v VEC:PUSH c!
-   claims v BASE64:ENCODE-URL+
-   v forge SIGNED+
+   claims KID$ JWS-FIXTURE:PEM$ v JWS:RS256+
+   forge if v FLIPPED then
    v VEC$ ;
 
 public
@@ -797,15 +786,7 @@ private
    JSON:WRITE-OBJECT-END ;
 
 : KEYS-BODY ( ^JSON:writer -- ^JSON:writer )
-   JSON:WRITE-OBJECT-START
-   s" keys" JSON:WRITE-KEY JSON:WRITE-ARRAY-START JSON:WRITE-OBJECT-START
-   s" kty" s" RSA" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" use" s" sig" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" alg" s" RS256" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" kid" KID$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" n" JWS-FIXTURE:MODULUS$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" e" JWS-FIXTURE:EXPONENT$ JSON:WRITE-FIELD-S
-   JSON:WRITE-OBJECT-END JSON:WRITE-ARRAY-END JSON:WRITE-OBJECT-END ;
+   KID$ JWS-FIXTURE:MODULUS$ JWS-FIXTURE:EXPONENT$ JWS:KEY-SET ;
 
 public
 

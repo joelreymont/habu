@@ -314,9 +314,7 @@ PAST-CAP BUFFER: OVERSIZE
    t d1 1+ DOT {: d2:n :}
    MODULUS MODULUS-U @ >str EXPONENT EXPONENT-U @ >str t STR:DATA d2 >str
    SIGNATURE SIGNATURE-U @ >str CRYPTO:RS256-VERIFY? TTRUE
-   HEAD HEAD-U @ >str s" kid" MEMBER$ KID KID-U @ >str T$=
-   HEAD HEAD-U @ >str s" alg" MEMBER$ s" RS256" T$=
-   HEAD HEAD-U @ >str s" typ" MEMBER$ s" JWT" T$= ;
+   HEAD HEAD-U @ >str s" kid" MEMBER$ KID KID-U @ >str T$= ;
 
 \ The answer is a 200 bearer token; the claims every issued token carries.
 : ANSWERED ( n str -- )
@@ -358,11 +356,8 @@ PAST-CAP BUFFER: OVERSIZE
 
 \ The served key is kept for VERIFIES.
 : KEYS ( -- )
-   s" /keys holds the fixture's n and e as an RS256 signing key" T-LABEL
+   s" /keys holds the fixture's n and e under its kid" T-LABEL
    s" /keys" GET 200 T=
-   s" kty" KEY$ s" RSA" T$=
-   s" use" KEY$ s" sig" T$=
-   s" alg" KEY$ s" RS256" T$=
    s" n" KEY$ JWS-FIXTURE:MODULUS$ T$=
    s" e" KEY$ JWS-FIXTURE:EXPONENT$ T$=
    s" kid" KEY$ KID COPY KID-U !

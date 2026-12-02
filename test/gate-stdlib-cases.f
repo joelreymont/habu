@@ -678,6 +678,10 @@ SUITE crypto-evp
    src/lib/crypto/evp-test.f
 ;SUITE
 
+SUITE crypto-jws
+   src/lib/crypto/jws-test.f
+;SUITE
+
 SUITE crypto-sha1
    src/lib/crypto/sha1-test.f
 ;SUITE
