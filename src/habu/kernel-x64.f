@@ -3223,10 +3223,6 @@ variable MARK-CELL
    R8 WRITE-ALIAS,
    R9 R8 32 MOV-STORE, ;
 
-\ The probe's answers in SHA256-CELL.
-1 constant SHA256-YES
-2 constant SHA256-NO
-
 \ r9 = the answer. CPUID writes rbx, the data stack pointer, which waits in r8.
 \ Leaf 7's EBX bit 29 is SHA; leaf 1's ECX bits 9 and 19 are SSSE3 and SSE4.1.
 : SHA256-ASK, ( -- )

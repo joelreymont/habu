@@ -47,6 +47,7 @@ require src/habu/code-span.f
 require src/habu/prof-abi.f
 require src/os/macos/macho.f
 require src/os/linux/elf.f
+require src/core/sha256.f
 require src/habu/fnv.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
@@ -3458,23 +3459,12 @@ package ENGINE-EMIT
    12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  12 A 12 ADD,   \ x12 = the record through the alias
    B 12 32 STR, ;
 
-\ SHA-256's 64 round constants (FIPS 180-4, 4.2.2).
-create SHA256-K
-$428a2f98 , $71374491 , $b5c0fbcf , $e9b5dba5 , $3956c25b , $59f111f1 , $923f82a4 , $ab1c5ed5 ,
-$d807aa98 , $12835b01 , $243185be , $550c7dc3 , $72be5d74 , $80deb1fe , $9bdc06a7 , $c19bf174 ,
-$e49b69c1 , $efbe4786 , $0fc19dc6 , $240ca1cc , $2de92c6f , $4a7484aa , $5cb0a9dc , $76f988da ,
-$983e5152 , $a831c66d , $b00327c8 , $bf597fc7 , $c6e00bf3 , $d5a79147 , $06ca6351 , $14292967 ,
-$27b70a85 , $2e1b2138 , $4d2c6dfc , $53380d13 , $650a7354 , $766a0abb , $81c2c92e , $92722c85 ,
-$a2bfe8a1 , $a81a664b , $c24b8b70 , $c76c51a3 , $d192e819 , $d6990624 , $f40e3585 , $106aa070 ,
-$19a4c116 , $1e376c08 , $2748774c , $34b0bcb5 , $391c0cb3 , $4ed8aa4a , $5b9cca4f , $682e6ff3 ,
-$748f82ee , $78a5636f , $84c87814 , $8cc70208 , $90befffa , $a4506ceb , $bef9a3f7 , $c67178f2 ,
-
 \ Lays the constants in a 256-byte frame on sp by immediates, two to a cell, not
 \ in the code: the AOT linker decodes a copied body's every word (ERR-TEXT,).
 : SHA256-K, ( -- )
    SP SP 256 SUBI,
    32 0 DO
-      14  SHA256-K i 2 * cells + @  SHA256-K i 2 * 1+ cells + @ 32 lshift or  LIT64,
+      14  KK i 2 * cells + @  KK i 2 * 1+ cells + @ 32 lshift or  LIT64,
       14 SP i 8 * STR,
    LOOP ;
 
@@ -3488,10 +3478,18 @@ $748f82ee , $78a5636f , $84c87814 , $8cc70208 , $90befffa , $a4506ceb , $bef9a3f
    aux LBL,  13 12 0 LDR,  14 12 8 LDR,  12 12 16 ADDI,
    13 none CBZ,  13 type CMPI,  C-NE aux BCOND, ;
 
-\ Linux states the SHA-256 instructions in AT_HWCAP (16) bit 6, HWCAP_SHA2.
+\ Passes on where AT_HWCAP (16) bit 6 states the SHA-256 instructions, else goes
+\ to the label; clobbers x7, x8, x12-x14. Walking envp and the auxiliary vector
+\ costs more than a block's rounds, so the process asks once.
 : SHA2-PROBE, ( label -- )
    {: none:label :}
-   none 16 AUX-VALUE,  14 14 $40 ANDI,  14 none CBZ, ;
+   LBL LBL {: told:label known:label :}
+   8 DATA-VA VA>N LIT64,  7 8 SHA256-CELL LDR,  7 known CBNZ,
+   7 SHA256-NO MOVZ,
+   told 16 AUX-VALUE,  14 14 $40 ANDI,  14 told CBZ,
+   7 SHA256-YES MOVZ,
+   told LBL,  7 8 SHA256-CELL STR,
+   known LBL,  7 SHA256-YES CMPI,  C-NE none BCOND, ;
 
 \ Four rounds: v4-v7 hold the next 16 schedule words, x12 walks the constants.
 : SHA256-QUAD, ( n -- )
