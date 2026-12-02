@@ -20,6 +20,7 @@ require src/lib/task.f
 require src/lib/fd.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
+require src/lib/reason.f
 require src/lib/log.f
 require src/lib/test/stderr.f
 require src/lib/codegen.f
@@ -668,6 +669,28 @@ TASK:MIN-STACK TASK:TASK RELEASER
    BARE-REST$ LINE-OK STR:LEN 0 T= ;
 
 
+\ The stated throw is the task's newest when its line is logged; the plain
+\ throw after it states no text.
+: STATED-LINES ( -- )
+   [: s" at byte 7" E-LOG-CODE REASON:THROW ;] catch {: stated:n :}
+   LOG:ERROR s" t" LOG:LINE stated LOG:CODE+ LOG:;LINE
+   [: E-LOG-CODE throw ;] catch {: plain:n :}
+   LOG:ERROR s" t" LOG:LINE plain LOG:CODE+ LOG:;LINE ;
+
+
+: STATED-REST$ ( -- str )  S\"  error t: -9672 LOG-TEST:E-LOG-CODE: at byte 7\n" ;
+
+
+: STATED-CASE ( -- )
+   s" a caught code is written with the text its throw stated, else the declared one" T-LABEL
+   [: STATED-LINES ;] CAPTURED
+   FILE$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 2 * STATED-REST$ STR:LEN +
+   CODE-REST$ STR:LEN + T=
+   at STATED-REST$ LINE-OK
+   CODE-REST$ LINE-OK STR:LEN 0 T= ;
+
+
 : C+ ( str -- )
    CHILD CODEGEN:APPEND-STRING
    LF CHILD CODEGEN:APPEND-BYTE ;
@@ -788,6 +811,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
    BROKEN-CASE
    CUT-CASE
    CODE-CASE
+   STATED-CASE
    THRESHOLD-CASES
    BIG-B @ VEC:DELETE
    FILE-B @ VEC:DELETE ;

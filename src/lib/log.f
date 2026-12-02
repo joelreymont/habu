@@ -30,6 +30,7 @@
 \ UNREAD.
 
 require src/lib/error.f
+require src/lib/reason.f
 require src/lib/prelude.f
 require src/lib/type/deftype.f
 require src/lib/task.f
@@ -295,13 +296,13 @@ public
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
 
 
-\ A code and the name and text declared for it:
-\ `-9701 MODEL:E-KEY: the provider rejected the key`, the number alone when none.
+\ A code, its declared name and the text its throw stated, else its declared text:
+\ `-9701 MODEL:E-KEY: the provider rejected the key`, the number alone when unnamed.
 : CODE+ ( n -- ) {: code:n :}
    code INT+
    code ERROR:NAME$ {: name:str :}
    name STR:LEN 0= if exit then
-   s"  " TEXT+ name TEXT+ s" : " TEXT+ code ERROR:TEXT$ TEXT+ ;
+   s"  " TEXT+ name TEXT+ s" : " TEXT+ code REASON:CAUGHT$ TEXT+ ;
 
 
 private
