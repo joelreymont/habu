@@ -698,13 +698,14 @@ forth.md: **Errors**, **Integer arithmetic**.
   during a build`). The verifier follows a `[if]` only after target predicates
   joined by core `0=`, `or` and `and`. A file that builds for some
   targets only states them on its first code line, before its requires:
-  `HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET`. `HB-TARGET-LINUX?` is
-  every Linux, `HB-TARGET-LINUX-ARM64?` and `HB-TARGET-LINUX-X86-64?` one
-  Linux architecture each, `HB-TARGET-X86-64?` and `HB-TARGET-ARM64?`
-  the x86-64 and arm64 instruction sets on any OS, beside
-  `HB-TARGET-WASM?` and `HB-TARGET-WINDOWS?`. On another target
-  the load stops there with an E-TARGET rejection naming the target (the
-  seam's `HB-TARGET$`), throw 70. A file that requires it states nothing.
+  `HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET`. Each predicate tests
+  one axis: the OS (`HB-TARGET-LINUX?`, `HB-TARGET-MACOS?`,
+  `HB-TARGET-WINDOWS?`) or the instruction set (`HB-TARGET-ARM64?`,
+  `HB-TARGET-X86-64?`, `HB-TARGET-WASM?`); a pair is
+  `HB-TARGET-LINUX? HB-TARGET-X86-64? and`. `HB-TARGET-OS$` and
+  `HB-TARGET-ARCH$` name the two. On another target the load stops
+  there with an E-TARGET rejection naming the target, throw 70. A file
+  that requires it states nothing.
 - A loaded file is a closed program: its top level starts at `depth` 0, a
   token reaching its loader's cells throws a stack underflow, a file that ends
   with cells on the stack is `E-EVAL-RESIDUE`, and one that ends inside a

@@ -490,13 +490,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    NO-MODULE
    s" an engine build for Wasm is rejected with 64 and no module" T-LABEL
    s" engine.wasm" BUILD-ENGINE 64 T=
-   s" error[E-BUILD-USAGE]: a Wasm target builds a program, not an engine or a REPL" ERR-HAS
+   s" error[E-BUILD-USAGE]: a wasm target builds a program, not an engine or a REPL" ERR-HAS
    s" help: build the engine or REPL for macos-aarch64, linux-aarch64 or linux-x86-64" ERR-HAS
    NO-MODULE
    s" : MAIN ( -- ) ;" s" repl.f" SOURCE!
    s" a REPL build for Wasm is rejected with 64 and no module" T-LABEL
    s" repl.wasm" BUILD-REPL 64 T=
-   s" error[E-BUILD-USAGE]: a Wasm target builds a program, not an engine or a REPL" ERR-HAS
+   s" error[E-BUILD-USAGE]: a wasm target builds a program, not an engine or a REPL" ERR-HAS
    s" help: build the engine or REPL for macos-aarch64, linux-aarch64 or linux-x86-64" ERR-HAS
    NO-MODULE ;
 

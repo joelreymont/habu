@@ -3143,6 +3143,14 @@ public
 ;package
 
 package LOADER
+
+\ Writes the target's name as `--target` spells it: the OS, a `-` and the
+\ architecture, or the architecture alone on Wasm, which has no OS.
+: SAY-TARGET ( -- )
+   HB-TARGET-OS$ {: os:str :}
+   os STR:LEN 0 > if os REJECTION:EMIT-STR  s" -" REJECTION:EMIT-STR then
+   HB-TARGET-ARCH$ REJECTION:EMIT-STR ;
+
 global
 
 \ A file that builds for some targets only states them on its first code line,
@@ -3150,7 +3158,7 @@ global
 : ?TARGET ( bool -- )
    if exit then
    s" E-TARGET" REJECTION:OPEN
-   s" this file does not build for " REJECTION:EMIT-STR  HB-TARGET$ REJECTION:EMIT-STR
+   s" this file does not build for " REJECTION:EMIT-STR  SAY-TARGET
    s" ?TARGET" TOKEN-SPELLS? if
       SRCLOC:TOKEN$ >str REJECTION:AT  s" the target test fails here" REJECTION:EMIT-STR
    then

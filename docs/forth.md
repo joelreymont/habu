@@ -1137,14 +1137,16 @@ named words, with one word that runs them in order.
   ("Packages" lists the words rejected).
 - **A file that builds for some targets only states them** on its first code
   line, before its requires: `HB-TARGET-MACOS? HB-TARGET-LINUX? or
-  ?TARGET`. The target predicates are `HB-TARGET-MACOS?`, `HB-TARGET-WASM?`,
-  `HB-TARGET-LINUX?` on every Linux, `HB-TARGET-LINUX-ARM64?` and
-  `HB-TARGET-LINUX-X86-64?` on one Linux architecture each,
-  `HB-TARGET-X86-64?` and `HB-TARGET-ARM64?` on the x86-64 and arm64
-  instruction sets under any OS, and `HB-TARGET-WINDOWS?` on Windows.
+  ?TARGET`. The target predicates test one axis each: the OS with
+  `HB-TARGET-LINUX?`, `HB-TARGET-MACOS?` and `HB-TARGET-WINDOWS?`, the
+  instruction set with `HB-TARGET-ARM64?`, `HB-TARGET-X86-64?` and
+  `HB-TARGET-WASM?`; a pair is both, `HB-TARGET-LINUX? HB-TARGET-X86-64?
+  and`. `HB-TARGET-OS$ ( -- str )` names the OS (`linux`, `macos`,
+  `windows`, empty on Wasm) and `HB-TARGET-ARCH$ ( -- str )` the
+  architecture (`aarch64`, `x86-64`, `wasm`).
   `?TARGET ( bool -- )` returns on true; on false the load stops
-  at that line with an `E-TARGET` rejection naming the target (the seam's
-  `HB-TARGET$ ( -- ^u8 n )`), status 70, so a build exits 70 and writes no
+  at that line with an `E-TARGET` rejection naming the target as
+  `--target` spells it, status 70, so a build exits 70 and writes no
   program or module. The files that require it inherit the
   statement through the require and state nothing.
   List the targets the file supports, not the ones it rejects, so a new

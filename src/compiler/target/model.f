@@ -191,9 +191,15 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : DETECT-NATIVE-PROFILE ( -- native-profile-id )
-   HB-TARGET-LINUX-ARM64? if RTARGET-NATIVE--PROFILE--ID:LINUX-ARM64 exit then
-   HB-TARGET-MACOS? if RTARGET-NATIVE--PROFILE--ID:DARWIN-ARM64 exit then
-   HB-TARGET-LINUX-X86-64? if RTARGET-NATIVE--PROFILE--ID:LINUX-X64 exit then
+   HB-TARGET-LINUX? HB-TARGET-ARM64? and if
+      RTARGET-NATIVE--PROFILE--ID:LINUX-ARM64 exit
+   then
+   HB-TARGET-MACOS? HB-TARGET-ARM64? and if
+      RTARGET-NATIVE--PROFILE--ID:DARWIN-ARM64 exit
+   then
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
+      RTARGET-NATIVE--PROFILE--ID:LINUX-X64 exit
+   then
    s" rtarget: the engine was built for no host it knows" EXIT-STATUS:INTERNAL die ;
 
 : NATIVE-PROFILE ( native-profile-id -- profile-id )

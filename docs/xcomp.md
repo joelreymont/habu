@@ -420,8 +420,8 @@ is `src/os/AGENTS.md`.
 
 No caller passes a target prelude for normal tests: `bin/hb --load` selects the
 host prefix from the running binary. Selection fails closed: no branch means
-"Linux, otherwise macOS"; every selector handles each supported target
-explicitly and raises a named target-unknown error when none matches.
+"Linux, otherwise macOS"; each file that selects by target states the targets
+it supports with `?TARGET`, so a target it does not name stops the build there.
 
 ### Engine Primitives
 

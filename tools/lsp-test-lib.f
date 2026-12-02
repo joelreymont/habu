@@ -3245,9 +3245,6 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : PREFIX-SOURCE-PATH ( -- str )  s" src/core/sumtype.f" IN-TREE ;
 : PREFIX-TARGET-PATH ( -- str )
    HB-TARGET-MACOS? if s" src/os/macos/target.f" IN-TREE exit then
-   HB-TARGET-LINUX-X86-64? if
-      s" src/os/linux-x86-64/target.f" IN-TREE exit
-   then
    s" src/os/linux/target.f" IN-TREE ;
 : PREFIX-USE-PATH ( -- str )  s" prefix-origin.f" FIXTURE ;
 : PREFIX-USE ( -- str )

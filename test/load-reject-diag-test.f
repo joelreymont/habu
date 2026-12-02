@@ -21,6 +21,7 @@ require tools/gate-json-assert-core.f
 require src/lib/argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
+require src/compiler/target/model.f
 
 package LOAD-REJECT-TEST
 
@@ -1027,12 +1028,16 @@ undefine include
 : ASSERT-TARGET ( -- )
    70 ASSERT-REJECTED ;
 
+\ The name `--target` takes for the host, which the child engine runs on.
+: HOST-NAME$ ( -- str )
+   RTARGET:HOST-TARGET RTARGET:PROFILE@ RTARGET:PLATFORM-NAME ;
+
 : TEST-TARGET ( -- )
    s" a ?TARGET stop prints the rejection form" T-LABEL
    TARGET$ RUN
    SB-RESET
    s" error[E-TARGET]: this file does not build for " SB-APPEND
-   HB-TARGET$ SB-APPEND  10 SB-APPEND-C
+   HOST-NAME$ SB-APPEND  10 SB-APPEND-C
    s"  --> " SB-APPEND  TARGET$ SB-APPEND  S\" :1:7\n  |\n" SB-APPEND
    S\" 1 | false ?TARGET\n" SB-APPEND
    S\"   |       ^^^^^^^ the target test fails here\n" SB-APPEND
@@ -1043,7 +1048,7 @@ undefine include
    TARGET-JSON$ RUN
    SB-RESET
    S\" {\"severity\":\"error\",\"code\":\"E-TARGET\",\"message\":\"this file does not build for "
-   SB-APPEND  HB-TARGET$ SB-APPEND
+   SB-APPEND  HOST-NAME$ SB-APPEND
    S\" \",\"file\":\"" SB-APPEND  TARGET-JSON$ SB-APPEND
    S\" \",\"line\":2,\"column\":7,\"byte_start\":26,\"byte_end\":33" SB-APPEND
    S\" ,\"token\":\"?TARGET\",\"source_line\":\"false ?TARGET\"" SB-APPEND
@@ -1055,7 +1060,7 @@ undefine include
    TARGET-DEF$ RUN
    SB-RESET
    s" error[E-TARGET]: this file does not build for " SB-APPEND
-   HB-TARGET$ SB-APPEND  10 SB-APPEND-C
+   HOST-NAME$ SB-APPEND  10 SB-APPEND-C
    S\"   = help: build this file only for a target its test admits, or widen the test\n\n"
    SB-APPEND
    ASSERT-TARGET ;
