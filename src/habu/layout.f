@@ -1217,11 +1217,15 @@ $4368 constant PEND
 PEND CELL + constant PEND-REC
 ;package
 
+\ Counts the kernel writes that can change which live package row holds a wid:
+\ a lowered NDICT, namespace-private and replay-private add one. record-wid!
+\ never moves a record to or from a live package marker, so it adds none.
+$42E8 constant DICT-CHANGES-CELL
+
 \ While a part is open, the package it is a part of: that package's public
 \ wid, private wid, parent wid and row, as PKG-PUB-CELL..PKG-REC-CELL held
 \ them before the part opened; all four are 0 when no part is open. Only the
-\ engine's own code and package-scope! write them. $42E8, the cell before them,
-\ is free.
+\ engine's own code and package-scope! write them.
 package ENCLOSING
 public
 $42F0 constant PUB

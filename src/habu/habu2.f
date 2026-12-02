@@ -919,6 +919,7 @@ variable LREPLAYTRAP
    11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,
    14 XREG-RBASE WIDN-CELL LDR,  14 11 8 STR,
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
+   14 XREG-RBASE DICT-CHANGES-CELL LDR,  14 14 1 ADDI,  14 XREG-RBASE DICT-CHANGES-CELL STR,
    done B,
    s" E-SEAL-VIOLATION habu: namespace-private index not a live package row below NDICT, or a row that has a private wordlist"
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
@@ -1082,11 +1083,11 @@ variable LREPLAYTRAP
    14 8 REPLAY-SCOPE:LATCH BAND-OFF LDR,  14 bad CBZ,   \ no overlay
    3 NDICT CMP,  C-CS bad BCOND,
    9 3 REC-AT,
-   14 9 40 LDR,  14 0 CMPI,  C-GE wid BCOND,             \ a live package row
+   14 9 40 LDR,  14 0 CMPI,  C-GE wid BCOND,             \ a wordlist
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ wid BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-NE bad BCOND,
    wid LBL,
-   13 0 CMPI,  C-GE store BCOND,                         \ a live package row's marker
+   13 0 CMPI,  C-GE store BCOND,                         \ a wordlist
    15 WL:RETIRED invert MOVN,  13 15 CMP,  C-EQ store BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  13 15 CMP,  C-NE bad BCOND,
    store LBL,
@@ -1117,6 +1118,7 @@ variable LREPLAYTRAP
    14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package row
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
+   15 XREG-RBASE DICT-CHANGES-CELL LDR,  15 15 1 ADDI,  15 XREG-RBASE DICT-CHANGES-CELL STR,
    14 9 8 LDR,
    13 give CBNZ,
       15 8 REPLAY-SCOPE:WIDN BAND-OFF LDR,  14 15 CMP,  C-CC bad BCOND,

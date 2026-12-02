@@ -377,10 +377,7 @@ public
 : SEALED? ( ^n -- bool ) XREF-FLAGS DNAME-SEALED and 0= 0= ;
 
 private
-\ Whether rec is a live namespace row whose public or private wid is wid.
-: NS-WID? ( ^n n -- bool ) {: rec:^ wid:n :}
-   rec XREF-WORDLIST BOOT:NAMESPACE-WL =
-   rec XREF-PKG-PUBLIC wid =  rec XREF-PKG-PRIVATE wid =  or  and ;
+EXPORT CHECK:WORDLIST-PACKAGE
 
 \ Whether rec is named and enters at xt.
 : NAMED-AT? ( ^n n -- bool ) {: rec:^ xt:n :}
@@ -396,16 +393,11 @@ public
    loop
    -1 ;
 
-\ The live namespace row whose public or private wordlist is wid. Package
-\ wids count up from FIRST-DYNAMIC-WID, so a lower wid answers at once.
+\ The live namespace row whose public or private wordlist is wid.
 : NS-ROW ( n -- ^n bool ) {: wid:n :}
-   wid FIRST-DYNAMIC-WID < if XREF-NULL XREF-FALSE exit then
-   ndict@ 1-
-   begin dup 0 >= while
-      dup XREF-REC wid NS-WID? if XREF-REC XREF-TRUE exit then
-      1-
-   repeat drop
-   XREF-NULL XREF-FALSE ;
+   wid WORDLIST-PACKAGE {: ix:n hit:bool :}
+   hit 0= if XREF-NULL XREF-FALSE exit then
+   ix XREF-REC XREF-TRUE ;
 
 \ Whether wid is the public or private wordlist of a live package whose record
 \ is SEALED?.

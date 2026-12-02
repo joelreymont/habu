@@ -2175,6 +2175,10 @@ variable SEAL-TRAP-CELL
    cp RSP PUB-SLOT MOV-LOAD,                           \ the slot is claimed
    RSP PUB-FRAME >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
+\ Clobbers rcx.
+: DICT-CHANGED, ( -- )
+   RCX DICT-CHANGES-CELL CELL@,  RCX ASM-SINK ENC-INC  RCX DICT-CHANGES-CELL CELL!, ;
+
 \ RAX is the new published count. Keep all caller scratch registers intact.
 \ The first mapped cell is the last number issued; slot cells follow it.
 : OCC-COUNT, ( -- )
@@ -2203,6 +2207,7 @@ variable SEAL-TRAP-CELL
       R9 NDICT-REG ASM-SINK ENC-CMP-RR  C-AE hw JCC,   \ (layout.f NDICT-HW-CELL)
       NDICT-REG NDICT-HW-CELL CELL!,
    hw X64CODE:LBL,
+      DICT-CHANGED,
       RCX RAX ASM-SINK ENC-MOV-RR
       R11 ZERO-REG,
    down X64CODE:LBL,
@@ -3568,7 +3573,8 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RAX WIDN-CELL CELL@,
    RAX R8 REC-CODE CELL + MOV-STORE,
    RAX ASM-SINK ENC-INC
-   RAX WIDN-CELL CELL!, ;
+   RAX WIDN-CELL CELL!,
+   DICT-CHANGED, ;
 
 \ alias-record: record NDICT with the source's [0], [8] and IMM, WIDE, TARGET, COPY and immutable VAL
 \ bits; a namespace, retired or DNAME-INT source is rejected, whose alias would run an internal body.
@@ -3826,7 +3832,8 @@ variable REPLAY-TRAP-CELL
    RAX R9 1 MEM-OFF ASM-SINK ENC-LEA  RAX WIDN-CELL CELL!,
    store X64CODE:LBL,
    R8 WRITE-ALIAS,
-   R9 R8 REC-CODE CELL + MOV-STORE, ;
+   R9 R8 REC-CODE CELL + MOV-STORE,
+   DICT-CHANGED, ;
 
 \ replay-close ( -- ): zero the records [NDICT, HW), which the owner dropped. A
 \ parked definition returns, PEND-CELL last.
