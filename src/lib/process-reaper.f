@@ -123,6 +123,9 @@ public
 
 STRUCTURE reaper OPAQUE FIELD job n ;STRUCTURE
 
+\ A job object reaps here, so no process is a reaper: it returns.
+: REAPER-ENTRY ( -- ) ;
+
 \ A kill-on-close job; one that cannot be made throws E-PROC-SPAWN.
 : REAPER-START ( -- PROCESS:reaper )
    OS-PROCESS:NEW-REAPER dup 0 < if drop E-PROC-SPAWN throw then
