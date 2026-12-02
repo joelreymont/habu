@@ -299,6 +299,8 @@ STRUCTURE node-test DERIVE addr
 STRUCTURE plan DERIVE addr
    FIELD syntax ^syntax
    FIELD store ^store
+   \ Each key set's members, by its index in the store's.
+   FIELD members ^VEC:vector<^VEC:vector<member>>
    FIELD share n  \ the bytes each value-building call's value may hold
    \ Parameter k's value: a term node, or the invert of its place in texted.
    FIELD arguments ^segs<n>

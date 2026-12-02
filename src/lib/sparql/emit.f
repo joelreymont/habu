@@ -348,13 +348,16 @@ private
 
 \ Appends the query's statement, counted first so the arena holds no copy; the
 \ quotation gets each parameter's type and its text, valid until it returns.
-: EMIT ( ^syntax ^store ^VEC:vector<u8> [ str n -- ] -- )
-   {: state store:^ sql:^ params :}
+\ members holds each key set's members, by its index in the store's.
+: EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
+   [ str n -- ] -- )
+   {: state store:^ members:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
    al state SYNTAX-NODES @ SEG-COUNT 4 * ALLOC:BYTES drop
       plan PLAN-NUMBERS !
    state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
+   members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al NEW-CTES plan PLAN-CTES ! al NEW-TEXTS plan PLAN-TEXTS !
@@ -399,25 +402,25 @@ private
 
 INSTALL-EMIT
 
-\ Emits a fork of the query on the store, read with the scratch cut back
-\ to its mark before the emit.
-: COMPILE-FORK ( ^syntax str ^VEC:vector<u8> [ str n -- ] n -- )
-   {: state:^ store:str sql:^ params scratch:n :}
+\ Emits a fork of the query on the store and the members the keys text
+\ lists, read with the scratch cut back to its mark before the emit.
+: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] n -- )
+   {: state:^ store:^ keys:str sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
-   store state SYNTAX-ARENA @ work READ-IN {: st:^ :}
+   keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ :}
    work scratch ARENA:CUT
-   fork st sql params EMIT ;
+   fork store members sql params EMIT ;
 
 \ Compiles in frames of the query's arena and of its scratch, both cut on
 \ return, so the parse's bytes and position stay as they were.
-: COMPILE-IN ( ^syntax str ^VEC:vector<u8> [ str n -- ] -- )
-   {: state:^ store:str sql:^ params :}
+: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] -- )
+   {: state:^ store:^ keys:str sql:^ params :}
    state SYNTAX-ARENA @ {: arena:^ :}
    state SYNTAX-WORK @ {: work:^ :}
    arena ARENA:MARK {: at:n :}
    work ARENA:MARK {: scratch:n :}
-   [: state store sql params scratch COMPILE-FORK ;]
+   [: state store keys sql params scratch COMPILE-FORK ;]
    [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
 
 ;package

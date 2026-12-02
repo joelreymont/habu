@@ -20,6 +20,7 @@ require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/json.f
 require src/lib/sparql.f
+require src/lib/pg.f
 require test/sparql/server.f
 require src/lib/vector.f
 require src/lib/json/value.f
@@ -35,65 +36,88 @@ private
    a TEXT-VEC {: out:^ :}
    sql bytes out RUN-TEXT TTRUE out ;
 
-: STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
+\ A store's description and the keys text a compile on it reads.
+STRUCTURE texts DERIVE addr
+   FIELD store ^VEC:vector<u8>
+   FIELD keys ^VEC:vector<u8>
+;STRUCTURE
+
+: STORE-TEXTS ( ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- ^texts )
+   {: store:^ keys:^ a:^ :}
+   a ARENA:ALLOCATOR [type] texts ALLOC:NEW {: t:^ :}
+   store t TEXTS-STORE !  keys t TEXTS-KEYS !  t ;
+
+\ The keys text of sparql_test.store()'s key sets.
+: KEYS ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   CONN @ PG:PARAMS
+   s" select sparql_test.keys()::text" out RUN TTRUE out ;
+
+\ The description the select answers for the bytes, with KEYS.
+: KEYED-STORE ( str str ^ARENA:arena -- ^texts )
+   {: sql:str bytes:str a:^ :}
+   sql bytes a DESCRIBED a KEYS a STORE-TEXTS ;
+
+: STORE ( str ^ARENA:arena -- ^texts )
    {: bytes:str a:^ :}
-   s" select sparql_test.store($1::bigint)::text" bytes a DESCRIBED ;
+   s" select sparql_test.store($1::bigint)::text" bytes a KEYED-STORE ;
 
 \ The store's description with its two node sources alone.
-: NODE-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: NODE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]'))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description with its value source alone.
-: VALUE-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: VALUE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[3]'))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description with its base source alone.
-: BASE-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: BASE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[8]'))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description with its keyed fact source alone.
-: FACT-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: FACT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]'))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description with two parts within `thing`: `machine`, which
 \ edge's subjects hold, and `tool`, which its objects hold.
-: NESTED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: NESTED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{shapes,machine}',jsonb_build_object('within','thing')),'{shapes,tool}',jsonb_build_object('within','thing')),'{sources,2,s,shape}',to_jsonb('machine'::text)),'{sources,2,o,shape}',to_jsonb('tool'::text))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description with a shape `term` that holds any term, a
 \ blank node included.
-: BLANK-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: BLANK-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{shapes,term}',jsonb_build_object('in','sparql_test.id','out','sparql_test.id_term'))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose fact source reads, unscoped, also a row
 \ `from` lacks: subject 99, predicate 72 keyed 720.
-: UNSCOPED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: UNSCOPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40))'::text))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose default graph's sources give `rows`: each
 \ F its `from` and a row whose `ok` is false, of subject 2 or, in node, 6.
-: ROWS-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: ROWS-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 \ Four `rows` sources over all nodes: rdfs:label and rdf:type of classes 10
 \ and 11 and of things, whose Fs add a false row 6; type ends the rdf:type Fs.
-: ROW-JOIN-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
+: ROW-JOIN-STORE ( str ^ARENA:arena -- ^texts )
    {: type:str a:^ :}
    a TEXT-VEC {: sql:^ :}
    s" select jsonb_set(s,'{sources}',format($j$[" sql VEC:APPEND
@@ -107,14 +131,14 @@ private
    sql VEC:APPEND
    s" ]$j$,$t$" sql VEC:APPEND  type sql VEC:APPEND
    s" $t$)::jsonb)::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
-   sql $ s" 1048576" a DESCRIBED ;
+   sql $ s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose mark source reads, unscoped, also a row
 \ `from` lacks: subject 1, object 9.
-: UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources,5,unscoped}',to_jsonb('(SELECT * FROM sparql_test.mark UNION ALL VALUES (1,9))'::text))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 : PREFIXES ( -- str )
    s" PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> PREFIX t: <urn:test:> " ;
@@ -124,10 +148,10 @@ private
    a TEXT-VEC {: out:^ :}
    PREFIXES out VEC:APPEND q out VEC:APPEND out ;
 
-: COMPILED ( str ^VEC:vector<u8> ^ARENA:arena -- ^VEC:vector<u8> bool )
+: COMPILED ( str ^texts ^ARENA:arena -- ^VEC:vector<u8> bool )
    {: q:str store:^ a:^ :}
    a TEXT-VEC {: sql:^ :}
-   sql q store $ sql COMPILE ;
+   sql q store TEXTS-STORE @ $ store TEXTS-KEYS @ $ sql COMPILE ;
 
 \ The statement the query compiles to on the store, and whether it compiled.
 : QUERY-SQL ( str ^ARENA:arena -- ^VEC:vector<u8> bool )
@@ -195,7 +219,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ The query's statement and document on the store; the document is the
 \ failure when the statement fails.
-: ANSWER-ON ( str ^VEC:vector<u8> ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> )
+: ANSWER-ON ( str ^texts ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> )
    {: q:str store:^ a:^ :}
    q T-LABEL
    q a PREFIXED $ store a COMPILED {: sql:^ ok:bool :}
@@ -267,7 +291,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    [: NESTED-IN $ s" sparql_test.node" STR:CONTAINS? TFALSE ;]
    ARENA:WITH ;
 
-: KEYED-ON ( str str ^VEC:vector<u8> ^ARENA:arena -- )
+: KEYED-ON ( str str ^texts ^ARENA:arena -- )
    {: q:str w:str store:^ a:^ :}
    q store a ANSWER-ON {: sql:^ doc:^ :}
    sql $ s" (E'{" STR:CONTAINS? TTRUE
@@ -329,7 +353,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ column, and its statement has no VALUES table.
 : FACT-RESTRICTED ( str str -- ) [: FACT-RESTRICTED-IN ;] ARENA:WITH ;
 
-: TIMES-ON ( str str n str ^VEC:vector<u8> ^ARENA:arena -- )
+: TIMES-ON ( str str n str ^texts ^ARENA:arena -- )
    {: q:str t:str n:n w:str store:^ a:^ :}
    q store a ANSWER-ON {: sql:^ doc:^ :}
    sql $ t STR:COUNT-SUB n T=
@@ -364,10 +388,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ The store's description with a third source of node, `t:90` from a
 \ class to its members: its subject is node's kind.
-: MEMBER-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: MEMBER-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',(s->'sources')||jsonb_build_array(jsonb_build_object('from','sparql_test.node','graph',null,'s',jsonb_build_object('col','kind','shape','class'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')),'o',jsonb_build_object('col','id','shape','id'))))::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a DESCRIBED ;
+   s" 1048576" a KEYED-STORE ;
 
 : ON-MEMBERS-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a MEMBER-STORE a TIMES-ON ;
@@ -380,7 +404,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : ONCE ( str str str -- )
    {: q:str t:str w:str :} q t 1 w TIMES ;
 
-: HOLDS-IN ( str str str [ ^ARENA:arena -- ^VEC:vector<u8> ] ^ARENA:arena
+: HOLDS-IN ( str str str [ ^ARENA:arena -- ^texts ] ^ARENA:arena
       -- )
    dup >r swap execute r>
    {: q:str t:str w:str store:^ a:^ :}
@@ -390,7 +414,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ On the store the quotation describes, the query answers the expected
 \ document and its statement names t.
-: HOLDS-ON ( str str str [ ^ARENA:arena -- ^VEC:vector<u8> ] -- )
+: HOLDS-ON ( str str str [ ^ARENA:arena -- ^texts ] -- )
    [: HOLDS-IN ;] ARENA:WITH ;
 
 \ The query answers the expected document and its statement names t.
@@ -538,9 +562,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SPELLED-SHAPES ( -- str )
    s" 'shapes':{'class':{'within':'id'},'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'},'text':{'in':'sparql_test.string','out':'sparql_test.string_term','holds':['urn:none','http://www.w3.org/2001/XMLSchema#string']},'number':{'in':'sparql_test.number','out':'sparql_test.number_term'}}" ;
 
-\ The second of two key sets.
-: SPELLED-KEYS ( -- str )
-   s" 'keys':{'none':{'type':'bigint[]','values':{}},'facts':{'type':'bigint[]','values':{'urn:test:70':'{700,701}'}}}" ;
+\ The second of two key sets: the description's member and the keys text.
+: SPELLED-KEYS ( -- str str )
+   s" 'keys':{'none':'bigint[]','facts':'bigint[]'}"
+   s" {'facts':{'urn:test:70':'{700,701}'}}" ;
 
 \ A FROM with an escape; its subject column is never NULL.
 : SPELLED-LABELS ( -- str )
@@ -577,12 +602,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SPELLED-ROOTED ( -- str )
    s" {'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'class'},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}},{'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
 
-: SPELLED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: SPELLED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
    s" {'bytes':1048576," out VEC:APPEND
    SPELLED-SHAPES out VEC:APPEND s" ," out VEC:APPEND
-   SPELLED-KEYS out VEC:APPEND s" ,'sources':[" out VEC:APPEND
+   SPELLED-KEYS {: listed:str :} out VEC:APPEND s" ,'sources':[" out VEC:APPEND
    SPELLED-LABELS out VEC:APPEND s" ," out VEC:APPEND
    SPELLED-FACTS out VEC:APPEND s" ," out VEC:APPEND
    SPELLED-PAIRS out VEC:APPEND s" ," out VEC:APPEND
@@ -592,7 +617,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SPELLED-SHARED out VEC:APPEND s" ," out VEC:APPEND
    SPELLED-IDS out VEC:APPEND s" ," out VEC:APPEND
    SPELLED-ROOTED out VEC:APPEND s" ]}" out VEC:APPEND
-   out $ a UNQUOTE ;
+   out $ a UNQUOTE listed a UNQUOTE a STORE-TEXTS ;
 
 : SPELLED-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
@@ -627,14 +652,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : LISTED-SOURCES ( -- str )
    s" {'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:811'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'gone','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:812'}}},{'from':'(SELECT * FROM (VALUES (810::bigint),(812),(813)) t(v))','graph':{'type':'uri','value':'urn:test:g'},'s':{'col':'v','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
 
-: LISTED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: LISTED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
    s" {'bytes':1048576," out VEC:APPEND
    SPELLED-SHAPES out VEC:APPEND s" ," out VEC:APPEND
-   SPELLED-KEYS out VEC:APPEND s" ,'sources':[" out VEC:APPEND
+   SPELLED-KEYS {: listed:str :} out VEC:APPEND s" ,'sources':[" out VEC:APPEND
    LISTED-SOURCES out VEC:APPEND s" ]}" out VEC:APPEND
-   out $ a UNQUOTE ;
+   out $ a UNQUOTE listed a UNQUOTE a STORE-TEXTS ;
 
 : LISTED-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
@@ -2025,31 +2050,31 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" select jsonb_insert(jsonb_set(s,'{sources}',$1::jsonb),'{shapes,date,holds,-1}',to_jsonb('http://www.w3.org/2001/XMLSchema#dateTime'::text),true)::text from sparql_test.store(1048576) s" ;
 
 \ The description of EDGE-SOURCES that the statement sql answers.
-: EDGE-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
+: EDGE-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :}
    a TEXT-VEC {: out:^ :}
-   sql a EDGE-SOURCES $ out RUN-TEXT TTRUE out ;
+   sql a EDGE-SOURCES $ out RUN-TEXT TTRUE out a KEYS a STORE-TEXTS ;
 
 \ The description the select answers.
-: SELECTED-STORE ( str ^ARENA:arena -- ^VEC:vector<u8> )
+: SELECTED-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :}
    a TEXT-VEC {: out:^ :}
-   sql out RUN TTRUE out ;
+   sql out RUN TTRUE out a KEYS a STORE-TEXTS ;
 
 \ The description with typed as its only source.
-: TYPED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: TYPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[7]'))::text from sparql_test.store(1048576) s"
    a SELECTED-STORE ;
 
 \ The description with node's rdf:type and typed as its only sources.
-: KIND-TYPED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: KIND-TYPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[1,7]'))::text from sparql_test.store(1048576) s"
    a SELECTED-STORE ;
 
 \ The description with fact and typed as its only sources.
-: FACT-TYPED-STORE ( ^ARENA:arena -- ^VEC:vector<u8> )
+: FACT-TYPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6,7]'))::text from sparql_test.store(1048576) s"
    a SELECTED-STORE ;
@@ -2065,7 +2090,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers alike on both descriptions; each text call of the
 \ space-separated list is in the second's statement, and in the first's
 \ all when generic, else none.
-: ALIKE-ON ( str bool str ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- )
+: ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- )
    {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
    q typed a ANSWER-ON {: tsql:^ tdoc:^ :}
    q plain a ANSWER-ON {: psql:^ pdoc:^ :}
@@ -2359,14 +2384,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    out $ a UNQUOTE ;
 
 \ The store's description with its first source, the nodes' labels,
-\ and sources $1, and held's key sets.
-: HELD-SQL ( -- str )
-   s" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0]')||$1::jsonb),'{keys,predicates,values}',(s#>'{keys,predicates,values}')||jsonb_build_object('urn:test:81','{810}','urn:test:82','{820}','urn:test:83','{830,831}','urn:test:84','{840}')),'{keys,numbers}',jsonb_build_object('type','bigint[]','values',jsonb_build_object('urn:test:81','{810}','urn:test:83','{830}'))),'{keys,texts}',jsonb_build_object('type','bigint[]','values',jsonb_build_object('urn:test:82','{820}','urn:test:83','{831}'))),'{keys,subjects}',jsonb_build_object('type','bigint[]','values',jsonb_build_object('urn:test:84','{840}')))::text from sparql_test.store(1048576) s" ;
+\ sources $1 and held's key sets, and the keys text listing their members.
+: HELD-SQL ( -- str str )
+   s" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0]')||$1::jsonb),'{keys,numbers}',to_jsonb('bigint[]'::text)),'{keys,texts}',to_jsonb('bigint[]'::text)),'{keys,subjects}',to_jsonb('bigint[]'::text))::text from sparql_test.store(1048576) s"
+   s" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(k,'{predicates}',(k->'predicates')||jsonb_build_object('urn:test:81','{810}','urn:test:82','{820}','urn:test:83','{830,831}','urn:test:84','{840}')),'{numbers}',jsonb_build_object('urn:test:81','{810}','urn:test:83','{830}')),'{texts}',jsonb_build_object('urn:test:82','{820}','urn:test:83','{831}')),'{subjects}',jsonb_build_object('urn:test:84','{840}'))::text from sparql_test.keys() k" ;
 
-: HELD-STORE ( bool bool ^ARENA:arena -- ^VEC:vector<u8> )
+: HELD-STORE ( bool bool ^ARENA:arena -- ^texts )
    {: only:bool subj:bool a:^ :}
-   a TEXT-VEC {: out:^ :}
-   HELD-SQL only subj a HELD-SOURCES $ out RUN-TEXT TTRUE out ;
+   a TEXT-VEC {: out:^ :}  a TEXT-VEC {: keys:^ :}
+   HELD-SQL {: dsql:str ksql:str :}
+   dsql only subj a HELD-SOURCES $ out RUN-TEXT TTRUE
+   CONN @ PG:PARAMS ksql keys RUN TTRUE
+   out keys a STORE-TEXTS ;
 
 : ONLY-IN ( str bool str bool ^ARENA:arena -- )
    {: q:str generic:bool call:str subj:bool a:^ :}

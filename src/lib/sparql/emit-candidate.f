@@ -68,6 +68,11 @@ private
    {: plan k:^ :}
    plan PLAN-STORE @ STORE-KEYS @ k KEY-SET @ VEC:AT ;
 
+\ The members of the key set the key names.
+: KEY-MEMBERS@ ( ^plan ^key -- ^VEC:vector<member> )
+   {: plan k:^ :}
+   plan PLAN-MEMBERS @ k KEY-SET @ VEC:AT @ ;
+
 \ The buffer holds a headed IRI's name.
 : TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )
    {: state node:n buf:^ :}
@@ -120,7 +125,7 @@ private
 : KEY-LISTS? ( ^plan ^key str bool -- bool )
    {: plan k:^ name:str has:bool :}
    has 0= if false exit then
-   plan k KEY-SET@ name SET-LISTS? ;
+   plan k KEY-MEMBERS@ name SET-LISTS? ;
 
 \ Whether the node is a constant the key's set lists.
 : LISTED-KEY? ( ^plan n ^key -- bool )

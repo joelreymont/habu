@@ -136,11 +136,10 @@ private
 \ Appends the constant's keys in the key's set, `E'<keys>'::<type>`.
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
-   plan k KEY-SET@ {: set:^ :}
    plan node KEY-NAME drop {: name:str :}
    where s" E'" +SQL
-   where set name KEYS$ +ESCAPED
-   where s" '::" +SQL where set KEY-SET-TYPE @ +SQL ;
+   where plan k KEY-MEMBERS@ name KEYS$ +ESCAPED
+   where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
 
 : +KEY-COL ( ^rel ^key str -- )
    {: where:^ k:^ alias:str :}
@@ -151,7 +150,8 @@ private
 : +KEY-MATCH ( ^plan n ^key str ^rel -- n )
    {: plan node:n k:^ alias:str where:^ :}
    where k alias +KEY-COL where SQL-LEN
-   plan k KEY-SET@ plan node KEY-NAME drop KEYS$ ONE-ELEMENT? {: one:bool :}
+   plan k KEY-MEMBERS@ plan node KEY-NAME drop KEYS$ ONE-ELEMENT?
+   {: one:bool :}
    where one if s"  = (" else s"  = ANY(" then +SQL
    plan node k where +KEY-ARRAY
    where one if s" )[1]" else s" )" then +SQL ;
@@ -192,7 +192,7 @@ private
 : +KEYS-OF ( ^plan ^key n n ^rel -- n )
    {: plan key:^ shape:n c:n v:^ :}
    plan key shape c KEY-HOLDS? 0= if 0 exit then
-   plan key KEY-SET@ plan c KEY-NAME drop KEYS$ {: t:str :}
+   plan key KEY-MEMBERS@ plan c KEY-NAME drop KEYS$ {: t:str :}
    t STR:LEN 2 - {: len:n :}
    len 0= if 0 exit then
    v s" ," +SEP v t 1 len STR:SLICE +ESCAPED

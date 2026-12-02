@@ -57,6 +57,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/emit.f
+require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
 
@@ -70,16 +71,26 @@ package SPARQL
    rc 0<> if rc E-QUERY <> if rc throw then REASON:RELEASE then
    rc 0= ;
 
-: HEAVY-MEASURE ( str str ^VEC:vector<u8> ^ARENA:arena -- bool n )
-   {: query:str store:str sql:^ arena:^ :}
+\ A store read once, outside the arenas compiles on it measure, and the
+\ keys text each of them reads.
+STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
+
+: SCOPED-READ ( str str ^ARENA:arena -- ^scoped )
+   {: text:str keys:str arena:^ :}
+   arena ARENA:ALLOCATOR [type] scoped ALLOC:NEW {: sc:^ :}
+   text arena READ-STORE sc SCOPED-STORE !
+   keys sc SCOPED-KEYS !  sc ;
+
+: HEAVY-MEASURE ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- bool n )
+   {: query:str sc:^ sql:^ arena:^ :}
    sql 0 VEC:RESIZE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
-      store sql [: 2drop ;] COMPILE-IN ;] catch
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ sql [: 2drop ;] COMPILE-IN ;] catch
    HEAVY-OK? arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
 \ sql holds the statement outside that arena, as COMPILE's caller does.
-: HEAVY-COMPILE ( str str ^VEC:vector<u8> -- bool n )
+: HEAVY-COMPILE ( str ^scoped ^VEC:vector<u8> -- bool n )
    [: HEAVY-MEASURE ;] ARENA:WITH ;
 
 : HEAVY-PARSE ( str ^ARENA:arena -- bool )
@@ -95,7 +106,7 @@ package SPARQL
    arena PARSE-IN [: got VEC:APPEND s"  " got VEC:APPEND ;] TERM-NAMES
    got VEC:BYTES s" urn:c urn:b urn:a http://www.w3.org/2001/XMLSchema#string d urn:e " T$= ;
 
-\ The zen: predicates of the store's key set, in its order: their bytes
+\ The zen: predicates of the keys text's set, in its order: their bytes
 \ in names, each one's end in ends.
 : HEAVY-NAME ( JSON:value ^VEC:vector<u8> ^VEC:vector<n> -- )
    {: name names:^ ends:^ :}
@@ -105,9 +116,8 @@ package SPARQL
    then ;
 
 : HEAVY-NAMES ( str ^VEC:vector<u8> ^VEC:vector<n> -- )
-   {: store:str names:^ ends:^ :}
-   store JSON:PARSE s" keys" JSON:GET
-   s" predicates" JSON:GET s" values" JSON:GET
+   {: keys:str names:^ ends:^ :}
+   keys JSON:PARSE s" predicates" JSON:GET
    [: drop names ends HEAVY-NAME ;] JSON:EACH-MEMBER ;
 
 \ The predicate k, counted modulo their number.
@@ -484,30 +494,36 @@ package SPARQL
    s" SELECT * WHERE { GRAPH ?g { ?x !<urn:z>+ <urn:c" q VEC:APPEND
    k 5 - 0 ?do s" x" q VEC:APPEND loop  s" > } }" q VEC:APPEND ;
 
-\ Key set c<suffix> of k members, member i the IRI iri appends, with
-\ keys {<i>}.
-: HEAVY-SET ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] str -- )
-   {: d:^ k:n iri suffix:str :}
+\ Key set c<suffix>, declared in d, listed in v with k members, member i
+\ the IRI iri appends, with keys {<i>}.
+: HEAVY-SET
+   ( ^VEC:vector<u8> ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] str -- )
+   {: d:^ v:^ k:n iri suffix:str :}
    s\" \"c" d VEC:APPEND  suffix d VEC:APPEND
-   s\" \": {\"type\": \"bigint[]\", \"values\": {" d VEC:APPEND
+   s\" \": \"bigint[]\"" d VEC:APPEND
+   s\" \"c" v VEC:APPEND  suffix v VEC:APPEND  s\" \": {" v VEC:APPEND
    k 0 ?do
-      i 0<> if s" , " d VEC:APPEND then
-      s\" \"" d VEC:APPEND  d i iri execute
-      s\" \": \"{" d VEC:APPEND  i FMT:INT$ d VEC:APPEND
-      s\" }\"" d VEC:APPEND
-   loop  s" }}" d VEC:APPEND ;
+      i 0<> if s" , " v VEC:APPEND then
+      s\" \"" v VEC:APPEND  v i iri execute
+      s\" \": \"{" v VEC:APPEND  i FMT:INT$ v VEC:APPEND
+      s\" }\"" v VEC:APPEND
+   loop  s" }" v VEC:APPEND ;
 
 \ One source whose predicate is keyed in set c, beside sets-1 more sets
-\ c2, c3, ... that key no slot, each a HEAVY-SET of k members.
-: HEAVY-KEY-SET ( ^VEC:vector<u8> n n [ ^VEC:vector<u8> n -- ] -- str )
-   {: d:^ k:n sets:n iri :}
+\ c2, c3, ... that key no slot, each a HEAVY-SET of k members: the
+\ description in d and the keys text in v.
+: HEAVY-KEY-SET
+   ( ^VEC:vector<u8> ^VEC:vector<u8> n n [ ^VEC:vector<u8> n -- ] -- str str )
+   {: d:^ v:^ k:n sets:n iri :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND
    s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {" d VEC:APPEND
-   d k iri s" " HEAVY-SET
+   s" {" v VEC:APPEND
+   d v k iri s" " HEAVY-SET
    sets 1 ?do
-      s" , " d VEC:APPEND  d k iri i 1+ FMT:INT$ HEAVY-SET
-   loop
+      s" , " d VEC:APPEND  s" , " v VEC:APPEND
+      d v k iri i 1+ FMT:INT$ HEAVY-SET
+   loop  s" }" v VEC:APPEND
    s\" }, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
    d VEC:APPEND
    s\" \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", "
@@ -515,7 +531,7 @@ package SPARQL
    s\" \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"c\"}}, "
    d VEC:APPEND
    s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" d VEC:APPEND
-   d VEC:BYTES ;
+   d VEC:BYTES v VEC:BYTES ;
 
 \ The predicate one of urn:c:0 up to urn:c:<k>, matched through its keys.
 : HEAVY-KEYED-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -873,8 +889,8 @@ package SPARQL
    HEAVY-TEXT STR:LEN HEAVY-CHARS <= ;
 
 : HEAVY-ACCEPTS?
-   ( n str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
-   {: k:n store:str q:^ sql:^ make :}
+   ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
+   {: k:n store:^ q:^ sql:^ make :}
    k q make HEAVY-TEXT store sql HEAVY-COMPILE drop ;
 
 : HEAVY-PARSES? ( n ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
@@ -908,16 +924,16 @@ package SPARQL
    q VEC:BYTES ;
 
 : HEAVY-CHECK
-   ( n str str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: k:n name:str store:str q:^ sql:^ make :}
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n name:str store:^ q:^ sql:^ make :}
    k q make HEAVY-TEXT store sql HEAVY-COMPILE
    {: ok:bool peak:n :}
    name k ok peak q HEAVY-LABEL T-LABEL
    peak HEAVY-MAP <= TTRUE ;
 
 : HEAVY-ACCEPTED
-   ( n str str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: k:n name:str store:str q:^ sql:^ make :}
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n name:str store:^ q:^ sql:^ make :}
    k q make HEAVY-TEXT store sql HEAVY-COMPILE
    {: ok:bool peak:n :}
    name k ok peak q HEAVY-LABEL T-LABEL
@@ -932,22 +948,22 @@ package SPARQL
    p k 1+ > p top < and if p check execute then ;
 
 : HEAVY-FAMILY
-   ( str str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:str q:^ sql:^ make :}
+   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: name:str store:^ q:^ sql:^ make :}
    q make HEAVY-TOP {: top:n :}
    0 top [: store q sql make HEAVY-ACCEPTS? ;] HEAVY-UPTO {: k:n :}
    k  k top [: q make HEAVY-PARSES? ;] HEAVY-UPTO  top
    [: name store q sql make HEAVY-CHECK ;] HEAVY-SIZES ;
 
 : HEAVY-SHAPE
-   ( str str ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:str q:^ sql:^ make :}
+   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: name:str store:^ q:^ sql:^ make :}
    q make HEAVY-TOP  name store q sql make HEAVY-CHECK ;
 
 \ A count over sources of one FROM item scans it once, each source's
 \ count filtered by its conditions.
-: TEST-ONE-SCAN ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-ONE-SCAN ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" one scan" T-LABEL
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
    HEAVY-COMPILE drop TTRUE
@@ -956,8 +972,8 @@ package SPARQL
    text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
 
 \ Keys read from one column under shapes of two roots never share a scan.
-: TEST-ROOT-SCANS ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-ROOT-SCANS ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" root scans" T-LABEL
    s" SELECT ?x (COUNT(*) AS ?n) WHERE { { ?x ?p ?o } UNION { ?s ?q ?x } } GROUP BY ?x"
    store sql HEAVY-COMPILE drop TTRUE
@@ -966,8 +982,8 @@ package SPARQL
 
 \ A count per predicate, a constant in each source, scans each FROM item
 \ once; a GROUP BY on a variable no pattern binds unpivots no source.
-: TEST-CONSTANT-SCANS ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-CONSTANT-SCANS ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" constant scans" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
    store sql HEAVY-COMPILE drop TTRUE
@@ -981,8 +997,8 @@ package SPARQL
 
 \ A count per named graph counts each graph's sources by FROM item, one
 \ scan each, never over a derived union of those sources.
-: TEST-GRAPH-SCANS ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-GRAPH-SCANS ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" graph scans" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
    store sql HEAVY-COMPILE drop TTRUE
@@ -992,8 +1008,8 @@ package SPARQL
 
 \ A sum per named graph groups each graph's rows on their own, by the
 \ graph's constant.
-: TEST-GRAPH-SUMS ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-GRAPH-SUMS ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" graph sums" T-LABEL
    s" SELECT ?g (SUM(?o) AS ?n) WHERE { GRAPH ?g { ?s <urn:zen:id> ?o } } GROUP BY ?g"
    store sql HEAVY-COMPILE drop TTRUE
@@ -1012,8 +1028,8 @@ package SPARQL
 
 \ Fourteen sums per named graph, whose sums by the graphs' sources
 \ would pass MOST, still group each graph on its own.
-: TEST-WIDE-SUMS ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:str q:^ sql:^ :}
+: TEST-WIDE-SUMS ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
    s" wide graph sums" T-LABEL
    q 0 VEC:RESIZE  q 14 GRAPH-SUMS
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
@@ -1022,8 +1038,8 @@ package SPARQL
 \ A count per ?s over twelve unions of every source, too many sources
 \ to count by FROM item, writes each branch's partial groups and their
 \ regroup.
-: TEST-BRANCH-COUNTS ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:str q:^ sql:^ :}
+: TEST-BRANCH-COUNTS ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
    s" branch counts" T-LABEL
    q 0 VEC:RESIZE  q 12 s" SELECT ?s (COUNT(*) AS ?n) WHERE{" HEAVY-CHAIN
    s"  GROUP BY ?s" q VEC:APPEND
@@ -1032,8 +1048,8 @@ package SPARQL
 
 \ An OPTIONAL union whose branches meet a variable the scope binds only
 \ sometimes joins branch by branch, each branch's rows numbered.
-: TEST-MET-BRANCHES ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:str q:^ sql:^ :}
+: TEST-MET-BRANCHES ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
    s" optional union by branch" T-LABEL
    q 0 VEC:RESIZE  q 2 HEAVY-OPTIONAL-UNION
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
@@ -1042,8 +1058,8 @@ package SPARQL
 \ A constant subject's sources of one FROM item are one branch: their
 \ common condition once, a VALUES row per source, with no ok where no
 \ source has a condition of its own.
-: TEST-FUSED ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-FUSED ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" constant subject one branch" T-LABEL
    s" SELECT * WHERE { <urn:x> ?p ?o }" store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
@@ -1054,8 +1070,8 @@ package SPARQL
    text s" (true, " STR:COUNT-SUB 0 T= ;
 
 \ A need every such source has, of ?o's column, is tested once.
-: TEST-FUSED-NEED ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-FUSED-NEED ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" constant subject one need" T-LABEL
    s" SELECT * WHERE { <urn:x> ?p ?o FILTER(isIRI(?o)) }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -1063,17 +1079,18 @@ package SPARQL
 
 \ A need of ?o's column that each source's own comparison of ?o with its
 \ predicate reads is tested nowhere.
-: TEST-FUSED-READ ( str ^VEC:vector<u8> -- )
-   {: store:str sql:^ :}
+: TEST-FUSED-READ ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" constant subject read need" T-LABEL
    s" SELECT * WHERE { <urn:x> ?o ?o }" store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" u.o IS NOT NULL" STR:COUNT-SUB 0 T= ;
 
 \ Three triples on one subject over HEAVY-OWN-ROWS of 100 sources read one
 \ rows union, a branch per source.
-: TEST-ROW-FOLD ( ^ALLOC:allocator ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: al:^ q:^ sql:^ :}
-   al 0 [type] u8 VEC:NEW 100 HEAVY-OWN-ROWS {: store:str :}
+: TEST-ROW-FOLD ( ^ARENA:arena ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: arena:^ q:^ sql:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW 100 HEAVY-OWN-ROWS
+   s" {}" arena SCOPED-READ {: store:^ :}
    s" rows unions on one subject fold" T-LABEL
    q 0 VEC:RESIZE  q 3 HEAVY-ONE-SUBJECT
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
@@ -1089,8 +1106,8 @@ package SPARQL
 
 \ The families and shapes run on a description of 400 sources of one
 \ table, labelled with tag.
-: HEAVY-MANY ( str str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: tag:str many:str q:^ sql:^ buf:^ :}
+: HEAVY-MANY ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: tag:str many:^ q:^ sql:^ buf:^ :}
    1 tag s" optional" buf HEAVY-TAGGED many q sql [: HEAVY-OPTIONALS ;]
    HEAVY-ACCEPTED
    tag s" optional union" buf HEAVY-TAGGED many q sql
@@ -1120,12 +1137,15 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json read" T-LABEL
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
-   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   file VEC:BYTES keys arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    al 0 [type] u8 VEC:NEW {: names:^ :}
    al 0 [type] n VEC:NEW {: ends:^ :}
-   store names ends HEAVY-NAMES
+   keys names ends HEAVY-NAMES
    [: TEST-NAME-ORDER ;] ARENA:WITH
    store sql TEST-ONE-SCAN
    store sql TEST-ROOT-SCANS
@@ -1137,12 +1157,14 @@ package SPARQL
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 100 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: sources:str :}
+   al 0 [type] u8 VEC:NEW 100 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: sources:^ :}
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
    100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
    s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW {: buf:^ :}
-   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: many:str :}
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: many:^ :}
    many q sql TEST-MET-BRANCHES
    many sql TEST-FUSED
    many sql TEST-FUSED-NEED
@@ -1151,23 +1173,27 @@ package SPARQL
    s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
    s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
    HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES {: rows:str :}
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: rows:^ :}
    s" 400 rows" rows q sql buf HEAVY-MANY
-   al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS {: own:str :}
-   al q sql TEST-ROW-FOLD
+   al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS
+   s" {}" arena SCOPED-READ {: own:^ :}
+   arena q sql TEST-ROW-FOLD
    s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES {: cols:str :}
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: cols:^ :}
    s" 400 cols" cols q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" 400 cols negated" cols q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-KEYED-COLS ;]
-   s\" \"keys\": {\"ks\": {\"type\": \"text[]\", \"values\": {\"urn:a\": \"{a}\"}}}, "
-   HEAVY-SOURCES-AFTER {: keyed:str :}
+   s\" \"keys\": {\"ks\": \"text[]\"}, " HEAVY-SOURCES-AFTER
+   s\" {\"ks\": {\"urn:a\": \"{a}\"}}" arena SCOPED-READ {: keyed:^ :}
    s" 400 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS {: two:str :}
+   al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS
+   s" {}" arena SCOPED-READ {: two:^ :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
@@ -1211,23 +1237,24 @@ package SPARQL
    s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
    s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
-   {: constants:str :}
+   s" {}" arena SCOPED-READ {: constants:^ :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
    HEAVY-SHAPE
    s" 400 constants subject filters" constants q sql
    [: HEAVY-SUBJECT-FILTERS ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 2000 1 [: HEAVY-URN-C ;] HEAVY-KEY-SET
-   {: keyed:str :}
+   al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
+   2000 1 [: HEAVY-URN-C ;] HEAVY-KEY-SET arena SCOPED-READ {: keyed:^ :}
    s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE
    q [: HEAVY-SHORT-IN ;] HEAVY-TOP {: most:n :}
-   al 0 [type] u8 VEC:NEW most 1 [: HEAVY-U-NAME ;] HEAVY-KEY-SET
-   {: short:str :}
+   al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
+   most 1 [: HEAVY-U-NAME ;] HEAVY-KEY-SET arena SCOPED-READ {: short:^ :}
    s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-SHAPE
-   al 0 [type] u8 VEC:NEW most 3 [: HEAVY-U-NAME ;] HEAVY-KEY-SET
-   {: three:str :}
+   al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
+   most 3 [: HEAVY-U-NAME ;] HEAVY-KEY-SET arena SCOPED-READ {: three:^ :}
    s" short keys in three sets" three q sql [: HEAVY-SHORT-IN ;]
    HEAVY-SHAPE
-   al 0 [type] u8 VEC:NEW 40 HEAVY-GRAPH-SOURCES {: graphs:str :}
+   al 0 [type] u8 VEC:NEW 40 HEAVY-GRAPH-SOURCES
+   s" {}" arena SCOPED-READ {: graphs:^ :}
    \ A walk's seed under GRAPH ?g is kept once, never once per graph.
    15000 s" graph walk seed" graphs q sql [: HEAVY-GRAPH-WALK ;]
    HEAVY-ACCEPTED ;
@@ -1243,15 +1270,20 @@ package SPARQL
       else rest STR:DATA c@ out VEC:PUSH c! at 1+ then
    repeat drop ;
 
-: PAIR-COMPILE ( str str ^VEC:vector<u8> ^ARENA:arena -- )
-   {: query:str store:str sql:^ arena:^ :}
-   query arena PARSE-IN store sql [: 2drop ;] COMPILE-IN ;
+: PAIR-COMPILE ( str str str ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str store:str keys:str sql:^ arena:^ :}
+   store arena READ-STORE {: st:^ :}
+   query arena PARSE-IN st keys sql [: 2drop ;] COMPILE-IN ;
 
-\ The statement the query compiles to on the store text.
-: PAIR-SQL ( str str ^ALLOC:allocator -- str )
-   {: query:str store:str al:^ :}
+\ The statement the query compiles to on the store text and keys text.
+: PAIR-KEYED-SQL ( str str str ^ALLOC:allocator -- str )
+   {: query:str store:str keys:str al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   query store sql [: PAIR-COMPILE ;] ARENA:WITH sql VEC:BYTES ;
+   query store keys sql [: PAIR-COMPILE ;] ARENA:WITH sql VEC:BYTES ;
+
+\ PAIR-KEYED-SQL on a store whose key sets list no constant.
+: PAIR-SQL ( str str ^ALLOC:allocator -- str )
+   s" {}" swap PAIR-KEYED-SQL ;
 
 \ The store text with a `pair` on the key column p on o_number and o_ref.
 : PAIR-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
@@ -1269,53 +1301,68 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
    file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
    store al PAIR-STORE {: paired:str :}
    s" SELECT ?m WHERE { ?m <sized:weight> 100 }" {: q:str :}
    s" a paired predicate and object are one pair match" T-LABEL
-   q paired al PAIR-SQL {: got:str :}
+   q paired keys al PAIR-KEYED-SQL {: got:str :}
    got s" knowledge.pair_number(t1.p, t1.o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], knowledge.sparql_number($1)))"
    STR:COUNT-SUB 1 T=
    got s" .p = ANY(" STR:COUNT-SUB 0 T=
    got s" o_number =" STR:COUNT-SUB 0 T=
    s" without a pair they are a key match and an =" T-LABEL
-   q store al PAIR-SQL {: was:str :}
+   q store keys al PAIR-KEYED-SQL {: was:str :}
    was s" .p = ANY(" STR:COUNT-SUB 1 T=
    was s" o_number =" STR:COUNT-SUB 1 T=
    s" a paired predicate and IRI object are one pair match" T-LABEL
    s" SELECT ?m WHERE { ?m <zen:cites> <urn:zen:x> }" {: qr:str :}
-   qr paired al PAIR-SQL {: ref:str :}
+   qr paired keys al PAIR-KEYED-SQL {: ref:str :}
    ref s" knowledge.pair_ref(t1.p, t1.o_ref) = ANY(knowledge.pair_ref(E'{4,139}'::bigint[], knowledge.sparql_id($1)))"
    STR:COUNT-SUB 1 T=
    ref s" .p = ANY(" STR:COUNT-SUB 0 T=
    ref s" o_ref =" STR:COUNT-SUB 0 T=
    s" without a pair an IRI object is a key match and an =" T-LABEL
-   qr store al PAIR-SQL {: wasr:str :}
+   qr store keys al PAIR-KEYED-SQL {: wasr:str :}
    wasr s" .p = ANY(" STR:COUNT-SUB 1 T=
    wasr s" o_ref =" STR:COUNT-SUB 1 T=
    s" a variable object keeps its two clauses" T-LABEL
    s" SELECT ?m ?v WHERE { ?m <sized:weight> ?v }" {: qv:str :}
-   qv paired al PAIR-SQL qv store al PAIR-SQL T$=
+   qv paired keys al PAIR-KEYED-SQL qv store keys al PAIR-KEYED-SQL T$=
    s" a negated predicate keeps its clauses" T-LABEL
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
-   qn paired al PAIR-SQL qn store al PAIR-SQL T$= ;
+   qn paired keys al PAIR-KEYED-SQL qn store keys al PAIR-KEYED-SQL T$= ;
 
 \ A store whose sources keyed on their predicate or object have `unscoped`.
 : IN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}, \"words\": {\"type\": \"bigint[]\", \"values\": {\"x\": \"{7}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+
+\ IN-STORE's keys text.
+: IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
 
 \ k.fact's source of IN-STORE and one of the same `from`, `unscoped` and
 \ subject slot for rdf:subject.
 : IN-ROW-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+
+\ IN-ROW-STORE's keys text.
+: IN-ROW-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}" ;
 
 \ Sources on which a row opened past an unlinked driver keeps its key
 \ match: k.fact keyed and for rdf:subject, two for urn:e, one for urn:t.
 : IN-LATE-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\"}}}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ IN-LATE-STORE's and ROWS-STORE's keys text.
+: IN-LATE-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\"}}" ;
 
 \ Two sources keyed on their predicate, the first with `unscoped`.
 : IN-BRANCH-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}}, \"sources\": [{\"from\": \"k.d1\", \"unscoped\": \"k.d1_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.d1\", \"unscoped\": \"k.d1_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ IN-BRANCH-STORE's keys text.
+: IN-BRANCH-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}" ;
 
 \ The text of s from offset i.
 : TEXT-FROM ( n str -- str )
@@ -1351,28 +1398,28 @@ package SPARQL
 \ list's key match on its alias, and reads `unscoped` where its source has it.
 : TEST-IN-UNSCOPED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   IN-STORE {: store:str :}
+   IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
    s" t1.p = ANY(E'{1,2,3}'::bigint[])" {: t1:str :}
    s" a VALUES list reads unscoped with one key match" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
-   store al PAIR-SQL {: a:str :}
+   store keys al PAIR-KEYED-SQL {: a:str :}
    a s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
    a t1 STR:COUNT-SUB 1 T=  a s"  = ANY(" STR:COUNT-SUB 1 T=
    s" a FILTER IN list reads unscoped with one key match" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
-   store al PAIR-SQL {: b:str :}
+   store keys al PAIR-KEYED-SQL {: b:str :}
    b s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
    b t1 STR:COUNT-SUB 1 T=  b s"  = ANY(" STR:COUNT-SUB 1 T=
    s" two triples of the listed variable each write the key match" T-LABEL
    s" SELECT ?f ?g WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
-   store al PAIR-SQL {: c:str :}
+   store keys al PAIR-KEYED-SQL {: c:str :}
    c s" k.fact_all AS t1 CROSS JOIN k.fact_all AS t2 " STR:COUNT-SUB 1 T=
    c t1 STR:COUNT-SUB 1 T=
    c s" t2.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    c s"  = ANY(" STR:COUNT-SUB 2 T=
    s" each keyed branch of a union writes the key match" T-LABEL
    s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
-   store al PAIR-SQL {: d:str :}
+   store keys al PAIR-KEYED-SQL {: d:str :}
    d s" k.direct_all AS u WHERE u.p = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
    d s" k.other_all AS u WHERE u.q = ANY(E'{1,2,3}'::bigint[])"
@@ -1381,22 +1428,22 @@ package SPARQL
    d s"  = ANY(" STR:COUNT-SUB 2 T=
    s" a FILTER outside the OPTIONAL keeps from" T-LABEL
    s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
-   store al PAIR-SQL {: e:str :}
+   store keys al PAIR-KEYED-SQL {: e:str :}
    e s" k.fact AS t1 " STR:COUNT-SUB 1 T=  e s" _all" STR:COUNT-SUB 0 T=
    s" an IN list under || keeps from" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>) || ?p = <urn:b>) }"
-   store al PAIR-SQL {: f:str :}
+   store keys al PAIR-KEYED-SQL {: f:str :}
    f s" k.fact AS t1 " STR:COUNT-SUB 1 T=  f s" _all" STR:COUNT-SUB 0 T=
    s" a plain string reads unscoped, a language-tagged one keeps from" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
-   store al PAIR-SQL {: g:str :}
+   store keys al PAIR-KEYED-SQL {: g:str :}
    g s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
-   store al PAIR-SQL {: h:str :}
+   store keys al PAIR-KEYED-SQL {: h:str :}
    h s" k.word AS t1 " STR:COUNT-SUB 1 T=  h s" _all" STR:COUNT-SUB 0 T=
    s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
-   IN-BRANCH-STORE al PAIR-SQL {: i:str :}
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: i:str :}
    s" u.p = ANY(E'{1,2,3}'::bigint[])" {: um:str :}
    i s" k.d1_all AS u WHERE " LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
@@ -1411,7 +1458,7 @@ package SPARQL
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's union written later keeps its key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } } }"
-   IN-BRANCH-STORE al PAIR-SQL {: a:str :}
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: a:str :}
    a s" k.d1_all AS u WHERE " LAST-BRANCH
    s" u.p = ANY(E'{1,2,3}'::bigint[]) AND u.s = t1.v1 AND u.o IS NOT NULL"
    T$=
@@ -1419,7 +1466,7 @@ package SPARQL
    s" u.s = t1.v1 AND u.predicate IS NOT NULL AND u.o IS NOT NULL" T$=
    s" a rebuilt union takes no key match from an outer FILTER" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v } FILTER (?p IN (<urn:a>, <urn:b>)) }"
-   IN-BRANCH-STORE al PAIR-SQL {: b:str :}
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: b:str :}
    b s" CROSS JOIN k.d1 AS u WHERE " LAST-BRANCH
    s" t15.v1 = u.s AND (t15.v2 IS NULL OR t15.v2 = u.o) AND u.predicate IS NOT NULL AND u.o IS NOT NULL"
    T$=
@@ -1430,14 +1477,14 @@ package SPARQL
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
-   IN-BRANCH-STORE al PAIR-SQL
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_all AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7) AS q) AS r"
    T$= ;
 
 \ The query on IN-ROW-STORE reads k.fact_all once, as t1, its key match once.
 : ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
-   q IN-ROW-STORE al PAIR-SQL {: got:str :}
+   q IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: got:str :}
    got s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
    got s" _all" STR:COUNT-SUB 1 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
    got s" t1.p = ANY(E'{1,2,3}'::bigint[])"
@@ -1455,13 +1502,13 @@ package SPARQL
    al ONE-WIDE-ROW
    s" a row a triple past a BIND would key reads from" T-LABEL
    s\" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . BIND(CONCAT(STR(?s), \"x\") AS ?x) ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
-   IN-ROW-STORE al PAIR-SQL {: b:str :}
+   IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: b:str :}
    b s" k.fact AS t1 WHERE " STR:COUNT-SUB 1 T=
    b s" _all" STR:COUNT-SUB 1 T=  b s" k.fact_all AS t3 " STR:COUNT-SUB 1 T=
    b s" t3.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a row opened past an unlinked driver keeps its key match" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?s <urn:e> ?o . ?o <urn:t> ?z . ?f <urn:a> ?v }"
-   IN-LATE-STORE al PAIR-SQL {: c:str :}
+   IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: c:str :}
    c s" k.fact AS t1 " STR:COUNT-SUB 1 T=  c s" _all" STR:COUNT-SUB 1 T=
    c s" k.fact_all AS t7 " STR:COUNT-SUB 1 T=
    c s" t7.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
@@ -1471,14 +1518,17 @@ package SPARQL
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an IN list of two one-key constants matches both keys by ANY" T-LABEL
    s" SELECT ?s ?o WHERE { ?s ?p ?o FILTER (?p IN (<urn:a>, <urn:anchor>)) }"
-   IN-BRANCH-STORE al PAIR-SQL {: q:str :}
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: q:str :}
    q s" u.p = ANY(E'{1,4}'::bigint[])" STR:COUNT-SUB 1 T=
    q s" )[1]" STR:COUNT-SUB 0 T= ;
 
 \ Sources: rdf:type to a keyed kind and to rdf:Statement, urn:label, urn:b
 \ to a name, and a predicate column keyed on urn:a alone.
 : FIXED-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": {\"type\": \"bigint[]\", \"values\": {\"urn:kind\": \"{1}\"}}, \"predicates\": {\"type\": \"bigint[]\", \"values\": {\"urn:a\": \"{2}\"}}}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"text\"}}, {\"from\": \"k.b\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"text\"}}, {\"from\": \"k.b\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ FIXED-STORE's keys text.
+: FIXED-KEYS ( -- str ) s\" {\"kinds\": {\"urn:kind\": \"{1}\"}, \"predicates\": {\"urn:a\": \"{2}\"}}" ;
 
 \ A lowered VALUES and 170 triples, which pass MOST only when the VALUES
 \ counts no read.
@@ -1496,49 +1546,50 @@ package SPARQL
 \ variable's site keeps only the classes each other site of it can meet.
 : TEST-FIXED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   FIXED-STORE {: store:str :}
+   FIXED-STORE {: store:str :}  FIXED-KEYS {: keys:str :}
    s" a VALUES of a kind reads only the type source" T-LABEL
    s" SELECT ?s WHERE { VALUES ?k { <urn:kind> } ?s a ?k }"
-   store al PAIR-SQL {: a:str :}
+   store keys al PAIR-KEYED-SQL {: a:str :}
    a s" UNION" STR:COUNT-SUB 0 T=  a s" k.type AS" STR:COUNT-SUB 1 T=
    s" a BIND of a kind reads only the type source" T-LABEL
    s" SELECT ?s WHERE { BIND(<urn:kind> AS ?k) ?s a ?k }"
-   store al PAIR-SQL {: b:str :}
+   store keys al PAIR-KEYED-SQL {: b:str :}
    b s" UNION" STR:COUNT-SUB 0 T=  b s" k.type AS" STR:COUNT-SUB 1 T=
    s" a VALUES of a predicate reads only its source" T-LABEL
    s" SELECT ?s ?o WHERE { VALUES ?p { <urn:label> } ?s ?p ?o }"
-   store al PAIR-SQL {: c:str :}
+   store keys al PAIR-KEYED-SQL {: c:str :}
    c s" UNION" STR:COUNT-SUB 0 T=  c s" k.label AS" STR:COUNT-SUB 1 T=
    c s" k.type" STR:COUNT-SUB 0 T=  c s" k.fact" STR:COUNT-SUB 0 T=
    c s" k.direct" STR:COUNT-SUB 0 T=
    s" a VALUES no source holds is empty, as its constant" T-LABEL
    s" SELECT ?s WHERE { VALUES ?k { <urn:none> } ?s a ?k }"
-   store al PAIR-SQL {: d:str :}
+   store keys al PAIR-KEYED-SQL {: d:str :}
    d s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=  d s" k." STR:COUNT-SUB 0 T=
    s" a VALUES lowered to IN reads only the type source" T-LABEL
    s" SELECT ?s ?x WHERE { VALUES ?k { <urn:kind> } ?x <urn:b> ?k . ?s a ?k }"
-   store al PAIR-SQL {: e:str :}
+   store keys al PAIR-KEYED-SQL {: e:str :}
    e s" UNION" STR:COUNT-SUB 0 T=  e s" k.type AS" STR:COUNT-SUB 1 T=
    e s" k.fact" STR:COUNT-SUB 0 T=
    s" a VALUES narrows the OPTIONAL after it" T-LABEL
    s" SELECT ?s WHERE { VALUES ?k { <urn:kind> } OPTIONAL { ?s a ?k } }"
-   store al PAIR-SQL {: f:str :}
+   store keys al PAIR-KEYED-SQL {: f:str :}
    f s" UNION" STR:COUNT-SUB 0 T=  f s" k.type AS" STR:COUNT-SUB 1 T=
    f s" k.fact" STR:COUNT-SUB 0 T=
    s" a VALUES in an OPTIONAL leaves its parent's union" T-LABEL
    s" SELECT ?s WHERE { ?s a ?k OPTIONAL { VALUES ?k { <urn:kind> } } }"
-   store al PAIR-SQL {: g:str :}
+   store keys al PAIR-KEYED-SQL {: g:str :}
    g s" UNION" STR:COUNT-SUB 0 <> TTRUE  g s" k.fact AS" STR:COUNT-SUB 1 T=
    s" a VALUES's columns narrow each by its own terms" T-LABEL
    s" SELECT ?s ?t WHERE { VALUES (?a ?b) { (<urn:kind> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement>) } ?s a ?a . ?t a ?b }"
-   store al PAIR-SQL {: h:str :}
+   store keys al PAIR-KEYED-SQL {: h:str :}
    h s" k.type AS" STR:COUNT-SUB 1 T=  h s" k.fact AS" STR:COUNT-SUB 1 T=
    s" a lowered VALUES spends no read" T-LABEL
-   al FIXED-WIDE store al PAIR-SQL {: w:str :}
+   al FIXED-WIDE store keys al PAIR-KEYED-SQL {: w:str :}
    w s" k.b AS" STR:COUNT-SUB 1 T=
    s" a site of several classes keeps only the supported ones" T-LABEL
    \ ?x twice kills ?p's urn:label and urn:b choices before pruning.
-   s" SELECT * WHERE { ?x ?p ?x . ?p a ?c }" store al PAIR-SQL {: m:str :}
+   s" SELECT * WHERE { ?x ?p ?x . ?p a ?c }" store keys al PAIR-KEYED-SQL
+   {: m:str :}
    m s" k.direct" STR:COUNT-SUB 0 T=  m s" k.fact AS" STR:COUNT-SUB 2 T=
    m s" k.type AS" STR:COUNT-SUB 1 T= ;
 
@@ -1558,8 +1609,8 @@ package SPARQL
    got s" k.r2 AS" STR:COUNT-SUB 0 T=  got s" k.r1 AS" STR:COUNT-SUB 1 T= ;
 
 \ The query compiles on the store into sql, no table under an alias empty.
-: WRITTEN-CASE ( str str ^VEC:vector<u8> str -- )
-   {: label:str store:str sql:^ q:str :}
+: WRITTEN-CASE ( str ^scoped ^VEC:vector<u8> str -- )
+   {: label:str store:^ sql:^ q:str :}
    label T-LABEL
    q store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"   AS " STR:COUNT-SUB 0 T= ;
@@ -1571,22 +1622,24 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: one:^ :}
    src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
    one PAIR-REPLACE one VEC:BYTES {: graphed:str :}
-   s" an OPTIONAL not joined by branch writes its union" src sql
+   src s" {}" arena SCOPED-READ {: srcs:^ :}
+   graphed s" {}" arena SCOPED-READ {: graphs:^ :}
+   s" an OPTIONAL not joined by branch writes its union" srcs sql
    s" SELECT * WHERE{OPTIONAL{?a?p?b}}" WRITTEN-CASE
-   s" a walk's steps write their union" src sql
+   s" a walk's steps write their union" srcs sql
    s" SELECT * WHERE{?s !<urn:seed>+ ?o}" WRITTEN-CASE
-   s" grouping a union whole writes it" src sql
+   s" grouping a union whole writes it" srcs sql
    s" SELECT (SUM(?o) AS ?n) WHERE{?s?p?o}" WRITTEN-CASE
-   s" grouping a member per branch writes its union" src sql
+   s" grouping a member per branch writes its union" srcs sql
    s" SELECT ?s (MIN(?o) AS ?n) WHERE{{?s?p?o}UNION{?o?p?s}} GROUP BY ?s"
    WRITTEN-CASE
-   s" a union beside another item writes its members' unions" src sql
+   s" a union beside another item writes its members' unions" srcs sql
    s" SELECT ?s (COUNT(*) AS ?n) WHERE{{?s?p?o}UNION{?o?p?s}.?s?q?z} GROUP BY ?s"
    WRITTEN-CASE
-   s" a GRAPH of one graph writes its union" graphed sql
+   s" a GRAPH of one graph writes its union" graphs sql
    s" SELECT ?g (COUNT(*) AS ?n) WHERE{GRAPH ?g{?s?p?o}} GROUP BY ?g"
    WRITTEN-CASE
-   s" a FILTER beside a union writes its members' unions" src sql
+   s" a FILTER beside a union writes its members' unions" srcs sql
    s" SELECT ?s (COUNT(*) AS ?n) WHERE{{?s?p?o}UNION{?s<urn:seed>?o}FILTER(?s!=?o)} GROUP BY ?s"
    WRITTEN-CASE
    s" nested groups beside a VALUES keep their columns" T-LABEL
@@ -1652,10 +1705,11 @@ package SPARQL
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SELECT * WHERE { ?x <urn:t> ?s . ?s <urn:e> ?o }" {: q:str :}
    s" without `rows` a met union is joined by arms" T-LABEL
-   q IN-LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T<>
+   q IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL
+   s" MATERIALIZED" STR:COUNT-SUB 0 T<>
    s" a rows union reads each F with no WHERE and its alias tests ok"
    T-LABEL
-   q al ROWS-STORE al PAIR-SQL {: got:str :}
+   q al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: got:str :}
    got s" MATERIALIZED" STR:COUNT-SUB 0 T=
    got s" k.e1 AS" STR:COUNT-SUB 0 T=  got s" k.e2 AS" STR:COUNT-SUB 0 T=
    got s" k.e1_rows AS u" STR:COUNT-SUB 1 T=
@@ -1902,14 +1956,15 @@ package SPARQL
       a i VEC:AT @ b i VEC:AT @ <> if 1+ then
    loop ;
 
-: COMPILE-INTO ( ^syntax str ^ALLOC:allocator -- )
-   {: state:^ store:str al:^ :}
-   state store al 0 [type] u8 VEC:NEW [: 2drop ;] COMPILE-IN ;
+: COMPILE-INTO ( ^syntax ^scoped ^ALLOC:allocator -- )
+   {: state:^ sc:^ al:^ :}
+   state sc SCOPED-STORE @ sc SCOPED-KEYS @ al 0 [type] u8 VEC:NEW
+   [: 2drop ;] COMPILE-IN ;
 
 \ The allocator is outside the query's arena, so only the compiles can
 \ move that arena's position or peak.
-: ARENA-KEPT ( ^syntax str ^ALLOC:allocator ^ARENA:arena -- )
-   {: state:^ store:str al:^ arena:^ :}
+: ARENA-KEPT ( ^syntax ^scoped ^ALLOC:allocator ^ARENA:arena -- )
+   {: state:^ store:^ al:^ arena:^ :}
    arena ARENA:MARK {: mark:n :}
    state store al COMPILE-INTO
    arena ARENA:MARK mark T=
@@ -1917,9 +1972,10 @@ package SPARQL
    state store al COMPILE-INTO
    arena ARENA:PEAK peak T= ;
 
-: KEPT-BY-COMPILE ( str str ^ARENA:arena ^ARENA:arena -- )
-   {: query:str store:str other:^ arena:^ :}
+: KEPT-BY-COMPILE ( str str str ^ARENA:arena ^ARENA:arena -- )
+   {: query:str text:str keys:str other:^ arena:^ :}
    other ARENA:ALLOCATOR {: al:^ :}
+   text keys other SCOPED-READ {: store:^ :}
    query arena PARSE-IN {: state:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    state SYNTAX-EXTRAS @ SEG-COUNT {: extras:n :}
@@ -1928,32 +1984,34 @@ package SPARQL
    state store al arena ARENA-KEPT
    state nodes extras sides al PARSED-CELLS was CHANGED-CELLS 0 T= ;
 
-: KEPT ( str str -- )
+: KEPT ( str str str -- )
    [: [: KEPT-BY-COMPILE ;] ARENA:WITH ;] ARENA:WITH ;
 
 : TEST-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
-   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}  kf VEC:BYTES {: keys:str :}
    s" a compile leaves the parse's nodes as they were" T-LABEL
    s\" SELECT ?m ?n WHERE { ?m <sized:weight> 100 . ?m <zen:text> ?n FILTER(?n != \"a\") }"
-   store KEPT
+   store keys KEPT
    s" a compile leaves them with a property path" T-LABEL
-   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store KEPT
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store keys KEPT
    s" a compile leaves them with IN" T-LABEL
    s" SELECT ?s ?o WHERE { ?s <zen:text> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
-   store KEPT
+   store keys KEPT
    s" a compile leaves them with GROUP BY and COUNT" T-LABEL
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
-   store KEPT
+   store keys KEPT
    s" a compile leaves them with a headed IRI" T-LABEL
-   s" PREFIX :<u:> SELECT ?m WHERE { ?m <zen:text> :o }" store KEPT
+   s" PREFIX :<u:> SELECT ?m WHERE { ?m <zen:text> :o }" store keys KEPT
    s" a compile leaves them with a headed IRI on a path" T-LABEL
-   s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store KEPT
+   s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store keys KEPT
    s" a compile leaves them past a node segment, with headed datatypes" T-LABEL
    s\" PREFIX x:<http://x/> PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(?a != xsd:integer) ?a <zen:text> \"5\"^^x:t . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
-   store KEPT ;
+   store keys KEPT ;
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
@@ -2127,21 +2185,21 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s\" 1:7: expected *, a variable or (expression AS ?name), found the end of the query; write * or the variables to select\n1 | SELECT\n          ^"
    T$= ;
 
-\ Compiles the query on the store into a and b, each parameter onto pa
-\ and pb.
-: TWICE ( ^SPARQL:query str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: q:^ store:str a:^ pa:^ b:^ pb:^ :}
-   q store a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
-   q store b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+\ Compiles the query on the store and keys text into a and b, each
+\ parameter onto pa and pb.
+: TWICE ( ^SPARQL:query ^SPARQL:store str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: q:^ store:^ keys:str a:^ pa:^ b:^ pb:^ :}
+   q store keys a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
+   q store keys b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
 
 \ The query, parsed once and compiled twice on the store, appends the same
 \ statement and parameters both times.
-: SAME-TWICE ( str str ^ALLOC:allocator -- )
-   {: query:str store:str al:^ :}
+: SAME-TWICE ( str ^SPARQL:store str ^ALLOC:allocator -- )
+   {: query:str store:^ keys:str al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}  al 0 [type] u8 VEC:NEW {: pa:^ :}
    al 0 [type] u8 VEC:NEW {: b:^ :}  al 0 [type] u8 VEC:NEW {: pb:^ :}
-   query sql [: drop ;] [: store a pa b pb TWICE ;] SPARQL:PARSE TTRUE
+   query sql [: drop ;] [: store keys a pa b pb TWICE ;] SPARQL:PARSE TTRUE
    a VEC:COUNT 0 > TTRUE  pa VEC:COUNT 0 > TTRUE
    a VEC:BYTES b VEC:BYTES T$=  pa VEC:BYTES pb VEC:BYTES T$= ;
 
@@ -2149,18 +2207,21 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
-   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
    s" COMPILE twice on one parsed query appends the same both times" T-LABEL
    s\" SELECT ?m ?n WHERE { ?m <sized:weight> 100 . ?m <zen:text> ?n FILTER(?n != \"a\") }"
-   store al SAME-TWICE
+   store keys al SAME-TWICE
    s" COMPILE twice appends the same with a property path" T-LABEL
-   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store al SAME-TWICE
+   s" SELECT ?s ?o WHERE { ?s <urn:p>/<urn:q>* ?o }" store keys al SAME-TWICE
    s" COMPILE twice appends the same with IN" T-LABEL
    s" SELECT ?s ?o WHERE { ?s <zen:text> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
-   store al SAME-TWICE
+   store keys al SAME-TWICE
    s" COMPILE twice appends the same with GROUP BY and COUNT" T-LABEL
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
-   store al SAME-TWICE ;
+   store keys al SAME-TWICE ;
 
 \ Asserts that READS-ALL? of the query, which PARSE accepts, is the flag.
 : READS ( str bool ^ALLOC:allocator -- )
@@ -2240,22 +2301,25 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 \ Compiles the query on the store and on it without the sources of IRIs
 \ not named, into a and pa and into b and pb; the latter has fewer.
-: BOTH ( ^SPARQL:query str ^VEC:vector<u8> ^ALLOC:allocator ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: q:^ store:str names:^ al:^ a:^ pa:^ b:^ pb:^ :}
+: BOTH ( ^SPARQL:query str str ^VEC:vector<u8> ^ARENA:arena ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: q:^ store:str keys:str names:^ arena:^ a:^ pa:^ b:^ pb:^ :}
    q SPARQL:READS-ALL? TFALSE
-   store names VEC:BYTES al NAMED-STORE {: kept:str :}
+   store names VEC:BYTES arena ARENA:ALLOCATOR NAMED-STORE {: kept:str :}
    kept STR:LEN store STR:LEN < TTRUE
-   q store a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
-   q kept b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+   store arena SPARQL:READ-STORE {: whole:^ :}
+   kept arena SPARQL:READ-STORE {: named:^ :}
+   q whole keys a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
+   q named keys b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
 
 \ The query, READS-ALL? false, appends the same statement and parameters on
 \ the store and on it without the sources of IRIs it does not name.
-: SAME-NAMED ( str str ^ALLOC:allocator -- )
-   {: query:str store:str al:^ :}
+: SAME-NAMED ( str str str ^ARENA:arena -- )
+   {: query:str store:str keys:str arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: names:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}  al 0 [type] u8 VEC:NEW {: pa:^ :}
    al 0 [type] u8 VEC:NEW {: b:^ :}  al 0 [type] u8 VEC:NEW {: pb:^ :}
-   query sql [: names NAME+ ;] [: store names al a pa b pb BOTH ;]
+   query sql [: names NAME+ ;] [: store keys names arena a pa b pb BOTH ;]
    SPARQL:PARSE TTRUE
    a VEC:COUNT 0 > TTRUE
    a VEC:BYTES b VEC:BYTES T$=  pa VEC:BYTES pb VEC:BYTES T$= ;
@@ -2264,19 +2328,24 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
-   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}  kf VEC:BYTES {: keys:str :}
    s" a query READS-ALL? fails of compiles the same on its named sources" T-LABEL
-   s" SELECT * WHERE { ?s <urn:zen:choice> ?o }" store al SAME-NAMED
-   s" SELECT * WHERE { ?s a ?t }" store al SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice> ?o }" store keys arena SAME-NAMED
+   s" SELECT * WHERE { ?s a ?t }" store keys arena SAME-NAMED
    s" SELECT * WHERE { ?s <urn:zen:choice>/<urn:zen:evidence> ?o }"
-   store al SAME-NAMED
-   s" SELECT * WHERE { ?s <urn:zen:choice>+ ?o }" store al SAME-NAMED
-   s" SELECT * WHERE { <urn:a> <urn:zen:choice>* ?o }" store al SAME-NAMED
-   s" SELECT * WHERE { ?s <urn:zen:choice>? <urn:b> }" store al SAME-NAMED
+   store keys arena SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice>+ ?o }"
+   store keys arena SAME-NAMED
+   s" SELECT * WHERE { <urn:a> <urn:zen:choice>* ?o }"
+   store keys arena SAME-NAMED
+   s" SELECT * WHERE { ?s <urn:zen:choice>? <urn:b> }"
+   store keys arena SAME-NAMED
    s" SELECT * WHERE { VALUES ?s { <urn:a> } ?s <urn:zen:choice>+ ?o }"
-   store al SAME-NAMED
+   store keys arena SAME-NAMED
    s" SELECT ?g WHERE { GRAPH ?g { ?s <urn:zen:choice> ?o } }"
-   store al SAME-NAMED ;
+   store keys arena SAME-NAMED ;
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH

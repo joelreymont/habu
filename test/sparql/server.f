@@ -16,6 +16,7 @@ require src/lib/fs.f
 require src/lib/json.f
 require src/lib/pg.f
 require src/lib/sparql.f
+require src/lib/sparql/store.f
 require src/lib/json/value.f
 
 package SPARQL-TEST
@@ -89,14 +90,22 @@ public
    CONN @ PG:PARAMS CONN @ par PG:TEXT+
    sql out RUN ;
 
-\ The query's statement on the description, or its rejection text, goes to
-\ the vector; true with its parameters staged.
-: COMPILE ( str str ^VEC:vector<u8> -- bool )
-   {: query:str store:str sql:^ :}
-   CONN @ PG:PARAMS false COMPILE-OK !
+private
+
+: COMPILE-ON ( ^SPARQL:store str str ^VEC:vector<u8> -- bool )
+   {: st:^ query:str keys:str sql:^ :}
    query sql [: drop ;]
-   [: store sql [: CONN @ -rot PG:TYPED+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
+   [: st keys sql [: CONN @ -rot PG:TYPED+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
    SPARQL:PARSE COMPILE-OK @ and ;
+
+public
+
+\ The query's statement on the description and the keys text, or its
+\ rejection text, goes to the vector; true with its parameters staged.
+: COMPILE ( str str str ^VEC:vector<u8> -- bool )
+   {: query:str store:str keys:str sql:^ :}
+   CONN @ PG:PARAMS false COMPILE-OK !
+   [: >r store r> SPARQL:READ-STORE query keys sql COMPILE-ON ;] ARENA:WITH ;
 
 : HAS? ( JSON:value str -- bool )
    JSON:FIND MATCH option

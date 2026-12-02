@@ -1,7 +1,7 @@
 -- host.sql - a mapped store for src/lib/sparql-test.f: schema sparql_test,
 -- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant`,
--- `date` and `time`, the key sets `predicates` and `bases`, and sparql_test.store, the
--- store description. Node n is the IRI urn:test:n; a number renders an
+-- `date` and `time`, the key sets `predicates` and `bases`, sparql_test.store, the
+-- store description, and sparql_test.keys, its keys text. Node n is the IRI urn:test:n; a number renders an
 -- integral value as xsd:integer and others as canonical xsd:decimal; a
 -- decimal renders every value as canonical xsd:decimal; an instant renders
 -- its value as canonical xsd:dateTime in UTC, with Z; a date renders a range
@@ -186,10 +186,7 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
              "day": "sparql_test.day"},
     "time": {"in": "sparql_test.time", "out": "sparql_test.time_term",
              "holds": ["http://www.w3.org/2001/XMLSchema#time"], "type": "time"}},
-  "keys": {
-    "predicates": {"type": "bigint[]",
-      "values": {"urn:test:70": "{700,701}", "urn:test:71": "{710}"}},
-    "bases": {"type": "bigint[]", "values": {"sap": "{850}", "erp": "{851}"}}},
+  "keys": {"predicates": "bigint[]", "bases": "bigint[]"},
   "sources": [
     {"from": "sparql_test.node", "graph": null,
      "s": {"col": "id", "shape": "id", "unique": true},
@@ -230,6 +227,13 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
      "s": {"col": "s", "shape": "id"},
      "p": {"term": {"type": "uri", "value": "urn:test:85"}},
      "o": {"col": "name", "shape": "string", "key": {"col": "bid", "set": "bases"}}}]}$store$::jsonb
+$$;
+
+CREATE FUNCTION sparql_test.keys() RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+SELECT $keys${
+  "predicates": {"urn:test:70": "{700,701}", "urn:test:71": "{710}"},
+  "bases": {"sap": "{850}", "erp": "{851}"}}$keys$::jsonb
 $$;
 
 -- Nodes 1-4 are machines and parts, 10 and 11 their classes; node 5 has no

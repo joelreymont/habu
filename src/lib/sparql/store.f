@@ -1,5 +1,6 @@
-\ store.f - the store description a host passes with each query, read
-\ into the records the compiler walks. The description is a JSON object:
+\ store.f - the store description a host reads once with READ-STORE into
+\ the records the compiler walks, and the keys text each compile reads.
+\ The description is a JSON object:
 \ `bytes`, an integer above 0 written without a fraction or exponent, the
 \ byte limit; `shapes`, an object naming
 \ each shape `{"in": f, "out": f, "holds": h, "type": t, "day": f}`, f a
@@ -8,7 +9,7 @@
 \ "uri" or an array of datatype IRIs (a plain literal's is xsd:string, a
 \ language-tagged one's rdf:langString), absent for any term, t,
 \ optional, a string, the SQL type of its native values, as a key set's
-\ `type` names its array's, and `day`, optional, from a native value to
+\ type names its array's, and `day`, optional, from a native value to
 \ a `date`, NULL for a value whose term is no xsd:date; or `{"within":
 \ name}`, a part of shape name, taking its `in`, `out`, `holds`, `type`
 \ and `day`; a chain of `within` ends at a shape that has none, its
@@ -24,13 +25,8 @@
 \ plain literal of its text. The columns of shapes of type text share one
 \ collation, and it is deterministic. Different shapes hold disjoint terms
 \ unless one is within the other, directly or through parts; parts of one parent
-\ are disjoint. Optionally `keys`, an object naming each key set
-\ `{"type": t, "values": {c: a}}`, t a SQL array type whose elements `,`
-\ delimits (every built-in type but box), c a constant's text: an IRI, or
-\ the lexical form of a plain xsd:string literal (written `"x"` or
-\ `"x"^^xsd:string`), and a, a string, c's keys as PostgreSQL writes a
-\ one-dimensional array with lower bound 1; a language-tagged or otherwise
-\ typed literal is never listed.
+\ are disjoint. Optionally `keys`, an object naming each key set's t, a
+\ SQL array type whose elements `,` delimits (every built-in type but box).
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
@@ -73,8 +69,17 @@
 \ shape. `keys` and `shapes` come before `sources`, and no object holds a
 \ member the format does not name. A description not in the format is the
 \ host's defect, rejected with JSON:E-MEMBER at its place.
-\ STORAGE CLASS. CALLER-OWNED: the records live in the caller's arena; their
-\ spans lie there or borrow the description text, which outlives the store.
+\ The keys text is a JSON object naming key sets of `keys`, each `{c: a}`,
+\ c a constant's text: an IRI, or the lexical form of a plain xsd:string
+\ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
+\ as PostgreSQL writes a one-dimensional array with lower bound 1; a
+\ language-tagged or otherwise typed literal is never listed, and a set the
+\ text leaves out lists no constant. A keys text not in this form, or
+\ naming a set `keys` does not declare, a set twice or a constant twice in
+\ one set, is rejected the same way.
+\ STORAGE CLASS. CALLER-OWNED: the store lives in the arena READ-STORE is
+\ given, the members in the compile's; their spans lie there or borrow the
+\ text read, which outlives them.
 
 require src/lib/arena.f
 require src/lib/vector.f
@@ -116,12 +121,7 @@ STRUCTURE shape DERIVE addr
 \ A key set member's name and the SQL array literal of its keys.
 STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
 
-\ members is sorted by name, each name once.
-STRUCTURE key-set DERIVE addr
-   FIELD name str
-   FIELD type str
-   FIELD members ^VEC:vector<member>
-;STRUCTURE
+STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 
 \ set indexes the store's key sets.
 STRUCTURE key DERIVE addr FIELD col str FIELD set n ;STRUCTURE
@@ -166,7 +166,9 @@ STRUCTURE source DERIVE addr
    FIELD origin ^origin
 ;STRUCTURE
 
-STRUCTURE store DERIVE addr
+public
+
+STRUCTURE store OPAQUE DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
    FIELD keys ^VEC:vector<key-set>
@@ -177,6 +179,8 @@ STRUCTURE store DERIVE addr
    FIELD columns ^VEC:vector<n>  \ records whose `p` is a column, in order
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
 ;STRUCTURE
+
+private
 
 \ Each seen field below holds bit k for member k of its object read.
 
@@ -244,14 +248,14 @@ STRUCTURE record-block DERIVE addr
    FIELD records ^VEC:vector<source>
 ;STRUCTURE
 
-\ What only the read needs, in work but what the store keeps: the compile
-\ cuts work after the read, and no store record points in.
+\ What only the read needs, in work but what the store keeps: work ends
+\ after the read, and no record kept points in.
 STRUCTURE reading DERIVE addr
    FIELD store ^store
    FIELD arena ^ARENA:arena
    FIELD work ^ARENA:arena
    FIELD seen n
-   FIELD leaf n  \ members seen of a key set, `key`, `only`, `pair` or `rows`
+   FIELD leaf n  \ members seen of a `key`, `only`, `pair` or `rows`
    FIELD escapes n  \ bit k for a term's member k whose string held an escape
    FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
@@ -589,28 +593,26 @@ STRUCTURE reading DERIVE addr
    s" declare the key set in `keys` or name a declared one"
    JSON:READ-REJECT ;
 
-\ The place of the member named name, the count of the set's members
-\ when it lists none.
-: FIND-MEMBER ( ^key-set str -- n )
-   {: set:^ name:str :}
-   set KEY-SET-MEMBERS @ {: ms:^ :}
+\ The place of the member named name among a set's members, sorted by
+\ name, their count when it lists none.
+: FIND-MEMBER ( ^VEC:vector<member> str -- n )
+   {: ms:^ name:str :}
    0 ms VEC:COUNT
    [: ms swap VEC:AT MEMBER-NAME @ name STR:< ;] SORT:PARTITION-POINT
    {: k:n :}
    k ms VEC:COUNT = if k exit then
    ms k VEC:AT MEMBER-NAME @ name STR:= if k else ms VEC:COUNT then ;
 
-\ Whether the set lists the constant named name.
-: SET-LISTS? ( ^key-set str -- bool )
-   {: set:^ name:str :}
-   set name FIND-MEMBER set KEY-SET-MEMBERS @ VEC:COUNT < ;
+\ Whether a set's members list the constant named name.
+: SET-LISTS? ( ^VEC:vector<member> str -- bool )
+   {: ms:^ name:str :}
+   ms name FIND-MEMBER ms VEC:COUNT < ;
 
 \ The SQL array literal of the named constant's keys, an empty one for a
-\ constant the set does not list.
-: KEYS$ ( ^key-set str -- str )
-   {: set:^ name:str :}
-   set name FIND-MEMBER {: k:n :}
-   set KEY-SET-MEMBERS @ {: ms:^ :}
+\ constant a set's members do not list.
+: KEYS$ ( ^VEC:vector<member> str -- str )
+   {: ms:^ name:str :}
+   ms name FIND-MEMBER {: k:n :}
    k ms VEC:COUNT = if s" {}" exit then
    ms k VEC:AT MEMBER-KEYS @ ;
 
@@ -717,29 +719,32 @@ STRUCTURE reading DERIVE addr
    k 0 ?do JSON:READ-NEXT drop JSON:READ-NEXT drop JSON:READ-SKIP-VALUE loop
    JSON:READ-NEXT drop JSON:READ-PLACE REPEAT-REJECT ;
 
-\ Members read in order into the set's, exact and sorted by name.
-: KEEP-SORTED ( ^reading ^key-set ^VEC:vector<member> ^VEC:vector<n> -- )
-   {: rd:^ set:^ read:^ order:^ :}
+\ Members read in order, kept exact and sorted by name.
+: KEEP-SORTED
+   ( ^reading ^VEC:vector<member> ^VEC:vector<n> -- ^VEC:vector<member> )
+   {: rd:^ read:^ order:^ :}
    rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW
    {: to:^ :}
    order VEC:COUNT 0 ?do
       read order i VEC:AT @ VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
       a MEMBER-NAME @ b MEMBER-NAME !  a MEMBER-KEYS @ b MEMBER-KEYS !
    loop
-   to set KEY-SET-MEMBERS ! ;
+   to ;
 
-\ Reads the set's members, rejecting the second of two equal names.
-: KEEP-VALUES ( JSON:reader ^reading ^key-set ^u8 -- JSON:reader )
-   {: rd:^ set:^ at:^u8 :}
+\ Reads a set's members, rejecting the second of two equal names.
+: KEEP-VALUES
+   ( JSON:reader ^reading ^u8 -- JSON:reader ^VEC:vector<member> )
+   {: rd:^ at:^u8 :}
    rd READ-CONSTANTS {: read:^ :}
    rd read ORDER-OF {: order:^ :}
    read order REPEAT-AT {: k:n :}
    k read VEC:COUNT < if at SPAN-FROM$ k REJECT-MEMBER then
-   rd set read order KEEP-SORTED ;
+   rd read order KEEP-SORTED ;
 
 \ The text vector is made after the mark: an escaped member grows it.
-: READ-VALUES ( JSON:reader ^reading ^key-set -- JSON:reader )
-   {: rd:^ set:^ :}
+: READ-VALUES
+   ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )
+   {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
       s" an object of constants and their keys"
       s" map each IRI or string to the SQL array literal of its keys"
@@ -750,38 +755,20 @@ STRUCTURE reading DERIVE addr
    rd READING-WORK @ {: work :}
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR 0 [type] u8 VEC:NEW rd READING-TEXT !
-   rd set at KEEP-VALUES
+   rd at KEEP-VALUES {: kept:^ :}
    work mark ARENA:CUT
-   text rd READING-TEXT ! ;
-
-: SET-MEMBER ( JSON:reader ^reading ^key-set -- JSON:reader )
-   {: rd:^ set:^ :}
-   rd SCRATCH$ {: name:str :}
-   name s" type" STR:= if
-      rd READING-LEAF 0 MARK rd STRING$ set KEY-SET-TYPE ! exit
-   then
-   name s" values" STR:= if
-      rd READING-LEAF 1 MARK rd set READ-VALUES exit
-   then
-   s" `type` or `values`" s" remove the member: a key set has no other"
-   JSON:READ-REJECT ;
+   text rd READING-TEXT !
+   kept ;
 
 : READ-KEY-SET ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd SAVED$ {: name:str :}
    rd READING-SETS @ name SET-INDEX 0< 0= if
       JSON:READ-PLACE REPEAT-REJECT
    then
-   JSON:READ-NEXT JSON:T-OBJ <> if
-      s" a key set"
-      s" give the key set as an object with `type` and `values`"
-      JSON:READ-REJECT
-   then
+   JSON:READ-NEXT drop
+   rd STRING$ {: type:str :}
    rd READING-SETS @ VEC:PUSH {: set:^ :}
-   name set KEY-SET-NAME !
-   0 rd READING-LEAF !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd set SET-MEMBER repeat
-   rd READING-LEAF @ 0 s" a member `type`" NEED
-   rd READING-LEAF @ 1 s" a member `values`" NEED ;
+   name set KEY-SET-NAME !  type set KEY-SET-TYPE ! ;
 
 : READ-KEYS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
@@ -1680,7 +1667,6 @@ STRUCTURE reading DERIVE addr
       from i VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
       a KEY-SET-NAME @ b KEY-SET-NAME !
       a KEY-SET-TYPE @ b KEY-SET-TYPE !
-      a KEY-SET-MEMBERS @ b KEY-SET-MEMBERS !
    loop
    to rd READING-STORE @ STORE-KEYS ! ;
 
@@ -1741,9 +1727,88 @@ STRUCTURE reading DERIVE addr
 : READ-CURSOR ( ^JSON:cursor str ^reading -- ) {: c:^ text:str rd:^ :}
    [: c text JSON:READ-INIT rd READ-TOP ;] [: c JSON:READ-DISPOSE ;] finally ;
 
-: READ-IN ( str ^ARENA:arena ^ARENA:arena -- ^store ) {: text:str arena work :}
+: READ-WITH ( str ^ARENA:arena ^ARENA:arena -- ^store )
+   {: text:str arena work :}
    arena work NEW-READING {: rd:^ :}
    [type] JSON:cursor [: text rd READ-CURSOR ;] MEM:WITH-RECORD
    rd READING-STORE @ ;
+
+public
+
+\ The store the description describes, in arena; it borrows spans of the
+\ text.
+: READ-STORE ( str ^ARENA:arena -- ^store )
+   {: text:str arena :}
+   [: >r text arena r> READ-WITH ;] ARENA:WITH ;
+
+private
+
+\ Every key set's members, by its index in the store's, NULL-PTR until
+\ the keys text names the set.
+: NEW-LISTS ( ^reading -- ^VEC:vector<^VEC:vector<member>> ) {: rd:^ :}
+   rd READING-STORE @ STORE-KEYS @ VEC:COUNT {: n:n :}
+   rd READING-ARENA @ ARENA:ALLOCATOR n [type] ^VEC:vector<member> VEC:NEW
+   {: lists:^ :}
+   n 0 ?do NULL-PTR lists i VEC:AT ! loop
+   lists ;
+
+: LISTED-REJECT ( JSON:reader -- )
+   s" the name of a key set in `keys`"
+   s" declare the key set in `keys` or name a declared one"
+   JSON:READ-REJECT ;
+
+\ Reads the members of the set the current key names into its place.
+: READ-LISTED
+   ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>> -- JSON:reader )
+   {: rd:^ lists:^ :}
+   rd SCRATCH$ {: name:str :}
+   rd READING-STORE @ STORE-KEYS @ name SET-INDEX {: k:n :}
+   k 0< if LISTED-REJECT then
+   lists k VEC:AT @ NULL-PTR <> if JSON:READ-PLACE REPEAT-REJECT then
+   JSON:READ-NEXT drop
+   rd READ-VALUES lists k VEC:AT ! ;
+
+: READ-LISTS ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>> -- )
+   {: rd:^ lists:^ :}
+   JSON:READ-NEXT JSON:T-OBJ <> if
+      s" an object of key sets" s" name each key set in an object"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-KEY = while rd lists READ-LISTED repeat
+   JSON:READ-FINISH ;
+
+: LISTS-CURSOR
+   ( ^JSON:cursor str ^reading ^VEC:vector<^VEC:vector<member>> -- )
+   {: c:^ text:str rd:^ lists:^ :}
+   [: c text JSON:READ-INIT rd lists READ-LISTS ;]
+   [: c JSON:READ-DISPOSE ;] finally ;
+
+\ A set the text leaves out lists none: one empty vector stands for each.
+: FILL-UNLISTED ( ^reading ^VEC:vector<^VEC:vector<member>> -- )
+   {: rd:^ lists:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: none:^ :}
+   lists VEC:COUNT 0 ?do
+      lists i VEC:AT @ NULL-PTR = if none lists i VEC:AT ! then
+   loop ;
+
+\ A reading of a keys text on the store, its members kept in arena.
+: NEW-LISTING ( ^store ^ARENA:arena ^ARENA:arena -- ^reading )
+   {: st:^ arena work :}
+   work ARENA:ALLOCATOR {: al:^ :}
+   al [type] reading ALLOC:NEW {: rd:^ :}
+   st rd READING-STORE !  arena rd READING-ARENA !  work rd READING-WORK !
+   al 0 [type] u8 VEC:NEW rd READING-TEXT !
+   rd ;
+
+\ Each of the store's key sets' members, by its index, sorted by name:
+\ read from the keys text into arena, its scratch in work.
+: READ-MEMBERS ( str ^store ^ARENA:arena ^ARENA:arena
+   -- ^VEC:vector<^VEC:vector<member>> )
+   {: text:str st:^ arena work :}
+   st arena work NEW-LISTING {: rd:^ :}
+   rd NEW-LISTS {: lists:^ :}
+   [type] JSON:cursor [: text rd lists LISTS-CURSOR ;] MEM:WITH-RECORD
+   rd lists FILL-UNLISTED
+   lists ;
 
 ;package

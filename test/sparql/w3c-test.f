@@ -268,7 +268,7 @@ STRUCTURE row DERIVE addr FIELD value JSON:value FIELD used bool ;STRUCTURE
 \ rejection text goes to answer.
 : COMPILED ( str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
    {: q:str store:^ sql:^ answer:^ :}
-   q store $ sql COMPILE dup if exit then
+   q store $ s" {}" sql COMPILE dup if exit then
    sql $ answer VEC:APPEND ;
 
 \ The document with each number in one form per value, in out; false

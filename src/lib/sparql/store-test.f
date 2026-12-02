@@ -1,5 +1,5 @@
-\ The store description's rejections through READ-STORE, each with its
-\ place and fix.
+\ The store description's rejections through READ-STORE, and the keys
+\ text's through its reader, each with its place and fix.
 
 require src/lib/test/assert.f
 require src/lib/reason.f
@@ -9,11 +9,11 @@ require src/lib/json/read.f
 
 package SPARQL
 
-\ Reads the description text, which must outlive the store.
-: READ-STORE ( str ^ARENA:arena -- ^store )
-   {: text:str arena :}
-   arena ARENA:NEW-IN {: work:^ :}
-   [: text arena work READ-IN ;] [: work ARENA:RELEASE ;] finally ;
+\ Reads the keys text on the description's store.
+: ST-READ-KEYS ( str str ^ARENA:arena -- )
+   {: text:str keys:str arena :}
+   text arena READ-STORE {: st:^ :}
+   [: >r keys st arena r> READ-MEMBERS drop ;] ARENA:WITH ;
 
 : ST-PART ( ^VEC:vector<u8> str -- ) {: out:^ text:str :}
    text out VEC:APPEND ;
@@ -27,6 +27,17 @@ package SPARQL
 : ST-READ-REJECTS ( str str ^ARENA:arena -- )
    {: text:str want:str arena :}
    [: text arena READ-STORE drop ;] JSON:E-MEMBER TTHROWSQ
+   JSON:E-MEMBER REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+\ A description declaring the key sets k and j.
+: ST-KEYED ( -- str )
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": \"t\", \"j\": \"t\"}, \"sources\": []}" ;
+
+\ The keys text on ST-KEYED's store.
+: ST-KEYS-REJECT ( str str ^ARENA:arena -- )
+   {: keys:str want:str arena :}
+   [: ST-KEYED keys arena ST-READ-KEYS ;] JSON:E-MEMBER TTHROWSQ
    JSON:E-MEMBER REASON:TEXT$ want T$=
    REASON:RELEASE ;
 
@@ -157,11 +168,11 @@ package SPARQL
    s" 1:114: expected no `notnull` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
    arena ST-SOURCE-REJECTS
    s" a term slot has no key, in either order" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
-   s" 1:194: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s" 1:170: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
    arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"key\": {\"col\": \"k\", \"set\": \"k\"}, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}]}"
-   s" 1:155: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"key\": {\"col\": \"k\", \"set\": \"k\"}, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}]}"
+   s" 1:131: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
    arena ST-READ-REJECTS ;
 
 : TEST-COLS-REJECTS ( ^ARENA:arena -- ) {: arena :}
@@ -170,8 +181,8 @@ package SPARQL
    s\" 1:110: expected no `col` or `term` beside `cols`, found `\"c\"`; remove it: `cols` names each column"
    arena ST-SOURCE-REJECTS
    s" cols has no key beside it" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"key\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
-   s" 1:167: expected no `key` beside `cols`, found `{`; remove `key`: a key belongs on a column slot"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"key\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:143: expected no `key` beside `cols`, found `{`; remove `key`: a key belongs on a column slot"
    arena ST-READ-REJECTS
    s" cols has no unique beside it" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"unique\": true}}"
@@ -200,20 +211,20 @@ package SPARQL
    s\" 1:123: expected a column with `col` and `shape`, found `}`; write the column as {\"col\": c, \"shape\": name}"
    arena ST-SOURCE-REJECTS
    s" a column of cols has no key" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"c\", \"set\": \"s\"}}, 1]}}]}"
-   s" 1:192: expected no `key` in a column of `cols`, found `{`; remove `key`: a key belongs on a column slot"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"c\", \"set\": \"s\"}}, 1]}}]}"
+   s" 1:168: expected no `key` in a column of `cols`, found `{`; remove `key`: a key belongs on a column slot"
    arena ST-READ-REJECTS
    s" a column of cols has no notnull" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, 1]}}"
    s" 1:151: expected no `notnull` in a column of `cols`, found `true`; remove `notnull`: a column of `cols` is NULL where another holds the value"
    arena ST-SOURCE-REJECTS
    s" a column slot has no only" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
-   s" 1:183: expected no `only` outside a column of `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:159: expected no `only` outside a column of `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
    arena ST-READ-REJECTS
    s" cols has no only beside it" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
-   s" 1:168: expected no `only` beside `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
+   s" 1:144: expected no `only` beside `cols`, found `{`; remove `only`: it belongs on a column of `cols`"
    arena ST-READ-REJECTS
    s" a column slot has no pair" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"pair\": {\"col\": \"c\", \"call\": \"f\"}}}"
@@ -224,8 +235,8 @@ package SPARQL
    s" 1:123: expected no `pair` beside `cols`, found `{`; remove `pair`: it belongs on a column of `cols`"
    arena ST-SOURCE-REJECTS
    s" a column's only names a declared key set" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"k\", \"set\": \"no\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
-   s\" 1:213: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"k\", \"set\": \"no\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
+   s\" 1:189: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
    arena ST-READ-REJECTS ;
 
 : TEST-NOTNULL ( ^ARENA:arena -- ) {: arena :}
@@ -378,58 +389,74 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": 1, \"sources\": []}"
    s" 1:36: expected an object of key sets, found `1`; name each key set in `keys`"
    arena ST-READ-REJECTS
-   s" a key set is an object" T-LABEL
+   s" a key set is its array type, a string" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": 1}, \"sources\": []}"
-   s" 1:42: expected a key set, found `1`; give the key set as an object with `type` and `values`"
-   arena ST-READ-REJECTS
-   s" a key set has a type and values" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"values\": {}}}, \"sources\": []}"
-   s" 1:55: expected a member `type`, found `}`; add the member to the object"
+   s" 1:42: expected a string, found `1`; write the value as a JSON string"
    arena ST-READ-REJECTS
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\"}}, \"sources\": []}"
-   s" 1:54: expected a member `values`, found `}`; add the member to the object"
+   s" 1:42: expected a string, found `{`; write the value as a JSON string"
    arena ST-READ-REJECTS
-   s" a key set's values is an object of strings" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": 1}}, \"sources\": []}"
-   s" 1:66: expected an object of constants and their keys, found `1`; map each IRI or string to the SQL array literal of its keys"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": 1}}}, \"sources\": []}"
-   s" 1:76: expected a string, found `1`; write the value as a JSON string"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\\u0000}\"}}}, \"sources\": []}"
-   s\" 1:76: expected a string without U+0000, found `\"{\\u0000}\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"ab}\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"ab}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a\\\\}\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a\\\\}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{ }\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{ }\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{{1}}\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{{1}}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a,}\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a,}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{a}b\"}}}, \"sources\": []}"
-   s\" 1:76: expected a one-dimensional SQL array literal, found `\"{a}b\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
-   arena ST-READ-REJECTS
-   s" a key set's values hold one-dimensional array literals" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:a\": \"{\\\"a,\\\\\\\"}\\\",c}\"}}}, \"sources\": []}"
-   arena READ-STORE STORE-KEYS @ 0 VEC:AT s" urn:a" KEYS$ s\" {\"a,\\\"}\",c}" T$=
+   s" the keys text is an object" T-LABEL
+   s" 1"
+   s" 1:1: expected an object of key sets, found `1`; name each key set in an object"
+   arena ST-KEYS-REJECT
+   s" a keys text's set is an object of strings" T-LABEL
+   s\" {\"k\": 1}"
+   s" 1:7: expected an object of constants and their keys, found `1`; map each IRI or string to the SQL array literal of its keys"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": 1}}"
+   s" 1:17: expected a string, found `1`; write the value as a JSON string"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{\\u0000}\"}}"
+   s\" 1:17: expected a string without U+0000, found `\"{\\u0000}\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"ab}\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"ab}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{a\\\\}\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{a\\\\}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{ }\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{ }\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{{1}}\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{{1}}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{a,}\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{a,}\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{a}b\"}}"
+   s\" 1:17: expected a one-dimensional SQL array literal, found `\"{a}b\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
+   arena ST-KEYS-REJECT
+   s" a keys text names declared sets" T-LABEL
+   s\" {\"k\": {}, \"no\": {}}"
+   s\" 1:11: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
+   arena ST-KEYS-REJECT
+   s" a keys text names a set once" T-LABEL
+   s\" {\"k\": {}, \"j\": {}, \"k\": {}}"
+   s\" 1:20: expected each member once, found `\"k\"`; remove the repeated member, keeping one"
+   arena ST-KEYS-REJECT
+   s" a set's first repeated constant is rejected at its second place" T-LABEL
+   s\" {\"k\": {\"urn:b\": \"{1}\", \"urn:a\": \"{2}\", \"urn:b\": \"{3}\", \"urn:a\": \"{4}\"}}"
+   s\" 1:40: expected each member once, found `\"urn:b\"`; remove the repeated member, keeping one"
+   arena ST-KEYS-REJECT
+   s" a set's members hold one-dimensional array literals" T-LABEL
+   ST-KEYED arena READ-STORE {: st:^ :}
+   s\" {\"j\": {\"urn:a\": \"{\\\"a,\\\\\\\"}\\\",c}\"}}" {: keys:str :}
+   [: >r keys st arena r> READ-MEMBERS ;] ARENA:WITH {: lists:^ :}
+   lists 1 VEC:AT @ s" urn:a" KEYS$ s\" {\"a,\\\"}\",c}" T$=
+   s" a set the keys text leaves out lists none" T-LABEL
+   lists 0 VEC:AT @ VEC:COUNT 0 T=
    s" a key's set is declared" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"no\"}}}]}"
-   s\" 1:202: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"no\"}}}]}"
+   s\" 1:178: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
    arena ST-READ-REJECTS
    s" a keyed slot's shape holds IRIs or literals" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
-   s" 1:182: expected no `key` on a slot whose shape holds any term, found `{`; give the slot a shape that holds IRIs or literals"
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s" 1:158: expected no `key` on a slot whose shape holds any term, found `{`; give the slot a shape that holds IRIs or literals"
    arena ST-READ-REJECTS ;
 
 \ Members the format does not name, out of order or repeated, each
@@ -460,12 +487,8 @@ package SPARQL
    s\" 1:14: expected each member once, found `\"bytes\"`; remove the repeated member, keeping one"
    arena ST-READ-REJECTS
    s" a repeated key set name is rejected" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {}}, \"k\": {\"type\": \"t\", \"values\": {}}}, \"sources\": []}"
-   s\" 1:71: expected each member once, found `\"k\"`; remove the repeated member, keeping one"
-   arena ST-READ-REJECTS
-   s" a key set's first repeated constant is rejected at its second place" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\", \"values\": {\"urn:b\": \"{1}\", \"urn:a\": \"{2}\", \"urn:b\": \"{3}\", \"urn:a\": \"{4}\"}}}, \"sources\": []}"
-   s\" 1:99: expected each member once, found `\"urn:b\"`; remove the repeated member, keeping one"
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": \"t\", \"k\": \"t\"}, \"sources\": []}"
+   s\" 1:47: expected each member once, found `\"k\"`; remove the repeated member, keeping one"
    arena ST-READ-REJECTS
    s" a repeated shape name is rejected" T-LABEL
    s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"id\": {\"in\": \"i\", \"out\": \"o\"}"

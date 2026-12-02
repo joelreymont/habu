@@ -1,17 +1,23 @@
-\ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
-\ the parsed query to one PostgreSQL statement on the store a host
-\ describes (src/lib/sparql/store.f). PARSE takes the query text, a vector
-\ and two quotations. True: the first quotation is run on each constant's
-\ name, an IRI's whole text or a plain xsd:string literal's lexical form,
-\ a text perhaps twice, then the second on the parsed query, which lasts
-\ until it returns. COMPILE takes the parsed query, the description, a
-\ vector and a quotation. True: the statement is appended to the vector
-\ and the quotation is run on each of its parameters' text and PostgreSQL
-\ type (a pg_type OID), $1's first; a text is valid until the quotation
-\ returns. False from either: the query is rejected, the vector holds the
-\ text `L:C: expected X, found Y; FIX`, the query's line L and a caret
-\ under column C, and no quotation is run. A description not in the format
-\ throws JSON:E-MEMBER. SPARQL:LITERAL+ appends UTF-8 text as a string
+\ SPARQL:READ-STORE reads the description of a host's store
+\ (src/lib/sparql/store.f) into a SPARQL:store in the arena it is given,
+\ which holds the store until the host releases it; its scratch lies in an
+\ arena of its own, released before it returns. The store borrows spans of
+\ the description, which outlives it, and serves any number of compiles.
+\ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles the
+\ parsed query to one PostgreSQL statement on a store. PARSE takes the
+\ query text, a vector and two quotations. True: the first quotation is
+\ run on each constant's name, an IRI's whole text or a plain xsd:string
+\ literal's lexical form, a text perhaps twice, then the second on the
+\ parsed query, which lasts until it returns. COMPILE takes the parsed
+\ query, a store, the keys text (store.f), which lists each key set's
+\ members for this compile, a vector and a quotation. True: the statement
+\ is appended to the vector and the quotation is run on each of its
+\ parameters' text and PostgreSQL type (a pg_type OID), $1's first; a text
+\ is valid until the quotation returns. False from either: the query is
+\ rejected, the vector holds the text `L:C: expected X, found Y; FIX`, the
+\ query's line L and a caret under column C, and no quotation is run. A
+\ description or keys text not in its format throws JSON:E-MEMBER.
+\ SPARQL:LITERAL+ appends UTF-8 text as a string
 \ literal that reads back as exactly that text; it throws
 \ SPARQL:E-LITERAL, appending nothing, for text that is not UTF-8 or holds
 \ U+0000, which PARSE rejects in any string.
@@ -38,15 +44,16 @@
 \ column slot with a `key` holds a constant, an IRI or a plain xsd:string
 \ literal by its lexical form, exactly in the rows whose key column is one
 \ of its keys in the key set, and a constant the set does not list in none.
-\ A key set lists at least the members whose constant PARSE named. A
+\ The keys text lists in each key set at least the members whose constant
+\ PARSE named. A
 \ description may leave out a source whose predicate is an IRI PARSE did
 \ not name, unless SPARQL:READS-ALL? holds of the query; every named
 \ graph keeps a source. At most one of a `cols` slot's columns is
 \ non-null in a row, and it holds the slot's value. `from`, `in`, `out`,
 \ `day`, every `col` and a key set's `type` are host SQL, emitted as
 \ written; query text reaches SQL only inside parameters.
-\ STORAGE CLASS. CALLER-OWNED: PARSE releases all it and COMPILE allocate
-\ when its second quotation returns.
+\ STORAGE CLASS. CALLER-OWNED: the host owns the store's arena; PARSE
+\ releases all it and COMPILE allocate when its second quotation returns.
 
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/syntax.f
@@ -58,6 +65,7 @@ require src/lib/sparql/emit-triple.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/segs.f
+require src/lib/sparql/store.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
@@ -130,10 +138,10 @@ public
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
    [: PARSE-WITH ;] ARENA:WITH ;
 
-: COMPILE ( ^query str ^VEC:vector<u8> [ str n -- ] -- bool )
-   {: q:^ store:str sql:^ params :}
+: COMPILE ( ^query ^store str ^VEC:vector<u8> [ str n -- ] -- bool )
+   {: q:^ store:^ keys:str sql:^ params :}
    q @ QUERY-UNMAKE {: state:^ :}
-   [: state store sql params COMPILE-IN ;] catch
+   [: state store keys sql params COMPILE-IN ;] catch
    {: rc:n :}
    rc 0= if true exit then
    rc E-QUERY <> if rc throw then
