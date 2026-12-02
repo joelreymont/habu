@@ -7,6 +7,8 @@
 require src/lib/ffi-abi.f
 require src/lib/zip-types.f
 require src/lib/memory.f
+require src/lib/allocator.f
+require src/lib/heap.f
 require src/lib/task.f
 require src/lib/fork-child.f
 
@@ -85,17 +87,18 @@ variable SERIAL
 : CHUNKS ( ^n -- ^^n ) 31 ptr-field ;
 : INDEX ( ^n -- ^n ) 2 cells + ;
 : DATA-PTR ( ^n -- ^^u8 ) 1 ptr-field ;
-: CAPACITY ( ^n -- ^n ) 2 cells + ;
 : CHUNK-LINK ( ^n -- ^^n ) 0 ptr-field ;
 : CHUNK-TOTAL ( ^n -- ^n ) 1 cells + ;
 : CHUNK-USED ( ^n -- ^n ) 2 cells + ;
 
-: NODE-ALLOC ( -- ^n ) NODE-CELLS >COUNT MEM-ALLOC-CELLS ;
-: ARCHIVE-ALLOC ( -- ^n ) ARCHIVE-CELLS >COUNT MEM-ALLOC-CELLS ;
+: HEAP-BYTES ( n -- ^u8 ) HEAP:ALLOCATOR swap ALLOC:BYTES drop ;
+: HEAP-FREE ( ^u8 -- ) HEAP:ALLOCATOR swap ALLOC:FREE ;
+: NODE-ALLOC ( -- ^n ) NODE-CELLS cells HEAP-BYTES CELL-VIEW ;
+: ARCHIVE-ALLOC ( -- ^n ) ARCHIVE-CELLS cells HEAP-BYTES CELL-VIEW ;
 : BYTES-FREE ( str -- ) {: b:str :}
    b STR:DATA b STR:LEN BYTES-ALLOC-LEN RELEASE-BYTES ;
-: NODE-FREE ( ^n -- ) BYTE-VIEW NODE-CELLS cells >str BYTES-FREE ;
-: ARCHIVE-FREE ( ^n -- ) BYTE-VIEW ARCHIVE-CELLS cells >str BYTES-FREE ;
+: NODE-FREE ( ^n -- ) BYTE-VIEW HEAP-FREE ;
+: ARCHIVE-FREE ( ^n -- ) BYTE-VIEW HEAP-FREE ;
 
 : NEXT-ID-LOCKED ( -- n )
    SERIAL @ MAX-SIZE = if E-SIZE throw then
@@ -212,9 +215,7 @@ variable SERIAL
    begin dup NULL? 0= while FREE-CHUNK repeat drop ;
 
 : FREE-BUFFER ( ^n -- ) {: node:^ :}
-   node DATA-PTR @ NULL? 0= if
-      node DATA-PTR @ node CAPACITY @ >str BYTES-FREE
-   then node NODE-FREE ;
+   node DATA-PTR @ HEAP-FREE node NODE-FREE ;
 
 : FREE-BUFFERS ( ^n -- )
    begin dup NULL? 0= while
@@ -229,8 +230,8 @@ variable SERIAL
 : BUFFER-ALLOC ( ^n n -- ^u8 ) {: archive:^ len:n :}
    len SIZE-CHECK NODE-ALLOC {: node:^ :}
    node archive BUFFERS ADD-NODE
-   len 1 max MEM-ALLOC-BYTES {: buf:^ cap:n :}
-   buf node DATA-PTR ! cap node CAPACITY ! buf ;
+   len 1 max HEAP-BYTES {: buf:^ :}
+   buf node DATA-PTR ! buf ;
 
 : BUFFER-RELEASE ( ^n ^u8 -- ) {: archive:^ buf:^ :}
    archive BUFFERS
