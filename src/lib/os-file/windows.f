@@ -102,7 +102,8 @@ FUNCTION: VIRTUAL-ALLOC VirtualAlloc ( n n n n -- n ) ;FUNCTION
 FUNCTION: VIRTUAL-FREE VirtualFree ( ^u8 n n -- i32 ) ;FUNCTION
 
 LIBRARY ntdll.dll
-FUNCTION: OPEN-RELATIVE NtOpenFile ( ^u8 n ^u8 ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: CREATE-RELATIVE NtCreateFile ( ^u8 n ^u8 ^u8 n n n n n n n -- i32 )
+;FUNCTION
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) ;FUNCTION
@@ -201,6 +202,7 @@ public
 private
 OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 : WIDE-A ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-A-OFF + ;
+: WIDE-B ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-B-OFF + ;
 
 $D800 constant HIGH-FIRST
 $DC00 constant LOW-FIRST
@@ -375,10 +377,9 @@ $120114 constant APPEND-WRITE
 $80 constant FILE-READ-ATTRIBUTES
 $100 constant FILE-WRITE-ATTRIBUTES
 $2 constant FILE-WRITE-DATA              \ FILE_ADD_FILE on a directory
-\ FILE_SHARE_READ|WRITE|DELETE, and without DELETE, which keeps a directory
-\ from being renamed or removed while its handle lives.
+\ FILE_SHARE_READ|WRITE|DELETE: a held file or directory may be renamed or
+\ removed, as on Linux.
 7 constant SHARE-ALL
-3 constant SHARE-NO-DELETE
 1 constant CREATE-NEW
 2 constant CREATE-ALWAYS
 3 constant OPEN-EXISTING
@@ -387,6 +388,8 @@ $2 constant FILE-WRITE-DATA              \ FILE_ADD_FILE on a directory
 $80 constant ATTR-NORMAL
 \ FILE_FLAG_BACKUP_SEMANTICS, without which a directory does not open.
 $02000000 constant BACKUP-SEMANTICS
+\ FILE_FLAG_OPEN_REPARSE_POINT, the same bit as NtCreateFile's
+\ FILE_OPEN_REPARSE_POINT.
 $00200000 constant OPEN-REPARSE
 -1 constant INVALID-HANDLE
 1 constant ATTR-READONLY
@@ -407,9 +410,6 @@ $20000000 constant NAME-SURROGATE
       GENERIC-READ swap
    endcase ;
 
-: SHARE-OF ( n -- n )
-   O-DIRECTORY and 0<> if SHARE-NO-DELETE else SHARE-ALL then ;
-
 : DISPOSITION-OF ( n -- n ) {: flags :}
    flags O-CREAT and 0<> if
       flags O-EXCL and 0<> if CREATE-NEW exit then
@@ -418,15 +418,47 @@ $20000000 constant NAME-SURROGATE
    then
    flags O-TRUNC and 0<> if TRUNCATE-EXISTING else OPEN-EXISTING then ;
 
+\ NtCreateFile's dispositions.
+1 constant NT-OPEN
+2 constant NT-CREATE
+3 constant NT-OPEN-IF
+4 constant NT-OVERWRITE
+5 constant NT-OVERWRITE-IF
+
+: NT-DISPOSITION-OF ( n -- n ) {: flags :}
+   flags O-CREAT and 0<> if
+      flags O-EXCL and 0<> if NT-CREATE exit then
+      flags O-TRUNC and 0<> if NT-OVERWRITE-IF exit then
+      NT-OPEN-IF exit
+   then
+   flags O-TRUNC and 0<> if NT-OVERWRITE else NT-OPEN then ;
+
 \ S_IWUSR: a file created with a mode that lacks it is read-only.
 $80 constant OWNER-WRITE
 
 : CREATE-ATTRIBUTES ( n -- n )
    OWNER-WRITE and 0<> if ATTR-NORMAL else ATTR-READONLY then ;
 
+: REPARSE-OF ( n -- n ) O-NOFOLLOW and 0<> if OPEN-REPARSE else 0 then ;
+
 : ATTRIBUTES-OF ( n n -- n ) {: flags mode :}
    flags O-CREAT and 0<> if mode CREATE-ATTRIBUTES else BACKUP-SEMANTICS then
-   flags O-NOFOLLOW and 0<> if OPEN-REPARSE or then ;
+   flags REPARSE-OF or ;
+
+\ NtCreateFile's FILE_DIRECTORY_FILE and FILE_NON_DIRECTORY_FILE.
+$1 constant DIRECTORY-FILE
+$40 constant NON-DIRECTORY-FILE
+
+\ Whether Linux's open of a directory with these flags fails EISDIR: it
+\ writes, creates or truncates.
+: EISDIR-FLAGS? ( n -- bool ) {: flags :}
+   flags O-ACCMODE and 0<> flags O-CREAT O-TRUNC or and 0<> or ;
+
+\ NtCreateFile's options for OPEN's flags.
+: OPTIONS-OF ( n -- n ) {: flags :}
+   flags O-DIRECTORY and 0<> if DIRECTORY-FILE
+   else flags EISDIR-FLAGS? if NON-DIRECTORY-FILE else 0 then then
+   flags REPARSE-OF or ;
 
 \ FILE_ATTRIBUTE_TAG_INFO: the attributes at 0, the reparse tag at 4.
 : TAG ( -- ^u8 ) BLOCK OS-FILE-ABI:TAG-OFF + ;
@@ -442,22 +474,28 @@ $80 constant OWNER-WRITE
 : LINK? ( -- bool ) TAG LE:U32@ TAG 4 + LE:U32@ LINK-TAG? ;
 
 \ The errno a nofollow or directory open answers for the handle it opened:
-\ ELOOP for a link, ENOTDIR for a directory open of anything else, else 0.
+\ ENOTDIR for a directory open of a link or a non-directory, as Linux's
+\ O_DIRECTORY|O_NOFOLLOW answers before ELOOP; ELOOP for any other link;
+\ else 0.
 : OPENED-ERRNO ( n n -- n ) {: h flags :}
    flags O-NOFOLLOW O-DIRECTORY or and 0= if 0 exit then
    h TAG@ 0= if FAILED nip exit then
+   flags O-DIRECTORY and 0<>
+   LINK? TAG LE:U32@ ATTR-DIRECTORY and 0= or and if ENOTDIR exit then
    flags O-NOFOLLOW and 0<> LINK? and if ELOOP exit then
-   flags O-DIRECTORY and 0<> TAG LE:U32@ ATTR-DIRECTORY and 0= and
-   if ENOTDIR exit then
    0 ;
 
-: OPEN-WIDE ( n n -- n n ) {: flags mode :}
-   WIDE-A flags ACCESS-OF flags SHARE-OF 0 flags DISPOSITION-OF
-   flags mode ATTRIBUTES-OF 0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
+\ The handle h opened with flags, or -1 and OPENED-ERRNO's errno, h closed.
+: OPEN-CHECKED ( n n -- n n ) {: h flags :}
    h flags OPENED-ERRNO {: e :}
    e 0<> if h CLOSE-HANDLE drop -1 e exit then
    h 0 ;
+
+: OPEN-WIDE ( n n -- n n ) {: flags mode :}
+   WIDE-A flags ACCESS-OF SHARE-ALL 0 flags DISPOSITION-OF
+   flags mode ATTRIBUTES-OF 0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if FAILED exit then
+   h flags OPEN-CHECKED ;
 
 : OPEN-CORE ( ^u8 n n -- n n ) {: path:^ flags mode :}
    path WIDE-A >WIDE {: bad :}
@@ -935,12 +973,16 @@ private
    WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
    BACKUP-SEMANTICS extra or 0 CREATE-FILE ;
 
+\ Stats h into buf and closes it.
+: STAT-CLOSE ( n ^u8 -- n n ) {: h buf:^ :}
+   h buf STAT-HANDLE OUTCOME
+   h CLOSE-HANDLE drop ;
+
 \ Stats the path in WIDE-A into buf, opened with the extra CreateFileW flags.
 : STAT-WIDE ( ^u8 n -- n n ) {: buf:^ extra :}
    extra ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if FAILED exit then
-   h buf STAT-HANDLE OUTCOME
-   h CLOSE-HANDLE drop ;
+   h buf STAT-CLOSE ;
 
 : STAT-PATH ( ^u8 ^u8 n -- n n ) {: path:^ buf:^ extra :}
    path WIDE-A >WIDE {: bad :}
@@ -1043,6 +1085,60 @@ public
    e buf cap UNKNOWN-TEXT 0 ;
 
 private
+\ OPEN-UNDER's area at WIDE-A's head: OBJECT_ATTRIBUTES, 0 but Length, root,
+\ name and attributes; the UNICODE_STRING (Length and MaximumLength in bytes,
+\ the buffer at 8) naming WIDE-B; the handle NtCreateFile answers.
+48 constant OBJECT-BYTES
+8 constant OBJECT-ROOT
+16 constant OBJECT-NAME
+24 constant OBJECT-ATTRS
+OBJECT-BYTES constant NAME-STRING
+64 constant OUT-HANDLE
+72 constant UNDER-BYTES
+$40 constant CASE-INSENSITIVE           \ OBJ_CASE_INSENSITIVE
+$100000 constant SYNCHRONIZE
+$20 constant SYNC-NONALERT              \ FILE_SYNCHRONOUS_IO_NONALERT
+\ STATUS_FILE_IS_A_DIRECTORY, which RtlNtStatusToDosError makes
+\ ERROR_ACCESS_DENIED.
+$C00000BA constant IS-DIRECTORY
+
+\ The units before the NUL of the UTF-16 at p.
+: WIDE-LEN ( ^u8 -- n ) {: p:^ :}
+   0 begin p over 2 * + LE:U16@ 0<> while 1+ repeat ;
+
+\ The name as UTF-16 in WIDE-B, empty for ".", which names the directory
+\ itself: 0 or the errno.
+: UNDER-NAME ( ^u8 -- n ) {: name:^ :}
+   name c@ [char] . = if
+      name 1+ c@ 0= if 0 WIDE-B LE:U16! 0 exit then
+   then
+   name WIDE-B >WIDE ;
+
+\ The name under the directory handle dir opened by NtCreateFile with the
+\ access, file attributes, disposition and options: the handle and 0, or -1
+\ and the errno. The lookup starts at dir's object, which no rename swaps; the
+\ empty name opens that object. SYNCHRONIZE and FILE_READ_ATTRIBUTES join the
+\ access, as CreateFileW adds them.
+: OPEN-UNDER ( n ^u8 n n n n -- n n ) {: dir name:^ access attrs disp opts :}
+   name UNDER-NAME {: bad :}
+   bad 0<> if -1 bad exit then
+   WIDE-A NAME-STRING + {: str:^ :}
+   WIDE-B WIDE-LEN 2 * {: bytes :}
+   WIDE-A UNDER-BYTES ZERO
+   OBJECT-BYTES WIDE-A LE:U32!
+   dir WIDE-A OBJECT-ROOT + LE:U64!
+   str PTR>N WIDE-A OBJECT-NAME + LE:U64!
+   CASE-INSENSITIVE WIDE-A OBJECT-ATTRS + LE:U32!
+   bytes str LE:U16!
+   bytes 2 + str 2 + LE:U16!
+   WIDE-B PTR>N str 8 + LE:U64!
+   WIDE-A OUT-HANDLE + access SYNCHRONIZE or FILE-READ-ATTRIBUTES or
+   WIDE-A IOSB 0 attrs SHARE-ALL disp opts SYNC-NONALERT or 0 0
+   CREATE-RELATIVE {: status :}
+   status 0 >= if WIDE-A OUT-HANDLE + LE:U64@ 0 exit then
+   status $FFFFFFFF and IS-DIRECTORY = if -1 EISDIR exit then
+   -1 status STATUS>WIN WIN>ERRNO ;
+
 \ The name under the directory handle dir, or under the working directory for
 \ AT-CWD, as a NUL-terminated UTF-16 path at dst; "." is the directory itself.
 \ The answer is 0 or the errno.
@@ -1090,22 +1186,24 @@ public
 \ fstatat(2) into the stat64 layout, which the LIBC- readers read; the link
 \ itself under AT-NOFOLLOW.
 : STAT-AT ( n ^u8 ^u8 n -- n ) {: dir name:^ buf:^ flags :}
-   dir name WIDE-A AT-WIDE {: e :}
-   e 0<> if -1 e LIBC exit then
    flags AT-NOFOLLOW and 0<> if OPEN-REPARSE else 0 then {: extra :}
-   buf extra STAT-WIDE LIBC ;
+   dir AT-CWD = if name buf extra STAT-PATH LIBC exit then
+   dir name FILE-READ-ATTRIBUTES 0 NT-OPEN extra OPEN-UNDER {: h e :}
+   e 0<> if -1 e LIBC exit then
+   h buf STAT-CLOSE LIBC ;
 
 \ openat(2) with OPEN's flags and mode.
 : OPEN-AT ( n ^u8 n n -- n ) {: dir name:^ flags mode :}
-   dir name WIDE-A AT-WIDE {: e :}
+   dir AT-CWD = if name flags mode OPEN-CORE LIBC exit then
+   flags O-CREAT and 0<> if mode CREATE-ATTRIBUTES else 0 then {: attrs :}
+   dir name flags ACCESS-OF attrs flags NT-DISPOSITION-OF flags OPTIONS-OF
+   OPEN-UNDER {: h e :}
    e 0<> if -1 e LIBC exit then
-   flags mode OPEN-WIDE LIBC ;
+   h flags OPEN-CHECKED LIBC ;
 
 : UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
 
 private
-: WIDE-B ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-B-OFF + ;
-
 \ src under from into WIDE-A and dst under to into WIDE-B: 0 or the errno.
 : WIDE-PAIR ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
    from src WIDE-A AT-WIDE {: e :}
@@ -1130,28 +1228,10 @@ public
    dir src dir dst 0 MOVE-AT LIBC ;
 
 private
-\ REOPEN's area in WIDE-A: OBJECT_ATTRIBUTES, 0 but Length, root and name;
-\ the empty UNICODE_STRING it names; the handle NtOpenFile answers.
-48 constant OBJECT-BYTES
-8 constant OBJECT-ROOT
-16 constant OBJECT-NAME
-OBJECT-BYTES constant EMPTY-NAME
-64 constant OPENED
-72 constant REOPEN-BYTES
-$100000 constant SYNCHRONIZE
-$20 constant SYNC-NONALERT              \ FILE_SYNCHRONOUS_IO_NONALERT
-
 \ A second handle on h's object, file or directory, with access, and 0; or -1
-\ and the errno. A name empty under h opens h's object, which no rename swaps.
+\ and the errno.
 : REOPEN ( n n -- n n ) {: h access :}
-   WIDE-A REOPEN-BYTES ZERO
-   OBJECT-BYTES WIDE-A LE:U32!
-   h WIDE-A OBJECT-ROOT + LE:U64!
-   WIDE-A EMPTY-NAME + PTR>N WIDE-A OBJECT-NAME + LE:U64!
-   WIDE-A OPENED + access SYNCHRONIZE or WIDE-A IOSB SHARE-ALL SYNC-NONALERT
-   OPEN-RELATIVE {: status :}
-   status 0 < if -1 status STATUS>WIN WIN>ERRNO exit then
-   WIDE-A OPENED + LE:U64@ 0 ;
+   h s\" \z" STR:DATA access 0 NT-OPEN 0 OPEN-UNDER ;
 
 \ call's outcome on h, or, when h lacks the access call needs, on a second
 \ handle with access.
