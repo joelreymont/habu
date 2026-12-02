@@ -71,33 +71,27 @@ public
 $2E constant DOT
 $2F constant SLASH
 
-\ Host errnos: macOS sys/errno.h, Linux asm-generic/errno.h on every arch.
-1 constant EPERM
-2 constant ENOENT
-3 constant ESRCH
-6 constant ENXIO
-9 constant EBADF
-12 constant ENOMEM
-13 constant EACCES
-17 constant EEXIST
-18 constant EXDEV
-20 constant ENOTDIR
-21 constant EISDIR
-22 constant EINVAL
-23 constant ENFILE
-24 constant EMFILE
-28 constant ENOSPC
-34 constant ERANGE
-: ENAMETOOLONG ( -- n )
-   HB-TARGET-MACOS? if 63 else 36 then ;
-: ELOOP ( -- n )
-   HB-TARGET-MACOS? if 62 else 40 then ;
-: ENOTEMPTY ( -- n )
-   HB-TARGET-MACOS? if 66 else 39 then ;
-: ESTALE ( -- n )
-   HB-TARGET-MACOS? if 70 else 116 then ;
-: ENODATA ( -- n )
-   HB-TARGET-MACOS? if 96 else 61 then ;
+EXPORT OS-FILE:EPERM
+EXPORT OS-FILE:ENOENT
+EXPORT OS-FILE:ESRCH
+EXPORT OS-FILE:ENXIO
+EXPORT OS-FILE:EBADF
+EXPORT OS-FILE:ENOMEM
+EXPORT OS-FILE:EACCES
+EXPORT OS-FILE:EEXIST
+EXPORT OS-FILE:EXDEV
+EXPORT OS-FILE:ENOTDIR
+EXPORT OS-FILE:EISDIR
+EXPORT OS-FILE:EINVAL
+EXPORT OS-FILE:ENFILE
+EXPORT OS-FILE:EMFILE
+EXPORT OS-FILE:ENOSPC
+EXPORT OS-FILE:ERANGE
+EXPORT OS-FILE:ENAMETOOLONG
+EXPORT OS-FILE:ELOOP
+EXPORT OS-FILE:ENOTEMPTY
+EXPORT OS-FILE:ESTALE
+EXPORT OS-FILE:ENODATA
 
 \ Read at once after an E-FS-* or E-FS-LIST-* throw from fs.f, fs-list.f, fs-anchored.f or
 \ an fs-mutate.f word that says so, an E-TASK-THREAD from task.f, or an E-GET or E-SET
@@ -424,10 +418,7 @@ public
    true ;
 
 private
-\ AT_SYMLINK_NOFOLLOW, fstatat's flag for the link itself, never its target.
-\ Darwin: xnu bsd/sys/fcntl.h. Linux: include/uapi/linux/fcntl.h, every arch.
-: AT-NOFOLLOW ( -- n )
-   HB-TARGET-MACOS? if $20 else $100 then ;
+EXPORT OS-FILE:AT-NOFOLLOW
 
 \ The mode field of libc's struct stat. STAT-MODE@ reads lstat64's layout
 \ instead, whose mode sits elsewhere on Linux.
@@ -832,34 +823,15 @@ public
    ps READ-PATHZ OS-FILE:OPEN-RD dup 0 < if drop ps OPEN-FAIL then ;
 
 private
-\ AT_FDCWD, the descriptor that names the working directory.
-: AT-CWD ( -- n )
-   HB-TARGET-MACOS? if -2 else -100 then ;
-
-\ AT_REMOVEDIR, unlinkat's flag to remove an empty directory as rmdir does.
-\ Darwin: xnu bsd/sys/fcntl.h. Linux: include/uapi/linux/fcntl.h, every arch.
-: AT-REMOVEDIR ( -- n )
-   HB-TARGET-MACOS? if $80 else $200 then ;
+EXPORT OS-FILE:AT-CWD
+EXPORT OS-FILE:AT-REMOVEDIR
 
 public
-\ openat's flags for a directory: O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC,
-\ so a symlink in the last component is rejected, never followed. Darwin: xnu
-\ bsd/sys/fcntl.h. Linux arm64: arch/arm64 asm/fcntl.h overrides the generic
-\ directory/nofollow bits; x86-64 uses the generic bits.
-: OPEN-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $100000 $100 or $1000000 or exit then
-   HB-TARGET-LINUX-X86-64? if $10000 $20000 or $80000 or exit then
-   $4000 $8000 or $80000 or ;
+EXPORT OS-FILE:OPEN-DIR-FLAGS
 
 private
 
-\ openat's flags for a directory used only as later calls' directory, which
-\ needs search permission, not read: OPEN-DIR-FLAGS with Darwin's O_SEARCH
-\ (O_EXEC $40000000 with O_DIRECTORY, xnu bsd/sys/fcntl.h) or Linux's O_PATH
-\ $200000 (include/uapi/asm-generic/fcntl.h, which arm64 does not override).
-: SEARCH-DIR-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $40000000 OPEN-DIR-FLAGS or exit then
-   $200000 OPEN-DIR-FLAGS or ;
+EXPORT OS-FILE:SEARCH-DIR-FLAGS
 
 public
 : DIRENT-RECLEN ( ^u8 -- n )

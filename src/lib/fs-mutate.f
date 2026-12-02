@@ -457,43 +457,16 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
    attempt dst off 1+ TRY-DIGITS PADDED-U+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
 
-\ Habu's portable `open` flags do not include O_EXCL. The host's
-\ exclusive-create flags below go to libc's open, so creation stays one syscall.
-
-\ A target neither Linux nor macOS.
-: NO-EXCL-FAIL ( -- )
-   s" this target has no exclusive-create open flags" OPEN-RULE-FAIL ;
-
-\ O_WRONLY|O_CREAT|O_EXCL for the host.
-: EXCL-WRITE-FLAGS ( -- n )
-   HB-TARGET-LINUX? if $C1 exit then
-   HB-TARGET-MACOS? if $A01 exit then
-   NO-EXCL-FAIL ;
-
-\ O_RDWR|O_CREAT|O_EXCL for the host.
-: EXCL-RDWR-FLAGS ( -- n )
-   HB-TARGET-LINUX? if $C2 exit then
-   HB-TARGET-MACOS? if $A02 exit then
-   NO-EXCL-FAIL ;
+EXPORT OS-FILE:EXCL-WRITE-FLAGS
+EXPORT OS-FILE:EXCL-RDWR-FLAGS
 
 public
 : CLOSE-FD ( n -- n )
    OS-FILE:CLOSE-ERRNO ;
 
 private
-\ CREATE-NEW's open flags, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC. Darwin: xnu
-\ bsd/sys/fcntl.h. Linux: include/uapi/asm-generic/fcntl.h on every arch.
-: CREATE-NEW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $1 $200 or $800 or $1000000 or exit then
-   $1 $40 or $80 or $80000 or ;
-
-\ OPEN-RDWR-NOFOLLOW's open flags, O_RDWR|O_NOFOLLOW|O_CLOEXEC. Darwin: xnu
-\ bsd/sys/fcntl.h. Linux arm64: arch/arm64 asm/fcntl.h overrides the generic
-\ nofollow bit; x86-64 uses include/uapi/asm-generic/fcntl.h.
-: RDWR-NOFOLLOW-FLAGS ( -- n )
-   HB-TARGET-MACOS? if $2 $100 or $1000000 or exit then
-   HB-TARGET-LINUX-X86-64? if $2 $20000 or $80000 or exit then
-   $2 $8000 or $80000 or ;
+EXPORT OS-FILE:CREATE-NEW-FLAGS
+EXPORT OS-FILE:RDWR-NOFOLLOW-FLAGS
 
 public
 \ A new file at the path, opened write-only and close-on-exec, with mode as
