@@ -111,9 +111,6 @@ STRUCTURE pinned DERIVE addr
       then
    loop true ;
 
-: JOINED-TRIPLE? ( ^item -- bool )
-   {: it:^ :} it ITEM-MODE @ 0= it ITEM-NODE @ 0<> and ;
-
 \ The source of the item's first live choice, else -1.
 : FIRST-LIVE ( ^item -- n )
    ITEM-CHOICES @ {: cs:^ :}
@@ -360,8 +357,11 @@ STRUCTURE fixes DERIVE addr
 
 : +FIXES ( ^plan ^fixes ^item -- )
    {: plan fx:^ it:^ :}
-   it ITEM-DATA @ 0<> if plan fx it +DATA-FIXES exit then
-   it ITEM-MODE @ N-BIND = if plan fx it +BIND-FIX then ;
+   it ITEM-KIND @ {: k:kind :}
+   k KIND-VALUES KIND-EQ k KIND-NARROWING KIND-EQ or if
+      plan fx it +DATA-FIXES exit
+   then
+   k KIND-BIND KIND-EQ if plan fx it +BIND-FIX then ;
 
 \ The fixes of the VALUES and BINDs of the items and the given items, in
 \ the work arena.

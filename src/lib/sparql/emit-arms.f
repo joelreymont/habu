@@ -387,7 +387,7 @@ private
 
 : DRIVER? ( ^item -- bool )
    {: it:^ :}
-   it ITEM-MODE @ 0= it ITEM-UNION @ 0= and ;
+   it JOINED-ITEM? it ITEM-KIND @ KIND-UNION KIND-EQ 0= and ;
 
 \ The level's one folded item, else NULL-PTR.
 : LONE-FOLDED ( ^level -- ^item )
@@ -406,8 +406,7 @@ private
    {: plan :}
    plan TOP-LEVEL LONE-FOLDED {: d:^ :}
    d NULL-PTR = if false exit then
-   d DRIVER? 0= if false exit then
-   d FIRST-LIVE 0< if false exit then
+   d ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
    plan TREE {: state :}
    d ITEM-NODE @ {: triple:n :}
    plan state triple NODE-A@ GIVEN?

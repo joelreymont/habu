@@ -121,6 +121,18 @@ STRUCTURE choice DERIVE addr
 \ shape: bit k is set where a key of root k can probe such a branch.
 STRUCTURE probe DERIVE addr FIELD var n FIELD roots ^n ;STRUCTURE
 
+\ What a group's item is.
+ENUM kind DERIVE eq
+   triple
+   union  \ a source union, once pruned
+   table  \ a derived table
+   values  \ a VALUES's derived table
+   narrowing
+   optional minus  \ an OPTIONAL's or MINUS's group
+   bind
+   path  \ a walk
+;ENUM
+
 \ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
 \ or ones built already, else those a source union item builds.
 MUTUAL relation item branches
@@ -145,19 +157,17 @@ STRUCTURE relation DERIVE addr
    FIELD bind bool  \ a BIND bound a variable here
 ;STRUCTURE
 
-\ A group's item: a triple's or BIND's node, or zero and a derived table.
-\ A triple's columns are its variables by part, made with its first choice.
+\ A group's item. A triple's columns are its variables by part, made with
+\ its first choice.
 STRUCTURE item DERIVE addr
-   FIELD node n
+   FIELD node n  \ a triple's, walk's or BIND's node, else 0
    FIELD data n  \ a VALUES's node, else 0
-   \ Zero for a joined item, else N-OPTIONAL, N-MINUS, N-BIND or N-PATH.
-   FIELD mode n
-   FIELD table ^rel  \ NULL-PTR for a VALUES that only narrows
+   FIELD kind kind
+   FIELD table ^rel  \ NULL-PTR for a narrowing item
    FIELD columns ^VEC:vector<binding>
    FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
-   FIELD union bool  \ whether it is a source union once pruned
    \ A UNION/GRAPH chain's, a source union's read by branch, an OPTIONAL's
    \ when its group's solutions are a union's; else NULL-PTR.
    FIELD branches ^branches
@@ -180,6 +190,23 @@ STRUCTURE item DERIVE addr
    FIELD subject n
 ;STRUCTURE
 ;MUTUAL
+
+\ Whether the item joins its group's relation.
+: JOINED-ITEM? ( ^item -- bool )
+   ITEM-KIND @ MATCH kind
+      triple OF true ENDOF
+      union OF true ENDOF
+      table OF true ENDOF
+      values OF true ENDOF
+      narrowing OF false ENDOF
+      optional OF false ENDOF
+      minus OF false ENDOF
+      bind OF false ENDOF
+      path OF false ENDOF
+   ;MATCH ;
+
+: JOINED-TRIPLE? ( ^item -- bool )
+   ITEM-KIND @ {: k:kind :} k KIND-TRIPLE KIND-EQ k KIND-UNION KIND-EQ or ;
 
 \ A walk's triple, the end it starts from (seed) and the end it reaches
 \ (far); its CTEs are named name and a letter.

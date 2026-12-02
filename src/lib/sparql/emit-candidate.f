@@ -151,7 +151,7 @@ private
 \ table's own, else its source's slot at the triple's part.
 : KIND@ ( ^plan ^item ^choice n -- n str )
    {: plan it:^ c:^ kind:n :}
-   c CHOICE-SOURCE @ 0< if
+   it JOINED-TRIPLE? 0= if
       it ITEM-COLUMNS @ kind VEC:AT {: b:^ :}
       b BINDING-SHAPE @ b BINDING-TERM @ exit
    then
@@ -252,11 +252,11 @@ private
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
 
-\ Pushes an item of the node, counting no read.
-: PUSH-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
-   {: plan items:^ node:n :}
+\ Pushes an item of the node and kind, counting no read.
+: PUSH-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )
+   {: plan items:^ node:n k:kind :}
    items VEC:PUSH {: it:^ :}
-   node it ITEM-NODE ! 0 it ITEM-DATA ! 0 it ITEM-MODE !
+   node it ITEM-NODE ! 0 it ITEM-DATA ! k it ITEM-KIND !
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
    NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-COLLECTED !
@@ -265,9 +265,9 @@ private
    NULL-PTR it ITEM-PROBES ! NULL-PTR it ITEM-APART !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
-: NEW-ITEM ( ^plan ^VEC:vector<item> n -- ^item )
-   {: plan items:^ node:n :}
-   plan +READ plan items node PUSH-ITEM ;
+: NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )
+   {: plan items:^ node:n k:kind :}
+   plan +READ plan items node k PUSH-ITEM ;
 
 \ Whether the merge of a's run ending before at and b's ending before bt
 \ takes a's k-th record before b's m-th.
@@ -311,7 +311,7 @@ private
 
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ triple:n :}
-   plan items triple NEW-ITEM {: it:^ :}
+   plan items triple KIND-TRIPLE NEW-ITEM {: it:^ :}
    plan TREE {: state :}
    state triple NODE-B@ {: p:n :}
    state p NODE-K N-IRI = if plan it p TRY-IRI exit then
@@ -325,7 +325,7 @@ private
 : CHILD-ITEM ( ^plan ^VEC:vector<item> ^rel ^VEC:vector<binding> bool
       -- )
    {: plan items:^ t:^ cols:^ empty:bool :}
-   plan items 0 NEW-ITEM {: it:^ :}
+   plan items 0 KIND-TABLE NEW-ITEM {: it:^ :}
    t it ITEM-TABLE ! cols it ITEM-COLUMNS !
    empty 0= it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 

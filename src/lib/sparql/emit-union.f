@@ -144,7 +144,7 @@ private
    ls VEC:COUNT 1- {: t:n :} ls t VEC:AT {: top:^ :}
    top LEVEL-ITEMS @ {: items:^ :}
    items VEC:COUNT 1 <> if false exit then
-   items 0 VEC:AT ITEM-MODE @ 0<> t 0= or if false exit then
+   items 0 VEC:AT JOINED-ITEM? 0= t 0= or if false exit then
    top LEVEL-FILTERS @ VEC:COUNT 0= {: bare:bool :}
    ls t 1- VEC:AT {: b:^ :}
    b LEVEL-KIND @ MATCH edge

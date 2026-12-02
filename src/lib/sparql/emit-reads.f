@@ -164,24 +164,24 @@ private
 \ expression, else its columns and an OPTIONAL's FILTERs.
 : +ITEM-READS ( ^plan ^item -- )
    {: plan it:^ :}
-   it ITEM-MODE @ {: mode:n :}
-   mode N-PATH = if plan it ITEM-NODE @ +ENDS-READ exit then
-   mode N-BIND = if
+   it ITEM-KIND @ {: k:kind :}
+   k KIND-PATH KIND-EQ if plan it ITEM-NODE @ +ENDS-READ exit then
+   k KIND-BIND KIND-EQ if
       plan plan TREE it ITEM-NODE @ NODE-A@ +NODE-READS exit
    then
    plan it ITEM-COLUMNS @ +COLUMN-READS
-   mode N-OPTIONAL = if plan it ITEM-FILTERS @ +FILTER-READS then ;
+   k KIND-OPTIONAL KIND-EQ if plan it ITEM-FILTERS @ +FILTER-READS then ;
 
 \ Marks what an item built around the pattern compiling reads of it: an
 \ OPTIONAL's columns, a BIND's variable, a MINUS nothing, else as folding.
 : +BUILT-READS ( ^plan ^item -- )
    {: plan it:^ :}
-   it ITEM-MODE @ {: mode:n :}
-   mode N-MINUS = if exit then
-   mode N-BIND = if
+   it ITEM-KIND @ {: k:kind :}
+   k KIND-MINUS KIND-EQ if exit then
+   k KIND-BIND KIND-EQ if
       plan plan TREE it ITEM-NODE @ NODE-B@ +TERM-READ exit
    then
-   mode N-OPTIONAL = if plan it ITEM-COLUMNS @ +COLUMN-READS exit then
+   k KIND-OPTIONAL KIND-EQ if plan it ITEM-COLUMNS @ +COLUMN-READS exit then
    plan it +ITEM-READS ;
 
 : +ITEMS-BUILT ( ^plan ^level -- )
@@ -412,7 +412,9 @@ private
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
-   it ITEM-MODE @ N-OPTIONAL = if plan it ITEM-FILTERS @ +FILTER-READS then
+   it ITEM-KIND @ KIND-OPTIONAL KIND-EQ if
+      plan it ITEM-FILTERS @ +FILTER-READS
+   then
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then

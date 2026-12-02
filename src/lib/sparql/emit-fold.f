@@ -79,7 +79,7 @@ private
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
-   it ITEM-NODE @ 0<> if
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
       plan it LIVE-RECS {: recs:^ :}
@@ -256,14 +256,14 @@ private
 \ aside, to join after the slice.
 : FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
    {: plan it:^ r:^ filters:^ :}
-   it ITEM-MODE @ {: mode:n :}
-   mode N-OPTIONAL = if
+   it ITEM-KIND @ {: k:kind :}
+   k KIND-OPTIONAL KIND-EQ if
       plan it r AFTER-SLICE? if
          it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
       then plan it r OPTIONAL-STEP true exit
    then
-   mode N-MINUS = if plan it r MINUS-STEP true exit then
-   mode N-BIND = if
+   k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
+   k KIND-BIND KIND-EQ if
       plan it r it ITEM-NODE @ filters +ALIAS
       true r RELATION-BIND !
    then true ;
@@ -276,18 +276,18 @@ private
    plan r state triple NODE-A@ BOUND?
    plan r state triple NODE-C@ BOUND? or ;
 
-\ Whether the item is a joined triple whose live choices come from
+\ Whether the item is a triple whose live choices come from
 \ several description sources.
 : UNION? ( ^plan ^item -- bool )
    {: plan it:^ :}
-   it ITEM-MODE @ 0<> it ITEM-NODE @ 0= or if false exit then
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
    plan it ORIGIN-COUNT 1 > ;
 
 \ Whether the union item is a rows union: every description source of its
 \ live choices gives `rows`, and no step after its fold reads its branches.
 : ROWS-UNION? ( ^plan ^item -- bool )
    {: plan it:^ :}
-   it ITEM-UNION @ 0= if false exit then
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if false exit then
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -363,7 +363,7 @@ private
 \ subject is a variable; else NULL-PTR.
 : FOLD-HEADS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
-   it ITEM-UNION @ 0= if NULL-PTR exit then
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if NULL-PTR exit then
    plan TREE {: state :}
    state it ITEM-NODE @ 0 PART {: subject:n :}
    state subject VARIABLE? 0= if NULL-PTR exit then
@@ -499,7 +499,7 @@ ENUM fold-on unlinked end ;ENUM
    it ITEM-FOLDED @ if false exit then
    input MATCH fold-on
       unlinked OF
-         it ITEM-UNION @ if plan it r DISTRIBUTED?
+         it ITEM-KIND @ KIND-UNION KIND-EQ if plan it r DISTRIBUTED?
          else plan it r BOUND-END? then
       ENDOF
       end OF true ENDOF
@@ -512,7 +512,7 @@ ENUM fold-on unlinked end ;ENUM
    plan PLAN-GRAPH @ {: outer:str :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-MODE @ N-PATH = if
+      it ITEM-KIND @ KIND-PATH KIND-EQ if
          plan it input r READY? if
             it ITEM-GRAPH @ plan PLAN-GRAPH !
             plan items i to r WALK-STEP
@@ -528,7 +528,7 @@ ENUM fold-on unlinked end ;ENUM
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ if
+      it ITEM-KIND @ KIND-UNION KIND-EQ if
          plan it input r READY? if
             plan it r UNION-STEP true it ITEM-FOLDED !
          then
@@ -560,8 +560,8 @@ ENUM fold-on unlinked end ;ENUM
 
 : GIVEN-END? ( ^plan ^item -- bool )
    {: plan it:^ :}
+   it JOINED-TRIPLE? 0= if true exit then
    it ITEM-NODE @ {: triple:n :}
-   triple 0= if true exit then
    plan TREE {: state :}
    plan state triple NODE-A@ GIVEN? if true exit then
    plan state triple NODE-C@ GIVEN? ;
@@ -571,7 +571,7 @@ ENUM fold-on unlinked end ;ENUM
    {: plan items:^ :}
    INDEXES items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-MODE @ N-PATH = if -1
+      it ITEM-KIND @ KIND-PATH KIND-EQ if -1
       else plan it GIVEN-END? if 1 else 0 then then
       {: end:n :} plan swap end +WORK-INDEX
    loop ;
@@ -619,7 +619,7 @@ ENUM fold-on unlinked end ;ENUM
    plan r BOUND-NOW {: bound:^ :}
    to from ?do
       items i VEC:AT {: place:^ :}
-      place ITEM-MODE @ 0= if
+      place JOINED-ITEM? if
          run ends bound NEXT-ITEM {: k:n :}
          run k VEC:AT {: it:^ :}
          it place COPY-ITEM
@@ -771,7 +771,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items from to JOIN-ROWS
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-UNION @ it ITEM-FOLDED @ 0= and if
+      it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-FOLDED @ 0= and if
          plan it UNION-START
       then
    loop
@@ -795,9 +795,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan items:^ r:^ filters:^ :}
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
-      plan it UNION? it ITEM-UNION !
-      it ITEM-MODE @ {: mode:n :}
-      mode 0<> mode N-PATH <> and if
+      plan it UNION? if KIND-UNION it ITEM-KIND ! then
+      it JOINED-ITEM? 0= it ITEM-KIND @ KIND-PATH KIND-EQ 0= and if
          plan items rot i r RUN
          plan it r filters FOLD it ITEM-FOLDED ! i 1+
       then
@@ -808,7 +807,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ else r reads the items' branches whole.
 : KEEP-BRANCHES ( ^plan ^VEC:vector<item> ^relation -- )
    {: plan items:^ r:^ :}
-   items VEC:COUNT 1 = if items 0 VEC:AT ITEM-MODE @ 0= else false then
+   items VEC:COUNT 1 = if items 0 VEC:AT JOINED-ITEM? else false then
    if
       items 0 VEC:AT ITEM-BRANCHES @ r RELATION-BRANCHES ! exit
    then

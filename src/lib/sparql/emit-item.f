@@ -310,8 +310,7 @@ STRUCTURE leaf DERIVE addr
 \ An OPTIONAL's group as a derived table.
 : SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
    {: plan items:^ r:^ :}
-   plan items 0 NEW-ITEM {: it:^ :}
-   N-OPTIONAL it ITEM-MODE !
+   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
    plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! it ;
 
 \ Whether an OPTIONAL of the items binds b's variable, which b reads
@@ -321,7 +320,7 @@ STRUCTURE leaf DERIVE addr
    b BINDING-SPREAD @ NULL-PTR = if false exit then
    items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-MODE @ N-OPTIONAL = if
+      it ITEM-KIND @ KIND-OPTIONAL KIND-EQ if
          it ITEM-COLUMNS @ b BINDING-VAR @ FIND-VAR -1 >
          if true unloop exit then
       then
@@ -341,10 +340,9 @@ STRUCTURE leaf DERIVE addr
 
 \ An OPTIONAL's or MINUS's group as it is: its FROM, its bindings and its
 \ WHERE.
-: AS-IS-ITEM ( ^plan ^VEC:vector<item> ^relation n -- ^item )
-   {: plan items:^ r:^ mode:n :}
-   plan items 0 NEW-ITEM {: it:^ :}
-   mode it ITEM-MODE !
+: AS-IS-ITEM ( ^plan ^VEC:vector<item> ^relation kind -- ^item )
+   {: plan items:^ r:^ k:kind :}
+   plan items 0 k NEW-ITEM {: it:^ :}
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
    r RELATION-BINDINGS @ it ITEM-COLUMNS ! it ;
 
@@ -383,7 +381,7 @@ STRUCTURE leaf DERIVE addr
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY @ if exit then
-   items r AS-IS? if plan items r N-OPTIONAL AS-IS-ITEM
+   items r AS-IS? if plan items r KIND-OPTIONAL AS-IS-ITEM
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
@@ -395,12 +393,12 @@ STRUCTURE leaf DERIVE addr
    plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
    plan POP-LEVEL
    r RELATION-EMPTY @ if exit then
-   plan items r N-MINUS AS-IS-ITEM drop ;
+   plan items r KIND-MINUS AS-IS-ITEM drop ;
 
 \ BIND: an item whose place in the fold is its Extend.
 : BIND-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
-   N-BIND plan items node NEW-ITEM ITEM-MODE ! ;
+   plan items node KIND-BIND NEW-ITEM drop ;
 
 \ The data block's columns: each variable a term, always bound unless an
 \ UNDEF is in its column.
@@ -463,27 +461,25 @@ STRUCTURE leaf DERIVE addr
    else
       plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
       plan items t cols false CHILD-ITEM
-   then node items dup VEC:COUNT 1- VEC:AT ITEM-DATA ! ;
+   then items dup VEC:COUNT 1- VEC:AT {: it:^ :}
+   node it ITEM-DATA ! KIND-VALUES it ITEM-KIND ! ;
 
 \ A VALUES its IN filter lowers, as an item that only narrows: columns would
 \ number its variable before later triples' and rename the SQL's columns.
 : NARROWING-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
-   plan items 0 PUSH-ITEM {: it:^ :}
+   plan items 0 KIND-NARROWING PUSH-ITEM {: it:^ :}
    NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS it ITEM-COLUMNS !
    true it -1 NEW-CHOICE CHOICE-ALIVE !
    node it ITEM-DATA ! ;
 
-: NARROWING? ( ^item -- bool )
-   {: it:^ :} it ITEM-DATA @ 0<> it ITEM-TABLE @ NULL-PTR = and ;
-
-\ Drops the items NARROWING? holds of, the others kept in order.
+\ Drops the narrowing items, the others kept in order.
 : DROP-NARROWING ( ^VEC:vector<item> -- )
    {: items:^ :}
    [type] item width>n {: w:n :}
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
-      it NARROWING? 0= if
+      it ITEM-KIND @ KIND-NARROWING KIND-EQ 0= if
          it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+
       then
    loop items swap VEC:RESIZE ;
@@ -756,7 +752,7 @@ STRUCTURE leaf DERIVE addr
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
-   NEW-ITEM N-PATH swap ITEM-MODE ! ;
+   KIND-PATH NEW-ITEM drop ;
 
 \ s path o expanded into items; the plan records each `/`'s fresh variable.
 : EXPAND ( ^plan ^VEC:vector<item> n n n n -- )

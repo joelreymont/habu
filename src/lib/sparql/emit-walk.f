@@ -729,7 +729,7 @@ STRUCTURE term-list DERIVE addr
    {: plan it:^ var:n :}
    plan TREE {: state :}
    it ITEM-NODE @ {: triple:n :}
-   it ITEM-MODE @ N-PATH = if
+   it ITEM-KIND @ KIND-PATH KIND-EQ if
       plan state triple NODE-A@ GIVEN? plan state triple NODE-C@ GIVEN? or
       if false exit then
    else it JOINED-TRIPLE? 0= if false exit then then

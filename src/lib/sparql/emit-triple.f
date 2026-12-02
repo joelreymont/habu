@@ -69,7 +69,7 @@ private
    {: items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-MODE @ 0= it LIVE-COUNT 0= and if true unloop exit then
+      it JOINED-ITEM? it LIVE-COUNT 0= and if true unloop exit then
    loop false ;
 
 \ b's sql reads spread sp, or the slot keyed by k under alias.
@@ -735,7 +735,7 @@ STRUCTURE reader DERIVE addr
 \ of one description source, else NULL-PTR.
 : JOINED-RECS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan x:^ :}
-   x ITEM-FOLDED @ x ITEM-MODE @ 0<> or x ITEM-NODE @ 0= or if
+   x ITEM-FOLDED @ x JOINED-TRIPLE? 0= or if
       NULL-PTR exit
    then
    plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
