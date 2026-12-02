@@ -76,12 +76,7 @@ private
 \ The buffer holds a headed IRI's name.
 : TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )
    {: state node:n buf:^ :}
-   state node NODE-K N-IRI = if
-      state node NODE-C@ 0= if state node TEXT$ true exit then
-      buf 0 VEC:RESIZE
-      state node HEAD$ buf VEC:APPEND state node TEXT$ buf VEC:APPEND
-      buf VEC:BYTES true exit
-   then
+   state node NODE-K N-IRI = if state node buf IRI-NAME true exit then
    state node NODE-K N-LITERAL <> if s" " false exit then
    state node TEXT$ state node NODE-DATATYPE$
    s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
@@ -257,7 +252,8 @@ STRUCTURE part-test DERIVE addr
    plan node NODE-KNOWN {: kt:^ :}
    pt PART-TEST-KNOWN {: own:^ :}
    kt KNOWN-TERM-URI @ own KNOWN-TERM-URI !
-   kt KNOWN-TERM-DATATYPE @ work ARENA:COPY own KNOWN-TERM-DATATYPE ! ;
+   kt KNOWN-TERM-DATATYPE @ work ARENA:COPY own KNOWN-TERM-DATATYPE !
+   node own KNOWN-TERM-NODE ! ;
 
 : PART-TESTS ( ^plan n -- ^VEC:vector<part-test> )
    {: plan triple:n :}

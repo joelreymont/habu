@@ -10,6 +10,7 @@ require src/lib/json/write.f
 require src/lib/fmt.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
+require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/lex.f
@@ -74,6 +75,14 @@ private
    {: plan node:n :}
    plan WRITER plan TREE node WRITE-TERM JSON:WRITTEN$ ;
 
+\ The IRI node's whole text, made in the buffer where it is headed.
+: IRI-NAME ( ^syntax n ^VEC:vector<u8> -- str )
+   {: state node:n buf:^ :}
+   state node NODE-C@ 0= if state node TEXT$ exit then
+   buf 0 VEC:RESIZE
+   state node HEAD$ buf VEC:APPEND state node TEXT$ buf VEC:APPEND
+   buf VEC:BYTES ;
+
 \ The IRI or literal node's term, valid until the next call.
 : NODE-KNOWN ( ^plan n -- ^known-term )
    {: plan node:n :}
@@ -82,7 +91,7 @@ private
    state node NODE-K N-IRI = {: uri:bool :}
    uri term KNOWN-TERM-URI !
    uri if s" " else state node NODE-DATATYPE$ then
-   term KNOWN-TERM-DATATYPE ! term ;
+   term KNOWN-TERM-DATATYPE ! node term KNOWN-TERM-NODE ! term ;
 
 \ Rejects the whole query: what it may have at most, and the fix.
 : TOO-MANY ( ^plan str str -- )

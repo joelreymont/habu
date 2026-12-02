@@ -286,22 +286,32 @@ private
    v k +BINDING v s"  = " +SQL
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM ;
 
-\ Appends that native binding k is constant c.
-: +FIXED-TERM ( ^plan ^rel ^binding n -- )
-   {: plan v:^ k:^ c:n :}
-   plan k c KEY-FITS? if plan v k c +KEY-TERM exit then
-   plan v k c plan k c HOLDS-CONSTANT? +HELD-TERM ;
+\ Appends ` OR ` where a term came before.
+: +OR ( ^rel bool -- ) {: v:^ before:bool :}
+   before if v s"  OR " +SQL then ;
 
-\ Appends that binding k is a member of the list, `(<fixed> OR ...)`.
+\ Appends, after ` OR ` where before is set, that native binding k is
+\ constant c where k can hold c; else only numbers c's parameter. Answers
+\ whether it appended.
+: +FIXED-TERM ( ^plan ^rel ^binding n bool -- bool )
+   {: plan v:^ k:^ c:n before:bool :}
+   plan k c KEY-FITS? if
+      v before +OR plan v k c +KEY-TERM true exit
+   then
+   plan k c HOLDS-CONSTANT? 0= if plan c TERM-PARAMETER drop false exit then
+   v before +OR plan v k c true +HELD-TERM true ;
+
+\ Appends that binding k is a member of the list, `(<fixed> OR ...)` of
+\ the members k can hold, `(false)` for none.
 : +FIXED-OR ( ^plan ^binding n ^rel -- )
    {: plan k:^ list:n v:^ :}
    v s" (" +SQL
-   list begin dup 0<> while
-      {: each:n :}
-      each list <> if v s"  OR " +SQL then
-      plan v k plan TREE each NODE-A@ +FIXED-TERM
+   false list begin dup 0<> while
+      {: any:bool each:n :}
+      plan v k plan TREE each NODE-A@ any +FIXED-TERM any or
       plan TREE each NODE-B@
-   repeat drop v s" )" +SQL ;
+   repeat drop
+   0= if v s" false" +SQL then v s" )" +SQL ;
 
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )

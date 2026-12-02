@@ -20,6 +20,8 @@ require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
+require src/lib/json/read.f
+require src/lib/memory.f
 
 package SPARQL
 private
@@ -280,10 +282,67 @@ private
       list i VEC:AT DATATYPE-IRI @ w STR:= if true unloop exit then
    loop false ;
 
+\ The place of the `"` closing the JSON string t opens at at.
+: STRING-END ( str n -- n )
+   {: t:str at:n :}
+   at 1+ begin t STR:DATA over + c@ dup [char] " <> while
+      [char] \ = if 1+ then 1+
+   repeat drop ;
+
+: STRING-READ ( ^JSON:cursor str ^VEC:vector<u8> -- str )
+   {: c:^ text:str buf:^ :}
+   c text JSON:READ-INIT JSON:READ-NEXT drop buf JSON:READ-STR {: out:str :}
+   JSON:READ-FINISH out ;
+
+: CURSOR-STRING ( ^JSON:cursor str ^VEC:vector<u8> -- str )
+   {: c:^ text:str buf:^ :}
+   [: c text buf STRING-READ ;] [: c JSON:READ-DISPOSE ;] finally ;
+
+\ The JSON string text, quotes included, decoded into the buffer.
+: DECODED$ ( str ^VEC:vector<u8> -- str )
+   {: text:str buf:^ :}
+   [type] JSON:cursor [: text buf CURSOR-STRING ;] MEM:WITH-RECORD ;
+
+\ The value of term text t, decoded into the plan's buffer where it holds
+\ an escape.
+: KNOWN-VALUE ( ^plan str bool -- str )
+   {: plan t:str uri:bool :}
+   uri if s\" {\"type\":\"uri\",\"value\":"
+   else s\" {\"type\":\"literal\",\"value\":" then
+   STR:LEN {: at:n :}  \ the value's opening `"`
+   t at STRING-END {: end:n :}
+   t at 1+ end at - 1- STR:SLICE {: value:str :}
+   value 92 CHAR-OFF value STR:LEN = if value exit then
+   t at end at - 1+ STR:SLICE plan PLAN-KNOWN-TEXT @ DECODED$ ;
+
+\ The known term's text as the keys text names it, valid until the next
+\ call, for an IRI or a plain xsd:string.
+: KNOWN-TEXT$ ( ^plan ^known-term -- str )
+   {: plan term:^ :}
+   term KNOWN-TERM-NODE @ {: node:n :}
+   term KNOWN-TERM-URI @ {: uri:bool :}
+   node 0< if plan term KNOWN-TERM-JSON @ uri KNOWN-VALUE exit then
+   uri 0= if plan TREE node TEXT$ exit then
+   plan TREE node plan PLAN-KNOWN-TEXT @ IRI-NAME ;
+
+\ Whether a shape's values list the term.
+: VALUES-LIST? ( ^plan ^VEC:vector<member> ^known-term -- bool )
+   {: plan list:^ term:^ :}
+   term KNOWN-TERM-URI @ 0= if
+      term KNOWN-TERM-DATATYPE @
+      s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if false exit then
+   then
+   list plan term KNOWN-TEXT$ SET-LISTS? ;
+
 \ Whether shape k holds the term.
 : HOLDS? ( ^plan n ^known-term -- bool )
    {: plan k:n term:^ :}
-   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+   plan k SHAPE@ {: sh:^ :}
+   sh SHAPE-VALUES @ {: list:^ :}
+   list NULL-PTR <> if
+      plan list term VALUES-LIST? 0= if false exit then
+   then
+   sh SHAPE-HOLDS @ MATCH holds
       any OF true ENDOF
       uris OF term KNOWN-TERM-URI @ ENDOF
       literals OF {: list:^ :}
@@ -299,6 +358,7 @@ private
    plan PLAN-CONSTANT {: term:^ :}
    t s\" {\"type\":\"uri\"" STR:STARTS-WITH? {: uri:bool :}
    uri term KNOWN-TERM-URI !
+   -1 term KNOWN-TERM-NODE !  t term KNOWN-TERM-JSON !
    uri if s" " term KNOWN-TERM-DATATYPE ! term exit then
    t STR:LEN 2 - {: close:n :}  \ the last string's closing `"`
    close begin 1- t STR:DATA over + c@ [char] " = until {: open:n :}

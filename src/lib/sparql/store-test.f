@@ -110,6 +110,49 @@ package SPARQL
    shapes 1 VEC:AT SHAPE-ROOT @ 2 T=
    shapes 2 VEC:AT SHAPE-PARENT @ -1 T= ;
 
+\ A part's `values` are kept sorted and decoded; a part within it without
+\ its own takes them.
+: TEST-VALUES ( ^ARENA:arena -- ) {: arena :}
+   s" a part lists its values, and a part of it takes them" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"a\": {\"within\": \"b\"}, \"b\": {\"within\": \"c\", \"values\": [\"z\", \"x\\u0041\", \"y\"]}, \"c\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": []}"
+   arena READ-STORE STORE-SHAPES @ {: shapes:^ :}
+   shapes 1 VEC:AT SHAPE-VALUES @ {: list:^ :}
+   list VEC:COUNT 3 T=
+   list 0 VEC:AT MEMBER-NAME @ s" xA" T$=
+   list 1 VEC:AT MEMBER-NAME @ s" y" T$=
+   list 2 VEC:AT MEMBER-NAME @ s" z" T$=
+   shapes 0 VEC:AT SHAPE-VALUES @ list = TTRUE
+   shapes 2 VEC:AT SHAPE-VALUES @ NULL-PTR = TTRUE ;
+
+: TEST-VALUES-REJECTS ( ^ARENA:arena -- ) {: arena :}
+   s" a value is a string" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": [1]}"
+   s" 1:89: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SHAPES-REJECT
+   s" a value holds no U+0000" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": [\"a\\u0000\"]}"
+   s\" 1:89: expected a string without U+0000, found `\"a\\u0000\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
+   arena ST-SHAPES-REJECT
+   s" a value is listed once" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": [\"b\", \"a\", \"b\"]}"
+   s\" 1:99: expected each member once, found `\"b\"`; remove the repeated member, keeping one"
+   arena ST-SHAPES-REJECT
+   s" values is a non-empty array" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": []}"
+   s" 1:88: expected a non-empty array of constants' texts, found `[`; list the text of each IRI or string the part holds"
+   arena ST-SHAPES-REJECT
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": \"a\"}"
+   s\" 1:88: expected a non-empty array of constants' texts, found `\"a\"`; list the text of each IRI or string the part holds"
+   arena ST-SHAPES-REJECT
+   s" only a part has values" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\", \"values\": [\"a\"]}"
+   s" 1:65: expected a `within` beside `values`, found `[`; make the shape a part with `within`, or remove `values`"
+   arena ST-SHAPES-REJECT
+   s" a part lists only texts its parent lists" T-LABEL
+   s\" \"id\": {\"in\": \"i\", \"out\": \"o\"}, \"p\": {\"within\": \"id\", \"values\": [\"a\", \"b\"]}, \"q\": {\"within\": \"p\", \"values\": [\"a\", \"c\"]}"
+   s" 1:132: expected only texts the nearest `values` up its `within` chain lists, found `[`; remove `c`: the nearest `values` up its `within` chain does not list it"
+   arena ST-SHAPES-REJECT ;
+
 : TEST-SLOT-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a source's from is a string" T-LABEL
    s\" {\"from\": 1}"
@@ -523,6 +566,8 @@ package SPARQL
    [: TEST-HOLDS-REJECTS ;] ARENA:WITH
    [: TEST-WITHIN-REJECTS ;] ARENA:WITH
    [: TEST-NESTED ;] ARENA:WITH
+   [: TEST-VALUES ;] ARENA:WITH
+   [: TEST-VALUES-REJECTS ;] ARENA:WITH
    [: TEST-SLOT-REJECTS ;] ARENA:WITH
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH

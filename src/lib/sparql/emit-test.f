@@ -28,6 +28,7 @@
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
 \ language tag rdf:langString, and no other.
+\ A constant meets no column of a part whose `values` do not list it.
 \ A variable over all the columns of a `cols` declared `notnull` tests none
 \ of them set.
 \ A constant a column with a `digest` d must equal is also compared through
@@ -2323,6 +2324,64 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s\" PREFIX x:<http://x/> PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(?a != xsd:integer) ?a <zen:text> \"5\"^^x:t . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
    store keys KEPT ;
 
+\ Objects of t.f: urn:state's a column of the part state of str, which
+\ lists "known", "unknown" and `a"b`; urn:text's a column of str.
+: VALUES-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"state\": {\"within\": \"str\", \"values\": [\"known\", \"unknown\", \"a\\\"b\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:state\"}}, \"o\": {\"col\": \"st\", \"shape\": \"state\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:text\"}}, \"o\": {\"col\": \"tx\", \"shape\": \"str\"}}]}" ;
+
+\ VALUES-STORE with a source of t.g whose urn:fixed object is term t.
+: TERM-VALUES-STORE ( str ^ALLOC:allocator -- str ) {: t:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   VALUES-STORE {: store:str :}
+   store 0 store STR:LEN 2 - STR:SLICE out VEC:APPEND
+   s\" , {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fixed\"}}, \"o\": {\"term\": "
+   out VEC:APPEND  t out VEC:APPEND  s" }}]}" out VEC:APPEND
+   out VEC:BYTES ;
+
+\ The SQL of a state triple joined on a store term t.
+: TERM-JOIN-SQL ( str ^ALLOC:allocator -- str ) {: t:str al:^ :}
+   s" SELECT ?s ?t WHERE { ?s <urn:fixed> ?o . ?t <urn:state> ?o }"
+   t al TERM-VALUES-STORE al PAIR-SQL ;
+
+: TEST-TERM-VALUES ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" a store term the values list meets the part's column" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"known\"}" al TERM-JOIN-SQL
+   s" .st = " STR:COUNT-SUB 1 T=
+   s" an escaped store term the values list meets the part's column" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"a\\\"b\"}" al TERM-JOIN-SQL
+   s" .st = " STR:COUNT-SUB 1 T=
+   s" a store term the values do not list leaves the query empty" T-LABEL
+   s\" {\"type\": \"literal\", \"value\": \"C-100\"}" al TERM-JOIN-SQL
+   s" (SELECT WHERE false)" STR:COUNT-SUB 1 T= ;
+
+: TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a constant a part's values do not list meets none of its columns"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s ?p \"C-100\" }" VALUES-STORE al PAIR-SQL
+   {: a:str :}
+   a s" .st = " STR:COUNT-SUB 0 T=  a s" .tx = " STR:COUNT-SUB 1 T=
+   s" a constant the values list meets the part's column" T-LABEL
+   s\" SELECT ?s WHERE { ?s ?p \"known\" }" VALUES-STORE al PAIR-SQL
+   {: b:str :}
+   b s" .st = " STR:COUNT-SUB 1 T=  b s" .tx = " STR:COUNT-SUB 1 T=
+   s" a triple of only such a column is the query's empty form" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:state> \"C-100\" }" VALUES-STORE al PAIR-SQL
+   {: c:str :}
+   c s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
+   c s" t.f" STR:COUNT-SUB 0 T=
+   s" a VALUES binds the part's column only to what it lists" T-LABEL
+   s\" SELECT ?s ?o WHERE { VALUES ?o { \"known\" \"C-100\" } ?s <urn:state> ?o }"
+   VALUES-STORE al PAIR-SQL {: d:str :}
+   d s" .st = t.txt($1)" STR:COUNT-SUB 1 T=
+   d s" .st = t.txt($2)" STR:COUNT-SUB 0 T=
+   d s"  OR false" STR:COUNT-SUB 0 T=
+   s" a VALUES of only an unlisted text reads no source" T-LABEL
+   s\" SELECT ?s ?o WHERE { VALUES ?o { \"C-100\" } ?s <urn:state> ?o }"
+   VALUES-STORE al PAIR-SQL {: e:str :}
+   e s" t.f" STR:COUNT-SUB 0 T=  e s"  AND false)" STR:COUNT-SUB 1 T=
+   al TEST-TERM-VALUES ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH
@@ -2338,7 +2397,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
-   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH ;
+   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH
+   [: TEST-PART-VALUES ;] ARENA:WITH ;
 
 TEST-EMIT
 

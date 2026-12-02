@@ -283,8 +283,14 @@ STRUCTURE aggregate DERIVE addr
    FIELD native n  \ the shape whose column it reads natively, else -1
 ;STRUCTURE
 
-\ Whether a constant node is an IRI and, if not, its datatype IRI.
-STRUCTURE known-term DERIVE addr FIELD uri bool FIELD datatype str ;STRUCTURE
+\ Whether a constant is an IRI and, if not, its datatype IRI; its text is
+\ node's, or for node -1 the value of its Results JSON text json.
+STRUCTURE known-term DERIVE addr
+   FIELD uri bool
+   FIELD datatype str
+   FIELD node n
+   FIELD json str
+;STRUCTURE
 
 \ An active graph's every subject and object: the statement's CTE name
 \ of them, empty when no source is in the graph, and the form of its k.
@@ -332,6 +338,8 @@ STRUCTURE plan DERIVE addr
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ a node's term, refilled by each call
    FIELD key-name ^VEC:vector<u8>  \ a constant's key name, refilled per call
+   \ A known term's text where the query holds no copy, refilled per call.
+   FIELD known-text ^VEC:vector<u8>
    FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
    FIELD tests ^VEC:vector<node-test>  \ built, one per graph and key kind
    \ The shared walks written, none equal to another: a walk read several

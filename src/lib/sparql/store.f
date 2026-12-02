@@ -13,12 +13,16 @@
 \ a `date`, NULL for a value whose term is no xsd:date; or `{"within":
 \ name}`, a part of shape name, taking its `in`, `out`, `holds`, `type`
 \ and `day`; a chain of `within` ends at a shape that has none, its
-\ root. A shape of type numeric holding xsd:integer and xsd:decimal
-\ holds the integer term for a whole value and the decimal one
-\ otherwise, so its values are finite, and their text is at most 16,383
-\ bytes; one of type timestamptz holding xsd:dateTime holds, for each
-\ value, a term whose sparql.instant is that value, so its values are
-\ finite; one of type time holding xsd:time holds, for each value, a term
+\ root. A part's optional `values`, a non-empty array of distinct strings
+\ without U+0000, each a constant's text as the keys text writes it and
+\ listed by the nearest shape up its chain that lists any: the part holds
+\ exactly the terms of its parent whose text it lists, so no typed or
+\ language-tagged literal. A shape of type numeric holding xsd:integer and
+\ xsd:decimal holds the integer term for a whole value and the decimal one
+\ otherwise, so its values are finite, and their text is at most 16,383 bytes;
+\ one of type timestamptz holding xsd:dateTime holds, for each value, a term
+\ whose sparql.instant is that value, so its values are finite; one of type
+\ time holding xsd:time holds, for each value, a term
 \ whose sparql.time_of_day is that value; one with a `day` holds, for
 \ each value whose term is an xsd:date, a term whose sparql.instant is
 \ the midnight UTC of its `day`; one of type text holding xsd:string holds the
@@ -85,8 +89,8 @@
 \ naming a set `keys` does not declare, a set twice or a constant twice in
 \ one set, is rejected the same way.
 \ STORAGE CLASS. CALLER-OWNED: the store lives in the arena READ-STORE is
-\ given, the members in the compile's; their spans lie there or borrow the
-\ text read, which outlives them.
+\ given, a keys text's members in the compile's; their spans lie there or
+\ borrow the text read, which outlives them.
 
 require src/lib/arena.f
 require src/lib/vector.f
@@ -113,6 +117,9 @@ ENUM holds
    VARIANT literals FIELD datatypes ^VEC:vector<datatype> ;VARIANT
 ;ENUM
 
+\ A key set member's name and the SQL array literal of its keys.
+STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
+
 \ root is the shape's own index, or for a part its parent's root; parent
 \ indexes the shape it is within, -1 for a root.
 STRUCTURE shape DERIVE addr
@@ -123,10 +130,10 @@ STRUCTURE shape DERIVE addr
    FIELD day str
    FIELD root n
    FIELD parent n
+   \ The texts its terms are limited to, as members with empty keys
+   \ sorted by name; NULL-PTR for no limit.
+   FIELD values ^VEC:vector<member>
 ;STRUCTURE
-
-\ A key set member's name and the SQL array literal of its keys.
-STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
 
 STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 
@@ -208,6 +215,7 @@ STRUCTURE shape-item DERIVE addr
    FIELD place JSON:place
    FIELD within str
    FIELD within-at JSON:place
+   FIELD values-at JSON:place
 ;STRUCTURE
 
 \ A slot or a column of `cols` while it is read; each -at field is the
@@ -439,6 +447,102 @@ STRUCTURE reading DERIVE addr
    then
    HOLDS-REJECT ;
 
+\ The text from at through the current token.
+: SPAN-FROM$ ( JSON:reader ^u8 -- JSON:reader str ) {: at:^u8 :}
+   JSON:READ-SPAN$ {: end:str :}
+   at end STR:DATA end STR:LEN + at - >str ;
+
+\ Whether member j's name sorts before member k's, or they are equal and j
+\ was read first.
+: NAME-BEFORE? ( n n ^VEC:vector<member> -- bool )
+   {: j:n k:n read:^ :}
+   read j VEC:AT MEMBER-NAME @ {: a:str :}
+   read k VEC:AT MEMBER-NAME @ {: b:str :}
+   a b STR:= if j k < else a b STR:< then ;
+
+\ The places of read's members in NAME-BEFORE? order, in work.
+: ORDER-OF ( ^reading ^VEC:vector<member> -- ^VEC:vector<n> )
+   {: rd:^ read:^ :}
+   read VEC:COUNT {: n:n :}
+   rd READING-WORK @ ARENA:ALLOCATOR n [type] n VEC:NEW {: order:^ :}
+   n 0 ?do i order i VEC:AT ! loop
+   order 0 VEC:AT n [: read NAME-BEFORE? ;] SORT:SORT!
+   order ;
+
+: ORDER-NAME ( ^VEC:vector<member> ^VEC:vector<n> n -- str )
+   {: read:^ order:^ k:n :}
+   read order k VEC:AT @ VEC:AT MEMBER-NAME @ ;
+
+\ The place of the first member whose name was read before, the count for
+\ none: by the order, the second of two adjacent equal names.
+: REPEAT-AT ( ^VEC:vector<member> ^VEC:vector<n> -- n )
+   {: read:^ order:^ :}
+   order VEC:COUNT dup 1 ?do
+      read order i 1- ORDER-NAME read order i ORDER-NAME STR:=
+      if order i VEC:AT @ min then
+   loop ;
+
+\ Members read in order, kept exact and sorted by name.
+: KEEP-SORTED
+   ( ^reading ^VEC:vector<member> ^VEC:vector<n> -- ^VEC:vector<member> )
+   {: rd:^ read:^ order:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW
+   {: to:^ :}
+   order VEC:COUNT 0 ?do
+      read order i VEC:AT @ VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
+      a MEMBER-NAME @ b MEMBER-NAME !  a MEMBER-KEYS @ b MEMBER-KEYS !
+   loop
+   to ;
+
+\ The place of the member named name among a set's members, sorted by
+\ name, their count when it lists none.
+: FIND-MEMBER ( ^VEC:vector<member> str -- n )
+   {: ms:^ name:str :}
+   0 ms VEC:COUNT
+   [: ms swap VEC:AT MEMBER-NAME @ name STR:< ;] SORT:PARTITION-POINT
+   {: k:n :}
+   k ms VEC:COUNT = if k exit then
+   ms k VEC:AT MEMBER-NAME @ name STR:= if k else ms VEC:COUNT then ;
+
+\ Whether a set's members list the constant named name.
+: SET-LISTS? ( ^VEC:vector<member> str -- bool )
+   {: ms:^ name:str :}
+   ms name FIND-MEMBER ms VEC:COUNT < ;
+
+\ Rejects entry k of the array of strings the reader just read, text its
+\ span, at the entry, read again from the array's `[`.
+: REJECT-ENTRY ( JSON:reader str n -- JSON:reader )
+   {: span:str k:n :}
+   span JSON:READ-REWIND
+   k 1+ 0 ?do JSON:READ-NEXT drop loop
+   JSON:READ-PLACE REPEAT-REJECT ;
+
+: VALUES-REJECT ( JSON:place -- )
+   s" a non-empty array of constants' texts"
+   s" list the text of each IRI or string the part holds" JSON:REJECT-PLACE ;
+
+\ An entry of `values` as a member with empty keys, its name in the
+\ store's arena where it holds an escape.
+: READ-VALUE ( JSON:reader ^reading ^VEC:vector<member> -- JSON:reader )
+   {: rd:^ read:^ :}
+   rd dup READING-ARENA @ TERM-STRING$ read VEC:PUSH {: m:^ :}
+   m MEMBER-NAME !  s" " m MEMBER-KEYS ! ;
+
+\ A part's `values`, kept exact and sorted, the second of two equal
+\ entries rejected.
+: READ-PART-VALUES ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )
+   {: rd:^ :}
+   JSON:READ-PLACE {: at :}
+   JSON:READ-TOKEN JSON:T-ARR <> if at VALUES-REJECT then
+   JSON:READ-SPAN$ STR:DATA {: from:^u8 :}
+   rd READING-WORK @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: read:^ :}
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while rd read READ-VALUE repeat
+   read VEC:COUNT 0= if at VALUES-REJECT then
+   rd read ORDER-OF {: order:^ :}
+   read order REPEAT-AT {: k:n :}
+   k read VEC:COUNT < if from SPAN-FROM$ k REJECT-ENTRY then
+   rd read order KEEP-SORTED ;
+
 : SHAPE-REJECT ( JSON:place -- )
    s" the name of a shape in `shapes`"
    s" declare the shape in `shapes` or name a declared one"
@@ -451,6 +555,7 @@ STRUCTURE reading DERIVE addr
    name s" type" STR:= if 3 exit then
    name s" day" STR:= if 4 exit then
    name s" within" STR:= if 5 exit then
+   name s" values" STR:= if 6 exit then
    -1 ;
 
 : PART? ( ^shape-item -- bool ) SHAPE-ITEM-SEEN @ 5 BIT? ;
@@ -465,7 +570,7 @@ STRUCTURE reading DERIVE addr
    {: rd:^ item:^ row:^ :}
    rd SCRATCH$ SHAPE-INDEX {: k:n :}
    k 0< if
-      s" `in`, `out`, `holds`, `type`, `day` or `within`"
+      s" `in`, `out`, `holds`, `type`, `day`, `within` or `values`"
       s" remove the member: a shape has no other" JSON:READ-REJECT
    then
    item SHAPE-ITEM-SEEN k MARK
@@ -474,7 +579,15 @@ STRUCTURE reading DERIVE addr
    k 2 = if rd READ-HOLDS row SHAPE-HOLDS ! exit then
    k 3 = if rd STRING$ row SHAPE-TYPE ! exit then
    k 4 = if rd STRING$ row SHAPE-DAY ! exit then
-   rd item READ-WITHIN ;
+   k 5 = if rd item READ-WITHIN exit then
+   JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
+   rd READ-PART-VALUES row SHAPE-VALUES ! ;
+
+\ `values` on a shape that is not a part.
+: WITHIN-REJECT ( JSON:place -- )
+   s" a `within` beside `values`"
+   s" make the shape a part with `within`, or remove `values`"
+   JSON:REJECT-PLACE ;
 
 \ A part's root stays -1 until RESOLVE-PART follows its parents, its
 \ parent until LINK-PART reads its `within`.
@@ -482,7 +595,9 @@ STRUCTURE reading DERIVE addr
    {: item:^ row:^ k:n :}
    -1 row SHAPE-PARENT !
    item SHAPE-ITEM-SEEN @ {: seen:n :}
+   seen 6 BIT? 0= if NULL-PTR row SHAPE-VALUES ! then
    item PART? if -1 row SHAPE-ROOT ! exit then
+   seen 6 BIT? if item SHAPE-ITEM-VALUES-AT @ WITHIN-REJECT then
    seen 0 s" a member `in`" NEED
    seen 1 s" a member `out`" NEED
    k row SHAPE-ROOT !
@@ -536,6 +651,42 @@ STRUCTURE reading DERIVE addr
    w s" the name of a shape whose chain of `within` ends"
    s" break the cycle of `within` the name leads into" JSON:REJECT-PLACE ;
 
+\ The values of the first shape listing any on k's chain of parents, k
+\ first, NULL-PTR for none.
+: CHAIN-VALUES ( ^VEC:vector<shape> n -- ^VEC:vector<member> )
+   {: shapes:^ k:n :}
+   k begin dup 0< 0= while
+      shapes swap VEC:AT {: row:^ :}
+      row SHAPE-VALUES @ {: list:^ :}
+      list NULL-PTR <> if list exit then
+      row SHAPE-PARENT @
+   repeat drop NULL-PTR ;
+
+\ Rejects a part's list, at at, for naming text the list above it lacks.
+: UNLISTED-REJECT ( JSON:place ^reading str -- ) {: at rd:^ text:str :}
+   rd READING-WORK @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: fix:^ :}
+   s" remove `" fix VEC:APPEND  text fix VEC:APPEND
+   s" `: the nearest `values` up its `within` chain does not list it"
+   fix VEC:APPEND
+   at s" only texts the nearest `values` up its `within` chain lists"
+   fix VEC:BYTES
+   JSON:REJECT-PLACE ;
+
+\ Rejects part k's own list where it names a text the nearest list above
+\ it lacks: the part holds only terms of its parent.
+: NARROWER-VALUES ( ^reading ^shape-item ^VEC:vector<shape> n -- )
+   {: rd:^ item:^ shapes:^ k:n :}
+   shapes k VEC:AT {: row:^ :}
+   row SHAPE-VALUES @ {: own:^ :}
+   shapes row SHAPE-PARENT @ CHAIN-VALUES {: up:^ :}
+   own NULL-PTR = up NULL-PTR = or if exit then
+   own VEC:COUNT 0 ?do
+      own i VEC:AT MEMBER-NAME @ {: text:str :}
+      up text SET-LISTS? 0= if
+         item SHAPE-ITEM-VALUES-AT @ rd text UNLISTED-REJECT
+      then
+   loop ;
+
 \ A part takes its root's in, out, holds, type, day and index: every shape
 \ on its chain of parents shares them.
 : RESOLVE-PART ( ^reading n -- ) {: rd:^ k:n :}
@@ -543,6 +694,7 @@ STRUCTURE reading DERIVE addr
    item PART? 0= if exit then
    rd READING-STORE @ STORE-SHAPES @ {: shapes:^ :}
    item SHAPE-ITEM-WITHIN-AT @ shapes k PART-ROOT {: r:n :}
+   rd item shapes k NARROWER-VALUES
    shapes r VEC:AT {: root:^ :}
    shapes k VEC:AT {: row:^ :}
    root SHAPE-IN @ row SHAPE-IN !
@@ -550,12 +702,8 @@ STRUCTURE reading DERIVE addr
    root SHAPE-HOLDS @ row SHAPE-HOLDS !
    root SHAPE-TYPE @ row SHAPE-TYPE !
    root SHAPE-DAY @ row SHAPE-DAY !
-   r row SHAPE-ROOT ! ;
-
-\ The text from at through the current token.
-: SPAN-FROM$ ( JSON:reader ^u8 -- JSON:reader str ) {: at:^u8 :}
-   JSON:READ-SPAN$ {: end:str :}
-   at end STR:DATA end STR:LEN + at - >str ;
+   r row SHAPE-ROOT !
+   shapes k CHAIN-VALUES row SHAPE-VALUES ! ;
 
 \ The members of the object the reader is on, the reader left on its `{`.
 : COUNT-MEMBERS ( JSON:reader -- JSON:reader n )
@@ -614,21 +762,6 @@ STRUCTURE reading DERIVE addr
       rd READING-SETS @ name SET-INDEX dup 0< 0= if exit then drop
    then
    LISTED-REJECT ;
-
-\ The place of the member named name among a set's members, sorted by
-\ name, their count when it lists none.
-: FIND-MEMBER ( ^VEC:vector<member> str -- n )
-   {: ms:^ name:str :}
-   0 ms VEC:COUNT
-   [: ms swap VEC:AT MEMBER-NAME @ name STR:< ;] SORT:PARTITION-POINT
-   {: k:n :}
-   k ms VEC:COUNT = if k exit then
-   ms k VEC:AT MEMBER-NAME @ name STR:= if k else ms VEC:COUNT then ;
-
-\ Whether a set's members list the constant named name.
-: SET-LISTS? ( ^VEC:vector<member> str -- bool )
-   {: ms:^ name:str :}
-   ms name FIND-MEMBER ms VEC:COUNT < ;
 
 \ The SQL array literal of the named constant's keys, an empty one for a
 \ constant a set's members do not list.
@@ -703,36 +836,6 @@ STRUCTURE reading DERIVE addr
    begin JSON:READ-NEXT JSON:T-KEY = while rd read READ-CONSTANT repeat
    read ;
 
-\ Whether member j's name sorts before member k's, or they are equal and j
-\ was read first.
-: NAME-BEFORE? ( n n ^VEC:vector<member> -- bool )
-   {: j:n k:n read:^ :}
-   read j VEC:AT MEMBER-NAME @ {: a:str :}
-   read k VEC:AT MEMBER-NAME @ {: b:str :}
-   a b STR:= if j k < else a b STR:< then ;
-
-\ The places of read's members in NAME-BEFORE? order, in work.
-: ORDER-OF ( ^reading ^VEC:vector<member> -- ^VEC:vector<n> )
-   {: rd:^ read:^ :}
-   read VEC:COUNT {: n:n :}
-   rd READING-WORK @ ARENA:ALLOCATOR n [type] n VEC:NEW {: order:^ :}
-   n 0 ?do i order i VEC:AT ! loop
-   order 0 VEC:AT n [: read NAME-BEFORE? ;] SORT:SORT!
-   order ;
-
-: ORDER-NAME ( ^VEC:vector<member> ^VEC:vector<n> n -- str )
-   {: read:^ order:^ k:n :}
-   read order k VEC:AT @ VEC:AT MEMBER-NAME @ ;
-
-\ The place of the first member whose name was read before, the count for
-\ none: by the order, the second of two adjacent equal names.
-: REPEAT-AT ( ^VEC:vector<member> ^VEC:vector<n> -- n )
-   {: read:^ order:^ :}
-   order VEC:COUNT dup 1 ?do
-      read order i 1- ORDER-NAME read order i ORDER-NAME STR:=
-      if order i VEC:AT @ min then
-   loop ;
-
 \ Rejects member k of the object the reader just read, text its span, at
 \ its key, read again from the object's `{`.
 : REJECT-MEMBER ( JSON:reader str n -- JSON:reader )
@@ -740,18 +843,6 @@ STRUCTURE reading DERIVE addr
    span JSON:READ-REWIND
    k 0 ?do JSON:READ-NEXT drop JSON:READ-NEXT drop JSON:READ-SKIP-VALUE loop
    JSON:READ-NEXT drop JSON:READ-PLACE REPEAT-REJECT ;
-
-\ Members read in order, kept exact and sorted by name.
-: KEEP-SORTED
-   ( ^reading ^VEC:vector<member> ^VEC:vector<n> -- ^VEC:vector<member> )
-   {: rd:^ read:^ order:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT [type] member VEC:NEW
-   {: to:^ :}
-   order VEC:COUNT 0 ?do
-      read order i VEC:AT @ VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
-      a MEMBER-NAME @ b MEMBER-NAME !  a MEMBER-KEYS @ b MEMBER-KEYS !
-   loop
-   to ;
 
 \ Reads a set's members, rejecting the second of two equal names.
 : KEEP-VALUES
