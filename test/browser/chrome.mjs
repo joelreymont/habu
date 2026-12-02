@@ -12,10 +12,13 @@ const linuxGpu = process.platform === "linux"
 
 // --password-store=basic keeps the profile's cookie key out of the desktop
 // keyring: a locked GNOME Keyring holds every page load on a prompt no one
-// answers.
+// answers. --disable-extensions keeps out the extensions a machine installs in
+// every new profile, whose tabs take the foreground and leave the test's page
+// hidden, where it draws no frames; --disable-background-networking keeps
+// Chrome's own requests off the network.
 export function launch(chrome, profile, log) {
   return Bun.spawn([chrome, "--headless=new", "--no-first-run", "--no-default-browser-check",
-    "--password-store=basic",
+    "--password-store=basic", "--disable-extensions", "--disable-background-networking",
     "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--disable-gpu-sandbox", ...linuxGpu,
     "--disable-updater-scheduler", `--breakpad-dump-location=${profile}`, "--remote-debugging-port=0",
     `--user-data-dir=${profile}`, "about:blank"],
