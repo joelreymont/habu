@@ -1190,7 +1190,7 @@ STRUCTURE reading DERIVE addr
    then
    seen 8 BIT? if
       r SLOT-READ-NOTNULL-AT @ s" no `notnull` in a column of `cols`"
-      s" remove `notnull`: a column of `cols` is NULL where another holds the value"
+      s" move `notnull` beside `cols`: a column of `cols` is NULL where another holds the value"
       JSON:REJECT-PLACE
    then
    r COLUMN alts VEC:PUSH ! ;

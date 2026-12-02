@@ -414,12 +414,14 @@ private
    where s" (" +SQL plan node sl alias where +CONSTANT drop
    where s" )" +SQL ;
 
-\ Whether every record's origin declares its `cols` at slot k `notnull`.
+\ Whether the origin of recs declares its `cols` at slot k `notnull` and
+\ recs keep all its columns: the declaration says nothing of a subset.
 : COLS-NOTNULL? ( ^plan ^VEC:vector<n> n -- bool )
    {: plan recs:^ k:n :}
-   recs LEN 0 ?do
-      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-NOTNULL @
-      k BIT? 0= if false unloop exit then
+   plan recs 0 VEC:AT @ SOURCE@ SOURCE-ORIGIN @ {: o:^ :}
+   o ORIGIN-NOTNULL @ k BIT? 0= if false exit then
+   o ORIGIN-END @ o ORIGIN-FIRST @ ?do
+      plan recs i k SLOT-LISTED? 0= if false unloop exit then
    loop true ;
 
 \ Adds to where `(c1 OR ...)`, each the need of one of the records'

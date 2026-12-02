@@ -212,7 +212,7 @@ package SPARQL
    arena ST-READ-REJECTS
    s" a column of cols has no notnull" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, 1]}}"
-   s" 1:151: expected no `notnull` in a column of `cols`, found `true`; remove `notnull`: a column of `cols` is NULL where another holds the value"
+   s" 1:151: expected no `notnull` in a column of `cols`, found `true`; move `notnull` beside `cols`: a column of `cols` is NULL where another holds the value"
    arena ST-SOURCE-REJECTS
    s" a column slot has no only" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"only\": {\"col\": \"c\", \"set\": \"s\"}}}]}"
@@ -240,11 +240,7 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": false}}]}"
    arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
    src SOURCE-S @ @ SLOT-NOTNULL? TTRUE
-   src SOURCE-O @ @ SLOT-NOTNULL? TFALSE
-   s" a cols's notnull is read, into its origin alone" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"id\"}], \"notnull\": true}}]}"
-   arena READ-STORE STORE-SOURCES @ 0 VEC:AT
-   SOURCE-ORIGIN @ ORIGIN-NOTNULL @ 2 BIT T= ;
+   src SOURCE-O @ @ SLOT-NOTNULL? TFALSE ;
 
 : TEST-READ-DIGEST ( ^ARENA:arena -- ) {: arena :}
    s" a column's and a column of cols's digest is read" T-LABEL

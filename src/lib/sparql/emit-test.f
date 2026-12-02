@@ -28,8 +28,8 @@
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
 \ language tag rdf:langString, and no other.
-\ A variable over a `cols` declared `notnull` tests none of its columns
-\ set.
+\ A variable over all the columns of a `cols` declared `notnull` tests none
+\ of them set.
 \ A constant a column with a `digest` d must equal is also compared through
 \ d, outside a negated property set, and so is a term VALUES, BIND or a
 \ filter's `=` or IN gives the column's variable, read through a derived
@@ -2178,7 +2178,11 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : EITHER-SET ( str str ^ALLOC:allocator -- n )
    PAIR-SQL s" .o_ref IS NOT NULL OR " STR:COUNT-SUB ;
 
-\ A variable over a `cols` declared `notnull` needs no column set.
+\ Objects of t.u: urn:p's an id, a fact or a text column, urn:p2's an id,
+\ a fact or a number column, each `cols` declared `notnull`.
+: TWO-COLS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"fact\": {\"within\": \"id\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_fact\", \"shape\": \"fact\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"notnull\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_fact\", \"shape\": \"fact\"}, {\"col\": \"o_num\", \"shape\": \"num\"}], \"notnull\": true}}]}" ;
+
 : TEST-COLS-NOTNULL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s\" , \"notnull\": true" al COLS-STORE {: held:str :}
@@ -2188,7 +2192,10 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?o WHERE { ?s <urn:p> ?o }" {: one:str :}
    all held al EITHER-SET 0 T=  one held al EITHER-SET 0 T=
    s" a cols not declared notnull tests one set" T-LABEL
-   all open al EITHER-SET 1 T=  one open al EITHER-SET 1 T= ;
+   all open al EITHER-SET 1 T=  one open al EITHER-SET 1 T=
+   s" a variable over some columns of a notnull cols tests one set" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:p> ?o . ?s <urn:p2> ?o }"
+   TWO-COLS-STORE al EITHER-SET 1 T= ;
 
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
