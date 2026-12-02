@@ -276,6 +276,7 @@ $5C constant BACKSLASH-BYTE
    then
    write OUT, ;
 
+public
 \ rdi passes the WTF-8 bytes of the UTF-16 string at rsi through its NUL, and
 \ writes them when write is true; rsi passes the string. WTF-8, not UTF-8: a
 \ lone surrogate keeps its own three bytes rather than U+FFFD, since a program
@@ -308,6 +309,7 @@ $5C constant BACKSLASH-BYTE
    c0 LBL,  0 write CONT,  next JMP,
    one LBL,  write if RCX RAX ASM-SINK ENC-MOV-RR then  write OUT,
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE next JCC, ;
+private
 
 \ TO-WTF8, of each string of the block at rsi up to its empty one, then a NUL.
 : BLOCK-TO-WTF8, ( bool -- ) {: write:bool :}

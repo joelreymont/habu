@@ -90,9 +90,14 @@ public
       20 of s" CreateFileMappingW" endof
       21 of s" MapViewOfFileEx" endof
       22 of s" UnmapViewOfFile" endof
+      23 of s" CreateFileW" endof
+      24 of s" GetFileAttributesW" endof
+      25 of s" GetFileInformationByHandle" endof
+      26 of s" GetFileInformationByHandleEx" endof
+      27 of s" GetFinalPathNameByHandleW" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-23 constant IMPORTS
+28 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )

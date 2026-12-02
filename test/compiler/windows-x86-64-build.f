@@ -4,11 +4,11 @@
 \ arguments, an AIO wait, a zone conversion, a ZIP edit and a stop catch builds
 \ cold, then warm into the same output directory, writing byte-identical files
 \ whose header is a console x64 PE at its fixed base. A program under
-\ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that opens a
-\ file with open-rd calls a row the Windows kernel lacks, a FUNCTION: under
-\ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
-\ there: each is rejected. Each rejection is its own build, because a build
-\ stops at its first.
+\ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that calls
+\ fork, a primitive the Windows kernel lacks, is rejected at the link by name; a
+\ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
+\ not defined there: each is rejected. Each rejection is its own build, because
+\ a build stops at its first.
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/le.f
@@ -151,17 +151,17 @@ IMAGE-CAP BUFFER: IMAGE
    CMD:ERR$ want STR:CONTAINS? TTRUE
    rc 70 T= ;
 
-: OPEN-SRC ( -- str )
-   s\" require src/lib/string.f\n: MAIN ( -- ) s\\\" /x\\x00\" STR:DATA open-rd drop ;" ;
+: FORK-SRC ( -- str )
+   s" : MAIN ( -- ) fork drop ;" ;
 
 \ Windows has no process-wide symbol table.
 : PROCESS-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: PID GetCurrentProcessId ( -- u32 ) ;FUNCTION\n: MAIN ( -- ) PID . ;" ;
 
 : REJECTIONS ( CMD:command -- CMD:command )
-   OPEN-SRC s" open.f" s" open.exe" CASE!
-   s" a program that opens a file with open-rd is rejected at the link" T-LABEL
-   s" error[E-LINK-FOREIGN-WORD]" REJECTED
+   FORK-SRC s" fork.f" s" fork.exe" CASE!
+   s" a program calling fork is rejected at the link by name" T-LABEL
+   s" error[E-LINK-FOREIGN-WORD]: `MAIN` calls `fork`" REJECTED
    PROCESS-SRC s" process.f" s" process.exe" CASE!
    s" a FUNCTION: under PROCESS-SYMBOLS is rejected" T-LABEL
    s" error[E-FFI-LIBRARY]: Windows has no process-wide symbols" REJECTED
