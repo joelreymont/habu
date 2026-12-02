@@ -5,6 +5,8 @@
 \ name byte, the entry's name first, then CompareStringOrdinal ignoring case.
 \ A query that is not UTF-8 converts to nothing and names no variable.
 require src/core/exit-status.f
+require src/habu/layout.f
+require src/habu/task-abi.f
 require src/habu/primitive-registry.f
 require src/habu/crash-x64.f
 require src/arch/x86-64/asm.f
@@ -174,8 +176,9 @@ $7FFFFFFF constant READ-MOST
 
 public
 
-\ The Windows seam answers only these rows and the integer FFI rows; a reached
-\ call to any other row is the link's E-LINK-FOREIGN-WORD.
+\ The Windows seam answers only these rows, the integer FFI rows and
+\ task-entry; a reached call to any other row is the link's
+\ E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
    s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
@@ -237,6 +240,51 @@ private
    RSP RDI ASM-SINK ENC-MOV-RR
    RAX PUSH, ;
 
+\ The Microsoft x64 twin of linux-x86-64/rows.f TASK-ENTRY,: a thread start
+\ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
+\ keeps rbx rbp rdi rsi r12-r15: the VM's six registers and rdi and rsi, which
+\ Habu code uses as scratch, are saved. xmm6-xmm15 are not: nothing reads a
+\ vector register once a start routine returns. No alternate stack is
+\ registered: a fault reaches the vectored exception handler. As on Linux it
+\ writes the TCB address into the task's region and, once the body returns,
+\ DONE into the status through xchg's release; never RUNNING, which
+\ TASK:ACTIVATE stores before the thread starts.
+: SAVE-VM, ( -- )
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   INDEX-REG ASM-SINK ENC-PUSH  DATA-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
+   DBASE-REG ASM-SINK ENC-PUSH  NDICT-REG ASM-SINK ENC-PUSH  CP-REG ASM-SINK ENC-PUSH ;
+: RESTORE-VM, ( -- )
+   CP-REG ASM-SINK ENC-POP  NDICT-REG ASM-SINK ENC-POP  DBASE-REG ASM-SINK ENC-POP
+   DSP ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP
+   RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP ;
+
+\ The eight pushes leave rsp 8 off the 16-byte alignment, as Linux's six do;
+\ WIN-FRAME, aligns rsp before any call out.
+: TASK-ENTRY, ( -- )
+   SAVE-VM,
+   DATA-REG RCX TASK-ABI:REGION-OFF MOV-LOAD,
+   DSP RCX TASK-ABI:STACK-OFF MOV-LOAD,
+   DBASE-REG RCX TASK-ABI:DBASE-OFF MOV-LOAD,
+   NDICT-REG RCX TASK-ABI:NDICT-OFF MOV-LOAD,
+   CP-REG RCX TASK-ABI:CP-OFF MOV-LOAD,
+   RCX DATA-REG TASK-TCB-CELL MOV-STORE,
+   RAX RCX TASK-ABI:XT-OFF MOV-LOAD,
+   CODE-SYNC,  RAX ASM-SINK ENC-CALL-REG
+   RCX DATA-REG TASK-TCB-CELL MOV-LOAD,
+   RAX TASK-ABI:DONE IMM32,
+   RAX RCX TASK-ABI:STATUS-OFF MEM-OFF ASM-SINK ENC-XCHG-MR
+   RAX ZERO-REG,
+   RESTORE-VM,
+   RET, ;
+
+\ task-entry ( -- n ): push the entry's address and jump over it, so the entry
+\ lies inside the row's record.
+: TASK-ENTRY-BODY ( -- )
+   X64CODE:LBL X64CODE:LBL {: entry:label done:label :}
+   RAX entry MOVABS,  RAX PUSH,  done JMP,
+   entry X64CODE:LBL,  TASK-ENTRY,
+   done X64CODE:LBL, ;
+
 public
 
 : FFI, ( -- )
@@ -253,7 +301,8 @@ public
    s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-abi" [: FFI-CALL-ABI-BODY ;] PRIM ;
-: TASK, ( -- ) ;
+: TASK, ( -- )
+   s" task-entry" [: TASK-ENTRY-BODY ;] PRIM ;
 : PROFILER, ( -- ) ;
 
 ;using
