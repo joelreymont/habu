@@ -3,7 +3,8 @@
 \ file words, FFI calls of 8 and 10 arguments and of floats, a CALLBACK: of 5
 \ arguments, an AIO wait, a zone conversion and a ZIP edit builds cold, then
 \ warm into the same output directory, writing byte-identical files whose header
-\ is a console x64 PE at its fixed base. A program that opens a file with
+\ is a console x64 PE at its fixed base. A program under VERSIONED-LIBRARY
+\ curl 4 holds the name libcurl-4.dll. A program that opens a file with
 \ open-rd calls a row the Windows kernel lacks, a FUNCTION: under
 \ PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is not defined there,
 \ and the target builds no engine: each is rejected. Each rejection is its own
@@ -40,6 +41,8 @@ PATH-CAP BUFFER: MAP  variable MAP-U
 DOS-SZ BUFFER: DOS
 HEAD-SZ BUFFER: HEAD
 SHA256-FILE-CTX-BYTES BUFFER: HASH
+$40000 constant IMAGE-CAP
+IMAGE-CAP BUFFER: IMAGE
 \ The program's and its map's digests.
 64 BUFFER: COLD
 64 BUFFER: WARM
@@ -137,6 +140,16 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    s" Subsystem is the console" T-LABEL
    SUBSYSTEM-OFF AT LE:u16@ 3 T= ;
 
+: VERSIONED-SRC ( -- str )
+   s\" require src/lib/ffi-abi.f\nVERSIONED-LIBRARY curl 4\nFUNCTION: CURL-VERSION curl_version ( -- ^u8 ) ;FUNCTION\n: MAIN ( -- ) CURL-VERSION dup ZLEN >str type ;" ;
+
+: VERSIONED ( CMD:command -- CMD:command )
+   VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
+   BUILT
+   s" VERSIONED-LIBRARY curl 4 names libcurl-4.dll" T-LABEL
+   EXE$ IMAGE IMAGE-CAP FS:READ-ALL {: got :}
+   IMAGE got >str s" libcurl-4.dll" STR:CONTAINS? TTRUE ;
+
 : REJECTED ( CMD:command str -- CMD:command )
    {: want:str :}
    BUILD {: rc:n :}
@@ -179,7 +192,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    rc EXIT-STATUS:USAGE T= ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS NO-PROCESS-HANDLE
+   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE
       NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public

@@ -651,19 +651,8 @@ private
 \ The cells a declaration's stack arguments and private record copies share.
 : STACK-CELLS ( -- n ) FFI-MAX-ARGS ;
 
-\ A soname version names a POSIX shared library; a DLL's name carries none.
-: VERSIONED-REJECT ( -- )
-   s" E-FFI-LIBRARY" REJECTION:OPEN
-   s" VERSIONED-LIBRARY names POSIX shared libraries only" REJECTION:EMIT-STR
-   DEFINER-PLACE
-   s" expected" REJECTION:NOTE  s" LIBRARY and a DLL's file name" REJECTION:EMIT-STR
-   s" found" REJECTION:NOTE  s" VERSIONED-LIBRARY on " REJECTION:EMIT-STR
-   HB-TARGET-OS$ REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll" REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 \ Render into the caller's CODEGEN buffer; the caller owns the returned span.
+\ A Windows name is MinGW-w64's, lib<base>-<v>.dll.
 : LIBRARY-NAME$ ( str n ^n -- str ) {: base:str version:n buf:^ :}
    buf CODEGEN:RESET
    s" lib" buf CODEGEN:APPEND-STRING
@@ -675,7 +664,11 @@ private
    else HB-TARGET-LINUX? if
       s" .so." buf CODEGEN:APPEND-STRING
       version buf CODEGEN:APPEND-DECIMAL
-   else VERSIONED-REJECT then then
+   else
+      s" -" buf CODEGEN:APPEND-STRING
+      version buf CODEGEN:APPEND-DECIMAL
+      s" .dll" buf CODEGEN:APPEND-STRING
+   then then
    buf CODEGEN:CONTENTS ;
 
 : PROCESS ( -- n ) 0 ;
@@ -871,7 +864,8 @@ ERRNO-SET-FN-CELL !
 
 \ FUNCTION: - declare a foreign function, get a checked word.
 \
-\     VERSIONED-LIBRARY z 1,2                 \ libz.so.1, else libz.so.2 (.1.dylib, else .2.dylib on macOS)
+\     VERSIONED-LIBRARY z 1,2                 \ libz.so.1, else libz.so.2
+\                                             \ (libz.1.dylib on macOS, libz-1.dll on Windows)
 \     FUNCTION: CRC-CALL crc32 ( n str -- n ) ;FUNCTION
 \     LIBRARY /usr/lib/libSystem.B.dylib      \ a literal, or PROCESS-SYMBOLS (RTLD_DEFAULT)
 \     FUNCTION: SQRT-CALL sqrt ( r -- r ) ;FUNCTION
@@ -891,7 +885,7 @@ ERRNO-SET-FN-CELL !
 \
 \ VERSIONED-LIBRARY, LIBRARY or PROCESS-SYMBOLS selects the library for the
 \ declarations that follow. VERSIONED-LIBRARY takes a base name and a
-\ comma-separated list of soname versions, renders the spelling this target
+\ comma-separated list of versions, renders the spelling this target
 \ loads for each, and the first call opens them in the order written until one
 \ opens.
 \ LIBRARY takes one literal, an absolute path or an unversioned name, and
@@ -1732,7 +1726,7 @@ private
       s" name it with VERSIONED-LIBRARY, which spells it for macos" exit
    then
    HB-TARGET-WINDOWS? if
-      s" name the DLL by its file name, e.g. KERNEL32.dll" exit
+      s" name it with VERSIONED-LIBRARY, which spells it for windows, or by the DLL's file name" exit
    then
    E-FFI-LIBRARY throw ;
 

@@ -43,8 +43,7 @@ STRUCTURE image OPAQUE
 \ libpng holds a decoded image's bytes in 32 bits.
 $FFFFFFFF constant U32-MAX
 
-HB-TARGET-WINDOWS? [if] LIBRARY libpng16.dll [then]
-HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY png16 16 [then]
+VERSIONED-LIBRARY png16 16
 FUNCTION: C-BEGIN png_image_begin_read_from_memory
    ( ^u8 str -- i32 ) ;FUNCTION
 FUNCTION: C-FINISH png_image_finish_read

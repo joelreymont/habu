@@ -75,6 +75,10 @@ libpq and socat; SVG/PDF checks also need librsvg, qpdf and Poppler.
 The FFI test compiles its struct-by-value fixture library with /usr/bin/cc.
 Keg-only postgresql@18 needs its bin directory on PATH.
 
+On Windows the library tests open the MinGW-w64 (MSYS2 mingw-w64-x86_64) DLLs
+their library files name, which Habu does not ship, from the program's
+directory or PATH; the SQLite test opens winsqlite3.dll from System32.
+
 ## Convergence check
 
 `tools/chain-run-build.f` builds generation 1 with a host, generation 2 with
