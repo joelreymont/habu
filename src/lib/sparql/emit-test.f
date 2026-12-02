@@ -194,6 +194,18 @@ package SPARQL
    loop
    s"  } }" q VEC:APPEND ;
 
+\ k MINUS groups of nine FILTERs each, every group a clause of its own.
+: HEAVY-MINUS-FILTERS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" PREFIX z: <urn:zen:> SELECT * WHERE{?s z:choice ?o " q VEC:APPEND
+   k 0 ?do
+      s" MINUS{?s z:choice ?o FILTER(?o!=0)FILTER(?o!=1)FILTER(?o!=2)"
+      q VEC:APPEND
+      s" FILTER(?o!=3)FILTER(?o!=4)FILTER(?o!=5)FILTER(?o!=6)FILTER(?o!=7)"
+      q VEC:APPEND
+      s" FILTER(?o!=8)}" q VEC:APPEND
+   loop
+   s" }" q VEC:APPEND ;
+
 : HEAVY-X-HEAD ( ^VEC:vector<u8> -- ) {: q:^ :}
    s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
    s"  OPTIONAL { ?o0 zen:of ?x }" q VEC:APPEND ;
@@ -1092,6 +1104,7 @@ package SPARQL
    s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
+   s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
    s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
    s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY

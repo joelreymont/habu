@@ -89,21 +89,18 @@ STRUCTURE subject-row DERIVE addr
 
 STRUCTURE col DERIVE addr
    FIELD sql ^rel  FIELD len n  FIELD next ^col
+   FIELD digest n  \ sql's REL-HASH in a column to test, else 0
 ;STRUCTURE
 
 \ digest: sql's REL-HASH, or its address where its text names an alias
 \ made for it, is volatile or is compared with no other condition.
-STRUCTURE condition DERIVE addr
-   FIELD sql ^rel  FIELD digest n  FIELD next ^condition
-;STRUCTURE
+STRUCTURE condition DERIVE addr FIELD sql ^rel  FIELD digest n ;STRUCTURE
 
 \ A WHERE, ON or HAVING.
 STRUCTURE clause DERIVE addr
    \ A piece per condition, its separator then the condition as its child.
    FIELD text ^rel
-   \ Its conditions in a ring, NULL-PTR for none, the last added, whose
-   \ next is the first.
-   FIELD last ^condition
+   FIELD conditions ^VEC:vector<condition>  \ oldest first
    \ Columns a strict condition of it drops a NULL of, each the first len
    \ bytes of sql.
    FIELD reads ^col
@@ -428,8 +425,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan al:^ :}
    al [type] clause ALLOC:NEW {: c:^ :}
    plan NEW-SQL c CLAUSE-TEXT !
-   NULL-PTR c CLAUSE-LAST ! NULL-PTR c CLAUSE-READS !
-   NULL-PTR c CLAUSE-NEEDS ! al c CLAUSE-AL ! c ;
+   al 0 [type] condition VEC:NEW c CLAUSE-CONDITIONS !
+   NULL-PTR c CLAUSE-READS ! NULL-PTR c CLAUSE-NEEDS ! al c CLAUSE-AL ! c ;
 
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
 
@@ -453,41 +450,32 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan a:^ :}
    plan WORK-ARENA plan PLAN-STRINGS INTERNS-KEY a DIGEST ;
 
-\ A ring of one condition, whose digest is h.
-: NEW-CONDITION ( ^ALLOC:allocator ^rel n -- ^condition )
-   {: al:^ a:^ h:n :}
-   al [type] condition ALLOC:NEW {: e:^ :}
-   a e CONDITION-SQL ! h e CONDITION-DIGEST ! e e CONDITION-NEXT ! e ;
-
-\ The clause's first condition, NULL-PTR for none.
-: FIRST-CONDITION ( ^clause -- ^condition )
-   CLAUSE-LAST @ dup NULL-PTR <> if CONDITION-NEXT @ then ;
-
-\ The condition after e in the ring whose last is last, NULL-PTR after
-\ it.
-: NEXT-CONDITION ( ^condition ^condition -- ^condition )
-   {: last:^ e:^ :}
-   e last = if NULL-PTR else e CONDITION-NEXT @ then ;
+\ Condition k of the clause, from 1.
+: CONDITION-OF ( ^clause n -- ^condition )
+   1- swap CLAUSE-CONDITIONS @ swap VEC:AT ;
 
 \ Adds the condition, whose digest is h, to the clause.
 : +LISTED ( ^plan ^clause ^rel n -- )
    {: plan c:^ a:^ h:n :}
-   c CLAUSE-AL @ a h NEW-CONDITION {: e:^ :} c CLAUSE-LAST @ {: last:^ :}
-   last NULL-PTR <> if
-      last CONDITION-NEXT @ e CONDITION-NEXT ! e last CONDITION-NEXT !
-   then e c CLAUSE-LAST !
+   c CLAUSE-CONDITIONS @ {: v:^ :}
+   v VEC:PUSH {: e:^ :} a e CONDITION-SQL ! h e CONDITION-DIGEST !
    c CLAUSE-TEXT @ {: t:^ :} t s"  AND " +SEP t a +REL ;
 
-\ Whether a condition from first through last, NULL-PTR for none, has
-\ digest h and writes the rel's text.
-: WRITES? ( ^plan ^condition ^condition ^rel n -- bool )
-   {: plan first:^ last:^ a:^ h:n :}
-   first begin dup NULL-PTR <> while
-      {: e:^ :}
-      e CONDITION-DIGEST @ h = if
-         plan PLAN-CURSORS @ e CONDITION-SQL @ a REL= if true exit then
-      then last e NEXT-CONDITION
-   repeat drop false ;
+\ Whether condition k of the clause has digest h and writes the rel's
+\ text.
+: CONDITION= ( ^plan ^clause n ^rel n -- bool )
+   {: plan c:^ k:n a:^ h:n :}
+   c k CONDITION-OF {: e:^ :}
+   e CONDITION-DIGEST @ h <> if false exit then
+   plan PLAN-CURSORS @ e CONDITION-SQL @ a REL= ;
+
+\ Whether a condition of the clause has digest h and writes the rel's
+\ text.
+: WRITES? ( ^plan ^clause ^rel n -- bool )
+   {: plan c:^ a:^ h:n :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      plan c i a h CONDITION= if true unloop exit then
+   loop false ;
 
 \ Adds the volatile condition to the clause without comparing it with
 \ the others: each of its calls is its own evaluation.
@@ -505,7 +493,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan c:^ a:^ :}
    a EMPTY? if exit then
    plan a REL-HASH {: h:n :}
-   plan c FIRST-CONDITION c CLAUSE-LAST @ a h WRITES? if exit then
+   plan c a h WRITES? if exit then
    plan c a h +LISTED ;
 
 \ Adds the strict condition a, which drops a NULL of the whole of x and
@@ -526,7 +514,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ Whether the column writes sql's text, whose digest is h.
 : COL-WRITES? ( ^plan ^col ^rel n -- bool )
    {: plan col:^ sql:^ h:n :}
-   plan col COL-SQL @ REL-HASH h <> if false exit then
+   col COL-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ col COL-SQL @ sql REL= ;
 
 \ Adds the column to those to test IS NOT NULL unless it is one already.
@@ -539,7 +527,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       plan n sql h COL-WRITES? if exit then
       n n COL-NEXT @
    repeat drop {: tail:^ :}
-   c CLAUSE-AL @ sql sql SQL-LEN NEW-COL {: n:^ :}
+   c CLAUSE-AL @ sql sql SQL-LEN NEW-COL {: n:^ :} h n COL-DIGEST !
    tail NULL-PTR = if n c CLAUSE-NEEDS !
    else n tail COL-NEXT ! then ;
 
@@ -550,17 +538,15 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       {: r:^ :} plan c r COL-SQL @ r COL-LEN @ +CLAUSE-READ r COL-NEXT @
    repeat drop ;
 
-\ Adds each inner condition unless one the clause held on entry writes its
-\ text, the inner clause having decided among its own; reads and needs join.
+\ Adds each inner condition unless one of the clause writes its text, no
+\ two of the inner clause's being equal; reads and needs join.
 : ABSORB ( ^plan ^clause ^clause -- )
    {: plan c:^ inner:^ :}
-   c FIRST-CONDITION {: first:^ :} c CLAUSE-LAST @ {: held:^ :}
-   inner FIRST-CONDITION begin dup NULL-PTR <> while
-      {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+   inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
       e CONDITION-DIGEST @ {: h:n :}
-      plan first held a h WRITES? 0= if plan c a h +LISTED then
-      inner CLAUSE-LAST @ e NEXT-CONDITION
-   repeat drop
+      plan c a h WRITES? 0= if plan c a h +LISTED then
+   loop
    plan c inner +READS
    inner CLAUSE-NEEDS @ begin dup NULL-PTR <> while
       {: n:^ :} plan c n COL-SQL @ +NEED n COL-NEXT @
