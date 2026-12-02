@@ -108,9 +108,11 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    {: state term:n bgp:n :}
    state term NODE-K N-BNODE <> if exit then
    state term NODE-FLAGS@ F-GENERATED and 0<> if exit then
-   state N-BNODE state term TEXT$ FIRST-NAME {: first:n :}
+   state term TEXT$ {: label:str :}
+   state N-BNODE label NAME-HASH {: hash:n :}
+   state N-BNODE label hash HASHED-NAME {: first:n :}
    first 0= if
-      state term bgp NODE-VALUE! state term +FIRST-NAME exit
+      state term bgp NODE-VALUE! state hash term +FIRST-NAME exit
    then
    state first NODE-VALUE@ bgp <> if
       state term s" a blank node label not used in another group"

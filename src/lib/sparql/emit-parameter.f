@@ -158,14 +158,12 @@ private
 : STRING-PARAMETER ( ^plan str -- n )
    {: plan text:str :}
    plan PLAN-STRINGS {: table:^ :}
-   table plan text STRING-HASH
-      [: plan swap PARAMETER-TEXT text STR:= ;]
+   plan text STRING-HASH {: hash:n :}
+   table hash [: plan swap PARAMETER-TEXT text STR:= ;]
       INTERNED {: found:n :}
    found 0<> if found exit then
    plan plan 0 text +TEXTED NEW-PARAMETER {: k:n :}
-   table k
-      [: plan swap PARAMETER-TEXT plan swap STRING-HASH ;]
-      +INTERN k ;
+   table hash k +INTERN k ;
 
 \ PostgreSQL's pg_type OID of text.
 25 constant TEXT-OID

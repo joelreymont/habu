@@ -95,7 +95,7 @@ private
    table INTERNS-SLOTS @ {: slots :}
    slots NULL-PTR = if exit then
    table INTERNS-MASK @ 1+ 0 ?do
-      slots i ENTRY LE:U32@ {: node:n :}
+      slots i INTERN-SLOT LE:U32@ {: node:n :}
       node 0<> if node each execute then
    loop ;
 

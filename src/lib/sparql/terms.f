@@ -238,25 +238,26 @@ private
    sip text SIPHASH:ABSORB$
    sip SIPHASH:FINISH ;
 
-: NODE-NAME-HASH ( ^syntax n -- n )
-   {: state index:n :}
-   state state index NODE-K state index TEXT$ NAME-HASH ;
-
 : SAME-NAME? ( n ^syntax n str -- bool )
    {: index state kind:n text:str :}
    state index NODE-K kind <> if false exit then
    state index TEXT$ text STR:= ;
 
+\ The first node of the kind and text, whose NAME-HASH is n, 0 for none.
+: HASHED-NAME ( ^syntax n str n -- n )
+   {: state kind:n text:str hash:n :}
+   state SYNTAX-NAMES hash
+   [: state kind text SAME-NAME? ;] INTERNED ;
+
 \ The first node of the kind and text, 0 for none.
 : FIRST-NAME ( ^syntax n str -- n )
    {: state kind:n text:str :}
-   state SYNTAX-NAMES state kind text NAME-HASH
-   [: state kind text SAME-NAME? ;] INTERNED ;
+   state kind text state kind text NAME-HASH HASHED-NAME ;
 
-\ Adds node n as the first of its kind and text.
-: +FIRST-NAME ( ^syntax n -- )
-   {: state index:n :}
-   state SYNTAX-NAMES index [: state swap NODE-NAME-HASH ;] +INTERN ;
+\ Adds a node, under its kind and text's NAME-HASH, as the first of them.
+: +FIRST-NAME ( ^syntax n n -- )
+   {: state hash:n index:n :}
+   state SYNTAX-NAMES hash index +INTERN ;
 
 \ A term's key: its kind, its text after a head's bytes, its datatype node
 \ and its language tag, which compares and hashes as if lower case.
@@ -271,13 +272,6 @@ private
    language str> {: tag size:n :}
    size 0 ?do sip tag i + c@ STR:ASCII-LOWER SIPHASH:ABSORB-BYTE loop
    sip SIPHASH:FINISH ;
-
-\ The hash of term node n's key.
-: NODE-HASH ( ^syntax n -- n )
-   {: state index:n :}
-   state index NODE-B@ {: tag:n :}
-   state state index NODE-K state index HEAD$ state index TEXT$
-   state index NODE-A@ tag 0= if s" " else state tag TEXT$ then TERM-HASH ;
 
 \ Whether the text is the first part then the second.
 : SPLIT-SAME? ( str str str -- bool )
@@ -337,7 +331,7 @@ private
    language str> nip 0<> if
       state language LANGUAGE-NODE state term rot NODE-B!
    then
-   table term [: state swap NODE-HASH ;] +INTERN term ;
+   table hash term +INTERN term ;
 
 \ The IRI that is the head's first n bytes then the text.
 : HEADED-IRI ( ^syntax n n str -- n )
@@ -491,9 +485,11 @@ private
 \ The number of variable node n; a name not seen before takes the next.
 : VAR-NUMBER ( ^syntax n -- n )
    {: state node:n :}
-   state N-VAR state node TEXT$ FIRST-NAME {: first:n :}
+   state node TEXT$ {: name:str :}
+   state N-VAR name NAME-HASH {: hash:n :}
+   state N-VAR name hash HASHED-NAME {: first:n :}
    first 0<> if state first NODE-VALUE@ exit then
-   state node +FIRST-NAME
+   state hash node +FIRST-NAME
    1 state SYNTAX-VARIABLES +!
    state SYNTAX-VARIABLES @ ;
 
@@ -540,15 +536,17 @@ private
       state s" a prefix such as ex:"
          s" end the prefix name at its colon" REJECT
    then
-   state text size 1- >str PREFIX-NODE 0<> if
+   text size 1- >str {: name:str :}
+   state N-PREFIX name NAME-HASH {: hash:n :}
+   state N-PREFIX name hash HASHED-NAME 0<> if
       state s" a prefix not declared before"
          s" remove this declaration" REJECT
    then
    state NEXT-TOKEN state DECLARED-IRI
    state IRI-TERM {: iri:n :}
-   state N-PREFIX text size 1- >str TEXT-NODE {: prefix:n :}
+   state N-PREFIX name TEXT-NODE {: prefix:n :}
    state prefix iri NODE-VALUE!
-   state prefix +FIRST-NAME ;
+   state hash prefix +FIRST-NAME ;
 
 : BASE-SCHEME ( ^syntax -- )
    {: state :}

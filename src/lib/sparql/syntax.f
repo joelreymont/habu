@@ -26,6 +26,7 @@ require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/entropy.f
+require src/lib/le.f
 require src/lib/siphash.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
@@ -196,9 +197,8 @@ STRUCTURE iri DERIVE addr
    FIELD flags n
 ;STRUCTURE
 
-\ Node indexes by key, open addressed with linear probing: slot i is a
-\ four-byte node index, 0 for none. The slots double past half load,
-\ each node hashed again; the old ones stay in the arena.
+\ Node indexes by key, linearly probed: slot i is a four-byte node index,
+\ 0 for none, then its key's eight-byte hash; slots double past half load.
 STRUCTURE interns DERIVE addr
    FIELD slots ^u8
    FIELD mask n
@@ -554,9 +554,15 @@ STRUCTURE syntax DERIVE addr
    state kind ADD-NODE {: index:n :}
    state index text TEXT! index ;
 
-\ Slot n of the slots at the address.
+\ Four-byte element n of the array at the address.
 : ENTRY ( ^u8 n -- ^u8 )
    4 * + ;
+
+12 constant INTERN-BYTES
+
+\ Slot n of the interns slots at the address.
+: INTERN-SLOT ( ^u8 n -- ^u8 )
+   INTERN-BYTES * + ;
 
 \ The node index under the hash that the quotation finds equal, 0 for none.
 : INTERNED ( ^interns n [ n -- bool ] -- n )
@@ -565,11 +571,13 @@ STRUCTURE syntax DERIVE addr
    slots NULL-PTR = if 0 exit then
    table INTERNS-MASK @ {: mask:n :}
    hash mask and begin
-      slots over ENTRY LE:U32@ dup 0<> if
-         {: at:n index:n :}
-         index same execute if index exit then
+      slots over INTERN-SLOT dup LE:U32@ dup 0<> if
+         {: at:n slot index:n :}
+         slot 4 + LE:U64@ hash = if
+            index same execute if index exit then
+         then
          at 1+ mask and true
-      else drop false then
+      else 2drop false then
    while repeat drop 0 ;
 
 : PLACE ( ^interns n n -- )
@@ -577,38 +585,39 @@ STRUCTURE syntax DERIVE addr
    table INTERNS-SLOTS @ {: slots :}
    table INTERNS-MASK @ {: mask:n :}
    hash mask and begin
-      slots over ENTRY LE:U32@ 0<>
+      slots over INTERN-SLOT LE:U32@ 0<>
    while 1+ mask and repeat
-   index slots rot ENTRY LE:U32! ;
+   slots swap INTERN-SLOT {: at :}
+   index at LE:U32!  hash at 4 + LE:U64! ;
 
-\ n slots in place of the table's, holding its nodes under the hashes
-\ the quotation answers.
-: RESIZE ( ^interns n [ n -- n ] -- )
-   {: table:^ size:n hasher :}
+\ n slots in place of the table's, holding its node indexes under their
+\ hashes.
+: RESIZE ( ^interns n -- )
+   {: table:^ size:n :}
    table INTERNS-SLOTS @ {: old :}
    table INTERNS-MASK @ 1+ {: before:n :}
-   table INTERNS-ARENA @ size 4 * ARENA:ALLOC drop
+   table INTERNS-ARENA @ size INTERN-BYTES * ARENA:ALLOC drop
       table INTERNS-SLOTS !
    size 1- table INTERNS-MASK !
    old NULL-PTR = if exit then
    before 0 ?do
-      old i ENTRY LE:U32@ {: index:n :}
-      index 0<> if table index hasher execute index PLACE then
+      old i INTERN-SLOT {: at :}
+      at LE:U32@ {: index:n :}
+      index 0<> if table at 4 + LE:U64@ index PLACE then
    loop ;
 
-\ Adds node index n under the hash the quotation answers for it; 16
-\ slots first, doubled when one more node would fill past half.
-: +INTERN ( ^interns n [ n -- n ] -- )
-   {: table:^ index:n hasher :}
+\ Adds node index n under the hash; the first table has 16 slots.
+: +INTERN ( ^interns n n -- )
+   {: table:^ hash:n index:n :}
    table INTERNS-SLOTS @ NULL-PTR = if
-      table 16 hasher RESIZE
+      table 16 RESIZE
    else
       table INTERNS-MASK @ 1+ {: size:n :}
       table INTERNS-COUNT @ 1+ 2 * size > if
-         table size 2 * hasher RESIZE
+         table size 2 * RESIZE
       then
    then
-   table index hasher execute index PLACE
+   table hash index PLACE
    1 table INTERNS-COUNT +! ;
 
 \ The table's SipHash key, k0 then k1.
