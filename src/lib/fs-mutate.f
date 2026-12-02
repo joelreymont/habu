@@ -9,7 +9,6 @@ require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/os-file.f
-require src/lib/fd.f
 require src/lib/fs-identity.f
 require src/lib/span.f
 require src/lib/memory.f
@@ -298,7 +297,7 @@ private
    source dest SAME-OPEN-FILE? if
       s" cannot copy a file onto itself" OPEN-RULE-FAIL
    then
-   dest 0 FD:RESIZE ;
+   dest FD>N 0 OS-FILE:FTRUNCATE 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ A descriptor a helper must close on its error path is a parameter: -1 stands
 \ for "not open yet", which CLOSE-COPY-FD skips.

@@ -13,7 +13,6 @@ require src/lib/os-file.f
 require src/core/compile-reads.f
 require src/lib/le.f
 require src/lib/memory.f
-require src/lib/ffi-abi.f
 require src/lib/span.f
 
 package FS
@@ -21,10 +20,6 @@ using MEM
 
 private
 STAT-CAP PATHZ-CAP + constant WORK-BYTES
-
-PROCESS-SYMBOLS
-FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
-;FUNCTION
 
 : DEVICE-INODE ( ^u8 -- n n ) {: buffer :}
    buffer OS-FILE:LIBC-DEV@ buffer STAT-INO-OFF + LE:U64@ ;
@@ -47,8 +42,8 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
 \ 0 when the stat filled the block, else the errno it failed with.
 : STAT-ERRNO ( ^u8 SPAN:span<u8> -- n )
    {: path output :}
-   path output 0 SPAN:AT STAT-CALL 0= if 0 exit then
-   FFI:ERRNO ;
+   AT-CWD path output 0 SPAN:AT 0 OS-FILE:STAT-AT 0= if 0 exit then
+   OS-FILE:ERRNO ;
 
 : STAT-EXISTS? ( str n -- bool ) {: text:str errno:n :}
    errno 0= if true exit then
