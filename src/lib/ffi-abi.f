@@ -1411,18 +1411,23 @@ private
    {: i:n start:n :}
    start 0 >= i start >= and ;
 
+: SYSV? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and ;
+: MS-X64? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? and ;
+: AAPCS64? ( -- bool ) HB-TARGET-ARM64? ;
+: APPLE-ARM64? ( -- bool ) HB-TARGET-ARM64? HB-TARGET-MACOS? and ;
+
 : INT-REGS ( -- n )
-   HB-TARGET-LINUX-X86-64? if X86-INT-REG-MAX exit then
-   HB-TARGET-LINUX-ARM64? HB-TARGET-MACOS? or if REG-MAX exit then
+   SYSV? if X86-INT-REG-MAX exit then
+   AAPCS64? if REG-MAX exit then
    E-FFI-LIBRARY throw ;
 
 : RESULT-REGS ( n -- n )
-   16 > HB-TARGET-LINUX-X86-64? and if 1 exit then
+   16 > SYSV? and if 1 exit then
    0 ;
 
 : SLOT-BYTES ( n bool -- n )
    {: size:n var:bool :}
-   HB-TARGET-MACOS? var 0= and if size exit then
+   APPLE-ARM64? var 0= and if size exit then
    8 ;
 
 \ Places an input of bytes at the next stack offset aligned to them, at most
@@ -1435,7 +1440,7 @@ private
 : PLACE-SCALAR ( n n n n n bool -- n n n n )
    {: int:n flt:n off:n kind:n size:n var:bool :}
    size var SLOT-BYTES {: bytes:n :}
-   HB-TARGET-MACOS? var and if int flt off bytes SPILL-ARG exit then
+   APPLE-ARM64? var and if int flt off bytes SPILL-ARG exit then
    kind FLOAT-KIND? if
       flt REG-MAX < if int flt 1+ off flt exit then
    else
@@ -1459,7 +1464,7 @@ private
    bytes 16 <= int words + INT-REGS <= and if
       int words + flt off int exit
    then
-   HB-TARGET-LINUX-X86-64? if int else INT-REGS then
+   SYSV? if int else INT-REGS then
    flt off words SPILL-RECORD ;
 
 \ The call rule: places one C argument of kind and C size, a record of sbytes
@@ -1467,7 +1472,7 @@ private
 \ off stack bytes, and answers them past it and its place.
 : PLACE-NEXT ( n n n n n n bool -- n n n n )
    {: int:n flt:n off:n kind:n size:n sbytes:n var:bool :}
-   sbytes 0 > sbytes 16 <= HB-TARGET-LINUX-X86-64? or and if
+   sbytes 0 > sbytes 16 <= SYSV? or and if
       int flt off sbytes PLACE-RECORD exit
    then
    int flt off kind size var PLACE-SCALAR ;
@@ -1507,7 +1512,7 @@ private
    {: kinds:^ sizes:^ sbytes:^ argc:n start:n result:n regs:^ pays:^ :}
    kinds sizes sbytes argc start result regs PLAN-IN-ORDER rot drop {: flt:n off:n :}
    off 8 ALIGN-UP 8 / {: pos:n :}
-   HB-TARGET-LINUX-X86-64? if flt pos exit then
+   SYSV? if flt pos exit then
    flt sbytes argc pos pays PLAN-COPIES ;
 
 : PLAN-ROOM ( n -- )
@@ -1589,7 +1594,7 @@ private
 
 \ Answers the stack cells the call takes and the call it rides.
 : PLAN-CALL ( -- n n )
-   HB-TARGET-WINDOWS? if WINDOWS-PLAN exit then
+   MS-X64? if WINDOWS-PLAN exit then
    ARG-KIND ARG-WIDTH ARG-SBYTES C-ARGS VAR-START @ STRUCT-BYTES @ ARG-REG ARG-PAY
    PLAN-INPUTS {: flt:n stk:n :}
    STRUCT-BYTES @ 0 > RECORDS? or if
@@ -1619,7 +1624,7 @@ private
 
 : STAGE-FLOAT ( n -- ) {: i:n :}
    i ARG-REG@ literal
-   HB-TARGET-WINDOWS? i VAR-START @ VARIADIC? and if
+   MS-X64? i VAR-START @ VARIADIC? and if
       postpone FLOAT-BOTH! exit
    then
    postpone FLOAT! ;
@@ -1791,7 +1796,7 @@ private
 \ cell. Each bit is one of this plan's own cells, so the engine never moves a
 \ cell past the native frame it copies; no caller supplies a mask.
 : RELOC-MASK ( -- n )
-   HB-TARGET-LINUX-X86-64? if 0 exit then
+   SYSV? if 0 exit then
    0 C-ARGS 0 ?do
       i ARG-SBYTES@ 16 > if
          i ARG-REG@ 0 < if 1 i ARG-REG@ negate 1- 8 / 8 + lshift
@@ -1818,7 +1823,7 @@ private
 
 : STAGE-RECORD ( n -- ) {: i:n :}
    i ARG-SBYTES@ literal postpone >str
-   i ARG-SBYTES@ 16 <= HB-TARGET-LINUX-X86-64? or if
+   i ARG-SBYTES@ 16 <= SYSV? or if
       i ARG-REG@ 0 < if i STACK-POS postpone STRUCT-STACK! exit then
       i ARG-REG@ literal postpone STRUCT-REGS! exit
    then
@@ -1840,7 +1845,7 @@ private
 : STAGE-DEST ( n -- ) {: base:n :}
    STRUCT-BYTES @ 16 <= if exit then
    ARG-N @ 1- base + EFFECT:LOCAL@
-   HB-TARGET-LINUX-X86-64? if 0 else 8 then literal postpone POINTER! ;
+   SYSV? if 0 else 8 then literal postpone POINTER! ;
 
 : STRUCT-BODY ( n -- ) {: slot:n :}
    LOCALS {: base:n :}

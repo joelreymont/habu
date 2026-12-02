@@ -39,10 +39,10 @@ ERR-PERM constant Q-READY-NOW
 \ struct epoll_event { u32 events; u64 data }: packed on x86-64, the data at
 \ 8 after padding on arm64.
 : EV-BYTES ( -- n )
-   HB-TARGET-LINUX-X86-64? if 12 else 16 then ;
+   HB-TARGET-X86-64? if 12 else 16 then ;
 
 : EV-DATA ( -- n )
-   HB-TARGET-LINUX-X86-64? if 4 else 8 then ;
+   HB-TARGET-X86-64? if 4 else 8 then ;
 
 16 TASK:+USERS CTL-EVENT u8
 EV-MAX 16 * TASK:+USERS EVENTS u8

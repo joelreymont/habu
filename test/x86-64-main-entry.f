@@ -66,7 +66,7 @@ using X64RT
    T-RESET
    s" hb-x64-main-entry" TMP-PATH {: path:str :}
    true path BUILD
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       GE-HB-RESET
       path S\" M" PROCESS:WAIT-FOREVER GE-RUN-STDIN
       s" captured MAIN and APP" GE-EXPECT-OK
@@ -75,7 +75,7 @@ using X64RT
    then
    s" hb-x64-app-entry" TMP-PATH {: app-path:str :}
    false app-path BUILD
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       GE-HB-RESET
       app-path S\" M" PROCESS:WAIT-FOREVER GE-RUN-STDIN
 

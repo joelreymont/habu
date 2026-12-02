@@ -249,7 +249,7 @@ variable FFI-SV-SRC-U
    s" ( n ^u8 -- ) 8 STRUCT-RESULT 1 VARIADIC"
    s" a struct call with VARIADIC" FFI-SV-SYNTAX
    s" ( ^u8 ^u8 -- ) 0 129 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-ARITY FFI-SV-STAGED
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" ( n n n n n ^u8 ^u8 -- ) 5 128 STRUCT-ARG 32 STRUCT-RESULT" FFI-SV-PASS
       s" ( n n n n n n ^u8 ^u8 -- ) 6 128 STRUCT-ARG 32 STRUCT-RESULT"
       FFI-SV-ARITY FFI-SV-STAGED

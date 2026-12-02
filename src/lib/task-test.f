@@ -1995,7 +1995,7 @@ variable ENTRY-BYTES
    ENTRY-BYTES @ ENTRY-BYTE-CAP < TTRUE ;
 
 : TASK-TEST-ENTRY-RELEASE ( -- )
-   HB-TARGET-LINUX-X86-64? if TASK-TEST-ENTRY-RELEASE-X64 exit then
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if TASK-TEST-ENTRY-RELEASE-X64 exit then
    TASK-TEST-ENTRY-RELEASE-ARM ;
 
 TASK:MIN-STACK TASK:TASK DONE-PUB-TASK
@@ -2543,7 +2543,7 @@ FUNCTION: EPOLL-WAIT-CALL epoll_wait ( n ^u8 n n -- i32 ) ;FUNCTION
 \ epoll_event is 12 bytes on x86-64 (packed) and 16 on arm64; its u64 data
 \ follows the u32 events at 4 or 8.
 : EPOLL-DATA-OFF ( -- n )
-   HB-TARGET-LINUX-X86-64? if 4 else 8 then ;
+   HB-TARGET-X86-64? if 4 else 8 then ;
 
 variable QUEUE-A1
 variable QUEUE-A2

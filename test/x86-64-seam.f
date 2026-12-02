@@ -1,5 +1,5 @@
 \ x86-64-seam.f - the x86_64 Linux seam from an aarch64 engine: the x86-64
-\ row of src/compiler/target.f. HB-TARGET-LINUX-X86-64? is false on this host,
+\ row of src/compiler/target.f. HB-TARGET-X86-64? is false on this host,
 \ so the x86-64 arms of host selectors (src/compiler/native/abi.f) are not
 \ reached here.
 

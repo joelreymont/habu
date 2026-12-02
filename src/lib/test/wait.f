@@ -60,7 +60,7 @@ variable BLOCKED-N
 
 \ The syscall epoll_wait(3) enters: arm64 has only epoll_pwait.
 : EPOLL-NR ( -- n )
-   HB-TARGET-LINUX-X86-64? if 232 else 22 then ;
+   HB-TARGET-X86-64? if 232 else 22 then ;
 
 : SYSCALL-PATH ( str -- str ) {: tid:str :}
    s" /proc/self/task" tid TID-DIR-BUF FS:JOIN-PATH {: n:n :}

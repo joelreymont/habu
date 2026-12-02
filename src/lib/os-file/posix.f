@@ -61,7 +61,7 @@ EXPORT FFI:ERRNO
 \ directory/nofollow bits; x86-64 uses the generic bits.
 : OPEN-DIR-FLAGS ( -- n )
    HB-TARGET-MACOS? if $100000 $100 or $1000000 or exit then
-   HB-TARGET-LINUX-X86-64? if $10000 $20000 or $80000 or exit then
+   HB-TARGET-X86-64? if $10000 $20000 or $80000 or exit then
    $4000 $8000 or $80000 or ;
 
 \ openat's flags for a directory used only as later calls' directory, which
@@ -94,14 +94,14 @@ EXPORT FFI:ERRNO
 \ include/uapi/asm-generic/fcntl.h.
 : RDWR-NOFOLLOW-FLAGS ( -- n )
    HB-TARGET-MACOS? if $2 $100 or $1000000 or exit then
-   HB-TARGET-LINUX-X86-64? if $2 $20000 or $80000 or exit then
+   HB-TARGET-X86-64? if $2 $20000 or $80000 or exit then
    $2 $8000 or $80000 or ;
 
 \ The mode field of libc's struct stat, which lstat64's layout puts elsewhere
 \ on Linux.
 : LIBC-MODE@ ( ^u8 -- n )
    HB-TARGET-MACOS? if 4 + LE:U16@ exit then
-   HB-TARGET-LINUX-X86-64? if 24 + LE:U16@ exit then
+   HB-TARGET-X86-64? if 24 + LE:U16@ exit then
    16 + LE:U16@ ;
 
 \ The size field of libc's struct stat.
@@ -118,7 +118,7 @@ EXPORT FFI:ERRNO
 \ Linux arm64 uses.
 : LIBC-NLINK@ ( ^u8 -- n )
    HB-TARGET-MACOS? if 6 + LE:U16@ exit then
-   HB-TARGET-LINUX-X86-64? if 16 + LE:U64@ exit then
+   HB-TARGET-X86-64? if 16 + LE:U64@ exit then
    20 + LE:U32@ ;
 
 \ The modification time of libc's struct stat, seconds then nanoseconds.

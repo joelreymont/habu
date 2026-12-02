@@ -116,7 +116,7 @@ SUITE windows-x86-64-build
    test/compiler/windows-x86-64-build.f
 ;SUITE
 
-HB-TARGET-LINUX-X86-64? [if]
+HB-TARGET-LINUX? HB-TARGET-X86-64? and [if]
 SUITE x86-64-link-run
    test/compiler/x86-64-link-run.f
 ;SUITE
@@ -209,7 +209,7 @@ SUITE prop
 package STDLIB-GATE
 private
 : HOST-ROWS ( -- )
-   HB-TARGET-LINUX-X86-64? 0= if s" test/gate-arm-cases.f" included then ;
+   HB-TARGET-ARM64? if s" test/gate-arm-cases.f" included then ;
 HOST-ROWS
 ;package
 

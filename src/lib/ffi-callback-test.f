@@ -230,7 +230,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : DECL-VOID-FALLBACK ( -- )
    s" CALLBACK: CBT-X7 ( n -- ) 0 FALLBACK ;CALLBACK" evaluate-closed ;
 : DECL-TOO-MANY-INTS ( -- )
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" CALLBACK: CBT-X8 ( n n n n n n n -- ) ;CALLBACK" evaluate-closed
    else
       s" CALLBACK: CBT-X8 ( n n n n n n n n n -- ) ;CALLBACK" evaluate-closed
@@ -270,7 +270,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    DECL-DIAG:OFF ;
 
 : INT-ARITY$ ( -- str )
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" error[E-FFI-ARITY]: a callback takes at most 6 integer arguments"
    else
       s" error[E-FFI-ARITY]: a callback takes at most 8 integer arguments"

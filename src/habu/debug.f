@@ -9,9 +9,9 @@
 
 require src/core/exit-status.f
 require src/lib/le.f
-HB-TARGET-LINUX-X86-64? 0= [if] require src/arch/arm64/asm.f [then]
-HB-TARGET-LINUX-X86-64? 0= [if] require src/arch/arm64/disasm.f [then]
-HB-TARGET-LINUX-X86-64? [if] require src/arch/x86-64/disasm.f [then]
+HB-TARGET-ARM64? [if] require src/arch/arm64/asm.f [then]
+HB-TARGET-ARM64? [if] require src/arch/arm64/disasm.f [then]
+HB-TARGET-X86-64? [if] require src/arch/x86-64/disasm.f [then]
 require src/habu/code-bytes.f
 require src/compiler/native/dict.f
 require src/habu/debug-watch.f
@@ -64,7 +64,7 @@ CAST: XT>N ( [ R -- S ] -- n )
 : TRAMP@ ( -- n ) data-base BPTRAMP-CELL + @ ;
 
 \ One word of trap instructions: brk #0, or four int3.
-: TRAPS ( -- n ) HB-TARGET-LINUX-X86-64? if $CCCCCCCC exit then $D4200000 ;
+: TRAPS ( -- n ) HB-TARGET-X86-64? if $CCCCCCCC exit then $D4200000 ;
 
 \ The trampoline being written: its address, its bytes and how many are written.
 variable TRAMP-AT
@@ -82,7 +82,7 @@ variable TRAMP-U
       TRAMP-BUF i + LE:U32@ TRAMP-AT @ i + CODE!
    4 +loop ;
 
-HB-TARGET-LINUX-X86-64? 0= [if]
+HB-TARGET-ARM64? [if]
 
 \ The word that plants the trap at an entry, and the one that restores the
 \ entry from the word a slot saved.
@@ -135,7 +135,7 @@ HB-TARGET-LINUX-X86-64? 0= [if]
 
 [then]
 
-HB-TARGET-LINUX-X86-64? [if]
+HB-TARGET-X86-64? [if]
 
 $CC constant INT3
 $FFFFFF00 constant ABOVE-BYTE0

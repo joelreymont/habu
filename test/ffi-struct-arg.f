@@ -277,7 +277,7 @@ CALLBACK: FFI-T-SA-CB ( -- n ) 0 FALLBACK ;CALLBACK
    [: s" FUNCTION: FFI-T-SA-CAP6 hb_none ( ^u8 -- n ) 0 $7FFFFFFFFFFFFFFF STRUCT-ARG ;FUNCTION"
       evaluate-closed ;] FFI-T-SA-STAGING
    [: FFI-T-SA-WRAP$ evaluate-closed ;] FFI-T-SA-STAGING
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" a SysV hidden result consumes one integer register" T-LABEL
       s" FUNCTION: FFI-T-SA-HIDDEN hb_none ( n n n n n ^u8 ^u8 -- ) 5 128 STRUCT-ARG 32 STRUCT-RESULT ;FUNCTION"
       evaluate-closed

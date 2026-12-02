@@ -433,12 +433,18 @@ KERNEL: TKERNEL-INC ( n -- n ) 1+ ;
 8 TKERNEL-INC 9 T=
 
 \ target predicates must be real executable booleans, not trusted signature stubs
-: TTARGET-COUNT ( -- n )
+: TOS-COUNT ( -- n )
    0
-   HB-TARGET-LINUX-ARM64? if 1 + then
+   HB-TARGET-LINUX? if 1 + then
    HB-TARGET-MACOS? if 1 + then
-   HB-TARGET-LINUX-X86-64? if 1 + then ;
-TTARGET-COUNT 1 T=
+   HB-TARGET-WINDOWS? if 1 + then ;
+TOS-COUNT 1 T=
+: TARCH-COUNT ( -- n )
+   0
+   HB-TARGET-ARM64? if 1 + then
+   HB-TARGET-X86-64? if 1 + then
+   HB-TARGET-WASM? if 1 + then ;
+TARCH-COUNT 1 T=
 
 : TRS ( -- n ) 1 2 >r 10 + r> + ;
 TRS 13 T=

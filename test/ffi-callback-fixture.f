@@ -92,7 +92,7 @@ CALLBACK: START ( n -- n ) 0 FALLBACK ;CALLBACK
 \ The longest dispatch a declaration can generate, never called: no C caller
 \ checks i32/u32 narrowing, float arguments, an r result or a full n result.
 : DECLARE-MARSHAL ( -- )
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" CALLBACK: MARSHAL ( n i32 u32 ^u8 i32 u32 r r r r r r r r -- r ) 0.5 FFALLBACK ;CALLBACK" evaluate-closed
    else
       s" CALLBACK: MARSHAL ( n i32 u32 ^u8 i32 u32 i32 u32 r r r r r r r r -- r ) 0.5 FFALLBACK ;CALLBACK" evaluate-closed

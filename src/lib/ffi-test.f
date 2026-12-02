@@ -964,7 +964,7 @@ FFI-RUN
 FFI-T-STRUCT-LOAD
 
 : FFI-T-C-CALLS-LOAD ( -- )
-   HB-TARGET-MACOS? HB-TARGET-LINUX-ARM64? or if
+   HB-TARGET-ARM64? if
       s" test/ffi-c-calls.f" required
    then ;
 FFI-T-C-CALLS-LOAD

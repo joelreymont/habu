@@ -6,8 +6,8 @@ require src/lib/fmt.f
 require src/core/exit-status.f
 require src/habu/layout.f
 
-HB-TARGET-LINUX-X86-64? [if] require tools/code-dump-x64.f [then]
-HB-TARGET-LINUX-X86-64? 0= [if] require tools/code-dump-arm.f [then]
+HB-TARGET-X86-64? [if] require tools/code-dump-x64.f [then]
+HB-TARGET-ARM64? [if] require tools/code-dump-arm.f [then]
 
 \ CLI: bin/hb --load tools/code-dump.f -- '<program>' WORD
 \ Inline: <program> ' WORD CODE-DUMP:DECODE. A record supplies the terminal

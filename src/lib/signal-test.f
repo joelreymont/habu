@@ -54,7 +54,7 @@ private
 \ the default disposition restored by RELEASE. It is part of the observed
 \ action flags, while ARM Linux and macOS leave this bit clear.
 : EXPECT-FLAGS ( n -- n )
-   HB-TARGET-LINUX-X86-64? if $04000000 or then ;
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if $04000000 or then ;
 
 \ One buffer of the larger record ($98 on glibc/aarch64, $10 on macOS) serves
 \ both, exactly as the library's does, so only the offset above needs an arm.

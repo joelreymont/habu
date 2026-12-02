@@ -84,7 +84,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
 \ overrides the generic nofollow bit; x86-64 uses the generic bits.
 : A-FILE-FLAGS ( -- n )
    HB-TARGET-MACOS? if $100 $1000000 or $4 or $20000 or exit then
-   HB-TARGET-LINUX-X86-64? if $20000 $80000 or $800 or $100 or exit then
+   HB-TARGET-X86-64? if $20000 $80000 or $800 or $100 or exit then
    $8000 $80000 or $800 or $100 or ;
 
 : A-SNAPSHOT ( str ^u8 -- ^u8 )
@@ -254,7 +254,7 @@ FUNCTION: A-READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
 \ asm/fcntl.h overrides O_DIRECTORY, x86-64 uses the generic bits.
 : A-FOLLOW-FLAGS ( -- n )
    HB-TARGET-MACOS? if $40000000 $100000 or $1000000 or exit then
-   HB-TARGET-LINUX-X86-64? if $200000 $10000 or $80000 or exit then
+   HB-TARGET-X86-64? if $200000 $10000 or $80000 or exit then
    $200000 $4000 or $80000 or ;
 
 public
@@ -346,9 +346,9 @@ $200000 constant A-PATH-ONLY                 \ O_PATH
 $400000 constant A-TMPFILE                   \ __O_TMPFILE
 $1000 constant A-EMPTY-PATH                  \ AT_EMPTY_PATH
 : A-NOFOLLOW ( -- n )
-   HB-TARGET-LINUX-X86-64? if $20000 else $8000 then ;
+   HB-TARGET-X86-64? if $20000 else $8000 then ;
 : A-DIRECTORY ( -- n )
-   HB-TARGET-LINUX-X86-64? if $10000 else $4000 then ;
+   HB-TARGET-X86-64? if $10000 else $4000 then ;
 : A-ENTRY-FLAGS ( -- n )
    A-PATH-ONLY A-NOFOLLOW or A-CLOEXEC or ;
 \ O_TMPFILE is __O_TMPFILE with O_DIRECTORY, and needs write access.

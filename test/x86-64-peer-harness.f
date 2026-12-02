@@ -226,7 +226,7 @@ public
    $12 M-OFF M-LE32@ $FFFF and 62 T=
    $18 M-OFF M-LE32@ TEXT-VA T=
    $1C M-OFF M-LE32@ 0 T=
-   HB-TARGET-LINUX-X86-64? if
+   HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       [: path args RUN-IMAGE ;] CMD:WITH-COMMAND
    then ;
 
