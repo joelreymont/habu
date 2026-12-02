@@ -506,21 +506,22 @@ ENUM fold-on unlinked end ;ENUM
    ;MATCH ;
 
 \ Folds each walk among items from..to that READY? takes on the input,
-\ under its item's graph.
+\ under its item's graph; nothing else changes r's columns between two folds.
 : WALKS ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    plan PLAN-GRAPH @ {: outer:str :}
-   to from ?do
+   NULL-PTR to from ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-PATH KIND-EQ if
          plan it input r READY? if
+            {: held:^ :}
             it ITEM-GRAPH @ plan PLAN-GRAPH !
-            plan items i to r WALK-STEP
+            plan items i to r held WALK-STEP
             outer plan PLAN-GRAPH !
             true it ITEM-FOLDED !
          then
       then
-   loop ;
+   loop {: last:^ :} plan r last KEEP-COLUMNS ;
 
 \ Folds each union among items from..to that READY? takes on the input,
 \ then WALKS on it.

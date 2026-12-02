@@ -352,10 +352,10 @@ STRUCTURE plan DERIVE addr
    \ that region's transient texts.
    FIELD texts ^texts
    \ The texts a column's rels are made in: the statement's, the innermost
-   \ frame's framed texts, or while a walk's rest relabels, scratch texts.
+   \ frame's framed texts, or while a walk relabels, scratch texts.
    FIELD leaves ^texts
    \ The plan's allocator: the syntax's arena's, or while a union's branches,
-   \ a nested group or an EXISTS are built in a region, the region's.
+   \ a nested group, an EXISTS or a walk are built in a region, the region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ texts outside every region
    \ Blocks a region used, for later regions.

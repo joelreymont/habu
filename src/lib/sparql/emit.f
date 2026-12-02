@@ -8,10 +8,10 @@
 \ slice, the running byte total and the document. The projection is one
 \ derived table, which the document or a subquery reads.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
-\ step's scratch in its work arena, an unkept branch, an EXISTS's
-\ records and a nested group's in blocks of the syntax's arena later
-\ regions reuse: a nested group's frame ends once its parent has copied
-\ its columns out.
+\ step's scratch in its work arena, an unkept branch, an EXISTS's, a
+\ walk's and a nested group's records in blocks of the syntax's arena
+\ later regions reuse: a nested group's frame ends once its parent has
+\ copied its columns out.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f

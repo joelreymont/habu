@@ -667,8 +667,9 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s"  FILTER(" q VEC:APPEND
    q k s" &&" [: 1+ HEAVY-INT ;] HEAVY-LIST  s" )" q VEC:APPEND ;
 
-: HEAVY-WALKS-AND ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   q 10 HEAVY-WALK-LIST  q k HEAVY-AND-CHAIN  s"  }" q VEC:APPEND ;
+: HEAVY-WALKS-CHAIN ( ^VEC:vector<u8> n n -- ) {: q:^ k:n j:n :}
+   q k HEAVY-WALK-LIST
+   j 0<> if q j HEAVY-AND-CHAIN then  s"  }" q VEC:APPEND ;
 
 \ k as a bijective base-52 numeral: a, ..., z, A, ..., Z, aa, ab, ...
 : HEAVY-LOCAL ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -951,6 +952,11 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    1 begin dup q make HEAVY-FITS? while 2 * repeat
    0 swap [: q make HEAVY-FITS? ;] HEAVY-LARGEST ;
 
+\ k walks, then the longest `&&` chain whose text fits.
+: HEAVY-WALKS-AND ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q [: k swap HEAVY-WALKS-CHAIN ;] HEAVY-TOP {: j:n :}
+   q 0 VEC:RESIZE  q k j HEAVY-WALKS-CHAIN ;
+
 : HEAVY-LABEL ( str n bool n ^VEC:vector<u8> -- str )
    {: name:str k:n ok:bool peak:n q:^ :}
    q 0 VEC:RESIZE  name q VEC:APPEND
@@ -1211,8 +1217,9 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
    s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
    \ A FILTER's `&&` chain writes one condition, never one per conjunct.
-   q [: HEAVY-WALKS-AND ;] HEAVY-TOP s" 400 own rows walks and" own q sql
-   [: HEAVY-WALKS-AND ;] HEAVY-ACCEPTED
+   50 s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;]
+   HEAVY-ACCEPTED
+   s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;] HEAVY-FAMILY
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}

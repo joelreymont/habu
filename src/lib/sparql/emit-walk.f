@@ -273,6 +273,12 @@ private
    rp w WALK-STEPS !
    plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
 
+\ RELABEL, the column rels made in ts.
+: RELABEL-IN ( ^plan str ^VEC:vector<binding> ^texts -- )
+   {: plan alias:str cols:^ ts:^ :}
+   plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
+   plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
+
 \ r's solutions, less the bindings unread once the walk item folds,
 \ become CTE nameR, which r then reads; its bindings are leaves of ts.
 : REST ( ^plan ^item ^walk ^relation ^texts -- )
@@ -283,8 +289,7 @@ private
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan plan TEXTS n TEXT-REL from +AS {: alias:str :}
-   plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
-   plan alias cols RELABEL leaves plan PLAN-LEAVES !
+   plan alias cols ts RELABEL-IN
    from where cols r INIT-RELATION ;
 
 \ Appends the given end's value as k, native where it has a shape. A known
@@ -974,17 +979,25 @@ STRUCTURE term-list DERIVE addr
    w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan v PARENS cols ;
 
+\ A region of the syntax's arena, nested in none.
+: OWN-REGION ( ^plan -- ^region )
+   {: plan :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
+
 \ r, reading nameR joined with the walk, becomes one derived table under
-\ the walk's CTEs.
-: WRAP ( ^plan ^walk ^relation -- )
-   {: plan w:^ r:^ :}
+\ the walk's CTEs; held, unread since REST, ends before the region answered.
+: WRAP ( ^plan ^walk ^relation ^region -- ^region )
+   {: plan w:^ r:^ held:^ :}
    plan NEW-SQL {: c:^ :}
    w c WALK-WITH! plan c r +SELECT
    plan c PARENS {: out:^ :}
    r RELATION-BINDINGS @ {: cols:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan out from +AS {: alias:str :}
-   plan alias cols RELABEL from where cols r INIT-RELATION ;
+   held NULL-PTR <> if held END-REGION then
+   plan OWN-REGION {: next:^ :}
+   plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
+   from where cols r INIT-RELATION next ;
 
 \ Whether the walk reads no outer binding: it has no rest and an empty
 \ substitution, so its seed is a constant or not given.
@@ -1041,16 +1054,26 @@ STRUCTURE term-list DERIVE addr
    plan AL [type] walk ALLOC:NEW {: c:^ :}
    w BYTE-VIEW c BYTE-VIEW [type] walk width>n BYTE-COPY c ;
 
+\ r's column rels, which only r holds, copied out of held into the
+\ leaves, and held ended.
+: KEEP-COLUMNS ( ^plan ^relation ^region -- )
+   {: plan r:^ held:^ :}
+   held NULL-PTR = if exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :} plan PLAN-LEAVES @ NEW-REL {: v:^ :}
+      v b BINDING-SQL @ +REL v b BINDING-SQL !
+   loop held END-REGION ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
-: WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
-   {: plan items:^ at:n to:n r:^ :}
+: JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region ^region
+      -- ^walk )
+   {: plan items:^ at:n to:n r:^ rg:^ held:^ :}
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
-   \ REST makes its leaves in rg: WRAP copies them before rg ends.
-   w WALK-REST @ if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   else NULL-PTR then {: rg:^ :}
+   \ A meet records r's columns in r's WHERE, which outlasts held.
+   w WALK-REST @ 0= if plan r held KEEP-COLUMNS then
    plan w SHAREABLE? w WALK-SHARED !
    w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
       w WALK-CTES !
@@ -1065,15 +1088,28 @@ STRUCTURE term-list DERIVE addr
          plan w WALK-CTE ;] {: write :}
       \ The statement's CTEs hold the steps' and seeds' rels.
       w WALK-SHARED @ if
-         plan [: write execute plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;]
-            IN-STATEMENT
+         plan TEXTS plan PLAN-STATEMENT @ plan PLAN-TEXTS ! write execute
+         plan PLAN-TEXTS !
+         plan [: plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;] IN-STATEMENT
       else write execute then
    then
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
    r RELATION-FROM @ {: from:^ :}
    from s"  CROSS JOIN " +SEP
-   plan a cols r JOIN-TABLE drop
-   w WALK-REST @ if plan w r WRAP rg END-REGION then ;
+   plan a cols r JOIN-TABLE drop w ;
+
+\ Joins the walk at index at in items to r, planned in a region of its own;
+\ takes and answers the region holding r's columns, NULL-PTR for none.
+: WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
+   {: plan items:^ at:n to:n r:^ held:^ :}
+   plan AL {: al:^ :}
+   plan OWN-REGION {: rg:^ :}
+   rg REGION-ALLOCATOR plan PLAN-AL !
+   plan items at to r rg held JOIN-WALK {: w:^ :}
+   al plan PLAN-AL !
+   w WALK-REST @ {: rest:bool :}
+   rest if plan w r held WRAP else NULL-PTR then
+   rg END-REGION ;
 
 ;package
