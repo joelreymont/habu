@@ -28,6 +28,11 @@ FUNCTION: CREATE-DIRECTORY CreateDirectoryW ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: MULTI>WIDE MultiByteToWideChar ( n n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: WIDE>MULTI WideCharToMultiByte ( n n ^u8 n ^u8 n n n -- i32 )
 ;FUNCTION
+FUNCTION: FINAL-PATH GetFinalPathNameByHandleW ( n ^u8 n n -- i32 )
+;FUNCTION
+FUNCTION: DELETE-FILE DeleteFileW ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: REMOVE-DIRECTORY RemoveDirectoryW ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-ATTRIBUTES SetFileAttributesW ( ^u8 n -- i32 ) ;FUNCTION
 
 public
 \ Linux's errno numbers (asm-generic/errno.h), in which a Windows program's
@@ -127,6 +132,10 @@ $100000 constant O-DIRECTORY
 $40000000 constant O-SEARCH
 
 public
+\ AT_FDCWD, AT_SYMLINK_NOFOLLOW and AT_REMOVEDIR in Linux's numbers.
+-100 constant AT-CWD
+$100 constant AT-NOFOLLOW
+$200 constant AT-REMOVEDIR
 \ O_WRONLY|O_CREAT|O_EXCL and O_RDWR|O_CREAT|O_EXCL.
 $A01 constant EXCL-WRITE-FLAGS
 $A02 constant EXCL-RDWR-FLAGS
@@ -218,14 +227,17 @@ $80 constant OWNER-WRITE
    if ENOTDIR exit then
    0 ;
 
-: OPEN-CORE ( ^u8 n n -- n n ) {: path:^ flags mode :}
-   path WIDE-A >WIDE 0= if FAILED exit then
+: OPEN-WIDE ( n n -- n n ) {: flags mode :}
    WIDE-A flags ACCESS-OF flags SHARE-OF 0 flags DISPOSITION-OF
    flags mode ATTRIBUTES-OF 0 CREATE-FILE {: h :}
    h INVALID-HANDLE = if FAILED exit then
    h flags OPENED-ERRNO {: e :}
    e 0<> if h CLOSE-HANDLE drop -1 e exit then
    h 0 ;
+
+: OPEN-CORE ( ^u8 n n -- n n ) {: path:^ flags mode :}
+   path WIDE-A >WIDE 0= if FAILED exit then
+   flags mode OPEN-WIDE ;
 
 public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
@@ -305,14 +317,17 @@ private
    INFO INFO-SIZE-HIGH + U64-HL@ buf FS-ABI:STAT-SIZE-OFF + LE:U64!
    true ;
 
-\ Stats path into buf, opened with the extra CreateFileW flags.
-: STAT-PATH ( ^u8 ^u8 n -- n n ) {: path:^ buf:^ extra :}
-   path WIDE-A >WIDE 0= if FAILED exit then
+\ Stats the path in WIDE-A into buf, opened with the extra CreateFileW flags.
+: STAT-WIDE ( ^u8 n -- n n ) {: buf:^ extra :}
    WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
    BACKUP-SEMANTICS extra or 0 CREATE-FILE {: h :}
    h INVALID-HANDLE = if FAILED exit then
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
+
+: STAT-PATH ( ^u8 ^u8 n -- n n ) {: path:^ buf:^ extra :}
+   path WIDE-A >WIDE 0= if FAILED exit then
+   buf extra STAT-WIDE ;
 
 public
 : STAT64 ( ^u8 ^u8 -- n ) 0 STAT-PATH ROW ;
@@ -404,5 +419,68 @@ public
    e KNOWN-TEXT {: text:str :}
    text STR:LEN 0<> if text 0 exit then
    e buf cap UNKNOWN-TEXT 0 ;
+
+private
+\ The name under the directory handle dir, or under the working directory for
+\ AT-CWD, as a NUL-terminated UTF-16 path at dst; "." is the directory itself.
+\ The answer is 0 or the errno.
+: AT-WIDE ( n ^u8 ^u8 -- n ) {: dir name:^ dst:^ :}
+   dir AT-CWD = if name dst >WIDE if 0 else FAILED nip then exit then
+   dir dst WIDE-UNITS 0 FINAL-PATH {: len :}
+   len 0= if FAILED nip exit then
+   \ A larger answer is the size the path needs; the name needs the
+   \ separator and a NUL besides.
+   len WIDE-UNITS 2 - > if ENAMETOOLONG exit then
+   name c@ [char] . = name 1+ c@ 0= and if 0 exit then
+   [char] \ dst len 2 * + LE:U16!
+   CP-UTF8 MB-ERR-INVALID-CHARS name -1
+   dst len 1+ 2 * + WIDE-UNITS len 1+ - MULTI>WIDE 0= if FAILED nip exit then
+   0 ;
+
+\ Removes the entry WIDE-A names: a directory under AT-REMOVEDIR, and a
+\ reparse point on a directory, which is a link, by RemoveDirectoryW; anything
+\ else by DeleteFileW. A read-only entry is made writable first, and is
+\ read-only again if the removal fails.
+: REMOVE-WIDE ( n -- n n ) {: flags :}
+   WIDE-A GET-ATTRIBUTES {: attrs :}
+   attrs -1 = if FAILED exit then
+   attrs ATTR-READONLY and 0<> {: ro :}
+   ro if
+      attrs ATTR-READONLY invert and {: rest :}
+      rest 0= if ATTR-NORMAL else rest then {: plain :}
+      WIDE-A plain SET-ATTRIBUTES 0= if FAILED exit then
+   then
+   flags AT-REMOVEDIR and 0<>
+   attrs ATTR-REPARSE and 0<> attrs ATTR-DIRECTORY and 0<> and or
+   if WIDE-A REMOVE-DIRECTORY else WIDE-A DELETE-FILE then
+   0<> if 0 0 exit then
+   FAILED
+   ro if WIDE-A attrs SET-ATTRIBUTES drop then ;
+
+\ The name under dir removed with the flags: the path's outcome.
+: REMOVE-AT ( n ^u8 n -- n n ) {: dir name:^ flags :}
+   dir name WIDE-A AT-WIDE {: e :}
+   e 0<> if -1 e exit then
+   flags REMOVE-WIDE ;
+
+public
+: UNLINK ( ^u8 -- n ) AT-CWD swap 0 REMOVE-AT ROW ;
+: RMDIR ( ^u8 -- n ) AT-CWD swap AT-REMOVEDIR REMOVE-AT ROW ;
+
+\ fstatat(2) into the stat64 layout, which the LIBC- readers read; the link
+\ itself under AT-NOFOLLOW.
+: STAT-AT ( n ^u8 ^u8 n -- n ) {: dir name:^ buf:^ flags :}
+   dir name WIDE-A AT-WIDE {: e :}
+   e 0<> if -1 e LIBC exit then
+   flags AT-NOFOLLOW and 0<> if OPEN-REPARSE else 0 then {: extra :}
+   buf extra STAT-WIDE LIBC ;
+
+\ openat(2) with OPEN's flags and mode.
+: OPEN-AT ( n ^u8 n n -- n ) {: dir name:^ flags mode :}
+   dir name WIDE-A AT-WIDE {: e :}
+   e 0<> if -1 e LIBC exit then
+   flags mode OPEN-WIDE LIBC ;
+
+: UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
 
 ;package
