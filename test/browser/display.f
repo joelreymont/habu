@@ -58,7 +58,10 @@
 \ Wireframe, shortcut w; cluster Cut of a range 0 to 100 at 50 and the text
 \ Find with an icon; and Note, in no group and with no icon. "bar-on" sends
 \ it again with Grid and Wireframe pressed and the range at 70, its only
-\ changes; "bar-none" sends no toolbar.
+\ changes; "bar-wide" sends "bar"'s rows and then Cap, in no group, and
+\ answers each set of bar-find with them again, Find's value the set's
+\ text, put in unescaped, until "bar", "bar-on" or "bar-none"; "bar-none"
+\ sends no toolbar.
 \ Typed "labels" sends four labels in world, Centre at 0, 0, 0.5, Hole A at
 \ -0.5, 0.5, 0.25, Out at 2, 0, 0.5 and Behind at 0, 0, -0.25; "labels-none"
 \ sends labels of none. Typed "still" sends nothing and holds none, so
@@ -414,13 +417,34 @@ TYPED-VARIABLE SHOWN held
    s\" \"min\":0,\"max\":100,\"icon\":\"M4 20L20 4M4 4h6M14 20h6\",\"value\":" SB-APPEND
    on if s" 70" else s" 50" then SB-APPEND  s" }," SB-APPEND
    s\" {\"key\":\"bar-find\",\"label\":\"Find\",\"kind\":\"text\",\"group\":\"Cut\"," SB-APPEND
-   s\" \"icon\":\"M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4\"}," SB-APPEND
-   s\" {\"key\":\"bar-note\",\"label\":\"Note\"}]" SB-APPEND ;
+   s\" \"icon\":\"M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4\"" SB-APPEND ;
+
+\ Note, after Find, which CUT-ROWS left open.
+: NOTE-ROWS ( -- )
+   s\" },{\"key\":\"bar-note\",\"label\":\"Note\"}" SB-APPEND ;
+
+\ Whether "bar-wide"'s rows are the toolbar last sent.
+TYPED-VARIABLE WIDE bool
+
+\ The rows SB holds sent as the toolbar.
+: BAR-SENT ( -- )
+   SB$ {: t:str :} 18 t STR:DATA BYTES>N t STR:LEN 0 RECORD ;
 
 : BAR ( bool -- )
    {: on:bool :}
    SB-RESET  on VIEW-ROWS  on STYLE-ROWS  on CUT-ROWS
-   SB$ {: t:str :} 18 t STR:DATA BYTES>N t STR:LEN 0 RECORD ;
+   NOTE-ROWS  s" ]" SB-APPEND  BAR-SENT  false WIDE ! ;
+
+: WIDENED ( str -- )
+   \ "bar"'s rows, Find's value the text unless it is empty,
+   \ then Cap.
+   {: t:str :}
+   SB-RESET  false VIEW-ROWS  false STYLE-ROWS  false CUT-ROWS
+   t STR:LEN 0<> if
+      s\" ,\"value\":\"" SB-APPEND  t SB-APPEND  s\" \"" SB-APPEND
+   then
+   NOTE-ROWS  s\" ,{\"key\":\"bar-cap\",\"label\":\"Cap\"}]" SB-APPEND
+   BAR-SENT  true WIDE ! ;
 
 : PICK ( n n n -- )
    \ The pixel at clip x and y in tenths, from the typed event's buffer width
@@ -481,6 +505,23 @@ TYPED-VARIABLE SHOWN held
 : NAMED ( str -- )
    {: s:str :}
    s STR:DATA ECHO-BUF s STR:LEN BYTE-COPY s STR:LEN ECHO-U ! ;
+
+\ Whether the set's key is bar-find: its u64 length, 8, then the key.
+: FIND-SET? ( -- bool )
+   s" bar-find" {: k:str :}
+   2 EVENT@ 16 < if false exit then
+   0 BYTE@ 8 <> if false exit then
+   8 1 ?do i BYTE@ 0<> if false unloop exit then loop
+   8 0 ?do
+      i 8 + BYTE@ k STR:DATA i + c@ <> if false unloop exit then
+   loop true ;
+
+: ANSWER-SET ( -- )
+   \ A set of bar-find while "bar-wide"'s rows are shown sends them
+   \ again, Find's value the set's text, as a view answers each set.
+   WIDE @ if FIND-SET? if
+      1 EVENT@ 16 + >BYTES 2 EVENT@ 16 - >str WIDENED
+   then then ;
 
 \ The name and the event's bytes in ECHO-BUF; rejects an echo past the
 \ buffer.
@@ -614,7 +655,11 @@ TYPED-VARIABLE SHOWN held
    s" more" IS? if ROWS s\" ,\"more\":true}]" TREE exit then
    s" bar" IS? if false BAR exit then
    s" bar-on" IS? if true BAR exit then
-   s" bar-none" IS? if s" []" {: s:str :} 18 s STR:DATA BYTES>N s STR:LEN 0 RECORD exit then
+   s" bar-wide" IS? if s" " WIDENED exit then
+   s" bar-none" IS? if
+      false WIDE !
+      s" []" {: s:str :} 18 s STR:DATA BYTES>N s STR:LEN 0 RECORD exit
+   then
    s" fetch" IS? if
       s" slow" {: s:str :} 1 s STR:DATA BYTES>N s STR:LEN 0 RECORD exit
    then
@@ -672,7 +717,8 @@ TYPED-VARIABLE SHOWN held
    0 EVENT@ 13 = if s" highlight " ECHO exit then
    0 EVENT@ 18 = if PICKED exit then
    0 EVENT@ 19 = if OCCLUDED exit then
-   0 EVENT@ 20 = if LIGHT! then ;
+   0 EVENT@ 20 = if LIGHT! exit then
+   0 EVENT@ 21 = if ANSWER-SET then ;
 
 public
 

@@ -492,6 +492,24 @@ async function browser() {
     await key("?", "Slash", true);
     await until(() => evaluate(`!${help}`));
     assert.equal((await sent()).length, heard, "neither ? nor Escape reaches the module around the help screen");
+    // A rebuild while Find holds typed text: removing the focused field fires
+    // its change inside the build, and the module answers that set with a
+    // toolbar. The set is sent and its answer applied after the build, and
+    // the rebuilt Find keeps the focus, the typed text and the caret; a later
+    // value reaches the Find shown.
+    await evaluate(`${find}.value = ''; ${find}.focus()`);
+    for (const k of "nut") await key(k, `Key${k.toUpperCase()}`);
+    await evaluate(`${find}.setSelectionRange(1, 1)`);
+    const typed = (await sent()).length;
+    await command("bar-wide");
+    await until(async () => (await lastSent())?.[1] === "bar-find");
+    assert.deepEqual(await evaluate(`[!!${tool("Cap")}, document.activeElement === ${find}, ${find}.value,
+      ${find}.selectionStart, ${find}.selectionEnd]`), [true, true, "nut", 1, 1],
+      "a rebuild keeps a text field's focus, typed text and caret");
+    assert.deepEqual((await sent()).slice(typed), [["set", "bar-find", "nut"]],
+      "the text a removed field's change carries is sent once, after the build");
+    await command("bar-wide");
+    assert.equal(await evaluate(`${find}.value`), "", "a value stated after the rebuild reaches the field shown");
     await command("bar-none");
     assert.equal(await evaluate("document.querySelector('#toolbar').childElementCount"), 0, "[] removes the toolbar");
     // The blue image the cases below expect, shown again.

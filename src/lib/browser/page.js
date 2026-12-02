@@ -224,7 +224,7 @@ const typing = (el) => el instanceof Element && (el.localName === "textarea" || 
   (el.localName === "input" && !UNTYPED.has(el.type)));
 
 // The page's toolbar state, which listen's key handling reads: the rows last
-// stated, the renderer's onEvent, and the open help screen, or null.
+// stated, the renderer's sender of events, and the open help screen, or null.
 let stated = [];
 let press = null;
 let help = null;
@@ -341,15 +341,61 @@ const keyed = (e) => {
 // of the row with the focused one's key taking focus; others update it in
 // place, so a dragged range and a focused button stay as they are, and a
 // range's or text's value is set only when it differs from the value last
-// stated. The page never flips pressed or keeps a value of its own: the
-// module states each.
+// stated. A rebuild also keeps a focused text field's typed text and
+// caret, put in the new field after it takes focus, so its change still
+// fires when the text is committed, when the module states the same value
+// for its row as before. The page never flips pressed or keeps a value of
+// its own: the module states each.
+//
+// Rows stated and events sent are ordered by a machine of two states:
+//   idle  nothing runs; rows stated or an event a control fires starts a
+//         run, which goes to busy.
+//   busy  a run renders rows (a build or an update) or delivers an event to
+//         onEvent. Rows stated now replace those pending, so only the latest
+//         are rendered; an event fired now joins the held events, in order.
+//         Each step renders the pending rows if there are any, else
+//         delivers the oldest held event; with neither left the run ends,
+//         back to idle.
+// So no build runs inside another: removing a focused, edited text field
+// fires its change inside the build's replaceChildren, and the module's
+// answer, rows stated from within onEvent, would otherwise rebuild the
+// toolbar there. A step that throws does not stop the run: the run takes
+// every step and then throws the first error to whoever started it.
 export function toolbar(onEvent) {
-  press = onEvent;
   let snapshot = null;
   let controls = new Map(); // a row key -> its control: a button, an item's button or an input
   let menus = new Map(); // an item's key -> its menu's button and face function
   let values = new Map(); // a range's or text's key -> the value last stated
   let helpButton = null;
+  let busy = false;
+  let pending = null; // the rows stated last while busy, not yet rendered
+  const held = []; // the events fired while busy, oldest first
+
+  // Ends idle, with nothing pending or held, whatever a step throws.
+  const run = () => {
+    if (busy) return;
+    busy = true;
+    let failed = false;
+    let failure;
+    while (pending !== null || held.length) {
+      try {
+        if (pending !== null) {
+          const rows = pending;
+          pending = null;
+          render(rows);
+        } else onEvent(held.shift());
+      } catch (e) {
+        if (!failed) [failed, failure] = [true, e];
+      }
+    }
+    busy = false;
+    if (failed) throw failure;
+  };
+  const send = (event) => {
+    held.push(event);
+    run();
+  };
+  press = send;
 
   const button = (row, cls) => {
     const el = document.createElement("button");
@@ -365,7 +411,7 @@ export function toolbar(onEvent) {
   const tool = (row) => {
     const el = button(row, "tool");
     el.append(face(row));
-    el.addEventListener("click", () => onEvent({ kind: "key", key: row.key }));
+    el.addEventListener("click", () => send({ kind: "key", key: row.key }));
     return el;
   };
 
@@ -406,7 +452,7 @@ export function toolbar(onEvent) {
       }
       el.addEventListener("click", () => {
         list.hidePopover();
-        onEvent({ kind: "key", key: row.key });
+        send({ kind: "key", key: row.key });
       });
       controls.set(row.key, el);
     }
@@ -436,14 +482,14 @@ export function toolbar(onEvent) {
       el.min = String(row.min);
       el.max = String(row.max);
       el.value = String(row.value);
-      el.addEventListener("input", () => onEvent({ kind: "set", key: row.key, text: el.value }));
+      el.addEventListener("input", () => send({ kind: "set", key: row.key, text: el.value }));
     } else {
       wrap.className = "tool-search";
       if (row.icon !== undefined) wrap.append(icon(row.icon));
       el.type = "search";
       el.placeholder = row.label;
       el.value = row.value ?? "";
-      el.addEventListener("change", () => onEvent({ kind: "set", key: row.key, text: el.value }));
+      el.addEventListener("change", () => send({ kind: "set", key: row.key, text: el.value }));
     }
     values.set(row.key, row.value);
     controls.set(row.key, el);
@@ -451,12 +497,18 @@ export function toolbar(onEvent) {
     return wrap;
   };
 
+  // Run only by run, so never inside another build.
   const build = (rows) => {
     const at = document.activeElement;
     let focused;
     for (const [key, el] of controls) if (el === at) focused = key;
     for (const [key, { opener }] of menus) if (opener === at) focused = key;
     const onHelp = helpButton !== null && helpButton === at;
+    // A focused text field's text, selection and value last stated.
+    const typed = focused !== undefined && at.type === "search"
+      ? { stated: values.get(focused), text: at.value, start: at.selectionStart,
+          end: at.selectionEnd, direction: at.selectionDirection }
+      : null;
     controls = new Map();
     menus = new Map();
     values = new Map();
@@ -499,7 +551,12 @@ export function toolbar(onEvent) {
     }
     bar.replaceChildren(...clusters);
     // An item's focus goes to its menu's button, as the rebuilt menu is closed.
-    (onHelp ? helpButton : menus.get(focused)?.opener ?? controls.get(focused))?.focus();
+    const target = onHelp ? helpButton : menus.get(focused)?.opener ?? controls.get(focused);
+    target?.focus();
+    if (typed && target?.type === "search" && values.get(focused) === typed.stated) {
+      target.value = typed.text;
+      target.setSelectionRange(typed.start, typed.end, typed.direction);
+    }
   };
 
   // pressed and value stated again, each control kept.
@@ -524,13 +581,18 @@ export function toolbar(onEvent) {
     }
   };
 
-  return (rows) => {
+  const render = (rows) => {
     stated = rows;
     const next = JSON.stringify(rows.map(({ pressed, value, ...rest }) => rest));
     if (next !== snapshot) {
       build(rows);
       snapshot = next;
     } else update(rows);
+  };
+
+  return (rows) => {
+    pending = rows;
+    run();
   };
 }
 
