@@ -18,7 +18,9 @@
 \ with its wall time and its tree's CPU time. Output still open after the exit
 \ is held by something the row left behind, and the pool kills the row's tree.
 \ When the run ends early every row ends with its tree; a row that catches
-\ SIGTERM is sent it first and given GT-POOL-GRACE-MS.
+\ SIGTERM is sent it first and given GT-POOL-GRACE-MS. A row whose stdout holds
+\ a failure record line is red even when it exits 0: a test file that never
+\ reports its failed assertions still exits 0.
 \
 \ A program that calls GT-POOL-CATCH-SIGNALS answers SIGTERM, SIGINT and SIGHUP
 \ at its next GT-POOL-STEP: it prints each live row's WAIT line and output tail,
@@ -46,6 +48,7 @@ require src/lib/process-env.f
 require src/lib/process-tree.f
 require src/lib/signal.f
 require src/lib/test/runner.f
+require src/lib/test/record.f
 require src/lib/test/suite.f
 require src/lib/process.f
 require src/lib/fs.f
@@ -108,6 +111,7 @@ create GT-POOL-REAPER-FAULTS GT-POOL-MAX cells allot
 create GT-POOL-REAPER-EXITEDS GT-POOL-MAX cells allot
 create GT-POOL-REAPER-CODES GT-POOL-MAX cells allot
 create GT-POOL-MOVEDS GT-POOL-MAX cells allot
+create GT-POOL-RECORDEDS GT-POOL-MAX cells allot
 create GT-POOL-SOCK-ROOT-BUF PATH-CAP allot
 create GT-POOL-OUT-FDS GT-POOL-MAX cells allot
 create GT-POOL-ERR-FDS GT-POOL-MAX cells allot
@@ -127,6 +131,7 @@ create GT-POOL-RED-REAPER-FAULTS GT-POOL-RED-MAX cells allot
 create GT-POOL-RED-REAPER-EXITEDS GT-POOL-RED-MAX cells allot
 create GT-POOL-RED-REAPER-CODES GT-POOL-RED-MAX cells allot
 create GT-POOL-RED-MOVEDS GT-POOL-RED-MAX cells allot
+create GT-POOL-RED-RECORDEDS GT-POOL-RED-MAX cells allot
 
 TYPED-VARIABLE GT-POOL-OUT-BUFS-A ^u8
 TYPED-VARIABLE GT-POOL-ERR-BUFS-A ^u8
@@ -359,6 +364,10 @@ GT-POOL-ABORT-BARE!
 \ How many of the slot's two captures GT-POOL-RED-KEEP moved to the red directory.
 : GT-POOL-MOVED-PTR ( idx -- ^n )
    IDX>N cells GT-POOL-MOVEDS + ;
+
+\ The slot's stdout capture holds a failure record line (GT-POOL-RECORD?).
+: GT-POOL-RECORDED-PTR ( idx -- ^bool )
+   IDX>N cells GT-POOL-RECORDEDS + ;
 
 \ The short directory this pool made for the slot's child's sockets
 \ (GT-POOL-CHILD-SOCK!).
@@ -705,6 +714,7 @@ false GT-POOL-CATCHING !
    false idx GT-POOL-REAPER-EXITED-PTR !
    0 idx GT-POOL-REAPER-CODE-PTR !
    0 idx GT-POOL-MOVED-PTR !
+   false idx GT-POOL-RECORDED-PTR !
    false idx GT-POOL-ASKED-PTR !
    0 idx GT-POOL-SEQ-PTR !
    0 idx GT-POOL-CPU-USED-PTR !
@@ -1086,6 +1096,9 @@ variable GT-POOL-CPU-NS
 : GT-POOL-RED-MOVED-PTR ( n -- ^n )
    GT-POOL-RED-CHECK cells GT-POOL-RED-MOVEDS + ;
 
+: GT-POOL-RED-RECORDED-PTR ( n -- ^bool )
+   GT-POOL-RED-CHECK cells GT-POOL-RED-RECORDEDS + ;
+
 : GT-POOL-RED-LABEL$ ( n -- str ) {: i:n :}
    i GT-POOL-RED-LABEL-BUF i GT-POOL-RED-LABEL-U-PTR @ >str ;
 
@@ -1135,7 +1148,8 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-REAPER-EXITED-PTR @ i GT-POOL-RED-REAPER-EXITED-PTR !
    idx GT-POOL-REAPER-CODE-PTR @ i GT-POOL-RED-REAPER-CODE-PTR !
    idx GT-POOL-SEQ-PTR @ i GT-POOL-RED-SEQ-PTR !
-   idx GT-POOL-MOVED-PTR @ i GT-POOL-RED-MOVED-PTR ! ;
+   idx GT-POOL-MOVED-PTR @ i GT-POOL-RED-MOVED-PTR !
+   idx GT-POOL-RECORDED-PTR @ i GT-POOL-RED-RECORDED-PTR ! ;
 
 : GT-POOL-RED+ ( idx -- ) {: idx:idx :}
    GT-POOL-RED-N @ GT-POOL-RED-MAX < if
@@ -1165,6 +1179,7 @@ variable GT-POOL-CPU-NS
    s"  kind=" type
    i GT-POOL-RED-EXITED-PTR @ GT-POOL-KIND-NAME.
    s"  code=" type i GT-POOL-RED-CODE-PTR @ GT-POOL-N-TYPE
+   i GT-POOL-RED-RECORDED-PTR @ if s"  record=" type TREC-TAG$ type then
    i GT-POOL-RED-REAPER-LINE
    s"  out=" type i GT-POOL-RED-OUT$ type
    s"  err=" type i GT-POOL-RED-ERR$ type
@@ -1353,9 +1368,53 @@ variable GT-POOL-CPU-NS
 : GT-POOL-CAPTURE-DONE? ( idx -- bool ) {: idx :}
    idx GT-POOL-OUT-R@ FD>N 0 < idx GT-POOL-ERR-R@ FD>N 0 < and ;
 
+\ How much of a record's tag and its tab the stdout line read so far starts
+\ with; -1 once the line cannot be a record.
+variable GT-POOL-SCAN-AT
+
+: GT-POOL-SCAN-WANT ( n -- n ) {: at:n :}
+   at TREC-TAG$ STR:LEN = if STR:TAB exit then
+   TREC-TAG$ STR:DATA at + c@ ;
+
+\ True at the tab that ends a record's tag at the start of a line.
+: GT-POOL-SCAN-C ( n -- bool ) {: c:n :}
+   c STR:LF = if 0 GT-POOL-SCAN-AT ! false exit then
+   GT-POOL-SCAN-AT @ {: at:n :}
+   at 0 < if false exit then
+   at GT-POOL-SCAN-WANT c <> if -1 GT-POOL-SCAN-AT ! false exit then
+   at 1+ GT-POOL-SCAN-AT !
+   at TREC-TAG$ STR:LEN = ;
+
+: GT-POOL-SCAN-CHUNK ( n -- bool ) {: u:n :}
+   u 0 ?do
+      GT-POOL-CHUNK i + c@ GT-POOL-SCAN-C if true unloop exit then
+   loop
+   false ;
+
+\ Leaves GT-POOL-RD at the last read's answer, negative for a failed read.
+: GT-POOL-SCAN-FD ( n -- bool ) {: fd:n :}
+   0 GT-POOL-SCAN-AT !
+   begin
+      fd GT-POOL-CHUNK GT-POOL-CHUNK-CAP SPAN:MAKE read GT-POOL-RD !
+      GT-POOL-RD @ 0 >
+   while
+      GT-POOL-RD @ GT-POOL-SCAN-CHUNK if true exit then
+   repeat
+   false ;
+
+: GT-POOL-RECORD? ( idx -- bool ) {: idx:idx :}
+   idx GT-POOL-OUT-FILE$ FS:>PATHZ
+   FS:O-RDONLY FS:MODE-0644 open {: fd:n :}
+   fd 0 < if E-FS-OPEN GT-POOL-THROW then
+   fd GT-POOL-SCAN-FD {: found:bool :}
+   fd close
+   GT-POOL-RD @ 0 < if E-FS-IO GT-POOL-THROW then
+   found ;
+
 : GT-POOL-OK? ( idx -- bool ) {: idx :}
    idx GT-POOL-EXITED-PTR @
    idx GT-POOL-CODE-PTR @ 0= and
+   idx GT-POOL-RECORDED-PTR @ 0= and
    idx GT-POOL-SCRATCH-CODE-PTR @ 0= and
    idx GT-POOL-REAPER-FAULT-PTR @ 0= and ;
 
@@ -1374,6 +1433,10 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-ERR-BUF idx GT-POOL-ERR-U-PTR @ >str type ;
 
 : GT-POOL-OUTCOME-LINE ( idx -- ) {: idx :}
+   idx GT-POOL-EXITED-PTR @ idx GT-POOL-CODE-PTR @ 0= and
+   idx GT-POOL-RECORDED-PTR @ and if
+      s" outcome: printed a failure record and exited 0" type cr exit
+   then
    s" outcome: " type
    idx GT-POOL-EXITED-PTR @ GT-POOL-KIND-NAME.
    s"  code: " type idx GT-POOL-CODE-PTR @ FMT:.INT cr ;
@@ -1405,6 +1468,7 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-PID@ PROCESS:WAIT idx GT-POOL-OUTCOME!
    -1 >PID idx GT-POOL-PID-PTR !
    idx GT-POOL-CLOSE-CAPTURE
+   idx GT-POOL-RECORD? idx GT-POOL-RECORDED-PTR !
    idx GT-POOL-RETIRE-SLOT
    idx GT-POOL-OK? if idx GT-POOL-PASS-LINE exit then
    idx GT-POOL-FAIL ;

@@ -3,6 +3,7 @@
 
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/test/record.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
@@ -105,6 +106,35 @@ variable TAT-SCRIPT-U
 : TAT-EXPECT-FAILURES ( n -- )
    T-FAILURES <> if s" assert-test: unexpected failure count" EXIT-STATUS:FAILURE die then ;
 
+\ q fails on purpose, and a TFAIL record on the row's stdout fails the row,
+\ so q's output goes to GT-OUT$; checks run after, where their failures show.
+: TAT-CAPTURE ( [ -- ] -- ) {: q :}
+   s" habu-assert-capture" GT-START
+   q GT-ROOT [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION {: outu:len erru:len rc:n :}
+   GT-CLEANUP
+   outu LEN>N GT-OUT-U !
+   rc 0<> if rc throw then ;
+
+\ The capture holds case id's record, labelled label, as a whole line: a
+\ record that starts mid-line fails no row.
+: TAT-EXPECT-RECORD ( n str -- ) {: id:n label:str :}
+   s" assert" id label TREC-FAIL$ {: rec:str :}
+   GT-OUT$ {: out:str :}
+   0 begin out STR:LF rot STR:SPLIT-NEXT while
+      swap rec STR:= over out STR:LEN <= and if drop exit then
+   repeat 2drop
+   out type
+   s" assert-test: missing failure record" EXIT-STATUS:FAILURE die ;
+
+: TAT-FAIL-EQ ( -- )
+   1 2 T= ;
+
+: TAT-FAIL-THROW ( -- )
+   ['] TT-THROW-5 4 TTHROWS ;
+
+: TAT-FAIL-NESTED ( -- )
+   ['] TT-NESTED-THEN-5 9 TTHROWS ;
+
 \ A failing numeric assert renders through FMT's private buffer, so a case that
 \ is part-way through the shared builder keeps what it built. Seeding SB with
 \ text that is not the printed number is what makes the check bite: a printer
@@ -112,11 +142,11 @@ variable TAT-SCRIPT-U
 : TAT-SB-SURVIVES-FAILURE ( -- )
    T-RESET
    SB-RESET s" keep-me" SB-APPEND
-   1 2 T=
+   ['] TAT-FAIL-EQ TAT-CAPTURE
    1 TAT-EXPECT-FAILURES
    SB$ s" keep-me" T$=
    1 TAT-EXPECT-FAILURES
-   1 1 T<>
+   [: 1 1 T<> ;] TAT-CAPTURE
    2 TAT-EXPECT-FAILURES
    SB$ s" keep-me" T$=
    2 TAT-EXPECT-FAILURES ;
@@ -138,14 +168,9 @@ variable TAT-SCRIPT-U
    9 3 T= ;
 
 : TAT-TEST-LABEL-SPAN ( -- )
-   s" habu-assert-label" GT-START
-   [: TAT-LABEL-SUBJECT ;] GT-ROOT [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
-   GT-CAPTURE-ACTION {: outu:len erru:len rc:n :}
+   [: TAT-LABEL-SUBJECT ;] TAT-CAPTURE
    1 TAT-EXPECT-FAILURES T-RESET
-   outu LEN>N GT-OUT-U !
-   rc 0 s" assert-label rc" GT-CHECK-N
    s" case: two-asserts" s" assert-label second assertion" GT-STDOUT-HAS
-   GT-CLEANUP
    GT-FAILURES 0 T= ;
 
 1000 BUFFER: TAT-LONG
@@ -163,8 +188,9 @@ variable TAT-SCRIPT-U
 
 T-RESET
 s" numeric mismatch" T-LABEL
-1 2 T=
+' TAT-FAIL-EQ TAT-CAPTURE
 1 TAT-EXPECT-FAILURES
+1 s" numeric mismatch" TAT-EXPECT-RECORD
 T-CASES 1 T=
 1 TAT-EXPECT-FAILURES
 
@@ -173,8 +199,9 @@ T-FAIL+
 1 TAT-EXPECT-FAILURES
 
 T-RESET
-' TT-THROW-5 4 TTHROWS
+' TAT-FAIL-THROW TAT-CAPTURE
 1 TAT-EXPECT-FAILURES
+1 s" " TAT-EXPECT-RECORD
 T-CASES 1 T=
 1 TAT-EXPECT-FAILURES
 
@@ -192,7 +219,7 @@ T-RESET
 T-CASES 2 T=
 0 TAT-EXPECT-FAILURES
 T-RESET
-' TT-NESTED-THEN-5 9 TTHROWS
+' TAT-FAIL-NESTED TAT-CAPTURE
 1 TAT-EXPECT-FAILURES
 
 TAT-SB-SURVIVES-FAILURE

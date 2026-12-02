@@ -41,6 +41,9 @@ variable TREC-U
    dup 0 < if STR:MINUS TREC-C+ negate then
    TREC-DIGITS+ ;
 
+: TREC-TAG$ ( -- str )
+   s" TFAIL" ;
+
 : TREC$ ( -- str )
    TREC-BUF TREC-U @ >str ;
 
@@ -48,7 +51,7 @@ variable TREC-U
 : TREC-FAIL$ ( str n str -- str )
    {: ls:str id:n bs:str :}
    TREC-RESET
-   s" TFAIL" TREC-$+
+   TREC-TAG$ TREC-$+
    STR:TAB TREC-C+
    ls TREC-$+
    STR:TAB TREC-C+
