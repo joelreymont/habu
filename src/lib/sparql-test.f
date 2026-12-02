@@ -270,7 +270,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : KEYED-ON ( str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:str w:str store:^ a:^ :}
    q store a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" = ANY(E'" STR:CONTAINS? TTRUE
+   sql $ s" (E'{" STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
 : KEYED-IN ( str str ^ARENA:arena -- )
@@ -321,7 +321,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : FACT-RESTRICTED-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
    q a FACT-STORE a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" = ANY(E'" STR:CONTAINS? TTRUE
+   sql $ s" (E'{" STR:CONTAINS? TTRUE
    sql $ s" FROM (VALUES" STR:CONTAINS? TFALSE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 

@@ -1298,7 +1298,7 @@ package SPARQL
    s" a plain string reads unscoped, a language-tagged one keeps from" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
    store al PAIR-SQL {: g:str :}
-   g s" k.word_all AS t1 WHERE t1.w = ANY(E'{7}'::bigint[])" STR:COUNT-SUB 1 T=
+   g s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
    store al PAIR-SQL {: h:str :}
    h s" k.word AS t1 " STR:COUNT-SUB 1 T=  h s" _all" STR:COUNT-SUB 0 T=
@@ -1339,7 +1339,7 @@ package SPARQL
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_all AS u WHERE u.p = ANY(E'{4}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = ANY(E'{4}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{1}'::bigint[]) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7) AS q) AS r"
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_all AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7) AS q) AS r"
    T$= ;
 
 \ The query on IN-ROW-STORE reads k.fact_all once, as t1, its key match once.
@@ -1366,13 +1366,22 @@ package SPARQL
    IN-ROW-STORE al PAIR-SQL {: b:str :}
    b s" k.fact AS t1 WHERE " STR:COUNT-SUB 1 T=
    b s" _all" STR:COUNT-SUB 1 T=  b s" k.fact_all AS t3 " STR:COUNT-SUB 1 T=
-   b s" t3.p = ANY(E'{1}'::bigint[])" STR:COUNT-SUB 1 T=
+   b s" t3.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a row opened past an unlinked driver keeps its key match" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?s <urn:e> ?o . ?o <urn:t> ?z . ?f <urn:a> ?v }"
    IN-LATE-STORE al PAIR-SQL {: c:str :}
    c s" k.fact AS t1 " STR:COUNT-SUB 1 T=  c s" _all" STR:COUNT-SUB 1 T=
    c s" k.fact_all AS t7 " STR:COUNT-SUB 1 T=
-   c s" t7.p = ANY(E'{1}'::bigint[])" STR:COUNT-SUB 1 T= ;
+   c s" t7.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+
+\ An IN list of two one-key constants matches both keys by `= ANY(`.
+: TEST-ONE-KEYS-IN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an IN list of two one-key constants matches both keys by ANY" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s ?p ?o FILTER (?p IN (<urn:a>, <urn:anchor>)) }"
+   IN-BRANCH-STORE al PAIR-SQL {: q:str :}
+   q s" u.p = ANY(E'{1,4}'::bigint[])" STR:COUNT-SUB 1 T=
+   q s" )[1]" STR:COUNT-SUB 0 T= ;
 
 \ Sources: rdf:type to a keyed kind and to rdf:Statement, urn:label, urn:b
 \ to a name, and a predicate column keyed on urn:a alone.
@@ -1832,6 +1841,7 @@ package SPARQL
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
+   [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH

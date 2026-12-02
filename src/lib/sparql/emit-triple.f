@@ -146,12 +146,15 @@ private
    {: where:^ k:^ alias:str :}
    where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
 
-\ Appends `<alias>.<col> = ANY(E'<keys>'::<type>)`, the constant's keys, to
-\ where; answers where's length up to the column's end.
+\ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
+\ planner folds it to a constant; answers where's length to the column's end.
 : +KEY-MATCH ( ^plan n ^key str ^rel -- n )
    {: plan node:n k:^ alias:str where:^ :}
    where k alias +KEY-COL where SQL-LEN
-   where s"  = ANY(" +SQL plan node k where +KEY-ARRAY where s" )" +SQL ;
+   plan k KEY-SET@ plan node KEY-NAME drop KEYS$ ONE-ELEMENT? {: one:bool :}
+   where one if s"  = (" else s"  = ANY(" then +SQL
+   plan node k where +KEY-ARRAY
+   where one if s" )[1]" else s" )" then +SQL ;
 
 \ Whether a slot keyed by key in the shape holds constant c through the
 \ key: c has a key name and the shape holds it.
@@ -184,30 +187,33 @@ private
       plan TREE each NODE-B@
    repeat drop true ;
 
-\ Appends constant c's keys in key's set, their array literal's elements,
-\ after `,` unless the rel is empty; nothing where KEY-HOLDS? fails.
-: +KEYS-OF ( ^plan ^key n n ^rel -- )
+\ Appends c's keys in key's set, their array's elements, after `,` unless the
+\ rel is empty, none where KEY-HOLDS? fails; answers how many, 2 for more.
+: +KEYS-OF ( ^plan ^key n n ^rel -- n )
    {: plan key:^ shape:n c:n v:^ :}
-   plan key shape c KEY-HOLDS? 0= if exit then
+   plan key shape c KEY-HOLDS? 0= if 0 exit then
    plan key KEY-SET@ plan c KEY-NAME drop KEYS$ {: t:str :}
    t STR:LEN 2 - {: len:n :}
-   len 0= if exit then
-   v s" ," +SEP v t 1 len STR:SLICE +ESCAPED ;
+   len 0= if 0 exit then
+   v s" ," +SEP v t 1 len STR:SLICE +ESCAPED
+   t ONE-ELEMENT? if 1 else 2 then ;
 
 \ Appends that the slot keyed by key in the shape, under alias, is in the
-\ list: `<alias>.<col> = ANY(E'{<keys>}'::<type>)`, `false` for no keys.
+\ list, in +KEY-MATCH's form for the listed keys; `false` for none.
 : +KEYED-IN ( ^plan ^key n str n ^rel -- )
    {: plan key:^ shape:n alias:str list:n v:^ :}
    plan NEW-SQL {: keys:^ :}
-   list begin dup 0<> while
+   0 list begin dup 0<> while
       {: each:n :}
-      plan key shape plan TREE each NODE-A@ keys +KEYS-OF
+      plan key shape plan TREE each NODE-A@ keys +KEYS-OF +
       plan TREE each NODE-B@
-   repeat drop
-   keys EMPTY? if v s" false" +SQL exit then
-   v key alias +KEY-COL v s"  = ANY(E'{" +SQL
+   repeat drop {: count:n :}
+   count 0= if v s" false" +SQL exit then
+   v key alias +KEY-COL
+   v count 1 = if s"  = (E'{" else s"  = ANY(E'{" then +SQL
    v keys +REL v s" }'::" +SQL
-   v plan key KEY-SET@ KEY-SET-TYPE @ +SQL v s" )" +SQL ;
+   v plan key KEY-SET@ KEY-SET-TYPE @ +SQL
+   v count 1 = if s" )[1]" else s" )" then +SQL ;
 
 \ Appends to where that column slot holds none of !(...)'s IRIs, nothing for
 \ none; IS NOT TRUE reads a NULL `in`, a member outside the shape, unmatched.

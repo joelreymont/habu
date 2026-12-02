@@ -652,6 +652,10 @@ STRUCTURE reading DERIVE addr
    while 1+ repeat
    dup t STR:DATA + c@ [char] } = swap 1+ t STR:LEN = and ;
 
+\ Whether t, an ARRAY? literal, holds one element.
+: ONE-ELEMENT? ( str -- bool ) {: t:str :}
+   t 1 ELEMENT-END t STR:LEN 1- = ;
+
 : ARRAY-REJECT ( JSON:place -- )
    s" a one-dimensional SQL array literal"
    s" write the keys as PostgreSQL writes an array, such as {1,2}"
