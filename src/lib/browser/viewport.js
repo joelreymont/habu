@@ -84,12 +84,18 @@
 // a mark chosen by the paint's Rec. 709 luma, of its encoded bytes. fs then
 // shades in linear light: the paint, decoded from sRGB, is a glTF
 // metallic-roughness surface lit by a studio, env, and a directional key
-// light along env's key softbox, tone-mapped by Khronos PBR Neutral and
-// encoded to sRGB, the only encoding, since the preferred canvas format is
-// never an -srgb one. The studio and key light are fixed in view's right, up
-// and back: with no ground they are the view's own, so the studio turns with
-// the camera; with a ground they are the ground record's (turn.js), up its
-// normal and right and back turning about it with the camera, a turntable.
+// light, keyed, along env's key softbox: its diffuse light is the sky and
+// rim's and keyed's alone, and the softbox lights only its reflections. It is
+// tone-mapped by Khronos PBR Neutral and encoded to sRGB, the only encoding,
+// since the preferred canvas format is never an -srgb one. The key light and
+// its softbox are fixed in the view's own right, up and back, toward the
+// viewer's upper left, as a CAD view lights a model. The rest of the studio,
+// its sky and rim, is fixed in view's right, up and back, the studio's: with
+// no ground they are the view's own, so the studio turns with the camera;
+// with a ground they are the ground record's (turn.js), up its normal, which
+// the sky keeps, and right and back turning about it with the camera, a
+// turntable. view also holds the key's x, y and z in the studio's axes
+// (viewed).
 // V points from the fragment toward view's eye, a point when its w is 1 and
 // a direction when 0. The normal is turned toward V: meshes are drawn
 // without culling and may be open. hit, after vs, marks the nearest fragment
@@ -128,9 +134,10 @@
 // and y per unit of depth and light.reach.z T in units of depth;
 // light.reach.w is 0. A caster below the plane neither shades it nor hides
 // one above it from the key. The catcher reads white times
-// (env(up, 1) + key V) / (env(up, 1) + key), key the key's irradiance on the
-// ground, in linear light and not tone-mapped, so an unshadowed ground reads
-// white as the clear does.
+// (sky(up, 1) + key V) / (sky(up, 1) + key), key the key's irradiance on the
+// ground over π, as keyed's Lambert term takes it, which V scales, in linear
+// light and not tone-mapped, so an unshadowed ground reads white as the
+// clear does.
 // occlude's key test draws each box's 64 footprints, one per ray, the ground
 // whose ray can cross it, in shade's pixels, where crossed passes when the ray
 // is one of the pixel's, its bit in clears is set and it crosses the box.
@@ -144,9 +151,9 @@
 // which that plane can cut away while the box's inside is in view.
 //
 // KEY is the key light's direction and KEY_BOX its softbox's half extents,
-// per unit along KEY, in studio coordinates. SHADOW_SIDE is the shadow map's
-// side, a power of two: a fixed side keeps the shadow's error, a texel over
-// its distance, and its cost the same on every canvas.
+// per unit along KEY, in the view's own coordinates. SHADOW_SIDE is the
+// shadow map's side, a power of two: a fixed side keeps the shadow's error,
+// a texel over its distance, and its cost the same on every canvas.
 const KEY = [-0.4, 0.6, 0.7];
 const KEY_BOX = [0.45, 0.27];
 const SHADOW_SIDE = 1024;
@@ -161,6 +168,7 @@ struct View {
   right: vec4<f32>,
   up: vec4<f32>,
   back: vec4<f32>,
+  key: array<vec4<f32>, 3>, // the key's x, y and z in right, up and back
 }
 
 @group(0) @binding(2) var<uniform> view: View;
@@ -303,30 +311,42 @@ fn neutral(color: vec3<f32>) -> vec3<f32> {
 }
 
 // A softbox of half extents h centred on direction c, seen along d: tangent
-// coordinates dot(d, t) / dot(d, c), t horizontal and vertical across c,
-// each edge softened over s.
-fn softbox(d: vec3<f32>, c: vec3<f32>, h: vec2<f32>, s: f32) -> f32 {
+// coordinates dot(d, t) / dot(d, c), t its tangents tx and ty across c, each
+// edge softened over s.
+fn softbox(d: vec3<f32>, c: vec3<f32>, tx: vec3<f32>, ty: vec3<f32>,
+    h: vec2<f32>, s: f32) -> f32 {
   let facing = dot(d, c);
   if (facing <= 0.0) { return 0.0; }
-  let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), c));
-  let x = abs(vec2<f32>(dot(d, across), dot(d, cross(c, across)))) / facing;
+  let x = abs(vec2<f32>(dot(d, tx), dot(d, ty))) / facing;
   let e = vec2<f32>(1.0) - smoothstep(h - s, h + s, x);
   return e.x * e.y;
 }
 
 fn keyward() -> vec3<f32> {
-  return normalize(vec3<f32>(${KEY.join(", ")}));
+  return view.key[2].xyz;
 }
 
 // The studio's linear radiance along view direction d, its highlights
-// softened by perceptual roughness.
+// softened by perceptual roughness: the sky and rim (sky) and the key's
+// softbox, radiance 6 (glow).
 fn env(d: vec3<f32>, rough: f32) -> vec3<f32> {
-  let s = 0.02 + 0.5 * rough;
-  let key = softbox(d, keyward(), vec2<f32>(${KEY_BOX.join(", ")}), s);
-  let rim = softbox(d, normalize(vec3<f32>(0.8, 0.3, -0.5)),
-    vec2<f32>(0.09, 0.7), s);
-  return vec3<f32>(mix(0.05, 0.6, smoothstep(-0.3, 0.6, d.y)) + 6.0 * key +
-    3.0 * rim);
+  return vec3<f32>(sky(d, rough) + 6.0 * glow(d, rough));
+}
+
+// The sky and the rim along d. The rim's tangents are horizontal and vertical
+// across it.
+fn sky(d: vec3<f32>, rough: f32) -> f32 {
+  let rimward = normalize(vec3<f32>(0.8, 0.3, -0.5));
+  let across = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), rimward));
+  let rim = softbox(d, rimward, across, cross(rimward, across),
+    vec2<f32>(0.09, 0.7), 0.02 + 0.5 * rough);
+  return mix(0.05, 0.6, smoothstep(-0.3, 0.6, d.y)) + 3.0 * rim;
+}
+
+// The share of the key's softbox seen along d.
+fn glow(d: vec3<f32>, rough: f32) -> f32 {
+  return softbox(d, keyward(), view.key[0].xyz, view.key[1].xyz,
+    vec2<f32>(${KEY_BOX.join(", ")}), 0.02 + 0.5 * rough);
 }
 
 // The split-sum scale and bias of F0, Karis's analytic approximation.
@@ -377,7 +397,7 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
   let f0 = mix(vec3<f32>(0.04), base, metallic);
   let diffuse = base * (1.0 - metallic);
   let ab = split(rough, max(dot(n, v), 1e-4));
-  let light = diffuse * env(n, 1.0) +
+  let light = diffuse * sky(n, 1.0) +
     env(reflect(-v, n), rough) * (f0 * ab.x + ab.y) +
     keyed(n, v, f0, diffuse, rough * rough);
   return vec4<f32>(encoded(neutral(light)), 1.0);
@@ -656,7 +676,8 @@ struct Seen {
     + textureSampleLevel(shade, filtered, at - h, 0.0).x
     + textureSampleLevel(shade, filtered, at + vec2<f32>(h.x, -h.y), 0.0).x
     + textureSampleLevel(shade, filtered, at - vec2<f32>(h.x, -h.y), 0.0).x);
-  let ambient = env(vec3<f32>(0.0, 1.0, 0.0), 1.0).x;
+  let up = vec3<f32>(0.0, 1.0, 0.0);
+  let ambient = sky(up, 1.0);
   let key = 3.0 * keyward().y / PI;
   return vec4<f32>(encoded(vec3<f32>((ambient + key * v) / (ambient + key))),
     1.0);
@@ -872,8 +893,10 @@ const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
 const scaled = (a, k) => a.map((v) => v * k);
 const plus = (...vs) => [0, 1, 2].map((k) => vs.reduce((s, v) => s + v[k], 0));
 
-// The light event's numbers (turn.js): its tangents are softbox's for
-// keyward(), so the shadow's softbox is the one env shades with.
+// The light event's numbers (turn.js), in the view's own coordinates: the
+// key softbox's tangents, horizontal and vertical across KEY, its direction,
+// KEY_BOX and the map's side. Laid on the view's axes they are the key's
+// axes env, keyed and the shadow all use (keyAxes).
 export const LIGHT = (() => {
   const c = unit(KEY);
   const across = unit(cross3([0, 1, 0], c));
@@ -881,8 +904,8 @@ export const LIGHT = (() => {
     SHADOW_SIDE);
 })();
 
-// The key light's world axes for the studio's view: x and y the key
-// softbox's tangents, z toward the key, LIGHT's laid on the studio's axes.
+// The key light's world axes for viewer's view: x and y the key softbox's
+// tangents, z toward the key, LIGHT's laid on the view's right, up and back.
 function keyAxes(axes) {
   const [right, up, back] = [4, 8, 12].map((k) => axes.slice(k, k + 3));
   const world = (k) => plus(scaled(right, LIGHT[k]), scaled(up, LIGHT[k + 1]),
@@ -890,15 +913,23 @@ function keyAxes(axes) {
   return { x: world(0), y: world(3), z: world(6) };
 }
 
+// The View uniform, 28 f32s: viewer's eye, the studio's right, up and back,
+// then the key's world axes in the studio's right, up and back.
+function viewed(axes, key) {
+  const [right, up, back] = [4, 8, 12].map((k) => axes.slice(k, k + 3));
+  const studio = (w) => [dot3(w, right), dot3(w, up), dot3(w, back), 0];
+  return Float32Array.of(...axes, ...studio(key.x), ...studio(key.y), ...studio(key.z));
+}
+
 // The Light uniform, 40 f32s, for a ground record of 21 (turn.js) and the
-// key's axes. The map's x and y cover M, so its texel is M's larger side over
-// SHADOW_SIDE; its depth runs over the casters' key z, from the nearest, 0,
-// to the farthest, 1, 1% to spare at each end, so clipping keeps a caster at
-// either end. reach.z is T in units of depth. The catcher is C laid on the
-// plane: past it the catcher would draw only the clear's white. An axis in
-// which M has no extent takes a spare of a millionth of its largest extent or
-// the casters' depth, so the fit keeps the scene's own scale whatever its
-// units.
+// key's axes the record was fitted for. The map's x and y
+// cover M, so its texel is M's larger side over SHADOW_SIDE; its depth runs
+// over the casters' key z, from the nearest, 0, to the farthest, 1, 1% to
+// spare at each end, so clipping keeps a caster at either end. reach.z is T in
+// units of depth. The catcher is C laid on the plane: past it the catcher
+// would draw only the clear's white. An axis in which M has no extent takes a
+// spare of a millionth of its largest extent or the casters' depth, so the fit
+// keeps the scene's own scale whatever its units.
 function lit(fit, a) {
   const n = Array.from(fit.subarray(0, 3)), d = fit[3];
   const [lo, hi] = [[fit[10], fit[12]], [fit[11], fit[13]]];
@@ -996,7 +1027,8 @@ function grouped(rows, count, origin) {
 // which a submitted draw makes again when that size has changed. The depth
 // texture keeps the last draw submitted's depth, the matrix buffer its matrix
 // and the view buffer its view: the last view viewer gave, the identity
-// matrix's before any, with the right, up and back of the ground held then.
+// matrix's before any, with the right, up and back of the ground held then,
+// and the key's axes laid on that view, in those (viewed).
 // While a ground is held, marks exist with area, the caster pass's attachment
 // SHADOW_SIDE square, and with shade and clears, half the drawing buffer's
 // size rounded up, which a submitted draw that shades makes again when that
@@ -1151,9 +1183,9 @@ function setup(canvas, context, device, release, fail) {
   // The last view viewer gave, kept for a draw whose matrix is singular; each
   // write of it or studio's view to the view buffer takes it to f32.
   let seen = viewer(Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
-  const view = device.createBuffer({ size: 64, usage: UNIFORM | COPY_DST,
+  const view = device.createBuffer({ size: 112, usage: UNIFORM | COPY_DST,
     mappedAtCreation: true });
-  new Float32Array(view.getMappedRange()).set(seen);
+  new Float32Array(view.getMappedRange()).set(viewed(seen, keyAxes(seen)));
   view.unmap();
   const boxBind = device.createBindGroup({
     layout: occluder.getBindGroupLayout(0),
@@ -1185,8 +1217,8 @@ function setup(canvas, context, device, release, fail) {
     encoder.beginRenderPass({ colorAttachments: [{ view: shadows.clears.createView(),
       clearValue: [ALL_CLEAR, 0, 0, 0], loadOp: "clear", storeOp: "store" }] }).end();
     device.queue.submit([encoder.finish()]);
-    shadows.catcher = bound(catcher, [[0, { buffer: matrix }], [3, { buffer: light }],
-      [8, shadows.shade.createView()], [9, filtered]]);
+    shadows.catcher = bound(catcher, [[0, { buffer: matrix }], [2, { buffer: view }],
+      [3, { buffer: light }], [8, shadows.shade.createView()], [9, filtered]]);
     shadows.key = bound(keyOccluder, [[0, { buffer: shadeMatrix }], [3, { buffer: light }],
       [10, shadows.clears.createView()]]);
   };
@@ -1317,8 +1349,9 @@ function setup(canvas, context, device, release, fail) {
     seen = viewer(copy) ?? seen;
     const axes = fit ? [...seen.slice(0, 4), ...fit.subarray(4, 7), 0,
       ...fit.subarray(0, 3), 0, ...fit.subarray(7, 10), 0] : seen;
-    const keyed = fit !== null && fit.length === 21 ? lit(fit, keyAxes(axes)) : null;
-    last = { ordered, runs, casts, markers, count, clip: copy, view: Float32Array.from(axes),
+    const key = keyAxes(seen);
+    const keyed = fit !== null && fit.length === 21 ? lit(fit, key) : null;
+    last = { ordered, runs, casts, markers, count, clip: copy, view: viewed(axes, key),
       cut: sectioned, light: keyed, cast: keyed !== null, words: highlit };
     step("draw");
   };

@@ -1,13 +1,16 @@
 \ studio-test.f - STUDIO:KEY-FIT's record, planes and pixel for scenes stated
 \ here, each number within 1e-9 of the larger of its own size and 1, or
-\ 1e-6 in SLOPED, whose light's 0.8 and 0.6 an f32 rounds. Every view but
-\ BELOW's looks down from +z with its right along +x. Every light but
-\ SLOPED's stands straight overhead, a square softbox of half extent 0.5
-\ and a map of side 1024, so key x, y and z are world x, y and z: M is R
+\ 1e-6 in SLOPED and TILTED, whose lights' 0.8 and 0.6 an f32 rounds. Every
+\ view but BELOW's looks down from +z with its right along +x and its up
+\ along +y. A light is stated in the view's right, up and back. Every light
+\ but SLOPED's and TILTED's points along the view's back, overhead, a square
+\ softbox of half extent 0.5 and a map of side 1024, so key x, y and z are
+\ world x, y and z: M is R
 \ grown by T / 2 each way and cut to the box's rectangle, C is M grown by
-\ T / 2 again, and the pixel is M's larger side over 1024. The eye below the plane, a box under it, a
-\ ground whose M is empty and a box that is a point answer the 40-byte
-\ record alone. A matrix whose fourth row is not 0 0 0 1, and a singular
+\ T / 2 again, and the pixel is M's larger side over 1024. The eye below the
+\ plane, a box under it, a light with a ray to its softbox that does not
+\ rise, a ground whose M is empty and a box that is a point answer the
+\ 40-byte record alone. A matrix whose fourth row is not 0 0 0 1, and a singular
 \ one, are E-MATRIX.
 \ Run: bin/hb --load src/lib/browser/studio-test.f
 
@@ -39,21 +42,30 @@ TYPED-VARIABLE TOLERANCE r
    {: x:r y:r z:r p i:n :}
    x p i F32!  y p i 1+ F32!  z p i 2 + F32! ;
 
-\ Key x the studio's right, key y its front, -back, and the key up; half
-\ extents 0.5 by 0.5; side 1024.
+\ Key x the view's right, key y its up and the key its back; half extents
+\ 0.5 by 0.5; side 1024.
 : LIGHT! ( -- )
    1.0 0.0 0.0 LIGHT 0 TRIPLE!
-   0.0 0.0 -1.0 LIGHT 3 TRIPLE!
-   0.0 1.0 0.0 LIGHT 6 TRIPLE!
+   0.0 1.0 0.0 LIGHT 3 TRIPLE!
+   0.0 0.0 1.0 LIGHT 6 TRIPLE!
    0.5 0.5 1024.0 LIGHT 9 TRIPLE! ;
 
-\ Key x the studio's right, key y up 0.6 and back -0.8, the key up 0.8 and
-\ back 0.6; half extents 0.5 by 1/3; side 1024.
+\ Key x the view's right, key y up 0.8 and back 0.6, the key up -0.6 and
+\ back 0.8; half extents 0.5 by 1/3; side 1024.
 : SLOPED-LIGHT! ( -- )
    1.0 0.0 0.0 LIGHT 0 TRIPLE!
-   0.0 0.6 -0.8 LIGHT 3 TRIPLE!
-   0.0 0.8 0.6 LIGHT 6 TRIPLE!
+   0.0 0.8 0.6 LIGHT 3 TRIPLE!
+   0.0 -0.6 0.8 LIGHT 6 TRIPLE!
    0.5 1.0 3.0 f/ 1024.0 LIGHT 9 TRIPLE! ;
+
+\ Key x right 0.8 and back -0.6, key y the view's up, the key right 0.6
+\ and back 0.8; half extents h by 0.5; side 1024.
+: TILTED-LIGHT! ( r -- )
+   {: h:r :}
+   0.8 0.0 -0.6 LIGHT 0 TRIPLE!
+   0.0 1.0 0.0 LIGHT 3 TRIPLE!
+   0.6 0.0 0.8 LIGHT 6 TRIPLE!
+   h 0.5 1024.0 LIGHT 9 TRIPLE! ;
 
 : EXACT ( -- ) 0.000000001 TOLERANCE ! ;
 : ROUNDED ( -- ) 0.000001 TOLERANCE ! ;
@@ -185,7 +197,7 @@ TYPED-VARIABLE TOLERANCE r
    FIT NONE=  FLOOR= ;
 
 \ TOP's view of the plane z = 0 under the box -3 -2 0 to 4 5 1.8, T 1.8,
-\ the key rising toward the studio's back: key y 0.8 y + 0.6 z, key z
+\ the key rising toward the view's down: key y 0.8 y + 0.6 z, key z
 \ -0.6 y + 0.8 z. Rays to the softbox's low and high edges rise 0.8 - 0.6 /
 \ 3 = 0.6 and 0.8 + 0.6 / 3 = 1.0 a unit along the key, so they rise T in 3
 \ and 1.8: across 0.5 * 3 = 1.5, down 3 / 3 = 1, up 1.8 / 3 = 0.6. R is x
@@ -206,6 +218,34 @@ TYPED-VARIABLE TOLERANCE r
    0.0 0.0 1.0 0.0 0 PLANE=
    1.0 0.0 0.0 1.5 1 PLANE=  -1.0 0.0 0.0 4.0 2 PLANE=
    0.0 0.8 0.6 1.0 3 PLANE=  0.0 -0.8 -0.6 3.8 4 PLANE=
+   LIGHT! EXACT ;
+
+\ TOP's view of SHELF, T 2, the key leaning toward +x: key x 0.8 x - 0.6 z,
+\ key z 0.6 x + 0.8 z, so n has a part -0.6 along key x. Rays to the
+\ softbox's lowest and highest key x edges rise 0.8 + 0.5 * 0.6 = 1.1 and
+\ 0.8 - 0.3 = 0.5 a unit along the key, and those to its key y edges 0.5
+\ at least: they reach 1 / 1.1 toward lowest key x and 2 toward highest, and
+\ 2 either way in key y. R is key x 0..3.2, y 0..4; M key x -1 / 1.1..5.2
+\ cut to the box's -3.6..3.2, y -2..6 within -2..5; C key x -2 - 1 / 1.1
+\ ..3.2 + 1 / 1.1, y -4..7; near 4 at x 4, z 2, far -1.8 at x -3, z 0; the
+\ pixel 7 / 1024. With the softbox's half extent in key x 1.5, the rays to
+\ its highest edge rise 0.8 - 0.9, which is not above 0.
+: TILTED ( -- )
+   s" tilted" T-LABEL
+   0.5 TILTED-LIGHT! ROUNDED
+   0.5 -1.0 -0.0625 VIEW!  SHELF!
+   FIT {: bytes:n count:n px:r :}
+   bytes 84 T=  count 5 T=  px 0.0068359375 NEAR
+   FLOOR=
+   -1.0 1.1 f/ 3.2 -2.0 5.0 10 RECT=
+   -2.0 1.0 1.1 f/ f-  3.2 1.0 1.1 f/ f+  -4.0 7.0 14 RECT=
+   2.0 18 AT=  4.0 19 AT=  -1.8 20 AT=
+   0.0 0.0 1.0 0.0 0 PLANE=
+   0.8 0.0 -0.6 1.0 1.1 f/ 1 PLANE=  -0.8 0.0 0.6 3.2 2 PLANE=
+   0.0 1.0 0.0 2.0 3 PLANE=  0.0 -1.0 0.0 5.0 4 PLANE=
+   s" sunk" T-LABEL
+   1.5 TILTED-LIGHT!
+   FIT NONE=  FLOOR=
    LIGHT! EXACT ;
 
 : KEPT ( -- ) FIT {: bytes:n count:n px:r :} ;
@@ -231,6 +271,7 @@ public
    OUTSIDE
    POINT
    SLOPED
+   TILTED
    REJECTED
    T-REPORT ;
 

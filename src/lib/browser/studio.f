@@ -3,11 +3,14 @@
 \ the whole model's. KEY-FIT computes, in binary64:
 \ - the view's right, up and back, then the studio's (up the plane's unit
 \   normal n), then the key's x, y and z, the light's tangents and direction
-\   laid on the studio's axes;
+\   laid on the view's axes, so the key and its shadow follow the camera;
 \ - V, the plane's points at clip x, y = +-1 met along the view's back, and
 \   R, their rectangle in key x, y; T, the highest rise n.p + d of the box's
 \   corners; M, R grown by how far its rays to the softbox go in key x and y
-\   before they rise T, and cut to the rectangle of the box's corners there;
+\   before they rise T, and cut to the rectangle of the box's corners there:
+\   with nx, ny and nz n's parts along the key's axes, the ray to the
+\   softbox's point x, y rises nz + x nx + y ny a unit along the key; the
+\   farthest reach is at the edge where the other tangent drops most;
 \   C, M grown the same reach the other way: the ground that sees M on its
 \   way to the softbox;
 \ - the volume, every point on or above the plane whose key x, y lie in M, and
@@ -96,11 +99,9 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
 : BOX-Y ( ^u8 -- r ) 10 F32@ ;
 : SIDE ( ^u8 -- r ) 11 F32@ ;
 
-\ The record's plane, unit normal and d, and the studio's right and back.
+\ The record's plane, unit normal and d.
 : NORMAL@ ( ^u8 -- vec ) 0 VEC@ ;
 : OFFSET@ ( ^u8 -- r ) 3 F32@ ;
-: RIGHT@ ( ^u8 -- vec ) 4 VEC@ ;
-: BACK@ ( ^u8 -- vec ) 7 VEC@ ;
 
 \ Row r of the column-major matrix m's 3x3 part, and its translation.
 : ROW ( ^u8 n -- vec )
@@ -170,7 +171,7 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
    right ax SCALED  up ay SCALED PLUS  back az SCALED PLUS ;
 
 \ The key's x, y and z in world: the light's softbox tangents and way toward
-\ the key, for the studio's right, up and back.
+\ the key, for the right, up and back they are stated in.
 : KEY-AXES ( ^u8 vec vec vec -- vec vec vec )
    {: light right:vec up:vec back:vec :}
    light 0 VEC@ right up back WORLD
@@ -206,10 +207,11 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
    m COLUMNS {: cx:vec cy:vec cz:vec :}
    rec NORMAL@  cz BACK  DOT 0.0 f> ;
 
-\ The key's x, y and z by the record's studio axes.
+\ The key's x, y and z: the light laid on m's view's right, up and back.
 : KEY-FRAME ( ^u8 ^u8 -- vec vec vec )
-   {: light rec :}
-   light  rec RIGHT@  rec NORMAL@  rec BACK@  KEY-AXES ;
+   {: light m :}
+   m COLUMNS VIEWER {: r:vec u:vec b:vec :}
+   light r u b KEY-AXES ;
 
 \ V as p0 + x ex + y ey for clip x, y = +-1: p0 is the plane's point at
 \ clip x, y = 0, ex and ey its steps per unit of clip x and y.
@@ -259,24 +261,35 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
       lo v FMATH:FMIN  hi v FMATH:FMAX
    loop ;
 
-\ How far along the key the rays at the softbox's height v rise t above
-\ the plane: they rise nz + v ny a unit, ny and nz n.ky and n.kz, n having
-\ no part along key x.
-: RISEN ( ^u8 vec vec r r -- r )
-   {: rec ky:vec kz:vec t:r v:r :}
+\ n's parts nx, ny and nz along the key's x, y and z.
+: KEY-PARTS ( ^u8 vec vec vec -- r r r )
+   {: rec kx:vec ky:vec kz:vec :}
    rec NORMAL@ {: n:vec :}
-   t  n kz DOT  n ky DOT v f*  f+ f/ ;
+   n kx DOT  n ky DOT  n kz DOT ;
 
-\ How far a ground point's rays to the softbox go before they rise t, in key
-\ x either way, in key y down and up: those at its low edge go furthest.
-: GROWTH ( ^u8 ^u8 vec vec r -- r r r )
-   {: light rec ky:vec kz:vec t:r :}
-   light BOX-Y {: by:r :}
-   rec ky kz t by fnegate RISEN {: far:r :}
-   light BOX-X far f*  by far f*
-   by  rec ky kz t by RISEN f* ;
+\ How far rays to the softbox's edge at h along a tangent (n's part a) go
+\ along it before they rise t, toward +h for s 1.0, -h for -1.0.
+: EDGE ( r r r r r r r -- r )
+   {: t:r nz:r h:r a:r g:r b:r s:r :}
+   h t f*  nz s h f* a f* f+  g b fabs f* f-  f/ ;
 
-\ M in key axis k: R grown by down and up, cut to the box's span.
+\ Whether every ray to the softbox rises: the least, at its corner, does.
+: RISES? ( ^u8 ^u8 vec vec vec -- bool )
+   {: light rec kx:vec ky:vec kz:vec :}
+   rec kx ky kz KEY-PARTS {: nx:r ny:r nz:r :}
+   nz  light BOX-X nx fabs f* f-  light BOX-Y ny fabs f* f-  0.0 f> ;
+
+\ How far a ground point's rays to the softbox go before they rise t: in
+\ key x toward its lowest and highest, then in key y the same.
+: GROWTH ( ^u8 ^u8 vec vec vec r -- r r r r )
+   {: light rec kx:vec ky:vec kz:vec t:r :}
+   rec kx ky kz KEY-PARTS {: nx:r ny:r nz:r :}
+   light BOX-X light BOX-Y {: bx:r by:r :}
+   t nz bx nx by ny -1.0 EDGE  t nz bx nx by ny 1.0 EDGE
+   t nz by ny bx nx -1.0 EDGE  t nz by ny bx nx 1.0 EDGE ;
+
+\ M in key axis k: R grown by down below and up above, cut to the box's
+\ span.
 : M-SPAN ( ^u8 ^u8 ^u8 vec r r -- r r )
    {: m rec g k:vec down:r up:r :}
    m rec GROUND {: p0:vec ex:vec ey:vec :}
@@ -296,19 +309,18 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
 : M@ ( ^u8 -- r r r r ) 10 RECT@ ;
 : T@ ( ^u8 -- r ) 18 F32@ ;
 
-\ M into the record, its key x grown by across, its key y by down and up.
-: M! ( ^u8 ^u8 ^u8 vec vec r r r -- )
-   {: m g rec kx:vec ky:vec across:r down:r up:r :}
-   m rec g kx across across M-SPAN
-   m rec g ky down up M-SPAN  rec 10 RECT! ;
+\ M into the record: R grown by GROWTH's reaches, each toward its side.
+: M! ( ^u8 ^u8 ^u8 vec vec r r r r -- )
+   {: m g rec kx:vec ky:vec xlo:r xhi:r ylo:r yhi:r :}
+   m rec g kx xlo xhi M-SPAN
+   m rec g ky ylo yhi M-SPAN  rec 10 RECT! ;
 
-\ C into the record: the record's M grown by across, and by up below and
-\ down above.
-: CATCHER! ( ^u8 r r r -- )
-   {: rec across:r down:r up:r :}
-   rec M@ {: xlo:r xhi:r ylo:r yhi:r :}
-   xlo across f-  xhi across f+
-   ylo up f-  yhi down f+  rec 14 RECT! ;
+\ C into the record: the record's M grown by GROWTH's reaches, each toward
+\ the other side.
+: CATCHER! ( ^u8 r r r r -- )
+   {: rec xlo:r xhi:r ylo:r yhi:r :}
+   rec M@ {: x0:r x1:r y0:r y1:r :}
+   x0 xhi f-  x1 xlo f+  y0 yhi f-  y1 ylo f+  rec 14 RECT! ;
 
 \ The casters' nearest and farthest key z into the record.
 : DEPTHS! ( ^u8 ^u8 vec -- )
@@ -317,12 +329,11 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
    near rec 19 F32!  far rec 20 F32! ;
 
 \ M, C, near and far into the record, for the record's T.
-: SPANS! ( ^u8 ^u8 ^u8 ^u8 -- )
-   {: light m g rec :}
-   light rec KEY-FRAME {: kx:vec ky:vec kz:vec :}
-   light rec ky kz rec T@ GROWTH {: across:r down:r up:r :}
-   m g rec kx ky across down up M!
-   rec across down up CATCHER!
+: SPANS! ( ^u8 ^u8 ^u8 ^u8 vec vec vec -- )
+   {: light m g rec kx:vec ky:vec kz:vec :}
+   light rec kx ky kz rec T@ GROWTH {: xlo:r xhi:r ylo:r yhi:r :}
+   m g rec kx ky xlo xhi ylo yhi M!
+   rec xlo xhi ylo yhi CATCHER!
    g rec kz DEPTHS! ;
 
 \ Whether M holds no point; a NaN side holds none.
@@ -356,10 +367,10 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
    k lo fnegate out i PLANE!
    k -1.0 SCALED hi out i 1+ PLANE! ;
 
-\ The five planes of the record's volume into out.
-: PLANES! ( ^u8 ^u8 ^r -- )
-   {: light rec out:^ :}
-   light rec KEY-FRAME {: kx:vec ky:vec kz:vec :}
+\ The five planes of the record's volume, along key axes kx and ky, into
+\ out.
+: PLANES! ( ^u8 ^r vec vec -- )
+   {: rec out:^ kx:vec ky:vec :}
    rec M@ {: xlo:r xhi:r ylo:r yhi:r :}
    rec NORMAL@ rec OFFSET@ out 0 PLANE!
    kx xlo xhi out 1 SIDES!
@@ -367,11 +378,10 @@ STRUCTURE vec FIELD x r FIELD y r FIELD z r ;STRUCTURE
 
 public
 
-\ The key light's fit for the light, 48 bytes, twelve f32 in studio
+\ The key light's fit for the light, 48 bytes, twelve f32 in the view's
 \ coordinates (right, up, back): the softbox's x tangent, its y tangent, the
 \ unit direction toward the key, the softbox's half extents in x and y per
-\ unit along it, the shadow map's side in texels, its x tangent square to
-\ the studio's up and every ray to its softbox rising; the draw's matrix m,
+\ unit along it and the shadow map's side in texels; the draw's matrix m,
 \ 16 f32 column-major as the draw record carries it; and the ground g, ten
 \ f32, each finite, else the fit is undefined: the plane nx ny nz d, then
 \ the box no caster leaves, lowest x y z then highest. Writes into rec, room
@@ -383,8 +393,9 @@ public
 \ 0: the ground, then key x at least M's lowest, at most its highest, then
 \ key y the same. Answers the record's length, 84, 5 planes and the key's
 \ pixel in world units; or 40, 0 and 0.0 when the eye is not above the
-\ plane, T is not above 0, M is empty, or neither M nor the casters' depth
-\ along the key has extent, as for a casters' box that is a point. Reads
+\ plane, T is not above 0, a ray to the softbox does not rise from the
+\ plane, M is empty, or neither M nor the casters' depth along the key has
+\ extent, as for a casters' box that is a point. Reads
 \ only the direction of m's depth row. E-MATRIX for an m whose fourth row
 \ is not 0 0 0 1 or that is not invertible.
 : KEY-FIT ( ^u8 ^u8 ^u8 ^u8 ^r -- n n r )
@@ -393,9 +404,11 @@ public
    m rec ABOVE? 0= if 40 0 0.0 exit then
    rec g TALLEST rec 18 F32!
    rec T@ 0.0 f> 0= if 40 0 0.0 exit then
-   light m g rec SPANS!
+   light m KEY-FRAME {: kx:vec ky:vec kz:vec :}
+   light rec kx ky kz RISES? 0= if 40 0 0.0 exit then
+   light m g rec kx ky kz SPANS!
    rec CAST? 0= if 40 0 0.0 exit then
-   light rec out PLANES!
+   rec out kx ky PLANES!
    84 5  rec LARGER light SIDE f/ ;
 
 ;package

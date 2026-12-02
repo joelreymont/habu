@@ -735,8 +735,8 @@ async function browser() {
 
     // display.f's ground z = 0, +z up, under an orange unit box on it at x
     // and y -0.5 to 0.5, mesh 100 drawn by the host straight from the page,
-    // seen straight down through x / 2, y / 2. The key, from the studio's
-    // front left, casts the box's shadow up and right on screen. A draw
+    // seen straight down through x / 2, y / 2. The key, from the view's upper
+    // left, casts the box's shadow down and right on screen. A draw
     // through another matrix first has display.f fit the ground to it.
     // marked(m, list) draws mesh 100's box as each [box, flags, id, colour]
     // of list, in its order, a box being its [lowest x, y, z, highest x, y,
@@ -784,8 +784,8 @@ async function browser() {
       const below = [0.5, 0, 0, 0, 0, -0.5, 0, 0, 0, 0, 0.25, 0, 0, 0, 0.5, 1];
       // In clip space: the floor in the box's shadow, its mirror through the
       // box's centre, a floor point far from both and the box's top.
-      const points = [[0.2, 0.4], [-0.2, -0.4], [-0.5, -0.5], [0, 0]];
-      // The shade is 190 by the studio's terms.
+      const points = [[0.2, -0.4], [-0.2, 0.4], [-0.5, -0.5], [0, 0]];
+      // The shade is 183 by the studio's terms (greyed).
       const grey = (c) => c.every((v) => v >= 175 && v <= 205) &&
         Math.max(...c) - Math.min(...c) <= 20;
       await command("ground");
@@ -810,7 +810,8 @@ async function browser() {
       const places = Array.from({ length: width }, (_, k) =>
         [(2 * k + 1) / width - 1, points[0][1]]);
       const row = await pixels(places);
-      const rowRays = shares(places.map(([x, y]) => [2 * x, 2 * y]), [unitBox], [1, 0, 0]);
+      const rowRays = shares(places.map(([x, y]) => [2 * x, 2 * y]), [unitBox], [1, 0, 0],
+        [0, 1, 0]);
       const wrong = off(row, rowRays);
       assert.equal(wrong.length, 0, `the row's greys are the rays' ${wrong.map((k) =>
         greyed(rowRays[k]))}, got ${wrong.map((k) => row[k])} at pixels ${wrong}`);
@@ -825,7 +826,7 @@ async function browser() {
             `along the row out from pixel ${darkest}, pixel ${k} ${c} then ${next}`);
         }
       }
-      // The turntable keeps the key's place on screen as the camera orbits.
+      // The key, the view's, keeps its place on screen as the camera orbits.
       await fit(orbited, unitBox);
       await evaluate(`box(${JSON.stringify(orbited)})`);
       const [turned, turnedMirror] = await pixels(points);
@@ -841,12 +842,13 @@ async function browser() {
       assert.ok(grey(tiny), `the box at 1e-12 scale casts the shadow, got ${tiny}`);
       await command("ground");
       // display.f's key against the box at half scale inside the casters'
-      // box, the key's rays rising toward -x and -y: the camera sees all four
+      // box, the key's rays rising toward -x and +y: the camera sees all four
       // boxes. The key test fails for the box behind the caster, whose every
       // ray to the softbox meets it, and passes for the box beside it, the box
       // around the scene, which clear rays cross, and the box at y 0.5..0.6,
       // hidden from the key's centre but crossed by rays from the softbox's
-      // edge that pass the caster.
+      // edge that pass the caster: boxes at y -0.35..-0.3, -0.4..-0.3 in x,
+      // -5..5 and y -0.55..-0.45.
       await evaluate(`box(${JSON.stringify(down)}, 0.5)`);
       await command("key");
       const sights = (await state()).text;
@@ -886,29 +888,31 @@ async function browser() {
       const [regrown, regrownMirror] = await pixels(points);
       assert.ok(grey(regrown), `after resizes and a draw the floor is in shadow, got ${regrown}`);
       assert.deepEqual(regrownMirror, background, `and its mirror is white, got ${regrownMirror}`);
-      // Tilted 45° about x, the camera's right is down's, so the turntable
-      // keeps the key where it was; were the studio the view's own frame, the
-      // key would stand nearly overhead and leave this floor point, x 0.6 and
-      // y 1, white.
+      // Tilted 45° about x, the key turns with the view and stands nearly
+      // overhead: the floor just past the box's +x side, x 0.55 and y 0, is
+      // in shadow, rays seeing 0.063 of the softbox, and the floor a key
+      // that kept its place would shade, x 0.6 and y 1, is white.
       const h = Math.SQRT1_2;
       const tilted = [0.5, 0, 0, 0, 0, 0.5 * h, 0.2 * h, 0, 0, 0.5 * h, -0.2 * h, 0, 0, 0, 0.5, 1];
       await fit(tilted, unitBox);
       await evaluate(`box(${JSON.stringify(tilted)})`);
-      const [leaning] = await pixels([[0.3, 0.5 * h]]);
-      assert.ok(grey(leaning), `tilted 45°, the floor behind the box is in shadow, got ${leaning}`);
-      // From below, the floor point shadowed from above is at y -0.4.
+      const [leaning, kept] = await pixels([[0.275, 0], [0.3, 0.5 * h]]);
+      assert.ok(leaning.every((v) => v < 200) && Math.max(...leaning) - Math.min(...leaning) <= 20,
+        `tilted 45°, the floor beside the box is in shadow, got ${leaning}`);
+      assert.deepEqual(kept, background, `tilted 45°, the floor behind the box is white, got ${kept}`);
+      // From below, the floor point shadowed from above is at y 0.4.
       await fit(below, unitBox);
       await evaluate(`box(${JSON.stringify(below)})`);
-      const [under] = await pixels([[0.2, -0.4]]);
+      const [under] = await pixels([[0.2, 0.4]]);
       assert.deepEqual(under, background, `a camera below the ground shows no shadow, got ${under}`);
       await command("key");
       const beneath = (await state()).text;
       assert.equal(beneath, "occluded 01010101 10", `a draw of no shadow passes no key test, got ${beneath}`);
-      // zoomed looks down at world x 0.15..0.65 and y 0.55..1.05, past the
-      // box's y 0.5: its centre is the floor point shade read, which the box
+      // zoomed looks down at world x 0.15..0.65 and y -1.05..-0.55, past the
+      // box's y -0.5: its centre is the floor point shade read, which the box
       // outside the view shades as a cast-only row and which is white with
       // no row.
-      const zoomed = [4, 0, 0, 0, 0, 4, 0, 0, 0, 0, -0.25, 0, -1.6, -3.2, 0.5, 1];
+      const zoomed = [4, 0, 0, 0, 0, 4, 0, 0, 0, 0, -0.25, 0, -1.6, 3.2, 0.5, 1];
       await fit(zoomed, unitBox);
       await evaluate(`subject.host.draw(new Uint8Array(0), 0, Float32Array.from(${JSON.stringify(zoomed)}))`);
       const [bare] = await pixels([[0, 0]]);
@@ -1008,15 +1012,16 @@ async function browser() {
     }
 
     // The share V of the key's softbox the ground z = 0 sees at each [x, y]
-    // past boxes, where the studio's right is right: 60 x 36 rays over the
-    // softbox's half extents 0.45 and 0.27 about the key's direction.
-    function shares(points, boxes, right) {
+    // past boxes, in a view whose right and up are right and up: 60 x 36 rays
+    // over the softbox's half extents 0.45 and 0.27 about the key's
+    // direction, the view's.
+    function shares(points, boxes, right, up) {
       const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
       const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0]];
       const unit = (a) => a.map((v) => v / Math.hypot(...a));
       const key = unit([-0.4, 0.6, 0.7]), across = unit(cross([0, 1, 0], key));
-      const above = cross(key, across), up = [0, 0, 1], back = cross(right, up);
+      const above = cross(key, across), back = cross(right, up);
       const rays = [];
       for (let i = 0; i < 60; i++) for (let j = 0; j < 36; j++) {
         const [u, v] = [0.45 * ((2 * i + 1) / 60 - 1), 0.27 * ((2 * j + 1) / 36 - 1)];
@@ -1036,10 +1041,11 @@ async function browser() {
     }
 
     // The grey, 0 to 255 unrounded, of ground that sees v of the softbox, as
-    // viewport.js's shadow shades it: env straight up is 0.6, outside both
-    // softboxes, and the key's irradiance there 3 times its direction's up.
+    // viewport.js's shadow shades it in a view straight down, the key 0.7 /
+    // sqrt(1.01) along the ground's up: the sky straight up is 0.6, outside
+    // the rim, and the key's irradiance there 3 times its direction's up.
     function greyed(v) {
-      const key = 3 * 0.6 / Math.sqrt(1.01) / Math.PI;
+      const key = 3 * 0.7 / Math.sqrt(1.01) / Math.PI;
       const c = (0.6 + key * v) / (0.6 + key);
       return 255 * (1.055 * c ** (1 / 2.4) - 0.055);
     }
@@ -1052,25 +1058,24 @@ async function browser() {
     }
 
     // Four scenes on the ground z = 0, drawn from the page and seen straight
-    // down, the screen's right along x + y and 270 world units to clip's 1 up
-    // the screen, so the key's rays rise toward 0.2631 x - 0.9648 y: box A
+    // down, the screen's right along -x and 270 world units to clip's 1 up
+    // the screen, so the key's rays rise toward 0.5547 x - 0.8321 y: box A
     // 40 mm a side at the origin with box B 80 x 80 x 200 at x 38, y -232;
     // A alone; a wall 300 x 4 x 200 beside a box 60 x 60 x 40; and a plate
     // 120 x 120 x 10 floating at z 150 over a base 50 x 50 x 30. Over a grid
     // of ground points at least 6 from every box seen from above, which hides
     // the ground under the plate, the greys are the traced rays', and at
-    // 27.98, 67.67, where rays see 0.371 of the softbox past A and B, the
-    // grey is 211..224, about the rays' 217.
+    // -22, 44, where rays see 0.432 of the softbox past A and B, 0.501 past A
+    // and 0.854 past B, the grey is 210..226, about the rays' 218.
     async function traced() {
       const A = [0, 0, 0, 40, 40, 40], B = [38, -232, 0, 118, -152, 200];
       const wall = [-150, 0, 0, 150, 4, 200], low = [-30, 25, 0, 30, 85, 40];
       const base = [-25, -25, 0, 25, 25, 30], plate = [-60, -60, 150, 60, 60, 160];
-      const h = Math.SQRT1_2, point = [27.98, 67.67];
+      const point = [-22, 44];
       const [, , width, height] = (await state()).canvas;
       const [sx, sy] = [height / width / 270, 1 / 270];
-      const view = [h * sx, -h * sy, 0, 0, h * sx, h * sy, 0, 0, 0, 0, -1 / 400, 0,
-        0, 0, 0.75, 1];
-      const world = ([x, y]) => [h * (x / sx - y / sy), h * (x / sx + y / sy)];
+      const view = [-sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, -1 / 400, 0, 0, 0, 0.75, 1];
+      const world = ([x, y]) => [-x / sx, -y / sy];
       const places = [];
       for (let y = 2; y < height; y += 5) for (let x = 2; x < width; x += 5)
         places.push([(2 * x + 1) / width - 1, 1 - (2 * y + 1) / height]);
@@ -1083,7 +1088,7 @@ async function browser() {
         await evaluate(`boxes(${JSON.stringify(view)}, ${JSON.stringify(boxes)})`);
         const here = places.filter((p) => { const [x, y] = world(p); return boxes.every((b) =>
           Math.hypot(Math.max(b[0] - x, x - b[3], 0), Math.max(b[1] - y, y - b[4], 0)) >= 6); });
-        const rays = shares(here.map(world), boxes, [h, h, 0]);
+        const rays = shares(here.map(world), boxes, [-1, 0, 0], [0, -1, 0]);
         const colours = await pixels(here);
         const wrong = off(colours, rays);
         const shaded = rays.filter((v) => v < 1).length;
@@ -1091,10 +1096,10 @@ async function browser() {
           `ground's greys are the rays' at ${shaded} shaded points, got ${wrong.length} wrong, first ${wrong.slice(0, 8).map((k) =>
           `${colours[k]} at ${world(here[k])} for ${rays[k]}`).join("; ")}`);
         if (scene !== "A and B") { seen.push(`${scene} ${shaded} shaded points`); continue; }
-        const [at] = await pixels([[h * sx * (point[0] + point[1]), h * sy * (point[1] - point[0])]]);
-        assert.ok(at.every((v) => v >= 211 && v <= 224), `under A and B the grey at ` +
-          `27.98, 67.67 is the rays' ${greyed(shares([point], boxes, [h, h, 0])[0])}, got ${at}`);
-        seen.push(`${scene} ${shaded} shaded points, ${at} at 27.98, 67.67`);
+        const [at] = await pixels([[-sx * point[0], -sy * point[1]]]);
+        assert.ok(at.every((v) => v >= 210 && v <= 226), `under A and B the grey at ` +
+          `-22, 44 is the rays' ${greyed(shares([point], boxes, [-1, 0, 0], [0, -1, 0])[0])}, got ${at}`);
+        seen.push(`${scene} ${shaded} shaded points, ${at} at -22, 44`);
       }
       const shot = await call("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(output, "traced.png"), Buffer.from(shot.data, "base64"));

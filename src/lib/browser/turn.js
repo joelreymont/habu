@@ -63,12 +63,12 @@
 //     when the box passed the view test, plus 2 when it passed the key test;
 //     0 boxes answers 0 bytes. c 0, d the record's id, buttons and mods the
 //     buffer size when the answer arrived
-//   light: a, b name 48 bytes, twelve f32 in studio coordinates (right, up,
-//     back): the key softbox's x tangent, its y tangent and the unit
-//     direction toward the key, then the softbox's half extents in x and y
-//     per unit along that direction and the shadow map's side in texels;
-//     its x tangent square to the studio's up, and every ray to its softbox
-//     rising. Sent once, after start and before every other event
+//   light: a, b name 48 bytes, twelve f32 in the view's coordinates (right,
+//     up, back), as the key follows the camera: the key softbox's x
+//     tangent, its y tangent and the unit direction toward the key, then the
+//     softbox's half extents in x and y per unit along that direction and
+//     the shadow map's side in texels; its x tangent square to the view's
+//     up. Sent once, after start and before every other event
 //   set: a, b a u64 key length, the key of a toolbar row (record 18), then
 //     the value's text, all UTF-8: a range's integer in decimal on each input,
 //     a text row's text on change. The page keeps no value of its own: the
@@ -195,19 +195,19 @@
 //     the last draw. The ground leaves no depth, so it hides no box
 //   17 ground: a, b a span of 40 bytes, ten f32 in world: nx, ny, nz, d,
 //     the plane n·p + d = 0, n its unit normal toward the side that is up,
-//     then the studio's right and back, up being n: turntable shading and no
-//     shadow. Or 84 bytes, those ten then the key light's fit, eleven f32:
-//     M, the rectangle of the casters that shade the ground in view, lowest
-//     x, highest x, lowest y, highest y, in key x and y, the light event's
-//     tangents laid on the studio's axes; C, the catcher's rectangle on the
-//     plane, in the same order; T, the casters' greatest height above the
-//     plane; and the casters' nearest and farthest key z. M holds a point,
-//     and M or the depths have extent. A caster outside M or those depths
-//     may cast nothing. Or b 0 for none, the state before the first. c 0. A
-//     value not finite is rejected. It holds for every later draw, so a
-//     module sends it again before a draw whose matrix, plane or casters
-//     differ. A draw, of 0 rows too, draws a shadow while an 84-byte ground
-//     is held
+//     then the studio's right and back, up being n: a turntable sky, the key
+//     still the view's, and no shadow. Or 84 bytes, those ten then the key
+//     light's fit, eleven f32: M, the rectangle of the casters that shade
+//     the ground in view, lowest x, highest x, lowest y, highest y, in key x
+//     and y, the light event's tangents laid on the view's axes; C, the
+//     catcher's rectangle on the plane, in the same order; T, the casters'
+//     greatest height above the plane; and the casters' nearest and farthest
+//     key z. M holds a point, and M or the depths have extent. A caster
+//     outside M or those depths may cast nothing. Or b 0 for none, the state
+//     before the first. c 0. A value not finite is rejected. It holds for
+//     every later draw, so a module sends it again before a draw whose matrix,
+//     plane or casters differ. A draw, of 0 rows too, draws a shadow while an
+//     84-byte ground is held
 //   18 toolbar: a, b strict UTF-8 JSON rows, c 0; it holds until the next,
 //     and [] removes it. A row is {key, label} with optional members: key a
 //     non-empty string, unique among the rows; label a non-empty string,
