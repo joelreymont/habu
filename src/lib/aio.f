@@ -1,9 +1,9 @@
 \ aio.f - asynchronous I/O, package AIO: a task arms a wait for a descriptor's
 \ readiness or for a deadline, gets a ticket and AWAITs it, or AWAIT-ANYs a
 \ group of tickets. Every wait is its task's own: POLL arms the calling task's
-\ TASK:QUEUE through the host layer (src/lib/aio/linux.f), and a record ends
-\ only inside its owner's wait, which also serves a TASK:HALT posted to that
-\ queue.
+\ TASK:QUEUE through the host layer (src/lib/aio/linux.f or windows.f), and a
+\ record ends only inside its owner's wait, which also serves a TASK:HALT
+\ posted to that queue.
 \ RECORD STATES. FREE, ARMED, DONE. FREE->ARMED: POLL or TIMEOUT by the owner,
 \ or POLL-INTO by another task, the worker: its record is pushed, owner -2
 \ minus the worker's id, and goes back FREE if the group has no holder; else
@@ -68,6 +68,7 @@ require src/lib/task.f
 require src/lib/fd.f
 require src/lib/os-file.f
 HB-TARGET-LINUX? [if] require src/lib/aio/linux.f [then]
+HB-TARGET-WINDOWS? [if] require src/lib/aio/windows.f [then]
 
 package AIO
 public
@@ -960,9 +961,10 @@ public
 \ cannot wait on ends the ticket rejected with its errno; a regular file is
 \ ready at once, as poll(2) answers it. A `ready` can be spurious once, after a
 \ descriptor closed while armed whose file a duplicate kept open, so a reader
-\ reads non-blocking. Each task that waits holds two descriptors, its queue and
-\ its wake, from its first POLL or TIMEOUT for its TCB's life; a first one made
-\ without them throws E-TASK-THREAD with nothing claimed.
+\ reads non-blocking. Each task that waits holds its queue, on Linux two
+\ descriptors and on Windows one event, from its first POLL or TIMEOUT for its
+\ TCB's life; a first one made without it throws E-TASK-THREAD with nothing
+\ claimed.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
    ENSURE-SCRUB
    H-ROOM

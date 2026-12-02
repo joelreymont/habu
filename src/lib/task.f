@@ -453,7 +453,7 @@ SCRATCH-VARIABLE MAIN-QUEUE
    TASK-SELF-N 0= if MAIN-QUEUE exit then
    TASK-SELF TCB.QUEUE ;
 
-HB-TARGET-LINUX? [if]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 : QUEUE ( -- n )
    QUEUE-SELF {: q:^ :}
    q atomic@ dup 0= if drop OS-TASK:QUEUE-OPEN dup q atomic! then
@@ -1808,14 +1808,19 @@ TASK-MIN-STACK constant MIN-STACK
 : HALT ( ^n -- )
    HALT ;
 
-HB-TARGET-LINUX? [if]
-\ The calling task's epoll descriptor, its wake eventfd registered under event
-\ data 0. Never closed, so a wait may see one stale data 0.
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
+\ The calling task's queue: on Linux its epoll descriptor, its wake eventfd
+\ registered under event data 0; on Windows its wake event. Never closed, so a
+\ wait may see one stale wake.
 : QUEUE ( -- n )
    QUEUE ;
 
-\ Ends the named task's wait on its queue, or its next, with event data 0; the
-\ null TCB is the main thread.
+\ The calling task's queue, or 0 before it made one; opens nothing.
+: OWN-QUEUE ( -- n )
+   QUEUE-SELF atomic@ $FFFFFFFF and ;
+
+\ Ends the named task's wait on its queue, or its next; the null TCB is the main
+\ thread.
 : QUEUE-WAKE ( ^n -- )
    QUEUE-WAKE ;
 [then]

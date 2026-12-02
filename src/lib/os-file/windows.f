@@ -1,6 +1,6 @@
 \ os-file/windows.f - OS-FILE on Windows: file and pipe calls over KERNEL32.
-\ Each word has its POSIX twin's effect and answers as that call does, in
-\ Linux's errno numbers: a row-named word leaves the cause in the task's
+\ A POSIX-named word has its POSIX twin's effect and answers as that call does,
+\ in Linux's errno numbers: a row-named word leaves the cause in the task's
 \ FS-ABI errno cell as the rows do, a libc-named one in ERRNO. A descriptor
 \ is a HANDLE; a path is NUL-terminated WTF-8, converted to UTF-16 for
 \ each call.
@@ -451,11 +451,14 @@ variable HELD-COUNT
 
 : HOLD ( n -- ) [: TABLE-ADD ;] LOCKED ;
 : UNHOLD ( n -- ) [: TABLE-DROP ;] LOCKED ;
-: OVERLAPPED? ( n -- bool ) [: HELD-AT 0 >= ;] LOCKED ;
 : MARKED? ( n -- bool ) [: TABLE-MARKED? ;] LOCKED ;
 : MARK! ( n bool -- ) [: TABLE-MARK! ;] LOCKED ;
 
 public
+\ Whether the handle is one PIPE made overlapped, which a zero-byte read waits
+\ on.
+: OVERLAPPED? ( n -- bool ) [: HELD-AT 0 >= ;] LOCKED ;
+
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
@@ -481,20 +484,31 @@ $7FFFFFFF constant IO-MAX
 
 : ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
 
-\ OVERLAPPED (minwinbase.h): the event at 24; its offsets stay 0, which a
-\ pipe ignores.
 OS-FILE-ABI:OVL-BYTES constant OVL-BYTES
+
+public
+\ OVERLAPPED's hEvent (minwinbase.h).
 24 constant OVL-EVENT
 
-\ ovl zeroed with a new manual-reset event: false when Windows made none.
+\ ovl zeroed with a new manual-reset event: false when Windows made none. Its
+\ offsets stay 0, which a pipe ignores.
 : OVL-OPEN ( ^u8 -- bool ) {: ovl:^ :}
    ovl OVL-BYTES ZERO
    0 1 0 0 CREATE-EVENT {: ev :}
    ev ovl OVL-EVENT + LE:U64!
    ev 0<> ;
 
-: OVL-CLOSE ( ^u8 -- ) OVL-EVENT + LE:U64@ CLOSE-HANDLE drop ;
+: OVL-CLOSE ( ^u8 -- ) {: ovl:^ :}
+   ovl OVL-EVENT + LE:U64@ CLOSE-HANDLE drop
+   0 ovl OVL-EVENT + LE:U64! ;
 
+\ Cancels handle n's read on the OVERLAPPED and waits for it to end, so the
+\ OVERLAPPED is free.
+: OVL-CANCEL ( n ^u8 -- ) {: h ovl:^ :}
+   h ovl PTR>N CANCEL-IO drop
+   h ovl PTR>N GOT 1 IO-RESULT drop ;
+
+private
 : IO-OVL ( -- ^u8 ) BLOCK OS-FILE-ABI:IO-OVL-OFF + ;
 
 \ The read pending on IO-OVL, waited for; a marked handle's is cancelled
@@ -1232,14 +1246,9 @@ CAST: >FLAG ( ^n -- ^bool )
       fds i ROW-ARM dup 0<> if unloop exit then drop
    loop 0 ;
 
-\ Ends slot k: a pending read is cancelled and waited for, so its OVERLAPPED
-\ is free.
 : DISARM-SLOT ( n -- ) {: k :}
    PENDING k SLOT LE:U64@ {: h :}
-   h 0<> if
-      h k SLOT-OVL PTR>N CANCEL-IO drop
-      h k SLOT-OVL PTR>N GOT 1 IO-RESULT drop
-   then
+   h 0<> if h k SLOT-OVL OVL-CANCEL then
    k SLOT-OVL OVL-CLOSE ;
 
 : DISARM ( -- )

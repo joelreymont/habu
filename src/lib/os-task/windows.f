@@ -1,10 +1,10 @@
-\ os-task/windows.f - OS-TASK on Windows over KERNEL32: semaphores, threads,
-\ SRW locks, TLS slots, Sleep, SwitchToThread, VirtualAlloc and VirtualFree. A
-\ failure's cause is GetLastError in Linux's errno numbers (OS-FILE:WIN>ERRNO),
-\ -1 when the host gave none. A semaphore record holds its HANDLE in its first
-\ cell, a lock is one SRWLOCK cell, and a TCB's THREAD cell holds the thread's
-\ HANDLE. A timed wait or sleep rounds up to whole milliseconds; the timer's
-\ tick may end it up to one tick late.
+\ os-task/windows.f - OS-TASK on Windows over KERNEL32: semaphores, threads, SRW
+\ locks, TLS slots, Sleep, SwitchToThread, VirtualAlloc, VirtualFree and events.
+\ A failure's cause is GetLastError in Linux's errno numbers
+\ (OS-FILE:WIN>ERRNO), -1 when the host gave none. A semaphore record holds its
+\ HANDLE in its first cell, a lock is one SRWLOCK cell, and a TCB's THREAD cell
+\ holds the thread's HANDLE. A timed wait or sleep rounds up to whole
+\ milliseconds; the timer's tick may end it up to one tick late.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -48,6 +48,8 @@ FUNCTION: SLEEP-MS Sleep ( n -- ) ;FUNCTION
 FUNCTION: SWITCH-THREAD SwitchToThread ( -- i32 ) ;FUNCTION
 FUNCTION: VIRTUAL-ALLOC VirtualAlloc ( n n n n -- n ) ;FUNCTION
 FUNCTION: VIRTUAL-FREE VirtualFree ( ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
+FUNCTION: SET-EVENT SetEvent ( n -- i32 ) ;FUNCTION
 
 public
 LIBRARY KERNEL32.dll
@@ -214,8 +216,12 @@ public
 : RELEASE-GUARDED ( ^u8 n -- )
    drop STACK-ABI:PAGE-BYTES - RELEASE-AT ;
 
-\ Windows opens no queue, so it has none to wake.
+\ A task's queue: an unnamed auto-reset event, unsignalled; never 0. A HANDLE
+\ keeps its value in the low 32 bits TASK:QUEUE answers.
+: QUEUE-OPEN ( -- n )
+   0 0 0 0 CREATE-EVENT dup 0= if WIN-ERR FAIL then ;
+
 : QUEUE-WAKE ( n -- n )
-   drop 0 ;
+   SET-EVENT BOOL-RC ;
 
 ;package
