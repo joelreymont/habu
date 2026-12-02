@@ -5,11 +5,12 @@ require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
-require src/lib/process-fork.f
+require src/lib/spawn.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/content-key.f
 require src/lib/test/runner.f
+require src/lib/test/subject.f
 require src/lib/fd.f
 require src/lib/fmt.f
 require src/lib/engine-candidate.f
@@ -26,16 +27,6 @@ create GE-ARGV-BUF GE-SRC-CAP allot
 variable GE-SRC-U
 variable GE-RD
 variable GE-ARGV-U
-TYPED-VARIABLE GE-EVAL-SRC-A ^u8
-variable GE-EVAL-SRC-U
-
-: GE-EVAL-SRC! ( str -- ) {: s:str :}
-   s STR:LEN 0 < if E-STR-BOUNDS throw then
-   s STR:DATA GE-EVAL-SRC-A !
-   s STR:LEN GE-EVAL-SRC-U ! ;
-
-: GE-EVAL-SRC$ ( -- str )
-   GE-EVAL-SRC-A @ GE-EVAL-SRC-U @ >str ;
 
 : GE-STORE-OUTCOME ( len len PROCESS:ending -- )
    GT-STORE-RUN ;
@@ -315,17 +306,6 @@ variable GE-EVAL-SRC-U
    label GE-EXPECT-NONZERO
    label GT-PROGRESS-PASS ;
 
-: GE-EVAL-DUP2! ( n n -- ) {: src:n dst:n :}
-   src dst dup2 dup 0 < if drop E-PROC-OUTPUT throw then drop ;
-
-: GE-EVAL-REDIRECT! ( -- )
-   PROCESS:OUT-W @ FD:STDOUT FD>N GE-EVAL-DUP2!
-   PROCESS:ERR-W @ FD:STDERR FD>N GE-EVAL-DUP2!
-   PROCESS:OUT-W PROCESS:CLOSE-CELL
-   PROCESS:ERR-W PROCESS:CLOSE-CELL ;
-
-: GE-EVAL-SOURCE ( -- ) GE-EVAL-SRC$ evaluate-closed ;
-
 \ An in-process action's capture (src/lib/test/runner.f GT-CAPTURE-ACTION), stored
 \ as an exit whose code is the action's throw code.
 : GE-CAPTURE-ACTION ( [ -- ] -- )
@@ -333,30 +313,12 @@ variable GE-EVAL-SRC-U
    q GT-ROOT [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION {: outu:len erru:len rc:n :}
    outu erru rc PROCESS-ENDING:EXITED GE-STORE-OUTCOME ;
 
-: GE-EVAL-FORK-EXIT ( n -- )
-   s" " swap die ;
-
-: GE-EVAL-FORK-CHILD ( -- )
-   GE-EVAL-REDIRECT!
-   [: GE-EVAL-SOURCE ;] catch {: rc:n :}
-   rc GE-EVAL-FORK-EXIT ;
-
-: GE-EVAL-FORK-SPAWN ( -- )
-   0 >PID [: drop PROC-FORK:RAW ;] catch {: pid code:n :}
-   code 0<> if code PROCESS:THROW-CAPTURE then
-   pid PID>N 0 < if E-PROC-SPAWN PROCESS:THROW-CAPTURE then
-   pid PID>N 0= if [: GE-EVAL-FORK-CHILD ;] ERROR:CHILD-TOP then
-   pid PID>N PROCESS:PID !
-   PROCESS:OUT-W PROCESS:CLOSE-CELL
-   PROCESS:ERR-W PROCESS:CLOSE-CELL ;
-
 : GE-EVAL-FORK-CAPTURE ( -- )
-   GE-SRC-BUF GE-SRC-U @ >str GE-EVAL-SRC!
-   PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
-   GE-EVAL-FORK-SPAWN
-   s" " [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
-   PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
-   PROCESS:CAPTURE-FINISH-ENDING GE-STORE-OUTCOME ;
+   GE-SRC-BUF GE-SRC-U @ >str PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   out STR:DATA  out STR:LEN GT-OUT-ROOM  out STR:LEN BYTE-COPY
+   err STR:DATA  err STR:LEN GT-ERR-ROOM  err STR:LEN BYTE-COPY
+   out STR:LEN >LEN  err STR:LEN >LEN  oc GE-STORE-OUTCOME ;
 
 : GE-EVAL-FORK-BAD ( n str str -- )
    {: rc:n needle:str label:str :}
