@@ -21,8 +21,9 @@
 \ working-copy commit jj snapshots after the copy, or of its one parent when
 \ that commit changes nothing, so an install from a clean checkout names a
 \ commit others can fetch; that commit holds only the files jj tracks. When
-\ jj gives no id, the tree has no REVISION, a line says
-\ why, and the install goes on.
+\ jj gives no id, the tree's REVISION is a copy of the root's, so a copy of an
+\ installed tree installs as the tree it copies; with neither, the tree has no
+\ REVISION, a line says why, and the install goes on.
 
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -154,20 +155,18 @@ create MSG 64 allot
 
 30000 constant JJ-WAIT-MS
 
-: NO-REV ( -- ) s" install: no revision recorded: " type ;
+: WHY-N ( str n ^VEC:vector<u8> -- ) {: s:str n:n why:^ :}
+   s why VEC:APPEND  n FMT:INT$ why VEC:APPEND ;
 
-: NO-REV-N ( str n -- ) {: why:str n:n :}
-   NO-REV why type n FMT:.INT cr ;
+: EXITED ( CMD:command n ^VEC:vector<u8> ^VEC:vector<u8> -- CMD:command )
+   {: rc:n id:^ why:^ :}
+   rc 0<> if s" jj exited with status " rc why WHY-N exit then
+   CMD:OUT$ {: out:str :}
+   out STR:LEN 0= if s" jj printed no id" why VEC:APPEND exit then
+   out id VEC:APPEND ;
 
-: EXITED ( CMD:command n ^VEC:vector<u8> -- CMD:command )
-   {: rc:n v:^ :}
-   rc 0<> if s" jj exited with status " rc NO-REV-N exit then
-   CMD:OUT$ {: id:str :}
-   id STR:LEN 0= if NO-REV s" jj printed no id" type cr exit then
-   id v VEC:APPEND ;
-
-: SIGNALED ( n -- ) {: sig:n :}
-   s" jj was killed by signal " sig NO-REV-N ;
+: SIGNALED ( n ^VEC:vector<u8> -- ) {: sig:n why:^ :}
+   s" jj was killed by signal " sig why WHY-N ;
 
 : JJ-ARGS ( CMD:command -- CMD:command )
    s" log" CMD:ARG+  s" -r" CMD:ARG+  s" @" CMD:ARG+
@@ -178,22 +177,22 @@ create MSG 64 allot
    s\" if(empty && parents.len() == 1, parents.map(|p| p.commit_id()).join(\q\q), commit_id)"
    CMD:ARG+ ;
 
-: TIMED-OUT ( -- )
-   NO-REV s" jj gave no answer in " type
-   JJ-WAIT-MS 1000 / FMT:.INT s"  s" type cr ;
+: TIMED-OUT ( ^VEC:vector<u8> -- ) {: why:^ :}
+   s" jj gave no answer in " JJ-WAIT-MS 1000 / why WHY-N
+   s"  s" why VEC:APPEND ;
 
-: ASK ( CMD:command ^VEC:vector<u8> -- CMD:command )
-   {: v:^ :}
+: ASK ( CMD:command ^VEC:vector<u8> ^VEC:vector<u8> -- CMD:command )
+   {: id:^ why:^ :}
    JJ-ARGS  JJ$ JJ-WAIT-MS >MS CMD:RUN-OUTCOME
    MATCH PROCESS:ending
-     exited OF v EXITED ENDOF
-     signaled OF SIGNALED ENDOF
-     timeout OF TIMED-OUT ENDOF
+     exited OF id why EXITED ENDOF
+     signaled OF why SIGNALED ENDOF
+     timeout OF why TIMED-OUT ENDOF
    ;MATCH ;
 
-: ASK-JJ ( ^VEC:vector<u8> -- )
-   {: v:^ :}
-   [: v ASK ;] CMD:WITH-COMMAND ;
+: ASK-JJ ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ :}
+   [: id why ASK ;] CMD:WITH-COMMAND ;
 
 : FOUND? ( -- bool )
    s" jj" JJ FIND-EXECUTABLE MATCH option
@@ -201,24 +200,35 @@ create MSG 64 allot
      some OF JJ-U ! true ENDOF
    ;MATCH ;
 
-: FAILED ( n -- ) {: rc:n :}
-   NO-REV rc ERROR:TEXT$ type
-   s"  (error " type rc FMT:.INT s" )" type cr ;
+: FAILED ( n ^VEC:vector<u8> -- ) {: rc:n why:^ :}
+   rc ERROR:TEXT$ why VEC:APPEND
+   s"  (error " rc why WHY-N  s" )" why VEC:APPEND ;
 
-\ Only asking jj is caught; a failed write of REVISION fails the install.
-: ANSWER ( ^VEC:vector<u8> -- )
-   {: v:^ :}
-   [: v ASK-JJ ;] catch {: rc:n :}
-   rc 0<> if rc FAILED exit then
-   v VEC:COUNT 0= if exit then
-   s" REVISION" TO!  TO$ v VEC:BYTES FS:WRITE-ALL ;
+\ Fills id with jj's id or why with the reason it gave none; why stays empty
+\ only when jj gave an id.
+: ANSWER ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ :}
+   FOUND? 0= if s" jj could not start: not on PATH" why VEC:APPEND exit then
+   [: id why ASK-JJ ;] catch {: rc:n :}
+   rc 0<> if rc why FAILED then ;
+
+\ Only asking jj is caught; a failed write or copy of REVISION fails the
+\ install.
+: SETTLE ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: id:^ why:^ :}
+   id why ANSWER
+   why VEC:COUNT 0= if s" REVISION" TO!  TO$ id VEC:BYTES FS:WRITE-ALL exit then
+   s" REVISION" FROM! FROM$ FS:FILE? if FROM$ CARRY exit then
+   s" install: no revision recorded: " type why VEC:BYTES type cr ;
+
+: RECORD-WHY ( ^VEC:vector<u8> -- )
+   {: id:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: why:^ :}
+   [: id why SETTLE ;] [: why VEC:DELETE ;] finally ;
 
 : RECORD ( -- )
-   FOUND? 0= if
-      NO-REV s" jj could not start: not on PATH" type cr exit
-   then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: v ANSWER ;] [: v VEC:DELETE ;] finally ;
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: id:^ :}
+   [: id RECORD-WHY ;] [: id VEC:DELETE ;] finally ;
 
 
 \ The answer FS:MKTEMP-DIR-IN gives is transient, so TREE copies it.

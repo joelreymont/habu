@@ -6,7 +6,8 @@
 \ the two answers match, so it read one release's pair whole. A's tree outlives
 \ two installs of B while the reader runs and goes at the next. FRESH reads a
 \ release installed before it starts, DEAD installs over every leftover a killed
-\ install can leave, and BOTH runs two installs at once.
+\ install can leave, and BOTH runs two installs at once. A is no jj workspace
+\ and holds a REVISION, which its installed tree keeps.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -92,10 +93,13 @@ variable TREES-N
    s" test" CARRY-DIR
    CARRY-BIN ;
 
+: REV-A ( -- str ) s" 0123456789abcdef0123456789abcdef01234567" ;
+
 : WRITE-A ( -- )
    TREE-A$ COPY-TREE
    s" src/install-race-x.f" S\" : RACE-X ( -- n ) 1 ;\n" RACE!
-   s" src/install-race-y.f" S\" : RACE-Y ( -- n ) 1 ;\n" RACE! ;
+   s" src/install-race-y.f" S\" : RACE-Y ( -- n ) 1 ;\n" RACE!
+   s" REVISION" REV-A RACE! ;
 
 : WRITE-B ( -- )
    TREE-B$ COPY-TREE
@@ -279,6 +283,12 @@ variable TREES-N
    PUBLISHED
    READ-WHOLE ;
 
+: REVISION-KEPT ( -- )
+   s" an install from a copy keeps its REVISION" T-LABEL
+   LINK$ s" REVISION" PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str OUT IO-CAP FS:READ-ALL {: got:n :}
+   OUT got >str REV-A T$= ;
+
 public
 
 : RUN ( -- )
@@ -286,6 +296,7 @@ public
    s" a release installs into an empty HOME" T-LABEL
    TREE-A$ INSTALL
    LAID-OUT
+   REVISION-KEPT
    IN-FLIGHT FRESH DEAD BOTH
    T-REPORT ;
 
