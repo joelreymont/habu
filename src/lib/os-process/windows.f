@@ -1,6 +1,7 @@
-\ os-process/windows.f - OS-PROCESS on Windows over KERNEL32. A pid is the
-\ child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees the end
-\ close. A wait status is the POSIX exited form, the exit code shifted left 8.
+\ os-process/windows.f - OS-PROCESS on Windows over KERNEL32 and ntdll. A pid
+\ is the child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees
+\ the end close. A wait status is the POSIX exited form, the exit code shifted
+\ left 8.
 \ Each child SPAWN makes runs in a job of its own: made suspended and resumed
 \ once in the job, so every process it starts is in the job too, since the job
 \ allows no breakaway. A kill of any signal but 0 ends the job with exit code
@@ -73,6 +74,12 @@ FUNCTION: RESUME ResumeThread ( n -- u32 ) ;FUNCTION
 FUNCTION: CTRL-HANDLER SetConsoleCtrlHandler ( n n -- i32 ) ;FUNCTION
 FUNCTION: EXIT-PROCESS ExitProcess ( n -- ) ;FUNCTION
 FUNCTION: LAST-ERROR! SetLastError ( n -- ) ;FUNCTION
+FUNCTION: MODULE-BASE GetModuleHandleW ( n -- ^u8 ) ;FUNCTION
+
+LIBRARY ntdll.dll
+\ STATUS_SUCCESS, 0, when the view at the second address is of the file whose
+\ image is mapped at the first.
+FUNCTION: SAME-FILES NtAreMappedFilesTheSame ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 $FFFFFFFF constant INFINITE
 258 constant WAIT-TIMEOUT
@@ -635,5 +642,13 @@ public
 \ ExitProcess(128 + signal), a POSIX shell's status for a signalled process.
 : END-AS ( n -- )
    128 + EXIT-PROCESS ;
+
+\ Whether the open handle's file is the one the running program's image is
+\ mapped from; a file put at the image's path after a rename is not.
+: IMAGE? ( n -- bool ) {: h :}
+   h 1 OS-FILE:MAP-READ {: view:^ :}
+   view NULL-PTR = if false exit then
+   0 MODULE-BASE view SAME-FILES 0=
+   view 1 OS-FILE:UNMAP-FILE drop ;
 
 ;package

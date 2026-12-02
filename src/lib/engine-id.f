@@ -1,10 +1,11 @@
 \ engine-id.f - the running program's path, OWN-PATH, as the kernel reports
 \ it, and the running engine's stamp, KEY$. KEY$ is decimal
 \ `<ctime seconds>.<nanoseconds>-<size>`, read by fstat from a descriptor bound
-\ to the running image (/proc/self/exe on Linux, on macOS one whose vnode
-\ matches the main executable's mapped vnode), never from the pathname, which
-\ another file can take. The caches and query buffers are scratch, so a build
-\ leaves them out. KEY$ is not built for Windows, where no engine runs.
+\ to the running image (/proc/self/exe on Linux; on macOS one whose vnode
+\ matches the main executable's mapped vnode; on Windows a handle, sharing read,
+\ write and delete, that the image's mapping shows is its file), never from the
+\ pathname, which another file can take. The caches and query buffers are
+\ scratch, so a build leaves them out.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -13,6 +14,7 @@ require src/lib/span.f
 require src/lib/fs.f
 require src/lib/fmt.f
 require src/lib/le.f
+require src/lib/os-file.f
 require src/lib/os-process.f
 
 package ENGINE-ID
@@ -37,7 +39,6 @@ public
    then
    OWN-PATH-BUF OWN-PATH-U @ >str ;
 
-HB-TARGET-WINDOWS? 0= [if]
 private
 
 64 constant EID-KEY-LEN
@@ -47,6 +48,17 @@ SCRATCH-VARIABLE EID-KEY-U
 SCRATCH-VARIABLE EID-KEY-DONE
 FS:PATHZ-CAP SCRATCH-BUFFER: EID-PATHZ
 
+: OPEN-OWN ( -- n )
+   OWN-PATH EID-PATHZ FS:PATHZ-CAP SPAN:MAKE FFI:CSTR OS-FILE:OPEN-RD ;
+
+HB-TARGET-WINDOWS? [if]
+: OPEN-RUNNING ( -- n ) OPEN-OWN ;
+
+: VERIFY-RUNNING ( n -- )
+   OS-PROCESS:IMAGE? 0= if E-ENGINE-KEY throw then ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
 \ sys/proc_info.h in the local macOS SDK: PROC_PIDREGIONPATHINFO returns a
 \ proc_regionwithpathinfo (1272 bytes), with prp_vip.vip_vi.vi_stat dev/ino at
 \ offsets 96/104. PROC_PIDFDVNODEINFO returns a vnode_fdinfo (176 bytes), with
@@ -65,12 +77,9 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
 
 : OPEN-RUNNING ( -- n )
    HB-TARGET-LINUX? if
-      OS-PROCESS:PROC-SELF-EXE open-rd exit
+      OS-PROCESS:PROC-SELF-EXE OS-FILE:OPEN-RD exit
    then
-   HB-TARGET-MACOS? if
-      OWN-PATH EID-PATHZ FS:PATHZ-CAP SPAN:MAKE FFI:CSTR
-      open-rd exit
-   then
+   HB-TARGET-MACOS? if OPEN-OWN exit then
    E-ENGINE-KEY throw ;
 
 : VERIFY-MACOS ( n -- ) {: fd:n :}
@@ -88,6 +97,10 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
    EID-OPENED EID-FD-INO + LE:U64@ = and
    0= if E-ENGINE-KEY throw then ;
 
+: VERIFY-RUNNING ( n -- )
+   HB-TARGET-MACOS? if VERIFY-MACOS else drop then ;
+[then]
+
 \ Appends a number, at least zero, to the key in decimal without padding.
 : DEC+ ( n -- ) {: v:n :}
    v 0 < if E-ENGINE-KEY throw then
@@ -103,7 +116,7 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
 \ identity query or the fstat throws. The returned descriptor keeps catch's
 \ stack effect preserving; KEY$ discards that output before using its own local.
 : STAMP-RUNNING ( n -- n ) {: fd:n :}
-   HB-TARGET-MACOS? if fd VERIFY-MACOS then
+   fd VERIFY-RUNNING
    fd >FD FS:FD-STAMP {: sec:n ns:n size:n :}
    0 EID-KEY-U !
    sec DEC+ $2E BYTE+ ns DEC+ $2D BYTE+ size DEC+
@@ -116,12 +129,10 @@ public
       OPEN-RUNNING {: fd:n :}
       fd 0 < if E-ENGINE-KEY throw then
       fd [: STAMP-RUNNING ;] catch {: code:n :} drop
-      fd close
+      fd OS-FILE:CLOSE
       code 0<> if code throw then
       -1 EID-KEY-DONE !
    then
    EID-KEY EID-KEY-U @ >str ;
-
-[then]
 
 ;package
