@@ -68,6 +68,9 @@ variable SO-N
 RANGE-CAPACITY TYPED-BUFFER HIDDEN-LO n
 RANGE-CAPACITY TYPED-BUFFER HIDDEN-HI n
 variable HIDDEN-N
+RANGE-CAPACITY TYPED-BUFFER IGNORABLE-LO n
+RANGE-CAPACITY TYPED-BUFFER IGNORABLE-HI n
+variable IGNORABLE-N
 RANGE-CAPACITY TYPED-BUFFER OPEN-CP n
 RANGE-CAPACITY TYPED-BUFFER OPEN-PAIR n
 variable OPEN-N
@@ -324,6 +327,10 @@ private
 : SCAN-PROPS ( str -- )
    [: PROP+ ;] RANGE-ROWS ;
 
+: DERIVED+ ( n n str -- ) {: lo:n hi:n prop:str :}
+   prop s" Default_Ignorable_Code_Point" STR:= 0= if lo hi SCALAR-RANGE exit then
+   lo hi 0 IGNORABLE-LO 0 IGNORABLE-HI IGNORABLE-N RANGE-APPEND ;
+
 \ A table of scalar and paired-bracket cells, kept strictly ascending by scalar.
 : PAIR-APPEND ( n n ^n ^n ^n -- )
    {: cp:n pair:n cps:^ pairs:^ countp:^ :}
@@ -381,7 +388,7 @@ public
    0 LETTER-N !
    0 NUMBER-N !
    0 SPACE-N ! 0 NL-N ! 0 OTHER-N ! 0 UPPER-N ! 0 OTHER-UPPER-N ! 0 MARK-N !
-   0 MATH-N ! 0 SO-N ! 0 HIDDEN-N !
+   0 MATH-N ! 0 SO-N ! 0 HIDDEN-N ! 0 IGNORABLE-N !
    0 OPEN-N ! 0 CLOSE-N ! ;
 
 : PARSE-UNICODE ( str -- )
@@ -393,6 +400,11 @@ public
 : PARSE-PROPERTIES ( str -- )
    0 SPACE-N ! 0 OTHER-N ! 0 OTHER-UPPER-N !
    SCAN-PROPS ;
+
+\ The Default_Ignorable_Code_Point rows of DerivedCoreProperties.txt.
+: PARSE-DERIVED ( str -- )
+   0 IGNORABLE-N !
+   [: DERIVED+ ;] RANGE-ROWS ;
 
 : PARSE-BRACKETS ( str -- )
    0 OPEN-N ! 0 CLOSE-N !
@@ -450,6 +462,11 @@ public
 
 : HIDDEN-RANGE@ ( n -- n n )
    0 HIDDEN-LO 0 HIDDEN-HI HIDDEN-N @ RANGE@ ;
+
+: IGNORABLE-COUNT ( -- n ) IGNORABLE-N @ ;
+
+: IGNORABLE-RANGE@ ( n -- n n )
+   0 IGNORABLE-LO 0 IGNORABLE-HI IGNORABLE-N @ RANGE@ ;
 
 : OPEN-BRACKET-COUNT ( -- n ) OPEN-N @ ;
 : CLOSE-BRACKET-COUNT ( -- n ) CLOSE-N @ ;

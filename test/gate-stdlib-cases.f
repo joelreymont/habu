@@ -776,6 +776,10 @@ SUITE unicode-class-exhaustive
    tools/unicode/class-verify-main.f
 ;SUITE
 
+SUITE unicode-decompose-exhaustive
+   tools/unicode/decompose-verify-main.f
+;SUITE
+
 SUITE unicode-case-exhaustive
    tools/unicode/case-verify-main.f
 ;SUITE

@@ -34,6 +34,7 @@ $DFFF constant SURROGATE-LAST
 256 constant MATH-SYMBOL-BIT
 512 constant OTHER-SYMBOL-BIT
 1024 constant HIDDEN-BIT
+2048 constant IGNORABLE-BIT
 111 constant OPEN-TYPE
 99 constant CLOSE-TYPE
 10 constant LINE-FEED
@@ -60,6 +61,9 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
 : BRACKETS-PATH$ ( -- str )
    s" data/unicode/16.0.0/BidiBrackets.txt" ;
 
+: DERIVED-PATH$ ( -- str )
+   s" data/unicode/16.0.0/DerivedCoreProperties.txt" ;
+
 : DATA-PATH$ ( -- str )
    s" src/lib/unicode/class-data.f" ;
 
@@ -74,6 +78,9 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
 
 : EXPECTED-BRACKETS-DIGEST$ ( -- str )
    s" b8f32554c6f658821fb0ee742d21c5b1f2086b9bf13071fed04894b022f93d67" ;
+
+: EXPECTED-DERIVED-DIGEST$ ( -- str )
+   s" 39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd" ;
 
 : HEX-DIGIT ( n -- n bool ) {: c:n :}
    c 48 >= c 57 <= and if c 48 - true exit then
@@ -231,6 +238,24 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
       next
    repeat drop ;
 
+: VERIFY-DERIVED-ROW ( str -- ) {: line:str :}
+   line HASH BYTE-INDEX {: comment:n :}
+   line STR:DATA comment >str STR:TRIM {: row:str :}
+   row STR:LEN 0= if exit then
+   row 0 NEXT-FIELD {: range:str next:n :}
+   row STR:DATA next + row STR:LEN next - >str STR:TRIM
+   s" Default_Ignorable_Code_Point" STR:= 0= if exit then
+   range STR:TRIM RANGE-PART IGNORABLE-BIT MARK-RANGE ;
+
+: VERIFY-DERIVED-BYTES ( str -- ) {: s:str :}
+   0 begin dup s STR:LEN <= while
+      {: start:n :}
+      s LINE-FEED start STR:SPLIT-NEXT {: line:str next:n valid:bool :}
+      valid 0= if E-MISMATCH throw then
+      line VERIFY-DERIVED-ROW
+      next
+   repeat drop ;
+
 : BRACKET-BIT ( str -- n ) {: s:str :}
    s STR:LEN 1 <> if E-MISMATCH throw then
    s STR:DATA c@ OPEN-TYPE = if OPEN-BIT exit then
@@ -277,6 +302,11 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    path buf STR:DATA buf STR:LEN FS:READ-ALL {: got:n :}
    buf STR:DATA got >str VERIFY-BRACKETS-BYTES ;
 
+: LOAD-DERIVED-TRUTH ( -- )
+   DERIVED-PATH$ dup FS:FILE-SIZE 1+ MEM-ALLOC-64K-SPAN {: path:str buf:str :}
+   path buf STR:DATA buf STR:LEN FS:READ-ALL {: got:n :}
+   buf STR:DATA got >str VERIFY-DERIVED-BYTES ;
+
 : CHECK-DIGEST ( str str -- ) {: path:str want:str :}
    want STR:LEN 64 <> if UNICODE-CLASS-TOOL:E-DIGEST throw then
    UCV-FSHA-CTX path DIGEST-HEX SHA256-FILE-HEX-IN 0 <> if UNICODE-CLASS-TOOL:E-DIGEST throw then
@@ -285,7 +315,8 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
 : CHECK-DIGESTS ( -- )
    UNICODE-PATH$ EXPECTED-UNICODE-DIGEST$ CHECK-DIGEST
    PROPERTIES-PATH$ EXPECTED-PROPERTIES-DIGEST$ CHECK-DIGEST
-   BRACKETS-PATH$ EXPECTED-BRACKETS-DIGEST$ CHECK-DIGEST ;
+   BRACKETS-PATH$ EXPECTED-BRACKETS-DIGEST$ CHECK-DIGEST
+   DERIVED-PATH$ EXPECTED-DERIVED-DIGEST$ CHECK-DIGEST ;
 
 : CHECK-RANGE ( n n n n -- n n ) {: idx:n prev-hi:n lo:n hi:n :}
    lo hi > lo 0 < or hi SCALAR-MAX > or if E-CANONICAL throw then
@@ -312,6 +343,7 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    UNICODE-CLASS-DATA:MARK-RANGES CHECK-TABLE
    UNICODE-CLASS-DATA:MATH-SYMBOL-RANGES CHECK-TABLE
    UNICODE-CLASS-DATA:OTHER-SYMBOL-RANGES CHECK-TABLE
+   UNICODE-CLASS-DATA:DEFAULT-IGNORABLE-RANGES CHECK-TABLE
    UNICODE-VISIBLE:HIDDEN-RANGES CHECK-TABLE ;
 
 : TRUTH-BIT? ( n n -- bool ) {: cp:n bit:n :}
@@ -332,6 +364,7 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    cp MARK-BIT TRUTH-BIT? cp UNICODE-CLASS:MARK? AGREE
    cp MATH-SYMBOL-BIT TRUTH-BIT? cp UNICODE-CLASS:MATH-SYMBOL? AGREE
    cp OTHER-SYMBOL-BIT TRUTH-BIT? cp UNICODE-CLASS:OTHER-SYMBOL? AGREE
+   cp IGNORABLE-BIT TRUTH-BIT? cp UNICODE-CLASS:DEFAULT-IGNORABLE? AGREE
    cp HIDDEN-BIT TRUTH-BIT? cp UNICODE-VISIBLE:HIDDEN? AGREE ;
 
 : PAIR-TRUTH@ ( n -- n ) {: cp:n :}
@@ -352,6 +385,7 @@ create UCV-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    cp UNICODE-CLASS:PAIRED-BRACKET cp <> if E-MISMATCH throw then
    cp UNICODE-CLASS:MATH-SYMBOL? if E-MISMATCH throw then
    cp UNICODE-CLASS:OTHER-SYMBOL? if E-MISMATCH throw then
+   cp UNICODE-CLASS:DEFAULT-IGNORABLE? if E-MISMATCH throw then
    cp UNICODE-VISIBLE:HIDDEN? if E-MISMATCH throw then ;
 
 : CHECK-ALL-SCALARS ( -- )
@@ -380,6 +414,7 @@ public
    LOAD-UNICODE-TRUTH
    LOAD-PROPERTY-TRUTH
    LOAD-BRACKET-TRUTH
+   LOAD-DERIVED-TRUTH
    CHECK-TABLES
    CHECK-ALL-SCALARS
    -1 CHECK-NON-SCALAR

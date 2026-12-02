@@ -1,4 +1,5 @@
-\ class.f - complete pinned Unicode character-class and bracket-pair queries.
+\ class.f - complete pinned Unicode 16.0.0 character-class, Default_Ignorable and
+\ bracket-pair queries.
 \
 \ STORAGE CLASS. PROCESS-WIDE read-only tables (src/lib/unicode/class-data.f,
 \ generated); any task may query.
@@ -70,6 +71,13 @@ public
    UNICODE-TABLE:IN-RANGES?
    if true exit then
    cp UNICODE-CLASS-DATA:OTHER-UPPERCASE-RANGES
+   UNICODE-TABLE:IN-RANGES? ;
+
+\ Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): a scalar
+\ that shows nothing when a renderer cannot draw it, such as U+200B or U+00AD.
+: DEFAULT-IGNORABLE? ( n -- bool ) {: cp:n :}
+   cp SCALAR? 0= if false exit then
+   cp UNICODE-CLASS-DATA:DEFAULT-IGNORABLE-RANGES
    UNICODE-TABLE:IN-RANGES? ;
 
 \ Unicode Bidi_Paired_Bracket_Type Open.
