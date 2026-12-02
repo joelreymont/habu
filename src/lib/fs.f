@@ -424,16 +424,47 @@ EXPORT OS-FILE:LIBC-MODE@
 : TRY-LSTAT-MODE ( str -- option<n> )
    TRY-LSTAT if STAT-MODE@ OPTION:SOME else OPTION:NONE then ;
 
+\ E-FS-STAT with the text "cannot read the status of `NAME`: " and why; the
+\ name shows whole. why may be ERRNO$'s text, as for OPEN-STOP.
+: STAT-STOP ( str str -- ) {: name:str why:str :}
+   REASON:OPEN
+   s" cannot read the status of " REASON:APPEND  name false REASON:QUOTE
+   s" : " REASON:APPEND  why REASON:APPEND
+   E-FS-STAT REASON:STOP ;
+
+\ The kind of file mode n's S-IFMT bits name.
+: KIND$ ( n -- str )
+   S-IFMT and {: fmt :}
+   fmt S-IFDIR = if s" a directory" exit then
+   fmt S-IFIFO = if s" a FIFO" exit then
+   fmt S-IFCHR = if s" a character device" exit then
+   fmt S-IFBLK = if s" a block device" exit then
+   fmt S-IFSOCK = if s" a socket" exit then
+   fmt S-IFLNK = if s" a symbolic link" exit then
+   s" a file of another kind" ;
+
+\ E-FS-STAT naming the path, the kinds of file wanted (want, such as
+\ "a regular file") and the kind its mode n gives instead.
+: IRREGULAR-STOP ( str str n -- ) {: name:str want:str mode:n :}
+   REASON:OPEN
+   s" expected " REASON:APPEND  want REASON:APPEND
+   s"  at " REASON:APPEND  name false REASON:QUOTE
+   s" , found " REASON:APPEND  mode KIND$ REASON:APPEND
+   s" ; pass the path of " REASON:APPEND  want REASON:APPEND
+   E-FS-STAT REASON:STOP ;
+
 public
-: STAT-MODE ( str -- n )
-   TRY-STAT-MODE MATCH option
-     none OF E-FS-STAT throw ENDOF
+: STAT-MODE ( str -- n ) {: s:str :}
+   s TRY-STAT-MODE MATCH option
+     none OF s ERRNO ERRNO$ STAT-STOP ENDOF
      some OF ENDOF
    ;MATCH ;
 
-: FILE-SIZE ( str -- n )
-   TRY-STAT 0= if E-FS-STAT throw then
-   STAT-MODE@ S-IFMT and S-IFREG <> if E-FS-STAT throw then
+: FILE-SIZE ( str -- n ) {: s:str :}
+   s TRY-STAT 0= if s ERRNO ERRNO$ STAT-STOP then
+   STAT-MODE@ S-IFMT and S-IFREG <> if
+      CAUSE-CLEAR  s s" a regular file" STAT-MODE@ IRREGULAR-STOP
+   then
    STAT-SIZE@ ;
 
 \ The regular file at the path: size, modification time seconds and
@@ -447,8 +478,13 @@ public
    STAT-SIZE@ STAT-MTIME-SEC@ STAT-MTIME-NS@
    STAT-CTIME-SEC@ STAT-CTIME-NS@ true ;
 
-: FILE-META ( str -- n n n n n )
-   TRY-FILE-META 0= if E-FS-STAT throw then ;
+: FILE-META ( str -- n n n n n ) {: s:str :}
+   s TRY-STAT 0= if s ERRNO ERRNO$ STAT-STOP then
+   STAT-MODE@ S-IFMT and S-IFREG <> if
+      CAUSE-CLEAR  s s" a regular file" STAT-MODE@ IRREGULAR-STOP
+   then
+   STAT-SIZE@ STAT-MTIME-SEC@ STAT-MTIME-NS@
+   STAT-CTIME-SEC@ STAT-CTIME-NS@ ;
 
 : FILE? ( str -- bool )
    TRY-STAT-MODE MATCH option
@@ -543,34 +579,6 @@ private
    s" cannot open " REASON:APPEND  name false REASON:QUOTE
    where REASON:APPEND  s" : " REASON:APPEND  why REASON:APPEND
    E-FS-OPEN REASON:STOP ;
-
-\ E-FS-STAT with the text "cannot read the status of `NAME`: " and why; the
-\ name shows whole. why may be ERRNO$'s text, as for OPEN-STOP.
-: STAT-STOP ( str str -- ) {: name:str why:str :}
-   REASON:OPEN
-   s" cannot read the status of " REASON:APPEND  name false REASON:QUOTE
-   s" : " REASON:APPEND  why REASON:APPEND
-   E-FS-STAT REASON:STOP ;
-
-\ The kind of file mode n's S-IFMT bits name.
-: KIND$ ( n -- str )
-   S-IFMT and {: fmt :}
-   fmt S-IFDIR = if s" a directory" exit then
-   fmt S-IFIFO = if s" a FIFO" exit then
-   fmt S-IFCHR = if s" a character device" exit then
-   fmt S-IFBLK = if s" a block device" exit then
-   fmt S-IFSOCK = if s" a socket" exit then
-   fmt S-IFLNK = if s" a symbolic link" exit then
-   s" a file of another kind" ;
-
-\ E-FS-STAT naming the path and the kind its mode n gives instead of a
-\ regular file.
-: IRREGULAR-STOP ( str n -- ) {: name:str mode:n :}
-   REASON:OPEN
-   s" expected a regular file at " REASON:APPEND  name false REASON:QUOTE
-   s" , found " REASON:APPEND  mode KIND$ REASON:APPEND
-   s" ; pass the path of a regular file" REASON:APPEND
-   E-FS-STAT REASON:STOP ;
 
 public
 \ After a failed open of the path by a primitive, which left its errno as
@@ -721,7 +729,8 @@ public
    then
    STAT-BUF LIBC-MODE@ {: mode :}
    mode S-IFMT and S-IFREG <> if
-      file OS-FILE:CLOSE  CAUSE-CLEAR  ps mode IRREGULAR-STOP
+      file OS-FILE:CLOSE  CAUSE-CLEAR
+      ps s" a regular file" mode IRREGULAR-STOP
    then
    file >FD STAT-BUF LIBC-SIZE@ true ;
 
@@ -927,8 +936,8 @@ private
       e ENOENT = if 0 exit then
       s SYMLINK? if 0 exit then
    then
-   fmt 0< if e CAUSE! then
-   E-FS-STAT throw ;
+   fmt 0< if e CAUSE!  s e ERRNO$ STAT-STOP then
+   CAUSE-CLEAR  s s" a regular file or a directory" fmt IRREGULAR-STOP ;
 
 \ The callback is executed straight off the stack: it needs no cell, and its
 \ throw needs no catch here because WALK-UNMAP closes this context's

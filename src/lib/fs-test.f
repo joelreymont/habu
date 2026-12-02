@@ -125,15 +125,26 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 : FS-TEST$= ( str str -- )
    STR:= FS-TEST-ASSERT ;
 
-\ The E-FS-STAT just caught states the path and the kind found there.
-: FS-TEST-IRREGULAR ( str str -- ) {: path:str kind:str :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
-   s" expected a regular file at `" want VEC:APPEND  path want VEC:APPEND
-   s" `, found " want VEC:APPEND  kind want VEC:APPEND
-   s" ; pass the path of a regular file" want VEC:APPEND
-   E-FS-STAT REASON:TEXT$ want VEC:BYTES FS-TEST$=
+\ The E-FS-STAT just caught states the path, the kinds wanted and the kind
+\ found there.
+: FS-TEST-IRREGULAR ( str str str -- ) {: path:str want:str kind:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   s" expected " text VEC:APPEND  want text VEC:APPEND
+   s"  at `" text VEC:APPEND  path text VEC:APPEND
+   s" `, found " text VEC:APPEND  kind text VEC:APPEND
+   s" ; pass the path of " text VEC:APPEND  want text VEC:APPEND
+   E-FS-STAT REASON:TEXT$ text VEC:BYTES FS-TEST$=
    REASON:RELEASE
-   want VEC:DELETE ;
+   text VEC:DELETE ;
+
+\ The E-FS-STAT just caught states the path and why its status is unread.
+: FS-TEST-STAT-TEXT ( str str -- ) {: path:str why:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   s" cannot read the status of `" text VEC:APPEND  path text VEC:APPEND
+   s" `: " text VEC:APPEND  why text VEC:APPEND
+   E-FS-STAT REASON:TEXT$ text VEC:BYTES FS-TEST$=
+   REASON:RELEASE
+   text VEC:DELETE ;
 
 \ Fills dst[0,u) with c; FS-TEST-PARALLEL compares the bytes, so a wrong fill
 \ fails there.
@@ -349,6 +360,9 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 
 : FS-TEST-DIR-FILE-SIZE ( -- )
    FS-TEST-ROOT FS:FILE-SIZE drop ;
+
+: FS-TEST-DIR-FILE-META ( -- )
+   FS-TEST-ROOT FS:FILE-META 2drop 2drop drop ;
 
 : FS-TEST-SKIP ( str -- ) drop ;
 
@@ -729,8 +743,13 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
    [: FS-TEST-JOIN-LONG-PARENT ;] E-FS-CAPACITY TTHROWSQ
    [: FS-TEST-JOIN-INTO-SHORT ;] E-FS-CAPACITY TTHROWSQ
    [: FS-TEST-MISSING-STAT ;] E-FS-STAT TTHROWSQ
+   s" no-such-habu-fs-path-for-stdlib-test"
+   s" No such file or directory" FS-TEST-STAT-TEXT
    [: FS-TEST-MISSING-FILE-SIZE ;] E-FS-STAT TTHROWSQ
    [: FS-TEST-DIR-FILE-SIZE ;] E-FS-STAT TTHROWSQ
+   FS-TEST-ROOT s" a regular file" s" a directory" FS-TEST-IRREGULAR
+   [: FS-TEST-DIR-FILE-META ;] E-FS-STAT TTHROWSQ
+   FS-TEST-ROOT s" a regular file" s" a directory" FS-TEST-IRREGULAR
    [: FS-TEST-MISSING-WALK ;] E-FS-STAT TTHROWSQ
    FS-TEST-UNSEARCHABLE-WALK
    [: FS-TEST-WALK-ROOT-TOO-LONG ;] E-FS-PATH TTHROWSQ
@@ -959,7 +978,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-LINKS-PATH s" x" FS-TEST-JOIN$ v FS:READ-FILE+ FS-TEST-FALSE
    v VEC:BYTES s" xyabc" FS-TEST$=
    [: FS-TEST-ROOT v FS:READ-FILE+ drop ;] E-FS-STAT TTHROWSQ
-   FS-TEST-ROOT s" a directory" FS-TEST-IRREGULAR
+   FS-TEST-ROOT s" a regular file" s" a directory" FS-TEST-IRREGULAR
    v VEC:BYTES s" xyabc" FS-TEST$=
    v VEC:DELETE
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
@@ -1098,7 +1117,9 @@ variable VISITS
    E-FS-OPEN TTHROWSQ
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    [: FIFO$ v FS:READ-FILE+ drop ;] E-FS-STAT TTHROWSQ
-   FIFO$ s" a FIFO" FS-TEST-IRREGULAR
+   FIFO$ s" a regular file" s" a FIFO" FS-TEST-IRREGULAR
+   [: FIFO$ [: FS-TEST-SKIP ;] FS:WALK-FILES ;] E-FS-STAT TTHROWSQ
+   FIFO$ s" a regular file or a directory" s" a FIFO" FS-TEST-IRREGULAR
    v VEC:DELETE
    T-FAILURES 0 FS-TEST= ;
 
