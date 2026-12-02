@@ -179,16 +179,6 @@ CAST: TASK-CELL>XT-SLOT ( ^n -- ^[ -- ] )
 : TCB.USER-XT ( ^n -- ^[ -- ] )
    TCB.USER-XT-CELL TASK-CELL>XT-SLOT ;
 
-PROCESS-SYMBOLS
-
-HB-TARGET-LINUX? [if]
-FUNCTION: EPOLL-CREATE-CALL epoll_create1 ( n -- i32 ) ;FUNCTION
-FUNCTION: EPOLL-CTL-CALL epoll_ctl ( n n n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: EVENTFD-CALL eventfd ( n n -- i32 ) ;FUNCTION
-FUNCTION: EVENTFD-WRITE-CALL eventfd_write ( n n -- i32 ) ;FUNCTION
-FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
-[then]
-
 \ Sets the host errno FS:ERRNO answers after an E-TASK-THREAD, 0 when the
 \ rejected call gave none.
 : TASK-CAUSE! ( n -- )
@@ -198,10 +188,6 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : TASK-RC0 ( n -- )
    dup 0= if drop exit then
    0 max TASK-CAUSE! E-TASK-THREAD throw ;
-
-\ For a call that answers -1 and sets errno.
-: TASK-RC-ERRNO ( n -- )
-   0 <> if FFI:ERRNO TASK-CAUSE! E-TASK-THREAD throw then ;
 
 : TASK-CHECK-SIZE ( n -- )
    dup TASK-MIN-STACK < if E-TASK-SIZE throw then
@@ -454,7 +440,7 @@ SCRATCH-VARIABLE MAIN-QUEUE
 
 \ ---- the task's queue --------------------------------------------------------
 \ Only its own task makes a queue and stores the cell; any task reads it to
-\ post the wake, so the store comes after the eventfd is registered.
+\ post the wake, so the store comes after OS-TASK:QUEUE-OPEN has made it whole.
 
 : QUEUE-CELL ( ^n -- ^n ) {: tcb:^ :}
    tcb FFI:>CELL 0= if MAIN-QUEUE exit then
@@ -465,51 +451,15 @@ SCRATCH-VARIABLE MAIN-QUEUE
    TASK-SELF TCB.QUEUE ;
 
 HB-TARGET-LINUX? [if]
-$80000 constant EPOLL-CLOEXEC            \ also EFD_CLOEXEC
-$800 constant EFD-NONBLOCK
-1 constant EPOLL-CTL-ADD
-
-\ epoll_event { u32 events; u64 data }, data at 4 on x86-64 (packed) and at 8
-\ on arm64: EPOLLIN|EPOLLET under data 0 in either layout.
-create QUEUE-EVENT $80000001 , 0 ,
-
-: QUEUE-CLOSE ( n -- )
-   dup 0 < if drop exit then
-   CLOSE-CALL drop ;
-
-\ Keeps the failed call's errno, then closes what was made (-1 for none).
-: QUEUE-REJECT ( n n -- ) {: ep:n ev:n :}
-   FFI:ERRNO TASK-CAUSE!
-   ep QUEUE-CLOSE  ev QUEUE-CLOSE
-   E-TASK-THREAD throw ;
-
-: QUEUE-EPOLL ( -- n )
-   EPOLL-CLOEXEC EPOLL-CREATE-CALL
-   dup 0 < if -1 QUEUE-REJECT then ;
-
-: QUEUE-EVENTFD ( n -- n ) {: ep:n :}
-   0 EPOLL-CLOEXEC EFD-NONBLOCK or EVENTFD-CALL
-   dup 0 < if drop ep -1 QUEUE-REJECT then ;
-
-\ Edge-triggered, so the eventfd is never read.
-: QUEUE-ADD ( n n -- ) {: ep:n ev:n :}
-   ep EPOLL-CTL-ADD ev QUEUE-EVENT EPOLL-CTL-CALL
-   0 <> if ep ev QUEUE-REJECT then ;
-
-: QUEUE-OPEN ( -- n )
-   QUEUE-EPOLL dup QUEUE-EVENTFD {: ep:n ev:n :}
-   ep ev QUEUE-ADD
-   ev 32 lshift ep or ;
-
 : QUEUE ( -- n )
    QUEUE-SELF {: q:^ :}
-   q atomic@ dup 0= if drop QUEUE-OPEN dup q atomic! then
+   q atomic@ dup 0= if drop OS-TASK:QUEUE-OPEN dup q atomic! then
    $FFFFFFFF and ;
+[then]
 
 : QUEUE-WAKE ( ^n -- )
    QUEUE-CELL atomic@ dup 0= if drop exit then
-   32 rshift 1 EVENTFD-WRITE-CALL TASK-RC-ERRNO ;
-[then]
+   OS-TASK:QUEUE-WAKE TASK-RC0 ;
 
 \ ---- the task's outcome ------------------------------------------------------
 \ The outcome lives in the TCB, which outlives the thread and its memory, so
@@ -1316,17 +1266,10 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    TASK-RUNNING TASK-HALT-REQ tcb TCB.STATUS atomic-cas {: st:n :}
    st TASK-RUNNING = st TASK-HALT-REQ = or ;
 
-HB-TARGET-LINUX? [if]
 : HALT ( ^n -- ) {: tcb:^ :}
    tcb HALT-REQUEST? 0= if exit then
    tcb TASK-PARK-SEM SEM-SIGNAL
    tcb QUEUE-WAKE ;
-[then]
-HB-TARGET-LINUX? 0= [if]
-: HALT ( ^n -- ) {: tcb:^ :}
-   tcb HALT-REQUEST? 0= if exit then
-   tcb TASK-PARK-SEM SEM-SIGNAL ;
-[then]
 
 : SELF-CONTEXT ( -- n )
    data-base FFI:>CELL ;

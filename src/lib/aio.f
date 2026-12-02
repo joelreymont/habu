@@ -66,6 +66,7 @@ require src/lib/ffi-abi.f
 require src/lib/num-types.f
 require src/lib/task.f
 require src/lib/fd.f
+require src/lib/os-file.f
 HB-TARGET-LINUX? [if] require src/lib/aio/linux.f [then]
 
 package AIO
@@ -1046,8 +1047,8 @@ public
 \ that, as by clearing its own open flag under the lock its wakers check it in,
 \ since a closed descriptor may name another file by then.
 : WAKER-CLOSE ( ^waker -- ) {: w:^ :}
-   w WAKER-READ-END @ FD>N close-rc drop
-   w WAKER-WRITE-END @ FD>N close-rc drop ;
+   w WAKER-READ-END @ FD>N OS-FILE:CLOSE
+   w WAKER-WRITE-END @ FD>N OS-FILE:CLOSE ;
 
 \ From any task, with no lock: fences, then writes the byte unless one is owed;
 \ of WAKEs racing for the flag one writes. Never during or after WAKER-CLOSE.
