@@ -2,7 +2,9 @@
 \ Run: bin/hb --load src/lib/net/event-stream-test.f
 
 require src/lib/test/assert.f
+require src/lib/fmt.f
 require src/lib/heap.f
+require src/lib/property.f
 require src/lib/vector.f
 require src/lib/net/event-stream.f
 
@@ -21,17 +23,23 @@ variable CALLS
 : FRESH ( ^^VEC:vector<u8> -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW swap ! ;
 
+\ A part is its length, a colon and its bytes, so a type or data holding NUL
+\ or a colon reads back one way.
+: PART+ ( str ^^VEC:vector<u8> -- )
+   {: s:str out:^ :}
+   s STR:LEN FMT:INT$ out APPEND
+   [char] : out @ VEC:PUSH c!
+   s out APPEND ;
+
 : RECORD ( ^a str str -- )
    {: ctx:^ kind:str data:str :}
    ctx drop
-   kind GOT APPEND 0 GOT @ VEC:PUSH c!
-   data GOT APPEND 0 GOT @ VEC:PUSH c!
+   kind GOT PART+  data GOT PART+
    1 CALLS +! ;
 
 : EXPECT ( str str -- )
    {: kind:str data:str :}
-   kind WANT APPEND 0 WANT @ VEC:PUSH c!
-   data WANT APPEND 0 WANT @ VEC:PUSH c! ;
+   kind WANT PART+  data WANT PART+ ;
 
 : RESET ( -- )
    GOT @ 0 VEC:RESIZE WANT @ 0 VEC:RESIZE 0 CALLS ! ;
@@ -46,33 +54,155 @@ variable CALLS
 : SEND ( SSE:decoder str -- )
    NULL-PTR [: RECORD ;] SSE:FEED ;
 
-: BASIC ( -- )
-   RESET
-   s" custom" s\" A\né" EXPECT
-   s" message" s" " EXPECT
-   s" message" s" z" EXPECT
-   A-OPEN {: d:SSE:decoder :}
-   d s\" \xEF\xBB\xBF:ignored\r\nevent: custom\r\ndata: A\rdata: é\n\r\ndata:\n\nid: ignored\n\nevent:\ndata: z\n\n" SEND
-   d SSE:FINISH d SSE:CLOSE
-   3 CHECK ;
+\ ---- FEED at drawn cuts against a line model ------------------------------
+\ A stream is an optional BOM, then lines: blank, a field (data, event, id,
+\ retry or the unknown dat) or a comment, each ended by LF, CR or CRLF. The
+\ model, kept as the lines are drawn, dispatches at each blank line by the
+\ HTML algorithm; FEED gets the stream in drawn pieces, then FINISH.
 
-: SPLIT ( n -- )
-   {: cut:n :}
-   RESET
-   s" custom" s\" A\né" EXPECT
-   s" message" s" " EXPECT
-   s" message" s" z" EXPECT
-   A-OPEN {: d:SSE:decoder :}
-   s\" \xEF\xBB\xBF:ignored\r\nevent: custom\r\ndata: A\rdata: é\n\r\ndata:\n\nid: ignored\n\nevent:\ndata: z\n\n"
-   {: src:str :}
-   d src STR:DATA cut >str SEND
-   d src STR:DATA cut + src STR:LEN cut - >str SEND
-   d SSE:FINISH d SSE:CLOSE
-   3 CHECK ;
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+TYPED-VARIABLE TEXT ^VEC:vector<u8>
+TYPED-VARIABLE VALUE ^VEC:vector<u8>
+TYPED-VARIABLE TYPE-BUF ^VEC:vector<u8>
+TYPED-VARIABLE DATA-BUF ^VEC:vector<u8>
+TYPED-VARIABLE AFTER-CR bool
+TYPED-VARIABLE SHOWN ^VEC:vector<u8>
 
-: EVERY-SPLIT ( -- )
-   s\" \xEF\xBB\xBF:ignored\r\nevent: custom\r\ndata: A\rdata: é\n\r\ndata:\n\nid: ignored\n\nevent:\ndata: z\n\n" STR:LEN
-   1+ 0 ?do i SPLIT loop ;
+12 constant LINES-MOST
+4 constant VALUE-MOST
+10 constant BYTE-LF
+13 constant BYTE-CR
+32 constant BYTE-SP
+
+\ Value scalar i: a, space, colon, NUL, é, U+FEFF.
+: SCALAR$ ( n -- str )
+   {: i:n :}
+   i 0= if s" a" exit then
+   i 1 = if s"  " exit then
+   i 2 = if s" :" exit then
+   i 3 = if s\" \x00" exit then
+   i 4 = if s" é" exit then
+   s\" \xEF\xBB\xBF" ;
+
+: DRAW-VALUE ( -- str )
+   VALUE @ 0 VEC:RESIZE
+   begin VALUE @ VEC:COUNT VALUE-MOST <  3 PROP:RND% 0<>  and while
+      6 PROP:RND% SCALAR$ VALUE APPEND
+   repeat
+   VALUE @ VEC:BYTES ;
+
+: NAME$ ( n -- str )
+   {: kind:n :}
+   kind 1 = if s" data" exit then
+   kind 2 = if s" event" exit then
+   kind 3 = if s" id" exit then
+   kind 4 = if s" retry" exit then
+   s" dat" ;
+
+: LEAD-SPACE? ( str -- bool )
+   {: v:str :}
+   v STR:LEN 0 > if v STR:DATA c@ BYTE-SP = else false then ;
+
+\ Writes field kind with no colon, ": " and a value, or ":" and a value, and
+\ answers the value the algorithm reads.
+: FIELD+ ( n -- str )
+   {: kind:n :}
+   kind NAME$ TEXT APPEND
+   3 PROP:RND% {: way:n :}
+   way 0= if s" " exit then
+   way 1 = if s" : " else s" :" then TEXT APPEND
+   DRAW-VALUE {: v:str :}
+   v TEXT APPEND
+   way 2 =  v LEAD-SPACE?  and if v STR:DATA 1+ v STR:LEN 1- >str exit then
+   v ;
+
+: MODEL-FIELD ( n str -- )
+   {: kind:n v:str :}
+   kind 1 = if v DATA-BUF APPEND  BYTE-LF DATA-BUF @ VEC:PUSH c! exit then
+   kind 2 = if TYPE-BUF @ 0 VEC:RESIZE  v TYPE-BUF APPEND then ;
+
+: MODEL-BLANK ( -- )
+   DATA-BUF @ VEC:COUNT 0 > if
+      TYPE-BUF @ VEC:BYTES {: k:str :}
+      DATA-BUF @ VEC:BYTES {: b:str :}
+      k STR:LEN 0= if s" message" else k then
+      b STR:DATA b STR:LEN 1- >str EXPECT
+   then
+   TYPE-BUF @ 0 VEC:RESIZE  DATA-BUF @ 0 VEC:RESIZE ;
+
+\ Ends a line by LF, CR or CRLF. A blank line's LF after a CR would read as
+\ CRLF, so that one is spelled CRLF.
+: END+ ( bool -- )
+   {: blank:bool :}
+   3 PROP:RND% {: way:n :}
+   way 0=  blank and  AFTER-CR @ and if 2 else way then {: end:n :}
+   end 0<> if BYTE-CR TEXT @ VEC:PUSH c! then
+   end 1 <> if BYTE-LF TEXT @ VEC:PUSH c! then
+   end 1 = AFTER-CR ! ;
+
+: LINE+ ( -- )
+   7 PROP:RND% {: kind:n :}
+   kind 0= if MODEL-BLANK true END+ exit then
+   kind 5 = if
+      s" :" TEXT APPEND  DRAW-VALUE TEXT APPEND  false END+ exit
+   then
+   kind kind FIELD+ MODEL-FIELD  false END+ ;
+
+: STREAM ( -- )
+   RESET  TEXT @ 0 VEC:RESIZE
+   TYPE-BUF @ 0 VEC:RESIZE  DATA-BUF @ 0 VEC:RESIZE
+   false AFTER-CR !
+   2 PROP:RND% 0<> if s\" \xEF\xBB\xBF" TEXT APPEND then
+   0 begin dup LINES-MOST <  6 PROP:RND% 0<>  and while
+      LINE+ 1+
+   repeat drop ;
+
+: SHOWN+ ( n -- )
+   {: c:n :}
+   c BYTE-LF = if s" \n" SHOWN APPEND exit then
+   c BYTE-CR = if s" \r" SHOWN APPEND exit then
+   c BYTE-SP <  c 126 >  or if
+      s" \x" SHOWN APPEND  c 2 FMT:HEX-WIDTH$ SHOWN APPEND exit
+   then
+   c SHOWN @ VEC:PUSH c! ;
+
+\ Notes the stream with CR, LF and bytes outside ASCII escaped.
+: NOTE-STREAM ( -- )
+   SHOWN @ 0 VEC:RESIZE
+   TEXT @ VEC:BYTES {: t:str :}
+   t STR:LEN 0 ?do t STR:DATA i + c@ SHOWN+ loop
+   s" stream " PROP:NOTE  SHOWN @ VEC:BYTES PROP:NOTE  s" ; " PROP:NOTE ;
+
+\ Feeds TEXT in drawn pieces, then its rest.
+: FEED-CUTS ( SSE:decoder -- )
+   {: d:SSE:decoder :}
+   TEXT @ VEC:BYTES {: t:str :}
+   0 begin 4 PROP:RND% 0<> while
+      {: at:n :}
+      t STR:LEN at - 1+ PROP:RND% {: len:n :}
+      s" piece " len PROP:NOTE-N
+      d t STR:DATA at + len >str SEND
+      at len +
+   repeat
+   {: last:n :}
+   d t STR:DATA last + t STR:LEN last - >str SEND ;
+
+: FEED-OK? ( -- bool )
+   STREAM NOTE-STREAM
+   A-OPEN {: d:SSE:decoder :}
+   [: d FEED-CUTS  d SSE:FINISH ;] [: d SSE:CLOSE ;] finally
+   GOT @ VEC:BYTES WANT @ VEC:BYTES STR:= ;
+
+: FEED-PROPERTY ( -- )
+   TEXT FRESH  VALUE FRESH  TYPE-BUF FRESH  DATA-BUF FRESH  SHOWN FRESH
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" FEED at any cuts dispatches the events of the line model" T-LABEL
+   PROPERTY-RUN [: FEED-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
+   SHOWN @ VEC:DELETE  DATA-BUF @ VEC:DELETE  TYPE-BUF @ VEC:DELETE
+   VALUE @ VEC:DELETE  TEXT @ VEC:DELETE ;
 
 : TWO-DECODERS ( -- )
    RESET
@@ -87,36 +217,6 @@ variable CALLS
    a SSE:CLOSE b SSE:CLOSE
    2 CHECK ;
 
-: EOF-DISCARD ( -- )
-   RESET
-   A-OPEN {: d:SSE:decoder :}
-   d s\" data: lost\n" SEND
-   d SSE:FINISH d SSE:CLOSE
-   0 CHECK
-   A-OPEN {: e:SSE:decoder :}
-   e s\" data: lost\r" SEND
-   e SSE:FINISH e SSE:CLOSE
-   0 CHECK ;
-
-: FIELDS ( -- )
-   RESET
-   s" later" s"   value" EXPECT
-   s" message" s\" a\x00b" EXPECT
-   A-OPEN {: d:SSE:decoder :}
-   d s\" event: ghost\n\nid: ignored\nretry: 100\n\n" SEND
-   d s\" event: first\nevent: later\ndata:   value\n\n" SEND
-   d s\" data:a\x00b\n\n" SEND
-   d SSE:CLOSE
-   2 CHECK ;
-
-: NO-COLON ( -- )
-   RESET
-   s" message" s" " EXPECT
-   A-OPEN {: d:SSE:decoder :}
-   d s\" data\n\n" SEND
-   d SSE:CLOSE
-   1 CHECK ;
-
 : BOM-CUT ( str n -- )
    {: src:str cut:n :}
    A-OPEN {: d:SSE:decoder :}
@@ -124,12 +224,8 @@ variable CALLS
    d src STR:DATA cut + src STR:LEN cut - >str SEND
    d SSE:FINISH d SSE:CLOSE ;
 
-\ A leading BOM split anywhere is dropped; a leading EF or EF BB that does not
-\ finish a BOM is replayed into the line, so its field name is unknown.
-: REAL-BOM ( n -- )
-   RESET s" message" s" x" EXPECT
-   s\" \xEF\xBB\xBFdata: x\n\n" swap BOM-CUT 1 CHECK ;
-
+\ A leading EF or EF BB that does not finish a BOM is replayed into the line,
+\ so its field name is unknown.
 : EF-ONLY ( n -- )
    RESET s\" \xEFdata: x\n\n" swap BOM-CUT 0 CHECK ;
 
@@ -137,17 +233,8 @@ variable CALLS
    RESET s\" \xEF\xBBdata: x\n\n" swap BOM-CUT 0 CHECK ;
 
 : BOM-SPLITS ( -- )
-   s\" \xEF\xBB\xBFdata: x\n\n" STR:LEN 1+ 0 ?do i REAL-BOM loop
    s\" \xEFdata: x\n\n" STR:LEN 1+ 0 ?do i EF-ONLY loop
    s\" \xEF\xBBdata: x\n\n" STR:LEN 1+ 0 ?do i EF-BB loop ;
-
-: MIDSTREAM-BOM ( -- )
-   RESET
-   s" message" s\" \xEF\xBB\xBFx" EXPECT
-   A-OPEN {: d:SSE:decoder :}
-   d s\" data:\xEF\xBB\xBFx\n\n" SEND
-   d SSE:CLOSE
-   1 CHECK ;
 
 : LARGE-EVENT ( -- )
    RESET BIG @ 0 VEC:RESIZE
@@ -158,7 +245,7 @@ variable CALLS
    BIG @ VEC:BYTES d swap SEND
    d SSE:CLOSE
    1 CALLS @ T=
-   GOT @ VEC:COUNT 70009 T= ;
+   GOT @ VEC:COUNT 70015 T= ;
 
 : INVALID-UTF8 ( -- )
    RESET
@@ -198,9 +285,8 @@ variable CALLS
 : RUN ( -- )
    T-RESET
    GOT FRESH WANT FRESH BIG FRESH
-   BASIC EVERY-SPLIT TWO-DECODERS EOF-DISCARD FIELDS NO-COLON
-   BOM-SPLITS MIDSTREAM-BOM LARGE-EVENT INVALID-UTF8 CALLBACK-FAILURE
-   MISUSE BAD-SOURCE
+   FEED-PROPERTY TWO-DECODERS BOM-SPLITS LARGE-EVENT INVALID-UTF8
+   CALLBACK-FAILURE MISUSE BAD-SOURCE
    BIG @ VEC:DELETE WANT @ VEC:DELETE GOT @ VEC:DELETE
    T-REPORT
    s" event-stream-test: ok" type cr ;
