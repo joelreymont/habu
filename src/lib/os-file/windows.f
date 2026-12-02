@@ -224,6 +224,7 @@ $3FF constant PAIR-MASK
    out code UNIT-COUNT + cap 1- > if in out ENAMETOOLONG exit then
    in len + code dst out UNITS! 0 ;
 
+public
 \ The NUL-terminated WTF-8 at src as NUL-terminated UTF-16 in dst's cap
 \ units: 0, or EINVAL for malformed WTF-8, ENAMETOOLONG when it does not fit.
 : >WIDE-CAP ( ^u8 ^u8 n -- n ) {: src:^ dst:^ cap :}
@@ -233,6 +234,7 @@ $3FF constant PAIR-MASK
    repeat
    nip 2 * dst swap + 0 swap LE:U16! 0 ;
 
+private
 \ The path as UTF-16 in dst's WIDE-UNITS.
 : >WIDE ( ^u8 ^u8 -- n ) WIDE-UNITS >WIDE-CAP ;
 
@@ -270,6 +272,7 @@ $3FF constant PAIR-MASK
    code dst at + width WTF8!
    i k + at width + ;
 
+public
 \ The n UTF-16 units at src as WTF-8 in dst's cap bytes, unterminated: their
 \ length, or -1 when they do not fit.
 : WIDE> ( ^u8 n ^u8 n -- n ) {: src:^ units dst:^ cap :}
@@ -277,6 +280,7 @@ $3FF constant PAIR-MASK
       src units dst cap OUT-STEP
    repeat nip ;
 
+private
 \ OPEN's flags: Habu's portable open bits, with Darwin's numbers for the
 \ rest.
 3 constant O-ACCMODE

@@ -1,0 +1,451 @@
+\ os-process/windows.f - OS-PROCESS on Windows over KERNEL32. A pid is the
+\ child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees the end
+\ close. A wait status is the POSIX exited form, the exit code shifted left 8.
+\ A failure's cause is GetLastError in Linux's errno numbers.
+\ SPAWN reads a SPAWN-ABI request. Windows numbers no descriptor past the
+\ three standard handles, so a request with NFDS past 3 answers EINVAL. A slot
+\ of 0, 1 or 2 names this process's GetStdHandle of that number, any other
+\ value the handle itself, and a negative one leaves the child's slot closed.
+\ The child inherits an inheritable duplicate of each slot's handle, which
+\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. A request
+\ whose PGROUP is 0 starts a process group of its own; one that names a pid
+\ stays in this process's group, since Windows joins no other. BLOCKED has no
+\ Windows meaning.
+\ The command line joins argv under CommandLineToArgvW's rules: an argument
+\ that is empty or holds a space, tab, newline, vertical tab or quote is
+\ quoted, a quote in it is escaped by a backslash, and the backslashes before
+\ a quote or the closing quote are doubled. argv[0] is its bytes between two
+\ quotes, since the program name runs to the next quote with no backslash
+\ rule, and one holding a quote answers EINVAL. Each / in argv[0] is written
+\ as \, since cmd.exe reads a / anywhere in its line, quotes included, as a
+\ switch. A PATH ending in .bat or .cmd, any case, past trailing dots and
+\ spaces, answers EINVAL: CreateProcessW runs it through cmd.exe, whose
+\ parsing lets an argument run a command. The environment is one UTF-16
+\ block, its rows sorted by name, ordinal and ignoring case, as CreateProcessW
+\ requires.
+\ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows; CALLER-OWNED: every request
+\ and buffer a word takes; SCOPE-OWNED: the MEM:WITH-BYTES area each call of
+\ SPAWN, WAIT-STATUS and OWN-PATH makes.
+
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/ffi-abi.f
+require src/lib/os-file.f
+require src/lib/memory.f
+require src/lib/le.f
+require src/habu/spawn-abi.f
+
+package OS-PROCESS
+
+LIBRARY KERNEL32.dll
+\ CreateProcessW: application, command line, two security attributes,
+\ inherit, flags, environment, directory, STARTUPINFOEXW,
+\ PROCESS_INFORMATION.
+FUNCTION: CREATE-PROCESS CreateProcessW ( ^u8 ^u8 n n n n ^u8 n ^u8 ^u8 -- i32 )
+;FUNCTION
+FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- u32 ) ;FUNCTION
+FUNCTION: EXIT-CODE GetExitCodeProcess ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
+FUNCTION: SELF GetCurrentProcess ( -- n ) ;FUNCTION
+FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
+FUNCTION: DUPLICATE DuplicateHandle ( n n n ^u8 n n n -- i32 ) ;FUNCTION
+FUNCTION: LIST-INIT InitializeProcThreadAttributeList ( n n n ^u8 -- i32 )
+;FUNCTION
+FUNCTION: LIST-SET UpdateProcThreadAttribute ( ^u8 n n ^u8 n n n -- i32 )
+;FUNCTION
+FUNCTION: LIST-DELETE DeleteProcThreadAttributeList ( ^u8 -- ) ;FUNCTION
+FUNCTION: MODULE-PATH GetModuleFileNameW ( n ^u8 n -- u32 ) ;FUNCTION
+FUNCTION: NAME-ORDER CompareStringOrdinal ( ^u8 n ^u8 n n -- i32 ) ;FUNCTION
+FUNCTION: PROCESS-ID GetProcessId ( n -- u32 ) ;FUNCTION
+
+private
+$FFFFFFFF constant INFINITE
+258 constant WAIT-TIMEOUT
+6 constant ERROR-INVALID-HANDLE
+2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
+1 constant LESS-THAN                    \ CSTR_LESS_THAN
+$20002 constant HANDLE-LIST             \ PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+$200 constant NEW-GROUP                 \ CREATE_NEW_PROCESS_GROUP
+$400 constant UNICODE-ENV               \ CREATE_UNICODE_ENVIRONMENT
+$80000 constant EXTENDED-INFO           \ EXTENDED_STARTUPINFO_PRESENT
+$100 constant USE-STD-HANDLES           \ STARTF_USESTDHANDLES
+
+\ STARTUPINFOEXW (winbase.h, x64): cb at 0, dwFlags at 60, the
+\ three standard handles from 80, lpAttributeList at 104.
+112 constant SI-BYTES
+60 constant SI-FLAGS
+80 constant SI-STDIN
+104 constant SI-LIST
+
+\ SPAWN's area as the offsets below lay it out; PROCESS_INFORMATION holds the
+\ process HANDLE at 0 and the thread's at 8.
+SI-BYTES constant PI-AT
+PI-AT 24 + constant DUPS-AT
+DUPS-AT 3 cells + constant HANDLES-AT
+HANDLES-AT 3 cells + constant SIZE-AT
+SIZE-AT 1 cells + constant LIST-AT
+\ A one-attribute list takes 48 bytes on x64.
+128 constant LIST-CAP
+LIST-AT LIST-CAP + constant PARTS-AT
+
+\ The last call's cause, negated.
+: FAILED ( -- n ) FFI:ERRNO OS-FILE:WIN>ERRNO negate ;
+
+: PATH@ ( ^n -- ^u8 ) SPAWN-ABI:PATH 1 cells / ptr-field @ ;
+: ARGV@ ( ^n -- ^^u8 ) SPAWN-ABI:ARGV 1 cells / ptr-field @ ;
+: ENVP@ ( ^n -- ^^u8 ) SPAWN-ABI:ENVP 1 cells / ptr-field @ ;
+: CWD@ ( ^n -- ^u8 ) SPAWN-ABI:CWD 1 cells / ptr-field @ ;
+: FDS@ ( ^n -- ^n ) SPAWN-ABI:FDS 1 cells / ptr-field @ ;
+: NFDS@ ( ^n -- n ) SPAWN-ABI:NFDS + @ ;
+: PGROUP@ ( ^n -- n ) SPAWN-ABI:PGROUP + @ ;
+
+\ The rows before the NULL that ends a row array.
+: ROWS ( ^^u8 -- n ) {: rows:^ :}
+   0 begin rows over cells + @ NULL-PTR <> while 1+ repeat ;
+
+\ At most the bytes of UTF-16, NUL included, that n bytes of WTF-8 become.
+: WIDE-BYTES ( n -- n ) 1+ 2 * ;
+
+\ ---- the command line ----------------------------------------------------------
+
+: PUT ( n n ^u8 -- n ) {: at b dst:^ :} b dst at + c! at 1+ ;
+
+\ k backslashes from at.
+: SLASHES ( n n ^u8 -- n ) {: at k dst:^ :}
+   k 0 ?do 92 dst at i + + c! loop at k + ;
+
+: SPECIAL? ( n -- bool ) {: b :}
+   b 32 = b 9 = or b 10 = or b 11 = or b 34 = or ;
+
+\ Whether the argument goes on the line as it is.
+: PLAIN? ( ^u8 -- bool ) {: arg:^ :}
+   arg c@ 0= if false exit then
+   0 begin arg over + c@ dup 0<> while
+      SPECIAL? if drop false exit then 1+
+   repeat 2drop true ;
+
+\ The backslashes from byte i of arg.
+: BACKSLASHES ( ^u8 n -- n ) {: arg:^ i :}
+   0 begin arg over + i + c@ 92 = while 1+ repeat ;
+
+\ The backslashes from byte i and the byte after them, quoted, from at: the
+\ next i and at.
+: QUOTE-STEP ( n n ^u8 ^u8 -- n n ) {: i at arg:^ dst:^ :}
+   arg i BACKSLASHES {: k :}
+   arg i + k + c@ {: b :}
+   i k +
+   b 0= if at k 2 * dst SLASHES exit then
+   at  b 34 = if k 2 * 1+ else k then  dst SLASHES
+   b dst PUT  swap 1+ swap ;
+
+: QUOTED ( ^u8 n ^u8 -- n ) {: arg:^ at dst:^ :}
+   0 at 34 dst PUT
+   begin over arg swap + c@ 0<> while arg dst QUOTE-STEP repeat
+   nip 34 dst PUT ;
+
+: ARG+ ( ^u8 n ^u8 -- n ) {: arg:^ at dst:^ :}
+   arg PLAIN? 0= if arg at dst QUOTED exit then
+   arg ZLEN {: len :}
+   arg dst at + len BYTE-COPY  at len + ;
+
+\ argv[0] between quotes from 0.
+: PROGRAM+ ( ^u8 ^u8 -- n ) {: arg:^ dst:^ :}
+   0 34 dst PUT
+   arg ZLEN 0 ?do
+      arg i + c@ dup 47 = if drop 92 then dst PUT
+   loop
+   34 dst PUT ;
+
+\ Row i of argv from at, after a space unless it is the first.
+: ROW+ ( n n ^^u8 ^u8 -- n ) {: i at argv:^ dst:^ :}
+   i 0= if argv @ dst PROGRAM+ exit then
+   argv i cells + @  at 32 dst PUT  dst ARG+ ;
+
+\ The command line into dst, NUL-terminated.
+: COMMAND ( ^^u8 ^u8 -- ) {: argv:^ dst:^ :}
+   0 0 begin over argv swap cells + @ NULL-PTR <> while
+      over swap argv dst ROW+ swap 1+ swap
+   repeat nip dst swap + 0 swap c! ;
+
+\ The most bytes COMMAND writes: each byte at most twice, two quotes and a
+\ space per argument, and the NUL.
+: COMMAND-BYTES ( ^^u8 -- n ) {: argv:^ :}
+   1 argv ROWS 0 ?do argv i cells + @ ZLEN 2 * 3 + + loop ;
+
+\ ---- the environment -----------------------------------------------------------
+
+\ The units before the NUL.
+: WLEN ( ^u8 -- n ) {: w:^ :}
+   0 begin w over 2 * + LE:U16@ 0<> while 1+ repeat ;
+
+\ The name's units: those before the first `=` past the first unit.
+: NAME-UNITS ( ^u8 -- n ) {: w:^ :}
+   1 begin w over 2 * + LE:U16@ dup 0<> swap 61 <> and while 1+ repeat ;
+
+\ At most the block's units: each row's bytes and its NUL, the NUL that ends
+\ the block, and one more for an empty block.
+: ENV-UNITS ( ^^u8 -- n ) {: envp:^ :}
+   2 envp ROWS 0 ?do envp i cells + @ ZLEN 1+ + loop ;
+
+\ Row i of envp as UTF-16 at unit at of blk's cap units, its offset into
+\ offs: the next at, and 0 or the errno.
+: ROW>WIDE ( n n ^^u8 ^u8 ^n n -- n n ) {: i at envp:^ blk:^ offs:^ cap :}
+   at offs i cells + !
+   envp i cells + @ blk at 2 * + cap at - OS-FILE:>WIDE-CAP {: e :}
+   e 0<> if at e exit then
+   at blk at 2 * + WLEN 1+ + 0 ;
+
+\ Each row as UTF-16 into blk, its unit offset into offs: 0 or the errno,
+\ EINVAL for an empty row, which a block cannot hold.
+: ROWS>WIDE ( ^^u8 ^u8 ^n n -- n ) {: envp:^ blk:^ offs:^ cap :}
+   0 envp ROWS 0 ?do
+      envp i cells + @ c@ 0= if drop OS-FILE:EINVAL unloop exit then
+      i swap envp blk offs cap ROW>WIDE
+      dup 0<> if nip unloop exit then drop
+   loop drop 0 ;
+
+: ROW-AT ( ^u8 ^n n -- ^u8 ) cells + @ 2 * + ;
+
+\ Whether the row at unit a sorts before the one at unit b.
+: BEFORE? ( n n ^u8 -- bool ) {: a b blk:^ :}
+   blk a 2 * + {: x:^ :}
+   blk b 2 * + {: y:^ :}
+   x x NAME-UNITS y y NAME-UNITS 1 NAME-ORDER LESS-THAN = ;
+
+: OFF@ ( ^n n -- n ) cells + @ ;
+
+\ Moves offset i down past the offsets before it whose names sort after it.
+: SINK ( ^n n ^u8 -- ) {: offs:^ i blk:^ :}
+   offs i OFF@ {: key :}
+   i begin
+      dup 0 > if dup 1- offs swap OFF@ key swap blk BEFORE? else false then
+   while
+      dup 1- offs swap OFF@ over offs swap cells + ! 1-
+   repeat
+   key swap offs swap cells + ! ;
+
+\ Insertion sort of the n offsets by name.
+: SORT ( ^n n ^u8 -- ) {: offs:^ n blk:^ :}
+   n 1 ?do offs i blk SINK loop ;
+
+\ The row from unit at of out: the next at.
+: COPY-ROW ( n ^u8 ^u8 -- n ) {: at row:^ out:^ :}
+   row WLEN 1+ {: units :}
+   row out at 2 * + units 2 * BYTE-COPY  at units + ;
+
+\ The rows in the offsets' order into out, the block's NULs after them.
+: SORTED ( ^u8 ^n n ^u8 -- ) {: blk:^ offs:^ n out:^ :}
+   0 n 0 ?do blk offs i ROW-AT out COPY-ROW loop
+   out over 2 * + 0 swap LE:U16!
+   n 0= if out swap 1+ 2 * + 0 swap LE:U16! else drop then ;
+
+\ ---- the standard handles ------------------------------------------------------
+
+\ The handle slot value v names in this process, 0 for none.
+: HANDLE-OF ( n -- n ) {: v :}
+   v 0 < if 0 exit then
+   v 2 > if v exit then
+   -10 v - STD-HANDLE {: h :}
+   h -1 = if 0 else h then ;
+
+\ Slot i's value: past NFDS the slot is closed.
+: SLOT@ ( ^n n -- n ) {: req:^ i :}
+   i req NFDS@ < if req FDS@ i cells + @ else -1 then ;
+
+\ An inheritable duplicate of slot i's handle into the area: 0 or the cause
+\ negated.
+: DUP-SLOT ( ^n ^u8 n -- n ) {: req:^ area:^ i :}
+   area DUPS-AT + i cells + {: cell:^ :}
+   req i SLOT@ HANDLE-OF {: src :}
+   src 0= if 0 exit then
+   SELF src SELF cell 0 1 SAME-ACCESS DUPLICATE 0= if FAILED exit then
+   0 ;
+
+: DUP@ ( ^u8 n -- n ) cells + DUPS-AT + LE:U64@ ;
+
+: CLOSE-DUPS ( ^u8 -- ) {: area:^ :}
+   3 0 do area i DUP@ dup 0<> if CLOSE-HANDLE drop else drop then loop ;
+
+\ Each slot's duplicate: 0, or the cause negated with every duplicate closed.
+: DUP-SLOTS ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   3 0 do
+      req area i DUP-SLOT dup 0<> if area CLOSE-DUPS unloop exit then drop
+   loop 0 ;
+
+\ The duplicates made, packed into the area's handle list: their count.
+: PACK ( ^u8 -- n ) {: area:^ :}
+   0 3 0 do
+      area i DUP@ dup 0<> if
+         over cells area HANDLES-AT + swap + LE:U64! 1+
+      else drop then
+   loop ;
+
+\ ---- the spawn -----------------------------------------------------------------
+
+\ The attribute list naming the count handles: 0 or the cause negated.
+: ATTRS ( ^u8 n -- n ) {: area:^ count :}
+   0 1 0 area SIZE-AT + LIST-INIT drop
+   area SIZE-AT + LE:U64@ LIST-CAP > if OS-FILE:ENOMEM negate exit then
+   area LIST-AT + PTR>N 1 0 area SIZE-AT + LIST-INIT 0= if FAILED exit then
+   area LIST-AT + 0 HANDLE-LIST area HANDLES-AT + count cells 0 0
+   LIST-SET 0= if FAILED area LIST-AT + LIST-DELETE exit then
+   0 ;
+
+\ STARTUPINFOEXW with the duplicates as the standard handles.
+: STARTUP ( ^u8 -- ) {: area:^ :}
+   SI-BYTES area LE:U32!
+   USE-STD-HANDLES area SI-FLAGS + LE:U32!
+   3 0 do area i DUP@ area SI-STDIN + i cells + LE:U64! loop ;
+
+: OFFS-BYTES ( ^n -- n ) ENVP@ ROWS cells ;
+: PATH-BYTES ( ^n -- n ) PATH@ ZLEN WIDE-BYTES ;
+: CWD-BYTES ( ^n -- n )
+   CWD@ dup NULL-PTR = if drop 0 else ZLEN WIDE-BYTES then ;
+: CMD-W-BYTES ( ^n -- n ) ARGV@ COMMAND-BYTES 2 * ;
+: ENV-BYTES ( ^n -- n ) ENVP@ ENV-UNITS 2 * ;
+
+\ The parts after the head, in order: the environment's offsets, the path,
+\ the directory, the command line in UTF-16, the two environment blocks and
+\ the command line's bytes.
+: OFFS ( ^u8 -- ^n ) PARTS-AT + CELL-VIEW ;
+: PATH-W ( ^n ^u8 -- ^u8 ) PARTS-AT + swap OFFS-BYTES + ;
+: CWD-W ( ^n ^u8 -- ^u8 ) over swap PATH-W swap PATH-BYTES + ;
+: CMD-W ( ^n ^u8 -- ^u8 ) over swap CWD-W swap CWD-BYTES + ;
+: ENV-W ( ^n ^u8 -- ^u8 ) over swap CMD-W swap CMD-W-BYTES + ;
+: SORTED-W ( ^n ^u8 -- ^u8 ) over swap ENV-W swap ENV-BYTES + ;
+: CMD ( ^n ^u8 -- ^u8 ) over swap SORTED-W swap ENV-BYTES + ;
+
+: AREA-BYTES ( ^n -- n ) {: req:^ :}
+   PARTS-AT req OFFS-BYTES + req PATH-BYTES + req CWD-BYTES +
+   req CMD-W-BYTES + req ENV-BYTES 2 * + req ARGV@ COMMAND-BYTES + ;
+
+\ The command line, then the path, command line and directory in UTF-16: 0
+\ or the errno.
+: WIDEN ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   req ARGV@ req area CMD COMMAND
+   req PATH@ req area PATH-W over ZLEN 1+ OS-FILE:>WIDE-CAP
+   dup 0<> if exit then drop
+   req area CMD req area CMD-W over ZLEN 1+ OS-FILE:>WIDE-CAP
+   dup 0<> if exit then drop
+   req CWD@ dup NULL-PTR = if drop 0 exit then
+   req area CWD-W over ZLEN 1+ OS-FILE:>WIDE-CAP ;
+
+\ The sorted environment block: 0 or the errno.
+: ENVIRON ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   req ENVP@ {: envp:^ :}
+   envp req area ENV-W area OFFS envp ENV-UNITS ROWS>WIDE
+   dup 0<> if exit then drop
+   area OFFS envp ROWS req area ENV-W SORT
+   req area ENV-W area OFFS envp ROWS req area SORTED-W SORTED 0 ;
+
+: DIRECTORY ( ^n ^u8 -- n )
+   over CWD@ NULL-PTR = if 2drop 0 exit then CWD-W PTR>N ;
+
+: FLAGS ( ^n n -- n ) {: req:^ count :}
+   UNICODE-ENV
+   req PGROUP@ 0= if NEW-GROUP or then
+   count 0<> if EXTENDED-INFO or then ;
+
+\ CreateProcessW over the prepared area: the process HANDLE, or the cause
+\ negated. The thread's HANDLE is closed.
+: START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
+   req area PATH-W req area CMD-W 0 0 count 0<> if 1 else 0 then
+   req count FLAGS req area SORTED-W req area DIRECTORY
+   area area PI-AT + CREATE-PROCESS 0= if FAILED exit then
+   area PI-AT + 8 + LE:U64@ CLOSE-HANDLE drop
+   area PI-AT + LE:U64@ ;
+
+\ With the duplicates made: their attribute list, then the child.
+: INHERIT ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   area STARTUP
+   area PACK {: count :}
+   count 0= if req area 0 START-CHILD exit then
+   area count ATTRS dup 0<> if exit then drop
+   area LIST-AT + PTR>N area SI-LIST + LE:U64!
+   req area count START-CHILD
+   area LIST-AT + LIST-DELETE ;
+
+: LAUNCH ( ^n ^u8 NUM:alloc-byte-len -- n ) drop {: req:^ area:^ :}
+   req area WIDEN dup 0<> if negate exit then drop
+   req area ENVIRON dup 0<> if negate exit then drop
+   req area DUP-SLOTS dup 0<> if exit then drop
+   req area INHERIT
+   area CLOSE-DUPS ;
+
+\ The path's bytes before its trailing dots and spaces.
+: TRIMMED ( ^u8 -- n ) {: path:^ :}
+   path ZLEN begin
+      dup 0 > if path over 1- + c@ dup 46 = swap 32 = or else false then
+   while 1- repeat ;
+
+: BATCH? ( ^u8 -- bool )
+   {: path:^ :}
+   path TRIMMED {: len :}
+   len 4 < if false exit then
+   path len 4 - + 4 >str {: ext:str :}
+   ext s" .bat" STR:=CI ext s" .cmd" STR:=CI or ;
+
+: REJECTED? ( ^n -- bool ) {: req:^ :}
+   req NFDS@ 3 > if true exit then
+   req PATH@ BATCH? if true exit then
+   req ARGV@ ROWS 0= if false exit then
+   req ARGV@ @ dup ZLEN >str 34 STR:COUNT-CHAR 0<> ;
+
+public
+\ The child's process HANDLE, or the negated errno.
+: SPAWN ( ^n -- n ) {: req:^ :}
+   req REJECTED? if OS-FILE:EINVAL negate exit then
+   req req AREA-BYTES MEM:BYTES-ALLOC-LEN [: LAUNCH ;] MEM:WITH-BYTES ;
+
+private
+\ The exit code GetExitCodeProcess wrote at buf, as a wait status there.
+: STATUS! ( ^u8 -- ) {: buf:^ :}
+   buf LE:U32@ 8 lshift $FFFFFFFF and buf LE:U32! ;
+
+: REAP ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h buf:^ :}
+   h INFINITE WAIT-ONE 0<> if FAILED exit then
+   h buf EXIT-CODE 0= if FAILED exit then
+   h CLOSE-HANDLE drop
+   buf STATUS! buf LE:U32@ ;
+
+public
+\ Waits for the child to end and closes its HANDLE: its wait status, or the
+\ cause negated.
+: WAIT-STATUS ( n -- n )
+   8 MEM:BYTES-ALLOC-LEN [: REAP ;] MEM:WITH-BYTES ;
+
+\ The HANDLE once the child ended, its wait status in the four bytes at buf
+\ and the HANDLE closed; 0 while it runs; else the cause negated.
+: TRY-STATUS ( n ^u8 -- n ) {: h buf:^ :}
+   h 0 WAIT-ONE {: got :}
+   got WAIT-TIMEOUT = if 0 exit then
+   got 0<> if FAILED exit then
+   h buf EXIT-CODE 0= if FAILED exit then
+   buf STATUS!  h CLOSE-HANDLE drop  h ;
+
+\ 0 until WAIT-STATUS or TRY-STATUS closes the HANDLE, ended child or not,
+\ as kill(pid, 0) answers for an unreaped one; then the negated ESRCH.
+: ALIVE? ( n -- n )
+   PROCESS-ID 0<> if 0 exit then
+   FFI:ERRNO ERROR-INVALID-HANDLE = if OS-FILE:ESRCH negate exit then
+   0 ;
+
+private
+: SLASH ( ^u8 n -- ) {: buf:^ len :}
+   len 0 ?do buf i + c@ 92 = if 47 buf i + c! then loop ;
+
+: MODULE ( ^u8 n ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ cap w:^ :}
+   0 w cap 1+ MODULE-PATH {: units :}
+   units 0= if FAILED exit then
+   units cap 1+ >= if cap exit then
+   w units buf cap OS-FILE:WIDE> {: len :}
+   len 0 < if cap exit then
+   buf len SLASH len ;
+
+public
+\ The running program's pathname in WTF-8 with `/` as the separator, into
+\ the buffer of the given capacity: its bytes, the capacity when it does not
+\ fit, or the cause negated.
+: OWN-PATH ( ^u8 n -- n )
+   dup WIDE-BYTES MEM:BYTES-ALLOC-LEN [: MODULE ;] MEM:WITH-BYTES ;
+
+;package

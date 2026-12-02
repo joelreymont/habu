@@ -1,5 +1,5 @@
 \ os-process/posix.f - OS-PROCESS on macOS and Linux: the process rows and
-\ libc's process calls. Each word answers as its call does.
+\ libc's process calls.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
@@ -37,8 +37,11 @@ FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 : WAIT-STATUS ( n -- n ) wait-status ;
 
 \ waitpid(pid, status, WNOHANG): the pid once it ended, 0 while it runs, or
-\ -1 with the cause in ERRNO.
-: TRY-STATUS ( n ^u8 -- n ) WNOHANG WAITPID ;
+\ the cause negated.
+: TRY-STATUS ( n ^u8 -- n )
+   WNOHANG WAITPID {: got :}
+   got 0< if FFI:ERRNO negate exit then
+   got ;
 
 \ The row kill: pid, signal.
 : KILL ( n n -- n ) kill ;

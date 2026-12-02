@@ -409,7 +409,7 @@ public
       BOUNDED-STATUS @ WAIT-TERM-MASK and WAIT-TERM-MASK <> exit
    then
    got 0= if 0 0= 0= exit then
-   FFI:ERRNO FD:EINTR# <> if E-PROC-WAIT throw then
+   got negate FD:EINTR# <> if E-PROC-WAIT throw then
    0 0= 0= ;
 
 \ pid must be a pid_t above zero (waitpid's C int would narrow a wider one); a
@@ -905,7 +905,7 @@ private
          NO-PID PID !
       else
          got 0<> if
-            FFI:ERRNO FD:EINTR# <> if E-PROC-WAIT THROW-CAPTURE then
+            got negate FD:EINTR# <> if E-PROC-WAIT THROW-CAPTURE then
          then
          REMAINING-MS MS>N {: left:n :}
          left 0= if REAP-CAPTURE-TIMEOUT exit then
