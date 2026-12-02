@@ -19,6 +19,7 @@ require src/lib/error.f
 require src/lib/float32.f
 require src/lib/float32-buffer.f
 require src/lib/fmt.f
+require src/lib/fs.f
 require src/lib/fsm.f
 require src/lib/heap.f
 require src/lib/json.f
@@ -323,10 +324,10 @@ ENUM key-fault
 \ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
 \ the send's key failed, in its read or at the provider; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
-\ faults; connection, connects, sent-bytes, response-status, version, received
-\ and first-byte, CURL's CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS,
-\ HTTP-VERSION, RECEIVED and FIRST-BYTE-US of the last transfer that ended,
-\ connection below 0 while none has.
+\ faults; connection, connects, sent-bytes, response-status, version, received,
+\ first-byte and os-errno, CURL's CONNECTION-ID, CONNECTS, SENT,
+\ RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and OS-ERRNO of the
+\ last transfer that ended, connection below 0 while none has.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -353,6 +354,7 @@ STRUCTURE receipt DERIVE addr
    FIELD version n
    FIELD received n
    FIELD first-byte n
+   FIELD os-errno n
 ;STRUCTURE
 
 CAST: >RECEIPT ( ^u8 -- ^receipt )
@@ -3491,7 +3493,8 @@ ENUM poll none fed spoiled done ;ENUM
    h CURL:RESPONSE-STATUS r RECEIPT-RESPONSE-STATUS !
    h CURL:HTTP-VERSION r RECEIPT-VERSION !
    h CURL:RECEIVED r RECEIPT-RECEIVED !
-   h CURL:FIRST-BYTE-US r RECEIPT-FIRST-BYTE ! ;
+   h CURL:FIRST-BYTE-US r RECEIPT-FIRST-BYTE !
+   h CURL:OS-ERRNO r RECEIPT-OS-ERRNO ! ;
 
 \ Keeps when the transfer ended and the connection it used, read before the
 \ handle is cleaned up.
@@ -4190,8 +4193,9 @@ private
    s" , status " LOG:TEXT+ status LOG:INT+ ;
 
 \ The connection the failed transfer used and whether it opened it, the
-\ reply's HTTP version and status, the body bytes received and when the first
-\ came; for a request never sent, only the id and whether it was new.
+\ reply's HTTP version and status, the body bytes received, the errno a socket
+\ call of its own set, when one did, and when the first byte came; for a
+\ request never sent, only the id and whether it was new.
 : CONNECTION+ ( ^call -- )
    {: c :}
    c RECEIPT {: r :}
@@ -4207,6 +4211,11 @@ private
    r VERSION+
    c CONNECTION-STATUS+
    s" , " LOG:TEXT+ r RECEIPT-RECEIVED @ LOG:INT+ s"  B received" LOG:TEXT+
+   r RECEIPT-OS-ERRNO @ {: e:n :}
+   e 0<> if
+      s" , errno " LOG:TEXT+ e LOG:INT+
+      s"  (" LOG:TEXT+ e FS:ERRNO$ LOG:TEXT+ s" )" LOG:TEXT+
+   then
    r FIRST-BYTE+ ;
 
 : CAUSE+ ( n ^call -- )
@@ -4742,7 +4751,8 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-RESPONSE-STATUS !
    0 r RECEIPT-VERSION !
    0 r RECEIPT-RECEIVED !
-   0 r RECEIPT-FIRST-BYTE ! ;
+   0 r RECEIPT-FIRST-BYTE !
+   0 r RECEIPT-OS-ERRNO ! ;
 
 \ A send's or a replay's receipt: nothing replayed, failed, still to report,
 \ failing its key, asked to wait, ended or connected yet.

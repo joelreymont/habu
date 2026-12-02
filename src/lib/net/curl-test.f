@@ -2000,6 +2000,44 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-CODE @ CURL:>CODE CURL:LOCAL? TFALSE ;
 
 
+\ libcurl resolves localhost itself, as ::1 and then 127.0.0.1; the listeners
+\ here are on 127.0.0.1 only, so ::1 is refused first.
+: LOCALHOST-READY ( n -- CURL:handle ) {: port:n :}
+   OPEN-HANDLE {: subject:CURL:handle :}
+   SB-RESET
+   s" http://localhost:" SB-APPEND
+   port FMT:SB-U
+   s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK
+   subject ;
+
+
+\ libcurl keeps its errno across a handle's transfers and never clears it.
+: TEST-OS-ERRNO ( -- )
+   SILENT-PORT @ LOCALHOST-READY {: silent:CURL:handle :}
+   silent STALL-MS >MS CURL:TIMEOUT! EXPECT-OK
+   silent BODY-CAP >LEN FETCH
+   s" a timeout after ::1 refused and 127.0.0.1 connected names no errno" T-LABEL
+   LAST-CODE @ 28 T=
+   silent CURL:OS-ERRNO 0 T=
+   silent CURL:CLEANUP
+   s" a free loopback port is found and closed again" T-LABEL
+   CLOSED-LISTENER CLOSED-PORT LISTEN-LOOPBACK TTRUE
+   CLOSED-LISTENER @ TCP4:>LISTENER
+   TCP4:CLOSE-LISTENER SERVER-STATUS
+   CLOSED-PORT @ LOCALHOST-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" localhost refused at every address names errno 111" T-LABEL
+   LAST-CODE @ 7 T=
+   subject CURL:OS-ERRNO 111 T=
+   subject FILE-URL$ CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" a later transfer on the handle that makes no socket names no errno" T-LABEL
+   LAST-CODE @ 1 T=
+   subject CURL:OS-ERRNO 0 T=
+   subject CURL:CLEANUP ;
+
+
 : TEST-MALFORMED ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" http://[" CURL:URL! EXPECT-OK
@@ -4151,6 +4189,7 @@ public
    TEST-CUT-HEAD
    TEST-CR-END
    TEST-REJECTED
+   TEST-OS-ERRNO
    TEST-MALFORMED
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS

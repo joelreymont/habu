@@ -197,6 +197,7 @@ INFO-LONG 46 + constant INFO-VERSION      \ CURLINFO_HTTP_VERSION
 INFO-OFF 8 + constant INFO-RECEIVED       \ CURLINFO_SIZE_DOWNLOAD_T
 INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
 INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
+INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -416,6 +417,8 @@ CAST: >BYTES ( n -- ^u8 )
 \ One record per CURL*, lasting exactly as long. S.VALID: 0 none, VALID-WHOLE a
 \ response's headers, VALID-EARLY a stream's, published once its body began.
 \ S.REFUSED: 1 once the check refused an address in the current transfer.
+\ S.ERRNO-MARK: libcurl's OS errno as the transfer began, last made a
+\ socket or was about to send its request; S.ERRNO: its own, as it ended.
 0 constant S.LIST
 8 constant S.RESPONSE
 16 constant S.LENGTH
@@ -423,7 +426,9 @@ CAST: >BYTES ( n -- ^u8 )
 32 constant S.ENDED
 40 constant S.REFUSED
 48 constant S.CONNECTION
-7 constant STATE-CELLS
+56 constant S.ERRNO
+64 constant S.ERRNO-MARK
+9 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -465,11 +470,30 @@ CAST: >BYTES ( n -- ^u8 )
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 
+: ERRNO-NOW ( n -- n ) {: easy:n :}
+   INFO-CELL CELL-CLEAR
+   easy INFO-OS-ERRNO INFO-CELL GETINFO-CELL
+   CURLE-OK = if INFO-CELL LE:U64@ else 0 then ;
+
+: ERRNO-MARK ( n -- ) {: easy:n :}
+   easy ERRNO-NOW easy STATE-GET S.ERRNO-MARK STATE-FIELD LE:U64! ;
+
+\ libcurl overwrites its errno on each failing socket call and never clears
+\ it; it answers CURLE_COULDNT_CONNECT only after its last address's connect
+\ failed, so that errno is the transfer's own even when equal to the mark.
+: ERRNO-SETTLE ( n n -- ) {: rc:n easy:n :}
+   easy STATE-GET {: state:n :}
+   easy ERRNO-NOW {: errno:n :}
+   rc CURLE-COULDNT-CONNECT =
+   errno state S.ERRNO-MARK STATE-FIELD LE:U64@ <> or if errno else 0 then
+   state S.ERRNO STATE-FIELD LE:U64! ;
+
 : CONNECTION-READ ( n -- ) {: easy:n :}
    INFO-CELL CELL-CLEAR
    easy INFO-CONNECTION INFO-CELL GETINFO-CELL
    CURLE-OK = if INFO-CELL LE:U64@ else -1 then
-   easy STATE-GET STATE-CONNECTION! ;
+   easy STATE-GET STATE-CONNECTION!
+   easy ERRNO-MARK ;
 
 
 \ What a transfer about to start keeps of the handle's last one: nothing.
@@ -477,7 +501,8 @@ CAST: >BYTES ( n -- ^u8 )
    state STATE-CLEAR-RESPONSE
    0 state S.ENDED STATE-FIELD LE:U64!
    0 state STATE-REFUSED!
-   -1 state STATE-CONNECTION! ;
+   -1 state STATE-CONNECTION!
+   0 state S.ERRNO STATE-FIELD LE:U64! ;
 
 
 \ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected;
@@ -1748,6 +1773,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MSG-BUF MSG.EASY + LE:U64@ {: easy:n :}
    MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
+   rc easy ERRNO-SETTLE
    dup REC R.PRIVATE @ rc REFUSED-RC FINISH ;
 
 
@@ -2240,6 +2266,7 @@ private
    easy START-CLAIM {: idx:n :}
    easy STATE-GET {: state:n :}
    state STATE-BEGIN
+   easy ERRNO-MARK
    idx easy mode REC-FILL
    state idx REC R.PRIVATE !
    idx REC-HBUF-CELL idx REC-HLEN-CELL STREAM-OPEN dup 0= if
@@ -2527,6 +2554,14 @@ public
 \ or connected none.
 : CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
 
+\ The errno the idle handle's last transfer's own failing socket call
+\ set, 0 when none did.
+: OS-ERRNO ( handle -- n )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ ;
+
 \ The request bytes an idle handle's last transfer sent, 0 when it sent
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot
 \ tell.
@@ -2559,7 +2594,9 @@ private
       drop CURLE-OUT-OF-MEMORY FETCH-FAILED exit
    then
    {: headers:n :}
-   easy STATE-GET easy r headers TRANSFER REFUSED-RC {: rc:n :}
+   easy r headers TRANSFER {: code:n :}
+   code easy ERRNO-SETTLE
+   easy STATE-GET code REFUSED-RC {: rc:n :}
    easy STATE-GET ENDED-NOW
    headers HBUF-CELL HLEN-CELL STREAM-TAKE {: captured:n capturedu:n headrc:n :}
    easy DATA-CLEAR {: clear-rc:n :}
@@ -2586,6 +2623,7 @@ public
    limit LEN>N 0 AT-LEAST
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET STATE-BEGIN
+   easy ERRNO-MARK
    REC-BYTES MEM:BYTES-ALLOC-LEN
    [: drop CELL-VIEW easy limit LEN>N v PERFORM-IN ;] MEM:WITH-BYTES ;
 
