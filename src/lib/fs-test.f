@@ -217,8 +217,7 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    FS-TEST-OUT pathu >str data FS:WRITE-ALL
    pathu ;
 
-\ Each child file is registered for removal at exit. The two walk trees the
-\ concurrent rows own are not: FS-TEST-CLEANUP removes them by hand.
+\ Each child file is registered for removal at exit.
 : FS-TEST-WRITE-CHILD ( str str str -- )
    FS-TEST-WRITE-PLAIN FS-TEST-OUT swap >str FS:CLEANUP+ ;
 
@@ -229,8 +228,8 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    FS-TEST-ROOT-GIT FS-TEST-MAKE-REGISTERED-DIR ;
 
 : FS-TEST-MAKE-WALK-TREES ( -- )
-   FS-TEST-WA FS:MAKE-DIR
-   FS-TEST-WB FS:MAKE-DIR
+   FS-TEST-WA FS:MAKE-DIR  FS-TEST-WA FS:CLEANUP-TREE+
+   FS-TEST-WB FS:MAKE-DIR  FS-TEST-WB FS:CLEANUP-TREE+
    FS-TEST-WB-SUB FS:MAKE-DIR ;
 
 : FS-TEST-WRITE-WALK-FILES ( -- )
@@ -751,8 +750,6 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
    s" fs-test: failures" EXIT-STATUS:FAILURE die ;
 
 : FS-TEST-CLEANUP ( -- )
-   FS-TEST-WA FS:REMOVE-TREE
-   FS-TEST-WB FS:REMOVE-TREE
    FS:CLEANUP-RUN
    FS-TEST-BASE FS:EXISTS? FS-TEST-FALSE ;
 
