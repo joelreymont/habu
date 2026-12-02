@@ -86,6 +86,15 @@ package SPARQL
    {: query:str arena:^ :}
    [: query arena PARSE-IN drop ;] catch HEAVY-OK? ;
 
+\ A query's constants are named in the order they first appear, each once.
+: TEST-NAME-ORDER ( ^ARENA:arena -- )
+   {: arena:^ :}
+   s" names in order" T-LABEL
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
+   s\" SELECT * WHERE { <urn:c> <urn:b> ?x . ?x <urn:a> \"d\" . ?x <urn:b> <urn:e> }"
+   arena PARSE-IN [: got VEC:APPEND s"  " got VEC:APPEND ;] TERM-NAMES
+   got VEC:BYTES s" urn:c urn:b urn:a http://www.w3.org/2001/XMLSchema#string d urn:e " T$= ;
+
 \ The zen: predicates of the store's key set, in its order: their bytes
 \ in names, each one's end in ends.
 : HEAVY-NAME ( JSON:value ^VEC:vector<u8> ^VEC:vector<n> -- )
@@ -1098,6 +1107,7 @@ package SPARQL
    al 0 [type] u8 VEC:NEW {: names:^ :}
    al 0 [type] n VEC:NEW {: ends:^ :}
    store names ends HEAVY-NAMES
+   [: TEST-NAME-ORDER ;] ARENA:WITH
    store sql TEST-ONE-SCAN
    store sql TEST-ROOT-SCANS
    store sql TEST-CONSTANT-SCANS

@@ -536,6 +536,11 @@ private
    {: state :}
    state T-IRI s" an IRI in <...>" [: PROLOGUE-NEXT? ;] REQUIRE-KIND ;
 
+\ The declared IRI as a node in no table: the table's terms are the
+\ constants named to the host.
+: DECLARED-NODE ( ^syntax -- n )
+   {: state :} state N-IRI state IRI-PARTS 0 s" " NEW-TERM ;
+
 : READ-PREFIX ( ^syntax -- )
    {: state :}
    state T-NAME s" a prefix such as ex:"
@@ -552,8 +557,7 @@ private
          s" remove this declaration" REJECT
    then
    state NEXT-TOKEN state DECLARED-IRI
-   \ In no table: the table's terms are the constants named to the host.
-   state N-IRI state IRI-PARTS 0 s" " NEW-TERM {: iri:n :}
+   state DECLARED-NODE {: iri:n :}
    state NEXT-TOKEN
    state N-PREFIX name TEXT-NODE {: prefix:n :}
    state prefix iri NODE-VALUE!
@@ -575,8 +579,7 @@ private
    state DECLARED-IRI
    state SYNTAX-DECLARED-BASE @ 0= if state BASE-SCHEME then
    state TOKEN$ str> 2 - swap 1+ swap >str {: written:str :}
-   \ In no table, as a PREFIX's IRI.
-   state N-IRI state IRI-PARTS 0 s" " NEW-TERM {: iri:n :}
+   state DECLARED-NODE {: iri:n :}
    state NEXT-TOKEN state iri written DECLARE-BASE ;
 
 : PROLOGUE ( ^syntax -- )

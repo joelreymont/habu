@@ -3,6 +3,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
@@ -86,15 +87,23 @@ private
    {: plan node:n :}
    plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
 
-\ Runs the quotation on each IRI and literal node of the query.
+\ Runs the quotation on each IRI and literal node of the query in node
+\ order, the order the constants first appear; the slots are in hash order.
 : EACH-TERM ( ^syntax [ n -- ] -- )
    {: state each :}
    state SYNTAX-INTERNS {: table:^ :}
    table INTERNS-SLOTS @ {: slots :}
    slots NULL-PTR = if exit then
+   state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
+   state SYNTAX-WORK @ ARENA:ALLOCATOR nodes 7 + 3 rshift ALLOC:BYTES drop
+   {: seen :}
    table INTERNS-MASK @ 1+ 0 ?do
       slots i INTERN-SLOT LE:U32@ {: node:n :}
-      node 0<> if node each execute then
+      seen node 3 rshift + {: at :}
+      at c@ 1 node 7 and lshift or at c!
+   loop
+   nodes 1 ?do
+      seen i 3 rshift + c@ i 7 and rshift 1 and 0<> if i each execute then
    loop ;
 
 \ Runs the quotation on each constant's name (TERM-NAME), valid until the
