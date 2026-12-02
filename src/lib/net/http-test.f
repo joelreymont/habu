@@ -1652,6 +1652,12 @@ variable V6-TARGET
 : HEX-DIGIT+ ( -- )
    16 PROP:RND% HEX+ ;
 
+: MORE-HEX+ ( n n n -- )
+   {: done:n most:n odds:n :}
+   done begin dup most <  odds PROP:MORE?  and while
+      HEX-DIGIT+ 1+
+   repeat drop ;
+
 : DECIMAL+ ( n -- )
    {: u:n :}
    u 9 > if u 10 / RECURSE then
@@ -1721,7 +1727,7 @@ variable V6-TARGET
 
 : FUTURE+ ( -- )
    s" vV" PICK+
-   ODD? 0= if 3 PROP:RND% 1+ 0 ?do HEX-DIGIT+ loop then
+   ODD? 0= if HEX-DIGIT+  1 3 3 MORE-HEX+ then
    ODD? 0= if [char] . PROP:BUF-C+ then
    ODD? 0= if FUTURE-BYTE+ then
    begin 4 PROP:MORE? while FUTURE-BYTE+ repeat ;
@@ -1984,20 +1990,19 @@ variable V6-TARGET
 
 \ No significant digit, one to three, or seven to eighteen: a size is at most
 \ $FFF or past the body cap.
-: DIGIT-COUNT ( -- n )
+: SIGNIFICANT+ ( -- )
    4 PROP:RND% {: kind:n :}
-   kind 2 < if 3 PROP:RND% 1+ exit then
-   kind 2 = if 12 PROP:RND% 7 + exit then
-   0 ;
+   kind 2 > if exit then
+   15 PROP:RND% 1+ HEX+
+   kind 2 < if 1 3 3 MORE-HEX+ exit then
+   6 0 do HEX-DIGIT+ loop  7 18 8 MORE-HEX+ ;
 
 \ Leading zeros and the significant digits, then blanks, an extension or stray
 \ bytes; a stray byte may come first.
 : SIZE-LINE+ ( -- )
    ODD? if TAIL-BYTE+ then
    begin 4 PROP:RND% 3 = while [char] 0 PROP:BUF-C+ repeat
-   DIGIT-COUNT {: digits:n :}
-   digits 0 > if 15 PROP:RND% 1+ HEX+ then
-   digits 1 > if digits 1- 0 ?do HEX-DIGIT+ loop then
+   SIGNIFICANT+
    begin 3 PROP:MORE? while TAIL-BYTE+ repeat ;
 
 : HEX-VALUE ( n -- n )

@@ -640,7 +640,7 @@ generates: FAULT ( -- n )
 -2602 s" reading the clock failed" ERROR:FAULT E-TIME-CLOCK
 -2603 s" a time zone name the host's database does not hold, or a malformed zone file" ERROR:CODE E-ZONE
 -2700 s" a property test's seed or run count is out of range" ERROR:CODE E-PROP-SEED
--2701 s" a property generator was given a bound below 1, or a byte or digit out of range, or a range whose low end is above its high end" ERROR:CODE E-PROP-GENERATOR
+-2701 s" a property generator was given a bound below 1, a byte or digit out of range, or a range that is empty or holds more values than a cell counts" ERROR:CODE E-PROP-GENERATOR
 -2703 s" a generated value does not fit the property test's buffer" ERROR:CODE E-PROP-CAPACITY
 -2800 s" a build input's digest is malformed or does not match, or the target is not one the build knows" ERROR:CODE E-BUILD-SOURCE
 -2801 s" a tool the build runs is not installed where the build looks for it" ERROR:FAULT E-BUILD-COMMAND

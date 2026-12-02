@@ -77,7 +77,8 @@ TYPED-VARIABLE FOLD-RUN PROP:config
 \ Text of up to 15 chunks folds to FOLDED-BYTES bytes, matches its fold under
 \ CASEFOLD= and folds to itself again.
 : FOLD-OK? ( -- bool )
-   PROP:BUF-RESET 16 RND% 0 ?do CHUNK$ BUF+ loop
+   PROP:BUF-RESET
+   0 begin dup 15 <  11 MORE?  and while CHUNK$ BUF+ 1+ repeat drop
    s" text [" NOTE  BUF$ NOTE  s" ]; " NOTE
    BUF$ OUTPUT CAPACITY UNICODE:FOLD {: size:n :}
    OUTPUT size >str {: folded:str :}

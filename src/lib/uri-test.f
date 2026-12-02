@@ -523,7 +523,9 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : DRAW-PLAIN ( -- )
    PLAIN @ 0 VEC:RESIZE
-   MOST-PLAIN PROP:RND% 0 ?do 256 PROP:RND% PLAIN @ VEC:PUSH c! loop ;
+   begin PLAIN @ VEC:COUNT MOST-PLAIN <  40 PROP:MORE?  and while
+      256 PROP:RND% PLAIN @ VEC:PUSH c!
+   repeat ;
 
 \ An upper-case hex digit's value, or -1.
 : HEX-VALUE ( n -- n )

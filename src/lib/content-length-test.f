@@ -153,7 +153,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : GROW? ( n -- bool )
    {: odds:n :}
-   STREAM-U @ STREAM-SOFT < if odds PROP:RND% 0<> else false then ;
+   STREAM-U @ STREAM-SOFT < if odds PROP:MORE? else false then ;
 
 \ Rarely true, so most elements are well formed.
 : ODD? ( -- bool )

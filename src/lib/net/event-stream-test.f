@@ -5,6 +5,7 @@ require src/lib/test/assert.f
 require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/property.f
+require src/lib/sort.f
 require src/lib/vector.f
 require src/lib/net/event-stream.f
 
@@ -150,15 +151,14 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    then
    kind kind FIELD+ MODEL-FIELD  false END+ ;
 
-\ Draws a list of cuts into the part from start to TEXT's end, ascending from
-\ start, so a piece may be empty or hold no terminator.
+\ Draws a list of cuts, each anywhere in the part from start to TEXT's end,
+\ so a piece may be empty or hold no terminator.
 : CUT+ ( n -- )
    {: start:n :}
-   TEXT @ VEC:COUNT {: end:n :}
-   start begin 3 PROP:MORE? while
-      {: from:n :}
-      end from - 1+ PROP:RND% from +  dup CUTS @ VEC:PUSH !
-   repeat drop ;
+   begin 3 PROP:MORE? while
+      TEXT @ VEC:COUNT start - 1+ PROP:RND% start +
+      CUTS @ VEC:PUSH !
+   repeat ;
 
 : LINE+ ( -- )
    TEXT @ VEC:COUNT  LINE-BODY+  CUT+ ;
@@ -191,6 +191,7 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
 
 : FEED-OK? ( -- bool )
    STREAM NOTE-STREAM
+   CUTS @ 0 VEC:AT  CUTS @ VEC:COUNT  [: < ;] SORT:SORT!
    A-OPEN {: d:SSE:decoder :}
    [: d FEED-CUTS  d SSE:FINISH ;] [: d SSE:CLOSE ;] finally
    GOT @ VEC:BYTES WANT @ VEC:BYTES s" events" PROP:AGREE$ true ;

@@ -322,7 +322,6 @@ private
 : CASE-FAILED ( -- )
    REASON VEC:BYTES E-CASE-FAILED REASON:THROW ;
 
-\ Appends the text in quotes, a quote inside written \x22.
 : QUOTED+ ( str -- ) {: s:str :}
    QUOTE REASON VEC:PUSH c!
    0 s STR:LEN 0 ?do
@@ -350,8 +349,7 @@ private
 
 public
 
-\ Adds the text, its controls and invalid bytes escaped, to the note that
-\ names the running case in a failure's report.
+\ Adds the text to the note that names the running case in a failure's report.
 : NOTE ( str -- )
    NOTED UNICODE-VISIBLE:APPEND ;
 
@@ -509,7 +507,7 @@ private
    type s"  state between runs" type cr ;
 
 \ The seed is the LCG's state when the failing case began, so a CHECK from it
-\ fails at case 1.
+\ draws that case first.
 : REPORT ( n n n bool -- )
    {: seed:n at:n count:n held:bool :}
    s" prop: case " type at 1+ FMT:.INT s"  of " type count FMT:.INT

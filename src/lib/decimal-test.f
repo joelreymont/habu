@@ -283,6 +283,9 @@ create LONG-SRC 1048600 allot
 60 constant MOST-COLUMNS
 40 constant MOST-SCALE
 
+: COLUMN-MORE? ( ^VEC:vector<u8> -- bool )
+   VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and ;
+
 \ Digit columns, least significant first.
 TYPED-VARIABLE A ^VEC:vector<u8>
 TYPED-VARIABLE B ^VEC:vector<u8>
@@ -354,7 +357,7 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 : SUM-COLUMNS ( -- )
    A @ EMPTY  B @ EMPTY  R @ EMPTY
    ZEROED ENDED ZEROED ENDED {: za:n ha:n zb:n hb:n :}
-   0 begin A @ VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+   0 begin A @ COLUMN-MORE? while
       za ha DIGIT-IN  zb hb DIGIT-IN  SUM-COLUMN
    repeat
    dup 0<> if 0 0 SUM-COLUMN then drop ;
@@ -393,7 +396,7 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 
 : DRAW-NUMBER ( -- n bool )
    A @ EMPTY
-   begin A @ VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+   begin A @ COLUMN-MORE? while
       DIGIT A @ PUT
    repeat
    MOST-SCALE PROP:RND%  2 PROP:RND% 0<> ;
@@ -496,7 +499,7 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 : DRAW-COLUMNS ( ^VEC:vector<u8> -- )
    {: v:^ :}
    v EMPTY
-   begin v VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+   begin v COLUMN-MORE? while
       DIGIT v PUT
    repeat ;
 
@@ -648,13 +651,15 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    16 PROP:RND% 15 = {: edge:bool :}
    edge if 95 Y$ @ PUT then  edge ;
 
-\ n digits, underscores between and around them in the underscored text;
-\ true when two underscores meet, and true when one ends the run.
-: RUN+ ( n -- bool bool )
-   {: len:n :}
-   len 0= if false false exit then
+\ Up to most digits, underscores between and around them in the underscored
+\ text; true when two underscores meet, and true when one ends the run.
+: RUN+ ( n n -- bool bool )
+   {: most:n odds:n :}
+   most 0 >  odds PROP:MORE?  and 0= if false false exit then
    EDGE+  DIGIT 48 + BOTH+
-   false  len 1 ?do GAP+ or  DIGIT 48 + BOTH+ loop
+   false 1 begin dup most <  odds PROP:MORE?  and while
+      swap GAP+ or  DIGIT 48 + BOTH+  swap 1+
+   repeat drop
    EDGE+ rot or ;
 
 : OR2 ( bool bool bool bool -- bool bool )
@@ -668,19 +673,19 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 \ A point and decimals when drawn: RUN+'s flags and true.
 : POINT+ ( -- bool bool bool )
    2 PROP:RND% 0= if false false false exit then
-   46 BOTH+  10 PROP:RND% RUN+ true ;
+   46 BOTH+  9 7 RUN+ true ;
 
 \ An exponent when drawn: RUN+'s flags and true.
 : POWER+ ( -- bool bool bool )
    2 PROP:RND% 0= if false false false exit then
    2 PROP:RND% 0= if 101 else 69 then BOTH+
-   SIGN+  4 PROP:RND% RUN+ true ;
+   SIGN+  3 3 RUN+ true ;
 
 \ X$ a text SET may read, Y$ it with underscores; RUN+'s flags over its
 \ runs, and true when it has no point and no exponent.
 : SPELLING ( -- bool bool bool )
    X$ @ EMPTY  Y$ @ EMPTY  SIGN+
-   23 PROP:RND% RUN+
+   22 15 RUN+
    POINT+ {: point:bool :} OR2
    POWER+ {: power:bool :} OR2
    point power or 0= ;
