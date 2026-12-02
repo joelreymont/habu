@@ -2396,10 +2396,11 @@ PTX-BARRIER-DEFAULT
    REPEAT ;
 
 
-: T-RES ( n -- n )
-   COMPRESS? 0= IF T-RES-WALK EXIT THEN
-   dup T-RES-WALK {: root:n :}
-   root T-COMPRESS
+: T-RES ( n -- n ) {: v:n :}
+   v TV-NEXT? 0= IF EXIT THEN
+   TV-NEXT? 0= IF EXIT THEN
+   T-RES-WALK {: root:n :}
+   COMPRESS? IF v root T-COMPRESS THEN
    root ;
 
 
@@ -2423,10 +2424,11 @@ PTX-BARRIER-DEFAULT
    REPEAT ;
 
 
-: R-RES ( n -- n )
-   COMPRESS? 0= IF R-RES-WALK EXIT THEN
-   dup R-RES-WALK {: root:n :}
-   root R-COMPRESS
+: R-RES ( n -- n ) {: v:n :}
+   v RV-NEXT? 0= IF EXIT THEN
+   RV-NEXT? 0= IF EXIT THEN
+   R-RES-WALK {: root:n :}
+   COMPRESS? IF v root R-COMPRESS THEN
    root ;
 
 
