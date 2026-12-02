@@ -144,16 +144,17 @@ export function sceneTree(onControl) {
       const nextToggles = new Map();
       const nextOpens = new Map();
       const nextParents = new Map();
-      const build = (parent) => {
+      const build = (parent, depth) => {
         const list = document.createElement("ul");
         for (const row of children.get(parent)) {
           const item = document.createElement("li");
           const line = document.createElement("div");
           line.className = row.dim ? "tree-row dim" : "tree-row";
+          line.style.setProperty("--depth", depth);
           const descendants = children.get(row.key);
           nextParents.set(row.key, parent);
           if (descendants.length || row.more) {
-            const branch = build(row.key);
+            const branch = build(row.key, depth + 1);
             const open = known.get(row.key) ?? row.open ?? descendants.length > 0;
             const [button, expand] = toggle(row, descendants, branch, open);
             nextToggles.set(row.key, button);
@@ -168,7 +169,9 @@ export function sceneTree(onControl) {
           }
           const button = document.createElement("button");
           button.type = "button";
+          button.className = "tree-label";
           button.textContent = row.label;
+          button.title = row.label;
           button.addEventListener("click", () => onControl(row.key, false));
           line.append(button);
           nextButtons.set(row.key, button);
@@ -176,7 +179,7 @@ export function sceneTree(onControl) {
         }
         return list;
       };
-      tree.replaceChildren(build(0));
+      tree.replaceChildren(build(0, 0));
       buttons = nextButtons;
       toggles = nextToggles;
       opens = nextOpens;

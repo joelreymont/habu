@@ -1,7 +1,7 @@
 <style>
 html, body { height: 100%; }
 body { margin: 0; display: flex; font: 14px system-ui, sans-serif; }
-#side { flex: 0 0 240px; min-height: 0; overflow: auto; border-right: 1px solid #ddd; }
+#side { flex: 0 0 240px; min-height: 0; overflow: hidden auto; border-right: 1px solid #ddd; }
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* #viewport clips a zoomed image (page.js). */
 #viewport { position: relative; flex: 1; min-height: 200px; overflow: hidden; }
@@ -14,10 +14,16 @@ canvas:focus-visible { outline: 2px solid #1168b6; outline-offset: -2px; }
 .label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
   font: 600 12px/1.3 system-ui, sans-serif; color: #fff; background: rgb(24 24 24 / 0.8); padding: 1px 5px;
   border-radius: 3px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7); }
-#tree ul { list-style: none; margin: 0; padding-left: 16px; }
-#tree > ul { padding-left: 4px; }
-.tree-row { display: flex; align-items: center; min-width: max-content; }
+/* The tree never scrolls sideways (#side). A row is indented 4 px plus 16 px
+   a level from its depth (page.js sets --depth), at most 40% of the tree's
+   width, so a deep row keeps room for its label; the toggle and the spacer
+   keep their size, and the label takes the width left and ends in an
+   ellipsis when cut, its title holding the whole label. */
+#tree ul { list-style: none; margin: 0; padding: 0; }
+.tree-row { display: flex; align-items: center; padding-left: min(4px + var(--depth) * 16px, 40%); }
+.tree-row > * { flex: none; }
 .tree-row button { font: inherit; border: 0; background: none; padding: 3px 5px; text-align: left; cursor: pointer; }
+.tree-row > .tree-label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tree-row button[aria-pressed="true"] { background: #d9eaff; font-weight: 600; }
 .tree-row button:focus-visible { outline: 2px solid #1168b6; }
 .tree-spacer { width: 22px; }
