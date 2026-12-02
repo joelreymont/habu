@@ -665,7 +665,15 @@ TYPED-VARIABLE HELD-ID n
    [: OUTCOME-TAG TAG-FAILED T= DETAIL$ s" d" T$= ;] WITH-RESULT
    s" a failure raised without a DETAIL has an empty one" T-LABEL
    c s" do $$ begin raise exception 'm'; end $$"
-   [: OUTCOME-TAG TAG-FAILED T= DETAIL$ s" " T$= ;] WITH-RESULT
+   [: OUTCOME-TAG TAG-FAILED T= DETAIL$ s" " T$= CONSTRAINT$ s" " T$= ;] WITH-RESULT
+   s" a failure raised with a CONSTRAINT answers its text whole" T-LABEL
+   c s\" do $$ begin raise exception 'm' using constraint = 'a rule''s sentence, longer than the sixty-three bytes of a name'; end $$"
+   [: OUTCOME-TAG TAG-FAILED T=
+      CONSTRAINT$ s" a rule's sentence, longer than the sixty-three bytes of a name" T$= ;] WITH-RESULT
+   s" a declared constraint's failure answers its name" T-LABEL
+   c s" create temp table report_t (x int constraint report_x_positive check (x > 0))" EXEC-OK
+   c s" insert into report_t values (0)"
+   [: OUTCOME-TAG TAG-FAILED T= CONSTRAINT$ s" report_x_positive" T$= ;] WITH-RESULT
    s" a comment-only statement fails with an empty report" T-LABEL
    c s" -- only a comment"
    [: OUTCOME-TAG TAG-FAILED T=
