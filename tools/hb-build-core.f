@@ -153,17 +153,15 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    RTARGET:ARCH@ CTARGET-ARCH:WASM CTARGET-ARCH:EQ ;
 
 : TARGET-WINDOWS? ( RTARGET:resolved-target -- bool )
-   RTARGET:PROFILE@
-   RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC
-   RTARGET-PROFILE--ID:EQ ;
+   RTARGET:OS@ RTARGET-OS:WINDOWS RTARGET-OS:EQ ;
 
 : WASM? ( -- bool ) TARGET @ TARGET-WASM? ;
 
 \ The targets whose programs load the libc, fork and signal libraries.
 : POSIX? ( -- bool )
-   RTARGET-PROFILE--ID:AARCH64-UNKNOWN-LINUX-GNU TARGET?
-   RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN TARGET? or
-   RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU TARGET? or ;
+   TARGET @ RTARGET:OS@ {: os:RTARGET:os :}
+   os RTARGET-OS:LINUX RTARGET-OS:EQ
+   os RTARGET-OS:MACOS RTARGET-OS:EQ or ;
 
 
 : LOAD? ( n -- bool )
@@ -616,11 +614,11 @@ SUM-U 32 + constant HEAD-U
    BETWEEN
    STARTUP
    TARGET @ RTARGET:ARCH@ CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ if
-      TARGET @ RTARGET:IMAGE@ MATCH RTARGET:image
-         elf OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
-         macho OF TARGET @ RTARGET:UNSUPPORTED ENDOF
-         pe OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
-         wasm OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+      TARGET @ RTARGET:OS@ MATCH RTARGET:os
+         linux OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
+         macos OF TARGET @ RTARGET:UNSUPPORTED ENDOF
+         windows OF s" src/os/windows-x86-64/kernel.f" REQUIRE-FILE ENDOF
+         none OF TARGET @ RTARGET:UNSUPPORTED ENDOF
       ;MATCH
       s" src/arch/x86-64/kernel-object.f"
    else s" src/arch/arm64/kernel-object.f" then REQUIRE-FILE

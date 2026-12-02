@@ -29,6 +29,14 @@ ENUM image DERIVE eq
    wasm
 ;ENUM
 
+\ none is Wasm's: its programs run on no OS.
+ENUM os DERIVE eq
+   linux
+   macos
+   windows
+   none
+;ENUM
+
 STRUCTURE resolved-target
    FIELD profile profile-id
    FIELD features CTARGET:features
@@ -62,6 +70,17 @@ private
       x86-64-pc-windows-msvc OF CTARGET-ARCH:X86-64 ENDOF
       wasm32-unknown-unknown OF CTARGET-ARCH:WASM ENDOF
       wasm64-unknown-unknown OF CTARGET-ARCH:WASM ENDOF
+   ;MATCH ;
+
+: PROFILE-OS ( profile-id -- os )
+   MATCH profile-id
+      aarch64-apple-darwin OF RTARGET-OS:MACOS ENDOF
+      aarch64-unknown-linux-gnu OF RTARGET-OS:LINUX ENDOF
+      x86-64-unknown-linux-gnu OF RTARGET-OS:LINUX ENDOF
+      aarch64-pc-windows-msvc OF RTARGET-OS:WINDOWS ENDOF
+      x86-64-pc-windows-msvc OF RTARGET-OS:WINDOWS ENDOF
+      wasm32-unknown-unknown OF RTARGET-OS:NONE ENDOF
+      wasm64-unknown-unknown OF RTARGET-OS:NONE ENDOF
    ;MATCH ;
 
 : PROFILE-PTR ( profile-id -- CTARGET:ptr-width )
@@ -202,6 +221,9 @@ public
 
 : ARCH@ ( resolved-target -- CTARGET:arch )
    PROFILE@ PROFILE-ARCH ;
+
+: OS@ ( resolved-target -- os )
+   PROFILE@ PROFILE-OS ;
 
 \ The file format the target's programs are written in.
 : IMAGE@ ( resolved-target -- image )
