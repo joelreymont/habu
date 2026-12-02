@@ -209,6 +209,41 @@ variable RC
    s" `SOURCE-INPUT:CANON` got `/absent/x`" ERR-HAS
    s" has no directory above it" ERR-HAS ;
 
+\ A canon answers a relative path for the file an unrequired call's search asks
+\ for under the engine root, so it selects nothing and the help climbs by `..`.
+: CANON-UNREQUIRED ( -- )
+   s" far" AT FS:MAKE-DIR
+   s" far/include-rejection-far.f" AT
+   s" : INCLUDE-REJECTION-FAR ( -- n ) 7 ;" FS:WRITE-ALL
+   SB-RESET s" require " SB-APPEND s" far/include-rejection-far.f" AT SB-APPEND
+   SB$ {: mid:str :}
+   s" cases/include-rejection-mid.f" AT mid FS:WRITE-ALL
+   0 PROG-U !
+   s" require include-rejection-mid.f" PLINE
+   s" package INCLUDE-REJECTION-SPELL" PLINE
+   s" private" PLINE
+   s" : ASKED ( str -- str bool ) {: p:str :}" PLINE
+   S\"    p s\q " PROG+ s" far/include-rejection-far.f" AT PROG+
+   S\" \q STR:= if s\q include-rejection-far.f\q 0 0= exit then" PLINE
+   s"    p SOURCE-ROOT:CANON-OS ;" PLINE
+   s" public" PLINE
+   s" : CANON ( -- )" PLINE
+   S\"    s\q " PROG+ s" far" AT PROG+ S\" \q SOURCE-ROOT:ENGINE!" PLINE
+   s"    [: ASKED ;] [: SOURCE-ROOT:READ-OS ;] SOURCE-INPUT:USE ;" PLINE
+   s" ;package" PLINE
+   s" INCLUDE-REJECTION-SPELL:CANON" PLINE
+   s" : INCLUDE-REJECTION-CALL ( -- n ) INCLUDE-REJECTION-FAR ;" PLINE
+   s" canon-unrequired" LOAD-CASE
+   s" an unrequired call is reported with a climb where a supplied canon rejects its search"
+   T-LABEL
+   70 EXITS
+   SB-RESET s" error[E-UNREQUIRED]: `INCLUDE-REJECTION-FAR` is defined in `" SB-APPEND
+   s" far/include-rejection-far.f" AT SB-APPEND  s" `, which `" SB-APPEND
+   s" cases/canon-unrequired.f" AT SB-APPEND  s" ` does not require" SB-APPEND
+   SB$ ERR-HAS
+   SB-RESET s" = help: add `require ../far/include-rejection-far.f` to `" SB-APPEND
+   s" cases/canon-unrequired.f" AT SB-APPEND  96 SB-APPEND-C  SB$ ERR-HAS ;
+
 \ A word that reads another file through the loader's reader while its own file
 \ is loading: that file's frame holds its bytes already, so the read is rejected
 \ before it touches the frame.
@@ -311,7 +346,8 @@ public
 : RUN ( -- )
    T-RESET SETUP
    WITH-REJECTED WITH-NESTED CLOSE-OUTER WITH-REQUIRED POLICY-NESTED REQUIRE-ABSENT CANON-NONE
-   READ-OS-WORD REQUIRE-UNREADABLE LOAD-UNREADABLE-QUOTED REQUIRED-EMPTY SPELLED-LOADERS
+   CANON-UNREQUIRED READ-OS-WORD REQUIRE-UNREADABLE LOAD-UNREADABLE-QUOTED
+   REQUIRED-EMPTY SPELLED-LOADERS
    T-REPORT ;
 
 ;package

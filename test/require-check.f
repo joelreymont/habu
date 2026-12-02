@@ -35,7 +35,9 @@
 \ part's top-level call stays fresh warm while its file is required, and
 \ rejects warm once it is not. A file loads with the require its rejection
 \ suggests, of an engine file whose name its own root holds, of a file whose
-\ path holds blanks and after the file moves its root.
+\ path holds blanks and after the file moves its root, and is told a file
+\ only the working directory holds by its name there, unless the engine root
+\ holds that name.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -622,24 +624,39 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
 : HELP-LINE$ ( CMD:command -- CMD:command str )
    CMD:ERR$ s" help: add `" AFTER s" ` to `" BEFORE ;
 
-: LOAD-IN ( CMD:command str -- CMD:command n )
-   {: f:str :}
-   CMD:RESET  s" --load" CMD:ARG+  f IN-DIR CMD:ARG+
+\ DIR$'s file f loaded in DIR$'s directory w, or the suite's where w is empty.
+: LOAD-FROM ( CMD:command str str -- CMD:command n )
+   {: f:str w:str :}
+   CMD:RESET
+   w STR:LEN 0 > if w IN-DIR CMD:CWD! then
+   s" --load" CMD:ARG+  f IN-DIR CMD:ARG+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
+
+: LOAD-IN ( CMD:command str -- CMD:command n ) s" " LOAD-FROM ;
+
+\ DIR$'s file f of text h and then t, loaded in DIR$'s directory w, is rejected.
+: REJECTED-FROM ( CMD:command str str str str -- CMD:command )
+   {: f:str h:str t:str w:str :}
+   SB-RESET  h SB-APPEND  t SB-APPEND
+   f IN-DIR SB$ FS:WRITE-ALL
+   f w LOAD-FROM EXIT-STATUS:REJECTED T= ;
+
+\ DIR$'s file f of h, the require the last rejection suggests and t loads in
+\ DIR$'s directory w.
+: FOLLOWED-FROM ( CMD:command str str str str -- CMD:command )
+   {: f:str h:str t:str w:str :}
+   SB-RESET  h SB-APPEND  HELP-LINE$ SB-APPEND  s\" \n" SB-APPEND  t SB-APPEND
+   f IN-DIR SB$ FS:WRITE-ALL
+   f w LOAD-FROM {: rc:n :}
+   rc 0<> if CMD:ERR$ type cr then
+   rc 0 T= ;
 
 \ DIR$'s file f of text h and then t is rejected, and loads once the require
 \ suggested stands between them.
 : FOLLOWED-AFTER ( CMD:command str str str -- CMD:command )
    {: f:str h:str t:str :}
-   SB-RESET  h SB-APPEND  t SB-APPEND
-   f IN-DIR SB$ FS:WRITE-ALL
-   f LOAD-IN EXIT-STATUS:REJECTED T=
-   SB-RESET  h SB-APPEND  HELP-LINE$ SB-APPEND  s\" \n" SB-APPEND  t SB-APPEND
-   f IN-DIR SB$ FS:WRITE-ALL
-   f LOAD-IN {: rc:n :}
-   rc 0<> if CMD:ERR$ type cr then
-   rc 0 T= ;
+   f h t s" " REJECTED-FROM  f h t s" " FOLLOWED-FROM ;
 
 \ DIR$'s file f of text t is rejected, and loads after the require suggested.
 : FOLLOWED ( CMD:command str str -- CMD:command )
@@ -683,8 +700,37 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s\" : RQC-LEAF-M ( -- n ) RQC-LEAF ;\n" FOLLOWED-AFTER
    s" shared/app/other.f" LOAD-IN 0 T= ;
 
+\ The children run in DIR$'s rooted/here, the one root that holds the files
+\ the help names: the suite's directory is the tree, hb's engine root.
+: ROOTED-CASE ( CMD:command -- CMD:command )
+   s" and of a file only the working directory holds, after the root moves"
+   T-LABEL
+   s" rooted/here" IN-DIR FS:MAKE-DIRS  s" rooted/aside" IN-DIR FS:MAKE-DIRS
+   s" rooted/here/rqc-rooted-leaf.f" IN-DIR
+   s\" : RQC-ROOTED ( -- n ) 7 ;\n" FS:WRITE-ALL
+   s" rooted/here/rqc-rooted-lib.f" IN-DIR
+   s\" require rqc-rooted-leaf.f\n" FS:WRITE-ALL
+   s" rooted/here/main.f" {: f:str :}
+   s\" require rqc-rooted-lib.f\ns\q ../aside\q SOURCE-ROOT:ROOT!\n" {: h:str :}
+   s\" : RQC-ROOTED-M ( -- n ) RQC-ROOTED ;\n" {: t:str :}
+   s" rooted/here" {: w:str :}
+   f h t w REJECTED-FROM
+   s" = expected: `require rqc-rooted-leaf.f` in" ERR-HAS
+   s" = help: add `require rqc-rooted-leaf.f` to" ERR-HAS
+   f h t w FOLLOWED-FROM
+   s" and not by a name the engine root holds too" T-LABEL
+   s" rooted/here/src/lib" IN-DIR FS:MAKE-DIRS
+   s" rooted/here/src/lib/fs.f" IN-DIR
+   s\" : RQC-ROOTED-FS ( -- n ) 7 ;\n" FS:WRITE-ALL
+   s" rooted/here/rqc-rooted-fs.f" IN-DIR
+   s\" require src/lib/fs.f\n" FS:WRITE-ALL
+   s" rooted/here/fs-main.f" {: g:str :}
+   s\" require rqc-rooted-fs.f\ns\q ../aside\q SOURCE-ROOT:ROOT!\n" {: k:str :}
+   s\" : RQC-ROOTED-FS-M ( -- n ) RQC-ROOTED-FS ;\n" {: u:str :}
+   g k u w REJECTED-FROM  g k u w FOLLOWED-FROM ;
+
 : PATH-CASES ( CMD:command -- CMD:command )
-   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE ;
+   OWN-NAME-CASE  BLANK-CASE  MOVED-CASE  SHARED-CASE  ROOTED-CASE ;
 
 \ check.f --verify-only of the file f: its rc.
 : VERIFY ( CMD:command str -- CMD:command n )

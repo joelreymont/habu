@@ -1548,6 +1548,24 @@ private
    then
    first SEARCH-ROOTS ;
 
+\ Frozen rows count from REQUIRE-BASE, as a require's do; a spelling too long
+\ once resolved, or one a supplied canon answers badly, selects nothing.
+: SELECT-UNDER ( str str -- str bool ) {: r:str s:str :}
+   CURRENT@ {: cur:str :}
+   1 REJECTION:QUIET +!
+   [: r CURRENT!  s REQUEST!  REQUIRE-BASE @ SEARCH-ROOTS ;]
+   catch {: rc:n :}
+   -1 REJECTION:QUIET +!
+   cur CURRENT!
+   rc 0= if nip exit then
+   drop drop drop
+   rc E-PATH-RANGE =  rc EXIT-STATUS:REJECTED =  or
+   0= if rc throw then
+   NULL$ INCLUDE-FALSE ;
+
+: SELECTED-INSTALL ( -- ) [: SELECT-UNDER ;] is REQUIRES:SELECTED ;
+SELECTED-INSTALL
+
 \ The source token an open that fails stands at: LOAD-RUN binds its caller's
 \ request token, empty for one no frame holds; RUN-PROGRAM, WITH-BYTES and
 \ WITH-SUPPLIED bind it empty. Each binds it for its load and puts the

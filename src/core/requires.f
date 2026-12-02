@@ -28,8 +28,11 @@
 \ a directory above both and, read under the root the reader's next require
 \ resolves under, still names that file, as one a SOURCE-ROOT:WITH body made
 \ under another root does not; else by its path from the root the reader's next
-\ require resolves under, through `..` where it is not below it, or by its
-\ canonical path where the reader has no root. `require` reads one
+\ require resolves under, through `..` where it is not below it, unless, for the
+\ engine root, else the working directory, that root lies outside it and the
+\ loader's search for its path below it, from that root, selects that file: a
+\ climb from a root inside it stays inside it and holds wherever it moves; or
+\ by its canonical path where the reader has no root. `require` reads one
 \ token, so a path with a blank is spelled for `required`.
 \
 \ The edges, (requirer, required) pairs, are an open-addressed set of cells
@@ -227,14 +230,20 @@ private
 
 : CWD$ ( -- str ) CWD-BYTES @ BYTE-VIEW  CWD-LEN @ @ >str ;
 
+\ Path t past directory d, or nothing where t is not below d.
+: BELOW$ ( str str -- str ) {: t:str d:str :}
+   d STR:LEN 0= if s" " exit then
+   t d SHARED {: k:n :}
+   d k UPS 0 > if s" " exit then
+   t k PAST ;
+
 \ The name a record gives file id.
 : NAME$ ( n -- str ) {: id:n :}
    id PATH$ {: p:str :}
-   CWD$ {: d:str :}
-   p PORTABLE?  d STR:LEN 0=  or if p exit then
-   p d SHARED {: k:n :}
-   d k UPS 0 > if p exit then
-   p k PAST ;
+   p PORTABLE? if p exit then
+   p CWD$ BELOW$ {: b:str :}
+   b STR:LEN 0= if p exit then
+   b ;
 
 : ENGINE$ ( -- str )
    ENGINE-LEN @ @ {: u:n :}
@@ -347,7 +356,39 @@ create NAMED-BUF PATH-CAP 1 + SCRATCH-ALLOT
    h 0= if t k PAST exit then
    s STR:DATA h 1 - >str  t k PAST  UNDER ;
 
-\ The path by which file from requires file to: `..` n times, then the rest.
+public
+
+\ The loader's search, loaded later: the file a require of spelling s under root
+\ r selects, and whether one was, until the loader next resolves a path.
+defer SELECTED ( str str -- str bool )
+
+private
+
+\ Whether a require of spelling s, made under root r, selects file t.
+: FINDS? ( str str str -- bool ) {: t:str s:str r:str :}
+   r s SELECTED {: f:str found:bool :}
+   found  f t STR:=  and ;
+
+\ Whether directory r is directory d or below it.
+: WITHIN? ( str str -- bool ) {: r:str d:str :}
+   r d STR:=  r d BELOW$ STR:LEN 0 >  or ;
+
+\ Path t past directory d, where root r lies outside d and a require of that
+\ spelling under r finds t; nothing otherwise.
+: LATER-IN$ ( str str str -- str ) {: t:str d:str r:str :}
+   r d WITHIN? if s" " exit then
+   t d BELOW$ {: b:str :}
+   b STR:LEN 0= if b exit then
+   t b r FINDS? if b exit then
+   s" " ;
+
+: LATER$ ( str str -- str ) {: t:str r:str :}
+   t ENGINE$ r LATER-IN$ {: e:str :}
+   e STR:LEN 0 > if e exit then
+   t CWD$ r LATER-IN$ ;
+
+\ The path by which file from requires file to: `..` n times, then the rest;
+\ where n is not 0, LATER$'s spelling of to, where it has one.
 : SPELLED ( n n -- n str ) {: to:n from:n :}
    to PATH$ {: t:str :}
    t from ALIKE {: s:str :}
@@ -357,7 +398,10 @@ create NAMED-BUF PATH-CAP 1 + SCRATCH-ALLOT
    t r FROM-ROOT {: p:str :}
    p PORTABLE? if 0 p exit then
    p r SHARED {: k:n :}
-   r k UPS  p k PAST ;
+   r k UPS {: ups:n :}
+   ups 0 > if p r LATER$ else s" " then {: l:str :}
+   l STR:LEN 0 > if 0 l exit then
+   ups  p k PAST ;
 
 : BLANK? ( str -- bool ) {: s:str :}
    s STR:LEN 0 ?do
@@ -379,8 +423,8 @@ create NAMED-BUF PATH-CAP 1 + SCRATCH-ALLOT
       dup 34 = if drop 113 then REJECTION:EMIT1
    loop ;
 
-: REQUIRE-LINE ( n n -- )
-   SPELLED {: ups:n s:str :}
+\ Writes the require of SPELLED's answer: n `..`, then s.
+: REQUIRE-LINE ( n str -- ) {: ups:n s:str :}
    96 REJECTION:EMIT1
    s BLANK? if
       s\" s\\\q " REJECTION:EMIT-STR  ups EMIT-UPS  s EMIT-ESCAPED
@@ -396,17 +440,20 @@ create NAMED-BUF PATH-CAP 1 + SCRATCH-ALLOT
    READING @ {: cur:n :}
    id NAME$ {: d:str :}
    cur NAME$ {: f:str :}
+   \ Spelled before OPEN, as SPELLED's search may build a record; the REJECTION
+   \ words after it move neither the path rows nor UNDER's bytes it is in.
+   id cur SPELLED {: ups:n s:str :}
    s" E-UNREQUIRED" REJECTION:OPEN
    t TICKS  s"  is defined in " REJECTION:EMIT-STR  d TICKS
    s" , which " REJECTION:EMIT-STR  f TICKS
    s"  does not require" REJECTION:EMIT-STR
    t REJECTION:AT  s" defined in " REJECTION:EMIT-STR  d TICKS
    s" expected" REJECTION:NOTE
-   id cur REQUIRE-LINE  s"  in " REJECTION:EMIT-STR  f TICKS
+   ups s REQUIRE-LINE  s"  in " REJECTION:EMIT-STR  f TICKS
    s" found" REJECTION:NOTE
    s" no such require; one made by another file does not count" REJECTION:EMIT-STR
    REJECTION:HELP
-   s" add " REJECTION:EMIT-STR  id cur REQUIRE-LINE
+   s" add " REJECTION:EMIT-STR  ups s REQUIRE-LINE
    s"  to " REJECTION:EMIT-STR  f TICKS
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
