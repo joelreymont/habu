@@ -1,0 +1,13 @@
+# Slim zone files whose transitions stop where the footer's rule takes
+# over: built with `zic -b slim -d . slim.zi` in this directory.
+# Rule	NAME	FROM	TO	-	IN	ON	AT	SAVE	LETTER
+Rule	EU	1981	max	-	Mar	lastSun	1:00u	1:00	S
+Rule	EU	1996	max	-	Oct	lastSun	1:00u	0	-
+Rule	AN	2008	max	-	Apr	Sun>=1	2:00s	0	S
+Rule	AN	2008	max	-	Oct	Sun>=1	2:00s	1:00	D
+Rule	IR	2008	max	-	Mar	21	24:00	1:00	-
+Rule	IR	2008	max	-	Sep	21	24:00	0	-
+# Zone	NAME		STDOFF	RULES	FORMAT
+Zone	Slim/Berlin	1:00	EU	CE%sT
+Zone	Slim/Sydney	10:00	AN	AE%sT
+Zone	Slim/Tehran	3:30	IR	%z

@@ -1,0 +1,623 @@
+\ date-zone.f - local time at an IANA zone, in `package DATE`.
+\ ZONE reads the zone's file once from the host's tz database: under the
+\ directory TZDIR names when set and non-empty, else /usr/share/zoneinfo. The
+\ file is TZif version 2 or later (RFC 8536): the version 1 block is skipped
+\ and the 64-bit block read. The record keeps the transitions, each type's UT
+\ offset and the footer's rule. An instant before the first transition has
+\ type 0. One at or after the last, or any when there are none, takes its
+\ offset from the footer; with an empty footer, the last transition's type, or
+\ type 0.
+\ The footer is POSIX TZ (IEEE 1003.1 section 8.3) as RFC 8536 section 3.3
+\ extends it: `std offset [dst [offset] ,start[/time],end[/time]]`. A name is
+\ 3 or more letters, or 3 or more letters, digits, `+` and `-` inside `<>`. An
+\ offset `[+|-]h[:mm[:ss]]` counts west of UT, its hours 0 to 24; dst's
+\ defaults to an hour east of std's. A rule's day is `Jn` (1 to 365, February
+\ 29 never counted), `n` (0 to 365) or `Mm.w.d` (week 5 the last, day 0
+\ Sunday); its local time has hours -167 to 167, 02:00 when absent. A dst
+\ without rules is rejected.
+\ With dst, the latest start or end at or before an instant decides: a start
+\ enters dst, its local time under std's offset; an end leaves it, under
+\ dst's. They are sought from two years before the instant's UTC year to one
+\ after: an event lies within 10 days of its year.
+\ LOCAL>EPOCH takes n, the local date and time counted as if UTC. Let o1 be the
+\ offset in effect at instant n - 86400 and o2 at n + 86400; each o whose
+\ instant n - o has offset o is a reading. Two distinct readings are `twice`,
+\ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
+\ n - o2. Transitions closer than two days apart are outside this rule.
+\ A zone file the host does not let ZONE read throws FS's code.
+\ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
+\ ZONE frees its scratch on every path; no module state.
+
+require src/lib/error.f
+require src/lib/string.f
+require src/lib/fmt.f
+require src/lib/be.f
+require src/lib/heap.f
+require src/lib/arena.f
+require src/lib/vector.f
+require src/lib/reason.f
+require src/lib/fs.f
+require src/lib/date.f
+require src/lib/utf8-scalar.f
+
+package DATE
+
+private
+ENUM form julian ordinal weekday ;ENUM
+
+\ A footer rule: its day by form, in day (the n of `Jn` or `n`, the d of
+\ `Mm.w.d`), month and week, and its local time in seconds.
+STRUCTURE shift DERIVE addr
+   FIELD form form
+   FIELD day n
+   FIELD month n
+   FIELD week n
+   FIELD time n
+;STRUCTURE
+
+public
+ENUM occurs DERIVE eq once twice never ;ENUM
+
+\ ruled: the footer gives the offset past the last transition; the rest is
+\ the footer's, UT offsets in seconds.
+STRUCTURE zone OPAQUE DERIVE addr
+   FIELD times ^VEC:vector<n>           \ transition instants, ascending
+   FIELD kinds ^VEC:vector<u8>          \ each transition's type
+   FIELD offsets ^VEC:vector<n>         \ each type's UT offset in seconds
+   FIELD ruled bool
+   FIELD std-offset n
+   FIELD daylight bool
+   FIELD dst-offset n
+   FIELD start ^shift
+   FIELD end ^shift
+;STRUCTURE
+
+private
+ARENA ZONES zone
+ARENA SHIFTS shift
+
+\ A TZif header's fields, from its start.
+4 constant ZONE-MAGIC-LEN
+4 constant ZONE-VERSION-POS
+20 constant ZONE-ISUT-POS
+24 constant ZONE-ISSTD-POS
+28 constant ZONE-LEAP-POS
+32 constant ZONE-TIME-POS
+36 constant ZONE-TYPE-POS
+40 constant ZONE-CHAR-POS
+44 constant ZONE-HEADER-LEN
+4 constant ZONE-V1-TIME-LEN
+8 constant ZONE-TIME-LEN
+4 constant ZONE-LEAP-LEN                \ a leap record's correction
+6 constant ZONE-TYPE-LEN                \ UT offset i32, DST flag, name index
+10 constant ZONE-NEWLINE
+
+3 constant ZONE-NAME-MIN
+3 constant ZONE-DIGITS-MOST             \ 365, the widest number a footer holds
+24 constant ZONE-OFFSET-HOURS
+167 constant ZONE-RULE-HOURS
+7200 constant ZONE-RULE-TIME
+3600 constant ZONE-DST-SHIFT
+365 constant ZONE-JULIAN-MAX
+60 constant ZONE-MARCH-JULIAN           \ `J60` is March 1
+5 constant ZONE-WEEKS                   \ week 5 is a month's last
+
+: SYSTEM-DIR$ ( -- str ) s" /usr/share/zoneinfo" ;
+
+: DIR$ ( -- str )
+   s" TZDIR" GETENV dup STR:LEN 0= if drop SYSTEM-DIR$ then ;
+
+\ Quotes the span, cut at REASON:QUOTE-MOST on a character's first byte.
+: CUT-QUOTE ( str -- ) {: s:str :}
+   s REASON:QUOTE-MOST UTF8:FIT {: k:n :}
+   s STR:DATA k >str  k s STR:LEN <  REASON:QUOTE ;
+
+: NAME-FOUND ( str -- )
+   REASON:OPEN
+   REASON:EXPECTED s" a name inside the time zone database" REASON:APPEND
+   REASON:FOUND CUT-QUOTE ;
+
+: NAME-FIX ( str -- )
+   REASON:FIX REASON:APPEND E-ZONE REASON:STOP ;
+
+: REJECT-EMPTY ( -- )
+   REASON:OPEN
+   REASON:EXPECTED
+   s" a time zone name such as `Europe/Berlin`" REASON:APPEND
+   REASON:FOUND s" an empty name" REASON:APPEND
+   s" pass the zone's IANA name" NAME-FIX ;
+
+: REJECT-ROOTED ( str -- )
+   NAME-FOUND s" , which starts with `/`" REASON:APPEND
+   s" drop the leading `/`" NAME-FIX ;
+
+: REJECT-UP ( str -- )
+   NAME-FOUND s" , which holds a `..` segment" REASON:APPEND
+   s" name the zone without `..`" NAME-FIX ;
+
+: REJECT-LONG ( str -- )
+   NAME-FOUND s" , whose path is longer than the host allows" REASON:APPEND
+   s" pass the zone's IANA name, or set TZDIR to a shorter directory" NAME-FIX ;
+
+: REJECT-BYTE ( str n -- ) {: s:str at:n :}
+   REASON:OPEN
+   REASON:EXPECTED
+   s" ASCII letters, digits, `_`, `+`, `-` or `/` in a zone name" REASON:APPEND
+   REASON:FOUND s STR:DATA at + c@ REASON:BYTE
+   s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
+   s"  of " REASON:APPEND s CUT-QUOTE
+   s" spell the zone's IANA name, such as `America/New_York`" NAME-FIX ;
+
+: NAME-BYTE? ( n -- bool ) {: c:n :}
+   c STR:ALNUM?  c [char] _ = or  c [char] + = or
+   c [char] - = or  c [char] / = or ;
+
+\ Whether a `..` segment starts at byte i.
+: UP-AT? ( str n -- bool ) {: s:str i:n :}
+   s STR:DATA {: a:^ :}
+   i 0= if true else a i + 1- c@ [char] / = then
+   i 2 + s STR:LEN <= and 0= if false exit then
+   a i + c@ [char] . =  a i + 1+ c@ [char] . = and
+   i 2 + s STR:LEN = if exit then
+   a i + 2 + c@ [char] / = and ;
+
+: UP? ( str -- bool ) {: s:str :}
+   s STR:LEN 0 ?do s i UP-AT? if unloop true exit then loop false ;
+
+: CHECK-BYTES ( str -- ) {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ NAME-BYTE? 0= if s i REJECT-BYTE then
+   loop ;
+
+: CHECK-NAME ( str -- ) {: s:str :}
+   s STR:LEN 0= if REJECT-EMPTY then
+   s STR:DATA c@ [char] / = if s REJECT-ROOTED then
+   s UP? if s REJECT-UP then
+   s CHECK-BYTES ;
+
+\ `for NAME in DIR`: PATH is DIR$, `/`, then NAME, and DIR$ is the same for
+\ the whole process.
+: FOR-IN ( str -- ) {: path:str :}
+   DIR$ STR:LEN {: d:n :}
+   s" for " REASON:APPEND path d 1+ path STR:LEN d - 1- STR:SLICE CUT-QUOTE
+   s"  in " REASON:APPEND path 0 d STR:SLICE CUT-QUOTE ;
+
+: PATH-FOUND ( str str -- ) {: what:str path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" a zone file " REASON:APPEND path FOR-IN
+   REASON:FOUND what REASON:APPEND
+   REASON:FIX
+   s" check the name, or set TZDIR to the directory " REASON:APPEND
+   s" that holds the time zone database" REASON:APPEND
+   E-ZONE REASON:STOP ;
+
+\ `byte K of PATH`
+: AT-BYTE ( n str -- ) {: at:n path:str :}
+   s"  at byte " REASON:APPEND at FMT:INT$ REASON:APPEND
+   s"  of " REASON:APPEND path false REASON:QUOTE ;
+
+: FILE-FIX ( -- )
+   REASON:FIX s" reinstall the zone file, which is cut short or corrupt"
+   REASON:APPEND E-ZONE REASON:STOP ;
+
+: REJECT-SHORT ( n n n str -- ) {: want:n at:n got:n path:str :}
+   REASON:OPEN
+   REASON:EXPECTED want FMT:INT$ REASON:APPEND s"  bytes" REASON:APPEND
+   at path AT-BYTE
+   REASON:FOUND got FMT:INT$ REASON:APPEND FILE-FIX ;
+
+\ The file holds len bytes from byte at.
+: NEED ( str n n str -- ) {: b:str at:n len:n path:str :}
+   b STR:LEN at - 0 max {: got:n :}
+   got len < if len at got path REJECT-SHORT then ;
+
+: CHECK-MAGIC ( str n str -- ) {: b:str at:n path:str :}
+   b STR:DATA at + ZONE-MAGIC-LEN >str {: m:str :}
+   m s" TZif" STR:= if exit then
+   REASON:OPEN
+   REASON:EXPECTED s" `TZif`" REASON:APPEND at path AT-BYTE
+   REASON:FOUND m false REASON:QUOTE
+   REASON:FIX
+   s" point TZDIR at a database of compiled zone files" REASON:APPEND
+   E-ZONE REASON:STOP ;
+
+: HEADER ( str n str -- ) {: b:str at:n path:str :}
+   b at ZONE-HEADER-LEN path NEED
+   b at path CHECK-MAGIC ;
+
+: CHECK-VERSION ( str str -- ) {: b:str path:str :}
+   b STR:DATA ZONE-VERSION-POS + c@ 0<> if exit then
+   REASON:OPEN
+   REASON:EXPECTED s" version 2 or later" REASON:APPEND
+   ZONE-VERSION-POS path AT-BYTE
+   REASON:FOUND s" version 1" REASON:APPEND
+   REASON:FIX s" install a tz database that zic built with 64-bit data"
+   REASON:APPEND E-ZONE REASON:STOP ;
+
+\ A count of the header at byte at.
+: COUNT@ ( str n n -- n ) {: b:str at:n field:n :}
+   b STR:DATA at + field + BE:U32@ ;
+
+\ The bytes of the data block after the header at byte at, with transition
+\ instants of len bytes.
+: DATA-LEN ( str n n -- n ) {: b:str at:n len:n :}
+   b at ZONE-TIME-POS COUNT@ len 1+ *
+   b at ZONE-TYPE-POS COUNT@ ZONE-TYPE-LEN * +
+   b at ZONE-CHAR-POS COUNT@ +
+   b at ZONE-LEAP-POS COUNT@ len ZONE-LEAP-LEN + * +
+   b at ZONE-ISSTD-POS COUNT@ +
+   b at ZONE-ISUT-POS COUNT@ + ;
+
+: CHECK-TYPES ( str n str -- ) {: b:str at:n path:str :}
+   b at ZONE-TYPE-POS COUNT@ 0<> if exit then
+   REASON:OPEN
+   REASON:EXPECTED s" at least one local time type" REASON:APPEND
+   at ZONE-TYPE-POS + path AT-BYTE
+   REASON:FOUND s" 0" REASON:APPEND FILE-FIX ;
+
+: REJECT-INDEX ( n n n str -- ) {: types:n at:n got:n path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" a type index below " REASON:APPEND
+   types FMT:INT$ REASON:APPEND at path AT-BYTE
+   REASON:FOUND got FMT:INT$ REASON:APPEND FILE-FIX ;
+
+: NEWLINE-AT ( str n str -- ) {: b:str at:n path:str :}
+   at b STR:LEN < if b STR:DATA at + c@ ZONE-NEWLINE = if exit then then
+   REASON:OPEN
+   REASON:EXPECTED s" a newline" REASON:APPEND at path AT-BYTE
+   REASON:FOUND
+   at b STR:LEN < if b STR:DATA at + c@ REASON:BYTE
+   else s" the end of the file" REASON:APPEND then
+   FILE-FIX ;
+
+\ The byte offset of the newline that closes the footer, which opens with
+\ the newline at byte at.
+: FOOTER-END ( str n str -- n ) {: b:str at:n path:str :}
+   b at path NEWLINE-AT
+   at 1+ begin
+      dup b STR:LEN < if b STR:DATA over + c@ ZONE-NEWLINE <> else false then
+   while 1+ repeat {: end:n :}
+   b end path NEWLINE-AT
+   end ;
+
+\ The offsets in the 64-bit block, its header at byte head.
+: TIMES-AT ( n -- n ) ZONE-HEADER-LEN + ;
+
+: KINDS-AT ( str n -- n ) {: b:str head:n :}
+   b head ZONE-TIME-POS COUNT@ ZONE-TIME-LEN * head TIMES-AT + ;
+
+: TYPES-AT ( str n -- n ) {: b:str head:n :}
+   b head KINDS-AT b head ZONE-TIME-POS COUNT@ + ;
+
+\ Every transition's type index is below the type count.
+: CHECK-INDEXES ( str n str -- ) {: b:str head:n path:str :}
+   b head KINDS-AT  b head ZONE-TYPE-POS COUNT@ {: at:n types:n :}
+   b head ZONE-TIME-POS COUNT@ 0 ?do
+      b STR:DATA at + i + c@ {: k:n :}
+      k types >= if types at i + k path REJECT-INDEX then
+   loop ;
+
+\ Transition i's instant.
+: TIME-AT ( str n n -- n ) {: b:str head:n i:n :}
+   b STR:DATA head TIMES-AT + i ZONE-TIME-LEN * + BE:U64@ ;
+
+: REJECT-ORDER ( n n n str -- ) {: prev:n at:n got:n path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" a transition time later than " REASON:APPEND
+   prev FMT:INT$ REASON:APPEND at path AT-BYTE
+   REASON:FOUND got FMT:INT$ REASON:APPEND FILE-FIX ;
+
+\ Every transition's instant is later than the one before.
+: CHECK-ORDER ( str n str -- ) {: b:str head:n path:str :}
+   b head ZONE-TIME-POS COUNT@ {: count:n :}
+   count 2 < if exit then
+   count 1 ?do
+      b head i 1- TIME-AT  b head i TIME-AT {: prev:n t:n :}
+      head TIMES-AT i ZONE-TIME-LEN * + {: at:n :}
+      t prev <= if prev at t path REJECT-ORDER then
+   loop ;
+
+\ The checked file's 64-bit header offset; every rejection is E-ZONE.
+: CHECK ( str str -- n ) {: b:str path:str :}
+   b 0 path HEADER
+   b path CHECK-VERSION
+   b 0 ZONE-V1-TIME-LEN DATA-LEN ZONE-HEADER-LEN + {: head:n :}
+   b head path HEADER
+   b head path CHECK-TYPES
+   b head TIMES-AT b head ZONE-TIME-LEN DATA-LEN path NEED
+   b head path CHECK-INDEXES
+   b head path CHECK-ORDER
+   head ;
+
+: TIMES-NEW ( ^ARENA:arena str n -- ^VEC:vector<n> )
+   {: arena:^ b:str head:n :}
+   b head ZONE-TIME-POS COUNT@ {: count:n :}
+   arena ARENA:ALLOCATOR count [type] n VEC:NEW {: v:^ :}
+   count 0 ?do b head i TIME-AT v i VEC:AT ! loop v ;
+
+: KINDS-NEW ( ^ARENA:arena str n -- ^VEC:vector<u8> )
+   {: arena:^ b:str head:n :}
+   b head ZONE-TIME-POS COUNT@ {: count:n :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   b STR:DATA b head KINDS-AT + count >str v VEC:APPEND v ;
+
+\ Type i's bytes.
+: TYPE-AT ( str n n -- ^u8 ) {: b:str head:n i:n :}
+   b STR:DATA b head TYPES-AT + i ZONE-TYPE-LEN * + ;
+
+: OFFSETS-NEW ( ^ARENA:arena str n -- ^VEC:vector<n> )
+   {: arena:^ b:str head:n :}
+   b head ZONE-TYPE-POS COUNT@ {: count:n :}
+   arena ARENA:ALLOCATOR count [type] n VEC:NEW {: v:^ :}
+   count 0 ?do b head i TYPE-AT BE:S32@ v i VEC:AT ! loop v ;
+
+\ The footer being read: text is the file up to the footer's closing newline,
+\ so next, the byte to read, is an offset in the file.
+STRUCTURE reader DERIVE addr
+   FIELD text str
+   FIELD next n
+   FIELD path str
+;STRUCTURE
+
+HEAP READERS reader
+
+: ENDED? ( ^reader -- bool ) {: r:^ :}
+   r READER-NEXT @ r READER-TEXT @ STR:LEN = ;
+
+\ The next byte, 0 past the end.
+: PEEK ( ^reader -- n ) {: r:^ :}
+   r ENDED? if 0 exit then
+   r READER-TEXT @ STR:DATA r READER-NEXT @ + c@ ;
+
+: ADVANCE ( ^reader -- ) {: r:^ :}
+   r READER-NEXT @ 1+ r READER-NEXT ! ;
+
+\ Whether the next byte is c, read when it is.
+: TAKE? ( ^reader n -- bool ) {: r:^ c:n :}
+   r PEEK c <> if false exit then
+   r ADVANCE true ;
+
+: FOUND-AT ( ^reader -- ) {: r:^ :}
+   r ENDED? if s" the end of the footer" REASON:APPEND exit then
+   r PEEK REASON:BYTE ;
+
+\ Rejects the next byte; what says what was expected there.
+: REJECT-AT ( ^reader str -- ) {: r:^ what:str :}
+   REASON:OPEN
+   REASON:EXPECTED what REASON:APPEND
+   r READER-NEXT @ r READER-PATH @ AT-BYTE
+   REASON:FOUND r FOUND-AT FILE-FIX ;
+
+: EXPECT-BYTE ( ^reader n str -- ) {: r:^ c:n what:str :}
+   r c TAKE? 0= if r what REJECT-AT then ;
+
+\ The bytes read since byte from.
+: SINCE$ ( ^reader n -- str ) {: r:^ from:n :}
+   r READER-TEXT @ STR:DATA from + r READER-NEXT @ from - >str ;
+
+: REJECT-RANGE ( ^reader n n n -- ) {: r:^ lo:n hi:n from:n :}
+   REASON:OPEN
+   REASON:EXPECTED s" a number from " REASON:APPEND lo FMT:INT$ REASON:APPEND
+   s"  to " REASON:APPEND hi FMT:INT$ REASON:APPEND
+   from r READER-PATH @ AT-BYTE
+   REASON:FOUND r from SINCE$ CUT-QUOTE FILE-FIX ;
+
+\ The next digits' value, wrapped past a cell.
+: DIGITS ( ^reader -- n ) {: r:^ :}
+   r PEEK DIGIT? 0= if r s" a digit" REJECT-AT then
+   0 begin r PEEK DIGIT? while
+      DATE-BASE * r PEEK DATE-ZERO - +  r ADVANCE
+   repeat ;
+
+\ The next digits as a number from lo to hi; a longer run than
+\ ZONE-DIGITS-MOST may have wrapped.
+: NUMBER ( ^reader n n -- n ) {: r:^ lo:n hi:n :}
+   r READER-NEXT @ {: from:n :}
+   r DIGITS {: v:n :}
+   r READER-NEXT @ from - ZONE-DIGITS-MOST >  v lo < or  v hi > or
+   if r lo hi from REJECT-RANGE then
+   v ;
+
+: SIGN ( ^reader -- n ) {: r:^ :}
+   r [char] - TAKE? if -1 exit then
+   r [char] + TAKE? drop 1 ;
+
+\ `:mm` or `:ss` in seconds of its unit, 0 when absent.
+: PART ( ^reader n -- n ) {: r:^ unit:n :}
+   r [char] : TAKE? 0= if 0 exit then
+   r 0 DATE-MINUTE-MAX NUMBER unit * ;
+
+\ `[+|-]h[:mm[:ss]]` in seconds, its hours at most hi.
+: TZ-TIME ( ^reader n -- n ) {: r:^ hi:n :}
+   r SIGN {: sign:n :}
+   r 0 hi NUMBER DATE-SECONDS-HOUR *
+   r DATE-SECONDS-MINUTE PART +  r 1 PART + sign * ;
+
+: LETTER? ( n -- bool ) {: c:n :}
+   c STR:ALNUM? c DIGIT? 0= and ;
+
+: QUOTED? ( n -- bool ) {: c:n :}
+   c STR:ALNUM? c [char] + = or c [char] - = or ;
+
+\ Reads ZONE-NAME-MIN or more bytes ok accepts.
+: RUN ( ^reader [ n -- bool ] str -- ) {: r:^ ok what:str :}
+   r READER-NEXT @ {: from:n :}
+   begin r PEEK ok execute while r ADVANCE repeat
+   r READER-NEXT @ from - ZONE-NAME-MIN < if r what REJECT-AT then ;
+
+: TZ-NAME ( ^reader -- ) {: r:^ :}
+   r [char] < TAKE? if
+      r [: QUOTED? ;] s" a letter, digit, `+` or `-`" RUN
+      r [char] > s" `>`" EXPECT-BYTE exit
+   then
+   r [: LETTER? ;] s" a letter" RUN ;
+
+: JULIAN ( ^reader ^shift -- ) {: r:^ s:^ :}
+   FORM-JULIAN s SHIFT-FORM !
+   r 1 ZONE-JULIAN-MAX NUMBER s SHIFT-DAY ! ;
+
+: ORDINAL ( ^reader ^shift -- ) {: r:^ s:^ :}
+   FORM-ORDINAL s SHIFT-FORM !
+   r 0 ZONE-JULIAN-MAX NUMBER s SHIFT-DAY ! ;
+
+: WEEKDAY ( ^reader ^shift -- ) {: r:^ s:^ :}
+   FORM-WEEKDAY s SHIFT-FORM !
+   r DATE-JAN DATE-DEC NUMBER s SHIFT-MONTH !
+   r [char] . s" `.`" EXPECT-BYTE
+   r 1 ZONE-WEEKS NUMBER s SHIFT-WEEK !
+   r [char] . s" `.`" EXPECT-BYTE
+   r 0 DATE-WEEK-DAYS 1- NUMBER s SHIFT-DAY ! ;
+
+\ `,` and a rule.
+: SHIFT-READ ( ^ARENA:arena ^reader -- ^shift ) {: arena:^ r:^ :}
+   r [char] , s" `,`" EXPECT-BYTE
+   arena SHIFTS-NEW {: s:^ :}
+   r [char] J TAKE? if r s JULIAN else
+   r [char] M TAKE? if r s WEEKDAY else r s ORDINAL then then
+   r [char] / TAKE? if r ZONE-RULE-HOURS TZ-TIME else ZONE-RULE-TIME then
+   s SHIFT-TIME !  s ;
+
+\ dst's name, offset and rules.
+: DST-READ ( ^ARENA:arena ^zone ^reader -- ) {: arena:^ z:^ r:^ :}
+   r TZ-NAME
+   r PEEK [char] , = if z ZONE-STD-OFFSET @ ZONE-DST-SHIFT +
+   else r ZONE-OFFSET-HOURS TZ-TIME negate then z ZONE-DST-OFFSET !
+   arena r SHIFT-READ z ZONE-START !
+   arena r SHIFT-READ z ZONE-END !
+   true z ZONE-DAYLIGHT ! ;
+
+: FOOTER-READ ( ^ARENA:arena ^zone ^reader -- ) {: arena:^ z:^ r:^ :}
+   r ENDED? if exit then
+   r TZ-NAME  r ZONE-OFFSET-HOURS TZ-TIME negate z ZONE-STD-OFFSET !
+   true z ZONE-RULED !
+   r ENDED? if exit then
+   arena z r DST-READ
+   r ENDED? 0= if r s" the end of the footer" REJECT-AT then ;
+
+\ The footer after the data block ending at byte tail.
+: READER-NEW ( str n str -- ^reader ) {: b:str tail:n path:str :}
+   b tail path FOOTER-END {: end:n :}
+   READERS-NEW {: r:^ :}
+   b STR:DATA end >str r READER-TEXT !
+   tail 1+ r READER-NEXT !  path r READER-PATH !  r ;
+
+: RULE-READ ( ^ARENA:arena ^zone ^reader -- ) {: arena:^ z:^ r:^ :}
+   [: arena z r FOOTER-READ ;] [: r READERS-RELEASE ;] finally ;
+
+: BUILD ( ^ARENA:arena str str -- ^zone ) {: arena:^ b:str path:str :}
+   b path CHECK {: head:n :}
+   head TIMES-AT b head ZONE-TIME-LEN DATA-LEN + {: tail:n :}
+   arena ZONES-NEW {: z:^ :}
+   arena b head TIMES-NEW z ZONE-TIMES !
+   arena b head KINDS-NEW z ZONE-KINDS !
+   arena b head OFFSETS-NEW z ZONE-OFFSETS !
+   arena z b tail path READER-NEW RULE-READ
+   z ;
+
+: LOAD ( ^ARENA:arena str ^VEC:vector<u8> -- ^zone )
+   {: arena:^ path:str bytes:^ :}
+   path FS:DIR? if s" a directory" path PATH-FOUND then
+   path bytes FS:READ-FILE+ 0= if s" none" path PATH-FOUND then
+   arena bytes VEC:BYTES path BUILD ;
+
+: READ ( ^ARENA:arena ^VEC:vector<u8> -- ^zone ) {: arena:^ path:^ :}
+   path VEC:BYTES {: p:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: bytes:^ :}
+   [: arena p bytes LOAD ;] [: bytes VEC:DELETE ;] finally ;
+
+: PATH! ( ^VEC:vector<u8> str -- ) {: v:^ name:str :}
+   DIR$ v VEC:APPEND s" /" v VEC:APPEND name v VEC:APPEND ;
+
+: CHECK-PATH ( str str -- ) {: path:str name:str :}
+   path FS:PATHZ? 0= if name REJECT-LONG then ;
+
+\ One halving of [lo, hi), which holds the number of transitions at or before
+\ instant t.
+: HALVE ( ^VEC:vector<n> n n n -- n n ) {: v:^ t:n lo:n hi:n :}
+   lo hi + 2 / {: mid:n :}
+   v mid VEC:AT @ t <= if mid 1+ hi else lo mid then ;
+
+: PASSED ( ^zone n -- n ) {: z:^ t:n :}
+   z ZONE-TIMES @ {: v:^ :}
+   0 v VEC:COUNT begin 2dup < while v t 2swap HALVE repeat drop ;
+
+\ Day j of year y, February 29 never counted.
+: JULIAN-DAYS ( n n -- n ) {: y:n j:n :}
+   y DATE-JAN 1 YMD>DAYS j + 1-
+   y LEAP-YEAR? j ZONE-MARCH-JULIAN >= and if 1+ then ;
+
+\ Weekday d, 0 Sunday, of week w of month m of year y.
+: WEEKDAY-DAYS ( n n n n -- n ) {: y:n m:n w:n d:n :}
+   y m 1 YMD>DAYS {: first:n :}
+   d first DAYS>WEEKDAY - DATE-WEEK-DAYS + DATE-WEEK-DAYS mod first +
+   w 1- DATE-WEEK-DAYS * +
+   dup first y m MONTH-DAYS + >= if DATE-WEEK-DAYS - then ;
+
+: RULE-DAYS ( ^shift n -- n ) {: s:^ y:n :}
+   s SHIFT-DAY @ {: day:n :}
+   s SHIFT-FORM @ MATCH form
+      julian OF y day JULIAN-DAYS ENDOF
+      ordinal OF y DATE-JAN 1 YMD>DAYS day + ENDOF
+      weekday OF y s SHIFT-MONTH @ s SHIFT-WEEK @ day WEEKDAY-DAYS ENDOF
+   ;MATCH ;
+
+\ The instant rule s names in year y, its local time under UT offset o.
+: SHIFT-INSTANT ( ^shift n n -- n ) {: s:^ y:n o:n :}
+   s y RULE-DAYS SECONDS-DAY * s SHIFT-TIME @ + o - ;
+
+: START-AT ( ^zone n -- n ) {: z:^ y:n :}
+   z ZONE-START @ y z ZONE-STD-OFFSET @ SHIFT-INSTANT ;
+
+: END-AT ( ^zone n -- n ) {: z:^ y:n :}
+   z ZONE-END @ y z ZONE-DST-OFFSET @ SHIFT-INSTANT ;
+
+\ The event at instant e, entering dst when on, if at or before t and no
+\ earlier than the latest so far; else the latest so far.
+: LATER ( n n bool n bool -- n bool ) {: t:n best:n was:bool e:n on:bool :}
+   e t <=  e best >= and if e on exit then
+   best was ;
+
+: IN-DST? ( ^zone n -- bool ) {: z:^ t:n :}
+   t DAY-SECOND drop DAYS>YMD 2drop {: y:n :}
+   z y 2 - START-AT true
+   y 2 + y 2 - ?do
+      {: best:n was:bool :}
+      t best was z i START-AT true LATER {: b:n w:bool :}
+      t b w z i END-AT false LATER
+   loop nip ;
+
+: RULE-OFFSET ( ^zone n -- n ) {: z:^ t:n :}
+   z ZONE-DAYLIGHT @ if z t IN-DST? if z ZONE-DST-OFFSET @ exit then then
+   z ZONE-STD-OFFSET @ ;
+
+: OFFSET-AT ( ^zone n -- n ) {: z:^ t:n :}
+   z t PASSED {: k:n :}
+   z ZONE-RULED @  k z ZONE-TIMES @ VEC:COUNT = and if
+      z t RULE-OFFSET exit
+   then
+   k 0= if 0 else z ZONE-KINDS @ k 1- VEC:AT c@ then
+   z ZONE-OFFSETS @ swap VEC:AT @ ;
+
+: READING? ( ^zone n n -- bool ) {: z:^ t:n o:n :}
+   z t o - OFFSET-AT o = ;
+
+public
+
+: ZONE ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
+   name CHECK-NAME
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
+   [: path name PATH! path VEC:BYTES name CHECK-PATH arena path READ ;]
+   [: path VEC:DELETE ;] finally ;
+
+: LOCAL>EPOCH ( n ^zone -- n n occurs ) {: t:n z:^ :}
+   z t SECONDS-DAY - OFFSET-AT {: o1:n :}
+   z t SECONDS-DAY + OFFSET-AT {: o2:n :}
+   z t o1 READING? {: r1:bool :}
+   z t o2 READING? {: r2:bool :}
+   t o1 - t o2 - {: a:n b:n :}
+   r1 r2 and o1 o2 <> and if a b min a b max DATE-OCCURS:TWICE exit then
+   r1 if a a DATE-OCCURS:ONCE exit then
+   r2 if b b DATE-OCCURS:ONCE exit then
+   a b DATE-OCCURS:NEVER ;
+
+;package

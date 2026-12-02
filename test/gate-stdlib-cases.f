@@ -794,6 +794,10 @@ SUITE date-helpers
    tools/stdlib-date-test.f
 ;SUITE
 
+SUITE date-zone
+   src/lib/date-zone-test.f
+;SUITE
+
 SUITE memory
    src/lib/memory-test.f
    src/lib/arena-test.f

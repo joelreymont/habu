@@ -630,6 +630,7 @@ generates: FAULT ( -- n )
 -2600 s" a date's year is outside 0..9999, or a time is before the epoch" ERROR:CODE E-TIME-RANGE
 -2601 s" the buffer is shorter than the date or time text" ERROR:CODE E-TIME-CAPACITY
 -2602 s" reading the clock failed" ERROR:FAULT E-TIME-CLOCK
+-2603 s" a time zone name the host's database does not hold, or a malformed zone file" ERROR:CODE E-ZONE
 -2700 s" a property test's seed or run count is out of range" ERROR:CODE E-PROP-SEED
 -2701 s" a property generator was given a bound below 1, or a byte or digit out of range" ERROR:CODE E-PROP-GENERATOR
 -2703 s" a generated value does not fit the property test's buffer" ERROR:CODE E-PROP-CAPACITY
