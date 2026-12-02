@@ -1980,7 +1980,7 @@ private
       dup named execute
       construct decl-state open DECL !  t STR:DATA OPENER-A !  t STR:LEN OPENER-U ! ;] KEEP-REST ;
 
-CAST: AS-TARGET ( n -- [ str -- str n ] )
+EXPORT PROVIDED-XT:DEF-TARGET
 
 public
 
@@ -1989,8 +1989,7 @@ public
 : OPEN-FUNCTION ( -- )
    SRCLOC:TOKEN$ >str [: ;] NESTED-REJECT
    [: parse-name ;]
-   [: data-base PROVIDED-XT:TARGET-CELL + @ AS-TARGET
-      execute drop drop ;]
+   [: DEF-TARGET drop drop ;]
    READ-FUNCTION drop
    OPENER$ s" ;FUNCTION" ['] DISCARD OPENED
    CHECK-SCOPE ;

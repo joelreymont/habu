@@ -1543,36 +1543,23 @@ defer TDECL-TXN-XT ( [ -- renders parses nominal ] -- renders parses nominal )
 
 defer TDECL-CAPACITY-PREFLIGHT-XT ( str n -- )
 
-CAST: AS-STORAGE-RUN ( n -- [ str n n str -- n ] )
-
-: TDECL-CHILD-RUN ( str n n str -- n )
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-STORAGE-RUN execute ;
-
-CAST: AS-OPEN ( n -- [ str n -- ] )
-
-: TDECL-DEFINE-RUN ( str n -- )
-   data-base PROVIDED-XT:DEFINE-CELL + @ AS-OPEN execute ;
-
-CAST: AS-ITEM ( n -- [ str n n -- ] )
-
-\ Appends to the open definition the item of ITEM-ABI op OP, spelled A U,
-\ with argument V.
-: TDGEN-ITEM ( str n n -- )
-   data-base PROVIDED-XT:ITEM-CELL + @ AS-ITEM execute ;
+EXPORT PROVIDED-XT:CHILD-RUN
+EXPORT PROVIDED-XT:DEFINE-RUN
+EXPORT PROVIDED-XT:ITEM-RUN
 
 \ Makes the child word NAME through CHILD-RUN, of a CHILD-ABI SHAPE and PARAM.
 : TDECL-CHILD ( str n n -- )
    {: ns:str shape:n param:n :}
-   ns shape param NULL-PTR 0 >str TDECL-CHILD-RUN drop ;
+   ns shape param NULL-PTR 0 >str CHILD-RUN drop ;
 
 \ Makes the stored child NAME over TYPE, as TDECL-CHILD makes a child.
 : TDECL-STORED-CHILD ( str str -- )
    {: ns:str ts:str :}
-   ns CHILD-ABI:STORED 0 ts TDECL-CHILD-RUN drop ;
+   ns CHILD-ABI:STORED 0 ts CHILD-RUN drop ;
 
 \ Makes the stored child NAME over type node NODE, as TDECL-STORED-CHILD does.
 : TDECL-NODE-CHILD ( str n -- ) {: ns:str node:n :}
-   ns CHILD-ABI:STORED node NULL-PTR 0 >str TDECL-CHILD-RUN drop ;
+   ns CHILD-ABI:STORED node NULL-PTR 0 >str CHILD-RUN drop ;
 
 \ The structures.f field words, OFF bytes into a record.
 : TDECL-CELL-CHILD ( str n -- ) {: ns:str off:n :}
@@ -1887,21 +1874,21 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    fam TFAM-VAR-START@ SUMV-CTOR-PKG$ ts HOLDER-WORD$ TDGEN-APP ;
 : TDGEN-DRV-NAME ( n str -- ) {: fam:n ts:str :}   \ the name alone
    TDGEN-CLEAR  fam ts TDGEN-DRV-REF ;
-: TDGEN-KW ( str -- ) 0 ITEM-ABI:KEYWORD TDGEN-ITEM ;
+: TDGEN-KW ( str -- ) 0 ITEM-ABI:KEYWORD ITEM-RUN ;
 : TDGEN-OF ( str -- )                \ a variant's `of`
-   0 ITEM-ABI:OPERAND TDGEN-ITEM  s" of" TDGEN-KW ;
+   0 ITEM-ABI:OPERAND ITEM-RUN  s" of" TDGEN-KW ;
 \ The index the next local takes: the definition's locals before it.
 : TDGEN-LOCALS ( -- n ) data-base BODY-ITEMS:LOCALS-CELL + @ ;
 : TDGEN-LOCAL ( n -- ) {: node:n :}      \ a local of type node NODE
-   s" DERIVE" node ITEM-ABI:LOCAL TDGEN-ITEM ;
+   s" DERIVE" node ITEM-ABI:LOCAL ITEM-RUN ;
 : TDGEN-LOCAL@ ( n -- ) {: ix:n :}
-   s" DERIVE" ix ITEM-ABI:LOCAL-REF TDGEN-ITEM ;
+   s" DERIVE" ix ITEM-ABI:LOCAL-REF ITEM-RUN ;
 : TDGEN-SELF-NODE ( n -- n ) {: fam:n :}  \ TDECL-SELF-NODE, transient
    TRANSIENT-ON
    [: fam TDECL-SELF-NODE ;] [: TRANSIENT-OFF ;] finally ;
 : TDGEN-MATCH-OPEN ( n -- ) {: fam:n :}
    s" match" TDGEN-KW
-   fam TFAM-NAME$  fam TDGEN-SELF-NODE  ITEM-ABI:TYPE TDGEN-ITEM ;
+   fam TFAM-NAME$  fam TDGEN-SELF-NODE  ITEM-ABI:TYPE ITEM-RUN ;
 \ A top-level public family's derived TAIL by its exact name, which no part
 \ named as its constructor package captures; a part's or a private or OPAQUE
 \ family's where it binds, the part's `B-F` to the part of A.
@@ -1909,7 +1896,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    TDGEN-CLEAR  fam ts TDGEN-DRV-REF
    fam TFAM-VAR-START@ SUMV-CTOR-PKG$ CHECKER-COLON-SCAN drop 0= {: top:bool :}
    fam TFAM-GEN-PUBLIC? top and IF ITEM-ABI:CALL-EXACT ELSE ITEM-ABI:CALL THEN {: op:n :}
-   TDGEN-BUF TDGEN-U @ >str 0 op TDGEN-ITEM ;
+   TDGEN-BUF TDGEN-U @ >str 0 op ITEM-RUN ;
 : TDGEN-DROPS ( n -- ) {: k:n :}          \ drop x k
    k 0 ?do postpone drop loop ;
 \ A slot's local type: a family slot's node, else `n`, which an integer
@@ -2066,7 +2053,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 
 : TDECL-BUILT-OPEN ( n -- ) {: row:n :}
    row TDPLAN-NAME$  row TDECL-DRV-EFFECT
-   TDECL-DEFINE-RUN ;
+   DEFINE-RUN ;
 : TDECL-BUILT-END ( -- ) postpone ; ;
 : TDECL-TAG-BUILD ( n n -- ) {: fam:n row:n :}
    row TDECL-BUILT-OPEN
@@ -2088,13 +2075,13 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 \ Each arm answers the variant's name as the declaration spells it.
 : TDECL-NAME-BUILD ( n n -- ) {: fam:n row:n :}
    row TDECL-BUILT-OPEN
-   fam [: SUMV-NAME$ 0 ITEM-ABI:STRING TDGEN-ITEM ;] TDGEN-MATCH-BODY
+   fam [: SUMV-NAME$ 0 ITEM-ABI:STRING ITEM-RUN ;] TDGEN-MATCH-BODY
    TDECL-BUILT-END ;
 : TDECL-CTOR-BUILD ( n n -- ) {: fam:n row:n :}
    row TDECL-BUILT-OPEN
    s" construct" TDGEN-KW
-   fam TFAM-NAME$  fam TDGEN-SELF-NODE  ITEM-ABI:TYPE TDGEN-ITEM
-   row TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND TDGEN-ITEM
+   fam TFAM-NAME$  fam TDGEN-SELF-NODE  ITEM-ABI:TYPE ITEM-RUN
+   row TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND ITEM-RUN
    TDECL-BUILT-END ;
 : TDECL-DRV-BUILD ( n n -- ) {: fam:n row:n :}
    row TDPLAN-CAST? IF row TDPLAN-NAME$ row TDPLAN-SHAPE fam TDECL-CHILD EXIT THEN

@@ -11,6 +11,8 @@
 \ five's PL-MAKE, whose emission holds the clause, and a second link of run
 \ writes the same bytes. A link rooted at PL-MAKE itself
 \ exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child process.
+\ A stripped build of test/compiler/link-place-define-bad.f, whose MAIN calls
+\ `define-word`, exits 70 and writes no program.
 \ Fixture words are PL- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -156,6 +158,16 @@ create PROG-BUF PATH-CAP allot
    s" rejection: the child exits 70 and writes no program" T-LABEL
    rc 70 T=  s" make" PROG$ FS:EXISTS? TFALSE ;
 
+: DEFINE-WORD-RUN ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
+   s" --" CMD:ARG+  s" test/compiler/link-place-define-bad.f" CMD:ARG+
+   s" -o" CMD:ARG+  s" define" PROG$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   s" define-word: the build names the caller and the run word" T-LABEL
+   CMD:ERR$ s" error[E-CANNOT-RUN-STRIPPED]: `define-word` calls `DEFINE-RUN`" STR:CONTAINS? TTRUE
+   s" define-word: the build exits 70 and writes no program" T-LABEL
+   rc 70 T=  s" define" PROG$ FS:EXISTS? TFALSE ;
+
 
 public
 
@@ -170,8 +182,9 @@ public
    [: RUN-FIVE ;] CMD:WITH-COMMAND
    RUN-MAP  TICK-MAP  FIVE-MAP
    SAME-BYTES
-   \ The rejection ends its process, so it runs in a child.
+   \ The rejections end their process, so each runs in a child.
    [: UNSAFE-RUN ;] CMD:WITH-COMMAND
+   [: DEFINE-WORD-RUN ;] CMD:WITH-COMMAND
    ROOT$ FS:REMOVE-TREE
    T-REPORT ;
 

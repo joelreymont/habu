@@ -491,13 +491,13 @@ PERSISTED-PTR-VARIABLE HEAD
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
+EXPORT PROVIDED-XT:CHILD-RUN
 
 \ The name becomes a folded constant in the current wordlist, made with no
 \ text: a value child, whose type is empty.
 : DEFINE ( n str -- ) {: code:n name:str :}
    name CHILD-ABI:VALUE code NULL-PTR 0 >str
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute drop ;
+   CHILD-RUN drop ;
 
 
 : BYTES, ( str -- ) {: s:str :}

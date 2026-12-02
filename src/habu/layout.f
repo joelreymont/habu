@@ -453,45 +453,19 @@ public
 $3808 constant XT-CELL
 ;package
 
-\ PROVIDED-XT: cells holding the running engine's words that primitives and
-\ declarations call, stored with `xt!`; x86-64 restores them on every boot.
+\ PROVIDED-XT: cells holding the running engine's words that kernel code
+\ calls, stored with `xt!`; x86-64 restores them on every boot.
 package PROVIDED-XT
 public
 $3848 constant EVALUATE-CELL
 \ `evaluate-closed` runs its text through the word this cell holds.
 $3858 constant EVALUATE-CLOSED-CELL
 $3860 constant EVALUATE-RANGE-CELL
-\ `define-word`, `compile,`, `;` and `literal` run the running
-\ engine's interpreter words these cells hold.
-$3878 constant DEFINE-CELL
+\ `compile,`, `;` and `literal` run the running engine's interpreter words
+\ these cells hold.
 $3890 constant COMPILE-CELL
 $38B8 constant END-CELL
 $3898 constant LITERAL-CELL
-\ A definer appends an item of an ITEM-ABI op through the word this cell holds.
-$3888 constant ITEM-CELL
-\ A declaration makes each child word through CHILD-CELL's CHILD-RUN, with a
-\ CHILD-ABI shape code; a definer reads the cell, since inside a build a name
-\ would bind the tree's copy.
-$38B0 constant CHILD-CELL
-\ A storage definer the checker does not compile reads its declaration line
-\ through the word this cell holds.
-$38A8 constant STORAGE-LINE-CELL
-\ A storage definer whose element is whole cells reads its line through the
-\ word this cell holds.
-$38C0 constant CELL-LINE-CELL
-\ A definer's type and effect values are schema nodes the running engine's
-\ CHECK:TYPE-OP, which this cell holds, makes from a TYPE-OP-ABI code.
-$38A0 constant TYPE-OP-CELL
-\ A definer declares a variable of a type node through the running engine's
-\ word this cell holds.
-$38C8 constant VARIABLE-CELL
-\ A storage definer passes its written name to the running engine's word
-\ this cell holds, which rejects it where the definer's words could not be
-\ defined.
-$38D0 constant SEAL-CELL
-\ A declaration passes the name it will define to the running engine's word
-\ this cell holds, which rejects it where `define-word` would.
-$38D8 constant TARGET-CELL
 \ The profiler's SIGALRM entry calls the sampler SAMPLE-CELL holds and, when
 \ it answers true, the report and exit LIMIT-CELL holds.
 $38E0 constant SAMPLE-CELL
@@ -714,7 +688,7 @@ public
 9 constant LOCAL-REF
 ;package
 
-\ The ops of an item PROVIDED-XT:ITEM-CELL appends.
+\ The ops of the items a definer appends to its open definition.
 package ITEM-ABI
 public
 0 constant KEYWORD

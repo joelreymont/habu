@@ -1521,8 +1521,8 @@ PERSISTED-PTR-VARIABLE SLOT-LAST
 : SLOT-AT ( n ^n -- ^n ) {: i:n body:^ :}
    body SLOT  i body SLOT-STRIDE + @ * + ;
 
-CAST: AS-STORAGE-LINE ( n -- [ str -- str str n ] )
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
+EXPORT PROVIDED-XT:STORAGE-LINE
+EXPORT PROVIDED-XT:CHILD-RUN
 \ A slot child is made over SLOT's or SLOT-AT's entry.
 CAST: AS-SLOT-ENTRY ( [ ^n -- ^n ] -- n )
 CAST: AS-SLOTS-ENTRY ( [ n ^n -- ^n ] -- n )
@@ -1531,16 +1531,14 @@ CAST: AS-SLOTS-ENTRY ( [ n ^n -- ^n ] -- n )
 \ routine at entry.
 : USER-ROW ( n n n str -- )
    {: count:n shape:n entry:n ds:str :}
-   ds data-base PROVIDED-XT:STORAGE-LINE-CELL + @
-   AS-STORAGE-LINE execute {: ns:str ts:str bytes:n :}
+   ds STORAGE-LINE {: ns:str ts:str bytes:n :}
    bytes 0= if exit then
    count 1 <  count USER-END-MAX bytes / >  or if
       E-TASK-USER throw
    then
    count bytes * {: size:n :}
    size USER-NEXT {: next:n :}
-   ns shape entry ts data-base PROVIDED-XT:CHILD-CELL + @
-   AS-CHILD-RUN execute drop
+   ns shape entry ts CHILD-RUN drop
    next size - size bytes SLOT-LAY
    next TASK-USER-NEXT ! ;
 

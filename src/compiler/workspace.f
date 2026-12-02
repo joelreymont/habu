@@ -8,7 +8,6 @@ require src/core/layout-buffer.f
 require src/core/dynamic-storage.f
 
 package CWORK
-EXPORT BOOT:data-base
 EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 $100000 constant LIMIT
@@ -58,8 +57,9 @@ variable DEFAULT-N
 1 constant SPAN-KIND
 2 constant VARIABLE-KIND
 
-CAST: AS-STORAGE-LINE ( n -- [ str -- str str n ] )
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
+EXPORT PROVIDED-XT:STORAGE-LINE
+EXPORT PROVIDED-XT:CELL-LINE
+EXPORT PROVIDED-XT:CHILD-RUN
 CAST: AS-WORK-ENTRY ( [ ^n -- ^u8 ] -- n )
 CAST: AS-WORKS-ENTRY ( [ n ^n -- ^u8 ] -- n )
 
@@ -81,22 +81,17 @@ CAST: AS-WORKS-ENTRY ( [ n ^n -- ^u8 ] -- n )
 
 \ The product's USED and MEM#base place the storage; the building hb makes the
 \ child.
-: CHILD ( str n n str -- n )
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
-
 : ACCESSOR ( str str n -- ) {: ns:str ts:str kind:n :}
    kind BUFFER-KIND = if
-      ns CHILD-ABI:WORKS ['] WORK-AT AS-WORKS-ENTRY ts CHILD drop exit
+      ns CHILD-ABI:WORKS ['] WORK-AT AS-WORKS-ENTRY ts CHILD-RUN drop exit
    then
-   ns CHILD-ABI:WORK ['] WORK AS-WORK-ENTRY ts CHILD drop ;
+   ns CHILD-ABI:WORK ['] WORK AS-WORK-ENTRY ts CHILD-RUN drop ;
 
 \ A variable's element is whole cells, a buffer's or span's may be a byte.
 \ The line reader reports a rejected type and answers 0 bytes.
 : DECLARE ( n n -- ) {: operand:n kind:n :}
-   kind VARIABLE-KIND = if PROVIDED-XT:CELL-LINE-CELL
-   else PROVIDED-XT:STORAGE-LINE-CELL then {: reader:n :}
-   kind DEFINER$ data-base reader + @
-   AS-STORAGE-LINE execute {: ns:str ts:str w:n :}
+   kind DEFINER$ kind VARIABLE-KIND = if CELL-LINE else STORAGE-LINE then
+   {: ns:str ts:str w:n :}
    w 0= if exit then
    operand kind w EXTENT {: bytes:n :}
    kind VARIABLE-KIND = operand 0<> and

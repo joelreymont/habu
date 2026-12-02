@@ -108,17 +108,14 @@ EXPORT TYPE-DECL:TDECL-NODE-CHILD
    then
    LBUF-BYTES ! LBUF-TRUE ;
 
-CAST: AS-SEAL-NAME ( n -- [ str -- ] )
+EXPORT PROVIDED-XT:DEF-SEAL-NAME
 
 public
-
-: SEAL-NAME ( str -- )
-   data-base PROVIDED-XT:SEAL-CELL + @ AS-SEAL-NAME execute ;
 
 \ A name a sealed package would take is rejected before a taken one, which is
 \ rejected at t, the name as the source holds it.
 : CLAIM-NAME ( str str -- ) {: name:str t:str :}
-   name SEAL-NAME
+   name DEF-SEAL-NAME
    name CHECKER-DEFINED-HERE? if name t REJECT-DUPLICATE then
    name get-current search-wl 0 <> if name t REJECT-DUPLICATE then ;
 
@@ -482,15 +479,12 @@ private
 \ A deferred buffer's companions are made over BIND's and GROW's entries.
 CAST: AS-RESIZE-ENTRY ( [ n ^^n -- ] -- n )
 
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
-
-: CHILD ( str n n str -- n )
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
+EXPORT PROVIDED-XT:CHILD-RUN
 
 \ Makes the buffer child NAME over TYPE, of elements LBUF-W cells wide.
 : BUFFER-CHILD ( str str -- )
    {: name:str type:str :}
-   name CHILD-ABI:BUFFER LBUF-W @ cells type CHILD drop ;
+   name CHILD-ABI:BUFFER LBUF-W @ cells type CHILD-RUN drop ;
 
 \ Lays a deferred block's KINDS cell and class bytes, classified once here for
 \ every bind to mark by.
@@ -504,9 +498,9 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 \ Lays NAME's -BIND and -GROW companions over the block v.
 : COMPANIONS ( str ^n -- ) {: name:str v:^ :}
    name s" -BIND" LBUF-SUFFIXED CHILD-ABI:BIND
-   ['] BIND AS-RESIZE-ENTRY s" " CHILD drop  v LDEFER-CELL
+   ['] BIND AS-RESIZE-ENTRY s" " CHILD-RUN drop  v LDEFER-CELL
    name s" -GROW" LBUF-SUFFIXED CHILD-ABI:GROW
-   ['] GROW AS-RESIZE-ENTRY s" " CHILD drop  v LDEFER-CELL ;
+   ['] GROW AS-RESIZE-ENTRY s" " CHILD-RUN drop  v LDEFER-CELL ;
 
 \ ---- LAYOUT-BUFFER ------------------------------------------------------------
 \ Makes the buffer child NAME and lays its block: LBUF-N elements of LBUF-W
@@ -554,7 +548,7 @@ INTRINSIC-DECLARATION INTRINSIC
    LBUF-W !  drop
    name type MIXED-SAVED? if exit then
    type STORAGE-HAS-ADDRESS? {: hasaddr:bool :}
-   name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD drop
+   name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD-RUN drop
    here {: v:^ :}
    here ptr-cell-mark 0 ,  0 ,  0 ,  LBUF-W @ ,
    type hasaddr LAY-KINDS
@@ -637,7 +631,7 @@ INTRINSIC-DECLARATION INTRINSIC
 public
 
 \ TYPED-VARIABLE's run over the name and the type node, which no text spells:
-\ a definer's variable (EFFECT:VARIABLE-OF), through PROVIDED-XT:VARIABLE-CELL.
+\ a definer's variable (EFFECT:VARIABLE-OF).
 : TYPED-VARIABLE-NODE ( str n -- ) {: name:str node:n :}
    name STR:LEN 0= if s" EFFECT:VARIABLE-OF" CHECKER-STORAGE-NAME-REJECT exit then
    name name LBUF-NAME-OK? 0= if exit then

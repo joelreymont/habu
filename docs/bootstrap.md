@@ -133,11 +133,15 @@ does not yet need it, with the running hb; then build the tree with that stage:
     (cd "$TMP/stage" && TMPDIR="$TMP" hb --load tools/hb-build.f -- --engine -o "$TMP/stage-hb")
     TMPDIR="$TMP" "$TMP/stage-hb" --load tools/hb-build.f -- --engine -o "$OUT"
 
-A tree word that calls hb's word through a `PROVIDED-XT` cell calls the running
-hb's copy in a build, so a change to that word's stack effect is two commits.
-The first stores the new form in a new cell and keeps the old cell, holding an
-adapter, for the callers; the second moves the callers and drops the old cell.
-Each builds with the engine of the commit before it.
+A run word a definer calls (`EXPORT PROVIDED-XT:CHILD-RUN`) is hb's in a
+build: the open lays its record from the running hb's own word
+(src/habu/linker.f PROVIDED+). An hb whose linker has no row for it lays none,
+and the build stops at the first caller with
+``E-EXPORT-UNDEFINED: cannot find word `PROVIDED-XT:CHILD-RUN` to export``:
+build a stage from a revision that has the row and no caller. So a new run
+word, or one whose effect or facts change, is two commits: the first adds the
+word and its row (src/habu/link-band.f PROVIDED-NAME$ and PROVIDED-PKG$) under
+a new name; the second, built with the first's engine, moves the callers.
 
 The link rejects a kernel object the running hb cannot read
 (src/habu/link-kernel.f READ). A change to the object's format needs a

@@ -15,7 +15,6 @@ public
 1 constant CONTROL-CELLS
 
 private
-EXPORT BOOT:data-base
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
 
@@ -130,12 +129,11 @@ CONTROL-CELLS 1+ cells constant WIDTH-OFF
 
 private
 
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 \ The routine children are made over their routines' entries.
 CAST: AS-ENTRY ( [ R -- S ] -- n )
 
-: CHILD ( str n n str -- n )
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
+EXPORT PROVIDED-XT:CHILD-RUN
+EXPORT PROVIDED-XT:DEF-SEAL-NAME
 
 EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:CHECKER-LBUF-NAME-OK?
@@ -164,13 +162,13 @@ EXPORT CHECK:STG-NO-NAME
       ns ts CHECKER-STORAGE-TYPE-REJECT exit
    then
    {: bytes:n :}
-   ns CHILD-ABI:DYNAMIC bytes ts CHILD drop
+   ns CHILD-ABI:DYNAMIC bytes ts CHILD-RUN drop
    here {: v:^ :}
    WIDTH-OFF SCRATCH-ALLOT  bytes ,
    ns s" -RESERVE" LBUF:LBUF-SUFFIXED CHILD-ABI:RESERVE
-   ['] ENSURE AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL
+   ['] ENSURE AS-ENTRY s" " CHILD-RUN drop  v LBUF:LDEFER-CELL
    ns s" -RELEASE" LBUF:LBUF-SUFFIXED CHILD-ABI:RELEASE
-   ['] EMPTY AS-ENTRY s" " CHILD drop  v LBUF:LDEFER-CELL ;
+   ['] EMPTY AS-ENTRY s" " CHILD-RUN drop  v LBUF:LDEFER-CELL ;
 
 \ NAME-NEW ( -- ^t ) takes a zeroed record and NAME-RELEASE ( ^t -- ) frees it;
 \ a second release corrupts the heap. Each child holds the declared type's width.
@@ -183,7 +181,7 @@ EXPORT CHECK:STG-NO-NAME
    run ns REJECTION:NOT-A-NAME
    LBUF:STORAGE-PARSE-TYPE {: ts:str :}
    ns CHECKER-LBUF-NAME-OK? 0= if exit then
-   ns LBUF:SEAL-NAME
+   ns DEF-SEAL-NAME
    ns s" -NEW" LBUF:LBUF-SUFFIX-OK? 0= if exit then
    ns s" -RELEASE" LBUF:LBUF-SUFFIX-OK? 0= if exit then
    ts CHECKER-DYNAMIC-INFO 0= if
@@ -192,9 +190,9 @@ EXPORT CHECK:STG-NO-NAME
    then
    {: bytes:n :}
    ns s" -NEW" LBUF:LBUF-SUFFIXED CHILD-ABI:HEAP-NEW
-   ['] TAKE-RECORD AS-ENTRY ts CHILD drop  bytes ,
+   ['] TAKE-RECORD AS-ENTRY ts CHILD-RUN drop  bytes ,
    ns s" -RELEASE" LBUF:LBUF-SUFFIXED CHILD-ABI:HEAP-RELEASE
-   ['] FREE-RECORD AS-ENTRY ts CHILD drop  bytes , ;
+   ['] FREE-RECORD AS-ENTRY ts CHILD-RUN drop  bytes , ;
 
 global
 

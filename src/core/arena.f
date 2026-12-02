@@ -18,16 +18,15 @@ private
 : NEW-DISPOSE ( ^ARENA:arena [ ^u8 -- ] ^n -- ^u8 )
    @ swap ARENA:ALLOC-DISPOSE drop ;
 
-CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 CAST: AS-ENTRY ( [ R -- S ] -- n )
 
-: CHILD ( str n n str -- n )
-   data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
+EXPORT PROVIDED-XT:CHILD-RUN
+EXPORT PROVIDED-XT:DEF-SEAL-NAME
 
 \ Makes NAME+SFX of SHAPE over the routine's ENTRY, and lays its width cell.
 : MAKE ( str str n n str n -- )
    {: name:str sfx:str shape:n entry:n type:str width:n :}
-   name sfx LBUF:LBUF-SUFFIXED shape entry type CHILD drop
+   name sfx LBUF:LBUF-SUFFIXED shape entry type CHILD-RUN drop
    width , ;
 
 \ Whether neither of NAME's words is taken in the current section; a taken one
@@ -93,7 +92,7 @@ EXPORT CHECK:STG-NO-NAME
    run name REJECTION:NOT-A-NAME
    LBUF:STORAGE-PARSE-TYPE {: type:str :}
    name CHECKER-LBUF-NAME-OK? 0= if exit then
-   name LBUF:SEAL-NAME
+   name DEF-SEAL-NAME
    name FREE? 0= if exit then
    name OTHERS-FREE
    type CHECKER-ARENA-INFO 0= if
