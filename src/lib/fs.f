@@ -355,19 +355,12 @@ public
    ;MATCH ;
 
 private
-\ >PATHZ of a path whose file a word reads, the read recorded
-\ (COMPILE-READS:FILE+).
-: READ-PATHZ ( str -- ^u8 ) {: s:str :}
-   s >PATHZ {: z:^ :}
-   s z COMPILE-READS:FILE+
-   z ;
+\ >PATHZ of a path whose file a word reads, the read recorded.
+: READ-PATHZ ( str -- ^u8 ) >PATHZ COMPILE-READS:FILE+ ;
 
 \ >PATHZ of a path whose final symlink a word reads, not its target, the read
 \ recorded.
-: READ-LPATHZ ( str -- ^u8 ) {: s:str :}
-   s >PATHZ {: z:^ :}
-   s z COMPILE-READS:LFILE+
-   z ;
+: READ-LPATHZ ( str -- ^u8 ) >PATHZ COMPILE-READS:LFILE+ ;
 
 \ Whether stat answers for the NUL-terminated path, into STAT-BUF; it records no
 \ read.

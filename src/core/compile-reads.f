@@ -11,6 +11,8 @@
 \ the index of a record the require check judged and the count of requires made
 \ by then, each a cell. A hash of each read indexes a recording, so a repeated
 \ read is found without a scan.
+\ FILE+, LFILE+, ENV+ and MISS, which a library calls at a read, leave the
+\ stack as they found it, so a program that records nothing may skip the call.
 package COMPILE-READS
 public
 
@@ -246,11 +248,12 @@ public
    s" COMPILE-READS:ROOT+" ROOT-READ as bs APPEND ;
 
 \ An environment variable's name and value; a NULL-PTR value is an absent one.
-: ENV+ ( str str -- ) {: as:str bs:str :}
+: ENV+ ( str str -- str str ) {: as:str bs:str :}
    bs STR:DATA NULL-PTR = if
-      s" COMPILE-READS:ENV+" ENV-ABSENT as NULL-PTR 0 >str APPEND exit
-   then
-   s" COMPILE-READS:ENV+" ENV-READ as bs APPEND ;
+      s" COMPILE-READS:ENV+" ENV-ABSENT as NULL-PTR 0 >str APPEND
+   else
+      s" COMPILE-READS:ENV+" ENV-READ as bs APPEND
+   then  as bs ;
 
 \ A text whose names the part depends on as if its source spelled them. One of
 \ length 0 or less records nothing.
@@ -333,18 +336,20 @@ private
 
 public
 
-\ A path a word reads and z, its NUL-terminated copy, recorded with its STAMP
+\ The NUL-terminated path a word reads, recorded up to its NUL with its STAMP
 \ while a recording is active; on a thread other than main, MISS.
-: FILE+ ( str ^u8 -- ) {: s:str z:^ :}
-   OFF-MAIN? if MISS exit then
-   STATUS @ ST-OFF = if exit then
-   s" COMPILE-READS:FILE+" FILE-READ s z STAT-BUF stat64 STAT-STAMP STAMP+ ;
+: FILE+ ( ^u8 -- ^u8 ) {: z:^ :}
+   OFF-MAIN? if MISS z exit then
+   STATUS @ ST-OFF = if z exit then
+   s" COMPILE-READS:FILE+" FILE-READ z dup ZLEN >str
+   z STAT-BUF stat64 STAT-STAMP STAMP+  z ;
 
 \ FILE+ of a path a word reads without following a symlink at its end, which
 \ LSTAMP stats.
-: LFILE+ ( str ^u8 -- ) {: s:str z:^ :}
-   OFF-MAIN? if MISS exit then
-   STATUS @ ST-OFF = if exit then
-   s" COMPILE-READS:LFILE+" FILE-LREAD s z STAT-BUF lstat64 STAT-STAMP STAMP+ ;
+: LFILE+ ( ^u8 -- ^u8 ) {: z:^ :}
+   OFF-MAIN? if MISS z exit then
+   STATUS @ ST-OFF = if z exit then
+   s" COMPILE-READS:LFILE+" FILE-LREAD z dup ZLEN >str
+   z STAT-BUF lstat64 STAT-STAMP STAMP+  z ;
 
 ;package

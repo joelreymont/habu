@@ -29,17 +29,11 @@ $2D constant ENV-DASH
 : ENVP ( n -- ^u8 )
    ENVP-BASE swap ptr-field @ ;
 
-: ZBYTE@ ( ^u8 n -- u8 )
-   + c@ ;
-
 : ZBYTE! ( u8 ^u8 n -- )
    + c! ;
 
 : ZPTR+ ( ^u8 n -- ^u8 )
    + ;
-
-: ZLEN ( ^u8 -- n )
-   0 begin 2dup ZBYTE@ 0= 0= while 1 + repeat swap drop ;
 
 : ARGV$ ( n -- str )
    ARGV dup ZLEN >str ;
@@ -73,8 +67,8 @@ public
 
 : GETENV ( str -- str )
    {: query:str :}
-   query ENV-INPUT:CURRENT$ {: value:str :}
-   query value COMPILE-READS:ENV+
+   query query ENV-INPUT:CURRENT$ COMPILE-READS:ENV+
+   {: name:str value:str :}
    value ;
 
 \ TMP-PATH's answer is a path of at most PATH-CAP bytes with no NUL: a

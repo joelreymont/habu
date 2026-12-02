@@ -46,9 +46,8 @@ STRUCTURE listing DERIVE addr
 
 
 : OPEN ( ^listing str -- ) {: ls:^ path:str :}
-   path FS:>PATHZ {: z:^ :}
-   path z COMPILE-READS:FILE+
-   z OS-FILE:OPEN-RD {: handle:n :}
+   path FS:>PATHZ COMPILE-READS:FILE+
+   OS-FILE:OPEN-RD {: handle:n :}
    handle 0 < if E-OPEN throw then
    handle ls LISTING-FD ! ;
 

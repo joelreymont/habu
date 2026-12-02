@@ -63,8 +63,8 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
 : IDENTITY ( str SPAN:span<u8> -- n n n )
    {: text:str work :}
    text CHECK-PATH
-   text  work STAT-CAP PATHZ-CAP SPAN:SUB  PATHZ-INTO {: z:^ :}
-   text z COMPILE-READS:FILE+
+   text  work STAT-CAP PATHZ-CAP SPAN:SUB  PATHZ-INTO
+   COMPILE-READS:FILE+ {: z:^ :}
    z work 0 STAT-CAP SPAN:SUB STAT-ERRNO {: errno:n :}
    errno 0= if work 0 SPAN:AT DEVICE-INODE else 0 0 then
    errno ;

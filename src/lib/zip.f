@@ -83,8 +83,7 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    path node room BUFFER-ALLOC room SPAN:MAKE CSTR node PATH-PTR !
    path STR:LEN node PATH-LEN !
    node SNAPSHOT-OPEN
-   path node PATH-PTR @ COMPILE-READS:FILE+
-   node PATH-PTR @ open-rd {: src:n :}
+   node PATH-PTR @ COMPILE-READS:FILE+ open-rd {: src:n :}
    src 0 < if path FS:OPEN-FAIL then src node SOURCE-FD !
    node COPY-SOURCE node CLOSE-SOURCE-FD
    node RAW-LEN @ dup END-BYTES < if E-OPEN throw then

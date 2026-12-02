@@ -189,8 +189,7 @@ CALLBACK: BIO-SEND ( n str -- i32 ) SEND-FAILED FALLBACK ;CALLBACK
 \ no certificate parsed; a positive one counts those skipped beside one kept.
 : TRUST ( ^session str -- n )
    {: s:^ path:str :}
-   path FS:>PATHZ {: z:^ :}
-   path z COMPILE-READS:FILE+
+   path FS:>PATHZ COMPILE-READS:FILE+ {: z:^ :}
    s CHAIN z CHAIN-PARSE ;
 
 : CONFIGURE ( ^session -- n )

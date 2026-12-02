@@ -256,8 +256,7 @@ SHA-FILE-PATH-OFF PATH-CAP + CELL + constant SHA256-FILE-CTX-BYTES
    {: fctx a u:n out :}
    fctx SHA-FILE-PATH {: pz :}
    a u pz PATH-CAP 1+ PATHZ
-   a u pz COMPILE-READS:FILE+
-   pz open-rd {: fd:n :}
+   pz COMPILE-READS:FILE+ open-rd {: fd:n :}
    fd 0 < if SHA-E-OPEN exit then
    fctx fd out SHA256-FD-IN {: rc:n :}
    fd close

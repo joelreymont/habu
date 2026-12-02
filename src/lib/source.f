@@ -87,9 +87,8 @@ private
 \ The file at a path opened for a whole read, recorded as one the compile read.
 : SOURCE-OPEN ( str -- n )
    {: path:str :}
-   path FS:>PATHZ {: z:^ :}
-   path z COMPILE-READS:FILE+
-   z open-rd {: fd:n :}
+   path FS:>PATHZ COMPILE-READS:FILE+
+   open-rd {: fd:n :}
    fd 0 < if path FS:OPEN-FAIL then
    fd ;
 
