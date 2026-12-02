@@ -9,9 +9,9 @@ require src/lib/span.f
 require src/lib/type/deftype.f
 require src/lib/num-types.f
 require src/lib/task.f
-require src/lib/le.f
 require src/lib/vector.f
 require src/lib/net/datagram.f
+require src/lib/os-socket.f
 
 package UDP
 public
@@ -45,19 +45,15 @@ $40 constant AT-SIGN
 HB-TARGET-LINUX? [if]
 \ sockaddr_un: a u16 sun_family, then sun_path.
 110 constant SOCKADDR-BYTES
-
-: HEADER! ( n ^u8 -- )
-   nip AF-UNIX swap LE:U16! ;
 [then]
 
 
 HB-TARGET-MACOS? [if]
 \ sockaddr_un: a u8 sun_len, a u8 sun_family, then sun_path.
 106 constant SOCKADDR-BYTES
-
-: HEADER! ( n ^u8 -- ) {: length:n row :}
-   length row c! AF-UNIX row 1+ c! ;
 [then]
+
+: HEADER! ( n ^u8 -- ) AF-UNIX -rot OS-SOCKET:FAMILY! ;
 
 
 SOCKADDR-BYTES TASK:+USERS ADDRESS-ROW u8

@@ -4,6 +4,10 @@
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
+require src/lib/le.f
+require src/lib/task.f
+require src/lib/fd.f
+require src/lib/os-file.f
 
 package OS-SOCKET
 public
@@ -12,7 +16,6 @@ public
 \ Linux.
 : STREAM-TYPE ( -- n ) HB-TARGET-LINUX? if $80001 else 1 then ;
 : DATAGRAM-TYPE ( -- n ) HB-TARGET-LINUX? if $80002 else 2 then ;
-$80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.
 : MSG-NOSIGNAL ( -- n ) HB-TARGET-LINUX? if $4000 else $80000 then ;   \ A write to a closed peer never signals.
 : MSG-DONTWAIT ( -- n ) HB-TARGET-LINUX? if $40 else $80 then ;
 : MSG-TRUNC ( -- n ) HB-TARGET-LINUX? if $20 else $10 then ;
@@ -36,12 +39,8 @@ $1024 constant SO-NWRITE           \ Darwin's count of SIOCOUTQ, a socket option
 \ libc, so no library reference is acquired or retained here.
 PROCESS-SYMBOLS
 
-FUNCTION: SOCKET socket ( n n n -- i32 ) ;FUNCTION
 FUNCTION: BIND bind ( n str -- i32 ) ;FUNCTION
 FUNCTION: LISTEN listen ( n n -- i32 ) ;FUNCTION
-FUNCTION: ACCEPT accept ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-\ Linux's alone: accept with SOCK_ flags for the new socket.
-FUNCTION: ACCEPT4 accept4 ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: CONNECT connect ( n str -- i32 ) ;FUNCTION
 FUNCTION: SEND send ( n str n -- n ) ;FUNCTION
 FUNCTION: SEND-TO sendto ( n str n str -- n ) ;FUNCTION
@@ -58,5 +57,53 @@ FUNCTION: LOCAL-NAME getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: QUEUED ioctl ( n n ^u8 -- i32 )
    2 VARIADIC
 ;FUNCTION
+
+private
+
+$80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.
+TASK:+USER POLLFD-ROW FD:pollfd
+
+PROCESS-SYMBOLS
+
+FUNCTION: SOCKET-CALL socket ( n n n -- i32 ) ;FUNCTION
+FUNCTION: ACCEPT-CALL accept ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+\ Linux's alone: accept with SOCK_ flags for the new socket.
+FUNCTION: ACCEPT4-CALL accept4 ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
+
+public
+
+\ Marks socket n non-blocking; fcntl cannot fail on an open socket, nor does
+\ F_SETFD in SOCKET and ACCEPT.
+: NONBLOCK ( n -- ) true OS-FILE:NONBLOCK! drop ;
+
+: SOCKET ( n n n -- n )
+   SOCKET-CALL {: fd:n :}
+   HB-TARGET-MACOS? fd 0 >= and if fd OS-FILE:CLOEXEC! drop then
+   fd ;
+
+: ACCEPT ( n ^u8 ^u8 -- n )
+   HB-TARGET-LINUX? if ACCEPT-FLAGS ACCEPT4-CALL exit then
+   ACCEPT-CALL {: connection:n :}
+   connection 0 < if connection exit then
+   connection OS-FILE:CLOEXEC! drop
+   connection NONBLOCK connection ;
+
+\ Writes the header of a sockaddr of family n and length n: Linux's u16 family,
+\ or macOS's u8 length, then u8 family.
+: FAMILY! ( n n ^u8 -- )
+   {: family:n length:n row :}
+   HB-TARGET-LINUX? if family row LE:U16! exit then
+   length row c! family row 1+ c! ;
+
+\ The errno of the calling thread's last failed socket call.
+: ERRNO ( -- n ) FFI:ERRNO ;
+
+\ One poll(2) of socket n for events n, waiting n ms or, at -1, until ready: its
+\ revents, 0 unless the count is 1, then the count, 0 on timeout, or -errno.
+: POLL ( n n n -- n n )
+   {: fd:n events:n timeout:n :}
+   fd >FD events FD:>POLLFD POLLFD-ROW !
+   POLLFD-ROW BYTE-VIEW 1 timeout OS-FILE:POLL {: count:n :}
+   count 1 = if POLLFD-ROW @ FD:REVENTS else 0 then count ;
 
 ;package

@@ -9,7 +9,6 @@
 \ address buffers are caller-owned.
 require src/lib/error.f
 require src/lib/memory.f
-require src/lib/ffi-abi.f
 require src/lib/type/deftype.f
 require src/lib/num-types.f
 require src/lib/task.f
@@ -56,14 +55,10 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: N>BLEN ( n -- NUM:byte-len )
 
 : LAST-ERROR ( -- errno )
-   FFI:ERRNO >ERRNO ;
+   OS-SOCKET:ERRNO >ERRNO ;
 
 
 HB-TARGET-LINUX? [if]
-\ SOCK_CLOEXEC set the flag.
-: CLOSE-ON-EXEC ( n -- n )
-   drop 0 ;
-
 : PREPARE ( n -- n )
    drop 0 ;
 
@@ -89,10 +84,6 @@ HB-TARGET-MACOS? [if]
 4 TASK:+USERS LEN-ROW u8
 : OPTION-VALUE ( -- ^u8 ) 0 VALUE-ROW ;
 : OPTION-LEN ( -- ^u8 ) 0 LEN-ROW ;
-
-\ F_SETFD FD_CLOEXEC; answers 0 or -errno.
-: CLOSE-ON-EXEC ( n -- n )
-   2 1 fcntl ;
 
 \ SO_RCVBUF: the largest datagram the socket can queue.
 : PREPARE ( n -- n ) {: fd:n :}
@@ -154,8 +145,6 @@ public
 : OPEN ( n -- open-result ) {: family:n :}
    family OS-SOCKET:DATAGRAM-TYPE 0 OS-SOCKET:SOCKET {: fd:n :}
    fd 0 < if LAST-ERROR DATAGRAM-OPEN--RESULT:FAILED exit then
-   fd CLOSE-ON-EXEC {: rc:n :}
-   rc 0 < if fd OS-SOCKET:CLOSE drop rc negate >ERRNO DATAGRAM-OPEN--RESULT:FAILED exit then
    fd DATAGRAM-OPEN--RESULT:OPENED ;
 
 

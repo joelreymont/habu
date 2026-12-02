@@ -4,7 +4,6 @@
 \ STORAGE CLASS. TASK-LOCAL: the endpoint storage is two TASK:+USERS rows
 \ (SOCKADDR-ROW, ADDRLEN-ROW); the payload is caller-owned.
 require src/lib/error.f
-require src/lib/ffi-abi.f
 require src/lib/type/deftype.f
 require src/lib/num-types.f
 require src/lib/task.f
@@ -79,9 +78,7 @@ SOCKADDR-BYTES TASK:+USERS SOCKADDR-ROW u8
    address ADDRESS>N 0 MAX-ADDRESS WITHIN-RANGE
    port PORT>N 0 MAX-PORT WITHIN-RANGE
    CLEAR-ENDPOINT
-   HB-TARGET-MACOS? if
-      SOCKADDR-BYTES SOCKADDR c! 2 SOCKADDR 1+ c!
-   else 2 SOCKADDR c! then
+   2 SOCKADDR-BYTES SOCKADDR OS-SOCKET:FAMILY!
    port PORT>N SOCKADDR $02 + BE16!
    address ADDRESS>N SOCKADDR $04 + BE32! ;
 
@@ -95,7 +92,7 @@ SOCKADDR-BYTES TASK:+USERS SOCKADDR-ROW u8
 
 
 : LAST-ERROR ( -- errno )
-   FFI:ERRNO >ERRNO ;
+   OS-SOCKET:ERRNO >ERRNO ;
 
 
 : LOCAL-RAW ( socket -- n ) {: socket:socket :}

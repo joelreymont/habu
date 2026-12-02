@@ -1,10 +1,9 @@
 \ tcp4.f - Linux and Darwin IPv4 stream sockets through OS-SOCKET's calls;
 \ no protocol, framing, name resolution or connection policy. Every
 \ connection this module makes is non-blocking.
-\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is four task-local rows; the
+\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is three task-local rows; the
 \ payload spans the transfers take are caller-owned.
 require src/lib/error.f
-require src/lib/ffi-abi.f
 require src/lib/type/deftype.f
 require src/lib/adt/option.f
 require src/lib/num-types.f
@@ -12,7 +11,6 @@ require src/lib/task.f
 require src/lib/aio.f
 require src/lib/le.f
 require src/lib/fd.f
-require src/lib/os-file.f
 require src/lib/os-socket.f
 
 package TCP4
@@ -118,8 +116,6 @@ $10 constant SOCKADDR-BYTES
 $FFFF constant MAX-PORT
 $FFFFFFFF constant MAX-ADDRESS
 $7FFFF000 constant MAX-TRANSFER    \ Linux transfers at most this many bytes per call.
-4 constant F-SETFL
-: O-NONBLOCK ( -- n ) HB-TARGET-LINUX? if $800 else 4 then ;   \ Linux's SOCK_NONBLOCK is the same bit.
 $19 constant POLL-DONE             \ POLLIN|POLLERR|POLLHUP: a read will not block.
 $01 constant POLLIN                \ a receive will not block, on both.
 $04 constant POLLOUT               \ a send will not block, on both.
@@ -137,12 +133,11 @@ $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 
 \ Endpoint storage is per task: a $10 sockaddr_in, a $04 socklen_t and the
 \ $04 int a socket option is set from, raw bytes the kernel reads and
-\ fills, and the pollfd a transfer waits through. Calls must not nest
-\ within one task; readers sharing a connection coordinate themselves.
+\ fills. Calls must not nest within one task; readers sharing a connection
+\ coordinate themselves.
 $10 TASK:+USERS SOCKADDR-ROW u8
 4 TASK:+USERS ADDRLEN-ROW u8
 4 TASK:+USERS OPTION-ROW u8
-TASK:+USER POLLFD-ROW FD:pollfd
 : SOCKADDR ( -- ^u8 ) 0 SOCKADDR-ROW ;
 : ADDRLEN ( -- ^u8 ) 0 ADDRLEN-ROW ;
 : OPTION ( -- ^u8 ) 0 OPTION-ROW ;
@@ -185,11 +180,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 : ENDPOINT! ( address port -- ) {: address:address port:port :}
    CLEAR-ENDPOINT
-   HB-TARGET-LINUX? if
-      2 SOCKADDR c!
-   else
-      SOCKADDR-BYTES SOCKADDR c! 2 SOCKADDR 1+ c!
-   then
+   2 SOCKADDR-BYTES SOCKADDR OS-SOCKET:FAMILY!
    port PORT>N SOCKADDR $02 + BE16!
    address ADDRESS>N SOCKADDR $04 + BE32! ;
 
@@ -211,7 +202,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 
 : LAST-ERROR ( -- errno )
-   FFI:ERRNO >ERRNO ;
+   OS-SOCKET:ERRNO >ERRNO ;
 
 
 : INTERRUPTED? ( errno -- bool )
@@ -222,22 +213,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    ERRNO>N FD:EAGAIN# = ;
 
 
-: OWN-SOCKET ( n -- n ) {: fd:n :}
-   HB-TARGET-LINUX? if fd exit then
-   fd 0 < if fd exit then
-   fd 2 1 fcntl drop
-   fd ;
-
-
-\ The status flags are set outright: a fresh or just-connected socket has no
-\ other to keep, and Darwin's accepted socket, which inherits its listener's, is
-\ left with this one alone, as Linux's accept4 leaves it.
-: NONBLOCK ( n -- n ) {: fd:n :}
-   fd F-SETFL O-NONBLOCK fcntl drop
-   fd ;
-
 : SOCKET-RAW ( -- n )
-   2 OS-SOCKET:STREAM-TYPE 0 OS-SOCKET:SOCKET OWN-SOCKET ;
+   2 OS-SOCKET:STREAM-TYPE 0 OS-SOCKET:SOCKET ;
 
 
 : BIND-RAW ( n -- n ) {: fd:n :}
@@ -254,14 +231,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    OS-SOCKET:LISTEN ;
 
 
-\ Linux's accept4 makes the connection close-on-exec and non-blocking as it
-\ accepts it; Darwin's accept takes no flags, so the connection gets both after.
 : ACCEPT-RAW ( n -- n ) {: fd:n :}
-   HB-TARGET-LINUX? if
-      fd SOCKADDR ADDRLEN OS-SOCKET:ACCEPT-FLAGS OS-SOCKET:ACCEPT4 exit
-   then
-   fd SOCKADDR ADDRLEN OS-SOCKET:ACCEPT OWN-SOCKET
-   dup 0 < if exit then NONBLOCK ;
+   fd SOCKADDR ADDRLEN OS-SOCKET:ACCEPT ;
 
 
 : CONNECT-RAW ( n -- n ) {: fd:n :}
@@ -319,19 +290,12 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    ;MATCH ;
 
 
-\ One poll(2) of the descriptor for the events, without AIO: the ready count, 0
-\ once the timeout in milliseconds has passed, or the errno negated.
-: POLL-FD ( n n n -- n ) {: fd:n events:n timeout:n :}
-   fd >FD events FD:>POLLFD POLLFD-ROW !
-   POLLFD-ROW BYTE-VIEW 1 timeout OS-FILE:POLL ;
-
-
 \ Blocks until a receive on the descriptor will not wait - there is data, the
 \ end of stream, or an error the receive reports - which is `ok`. A signal
 \ restarts the wait; any other rejection is `failed` with its errno.
 : DATA-READY ( n -- status ) {: fd:n :}
    begin
-      fd POLLIN NO-TIMEOUT POLL-FD {: rc:n :}
+      fd POLLIN NO-TIMEOUT OS-SOCKET:POLL nip {: rc:n :}
       rc 0 >= if TCP4-STATUS:OK exit then
       rc negate FD:EINTR# <> if rc negate >ERRNO TCP4-STATUS:FAILED exit then
    again ;
@@ -407,7 +371,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 \ it; any other rejection is `failed` with its errno.
 : ROOM-BY ( n n -- ready-result ) {: fd:n deadline:n :}
    begin
-      fd POLLOUT deadline LEFT-MS POLL-FD {: rc:n :}
+      fd POLLOUT deadline LEFT-MS OS-SOCKET:POLL nip {: rc:n :}
       rc 0 > if TCP4-READY--RESULT:READY exit then
       rc 0= if TCP4-READY--RESULT:IDLE exit then
       rc negate FD:EINTR# <> if rc negate >ERRNO TCP4-READY--RESULT:FAILED exit then
@@ -527,7 +491,8 @@ public
    ENDPOINT! SOCKET-RAW dup 0 < if drop LAST-ERROR TCP4-CONNECT--RESULT:FAILED exit then
    {: fd:n :}
    fd CONNECT-RAW 0 < if LAST-ERROR fd CLOSE-RAW drop TCP4-CONNECT--RESULT:FAILED exit then
-   fd NONBLOCK >CONNECTION TCP4-CONNECT--RESULT:CONNECTED ;
+   fd OS-SOCKET:NONBLOCK
+   fd >CONNECTION TCP4-CONNECT--RESULT:CONNECTED ;
 
 
 \ One partial read of up to capacity bytes, waiting in poll(2) on the task's own
@@ -653,8 +618,8 @@ public
 : HUNG-UP? ( connection -- bool )
    CONNECTION>N {: fd:n :}
    begin
-      fd HANG-EVENTS 0 POLL-FD {: rc:n :}
-      rc 0 > if POLLFD-ROW @ FD:REVENTS HANG-BITS and 0<> exit then
+      fd HANG-EVENTS 0 OS-SOCKET:POLL {: revents:n rc:n :}
+      rc 0 > if revents HANG-BITS and 0<> exit then
       rc 0= if false exit then
       rc negate FD:EINTR# <> if E-RESULT throw then
    again ;
@@ -711,6 +676,6 @@ public
 \ CLOSE.
 : SOCKET ( -- socket-result )
    SOCKET-RAW dup 0 < if drop LAST-ERROR TCP4-SOCKET--RESULT:FAILED exit then
-   NONBLOCK >CONNECTION TCP4-SOCKET--RESULT:OPENED ;
+   dup OS-SOCKET:NONBLOCK >CONNECTION TCP4-SOCKET--RESULT:OPENED ;
 
 ;package
