@@ -18,6 +18,7 @@ EXPORT FFI:ERRNO
 1 constant EPERM
 2 constant ENOENT
 3 constant ESRCH
+4 constant EINTR
 6 constant ENXIO
 9 constant EBADF
 12 constant ENOMEM
@@ -329,6 +330,24 @@ FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RENAME-AT renameat ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SYNCFS syncfs ( n -- i32 ) ;FUNCTION
 FUNCTION: SYNC-FILE-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
+
+\ flock(2)'s operations: both targets' sys/file.h.
+2 constant LOCK-EX
+4 constant LOCK-NB
+8 constant LOCK-UN
+FUNCTION: FLOCK flock ( n n -- i32 ) ;FUNCTION
+
+private
+\ open's flags for a directory to lock: O_RDONLY|O_DIRECTORY|O_CLOEXEC, a
+\ symlink followed, in the hosts' bits OPEN-DIR-FLAGS cites.
+: LOCK-DIR-FLAGS ( -- n )
+   HB-TARGET-MACOS? if $1100000 exit then
+   HB-TARGET-X86-64? if $90000 exit then
+   $84000 ;
+
+public
+\ A descriptor to FLOCK the directory by, close-on-exec.
+: OPEN-LOCK-DIR ( ^u8 -- n ) LOCK-DIR-FLAGS 0 OPEN-ERRNO ;
 
 private
 \ Darwin's fcntl that flushes the drive's own cache, which its fsync leaves to

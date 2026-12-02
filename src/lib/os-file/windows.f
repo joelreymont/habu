@@ -83,6 +83,8 @@ FUNCTION: REGISTER-WAIT RegisterWaitForSingleObject ( ^u8 n n n n n -- i32 )
 ;FUNCTION
 FUNCTION: UNREGISTER-WAIT UnregisterWait ( n -- i32 ) ;FUNCTION
 FUNCTION: QUEUE-WORK QueueUserWorkItem ( n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LOCK-FILE LockFileEx ( n n n n n n -- i32 ) ;FUNCTION
+FUNCTION: UNLOCK-FILE UnlockFileEx ( n n n n n -- i32 ) ;FUNCTION
 FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
@@ -119,6 +121,7 @@ EXPORT FFI:CSTR!
 1 constant EPERM
 2 constant ENOENT
 3 constant ESRCH
+4 constant EINTR                 \ no Windows call answers it
 6 constant ENXIO
 9 constant EBADF
 12 constant ENOMEM
@@ -511,6 +514,36 @@ public
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
 \ The null device's path, NUL-terminated.
 : NULL-PATH ( -- str ) s\" NUL\z" ;
+
+\ flock(2)'s operations in its numbers.
+2 constant LOCK-EX
+4 constant LOCK-NB
+8 constant LOCK-UN
+
+private
+\ The :habu-lock stream of the directory handle dir, named in WIDE-A after
+\ dir's final path and created when absent: its handle and 0, or -1 and the
+\ errno.
+: LOCK-STREAM ( n -- n n ) {: dir :}
+   dir WIDE-A WIDE-UNITS 0 FINAL-PATH {: len :}
+   len 0= if FAILED exit then
+   len WIDE-UNITS >= if -1 ENAMETOOLONG exit then
+   s\" :habu-lock\z" STR:DATA WIDE-A len 2 * + WIDE-UNITS len - >WIDE-CAP
+   {: bad :}
+   bad 0<> if -1 bad exit then
+   WIDE-A GENERIC-READ SHARE-ALL 0 OPEN-ALWAYS ATTR-NORMAL 0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if FAILED exit then
+   h 0 ;
+
+public
+\ A descriptor to FLOCK the directory by, links followed: its :habu-lock
+\ stream, since LockFileEx rejects a directory's handle.
+: OPEN-LOCK-DIR ( ^u8 -- n )
+   O-SEARCH O-DIRECTORY or 0 OPEN-CORE {: dir e :}
+   e 0<> if -1 e LIBC exit then
+   dir LOCK-STREAM {: h err :}
+   dir CLOSE-HANDLE drop
+   h err LIBC ;
 
 \ The HANDLE descriptor n names: 0, 1 and 2 name this process's standard
 \ input, output and error, 0 when it has none; any other value is itself.
@@ -1275,6 +1308,45 @@ public
    map CLOSE-HANDLE drop view ;
 
 : UNMAP-FILE ( ^u8 n -- n ) drop UNMAP-VIEW 0<> OUTCOME LIBC ;
+
+private
+\ LockFileEx's flags (minwinbase.h).
+1 constant FAIL-IMMEDIATELY
+2 constant EXCLUSIVE-LOCK
+33 constant ERROR-LOCK-VIOLATION
+158 constant ERROR-NOT-LOCKED
+\ OVERLAPPED's high offset half for the locked byte, 2^62: past any file
+\ Windows holds, so reads and writes never meet it.
+$40000000 constant LOCK-AT-HIGH
+
+: LOCK-FLAGS ( n -- n )
+   EXCLUSIVE-LOCK swap LOCK-NB and 0<> if FAIL-IMMEDIATELY or then ;
+
+\ LockFileEx or UnlockFileEx of the byte through OVL, waited for when the
+\ handle is overlapped and the call pending: whether it succeeded.
+: LOCK-CALL ( n n -- bool ) {: h op :}
+   op LOCK-UN and 0<> if h 0 1 0 OVL PTR>N UNLOCK-FILE
+   else h op LOCK-FLAGS 0 1 0 OVL PTR>N LOCK-FILE then 0<> {: ok :}
+   ok FFI:ERRNO ERROR-IO-PENDING <> or if ok exit then
+   h OVL PTR>N GOT 1 IO-RESULT 0<> ;
+
+\ A failed lock call's errno: EAGAIN while a handle holds the byte, 0 for an
+\ unlock of a byte not locked, as flock(LOCK_UN) answers.
+: LOCK-ERRNO ( n -- n ) {: op :}
+   FFI:ERRNO {: code :}
+   code ERROR-LOCK-VIOLATION = if EAGAIN exit then
+   code ERROR-NOT-LOCKED = op LOCK-UN and 0<> and if 0 exit then
+   code WIN>ERRNO ;
+
+public
+\ flock(2), except that a handle holding the lock that locks again waits on
+\ itself, or under LOCK-NB answers EAGAIN.
+: FLOCK ( n n -- n ) swap HANDLE-OF swap {: h op :}
+   OVL OVL-OPEN 0= if FAILED LIBC exit then
+   LOCK-AT-HIGH OVL 20 + LE:U32!
+   h op LOCK-CALL if 0 else op LOCK-ERRNO then {: e :}
+   OVL OVL-CLOSE
+   e 0<> if -1 else 0 then e LIBC ;
 
 : LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
    AT-CWD old AT-CWD new WIDE-PAIR {: e :}
