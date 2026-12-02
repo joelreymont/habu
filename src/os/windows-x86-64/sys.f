@@ -35,7 +35,6 @@ $2000 constant MEM-RESERVE
 $8000 constant MEM-RELEASE
 1 constant PAGE-NOACCESS
 4 constant PAGE-READWRITE
-65001 constant CP-UTF8
 
 \ ---- the call ----------------------------------------------------------------
 \ rax = KERNEL32 import `name`'s address, read from its IAT slot; r11 is spent.

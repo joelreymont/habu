@@ -1,9 +1,9 @@
 \ rows.f - the windows-x86-64 seam's OS row groups, package X64KERNEL.
 \
-\ env-match compares two names as Windows finds a variable: both converted
-\ from UTF-8 by MultiByteToWideChar into one scratch mapping of two bytes per
-\ name byte, the entry's name first, then CompareStringOrdinal ignoring case.
-\ A query that is not UTF-8 converts to nothing and names no variable.
+\ env-match compares two names as Windows finds a variable: both decoded
+\ from WTF-8 into one scratch mapping of two bytes per name byte, the entry's
+\ name first, then CompareStringOrdinal ignoring case. A query that is empty
+\ or not WTF-8 names no variable.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/task-abi.f
@@ -20,11 +20,10 @@ using X64ASM
 using X64CODE
 using X64RT
 
-8 constant MB-ERR-INVALID-CHARS
 2 constant CSTR-EQUAL
 $3D constant EQUALS-BYTE
 \ A NAME=value variable holds at most 32767 UTF-16 units, each at most three
-\ UTF-8 bytes: a longer query names none, and every count fits an int.
+\ WTF-8 bytes: a longer query names none, and every count fits an int.
 98301 constant NAME-MOST
 1000000000 constant NS-PER-S
 \ FILETIME counts 100 ns ticks from 1601; 1970 is this many seconds later.
@@ -49,14 +48,98 @@ $7FFFFFFF constant READ-MOST
    RAX EQUALS-BYTE >IMM8 ASM-SINK ENC-CMP-RI8  C-NE scan JCC,
    R8 ASM-SINK ENC-DEC ;
 
-\ rax = the units MultiByteToWideChar writes at dst for the len bytes at src,
-\ with room for len units; 0 when the bytes are not UTF-8.
+: BELOW, ( n label -- ) {: n:n to:label :}
+   RAX n >IMM32 ASM-SINK ENC-CMP-RI32  C-B to JCC, ;
+
+\ rax gains the six bits of the continuation byte at rsi, which it passes; at
+\ rdi, the end, or at another byte it jumps to bad. Clobbers rcx.
+: CONT-BITS, ( label -- ) {: bad:label :}
+   RSI RDI ASM-SINK ENC-CMP-RR  C-AE bad JCC,
+   RCX RSI MEM-AT ASM-SINK ENC-MOVZX-8-RM  RSI ASM-SINK ENC-INC
+   RCX $80 >IMM32 ASM-SINK ENC-XOR-RI32
+   RCX $40 >IMM8 ASM-SINK ENC-CMP-RI8  C-AE bad JCC,
+   RAX 6 >IMM8 ASM-SINK ENC-SHL-RI8  RAX RCX ASM-SINK ENC-OR-RR ;
+
+\ rax = the code point of the lead in rax, its mask bits, and n continuation
+\ bytes; below least, an overlong form, it jumps to bad.
+: TAIL, ( label n n n -- ) {: bad:label mask:n n:n least:n :}
+   RAX mask >IMM8 ASM-SINK ENC-AND-RI8
+   n 0 ?do bad CONT-BITS, loop
+   least bad BELOW, ;
+
+\ rax = the code point WTF-8 spells at rsi, which it passes; a malformed form
+\ jumps to bad. Clobbers rcx.
+: DECODE, ( label -- ) {: bad:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: two:label three:label done:label :}
+   RAX RSI MEM-AT ASM-SINK ENC-MOVZX-8-RM  RSI ASM-SINK ENC-INC
+   $80 done BELOW,  $C0 bad BELOW,  $E0 two BELOW,  $F0 three BELOW,
+   RAX $F8 >IMM32 ASM-SINK ENC-CMP-RI32  C-AE bad JCC,
+   bad $07 3 $10000 TAIL,
+   RAX $10FFFF >IMM32 ASM-SINK ENC-CMP-RI32  C-A bad JCC,  done JMP,
+   three X64CODE:LBL,  bad $0F 2 $800 TAIL,  done JMP,
+   two X64CODE:LBL,  bad $1F 1 $80 TAIL,
+   done X64CODE:LBL, ;
+
+\ Compares rcx's top six bits of sixteen with n, whose low ten are zero.
+: TOP6, ( n -- ) {: n:n :}
+   RCX $FC00 >IMM32 ASM-SINK ENC-AND-RI32
+   RCX n >IMM32 ASM-SINK ENC-CMP-RI32 ;
+
+\ Jumps to bad when rax is a low surrogate and the unit before r11, past the
+\ start in [rsp], a high one: WTF-8 spells their pair in four bytes.
+: SPLIT-PAIR, ( label -- ) {: bad:label :}
+   X64CODE:LBL {: ok:label :}
+   RCX RAX ASM-SINK ENC-MOV-RR  $DC00 TOP6,  C-NE ok JCC,
+   R11 RSP MEM-AT ASM-SINK ENC-CMP-RM  C-E ok JCC,
+   RCX R11 -2 MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   $D800 TOP6,  C-E bad JCC,
+   ok X64CODE:LBL, ;
+
+\ The low 16 bits of r at r11, which it passes.
+: UNIT!, ( r64 -- ) {: r:r64 :}
+   r R64>N >R16 R11 MEM-AT ASM-SINK ENC-MOV16-MR
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
+\ The code point in rax, past U+FFFF, as a surrogate pair at r11.
+: PAIR!, ( -- )
+   RAX $10000 >IMM32 ASM-SINK ENC-SUB-RI32
+   RCX RAX ASM-SINK ENC-MOV-RR  RCX 10 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX $D800 >IMM32 ASM-SINK ENC-ADD-RI32  RCX UNIT!,
+   RAX $3FF >IMM32 ASM-SINK ENC-AND-RI32
+   RAX $DC00 >IMM32 ASM-SINK ENC-ADD-RI32  RAX UNIT!, ;
+
+\ The code point in rax as UTF-16 at r11, which it passes; a split pair
+\ jumps to bad.
+: UNITS!, ( label -- ) {: bad:label :}
+   X64CODE:LBL X64CODE:LBL {: one:label done:label :}
+   $10000 one BELOW,  PAIR!,  done JMP,
+   one X64CODE:LBL,  bad SPLIT-PAIR,  RAX UNIT!,
+   done X64CODE:LBL, ;
+
+\ rsi = src, rdi = src + len, r11 = dst, also pushed above rsi's and rdi's
+\ own values.
+: WALK-OPEN, ( r64 r64 r64 -- ) {: src:r64 len:r64 dst:r64 :}
+   RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
+   src ASM-SINK ENC-PUSH  len ASM-SINK ENC-PUSH  dst ASM-SINK ENC-PUSH
+   R11 ASM-SINK ENC-POP  RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP
+   RDI RSI RDI 1 0 MEM-IDX ASM-SINK ENC-LEA  R11 ASM-SINK ENC-PUSH ;
+
+\ rax = the units from dst, in [rsp], to r11; rdi and rsi come back.
+: WALK-CLOSE, ( -- )
+   RAX R11 ASM-SINK ENC-MOV-RR  RAX RSP MEM-AT ASM-SINK ENC-SUB-RM
+   RAX 1 >IMM8 ASM-SINK ENC-SHR-RI8
+   R11 ASM-SINK ENC-POP  RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP ;
+
+\ rax = the UTF-16 units the len WTF-8 bytes at src make at dst, which has
+\ room for len units; 0 for len 0 or bytes not WTF-8. Clobbers rcx, r11.
 : TO-UTF16, ( r64 r64 r64 -- ) {: src:r64 len:r64 dst:r64 :}
-   len ASM-SINK ENC-PUSH  dst ASM-SINK ENC-PUSH
-   len ASM-SINK ENC-PUSH  src ASM-SINK ENC-PUSH
-   MB-ERR-INVALID-CHARS PUSH-IMM,  CP-UTF8 PUSH-IMM,
-   s" MultiByteToWideChar" 6 WIN-CALL,
-   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR ;
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: next:label bad:label done:label :}
+   src len dst WALK-OPEN,
+   next X64CODE:LBL,
+   RSI RDI ASM-SINK ENC-CMP-RR  C-AE done JCC,
+   bad DECODE,  bad UNITS!,  next JMP,
+   bad X64CODE:LBL,  R11 RSP MEM-AT ASM-SINK ENC-MOV-RM
+   done X64CODE:LBL,  WALK-CLOSE, ;
 
 \ rax = the query's units in the scratch at r9, past the name's r8 units.
 : QUERY-AT, ( -- )  RAX R9 R8 2 0 MEM-IDX ASM-SINK ENC-LEA ;
@@ -98,7 +181,6 @@ $7FFFFFFF constant READ-MOST
    miss ENTRY-NAME-LEN,
    SCRATCH,
    RDI R8 R9 TO-UTF16,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E differ JCC,
    RDI RAX ASM-SINK ENC-MOV-RR
    QUERY-AT,  R10 RDX RAX TO-UTF16,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E differ JCC,
