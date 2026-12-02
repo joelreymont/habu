@@ -173,6 +173,9 @@ $30 constant DIGIT-ZERO
 1000000 constant NS-PER-MS
 $7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIED poll waits, in ms; BOUND>N's largest bound
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
+\ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
+\ backend still reading its command.
+100 constant CANCEL-REPEAT-MS
 
 SCRATCH-VARIABLE CONN-CAPACITY
 SCRATCH-VARIABLE RESULT-CAPACITY
@@ -195,6 +198,9 @@ DYNAMIC-BUFFER CONN-ARENA-CAP n
 DYNAMIC-BUFFER CONN-ARENA-U n
 DYNAMIC-BUFFER CONN-LAST-RESULT ^u8
 DYNAMIC-BUFFER CONN-PENDING n
+\ The statements a connection has armed, which tells CANCEL its statement from
+\ the owner's next.
+DYNAMIC-BUFFER CONN-ARMED n
 DYNAMIC-BUFFER CONN-CONNECTING n
 DYNAMIC-BUFFER CONN-PARAMS ^param
 DYNAMIC-BUFFER CONN-PARAM-CAP n
@@ -783,6 +789,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-ARENA-U-RELEASE
    CONN-LAST-RESULT-RELEASE
    CONN-PENDING-RELEASE
+   CONN-ARMED-RELEASE
    CONN-CONNECTING-RELEASE
    CONN-PARAMS-RELEASE
    CONN-PARAM-CAP-RELEASE
@@ -817,6 +824,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-CAP CONN-ARENA-U-RESERVE
    CONN-CAP CONN-LAST-RESULT-RESERVE
    CONN-CAP CONN-PENDING-RESERVE
+   CONN-CAP CONN-ARMED-RESERVE
    CONN-CAP CONN-CONNECTING-RESERVE
    CONN-CAP CONN-PARAMS-RESERVE
    CONN-CAP CONN-PARAM-CAP-RESERVE
@@ -1266,9 +1274,13 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot CONNECT-REJECTED ;
 
 
+\ Each send arms before libpq's send, so a CANCEL from another task finds the
+\ statement while it is sent. The count rises before the pending mark, so a
+\ task reading the mark then the count reads this statement's count or later.
 : ARM-QUERY ( n n -- ) {: slot:n res:n :}
    slot res RES-CONN!
-   res 1+ slot PENDING!
+   slot CONN-ARMED atomic@ 1+ slot CONN-ARMED atomic!
+   res 1+ slot CONN-PENDING atomic!
    NULL-ARG slot DRAIN-LAST! ;
 
 
@@ -1520,6 +1532,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 \ A send libpq rejected is a transport failure: the connection goes with it.
 : SEND-FAILED ( n n -- ) {: slot:n res:n :}
+   0 slot PENDING!
    res RETIRE-RES-SLOT
    slot CONN-LOST ;
 
@@ -1531,12 +1544,12 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    s slot ARENA-CSTR {: sql-off:n :}
    slot CLAIM-STATEMENT {: arr-off:n lens-off:n fmts-off:n types-off:n res:n :}
    slot ARENA-BASE {: base :}
+   slot res ARM-QUERY
    slot CONN-PG@ base sql-off + slot PARAM-N@ slot types-off ARENA-ARG
    base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
    slot FORMAT@ LIB-SEND-QUERY-PARAMS {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    slot RESET-STAGED ;
 
 
@@ -1547,11 +1560,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    s slot ARENA-CSTR {: name-off:n :}
    slot CLAIM-STATEMENT nip {: arr-off:n lens-off:n fmts-off:n res:n :}
    slot ARENA-BASE {: base :}
+   slot res ARM-QUERY
    slot CONN-PG@ base name-off + slot PARAM-N@ base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
    slot FORMAT@ LIB-SEND-QUERY-PREPARED {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    slot RESET-STAGED ;
 
 
@@ -1564,9 +1577,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    ss slot ARENA-CSTR {: sql-off:n :}
    CLAIM-RES-SLOT {: res:n :}
    slot ARENA-BASE {: base :}
+   slot res ARM-QUERY
    slot CONN-PG@ base name-off + base sql-off + 0 NULL-ARG LIB-SEND-PREPARE {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    slot RESET-STAGED ;
 
 
@@ -1581,9 +1594,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot IDLE-CHECK
    s" " slot ARENA-CSTR {: name-off:n :}
    CLAIM-RES-SLOT {: res:n :}
+   slot res ARM-QUERY
    slot CONN-PG@ slot ARENA-BASE name-off + LIB-SEND-DESCRIBE-PREPARED {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    slot RESET-STAGED ;
 
 
@@ -1595,9 +1608,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot PARAM-N@ 0 <> if E-STATEMENT throw then
    s slot ARENA-CSTR {: off:n :}
    CLAIM-RES-SLOT {: res:n :}
+   slot res ARM-QUERY
    slot CONN-PG@ slot ARENA-BASE off + LIB-SEND-QUERY {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    slot RESET-STAGED ;
 
 
@@ -1626,10 +1639,10 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot IDLE-CHECK
    slot s VERB-TEXT! {: sql :}
    CLAIM-RES-SLOT {: res:n :}
+   slot res ARM-QUERY
    slot CONN-PG@ sql 0 NULL-ARG NULL-ARG NULL-ARG NULL-ARG TEXT-RESULT
    LIB-SEND-QUERY-PARAMS {: sent:n :}
    sent 0= if slot res SEND-FAILED then
-   slot res ARM-QUERY
    deadline ;
 
 
@@ -1935,6 +1948,8 @@ public
    CONN-SLOT FINISH-SLOT ;
 
 
+private
+
 \ What the cancel's next poll waits for, 0 once the server has closed it.
 : CANCEL-NEXT ( ^u8 -- n ) {: cancel :}
    cancel LIB-CANCEL-POLL {: status:n :}
@@ -1971,23 +1986,108 @@ public
    cancel deadline CANCEL-DRIVE ;
 
 
-\ Dispatches through a taken object and gives it back reset on every exit, a
-\ halt's unwind included.
-: SEND-CANCEL ( n n n -- ) {: held:n slot:n deadline:n :}
-   [: held N>CANCEL deadline DISPATCH-BOUNDED ;]
-   [: held slot CANCEL-GIVE ;] finally ;
+\ CANCEL's hold on its statement. `ended`: that statement is no longer the one
+\ pending, or for the owner's own CANCEL its result has arrived; `past-bound`:
+\ E-DEADLINE. A dispatching step throws E-EXEC for a failed dispatch and
+\ E-DEADLINE for a wait past the bound.
+SUMTYPE hold
+   VARIANT dispatching ;VARIANT
+   VARIANT parked ;VARIANT
+   VARIANT ended ;VARIANT
+   VARIANT past-bound ;VARIANT
+;SUMTYPE
 
 
-\ CANCEL asks the server to stop the statement pending on a connection, from
-\ any task, the owner's or another: with none pending, the connection
-\ connecting or closed, its cancel object not made at connect (logged then), or
-\ another task's cancel of it under way, it does nothing. The owner's statement
-\ then fails with SQLSTATE 57014 unless the cancel reaches the server before
-\ the statement starts or after it ends, and the connection stays usable. It
-\ dispatches through the cancel object the owner made at connect, never the
-\ owner's PGconn, and waits in the calling task through AIO, never blocking
-\ its thread: ms bounds the whole wait from when CANCEL starts, 0 sets no
-\ bound and one outside 0..WAIT-MAX ms is E-BOUND. Past the bound it throws
+\ The statement is still the one pending: the connection is the same one, a
+\ statement is pending and none has been armed since the count n.
+: SAME-PENDING? ( connection n n -- bool )
+   {: handle:connection slot:n armed:n :}
+   handle NAMED-SLOT slot <> if false exit then
+   slot CONN-PENDING atomic@ 0= if false exit then
+   slot CONN-ARMED atomic@ armed = ;
+
+
+\ The owner's read ends another task's hold; the owner's own CANCEL, which
+\ holds that read off, ends once the result has arrived and reads none of it.
+: HELD-ENDED? ( connection n n bool -- bool )
+   {: handle:connection slot:n armed:n own:bool :}
+   handle slot armed SAME-PENDING? 0= if true exit then
+   own if
+      slot CONN-PG@ LIB-CONSUME-INPUT 0= if slot CONN-LOST then
+      slot CONN-PG@ LIB-IS-BUSY 0= exit
+   then
+   false ;
+
+
+\ PQcancelStart takes an object made or reset since its last dispatch.
+: DISPATCH-STEP ( connection n n bool n n -- hold )
+   {: handle:connection slot:n armed:n own:bool held:n deadline:n :}
+   held N>CANCEL LIB-CANCEL-RESET
+   held N>CANCEL deadline DISPATCH-BOUNDED
+   handle slot armed own HELD-ENDED? if HOLD-ENDED exit then
+   HOLD-PARKED ;
+
+
+\ The next dispatch's time: CANCEL-REPEAT-MS from now, or the deadline first.
+: NEXT-DISPATCH ( n -- n ) {: deadline:n :}
+   mono-ns CANCEL-REPEAT-MS NS-PER-MS * + {: next:n :}
+   deadline NO-DEADLINE = if next exit then
+   next deadline min ;
+
+
+\ A hint wakes the park early and it parks again; a halt ends the task here.
+: PARK ( n -- ) {: at:n :}
+   begin at TASK:WAIT-UNTIL while 0 TASK:HALT-UNWIND repeat ;
+
+
+: PASSED? ( n -- bool ) {: deadline:n :}
+   deadline NO-DEADLINE = if false exit then
+   deadline LEFT-MS 0= ;
+
+
+: PARK-STEP ( connection n n bool n -- hold )
+   {: handle:connection slot:n armed:n own:bool deadline:n :}
+   deadline NEXT-DISPATCH PARK
+   handle slot armed own HELD-ENDED? if HOLD-ENDED exit then
+   deadline PASSED? if HOLD-PAST-BOUND exit then
+   HOLD-DISPATCHING ;
+
+
+\ The slot may have been reopened since CANCEL named it, and an owner's result
+\ already arrived may be a script's first, so only SAME-PENDING? decides.
+: HOLD-STATEMENT ( connection n n bool n n -- )
+   {: handle:connection slot:n armed:n own:bool held:n deadline:n :}
+   handle slot armed SAME-PENDING? if HOLD-DISPATCHING else HOLD-ENDED then
+   begin
+      MATCH hold
+         dispatching OF
+            handle slot armed own held deadline DISPATCH-STEP
+         ENDOF
+         parked OF handle slot armed own deadline PARK-STEP ENDOF
+         ended OF exit ENDOF
+         past-bound OF E-DEADLINE throw ENDOF
+      ;MATCH
+   again ;
+
+public
+
+
+\ CANCEL asks the server to stop the statement pending, or being sent, on a
+\ connection when it is called, from any task, the owner's or another: with
+\ none pending, the connection connecting or closed, its cancel object not
+\ made at connect (logged then), or another task's cancel of it under way, it
+\ does nothing. Otherwise it holds until that statement ends, sending the
+\ request again every CANCEL-REPEAT-MS while the statement is pending, and the
+\ owner's statement fails with SQLSTATE 57014 unless it ends first; the
+\ connection stays usable. The owner's own CANCEL sends its first request, then
+\ holds until the statement's first result has arrived, a script's first
+\ statement's, which it leaves to the owner's next read; it throws as that read
+\ would for a connection lost meanwhile. It keeps the cancel object the owner
+\ made at connect for the whole hold and dispatches through it, never through
+\ the owner's PGconn, giving it back on every exit, a halt's unwind included.
+\ It waits in the calling task through AIO and TASK:WAIT-UNTIL, never blocking
+\ its thread: ms bounds the whole hold from when CANCEL starts, 0 sets no bound
+\ and one outside 0..WAIT-MAX ms is E-BOUND. Past the bound it throws
 \ E-DEADLINE. It cannot undo a statement the server already completed, and a
 \ cancel that crosses the statement's end may stop the owner's next one. A
 \ failed dispatch throws E-EXEC; either throw leaves the connection open, and a
@@ -1998,9 +2098,10 @@ public
    slot NO-CONN = if exit then
    slot CANCEL-TAKE {: held:n :}
    held 0= if exit then
-   \ The slot may have been closed and reopened since the check above.
-   handle NAMED-SLOT slot =  slot CONN-PENDING atomic@ 0<>  and
-   if held slot deadline SEND-CANCEL else held slot CANCEL-GIVE then ;
+   slot CONN-ARMED atomic@ {: armed:n :}
+   slot CONN-OWNER@ TASK:SELF-N = {: own:bool :}
+   [: handle slot armed own held deadline HOLD-STATEMENT ;]
+   [: held slot CANCEL-GIVE ;] finally ;
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,

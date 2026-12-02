@@ -2089,6 +2089,103 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
       failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
    ;MATCH ;
 
+
+\ Far beyond the hold the test answers within.
+5000 constant HOLD-MS
+16 constant CANCEL-LEN
+80877102 constant CANCEL-CODE    \ a CancelRequest's request code
+
+: HOLDING-CANCEL ( -- )
+   0 SILENT-CONN @ HOLD-MS >MS PG:CANCEL
+   0 TASK:RETURN ;
+
+\ True once a cancel's connection waits to be accepted, false once the worker
+\ has ended: a dispatch ends only when the test closes its connection.
+: CANCEL-QUEUED? ( TCP4:listener -- bool )
+   AWAIT-QUEUED SILENT-WORKER TASK:DONE? 0= ;
+
+: CLOSE-PEER ( TCP4:connection -- )
+   TCP4:CLOSE STATUS-ERRNO 0 T= ;
+
+\ Accepts a cancel's connection, reads its CancelRequest and closes it.
+: TAKE-CANCEL ( TCP4:listener -- )
+   ACCEPT-PEER {: req :}
+   req STARTUP-BYTES CANCEL-LEN READ-PEER
+   STARTUP-BYTES BE:U32@ CANCEL-LEN T=
+   STARTUP-BYTES 4 + BE:U32@ CANCEL-CODE T=
+   req CLOSE-PEER ;
+
+\ An ErrorResponse of SQLSTATE 57014, then ReadyForQuery.
+: CANCELLED$ ( -- str )
+   s\" E\x00\x00\x00\x19SERROR\x00C57014\x00Mstop\x00\x00Z\x00\x00\x00\x05I" ;
+
+: HOLD-JOIN ( -- )
+   SILENT-WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH ;
+
+\ The peer closes the first CancelRequest with no effect and fails the statement
+\ on the second, served only once the owner has read that and sent its next.
+: DROPPED-CANCEL-CASES ( -- )
+   FILL-KEYED
+   LISTENER {: lis :}
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   c POLL-CONNECTED drop
+   c s" select 1" SEND
+   c 0 SILENT-CONN !
+   s" a cancel the server drops is sent again until its statement ends" T-LABEL
+   ['] HOLDING-CANCEL SILENT-WORKER TASK:ACTIVATE
+   lis CANCEL-QUEUED? TTRUE
+   lis TAKE-CANCEL
+   lis CANCEL-QUEUED? TTRUE
+   peer CANCELLED$ PEER-WRITE
+   c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
+   FAILED-SQLSTATE$ s" 57014" T$= CLEAR
+   s" a hold ends with its statement and spares the owner's next" T-LABEL
+   c s" select 1" SEND
+   lis TAKE-CANCEL
+   lis CANCEL-QUEUED? TFALSE
+   HOLD-JOIN
+   c PG:ABANDON
+   peer CLOSE-PEER
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+\ A pending statement's socket, which stays the connection's for its life.
+: PENDING-SOCKET ( PG:connection -- fd )
+   PG:POLL MATCH PG:progress
+      waiting OF drop ENDOF
+      completed OF CLEAR E-EXEC throw ENDOF
+      connected OF drop E-EXEC throw ENDOF
+      rejected OF drop E-EXEC throw ENDOF
+   ;MATCH ;
+
+: OWN-CANCEL-CASES ( -- )
+   s" the owner's own CANCEL returns once its statement's result has arrived" T-LABEL
+   OPEN {: c :}
+   c s" select pg_sleep(30)" SEND
+   c PENDING-SOCKET {: socket:fd :}
+   mono-ns {: started:n :}
+   c 0 >MS PG:CANCEL
+   started ELAPSED-MS CROSS-MS < TTRUE
+   c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
+   FAILED-SQLSTATE$ s" 57014" T$= CLEAR
+   c s" select 1" EXEC-TAG TAG-ROWS T=
+   s" the owner's CANCEL stops a script whose first result has arrived" T-LABEL
+   \ The second statement's notice makes the server send the first one's result
+   \ before the sleep.
+   c s" select 1; do $$ begin raise notice 'n'; perform pg_sleep(30); end $$"
+   SEND-SCRIPT
+   socket AIO:READABLE AWAIT-READY
+   mono-ns {: cut:n :}
+   c 0 >MS PG:CANCEL
+   c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
+   FAILED-SQLSTATE$ s" 57014" T$= CLEAR
+   cut ELAPSED-MS CROSS-MS < TTRUE
+   c PG:CLOSE ;
+
 : ROLLBACK-HELD ( -- )
    LISTENER-CONNINFO$ s" " CONNECT MATCH PG:connect-result
       connected OF dup 0 EXIT-CONN ! ROLLBACK ENDOF
@@ -2304,16 +2401,6 @@ variable HEARD-U
 
 : ENDED-NOW ( PG:connection -- PG:connection )
    dup ENDED? drop ;
-
-\ A pending statement's socket, which stays the connection's for its life.
-: PENDING-SOCKET ( PG:connection -- fd )
-   PG:POLL MATCH PG:progress
-      waiting OF drop ENDOF
-      completed OF CLEAR E-EXEC throw ENDOF
-      connected OF drop E-EXEC throw ENDOF
-      rejected OF drop E-EXEC throw ENDOF
-   ;MATCH ;
-
 
 \ b's lock keeps a's statement pending, which gives a's socket; b's notify then
 \ arrives there with a idle, so ENDED? is the read that takes it.
@@ -2579,7 +2666,8 @@ PW-RIGHT!
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES IDENTITY-CASES
-   HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES SERVER-CASES ;
+   HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES
+   DROPPED-CANCEL-CASES OWN-CANCEL-CASES SERVER-CASES ;
 
 T-RESET
 MAIN
