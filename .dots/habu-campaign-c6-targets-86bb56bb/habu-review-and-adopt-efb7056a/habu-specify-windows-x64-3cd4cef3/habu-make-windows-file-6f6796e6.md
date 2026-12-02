@@ -1,0 +1,9 @@
+---
+title: "Make Windows file answers match Linux's"
+status: open
+priority: 2
+issue-type: task
+created-at: "2026-12-02T12:02:03.361257+01:00"
+---
+
+Problem: the Windows OS-FILE form (design for c3c234e7) answers differently from Linux where Win32 does: a path through a file is ENOENT (ERROR_PATH_NOT_FOUND) where Linux says ENOTDIR; unlinking a directory is EACCES, not EISDIR; a rename over a file another process holds open without share-delete, or over a read-only file, is EACCES (SetFileInformationByHandle FileRenameInfoEx with POSIX semantics renames over both); ctime reads the write time where FileBasicInfo has the change time (src/lib/fs.f FD-CTIME-SIZE); SYNC-TREE flushes files only and its directory FSYNC answers EACCES. Acceptance: the FS tests' cases for these answers pass on windows-x86-64 as on Linux. Depends: habu-give-windows-programs-c3c234e7. Claim: unassigned.
