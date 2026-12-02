@@ -25,6 +25,8 @@
 \ re-arms the union; a regular file is ready at once and any other failure
 \ rejects the record, which stays off the chain. A disarm leaves the chain and
 \ re-arms the rest's union, or drops the registration when none is left.
+\ FORGET, before a descriptor closes, empties its chain and drops its
+\ registration; the records stay armed with REC.FD -1, as a TIMEOUT's is.
 \ THE OWNER'S WAIT. It hands out a DONE record if its target is one: the
 \ record, or for AWAIT-ANY the group's done list. Else it waits in the queue
 \ until the earliest deadline the task has armed, a min-heap per task, rounded
@@ -985,6 +987,20 @@ public
 \ still has to be AWAITed. Only the task that submitted it may cancel it.
 : CANCEL ( ticket -- )
    TICKET>REC dup ADOPT-OF dup ARMED? if CANCEL-REC else drop then ;
+
+\ Call before closing fd, which no other task's ticket may be armed on. The
+\ caller's tickets on fd end by deadline or CANCEL, never on fd's next file.
+: FORGET ( fd -- ) {: f:fd :}
+   FD-CAP @ 0= if exit then
+   f FD-INT {: fd:n :}
+   fd FD-HEAD dup 0<> if 0 fd FD-SLOT ! then
+   begin dup 0<> while
+      REC-OF dup REC.FD-NEXT @ swap
+      0 over REC.FD-NEXT !
+      -1 swap REC.FD !
+   repeat
+   drop
+   fd Q-DISARM ;
 
 \ Blocks until that operation has ended and answers its outcome, releasing the
 \ record. Only the task that submitted the ticket may await it, and only once.

@@ -1815,7 +1815,8 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 : QUEUE ( -- n )
    QUEUE ;
 
-\ The calling task's queue, or 0 before it made one; opens nothing.
+\ The calling task's queue, or 0 before it made one; opens nothing. A Linux
+\ queue on descriptor 0 answers 0 too.
 : OWN-QUEUE ( -- n )
    QUEUE-SELF atomic@ $FFFFFFFF and ;
 

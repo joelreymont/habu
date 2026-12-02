@@ -256,7 +256,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 
 : CLOSE-RAW ( n -- n )
-   OS-SOCKET:CLOSE ;
+   dup >FD AIO:FORGET OS-SOCKET:CLOSE ;
 
 
 : BIND-FAILED ( n -- bind-result ) {: fd:n :}

@@ -205,6 +205,7 @@ public
 
 \ On Linux, close consumes the descriptor even if interrupted: never retry it.
 : CLOSE ( n -- status )
+   dup >FD AIO:FORGET
    OS-SOCKET:CLOSE 0 < if LAST-ERROR DATAGRAM-STATUS:FAILED else DATAGRAM-STATUS:OK then ;
 
 

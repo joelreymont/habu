@@ -712,6 +712,32 @@ TASK:MIN-STACK TASK:TASK FAN7
    XL @ TCP4:CLOSE-LISTENER STATUS-OK
    P-R P-W PIPE-CLOSE ;
 
+\ A socket closed under its own armed POLL drops that ticket from the number:
+\ the socket that takes the number wakes only its own POLL.
+: CASE-CLOSED-REUSE ( -- )
+   BIND-LISTENER
+   STREAM-PAIR {: old-peer:n :}
+   XC @ TCP4:CONNECTION-FD FD>N {: num:n :}
+   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL {: t1:AIO:ticket :}
+   XC @ TCP4:CLOSE STATUS-OK
+   STREAM-PAIR {: new-peer:n :}
+   s" the next socket takes the closed one's number" T-LABEL
+   XC @ TCP4:CONNECTION-FD FD>N num T=
+   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL {: t3:AIO:ticket :}
+   new-peer POKE
+   s" the next socket's POLL ends readable" T-LABEL
+   t3 AWAIT>N AIO:READABLE T=
+   s" the closed socket's POLL stays armed" T-LABEL
+   t1 AIO-TEST:ARMED? TTRUE
+   t1 AIO:CANCEL
+   s" the closed socket's POLL ends cancelled" T-LABEL
+   t1 AWAIT>N MARK-CANCELLED T=
+   T-LABEL-CLEAR
+   new-peer close-rc drop
+   old-peer close-rc drop
+   XC @ TCP4:CLOSE STATUS-OK
+   XL @ TCP4:CLOSE-LISTENER STATUS-OK ;
+
 \ Holds the halted task on the gate pipe until the case has connected to the
 \ listener that took the closed one's number.
 : LISTEN-CLOSE ( -- )
@@ -958,6 +984,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-STARVED-QUEUE
    CASE-OWN-EXIT
    CASE-HALTED-REUSE
+   CASE-CLOSED-REUSE
    CASE-HALTED-ANY-REUSE
    CASE-HALTED-CLEANUP-IO
    CASE-SHARED-CANCEL
