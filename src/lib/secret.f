@@ -1,8 +1,8 @@
 \ secret.f - credential storage, package SECRET: the native desktop store
-\ (src/lib/secret/macos.f; src/lib/secret/linux.f reads and writes, its ERASE
-\ throws E-CONFIG) unless the host binds its own with STORE!. No
-\ plaintext fallback, and no key material enters a diagnostic; calls are
-\ synchronous and may block on the store.
+\ (src/lib/secret/macos.f, src/lib/secret/windows.f; src/lib/secret/linux.f
+\ reads and writes, its ERASE throws E-CONFIG) unless the host binds its own
+\ with STORE!. No plaintext fallback, and no key material enters a
+\ diagnostic; calls are synchronous and may block on the store.
 \ Every word throws E-CONFIG for an identifier that is empty, holds a NUL or is
 \ malformed UTF-8, before the store is called. A found item is appended to the
 \ caller's vector, which the caller makes over HEAP:WIPING.
@@ -186,3 +186,4 @@ public
 
 HB-TARGET-MACOS? [if] require src/lib/secret/macos.f [then]
 HB-TARGET-LINUX? [if] require src/lib/secret/linux.f [then]
+HB-TARGET-WINDOWS? [if] require src/lib/secret/windows.f [then]
