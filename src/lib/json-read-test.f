@@ -24,6 +24,7 @@ require src/lib/json/write.f
 require src/lib/json/value.f
 require src/lib/json/copy.f
 require src/lib/json/equal.f
+require src/lib/property.f
 
 package JSON-TEST
 private
@@ -803,33 +804,132 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    [: JRT-BAD-FIND-KEY-LEN ;] E-JSON-READ-STATE TTHROWSQ
    [: JRT-BAD-FIND-KEY-PTR ;] E-JSON-READ-STATE TTHROWSQ ;
 
+\ ---- READ-REPEAT against a pairwise scan of drawn keys ------------------------
+\ A key is drawn as scalars from a short list and spelled scalar by scalar as
+\ raw UTF-8, a one-letter escape or \u escapes, a surrogate pair above the BMP;
+\ its code holds one decimal digit, 1 to 9, per scalar.
+
+500 constant JRT-PROPERTY-CASES
+TYPED-VARIABLE JRT-PROPERTY-RUN PROP:config
+
+: JRT-C+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+
+8 constant JRT-KEY-MOST
+20 constant JRT-MEMBERS-MOST
+
+TYPED-VARIABLE JRT-OBJ ^VEC:vector<u8>
+TYPED-VARIABLE JRT-KEY-CODES ^VEC:vector<n>
+
+\ The scalars keys are drawn from: a, NUL, ", \, /, U+0001, é, €, U+1F600.
+: JRT-SCALAR ( n -- n ) {: i:n :}
+   i 0= if $61 exit then
+   i 1 = if 0 exit then
+   i 2 = if $22 exit then
+   i 3 = if $5C exit then
+   i 4 = if $2F exit then
+   i 5 = if 1 exit then
+   i 6 = if $E9 exit then
+   i 7 = if $20AC exit then
+   $1F600 ;
+
+: JRT-CONT ( n n -- n ) {: c:n shift:n :}
+   c shift rshift $3F and $80 or ;
+
+: JRT-UTF8+ ( n ^VEC:vector<u8> -- ) {: c:n out:^ :}
+   c $80 < if c out JRT-C+ exit then
+   c $800 < if c 6 rshift $C0 or out JRT-C+  c 0 JRT-CONT out JRT-C+ exit then
+   c $10000 < if
+      c 12 rshift $E0 or out JRT-C+
+   else
+      c 18 rshift $F0 or out JRT-C+  c 12 JRT-CONT out JRT-C+
+   then
+   c 6 JRT-CONT out JRT-C+  c 0 JRT-CONT out JRT-C+ ;
+
+\ One hex digit, a letter in either case.
+: JRT-HEX+ ( n ^VEC:vector<u8> -- ) {: v:n out:^ :}
+   v 10 < if v 48 + out JRT-C+ exit then
+   v 10 -  2 PROP:RND% 0= if 97 else 65 then + out JRT-C+ ;
+
+: JRT-U4+ ( n ^VEC:vector<u8> -- ) {: u:n out:^ :}
+   92 out JRT-C+  117 out JRT-C+
+   4 0 do u 3 i - 4 * rshift $F and out JRT-HEX+ loop ;
+
+: JRT-UESC+ ( n ^VEC:vector<u8> -- ) {: c:n out:^ :}
+   c $10000 < if c out JRT-U4+ exit then
+   c $10000 - {: v:n :}
+   v 10 rshift $D800 + out JRT-U4+
+   v $3FF and $DC00 + out JRT-U4+ ;
+
+: JRT-SHORT? ( n -- bool ) {: c:n :}
+   c $22 =  c $5C =  or  c $2F =  or ;
+
+\ Scalar c raw where a string may hold it, else a one-letter escape where one
+\ exists, else \u escapes, from the way drawn on.
+: JRT-SPELL-SCALAR ( n ^VEC:vector<u8> -- ) {: c:n out:^ :}
+   3 PROP:RND% {: way:n :}
+   c $20 >=  c $22 <>  and  c $5C <>  and {: raw:bool :}
+   way 0=  raw  and if c out JRT-UTF8+ exit then
+   way 2 <  c JRT-SHORT?  and if 92 out JRT-C+  c out JRT-C+ exit then
+   c out JRT-UESC+ ;
+
+\ Draws a key of scalars below bound, writes it quoted onto out and answers its
+\ code.
+: JRT-KEY+ ( n ^VEC:vector<u8> -- n ) {: bound:n out:^ :}
+   34 out JRT-C+
+   0 0 begin dup JRT-KEY-MOST <  3 PROP:RND% 0<>  and while
+      bound PROP:RND% {: idx:n :}
+      idx JRT-SCALAR out JRT-SPELL-SCALAR
+      swap 10 * idx 1+ +  swap 1+
+   repeat drop
+   34 out JRT-C+ ;
+
+\ A member's value: a number, or an object or array whose own keys repeat.
+: JRT-MEMBER-VALUE+ ( ^VEC:vector<u8> -- ) {: out:^ :}
+   3 PROP:RND% {: kind:n :}
+   kind 0= if s" 0" else kind 1 = if s\" {\"a\":0,\"a\":1}" else s\" [{\"a\":0},{\"a\":1}]" then then
+   out VEC:APPEND ;
+
+\ Draws an object into JRT-OBJ, its keys' codes into JRT-KEY-CODES.
+: JRT-OBJECT ( -- )
+   JRT-OBJ @ {: out:^ :}  JRT-KEY-CODES @ {: codes:^ :}
+   out 0 VEC:RESIZE  codes 0 VEC:RESIZE
+   9 PROP:RND% 1+ {: bound:n :}
+   123 out JRT-C+
+   begin codes VEC:COUNT JRT-MEMBERS-MOST <  6 PROP:RND% 0<>  and while
+      codes VEC:COUNT 0 > if 44 out JRT-C+ then
+      bound out JRT-KEY+  codes VEC:PUSH !
+      58 out JRT-C+
+      out JRT-MEMBER-VALUE+
+   repeat
+   125 out JRT-C+ ;
+
+\ The first member whose key's code is an earlier one's, -1 for none.
+: JRT-FIRST-REPEAT ( -- n )
+   JRT-KEY-CODES @ {: codes:^ :}
+   codes VEC:COUNT 0 ?do
+      codes i VEC:AT @ {: c:n :}
+      i 0 ?do codes i VEC:AT @ c = if j unloop unloop exit then loop
+   loop -1 ;
+
+: JRT-REPEAT-OK? ( -- bool )
+   JRT-OBJECT
+   JRT-OBJ @ VEC:BYTES {: t:str :}
+   JRT-FIRST-REPEAT {: want:n :}
+   t PROP:NOTE  s"  wants " PROP:NOTE  want FMT:INT$ PROP:NOTE
+   t JSON:READ-REPEAT MATCH option
+     none OF -1 ENDOF
+     some OF ENDOF
+   ;MATCH want = ;
+
 : JRT-REPEAT ( str n -- ) {: t:str want:n :}
    t JSON:READ-REPEAT MATCH option
      none OF false TTRUE ENDOF
      some OF want T= ENDOF
    ;MATCH ;
 
-: JRT-UNREPEATED ( str -- ) {: t:str :}
-   t JSON:READ-REPEAT MATCH option
-     none OF true TTRUE ENDOF
-     some OF drop false TTRUE ENDOF
-   ;MATCH ;
-
 : JRT-TEST-REPEATS ( -- )
    s" READ-REPEAT answers the first top-level key that repeats one, escaped spellings included" T-LABEL
-   s" {}" JRT-UNREPEATED
-   s\" {\"a\":1,\"b\":2}" JRT-UNREPEATED
-   s\" {\"a\":1,\"a\":2}" 1 JRT-REPEAT
-   s\" {\"a\":1,\"b\":2,\"\\u0061\":3}" 2 JRT-REPEAT
-   s\" {\"ab\":1,\"a\":2}" JRT-UNREPEATED
-   s\" {\"a\":{\"b\":1,\"b\":2}}" JRT-UNREPEATED
-   s\" {\"a\":{\"x\":[1,{\"a\":3}]},\"a\":2}" 1 JRT-REPEAT
-   s\" {\"b\":1,\"a\":2,\"a\":3,\"b\":4}" 2 JRT-REPEAT
-   s\" {\"stem1\":1,\"stem2\":2,\"stem1\":3}" 2 JRT-REPEAT
-   s\" {\"ab\":1,\"abc\":2,\"abd\":3,\"ab\":4}" 3 JRT-REPEAT
-   s\" {\"a\":1,\"a\":2,\"a\":3}" 1 JRT-REPEAT
-   s\" {\"aa1\":1,\"aa2\":2,\"aa3\":3,\"bb1\":4,\"bb2\":5,\"bb3\":6,\"bb1\":7}"
-   6 JRT-REPEAT
+   JRT-PROPERTY-RUN [: JRT-REPEAT-OK? ;] PROP:CHECK TTRUE
    s" READ-REPEAT throws E-JSON-READ-STATE on an array and E-JSON-READ-EOF on a truncated object" T-LABEL
    [: s" [1]" JSON:READ-REPEAT drop ;] E-JSON-READ-STATE TTHROWSQ
    [: s\" {\"a\":1," JSON:READ-REPEAT drop ;] E-JSON-READ-EOF TTHROWSQ ;
@@ -891,10 +991,6 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
 
 : JRT-TEST-VALUE-EQ-SCALARS ( -- )
    s" VALUE= compares scalars by value and strings by decoded bytes" T-LABEL
-   s" 1" s" 1.0" JSON:VALUE= TTRUE
-   s" 1" s" 1e0" JSON:VALUE= TTRUE
-   s" -0" s" 0" JSON:VALUE= TTRUE
-   s" 1" s" 2" JSON:VALUE= TFALSE
    s\" \"a\"" s\" \"\\u0061\"" JSON:VALUE= TTRUE
    s\" \"a\"" s\" \"b\"" JSON:VALUE= TFALSE
    s" 1" s\" \"1\"" JSON:VALUE= TFALSE
@@ -915,20 +1011,117 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
      some OF drop false TTRUE ENDOF
    ;MATCH ;
 
+\ ---- numbers against exact arithmetic --------------------------------------
+\ A drawn value is m * 10^-k, m below 10^9 and k at most 9, so m * 10^(9-k)
+\ holds it exactly in a cell; each side is spelled with zeros after m's digits,
+\ the point anywhere and an exponent that puts it back.
+
+1000000000 constant JRT-NUM-CAP
+9 constant JRT-NUM-PLACES
+
+\ The two spellings and the mantissa digits being spelled.
+TYPED-VARIABLE JRT-NUM-A ^VEC:vector<u8>
+TYPED-VARIABLE JRT-NUM-B ^VEC:vector<u8>
+TYPED-VARIABLE JRT-NUM-D ^VEC:vector<u8>
+
+: JRT-ZEROS+ ( n ^VEC:vector<u8> -- ) {: k:n out:^ :}
+   k 0 ?do 48 out JRT-C+ loop ;
+
+: JRT-POW10 ( n -- n ) 1 swap 0 ?do 10 * loop ;
+
+\ Zeros come up more than other digits, so a value has spellings to choose from.
+: JRT-NUM-DIGIT ( -- n ) 13 PROP:RND% dup 9 > if drop 0 then ;
+
+: JRT-MAGNITUDE ( -- n )
+   0 begin dup JRT-NUM-CAP 10 / <  6 PROP:RND% 0<>  and while
+      10 * JRT-NUM-DIGIT +
+   repeat ;
+
+: JRT-NUM-DRAW ( -- n n bool )
+   JRT-MAGNITUDE  JRT-NUM-PLACES 1+ PROP:RND%  2 PROP:RND% 0<> ;
+
+\ m with one digit place moved by one, kept in range.
+: JRT-NUM-NEAR ( n -- n ) {: m:n :}
+   JRT-NUM-PLACES PROP:RND% JRT-POW10 {: step:n :}
+   2 PROP:RND% 0= if m step + else m step - then
+   dup 0<  over JRT-NUM-CAP >=  or if drop m then ;
+
+\ The exponent part for e: often none at zero, either marker, an optional plus
+\ and leading zeros.
+: JRT-EXP+ ( n ^VEC:vector<u8> -- ) {: e:n out:^ :}
+   e 0=  2 PROP:RND% 0=  and if exit then
+   2 PROP:RND% 0= if 101 else 69 then out JRT-C+
+   e 0< if 45 out JRT-C+ else 2 PROP:RND% 0<> if 43 out JRT-C+ then then
+   3 PROP:RND% out JRT-ZEROS+
+   e abs FMT:INT$ out VEC:APPEND ;
+
+\ A spelling of m * 10^-k, negative when neg: z zeros after m's digits, t
+\ digits after the point, and the exponent t - z - k.
+: JRT-SPELL ( n n bool ^VEC:vector<u8> -- ) {: m:n k:n neg:bool out:^ :}
+   out 0 VEC:RESIZE  JRT-NUM-D @ {: d:^ :}  d 0 VEC:RESIZE
+   neg if 45 out JRT-C+ then
+   m 0= if 0 else 3 PROP:RND% then {: z:n :}
+   m 0<> if m FMT:INT$ d VEC:APPEND then
+   z d JRT-ZEROS+
+   d VEC:COUNT {: n:n :}
+   n 3 + PROP:RND% {: t:n :}
+   t n < if
+      d VEC:BYTES STR:DATA n t - >str out VEC:APPEND
+      t 0 > if 46 out JRT-C+  d VEC:BYTES STR:DATA n t - + t >str out VEC:APPEND then
+   else
+      48 out JRT-C+
+      t 0 > if 46 out JRT-C+  t n - out JRT-ZEROS+  d VEC:BYTES out VEC:APPEND then
+   then
+   t z - k - out JRT-EXP+ ;
+
+: JRT-SCALED ( n n bool -- n ) {: m:n k:n neg:bool :}
+   m JRT-NUM-PLACES k - JRT-POW10 *  neg if negate then ;
+
+: JRT-SIGN ( n -- n ) {: d:n :}
+   d 0< if -1 exit then
+   d 0 > if 1 exit then
+   0 ;
+
+\ NUMBER-COMPARE's answer, -2 for none.
+: JRT-NUM-ORDER ( str str -- n )
+   JSON:NUMBER-COMPARE MATCH option
+     none OF -2 ENDOF
+     some OF ENDOF
+   ;MATCH ;
+
+\ b is a respelling of a, a value of its own, or a's magnitude with one digit
+\ place moved, so the two often share an exponent and differ in a digit.
+: JRT-NUM-PAIR ( n n bool -- n n bool ) {: ma:n ka:n na:bool :}
+   3 PROP:RND% {: kind:n :}
+   kind 0= if
+      ma ka  ma 0= if 2 PROP:RND% 0<> else na then
+   else kind 1 = if
+      JRT-NUM-DRAW
+   else
+      ma JRT-NUM-NEAR ka na
+   then then ;
+
+\ NUMBER-COMPARE both ways and VALUE= agree with the scaled cells.
+: JRT-NUMBER-OK? ( -- bool )
+   JRT-NUM-DRAW {: ma:n ka:n na:bool :}
+   ma ka na JRT-NUM-PAIR {: mb:n kb:n nb:bool :}
+   ma ka na JRT-NUM-A @ JRT-SPELL
+   mb kb nb JRT-NUM-B @ JRT-SPELL
+   ma ka na JRT-SCALED  mb kb nb JRT-SCALED  - JRT-SIGN {: want:n :}
+   JRT-NUM-A @ VEC:BYTES  JRT-NUM-B @ VEC:BYTES {: a:str b:str :}
+   a PROP:NOTE  s"  vs " PROP:NOTE  b PROP:NOTE
+   s"  wants " PROP:NOTE  want FMT:INT$ PROP:NOTE
+   a b JRT-NUM-ORDER want =
+   b a JRT-NUM-ORDER want negate =  and
+   a b JSON:VALUE= bool>n  want 0= bool>n =  and ;
+
 : JRT-TEST-NUMBER-COMPARE ( -- )
+   s" NUMBER-COMPARE and VALUE= order and equate numbers by value" T-LABEL
+   JRT-PROPERTY-RUN [: JRT-NUMBER-OK? ;] PROP:CHECK TTRUE
    s" NUMBER-COMPARE orders number lexemes by value" T-LABEL
-   s" 1" s" 1.0" 0 JRT-COMPARE
-   s" 10e-1" s" 1" 0 JRT-COMPARE
-   s" -0" s" 0" 0 JRT-COMPARE
-   s" 1" s" 2" -1 JRT-COMPARE
-   s" -2" s" -10" 1 JRT-COMPARE
-   s" -1" s" 1" -1 JRT-COMPARE
-   s" 0.5" s" 0" 1 JRT-COMPARE
-   s" 0" s" -0.5" 1 JRT-COMPARE
    s" 0.1" s" 0.10000000000000001" -1 JRT-COMPARE
    s" 123456789012345678901" s" 123456789012345678902" -1 JRT-COMPARE
    s" 1e400" s" 1e399" 1 JRT-COMPARE
-   s" 1E+2" s" 100" 0 JRT-COMPARE
    s" 1e9999999999999999999999" s" 1" JRT-UNCOMPARED
    s" 1" s" -1e-9999999999999999999999" JRT-UNCOMPARED ;
 
@@ -997,15 +1190,8 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
 \ stated or scaled, throws.
 : JRT-TEST-VALUE-EQ-NUMBERS ( -- )
    s" VALUE= compares numbers by value" T-LABEL
-   s" 0.0017453292519943296" s" 1.7453292519943296e-3" JSON:VALUE= TTRUE
    s" 1e400" s" 10E399" JSON:VALUE= TTRUE
-   s" 100" s" 1e2" JSON:VALUE= TTRUE
-   s" 12" s" 1.2e1" JSON:VALUE= TTRUE
-   s" 0.01" s" 1e-2" JSON:VALUE= TTRUE
-   s" -0.0e5" s" 0" JSON:VALUE= TTRUE
    s" 0.1" s" 0.10000000000000001" JSON:VALUE= TFALSE
-   s" 1" s" -1" JSON:VALUE= TFALSE
-   s" 1e2" s" 1e3" JSON:VALUE= TFALSE
    s" 10" s" 1e0000000000000000000000001" JSON:VALUE= TTRUE
    s" VALUE= throws E-JSON-READ-NUMBER on an exponent past a signed cell" T-LABEL
    [: s" 1e9223372036854775807" s" 1" JSON:VALUE= drop ;] E-JSON-READ-NUMBER TTHROWSQ ;
@@ -2229,7 +2415,16 @@ public
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-STR-VEC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-SEEN !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-INNER-SEEN !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-OBJ !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW JRT-KEY-CODES !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-NUM-A !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-NUM-B !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-NUM-D !
+   JRT-PROPERTY-CASES JRT-PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED JRT-PROPERTY-RUN PROP-CONFIG:SEED !
    JRT-CORE
+   JRT-NUM-D @ VEC:DELETE  JRT-NUM-B @ VEC:DELETE  JRT-NUM-A @ VEC:DELETE
+   JRT-KEY-CODES @ VEC:DELETE  JRT-OBJ @ VEC:DELETE
    JRT-INNER-SEEN @ VEC:DELETE  JRT-SEEN @ VEC:DELETE
    JRT-STR-VEC @ VEC:DELETE  JRT-WRITE-OUT @ VEC:DELETE ;
 

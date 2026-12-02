@@ -3,6 +3,8 @@ require src/lib/f64-text.f
 require src/lib/test/assert.f
 require src/lib/ieee754.f
 require src/lib/adt/result.f
+require src/lib/fmt.f
+require src/lib/property.f
 
 package F64-TEXT-TEST
 using F64-TEXT
@@ -41,14 +43,6 @@ create LONG 8192 allot
    count 0 ?do $39 LONG i + c! loop
    tail STR:DATA LONG count + tail STR:LEN BYTE-COPY LONG count tail STR:LEN + >str ;
 
-: ROUNDTRIP ( n -- ) {: bits:n :}
-   bits BITS>F64 FORMAT-OK OUTPUT swap >str PARSE-OK F64>BITS bits T= ;
-
-\ Bits of a finite double: an all-ones exponent (infinity, NaN) moves one
-\ binade down.
-: FINITE ( n -- n )
-   dup $7FF0000000000000 and $7FF0000000000000 = if $0010000000000000 xor then ;
-
 : ERROR-CODE ( result<r,fault> -- n )
    MATCH result
       ok OF drop 0 ENDOF
@@ -67,11 +61,94 @@ create LONG 8192 allot
       ;MATCH ENDOF
    ;MATCH ;
 
+\ The bits PARSE answers, or -1, a NaN it never answers, on err.
+: PARSED ( str -- n )
+   PARSE MATCH result ok OF F64>BITS ENDOF err OF drop -1 ENDOF ;MATCH ;
+
+\ SIG x 10^SIG-POWER is the value FORMAT wrote, SIG without leading or
+\ trailing zeros; SIG-LEN is 0 for zero.
+create SIG MAX-BYTES allot
+variable SIG-LEN
+variable SIG-POWER
+
+: SIG+ ( n -- ) {: c:n :}
+   SIG-LEN @ 0= c $30 = and if exit then
+   c SIG SIG-LEN @ + c!  SIG-LEN @ 1+ SIG-LEN ! ;
+
+: SPLIT ( str -- ) {: text:str :}
+   0 SIG-LEN !  0 SIG-POWER !
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ dup $2E = if
+         drop text STR:LEN i - 1- negate SIG-POWER !
+      else dup $2D = if drop else SIG+ then then
+   loop
+   begin SIG-LEN @ 0 > if SIG SIG-LEN @ 1- + c@ $30 = else false then while
+      SIG-LEN @ 1- SIG-LEN !  SIG-POWER @ 1+ SIG-POWER !
+   repeat ;
+
+: DRAW-FIELD ( -- n )
+   4 PROP:RND% {: kind:n :}
+   kind 0= if 0 exit then  kind 1 = if 1 exit then  kind 2 = if 2046 exit then
+   2047 PROP:RND% ;
+
+: DRAW-MANTISSA ( -- n )
+   4 PROP:RND% {: kind:n :}
+   kind 0= if 0 exit then  kind 1 = if 1 exit then
+   kind 2 = if $FFFFFFFFFFFFF exit then
+   $4000000 PROP:RND% 26 lshift  $4000000 PROP:RND% or ;
+
+\ None, a few, or up to 999, past the significant digits PARSE keeps.
+: DRAW-ZEROS ( -- n )
+   3 PROP:RND% dup 0= if exit then
+   1 = if 4 PROP:RND% else 1000 PROP:RND% then ;
+
+\ Digit at of the zeros before SIG, SIG and the zeros after it.
+: DIGIT-AT ( n n -- n ) {: at:n lead:n :}
+   at lead - {: k:n :}
+   k 0 >= k SIG-LEN @ < and if SIG k + c@ else $30 then ;
+
+: EXPONENT+ ( n -- ) {: e:n :}
+   e 0= 2 PROP:RND% 0= and if exit then
+   2 PROP:RND% 0= if $65 else $45 then PROP:BUF-C+
+   e 0 < if $2D PROP:BUF-C+ else 2 PROP:RND% 0<> if $2B PROP:BUF-C+ then then
+   3 PROP:RND% 0 ?do $30 PROP:BUF-C+ loop
+   e abs FMT:INT$ PROP:BUF+ ;
+
+\ In PROP's buffer, SIG x 10^power spelled with a drawn sign, zeros on either
+\ side, the point anywhere and an exponent that moves it back.
+: RESPELL ( n bool -- ) {: power:n neg:bool :}
+   PROP:BUF-RESET
+   neg if $2D PROP:BUF-C+ else 2 PROP:RND% 0<> if $2B PROP:BUF-C+ then then
+   DRAW-ZEROS SIG-LEN @ 0= if 1 max then DRAW-ZEROS {: lead:n trail:n :}
+   lead SIG-LEN @ + trail + {: len:n :}
+   len 1+ PROP:RND% {: frac:n :}
+   len 0 ?do
+      len i - frac = if $2E PROP:BUF-C+ then
+      i lead DIGIT-AT PROP:BUF-C+
+   loop
+   frac 0= if 2 PROP:RND% 0<> if $2E PROP:BUF-C+ then then
+   power trail - frac + EXPONENT+ ;
+
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+
+\ Every spelling of a finite double's shortest digits reads back to it; zero
+\ takes any exponent.
+: SPELLING-OK? ( -- bool )
+   2 PROP:RND% 63 lshift  DRAW-FIELD 52 lshift or  DRAW-MANTISSA or {: bits:n :}
+   bits BITS>F64 FORMAT-OK {: len:n :}
+   OUTPUT len >str {: text:str :}
+   text SPLIT
+   SIG-LEN @ 0= if
+      2 PROP:RND% 0<> if 2001 PROP:RND% 1000 - else 0 then
+   else SIG-POWER @ then
+   bits 0 < RESPELL
+   s" spelling " PROP:NOTE  PROP:BUF$ PROP:NOTE  s"  of " PROP:NOTE  text PROP:NOTE
+   text PARSED bits =  PROP:BUF$ PARSED bits =  and ;
+
 \ Hundreds of digits, and significands past 18 digits.
 : LONG-CASES ( -- )
    s" 1" 400 s" e9223372036854775807" PADDED PARSE ERROR-CODE 3 T=
-   s" ." 399 s" 1e400" PADDED PARSE-BITS $3FF0000000000000 T=
-   s" .1" 399 s" e1" PADDED PARSE-BITS $3FF0000000000000 T=
    s" 123456789012345678901234567890e-29" PARSE-BITS $3FF3C0CA428C59FB T= ;
 
 : RUN ( -- )
@@ -93,9 +170,7 @@ create LONG 8192 allot
    $4049000000000000 s" 50" EXPECT $401A000000000000 s" 6.5" EXPECT
    $401A9374BC6A7EFA s" 6.644" EXPECT
    $4310000000000001 s" 1125899906842624.3" EXPECT
-   s" +.5e+1" PARSE-OK F64>BITS $4014000000000000 T=
    s" -1e-9999" PARSE-OK F64>BITS $8000000000000000 T=
-   s" 4.9406564584124654e-324" PARSE-OK F64>BITS 1 T=
    s" 1.00000000000000011102230246251565404236316680908203125"
    PARSE-BITS $3FF0000000000000 T=
    s" 1.00000000000000011102230246251565404236316680908203126"
@@ -107,10 +182,6 @@ create LONG 8192 allot
    s" " PARSE ERROR-CODE 1 T= s" ." PARSE ERROR-CODE 1 T=
    s" 1e+" PARSE ERROR-CODE 1 T= s"  1" PARSE ERROR-CODE 1 T=
    s" 1x" PARSE ERROR-CODE 2 T= s" 1 " PARSE ERROR-CODE 2 T=
-   s" 0001.5" PARSE-BITS $3FF8000000000000 T=
-   s" 5." PARSE-BITS $4014000000000000 T=
-   s" -0.0e5" PARSE-BITS $8000000000000000 T=
-   s" 1.7976931348623157e308" PARSE-BITS $7FEFFFFFFFFFFFFF T=
    s" 1.7976931348623158e308" PARSE-BITS $7FEFFFFFFFFFFFFF T=
    s" 1.7976931348623159e308" PARSE ERROR-CODE 3 T=
    s" 1e309" PARSE ERROR-CODE 3 T=
@@ -119,8 +190,6 @@ create LONG 8192 allot
    s" 9007199254740993" PARSE-BITS $4340000000000000 T=
    s" 9007199254740993.0000000000000000000000001" PARSE-BITS
    $4340000000000001 T=
-   s" 1" 400 s" e-400" PADDED PARSE-BITS $3FF0000000000000 T=
-   s" 1" 5000 s" e-5000" PADDED PARSE-BITS $3FF0000000000000 T=
    s" 1.00000000000000011102230246251565404236316680908203125" 800 s" 1"
    PADDED PARSE-BITS $3FF0000000000001 T=
    s" 1e999999999999999999999" PARSE ERROR-CODE 3 T=
@@ -135,10 +204,10 @@ create LONG 8192 allot
    s" 1e-323" PARSE-BITS 2 T= s" 3e-324" PARSE-BITS 1 T=
    LONG-CASES
    $5A OUTPUT c! 1.5 OUTPUT 2 FORMAT FORMAT-ERROR 4 T= OUTPUT c@ $5A T=
-   2 ROUNDTRIP $FFFFFFFFFFFFF ROUNDTRIP $FFEFFFFFFFFFFFFF ROUNDTRIP
-   0 2048 0 do
-      6364136223846793005 * 1442695040888963407 + dup FINITE ROUNDTRIP
-   loop drop
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" f64 spellings" T-LABEL  PROPERTY-RUN [: SPELLING-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
    T-REPORT ;
 
 RUN

@@ -5,13 +5,13 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/property.f
+require src/lib/fmt.f
 require src/lib/json.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/test/guard-page.f
 require src/lib/json/write.f
-require src/lib/json/read.f
 
 package JSON-TEST
 
@@ -19,7 +19,8 @@ package JSON-TEST
 8 constant JWT-TAIL-N   \ the bytes before the guard page
 20 constant JWT-FILL-N
 
-\ JWT-MAIN makes the outputs of JWT-A, JWT-B and JWT-RT-W and deletes them;
+\ JWT-MAIN makes the outputs of JWT-A, JWT-B and JWT-STR-W, and JWT-STR-WANT,
+\ JWT-STR-EXPECT and JWT-STR-CUTS, and deletes them;
 \ each JWT-GROW-OPEN makes JWT-GROW-W's, which JWT-GROW-DONE deletes.
 TYPED-VARIABLE JWT-OUT-A ^VEC:vector<u8>
 TYPED-VARIABLE JWT-OUT-B ^VEC:vector<u8>
@@ -33,13 +34,16 @@ TYPED-VARIABLE JWT-GROW-BASE ^u8   \ the output's block when JWT-GROW-OPEN made 
 TYPED-VARIABLE JWT-MOVER ALLOC:allocator
 1024 BUFFER: JWT-LARGE-CHUNK
 
-\ Round-trip fixture storage: the writer's output, the reader's decode buffer,
-\ and the reader's own caller-owned state block.
-$40 constant JWT-RT-MAX-N
-TYPED-VARIABLE JWT-RT-OUT ^VEC:vector<u8>
-TYPED-VARIABLE JWT-RT-DECODE ^VEC:vector<u8>
-TYPED-VARIABLE JWT-RT-W JSON:writer
-TYPED-VARIABLE JWT-RT-READER JSON:cursor
+\ The text property's storage: its writer and output, what JSON.stringify
+\ writes for the drawn text, the whole output expected, and the offsets the
+\ text is split into parts at.
+$40 constant JWT-STR-MAX-N   \ scalars in a drawn text
+TYPED-VARIABLE JWT-STR-OUT ^VEC:vector<u8>
+TYPED-VARIABLE JWT-STR-W JSON:writer
+TYPED-VARIABLE JWT-STR-WANT ^VEC:vector<u8>
+TYPED-VARIABLE JWT-STR-EXPECT ^VEC:vector<u8>
+TYPED-VARIABLE JWT-STR-CUTS ^VEC:vector<n>
+TYPED-VARIABLE JWT-STR-RUN PROP:config
 
 \ Every escape kind: a quote, a backslash, a named control, and \u00XX with a
 \ digit and with a letter.
@@ -142,10 +146,6 @@ create JWT-RUN-KEY-WANT
    JSON:WRITE-COMMA
    JWT-FALSE JSON:WRITE-BOOL
    JSON:WRITE-ARRAY-END ;
-
-: JWT-TEST-STRING-ESCAPE ( -- )
-   JWT-OPEN-A JWT-ESC-IN$ JSON:WRITE-STRING
-   JSON:WRITTEN$ JWT-ESC-WANT$ T$= ;
 
 : JWT-TEST-OBJECT ( -- )
    JWT-OPEN-A JWT-BUILD-OBJECT
@@ -513,52 +513,116 @@ $80 constant JWT-EVERY-N
    JWT-OPEN-A JSON:WRITE-OBJECT-START s" code" -32601 JSON:WRITE-FIELD-INT JSON:WRITE-OBJECT-END
    JSON:WRITTEN$ s\" {\"code\":-32601}" T$= ;
 
-\ One random source string: plain ASCII, a control byte, a quote, a backslash,
-\ or a two-byte UTF-8 scalar, so every escape width is exercised.
-: JWT-RT-BYTE+ ( -- )
-   8 PROP:RND% {: pick:n :}
-   pick 0 = if 32 PROP:RND% PROP:BUF-C+ exit then
-   pick 1 = if [char] " PROP:BUF-C+ exit then
-   pick 2 = if [char] \ PROP:BUF-C+ exit then
-   pick 3 = if
-      30 PROP:RND% $C2 + PROP:BUF-C+
-      64 PROP:RND% $80 + PROP:BUF-C+ exit
+\ One scalar of a drawn text, its code point: printable ASCII, a control, a
+\ quote or a backslash, DEL, or a scalar of two, three or four UTF-8 bytes.
+: JWT-STR-SCALAR ( -- n )
+   7 PROP:RND% {: kind:n :}
+   kind 0= if 95 PROP:RND% 32 + exit then
+   kind 1 = if 32 PROP:RND% exit then
+   kind 2 = if 2 PROP:RND% 0= if 34 else 92 then exit then
+   kind 3 = if 127 exit then
+   kind 4 = if $780 PROP:RND% $80 + exit then
+   kind 5 = if $F000 PROP:RND% $800 + dup $D800 >= if $800 + then exit then
+   $100000 PROP:RND% $10000 + ;
+
+\ The continuation byte holding bits shift..shift+5 of c.
+: JWT-STR-CONT ( n n -- n ) {: c:n shift:n :}
+   c shift rshift $3F and $80 or ;
+
+\ Code point c as UTF-8 onto the property's buffer.
+: JWT-STR-UTF8+ ( n -- ) {: c:n :}
+   c $80 < if c PROP:BUF-C+ exit then
+   c $800 < if c 6 rshift $C0 or PROP:BUF-C+  c 0 JWT-STR-CONT PROP:BUF-C+ exit then
+   c $10000 < if
+      c 12 rshift $E0 or PROP:BUF-C+
+   else
+      c 18 rshift $F0 or PROP:BUF-C+  c 12 JWT-STR-CONT PROP:BUF-C+
    then
-   95 PROP:RND% 32 + PROP:BUF-C+ ;
+   c 6 JWT-STR-CONT PROP:BUF-C+  c 0 JWT-STR-CONT PROP:BUF-C+ ;
 
-: JWT-RT-CASE$ ( -- str )
-   PROP:BUF-RESET
-   JWT-RT-MAX-N PROP:RND% 0 ?do JWT-RT-BYTE+ loop
-   PROP:BUF$ ;
+: JWT-STR-PUT ( n -- ) JWT-STR-WANT @ VEC:PUSH c! ;
 
-: JWT-RT-ENCODE ( str -- str ) {: s:str :}
-   JWT-RT-W JWT-RT-OUT @ JSON:OPEN s JSON:WRITE-STRING JSON:WRITTEN$ ;
+: JWT-STR-HEX ( n -- n ) dup 10 < if 48 + else 87 + then ;
 
-: JWT-RT-DECODE$ ( str -- str ) {: s:str :}
-   JWT-RT-READER s JSON:READ-INIT
-   JSON:READ-NEXT JSON:T-STR T=
-   JWT-RT-DECODE @ JSON:READ-STR {: got:str :}
-   JSON:READ-CLOSE
-   got ;
+\ The letter JSON.stringify escapes c with after a backslash, 0 for none.
+: JWT-STR-LETTER ( n -- n ) {: c:n :}
+   c 8 = if 98 exit then
+   c 9 = if 116 exit then
+   c 10 = if 110 exit then
+   c 12 = if 102 exit then
+   c 13 = if 114 exit then
+   c 34 =  c 92 =  or if c exit then
+   0 ;
 
-: JWT-RT-ONE ( -- )
-   JWT-RT-CASE$ {: s:str :}
-   s JWT-RT-ENCODE JWT-RT-DECODE$ s T$= ;
+\ What JSON.stringify writes for code point c, raw its UTF-8: a one-letter
+\ escape, \u00xx in lowercase for another control, else the bytes themselves.
+: JWT-STR-WANT+ ( str n -- ) {: raw:str c:n :}
+   c JWT-STR-LETTER {: l:n :}
+   l 0<> if 92 JWT-STR-PUT  l JWT-STR-PUT exit then
+   c 32 < if
+      s" \u00" JWT-STR-WANT @ VEC:APPEND
+      c 4 rshift JWT-STR-HEX JWT-STR-PUT  c $F and JWT-STR-HEX JWT-STR-PUT exit
+   then
+   raw JWT-STR-WANT @ VEC:APPEND ;
 
-\ 2048 random strings: the output is a well-formed JSON string to the strict
-\ reader, and it decodes back unchanged.
-: JWT-TEST-ROUNDTRIP ( -- )
-   $517A32D PROP:SEED!
-   2048 0 ?do JWT-RT-ONE loop ;
+\ Draws a text into the property's buffer and what JSON.stringify writes for it
+\ into JWT-STR-WANT; JWT-STR-CUTS lists offsets between scalars to split it at.
+: JWT-STR-DRAW ( -- )
+   PROP:BUF-RESET  JWT-STR-WANT @ 0 VEC:RESIZE  JWT-STR-CUTS @ 0 VEC:RESIZE
+   0 begin dup JWT-STR-MAX-N <  16 PROP:RND% 0<>  and while
+      PROP:BUF$ STR:LEN {: from:n :}
+      3 PROP:RND% 1 = if from JWT-STR-CUTS @ VEC:PUSH ! then
+      JWT-STR-SCALAR {: c:n :}
+      c JWT-STR-UTF8+
+      PROP:BUF$ STR:DATA from +  PROP:BUF$ STR:LEN from -  >str  c JWT-STR-WANT+
+      1+
+   repeat drop ;
+
+\ Writes bytes from..to of s as a string part; answers to.
+: JWT-STR-PART ( ^JSON:writer str n n -- n ) {: w s:str from:n to:n :}
+   w  s STR:DATA from +  to from - >str  JSON:WRITE-STRING-PART drop
+   to ;
+
+\ The output of the drawn text written as one string, as a key or, for how 2,
+\ as parts split at the cuts.
+: JWT-STR-WRITE ( n -- str ) {: how:n :}
+   JWT-STR-W JWT-STR-OUT @ JSON:OPEN {: w :}
+   PROP:BUF$ {: s:str :}
+   how 0= if w s JSON:WRITE-STRING JSON:WRITTEN$ exit then
+   how 1 = if w JSON:WRITE-OBJECT-START s JSON:WRITE-KEY JSON:WRITTEN$ exit then
+   w JSON:WRITE-STRING-START drop
+   0 JWT-STR-CUTS @ VEC:COUNT 0 ?do w s rot JWT-STR-CUTS @ i VEC:AT @ JWT-STR-PART loop
+   w s rot s STR:LEN JWT-STR-PART drop
+   w JSON:WRITE-STRING-END JSON:WRITTEN$ ;
+
+\ A drawn text written as a string, a compact key or parts is what
+\ JSON.stringify writes for it, quoted, and for a key after `{` and before `:`.
+: JWT-STR-OK? ( -- bool )
+   JWT-STR-DRAW
+   3 PROP:RND% {: how:n :}
+   JWT-STR-EXPECT @ {: e:^ :}
+   e 0 VEC:RESIZE
+   how 1 = if s" {" e VEC:APPEND then
+   s\" \"" e VEC:APPEND  JWT-STR-WANT @ VEC:BYTES e VEC:APPEND  s\" \"" e VEC:APPEND
+   how 1 = if s" :" e VEC:APPEND then
+   how FMT:INT$ PROP:NOTE  s"  wants " PROP:NOTE  e VEC:BYTES PROP:NOTE
+   how JWT-STR-WRITE {: got:str :}
+   s"  got " PROP:NOTE  got PROP:NOTE
+   got e VEC:BYTES STR:= ;
+
+: JWT-TEST-TEXT ( -- )
+   500 JWT-STR-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED JWT-STR-RUN PROP-CONFIG:SEED !
+   s" JSON writer text" T-LABEL  JWT-STR-RUN [: JWT-STR-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 \ WRITE-STRING and WRITE-KEY take UTF-8 text: a malformed sequence is E-JSON-WRITE-BYTE and appends
-\ nothing. Valid two-, three- and four-byte scalars read back unchanged.
+\ nothing.
 create JWT-FFFE $FF c, $FE c,
 create JWT-LONE-CONT $80 c,
 create JWT-TRUNCATED $E2 c, $82 c,
 create JWT-OVERLONG $C0 c, $AF c,
 create JWT-SURROGATE $ED c, $A0 c, $80 c,
-create JWT-UTF8-OK $C3 c, $A9 c, $E2 c, $82 c, $AC c, $F0 c, $9F c, $98 c, $80 c,
 
 : JWT-OPEN-AB ( -- ^JSON:writer )
    JWT-OPEN-A s" ab" JSON:WRITE-RAW ;
@@ -586,9 +650,7 @@ create JWT-UTF8-OK $C3 c, $A9 c, $E2 c, $82 c, $AC c, $F0 c, $9F c, $98 c, $80 c
    [: JWT-BAD-TRUNCATED ;] JWT-BYTE-REJECTED
    [: JWT-BAD-OVERLONG ;] JWT-BYTE-REJECTED
    [: JWT-BAD-SURROGATE ;] JWT-BYTE-REJECTED
-   [: JWT-BAD-KEY ;] JWT-BYTE-REJECTED
-   JWT-UTF8-OK 9 >str JWT-RT-ENCODE JWT-RT-DECODE$
-   JWT-UTF8-OK 9 >str T$= ;
+   [: JWT-BAD-KEY ;] JWT-BYTE-REJECTED ;
 
 \ One nested document: a sub-object, an array of two numbers, an empty object
 \ and an empty array. Width 2 breaks after each START and COMMA and closes on
@@ -637,24 +699,9 @@ create JWT-UTF8-OK $C3 c, $A9 c, $E2 c, $82 c, $AC c, $F0 c, $9F c, $98 c, $80 c
    [: JWT-A JSON:WRITE-OBJECT-END drop ;] E-JSON-WRITE-STATE TTHROWSQ
    JWT-A JSON:WRITTEN$ JWT-INDENTED$ T$= ;
 
-\ a"b, LF, then é: the parts are its first three bytes, the next, the last two.
-create JWT-PARTS 97 c, char " c, 98 c, JWT-LF c, $C3 c, $A9 c,
-create JWT-PARTS-WANT
-   char " c, 97 c, char \ c, char " c, 98 c, char \ c, 110 c,
-   $C3 c, $A9 c, char " c,
-
-: JWT-TEST-PARTS ( -- )
-   JWT-OPEN-A JSON:WRITE-STRING-START
-   JWT-PARTS 3 >str JSON:WRITE-STRING-PART
-   JWT-PARTS 3 + 1 >str JSON:WRITE-STRING-PART
-   JWT-PARTS 4 + 2 >str JSON:WRITE-STRING-PART
-   JSON:WRITE-STRING-END JSON:WRITTEN$ JWT-PARTS-WANT 10 >str T$=
-   JWT-OPEN-B JWT-PARTS 6 >str JSON:WRITE-STRING JSON:WRITTEN$
-   JWT-PARTS-WANT 10 >str T$= ;
-
 : JWT-KEY-BAD ( -- )
    JWT-OPEN-A 2 JSON:WRITE-INDENT! JSON:WRITE-OBJECT-START
-   JWT-PARTS 4 + 1 >str JSON:WRITE-KEY drop ;
+   JWT-TRUNCATED 1 >str JSON:WRITE-KEY drop ;
 : JWT-TEST-KEY-REJECTED ( -- )
    [: JWT-KEY-BAD ;] E-JSON-WRITE-BYTE TTHROWSQ
    JWT-A JSON:WRITTEN$ s" {" T$=
@@ -665,7 +712,7 @@ create JWT-PARTS-WANT
    JWT-FFFE 1 >str JSON:WRITE-STRING-PART drop ;
 : JWT-PART-HALF ( -- )
    JWT-OPEN-A JSON:WRITE-STRING-START
-   JWT-PARTS 4 + 1 >str JSON:WRITE-STRING-PART drop ;
+   JWT-TRUNCATED 1 >str JSON:WRITE-STRING-PART drop ;
 : JWT-INDENT!-NEG ( -- ) JWT-OPEN-AB -1 JSON:WRITE-INDENT! drop ;
 : JWT-BREAK-WRAP ( -- )   \ two levels of MEM-MAX-N spaces overflow a cell
    JWT-OPEN-AB JSON:WRITE-ARRAY-START JSON:WRITE-ARRAY-START MEM-MAX-N JSON:WRITE-INDENT!
@@ -817,9 +864,9 @@ create JWT-PARTS-WANT
 : JWT-MAIN ( -- )
    T-RESET
    JWT-MOVER-FILL
-   JWT-NEW JWT-OUT-A !  JWT-NEW JWT-OUT-B !  JWT-NEW JWT-RT-OUT !
-   JWT-NEW JWT-RT-DECODE !
-   JWT-TEST-STRING-ESCAPE
+   JWT-NEW JWT-OUT-A !  JWT-NEW JWT-OUT-B !  JWT-NEW JWT-STR-OUT !
+   JWT-NEW JWT-STR-WANT !  JWT-NEW JWT-STR-EXPECT !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW JWT-STR-CUTS !
    JWT-TEST-OBJECT
    JWT-TEST-ARRAY
    JWT-TEST-TWO-WRITERS
@@ -845,21 +892,20 @@ create JWT-PARTS-WANT
    JWT-TEST-INT
    JWT-TEST-U64
    JWT-TEST-FIELD-INT
-   JWT-TEST-ROUNDTRIP
+   JWT-TEST-TEXT
    JWT-TEST-UTF8
    JWT-TEST-INDENTED
    JWT-TEST-COMPACT
    JWT-TEST-PART-LAYOUT
    JWT-TEST-INDENT-RESET
-   JWT-TEST-PARTS
    JWT-TEST-KEY-REJECTED
    JWT-TEST-LAYOUT-REJECTIONS
    JWT-TEST-COMMA-FIRST
    JWT-TEST-COMMA-REJECTIONS
    JWT-TEST-LAYOUT-STATES
    JWT-TEST-CHECKER
-   JWT-OUT-A @ VEC:DELETE  JWT-OUT-B @ VEC:DELETE  JWT-RT-OUT @ VEC:DELETE
-   JWT-RT-DECODE @ VEC:DELETE
+   JWT-OUT-A @ VEC:DELETE  JWT-OUT-B @ VEC:DELETE  JWT-STR-OUT @ VEC:DELETE
+   JWT-STR-WANT @ VEC:DELETE  JWT-STR-EXPECT @ VEC:DELETE  JWT-STR-CUTS @ VEC:DELETE
    T-REPORT
    s" json-write-test: ok" type cr ;
 
