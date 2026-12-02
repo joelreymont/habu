@@ -1020,17 +1020,17 @@ private
 \ stderr gets records in the run's mode, a closing one when no verdict came;
 \ stdout gets prose.
 
-: CHK-VERIFY-READ ( -- )
-   0 CHK-POS$ CHK-SRC-READ CHK-SRC-U ! ;
-
-\ A named file the file system cannot read is the loader's rejection at its
-\ canonical path; a missing one is the load's, named as written.
+\ A named file is read as the loader reads it, and one it cannot read or that
+\ changes while read is the loader's rejection at its canonical path, unplaced;
+\ a missing one is the load's, named as written.
 : CHK-VERIFY-FILE ( -- str )
    0 CHK-RESOLVE-POS 0= if 0 CHK-POS$ NULL$ true SOURCE-ROOT:MISSING-SOURCE then
    0 CHK-POS$ {: s:str :}
    s FS:FILE? 0= if s CHK-NO-INPUT then
-   [: CHK-VERIFY-READ ;] CHK-READ-REJECTED {: rc:n e:n :}
-   rc 0<> if s rc e CHK-UNREADABLE-NAMED then
+   NULL-PTR 0 >str {: t:str :}
+   t s SOURCE-ROOT:STAMP-SOURCE {: sec:n ns:n size:n :}
+   t s size 0 max CHK-SRC-ROOM drop sec ns size SOURCE-ROOT:READ-STAMPED
+   size CHK-SRC-U !
    s ;
 
 \ stdin's path need not exist.

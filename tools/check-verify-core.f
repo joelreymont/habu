@@ -39,32 +39,6 @@ variable CHK-BYTES-U
    PROC-ARGV+ ;
 
 
-: CHK-FS-RC? ( n -- bool )
-   {: rc:n :}
-   rc E-FS-FIRST <= rc E-FS-LAST >= and ;
-
-\ The E-FS code that ended Q, a read of a source, and the errno, else 0 0; any
-\ other failure of the read goes on.
-: CHK-READ-REJECTED ( [ -- ] -- n n ) {: q :}
-   q catch {: rc:n :}
-   rc CHK-FS-RC? if rc FS:ERRNO exit then
-   rc 0<> if rc throw then
-   0 0 ;
-
-\ The loader's record of PATH, whose read ended with E-FS code RC and errno E,
-\ placed at T.
-: CHK-READ-RECORD ( str str n n -- )
-   {: t:str path:str rc:n e:n :}
-   rc E-FS-CHANGED = if
-      t path SOURCE-ROOT:CHANGED-SOURCE
-   then
-   t path e SOURCE-ROOT:UNREADABLE-SOURCE ;
-
-\ PATH, which the caller named, will not open or read: the loader's rejection
-\ of a read that ended with code RC and errno E, which no source places.
-: CHK-UNREADABLE-NAMED ( str n n -- ) {: path:str rc:n e:n :}
-   NULL-PTR 0 >str path rc e CHK-READ-RECORD ;
-
 \ PATH, found for the request T, is no regular file: the loader's rejection.
 : CHK-IRREGULAR ( str str -- ) {: t:str path:str :}
    path FS:DIR? if
