@@ -6,7 +6,7 @@ require src/lib/string.f
 require src/lib/map.f
 require src/lib/fmt.f                   \ FMT:.INT - report numbers inline
 require src/lib/siphash.f
-require src/lib/property.f              \ PROP - the seeded mix of SET and REMOVE
+require src/lib/property.f              \ PROP - the mix and ROOM properties
 require src/core/exit-status.f
 require src/lib/map-core.f
 
@@ -25,7 +25,6 @@ variable MT-CASE
 variable MT-FAIL
 variable MT-EACH-COUNT
 variable MT-EACH-SUM
-variable MT-EACH-LEN-SUM
 variable MT-EACH-LAST                   \ slot of the entry EACH visited last
 variable MT-COL-N
 TYPED-VARIABLE MT-ROOM-MAP ^n
@@ -43,7 +42,6 @@ create MT-KEY-A 97 c,
 create MT-KEY-B 98 c,
 create MT-KEY-C 99 c,
 create MT-KEY-D 100 c,
-create MT-KEY-Z 122 c,
 
 : MT-ASSERT ( bool -- )
    MT-CASE @ 1 + MT-CASE !
@@ -125,7 +123,6 @@ create MT-KEY-Z 122 c,
 : MT-EACH-RESET ( -- )
    0 MT-EACH-COUNT !
    0 MT-EACH-SUM !
-   0 MT-EACH-LEN-SUM !
    -1 MT-EACH-LAST ! ;
 
 \ EACH runs over MT-MAP: each visit is an entry the map finds with that value,
@@ -138,8 +135,7 @@ create MT-KEY-Z 122 c,
    slot MT-EACH-LAST !
    MT-MAP slot MT-MAP-SLOT-VALUE@ value MT=
    MT-EACH-COUNT @ 1 + MT-EACH-COUNT !
-   MT-EACH-SUM @ value + MT-EACH-SUM !
-   MT-EACH-LEN-SUM @ key STR:LEN + MT-EACH-LEN-SUM ! ;
+   MT-EACH-SUM @ value + MT-EACH-SUM ! ;
 
 : MT-ASSERT-CLEAR-SLOT ( n -- ) {: ix :}
    MT-MAP ix MT-MAP-SLOT-STATE@ OCCUPIED? 0= MT-ASSERT
@@ -288,18 +284,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : MT-FULL-INSERT ( -- )
    44 MT-FULL-MAP MT-KEY-D 1 >str SET ;
 
-: MT-TEST-MAP-SET-GET ( -- )
-   MT-MAP MT-CAP MT-MAP-INIT
-   MT-MAP MT-KEY-Z 1 >str MT-ASSERT-MISS
-   11 MT-MAP MT-KEY-A 1 >str SET
-   MT-MAP MT-MAP-COUNT@ 1 MT=
-   MT-MAP MT-KEY-A 1 >str HAS? MT-ASSERT
-   MT-MAP MT-KEY-A 1 >str 11 MT-ASSERT-HIT
-   MT-MAP MT-KEY-Z 1 >str MT-ASSERT-MISS
-   22 MT-MAP MT-KEY-A 1 >str SET
-   MT-MAP MT-MAP-COUNT@ 1 MT=
-   MT-MAP MT-KEY-A 1 >str 22 MT-ASSERT-HIT ;
-
 : MT-TEST-MAP-COLLISIONS ( -- )
    MT-MAP MT-CAP MT-MAP-INIT
    MT-FIND-COLLISIONS
@@ -331,35 +315,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    MT-FULL-MAP MT-MAP-COUNT@ MT-FULL-CAP MT=
    MT-FULL-MAP MT-KEY-B 1 >str 44 MT-ASSERT-HIT
    MT-FULL-MAP MT-KEY-D 1 >str MT-ASSERT-MISS ;
-
-: MT-TEST-MAP-EACH-EMPTY ( -- )
-   MT-MAP MT-CAP MT-MAP-INIT
-   MT-EACH-RESET
-   MT-MAP [: MT-EACH-RECORD ;] EACH
-   MT-EACH-COUNT @ 0 MT=
-   MT-EACH-SUM @ 0 MT=
-   MT-EACH-LEN-SUM @ 0 MT= ;
-
-: MT-TEST-MAP-EACH-INSERTS ( -- )
-   MT-MAP MT-CAP MT-MAP-INIT
-   11 MT-MAP MT-KEY-A 1 >str SET
-   22 MT-MAP MT-KEY-B 1 >str SET
-   MT-EACH-RESET
-   MT-MAP [: MT-EACH-RECORD ;] EACH
-   MT-EACH-COUNT @ 2 MT=
-   MT-EACH-SUM @ 33 MT=
-   MT-EACH-LEN-SUM @ 2 MT= ;
-
-: MT-TEST-MAP-EACH-UPDATES ( -- )
-   MT-MAP MT-CAP MT-MAP-INIT
-   11 MT-MAP MT-KEY-A 1 >str SET
-   22 MT-MAP MT-KEY-B 1 >str SET
-   33 MT-MAP MT-KEY-A 1 >str SET
-   MT-EACH-RESET
-   MT-MAP [: MT-EACH-RECORD ;] EACH
-   MT-EACH-COUNT @ 2 MT=
-   MT-EACH-SUM @ 55 MT=
-   MT-MAP MT-KEY-A 1 >str 33 MT-ASSERT-HIT ;
 
 : MT-TEST-MAP-EACH-COLLISIONS ( -- )
    MT-MAP MT-CAP MT-MAP-INIT
@@ -481,23 +436,146 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    $3A7 MT-MIX-OPS PROP:RUN-RESET
    PROP:COUNT@ 0 ?do MT-MIX-OP MT-MIX-SWEEP loop ;
 
-\ ROOM makes a null map with capacity 8 and doubles it as SETs fill it past
-\ half: nine keys end at 32, each still found.
-: MT-TEST-ROOM ( -- )
-   MT-FILL-LETTERS
-   ARENA:NEW {: a:^ :}
-   NULL-PTR MT-ROOM-MAP !
+64 constant MT-PROP-OPS
+24 constant MT-PROP-KEY-MOST             \ three SipHash blocks
+300 constant MT-PROP-CASES
+\ Every key a case draws, kept while its map lives.
+create MT-POOL MT-PROP-OPS MT-PROP-KEY-MOST * allot
+variable MT-POOL-LEN
+create MT-KEY-OFF MT-PROP-OPS cells allot
+create MT-KEY-LEN MT-PROP-OPS cells allot
+create MT-KEY-VAL MT-PROP-OPS cells allot  \ -1 when absent
+create MT-KEY-SEEN MT-PROP-OPS cells allot
+variable MT-KEYS
+variable MT-OPS
+variable MT-PEAK                  \ the most entries a SET asked room for
+variable MT-PROP-BAD
+TYPED-VARIABLE MT-PROP-RUN PROP:config
+
+: MT-OFF@ ( n -- n ) cells MT-KEY-OFF + @ ;
+: MT-OFF! ( n n -- ) cells MT-KEY-OFF + ! ;
+: MT-LEN@ ( n -- n ) cells MT-KEY-LEN + @ ;
+: MT-LEN! ( n n -- ) cells MT-KEY-LEN + ! ;
+: MT-VAL@ ( n -- n ) cells MT-KEY-VAL + @ ;
+: MT-VAL! ( n n -- ) cells MT-KEY-VAL + ! ;
+: MT-SEEN@ ( n -- n ) cells MT-KEY-SEEN + @ ;
+: MT-SEEN! ( n n -- ) cells MT-KEY-SEEN + ! ;
+: MT-BAD ( -- ) 1 MT-PROP-BAD +! ;
+
+: MT-KEY$ ( n -- str )
+   {: k:n :}
+   MT-POOL k MT-OFF@ + k MT-LEN@ >str ;
+
+: MT-SAME? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN b STR:LEN <> if false exit then
+   true a STR:LEN 0 ?do
+      a STR:DATA i + c@ b STR:DATA i + c@ = and
+   loop ;
+
+\ The list's index of a key of these bytes, or -1.
+: MT-FIND ( str -- n )
+   {: s:str :}
+   -1 MT-KEYS @ 0 ?do i MT-KEY$ s MT-SAME? if drop i then loop ;
+
+: MT-DRAW-BYTES ( -- str )
+   MT-POOL MT-POOL-LEN @ + {: at:^ :}
+   0 begin dup MT-PROP-KEY-MOST <  24 PROP:RND% 0<>  and while
+      2 PROP:RND% 97 + over at + c!  1+
+   repeat {: len:n :}
+   len MT-POOL-LEN +!
+   at len >str ;
+
+\ Fresh bytes, which may spell a listed key at another address, and their
+\ index in the list.
+: MT-NEW-KEY ( -- str n )
+   MT-DRAW-BYTES {: s:str :}
+   s MT-FIND {: old:n :}
+   old 0 >= if s old exit then
+   MT-KEYS @ {: k:n :}
+   s STR:DATA MT-POOL - k MT-OFF!  s STR:LEN k MT-LEN!  -1 k MT-VAL!
+   1 MT-KEYS +!
+   s k ;
+
+: MT-PICK ( -- str n )
+   MT-KEYS @ 0=  2 PROP:RND% 0=  or if MT-NEW-KEY exit then
+   MT-KEYS @ PROP:RND% {: k:n :}
+   k MT-KEY$ k ;
+
+: MT-PRESENT ( -- n )
+   0 MT-KEYS @ 0 ?do i MT-VAL@ 0 >= if 1+ then loop ;
+
+: MT-PROP-SET ( str n ^ARENA:arena -- )
+   {: s:str k:n a:^ :}
+   MT-PRESENT 1+ MT-PEAK @ max MT-PEAK !
    MT-ROOM-MAP a ROOM
-   MT-ROOM-MAP @ MT-MAP-CAP@ 8 MT=
-   9 0 ?do
-      MT-ROOM-MAP a ROOM
-      i 100 + MT-ROOM-MAP @ i MT-LETTER 1 >str SET
+   1000000 PROP:RND% {: v:n :}
+   s" set " PROP:NOTE  s PROP:NOTE  s" ; " PROP:NOTE
+   v MT-ROOM-MAP @ s SET
+   v k MT-VAL! ;
+
+: MT-PROP-REMOVE ( str n -- )
+   {: s:str k:n :}
+   s" remove " PROP:NOTE  s PROP:NOTE  s" ; " PROP:NOTE
+   MT-ROOM-MAP @ s REMOVE bool>n  k MT-VAL@ 0 >= bool>n
+   <> if MT-BAD then
+   -1 k MT-VAL! ;
+
+: MT-PROP-OP ( ^ARENA:arena -- )
+   {: a:^ :}
+   MT-PICK {: s:str k:n :}
+   3 PROP:RND% 0= if s k MT-PROP-REMOVE exit then
+   s k a MT-PROP-SET ;
+
+: MT-PROP-HIT? ( n -- bool )
+   {: k:n :}
+   MT-ROOM-MAP @ k MT-KEY$ GET MATCH option
+     none OF k MT-VAL@ 0 < ENDOF
+     some OF k MT-VAL@ = ENDOF
+   ;MATCH ;
+
+: MT-PROP-VISIT ( str n -- )
+   {: s:str v:n :}
+   s MT-FIND {: k:n :}
+   k 0 < if MT-BAD exit then
+   k MT-VAL@ v <>  k MT-SEEN@ 0<>  or if MT-BAD then
+   1 k MT-SEEN! ;
+
+\ The capacity ROOM's doubling reaches: the least 8 * 2^k holding twice the
+\ peak.
+: MT-WANT-CAP ( -- n )
+   8 begin dup MT-PEAK @ 2 * < while 2 * repeat ;
+
+: MT-PROP-SWEEP ( -- )
+   MT-KEYS @ 0 ?do
+      i MT-PROP-HIT? 0= if MT-BAD then  0 i MT-SEEN!
    loop
-   MT-ROOM-MAP @ MT-MAP-CAP@ 32 MT=
-   9 0 ?do
-      MT-ROOM-MAP @ i MT-LETTER 1 >str i 100 + MT-ASSERT-HIT
+   MT-ROOM-MAP @ [: MT-PROP-VISIT ;] EACH
+   MT-KEYS @ 0 ?do
+      i MT-VAL@ 0 >= bool>n  i MT-SEEN@ 0<> bool>n  <> if MT-BAD then
    loop
-   a ARENA:RELEASE ;
+   MT-ROOM-MAP @ MT-MAP-COUNT@ MT-PRESENT <> if MT-BAD then
+   MT-ROOM-MAP @ MT-MAP-CAP@ MT-WANT-CAP <> if MT-BAD then ;
+
+\ Keys of 0 to 24 bytes, equal ones at other addresses among them, set and
+\ removed in a map ROOM grows: GET, EACH, COUNT@ and capacity match the list.
+: MT-ROOM-OK? ( -- bool )
+   0 MT-PROP-BAD !  0 MT-KEYS !  0 MT-OPS !
+   0 MT-POOL-LEN !  0 MT-PEAK !
+   ARENA:NEW {: a:^ :}
+   a 8 >COUNT  PROP:RND PROP:RND  IN-KEYED
+   MT-ROOM-MAP !
+   begin MT-OPS @ MT-PROP-OPS <  24 PROP:RND% 0<>  and while
+      a MT-PROP-OP  1 MT-OPS +!
+   repeat
+   MT-PROP-SWEEP
+   a ARENA:RELEASE
+   MT-PROP-BAD @ 0= ;
+
+: MT-TEST-ROOM ( -- )
+   MT-PROP-CASES MT-PROP-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED MT-PROP-RUN PROP-CONFIG:SEED !
+   MT-PROP-RUN [: MT-ROOM-OK? ;] PROP:CHECK MT-ASSERT ;
 
 : MT-REPORT ( -- )
    MT-FAIL @ 0= if s" map-test: ok" type cr exit then
@@ -506,12 +584,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : MT-MAIN ( -- )
    MT-TEST-INIT-CLEAR
-   MT-TEST-MAP-SET-GET
    MT-TEST-MAP-COLLISIONS
    MT-TEST-MAP-FULL
-   MT-TEST-MAP-EACH-EMPTY
-   MT-TEST-MAP-EACH-INSERTS
-   MT-TEST-MAP-EACH-UPDATES
    MT-TEST-MAP-EACH-COLLISIONS
    MT-TEST-MAP-KEYED
    MT-TEST-INIT-KEYED

@@ -19,12 +19,19 @@ public
    {: m:^ cap :}
    m cap ENTROPY:RANDOM ENTROPY:RANDOM INIT-KEYED ;
 
-: IN ( ^ARENA:arena count -- ^n )
-   {: a:^ cap:count :}
+private
+
+: IN-KEYED ( ^ARENA:arena count n n -- ^n )
+   {: a:^ cap:count k0 k1 :}
    cap CELL-COUNT COUNT>N cells {: bytes:n :}
    a bytes ARENA:ALLOC drop CELL-VIEW {: m:^ :}
-   m cap INIT
+   m cap k0 k1 INIT-KEYED
    m ;
+
+public
+
+: IN ( ^ARENA:arena count -- ^n )
+   ENTROPY:RANDOM ENTROPY:RANDOM IN-KEYED ;
 
 private
 
@@ -35,14 +42,16 @@ public
 
 \ Room for one more entry at mp: a null map is made, and a map that entry
 \ would fill past half is doubled. Keys are not copied: they must live as long
-\ as arena a.
+\ as arena a. The doubled map keeps the old map's hash key.
 : ROOM ( ^^n ^ARENA:arena -- )
    {: mp:^ a:^ :}
    mp @ {: old:^ :}
    old NULL-PTR = if a 8 >COUNT IN mp ! exit then
    old CAP@ COUNT>N {: cap:n :}
    old COUNT@ COUNT>N 1+ 2 * cap <= if exit then
-   a cap 2 * >COUNT IN {: new:^ :}
+   a cap 2 * >COUNT
+      old HASH-K0-OFF HEADER-FIELD @  old HASH-K1-OFF HEADER-FIELD @
+      IN-KEYED {: new:^ :}
    old [: new SET-INTO ;] EACH
    new mp ! ;
 

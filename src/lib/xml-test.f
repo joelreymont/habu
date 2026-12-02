@@ -9,6 +9,7 @@ require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/reason.f
 require src/lib/test/counting-allocator.f
+require src/lib/property.f
 
 package XML-TEST
 using XML
@@ -20,8 +21,6 @@ variable INPUT-LEN
 variable INPUT-POS
 variable INPUT-LIMIT
 variable INPUT-FAIL
-variable INPUT-OFF
-variable INPUT-USED
 create INPUT-BIG 8200 allot
 TYPED-VARIABLE DEEP-DOC ^VEC:vector<u8>
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
@@ -648,79 +647,6 @@ variable URI-LEN
    s" XML-TEST-DROP ( XML:reader -- ) drop" CHECK! 0 T=
    s" XML-TEST-OFFSET ( XML:reader -- XML:reader len off ) XML:RAW" CHECK! 0 T= ;
 
-: INPUT-BOUNDARIES ( -- )
-   s\" \xEF\xBB\xBF<?xml version='1.0'?><a xmlns:p='u'><p:b q='&amp;'>Aé&amp;Z</p:b><c/></a> "
-   1 $7FFFFFFFFFFFFFFF INPUT-SET INPUT-OPEN
-   XML-KIND:PI NEXT= 3 21 RAW=
-   XML-KIND:START NEXT= 24 15 RAW=
-   XML-KIND:START NEXT= 39 15 RAW= s" p:b" NAME= s" b" LOCAL=
-   s" u" URI=
-   ATTR-NEXT TTRUE
-   ATTR-RAW {: attr-off:off attr-len:len :}
-   attr-off OFF>N 44 T= attr-len LEN>N 9 T=
-   ATTR-VALUE {: value-off:off value-len:len :}
-   value-off OFF>N 47 T= value-len LEN>N 5 T=
-   s" &" ATTR-TEXT=
-   54 INPUT-OFF ! DECODED-CLEAR
-   begin NEXT TOKEN>N XML-KIND:TEXT TOKEN>N = while
-      RAW {: start:off size:len :}
-      start OFF>N INPUT-OFF @ T=
-      DECODED @ TEXT
-      size LEN>N INPUT-OFF +!
-   repeat
-   INPUT-OFF @ 63 T=
-   DECODED$ s" Aé&Z" T$=
-   RAW {: end-off:off end-len:len :}
-   end-off OFF>N 63 T= end-len LEN>N 6 T=
-   s" p" s" u" PREFIX=
-   XML-KIND:START NEXT= 69 4 RAW=
-   XML-KIND:END NEXT= 73 0 RAW=
-   XML-KIND:END NEXT= 73 4 RAW=
-   XML-KIND:TEXT NEXT= 77 1 RAW= s"  " TEXT=
-   XML-KIND:EOF NEXT= 78 0 RAW=
-   XML-KIND:EOF NEXT= XML:CLOSE ;
-
-: INPUT-MARKUP ( -- )
-   s" <a><!--long名😀--><![CDATA[é&]]><?go q?></a>"
-   1 $7FFFFFFFFFFFFFFF INPUT-SET INPUT-OPEN
-   XML-KIND:START NEXT=
-   XML-KIND:COMMENT NEXT= s" long名😀" TEXT=
-   XML-KIND:CDATA NEXT= s" é&" TEXT=
-   XML-KIND:PI NEXT= s" q" TEXT=
-   XML-KIND:END NEXT= XML-KIND:EOF NEXT= XML:CLOSE ;
-
-: INPUT-NEWLINE ( -- )
-   S\" <a>x\r\ny</a>" 1 $7FFFFFFFFFFFFFFF INPUT-SET INPUT-OPEN
-   XML-KIND:START NEXT=
-   DECODED-CLEAR
-   begin NEXT TOKEN>N XML-KIND:TEXT TOKEN>N = while
-      DECODED @ TEXT
-   repeat
-   DECODED$ S\" x\ny" T$=
-   KIND TOKEN>N XML-KIND:END TOKEN>N T=
-   XML-KIND:EOF NEXT= XML:CLOSE ;
-
-\ Fills of at most limit bytes; an unlimited one fills each span it is lent until input runs short.
-: INPUT-LARGE-TEXT ( n -- ) {: limit:n :}
-   s" <r>" STR:DATA INPUT-BIG 3 BYTE-COPY
-   8192 0 ?do [char] x INPUT-BIG 3 i + + c! loop
-   s" </r>" STR:DATA INPUT-BIG 8195 + 4 BYTE-COPY
-   INPUT-BIG 8199 >str limit $7FFFFFFFFFFFFFFF INPUT-SET INPUT-OPEN
-   XML-KIND:START NEXT=
-   0 INPUT-USED ! 3 INPUT-OFF !
-   begin NEXT TOKEN>N XML-KIND:TEXT TOKEN>N = while
-      RAW {: start:off size:len :}
-      start OFF>N INPUT-OFF @ T=
-      CLEARED TEXT DECODED @ VEC:COUNT {: count:n :}
-      size LEN>N count T=
-      count INPUT-USED +!
-      size LEN>N INPUT-OFF +!
-   repeat
-   INPUT-USED @ 8192 T= INPUT-OFF @ 8195 T=
-   RAW {: end-off:off end-len:len :}
-   end-off OFF>N 8195 T= end-len LEN>N 4 T=
-   XML-KIND:EOF NEXT= XML:CLOSE ;
-
 : INPUT-LARGE-SCOPE ( -- )
    s" <a><b xmlns:p='" {: prefix:str :}
    prefix STR:DATA INPUT-BIG prefix STR:LEN BYTE-COPY
@@ -1166,6 +1092,340 @@ variable SEEN
    $7FFFFFFFFFFFFFFF $7FFFFFFFFFFFFFFF INPUT-SET INPUT-FAILURE E-ENCODING T=
    E-ENCODING s\" 2:4: expected a US-ASCII character, found `\xC3\xA9`; write it as a character reference such as `&#233;`, or save the document as UTF-8 and declare `encoding=\qUTF-8\q`" SAID ;
 
+\ The refill property: the events a drawn document gives through fills of a
+\ drawn size equal those its generator wrote down, TEXT runs joined.
+3 constant FILL-DEPTH
+4 constant FILL-CHILDREN
+6 constant FILL-PIECES
+3 constant FILL-ATTRS
+6000 constant FILL-LONG
+300 constant FILL-CASES
+TYPED-VARIABLE FILL-DOC ^VEC:vector<u8>
+TYPED-VARIABLE FILL-WANT ^VEC:vector<u8>
+TYPED-VARIABLE FILL-GOT ^VEC:vector<u8>
+\ A start tag's attributes, expected.
+TYPED-VARIABLE FILL-TAIL ^VEC:vector<u8>
+\ The open text run's decoded bytes.
+TYPED-VARIABLE FILL-RUN ^VEC:vector<u8>
+\ Markup content or an attribute value.
+TYPED-VARIABLE FILL-BODY ^VEC:vector<u8>
+variable RUN-START                         \ -1 with no run open
+variable RUN-END
+create XS FILL-LONG allot
+TYPED-VARIABLE FILL-CONFIG PROP:config
+
+: FILL-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+: B+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: LINE+ ( ^VEC:vector<u8> -- ) 10 swap B+ ;
+
+: NUM+ ( n ^VEC:vector<u8> -- )
+   {: n:n v:^ :}
+   n 9 > if n 10 / v RECURSE then
+   n 10 mod [char] 0 + v B+ ;
+
+\ An event's kind letter, offset and length.
+: HEAD+ ( n n n ^VEC:vector<u8> -- )
+   {: c:n off:n len:n v:^ :}
+   c v B+  off v NUM+  [char] , v B+  len v NUM+  [char] : v B+ ;
+
+\ A content span: offset and length.
+: SPAN+ ( n n ^VEC:vector<u8> -- )
+   {: off:n len:n v:^ :}
+   off v NUM+  [char] , v B+  len v NUM+  [char] ; v B+ ;
+
+: RUN-FLUSH ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   RUN-START @ 0 < if exit then
+   [char] T RUN-START @ RUN-END @ RUN-START @ - v HEAD+
+   FILL-RUN @ VEC:BYTES v VEC:APPEND  v LINE+
+   -1 RUN-START !  FILL-RUN @ 0 VEC:RESIZE ;
+
+: DOC-AT ( -- n ) FILL-DOC @ VEC:COUNT ;
+: DOC+ ( str -- ) FILL-DOC @ VEC:APPEND ;
+: WANT+ ( str -- ) FILL-WANT @ VEC:APPEND ;
+: WANT-FLUSH ( -- ) DOC-AT RUN-END !  FILL-WANT @ RUN-FLUSH ;
+
+: TEXT+ ( str str -- )
+   {: raw:str dec:str :}
+   RUN-START @ 0 < if DOC-AT RUN-START ! then
+   raw DOC+  dec FILL-RUN @ VEC:APPEND ;
+
+: LETTER ( -- str str )
+   3 PROP:RND% {: k:n :}
+   k 0= if s" a" s" a" exit then
+   k 1 = if s" b" s" b" exit then
+   s" c" s" c" ;
+
+: ENTITY ( -- str str )
+   5 PROP:RND% {: k:n :}
+   k 0= if s" &amp;" s" &" exit then
+   k 1 = if s" &lt;" s" <" exit then
+   k 2 = if s" &gt;" s" >" exit then
+   k 3 = if s" &quot;" s\" \q" exit then
+   s" &apos;" s" '" ;
+
+\ A run of `x`, now and then longer than one fill.
+: XS-RUN ( -- str str )
+   8 PROP:RND% 0= if 3000 3000 PROP:RND% + else 64 PROP:RND% 1+ then
+   {: n:n :}
+   XS n >str XS n >str ;
+
+: PIECE ( -- str str )
+   10 PROP:RND% {: k:n :}
+   k 0= if LETTER exit then
+   k 1 = if s"  " s"  " exit then
+   k 2 = if ENTITY exit then
+   k 3 = if s" &#65;" s" A" exit then
+   k 4 = if s" &#x3B1;" s" α" exit then
+   k 5 = if s" é" s" é" exit then
+   k 6 = if s" 😀" s" 😀" exit then
+   k 7 = if s\" \r\n" s\" \n" exit then
+   k 8 = if s\" \n" s\" \n" exit then
+   XS-RUN ;
+
+: VALUE-PIECE ( -- str str )
+   5 PROP:RND% {: k:n :}
+   k 0= if LETTER exit then
+   k 1 = if s"  " s"  " exit then
+   k 2 = if ENTITY exit then
+   k 3 = if s" &#x3B1;" s" α" exit then
+   s" é" s" é" ;
+
+: COMMENT-PIECE ( -- str )
+   4 PROP:RND% {: k:n :}
+   k 0= if LETTER drop exit then
+   k 1 = if s"  " exit then
+   k 2 = if s" é" exit then
+   s" -a" ;
+
+: CDATA-PIECE ( -- str )
+   5 PROP:RND% {: k:n :}
+   k 0= if LETTER drop exit then
+   k 1 = if s" <" exit then
+   k 2 = if s" &" exit then
+   k 3 = if s" ]a" exit then
+   s" é" ;
+
+: PI-PIECE ( -- str )
+   2 PROP:RND% 0= if LETTER drop exit then
+   s"  " ;
+
+: MORE? ( n n -- bool ) < 24 PROP:RND% 0<> and ;
+
+: BODY ( [ -- str ] -- str )
+   {: piece :}
+   FILL-BODY @ 0 VEC:RESIZE
+   0 begin dup FILL-PIECES MORE? while
+      piece execute FILL-BODY @ VEC:APPEND 1+
+   repeat drop
+   FILL-BODY @ VEC:BYTES ;
+
+\ Markup whose content TEXT answers as it is written, after the prefix.
+: MARKUP ( n str str str str -- )
+   {: c:n prefix:str open:str body:str close:str :}
+   WANT-FLUSH DOC-AT {: start:n :}
+   open DOC+ body DOC+ close DOC+
+   c start DOC-AT start - FILL-WANT @ HEAD+
+   start open STR:LEN + body STR:LEN FILL-WANT @ SPAN+
+   prefix WANT+  body WANT+  FILL-WANT @ LINE+ ;
+
+: TEXT-CHILD ( -- )
+   0 begin dup FILL-PIECES MORE? while PIECE TEXT+ 1+ repeat drop ;
+
+: CHILD ( n -- )
+   {: k:n :}
+   k 0= if TEXT-CHILD exit then
+   k 1 = if
+      [char] C s" " s" <!--"
+      [: COMMENT-PIECE ;] BODY s" -->" MARKUP exit
+   then
+   k 2 = if
+      [char] D s" " s" <![CDATA["
+      [: CDATA-PIECE ;] BODY s" ]]>" MARKUP exit
+   then
+   FILL-BODY @ 0 VEC:RESIZE  s" q" FILL-BODY @ VEC:APPEND
+   0 begin dup FILL-PIECES MORE? while
+      PI-PIECE FILL-BODY @ VEC:APPEND 1+
+   repeat drop
+   [char] P s" go|" s" <?go " FILL-BODY @ VEC:BYTES s" ?>" MARKUP ;
+
+: CHILD-KIND ( n -- n )
+   0 > if 5 else 4 then PROP:RND% ;
+
+: NAME-DRAW ( -- str )
+   6 PROP:RND% {: k:n :}
+   k 0= if s" a" exit then
+   k 1 = if s" b" exit then
+   k 2 = if s" cd" exit then
+   k 3 = if s" é" exit then
+   k 4 = if s" x-y" exit then
+   s" _z" ;
+
+: TAIL-NUM+ ( n -- ) FILL-TAIL @ NUM+ ;
+: TAIL-B+ ( n -- ) FILL-TAIL @ B+ ;
+
+: VALUE+ ( str str -- )
+   {: raw:str dec:str :}
+   raw DOC+  dec FILL-BODY @ VEC:APPEND ;
+
+\ ` xI='value'`, its expectation added to the tag's.
+: ATTR ( n -- )
+   {: i:n :}
+   s"  " DOC+ DOC-AT {: raw:n :}
+   s" x" DOC+  [char] 0 i + FILL-DOC @ B+  s" =" DOC+
+   2 PROP:RND% 0<> if [char] " else [char] ' then {: q:n :}
+   q FILL-DOC @ B+  DOC-AT {: val:n :}
+   FILL-BODY @ 0 VEC:RESIZE
+   0 begin dup 4 MORE? while VALUE-PIECE VALUE+ 1+ repeat drop
+   DOC-AT {: vend:n :}
+   q FILL-DOC @ B+
+   [char] | TAIL-B+  [char] x TAIL-B+  [char] 0 i + TAIL-B+
+   [char] @ TAIL-B+  raw TAIL-NUM+  [char] , TAIL-B+
+   DOC-AT raw - TAIL-NUM+  [char] , TAIL-B+
+   val TAIL-NUM+  [char] , TAIL-B+  vend val - TAIL-NUM+
+   [char] = TAIL-B+
+   FILL-BODY @ VEC:BYTES FILL-TAIL @ VEC:APPEND ;
+
+: END+ ( n str -- )
+   {: start:n name:str :}
+   [char] E start DOC-AT start - FILL-WANT @ HEAD+
+   name WANT+  FILL-WANT @ LINE+ ;
+
+: ELEMENT ( n -- )
+   {: depth:n :}
+   WANT-FLUSH DOC-AT {: start:n :}
+   NAME-DRAW {: name:str :}
+   s" <" DOC+ name DOC+
+   FILL-TAIL @ 0 VEC:RESIZE
+   0 begin dup FILL-ATTRS MORE? while dup ATTR 1+ repeat drop
+   2 PROP:RND% 0<> if s"  " DOC+ then
+   2 PROP:RND% 0= {: empty:bool :}
+   empty if s" />" else s" >" then DOC+
+   [char] S start DOC-AT start - FILL-WANT @ HEAD+
+   name WANT+  FILL-TAIL @ VEC:BYTES WANT+  FILL-WANT @ LINE+
+   empty if DOC-AT name END+ exit then
+   0 begin dup FILL-CHILDREN MORE? while
+      depth CHILD-KIND
+      dup 4 = if drop depth 1- RECURSE else CHILD then 1+
+   repeat drop
+   WANT-FLUSH DOC-AT {: end:n :}
+   s" </" DOC+ name DOC+ s" >" DOC+
+   end name END+ ;
+
+: DOCUMENT ( -- )
+   FILL-DOC @ 0 VEC:RESIZE  FILL-WANT @ 0 VEC:RESIZE
+   FILL-RUN @ 0 VEC:RESIZE  -1 RUN-START !
+   2 PROP:RND% 0<> if s\" \xEF\xBB\xBF" DOC+ then
+   2 PROP:RND% 0<> if
+      [char] P s" xml|" s" <?xml " s" version='1.0'" s" ?>" MARKUP
+   then
+   FILL-DEPTH ELEMENT
+   2 PROP:RND% 0<> if s"  " s"  " TEXT+ then
+   WANT-FLUSH
+   [char] Z DOC-AT 0 FILL-WANT @ HEAD+  FILL-WANT @ LINE+ ;
+
+: GOT+ ( str -- ) FILL-GOT @ VEC:APPEND ;
+: GOT-NUM+ ( n -- ) FILL-GOT @ NUM+ ;
+: GOT-B+ ( n -- ) FILL-GOT @ B+ ;
+
+: GOT-HEAD ( XML:reader n -- XML:reader )
+   {: c:n :}
+   RAW {: off:off len:len :}
+   c off OFF>N len LEN>N FILL-GOT @ HEAD+ ;
+
+: GOT-FLUSH ( -- ) FILL-GOT @ RUN-FLUSH ;
+
+: GOT-CONTENT ( XML:reader -- XML:reader )
+   CONTENT {: off:off len:len :}
+   off OFF>N len LEN>N FILL-GOT @ SPAN+ ;
+
+\ A TEXT event joins the open run when it starts where the run ends.
+: GOT-TEXT ( XML:reader -- XML:reader )
+   RAW {: off:off len:len :}
+   off OFF>N {: at:n :}
+   RUN-START @ 0 >=  RUN-END @ at <>  and if GOT-FLUSH then
+   RUN-START @ 0 < if at RUN-START ! then
+   at len LEN>N + RUN-END !
+   FILL-RUN @ TEXT ;
+
+: GOT-ATTR ( XML:reader -- XML:reader )
+   [char] | GOT-B+  ATTR-NAME$ GOT+  [char] @ GOT-B+
+   ATTR-RAW {: ro:off rl:len :}
+   ro OFF>N GOT-NUM+  [char] , GOT-B+
+   rl LEN>N GOT-NUM+  [char] , GOT-B+
+   ATTR-VALUE {: vo:off vl:len :}
+   vo OFF>N GOT-NUM+  [char] , GOT-B+
+   vl LEN>N GOT-NUM+  [char] = GOT-B+
+   FILL-BODY @ 0 VEC:RESIZE  FILL-BODY @ ATTR-TEXT
+   FILL-BODY @ VEC:BYTES GOT+ ;
+
+: GOT-BODY ( XML:reader n -- XML:reader )
+   GOT-HEAD GOT-CONTENT
+   FILL-BODY @ 0 VEC:RESIZE  FILL-BODY @ TEXT
+   FILL-BODY @ VEC:BYTES GOT+  FILL-GOT @ LINE+ ;
+
+: GOT-PI ( XML:reader -- XML:reader )
+   [char] P GOT-HEAD GOT-CONTENT NAME$ GOT+  [char] | GOT-B+
+   FILL-BODY @ 0 VEC:RESIZE  FILL-BODY @ TEXT
+   FILL-BODY @ VEC:BYTES GOT+  FILL-GOT @ LINE+ ;
+
+: GOT-EVENT ( XML:reader n -- XML:reader )
+   {: kind:n :}
+   kind XML-KIND:TEXT TOKEN>N = if GOT-TEXT exit then
+   GOT-FLUSH
+   kind XML-KIND:START TOKEN>N = if
+      [char] S GOT-HEAD NAME$ GOT+
+      begin ATTR-NEXT while GOT-ATTR repeat
+      FILL-GOT @ LINE+ exit
+   then
+   kind XML-KIND:END TOKEN>N = if
+      [char] E GOT-HEAD NAME$ GOT+ FILL-GOT @ LINE+ exit
+   then
+   kind XML-KIND:COMMENT TOKEN>N = if [char] C GOT-BODY exit then
+   kind XML-KIND:CDATA TOKEN>N = if [char] D GOT-BODY exit then
+   GOT-PI ;
+
+: GOT-READ ( -- )
+   FILL-GOT @ 0 VEC:RESIZE  FILL-RUN @ 0 VEC:RESIZE  -1 RUN-START !
+   INPUT-OPEN
+   begin NEXT TOKEN>N dup XML-KIND:EOF TOKEN>N <> while
+      GOT-EVENT
+   repeat
+   drop GOT-FLUSH
+   [char] Z GOT-HEAD FILL-GOT @ LINE+
+   NEXT TOKEN>N XML-KIND:EOF TOKEN>N <> if [char] ! GOT-B+ then
+   XML:CLOSE ;
+
+\ One byte at a time, up to a few, up to the document, or a whole chunk.
+: FILL-LIMIT ( n -- n )
+   {: len:n :}
+   3 PROP:RND% {: how:n :}
+   how 0= if 8 PROP:RND% 1+ exit then
+   how 1 = if len PROP:RND% 1+ exit then
+   $7FFFFFFFFFFFFFFF ;
+
+: REFILLS? ( -- bool )
+   DOCUMENT
+   FILL-DOC @ VEC:BYTES {: doc:str :}
+   doc doc STR:LEN FILL-LIMIT $7FFFFFFFFFFFFFFF INPUT-SET
+   s" document " PROP:NOTE  doc PROP:NOTE
+   s"  want " PROP:NOTE  FILL-WANT @ VEC:BYTES PROP:NOTE
+   GOT-READ
+   s"  got " PROP:NOTE  FILL-GOT @ VEC:BYTES PROP:NOTE
+   FILL-WANT @ VEC:BYTES FILL-GOT @ VEC:BYTES STR:= ;
+
+: REFILLS ( -- )
+   s" an input reader at every refill size" T-LABEL
+   FILL-LONG 0 do [char] x XS i + c! loop
+   FILL-NEW FILL-DOC !  FILL-NEW FILL-WANT !  FILL-NEW FILL-GOT !
+   FILL-NEW FILL-TAIL !  FILL-NEW FILL-RUN !  FILL-NEW FILL-BODY !
+   FILL-CASES FILL-CONFIG PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED FILL-CONFIG PROP-CONFIG:SEED !
+   FILL-CONFIG [: REFILLS? ;] PROP:CHECK TTRUE
+   FILL-DOC @ VEC:DELETE  FILL-WANT @ VEC:DELETE  FILL-GOT @ VEC:DELETE
+   FILL-TAIL @ VEC:DELETE  FILL-RUN @ VEC:DELETE  FILL-BODY @ VEC:DELETE
+   T-LABEL-CLEAR ;
+
 DECODED-NEW
 T-RESET
 EMPTY-ELEMENT
@@ -1194,11 +1454,7 @@ FAILED-BUILDS
 WIDE-ELEMENT
 ESCAPING
 CHECKED-OWNERSHIP
-INPUT-BOUNDARIES
-INPUT-MARKUP
-INPUT-NEWLINE
-3 INPUT-LARGE-TEXT
-$7FFFFFFFFFFFFFFF INPUT-LARGE-TEXT
+REFILLS
 INPUT-LARGE-SCOPE
 INPUT-NAMESPACE-SCOPES
 INPUT-DEEP-CHAIN

@@ -1,6 +1,7 @@
-\ utf8-scalar-test.f - direct and property tests for UTF8:NEXT, the
-\ whole-span check UTF8:VALID? built on it, the boundary cut UTF8:FIT, the
-\ cut-character check UTF8:CUT? and the writer UTF8:APPEND-SCALAR.
+\ utf8-scalar-test.f - UTF8:NEXT at every cursor and UTF8:VALID? against a
+\ model of Unicode Table 3-7 over bytes drawn by class, and direct tests of
+\ calls in turn, cursor bounds, the boundary cut UTF8:FIT, the cut-character
+\ check UTF8:CUT? and the writer UTF8:APPEND-SCALAR.
 
 require src/lib/heap.f
 require src/lib/test/assert.f
@@ -11,34 +12,13 @@ require src/lib/vector.f
 package UTF8-SCALAR-TEST
 
 $A5 constant CANARY
-$80 constant CONTINUATION-TAG
-$C0 constant CONTINUATION-MASK
-$3F constant PAYLOAD-MASK
-$1F constant TWO-LEAD-MASK
-$0F constant THREE-LEAD-MASK
-$07 constant FOUR-LEAD-MASK
-6 constant CONTINUATION-SHIFT
-
-$80 constant ASCII-LIMIT
-$C2 constant TWO-FIRST
-$E0 constant THREE-FIRST
-$F0 constant FOUR-FIRST
-$F5 constant FOUR-LAST-EXCLUSIVE
-$A0 constant E0-SECOND-FIRST
-$9F constant ED-SECOND-LAST
-$90 constant F0-SECOND-FIRST
-$8F constant F4-SECOND-LAST
-$D800 constant SURROGATE-FIRST
-$DFFF constant SURROGATE-LAST
-$10FFFF constant SCALAR-LAST
+8 constant MOST-BYTES
+2000 constant PROPERTY-CASES
 
 create CASE-BUF 6 allot
-
-: YES ( -- bool )
-   0 0= ;
-
-: NO ( -- bool )
-   0 0= 0= ;
+create DRAWN MOST-BYTES 2 + allot  \ a canary, the drawn bytes, a canary
+variable DRAWN-LEN
+TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : FAIL ( -- )
    1 0 T= ;
@@ -66,18 +46,6 @@ create CASE-BUF 6 allot
       ENDOF
    ;MATCH ;
 
-: ASSERT-RAW ( str n n n -- )
-   {: source:str cursor:n want-byte:n want-next:n :}
-   source cursor UTF8:NEXT
-   MATCH UTF8:scalar-step
-      scalar OF
-         2drop FAIL
-      ENDOF
-      raw-byte OF
-         want-next T= want-byte T=
-      ENDOF
-   ;MATCH ;
-
 : DISCARD-STEP ( UTF8:scalar-step -- )
    MATCH UTF8:scalar-step
       scalar OF
@@ -85,118 +53,6 @@ create CASE-BUF 6 allot
       ENDOF
       raw-byte OF
          2drop
-      ENDOF
-   ;MATCH ;
-
-: WIDTH-ONE ( -- )
-   $00 0 0 0 PREP4 1 >str 0 $00 1 ASSERT-SCALAR
-   $7F 0 0 0 PREP4 1 >str 0 $7F 1 ASSERT-SCALAR ;
-
-: WIDTH-TWO ( -- )
-   $C2 $80 0 0 PREP4 2 >str 0 $80 2 ASSERT-SCALAR
-   $DF $BF 0 0 PREP4 2 >str 0 $7FF 2 ASSERT-SCALAR ;
-
-: WIDTH-THREE ( -- )
-   $E0 $A0 $80 0 PREP4 3 >str 0 $800 3 ASSERT-SCALAR
-   $EF $BF $BF 0 PREP4 3 >str 0 $FFFF 3 ASSERT-SCALAR ;
-
-: WIDTH-FOUR ( -- )
-   $F0 $90 $80 $80 PREP4 4 >str 0 $10000 4 ASSERT-SCALAR
-   $F4 $8F $BF $BF PREP4 4 >str 0 $10FFFF 4 ASSERT-SCALAR ;
-
-: WIDTH-BOUNDARIES ( -- )
-   WIDTH-ONE WIDTH-TWO WIDTH-THREE WIDTH-FOUR CANARIES ;
-
-: OVERLONG ( -- )
-   $C0 $80 0 0 PREP4 2 >str 0 $C0 1 ASSERT-RAW
-   $C1 $BF 0 0 PREP4 2 >str 0 $C1 1 ASSERT-RAW
-   $E0 $80 $80 0 PREP4 3 >str 0 $E0 1 ASSERT-RAW
-   $F0 $80 $80 $80 PREP4 4 >str 0 $F0 1 ASSERT-RAW
-   CANARIES ;
-
-: RAW-REMAINDER ( -- )
-   $C0 $80 0 0 PREP4 2 >str 0 $C0 1 ASSERT-RAW
-   $C0 $80 0 0 PREP4 2 >str 1 $80 2 ASSERT-RAW
-   CANARIES ;
-
-: LONE-CONTINUATIONS ( -- )
-   $80 0 0 0 PREP4 1 >str 0 $80 1 ASSERT-RAW
-   $BF 0 0 0 PREP4 1 >str 0 $BF 1 ASSERT-RAW
-   CANARIES ;
-
-: TRUNCATED-TWO ( -- )
-   $C2 $80 0 0 PREP4 1 >str 0 $C2 1 ASSERT-RAW
-   CANARIES ;
-
-: TRUNCATED-THREE ( -- )
-   $E0 $A0 $80 0 PREP4 1 >str 0 $E0 1 ASSERT-RAW
-   $E0 $A0 $80 0 PREP4 2 >str 0 $E0 1 ASSERT-RAW
-   CANARIES ;
-
-: TRUNCATED-FOUR ( -- )
-   $F0 $90 $80 $80 PREP4 1 >str 0 $F0 1 ASSERT-RAW
-   $F0 $90 $80 $80 PREP4 2 >str 0 $F0 1 ASSERT-RAW
-   $F0 $90 $80 $80 PREP4 3 >str 0 $F0 1 ASSERT-RAW
-   CANARIES ;
-
-: TRUNCATIONS ( -- )
-   TRUNCATED-TWO TRUNCATED-THREE TRUNCATED-FOUR ;
-
-: FINAL-LEAD ( -- )
-   $41 $E0 $A0 $80 PREP4 2 >str 1 $E0 2 ASSERT-RAW
-   CANARIES ;
-
-: BAD-CONTINUATION-TWO ( -- )
-   $C2 $41 0 0 PREP4 2 >str 0 $C2 1 ASSERT-RAW ;
-
-: BAD-CONTINUATION-THREE ( -- )
-   $E0 $41 $80 0 PREP4 3 >str 0 $E0 1 ASSERT-RAW
-   $E0 $A0 $41 0 PREP4 3 >str 0 $E0 1 ASSERT-RAW ;
-
-: BAD-CONTINUATION-FOUR ( -- )
-   $F0 $41 $80 $80 PREP4 4 >str 0 $F0 1 ASSERT-RAW
-   $F0 $90 $41 $80 PREP4 4 >str 0 $F0 1 ASSERT-RAW
-   $F0 $90 $80 $41 PREP4 4 >str 0 $F0 1 ASSERT-RAW ;
-
-: BAD-CONTINUATIONS ( -- )
-   BAD-CONTINUATION-TWO
-   BAD-CONTINUATION-THREE
-   BAD-CONTINUATION-FOUR
-   CANARIES ;
-
-: SURROGATES ( -- )
-   $ED $A0 $80 0 PREP4 3 >str 0 $ED 1 ASSERT-RAW
-   $ED $BF $BF 0 PREP4 3 >str 0 $ED 1 ASSERT-RAW
-   CANARIES ;
-
-: ABOVE-SCALAR-LIMIT ( -- )
-   $F4 $90 $80 $80 PREP4 4 >str 0 $F4 1 ASSERT-RAW
-   $F7 $BF $BF $BF PREP4 4 >str 0 $F7 1 ASSERT-RAW
-   $F8 $80 $80 $80 PREP4 4 >str 0 $F8 1 ASSERT-RAW
-   $FF 0 0 0 PREP4 1 >str 0 $FF 1 ASSERT-RAW
-   CANARIES ;
-
-create ADJACENT-BUF $C2 c, $80 c, $80 c,
-
-: ASSERT-EXCESS ( n -- )
-   ADJACENT-BUF 3 >str swap UTF8:NEXT
-   MATCH UTF8:scalar-step
-      scalar OF
-         2drop FAIL
-      ENDOF
-      raw-byte OF
-         3 T= $80 T=
-      ENDOF
-   ;MATCH ;
-
-: ADJACENT-CALLS ( -- )
-   ADJACENT-BUF 3 >str 0 UTF8:NEXT
-   MATCH UTF8:scalar-step
-      scalar OF
-         dup 2 T= swap $80 T= ASSERT-EXCESS
-      ENDOF
-      raw-byte OF
-         2drop FAIL
       ENDOF
    ;MATCH ;
 
@@ -293,171 +149,116 @@ variable STATE-B-CURSOR
    [: CASE-BUF 1+ -1 >str UTF8:VALID? drop ;] E-STR-BOUNDS TTHROWSQ
    CANARIES ;
 
-: CONTINUATION? ( n -- bool )
-   CONTINUATION-MASK and CONTINUATION-TAG = ;
+\ The byte classes Table 3-7 tells apart, as least and most byte.
+create CLASSES
+   $00 , $7F ,  $80 , $8F ,  $90 , $9F ,  $A0 , $BF ,
+   $C0 , $C1 ,  $C2 , $DF ,  $E0 , $E0 ,  $E1 , $EC ,
+   $ED , $ED ,  $EE , $EF ,  $F0 , $F0 ,  $F1 , $F3 ,
+   $F4 , $F4 ,  $F5 , $FF ,
+14 constant CLASS-COUNT
 
-: CONTINUATION-AT? ( str n -- bool )
-   {: source:str index:n :}
-   index source STR:LEN >= if
-      NO exit
-   then
-   source STR:DATA index + c@ CONTINUATION? ;
+: CELL@ ( ^n n -- n ) cells + @ ;
 
-: SECOND-IN? ( str n n -- bool )
-   {: source:str first:n last:n :}
-   source STR:LEN 2 < if
-      NO exit
-   then
-   source STR:DATA 1+ c@ first >=
-   source STR:DATA 1+ c@ last <= and ;
+: IN-CLASS ( n n -- n )
+   {: lo:n hi:n :}
+   3 PROP:RND% {: how:n :}
+   how 0= if lo exit then
+   how 1 = if hi exit then
+   hi lo - 1+ PROP:RND% lo + ;
 
-: ORACLE-THREE? ( str n -- bool )
-   {: source:str lead:n :}
-   source 1 CONTINUATION-AT?
-   source 2 CONTINUATION-AT? and
-   lead THREE-FIRST = if
-      source E0-SECOND-FIRST $BF SECOND-IN? and
-   then
-   lead $ED = if
-      source $80 ED-SECOND-LAST SECOND-IN? and
-   then ;
+: DRAW-BYTE ( -- n )
+   CLASS-COUNT PROP:RND% 2 * {: k:n :}
+   CLASSES k CELL@  CLASSES k 1+ CELL@ IN-CLASS ;
 
-: ORACLE-FOUR? ( str n -- bool )
-   {: source:str lead:n :}
-   source 1 CONTINUATION-AT?
-   source 2 CONTINUATION-AT? and
-   source 3 CONTINUATION-AT? and
-   lead FOUR-FIRST = if
-      source F0-SECOND-FIRST $BF SECOND-IN? and
-   then
-   lead $F4 = if
-      source $80 F4-SECOND-LAST SECOND-IN? and
-   then ;
+: DRAW ( -- )
+   0 DRAWN-LEN !
+   begin DRAWN-LEN @ MOST-BYTES <  24 PROP:RND% 0<>  and while
+      DRAW-BYTE DRAWN DRAWN-LEN @ 1+ + c!  1 DRAWN-LEN +!
+   repeat
+   CANARY DRAWN c!  CANARY DRAWN DRAWN-LEN @ 1+ + c! ;
 
-: ORACLE-VALID? ( str -- bool ) {: source:str :}
-   source STR:LEN 0 <= if
-      NO exit
-   then
-   source STR:DATA c@ {: lead:n :}
-   lead ASCII-LIMIT < if
-      YES exit
-   then
-   lead TWO-FIRST < if
-      NO exit
-   then
-   lead THREE-FIRST < if
-      source 1 CONTINUATION-AT? exit
-   then
-   lead FOUR-FIRST < if
-      source lead ORACLE-THREE? exit
-   then
-   lead FOUR-LAST-EXCLUSIVE < if
-      source lead ORACLE-FOUR? exit
-   then
-   NO ;
+: SOURCE ( -- str ) DRAWN 1+ DRAWN-LEN @ >str ;
 
-: REF-BYTE ( str n -- n ) {: source:str index:n :}
-   index source STR:LEN >= if
-      E-STR-BOUNDS throw
-   then
-   source STR:DATA index + c@ ;
+: CANARIES-KEPT? ( -- bool )
+   DRAWN c@ CANARY =  DRAWN DRAWN-LEN @ 1+ + c@ CANARY =  and ;
 
-: REF-TWO ( str -- n ) {: source:str :}
-   source 0 REF-BYTE TWO-LEAD-MASK and CONTINUATION-SHIFT lshift
-   source 1 REF-BYTE PAYLOAD-MASK and or ;
+: BYTE-AT ( str n -- n ) {: s:str k:n :} s STR:DATA k + c@ ;
 
-: REF-THREE ( str -- n ) {: source:str :}
-   source 0 REF-BYTE THREE-LEAD-MASK and CONTINUATION-SHIFT lshift
-   source 1 REF-BYTE PAYLOAD-MASK and or CONTINUATION-SHIFT lshift
-   source 2 REF-BYTE PAYLOAD-MASK and or ;
+\ Table 3-7: a byte's sequence width and the range of the byte after
+\ it; width 0 for a byte that starts no well-formed sequence.
+: LEAD-FORM ( n -- n n n )
+   {: b:n :}
+   b $80 < if 1 0 0 exit then
+   b $C2 < if 0 0 0 exit then
+   b $E0 < if 2 $80 $BF exit then
+   b $E0 = if 3 $A0 $BF exit then
+   b $ED = if 3 $80 $9F exit then
+   b $F0 < if 3 $80 $BF exit then
+   b $F0 = if 4 $90 $BF exit then
+   b $F4 < if 4 $80 $BF exit then
+   b $F4 = if 4 $80 $8F exit then
+   0 0 0 ;
 
-: REF-FOUR ( str -- n ) {: source:str :}
-   source 0 REF-BYTE FOUR-LEAD-MASK and CONTINUATION-SHIFT lshift
-   source 1 REF-BYTE PAYLOAD-MASK and or CONTINUATION-SHIFT lshift
-   source 2 REF-BYTE PAYLOAD-MASK and or CONTINUATION-SHIFT lshift
-   source 3 REF-BYTE PAYLOAD-MASK and or ;
+: TRAIL-OK? ( str n n n n -- bool )
+   {: s:str at:n w:n lo:n hi:n :}
+   at w + s STR:LEN > if false exit then
+   s at 1+ BYTE-AT {: second:n :}
+   second lo < second hi > or if false exit then
+   true w 2 ?do s at i + BYTE-AT $C0 and $80 = and loop ;
 
-: REFERENCE-SCALAR ( str n -- n )
-   {: source:str width:n :}
-   width 1 = if
-      source 0 REF-BYTE exit
-   then
-   width 2 = if
-      source REF-TWO exit
-   then
-   width 3 = if
-      source REF-THREE exit
-   then
-   width 4 = if
-      source REF-FOUR exit
-   then
-   E-STR-BOUNDS throw ;
+\ The model's step at a cursor: the scalar or the byte, the next cursor and
+\ whether it is a scalar.
+: MODEL ( str n -- n n bool )
+   {: s:str at:n :}
+   s at BYTE-AT {: b:n :}
+   b LEAD-FORM {: w:n lo:n hi:n :}
+   w 1 = if b at 1+ true exit then
+   w 0= if b at 1+ false exit then
+   s at w lo hi TRAIL-OK? 0= if b at 1+ false exit then
+   b $FF w 1+ rshift and
+   w 1 ?do 6 lshift s at i + BYTE-AT $3F and or loop
+   at w + true ;
 
-: TEST-SCALAR? ( n -- bool ) {: scalar:n :}
-   scalar 0 >=
-   scalar SCALAR-LAST <= and
-   scalar SURROGATE-FIRST < scalar SURROGATE-LAST > or and ;
-
-: PROPERTY-SCALAR ( n n str -- )
-   {: scalar:n next:n source:str :}
-   source ORACLE-VALID? TTRUE
-   next 1 >= TTRUE
-   next source STR:LEN <= TTRUE
-   source next REFERENCE-SCALAR scalar T=
-   scalar TEST-SCALAR? TTRUE ;
-
-: PROPERTY-RAW ( n n str -- )
-   {: byte:n next:n source:str :}
-   source ORACLE-VALID? TFALSE
-   next 1 T=
-   byte source STR:DATA c@ T= ;
-
-: PROPERTY-CASE ( str -- ) {: source:str :}
-   source 0 UTF8:NEXT
+: STEP-OK? ( str n -- bool )
+   {: s:str at:n :}
+   s at MODEL {: v:n next:n scalar?:bool :}
+   s at UTF8:NEXT
    MATCH UTF8:scalar-step
-      scalar OF
-         source PROPERTY-SCALAR
-      ENDOF
-      raw-byte OF
-         source PROPERTY-RAW
-      ENDOF
+      scalar OF next = swap v = and scalar? and ENDOF
+      raw-byte OF next = swap v = and scalar? 0= and ENDOF
    ;MATCH ;
 
-: PROPERTY-WIDTHS ( -- )
-   $00 0 0 0 PREP4 1 >str PROPERTY-CASE
-   $C2 $80 0 0 PREP4 2 >str PROPERTY-CASE
-   $E0 $A0 $80 0 PREP4 3 >str PROPERTY-CASE
-   $F0 $90 $80 $80 PREP4 4 >str PROPERTY-CASE ;
+: VALID-STEP ( bool str n -- bool n )
+   {: ok:bool s:str at:n :}
+   s at MODEL {: v:n next:n scalar?:bool :}
+   ok scalar? and next ;
 
-: RANDOM-CASE ( -- str )
-   256 PROP:RND% 256 PROP:RND%
-   256 PROP:RND% 256 PROP:RND% PREP4
-   4 PROP:RND% 1+ >str ;
+: MODEL-VALID? ( str -- bool )
+   {: s:str :}
+   true 0 begin dup s STR:LEN < while s swap VALID-STEP repeat drop ;
 
-: RANDOM-PROPERTY ( -- )
-   8317 2048 PROP:RUN-RESET
-   PROP:COUNT@ 0 ?do
-      RANDOM-CASE PROPERTY-CASE
-      CANARIES
-   loop ;
+: HEX-NOTE ( n -- )
+   {: b:n :}
+   s" 0123456789ABCDEF" STR:DATA {: digits:^ :}
+   digits b 4 rshift + 1 >str PROP:NOTE
+   digits b $F and + 1 >str PROP:NOTE
+   s"  " PROP:NOTE ;
 
-\ The span's length bounds the check: the $FF past it is never read.
-: VALID-ACCEPTS ( -- )
-   CASE-BUF 1+ 0 >str UTF8:VALID? TTRUE
-   $41 $42 $43 $7F PREP4 4 >str UTF8:VALID? TTRUE
-   $41 $FF 0 0 PREP4 1 >str UTF8:VALID? TTRUE
-   $41 0 $C2 $80 PREP4 4 >str UTF8:VALID? TTRUE
-   $C2 $80 $DF $BF PREP4 4 >str UTF8:VALID? TTRUE
-   CANARIES ;
+\ Every cursor decodes as the model says, VALID? agrees with the model's
+\ walk, no character takes a byte past the span and neither canary is written.
+: DECODES? ( -- bool )
+   DRAW SOURCE {: s:str :}
+   s STR:LEN 0 ?do s i BYTE-AT HEX-NOTE loop
+   s MODEL-VALID? bool>n  s UTF8:VALID? bool>n  =
+   s STR:LEN 0 ?do s i STEP-OK? and loop
+   CANARIES-KEPT? and ;
 
-\ A bad lead, a bad byte after valid scalars, and a span that cuts a scalar.
-: VALID-REJECTS ( -- )
-   $FF 0 0 0 PREP4 1 >str UTF8:VALID? TFALSE
-   $41 $C2 $80 $FF PREP4 4 >str UTF8:VALID? TFALSE
-   $41 0 $FF 0 PREP4 3 >str UTF8:VALID? TFALSE
-   $41 $42 $C2 $80 PREP4 3 >str UTF8:VALID? TFALSE
-   $E0 $A0 $80 0 PREP4 2 >str UTF8:VALID? TFALSE
-   CANARIES ;
+: DECODE-PROPERTY ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" NEXT and VALID? against Table 3-7" T-LABEL
+   PROPERTY-RUN [: DECODES? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 \ A cap that falls inside a character backs up to its lead; a stray
 \ continuation byte is a character of its own, so a cap before one stays.
@@ -521,11 +322,8 @@ public
 
 : RUN ( -- )
    T-RESET
-   WIDTH-BOUNDARIES OVERLONG RAW-REMAINDER LONE-CONTINUATIONS
-   TRUNCATIONS FINAL-LEAD BAD-CONTINUATIONS SURROGATES ABOVE-SCALAR-LIMIT
-   ADJACENT-CALLS NESTED-CALL
-   INTERLEAVED-STATES CURSOR-BOUNDS PROPERTY-WIDTHS RANDOM-PROPERTY
-   VALID-ACCEPTS VALID-REJECTS FIT-CUTS CUT-CHECKS APPEND-SCALARS ;
+   NESTED-CALL INTERLEAVED-STATES CURSOR-BOUNDS DECODE-PROPERTY
+   FIT-CUTS CUT-CHECKS APPEND-SCALARS ;
 
 ;package
 

@@ -1,4 +1,5 @@
-\ zip-test.f - public lifecycle and independent archive-preservation checks.
+\ zip-test.f - public lifecycle, edit sessions against a model and
+\ independent archive-preservation checks.
 require src/lib/string.f
 require src/lib/zip.f
 require src/lib/zip-test-fixture.f
@@ -12,6 +13,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/adt/result.f
+require src/lib/property.f
 
 package ZIP-TEST
 using ZIP
@@ -23,7 +25,6 @@ create RAW RAW-CAP allot
 create BASE PATH-CAP allot
 variable BASE-LEN
 create PATH-BUF PATH-CAP allot
-create PAYLOAD $20 allot
 create STREAM-BUF $200 allot
 create TASK-PATH-A PATH-CAP allot
 create TASK-PATH-B PATH-CAP allot
@@ -52,27 +53,6 @@ TASK:SEMAPHORE ZIP-START
 : MEMBER= ( ZIP:archive n str -- ) {: archive:ZIP:archive idx:n want:str :}
    archive idx ENTRY {: member:ZIP:entry :}
    archive member ZIP:READ want T$= ;
-
-: READ-MEMBERS ( -- )
-   INPUT$ ZIP:OPEN {: archive:ZIP:archive :}
-   archive ZIP:COUNT 5 T=
-   archive 0 s" stored value" MEMBER=
-   archive 2 s" " MEMBER=
-   archive 3 s" first" MEMBER=
-   archive 4 s" second" MEMBER=
-   archive 1 ENTRY {: member:ZIP:entry :}
-   archive member NAME$ s" deflated.txt" T$=
-   archive member ZIP:READ {: data:str :}
-   data STR:LEN 340 T= data STR:DATA 17 >str s" compressed value " T$=
-   archive ZIP:CLOSE ;
-
-: DUP-NAMES ( -- )
-   INPUT$ ZIP:OPEN {: archive:ZIP:archive :}
-   archive 3 ENTRY archive 4 ENTRY {: first:ZIP:entry second:ZIP:entry :}
-   archive first NAME$ archive second NAME$ T$=
-   archive first ZIP:READ s" first" T$=
-   archive second ZIP:READ s" second" T$=
-   archive ZIP:CLOSE ;
 
 : NEGATIVE-INDEX ( ZIP:archive -- ZIP:archive ) dup -1 ENTRY drop ;
 : LARGE-INDEX ( ZIP:archive -- ZIP:archive ) dup 5 ENTRY drop ;
@@ -135,22 +115,6 @@ TASK:SEMAPHORE ZIP-START
    archive [: READ-CORRUPT ;] catch E-READ T= drop
    archive ZIP:CLOSE ;
 
-: FILL-PAYLOAD ( -- ) s" replacement" {: s:str :} s STR:DATA PAYLOAD s STR:LEN BYTE-COPY ;
-
-: REPLACE-MEMBERS ( -- )
-   INPUT$ EDIT {: archive:ZIP:archive :}
-   archive 0 ENTRY {: member:ZIP:entry :}
-   archive member ZIP:READ {: old:str :}
-   FILL-PAYLOAD archive member PAYLOAD 11 >str REPLACE
-   $58 PAYLOAD c!
-   archive member ZIP:READ s" replacement" T$=
-   old s" stored value" T$=
-   archive 4 ENTRY {: duplicate:ZIP:entry :}
-   archive duplicate s" " REPLACE
-   archive duplicate ZIP:READ STR:LEN 0 T=
-   archive COMMIT
-   archive [: STALE-COUNT ;] catch E-HANDLE T= drop ;
-
 : READ-REPLACED ( -- )
    INPUT$ ZIP:OPEN {: archive:ZIP:archive :}
    archive 0 s" replacement" MEMBER=
@@ -168,25 +132,13 @@ TASK:SEMAPHORE ZIP-START
    KEEP-CENTRAL-TAIL$ RAW-HAS
    s" archive comment" RAW-HAS ;
 
-: REMOVED-FIRST-KEEPS-ORDER ( -- )
+\ A removed member's bytes leave the file.
+: REMOVED-LEAVES-FILE ( -- )
    INPUT$ ORIGINAL$ FS:WRITE-ALL
    INPUT$ ZIP:EDIT {: archive:ZIP:archive :}
    archive archive 0 ENTRY ZIP:REMOVE archive COMMIT
-   INPUT$ ZIP:OPEN {: result:ZIP:archive :}
-   result ZIP:COUNT 4 T=
-   result 0 ENTRY result swap NAME$ s" deflated.txt" T$=
-   result 1 ENTRY result swap NAME$ s" empty" T$=
-   result 2 s" first" MEMBER=
-   result 3 s" second" MEMBER=
-   result ZIP:CLOSE
    INPUT$ RAW RAW-CAP FS:READ-ALL {: size:n :}
    RAW size >str s" stored value" STR:CONTAINS? TFALSE ;
-
-: DISCARD-CHANGES ( -- )
-   INPUT$ EDIT {: archive:ZIP:archive :}
-   archive 0 ENTRY {: member:ZIP:entry :}
-   archive member s" discarded" REPLACE archive ZIP:CLOSE
-   READ-REPLACED ;
 
 : MOVE-DIRECTORY ( -- )
    OLD-DIR$ PATH-CAP MEM-ALLOC-BYTES {: old:str buf:^ cap:n :}
@@ -734,11 +686,229 @@ $10000 constant WIDE-COUNT
    ZIP-READER-B TASK:JOIN TASK-JOIN-OK
    ZIP-START TASK:SEMAPHORE-DESTROY ;
 
+\ The edit property: READ, streamed reads, REPLACE and REMOVE sessions, each
+\ ended by COMMIT or CLOSE, agree with a list of members, read back by OPEN.
+5 constant ORIGINAL-COUNT
+8 constant MOST-EDITS
+3 constant MOST-SESSIONS
+40 constant MOST-DATA
+100 constant EDIT-CASES
+$800 constant POOL-CAP
+create POOL POOL-CAP allot               \ every member's bytes in a case
+variable POOL-LEN
+create DRAWN MOST-DATA allot
+create NAME-OF ORIGINAL-COUNT cells allot  \ an index in ORIGINAL$
+create DATA-OFF ORIGINAL-COUNT cells allot
+create DATA-LEN ORIGINAL-COUNT cells allot
+create NEW-OFF ORIGINAL-COUNT cells allot  \ -1 when none is pending
+create NEW-LEN ORIGINAL-COUNT cells allot
+create GONE ORIGINAL-COUNT cells allot     \ a pending removal
+\ The session's READ answers and the bytes each held, checked again just
+\ before its COMMIT or CLOSE.
+MOST-EDITS TYPED-BUFFER GOT-AT ^u8
+MOST-EDITS TYPED-BUFFER WANT-AT ^u8
+create GOT-LEN MOST-EDITS cells allot
+create WANT-LEN MOST-EDITS cells allot
+variable READS
+variable MEMBERS
+variable EDITS
+variable SESSIONS
+variable EDIT-BAD
+TYPED-VARIABLE EDIT-RUN PROP:config
+
+: EDITS$ ( -- str ) s" edits.zip" PATH$ ;
+: CELL@ ( ^n n -- n ) cells + @ ;
+: CELL! ( n ^n n -- ) cells + ! ;
+: BAD ( -- ) 1 EDIT-BAD +! ;
+
+: SAME? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN b STR:LEN <> if false exit then
+   true a STR:LEN 0 ?do
+      a STR:DATA i + c@ b STR:DATA i + c@ = and
+   loop ;
+
+: POOL+ ( str -- n )
+   {: s:str :}
+   POOL-LEN @ {: at:n :}
+   s STR:DATA POOL at + s STR:LEN BYTE-COPY
+   s STR:LEN POOL-LEN +!  at ;
+
+: POOL$ ( n n -- str ) {: off:n len:n :} POOL off + len >str ;
+
+: ORIGINAL-NAME ( n -- str )
+   {: k:n :}
+   k 0= if s" stored.txt" exit then
+   k 1 = if s" deflated.txt" exit then
+   k 2 = if s" empty" exit then
+   s" dup" ;
+
+: ORIGINAL-FILL ( n -- )
+   {: k:n :}
+   k 0= if s" stored value" POOL+ drop exit then
+   k 1 = if 20 0 do s" compressed value " POOL+ drop loop exit then
+   k 3 = if s" first" POOL+ drop exit then
+   k 4 = if s" second" POOL+ drop then ;
+
+: ORIGINAL ( n -- )
+   {: k:n :}
+   POOL-LEN @ {: at:n :}
+   k ORIGINAL-FILL
+   k NAME-OF k CELL!  at DATA-OFF k CELL!
+   POOL-LEN @ at - DATA-LEN k CELL! ;
+
+: MODEL-RESET ( -- )
+   0 POOL-LEN !  ORIGINAL-COUNT MEMBERS !
+   ORIGINAL-COUNT 0 do i ORIGINAL loop ;
+
+: PENDING-RESET ( -- )
+   MEMBERS @ 0 ?do -1 NEW-OFF i CELL!  0 GONE i CELL! loop ;
+
+\ What READ answers in a session: a pending replacement, else the
+\ bytes the session opened.
+: VIEW$ ( n -- str )
+   {: k:n :}
+   NEW-OFF k CELL@ 0 >= if
+      NEW-OFF k CELL@ NEW-LEN k CELL@ POOL$ exit
+   then
+   DATA-OFF k CELL@ DATA-LEN k CELL@ POOL$ ;
+
+: MEMBER-OK ( ZIP:archive n -- str )
+   {: archive:ZIP:archive k:n :}
+   archive k ENTRY {: e:ZIP:entry :}
+   archive e NAME$ NAME-OF k CELL@ ORIGINAL-NAME SAME? 0= if BAD then
+   archive e ZIP:READ {: got:str :}
+   got k VIEW$ SAME? 0= if BAD then
+   got ;
+
+: SAVE-READ ( str str -- )
+   {: got:str want:str :}
+   READS @ {: r:n :}
+   got STR:DATA r GOT-AT !  got STR:LEN GOT-LEN r CELL!
+   want STR:DATA r WANT-AT !  want STR:LEN WANT-LEN r CELL!
+   1 READS +! ;
+
+: READS-OK ( -- )
+   READS @ 0 ?do
+      i GOT-AT @ GOT-LEN i CELL@ >str  i WANT-AT @ WANT-LEN i CELL@ >str
+      SAME? 0= if BAD then
+   loop ;
+
+\ The same bytes through an input, in pieces of a drawn size, then EOF.
+: STREAM-OK ( ZIP:archive n -- )
+   {: archive:ZIP:archive k:n :}
+   k VIEW$ {: want:str :}
+   7 PROP:RND% 1+ {: piece:n :}
+   archive archive k ENTRY ZIP:OPEN-ENTRY {: input:ZIP:input :}
+   0 begin dup want STR:LEN < while
+      dup {: off:n :}
+      want STR:LEN off - piece min {: cap:n :}
+      input STREAM-BUF off + cap SPAN:MAKE ZIP:READ-IN
+      dup 0= if BAD drop want STR:LEN then +
+   repeat drop
+   input STREAM-BUF 1 SPAN:MAKE ZIP:READ-IN 0<> if BAD then
+   input ZIP:CLOSE-ENTRY
+   STREAM-BUF want STR:LEN >str want SAME? 0= if BAD then ;
+
+: DRAW-DATA ( -- str )
+   0 begin dup MOST-DATA <  24 PROP:RND% 0<>  and while
+      256 PROP:RND% over DRAWN + c!  1+
+   repeat {: len:n :}
+   DRAWN len >str ;
+
+\ REPLACE copies its bytes at once: the drawn ones are written over.
+: DO-REPLACE ( ZIP:archive n -- )
+   {: archive:ZIP:archive k:n :}
+   archive k ENTRY {: e:ZIP:entry :}
+   GONE k CELL@ 0<> if
+      archive e [: TRY-REPLACE ;] catch
+      E-ENTRY <> if BAD then 2drop exit
+   then
+   DRAW-DATA {: s:str :}
+   archive e s REPLACE
+   s POOL+ NEW-OFF k CELL!  s STR:LEN NEW-LEN k CELL!
+   MOST-DATA 0 do $58 DRAWN i + c! loop ;
+
+: DO-REMOVE ( ZIP:archive n -- )
+   {: archive:ZIP:archive k:n :}
+   archive archive k ENTRY ZIP:REMOVE
+   1 GONE k CELL! ;
+
+: OP-NOTE ( str n -- )
+   {: s:str k:n :}
+   s PROP:NOTE  [char] 0 k + DRAWN c!  DRAWN 1 >str PROP:NOTE
+   s" ; " PROP:NOTE ;
+
+: EDIT-OP ( ZIP:archive -- )
+   {: archive:ZIP:archive :}
+   MEMBERS @ 0= if exit then
+   MEMBERS @ PROP:RND% {: k:n :}
+   4 PROP:RND% {: op:n :}
+   op 0= if
+      s" read " k OP-NOTE  archive k MEMBER-OK k VIEW$ SAVE-READ exit
+   then
+   op 3 = if s" stream " k OP-NOTE archive k STREAM-OK exit then
+   op 1 = if s" replace " k OP-NOTE archive k DO-REPLACE exit then
+   s" remove " k OP-NOTE archive k DO-REMOVE ;
+
+: KEEP ( n n -- )
+   {: from:n to:n :}
+   NAME-OF from CELL@ NAME-OF to CELL!
+   NEW-OFF from CELL@ 0 >= if
+      NEW-OFF from CELL@ DATA-OFF to CELL!
+      NEW-LEN from CELL@ DATA-LEN to CELL!
+      exit
+   then
+   DATA-OFF from CELL@ DATA-OFF to CELL!
+   DATA-LEN from CELL@ DATA-LEN to CELL! ;
+
+: APPLY ( -- )
+   0 MEMBERS @ 0 ?do GONE i CELL@ 0= if i over KEEP 1+ then loop
+   MEMBERS ! ;
+
+: SESSION ( -- )
+   EDITS$ EDIT {: archive:ZIP:archive :}
+   PENDING-RESET  0 EDITS !  0 READS !
+   begin EDITS @ MOST-EDITS <  24 PROP:RND% 0<>  and while
+      archive EDIT-OP  1 EDITS +!
+   repeat
+   archive ZIP:COUNT MEMBERS @ <> if BAD then
+   READS-OK
+   2 PROP:RND% 0<> if
+      s" close; " PROP:NOTE archive ZIP:CLOSE exit
+   then
+   s" commit; " PROP:NOTE
+   archive COMMIT  APPLY
+   archive [: STALE-COUNT ;] catch E-HANDLE <> if BAD then drop ;
+
+: READ-BACK ( -- )
+   EDITS$ ZIP:OPEN {: archive:ZIP:archive :}
+   PENDING-RESET
+   archive ZIP:COUNT MEMBERS @ <> if BAD then
+   archive ZIP:COUNT MEMBERS @ min 0 ?do archive i MEMBER-OK drop loop
+   archive ZIP:CLOSE ;
+
+: EDITS-OK? ( -- bool )
+   0 EDIT-BAD !  MODEL-RESET
+   EDITS$ ORIGINAL$ FS:WRITE-ALL
+   0 SESSIONS !
+   begin SESSIONS @ MOST-SESSIONS <  24 PROP:RND% 0<>  and while
+      SESSION  1 SESSIONS +!
+   repeat
+   READ-BACK
+   EDIT-BAD @ 0= ;
+
+: EDIT-PROPERTY ( -- )
+   s" edit sessions against a list of members" T-LABEL
+   EDIT-CASES EDIT-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED EDIT-RUN PROP-CONFIG:SEED !
+   EDIT-RUN [: EDITS-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
+
 : RUN ( -- )
    T-RESET FS:CLEANUP-RESET SETUP
-   READ-MEMBERS DUP-NAMES REJECT-INDICES REJECT-HANDLES BAD-PATHS
-   REPLACE-MEMBERS READ-REPLACED PRESERVED DISCARD-CHANGES
-   REMOVED-FIRST-KEEPS-ORDER
+   REJECT-INDICES REJECT-HANDLES BAD-PATHS
+   EDIT-PROPERTY REMOVED-LEAVES-FILE
    COMMIT-FAILURE INSTALL-FAILURE READONLY-COMMIT CRC-FAILURE MANY-HANDLES ORIGINAL-SOURCE RAW-FRAMING ZIP64-COUNT TYPE-REJECTIONS
    FILE-MEMBERS FILE-STREAMS FILE-SNAPSHOT FILE-SOURCE-WIDE FILE-REPLACE-WITH LARGE-FILE-COPY
    FILE-CRC-CLOSE FILE-CRC-READ FILE-SIZE-ERRORS

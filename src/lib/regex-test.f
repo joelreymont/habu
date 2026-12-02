@@ -1,7 +1,7 @@
 \ regex-test.f - patterns through REGEX:COMPILE and REGEX:MATCH?: the ones
 \ consumers state, written as their JSON strings decode, the dialect's
-\ parts, the time bound, a nesting too deep to recurse through and each
-\ rejected construct's text.
+\ parts beyond ASCII, drawn patterns against a model, the time bound, a
+\ nesting too deep to recurse through and each rejected construct's text.
 \ Run: bin/hb --load src/lib/regex-test.f
 
 require src/lib/error.f
@@ -9,6 +9,9 @@ require src/lib/test/assert.f
 require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/regex.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/property.f
 
 package REGEX-TEST
 
@@ -70,17 +73,214 @@ package REGEX-TEST
    s" 89abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456" NO ;
 
 : DIALECT ( -- )
-   s" an unanchored search, `.`, a pair escape, classes, counts, groups"
+   s" `.` past CR and U+2028, a pair escape, a class of two-byte ranges"
    T-LABEL
-   s" b+c" dup s" aabbbcd" YES s" aabd" NO
-   s" ^b" s" ab" NO
-   s" a.c" dup s" a-c" YES S\" a\nc" NO
    s" a.c" dup S\" a\rc" NO S\" a\xE2\x80\xA8c" NO
    s" ^\uD83D\uDE00$" dup S\" \xF0\x9F\x98\x80" YES s" a" NO
-   s" ^[α-ω]+$" dup s" λογος" YES s" Λ" NO
-   s" ^a{2,3}$" dup s" a" NO dup s" aa" YES
-   dup s" aaa" YES s" aaaa" NO
-   s" ^(cat|dog)s?$" dup s" dogs" YES s" cow" NO ;
+   s" ^[α-ω]+$" dup s" λογος" YES s" Λ" NO ;
+
+\ The model maps the set of offsets a node may start at to the set it may
+\ end at, one bit per offset; a match is any end from any start.
+0 constant CHAR-KIND
+1 constant ANY-KIND
+2 constant CLASS-KIND
+3 constant CAT-KIND
+4 constant ALT-KIND
+5 constant STAR-KIND
+6 constant PLUS-KIND
+7 constant OPT-KIND
+8 constant COUNT-KIND
+9 constant START-KIND
+10 constant END-KIND
+11 constant KIND-COUNT
+
+4 constant MOST-DEPTH
+32 constant MOST-NODES                   \ a tree MOST-DEPTH deep, binary
+10 constant MOST-TEXT
+1000 constant PROPERTY-CASES
+create KINDS MOST-NODES cells allot
+create LEFTS MOST-NODES cells allot
+create RIGHTS MOST-NODES cells allot
+\ A char, a class's bits for `a` `b` `c`, or a least count.
+create XS MOST-NODES cells allot
+create YS MOST-NODES cells allot   \ a most count, -1 for none
+create FLAGS MOST-NODES cells allot  \ lazy, negated or capturing
+variable NODES
+create TEXT MOST-TEXT allot
+variable TEXT-LEN
+TYPED-VARIABLE PATTERN ^VEC:vector<u8>
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+
+: KIND@ ( n -- n ) cells KINDS + @ ;
+: LEFT@ ( n -- n ) cells LEFTS + @ ;
+: RIGHT@ ( n -- n ) cells RIGHTS + @ ;
+: X@ ( n -- n ) cells XS + @ ;
+: Y@ ( n -- n ) cells YS + @ ;
+: FLAG@ ( n -- n ) cells FLAGS + @ ;
+: X! ( n n -- ) cells XS + ! ;
+: Y! ( n n -- ) cells YS + ! ;
+: FLAG! ( n n -- ) cells FLAGS + ! ;
+
+: NODE ( n n n -- n )
+   {: kind:n l:n r:n :}
+   NODES @ {: k:n :}
+   kind k cells KINDS + !  l k cells LEFTS + !  r k cells RIGHTS + !
+   0 k X!  0 k Y!  0 k FLAG!
+   1 NODES +!  k ;
+
+: LEAF ( n -- n )
+   {: kind:n :}
+   kind -1 -1 NODE {: k:n :}
+   kind CHAR-KIND = if 3 PROP:RND% [char] a + k X! then
+   kind CLASS-KIND = if 7 PROP:RND% 1+ k X!  2 PROP:RND% k FLAG! then
+   k ;
+
+: COUNTED ( n -- )
+   {: k:n :}
+   3 PROP:RND% {: least:n :}
+   least k X!
+   4 PROP:RND% {: more:n :}
+   more 3 = if -1 else least more + then k Y! ;
+
+: GEN ( n -- n )
+   {: depth:n :}
+   depth 0= if CHAR-KIND LEAF exit then
+   KIND-COUNT PROP:RND% {: kind:n :}
+   kind CLASS-KIND <= if kind LEAF exit then
+   kind START-KIND >= if kind -1 -1 NODE exit then
+   depth 1- RECURSE {: l:n :}
+   kind CAT-KIND = kind ALT-KIND = or if
+      depth 1- RECURSE {: r:n :}
+      kind l r NODE {: k:n :}
+      kind ALT-KIND = if 2 PROP:RND% k FLAG! then  k exit
+   then
+   kind l -1 NODE {: k:n :}
+   kind COUNT-KIND = if k COUNTED then
+   2 PROP:RND% k FLAG!  k ;
+
+: PUT ( n -- ) PATTERN @ VEC:PUSH c! ;
+: PUT$ ( str -- ) PATTERN @ VEC:APPEND ;
+: DIGIT ( n -- ) [char] 0 + PUT ;
+: ATOM? ( n -- bool ) KIND@ CLASS-KIND <= ;
+
+: CLASS-PUT ( n -- )
+   {: k:n :}
+   [char] [ PUT  k FLAG@ 0<> if [char] ^ PUT then
+   k X@ {: bits:n :}
+   bits 3 = if s" a-b" PUT$ then
+   bits 6 = if s" b-c" PUT$ then
+   bits 7 = if s" a-c" PUT$ then
+   bits 3 = bits 6 = or bits 7 = or 0= if
+      3 0 do bits 1 i lshift and 0<> if [char] a i + PUT then loop
+   then
+   [char] ] PUT ;
+
+: COUNT-PUT ( n -- )
+   {: k:n :}
+   [char] { PUT  k X@ DIGIT
+   k Y@ k X@ <> if
+      [char] , PUT  k Y@ 0 >= if k Y@ DIGIT then
+   then
+   [char] } PUT ;
+
+: QUANTIFIER ( n -- )
+   {: k:n :}
+   k KIND@ {: kind:n :}
+   kind STAR-KIND = if [char] * PUT then
+   kind PLUS-KIND = if [char] + PUT then
+   kind OPT-KIND = if [char] ? PUT then
+   kind COUNT-KIND = if k COUNT-PUT then
+   k FLAG@ 0<> if [char] ? PUT then ;
+
+: RENDER ( n -- )
+   {: k:n :}
+   k KIND@ {: kind:n :}
+   kind CHAR-KIND = if k X@ PUT exit then
+   kind ANY-KIND = if [char] . PUT exit then
+   kind CLASS-KIND = if k CLASS-PUT exit then
+   kind START-KIND = if [char] ^ PUT exit then
+   kind END-KIND = if [char] $ PUT exit then
+   kind CAT-KIND = if k LEFT@ RECURSE k RIGHT@ RECURSE exit then
+   kind ALT-KIND = if
+      k FLAG@ 0<> if s" (" else s" (?:" then PUT$
+      k LEFT@ RECURSE [char] | PUT k RIGHT@ RECURSE [char] ) PUT exit
+   then
+   k LEFT@ ATOM? 0= if s" (?:" PUT$ then
+   k LEFT@ RECURSE
+   k LEFT@ ATOM? 0= if [char] ) PUT then
+   k QUANTIFIER ;
+
+: RENDER-ROOT ( n -- )
+   {: k:n :}
+   k KIND@ ALT-KIND <> if k RENDER exit then
+   k LEFT@ RENDER [char] | PUT k RIGHT@ RENDER ;
+
+: TAKES? ( n n -- bool )
+   {: k:n c:n :}
+   k KIND@ CHAR-KIND = if k X@ c = exit then
+   k KIND@ ANY-KIND = if c 10 <> exit then
+   c [char] a - {: bit:n :}
+   bit 0 >= bit 3 < and if k X@ 1 bit lshift and 0<> else false then
+   k FLAG@ 0<> if 0= then ;
+
+: ATOM-ENDS ( n n -- n )
+   {: k:n s:n :}
+   0 TEXT-LEN @ 0 ?do
+      s 1 i lshift and 0<> if
+         k TEXT i + c@ TAKES? if 1 i 1+ lshift or then
+      then
+   loop ;
+
+\ The offsets a node ends at from a set of offsets it starts at.
+: ENDS ( n n -- n )
+   {: k:n s:n :}
+   k KIND@ {: kind:n :}
+   kind CLASS-KIND <= if k s ATOM-ENDS exit then
+   kind START-KIND = if s 1 and exit then
+   kind END-KIND = if s 1 TEXT-LEN @ lshift and exit then
+   kind CAT-KIND = if k RIGHT@  k LEFT@ s RECURSE  RECURSE exit then
+   kind ALT-KIND = if
+      k LEFT@ s RECURSE  k RIGHT@ s RECURSE  or exit
+   then
+   k LEFT@ {: e:n :}
+   kind OPT-KIND = if e s RECURSE s or exit then
+   s
+   kind PLUS-KIND = if e swap RECURSE then
+   kind COUNT-KIND = if
+      k X@ 0 ?do e swap RECURSE loop
+      k Y@ 0 >= if
+         k Y@ k X@ - 0 ?do dup e swap RECURSE or loop exit
+      then
+   then
+   begin e over RECURSE over or 2dup <> while nip repeat drop ;
+
+: TEXT-CHAR ( -- n )
+   4 PROP:RND% dup 3 = if drop 10 else [char] a + then ;
+
+: DRAW-TEXT ( -- )
+   0 TEXT-LEN !
+   begin TEXT-LEN @ MOST-TEXT <  24 PROP:RND% 0<>  and while
+      TEXT-CHAR TEXT TEXT-LEN @ + c!  1 TEXT-LEN +!
+   repeat ;
+
+: MODEL? ( -- bool )
+   0 NODES !  MOST-DEPTH GEN {: root:n :}
+   DRAW-TEXT
+   PATTERN @ 0 VEC:RESIZE  root RENDER-ROOT
+   PATTERN @ VEC:BYTES {: p:str :}
+   TEXT TEXT-LEN @ >str {: t:str :}
+   s" pattern " PROP:NOTE  p PROP:NOTE
+   s"  text " PROP:NOTE  t PROP:NOTE
+   root 1 TEXT-LEN @ 1+ lshift 1- ENDS 0<> bool>n
+   p t MATCHES? bool>n = ;
+
+: MODEL ( -- )
+   s" drawn patterns and texts against a model" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PATTERN !
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   PROPERTY-RUN [: MODEL? ;] PROP:CHECK TTRUE
+   PATTERN @ VEC:DELETE ;
 
 100000 constant AS-LEN
 AS-LEN BUFFER: AS
@@ -141,7 +341,7 @@ NESTED-LEN BUFFER: NESTED
 
 : RUN ( -- )
    T-RESET
-   MAKI MAKI-NAME ZEN DIALECT LINEAR DEEP EMPTY-COUNT REJECTED
+   MAKI MAKI-NAME ZEN DIALECT MODEL LINEAR DEEP EMPTY-COUNT REJECTED
    T-REPORT ;
 
 RUN
