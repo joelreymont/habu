@@ -10,6 +10,7 @@ require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/fs.f
+require src/lib/reason.f
 require src/lib/fs-mutate.f
 require src/lib/at-exit.f
 require src/lib/codesign.f
@@ -406,7 +407,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    LINKER:LINKED LINKER:COMPILED HB-BUILD:CAPTURE-FILES ;
 
 \ A status in 1..255 exits as itself. Any other throw prints the record it carries, else nothing once the link
-\ sent a rejection, whose record is out, else a line naming where the build was.
+\ sent a rejection, whose record is out, else a line naming where the build was and the throw's text.
 : HBB-LINK-FAILED ( n bool -- )
    {: rc:n sent:bool :}
    rc 1 >= rc 255 <= and if HBB-CLEANUP rc HBB-EXIT then
@@ -420,6 +421,8 @@ TYPED-VARIABLE HBB-SAME-OUT bool
       SB-RESET  rc FMT:SB-INT  SB$ HBB-WERR
       rc ERROR:NAME$ {: name:str :}
       name STR:LEN 0<> if s"  " HBB-WERR  name HBB-WERR then
+      rc REASON:TEXT$ {: why:str :}
+      why STR:LEN 0<> if s" : " HBB-WERR  why HBB-WERR then
       HBB-WERR-LF
    then
    HBB-CLEANUP
