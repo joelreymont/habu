@@ -19,9 +19,8 @@
 \ its import row.
 \
 \ THE WRITE MAPPING. OS-WRITE, answers as the Linux write(2) row does: rax the
-\ bytes written and CF clear, or rax -EIO and CF set. Descriptors 0, 1 and 2
-\ name GetStdHandle(-10 - fd); any other value is the handle itself. One error
-\ stands for every failure, since GetLastError is not imported.
+\ bytes written and CF clear, or rax -EIO and CF set. One error stands for
+\ every failure.
 
 require src/os/windows-x86-64/pe.f
 require src/os/fixed-layout.f
@@ -87,9 +86,9 @@ $8000 constant MEM-RELEASE
    n 0 > if RSP RSP n 8 * MEM-OFF ASM-SINK ENC-LEA then ;
 
 \ ---- the runtime's OS calls ----------------------------------------------------
-\ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
-\ written count are 32 bits wide, so both are read zero-extended.
-: OS-WRITE, ( -- )
+\ rax = the handle descriptor rdi names: 0, 1 and 2 name GetStdHandle(-10 -
+\ fd); any other value is the handle itself.
+: STD-HANDLE, ( -- )
    LBL {: have:label :}
    RAX RDI ASM-SINK ENC-MOV-RR
    RDI 2 >IMM8 ASM-SINK ENC-CMP-RI8  C-A have JCC,
@@ -97,7 +96,12 @@ $8000 constant MEM-RELEASE
    RCX RDI ASM-SINK ENC-SUB-RR
    RCX ASM-SINK ENC-PUSH
    s" GetStdHandle" 1 WIN-CALL,
-   have LBL,                                      \ rax = the handle
+   have LBL, ;
+
+\ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
+\ written count are 32 bits wide, so both are read zero-extended.
+: OS-WRITE, ( -- )
+   STD-HANDLE,
    RAX ASM-SINK ENC-PUSH                          \ the written cell
    RCX RSP ASM-SINK ENC-MOV-RR
    11 >R32 11 >R32 ASM-SINK ENC-XOR32-RR

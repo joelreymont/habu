@@ -83,9 +83,11 @@ public
       14 of s" QueryPerformanceCounter" endof
       15 of s" QueryPerformanceFrequency" endof
       16 of s" GetCurrentProcessId" endof
+      17 of s" ReadFile" endof
+      18 of s" GetLastError" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-17 constant IMPORTS
+19 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )

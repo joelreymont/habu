@@ -25,6 +25,10 @@ $3D constant EQUALS-BYTE
 \ UTF-8 bytes: a longer query names none, and every count fits an int.
 98301 constant NAME-MOST
 1000000000 constant NS-PER-S
+109 constant ERROR-BROKEN-PIPE
+\ ReadFile counts in a DWORD; a longer request reads at most this, as Linux's
+\ read caps a request near 2^31.
+$7FFFFFFF constant READ-MOST
 
 \ r8 = the length of the name in the entry at rdi; an entry with no `=` past
 \ index 0 jumps to `miss`. Clobbers rax.
@@ -126,11 +130,43 @@ $3D constant EQUALS-BYTE
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RAX PUSH, ;
 
+\ ( fd addr len -- n ) ReadFile into addr; its BOOL and count are 32 bits wide.
+\ A pipe whose writer closed fails with ERROR_BROKEN_PIPE: end of file, 0, as
+\ success with no bytes is. Any other failure is -EIO.
+: READ-ROW ( -- )
+   X64CODE:LBL {: done:label :}
+   RDX POP, RSI POP, RDI POP,
+   STD-HANDLE,
+   RCX READ-MOST IMM32,
+   RDX RCX ASM-SINK ENC-CMP-RR  C-A RDX RCX ASM-SINK ENC-CMOVCC
+   RAX ASM-SINK ENC-PUSH                          \ the read cell
+   RCX RSP ASM-SINK ENC-MOV-RR
+   11 >R32 11 >R32 ASM-SINK ENC-XOR32-RR
+   R11 ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
+   RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
+   s" ReadFile" 5 WIN-CALL,
+   1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   0 >R32 RSP MEM-AT ASM-SINK ENC-MOV32-RM
+   R11 ASM-SINK ENC-POP
+   RCX RCX ASM-SINK ENC-TEST-RR  C-NE done JCC,
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RCX ZERO-REG,
+   R11 -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
+   RAX ERROR-BROKEN-PIPE >IMM8 ASM-SINK ENC-CMP-RI8
+   C-NE RCX R11 ASM-SINK ENC-CMOVCC
+   RAX RCX ASM-SINK ENC-MOV-RR
+   done X64CODE:LBL,
+   RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX ASM-SINK ENC-CMP-RR
+   FS-SYS-PUSH ;
+
 public
 
 \ The Windows seam answers only these rows and the integer FFI rows; a reached
 \ call to any other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
+   s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
