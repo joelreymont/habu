@@ -1,6 +1,7 @@
 \ boot-x64.f - the x86-64 boot's shared words, package X64BOOT: the boot's
 \ registers and failure labels, the DATA cell store, the failure line, the
-\ breakpoint trampolines and the image entry, ENTRY,. The OS seam's boot.f
+\ signal stub's words and its publication, the breakpoint trampolines and the
+\ image entry, ENTRY,. The OS seam's boot.f
 \ and src/arch/x86-64/boot.f reopen X64BOOT after it. A file that loads the
 \ x86-64 seam into a private wordlist first (test/x86-64-peer-harness.f) must
 \ load after this one.
@@ -87,6 +88,28 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    RCX ASM-SINK ENC-DEC
    each JMP,
    done LBL, ;
+
+\ The width of the stub's one write: small enough that a pipe takes it whole.
+4 constant SIGNO-BYTES
+
+\ The absolute address of the main DATA's word at offset off. DATA is placed at
+\ DATA-VA and DATA-REGION, rejects a boot the OS placed elsewhere, so this one
+\ address names the same word for the life of the process, whatever task runs.
+: ABI-WORD-VA ( n -- n ) FIXED-LAYOUT:DATA-VA VA>N + ;
+
+: FD-WORD-VA ( -- n ) SIGNAL-ABI:FD-CELL ABI-WORD-VA ;
+
+\ rax = the in-flight word's address; rcx's n is added to it, locked.
+: FLIGHT-ADD, ( n -- ) {: n:n :}
+   RAX SIGNAL-ABI:FLIGHT-CELL ABI-WORD-VA IMM64,
+   RCX n >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX RAX MEM-AT ASM-SINK ENC-LOCK-XADD-MR ;
+
+\ Publish the stub bound at the label and the fd word's address, so a program
+\ installs and arms the stub without spelling either.
+: PUBLISH-STUB, ( label -- ) {: stub:label :}
+   RAX stub MOVABS,  RAX SIGNAL-ABI:STUB-CELL CELL!
+   RAX FD-WORD-VA IMM64,  RAX SIGNAL-ABI:FD-PTR-CELL CELL! ;
 
 public
 

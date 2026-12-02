@@ -326,13 +326,13 @@ $43B0 constant DELTA-CELL
 ;package
 
 \ SIGNAL-ABI: the baked async-signal-safe handler stub and the three words it
-\ reads. STUB-CELL is the stub's address, a program's sa_handler; FD-PTR-CELL is
-\ the address of the fd word, through which a program stores its self-pipe's
-\ write end. The fd word, STUBBED-CELL (bit sig-1 set while the stub may be
-\ sig's disposition) and FLIGHT-CELL (the count of stubs running) are one
-\ block a program reaches at FD + 0, 8 and 16. Every boot writes the two
-\ published cells and none writes the block: DATA is mapped fresh, so it
-\ starts zero.
+\ reads. STUB-CELL is the stub's address, a program's sa_handler or console
+\ control handler; FD-PTR-CELL is the address of the fd word, through which a
+\ program stores its self-pipe's write end. The fd word, STUBBED-CELL (bit
+\ sig-1 set while the stub may be sig's disposition) and FLIGHT-CELL (the count
+\ of stubs running) are one block a program reaches at FD + 0, 8 and 16. Every
+\ boot writes the two published cells and none writes the block: DATA is mapped
+\ fresh, so it starts zero.
 \ The stub reads the block at the absolute address DATA-VA + FD-CELL, never
 \ through x20: a handler runs on whichever thread receives the signal, and that
 \ thread's x20 is its own task region.

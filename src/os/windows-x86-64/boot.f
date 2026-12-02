@@ -1,7 +1,8 @@
 \ boot.f - the windows-x86-64 seam's boot words, package X64BOOT: the VM
 \ stacks, the DATA window, the commit of its static data and its fill from the
-\ PE carrier, the argument and environment vectors, and the vectored exception
-\ handler that commits DATA's other pages on first touch.
+\ PE carrier, the argument and environment vectors, the vectored exception
+\ handler that commits DATA's other pages on first touch, and the console stop
+\ stub.
 \
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
 \ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
@@ -136,11 +137,72 @@ variable COMMIT-BAD
 \ nor `allot` commits needs.
 : INSTALL-CRASH, ( label label -- ) 2drop ;
 
+\ The console events a HandlerRoutine receives, and the signals they stand for.
+0 constant CTRL-C-EVENT
+1 constant CTRL-BREAK-EVENT
+2 constant CTRL-CLOSE-EVENT
+5 constant CTRL-LOGOFF-EVENT
+6 constant CTRL-SHUTDOWN-EVENT
+2 constant SIGINT
+15 constant SIGTERM
+
+\ Bind the console stop stub at the first label and its `ret` at the second.
+\ It is a `BOOL WINAPI HandlerRoutine(DWORD)`, the event in ecx and the answer
+\ in eax, on a thread Windows starts, so it runs no Habu code. A signal not
+\ STUBBED, or a zero fd word, answers FALSE, so the next handler, Windows'
+\ default, ends the process. Otherwise the four-byte number goes to the fd
+\ word's handle in one WriteFile whose result it ignores; after CTRL_CLOSE,
+\ CTRL_LOGOFF and CTRL_SHUTDOWN it parks the thread, since Windows ends the
+\ process once their handler returns. It reads the three words by their
+\ absolute address, since its rbp is no task's DATA, and the locked add orders
+\ the loads after it. rdx holds the signal and r8 the event; it keeps rbx rbp
+\ rdi rsi and r12-r15, as a Win64 callee must.
+: SIGNAL-STUB, ( label label -- ) {: at:label last:label :}
+   LBL LBL LBL {: mapped:label pass:label deny:label :}
+   at LBL,
+   1 >R32 1 >R32 ASM-SINK ENC-MOV32-RR             \ the DWORD, zero-extended
+   RDX SIGINT IMM32,
+   RCX CTRL-C-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
+   RDX SIGTERM IMM32,
+   RCX CTRL-BREAK-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
+   RCX CTRL-CLOSE-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
+   RCX CTRL-LOGOFF-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
+   RCX CTRL-SHUTDOWN-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-E mapped JCC,
+   deny JMP,
+   mapped LBL,
+   R8 RCX ASM-SINK ENC-MOV-RR
+   1 FLIGHT-ADD,
+   RAX SIGNAL-ABI:STUBBED-CELL ABI-WORD-VA IMM64,
+   R9 RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RCX RDX ASM-SINK ENC-MOV-RR  RCX ASM-SINK ENC-DEC
+   R9 ASM-SINK ENC-SHR-CL
+   R9 1 >IMM8 ASM-SINK ENC-AND-RI8  C-E pass JCC,
+   RAX FD-WORD-VA IMM64,
+   R9 RAX MEM-AT ASM-SINK ENC-MOV-RM
+   R9 R9 ASM-SINK ENC-TEST-RR  C-E pass JCC,
+   RDX ASM-SINK ENC-PUSH                           \ the number
+   RDX ASM-SINK ENC-PUSH                           \ the written DWORD
+   R11 RSP ASM-SINK ENC-MOV-RR
+   0 PUSH-IMM,  R11 ASM-SINK ENC-PUSH  SIGNO-BYTES PUSH-IMM,
+   R11 8 >IMM8 ASM-SINK ENC-ADD-RI8  R11 ASM-SINK ENC-PUSH
+   R9 ASM-SINK ENC-PUSH
+   s" WriteFile" 5 WIN-CALL,
+   RSP RSP 16 MEM-OFF ASM-SINK ENC-LEA
+   -1 FLIGHT-ADD,
+   RAX 1 IMM32,
+   R8 CTRL-CLOSE-EVENT >IMM8 ASM-SINK ENC-CMP-RI8  C-B last JCC,
+   OS-PARK,
+   pass LBL,
+   -1 FLIGHT-ADD,
+   deny LBL,
+   RAX ZERO-REG,
+   last LBL,  RET, ;
+
 \ The vectored handler: a read or write fault inside DATA commits its page
 \ and resumes; any other exception continues the search. A failed commit dies.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
    LBL LBL {: search:label failed:label :}
-   DATA-FAULT @ >LABEL LBL,  crash LBL,  rest LBL,  stub LBL,
+   DATA-FAULT @ >LABEL LBL,  crash LBL,  rest LBL,
    RAX RCX MEM-AT ASM-SINK ENC-MOV-RM                  \ the EXCEPTION_RECORD
    1 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
    RDX ACCESS-VIOLATION IMM64,
@@ -171,7 +233,7 @@ variable COMMIT-BAD
    EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
    ARGS-BAD @ >LABEL LBL,
    ARGS-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
-   last LBL, ;
+   stub last SIGNAL-STUB, ;
 
 \ TEXT-SIZE-CELL = .text's VirtualSize at the fixed image base. Clobbers rax.
 : TEXT-SIZE, ( -- )
@@ -414,9 +476,6 @@ $5C constant BACKSLASH-BYTE
    ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  ARGS-MAP,  ARGS-CONVERT,
    SPLIT-LINE,  ENV-VECTOR,  ARGS-RESTORE, ;
 
-\ No signal stub: the label is dropped.
-: PUBLISH-STUB, ( label -- ) drop ;
-
 \ An engine build alone runs these, and the builder rejects one for this
 \ target: they emit nothing.
 : CODE-REGION, ( -- ) ;
@@ -449,7 +508,7 @@ public
 \ No profiler entry: neither label is bound, and nothing refers to them.
 : SAMPLE-ENTRY, ( label label -- ) 2drop ;
 
-\ No signals, so no signal stack.
+\ Nothing: Windows raises no signals; a console stop runs on its own thread.
 : SIGNAL-STACK, ( -- ) ;
 
 ;using

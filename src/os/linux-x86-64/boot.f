@@ -173,23 +173,6 @@ private
    EXIT-STATUS:SYSTEM RAX X64CRASH:DIE-LINE-VALUE,
    done LBL, ;
 
-\ The width of the stub's one write: under PIPE_BUF, so a pipe takes it whole.
-4 constant SIGNO-BYTES
-
-\ The absolute address of the main DATA's word at offset off. DATA is mapped
-\ at DATA-VA and DATA-REGION, rejects a boot the kernel answered elsewhere, so
-\ this one address names the same word for the life of the process, whatever
-\ task is running.
-: ABI-WORD-VA ( n -- n ) FIXED-LAYOUT:DATA-VA VA>N + ;
-
-: FD-WORD-VA ( -- n ) SIGNAL-ABI:FD-CELL ABI-WORD-VA ;
-
-\ rax = the in-flight word's address; rcx's n is added to it, locked.
-: FLIGHT-ADD, ( n -- ) {: n:n :}
-   X64ASM:RAX SIGNAL-ABI:FLIGHT-CELL ABI-WORD-VA IMM64,
-   X64ASM:RCX n X64ASM:>IMM32 X64CODE:ASM-SINK X64ASM:ENC-MOV-RI32
-   X64ASM:RCX X64ASM:RAX X64ASM:MEM-AT X64CODE:ASM-SINK X64ASM:ENC-LOCK-XADD-MR ;
-
 \ Bind the signal stub at the label. It is a `void (int)` sa_handler, so the
 \ number arrives in edi; its four low bytes, pushed, are what the fd receives in
 \ one write whose result it ignores. It reads the three words by their absolute
@@ -230,14 +213,6 @@ private
    -1 FLIGHT-ADD,
    X64ASM:RDI X64CODE:ASM-SINK X64ASM:ENC-POP
    last X64CODE:LBL,  X64CODE:RET, ;
-
-\ Publish the stub bound at the label and the address of the fd word, so a
-\ program installs and arms the stub without spelling either (layout.f
-\ package SIGNAL-ABI). The three words need no clear: DATA is a fresh mapping
-\ here.
-: PUBLISH-STUB, ( label -- ) {: stub:label :}
-   RAX stub MOVABS,  RAX SIGNAL-ABI:STUB-CELL CELL!
-   RAX FD-WORD-VA IMM64,  RAX SIGNAL-ABI:FD-PTR-CELL CELL! ;
 
 \ The kernel's own struct sigaction on x86-64, which is not glibc's: the
 \ handler, the flags, the restorer, then the blocked mask, SIGSET-BYTES wide,
