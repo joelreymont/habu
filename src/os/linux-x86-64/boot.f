@@ -88,12 +88,16 @@ private
    ENGINE-GPR:X64-CP >R64 DBASE-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
 
-\ The failure lines of MAP-STACK, and DATA-REGION,, each followed by the size
-\ the mapping asked for.
+\ The failure lines of MAP-STACK,, DATA-REGION,, OCC-INIT, and CODE-REGION,,
+\ each followed by the size the mapping asked for.
 : STACK-BAD$ ( -- str )
    s" hb: mapping a guarded VM stack failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
 : DATA-BAD$ ( -- str )
    s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
+: OCC-BAD$ ( -- str )
+   s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
+: REGION-BAD$ ( -- str )
+   s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:" ;
 
 \ rax = rdi = DATA, the DATA-SIZE reservation at DATA-VA, as
 \ EM-MMAP-DATA-REGION maps it.

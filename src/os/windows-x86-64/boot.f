@@ -57,6 +57,10 @@ variable DATA-FAULT
 \ and FAULT-STUBS, binds.
 variable ARGS-BAD
 
+\ The label of the line a failed QueryFullProcessImageNameW dies with, which
+\ ARGS, makes and FAULT-STUBS, binds.
+variable IMAGE-BAD
+
 \ The label of the line a failed commit of the static data dies with, which
 \ DATA-FILL, makes and FAULT-STUBS, binds.
 variable COMMIT-BAD
@@ -67,6 +71,12 @@ variable COMMIT-BAD
    s" hb: reserving the fixed data region at its address failed; its size in bytes:" ;
 : ARGS-BAD$ ( -- str )
    s" hb: reading the arguments and environment failed: Windows is out of memory" ;
+: OCC-BAD$ ( -- str )
+   s" hb: reserving and committing the definition occurrence table failed; its size in bytes:" ;
+: REGION-BAD$ ( -- str )
+   s" hb: creating or mapping the code region's section failed; its size in bytes:" ;
+: IMAGE-BAD$ ( -- str )
+   s" hb: QueryFullProcessImageNameW could not name the running program" ;
 
 \ dst = cap read/write bytes with a no-access page each side; either failure
 \ reaches bad with rsi = the reserved size. Clobbers rax, rcx, rsi, rdi, r11.
@@ -229,6 +239,8 @@ variable COMMIT-BAD
    EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
    ARGS-BAD @ >LABEL LBL,
    ARGS-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
+   IMAGE-BAD @ >LABEL LBL,
+   IMAGE-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    stub last SIGNAL-STUB, ;
 
 \ TEXT-SIZE-CELL = .text's VirtualSize at the fixed image base. Clobbers rax.
@@ -344,7 +356,8 @@ IMAGE-UNITS 2 * constant IMAGE-SIZE-AT     \ the u32 size argument, past the uni
 
 \ The running image's path from QueryFullProcessImageNameW, which follows a
 \ rename, into a MAP-ANON, buffer pushed on the machine stack; rdi = np, its
-\ WTF-8 bytes with the NUL. A failed mapping or call jumps to ARGS-BAD.
+\ WTF-8 bytes with the NUL. A failed mapping jumps to ARGS-BAD, a failed call to
+\ IMAGE-BAD.
 : IMAGE-READ, ( -- )
    RSI IMAGE-SIZE-AT CELL + IMM32,
    MAP-ANON,  C-B ARGS-BAD @ >LABEL JCC,
@@ -354,7 +367,7 @@ IMAGE-UNITS 2 * constant IMAGE-SIZE-AT     \ the u32 size argument, past the uni
    RAX ASM-SINK ENC-PUSH  0 PUSH-IMM,  -1 PUSH-IMM,   \ the current process
    s" QueryFullProcessImageNameW" 4 WIN-CALL,
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E ARGS-BAD @ >LABEL JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E IMAGE-BAD @ >LABEL JCC,
    RSI RSP MEM-AT ASM-SINK ENC-MOV-RM  RDI ZERO-REG,  false TO-WTF8, ;
 
 \ r10 = argv, the start of a block of 9 * (na + ne) + np + 48 bytes, stored in
@@ -503,7 +516,7 @@ IMAGE-UNITS 2 * constant IMAGE-SIZE-AT     \ the u32 size argument, past the uni
 \ Fills ARGC-CELL, ARGV-CELL and ENVP-CELL. Keeps every register but rax, rcx
 \ and r11.
 : ARGS, ( -- )
-   X64CODE:LBL ARGS-BAD !
+   X64CODE:LBL ARGS-BAD !  X64CODE:LBL IMAGE-BAD !
    ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  IMAGE-READ,  ARGS-MAP,  ARGS-CONVERT,
    SPLIT-LINE,  ENV-VECTOR,  ARGS-RESTORE, ;
 

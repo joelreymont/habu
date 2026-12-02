@@ -89,15 +89,13 @@ using X64CODE
    STACK-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
-      s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+      OCC-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
    DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI FIXED-LAYOUT:DATA-SIZE IMM64,
    DATA-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    engine if
       REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM64,
-      s" hb: mapping the code region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-      EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+      REGION-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
    then
    crash rest stub last FAULT-STUBS,
    X64CODE:DATA-AFTER, ;
