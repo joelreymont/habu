@@ -1,7 +1,9 @@
 \ find-chrome.f - TEST-CHROME: the Google Chrome executable the browser tests
 \ drive. FIND looks for macOS's application in /Applications, then
 \ google-chrome on PATH, then google-chrome-stable on PATH, the only name some
-\ Linux packages install.
+\ Linux packages install, then chrome on PATH, the name Chrome for Testing's
+\ executable carries. It never takes chromium: a snap build keeps its own /tmp,
+\ where a profile CHROME's CLOSE removed would stay, and passes falsely.
 \ STORAGE CLASS. Stateless: the caller owns the buffer FIND writes.
 
 require src/lib/string.f
@@ -33,6 +35,8 @@ public
    then
    s" google-chrome" dst ON-PATH {: n:n :}
    n 0<> if n exit then
-   s" google-chrome-stable" dst ON-PATH ;
+   s" google-chrome-stable" dst ON-PATH {: m:n :}
+   m 0<> if m exit then
+   s" chrome" dst ON-PATH ;
 
 ;package

@@ -165,8 +165,11 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 \ keeps out the extensions a machine installs in every new profile, whose tabs
 \ take the foreground and leave the page hidden, where it draws no frames;
 \ --disable-background-networking keeps Chrome's own requests off the network.
+\ --no-sandbox lets Chrome start on a host that forbids the user namespace its
+\ sandbox needs, as Ubuntu does, which otherwise stops it.
 : SWITCHES ( PROCESS:request -- PROCESS:request )
    s" --headless=new" PROCESS:ARG
+   s" --no-sandbox" PROCESS:ARG
    s" --no-first-run" PROCESS:ARG
    s" --no-default-browser-check" PROCESS:ARG
    s" --password-store=basic" PROCESS:ARG
