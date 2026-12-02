@@ -496,11 +496,6 @@ STRUCTURE term-list DERIVE addr
    0= if false exit then
    plan r e j f TESTS-WITHIN? plan j f r e TESTS-WITHIN? and ;
 
-: TERM-LISTED? ( ^VEC:vector<str> str -- bool )
-   {: ts:^ t:str :}
-   ts VEC:COUNT 0 ?do ts i VEC:AT @ t STR:= if true unloop exit then loop
-   false ;
-
 \ Adds read (r, e)'s term to the list whose reads its rows pass alike, a
 \ new one when none is, unless the list holds the term.
 : +TERM-LIST ( ^plan ^VEC:vector<term-list> n n -- )
@@ -510,7 +505,7 @@ STRUCTURE term-list DERIVE addr
       lists i VEC:AT {: l:^ :}
       plan r e l TERM-LIST-REC @ l TERM-LIST-END @ ROWS-ALIKE? if
          l TERM-LIST-TERMS @ {: ts:^ :}
-         ts t TERM-LISTED? 0= if t ts VEC:PUSH ! then
+         ts t LISTED? 0= if t ts VEC:PUSH ! then
          unloop exit
       then
    loop

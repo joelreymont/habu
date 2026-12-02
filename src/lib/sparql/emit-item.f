@@ -640,9 +640,10 @@ STRUCTURE leaf DERIVE addr
    k 0< if false exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
+   plan t PART-TESTS {: parts:^ :}
    INDEXES
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      plan t i HOLDS-TRIPLE? if plan swap i +WORK-INDEX then
+      plan parts i -1 HOLDS-PARTS? if plan swap i +WORK-INDEX then
    loop {: recs:^ :}
    recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
    if plan recs k ONE-SLOT? else false then

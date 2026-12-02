@@ -383,7 +383,7 @@ STRUCTURE fixes DERIVE addr
    state node NODE-B@ begin dup 0<> while
       {: rows:n :} state rows NODE-A@
       k 0 ?do state swap NODE-B@ loop {: cell:n :}
-      plan state cell NODE-A@ sl FITS? if true exit then
+      plan state cell NODE-A@ sl TERM-FITS? if true exit then
       state rows NODE-B@
    repeat drop false ;
 
@@ -412,7 +412,9 @@ STRUCTURE fixes DERIVE addr
 \ Whether fix x leaves the slot, store slot at, holding none of its terms.
 : FIX-OUT? ( ^plan ^fix n slot -- bool )
    {: plan x:^ at:n sl :}
-   x FIX-ITEM @ NULL-PTR = if plan x FIX-TERM @ sl FITS? 0= exit then
+   x FIX-ITEM @ NULL-PTR = if
+      plan x FIX-TERM @ sl TERM-FITS? 0= exit
+   then
    plan x at sl COLUMN-HOLDS? 0= ;
 
 \ Whether a fix of variable v leaves the slot, store slot at, holding none

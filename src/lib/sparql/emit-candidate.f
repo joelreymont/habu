@@ -33,22 +33,20 @@ private
 : TERM-SAME? ( ^plan n str -- bool )
    {: plan node:n t:str :} plan node TERM-JSON t STR:= ;
 
-\ Whether a member of the list of IRI nodes is the term.
-: LISTED? ( ^plan n str -- bool )
-   {: plan list:n t:str :}
-   list begin dup 0<> while
-      {: each:n :}
-      plan plan TREE each NODE-A@ t TERM-SAME? if true exit then
-      plan TREE each NODE-B@
-   repeat drop false ;
+\ Whether the texts list the term.
+: LISTED? ( ^VEC:vector<str> str -- bool )
+   {: ts:^ t:str :}
+   ts VEC:COUNT 0 ?do
+      ts i VEC:AT @ t STR:= if true unloop exit then
+   loop false ;
 
-\ Whether the slot holds a predicate outside the list: any column, or a
-\ term not in it.
-: OUTSIDE? ( ^plan n slot -- bool )
-   {: plan list:n sl :}
+\ Whether the slot holds a predicate outside !(...)'s member texts: any
+\ column, or a term not among them.
+: OUTSIDE? ( ^VEC:vector<str> slot -- bool )
+   {: ts:^ sl :}
    sl MATCH slot
       column OF 2drop 2drop 2drop drop true ENDOF
-      term OF {: t:str :} plan list t LISTED? 0= ENDOF
+      term OF {: t:str :} ts t LISTED? 0= ENDOF
    ;MATCH ;
 
 \ The IRIs of !(...)'s members of one direction, `^p` giving p.
@@ -109,30 +107,16 @@ private
    EACH-TERM
    work ARENA:RESET ;
 
-\ Whether the node is a constant the key's set lists.
-: LISTED-KEY? ( ^plan n ^key -- bool )
-   {: plan node:n k:^ :}
-   plan node KEY-NAME {: name:str has:bool :}
+\ Whether the key's set lists the key name; has is false for none.
+: KEY-LISTS? ( ^plan ^key str bool -- bool )
+   {: plan k:^ name:str has:bool :}
    has 0= if false exit then
    plan k KEY-SET@ name SET-LISTS? ;
 
-\ Whether the pattern's constant fits the slot: a column whose shape holds it
-\ and any key set lists it, the slot's own term, or for !(...) one outside it.
-: FITS? ( ^plan n slot -- bool )
-   {: plan node:n sl :}
-   plan TREE node NEGATED? if
-      plan plan TREE node NODE-A@ sl OUTSIDE? exit
-   then
-   sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool :}
-         plan shape plan node NODE-KNOWN HOLDS?
-         k MATCH nullable
-            none OF ENDOF
-            some OF {: key:^ :} plan node key LISTED-KEY? and ENDOF
-         ;MATCH
-      ENDOF
-      term OF {: t:str :} plan node t TERM-SAME? ENDOF
-   ;MATCH ;
+\ Whether the node is a constant the key's set lists.
+: LISTED-KEY? ( ^plan n ^key -- bool )
+   {: plan node:n k:^ :}
+   plan k plan node KEY-NAME KEY-LISTS? ;
 
 : GRAPH-FITS? ( ^plan ^source -- bool )
    {: plan src:^ :}
@@ -216,41 +200,150 @@ private
       then
    loop cols ;
 
-\ Whether source k holds triple n's graph and every constant part.
-: HOLDS-TRIPLE? ( ^plan n n -- bool )
-   {: plan triple:n k:n :}
+\ A term as each record's slot is tested against it; a constant's JSON
+\ text, key name and datatype, or !(...)'s member texts, are work-arena copies.
+STRUCTURE part-test DERIVE addr
+   FIELD node n
+   FIELD var bool
+   FIELD json str
+   FIELD key str
+   FIELD keyed bool  \ whether the constant has a key name
+   FIELD known known-term
+   FIELD members ^VEC:vector<str>  \ !(...)'s, else NULL-PTR
+;STRUCTURE
+
+\ The JSON texts of the list of IRI nodes, copied into the work arena.
+: MEMBER-TEXTS ( ^plan n -- ^VEC:vector<str> )
+   {: plan list:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:ALLOCATOR 0 [type] str VEC:NEW {: ts:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan state each NODE-A@ TERM-JSON work ARENA:COPY
+      ts VEC:PUSH !
+      state each NODE-B@
+   repeat drop ts ;
+
+\ Fills the test of the term at the node; TERM-JSON, KEY-NAME and
+\ NODE-KNOWN reuse their buffers, so their texts are copied.
+: PART-TEST! ( ^plan ^part-test n -- )
+   {: plan pt:^ node:n :}
+   plan TREE {: state :}
+   node pt PART-TEST-NODE ! NULL-PTR pt PART-TEST-MEMBERS !
+   state node VARIABLE? dup pt PART-TEST-VAR ! if exit then
+   state node NEGATED? if
+      plan state node NODE-A@ MEMBER-TEXTS pt PART-TEST-MEMBERS !
+      exit
+   then
+   plan WORK-ARENA {: work:^ :}
+   plan node TERM-JSON work ARENA:COPY pt PART-TEST-JSON !
+   plan node KEY-NAME pt PART-TEST-KEYED !
+   work ARENA:COPY pt PART-TEST-KEY !
+   plan node NODE-KNOWN {: kt:^ :}
+   pt PART-TEST-KNOWN {: own:^ :}
+   kt KNOWN-TERM-URI @ own KNOWN-TERM-URI !
+   kt KNOWN-TERM-DATATYPE @ work ARENA:COPY own KNOWN-TERM-DATATYPE ! ;
+
+: PART-TESTS ( ^plan n -- ^VEC:vector<part-test> )
+   {: plan triple:n :}
+   plan WORK-AL 3 [type] part-test VEC:NEW {: parts:^ :}
+   3 0 do
+      plan parts i VEC:AT plan TREE triple i PART PART-TEST!
+   loop parts ;
+
+\ Whether a column of shape and key k takes the constant of the known
+\ term and key name: the shape holds it and any key set lists it.
+: COLUMN-TAKES? ( ^plan n nullable<key> ^known-term str bool -- bool )
+   {: plan shape:n k term:^ name:str has:bool :}
+   plan shape term HOLDS?
+   k MATCH nullable
+      none OF ENDOF
+      some OF {: key:^ :} plan key name has KEY-LISTS? and ENDOF
+   ;MATCH ;
+
+\ Whether the constant fits the slot: a column that takes it, the slot's
+\ own term, or for !(...) one outside it.
+: PART-FITS? ( ^plan ^part-test slot -- bool )
+   {: plan pt:^ sl :}
+   pt PART-TEST-MEMBERS @ {: ts:^ :}
+   ts NULL-PTR <> if ts sl OUTSIDE? exit then
+   sl MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :}
+         plan shape k pt PART-TEST-KNOWN
+         pt PART-TEST-KEY @ pt PART-TEST-KEYED @ COLUMN-TAKES?
+      ENDOF
+      term OF {: t:str :} pt PART-TEST-JSON @ t STR:= ENDOF
+   ;MATCH ;
+
+\ Whether the constant at the node fits the slot, tested in place, as a
+\ part-test kept per VALUES term would pass 1 MiB; only a keyed column
+\ costs its key name.
+: TERM-FITS? ( ^plan n slot -- bool )
+   {: plan node:n sl :}
+   sl MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool :}
+         plan shape k plan node NODE-KNOWN
+         k MATCH nullable
+            none OF s" " false ENDOF
+            some OF drop plan node KEY-NAME ENDOF
+         ;MATCH COLUMN-TAKES?
+      ENDOF
+      term OF {: t:str :} plan node t TERM-SAME? ENDOF
+   ;MATCH ;
+
+\ Whether source k holds the graph and each constant part but part skip,
+\ -1 for none.
+: HOLDS-PARTS? ( ^plan ^VEC:vector<part-test> n n -- bool )
+   {: plan parts:^ k:n skip:n :}
    plan k SOURCE@ {: src:^ :}
    plan src GRAPH-FITS? 0= if false exit then
-   plan TREE {: state :}
    3 0 do
-      state triple i PART {: node:n :}
-      state node VARIABLE? 0= if
-         plan node src i SLOT@ FITS? 0= if false unloop exit then
+      parts i VEC:AT {: pt:^ :}
+      pt PART-TEST-VAR @ 0= i skip <> and if
+         plan pt src i SLOT@ PART-FITS? 0= if false unloop exit then
       then
    loop true ;
 
-\ Whether source k holds the item's triple's graph and every constant part.
-: TRIPLE-FITS? ( ^plan ^item n -- bool )
-   {: plan it:^ k:n :} plan it ITEM-NODE @ k HOLDS-TRIPLE? ;
-
-\ The number of the list's records from lo to before hi that fit the
-\ triple.
-: FITTING ( ^plan ^item ^VEC:vector<n> n n -- n )
-   {: plan it:^ list:^ lo:n hi:n :}
-   0 hi lo ?do
-      plan it list i VEC:AT @ TRIPLE-FITS? if 1+ then
-   loop ;
-
-\ Adds source k as the triple's choice when it fits.
+\ Adds source k, which fits the triple, as the item's choice.
 : TRIPLE-CHOICE ( ^plan ^item n -- )
    {: plan it:^ k:n :}
-   plan it k TRIPLE-FITS? 0= if exit then
    it ITEM-NODE @ {: triple:n :}
    it ITEM-COLUMNS @ NULL-PTR = if
       plan triple TRIPLE-COLUMNS it ITEM-COLUMNS !
    then
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
+
+\ An index list is NULL-PTR until its first push, which makes it.
+: INDEXES ( -- ^VEC:vector<n> ) NULL-PTR ;
+
+: +INDEX-IN ( ^ALLOC:allocator ^VEC:vector<n> n -- ^VEC:vector<n> )
+   {: al:^ list:^ k:n :}
+   list NULL-PTR = if al 0 [type] n VEC:NEW else list then
+   {: out:^ :} k out VEC:PUSH ! out ;
+
+: +INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
+   {: plan list:^ k:n :} plan AL list k +INDEX-IN ;
+
+: +WORK-INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
+   {: plan list:^ k:n :} plan WORK-AL list k +INDEX-IN ;
+
+\ The list with record k pushed, counted as a candidate, when it holds the
+\ parts but part skip.
+: +FIT ( ^plan ^VEC:vector<n> ^VEC:vector<part-test> n n
+      -- ^VEC:vector<n> )
+   {: plan list:^ parts:^ k:n skip:n :}
+   plan parts k skip HOLDS-PARTS? 0= if list exit then
+   plan 1 +CANDIDATES plan list k +WORK-INDEX ;
+
+\ The records that fit the parts, in record order.
+: ALL-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+   {: plan parts:^ :}
+   INDEXES
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan swap parts i -1 +FIT
+   loop ;
 
 \ Pushes an item of the node and kind, counting no read.
 : PUSH-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )
@@ -277,49 +370,50 @@ private
    k at = if false exit then
    a k VEC:AT @ b m VEC:AT @ < ;
 
-\ Tries a's records from af to before at and b's from bf to before bt, two
-\ runs in record order, merged.
-: TRY-MERGED ( ^plan ^item ^VEC:vector<n> n n ^VEC:vector<n> n n -- )
-   {: plan it:^ a:^ af:n at:n b:^ bf:n bt:n :}
-   at af - bt bf - + {: n:n :}
-   plan it a af at FITTING plan it b bf bt FITTING + {: fit:n :}
-   plan fit +CANDIDATES
-   it ITEM-CHOICES @ fit VEC:RESERVE
-   af n 0 ?do
-      {: k:n :}
+\ The records that fit the parts of a's from af to before at, whose `p` is
+\ the triple's, and of b's from bf to before bt: two runs in record order,
+\ merged.
+: MERGED-FITTING ( ^plan ^VEC:vector<part-test> ^VEC:vector<n> n n
+      ^VEC:vector<n> n n -- ^VEC:vector<n> )
+   {: plan parts:^ a:^ af:n at:n b:^ bf:n bt:n :}
+   INDEXES af  at af - bt bf - + 0 ?do
+      {: list:^ k:n :}
       bf af + i + k - {: m:n :}
       a k at b m bt FIRST? if
-         plan it a k VEC:AT @ TRIPLE-CHOICE k 1+
+         plan list parts a k VEC:AT @ 1 +FIT k 1+
       else
-         plan it b m VEC:AT @ TRIPLE-CHOICE k
+         plan list parts b m VEC:AT @ -1 +FIT k
       then
    loop drop ;
 
-\ Tries the records whose `p` can be the IRI: its term's run of the store's
-\ terms, and the columns.
-: TRY-IRI ( ^plan ^item n -- )
-   {: plan it:^ node:n :}
+\ The records that fit the parts among those whose `p` can be the IRI: its
+\ term's run of the store's terms, and the columns.
+: IRI-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+   {: plan parts:^ :}
    plan PLAN-STORE @ {: st:^ :}
    st STORE-TERMS @ {: terms:^ :}
    st STORE-COLUMNS @ {: columns:^ :}
-   plan node TERM-JSON {: t:str :}
+   parts 1 VEC:AT PART-TEST-JSON @ {: t:str :}
    0 terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:< ;]
    SORT:PARTITION-POINT {: lo:n :}
    lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
    SORT:PARTITION-POINT {: hi:n :}
-   plan it terms lo hi columns 0 columns VEC:COUNT TRY-MERGED ;
+   plan parts terms lo hi columns 0 columns VEC:COUNT MERGED-FITTING ;
 
+\ Each record is tested once, its index kept in the work arena until the
+\ choices are made.
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ triple:n :}
    plan items triple KIND-TRIPLE NEW-ITEM {: it:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan triple PART-TESTS {: parts:^ :}
    plan TREE {: state :}
-   state triple NODE-B@ {: p:n :}
-   state p NODE-K N-IRI = if plan it p TRY-IRI exit then
-   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT {: n:n :}
-   0 n 0 ?do plan it i TRIPLE-FITS? if 1+ then loop {: fit:n :}
-   plan fit +CANDIDATES
-   it ITEM-CHOICES @ fit VEC:RESERVE
-   n 0 ?do plan it i TRIPLE-CHOICE loop ;
+   state state triple NODE-B@ NODE-K N-IRI = if
+      plan parts IRI-FITTING
+   else plan parts ALL-FITTING then {: recs:^ :}
+   it ITEM-CHOICES @ recs LEN VEC:RESERVE
+   recs LEN 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
+   work mark ARENA:CUT ;
 
 \ A joined derived table with its columns, the item's one choice.
 : CHILD-ITEM ( ^plan ^VEC:vector<item> ^rel ^VEC:vector<binding> bool
@@ -334,20 +428,6 @@ private
    0 cs VEC:COUNT 0 ?do
       cs i VEC:AT CHOICE-ALIVE @ if 1+ then
    loop ;
-
-\ An index list is NULL-PTR until its first push, which makes it.
-: INDEXES ( -- ^VEC:vector<n> ) NULL-PTR ;
-
-: +INDEX-IN ( ^ALLOC:allocator ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: al:^ list:^ k:n :}
-   list NULL-PTR = if al 0 [type] n VEC:NEW else list then
-   {: out:^ :} k out VEC:PUSH ! out ;
-
-: +INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan list:^ k:n :} plan AL list k +INDEX-IN ;
-
-: +WORK-INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan list:^ k:n :} plan WORK-AL list k +INDEX-IN ;
 
 : INDEXED? ( ^VEC:vector<n> n -- bool )
    {: list:^ k:n :}
