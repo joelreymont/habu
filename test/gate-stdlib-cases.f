@@ -487,6 +487,10 @@ SUITE zip-temp
    test/zip-temp-e2e.f
 ;SUITE
 
+SUITE cms
+   src/lib/cms-test.f
+;SUITE
+
 SUITE ffi-cabi
    src/lib/ffi-test.f
 ;SUITE
