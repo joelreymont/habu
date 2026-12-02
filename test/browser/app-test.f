@@ -5,7 +5,7 @@
 \ from the tree's root. Chrome runs only when the test is loaded with
 \ `-- --chrome`: then the --chrome check writes MCP-APP:PAGE+ as page.html
 \ and MCP-APP:CODE+ of the module as code.json beside it, and runs the page in
-\ Chrome (macOS's application or google-chrome on PATH) under
+\ Chrome (the one test/browser/find-chrome.f finds) under
 \ test/browser/app-peer.mjs, which plays ChatGPT's MCP Apps host and the
 \ server's view socket.
 
@@ -20,6 +20,7 @@ require src/lib/process-env.f
 require src/lib/test/assert.f
 require test/wasm/harness.f
 require test/browser/memory.f
+require test/browser/find-chrome.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/zlib.f
@@ -314,24 +315,10 @@ variable BEFORE-U
    ERR$ s" Invalid byte sequence" STR:CONTAINS?
    ERR$ s" encoded data was not valid" STR:CONTAINS?  or TTRUE ;
 
-: MAC-CHROME ( -- str )
-   s" /Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;
-
 : CHROME-ASKED? ( -- bool )
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ s" --chrome" STR:= if unloop true exit then
    loop false ;
-
-\ Chrome's executable in CHROME, CHROME-U 0 when it is not installed.
-: FIND-CHROME ( -- )
-   MAC-CHROME FS:EXISTS? if
-      MAC-CHROME {: m:str :}
-      m STR:DATA CHROME m STR:LEN BYTE-COPY m STR:LEN CHROME-U ! exit
-   then
-   s" google-chrome" CHROME FIND-EXECUTABLE MATCH option
-      none OF 0 ENDOF
-      some OF ENDOF
-   ;MATCH CHROME-U ! ;
 
 : PAGE! ( -- )
    MOD MOD-U @ >str FS:FILE-SIZE {: wu:n :}
@@ -379,7 +366,8 @@ variable BEFORE-U
    CHROME-ASKED? 0= if
       s" browser app: Chrome cases run only with -- --chrome" type cr exit
    then
-   FIND-CHROME CHROME-U @ 0= if
+   CHROME TEST-CHROME:FIND CHROME-U !
+   CHROME-U @ 0= if
       s" --chrome: Chrome is installed" T-LABEL CHROME-U @ 0<> TTRUE exit
    then
    s" browser app: Chrome " type CHROME CHROME-U @ >str type cr

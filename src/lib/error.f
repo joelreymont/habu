@@ -392,6 +392,8 @@ require src/os/env-base.f
 \ package SPARQL (src/lib/sparql.f).
 \ PNG decoding: -10100..-10109, minted in src/lib/png.f, which owns package PNG.
 \ TSV reading: -10110..-10119, minted in src/lib/tsv.f, which owns package TSV.
+\ Chrome's DevTools pipe: -10120..-10129, minted in src/lib/browser/chrome.f,
+\ which owns package CHROME.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

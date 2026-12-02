@@ -1,8 +1,8 @@
 \ display-test.f - checked Wasm fixture through the foreign display peer; the
 \ printed directory retains the module and exact CLI output. Chrome runs only
 \ when the test is loaded with `-- --chrome`: then --chrome also runs the real
-\ browser (src/lib/browser/host.f), macOS's application or google-chrome on
-\ PATH. Each delivery kind (bytes, load, focus, highlight) runs through
+\ browser (src/lib/browser/host.f), the Chrome test/browser/find-chrome.f
+\ finds. Each delivery kind (bytes, load, focus, highlight) runs through
 \ src/lib/browser/host-cli.mjs once and four times; both end with the same
 \ memory because every run frees its page.
 require src/lib/string.f
@@ -14,6 +14,7 @@ require src/lib/process-env.f
 require src/lib/test/assert.f
 require test/wasm/harness.f
 require test/browser/memory.f
+require test/browser/find-chrome.f
 
 package BROWSER-DISPLAY-TEST
 private
@@ -52,31 +53,18 @@ variable FILE-U
 : BUILD ( -- n )
    s" test/browser/display.f" MOD MOD-U @ >str WASM-HARNESS:BUILD ;
 
-: MAC-CHROME ( -- str )
-   s" /Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;
-
 : CHROME-ASKED? ( -- bool )
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ s" --chrome" STR:= if unloop true exit then
    loop false ;
-
-\ Chrome's executable in CHROME, CHROME-U 0 when it is not installed.
-: FIND-CHROME ( -- )
-   MAC-CHROME FS:EXISTS? if
-      MAC-CHROME {: m:str :}
-      m STR:DATA CHROME m STR:LEN BYTE-COPY m STR:LEN CHROME-U ! exit
-   then
-   s" google-chrome" CHROME FIND-EXECUTABLE MATCH option
-      none OF 0 ENDOF
-      some OF ENDOF
-   ;MATCH CHROME-U ! ;
 
 : PEER ( -- n )
    PROC-ARGV-RESET
    s" test/browser/display-peer.mjs" ARG+
    MOD MOD-U @ >str ARG+ DIR DIR-U @ >str ARG+
    CHROME-ASKED? if
-      FIND-CHROME CHROME-U @ 0<> if
+      CHROME TEST-CHROME:FIND CHROME-U !
+      CHROME-U @ 0<> if
          s" --chrome" ARG+ CHROME CHROME-U @ >str ARG+
          s" browser display: Chrome " type
          CHROME CHROME-U @ >str type cr

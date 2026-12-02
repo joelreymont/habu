@@ -666,6 +666,14 @@ SUITE studio
    src/lib/browser/studio-test.f
 ;SUITE
 
+\ CHROME over Chrome's debugging pipe: a page attached in flat mode and
+\ evaluated, a 3 MB reply, the event SEND queued, a CDP error, and nothing of
+\ Chrome left after CLOSE. Chrome is a suite requirement (docs/bootstrap.md
+\ "Requirements").
+SUITE chrome
+   src/lib/browser/chrome-test.f
+;SUITE
+
 SUITE crypto-evp
    src/lib/crypto/evp-test.f
 ;SUITE

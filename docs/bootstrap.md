@@ -61,6 +61,7 @@ libharfbuzz-vector, on the loader path (Ubuntu 24.04 ships 8.3), and on
 Linux the Ubuntu font packages test/font-native.f's header names.
 The Wasm device suite needs wasm-tools and bun on PATH.
 The SQLite test needs libsqlite3 3.37 or newer on the loader path.
+The chrome test needs Google Chrome: google-chrome or google-chrome-stable on PATH, or on macOS Google Chrome in /Applications.
 The PNG test needs libpng16 (libpng16.so.16; on macOS Homebrew libpng's
 libpng16.16.dylib) on the loader path.
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
