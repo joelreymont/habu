@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-11-30T16:02:54.099804+01:00"
 ---
 
-Problem: src/os/windows-x86-64/boot.f:181 TO-UTF8, turns an unpaired surrogate in an argument or environment string into U+FFFD, so two names that differ there become one and a program cannot name a file it was given. Acceptance: arguments and environment strings reach a program as WTF-8 that converts back to the same UTF-16. Depends: habu-give-windows-programs-c3c234e7. Claim: unassigned.
+Problem: arguments and environment strings now reach a program as WTF-8 (boot.f TO-WTF8,) and OS-FILE converts WTF-8 back (os-file/windows.f >WIDE-CAP), but the kernel's environment lookup still converts names with MultiByteToWideChar (src/os/windows-x86-64/rows.f TO-UTF16, for env-match; MB_ERR_INVALID_CHARS), which rejects a lone surrogate's WTF-8 form, so a variable whose name holds one cannot be found by that name. Acceptance: a windows-x86-64 program finds an environment variable whose name holds a lone surrogate by the WTF-8 name it was given, and no MultiByteToWideChar import remains. Depends: none. Claim: unassigned.
