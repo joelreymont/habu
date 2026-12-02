@@ -35,6 +35,7 @@ $39 constant OP-F64-STORE
 $3C constant OP-I64-STORE8
 $3D constant OP-I64-STORE16
 $3E constant OP-I64-STORE32
+$3F constant OP-MEMORY-SIZE          \ followed by its memory index
 $40 constant OP-MEMORY-GROW          \ followed by its memory index
 $41 constant OP-I32-CONST
 $42 constant OP-I64-CONST

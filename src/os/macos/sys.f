@@ -3,6 +3,7 @@
 \ `NR-WRITE SYS,`; porting to another OS/arch swaps this file.
 
 require src/core/exit-status.f
+require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 require src/arch/arm64/icode.f
 require src/os/macos/macho.f
@@ -162,5 +163,29 @@ public
 : OS-OPEN-FLAGS ( -- ) ;
 
 : OS-MMAP-FLAGS ( -- ) ;
+
+\ Darwin has no mremap: x0 = a fresh x2-byte mapping with min(x1,x2) bytes of x0's
+\ copied, zero cells unstored, x0's unmapped; fail keeps it. Clobbers x0-x5, x10-x16.
+: OS-MREMAP ( label -- ) {: fail:label :}
+   LBL LBL LBL LBL LBL {: whole:label skip:label tail:label copied:label done:label :}
+   10 0 0 ADDI,  11 1 0 ADDI,  12 2 0 ADDI,
+   0 0 MOVZ,  1 12 0 ADDI,  2 3 MOVZ,  3 MAP-ANON-PRIVATE LIT64,
+   4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,  A64ASM:C-CS fail BCOND,
+   13 0 0 ADDI,  14 10 0 ADDI,  15 13 0 ADDI,
+   11 12 CMP,  2 11 12 A64ASM:C-LS CSEL,
+   whole LBL,
+      2 8 CMPI,  A64ASM:C-LT tail BCOND,
+      3 14 0 LDR,  3 skip CBZ,  3 15 0 STR,
+      skip LBL,
+      14 14 8 ADDI,  15 15 8 ADDI,  2 2 8 SUBI,  whole B,
+   tail LBL,
+      2 copied CBZ,
+      3 14 0 LDRB,  3 15 0 STRB,
+      14 14 1 ADDI,  15 15 1 ADDI,  2 2 1 SUBI,  tail B,
+   copied LBL,
+   0 10 0 ADDI,  1 11 0 ADDI,  NR-MUNMAP SYS,  A64ASM:C-CC done BCOND,
+      0 13 0 ADDI,  1 12 0 ADDI,  NR-MUNMAP SYS,  fail B,
+   done LBL,
+   0 13 0 ADDI, ;
 ;package
 ;using

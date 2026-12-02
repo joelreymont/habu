@@ -837,6 +837,7 @@ EPRIM: proc-watch-open PE-N PE-IN PE-N PE-OUT EPRIM;   \ ( pid -- fd|-errno ) pr
 EPRIM: kill-errno PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( pid sig -- 0|-errno ) signal with errno detail
 EPRIM: execve   PE-PTR-U8 PE-IN PE-PTR-A PE-IN PE-PTR-A PE-IN  PE-N PE-OUT EPRIM;   \ ( pathz argv envp -- -errno ) child-side exec; only returns on failure
 EPRIM: munmap   PE-PTR-A PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( addr len -- 0|-1 ) release a mapping
+EPRIM: mremap   PE-PTR-A PE-IN PE-N PE-IN PE-N PE-IN  PE-PTR-A PE-OUT PE-N PE-OUT EPRIM;   \ ( addr old new -- addr' 0|addr -1 ) resize a mapping
 \ ( entry query -- n ): the value's byte offset in the NAME=value entry when
 \ the entry begins with the query followed by `=`, else -1. On Windows the
 \ comparison ignores case, by Windows' ordinal rule.

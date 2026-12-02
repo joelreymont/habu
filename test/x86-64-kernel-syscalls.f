@@ -218,6 +218,20 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
    KEPT RECALL, PAGE-BYTES N, s" munmap" ROW  0 WANT
    KEPT RECALL, 1 N, ADD, PAGE-BYTES N, s" munmap" ROW  -1 WANT ;
 
+\ A page holding a cell grows to four pages, the cell kept and the last page
+\ writable, then shrinks to one; a new size of 0 answers the address and -1.
+: REMAP-CASE ( -- )
+   PAGE-BYTES N, s" map-anon" ROW  0 WANT  KEPT KEEP,
+   $5A N, KEPT RECALL, STORE,
+   KEPT RECALL, PAGE-BYTES N, PAGE-BYTES 4 * N, s" mremap" ROW  0 WANT  KEPT KEEP,
+   KEPT RECALL, FETCH,  $5A WANT
+   $A5 N, KEPT RECALL, PAGE-BYTES 3 * N, ADD, STORE,
+   KEPT RECALL, PAGE-BYTES 3 * N, ADD, FETCH,  $A5 WANT
+   KEPT RECALL, PAGE-BYTES 4 * N, PAGE-BYTES N, s" mremap" ROW  0 WANT  KEPT KEEP,
+   KEPT RECALL, PAGE-BYTES N, 0 N, s" mremap" ROW  -1 WANT
+   KEPT RECALL, SUB,  0 WANT
+   KEPT RECALL, PAGE-BYTES N, s" munmap" ROW  0 WANT ;
+
 : TIME-CASE ( -- )
    s" epoch-seconds" ROW  EPOCH-FLOOR EPOCH-CEIL IN-RANGE,  1 WANT
    s" mono-ns" ROW  KEPT KEEP,
@@ -452,6 +466,7 @@ public
    [: LINK-CASE ;] s" hb-x64-kernel-sys-link" TMP-PATH ROWS
    [: DIR-CASE ;] s" hb-x64-kernel-sys-dir" TMP-PATH ROWS
    [: MEM-CASE ;] s" hb-x64-kernel-sys-mem" TMP-PATH ROWS
+   [: REMAP-CASE ;] s" hb-x64-kernel-sys-remap" TMP-PATH ROWS
    [: TIME-CASE ;] s" hb-x64-kernel-sys-time" TMP-PATH ROWS
    [: FORK-CASE ;] s" hb-x64-kernel-sys-fork" TMP-PATH ROWS
    [: PROC-CASE ;] s" hb-x64-kernel-sys-proc" TMP-PATH ROWS

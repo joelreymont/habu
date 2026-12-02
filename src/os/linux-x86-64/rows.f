@@ -653,6 +653,7 @@ public
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" mmap" [: MMAP-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
+   s" mremap" [: MREMAP-ROW ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM
    s" open-rd" [: RDI POP,  RDI R64>N OS-OPEN-RD  FS-SYS-PUSH ;] PRIM
    s" access" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-ACCESS FS-SYS-PUSH, ;] PRIM

@@ -174,6 +174,10 @@ $200 constant AT-REMOVEDIR
 \ failure.
 : UNMAP, ( -- )  NR-MUNMAP SYS, ;
 
+\ rdi the address, rsi its bytes and rdx the new length in; rax the mapping's
+\ address, perhaps moved, its first min(rsi, rdx) bytes kept, carry on failure.
+: REMAP, ( -- )  R10 MREMAP-MAYMOVE IMM32,  NR-MREMAP SYS, ;
+
 \ r(n) = this thread's tid. Clobbers rax, rcx and r11.
 : OS-THREAD-HANDLE ( n -- ) {: reg:n :}
    NR-GETTID SYS,  reg >R64 RAX ASM-SINK ENC-MOV-RR ;

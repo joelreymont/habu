@@ -3,6 +3,7 @@
 \ restores the existing convention by comparing x0 with -4095 after svc:
 \ carry set means error, carry clear means success.
 
+require src/arch/arm64/asm.f
 require src/arch/arm64/icode.f
 require src/os/linux-flags.f
 require src/arch/arm64/mnem.f
@@ -187,5 +188,10 @@ public
    7 LINUX-FLAGS:MMAP-KEPT MOVZ,  6 3 7 AND,
    [: 3 FLAG-BIT, ;] LINUX-FLAGS:MMAP-PAIRS
    3 6 0 ADDI, ;
+
+\ x0 = the x1-byte mapping at x0 resized to x2 bytes, perhaps moved; a failure
+\ jumps to fail with the mapping as it was. Clobbers x0, x3, x8 and x16.
+: OS-MREMAP ( label -- ) {: fail:label :}
+   3 MREMAP-MAYMOVE MOVZ,  NR-MREMAP SYS,  A64ASM:C-CS fail BCOND, ;
 ;package
 ;using

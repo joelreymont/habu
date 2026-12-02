@@ -31,7 +31,7 @@ using WCODE
 2 constant L-DIVISOR
 3 constant L-ACTUAL
 
-\ ---- map-anon and munmap
+\ ---- map-anon, munmap and mremap
 0 constant MEMORY-0
 
 \ log2 of WPROF:PAGE-BYTES.
@@ -57,6 +57,11 @@ using WCODE
 10 constant L-IOR
 11 constant L-PTR
 12 constant L-END
+\ mremap's locals past the allocator's: the run's address and the bytes it must
+\ hold, each an i64, then its pages before, an i32.
+13 constant L-BASE
+14 constant L-WANT
+15 constant L-HAD
 
 \ ---- env-match
 \ Past sp, each an i64: the entry, the query, its length and the index.
@@ -266,7 +271,7 @@ variable BUF-U
    OP-I64-STORE ;IN-PLACE, ;
 
 
-\ ---- map-anon and munmap
+\ ---- map-anon, munmap and mremap
 : BLOCK, ( -- )  OP-BLOCK B,  EMPTY-TYPE B, ;
 : LOOP, ( -- )  OP-LOOP B,  EMPTY-TYPE B, ;
 \ A branch to the label n blocks, loops or ifs out from here, 0 the innermost.
@@ -307,9 +312,9 @@ variable BUF-U
 : LIST-STEP, ( -- )
    L-CUR GET,  L-LINK SET,  L-CUR NODE-NEXT LD32,  L-CUR SET, ;
 
-\ map-anon's scan found cur with the pages: its run, but for a tail left free in
-\ place, is cleared and answered. The branch leaves the if, loop and two blocks.
-: FIT, ( -- )
+\ The first L-PAGES pages of cur's run leave the free list, cleared; the rest of
+\ the run stays free in place.
+: TAKE, ( -- )
    L-CUR NODE-PAGES LD32,  L-PAGES GET,  OP-I32-SUB B,  L-REST SET,
    L-REST GET,  OP-I32-EQZ B,  IF,
       L-LINK GET,  L-CUR NODE-NEXT LD32,  NODE-NEXT ST32,
@@ -320,18 +325,27 @@ variable BUF-U
       L-LINK GET,  L-REM GET,  NODE-NEXT ST32,
    OP-END B,
    L-CUR GET,  0 I32,  L-PAGES GET,  PAGE-SHIFT I32,  OP-I32-SHL B,
-   OP-MISC B,  MISC-MEMORY-FILL U32,  MEMORY-0 B,
+   OP-MISC B,  MISC-MEMORY-FILL U32,  MEMORY-0 B, ;
+
+\ map-anon's scan found cur with the pages: TAKE,'s pages are answered. The
+\ branch leaves the if, loop and two blocks.
+: FIT, ( -- )
+   TAKE,
    L-CUR GET,  OP-I64-EXTEND-I32-U B,  L-PTR SET,  0 I64,  L-IOR SET,
    3 BR, ;
+
+\ An i32, nonzero for L-BYTES outside 1 through 2^32.
+: BAD-BYTES, ( -- )
+   L-BYTES GET,  0 I64,  OP-I64-LE-S B,
+   L-BYTES GET,  WPROF:PAGES-MAX WPROF:PAGE-BYTES * I64,  OP-I64-GT-S B,
+   OP-I32-OR B, ;
 
 \ A run of L-PAGES pages holding L-BYTES in L-PTR, L-IOR 0, by first fit, else
 \ growth; a count outside 1 through 2^32 or a failed growth leaves L-IOR -1.
 : MAP-RUN, ( -- )
    -1 I64,  L-IOR SET,
    BLOCK,
-      L-BYTES GET,  0 I64,  OP-I64-LE-S B,
-      L-BYTES GET,  WPROF:PAGES-MAX WPROF:PAGE-BYTES * I64,  OP-I64-GT-S B,
-      OP-I32-OR B,  0 BR-IF,
+      BAD-BYTES,  0 BR-IF,
       L-BYTES GET,  PAGES-OF,  L-PAGES SET,
       LIST-HEAD,
       BLOCK,
@@ -383,16 +397,20 @@ variable BUF-U
       OP-END B,
    OP-END B, ;
 
-\ The run of L-BYTES bytes at L-PTR joins the free list, L-IOR 0; -1 for bytes
-\ outside 1 through 2^32, addr 0, or an addr that is not a page-aligned offset
-\ below 2^32.
+\ An i32, nonzero for L-BYTES outside 1 through 2^32, L-PTR 0, or an L-PTR that
+\ is not a page-aligned offset below 2^32.
+: BAD-RUN, ( -- )
+   L-BYTES GET,  1 I64,  OP-I64-SUB B,  L-PTR GET,  OP-I64-OR B,
+   OFFSET-BITS I64,  OP-I64-SHR-U B,
+   L-PTR GET,  WPROF:PAGE-BYTES 1- I64,  OP-I64-AND B,  OP-I64-OR B,
+   0 I64,  OP-I64-NE B,  L-PTR GET,  OP-I64-EQZ B,  OP-I32-OR B, ;
+
+\ The run of L-BYTES bytes at L-PTR joins the free list, L-IOR 0; -1 when
+\ BAD-RUN, rejects it.
 : UNMAP-RUN, ( -- )
    -1 I64,  L-IOR SET,
    BLOCK,
-      L-BYTES GET,  1 I64,  OP-I64-SUB B,  L-PTR GET,  OP-I64-OR B,
-      OFFSET-BITS I64,  OP-I64-SHR-U B,
-      L-PTR GET,  WPROF:PAGE-BYTES 1- I64,  OP-I64-AND B,  OP-I64-OR B,
-      0 I64,  OP-I64-NE B,  L-PTR GET,  OP-I64-EQZ B,  OP-I32-OR B,  0 BR-IF,
+      BAD-RUN,  0 BR-IF,
       L-BYTES GET,  PAGES-OF,  L-PAGES SET,
       L-PTR GET,  L-PAGES GET,  BYTES-OF,  OP-I64-ADD B,  L-END SET,
       LIST-HEAD,
@@ -413,6 +431,97 @@ variable BUF-U
    L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-PTR SET,
    L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-BYTES SET,
    UNMAP-RUN,
+   L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
+   1 POP-CELLS,  DONE, ;
+
+: REMAP-LOCALS, ( -- )  3 U32,  8 U32,  I32 B,  6 U32,  I64 B,  1 U32,  I32 B, ;
+
+\ The run of L-HAD pages at L-BASE keeps its first L-PAGES and frees the rest;
+\ L-IOR 0.
+: SHRINK-RUN, ( -- )
+   L-PAGES GET,  L-HAD GET,  OP-I32-NE B,  IF,
+      L-BASE GET,  L-PAGES GET,  BYTES-OF,  OP-I64-ADD B,  L-PTR SET,
+      L-HAD GET,  L-PAGES GET,  OP-I32-SUB B,  BYTES-OF,  L-BYTES SET,
+      UNMAP-RUN,
+   OP-END B,
+   0 I64,  L-IOR SET, ;
+
+\ The free run at L-END gives its first L-PAGES pages, or all of it with the rest
+\ grown when it ends memory; either branch leaves GROW-RUN,'s block.
+: FOLLOWING, ( -- )
+   LIST-HEAD,
+   BLOCK,
+      LOOP,
+         L-CUR GET,  OP-I32-EQZ B,  1 BR-IF,
+         L-CUR GET,  OP-I64-EXTEND-I32-U B,  L-END GET,  OP-I64-GE-S B,  1 BR-IF,
+         LIST-STEP,  0 BR,
+      OP-END B,
+   OP-END B,
+   L-CUR GET,  IF,
+      L-CUR GET,  OP-I64-EXTEND-I32-U B,  L-END GET,  OP-I64-EQ B,  IF,
+         L-CUR NODE-PAGES LD32,  L-PAGES GET,  OP-I32-GE-U B,  IF,
+            TAKE,  0 I64,  L-IOR SET,  3 BR,
+         OP-END B,
+         L-CUR RUN-END,  OP-MEMORY-SIZE B,  MEMORY-0 B,  BYTES-OF,  OP-I64-EQ B,  IF,
+            L-PAGES GET,  L-CUR NODE-PAGES LD32,  OP-I32-SUB B,
+            OP-MEMORY-GROW B,  MEMORY-0 B,  -1 I32,  OP-I32-NE B,  IF,
+               L-CUR NODE-PAGES LD32,  L-PAGES SET,
+               TAKE,  0 I64,  L-IOR SET,  4 BR,
+            OP-END B,
+         OP-END B,
+      OP-END B,
+   OP-END B, ;
+
+\ A run ending at memory's end grows memory by the missing pages. The branch,
+\ taken when memory grows, leaves both ifs and GROW-RUN,'s block.
+: AT-END, ( -- )
+   L-END GET,  OP-MEMORY-SIZE B,  MEMORY-0 B,  BYTES-OF,  OP-I64-EQ B,  IF,
+      L-PAGES GET,  OP-MEMORY-GROW B,  MEMORY-0 B,  -1 I32,  OP-I32-NE B,  IF,
+         0 I64,  L-IOR SET,  2 BR,
+      OP-END B,
+   OP-END B, ;
+
+\ The run moves to MAP-RUN,'s run of L-WANT bytes with its L-HAD pages copied,
+\ and its old pages are freed; a failed map leaves the block with L-IOR -1.
+: MOVE-RUN, ( -- )
+   L-WANT GET,  L-BYTES SET,  MAP-RUN,
+   L-IOR GET,  OP-I32-WRAP-I64 B,  0 BR-IF,
+   L-PTR GET,  OP-I32-WRAP-I64 B,  L-BASE GET,  OP-I32-WRAP-I64 B,
+   L-HAD GET,  PAGE-SHIFT I32,  OP-I32-SHL B,
+   OP-MISC B,  MISC-MEMORY-COPY U32,  MEMORY-0 B,  MEMORY-0 B,
+   L-BASE GET,  L-PTR GET,  L-BASE SET,  L-PTR SET,
+   L-HAD GET,  BYTES-OF,  L-BYTES SET,
+   UNMAP-RUN, ;
+
+\ The run of L-HAD pages at L-BASE grows to L-PAGES: in place from a free run
+\ after it or from memory's end, else by a move.
+: GROW-RUN, ( -- )
+   L-PAGES GET,  L-HAD GET,  OP-I32-SUB B,  L-PAGES SET,
+   L-BASE GET,  L-HAD GET,  BYTES-OF,  OP-I64-ADD B,  L-END SET,
+   BLOCK,
+      FOLLOWING,  AT-END,  MOVE-RUN,
+   OP-END B, ;
+
+\ mremap ( addr old-bytes new-bytes -- addr ior ): the run resized; addr -1 and no
+\ change for a run munmap rejects, bytes outside 1 through 2^32 or no memory.
+: REMAP-BODY ( -- )
+   REMAP-LOCALS,  0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  L-BASE SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-BYTES SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-WANT SET,
+   -1 I64,  L-IOR SET,
+   BLOCK,
+      L-BYTES GET,  PAGES-OF,  L-HAD SET,
+      L-BASE GET,  L-PTR SET,  BAD-RUN,
+      L-WANT GET,  L-BYTES SET,  BAD-BYTES,  OP-I32-OR B,  0 BR-IF,
+      L-WANT GET,  PAGES-OF,  L-PAGES SET,
+      L-PAGES GET,  L-HAD GET,  OP-I32-GT-U B,  IF,
+         GROW-RUN,
+      OP-ELSE B,
+         SHRINK-RUN,
+      OP-END B,
+   OP-END B,
+   L-SP GET,  L-BASE GET,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
    L-SP GET,  L-IOR GET,  OP-I64-STORE ALIGN-64 1 SCELL MEM,
    1 POP-CELLS,  DONE, ;
 
@@ -763,9 +872,10 @@ public
    name s" fabs" STR:=CI if OP-F64-ABS FSIGN-BODY BODY$ true exit then
    name s" s>f" STR:=CI if S>F-BODY BODY$ true exit then
    name s" f>s" STR:=CI if F>S-BODY BODY$ true exit then
-   \ ---- map-anon and munmap
+   \ ---- map-anon, munmap and mremap
    name s" map-anon" STR:=CI if MAP-BODY BODY$ true exit then
    name s" munmap" STR:=CI if UNMAP-BODY BODY$ true exit then
+   name s" mremap" STR:=CI if REMAP-BODY BODY$ true exit then
    \ ---- env-match
    name s" env-match" STR:=CI if ENV-MATCH-BODY BODY$ true exit then
    \ ---- throw, die and execute

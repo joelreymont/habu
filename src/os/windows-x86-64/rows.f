@@ -111,6 +111,7 @@ public
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
+   s" mremap" [: MREMAP-ROW ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM ;
 
 private

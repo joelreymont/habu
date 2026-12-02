@@ -132,6 +132,76 @@ public
    q p SAME .
    q 65536 munmap . ;
 
+private
+
+\ A page grows into the first page of the three-page free run after it, cleared
+\ of the run's node; the next page maps the first of the two pages left.
+: FOLLOWED ( -- )
+   65536 map-anon . {: p:^ :}
+   196608 map-anon . {: q:^ :}
+   5 p byte-view c!
+   q 196608 munmap .
+   p 65536 131072 mremap .  p SAME .
+   p byte-view c@ .
+   p byte-view 65544 + c@ .
+   65536 map-anon . {: r:^ :}
+   r byte-view p byte-view - . ;
+
+\ A page grows to three through the free page after it, which ends memory, and one
+\ page grown: it stays, the free page's node cleared, and no free run is left.
+: SHORT ( -- )
+   65536 map-anon . {: p:^ :}
+   65536 map-anon . {: q:^ :}
+   5 p byte-view c!
+   q 65536 munmap .
+   p 65536 196608 mremap .  p SAME .
+   p byte-view c@ .
+   p byte-view 65544 + c@ .
+   6 p byte-view 196607 + c!  p byte-view 196607 + c@ .
+   65536 map-anon . {: r:^ :}
+   r byte-view p byte-view - . ;
+
+\ A page with a mapped page after it moves to grow, its last byte copied, and
+\ its old page maps back.
+: MOVED ( -- )
+   65536 map-anon . {: p:^ :}
+   65536 map-anon . drop
+   9 p byte-view 65535 + c!
+   p 65536 131072 mremap . {: m:^ :}
+   m p SAME .
+   m byte-view 65535 + c@ .
+   65536 map-anon . {: r:^ :}
+   r p SAME . ;
+
+\ Three pages shrunk to 100 bytes keep their first page and its byte; the next
+\ page takes the freed tail.
+: SHRUNK ( -- )
+   196608 map-anon . {: p:^ :}
+   3 p byte-view c!
+   p 196608 100 mremap .  p SAME .
+   p byte-view c@ .
+   65536 map-anon . {: q:^ :}
+   q byte-view p byte-view - . ;
+
+\ Sizes 0, -65536 and 2^32 (no growth at memory's end or move holds it) answer
+\ the page and -1; it keeps its byte, and the next page maps past it.
+: UNRESIZED ( -- )
+   65536 map-anon . {: p:^ :}
+   7 p byte-view c!
+   p 65536 0 mremap .  p SAME .
+   p 65536 -65536 mremap .  p SAME .
+   p 65536 $100000000 mremap .  p SAME .
+   p byte-view c@ .
+   65536 map-anon . {: q:^ :}
+   q byte-view p byte-view - . ;
+
+public
+
+\ The resize cases, ordered so each leaves no free run or one free page ending
+\ memory that the next case's first page takes.
+: REMAP ( -- )
+   FOLLOWED SHORT MOVED SHRUNK UNRESIZED ;
+
 false [if] \ off until dot habu-add-the-checks-a49d054d
 : PAST-CAP ( -- )  104 BYTES drop ;
 : AT-CAP ( -- )  70000 BYTES drop ;

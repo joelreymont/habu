@@ -157,6 +157,21 @@ TYPED-VARIABLE DB-RUN PROP:config
    DB-MODEL-P @
    DB-MOST cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
+\ A resize keeps the first min(old, new) bytes; a new size not above zero
+\ answers the address and -1 and leaves the mapping as it was.
+: MREMAP-ROWS ( -- )
+   $10000 map-anon 0 T= {: p:^u8 :}
+   7 p c!  9 p $FFFF + c!
+   p $10000 $200000 mremap 0 T= {: q:^u8 :}
+   q c@ 7 T=  q $FFFF + c@ 9 T=  q $1FFFFF + c@ 0 T=
+   5 q $1FFFFF + c!
+   q $200000 $10000 mremap 0 T= {: r:^u8 :}
+   r c@ 7 T=  r $FFFF + c@ 9 T=
+   r $10000 0 mremap -1 T= r = TTRUE
+   r $10000 -1 mremap -1 T= r = TTRUE
+   r c@ 7 T=  r $FFFF + c@ 9 T=
+   r $10000 munmap 0 T= ;
+
 : RUN ( -- )
    T-RESET
    0 map-anon nip 0< TTRUE
@@ -189,6 +204,7 @@ TYPED-VARIABLE DB-RUN PROP:config
    ADDRS-RELEASE
    BYTE-ROWS
    DB-PROPERTY
+   MREMAP-ROWS
    WIDE-ROWS
    T-REPORT ;
 

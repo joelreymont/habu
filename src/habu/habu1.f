@@ -1861,6 +1861,19 @@ private
    1 G-POP  0 G-POP
    NR-MUNMAP SYS,  SYS-PUSH ;
 
+\ A new size not above zero, or a resize the system rejects, leaves the mapping
+\ as it was and answers its address and -1.
+: BMREMAP ( -- )                   \ ( addr old new -- addr' 0|addr -1 )
+   LBL {: failed:label :}
+   LBL {: done:label :}
+   2 G-POP  1 G-POP  0 G-POP
+   9 0 0 ADDI,
+   2 0 CMPI,  C-LE failed BCOND,
+   failed OS-MREMAP
+   1 0 MOVZ,  done B,
+   failed LBL,  0 9 0 ADDI,  1 0 MOVN,
+   done LBL,  0 G-PUSH  1 G-PUSH ;
+
 \ ( entry query -- n ): the value's offset when the entry starts with the
 \ query's bytes and `=` follows them, else -1.
 : BENVMATCH ( -- )
@@ -3979,6 +3992,7 @@ package ENGINE-EMIT
    s" map-anon" ['] BMAPANON FPRIM
    s" mmap" ['] BMMAP FPRIM
    s" munmap" ['] BMUNMAP FPRIM
+   s" mremap" ['] BMREMAP FPRIM
    s" env-match" ['] BENVMATCH FPRIM-L
    s" ffi-call" ['] BFFI-CALL FPRIM
    s" ffi-call-n" ['] BFFI-CALL FPRIM

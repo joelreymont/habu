@@ -738,6 +738,19 @@ private
 \ ( addr len -- 0|-1 ).
 : MUNMAP-ROW ( -- )  RSI POP, RDI POP,  UNMAP, SYS-PUSH ;
 
+\ ( addr old-bytes new-bytes -- addr' ior ): addr and -1, the mapping as it
+\ was, for a new length that is not positive or a remapping that fails.
+: MREMAP-ROW ( -- )
+   X64CODE:LBL X64CODE:LBL {: failed:label done:label :}
+   RDX POP,  RSI POP,  RDI POP,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-LE failed JCC,
+   REMAP,  C-B failed JCC,
+   RCX ZERO-REG,  done JMP,
+   failed X64CODE:LBL,
+   RAX RDI ASM-SINK ENC-MOV-RR  RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   done X64CODE:LBL,
+   0 G-PUSH  1 G-PUSH ;
+
 \ RAX receives the named import's address from this run's GOT; it enters as the
 \ text address RBASE-CELL holds. The image's header names the read-write
 \ tail's address.
