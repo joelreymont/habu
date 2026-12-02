@@ -19,6 +19,7 @@ EXPORT TFAM:TFAM-PRODUCT?
 EXPORT TFAM:PF-NAME$
 EXPORT TFAM:SUMV-PAY-FIELD
 EXPORT TFAM:SUMV-PAY-N
+EXPORT TFAM:SPLIT-NAME
 
 \ RQM: the text cannot say the effect, so REC-SIG does not record it; set where the
 \ text writes `?` and where it meets a type or row no signature spells.
@@ -150,10 +151,29 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 : RSTR ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ EMIT1 1 + REPEAT drop ;
 
-\ RFOLD emits the case-folded spelling, as diagnostics name identifiers: a
-\ declaring-package name and a declared effect arrive as the source typed them.
+\ A diagnostic prints a package in lower case: packages compare ignoring case.
 : RFOLD ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ STR:ASCII-LOWER EMIT1 1 + REPEAT drop ;
+
+: RDECL-TOKEN ( str -- )
+   {: t:str :}
+   t SPLIT-NAME {: pk:str tail:str ok:bool :}
+   ok 0= pk STR:LEN 0 = or IF t RSTR EXIT THEN
+   t CT-FIND 0 <> IF t RSTR EXIT THEN
+   t VREC-FIND nip IF t RSTR EXIT THEN
+   pk RFOLD 58 EMIT1 tail RSTR ;
+
+: RDECL-CUT ( str n n -- n )
+   {: s:str run:n i:n :}
+   s STR:DATA i + c@ {: c:n :}
+   c 32 <=  c 94 = or  c SIG-DELIM-CHAR? or 0= IF run EXIT THEN
+   s STR:DATA run + i run - >str RDECL-TOKEN  c EMIT1  i 1 + ;
+
+\ A family's package prints folded, as FAM-QNAME-REND prints it; a linear or
+\ value-record name holding `:` is one exact type name and prints as written.
+: RDECLARED ( str -- ) {: s:str :}
+   0 0 BEGIN dup s STR:LEN < WHILE tuck s -rot RDECL-CUT swap 1 + REPEAT
+   drop dup s STR:DATA + swap s STR:LEN swap - >str RDECL-TOKEN ;
 
 : CON-OUT ( n -- ) {: p:n :}
    p 2 = IF 102 EMIT1 ELSE
@@ -2267,7 +2287,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    k RF-MISMATCH =  k RF-RETURN = or  k RF-NP = or  REJECTION-UNCHECKABLE? or
    k RF-REASON =  DEXP @ 0 <>  MDIAG @ MD-UNDERFLOW = or  and  or ;
 : EFFECT-NOTES ( -- )
-   s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE RFOLD
+   s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE RDECLARED
    s" inferred" REJECTION:NOTE
    MDIAG @ MD-TAIL-ESCAPE = IF TCAP-INF$ SIG-RTRIM EMIT-STR EXIT THEN
    DECLARABLE ;
