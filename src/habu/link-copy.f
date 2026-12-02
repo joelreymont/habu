@@ -500,7 +500,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 \ An ELF image's page, the largest its machine's kernels have: a move of the
 \ stored region replaces no kernel page of another region on any of them.
-: PAGE-BYTES ( -- n ) NATIVE:X64? ELF:PAGE-BYTES ;
+: PAGE-BYTES ( -- n ) TARGET @ RTARGET:ARCH@ ELF:PAGE-BYTES ;
 
 \ Image offset n rounded up to a region's start: in an ELF image a page, so no
 \ page holds bytes of two regions; in any other a cell.

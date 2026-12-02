@@ -1,4 +1,4 @@
-\ import-names.f - an image's imports, which a target writer's BUILD-IMAGE is
+\ import-names.f - an image's imports, which a target's image writer is
 \ given: the C names its GOT binds, in row order, each ending in a NUL.
 
 package IMPORT-NAMES

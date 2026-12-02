@@ -34,14 +34,14 @@
 \ below keeps from reading bare; it closes before this file ends.
 
 require src/core/exit-status.f
-require src/arch/arm64/icode.f
+require src/compiler/target.f
+require src/habu/layout.f
 require src/os/fixed-layout.f
 require src/os/image-bytes.f
 require src/os/import-names.f
 require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/string.f
-using A64ICODE
 using IMAGE-BYTES
 using FIXED-LAYOUT   \ the guard
 package ELF
@@ -70,9 +70,23 @@ $B7 constant EM-AARCH64
 variable VMBASE
 $C0 constant ELF-DYNAMIC-SZ
 $190 constant ELF-INTERP-OFF
-TYPED-VARIABLE X64 bool
+TYPED-VARIABLE ARCH CTARGET:arch
+
+\ The writer holds ELF's numbers for two architectures; any other stops it.
+: NO-MACHINE ( -- )
+   s" elf: no ELF machine for the architecture" EXIT-STATUS:IMAGE die ;
+
+\ The loader the architecture's programs name.
 : INTERPRETER$ ( -- str )
-   X64 @ if s" /lib64/ld-linux-x86-64.so.2" else s" /lib/ld-linux-aarch64.so.1" then ;
+   ARCH @ MATCH CTARGET:arch
+      aarch64 OF s" /lib/ld-linux-aarch64.so.1" ENDOF
+      x86-64 OF s" /lib64/ld-linux-x86-64.so.2" ENDOF
+      ptx OF NO-MACHINE ENDOF
+      a32 OF NO-MACHINE ENDOF
+      thumb2 OF NO-MACHINE ENDOF
+      c66x OF NO-MACHINE ENDOF
+      wasm OF NO-MACHINE ENDOF
+   ;MATCH ;
 : ELF-INTERP-SZ ( -- n ) INTERPRETER$ STR:LEN 1+ ;
 $1B0 constant ELF-HASH-OFF
 24 constant ELF-SYM-SZ
@@ -92,6 +106,18 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 21 constant DT-DEBUG
 8 constant DF-BIND-NOW
 
+\ The architecture's e_machine and GOT relocation type.
+: MACHINE ( -- n n )
+   ARCH @ MATCH CTARGET:arch
+      aarch64 OF EM-AARCH64 ELF-R-AARCH64-GLOB-DAT ENDOF
+      x86-64 OF EM-X86-64 ELF-R-X86-64-GLOB-DAT ENDOF
+      ptx OF NO-MACHINE ENDOF
+      a32 OF NO-MACHINE ENDOF
+      thumb2 OF NO-MACHINE ENDOF
+      c66x OF NO-MACHINE ENDOF
+      wasm OF NO-MACHINE ENDOF
+   ;MATCH ;
+
 \ The GOT follows the dynamic section and ends the read-write tail.
 ELF-DYNAMIC-SZ constant ELF-GOT-OFF
 
@@ -99,7 +125,16 @@ public
 \ The bytes a load's address and file offset agree modulo, and an engine's
 \ carried DATA pages hold: the base page of an x86-64 kernel, the largest one
 \ of an ARM64 kernel.
-: PAGE-BYTES ( bool -- n ) if $1000 else PROT-PAGE-MAX then ;
+: PAGE-BYTES ( CTARGET:arch -- n )
+   MATCH CTARGET:arch
+      aarch64 OF PROT-PAGE-MAX ENDOF
+      x86-64 OF $1000 ENDOF
+      ptx OF NO-MACHINE ENDOF
+      a32 OF NO-MACHINE ENDOF
+      thumb2 OF NO-MACHINE ENDOF
+      c66x OF NO-MACHINE ENDOF
+      wasm OF NO-MACHINE ENDOF
+   ;MATCH ;
 
 \ The libc symbols the loader binds into the GOT of the tree's kernel, in slot
 \ order, by C name; the kernel object carries them to the link.
@@ -143,7 +178,7 @@ public
 variable CODELEN
 
 \ The file offset of a carrier that follows code of n bytes and a GOT binding
-\ the import names given, unpadded. It sets the names BUILD-IMAGE sets.
+\ the import names given, unpadded. It sets the names BUILD sets.
 : CARRIER-OFF ( n str -- n )
    IMPORT-NAMES:SPAN!
    FIXED-LAYOUT:CODE-OFF + ELF-ALIGN8 ELF-RW-SZ + ;
@@ -153,18 +188,11 @@ PTR-VARIABLE CARRIER-A
 variable CARRIER-N
 variable CARRIER-BASE                \ the address of the carrier's first byte
 
-: ELF-PAGE ( -- n ) X64 @ PAGE-BYTES ;
+: ELF-PAGE ( -- n ) ARCH @ PAGE-BYTES ;
 
 : ELF-PAGE-UP ( n -- n ) ELF-PAGE 1- + ELF-PAGE negate and ;
 
-: ASM-CODELEN! ( -- )
-   ASM-LEN CODELEN ! CODE TEXT ! ;
-
 public
-: ASM-CODE ( -- asm )
-   ASM-CODELEN!
-   ASM-PHASE ;
-
 : TEXTSZ ( -- n )  FIXED-LAYOUT:CODE-OFF CODELEN @ + ;
 
 private
@@ -197,7 +225,7 @@ private
 : ELF-HDR, ( -- )
    ELF-IDENT
    ET-EXEC IMG-M16
-   X64 @ if EM-X86-64 else EM-AARCH64 then IMG-M16
+   MACHINE drop IMG-M16
    EV-CURRENT IMG-M32
    VMBASE @ FIXED-LAYOUT:CODE-OFF + IMG-M64
    ELF-HDR-SZ IMG-M64
@@ -284,7 +312,7 @@ private
    LIBC$ M-BYTES 0 IMG-M8 ;
 
 : ELF-R-INFO ( n -- n )
-   32 lshift X64 @ if ELF-R-X86-64-GLOB-DAT else ELF-R-AARCH64-GLOB-DAT then or ;
+   32 lshift MACHINE nip or ;
 
 : ELF-RELA, ( -- )
    ELF-RELA-OFF M-OFF M-PAD-OFF
@@ -355,24 +383,16 @@ private
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A ! CARRIER-BASE ! ;
 
 public
-\ The program as an ELF file whose code maps at the first address, its GOT
-\ binding the import names given and its carrier, whose first byte loads at
-\ the second address, holding the bytes given last.
-: BUILD-IMAGE ( asm n str n str -- img )
-   CARRIER!
-   IMPORT-NAMES:SPAN!
-   false X64 ! ASM-CODELEN!
-   FIXED-LAYOUT:CODE-OFF - VMBASE !
-   ASM-DROP
-   BUILD-ELF
-   IMG-PHASE ;
-
-\ The same ELF layout, with the x86-64 loader and relocation number.
-: BUILD-X64 ( str n str n str -- img )
+\ The program as an ELF file for the architecture given last: the code given
+\ first maps at the first address, its GOT binds the import names given and
+\ its carrier, whose first byte loads at the second address, holds the bytes
+\ given before the architecture.
+: BUILD ( str n str n str CTARGET:arch -- img )
+   ARCH !
    CARRIER!
    IMPORT-NAMES:SPAN!
    FIXED-LAYOUT:CODE-OFF - VMBASE !
-   dup STR:LEN CODELEN ! STR:DATA TEXT ! true X64 !
+   dup STR:LEN CODELEN ! STR:DATA TEXT !
    BUILD-ELF IMG-PHASE ;
 
 private
@@ -606,5 +626,4 @@ public
 
 ;package
 ;using   \ FIXED-LAYOUT
-;using
 ;using

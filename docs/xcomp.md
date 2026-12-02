@@ -459,7 +459,8 @@ enforce the order; the target image file implements the format, and
 - macOS writes Mach-O and signs it (`src/os/macos/macho.f`).
 - Linux writes ELF64 whose executable `PT_LOAD` is read+execute and not write;
   both Linux seams write the same header kinds and dynamic tags, and the
-  architecture owns `e_machine`, the interpreter and the GOT relocation type.
+  writer gives each architecture its `e_machine`, interpreter, GOT relocation
+  type and page (`src/os/linux/elf.f`).
 - Windows x64 writes a PE32+ program at a fixed base and signs nothing
   (`src/os/windows/pe.f`).
 
