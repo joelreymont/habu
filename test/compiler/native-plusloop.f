@@ -1,91 +1,82 @@
-\ The counted loop with a step. Forth 2012 6.1.0140: the loop ends
-\ when the index crosses the boundary between limit-1 and limit in the step's
-\ direction; with old = index - limit and next = index' - limit that is ((old
-\ xor next) and (old xor step)) < 0. A bare sign change also fires when the
-\ index wraps at the boundary opposite the limit, which must keep looping.
-\ Expected counts are the standard's tables (gd2, gd7, gd8) plus that boundary.
+\ The counted loops against a model of their rule. `+loop`
+\ ends when the index crosses the boundary between limit-1
+\ and limit in the step's direction (Forth 2012 6.1.0140);
+\ `loop` steps while index < limit, signed, unlike the
+\ standard's; `do` takes its first turn, `?do … loop` enters
+\ while start < limit and `?do … +loop` skips equal bounds
+\ only. The model reads the crossing off unsigned offsets
+\ from the limit: a step up crosses when the offset wraps
+\ past zero, a step down when the offset was below the
+\ step's size.
+\ TRIP-OK? draws bounds and a step for each opener and
+\ closer, start often on the boundary opposite the limit,
+\ and compares the turns, the count the loop carries on the
+\ stack, and the first and last index with the model's, up
+\ to TRIP-CAP turns. NEST-OK? draws nests 1 to 4 deep of
+\ literal bounds whose turns record i and j, add one to a
+\ count the nest carries on the stack, and may leave, unloop
+\ and exit, or throw; it compiles each as source and
+\ compares the record, the count, the code and the caller's
+\ own index with the model's.
 require src/lib/test/assert.f
+require src/lib/fmt.f
+require src/lib/property.f
+require test/t0-spelling.f
 
 package NPL-FIXTURE
 public
 
-$8000000000000000 constant MIN-INT
-$7FFFFFFFFFFFFFFF constant MAX-INT
--1 constant MAX-UINT
-MAX-INT constant MID-UINT
-MIN-INT constant MID-UINT+1
+300 constant TRIP-CAP
+200 constant REC-CAP
+6999 constant CAP-CODE  \ REC's throw past REC-CAP records
 
-8 constant VISITED-CAP
-create VISITED VISITED-CAP cells allot
-variable ITERATIONS
-variable INCREMENT
+variable TURNS
+variable FIRST-I
+variable LAST-I
 
-: VISIT ( n -- )
-   ITERATIONS @ VISITED-CAP < if ITERATIONS @ cells VISITED + ! else drop then
-   1 ITERATIONS +! ;
+\ Records a turn's index; true at TRIP-CAP turns.
+: TURN ( n -- bool ) {: x:n :}
+   TURNS @ 0= if x FIRST-I ! then
+   x LAST-I !
+   TURNS @ 1+ TURNS !
+   TURNS @ TRIP-CAP = ;
 
-: VISITED@ ( n -- n )
-   cells VISITED + @ ;
+\ Each trip answers the turns it counted on the stack.
+: LOOP-TRIP ( n n -- n ) {: lim:n st:n :}
+   0 lim st do 1+ i TURN if leave then loop ;
+: QLOOP-TRIP ( n n -- n ) {: lim:n st:n :}
+   0 lim st ?do 1+ i TURN if leave then loop ;
+: PLUS-TRIP ( n n n -- n ) {: lim:n st:n step:n :}
+   0 lim st do 1+ i TURN if leave then step +loop ;
+: QPLUS-TRIP ( n n n -- n ) {: lim:n st:n step:n :}
+   0 lim st ?do 1+ i TURN if leave then step +loop ;
 
-\ Forth 2012 gd2: every index a -1 step visits.
-: GD2 ( n n -- n ) {: lim:n st:n :}
-   0 ITERATIONS !
-   lim st do i VISIT -1 +loop
-   ITERATIONS @ ;
-
-\ Forth 2012 gd7: a dynamic step read from a variable, released by leave after six turns.
-: GD7 ( n n n -- n ) {: lim:n st:n inc:n :}
-   inc INCREMENT !
-   0 ITERATIONS !
-   lim st do
-      i VISIT
-      ITERATIONS @ 6 = if leave then
-      INCREMENT @
-   +loop
-   ITERATIONS @ ;
-
-\ Forth 2012 gd8: large increments that wrap the index around the whole circle.
-: GD8 ( n n n n -- n ) {: acc:n lim:n st:n bump:n :}
-   bump INCREMENT !
-   acc lim st do 1 + INCREMENT @ +loop ;
-
-\ The boundary opposite the limit: the index wraps there and the loop must go on.
-: OPPOSITE-UP ( -- n )
-   0 0 MAX-INT do 1 + dup 2 = if leave then 1 +loop ;
-: OPPOSITE-DOWN ( -- n )
-   0 0 MIN-INT do 1 + dup 2 = if leave then -1 +loop ;
-: TWO-DOWN-TO-MIN ( -- n )
-   0 MIN-INT MIN-INT 1+ do 1 + -1 +loop ;
-
-\ Constant, negative and per-turn steps, and the sum of the indices they visit.
-: TURNS ( n n n -- n ) {: lim:n st:n step:n :}
-   0 lim st do 1 + step +loop ;
-: QTURNS ( n n n -- n ) {: lim:n st:n step:n :}
-   0 lim st ?do 1 + step +loop ;
-: SUM ( n n n -- n ) {: lim:n st:n step:n :}
-   0 lim st do i + step +loop ;
+\ A step computed from the index each turn.
 : DOUBLING ( n -- n ) {: lim:n :}
    0 lim 0 do 1 + i 1+ +loop ;
 
-\ Two step loops nested, the inner one reading both indices.
-: NEST ( n n -- n ) {: a:n b:n :}
-   0 a 0 do b 0 do j 10 * i + + 2 +loop 3 +loop ;
+\ A nest's record, how many cells and their hash, then the
+\ code NPL-CATCH-k caught, the count the nest answered and
+\ NPL-CATCH-k's own index.
+variable RECS
+variable HASH
+variable CODE
+variable COUNT
+variable OUTER
+
+: REC ( n -- ) {: x:n :}
+   RECS @ REC-CAP >= if CAP-CODE throw then
+   RECS @ 1+ RECS !
+   HASH @ 31 * x + HASH ! ;
+
+: CODE! ( n -- ) CODE ! ;
+: COUNT! ( n -- ) COUNT ! ;
+: OUTER! ( n -- ) OUTER ! ;
 
 \ An inner loop a throw unwinds between two reads of the outer index.
 : INNER ( -- ) 20 10 do i 12 = if 5 throw then loop ;
 : UNWOUND ( -- n )
    0 3 0 do i + ['] INNER catch drop i 10 * + loop ;
-
-\ A counting-down `?do ... +loop` inside a `?do ... loop` and the other way
-\ round: each opener's entry test is its own closer's.
-: QNEST-DOWN ( -- n )
-   0 ITERATIONS !
-   2 0 ?do 0 3 ?do j 10 * i + VISIT -1 +loop loop
-   ITERATIONS @ ;
-: QNEST-UP ( -- n )
-   0 ITERATIONS !
-   0 3 ?do 2 0 ?do j 10 * i + VISIT loop -1 +loop
-   ITERATIONS @ ;
 
 \ Twenty-four step loops nested, two turns each, so the body runs 2^24 times.
 \ Every level's frame is live across the update in the body and the pool cannot
@@ -95,23 +86,15 @@ variable INCREMENT
 \ evicted before it at every position. The frame passes 4095 bytes, past one
 \ add/sub immediate, so its reservation takes the two-word form.
 : DEEP ( -- n )
-   0 ITERATIONS !
+   0 TURNS !
    2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do
    2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do
    2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do 2 0 ?do
-   1 ITERATIONS +!
+   1 TURNS +!
    1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop
    1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop
    1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop 1 +loop
-   ITERATIONS @ ;
-
-\ Frame discharge: leave, unloop before exit, and a body that never returns.
-: EARLY ( n -- n ) {: lim:n :}
-   0 lim 0 do 1 + i 6 >= if leave then 2 +loop ;
-: DISCHARGED ( n -- n ) {: lim:n :}
-   0 lim 0 do 1 + i 4 = if unloop exit then 2 +loop ;
-: DEAD ( -- )
-   10 0 do 5 throw +loop ;
+   TURNS @ ;
 
 16 constant STRIDE-BYTES
 create STRIDE-BUF STRIDE-BYTES allot
@@ -128,103 +111,283 @@ create STRIDE-BUF STRIDE-BYTES allot
 package NPL-TEST
 private
 
-: VISITED-IS ( n n -- ) {: idx:n want:n :}
-   idx NPL-FIXTURE:VISITED@ want T= ;
+$8000000000000000 constant MIN-N
+500 constant TRIP-CASES
+300 constant NEST-CASES
+4 constant MOST-LEVELS
+1 constant EXITED  \ MODEL-LEVEL's answer after an exit
+7000 constant THROW-BASE  \ level l throws THROW-BASE + l
 
-: GD2-CASE ( -- )
-   s" a -1 step visits every index down to the limit" T-LABEL
-   1 4 NPL-FIXTURE:GD2 4 T=
-   0 4 VISITED-IS  1 3 VISITED-IS  2 2 VISITED-IS  3 1 VISITED-IS
-   -1 2 NPL-FIXTURE:GD2 4 T=
-   0 2 VISITED-IS  1 1 VISITED-IS  2 0 VISITED-IS  3 -1 VISITED-IS
-   NPL-FIXTURE:MID-UINT NPL-FIXTURE:MID-UINT+1 NPL-FIXTURE:GD2 2 T=
-   0 NPL-FIXTURE:MID-UINT+1 VISITED-IS  1 NPL-FIXTURE:MID-UINT VISITED-IS ;
+\ A kind is a bit set: 1 for `?do`, 2 for `+loop`.
+1 constant K-QDO
+2 constant K-PLUS
 
-: GD7-ROW ( n n n n -- ) {: lim:n st:n inc:n want:n :}
-   lim st inc NPL-FIXTURE:GD7 want T= ;
+TYPED-VARIABLE TRIP-RUN PROP:config
+TYPED-VARIABLE NEST-RUN PROP:config
 
-: GD7-CASE ( -- )
-   s" the standard's dynamic-step table, including zero steps and equal bounds" T-LABEL
-   4 4 -1 1 GD7-ROW  0 4 VISITED-IS
-   1 4 -1 4 GD7-ROW  3 1 VISITED-IS
-   4 1 -1 6 GD7-ROW  5 -4 VISITED-IS
-   4 1 0 6 GD7-ROW   5 1 VISITED-IS
-   0 0 0 6 GD7-ROW   5 0 VISITED-IS
-   1 4 0 6 GD7-ROW   5 4 VISITED-IS
-   1 4 1 6 GD7-ROW   5 9 VISITED-IS
-   4 1 1 3 GD7-ROW   2 3 VISITED-IS
-   4 4 1 6 GD7-ROW   5 9 VISITED-IS
-   2 -1 -1 6 GD7-ROW 5 -6 VISITED-IS
-   -1 2 -1 4 GD7-ROW 3 -1 VISITED-IS
-   2 -1 0 6 GD7-ROW  5 -1 VISITED-IS
-   -1 2 0 6 GD7-ROW  5 2 VISITED-IS
-   -1 2 1 6 GD7-ROW  5 7 VISITED-IS
-   2 -1 1 3 GD7-ROW  2 1 VISITED-IS
-   -20 30 -10 6 GD7-ROW  5 -20 VISITED-IS
-   -20 31 -10 6 GD7-ROW  5 -19 VISITED-IS
-   -20 29 -10 5 GD7-ROW  4 -11 VISITED-IS ;
+: U< ( n n -- bool ) {: a:n b:n :}
+   a MIN-N xor  b MIN-N xor  < ;
 
-: GD8-CASE ( -- )
-   s" the standard's large increments run the whole circle in 256 turns" T-LABEL
-   NPL-FIXTURE:MAX-UINT 8 rshift 1+ {: ustep:n :}
-   NPL-FIXTURE:MAX-INT 7 rshift 1+ {: step:n :}
-   0 NPL-FIXTURE:MAX-UINT 0 ustep NPL-FIXTURE:GD8 256 T=
-   0 0 NPL-FIXTURE:MAX-UINT ustep negate NPL-FIXTURE:GD8 256 T=
-   0 NPL-FIXTURE:MAX-INT NPL-FIXTURE:MIN-INT step NPL-FIXTURE:GD8 256 T=
-   0 NPL-FIXTURE:MIN-INT NPL-FIXTURE:MAX-INT step negate NPL-FIXTURE:GD8 256 T= ;
+: ENTERS? ( n n n -- bool ) {: kind:n lim:n st:n :}
+   kind K-QDO and 0= if true exit then
+   kind K-PLUS and 0<> if st lim <> exit then
+   st lim < ;
 
-: OPPOSITE-CASE ( -- )
-   s" wrapping at the boundary opposite the limit is not termination" T-LABEL
-   NPL-FIXTURE:OPPOSITE-UP 2 T=
-   NPL-FIXTURE:OPPOSITE-DOWN 2 T=
-   s" stepping down onto the minimum crosses the limit only on the second turn" T-LABEL
-   NPL-FIXTURE:TWO-DOWN-TO-MIN 2 T= ;
+\ The index after a turn, and whether the loop takes
+\ another.
+: ADVANCE ( n n n n -- n bool )
+   {: kind:n idx:n lim:n step:n :}
+   kind K-PLUS and 0= if idx 1+ dup lim < exit then
+   idx lim - {: x:n :}
+   idx step +
+   step 0< if x step negate U< 0= exit then
+   x step + x U< 0= ;
 
-: STEP-CASE ( -- )
-   s" constant steps land on, before and past the limit" T-LABEL
-   10 0 4 NPL-FIXTURE:TURNS 3 T=   10 0 4 NPL-FIXTURE:SUM 12 T=
-   10 0 3 NPL-FIXTURE:TURNS 4 T=   10 0 3 NPL-FIXTURE:SUM 18 T=
-   5 0 5 NPL-FIXTURE:TURNS 1 T=
-   4 0 4 NPL-FIXTURE:TURNS 1 T=
-   4 0 3 NPL-FIXTURE:TURNS 2 T=    4 0 3 NPL-FIXTURE:SUM 3 T=
-   3 0 7 NPL-FIXTURE:TURNS 1 T=
-   s" negative steps count down through the limit" T-LABEL
-   0 10 -1 NPL-FIXTURE:TURNS 11 T=  0 10 -1 NPL-FIXTURE:SUM 55 T=
-   0 10 -3 NPL-FIXTURE:TURNS 4 T=   0 10 -3 NPL-FIXTURE:SUM 22 T=
-   s" ?do keeps its zero-trip exit at equal bounds" T-LABEL
-   0 0 1 NPL-FIXTURE:QTURNS 0 T=
-   7 7 -1 NPL-FIXTURE:QTURNS 0 T=
-   10 0 4 NPL-FIXTURE:QTURNS 3 T=
-   s" ?do counts down to a limit below its start" T-LABEL
-   0 10 -1 NPL-FIXTURE:QTURNS 11 T=
-   0 10 -3 NPL-FIXTURE:QTURNS 4 T=
+\ ---- trip counts -----------------------------------------
+variable M-TURNS
+variable M-LAST
+variable M-COUNT  \ a nest's turns, all levels
+variable M-IDX
+variable M-GO
+
+\ The model's turns and last index, up to the cap.
+: MODEL-TRIP ( n n n n -- n n )
+   {: kind:n lim:n st:n step:n :}
+   0 M-TURNS !  0 M-LAST !
+   kind lim st ENTERS? M-GO !
+   st M-IDX !
+   begin M-GO @ while
+      M-IDX @ M-LAST !
+      M-TURNS @ 1+ M-TURNS !
+      M-TURNS @ NPL-FIXTURE:TRIP-CAP = if
+         false M-GO !
+      else
+         kind M-IDX @ lim step ADVANCE M-GO ! M-IDX !
+      then
+   repeat
+   M-TURNS @ M-LAST @ ;
+
+: SMALL ( -- n )
+   9 PROP:RND% {: k:n :}
+   k 1+ 2 / k 1 and 0= if negate then ;
+
+: BOUND ( -- n )
+   3 PROP:RND% {: k:n :}
+   k 0 = if SMALL exit then
+   k 1 = if MIN-N SMALL + exit then
+   T0-SPELLING:VALUE ;
+
+\ A start beside the limit, across the circle from it, or
+\ anywhere.
+: START ( n -- n ) {: lim:n :}
+   3 PROP:RND% {: k:n :}
+   k 0 = if lim SMALL + exit then
+   k 1 = if lim MIN-N + SMALL + exit then
+   T0-SPELLING:VALUE ;
+
+: STEP ( -- n )
+   2 PROP:RND% 0= if SMALL exit then T0-SPELLING:VALUE ;
+
+: TRIP ( n n n n -- n ) {: kind:n lim:n st:n step:n :}
+   0 NPL-FIXTURE:TURNS !  0 NPL-FIXTURE:FIRST-I !
+   0 NPL-FIXTURE:LAST-I !
+   kind 0 = if lim st NPL-FIXTURE:LOOP-TRIP exit then
+   kind K-QDO = if lim st NPL-FIXTURE:QLOOP-TRIP exit then
+   kind K-PLUS = if
+      lim st step NPL-FIXTURE:PLUS-TRIP exit
+   then
+   lim st step NPL-FIXTURE:QPLUS-TRIP ;
+
+: TRIP. ( n n n n n -- )
+   {: kind:n lim:n st:n step:n count:n :}
+   s" kind " PROP:NOTE  kind FMT:INT$ PROP:NOTE
+   s"  limit " PROP:NOTE  lim FMT:INT$ PROP:NOTE
+   s"  start " PROP:NOTE  st FMT:INT$ PROP:NOTE
+   s"  step " PROP:NOTE  step FMT:INT$ PROP:NOTE
+   s"  turns " PROP:NOTE
+   NPL-FIXTURE:TURNS @ FMT:INT$ PROP:NOTE
+   s"  count " PROP:NOTE  count FMT:INT$ PROP:NOTE ;
+
+: TRIP-OK? ( -- bool )
+   4 PROP:RND% BOUND {: kind:n lim:n :}
+   lim START STEP {: st:n step:n :}
+   kind lim st step TRIP {: count:n :}
+   kind lim st step MODEL-TRIP {: turns:n last:n :}
+   NPL-FIXTURE:TURNS @ turns =
+   count turns = and
+   turns 0= NPL-FIXTURE:FIRST-I @ st = or and
+   NPL-FIXTURE:LAST-I @ last = and
+   dup 0= if kind lim st step count TRIP. then ;
+
+\ ---- nests -----------------------------------------------
+\ Level l's opener and closer, bounds, step and action
+\ (0 none, 1 leave, 2 unloop and exit, 3 throw), taken every
+\ turn when ALWAYS, else at index AT.
+create N-KIND MOST-LEVELS cells allot
+create N-LIM MOST-LEVELS cells allot
+create N-ST MOST-LEVELS cells allot
+create N-STEP MOST-LEVELS cells allot
+create N-ACT MOST-LEVELS cells allot
+create N-ALWAYS MOST-LEVELS cells allot
+create N-AT MOST-LEVELS cells allot
+\ the model's index at each level
+create N-IDX MOST-LEVELS cells allot
+variable LEVELS
+variable NAMES
+
+: AT@ ( ^n n -- n ) cells + @ ;
+: AT! ( n ^n n -- ) cells + ! ;
+
+: DRAW-LEVEL ( n -- ) {: l:n :}
+   4 PROP:RND% N-KIND l AT!
+   SMALL N-LIM l AT!
+   SMALL N-ST l AT!
+   SMALL N-STEP l AT!
+   4 PROP:RND% N-ACT l AT!
+   2 PROP:RND% N-ALWAYS l AT!
+   SMALL N-AT l AT! ;
+
+: MORE? ( -- bool )
+   LEVELS @ MOST-LEVELS < if 3 PROP:RND% 0<> exit then
+   false ;
+
+: DRAW-NEST ( -- )
+   0 DRAW-LEVEL  1 LEVELS !
+   begin MORE? while
+      LEVELS @ DRAW-LEVEL  LEVELS @ 1+ LEVELS !
+   repeat ;
+
+: N+ ( n -- ) s"  " PROP:BUF+  FMT:INT$ PROP:BUF+ ;
+
+: ACT-TEXT ( n -- ) {: l:n :}
+   N-ACT l AT@ {: act:n :}
+   act 0= if exit then
+   N-ALWAYS l AT@ 0= if
+      s"  i" PROP:BUF+  N-AT l AT@ N+  s"  = if" PROP:BUF+
+   then
+   act 1 = if s"  leave" PROP:BUF+ then
+   act 2 = if
+      l 1+ 0 ?do s"  unloop" PROP:BUF+ loop
+      s"  exit" PROP:BUF+
+   then
+   act 3 = if THROW-BASE l + N+  s"  throw" PROP:BUF+ then
+   N-ALWAYS l AT@ 0= if s"  then" PROP:BUF+ then ;
+
+: ACTS? ( n -- bool ) {: l:n :}
+   N-ALWAYS l AT@ 0<>  N-ACT l AT@ 0<>  and ;
+
+\ Whether level l never ends normally: a `do` whose every
+\ turn exits or throws, so the checker rejects the text
+\ after it as dead and its `+loop` takes no step.
+: STUCK? ( n -- bool ) {: l:n :}
+   l LEVELS @ >= if false exit then
+   N-KIND l AT@ K-QDO and 0<> if false exit then
+   l 1+ RECURSE if true exit then
+   l ACTS?  N-ACT l AT@ 2 >=  and ;
+
+: LEVEL-TEXT ( n -- ) {: l:n :}
+   N-LIM l AT@ N+  N-ST l AT@ N+
+   N-KIND l AT@ K-QDO and 0<> if s"  ?do" else s"  do" then
+   PROP:BUF+
+   s"  1+ i NPL-FIXTURE:REC" PROP:BUF+
+   l 0 > if s"  j NPL-FIXTURE:REC" PROP:BUF+ then
+   l 1+ LEVELS @ < if l 1+ RECURSE then
+   l 1+ STUCK? {: dead:bool :}
+   dead 0= if l ACT-TEXT then
+   N-KIND l AT@ K-PLUS and 0= if
+      s"  loop" PROP:BUF+ exit
+   then
+   dead l ACTS? or 0= if N-STEP l AT@ N+ then
+   s"  +loop" PROP:BUF+ ;
+
+\ NPL-NEST-k runs the nest and answers its count;
+\ NPL-CATCH-k calls it under a catch inside a loop of its
+\ own and keeps the code, the count unless it threw, and its
+\ own index.
+: NEST-TEXT ( -- )
+   NAMES @ 1+ NAMES !
+   PROP:BUF-RESET
+   s" : NPL-NEST-" PROP:BUF+  NAMES @ FMT:INT$ PROP:BUF+
+   s"  ( -- n ) 0" PROP:BUF+
+   0 LEVEL-TEXT  s"  ;" PROP:BUF+
+   s"  : NPL-CATCH-" PROP:BUF+  NAMES @ FMT:INT$ PROP:BUF+
+   s"  ( -- ) 2 1 do ['] NPL-NEST-" PROP:BUF+
+   NAMES @ FMT:INT$ PROP:BUF+
+   s"  catch {: code:n :} code NPL-FIXTURE:CODE!" PROP:BUF+
+   s"  code 0= if NPL-FIXTURE:COUNT! else drop then"
+   PROP:BUF+
+   s"  i NPL-FIXTURE:OUTER! loop ;" PROP:BUF+
+   s"  NPL-CATCH-" PROP:BUF+  NAMES @ FMT:INT$ PROP:BUF+ ;
+
+\ Level l by the model: 0, or EXITED once an exit ran; a
+\ throw throws. Each turn adds one to M-COUNT.
+: MODEL-LEVEL ( n -- n ) {: l:n :}
+   N-KIND l AT@ N-LIM l AT@ N-ST l AT@
+   {: kind:n lim:n st:n :}
+   kind lim st ENTERS? 0= if 0 exit then
+   st N-IDX l AT!
+   begin
+      N-IDX l AT@ {: idx:n :}
+      M-COUNT @ 1+ M-COUNT !
+      idx NPL-FIXTURE:REC
+      l 0 > if N-IDX l 1- AT@ NPL-FIXTURE:REC then
+      l 1+ LEVELS @ < if
+         l 1+ RECURSE EXITED = if EXITED exit then
+      then
+      N-ACT l AT@ {: act:n :}
+      N-ALWAYS l AT@ 0<>  idx N-AT l AT@ =  or
+      act 0<>  and if
+         act 1 = if 0 exit then
+         act 2 = if EXITED exit then
+         THROW-BASE l + throw
+      then
+      kind idx lim N-STEP l AT@ ADVANCE swap N-IDX l AT!
+   0= until
+   0 ;
+
+: RECORD-RESET ( -- )
+   0 NPL-FIXTURE:RECS !  0 NPL-FIXTURE:HASH ! ;
+
+: NEST-OK? ( -- bool )
+   DRAW-NEST
+   RECORD-RESET  0 M-COUNT !
+   [: 0 MODEL-LEVEL drop ;] catch {: want-code:n :}
+   NPL-FIXTURE:RECS @ NPL-FIXTURE:HASH @
+   {: want-recs:n want-hash:n :}
+   RECORD-RESET  -1 NPL-FIXTURE:CODE!  -1 NPL-FIXTURE:COUNT!
+   0 NPL-FIXTURE:OUTER!
+   NEST-TEXT
+   [: PROP:BUF$ evaluate-closed ;] catch 0=
+   NPL-FIXTURE:CODE @ want-code = and
+   want-code 0<>  NPL-FIXTURE:COUNT @ M-COUNT @ =  or and
+   NPL-FIXTURE:RECS @ want-recs = and
+   NPL-FIXTURE:HASH @ want-hash = and
+   NPL-FIXTURE:OUTER @ 1 = and
+   dup 0= if PROP:BUF$ PROP:NOTE then ;
+
+: RUN-CONFIG ( n ^PROP:config -- )
+   {: count:n cfg:^PROP:config :}
+   count cfg PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED cfg PROP-CONFIG:SEED ! ;
+
+: TRIP-CASE ( -- )
+   s" each opener and closer takes the turns the loop rule gives" T-LABEL
+   TRIP-CASES TRIP-RUN RUN-CONFIG
+   TRIP-RUN [: TRIP-OK? ;] PROP:CHECK TTRUE
    s" a step computed from the index each turn" T-LABEL
    10 NPL-FIXTURE:DOUBLING 4 T=
    100 NPL-FIXTURE:DOUBLING 7 T= ;
 
 : NEST-CASE ( -- )
-   s" two step loops nest and i and j read the right frames" T-LABEL
-   6 4 NPL-FIXTURE:NEST 64 T=
+   s" nests 1 to 4 deep with j, leave, unloop and throw run as the model" T-LABEL
+   NEST-CASES NEST-RUN RUN-CONFIG
+   NEST-RUN [: NEST-OK? ;] PROP:CHECK TTRUE
    s" the outer index survives a throw out of an inner loop" T-LABEL
-   NPL-FIXTURE:UNWOUND 33 T=
-   s" a counting-down ?do nests in a ?do loop both ways round" T-LABEL
-   NPL-FIXTURE:QNEST-DOWN 8 T=
-   0 3 VISITED-IS  3 0 VISITED-IS  4 13 VISITED-IS  7 10 VISITED-IS
-   NPL-FIXTURE:QNEST-UP 8 T=
-   0 30 VISITED-IS  1 31 VISITED-IS  6 0 VISITED-IS  7 1 VISITED-IS ;
+   NPL-FIXTURE:UNWOUND 33 T= ;
 
 : DEEP-CASE ( -- )
    s" twenty-four nested step loops compile and take every turn" T-LABEL
    NPL-FIXTURE:DEEP 1 24 lshift T= ;
-
-: FRAME-CASE ( -- )
-   s" leave and unloop exit discharge a step loop's frame" T-LABEL
-   20 NPL-FIXTURE:EARLY 4 T=
-   3 NPL-FIXTURE:EARLY 2 T=
-   20 NPL-FIXTURE:DISCHARGED 3 T=
-   3 NPL-FIXTURE:DISCHARGED 2 T=
-   s" a body that never returns closes with +loop" T-LABEL
-   ['] NPL-FIXTURE:DEAD catch 5 T= ;
 
 : REPRODUCER-CASE ( -- )
    s" the reproducer strides a real buffer" T-LABEL
@@ -237,14 +400,9 @@ private
 public
 
 : RUN ( -- )
-   GD2-CASE
-   GD7-CASE
-   GD8-CASE
-   OPPOSITE-CASE
-   STEP-CASE
+   TRIP-CASE
    NEST-CASE
    DEEP-CASE
-   FRAME-CASE
    REPRODUCER-CASE ;
 
 ;package

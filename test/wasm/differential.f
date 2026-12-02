@@ -17,7 +17,9 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
+require src/lib/property.f
 require test/wasm/harness.f
+require test/t0-spelling.f
 
 package WASM-DIFFERENTIAL
 private
@@ -36,7 +38,8 @@ variable MODULE-U
 PATH-CAP BUFFER: FILE
 PTR-VARIABLE NAME-A
 variable NAME-U
-DYNAMIC-BUFFER GEN u8                  \ W03's source
+\ a generated row's source (W03, WT0)
+DYNAMIC-BUFFER GEN u8
 variable GEN-U
 
 \ The returning rows' program: their sources, MAIN's body and what it prints.
@@ -201,6 +204,57 @@ public
    s"  depth . .s drop ;" G+ NL
    0 GEN GEN-U @ >str ;
 
+private
+
+\ ---- WT0 tier 0's operator spellings ---------------------
+3 constant SPELLING-DRAWS                \ per operator
+CAP BUFFER: SPELLING-WANT
+variable SPELLING-WANT-U
+variable SPELLING-K
+
+: SPELLING-WANT+ ( str -- )
+   SPELLING-WANT SPELLING-WANT-U TEXT+ ;
+
+\ The xt runs on each of the four spellings of each
+\ operator's drawn operands: ( operator, a, b, spelling,
+\ PRIM-REF's answer ).
+: SPELLINGS ( [ n n n n n -- ] -- )
+   {: each :}
+   PROP:DEFAULT-SEED PROP:SEED!
+   0 SPELLING-K !
+   T0-SPELLING:OPS 0 ?do  SPELLING-DRAWS 0 ?do
+      j T0-SPELLING:OPERANDS {: op:n a:n b:n :}
+      op a b T0-SPELLING:WANT {: want:n :}
+      4 0 ?do  op a b i want each execute  loop
+   loop  loop ;
+
+: SPELLING-DEF ( n n n n n -- )
+   {: op:n a:n b:n s:n want:n :}
+   SPELLING-K @ 1+ SPELLING-K !
+   op a b s SPELLING-K @ T0-SPELLING:DEF$ G+ NL ;
+
+: SPELLING-CALL ( n n n n n -- )
+   {: op:n a:n b:n s:n want:n :}
+   SPELLING-K @ 1+ SPELLING-K !
+   a b s SPELLING-K @ T0-SPELLING:CALL$ G+
+   op T0-SPELLING:FLAG? if s"  if -1 else 0 then" G+ then
+   s"  ." G+ NL
+   want FMT:INT$ SPELLING-WANT+  S\" \n" SPELLING-WANT+ ;
+
+public
+
+\ WT0-SPELLINGS's source, the four spellings of drawn
+\ operators each printing its answer, and what PRIM-REF says
+\ they print.
+: WT0-SPELLINGS$ ( -- str str )
+   0 GEN-U !  0 SPELLING-WANT-U !
+   [: SPELLING-DEF ;] SPELLINGS
+   s" : WT0-SPELLINGS ( -- )" G+ NL
+   [: SPELLING-CALL ;] SPELLINGS
+   s"  ;" G+ NL
+   0 GEN GEN-U @ >str
+   SPELLING-WANT SPELLING-WANT-U @ >str ;
+
 \ ---- the rows --------------------------------------------------------------------
 : SETUP ( -- )
    s" wasm-differential" FS:MKTEMP-DIR {: s:str :}
@@ -278,6 +332,10 @@ s\" 1\n15\n" ROW
 
 \ ---- W03 type and function indices past a one-byte LEB ---------------------------
 s" W03" W03$ s\" 1\n96096\n" ROW
+
+\ ---- WT0 tier 0's spellings of the binary operators -----
+\ answer as PRIM-REF
+s" WT0-SPELLINGS" WT0-SPELLINGS$ ROW
 
 \ ---- W06 16 lanes each way are direct, 17 take the frame; execute adapts both ----
 \ Each FOLD weights its arguments by position, so a reordered pass or result fails.

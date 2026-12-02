@@ -3,7 +3,10 @@
 \ run against the backend's own body and, where a src/habu/prims.f row carries
 \ `REF`, against src/habu/prim-ref.f; every backend answers the arm64 numbers. A
 \ set is data: `<overload> CASES <name>` ... `;CASES`, each line inputs, outputs
-\ and a shape (`3 4 7 NN-N`); the overload ordinal picks the row.
+\ and a shape (`3 4 7 NN-N`); the overload ordinal picks the
+\ row. A case passes its operands through locals; the
+\ property SPELLINGS holds tier 0's literal and folded
+\ spellings of the binary operators to PRIM-REF.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -13,6 +16,8 @@ require src/lib/error.f                    \ E-DIV-ZERO, in the cases switched o
 require src/habu/prim-ref.f
 require src/lib/ieee754.f                  \ the bit shapes' casts
 require src/lib/le.f
+require src/lib/property.f
+require test/t0-spelling.f
 
 package PARITY
 private
@@ -570,6 +575,36 @@ private
    REPEAT
    NPRINT @ PER-LINE mod 0= 0= IF cr THEN ;
 
+400 constant SPELLING-CASES
+TYPED-VARIABLE SPELLING-RUN PROP:config
+
+: SPELLING. ( n n n n n n -- )
+   {: op:n a:n b:n s:n got:n code:n :}
+   a FMT:INT$ PROP:NOTE  s"  " PROP:NOTE
+   b FMT:INT$ PROP:NOTE
+   s"  " PROP:NOTE  op T0-SPELLING:OP$ PROP:NOTE
+   s"  spelling " PROP:NOTE  s FMT:INT$ PROP:NOTE
+   s"  answered " PROP:NOTE  got FMT:INT$ PROP:NOTE
+   s"  code " PROP:NOTE  code FMT:INT$ PROP:NOTE ;
+
+\ Each of a drawn operator's four spellings answers
+\ PRIM-REF's value.
+: SPELLINGS-OK? ( -- bool )
+   T0-SPELLING:DRAW {: op:n a:n b:n :}
+   op a b T0-SPELLING:WANT {: want:n :}
+   4 0 ?do
+      op a b i T0-SPELLING:RUN {: got:n code:n :}
+      code 0<>  got want <>  or if
+         op a b i got code SPELLING. false unloop exit
+      then
+   loop true ;
+
+: SPELLINGS ( -- )
+   SPELLING-CASES SPELLING-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED SPELLING-RUN PROP-CONFIG:SEED !
+   s" tier 0's spellings of a binary operator answer as PRIM-REF" T-LABEL
+   SPELLING-RUN [: SPELLINGS-OK? ;] PROP:CHECK TTRUE ;
+
 : REPORT ( -- )
    TALLY
    s" prim-parity: rows " type PRIM-SPEC:COUNT .
@@ -603,6 +638,7 @@ s" c@" MARK-PAIRED                      \ fetched by the `c!` round trip
 s" test/prim-float-cases.f" included
 
 REF-RESOLVES
+SPELLINGS
 REPORT
 T-REPORT
 

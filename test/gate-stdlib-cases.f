@@ -299,8 +299,8 @@ SUITE undefine-binding
    test/undefine-binding.f
 ;SUITE
 
-SUITE compiler-integer-literals
-   test/compiler/integer-literals.f
+SUITE compiler-literals
+   test/compiler/literals.f
 ;SUITE
 
 SUITE compiler-divide-literal

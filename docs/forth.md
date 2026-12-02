@@ -1923,9 +1923,10 @@ defined again binds its earlier text against every later record too.
   tests its bounds by its closer's rule before that turn: `?do … loop` enters
   only while start < limit, signed, so `-1 0 ?do` and
   `$8000000000000000 0 ?do` skip as `0 0 ?do` does and a count at or below
-  zero takes no turn; `?do … +loop`
-  skips only equal bounds, since its step may count down to a limit below the
-  start. `+loop` adds its step wrapping and ends only when the index crosses
+  zero takes no turn; `?do … +loop` skips only equal bounds, since its step may
+  count down to a limit below the start. `loop` adds one and turns again only
+  while index < limit, signed, so `0 5 do … loop` runs once, unlike Forth 2012's
+  `LOOP`. `+loop` adds its step wrapping and ends only when the index crosses
   between limit-1 and limit in the step's direction (Forth 2012 6.1.0140):
   equal bounds run once with a negative step and a whole cycle with a positive
   one, unlike `loop`. The checker models frames, not trip counts, so the entry
