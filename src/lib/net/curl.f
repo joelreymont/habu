@@ -416,7 +416,7 @@ CAST: >BYTES ( n -- ^u8 )
 
 \ One record per CURL*, lasting exactly as long. S.VALID: 0 none, VALID-WHOLE a
 \ response's headers, VALID-EARLY a stream's, published once its body began.
-\ S.REFUSED: 1 once the check refused an address in the current transfer.
+\ S.REJECTED: 1 once the check rejected an address in the current transfer.
 \ S.ERRNO-MARK: libcurl's OS errno as the transfer began, last made a
 \ socket or was about to send its request; S.ERRNO: its own, as it ended.
 0 constant S.LIST
@@ -424,7 +424,7 @@ CAST: >BYTES ( n -- ^u8 )
 16 constant S.LENGTH
 24 constant S.VALID
 32 constant S.ENDED
-40 constant S.REFUSED
+40 constant S.REJECTED
 48 constant S.CONNECTION
 56 constant S.ERRNO
 64 constant S.ERRNO-MARK
@@ -466,7 +466,7 @@ CAST: >BYTES ( n -- ^u8 )
    u state S.LENGTH STATE-FIELD LE:U64!
    valid state S.VALID STATE-FIELD LE:U64! ;
 
-: STATE-REFUSED! ( n n -- ) S.REFUSED STATE-FIELD LE:U64! ;
+: STATE-REJECTED! ( n n -- ) S.REJECTED STATE-FIELD LE:U64! ;
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 
@@ -500,16 +500,16 @@ CAST: >BYTES ( n -- ^u8 )
 : STATE-BEGIN ( n -- ) {: state:n :}
    state STATE-CLEAR-RESPONSE
    0 state S.ENDED STATE-FIELD LE:U64!
-   0 state STATE-REFUSED!
+   0 state STATE-REJECTED!
    -1 state STATE-CONNECTION!
    0 state S.ERRNO STATE-FIELD LE:U64! ;
 
 
 \ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected;
-\ the check's mark tells a refused one apart.
-: REFUSED-RC ( n n -- n ) {: state:n rc:n :}
+\ the check's mark tells a rejected one apart.
+: REJECTED-RC ( n n -- n ) {: state:n rc:n :}
    rc CURLE-COULDNT-CONNECT <> if rc exit then
-   state S.REFUSED STATE-FIELD LE:U64@ 0= if rc exit then
+   state S.REJECTED STATE-FIELD LE:U64@ 0= if rc exit then
    NOT-PUBLIC-RC ;
 
 : STATE-DESTROY ( n -- )
@@ -971,7 +971,7 @@ CALLBACK: OPEN-SOCKET ( n n ^u8 -- i32 ) -1 FALLBACK ;CALLBACK
 \ A public address gets the socket libcurl's own opener would make.
 : SOCKET-CHECK ( n n ^u8 -- n ) {: state:n kind:n at :}
    at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
-      1 state STATE-REFUSED! -1 exit
+      1 state STATE-REJECTED! -1 exit
    then
    at LE:U32@ at 4 + LE:U32@ at 8 + LE:U32@ SOCKET-NEW ;
 ' SOCKET-CHECK OPEN-SOCKET-BODY !
@@ -1774,7 +1774,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
    rc easy ERRNO-SETTLE
-   dup REC R.PRIVATE @ rc REFUSED-RC FINISH ;
+   dup REC R.PRIVATE @ rc REJECTED-RC FINISH ;
 
 
 : REAP ( -- n )
@@ -2433,10 +2433,9 @@ public
 : CANCEL ( handle -- ) {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    CURL-LOCK TASK:GET
-   easy REC-FIND dup 0 >= if dup CANCEL-MARK then
+   easy REC-FIND dup 0 >= if dup CANCEL-MARK WAKER AIO:WAKE then
    CURL-LOCK TASK:RELEASE
-   0 < if E-STATE throw then
-   WAKER AIO:WAKE ;
+   0 < if E-STATE throw then ;
 
 
 private
@@ -2596,7 +2595,7 @@ private
    {: headers:n :}
    easy r headers TRANSFER {: code:n :}
    code easy ERRNO-SETTLE
-   easy STATE-GET code REFUSED-RC {: rc:n :}
+   easy STATE-GET code REJECTED-RC {: rc:n :}
    easy STATE-GET ENDED-NOW
    headers HBUF-CELL HLEN-CELL STREAM-TAKE {: captured:n capturedu:n headrc:n :}
    easy DATA-CLEAR {: clear-rc:n :}
