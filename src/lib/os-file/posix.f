@@ -4,6 +4,7 @@
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
+require src/lib/le.f
 
 package OS-FILE
 
@@ -96,6 +97,85 @@ EXPORT FFI:ERRNO
    HB-TARGET-LINUX-X86-64? if $2 $20000 or $80000 or exit then
    $2 $8000 or $80000 or ;
 
+\ The mode field of libc's struct stat, which lstat64's layout puts elsewhere
+\ on Linux.
+: LIBC-MODE@ ( ^u8 -- n )
+   HB-TARGET-MACOS? if 4 + LE:U16@ exit then
+   HB-TARGET-LINUX-X86-64? if 24 + LE:U16@ exit then
+   16 + LE:U16@ ;
+
+\ The size field of libc's struct stat.
+: LIBC-SIZE@ ( ^u8 -- n )
+   HB-TARGET-MACOS? if 96 + LE:U64@ exit then
+   48 + LE:U64@ ;
+
+\ The change time of libc's struct stat, seconds then nanoseconds.
+: LIBC-CTIME@ ( ^u8 -- n n ) {: buf:^ :}
+   HB-TARGET-MACOS? if buf 64 + LE:U64@ buf 72 + LE:U64@ exit then
+   buf 104 + LE:U64@ buf 112 + LE:U64@ ;
+
+\ The link count of libc's struct stat; the last branch is the generic layout
+\ Linux arm64 uses.
+: LIBC-NLINK@ ( ^u8 -- n )
+   HB-TARGET-MACOS? if 6 + LE:U16@ exit then
+   HB-TARGET-LINUX-X86-64? if 16 + LE:U64@ exit then
+   20 + LE:U32@ ;
+
+\ The modification time of libc's struct stat, seconds then nanoseconds.
+: LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
+   HB-TARGET-MACOS? if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
+   buf 88 + LE:U64@ buf 96 + LE:U64@ ;
+
+\ Rewrites libc's struct stat in the buffer into the layout the stat64 rows
+\ leave, which macOS's struct stat already is. Every field is read before one
+\ is written: on Linux the size and the modification time trade places.
+: LIBC>STAT ( ^u8 -- ) {: buf:^ :}
+   HB-TARGET-MACOS? if exit then
+   buf LIBC-MODE@ buf LIBC-SIZE@ buf LIBC-MTIME@ buf LIBC-CTIME@
+   {: mode size msec mns csec cns :}
+   mode buf FS-ABI:STAT-MODE-OFF + LE:U32!
+   size buf FS-ABI:STAT-SIZE-OFF + LE:U64!
+   msec buf FS-ABI:STAT-MTIME-SEC-OFF + LE:U64!
+   mns buf FS-ABI:STAT-MTIME-NS-OFF + LE:U64!
+   csec buf FS-ABI:STAT-CTIME-SEC-OFF + LE:U64!
+   cns buf FS-ABI:STAT-CTIME-NS-OFF + LE:U64! ;
+
+\ The device field of libc's struct stat.
+: LIBC-DEV@ ( ^u8 -- n )
+   HB-TARGET-LINUX? if LE:U64@ else LE:U32@ then ;
+
+16 constant DIRENT-RECLEN-OFF
+18 constant DIRENT-NAMELEN-OFF
+21 constant DIRENT-NAME-OFF
+19 constant LINUX-DIRENT-NAME-OFF
+
+: DIRENT-RECLEN ( ^u8 -- n )
+   DIRENT-RECLEN-OFF BYTE+ LE:U16@ ;
+
+: DIRENT-NAME-OFFSET ( -- n )
+   HB-TARGET-LINUX? if LINUX-DIRENT-NAME-OFF else DIRENT-NAME-OFF then ;
+
+\ Keep the kernel byte, including zero for DT_UNKNOWN.
+: DIRENT-TYPE ( ^u8 -- u8 )
+   HB-TARGET-LINUX? if 18 + c@ else 20 + c@ then ;
+
+private
+: LINUX-DIRENT-NAMELEN-SCAN ( str -- n ) {: ent:str :}
+   0 begin dup LINUX-DIRENT-NAME-OFF + ent STR:LEN < while
+      ent STR:DATA over LINUX-DIRENT-NAME-OFF + BYTE@ 0= if exit then
+      1+
+   repeat
+   drop -1 ;
+
+: LINUX-DIRENT-NAMELEN ( ^u8 -- n ) {: ent:^ :}
+   ent ent DIRENT-RECLEN >str LINUX-DIRENT-NAMELEN-SCAN ;
+
+public
+\ The entry's name length, or -1 for a Linux record with no NUL in it.
+: DIRENT-NAMELEN ( ^u8 -- n )
+   HB-TARGET-LINUX? if LINUX-DIRENT-NAMELEN
+   else DIRENT-NAMELEN-OFF BYTE+ LE:U16@ then ;
+
 : OPEN ( ^u8 n n -- n ) open ;
 : OPEN-RD ( ^u8 -- n ) open-rd ;
 : ACCESS ( ^u8 n -- n ) access ;
@@ -126,6 +206,11 @@ FUNCTION: PREAD pread ( n ^u8 n n -- n ) ;FUNCTION
 \ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
 FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
+
+\ Errno n's text and the host call's result, 0 on Linux.
+: ERRNO-TEXT ( n ^u8 n -- str n ) {: e buf:^ cap :}
+   HB-TARGET-MACOS? if buf cap >str e buf cap STRERROR exit then
+   e buf cap GNU-STRERROR dup ZLEN >str 0 ;
 
 \ fstatat(2): the NUL-terminated name relative to a directory descriptor into a
 \ buffer of libc's struct stat, not lstat64's layout.

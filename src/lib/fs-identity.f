@@ -27,10 +27,7 @@ FUNCTION: STAT-CALL stat ( ^u8 ^u8 -- i32 )
 ;FUNCTION
 
 : DEVICE-INODE ( ^u8 -- n n ) {: buffer :}
-   HB-TARGET-LINUX? if buffer LE:U64@ else
-      HB-TARGET-MACOS? if buffer LE:U32@ else E-FS-STAT throw then
-   then
-   buffer STAT-INO-OFF + LE:U64@ ;
+   buffer OS-FILE:LIBC-DEV@ buffer STAT-INO-OFF + LE:U64@ ;
 
 : FD-IDENTITY ( fd ^u8 -- n n ) {: file buffer :}
    file FD>N buffer OS-FILE:FSTAT 0<> if E-FS-STAT throw then

@@ -39,10 +39,6 @@ EXPORT BOOT:data-base
 4096 constant DIR-CAP
 256 constant STAT-CAP
 64 constant TEXT-CAP
-16 constant DIRENT-RECLEN-OFF
-18 constant DIRENT-NAMELEN-OFF
-21 constant DIRENT-NAME-OFF
-19 constant LINUX-DIRENT-NAME-OFF
 
 public
 0 constant O-RDONLY
@@ -121,14 +117,12 @@ public
 \ ERRNO unchanged. On macOS a text whose NUL passes TEXT-CAP is E-SPAN-CAPACITY.
 : ERRNO$ ( n -- str )
    {: e:n :}
-   TEXT-BUF {: buf:^ :}
-   HB-TARGET-MACOS? 0= if e buf TEXT-CAP OS-FILE:GNU-STRERROR dup ZLEN >str exit then
-   e buf TEXT-CAP OS-FILE:STRERROR {: rc:n :}
+   e TEXT-BUF TEXT-CAP OS-FILE:ERRNO-TEXT {: text:str rc:n :}
    rc ERANGE = if E-SPAN-CAPACITY throw then
-   buf TEXT-CAP >str NUL-AT {: len:n :}
+   text NUL-AT {: len:n :}
    \ An unknown errno answers EINVAL with a text the host cuts silently.
    rc EINVAL = if len 1+ TEXT-CAP >= if E-SPAN-CAPACITY throw then then
-   buf len >str ;
+   text STR:DATA len >str ;
 
 : CAUSE-CLEAR ( -- )
    0 data-base FS-ABI:ERRNO-OFF + ! ;
@@ -419,13 +413,7 @@ public
 
 private
 EXPORT OS-FILE:AT-NOFOLLOW
-
-\ The mode field of libc's struct stat. STAT-MODE@ reads lstat64's layout
-\ instead, whose mode sits elsewhere on Linux.
-: LIBC-MODE@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 4 + LE:U16@ exit then
-   HB-TARGET-LINUX-X86-64? if 24 + LE:U16@ exit then
-   16 + LE:U16@ ;
+EXPORT OS-FILE:LIBC-MODE@
 
 : TRY-STAT-MODE ( str -- option<n> )
    TRY-STAT if STAT-MODE@ OPTION:SOME else OPTION:NONE then ;
@@ -662,22 +650,9 @@ public
    file OS-FILE:CLOSE ;
 
 private
-\ The size field of libc's struct stat.
-: LIBC-SIZE@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 96 + LE:U64@ exit then
-   48 + LE:U64@ ;
-
-\ The change time of libc's struct stat, seconds then nanoseconds.
-: LIBC-CTIME@ ( ^u8 -- n n ) {: buf:^ :}
-   HB-TARGET-MACOS? if buf 64 + LE:U64@ buf 72 + LE:U64@ exit then
-   buf 104 + LE:U64@ buf 112 + LE:U64@ ;
-
-\ The link count of libc's struct stat; the last branch is the generic layout
-\ Linux arm64 uses.
-: LIBC-NLINK@ ( ^u8 -- n )
-   HB-TARGET-MACOS? if 6 + LE:U16@ exit then
-   HB-TARGET-LINUX-X86-64? if 16 + LE:U64@ exit then
-   20 + LE:U32@ ;
+EXPORT OS-FILE:LIBC-SIZE@
+EXPORT OS-FILE:LIBC-CTIME@
+EXPORT OS-FILE:LIBC-NLINK@
 
 : FSTAT-FAIL ( n n -- ) {: file cause :}
    file OS-FILE:CLOSE
@@ -690,25 +665,12 @@ private
    file FD>N STAT-BUF OS-FILE:FSTAT
    0<> if OS-FILE:ERRNO CAUSE! E-FS-STAT throw then ;
 
-\ The modification time of libc's struct stat, seconds then nanoseconds.
-: LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
-   HB-TARGET-MACOS? if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
-   buf 88 + LE:U64@ buf 96 + LE:U64@ ;
+EXPORT OS-FILE:LIBC-MTIME@
 
 \ Rewrites libc's struct stat in STAT-BUF into the layout the stat64 rows
 \ leave, which macOS's struct stat already is. Every field is read before one
 \ is written: on Linux the size and the modification time trade places.
-: LIBC>STAT ( -- )
-   HB-TARGET-MACOS? if exit then
-   STAT-BUF {: buf:^ :}
-   buf LIBC-MODE@ buf LIBC-SIZE@ buf LIBC-MTIME@ buf LIBC-CTIME@
-   {: mode size msec mns csec cns :}
-   mode buf FS-ABI:STAT-MODE-OFF + LE:U32!
-   size buf FS-ABI:STAT-SIZE-OFF + LE:U64!
-   msec buf FS-ABI:STAT-MTIME-SEC-OFF + LE:U64!
-   mns buf FS-ABI:STAT-MTIME-NS-OFF + LE:U64!
-   csec buf FS-ABI:STAT-CTIME-SEC-OFF + LE:U64!
-   cns buf FS-ABI:STAT-CTIME-NS-OFF + LE:U64! ;
+: LIBC>STAT ( -- ) STAT-BUF OS-FILE:LIBC>STAT ;
 
 public
 \ Open a regular file for reading once and size it from that descriptor, so a
@@ -836,46 +798,15 @@ private
 EXPORT OS-FILE:SEARCH-DIR-FLAGS
 
 public
-: DIRENT-RECLEN ( ^u8 -- n )
-   DIRENT-RECLEN-OFF BYTE+ LE:U16@ ;
-
-private
-: TARGET-UNKNOWN ( -- )
-   CAUSE-CLEAR E-FS-DIR throw ;
-
-public
-: DIRENT-NAME-OFFSET ( -- n )
-   HB-TARGET-LINUX? if
-      LINUX-DIRENT-NAME-OFF exit
-   then
-   HB-TARGET-MACOS? if
-      DIRENT-NAME-OFF exit
-   then
-   TARGET-UNKNOWN ;
-
-\ Keep the kernel byte, including zero for DT_UNKNOWN.
-: DIRENT-TYPE ( ^u8 -- u8 )
-   HB-TARGET-LINUX? if 18 + c@ exit then
-   HB-TARGET-MACOS? if 20 + c@ exit then
-   TARGET-UNKNOWN ;
+EXPORT OS-FILE:DIRENT-RECLEN
+EXPORT OS-FILE:DIRENT-NAME-OFFSET
+EXPORT OS-FILE:DIRENT-TYPE
 
 private
 \ A malformed record throws plainly here: closing descriptors belongs to
 \ whoever opened them.
-: LINUX-DIRENT-NAMELEN-SCAN ( str -- n ) {: ent:str :}
-   0 begin dup LINUX-DIRENT-NAME-OFF + ent STR:LEN < while
-      ent STR:DATA over LINUX-DIRENT-NAME-OFF + BYTE@ 0= if exit then
-      1+
-   repeat
-   CAUSE-CLEAR E-FS-DIR throw ;
-
-: LINUX-DIRENT-NAMELEN ( ^u8 -- n ) {: ent:^ :}
-   ent ent DIRENT-RECLEN >str LINUX-DIRENT-NAMELEN-SCAN ;
-
 : DIRENT-NAMELEN ( ^u8 -- n )
-   HB-TARGET-LINUX? if LINUX-DIRENT-NAMELEN exit then
-   HB-TARGET-MACOS? if DIRENT-NAMELEN-OFF BYTE+ LE:U16@ exit then
-   TARGET-UNKNOWN ;
+   OS-FILE:DIRENT-NAMELEN dup 0 < if CAUSE-CLEAR E-FS-DIR throw then ;
 
 public
 : DIRENT-NAME ( ^u8 -- str )
