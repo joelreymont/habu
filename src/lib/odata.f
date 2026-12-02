@@ -8,17 +8,19 @@
 \ no set names; function and action imports, singletons, actions and functions
 \ are read past, but for a singleton's name and type, so ENTITY-SET answers none
 \ for their names. An annotation is a namespace, a name and a text, kept on
-\ entity types and properties: a V2 attribute outside the CSDL namespaces, or a
-\ V4 Annotation whose value is one constant or path attribute, inline or in an
-\ `<Annotations Target>` block, its term's alias resolved through edmx:Include
-\ or a Schema's Alias. An annotation with a Qualifier is not kept, nor one whose
-\ value is a Record, a Collection or an element. An entity set's
-\ Capabilities.FilterRestrictions and SortRestrictions with no Qualifier,
-\ inline or in an `<Annotations>` block whose Target is the container and the
-\ set, a V2 document's included, are read for FILTERABLE? and SORTABLE?: each
-\ one's Filterable or Sortable and its NonFilterableProperties or
-\ NonSortableProperties paths, every other member read past; a second of one
-\ term on one set is rejected.
+\ entity types and properties, and on entity sets for a V2 attribute: a V2
+\ attribute outside the CSDL namespaces, or a V4 Annotation whose value is one
+\ constant or path attribute, inline or in an `<Annotations Target>` block,
+\ its term's alias resolved through edmx:Include or a Schema's Alias. An
+\ annotation with a Qualifier is not kept, nor one whose value is a Record, a
+\ Collection or an element. An entity set's Capabilities.FilterRestrictions,
+\ SortRestrictions and ReadRestrictions with no Qualifier, inline or in an
+\ `<Annotations>` block whose Target is the container and the set, a V2
+\ document's included, are read for FILTERABLE?, SORTABLE?, READABLE?,
+\ FILTER-REQUIRED? and REQUIRED-IN-FILTER?: each one's Filterable, Sortable or
+\ Readable, its NonFilterableProperties or NonSortableProperties paths, and
+\ FilterRestrictions' RequiresFilter and RequiredProperties paths, every other
+\ member read past; a second of one term on one set is rejected.
 \ A rejected document is E-METADATA with REASON text `L:C: expected X, found
 \ Y; fix`: L:C is the line and byte column in the document, from 1, counted
 \ as the XML reader counts its own, and a name, value or namespace URI from the

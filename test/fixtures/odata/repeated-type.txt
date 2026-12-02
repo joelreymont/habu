@@ -1,4 +1,4 @@
-set Customers
+set Customers unreadable
  type sap:label=Customer
  key CustomerID
  property CustomerID Edm.String not-null sap:label=Customer

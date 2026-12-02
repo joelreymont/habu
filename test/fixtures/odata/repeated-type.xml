@@ -18,7 +18,7 @@
       </EntityType>
       <EntityContainer Name="SHOP_Entities" m:IsDefaultEntityContainer="true">
         <EntitySet Name="Customers" EntityType="SHOP.Customer" sap:creatable="false"/>
-        <EntitySet Name="Customers" EntityType="SHOP.Customer" sap:creatable="false"/>
+        <EntitySet Name="Customers" EntityType="SHOP.Customer" sap:creatable="false" sap:addressable="false"/>
       </EntityContainer>
     </Schema>
   </edmx:DataServices>

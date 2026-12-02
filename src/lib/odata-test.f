@@ -12,7 +12,8 @@
 \ annotation named like a restriction kept; a type and its set each declared
 \ twice read as one; the records of expanded navigations given in order, or
 \ rejected with COPY-ENTITY's texts; and records' key objects, read back by
-\ KEY, or rejected.
+\ KEY, or rejected; each set's read rules, V2 and V4, and a second
+\ ReadRestrictions on one set rejected.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -73,6 +74,7 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    p CORE$ s" Computed" ODATA:PROPERTY-ANNOTATION$ s" Core.Computed" SHOW
    SET @ p ODATA:FILTERABLE? 0= if s"  unfilterable" ADD then
    SET @ p ODATA:SORTABLE? 0= if s"  unsortable" ADD then
+   SET @ p ODATA:REQUIRED-IN-FILTER? if s"  required-in-filter" ADD then
    NL ;
 
 : SHOW-KEY ( ^ODATA:property -- ) s"  " ADD ODATA:PROPERTY-NAME$ ADD ;
@@ -93,7 +95,9 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    {: s:^ :}
    s SET !
    s ODATA:ENTITY-TYPE {: t:^ :}
-   s" set " ADD s ODATA:ENTITY-SET-NAME$ ADD NL
+   s" set " ADD s ODATA:ENTITY-SET-NAME$ ADD
+   s ODATA:READABLE? 0= if s"  unreadable" ADD then
+   s ODATA:FILTER-REQUIRED? if s"  filter-required" ADD then NL
    s"  type" ADD
    t SAP$ s" label" ODATA:TYPE-ANNOTATION$ s" sap:label" SHOW
    t COMMON$ s" Label" ODATA:TYPE-ANNOTATION$ s" Common.Label" SHOW NL
@@ -139,14 +143,19 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    m ODATA:V2? TFALSE
    a ARENA:RELEASE ;
 
+\ The sets of the document SOURCE, printed against the text TEXT.
+: SOURCE-DESCRIBES ( str str -- )
+   {: src:str text:str :}
+   0 DESC-LEN !
+   ARENA:NEW {: a:^ :}
+   a src ODATA:METADATA [: SHOW-SET ;] ODATA:EACH-ENTITY-SET
+   DESC$ text T$=
+   a ARENA:RELEASE ;
+
 \ The sets of the document at XML, printed against the text at TXT.
 : DESCRIBES ( str str -- )
    {: xml:str txt:str :}
-   0 DESC-LEN !
-   ARENA:NEW {: a:^ :}
-   a xml MODEL [: SHOW-SET ;] ODATA:EACH-ENTITY-SET
-   DESC$ txt WANT READ T$=
-   a ARENA:RELEASE ;
+   xml SRC READ txt WANT READ SOURCE-DESCRIBES ;
 
 : TEST-DERIVED ( -- )
    s" test/fixtures/odata/derived-keys.xml"
@@ -351,6 +360,27 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    ;MATCH ODATA:ENTITY-TYPE
    s" N" s" SortRestrictions" ODATA:TYPE-ANNOTATION$ TTRUE s" x" T$=
    a ARENA:RELEASE ;
+
+\ Shaped as SAP's API_PRODUCTION_ORDERS and API_MRP_MATERIALS_SRV_01: a set
+\ served only through a navigation, and one read only with a filter.
+: RULES-V2$ ( -- str )
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\" xmlns:sap=\"http://www.sap.com/Protocols/SAPData\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"Message\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityType Name=\"Item\"><Key><PropertyRef Name=\"Material\"/></Key><Property Name=\"Material\" Type=\"Edm.String\" Nullable=\"false\" sap:required-in-filter=\"true\"/><Property Name=\"Plant\" Type=\"Edm.String\" sap:required-in-filter=\"true\"/><Property Name=\"Note\" Type=\"Edm.String\" sap:required-in-filter=\"false\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\">\n<EntitySet Name=\"FunctionMessageSet\" EntityType=\"N.Message\" sap:pageable=\"false\" sap:addressable=\"false\"/>\n<EntitySet Name=\"SupplyDemandItems\" EntityType=\"N.Item\" sap:requires-filter=\"true\"/>\n<EntitySet Name=\"Messages\" EntityType=\"N.Message\" sap:addressable=\"true\" sap:requires-filter=\"false\"/>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+\ Shaped as SAP's productionorder, alias SAP__capabilities: InsertRestrictions'
+\ and ReadByKeyRestrictions' members are not the set's.
+: RULES-V4$ ( -- str )
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:Reference Uri=\"c\"><edmx:Include Namespace=\"Org.OData.Capabilities.V1\" Alias=\"SAP__capabilities\"/></edmx:Reference>\n<edmx:DataServices>\n<Schema Namespace=\"N\" Alias=\"SAP__self\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"Plant\" Type=\"Edm.String\"/><Property Name=\"Note\" Type=\"Edm.String\"/></EntityType>\n<EntityContainer Name=\"Container\">\n<EntitySet Name=\"PostingRule\" EntityType=\"N.Rule\"/>\n<EntitySet Name=\"Demands\" EntityType=\"N.Rule\"><Annotation Term=\"SAP__capabilities.FilterRestrictions\"><Record><PropertyValue Property=\"RequiresFilter\" Bool=\"true\"/><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Id</PropertyPath><PropertyPath>Plant</PropertyPath></Collection></PropertyValue></Record></Annotation></EntitySet>\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"/>\n</EntityContainer>\n<Annotations Target=\"SAP__self.Container/PostingRule\"><Annotation Term=\"SAP__capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></Annotation><Annotation Term=\"SAP__capabilities.InsertRestrictions\"><Record><PropertyValue Property=\"RequiredProperties\"><Collection><PropertyPath>Plant</PropertyPath></Collection></PropertyValue></Record></Annotation></Annotations>\n<Annotations Target=\"SAP__self.Container/Rules\"><Annotation Term=\"SAP__capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\"><Bool>true</Bool></PropertyValue><PropertyValue Property=\"ReadByKeyRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></PropertyValue></Record></Annotation><Annotation Term=\"SAP__capabilities.FilterRestrictions\"><Record><PropertyValue Property=\"RequiresFilter\"><Bool>false</Bool></PropertyValue><PropertyValue Property=\"NonFilterableProperties\"><Collection><PropertyPath>Note</PropertyPath></Collection></PropertyValue></Record></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
+
+: TEST-READ-RULES ( -- )
+   RULES-V2$
+   s\" set FunctionMessageSet unreadable\n type\n key Id\n property Id Edm.String not-null\nset SupplyDemandItems filter-required\n type\n key Material\n property Material Edm.String not-null required-in-filter\n property Plant Edm.String nullable required-in-filter\n property Note Edm.String nullable\nset Messages\n type\n key Id\n property Id Edm.String not-null\n"
+   SOURCE-DESCRIBES
+   RULES-V4$
+   s\" set PostingRule unreadable\n type\n key Id\n property Id Edm.String not-null\n property Plant Edm.String nullable\n property Note Edm.String nullable\nset Demands filter-required\n type\n key Id\n property Id Edm.String not-null required-in-filter\n property Plant Edm.String nullable required-in-filter\n property Note Edm.String nullable\nset Rules\n type\n key Id\n property Id Edm.String not-null\n property Plant Edm.String nullable\n property Note Edm.String nullable unfilterable\n"
+   SOURCE-DESCRIBES
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record/></Annotation></EntitySet>\n</EntityContainer>\n<Annotations Target=\"N.C/Rules\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record/></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 8:33: expected one `Annotation` of term `ReadRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   ODATA:E-METADATA SOURCE-REJECTS ;
 
 : TEST-METADATA-SITE-TEXTS ( -- )
    s" test/fixtures/odata/missing-property-type.xml"
@@ -1149,6 +1179,7 @@ variable VALUE-LEN
    TEST-REJECTIONS
    TEST-REPEATED-TYPE
    TEST-CONSTANT-RESTRICTION
+   TEST-READ-RULES
    TEST-METADATA-SITE-TEXTS
    TEST-RESOLVE-SITE-TEXTS
    TEST-PAGES

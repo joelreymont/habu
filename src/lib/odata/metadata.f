@@ -21,8 +21,8 @@
 \ owner is the set's type or a base of it.
 \ A type or set declared again in its Schema or container is read as the
 \ first when it contradicts nothing: each attribute the reader keeps has the
-\ first's text, a type's annotation attributes agree with the first's of
-\ their names or join them, and its content has the first's bytes.
+\ first's text, a type's or set's annotation attributes agree with the
+\ first's of their names or join them, and its content has the first's bytes.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -72,17 +72,19 @@ STRUCTURE path DERIVE addr
    FIELD next ^path
 ;STRUCTURE
 
-\ The capability a V4 Capabilities restriction term restricts: $filter's or
-\ $orderby's.
-ENUM capability DERIVE eq filter sort ;ENUM
+\ The capability a V4 Capabilities restriction term restricts: $filter's,
+\ $orderby's or a read's.
+ENUM capability DERIVE eq filter sort read ;ENUM
 
-\ A V4 Capabilities.FilterRestrictions or SortRestrictions: its term's
-\ namespace, an alias resolved when read, its flag and its excluded paths.
+\ A V4 Capabilities restriction term: its namespace, an alias resolved when
+\ read; its flag, excluded paths, RequiresFilter and RequiredProperties paths.
 STRUCTURE restriction DERIVE addr
    FIELD capability capability
    FIELD namespace str
    FIELD allowed bool
    FIELD paths ^path
+   FIELD required bool
+   FIELD required-paths ^path
    FIELD offset n
    FIELD next ^restriction
 ;STRUCTURE
@@ -146,15 +148,17 @@ STRUCTURE metadata OPAQUE DERIVE addr
    FIELD targets ^n
    FIELD types ^entity-type
 ;STRUCTURE
-\ A set's `restrictions` are the FilterRestrictions and SortRestrictions read
-\ for it, `filter` and `sort` the one of each term kept, null for none.
+\ A set's `restrictions` are the restriction terms read for it, `filter`,
+\ `sort` and `read` the one of each term kept, null for none.
 STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD name str
    FIELD type-name str
    FIELD type ^entity-type
+   FIELD annotations ^annotation
    FIELD restrictions ^restriction
    FIELD filter ^restriction
    FIELD sort ^restriction
+   FIELD read ^restriction
    FIELD body-start n
    FIELD body-end n
    FIELD offset n
@@ -294,6 +298,9 @@ ENUM phase DERIVE eq
    restriction-body record paths-value paths path-text bool-value bool-text skip
 ;ENUM
 
+\ The member of a restriction an open PropertyValue fills.
+ENUM member allowed required excluded required-paths ;ENUM
+
 \ An element's namespace: EDMX of V2 or V4, CSDL of V2 (1.0, 1.1, 2.0) or
 \ V4, or another, V3's CSDL among them.
 ENUM space DERIVE eq edmx2 edmx4 edm2 edm4 other ;ENUM
@@ -322,6 +329,7 @@ STRUCTURE doc DERIVE addr
    FIELD block ^block
    FIELD restriction ^restriction
    FIELD home phase
+   FIELD member member
    FIELD enum-type ^enum-type
    FIELD set-last ^entity-set
    FIELD property-last ^property
@@ -1340,6 +1348,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ s:^ :}
    s ENTITY-SET-NAME @ {: name:str :}
    d name s" EntityType" s ENTITY-SET-TYPE-NAME @ SAME-ATTR
+   d name s ENTITY-SET-ANNOTATIONS REPEAT-ANNOTATIONS
    d name s ENTITY-SET-BODY-START @ s ENTITY-SET-BODY-END @ SAME-BODY
    d SKIP-START ;
 
@@ -1355,6 +1364,7 @@ CAST: >RECORD ( n -- ^t )
    d s" EntityType" NEED s ENTITY-SET-TYPE-NAME !
    d DOC-OFFSET @ s ENTITY-SET-OFFSET !
    d BODY-START s ENTITY-SET-BODY-START !
+   d s ENTITY-SET-ANNOTATIONS ATTR-ANNOTATIONS
    d s ADD-SET
    s d DOC-SET !
    d PHASE-SET-BODY ENTER ;
@@ -1408,18 +1418,22 @@ CAST: >RECORD ( n -- ^t )
    MATCH capability
       filter OF s" FilterRestrictions" ENDOF
       sort OF s" SortRestrictions" ENDOF
+      read OF s" ReadRestrictions" ENDOF
    ;MATCH ;
 
 : ALLOWED-NAME$ ( capability -- str )
    MATCH capability
       filter OF s" Filterable" ENDOF
       sort OF s" Sortable" ENDOF
+      read OF s" Readable" ENDOF
    ;MATCH ;
 
+\ A read has no excluded paths: `-` is no PropertyValue's name.
 : PATHS-NAME$ ( capability -- str )
    MATCH capability
       filter OF s" NonFilterableProperties" ENDOF
       sort OF s" NonSortableProperties" ENDOF
+      read OF s" -" ENDOF
    ;MATCH ;
 
 \ The capability whose restriction term is named TAIL, and whether one is.
@@ -1427,6 +1441,7 @@ CAST: >RECORD ( n -- ^t )
    {: tail:str :}
    tail CAPABILITY-FILTER TERM-NAME$ STR:= if CAPABILITY-FILTER true exit then
    tail CAPABILITY-SORT TERM-NAME$ STR:= if CAPABILITY-SORT true exit then
+   tail CAPABILITY-READ TERM-NAME$ STR:= if CAPABILITY-READ true exit then
    CAPABILITY-FILTER false ;
 
 : RESTRICTION-TERM? ( XML:reader ^doc -- XML:reader bool )
@@ -1434,8 +1449,8 @@ CAST: >RECORD ( n -- ^t )
    d s" Term" ATTR$ 0= if drop false exit then
    QUALIFIER {: q:str tail:str :} tail CAPABILITY-OF nip ;
 
-\ A FilterRestrictions or SortRestrictions with no Qualifier onto LIST, read in
-\ restriction-body; any other Annotation is read past.
+\ A restriction term with no Qualifier onto LIST, read in restriction-body;
+\ any other Annotation is read past.
 : RESTRICTION-START ( XML:reader ^doc ^^restriction -- XML:reader )
    {: d:^ list:^ :}
    s" Qualifier" FIND-ATTR if d SKIP-START exit then
@@ -1545,21 +1560,48 @@ CAST: >RECORD ( n -- ^t )
    d SPACE-EDM4 s" Record" IS? if d PHASE-RECORD ENTER exit then
    d SKIP-START ;
 
-\ Filterable or Sortable as a Bool attribute is read here, as a Bool element
-\ in bool-value.
-: ALLOWED-START ( XML:reader ^doc -- XML:reader )
+\ B into the flag member the open PropertyValue fills; a paths member never
+\ reaches here.
+: FLAG! ( bool ^doc -- )
+   {: b:bool d:^ :}
+   d DOC-RESTRICTION @ {: r:^restriction :}
+   d DOC-MEMBER @ MATCH member
+      allowed OF b r RESTRICTION-ALLOWED ! ENDOF
+      required OF b r RESTRICTION-REQUIRED ! ENDOF
+      excluded OF ENDOF
+      required-paths OF ENDOF
+   ;MATCH ;
+
+\ A flag member's Bool attribute is read here, a Bool element in bool-value.
+: FLAG-START ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    s" Bool" FIND-ATTR 0= if d PHASE-BOOL-VALUE ENTER exit then
-   d s" Bool" true BOOL-ATTR d DOC-RESTRICTION @ RESTRICTION-ALLOWED !
+   d s" Bool" true BOOL-ATTR d FLAG!
    d SKIP-START ;
+
+\ The member of a restriction of C the PropertyValue NAME fills, and whether
+\ one does; only a FilterRestrictions requires.
+: MEMBER-OF ( str capability -- member bool )
+   {: name:str c:capability :}
+   name c ALLOWED-NAME$ STR:= if MEMBER-ALLOWED true exit then
+   name c PATHS-NAME$ STR:= if MEMBER-EXCLUDED true exit then
+   c CAPABILITY-FILTER CAPABILITY-EQ 0= if MEMBER-ALLOWED false exit then
+   name s" RequiresFilter" STR:= if MEMBER-REQUIRED true exit then
+   name s" RequiredProperties" STR:= if MEMBER-REQUIRED-PATHS true exit then
+   MEMBER-ALLOWED false ;
 
 : PROPERTY-VALUE-START ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d s" Property" ATTR$ drop {: name:str :}
    d DOC-RESTRICTION @ RESTRICTION-CAPABILITY @ {: c:capability :}
-   name c PATHS-NAME$ STR:= if d PHASE-PATHS-VALUE ENTER exit then
-   name c ALLOWED-NAME$ STR:= if d ALLOWED-START exit then
-   d SKIP-START ;
+   name c MEMBER-OF 0= if drop d SKIP-START exit then
+   dup d DOC-MEMBER !
+   MATCH member
+      allowed OF d FLAG-START ENDOF
+      required OF d FLAG-START ENDOF
+      excluded OF d PHASE-PATHS-VALUE ENTER ENDOF
+      required-paths OF d PHASE-PATHS-VALUE ENTER ENDOF
+   ;MATCH ;
 
 : IN-RECORD ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
@@ -1635,17 +1677,29 @@ CAST: >RECORD ( n -- ^t )
    p PHASE-PATH-TEXT PHASE-EQ p PHASE-BOOL-TEXT PHASE-EQ or 0= if exit then
    d DOC-SCRATCH @ XML:TEXT ;
 
+\ P onto LIST.
+: PATH+ ( ^path ^^path -- )
+   {: p:^ list:^ :}
+   list @ p PATH-NEXT ! p list ! ;
+
+\ The path read onto the paths member the open PropertyValue fills; a flag
+\ member is never in paths-value.
 : PATH-END ( ^doc -- )
    {: d:^ :}
    d DOC-ARENA @ PATHS-NEW {: p:^ :}
    d d SCRATCH$ KEEP p PATH-TEXT !
-   d DOC-RESTRICTION @ {: r:^ :}
-   r RESTRICTION-PATHS @ p PATH-NEXT ! p r RESTRICTION-PATHS ! ;
+   d DOC-RESTRICTION @ {: r:^restriction :}
+   d DOC-MEMBER @ MATCH member
+      excluded OF p r RESTRICTION-PATHS PATH+ ENDOF
+      required-paths OF p r RESTRICTION-REQUIRED-PATHS PATH+ ENDOF
+      allowed OF ENDOF
+      required OF ENDOF
+   ;MATCH ;
 
 : BOOL-END ( ^doc -- )
    {: d:^ :}
    d d DOC-OFFSET @ s" Bool" s" PropertyValue" d SCRATCH$ BOOL-OF
-   d DOC-RESTRICTION @ RESTRICTION-ALLOWED ! ;
+   d FLAG! ;
 
 \ A type's or set's content ends where its end event starts.
 : BODY-END ( ^doc phase -- )
@@ -2649,7 +2703,8 @@ CAST: >RECORD ( n -- ^t )
 : SET-RESTRICTIONS ( ^doc ^entity-set -- )
    {: d:^ s:^ :}
    d s CAPABILITY-FILTER KEPT s ENTITY-SET-FILTER !
-   d s CAPABILITY-SORT KEPT s ENTITY-SET-SORT ! ;
+   d s CAPABILITY-SORT KEPT s ENTITY-SET-SORT !
+   d s CAPABILITY-READ KEPT s ENTITY-SET-READ ! ;
 
 : RESOLVE-RESTRICTIONS ( ^doc -- )
    {: d:^ :}
@@ -2762,20 +2817,30 @@ CAST: >RECORD ( n -- ^t )
       dup q execute KEY-REF-NEXT @
    repeat drop ;
 
-\ Whether R allows its capability on no property or lists P's name.
-: RESTRICTS? ( ^restriction ^property -- bool )
-   {: r:^ p:^ :}
-   r RESTRICTION-ALLOWED @ 0= if true exit then
-   r RESTRICTION-PATHS @ begin dup NULL-PTR <> while
+\ Whether the paths from PATH on list P's name.
+: LISTS? ( ^path ^property -- bool )
+   {: path:^ p:^ :}
+   path begin dup NULL-PTR <> while
       dup PATH-TEXT @ p PROPERTY-NAME @ STR:= if drop true exit then
       PATH-NEXT @
    repeat drop false ;
 
+\ Whether R allows its capability on no property or lists P's name.
+: RESTRICTS? ( ^restriction ^property -- bool )
+   {: r:^ p:^ :}
+   r RESTRICTION-ALLOWED @ 0= if true exit then
+   r RESTRICTION-PATHS @ p LISTS? ;
+
+\ Whether LIST holds the sap: attribute NAME with the text TEXT exactly.
+: SAP? ( ^annotation str str -- bool )
+   {: list:^ name:str text:str :}
+   list s" http://www.sap.com/Protocols/SAPData" name ANNOTATION
+   if text STR:= else drop false then ;
+
 \ Whether P's sap: attribute NAME and R, unless null, allow P.
 : ALLOWED? ( ^property str ^restriction -- bool )
    {: p:^ name:str r:^ :}
-   p PROPERTY-ANNOTATIONS @ s" http://www.sap.com/Protocols/SAPData" name
-   ANNOTATION if s" false" STR:= if false exit then else drop then
+   p PROPERTY-ANNOTATIONS @ name s" false" SAP? if false exit then
    r NULL-PTR = if true exit then
    r p RESTRICTS? 0= ;
 
@@ -2867,5 +2932,35 @@ public
 \ when PROP's sap:sortable or SET's SortRestrictions says not, else true.
 : SORTABLE? ( ^entity-set ^property -- bool )
    {: s:^ p:^ :} p s" sortable" s ENTITY-SET-SORT @ ALLOWED? ;
+
+\ Whether SET may be read alone: false when SET's sap:addressable or its
+\ ReadRestrictions says not, else true.
+: READABLE? ( ^entity-set -- bool )
+   {: s:^ :}
+   s ENTITY-SET-ANNOTATIONS @ s" addressable" s" false" SAP?
+   if false exit then
+   s ENTITY-SET-READ @ {: r:^restriction :}
+   r NULL-PTR = if true exit then
+   r RESTRICTION-ALLOWED @ ;
+
+\ Whether a read of SET must give a $filter: true when SET's
+\ sap:requires-filter or its FilterRestrictions says so, else false.
+: FILTER-REQUIRED? ( ^entity-set -- bool )
+   {: s:^ :}
+   s ENTITY-SET-ANNOTATIONS @ s" requires-filter" s" true" SAP?
+   if true exit then
+   s ENTITY-SET-FILTER @ {: r:^restriction :}
+   r NULL-PTR = if false exit then
+   r RESTRICTION-REQUIRED @ ;
+
+\ Whether a $filter on SET must name PROP, a property of SET's type: true when
+\ PROP's sap:required-in-filter or SET's FilterRestrictions says so, else false.
+: REQUIRED-IN-FILTER? ( ^entity-set ^property -- bool )
+   {: s:^ p:^ :}
+   p PROPERTY-ANNOTATIONS @ s" required-in-filter" s" true" SAP?
+   if true exit then
+   s ENTITY-SET-FILTER @ {: r:^restriction :}
+   r NULL-PTR = if false exit then
+   r RESTRICTION-REQUIRED-PATHS @ p LISTS? ;
 
 ;package
