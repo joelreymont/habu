@@ -364,32 +364,26 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s" src/lib/byte-buffer.f" REQUIRE-FILE
    s" src/lib/reason.f" REQUIRE-FILE
    s" src/habu/data-floor.f" REQUIRE-FILE
-   POSIX? 0= if
-      TARGET @ TARGET-WINDOWS? if
-         s" src/lib/ffi-abi.f" REQUIRE-FILE
-         s" src/lib/os-file.f" REQUIRE-FILE
-         s" src/lib/task.f" REQUIRE-FILE
-         s" src/lib/c2-memory.f" REQUIRE-FILE
-         s" src/lib/ffi-callback.f" REQUIRE-FILE
-         \ The seal rejects fs.f's EXPORT BOOT:data-base; fs-mutate.f, the
-         \ fs-identity.f it requires and fs-anchored.f reopen fs.f's FS.
-         s" src/lib/fs.f" REQUIRE-FILE
-         s" src/lib/fs-mutate.f" REQUIRE-FILE
-         s" src/lib/fs-anchored.f" REQUIRE-FILE
-      then
-      exit
-   then
+   POSIX? 0= TARGET @ TARGET-WINDOWS? 0= and if exit then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE
    s" src/lib/c2-memory.f" REQUIRE-FILE
+   POSIX? 0= if
+      s" src/lib/os-file.f" REQUIRE-FILE
+      \ The seal rejects fs.f's EXPORT BOOT:data-base; fs-mutate.f, the
+      \ fs-identity.f it requires and fs-anchored.f reopen fs.f's FS.
+      s" src/lib/fs.f" REQUIRE-FILE
+      s" src/lib/fs-mutate.f" REQUIRE-FILE
+   then
    s" src/lib/fs-anchored.f" REQUIRE-FILE
-   s" src/habu/profiler.f" REQUIRE-FILE
+   POSIX? if s" src/habu/profiler.f" REQUIRE-FILE then
    s" src/lib/fork-child.f" REQUIRE-FILE
    s" src/lib/codegen.f" REQUIRE-FILE
    s" src/lib/ffi-callback.f" REQUIRE-FILE
+   \ genio-core.f EXPORTs BOOT:data-base; process-env.f and the
+   \ process-argv.f it requires reopen process.f's PROC-RAW.
    s" src/lib/genio-core.f" REQUIRE-FILE
    s" src/lib/process-reaper.f" REQUIRE-FILE
-   \ It and process-argv.f, which it requires, reopen process.f's PROC-RAW.
    s" src/lib/process-env.f" REQUIRE-FILE ;
 
 
