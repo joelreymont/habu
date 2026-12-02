@@ -68,24 +68,15 @@ public
 : REVENTS ( pollfd -- n ) POLLFD>N 48 rshift ;
 
 4 constant EINTR#                  \ "interrupted by a signal" (POSIX, identical on Linux/macOS)
-: EAGAIN# ( -- n ) HB-TARGET-MACOS? if 35 else 11 then ;   \ "try again", EWOULDBLOCK on both
-2 constant F-SETFD
+: EAGAIN# ( -- n ) OS-FILE:EAGAIN ;
+EXPORT OS-FILE:O-NONBLOCK
+EXPORT OS-FILE:F-DUPFD-CLOEXEC
+
+\ fcntl(2)'s numbers on macOS and Linux, for callers that read a descriptor's
+\ flags themselves.
 3 constant F-GETFL
-4 constant F-SETFL
-73 constant F-SETNOSIGPIPE
-74 constant F-GETNOSIGPIPE
+74 constant F-GETNOSIGPIPE            \ Darwin's
 1 constant FD-CLOEXEC
-
-\ O_NONBLOCK is not one number: $800 (0o4000) on Linux, 4 on macOS. F_SETFL
-\ silently drops a bit the host does not know, so the wrong constant arms
-\ nothing at all and the descriptor stays blocking.
-: O-NONBLOCK ( -- n )
-   HB-TARGET-LINUX? if $800 else 4 then ;
-
-\ F_DUPFD_CLOEXEC is not one number either: 1030 (F_LINUX_SPECIFIC_BASE + 6) on
-\ both Linux targets, 67 on macOS.
-: F-DUPFD-CLOEXEC ( -- n )
-   HB-TARGET-LINUX? if 1030 else 67 then ;
 
 private
 
@@ -97,11 +88,11 @@ private
 public
 
 : FD-CLOEXEC! ( fd -- ) {: fd :}
-   fd FD>N F-SETFD FD-CLOEXEC fcntl {: rc:n :}
+   fd FD>N OS-FILE:CLOEXEC! {: rc:n :}
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then ;
 
 : FD-NOSIGPIPE! ( fd -- ) {: fd :}
-   fd FD>N F-SETNOSIGPIPE 1 fcntl {: rc:n :}
+   fd FD>N true OS-FILE:NOSIGPIPE! {: rc:n :}
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then ;
 
 
@@ -114,17 +105,17 @@ public
 : WITH-NOSIGPIPE ( fd [ -- ] -- )
    {: f:fd body :}
    HB-TARGET-LINUX? if f FD-NOSIGPIPE! body execute exit then
-   f FD>N F-GETNOSIGPIPE 0 fcntl {: old:n :}
+   f FD>N OS-FILE:NOSIGPIPE? {: old:n :}
    old 0 < if old E-PROC-OUTPUT RC-FAIL then
    f FD-NOSIGPIPE!
    body catch {: code:n :}
-   f FD>N F-SETNOSIGPIPE old fcntl {: rc:n :}
+   f FD>N old 0<> OS-FILE:NOSIGPIPE! {: rc:n :}
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then
    code 0<> if code throw then ;
 
 
 : PIPE-PAIR ( -- fd fd )
-   pipe {: r w rc :}
+   OS-FILE:PIPE {: r w rc :}
    rc 0 <> if rc E-PROC-OUTPUT RC-FAIL then
    r >FD w >FD ;
 
@@ -132,7 +123,6 @@ private
 
 1000000 constant NS-PER-MS
 1000000000 constant NS-PER-S
-$7FFFFFFF constant MAX-POLL-MS
 
 0 constant SEEK-SET                  \ the same number on macOS and Linux
 
@@ -154,23 +144,22 @@ TASK:+USER POLL-ROW pollfd
    sec 1 TIMES TASK-TIMESPEC:SEC !
    ns 1 TIMES TASK-TIMESPEC:NSEC ! ;
 
-: FLAGS ( fd -- n )
-   FD>N F-GETFL 0 fcntl dup 0 < if E-FS-IO RC-FAIL then ;
-
-: RESTORE ( fd n -- )
-   {: f:fd flags:n :}
-   f FD>N F-SETFL flags fcntl {: rc:n :}
+: RESTORE ( fd -- )
+   FD>N false OS-FILE:NONBLOCK! {: rc:n :}
    rc 0 < if rc E-FS-IO RC-FAIL then ;
 
-\ F_SETFL may silently ignore an unknown flag, so check the bit it accepted.
-: ARM ( fd n -- bool )
-   {: f:fd flags:n :}
-   flags O-NONBLOCK and 0<> if false exit then
-   f FD>N F-SETFL flags O-NONBLOCK or fcntl {: rc:n :}
-   rc 0 < if f flags RESTORE rc E-FS-IO RC-FAIL then
-   f FD>N F-GETFL 0 fcntl {: armed:n :}
-   armed 0 < if f flags RESTORE armed E-FS-IO RC-FAIL then
-   armed O-NONBLOCK and 0= if f flags RESTORE E-FS-IO throw then
+\ Marks fd non-blocking: whether this call set the mark. The host may drop the
+\ bit silently, so check the mark it kept.
+: ARM ( fd -- bool )
+   {: f:fd :}
+   f FD>N OS-FILE:NONBLOCK? {: was:n :}
+   was 0 < if was E-FS-IO RC-FAIL then
+   was 1 = if false exit then
+   f FD>N true OS-FILE:NONBLOCK! {: rc:n :}
+   rc 0 < if f RESTORE rc E-FS-IO RC-FAIL then
+   f FD>N OS-FILE:NONBLOCK? {: armed:n :}
+   armed 0 < if f RESTORE armed E-FS-IO RC-FAIL then
+   armed 1 <> if f RESTORE E-FS-IO throw then
    true ;
 
 \ A positive poll count includes POLLERR/HUP/NVAL. The next write names that
@@ -181,9 +170,9 @@ TASK:+USER POLL-ROW pollfd
       deadline mono-ns - {: left:n :}
       left 0 <= if E-FS-TIMEOUT throw then
       left NS-PER-MS / left NS-PER-MS mod 0<> if 1+ then
-      MAX-POLL-MS min {: ms:n :}
+      OS-FILE:MAX-POLL-MS min {: ms:n :}
       f POLLOUT >POLLFD POLL-ROW !
-      POLL-ROW 1 ms poll {: rc:n :}
+      POLL-ROW BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
       rc 0 > if exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
    again ;
@@ -200,7 +189,8 @@ public
    mono-ns {: start:n :}
    begin
       f POLLIN >POLLFD POLL-ROW !
-      POLL-ROW 1 ms start MS-SINCE - 0 max MAX-POLL-MS min poll {: rc:n :}
+      POLL-ROW BYTE-VIEW 1
+      ms start MS-SINCE - 0 max OS-FILE:MAX-POLL-MS min OS-FILE:POLL {: rc:n :}
       rc 0 > if true exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
       start MS-SINCE ms >= if false exit then
@@ -244,7 +234,7 @@ private
 : MORE ( n fd SPAN:span<u8> -- n )
    {: got:n f:fd dst :}
    dst got SPAN:SKIP {: room :}
-   f FD>N room read {: k:n :}
+   f FD>N room OS-FILE:READ {: k:n :}
    k 0 < if E-FS-IO throw then
    k room SPAN:LEN > if E-FS-IO throw then
    k ;
@@ -253,13 +243,12 @@ private
 \ answered as the call gave it.
 : SENT ( n fd str -- n )
    {: done:n f:fd src:str :}
-   f FD>N src STR:DATA done + src STR:LEN done - >str write 0 max ;
+   f FD>N src STR:DATA done + src STR:LEN done - >str OS-FILE:WRITE 0 max ;
 
 : PIPE-HELD ( -- fd fd )
-   pipe {: r:n w:n rc:n :}
+   OS-FILE:PIPE {: r:n w:n rc:n :}
    rc 0 <> if rc E-FS-IO RC-FAIL then
-   r F-SETFD FD-CLOEXEC fcntl
-   w F-SETFD FD-CLOEXEC fcntl min {: set:n :}
+   r OS-FILE:CLOEXEC! w OS-FILE:CLOEXEC! min {: set:n :}
    set 0 <> if r OS-FILE:CLOSE w OS-FILE:CLOSE set E-FS-IO RC-FAIL then
    r >FD w >FD ;
 
@@ -314,11 +303,10 @@ public
    {: f:fd src:str deadline:n :}
    src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src STR:LEN 0= if exit then
-   f FLAGS {: flags:n :}
-   f flags ARM {: changed:bool :}
+   f ARM {: changed:bool :}
    f src deadline [: SEND-KEEP ;] catch
    >r 2drop drop r> {: code:n :}
-   changed if f flags RESTORE then
+   changed if f RESTORE then
    code 0<> if code throw then ;
 
 \ Returns once the file's bytes and length, or a directory's entries, are on the
@@ -357,7 +345,7 @@ public
 \ restores its flags.
 : NONBLOCK! ( fd -- )
    {: f:fd :}
-   f f FLAGS ARM drop ;
+   f ARM drop ;
 
 \ A pipe, read end then write end, both close-on-exec, made and marked under
 \ FD-LOCK:WITH (see fd-lock.f); a rejected mark closes both before E-FS-IO.
@@ -379,9 +367,7 @@ public
       OS-FILE:ERRNO FS:ENXIO = if OPTION:NONE exit then
       E-FS-OPEN ERRNO-FAIL
    then
-   \ F_SETFL 0 clears the status flags F_SETFL can change; of those, the open
-   \ set only O_NONBLOCK, so this leaves the write end blocking.
-   opened F-SETFL 0 fcntl {: rc:n :}
+   opened false OS-FILE:NONBLOCK! {: rc:n :}
    rc 0 < if opened OS-FILE:CLOSE rc E-FS-IO RC-FAIL then
    opened >FD OPTION:SOME ;
 

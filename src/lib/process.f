@@ -46,6 +46,7 @@ s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
 s" src/lib/task.f" required                  \ TASK:+USERS carries the per-call row
 s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
+s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor marks
 s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY, /dev/null
 s" src/lib/span.f" required
 s" src/lib/ffi-abi.f" required
@@ -350,9 +351,9 @@ public
    timeout MS>N NS-PER-MS * now + ;
 
 private
-\ The one call of the primitive poll: from POLL on, a bare poll here is POLL.
+\ The one call of OS-FILE:POLL: from POLL on, a bare poll here is POLL.
 : POLL-ONCE ( n n -- n ) {: nfds ms :}
-   PFD nfds ms poll ;
+   PFD BYTE-VIEW nfds ms OS-FILE:POLL ;
 
 public
 \ poll(2) is the one blocking call SA_RESTART never restarts: -EINTR means a
@@ -569,7 +570,7 @@ public
 
 private
 : CLOEXEC-CELL ( ^n -- ) {: p:^ :}
-   p @ FD:F-SETFD FD:FD-CLOEXEC fcntl 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
+   p @ OS-FILE:CLOEXEC! 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
 
 : PIPE-CELLS ( ^n ^n -- ^n ^n ) {: rp:^ wp:^ :}
    FD:PIPE FD>N wp ! FD>N rp !
@@ -597,10 +598,7 @@ public
 
 private
 : NONBLOCK-OR ( fd n -- ) {: fd code:n :}
-   fd FD>N FD:F-GETFL 0 fcntl {: flags :}
-   flags 0 < if code THROW-CAPTURE then
-   fd FD>N FD:F-SETFL flags FD:O-NONBLOCK or fcntl
-   0 <> if code THROW-CAPTURE then ;
+   fd FD>N true OS-FILE:NONBLOCK! 0 <> if code THROW-CAPTURE then ;
 
 public
 : NONBLOCK! ( fd -- ) E-PROC-OUTPUT NONBLOCK-OR ;
@@ -608,7 +606,7 @@ public
 private
 : NOSIGPIPE! ( fd -- )
    {: fd :}
-   fd FD>N FD:F-SETNOSIGPIPE 1 fcntl 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
+   fd FD>N true OS-FILE:NOSIGPIPE! 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
 
 
 public

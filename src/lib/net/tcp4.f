@@ -12,6 +12,7 @@ require src/lib/task.f
 require src/lib/aio.f
 require src/lib/le.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/os-socket.f
 
 package TCP4
@@ -322,7 +323,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 \ once the timeout in milliseconds has passed, or the errno negated.
 : POLL-FD ( n n n -- n ) {: fd:n events:n timeout:n :}
    fd >FD events FD:>POLLFD POLLFD-ROW !
-   POLLFD-ROW 1 timeout poll ;
+   POLLFD-ROW BYTE-VIEW 1 timeout OS-FILE:POLL ;
 
 
 \ Blocks until a receive on the descriptor will not wait - there is data, the

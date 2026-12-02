@@ -193,6 +193,69 @@ public
 : READ ( n SPAN:span<u8> -- n ) read ;
 : WRITE ( n str -- n ) write ;
 
+\ "Try again", EWOULDBLOCK on both hosts.
+: EAGAIN ( -- n ) HB-TARGET-MACOS? if 35 else 11 then ;
+
+\ O_NONBLOCK is not one number: $800 (0o4000) on Linux, 4 on macOS. F_SETFL
+\ silently drops a bit the host does not know, so the wrong constant arms
+\ nothing at all and the descriptor stays blocking.
+: O-NONBLOCK ( -- n )
+   HB-TARGET-LINUX? if $800 else 4 then ;
+
+\ F_DUPFD_CLOEXEC is not one number either: 1030 (F_LINUX_SPECIFIC_BASE + 6) on
+\ both Linux targets, 67 on macOS.
+: F-DUPFD-CLOEXEC ( -- n )
+   HB-TARGET-LINUX? if 1030 else 67 then ;
+
+\ The longest wait POLL takes, poll(2)'s int milliseconds.
+$7FFFFFFF constant MAX-POLL-MS
+
+private
+2 constant F-SETFD
+3 constant F-GETFL
+4 constant F-SETFL
+73 constant F-SETNOSIGPIPE            \ Darwin's; the Linux rows take it too
+74 constant F-GETNOSIGPIPE            \ Darwin's
+1 constant FD-CLOEXEC
+
+public
+\ The words below answer as the engine's rows do: the result, or the errno
+\ negated.
+
+\ A pipe: read end, write end and 0, both ends close-on-exec.
+: PIPE ( -- n n n ) pipe ;
+
+\ poll(2) over n struct pollfd rows in its layout, waiting at most n ms.
+: POLL ( ^u8 n n -- n ) poll ;
+
+\ Marks the descriptor close-on-exec: 0.
+: CLOEXEC! ( n -- n ) F-SETFD FD-CLOEXEC fcntl ;
+
+\ Whether the descriptor is non-blocking: 1 or 0.
+: NONBLOCK? ( n -- n ) {: fd :}
+   fd F-GETFL 0 fcntl {: flags:n :}
+   flags 0 < if flags exit then
+   flags O-NONBLOCK and 0<> if 1 else 0 then ;
+
+\ Sets or clears the descriptor's non-blocking mark, keeping its other status
+\ flags: 0. The host may drop the bit silently; NONBLOCK? reads what it kept.
+: NONBLOCK! ( n bool -- n ) {: fd on:bool :}
+   fd F-GETFL 0 fcntl {: flags:n :}
+   flags 0 < if flags exit then
+   flags O-NONBLOCK invert and
+   on if O-NONBLOCK or then {: want:n :}
+   fd F-SETFL want fcntl ;
+
+\ Whether a write to the descriptor's pipe or socket with no reader is
+\ rejected instead of raising SIGPIPE: 1 or 0. Darwin's fcntl, which belongs to
+\ the open file description; Linux has no such query.
+: NOSIGPIPE? ( n -- n ) F-GETNOSIGPIPE 0 fcntl ;
+
+\ Sets or clears that: 0. On Linux the engine's row ignores SIGPIPE
+\ process-wide instead, whatever the flag.
+: NOSIGPIPE! ( n bool -- n ) {: fd on:bool :}
+   fd F-SETNOSIGPIPE on if 1 else 0 then fcntl ;
+
 PROCESS-SYMBOLS
 \ close(2) through libc: a failure's cause is in ERRNO.
 FUNCTION: CLOSE-ERRNO close ( n -- i32 ) ;FUNCTION
@@ -233,7 +296,6 @@ FUNCTION: FTRUNCATE ftruncate ( n n -- i32 ) ;FUNCTION
 FUNCTION: FCHMOD fchmod ( n n -- i32 ) ;FUNCTION
 FUNCTION: FUTIMENS futimens ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LSEEK lseek ( n n n -- n ) ;FUNCTION
-FUNCTION: FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: LINK link ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: RENAMEAT2 renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
@@ -254,10 +316,13 @@ private
 25 constant ENOTTY
 45 constant ENOTSUP
 
+PROCESS-SYMBOLS
+FUNCTION: LIBC-FCNTL fcntl ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
+
 \ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
 : FCNTL-SYNC ( n n -- n ) {: fd cmd :}
    HB-TARGET-MACOS? if
-      fd cmd 0 FCNTL 0= if 0 exit then
+      fd cmd 0 LIBC-FCNTL 0= if 0 exit then
       ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
       0= if -1 exit then
    then

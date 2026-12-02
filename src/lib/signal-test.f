@@ -62,7 +62,7 @@ $98 constant SA-BUF-BYTES
 0 constant SA-NO-FLAGS
 0 constant SIG-DFL                 \ the handler an unarmed signal carries
 $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries its padding
-1 constant F-GETFD                 \ src/lib/fd.f names only FD:F-SETFD
+1 constant F-GETFD                 \ fcntl's F_GETFD, which src/lib/fd.f does not name
 
 0 constant SIG-BELOW               \ one below the lowest signal sigaction installs
 65 constant SIG-ABOVE              \ one above the highest
