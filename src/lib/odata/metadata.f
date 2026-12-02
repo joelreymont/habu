@@ -51,6 +51,8 @@ public
    ERROR:CODE E-RESPONSE
 -9932 s" a key value that does not fit its property's type: correct it as its reason text says"
    ERROR:CODE E-KEY
+-9933 s" a $filter the library cannot read: correct it as its reason text says"
+   ERROR:CODE E-FILTER
 
 private
 -9930 constant E-FIRST

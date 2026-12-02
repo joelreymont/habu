@@ -11,9 +11,10 @@
 \ leading to no set; properties and navigations looked up by name; a constant
 \ annotation named like a restriction kept; a type and its set each declared
 \ twice read as one; the records of expanded navigations given in order, or
-\ rejected with COPY-ENTITY's texts; and records' key objects, read back by
+\ rejected with COPY-ENTITY's texts; records' key objects, read back by
 \ KEY, or rejected; each set's read rules, V2 and V4, and a second
-\ ReadRestrictions on one set rejected.
+\ ReadRestrictions on one set rejected; and the property paths $filter
+\ values name, or their rejections.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -21,6 +22,7 @@ require src/lib/fs.f
 require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/odata/expand.f
+require src/lib/odata/filter.f
 require src/lib/odata/key.f
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
@@ -806,6 +808,80 @@ variable VALUE-LEN
    a m4 3000 EXPAND-DEEP
    a ARENA:RELEASE ;
 
+\ The paths FILTER-PATHS gives for the filter, each followed by `;`.
+: PATHS$ ( str ^VEC:vector<u8> -- str ) {: f:str v:^ :}
+   v 0 VEC:RESIZE
+   f [: v VEC:APPEND s" ;" v VEC:APPEND ;] ODATA:FILTER-PATHS
+   v VEC:BYTES ;
+
+: GIVES ( ^VEC:vector<u8> str str -- ) {: v:^ f:str want:str :}
+   f v PATHS$ want T$= ;
+
+: FILTER-REJECTS ( ^VEC:vector<u8> str str -- ) {: v:^ f:str want:str :}
+   [: f v PATHS$ drop ;] ODATA:E-FILTER TTHROWSQ
+   ODATA:E-FILTER REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+: SAP-FILTERS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v s" P_CapEvalBucketType eq 'D'" s" P_CapEvalBucketType;" GIVES
+   v s" Plant eq '2710' and substringof('P_X', WorkCenter)"
+   s" Plant;WorkCenter;" GIVES
+   v s" contains(Name,'and Plant eq') or Price gt 5" s" Name;Price;" GIVES
+   v s" Date ge datetime'2026-12-01T00:00:00'" s" Date;" GIVES
+   v s" to_Item/Material eq 'A''B'" s" to_Item/Material;" GIVES
+   v s" not (IsDeleted eq true)" s" IsDeleted;" GIVES ;
+
+: LAMBDA-FILTERS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v s" Items/any(d:d/Qty gt 5 and d/to_P/any(p:p/Id eq 1))"
+   s" Items;Items/Qty;Items/to_P;Items/to_P/Id;" GIVES
+   v s" Tags/any(t:t eq 'x')" s" Tags;Tags;" GIVES
+   v s" Ns.Derived/any(d:d/Qty gt 5)" s" Ns.Derived/Qty;" GIVES
+   v s" Ns.Derived/any(d:d/any(e:e/Qty gt 1))" s" Ns.Derived/Qty;" GIVES
+   v s" Ns.Derived/any(d:d eq 1)" s" " GIVES
+   v s" A/any(a:a/B/any(b:b/C/any(c:a/X eq c/Y)))"
+   s" A;A/B;A/B/C;A/X;A/B/C/Y;" GIVES
+   v s" $it/Name eq 'a'" s" Name;" GIVES ;
+
+: LITERAL-FILTERS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v s" cast(Price, Edm.Int32) gt 5" s" Price;" GIVES
+   v s" Color eq Ns.Color'Red'" s" Color;" GIVES
+   v s" Id eq abcdef01-89ab-cdef-0123-456789abcdef" s" Id;" GIVES
+   v s" Date ge 2026-12-01T00:00:00Z" s" Date;" GIVES
+   v s" Price gt -5.5M" s" Price;" GIVES
+   v s" Name in ('a','b')" s" Name;" GIVES
+   v s" Ns.Derived/Prop eq 5" s" Ns.Derived/Prop;" GIVES
+   v s" Items/Ns.F() eq 1" s" Items;" GIVES
+   v s" X eq -INF" s" X;" GIVES
+   v s" Items/$count gt 2" s" Items;" GIVES ;
+
+: REJECTED-FILTERS ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v s" Name eq 'a"
+   s" 1:9: expected the string to end with `'`, found the end of the filter; close the string with `'`, writing a quote in it as `''`"
+   FILTER-REJECTS
+   v s" (Name eq 'a'"
+   s" 1:13: expected `)` to close each `(`, found the end of the filter; add the missing `)`"
+   FILTER-REJECTS
+   v s" Name = 'a'"
+   s" 1:6: expected a name, a literal, `(`, `)` or `,`, found `=`; write the filter in OData's $filter syntax"
+   FILTER-REJECTS
+   v s" $root/X eq 1"
+   s" 1:1: expected a property path, found `$root`; name the property from the set the filter reads"
+   FILTER-REJECTS
+   v s" @p eq 5"
+   s" 1:1: expected a path or a literal, found the parameter alias `@p`; write the alias's value in its place"
+   FILTER-REJECTS
+   v s" @Core.Description eq 'x'"
+   s" 1:1: expected a name, a literal, `(`, `)` or `,`, found `@`; write the filter in OData's $filter syntax"
+   FILTER-REJECTS
+   v s" a eq 1)"
+   s" 1:7: expected `)` only after its `(`, found `)` with no `(` open; remove the `)` or add its `(`"
+   FILTER-REJECTS ;
+
+: TEST-FILTER ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   v SAP-FILTERS v LAMBDA-FILTERS v LITERAL-FILTERS v REJECTED-FILTERS
+   v VEC:DELETE ;
+
 \ The key predicate of the set's type when its one key's value is VALUE.
 : PREDICATE$ ( ^ODATA:metadata str str -- str )
    str> VALUE-LEN ! VALUE-AT ! SET-TYPE [: drop VALUE$ ;] KEY$ ;
@@ -1174,6 +1250,7 @@ variable VALUE-LEN
    TEST-V2
    TEST-V4
    TEST-EXPAND
+   TEST-FILTER
    TEST-DERIVED
    TEST-SINGLETON-TARGET
    TEST-REJECTIONS

@@ -103,6 +103,23 @@
 \ text naming the property, its type and, for a type the document declares,
 \ the value, thrown straight after the callback that gave it; a rejection
 \ leaves the vector as it was.
+\ FILTER-PATHS runs a quotation on each property path a V2 or V4 $filter
+\ value, decoded, names, in text order, a path named twice given twice; it
+\ reads no model. A path is names joined by `/`, given as written: a segment
+\ holding `.` is a type cast, and a token of one segment holding `.` a
+\ qualified name, no path. A string `'...'` (`''` a quote in it), a typed
+\ literal's prefix before its string (`datetime'...'`), a name before `(` (a
+\ function, whose path before its last `/` is named), the words `eq ne gt ge
+\ lt le and or not add sub mul div divby mod has in null true false INF -INF
+\ NaN`, a number, date or time and a GUID are no paths. A lambda
+\ `path/any(v:e)` or `path/all(v:e)` names path, and in e a path starting
+\ with v names it with v replaced by path; `$it/X` names X, and `X/$count`
+\ names X. An unterminated string, unbalanced parentheses, a lambda with no
+\ `v:`, a `$` name but `$it` or a path's last `$count`, an alias `@name`,
+\ whose value, a query option of its own, may name any path, and any byte
+\ those rules do not read are E-FILTER, with REASON text
+\ `1:C: expected X, found Y; fix`, C the byte column from 1, after the paths
+\ before it were given.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,
@@ -118,11 +135,16 @@
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
 \ on every path. EXPAND takes no scratch; its work grows with the square of
-\ the paths' count times their depth and length. No module state.
+\ the paths' count times their depth and length. FILTER-PATHS's scratch, a
+\ byte and a cell for each open parenthesis and one cell more, each open
+\ lambda's variable, `:` and path, and the path being given, which lives
+\ until the quotation returns, is freed before it returns on every path, the
+\ quotation's throw included. No module state.
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/odata/key.f
 require src/lib/odata/expand.f
+require src/lib/odata/filter.f
 
 package ODATA
 seal-package
