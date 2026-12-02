@@ -1,8 +1,9 @@
 \ os-process.f - the host's process calls, package OS-PROCESS, for the process
-\ library: each word has the effect of the POSIX call, row or process-tree.f
-\ word its comment names and answers as that does unless the comment says
-\ otherwise, so the library above it is shared by every target. The backend is
-\ included, not required, so a file that requires this one may call its words.
+\ library: each word both backends define has the effect of the POSIX call,
+\ row or process-tree.f word its comment names and answers as that does unless
+\ the comment says otherwise, so the library above it is shared by every
+\ target. The backend is included, not required, so a file that requires this
+\ one may call its words.
 \ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: rows and the storage
 \ its file states; CALLER-OWNED: every buffer and request a word takes.
 

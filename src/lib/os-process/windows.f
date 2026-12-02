@@ -12,10 +12,10 @@
 \ of 0, 1 or 2 names this process's GetStdHandle of that number, any other
 \ value the handle itself, and a negative one leaves the child's slot closed.
 \ The child inherits an inheritable duplicate of each slot's handle, which
-\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. A request
-\ whose PGROUP is 0 starts a process group of its own; one that names a pid
-\ stays in this process's group, since Windows joins no other. BLOCKED has no
-\ Windows meaning.
+\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. Every child
+\ starts a process group of its own, and a PGROUP that is not 0 names a
+\ reaper's job, which the child joins before its own job nests inside it.
+\ BLOCKED has no Windows meaning.
 \ The command line joins argv under CommandLineToArgvW's rules: an argument
 \ that is empty or holds a space, tab, newline, vertical tab or quote is
 \ quoted, a quote in it is escaped by a backslash, and the backslashes before
@@ -30,8 +30,8 @@
 \ requires.
 \ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows and the job table, under
 \ JOB-LOCK; CALLER-OWNED: every request and buffer a word takes; SCOPE-OWNED:
-\ the MEM:WITH-BYTES area each call of SPAWN, WAIT-STATUS, WATCH and OWN-PATH
-\ makes.
+\ the MEM:WITH-BYTES area each call of SPAWN, WAIT-STATUS, WATCH, OWN-PATH
+\ and NEW-REAPER makes.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -66,6 +66,7 @@ FUNCTION: PROCESS-ID GetProcessId ( n -- u32 ) ;FUNCTION
 
 private
 FUNCTION: NEW-JOB CreateJobObjectW ( n n -- n ) ;FUNCTION
+FUNCTION: SET-JOB SetInformationJobObject ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: JOIN-JOB AssignProcessToJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-JOB TerminateJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-PROCESS TerminateProcess ( n n -- i32 ) ;FUNCTION
@@ -335,27 +336,35 @@ JOB-LOCK TASK:FACILITY-INIT
    at JOBS @ code END-JOB 0<> if 0 exit then
    FAILED  h code END-PROCESS drop ;
 
-\ Assigns the suspended child to the job and resumes it: 0, or the cause
+\ Assigns the suspended child to its own job and resumes it: 0, or the cause
 \ negated.
 : JOINED ( n n n -- n ) {: h thread job :}
    job h JOIN-JOB 0= if FAILED exit then
    thread RESUME $FFFFFFFF = if FAILED exit then
    0 ;
 
-\ The suspended child in a job of its own, resumed: 0 and the job, or the
-\ cause negated and 0.
-: JOB-FOR ( n n -- n n ) {: h thread :}
+\ The suspended child in the reaper's job, unless reaper is 0: 0, or the
+\ cause negated.
+: ENLIST ( n n -- n ) {: h reaper :}
+   reaper 0= if 0 exit then
+   reaper h JOIN-JOB 0= if FAILED exit then
+   0 ;
+
+\ The suspended child in the reaper's job, if any, then in a job of its own,
+\ resumed: 0 and the job, or the cause negated and 0.
+: JOB-FOR ( n n n -- n n ) {: h thread reaper :}
+   h reaper ENLIST dup 0<> if 0 exit then drop
    0 0 NEW-JOB {: job :}
    job 0= if FAILED 0 exit then
    h thread job JOINED {: e :}
    e 0<> if job CLOSE-HANDLE drop e 0 exit then
    0 job ;
 
-\ The child CreateProcessW made suspended, in its job and running: its
+\ The child CreateProcessW made suspended, in its jobs and running: its
 \ HANDLE, or the cause negated with the child, which never ran, ended and
 \ closed. The thread's HANDLE is closed.
-: ADOPT ( n n -- n ) {: h thread :}
-   h thread JOB-FOR {: e job :}
+: ADOPT ( n n n -- n ) {: h thread reaper :}
+   h thread reaper JOB-FOR {: e job :}
    thread CLOSE-HANDLE drop
    e 0<> if h 1 END-PROCESS drop  h CLOSE-HANDLE drop  e exit then
    h job [: RECORD-JOB ;] LOCKED  h ;
@@ -421,18 +430,17 @@ JOB-LOCK TASK:FACILITY-INIT
 : DIRECTORY ( ^n ^u8 -- n )
    over CWD@ NULL-PTR = if 2drop 0 exit then CWD-W PTR>N ;
 
-: FLAGS ( ^n n -- n ) {: req:^ count :}
-   UNICODE-ENV SUSPENDED or
-   req PGROUP@ 0= if NEW-GROUP or then
+: FLAGS ( n -- n ) {: count :}
+   UNICODE-ENV SUSPENDED or NEW-GROUP or
    count 0<> if EXTENDED-INFO or then ;
 
 \ CreateProcessW over the prepared area: the process HANDLE, or the cause
 \ negated.
 : START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
    req area PATH-W req area CMD-W 0 0 count 0<> if 1 else 0 then
-   req count FLAGS req area SORTED-W req area DIRECTORY
+   count FLAGS req area SORTED-W req area DIRECTORY
    area area PI-AT + CREATE-PROCESS 0= if FAILED exit then
-   area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ ADOPT ;
+   area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ req PGROUP@ ADOPT ;
 
 \ With the duplicates made: their attribute list, then the child.
 : INHERIT ( ^n ^u8 -- n ) {: req:^ area:^ :}
@@ -530,6 +538,36 @@ public
 \ cause negated.
 : WATCH ( n -- n )
    8 MEM:BYTES-ALLOC-LEN [: DUPLICATED ;] MEM:WITH-BYTES ;
+
+private
+\ JOBOBJECT_EXTENDED_LIMIT_INFORMATION (winnt.h, x64): 144 bytes, LimitFlags
+\ at 16; class 9 sets it.
+144 constant LIMITS-BYTES
+16 constant LIMIT-FLAGS
+9 constant EXTENDED-LIMITS
+$2000 constant KILL-ON-CLOSE            \ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+
+\ The job with KILL-ON-CLOSE set: the job, or the cause negated with the job
+\ closed.
+: LIMITED ( ^u8 NUM:alloc-byte-len -- n ) drop {: buf:^ :}
+   0 0 NEW-JOB {: job :}
+   job 0= if FAILED exit then
+   0 buf LIMITS-BYTES SPAN:MAKE SPAN:FILL
+   KILL-ON-CLOSE buf LIMIT-FLAGS + LE:U32!
+   job EXTENDED-LIMITS buf LIMITS-BYTES SET-JOB 0<> if job exit then
+   FAILED  job CLOSE-HANDLE drop ;
+
+public
+\ A job whose last HANDLE's close ends every process in it: that HANDLE,
+\ which no child inherits, or the cause negated.
+: NEW-REAPER ( -- n )
+   LIMITS-BYTES MEM:BYTES-ALLOC-LEN [: LIMITED ;] MEM:WITH-BYTES ;
+
+\ Ends every process in the reaper's job with exit code 128 + SIGKILL and
+\ closes the HANDLE either way: 0, or the end's cause negated.
+: END-REAPER ( n -- n ) {: job :}
+   job 128 SIGKILL + END-JOB 0= if FAILED else 0 then
+   job CLOSE-HANDLE drop ;
 
 private
 : SLASH ( ^u8 n -- ) {: buf:^ len :}

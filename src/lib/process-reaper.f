@@ -5,13 +5,17 @@
 \ REAPER-STOP or by the pool's death, SIGKILL included, the reaper reads end of
 \ file and kills every other process in its group, each with its tree.
 \ A child that leaves the group, by setsid or setpgid, is out of reach.
+\ On Windows the reaper is a kill-on-close job the pool alone holds, so the
+\ pool's end by any means ends its members.
 
-require src/core/exit-status.f
 require src/lib/error.f
-require src/lib/vector.f
-require src/lib/fd.f
 require src/lib/spawn.f
 require src/lib/process.f
+
+HB-TARGET-WINDOWS? 0= [if]
+require src/core/exit-status.f
+require src/lib/vector.f
+require src/lib/fd.f
 require src/lib/process-tree.f
 
 package PROCESS
@@ -109,3 +113,32 @@ public
    pid WAIT STATUS>RC RC>N 0<> if E-PROC-WAIT throw then ;
 
 ;package
+[then]
+
+HB-TARGET-WINDOWS? [if]
+require src/lib/os-process.f
+
+package PROCESS
+public
+
+STRUCTURE reaper OPAQUE FIELD job n ;STRUCTURE
+
+\ A kill-on-close job; one that cannot be made throws E-PROC-SPAWN.
+: REAPER-START ( -- PROCESS:reaper )
+   OS-PROCESS:NEW-REAPER dup 0 < if drop E-PROC-SPAWN throw then
+   REAPER-MAKE ;
+
+\ The child joins the reaper's job before it runs.
+: REAPED ( PROCESS:request PROCESS:reaper -- PROCESS:request )
+   REAPER-UNMAKE {: job :}
+   ERASE {: h:^ :}
+   job h PGROUP-CELL !
+   h MINT ;
+
+\ Ends every member and closes the job; a failed end throws E-PROC-WAIT
+\ after the close, which still ends every member.
+: REAPER-STOP ( PROCESS:reaper -- )
+   REAPER-UNMAKE OS-PROCESS:END-REAPER 0<> if E-PROC-WAIT throw then ;
+
+;package
+[then]
