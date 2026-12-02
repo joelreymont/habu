@@ -421,7 +421,7 @@ CB-END CB-XDS - constant CB-BAND-BYTES
 8 constant CB-ROW-OWNER
 1 constant CB-ROW-BUSY
 2 constant CB-ROW-CALLER
-\ pthread_getspecific's address and the key, in the main region only.
+\ The host's key getter's address and the key, in the main region only.
 $4330 constant CB-TLS-GET
 $4338 constant CB-TLS-KEY
 \ The marshal frame CB-FRAME names while a dispatch runs: x0..x7 as C passed

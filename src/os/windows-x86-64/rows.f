@@ -243,13 +243,13 @@ private
 
 \ The Microsoft x64 twin of linux-x86-64/rows.f TASK-ENTRY,: a thread start
 \ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
-\ keeps rbx rbp rdi rsi r12-r15: the VM's six registers and rdi and rsi, which
-\ Habu code uses as scratch, are saved. xmm6-xmm15 are not: nothing reads a
-\ vector register once a start routine returns. No alternate stack is
-\ registered: a fault reaches the vectored exception handler. As on Linux it
-\ writes the TCB address into the task's region and, once the body returns,
-\ DONE into the status through xchg's release; never RUNNING, which
-\ TASK:ACTIVATE stores before the thread starts.
+\ keeps rbx rbp rdi rsi r12-r15 and xmm6-xmm15: the VM's six registers, rdi
+\ and rsi, which Habu code uses as scratch, and xmm6-xmm15, which row
+\ sha256-blocks writes, are saved. No alternate stack is registered: a fault
+\ reaches the vectored exception handler. As on Linux it writes the TCB
+\ address into the task's region and, once the body returns, DONE into the
+\ status through xchg's release; never RUNNING, which TASK:ACTIVATE stores
+\ before the thread starts.
 : SAVE-VM, ( -- )
    RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
    INDEX-REG ASM-SINK ENC-PUSH  DATA-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH
@@ -259,10 +259,25 @@ private
    DSP ASM-SINK ENC-POP  DATA-REG ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP
    RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP ;
 
-\ The eight pushes leave rsp 8 off the 16-byte alignment, as Linux's six do;
-\ WIN-FRAME, aligns rsp before any call out.
+6 constant XMM-KEPT                      \ the first callee-kept register
+10 constant XMM-KEPT-N
+
+: XMM-SLOT ( n -- xmm mem )
+   dup XMM-KEPT + >XMM  RSP rot XMM-BYTES * MEM-OFF ;
+
+: SAVE-XMM, ( -- )
+   RSP XMM-KEPT-N XMM-BYTES * >IMM32 ASM-SINK ENC-SUB-RI32
+   XMM-KEPT-N 0 ?do  i XMM-SLOT ASM-SINK ENC-MOVDQU-MR  loop ;
+
+: RESTORE-XMM, ( -- )
+   XMM-KEPT-N 0 ?do  i XMM-SLOT ASM-SINK ENC-MOVDQU-RM  loop
+   RSP XMM-KEPT-N XMM-BYTES * >IMM32 ASM-SINK ENC-ADD-RI32 ;
+
+\ The eight pushes and the ten saved xmm registers leave rsp 8 off the 16-byte
+\ alignment, as Linux's six pushes do; WIN-FRAME, aligns rsp before any call
+\ out.
 : TASK-ENTRY, ( -- )
-   SAVE-VM,
+   SAVE-VM,  SAVE-XMM,
    DATA-REG RCX TASK-ABI:REGION-OFF MOV-LOAD,
    DSP RCX TASK-ABI:STACK-OFF MOV-LOAD,
    DBASE-REG RCX TASK-ABI:DBASE-OFF MOV-LOAD,
@@ -275,7 +290,7 @@ private
    RAX TASK-ABI:DONE IMM32,
    RAX RCX TASK-ABI:STATUS-OFF MEM-OFF ASM-SINK ENC-XCHG-MR
    RAX ZERO-REG,
-   RESTORE-VM,
+   RESTORE-XMM,  RESTORE-VM,
    RET, ;
 
 \ task-entry ( -- n ): push the entry's address and jump over it, so the entry

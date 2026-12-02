@@ -3,6 +3,7 @@
 
 require src/lib/error.f
 require src/lib/memory.f
+require src/lib/os-task.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
@@ -31,7 +32,7 @@ LONG-LEN 1 + STACK-ABI:PAGE-BYTES / 1 + STACK-ABI:PAGE-BYTES *
    constant ROOM
 PTR-VARIABLE NAMES
 : NAMES! ( -- )
-   ROOM MEM:ALLOC-GUARDED drop {: p:^ :}
+   ROOM OS-TASK:ALLOC-GUARDED drop {: p:^ :}
    ROOM 0 ?do 113 p i + c! loop
    p NAMES ! ;
 NAMES!

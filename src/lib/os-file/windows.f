@@ -82,6 +82,7 @@ private
 5 constant EIO
 32 constant EPIPE
 
+public
 \ GetLastError's code as an errno; a code with no POSIX twin is EIO.
 : WIN>ERRNO ( n -- n )
    case
@@ -105,6 +106,7 @@ private
       EIO swap
    endcase ;
 
+private
 \ The last call's failure: -1 and its errno.
 : FAILED ( -- n n ) -1 FFI:ERRNO WIN>ERRNO ;
 

@@ -4,6 +4,7 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/test/assert.f
 require src/lib/memory.f
+require src/lib/os-task.f
 require src/lib/test/ending.f
 require src/lib/process.f
 require src/lib/process-fork.f
@@ -764,21 +765,21 @@ private
 : GUARDED ( -- )
    T-RESET
    s" releasing a guarded stack leaves its neighbours mapped" T-LABEL
-   STACK-ABI:PAGE-BYTES MEM:ALLOC-GUARDED {: a:^ au:n :}
-   STACK-ABI:PAGE-BYTES MEM:ALLOC-GUARDED {: b:^ bu:n :}
-   STACK-ABI:PAGE-BYTES MEM:ALLOC-GUARDED {: c:^ cu:n :}
-   a au MEM:RELEASE-GUARDED
-   c cu MEM:RELEASE-GUARDED
+   STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED {: a:^ au:n :}
+   STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED {: b:^ bu:n :}
+   STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED {: c:^ cu:n :}
+   a au OS-TASK:RELEASE-GUARDED
+   c cu OS-TASK:RELEASE-GUARDED
    77 b CELL-VIEW !
    88 b bu 8 - + CELL-VIEW !
    b CELL-VIEW @ 77 T=
    b bu 8 - + CELL-VIEW @ 88 T=
-   b bu MEM:RELEASE-GUARDED
+   b bu OS-TASK:RELEASE-GUARDED
    T-REPORT ;
 
 false [if] \ off until dot habu-add-the-checks-a49d054d
 : GUARDED-SIZE-REJECTION ( -- )
-   100 MEM:ALLOC-GUARDED MEM:RELEASE-GUARDED ;
+   100 OS-TASK:ALLOC-GUARDED OS-TASK:RELEASE-GUARDED ;
 
 : GUARDED-SIZE ( -- )
    T-RESET

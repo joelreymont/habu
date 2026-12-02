@@ -1,8 +1,10 @@
-\ Deny only a writable mmap after MEM:ALLOC-GUARDED reserves its inaccessible
-\ span. A failed fixed remap must return all virtual pages in that span.
+\ Deny only a writable mmap after OS-TASK:ALLOC-GUARDED reserves its
+\ inaccessible span. A failed fixed remap must return all virtual pages in that
+\ span.
 require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/memory.f
+require src/lib/os-task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 
@@ -73,7 +75,7 @@ FUNCTION: PAGE-SIZE getpagesize ( -- i32 ) ;FUNCTION
    STATM-PAGES PAGE-SIZE * ;
 
 : FAIL-REMAP ( -- )
-   STACK-ABI:PAGE-BYTES MEM:ALLOC-GUARDED MEM:RELEASE-GUARDED ;
+   STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED OS-TASK:RELEASE-GUARDED ;
 
 : RUN ( -- )
    HB-TARGET-LINUX-X86-64? if

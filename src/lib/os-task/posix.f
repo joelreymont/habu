@@ -1,10 +1,12 @@
 \ os-task/posix.f - OS-TASK on macOS and Linux: pthreads, POSIX semaphores on
-\ Linux and Mach semaphores on macOS, nanosleep, sched_yield, munmap, and on
-\ Linux the task queue, an epoll descriptor with an eventfd that wakes it.
+\ Linux and Mach semaphores on macOS, nanosleep, sched_yield, munmap, the
+\ guarded stacks' mmap, and on Linux the task queue, an epoll descriptor with an
+\ eventfd that wakes it.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/memory.f
 require src/habu/layout.f
 require src/habu/task-abi.f
 
@@ -137,6 +139,10 @@ $80 constant LOCK-BYTES
 
 : KEY-NEW ( ^u8 -- n )
    0 KEY-CREATE-CALL ;
+
+\ pthread_getspecific's address, 0 when the process has none.
+: KEY-GETTER ( -- n )
+   FFI:PROCESS-HANDLE s\" pthread_getspecific\z" STR:DATA FFI:DLSYM ;
 
 : THREAD-START ( ^n -- n ) {: tcb:^ :}
    tcb TASK-ABI:TCB.THREAD BYTE-VIEW 0 task-entry tcb BYTE-VIEW
@@ -314,4 +320,52 @@ public
    drop 0 ;
 [then]
 
+private
+
+\ A task's data, return and loop stacks, each between two inaccessible pages.
+
+\ The address a raw mmap returned, as the byte pointer of the mapping the
+\ word below just made; the only place in this file a bare address becomes a pointer.
+CAST: MAPPED>PTR ( n -- ^u8 )
+
+: GUARDED-SPAN-BYTES ( n -- n ) {: cap:n :}
+   cap STACK-ABI:PAGE-BYTES 3 * + ;
+
+: GUARDED-BASE ( n n -- n ) {: span:n cap:n :}
+   span STACK-ABI:PAGE-BYTES 2 * + 1 - STACK-ABI:PAGE-BYTES negate and ;
+
+: UNMAP-SLIVER ( n n -- ) {: at:n bytes:n :}
+   bytes 0 = if exit then
+   at MAPPED>PTR bytes munmap 0 <> if E-MEM-UNMAP throw then ;
+
+public
+
+\ The kernel hands back a span on its own granule, so the page-aligned base
+\ lands up to one page into it. The head and tail slivers outside
+\ [base - PAGE, base + cap + PAGE) are unmapped right away, so the extent that
+\ stays mapped is exactly the two guard pages around the capacity and the
+\ release below unmaps exactly that. A release computed from the span would
+\ reach past its end into whatever the kernel mapped next (a task's DATA
+\ region).
+: ALLOC-GUARDED ( n -- ^u8 n ) {: cap:n :}
+   cap GUARDED-SPAN-BYTES {: span-bytes:n :}
+   MEM-ADDR-ANY span-bytes MEM-PROT-NONE MEM-MAP-PRIVATE-ANON MEM-ANON-FD MEM-OFF-ZERO mmap {: span:n :}
+   span 0 < if span-bytes s" a guarded stack" REJECTION:MAP-PASS then
+   span cap GUARDED-BASE {: base:n :}
+   base STACK-ABI:PAGE-BYTES - {: lo:n :}
+   base cap + STACK-ABI:PAGE-BYTES + {: hi:n :}
+   span lo span - UNMAP-SLIVER
+   hi span span-bytes + hi - UNMAP-SLIVER
+   base cap MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD MEM-OFF-ZERO mmap base <> if
+      \ The reserve still owns [lo, hi) when the fixed writable remap fails.
+      \ Report a rejecting cleanup rather than losing that mapping too.
+      lo cap STACK-ABI:PAGE-BYTES 2 * + UNMAP-SLIVER
+      cap s" a guarded stack" REJECTION:MAP-PASS
+   then
+   base MAPPED>PTR cap ;
+
+\ Release a guarded stack: exactly the extent ALLOC-GUARDED kept, the
+\ capacity and its two guard pages.
+: RELEASE-GUARDED ( ^u8 n -- ) {: base:^ cap:n :}
+   base STACK-ABI:PAGE-BYTES - cap STACK-ABI:PAGE-BYTES 2 * + munmap 0 <> if E-MEM-UNMAP throw then ;
 ;package

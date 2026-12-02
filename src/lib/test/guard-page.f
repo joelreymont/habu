@@ -2,10 +2,12 @@
 \ A word that must bound a length before it reads is proved to by bytes followed
 \ by an inaccessible page: claimed one past the tail, a read before the bound
 \ faults and a bound that runs first rejects. The page sits between two
-\ inaccessible ones (MEM:ALLOC-GUARDED), mapped once and refilled on every call.
+\ inaccessible ones (OS-TASK:ALLOC-GUARDED), mapped once and refilled on every
+\ call.
 \ STORAGE CLASS. PROCESS-WIDE: one task uses the guarded page at a time.
 
 require src/lib/memory.f
+require src/lib/os-task.f
 require src/core/exit-status.f
 
 package GUARD-PAGE
@@ -18,7 +20,7 @@ PTR-VARIABLE PAGE-A
 
 : PAGE ( -- ^u8 )
    PAGE@ 0= if
-      STACK-ABI:PAGE-BYTES MEM:ALLOC-GUARDED drop PAGE-A !
+      STACK-ABI:PAGE-BYTES OS-TASK:ALLOC-GUARDED drop PAGE-A !
    then
    PAGE@ ;
 
