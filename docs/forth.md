@@ -275,8 +275,8 @@ public
   engine's source root is the working directory when it is a
   Habu tree, else the tree above the engine's executable (found through
   symlinks) when that is one, else the working directory; so an installed `hb`
-  runs from any directory, and inside a checkout the checkout is the root. No
-  variable or word sets it. Habu's libraries always load Habu's files and an
+  runs from any directory, and inside a checkout the checkout is the root.
+  Only `SOURCE-ROOT:ENGINE!` moves it, around one load. Habu's libraries always load Habu's files and an
   application's files load its own: the working directory answers only what
   neither root holds, such as a tree-relative require in an application entry
   below its tree, run from the tree. That entry's tree-relative require of a
