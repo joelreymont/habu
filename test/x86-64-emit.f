@@ -324,10 +324,6 @@ $401000 constant LINK-VA
 \ ---- the code layer's rejections ----------------------------------------------
 \ A rejection dies before a byte is patched; a child runs each fixture so the
 \ suite survives it. A rel32 site out of reach needs a 2 GB stream: not built.
-$1000 constant CAPTURE-CAP
-create OUT CAPTURE-CAP allot
-create ERR CAPTURE-CAP allot
-
 : UNRESOLVED ( -- )  LBL JMP,  LINK-VA ASM-LINK ;
 : REDEFINED ( -- )  LBL {: l:label :}  l LBL,  l LBL, ;
 : FOREIGN ( -- )  LBL LABEL>N 1 + >LABEL JMP, ;
@@ -366,11 +362,10 @@ create ERR CAPTURE-CAP allot
 
 : REJECTS ( str str -- )
    {: source:str want:str :}
-   source OUT CAPTURE-CAP >LEN ERR CAPTURE-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   source OUT outu LEN>N >str ERR erru LEN>N >str oc EXIT-STATUS:ENCODE T-ENDING-EXITED=
-   outu LEN>N 0 T=
-   ERR erru LEN>N >str want T$= ;
+   source PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   source out err oc EXIT-STATUS:ENCODE T-ENDING-EXITED=
+   out STR:LEN 0 T=
+   err want T$= ;
 
 : REJECTION-CASES ( -- )
    s" a site whose label was never bound rejects the link" T-LABEL

@@ -33,8 +33,6 @@ TYPED-VARIABLE JRT-STR-VEC ^VEC:vector<u8>
 TYPED-VARIABLE JRT-APPEND-VEC ^VEC:vector<u8>
 TYPED-VARIABLE JRT-A JSON:cursor
 TYPED-VARIABLE JRT-B JSON:cursor
-create JRT-SUBJECT-OUT $400 allot
-create JRT-SUBJECT-ERR $400 allot
 
 \ The writer cases' output, which RUN makes and deletes; src/lib/json/write.f
 \ holds none.
@@ -1544,10 +1542,8 @@ STRUCTURE held DERIVE addr FIELD record JSON:cursor ;STRUCTURE
 : JRT-TEST-SEALED ( -- )
    s" package JSON : FORGE ( ^JSON:cursor -- JSON:reader ) MINT-READER ; ;package"
    {: src:str :}
-   src JRT-SUBJECT-OUT $400 >LEN JRT-SUBJECT-ERR $400 >LEN 1000 >MS SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   src JRT-SUBJECT-OUT outu LEN>N >str JRT-SUBJECT-ERR erru LEN>N >str
-   oc 70 T-ENDING-EXITED= ;
+   src 1000 >MS SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc 70 T-ENDING-EXITED= ;
 
 : JRT-TEST-PRIVATE-STATE ( -- )
    s" JRT-BAD-MINT ( ^JSON:cursor -- JSON:reader ) JSON:MINT-READER" JRT-REJECTED

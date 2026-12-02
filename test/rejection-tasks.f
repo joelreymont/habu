@@ -94,26 +94,20 @@ public
    WORKER-C JOIN {: rc:n :}  WORKER-D JOIN {: rd:n :}
    s" A" CAUGHT-A ODD-A ra SHOW  s" B" CAUGHT-B ODD-B rb SHOW
    s" C" CAUGHT-C ODD-C rc SHOW  s" D" CAUGHT-D ODD-D rd SHOW ;
-private
 
-$20000 constant OUT-CAP
-OUT-CAP BUFFER: OUT
-OUT-CAP BUFFER: ERR
-
-public
 : RUN ( -- )
    T-RESET
-   s" REJECTION-TASKS-TEST:RACE" OUT OUT-CAP >LEN ERR OUT-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   s" REJECTION-TASKS-TEST:RACE" OUT outu LEN>N >str ERR erru LEN>N >str oc 0
+   s" REJECTION-TASKS-TEST:RACE"
+   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   s" REJECTION-TASKS-TEST:RACE" out err oc 0
    s" four tasks building rejection records at once exit 0" T-LABEL
    T-ENDING-EXITED=
    s" each task caught its own whole record every round, and stdout holds only the results" T-LABEL
-   OUT outu LEN>N >str
+   out
    S\" A ok\nB ok\nC ok\nD ok\n"
    T$=
    s" no record reached stderr" T-LABEL
-   erru LEN>N 0 T=
+   err STR:LEN 0 T=
    T-REPORT ;
 ;package
 

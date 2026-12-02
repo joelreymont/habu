@@ -260,19 +260,16 @@ REJECTION:CAPTURE ' LIN-VRF:CAST-TAIL catch s" error[E-CAST-ARITY]" s" `cast: LV
 REJECTION:BUFFER-OFF
 package LIN-CHILD
 public
-$400 constant CAP
-create OUT CAP allot
-create ERR CAP allot
-variable ERR-U
+TYPED-VARIABLE ERR-TEXT str
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   erru LEN>N ERR-U !
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   err ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
-     timeout OF src OUT outu LEN>N >str ERR erru LEN>N >str SUBJECT:TIMED-OUT ENDOF
+     timeout OF src out err SUBJECT:TIMED-OUT ENDOF
    ;MATCH ;
-: ERR$ ( -- str ) ERR ERR-U @ >str ;
+: ERR$ ( -- str ) ERR-TEXT @ ;
 \ The child's record carries the code and the word.
 : SAYS ( str str -- ) {: c:str w:str :}
    ERR$ c STR:CONTAINS? TTRUE
@@ -294,8 +291,8 @@ package LIN-FILES
 $2000 constant PROG-CAP
 create OUT CAP allot
 create ERR CAP allot
-variable OUT-U
-variable ERR-U
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
 variable RC
 create ROOT-BUF PATH-CAP allot  variable ROOT-U
 create PATH-BUF PATH-CAP allot  variable PATH-U
@@ -304,8 +301,8 @@ create OBJ-BUF PATH-CAP allot  variable OBJ-U
 PROG-CAP BUFFER: PROG
 variable PROG-U
 
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
-: ERR$ ( -- str ) ERR ERR-U @ >str ;
+: OUT$ ( -- str ) OUT-TEXT @ ;
+: ERR$ ( -- str ) ERR-TEXT @ ;
 : PATH$ ( -- str ) PATH-BUF PATH-U @ >str ;
 : IMAGE$ ( -- str ) IMAGE-BUF IMAGE-U @ >str ;
 : OBJ$ ( -- str ) OBJ-BUF OBJ-U @ >str ;
@@ -322,8 +319,8 @@ variable PROG-U
 : RUN ( str -- ) {: path:str :}
    PROC-ENV-INHERIT-MISSING
    path  PROG$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
-   RUN-ARGV-ENV-STDIN-CAPTURE PCAP-RESULT:>N
-   RC ! ERR-U ! OUT-U ! ;
+   RUN-ARGV-ENV-STDIN-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   rc RC !  OUT outu >str OUT-TEXT !  ERR erru >str ERR-TEXT ! ;
 
 : ROOT ( -- )
    s" linear-suite" FS:MKTEMP-DIR {: path:str :}
@@ -357,9 +354,9 @@ variable PROG-U
    ROOT-BUF ROOT-U @ >str name PATH-BUF FS:JOIN-PATH PATH-U !
    PATH$ PROG$ FS:WRITE-ALL
    0 PROG-U !
-   child OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
-   rc RC !  erru LEN>N ERR-U !  outu LEN>N OUT-U ! ;
+   child PROCESS:WAIT-FOREVER SUBJECT:RUN
+   PROCESS:ENDING>RC RC>N {: out:str err:str rc:n :}
+   rc RC !  err ERR-TEXT !  out OUT-TEXT ! ;
 
 : CHECK ( str -- )  s" CHECK-CHILD" CHECK-IN ;
 : CHECK-PROSE ( str -- )  s" PROSE-CHILD" CHECK-IN ;

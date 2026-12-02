@@ -17,27 +17,23 @@ require src/lib/string.f
 
 package CODE-WINDOW-TEST
 
-$800 constant CAP
 \ The uncaught fault's record up to its address.
 : FAULT-RECORD$ ( -- str )
    S\" error[E-MEMORY-FAULT]: a read or write faulted\n  = address: 0x" ;
 
-create OUT CAP allot
-create ERR CAP allot
-
-: CAPTURE ( str -- len len PROCESS:ending ) {: src:str :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+: CAPTURE ( str -- str str PROCESS:ending ) {: src:str :}
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN ;
 
 : EXPECT ( str n -- ) {: src:str want:n :}
-   src CAPTURE {: outu:len erru:len oc :}
-   src OUT outu LEN>N >str ERR erru LEN>N >str oc want T-ENDING-EXITED= ;
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc want T-ENDING-EXITED= ;
 
 \ The memory fault is thrown, uncaught: exit 110 after its record.
 : TRAPS ( str -- ) {: src:str :}
-   src CAPTURE {: outu:len erru:len oc :}
-   src OUT outu LEN>N >str ERR erru LEN>N >str oc 110
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc 110
    T-ENDING-EXITED=
-   ERR erru LEN>N >str FAULT-RECORD$ STR:STARTS-WITH? TTRUE ;
+   err FAULT-RECORD$ STR:STARTS-WITH? TTRUE ;
 
 : ACCEPTS ( str -- )  0 EXPECT ;
 
@@ -59,10 +55,10 @@ create ERR CAP allot
 : TEST-FORK-REGION ( -- )
    s" a forked child's dictionary writes leave the parent unchanged" T-LABEL
    S\" : CW-KEEP ( -- n ) 17 ;\n: CW-CHILD ( -- ) s\" undefine CW-KEEP\" evaluate-closed ;\n: CW-FORK ( -- ) PROC-FORK:CHECKED dup PID>N 0= if drop ['] CW-CHILD ERROR:CHILD-TOP then PID>N wait-status 0<> if 75 throw then ;\nCW-FORK CW-KEEP .\n"
-   dup CAPTURE {: outu:len erru:len oc :}
-   OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
-   OUT outu LEN>N >str S\" 17\n" T$=
-   erru LEN>N 0 T= ;
+   dup CAPTURE {: out:str err:str oc :}
+   out err oc 0 T-ENDING-EXITED=
+   out S\" 17\n" T$=
+   err STR:LEN 0 T= ;
 
 public
 

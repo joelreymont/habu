@@ -54,11 +54,8 @@ private
 9 constant SIB-RC                    \ the sibling evaluation's own throw
 
 
-$4000 constant IO-CAP
-create OUT IO-CAP allot
-create ERR IO-CAP allot
-variable OUT-U
-variable ERR-U
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
 
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
    REJECTION:CAPTURE  true REJECTION:JSON ! ;
@@ -291,12 +288,11 @@ variable ERR-U
 \ ---- children -----------------------------------------------------------------
 
 : CHILD ( str -- PROCESS:ending ) {: src :}
-   src OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   outu LEN>N OUT-U !  erru LEN>N ERR-U !  oc ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   out OUT-TEXT !  err ERR-TEXT !  oc ;
 
-: OUT$ ( -- str )   OUT OUT-U @ >str ;
-: ERR$ ( -- str )   ERR ERR-U @ >str ;
+: OUT$ ( -- str )   OUT-TEXT @ ;
+: ERR$ ( -- str )   ERR-TEXT @ ;
 
 : EXITS ( str n -- ) {: src want:n :}
    src CHILD {: oc :}

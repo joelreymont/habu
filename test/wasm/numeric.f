@@ -14,10 +14,6 @@ require src/lib/process.f
 package WASM-NUMERIC-TEST
 private
 
-$400 constant CAP
-create OUT CAP allot
-create ERR CAP allot
-
 \ The row the next fork runs; the child inherits these cells.
 PTR-VARIABLE SRC-A
 variable SRC-U
@@ -36,10 +32,10 @@ public
    src STR:DATA SRC-A !  src STR:LEN SRC-U !
    name STR:DATA NAME-A !  name STR:LEN NAME-U !
    s" WASM-NUMERIC-TEST:ROW-EVAL"
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   name T-LABEL  src OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
-   name T-LABEL  OUT outu LEN>N >str want T$=
-   name T-LABEL  erru LEN>N 0 T= ;
+   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   name T-LABEL  src out err oc 0 T-ENDING-EXITED=
+   name T-LABEL  out want T$=
+   name T-LABEL  err STR:LEN 0 T= ;
 
 ;package
 

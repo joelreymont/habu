@@ -85,19 +85,15 @@ s" CUT-DEF" CUT:MAKE-CUT
 : AFTER-RETIRED ( -- n ) 8 ;
 AFTER-RETIRED 8 T=
 
-$400 constant RAW-CAP
-create RAW-OUT RAW-CAP allot
-create RAW-ERR RAW-CAP allot
-
 public
 \ Abandoning a definition that awaits `[char]`'s operand skips no later line.
 : RAW-CHILD ( -- )
    s\" : MAKE-RAW ( str -- ) EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word  s\" [char]\" evaluate-closed  99 throw ;\n: RUN-RAW ( -- n ) [: s\" PR-RAW\" MAKE-RAW ;] catch ;\nRUN-RAW .  s\" raw: end\" type"
    {: src:str :}
-   src RAW-OUT RAW-CAP >LEN RAW-ERR RAW-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   RAW-OUT outu LEN>N >str s\" 99\nraw: end" T$=
-   src RAW-OUT outu LEN>N >str RAW-ERR erru LEN>N >str oc 0 T-ENDING-EXITED= ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   out s\" 99\nraw: end" T$=
+   src out err oc 0 T-ENDING-EXITED= ;
 ;package
 
 \ A skipped line fails nothing in its own process, so the case runs in a child.

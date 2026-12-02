@@ -12,25 +12,20 @@ require src/lib/process.f
 package C2-DIAGNOSTICS
 private
 
-$4000 constant CAP
-create OUT CAP allot
-create ERR CAP allot
-
 : REJECTION ( str str str str -- )
    {: source:str operation:str culprit:str reason:str :}
-   source OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: out-u:len err-u:len oc :}
+   source PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
       exited OF 70 = ENDOF
       signaled OF drop false ENDOF
       timeout OF
-         source OUT out-u LEN>N >str ERR err-u LEN>N >str T-TIMED-OUT
+         source out err T-TIMED-OUT
       ENDOF
    ;MATCH
    TTRUE
-   ERR err-u LEN>N >str operation STR:CONTAINS? TTRUE
-   ERR err-u LEN>N >str culprit STR:CONTAINS? TTRUE
-   ERR err-u LEN>N >str reason STR:CONTAINS? TTRUE ;
+   err operation STR:CONTAINS? TTRUE
+   err culprit STR:CONTAINS? TTRUE
+   err reason STR:CONTAINS? TTRUE ;
 
 public
 : RUN ( -- )

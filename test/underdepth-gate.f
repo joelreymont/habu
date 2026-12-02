@@ -27,8 +27,8 @@ require test/tail-parity.f
 variable UDG-ROOT-U
 variable UDG-CHILD-U
 variable UDG-IN-U
-variable UDG-OUT-U
-variable UDG-ERR-U
+TYPED-VARIABLE UDG-OUT-TEXT str
+TYPED-VARIABLE UDG-ERR-TEXT str
 variable UDG-EXITED                 \ bool: child completed by exit
 variable UDG-RC
 
@@ -56,18 +56,23 @@ TYPED-VARIABLE UDG-AT-U len
    UDG-IN UDG-IN-U @ >str ;
 
 : UDG-OUT$ ( -- str )
-   UDG-OUT UDG-OUT-U @ >str ;
+   UDG-OUT-TEXT @ ;
 
 : UDG-ERR$ ( -- str )
-   UDG-ERR UDG-ERR-U @ >str ;
+   UDG-ERR-TEXT @ ;
 
-: UDG-STORE! ( len len PROCESS:ending str -- ) {: outu:len erru:len oc src:str :}
-   erru LEN>N UDG-ERR-U !  outu LEN>N UDG-OUT-U !
+: UDG-STORE! ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
+   err UDG-ERR-TEXT !  out UDG-OUT-TEXT !
    oc MATCH PROCESS:ending
      exited OF UDG-RC ! 0 0= UDG-EXITED ! ENDOF
      signaled OF UDG-RC ! 0 0= 0= UDG-EXITED ! ENDOF
      timeout OF src UDG-OUT$ UDG-ERR$ T-TIMED-OUT ENDOF
    ;MATCH ;
+
+\ A direct run's capture as text.
+: UDG-CAPTURED ( len len PROCESS:ending -- str str PROCESS:ending )
+   {: outu:len erru:len oc :}
+   UDG-OUT outu LEN>N >str  UDG-ERR erru LEN>N >str  oc ;
 
 : UDG-IN! ( str -- ) {: s:str :}
    s STR:LEN UDG-CAP > if E-FS-CAPACITY throw then
@@ -83,7 +88,7 @@ TYPED-VARIABLE UDG-AT-U len
    UDG-CHILD PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  UDG-EMPTY 0 >str  UDG-OUT UDG-CAP >LEN
    UDG-ERR UDG-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   src UDG-STORE! ;
+   UDG-CAPTURED src UDG-STORE! ;
 
 \ The other cold-prefix path: the program on stdin, no --load.
 : UDG-RUN-STDIN ( str -- )
@@ -91,15 +96,14 @@ TYPED-VARIABLE UDG-AT-U len
    PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$  UDG-IN$  UDG-OUT UDG-CAP >LEN
    UDG-ERR UDG-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   UDG-IN$ UDG-STORE! ;
+   UDG-CAPTURED UDG-IN$ UDG-STORE! ;
 
 package UDG-EXEC
 
 public
 
 : SUBJECT ( str -- ) {: src:str :}
-   src UDG-OUT UDG-CAP >LEN UDG-ERR UDG-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN src UDG-STORE! ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN src UDG-STORE! ;
 
 ;package
 

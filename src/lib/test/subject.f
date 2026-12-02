@@ -1,9 +1,9 @@
 \ subject.f - isolated evaluation of the running test subject (package SUBJECT).
 \ RUN evaluates one counted source in a fork child, its own process root
-\ (ERROR:CHILD-TOP), captures bounded stdout and stderr into the caller's
-\ spans, enforces a deadline and answers the outcome. Copy-on-write keeps the
-\ child's changes from the parent; `evaluate-closed` fails a source leaving cells.
-\ STORAGE CLASS. PROCESS-WIDE: static buffers; one task runs a subject at a time.
+\ (ERROR:CHILD-TOP), captures its whole stdout and stderr, enforces a deadline
+\ and answers the outcome. Copy-on-write keeps the child's changes from the
+\ parent; `evaluate-closed` fails a source leaving cells.
+\ STORAGE CLASS. PROCESS-WIDE: growing buffers; one task runs a subject at a time.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -15,10 +15,9 @@ package SUBJECT
 
 PTR-VARIABLE SRC-A
 variable SRC-U
-$4000 constant STATUS-CAP
 10000 constant STATUS-MS
-create STATUS-OUT STATUS-CAP allot
-create STATUS-ERR STATUS-CAP allot
+DYNAMIC-BUFFER OUT-BYTES u8
+DYNAMIC-BUFFER ERR-BYTES u8
 
 \ RUN is synchronous in the parent. The child inherits these cells by COW and
 \ exits before the next RUN, so no source state is shared across cases.
@@ -58,16 +57,22 @@ create STATUS-ERR STATUS-CAP allot
    [: PROC-FORK:RAW dup PID>N 0= if CHILD then ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 
+\ The capture's sinks: room for n bytes of stdout or stderr, the bytes captured
+\ so far kept.
+: OUT-ROOM ( n -- ^u8 ) OUT-BYTES-RESERVE 0 OUT-BYTES ;
+: ERR-ROOM ( n -- ^u8 ) ERR-BYTES-RESERVE 0 ERR-BYTES ;
+
 public
 
-: RUN ( str ^u8 len ^u8 len ms -- len len PROCESS:ending )
-   {: src:str out:^ outcap:len err:^ errcap:len timeout:ms :}
-   outcap errcap PROCESS:CAPTURE-CHECK-CAPS
+\ The child's stdout and stderr, valid until the next RUN, and how it ended.
+: RUN ( str ms -- str str PROCESS:ending ) {: src:str timeout:ms :}
    src SRC!
    timeout PROCESS:CAPTURE-BEGIN
    SPAWN
-   out outcap err errcap PROCESS:RUN-CAPTURE-ENDING-LOOP
-   PROCESS:CAPTURE-FINISH-ENDING ;
+   s" " [: OUT-ROOM ;] [: ERR-ROOM ;]
+   PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
+   PROCESS:CAPTURE-FINISH-ENDING {: outu:len erru:len oc :}
+   0 OUT-BYTES outu LEN>N >str  0 ERR-BYTES erru LEN>N >str  oc ;
 
 : SHOW ( str str str -- )
    {: src:str out:str err:str :}
@@ -95,16 +100,15 @@ public
 private
 
 \ A signal is not an exit. A deadline is no verdict.
-: STATUS ( str n -- len len bool )
+: STATUS ( str n -- str str bool )
    {: src:str want:n :}
-   src STATUS-OUT STATUS-CAP >LEN STATUS-ERR STATUS-CAP >LEN STATUS-MS >MS RUN
-   {: outu:len erru:len oc :}
-   outu erru
+   src STATUS-MS >MS RUN {: out:str err:str oc :}
+   out err
    oc MATCH PROCESS:ending
       exited OF want = ENDOF
       signaled OF drop false ENDOF
       timeout OF
-         src STATUS-OUT outu LEN>N >str STATUS-ERR erru LEN>N >str TIMED-OUT
+         src out err TIMED-OUT
       ENDOF
    ;MATCH ;
 
@@ -113,13 +117,13 @@ public
 \ The capture is kept only for this answer; a case that reads the child's
 \ streams runs RUN itself, or REJECTED for stderr when stdout stays empty.
 : EXITED? ( str n -- bool )
-   STATUS >r 2drop r> ;
+   STATUS {: out:str err:str exited:bool :} exited ;
 
 \ src's stderr, valid until the next run, and whether src, run as the subject,
 \ exited with code want and wrote nothing to stdout.
 : REJECTED ( str n -- str bool )
-   STATUS {: outu:len erru:len exited:bool :}
-   STATUS-ERR erru LEN>N >str  exited outu LEN>N 0= and ;
+   STATUS {: out:str err:str exited:bool :}
+   err  exited out STR:LEN 0= and ;
 
 \ Whether src, run as the subject, exited with code want, wrote nothing to
 \ stdout and named why on stderr: a rejection the engine or the checker reports

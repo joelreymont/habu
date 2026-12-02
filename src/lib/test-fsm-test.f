@@ -20,9 +20,6 @@ PATH-CAP BUFFER: TFT-DIR-BUF
 variable TFT-DIR-U
 PATH-CAP BUFFER: TFT-FILE-BUF
 variable TFT-FILE-U
-$1000 constant TFT-CAP
-TFT-CAP BUFFER: TFT-OUT
-TFT-CAP BUFFER: TFT-ERR
 
 : TFT-DIR$ ( -- str ) TFT-DIR-BUF TFT-DIR-U @ >str ;
 : TFT-FILE$ ( -- str ) TFT-FILE-BUF TFT-FILE-U @ >str ;
@@ -98,11 +95,9 @@ private
 \ The child src prints `test: 1 failure(s)` and exits FAILURE.
 : TFT-FAILS ( str -- )
    {: src:str :}
-   src TFT-OUT TFT-CAP >LEN TFT-ERR TFT-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: ou:len eu:len oc :}
-   src TFT-OUT ou LEN>N >str TFT-ERR eu LEN>N >str oc
-   EXIT-STATUS:FAILURE T-ENDING-EXITED=
-   TFT-OUT ou LEN>N >str s" test: 1 failure(s)" STR:CONTAINS? TTRUE ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc EXIT-STATUS:FAILURE T-ENDING-EXITED=
+   out s" test: 1 failure(s)" STR:CONTAINS? TTRUE ;
 
 : TFT-MISSING ( -- )
    s" fails without the table" T-LABEL

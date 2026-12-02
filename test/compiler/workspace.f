@@ -62,17 +62,11 @@ create CWK-FOOB 1 allot
 : CWK-FILL ( -- )
    $101 0 ?do 1 s" CWK-D" i CWK-SRC$ TEST-EVAL:RC drop loop ;
 
-$4000 constant CWK-CAP
-create CWK-OUT CWK-CAP allot
-create CWK-ERR CWK-CAP allot
-
 \ A full default table ends the process, so CWK-FILL runs in a child.
 : CWK-FULL ( -- )
    s" CWKT:CWK-FILL" {: src:str :}
-   src CWK-OUT CWK-CAP >LEN CWK-ERR CWK-CAP >LEN PROCESS:WAIT-FOREVER
-   SUBJECT:RUN {: outl:len errl:len oc :}
-   CWK-ERR errl LEN>N >str {: err:str :}
-   src CWK-OUT outl LEN>N >str err oc 90 T-ENDING-EXITED=
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc 90 T-ENDING-EXITED=
    err
    s" compiler workspace: the default table is full at DEFAULT-CAP rows"
    STR:CONTAINS? TTRUE ;

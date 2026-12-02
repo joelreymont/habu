@@ -13,14 +13,14 @@ private
 
 $4000 constant CAP
 
-create OUT CAP allot                   variable OUT-U
-create ERR CAP allot                   variable ERR-U
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
 variable RC
 \ Texts that outrun a source line.
 create TEXT CAP allot                  variable TEXT-U
 
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
-: ERR$ ( -- str ) ERR ERR-U @ >str ;
+: OUT$ ( -- str ) OUT-TEXT @ ;
+: ERR$ ( -- str ) ERR-TEXT @ ;
 
 : TEXT$ ( -- str ) TEXT TEXT-U BUF-LEN@ >str ;
 : TEXT+ ( str -- ) TEXT CAP TEXT-U BUF-APPEND ;
@@ -34,8 +34,8 @@ create TEXT CAP allot                  variable TEXT-U
 : PRINTS ( str -- ) {: s:str :}
    OUT$ s STR:CONTAINS? SHOW TTRUE ;
 
-: SUBJECT-STORE! ( len len PROCESS:ending str -- ) {: outu:len erru:len oc src:str :}
-   erru LEN>N ERR-U !  outu LEN>N OUT-U !
+: SUBJECT-STORE! ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
+   err ERR-TEXT !  out OUT-TEXT !
    oc MATCH PROCESS:ending
       timeout OF src OUT$ ERR$ T-TIMED-OUT ENDOF
       exited OF RC ! ENDOF
@@ -43,7 +43,7 @@ create TEXT CAP allot                  variable TEXT-U
    ;MATCH ;
 
 : SESSION ( str -- ) {: src:str :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN
    src SUBJECT-STORE! ;
 
 \ The checker's ambiguity rejection makes the native compiler exit with the

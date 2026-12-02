@@ -13,11 +13,8 @@ require src/arch/wasm/kernel-map.f
 package WKERNEL-TEST
 private
 
-$1000 constant CAP
-CAP BUFFER: OUT-E
-CAP BUFFER: ERR-E
-CAP BUFFER: OUT-K
-CAP BUFFER: ERR-K
+DYNAMIC-BUFFER OUT-E u8
+DYNAMIC-BUFFER ERR-E u8
 
 \ The word the map names for an engine name; an empty spelling is a failed case.
 : WORD$ ( str -- str )
@@ -25,15 +22,25 @@ CAP BUFFER: ERR-K
    w STR:LEN 0= if  s" the map answers a word" T-LABEL  false TTRUE  then
    w ;
 
-\ The text args, w and tail, run in a child with its stdout into o and its
-\ stderr into e; answers their lengths and its exit status.
-: CHILD ( str str str ^u8 ^u8 -- n n n )
-   {: a:str w:str t:str o:^ e:^ :}
+\ The text args, w and tail, run in a child: its stdout and stderr, valid until
+\ the next CHILD, and its exit status.
+: CHILD ( str str str -- str str n )
+   {: a:str w:str t:str :}
    SB-RESET  a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
    s"  " SB-APPEND  t SB-APPEND
-   SB$  o CAP >LEN  e CAP >LEN  PROCESS:WAIT-FOREVER  SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N {: ou:len eu:len rc:n :}
-   ou LEN>N  eu LEN>N  rc ;
+   SB$  PROCESS:WAIT-FOREVER  SUBJECT:RUN
+   PROCESS:ENDING>RC RC>N ;
+
+\ s copied to dst, which has room for it.
+: KEEP ( str ^u8 -- str ) {: s:str dst:^ :}
+   s STR:DATA dst s STR:LEN BYTE-COPY
+   dst s STR:LEN >str ;
+
+\ CHILD, its streams copied so they outlive the next CHILD.
+: ENGINE ( str str str -- str str n )
+   CHILD {: o:str e:str rc:n :}
+   o STR:LEN OUT-E-RESERVE  e STR:LEN ERR-E-RESERVE
+   o 0 OUT-E KEEP  e 0 ERR-E KEEP  rc ;
 
 \ A rejection's first line, its code and message: the place below it quotes the
 \ case's own spelling.
@@ -48,10 +55,10 @@ CAP BUFFER: ERR-K
 : SAME ( str str str -- )
    {: a:str nm:str t:str :}
    SB-RESET  a SB-APPEND  s"  " SB-APPEND  nm SB-APPEND  SB$ T-LABEL
-   a nm t OUT-E ERR-E CHILD {: oe:n ee:n re:n :}
-   a  nm WORD$  t OUT-K ERR-K CHILD {: ok:n ek:n rk:n :}
-   OUT-K ok >str OUT-E oe >str T$=
-   ERR-K ek >str HEAD ERR-E ee >str HEAD T$=
+   a nm t ENGINE {: oe:str ee:str re:n :}
+   a  nm WORD$  t CHILD {: ok:str ek:str rk:n :}
+   ok oe T$=
+   ek HEAD ee HEAD T$=
    re 0 T=  rk 0 T= ;
 
 : INTEGERS ( -- )

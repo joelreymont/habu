@@ -14,13 +14,9 @@ require src/lib/test/subject.f       \ SUBJECT:RUN - isolated evaluation of the 
 package REQUIRE-CAP
 
 $4000 constant FORGE-CAP
-$800 constant IO-CAP
 
 create FORGE-BUF FORGE-CAP allot
 variable FORGE-U
-create OUT-BUF IO-CAP allot
-create ERR-BUF IO-CAP allot
-variable ERR-U
 variable RC-N
 variable EXITED?
 
@@ -56,21 +52,18 @@ variable EXITED?
    s" SAME-COUNT" FORGE-APPEND  10 FORGE-C
    FORGE$ ;
 
-: STORE ( len len PROCESS:ending str -- ) {: outu:len erru:len oc src:str :}
-   erru LEN>N ERR-U !
+: STORE ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
    oc MATCH PROCESS:ending
      exited OF   RC-N ! -1 EXITED? ! ENDOF
      signaled OF RC-N !  0 EXITED? ! ENDOF
-     timeout OF src OUT-BUF outu LEN>N >str ERR-BUF ERR-U @ >str T-TIMED-OUT ENDOF
+     timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
 
 : RUN-CHILD ( n -- )
    FORGE-GEN {: src:str :}
    src
-   OUT-BUF IO-CAP >LEN
-   ERR-BUF IO-CAP >LEN
    PROCESS:WAIT-FOREVER
-   SUBJECT:RUN                          \ -- out-len err-len PROCESS:ending
+   SUBJECT:RUN                          \ -- out err PROCESS:ending
    src STORE ;
 
 : ASSERT-LOADS ( -- )                   \ child accepted every require and exited clean

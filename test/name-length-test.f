@@ -18,14 +18,10 @@ require src/lib/fs.f
 
 package NAME-LENGTH-TEST
 
-$400 constant OUT-CAP
-$10000 constant ERR-CAP            \ a record names a whole name up to three times
 \ A name has no ceiling: a definer captures a word's name and one separator
 \ into the definition's body text, which grows with the definition, before it
 \ writes the record.
 20000 constant LONG-LEN
-create OUT OUT-CAP allot
-create ERR ERR-CAP allot
 
 \ Room for a name one past the longest a case hands, in whole pages between
 \ two guard pages. Each name ends at a guard page, so a word that reads past
@@ -60,21 +56,21 @@ variable LBL-U
 
 \ A declaring word's rejection ends the process, so `src` runs in a forked
 \ child.
-: RUN-AT ( str -- len len PROCESS:ending )
+: RUN-AT ( str -- str str PROCESS:ending )
    {: src:str :}
-   src OUT OUT-CAP >LEN ERR ERR-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN ;
 
 \ The child ends with one rejection record: `rc`, a record that, its gutter
 \ dropped, starts with `head`, holds `note` and is followed by no other.
 : REJECTS-AT ( str str n str str -- )
    {: at:str src:str rc:n head:str note:str :}
    at src LABEL-AT
-   src RUN-AT {: outu:len erru:len oc :}
-   RELABEL src OUT outu LEN>N >str ERR erru LEN>N >str oc rc T-ENDING-EXITED=
-   RELABEL outu LEN>N 0 T=
-   RELABEL ERR erru LEN>N >str REJECTION-TEXT:FLAT head STR:STARTS-WITH? TTRUE
-   RELABEL ERR erru LEN>N >str note REJECTION-TEXT:HAS? TTRUE
-   RELABEL ERR erru LEN>N >str S\" \nerror[" STR:CONTAINS? TFALSE ;
+   src RUN-AT {: out:str err:str oc :}
+   RELABEL src out err oc rc T-ENDING-EXITED=
+   RELABEL out STR:LEN 0 T=
+   RELABEL err REJECTION-TEXT:FLAT head STR:STARTS-WITH? TTRUE
+   RELABEL err note REJECTION-TEXT:HAS? TTRUE
+   RELABEL err S\" \nerror[" STR:CONTAINS? TFALSE ;
 
 \ ---- a long name -------------------------------------------------------------
 \ `: <u bytes of c> ;`, in a fresh mapping.
@@ -156,13 +152,13 @@ variable LBL-U
 \ the word runs. The name is w, which no word of this file is named.
 : TEST-ENGINE ( -- )
    LONG-LEN 119 RUN-SRC {: src:str :}
-   src RUN-AT {: outu:len erru:len oc :}
+   src RUN-AT {: out:str err:str oc :}
    s" `:` defines a word with a long name" T-LABEL
-   src OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   src out err oc 0 T-ENDING-EXITED=
    s" ... and says nothing" T-LABEL
-   ERR erru LEN>N >str s" " T$=
+   err s" " T$=
    s" ... and the word runs" T-LABEL
-   OUT outu LEN>N >str s" R" T$= ;
+   out s" R" T$= ;
 
 \ The word this file defines below, with a long name, and long-named types, a
 \ field and a defer, each declared through source. A second declaration of a type ends

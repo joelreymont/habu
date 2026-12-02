@@ -21,8 +21,7 @@ package SEAL-SUITE
 
 variable SLV-ROOT-U
 variable SLV-CHILD-U
-variable SLV-OUT-U
-variable SLV-ERR-U
+TYPED-VARIABLE SLV-ERR-TEXT str
 variable SLV-EXITED                 \ bool: child completed by exit
 variable SLV-RC
 
@@ -46,13 +45,18 @@ create SLV-EMPTY 1 allot            \ zero-length stdin
 : SLV-LF ( -- )
    10 SB-APPEND-C ;
 
-: SLV-STORE! ( len len PROCESS:ending str -- ) {: outu:len erru:len oc src:str :}
-   erru LEN>N SLV-ERR-U !  outu LEN>N SLV-OUT-U !
+: SLV-STORE! ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
+   err SLV-ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF SLV-RC ! 0 0= SLV-EXITED ! ENDOF
      signaled OF SLV-RC ! 0 0= 0= SLV-EXITED ! ENDOF
-     timeout OF src SLV-OUT SLV-OUT-U @ >str SLV-ERR SLV-ERR-U @ >str T-TIMED-OUT ENDOF
+     timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
+
+\ A direct run's capture as text.
+: SLV-CAPTURED ( len len PROCESS:ending -- str str PROCESS:ending )
+   {: outu:len erru:len oc :}
+   SLV-OUT outu LEN>N >str  SLV-ERR erru LEN>N >str  oc ;
 
 : SLV-RUN-LOAD ( str -- ) {: src:str :}
    SLV-CHILD src FS:WRITE-ALL
@@ -61,14 +65,13 @@ create SLV-EMPTY 1 allot            \ zero-length stdin
    SLV-CHILD PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  SLV-EMPTY 0 >str  SLV-OUT SLV-CAP >LEN
    SLV-ERR SLV-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   src SLV-STORE! ;
+   SLV-CAPTURED src SLV-STORE! ;
 
 \ Fixtures run in SUBJECT forks of the sealed candidate.
 : SLV-SUBJECT ( str -- ) {: src:str :}
-   src SLV-OUT SLV-CAP >LEN SLV-ERR SLV-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN src SLV-STORE! ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN src SLV-STORE! ;
 
-: SLV-ERR$ ( -- str )  SLV-ERR SLV-ERR-U @ >str ;
+: SLV-ERR$ ( -- str )  SLV-ERR-TEXT @ ;
 
 \ Publishing into a protected WID is rejected with exit 70 and an
 \ E-SEALED-PACKAGE record naming the word it would add.

@@ -9,19 +9,16 @@ require src/lib/process.f
 
 package NATIVE-LOCAL-AMBIGUITY
 
-$1000 constant CAP
-create OUT CAP allot
-create ERR CAP allot
-variable OUT-U
-variable ERR-U
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
 variable RC
 variable EXITED
 
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
-: ERR$ ( -- str ) ERR ERR-U @ >str ;
+: OUT$ ( -- str ) OUT-TEXT @ ;
+: ERR$ ( -- str ) ERR-TEXT @ ;
 
-: STORE ( len len PROCESS:ending str -- ) {: outu:len erru:len oc src:str :}
-   erru LEN>N ERR-U !  outu LEN>N OUT-U !
+: STORE ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
+   err ERR-TEXT !  out OUT-TEXT !
    oc MATCH PROCESS:ending
       exited OF RC ! true EXITED ! ENDOF
       signaled OF RC ! false EXITED ! ENDOF
@@ -29,7 +26,7 @@ variable EXITED
    ;MATCH ;
 
 : RUN-SOURCE ( str -- ) {: src:str :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN src STORE ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN src STORE ;
 
 : EXPECT-RC ( n -- ) {: want:n :}
    EXITED @ 0= RC @ want <> or if ERR$ type OUT$ type then
@@ -38,7 +35,7 @@ variable EXITED
 
 : EXPECT-OUT ( str -- ) {: exp:str :}
    0 EXPECT-RC
-   ERR-U @ 0 T=
+   ERR$ STR:LEN 0 T=
    OUT$ exp STR:= TTRUE ;
 
 : SOURCE$ ( -- str )

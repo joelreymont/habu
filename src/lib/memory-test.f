@@ -158,11 +158,7 @@ using MEM
 package MEMT
 private
 
-$1000 constant RBT-CAP
 -7777 constant E-PRIMARY
-
-create RBT-OUT RBT-CAP allot
-create RBT-ERR RBT-CAP allot
 
 : MEMT-EXIT0 ( -- )
    s" " EXIT-STATUS:SUCCESS die ;
@@ -204,11 +200,9 @@ create RBT-ERR RBT-CAP allot
 \ Runs the source in a subject child and asserts its exit code, leaving the
 \ stdout and stderr lengths.
 : RBT-EXITS ( str n -- n n ) {: src:str want:n :}
-   src RBT-OUT RBT-CAP >LEN RBT-ERR RBT-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   src RBT-OUT outu LEN>N >str RBT-ERR erru LEN>N >str
-   oc want T-ENDING-EXITED=
-   outu LEN>N erru LEN>N ;
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc want T-ENDING-EXITED=
+   out STR:LEN err STR:LEN ;
 
 \ A child that touches released memory exits 110 after the fault's line on fd 2.
 : RBT-EXPECT-FAULT ( str -- )
@@ -257,18 +251,11 @@ execute
 \ Fatal syscall failures bypass catch and cannot print the survival byte.
 package MEM-FATAL-TEST
 
-$100 constant CAP
-
-create CAP-OUT CAP allot
-create CAP-ERR CAP allot
-
 : EXPECT-FATAL ( str -- ) {: src:str :}
-   src CAP-OUT CAP >LEN CAP-ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   src CAP-OUT outu LEN>N >str CAP-ERR erru LEN>N >str
-   oc EXIT-STATUS:SYSTEM T-ENDING-EXITED=
-   outu LEN>N 0 T=
-   CAP-ERR erru LEN>N >str S\" memory: unmap failed\n" T$= ;   \ die ends the message with one newline
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc EXIT-STATUS:SYSTEM T-ENDING-EXITED=
+   out STR:LEN 0 T=
+   err S\" memory: unmap failed\n" T$= ;   \ die ends the message with one newline
 
 : RELEASE-SRC ( -- str )
    s" package MFR : RUN ( -- ) MEM-64K MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES swap 1 + swap MEM:RELEASE-BYTES ; ' RUN ;package catch $53 emit" ;

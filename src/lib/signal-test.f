@@ -114,9 +114,6 @@ create DIE-ROOT PATH-CAP allot     \ the stopped child's scratch, removed at exi
 variable DIE-ROOT-U
 create DIE-PATH PATH-CAP allot     \ the path the stopped child is judged by
 variable DIE-PATH-U
-$1000 constant DIE-CAP
-create DIE-OUT DIE-CAP allot       \ the stopped child's captured streams
-create DIE-ERR DIE-CAP allot
 
 TASK:MIN-STACK TASK:TASK SIG-RAISER
 TASK:MIN-STACK TASK:TASK RACER-A
@@ -632,9 +629,8 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
 \ SUBJECT:RUN evaluates text with no package open, so the text reopens this
 \ package to name DIE-CHILD.
-: DIE-WAIT ( -- len len PROCESS:ending )
-   s" package SIGNAL-TEST DIE-CHILD ;package"
-   DIE-OUT DIE-CAP >LEN DIE-ERR DIE-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+: DIE-WAIT ( -- str str PROCESS:ending )
+   s" package SIGNAL-TEST DIE-CHILD ;package" PROCESS:WAIT-FOREVER SUBJECT:RUN ;
 
 : DIE-OF-CASE ( -- )
    s" signal-test" FS:MKTEMP-DIR {: root:str :}
@@ -643,11 +639,10 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    DIE-ROOT DIE-ROOT-U @ >str FS:CLEANUP-TREE+
 
    s" stopped" DIE-PATH DIE-FILE DIE-PATH-U !
-   DIE-WAIT {: outu:len erru:len done :}
-   DIE-ERR erru LEN>N >str {: err:str :}
+   DIE-WAIT {: out:str err:str done :}
 
    s" a child whose exit action throws still dies of the SIGTERM it caught" T-LABEL
-   s" DIE-CHILD" DIE-OUT outu LEN>N >str err done SIGNAL:SIGTERM T-ENDING-SIGNALED=
+   s" DIE-CHILD" out err done SIGNAL:SIGTERM T-ENDING-SIGNALED=
 
    s" ... after its exit action's throw reached its stderr" T-LABEL
    err s" E-FS-IO" STR:CONTAINS? TTRUE
@@ -666,14 +661,13 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    SIGNAL:SIGUSR1 SIGNAL-ABI:STUB SA-RESETHAND SET-DISPOSITION
    SIGNAL:SIGUSR1 RAISE ;
 
-: RESEND-WAIT ( -- len len PROCESS:ending )
-   s" package SIGNAL-TEST RESEND-CHILD ;package"
-   DIE-OUT DIE-CAP >LEN DIE-ERR DIE-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+: RESEND-WAIT ( -- str str PROCESS:ending )
+   s" package SIGNAL-TEST RESEND-CHILD ;package" PROCESS:WAIT-FOREVER SUBJECT:RUN ;
 
 : RESEND-CASE ( -- )
-   RESEND-WAIT {: outu:len erru:len done :}
+   RESEND-WAIT {: out:str err:str done :}
    s" a stub RELEASE replaced sends its signal on to the default" T-LABEL
-   s" RESEND-CHILD" DIE-OUT outu LEN>N >str DIE-ERR erru LEN>N >str done
+   s" RESEND-CHILD" out err done
    SIGNAL:SIGUSR1 T-ENDING-SIGNALED= ;
 
 public

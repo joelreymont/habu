@@ -106,23 +106,19 @@ public
 package LSP-CHILD
 public
 
-$400 constant CAP
-
-create OUT CAP allot
-create ERR CAP allot
-variable ERR-U
+TYPED-VARIABLE ERR-TEXT str
 
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   erru LEN>N ERR-U !
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   err ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
-     timeout OF src OUT outu LEN>N >str ERR erru LEN>N >str T-TIMED-OUT ENDOF
+     timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
 
 : ERR$ ( -- str )
-   ERR ERR-U @ >str ;
+   ERR-TEXT @ ;
 
 ;package
 

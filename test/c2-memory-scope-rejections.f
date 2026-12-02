@@ -12,38 +12,33 @@ require src/lib/process.f
 package C2-MEMORY-SCOPE-REJECTIONS
 private
 
-$4000 constant CAP
-create OUT CAP allot
-create ERR CAP allot
-
-\ Run the source in a child: the lengths of what it wrote to OUT and ERR, and
-\ whether it exited with the expected status.
-: EXITED? ( str n -- len len bool )
+\ Run the source in a child: what it wrote to stdout and stderr, and whether
+\ it exited with the expected status.
+: EXITED? ( str n -- str str bool )
    {: src:str expected:n :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   outu erru
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   out err
    oc MATCH PROCESS:ending
       exited OF expected = ENDOF
       signaled OF drop false ENDOF
       timeout OF
-         src OUT outu LEN>N >str ERR erru LEN>N >str T-TIMED-OUT
+         src out err T-TIMED-OUT
       ENDOF
    ;MATCH ;
 
 \ Exited with the expected status, WHY in the diagnostic and SAID in the output.
 : REPORTED? ( str n str str -- bool )
    {: expected:n why:str said:str :}
-   expected EXITED? {: outu:len erru:len exited:bool :}
-   exited ERR erru LEN>N >str why STR:CONTAINS? and
-   OUT outu LEN>N >str said STR:CONTAINS? and ;
+   expected EXITED? {: out:str err:str exited:bool :}
+   exited err why STR:CONTAINS? and
+   out said STR:CONTAINS? and ;
 
 \ Exited with the expected status, FIELDS and HELP in its JSON rejection.
 : JSON-REPORTED? ( str n str str -- bool )
    {: expected:n fields:str help:str :}
-   expected EXITED? {: outu:len erru:len exited:bool :}
-   exited ERR erru LEN>N >str fields STR:CONTAINS? and
-   ERR erru LEN>N >str help STR:CONTAINS? and ;
+   expected EXITED? {: out:str err:str exited:bool :}
+   exited err fields STR:CONTAINS? and
+   err help STR:CONTAINS? and ;
 
 : STORED ( -- )
    s" an ordinary quotation may be stored in a typed global" T-LABEL

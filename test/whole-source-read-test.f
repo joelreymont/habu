@@ -17,15 +17,12 @@ require test/whole-source-read-child.f
 package WHOLE-SOURCE-READ-TEST
 private
 
-$10000 constant IO-CAP
 100000 constant TEXT-LEN
 
 create ROOT PATH-CAP allot      variable ROOT-U
 create SUBJECT PATH-CAP allot   variable SUBJECT-U
 create MISSING PATH-CAP allot   variable MISSING-U
 create TEXT TEXT-LEN allot
-create OUT IO-CAP allot
-create ERR IO-CAP allot
 DYNAMIC-BUFFER READ-BUF u8
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
@@ -67,14 +64,14 @@ DYNAMIC-BUFFER READ-BUF u8
 : LSP-MISSING-CASE ( -- )
    SUBJECT$ MISSING$ WHOLE-SOURCE-READ-CHILD:CASE!
    s" WHOLE-SOURCE-READ-CHILD:MAIN"
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
+   PROCESS:WAIT-FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N
-   {: outu:len erru:len rc:n :}
+   {: out:str err:str rc:n :}
    s" the language server counts a file it cannot read as empty" T-LABEL
    rc 0 T=
-   ERR erru LEN>N >str s" missing.f: not read: throw " STR:CONTAINS? TTRUE
+   err s" missing.f: not read: throw " STR:CONTAINS? TTRUE
    s" ... and still publishes the packet, ranged at the start" T-LABEL
-   OUT outu LEN>N >str S\" \"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}" STR:CONTAINS? TTRUE ;
+   out S\" \"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}" STR:CONTAINS? TTRUE ;
 
 public
 

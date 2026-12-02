@@ -218,10 +218,6 @@ variable CAUGHT
    CAUGHT @ 70 T=
    s" NATIVE-EVAL-TEST:HOST-IS 5 T=" evaluate-closed ;
 
-$1000 constant IO-CAP
-create OUT IO-CAP allot
-create ERR IO-CAP allot
-
 \ RATCHET grows the stack one cell per level (recurse consumes the declared
 \ input and nothing pops it), so the text pushes until a push crosses the top
 \ of its stack's mapping.
@@ -230,22 +226,22 @@ create ERR IO-CAP allot
 
 : OVERFLOW ( -- )
    s" an overflow inside a closed text exits STACK-BOUNDS" T-LABEL
-   OVERFLOW$ OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N 102 T=
-   nip LEN>N {: erru:n :}
+   OVERFLOW$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   oc PROCESS:ENDING>RC RC>N 102 T=
    s" and names the data stack" T-LABEL
-   ERR erru >str S\" error[E-STACK-BOUNDS]: the data stack ran past its bounds\n"
+   err S\" error[E-STACK-BOUNDS]: the data stack ran past its bounds\n"
    STR:STARTS-WITH? TTRUE ;
 
 \ RESIDUE's text with no catch around it.
 : RESIDUE-RECORD ( -- )
    s" an uncaught text that leaves cells exits 70" T-LABEL
-   S\" s\" 1 2\" evaluate-closed" OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N 70 T=
-   nip LEN>N {: erru:n :}
+   S\" s\" 1 2\" evaluate-closed" PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   oc PROCESS:ENDING>RC RC>N 70 T=
    s" and its record counts the cells it left" T-LABEL
-   ERR erru >str s" error[E-EVAL-RESIDUE]" STR:CONTAINS? TTRUE
-   ERR erru >str s" = cells: 2" STR:CONTAINS? TTRUE ;
+   err s" error[E-EVAL-RESIDUE]" STR:CONTAINS? TTRUE
+   err s" = cells: 2" STR:CONTAINS? TTRUE ;
 
 \ The same reach outside any closed text: the child's text runs a compiled
 \ word through execute with one cell on the stack it was given.
@@ -254,13 +250,13 @@ create ERR IO-CAP allot
 
 : TOP-LEVEL ( -- )
    s" a word reaching below the base outside a closed text exits 85 uncaught" T-LABEL
-   TOP-LEVEL$ OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N EXIT-STATUS:UNCAUGHT T=
-   nip LEN>N {: erru:n :}
+   TOP-LEVEL$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   oc PROCESS:ENDING>RC RC>N EXIT-STATUS:UNCAUGHT T=
    s" and the uncaught throw is E-UNDERFLOW's -9851" T-LABEL
-   ERR erru >str E-UNDERFLOW TEST-EVAL:THROWN-HEAD$ STR:CONTAINS? TTRUE
+   err E-UNDERFLOW TEST-EVAL:THROWN-HEAD$ STR:CONTAINS? TTRUE
    s" and is no stack bounds exit" T-LABEL
-   ERR erru >str s" E-STACK-BOUNDS" STR:CONTAINS? TFALSE ;
+   err s" E-STACK-BOUNDS" STR:CONTAINS? TFALSE ;
 
 \ UNFINISHED's text with no catch around it. The child inherits this
 \ process's dictionary, which UNFINISHED left holding NATIVE-EVAL-D.
@@ -269,36 +265,38 @@ create ERR IO-CAP allot
 
 : UNFINISHED-LINE ( -- )
    s" an uncaught unfinished text exits 70" T-LABEL
-   UNFINISHED-LINE$ OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N 70 T=
-   nip LEN>N {: erru:n :}
+   UNFINISHED-LINE$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   oc PROCESS:ENDING>RC RC>N 70 T=
    s" and names the definition and where the text ran" T-LABEL
-   ERR erru >str s" error[E-VS-UNTERMINATED-DEFINITION]: " STR:CONTAINS? TTRUE
-   ERR erru >str s" the definition of `NATIVE-EVAL-F`" STR:CONTAINS? TTRUE
-   ERR erru >str s" = evaluated: : NATIVE-EVAL-F ( -- n ) 42" STR:CONTAINS? TTRUE
-   ERR erru >str s" never closed" STR:CONTAINS? TTRUE ;
+   err s" error[E-VS-UNTERMINATED-DEFINITION]: " STR:CONTAINS? TTRUE
+   err s" the definition of `NATIVE-EVAL-F`" STR:CONTAINS? TTRUE
+   err s" = evaluated: : NATIVE-EVAL-F ( -- n ) 42" STR:CONTAINS? TTRUE
+   err s" never closed" STR:CONTAINS? TTRUE ;
 
 \ ---- a definition a thrown text takes back keeps no row ----------------------
 \ A text that throws takes back what it defined, and its frame cuts the
 \ checker's records back to where the text began, so a later word is checked
 \ against the word the engine binds. The texts outrun a source line, so each
 \ is assembled in TEXT.
+$1000 constant IO-CAP
 create TEXT IO-CAP allot
 variable TEXT-U
-variable OUT-U
-variable ERR-U
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
 
 : TEXT+ ( str -- ) TEXT IO-CAP TEXT-U BUF-APPEND ;
 
 : TEXT-RC ( -- n )
-   TEXT TEXT-U BUF-LEN@ >str OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   PROCESS:ENDING>RC RC>N {: rc:n :}
-   LEN>N ERR-U !  LEN>N OUT-U !  rc ;
+   TEXT TEXT-U BUF-LEN@ >str PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   out OUT-TEXT !  err ERR-TEXT !
+   oc PROCESS:ENDING>RC RC>N ;
 
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
+: OUT$ ( -- str ) OUT-TEXT @ ;
 
 : SAYS ( str -- ) {: s:str :}
-   ERR ERR-U @ >str s STR:CONTAINS? TTRUE ;
+   ERR-TEXT @ s STR:CONTAINS? TTRUE ;
 
 \ A text that defines X-FORGET and then throws takes X-FORGET back, row and
 \ all, so the next X-FORGET is no duplicate.

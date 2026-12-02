@@ -376,33 +376,23 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
 
 \ A package word may replace a family opener. The file really loads dep.f;
 \ discovery must include it or reject at the ambiguous opener.
-$100 constant SDT-LOAD-CAP
-create SDT-LOAD-OUT SDT-LOAD-CAP allot
-create SDT-LOAD-ERR SDT-LOAD-CAP allot
-
 : SDT-TEST-FAMILY-SHADOW ( -- )
    s" dep.f" s" 76 emit 79 emit 65 emit 68 emit 69 emit 68 emit" SDT-WRITE-ENTRY
    s" family-shadow.f"
    S\" package DEMO : structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
    s" SD-TEST:SDT-ENTRY$ included"
-   SDT-LOAD-OUT SDT-LOAD-CAP >LEN SDT-LOAD-ERR SDT-LOAD-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: outu:len erru:len oc :}
-   s" SD-TEST:SDT-ENTRY$ included"
-   SDT-LOAD-OUT outu LEN>N >str SDT-LOAD-ERR erru LEN>N >str
-   oc 0 T-ENDING-EXITED=
-   SDT-LOAD-OUT outu LEN>N >str s" LOADED" T$=
+   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   s" SD-TEST:SDT-ENTRY$ included" out err oc 0 T-ENDING-EXITED=
+   out s" LOADED" T$=
    E-DISC-SHADOW 34 9 SDT-STOPS-AT
    s" family-qualified-shadow.f"
    S\" package DEMO : DEMO:structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
    s" SD-TEST:SDT-ENTRY$ included"
-   SDT-LOAD-OUT SDT-LOAD-CAP >LEN SDT-LOAD-ERR SDT-LOAD-CAP >LEN
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: qoutu:len qerru:len qoc :}
-   s" SD-TEST:SDT-ENTRY$ included"
-   SDT-LOAD-OUT qoutu LEN>N >str SDT-LOAD-ERR qerru LEN>N >str
-   qoc 0 T-ENDING-EXITED=
-   SDT-LOAD-OUT qoutu LEN>N >str s" LOADED" T$=
+   PROCESS:WAIT-FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
+   s" SD-TEST:SDT-ENTRY$ included" qout qerr qoc 0 T-ENDING-EXITED=
+   qout s" LOADED" T$=
    [: SDT-DISCOVER ;] E-DISC-SHADOW SDT-STOPS
    s" mutual-shadow.f"
    S\" package DEMO : mutual ( -- ) ; mutual require dep.f ;package\n"

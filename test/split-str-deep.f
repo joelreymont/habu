@@ -4,14 +4,15 @@ split-str
 \ unmarked, and one at the limit splits. A rejection ends the load, so each
 \ text runs in a child that inherits the marker.
 
+require src/lib/process.f
 require src/lib/test/assert.f
+require src/lib/test/subject.f
+require src/lib/test/ending.f
 
 package SPLIT-STR-DEEP
 
 $10000 constant CAP            \ bytes: the deepest text
 create SRC-BUF CAP allot
-create OUT CAP allot
-create ERR CAP allot
 TYPED-VARIABLE SRC-U len
 
 : SRC-RESET ( -- )   SRC-U BUF-RESET ;
@@ -62,15 +63,15 @@ TYPED-VARIABLE SRC-U len
 
 \ The text in SRC-BUF, run as the subject, exits 70 and names why on stderr.
 : REJECTS ( ^u8 n -- ) {: why:^ whyu:n :}
-   SRC$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   SRC$ OUT outu LEN>N ERR erru LEN>N oc 70 T-ENDING-EXITED=
-   ERR erru LEN>N why whyu STR:CONTAINS? TTRUE ;
+   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:^ outu:n err:^ erru:n oc :}
+   SRC$ out outu err erru oc 70 T-ENDING-EXITED=
+   err erru why whyu STR:CONTAINS? TTRUE ;
 
 : LOADS ( -- )
-   SRC$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   SRC$ OUT outu LEN>N ERR erru LEN>N oc 0 T-ENDING-EXITED= ;
+   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:^ outu:n err:^ erru:n oc :}
+   SRC$ out outu err erru oc 0 T-ENDING-EXITED= ;
 
 public
 

@@ -98,17 +98,15 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K90 ( -- ) [: 0 CHECKER-SOUNDNESS:>WIDE dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup ;] CHECKER-SOUNDNESS:TAIL-ONCE" ;
 
 
-$1000 constant CAP
-create OUT CAP allot   variable OUT-U
-create ERR CAP allot   variable ERR-U
-: OUT$ ( -- str ) OUT OUT-U @ >str ;
-: ERR$ ( -- str ) ERR ERR-U @ >str ;
+TYPED-VARIABLE OUT-TEXT str
+TYPED-VARIABLE ERR-TEXT str
+: OUT$ ( -- str ) OUT-TEXT @ ;
+: ERR$ ( -- str ) ERR-TEXT @ ;
 \ Source src, run as the subject, exits with code want; OUT$ and ERR$ hold its
 \ streams until the next run.
 : RUNS ( str n -- ) {: src:str want:n :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   outu LEN>N OUT-U !  erru LEN>N ERR-U !
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   out OUT-TEXT !  err ERR-TEXT !
    src OUT$ ERR$ oc want T-ENDING-EXITED= ;
 
 

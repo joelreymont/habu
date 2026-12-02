@@ -9,17 +9,12 @@ require src/lib/process.f
 
 package PROTECTION-TEST
 
-$2000 constant CAP                  \ the fill's eleven rejection records pass 4 KiB
-
-create OUT CAP allot
-create ERR CAP allot
-
-: CAPTURE ( str -- len len PROCESS:ending ) {: src:str :}
-   src OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+: CAPTURE ( str -- str str PROCESS:ending ) {: src:str :}
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN ;
 
 : EXPECT ( str n -- ) {: src:str want:n :}
-   src CAPTURE {: outu:len erru:len oc :}
-   src OUT outu LEN>N >str ERR erru LEN>N >str oc want T-ENDING-EXITED= ;
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc want T-ENDING-EXITED= ;
 
 : ACCEPTS ( str -- )
    0 EXPECT ;
@@ -53,13 +48,13 @@ variable LONG-U
 \ Its own process, since the fill leaves the image no code space.
 : TEST-CODE-FULL ( -- )
    s" require test/fixtures/protection-span-full.f" {: src:str :}
-   src CAPTURE {: outu:len erru:len oc :}
-   src OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
-   ERR erru LEN>N >str s" the code space is full at `PST0" STR:CONTAINS? TTRUE
-   ERR erru LEN>N >str s" the code space is full at `PST-LONG-NAME`" STR:CONTAINS? TTRUE
-   ERR erru LEN>N >str s" the code space is full at `PST-A`" STR:CONTAINS? TTRUE
-   ERR erru LEN>N >str s" the code space is full at `PST-B`" STR:CONTAINS? TTRUE
-   ERR erru LEN>N >str s" the code space is full at `PST-C`" STR:CONTAINS? TTRUE ;
+   src CAPTURE {: out:str err:str oc :}
+   src out err oc 0 T-ENDING-EXITED=
+   err s" the code space is full at `PST0" STR:CONTAINS? TTRUE
+   err s" the code space is full at `PST-LONG-NAME`" STR:CONTAINS? TTRUE
+   err s" the code space is full at `PST-A`" STR:CONTAINS? TTRUE
+   err s" the code space is full at `PST-B`" STR:CONTAINS? TTRUE
+   err s" the code space is full at `PST-C`" STR:CONTAINS? TTRUE ;
 
 public
 

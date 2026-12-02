@@ -38,8 +38,6 @@ package SIGNATURE-NESTING
 
 $10000 constant CAP            \ bytes: the deepest text
 create SRC-BUF CAP allot
-create OUT CAP allot
-create ERR CAP allot
 TYPED-VARIABLE SRC-U len
 
 : SRC-RESET ( -- )
@@ -175,28 +173,28 @@ TYPED-VARIABLE SRC-U len
    SRC-RESET  s" : SN-AP2 ( [ -- ] [ -- ] -- ) execute execute ; : SN-W5 [: ;] swap SN-AP2 ;" S+ ;
 
 
-variable ERR-U
+TYPED-VARIABLE ERR-TEXT str
 
 \ The text in SRC-BUF, run as the subject, exits 70 and names why on stderr.
 : REJECTS ( str -- )
    {: why:str :}
-   SRC$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   erru LEN>N ERR-U !
-   SRC$ OUT outu LEN>N >str ERR erru LEN>N >str oc 70 T-ENDING-EXITED=
-   ERR erru LEN>N >str why STR:CONTAINS? TTRUE ;
+   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   err ERR-TEXT !
+   SRC$ out err oc 70 T-ENDING-EXITED=
+   err why STR:CONTAINS? TTRUE ;
 
 \ The text in SRC-BUF, run as the subject, exits 0: a facts text that cannot
 \ say an effect ends the load with status 89.
 : LOADS ( -- )
-   SRC$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   SRC$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED= ;
+   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   {: out:str err:str oc :}
+   SRC$ out err oc 0 T-ENDING-EXITED= ;
 
 \ The last REJECTS's stderr also holds this text, gutters dropped.
 : SAID ( str -- )
    {: s:str :}
-   ERR ERR-U @ >str s REJECTION-TEXT:HAS? TTRUE ;
+   ERR-TEXT @ s REJECTION-TEXT:HAS? TTRUE ;
 
 
 : PACKET-OPEN ( -- )   REJECTION:CAPTURE  0 0= REJECTION:JSON ! ;

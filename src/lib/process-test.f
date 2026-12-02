@@ -52,8 +52,6 @@ create PT-CAPTURE-EOF-BUF PATH-CAP allot
 create PT-TERM-MARKER-BUF PATH-CAP allot
 create PT-RUN-IN-BUF PATH-CAP allot
 create PT-RUN-OUT-BUF PATH-CAP allot
-create PT-SUB-OUT 64 allot
-create PT-SUB-ERR 256 allot
 4096 constant PT-CHUNK                   \ one PROCESS:STDIN-CHUNK-CAP write
 1024 constant PT-FILL-MAX                \ bounds the pipe fill at 4 MiB
 create PT-CHUNK-BUF PT-CHUNK allot
@@ -999,15 +997,14 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 
 : TEST-RUN-CLOSED-STDIN ( -- )
    s" PT-RUN-CLOSED-STDIN" {: src:str :}
-   src PT-SUB-OUT 64 >LEN PT-SUB-ERR 256 >LEN 10000 >MS SUBJECT:RUN
-   {: o:len e:len ending :}
+   src 10000 >MS SUBJECT:RUN {: out:str err:str ending :}
    s" run: a closed parent stdin stays closed in the child" T-LABEL
-   PT-SUB-OUT o LEN>N >str s" stdin-closed" T$=
+   out s" stdin-closed" T$=
    ending MATCH PROCESS:ending
      exited OF 0 T= ENDOF
      signaled OF drop 1 0 T= ENDOF
      timeout OF
-        src PT-SUB-OUT o LEN>N >str PT-SUB-ERR e LEN>N >str SUBJECT:TIMED-OUT
+        src out err SUBJECT:TIMED-OUT
      ENDOF
    ;MATCH ;
 

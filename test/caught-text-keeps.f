@@ -59,26 +59,21 @@ variable U-NDICT
 \ a definer's does> gives that record its action. A failed text retires the
 \ records it made and an undefine retires one, so a definer run after either
 \ must act on its own word, not a retired one. Each program runs in a child.
-$1000 constant LC-CAP
-LC-CAP BUFFER: LC-OUT
-LC-CAP BUFFER: LC-ERR
-
-: LC-EXITS ( str n -- len len ) {: src:str want:n :}
-   src LC-OUT LC-CAP >LEN LC-ERR LC-CAP >LEN PROCESS:WAIT-FOREVER SUBJECT:RUN
-   {: outu:len erru:len oc :}
-   src LC-OUT outu LEN>N >str LC-ERR erru LEN>N >str oc want T-ENDING-EXITED=
-   outu erru ;
+: LC-EXITS ( str n -- str str ) {: src:str want:n :}
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc want T-ENDING-EXITED=
+   out err ;
 
 : LC-PRINTS ( str str -- ) {: want:str :}
-   0 LC-EXITS {: outu:len erru:len :}
-   erru LEN>N 0 T=
-   LC-OUT outu LEN>N >str want T$= ;
+   0 LC-EXITS {: out:str err:str :}
+   err STR:LEN 0 T=
+   out want T$= ;
 
 \ The program runs to the end and prints this; the definition it rejects reports
 \ on stderr.
 : LC-OUT-PRINTS ( str str -- ) {: want:str :}
-   0 LC-EXITS drop {: outu:len :}
-   LC-OUT outu LEN>N >str want T$= ;
+   0 LC-EXITS drop {: out:str :}
+   out want T$= ;
 
 : LASTC-CASE ( -- )
    s" a definer after an evaluate that fails acts on its own word" T-LABEL
