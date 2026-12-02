@@ -2509,6 +2509,12 @@ public
    SP SP RP-BUF ADDI,  SP SP RP-BUF-BYTES ADDI-4K,
    0 G-PUSH ;
 
+: CALLOC ( -- )    1 G-POP  0 G-POP  s" calloc" SLOT,  16 BLR,  0 G-PUSH ;
+
+: REALLOC ( -- )   1 G-POP  0 G-POP  s" realloc" SLOT,  16 BLR,  0 G-PUSH ;
+
+: FREE ( -- )      0 G-POP  s" free" SLOT,  16 BLR, ;
+
 \ A child owns its region before any Habu code runs, and starts with no exit
 \ owner, so its own exit runs the actions.
 : FORK ( -- )                         \ ( -- pid|-1 )
@@ -4013,6 +4019,9 @@ package ENGINE-EMIT
    s" unlink" ['] BUNLINK FPRIM-L   s" rename" ['] BRENAME FPRIM-L   s" chmod" ['] BCHMOD FPRIM-L
    s" symlink" ['] BSYMLINK FPRIM-L   s" readlink" ['] BREADLINK FPRIM
    s" realpath" ['] LIBC-OS:REALPATH FPRIM
+   s" calloc" ['] LIBC-OS:CALLOC FPRIM
+   s" realloc" ['] LIBC-OS:REALLOC FPRIM
+   s" free" ['] LIBC-OS:FREE FPRIM
    s" mkdir" ['] BMKDIR FPRIM-L     s" rmdir" ['] BRMDIR FPRIM-L
    s" stat64" ['] BSTAT64 FPRIM   s" lstat64" ['] BLSTAT64 FPRIM
    s" getdirentries64" ['] BGETDIRENTRIES64 FPRIM

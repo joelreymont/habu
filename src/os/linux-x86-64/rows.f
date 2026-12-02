@@ -167,6 +167,14 @@ RP-BUF 4096 + constant RP-FRAME
    RSP RP-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    0 G-PUSH ;
 
+: CALLOC-ROW ( -- )
+   RSI POP,  RDI POP,  s" calloc" LIBC-ENTRY,  C-CALL,  RAX PUSH, ;
+
+: REALLOC-ROW ( -- )
+   RSI POP,  RDI POP,  s" realloc" LIBC-ENTRY,  C-CALL,  RAX PUSH, ;
+
+: FREE-ROW ( -- )   RDI POP,  s" free" LIBC-ENTRY,  C-CALL, ;
+
 \ The twins of habu1.f's Linux process bodies. A failure answers -1, except
 \ pipe's, fcntl's, poll's and spawn-fds's -errno.
 
@@ -663,6 +671,9 @@ public
    s" symlink" [: RDX POP, RDI POP, RSI AT-FDCWD,  NR-SYMLINKAT FS-SYS-PUSH, ;] PRIM
    s" readlink" [: R10 POP, RDX POP, RSI POP, RDI AT-FDCWD,  NR-READLINKAT FS-SYS-PUSH, ;] PRIM
    s" realpath" [: REALPATH-ROW ;] PRIM
+   s" calloc" [: CALLOC-ROW ;] PRIM
+   s" realloc" [: REALLOC-ROW ;] PRIM
+   s" free" [: FREE-ROW ;] PRIM
    s" mkdir" [: RDX POP, RSI POP, RDI AT-FDCWD,  NR-MKDIR FS-SYS-PUSH, ;] PRIM
    s" rmdir" [: RSI POP, RDI AT-FDCWD, RDX AT-REMOVEDIR IMM32,  NR-RMDIR FS-SYS-PUSH, ;] PRIM
    s" stat64" [: NR-STAT64 0 STAT-ROW ;] PRIM

@@ -523,6 +523,11 @@ EPRIM: lstat64  PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: getdirentries64
    PE-N PE-IN PE-SPAN-U8 PE-IN PE-PTR-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: pipe     PE-N PE-OUT PE-N PE-OUT PE-N PE-OUT EPRIM;
+\ libc's allocator: the arguments in C's order, a null pointer when the
+\ allocation fails.
+EPPRIM: HEAP calloc PE-N PE-IN PE-N PE-IN  PE-PTR-U8 PE-OUT ECLOSE-PRIVATE
+EPPRIM: HEAP realloc PE-PTR-U8 PE-IN PE-N PE-IN  PE-PTR-U8 PE-OUT ECLOSE-PRIVATE
+EPPRIM: HEAP free PE-PTR-U8 PE-IN ECLOSE-PRIVATE
 EPRIM: dup2     PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: fcntl    PE-N PE-IN PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: poll     PE-PTR-A PE-IN PE-N PE-IN PE-N PE-IN  PE-N PE-OUT EPRIM;   \ ( fds nfds ms -- nready|0|-errno ) the one unrestartable wait: callers restart on -EINTR
