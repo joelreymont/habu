@@ -713,20 +713,11 @@ variable READS
 variable MEMBERS
 variable EDITS
 variable SESSIONS
-variable EDIT-BAD
 TYPED-VARIABLE EDIT-RUN PROP:config
 
 : EDITS$ ( -- str ) s" edits.zip" PATH$ ;
 : CELL@ ( ^n n -- n ) cells + @ ;
 : CELL! ( n ^n n -- ) cells + ! ;
-: BAD ( -- ) 1 EDIT-BAD +! ;
-
-: SAME? ( str str -- bool )
-   {: a:str b:str :}
-   a STR:LEN b STR:LEN <> if false exit then
-   true a STR:LEN 0 ?do
-      a STR:DATA i + c@ b STR:DATA i + c@ = and
-   loop ;
 
 : POOL+ ( str -- n )
    {: s:str :}
@@ -776,9 +767,9 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 : MEMBER-OK ( ZIP:archive n -- str )
    {: archive:ZIP:archive k:n :}
    archive k ENTRY {: e:ZIP:entry :}
-   archive e NAME$ NAME-OF k CELL@ ORIGINAL-NAME SAME? 0= if BAD then
+   archive e NAME$ NAME-OF k CELL@ ORIGINAL-NAME s" NAME$" PROP:AGREE$
    archive e ZIP:READ {: got:str :}
-   got k VIEW$ SAME? 0= if BAD then
+   got k VIEW$ s" READ" PROP:AGREE$
    got ;
 
 : SAVE-READ ( str str -- )
@@ -791,7 +782,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 : READS-OK ( -- )
    READS @ 0 ?do
       i GOT-AT @ GOT-LEN i CELL@ >str  i WANT-AT @ WANT-LEN i CELL@ >str
-      SAME? 0= if BAD then
+      s" an earlier READ's bytes" PROP:AGREE$
    loop ;
 
 \ The same bytes through an input, in pieces of a drawn size, then EOF.
@@ -804,11 +795,12 @@ TYPED-VARIABLE EDIT-RUN PROP:config
       dup {: off:n :}
       want STR:LEN off - piece min {: cap:n :}
       input STREAM-BUF off + cap SPAN:MAKE ZIP:READ-IN
-      dup 0= if BAD drop want STR:LEN then +
+      dup 0= if s" READ-IN ended before the bytes" PROP:FAIL then +
    repeat drop
-   input STREAM-BUF 1 SPAN:MAKE ZIP:READ-IN 0<> if BAD then
+   input STREAM-BUF 1 SPAN:MAKE ZIP:READ-IN 0 s" READ-IN at the end"
+   PROP:AGREE
    input ZIP:CLOSE-ENTRY
-   STREAM-BUF want STR:LEN >str want SAME? 0= if BAD then ;
+   STREAM-BUF want STR:LEN >str want s" streamed bytes" PROP:AGREE$ ;
 
 : DRAW-DATA ( -- str )
    0 begin dup MOST-DATA <  24 PROP:RND% 0<>  and while
@@ -822,7 +814,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    archive k ENTRY {: e:ZIP:entry :}
    GONE k CELL@ 0<> if
       archive e [: TRY-REPLACE ;] catch
-      E-ENTRY <> if BAD then 2drop exit
+      E-ENTRY s" REPLACE of a removed member" PROP:AGREE 2drop exit
    then
    DRAW-DATA {: s:str :}
    archive e s REPLACE
@@ -866,37 +858,47 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    0 MEMBERS @ 0 ?do GONE i CELL@ 0= if i over KEEP 1+ then loop
    MEMBERS ! ;
 
-: SESSION ( -- )
-   EDITS$ EDIT {: archive:ZIP:archive :}
-   PENDING-RESET  0 EDITS !  0 READS !
+: EDIT-OPS ( ZIP:archive -- )
+   {: archive:ZIP:archive :}
    begin EDITS @ MOST-EDITS <  24 PROP:RND% 0<>  and while
       archive EDIT-OP  1 EDITS +!
    repeat
-   archive ZIP:COUNT MEMBERS @ <> if BAD then
-   READS-OK
+   archive ZIP:COUNT MEMBERS @ s" COUNT" PROP:AGREE
+   READS-OK ;
+
+\ A failed check closes the archive on its way out of the case.
+: SESSION ( -- )
+   EDITS$ EDIT {: archive:ZIP:archive :}
+   PENDING-RESET  0 EDITS !  0 READS !
+   [: archive EDIT-OPS ;] catch
+   dup 0<> if archive ZIP:CLOSE throw then drop
    2 PROP:RND% 0<> if
       s" close; " PROP:NOTE archive ZIP:CLOSE exit
    then
    s" commit; " PROP:NOTE
    archive COMMIT  APPLY
-   archive [: STALE-COUNT ;] catch E-HANDLE <> if BAD then drop ;
+   archive [: STALE-COUNT ;] catch
+   E-HANDLE s" COUNT after COMMIT" PROP:AGREE drop ;
+
+: READ-BACK-OPS ( ZIP:archive -- )
+   {: archive:ZIP:archive :}
+   PENDING-RESET
+   archive ZIP:COUNT MEMBERS @ s" COUNT after OPEN" PROP:AGREE
+   MEMBERS @ 0 ?do archive i MEMBER-OK drop loop ;
 
 : READ-BACK ( -- )
    EDITS$ ZIP:OPEN {: archive:ZIP:archive :}
-   PENDING-RESET
-   archive ZIP:COUNT MEMBERS @ <> if BAD then
-   archive ZIP:COUNT MEMBERS @ min 0 ?do archive i MEMBER-OK drop loop
-   archive ZIP:CLOSE ;
+   [: archive READ-BACK-OPS ;] [: archive ZIP:CLOSE ;] finally ;
 
 : EDITS-OK? ( -- bool )
-   0 EDIT-BAD !  MODEL-RESET
+   MODEL-RESET
    EDITS$ ORIGINAL$ FS:WRITE-ALL
    0 SESSIONS !
    begin SESSIONS @ MOST-SESSIONS <  24 PROP:RND% 0<>  and while
       SESSION  1 SESSIONS +!
    repeat
    READ-BACK
-   EDIT-BAD @ 0= ;
+   true ;
 
 : EDIT-PROPERTY ( -- )
    s" edit sessions against a list of members" T-LABEL

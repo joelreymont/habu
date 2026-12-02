@@ -449,7 +449,6 @@ create MT-KEY-SEEN MT-PROP-OPS cells allot
 variable MT-KEYS
 variable MT-OPS
 variable MT-PEAK                  \ the most entries a SET asked room for
-variable MT-PROP-BAD
 TYPED-VARIABLE MT-PROP-RUN PROP:config
 
 : MT-OFF@ ( n -- n ) cells MT-KEY-OFF + @ ;
@@ -460,11 +459,24 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-VAL! ( n n -- ) cells MT-KEY-VAL + ! ;
 : MT-SEEN@ ( n -- n ) cells MT-KEY-SEEN + @ ;
 : MT-SEEN! ( n n -- ) cells MT-KEY-SEEN + ! ;
-: MT-BAD ( -- ) 1 MT-PROP-BAD +! ;
 
 : MT-KEY$ ( n -- str )
    {: k:n :}
    MT-POOL k MT-OFF@ + k MT-LEN@ >str ;
+
+: MT-KEY-NOTE ( str -- )
+   s" key " PROP:NOTE  PROP:NOTE  s" ; " PROP:NOTE ;
+
+\ Fails the case with the reason, the key noted.
+: MT-KEY-FAIL ( str str -- )
+   {: key:str why:str :}
+   key MT-KEY-NOTE  why PROP:FAIL ;
+
+\ PROP:AGREE, the key noted when got differs from want.
+: MT-KEY-AGREE ( n n str str -- )
+   {: got:n want:n key:str why:str :}
+   got want = if exit then
+   key MT-KEY-NOTE  got want why PROP:AGREE ;
 
 \ The list's index of a key of these bytes, or -1.
 : MT-FIND ( str -- n )
@@ -511,7 +523,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    {: s:str k:n :}
    s" remove " PROP:NOTE  s PROP:NOTE  s" ; " PROP:NOTE
    MT-ROOM-MAP @ s REMOVE bool>n  k MT-VAL@ 0 >= bool>n
-   <> if MT-BAD then
+   s" REMOVE found the key" PROP:AGREE
    -1 k MT-VAL! ;
 
 : MT-PROP-OP ( ^ARENA:arena -- )
@@ -520,18 +532,29 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    3 PROP:RND% 0= if s k MT-PROP-REMOVE exit then
    s k a MT-PROP-SET ;
 
-: MT-PROP-HIT? ( n -- bool )
+: MT-PROP-FOUND ( n n -- )
+   {: v:n k:n :}
+   k MT-KEY$ {: key:str :}
+   k MT-VAL@ 0 < if key s" GET found a removed key" MT-KEY-FAIL then
+   v k MT-VAL@ key s" GET's value" MT-KEY-AGREE ;
+
+: MT-PROP-GET ( n -- )
    {: k:n :}
-   MT-ROOM-MAP @ k MT-KEY$ GET MATCH option
-     none OF k MT-VAL@ 0 < ENDOF
-     some OF k MT-VAL@ = ENDOF
+   k MT-KEY$ {: key:str :}
+   MT-ROOM-MAP @ key GET MATCH option
+     none OF
+        k MT-VAL@ 0 >= if key s" GET missed the key" MT-KEY-FAIL then
+     ENDOF
+     some OF k MT-PROP-FOUND ENDOF
    ;MATCH ;
 
 : MT-PROP-VISIT ( str n -- )
    {: s:str v:n :}
    s MT-FIND {: k:n :}
-   k 0 < if MT-BAD exit then
-   k MT-VAL@ v <>  k MT-SEEN@ 0<>  or if MT-BAD then
+   k 0 < if s s" EACH visited a key never set" MT-KEY-FAIL then
+   k MT-VAL@ 0 < if s s" EACH visited a removed key" MT-KEY-FAIL then
+   k MT-SEEN@ 0<> if s s" EACH visited the key twice" MT-KEY-FAIL then
+   v k MT-VAL@ s s" EACH's value" MT-KEY-AGREE
    1 k MT-SEEN! ;
 
 \ The capacity ROOM's doubling reaches: the least 8 * 2^k holding twice the
@@ -539,31 +562,35 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-WANT-CAP ( -- n )
    8 begin dup MT-PEAK @ 2 * < while 2 * repeat ;
 
+\ MT-PROP-VISIT fails on a visit of an absent key, so the loop after EACH
+\ looks only for a present key EACH missed.
 : MT-PROP-SWEEP ( -- )
-   MT-KEYS @ 0 ?do
-      i MT-PROP-HIT? 0= if MT-BAD then  0 i MT-SEEN!
-   loop
+   MT-KEYS @ 0 ?do i MT-PROP-GET  0 i MT-SEEN! loop
    MT-ROOM-MAP @ [: MT-PROP-VISIT ;] EACH
    MT-KEYS @ 0 ?do
-      i MT-VAL@ 0 >= bool>n  i MT-SEEN@ 0<> bool>n  <> if MT-BAD then
+      i MT-VAL@ 0 >=  i MT-SEEN@ 0=  and if
+         i MT-KEY$ s" EACH missed the key" MT-KEY-FAIL
+      then
    loop
-   MT-ROOM-MAP @ MT-MAP-COUNT@ MT-PRESENT <> if MT-BAD then
-   MT-ROOM-MAP @ MT-MAP-CAP@ MT-WANT-CAP <> if MT-BAD then ;
+   MT-ROOM-MAP @ MT-MAP-COUNT@ MT-PRESENT s" COUNT@" PROP:AGREE
+   MT-ROOM-MAP @ MT-MAP-CAP@ MT-WANT-CAP s" capacity" PROP:AGREE ;
 
-\ Keys of 0 to 24 bytes, equal ones at other addresses among them, set and
-\ removed in a map ROOM grows: GET, EACH, COUNT@ and capacity match the list.
-: MT-ROOM-OK? ( -- bool )
-   0 MT-PROP-BAD !  0 MT-KEYS !  0 MT-OPS !
-   0 MT-POOL-LEN !  0 MT-PEAK !
-   ARENA:NEW {: a:^ :}
+: MT-ROOM-RUN ( ^ARENA:arena -- )
+   {: a:^ :}
    a 8 >COUNT  PROP:RND PROP:RND  IN-KEYED
    MT-ROOM-MAP !
    begin MT-OPS @ MT-PROP-OPS <  24 PROP:RND% 0<>  and while
       a MT-PROP-OP  1 MT-OPS +!
    repeat
-   MT-PROP-SWEEP
-   a ARENA:RELEASE
-   MT-PROP-BAD @ 0= ;
+   MT-PROP-SWEEP ;
+
+\ Keys of 0 to 24 bytes, equal ones at other addresses among them, set and
+\ removed in a map ROOM grows: GET, EACH, COUNT@ and capacity match the list.
+: MT-ROOM-OK? ( -- bool )
+   0 MT-KEYS !  0 MT-OPS !  0 MT-POOL-LEN !  0 MT-PEAK !
+   ARENA:NEW {: a:^ :}
+   [: a MT-ROOM-RUN ;] [: a ARENA:RELEASE ;] finally
+   true ;
 
 : MT-TEST-ROOM ( -- )
    MT-PROP-CASES MT-PROP-RUN PROP-CONFIG:COUNT !
