@@ -2,7 +2,8 @@
 \ library: each word has the effect of the BSD call it is named for and answers
 \ what that call answers, so the library above it is shared by every target.
 \ SOCKET and ACCEPT answer sockets no child process inherits, and ACCEPT's
-\ never block. Beside the BSD calls are NONBLOCK, FAMILY!, ERRNO and POLL.
+\ never block. Beside the BSD calls are NONBLOCK, FAMILY!, ERRNO and POLL, and
+\ on Windows the words AIO's host layer waits on sockets through.
 \ The backend is os-socket/posix.f on macOS and Linux, os-socket/windows.f
 \ on Windows; it is included, not required, so a file that requires this one
 \ may call its words.

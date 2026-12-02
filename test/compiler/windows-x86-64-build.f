@@ -6,7 +6,8 @@
 \ a FUNCTION: under PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is
 \ not defined there, and the target builds no engine: each is rejected; a
 \ FUNCTION: with 8 C arguments, with 10, or with float inputs and result,
-\ builds, and so does a CALLBACK: of 5 arguments.
+\ builds, and so do a CALLBACK: of 5 arguments and a program that waits
+\ through AIO.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -173,6 +174,9 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 : CALLBACK-SRC ( -- str )
    s\" require src/lib/ffi-callback.f\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n: MAIN ( -- ) ;" ;
 
+: WAIT-SRC ( -- str )
+   s\" require src/lib/aio.f\nrequire src/lib/fd.f\n: MAIN ( -- ) 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ;" ;
+
 : ARITY ( CMD:command -- CMD:command )
    EIGHT-SRC s" eight.f" s" eight.exe" CASE!
    s" a FUNCTION: with 8 C arguments builds" T-LABEL
@@ -185,6 +189,9 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    BUILT
    CALLBACK-SRC s" callback.f" s" callback.exe" CASE!
    s" a CALLBACK: with 5 arguments, one a float, builds" T-LABEL
+   BUILT
+   WAIT-SRC s" wait.f" s" wait.exe" CASE!
+   s" a program that waits through AIO builds" T-LABEL
    BUILT ;
 
 : HANDLE-SRC ( -- str )

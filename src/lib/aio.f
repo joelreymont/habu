@@ -907,6 +907,7 @@ $18 constant EV-FAULT
    GROUPS-RELEASE
    HEAP-RELEASE
    FD-RELEASE
+   Q-RELEASE
    TASK:SELF-N {: me:n :}
    REC-CAP 0 ?do i me SCRUB-ONE loop ;
 
@@ -956,15 +957,8 @@ public
 : WRITABLE ( -- n )
    EV-WRITABLE ;
 
-\ Waits for a descriptor to carry one of the events in the mask. ms is a
-\ deadline in milliseconds, or -1 for no deadline. A descriptor the host
-\ cannot wait on ends the ticket rejected with its errno; a regular file is
-\ ready at once, as poll(2) answers it. A `ready` can be spurious once, after a
-\ descriptor closed while armed whose file a duplicate kept open, so a reader
-\ reads non-blocking. Each task that waits holds its queue, on Linux two
-\ descriptors and on Windows one event, from its first POLL or TIMEOUT for its
-\ TCB's life; a first one made without it throws E-TASK-THREAD with nothing
-\ claimed.
+\ Waits up to ms, -1 for no bound, for one of the mask's events. A reader reads
+\ non-blocking: a `ready` can be spurious. On Windows, one task per socket.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
    ENSURE-SCRUB
    H-ROOM

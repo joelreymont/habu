@@ -48,6 +48,13 @@ FUNCTION: CLOSE closesocket ( n -- i32 ) ;FUNCTION
 FUNCTION: OPTION! setsockopt ( n n n str -- i32 ) ;FUNCTION
 FUNCTION: OPTION@ getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LOCAL-NAME getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SELECT-EVENTS WSAEventSelect ( n n n -- i32 ) ;FUNCTION
+FUNCTION: WSA-POLL WSAPoll ( ^u8 n n -- i32 ) ;FUNCTION
+
+\ A WSAPOLLFD: the SOCKET, then short events and short revents.
+16 constant POLLFD-BYTES
+8 constant EVENTS-OFF
+10 constant REVENTS-OFF
 
 private
 
@@ -68,14 +75,17 @@ $10 constant WRNORM
 $1 constant WSA-ERR
 $2 constant WSA-HUP
 $4 constant WSA-NVAL
-\ A WSAPOLLFD: the SOCKET, then short events and short revents.
-8 constant EVENTS-OFF
-10 constant REVENTS-OFF
+\ WSAEventSelect's network events.
+1 constant FD-READ
+2 constant FD-WRITE
+8 constant FD-ACCEPT
+16 constant FD-CONNECT
+32 constant FD-CLOSE
 
 \ WSADATA, x64's 408 bytes, which WSAStartup fills and nothing reads.
 408 SCRATCH-BUFFER: WSA-DATA
 SCRATCH-VARIABLE STARTED
-16 TASK:+USERS POLLFD-ROW u8
+POLLFD-BYTES TASK:+USERS POLLFD-ROW u8
 \ The u_long FIONBIO reads, or WSAIoctl's DWORD in, then its DWORD out.
 8 TASK:+USERS ARG-ROW u8
 : POLLFD ( -- ^u8 ) 0 POLLFD-ROW ;
@@ -87,10 +97,8 @@ FUNCTION: STARTUP WSAStartup ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SOCKET-CALL WSASocketW ( n n n n n n -- n ) ;FUNCTION
 FUNCTION: ACCEPT-CALL accept ( n ^u8 ^u8 -- n ) ;FUNCTION
 FUNCTION: CONNECT-CALL connect ( n str -- i32 ) ;FUNCTION
-FUNCTION: SELECT-EVENTS WSAEventSelect ( n n n -- i32 ) ;FUNCTION
 FUNCTION: IOCTL ioctlsocket ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: WSA-IOCTL WSAIoctl ( n n ^u8 n n n ^u8 n n -- i32 ) ;FUNCTION
-FUNCTION: WSA-POLL WSAPoll ( ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: LAST-ERROR WSAGetLastError ( -- i32 ) ;FUNCTION
 FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
 
@@ -131,12 +139,15 @@ FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
 : MAP-BIT ( n n n n -- n ) {: acc bits from into :}
    bits from and 0<> if acc into or else acc then ;
 
+public
+
 \ poll(2)'s events as WSAPoll's: it rejects POLLERR, POLLHUP and POLLNVAL,
 \ which it answers unasked.
 : >WSA-EVENTS ( n -- n ) {: events:n :}
    0 events FD:POLLIN RDNORM MAP-BIT
    events FD:POLLOUT WRNORM MAP-BIT ;
 
+\ WSAPoll's revents as poll(2)'s.
 : >REVENTS ( n -- n ) {: wsa:n :}
    0 wsa RDNORM RDBAND or FD:POLLIN MAP-BIT
    wsa WRNORM FD:POLLOUT MAP-BIT
@@ -144,7 +155,10 @@ FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
    wsa WSA-HUP FD:POLLHUP MAP-BIT
    wsa WSA-NVAL FD:POLLNVAL MAP-BIT ;
 
-public
+\ poll(2)'s events as the network events WSAEventSelect waits for.
+: >NETWORK-EVENTS ( n -- n ) {: events:n :}
+   0 events FD:POLLIN FD-READ FD-ACCEPT or FD-CLOSE or MAP-BIT
+   events FD:POLLOUT FD-WRITE FD-CONNECT or FD-CLOSE or MAP-BIT ;
 
 \ ioctlsocket for FIONREAD's count into a u_long.
 : QUEUED ( n n ^u8 -- n ) IOCTL ;

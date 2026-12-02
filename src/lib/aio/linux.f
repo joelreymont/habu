@@ -81,6 +81,9 @@ EV-MAX 16 * TASK:+USERS EVENTS u8
 : Q-DISARM ( n -- ) {: fd:n :}
    TASK:QUEUE CTL-DEL fd CTL drop ;
 
+\ Nothing to free: the layer holds only TASK:+USERS rows.
+: Q-RELEASE ( -- ) ;
+
 \ Waits up to ms, -1 for no bound, and answers the events taken. A signal
 \ answers none.
 : Q-WAIT ( n -- n ) {: ms:n :}
