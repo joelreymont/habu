@@ -1185,9 +1185,11 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ DP-CHECK's bounds: zeroed cells would admit a task's `0 allot`.
    data-base reg BOOT:DP-FLOOR-CELL TASK-COPY-CELL
    data-base reg BOOT:DP-CEILING-CELL TASK-COPY-CELL
-   \ The lookups' wids: a zero marker would key package lookups on wid 0.
+   \ The lookups' wids: a zero marker would key package lookups on wid 0, and a
+   \ zero types wid is the global one, whose names would then compare exactly.
    data-base reg BOOT:GLOBAL-WL-CELL TASK-COPY-CELL
    data-base reg BOOT:NAMESPACE-WL-CELL TASK-COPY-CELL
+   data-base reg BOOT:TYPES-WL-CELL TASK-COPY-CELL
    data-base reg ARGC-CELL TASK-COPY-CELL
    data-base reg ARGV-CELL TASK-COPY-CELL
    data-base reg ENVP-CELL TASK-COPY-CELL

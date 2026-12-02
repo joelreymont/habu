@@ -635,6 +635,19 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" error[E-TASK-COMPILE]: `allot` ran on a task's thread"
    S\" \n  = in: TTA-BODY\n" TASK-EXPECT-REJECTED-IN ;
 
+\ `search-wl` is defined in lower case; a task finds it in upper case, as main
+\ does, since the types wid it copies is not the global wordlist's.
+TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
+
+: TYPES-WL-WORK ( -- )
+   s" SEARCH-WL" BOOT:GLOBAL-WL search-wl TASK:RETURN ;
+
+: TASK-TEST-TYPES-WL ( -- )
+   s" SEARCH-WL" BOOT:GLOBAL-WL search-wl {: main:n :}
+   main 0= TFALSE
+   ['] TYPES-WL-WORK TYPES-WL-WORKER TASK:ACTIVATE
+   TYPES-WL-WORKER TASK:JOIN main JOIN-OK= ;
+
 : TASK-TEST-ROLLBACK-LIVE ( -- )
    TASK-ROLLBACK-LIVE$ 0 TASK-RUN-EXITS {: outu:len erru:len :}
    TASK-OUT outu LEN>N >str S\" -1\n771\n" T$=
@@ -2708,6 +2721,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-FRAMED-COMPILES
    TASK-TEST-TASK-CREATES
    TASK-TEST-TASK-ALLOTS
+   TASK-TEST-TYPES-WL
    TASK-TEST-ROLLBACK-LIVE
    TASK-TEST-SCOPED-LIVE
    TASK-TEST-APP-SOAK
