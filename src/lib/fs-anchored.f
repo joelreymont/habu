@@ -253,12 +253,8 @@ public
    dir 0 < if src OPEN-CALL-FAIL then
    dir >FD ;
 
-\ The walk starts at the path's root, or at . for a relative path; the returned
-\ descriptor is the caller's. The AT words borrow their anchor and reject
-\ absolute paths. An empty, negative or over-PATH-CAP path and an empty,
-\ repeated, trailing, . or .. component, and on Windows one holding :, throw
-\ E-FS-PATH, a NUL E-FFI-NUL (.cache and a..b are ordinary names). A failed
-\ syscall leaves its errno in FS:ERRNO, a rejection 0.
+\ E-FS-PATH, FS:ERRNO 0: a path empty or over PATH-CAP; a component empty, .
+\ or .., or on Windows holding :; a root given to an AT word. A NUL: E-FFI-NUL.
 : OPEN-DIR ( str -- fd ) {: src:str :}
    COMPILE-READS:MISS
    0 CAUSE!
@@ -339,11 +335,10 @@ private
    replace if OS-FILE:RENAME-AT else OS-FILE:RENAME-AT-NOREPLACE then A-DONE ;
 
 public
-\ Descriptors are borrowed. A name empty, . or .., over PATH-CAP, or with a
-\ separator, a NUL or on Windows a : is EINVAL. FS:ERRNO: the errno, else 0. A
-\ rename names the source, then the target.
+\ Borrowed descriptors; FS:ERRNO is the errno, else 0. EINVAL: a name empty, .
+\ or .., over PATH-CAP, or holding a separator, a NUL or on Windows a :.
 
-\ An existing target is EEXIST, both entries kept.
+\ Source, then target. An existing target is EEXIST, both entries kept.
 : TRY-RENAME-NEW-AT ( fd str fd str -- bool )
    false A-RENAME ;
 : TRY-REMOVE-FILE-AT ( fd str -- bool )

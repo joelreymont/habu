@@ -1070,9 +1070,8 @@ ATOMIC-OFF ATOMIC-BYTES + constant TMP-OFF
 TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a cell
 ;package
 
-\ OS-FILE-ABI is the Windows OS-FILE library's per-task block: its cells,
-\ then each call's buffers, each on a cell but WIDE-B, at offsets from its
-\ base.
+\ OS-FILE-ABI is the Windows OS-FILE library's per-task block: its cells, then
+\ each call's buffers at offsets from its base, each on a cell but WIDE-B.
 package OS-FILE-ABI
 public
 \ Each WTF-8 byte makes at most one UTF-16 unit, so a path of PATH-CAP bytes

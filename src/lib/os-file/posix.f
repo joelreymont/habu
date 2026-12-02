@@ -74,17 +74,15 @@ EXPORT FFI:ERRNO
    HB-TARGET-MACOS? if $40000000 OPEN-DIR-FLAGS or exit then
    $200000 OPEN-DIR-FLAGS or ;
 
-\ SEARCH-DIR-FLAGS without O_NOFOLLOW, so every link is followed: Darwin's
-\ O_SEARCH|O_DIRECTORY|O_CLOEXEC, Linux's O_PATH|O_DIRECTORY|O_CLOEXEC, whose
-\ O_DIRECTORY arm64's asm/fcntl.h overrides.
+\ SEARCH-DIR-FLAGS without O_NOFOLLOW, so every link is followed; arm64's
+\ asm/fcntl.h overrides Linux's O_DIRECTORY.
 : FOLLOW-DIR-FLAGS ( -- n )
    HB-TARGET-MACOS? if $40000000 $100000 or $1000000 or exit then
    HB-TARGET-X86-64? if $200000 $10000 or $80000 or exit then
    $200000 $4000 or $80000 or ;
 
 \ O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|O_NOCTTY: a FIFO opens without
-\ waiting for a writer, a link is ELOOP. Darwin: xnu bsd/sys/fcntl.h. Linux
-\ arm64: arch/arm64 asm/fcntl.h overrides the generic nofollow bit.
+\ waiting, a link is ELOOP. Linux arm64's asm/fcntl.h overrides O_NOFOLLOW.
 : READ-NOFOLLOW-FLAGS ( -- n )
    HB-TARGET-MACOS? if $100 $1000000 or $4 or $20000 or exit then
    HB-TARGET-X86-64? if $20000 $80000 or $800 or $100 or exit then
@@ -341,8 +339,6 @@ FUNCTION: FCHMOD fchmod ( n n -- i32 ) ;FUNCTION
 FUNCTION: FUTIMENS futimens ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LSEEK lseek ( n n n -- n ) ;FUNCTION
 FUNCTION: LINK link ( ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: RENAMEAT2 renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RENAME-AT renameat ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SYNCFS syncfs ( n -- i32 ) ;FUNCTION
 FUNCTION: SYNC-FILE-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
@@ -425,9 +421,12 @@ public
 
 private
 4 constant RENAME-EXCL                \ renameatx_np's RENAME_EXCL
+1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
+PROCESS-SYMBOLS
+FUNCTION: RENAMEAT2 renameat2 ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: RENAMEATX-NP renameatx_np ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 
 public
-1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
 : RENAME-AT-NOREPLACE ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
    HB-TARGET-MACOS? if from src to dst RENAME-EXCL RENAMEATX-NP
    else from src to dst NO-REPLACE RENAMEAT2 then ;

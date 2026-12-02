@@ -475,10 +475,8 @@ $40 constant NON-DIRECTORY-FILE
 \ Whether TAG holds a link.
 : LINK? ( -- bool ) TAG LE:U32@ TAG 4 + LE:U32@ LINK-TAG? ;
 
-\ The errno a nofollow or directory open answers for the handle it opened:
-\ ENOTDIR for a directory open of a link or a non-directory, as Linux's
-\ O_DIRECTORY|O_NOFOLLOW answers before ELOOP; ELOOP for any other link;
-\ else 0.
+\ The handle's errno: a failed TAG@'s; ENOTDIR for a directory open of a link or
+\ non-directory, as Linux answers before ELOOP; ELOOP for another link; else 0.
 : OPENED-ERRNO ( n n -- n ) {: h flags :}
    flags O-NOFOLLOW O-DIRECTORY or and 0= if 0 exit then
    h TAG@ 0= if FAILED nip exit then
@@ -499,10 +497,23 @@ $40 constant NON-DIRECTORY-FILE
    h INVALID-HANDLE = if FAILED exit then
    h flags OPEN-CHECKED ;
 
+: LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
+
+\ `.` or a drive alone such as `C:`: CreateFileW opens a working directory by
+\ its path, so a reparse flag would open the link that path may end in.
+: CWD-PATH? ( ^u8 -- bool ) {: path:^ :}
+   path c@ {: c :}
+   c 0= if false exit then
+   path 1+ c@ {: next :}
+   c [char] . = next 0= and if true exit then
+   c LETTER? next [char] : = and 0= if false exit then
+   path 2 + c@ 0= ;
+
 : OPEN-CORE ( ^u8 n n -- n n ) {: path:^ flags mode :}
    path WIDE-A >WIDE {: bad :}
    bad 0<> if -1 bad exit then
-   flags mode OPEN-WIDE ;
+   path CWD-PATH? if flags O-NOFOLLOW invert and else flags then
+   mode OPEN-WIDE ;
 
 \ The handles NONBLOCK! has marked or cleared, each with its mark in MARKS: 1
 \ while marked non-blocking; and in RECS its write record, NULL-PTR before its
@@ -950,7 +961,6 @@ private
    WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
    BACKUP-SEMANTICS extra or 0 CREATE-FILE ;
 
-\ Stats h into buf and closes it.
 : STAT-CLOSE ( n ^u8 -- n n ) {: h buf:^ :}
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
@@ -964,7 +974,7 @@ private
 : STAT-PATH ( ^u8 ^u8 n -- n n ) {: path:^ buf:^ extra :}
    path WIDE-A >WIDE {: bad :}
    bad 0<> if -1 bad exit then
-   buf extra STAT-WIDE ;
+   buf path CWD-PATH? if 0 else extra then STAT-WIDE ;
 
 public
 : STAT64 ( ^u8 ^u8 -- n ) 0 STAT-PATH ROW ;
@@ -1062,9 +1072,8 @@ public
    e buf cap UNKNOWN-TEXT 0 ;
 
 private
-\ OPEN-UNDER's area at WIDE-A's head: OBJECT_ATTRIBUTES, 0 but Length, root,
-\ name and attributes; the UNICODE_STRING (Length and MaximumLength in bytes,
-\ the buffer at 8) naming WIDE-B; the handle NtCreateFile answers.
+\ OPEN-UNDER's area at WIDE-A's head: OBJECT_ATTRIBUTES; the UNICODE_STRING
+\ naming WIDE-B, its lengths in bytes; the handle NtCreateFile answers.
 48 constant OBJECT-BYTES
 8 constant OBJECT-ROOT
 16 constant OBJECT-NAME
@@ -1091,11 +1100,8 @@ $C00000BA constant IS-DIRECTORY
    then
    name WIDE-B >WIDE ;
 
-\ The name under the directory handle dir opened by NtCreateFile with the
-\ access, file attributes, disposition and options: the handle and 0, or -1
-\ and the errno. The lookup starts at dir's object, which no rename swaps; the
-\ empty name opens that object. SYNCHRONIZE and FILE_READ_ATTRIBUTES join the
-\ access, as CreateFileW adds them.
+\ name under dir's object, which no rename swaps; the empty name opens that
+\ object, with FILE_READ_ATTRIBUTES for TAG@. The handle and 0, or -1 and errno.
 : OPEN-UNDER ( n ^u8 n n n n -- n n ) {: dir name:^ access attrs disp opts :}
    name UNDER-NAME {: bad :}
    bad 0<> if -1 bad exit then
@@ -1220,20 +1226,18 @@ public
 
 private
 $10000 constant DELETE-ACCESS
-\ NtCreateFile's FILE_OPEN_FOR_BACKUP_INTENT, CreateFileW's backup semantics.
-$4000 constant BACKUP-INTENT
 
 \ The entry name names under dir, or the path name for AT-CWD, a link itself,
 \ opened to be removed or renamed: the handle and 0, or -1 and the errno.
 : OPEN-ENTRY ( n ^u8 -- n n ) {: dir name:^ :}
    dir AT-CWD <> if
-      dir name DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE BACKUP-INTENT or
-      OPEN-UNDER exit
+      dir name DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE OPEN-UNDER exit
    then
    name WIDE-A >WIDE {: bad :}
    bad 0<> if -1 bad exit then
    WIDE-A DELETE-ACCESS FILE-READ-ATTRIBUTES or SHARE-ALL 0 OPEN-EXISTING
-   BACKUP-SEMANTICS OPEN-REPARSE or 0 CREATE-FILE {: h :}
+   name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
+   0 CREATE-FILE {: h :}
    h INVALID-HANDLE = if FAILED exit then
    h 0 ;
 
@@ -1272,9 +1276,8 @@ $42 constant RENAME-FLAGS
 : NO-EX? ( n -- bool ) {: code :}
    code ERROR-INVALID-PARAMETER = code ERROR-NOT-SUPPORTED = or ;
 
-\ h's entry removed by the plain class, which a READONLY file denies:
-\ READONLY is cleared first, and set again if the removal fails. TAG holds
-\ the entry's attributes.
+\ The plain class denies a READONLY file: READONLY is cleared first and set
+\ again if the removal fails. TAG holds the entry's attributes.
 : DISPOSE-PLAIN ( n -- n n ) {: h :}
    TAG LE:U32@ {: attrs :}
    attrs ATTR-READONLY and 0<> {: ro:bool :}
@@ -1320,10 +1323,8 @@ $42 constant RENAME-FLAGS
    status 0 >= if 0 exit then
    status STATUS>WIN ;
 
-\ RECORD set on h: 0 or the Win32 error. SetFileInformationByHandle's class
-\ win reads a name without a root as a Win32 path, a relative one under the
-\ working directory, and answers ERROR_INVALID_PARAMETER for any with one, so
-\ under a root it is NtSetInformationFile's class nt.
+\ RECORD set on h: 0 or the Win32 error. SetFileInformationByHandle rejects a
+\ root (ERROR_INVALID_PARAMETER), so under one NtSetInformationFile sets it.
 : RENAME-SET ( n n n -- n ) {: h win nt :}
    RECORD 8 + LE:U64@ 0<> if
       h IOSB RECORD RECORD-BYTES nt SET-INFORMATION STATUS-CODE exit

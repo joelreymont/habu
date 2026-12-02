@@ -323,14 +323,8 @@ TASK:MIN-STACK TASK:TASK PAR-B
    SEARCH-SETUP
    [: SEARCH-OPENS ;] [: SEARCH-A MODE-0700 FS:CHMOD-MODE ;] finally ;
 
-HB-TARGET-LINUX? [if]
 FS-ABI:S-IFLNK constant S-IFLNK
-$1FF constant PERMS
-384 constant MODE-0600
 variable DIR
-variable TEMP
-variable PLAIN
-create LINK-BUF PATH-CAP allot
 
 : AT-DIR ( -- str ) 16 s" root/at" PATH ;
 : AT-FILE ( -- str ) 17 s" root/at/file" PATH ;
@@ -362,6 +356,49 @@ create LINK-BUF PATH-CAP allot
    D s" " q execute  D s" ." q execute  D s" .." q execute
    D s" sub/x" q execute  D s\" a\zb" q execute
    D LONG PATH-CAP 1 + >str q execute ;
+
+\ TRY-STAT-AT and TRY-LSTAT agree on the file, field by field.
+: SAME ( [ -- n ] -- ) {: q :}
+   AT-FILE FS:TRY-LSTAT TTRUE q execute
+   D s" file" FS:TRY-STAT-AT TTRUE FS:ERRNO 0 T= q execute T= ;
+: STATS ( -- )
+   [: FS:STAT-MODE@ ;] SAME  [: FS:STAT-SIZE@ ;] SAME
+   [: FS:STAT-MTIME-SEC@ ;] SAME  [: FS:STAT-MTIME-NS@ ;] SAME
+   [: FS:STAT-CTIME-SEC@ ;] SAME  [: FS:STAT-CTIME-NS@ ;] SAME
+   D s" link" FS:TRY-STAT-AT TTRUE
+   FS:STAT-MODE@ FS:S-IFMT and S-IFLNK T=  FS:STAT-SIZE@ 4 T=
+   s" missing" ABSENT
+   [: FS:TRY-STAT-AT FS:EINVAL FALSE-WITH ;] REJECTED ;
+
+: RENAME-NEW-TO ( fd str -- bool ) {: d:fd s:str :}
+   D s" b" d s FS:TRY-RENAME-NEW-AT ;
+: RENAMES-NEW ( -- )
+   D s" a" D s" file" FS:TRY-RENAME-NEW-AT FS:EEXIST FALSE-WITH
+   s" a" STAT-SIZE 3 T= s" file" STAT-SIZE 8 T=
+   D s" a" D s" b" FS:TRY-RENAME-NEW-AT TTRUE
+   s" a" ABSENT s" b" STAT-SIZE 3 T=
+   D s" a" D s" z" FS:TRY-RENAME-NEW-AT FS:ENOENT FALSE-WITH
+   [: D s" b" FS:TRY-RENAME-NEW-AT FS:EINVAL FALSE-WITH ;] REJECTED
+   [: RENAME-NEW-TO FS:EINVAL FALSE-WITH ;] REJECTED
+   D s" sub" FS:TRY-OPEN-DIR-AT SOME {: sub:fd :}
+   D s" b" sub s" b" FS:TRY-RENAME-NEW-AT TTRUE
+   s" b" ABSENT  sub s" b" FS:TRY-STAT-AT TTRUE
+   sub s" b" D s" b" FS:TRY-RENAME-NEW-AT TTRUE
+   sub FS:CLOSE-DIR
+   s" b" STAT-SIZE 3 T= ;
+
+: REMOVES-FILE ( -- )
+   D s" b" FS:TRY-REMOVE-FILE-AT TTRUE FS:ERRNO 0 T=
+   s" b" ABSENT
+   D s" b" FS:TRY-REMOVE-FILE-AT FS:ENOENT FALSE-WITH
+   [: FS:TRY-REMOVE-FILE-AT FS:EINVAL FALSE-WITH ;] REJECTED ;
+
+HB-TARGET-LINUX? [if]
+$1FF constant PERMS
+384 constant MODE-0600
+variable TEMP
+variable PLAIN
+create LINK-BUF PATH-CAP allot
 
 : WRITES ( -- )
    D s" file" FS:TRY-OPEN-WRITE-AT SOME {: f:fd :}
@@ -395,19 +432,6 @@ create LINK-BUF PATH-CAP allot
    s" a directory open of a symlink is ENOTDIR" T-LABEL
    D s" sublink" FS:TRY-OPEN-DIR-AT FS:ENOTDIR NONE-WITH ;
 
-\ TRY-STAT-AT and TRY-LSTAT agree on the file, field by field.
-: SAME ( [ -- n ] -- ) {: q :}
-   AT-FILE FS:TRY-LSTAT TTRUE q execute
-   D s" file" FS:TRY-STAT-AT TTRUE FS:ERRNO 0 T= q execute T= ;
-: STATS ( -- )
-   [: FS:STAT-MODE@ ;] SAME  [: FS:STAT-SIZE@ ;] SAME
-   [: FS:STAT-MTIME-SEC@ ;] SAME  [: FS:STAT-MTIME-NS@ ;] SAME
-   [: FS:STAT-CTIME-SEC@ ;] SAME  [: FS:STAT-CTIME-NS@ ;] SAME
-   D s" link" FS:TRY-STAT-AT TTRUE
-   FS:STAT-MODE@ FS:S-IFMT and S-IFLNK T=  FS:STAT-SIZE@ 4 T=
-   s" missing" ABSENT
-   [: FS:TRY-STAT-AT FS:EINVAL FALSE-WITH ;] REJECTED ;
-
 : MAKES ( -- )
    D s" made" 448 FS:TRY-MAKE-DIR-AT TTRUE FS:ERRNO 0 T=
    D s" made" FS:TRY-STAT-AT TTRUE
@@ -425,38 +449,28 @@ create LINK-BUF PATH-CAP allot
 
 : RENAME-TO ( fd str -- bool ) {: d:fd s:str :}
    D s" b" d s FS:TRY-RENAME-AT ;
-: RENAME-NEW-TO ( fd str -- bool ) {: d:fd s:str :}
-   D s" b" d s FS:TRY-RENAME-NEW-AT ;
+\ a ends as it began, for RENAMES-NEW.
 : RENAMES ( -- )
    D s" a" D s" b" FS:TRY-RENAME-AT TTRUE
    s" a" ABSENT s" b" STAT-SIZE 3 T=
-   D s" b" D s" c" FS:TRY-RENAME-NEW-AT FS:EEXIST FALSE-WITH
-   s" b" STAT-SIZE 3 T= s" c" STAT-SIZE 5 T=
    D s" b" D s" c" FS:TRY-RENAME-AT TTRUE
    s" b" ABSENT s" c" STAT-SIZE 3 T=
-   D s" c" D s" b" FS:TRY-RENAME-NEW-AT TTRUE
-   s" c" ABSENT s" b" STAT-SIZE 3 T=
-   D s" a" D s" z" FS:TRY-RENAME-AT FS:ENOENT FALSE-WITH
-   D s" a" D s" z" FS:TRY-RENAME-NEW-AT FS:ENOENT FALSE-WITH
+   D s" c" D s" a" FS:TRY-RENAME-AT TTRUE
+   s" c" ABSENT s" a" STAT-SIZE 3 T=
+   D s" z" D s" y" FS:TRY-RENAME-AT FS:ENOENT FALSE-WITH
    [: D s" b" FS:TRY-RENAME-AT FS:EINVAL FALSE-WITH ;] REJECTED
-   [: D s" b" FS:TRY-RENAME-NEW-AT FS:EINVAL FALSE-WITH ;] REJECTED
    [: RENAME-TO FS:EINVAL FALSE-WITH ;] REJECTED
-   [: RENAME-NEW-TO FS:EINVAL FALSE-WITH ;] REJECTED
    D s" sub" FS:TRY-OPEN-DIR-AT SOME {: sub:fd :}
-   D s" b" sub s" b" FS:TRY-RENAME-AT TTRUE
-   s" b" ABSENT  sub s" b" FS:TRY-STAT-AT TTRUE
-   sub s" b" D s" b" FS:TRY-RENAME-NEW-AT TTRUE
+   D s" a" sub s" a" FS:TRY-RENAME-AT TTRUE
+   s" a" ABSENT  sub s" a" FS:TRY-STAT-AT TTRUE
+   sub s" a" D s" a" FS:TRY-RENAME-AT TTRUE
    sub FS:CLOSE-DIR
-   s" b" STAT-SIZE 3 T= ;
+   s" a" STAT-SIZE 3 T= ;
 
 : REMOVES ( -- )
-   D s" b" FS:TRY-REMOVE-FILE-AT TTRUE FS:ERRNO 0 T=
-   s" b" ABSENT
-   D s" b" FS:TRY-REMOVE-FILE-AT FS:ENOENT FALSE-WITH
    D s" made" FS:TRY-REMOVE-DIR-AT TTRUE
    s" made" ABSENT
    D s" made" FS:TRY-REMOVE-DIR-AT FS:ENOENT FALSE-WITH
-   [: FS:TRY-REMOVE-FILE-AT FS:EINVAL FALSE-WITH ;] REJECTED
    [: FS:TRY-REMOVE-DIR-AT FS:EINVAL FALSE-WITH ;] REJECTED ;
 
 : LINK-AS ( fd str -- bool ) {: d:fd s:str :}
@@ -488,19 +502,21 @@ create LINK-BUF PATH-CAP allot
    mv s" f" FS:TRY-OPEN-FILE-AT OPENED-SIZE 8 T=
    mv FS:CLOSE-DIR root FS:CLOSE-DIR ;
 
+\ Cases of words only Linux has, and DIRS, whose ENOTDIR for a link is Linux's.
+: LINUX-NAMED ( -- )
+   FD-PATHS WRITES ENTRIES DIRS MAKES RENAMES REMOVES TEMPS MOVED-ANCHOR ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: LINUX-NAMED ( -- ) ;
+[then]
+
 : NAMED ( -- )
    NAMED-SETUP
    ROOT FS:OPEN-DIR {: root:fd :}
    root s" at" FS:TRY-OPEN-DIR-AT SOME FD>N DIR !
    root FS:CLOSE-DIR
-   FD-PATHS WRITES ENTRIES DIRS STATS MAKES RENAMES REMOVES
-   TEMPS
-   MOVED-ANCHOR
+   LINUX-NAMED STATS RENAMES-NEW REMOVES-FILE
    D FS:CLOSE-DIR ;
-[then]
-HB-TARGET-LINUX? 0= [if]
-: NAMED ( -- ) ;
-[then]
 
 \ A new file of that name, written and read through the descriptor; only
 \ Linux has AT words that write.
