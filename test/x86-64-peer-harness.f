@@ -45,6 +45,9 @@ variable CASE-NEXT                   \ the status the next case check exits with
 variable WRONG-AT                    \ the check a negative image fails, or 0
 variable ENDING                      \ the image's exit status, or its signal negated
 
+\ The types wordlist, above every test wid: its names compare exactly.
+1000 constant TYPES-WID
+
 : EXIT-LBL ( -- label ) EXIT-CELL @ >LABEL ;
 
 \ The image driver and the OS seam over package X64CODE's byte stream. They
@@ -198,13 +201,14 @@ public
 : EXPECT-OUT ( str -- ) OUT-WANT WANT! ;
 : EXPECT-ERR ( str -- ) ERR-WANT WANT! ;
 
-\ DATA from an empty run list starts zero: stores the two cells a booted image
-\ reads, the floor record's entry and DP at the heap's start.
+\ DATA from an empty run list starts zero: stores the three cells a booted image
+\ reads, the floor record's entry, DP at the heap's start and the types wordlist.
 : BOOT-CELLS, ( label -- ) {: floor:label :}
    ENGINE-GPR:X64-RBASE >R64 {: root:r64 :}
    RAX floor MOVABS,  RAX root FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX root DATA-START MEM-OFF ASM-SINK ENC-LEA
-   RAX root DP-CELL MEM-OFF ASM-SINK ENC-MOV-MR ;
+   RAX root DP-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX TYPES-WID IMM  RAX root BOOT:TYPES-WL-CELL MEM-OFF ASM-SINK ENC-MOV-MR ;
 
 \ The address the next routine appended lands at, so the one it is emitted at.
 \ The stream is placed first, so no byte before the read moves again.
