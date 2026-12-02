@@ -146,9 +146,6 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    DIR DIR-U @ >str FS:MAKE-DIRS ;
 
 
-: TARGET? ( RTARGET:profile-id -- bool )
-   TARGET @ RTARGET:PROFILE@ RTARGET-PROFILE--ID:EQ ;
-
 : TARGET-WASM? ( RTARGET:resolved-target -- bool )
    RTARGET:ARCH@ CTARGET-ARCH:WASM CTARGET-ARCH:EQ ;
 
@@ -164,14 +161,21 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    os RTARGET-OS:MACOS RTARGET-OS:EQ or ;
 
 
+: OS? ( RTARGET:os -- bool )
+   TARGET @ RTARGET:OS@ RTARGET-OS:EQ ;
+
+: ARCH? ( CTARGET:arch -- bool )
+   TARGET @ RTARGET:ARCH@ CTARGET-ARCH:EQ ;
+
 : LOAD? ( n -- bool )
    case
       BOOT-FILES:COMMON of true endof
-      BOOT-FILES:LINUX of RTARGET-PROFILE--ID:AARCH64-UNKNOWN-LINUX-GNU TARGET? endof
-      BOOT-FILES:MACOS of RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN TARGET? endof
-      BOOT-FILES:X64 of RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU TARGET? endof
-      BOOT-FILES:WASM of RTARGET-PROFILE--ID:WASM32-UNKNOWN-UNKNOWN TARGET? endof
-      BOOT-FILES:WINDOWS of RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC TARGET? endof
+      BOOT-FILES:LINUX of RTARGET-OS:LINUX OS? endof
+      BOOT-FILES:MACOS of RTARGET-OS:MACOS OS? endof
+      BOOT-FILES:WINDOWS of RTARGET-OS:WINDOWS OS? endof
+      BOOT-FILES:ARM64 of CTARGET-ARCH:AARCH64 ARCH? endof
+      BOOT-FILES:X64 of CTARGET-ARCH:X86-64 ARCH? endof
+      BOOT-FILES:WASM of WASM? endof
       false swap
    endcase ;
 
@@ -647,8 +651,9 @@ SUM-U 32 + constant HEAD-U
 \ builds only a program: ENGINE and REPL call this before they make anything.
 : REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
    {: target:RTARGET:resolved-target :}
-   target TARGET-WASM? if s" Wasm" PROGRAM-ONLY then
-   target TARGET-WINDOWS? if s" windows-x86-64" PROGRAM-ONLY then ;
+   target TARGET-WASM? target TARGET-WINDOWS? or if
+      target RTARGET:PROFILE@ RTARGET:PLATFORM-NAME PROGRAM-ONLY
+   then ;
 
 public
 

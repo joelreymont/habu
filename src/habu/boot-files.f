@@ -8,13 +8,15 @@
 package BOOT-FILES
 public
 
-\ Target kinds.
+\ Target kinds: an OS (LINUX, MACOS, WINDOWS), an architecture (ARM64, X64),
+\ or WASM, which is both Wasm's OS and its architecture.
 0 constant COMMON
 1 constant LINUX
 2 constant MACOS
 3 constant X64
 4 constant WASM
 5 constant WINDOWS
+6 constant ARM64
 
 \ Parts: one bit each, so a walk selects any set of them.
 1 constant CHECKER
@@ -59,15 +61,15 @@ private
    CHECKER COMMON s" src/core/does-clause.f" ROW
    CHECKER LINUX s" src/os/linux/target.f" ROW
    CHECKER MACOS s" src/os/macos/target.f" ROW
-   CHECKER X64 s" src/os/linux-x86-64/target.f" ROW
+   CHECKER WINDOWS s" src/os/windows/target.f" ROW
    CHECKER WASM s" src/os/wasm/target.f" ROW
-   CHECKER WINDOWS s" src/os/windows-x86-64/target.f" ROW
+   CHECKER ARM64 s" src/arch/arm64/target.f" ROW
+   CHECKER X64 s" src/arch/x86-64/target.f" ROW
+   CHECKER WASM s" src/arch/wasm/target.f" ROW
    CHECKER COMMON s" src/core/path.f" ROW
    CHECKER LINUX s" src/os/fixed-layout.f" ROW
    CHECKER LINUX s" src/os/fixed-host-layout.f" ROW
    CHECKER MACOS s" src/os/macos/layout.f" ROW
-   CHECKER X64 s" src/os/fixed-layout.f" ROW
-   CHECKER X64 s" src/os/fixed-host-layout.f" ROW
    CHECKER WINDOWS s" src/os/fixed-layout.f" ROW
    CHECKER WINDOWS s" src/os/fixed-host-layout.f" ROW
    CHECKER COMMON s" src/habu/stack-abi.f" ROW
