@@ -70,6 +70,71 @@ public
 $2E constant DOT
 $2F constant SLASH
 
+\ Win32 also takes \ between path components; a path is written with SLASH.
+: SEPARATOR? ( n -- bool ) {: c :}
+   c SLASH = if true exit then
+   HB-TARGET-WINDOWS? c [char] \ = and ;
+
+private
+: DRIVE? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 2 < if false exit then
+   s STR:DATA c@ $20 or {: c :}
+   c [char] a >= c [char] z <= and
+   s STR:DATA 1+ c@ [char] : = and ;
+
+: SEP-FROM ( str n -- n )
+   {: s:str i :}
+   i begin dup s STR:LEN < while
+      dup s STR:DATA + c@ SEPARATOR? if exit then
+      1+
+   repeat ;
+
+: SHARE-END ( str n -- n )
+   {: s:str i :}
+   s i SEP-FROM {: srv :}
+   srv i = srv s STR:LEN = or if 0 exit then
+   s srv 1+ SEP-FROM {: shr :}
+   shr srv 1+ = if 0 exit then
+   shr s STR:LEN < if shr 1+ else shr then ;
+
+\ Whether a UNC path's server is `?` or `.` and its share `UNC`, any case.
+: DEVICE-UNC? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 7 < if false exit then
+   s STR:LEN 7 > if s STR:DATA 7 + c@ SEPARATOR? 0= if false exit then then
+   s STR:DATA 2 + c@ {: c :}
+   c [char] ? = c [char] . = or 0= if false exit then
+   s STR:DATA 3 + c@ SEPARATOR? 0= if false exit then
+   s STR:DATA 4 + 3 >str s" UNC" STR:=CI ;
+
+: UNC-END ( str -- n )
+   {: s:str :}
+   s STR:LEN 2 < if 0 exit then
+   s STR:DATA c@ SEPARATOR? 0= if 0 exit then
+   s STR:DATA 1+ c@ SEPARATOR? 0= if 0 exit then
+   s DEVICE-UNC? if s 8 SHARE-END exit then
+   s 2 SHARE-END ;
+
+: WINDOWS-ROOT-END ( str -- n )
+   {: s:str :}
+   s DRIVE? 0= if s UNC-END exit then
+   s STR:LEN 2 = if 2 exit then
+   s STR:DATA 2 + c@ SEPARATOR? if 3 else 2 then ;
+
+\ A root's bytes: on Windows `C:\` 3, drive-relative `C:` 2, `\\srv\share\`,
+\ `\\srv\share` or `\\?\UNC\srv\share\` its whole length; then a leading
+\ separator 1, else 0.
+: ROOT-END ( str -- n )
+   {: s:str :}
+   HB-TARGET-WINDOWS? if
+      s WINDOWS-ROOT-END dup 0 > if exit then drop
+   then
+   s STR:LEN 0 > if s STR:DATA c@ SEPARATOR? if 1 exit then then
+   0 ;
+
+public
+
 EXPORT OS-FILE:EPERM
 EXPORT OS-FILE:ENOENT
 EXPORT OS-FILE:ESRCH
@@ -508,19 +573,18 @@ public
    READ-PATHZ X-OK OS-FILE:ACCESS 0= ;
 
 : BASENAME ( str -- str ) {: s:str :}
-   s STR:LEN begin dup 0 > while
-      dup 1 - s STR:DATA + c@ SLASH = if
-         s STR:DATA over + s STR:LEN rot - >str exit
-      then
-      1-
-   repeat
-   drop s ;
+   s ROOT-END {: lo :}
+   s STR:LEN begin
+      dup lo > if dup 1 - s STR:DATA + c@ SEPARATOR? 0= else false then
+   while 1- repeat {: i :}
+   s STR:DATA i + s STR:LEN i - >str ;
 
-\ A parent that already ends in a separator takes no second one; the measure and
-\ the write share this one answer.
+\ A parent that already ends in a separator, or is a drive alone such as `C:`,
+\ takes no separator; the measure and the write share this one answer.
 : JOIN-SEPARATED? ( str -- bool ) {: ps:str :}
    ps STR:LEN 0 <= if false exit then
-   ps STR:DATA ps STR:LEN 1 - + c@ SLASH = ;
+   ps STR:LEN 2 = ps ROOT-END 2 = and if true exit then
+   ps STR:DATA ps STR:LEN 1 - + c@ SEPARATOR? ;
 
 private
 : JOIN-LEN ( str n -- n ) {: ps:str nu :}

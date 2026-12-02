@@ -233,14 +233,12 @@ private
    parent ctx name OWN-NAME AT-REMOVEDIR UNLINK-AT ;
 
 
-\ The root's length to stat. lstat of `link/` resolves the link, so a root
-\ whose name without trailing slashes is a symlink - `link/`, `lfile/`,
-\ `dang/` - is stat'ed without them and unlinked however it is spelled. Any
-\ other root is stat'ed as spelled: `plain/` on a regular file stays ENOTDIR.
-\ A root of slashes only keeps one, the filesystem root.
+\ lstat of `link/` follows the link, so a root that is a symlink without its
+\ trailing separators is stat'ed without them; any other root as spelled.
 : ROOT-LEN ( str -- n ) {: path:str :}
+   path ROOT-END {: lo :}
    path STR:LEN begin
-      dup 1 > if dup 1 - path STR:DATA + c@ SLASH = else false then
+      dup lo > if dup 1 - path STR:DATA + c@ SEPARATOR? else false then
    while 1 - repeat {: s :}
    s path STR:LEN < if path STR:DATA s >str SYMLINK? if s exit then then
    path STR:LEN ;
@@ -280,12 +278,17 @@ private
    s DIR? 0= if E-FS-IO EEXIST CAUSE-FAIL then ;
 
 public
-\ A throw sets FS:ERRNO.
+\ A root that is a directory makes nothing: CreateDirectoryW rejects a root
+\ with EACCES. A throw sets FS:ERRNO.
 : MAKE-DIRS ( str -- ) {: s:str :}
    s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
-   1 begin dup s STR:LEN < while
-      s STR:DATA over + c@ SLASH = if
-         dup 0 > if s STR:DATA over >str MKDIR-ONE then
+   s STR:LEN begin
+      dup 0 > if dup 1 - s STR:DATA + c@ SEPARATOR? else false then
+   while 1 - repeat
+   s ROOT-END <= if s DIR? if exit then then
+   s ROOT-END 1+ begin dup s STR:LEN < while
+      s STR:DATA over + c@ SEPARATOR? if
+         s STR:DATA over >str MKDIR-ONE
       then
       1+
    repeat drop
@@ -431,16 +434,17 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
 
 : ATOMIC-BASE-OFF ( str -- n )
    {: path:str :}
-   path STR:LEN begin dup 0 > while
-      dup 1 - path STR:DATA + c@ SLASH = if exit then
+   path ROOT-END {: lo :}
+   path STR:LEN begin dup lo > while
+      dup 1 - path STR:DATA + c@ SEPARATOR? if exit then
       1-
    repeat ;
 
 \ `<prefix>.tmp-<seed>-<attempt>` in this task's ATOMIC-PATH, seed and
 \ attempt zero-padded so the name is SIBLING-LEN-MAX bytes. The prefix is a
-\ destination's directory with its slash, or empty for a name relative to
-\ that directory's descriptor. A prefix that leaves no room within PATH-CAP
-\ for the sibling name is E-FS-CAPACITY whatever the seed, a semantic
+\ destination's path before its last name (`dir/`, `C:`), or empty for a name
+\ relative to that directory's descriptor. A prefix that leaves no room within
+\ PATH-CAP for the sibling name is E-FS-CAPACITY whatever the seed, a semantic
 \ rejection.
 : BUILD-SIBLING ( str n n -- str ) {: pre:str seed attempt :}
    CAUSE-CLEAR
@@ -510,15 +514,19 @@ public
    temp PATH-COLLISION? if temp REMOVE-FILE then ;
 
 private
+\ The directory a prefix ending in its separator names, a root kept whole: on
+\ Windows `C:` names the drive's current directory, not its root `C:/`.
+: PREFIX-DIR ( str -- str ) {: pre:str :}
+   pre ROOT-END pre STR:LEN = if pre exit then
+   pre STR:DATA pre STR:LEN 1- >str ;
+
 \ The realpath of the directory holding path's last component, borrowed from
 \ this task's PATHZ2 buffer.
 : PARENT-REAL ( str -- str )
    {: path:str :}
    path ATOMIC-BASE-OFF {: off:n :}
    off 0= if s" ." >PATHZ else
-      off 1 = if s" /" >PATHZ else
-         path STR:DATA off 1 - >str >PATHZ
-      then
+      path STR:DATA off >str PREFIX-DIR >PATHZ
    then {: parent:^ :}
    parent PATHZ2-BUF OS-FILE:REALPATH {: u:n :}
    u -2 = if CAUSE-CLEAR E-FS-CAPACITY throw then
@@ -618,10 +626,6 @@ private
    AT-CWD s >PATHZ SEARCH-DIR-FLAGS 0 OS-FILE:OPEN-AT {: dir :}
    dir 0 < if s OPEN-CALL-FAIL then
    dir ;
-
-\ The directory a prefix ending in its slash names, the root kept whole.
-: PREFIX-DIR ( str -- str ) {: pre:str :}
-   pre STR:DATA pre STR:LEN 1- 1 max >str ;
 
 \ The absolute target's directory, for every call naming the sibling or the
 \ target.

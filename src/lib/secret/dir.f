@@ -82,8 +82,7 @@ DIR-LOCK TASK:FACILITY-INIT
    true ;
 
 
-\ The item path's length for an account of n bytes: FS:JOIN-PATH-INTO adds
-\ a slash unless the directory ends in one.
+\ The item path's length for an account of n bytes.
 : DIR-ITEM-LEN ( n -- n )
    DIR-PATH-U @ + DIR-PATH$ FS:JOIN-SEPARATED? 0= if 1+ then ;
 
