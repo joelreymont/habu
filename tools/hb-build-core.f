@@ -632,7 +632,7 @@ SUM-U 32 + constant HEAD-U
    mode target body LINKER:WITH
    construct stage idle STAGE! ;
 
-\ Rejects an engine or a REPL for the target named, which builds only a program.
+\ Rejects an engine or a REPL for the Wasm target named, which builds programs.
 : PROGRAM-ONLY ( str -- )
    {: name:str :}
    s" E-BUILD-USAGE" REJECTION:OPEN
@@ -643,11 +643,11 @@ SUM-U 32 + constant HEAD-U
    name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
-\ hb and a REPL program run where hb runs, so a Wasm or Windows target builds
-\ only a program: ENGINE and REPL call this before they make anything.
+\ hb and a REPL program run where hb runs, so a Wasm target builds only a
+\ program: ENGINE and REPL call this before they make anything.
 : REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
    {: target:RTARGET:resolved-target :}
-   target TARGET-WASM? target TARGET-WINDOWS? or if
+   target TARGET-WASM? if
       target RTARGET:PROFILE@ RTARGET:PLATFORM-NAME PROGRAM-ONLY
    then ;
 

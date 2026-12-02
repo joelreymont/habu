@@ -6,11 +6,10 @@
 \ whose header is a console x64 PE at its fixed base. A program under
 \ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that opens a
 \ file with open-rd calls a row the Windows kernel lacks, a FUNCTION: under
-\ PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is not defined there,
-\ and the target builds no engine: each is rejected. Each rejection is its own
-\ build, because a build stops at its first.
+\ PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is not defined
+\ there: each is rejected. Each rejection is its own build, because a build
+\ stops at its first.
 require src/lib/test/assert.f
-require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/le.f
 require src/lib/fs.f
@@ -79,12 +78,6 @@ IMAGE-CAP BUFFER: IMAGE
 : BUILD ( CMD:command -- CMD:command n )
    HB-BUILD s" --target" CMD:ARG+
    s" windows-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
-   s" -o" CMD:ARG+ EXE$ CMD:ARG+
-   OUTCOME ;
-
-: ENGINE-BUILD ( CMD:command -- CMD:command n )
-   HB-BUILD s" --engine" CMD:ARG+ s" --target" CMD:ARG+
-   s" windows-x86-64" CMD:ARG+
    s" -o" CMD:ARG+ EXE$ CMD:ARG+
    OUTCOME ;
 
@@ -184,18 +177,8 @@ IMAGE-CAP BUFFER: IMAGE
    s" a program calling FFI:PROCESS-HANDLE is rejected as it compiles" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `FFI:PROCESS-HANDLE`" REJECTED ;
 
-: NO-ENGINE ( CMD:command -- CMD:command )
-   s" engine.exe" EXE!
-   s" an engine for windows-x86-64 is rejected before it is made" T-LABEL
-   ENGINE-BUILD {: rc:n :}
-   CMD:ERR$
-   s" error[E-BUILD-USAGE]: a windows-x86-64 target builds a program, not an engine or a REPL"
-   STR:CONTAINS? TTRUE
-   rc EXIT-STATUS:USAGE T= ;
-
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE
-      NO-ENGINE ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE ;] CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )
