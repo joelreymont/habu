@@ -154,15 +154,11 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 
 : WASM? ( -- bool ) TARGET @ TARGET-WASM? ;
 
-\ The targets whose programs load the libc, fork and signal libraries.
-: POSIX? ( -- bool )
-   TARGET @ RTARGET:OS@ {: os:RTARGET:os :}
-   os RTARGET-OS:LINUX RTARGET-OS:EQ
-   os RTARGET-OS:MACOS RTARGET-OS:EQ or ;
-
-
 : OS? ( RTARGET:os -- bool )
    TARGET @ RTARGET:OS@ RTARGET-OS:EQ ;
+
+\ The targets whose programs load the libc, fork and signal libraries.
+: POSIX? ( -- bool ) RTARGET-OS:LINUX OS? RTARGET-OS:MACOS OS? or ;
 
 : ARCH? ( CTARGET:arch -- bool )
    TARGET @ RTARGET:ARCH@ CTARGET-ARCH:EQ ;
@@ -617,7 +613,7 @@ SUM-U 32 + constant HEAD-U
 : KERNEL-BODY ( -- )
    BETWEEN
    STARTUP
-   TARGET @ RTARGET:ARCH@ CTARGET-ARCH:X86-64 CTARGET-ARCH:EQ if
+   CTARGET-ARCH:X86-64 ARCH? if
       TARGET @ RTARGET:OS@ MATCH RTARGET:os
          linux OF s" src/os/linux-x86-64/kernel.f" REQUIRE-FILE ENDOF
          macos OF TARGET @ RTARGET:UNSUPPORTED ENDOF
@@ -642,8 +638,7 @@ SUM-U 32 + constant HEAD-U
    s" a " REJECTION:EMIT-STR  name REJECTION:EMIT-STR
    s"  target builds a program, not an engine or a REPL" REJECTION:EMIT-STR
    REJECTION:HELP
-   s" build the engine or REPL for macos-aarch64, linux-aarch64 or linux-x86-64, or drop `--engine` / `--repl` to build a "
-   REJECTION:EMIT-STR
+   s" drop `--engine` / `--repl` to build a " REJECTION:EMIT-STR
    name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 

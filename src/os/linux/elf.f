@@ -55,6 +55,8 @@ $7F constant ELF-MAG0
 2 constant ET-EXEC
 $B7 constant EM-AARCH64
 62 constant EM-X86-64
+$401 constant ELF-R-AARCH64-GLOB-DAT
+6 constant ELF-R-X86-64-GLOB-DAT
 1 constant PT-LOAD
 2 constant PT-DYNAMIC
 3 constant PT-INTERP
@@ -76,23 +78,26 @@ TYPED-VARIABLE ARCH CTARGET:arch
 : NO-MACHINE ( -- )
    s" elf: no ELF machine for the architecture" EXIT-STATUS:IMAGE die ;
 
-\ The loader the architecture's programs name.
-: INTERPRETER$ ( -- str )
-   ARCH @ MATCH CTARGET:arch
-      aarch64 OF s" /lib/ld-linux-aarch64.so.1" ENDOF
-      x86-64 OF s" /lib64/ld-linux-x86-64.so.2" ENDOF
+\ The architecture's loader path, e_machine, GOT relocation type and page bytes.
+: ROW ( CTARGET:arch -- str n n n )
+   MATCH CTARGET:arch
+      aarch64 OF s" /lib/ld-linux-aarch64.so.1" EM-AARCH64
+         ELF-R-AARCH64-GLOB-DAT PROT-PAGE-MAX ENDOF
+      x86-64 OF s" /lib64/ld-linux-x86-64.so.2" EM-X86-64
+         ELF-R-X86-64-GLOB-DAT $1000 ENDOF
       ptx OF NO-MACHINE ENDOF
       a32 OF NO-MACHINE ENDOF
       thumb2 OF NO-MACHINE ENDOF
       c66x OF NO-MACHINE ENDOF
       wasm OF NO-MACHINE ENDOF
    ;MATCH ;
+: INTERPRETER$ ( -- str ) ARCH @ ROW 2drop drop ;
+: E-MACHINE ( -- n ) ARCH @ ROW 2drop nip ;
+: GOT-RELOC ( -- n ) ARCH @ ROW drop nip nip ;
 : ELF-INTERP-SZ ( -- n ) INTERPRETER$ STR:LEN 1+ ;
 $1B0 constant ELF-HASH-OFF
 24 constant ELF-SYM-SZ
 24 constant ELF-RELA-ENT-SZ
-$401 constant ELF-R-AARCH64-GLOB-DAT
-6 constant ELF-R-X86-64-GLOB-DAT
 4 constant DT-HASH
 5 constant DT-STRTAB
 6 constant DT-SYMTAB
@@ -106,18 +111,6 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 21 constant DT-DEBUG
 8 constant DF-BIND-NOW
 
-\ The architecture's e_machine and GOT relocation type.
-: MACHINE ( -- n n )
-   ARCH @ MATCH CTARGET:arch
-      aarch64 OF EM-AARCH64 ELF-R-AARCH64-GLOB-DAT ENDOF
-      x86-64 OF EM-X86-64 ELF-R-X86-64-GLOB-DAT ENDOF
-      ptx OF NO-MACHINE ENDOF
-      a32 OF NO-MACHINE ENDOF
-      thumb2 OF NO-MACHINE ENDOF
-      c66x OF NO-MACHINE ENDOF
-      wasm OF NO-MACHINE ENDOF
-   ;MATCH ;
-
 \ The GOT follows the dynamic section and ends the read-write tail.
 ELF-DYNAMIC-SZ constant ELF-GOT-OFF
 
@@ -126,15 +119,7 @@ public
 \ carried DATA pages hold: the base page of an x86-64 kernel, the largest one
 \ of an ARM64 kernel.
 : PAGE-BYTES ( CTARGET:arch -- n )
-   MATCH CTARGET:arch
-      aarch64 OF PROT-PAGE-MAX ENDOF
-      x86-64 OF $1000 ENDOF
-      ptx OF NO-MACHINE ENDOF
-      a32 OF NO-MACHINE ENDOF
-      thumb2 OF NO-MACHINE ENDOF
-      c66x OF NO-MACHINE ENDOF
-      wasm OF NO-MACHINE ENDOF
-   ;MATCH ;
+   ROW nip nip nip ;
 
 \ The libc symbols the loader binds into the GOT of the tree's kernel, in slot
 \ order, by C name; the kernel object carries them to the link.
@@ -225,7 +210,7 @@ private
 : ELF-HDR, ( -- )
    ELF-IDENT
    ET-EXEC IMG-M16
-   MACHINE drop IMG-M16
+   E-MACHINE IMG-M16
    EV-CURRENT IMG-M32
    VMBASE @ FIXED-LAYOUT:CODE-OFF + IMG-M64
    ELF-HDR-SZ IMG-M64
@@ -312,7 +297,7 @@ private
    LIBC$ M-BYTES 0 IMG-M8 ;
 
 : ELF-R-INFO ( n -- n )
-   32 lshift MACHINE nip or ;
+   32 lshift GOT-RELOC or ;
 
 : ELF-RELA, ( -- )
    ELF-RELA-OFF M-OFF M-PAD-OFF
