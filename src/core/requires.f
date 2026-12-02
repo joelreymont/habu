@@ -213,23 +213,29 @@ private
 
 : SLASH? ( n str -- bool ) {: k:n s:str :}
    k s STR:LEN >= if 0 0= 0= exit then
-   s STR:DATA k + c@ 47 = ;
+   s STR:DATA k + c@ PATH-SEP? ;
 
+\ The bytes of p before its last separator past its root, else its root's bytes
+\ but the last: `/a` gives none, `C:/a` gives `C:`.
 : DIR$ ( str -- str ) {: p:str :}
-   p STR:LEN begin 1 - dup p SLASH? until {: k:n :}
+   p PATH-ROOT-END 1 max {: low:n :}
+   p STR:LEN begin 1 - dup low < over p SLASH? or until 0 max {: k:n :}
    p STR:DATA k >str ;
 
-: PORTABLE? ( str -- bool ) {: s:str :} 0 s SLASH? 0= ;
+: PORTABLE? ( str -- bool ) {: s:str :} s PATH-ROOT-END 0= ;
 
 : SAME-AT? ( n str str -- bool ) {: k:n a:str b:str :}
    k a STR:LEN >=  k b STR:LEN >=  or if 0 0= 0= exit then
    a STR:DATA k + c@  b STR:DATA k + c@ = ;
 
-\ The bytes of path p, its last `/` one, that name directory r or one above it.
+\ The bytes of path p, its last `/` one, that name directory r or one above it;
+\ none where their roots differ.
 : SHARED ( str str -- n ) {: p:str r:str :}
    0 begin dup p r SAME-AT? while 1 + repeat {: k:n :}
    k r STR:LEN =  k p SLASH?  and if k 1 + exit then
-   k begin dup 1 - p SLASH? 0= while 1 - repeat ;
+   p PATH-ROOT-END r PATH-ROOT-END max {: low:n :}
+   k low < if 0 exit then
+   k begin dup low > over 1 - p SLASH? 0= and while 1 - repeat ;
 
 \ The directories of r past its first k bytes.
 : UPS ( str n -- n ) {: r:str k:n :}
@@ -507,7 +513,7 @@ private
 public
 
 \ A new file id. Its file is at canonical path p. An absolute p's own
-\ requires resolve under root; a portable p, with no `/` first, is below
+\ requires resolve under root; a portable p, with no root, is below
 \ root, and its own requires resolve under the engine root's.
 : MINT ( str str -- n ) {: p:str root:str :}
    MINTED @ IMAGE-N @ max 1 + {: id:n :}

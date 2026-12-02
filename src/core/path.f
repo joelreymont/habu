@@ -1,5 +1,5 @@
 \ path.f - the engine's C paths: one capacity, one copier, one shared scratch,
-\ a C string's length.
+\ a C string's length, a path's root.
 \
 \ PATH-CAP is the tree's one path capacity, in bytes without the NUL: a path one
 \ layer accepts every layer accepts. PATHZ copies (a,u) into the room bytes at d
@@ -30,3 +30,86 @@ create PZB PATH-CAP 1 + allot
 : PATH0 ( str -- ^u8 )
    {: s:str :}
    s PZB PATH-CAP 1 + PATHZ  PZB ;     \ shared scratch
+
+\ A path's root. Win32 takes \ as well as / between components; Habu writes /.
+\ A root's bytes: on Windows `C:\` 3, drive-relative `C:` 2, `\\srv\share\`,
+\ `\\srv\share` or `\\?\UNC\srv\share\` its whole length; then a leading
+\ separator 1, else 0.
+package PATH-ROOT
+
+global
+
+: PATH-SEP? ( n -- bool ) {: c :}
+   c 47 = if STR:TRUE exit then
+   HB-TARGET-WINDOWS? c [char] \ = and ;
+
+private
+
+: DRIVE? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 2 < if STR:FALSE exit then
+   s STR:DATA c@ $20 or {: c :}
+   c [char] a >= c [char] z <= and
+   s STR:DATA 1+ c@ [char] : = and ;
+
+: SEP-FROM ( str n -- n )
+   {: s:str i :}
+   i begin dup s STR:LEN < while
+      dup s STR:DATA + c@ PATH-SEP? if exit then
+      1+
+   repeat ;
+
+: SHARE-END ( str n -- n )
+   {: s:str i :}
+   s i SEP-FROM {: srv :}
+   srv i = srv s STR:LEN = or if 0 exit then
+   s srv 1+ SEP-FROM {: shr :}
+   shr srv 1+ = if 0 exit then
+   shr s STR:LEN < if shr 1+ else shr then ;
+
+\ Whether a UNC path's server is `?` or `.` and its share `UNC`, any case.
+: DEVICE-UNC? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 7 < if STR:FALSE exit then
+   s STR:LEN 7 > if s STR:DATA 7 + c@ PATH-SEP? 0= if STR:FALSE exit then then
+   s STR:DATA 2 + c@ {: c :}
+   c [char] ? = c [char] . = or 0= if STR:FALSE exit then
+   s STR:DATA 3 + c@ PATH-SEP? 0= if STR:FALSE exit then
+   s STR:DATA 4 + 3 >str s" UNC" STR:=CI ;
+
+: UNC-END ( str -- n )
+   {: s:str :}
+   s STR:LEN 2 < if 0 exit then
+   s STR:DATA c@ PATH-SEP? 0= if 0 exit then
+   s STR:DATA 1+ c@ PATH-SEP? 0= if 0 exit then
+   s DEVICE-UNC? if s 8 SHARE-END exit then
+   s 2 SHARE-END ;
+
+: WINDOWS-ROOT-END ( str -- n )
+   {: s:str :}
+   s DRIVE? 0= if s UNC-END exit then
+   s STR:LEN 2 = if 2 exit then
+   s STR:DATA 2 + c@ PATH-SEP? if 3 else 2 then ;
+
+global
+
+: PATH-ROOT-END ( str -- n )
+   {: s:str :}
+   HB-TARGET-WINDOWS? if
+      s WINDOWS-ROOT-END dup 0 > if exit then drop
+   then
+   s STR:LEN 0 > if s STR:DATA c@ PATH-SEP? if 1 exit then then
+   0 ;
+
+\ Whether s names one place whatever the working directory: on Windows its root
+\ is a drive and a separator or a UNC share, since `\x` and `C:x` hang on the
+\ current drive and directory.
+: PATH-ABSOLUTE? ( str -- bool )
+   {: s:str :}
+   HB-TARGET-WINDOWS? if
+      s DRIVE? if s WINDOWS-ROOT-END 3 = exit then
+      s UNC-END 0 > exit
+   then
+   s PATH-ROOT-END 0 > ;
+
+;package

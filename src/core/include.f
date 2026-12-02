@@ -387,12 +387,12 @@ private
    then
    found if
       c LOADER:PATH-FAULT drop {: kind:n :}
-      kind 0 <> if INCLUDE-TRUE else c STR:DATA c@ [char] / <> then if
+      kind 0 <> if INCLUDE-TRUE else c PATH-ABSOLUTE? 0= then if
          s" SOURCE-INPUT:CANON" p p
          kind E-PATH-NUL = if
             s" it answered with a path holding a NUL byte"
          else
-            s" it answered with a path that does not begin with `/`"
+            s" it answered with a relative path"
          then
          s" have the canon given to `SOURCE-INPUT:USE` or `SOURCE-INPUT:WITH` answer an absolute path a file name can hold"
          PATH-DIE
@@ -445,10 +445,12 @@ public
 
 private
 
+\ The bytes before s's last separator, never fewer than its root's or 1.
 : PARENT-U ( str -- n ) {: s:str :}
+   s PATH-ROOT-END 1 max {: low:n :}
    s STR:LEN
-   begin dup 1 > while
-      1- dup s STR:DATA + c@ 47 = if exit then
+   begin dup low > while
+      1- dup s STR:DATA + c@ PATH-SEP? if exit then
    repeat ;
 
 
@@ -530,7 +532,7 @@ private
 
 : ABSOLUTE! ( str -- ) {: s:str :}
    s CHECK
-   s STR:DATA c@ 47 = if
+   s PATH-ROOT-END 0 > if
       s STR:LEN JOIN-FIT  s STR:DATA JOIN-BUF s STR:LEN BYTE-COPY s STR:LEN JOIN-U ! exit
    then
    CWD$ s JOIN! ;
@@ -543,9 +545,16 @@ private
    NORMAL-U @ n + NORMAL-FIT ;
 
 
+\ Whether a segment put next needs a `/` before it: not after a separator, which
+\ only a root ends in, nor after a bare drive `C:`.
+: NORMAL-SEP? ( -- bool )
+   NORMAL-BUF NORMAL-U @ >str {: b:str :}
+   b STR:DATA b STR:LEN 1- + c@ PATH-SEP? if INCLUDE-FALSE exit then
+   b STR:LEN 2 =  b PATH-ROOT-END 2 =  and 0= ;
+
 : NORMAL-PUT ( str str n -- )
    {: p:str s:str limit:n :}
-   NORMAL-U @ 1 > if
+   NORMAL-SEP? if
       p 1 limit NORMAL-ROOM
       47 NORMAL-BUF NORMAL-U @ + c!
       1 NORMAL-U +!
@@ -568,15 +577,24 @@ private
 : SEG-END ( str n -- n ) {: s:str start:n :}
    start
    begin dup s STR:LEN < while
-      dup s STR:DATA + c@ 47 = if exit then
+      dup s STR:DATA + c@ PATH-SEP? if exit then
       1+
    repeat ;
 
 
+\ The root's bytes stay as written and `..` never climbs above them; a path
+\ with no root is read below `/`.
 : NORMALIZE-LIMIT ( str n -- )
    {: s:str limit:n :}
-   1 NORMAL-FIT  47 NORMAL-BUF c! 1 NORMAL-U !
-   0 begin dup s STR:LEN < while
+   s PATH-ROOT-END {: r:n :}
+   0 NORMAL-U !
+   r 0= if
+      1 NORMAL-FIT  47 NORMAL-BUF c! 1 NORMAL-U !
+   else
+      s r limit NORMAL-ROOM
+      s STR:DATA NORMAL-BUF r BYTE-COPY  r NORMAL-U !
+   then
+   r begin dup s STR:LEN < while
       dup s rot SEG-END {: start:n end:n :}
       s  s STR:DATA start +  end start - >str  limit NORMAL-SEG
       end 1+
@@ -713,23 +731,30 @@ public
 
 : JOIN ( str str -- str ) {: s:str :}
    s CHECK
-   s STR:DATA c@ 47 = if drop s exit then
+   s PATH-ROOT-END 0 > if drop s exit then
    s JOIN!
    JOIN-BUF JOIN-U @ >str ;
+
+
+\ Whether root is only a root that ends in a separator, as `/` and `C:/` are.
+: BARE-ROOT? ( str -- bool ) {: root:str :}
+   root PATH-ROOT-END root STR:LEN = 0= if INCLUDE-FALSE exit then
+   root STR:LEN 0 > 0= if INCLUDE-FALSE exit then
+   root STR:DATA root STR:LEN 1- + c@ PATH-SEP? ;
 
 
 : BELOW? ( str str -- bool ) {: s:str root:str :}
    s STR:LEN root STR:LEN < if INCLUDE-FALSE exit then
    s STR:DATA root STR:LEN >str root STR:= 0= if INCLUDE-FALSE exit then
    s STR:LEN root STR:LEN = if INCLUDE-TRUE exit then
-   root STR:LEN 1 = root STR:DATA c@ 47 = and if INCLUDE-TRUE exit then
+   root BARE-ROOT? if INCLUDE-TRUE exit then
    s STR:DATA root STR:LEN + c@ 47 = ;
 
 
 : RELATIVE ( str str -- str ) {: s:str root:str :}
    s root BELOW? 0= if s exit then
    s STR:LEN root STR:LEN = if s" ." exit then
-   root STR:LEN 1 = if s STR:DATA 1+ s STR:LEN 1- >str exit then
+   root BARE-ROOT? if s STR:DATA root STR:LEN + s STR:LEN root STR:LEN - >str exit then
    s STR:DATA root STR:LEN 1+ + s STR:LEN root STR:LEN 1+ - >str ;
 
 
@@ -1423,7 +1448,7 @@ private
 \ A new id for the file at path a u, whose requires resolve under root.
 : FILE-ID ( str str -- n ) {: s:str root:str :}
    root ENGINE$ STR:= if s ENGINE$ RELATIVE else s then {: p:str :}
-   p STR:DATA c@ 47 = if root else ENGINE$ then {: r:str :}
+   p PATH-ROOT-END 0 > if root else ENGINE$ then {: r:str :}
    p r REQUIRES:MINT ;
 
 : REQUEST! ( str -- ) {: s:str :}

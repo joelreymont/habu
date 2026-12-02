@@ -178,7 +178,7 @@ private
    RESTORED ;
 
 : CANON-RELATIVE ( -- )
-   s" a supplied canon's answer not beginning with / is rejected, naming SOURCE-INPUT:CANON" T-LABEL
+   s" a supplied canon's relative answer is rejected, naming SOURCE-INPUT:CANON" T-LABEL
    REJECTION:CAPTURE
    [: [: RELATIVE-CANON ;]
       [: SOURCE-ROOT:READ-OS ;]
@@ -187,7 +187,7 @@ private
    REJECTION:BUFFER$ s" error[" STR:COUNT-SUB 1 T=
    REJECTION:BUFFER$ s" error[E-SOURCE-ROOT]: " STR:STARTS-WITH? TTRUE
    REJECTION:BUFFER$ s" SOURCE-INPUT:CANON" STR:CONTAINS? TTRUE
-   REJECTION:BUFFER$ s" does not begin with" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" a relative path" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF
    RESTORED ;
 

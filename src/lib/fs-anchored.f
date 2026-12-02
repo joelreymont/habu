@@ -102,7 +102,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
    A-COMPONENT? 0= if E-FS-PATH throw then ;
 : A-VALIDATE ( str bool -- n )
    {: path:str base:bool :}
-   path ROOT-END {: start:n :}
+   path PATH-ROOT-END {: start:n :}
    start 0<> base 0= and if E-FS-PATH throw then
    base if
       start path STR:LEN = if start exit then
@@ -126,7 +126,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
    OPEN-DIR-FLAGS ;
 
 : A-OPEN-BASE ( str n ^u8 -- ) {: path:str flags:n work:^ :}
-   path STR:DATA path ROOT-END >str {: root:str :}
+   path STR:DATA path PATH-ROOT-END >str {: root:str :}
    root STR:LEN 0= if s" ." else root then {: base:str :}
    AT-CWD base >PATHZ flags 0 OS-FILE:OPEN-AT
    dup 0 < if drop base OPEN-CALL-FAIL then

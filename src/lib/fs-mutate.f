@@ -236,7 +236,7 @@ private
 \ lstat of `link/` follows the link, so a root that is a symlink without its
 \ trailing separators is stat'ed without them; any other root as spelled.
 : ROOT-LEN ( str -- n ) {: path:str :}
-   path ROOT-END {: lo :}
+   path PATH-ROOT-END {: lo :}
    path STR:LEN begin
       dup lo > if dup 1 - path STR:DATA + c@ SEPARATOR? else false then
    while 1 - repeat {: s :}
@@ -285,8 +285,8 @@ public
    s STR:LEN begin
       dup 0 > if dup 1 - s STR:DATA + c@ SEPARATOR? else false then
    while 1 - repeat
-   s ROOT-END <= if s DIR? if exit then then
-   s ROOT-END 1+ begin dup s STR:LEN < while
+   s PATH-ROOT-END <= if s DIR? if exit then then
+   s PATH-ROOT-END 1+ begin dup s STR:LEN < while
       s STR:DATA over + c@ SEPARATOR? if
          s STR:DATA over >str MKDIR-ONE
       then
@@ -434,7 +434,7 @@ ATOMIC-RETRIES 1- U-DIGITS constant TRY-DIGITS
 
 : ATOMIC-BASE-OFF ( str -- n )
    {: path:str :}
-   path ROOT-END {: lo :}
+   path PATH-ROOT-END {: lo :}
    path STR:LEN begin dup lo > while
       dup 1 - path STR:DATA + c@ SEPARATOR? if exit then
       1-
@@ -517,7 +517,7 @@ private
 \ The directory a prefix ending in its separator names, a root kept whole: on
 \ Windows `C:` names the drive's current directory, not its root `C:/`.
 : PREFIX-DIR ( str -- str ) {: pre:str :}
-   pre ROOT-END pre STR:LEN = if pre exit then
+   pre PATH-ROOT-END pre STR:LEN = if pre exit then
    pre STR:DATA pre STR:LEN 1- >str ;
 
 \ The realpath of the directory holding path's last component, borrowed from
