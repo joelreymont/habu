@@ -1,5 +1,5 @@
 \ datagram.f - datagram sockets of any address family, on Linux and macOS,
-\ through exact libc bindings. A socket is blocking and close-on-exec; a
+\ through OS-SOCKET's calls. A socket is blocking and close-on-exec; a
 \ receive try never blocks, and RECEIVE waits between tries in AIO.
 \ RECEIVE's timeout: zero makes one try and never reaches AIO; a
 \ negative one waits with no deadline; any other is the milliseconds the call
@@ -17,6 +17,7 @@ require src/lib/aio.f
 require src/lib/le.f
 require src/lib/fd.f
 require src/lib/vector.f
+require src/lib/os-socket.f
 
 -9240 constant E-DATAGRAM-FIRST
 -9249 constant E-DATAGRAM-LAST
@@ -54,23 +55,11 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
 CAST: N>BLEN ( n -- NUM:byte-len )
 
-\ RTLD_DEFAULT borrows process symbols: the executable already needs libc, so
-\ no library reference is retained.
-PROCESS-SYMBOLS
-
-FUNCTION: SOCKET-CALL socket ( n n n -- i32 ) ;FUNCTION
-FUNCTION: BIND-CALL bind ( n str -- i32 ) ;FUNCTION
-FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
-FUNCTION: SEND-CALL sendto ( n str n str -- n ) ;FUNCTION
-FUNCTION: RECEIVE-CALL recvfrom ( n str n ^u8 ^u8 -- n ) ;FUNCTION
-
 : LAST-ERROR ( -- errno )
    FFI:ERRNO >ERRNO ;
 
 
 HB-TARGET-LINUX? [if]
-$80002 constant SOCKET-TYPE        \ SOCK_DGRAM | SOCK_CLOEXEC
-
 \ SOCK_CLOEXEC set the flag.
 : CLOSE-ON-EXEC ( n -- n )
    drop 0 ;
@@ -78,12 +67,16 @@ $80002 constant SOCKET-TYPE        \ SOCK_DGRAM | SOCK_CLOEXEC
 : PREPARE ( n -- n )
    drop 0 ;
 
-\ MSG_TRUNC | MSG_DONTWAIT: a truncated datagram answers its own length.
+\ MSG_TRUNC: a truncated datagram answers its own length.
+: RECEIVE-FLAGS ( -- n )
+   OS-SOCKET:MSG-TRUNC OS-SOCKET:MSG-DONTWAIT or ;
+
 \ Receives into n new elements, then keeps only the bytes written.
 : TRY ( n ^VEC:vector<u8> n ^u8 ^u8 -- n errno )
    {: fd:n v:^ most:n from from-len :}
    v VEC:COUNT {: old:n :}
-   fd v most VEC:EXTEND SPAN:$ $60 from from-len RECEIVE-CALL
+   fd v most VEC:EXTEND SPAN:$ RECEIVE-FLAGS from from-len
+   OS-SOCKET:RECEIVE-FROM
    LAST-ERROR {: got:n error:errno :}
    v old got 0 max most min + VEC:RESIZE
    got error ;
@@ -91,10 +84,6 @@ $80002 constant SOCKET-TYPE        \ SOCK_DGRAM | SOCK_CLOEXEC
 
 
 HB-TARGET-MACOS? [if]
-2 constant SOCKET-TYPE             \ SOCK_DGRAM
-
-FUNCTION: OPTION-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
-
 \ getsockopt's int answer and its socklen_t.
 4 TASK:+USERS VALUE-ROW u8
 4 TASK:+USERS LEN-ROW u8
@@ -105,20 +94,22 @@ FUNCTION: OPTION-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 : CLOSE-ON-EXEC ( n -- n )
    2 1 fcntl ;
 
-\ SO_RCVBUF at SOL_SOCKET: the largest datagram the socket can queue.
+\ SO_RCVBUF: the largest datagram the socket can queue.
 : PREPARE ( n -- n ) {: fd:n :}
    4 OPTION-LEN LE:U32!
-   fd $FFFF $1002 OPTION-VALUE OPTION-LEN OPTION-CALL ;
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-RCVBUF OPTION-VALUE OPTION-LEN
+   OS-SOCKET:OPTION@ ;
 
 \ BSD recvfrom answers only the bytes copied: read the whole datagram, then
-\ append at most n of it. $80 is MSG_DONTWAIT. The room is reserved before
+\ append at most n of it, never waiting. The room is reserved before
 \ the scratch block, so the append neither allocates nor throws.
 : TRY ( n ^VEC:vector<u8> n ^u8 ^u8 -- n errno )
    {: fd:n v:^ most:n from from-len :}
    v  v VEC:COUNT most +  VEC:RESERVE
    OPTION-VALUE LE:U32@ {: size:n :}
    size MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: buf:^ extent:NUM:alloc-byte-len :}
-   fd buf size >str $80 from from-len RECEIVE-CALL {: got:n :}
+   fd buf size >str OS-SOCKET:MSG-DONTWAIT from from-len
+   OS-SOCKET:RECEIVE-FROM {: got:n :}
    LAST-ERROR {: error:errno :}
    got 0 >= if buf got most min >str v VEC:APPEND then
    buf extent MEM:RELEASE-BYTES
@@ -151,8 +142,8 @@ FUNCTION: OPTION-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 
 : BOUND ( str n -- open-result ) {: sockaddr:str fd:n :}
-   fd sockaddr BIND-CALL 0 < if
-      LAST-ERROR fd CLOSE-CALL drop DATAGRAM-OPEN--RESULT:FAILED
+   fd sockaddr OS-SOCKET:BIND 0 < if
+      LAST-ERROR fd OS-SOCKET:CLOSE drop DATAGRAM-OPEN--RESULT:FAILED
    else fd DATAGRAM-OPEN--RESULT:OPENED then ;
 
 
@@ -161,10 +152,10 @@ public
 
 \ An unbound socket of that address family; the caller closes it exactly once.
 : OPEN ( n -- open-result ) {: family:n :}
-   family SOCKET-TYPE 0 SOCKET-CALL {: fd:n :}
+   family OS-SOCKET:DATAGRAM-TYPE 0 OS-SOCKET:SOCKET {: fd:n :}
    fd 0 < if LAST-ERROR DATAGRAM-OPEN--RESULT:FAILED exit then
    fd CLOSE-ON-EXEC {: rc:n :}
-   rc 0 < if fd CLOSE-CALL drop rc negate >ERRNO DATAGRAM-OPEN--RESULT:FAILED exit then
+   rc 0 < if fd OS-SOCKET:CLOSE drop rc negate >ERRNO DATAGRAM-OPEN--RESULT:FAILED exit then
    fd DATAGRAM-OPEN--RESULT:OPENED ;
 
 
@@ -180,7 +171,7 @@ public
 \ accepted the whole datagram, not that it arrived.
 : SEND ( n str str -- status )
    {: fd:n sockaddr:str bytes:str :}
-   fd bytes 0 sockaddr SEND-CALL 0 < if
+   fd bytes 0 sockaddr OS-SOCKET:SEND-TO 0 < if
       LAST-ERROR DATAGRAM-STATUS:FAILED
    else DATAGRAM-STATUS:OK then ;
 
@@ -209,7 +200,7 @@ public
 
 \ On Linux, close consumes the descriptor even if interrupted: never retry it.
 : CLOSE ( n -- status )
-   CLOSE-CALL 0 < if LAST-ERROR DATAGRAM-STATUS:FAILED else DATAGRAM-STATUS:OK then ;
+   OS-SOCKET:CLOSE 0 < if LAST-ERROR DATAGRAM-STATUS:FAILED else DATAGRAM-STATUS:OK then ;
 
 
 ;package

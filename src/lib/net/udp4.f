@@ -1,5 +1,5 @@
-\ udp4.f - Linux and Darwin IPv4 datagrams through exact, bounded libc
-\ bindings; no protocol, sequencing or retry policy. Calls must not nest within
+\ udp4.f - Linux and Darwin IPv4 datagrams through DATAGRAM and OS-SOCKET;
+\ no protocol, sequencing or retry policy. Calls must not nest within
 \ one task; close sockets before image capture: they are process resources.
 \ STORAGE CLASS. TASK-LOCAL: the endpoint storage is two TASK:+USERS rows
 \ (SOCKADDR-ROW, ADDRLEN-ROW); the payload is caller-owned.
@@ -10,6 +10,7 @@ require src/lib/num-types.f
 require src/lib/task.f
 require src/lib/le.f                  \ the socklen cell the endpoint carries
 require src/lib/net/datagram.f
+require src/lib/os-socket.f
 
 package UDP4
 public
@@ -93,18 +94,12 @@ SOCKADDR-BYTES TASK:+USERS SOCKADDR-ROW u8
    SOCKADDR $04 + BE32@ >ADDRESS SOCKADDR $02 + BE16@ >PORT ;
 
 
-\ RTLD_DEFAULT borrows process symbols: the executable already needs libc, so
-\ no library reference is retained.
-PROCESS-SYMBOLS
-
-FUNCTION: LOCAL-CALL getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-
 : LAST-ERROR ( -- errno )
    FFI:ERRNO >ERRNO ;
 
 
 : LOCAL-RAW ( socket -- n ) {: socket:socket :}
-   socket SOCKET>N SOCKADDR ADDRLEN LOCAL-CALL ;
+   socket SOCKET>N SOCKADDR ADDRLEN OS-SOCKET:LOCAL-NAME ;
 
 
 : >OPEN-RESULT ( DATAGRAM:open-result -- open-result )

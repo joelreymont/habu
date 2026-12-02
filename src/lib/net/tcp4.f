@@ -1,5 +1,5 @@
-\ tcp4.f - Linux and Darwin IPv4 stream sockets through exact, bounded libc
-\ bindings; no protocol, framing, name resolution or connection policy. Every
+\ tcp4.f - Linux and Darwin IPv4 stream sockets through OS-SOCKET's calls;
+\ no protocol, framing, name resolution or connection policy. Every
 \ connection this module makes is non-blocking.
 \ STORAGE CLASS. TASK-LOCAL: the endpoint storage is four task-local rows; the
 \ payload spans the transfers take are caller-owned.
@@ -12,6 +12,7 @@ require src/lib/task.f
 require src/lib/aio.f
 require src/lib/le.f
 require src/lib/fd.f
+require src/lib/os-socket.f
 
 package TCP4
 public
@@ -116,9 +117,6 @@ $10 constant SOCKADDR-BYTES
 $FFFF constant MAX-PORT
 $FFFFFFFF constant MAX-ADDRESS
 $7FFFF000 constant MAX-TRANSFER    \ Linux transfers at most this many bytes per call.
-: SOCKET-FLAGS ( -- n ) HB-TARGET-LINUX? if $80001 else 1 then ;   \ SOCK_STREAM, with SOCK_CLOEXEC on Linux.
-$80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.
-: MSG-NOSIGNAL ( -- n ) HB-TARGET-LINUX? if $4000 else $80000 then ;   \ A write to a closed peer never signals.
 4 constant F-SETFL
 : O-NONBLOCK ( -- n ) HB-TARGET-LINUX? if $800 else 4 then ;   \ Linux's SOCK_NONBLOCK is the same bit.
 $19 constant POLL-DONE             \ POLLIN|POLLERR|POLLHUP: a read will not block.
@@ -131,23 +129,10 @@ $04 constant POLLOUT               \ a send will not block, on both.
 -1 constant NO-TIMEOUT             \ poll(2) waits until ready; Darwin takes no other negative one.
 1000000 constant NS-PER-MS
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
-\ Errno values from the macOS SDK's usr/include/sys/errno.h and Linux's
-\ include/uapi/asm-generic/errno-base.h and errno.h.
+\ Errno values the same on macOS and Linux (asm-generic/errno-base.h).
 12 constant ENOMEM
 23 constant ENFILE
 24 constant EMFILE
-: ECONNABORTED ( -- n ) HB-TARGET-LINUX? if 103 else 53 then ;
-: ENOBUFS ( -- n ) HB-TARGET-LINUX? if 105 else 55 then ;
-6 constant IPPROTO-TCP
-1 constant TCP-NODELAY
-: SOL-SOCKET ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
-: SO-REUSEADDR ( -- n ) HB-TARGET-LINUX? if 2 else 4 then ;
-: FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;   \ bytes received and not yet read.
-$5411 constant SIOCOUTQ            \ Linux: bytes written and not yet acknowledged.
-$1024 constant SO-NWRITE           \ Darwin's count of SIOCOUTQ, a socket option rather than an ioctl.
-0 constant SHUT-RD
-1 constant SHUT-WR
-2 constant SHUT-RDWR
 
 \ Endpoint storage is per task: a $10 sockaddr_in, a $04 socklen_t and the
 \ $04 int a socket option is set from, raw bytes the kernel reads and
@@ -218,35 +203,10 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 : SHUT-CODE ( direction -- n )
    MATCH direction
-      receiving OF SHUT-RD ENDOF
-      sending OF SHUT-WR ENDOF
-      both OF SHUT-RDWR ENDOF
+      receiving OF OS-SOCKET:SHUT-RD ENDOF
+      sending OF OS-SOCKET:SHUT-WR ENDOF
+      both OF OS-SOCKET:SHUT-RDWR ENDOF
    ;MATCH ;
-
-
-\ RTLD_DEFAULT borrows process symbols; the native executable already needs
-\ libc.so.6, so no library reference is acquired or retained here.
-PROCESS-SYMBOLS
-
-FUNCTION: SOCKET-CALL socket ( n n n -- i32 ) ;FUNCTION
-FUNCTION: BIND-CALL bind ( n str -- i32 ) ;FUNCTION
-FUNCTION: LISTEN-CALL listen ( n n -- i32 ) ;FUNCTION
-FUNCTION: CONNECT-CALL connect ( n str -- i32 ) ;FUNCTION
-FUNCTION: SEND-CALL send ( n str n -- n ) ;FUNCTION
-FUNCTION: OPTION-CALL setsockopt ( n n n str -- i32 ) ;FUNCTION
-FUNCTION: SHUTDOWN-CALL shutdown ( n n -- i32 ) ;FUNCTION
-FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
-FUNCTION: DARWIN-ACCEPT accept ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: ACCEPT-CALL accept4 ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: LOCAL-CALL getsockname ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: RECEIVE-CALL recv ( n ^u8 n n -- n ) ;FUNCTION
-
-\ ioctl's third argument is variadic: Darwin passes it on the stack.
-FUNCTION: QUEUE-CALL ioctl ( n n ^u8 -- i32 )
-   2 VARIADIC
-;FUNCTION
-
-FUNCTION: OPTION-GET-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 
 : LAST-ERROR ( -- errno )
@@ -276,54 +236,55 @@ FUNCTION: OPTION-GET-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
    fd ;
 
 : SOCKET-RAW ( -- n )
-   2 SOCKET-FLAGS 0 SOCKET-CALL OWN-SOCKET ;
+   2 OS-SOCKET:STREAM-TYPE 0 OS-SOCKET:SOCKET OWN-SOCKET ;
 
 
 : BIND-RAW ( n -- n ) {: fd:n :}
-   fd SOCKADDR SOCKADDR-BYTES >str BIND-CALL ;
+   fd SOCKADDR SOCKADDR-BYTES >str OS-SOCKET:BIND ;
 
 
 : REUSEADDR-RAW ( n -- n ) {: fd:n :}
    1 OPTION LE:U32!
-   fd SOL-SOCKET SO-REUSEADDR OPTION 4 >str OPTION-CALL ;
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-REUSEADDR OPTION 4 >str
+   OS-SOCKET:OPTION! ;
 
 
 : LISTEN-RAW ( n n -- n )
-   LISTEN-CALL ;
+   OS-SOCKET:LISTEN ;
 
 
 \ Linux's accept4 makes the connection close-on-exec and non-blocking as it
 \ accepts it; Darwin's accept takes no flags, so the connection gets both after.
 : ACCEPT-RAW ( n -- n ) {: fd:n :}
    HB-TARGET-LINUX? if
-      fd SOCKADDR ADDRLEN ACCEPT-FLAGS ACCEPT-CALL exit
+      fd SOCKADDR ADDRLEN OS-SOCKET:ACCEPT-FLAGS OS-SOCKET:ACCEPT4 exit
    then
-   fd SOCKADDR ADDRLEN DARWIN-ACCEPT OWN-SOCKET
+   fd SOCKADDR ADDRLEN OS-SOCKET:ACCEPT OWN-SOCKET
    dup 0 < if exit then NONBLOCK ;
 
 
 : CONNECT-RAW ( n -- n ) {: fd:n :}
-   fd SOCKADDR SOCKADDR-BYTES >str CONNECT-CALL ;
+   fd SOCKADDR SOCKADDR-BYTES >str OS-SOCKET:CONNECT ;
 
 
 : LOCAL-RAW ( n -- n ) {: fd:n :}
-   fd SOCKADDR ADDRLEN LOCAL-CALL ;
+   fd SOCKADDR ADDRLEN OS-SOCKET:LOCAL-NAME ;
 
 
 : RECEIVE-RAW ( n str -- n ) {: fd:n bytes:str :}
-   fd bytes STR:DATA bytes STR:LEN 0 RECEIVE-CALL ;
+   fd bytes STR:DATA bytes STR:LEN 0 OS-SOCKET:RECEIVE ;
 
 
 : SEND-RAW ( n str -- n ) {: fd:n bytes:str :}
-   fd bytes MSG-NOSIGNAL SEND-CALL ;
+   fd bytes OS-SOCKET:MSG-NOSIGNAL OS-SOCKET:SEND ;
 
 
 : SHUTDOWN-RAW ( n n -- n )
-   SHUTDOWN-CALL ;
+   OS-SOCKET:SHUTDOWN ;
 
 
 : CLOSE-RAW ( n -- n )
-   CLOSE-CALL ;
+   OS-SOCKET:CLOSE ;
 
 
 : BIND-FAILED ( n -- bind-result ) {: fd:n :}
@@ -481,13 +442,14 @@ FUNCTION: OPTION-GET-CALL getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 
 : ACCEPT-ABORTED? ( n -- bool ) {: code:n :}
-   code ECONNABORTED = code FD:EAGAIN# = or if true exit then
+   code OS-SOCKET:ECONNABORTED = code FD:EAGAIN# = or if true exit then
    HB-TARGET-LINUX? if code LINUX-PENDING? exit then
    false ;
 
 
 : ACCEPT-STARVED? ( n -- bool ) {: code:n :}
-   code EMFILE = code ENFILE = or code ENOBUFS = or code ENOMEM = or ;
+   code EMFILE = code ENFILE = or
+   code OS-SOCKET:ENOBUFS = or code ENOMEM = or ;
 
 
 public
@@ -658,12 +620,13 @@ public
 \ at once instead of waiting for the previous segment's acknowledgement.
 : NODELAY! ( connection bool -- status ) {: conn:connection on:bool :}
    on if 1 else 0 then OPTION LE:U32!
-   conn CONNECTION>N IPPROTO-TCP TCP-NODELAY OPTION 4 >str OPTION-CALL RC>STATUS ;
+   conn CONNECTION>N OS-SOCKET:IPPROTO-TCP OS-SOCKET:TCP-NODELAY OPTION 4 >str
+   OS-SOCKET:OPTION! RC>STATUS ;
 
 
 : UNREAD ( connection -- queue-result )
    CONNECTION>N {: fd:n :}
-   fd FIONREAD OPTION QUEUE-CALL QUEUED ;
+   fd OS-SOCKET:FIONREAD OPTION OS-SOCKET:QUEUED QUEUED ;
 
 
 \ The bytes this end has written that the connection still holds, unsent or
@@ -672,9 +635,10 @@ public
    CONNECTION>N {: fd:n :}
    HB-TARGET-MACOS? if
       4 ADDRLEN LE:U32!
-      fd SOL-SOCKET SO-NWRITE OPTION ADDRLEN OPTION-GET-CALL QUEUED exit
+      fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-NWRITE OPTION ADDRLEN
+      OS-SOCKET:OPTION@ QUEUED exit
    then
-   fd SIOCOUTQ OPTION QUEUE-CALL QUEUED ;
+   fd OS-SOCKET:SIOCOUTQ OPTION OS-SOCKET:QUEUED QUEUED ;
 
 
 \ Answers whether a READ would return at once. `ready` includes the end of
