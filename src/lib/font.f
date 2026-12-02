@@ -23,6 +23,8 @@ public
 NEWTYPE font
 NEWTYPE image
 
+$7B00 constant E-FIRST
+$7BFF constant E-LAST
 $7B00 s" a font file HarfBuzz cannot open, or a size or face index out of range" ERROR:CODE E-OPEN
 $7B01 s" a font or image handle that is closed or was never made" ERROR:CODE E-HANDLE
 $7B02 s" text FONT does not shape: bad UTF-8, a control, mixed scripts, not left to right, or a bad size" ERROR:CODE E-TEXT

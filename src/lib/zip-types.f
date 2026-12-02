@@ -7,6 +7,8 @@ public
 NEWTYPE archive
 NEWTYPE entry
 NEWTYPE input
+$7A00 constant E-FIRST
+$7AFF constant E-LAST
 $7A01 s" not an archive this reader takes: its end record or directory is malformed"
    ERROR:CODE E-OPEN
 $7A02 s" an archive or member input that is closed or was never opened" ERROR:CODE E-HANDLE

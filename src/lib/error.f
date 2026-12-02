@@ -395,6 +395,10 @@ require src/os/env-base.f
 \ TSV reading: -10110..-10119, minted in src/lib/tsv.f, which owns package TSV.
 \ Chrome's DevTools pipe: -10120..-10129, minted in src/lib/browser/chrome.f,
 \ which owns package CHROME.
+\ ZIP archives: $7A00..$7AFF, minted in src/lib/zip-types.f, a file of package
+\ ZIP (src/lib/zip.f).
+\ Fonts through HarfBuzz: $7B00..$7BFF, minted in src/lib/font.f, which owns
+\ package FONT.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
