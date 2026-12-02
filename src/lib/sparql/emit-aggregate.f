@@ -22,7 +22,11 @@
 \ GROUP_CONCAT DISTINCT reads a derived table above that one whose
 \ row_number over its group's keys and sparql.normalize of its value,
 \ in ORDER BY's order, keeps each value's first row: string_agg's
-\ DISTINCT compares value text, merging "a" with "a"@en.
+\ DISTINCT compares value text, merging "a" with "a"@en. GROUP_CONCAT's
+\ string_agg is ordered, by its ORDER BY or 1, so PostgreSQL never hashes
+\ its grouping: that text grows with each row, and a hashed grouping
+\ checks work_mem only when it makes a group. A native aggregate, too,
+\ holds one value or a total no larger than its inputs.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -246,18 +250,34 @@ private
    v plan r state state call NODE-A@ NODE-A@ EXPRESSION-SQL +REL
    unique if v s" )" +SQL then ;
 
-\ Ends GROUP_CONCAT's arguments: its ORDER BY where it has one, `)`,
-\ and for FIRSTS? the filter on its column `fK` of call node K.
-: +CONCAT-END ( ^plan ^rel n -- )
-   {: plan v:^ call:n :}
-   plan TREE {: state :}
-   state call NODE-C@ {: conditions:n :}
-   conditions 0<> if
-      v s"  ORDER BY " +SQL v plan conditions ORDER-COLUMNS +REL
-   then v s" )" +SQL
+\ Ends sparql.concat_bound's call: `)`, and for FIRSTS? the filter on
+\ its column `fK` of call node K.
+: +BOUND-END ( ^syntax ^rel n -- )
+   {: state v:^ call:n :}
+   v s" )" +SQL
    state call FIRSTS? 0= if exit then
    v s"  FILTER (WHERE " +SQL v s" f" call +NODE-COLUMN
    v s" =1)" +SQL ;
+
+\ Appends string_agg's text, for FIRSTS? only where `fK` is 1: an ordered
+\ aggregate with a FILTER and a computed argument sorts each group itself.
+: +CONCAT-TEXT ( ^syntax ^rel n -- )
+   {: state v:^ call:n :}
+   state call FIRSTS? {: firsts:bool :}
+   firsts if
+      v s" CASE WHEN " +SQL v s" f" call +NODE-COLUMN
+      v s" =1 THEN " +SQL
+   then v s" c" call +NODE-COLUMN v s" ->>'value'" +SQL
+   firsts if v s"  END" +SQL then ;
+
+\ Ends string_agg's arguments with the call's order and `)`.
+: +CONCAT-END ( ^plan ^rel n -- )
+   {: plan v:^ call:n :}
+   plan TREE call NODE-C@ {: conditions:n :}
+   \ 1 is a constant, not a column: it sorts nothing, yet orders the aggregate.
+   conditions 0= if v s"  ORDER BY 1)" +SQL exit then
+   v s"  ORDER BY " +SQL v plan conditions ORDER-COLUMNS +REL
+   v s" )" +SQL ;
 
 \ Appends GROUP_CONCAT's separator and the plan's share of the byte limit.
 : +CONCAT-ARGS ( ^plan ^rel n -- )
@@ -265,17 +285,18 @@ private
    v s" ," +SQL plan v sep +SEPARATOR
    v s" ," +SQL v plan PLAN-SHARE @ +INT ;
 
-\ GROUP_CONCAT over CONCAT-ROWS's columns. sparql.concat_bound is written
-\ first: an aggregate that sorts its own input is fed in statement order.
+\ GROUP_CONCAT over CONCAT-ROWS's columns. sparql.concat_bound, unordered
+\ and written first, counts each row before string_agg takes it.
 : CONCAT-SQL ( ^plan n -- ^rel )
    {: plan call:n :}
-   plan TREE call NODE-B@ {: sep:n :}
+   plan TREE {: state :}
+   state call NODE-B@ {: sep:n :}
    plan NEW-SQL {: v:^ :}
    v s" CASE WHEN sparql.concat_bound(" +SQL
    v s" c" call +NODE-COLUMN
-   plan v sep +CONCAT-ARGS plan v call +CONCAT-END
+   plan v sep +CONCAT-ARGS state v call +BOUND-END
    v s"  THEN sparql.term(coalesce(string_agg(" +SQL
-   v s" c" call +NODE-COLUMN v s" ->>'value'," +SQL
+   state v call +CONCAT-TEXT v s" ," +SQL
    plan v sep +SEPARATOR plan v call +CONCAT-END
    v s" ,'')) END" +SQL v ;
 

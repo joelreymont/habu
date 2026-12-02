@@ -52,9 +52,7 @@ TYPED-VARIABLE COMPILE-OK bool
       rejected OF type cr PG:E-CONNECT throw ENDOF
    ;MATCH CONN ! ;
 
-: SERVE ( [ -- ] -- )
-   CONNECT CONN @ s" SET enable_hashagg = off" [: SCRIPT-OK ;] PG:WITH-SCRIPT
-   execute CONN @ PG:CLOSE ;
+: SERVE ( [ -- ] -- ) CONNECT execute CONN @ PG:CLOSE ;
 
 public
 

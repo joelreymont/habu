@@ -32,12 +32,10 @@
 \ of CONCAT, REPLACE, UCASE, LCASE, ENCODE_FOR_URI, IRI, URI and
 \ GROUP_CONCAT, else 16 times them over the calls, rounded down. The host
 \ runs it on PostgreSQL 18 or later, in a transaction where the sources
-\ are scoped, schema sparql holds src/lib/sparql/runtime.sql from this
-\ tree and enable_hashagg is off: HashAggregate checks work_mem only when
-\ it makes a group, so the GROUP_CONCAT texts of many groups grow together
-\ unchecked. Each source row whose slot columns are non-null, for a `cols`
-\ slot the one holding its value, is one triple of its graph, none twice
-\ within a graph.
+\ are scoped and schema sparql holds src/lib/sparql/runtime.sql from this
+\ tree. Each source row whose slot columns are non-null, for a `cols` slot
+\ the one holding its value, is one triple of its graph, none twice within
+\ a graph.
 \ A shape's `in` and `day` are strict and immutable, `in` NULL for every
 \ term outside its `holds`, its `out` canonical, the two inverse, native
 \ `=` term identity; a shape `within` another is a part of it, and

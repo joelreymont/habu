@@ -2559,6 +2559,33 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['n','lo']},'results':{'bindings':[{'n':{'type':'literal','value':'0','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES ;
 
+\ The query's plan hashes an aggregate when hashed, else none.
+: HASHES-ON ( str bool ^texts ^ARENA:arena -- )
+   {: q:str hashed:bool store:^ a:^ :}
+   q T-LABEL
+   q a PREFIXED $ store a COMPILED TTRUE {: sql:^ :}
+   a TEXT-VEC {: text:^ :}
+   s" EXPLAIN (COSTS OFF, FORMAT JSON) " text VEC:APPEND
+   sql $ text VEC:APPEND
+   a TEXT-VEC {: plan:^ :}
+   text $ plan RUN TTRUE
+   plan $ s\" \"Hashed\"" STR:CONTAINS? hashed xor
+   dup TFALSE if plan $ type cr then ;
+
+\ With sorting off the planner hashes whatever it may: grouped COUNT(*)
+\ does, and no grouping with a GROUP_CONCAT does.
+: UNHASHED-ON ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" 1048576" a STORE {: store:^ :}
+   s" SET enable_sort = off" a SETTING
+   s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s a ?k ; rdfs:label ?l } GROUP BY ?k"
+   true store a HASHES-ON
+   s" SELECT ?k (GROUP_CONCAT(?l) AS ?c) WHERE { ?s a ?k ; rdfs:label ?l } GROUP BY ?k"
+   false store a HASHES-ON
+   s" RESET enable_sort" a SETTING ;
+
+: UNHASHED-GROUPS ( -- ) [: UNHASHED-ON ;] ARENA:WITH ;
+
 \ ORDER BY, then OFFSET and LIMIT; strings order by code point.
 : ORDERS ( -- )
    s" SELECT ?s ?w WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 OFFSET 1"
@@ -3510,7 +3537,8 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY
-   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING ORDERS DISTINCTS
+   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
+   UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
