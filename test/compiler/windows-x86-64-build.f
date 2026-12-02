@@ -9,7 +9,7 @@
 \ one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. Each rejection is its own build, because
-\ a build stops at its first.
+\ a build stops at its first. The Windows engine cross-builds and links.
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/le.f
@@ -64,26 +64,25 @@ IMAGE-CAP BUFFER: IMAGE
    exe EXE!
    SOURCE$ text FS:WRITE-ALL ;
 
-\ hb-build's command line up to its own arguments.
+\ hb-build's command line for windows-x86-64 up to its source.
 : HB-BUILD ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/hb-build.f" CMD:ARG+
-   s" --" CMD:ARG+ ;
+   s" --" CMD:ARG+ s" --target" CMD:ARG+ s" windows-x86-64" CMD:ARG+ ;
 
-\ Runs the command line with its outputs under the case's root.
+\ Ends the command line at the exe name and runs it with its outputs under the
+\ case's root.
 : OUTCOME ( CMD:command -- CMD:command n )
+   s" -o" CMD:ARG+ EXE$ CMD:ARG+
    s" HABU_OUT" ROOT$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : BUILD ( CMD:command -- CMD:command n )
-   HB-BUILD s" --target" CMD:ARG+
-   s" windows-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
-   s" -o" CMD:ARG+ EXE$ CMD:ARG+
-   OUTCOME ;
+   HB-BUILD SOURCE$ CMD:ARG+ OUTCOME ;
 
-: BUILT ( CMD:command -- CMD:command )
-   BUILD {: rc:n :}
+: BUILT ( CMD:command n -- CMD:command )
+   {: rc:n :}
    s" the build reports the program it wrote" T-LABEL
    CMD:OUT$ s" hb-build OK: " STR:STARTS-WITH? TTRUE
    s" the build writes nothing on stderr" T-LABEL
@@ -113,8 +112,8 @@ IMAGE-CAP BUFFER: IMAGE
 : SAME-BUILDS ( CMD:command -- CMD:command )
    PROGRAM-SRC s" program.f" s" program.exe" CASE!
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
-   BUILT COLD DIGESTS
-   BUILT WARM DIGESTS
+   BUILD BUILT COLD DIGESTS
+   BUILD BUILT WARM DIGESTS
    s" cold and warm builds write byte-identical files" T-LABEL
    COLD 64 >str WARM 64 >str T$= ;
 
@@ -141,7 +140,7 @@ IMAGE-CAP BUFFER: IMAGE
 
 : VERSIONED ( CMD:command -- CMD:command )
    VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
-   BUILT
+   BUILD BUILT
    s" VERSIONED-LIBRARY curl 4 names libcurl-4.dll" T-LABEL
    EXE$ IMAGE IMAGE-CAP FS:READ-ALL {: got :}
    IMAGE got >str s" libcurl-4.dll" STR:CONTAINS? TTRUE ;
@@ -186,8 +185,12 @@ IMAGE-CAP BUFFER: IMAGE
    s" a program calling a primitive the Windows kernel lacks finds no such word" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `thread-self`" REJECTED ;
 
+: ENGINE ( CMD:command -- CMD:command )
+   s" hb.exe" EXE!
+   HB-BUILD s" --engine" CMD:ARG+ OUTCOME BUILT ;
+
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ;]
+   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE ;]
    CMD:WITH-COMMAND ;
 
 public
