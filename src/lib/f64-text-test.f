@@ -95,7 +95,7 @@ variable SIG-POWER
    4 PROP:RND% {: kind:n :}
    kind 0= if 0 exit then  kind 1 = if 1 exit then
    kind 2 = if $FFFFFFFFFFFFF exit then
-   $4000000 PROP:RND% 26 lshift  $4000000 PROP:RND% or ;
+   $10000000000000 PROP:RND% ;
 
 \ None, a few, or up to 999, past the significant digits PARSE keeps.
 : DRAW-ZEROS ( -- n )

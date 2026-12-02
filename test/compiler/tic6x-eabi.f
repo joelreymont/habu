@@ -257,11 +257,8 @@ variable NORMAL-SHIFT
    c 1 = if top 3 PROP:RND% - exit then
    c 2 = if 3 PROP:RND% top 2 / + exit then
    top 1+ PROP:RND% ;
-\ Uniform below 2^w, w <= 52.
-: BELOW ( n -- n ) {: w:n :}
-   w 26 <= if 1 w lshift PROP:RND% exit then
-   1 26 lshift PROP:RND% w 26 - lshift
-   1 w 26 - lshift PROP:RND% or ;
+\ Uniform below 2^w.
+: BELOW ( n -- n ) 1 swap lshift PROP:RND% ;
 : FRACTION ( n -- n ) {: bits:n :}
    5 PROP:RND% {: c:n :}
    c 0= if 0 exit then

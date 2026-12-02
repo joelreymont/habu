@@ -137,7 +137,13 @@ private
 
 \ Fold the high bits into the short-cycling low bits before bounding.
 \ This permutation keeps the full 31-bit range and the seed sequence.
-: FRESH ( n -- n ) STEP dup 16 rshift xor swap mod ;
+: MIXED ( -- n ) STEP dup 16 rshift xor ;
+
+\ A bound up to 2^31 takes one step, so a seed draws the cases it always
+\ drew; a larger bound joins three steps into 63 bits.
+: FRESH ( n -- n ) {: bound:n :}
+   bound PROP-SEED-MASK 1+ <= if MIXED bound mod exit then
+   MIXED 32 lshift  MIXED 1 lshift xor  MIXED xor  bound mod ;
 
 : REPLAYED ( n -- n )
    {: bound:n :}
