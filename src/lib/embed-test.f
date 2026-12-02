@@ -68,9 +68,30 @@ variable IMAGE-U
 : BUILT ( -- )
    [: BUILT-BODY ;] [: GT-CLEANUP ;] finally ;
 
+: MISSING-TEXT ( -- str )
+   S\" require src/lib/embed.f\ns\" missing.txt\" EMBED:FILE EMBED-TEST-MISSING\n: MAIN ( -- ) ;\n" ;
+
+: MISSING-BODY ( -- )
+   s" embed-missing" GT-START
+   s" subject.f" SUBJECT-BUF GT-PATH SUBJECT-U !
+   s" program" IMAGE-BUF GT-PATH IMAGE-U !
+   SUBJECT$ MISSING-TEXT FS:WRITE-ALL
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   SUBJECT$ PROC-ARGV+  s" -o" PROC-ARGV+  IMAGE$ PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N GT-RUN
+   s" a build that embeds a missing file prints E-UNREADABLE-SOURCE" T-LABEL
+   GT-ERR$ s" error[E-UNREADABLE-SOURCE]" STR:CONTAINS? TTRUE
+   s" a build that embeds a missing file exits 74" T-LABEL
+   RC 74 T= ;
+
+: MISSING ( -- )
+   [: MISSING-BODY ;] [: GT-CLEANUP ;] finally ;
+
 T-RESET
 LOADED
 BUILT
+MISSING
 T-REPORT
 
 ;package
