@@ -646,16 +646,20 @@ async function browser() {
       `picked -1 0 ${one} 4`].toSorted(),
       "each pick answers its pixel's instance, face and depth, or none; " +
       `the page's text, where a failed pick goes: ${(await state()).text}`);
-    // display.f's section keeps x >= -0.5 of the metal draw. The left
-    // square's half past it is cut away to the background. The squares'
-    // normals, +z, face away from the eye at -z, so the square's kept half is
-    // a back face, painted the cap's c03060 exactly; the green triangle above
-    // it faces the eye and stays lit as it was. A pick on the cut half
-    // answers none, and one on the cap the square's face 1. Of two boxes, the
-    // one behind the left square, which failed the view test, passes through
-    // the cut half, and one wholly on the cut side, behind only cut surfaces,
-    // fails. section-none draws the metal draw whole again.
-    const cutPoints = [[-0.7, 0], [-0.3, 0], [-0.35, 0.6]];
+    // display.f's section keeps x + z / 4 + 0.375 >= 0 of the metal draw,
+    // x >= -0.5 at the squares' z 0.5, the eye at -z on its cut side. The
+    // left square's half past it is cut away to the background. The squares'
+    // normals, +z, face away from the eye, so the square's kept half is a
+    // back face, the one surface past the plane, and the cap covers it in
+    // c03060 exactly at the plane's depth, -4x - 1.5, nearer than the square
+    // from x -0.5 to -0.375; the green triangle above it faces the eye, so it
+    // counts below 0 and stays lit as it was, though the plane passes in
+    // front of it. A pick on the cut half answers none, and one on the cap
+    // the square's face 1. Of three boxes, the one behind the left square,
+    // which failed the view test, passes through the cut half, one wholly on
+    // the cut side, behind only cut surfaces, fails, and one between the cap
+    // and the square fails. section-none draws the metal draw whole again.
+    const cutPoints = [[-0.7, 0], [-0.45, 0], [-0.45, 0.6]];
     const whole = await pixels(cutPoints);
     await command("section");
     const [gone, cap, kept] = await pixels(cutPoints);
@@ -669,9 +673,11 @@ async function browser() {
     assert.deepEqual(cutPicks, [[-1, 0, one], [1, 1, half]],
       `a pick on the cut half answers none and one on the cap face 1, got ${JSON.stringify(cutPicks)}`);
     const cutBoxes = await evaluate(`(async () => Array.from(await subject.host.occlude(Float32Array.of(
-      -0.7, -0.2, 0.6, -0.3, 0.2, 0.8, -0.9, -0.9, 0.6, -0.6, -0.6, 0.8))))()`);
-    assert.deepEqual(cutBoxes, [1, 0],
-      `the box behind the cut half passes and the box wholly cut fails, got ${cutBoxes}`);
+      -0.7, -0.2, 0.6, -0.3, 0.2, 0.8, -0.9, -0.9, 0.6, -0.6, -0.6, 0.8,
+      -0.47, -0.1, 0.45, -0.44, 0.1, 0.48))))()`);
+    assert.deepEqual(cutBoxes, [1, 0, 0],
+      "the box behind the cut half passes, the box wholly cut fails and the box " +
+      `between the cap and the square fails, got ${cutBoxes}`);
     await command("section-none");
     const restored = await pixels(cutPoints);
     assert.deepEqual(restored, whole, `section none draws the whole, got ${JSON.stringify(restored)}`);

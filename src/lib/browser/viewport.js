@@ -95,11 +95,24 @@
 // without culling and may be open. hit, after vs, marks the nearest fragment
 // in pick's one texel, with 1 in its fourth channel to tell a hit from the
 // clear. cut is the section (turn.js record 20) the last draw held: its plane
-// n, d and its cap's paint, encoded r, g, b and 1, or all zeros for none,
-// which keeps every point. fs and hit discard a fragment at p where
-// n·p + d < 0; while a section is held, fs paints the cap's colour, unlit, on
-// a fragment whose triangle faces away from V, the triangle's own normal
-// turned to the side of its vertex normal, unless that normal is zero.
+// n, d, its cap's paint, encoded r, g, b and 1, or all zeros for none, which
+// keeps every point, and the plane's depth (capped). fs and hit discard a
+// fragment at p where n·p + d < 0, and backs and fronts each such sample
+// (keptSamples). While a section is held, the cap is drawn, unlit in its
+// paint, at the plane's own depth wherever the plane's point is inside
+// material: where the sample's kept back faces outnumber its kept front
+// faces. A ray from an eye on the cut side meets kept surfaces only past the
+// plane; it leaves through a back face and enters through a front face, and
+// it leaves each closed body that holds the plane's point once more than it
+// enters it, so the count is the number of bodies that hold the point,
+// whichever surfaces share a place, as a part's wall and the bore it sits in
+// do. From an eye on the kept side the count is
+// never above 0, and the material hides the cap anyway. A face's facing is
+// fs's test, the triangle's own normal turned to the side of its vertex
+// normal against V, never its winding, and a fragment whose vertex normal is
+// zero counts as neither. An open mesh, or a mesher's hole, counts wrong: its
+// unpaired back faces cap the plane in front of them, and its unpaired front
+// faces cancel a body's count behind them.
 // The key casts the instances' soft shadow on the ground: caster draws every
 // row, cast-only (flags bit 1) or not, into the map, SHADOW_SIDE square, by
 // light.clip, whose x and y run along the key softbox's tangents and cover
@@ -179,6 +192,7 @@ struct Light {
 struct Cut {
   plane: vec4<f32>,
   paint: vec4<f32>,
+  depth: vec4<f32>, // the plane's NDC depth at NDC x, y: x a + y b + c, then 0
 }
 
 @group(0) @binding(11) var<uniform> cut: Cut;
@@ -249,6 +263,27 @@ fn placed(v: Vertex) -> vec3<f32> {
 // Whether world point p is on the side cut keeps.
 fn kept(p: vec3<f32>) -> bool {
   return dot(cut.plane.xyz, p) + cut.plane.w >= 0.0;
+}
+
+// The 4x pattern's sample positions less the pixel's centre, y down
+// (WebGPU's standard multisample pattern).
+const SAMPLES = array<vec2<f32>, 4>(vec2<f32>(-0.125, -0.375),
+  vec2<f32>(0.375, -0.125), vec2<f32>(-0.375, 0.125), vec2<f32>(0.125, 0.375));
+
+// The mask of the samples whose own point of the fragment's surface, world p
+// at the centre moved along its screen derivatives, cut keeps. A 4x draw
+// shades a fragment once, at the pixel's centre; kept or discarded there
+// whole, a fragment that crosses the plane would count, or leave out, samples
+// whose own point lies on the other side, and the cap's edge would follow
+// pixels, not samples. Called before any discard, for its derivatives.
+fn keptSamples(p: vec3<f32>) -> u32 {
+  let side = dot(cut.plane.xyz, p) + cut.plane.w;
+  let across = vec2<f32>(dpdx(side), dpdy(side));
+  var mask = 0u;
+  for (var k = 0u; k < 4u; k++) {
+    if (side + dot(across, SAMPLES[k]) >= 0.0) { mask |= 1u << k; }
+  }
+  return mask;
 }
 
 fn selected(face: u32, bits: vec2<u32>) -> bool {
@@ -349,9 +384,6 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
   let flat = normalize(cross(dpdx(c.world), dpdy(c.world)));
   if (!kept(c.world)) { discard; }
   let toward = normalize(view.eye.xyz - c.world * view.eye.w);
-  if (cut.paint.w != 0.0 && dot(flat, c.n) * dot(flat, toward) < 0.0) {
-    return vec4<f32>(cut.paint.rgb, 1.0);
-  }
   let w = select(normalize(c.n), flat, dot(c.n, c.n) == 0.0);
   let frame = transpose(mat3x3<f32>(view.right.xyz, view.up.xyz,
     view.back.xyz));
@@ -373,6 +405,47 @@ fn keyed(n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, diffuse: vec3<f32>,
 @fragment fn hit(c: Corner) -> @location(0) vec4<u32> {
   if (!kept(c.world)) { discard; }
   return vec4<u32>(c.id, c.face, bitcast<u32>(c.at.z), 1u);
+}
+
+// The sign of a fragment's facing: below 0 for a back face, whose triangle's
+// own normal, turned to the side of its vertex normal, faces away from V;
+// above 0 for a front face; 0 when the vertex normal is zero or the
+// triangle is seen edge on. The derivatives come before either caller's
+// discard.
+fn facing(c: Corner) -> f32 {
+  let flat = cross(dpdx(c.world), dpdy(c.world));
+  let toward = view.eye.xyz - c.world * view.eye.w;
+  return dot(flat, c.n) * dot(flat, toward);
+}
+
+// backs and fronts pass only the kept samples of a back face and of a front
+// face, which the count pipelines add 1 to and take 1 from.
+@fragment fn backs(c: Corner) -> @builtin(sample_mask) u32 {
+  let f = facing(c);
+  let mask = keptSamples(c.world);
+  if (mask == 0u || f >= 0.0) { discard; }
+  return mask;
+}
+
+@fragment fn fronts(c: Corner) -> @builtin(sample_mask) u32 {
+  let f = facing(c);
+  let mask = keptSamples(c.world);
+  if (mask == 0u || f <= 0.0) { discard; }
+  return mask;
+}
+
+// The triangle that covers clip space, NDC x and y -1 to 3, on the plane:
+// its depth is the plane's, affine in NDC x and y, so the rasterizer gives
+// each sample the plane's own depth there and clips away what lies past the
+// near or far plane.
+@vertex fn sheet(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
+  let ndc = vec2<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0);
+  return vec4<f32>(ndc, dot(cut.depth.xyz, vec3<f32>(ndc, 1.0)), 1.0);
+}
+
+// The cap's paint, unlit.
+@fragment fn cap() -> @location(0) vec4<f32> {
+  return vec4<f32>(cut.paint.rgb, 1.0);
 }
 
 // The height above the plane along the key over T, and the triangle's
@@ -792,6 +865,8 @@ const ROW = 72; // bytes in an instance row
 const PLACED = ROW + 12; // a row with its mesh's origin, as grouped writes it
 const CAST_ONLY = 2; // a row's flags bit 1: it casts and is not drawn
 const QUERIES = 4096; // WebGPU's most queries in one query set
+const STENCILLED = "depth24plus-stencil8"; // a draw's depth and section count
+const BIASED = 128; // the stencil of a count of 0, so a count runs -128 to 127
 
 // The rows of the inverse of m, a column-major 4x4, in binary64 by
 // Gauss-Jordan elimination with partial pivoting; null when m is singular.
@@ -812,6 +887,21 @@ function inverse(m) {
     }
   }
   return a.map((row) => row.slice(4));
+}
+
+// cut's twelve f32s for section record cut, eight f32s, drawn through clip
+// matrix m, column-major: cut, then the plane's NDC depth at NDC x, y as
+// x a + y b + c, its a, b, c and 0; null when cut holds no section or the
+// plane has no such depth in f32, as when m is singular or the plane is seen
+// edge on. The plane n·p + d = 0 holds at m⁻¹ (x, y, z, 1) where
+// q·(x, y, z, 1) = 0, q = (n, d) m⁻¹, so z = -(q0 x + q1 y + q3) / q2.
+function capped(m, cut) {
+  if (cut[7] === 0) return null;
+  const inv = inverse(m);
+  if (!inv) return null;
+  const q = [0, 1, 2, 3].map((j) => [0, 1, 2, 3].reduce((s, i) => s + cut[i] * inv[i][j], 0));
+  const out = Float32Array.of(...cut, -q[0] / q[2], -q[1] / q[2], -q[3] / q[2], 0);
+  return out.every(Number.isFinite) ? out : null;
 }
 
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -987,8 +1077,11 @@ function grouped(rows, count, origin) {
 // SHADOW_SIDE square, and with shade and clears, half the drawing buffer's
 // size rounded up, which a submitted draw that shades makes again when that
 // size has changed. section keeps a section record's plane and colour as
-// cut's eight f32s, which each submitted draw writes to the cut buffer, so a
-// pick or occlude reads the last draw's section. Each submitted draw that
+// cut's first eight f32s, which each submitted draw writes to the cut buffer
+// with the plane's depth through its matrix, so a pick or occlude reads the
+// last draw's section. A draw that caps then counts each run's kept faces
+// into the depth texture's stencil and draws the cap over the canvas, so the
+// cap's depth is in the depth occlude reads. Each submitted draw that
 // shades writes light and shadeMatrix, so these stay the last such draw's
 // until the next, and occlude after a resize answers the last draw. clears is
 // made, and cleared outside the catcher, with every ray clear (ALL_CLEAR), as
@@ -1057,7 +1150,34 @@ function setup(canvas, context, device, release, fail) {
     vertex: { module, entryPoint: "vs", buffers: layouts },
     fragment: { module, entryPoint: "fs", targets: [{ format }] },
     primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    depthStencil: { format: STENCILLED, depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: 4 },
+  });
+  // The count pipelines add 1 to each sample of a kept back face and take 1
+  // from each of a kept front face, whatever their depth; cap passes a sample
+  // whose count is above 0, whatever is drawn there: from an eye on the cut
+  // side every kept point lies past the plane along its ray, so nothing
+  // drawn is nearer than the cap and it needs no depth test. With one, a
+  // kept surface meeting the plane inside a pixel showed through at one or
+  // two samples, a line along the meeting. The cap writes its depth for
+  // occlude. The stencil starts each draw at BIASED, a count of 0.
+  const counter = (entryPoint, passOp) => device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "vs", buffers: layouts },
+    fragment: { module, entryPoint, targets: [{ format, writeMask: 0 }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: STENCILLED, depthWriteEnabled: false, depthCompare: "always",
+      stencilFront: { passOp }, stencilBack: { passOp } },
+    multisample: { count: 4 },
+  });
+  const counting = [counter("backs", "increment-wrap"), counter("fronts", "decrement-wrap")];
+  const capper = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "sheet" },
+    fragment: { module, entryPoint: "cap", targets: [{ format }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: STENCILLED, depthWriteEnabled: true, depthCompare: "always",
+      stencilFront: { compare: "less" }, stencilBack: { compare: "less" } },
     multisample: { count: 4 },
   });
   const prober = device.createRenderPipeline({
@@ -1084,7 +1204,7 @@ function setup(canvas, context, device, release, fail) {
     layout: "auto",
     vertex: boxVertex,
     primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal",
+    depthStencil: { format: STENCILLED, depthWriteEnabled: false, depthCompare: "less-equal",
       depthBias: -1, depthBiasSlopeScale: -1, depthBiasClamp: 0 },
     multisample: { count: 4 },
   });
@@ -1115,15 +1235,16 @@ function setup(canvas, context, device, release, fail) {
     vertex: { module, entryPoint: "ground" },
     fragment: { module, entryPoint: "shadow", targets: [{ format }] },
     primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+    depthStencil: { format: STENCILLED, depthWriteEnabled: false, depthCompare: "always" },
     multisample: { count: 4 },
   });
   const filtered = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const { UNIFORM, STORAGE, VERTEX, INDEX, COPY_DST, COPY_SRC, QUERY_RESOLVE, MAP_READ } =
     GPUBufferUsage;
   const matrix = device.createBuffer({ size: 64, usage: UNIFORM | COPY_DST });
-  // cut's plane and paint, zeros, none, until a draw writes the section held.
-  const cut = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST });
+  // cut's plane, paint and depth, zeros, none, until a draw writes the
+  // section held.
+  const cut = device.createBuffer({ size: 48, usage: UNIFORM | COPY_DST });
   let sectioned = new Float32Array(8);
   // The last view viewer gave, kept for a draw whose matrix is singular; each
   // write of it or studio's view to the view buffer takes it to f32.
@@ -1132,6 +1253,14 @@ function setup(canvas, context, device, release, fail) {
     mappedAtCreation: true });
   new Float32Array(view.getMappedRange()).set(seen);
   view.unmap();
+  const capBind = device.createBindGroup({ layout: capper.getBindGroupLayout(0),
+    entries: [{ binding: 11, resource: { buffer: cut } }] });
+  // Each count pipeline with its bind group: layout "auto" shares none.
+  const counters = counting.map((counter) => [counter, device.createBindGroup({
+    layout: counter.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: matrix } },
+      { binding: 2, resource: { buffer: view } },
+      { binding: 11, resource: { buffer: cut } }] })]);
   const boxBind = device.createBindGroup({
     layout: occluder.getBindGroupLayout(0),
     entries: [{ binding: 0, resource: { buffer: matrix } },
@@ -1195,7 +1324,7 @@ function setup(canvas, context, device, release, fail) {
   const texelDepth = device.createTexture({ size: [1, 1], format: "depth24plus",
     usage: GPUTextureUsage.RENDER_ATTACHMENT });
   const depthTexture = () => device.createTexture({
-    size: [canvas.width, canvas.height], format: "depth24plus", sampleCount: 4,
+    size: [canvas.width, canvas.height], format: STENCILLED, sampleCount: 4,
     usage: GPUTextureUsage.RENDER_ATTACHMENT,
   });
   const colorTexture = () => device.createTexture({
@@ -1307,7 +1436,8 @@ function setup(canvas, context, device, release, fail) {
       device.queue.writeBuffer(instances, 0, ordered);
     }
     device.queue.writeBuffer(matrix, 0, clip);
-    device.queue.writeBuffer(cut, 0, last.cut);
+    const capping = capped(clip, last.cut);
+    device.queue.writeBuffer(cut, 0, capping ?? Float32Array.of(...last.cut, 0, 0, 0, 0));
     device.queue.writeBuffer(view, 0, last.view);
     written(last.words);
     const encoder = device.createCommandEncoder();
@@ -1367,7 +1497,9 @@ function setup(canvas, context, device, release, fail) {
         loadOp: "clear",
         storeOp: "discard",
       }],
-      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" },
+      depthStencilAttachment: { view: depth.createView(), depthClearValue: 1, depthLoadOp: "clear",
+        depthStoreOp: "store", stencilClearValue: BIASED, stencilLoadOp: "clear",
+        stencilStoreOp: "discard" },
     });
     if (cast) {
       pass.setPipeline(catcher);
@@ -1383,6 +1515,22 @@ function setup(canvas, context, device, release, fail) {
       pass.setVertexBuffer(0, vertices);
       pass.setIndexBuffer(indices, "uint16");
       pass.drawIndexed(indexCount, n, 0, 0, first);
+    }
+    if (capping) {
+      for (const [counts, bound] of counters) {
+        pass.setPipeline(counts);
+        pass.setBindGroup(0, bound);
+        for (const [handle, first, n] of runs) {
+          const { vertices, indices, count: indexCount } = meshes.get(handle);
+          pass.setVertexBuffer(0, vertices);
+          pass.setIndexBuffer(indices, "uint16");
+          pass.drawIndexed(indexCount, n, 0, 0, first);
+        }
+      }
+      pass.setPipeline(capper);
+      pass.setBindGroup(0, capBind);
+      pass.setStencilReference(BIASED);
+      pass.draw(3);
     }
     pass.end();
     device.queue.submit([encoder.finish()]);
@@ -1437,7 +1585,8 @@ function setup(canvas, context, device, release, fail) {
     // A test's bit is its place here: its pipeline, bind group, vertex count
     // and attachments.
     const tests = [[occluder, boxBind, 36, () => ({ colorAttachments: [],
-      depthStencilAttachment: { view: depth.createView(), depthReadOnly: true } })]];
+      depthStencilAttachment: { view: depth.createView(), depthReadOnly: true,
+        stencilReadOnly: true } })]];
     if (last.cast && shadows) tests.push([keyOccluder, shadows.key, 6 * 64, () => ({
       colorAttachments: [{ view: shadows.shade.createView(), loadOp: "load", storeOp: "store" }] })]);
     // A test's counts, the u64s rounded up to the 256 bytes a resolve aligns to.

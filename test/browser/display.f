@@ -49,10 +49,11 @@
 \ and 139000, 190000, 299000 that share the edge from grid 140000, 200000,
 \ 300000 to 140000, 240000, 300000, and draws them, ids 8 and 9, through one
 \ transform rotated about x then y. Typed "section" sends the section that
-\ keeps x >= -0.5, capped in c03060, and "section-none" none; each draws the
-\ last draw again. Typed "warn" writes warned to descriptor 2;
-\ "warn-throw" writes it and throws 93; "die" writes warned and dies with an
-\ empty message; "die-255" writes byte 255 to descriptor 2 and dies with boom.
+\ keeps x + z / 4 + 0.375 >= 0, x >= -0.5 at z 0.5, capped in c03060, and
+\ "section-none" none; each draws the last draw again. Typed "warn" writes
+\ warned to descriptor 2; "warn-throw" writes it and throws 93; "die" writes
+\ warned and dies with an empty message; "die-255" writes byte 255 to
+\ descriptor 2 and dies with boom.
 \ Typed "bar" sends a toolbar: cluster View of Fit, shortcut Home, and the
 \ toggle Grid, shortcut g; the menu Style of the items Shaded, pressed, and
 \ Wireframe, shortcut w; cluster Cut of a range 0 to 100 at 50 and the text
@@ -171,9 +172,10 @@ TYPED-VARIABLE SHOWN held
    4 0 do bits i 8 * rshift $FF and dst i + c! loop ;
 
 : SECTION! ( -- )
-   \ The plane 1, 0, 0, 0.5 as f32 bits, then the cap's colour c03060 and 0.
-   $3F800000 SECTION U32!  0 SECTION 4 + U32!  0 SECTION 8 + U32!
-   $3F000000 SECTION 12 + U32!  $006030C0 SECTION 16 + U32! ;
+   \ The plane 1, 0, 0.25, 0.375 as f32 bits, then the cap's colour c03060
+   \ and 0.
+   $3F800000 SECTION U32!  0 SECTION 4 + U32!  $3E800000 SECTION 8 + U32!
+   $3EC00000 SECTION 12 + U32!  $006030C0 SECTION 16 + U32! ;
 
 : VERTEX ( ^u8 n n n n -- )
    \ Vertex k of the mesh at m, at x, y and z 0 on the grid, of a face.
