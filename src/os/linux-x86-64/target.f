@@ -19,6 +19,9 @@
 : HB-TARGET-X86-64? ( -- bool )
    0 0= ;
 
+: HB-TARGET-ARM64? ( -- bool )
+   0 0= 0= ;
+
 : HB-TARGET-WINDOWS? ( -- bool )
    0 0= 0= ;
 
