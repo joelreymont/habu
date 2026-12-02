@@ -82,18 +82,11 @@ create LONG-SRC 1048600 allot
    LONG-SRC 2 LONG-ZEROS + suffix STR:LEN + >str 1 EXACT= ;
 
 : CASES ( -- )
-   s" 1e2" 100 EXACT=
-   s" 100.0" 100 EXACT=
-   s" 1.5e1" 15 EXACT=
-   s" 1.05e1" EXACT-NONE
-   s" +.5e1" 5 EXACT=
-   s" 1." 1 EXACT=
    s" -0.000e999999999999999999999" 0 EXACT=
    s" 0e-999999999999999999999" 0 EXACT=
    s" 1e999999999999999999999" EXACT-NONE
    s" 1e-999999999999999999999" EXACT-NONE
    LONG-CANCELLATION
-   s" 9007199254740993" 9007199254740993 EXACT=
    s" 9223372036854775807" STR:MAX-I64 EXACT=
    s" -9223372036854775808" STR:MIN-I64 EXACT=
    s" 9223372036854775808" EXACT-NONE
@@ -101,29 +94,13 @@ create LONG-SRC 1048600 allot
    s" 9.223372036854775807e18" STR:MAX-I64 EXACT=
    s" -9.223372036854775808e18" STR:MIN-I64 EXACT=
    s" 9.223372036854775808e18" EXACT-NONE
-   s" 0001_2.0_0e+1" 120 EXACT=
-   s" 1e1_0" 10000000000 EXACT=
-   s" 1__2" EXACT-NONE
-   s" 1_.0" EXACT-NONE
-   s" 1._0" EXACT-NONE
-   s" 1e_2" EXACT-NONE
-   s" 1e2_" EXACT-NONE
    s"  1" EXACT-NONE
    s" 1 " EXACT-NONE
    s" 0x10" EXACT-NONE
    s" NaN" EXACT-NONE
    s" inf" EXACT-NONE
-   s" +" EXACT-NONE
-   s" ." EXACT-NONE
-   s" 1e" EXACT-NONE
-   s" 1__2" 12 INTEGER=
-   s" +00012" 12 INTEGER=
    s" -9223372036854775808" STR:MIN-I64 INTEGER=
    s" 9223372036854775808" INTEGER-NONE
-   s" 1_" INTEGER-NONE
-   s" _1" INTEGER-NONE
-   s" 1.0" INTEGER-NONE
-   s" 1e2" INTEGER-NONE
    s\" \"1__2\"" 12 STRING=
    s\" \"1.5e1\"" 15 STRING=
    [: BAD-DECIMAL-LEN ;] DECIMAL:E-SOURCE TTHROWSQ
@@ -315,6 +292,7 @@ TYPED-VARIABLE REST ^VEC:vector<u8>
 TYPED-VARIABLE X$ ^VEC:vector<u8>
 TYPED-VARIABLE Y$ ^VEC:vector<u8>
 TYPED-VARIABLE WANT$ ^VEC:vector<u8>
+TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 
 : BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
@@ -654,18 +632,136 @@ TYPED-VARIABLE WANT$ ^VEC:vector<u8>
    X @ Y @ places DECIMAL:DIV
    X @ TEXT-OF GOT? ;
 
+\ The byte in the plain text and the underscored one.
+: BOTH+ ( n -- )
+   dup X$ @ PUT  Y$ @ PUT ;
+
+\ Underscores between two digits of the underscored text, mostly none; true
+\ for two.
+: GAP+ ( -- bool )
+   8 PROP:RND% 5 - 0 max {: k:n :}
+   k 0 ?do 95 Y$ @ PUT loop  k 1 > ;
+
+\ An underscore at an end of a digit run, rarely.
+: EDGE+ ( -- bool )
+   16 PROP:RND% 15 = {: edge:bool :}
+   edge if 95 Y$ @ PUT then  edge ;
+
+\ n digits, underscores between and around them in the underscored text;
+\ true when two underscores meet, and true when one ends the run.
+: RUN+ ( n -- bool bool )
+   {: len:n :}
+   len 0= if false false exit then
+   EDGE+  DIGIT 48 + BOTH+
+   false  len 1 ?do GAP+ or  DIGIT 48 + BOTH+ loop
+   EDGE+ rot or ;
+
+: OR2 ( bool bool bool bool -- bool bool )
+   {: a:bool b:bool c:bool d:bool :}
+   a c or  b d or ;
+
+: SIGN+ ( -- )
+   3 PROP:RND% {: sign:n :}
+   sign 1 = if 45 BOTH+ then  sign 2 = if 43 BOTH+ then ;
+
+\ A point and decimals when drawn: RUN+'s flags and true.
+: POINT+ ( -- bool bool bool )
+   2 PROP:RND% 0= if false false false exit then
+   46 BOTH+  10 PROP:RND% RUN+ true ;
+
+\ An exponent when drawn: RUN+'s flags and true.
+: POWER+ ( -- bool bool bool )
+   2 PROP:RND% 0= if false false false exit then
+   2 PROP:RND% 0= if 101 else 69 then BOTH+
+   SIGN+  4 PROP:RND% RUN+ true ;
+
+\ X$ a text SET may read, Y$ it with underscores; RUN+'s flags over its
+\ runs, and true when it has no point and no exponent.
+: SPELLING ( -- bool bool bool )
+   X$ @ EMPTY  Y$ @ EMPTY  SIGN+
+   23 PROP:RND% RUN+
+   POINT+ {: point:bool :} OR2
+   POWER+ {: power:bool :} OR2
+   point power or 0= ;
+
+\ No byte of the text but a zero or a point.
+: ZEROS? ( str -- bool )
+   {: t:str :}
+   t STR:LEN 0 ?do
+      t STR:DATA i + c@ {: ch:n :}
+      ch 48 <>  ch 46 <>  and if false unloop exit then
+   loop true ;
+
+\ The bytes before the text's point.
+: POINT-AT ( str -- n )
+   {: t:str :}
+   0 begin
+      dup t STR:LEN < if t STR:DATA over + c@ 46 <> else false then
+   while 1+ repeat ;
+
+\ An integer's text within i64.
+: IN-I64? ( str -- bool )
+   {: w:str :}
+   w s" -" STR:STARTS-WITH? if STR:MIN-I64 else STR:MAX-I64 then
+   FMT:INT$ {: most:str :}
+   w STR:LEN most STR:LEN <> if w STR:LEN most STR:LEN < exit then
+   most w STR:< 0= ;
+
+\ SET's value of X$ as an i64's text, none when SET rejects X$ or the
+\ value is not an integer within i64.
+: VALUE$ ( -- str )
+   [: X$ @ X @ SET-X ;] catch {: code:n :}
+   code 0<> if
+      code DECIMAL:E-TEXT <> if code throw then
+      s" none" exit
+   then
+   X @ TEXT-OF {: t:str :}
+   t POINT-AT {: at:n :}
+   t 0 at STR:SLICE {: w:str :}
+   t at  t STR:LEN at -  STR:SLICE ZEROS?  w IN-I64?  and
+   if w else s" none" then ;
+
+: ANSWER+ ( option<i64> -- )
+   MATCH option
+      none OF s" none" GOT$ @ VEC:APPEND ENDOF
+      some OF FMT:INT$ GOT$ @ VEC:APPEND ENDOF
+   ;MATCH ;
+
+\ What EXACT and INTEGER should answer, from the flags SPELLING answers.
+: WANTS ( bool bool bool -- )
+   {: doubled:bool edged:bool integer:bool :}
+   VALUE$ {: v:str :}
+   WANT$ @ EMPTY  s" exact " WANT$ @ VEC:APPEND
+   doubled edged or if s" none" else v then WANT$ @ VEC:APPEND
+   s"  integer " WANT$ @ VEC:APPEND
+   integer edged 0= and if v else s" none" then WANT$ @ VEC:APPEND ;
+
+\ EXACT and INTEGER of a text with underscores answer the value SET reads
+\ from it without them when that is an integer within i64: EXACT when no
+\ two underscores meet, INTEGER when the text has no point or exponent;
+\ neither when an underscore ends a digit run.
+: EXACT-OK? ( -- bool )
+   SPELLING WANTS
+   Y$ @ VEC:BYTES {: t:str :}
+   GOT$ @ EMPTY  s" exact " GOT$ @ VEC:APPEND  t DECIMAL:EXACT ANSWER+
+   s"  integer " GOT$ @ VEC:APPEND  t DECIMAL:INTEGER ANSWER+
+   s" `" PROP:NOTE  t PROP:NOTE  s" ` wants " PROP:NOTE
+   WANT$ @ VEC:BYTES PROP:NOTE
+   GOT$ @ VEC:BYTES GOT? ;
+
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : OPEN ( -- )
    BYTES A !  BYTES B !  BYTES R !  BYTES REST !
-   BYTES X$ !  BYTES Y$ !  BYTES WANT$ !
+   BYTES X$ !  BYTES Y$ !  BYTES WANT$ !  BYTES GOT$ !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
 
 : CLOSE ( -- )
    A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE  REST @ VEC:DELETE
-   X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE ;
+   X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE
+   GOT$ @ VEC:DELETE ;
 
 : NUMBER-CASES ( -- )
    s" 999999999999999999" s" 1" s" 1000000000000000000" SUM=
@@ -745,6 +841,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" decimal product" T-LABEL  PROPERTY-RUN [: MUL-OK? ;] PROP:CHECK TTRUE
    s" decimal round" T-LABEL  PROPERTY-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE
    s" decimal quotient" T-LABEL  PROPERTY-RUN [: DIV-OK? ;] PROP:CHECK TTRUE
+   s" decimal exact" T-LABEL  PROPERTY-RUN [: EXACT-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    CLOSE ;
 
