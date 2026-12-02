@@ -7,7 +7,7 @@
 \ during the stat) or not the caller's to stat (EACCES); any other stat failure
 \ is E-FS-STAT.
 \ STORAGE CLASS. CALLER-OWNED: each call maps and releases its own MEM; no state.
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/fs.f
 require src/lib/os-file.f
 require src/core/compile-reads.f

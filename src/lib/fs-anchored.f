@@ -333,6 +333,7 @@ public
 
 HB-TARGET-LINUX? [if]
 private
+EXPORT OS-FILE:NO-REPLACE
 PROCESS-SYMBOLS
 FUNCTION: A-LINK-CALL linkat ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: A-MKDIR-CALL mkdirat ( n ^u8 n -- i32 ) ;FUNCTION

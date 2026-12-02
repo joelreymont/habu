@@ -65,6 +65,9 @@ create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
 : BLOCK-CELL ( n -- ^n ) BLOCK + cell-view ;
 
 public
+EXPORT FFI:CSTR
+EXPORT FFI:CSTR!
+
 \ Linux's errno numbers (asm-generic/errno.h), in which a Windows program's
 \ causes are answered.
 1 constant EPERM
@@ -573,10 +576,15 @@ private
    INFO INFO-SIZE-HIGH + U64-HL@ buf FS-ABI:STAT-SIZE-OFF + LE:U64!
    true ;
 
+\ The path in WIDE-A opened for its attributes, with the extra CreateFileW
+\ flags.
+: ATTR-HANDLE ( n -- n ) {: extra :}
+   WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
+   BACKUP-SEMANTICS extra or 0 CREATE-FILE ;
+
 \ Stats the path in WIDE-A into buf, opened with the extra CreateFileW flags.
 : STAT-WIDE ( ^u8 n -- n n ) {: buf:^ extra :}
-   WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
-   BACKUP-SEMANTICS extra or 0 CREATE-FILE {: h :}
+   extra ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if FAILED exit then
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
@@ -846,6 +854,52 @@ public
 \ when it is linked.
 : CHMOD ( ^u8 n -- n ) chmod ;
 : SYMLINK ( ^u8 ^u8 -- n ) symlink ;
+
+private
+\ The final path of the file path names, links followed, as UTF-16 in WIDE-A:
+\ its units and 0, or -1 and the errno; WIDE-UNITS or more when it is short.
+: FINAL-WIDE ( ^u8 -- n n ) {: path:^ :}
+   path WIDE-A >WIDE {: bad :}
+   bad 0<> if -1 bad exit then
+   0 ATTR-HANDLE {: h :}
+   h INVALID-HANDLE = if FAILED exit then
+   h WIDE-A WIDE-UNITS 0 FINAL-PATH {: len :}
+   len 0= if FAILED else len 0 then
+   h CLOSE-HANDLE drop ;
+
+: UNIT@ ( n -- n ) 2 * WIDE-A + LE:U16@ ;
+
+\ Whether WIDE-A's units from at spell the ASCII text. Its NUL ends a match,
+\ so no unit past it is read.
+: SPELLS? ( str n -- bool ) {: text:str at :}
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ at i + UNIT@ <> if false unloop exit then
+   loop true ;
+
+\ The unit the DOS path starts at in WIDE-A: past \\?\; for \\?\UNC\, its C,
+\ made \ so the path reads \\server\share.
+: DOS-START ( -- n )
+   s" \\?\" 0 SPELLS? 0= if 0 exit then
+   s" UNC\" 4 SPELLS? 0= if 4 exit then
+   [char] \ WIDE-A 12 + LE:U16!  6 ;
+
+: SLASHES ( ^u8 n -- ) {: p:^ len :}
+   len 0 ?do p i + c@ [char] \ = if [char] / p i + c! then loop ;
+
+public
+\ realpath(3) into dst, as NUL-terminated WTF-8 with / separators: the
+\ length, -2 when it does not fit, or -1 with the cause in ERRNO.
+: REALPATH ( ^u8 SPAN:span<u8> -- n ) SPAN:$ {: path:^ dst:str :}
+   path FINAL-WIDE {: len e :}
+   e 0<> if -1 e LIBC exit then
+   len WIDE-UNITS >= if -2 exit then
+   DOS-START {: at :}
+   WIDE-A at 2 * + len at -
+   dst STR:DATA dst STR:LEN 1- WIDE> {: n :}
+   n 0 < if -2 exit then
+   dst STR:DATA n SLASHES
+   0 dst STR:DATA n + c!
+   n ;
 
 private
 \ FILE_ID_BOTH_DIR_INFO (winbase.h): the offset of the next record, 0 on the

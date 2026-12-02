@@ -34,7 +34,6 @@ private
 1 constant CLEANUP-DIR
 2 constant CLEANUP-TREE
 $2D constant DASH
-EXPORT OS-FILE:NO-REPLACE
 
 \ The cleanup registry is one MEM:ALLOC-CELLS row the process owns. Slot i is
 \ CLEANUP-STRIDE cells at cell i * CLEANUP-STRIDE: the path's length, its kind,

@@ -1,11 +1,12 @@
 \ Build windows-x86-64 programs through hb-build's command line; a cross-build,
-\ so it runs on every host and never runs the .exe. One program built cold,
-\ then warm into the same output directory, writes byte-identical files whose
-\ header is a console x64 PE at its fixed base. A program that opens a file
-\ calls a row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS is
-\ no Windows call, FFI:PROCESS-HANDLE is not defined there, and the target
-\ builds no engine: each is rejected; a FUNCTION: with 8 C arguments, with 10,
-\ or with float inputs and result, builds, as does a CALLBACK: of 5 arguments.
+\ so it runs on every host and never runs the .exe. One program calling the
+\ file library, built cold, then warm into the same output directory, writes
+\ byte-identical files whose header is a console x64 PE at its fixed base. A
+\ program that opens a file with open-rd calls a row the Windows kernel lacks,
+\ a FUNCTION: under PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is
+\ not defined there, and the target builds no engine: each is rejected; a
+\ FUNCTION: with 8 C arguments, with 10, or with float inputs and result,
+\ builds, and so does a CALLBACK: of 5 arguments.
 \ Each case is its own build.
 require src/lib/test/assert.f
 require src/core/exit-status.f
@@ -101,9 +102,13 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    {: dst:^ :}
    EXE$ dst DIGEST  MAP$ dst 32 + DIGEST ;
 
+\ A program calling the file words: the link judges only what MAIN reaches.
+: FILES-SRC ( -- str )
+   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE ;" ;
+
 \ Two builds: the warm one reuses what the cold one left under HABU_OUT.
 : SAME-BUILDS ( CMD:command -- CMD:command )
-   s" : MAIN ( -- ) 42 . ;" s" program.f" s" program.exe" CASE!
+   FILES-SRC s" program.f" s" program.exe" CASE!
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
    BUILT COLD DIGESTS
    BUILT WARM DIGESTS
@@ -143,7 +148,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 
 : REJECTIONS ( CMD:command -- CMD:command )
    OPEN-SRC s" open.f" s" open.exe" CASE!
-   s" a program that opens a file is rejected at the link" T-LABEL
+   s" a program that opens a file with open-rd is rejected at the link" T-LABEL
    s" error[E-LINK-FOREIGN-WORD]" REJECTED
    PROCESS-SRC s" process.f" s" process.exe" CASE!
    s" a FUNCTION: under PROCESS-SYMBOLS is rejected" T-LABEL
@@ -200,7 +205,8 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    rc EXIT-STATUS:USAGE T= ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS ARITY NO-PROCESS-HANDLE NO-ENGINE ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER REJECTIONS ARITY NO-PROCESS-HANDLE
+      NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )
