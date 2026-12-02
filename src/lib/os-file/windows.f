@@ -63,10 +63,8 @@ FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
 FUNCTION: FILE-INFO GetFileInformationByHandle ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FILE-INFO-EX GetFileInformationByHandleEx ( n n ^u8 n -- i32 )
 ;FUNCTION
-FUNCTION: GET-ATTRIBUTES GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-DIRECTORY CreateDirectoryW ( ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: FINAL-PATH GetFinalPathNameByHandleW ( n ^u8 n n -- i32 )
-;FUNCTION
+FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-POINTER SetFilePointerEx ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
@@ -208,6 +206,10 @@ private
 OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 : WIDE-A ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-A-OFF + ;
 : WIDE-B ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-B-OFF + ;
+
+\ The units before the NUL of the UTF-16 at p.
+: WIDE-LEN ( ^u8 -- n ) {: p:^ :}
+   0 begin p over 2 * + LE:U16@ 0<> while 1+ repeat ;
 
 $D800 constant HIGH-FIRST
 $DC00 constant LOW-FIRST
@@ -498,10 +500,32 @@ $40 constant NON-DIRECTORY-FILE
    e 0<> if h CLOSE-HANDLE drop -1 e exit then
    h 0 ;
 
+3 constant ERROR-PATH-NOT-FOUND
+
+\ ENOTDIR when the wide path w's deepest existing ancestor is no directory,
+\ else ENOENT; it cuts w.
+: ANCESTOR-ERRNO ( ^u8 -- n ) {: w:^ :}
+   w WIDE-LEN
+   begin dup 0 > while
+      1- dup 2 * w + dup LE:U16@ dup [char] / = swap [char] \ = or if
+         0 swap LE:U16!
+         w FILE-ATTRS dup -1 <> if
+            nip ATTR-DIRECTORY and 0<> if ENOENT else ENOTDIR then exit
+         then
+         drop
+      else drop then
+   repeat
+   drop ENOENT ;
+
+\ FAILED for code from a call on the wide path w, which it cuts.
+: PATH-FAILED ( n ^u8 -- n n ) {: code w:^ :}
+   code ERROR-PATH-NOT-FOUND <> if -1 code WIN>ERRNO exit then
+   -1 w ANCESTOR-ERRNO ;
+
 : OPEN-WIDE ( n n -- n n ) {: flags mode :}
    WIDE-A flags ACCESS-OF SHARE-ALL 0 flags DISPOSITION-OF
    flags mode ATTRIBUTES-OF 0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
+   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
    h flags OPEN-CHECKED ;
 
 : LETTER? ( n -- bool ) $20 or dup [char] a >= swap [char] z <= and ;
@@ -1022,42 +1046,20 @@ private
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
 
-\ Stats the path in WIDE-A into buf, opened with the extra CreateFileW flags.
-: STAT-WIDE ( ^u8 n -- n n ) {: buf:^ extra :}
-   extra ATTR-HANDLE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
-   h buf STAT-CLOSE ;
-
-: STAT-PATH ( ^u8 ^u8 n -- n n ) {: path:^ buf:^ extra :}
-   path WIDE-A >WIDE {: bad :}
-   bad 0<> if -1 bad exit then
-   buf path CWD-PATH? if 0 else extra then STAT-WIDE ;
-
 public
-: STAT64 ( ^u8 ^u8 -- n ) 0 STAT-PATH ROW ;
-: LSTAT64 ( ^u8 ^u8 -- n ) OPEN-REPARSE STAT-PATH ROW ;
+: STAT64 ( ^u8 ^u8 -- n ) stat64 ;
+: LSTAT64 ( ^u8 ^u8 -- n ) lstat64 ;
 \ Fills the stat64 layout, which the LIBC- readers below read.
 : FSTAT ( n ^u8 -- n ) swap HANDLE-OF swap STAT-HANDLE OUTCOME LIBC ;
 
-private
-2 constant W-OK
-
-public
-\ W_OK fails EACCES for a read-only file; Windows has no execute bit.
-: ACCESS ( ^u8 n -- n ) {: path:^ mode :}
-   path WIDE-A >WIDE {: bad :}
-   bad 0<> if -1 bad ROW exit then
-   WIDE-A GET-ATTRIBUTES {: attrs :}
-   attrs -1 = if FAILED ROW exit then
-   mode W-OK and 0<> attrs ATTR-READONLY and 0<> and
-   attrs ATTR-DIRECTORY and 0= and if -1 EACCES ROW exit then
-   0 0 ROW ;
+: ACCESS ( ^u8 n -- n ) access ;
 
 \ The mode is unused: Windows ignores a directory's read-only attribute.
 : MKDIR ( ^u8 n -- n ) drop {: path:^ :}
    path WIDE-A >WIDE {: bad :}
    bad 0<> if -1 bad ROW exit then
-   WIDE-A 0 CREATE-DIRECTORY 0<> OUTCOME ROW ;
+   WIDE-A 0 CREATE-DIRECTORY 0<> if 0 0 else FFI:ERRNO WIDE-A PATH-FAILED then
+   ROW ;
 
 \ FSTAT leaves the stat64 layout, so these read it.
 : LIBC-MODE@ ( ^u8 -- n ) FS-ABI:STAT-MODE-OFF + LE:U16@ ;
@@ -1145,10 +1147,6 @@ $20 constant SYNC-NONALERT              \ FILE_SYNCHRONOUS_IO_NONALERT
 \ ERROR_ACCESS_DENIED.
 $C00000BA constant IS-DIRECTORY
 
-\ The units before the NUL of the UTF-16 at p.
-: WIDE-LEN ( ^u8 -- n ) {: p:^ :}
-   0 begin p over 2 * + LE:U16@ 0<> while 1+ repeat ;
-
 \ The name as UTF-16 in WIDE-B, empty for ".", which names the directory
 \ itself: 0 or the errno.
 : UNDER-NAME ( ^u8 -- n ) {: name:^ :}
@@ -1197,8 +1195,11 @@ public
 \ fstatat(2) into the stat64 layout, which the LIBC- readers read; the link
 \ itself under AT-NOFOLLOW.
 : STAT-AT ( n ^u8 ^u8 n -- n ) {: dir name:^ buf:^ flags :}
-   flags AT-NOFOLLOW and 0<> if OPEN-REPARSE else 0 then {: extra :}
-   dir AT-CWD = if name buf extra STAT-PATH LIBC exit then
+   flags AT-NOFOLLOW and 0<> {: nofollow :}
+   dir AT-CWD = if
+      name buf nofollow if lstat64 else stat64 then
+      data-base FS-ABI:ERRNO-OFF + @ LIBC exit then
+   nofollow if OPEN-REPARSE else 0 then {: extra :}
    dir name FILE-READ-ATTRIBUTES 0 NT-OPEN extra OPEN-UNDER {: h e :}
    e 0<> if -1 e LIBC exit then
    h buf STAT-CLOSE LIBC ;
@@ -1297,7 +1298,7 @@ $10000 constant DELETE-ACCESS
    WIDE-A DELETE-ACCESS FILE-READ-ATTRIBUTES or SHARE-ALL 0 OPEN-EXISTING
    name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
    0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
+   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
    h 0 ;
 
 \ unlinkat's check of the entry h holds: EISDIR for a directory without
@@ -1391,9 +1392,10 @@ $42 constant RENAME-FLAGS
    h win RECORD RECORD-BYTES SET-FILE-INFO 0<> if 0 exit then
    FFI:ERRNO ;
 
-\ A Win32 error as an outcome: 0 0, or -1 and its errno.
-: CODE-OUTCOME ( n -- n n ) {: code :}
+\ A rename's Win32 error under to as an outcome: 0 0, or -1 and its errno.
+: CODE-OUTCOME ( n n -- n n ) {: code to :}
    code 0= if 0 0 exit then
+   to AT-CWD = if code WIDE-B PATH-FAILED exit then
    -1 code WIN>ERRNO ;
 
 \ h's entry renamed to dst under to; replace is REPLACE or 0.
@@ -1401,9 +1403,9 @@ $42 constant RENAME-FLAGS
    to dst replace RENAME-FLAGS or RECORD! {: bad :}
    bad 0<> if -1 bad exit then
    h RENAME-EX-INFO RENAME-EX-CLASS RENAME-SET {: code :}
-   code NO-EX? 0= if code CODE-OUTCOME exit then
+   code NO-EX? 0= if code to CODE-OUTCOME exit then
    replace RECORD LE:U64!
-   h RENAME-INFO RENAME-CLASS RENAME-SET CODE-OUTCOME ;
+   h RENAME-INFO RENAME-CLASS RENAME-SET to CODE-OUTCOME ;
 
 \ renameat(2) by the source's handle; replace is REPLACE or 0.
 : RENAME-ENTRY ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ replace :}
@@ -1575,62 +1577,30 @@ public
    old WIDE-A >WIDE {: bad :}
    bad 0= if new WIDE-B >WIDE else bad then {: e :}
    e 0<> if -1 e LIBC exit then
-   WIDE-B WIDE-A 0 HARD-LINK 0<> OUTCOME LIBC ;
+   WIDE-B WIDE-A 0 HARD-LINK 0<> if 0 exit then
+   FFI:ERRNO {: code :}
+   \ CreateHardLinkW answers ERROR_INVALID_PARAMETER for a new name under a file.
+   code ERROR-INVALID-PARAMETER = if
+      WIDE-B ANCESTOR-ERRNO ENOTDIR = if -1 ENOTDIR LIBC exit then
+   then
+   \ The old path is the one that fails unless it exists.
+   code WIDE-A FILE-ATTRS -1 = if WIDE-A else WIDE-B then PATH-FAILED LIBC ;
 
 \ FCHMOD's rule on the file the path names, its links followed.
 : CHMOD ( ^u8 n -- n ) {: path:^ mode :}
    path WIDE-A >WIDE {: bad :}
    bad 0<> if -1 bad ROW exit then
    0 ATTR-HANDLE {: h :}
-   h INVALID-HANDLE = if FAILED ROW exit then
+   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED ROW exit then
    h mode HANDLE-MODE
    h CLOSE-HANDLE drop  ROW ;
 
 private
-\ The final path of the file path names, links followed, as UTF-16 in WIDE-A:
-\ its units and 0, or -1 and the errno; WIDE-UNITS or more when it is short.
-: FINAL-WIDE ( ^u8 -- n n ) {: path:^ :}
-   path WIDE-A >WIDE {: bad :}
-   bad 0<> if -1 bad exit then
-   0 ATTR-HANDLE {: h :}
-   h INVALID-HANDLE = if FAILED exit then
-   h WIDE-A WIDE-UNITS 0 FINAL-PATH {: len :}
-   len 0= if FAILED else len 0 then
-   h CLOSE-HANDLE drop ;
-
-: UNIT@ ( n -- n ) 2 * WIDE-A + LE:U16@ ;
-
-\ Whether WIDE-A's units from at spell the ASCII text. Its NUL ends a match,
-\ so no unit past it is read.
-: SPELLS? ( str n -- bool ) {: text:str at :}
-   text STR:LEN 0 ?do
-      text STR:DATA i + c@ at i + UNIT@ <> if false unloop exit then
-   loop true ;
-
-\ The unit the DOS path starts at in WIDE-A: past \\?\; for \\?\UNC\, its C,
-\ made \ so the path reads \\server\share.
-: DOS-START ( -- n )
-   s" \\?\" 0 SPELLS? 0= if 0 exit then
-   s" UNC\" 4 SPELLS? 0= if 4 exit then
-   [char] \ WIDE-A 12 + LE:U16!  6 ;
-
 : SLASHES ( ^u8 n -- ) {: p:^ len :}
    len 0 ?do p i + c@ [char] \ = if [char] / p i + c! then loop ;
 
 public
-\ realpath(3) into dst, as NUL-terminated WTF-8 with / separators: the
-\ length, -2 when it does not fit, or -1 with the cause in ERRNO.
-: REALPATH ( ^u8 SPAN:span<u8> -- n ) SPAN:$ {: path:^ dst:str :}
-   path FINAL-WIDE {: len e :}
-   e 0<> if -1 e LIBC exit then
-   len WIDE-UNITS >= if -2 exit then
-   DOS-START {: at :}
-   WIDE-A at 2 * + len at -
-   dst STR:DATA dst STR:LEN 1- WIDE> {: n :}
-   n 0 < if -2 exit then
-   dst STR:DATA n SLASHES
-   0 dst STR:DATA n + c!
-   n ;
+: REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
 
 \ GetTempPathW's directory into dst as WTF-8 with / separators, no NUL: the
 \ length, -2 when it does not fit, or -1 with the cause in ERRNO.

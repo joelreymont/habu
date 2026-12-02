@@ -31,6 +31,7 @@ $3D constant EQUALS-BYTE
 \ FILETIME counts 100 ns ticks from 1601; 1970 is this many seconds later.
 10000000 constant TICKS-PER-S
 11644473600 constant S-1601-TO-1970
+3 constant ERROR-PATH-NOT-FOUND
 109 constant ERROR-BROKEN-PIPE
 \ ReadFile counts in a DWORD; a longer request reads at most this, as Linux's
 \ read caps a request near 2^31.
@@ -327,6 +328,10 @@ PF-BYTES 1- STACK-PAGE / constant PF-PAGES
 variable WIN-ERRNO-CELL
 : WIN-ERRNO-LBL ( -- label ) WIN-ERRNO-CELL @ >LABEL ;
 
+\ (WIN-PATH-ERRNO), which SYSCALLS, makes and PATH-ERRNO-HELPER, emits.
+variable PATH-ERRNO-CELL
+: PATH-ERRNO-LBL ( -- label ) PATH-ERRNO-CELL @ >LABEL ;
+
 \ rcx = errno when eax holds code.
 : ERRNO-OF, ( n n -- ) {: code:n errno:n :}
    R11 errno IMM32,
@@ -372,6 +377,58 @@ variable WIN-ERRNO-CELL
    loop
    RSP PF-BYTES PF-PAGES STACK-PAGE * - >IMM32 ASM-SINK ENC-SUB-RI32
    R10 RSP ASM-SINK ENC-MOV-RR ;
+
+\ rdi = the address of the NUL unit that ends PF-WIDE's path. Clobbers rcx.
+: WIDE-END, ( -- )
+   X64CODE:LBL X64CODE:LBL {: scan:label done:label :}
+   RDI R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   scan X64CODE:LBL,
+   RCX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8  scan JMP,
+   done X64CODE:LBL, ;
+
+\ rdi steps back to the separator before it in PF-WIDE, which becomes NUL; at
+\ the path's start it jumps to the label. Clobbers rcx.
+: CUT-PARENT, ( label -- ) {: none:label :}
+   X64CODE:LBL X64CODE:LBL {: back:label cut:label :}
+   back X64CODE:LBL,
+   RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   RDI RCX ASM-SINK ENC-CMP-RR  C-BE none JCC,
+   RDI 2 >IMM8 ASM-SINK ENC-SUB-RI8
+   RCX RDI MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   RCX [char] / >IMM8 ASM-SINK ENC-CMP-RI8  C-E cut JCC,
+   RCX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-NE back JCC,
+   cut X64CODE:LBL,
+   RCX ZERO-REG,  1 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR ;
+
+\ (WIN-PATH-ERRNO): rax as (WIN-ERRNO), but ERROR-PATH-NOT-FOUND answers ENOTDIR
+\ when PF-WIDE's deepest existing ancestor is no directory. Cuts PF-WIDE.
+: PATH-ERRNO-HELPER, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: up:label missing:label out:label end:label :}
+   s" (WIN-PATH-ERRNO)" PATH-ERRNO-LBL LABEL>N end LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
+   PATH-ERRNO-LBL X64CODE:LBL,
+   s" GetLastError" 0 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX ERROR-PATH-NOT-FOUND >IMM8 ASM-SINK ENC-CMP-RI8
+   C-NE WIN-ERRNO-LBL JCC,
+   RDI ASM-SINK ENC-PUSH  WIDE-END,
+   up X64CODE:LBL,
+   missing CUT-PARENT,
+   RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   s" GetFileAttributesW" 1 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RCX $FFFFFFFF IMM32,
+   RAX RCX ASM-SINK ENC-CMP-RR  C-E up JCC,
+   RAX ATTR-DIRECTORY >IMM32 ASM-SINK ENC-TEST-RI32  C-NE missing JCC,
+   RAX ENOTDIR negate >IMM32 ASM-SINK ENC-MOV-RI32  out JMP,
+   missing X64CODE:LBL,
+   RAX ENOENT negate >IMM32 ASM-SINK ENC-MOV-RI32
+   out X64CODE:LBL,
+   RDI ASM-SINK ENC-POP  X64CODE:RET,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 : PATH-FRAME-CLOSE, ( -- )  RSP PF-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
@@ -426,12 +483,37 @@ variable WIN-ERRNO-CELL
    RCX ZERO-REG,  RCX UNIT!,  RCX ASM-SINK ENC-POP ;
 
 \ rax = CreateFileW of the path at PF-WIDE for the access, sharing everything,
-\ an existing file, with the flags.
-: OPEN-WIDE, ( n n -- ) {: access:n flags:n :}
-   0 PUSH-IMM,  flags PUSH-IMM,  OPEN-EXISTING PUSH-IMM,  0 PUSH-IMM,
+\ an existing file, with the flags in r9.
+: OPEN-FLAGGED, ( n -- ) {: access:n :}
+   0 PUSH-IMM,  R9 ASM-SINK ENC-PUSH  OPEN-EXISTING PUSH-IMM,  0 PUSH-IMM,
    SHARE-ALL PUSH-IMM,  access PUSH-IMM,
    RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
    s" CreateFileW" 7 WIN-CALL, ;
+
+: OPEN-WIDE, ( n n -- ) {: access:n flags:n :}
+   R9 flags IMM32,  access OPEN-FLAGGED, ;
+
+\ r9 = flags or extra, but flags alone when r8 to rsi is `.` or a drive such as
+\ `C:`: their working directory's path may end in a link. Clobbers rax and rcx.
+: CWD-FLAGS, ( n n -- ) {: flags:n extra:n :}
+   R9 flags extra or IMM32,
+   extra 0= if exit then
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: drive:label cwd:label done:label :}
+   RCX RSI ASM-SINK ENC-MOV-RR  RCX R8 ASM-SINK ENC-SUB-RR
+   RAX R8 MEM-AT ASM-SINK ENC-MOVZX-8-RM
+   RCX 1 >IMM8 ASM-SINK ENC-CMP-RI8  C-NE drive JCC,
+   RAX [char] . >IMM8 ASM-SINK ENC-CMP-RI8  C-E cwd JCC,
+   done JMP,
+   drive X64CODE:LBL,
+   RCX 2 >IMM8 ASM-SINK ENC-CMP-RI8  C-NE done JCC,
+   RCX R8 1 MEM-OFF ASM-SINK ENC-MOVZX-8-RM
+   RCX [char] : >IMM8 ASM-SINK ENC-CMP-RI8  C-NE done JCC,
+   RAX $20 >IMM8 ASM-SINK ENC-OR-RI8
+   RAX [char] a >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX [char] z [char] a - >IMM8 ASM-SINK ENC-CMP-RI8  C-A done JCC,
+   cwd X64CODE:LBL,
+   R9 flags IMM32,
+   done X64CODE:LBL, ;
 
 \ Jumps to the label when rax is INVALID_HANDLE_VALUE.
 : ?INVALID, ( label -- ) {: to:label :}
@@ -453,7 +535,7 @@ variable WIN-ERRNO-CELL
    done WIDE-PATH,
    GENERIC-READ BACKUP-SEMANTICS OPEN-WIDE,
    RAX -1 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE done JCC,
-   WIN-ERRNO-LBL CALL,
+   PATH-ERRNO-LBL CALL,
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
 
@@ -483,8 +565,16 @@ variable WIN-ERRNO-CELL
    R9 1 IMM32,
    done X64CODE:LBL, ;
 
+\ Jumps to the label when r9 marks the path TRAILING, read and the attributes
+\ in r lack ATTR-DIRECTORY: POSIX answers ENOTDIR there, Windows a file's mode.
+: ?NOTDIR, ( r64 label -- ) {: attrs:r64 to:label :}
+   X64CODE:LBL {: done:label :}
+   attrs ATTR-DIRECTORY >IMM32 ASM-SINK ENC-TEST-RI32  C-NE done JCC,
+   R9 R9 ASM-SINK ENC-TEST-RR  C-NE to JCC,
+   done X64CODE:LBL, ;
+
 \ ( path mode -- 0|-1 ) W_OK fails EACCES for a read-only file; Windows has no
-\ execute bit. A path TRAILING, marks fails ENOTDIR unless it names a directory.
+\ execute bit.
 : ACCESS-ROW ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: failed:label notdir:label ok:label done:label :}
@@ -498,8 +588,8 @@ variable WIN-ERRNO-CELL
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RCX $FFFFFFFF IMM32,
    RAX RCX ASM-SINK ENC-CMP-RR  C-E failed JCC,
+   RAX notdir ?NOTDIR,
    RAX ATTR-DIRECTORY >IMM32 ASM-SINK ENC-TEST-RI32  C-NE ok JCC,
-   R9 R9 ASM-SINK ENC-TEST-RR  C-NE notdir JCC,
    RDX W-OK >IMM32 ASM-SINK ENC-TEST-RI32  C-E ok JCC,
    RAX ATTR-READONLY >IMM32 ASM-SINK ENC-TEST-RI32  C-E ok JCC,
    RAX EACCES negate >IMM32 ASM-SINK ENC-MOV-RI32  done JMP,
@@ -508,7 +598,7 @@ variable WIN-ERRNO-CELL
    ok X64CODE:LBL,
    RAX ZERO-REG,  done JMP,
    failed X64CODE:LBL,
-   WIN-ERRNO-LBL CALL,
+   PATH-ERRNO-LBL CALL,
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
 
@@ -563,19 +653,23 @@ variable WIN-ERRNO-CELL
 \ ( path buf -- 0|-1 ) The stat64 layout of the file opened for its attributes
 \ with the extra CreateFileW flags; OPEN-REPARSE stats a link itself.
 : STAT-ROW ( n -- ) {: extra:n :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-   {: tagged:label held:label failed:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: tagged:label notdir:label held:label failed:label done:label :}
    RDX POP,  RSI POP,
    PATH-FRAME-OPEN,
+   R8 RSI ASM-SINK ENC-MOV-RR
    done WIDE-PATH,
-   READ-ATTRIBUTES BACKUP-SEMANTICS extra or OPEN-WIDE,
+   BACKUP-SEMANTICS extra CWD-FLAGS,
+   READ-ATTRIBUTES OPEN-FLAGGED,
    failed ?INVALID,
    RAX R10 PF-HANDLE MEM-OFF ASM-SINK ENC-MOV-MR
    RCX R10 PF-INFO MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
    RAX ASM-SINK ENC-PUSH
    s" GetFileInformationByHandle" 2 WIN-CALL,
    held ?FALSE,
+   TRAILING,
    8 >R32 R10 PF-INFO MEM-OFF ASM-SINK ENC-MOV32-RM
+   R8 notdir ?NOTDIR,
    R8 ATTR-REPARSE >IMM32 ASM-SINK ENC-TEST-RI32  C-E tagged JCC,
    8 PUSH-IMM,
    RCX R10 PF-TAG MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
@@ -588,10 +682,12 @@ variable WIN-ERRNO-CELL
    STAT-FILL,
    RAX ZERO-REG,
    CLOSE-HELD,  done JMP,
+   notdir X64CODE:LBL,
+   RAX ENOTDIR negate >IMM32 ASM-SINK ENC-MOV-RI32  CLOSE-HELD,  done JMP,
    held X64CODE:LBL,
    WIN-ERRNO-LBL CALL,  CLOSE-HELD,  done JMP,
    failed X64CODE:LBL,
-   WIN-ERRNO-LBL CALL,
+   PATH-ERRNO-LBL CALL,
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
 
@@ -669,7 +765,7 @@ $005C0043004E0055 constant UNC-UNITS
    held X64CODE:LBL,
    WIN-ERRNO-LBL CALL,  CLOSE-HELD,  fail JMP,
    failed X64CODE:LBL,
-   WIN-ERRNO-LBL CALL,
+   PATH-ERRNO-LBL CALL,
    fail X64CODE:LBL,
    RCX RAX ASM-SINK ENC-MOV-RR  RCX ASM-SINK ENC-NEG
    RCX DATA-REG FS-ABI:ERRNO-OFF MEM-OFF ASM-SINK ENC-MOV-MR
@@ -682,7 +778,7 @@ public
 \ The seam answers these rows, FFI,'s and TASK,'s alone: a reached call to any
 \ other row is the link's E-LINK-FOREIGN-WORD.
 : SYSCALLS, ( -- )
-   X64CODE:LBL WIN-ERRNO-CELL !
+   X64CODE:LBL WIN-ERRNO-CELL !  X64CODE:LBL PATH-ERRNO-CELL !
    s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
@@ -698,7 +794,7 @@ public
    s" stat64" [: 0 STAT-ROW ;] PRIM
    s" lstat64" [: OPEN-REPARSE STAT-ROW ;] PRIM
    s" realpath" [: REALPATH-ROW ;] PRIM
-   WIN-ERRNO-HELPER, ;
+   WIN-ERRNO-HELPER,  PATH-ERRNO-HELPER, ;
 
 private
 
