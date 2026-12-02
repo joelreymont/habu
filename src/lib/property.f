@@ -24,8 +24,8 @@
 \ CHECK catches every throw of the property and returns in PLAIN.
 \
 \ Reduction: BEST starts as the failing case's tape. Three passes repeat until
-\ a round changes nothing: elements drops, from each mark, the draws up to
-\ each later mark and then to the end, marks from the tape's end to its
+\ a round changes nothing: elements drops, from each mark, runs of 1, 2, 4,
+\ ... elements and the run to the end, marks from the tape's end to its
 \ start; delete drops each run of k draws, k from the largest power of two
 \ that fits down to 1, from the tape's end to its start; lower tries each
 \ draw at rank zero, else halves its rank toward the lowest that still
@@ -40,8 +40,9 @@
 \ A generator fed zeros ends and yields its simplest value: a repeat stops on
 \ a zero draw, and a list draws MORE? before each element
 \ (`begin 24 PROP:MORE? while ... repeat`). In the reported case, deleting
-\ any element whole, or any run of adjacent elements, however many draws
-\ each takes, makes the case pass or draw no smaller tape. A list whose
+\ from any element's start 1, 2, 4, ... whole elements, however many draws
+\ each takes, or all draws to the tape's end, makes the case pass or draw no
+\ smaller tape. A list whose
 \ length is drawn first reduces from its tail and by value. A draw that says
 \ where in what earlier draws built (a cut, an index, a count), or a part
 \ named by its position, changes meaning when an earlier part is deleted, so
@@ -114,6 +115,8 @@ TYPED-VARIABLE BEST-VEC ^VEC:vector<draw>
 TYPED-VARIABLE TRY-VEC ^VEC:vector<draw>
 TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
 TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
+TYPED-VARIABLE HELD-VEC ^VEC:vector<u8>
+variable HELD-CODE
 
 : TAPE ( ^^VEC:vector<draw> -- ^VEC:vector<draw> )
    {: cell:^ :}
@@ -131,6 +134,7 @@ TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 
 : NOTED ( -- ^VEC:vector<u8> ) NOTE-VEC TEXT ;
 : REASON ( -- ^VEC:vector<u8> ) REASON-VEC TEXT ;
+: HELD ( -- ^VEC:vector<u8> ) HELD-VEC TEXT ;
 
 : COPY-DRAW ( ^draw ^draw -- )
    {: from:^ to:^ :}
@@ -392,10 +396,20 @@ private
    code 0<> if drop true exit then
    0= ;
 
+\ Keeps the code and reason of the run that drew BEST: a property that keeps
+\ state between runs may pass when BEST is replayed.
+: HOLD ( -- )
+   CODE @ HELD-CODE !
+   HELD 0 VEC:RESIZE  REASON VEC:BYTES HELD VEC:APPEND ;
+
+: UNHOLD ( -- )
+   HELD-CODE @ CODE !
+   REASON 0 VEC:RESIZE  HELD VEC:BYTES REASON VEC:APPEND ;
+
 : ACCEPT? ( [ -- bool ] -- bool )
    {: p :}
    p FAILS? if SEEN BEST SMALLER? else false then
-   dup if SEEN BEST COPY  true CHANGED ! then ;
+   dup if SEEN BEST COPY  HOLD  true CHANGED ! then ;
 
 \ TRY becomes BEST without the n draws from n.
 : WITHOUT ( n n -- )
@@ -423,21 +437,26 @@ private
    {: at:n :}
    at BEST VEC:COUNT < if BEST at VEC:AT DRAW-MARK @ else false then ;
 
-\ The first element start in BEST after n, else BEST's count; past it, n 1+.
-: NEXT-END ( n -- n )
-   {: at:n :}
-   at BEST VEC:COUNT >= if at 1+ exit then
-   BEST VEC:COUNT at 1+ ?do i MARKED? if i unloop exit then loop
-   BEST VEC:COUNT ;
+\ The kth element start in BEST after n, else BEST's count.
+: SPAN-END ( n n -- n )
+   {: at:n k:n :}
+   k BEST VEC:COUNT at 1+ ?do
+      i MARKED? if 1- dup 0= if drop i unloop exit then then
+   loop drop BEST VEC:COUNT ;
 
-\ Deletes from the element start n up to each later start, then to the end;
-\ after a deletion holds, from n again.
+\ After a failed deletion of k elements, 2k, or 0 once it reached the end.
+: WIDER ( n n -- n )
+   {: k:n end:n :}
+   end BEST VEC:COUNT < if k 2 * else 0 then ;
+
+\ The element pass from start n; after a deletion holds, from n again.
 : DROP-FROM ( [ -- bool ] n -- )
    {: p at:n :}
-   at NEXT-END
-   begin dup BEST VEC:COUNT <=  at MARKED? and while
-      at over at - WITHOUT
-      p ACCEPT? if drop at then NEXT-END
+   1 begin dup 0 >  at MARKED? and while
+      {: k:n :}
+      at k SPAN-END {: end:n :}
+      at end at - WITHOUT
+      p ACCEPT? if 1 else k end WIDER then
    repeat drop ;
 
 : ELEMENT-PASS ( [ -- bool ] -- )
@@ -474,15 +493,16 @@ private
       i BEST VEC:COUNT < if p i LOWER then
    loop ;
 
-: REDUCE ( [ -- bool ] -- )
+\ Whether BEST failed again on its last replay.
+: REDUCE ( [ -- bool ] -- bool )
    {: p :}
-   SEEN BEST COPY
+   SEEN BEST COPY  HOLD
    REPLAYING MODE !
    begin
       false CHANGED !
       p ELEMENT-PASS  p DELETE-PASS  p LOWER-PASS
    CHANGED @ 0= until
-   BEST TRY COPY  p FAILS? drop ;
+   BEST TRY COPY  p FAILS?  dup 0= if UNHOLD then ;
 
 \ How the reported case ended: FAIL's reason, or another throw's code.
 : ENDED ( n -- )
@@ -494,15 +514,20 @@ private
    s" prop:   threw " type code FMT:.INT space
    code ERROR:NAME$ type cr ;
 
+: STATEFUL ( -- )
+   s" prop:   the reduced case passed on replay: the property keeps"
+   type s"  state between runs" type cr ;
+
 \ The seed is the LCG's state when the failing case began, so a CHECK from it
 \ fails at case 1.
-: REPORT ( n n n -- )
-   {: seed:n at:n count:n :}
+: REPORT ( n n n bool -- )
+   {: seed:n at:n count:n held:bool :}
    s" prop: case " type at 1+ FMT:.INT s"  of " type count FMT:.INT
    s"  failed, seed " type seed FMT:.INT
    s" ; its smallest failing form:" type cr
    NOTED VEC:COUNT 0 > if s" prop:   " type NOTED VEC:BYTES type cr then
    CODE @ ENDED
+   held 0= if STATEFUL then
    s" prop:   rerun: seed " type seed FMT:.INT cr ;
 
 public
@@ -518,8 +543,7 @@ public
       DRAWING MODE !
       PROP-SEED @ {: seed:n :}
       p FAILS? if
-         p REDUCE
-         seed i count REPORT
+         seed i count  p REDUCE  REPORT
          drop false leave
       then
    loop
