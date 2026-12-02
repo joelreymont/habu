@@ -619,8 +619,8 @@ STRUCTURE keyed DERIVE addr
    plan query COMBINES? if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
-\ COMBINED of SCANNED's counts of r's branches b, built in a region; else
-\ the groups EACH-GROUPED answers from that region.
+\ COMBINED of SCANNED's counts of r's branches b, built in a region with
+\ `rows` F shared; else the groups EACH-GROUPED answers from that region.
 : SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan query PER-BRANCH
@@ -629,7 +629,7 @@ STRUCTURE keyed DERIVE addr
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    b BRANCHES-ITEM @ NULL-PTR = if b
-   else ts TEXTS-AL @ plan b ts BRANCHES-OF NULL-PTR NEW-BRANCHES then
+   else ts TEXTS-AL @ plan b ts true BRANCHES-OF NULL-PTR NEW-BRANCHES then
    {: given:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan query r given ts SCANNED {: ks:^ :}

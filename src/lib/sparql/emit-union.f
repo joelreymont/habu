@@ -189,13 +189,25 @@ private
    plan x SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
    plan y SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:< ;
 
-\ Whether record x comes before y by `rows` F, then ascending.
+: FROM< ( ^plan n n -- bool )
+   {: plan x:n y:n :}
+   plan x SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
+   plan y SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:< ;
+
+\ Whether record x comes before y by `rows` F, then `from`, then ascending;
+\ one origin's records share both texts, so they are not compared.
 : RECORD< ( ^plan n n -- bool )
    {: plan x:n y:n :}
-   plan x y ROWS< plan y x ROWS< 0= x y < and or ;
+   plan x SOURCE@ SOURCE-ORIGIN @ plan y SOURCE@ SOURCE-ORIGIN @ =
+   if x y < exit then
+   plan x y ROWS< if true exit then
+   plan y x ROWS< if false exit then
+   plan x y FROM< if true exit then
+   plan y x FROM< if false exit then
+   x y < ;
 
-\ The item's live records by their `rows` F, then ascending, in the work
-\ arena; a folded item's Fs differ, so each F is one run.
+\ The item's live records by their `rows` F, then `from`, then ascending,
+\ in the work arena; a folded item's Fs differ, so each F is one run.
 : ROW-RECORDS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
    plan it LIVE-RECORDS {: recs:^ :}
@@ -258,19 +270,44 @@ private
       x ITEM-JOINED @
    repeat drop {: more:n :} rs more ;
 
-\ The item's branches in tx.
-: BRANCHES ( ^plan ^item ^texts -- ^VEC:vector<relation> )
-   {: plan it:^ tx:^ :}
+\ The origin of record k of recs.
+: RECORD-ORIGIN ( ^plan ^VEC:vector<n> n -- ^origin )
+   {: plan recs:^ k:n :} plan recs k VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ;
+
+\ Whether rows, ROW-RECORDS's or NULL-PTR for none, holds a record that
+\ gives record k of recs's `rows` F under another `from`.
+: ROWS-SHARED? ( ^plan ^VEC:vector<n> n ^VEC:vector<n> -- bool )
+   {: plan recs:^ k:n rows:^ :}
+   rows NULL-PTR = if false exit then
+   plan recs k RECORD-ORIGIN {: o:^ :}
+   o ORIGIN-ROWS @ {: f:str :} o ORIGIN-FROM @ {: g:str :}
+   f STR:LEN 0= if false exit then
+   0 rows VEC:COUNT
+   [: plan rows rot RECORD-ORIGIN ORIGIN-ROWS @ f STR:< ;]
+   SORT:PARTITION-POINT {: lo:n :}
+   lo rows VEC:COUNT
+   [: plan rows rot RECORD-ORIGIN ORIGIN-ROWS @ f swap STR:< 0= ;]
+   SORT:PARTITION-POINT {: hi:n :}
+   \ By F, then `from`: another `from`'s records lie at an end of F's.
+   plan rows lo RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0=
+   plan rows hi 1- RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0= or ;
+
+\ The item's branches in tx; where share holds, a run whose `rows` F
+\ ROWS-SHARED? holds reads F, so a scan of F may count it with others.
+: BRANCHES ( ^plan ^item ^texts bool -- ^VEC:vector<relation> )
+   {: plan it:^ tx:^ share:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
+   share if plan it ROW-RECORDS else NULL-PTR then {: rows:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
    branches plan it ORIGIN-COUNT VEC:RESERVE
    plan tx [:
       0 begin dup recs VEC:COUNT < while
          dup plan recs rot RUN-STOP tuck
-         plan it recs rs branches VEC:PUSH false more false RUN-BRANCH
+         over plan recs rot rows ROWS-SHARED? >r
+         plan it recs rs branches VEC:PUSH r> more false RUN-BRANCH
       repeat drop ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
@@ -592,13 +629,13 @@ STRUCTURE from-run DERIVE addr
    bs LEN 0 ?do plan bs i VEC:AT RECURSE loop
    plan b WRITE-UNION ;
 
-\ b's branches: a source union item's built into tx, where b has one, else
-\ the kept ones; the item's branches are read, so it is no rows union.
-: BRANCHES-OF ( ^plan ^branches ^texts -- ^VEC:vector<relation> )
-   {: plan b:^ tx:^ :}
+\ b's branches: where b has a source union item, its branches built into
+\ tx, reading `rows` F as BRANCHES says where share holds; else the kept ones.
+: BRANCHES-OF ( ^plan ^branches ^texts bool -- ^VEC:vector<relation> )
+   {: plan b:^ tx:^ share:bool :}
    b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR = if b BRANCHES-KEPT @ exit then
-   plan u tx BRANCHES ;
+   plan u tx share BRANCHES ;
 
 \ Runs q on each of b's branches, an item's by one ANY-BRANCH pass as no rows
 \ union, until q answers true; q's number is 0 for the first branch.

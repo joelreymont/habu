@@ -500,7 +500,7 @@ private
    else NULL-PTR then {: rg:^ :}
    rg NULL-PTR <> if rg REGION-ALLOCATOR NEW-TRANSIENT else NULL-PTR then
    {: ts:^ :}
-   plan b ts BRANCHES-OF {: bs:^ :}
+   plan b ts false BRANCHES-OF {: bs:^ :}
    plan it r SHARES-ALWAYS? if
       plan it r bs name arms nums +GROUPED-ARMS
    else

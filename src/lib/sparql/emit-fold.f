@@ -484,7 +484,8 @@ private
    then
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
-   plan it rg REGION-ALLOCATOR NEW-TRANSIENT BRANCHES {: bs:^ :}
+   plan it rg REGION-ALLOCATOR NEW-TRANSIENT false BRANCHES
+   {: bs:^ :}
    plan it bs r DISTRIBUTE
    rg END-REGION ;
 

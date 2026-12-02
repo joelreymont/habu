@@ -1014,6 +1014,39 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
    text s" FILTER (WHERE " STR:COUNT-SUB 0 T<> ;
 
+\ Sources of t.a and t.b, of predicates urn:a and urn:b, both with `rows`
+\ F t.r, each its own c.
+: SHARED-ROWS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ A count over sources of two FROM items and one `rows` F scans F once,
+\ each source's count filtered by its c.
+: TEST-SHARED-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" shared rows scan" T-LABEL
+   SHARED-ROWS-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
+   HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" t.r AS u WHERE (u.c1) OR (u.c2) HAVING" STR:COUNT-SUB 1 T=
+   text s" t.r AS u" STR:COUNT-SUB 1 T= ;
+
+\ Sources of t.a, of predicates urn:a and urn:b, both with `rows` F t.r.
+: ONE-FROM-ROWS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ A count over sources of one FROM item and one `rows` F scans the FROM
+\ item once: no other FROM item gives F, so reading F saves no read.
+: TEST-ONE-FROM-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" one from rows scan" T-LABEL
+   ONE-FROM-ROWS-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
+   HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" t.a AS u" STR:COUNT-SUB 1 T=
+   text s" t.r" STR:COUNT-SUB 0 T= ;
+
 \ Keys read from one column under shapes of two roots never share a scan.
 : TEST-ROOT-SCANS ( ^scoped ^VEC:vector<u8> -- )
    {: store:^ sql:^ :}
@@ -1183,6 +1216,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    keys names ends HEAVY-NAMES
    [: TEST-NAME-ORDER ;] ARENA:WITH
    store sql TEST-ONE-SCAN
+   arena sql TEST-SHARED-ROWS
+   arena sql TEST-ONE-FROM-ROWS
    store sql TEST-ROOT-SCANS
    store sql TEST-CONSTANT-SCANS
    store sql TEST-GRAPH-SCANS

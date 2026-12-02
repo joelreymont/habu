@@ -235,7 +235,7 @@ STRUCTURE leaf DERIVE addr
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         plan r RELATION-BRANCHES @ tx BRANCHES-OF
+         plan r RELATION-BRANCHES @ tx true BRANCHES-OF
          {: bs:^ :} plan flat r bs +CARRIED
       else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
    loop flat ;
