@@ -1331,10 +1331,10 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   quotation's own row (`[ -- t ]`) is one cell; moving, dropping or running
   the quotation leaves a `^t` in its rows stored. A body that fetches, stores
   or steps through the pointer, one a quotation yields included, or hands the
-  var to a word whose var stands for one cell (a primitive other than `-`,
-  the pointer comparisons, `PTR>N`, `byte-view`, `>span`, `span>` and
-  `ptr-field`, a `defer`, the word's own `RECURSE`), makes it one cell again,
-  and a record is rejected at the call (`E-MISMATCH`). A var a
+  var to a word whose var stands for one cell (a
+  primitive other than a distance, a pointer comparison or `PTR>N`, a
+  `defer`, the word's own `RECURSE`), makes it one cell again, and a record
+  is rejected at the call (`E-MISMATCH`). A var a
   checked `:` definition's effect names only on the stack, and whose body only
   moves it (stack words, locals, calls of words that only move
   theirs), takes a one-cell enum, sum or structure too; handing it to any other

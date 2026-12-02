@@ -390,16 +390,6 @@ private
    s" and of a pointer to an open family is still rejected" T-LABEL
    s" BPA-OBV ( ^option<a> -- ^u8 ) BYTE-VIEW" MISMATCH ;
 
-\ ptr-field reads nothing, so its base and result take any stored type; a
-\ fetch of the record through it is still rejected.
-: CASE-RECORD-PTR-FIELD ( -- )
-   s" ptr-field yields a pointer to a pointer to a record" T-LABEL
-   s" BPA-RPF ( ^n -- ^^bpa-rec ) 2 ptr-field" CERTIFIES
-   s" and takes a pointer to a record as its base" T-LABEL
-   s" BPA-RPB ( ^bpa-rec -- ^^n ) 1 ptr-field" CERTIFIES
-   s" a fetch of the record through it is still rejected" T-LABEL
-   s" BPA-RPG ( ^n -- bpa-rec ) 2 ptr-field @ @" MISMATCH ;
-
 \ A base row matches only a base address's own pointee. An operand still being
 \ inferred -- a quotation's input, a signature-less word's input -- is not one,
 \ so a distance against a pointer to a nominal pairs both pointees, and the
@@ -531,7 +521,6 @@ public
    CASE-ANY-POINTEE
    CASE-DECLARED-POINTEE-CLOSED
    CASE-RECORD-BYTE-VIEW
-   CASE-RECORD-PTR-FIELD
    CASE-NULL-DIST-READ
    CASE-DIST-INFERRED-OPERAND
    CASE-DIST-INFERRED-NULL
