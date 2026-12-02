@@ -383,10 +383,8 @@ private
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A ! CARRIER-BASE ! ;
 
 public
-\ The program as an ELF file for the architecture given last: the code given
-\ first maps at the first address, its GOT binds the import names given and
-\ its carrier, whose first byte loads at the second address, holds the bytes
-\ given before the architecture.
+\ The ELF file for the architecture: the code maps at the first address, the
+\ GOT binds the import names, the carrier's bytes load at the second address.
 : BUILD ( str n str n str CTARGET:arch -- img )
    ARCH !
    CARRIER!

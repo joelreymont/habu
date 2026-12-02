@@ -12,6 +12,7 @@ require src/habu/fdio.f
 require src/lib/heap.f
 require src/habu/sign-id.f
 require src/arch/x86-64/icode.f
+require src/compiler/target.f
 require src/habu/layout.f
 require src/os/linux-flags.f
 require src/lib/vector.f

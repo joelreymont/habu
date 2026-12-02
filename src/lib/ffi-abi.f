@@ -1413,12 +1413,11 @@ private
 
 : SYSV? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and ;
 : MS-X64? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? and ;
-: AAPCS64? ( -- bool ) HB-TARGET-ARM64? ;
 : APPLE-ARM64? ( -- bool ) HB-TARGET-ARM64? HB-TARGET-MACOS? and ;
 
 : INT-REGS ( -- n )
    SYSV? if X86-INT-REG-MAX exit then
-   AAPCS64? if REG-MAX exit then
+   HB-TARGET-ARM64? if REG-MAX exit then
    E-FFI-LIBRARY throw ;
 
 : RESULT-REGS ( n -- n )

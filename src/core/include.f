@@ -3144,8 +3144,7 @@ public
 
 package LOADER
 
-\ Writes the target's name as `--target` spells it: the OS, a `-` and the
-\ architecture, or the architecture alone on Wasm, which has no OS.
+\ The target's name as `--target` spells it; Wasm has no OS name.
 : SAY-TARGET ( -- )
    HB-TARGET-OS$ {: os:str :}
    os STR:LEN 0 > if os REJECTION:EMIT-STR  s" -" REJECTION:EMIT-STR then

@@ -22,9 +22,8 @@ E-PTY-IOCTL constant E-IOCTL
 E-PTY-IO constant E-IO
 E-PTY-CAPACITY constant E-CAPACITY
 
-\ The engine's open takes Darwin-spelled flags on both targets and translates
-\ them (src/os/linux-aarch64/sys.f OS-OPEN-FLAGS), so O_NOCTTY is this bit, not the raw
-\ Linux one: neither end of a pair may become a controlling terminal here.
+\ The engine's open takes Darwin-spelled flags on macOS and Linux, translating
+\ them on Linux, so O_NOCTTY is this bit, not Linux's raw one.
 $20002 constant PTY-OPEN-FLAGS          \ O_RDWR | O_NOCTTY
 $80 constant SLAVE-PATH-CAP             \ Darwin's TIOCPTYGNAME answer, NUL included
 

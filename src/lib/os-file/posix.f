@@ -2,8 +2,8 @@
 \ calls. Each word answers as its call does: a negative number on failure, the
 \ libc calls' cause in ERRNO.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
-HB-TARGET-ARM64? HB-TARGET-X86-64? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-LINUX? or
+   HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
 

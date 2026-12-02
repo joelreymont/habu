@@ -647,8 +647,8 @@ SUM-U 32 + constant HEAD-U
    name REJECTION:EMIT-STR  s"  program" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
-\ hb and a REPL program run where hb runs, so a Wasm or windows-x86-64 target
-\ builds only a program: ENGINE and REPL call this before they make anything.
+\ hb and a REPL program run where hb runs, so a Wasm or Windows target builds
+\ only a program: ENGINE and REPL call this before they make anything.
 : REJECT-PROGRAM-ONLY ( RTARGET:resolved-target -- )
    {: target:RTARGET:resolved-target :}
    target TARGET-WASM? target TARGET-WINDOWS? or if

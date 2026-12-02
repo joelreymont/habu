@@ -3,8 +3,8 @@
 \ each phase projecting the rows of its parts.
 \
 \ A row is its part (the boot phase that loads it), its target kind and its
-\ path. A target row loads only on its target, but its path is still part of
-\ the list.
+\ path. A row of an OS or architecture kind loads only on that kind's targets,
+\ but its path is still part of the list.
 package BOOT-FILES
 public
 

@@ -1,5 +1,6 @@
 \ code-dump-core.f - decode the exact live code span of a dictionary word.
 
+HB-TARGET-ARM64? HB-TARGET-X86-64? or ?TARGET
 require src/habu/boot-cells.f
 require src/habu/code-bytes.f
 require src/lib/fmt.f

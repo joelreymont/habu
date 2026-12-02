@@ -3,7 +3,7 @@
 \ Q-DISARM and Q-WAIT use the calling task's (TASK:QUEUE), Q-WAIT into a
 \ task-local event buffer. Contract: src/lib/aio.f.
 \ STORAGE CLASS. TASK-LOCAL: the event buffers, TASK:+USERS rows.
-HB-TARGET-LINUX? ?TARGET
+HB-TARGET-LINUX? HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/error.f
 require src/lib/le.f
 require src/lib/log.f

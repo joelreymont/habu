@@ -67,12 +67,12 @@ CAST: ENTRY-XT ( n -- [ -- n ] )
 
 \ Integer argument registers: eight on AAPCS64, six on SysV, four on Win64.
 : INT-REGS ( -- n )
-   HB-TARGET-WINDOWS? if 4 exit then
+   HB-TARGET-X86-64? HB-TARGET-WINDOWS? and if 4 exit then
    HB-TARGET-X86-64? if 6 else 8 then ;
 
 \ Win64 passes argument k in integer register k or xmm k, by its type, so one
 \ position counts both kinds; SysV and AAPCS64 count each kind apart.
-: POSITIONAL? ( -- bool ) HB-TARGET-WINDOWS? ;
+: POSITIONAL? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? and ;
 
 \ The marshal frame is C's register file as the engine's thunk parked it, and a
 \ pointer argument is whatever address C passed.

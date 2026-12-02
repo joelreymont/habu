@@ -11,8 +11,8 @@
 \ TASK-LOCAL: a walk's work area, a TASK:+USERS row apart from every band a
 \ caller's path may live in; a name's NUL copy, FD-LINKZ's path and
 \ TRY-STAT-AT's stat, in fs.f's band.
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
-HB-TARGET-ARM64? HB-TARGET-X86-64? or ?TARGET
+HB-TARGET-MACOS? HB-TARGET-LINUX? or
+   HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/fs.f
 require src/lib/os-file.f
 require src/lib/fs-mutate.f

@@ -7,6 +7,7 @@
 \ so a program keeps its own FIND, FREE or STEP.
 \ Every engine carries its target's full disassembler.
 
+HB-TARGET-ARM64? HB-TARGET-X86-64? or ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
 HB-TARGET-ARM64? [if] require src/arch/arm64/asm.f [then]
