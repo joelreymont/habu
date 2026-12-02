@@ -1565,15 +1565,14 @@ CAST: AS-ITEM ( n -- [ str n n -- ] )
    {: ns:str shape:n param:n :}
    ns shape param NULL-PTR 0 >str TDECL-CHILD-RUN drop ;
 
-\ Makes the stored child NAME over TYPE, as TDECL-CHILD makes a child, and
-\ answers its effect handle.
-: TDECL-STORED-CHILD ( str str -- n )
+\ Makes the stored child NAME over TYPE, as TDECL-CHILD makes a child.
+: TDECL-STORED-CHILD ( str str -- )
    {: ns:str ts:str :}
-   ns CHILD-ABI:STORED 0 ts TDECL-CHILD-RUN ;
+   ns CHILD-ABI:STORED 0 ts TDECL-CHILD-RUN drop ;
 
 \ Makes the stored child NAME over type node NODE, as TDECL-STORED-CHILD does.
-: TDECL-NODE-CHILD ( str n -- n ) {: ns:str node:n :}
-   ns CHILD-ABI:STORED node NULL-PTR 0 >str TDECL-CHILD-RUN ;
+: TDECL-NODE-CHILD ( str n -- ) {: ns:str node:n :}
+   ns CHILD-ABI:STORED node NULL-PTR 0 >str TDECL-CHILD-RUN drop ;
 
 \ The structures.f field words, OFF bytes into a record.
 : TDECL-CELL-CHILD ( str n -- ) {: ns:str off:n :}

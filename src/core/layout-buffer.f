@@ -72,9 +72,7 @@ EXPORT CHECK:CHECKER-DEFINED-HERE?
 EXPORT CHECK:CHECKER-LAYOUT-INFO
 EXPORT CHECK:CHECKER-LAYOUT-TYPE-REJECT
 EXPORT CHECK:CHECKER-LBUF-NAME-OK?
-EXPORT CHECK:CHECKER-STORAGE-BIND
 EXPORT CHECK:CHECKER-STORAGE-COUNT-REJECT
-EXPORT CHECK:CHECKER-STORAGE-DEFER
 EXPORT CHECK:CHECKER-STORAGE-INFO
 EXPORT CHECK:CHECKER-STORAGE-NAME-REJECT
 EXPORT CHECK:CHECKER-STORAGE-REJECT
@@ -324,19 +322,15 @@ private
 
 \ Quotation cells belong to the image even while null; the term walk declares
 \ each code and address cell of these DATA allocations for capture.
-: STORAGE-BIND ( n ^n n str bool -- )
-   {: handle:n base:^ count:n type:str hasaddr:bool :}
+: STORAGE-BIND ( ^n str bool -- ) {: base:^ type:str hasaddr:bool :}
    hasaddr if
       base type TYPE-TERM STORAGE-MARK-FIXED
-   then
-   handle base count CHECKER-STORAGE-BIND ;
+   then ;
 
-: NODE-BIND ( n ^n n n bool -- )
-   {: handle:n base:^ count:n node:n hasaddr:bool :}
+: NODE-BIND ( ^n n bool -- ) {: base:^ node:n hasaddr:bool :}
    hasaddr if
       base node NODE-TERM STORAGE-MARK-FIXED
-   then
-   handle base count CHECKER-STORAGE-BIND ;
+   then ;
 
 \ ---- the stored type --------------------------------------------------------
 \ Every definer reads its type here, so pointer chains, family applications and
@@ -493,11 +487,10 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 : CHILD ( str n n str -- n )
    data-base PROVIDED-XT:CHILD-CELL + @ AS-CHILD-RUN execute ;
 
-\ Makes the buffer child NAME over TYPE, of elements LBUF-W cells wide, and
-\ answers its effect handle.
-: BUFFER-CHILD ( str str -- n )
+\ Makes the buffer child NAME over TYPE, of elements LBUF-W cells wide.
+: BUFFER-CHILD ( str str -- )
    {: name:str type:str :}
-   name CHILD-ABI:BUFFER LBUF-W @ cells type CHILD ;
+   name CHILD-ABI:BUFFER LBUF-W @ cells type CHILD drop ;
 
 \ Lays a deferred block's KINDS cell and class bytes, classified once here for
 \ every bind to mark by.
@@ -520,10 +513,10 @@ CAST: AS-CHILD-RUN ( n -- [ str n n str -- n ] )
 \ cells and no header, which the checker binds from the child's own address.
 : LBUF-CHILD ( str str bool bool -- )
    {: name:str type:str hasaddr:bool scratch:bool :}
-   name type BUFFER-CHILD {: handle:n :}
+   name type BUFFER-CHILD
    here {: v:^ :}
    scratch if LBUF-BYTES @ SCRATCH-ALLOT else LBUF-BYTES @ allot then
-   handle v LBUF-N @ type hasaddr STORAGE-BIND ;
+   v type hasaddr STORAGE-BIND ;
 
 global
 
@@ -561,11 +554,10 @@ INTRINSIC-DECLARATION INTRINSIC
    LBUF-W !  drop
    name type MIXED-SAVED? if exit then
    type STORAGE-HAS-ADDRESS? {: hasaddr:bool :}
-   name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD {: handle:n :}
+   name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD drop
    here {: v:^ :}
    here ptr-cell-mark 0 ,  0 ,  0 ,  LBUF-W @ ,
    type hasaddr LAY-KINDS
-   handle v CHECKER-STORAGE-DEFER
    name v COMPANIONS ;
 INTRINSIC-DECLARATION INTRINSIC
 
@@ -636,10 +628,10 @@ INTRINSIC-DECLARATION INTRINSIC
       name type MIXED-SAVED? if exit then
    then
    scratch if LBUF-FALSE else type STORAGE-HAS-ADDRESS? then {: hasaddr:bool :}
-   name type TDECL-STORED-CHILD {: handle:n :}
+   name type TDECL-STORED-CHILD
    here {: v:^ :}
    scratch if LBUF-BYTES @ SCRATCH-ALLOT else LBUF-BYTES @ allot then
-   handle v 1 type hasaddr STORAGE-BIND ;
+   v type hasaddr STORAGE-BIND ;
 INTRINSIC-DECLARATION INTRINSIC
 
 public
@@ -656,10 +648,10 @@ public
       LBUF-CLEAR  LBI-T @ TYPE-TEXT LBUF-APP
       name LBUF-GEN LBUF-GEN-U @ >str term MIXED-HELD? if exit then
    then
-   name node TDECL-NODE-CHILD {: handle:n :}
+   name node TDECL-NODE-CHILD
    here {: v:^ :}
    LBUF-BYTES @ allot
-   handle v 1 node hasaddr NODE-BIND ;
+   v node hasaddr NODE-BIND ;
 
 ;package
 

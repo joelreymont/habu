@@ -11436,26 +11436,16 @@ $10 constant ER-SYM-OFF
 \ Previous binding for this symbol, offset+1; zero ends the history chain.
 $18 constant ER-SYMPREV-OFF
 $20 constant ER-CONTENT-OFF
-$28 constant ER-STORAGE-OFF-OFF
-$30 constant ER-STORAGE-N-OFF
-$38 constant ER-STORAGE-KIND-OFF
 \ The file the record is of, REQUIRES:FILE@: a record with no dictionary slot
 \ is judged by it (USE-CHECK).
-$40 constant ER-FILE-OFF
-$48 constant EFF-REC
-
-0 constant STORAGE-NONE
-1 constant STORAGE-ACCESSOR
-3 constant STORAGE-DEFER
+$28 constant ER-FILE-OFF
+$30 constant EFF-REC
 
 : ER.NEXT ( ^u8 -- ^n ) ER-NEXT-OFF + CELL-VIEW ;
 : ER.ACTIVE ( ^u8 -- ^n ) ER-ACTIVE-OFF + CELL-VIEW ;
 : ER.SYM ( ^u8 -- ^n ) ER-SYM-OFF + CELL-VIEW ;
 : ER.SYMPREV ( ^u8 -- ^n ) ER-SYMPREV-OFF + CELL-VIEW ;
 : ER.CONTENT ( ^u8 -- ^n ) ER-CONTENT-OFF + CELL-VIEW ;
-: ER.STORAGE-OFF ( ^u8 -- ^n ) ER-STORAGE-OFF-OFF + CELL-VIEW ;
-: ER.STORAGE-N ( ^u8 -- ^n ) ER-STORAGE-N-OFF + CELL-VIEW ;
-: ER.STORAGE-KIND ( ^u8 -- ^n ) ER-STORAGE-KIND-OFF + CELL-VIEW ;
 : ER.FILE ( ^u8 -- ^n ) ER-FILE-OFF + CELL-VIEW ;
 
 7 constant EFF-CONTENT-CELLS
@@ -12769,8 +12759,6 @@ CUR-DEFAULT
    0 p ER.NEXT !  0 p ER.ACTIVE !
    0 p ER.CONTENT !
    0 p ER.SYMPREV !
-   0 p ER.STORAGE-OFF !  0 p ER.STORAGE-N !
-   STORAGE-NONE p ER.STORAGE-KIND !
    REQUIRES:FILE@ p ER.FILE !
    CHECKER-REC-SYM @ p ER.SYM ! ;
 
@@ -13721,8 +13709,6 @@ package CHECK
    endcase ;
 
 : E-INST ( n -- n ) USIGS E-INST-FROM ;
-
--1 constant STORAGE-DEFERRED
 
 \ --- linear kind: polarity-aware multiplicity of an applied effect ------------
 \ LVM-IN and LVM-OUT count each var id below the effect's E-TVN@ on their side.
@@ -18164,31 +18150,6 @@ EXPORT CHECKER-LBUF:COUNT-OK?
       name type CHECKER-STORAGE-TYPE-REJECT EXIT
    THEN
    type CHECKER-STORAGE-VAR-SIG$ name CHECKER-USIG-CERT-ADD ;
-
-\ The allocator binds the actual generated accessor only after its DATA cells
-\ exist. A verifier's projected signature, an alias, or an imported effect has
-\ no allocation to own and keeps the zero count E-REC-INIT gave it. The
-\ definer hands a block at `here` and a count it took as positive.
-: CHECKER-STORAGE-BIND ( n ^a n -- )
-   {: handle:n base:^ count:n :}
-   handle 0= count 0= or IF EXIT THEN
-   handle 1- E-PTR {: rec:^ :}
-   base DATA-OFF {: off:n :}
-   off rec ER.STORAGE-OFF !
-   count rec ER.STORAGE-N !
-   STORAGE-ACCESSOR rec ER.STORAGE-KIND ! ;
-
-\ A deferred accessor owns a persistent four-cell header, not an allocation at
-\ declaration. Resolve its current region through that header at capture. The
-\ definer lays the header at `here`.
-: CHECKER-STORAGE-DEFER ( n ^n -- )
-   {: handle:n cb:^ :}
-   handle 0= IF EXIT THEN
-   cb DATA-OFF {: off:n :}
-   handle 1- E-PTR {: rec:^ :}
-   off rec ER.STORAGE-OFF !
-   STORAGE-DEFERRED rec ER.STORAGE-N !
-   STORAGE-DEFER rec ER.STORAGE-KIND ! ;
 
 \ The definer publishes three checked words from one line. Certification never
 \ runs the definer, so all three are registered here, or a later call in the

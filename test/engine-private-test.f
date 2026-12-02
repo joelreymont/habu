@@ -114,9 +114,9 @@ s" ' patch32 drop"
 
 \ The child makers are private: a child a program makes with one faults at
 \ run time.
-s\" s\q FOO\q s\q ^u8\q TYPE-DECL:TDECL-STORED-CHILD drop"
+s\" s\q FOO\q s\q ^u8\q TYPE-DECL:TDECL-STORED-CHILD"
    s" error[E-UNDEFINED]: cannot find word `TYPE-DECL:TDECL-STORED-CHILD`" ENGINE-PRIVATE:TCE-REJECTS
-s\" s\q FOO\q s\q n\q LBUF:BUFFER-CHILD drop"
+s\" s\q FOO\q s\q n\q LBUF:BUFFER-CHILD"
    s" error[E-UNDEFINED]: cannot find word `LBUF:BUFFER-CHILD`" ENGINE-PRIVATE:TCE-REJECTS
 
 FS:CLEANUP-RUN
