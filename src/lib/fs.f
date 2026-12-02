@@ -713,16 +713,18 @@ private
 public
 \ Open a regular file for reading once and size it from that descriptor, so a
 \ writer renaming a new file over the path or a remover unlinking it cannot
-\ change what READ-SIZED reads. A missing file (ENOENT) is `fd 0 false` with no
-\ descriptor open; any other open failure is E-FS-OPEN, and a descriptor that
-\ is not a regular file is closed and E-FS-STAT. The open does not block: a
-\ FIFO at the path opens at once and is E-FS-STAT, as any file not regular is.
-\ A true flag hands the caller an open descriptor that READ-SIZED closes; a
-\ throw before READ-SIZED leaves it open.
+\ change what READ-SIZED reads. A path that names nothing (ENOENT, or ENOTDIR
+\ or ENAMETOOLONG from a component) is `fd 0 false` with no descriptor open;
+\ any other open failure is E-FS-OPEN, and a descriptor that is not a regular
+\ file is closed and E-FS-STAT. The open does not block: a FIFO at the path
+\ opens at once and is E-FS-STAT, as any file not regular is. A true flag hands
+\ the caller an open descriptor that READ-SIZED closes; a throw before
+\ READ-SIZED leaves it open.
 : OPEN-SIZED ( str -- fd n bool ) {: ps:str :}
    ps READ-PATHZ O-NONBLOCK 0 OS-FILE:OPEN {: file :}
    file 0 < if
-      ERRNO ENOENT = if -1 >FD 0 false exit then
+      ERRNO {: e :}
+      e ENOENT = e ENOTDIR = or e ENAMETOOLONG = or if -1 >FD 0 false exit then
       ps OPEN-FAIL
    then
    file STAT-BUF OS-FILE:FSTAT 0<> if file OS-FILE:ERRNO FSTAT-FAIL then
