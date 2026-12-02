@@ -2507,10 +2507,11 @@ sections above.
   requires PM's file runs at the top level of one that does not, and
   `s" require pm.f" evaluate` leaves that file's own `PM:SEVEN` `E-UNREQUIRED`.
   A word such a text defines is the file's being read, and a file it loads is
-  judged as itself. The boot prefix's words, a kernel primitive, a REPL or
-  stdin definition and a word below a policy's seal, which its host admitted,
-  are callable from any file, and a type declared before the seal is named
-  from any file. A word or type of a file outside an open source root is
+  judged as itself. The boot prefix's words (the files
+  `src/habu/boot-files.f` lists and those they load), a kernel primitive, a
+  REPL or stdin definition and a word below a policy's seal, which its host
+  admitted, are callable from any file, and a type declared before the seal
+  is named from any file. A word or type of a file outside an open source root is
   callable or named from any file under it.
 
 - **An immediate in a checked body runs while the body compiles.** Its effect

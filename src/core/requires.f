@@ -1,11 +1,12 @@
 \ requires.f - the require check: a file calls its own words, the words of
 \ the files it requires directly and the words of no file. A file read by a
 \ require or as an entry has an id from a counter that only goes up (MINT);
-\ text it includes is its own. Id 0 is no file: a provided file's records, the
-\ REPL's and a kernel primitive's, callable from anywhere. Text a word evaluates
-\ is no file's: its calls are not checked, nor is a call read while no file or
-\ id 0 is current, and a require it makes grants nothing, so a verdict rests on
-\ a file's own text. A record such text makes is the file's being read.
+\ text it includes is its own. Id 0 is no file: the records of the boot prefix
+\ (the files src/habu/boot-files.f lists and those they load), the REPL's and a
+\ kernel primitive's, callable from anywhere. Text a word evaluates is no
+\ file's: its calls are not checked, nor is a call read while no file or id 0 is
+\ current, and a require it makes grants nothing, so a verdict rests on a
+\ file's own text. A record such text makes is the file's being read.
 \ Under the design seal (POLICY-NDICT-CELL) a record older than the seal is the
 \ seal's alone to judge, and a sealed file's own words follow the rule above.
 \ A file under the policy's open root can require no file outside it, so it

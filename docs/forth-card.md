@@ -713,10 +713,9 @@ forth.md: **Errors**, **Integer arithmetic**.
   declaration spans a load either. A value crosses a load only as a word the
   file defines. `here` is cell-aligned when a loaded file starts and when a
   `require` or `include` that ran a file returns: data never spans a load.
-- The boot prefix provides `src/lib/prelude.f`, `error.f`, `string.f`,
-  `span.f`, `memory.f`, `num-types.f`, `num-arithmetic.f` and the `src/`
-  files it loads: any file calls their words with no require, and a `require`
-  of one is a no-op. Any other word or type (a family, a linear type, a value
+- The boot prefix provides each file `src/habu/boot-files.f` lists and the
+  `src/` files those load: any file calls their words with no require, and a
+  `require` of one is a no-op. Any other word or type (a family, a linear type, a value
   record), one in a file `hb` carries included, is called or named only from a
   file that requires its file itself: else the token is `E-UNREQUIRED`, on the
   load and in `tools/check.f`, even when another file's require loaded it.
