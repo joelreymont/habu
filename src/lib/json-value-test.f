@@ -1,6 +1,7 @@
-\ json-value-test.f - JSON:PARSE and JSON:TEXT$: the value as written without
-\ the white space around it, the reader's rejections with their place, a
-\ repeated member name rejected at any depth but not across objects, and a
+\ json-value-test.f - JSON:PARSE, JSON:TEXT$ and JSON:WALK on a drawn value
+\ written with white space in every gap: the value as written without the
+\ white space around it and the events in text order. The reader's rejections
+\ with their place, a repeated member name rejected at any depth, and a
 \ cursor's depth mapping released. JSON:GET, JSON:FIND and JSON:AT: lookups,
 \ their rejections placed in the document, and pointers that name nothing. The
 \ kind tests, the walks and the scalar readers, and their wrong-kind rejections
@@ -20,6 +21,7 @@ require src/lib/test/counting-allocator.f
 require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/pointer.f
+require src/lib/property.f
 
 package JSON-VALUE-TEST
 private
@@ -33,11 +35,6 @@ private
 
 : PARSED ( str -- )
    TEXT-OF drop ;
-
-: TEST-TEXT ( -- )
-   s" TEXT$ answers the value as written, without the white space around it" T-LABEL
-   s\"   {\"a\":[1,2]}  " TEXT-OF s\" {\"a\":[1,2]}" T$=
-   s\" \"x\"" TEXT-OF s\" \"x\"" T$= ;
 
 : TEST-MALFORMED ( -- )
    s" PARSE rejects a text that is not one JSON value with the reader's code" T-LABEL
@@ -60,9 +57,6 @@ private
    JSON:E-MEMBER
    s\" 1:8: expected a member name not used before in this object, found `\"a\"`; remove the repeated member"
    SAID
-   s" PARSE takes one name in two objects" T-LABEL
-   s\" [{\"a\":1},{\"a\":2}]" TEXT-OF s\" [{\"a\":1},{\"a\":2}]" T$=
-   s\" {\"a\":{\"a\":1}}" TEXT-OF s\" {\"a\":{\"a\":1}}" T$=
    s" PARSE rejects the repeat earliest in the text, not the first found" T-LABEL
    [: s\" {\"a\":1,\"a\":{\"x\":1,\"x\":2}}" PARSED ;] JSON:E-MEMBER TTHROWSQ
    JSON:E-MEMBER
@@ -360,28 +354,194 @@ create DEEP-BUF DEPTH 2 * allot
    {: seen e :}
    seen e SEE-EVENT drop  e CLOSE? 0= ;
 
-\ Checks the events WALK gives for the text.
-: WALKED ( str str -- ) {: t:str w:str :}
-   SEEN-NEW t JSON:PARSE [: SEE-EVENT ;] JSON:WALK
-   w SEEN= ;
-
 : TEST-WALK ( -- )
-   s" WALK gives an array's events in text order" T-LABEL
-   s\" [1, \"a\",true]"
-   s\" [;scalar 1;scalar \"a\";scalar true;close [1, \"a\",true];" WALKED
-   s" WALK gives an object's names and values" T-LABEL
-   s\" {\"a\": 1,\"b\\\"c\":null}"
-   s\" {;name \"a\";scalar 1;name \"b\\\"c\";scalar null;close {\"a\": 1,\"b\\\"c\":null};"
-   WALKED
-   s" WALK closes each nested container with its whole text" T-LABEL
-   s\" [ {\"a\" : [2, {} ] } , [ ] ]"
-   s\" [;{;name \"a\";[;scalar 2;{;close {};close [2, {} ];close {\"a\" : [2, {} ] };[;close [ ];close [ {\"a\" : [2, {} ] } , [ ] ];"
-   WALKED
-   s" WALK gives a scalar root as one event" T-LABEL
-   s\"  \"x\" " s\" scalar \"x\";" WALKED
    s" WALK stops after the event the body answers false" T-LABEL
    SEEN-NEW s" [[1],2]" JSON:PARSE [: TO-CLOSE ;] JSON:WALK
    s" [;[;scalar 1;close [1];" SEEN= ;
+
+\ ---- PARSE, TEXT$ and WALK against a drawn value ----------------------------
+\ A value is drawn with a depth budget into DOC, a white-space run in every gap,
+\ and the events WALK should give for it into WANT, each event's text the bytes
+\ of DOC it was drawn as. Member k's name starts with the k-th letter, so an
+\ object's names differ while names repeat across objects.
+
+500 constant ROUND-CASES
+3 constant ROUND-DEPTH
+6 constant ROUND-MOST
+8 constant TAIL-MOST
+TYPED-VARIABLE ROUND-RUN PROP:config
+TYPED-VARIABLE DOC ^VEC:vector<u8>
+TYPED-VARIABLE WANT ^VEC:vector<u8>
+TYPED-VARIABLE WALKED ^VEC:vector<u8>
+
+: DOC-C+ ( n -- )  DOC @ VEC:PUSH c! ;
+: DOC-LEN ( -- n )  DOC @ VEC:COUNT ;
+
+\ Appends the tag, DOC's bytes from `from` to its end, and a `;` to WANT.
+: WANT+ ( str n -- ) {: tag:str from:n :}
+   tag WANT @ VEC:APPEND
+   DOC @ VEC:BYTES STR:DATA from +  DOC-LEN from -  >str
+   WANT @ VEC:APPEND
+   s" ;" WANT @ VEC:APPEND ;
+
+\ A run of space, tab, LF and CR.
+: DRAW-BLANKS ( -- )
+   begin 3 PROP:RND% 0<> while
+      4 PROP:RND% s\"  \t\n\r" STR:DATA + c@ DOC-C+
+   repeat ;
+
+: DRAW-DIGIT ( -- )  10 PROP:RND% 48 + DOC-C+ ;
+
+\ One digit or more.
+: DRAW-DIGITS ( -- )
+   DRAW-DIGIT  begin 2 PROP:RND% 0<> while DRAW-DIGIT repeat ;
+
+\ A number: sign, integer, fraction and exponent, each part drawn.
+: DRAW-NUMBER ( -- )
+   2 PROP:RND% 0<> if 45 DOC-C+ then
+   10 PROP:RND% {: d:n :}
+   d 48 + DOC-C+
+   d 0<> if begin 2 PROP:RND% 0<> while DRAW-DIGIT repeat then
+   2 PROP:RND% 0<> if 46 DOC-C+ DRAW-DIGITS then
+   2 PROP:RND% 0= if exit then
+   2 PROP:RND% 0= if 101 else 69 then DOC-C+
+   3 PROP:RND% {: sign:n :}
+   sign 1 = if 43 DOC-C+ then  sign 2 = if 45 DOC-C+ then
+   DRAW-DIGITS ;
+
+: DRAW-LITERAL ( -- )
+   3 PROP:RND% {: k:n :}
+   k 0= if s" null" DOC @ VEC:APPEND exit then
+   k 1 = if s" true" DOC @ VEC:APPEND exit then
+   s" false" DOC @ VEC:APPEND ;
+
+\ A scalar: printable ASCII, a control, a quote, a backslash or a slash, DEL,
+\ or one of two, three or four UTF-8 bytes.
+: DRAW-SCALAR ( -- n )
+   7 PROP:RND% {: kind:n :}
+   kind 0= if 95 PROP:RND% 32 + exit then
+   kind 1 = if 32 PROP:RND% exit then
+   kind 2 = if 3 PROP:RND% s\" \"\\/" STR:DATA + c@ exit then
+   kind 3 = if 127 exit then
+   kind 4 = if $780 PROP:RND% $80 + exit then
+   kind 6 = if $100000 PROP:RND% $10000 + exit then
+   \ Three bytes, the surrogates skipped.
+   $F000 PROP:RND% $800 +  dup $D800 >= if $800 + then ;
+
+\ The continuation byte holding bits shift..shift+5 of c.
+: CONT ( n n -- n ) {: c:n shift:n :}
+   c shift rshift $3F and $80 or ;
+
+: UTF8+ ( n -- ) {: c:n :}
+   c $80 < if c DOC-C+ exit then
+   c $800 < if c 6 rshift $C0 or DOC-C+  c 0 CONT DOC-C+ exit then
+   c $10000 < if
+      c 12 rshift $E0 or DOC-C+
+   else
+      c 18 rshift $F0 or DOC-C+  c 12 CONT DOC-C+
+   then
+   c 6 CONT DOC-C+  c 0 CONT DOC-C+ ;
+
+\ The letter that escapes c after a backslash, 0 for none.
+: ESCAPE-LETTER ( n -- n ) {: c:n :}
+   c 8 = if 98 exit then
+   c 9 = if 116 exit then
+   c 10 = if 110 exit then
+   c 12 = if 102 exit then
+   c 13 = if 114 exit then
+   c 34 =  c 92 =  or  c 47 =  or if c exit then
+   0 ;
+
+\ One hex digit, a letter in either case.
+: HEX+ ( n -- ) {: v:n :}
+   v 10 < if v 48 + DOC-C+ exit then
+   v 10 -  2 PROP:RND% 0= if 97 else 65 then +  DOC-C+ ;
+
+: U4+ ( n -- ) {: u:n :}
+   92 DOC-C+  117 DOC-C+
+   4 0 do u 3 i - 4 * rshift $F and HEX+ loop ;
+
+\ c as \u escapes, a surrogate pair above the BMP.
+: UESC+ ( n -- ) {: c:n :}
+   c $10000 < if c U4+ exit then
+   c $10000 - {: v:n :}
+   v 10 rshift $D800 + U4+
+   v $3FF and $DC00 + U4+ ;
+
+\ c raw where a string may hold it, else by its letter escape where it has
+\ one, else by \u escapes, as the way drawn picks.
+: SPELL ( n -- ) {: c:n :}
+   3 PROP:RND% {: way:n :}
+   c $20 >=  c 34 <>  and  c 92 <>  and {: raw:bool :}
+   way 0=  raw  and if c UTF8+ exit then
+   c ESCAPE-LETTER {: l:n :}
+   way 2 <  l 0<>  and if 92 DOC-C+  l DOC-C+ exit then
+   c UESC+ ;
+
+: DRAW-TAIL ( -- )
+   0 begin dup TAIL-MOST <  3 PROP:RND% 0<>  and while
+      DRAW-SCALAR SPELL  1+
+   repeat drop ;
+
+: DRAW-STRING ( -- )  34 DOC-C+  DRAW-TAIL  34 DOC-C+ ;
+
+\ Member k's name, written as a `name` event.
+: DRAW-NAME ( n -- ) {: k:n :}
+   DOC-LEN {: from:n :}
+   34 DOC-C+  k 97 + SPELL  DRAW-TAIL  34 DOC-C+
+   s" name " from WANT+ ;
+
+: DRAW-LEAF ( -- )
+   DOC-LEN {: from:n :}
+   3 PROP:RND% {: kind:n :}
+   kind 0= if DRAW-LITERAL then
+   kind 1 = if DRAW-NUMBER then
+   kind 2 = if DRAW-STRING then
+   s" scalar " from WANT+ ;
+
+\ Member k's name and its `:`, white space around the colon.
+: DRAW-MEMBER-NAME ( n -- )
+   DRAW-NAME  DRAW-BLANKS  58 DOC-C+  DRAW-BLANKS ;
+
+\ A value with d levels of containers at most: a scalar, or an array or
+\ object of up to ROUND-MOST elements or members.
+: DRAW-VALUE ( n -- ) {: d:n :}
+   d 0= if DRAW-LEAF exit then
+   3 PROP:RND% {: kind:n :}
+   kind 0= if DRAW-LEAF exit then
+   kind 2 = {: obj:bool :}
+   DOC-LEN {: from:n :}
+   obj if 123 s" {;" else 91 s" [;" then
+   WANT @ VEC:APPEND {: open:n :}
+   open DOC-C+  DRAW-BLANKS
+   0 begin dup ROUND-MOST <  4 PROP:RND% 0<>  and while
+      dup 0 > if 44 DOC-C+  DRAW-BLANKS then
+      obj if dup DRAW-MEMBER-NAME then
+      d 1- RECURSE  DRAW-BLANKS
+      1+
+   repeat drop
+   open 2 + DOC-C+
+   s" close " from WANT+ ;
+
+\ PARSE reads the drawn text, TEXT$ answers it without the white space around
+\ it, and WALK gives the events drawn beside it.
+: ROUND-OK? ( -- bool )
+   DOC @ 0 VEC:RESIZE  WANT @ 0 VEC:RESIZE  WALKED @ 0 VEC:RESIZE
+   DRAW-BLANKS  DOC-LEN {: at:n :}
+   ROUND-DEPTH DRAW-VALUE
+   DOC-LEN {: end:n :}
+   DRAW-BLANKS
+   DOC @ VEC:BYTES {: t:str :}
+   t PROP:NOTE
+   t JSON:PARSE {: v :}
+   v JSON:TEXT$  t STR:DATA at +  end at -  >str  STR:=
+   WALKED @ v [: SEE-EVENT ;] JSON:WALK VEC:BYTES
+   WANT @ VEC:BYTES  STR:=
+   and ;
+
+: TEST-ROUND ( -- )
+   s" PARSE, TEXT$ and WALK read a drawn value with white space in every gap" T-LABEL
+   ROUND-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE ;
 
 \ 100000 levels: a recursive walker overflows the machine stack and one that
 \ rescans each child takes the depth squared.
@@ -552,7 +712,12 @@ variable CLOSES
 public
 
 : RUN ( -- )
-   TEST-TEXT
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW DOC !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WANT !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WALKED !
+   ROUND-CASES ROUND-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED ROUND-RUN PROP-CONFIG:SEED !
+   TEST-ROUND
    TEST-MALFORMED
    TEST-REPEAT
    TEST-DEEP
@@ -575,7 +740,8 @@ public
    TEST->N
    TEST-INTEGRAL?
    TEST->BOOL
-   TEST-REJECT ;
+   TEST-REJECT
+   WALKED @ VEC:DELETE  WANT @ VEC:DELETE  DOC @ VEC:DELETE ;
 
 ;package
 
