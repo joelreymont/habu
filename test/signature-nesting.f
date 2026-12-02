@@ -173,14 +173,11 @@ TYPED-VARIABLE SRC-U len
    SRC-RESET  s" : SN-AP2 ( [ -- ] [ -- ] -- ) execute execute ; : SN-W5 [: ;] swap SN-AP2 ;" S+ ;
 
 
-TYPED-VARIABLE ERR-TEXT str
-
 \ The text in SRC-BUF, run as the subject, exits 70 and names why on stderr.
 : REJECTS ( str -- )
    {: why:str :}
    SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
-   err ERR-TEXT !
    SRC$ out err oc 70 T-ENDING-EXITED=
    err why STR:CONTAINS? TTRUE ;
 
@@ -194,7 +191,7 @@ TYPED-VARIABLE ERR-TEXT str
 \ The last REJECTS's stderr also holds this text, gutters dropped.
 : SAID ( str -- )
    {: s:str :}
-   ERR-TEXT @ s REJECTION-TEXT:HAS? TTRUE ;
+   SUBJECT:ERR$ s REJECTION-TEXT:HAS? TTRUE ;
 
 
 : PACKET-OPEN ( -- )   REJECTION:CAPTURE  0 0= REJECTION:JSON ! ;

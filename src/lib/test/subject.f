@@ -18,6 +18,8 @@ variable SRC-U
 10000 constant STATUS-MS
 DYNAMIC-BUFFER OUT-BYTES u8
 DYNAMIC-BUFFER ERR-BYTES u8
+variable OUT-U
+variable ERR-U
 
 \ RUN is synchronous in the parent. The child inherits these cells by COW and
 \ exits before the next RUN, so no source state is shared across cases.
@@ -64,6 +66,12 @@ DYNAMIC-BUFFER ERR-BYTES u8
 
 public
 
+\ The last RUN's stdout, valid until the next RUN.
+: OUT$ ( -- str ) 0 OUT-BYTES OUT-U @ >str ;
+
+\ The last RUN's stderr, valid until the next RUN.
+: ERR$ ( -- str ) 0 ERR-BYTES ERR-U @ >str ;
+
 \ The child's stdout and stderr, valid until the next RUN, and how it ended.
 : RUN ( str ms -- str str PROCESS:ending ) {: src:str timeout:ms :}
    src SRC!
@@ -72,7 +80,8 @@ public
    s" " [: OUT-ROOM ;] [: ERR-ROOM ;]
    PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
    PROCESS:CAPTURE-FINISH-ENDING {: outu:len erru:len oc :}
-   0 OUT-BYTES outu LEN>N >str  0 ERR-BYTES erru LEN>N >str  oc ;
+   outu LEN>N OUT-U !  erru LEN>N ERR-U !
+   OUT$ ERR$ oc ;
 
 : SHOW ( str str str -- )
    {: src:str out:str err:str :}

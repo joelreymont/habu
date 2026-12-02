@@ -106,19 +106,13 @@ public
 package LSP-CHILD
 public
 
-TYPED-VARIABLE ERR-TEXT str
-
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   err ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
      timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
-
-: ERR$ ( -- str )
-   ERR-TEXT @ ;
 
 ;package
 
@@ -153,8 +147,8 @@ private
 : UNDEFINED-CASE ( -- )
    s" a differently-cased mention with no word of that name is undefined by name" T-LABEL
    s" : LSP-BAD ( n -- n ) {: zork:n :} ZORK ;" LSP-CHILD:RUN 70 T=
-   LSP-CHILD:ERR$ s" error[E-UNDEFINED]" STR:CONTAINS? TTRUE
-   LSP-CHILD:ERR$ s" `ZORK`" STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ s" error[E-UNDEFINED]" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" `ZORK`" STR:CONTAINS? TTRUE ;
 
 public
 

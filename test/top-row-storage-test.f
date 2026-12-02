@@ -54,9 +54,6 @@ private
 9 constant SIB-RC                    \ the sibling evaluation's own throw
 
 
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
-
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
    REJECTION:CAPTURE  true REJECTION:JSON ! ;
 
@@ -289,18 +286,15 @@ TYPED-VARIABLE ERR-TEXT str
 
 : CHILD ( str -- PROCESS:ending ) {: src :}
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   out OUT-TEXT !  err ERR-TEXT !  oc ;
-
-: OUT$ ( -- str )   OUT-TEXT @ ;
-: ERR$ ( -- str )   ERR-TEXT @ ;
+   oc ;
 
 : EXITS ( str n -- ) {: src want:n :}
    src CHILD {: oc :}
-   src OUT$ ERR$ oc want T-ENDING-EXITED= ;
+   src SUBJECT:OUT$ SUBJECT:ERR$ oc want T-ENDING-EXITED= ;
 
-: ERR-HAS? ( str -- ) {: s :}   ERR$ s STR:CONTAINS? TTRUE ;
-: ERR-LACKS? ( str -- ) {: s :}   ERR$ s STR:CONTAINS? TFALSE ;
-: OUT-HAS? ( str -- ) {: s :}   OUT$ s STR:CONTAINS? TTRUE ;
+: ERR-HAS? ( str -- ) {: s :}   SUBJECT:ERR$ s STR:CONTAINS? TTRUE ;
+: ERR-LACKS? ( str -- ) {: s :}   SUBJECT:ERR$ s STR:CONTAINS? TFALSE ;
+: OUT-HAS? ( str -- ) {: s :}   SUBJECT:OUT$ s STR:CONTAINS? TTRUE ;
 
 \ A child: unchecked, this program reads below the closed floor or branches to
 \ xt 0, which crashes the process.

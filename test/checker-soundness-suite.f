@@ -98,16 +98,10 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K90 ( -- ) [: 0 CHECKER-SOUNDNESS:>WIDE dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup ;] CHECKER-SOUNDNESS:TAIL-ONCE" ;
 
 
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
-: OUT$ ( -- str ) OUT-TEXT @ ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
-\ Source src, run as the subject, exits with code want; OUT$ and ERR$ hold its
-\ streams until the next run.
+\ Source src, run as the subject, exits with code want.
 : RUNS ( str n -- ) {: src:str want:n :}
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   out OUT-TEXT !  err ERR-TEXT !
-   src OUT$ ERR$ oc want T-ENDING-EXITED= ;
+   src out err oc want T-ENDING-EXITED= ;
 
 
 \ CHECK-QUIET-CANDIDATE!: -1 certified, 0 rejected, 1 uncheckable.
@@ -292,7 +286,7 @@ TYPED-VARIABLE ERR-TEXT str
    s" a quotation kept in a local runs callables of two effects, each on its own" T-LABEL
    s" : CS-RUN ( R [ R -- S ] -- S ) execute ; : CS-K109 ( -- ) [: CS-RUN ;] {: k :} 1 2 [: + ;] k execute . 5 [: 1 + ;] k execute . ; CS-K109"
       0 RUNS
-   OUT$ s\" 3\n6\n" T$=
+   SUBJECT:OUT$ s\" 3\n6\n" T$=
    s" a literal handed to a word naming its input row is copied, not bound in place" T-LABEL
    s" : CS-RUN2 ( R [ R -- S ] -- S ) execute ; : CS-K110 ( -- ) [: ;] dup CS-RUN2 drop ; CS-K110" 0
       SUBJECT:EXITED? TTRUE

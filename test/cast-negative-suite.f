@@ -473,27 +473,24 @@ s" CNS1" get-current search-wl 0= TFALSE        \ ... and the cast published any
 \ pins the exit status and the message.
 package CN-CHILD
 public
-TYPED-VARIABLE ERR-TEXT str
 : RUN ( str -- n ) {: src :}   \ source -> child exit status (-1 = signal)
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   err ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
      timeout OF src out err SUBJECT:TIMED-OUT ENDOF
    ;MATCH ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
 \ The child's record carries the code and the word.
 : SAYS ( str str -- ) {: c w :}
-   ERR$ c STR:CONTAINS? TTRUE
-   ERR$ w STR:CONTAINS? TTRUE ;
-: HAS ( str -- ) {: s :}   ERR$ s STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ c STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ w STR:CONTAINS? TTRUE ;
+: HAS ( str -- ) {: s :}   SUBJECT:ERR$ s STR:CONTAINS? TTRUE ;
 ;package
 
 \ A cast's bare call on an empty stack is rejected at its place before it reads
 \ the cell below the base.
 s\" NEWTYPE cnmrole\ncast: >CNMROLE ( n -- cnmrole )  >CNMROLE" CN-CHILD:RUN 70 T=
-s" error[E-INPUT-UNDERFLOW]" CN-CHILD:HAS  CN-CHILD:ERR$ s" cast-negative-suite.f" 65 s\" s\\\" NEWTYPE cnmrole\\ncast: >CNMROLE ( n -- cnmrole )  >CNMROLE\" CN-CHILD:RUN" T-PLACED
+s" error[E-INPUT-UNDERFLOW]" CN-CHILD:HAS  SUBJECT:ERR$ s" cast-negative-suite.f" 65 s\" s\\\" NEWTYPE cnmrole\\ncast: >CNMROLE ( n -- cnmrole )  >CNMROLE\" CN-CHILD:RUN" T-PLACED
 s" >CNMROLE" CN-CHILD:HAS
 
 \ The trailing `;` of the retired spelling ends no definition.

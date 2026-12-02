@@ -10,12 +10,9 @@ require src/lib/process.f
 package C2-INIT-ACCESSOR-REJECTIONS
 private
 
-TYPED-VARIABLE ERR-TEXT str
-
 : REJECTED? ( str n -- bool )
    {: src:str expected:n :}
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   err ERR-TEXT !
    oc MATCH PROCESS:ending
       exited OF expected = ENDOF
       signaled OF drop false ENDOF
@@ -34,7 +31,7 @@ public
    s" package C2IA STRUCTURE badwidth<a> DERIVE init FIELD value a FIELD tail n ;STRUCTURE ;package"
       70 REJECTED? TTRUE
    s" invalid width reports the fixed-cell requirement" T-LABEL
-   ERR-TEXT @ s" canonical fixed-cell record" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" canonical fixed-cell record" STR:CONTAINS? TTRUE
    s" an accessor name a private word holds is rejected" T-LABEL
    s" package C2IA private : PO-A@ ( -- n ) 1 ; STRUCTURE po OPAQUE DERIVE init FIELD a n FIELD b n ;STRUCTURE ;package"
       70 REJECTED? TTRUE

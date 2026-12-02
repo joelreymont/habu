@@ -12,34 +12,28 @@ require src/lib/process.f
 
 package LOCAL-CASE-TEST
 
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
 variable RC
 variable EXITED
 
-: OUT$ ( -- str ) OUT-TEXT @ ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
-
 : STORE ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
-   err ERR-TEXT !  out OUT-TEXT !
    oc MATCH PROCESS:ending
       exited OF RC ! true EXITED ! ENDOF
       signaled OF RC ! false EXITED ! ENDOF
-      timeout OF src OUT$ ERR$ T-TIMED-OUT ENDOF
+      timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
 
 : RUN-SOURCE ( str -- ) {: src:str :}
    src PROCESS:WAIT-FOREVER SUBJECT:RUN src STORE ;
 
 : EXPECT-RC ( n -- ) {: want:n :}
-   EXITED @ 0= RC @ want <> or if ERR$ type OUT$ type then
+   EXITED @ 0= RC @ want <> or if SUBJECT:ERR$ type SUBJECT:OUT$ type then
    EXITED @ TTRUE
    RC @ want T= ;
 
 : EXPECT-OUT ( str -- )
    0 EXPECT-RC
-   ERR$ STR:LEN 0 T=
-   OUT$ STR:= TTRUE ;
+   SUBJECT:ERR$ STR:LEN 0 T=
+   SUBJECT:OUT$ STR:= TTRUE ;
 
 : SCOPE-SOURCE$ ( -- str )
    S\" package LC-SUBJECT\npublic\n: LATEST ( n n -- n ) {: item:n ITEM:n :} ITEM ;\n: EARLIER ( n n -- n ) {: item:n ITEM:n :} item ;\n: REPEATED ( n n -- n ) {: v:n v:n :} v ;\n: SHADOW ( n -- n ) {: value:n :} value 0 > if false {: value:bool :} value if 1 else 2 then else 0 then value + ;\n: DISTINCT ( n -- n ) {: value:n :} value 0 > if 100 {: VALUE:n :} VALUE value + else 0 then ;\n;package\n3 9 LC-SUBJECT:LATEST . 3 9 LC-SUBJECT:EARLIER . 3 9 LC-SUBJECT:REPEATED . 5 LC-SUBJECT:SHADOW . -1 LC-SUBJECT:SHADOW . 5 LC-SUBJECT:DISTINCT .\n" ;
@@ -74,8 +68,8 @@ variable EXITED
    S\" : BAD-QDECLARE ( n -- n ) [: {: REVIEW-WIDTH:n :} REVIEW-WIDTH ;] execute ;\n"
    RUN-SOURCE
    70 EXPECT-RC
-   OUT$ STR:LEN 0 T=
-   ERR$ s" E-BAD-LOCAL-SHAPE" STR:CONTAINS? TTRUE ;
+   SUBJECT:OUT$ STR:LEN 0 T=
+   SUBJECT:ERR$ s" E-BAD-LOCAL-SHAPE" STR:CONTAINS? TTRUE ;
 
 public
 

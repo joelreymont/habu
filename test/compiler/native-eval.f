@@ -282,21 +282,16 @@ variable CAUGHT
 $1000 constant IO-CAP
 create TEXT IO-CAP allot
 variable TEXT-U
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
 
 : TEXT+ ( str -- ) TEXT IO-CAP TEXT-U BUF-APPEND ;
 
 : TEXT-RC ( -- n )
    TEXT TEXT-U BUF-LEN@ >str PROCESS:WAIT-FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
-   out OUT-TEXT !  err ERR-TEXT !
    oc PROCESS:ENDING>RC RC>N ;
 
-: OUT$ ( -- str ) OUT-TEXT @ ;
-
 : SAYS ( str -- ) {: s:str :}
-   ERR-TEXT @ s STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ s STR:CONTAINS? TTRUE ;
 
 \ A text that defines X-FORGET and then throws takes X-FORGET back, row and
 \ all, so the next X-FORGET is no duplicate.
@@ -307,7 +302,7 @@ TYPED-VARIABLE ERR-TEXT str
    s" ' EVAL-X-FORGET catch . cr " TEXT+
    s" : X-FORGET ( -- n ) 2 ; X-FORGET . cr" TEXT+
    TEXT-RC 0 T=
-   OUT$ S\" 77\n\n2\n\n" T$= ;
+   SUBJECT:OUT$ S\" 77\n\n2\n\n" T$= ;
 
 \ The same text inside Q-FORGET: T-FORGET's X-FORGET is the global ( -- n ),
 \ not the thrown-back Q-FORGET:X-FORGET ( -- n n ), so T-FORGET ( -- n n ) is
@@ -320,7 +315,7 @@ TYPED-VARIABLE ERR-TEXT str
    s" package Q-FORGET public ' EVAL-X-FORGET catch . cr " TEXT+
    s" : T-FORGET ( -- n n ) X-FORGET ; ;package Q-FORGET:T-FORGET . . cr" TEXT+
    TEXT-RC 70 T=
-   OUT$ S\" 77\n\n" T$=
+   SUBJECT:OUT$ S\" 77\n\n" T$=
    s" error[E-MISMATCH]: T-FORGET ends with n on the stack; its signature promises n n" SAYS
    s" = evaluated: ...FORGET catch . cr : T-FORGET ( -- n n ) X-FORGET ;" SAYS
    s" the stack holds n after this" SAYS ;

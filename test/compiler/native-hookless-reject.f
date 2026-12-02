@@ -13,31 +13,25 @@ private
 
 $4000 constant CAP
 
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
 variable RC
 \ Texts that outrun a source line.
 create TEXT CAP allot                  variable TEXT-U
-
-: OUT$ ( -- str ) OUT-TEXT @ ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
 
 : TEXT$ ( -- str ) TEXT TEXT-U BUF-LEN@ >str ;
 : TEXT+ ( str -- ) TEXT CAP TEXT-U BUF-APPEND ;
 
 : SHOW ( bool -- bool )
-   dup 0= if OUT$ type ERR$ type then ;
+   dup 0= if SUBJECT:OUT$ type SUBJECT:ERR$ type then ;
 
 : SAYS ( str -- ) {: s:str :}
-   ERR$ s STR:CONTAINS? SHOW TTRUE ;
+   SUBJECT:ERR$ s STR:CONTAINS? SHOW TTRUE ;
 
 : PRINTS ( str -- ) {: s:str :}
-   OUT$ s STR:CONTAINS? SHOW TTRUE ;
+   SUBJECT:OUT$ s STR:CONTAINS? SHOW TTRUE ;
 
 : SUBJECT-STORE! ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
-   err ERR-TEXT !  out OUT-TEXT !
    oc MATCH PROCESS:ending
-      timeout OF src OUT$ ERR$ T-TIMED-OUT ENDOF
+      timeout OF src out err T-TIMED-OUT ENDOF
       exited OF RC ! ENDOF
       signaled OF drop -1 RC ! ENDOF
    ;MATCH ;

@@ -9,34 +9,28 @@ require src/lib/process.f
 
 package NATIVE-LOCAL-AMBIGUITY
 
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
 variable RC
 variable EXITED
 
-: OUT$ ( -- str ) OUT-TEXT @ ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
-
 : STORE ( str str PROCESS:ending str -- ) {: out:str err:str oc src:str :}
-   err ERR-TEXT !  out OUT-TEXT !
    oc MATCH PROCESS:ending
       exited OF RC ! true EXITED ! ENDOF
       signaled OF RC ! false EXITED ! ENDOF
-      timeout OF src OUT$ ERR$ T-TIMED-OUT ENDOF
+      timeout OF src out err T-TIMED-OUT ENDOF
    ;MATCH ;
 
 : RUN-SOURCE ( str -- ) {: src:str :}
    src PROCESS:WAIT-FOREVER SUBJECT:RUN src STORE ;
 
 : EXPECT-RC ( n -- ) {: want:n :}
-   EXITED @ 0= RC @ want <> or if ERR$ type OUT$ type then
+   EXITED @ 0= RC @ want <> or if SUBJECT:ERR$ type SUBJECT:OUT$ type then
    EXITED @ TTRUE
    RC @ want T= ;
 
 : EXPECT-OUT ( str -- ) {: exp:str :}
    0 EXPECT-RC
-   ERR$ STR:LEN 0 T=
-   OUT$ exp STR:= TTRUE ;
+   SUBJECT:ERR$ STR:LEN 0 T=
+   SUBJECT:OUT$ exp STR:= TTRUE ;
 
 : SOURCE$ ( -- str )
    S\" package PRE\npublic\n: TARGET ( n -- n ) 9 + ;\n;package\npackage ONE\npublic\n: LAYERS ( n -- n ) 1 + ;\n;package\npackage TWO\npublic\n: LAYERS ( n -- n ) 2 + ;\n;package\npackage SUBJECT\nusing PRE\nusing ONE\nusing TWO\nprivate\n: TARGET ( n n -- n ) {: layers:n :} layers + ;\npublic\n: NLA-RUN ( -- n ) 3 4 TARGET ;\n;package\nSUBJECT:NLA-RUN .\n" ;

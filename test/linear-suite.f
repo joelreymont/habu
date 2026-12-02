@@ -256,25 +256,22 @@ REJECTION:CAPTURE ' LIN-VRF:CAST-TAIL catch s" error[E-CAST-ARITY]" s" `cast: LV
 
 \ ---- what the engine itself rejects at top level --------------------------------
 \ The reader exits after these diagnostics, so each runs in a child. A forked
-\ child keeps the capture, so records go to stderr again for ERR$.
+\ child keeps the capture, so records go to stderr again.
 REJECTION:BUFFER-OFF
 package LIN-CHILD
 public
-TYPED-VARIABLE ERR-TEXT str
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   err ERR-TEXT !
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
      timeout OF src out err SUBJECT:TIMED-OUT ENDOF
    ;MATCH ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
 \ The child's record carries the code and the word.
 : SAYS ( str str -- ) {: c:str w:str :}
-   ERR$ c STR:CONTAINS? TTRUE
-   ERR$ w STR:CONTAINS? TTRUE ;
-: HAS ( str -- ) {: a:str :}   ERR$ a STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ c STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ w STR:CONTAINS? TTRUE ;
+: HAS ( str -- ) {: a:str :}   SUBJECT:ERR$ a STR:CONTAINS? TTRUE ;
 ;package
 s" the keyword with nothing after it names itself" T-LABEL
 s" linear:" LIN-CHILD:RUN 70 T=
@@ -282,7 +279,7 @@ s" error[E-MISSING-NAME]" s" `linear:`" LIN-CHILD:SAYS
 s" a row's bare call at an empty stack is rejected by name" T-LABEL
 s" package LCH public DEFLINEAR LCH:tok ;package package LCH LINEAR: LCM ( n -- LCH:tok ) LCM"
    LIN-CHILD:RUN 70 T=
-s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS  LIN-CHILD:ERR$ s" linear-suite.f" 4 s" LIN-CHILD:RUN 70 T=" T-PLACED
+s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS  SUBJECT:ERR$ s" linear-suite.f" 4 s" LIN-CHILD:RUN 70 T=" T-PLACED
 s" LCM" LIN-CHILD:HAS
 
 \ ---- tools/check.f, an hb built with --repl and a built program -----------------
@@ -291,8 +288,8 @@ package LIN-FILES
 $2000 constant PROG-CAP
 create OUT CAP allot
 create ERR CAP allot
-TYPED-VARIABLE OUT-TEXT str
-TYPED-VARIABLE ERR-TEXT str
+variable OUT-U
+variable ERR-U
 variable RC
 create ROOT-BUF PATH-CAP allot  variable ROOT-U
 create PATH-BUF PATH-CAP allot  variable PATH-U
@@ -301,8 +298,8 @@ create OBJ-BUF PATH-CAP allot  variable OBJ-U
 PROG-CAP BUFFER: PROG
 variable PROG-U
 
-: OUT$ ( -- str ) OUT-TEXT @ ;
-: ERR$ ( -- str ) ERR-TEXT @ ;
+: OUT$ ( -- str ) OUT OUT-U @ >str ;
+: ERR$ ( -- str ) ERR ERR-U @ >str ;
 : PATH$ ( -- str ) PATH-BUF PATH-U @ >str ;
 : IMAGE$ ( -- str ) IMAGE-BUF IMAGE-U @ >str ;
 : OBJ$ ( -- str ) OBJ-BUF OBJ-U @ >str ;
@@ -320,7 +317,7 @@ variable PROG-U
    PROC-ENV-INHERIT-MISSING
    path  PROG$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
-   rc RC !  OUT outu >str OUT-TEXT !  ERR erru >str ERR-TEXT ! ;
+   rc RC !  outu OUT-U !  erru ERR-U ! ;
 
 : ROOT ( -- )
    s" linear-suite" FS:MKTEMP-DIR {: path:str :}
@@ -348,7 +345,8 @@ variable PROG-U
    PROG$ s" -lin-bad.f" LSP-CHECK:SOURCE
    LSP-CHECK:RUN ;
 
-\ Checks PROG$ written as NAME, in the forked CHILD word.
+\ Checks PROG$ written as NAME, in the forked CHILD word; SUBJECT:ERR$ holds
+\ its stderr.
 : CHECK-IN ( str str -- )
    {: name:str child:str :}
    ROOT-BUF ROOT-U @ >str name PATH-BUF FS:JOIN-PATH PATH-U !
@@ -356,7 +354,7 @@ variable PROG-U
    0 PROG-U !
    child PROCESS:WAIT-FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N {: out:str err:str rc:n :}
-   rc RC !  err ERR-TEXT !  out OUT-TEXT ! ;
+   rc RC ! ;
 
 : CHECK ( str -- )  s" CHECK-CHILD" CHECK-IN ;
 : CHECK-PROSE ( str -- )  s" PROSE-CHILD" CHECK-IN ;
@@ -523,30 +521,30 @@ SLOTS TYPED-BUFFER KEPT-NS n
    s" and rejects a row in a public section by its code" T-LABEL
    BAD-FIXTURE s" lin-bad.f" CHECK
    RC @ 70 T=
-   ERR$ S\" \"code\":\"E-LINEAR-SCOPE\"" STR:CONTAINS? TTRUE
-   ERR$ S\" \"message\":\"in `linear: MINT`, the row is outside its owner's private section\"" STR:CONTAINS? TTRUE
-   ERR$ S\" lin-bad.f\",\"line\":4," STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ S\" \"code\":\"E-LINEAR-SCOPE\"" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ S\" \"message\":\"in `linear: MINT`, the row is outside its owner's private section\"" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ S\" lin-bad.f\",\"line\":4," STR:CONTAINS? TTRUE
    s" and without --json-errors prints the record as prose" T-LABEL
    BAD-FIXTURE s" lin-bad.f" CHECK-PROSE
    RC @ 70 T=
-   ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`, the row is outside its owner's private section" STR:CONTAINS? TTRUE
-   ERR$ s" lin-bad.f:4:" STR:CONTAINS? TTRUE
-   ERR$ S\" \"code\":" STR:CONTAINS? TFALSE
+   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`, the row is outside its owner's private section" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" lin-bad.f:4:" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ S\" \"code\":" STR:CONTAINS? TFALSE
    s" and takes a label that starts with -" T-LABEL
    BAD-FIXTURE s" lin-bad.f" s" DASH-LABEL-CHILD" CHECK-IN
    RC @ 70 T=
-   ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`" STR:CONTAINS? TTRUE
-   ERR$ s" -lin-bad.f:4:" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" -lin-bad.f:4:" STR:CONTAINS? TTRUE
    s" and rejects a qualified public destination" T-LABEL
    QUAL-FIXTURE s" lin-qual.f" CHECK-PROSE
    RC @ 70 T=
-   ERR$ s" error[E-LINEAR-SCOPE]: in `linear: LIN-FQ:MINT`, a qualified name publishes past the private section" STR:CONTAINS? TTRUE
-   ERR$ s" lin-qual.f:6:" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: LIN-FQ:MINT`, a qualified name publishes past the private section" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" lin-qual.f:6:" STR:CONTAINS? TTRUE
    s" and rejects an identity whose stack tails differ" T-LABEL
    TAIL-FIXTURE s" lin-tail.f" CHECK-PROSE
    RC @ 70 T=
-   ERR$ s" error[E-CAST-ARITY]: in `linear: MINT`, the input and output rows end in different tails" STR:CONTAINS? TTRUE
-   ERR$ s" lin-tail.f:6:" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" error[E-CAST-ARITY]: in `linear: MINT`, the input and output rows end in different tails" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" lin-tail.f:6:" STR:CONTAINS? TTRUE
    s" an hb built with --repl keeps the owner of a type in its grown table" T-LABEL
    SAVE
    RC @ 0 T=
