@@ -34,10 +34,12 @@ create SCRIPT-BUF PATH-CAP allot
 create TREE-BUF PATH-CAP allot
 create DRIVER-BUF PATH-CAP allot
 create HOME-BUF PATH-CAP allot
+create WANT-BUF TEXT-CAP allot
 variable TEXT-U
 variable ROOT-U
 variable SCRIPT-U
 variable TREE-U
+variable WANT-U
 
 : ROOT$ ( -- str ) ROOT-BUF ROOT-U @ >str ;
 : SCRIPT$ ( -- str ) SCRIPT-BUF SCRIPT-U @ >str ;
@@ -175,6 +177,15 @@ variable TREE-U
    outu erru rc 1 EXPECT-RC
    TREE$ FS:EXISTS? TFALSE ;
 
+\ The text the report states after the code: the registered directory and the
+\ host's reason, ENOTEMPTY's.
+: REPORT-WANT$ ( -- str )
+   WANT-U BUF-RESET
+   s" cannot remove `" WANT-BUF TEXT-CAP WANT-U BUF-APPEND
+   TREE$ WANT-BUF TEXT-CAP WANT-U BUF-APPEND
+   s" `: Directory not empty" WANT-BUF TEXT-CAP WANT-U BUF-APPEND
+   WANT-BUF WANT-U BUF-LEN@ >str ;
+
 \ A removal that fails is reported on fd 2 and changes nothing else. FS:CLEANUP-RUN
 \ no-ops on a path that is already gone, so the failure has to come from a
 \ removal the kernel rejects: a non-empty directory registered with FS:CLEANUP-DIR+
@@ -192,6 +203,7 @@ variable TREE-U
    outu erru rc 9 EXPECT-RC
    erru s" child: dying" ERR-HAS? TTRUE
    erru s" hb: cleanup at exit threw -2105" ERR-HAS? TTRUE
+   erru REPORT-WANT$ ERR-HAS? TTRUE
    TREE$ FS:EXISTS? TTRUE ;
 
 \ Actions run newest first, each taken off before it runs. The child's action,

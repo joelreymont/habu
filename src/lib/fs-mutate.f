@@ -14,6 +14,7 @@ require src/lib/fs-identity.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/at-exit.f
+require src/lib/reason.f
 
 package FS
 
@@ -1124,16 +1125,22 @@ private
 
 \ Under the lock. Newest first, so a parent registered before its child goes
 \ after it. Every slot is tried; the first removal that threw is thrown again
-\ after the last, with its FS:ERRNO, which a later removal's syscalls replace.
+\ after the last, with its FS:ERRNO, which a later removal's syscalls replace,
+\ and a text stating the path and its cause.
 : CLEANUP-REMOVE-ALL ( -- )
-   0 0 CLEANUP-N @ begin dup 0 > while
-      1 - {: first:n cause:n idx:n :}
+   0 0 0 CLEANUP-N @ begin dup 0 > while
+      1 - {: first:n cause:n slot:n idx:n :}
       idx [: CLEANUP-REMOVE ;] catch ERRNO {: code:n now:n :}
-      first 0=  code 0<>  and if code now else first cause then idx
+      first 0=  code 0<>  and if code now idx else first cause slot then idx
    repeat drop
    0 CLEANUP-N !
-   {: first:n cause:n :}
-   first 0<> if first cause CAUSE-FAIL then ;
+   {: first:n cause:n slot:n :}
+   first 0= if exit then
+   cause CAUSE!
+   REASON:OPEN
+   s" cannot remove " REASON:APPEND  slot CLEANUP-PATH false REASON:QUOTE
+   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
+   first REASON:STOP ;
 
 public
 \ THE RUN HOLDS THE LOCK FROM ITS FIRST SLOT TO ITS LAST. A slot's path is read
@@ -1159,22 +1166,26 @@ private
 \ Registering adds it, not loading this file: a stripped application restores
 \ no engine cell, so its exit vector is zero until its own CLEANUP+ arms it.
 \
-\ A removal that fails is reported, never swallowed: the code goes to fd 2 as
-\ one line and the exit code the process carries is kept (the engine preserves
-\ it across the call). The string builder and fmt live in engine bands below a
-\ stripped image's DATA window, which a stripped image maps fresh and zeroed.
-\ Nothing that ran before this line reads the builder again, so resetting it
-\ is safe.
-: EXIT-REPORT ( n -- ) {: code :}
+\ A removal that fails is reported, never swallowed: the code and its
+\ rejection's text go to fd 2 as one line and the exit code the process carries
+\ is kept (the engine preserves it across the call). The string builder and fmt
+\ live in engine bands below a stripped image's DATA window, which a stripped
+\ image maps fresh and zeroed. Nothing that ran before this line reads the
+\ builder again, so resetting it is safe. The text is written by itself: a path
+\ of PATH-CAP bytes would overflow SB-CAP.
+: EXIT-REPORT ( str n -- ) {: why:str code :}
    SB-RESET
    s" hb: cleanup at exit threw " SB-APPEND
    code FMT:SB-INT
-   S\" \n" SB-APPEND
-   2 SB$ write drop ;
+   why STR:LEN 0<> if s" : " SB-APPEND then
+   2 SB$ write drop
+   2 why write drop
+   2 S\" \n" write drop ;
 
 : CLEANUP-AT-EXIT ( -- )
    [: CLEANUP-RUN ;] catch {: code :}
-   code 0<> if code EXIT-REPORT then ;
+   code REASON:TEXT$ {: why:str :}
+   code 0<> if why code EXIT-REPORT then ;
 
 \ REGISTRATION IS SAFE FROM ANY TASK although the table is the process's: it
 \ runs under CLEANUP-LOCK, which a rejection releases too. The row grows
