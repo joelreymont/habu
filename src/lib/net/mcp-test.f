@@ -2368,11 +2368,10 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    s" Transfer-Encoding: chunked" ADD ;
 
 : LOGGED-CAPPED ( -- )
-   s" a body past the route's cap is HTTP's 413, its line at info" T-LABEL
+   s" a body past the route's cap is HTTP's 413, its line at info naming the rejection" T-LABEL
    [: CAPPED ECHO-LEGACY POST 413 T= ;] CAPTURED
    BODY$ s" body_too_large" STR:CONTAINS? TTRUE
-   W-RESET s"  - -> fault " W+  E-HTTP-BODY-READ FAULT-W+
-   W$ REQ-LOGGED ;
+   s"  - -> rejected 413" REQ-LOGGED ;
 
 : LOGGED-ANSWER ( -- )
    s" MCP:LOG logs ANSWER's message under the id its host gives" T-LABEL

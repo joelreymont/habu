@@ -18,10 +18,11 @@
 \ for FINISH's line, the holding request's start. outcome is `ok`, `tool error` (a schema
 \ rejection's included), `error <code>: <message>` for a JSON-RPC error (UNKNOWN-TOOL's
 \ included), `error <code>` alone for a body JSON-RPC does not read as a message, `held`
-\ for a call HOLD kept, `notified` for a notification, or `fault <code> <name>: <text>`
-\ for a throw answered -32603, the message it was answered: text is the reason the throw
-\ stated, else the code's declared text; `<code>: <text>` with no declared name, the code
-\ alone with no text either. A tools/call with
+\ for a call HOLD kept, `notified` for a notification, `rejected <status>` for a body
+\ read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
+\ or `fault <code> <name>: <text>` for a throw answered -32603, the message it was
+\ answered: text is the reason the throw stated, else the code's declared text;
+\ `<code>: <text>` with no declared name, the code alone with no text either. A tools/call with
 \ params.arguments then writes `req <id> arguments <arguments>` at debug, as sent, and a
 \ tool error and an unread body write `req <id> tool error: <text>` and
 \ `req <id> error <code>: <text>` there: all may hold what an info line must not. A text
@@ -1515,10 +1516,21 @@ CAST: HELD>N ( held -- n )
    s" : " v VEC:APPEND  text v VEC:APPEND
    v VEC:BYTES ;
 
+\ Whether the code is a body read HTTP:BODY$ did not complete before the
+\ reply began, which HTTP answers with the read's rejection.
+: READ-REJECTED? ( n -- bool )
+   E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
+
 \ The slot's outcome, given the reason the throw stated and the message's
-\ fault or 0.
+\ fault or 0. A rejected body read is the status HTTP answers it with, never a
+\ fault, and `unanswered` when HTTP answers nothing.
 : OUTCOME+ ( str n -- )
    {: why:str code:n :}
+   code READ-REJECTED? if
+      SLOT FROM @ HTTP:BODY-REJECTION {: status:n :}
+      status 0= if s" unanswered" LOG:TEXT+ exit then
+      s" rejected " LOG:TEXT+  status LOG:INT+ exit
+   then
    code 0<> if s" fault " LOG:TEXT+  why code FAULT$ TEXT-CUT+ exit then
    STAGE-SENT STAGE? if
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
@@ -1556,11 +1568,6 @@ CAST: HELD>N ( held -- n )
 \ ` in <n> ms`, n the whole milliseconds since the TIME:MONO-NS reading.
 : ELAPSED+ ( n -- )
    s"  in " LOG:TEXT+  TIME:ELAPSED-MS LOG:INT+  s"  ms" LOG:TEXT+ ;
-
-\ Whether the code is a body read HTTP:BODY$ did not complete before the
-\ reply began, which HTTP answers with the read's rejection.
-: READ-REJECTED? ( n -- bool )
-   E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
 
 \ The level of the line for the message's fault or 0.
 : LEVEL ( n -- LOG:level )

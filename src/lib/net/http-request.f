@@ -1085,6 +1085,13 @@ public
    idx SLOT-BODY$ ;
 
 
+\ The status the request is answered with because its body read did not
+\ complete: 413 or 400; 0 when the read completed or was never asked for, or
+\ when nothing is answered (the peer left or the deadline passed).
+: BODY-REJECTION ( request -- n )
+   SLOT-OF-REQUEST READ-RESULT @ REJECTION-STATUS ;
+
+
 : HEADER-OF$ ( request str -- str bool ) {: subject:request name:str :}
    subject SLOT-OF-REQUEST name HEADER$ ;
 
