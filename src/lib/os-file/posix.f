@@ -284,6 +284,10 @@ FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) ;FUNCTION
 \ file, or -1 with errno set.
 FUNCTION: PREAD pread ( n ^u8 n n -- n ) ;FUNCTION
 
+\ pwrite(fd, bytes, offset), answering ssize_t: bytes written, or -1 with
+\ errno set.
+FUNCTION: PWRITE pwrite ( n str n -- n ) ;FUNCTION
+
 \ `strerror_r` is the XSI form on macOS, copying the text into the buffer, and the
 \ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
 FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
@@ -389,5 +393,20 @@ public
 
 \ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
 : SYNCFS? ( -- bool ) HB-TARGET-LINUX? ;
+
+private
+PROCESS-SYMBOLS
+FUNCTION: MAP-CALL mmap ( n n n n n n -- ^u8 ) ;FUNCTION
+
+public
+\ A private read-only mapping of the file's first n bytes, or NULL-PTR with
+\ the cause in ERRNO. PROT_READ 1 and MAP_PRIVATE 2 are the same on both hosts.
+: MAP-READ ( n n -- ^u8 ) {: fd len :}
+   0 len 1 2 fd 0 MAP-CALL {: at:^ :}
+   at PTR>N -1 = if NULL-PTR exit then
+   at ;
+
+PROCESS-SYMBOLS
+FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 
 ;package

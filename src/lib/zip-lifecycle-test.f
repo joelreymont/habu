@@ -13,6 +13,7 @@ require src/lib/adt/result.f          \ the join's answer is MATCHed here
 require src/lib/test/wait.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 
 package ZIP-TEST
 public
@@ -113,7 +114,7 @@ TASK:SEMAPHORE LOCK-RELEASE
 : SOURCE-FD-GONE ( -- )
    INPUT$ OPEN {: archive:archive :}
    s" the source input's descriptor closes under it" T-LABEL
-   archive OPEN-SOURCE INPUT-NODE INPUT-FD @ C-CLOSE-FD 0 T=
+   archive OPEN-SOURCE INPUT-NODE INPUT-FD @ OS-FILE:CLOSE-ERRNO 0 T=
    s" CLOSE with an open source input's descriptor closed is E-FS-IO" T-LABEL
    archive [: CLOSE-KEEP ;] catch E-FS-IO T= drop
    s" CLOSE retired the archive whose input's descriptor was closed" T-LABEL

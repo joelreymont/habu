@@ -12,7 +12,8 @@
 \ STORAGE CLASS. TASK-LOCAL: CAUSE, POLL's slots and every call's buffers, in
 \ the running task's OS-FILE-ABI block. PROCESS-WIDE: the marked handles'
 \ table, under TABLE-LOCK, and PIPES, which one atomic add advances.
-\ CALLER-OWNED: every buffer and handle a word takes or answers.
+\ CALLER-OWNED: every buffer and handle a word takes or answers. PREAD and
+\ PWRITE must not race a call that moves the same handle's file pointer.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -58,6 +59,10 @@ FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
 FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
+   ;FUNCTION
+FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- ^u8 ) ;FUNCTION
+FUNCTION: UNMAP-VIEW UnmapViewOfFile ( ^u8 -- i32 ) ;FUNCTION
 
 LIBRARY ntdll.dll
 FUNCTION: OPEN-RELATIVE NtOpenFile ( ^u8 n ^u8 ^u8 n n -- i32 ) ;FUNCTION
@@ -957,17 +962,71 @@ private
 : OVL ( -- ^u8 ) BLOCK OS-FILE-ABI:OVL-OFF + ;
 38 constant ERROR-HANDLE-EOF
 
-public
-\ ReadFile at the offset, which also moves the handle's file pointer there
-\ and past the bytes read; at or past the end it answers 0.
-: PREAD ( n ^u8 n n -- n ) {: fd buf:^ len off :}
-   fd HANDLE-OF {: h :}
+\ OVL set to the offset, as the OVERLAPPED argument.
+: OVL-AT ( n -- n ) {: off :}
    OVL OVL-BYTES ZERO
    off $FFFFFFFF and OVL 16 + LE:U32!
    off 32 rshift OVL 20 + LE:U32!
-   h buf len IO-MAX min GOT OVL PTR>N READ-FILE 0<> {: ok :}
-   ok 0= FFI:ERRNO ERROR-HANDLE-EOF = and if 0 exit then
-   ok MOVED LIBC ;
+   OVL PTR>N ;
+
+\ CreateFileMappingW's PAGE_READONLY and MapViewOfFile's FILE_MAP_READ.
+2 constant PAGE-READONLY
+4 constant FILE-MAP-READ
+
+\ SetFilePointerEx's FILE_BEGIN and FILE_CURRENT.
+0 constant FILE-BEGIN
+1 constant FILE-CURRENT
+
+\ The handle's file pointer read into POS: 0, or the errno.
+: SAVE-POINTER ( n -- n )
+   0 POS FILE-CURRENT SET-POINTER 0<> OUTCOME nip ;
+
+\ The handle's file pointer put back at POS: the answer and errno given,
+\ or FAILED when it cannot be put back.
+: RESTORE-POINTER ( n n n -- n n )
+   {: rc e h :}
+   h POS LE:U64@ NULL-PTR FILE-BEGIN SET-POINTER
+   0= if FAILED exit then
+   rc e ;
+
+\ ReadFile's bytes read and errno; at or past the end, 0 0.
+: READ-MOVED ( bool -- n n )
+   {: ok :}
+   ok 0= FFI:ERRNO ERROR-HANDLE-EOF = and if 0 0 exit then
+   ok MOVED ;
+
+public
+\ ReadFile at the offset; the handle's file pointer is put back, as pread
+\ leaves it.
+: PREAD ( n ^u8 n n -- n )
+   {: fd buf:^ len off :}
+   fd HANDLE-OF {: h :}
+   h SAVE-POINTER {: e :}
+   e 0<> if -1 e LIBC exit then
+   h buf len IO-MAX min GOT off OVL-AT READ-FILE 0<> READ-MOVED
+   h RESTORE-POINTER LIBC ;
+
+\ WriteFile at the offset; the handle's file pointer is put back, as pwrite
+\ leaves it.
+: PWRITE ( n str n -- n )
+   {: fd bytes:str off :}
+   fd HANDLE-OF {: h :}
+   h SAVE-POINTER {: e :}
+   e 0<> if -1 e LIBC exit then
+   bytes STR:DATA bytes STR:LEN IO-MAX min {: data:^ len :}
+   h data len GOT off OVL-AT WRITE-FILE 0<> MOVED
+   h RESTORE-POINTER LIBC ;
+
+\ A read-only mapping of the file's first n bytes, or NULL-PTR with the cause
+\ in ERRNO. The view keeps the mapping, so its handle closes here.
+: MAP-READ ( n n -- ^u8 ) {: fd len :}
+   fd HANDLE-OF 0 PAGE-READONLY 0 0 0 CREATE-MAPPING {: map :}
+   map 0= if FAILED LIBC drop NULL-PTR exit then
+   map FILE-MAP-READ 0 0 len MAP-VIEW {: view:^ :}
+   view NULL-PTR = if FAILED LIBC drop then
+   map CLOSE-HANDLE drop view ;
+
+: UNMAP-FILE ( ^u8 n -- n ) drop UNMAP-VIEW 0<> OUTCOME LIBC ;
 
 : LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
    AT-CWD old AT-CWD new WIDE-PAIR {: e :}

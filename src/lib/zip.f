@@ -18,6 +18,7 @@ require src/lib/zip-ffi.f
 require src/lib/zip-state.f
 require src/lib/zip-types.f
 require src/lib/utf8-scalar.f
+require src/lib/os-file.f
 
 package ZIP
 using FFI
@@ -30,8 +31,6 @@ using MEM
 : DISCARD-FAILED ( ^n n -- ) {: node:^ code:n :}
    node [: dup DISCARD-NODE ;] catch 2drop
    code throw ;
-
-CAST: MAPPED>RAW ( n -- ^u8 )
 
 $4000 constant FILE-CHUNK
 PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
@@ -53,7 +52,7 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    node copy SNAPSHOT-WORK 2drop ;
 
 : SOURCE-STEP ( ^n ^u8 n -- n ) {: node:^ buf:^ cap:n :}
-   node SOURCE-FD @ buf cap SPAN:MAKE read {: got:n :}
+   node SOURCE-FD @ buf cap SPAN:MAKE OS-FILE:READ {: got:n :}
    got 0 < got cap > or if E-FS-IO throw then
    got 0 > if node SNAP-FD @ >FD buf got >str FD:WRITE-FULL then
    got ;
@@ -67,7 +66,7 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
 : CLOSE-SOURCE-FD ( ^n -- ) {: node:^ :}
    node SOURCE-FD @ {: fd:n :}
    -1 node SOURCE-FD !
-   fd C-CLOSE-FD 0<> if E-FS-IO throw then ;
+   fd OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then ;
 
 : NATIVE-STORED? ( ^n -- bool ) {: node:^ :}
    node MEMBER-COUNT @ 0 ?do
@@ -83,13 +82,13 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    path node room BUFFER-ALLOC room SPAN:MAKE CSTR node PATH-PTR !
    path STR:LEN node PATH-LEN !
    node SNAPSHOT-OPEN
-   node PATH-PTR @ COMPILE-READS:FILE+ open-rd {: src:n :}
+   node PATH-PTR @ COMPILE-READS:FILE+ OS-FILE:OPEN-RD {: src:n :}
    src 0 < if path FS:OPEN-FAIL then src node SOURCE-FD !
    node COPY-SOURCE node CLOSE-SOURCE-FD
    node RAW-LEN @ dup END-BYTES < if E-OPEN throw then
-   0 swap 1 2 node SNAP-FD @ 0 mmap {: mapped:n :}
-   mapped -1 = if E-FS-IO throw then
-   mapped MAPPED>RAW node RAW-PTR !
+   node SNAP-FD @ swap OS-FILE:MAP-READ {: mapped:^ :}
+   mapped NULL? if E-FS-IO throw then
+   mapped node RAW-PTR !
    node PARSE-RAW
    node NATIVE-STORED? 0= if
       node SOURCE-PTR @ flags C-OPEN {: czip:^ :}
@@ -97,8 +96,9 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
       czip C-COUNT node MEMBER-COUNT @ <> if E-OPEN throw then
    then
    node $10000 BUFFER-ALLOC node RAW-SCRATCH !
-   node RAW-PTR @ node RAW-LEN @ munmap 0<> if E-FS-IO throw then
-   0 MAPPED>RAW node RAW-PTR !
+   node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
+   if E-FS-IO throw then
+   NULL-PTR node RAW-PTR !
    node path flags ;
 
 : OPEN-ATTEMPT ( ^n str n -- n )
@@ -215,7 +215,7 @@ create CP437-HIGH
    NODE-ALLOC {: node:^ :}
    ident node ID !
    owner node INPUT-OWNER ! owner RAW-LEN @ node INPUT-LEN !
-   owner SOURCE-PTR @ open-rd {: fd:n :}
+   owner SOURCE-PTR @ OS-FILE:OPEN-RD {: fd:n :}
    fd 0 < if
       FS:ERRNO node NODE-FREE FS:CAUSE!
       owner SOURCE-PTR @ owner SOURCE-LEN @ >str FS:OPEN-FAIL
@@ -234,13 +234,15 @@ create CP437-HIGH
    1 node INPUT-DONE ! ;
 
 : INPUT-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
-   node INPUT-KIND @ 1 = if node INPUT-FD @ dst cap SPAN:MAKE read exit then
+   node INPUT-KIND @ 1 = if
+      node INPUT-FD @ dst cap SPAN:MAKE OS-FILE:READ exit
+   then
    node INPUT-KIND @ 2 = if
       node INPUT-LEN @ node INPUT-OFF @ -
       node INPUT-COMPRESSED @ node INPUT-OFF @ - min cap min {: len:n :}
       len 0= if 0 exit then
       node INPUT-OWNER @ SNAP-FD @ dst len
-         node INPUT-PAYLOAD @ node INPUT-OFF @ + C-PREAD exit
+         node INPUT-PAYLOAD @ node INPUT-OFF @ + OS-FILE:PREAD exit
    then
    node INPUT-DATA @ {: data:^ :}
    data NULL? if
@@ -263,8 +265,8 @@ $7FFFFFFF constant PIECE-MAX
    whole STR:DATA whole STR:LEN PIECE-MAX min {: data:^ cap:n :}
    cap 0= if 0 exit then
    node data cap INPUT-BYTES {: got:n :}
-   \ A negative count from read or C-PREAD (kinds 1 and 2) is the host's; from
-   \ C-FREAD it is libzip's and does not tell the bytes from the host.
+   \ A negative count is the host's for kinds 1 and 2; from C-FREAD it is
+   \ libzip's and does not tell the bytes from the host.
    got 0 < if node INPUT-KIND @ 0= if E-READ throw then E-FS-IO throw then
    got cap > if E-READ throw then
    got 0= if node INPUT-END 0 exit then
@@ -355,9 +357,9 @@ $7FFFFFFF constant PIECE-MAX
 public
 
 \ OPEN is read-only; EDIT opens an existing archive (copy the input first for a
-\ new output). Both copy the input once to a private snapshot under $TMPDIR (or
-\ /tmp), so later changes to the input path change nothing. No end record is
-\ ZIP:E-OPEN; a snapshot that cannot be made keeps the host's code; either
+\ new output). Both copy the input once to a private snapshot in the temporary
+\ directory, so later changes to the input path change nothing. No end record
+\ is ZIP:E-OPEN; a snapshot that cannot be made keeps the host's code; either
 \ releases what it made, and there is no in-memory fallback. An all-stored
 \ unencrypted archive reads members from the snapshot; any other opens libzip.
 : OPEN ( str -- archive ) READONLY-FLAG OPEN-CHECKED ;
@@ -369,9 +371,9 @@ public
 : SOURCE$ ( archive -- str )
    ARCHIVE-NODE {: node:^ :}
    node RAW-PTR @ NULL? if
-      0 node RAW-LEN @ 1 2 node SNAP-FD @ 0 mmap {: mapped:n :}
-      mapped -1 = if E-FS-IO throw then
-      mapped MAPPED>RAW node RAW-PTR !
+      node SNAP-FD @ node RAW-LEN @ OS-FILE:MAP-READ {: mapped:^ :}
+      mapped NULL? if E-FS-IO throw then
+      mapped node RAW-PTR !
    then
    node RAW-PTR @ node RAW-LEN @ >str ;
 : COUNT ( archive -- n ) ARCHIVE-NODE COUNT-NODE ;

@@ -10,6 +10,7 @@ require src/lib/utf8-scalar.f
 require src/lib/zip-state.f
 require src/lib/zip-types.f
 require src/lib/zlib.f
+require src/lib/os-file.f
 
 package ZIP
 using FFI
@@ -85,7 +86,8 @@ $14 constant LOCATOR-BYTES
 : RAW-READ ( ^n n n ^u8 -- ) {: node:^ off:n len:n dst:^ :}
    0 begin dup len < while
       dup {: done:n :}
-      node SNAP-FD @ dst done + len done - off done + C-PREAD {: got:n :}
+      node SNAP-FD @ dst done + len done - off done +
+      OS-FILE:PREAD {: got:n :}
       got 0 < if E-FS-IO throw then
       got 0= got len done - > or if E-READ throw then
       got +
@@ -383,7 +385,8 @@ $7075 constant UNICODE-PATH-TAG
    0 begin dup len < while
       dup {: cursor:n :}
       len cursor - $4000 min {: want:n :}
-      node SNAP-FD @ node COPY-BUF @ want off cursor + C-PREAD {: got:n :}
+      node SNAP-FD @ node COPY-BUF @ want off cursor +
+      OS-FILE:PREAD {: got:n :}
       got 0 <= got want > or if E-COMMIT throw then
       node node COPY-BUF @ got >str EMIT-BYTES got +
    repeat drop ;
@@ -397,7 +400,8 @@ $7075 constant UNICODE-PATH-TAG
 : READ-PATCH ( ^n n n -- ) {: node:^ off:n len:n :}
    0 begin dup len < while
       dup {: done:n :}
-      node TEMP-FD @ PATCH done + len done - off done + C-PREAD
+      node TEMP-FD @ PATCH done + len done - off done +
+      OS-FILE:PREAD
       {: got:n :}
       got 0 <= got len done - > or if E-COMMIT throw then
       got +
@@ -405,7 +409,8 @@ $7075 constant UNICODE-PATH-TAG
 : WRITE-PATCH ( ^n n n -- ) {: node:^ off:n len:n :}
    0 begin dup len < while
       dup {: done:n :}
-      node TEMP-FD @ PATCH done + len done - >str off done + C-PWRITE
+      node TEMP-FD @ PATCH done + len done - >str off done +
+      OS-FILE:PWRITE
       {: got:n :}
       got 0 <= got len done - > or if E-COMMIT throw then
       got +
@@ -610,10 +615,11 @@ $7075 constant UNICODE-PATH-TAG
 
 : TEMP-WRITE ( ^n -- )
    {: node:^ :}
-   node TEMP-FD @ -1 node TEMP-FD ! C-CLOSE-FD 0 <> if E-COMMIT throw then ;
+   node TEMP-FD @ -1 node TEMP-FD !
+   OS-FILE:CLOSE-ERRNO 0 <> if E-COMMIT throw then ;
 : FILL-SIBLING ( ^n str -- ^n )
    {: node:^ tmp:str :}
-   tmp FS:>PATHZ FS:O-RDWR 0 open
+   tmp FS:>PATHZ FS:O-RDWR 0 OS-FILE:OPEN
    dup 0 < if E-COMMIT throw then node TEMP-FD !
    0 node OUT-LEN ! node BUILD-OUTPUT node TEMP-WRITE
    node ;
@@ -631,7 +637,7 @@ $7075 constant UNICODE-PATH-TAG
    node [: COMMIT-WORK ;] catch {: code:n :}
    drop
    code 0 <> if
-      node TEMP-FD @ 0 >= if node TEMP-FD @ close then
+      node TEMP-FD @ 0 >= if node TEMP-FD @ OS-FILE:CLOSE then
       code E-FS-SYNC = if code throw then
       E-COMMIT throw
    then ;

@@ -1,13 +1,13 @@
 \ Build windows-x86-64 programs through hb-build's command line; a cross-build,
 \ so it runs on every host and never runs the .exe. One program holding the
 \ file words, FFI calls of 8 and 10 arguments and of floats, a CALLBACK: of 5
-\ arguments, an AIO wait and a zone conversion builds cold, then warm into the
-\ same output directory, writing byte-identical files whose header is a console
-\ x64 PE at its fixed base. A program that opens a file with open-rd calls a
-\ row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS is no Windows
-\ call, FFI:PROCESS-HANDLE is not defined there, and the target builds no
-\ engine: each is rejected. Each rejection is its own build, because a build
-\ stops at its first.
+\ arguments, an AIO wait, a zone conversion and a ZIP edit builds cold, then
+\ warm into the same output directory, writing byte-identical files whose header
+\ is a console x64 PE at its fixed base. A program that opens a file with
+\ open-rd calls a row the Windows kernel lacks, a FUNCTION: under
+\ PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is not defined there,
+\ and the target builds no engine: each is rejected. Each rejection is its own
+\ build, because a build stops at its first.
 require src/lib/test/assert.f
 require src/core/exit-status.f
 require src/lib/string.f
@@ -105,9 +105,10 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 \ The link judges only what MAIN reaches. W2M takes 8 arguments, the most
 \ CALL-k passes; SPAWN's 10 and POW's floats are staged for ffi-call-abi and
 \ ffi-call-abi-r. FIVE's fifth argument is past Win64's four argument registers;
-\ DATE:ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float.
+\ DATE:ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float; EDITS
+\ reaches zip.dll's rows and the file calls a ZIP edit makes.
 : PROGRAM-SRC ( -- str )
-   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\nrequire src/lib/ffi-abi.f\nrequire src/lib/ffi-callback.f\nrequire src/lib/aio.f\nrequire src/lib/date-zone.f\nrequire src/lib/arena.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE 0 0 0 0 0 0 0 0 W2M . 0 0 0 0 0 0 0 0 0 0 SPAWN . 2.0 10.0 POW f>s . 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE ;" ;
+   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\nrequire src/lib/ffi-abi.f\nrequire src/lib/ffi-callback.f\nrequire src/lib/aio.f\nrequire src/lib/date-zone.f\nrequire src/lib/arena.f\nrequire src/lib/zip.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: EDITS ( -- ) s\" a.zip\" ZIP:EDIT dup ZIP:SOURCE$ type dup dup 0 ZIP:ENTRY ZIP:READ type dup dup 0 ZIP:ENTRY s\" x\" ZIP:REPLACE ZIP:COMMIT s\" a.zip\" ZIP:EDIT ZIP:CLOSE ;\n: MAIN ( -- ) EDITS FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE 0 0 0 0 0 0 0 0 W2M . 0 0 0 0 0 0 0 0 0 0 SPAWN . 2.0 10.0 POW f>s . 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE ;" ;
 
 \ Two builds: the warm one reuses what the cold one left under HABU_OUT.
 : SAME-BUILDS ( CMD:command -- CMD:command )

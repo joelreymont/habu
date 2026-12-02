@@ -8,6 +8,7 @@ require src/lib/zip-types.f
 require src/lib/fd.f
 require src/lib/fs-mutate.f
 require src/lib/fs.f
+require src/lib/os-file.f
 
 package ZIP
 
@@ -35,9 +36,9 @@ package ZIP
    node SOURCE-PTR @ node PATH-PTR ! node SOURCE-LEN @ node PATH-LEN !
    node FILE-CHUNK BUFFER-ALLOC node COPY-BUF !
    fd >FD data FD:WRITE-FULL data STR:LEN node RAW-LEN !
-   0 data STR:LEN 1 2 fd 0 mmap {: mapped:n :}
-   mapped -1 = if E-READ throw then
-   mapped MAPPED>RAW node RAW-PTR !
+   fd data STR:LEN OS-FILE:MAP-READ {: mapped:^ :}
+   mapped NULL? if E-READ throw then
+   mapped node RAW-PTR !
    node node RAW-PTR @ data STR:LEN >str COPY-IN STR:DATA node DIRECTORY-PTR !
    data STR:LEN node DIRECTORY-SIZE ! ;
 
@@ -47,15 +48,16 @@ package ZIP
    node before OFFSET-SOURCE
    node MEMBER-CELLS cells BUFFER-ALLOC CELL-VIEW {: member:^ :}
    node member 0 MEMBER-CENTRAL drop
-   node RAW-PTR @ node RAW-LEN @ munmap 0<> if E-READ throw then
-   0 MAPPED>RAW node RAW-PTR !
+   node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
+   if E-READ throw then
+   NULL-PTR node RAW-PTR !
    $100000003 member NEW-LOCAL !
    s" habu-zip-offset" FS:MKTEMP FD>N node TEMP-FD ! {: out:str :}
    node member WRITE-CENTRAL
    node node OUT-LEN @ BUFFER-ALLOC {: output:^ :}
    out output node OUT-LEN @ FS:READ-ALL
    output swap >str after T$=
-   node TEMP-FD @ C-CLOSE-FD 0 T=
+   node TEMP-FD @ OS-FILE:CLOSE-ERRNO 0 T=
    out FS:REMOVE-FILE node DISCARD-NODE ;
 
 : OFFSET-PROMOTION-TEST ( -- )
