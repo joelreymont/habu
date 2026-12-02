@@ -300,6 +300,10 @@ variable STR-TEST-BUF2-LEN
    s" abc" s" ab" STR:< 0= STR-ASSERT
    s" azzz" s" ba" STR:< STR-ASSERT
    s" ba" s" azzz" STR:< 0= STR-ASSERT
+   s" abcdefghijkb" s" abcdefghijka" STR:< 0= STR-ASSERT
+   s" abcdefghijka" s" abcdefghijkb" STR:< STR-ASSERT
+   s" abcdefgb" s" abcdefha" STR:< STR-ASSERT
+   s" abcdefghijkl" s" abcdefghijk" STR:< 0= STR-ASSERT
    STR-TEST-ORDER-LOW 2 >str STR-TEST-ORDER-HIGH 2 >str STR:< STR-ASSERT
    STR-TEST-ORDER-HIGH 2 >str STR-TEST-ORDER-LOW 2 >str STR:< 0= STR-ASSERT ;
 

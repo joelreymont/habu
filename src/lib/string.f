@@ -167,7 +167,16 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 \ Unsigned byte order, a shorter equal prefix first; no case, locale or UTF-8.
 : < ( str str -- bool )
    {: s:str t:str :}
-   0 begin dup s STR:LEN t STR:LEN min < while
+   s STR:LEN t STR:LEN min {: common:n :}
+   common CELL - {: last:n :}
+   0
+   \ Skips the prefix's equal complete cells; bytes, then lengths, decide.
+   begin
+      dup last <= if
+         dup s STR:DATA + CELL-VIEW @ over t STR:DATA + CELL-VIEW @ <> 0=
+      else 0 0= 0= then
+   while CELL + repeat
+   begin dup common < while
       dup s STR:DATA + c@ over t STR:DATA + c@
       2dup <> if < swap drop exit then
       2drop 1+
