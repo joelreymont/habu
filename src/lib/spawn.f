@@ -1,6 +1,6 @@
 \ spawn.f - a child-process request, built word by word and spawned once:
 \ PROCESS:NEW starts one for a program path, the builders add to it, PROCESS:SPAWN
-\ spawns it through the engine's spawn-fds (src/habu/spawn-abi.f lays out what it
+\ spawns it through OS-PROCESS:SPAWN (src/habu/spawn-abi.f lays out what it
 \ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid.
 \ STORAGE CLASS. CALLER-OWNED: each request maps its own record, string chunks and
 \ vectors, shared with no process-wide staging. PROCESS:ERRNO is a TASK:+USER slot.
@@ -17,6 +17,7 @@ require src/lib/heap.f
 require src/lib/fd-lock.f
 require src/lib/process-chunks.f
 require src/habu/spawn-abi.f
+require src/lib/os-process.f
 
 package PROCESS
 public
@@ -45,7 +46,7 @@ STRUCTURE vectors DERIVE addr
 
 CAST: >VECTORS ( ^n -- ^vectors )
 
-\ The SPAWN-ABI cells spawn-fds reads come first: PATH, CWD, PGROUP
+\ The SPAWN-ABI cells OS-PROCESS:SPAWN reads come first: PATH, CWD, PGROUP
 \ and BLOCKED written as given, the rest just before the spawn.
 SPAWN-ABI:BYTES 1 cells / constant ABI-CELLS
 \ The owned string chunks.
@@ -262,7 +263,7 @@ HERM-AT 1+ constant RECORD-CELLS
    h ENVS @ 0 VEC:AT h ENVP-CELL !
    h MAP @ 0 VEC:AT h FDS-CELL !
    h MAP-LEN h NFDS-CELL !
-   h [: spawn-fds ;] FD-LOCK:WITH ;
+   h [: OS-PROCESS:SPAWN ;] FD-LOCK:WITH ;
 
 public
 

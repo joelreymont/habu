@@ -36,6 +36,7 @@
 \ runs, E-PROC-OUTPUT, E-PROC-WAIT, E-PROC-STDOUT-CAPACITY or
 \ E-PROC-STDERR-CAPACITY is thrown after its tree is ended and it is reaped.
 
+require src/lib/os-process.f
 require src/lib/engine-id.f
 require src/core/exit-status.f
 require src/lib/vector.f
@@ -214,11 +215,6 @@ public
 
 package PROCESS
 
-private
-PROCESS-SYMBOLS
-FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
-;FUNCTION
-
 public
 : SPAWN-RAW ( ^u8 fd fd fd -- pid )
    [: PROC-RAW:SPAWN ;] catch {: rc :}
@@ -226,13 +222,13 @@ public
    rc PROC-RAW:ANSWER ;
 
 : KILL-RAW ( pid n -- rc ) {: pid sig :}
-   pid PID>N sig kill >RC ;
+   pid PID>N sig OS-PROCESS:KILL >RC ;
 
 \ True while pid names a process, whether or not the caller may signal it;
 \ false once it is gone or for a pid below 1. Any other failure throws.
 : ALIVE? ( pid -- bool ) {: p:pid :}
    p PID>N 0 <= if false exit then
-   p PID>N 0 kill-errno {: r:n :}
+   p PID>N OS-PROCESS:ALIVE? {: r:n :}
    r 0= if true exit then
    r ESRCH# negate = if false exit then
    r EPERM# negate = if true exit then
@@ -249,7 +245,7 @@ public
 private
 \ The kernel's wait status.
 : WAIT-RAW ( pid -- n )
-   PID>N wait-status {: raw:n :}
+   PID>N OS-PROCESS:WAIT-STATUS {: raw:n :}
    raw 0 < if E-PROC-WAIT throw then
    raw ;
 
@@ -394,8 +390,7 @@ public
    fd FD:POLLIN PFD!  1 ms POLL ;
 
 private
-\ waitpid's flag and pid_t bound, the same on Linux and macOS.
-1 constant WNOHANG
+\ waitpid's pid_t bound, the same on Linux and macOS.
 $7FFFFFFF constant PID-MAX    \ the largest signed 32-bit pid_t
 
 TASK:+USER BOUNDED-STATUS n
@@ -408,7 +403,7 @@ public
 : WAIT-PROBE ( pid -- bool )
    {: pid:pid :}
    0 BOUNDED-STATUS !
-   pid PID>N BOUNDED-STATUS BYTE-VIEW WNOHANG WAITPID-CALL {: got:n :}
+   pid PID>N BOUNDED-STATUS BYTE-VIEW OS-PROCESS:TRY-STATUS {: got:n :}
    got pid PID>N = if
       BOUNDED-STATUS @ WAIT-TERM-MASK and WAIT-TERM-MASK <> exit
    then
@@ -525,11 +520,11 @@ private
    s" process: signals of a killed child not read, throw " code CODE-REPORT
    false ;
 
-\ Until the asked child exits or END-GRACE-MS passes; proc-watch-open's negative
+\ Until the asked child exits or END-GRACE-MS passes; OS-PROCESS:WATCH's negative
 \ errno (on macOS, a child already gone) or a failed poll ends the wait.
 : AWAIT-END ( pid -- ) {: pid:pid :}
    END-GRACE-MS >MS DEADLINE-AT {: deadline:n :}
-   pid PID>N proc-watch-open {: w:n :}
+   pid PID>N OS-PROCESS:WATCH {: w:n :}
    w 0 < if exit then
    w >FD FD:POLLIN PFD!
    1 deadline LEFT-MS MS>N deadline POLL-RESTART drop
@@ -906,7 +901,7 @@ private
 : REAP-CAPTURE-BOUNDED ( -- )
    begin PID @ 0 > while
       0 STATUS !
-      PID @ STATUS BYTE-VIEW 1 WAITPID-CALL {: got:n :}
+      PID @ STATUS BYTE-VIEW OS-PROCESS:TRY-STATUS {: got:n :}
       got PID @ = if
          STATUS @ >STATUS STATUS>RC RC>N RC !
          NO-PID PID !
