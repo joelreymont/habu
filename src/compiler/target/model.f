@@ -20,6 +20,7 @@ ENUM native-profile-id DERIVE eq
    darwin-arm64
    linux-arm64
    linux-x64
+   windows-x64
 ;ENUM
 
 ENUM image DERIVE eq
@@ -200,6 +201,9 @@ private
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       RTARGET-NATIVE--PROFILE--ID:LINUX-X64 exit
    then
+   HB-TARGET-WINDOWS? HB-TARGET-X86-64? and if
+      RTARGET-NATIVE--PROFILE--ID:WINDOWS-X64 exit
+   then
    s" rtarget: the engine was built for no host it knows" EXIT-STATUS:INTERNAL die ;
 
 : NATIVE-PROFILE ( native-profile-id -- profile-id )
@@ -207,6 +211,7 @@ private
       darwin-arm64 OF RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN ENDOF
       linux-arm64 OF RTARGET-PROFILE--ID:AARCH64-UNKNOWN-LINUX-GNU ENDOF
       linux-x64 OF RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU ENDOF
+      windows-x64 OF RTARGET-PROFILE--ID:X86-64-PC-WINDOWS-MSVC ENDOF
    ;MATCH ;
 
 : FEATURES@ ( resolved-target -- CTARGET:features )
