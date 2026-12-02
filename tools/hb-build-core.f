@@ -319,14 +319,19 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 : ENGINE-END! ( -- )
    DIR DIR-U @ >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
 
-\ A --repl program's end file is <out>/hb-build/<target>/end/<its source's canonical
-\ path>/end.f: its text follows from the tree, the target and that source, so two
-\ programs built under one out root never load each other's.
+\ s appended to the first u bytes of END-DIR: the new length.
+: END-DIR+ ( n str -- n ) {: u:n s:str :}
+   u s STR:LEN + PATH-CAP > if E-FS-CAPACITY throw then
+   s STR:DATA  END-DIR u +  s STR:LEN BYTE-COPY
+   u s STR:LEN + ;
+
+\ A --repl program's end file is <out>/hb-build/<target>/end/<its source's canonical path>/end.f:
+\ its text follows from the tree, the target and that source, so programs under one out root never share it.
 : REPL-END! ( -- )
-   SRC$ SOURCE-ROOT:CANONICAL drop {: src:str :}
-   DIR DIR-U @ >str s" end" END-PATH FS:JOIN-PATH {: endu:n :}
-   END-PATH endu >str  src STR:DATA 1 +  src STR:LEN 1 - >str
-   END-DIR FS:JOIN-PATH {: diru:n :}
+   SRC$ SOURCE-ROOT:CANONICAL drop PATH-ROOT-NAME {: root:str rest:str :}
+   DIR DIR-U @ >str s" end" END-DIR FS:JOIN-PATH
+   root STR:LEN 0 > if  s" /" END-DIR+  root END-DIR+  then
+   rest END-DIR+ {: diru:n :}
    END-DIR diru >str FS:MAKE-DIRS
    END-DIR diru >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
 
@@ -507,16 +512,14 @@ SUM-U 32 + constant HEAD-U
 : KIND$ ( -- str )
    KERNEL-ENGINE? @ if s" kernel-engine" else s" kernel-app" then ;
 
-\ The kernel directory is BUILD-OUT:OBJ$ of <profile>/kernel/<the tree root's
-\ canonical path>; the inputs file in it is kernel-engine.inputs, or
-\ kernel-app.inputs for a stripped program's kernel.
+\ The kernel directory is BUILD-OUT:OBJ$ of <profile>/kernel/<the tree root's canonical path>; its
+\ inputs file is kernel-engine.inputs, or kernel-app.inputs for a stripped program's kernel.
 : KERNEL-PATHS ( -- )
    0 KNAME-U !  0 KERNEL-U !
    TARGET @ RTARGET:PROFILE$ KNAME+  s" /kernel" KNAME+
-   SOURCE-ROOT:ENGINE$ {: c:str :}
-   c STR:LEN 0 > if c STR:DATA c@ FS:SLASH = else false then
-   0= if s" /" KNAME+ then
-   c KNAME+
+   SOURCE-ROOT:ENGINE$ PATH-ROOT-NAME {: root:str rest:str :}
+   root STR:LEN 0 > if  s" /" KNAME+  root KNAME+  then
+   rest KNAME+
    KNAME KNAME-U @ >str BUILD-OUT:OBJ$ {: d:str :}
    d STR:DATA KERNEL-DIR d STR:LEN BYTE-COPY  d STR:LEN KERNEL-DIR-U !
    0 KNAME-U !  KIND$ KNAME+  s" .inputs" KNAME+

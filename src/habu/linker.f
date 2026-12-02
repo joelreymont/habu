@@ -747,9 +747,9 @@ PTR-VARIABLE OBJ-BASE
       s" /" OBJ-NAME @ VEC:APPEND
       ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then OBJ-NAME @ VEC:APPEND
    then
-   FILE-KEY CANON$ {: p:str :}
-   p STR:LEN 0 >  if p STR:DATA c@ FS:SLASH = else false then 0= if s" /" OBJ-NAME @ VEC:APPEND then
-   p OBJ-NAME @ VEC:APPEND
+   FILE-KEY CANON$ PATH-ROOT-NAME {: root:str rest:str :}
+   root STR:LEN 0 > if  s" /" OBJ-NAME @ VEC:APPEND  root OBJ-NAME @ VEC:APPEND  then
+   rest OBJ-NAME @ VEC:APPEND
    FILE-KEY 8 + LE:U64@ {: n:n :}
    n 0 > if  s" ." OBJ-NAME @ VEC:APPEND  n 1 + FMT:INT$ OBJ-NAME @ VEC:APPEND  then
    FILE-PART @ {: k:n :}

@@ -101,6 +101,16 @@ global
    s STR:LEN 0 > if s STR:DATA c@ PATH-SEP? if 1 exit then then
    0 ;
 
+\ An absolute path's root as one directory name, and the rest from the separator after it:
+\ `/a/b` `` and `/a/b`; `C:/a/b` `C` and `/a/b`; `//srv/share/a` `UNC` and `/srv/share/a`.
+: PATH-ROOT-NAME ( str -- str str )
+   {: s:str :}
+   HB-TARGET-WINDOWS? if
+      s DRIVE? if  s STR:DATA 1 >str  s STR:DATA 2 +  s STR:LEN 2 - >str  exit then
+      s UNC-END 0 > if  s" UNC"  s STR:DATA 1+  s STR:LEN 1- >str  exit then
+   then
+   s STR:DATA 0 >str  s ;
+
 \ Whether s names one place whatever the working directory: on Windows its root
 \ is a drive and a separator or a UNC share, since `\x` and `C:x` hang on the
 \ current drive and directory.
