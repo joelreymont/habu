@@ -19,6 +19,9 @@ create SINGLE 1 allot
 create RANDOM-BUF BYTE-CAP allot
 variable TEMPLATE
 TYPED-VARIABLE RD XML:cursor
+TYPED-VARIABLE AGREES bool
+2048 constant ROUNDTRIP-CASES
+TYPED-VARIABLE ROUNDTRIP-RUN PROP:config
 
 : ORIGINAL$ ( -- str )
    TEMPLATE @ case
@@ -63,21 +66,24 @@ TYPED-VARIABLE RD XML:cursor
 : CLEARED ( -- ^VEC:vector<u8> ) READBACK @ dup 0 VEC:RESIZE ;
 : READBACK$ ( -- str ) READBACK @ VEC:BYTES ;
 
-: VERIFY ( str n -- )
+: AGREE ( bool -- ) AGREES @ and AGREES ! ;
+
+: VERIFY? ( str n -- bool )
    {: value:str document-size:n :}
+   true AGREES !
    DOCUMENT document-size >str OPEN
    NEXT drop NEXT drop
-   ATTR-NEXT TTRUE ATTR-NEXT TTRUE
-   CLEARED ATTR-TEXT READBACK$ value T$=
+   ATTR-NEXT AGREE ATTR-NEXT AGREE
+   CLEARED ATTR-TEXT READBACK$ value STR:= AGREE
    NEXT drop
-   CLEARED TEXT READBACK$ value T$=
+   CLEARED TEXT READBACK$ value STR:= AGREE
    NEXT drop NEXT drop
-   CLEARED TEXT READBACK$ s" keep" T$=
-   NEXT drop XML:CLOSE ;
+   CLEARED TEXT READBACK$ s" keep" STR:= AGREE
+   NEXT drop XML:CLOSE AGREES @ ;
 
 : ROUNDTRIP ( str -- )
    {: value:str :}
-   value value APPLY VERIFY ;
+   value value APPLY VERIFY? TTRUE ;
 
 : ASCII-ROUNDTRIPS ( -- )
    $7F $20 ?do
@@ -122,31 +128,40 @@ TYPED-VARIABLE RD XML:cursor
 \ The body is a word reached by `[']`, not a quotation literal: the reader is read
 \ and closed after the catch, `catch` restores stack depth but not contents, and
 \ a literal would leave stale<XML:reader>, which can be neither read nor dropped.
-: REJECTS ( str -- )
-   OPEN ['] DRAIN catch 0<> TTRUE
-   ['] NEXT-AFTER catch E-STATE T=
-   XML:CLOSE ;
+: REJECTS? ( str -- bool )
+   true AGREES !
+   OPEN ['] DRAIN catch 0<> AGREE
+   ['] NEXT-AFTER catch E-STATE = AGREE
+   XML:CLOSE AGREES @ ;
 
-: RANDOM-REJECTION ( n -- )
-   \ The final 17 bytes close the root and retain its following comment.
-   \ Every selected prefix stops before that close, including mid-UTF8,
-   \ mid-entity, mid-attribute, and incomplete processing-instruction cuts.
-   17 - PROP:RND% 1+ DOCUMENT swap >str REJECTS ;
+\ The final 17 bytes close the root and retain its following comment.
+\ Every drawn prefix stops before that close, including mid-UTF8,
+\ mid-entity, mid-attribute, and incomplete processing-instruction cuts.
+: ROUNDTRIP-OK? ( -- bool )
+   4 PROP:RND% TEMPLATE !
+   RANDOM-VALUE$ {: value:str :}
+   s" template " TEMPLATE @ PROP:NOTE-N
+   s" value [" PROP:NOTE  value PROP:NOTE  s" ]; " PROP:NOTE
+   value APPLY {: document-size:n :}
+   value document-size VERIFY? 0= if false exit then
+   document-size 17 - PROP:RND% 1+ {: cut:n :}
+   s" prefix " cut PROP:NOTE-N
+   DOCUMENT cut >str REJECTS? ;
 
 : RANDOM-ROUNDTRIPS ( -- )
-   $517A32D PROP:SEED!
-   2048 0 ?do
-      4 PROP:RND% TEMPLATE !
-      RANDOM-VALUE$ dup APPLY dup >r VERIFY r> RANDOM-REJECTION
-   loop ;
+   ROUNDTRIP-CASES ROUNDTRIP-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED ROUNDTRIP-RUN PROP-CONFIG:SEED !
+   s" an escaped value reads back from the attribute and the text, and every prefix is rejected" T-LABEL
+   ROUNDTRIP-RUN [: ROUNDTRIP-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 READBACK-NEW
 T-RESET
+RANDOM-ROUNDTRIPS
 0 TEMPLATE !
 ASCII-ROUNDTRIPS
 s\" \t\n\r" ROUNDTRIP
 s" <&>'é名😀🚀" ROUNDTRIP
-RANDOM-ROUNDTRIPS
 READBACK @ VEC:DELETE
 T-REPORT
 ;using
