@@ -626,6 +626,11 @@ public
    s STATE-PARAMS @  true ;
 
 
+\ Our end of Chrome's fd 4, open until CLOSE, to poll, never read. A message
+\ SEND or EVENT already read does not show: call EVENT 0 ms until false first.
+: FD ( chrome -- fd ) CHROME> STATE-FROM @ ;
+
+
 \ Ends Chrome and its process group, bounded by CLOSE-MS, EXIT-MS and GROUP-MS,
 \ and removes its directory; every step runs and the first failure is thrown.
 : CLOSE ( chrome -- )

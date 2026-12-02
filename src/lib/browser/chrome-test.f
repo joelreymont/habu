@@ -4,12 +4,14 @@
 \ after it, the attach event that SEND queued delivered by EVENT, an unknown
 \ method's E-COMMAND naming the method and Chrome's message, a quiet EVENT's
 \ false, and neither a member of Chrome's process group nor its /tmp directory
-\ left after CLOSE, of a killed Chrome too, whose SENDs are E-CLOSED.
+\ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
+\ SENDs and EVENT are E-CLOSED.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-list.f
 require src/lib/heap.f
@@ -193,12 +195,24 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" the next SEND to a killed Chrome is E-CLOSED too" T-LABEL
    [: c VERSION ;] CHROME:E-CLOSED TTHROWSQ ;
 
+: HUNG-UP ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   s" CHROME:FD is a read end" T-LABEL
+   c CHROME:FD FD>N FD:F-GETFL 0 fcntl 3 and 0 T=
+   s" a killed Chrome's FD turns readable" T-LABEL
+   c CHROME:FD LIMIT-MS FD:READABLE-WITHIN TTRUE ;
+
+: EVENTLESS ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   s" EVENT on a killed Chrome is E-CLOSED" T-LABEL
+   [: c 0 >MS CHROME:EVENT drop drop drop drop ;] CHROME:E-CLOSED TTHROWSQ ;
+
 \ A Chrome of its own: the case kills it, while CASES' Chrome checks the clean
 \ CLOSE.
 : KILLED ( -- )
    DIRS {: before:n :}
    EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
-   [: c SHOOT c SHOT ;] catch {: code:n :}
+   [: c SHOOT c HUNG-UP c EVENTLESS c SHOT ;] catch {: code:n :}
    s" CLOSE of a killed Chrome throws nothing" T-LABEL
    [: c CHROME:CLOSE ;] catch 0 T=
    code 0<> if code throw then
