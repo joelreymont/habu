@@ -163,6 +163,8 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 8 constant F64-LEN                        \ float8's binary form
 3 constant LOGIN-N                        \ dbname, password and the NULL ending each array
 -1 constant NO-CONN                       \ RES-CONN of a free or half-claimed slot
+1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
+-1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
 10 constant DEC-BASE
 $30 constant DIGIT-ZERO
 0 constant NO-DEADLINE                    \ an operation on a connection with no bound
@@ -197,6 +199,9 @@ DYNAMIC-BUFFER CONN-PARAM-CAP n
 DYNAMIC-BUFFER CONN-VERB n
 DYNAMIC-BUFFER CONN-BOUND n
 DYNAMIC-BUFFER CONN-COPY-ROW ^u8
+\ The PGcancelConn CANCEL dispatches through, never the PGconn; 0 when there is
+\ none. CANCEL-BUSY marks a dispatch: libpq's aligned allocations never set it.
+DYNAMIC-BUFFER CONN-CANCEL n
 DYNAMIC-BUFFER CONN-RESULT-FORMAT n
 
 DYNAMIC-BUFFER RES-PG ^u8
@@ -247,6 +252,9 @@ FUNCTION: LIB-SET-NOTICE-PROCESSOR PQsetNoticeProcessor
 FUNCTION: LIB-CANCEL-CREATE PQcancelCreate ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-CANCEL-BLOCKING PQcancelBlocking ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-CANCEL-FINISH PQcancelFinish ( ^u8 -- ) ;FUNCTION
+FUNCTION: LIB-CANCEL-RESET PQcancelReset ( ^u8 -- ) ;FUNCTION
+FUNCTION: LIB-CANCEL-STATUS PQcancelStatus ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-CANCEL-ERROR-MESSAGE PQcancelErrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY PQsendQuery ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY-PARAMS PQsendQueryParams
    ( ^u8 ^u8 n ^u8 ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
@@ -703,6 +711,19 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    slot ;
 
 
+\ The slot a handle names while its connection lives, whatever task owns it;
+\ NO-CONN for a closed connection or a handle no CONNECT-START made.
+: NAMED-SLOT ( connection -- n ) {: handle:connection :}
+   CONFIGURED @ 0= if NO-CONN exit then
+   handle CONNECTION>N {: raw:n :}
+   raw HANDLE-STRIDE < if NO-CONN exit then
+   raw HANDLE-SLOT {: slot:n :}
+   slot CONN-CAP >= if NO-CONN exit then
+   slot CONN-LIVE@ 0= if NO-CONN exit then
+   slot CONN-GEN@ raw HANDLE-GEN <> if NO-CONN exit then
+   slot ;
+
+
 \ A scoped result whose connection closed keeps its slot, with no PGresult,
 \ until its scope ends. The slot it answers has passed RES-CHECK, so a word
 \ given it reads the registry unchecked.
@@ -763,6 +784,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-VERB-RELEASE
    CONN-BOUND-RELEASE
    CONN-COPY-ROW-RELEASE
+   CONN-CANCEL-RELEASE
    CONN-RESULT-FORMAT-RELEASE
    RES-PG-RELEASE
    RES-GEN-RELEASE
@@ -796,6 +818,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-CAP VERB-CAP * CELL / CONN-VERB-RESERVE
    CONN-CAP CONN-BOUND-RESERVE
    CONN-CAP CONN-COPY-ROW-RESERVE
+   CONN-CAP CONN-CANCEL-RESERVE
    CONN-CAP CONN-RESULT-FORMAT-RESERVE
    RESULT-CAP RES-PG-RESERVE
    RESULT-CAP RES-GEN-RESERVE
@@ -809,17 +832,93 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    RESULT-CAP 0 ?do NO-CONN i RES-CONN ! loop ;
 
 
-\ PQfinish alone lets a blocked statement execute after the client exits.
-\ Cancel only an outstanding operation on this connection, before closing it.
-\ libpq 17+ preserves the connection's encryption and timeout options. Dispatch
-\ cannot undo a statement the server already completed.
+: FIELD$ ( ^u8 -- str ) {: p :}
+   p NULL-ADDR? if NULL-ARG 0 >str exit then
+   p CSTR$ ;
+
+
+: -TRAILING-LF ( str -- str )
+   {: s:str :}
+   s STR:LEN 0 > if s STR:DATA s STR:LEN 1- + c@ STR:LF = if s STR:DATA s STR:LEN 1- >str exit then then
+   s ;
+
+
+\ Logs once why a cancel object failed, in libpq's words.
+: CANCEL-FAILED ( ^u8 LOG:level -- ) {: cancel level :}
+   level s" pg" LOG:LINE
+   cancel LIB-CANCEL-ERROR-MESSAGE FIELD$ -TRAILING-LF LOG:TEXT+
+   LOG:;LINE ;
+
+
+\ libpq 17+ gives the cancel the connection's encryption and timeout options. A
+\ failure is logged with libpq's reason.
 : DISPATCH-CANCEL ( ^u8 -- ^u8 )
-   dup LIB-CANCEL-BLOCKING 0= if E-EXEC throw then ;
+   dup LIB-CANCEL-BLOCKING 0= if dup LOG:ERROR CANCEL-FAILED E-EXEC throw then ;
 
 
+CAST: N>CANCEL ( n -- ^u8 )
+
+: CANCEL-CELL ( n -- ^n ) {: slot:n :}
+   slot CONN-CHECK
+   slot CONN-CANCEL ;
+
+
+\ One attempt to mark the object busy: its address, 0 when there is none or a
+\ task already dispatches through it, CANCEL-RACED when the cell changed.
+: CANCEL-TRY ( ^n -- n ) {: cell :}
+   cell atomic@ {: held:n :}
+   held 0= if 0 exit then
+   held CANCEL-BUSY and 0<> if 0 exit then
+   held held CANCEL-BUSY or cell atomic-cas held <> if CANCEL-RACED exit then
+   held ;
+
+
+\ Takes the object for one dispatch, which makes the taker its only user.
+: CANCEL-TAKE ( n -- n )
+   CANCEL-CELL {: cell :}
+   begin cell CANCEL-TRY dup CANCEL-RACED = while drop repeat ;
+
+
+\ Ends a dispatch, readying the object for the next. It goes back to the cell
+\ unless the owner finished the slot meanwhile, which left the free to this task.
+: CANCEL-GIVE ( n n -- ) {: held:n slot:n :}
+   held N>CANCEL LIB-CANCEL-RESET
+   held CANCEL-BUSY or {: busy:n :}
+   busy held slot CANCEL-CELL atomic-cas busy = if exit then
+   held N>CANCEL LIB-CANCEL-FINISH ;
+
+
+\ One attempt to empty the cell: what it held, or CANCEL-RACED.
+: CANCEL-CLEAR ( ^n -- n ) {: cell :}
+   cell atomic@ {: held:n :}
+   held 0 cell atomic-cas held <> if CANCEL-RACED exit then
+   held ;
+
+
+\ The owner, as the slot finishes: frees the object, or leaves it to the task
+\ dispatching through it.
+: CANCEL-DROP ( n -- )
+   CANCEL-CELL {: cell :}
+   begin cell CANCEL-CLEAR dup CANCEL-RACED = while drop repeat
+   {: held:n :}
+   held 0= if exit then
+   held CANCEL-BUSY and 0<> if exit then
+   held N>CANCEL LIB-CANCEL-FINISH ;
+
+
+\ Dispatches through a taken object and gives it back, even when dispatch failed.
+: SEND-CANCEL ( n n -- ) {: held:n slot:n :}
+   held N>CANCEL ['] DISPATCH-CANCEL catch {: kept code:n :}
+   held slot CANCEL-GIVE
+   code 0<> if code throw then ;
+
+
+\ PQfinish alone lets a pending statement run on after the client exits.
 : CANCEL-PENDING ( n -- n )
    {: slot:n :}
    slot PENDING@ 0= if slot exit then
+   \ PQcancelCreate needs the open socket, which a CONNECTION_BAD one has lost.
+   slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot exit then
    slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
    cancel NULL-ADDR? if E-EXEC throw then
    cancel ['] DISPATCH-CANCEL catch {: held code:n :}
@@ -911,7 +1010,8 @@ REGISTER-CHILD-RESET
 
 
 \ A pending statement gets no cancel here: CLOSE-SLOT sends one first; ABANDON
-\ never does, nor does ABANDON-SLOT on a bounded connection.
+\ never does, nor does ABANDON-SLOT on a bounded connection. A CANCEL another
+\ task is sending goes on to its end, and that task frees the cancel object.
 : FINISH-SLOT ( n -- )
    {: slot:n :}
    RESULT-CAP 0 ?do
@@ -925,6 +1025,7 @@ REGISTER-CHILD-RESET
       then
    loop
    slot DRAIN-LAST@ NULL-ADDR? 0= if slot DRAIN-LAST@ LIB-CLEAR then
+   slot CANCEL-DROP
    slot CONN-PG@ LIB-FINISH
    slot RETIRE-CONN-SLOT ;
 
@@ -943,17 +1044,6 @@ REGISTER-CHILD-RESET
    {: slot:n :}
    slot BOUND@ 0<> if slot FINISH-SLOT exit then
    slot CLOSE-SLOT drop ;
-
-
-: FIELD$ ( ^u8 -- str ) {: p :}
-   p NULL-ADDR? if NULL-ARG 0 >str exit then
-   p CSTR$ ;
-
-
-: -TRAILING-LF ( str -- str )
-   {: s:str :}
-   s STR:LEN 0 > if s STR:DATA s STR:LEN 1- + c@ STR:LF = if s STR:DATA s STR:LEN 1- >str exit then then
-   s ;
 
 
 \ libpq builds a notice in a PQExpBuffer, which never grows past INT_MAX bytes,
@@ -1145,6 +1235,19 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    socket >FD events PG-PROGRESS:WAITING ;
 
 
+\ PQcancelCreate answers NULL when it cannot allocate, which fails the connect;
+\ an object it cannot complete (no cancel key, no memory) is logged, not kept.
+: CANCEL-MAKE ( n -- ) {: slot:n :}
+   slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
+   cancel NULL-ADDR? if slot FINISH-SLOT E-CONNECT throw then
+   cancel LIB-CANCEL-STATUS CONNECTION-BAD = if
+      cancel LOG:WARN CANCEL-FAILED
+      cancel LIB-CANCEL-FINISH
+      exit
+   then
+   cancel FFI:>CELL slot CANCEL-CELL atomic! ;
+
+
 : POLL-CONNECT ( n -- progress ) {: slot:n :}
    \ libpq requires writable readiness before the first PQconnectPoll too.
    slot CONNECTING@ CONNECT-FIRST = if
@@ -1158,6 +1261,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    status PGRES-POLLING-READING = if slot AIO:READABLE WAITING exit then
    status PGRES-POLLING-WRITING = if slot AIO:WRITABLE WAITING exit then
    status PGRES-POLLING-OK = if
+      slot CANCEL-MAKE
       0 slot CONNECTING!
       slot CONN-HANDLE PG-PROGRESS:CONNECTED exit
    then
@@ -1821,6 +1925,28 @@ public
 \ wait on the server, whatever the connection's bound.
 : ABANDON ( connection -- )
    CONN-SLOT FINISH-SLOT ;
+
+
+\ CANCEL asks the server to stop the statement pending on a connection, from
+\ any task, the owner's or another: with none pending, the connection
+\ connecting or closed, its cancel object not made at connect (logged then), or
+\ another task's cancel of it under way, it does nothing. The owner's statement
+\ then fails with SQLSTATE 57014 unless the cancel reaches the server before
+\ the statement starts or after it ends, and the connection stays usable. It
+\ dispatches through the cancel object the owner made at connect, never the
+\ owner's PGconn, and waits as CLOSE's cancel does, up to the connection's
+\ connect_timeout (with none set, PG imposes no deadline), in the calling task.
+\ It cannot undo a statement the server already completed, and a cancel that
+\ crosses the statement's end may stop the owner's next one. A failed dispatch
+\ throws E-EXEC and leaves the connection as it was.
+: CANCEL ( connection -- ) {: handle:connection :}
+   handle NAMED-SLOT {: slot:n :}
+   slot NO-CONN = if exit then
+   slot CANCEL-TAKE {: held:n :}
+   held 0= if exit then
+   \ The slot may have been closed and reopened since the check above.
+   handle NAMED-SLOT slot =  slot CONN-PENDING atomic@ 0<>  and
+   if held slot SEND-CANCEL else held slot CANCEL-GIVE then ;
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,

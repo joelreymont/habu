@@ -1751,6 +1751,82 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    c ;
 
 
+\ The worker cancels each round's sleep through one cancel object, the second
+\ after PQcancelReset, once CROSS-ROUND names the round and its backend sleeps.
+1 TYPED-BUFFER CROSS-CONN PG:connection
+variable CROSS-BACKEND
+variable CROSS-READY
+variable CROSS-ROUND
+TASK:MIN-STACK TASK:TASK CROSS-WORKER
+2 constant CROSS-ROUNDS
+\ Far inside the thirty-second sleep the cancel ends.
+2000 constant CROSS-MS
+
+: SLEEPING? ( PG:connection n -- bool )
+   s" select count(*) from pg_stat_activity where pid=$1 and wait_event='PgSleep'"
+   BACKEND-COUNT 1 = ;
+
+\ Round k has come: the backend may show round k-1's sleep after its cancel.
+: ROUND-COME? ( n -- n bool )
+   dup CROSS-ROUND atomic@ <= ;
+
+\ Round k's statement sleeps, which a cancel needs, or the owner has left it.
+: ROUND-SLEEPS? ( PG:connection n -- PG:connection n bool )
+   {: w k:n :}
+   w k
+   CROSS-ROUND atomic@ k > if true exit then
+   w CROSS-BACKEND atomic@ SLEEPING? ;
+
+: ROUND-CANCEL ( PG:connection n -- PG:connection )
+   ['] ROUND-COME? TEST-WAIT:POLL
+   ['] ROUND-SLEEPS? TEST-WAIT:POLL drop
+   0 CROSS-CONN @ PG:CANCEL ;
+
+: CROSS-CANCEL ( -- )
+   OPEN
+   1 CROSS-READY atomic!
+   CROSS-ROUNDS 1+ 1 ?do i ROUND-CANCEL loop
+   PG:CLOSE
+   0 TASK:RETURN ;
+
+: CROSS-JOIN ( -- )
+   CROSS-WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
+\ Round k: the owner's sleep fails with 57014 well inside the sleep.
+: CROSS-SLEEP ( PG:connection n -- )
+   {: c k:n :}
+   k CROSS-ROUND atomic!
+   mono-ns {: started:n :}
+   c s" select pg_sleep(30)"
+   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 57014" T$= ;] WITH-RESULT
+   started ELAPSED-MS CROSS-MS < TTRUE ;
+
+: CROSS-CANCEL-CASES ( -- )
+   s" a cancel from another task fails the owner's statement with 57014" T-LABEL
+   OPEN {: c :}
+   c 0 CROSS-CONN !
+   c BACKEND CROSS-BACKEND atomic!
+   0 CROSS-READY atomic!
+   0 CROSS-ROUND atomic!
+   ['] CROSS-CANCEL CROSS-WORKER TASK:ACTIVATE
+   CROSS-READY 1 CROSS-WORKER TEST-WAIT:FOR-CELL
+   c 1 CROSS-SLEEP
+   s" a second cancel through the same cancel object fails the next statement" T-LABEL
+   c 2 CROSS-SLEEP
+   CROSS-ROUNDS 1+ CROSS-ROUND atomic!
+   CROSS-JOIN
+   s" the cancelled statement's connection stays usable" T-LABEL
+   c s" select 1" EXEC-TAG TAG-ROWS T=
+   s" a cancel with no statement pending or after close does nothing" T-LABEL
+   c PG:CANCEL
+   c s" select 1" EXEC-TAG TAG-ROWS T=
+   c PG:CLOSE
+   c PG:CANCEL ;
+
+
 : UNREAD-BODY ( PG:connection -- PG:connection )
    dup s" insert into pqt (id, label, note) values (971, 'unread', null)"
    EXEC-OK
@@ -1917,6 +1993,9 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    peer PEER-BYTES STARTUP-LEN >str PEER-WRITE
    c POLL-CONNECTED drop
    c s" select 1" SEND
+   s" CANCEL does nothing on a connection whose server sent no cancel key" T-LABEL
+   c PG:CANCEL
+   s" a failed send throws E-EXEC and closes the connection" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
    c RESULT-POLL CLEAR
    c [: SEND-SELECT ;] catch {: held code:n :}
@@ -2400,6 +2479,7 @@ PW-RIGHT!
    OWNER-CASES
    EXIT-CASES
    CANCEL-CASES
+   CROSS-CANCEL-CASES
    UNREAD-CASES
    TX-HALT-CASES
    ROLLBACK-HALT-CASES
