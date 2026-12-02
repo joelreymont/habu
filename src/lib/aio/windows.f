@@ -129,7 +129,7 @@ SLOT-MAX 1 + TASK:+USERS OUT-REV n
 
 \ 0 when the process has the handle open, else the errno.
 : FD-ERRNO ( n -- n )
-   0 GOT HANDLE-INFO 0= if WIN-ERRNO exit then
+   OS-FILE:HANDLE-OF 0 GOT HANDLE-INFO 0= if WIN-ERRNO exit then
    0 ;
 
 \ After the handle's close no cancel reaches the read: it ends at the close of
@@ -142,7 +142,7 @@ SLOT-MAX 1 + TASK:+USERS OUT-REV n
    k S-EARLY @ 0<> if true exit then
    k SLOT-EVENT 0 WAIT-ONE 0= ;
 
-: Q-DISARM ( n -- ) {: fd:n :}
+: Q-DISARM ( n -- ) OS-FILE:HANDLE-OF {: fd:n :}
    fd SLOT-OF {: k:n :}
    k 0 < if exit then
    k SLOT-CANCEL
@@ -150,7 +150,8 @@ SLOT-MAX 1 + TASK:+USERS OUT-REV n
 
 \ Arms fd in queue q for the events in n under event id n, keeping a slot whose
 \ read is still pending: 0, or the errno with no slot left for fd.
-: Q-ARM ( n n n n -- n ) {: q:n fd:n events:n id:n :}
+: Q-ARM ( n n n n -- n )
+   2swap OS-FILE:HANDLE-OF 2swap {: q:n fd:n events:n id:n :}
    q TASK:OWN-QUEUE <> if OS-FILE:EAGAIN exit then
    fd events ARM-CHECK {: rc:n :}
    rc 0<> if fd Q-DISARM rc exit then

@@ -2,7 +2,8 @@
 \ A POSIX-named word has its POSIX twin's effect and answers as that call does,
 \ in Linux's errno numbers: a row-named word leaves the cause in the task's
 \ FS-ABI errno cell as the rows do, a libc-named one in ERRNO. A descriptor
-\ is a HANDLE; a path is NUL-terminated WTF-8, converted to UTF-16 for
+\ is a HANDLE or, as the runtime's rows read it, 0, 1 or 2 for a standard
+\ handle (HANDLE-OF); a path is NUL-terminated WTF-8, converted to UTF-16 for
 \ each call.
 \ WTF-8 is UTF-8 that also spells a lone surrogate, U+D800 to U+DFFF, in the
 \ three bytes ED A0 80 to ED BF BF, so any UTF-16 name converts to bytes and
@@ -55,6 +56,7 @@ FUNCTION: IO-RESULT GetOverlappedResult ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
+FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
 
 create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
 \ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
@@ -462,8 +464,17 @@ public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
-: CLOSE ( n -- ) dup UNHOLD CLOSE-HANDLE drop ;
-: CLOSE-ERRNO ( n -- n ) dup UNHOLD CLOSE-HANDLE 0<> OUTCOME LIBC ;
+
+\ The HANDLE descriptor n names: 0, 1 and 2 name this process's standard
+\ input, output and error, 0 when it has none; any other value is itself.
+: HANDLE-OF ( n -- n ) {: v :}
+   v 0 < v 2 > or if v exit then
+   -10 v - STD-HANDLE {: h :}
+   h -1 = if 0 else h then ;
+
+: CLOSE ( n -- ) HANDLE-OF dup UNHOLD CLOSE-HANDLE drop ;
+: CLOSE-ERRNO ( n -- n )
+   HANDLE-OF dup UNHOLD CLOSE-HANDLE 0<> OUTCOME LIBC ;
 
 private
 \ ReadFile and WriteFile count in a DWORD; a longer span is a short transfer.
@@ -527,13 +538,15 @@ private
    IO-OVL OVL-CLOSE ;
 
 public
-: READ ( n SPAN:span<u8> -- n ) SPAN:$ {: h buf:str :}
+: READ ( n SPAN:span<u8> -- n ) SPAN:$ {: fd buf:str :}
+   fd HANDLE-OF {: h :}
    buf STR:DATA buf STR:LEN IO-MAX min {: data:^ len :}
    h OVERLAPPED? if h data len READ-OVERLAPPED ROW exit then
    h data len GOT 0 READ-FILE 0<> READ-OUTCOME ROW ;
 
 private
-: WRITE-CORE ( n str -- n n ) {: h text:str :}
+: WRITE-CORE ( n str -- n n ) {: fd text:str :}
+   fd HANDLE-OF {: h :}
    h text STR:DATA text STR:LEN IO-MAX min GOT 0 WRITE-FILE 0<> MOVED ;
 
 public
@@ -620,7 +633,7 @@ public
 : STAT64 ( ^u8 ^u8 -- n ) 0 STAT-PATH ROW ;
 : LSTAT64 ( ^u8 ^u8 -- n ) OPEN-REPARSE STAT-PATH ROW ;
 \ Fills the stat64 layout, which the LIBC- readers below read.
-: FSTAT ( n ^u8 -- n ) STAT-HANDLE OUTCOME LIBC ;
+: FSTAT ( n ^u8 -- n ) swap HANDLE-OF swap STAT-HANDLE OUTCOME LIBC ;
 
 private
 2 constant W-OK
@@ -800,7 +813,7 @@ public
 
 \ FlushFileBuffers writes the drive's cache through as well, so the three
 \ syncs are one.
-: FSYNC ( n -- n ) FLUSH-FILE 0<> OUTCOME LIBC ;
+: FSYNC ( n -- n ) HANDLE-OF FLUSH-FILE 0<> OUTCOME LIBC ;
 : FULL-SYNC ( n -- n ) FSYNC ;
 : ORDER-SYNC ( n -- n ) FSYNC ;
 \ Windows has no directory flush; MOVE-AT's rename is on disk already.
@@ -831,7 +844,7 @@ private
 public
 \ Only the owner-write bit counts, as READONLY; an unchanged file is not
 \ written.
-: FCHMOD ( n n -- n ) {: h mode :}
+: FCHMOD ( n n -- n ) swap HANDLE-OF swap {: h mode :}
    h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES FILE-INFO-EX
    0= if FAILED LIBC exit then
    BASIC BASIC-ATTRS + LE:U32@ {: attrs :}
@@ -846,7 +859,7 @@ private
 : END-OF-FILE ( -- ^u8 ) BLOCK OS-FILE-ABI:END-OF-FILE-OFF + ;
 
 public
-: FTRUNCATE ( n n -- n ) {: h len :}
+: FTRUNCATE ( n n -- n ) swap HANDLE-OF swap {: h len :}
    len END-OF-FILE LE:U64!
    h END-OF-FILE-INFO END-OF-FILE OS-FILE-ABI:END-OF-FILE-BYTES SET-FILE-INFO
    0<> OUTCOME LIBC ;
@@ -869,7 +882,7 @@ private
 
 public
 \ futimens's two timespecs, access then modification.
-: FUTIMENS ( n ^u8 -- n ) {: h times:^ :}
+: FUTIMENS ( n ^u8 -- n ) swap HANDLE-OF swap {: h times:^ :}
    BASIC OS-FILE-ABI:BASIC-BYTES ZERO
    times BASIC-ACCESS TIMESPEC>BASIC
    times 16 + BASIC-WRITE TIMESPEC>BASIC
@@ -877,7 +890,7 @@ public
 
 \ SetFilePointerEx's FILE_BEGIN, FILE_CURRENT and FILE_END are SEEK_SET,
 \ SEEK_CUR and SEEK_END.
-: LSEEK ( n n n -- n ) {: h off whence :}
+: LSEEK ( n n n -- n ) rot HANDLE-OF -rot {: h off whence :}
    h off POS whence SET-POINTER 0<> OUTCOME LIBC 0<> if -1 exit then
    POS LE:U64@ ;
 
@@ -889,7 +902,8 @@ private
 public
 \ ReadFile at the offset, which also moves the handle's file pointer there
 \ and past the bytes read; at or past the end it answers 0.
-: PREAD ( n ^u8 n n -- n ) {: h buf:^ len off :}
+: PREAD ( n ^u8 n n -- n ) {: fd buf:^ len off :}
+   fd HANDLE-OF {: h :}
    OVL OVL-BYTES ZERO
    off $FFFFFFFF and OVL 16 + LE:U32!
    off 32 rshift OVL 20 + LE:U32!
@@ -1134,20 +1148,20 @@ private
 public
 \ Keeps the handle from a child: 0.
 : CLOEXEC! ( n -- n )
-   HANDLE-FLAG-INHERIT 0 SET-HANDLE-INFO 0<> OUTCOME ANSWER ;
+   HANDLE-OF HANDLE-FLAG-INHERIT 0 SET-HANDLE-INFO 0<> OUTCOME ANSWER ;
 
 \ Whether the handle is open.
-: OPEN? ( n -- bool ) HANDLE-FLAGS HANDLE-INFO 0<> ;
+: OPEN? ( n -- bool ) HANDLE-OF HANDLE-FLAGS HANDLE-INFO 0<> ;
 
 \ Whether the handle is marked non-blocking: 1 or 0.
-: NONBLOCK? ( n -- n ) {: h :}
+: NONBLOCK? ( n -- n ) HANDLE-OF {: h :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
    h MARKED? if 1 else 0 then ;
 
 \ Sets or clears the mark: 0. Only an overlapped handle can answer EAGAIN
 \ where it would wait, so any other drops the mark, as NONBLOCK? shows.
-: NONBLOCK! ( n bool -- n ) {: h on:bool :}
+: NONBLOCK! ( n bool -- n ) swap HANDLE-OF swap {: h on:bool :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
    h on MARK!
@@ -1169,7 +1183,7 @@ private
 6 constant REVENTS-OFF
 
 : POLLFD ( ^u8 n -- ^u8 ) POLLFD-BYTES * + ;
-: ROW-FD ( ^u8 n -- n ) POLLFD LE:S32@ ;
+: ROW-FD ( ^u8 n -- n ) POLLFD LE:S32@ HANDLE-OF ;
 : ROW-EVENTS ( ^u8 n -- n ) POLLFD EVENTS-OFF + LE:U16@ ;
 
 \ A pipe's revents, read without waiting: POLLHUP once it is empty and its

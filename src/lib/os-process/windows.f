@@ -53,7 +53,6 @@ FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- u32 ) ;FUNCTION
 FUNCTION: EXIT-CODE GetExitCodeProcess ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
 FUNCTION: SELF GetCurrentProcess ( -- n ) ;FUNCTION
-FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
 FUNCTION: DUPLICATE DuplicateHandle ( n n n ^u8 n n n -- i32 ) ;FUNCTION
 FUNCTION: LIST-INIT InitializeProcThreadAttributeList ( n n n ^u8 -- i32 )
 ;FUNCTION
@@ -257,11 +256,7 @@ LIST-AT LIST-CAP + constant PARTS-AT
 \ ---- the standard handles ------------------------------------------------------
 
 \ The handle slot value v names in this process, 0 for none.
-: HANDLE-OF ( n -- n ) {: v :}
-   v 0 < if 0 exit then
-   v 2 > if v exit then
-   -10 v - STD-HANDLE {: h :}
-   h -1 = if 0 else h then ;
+: HANDLE-OF ( n -- n ) dup 0 < if drop 0 exit then OS-FILE:HANDLE-OF ;
 
 \ Slot i's value: past NFDS the slot is closed.
 : SLOT@ ( ^n n -- n ) {: req:^ i :}
