@@ -4671,9 +4671,7 @@ TYPED-VARIABLE THEN-ACTION [ -- nominal ]
 \ loader rejects a resolved path past PATH-CAP before reading, so the path fits
 \ both buffers.
 create READ-PATHZ PATH-CAP 1+ allot
-DYNAMIC-BUFFER READ-BUF u8                    \ the file's bytes, READ-U of them
-variable READ-U
-variable READ-FD
+DYNAMIC-BUFFER READ-BUF u8
 variable READ-SIZE
 variable READ-MSEC
 variable READ-MNS
@@ -4681,40 +4679,9 @@ variable READ-CSEC
 variable READ-CNS
 variable READ-PATH-U
 variable READ-META-VALID
-65536 constant READ-STEP
 
-\ PATH, resolved, will not open, with errno E.
-: COMPOSE-UNREADABLE ( str n -- ) {: path:str e:n :}
-   path FAULT-TARGET!
-   LOAD-PLACE-A @ LOAD-PLACE-U @ >str path e SOURCE-ROOT:UNREADABLE-SOURCE ;
-
-\ PATH, resolved, changed while it was read.
-: COMPOSE-CHANGED ( str -- ) {: path:str :}
-   path FAULT-TARGET!
-   LOAD-PLACE-A @ LOAD-PLACE-U @ >str path SOURCE-ROOT:CHANGED-SOURCE ;
-
-\ Reads the open file READ-PATHZ names to its end; a read the system fails
-\ rejects the file with its errno. A read stops past SIZE, the stamp's size.
-: READ-FILL ( n -- ) {: size:n :}
-   0 READ-U !
-   BEGIN
-      READ-U @ READ-STEP + READ-BUF-RESERVE
-      READ-FD @  READ-U @ READ-BUF  READ-STEP >span read
-      dup 0 < IF READ-PATHZ READ-PATH-U @ >str FS:ERRNO COMPOSE-UNREADABLE THEN
-      dup 0 >
-   WHILE
-      READ-U @ + READ-U !
-      READ-U @ size > IF READ-PATHZ READ-PATH-U @ >str COMPOSE-CHANGED THEN
-   REPEAT drop ;
-
-\ Rejects PATH, a stream no stamp names, with the loader's record, placed at the
-\ loader that loads it.
-: REJECT-SOURCE-READ ( str -- ) {: path:str :}
-   path FAULT-TARGET!
-   LOAD-PLACE-A @ LOAD-PLACE-U @ >str path SOURCE-ROOT:UNSTAMPED-SOURCE ;
-
-\ A stream (a FIFO, device or socket) is rejected before its open, which would
-\ block on a FIFO; a changed file once it outgrows its size, else after the read.
+\ FAULT-TARGET$ names path only while its read may reject, so a later rejection
+\ of the composition is not taken for this file's.
 : QUIET-READ ( str -- str )
    {: path:str :}
    0 READ-META-VALID !
@@ -4722,21 +4689,23 @@ variable READ-META-VALID
    path STR:LEN READ-PATH-U !
    path FS:TRY-FILE-META
    {: size:n msec:n mns:n csec:n cns:n valid:bool :}
-   READ-PATHZ COMPILE-READS:STAMP COMPILE-READS:STABLE? 0= IF path REJECT-SOURCE-READ THEN
-   READ-PATHZ open-rd {: fd:n :}
-   fd 0 < IF path FS:ERRNO COMPOSE-UNREADABLE THEN
-   fd READ-FD !
-   [: size READ-FILL ;] catch {: rc:n :}
-   fd close
-   rc 0<> IF rc throw THEN
+   path FAULT-TARGET!
+   LOAD-PLACE-A @ LOAD-PLACE-U @ >str {: t:str :}
+   t path SOURCE-ROOT:STAMP-SOURCE {: sec:n ns:n bytes:n :}
+   bytes 0 max {: n:n :}
+   n READ-BUF-RESERVE
+   t path 0 READ-BUF sec ns bytes SOURCE-ROOT:READ-STAMPED
    path FS:TRY-FILE-META
    {: after:n amsec:n amns:n acsec:n acns:n still:bool :}
    size after = msec amsec = and mns amns = and
-   csec acsec = and cns acns = and valid and still and 0= IF path COMPOSE-CHANGED THEN
+   csec acsec = and cns acns = and valid and still and 0= IF
+      t path SOURCE-ROOT:CHANGED-SOURCE
+   THEN
+   0 FAULT-U !
    size READ-SIZE ! msec READ-MSEC ! mns READ-MNS !
    csec READ-CSEC ! cns READ-CNS !
    true READ-META-VALID !
-   0 READ-BUF READ-U @ >str ;
+   0 READ-BUF n >str ;
 
 public
 

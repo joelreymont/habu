@@ -40,12 +40,7 @@ variable PREFIX-N
 
 package LOADER
 
-variable INCLUDE-FD
-variable INCLUDE-U
-variable INCLUDE-RD
 variable INCLUDE-PATH-U
-
--1 INCLUDE-FD !
 
 : INCLUDE-FALSE ( -- bool )
    0 0= 0= ;
@@ -1017,14 +1012,6 @@ package LOADER
 : INCLUDE-DIE ( str -- )
    EXIT-STATUS:IOERR die ;
 
-: INCLUDE-CLOSE ( -- )
-   INCLUDE-FD @ dup 0 >= if
-      close
-   else
-      drop
-   then
-   -1 INCLUDE-FD ! ;
-
 public
 
 \ The loader word, the source token t tu, has no path after it. It is written
@@ -1676,9 +1663,48 @@ public
    s" load a regular file, whose bytes a stamp can name" REJECTION:EMIT-STR
    EXIT-STATUS:IOERR REJECTION:STOP ;
 
+\ A stream is rejected at t here, before the open that would block on it.
+: STAMP-SOURCE ( str str -- n n n )
+   {: t:str path:str :}
+   path ZPATH-OF COMPILE-READS:STAMP {: sec:n ns:n size:n :}
+   sec ns size COMPILE-READS:STABLE? 0= if t path UNSTAMPED-SOURCE then
+   sec ns size ;
+
 private
 
 : INCLUDE-ERRNO ( -- n )   data-base FS-ABI:ERRNO-OFF + @ ;
+
+create PAST-BYTE 1 allot
+
+: CLOSE-CHANGED ( str str n -- ) close CHANGED-SOURCE ;
+
+: READ-SOME ( str str n ^u8 n -- n )
+   {: t:str path:str fd:n dst:^ n:n :}
+   fd dst n >span read {: got:n :}
+   got 0 < if INCLUDE-ERRNO fd close t path rot UNREADABLE-SOURCE then
+   got ;
+
+: FILL-STEP ( n str str n ^u8 n -- n )
+   {: done:n t:str path:str fd:n dst:^ size:n :}
+   t path fd dst done + size done - READ-SOME {: got:n :}
+   got 0= if t path fd CLOSE-CHANGED then
+   done got + ;
+
+public
+
+\ Reads path's size bytes into dst; a file whose bytes or stamp are not the
+\ ones sec ns size names is rejected at t as changed while it was read.
+: READ-STAMPED ( str str ^u8 n n n -- )
+   {: t:str path:str dst:^ sec:n ns:n size:n :}
+   path ZPATH-OF open-rd {: fd:n :}
+   fd 0 < if t path INCLUDE-ERRNO UNREADABLE-SOURCE then
+   0 begin dup size < while t path fd dst size FILL-STEP repeat drop
+   t path fd PAST-BYTE 1 READ-SOME 0 > if t path fd CLOSE-CHANGED then
+   fd close
+   path ZPATH-OF COMPILE-READS:STAMP {: sec2:n ns2:n size2:n :}
+   sec sec2 = ns ns2 = and size size2 = and 0= if t path CHANGED-SOURCE then ;
+
+private
 
 : RESOLVED-U ( n -- n ) DENIED-PATH swap >str CANON-PREFIX ;
 
@@ -2127,14 +2153,10 @@ package SOURCE-ROOT
 EXPORT CHECK:FILE-POS-CLEAR
 EXPORT SCHEMA-REG:TRANSIENT-MARK
 EXPORT SCHEMA-REG:TRANSIENT-RELEASE
-EXPORT LOADER:INCLUDE-CLOSE
 EXPORT LOADER:INCLUDE-DIE
-EXPORT LOADER:INCLUDE-FD
 EXPORT LOADER:INCLUDE-PATH
 EXPORT LOADER:INCLUDE-PATH-U
 EXPORT LOADER:INCLUDE-PATH0
-EXPORT LOADER:INCLUDE-RD
-EXPORT LOADER:INCLUDE-U
 private
 
 \ A frame carries its own resolved path: a nested include overwrites
@@ -2202,13 +2224,8 @@ CAST: FRAME-CELLS ( ^u8 -- ^^u8 )
       drop frame dup HEADER +
    then ;
 
-\ The engine's rejections name their place from these four cells and
-\ nothing else decides when they are right: PUBLISH-LOCATION republishes them
-\ when the top frame, its size, execution copy or root-run count changes, so
-\ they name the file being read, or 0 for none (the REPL, a stdin session, the
-\ boot prefix, a root program run over an open file: FR-ROOT-RUNS). A file
-\ that cannot be opened or read publishes the frame that asked for it
-\ (INCLUDE-UNREADABLE).
+\ Rejections are placed by these four cells alone: PUBLISH-LOCATION sets them to
+\ the top frame's file, or 0 for none (the REPL, stdin, boot prefix, root runs).
 : PUBLISH-NONE ( -- )
    0 data-base SRCLOC:PATH-CELL + !
    0 data-base SRCLOC:PATHLEN-CELL + !
@@ -2336,50 +2353,21 @@ private
    PATH-DIE ;
 
 \ Where a rejection of the file being opened stands: at the request in the file
-\ that asked for it; an entry's has no place.
+\ that asked for it, whose frame it publishes; an entry's has no place.
 : ASKED-AT$ ( -- str )
    TOP@ FRAME-PREV @ {: prev:^ :}
    prev 0= if NULL-PTR 0 >str else prev PUBLISH-FRAME REQUEST-AT$ then ;
 
-\ The file a u the resolver found would not open or read, the system's last
-\ call failing with errno e.
-: INCLUDE-UNREADABLE ( str n -- ) {: s:str e:n :}
-   INCLUDE-CLOSE
-   ASKED-AT$ s e UNREADABLE-SOURCE ;
-
-\ The file a u the resolver found is a stream (a FIFO, device or socket), whose
-\ open would block or whose bytes no stamp names.
-: INCLUDE-UNSTAMPED ( str -- ) {: s:str :}
-   ASKED-AT$ s UNSTAMPED-SOURCE ;
-
-\ The file a u the resolver found holds more bytes than its stamp's size.
-: INCLUDE-CHANGED ( str -- ) {: s:str :}
-   INCLUDE-CLOSE
-   ASKED-AT$ s CHANGED-SOURCE ;
-
-: INCLUDE-OPEN ( str -- ) {: s:str :}
-   s INCLUDE-PATH0 open-rd INCLUDE-FD !
-   INCLUDE-FD @ 0 < if s INCLUDE-ERRNO INCLUDE-UNREADABLE then ;
-
-\ A read stops once it holds more than SIZE bytes, the stamp's size.
-: INCLUDE-READ-DONE? ( str n -- bool ) {: s:str size:n :}
-   INCLUDE-U @ ROOM = if INCLUDE-U @ 1+ INCLUDE-U @ GROW then
-   INCLUDE-FD @ SOURCE INCLUDE-U @ + ROOM INCLUDE-U @ - >span read INCLUDE-RD !
-   INCLUDE-RD @ 0 < if s INCLUDE-ERRNO INCLUDE-UNREADABLE then
-   INCLUDE-RD @ 0 = if INCLUDE-TRUE exit then
-   INCLUDE-U @ INCLUDE-RD @ + INCLUDE-U !
-   INCLUDE-U @ size > if s INCLUDE-CHANGED then
-   INCLUDE-FALSE ;
-
+\ GROW publishes the top frame, so the read takes ASKED-AT$ after it; the top is
+\ published again once the bytes are in.
 : INCLUDE-READ-ALL ( str -- str ) {: s:str :}
-   s INCLUDE-PATH0 COMPILE-READS:STAMP {: sec:n ns:n size:n :}
+   ASKED-AT$ s STAMP-SOURCE {: sec:n ns:n size:n :}
    sec ns size STAMP!
-   sec ns size COMPILE-READS:STABLE? 0= if s INCLUDE-UNSTAMPED then
-   s INCLUDE-OPEN
-   0 INCLUDE-U !
-   begin s size INCLUDE-READ-DONE? 0= while repeat
-   INCLUDE-CLOSE
-   SOURCE INCLUDE-U @ >str ;
+   size 0 max {: n:n :}
+   n ROOM > if n 0 GROW then
+   ASKED-AT$ s SOURCE sec ns size READ-STAMPED
+   PUBLISH-LOCATION
+   SOURCE n >str ;
 
 public
 
@@ -2731,7 +2719,6 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
          row REQUIRE-REG:REMOVE
       then
    then
-   INCLUDE-CLOSE
    POP
    rc 0= 0= if rc throw then ;
 
@@ -2755,7 +2742,6 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    q
    [: READ-FOR ;] catch {: rc:n :}
    drop
-   INCLUDE-CLOSE
    POP
    rc 0= 0= if rc throw then
    id q ;
@@ -2765,7 +2751,6 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    id PUSH s q
    [: COPY-FOR ;] catch {: rc:n :}
    drop drop
-   INCLUDE-CLOSE
    POP
    rc 0= 0= if rc throw then
    s id q ;
@@ -2794,7 +2779,6 @@ public
    REQUEST-AT$ {: ra:str :}  NULL-PTR 0 >str REQUEST-AT!
    [: LOAD-UNIT ;] catch {: rc:n :}
    ra REQUEST-AT!
-   INCLUDE-CLOSE
    POP
    was 0 <> if was PROGRAM-ID ! then  \ an outermost run's id stays, for an exit hook
    rc 0= 0= if rc throw then ;

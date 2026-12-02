@@ -3121,6 +3121,26 @@ HB-TARGET-LINUX? [if]
    s" " 74 CHECK-EXIT  PROCFS-RECORD
    s" --all-errors" 74 CHECK-EXIT  PROCFS-RECORD ;
 
+\ sysfs states /sys/devices/system/cpu/online as a regular file of size 4096 that
+\ ends after a few bytes: hb, the load and the check alike reject the short read.
+: SYSFS-RECORD ( -- )
+   0 s" code" s" E-UNREADABLE-SOURCE" FIELD=
+   SB-RESET  s" cannot read `/sys/devices/system/cpu/online`: changed while it was read" SB-APPEND
+   0 s" message" SB$ FIELD=
+   0 s" help" s" load it again once nothing is writing it" FIELD=
+   UNPLACED ;
+
+: TEST-NAMED-SYSFS ( -- )
+   s" a named input that ends before its size" T-LABEL
+   s" named-sysfs" NAMED!  s" /sys/devices/system/cpu/online" FX-PATH$ FS:MAKE-SYMLINK
+   SB-RESET  s" error[E-UNREADABLE-SOURCE]: cannot read `/sys/devices/system/cpu/online`" SB-APPEND
+   S\" : changed while it was read\n  = help: load it again once nothing" SB-APPEND
+   S\"  is writing it\n\n" SB-APPEND
+   SB$ 74 RAN  GT-ERR$ SB$ T$=
+   SB$ 74 LOADED  GT-ERR$ SB$ T$=
+   s" " 74 CHECK-EXIT  SYSFS-RECORD
+   s" --all-errors" 74 CHECK-EXIT  SYSFS-RECORD ;
+
 \ A stop ends the check, --all-errors included, before a later listed file is
 \ read, as it ends the load.
 : TEST-LISTED-PROCFS ( -- )
@@ -3140,6 +3160,7 @@ HB-TARGET-LINUX? [if]
 [then]
 HB-TARGET-LINUX? 0= [if]
 : TEST-NAMED-PROCFS ( -- ) ;
+: TEST-NAMED-SYSFS ( -- ) ;
 : TEST-LISTED-PROCFS ( -- ) ;
 [then]
 
@@ -5016,6 +5037,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-REQUIRED-DIR
    TEST-NAMED-FIFO
    TEST-NAMED-PROCFS
+   TEST-NAMED-SYSFS
    TEST-LISTED-PROCFS
    TEST-REQUIRED-FIFO
    TEST-ALL-DEAD-ARM
