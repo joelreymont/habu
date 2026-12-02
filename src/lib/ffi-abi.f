@@ -902,15 +902,15 @@ ERRNO-SET-FN-CELL !
 \ and resolve its symbols through that handle's dependency tree.
 \
 \ The result is the call's, at the C prototype's width: `n` (or a widening
-\ token) for a cell-wide integer (`long`, `size_t`, `ssize_t`, `off_t`, an
-\ address kept as a number), `i32` for a C `int` (an enum, `pid_t`,
-\ `kern_return_t`), `u32` for an `unsigned int` (`mach_port_t`), `r` for C
-\ double, `f32` for C float, `^u8` for a foreign-owned address, or nothing,
-\ which drops the return cell. A 32-bit result fills only the low half of the
-\ return register and neither AAPCS64 nor SysV defines the high half, so a C
-\ `int` declared `n` can read -1 as $FFFFFFFF. `i32` sign-extends the low half
-\ and reads `n` to the checker, which has no signed 32-bit type; `u32` masks it
-\ and keeps its own type.
+\ token) for a cell-wide integer (`size_t`, `ssize_t`, `off_t`, an address kept
+\ as a number, and `long` on Linux and macOS), `i32` for a C `int` (an enum,
+\ `pid_t`, `kern_return_t`) and a Windows `long`, `u32` for an `unsigned int`
+\ (`mach_port_t`) and a Windows `unsigned long`, `r` for C double, `f32` for C
+\ float, `^u8` for a foreign-owned address, or nothing, which drops the return
+\ cell. A 32-bit result fills only the low half of the return register and no
+\ target's C ABI defines the high half, so a C `int` declared `n` can read -1
+\ as $FFFFFFFF. `i32` sign-extends the low half and reads `n` to the checker,
+\ which has no signed 32-bit type; `u32` masks it and keeps its own type.
 \
 \ `bytes STRUCT-RESULT` declares a C struct of `bytes`, any positive count,
 \ returned by value. The last input is a `^u8` to caller-owned storage of at
@@ -1807,8 +1807,7 @@ private
    0 SYM-BUF SYM-U @ >str CUR-LIB @ stk RELOC-MASK DECLARE-ROW ;
 
 \ A niche value's zero cell is none, so `some` of the returned cell reads NULL as none.
-\ AAPCS64 and SysV leave the register bits above a u8, u16 or u32 result
-\ unspecified.
+\ No target's C ABI defines the register bits above a u8, u16 or u32 result.
 : RESULT-TAIL ( -- )
    RES-NULLABLE @ 0<> if postpone NULLABLE:SOME exit then
    RES-KIND @ R-NONE = if postpone drop exit then

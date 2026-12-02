@@ -46,11 +46,10 @@ private
 1 constant OSSL-OK                        \ every libcrypto call declared below answers 1 for success
 $7FFFFFFF constant MAX-SPAN               \ every length this package passes is a C int
 
-\ libcrypto's one-shot HMAC and its RS256 interface. EVP_MD* and the other
-\ handles are OPAQUE here - nothing in this package dereferences one - so they
-\ are declared `n`: both host ABIs pass a pointer and an integer in the same
-\ register. Only a span Habu or the callee really reads or writes is `^u8`.
-VERSIONED-LIBRARY crypto 3
+\ Nothing here dereferences a libcrypto handle, so each is n: every target's
+\ C ABI passes a pointer and an integer alike. A span C reads or writes is ^u8.
+HB-TARGET-WINDOWS? [if] LIBRARY libcrypto-3-x64.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 3 [then]
 
 FUNCTION: SHA-256 EVP_sha256 ( -- n ) ;FUNCTION
 FUNCTION: HMAC-CALL HMAC ( n str str ^u8 ^u8 -- n ) ;FUNCTION
@@ -97,8 +96,8 @@ FUNCTION: DIGEST-SIGN-INIT EVP_DigestSignInit_ex ( n ^u8 ^u8 n ^u8 n n -- i32 ) 
 FUNCTION: RSA-PADDING EVP_PKEY_CTX_set_rsa_padding ( n n -- i32 ) ;FUNCTION
 FUNCTION: DIGEST-VERIFY EVP_DigestVerify ( n str str -- i32 ) ;FUNCTION
 FUNCTION: ERROR-CLEAR ERR_clear_error ( -- ) ;FUNCTION
-FUNCTION: ERROR-GET ERR_get_error ( -- n ) ;FUNCTION
-FUNCTION: ERROR-PEEK ERR_peek_error ( -- n ) ;FUNCTION
+FUNCTION: ERROR-GET ERR_get_error ( -- u32 ) ;FUNCTION
+FUNCTION: ERROR-PEEK ERR_peek_error ( -- u32 ) ;FUNCTION
 \ C writes the error's text over input 2, NUL-terminated, cut to the room
 \ input 3 gives.
 FUNCTION: ERROR-STRING ERR_error_string_n ( n ^u8 n -- ) ;FUNCTION
@@ -226,6 +225,10 @@ $80004 constant ERR-PROV-RSA-LIB
 : RS-KEY@ ( -- n ) SIGNER SIGNER-KEY @ ;
 : RS-MD@ ( -- n ) SIGNER SIGNER-MD-CTX @ ;
 
+HB-TARGET-WINDOWS? [if] : LONG@ ( ^u8 -- n ) LE:S32@ ; [then]
+HB-TARGET-WINDOWS? 0= [if] : LONG@ ( ^u8 -- n ) LE:U64@ ; [then]
+: RS-DER-LEN@ ( -- n ) SIGNER SIGNER-DER-LEN BYTE-VIEW LONG@ ;
+
 CAST: RS>BYTES ( n -- ^u8 )
 
 \ Lookup of a destructor is lazy. Resolve every destructor while no resource
@@ -252,7 +255,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    SIGNER SIGNER-CHECK-CTX @ PKEY-CTX-FREE
    RS-KEY@ PKEY-FREE
    SIGNER SIGNER-P8 @ P8-FREE
-   SIGNER SIGNER-DER @ SIGNER SIGNER-DER-LEN @ 0 0 CRYPTO-CLEAR-FREE
+   SIGNER SIGNER-DER @ RS-DER-LEN@ 0 0 CRYPTO-CLEAR-FREE
    SIGNER SIGNER-PEM-HEADER @ 0 0 CRYPTO-FREE
    SIGNER SIGNER-PEM-LABEL @ 0 0 CRYPTO-FREE
    SIGNER SIGNER-BIO @ BIO-FREE drop
@@ -435,7 +438,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    SIGNER SIGNER-PEM-HEADER @ dup 0= if drop E-KEY throw then
    RS>BYTES c@ 0 <> if E-KEY throw then
    SIGNER SIGNER-DER @ 0= if E-KEY throw then
-   SIGNER SIGNER-DER-LEN @ {: du:n :}
+   RS-DER-LEN@ {: du:n :}
    du 1 < du MAX-SPAN > or if E-KEY throw then
    SIGNER SIGNER-DER @ SIGNER SIGNER-INNER-PTR !
    0 SIGNER SIGNER-INNER-PTR BYTE-VIEW du P8-READ
@@ -453,7 +456,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    SIGNER SIGNER-ASN-CLASS BYTE-VIEW iu ASN1-OBJECT $20 <> if E-KEY throw then
    SIGNER SIGNER-ASN-TAG BYTE-VIEW LE:S32@ 16 <> if E-KEY throw then
    SIGNER SIGNER-ASN-CLASS BYTE-VIEW LE:S32@ 0 <> if E-KEY throw then
-   SIGNER SIGNER-ASN-LEN @ {: content:n :}
+   SIGNER SIGNER-ASN-LEN BYTE-VIEW LONG@ {: content:n :}
    content 0 < content iu > or if E-KEY throw then
    SIGNER SIGNER-INNER-PTR @ content + inner iu + <> if E-KEY throw then
    SIGNER SIGNER-P8 @ 0 DEFAULT-PROPS P8>KEY

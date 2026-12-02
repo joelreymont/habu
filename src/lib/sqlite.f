@@ -63,7 +63,8 @@ TASK:+USER OUT-CELL ^u8
 TASK:+USER TAIL-CELL ^u8
 
 \ Every pointer is `^u8`, passed back or read at the width sqlite3.h states.
-VERSIONED-LIBRARY sqlite3 0
+HB-TARGET-WINDOWS? [if] LIBRARY sqlite3.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY sqlite3 0 [then]
 
 FUNCTION: LIB-OPEN sqlite3_open_v2 ( ^u8 ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-CLOSE sqlite3_close ( ^u8 -- i32 ) ;FUNCTION

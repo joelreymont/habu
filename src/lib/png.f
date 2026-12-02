@@ -25,8 +25,8 @@ public
 
 private
 
-\ png_image on the supported LP64 hosts: the control pointer, seven
-\ png_uint_32 and a 64-byte message, 100 bytes padded to 104.
+\ png_image: the control pointer, seven png_uint_32 (a C unsigned int on every
+\ target, Windows too) and a 64-byte message, 100 bytes padded to 104.
 STRUCTURE image OPAQUE
    BUFFER bytes 104
 ;STRUCTURE
@@ -43,7 +43,8 @@ STRUCTURE image OPAQUE
 \ libpng holds a decoded image's bytes in 32 bits.
 $FFFFFFFF constant U32-MAX
 
-VERSIONED-LIBRARY png16 16
+HB-TARGET-WINDOWS? [if] LIBRARY libpng16.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY png16 16 [then]
 FUNCTION: C-BEGIN png_image_begin_read_from_memory
    ( ^u8 str -- i32 ) ;FUNCTION
 FUNCTION: C-FINISH png_image_finish_read

@@ -33,24 +33,31 @@ public
 -9523 s" libz reports Z_MEM_ERROR" ERROR:FAULT E-MEMORY
 -9524 s" a libz version, layout or state error, or an unexpected libz status" ERROR:FAULT E-ABI
 
-\ z_stream on the supported LP64 hosts (Darwin and Linux): pointers and uLong
-\ are eight bytes, uInt and int four; avail-in, avail-out and data-type are
-\ each a four-byte C field at the start of its cell, the rest padding.
-STRUCTURE zstream OPAQUE DERIVE addr
-   FIELD next-in ^u8
-   FIELD avail-in n
-   FIELD total-in n
-   FIELD next-out ^u8
-   FIELD avail-out n
-   FIELD total-out n
-   FIELD msg ^u8
-   FIELD state ^u8
-   FIELD zalloc ^u8
-   FIELD zfree ^u8
-   FIELD opaque ^u8
-   FIELD data-type n
-   FIELD adler n
-   FIELD reserved n
+private
+
+\ z_stream: pointers are eight bytes, uInt four, and uLong a C long: four
+\ bytes on Windows (LLP64), eight on Linux and macOS (LP64).
+HB-TARGET-WINDOWS? [if]
+88 constant Z-BYTES
+16 constant NEXT-OUT-AT
+24 constant AVAIL-OUT-AT
+28 constant TOTAL-OUT-AT
+: TOTAL-AT@ ( ^u8 -- n ) LE:U32@ ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+112 constant Z-BYTES
+24 constant NEXT-OUT-AT
+32 constant AVAIL-OUT-AT
+40 constant TOTAL-OUT-AT
+: TOTAL-AT@ ( ^u8 -- n ) LE:U64@ ;
+[then]
+0 constant NEXT-IN-AT
+8 constant AVAIL-IN-AT
+
+public
+
+STRUCTURE zstream OPAQUE
+   BUFFER bytes Z-BYTES
 ;STRUCTURE
 
 private
@@ -74,13 +81,19 @@ $FFFFFFFF constant U32-MAX
 
 TASK:+USER STREAM zstream
 TASK:+USER PROBE u8
-: AVAIL-IN@ ( ^zstream -- n ) ZSTREAM-AVAIL-IN BYTE-VIEW LE:U32@ ;
-: AVAIL-OUT@ ( ^zstream -- n ) ZSTREAM-AVAIL-OUT BYTE-VIEW LE:U32@ ;
-: AVAIL-OUT! ( n ^zstream -- ) ZSTREAM-AVAIL-OUT BYTE-VIEW LE:U32! ;
-: TOTAL-OUT@ ( -- n ) STREAM ZSTREAM-TOTAL-OUT @ ;
+: FIELD-AT ( ^zstream n -- ^u8 ) swap BYTE-VIEW + ;
+: AVAIL-IN@ ( ^zstream -- n ) AVAIL-IN-AT FIELD-AT LE:U32@ ;
+: AVAIL-IN! ( n ^zstream -- ) AVAIL-IN-AT FIELD-AT LE:U32! ;
+: AVAIL-OUT@ ( ^zstream -- n ) AVAIL-OUT-AT FIELD-AT LE:U32@ ;
+: AVAIL-OUT! ( n ^zstream -- ) AVAIL-OUT-AT FIELD-AT LE:U32! ;
+: TOTAL-OUT@ ( -- n ) STREAM TOTAL-OUT-AT FIELD-AT TOTAL-AT@ ;
+: PTR! ( ^u8 ^zstream n -- ) FIELD-AT swap NULL-PTR - swap LE:U64! ;
+: NEXT-IN! ( ^u8 ^zstream -- ) NEXT-IN-AT PTR! ;
+: NEXT-OUT! ( ^u8 ^zstream -- ) NEXT-OUT-AT PTR! ;
 
 \ The only asserted effects are exact C entry points; Habu owns every check.
-VERSIONED-LIBRARY z 1
+HB-TARGET-WINDOWS? [if] LIBRARY zlib1.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY z 1 [then]
 FUNCTION: C-VERSION zlibVersion ( -- ^u8 ) ;FUNCTION
 FUNCTION: C-CRC32 crc32 ( n str -- n ) ;FUNCTION
 FUNCTION: C-INFLATE-INIT inflateInit2_ ( ^u8 n ^u8 n -- i32 ) ;FUNCTION
@@ -89,7 +102,7 @@ FUNCTION: C-INFLATE-END inflateEnd ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: C-DEFLATE-INIT deflateInit2_ ( ^u8 n n n n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: C-DEFLATE deflate ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: C-DEFLATE-END deflateEnd ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: C-BOUND deflateBound ( ^u8 n -- n ) ;FUNCTION
+FUNCTION: C-BOUND deflateBound ( ^u8 n -- u32 ) ;FUNCTION
 
 \ Null allocator callbacks select libz's own malloc and free.
 : CLEAR ( -- )
@@ -120,8 +133,8 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- n ) ;FUNCTION
 \ next_out even where there is no room.
 : AIM ( ^zstream str str -- )
    {: z:^ src:str dst:str :}
-   src STR:DATA z ZSTREAM-NEXT-IN ! src STR:LEN z ZSTREAM-AVAIL-IN BYTE-VIEW LE:U32!
-   dst STR:DATA dst STR:LEN 0= if drop PROBE then z ZSTREAM-NEXT-OUT !
+   src STR:DATA z NEXT-IN! src STR:LEN z AVAIL-IN!
+   dst STR:DATA dst STR:LEN 0= if drop PROBE then z NEXT-OUT!
    dst STR:LEN z AVAIL-OUT! ;
 
 : STAGE ( str str -- )
@@ -154,7 +167,7 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- n ) ;FUNCTION
 \ more byte of room tells completion from an overrun without exposing
 \ anything past the most the caller allows.
 : PROBE-STEP ( -- n )
-   PROBE STREAM ZSTREAM-NEXT-OUT ! 1 STREAM AVAIL-OUT!
+   PROBE STREAM NEXT-OUT! 1 STREAM AVAIL-OUT!
    STREAM BYTE-VIEW Z-FINISH C-INFLATE {: status:n :}
    status Z-STREAM-END = if
       STREAM AVAIL-OUT@ 0= if E-CAPACITY throw then
@@ -203,10 +216,11 @@ FUNCTION: C-BOUND deflateBound ( ^u8 n -- n ) ;FUNCTION
    rc 0<> if rc throw then
    status END-CHECK ;
 
-\ libz counts the room in 32 bits too.
+\ A bound past 32 bits, cut to them as a Windows uLong is, lands below the
+\ source length.
 : BOUND-FOR ( n n -- n ) {: n:n window:n :}
    n window [: BOUND-SESSION ;] [: CLEAR ;] finally
-   dup U32-MAX > if E-SIZE throw then ;
+   dup n < if E-SIZE throw then ;
 
 : DEFLATE-INTO ( str str n -- n )
    {: src:str dst:str window:n :}

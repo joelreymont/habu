@@ -228,7 +228,8 @@ TASK:+USER REJECTED-HOLD n
 
 
 \ Every pointer is `^u8`, passed back or read at the width libpq states.
-VERSIONED-LIBRARY pq 5
+HB-TARGET-WINDOWS? [if] LIBRARY libpq.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY pq 5 [then]
 
 FUNCTION: LIB-CONNECT-START-PARAMS PQconnectStartParams
    ( ^u8 ^u8 n -- ^u8 ) ;FUNCTION

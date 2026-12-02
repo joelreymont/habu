@@ -268,6 +268,7 @@ $100000000 constant U32-OVER
 : MOST-NEGATIVE ( -- ) SMALL-IN 2 >str -1 DECODE ;
 : MOST-WIDE ( -- ) SMALL-IN 2 >str U32-OVER DECODE ;
 : DEFLATE-WIDE ( -- ) SMALL-IN U32-OVER >str DEFLATE-CASE ;
+: DEFLATE-ROOM-WIDE ( -- ) SMALL-IN U32-OVER 1- >str DEFLATE-CASE ;
 
 : SPAN-REJECTIONS ( -- )
    s" negative, wide and null spans are rejected before C" T-LABEL
@@ -280,6 +281,8 @@ $100000000 constant U32-OVER
    s" a negative or past-32-bit most is rejected before C" T-LABEL
    [: MOST-NEGATIVE ;] ZLIB:E-SIZE TTHROWSQ
    [: MOST-WIDE ;] ZLIB:E-SIZE TTHROWSQ
+   s" a bound past 32 bits is rejected before deflate" T-LABEL
+   [: DEFLATE-ROOM-WIDE ;] ZLIB:E-SIZE TTHROWSQ
    STILL-WORKS ;
 
 \ Compresses SMALL-IN's first n bytes and decodes them back; answers the
