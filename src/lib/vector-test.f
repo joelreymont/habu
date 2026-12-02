@@ -1,5 +1,6 @@
 \ vector-test.f - focused tests for the typed vector<t>: its elements, its
-\ growth through its allocator, and the frees DELETE and a rejected NEW make.
+\ growth through its allocator, the frees DELETE and a rejected NEW make, and
+\ drawn operations checked against a byte model.
 \ Run: bin/hb --load src/lib/vector-test.f
 
 require src/lib/error.f
@@ -8,6 +9,9 @@ require src/lib/allocator.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/arena.f
+require src/lib/string.f
+require src/lib/fmt.f
+require src/lib/property.f
 
 : VECT-CHECK-REJECTS ( str -- )
    CHECK-QUIET-CANDIDATE! 0 T= ;
@@ -66,15 +70,6 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    [: al $2000000000000001 [type] n VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ
    [: al $7FFFFFFFFFFFFFFF [type] u8 VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ ;
 
-: GROWS ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:PUSH answers a zeroed new element; 1000 keep their values" T-LABEL
-   al 0 [type] n VEC:NEW {: v:^ :}
-   1000 0 ?do v VEC:PUSH dup @ 0 T= i swap ! loop
-   v VEC:COUNT 1000 T=
-   1000 0 ?do v i VEC:AT @ i T= loop
-   v VEC:DELETE ;
-
 : PUSH-TURNS ( ^ALLOC:allocator -- )
    {: al:^ :}
    s" and pushes records whose fields read back through VEC:AT" T-LABEL
@@ -83,42 +78,6 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    v VEC:PUSH {: b:^ :}  9 b TURN-ID !  10 b TURN-STEP !
    v 0 VEC:AT TURN-ID @ 7 T=  v 0 VEC:AT TURN-STEP @ 8 T=
    v 1 VEC:AT TURN-ID @ 9 T=  v 1 VEC:AT TURN-STEP @ 10 T=
-   v VEC:DELETE ;
-
-: ENSURED ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:ENSURE keeps the elements, zeroes new ones, never shrinks" T-LABEL
-   al 3 [type] n VEC:NEW {: v:^ :}
-   1 v 0 VEC:AT !  2 v 1 VEC:AT !  3 v 2 VEC:AT !
-   v 10 VEC:ENSURE
-   v VEC:COUNT 10 T=
-   3 0 ?do v i VEC:AT @ i 1 + T= loop
-   10 3 ?do v i VEC:AT @ 0 T= loop
-   v 5 VEC:ENSURE  v VEC:COUNT 10 T=
-   v VEC:DELETE ;
-
-: RESIZED ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:RESIZE cuts elements and grows back to zeroed ones" T-LABEL
-   al 10 [type] n VEC:NEW {: v:^ :}
-   10 0 ?do i 1 + v i VEC:AT ! loop
-   v 4 VEC:RESIZE
-   v VEC:COUNT 4 T=
-   v 10 VEC:RESIZE
-   4 0 ?do v i VEC:AT @ i 1 + T= loop
-   10 4 ?do v i VEC:AT @ 0 T= loop
-   v 0 VEC:RESIZE  v VEC:COUNT 0 T=
-   v VEC:DELETE ;
-
-: EXTENDED ( ^ALLOC:allocator -- )
-   {: al:^ :}
-   s" VEC:EXTEND answers a span over the n new elements, zeroed" T-LABEL
-   al 2 [type] n VEC:NEW {: v:^ :}
-   1 v 0 VEC:AT !  2 v 1 VEC:AT !
-   v 3 VEC:EXTEND {: s :}
-   v VEC:COUNT 5 T=  s SPAN:LEN 3 cells T=
-   3 0 ?do s i SPAN:CELL@ 0 T= loop
-   9 s 0 SPAN:CELL!  v 2 VEC:AT @ 9 T=  v 1 VEC:AT @ 2 T=
    v VEC:DELETE ;
 
 : SPANS ( ^ALLOC:allocator -- )
@@ -223,51 +182,6 @@ TYPED-VARIABLE AL ALLOC:allocator
    3 0 ?do v i VEC:AT @ i 1 + T= loop
    v VEC:DELETE ;
 
-: RESERVED ( -- )
-   s" VEC:RESERVE keeps COUNT; growth within it asks for no bytes and moves nothing" T-LABEL
-   AL 2 [type] u8 VEC:NEW {: v:^ :}
-   7 v 0 VEC:AT c!
-   v 40 VEC:RESERVE
-   v VEC:COUNT 2 T=  v 0 VEC:AT c@ 7 T=
-   v 0 VEC:AT {: first:^ :}  ALLOCS @ {: a0:n :}
-   38 0 ?do v VEC:PUSH drop loop
-   v 3 VEC:RESIZE  v 0 VEC:AT 2 >str v VEC:APPEND  v 3 VEC:AT c@ 7 T=
-   v 40 VEC:ENSURE  v 40 VEC:RESERVE
-   ALLOCS @ a0 T=  v 0 VEC:AT first = TTRUE
-   v VEC:COUNT 40 T=  v 0 VEC:AT c@ 7 T=
-   v VEC:DELETE ;
-
-: TRIMMED ( -- )
-   s" VEC:TRIM sets the room to n, or COUNT when that is more" T-LABEL
-   AL 10 [type] n VEC:NEW {: v:^ :}
-   10 0 ?do i v i VEC:AT ! loop
-   v VEC:CAP 10 T=
-   v 100 VEC:RESERVE  v VEC:CAP 100 T=
-   v 20 VEC:TRIM  v VEC:CAP 20 T=  LAST-N @ 20 cells T=  v VEC:COUNT 10 T=
-   10 0 ?do v i VEC:AT @ i T= loop
-   v 0 VEC:TRIM  v VEC:CAP 10 T=  LAST-N @ 10 cells T=
-   v 30 VEC:TRIM  LAST-N @ 30 cells T=
-   v VEC:DELETE ;
-
-: LAST-APPEND ( -- )
-   s" VEC:APPEND reads its own elements where growth moved them" T-LABEL
-   AL 3 [type] u8 VEC:NEW {: v:^ :}
-   3 0 ?do i 1 + v i VEC:AT c! loop
-   v 2 VEC:AT 1 >str v VEC:APPEND
-   v VEC:COUNT 4 T=  v 3 VEC:AT c@ 3 T=
-   v VEC:DELETE ;
-
-\ The source's block lies below the vector's, which the append moves.
-: OUTSIDE-APPEND ( -- )
-   s" VEC:APPEND copies elements from outside the vector into a moved block" T-LABEL
-   AL 3 [type] u8 VEC:NEW {: u:^ :}
-   3 0 ?do i 1 + u i VEC:AT c! loop
-   AL 1 [type] u8 VEC:NEW {: v:^ :}
-   u VEC:BYTES v VEC:APPEND
-   v VEC:COUNT 4 T=  v 0 VEC:AT c@ 0 T=
-   4 1 ?do v i VEC:AT c@ i T= loop
-   u VEC:DELETE  v VEC:DELETE ;
-
 \ Last on POOL: growth that does not double fills it.
 : AMORTIZED ( -- )
    s" sixty-four pushes double the room in at most eight resize calls" T-LABEL
@@ -277,6 +191,259 @@ TYPED-VARIABLE AL ALLOC:allocator
    RESIZE-CALLS @ r0 - 8 <= TTRUE
    v VEC:DELETE ;
 
+\ ---- drawn operations against a byte model ------------------------------------
+\ A case makes a vector through MOVER and runs drawn operations on it and on
+\ MODEL, the bytes it should hold. After each, COUNT and every element read
+\ through AT match MODEL, and an operation that asks for no more than the room
+\ moves nothing. MOVER moves the block on every resize and fills the old one
+\ with $A5, so a read of moved bytes shows.
+
+1000 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+
+64 constant MOST
+24 constant OPS-MOST
+MOST CELL * constant MODEL-BYTES
+MODEL-BYTES BUFFER: MODEL
+variable MODEL-LEN
+
+\ NEW makes two blocks and an operation at most one, of under twice MOST
+\ elements.
+OPS-MOST 2 +  MODEL-BYTES 2 * CELL +  * constant MOVER-BYTES
+MOVER-BYTES BUFFER: MOVER-POOL
+variable MOVER-TOP
+TYPED-VARIABLE MOVER ALLOC:allocator
+
+32 constant OUTSIDE-BYTES
+OUTSIDE-BYTES BUFFER: OUTSIDE
+
+variable BEFORE-BASE
+variable BEFORE-CAP
+
+: WIPE ( ^u8 n -- )
+   {: p:^ len:n :}
+   0 p len SPAN:MAKE SPAN:FILL ;
+
+: M-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   MOVER-TOP @ len + MOVER-BYTES > if E-MEM-SIZE throw then
+   st MOVER-TOP @ + {: p:^ :}
+   p len WIPE  len 7 + -8 and MOVER-TOP +!  p ;
+
+: M-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ block:^ old:n new:n :}
+   st new M-ALLOC {: moved:^ :}
+   block moved old new min BYTE-COPY
+   $A5 block old SPAN:MAKE SPAN:FILL  moved ;
+
+: M-FREE ( ^u8 ^u8 -- ) drop drop ;
+
+: MODEL-AT ( n -- ^u8 ) MODEL + ;
+
+\ MODEL holds n bytes; added ones are zero.
+: MODEL-RESIZE ( n -- )
+   {: len:n :}
+   len MODEL-LEN @ > if MODEL-LEN @ MODEL-AT  len MODEL-LEN @ -  WIPE then
+   len MODEL-LEN ! ;
+
+\ Notes "label a b; ".
+: NOTE-2 ( str n n -- )
+   {: label:str a:n b:n :}
+   label PROP:NOTE  a FMT:INT$ PROP:NOTE  s"  " b PROP:NOTE-N ;
+
+: DATA-AT ( ^VEC:vector<t> -- n ) 0 VEC:AT BYTE-VIEW NULL-PTR - ;
+
+: MARK ( ^VEC:vector<t> -- )
+   {: v:^ :}
+   v DATA-AT BEFORE-BASE !  v VEC:CAP BEFORE-CAP ! ;
+
+\ Room for n elements was held, so the block neither grew nor moved.
+: STAYED? ( ^VEC:vector<t> n -- bool )
+   {: v:^ k:n :}
+   k BEFORE-CAP @ > if true exit then
+   v DATA-AT BEFORE-BASE @ =  v VEC:CAP BEFORE-CAP @ =  and ;
+
+\ Element i's w bytes are MODEL's at i * w.
+: ELEM-SAME? ( ^VEC:vector<t> n n -- bool )
+   {: v:^ w:n i:n :}
+   v i VEC:AT BYTE-VIEW w >str  i w * MODEL-AT w >str  STR:= ;
+
+: SAME? ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v VEC:COUNT w *  MODEL-LEN @ <> if false exit then
+   v VEC:CAP v VEC:COUNT < if false exit then
+   true v VEC:COUNT 0 ?do v w i ELEM-SAME? and loop ;
+
+\ The bounds of octave o around room r: within it, past it to twice it, then
+\ to four times it.
+: BAND ( n n -- n n )
+   {: r:n o:n :}
+   o 0= if 0 r exit then
+   o 1 = if r 1+  r 2 * 1+ exit then
+   r 2 * 2 +  r 4 * 3 + ;
+
+: DRAWN-COUNT ( ^VEC:vector<t> -- n )
+   VEC:CAP 3 PROP:RND% BAND {: lo:n hi:n :}
+   hi lo - 1+ PROP:RND% lo +  MOST min ;
+
+: OP-SET ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v VEC:COUNT 0= if true exit then
+   v VEC:COUNT PROP:RND% w * w PROP:RND% + {: at:n :}
+   255 PROP:RND% 1+ {: x:n :}
+   s" SET " at x NOTE-2
+   x  v 0 VEC:AT BYTE-VIEW at +  c!
+   x  at MODEL-AT  c!
+   true ;
+
+: OP-PUSH ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v VEC:COUNT {: old:n :}
+   old MOST = if true exit then
+   s" PUSH; " PROP:NOTE
+   v VEC:PUSH BYTE-VIEW {: a:^ :}
+   old 1+ w * MODEL-RESIZE
+   a  v old VEC:AT BYTE-VIEW =  v old 1+ STAYED?  and ;
+
+: OP-RESIZE ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v DRAWN-COUNT {: k:n :}
+   s" RESIZE " k PROP:NOTE-N
+   v k VEC:RESIZE  k w * MODEL-RESIZE
+   v k STAYED? ;
+
+: OP-ENSURE ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v DRAWN-COUNT {: k:n :}
+   s" ENSURE " k PROP:NOTE-N
+   v k VEC:ENSURE  k w *  MODEL-LEN @ max MODEL-RESIZE
+   v k STAYED? ;
+
+: OP-RESERVE ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v DRAWN-COUNT {: k:n :}
+   s" RESERVE " k PROP:NOTE-N
+   v k VEC:RESERVE
+   v VEC:CAP k >=  v k STAYED?  and ;
+
+: OP-EXTEND ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v VEC:COUNT {: old:n :}
+   v DRAWN-COUNT old - 0 max {: k:n :}
+   s" EXTEND " k PROP:NOTE-N
+   v k VEC:EXTEND span> {: at:^ len:n :}
+   old k + w * MODEL-RESIZE
+   len k w * =  at BYTE-VIEW v old VEC:AT BYTE-VIEW =  and
+   v old k + STAYED?  and ;
+
+: OP-TRIM ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v DRAWN-COUNT {: k:n :}
+   s" TRIM " k PROP:NOTE-N
+   v k VEC:TRIM
+   v VEC:CAP  k v VEC:COUNT max  = ;
+
+\ An address off bytes into the vector's block, or into OUTSIDE.
+: ADDR-IN ( ^VEC:vector<t> n bool -- ^u8 )
+   {: v:^ off:n inside:bool :}
+   inside if v 0 VEC:AT BYTE-VIEW off + exit then
+   OUTSIDE off OUTSIDE-BYTES mod + ;
+
+: NOTE-IN ( str bool n n -- )
+   {: label:str inside:bool a:n b:n :}
+   label PROP:NOTE
+   inside if s" in " else s" out " then a b NOTE-2 ;
+
+\ MAKE-ROOM of an address in the old block, its end included, or outside it.
+: OP-MAKE-ROOM ( ^VEC:vector<t> n -- bool )
+   {: v:^ w:n :}
+   v DRAWN-COUNT {: k:n :}
+   v VEC:CAP w * {: held:n :}
+   held 1+ PROP:RND% {: off:n :}
+   2 PROP:RND% 0= {: inside:bool :}
+   s" MAKE-ROOM " inside k off NOTE-IN
+   v off inside ADDR-IN {: s:^ :}
+   v k s VEC:MAKE-ROOM {: got:^ :}
+   inside  off held <  and if v off true ADDR-IN else s then
+   got =  v VEC:CAP k >=  and  v k STAYED?  and ;
+
+: OP ( ^VEC:vector<t> n n -- bool )
+   {: v:^ w:n op:n :}
+   op 0= if v w OP-SET exit then
+   op 1 = if v w OP-PUSH exit then
+   op 2 = if v w OP-RESIZE exit then
+   op 3 = if v w OP-ENSURE exit then
+   op 4 = if v w OP-RESERVE exit then
+   op 5 = if v w OP-EXTEND exit then
+   op 6 = if v w OP-TRIM exit then
+   v w OP-MAKE-ROOM ;
+
+8 constant OP-KINDS
+
+\ APPEND of a slice of the vector's own bytes or of OUTSIDE.
+: OP-APPEND ( ^VEC:vector<u8> -- bool )
+   {: v:^ :}
+   v VEC:COUNT {: old:n :}
+   2 PROP:RND% 0= {: own:bool :}
+   own if old else OUTSIDE-BYTES then {: avail:n :}
+   avail 1+ PROP:RND% {: off:n :}
+   avail off - 1+ PROP:RND%  MOST old - min {: len:n :}
+   s" APPEND " own off len NOTE-IN
+   v off own ADDR-IN {: s:^ :}
+   own if off MODEL-AT else s then  old MODEL-AT  len BYTE-COPY
+   s len >str  v VEC:APPEND
+   old len + MODEL-LEN !
+   v old len + STAYED? ;
+
+: U8-STEP ( ^VEC:vector<u8> -- bool )
+   {: v:^ :}
+   v MARK
+   OP-KINDS 1+ PROP:RND% {: op:n :}
+   op OP-KINDS = if v OP-APPEND else v 1 op OP then
+   v 1 SAME?  and ;
+
+: N-STEP ( ^VEC:vector<n> -- bool )
+   {: v:^ :}
+   v MARK
+   v CELL OP-KINDS PROP:RND% OP
+   v CELL SAME?  and ;
+
+: RUN-OPS ( [ -- bool ] -- bool )
+   {: step :}
+   0 begin dup OPS-MOST <  8 PROP:RND% 0<>  and while
+      step execute 0= if drop false exit then
+      1+
+   repeat drop true ;
+
+\ A case's vector starts with up to eight zeroed elements and room for them.
+: FRESH ( -- n )
+   0 MOVER-TOP !  0 MODEL-LEN !
+   9 PROP:RND% {: k:n :}
+   s" NEW " k PROP:NOTE-N
+   k ;
+
+: U8-OK? ( -- bool )
+   s" u8: " PROP:NOTE  FRESH {: k:n :}
+   MOVER k [type] u8 VEC:NEW {: v:^ :}
+   k MODEL-RESIZE
+   v 1 SAME?  v VEC:CAP k =  and  [: v U8-STEP ;] RUN-OPS  and ;
+
+: N-OK? ( -- bool )
+   s" n: " PROP:NOTE  FRESH {: k:n :}
+   MOVER k [type] n VEC:NEW {: v:^ :}
+   k CELL * MODEL-RESIZE
+   v CELL SAME?  v VEC:CAP k =  and  [: v N-STEP ;] RUN-OPS  and ;
+
+: MODELED ( -- )
+   MOVER-POOL [: M-ALLOC ;] [: M-RESIZE ;] [: M-FREE ;] MOVER ALLOC:INIT
+   OUTSIDE-BYTES 0 ?do i 1+ OUTSIDE i + c! loop
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" drawn operations on a vector of u8 match a byte model" T-LABEL
+   PROPERTY-RUN [: U8-OK? ;] PROP:CHECK TTRUE
+   s" and so on a vector of n" T-LABEL
+   PROPERTY-RUN [: N-OK? ;] PROP:CHECK TTRUE ;
+
 public
 
 : RUN ( -- )
@@ -284,10 +451,9 @@ public
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY
-   al GROWS  al PUSH-TURNS  al ENSURED  al RESIZED  al EXTENDED
-   al SPANS  al BAD-COUNTS  DELETE-NULL
-   DELETES  REJECTED  REJECTED-GROWTH  RESERVED  OUTSIDE-APPEND  LAST-APPEND  TRIMMED
-   AMORTIZED
+   al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
+   DELETES  REJECTED  REJECTED-GROWTH  AMORTIZED
+   MODELED
    a ARENA:RELEASE ;
 
 ;package
