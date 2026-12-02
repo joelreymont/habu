@@ -1,7 +1,10 @@
-\ queue-test.f - bounded queue shapes, blocking, rejections and a producer soak.
+\ queue-test.f - the bounded queue against a model, blocking, rejections and a
+\ producer soak.
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/fmt.f
+require src/lib/property.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/process.f
@@ -14,7 +17,6 @@ require src/lib/test/wait.f
 
 package QUEUE-TEST
 
-4 QUEUE:QUEUE Q-RING             \ fills, wraps and rejects
 1 QUEUE:QUEUE Q-ONE              \ one slot: the blocking handshake
 8 QUEUE:QUEUE Q-SOAK             \ deliberately smaller than the soak's load
 2 QUEUE:QUEUE Q-COLD             \ never initialized
@@ -34,7 +36,6 @@ TASK:MIN-STACK TASK:TASK Q-DRAINER
 $40 constant Q-PER-PROD
 Q-PER-PROD Q-PRODS * constant Q-TOTAL
 Q-TOTAL Q-CONSUMERS / constant Q-PER-CONS
-4 constant Q-RING-CAP
 $A1 constant Q-FIRST
 $A2 constant Q-SECOND
 $B1 constant Q-LATE
@@ -65,33 +66,107 @@ variable Q-POOL-RC
 : Q-WAIT-DONE ( ^n -- ) {: tcb:^ :}
    begin tcb TASK:DONE? 0= while TASK:PAUSE repeat ;
 
-\ ---- unit shapes -------------------------------------------------------------
+\ ---- the ring against a model -------------------------------------------------
+\ A case draws a capacity from 1 to 9 and a list of steps, each a push or pop of
+\ the try or blocking form; a blocking form runs only where the model says it
+\ returns at once, else the try form does. After each step the answers, the
+\ values and COUNT agree with a list that shifts on each pop.
 
-: Q-PUSH-N ( n n -- ) {: base:n count:n :}
-   count 0 ?do base i + Q-RING QUEUE:PUSH loop ;
+1 QUEUE:QUEUE Q-CAP1
+2 QUEUE:QUEUE Q-CAP2
+3 QUEUE:QUEUE Q-CAP3
+4 QUEUE:QUEUE Q-CAP4
+5 QUEUE:QUEUE Q-CAP5
+6 QUEUE:QUEUE Q-CAP6
+7 QUEUE:QUEUE Q-CAP7
+8 QUEUE:QUEUE Q-CAP8
+9 QUEUE:QUEUE Q-CAP9
 
-: Q-POP-EXPECT ( n n -- ) {: base:n count:n :}
-   count 0 ?do Q-RING QUEUE:POP base i + T= loop ;
+9 constant Q-CAP-MOST
+64 constant Q-STEPS-MOST
+$100 constant Q-VALUE-BOUND
+500 constant Q-PROPERTY-CASES
 
-: QUEUE-TEST-RING ( -- )
-   Q-RING QUEUE:INIT
-   Q-RING QUEUE:COUNT 0 T=
-   Q-RING QUEUE:TRY-POP TFALSE 0 T=
-   1 Q-RING-CAP Q-PUSH-N
-   Q-RING QUEUE:COUNT Q-RING-CAP T=
-   $FF Q-RING QUEUE:TRY-PUSH TFALSE
-   1 Q-RING-CAP Q-POP-EXPECT
-   Q-RING QUEUE:COUNT 0 T=
-   $10 3 Q-PUSH-N
-   $10 2 Q-POP-EXPECT
-   $20 3 Q-PUSH-N
-   Q-RING QUEUE:COUNT 4 T=
-   $12 1 Q-POP-EXPECT
-   $20 3 Q-POP-EXPECT
-   Q-RING QUEUE:COUNT 0 T=
-   $30 Q-RING QUEUE:TRY-PUSH TTRUE
-   Q-RING QUEUE:TRY-POP TTRUE $30 T=
-   Q-RING QUEUE:DESTROY ;
+Q-CAP-MOST TYPED-BUFFER Q-CAPS QUEUE:queue
+Q-CAP-MOST TYPED-BUFFER Q-MODEL n
+variable Q-MODEL-LEN
+TYPED-VARIABLE Q-PROPERTY-RUN PROP:config
+
+: Q-CAPS-FILL ( -- )
+   Q-CAP1 0 Q-CAPS !  Q-CAP2 1 Q-CAPS !  Q-CAP3 2 Q-CAPS !
+   Q-CAP4 3 Q-CAPS !  Q-CAP5 4 Q-CAPS !  Q-CAP6 5 Q-CAPS !
+   Q-CAP7 6 Q-CAPS !  Q-CAP8 7 Q-CAPS !  Q-CAP9 8 Q-CAPS ! ;
+
+: Q-MODEL-PUSH ( n -- )
+   Q-MODEL-LEN @ Q-MODEL !
+   Q-MODEL-LEN @ 1+ Q-MODEL-LEN ! ;
+
+: Q-MODEL-POP ( -- n )
+   0 Q-MODEL @
+   Q-MODEL-LEN @ 1- Q-MODEL-LEN !
+   Q-MODEL-LEN @ 0 ?do i 1+ Q-MODEL @  i Q-MODEL ! loop ;
+
+: Q-STEP-PUSH ( QUEUE:queue n bool -- bool )
+   {: q:QUEUE:queue cap:n block:bool :}
+   Q-VALUE-BOUND PROP:RND% {: v:n :}
+   Q-MODEL-LEN @ cap < {: fits:bool :}
+   block fits and if
+      s" push " v PROP:NOTE-N
+      v q QUEUE:PUSH  v Q-MODEL-PUSH  true exit
+   then
+   s" try-push " v PROP:NOTE-N
+   v q QUEUE:TRY-PUSH {: took:bool :}
+   fits 0= if took 0= exit then
+   took if v Q-MODEL-PUSH then took ;
+
+: Q-POPPED? ( n bool -- bool ) {: v:n took:bool :}
+   took 0= if s" got none; " PROP:NOTE then
+   took if s" got " v PROP:NOTE-N then
+   Q-MODEL-LEN @ 0= if took 0=  v 0=  and exit then
+   took if v Q-MODEL-POP = else false then ;
+
+: Q-STEP-POP ( QUEUE:queue bool -- bool )
+   {: q:QUEUE:queue block:bool :}
+   block  Q-MODEL-LEN @ 0 >  and if
+      s" pop; " PROP:NOTE  q QUEUE:POP true Q-POPPED? exit
+   then
+   s" try-pop; " PROP:NOTE  q QUEUE:TRY-POP Q-POPPED? ;
+
+: Q-COUNTED? ( QUEUE:queue -- bool )
+   QUEUE:COUNT {: got:n :}
+   got Q-MODEL-LEN @ = if true exit then
+   s" count " got PROP:NOTE-N  false ;
+
+: Q-STEP-OK? ( QUEUE:queue n -- bool )
+   {: q:QUEUE:queue cap:n :}
+   4 PROP:RND% {: kind:n :}
+   kind 2 >= {: block:bool :}
+   kind 1 and 0= if q block Q-STEP-POP
+   else q cap block Q-STEP-PUSH then
+   q Q-COUNTED? and ;
+
+: Q-STEPS-OK? ( QUEUE:queue n -- bool )
+   {: q:QUEUE:queue cap:n :}
+   0 begin dup Q-STEPS-MOST <  32 PROP:RND% 0<>  and while
+      q cap Q-STEP-OK? 0= if drop false exit then
+      1+
+   repeat drop true ;
+
+: Q-MODEL-OK? ( -- bool )
+   Q-CAP-MOST PROP:RND% {: at:n :}
+   at Q-CAPS @ {: q:QUEUE:queue :}
+   s" cap " at 1+ PROP:NOTE-N
+   0 Q-MODEL-LEN !
+   q QUEUE:INIT
+   [: q at 1+ Q-STEPS-OK? ;] [: q QUEUE:DESTROY ;] finally ;
+
+: QUEUE-TEST-MODEL ( -- )
+   Q-CAPS-FILL
+   Q-PROPERTY-CASES Q-PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED Q-PROPERTY-RUN PROP-CONFIG:SEED !
+   s" queue ring against a model" T-LABEL
+   Q-PROPERTY-RUN [: Q-MODEL-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 : QUEUE-TEST-STATE ( -- )
    Q-COLD QUEUE:DESTROY
@@ -350,7 +425,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : QUEUE-TEST-RUN ( -- )
    T-RESET
    QUEUE-TEST-TYPES
-   QUEUE-TEST-RING
+   QUEUE-TEST-MODEL
    QUEUE-TEST-STATE
    QUEUE-TEST-BAD-CAPACITY
    QUEUE-TEST-FULL-TABLE
