@@ -52,7 +52,7 @@
 \ only in structuredContent, as itself when its output schema's "type" is
 \ "object"; any other schema describes that JSON as structuredContent's
 \ "data", and tools/list shows that wrapper in the schema's place. The client
-\ side, OPEN, TOOLS, CALL, CALL-STRUCTURED and CLOSE, speaks the 2026-07-28 era
+\ side, OPEN, TOOLS, CALL, CALL-STRUCTURED, READ and CLOSE, speaks the 2026-07-28 era
 \ to one server over CURL and takes a JSON or an event-stream reply. TOKEN! sets
 \ the bearer token a client sends, and REQUEST-STOP stops the client from another
 \ task.
@@ -2382,6 +2382,12 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    s" arguments" args JSON:WRITE-FIELD-RAW JSON:WRITE-COMMA
    REQUEST-END JSON:CLOSE ;
 
+: READ-REQUEST ( n str -- )
+   {: idx:n uri:str :}
+   idx WRITER s" resources/read" REQUEST-START
+   s" uri" uri JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   REQUEST-END JSON:CLOSE ;
+
 
 : PLAIN-NAME? ( str -- bool )
    {: s:str :}
@@ -2503,12 +2509,14 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    idx idx s" Mcp-Method: tools/list" limit PREPARE TRANSFER
    idx limit ;
 
-: CALL-EXCHANGE ( n str ms -- n str ms )
-   {: idx:n name:str limit:ms :}
-   idx s" Mcp-Method: tools/call" limit PREPARE {: h:CURL:handle :}
+\ The exchange of a request whose Mcp-Name names its target, a tools/call's
+\ tool or a resources/read's uri, given its Mcp-Method line.
+: NAMED-EXCHANGE ( n str str ms -- n str str ms )
+   {: idx:n line:str name:str limit:ms :}
+   idx line limit PREPARE {: h:CURL:handle :}
    h idx name NAME-LINE CURL:HEADER+ idx CHECK
    idx h TRANSFER
-   idx name limit ;
+   idx line name limit ;
 
 \ A guarded exchange's code: the row's exchange is let go whether or not it
 \ threw, and a throw passes on, so the client serves its next call. A halt
@@ -2749,11 +2757,12 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 public
 
 \ A client of the MCP endpoint at the URL, which is copied. Each exchange, a
-\ CALL or one page of TOOLS, runs on a fresh CURL handle; connections are
-\ reused through the CURL loop, which the caller has started (CURL:LOOP-START)
-\ and keeps running while the client is used. Answers borrow the client's
-\ buffers until its next TOOLS, CALL, CALL-STRUCTURED or CLOSE. A throw leaves
-\ the client ready for the next call. OPEN that throws holds nothing.
+\ CALL, a READ or one page of TOOLS, runs on a fresh CURL handle; connections
+\ are reused through the CURL loop, which the caller has started
+\ (CURL:LOOP-START) and keeps running while the client is used. Answers borrow
+\ the client's buffers until its next TOOLS, CALL, CALL-STRUCTURED, READ or
+\ CLOSE. A throw leaves the client ready for the next call. OPEN that throws
+\ holds nothing.
 : OPEN ( str -- client )
    {: url:str :}
    REGION-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: region :}
@@ -2829,8 +2838,8 @@ public
    who LIVE {: idx:n :}
    idx REJECT-STOPPED
    idx name args CALL-REQUEST
-   idx name limit [: CALL-EXCHANGE ;] catch {: code:n :}
-   drop drop drop
+   idx s" Mcp-Method: tools/call" name limit [: NAMED-EXCHANGE ;] catch {: code:n :}
+   drop drop drop drop
    idx code SETTLE
    idx RESULT$ {: result:str :}
    idx result s" isError" MEMBER if
@@ -2861,8 +2870,22 @@ public
    then ;
 
 
-\ From any task, stops the client until CLOSE: a TOOLS or CALL whose transfer has not
-\ ended throws E-TRANSFER, a later one at once, sending nothing. E-STATE once closed.
+\ resources/read of the uri, within ms for the whole transfer (0: no limit): the
+\ result object's JSON text, borrowed as CALL's result is.
+: READ ( client str ms -- str )
+   {: who:client uri:str limit:ms :}
+   who LIVE {: idx:n :}
+   idx REJECT-STOPPED
+   idx uri READ-REQUEST
+   idx s" Mcp-Method: resources/read" uri limit [: NAMED-EXCHANGE ;] catch {: code:n :}
+   drop drop drop drop
+   idx code SETTLE
+   idx RESULT$ ;
+
+
+\ From any task, stops the client until CLOSE: a TOOLS, CALL or READ whose transfer
+\ has not ended throws E-TRANSFER, a later one at once, sending nothing. E-STATE once
+\ closed.
 : REQUEST-STOP ( client -- )
    HELD-ROW {: idx:n :}
    construct run stopped idx ROW-RUN !

@@ -37,7 +37,8 @@
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
-\ an object structuredContent, rejections, a reply past the first buffer,
+\ an object structuredContent, READ's result holding the widget's page and its logged
+\ E-RESPONSE for an unknown uri, rejections, a reply past the first buffer,
 \ timeouts of CALL and TOOLS, TOOLS's over all its pages, the Mcp-Name encoding,
 \ event-stream replies and one that is not UTF-8, a result naming isError twice, TOOLS's
 \ limit shared by its pages, CLOSE after a halt mid-receive, a closed client rejected once
@@ -1373,6 +1374,12 @@ TASK:MIN-STACK TASK:TASK STALLER
    CLIENT @ s" echo" S\" {\"a\":1}" 0 >MS MCP:CALL-STRUCTURED
    S\" {\"data\":{\"a\":1}}" T$= ;
 
+: CLIENT-READ ( -- )
+   s" READ answers the result object, its contents' text the page" T-LABEL
+   CLIENT @ s" ui://test/widget.html" 0 >MS MCP:READ
+   W-RESET S\" {\"resultType\":\"complete\"," W+
+   W-CONTENTS S\" ,\"ttlMs\":0,\"cacheScope\":\"private\"," W+ W-SERVER s" }" W+ W$ T$= ;
+
 : CLIENT-BIG ( -- )
    s" a result past the first reply buffer arrives whole" T-LABEL
    s" big" s" {}" ASK TFALSE
@@ -1440,6 +1447,14 @@ $A constant LF
 : CLIENT-UNKNOWN ( -- )
    s" an unknown tool is E-RESPONSE and the client serves the next call" T-LABEL
    [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
+   s" echo" s" {}" ASK TFALSE drop ;
+
+: CLIENT-READ-UNKNOWN ( -- )
+   s" READ of an unknown uri is E-RESPONSE, logged, and the client serves the next call"
+   T-LABEL
+   [: [: CLIENT @ s" ui://test/none.html" 0 >MS MCP:READ drop ;]
+      MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
+   s" is not a success: status 404" REPLY-LOGGED
    s" echo" s" {}" ASK TFALSE drop ;
 
 : CLIENT-TOOL-ERROR ( -- )
@@ -1711,8 +1726,8 @@ TYPED-VARIABLE NEVER MCP:client
 : CLIENT-CASES ( -- )
    CURL:LOOP-START LOG-INIT SERVER-LOGGED
    s" /mcp" URL MCP:OPEN CLIENT !
-   CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED
-   CLIENT-UNKNOWN CLIENT-TOOL-ERROR
+   CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED CLIENT-READ
+   CLIENT-UNKNOWN CLIENT-READ-UNKNOWN CLIENT-TOOL-ERROR
    CLIENT-BIG CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
