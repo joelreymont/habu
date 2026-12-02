@@ -3,11 +3,12 @@
 \ guard window uses the fixed STACK-ABI:PAGE-BYTES and PROT-PAGE-MAX instead.
 \ AVAILABLE answers the bytes the host can give new allocations without
 \ swapping, read at the call: Linux's /proc/meminfo line `MemAvailable: <n>
-\ kB` (proc(5), Linux 3.14 and later), n times 1024. A host with no such file
-\ or line, macOS among them, or a count that is not decimal kB fitting a cell
-\ once scaled, throws E-AVAILABLE stating which (REASON:TEXT$). A file it
-\ cannot open or read, or one over 16 KiB, throws FS's code (E-FS-OPEN,
-\ E-FS-IO, E-FS-CAPACITY).
+\ kB` (proc(5), Linux 3.14 and later), n times 1024; on Windows
+\ GlobalMemoryStatusEx's ullAvailPhys. A host with no such file or line, macOS
+\ among them, a count that is not decimal kB fitting a cell once scaled, or a
+\ failed GlobalMemoryStatusEx, throws E-AVAILABLE stating which
+\ (REASON:TEXT$). A file it cannot open or read, or one over 16 KiB, throws
+\ FS's code (E-FS-OPEN, E-FS-IO, E-FS-CAPACITY).
 \ TOUCHED+ answers which host pages of a range in an anonymous private
 \ mapping the process has touched, so a caller reads only those: a byte
 \ outside them reads as zero, which holds only in anonymous memory. On Linux
@@ -16,11 +17,10 @@
 \ its entry sets bit 63 (present) or 62 (swapped). Bit 55 (soft-dirty) can be
 \ set on a page never touched, so the mask names those two only. A read that
 \ fails throws FS's code. On macOS it answers the whole range as one run.
-\ The FFI binding resolves at its first call in each process: a function
-\ address is scratch (src/lib/ffi-abi.f FN-LOOKUP).
-\ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads the file into a
-\ MEM:WITH-BYTES scope, TOUCHED+ the entries into one and its walk into a
-\ MEM:WITH-RECORD.
+\ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads the file, or on
+\ Windows the status record, into a MEM:WITH-BYTES scope, PAGE-SIZE on Windows
+\ the system record into one, TOUCHED+ the entries into one and its walk into
+\ a MEM:WITH-RECORD.
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
@@ -36,12 +36,14 @@ private
 -9310 constant E-FIRST
 -9319 constant E-LAST
 public
--9310 s" the host reports no available memory: it needs a /proc/meminfo with a `MemAvailable: <n> kB` line, as Linux 3.14 and later give" ERROR:FAULT E-AVAILABLE
+-9310 s" the host reports no available memory" ERROR:FAULT E-AVAILABLE
 
 private
 
+HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) ;FUNCTION
+[then]
 
 16384 constant MEMINFO-CAP    \ bytes; the file is under 2 KiB
 1024 constant KB
@@ -52,6 +54,30 @@ $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 
 : FAIL ( str -- )
    E-AVAILABLE REASON:THROW ;
+
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: SYSTEM-INFO GetSystemInfo ( ^u8 -- ) ;FUNCTION
+FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) ;FUNCTION
+
+48 constant INFO-BYTES      \ SYSTEM_INFO
+4 constant INFO-PAGE        \ its dwPageSize, u32
+64 constant STATUS-BYTES    \ MEMORYSTATUSEX, also its dwLength
+16 constant STATUS-AVAIL    \ its ullAvailPhys, u64
+
+: INFO-PAGE@ ( ^u8 NUM:alloc-byte-len -- n )
+   drop {: buf:^ :}
+   buf SYSTEM-INFO  buf INFO-PAGE + LE:U32@ ;
+
+: PAGE-SIZE-CALL ( -- n )
+   INFO-BYTES MEM:BYTES-ALLOC-LEN [: INFO-PAGE@ ;] MEM:WITH-BYTES ;
+
+: STATUS-AVAIL@ ( ^u8 NUM:alloc-byte-len -- n )
+   drop {: buf:^ :}
+   STATUS-BYTES buf LE:U32!
+   buf MEMORY-STATUS 0= if s" GlobalMemoryStatusEx failed" FAIL then
+   buf STATUS-AVAIL + LE:U64@ ;
+[then]
 
 \ True when text holds KEY$ at offset i, at the start of a line.
 : KEY-AT? ( str n -- bool ) {: s:str i:n :}
@@ -166,8 +192,15 @@ public
 : PAGE-SIZE ( -- n )
    PAGE-SIZE-CALL ;
 
+HB-TARGET-WINDOWS? [if]
+: AVAILABLE ( -- n )
+   STATUS-BYTES MEM:BYTES-ALLOC-LEN [: STATUS-AVAIL@ ;] MEM:WITH-BYTES ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
 : AVAILABLE ( -- n )
    MEMINFO-CAP MEM:BYTES-ALLOC-LEN [: READ-BYTES ;] MEM:WITH-BYTES ;
+[then]
 
 \ Appends a `from to` pair of offsets from the address, ascending, per run of
 \ touched host pages among the n bytes there, each clipped to [0, n).
