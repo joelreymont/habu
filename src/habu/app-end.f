@@ -6,16 +6,15 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/process-reaper.f [then
 package APP-END
 private
 
-\ Only a POSIX program spawns a reaper.
+\ PROCESS:REAPER-ENTRY, zero in a program that never starts a reaper.
+TYPED-VARIABLE REAPER [ -- ]
+CAST: XT>N ( [ -- ] -- n )
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
-: REAPER ( -- ) PROCESS:REAPER-ENTRY ;
-[then]
-HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
-: REAPER ( -- ) ;
+' PROCESS:REAPER-ENTRY REAPER !
 [then]
 
 : ENTRY ( -- )
-   REAPER
+   REAPER @ XT>N 0<> if REAPER @ execute then
    ['] MAIN catch {: rc:n :}
    rc 0= if exit then
    REJECTION:RELEASE

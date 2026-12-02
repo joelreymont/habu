@@ -4,10 +4,12 @@
 \ with the reaper's mark in a group it does not lead kills nothing. A test reads
 \ the reaper's pid as the group a REAPED child reports. The pool that dies is
 \ the fixture built stripped outside any tree, so its reaper is that program's.
+\ A stripped program that never starts a reaper links no REAPER-ENTRY.
 
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fd.f
+require src/lib/fs.f
 require src/lib/task.f
 require src/lib/engine-candidate.f
 require src/lib/test/assert.f
@@ -23,9 +25,14 @@ private
 5000 constant GONE-MS
 $1000 constant CAP
 $0A constant LF-BYTE
+$20000 constant MAP-CAP              \ an empty program's map, with room
 
 CAP BUFFER: OUT
 PATH-CAP BUFFER: IMAGE-BUF
+PATH-CAP BUFFER: SRC-BUF
+PATH-CAP BUFFER: OUT-BUF
+PATH-CAP BUFFER: MAP-BUF
+MAP-CAP BUFFER: MAP
 variable IMAGE-U
 variable OUT-LEN
 REPORTS TYPED-BUFFER PIDS n
@@ -97,19 +104,29 @@ variable ACC
 
 : IMAGE$ ( -- str ) IMAGE-BUF IMAGE-U @ >str ;
 
+\ The temporary directory's file name, its path held in dst.
+: AT ( str ^u8 -- str )
+   {: name:str dst:^ :}
+   dst  name dst GT-PATH  >str ;
+
+\ hb-build's rc, linking source stripped into out.
+: LINK ( str str -- n )
+   {: src:str out:str :}
+   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
+   s" --load" PROCESS:ARG
+   s" tools/hb-build.f" PROCESS:ARG
+   s" --" PROCESS:ARG
+   src PROCESS:ARG
+   s" -o" PROCESS:ARG
+   out PROCESS:ARG
+   PROCESS:SPAWN RC ;
+
 \ A stripped program starts at its own entry, with no engine or tree to run
 \ its reaper from, so the fixture is built as one, once for every pool.
 : BUILD ( -- )
    s" process-reaper" GT-START
    s" pool" IMAGE-BUF GT-PATH IMAGE-U !
-   ENGINE-CANDIDATE:PATH$ PROCESS:NEW
-   s" --load" PROCESS:ARG
-   s" tools/hb-build.f" PROCESS:ARG
-   s" --" PROCESS:ARG
-   s" src/lib/process-reaper-fixture.f" PROCESS:ARG
-   s" -o" PROCESS:ARG
-   IMAGE$ PROCESS:ARG
-   PROCESS:SPAWN RC
+   s" src/lib/process-reaper-fixture.f" IMAGE$ LINK
    s" hb-build links the fixture stripped" T-LABEL
    0 T= ;
 
@@ -201,13 +218,24 @@ variable ACC
    OUT OUT-LEN @ >str s" 85" T$=
    c RC 0 T= ;
 
+\ 6
+: TEST-NO-REAPER ( -- )
+   s" idle.f" SRC-BUF AT {: src:str :}
+   src s\" : MAIN ( -- ) ;\n" FS:WRITE-ALL
+   s" hb-build links the empty program stripped" T-LABEL
+   src  s" idle" OUT-BUF AT  LINK 0 T=
+   s" idle.map" MAP-BUF AT  MAP MAP-CAP FS:READ-ALL {: n:n :}
+   s" a program that starts no reaper links no REAPER-ENTRY" T-LABEL
+   MAP n >str s" REAPER-ENTRY" STR:CONTAINS? TFALSE ;
+
 : CASES ( -- )
    BUILD
    TEST-POOL-DEATH
    TEST-STOP
    TEST-STOP-KILLED
    TEST-POOL-DEATH-STOPPED
-   TEST-NO-LEADER ;
+   TEST-NO-LEADER
+   TEST-NO-REAPER ;
 
 public
 

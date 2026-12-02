@@ -14,13 +14,16 @@
 \ or a reached one did: a piece is reached once one of its extents or records
 \ is live, and an address a piece stored there is that piece's, as its object
 \ carries it. The entry cell is read whatever stored it: it is the program's
-\ root. A read xt cell roots the code it names and a read pointer cell makes
-\ its target's unit live. A data address in a live record's range makes its
-\ unit live; a placed emission's other code keeps none. An address where data
-\ ends lies in its extent, since no extent or piece starts where the data
-\ before it ends. An address in an interned body or its length cell keeps that
-\ body alone: a header body lies in the header, any other in the piece that
-\ first interned it, and every later piece spelling it shares it.
+\ root. APP-END's REAPER cell, which holds PROCESS:REAPER-ENTRY, is read only
+\ once PROCESS:REAPER-START is live and no other read is left: a program that
+\ links no REAPER-START never starts as a reaper. A read xt cell roots the code
+\ it names and a read pointer cell makes its target's unit live. A data address
+\ in a live record's range makes its unit live; a placed emission's other code
+\ keeps none. An address where data ends lies in its extent, since no extent or
+\ piece starts where the data before it ends. An address in an interned body or
+\ its length cell keeps that body alone: a header body lies in the header, any
+\ other in the piece that first interned it, and every later piece spelling it
+\ shares it.
 \
 \ THE IMAGE'S DATA. A stripped program's is the header as the build left it, its
 \ bodies the program does not keep zeroed; then the stored region, the segments
@@ -99,6 +102,8 @@ variable STORED-END                  \ the offset past its last laid byte
 variable EXT-I                       \ BY-EXT's next row to lay
 variable BODY-I                      \ STR-AT's next body to lay
 variable RUN-I                       \ the first SPACE-RUNS run a forward walk has not passed
+variable WEAK-ROW                    \ APP-END's REAPER cell's address row, -1 for none
+variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 for none
 
 : HEADER-UNIT ( -- n ) BUILT-EXTS-N @ ;
 : REST-UNIT ( -- n ) BUILT-EXTS-N @ 1 + ;
@@ -301,6 +306,7 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
 
 : ROW-LIVE? ( n n -- bool )
    {: i:n row:n :}
+   i WEAK-ROW @ = if false exit then
    i CELL-UNIT @ {: u:n :}
    u UNIT-LIVE? 0= if false exit then
    u HEADER-UNIT <> if true exit then
@@ -330,6 +336,49 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
    HSTORES-N @ 0 ?do
       i HSTORE-ROW @ row = if  HEADER-UNIT READ-UNIT  unloop exit  then
    loop ;
+
+
+\ The shadow record of package p's public word w, -1 for none.
+: PUBLIC-REC ( str str -- n )
+   {: p:str w:str :}
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
+   pkg XREF-FOUND? 0= if -1 exit then
+   w pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if -1 exit then
+   rec XREF-START REC-AT ;
+
+\ The address row of the first data address package p's private word w's
+\ code holds, -1 for none.
+: PRIVATE-ROW ( str str -- n )
+   {: p:str w:str :}
+   p XREF-PRIVATE-WL {: wid:n :}
+   wid 0= if -1 exit then
+   w wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if -1 exit then
+   rec XREF-START REC-AT {: r:n :}
+   r 0< if -1 exit then
+   r NSHADOW:ENTRY@ 0<> if -1 exit then
+   r NSHADOW:EMISSION@ EM-DATA {: a:n :}
+   a 0< if -1 exit then
+   a BASE @ - {: off:n :}
+   CELLS-N @ 0 ?do i CELL-OFF @ off = if i unloop exit then loop
+   -1 ;
+
+: WEAK-FIND ( -- )
+   s" PROCESS" s" REAPER-START" PUBLIC-REC {: g:n :}
+   g WEAK-GUARD !
+   g 0< if -1 else s" APP-END" s" REAPER" PRIVATE-ROW then WEAK-ROW ! ;
+
+\ The REAPER cell read, true, once its unit and REAPER-START are live.
+: WEAK-WORK ( -- bool )
+   WEAK-ROW @ {: k:n :}
+   WEAK-GUARD @ {: g:n :}
+   k 0< if false exit then
+   k CELL-READ @ 0<> if false exit then
+   k CELL-UNIT @ UNIT-LIVE? 0= if false exit then
+   g LIVE @ 0= if false exit then
+   1 k CELL-READ !
+   CELL-ROWS drop k cells + @ READ-ROW  true ;
 
 
 \ Each data address emission e holds at an offset in [from, to), handed to visit.
@@ -529,10 +578,10 @@ variable RUN-I                       \ the first SPACE-RUNS run a forward walk h
 \ The units the program reaches from the header. Reads only add to what
 \ is live, so their order changes only which rejection the link reports.
 : REACH-DATA ( -- )
-   UNITS  STRINGS
+   UNITS  STRINGS  WEAK-FIND
    0 UNIT-I !  0 PIECE-I !  0 REC-I !
    HEADER-UNIT REACH-UNIT
-   begin WORK 0= until
+   begin WORK if false else WEAK-WORK 0= then until
    ENGINE? @ 0= if LAY-DATA then ;
 
 
