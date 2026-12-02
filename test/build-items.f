@@ -31,7 +31,8 @@
 \ src/lib/c2-memory.f builds cold and warm to the same image and copies a byte
 \ into owned bytes, and one whose definition ticks a C2-MEM scoped entry is
 \ rejected. A program keeping more address rows than the band holds builds
-\ cold and warm to the same image and runs a quotation the build stored.
+\ cold and warm to the same image and runs a quotation the build stored. A build
+\ whose out root lies under a file stops with status 74 and the root's record.
 
 require src/lib/test/assert.f
 require src/lib/test/eval.f
@@ -739,7 +740,18 @@ PATH-CAP BUFFER: PATH
    CMD:ERR$ s" scoped-tick.f:7:" STR:CONTAINS? TTRUE
    rc 70 T= ;
 
-: CHECKS ( -- ) [: STORED C2-BYTES CAP-GROWN TICK ;] CMD:WITH-COMMAND ;
+\ An out root under a file fails the build up front with the root's record.
+: OUT-UNDER-FILE ( CMD:command -- CMD:command )
+   s" file" IN$ s" " FS:WRITE-ALL
+   s" test/fixtures/top-row-eval.f" s" file/out" s" out-app" BUILD
+   74 SHOW {: rc:n :}
+   CMD:ERR$ s" cannot make the out root" STR:CONTAINS? TTRUE
+   CMD:ERR$ s" = help: point HABU_OUT at a directory hb can create, or unset it"
+   STR:CONTAINS? TTRUE
+   rc 74 T= ;
+
+: CHECKS ( -- )
+   [: STORED C2-BYTES CAP-GROWN TICK OUT-UNDER-FILE ;] CMD:WITH-COMMAND ;
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
 
 public

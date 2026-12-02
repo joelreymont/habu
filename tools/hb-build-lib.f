@@ -225,13 +225,10 @@ variable HBB-ELAPSED-NS
 : HBB-TMP-PROBE ( -- )
    s" hb-build-native" FS:MKTEMP-DIR FS:REMOVE-DIR ;
 
-\ The out root is made before a build starts, so a root that cannot be made
-\ fails the build up front as a path error rather than midway as a file error.
+\ The out root is made before the build starts, so one that cannot be made
+\ fails the build before any part compiles.
 : HBB-PREPARE-OUT ( -- )
-   [: BUILD-OUT:BASE$ drop ;] catch {: rc:n :}
-   rc 0= if exit then
-   rc E-FS-IO = rc E-FS-CAPACITY = or if E-BUILD-PATH throw then
-   rc throw ;
+   BUILD-OUT:BASE$ drop ;
 
 : HBB-CLEANUP ( -- )
    FS:CLEANUP-RUN ;
@@ -373,9 +370,12 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    mono-ns HBB-START-NS @ - HBB-ELAPSED-NS !
    HBB-REPORT-JSON @ HBB-SIZE-REPORT @ or 0<> if HBB-REPORT else HBB-SUCCESS then ;
 
+\ Run first after the catch: text mode follows the line with the record the
+\ throw carries.
 : HBB-PATH-ERROR ( -- )
-   HBB-JSON @ if HB-BUILD:PATH-ERROR$ else HB-BUILD:PATH-ERROR-TEXT$ then HBB-WERR
-   HBB-WERR-LF ;
+   HBB-JSON @ if HB-BUILD:PATH-ERROR$ HBB-WERR HBB-WERR-LF exit then
+   HB-BUILD:PATH-ERROR-TEXT$ HBB-WERR HBB-WERR-LF
+   E-BUILD-PATH ERROR:UNCAUGHT ;
 
 : HBB-BUILD-BEGIN ( -- )
    mono-ns HBB-START-NS !
@@ -449,8 +449,8 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    ['] HBB-PREPARE-OUT catch {: rc:n :}
    rc 0= if exit then
    rc E-BUILD-PATH = if
-      HBB-CLEANUP
       HBB-PATH-ERROR
+      HBB-CLEANUP
       EXIT-STATUS:IOERR HBB-EXIT
    then
    rc throw ;
