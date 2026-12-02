@@ -15,6 +15,7 @@ require src/lib/string-option.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
@@ -312,7 +313,7 @@ SCRATCH-VARIABLE CODESIGN-MAGIC-FD
    ;MATCH ;
 
 : CODESIGN-MAGIC-CLOSE ( -- )
-   CODESIGN-MAGIC-FD @ close ;
+   CODESIGN-MAGIC-FD @ OS-FILE:CLOSE ;
 
 : CODESIGN-ELF? ( str -- bool ) {: s:str :}
    s STR:LEN 0 <= if false exit then

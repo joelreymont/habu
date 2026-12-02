@@ -727,12 +727,14 @@ private
 \ dlopen can run constructors that call C through this task's scratch.
 : RESOLVE-ROW ( n -- ) FN-LOOKUP drop ;
 
+HB-TARGET-WINDOWS? 0= [if]
 \ The two integer result registers, in address order.
 : CALL-STRUCT ( n -- n n ) {: idx:n :}
    idx FN-LOOKUP {: fn:n :}
    FFI-BUF FFI-FBUF FFI-STACK-BUF idx FN-SPILL@ idx FN-RELOC@ fn ffi-call-struct ;
 
 : CALL-STRUCT-PTR ( n -- ^u8 ) CALL-STRUCT drop CELL>PTR ;
+[then]
 
 : REG-STORE ( n str -- ) {: v:n dst:str :}
    dst STR:LEN 0 ?do v i 8 * rshift $FF and dst STR:DATA i + c! loop ;
@@ -1840,6 +1842,7 @@ private
    ARG-N @ 1- base + EFFECT:LOCAL@
    SYSV? if 0 else 8 then literal postpone POINTER! ;
 
+HB-TARGET-WINDOWS? 0= [if]
 : STRUCT-BODY ( n -- ) {: slot:n :}
    LOCALS {: base:n :}
    slot literal postpone RESOLVE-ROW
@@ -1854,6 +1857,7 @@ private
    then
    postpone CALL-STRUCT postpone drop
    RESULT-TAIL ;
+[then]
 
 \ An effect node ends with the load that made it, so the effect is built here
 \ from the recorded texts, never kept from the FUNCTION: line.
@@ -1883,12 +1887,9 @@ private
 : SPLIT-STRS ( -- )
    ARG-N @ 0 ?do ARG-N @ i 1+ - SPLIT-ARG loop ;
 
-\ A struct call reads its spill count and relocation mask from its row; a
-\ staged call has stk, its spilled stack cells, compiled in.
-: BODY ( n n n -- )
+\ A staged call has stk, its spilled stack cells, compiled in.
+: SCALAR-BODY ( n n n -- )
    {: stk:n kind:n slot:n :}
-   SPLIT-STRS
-   kind C-STRUCT = if slot STRUCT-BODY postpone ; exit then
    kind C-REG = if
       slot REG-BODY  RESULT-TAIL  postpone ; exit
    then
@@ -1898,6 +1899,20 @@ private
    kind CALL-WORD
    RESULT-TAIL
    postpone ; ;
+
+HB-TARGET-WINDOWS? 0= [if]
+\ A struct call reads its spill count and relocation mask from its row.
+: BODY ( n n n -- )
+   {: stk:n kind:n slot:n :}
+   SPLIT-STRS
+   kind C-STRUCT = if slot STRUCT-BODY postpone ; exit then
+   stk kind slot SCALAR-BODY ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ No Windows call is a struct call: a record result is rejected.
+: BODY ( n n n -- ) SPLIT-STRS SCALAR-BODY ;
+[then]
 
 \ An FFI word binds the target's OS, so a cross-build never runs it on its host.
 : EMIT ( n n -- )

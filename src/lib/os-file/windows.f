@@ -1270,16 +1270,18 @@ private
    attrs BASIC BASIC-ATTRS + LE:U32!
    h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS ;
 
-public
 \ Only the owner-write bit counts, as READONLY; an unchanged file is not
 \ written. A READONLY file still grants FILE_WRITE_ATTRIBUTES.
-: FCHMOD ( n n -- n ) swap HANDLE-OF swap {: h mode :}
+: HANDLE-MODE ( n n -- n n ) {: h mode :}
    h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES FILE-INFO-EX
-   0= if FAILED LIBC exit then
+   0= if FAILED exit then
    BASIC BASIC-ATTRS + LE:U32@ {: attrs :}
    attrs mode MODE-ATTRIBUTES {: want :}
-   want attrs = if 0 exit then
-   h want ATTRS! LIBC ;
+   want attrs = if 0 0 exit then
+   h want ATTRS! ;
+
+public
+: FCHMOD ( n n -- n ) swap HANDLE-OF swap HANDLE-MODE LIBC ;
 
 private
 $10000 constant DELETE-ACCESS
@@ -1575,10 +1577,14 @@ public
    e 0<> if -1 e LIBC exit then
    WIDE-B WIDE-A 0 HARD-LINK 0<> OUTCOME LIBC ;
 
-\ The rows: Windows has neither, so a program that calls one is rejected
-\ when it is linked.
-: CHMOD ( ^u8 n -- n ) chmod ;
-: SYMLINK ( ^u8 ^u8 -- n ) symlink ;
+\ FCHMOD's rule on the file the path names, its links followed.
+: CHMOD ( ^u8 n -- n ) {: path:^ mode :}
+   path WIDE-A >WIDE {: bad :}
+   bad 0<> if -1 bad ROW exit then
+   0 ATTR-HANDLE {: h :}
+   h INVALID-HANDLE = if FAILED ROW exit then
+   h mode HANDLE-MODE
+   h CLOSE-HANDLE drop  ROW ;
 
 private
 \ The final path of the file path names, links followed, as UTF-16 in WIDE-A:

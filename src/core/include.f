@@ -1733,6 +1733,7 @@ private
 
 : RESOLVED-U ( n -- n ) DENIED-PATH swap >str CANON-PREFIX ;
 
+HB-TARGET-WINDOWS? 0= [if]
 : SLASHES-END ( n n -- n ) {: w:n i:n :}
    i begin dup w < while
       dup DENIED-PATH + c@ 47 = 0= if exit then
@@ -1761,6 +1762,13 @@ private
       head r > if 47 DENIED-PATH r + c! then
    then
    WORK-BUF DENIED-PATH head + total head - BYTE-COPY  total ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ The Windows kernel has no readlink: the walk ends at the prefix the canon
+\ resolves.
+: LINK-NEXT ( n n -- n ) 2drop 0 ;
+[then]
 
 \ The walk of the w-byte DENIED-PATH after links links: the longest prefix the
 \ canon resolves either denies search or is followed by the link to replace.

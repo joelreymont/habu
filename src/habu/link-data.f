@@ -746,8 +746,8 @@ variable COPY-RUN-AT
    {: path:str image:RTARGET:image :}
    ENGINE? @ if 0 PLACE-FACTS then
    image ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
-   path [: dup ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
-      image EMIT-IMAGE  FS:CHMOD-X ;] FS:REPLACE-CACHED
+   path [: ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
+      image EMIT-IMAGE ;] FS:REPLACE-CACHED
    REGIONS  path CODE-END @ WRITE-MAP ;
 
 public

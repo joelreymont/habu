@@ -26,6 +26,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 require src/lib/build-out.f
 require src/lib/le.f
 require src/lib/heap.f
@@ -119,7 +120,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    {: ps:str s:str v:^ :}
    ps FS:OPEN-SIZED {: file:fd size:n found:bool :}
    found 0= if false exit then
-   size s STR:LEN <> if file FD>N close false exit then
+   size s STR:LEN <> if file FD>N OS-FILE:CLOSE false exit then
    file v size FS:READ-SIZED
    v VEC:BYTES s STR:= ;
 
@@ -575,7 +576,7 @@ SUM-U 32 + constant HEAD-U
    RECORD-VEC 0 VEC:RESIZE
    INPUTS-PATH INPUTS-U @ >str FS:OPEN-SIZED {: file:fd n:n found:bool :}
    found 0= if false exit then
-   n HEAD-U <  n INPUTS-CAP > or if file FD>N close false exit then
+   n HEAD-U <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
    file RECORD-VEC n FS:READ-SIZED
    true ;
 
