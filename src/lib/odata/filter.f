@@ -305,7 +305,8 @@ STRUCTURE scopes
    s SCOPE-TEXT  s s ENTRIES BOUNDARY  VEC:RESIZE
    i 1+ ;
 
-\ The token at i that is no name: punctuation, a string, a number or `$it`.
+\ The token at i that is no name: punctuation, a string, a number, `$it` or
+\ the negation `-`.
 : OTHER ( str n scopes [ str -- ] -- n ) {: t:str i:n s:scopes q :}
    t i BYTE-AT {: c:n :}
    c [char] ' = if t i STRING-END exit then
@@ -317,6 +318,7 @@ STRUCTURE scopes
    then
    t i NUMBER? if t i NUMBER-END exit then
    t i MINUS-INF? if i 4 + exit then
+   c [char] - = if i 1+ exit then
    t i UNTAKEN ;
 
 : LEX-STEP ( str n scopes [ str -- ] -- n ) {: t:str i:n s:scopes q :}

@@ -829,7 +829,9 @@ variable VALUE-LEN
    v s" contains(Name,'and Plant eq') or Price gt 5" s" Name;Price;" GIVES
    v s" Date ge datetime'2026-12-01T00:00:00'" s" Date;" GIVES
    v s" to_Item/Material eq 'A''B'" s" to_Item/Material;" GIVES
-   v s" not (IsDeleted eq true)" s" IsDeleted;" GIVES ;
+   v s" not (IsDeleted eq true)" s" IsDeleted;" GIVES
+   v s" -Capacity gt 0" s" Capacity;" GIVES
+   v s" -(Capacity) gt 0" s" Capacity;" GIVES ;
 
 : LAMBDA-FILTERS ( ^VEC:vector<u8> -- ) {: v:^ :}
    v s" Items/any(d:d/Qty gt 5 and d/to_P/any(p:p/Id eq 1))"
