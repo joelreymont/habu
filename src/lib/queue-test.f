@@ -106,51 +106,48 @@ TYPED-VARIABLE Q-PROPERTY-RUN PROP:config
    Q-MODEL-LEN @ 1- Q-MODEL-LEN !
    Q-MODEL-LEN @ 0 ?do i 1+ Q-MODEL @  i Q-MODEL ! loop ;
 
-: Q-STEP-PUSH ( QUEUE:queue n bool -- bool )
+: Q-STEP-PUSH ( QUEUE:queue n bool -- )
    {: q:QUEUE:queue cap:n block:bool :}
    Q-VALUE-BOUND PROP:RND% {: v:n :}
    Q-MODEL-LEN @ cap < {: fits:bool :}
    block fits and if
       s" push " v PROP:NOTE-N
-      v q QUEUE:PUSH  v Q-MODEL-PUSH  true exit
+      v q QUEUE:PUSH  v Q-MODEL-PUSH  exit
    then
    s" try-push " v PROP:NOTE-N
    v q QUEUE:TRY-PUSH {: took:bool :}
-   fits 0= if took 0= exit then
-   took if v Q-MODEL-PUSH then took ;
+   took fits 0= and if s" try-push took past the cap" PROP:FAIL then
+   fits took 0= and if s" try-push took nothing with room" PROP:FAIL then
+   took if v Q-MODEL-PUSH then ;
 
-: Q-POPPED? ( n bool -- bool ) {: v:n took:bool :}
-   took 0= if s" got none; " PROP:NOTE then
-   took if s" got " v PROP:NOTE-N then
-   Q-MODEL-LEN @ 0= if took 0=  v 0=  and exit then
-   took if v Q-MODEL-POP = else false then ;
+: Q-POPPED ( n bool -- ) {: v:n took:bool :}
+   Q-MODEL-LEN @ 0= if
+      took if s" took from an empty queue" PROP:FAIL then
+      v 0 s" value with none taken" PROP:AGREE exit
+   then
+   took 0= if s" took nothing from a filled queue" PROP:FAIL then
+   v Q-MODEL-POP s" value popped" PROP:AGREE ;
 
-: Q-STEP-POP ( QUEUE:queue bool -- bool )
+: Q-STEP-POP ( QUEUE:queue bool -- )
    {: q:QUEUE:queue block:bool :}
    block  Q-MODEL-LEN @ 0 >  and if
-      s" pop; " PROP:NOTE  q QUEUE:POP true Q-POPPED? exit
+      s" pop; " PROP:NOTE  q QUEUE:POP true Q-POPPED exit
    then
-   s" try-pop; " PROP:NOTE  q QUEUE:TRY-POP Q-POPPED? ;
+   s" try-pop; " PROP:NOTE  q QUEUE:TRY-POP Q-POPPED ;
 
-: Q-COUNTED? ( QUEUE:queue -- bool )
-   QUEUE:COUNT {: got:n :}
-   got Q-MODEL-LEN @ = if true exit then
-   s" count " got PROP:NOTE-N  false ;
-
-: Q-STEP-OK? ( QUEUE:queue n -- bool )
+: Q-STEP ( QUEUE:queue n -- )
    {: q:QUEUE:queue cap:n :}
    4 PROP:RND% {: kind:n :}
    kind 2 >= {: block:bool :}
    kind 1 and 0= if q block Q-STEP-POP
    else q cap block Q-STEP-PUSH then
-   q Q-COUNTED? and ;
+   q QUEUE:COUNT Q-MODEL-LEN @ s" count" PROP:AGREE ;
 
-: Q-STEPS-OK? ( QUEUE:queue n -- bool )
+: Q-STEPS ( QUEUE:queue n -- )
    {: q:QUEUE:queue cap:n :}
    0 begin dup Q-STEPS-MOST <  32 PROP:RND% 0<>  and while
-      q cap Q-STEP-OK? 0= if drop false exit then
-      1+
-   repeat drop true ;
+      q cap Q-STEP  1+
+   repeat drop ;
 
 : Q-MODEL-OK? ( -- bool )
    Q-CAP-MOST PROP:RND% {: at:n :}
@@ -158,7 +155,7 @@ TYPED-VARIABLE Q-PROPERTY-RUN PROP:config
    s" cap " at 1+ PROP:NOTE-N
    0 Q-MODEL-LEN !
    q QUEUE:INIT
-   [: q at 1+ Q-STEPS-OK? ;] [: q QUEUE:DESTROY ;] finally ;
+   [: q at 1+ Q-STEPS ;] [: q QUEUE:DESTROY ;] finally  true ;
 
 : QUEUE-TEST-MODEL ( -- )
    Q-CAPS-FILL

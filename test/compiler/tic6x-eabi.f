@@ -292,6 +292,10 @@ variable NORMAL-SHIFT
    s" x=$" PROP:NOTE x digits FMT:HEX-WIDTH$ PROP:NOTE
    s"  y=$" PROP:NOTE y digits FMT:HEX-WIDTH$ PROP:NOTE ;
 
+: KEPT-REGISTERS ( -- )
+   UNTOUCHED? if exit then
+   s" the helper changed a register it must keep" PROP:FAIL ;
+
 4000 constant FLOAT-CASES-N
 TYPED-VARIABLE FLOAT-RUN PROP:config
 
@@ -299,7 +303,8 @@ TYPED-VARIABLE FLOAT-RUN PROP:config
    255 23 OPERANDS {: x:n y:n :}
    x y 8 NOTE-OPERANDS
    x y CALL-HELPER
-   4 A@ x y DIVF-ORACLE = UNTOUCHED? and ;
+   4 A@ x y DIVF-ORACLE s" quotient" PROP:AGREE
+   KEPT-REGISTERS true ;
 
 : FLOAT-CASES ( -- )
    FLOAT-CASES-N FLOAT-RUN PROP-CONFIG:COUNT !
@@ -335,7 +340,8 @@ TYPED-VARIABLE FLOAT-RUN PROP:config
    2047 52 OPERANDS {: x:n y:n :}
    x y 16 NOTE-OPERANDS
    x y CALL-DIVD
-   5 A@ 32 lshift 4 A@ or x y DIVD-ORACLE = UNTOUCHED? and ;
+   5 A@ 32 lshift 4 A@ or x y DIVD-ORACLE s" quotient" PROP:AGREE
+   KEPT-REGISTERS true ;
 
 : DOUBLE-CASES ( -- )
    FLOAT-CASES-N FLOAT-RUN PROP-CONFIG:COUNT !

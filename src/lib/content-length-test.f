@@ -482,43 +482,37 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    c SP-BYTE < c 126 > or if s" ." PROP:NOTE exit then
    c NOTE-CELL c!  NOTE-CELL 1 >str PROP:NOTE ;
 
-: MISMATCH ( n n -- bool )
-   {: want:n got:n :}
+: NOTE-CASE ( -- )
    s" maximum " PROP:NOTE  MOST @ NOTE-N  s"  buffer " PROP:NOTE  BUF-U @ NOTE-N
-   s"  stream " PROP:NOTE  STREAM-U @ 0 ?do i BYTE@ NOTE-BYTE loop
-   s"  model " PROP:NOTE  want NOTE-N  s"  reader " PROP:NOTE  got NOTE-N
-   false ;
+   s"  stream " PROP:NOTE  STREAM-U @ 0 ?do i BYTE@ NOTE-BYTE loop ;
 
-: REJECTED ( -- bool )
-   READER-NEXT {: got:n :}
-   got -5 = if true exit then
-   -5 got MISMATCH ;
+: REJECTED ( -- )
+   READER-NEXT -5 s" read after a rejection" PROP:AGREE ;
 
-: BODY-SAME? ( n -- bool )
+: BODY-SAME ( n -- )
    {: u:n :}
-   WHOLE $ STR:DATA u >str  STREAM MODEL-AT @ u - + u >str  STR:= ;
+   WHOLE $ STR:DATA u >str  STREAM MODEL-AT @ u - + u >str
+   s" body" PROP:AGREE$ ;
 
-: AGREE? ( -- bool )
+\ Reads with the reader and the model until the stream ends or is rejected.
+: FOLLOW ( -- )
    begin
       MODEL-NEXT {: want:n :}
-      READER-NEXT {: got:n :}
-      want got <> if want got MISMATCH exit then
-      want -1 = if true exit then
+      READER-NEXT want s" next length" PROP:AGREE
+      want -1 = if exit then
       want 0 < if REJECTED exit then
       want MODEL-BODY {: whole:bool :}
       READER-BODY {: read:n :}
-      whole 0= if read -3 = if REJECTED else -3 read MISMATCH then exit then
-      read 0<> if 0 read MISMATCH exit then
-      want BODY-SAME? 0= if want -6 MISMATCH exit then
+      whole 0= if read -3 s" short body" PROP:AGREE  REJECTED exit then
+      read 0 s" body read" PROP:AGREE
+      want BODY-SAME
    again ;
 
 : FRAMING-OK? ( -- bool )
-   DRAW-CASE
+   DRAW-CASE  NOTE-CASE
    STREAM STREAM-U @ >str  INBUF BUF-U @ TAKE  MOST @ FEED-WITH
    0 MODEL-AT !
-   AGREE? {: ok:bool :}
-   DONE
-   ok ;
+   [: FOLLOW ;] [: DONE ;] finally  true ;
 
 \ Every boundary, truncation, malformation and form the generator draws.
 : TEST-FRAMING ( -- )

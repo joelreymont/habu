@@ -128,10 +128,12 @@ TYPED-VARIABLE DB-RUN PROP:config
 : DB-RELEASE ( -- )
    s" release; " PROP:NOTE  DB-EMPTY ;
 
-: DB-SAME? ( -- bool )
-   true DB-COUNT @ 0 ?do
-      i CELLROW @  i DB-MODEL @  <> if drop false leave then
-   loop ;
+\ Cell i holds the model's value.
+: DB-CELL ( n -- )
+   {: i:n :}
+   i CELLROW @  i DB-MODEL @ {: got:n want:n :}
+   got want = if exit then
+   s" cell " i PROP:NOTE-N  got want s" value" PROP:AGREE ;
 
 : DB-OK? ( -- bool )
    DB-EMPTY
@@ -144,7 +146,7 @@ TYPED-VARIABLE DB-RUN PROP:config
       else
          DB-RELEASE
       then then
-      DB-SAME? 0= if false exit then
+      DB-COUNT @ 0 ?do i DB-CELL loop
    repeat true ;
 
 : DB-PROPERTY ( -- )

@@ -91,50 +91,63 @@ variable HMR-AT
    PROP:RND a home pair HMR-NEAR {: x:n :}
    pair if a x else x 0 then ;
 
+: HMR-SAY-KEY ( n n bool -- )
+   {: a:n b:n pair:bool :}
+   s" key " a PROP:NOTE-N  pair if s" and " b PROP:NOTE-N then ;
+
+: HMR-EMPTY ( n -- )
+   {: s:n :}
+   s HMR-IN? 0= if
+      s" PROBE answered a slot outside the table" PROP:FAIL
+   then
+   HMR-U s cells + @ 0<> if s" PROBE answered a filled slot" PROP:FAIL then ;
+
 \ An absent key answers an empty slot, which it then fills.
-: HMR-ADD ( n n bool -- bool )
+: HMR-ADD ( n n bool -- )
    {: a:n b:n pair:bool :}
    a b pair HMR-PROBE {: s:n :}
-   s HMR-IN? 0= if false exit then
-   HMR-U s cells + @ 0<> if false exit then
+   s HMR-EMPTY
    a HMR-K s cells + !  b HMR-KB s cells + !  -1 HMR-U s cells + !
    HMR-N @ cells {: m:n :}
    a HMR-MA m + !  b HMR-MB m + !  s HMR-MS m + !
-   HMR-N @ 1+ HMR-N !  true ;
+   HMR-N @ 1+ HMR-N ! ;
 
-: HMR-STEP ( bool -- bool )
+: HMR-STEP ( bool -- )
    {: pair:bool :}
    pair HMR-DRAW {: a:n b:n :}
-   a b HMR-HAS? if true exit then
-   s" key " a PROP:NOTE-N  pair if s" and " b PROP:NOTE-N then
+   a b HMR-HAS? if exit then
+   a b pair HMR-SAY-KEY
    a b pair HMR-ADD ;
 
-: HMR-FILL ( bool -- bool )
+: HMR-FILL ( bool -- )
    {: pair:bool :}
    begin HMR-N @ HMR-CAP @ <  32 PROP:RND% 0<>  and while
-      pair HMR-STEP 0= if false exit then
-   repeat true ;
+      pair HMR-STEP
+   repeat ;
 
-\ Each inserted key probes to the slot it landed in.
-: HMR-KEPT? ( bool -- bool )
-   {: pair:bool :}
-   HMR-N @ 0 ?do
-      HMR-MA i cells + @  HMR-MB i cells + @  pair HMR-PROBE
-      HMR-MS i cells + @ <> if false unloop exit then
-   loop true ;
+\ The i-th inserted key probes to the slot it landed in.
+: HMR-KEPT ( n bool -- )
+   {: i:n pair:bool :}
+   HMR-MA i cells + @ {: a:n :}
+   HMR-MB i cells + @ {: b:n :}
+   a b pair HMR-PROBE  HMR-MS i cells + @ {: got:n want:n :}
+   got want = if exit then
+   s" lost " PROP:NOTE  a b pair HMR-SAY-KEY
+   got want s" PROBE slot" PROP:AGREE ;
 
 : HMR-FREE ( n -- n ) begin dup 0 HMR-HAS? while 1+ repeat ;
 
 \ One more absent key answers an empty slot, or E-HM-FULL in a full table.
-: HMR-ABSENT? ( bool -- bool )
+: HMR-ABSENT ( bool -- )
    {: pair:bool :}
    PROP:RND HMR-FREE {: x:n :}
    s" absent " x PROP:NOTE-N
    [: x 0 pair HMR-PROBE HMR-AT ! ;] catch {: code:n :}
-   HMR-N @ HMR-CAP @ = if code E-HM-FULL = exit then
-   code 0<> if false exit then
-   HMR-AT @ HMR-IN? 0= if false exit then
-   HMR-U HMR-AT @ cells + @ 0= ;
+   HMR-N @ HMR-CAP @ = if
+      code E-HM-FULL s" PROBE in a full table threw" PROP:AGREE exit
+   then
+   code 0<> if code throw then
+   HMR-AT @ HMR-EMPTY ;
 
 : HMR-OK? ( bool -- bool )
    {: pair:bool :}
@@ -142,8 +155,9 @@ variable HMR-AT
    s" k " k PROP:NOTE-N
    1 k lshift HMR-CAP !
    HMR-U HMR-CAP @ HM:CLEAR  0 HMR-N !
-   pair HMR-FILL 0= if false exit then
-   pair HMR-KEPT?  pair HMR-ABSENT?  and ;
+   pair HMR-FILL
+   HMR-N @ 0 ?do i pair HMR-KEPT loop
+   pair HMR-ABSENT  true ;
 
 : HMR-PROPERTIES ( -- )
    HMR-CASES HMR-RUN PROP-CONFIG:COUNT !

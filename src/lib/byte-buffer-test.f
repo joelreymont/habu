@@ -227,8 +227,6 @@ PTR-VARIABLE BUFT-POOL-P
 PTR-VARIABLE BUFT-MODEL-P
 variable BUFT-M-LEN
 variable BUFT-M-CAP
-\ The last GROW answered a span as long as it was asked.
-TYPED-VARIABLE BUFT-GROW-OK bool
 TYPED-VARIABLE BUFT-PROP-RUN PROP:config
 
 : BUFT-POOL ( -- ^u8 ) BUFT-POOL-P @ ;
@@ -290,7 +288,7 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    u BUFT-POOL-AT {: src:^ :}
    s" grow " u PROP:NOTE-N
    BUFT-PROP-BUF u BUF:N>BLEN BUF:GROW {: s :}
-   s SPAN:LEN u = BUFT-GROW-OK !
+   s SPAN:LEN u s" GROW span length" PROP:AGREE
    src u >str s SPAN:COPY
    src u BUFT-M-APPEND ;
 
@@ -365,18 +363,16 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    op 10 = if BUFT-DO-CUT exit then
    BUFT-DO-RESET ;
 
-: BUFT-SAME? ( -- bool )
-   BUFT-PROP-BUF BUFT-TLEN BUFT-M-LEN @ =
-   BUFT-PROP-BUF BUFT-TCAP BUFT-M-CAP @ = and
-   BUFT-GROW-OK @ and  dup 0= if exit then drop
+: BUFT-SAME ( -- )
+   BUFT-PROP-BUF BUFT-TLEN BUFT-M-LEN @ s" length" PROP:AGREE
+   BUFT-PROP-BUF BUFT-TCAP BUFT-M-CAP @ s" capacity" PROP:AGREE
    BUFT-PROP-BUF BUF:SPAN$ BUFT-BL>RAW >str
-   BUFT-MODEL BUFT-M-LEN @ >str  STR:= ;
+   BUFT-MODEL BUFT-M-LEN @ >str  s" bytes" PROP:AGREE$ ;
 
 \ A case opens on a header with no block, or one INIT gave a
 \ drawn capacity.
 : BUFT-START ( -- )
    BUFT-PROP-BUF BUF:DISPOSE  0 BUFT-M-LEN !  0 BUFT-M-CAP !
-   true BUFT-GROW-OK !
    2 PROP:RND% 0= if exit then
    BUFT-MOST BUFT-SIZE 1 max {: cap:n :}
    s" init " cap PROP:NOTE-N
@@ -386,7 +382,7 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
 : BUFT-MODEL-OK? ( -- bool )
    BUFT-START
    begin 24 PROP:RND% 0<> while
-      BUFT-OP  BUFT-SAME? 0= if false exit then
+      BUFT-OP  BUFT-SAME
    repeat true ;
 
 : BUFT-RELEASE ( ^u8 -- )
