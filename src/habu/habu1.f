@@ -3441,15 +3441,6 @@ package ENGINE-EMIT
    12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  12 9 12 ADD,   \ x12 = the record through the alias
    10 12 16 LDR,  10 10 DNAME-WIDE ORRI,  10 12 16 STR, ;
 
-\ rep-mark ( n -- ): set DNAME-REP on dictionary record n, the CAST: record the
-\ checker certified as a representation cast. It checks no index and is
-\ monotonic: no clear prim exists.
-: BREPMARK ( -- )
-   A G-POP
-   C DREC MOVZ,  A A C MUL,  A DBASE A ADD,   \ x9 = &record[n]
-   12 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  12 A 12 ADD,   \ x12 = the record through the alias
-   C 12 16 LDR,  C C DNAME-REP ORRI,  C 12 16 STR, ;
-
 \ record-facts! ( n n -- ) offset, index: stores the facts offset in bytes 32-39
 \ of a record. Its callers run on the main thread and pass an index from the
 \ seal floor to NDICT.
@@ -3969,7 +3960,6 @@ package ENGINE-EMIT
    s" record-facts!" ['] BRECFACTS FPRIM
    s" sha256-blocks" ['] BSHA256BLOCKS FPRIM
    s" page-bytes" ['] BPAGEBYTES FPRIM-L
-   s" rep-mark" ['] BREPMARK FPRIM
    s" policy-admit" ['] BPOLICYADMIT FPRIM
    s" policy-seal" ['] BPOLICYSEAL FPRIM
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L

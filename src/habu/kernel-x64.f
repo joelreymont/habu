@@ -2253,14 +2253,6 @@ variable SEAL-TRAP-CELL
    done X64CODE:LBL,
    RSP 16 >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
-\ rep-mark ( n -- ): or DNAME-REP into record n's flags through its alias; n is
-\ not bounds-checked.
-: REP-MARK, ( -- )
-   RCX POP,  RCX RECORD-AT,
-   R8 WRITE-ALIAS,
-   RAX DNAME-REP IMM64,
-   RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR ;
-
 \ Copy rcx bytes from rsi to rdi, stepping both past them. Clobbers rax.
 : COPY-BYTES, ( -- )
    X64CODE:LBL X64CODE:LBL {: next:label done:label :}
@@ -2354,7 +2346,6 @@ public
    s" patch32" [: PATCH32, ;] PRIM
    s" code-publish" [: PUBLISH, ;] PRIM
    s" xref-retarget" [: RETARGET, ;] PRIM
-   s" rep-mark" [: REP-MARK, ;] PRIM
    s" does-record" [: DOES-RECORD, ;] PRIM ;
 
 private

@@ -102,11 +102,6 @@ CREATED-BODY-ABI:DNAME-ALLOC constant DNAME-ALLOC
 $0001000000000000 constant DNAME-CELL
 \ DNAME-COPY (bit 49): a copy word, whose encoded steps follow its code.
 $0002000000000000 constant DNAME-COPY
-\ DNAME-REP (bit 46) marks a CAST: record (kind 3 above) whose certified
-\ output mints no pointer and no quotation: a representation cast, a scalar
-\ retype the native compiler lowers as the identity it is. Scoped view casts and
-\ LINEAR: records never carry it.
-$0000400000000000 constant DNAME-REP
 \ DNAME-SEALED (bit 45): set on a package's namespace record by seal-package,
 \ and on every engine package by its build before program source.
 $0000200000000000 constant DNAME-SEALED

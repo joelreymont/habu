@@ -2319,9 +2319,6 @@ package CHECKER-IDENTITY
       1 +
    REPEAT drop ;
 
-\ An unscoped cast that mints nothing is a representation cast: its pending
-\ record takes DNAME-REP, and the compiler lowers it as identity.
-: MARK-REP ( n -- ) rep-mark ;
 public
 \ Reject first, register second: a rejection throws before the engine counts the
 \ record, so it leaves no name.
@@ -2346,12 +2343,9 @@ public
          E-CAST-MINT CAST-ERROR:RAISE
       THEN
       ss ns CHECKER-USIG-CERT-ROWS
-      mint 0= CK-LIVE-PEND? and IF ndict@ MARK-REP THEN
    THEN
    CHECKER-REC-SYM @ CK-CLOSE! ;
 
-\ A `linear:` record takes no DNAME-REP: minting or erasing a token changes
-\ its owner, never a scalar's representation.
 : LINEAR ( str str -- ) {: ns:str ss:str :}
    ns ss PARSE
    ns ss ROWS
