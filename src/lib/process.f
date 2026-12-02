@@ -568,12 +568,21 @@ private
 : CLOEXEC-CELL ( ^n -- ) {: p:^ :}
    p @ OS-FILE:CLOEXEC! 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
 
-: PIPE-CELLS ( ^n ^n -- ^n ^n ) {: rp:^ wp:^ :}
-   FD:PIPE FD>N wp ! FD>N rp !
+\ The pipe's read and write ends into the cells.
+: ENDS! ( fd fd ^n ^n -- ^n ^n ) {: r:fd w:fd rp:^ wp:^ :}
+   r FD>N rp !  w FD>N wp !
    rp wp ;
 
-: OPEN-PIPE ( ^n ^n -- )
-   [: PIPE-CELLS ;] catch {: code:n :} 2drop
+: PIPE-CELLS ( ^n ^n -- ^n ^n ) {: rp:^ wp:^ :}
+   FD:PIPE rp wp ENDS! ;
+
+\ A pipe whose read end the child gets as stdin.
+: CHILD-CELLS ( ^n ^n -- ^n ^n ) {: rp:^ wp:^ :}
+   FD:PIPE-TO-CHILD rp wp ENDS! ;
+
+\ The pipe make opens into the cells.
+: OPEN-PIPE ( ^n ^n [ ^n ^n -- ^n ^n ] -- ) {: make :}
+   make catch {: code:n :} 2drop
    code 0<> if E-PROC-SPAWN THROW-CAPTURE then ;
 
 \ /dev/null into the cell, close-on-exec, under the caller's FD-LOCK;
@@ -607,11 +616,11 @@ private
 
 public
 : SETUP-CAPTURE-FDS ( -- )
-   OUT-R OUT-W OPEN-PIPE
-   ERR-R ERR-W OPEN-PIPE ;
+   OUT-R OUT-W [: PIPE-CELLS ;] OPEN-PIPE
+   ERR-R ERR-W [: PIPE-CELLS ;] OPEN-PIPE ;
 
 : SETUP-STDIN-FDS ( -- )
-   IN-R IN-W OPEN-PIPE
+   IN-R IN-W [: CHILD-CELLS ;] OPEN-PIPE
    IN-W @ >FD NOSIGPIPE!
    IN-W @ >FD E-PROC-SPAWN NONBLOCK-OR ;
 
@@ -1154,7 +1163,10 @@ private
         [: wp FS:O-WRONLY OPEN-NULL ;] FD-LOCK:WITH
         h slot wp SLOT!
      ENDOF
-     pipe OF drop rp wp OPEN-PIPE h slot wp SLOT! ENDOF
+     pipe OF
+        drop rp wp [: PIPE-CELLS ;] OPEN-PIPE
+        h slot wp SLOT!
+     ENDOF
    ;MATCH ;
 
 public

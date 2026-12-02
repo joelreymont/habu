@@ -140,7 +140,7 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
 
 : IO-MK-STDIO ( -- )
    FD:PIPE IO-SOUT-W ! IO-MASTER !   \ stdout: owner reads master, child writes
-   FD:PIPE IO-DONE ! IO-SIN-R ! ;    \ stdin: owner writes done, child reads
+   FD:PIPE-TO-CHILD IO-DONE ! IO-SIN-R ! ;   \ stdin: owner writes done, child reads
 
 : IO-OPEN-CK ( n -- n ) {: f:n :}
    f 0 < if E-PROC-OUTPUT throw then f ;

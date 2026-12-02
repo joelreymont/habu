@@ -546,32 +546,48 @@ public
 private
 : IO-OVL ( -- ^u8 ) BLOCK OS-FILE-ABI:IO-OVL-OFF + ;
 
-\ The read pending on IO-OVL, waited for; a marked handle's is cancelled
-\ first, so a read that would wait answers EAGAIN.
-: FINISH ( n -- n n ) {: h :}
+\ A cancelled transfer's answer: the bytes it moved first, or EAGAIN.
+: CANCELLED ( -- n n )
+   GOT LE:U32@ {: moved :}
+   moved 0<> if moved 0 else -1 EAGAIN then ;
+
+\ The transfer pending on IO-OVL, waited for, its success read by outcome;
+\ a marked handle's is cancelled first, so one that would wait answers
+\ CANCELLED.
+: FINISH ( n [ bool -- n n ] -- n n ) {: h outcome :}
    h MARKED? if h IO-OVL PTR>N CANCEL-IO drop then
    h IO-OVL PTR>N GOT 1 IO-RESULT 0<> {: ok :}
-   ok 0= FFI:ERRNO ERROR-OPERATION-ABORTED = and if -1 EAGAIN exit then
-   ok READ-OUTCOME ;
+   ok 0= FFI:ERRNO ERROR-OPERATION-ABORTED = and if CANCELLED exit then
+   ok outcome execute ;
 
-: READ-OVERLAPPED ( n ^u8 n -- n n ) {: h buf:^ len :}
+\ The ReadFile or WriteFile start makes on the overlapped handle, with
+\ IO-OVL, finished: its success read by outcome.
+: TRANSFER ( n ^u8 n [ n ^u8 n -- bool ] [ bool -- n n ] -- n n )
+   {: h buf:^ len start outcome :}
    IO-OVL OVL-OPEN 0= if FAILED exit then
-   h buf len GOT IO-OVL PTR>N READ-FILE 0<>
-   FFI:ERRNO ERROR-IO-PENDING = or
-   if h FINISH else false READ-OUTCOME then
+   h buf len start execute FFI:ERRNO ERROR-IO-PENDING = or
+   if h outcome FINISH else false outcome execute then
    IO-OVL OVL-CLOSE ;
 
 public
 : READ ( n SPAN:span<u8> -- n ) SPAN:$ {: fd buf:str :}
    fd HANDLE-OF {: h :}
    buf STR:DATA buf STR:LEN IO-MAX min {: data:^ len :}
-   h OVERLAPPED? if h data len READ-OVERLAPPED ROW exit then
+   h OVERLAPPED? if
+      h data len [: GOT IO-OVL PTR>N READ-FILE 0<> ;]
+      [: READ-OUTCOME ;] TRANSFER ROW exit
+   then
    h data len GOT 0 READ-FILE 0<> READ-OUTCOME ROW ;
 
 private
 : WRITE-CORE ( n str -- n n ) {: fd text:str :}
    fd HANDLE-OF {: h :}
-   h text STR:DATA text STR:LEN IO-MAX min GOT 0 WRITE-FILE 0<> MOVED ;
+   text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
+   h OVERLAPPED? if
+      h data len [: GOT IO-OVL PTR>N WRITE-FILE 0<> ;]
+      [: MOVED ;] TRANSFER exit
+   then
+   h data len GOT 0 WRITE-FILE 0<> MOVED ;
 
 public
 : WRITE ( n str -- n ) WRITE-CORE ROW ;
@@ -1213,9 +1229,10 @@ private
 \ 0 for a handle Windows knows, else EBADF.
 : KNOWN ( n -- n ) FILE-TYPE 0= FFI:ERRNO 0<> and if EBADF else 0 then ;
 
-\ PIPE's read end: an inbound, overlapped first instance of a byte pipe that
-\ only local clients reach, with Linux's 64 KiB of buffer.
+\ A pipe's server end: an overlapped first instance of a byte pipe that only
+\ local clients reach, with Linux's 64 KiB of buffer.
 1 constant ACCESS-INBOUND
+2 constant ACCESS-OUTBOUND
 $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
@@ -1239,32 +1256,48 @@ variable PIPES                          \ the pipe names this process made
    FFI:ERRNO {: code :}
    code ERROR-ACCESS-DENIED = code ERROR-PIPE-BUSY = or ;
 
-\ A new pipe's read end, its name in WIDE-A, and 0; or -1 and the errno. A
-\ name an instance outside this process holds moves on to the next.
-: NEW-PIPE ( -- n n )
+\ The server end's out and in buffer sizes: the bytes its way, none the other.
+: BUFFERS ( n -- n n )
+   ACCESS-INBOUND = if 0 PIPE-BYTES else PIPE-BYTES 0 then ;
+
+\ A new pipe's server end, flowing in the direction given, its name in
+\ WIDE-A, and 0; or -1 and the errno. A name an instance outside this
+\ process holds moves on to the next.
+: NEW-PIPE ( n -- n n ) {: dir :}
    begin
       1 PIPES atomic-add 1+ PIPE-WIDE {: e :}
       e 0<> if -1 e exit then
-      WIDE-A ACCESS-INBOUND FLAG-OVERLAPPED or FIRST-INSTANCE or
-      REJECT-REMOTE 1 0 PIPE-BYTES 0 0 CREATE-PIPE {: h :}
+      WIDE-A dir FLAG-OVERLAPPED or FIRST-INSTANCE or
+      REJECT-REMOTE 1 dir BUFFERS 0 0 CREATE-PIPE {: h :}
       h INVALID-HANDLE <> if h 0 exit then
       NAME-TAKEN? 0= if FAILED exit then
    again ;
+
+\ The server end, flowing in the direction given and overlapped, the client
+\ end, synchronous with the access given, and 0; or -1 -1 and the errno
+\ negated. Neither is inherited.
+: PIPE-ENDS ( n n -- n n n ) {: dir access :}
+   dir NEW-PIPE {: srv e :}
+   e 0<> if -1 -1 e negate exit then
+   WIDE-A access 0 0 OPEN-EXISTING 0 0 CREATE-FILE {: cli :}
+   cli INVALID-HANDLE = if
+      FAILED nip {: why :}
+      srv CLOSE-HANDLE drop
+      -1 -1 why negate exit
+   then
+   srv cli 0 ;
 
 public
 \ A pipe: read end, write end and 0. The read end is overlapped, so POLL can
 \ wait on it; the write end is synchronous. Neither is inherited.
 : PIPE ( -- n n n )
-   NEW-PIPE {: r e :}
-   e 0<> if -1 -1 e negate exit then
-   WIDE-A GENERIC-WRITE FILE-READ-ATTRIBUTES or 0 0 OPEN-EXISTING 0 0
-   CREATE-FILE {: w :}
-   w INVALID-HANDLE = if
-      FAILED nip {: why :}
-      r CLOSE-HANDLE drop
-      -1 -1 why negate exit
-   then
-   r w 0 ;
+   ACCESS-INBOUND GENERIC-WRITE FILE-READ-ATTRIBUTES or PIPE-ENDS ;
+
+\ PIPE's mirror, for a child's stdin: a synchronous read end, which a
+\ child's plain ReadFile expects, and an overlapped write end.
+: PIPE-TO-CHILD ( -- n n n )
+   ACCESS-OUTBOUND GENERIC-READ PIPE-ENDS {: w r e :}
+   r w e ;
 
 private
 1 constant HANDLE-FLAG-INHERIT

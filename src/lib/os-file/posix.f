@@ -239,6 +239,10 @@ public
 \ A pipe: read end, write end and 0, both ends close-on-exec.
 : PIPE ( -- n n n ) pipe ;
 
+\ A pipe whose read end a child gets as stdin: PIPE's ends, which POSIX
+\ makes alike.
+: PIPE-TO-CHILD ( -- n n n ) pipe ;
+
 \ poll(2) over n struct pollfd rows in its layout, waiting at most n ms.
 : POLL ( ^u8 n n -- n ) poll ;
 

@@ -2,12 +2,12 @@
 \ exact reads and full writes on blocking descriptors (the engine reports EAGAIN
 \ as a failed call), one write that never waits on a non-blocking descriptor,
 \ a bounded wait for a descriptor to turn readable, syncing, resizing, changing
-\ the mode and modification time of and seeking in a file. A rejected PIPE,
-\ mark, read, write, wait, sync, resize, mode change, modification time or
-\ seek, nanoseconds outside 0 to 999999999, a write that takes no byte and a
-\ count past the asked one are E-FS-IO, which TRY-WRITE-FULL answers as how far
-\ its write got; TRY-WRITE answers 0 for a full descriptor or a signal. A
-\ negative length or offset is E-SPAN-LENGTH.
+\ the mode and modification time of and seeking in a file. A rejected PIPE or
+\ PIPE-TO-CHILD, mark, read, write, wait, sync, resize, mode change,
+\ modification time or seek, nanoseconds outside 0 to 999999999, a write that
+\ takes no byte and a count past the asked one are E-FS-IO, which
+\ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
+\ full descriptor or a signal. A negative length or offset is E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE! or WITH-NOSIGPIPE is
 \ E-PROC-OUTPUT.
 \ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
@@ -241,8 +241,9 @@ private
    {: done:n f:fd src:str :}
    f FD>N src STR:DATA done + src STR:LEN done - >str OS-FILE:WRITE 0 max ;
 
-: PIPE-HELD ( -- fd fd )
-   OS-FILE:PIPE {: r:n w:n rc:n :}
+\ A pipe's ends from its OS-FILE call, both marked close-on-exec.
+: HOLD-ENDS ( n n n -- fd fd )
+   {: r:n w:n rc:n :}
    rc 0 <> if rc E-FS-IO RC-FAIL then
    r OS-FILE:CLOEXEC! w OS-FILE:CLOEXEC! min {: set:n :}
    set 0 <> if r OS-FILE:CLOSE w OS-FILE:CLOSE set E-FS-IO RC-FAIL then
@@ -346,7 +347,11 @@ public
 \ A pipe, read end then write end, both close-on-exec, made and marked under
 \ FD-LOCK:WITH (see fd-lock.f); a rejected mark closes both before E-FS-IO.
 : PIPE ( -- fd fd )
-   [: PIPE-HELD ;] FD-LOCK:WITH ;
+   [: OS-FILE:PIPE HOLD-ENDS ;] FD-LOCK:WITH ;
+
+\ PIPE for a pipe whose read end a child gets as stdin.
+: PIPE-TO-CHILD ( -- fd fd )
+   [: OS-FILE:PIPE-TO-CHILD HOLD-ENDS ;] FD-LOCK:WITH ;
 
 \ One attempt to open the write end of the existing FIFO at the path, followed
 \ through symlinks; O_NONBLOCK answers ENXIO at once while no reader has it
