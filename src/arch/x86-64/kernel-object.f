@@ -9,6 +9,9 @@ require src/os/linux/elf.f
 require src/lib/vector.f
 require src/arch/x86-64/icode.f
 require src/habu/boot-x64.f
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/pe.f
+[then]
 
 package KERNEL-OBJECT
 private
@@ -172,6 +175,13 @@ DYNAMIC-BUFFER NAME-OFF n
    then
    ;SECTION ;
 
+HB-TARGET-WINDOWS? [if]
+   : PE-IMPORTS+ ( -- ) PE:IMPORTS ['] PE:IMPORT$ IMPORTS+ ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+   : PE-IMPORTS+ ( -- ) 0 U64+ ;
+[then]
+
 : WRITE-OUT ( bool [ str -- ] -- )
    {: engine:bool sink :}
    engine EMIT
@@ -182,6 +192,7 @@ DYNAMIC-BUFFER NAME-OFF n
    PRIMS+ SCOPES+ engine SYMBOLS+ engine PRESETS+
    0 U64+                      \ no Mach-O imports
    ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
+   PE-IMPORTS+
    CHECK-ROWS+
    SUM 0 OUT OUT-U @ >str sink execute ;
 

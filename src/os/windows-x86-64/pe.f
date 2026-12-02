@@ -1,7 +1,7 @@
 \ pe.f - the PE32+ writer for Windows x64: BUILD writes a console executable
 \ whose code is the .text section at the image's first page past the headers,
-\ whose .idata section imports IMPORT$'s names from KERNEL32.dll, and whose
-\ .data section holds the carrier the link gives.
+\ whose .idata section imports the names the link gives from KERNEL32.dll, and
+\ whose .data section holds the carrier the link gives.
 \
 \ FIXED BASE, NO RELOCATIONS. The link resolves every address at write time
 \ and runs no relocation at boot, so the image loads only at its ImageBase: the
@@ -21,18 +21,20 @@
 \ THE IAT IS FOUND IN THE HEADER. The IAT data directory's RVA is the u32 at
 \ file offset IAT-RVA-OFF, $128 since e_lfanew is $40. A slot's address is the
 \ image base, plus that RVA, plus SLOT-OFF. The loader writes each import's
-\ address there.
+\ address there. A kernel's code reads row n of the IMPORT$ it was built with;
+\ its kernel object carries those names in row order, and BUILD is given them.
 \
 \ .idata holds, in order: KERNEL32.dll's descriptor and the null one, the
 \ lookup table, the IAT, the hint/name entries and the DLL's name. Both
-\ tables hold each hint/name entry's RVA, in IMPORT$'s row order, and end in a
+\ tables hold each hint/name entry's RVA, in the names' order, and end in a
 \ zero cell.
 \
 \ DETERMINISTIC. TimeDateStamp and CheckSum are 0, and every byte comes from
-\ the code, its address, the carrier and IMPORT$.
+\ the code, its address, the import names and the carrier.
 
 require src/core/exit-status.f
 require src/os/image-bytes.f
+require src/os/import-names.f
 require src/lib/string.f
 using IMAGE-BYTES
 package PE
@@ -62,8 +64,7 @@ $40 constant PE-OFF
 variable VMBASE
 
 public
-\ The KERNEL32.dll functions the loader binds into the IAT of the tree's
-\ kernel, in slot order, by name; BUILD imports these.
+\ The KERNEL32.dll functions the kernel calls, in IAT slot order.
 : IMPORT$ ( n -- str )
    case
       0 of s" VirtualAlloc" endof
@@ -120,18 +121,22 @@ PTR-VARIABLE CARRIER-A
 : HINT-SIZE ( str -- n ) STR:LEN 4 + -2 and ;
 
 \ The lookup table and the IAT each hold a cell per import and a zero cell.
-: THUNKS-SZ ( -- n ) IMPORTS 1 + 8 * ;
+: THUNKS-SZ ( -- n ) IMPORT-NAMES:COUNT 1 + 8 * ;
 \ KERNEL32.dll's import descriptor and the null one that ends the table.
 : DESCRIPTORS-SZ ( -- n ) DESCRIPTOR-SZ 2 * ;
 : ILT-OFF ( -- n ) DESCRIPTORS-SZ ;
 : IAT-OFF ( -- n ) ILT-OFF THUNKS-SZ + ;
 : HINTS-OFF ( -- n ) IAT-OFF THUNKS-SZ + ;
 
-\ Import row n's hint/name entry, as an offset in .idata.
-: HINT-OFF ( n -- n )
-   HINTS-OFF swap 0 ?do i IMPORT$ HINT-SIZE + loop ;
+\ From a hint/name entry's offset and its name's offset in the names, the
+\ next entry's and the next name's.
+: HINT-STEP ( n n -- n n )
+   dup IMPORT-NAMES:NAME-AT HINT-SIZE rot + swap IMPORT-NAMES:NEXT-AT ;
 
-: DLL-OFF ( -- n ) IMPORTS HINT-OFF ;
+: HINTS-SZ ( -- n )
+   0 0 begin dup IMPORT-NAMES:END? 0= while HINT-STEP repeat drop ;
+
+: DLL-OFF ( -- n ) HINTS-OFF HINTS-SZ + ;
 : IDATA-SZ ( -- n ) DLL-OFF DLL$ STR:LEN + 1 + ;
 : CARRIER-RVA ( -- n ) IDATA-RVA IDATA-SZ PAGE-UP + ;
 : IMAGE-SIZE ( -- n ) CARRIER-RVA CARRIER-N @ PAGE-UP + ;
@@ -199,14 +204,18 @@ private
    DESCRIPTOR-SZ M-ZEROS ;
 
 : THUNKS, ( -- )
-   IMPORTS 0 ?do i HINT-OFF IDATA-AT IMG-M64 loop
+   HINTS-OFF 0 begin dup IMPORT-NAMES:END? 0= while
+      over IDATA-AT IMG-M64  HINT-STEP
+   repeat 2drop
    0 IMG-M64 ;
 
 : HINT, ( str -- ) {: name:str :}
    0 IMG-M16  name M-BYTES  name HINT-SIZE name STR:LEN - 2 - M-ZEROS ;
 
 : HINTS, ( -- )
-   IMPORTS 0 ?do i IMPORT$ HINT, loop ;
+   0 begin dup IMPORT-NAMES:END? 0= while
+      dup IMPORT-NAMES:NAME-AT HINT,  IMPORT-NAMES:NEXT-AT
+   repeat drop ;
 
 : IDATA, ( -- )
    DESCRIPTORS,
@@ -229,9 +238,11 @@ private
 
 public
 \ The program as a PE32+ file whose code maps at the address given, the
-\ image base past one page, its .data holding the carrier given last.
-: BUILD ( str n str -- img )
+\ image base past one page, importing the names given, its .data holding
+\ the carrier given last.
+: BUILD ( str n str str -- img )
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A !
+   IMPORT-NAMES:SPAN!
    TEXT-RVA - VMBASE !
    dup STR:LEN CODELEN ! STR:DATA TEXT !
    BUILD-PE
