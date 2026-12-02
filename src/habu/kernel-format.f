@@ -18,6 +18,7 @@
 \   Mach-O imports their length in bytes, then the C names the GOT binds in row
 \               order, each ending in a NUL, padded as a name's
 \   ELF imports    the same for an ELF image's GOT
+\   PE imports     the same for a PE image's IAT, empty off windows-x86-64
 \   checker rows their length in bytes, then n, then each row's kind,
 \               trusted-only, fixed-ABI, name, package name, atom count and
 \               atoms

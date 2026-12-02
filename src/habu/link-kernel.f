@@ -141,6 +141,8 @@ variable MACHO-AT                    \ the Mach-O import names' bytes in KOBJ
 variable MACHO-U
 variable ELF-AT                      \ the ELF import names' bytes in KOBJ
 variable ELF-U
+variable PE-AT                       \ the PE import names' bytes in KOBJ
+variable PE-U
 variable CHECK-ROWS-AT               \ the checker rows' bytes in KOBJ
 variable CHECK-ROWS-U
 DYNAMIC-BUFFER OWNED-AT n            \ each package-private row's package, then name: offset in PARSED, length
@@ -225,6 +227,7 @@ variable PATH-U
    2 TABLE PRESETS-N ! PRESETS-AT !
    IMPORTS MACHO-U ! MACHO-AT !
    IMPORTS ELF-U ! ELF-AT !
+   IMPORTS PE-U ! PE-AT !
    NEXT {: rowsu:n :}
    AT @ CHECK-ROWS-AT !  rowsu CHECK-ROWS-U !  rowsu SKIP
    AT @ PARSED-U @ <> if BAD then ;
@@ -380,9 +383,9 @@ public
    then
    j 8 * SCOPES-AT @ + KOBJ@ LABEL-REF ;
 
-\ The Mach-O and the ELF import sections' bytes.
 : MACHO-IMPORTS$ ( -- str ) 0 KOBJ MACHO-AT @ +  MACHO-U @ >str ;
 : ELF-IMPORTS$ ( -- str ) 0 KOBJ ELF-AT @ +  ELF-U @ >str ;
+: PE-IMPORTS$ ( -- str ) 0 KOBJ PE-AT @ +  PE-U @ >str ;
 
 \ The header cells the object gives a value: preset k's value and offset.
 : PRESET-N ( -- n ) PRESETS-N @ ;
