@@ -9,7 +9,11 @@ require src/os/linux/elf.f
 require src/lib/vector.f
 require src/arch/x86-64/icode.f
 require src/habu/boot-x64.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/rows.f
+[then]
 HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/rows.f
    require src/os/windows/pe.f
 [then]
 
@@ -69,7 +73,7 @@ DYNAMIC-BUFFER NAME-OFF n
    X64CODE:LBL K0 L!  K0 L@ X64CODE:LBL,
    X64KERNEL:KERNEL,
    X64KERNEL:SCOPE-OBJECT,
-   engine if ENGINE-PRIMS:COMPLETE then
+   engine if X64KERNEL:PRIMS-COMPLETE then
    GO-L L@ X64CODE:LBL,
    engine if X64KERNEL:START-RUNTIME, X64KERNEL:HIDX-BUILD, then
    X64BOOT:ENTRY,

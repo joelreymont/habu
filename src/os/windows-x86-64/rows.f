@@ -1158,6 +1158,9 @@ public
    CB-THUNK-HELPER, ;
 : PROFILER, ( -- ) ;
 
+\ Some prims.f rows have no Windows body: a call to one is rejected by name.
+: PRIMS-COMPLETE ( -- ) ;
+
 ;using
 ;using
 ;using

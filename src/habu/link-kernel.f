@@ -369,6 +369,15 @@ public
    PRIM-AT @ 24 + {: at:n :}
    0 KOBJ at 8 + +  at KOBJ@ >str ;
 
+\ The object's row of the primitive with the name, or -1. Seed names are
+\ unique across wordlists, and an owned row's wordlist differs between hbs.
+: ROW-OF ( str -- n )
+   {: s:str :}
+   ROW-N 0 ?do
+      i ROW-NAME$ s STR:=CI if i unloop exit then
+   loop
+   -1 ;
+
 \ The package-private rows STATE-PRIMS stated: row k's package and name.
 : OWNED-N ( -- n ) OWNED-ROWS @ ;
 : OWNED-PKG$ ( n -- str ) 4 * {: o:n :}  PARSED-BASE o OWNED-AT @ +  o 1 + OWNED-AT @ >str ;
@@ -467,16 +476,6 @@ private
    host at HOSTS !
    row at ROWS !
    k 1 + N-HOSTS ! ;
-
-
-\ The object's row of the primitive with the name, or -1. Seed names are
-\ unique across wordlists, and an owned row's wordlist differs between hbs.
-: ROW-OF ( str -- n )
-   {: s:str :}
-   ROW-N 0 ?do
-      i ROW-NAME$ s STR:=CI if i unloop exit then
-   loop
-   -1 ;
 
 
 \ The running hb's primitive table; its row count is the cell before it.

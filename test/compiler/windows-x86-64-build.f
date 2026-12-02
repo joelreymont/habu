@@ -5,7 +5,8 @@
 \ cold, then warm into the same output directory, writing byte-identical files
 \ whose header is a console x64 PE at its fixed base. A program under
 \ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that calls
-\ fork, a primitive the Windows kernel lacks, is rejected at the link by name; a
+\ fork, a primitive the Windows kernel lacks, is rejected at the link by name;
+\ one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. Each rejection is its own build, because
 \ a build stops at its first.
@@ -177,8 +178,17 @@ IMAGE-CAP BUFFER: IMAGE
    s" a program calling FFI:PROCESS-HANDLE is rejected as it compiles" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `FFI:PROCESS-HANDLE`" REJECTED ;
 
+: UNPROVIDED-SRC ( -- str )
+   s" : MAIN ( -- ) thread-self drop ;" ;
+
+: UNPROVIDED ( CMD:command -- CMD:command )
+   UNPROVIDED-SRC s" thread.f" s" thread.exe" CASE!
+   s" a program calling a primitive the Windows kernel lacks finds no such word" T-LABEL
+   s" error[E-UNDEFINED]: cannot find word `thread-self`" REJECTED ;
+
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE ;] CMD:WITH-COMMAND ;
+   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ;]
+   CMD:WITH-COMMAND ;
 
 public
 : RUN ( -- )

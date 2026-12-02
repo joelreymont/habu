@@ -1,6 +1,6 @@
 \ rows.f - the linux-x86-64 seam's system-call, FFI, task and profiler rows,
-\ package X64KERNEL: SYSCALLS,, FFI,, TASK, and PROFILER, and the emitters only
-\ they call. The Windows seam gives these rows its own forms.
+\ package X64KERNEL: SYSCALLS,, FFI,, TASK, and PROFILER, the emitters only
+\ they call, and PRIMS-COMPLETE. The Windows seam gives these rows its own forms.
 \
 \ spawn-fds's child blocks BLOCKED's signals, then setpgid(0, PGROUP) puts it in
 \ the request's group. Every descriptor is marked close-on-exec, each source is
@@ -1223,6 +1223,9 @@ public
       R8 R64>N R9 R64>N OS-SIGNAL-THREAD ;] PRIM
    s" thread-release" [: RAX POP,  RAX R64>N OS-THREAD-RELEASE ;] PRIM
    s" timer-arm" [: TIMER-ARM, ;] PRIM ;
+
+\ This seam gives every prims.f row a body.
+: PRIMS-COMPLETE ( -- ) ENGINE-PRIMS:COMPLETE ;
 
 ;using
 ;using

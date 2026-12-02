@@ -5593,12 +5593,18 @@ EXPORT CHECK:DROP-FACTS
    a OWNED-COPY  at 6 + OWNED !  at 5 + OWNED !
    1 OWNED-N +! ;
 
+\ A build that links the object NATIVE:READ read types the kernel's primitives by its rows; a kernel build, the rows
+\ build and a Wasm target's link link no kernel object.
+: OBJECT-ROWS? ( -- bool ) KERNEL? @ 0=  NATIVE:READ? and  WASM? 0= and ;
+
 \ Gathers package ps's primitive ns: hb's kernel record, both names and the facts text its rows give; with no
-\ text the open rejects it. An hb without the primitive gets no record: the owner's first use of the name is undefined.
+\ text the open rejects it. An hb, or a linked kernel object, without the primitive gets no record: the owner's first
+\ use of the name is undefined.
 : OWNED+ ( str str -- )
    {: ps:str ns:str :}
    ns OWNER-API-PRI-WID CHECKER-RESOLVE:WL-PROBE {: src:^ :}
    src XREF-FOUND? 0= if exit then
+   OBJECT-ROWS? if  ns NATIVE:ROW-OF 0 < if exit then  then
    ps ns OWNED-FACTS {: a:str :}
    a STR:LEN 0= if
       s" E-COMP-STATE" REJECTION:OPEN
@@ -5622,10 +5628,6 @@ EXPORT CHECK:DROP-FACTS
    src REC>INDEX {: ix:n :}
    src XREF-START k PROVIDED-ENTRY !  ix k PROVIDED-REC !
    src s" PROVIDED-XT" k PROVIDED-NAME$ ix FACTS@ OWNED-ROW+ ;
-
-\ A build that links the object NATIVE:READ read types the kernel's primitives by its rows; a kernel build, the rows
-\ build and a Wasm target's link link no kernel object.
-: OBJECT-ROWS? ( -- bool ) KERNEL? @ 0=  NATIVE:READ? and  WASM? 0= and ;
 
 \ hb's own row k, stated as NATIVE:STATE-PRIMS states the row the object carries of it.
 : STATE-HB-ROW ( n -- )
