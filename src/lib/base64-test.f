@@ -1,5 +1,6 @@
 \ base64-test.f - RFC 4648 base64: the section 10 vectors, the whole alphabet,
-\ every rejection, and the RFC 6455 handshake it exists to answer.
+\ every rejection, round trip and canonical decoding as properties, and the
+\ RFC 6455 handshake it exists to answer.
 \ Run: bin/hb --load src/lib/base64-test.f
 \ The alphabet case decodes the alphabet itself; its 48 bytes are what the
 \ system's `base64 -d` answers for it, so every character's value is pinned by
@@ -15,16 +16,17 @@ require src/lib/base64.f
 require src/lib/reason.f
 require src/lib/crypto/sha1.f
 require src/lib/test/guard-page.f
+require src/lib/property.f
+require src/lib/fmt.f
 
 package BASE64-TEST
 
 $A5 constant CANARY
 48 constant ALPHABET-BYTES
-344 constant ALL-CHARS            \ 256 bytes are 86 groups of four characters
 
 512 SPAN-BUFFER: OUT
-256 SPAN-BUFFER: ALL
-ALL-CHARS SPAN-BUFFER: ALL-TEXT
+5 SPAN-BUFFER: RAW
+64 SPAN-BUFFER: ALL-TEXT
 96 SPAN-BUFFER: HEX
 16 SPAN-BUFFER: STAGED
 4 SPAN-BUFFER: OUT-4
@@ -76,12 +78,12 @@ variable STAGED-LEN
    s" foob" s" Zm9vYg" URL-BOTH
    s" fooba" s" Zm9vYmE" URL-BOTH
    s" foobar" s" Zm9vYmFy" URL-BOTH
-   3 ALL 0 SPAN:U8!
-   236 ALL 1 SPAN:U8!
-   255 ALL 2 SPAN:U8!
-   224 ALL 3 SPAN:U8!
-   193 ALL 4 SPAN:U8!
-   ALL SPAN:$ STR:DATA 5 >str s" A-z_4ME" URL-BOTH ;
+   3 RAW 0 SPAN:U8!
+   236 RAW 1 SPAN:U8!
+   255 RAW 2 SPAN:U8!
+   224 RAW 3 SPAN:U8!
+   193 RAW 4 SPAN:U8!
+   RAW SPAN:$ STR:DATA 5 >str s" A-z_4ME" URL-BOTH ;
 
 \ RFC 7636 Appendix B: encode the SHA-256 of the ASCII verifier, then decode
 \ the published challenge back to those digest bytes.
@@ -133,15 +135,93 @@ variable STAGED-LEN
    ALL-TEXT SPAN:$ STR:DATA t >str
    s" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" T$= ;
 
-\ Every byte value, through both words and back.
-: ROUND-TRIP ( -- )
-   256 0 do i $FF and ALL i SPAN:U8! loop
-   ALL SPAN:$ ALL-TEXT BASE64:ENCODE {: t:n :}
-   s" 256 bytes encode to 344 characters" T-LABEL
-   t ALL-CHARS T=
-   ALL-TEXT SPAN:$ STR:DATA t >str OUT BASE64:DECODE {: k:n :}
-   s" and decode back to every byte value" T-LABEL
-   k OUT$ ALL SPAN:$ T$= ;
+\ ---- properties --------------------------------------------------------------
+\ Round trip: drawn bytes encode to the length RFC 4648 gives and decode back.
+\ Canonical decoding: a drawn text decodes only when it is what ENCODE writes
+\ for the bytes it decodes to; with the round trip, exactly then.
+
+3000 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+48 constant MOST-BYTES            \ HEX spells at most this many
+64 constant MOST-CHARS
+128 SPAN-BUFFER: ENC
+TYPED-VARIABLE BYTES ^VEC:vector<u8>
+TYPED-VARIABLE TEXT ^VEC:vector<u8>
+variable DECODED-LEN
+
+: TABLE$ ( bool -- str )
+   if s" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" exit then
+   s" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" ;
+
+: ENCODE-WITH ( str SPAN:span<u8> bool -- n )
+   if BASE64:ENCODE-URL else BASE64:ENCODE then ;
+
+: DECODE-WITH ( str SPAN:span<u8> bool -- n )
+   if BASE64:DECODE-URL else BASE64:DECODE then ;
+
+\ RFC 4648: four characters per whole group of three; a short last group is
+\ padded to four, or without padding written as its bytes plus one.
+: ENCODED-LEN ( n bool -- n ) {: u:n url:bool :}
+   url 0= if u 2 + 3 / 4 * exit then
+   u 3 / 4 *  u 3 mod dup 0<> if 1+ then + ;
+
+: ENC$ ( n -- str )
+   ENC SPAN:$ STR:DATA swap >str ;
+
+: DRAW-BYTES ( -- )
+   BYTES @ {: v:^ :}
+   v 0 VEC:RESIZE
+   begin v VEC:COUNT MOST-BYTES <  24 PROP:RND% 0<>  and while
+      256 PROP:RND% v VEC:PUSH c!
+   repeat ;
+
+: TRIP-OK? ( bool -- bool ) {: url:bool :}
+   DRAW-BYTES  BYTES @ VEC:BYTES {: b:str :}
+   s" bytes " PROP:NOTE  b HEX$ PROP:NOTE
+   b ENC url ENCODE-WITH {: t:n :}
+   t b STR:LEN url ENCODED-LEN =
+   t ENC$ OUT url DECODE-WITH OUT$ b STR:=  and ;
+
+\ Draw i of 66: the table's 64 characters, `=`, or one of the other table's
+\ two symbols.
+: SYMBOL ( n bool -- n ) {: i:n url:bool :}
+   i 64 < if url TABLE$ STR:DATA i + c@ exit then
+   i 64 = if [char] = exit then
+   url 0= TABLE$ STR:DATA 62 + 2 PROP:RND% + c@ ;
+
+\ Characters, then up to two `=`, so a padded last group is drawn often.
+: DRAW-TEXT ( bool -- ) {: url:bool :}
+   TEXT @ {: v:^ :}
+   v 0 VEC:RESIZE
+   begin v VEC:COUNT MOST-CHARS <  24 PROP:RND% 0<>  and while
+      66 PROP:RND% url SYMBOL v VEC:PUSH c!
+   repeat
+   3 PROP:RND% 0 ?do [char] = v VEC:PUSH c! loop ;
+
+: REJECTION? ( n -- bool ) {: code:n :}
+   code E-BASE64-LENGTH =  code E-BASE64-PAD =  or  code E-BASE64-CHAR =  or ;
+
+: CANONICAL-OK? ( bool -- bool ) {: url:bool :}
+   url DRAW-TEXT  TEXT @ VEC:BYTES {: t:str :}
+   s" text " PROP:NOTE  t PROP:NOTE
+   [: t OUT url DECODE-WITH DECODED-LEN ! ;] catch {: code:n :}
+   code 0<> if
+      s"  rejected " PROP:NOTE  code ERROR:NAME$ PROP:NOTE
+      code REJECTION? exit
+   then
+   DECODED-LEN @ OUT$ ENC url ENCODE-WITH ENC$ t STR:= ;
+
+: PROPERTIES ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" ENCODE and DECODE round trip" T-LABEL
+   PROPERTY-RUN [: false TRIP-OK? ;] PROP:CHECK TTRUE
+   s" ENCODE-URL and DECODE-URL round trip" T-LABEL
+   PROPERTY-RUN [: true TRIP-OK? ;] PROP:CHECK TTRUE
+   s" DECODE accepts only what ENCODE writes" T-LABEL
+   PROPERTY-RUN [: false CANONICAL-OK? ;] PROP:CHECK TTRUE
+   s" DECODE-URL accepts only what ENCODE-URL writes" T-LABEL
+   PROPERTY-RUN [: true CANONICAL-OK? ;] PROP:CHECK TTRUE ;
 
 \ A rejection runs in a quotation, which sees no locals, so its input is staged.
 : STAGE ( str -- ) {: s:str :}
@@ -370,9 +450,12 @@ public
 
 : RUN ( -- )
    T-RESET
-   VECTORS ALPHABET ROUND-TRIP LENGTHS CHARS PADS CAPACITY HANDSHAKE
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BYTES !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW TEXT !
+   VECTORS ALPHABET PROPERTIES LENGTHS CHARS PADS CAPACITY HANDSHAKE
    URL-VECTORS URL-ALPHABET PKCE URL-REJECTIONS URL-CAPACITY EVERY-BYTE
-   APPENDING ;
+   APPENDING
+   TEXT @ VEC:DELETE  BYTES @ VEC:DELETE ;
 
 ;package
 
