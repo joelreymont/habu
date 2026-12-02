@@ -95,9 +95,10 @@ public
       25 of s" GetFileInformationByHandle" endof
       26 of s" GetFileInformationByHandleEx" endof
       27 of s" GetFinalPathNameByHandleW" endof
+      28 of s" QueryFullProcessImageNameW" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-28 constant IMPORTS
+29 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )

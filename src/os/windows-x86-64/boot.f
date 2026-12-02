@@ -13,7 +13,9 @@
 \ ARGS, builds what the Linux kernel hands a process from one UTF-16 command
 \ line and one block of NAME=value strings, both converted to WTF-8 by
 \ TO-WTF8, into one MAP-ANON, block: argv's na + 1 cells, the line's
-\ na bytes, envp's ne + 1 cells, the environment's ne bytes. Every argument and
+\ na bytes, envp's ne + 3 cells, the environment's ne bytes, then the
+\ `executable_path=` string macOS's kernel lays past envp's null, whose
+\ address and a null take envp's last two cells. Every argument and
 \ variable takes a byte of input, so the cell counts bound them. The line is
 \ split in place, in one pass, by the C runtime's rules, which never write more
 \ than they have read; three phases, with a quoted flag and a backslash count:
@@ -336,24 +338,54 @@ private
    RSI RDX ASM-SINK ENC-MOV-RR  RDI ZERO-REG,  false BLOCK-TO-WTF8,
    R9 RDI ASM-SINK ENC-MOV-RR ;
 
-\ r10 = argv, the start of a block of 9 * (na + ne) + 16 bytes, stored in
+\ The UTF-16 units of the image path's buffer, the most a Windows path takes.
+32768 constant IMAGE-UNITS
+IMAGE-UNITS 2 * constant IMAGE-SIZE-AT     \ the u32 size argument, past the units
+
+\ The running image's path from QueryFullProcessImageNameW, which follows a
+\ rename, into a MAP-ANON, buffer pushed on the machine stack; rdi = np, its
+\ WTF-8 bytes with the NUL. A failed mapping or call jumps to ARGS-BAD.
+: IMAGE-READ, ( -- )
+   RSI IMAGE-SIZE-AT CELL + IMM32,
+   MAP-ANON,  C-B ARGS-BAD @ >LABEL JCC,
+   RAX ASM-SINK ENC-PUSH
+   IMAGE-UNITS >IMM32 RAX IMAGE-SIZE-AT MEM-OFF ASM-SINK ENC-MOV-MI32
+   RCX RAX IMAGE-SIZE-AT MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   RAX ASM-SINK ENC-PUSH  0 PUSH-IMM,  -1 PUSH-IMM,   \ the current process
+   s" QueryFullProcessImageNameW" 4 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E ARGS-BAD @ >LABEL JCC,
+   RSI RSP MEM-AT ASM-SINK ENC-MOV-RM  RDI ZERO-REG,  false TO-WTF8, ;
+
+\ r10 = argv, the start of a block of 9 * (na + ne) + np + 48 bytes, stored in
 \ ARGV-CELL. A failed mapping jumps to ARGS-BAD.
 : ARGS-MAP, ( -- )
    RSI R8 R9 1 0 MEM-IDX ASM-SINK ENC-LEA
    RSI RSI RSI 8 16 MEM-IDX ASM-SINK ENC-LEA
+   RSI RSI RDI 1 32 MEM-IDX ASM-SINK ENC-LEA
    MAP-ANON,  C-B ARGS-BAD @ >LABEL JCC,
    R10 RAX ASM-SINK ENC-MOV-RR
    R10 ARGV-CELL CELL! ;
 
+\ Writes s at rdi, which passes it.
+: OUT-STRING, ( str -- ) {: s:str :}
+   s STR:LEN 0 ?do
+      RCX s STR:DATA i + c@ IMM32,  1 >R8 OUT-BYTE,
+   loop ;
+
 \ rbx = the line in WTF-8, past argv's na + 1 cells; envp = rbx + na,
-\ stored in ENVP-CELL; rsi = the block in WTF-8, past envp's ne + 1 cells.
+\ stored in ENVP-CELL; rsi = the block in WTF-8, past envp's ne + 3 cells,
+\ and the image path's string after it. Pops and frees the path's buffer.
 : ARGS-CONVERT, ( -- )
    RDI R10 R8 8 8 MEM-IDX ASM-SINK ENC-LEA
    RSI RBX ASM-SINK ENC-MOV-RR  RBX RDI ASM-SINK ENC-MOV-RR  true TO-WTF8,
    RDI ENVP-CELL CELL!
-   RDI RDI R9 8 8 MEM-IDX ASM-SINK ENC-LEA
+   RDI RDI R9 8 24 MEM-IDX ASM-SINK ENC-LEA
    RSI RDX ASM-SINK ENC-MOV-RR  RDX RDI ASM-SINK ENC-MOV-RR  true BLOCK-TO-WTF8,
-   RSI RDX ASM-SINK ENC-MOV-RR ;
+   s" executable_path=" OUT-STRING,
+   RSI RSP MEM-AT ASM-SINK ENC-MOV-RM  true TO-WTF8,
+   RSI RDX ASM-SINK ENC-MOV-RR
+   RDI ASM-SINK ENC-POP  UNMAP, ;
 
 \ eax = the byte at rsi, which it passes.
 : NEXT-BYTE, ( -- )
@@ -449,7 +481,8 @@ private
    R9 ARGC-CELL CELL! ;
 
 \ envp from ENVP-CELL on: the address of each NUL-terminated string from
-\ rbx up to the empty one, then a null.
+\ rbx up to the empty one, a null, the address of the string after the empty
+\ one, then a null.
 : ENV-VECTOR, ( -- )
    LBL LBL LBL {: next:label skip:label done:label :}
    R8 RBASE-REG ENVP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
@@ -463,13 +496,15 @@ private
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE skip JCC,
    next JMP,
    done LBL,
-   0 >IMM32 R8 MEM-AT ASM-SINK ENC-MOV-MI32 ;
+   0 >IMM32 R8 MEM-AT ASM-SINK ENC-MOV-MI32
+   RAX RBX 1 MEM-OFF ASM-SINK ENC-LEA  RAX R8 CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   0 >IMM32 R8 2 CELL * MEM-OFF ASM-SINK ENC-MOV-MI32 ;
 
 \ Fills ARGC-CELL, ARGV-CELL and ENVP-CELL. Keeps every register but rax, rcx
 \ and r11.
 : ARGS, ( -- )
    X64CODE:LBL ARGS-BAD !
-   ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  ARGS-MAP,  ARGS-CONVERT,
+   ARGS-SAVE,  ARGS-READ,  ARGS-SIZES,  IMAGE-READ,  ARGS-MAP,  ARGS-CONVERT,
    SPLIT-LINE,  ENV-VECTOR,  ARGS-RESTORE, ;
 
 $40 constant PAGE-EXECUTE-READWRITE

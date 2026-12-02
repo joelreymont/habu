@@ -1374,14 +1374,16 @@ private
    s REQUIRE-KNOWN? ;
 
 \ The running engine's path: on macOS the one execve received, in the
-\ executable_path= apple string past envp's terminator; on Linux
-\ /proc/self/exe. Both name the engine, not the script, for a `#!` program
+\ executable_path= string the kernel lays past envp's terminator; on Windows
+\ its current one, in the same string the boot lays there; on Linux
+\ /proc/self/exe. Each names the engine, not the script, for a `#!` program
 \ file. proc_pidpath needs FUNCTION:, which this layer cannot use.
 : ENVP-END ( -- n )
    0 begin dup ENVP 0= 0= while 1+ repeat 1+ ;
 
-\ Apple strings can be empty, so the scan ends at the null pointer.
-: APPLE-EXE ( -- str )
+\ The strings past envp's terminator can be empty, so the scan ends at the
+\ null pointer.
+: EXE-PATH$ ( -- str )
    ENVP-BASE 0= if NULL$ exit then
    ENVP-END begin dup ENVP 0= 0= while
       dup ENVP s" executable_path" env-match dup 0< 0= if
@@ -1413,7 +1415,9 @@ private
 
 \ A target with no executable path, as Wasm, loads no source.
 : ENGINE-FIND ( -- n )
-   HB-TARGET-MACOS? if APPLE-EXE ENGINE-FIND-FOR exit then
+   HB-TARGET-MACOS? HB-TARGET-WINDOWS? or if
+      EXE-PATH$ ENGINE-FIND-FOR exit
+   then
    HB-TARGET-LINUX? if
       s" /proc/self/exe" ENGINE-FIND-FOR exit
    then
