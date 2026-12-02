@@ -1,15 +1,13 @@
 \ Build windows-x86-64 programs through hb-build's command line; a cross-build,
-\ so it runs on every host and never runs the .exe. One program calling the
-\ file library, built cold, then warm into the same output directory, writes
-\ byte-identical files whose header is a console x64 PE at its fixed base. A
-\ program that opens a file with open-rd calls a row the Windows kernel lacks,
-\ a FUNCTION: under PROCESS-SYMBOLS is no Windows call, FFI:PROCESS-HANDLE is
-\ not defined there, and the target builds no engine: each is rejected; a
-\ FUNCTION: with 8 C arguments, with 10, or with float inputs and result,
-\ builds, and so do a CALLBACK: of 5 arguments and a program that waits
-\ through AIO. A program that converts a local time at a zone builds, with
-\ DATE's Windows form.
-\ Each case is its own build.
+\ so it runs on every host and never runs the .exe. One program holding the
+\ file words, FFI calls of 8 and 10 arguments and of floats, a CALLBACK: of 5
+\ arguments, an AIO wait and a zone conversion builds cold, then warm into the
+\ same output directory, writing byte-identical files whose header is a console
+\ x64 PE at its fixed base. A program that opens a file with open-rd calls a
+\ row the Windows kernel lacks, a FUNCTION: under PROCESS-SYMBOLS is no Windows
+\ call, FFI:PROCESS-HANDLE is not defined there, and the target builds no
+\ engine: each is rejected. Each rejection is its own build, because a build
+\ stops at its first.
 require src/lib/test/assert.f
 require src/core/exit-status.f
 require src/lib/string.f
@@ -104,13 +102,16 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    {: dst:^ :}
    EXE$ dst DIGEST  MAP$ dst 32 + DIGEST ;
 
-\ A program calling the file words: the link judges only what MAIN reaches.
-: FILES-SRC ( -- str )
-   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE ;" ;
+\ The link judges only what MAIN reaches. W2M takes 8 arguments, the most
+\ CALL-k passes; SPAWN's 10 and POW's floats are staged for ffi-call-abi and
+\ ffi-call-abi-r. FIVE's fifth argument is past Win64's four argument registers;
+\ DATE:ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float.
+: PROGRAM-SRC ( -- str )
+   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\nrequire src/lib/ffi-abi.f\nrequire src/lib/ffi-callback.f\nrequire src/lib/aio.f\nrequire src/lib/date-zone.f\nrequire src/lib/arena.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE 0 0 0 0 0 0 0 0 W2M . 0 0 0 0 0 0 0 0 0 0 SPAWN . 2.0 10.0 POW f>s . 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE ;" ;
 
 \ Two builds: the warm one reuses what the cold one left under HABU_OUT.
 : SAME-BUILDS ( CMD:command -- CMD:command )
-   FILES-SRC s" program.f" s" program.exe" CASE!
+   PROGRAM-SRC s" program.f" s" program.exe" CASE!
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
    BUILT COLD DIGESTS
    BUILT WARM DIGESTS
@@ -159,49 +160,6 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    CMD:ERR$ s" name the DLL with LIBRARY, e.g. LIBRARY KERNEL32.dll"
    STR:CONTAINS? TTRUE ;
 
-\ WideCharToMultiByte takes 8 arguments, the most CALL-k passes; CreateProcessW
-\ takes 10, staged for ffi-call-abi.
-: EIGHT-SRC ( -- str )
-   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\n: MAIN ( -- ) 0 0 0 0 0 0 0 0 W2M . ;" ;
-
-: TEN-SRC ( -- str )
-   s\" require src/lib/ffi-abi.f\nLIBRARY KERNEL32.dll\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\n: MAIN ( -- ) 0 0 0 0 0 0 0 0 0 0 SPAWN . ;" ;
-
-\ pow takes and returns floats, staged for ffi-call-abi-r.
-: FLOAT-SRC ( -- str )
-   s\" require src/lib/ffi-abi.f\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\n: MAIN ( -- ) 2.0 10.0 POW f>s . ;" ;
-
-\ The fifth argument is past Win64's four argument registers.
-: CALLBACK-SRC ( -- str )
-   s\" require src/lib/ffi-callback.f\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n: MAIN ( -- ) ;" ;
-
-\ ZONE and LOCAL>EPOCH reach icu.dll's rows, one taking a float.
-: ZONE-SRC ( -- str )
-   s\" require src/lib/date-zone.f\nrequire src/lib/arena.f\n: MAIN ( -- ) ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE ;" ;
-
-: WAIT-SRC ( -- str )
-   s\" require src/lib/aio.f\nrequire src/lib/fd.f\n: MAIN ( -- ) 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ;" ;
-
-: ARITY ( CMD:command -- CMD:command )
-   EIGHT-SRC s" eight.f" s" eight.exe" CASE!
-   s" a FUNCTION: with 8 C arguments builds" T-LABEL
-   BUILT
-   TEN-SRC s" ten.f" s" ten.exe" CASE!
-   s" a FUNCTION: with 10 C arguments builds" T-LABEL
-   BUILT
-   FLOAT-SRC s" float.f" s" float.exe" CASE!
-   s" a FUNCTION: with float inputs and result builds" T-LABEL
-   BUILT
-   CALLBACK-SRC s" callback.f" s" callback.exe" CASE!
-   s" a CALLBACK: with 5 arguments, one a float, builds" T-LABEL
-   BUILT
-   WAIT-SRC s" wait.f" s" wait.exe" CASE!
-   s" a program that waits through AIO builds" T-LABEL
-   BUILT
-   ZONE-SRC s" zone.f" s" zone.exe" CASE!
-   s" a program that converts a local time builds" T-LABEL
-   BUILT ;
-
 : HANDLE-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\n: MAIN ( -- ) FFI:PROCESS-HANDLE . ;" ;
 
@@ -220,7 +178,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    rc EXIT-STATUS:USAGE T= ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER REJECTIONS ARITY NO-PROCESS-HANDLE
+   [: SAME-BUILDS HEADER REJECTIONS NO-PROCESS-HANDLE
       NO-ENGINE ;] CMD:WITH-COMMAND ;
 
 public
