@@ -2,13 +2,16 @@
 \ strict UTF-16LE conversion and strict UTF-16BE decoding, through
 \ src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
-\ Expected counts and bytes are written from the definitions, not computed; each
-\ byte UTF8:NEXT answers as `raw-byte` is one unit. The column cases are the
-\ language server's use: the units before a byte offset on one line.
+\ The cases pin edges and rejections, their counts and bytes written from the
+\ definitions; each byte UTF8:NEXT answers as `raw-byte` is one unit. The
+\ property draws mixed texts and checks them against a model built beside them.
 
 require src/lib/error.f
+require src/lib/fmt.f
 require src/lib/heap.f
+require src/lib/property.f
 require src/lib/span.f
+require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
 require src/lib/vector.f
@@ -38,94 +41,31 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
    {: s:str unit:n want:n :}
    s unit UTF16:OFFSET want T= ;
 
-: BMP ( -- )
-   s" " 0 UNITS=
-   s" abc" 3 UNITS=
-   s\" \xEF\xBF\xBF" 1 UNITS=            \ U+FFFF, the last BMP scalar
-   s\" caf\xC3\xA9" 4 UNITS= ;
-
-: SUPPLEMENTARY ( -- )
-   s\" \xF0\x90\x80\x80" 2 UNITS=        \ U+10000, the first surrogate pair
-   s\" \xF4\x8F\xBF\xBF" 2 UNITS=        \ U+10FFFF, the last scalar
-   s\" \xF0\x9F\x98\x80" 2 UNITS=        \ U+1F600
-   s\" a\xF0\x9F\x98\x80b\xF0\x9F\x98\x80" 6 UNITS= ;
-
-: COLUMNS ( -- )
-   s\" \xF0\x9F\x98\x80 x" STR:DATA 5 >str 3 UNITS=
-   s\" \xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80x" STR:DATA 9 >str 4 UNITS= ;
+\ The last one-unit scalar and the first and last pairs.
+: UNIT-EDGES ( -- )
+   s\" \xEF\xBF\xBF" 1 UNITS=
+   s\" \xEF\xBF\xBFx" 1 3 OFFSET=
+   s\" \xF0\x90\x80\x80" 2 UNITS=
+   s\" \xF4\x8F\xBF\xBF" 2 UNITS= ;
 
 \ Invalid UTF-8 counts as UTF8:NEXT reads it: one unit for every byte it answers
 \ as `raw-byte`, the width of the U+FFFD that stands for that byte. A truncated
 \ sequence is one unit per byte, where Unicode's maximal-subpart practice would
 \ count one for its whole prefix.
 : INVALID ( -- )
-   s\" \x80" 1 UNITS=                    \ a lone continuation byte
-   s\" \xFF" 1 UNITS=                    \ a byte no sequence starts with
    s\" \xC0\x80" 2 UNITS=                \ U+0000 in two bytes, overlong
    s\" \xED\xA0\x80" 3 UNITS=            \ U+D800, an encoded surrogate
    s\" \xF4\x90\x80\x80" 4 UNITS=        \ past U+10FFFF
    s\" \xE2\x82A" 3 UNITS=               \ a three-byte prefix cut by an A
-   s\" \xF0\x9F\x98" 3 UNITS=            \ a four-byte prefix cut by the span's end
-   s\" \x80\xF0\x9F\x98\x80" 3 UNITS= ;  \ a stray byte, then a pair
-
-: OFFSET-EDGES ( -- )
-   s" abc" 0 0 OFFSET=
-   s\" \xF0\x9F\x98\x80" 0 0 OFFSET=
-   s" " 0 0 OFFSET=
-   s" " 1 0 OFFSET=
-   s" " 9 0 OFFSET= ;
-
-\ A scalar below U+10000 is one unit, so an index lands on its scalar's first
-\ byte; an index at the span's units or past them is the span's length.
-: OFFSET-BMP ( -- )
-   s" abc" 1 1 OFFSET=
-   s" abc" 2 2 OFFSET=
-   s" abc" 3 3 OFFSET=
-   s" abc" 7 3 OFFSET=
-   s\" caf\xC3\xA9x" 4 5 OFFSET=          \ after a two-byte scalar
-   s\" \xE2\x82\xACx" 1 3 OFFSET=         \ after U+20AC, three bytes
-   s\" \xEF\xBF\xBFx" 1 3 OFFSET= ;       \ after U+FFFF, still one unit
-
-\ A scalar at or above U+10000 is two units: the first starts the scalar, and
-\ the second, inside the pair, names no byte and rounds to the byte after it.
-: OFFSET-PAIR ( -- )
-   s\" a\xF0\x9F\x98\x80b" 1 1 OFFSET=     \ the pair's first unit
-   s\" a\xF0\x9F\x98\x80b" 2 5 OFFSET=     \ inside the pair
-   s\" a\xF0\x9F\x98\x80b" 3 5 OFFSET=     \ the b after it
-   s\" a\xF0\x9F\x98\x80b" 4 6 OFFSET=     \ at the end
-   s\" \xF0\x9F\x98\x80" 1 4 OFFSET=       \ inside a pair that ends the span
-   s\" \xF0\x9F\x98\x80" 2 4 OFFSET= ;     \ at the end
+   s\" \xF0\x9F\x98" 3 UNITS= ;          \ a four-byte prefix cut by the span's end
 
 : OFFSET-INVALID ( -- )
-   s\" \x80x" 1 1 OFFSET=                  \ after a lone continuation byte
    s\" \xC0\x80x" 1 1 OFFSET=              \ within an overlong U+0000
    s\" \xC0\x80x" 2 2 OFFSET=
    s\" \xE2\x82A" 2 2 OFFSET=              \ a three-byte prefix cut by an A
    s\" \xE2\x82A" 3 3 OFFSET=
    s\" \xF0\x9F\x98" 2 2 OFFSET=           \ a four-byte prefix cut by the end
-   s\" \xF0\x9F\x98" 3 3 OFFSET=
-   s\" \x80\xF0\x9F\x98\x80" 1 1 OFFSET=   \ a stray byte, then a pair
-   s\" \x80\xF0\x9F\x98\x80" 2 5 OFFSET= ;
-
-\ A, two-byte, three-byte and four-byte scalars, a raw byte, then x: scalar
-\ boundaries at bytes 0 1 3 6 10 11 12, which are units 0 1 2 3 5 6 7. Unit 4
-\ is inside the pair, the one index that does not come back.
-: MIXED ( -- str )
-   s\" a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\x80x" ;
-
-: BYTE-TRIP ( n -- )
-   {: b:n :}
-   MIXED MIXED STR:DATA b >str UTF16:UNITS UTF16:OFFSET b T= ;
-
-: UNIT-TRIP ( n -- )
-   {: unit:n :}
-   MIXED STR:DATA MIXED unit UTF16:OFFSET >str UTF16:UNITS unit T= ;
-
-: ROUND-TRIPS ( -- )
-   0 BYTE-TRIP 1 BYTE-TRIP 3 BYTE-TRIP 6 BYTE-TRIP
-   10 BYTE-TRIP 11 BYTE-TRIP 12 BYTE-TRIP
-   0 UNIT-TRIP 1 UNIT-TRIP 2 UNIT-TRIP 3 UNIT-TRIP
-   5 UNIT-TRIP 6 UNIT-TRIP 7 UNIT-TRIP ;
+   s\" \xF0\x9F\x98" 3 3 OFFSET= ;
 
 : NEGATIVE-LENGTH ( -- )
    s" a" STR:DATA -1 >str UTF16:UNITS drop ;
@@ -164,24 +104,12 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 
 
 : VECTORS ( -- )
-   s" " s" " BOTH=
-   s\" \x44\x00\x65\x00\x66\x00\x61\x00\x75\x00\x6C\x00\x74\x00" s" Default" BOTH=
    s\" a\x00\x00\x00b\x00" s\" a\x00b" BOTH=          \ an embedded NUL
-   s\" \xE9\x00" s\" \xC3\xA9" BOTH=                  \ U+00E9
    s\" \xFF\xD7" s\" \xED\x9F\xBF" BOTH=              \ U+D7FF, just below the surrogates
    s\" \x00\xE0" s\" \xEE\x80\x80" BOTH=              \ U+E000, just above them
    s\" \xFF\xFF" s\" \xEF\xBF\xBF" BOTH=              \ U+FFFF, the last one-unit scalar
    s\" \x00\xD8\x00\xDC" s\" \xF0\x90\x80\x80" BOTH=  \ U+10000, the first pair
-   s\" \xFF\xDB\xFF\xDF" s\" \xF4\x8F\xBF\xBF" BOTH=  \ U+10FFFF, the last pair
-   s\" \x3D\xD8\x00\xDE" s\" \xF0\x9F\x98\x80" BOTH= ; \ U+1F600, a surrogate pair
-
-
-: ROUND-TRIP ( -- )
-   s\" a\x00\xC3\xA9\xEF\xBF\xBF\xF0\x9F\x98\x80z" {: text:str :}
-   LE-BUF @ 0 VEC:RESIZE  LE-OUT @ 0 VEC:RESIZE
-   text LE-BUF @ UTF16:APPEND-UTF8>LE
-   LE-BUF @ GOT$ LE-OUT @ UTF16:APPEND-LE>UTF8
-   LE-OUT @ GOT$ text T$= ;
+   s\" \xFF\xDB\xFF\xDF" s\" \xF4\x8F\xBF\xBF" BOTH= ; \ U+10FFFF, the last pair
 
 
 : APPENDS ( -- )
@@ -219,13 +147,9 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
    LE-BUF @ GOT$ want T$= ;
 
 : BE-VECTORS ( -- )
-   s\" \x00\x44\x00\x65\x00\x66\x00\x61\x00\x75\x00\x6C\x00\x74" s" Default" BE>UTF8=
-   s\" \x00\xE9" s\" \xC3\xA9" BE>UTF8=                \ U+00E9
-   s\" \x20\xAC" s\" \xE2\x82\xAC" BE>UTF8=            \ U+20AC, whose LE reading is U+AC20
    s\" \xD7\xFF\xE0\x00" s\" \xED\x9F\xBF\xEE\x80\x80" BE>UTF8= \ U+D7FF and U+E000, beside the surrogates
    s\" \xD8\x00\xDC\x00" s\" \xF0\x90\x80\x80" BE>UTF8=  \ U+10000, the first pair
-   s\" \xDB\xFF\xDF\xFF" s\" \xF4\x8F\xBF\xBF" BE>UTF8=  \ U+10FFFF, the last pair
-   s\" \xD8\x3D\xDE\x00" s\" \xF0\x9F\x98\x80" BE>UTF8= ; \ U+1F600
+   s\" \xDB\xFF\xDF\xFF" s\" \xF4\x8F\xBF\xBF" BE>UTF8= ; \ U+10FFFF, the last pair
 
 \ A rejected big-endian input leaves in the vector what its little-endian twin
 \ leaves, the third string.
@@ -259,13 +183,158 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 : CONVERSIONS ( -- )
    LE-BUF FRESH  LE-OUT FRESH
    VECTORS
-   ROUND-TRIP
    APPENDS
    LE-REJECTIONS
    BE-VECTORS
    BE-REJECTIONS
    UTF8-REJECTIONS
    LE-BUF RELEASE  LE-OUT RELEASE ;
+
+\ ---- A drawn text against a model built beside it --------------------------
+\ A text is a list of elements, each a scalar of a drawn UTF-8 width or a stray
+\ byte. The model holds its scalars' UTF-16LE and BE units and, per element
+\ boundary, the bytes and units before it.
+
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+32 constant ELEMENTS-MOST
+
+TYPED-VARIABLE DRAWN ^VEC:vector<u8>
+TYPED-VARIABLE WANT-LE ^VEC:vector<u8>
+TYPED-VARIABLE WANT-BE ^VEC:vector<u8>
+TYPED-VARIABLE BYTE-ENDS ^VEC:vector<n>
+TYPED-VARIABLE UNIT-ENDS ^VEC:vector<n>
+variable HAS-STRAY
+variable PAST
+
+: BYTE+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+
+: CONT ( n n -- n ) {: c:n shift:n :}
+   c shift rshift $3F and $80 or ;
+
+: UTF8+ ( n -- ) {: c:n :}
+   DRAWN @ {: out:^ :}
+   c $80 < if c out BYTE+ exit then
+   c $800 < if c 6 rshift $C0 or out BYTE+  c 0 CONT out BYTE+ exit then
+   c $10000 < if
+      c 12 rshift $E0 or out BYTE+
+   else
+      c 18 rshift $F0 or out BYTE+  c 12 CONT out BYTE+
+   then
+   c 6 CONT out BYTE+  c 0 CONT out BYTE+ ;
+
+: UNIT+ ( n -- ) {: u:n :}
+   u $FF and WANT-LE @ BYTE+  u 8 rshift WANT-LE @ BYTE+
+   u 8 rshift WANT-BE @ BYTE+  u $FF and WANT-BE @ BYTE+ ;
+
+\ Appends the scalar's units to the model and answers how many.
+: UNITS+ ( n -- n ) {: c:n :}
+   c $10000 < if c UNIT+ 1 exit then
+   c $10000 - {: v:n :}
+   v 10 rshift $D800 + UNIT+  v $3FF and $DC00 + UNIT+  2 ;
+
+\ Three-byte scalars skip the surrogates.
+: WIDTH-SCALAR ( n -- n ) {: width:n :}
+   width 1 = if $80 PROP:RND% exit then
+   width 2 = if $780 PROP:RND% $80 + exit then
+   width 3 = if $F000 PROP:RND% $800 + dup $D800 >= if $800 + then exit then
+   $100000 PROP:RND% $10000 + ;
+
+\ A continuation byte, C0, C1 or F5 to FF: no byte drawn after it completes a
+\ canonical sequence, so UTF8:NEXT answers it as `raw-byte`, one unit.
+: STRAY ( -- n )
+   77 PROP:RND% {: i:n :}
+   i 64 < if i $80 + exit then
+   i 66 < if i 64 - $C0 + exit then
+   i 66 - $F5 + ;
+
+: SCALAR+ ( n -- n )
+   WIDTH-SCALAR {: c:n :}
+   c UTF8+  c UNITS+ ;
+
+: STRAY+ ( -- n )
+   STRAY DRAWN @ BYTE+  true HAS-STRAY !  1 ;
+
+\ Answers the element's units; one draw in 32 is a stray byte.
+: ELEMENT+ ( -- n )
+   32 PROP:RND% {: r:n :}
+   r 31 = if STRAY+ exit then
+   r 8 / 1+ SCALAR+ ;
+
+: END+ ( n -- ) {: units:n :}
+   DRAWN @ VEC:COUNT BYTE-ENDS @ VEC:PUSH !
+   units UNIT-ENDS @ VEC:PUSH ! ;
+
+: DRAW ( -- )
+   DRAWN @ 0 VEC:RESIZE  WANT-LE @ 0 VEC:RESIZE  WANT-BE @ 0 VEC:RESIZE
+   BYTE-ENDS @ 0 VEC:RESIZE  UNIT-ENDS @ 0 VEC:RESIZE
+   false HAS-STRAY !
+   0 END+
+   0 begin UNIT-ENDS @ VEC:COUNT ELEMENTS-MOST <=  8 PROP:RND% 0<>  and while
+      ELEMENT+ +  dup END+
+   repeat drop
+   16 PROP:RND% 1+ PAST ! ;
+
+: NOTE-DRAWN ( -- )
+   DRAWN @ VEC:BYTES {: t:str :}
+   s" text" PROP:NOTE
+   t STR:LEN 0 ?do
+      s"  " PROP:NOTE  t STR:DATA i + c@ 2 FMT:HEX-WIDTH$ PROP:NOTE
+   loop
+   s" ; " PROP:NOTE  s" past the end by " PAST @ PROP:NOTE-N ;
+
+: ENDS@ ( ^VEC:vector<n> n -- n ) VEC:AT @ ;
+
+\ The index inside a pair that starts at boundary i rounds to the next one.
+: INSIDE? ( str n -- bool ) {: s:str i:n :}
+   i 1+ UNIT-ENDS @ VEC:COUNT >= if true exit then
+   UNIT-ENDS @ i 1+ ENDS@  UNIT-ENDS @ i ENDS@ -  2 <> if true exit then
+   s  UNIT-ENDS @ i ENDS@ 1+  UTF16:OFFSET  BYTE-ENDS @ i 1+ ENDS@ = ;
+
+\ The text before boundary i measures its units, and OFFSET of them is its bytes.
+: BOUNDARY? ( str n -- bool ) {: s:str i:n :}
+   BYTE-ENDS @ i ENDS@ {: b:n :}
+   UNIT-ENDS @ i ENDS@ {: u:n :}
+   s STR:DATA b >str UTF16:UNITS u =
+   s u UTF16:OFFSET b =  and
+   s i INSIDE?  and ;
+
+: MEASURES? ( str -- bool ) {: s:str :}
+   true  UNIT-ENDS @ VEC:COUNT 0 ?do s i BOUNDARY? and loop
+   UNIT-ENDS @  UNIT-ENDS @ VEC:COUNT 1-  ENDS@ PAST @ + {: past:n :}
+   s past UTF16:OFFSET  s STR:LEN =  and ;
+
+: DECODED? ( ^VEC:vector<u8> -- bool )
+   VEC:BYTES DRAWN @ VEC:BYTES STR:= ;
+
+\ A text with a stray byte is E-UTF8; any other converts to the model's units,
+\ which decode back to it in either byte order.
+: CONVERTS? ( -- bool )
+   LE-BUF @ 0 VEC:RESIZE  LE-OUT @ 0 VEC:RESIZE
+   HAS-STRAY @ if
+      [: DRAWN @ VEC:BYTES LE-BUF @ UTF16:APPEND-UTF8>LE ;] catch UTF16:E-UTF8 = exit
+   then
+   DRAWN @ VEC:BYTES LE-BUF @ UTF16:APPEND-UTF8>LE
+   LE-BUF @ VEC:BYTES WANT-LE @ VEC:BYTES STR:=
+   WANT-LE @ VEC:BYTES LE-OUT @ UTF16:APPEND-LE>UTF8  LE-OUT @ DECODED?  and
+   LE-OUT @ 0 VEC:RESIZE
+   WANT-BE @ VEC:BYTES LE-OUT @ UTF16:APPEND-BE>UTF8  LE-OUT @ DECODED?  and ;
+
+: TEXT-OK? ( -- bool )
+   DRAW  NOTE-DRAWN
+   DRAWN @ VEC:BYTES MEASURES?  CONVERTS?  and ;
+
+: PROPERTY ( -- )
+   DRAWN FRESH  WANT-LE FRESH  WANT-BE FRESH  LE-BUF FRESH  LE-OUT FRESH
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW BYTE-ENDS !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW UNIT-ENDS !
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" UNITS, OFFSET and the conversions agree with a drawn text's model" T-LABEL
+   PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR
+   UNIT-ENDS @ VEC:DELETE  BYTE-ENDS @ VEC:DELETE
+   LE-OUT RELEASE  LE-BUF RELEASE  WANT-BE RELEASE  WANT-LE RELEASE  DRAWN RELEASE ;
 
 \ The high surrogates' edges, and a low surrogate, which is none.
 : HIGHS ( -- )
@@ -276,17 +345,12 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 
 : MAIN ( -- )
    T-RESET
-   BMP
-   SUPPLEMENTARY
-   COLUMNS
+   UNIT-EDGES
    INVALID
-   OFFSET-EDGES
-   OFFSET-BMP
-   OFFSET-PAIR
    OFFSET-INVALID
-   ROUND-TRIPS
    REJECTIONS
    CONVERSIONS
+   PROPERTY
    HIGHS
    T-REPORT
    s" utf16-test: ok" type cr ;
