@@ -955,6 +955,21 @@ package SPARQL
    sql VEC:BYTES s" knowledge.sparql_number_term(u.id)" STR:COUNT-SUB
    2 T= ;
 
+\ A count per predicate, a constant in each source, scans each FROM item
+\ once; a GROUP BY on a variable no pattern binds unpivots no source.
+: TEST-CONSTANT-SCANS ( str ^VEC:vector<u8> -- )
+   {: store:str sql:^ :}
+   s" constant scans" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
+   text s" AS x(ok, " STR:COUNT-SUB 0 T<>
+   s" unbound key scans" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS x(ok, " STR:COUNT-SUB 0 T= ;
+
 \ A count per named graph counts each graph's sources by FROM item, one
 \ scan each, never over a derived union of those sources.
 : TEST-GRAPH-SCANS ( str ^VEC:vector<u8> -- )
@@ -1085,6 +1100,7 @@ package SPARQL
    store names ends HEAVY-NAMES
    store sql TEST-ONE-SCAN
    store sql TEST-ROOT-SCANS
+   store sql TEST-CONSTANT-SCANS
    store sql TEST-GRAPH-SCANS
    store sql TEST-GRAPH-SUMS
    store q sql TEST-WIDE-SUMS
@@ -1554,13 +1570,13 @@ package SPARQL
    T$= ;
 
 \ Sources each binding the GROUP BY variable to a constant of its own
-\ group on their own, by a count whose scans differ or by a SAMPLE.
+\ group on their own by a SAMPLE; a count of them is one scan.
 : TEST-APART-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
-   s" a count per apart constant groups each source" T-LABEL
+   s" a count per apart constant scans the sources once" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t3.v1,$3,t3.v3))::text AS b FROM (SELECT t2.v1 AS v1, (t2.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, sparql.number(count(*),'integer') AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t2) AS t3) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t4.v1,$3,t4.v3))::text AS b FROM (SELECT t3.v1 AS v1, (t3.a0) AS v3 FROM (SELECT t2.v1 AS v1, sparql.number(coalesce(sum(t2.a0),0),'integer') AS a0 FROM (SELECT x.v1, x.a0 FROM (SELECT count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c0, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c1, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c2, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c3, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c4, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c5, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c6, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c7 FROM t.facts AS u WHERE (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL) OR (u.s IS NOT NULL AND u.o IS NOT NULL)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb, s.c1), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, s.c3), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, s.c5), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, s.c7)) AS x(ok, v1, a0) WHERE x.ok) AS t2 GROUP BY t2.v1) AS t3) AS t4) AS q) AS r"
    T$=
    s" a sample per apart constant groups each source" T-LABEL
    s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL

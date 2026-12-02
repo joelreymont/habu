@@ -6,13 +6,16 @@
 \ anchors as the whole query does, and presents its columns as the
 \ union's columns do. Where every aggregate is COUNT without DISTINCT,
 \ every GROUP BY key binds a variable and two of the branches' sources
-\ read one FROM item with keys equal in text and shape root, the
-\ partial counts regroup, those alike counted in one scan, each filtered
-\ by its conditions. Else, where a GROUP BY variable binds each branch
-\ always to a term no other branch binds it to, each group lies in one
-\ branch: the branches' groups are the groups, and a WHERE over them
-\ holds the conditions. Else, where every aggregate is COUNT, MIN, MAX or
-\ SAMPLE without DISTINCT and every GROUP BY key binds a variable, the
+\ read one FROM item with keys equal in text and shape root, or each
+\ binding every key to a constant, the partial counts regroup, those
+\ alike counted in one scan, each filtered by its conditions; one scan
+\ of constant keys has no GROUP BY, and a VALUES row per source with a
+\ solution gives its keys and counts. Else, where a GROUP BY variable
+\ binds each branch always to a term no other branch binds it to, each
+\ group lies in one branch: the branches' groups are the groups, and a
+\ WHERE over them holds the conditions. Else, where every aggregate is
+\ COUNT, MIN, MAX or SAMPLE without DISTINCT and every GROUP BY key
+\ binds a variable, the
 \ branches' partial groups regroup: COUNT sums its counts, 0 for none;
 \ MIN and MAX take the first of their partials in ORDER BY's order,
 \ which an unbound leads as in the whole, or where the union's column is
@@ -36,6 +39,7 @@ require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
+require src/lib/sparql/emit-arms.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 
@@ -43,13 +47,15 @@ package SPARQL
 private
 
 \ A union's leaves, the columns they are presented as, each one's GROUP BY
-\ text and roots (NULL-PTR without GROUP BY), and 1 per leaf ALIKE took.
+\ text and roots (NULL-PTR without GROUP BY), 1 per leaf ALIKE or UNPIVOTED
+\ took, and 1 per leaf whose keys are all constants.
 STRUCTURE keyed DERIVE addr
    FIELD leaves ^VEC:vector<leaf>
    FIELD cols ^VEC:vector<binding>
    FIELD keys ^VEC:vector<^rel>
    FIELD roots ^VEC:vector<n>  \ leaf-major, each key's KEY-ROOT
    FIELD done ^VEC:vector<u8>
+   FIELD constant ^VEC:vector<u8>
 ;STRUCTURE
 
 \ Appends COUNT's bare count of the call over u.
@@ -182,15 +188,19 @@ STRUCTURE keyed DERIVE addr
       loop
    loop false ;
 
-\ Whether leaves i and j of ks are ONE-FROM? and, where they are keyed,
-\ group by one text, each key native in both under one root or in neither.
-: ONE-SCAN? ( ^plan ^keyed n n -- bool )
+\ Whether leaves i and j of ks, where they are keyed, group by one text,
+\ each key native in both under one root or in neither.
+: SAME-KEYS? ( ^plan ^keyed n n -- bool )
    {: plan ks:^ i:n j:n :}
-   plan ks KEYED-LEAVES @ i j ONE-FROM? 0= if false exit then
    plan PLAN-CURSORS @ {: cs:^ :} ks KEYED-KEYS @ {: keys:^ :}
    keys NULL-PTR = if true exit then
    cs keys i VEC:AT @ keys j VEC:AT @ REL= 0= if false exit then
    ks i j SAME-ROOTS? ;
+
+: ONE-SCAN? ( ^plan ^keyed n n -- bool )
+   {: plan ks:^ i:n j:n :}
+   plan ks KEYED-LEAVES @ i j ONE-FROM? 0= if false exit then
+   plan ks i j SAME-KEYS? ;
 
 \ r's bindings of the variables the query's aggregate calls and GROUP BY
 \ keys read, in the work arena; the plan's marks stay as they were.
@@ -221,8 +231,16 @@ STRUCTURE keyed DERIVE addr
    state state state query GROUP-BY-NODE NODE-A@ LIST-LENGTH {: m:n :}
    plan WORK-AL m k * [type] n VEC:NEW ;
 
-\ Leaf k's key text into t and its keys' roots into ks, read before the
-\ leaf's cut.
+\ Whether branch b binds g's variable to a constant.
+: CONSTANT-KEY? ( ^relation ^binding -- bool )
+   {: b:^ g:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   bs g BINDING-VAR @ FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT {: x:^ :} x x CONSTANTS? ;
+
+\ Leaf k's key text into t, its keys' roots into ks and whether it has keys
+\ and binds each to a constant, read before the leaf's cut.
 : KEYED-LEAF ( ^plan n ^keyed ^rel n -- )
    {: plan query:n ks:^ t:^ k:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -230,9 +248,12 @@ STRUCTURE keyed DERIVE addr
    plan query b ks KEYED-COLS @ t KEY-BRANCH nip
    RELATION-BINDINGS @ {: gs:^ :}
    ks KEYED-ROOTS @ {: rs:^ :} k ks STRIDE * {: at:n :}
-   gs VEC:COUNT 0 ?do
-      plan b gs i VEC:AT KEY-ROOT rs at i + VEC:AT !
-   loop work mark ARENA:CUT ;
+   gs VEC:COUNT 0<> gs VEC:COUNT 0 ?do
+      gs i VEC:AT {: g:^ :}
+      plan b g KEY-ROOT rs at i + VEC:AT !
+      b g CONSTANT-KEY? and
+   loop if 1 ks KEYED-CONSTANT @ k VEC:AT c! then
+   work mark ARENA:CUT ;
 
 \ Leaves ls and r's READ-COLUMNS in the work arena; with a GROUP BY, each
 \ leaf's keys' roots and key text, in the statement's texts to outlast a cut.
@@ -241,6 +262,7 @@ STRUCTURE keyed DERIVE addr
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan query r READ-COLUMNS {: cols:^ :} cols ks KEYED-COLS !
    ls ks KEYED-LEAVES !  al ls LEN [type] u8 VEC:NEW ks KEYED-DONE !
+   al ls LEN [type] u8 VEC:NEW ks KEYED-CONSTANT !
    plan TREE query GROUP-BY-NODE 0= if ks exit then
    al ls LEN [type] ^rel VEC:NEW {: keys:^ :} keys ks KEYED-KEYS !
    plan query ls LEN NEW-ROOTS ks KEYED-ROOTS !
@@ -258,6 +280,35 @@ STRUCTURE keyed DERIVE addr
       plan ks k i ONE-SCAN? if 1 done i VEC:AT c! 1+ then
    loop ;
 
+\ Whether leaf k of ks binds each key to a constant.
+: CONSTANT-KEYS? ( ^keyed n -- bool )
+   {: ks:^ k:n :} ks KEYED-CONSTANT @ k VEC:AT c@ 0<> ;
+
+: UNPIVOTS? ( ^plan ^keyed n n -- bool )
+   {: plan ks:^ i:n j:n :}
+   ks i CONSTANT-KEYS? ks j CONSTANT-KEYS? and 0= if false exit then
+   plan ks KEYED-LEAVES @ i j ONE-FROM? ;
+
+\ Leaf k and each leaf after it UNPIVOTS? with it, in the work arena,
+\ marked done.
+: UNPIVOTED ( ^plan ^keyed n -- ^VEC:vector<leaf> )
+   {: plan ks:^ k:n :}
+   ks KEYED-LEAVES @ {: ls:^ :}
+   plan WORK-AL 0 [type] leaf VEC:NEW {: ms:^ :}
+   ls LEN k ?do
+      plan ks k i UNPIVOTS? if
+         1 ks KEYED-DONE @ i VEC:AT c!
+         ls i VEC:AT {: f:^ :}
+         ms f LEAF-BRANCH @ f LEAF-CONSTANTS @ +LEAF
+      then
+   loop ms ;
+
+\ Appends ` FILTER (WHERE c)` where clause c holds a condition.
+: +COUNT-FILTER ( ^plan ^rel ^clause -- )
+   {: plan v:^ c:^ :}
+   c CLAUSE-EMPTY? if exit then
+   v s"  FILTER (WHERE " +SQL plan v c +CLAUSE v s" )" +SQL ;
+
 \ Appends a's count over leaf f as cols present it, filtered by f's
 \ conditions where it has some; the presentation is cut after.
 : +FILTERED ( ^plan ^rel ^VEC:vector<binding> ^leaf ^aggregate -- )
@@ -265,10 +316,7 @@ STRUCTURE keyed DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan f CARRIED cols PRESENTED {: u:^ :}
    plan v u a AGGREGATE-NODE @ +BARE-COUNT
-   u RELATION-WHERE @ {: c:^ :}
-   c CLAUSE-EMPTY? 0= if
-      v s"  FILTER (WHERE " +SQL plan v c +CLAUSE v s" )" +SQL
-   then work mark ARENA:CUT ;
+   plan v u RELATION-WHERE @ +COUNT-FILTER work mark ARENA:CUT ;
 
 \ Points each aggregate at the sum of its filtered counts, as cols present
 \ them, over leaf k and the leaves after it that ONE-SCAN? finds alike.
@@ -284,18 +332,24 @@ STRUCTURE keyed DERIVE addr
       loop v a AGGREGATE-SQL !
    loop ;
 
-\ The OR of the conditions of leaf k and the leaves after it that
-\ ONE-SCAN? finds alike, each in parentheses; empty when one has none.
-: OR-WHERE ( ^plan ^keyed n -- ^rel )
-   {: plan ks:^ k:n :}
-   plan NEW-SQL {: v:^ :} ks KEYED-LEAVES @ {: ls:^ :}
+\ The OR of the conditions of the leaves of ls from k on that keep
+\ holds for, each in parentheses; empty when one has none.
+: OR-OF ( ^plan ^VEC:vector<leaf> n [ n -- bool ] -- ^rel )
+   {: plan ls:^ k:n keep :}
+   plan NEW-SQL {: v:^ :}
    ls LEN k ?do
-      plan ks k i ONE-SCAN? if
+      i keep execute if
          ls i VEC:AT LEAF-BRANCH @ RELATION-WHERE @ {: c:^ :}
          c CLAUSE-EMPTY? if plan NEW-SQL unloop exit then
          v s"  OR " +SEP  v s" (" +SQL plan v c +CLAUSE v s" )" +SQL
       then
    loop v ;
+
+\ The OR-OF leaf k and the leaves after it that ONE-SCAN? finds alike.
+: OR-WHERE ( ^plan ^keyed n -- ^rel )
+   {: plan ks:^ k:n :}
+   plan ks KEYED-LEAVES @ k
+   [: plan swap ks swap k swap ONE-SCAN? ;] OR-OF ;
 
 \ Leaf k's group, its gb and keys: PARTS of a lone leaf, else SUMS, run
 \ before leaf k is presented, and the OR-WHERE.
@@ -320,8 +374,89 @@ STRUCTURE keyed DERIVE addr
    plan query cols ks k keys SCAN-OF {: s:^ gb:^ :}
    plan from s gb keys +KEYED-GROUPS ;
 
+\ Column k of an unpivoted scan's counts, `cK`.
+: +COUNT-NAME ( ^rel n -- ) {: v:^ k:n :} v s" c" +SQL v k +INT ;
+
+\ How many columns of counts an unpivoted scan has per leaf.
+: COUNT-WIDTH ( ^plan -- n ) PLAN-AGGREGATES @ VEC:COUNT 1+ ;
+
+\ Appends leaf f's counts from column k: of its solutions, then of each
+\ aggregate as cols present f, each filtered by f's conditions.
+: +LEAF-COUNTS ( ^plan ^rel ^VEC:vector<binding> ^leaf n -- )
+   {: plan v:^ cols:^ f:^ k:n :}
+   plan PLAN-AGGREGATES @ {: as:^ :}
+   v s" count(*)" +SQL
+   plan v f LEAF-BRANCH @ RELATION-WHERE @ +COUNT-FILTER
+   v s"  AS " +SQL v k +COUNT-NAME
+   as VEC:COUNT 0 ?do
+      v s" , " +SQL plan v cols f as i VEC:AT +FILTERED
+      v s"  AS " +SQL v k i + 1+ +COUNT-NAME
+   loop ;
+
+\ Appends ` FROM` leaves ms's FROM item and ` WHERE` the OR of their
+\ conditions, each in parentheses; no WHERE when one has none.
+: +UNPIVOT-FROM ( ^plan ^rel ^VEC:vector<leaf> -- )
+   {: plan v:^ ms:^ :}
+   v ms 0 VEC:AT LEAF-BRANCH @ +FROM-OF
+   plan ms 0 [: drop true ;] OR-OF {: w:^ :}
+   w EMPTY? if exit then
+   v s"  WHERE " +TEXT v w +REL ;
+
+\ Appends `SELECT` the counts of leaves ms over their FROM item.
+: +UNPIVOT-COUNTS
+   ( ^plan ^rel ^VEC:vector<binding> ^VEC:vector<leaf> -- )
+   {: plan v:^ cols:^ ms:^ :}
+   v s" SELECT " +SQL
+   ms LEN 0 ?do
+      i 0<> if v s" , " +SQL then
+      plan v cols ms i VEC:AT i plan COUNT-WIDTH * +LEAF-COUNTS
+   loop plan v ms +UNPIVOT-FROM ;
+
+\ Appends leaf f's VALUES row over s's counts from column k: whether it
+\ has a solution, its keys as columns ks present f, its counts.
+: +UNPIVOT-ROW ( ^plan ^rel ^VEC:vector<binding> ^leaf n -- )
+   {: plan v:^ ks:^ f:^ k:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan f CARRIED ks PRESENTED RELATION-BINDINGS @ {: us:^ :}
+   v s" (s." +SQL v k +COUNT-NAME v s"  > 0" +SQL
+   plan v us +VALUES-OF work mark ARENA:CUT
+   plan COUNT-WIDTH 1 ?do v s" , s." +SQL v k i + +COUNT-NAME loop
+   v s" )" +SQL ;
+
+\ Appends gs's columns, then the aggregates', each after prefix.
+: +UNPIVOT-COLUMNS ( ^plan ^rel str ^VEC:vector<binding> -- )
+   {: plan v:^ prefix:str gs:^ :}
+   gs VEC:COUNT 0 ?do
+      i 0<> if v s" , " +SQL then
+      v prefix +SQL v gs i VEC:AT BINDING-VAR @ +NAME
+   loop
+   plan PLAN-AGGREGATES @ VEC:COUNT 0 ?do
+      v s" , " +SQL v prefix +SQL v s" a" +SQL v i +INT
+   loop ;
+
+\ Appends the partial SELECT of leaves ms, the header's one scan of
+\ their FROM item, as cols present them.
+: +UNPIVOT ( ^plan n ^rel ^VEC:vector<binding> ^VEC:vector<leaf> -- )
+   {: plan query:n from:^ cols:^ ms:^ :}
+   plan query plan ms 0 VEC:AT CARRIED cols plan NEW-SQL KEY-BRANCH
+   nip RELATION-BINDINGS @ {: gs:^ :}
+   plan WORK-AL 0 [type] binding VEC:NEW {: ks:^ :}  \ gs's columns of cols
+   gs VEC:COUNT 0 ?do
+      cols cols gs i VEC:AT BINDING-VAR @ FIND-VAR VEC:AT ks COPY-BINDING
+   loop
+   from s" SELECT " +SQL plan from s" x." gs +UNPIVOT-COLUMNS
+   from s"  FROM (" +TEXT plan from cols ms +UNPIVOT-COUNTS
+   from s" ) AS s CROSS JOIN LATERAL (VALUES " +TEXT
+   ms LEN 0 ?do
+      i 0<> if from s" , " +SQL then
+      plan from ks ms i VEC:AT i plan COUNT-WIDTH * +UNPIVOT-ROW
+   loop
+   from s" ) AS x(ok, " +SQL plan from s" " gs +UNPIVOT-COLUMNS
+   from s" ) WHERE x.ok" +SQL ;
+
 \ Appends the partial counts of ks's leaves, a UNION ALL of one partial
-\ SELECT per FROM item and keys, each under a mark cut after it.
+\ SELECT per FROM item and keys, or UNPIVOTED leaves, each under a mark
+\ cut after it.
 : +SCANS ( ^plan n ^rel ^keyed -- )
    {: plan query:n from:^ ks:^ :}
    plan WORK-ARENA {: work:^ :}
@@ -330,7 +465,9 @@ STRUCTURE keyed DERIVE addr
       done i VEC:AT c@ 0= if
          if from s"  UNION ALL " +TEXT then
          work ARENA:MARK {: m:n :}
-         plan query from cols ks i +SCAN
+         plan ks i UNPIVOTED {: ms:^ :}
+         ms LEN 1 > if plan query from cols ms +UNPIVOT
+         else plan query from cols ks i +SCAN then
          work m ARENA:CUT true
       then
    loop drop ;
@@ -338,11 +475,15 @@ STRUCTURE keyed DERIVE addr
 : SHARES-SCAN? ( ^plan ^keyed n -- bool )
    {: plan ks:^ k:n :}
    ks KEYED-LEAVES @ LEN k 1+ ?do
-      plan ks k i ONE-SCAN? if true unloop exit then
+      plan ks KEYED-LEAVES @ k i ONE-FROM? if
+         plan ks k i SAME-KEYS?
+         ks k CONSTANT-KEYS? ks i CONSTANT-KEYS? and or
+         if true unloop exit then
+      then
    loop false ;
 
 \ KEYED-BRANCHES of the leaves of b's kept branches, made once two are
-\ ONE-FROM?, where two are ONE-SCAN?; else NULL-PTR.
+\ ONE-FROM?, where two are ONE-SCAN? or UNPIVOTS?; else NULL-PTR.
 : SCANNED ( ^plan n ^relation ^branches ^texts -- ^keyed )
    {: plan query:n r:^ b:^ tx:^ :}
    plan b tx FLAT {: ls:^ :}

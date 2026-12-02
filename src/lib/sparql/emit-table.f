@@ -369,16 +369,21 @@ STRUCTURE chain DERIVE addr
    out SQL-LEN {: len:n :} plan out ok +CLAUSE
    out SQL-LEN len = if out s" true" +SQL then ;
 
+\ Appends `, <value>` for each binding.
+: +VALUES-OF ( ^plan ^rel ^VEC:vector<binding> -- )
+   {: plan out:^ vs:^ :}
+   vs VEC:COUNT 0 ?do
+      vs i VEC:AT {: v:^ :}
+      out s" , " +SQL plan out v v BINDING-SHAPE @ +VALUE
+   loop ;
+
 \ Appends `(<ok's +OK>, <cols as the union presents m>)`.
 : +VALUES-ROW ( ^plan ^rel ^clause ^relation ^VEC:vector<binding> -- )
    {: plan out:^ ok:^ m:^ cols:^ :}
    out s" (" +SQL plan out ok +OK
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan m cols PRESENTED RELATION-BINDINGS @ {: vs:^ :}
-   vs VEC:COUNT 0 ?do
-      out s" , " +SQL
-      vs i VEC:AT {: v:^ :} plan out v v BINDING-SHAPE @ +VALUE
-   loop work mark ARENA:CUT out s" )" +SQL ;
+   plan out vs +VALUES-OF work mark ARENA:CUT out s" )" +SQL ;
 
 \ Appends ` AS x(ok, <cols' names>)`.
 : +VALUES-NAMES ( ^rel str ^VEC:vector<binding> -- )
