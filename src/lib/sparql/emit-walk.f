@@ -13,17 +13,19 @@
 \ objects are one CTE there, which the seeds of every walk from every node read.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
-\ column the other tests non-null tested too), the first of equal ones kept. A
-\ FROM item's constants, of the term reads whose rows pass alike, are one list,
-\ each term once, read when a row of it passes their tests: one VALUES branch
-\ and one `IN (...) AND EXISTS (...)` test, not a scan per constant. Where one
-\ of the steps' start and end forms is a term, the CTE carries n, the end in the
-\ start form, converted once per end so that a step compares columns, not a term
-\ the host parses per pair scanned; where the steps hold an, the start's columns
-\ of the end's root, each branch's when they are a union, a further step
-\ compares an with the end instead, and the first step an with the seed when the
-\ seeds' form is of that root, or with the root's `in` of a given term only
-\ those columns may hold.
+\ column the other tests non-null tested too), the first of equal ones kept,
+\ and the kept reads at one column of one description source's records are
+\ one read of those records, testing for each other `cols` one of its columns
+\ set. A FROM item's constants, of the term reads whose rows pass alike, are one
+\ list, each term once, read when a row of it passes their tests: one VALUES
+\ branch and one `IN (...) AND EXISTS (...)` test, not a scan per constant.
+\ Where one of the steps' start and end forms is a term, the CTE carries n, the
+\ end in the start form, converted once per end so that a step compares columns,
+\ not a term the host parses per pair scanned; where the steps hold an, the
+\ start's columns of the end's root, each branch's when they are a union, a
+\ further step compares an with the end instead, and the first step an with the
+\ seed when the seeds' form is of that root, or with the root's `in` of a given
+\ term only those columns may hold.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -476,13 +478,37 @@ STRUCTURE run-key DERIVE addr
 : TERM-READ? ( ^plan n n -- bool )
    RECORD-SLOT SLOT-KIND drop KNOWN = ;
 
-\ Whether the node test and the node CTE write read (r, e) for the kind
-\ on its own: a column read reds does not mark.
+\ Whether the node test and the node CTE write read (r, e) for the kind:
+\ a column read reds does not mark.
 : NODE-READ? ( ^plan ^VEC:vector<u8> n n n -- bool )
    {: plan reds:^ r:n e:n kind:n :}
    plan r e kind NODE-SLOT? 0= if false exit then
    plan r e TERM-READ? if false exit then
    reds r 2 * e 2 / + VEC:AT c@ 0= ;
+
+\ Whether NODE-READ? keeps read (j, e) and it reads s's slot at e.
+: SAME-READ? ( ^plan ^VEC:vector<u8> n n n n -- bool )
+   {: plan reds:^ s:n j:n e:n kind:n :}
+   plan reds j e kind NODE-READ? 0= if false exit then
+   plan s e RECORD-SLOT plan j e RECORD-SLOT SAME-SLOT? ;
+
+\ Whether NODE-READ? keeps read (s, e) and no earlier record of its
+\ origin has a SAME-READ? with it: s leads its NODE-RECS.
+: NODE-LEAD? ( ^plan ^VEC:vector<u8> n n n -- bool )
+   {: plan reds:^ s:n e:n kind:n :}
+   plan reds s e kind NODE-READ? 0= if false exit then
+   s plan s SOURCE@ SOURCE-ORIGIN @ ORIGIN-FIRST @ ?do
+      plan reds s i e kind SAME-READ? if false unloop exit then
+   loop true ;
+
+\ The records of s's origin from s on with a SAME-READ? at e, in the
+\ plan's allocator: one read of them all.
+: NODE-RECS ( ^plan ^VEC:vector<u8> n n n -- ^VEC:vector<n> )
+   {: plan reds:^ s:n e:n kind:n :}
+   INDEXES plan s SOURCE@ SOURCE-ORIGIN @ ORIGIN-END @ s ?do
+      {: out:^ :}
+      plan reds s i e kind SAME-READ? if plan out i +INDEX else out then
+   loop ;
 
 \ Term reads of one FROM item whose row tests match: read (rec, end) the
 \ first, terms their terms, each once.
@@ -561,30 +587,34 @@ STRUCTURE term-list DERIVE addr
    bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
    from where bs r INIT-RELATION ;
 
-\ r becomes the triple's branch over source s's records, binding only the
+\ r becomes the triple's branch over the records, binding only the
 \ listed variables it binds always; bindings alone if bare.
-: NODE-BRANCH ( ^relation ^plan n n ^VEC:vector<n> bool -- )
-   {: r:^ plan triple:n s:n kept:^ bare:bool :}
-   plan triple plan s RECORD r false 0 bare SOURCE-BRANCH
+: NODE-BRANCH ( ^relation ^plan n ^VEC:vector<n> ^VEC:vector<n> bool -- )
+   {: r:^ plan triple:n recs:^ kept:^ bare:bool :}
+   plan triple recs r false 0 bare SOURCE-BRANCH
    plan kept r KEEP-READ ;
 
 : NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
    {: n:n plan build q :}
    plan build [: n swap q execute false ;] ONCE drop n 1+ ;
 
+\ NODE-ONCE of the triple's branch over read (s, e)'s NODE-RECS where s
+\ leads them.
+: NODE-RECS-ONCE ( n ^plan ^VEC:vector<u8> n n n ^VEC:vector<n> bool
+      [ n ^relation -- ] -- n )
+   {: n:n plan reds:^ s:n e:n triple:n kept:^ bare:bool q :}
+   plan reds s e GENERIC NODE-LEAD? 0= if n exit then
+   n plan [: plan triple plan reds s e GENERIC NODE-RECS kept bare
+      NODE-BRANCH ;] q NODE-ONCE ;
+
 \ Runs q on each node branch of the active graph and its index, one alive
-\ at a time: per read NODE-READ? keeps, per term list; answers their count.
+\ at a time: per NODE-RECS, per term list; answers their count.
 : EACH-NODE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
       ^VEC:vector<u8> bool [ n ^relation -- ] -- n )
    {: plan down:n up:n var:n kept:^ lists:^ reds:^ bare:bool q :}
    0 plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      i {: s:n :}
-      plan reds s 0 GENERIC NODE-READ? if
-         plan [: plan down s kept bare NODE-BRANCH ;] q NODE-ONCE
-      then
-      plan reds s 2 GENERIC NODE-READ? if
-         plan [: plan up s kept bare NODE-BRANCH ;] q NODE-ONCE
-      then
+      plan reds i 0 down kept bare q NODE-RECS-ONCE
+      plan reds i 2 up kept bare q NODE-RECS-ONCE
    loop
    lists VEC:COUNT 0 ?do
       lists i VEC:AT {: l:^ :}
@@ -647,21 +677,22 @@ STRUCTURE term-list DERIVE addr
       IN-STATEMENT
    set NODE-SET-NAME @ set NODE-SET-KIND @ ;
 
-\ r becomes the triple's branch over record rec, var's slot meeting k
+\ r becomes the triple's branch over the records, var's slot meeting k
 \ inside it for the column's index; that `=` drops its NULL.
-: EXISTS-BRANCH ( ^relation ^plan n n n ^binding -- )
-   {: r:^ plan triple:n rec:n var:n k:^ :}
-   plan triple plan rec RECORD r false 0 false SOURCE-BRANCH
+: EXISTS-BRANCH ( ^relation ^plan n ^VEC:vector<n> n ^binding -- )
+   {: r:^ plan triple:n recs:^ var:n k:^ :}
+   plan triple recs r false 0 false SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
    plan r RELATION-WHERE @ same b BINDING-SQL @ k BINDING-SQL @ +STRICT ;
 
 \ Appends ` OR `-joined `EXISTS (SELECT 1 FROM ... WHERE ...)` of the
-\ triple over record rec, var's slot meeting k.
-: +EXISTS ( ^plan n n n ^binding ^rel -- )
-   {: plan triple:n rec:n var:n k:^ out:^ :}
-   plan [: plan triple rec var k EXISTS-BRANCH ;]
+\ triple over the NODE-RECS s leads at e, var's slot meeting k.
+: +EXISTS ( ^plan ^VEC:vector<u8> n n n n n ^binding ^rel -- )
+   {: plan reds:^ s:n e:n kind:n triple:n var:n k:^ out:^ :}
+   plan reds s e kind NODE-LEAD? 0= if exit then
+   plan [: plan triple plan reds s e kind NODE-RECS var k EXISTS-BRANCH ;]
    [: out s"  OR " +SEP out s" EXISTS (SELECT 1" +TEXT
       plan out rot +FROM-WHERE out s" )" +TEXT false ;] ONCE drop ;
 
@@ -683,7 +714,7 @@ STRUCTURE term-list DERIVE addr
    out s" ) AND " +SQL plan l down up out +ROW-EXISTS out s" )" +SQL ;
 
 \ That `x.k` of the walk's kind is an active-graph node: an EXISTS per
-\ read NODE-READ? keeps and a test per term list, else `false`.
+\ NODE-RECS and a test per term list, else `false`.
 : NEW-NODE-TEST ( ^plan ^walk -- ^rel )
    {: plan w:^ :}
    w WALK-KIND @ {: kind:n :}
@@ -693,8 +724,8 @@ STRUCTURE term-list DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan REDUNDANT-READS {: reds:^ :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      plan reds i 0 kind NODE-READ? if plan down i var k t +EXISTS then
-      plan reds i 2 kind NODE-READ? if plan up i var k t +EXISTS then
+      plan reds i 0 kind down var k t +EXISTS
+      plan reds i 2 kind up var k t +EXISTS
    loop work mark ARENA:CUT
    plan kind TERM-LISTS {: lists:^ :}
    lists VEC:COUNT 0 ?do plan lists i VEC:AT down up k t +LIST-TEST loop

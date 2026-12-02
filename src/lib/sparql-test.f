@@ -2820,10 +2820,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" 1::bigint AS id) AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
-   \ The node table: 30 nodes, one t:91 step; 17 branches for 24 reads,
+   \ The node table: 30 nodes, one t:91 step; 13 branches for 24 reads,
    \ the two constants over `(SELECT 1::bigint AS id)` one list.
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x t:91* ?y }"
-   s"  UNION ALL " 16
+   s"  UNION ALL " 12
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'31','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    SPELLED-TIMES ;
 

@@ -30,7 +30,8 @@
 \ language tag rdf:langString, and no other.
 \ A constant meets no column of a part whose `values` do not list it.
 \ A variable over all the columns of a `cols` declared `notnull` tests none
-\ of them set.
+\ of them set. A walk's node test and node CTE read a `cols`'s subject once,
+\ testing one of its columns set, or none where it is `notnull`.
 \ A constant a column with a `digest` d must equal is also compared through
 \ d, outside a negated property set, and so is a term VALUES, BIND or a
 \ filter's `=` or IN gives the column's variable, read through a derived
@@ -2235,6 +2236,29 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?s ?o WHERE { ?s <urn:p> ?o . ?s <urn:p2> ?o }"
    TWO-COLS-STORE al EITHER-SET 1 T= ;
 
+: TEST-NODE-COLS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" , \"notnull\": true" al COLS-STORE {: held:str :}
+   s" " al COLS-STORE {: open:str :}
+   s" SELECT * WHERE { BIND(<urn:x> AS ?s) ?s <urn:p>* ?o }" {: seeded:str :}
+   s" SELECT * WHERE { ?a <urn:p>* ?b }" {: all:str :}
+   s" (u.o_ref IS NOT NULL OR " {: either:str :}
+   s" a node test reads a cols's subject once, one column set" T-LABEL
+   seeded open al PAIR-SQL {: test:str :}
+   test s" u.s = t.id(x.k)" STR:COUNT-SUB 1 T=
+   test either STR:COUNT-SUB 1 T=
+   s" a node CTE reads a cols's subject in one branch, one column set" T-LABEL
+   all open al PAIR-SQL {: cte:str :}
+   cte s" SELECT t.term(u.s) AS " STR:COUNT-SUB 1 T=
+   cte either STR:COUNT-SUB 1 T=
+   s" a notnull cols's subject read tests none set" T-LABEL
+   seeded held al PAIR-SQL {: held-test:str :}
+   held-test s" WHERE u.s = t.id(x.k))" STR:COUNT-SUB 1 T=
+   held-test s" u.s = t.id(x.k)" STR:COUNT-SUB 1 T=
+   all held al PAIR-SQL {: held-cte:str :}
+   held-cte s" SELECT t.term(u.s) AS " STR:COUNT-SUB 1 T=
+   held-cte s" FROM t.c AS u WHERE u.s IS NOT NULL UNION" STR:COUNT-SUB 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -2411,7 +2435,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
-   [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-DIGEST ;] ARENA:WITH
+   [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
+   [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH ;
