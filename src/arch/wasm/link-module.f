@@ -161,9 +161,11 @@ variable KERNEL-N                    \ the kernel routines this link added
    e at HOLDER {: k:n :}
    e FIRST @ k + {: f:n :}
    f DEAD @ 0<> if exit then
-   e  e c NSHADOW:CALL-TARGET@  SITE-CALLEE {: h:n :}
-   h 0< if exit then
    at e k NSHADOW:FUNCTION-OFFSET@ - {: off:n :}
+   e c NSHADOW:CALL-TARGET@ {: a:n :}
+   a DROPPED-NOTE? if f off WLINK:NO-CALL! exit then
+   e a SITE-CALLEE {: h:n :}
+   h 0< if exit then
    e c NSHADOW:PATCH-CALL? if f off h WLINK:SLOT-CALL+ exit then
    f off 1+ h WLINK:CALL+ ;
 

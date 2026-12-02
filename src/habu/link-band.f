@@ -74,6 +74,10 @@ PROVIDED-N TYPED-BUFFER PROVIDED-REC n
 \ ROUTINES clears it, so a stripped link resolves none.
 PROVIDED-N TYPED-BUFFER PROVIDED-TO n
 
+\ Each note's host entry (NOTE-TABLE); 0 in a build without COMPILE-READS.
+4 constant NOTES
+NOTES TYPED-BUFFER NOTE-ENTRY n
+
 
 : ENTRY-SLOT ( n -- n )
    {: key:n :}
@@ -265,10 +269,29 @@ PROVIDED-N TYPED-BUFFER PROVIDED-TO n
    -1 ;
 
 
+\ A note is a recorder word a library calls at a read. A stripped link writes
+\ no call to one its walk left dead; an engine link keeps and calls them all.
+: NOTE-TABLE ( -- )
+   s" COMPILE-READS" {: p:str :}
+   p s" FILE+" XREF-PUBLIC-ENTRY  0 NOTE-ENTRY !
+   p s" LFILE+" XREF-PUBLIC-ENTRY  1 NOTE-ENTRY !
+   p s" ENV+" XREF-PUBLIC-ENTRY  2 NOTE-ENTRY !
+   p s" MISS" XREF-PUBLIC-ENTRY  3 NOTE-ENTRY ! ;
+
+
+\ Whether host address a enters a note.
+: NOTE? ( n -- bool )
+   {: a:n :}
+   NOTES 0 ?do
+      i NOTE-ENTRY @ a =  a 0<> and if true unloop exit then
+   loop
+   false ;
+
+
 \ The tables a link reads, its marks and worklist cleared: once per link,
 \ before ROOT or REACH-ALL.
 : ROUTINES ( -- )
-   ENTRY-TABLE  CHAINS  UNSAFE-TABLE
+   ENTRY-TABLE  CHAINS  UNSAFE-TABLE  NOTE-TABLE
    PROVIDED-N 0 ?do -1 i PROVIDED-TO ! loop
    NSHADOW:EMISSIONS {: ems:n :}
    NSHADOW:RECORDS {: recs:n :}
@@ -316,13 +339,14 @@ PROVIDED-N TYPED-BUFFER PROVIDED-TO n
    v visit execute ;
 
 
-\ The host address each call and code address site of emission e at an offset
-\ in [from, to) names outside e, handed to visit; data addresses name none.
+\ The host address each call and code address site of emission e in [from, to)
+\ names outside e, to visit; a data address and a call of a note name none.
 : EACH-TARGET ( n n n [ n -- ] -- )
    {: e:n from:n to:n visit :}
    e NSHADOW:CALL-SITES 0 ?do
       e i NSHADOW:CALL-SITE@ {: s:n :}
-      s from >=  s to < and if e  e i NSHADOW:CALL-TARGET@  visit VISIT-OUTSIDE then
+      e i NSHADOW:CALL-TARGET@ {: a:n :}
+      s from >=  s to < and  a NOTE? 0= and if e a visit VISIT-OUTSIDE then
    loop
    e NSHADOW:ADDR-SITES 0 ?do
       e i NSHADOW:ADDR-SITE-KIND@ NEMIT:ADDR-CODE = if
@@ -532,10 +556,20 @@ PROVIDED-N TYPED-BUFFER PROVIDED-TO n
    NATIVE:TEXT-VA  qe OFFSET@ +  qe qf NSHADOW:FUNCTION-OFFSET@ + ;
 
 
-\ A placed routine names code the target holds no copy of. Unplaced, as
-\ CANNOT-RUN's record is.
+\ Whether host address a enters a note whose record the walk left dead; its
+\ emission may still be placed for a live record beside it.
+: DROPPED-NOTE? ( n -- bool )
+   {: a:n :}
+   a NOTE? 0= if false exit then
+   a REC-AT {: r:n :}
+   r 0 >=  if r LIVE @ 0= else false then ;
+
+
+\ Host address a's link address, 0 for a dropped note; any other code the
+\ target holds no copy of is rejected, unplaced as CANNOT-RUN's record is.
 : TARGET-ADDRESS ( n -- n )
    {: a:n :}
+   a DROPPED-NOTE? if 0 exit then
    a LINK-ADDRESS {: to:n :}
    to -1 <> if to exit then
    PLACING @ ROUTINE-NAME$ {: name:str :}

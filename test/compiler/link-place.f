@@ -12,7 +12,10 @@
 \ writes the same bytes. A link rooted at PL-MAKE itself
 \ exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child process.
 \ A stripped build of test/compiler/link-place-define-bad.f, whose MAIN calls
-\ `define-word`, exits 70 and writes no program.
+\ `define-word`, exits 70 and writes no program. A stripped build of
+\ test/compiler/link-place-probe.f, whose MAIN reaches all four notes through
+\ GETENV, FS:EXISTS?, FS:TRY-LSTAT and COMPILE-READS:MISS, runs and its map
+\ holds no word of src/core/compile-reads.f.
 \ Fixture words are PL- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -168,6 +171,18 @@ create PROG-BUF PATH-CAP allot
    s" define-word: the build exits 70 and writes no program" T-LABEL
    rc 70 T=  s" define" PROG$ FS:EXISTS? TFALSE ;
 
+: PROBE-RUN ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
+   s" --" CMD:ARG+  s" test/compiler/link-place-probe.f" CMD:ARG+
+   s" -o" CMD:ARG+  s" probe" PROG$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   s" probe: the build exits 0" T-LABEL  rc 0 T=
+   CMD:RESET  s" probe" s" " RUN-PROG
+   \ A map keeps the namespace row of every package the build loaded.
+   s" probe: the map holds no word or alias of src/core/compile-reads.f" T-LABEL
+   s" probe.map" s"  word loaded src/core/compile-reads.f" ROW? TFALSE
+   s" probe.map" s"  alias loaded src/core/compile-reads.f" ROW? TFALSE ;
+
 
 public
 
@@ -185,6 +200,7 @@ public
    \ The rejections end their process, so each runs in a child.
    [: UNSAFE-RUN ;] CMD:WITH-COMMAND
    [: DEFINE-WORD-RUN ;] CMD:WITH-COMMAND
+   [: PROBE-RUN ;] CMD:WITH-COMMAND
    ROOT$ FS:REMOVE-TREE
    T-REPORT ;
 

@@ -31,17 +31,6 @@ package WASM
    loop
    0 ;
 
-
-\ The host entry of the public word tail of the package named p, or 0. A build
-\ that never loaded the package provides nothing.
-: PUBLIC-ENTRY ( str str -- n )
-   {: p:str t:str :}
-   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if 0 exit then
-   t pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 exit then
-   rec XREF-START ;
-
 public
 
 \ The host entry of the kernel-words word that provides the kernel word
@@ -54,7 +43,7 @@ public
       some OF IDX>N {: c:n :}
          w STR:DATA c >str
          w STR:DATA c + 1+  w STR:LEN c - 1-  >str
-         PUBLIC-ENTRY ENDOF
+         XREF-PUBLIC-ENTRY ENDOF
    ;MATCH ;
 
 ;package

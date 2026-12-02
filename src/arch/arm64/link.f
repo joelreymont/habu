@@ -16,10 +16,14 @@ package ARM64
 
 public
 
-\ The word at p, a call site at link-time address at, becomes bl (NEMIT:CALL)
-\ or b (NEMIT:TAIL) to to; ENC-BL and ENC-B throw E-A64EMIT-REACH past reach.
+\ Call site p, at link-time address at, becomes bl or b to to (E-A64EMIT-REACH
+\ past reach); a to of 0 calls nothing, and a tail returns: its epilogue ran.
 : CALL! ( n n n ^u8 -- )
    {: to:n kind:n at:n p:^ :}
+   to 0= if
+      kind NEMIT:CALL = if A64ASM:ENC-NOP else A64ASM:ENC-RET then  p LE:U32!
+      exit
+   then
    to at - {: d:n :}
    kind NEMIT:CALL = if d A64ASM:ENC-BL else d A64ASM:ENC-B then  p LE:U32! ;
 

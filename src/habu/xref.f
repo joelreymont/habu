@@ -96,6 +96,15 @@ public
    rec NULL-PTR = if 0 exit then
    rec XREF-PKG-PRIVATE ;
 
+\ The host entry of public word t of the package named p, or 0 for none.
+: XREF-PUBLIC-ENTRY ( str str -- n )
+   {: p:str t:str :}
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
+   pkg XREF-FOUND? 0= if 0 exit then
+   t pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if 0 exit then
+   rec XREF-START ;
+
 \ The OWNER-API wordlists are the protected ones.
 : XREF-WID-PROTECTED? ( n -- bool ) {: wid:n :}
    wid OWNER-API-PUB-WID = wid OWNER-API-PRI-WID = or if XREF-TRUE exit then

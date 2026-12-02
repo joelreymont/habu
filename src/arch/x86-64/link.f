@@ -18,8 +18,18 @@ private
 
 public
 
+\ Call site p, at link-time address at, calls or jumps to to. A to of 0 calls
+\ nothing: the five-byte nop, or ret and four int3 after a tail's epilogue.
 : CALL! ( n n n ^u8 -- )
    {: to:n kind:n at:n p:^ :}
+   to 0= if
+      kind NEMIT:CALL = if
+         $0F p c!  $00441F p 1+ LE:U32!
+      else
+         $C3 p c!  $CCCCCCCC p 1+ LE:U32!
+      then
+      exit
+   then
    kind NEMIT:CALL = if $E8 else $E9 then p c!
    to at - 5 - REL32 p 1+ LE:U32! ;
 

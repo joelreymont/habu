@@ -717,6 +717,16 @@ public
    {: f:n at:n t:n :}
    f at 1+ t 1 CALL-ROW+ ;
 
+\ Function f's call site, six bytes at offset at of its body, calls nothing: it
+\ drops the context `call` would take and answers status 0 in its place.
+: NO-CALL! ( n n -- )
+   {: f:n at:n :}
+   f RESOLVED drop
+   at 0 <  at f FN-LEN @ 6 - > or if E-SPAN-RANGE throw then
+   f FN-AT @ at + {: k:n :}
+   OP-DROP k BODIES c!  OP-I32-CONST k 1+ BODIES c!  0 k 2 + BODIES c!
+   OP-NOP k 3 + BODIES c!  OP-NOP k 4 + BODIES c!  OP-NOP k 5 + BODIES c! ;
+
 \ Function f's call_indirect field at offset at of its body names the type
 \ (i32) -> (i32).
 : INDIRECT+ ( n n -- )

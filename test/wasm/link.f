@@ -385,21 +385,23 @@ $350000 constant PAGE-53-END
    S-EXPORT SECTION$ WANT$ T$= ;
 
 \ ---- rejected rows -------------------------------------------------------------------
-\ Kernel 0 returns, 1 calls 0 at 4 and 2 holds the image's end at 2; slot 1 is
-\ function 0 and the image's cell at 8 its descriptor. It links, so each
-\ rejection below is the one row added to it.
-: BASE ( -- )
+\ Kernel 0 returns, 1's 10-byte body has a call site at 3 that names no callee
+\ and 2 holds the image's end at 2; slot 1 is function 0 and the image's cell at
+\ 8 its descriptor.
+: BASE-UNCALLED ( -- )
    WLINK:RESET
    IMAGE-FILL
    IMAGE-BUF 16 >str IMAGE!
    0 KERNEL drop
    0 0 0 0 CALL-BODY  0 0 0 ADD0
    0 ADDR-BODY  0 0 0 ADD0
-   1 4 0 WLINK:CALL+
    2 2 NEMIT:ADDR-DATA 16 WLINK:ADDRESS+
    0 WLINK:TABLE+ drop
-   8 NEMIT:ADDR-CODE 1 WLINK:DATA-CELL+
-   0 LINKED ;
+   8 NEMIT:ADDR-CODE 1 WLINK:DATA-CELL+ ;
+
+\ Function 1 calls 0 at 4 and it links: each rejection is one row added to it.
+: BASE ( -- )
+   BASE-UNCALLED  1 4 0 WLINK:CALL+  0 LINKED ;
 
 : ENTRY-ROWS ( -- )
    s" an entry past the functions is rejected" T-LABEL
@@ -423,6 +425,15 @@ $350000 constant PAGE-53-END
    3 4 0 WLINK:CALL+  [: LINK0 ;] WLEB:E-UNPADDED TTHROWSQ
    s" a call field past its function's body is rejected" T-LABEL
    BASE  1 11 0 WLINK:CALL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ ;
+
+: NO-CALL-ROWS ( -- )
+   s" a call site written as no call drops the context and answers status 0" T-LABEL
+   BASE-UNCALLED  1 3 WLINK:NO-CALL!  0 LINKED
+   1 BODY@ drop 3 + 6 HEX$ s" 1a4100010101" T$=
+   s" a call site in no function is rejected" T-LABEL
+   BASE-UNCALLED  [: 3 3 WLINK:NO-CALL! ;] E-WLINK-UNRESOLVED TTHROWSQ
+   s" a call site past its function's body is rejected" T-LABEL
+   BASE-UNCALLED  [: 1 5 WLINK:NO-CALL! ;] E-SPAN-RANGE TTHROWSQ ;
 
 : ADDRESS-ROWS ( -- )
    s" an address site in no function is rejected" T-LABEL
@@ -484,6 +495,7 @@ public
    ENTRY-ROWS
    RESERVE-ROWS
    CALL-ROWS
+   NO-CALL-ROWS
    ADDRESS-ROWS
    SLOT-ROWS
    MEMORY-ROW
