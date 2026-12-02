@@ -10,6 +10,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/reason.f
 require src/lib/memory.f                \ MEM-MAX-N for the join overflow rows
 require src/lib/heap.f
 require src/lib/vector.f
@@ -123,6 +124,16 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 
 : FS-TEST$= ( str str -- )
    STR:= FS-TEST-ASSERT ;
+
+\ The E-FS-STAT just caught states the path and the kind found there.
+: FS-TEST-IRREGULAR ( str str -- ) {: path:str kind:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   s" expected a regular file at `" want VEC:APPEND  path want VEC:APPEND
+   s" `, found " want VEC:APPEND  kind want VEC:APPEND
+   s" ; pass the path of a regular file" want VEC:APPEND
+   E-FS-STAT REASON:TEXT$ want VEC:BYTES FS-TEST$=
+   REASON:RELEASE
+   want VEC:DELETE ;
 
 \ Fills dst[0,u) with c; FS-TEST-PARALLEL compares the bytes, so a wrong fill
 \ fails there.
@@ -948,6 +959,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-RACE-TASK
    FS-TEST-LINKS-PATH s" x" FS-TEST-JOIN$ v FS:READ-FILE+ FS-TEST-FALSE
    v VEC:BYTES s" xyabc" FS-TEST$=
    [: FS-TEST-ROOT v FS:READ-FILE+ drop ;] E-FS-STAT TTHROWSQ
+   FS-TEST-ROOT s" a directory" FS-TEST-IRREGULAR
    v VEC:BYTES s" xyabc" FS-TEST$=
    v VEC:DELETE
    FS-TEST-LINKS-PATH FS:REMOVE-FILE
@@ -1084,6 +1096,10 @@ variable VISITS
    [: FS-TEST-BIG-PATH FD:TRY-FIFO-WRITER OPENED? drop ;] E-FS-OPEN TTHROWSQ
    [: s" no-such-habu-fs-path-for-stdlib-test" FD:TRY-FIFO-WRITER OPENED? drop ;]
    E-FS-OPEN TTHROWSQ
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: FIFO$ v FS:READ-FILE+ drop ;] E-FS-STAT TTHROWSQ
+   FIFO$ s" a FIFO" FS-TEST-IRREGULAR
+   v VEC:DELETE
    T-FAILURES 0 FS-TEST= ;
 
 \ Everything cat printed: the payload, then end of file.
