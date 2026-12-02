@@ -554,9 +554,9 @@ variable RUN-FILE-U
    TREE$ RUN-PATH {: pu:n pe:n prc:n :}
    pu pe prc EXIT-STATUS:UNCAUGHT EXPECT-RC
    0 TEXT-U !
-   S\" error[E-FS-DIR]: TMPDIR is not a directory\n  = TMPDIR: " TEXT+
+   S\" error[E-FS-DIR]: the temporary directory is not a directory\n  = TMPDIR: " TEXT+
    RUN-FILE$ TEXT+
-   S\" \n  = help: point TMPDIR at an existing directory, or unset it to use /tmp\n" TEXT+
+   S\" \n  = help: point TMPDIR at an existing directory\n" TEXT+
    ERR pe >str TEXT$ STR:COUNT-SUB 1 T=
    pe s" uncaught throw" ERR-HAS? TFALSE
    s" a built program's record of a code its throw carries none for shows the stated reason" T-LABEL

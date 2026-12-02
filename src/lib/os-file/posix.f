@@ -190,6 +190,13 @@ public
 : MKDIR ( ^u8 n -- n ) mkdir ;
 : RMDIR ( ^u8 -- n ) rmdir ;
 : REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
+\ The host's temporary directory into dst, no NUL: its length, or -2 when it
+\ does not fit.
+: TEMP-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
+   s" /tmp" {: tmp:str :}
+   tmp STR:LEN dst STR:LEN > if -2 exit then
+   tmp STR:DATA dst STR:DATA tmp STR:LEN BYTE-COPY
+   tmp STR:LEN ;
 : CLOSE ( n -- ) close ;
 : READ ( n SPAN:span<u8> -- n ) read ;
 : WRITE ( n str -- n ) write ;

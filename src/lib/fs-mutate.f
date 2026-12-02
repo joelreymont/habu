@@ -54,9 +54,9 @@ SCRATCH-VARIABLE CLEANUP-CAP
 SCRATCH-VARIABLE CLEANUP-N
 variable CLEANUP-LOCK
 
-\ The staged paths are task-local, in PATHS: the path FS:MKTEMP-DIR-IN or
-\ FS:MKTEMP answers stays this task's until it calls either again, and a new
-\ task's paths start empty.
+\ The staged paths are task-local, in PATHS: the path FS:MKTEMP-DIR-IN,
+\ FS:MKTEMP or FS:TEMP-DIR answers stays this task's until it calls any of
+\ them again, and a new task's paths start empty.
 : PATHZ2-BUF ( -- SPAN:span<u8> )
    PATHS FS-PATH-ABI:PATHZ2-OFF + FS-PATH-ABI:PATHZ2-BYTES SPAN:MAKE ;
 
@@ -1034,8 +1034,8 @@ private
 public
 \ FS:MKTEMP-DIR-IN makes the directory under the base as given, and the answer
 \ keeps the caller's spelling: a relative base gives a relative answer. The
-\ answer stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR or
-\ FS:MKTEMP-DIR-IN: a caller that makes two copies the first. A throw sets
+\ answer stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR,
+\ FS:MKTEMP-DIR-IN or FS:TEMP-DIR: a caller that makes two copies the first. A throw sets
 \ FS:ERRNO: E-FS-IO carries mkdir's cause, EEXIST when every name it tried was
 \ taken, and E-FS-CAPACITY for a base too long for a temp carries none.
 : MKTEMP-DIR-IN ( str str -- str )
@@ -1049,13 +1049,13 @@ private
 : TEMP-REAL ( str -- n )
    >PATHZ PATHZ2-BUF OS-FILE:REALPATH ;
 
-\ One record naming TMPDIR, its value and why, before anything is made:
-\ without it each rejection dies later on an error that does not name TMPDIR.
-\ The value comes from the environment, so the record has no place.
+\ Named before anything is made, as a later failure would not name it; it
+\ comes from the environment or the host, so the record has no place.
 : TMPDIR-OPEN ( str str str -- )
    {: s:str c:str why:str :}
    c REJECTION:OPEN  why REJECTION:EMIT-STR
-   s" TMPDIR" REJECTION:NOTE  s REJECTION:EMIT-STR ;
+   s" TMPDIR" GETENV STR:LEN 0<> if s" TMPDIR" else s" host" then
+   REJECTION:NOTE  s REJECTION:EMIT-STR ;
 
 \ Throws the code carrying the record, which prints only if nothing catches it:
 \ ZIP:OPEN's callers catch FS:MKTEMP's E-FS-DIR and go on.
@@ -1064,8 +1064,8 @@ private
    REJECTION:SAVE  code REJECTION:PASS ;
 
 : TMPDIR-LONG ( str -- )
-   s" E-FS-CAPACITY" s" TMPDIR is too long for a temp path" TMPDIR-OPEN
-   s" point TMPDIR at a directory with a shorter path, or unset it to use /tmp"
+   s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" TMPDIR-OPEN
+   s" point TMPDIR at a directory with a shorter path"
    E-FS-CAPACITY TMPDIR-REJECT ;
 
 \ DIR? recording no read: a temp made in the root moves its change time, which
@@ -1078,22 +1078,43 @@ private
 : TMPDIR-CHECK ( str n -- str ) {: s:str prefixu :}
    s STR:LEN PATH-CAP > if s TMPDIR-LONG then
    s TMPDIR-DIR? 0= if
-      s s" E-FS-DIR" s" TMPDIR is not a directory" TMPDIR-OPEN
-      s" point TMPDIR at an existing directory, or unset it to use /tmp"
+      s s" E-FS-DIR" s" the temporary directory is not a directory" TMPDIR-OPEN
+      s" point TMPDIR at an existing directory"
       E-FS-DIR TMPDIR-REJECT
    then
    s TEMP-REAL OS-FILE:ERRNO {: real:n e:n :}
    \ -2: the canonical spelling and its NUL do not fit PATHZ-CAP.
    real -2 = if s TMPDIR-LONG then
    real 0 < if
-      s s" E-FS-IO" s" TMPDIR has no canonical path" TMPDIR-OPEN
+      s s" E-FS-IO" s" the temporary directory has no canonical path" TMPDIR-OPEN
       s" errno" REJECTION:NOTE  e REJECTION:EMIT-U
-      s" make every directory on TMPDIR's path searchable, or unset it to use /tmp"
+      s" make every directory on its path searchable, or point TMPDIR at another"
       E-FS-IO TMPDIR-REJECT
    then
    real prefixu TEMP-DIR-BASE-MAX > if s TMPDIR-LONG then
    PATHZ2-BUF SPAN:$ STR:DATA real >str ;
 
+: HOST-TEMP-REJECT ( n -- ) {: rc :}
+   s" E-FS-IO" REJECTION:OPEN
+   rc -2 = if s" the host's temporary directory is too long"
+   else s" the host names no temporary directory" then REJECTION:EMIT-STR
+   s" call" REJECTION:NOTE  s" OS-FILE:TEMP-DIR" REJECTION:EMIT-STR
+   s" answer" REJECTION:NOTE  rc REJECTION:EMIT-N
+   rc -1 = if
+      s" errno" REJECTION:NOTE  OS-FILE:ERRNO REJECTION:EMIT-U
+   then
+   s" set TMPDIR to an existing directory" E-FS-IO TMPDIR-REJECT ;
+
+public
+\ TMPDIR when it is set and not empty, else the host's temporary directory,
+\ which lives in this task's TMP-PATH-BUF until its next temp is made.
+: TEMP-DIR ( -- str )
+   s" TMPDIR" GETENV dup STR:LEN 0<> if exit then drop
+   TMP-PATH-BUF OS-FILE:TEMP-DIR {: n :}
+   n 0 < if n HOST-TEMP-REJECT then
+   TMP-PATH-BUF SPAN:$ STR:DATA n >str ;
+
+private
 \ The root is answered in its canonical spelling, so every temp FS:MKTEMP-DIR
 \ or FS:MKTEMP makes has a canonical path: a root reached through a symlink
 \ (macOS's /tmp is /private/tmp) would otherwise give paths that differ from
@@ -1104,8 +1125,7 @@ private
 \ good.
 : TEMP-ROOT ( n -- str )
    {: prefixu:n :}
-   s" TMPDIR" GETENV dup STR:LEN 0= if drop s" /tmp" then
-   prefixu TMPDIR-CHECK ;
+   TEMP-DIR prefixu TMPDIR-CHECK ;
 
 public
 : MKTEMP-DIR ( str -- str )
@@ -1114,8 +1134,8 @@ public
 
 \ Create and open a new file `<root>/<prefix>-<seed>-<attempt>` under the temp
 \ root, read-write and mode 0600, as mkstemp(3) does. Answers its path, which
-\ stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR or
-\ FS:MKTEMP-DIR-IN, and the descriptor. The caller owns both and the removal;
+\ stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR,
+\ FS:MKTEMP-DIR-IN or FS:TEMP-DIR, and the descriptor. The caller owns both and the removal;
 \ nothing is registered.
 : MKTEMP ( str -- str fd )
    {: prefix:str :}

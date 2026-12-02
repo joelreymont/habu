@@ -13,5 +13,5 @@ files and starts processes; it does not yet use the network.
 Acceptance: each app built with `--target windows-x86-64` passes its own
 tests on Windows.
 
-Depends: habu-give-windows-programs-79eb2fc1, habu-give-windows-programs-5101b498.
+Depends: habu-give-windows-programs-5101b498.
 Windows ARM64 follows x64.

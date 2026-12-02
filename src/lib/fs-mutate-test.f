@@ -1333,8 +1333,8 @@ variable WANT-U
 : WANT$ ( -- str ) WANT-BUF WANT-U @ >str ;
 
 : DIR-WANT! ( str -- ) {: s:str :}
-   s" E-FS-DIR" s" TMPDIR is not a directory" s
-   s" point TMPDIR at an existing directory, or unset it to use /tmp" WANT! ;
+   s" E-FS-DIR" s" the temporary directory is not a directory" s
+   s" point TMPDIR at an existing directory" WANT! ;
 
 \ The child failed printing WANT$ once, as the record its uncaught throw of code
 \ carries, in place of the engine's own record of that throw.
@@ -1402,8 +1402,8 @@ public
    MISSING$ DIR-WANT!  PROG$ MISSING$ E-FS-DIR CHECK-REJECTED
    s" a TMPDIR with no room for the temp name is rejected by a record naming it"
    T-LABEL
-   s" E-FS-CAPACITY" s" TMPDIR is too long for a temp path" LONG$
-   s" point TMPDIR at a directory with a shorter path, or unset it to use /tmp"
+   s" E-FS-CAPACITY" s" the temporary directory is too long for a temp path" LONG$
+   s" point TMPDIR at a directory with a shorter path"
    WANT!
    PROG$ LONG$ E-FS-CAPACITY REJECTED
    s" a caught rejection of a missing TMPDIR prints no record" T-LABEL

@@ -362,14 +362,10 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 : GT-TMPDIR-MAX ( n -- n )
    FS:TEMP-DIR-BASE-MAX 1- GT-NAME-MAX - ;
 
-\ A TMPDIR longer than that is rejected once, here, before anything is made: a
-\ named failure with its length and the limit, then the report's exit. A row's
-\ own deeper paths are not checked here: the deepest, streaming-sha256's deep
-\ file (tools/sha256-file-test.f), must still fit PATH-CAP (src/lib/fs.f
-\ PATHZ-INTO), so a gate TMPDIR must be short enough to leave it room. An
-\ empty TMPDIR counts as the /tmp FS:MKTEMP-DIR then uses.
+\ Rejected here, before anything is made. Rows' deeper paths are not checked:
+\ the gate TMPDIR must also leave room for streaming-sha256's deep file.
 : GT-ROOM-CHECK ( n -- ) {: prefixu:n :}
-   s" TMPDIR" GETENV dup STR:LEN 0= if drop s" /tmp" then STR:LEN {: tmpu:n :}
+   FS:TEMP-DIR STR:LEN {: tmpu:n :}
    prefixu GT-TMPDIR-MAX {: max:n :}
    tmpu max <= if exit then
    s" TMPDIR leaves the test root no room" GT-FAIL+

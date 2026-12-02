@@ -57,6 +57,7 @@ FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
+FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
 
 LIBRARY ntdll.dll
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
@@ -978,6 +979,17 @@ public
    n 0 < if -2 exit then
    dst STR:DATA n SLASHES
    0 dst STR:DATA n + c!
+   n ;
+
+\ GetTempPathW's directory into dst as WTF-8 with / separators, no NUL: the
+\ length, -2 when it does not fit, or -1 with the cause in ERRNO.
+: TEMP-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
+   WIDE-UNITS WIDE-A TEMP-PATH {: len :}
+   len 0= if FAILED LIBC exit then
+   len WIDE-UNITS >= if -2 exit then
+   WIDE-A len dst STR:DATA dst STR:LEN WIDE> {: n :}
+   n 0 < if -2 exit then
+   dst STR:DATA n SLASHES
    n ;
 
 private
