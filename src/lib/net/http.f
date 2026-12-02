@@ -41,9 +41,10 @@ $40 constant PARK-SLOTS           \ kept-alive connections parked at once
 $8 constant MAX-HOOKS             \ packages that give a worker a resource of its own
 $C8 constant LINGER-MS            \ how long a rejected peer may still be sending
 $100 constant LINGER-CAP          \ bytes one drain read takes from a lingering peer
-$C8 constant STOP-READ-MS         \ the longest the listener's pause or a waiting worker goes without reading the stop flag
-$C8 constant STOP-MARGIN-MS       \ over the longest park: scheduling slack and one window's parse
+$C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
 $7FFFFFFF constant MAX-BODY-TIMEOUT-MS  \ TCP4's largest READABLE-WITHIN? poll
+variable STOP-GRACE-MS            \ how long a stop waits for running handlers
+$2710 STOP-GRACE-MS !
 
 ENUM served keep-open answered silent taken ;ENUM
 
@@ -423,8 +424,8 @@ private
 
 
 \ Answers a rejected request with its status and closes after; a status of 0
-\ (the peer left, the deadline passed, the connection failed) is no answer.
-\ Whatever a handler built is dropped first.
+\ (the peer left, the deadline passed, the connection failed, a stop was
+\ raised) is no answer. Whatever a handler built is dropped first.
 : REJECT ( TCP4:connection n n -- served ) {: conn:TCP4:connection idx:n status:n :}
    status 0= if construct served silent exit then
    idx DROP-ANSWER
@@ -1122,19 +1123,13 @@ variable EXIT-HOOK-N
    WORKER-COUNT @ 1+ ;
 
 
-\ The longest bound whose nanoseconds a cell holds.
-MEM-MAX-N NS-PER-MS / constant MAX-DEADLINE-MS
-
-: BOUND+ ( n n -- n ) {: left:n right:n :}
-   right MAX-DEADLINE-MS left - > if MAX-DEADLINE-MS exit then
-   left right + ;
-
-\ The longest a task can stay parked once the flag rises - a worker's head, body
-\ and linger parks in turn - plus STOP-MARGIN-MS. It counts no handler work.
+\ How long a stop waits for the tasks to leave their bodies: handler work up to
+\ STOP-GRACE-MS, then a rejected peer's linger, plus STOP-MARGIN-MS. No read
+\ waits past STOP-READ-MS once the flag rises (AWAIT-REQUEST, FILL), which
+\ LINGER-MS covers; a worker still writing an answer is ended as a running
+\ handler is.
 : STOP-BOUND-MS ( -- n )
-   IDLE-MS @ BODY-TIMEOUT-MS @ BOUND+ LINGER-MS BOUND+
-   STOP-READ-MS max
-   STOP-MARGIN-MS BOUND+ ;
+   STOP-GRACE-MS @ LINGER-MS + STOP-MARGIN-MS + ;
 
 
 \ True once the listener and every worker have left their body, which is when
@@ -1576,18 +1571,19 @@ public
 \ Asks the listener and every worker to end - the flag the listener reads, and
 \ one stop job for each worker, queued behind every call SUBMIT queued before
 \ the flag - waits for them to end their own bodies to STOP-BOUND-MS, and then
-\ gives back everything the server took. The flag rises under JOB-LOCK, so a
-\ SUBMIT has queued its call before it or is E-STATE. The stopper names itself
-\ before it raises the flag, so every task that sees the flag has somebody to
-\ hint at. The kill is only the backstop past the bound: a task killed there
-\ ends inside its wait with the rest of its body unrun, which is why
-\ KILLED-TASKS is public.
+\ gives back everything the server took. A request still being read ends
+\ unserved at once; a running handler has STOP-GRACE-MS. The flag rises under
+\ JOB-LOCK, so a SUBMIT has queued its call before it or is E-STATE. The
+\ stopper names itself before it raises the flag, so every task that sees the
+\ flag has somebody to hint at. The kill is only the backstop past the bound: a
+\ handler still running after the grace is killed with the rest of its body
+\ unrun, which is why KILLED-TASKS is public.
 \
 \ Nothing waits on the queue, which grows to take the stop jobs. The
 \ connections queued when the flag rises are closed unserved, and the room
 \ they give back lets go a listener waiting for it, which then closes the one
 \ it holds. The listener closes every parked connection as it leaves. The
-\ calls run in order, within the bound as requests do. What is still queued or
+\ calls run in order, within the grace as handlers do. What is still queued or
 \ parked once every task has been joined - behind a worker or with a listener
 \ the stop killed - is dropped then: a connection closed, a call unrun.
 : STOP ( -- )

@@ -68,10 +68,15 @@ package HTTP
 : HTTP-TEST:FILLED ( -- n ) JOB-SLOTS 1+ ;
 : HTTP-TEST:ROWS ( -- n ) PARK-SLOTS ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
+: HTTP-TEST:LINGER-MS ( -- n ) LINGER-MS ;
+: HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
+: HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
 \ A stop leaves the slot's late budget as its last deadline left it, so this
 \ answers once the server has stopped.
 : HTTP-TEST:LATE-UNTAKEN? ( -- bool ) 0 LATE-LEFT@ UNTAKEN = ;
 : HTTP-TEST:BODY-TAKEN ( -- n ) 0 BODY-U@ ;
+\ Bytes the first worker has read into its input since its connection began.
+: HTTP-TEST:HEAD-TAKEN ( -- n ) 0 IN-U@ ;
 \ The one worker idle and nothing left for the listener to arm before it waits:
 \ no job queued, no row taken, its accept and wake polls armed.
 : HTTP-TEST:QUIET? ( -- bool )
@@ -722,6 +727,16 @@ variable EXIT-HANDLE-CODE
 
 
 $2710 constant PARK-MS            \ far past every stop bound
+$2710 constant DEFAULT-GRACE-MS   \ a fresh load's stop grace
+$12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
+
+
+\ A case that waits out the grace shortens it while its server runs.
+: SHORT-GRACE ( -- )
+   SHORT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
+
+: DEFAULT-GRACE ( -- )
+   DEFAULT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
 
 
 \ Never answers: the worker that takes this request is still inside the handler
@@ -2340,8 +2355,35 @@ variable V6-TARGET
    [: PARKED @ 0 <> ;] TEST-WAIT:POLL ;
 
 
+$1388 constant STALL-BODY-MS      \ a body or head deadline far past a stop's own second
+$3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head read waiting
+
+
+\ A head its peer never finishes. The previous connection's input stays counted
+\ until the worker takes this one, so the wait is for exactly these bytes. The
+\ head's deadline is the idle one, set far off.
+: STALLED-HEAD ( -- str ) s" GET /x HT" ;
+
+
+: STALLED-HEAD-STOP ( -- )
+   LOOPBACK 0 ONE-WORKER STALL-BODY-MS SERVE-ON
+   RAW-OPEN {: part:TCP4:connection :}
+   part STALLED-HEAD RAW-SEND
+   [: HTTP-TEST:HEAD-TAKEN STALLED-HEAD STR:LEN = ;] TEST-WAIT:POLL
+   mono-ns {: began:n :}
+   HTTP:STOP
+   s" a stop ends a head read its stalled peer holds" T-LABEL
+   mono-ns began - STALL-STOP-MS NS-PER-MS * < TTRUE
+   HTTP:KILLED-TASKS 0 T=
+   HTTP:RUNNING? TFALSE
+   part CLOSED-WITHIN? TTRUE
+   part TCP4:CLOSE DROP-TCP-STATUS ;
+
+
 \ Timeout and STOP can interrupt an allocated body. The same worker slot then
-\ serves a fresh request after timeout, and a fresh pool serves after STOP.
+\ serves a fresh request after timeout; a stop ends a body read and a head read
+\ its stalled peer holds at once, its deadline far off; a fresh pool serves
+\ after STOP.
 : LARGE-INTERRUPTED-CASES ( -- )
    TRACE-RESET
    1000 HTTP:BODY-TIMEOUT!
@@ -2351,16 +2393,25 @@ variable V6-TARGET
    late CLOSED-WITHIN? TTRUE
    late TCP4:CLOSE DROP-TCP-STATUS
    s" GET" s" /api/ping" FETCH 200 T=
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   STALL-BODY-MS HTTP:BODY-TIMEOUT!
+   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
-   20 >MS TASK:SLEEP
+   [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
+   mono-ns {: began:n :}
    HTTP:STOP
+   s" a stop ends a body read its stalled peer holds" T-LABEL
+   mono-ns began - STALL-STOP-MS NS-PER-MS * < TTRUE
+   HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
+   STALLED-HEAD-STOP
    TRACE-RESET
    HTTP:BODY-CAP LARGE-CAP T=
-   HTTP:BODY-TIMEOUT 1000 T=
+   HTTP:BODY-TIMEOUT STALL-BODY-MS T=
    LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
@@ -2375,6 +2426,7 @@ variable V6-TARGET
    0 PARKED !
    0 EXIT-HANDLE-CODE !
    1 PROBE-EXIT !
+   SHORT-GRACE
    LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
@@ -2382,7 +2434,8 @@ variable V6-TARGET
    HTTP:STOP
    0 PROBE-EXIT !
    EXIT-HANDLE-CODE @ HTTP:E-HANDLE T=
-   held TCP4:CLOSE DROP-TCP-STATUS ;
+   held TCP4:CLOSE DROP-TCP-STATUS
+   DEFAULT-GRACE ;
 
 
 : LARGE-BODY-CASES ( -- )
@@ -2812,13 +2865,17 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP:KILLED-TASKS 0 T= ;
 
 
-$BB8 constant STOP-CEILING-MS     \ over the server's own stop bound, far under a hang
+\ Over the server's own stop bound, far under a hang.
+: STOP-CEILING-MS ( -- n )
+   HTTP-TEST:STOP-GRACE HTTP-TEST:LINGER-MS +
+   HTTP-TEST:STOP-MARGIN-MS + 1000 + ;
 
 
 : PARKED-WORKER-CASE ( -- )
    TRACE-RESET
    0 PARKED !
    ROOT$ HTTP:STATIC-ROOT
+   SHORT-GRACE
    LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
@@ -2827,7 +2884,10 @@ $BB8 constant STOP-CEILING-MS     \ over the server's own stop bound, far under 
    PARK-AWAIT
    mono-ns {: began:n :}
    HTTP:STOP
-   mono-ns began - STOP-CEILING-MS NS-PER-MS * < TTRUE
+   s" a stop waits out a running handler's grace, then kills it" T-LABEL
+   mono-ns began - {: took:n :}
+   took HTTP-TEST:STOP-GRACE NS-PER-MS * >= TTRUE
+   took STOP-CEILING-MS NS-PER-MS * < TTRUE
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 1 T=
    HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
@@ -2840,7 +2900,8 @@ $BB8 constant STOP-CEILING-MS     \ over the server's own stop bound, far under 
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T= ;
+   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
+   DEFAULT-GRACE ;
 
 
 $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
@@ -2936,6 +2997,7 @@ variable OPENED
 : FULL-QUEUE-CASE ( -- )
    TRACE-RESET
    0 PARKED !
+   SHORT-GRACE
    LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
@@ -2960,7 +3022,8 @@ variable OPENED
    CLOSED-PEERS HTTP-TEST:FILLED T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
-   DROP-PEERS ;
+   DROP-PEERS
+   DEFAULT-GRACE ;
 
 
 $1000 constant CHUNK-BYTES
@@ -3228,8 +3291,8 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    HOOK-GATE TASK:SEMAPHORE-DESTROY ;
 
 
-\ An idle bound that saturates the stop bound still lets STOP wait out a worker
-\ held in its handler until the stop is raised.
+\ An idle bound past what a deadline's nanoseconds hold still lets STOP wait out
+\ a worker held in its handler until the stop is raised.
 : SATURATED-STOP-CASE ( -- )
    0 PARKED !
    0 GATE TASK:SEMAPHORE-INIT
@@ -3482,7 +3545,9 @@ variable REJECTED-CODE
    [: LOOPBACK 0 ONE-WORKER 0 SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
    s" HTTP:START's idle 0 ms: expected at least 1 ms; give how long a connection may stay silent, 1 ms or more"
    SAID
-   HTTP:RUNNING? TFALSE ;
+   HTTP:RUNNING? TFALSE
+   s" a fresh load's stop grace" T-LABEL
+   HTTP-TEST:STOP-GRACE DEFAULT-GRACE-MS T= ;
 
 
 40 constant BIG-DIRS
