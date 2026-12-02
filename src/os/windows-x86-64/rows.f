@@ -195,6 +195,36 @@ private
    RAX DSP ASM-SINK ENC-MOV-RR
    k FFI-CALL, ;
 
+\ ffi-call-abi ( argbuf fpbuf stackbuf nstack fn -- n ): rcx, rdx, r8 and r9
+\ take argbuf[0..4), and the stack above the home space max(nstack, 0)
+\ stackbuf cells in order; fpbuf passes nowhere. rdi holds the entry rsp
+\ across the call, as the callee keeps it.
+: FFI-CALL-ABI-BODY ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: counted:label next:label copied:label :}
+   R10 POP,  R11 POP,  RSI POP,  DROP,  RAX POP,
+   R11 R11 ASM-SINK ENC-TEST-RR  C-GE counted JCC,
+   R11 ZERO-REG,
+   counted X64CODE:LBL,
+   RDI RSP ASM-SINK ENC-MOV-RR
+   RCX R11 ASM-SINK ENC-MOV-RR  RCX 3 >IMM8 ASM-SINK ENC-SHL-RI8
+   RSP RCX ASM-SINK ENC-SUB-RR
+   RSP 32 >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP -16 >IMM8 ASM-SINK ENC-AND-RI8
+   next X64CODE:LBL,
+   R11 R11 ASM-SINK ENC-TEST-RR  C-E copied JCC,
+   R11 ASM-SINK ENC-DEC
+   RCX RSI R11 8 0 MEM-IDX ASM-SINK ENC-MOV-RM
+   RCX RSP R11 8 32 MEM-IDX ASM-SINK ENC-MOV-MR
+   next JMP,
+   copied X64CODE:LBL,
+   RCX RAX 0 MEM-OFF ASM-SINK ENC-MOV-RM
+   RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM
+   R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM
+   R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM
+   R10 ASM-SINK ENC-CALL-REG
+   RSP RDI ASM-SINK ENC-MOV-RR
+   RAX PUSH, ;
+
 public
 
 : FFI, ( -- )
@@ -209,7 +239,8 @@ public
    s" ffi-call-5" [: 5 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-6" [: 6 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-7" [: 7 FFI-CALL-K-BODY ;] PRIM
-   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM ;
+   s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
+   s" ffi-call-abi" [: FFI-CALL-ABI-BODY ;] PRIM ;
 : TASK, ( -- ) ;
 : PROFILER, ( -- ) ;
 

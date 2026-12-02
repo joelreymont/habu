@@ -1,5 +1,5 @@
 \ ffi-abi.f - checked AAPCS64 and SysV FFI calls, and Microsoft x64 calls of
-\ up to eight integer arguments, package FFI. AAPCS64 passes eight integer and
+\ integer arguments, package FFI. AAPCS64 passes eight integer and
 \ eight float registers, SysV six and eight. FUNCTION: is the only call
 \ surface: its word names a row, never an address, and the row and staging
 \ words are private. On Windows FFI:ERRNO is the Win32 last-error code, not
@@ -962,6 +962,7 @@ FFI-MAX-ARGS constant ARG-MAX
 $10 constant TYPE-CAP
 6 constant X86-INT-REG-MAX                \ SysV rdi, rsi, rdx, rcx, r8, r9
 8 constant WINDOWS-ARG-MAX                \ the Windows seam's ffi-call-8
+4 constant WINDOWS-REGS                   \ rcx, rdx, r8, r9
 
 \ An input's kind: a cell, a `^u8`, an `r` or an `f32`.
 0 constant K-VALUE
@@ -1523,9 +1524,11 @@ private
    C-REG ;
 
 \ ---- what a Windows call takes -----------------------------------------------
-\ A Windows declaration rides CALL-k: up to eight integer C arguments and an
-\ integer or pointer result, the seam placing them under the Microsoft x64
-\ convention. Anything else is rejected at ;FUNCTION, naming what it holds.
+\ A Windows declaration takes integer C arguments and an integer or pointer
+\ result. Up to eight ride CALL-k, the seam placing them under the Microsoft
+\ x64 convention; more are staged for ffi-call-abi, the first four in rcx,
+\ rdx, r8 and r9 and the rest in stack slots in order. Anything else is
+\ rejected at ;FUNCTION, naming what it holds.
 
 \ The effect's place of C argument idx; a str's length is at its str's.
 : ARG-PLACE ( n -- n ) {: idx:n :}
@@ -1582,20 +1585,17 @@ private
    REJECTION:EMIT-STR
    s" call a C function that returns the value through a ^u8" HELP-END ;
 
-: WINDOWS-ARITY ( -- )
-   C-ARGS WINDOWS-ARG-MAX <= if exit then
-   s" E-FFI-ARITY" s" a Windows call takes at most 8 C arguments"
-   s" at most 8 C arguments, a str counting two" WINDOWS-OPEN
-   C-ARGS REJECTION:EMIT-U  s"  C arguments, the ninth from " REJECTION:EMIT-STR
-   WINDOWS-ARG-MAX INPUT-AT
-   s" call a C function that takes the inputs in a record, by its address"
-   HELP-END ;
+: WINDOWS-PLACE ( n -- ) {: i:n :}
+   i WINDOWS-REGS < if i else i WINDOWS-REGS - cells 1+ negate then
+   ARG-REG i cells + ! ;
 
 : WINDOWS-PLAN ( -- n n )
    WINDOWS-PROCESS
    ARG-N @ 0 ?do i WINDOWS-ARG loop
-   WINDOWS-RESULT  WINDOWS-ARITY
-   0 C-REG ;
+   WINDOWS-RESULT
+   C-ARGS WINDOWS-ARG-MAX <= if 0 C-REG exit then
+   C-ARGS 0 ?do i WINDOWS-PLACE loop
+   C-ARGS WINDOWS-REGS -  C-ABI ;
 
 \ Answers the stack cells the call takes and the call it rides.
 : PLAN-CALL ( -- n n )
