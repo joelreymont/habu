@@ -17,9 +17,9 @@
 \ and pty ends close-on-exec, or that child holds a writer and the parent never
 \ sees EOF. src/lib/fd-lock.f orders the mark against forks.
 \
-\ CAPTURE. A pipe, /dev/null or fcntl rejected before the child exists throws
-\ E-PROC-SPAWN; a read or poll that fails once it runs, E-PROC-OUTPUT. A
-\ child that closes its input, or ends, before taking all of a stdin capture
+\ CAPTURE. A pipe, the null device or fcntl rejected before the child exists
+\ throws E-PROC-SPAWN; a read or poll that fails once it runs, E-PROC-OUTPUT.
+\ A child that closes its input, or ends, before taking all of a stdin capture
 \ is no error: the capture stops writing, reads both streams to their end
 \ and answers the exit status, since whether the child read the bytes the
 \ pipe took cannot be seen.
@@ -28,10 +28,10 @@
 \ (stdio) and waits for it with no deadline, on this file's per-task capture
 \ record; STOP-FD is heard as in every capture. inherit keeps the slot as the
 \ request has it: by default the parent's fd of that number, closed in the
-\ child while the parent's is closed. null is /dev/null, read-only as stdin
-\ and write-only as an output. pipe as stdin has RUN write the span's bytes
-\ and close the pipe; as an output RUN captures the stream into the span,
-\ whose length bounds it. A rejection before the child exists throws
+\ child while the parent's is closed. null is the null device, read-only as
+\ stdin and write-only as an output. pipe as stdin has RUN write the span's
+\ bytes and close the pipe; as an output RUN captures the stream into the
+\ span, whose length bounds it. A rejection before the child exists throws
 \ E-PROC-SPAWN, and a failed spawn leaves its errno in ERRNO. Once the child
 \ runs, E-PROC-OUTPUT, E-PROC-WAIT, E-PROC-STDOUT-CAPACITY or
 \ E-PROC-STDERR-CAPACITY is thrown after its tree is ended and it is reaped.
@@ -47,7 +47,7 @@ s" src/lib/task.f" required                  \ TASK:+USERS carries the per-call 
 s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
 s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor marks
-s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY, /dev/null
+s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY
 s" src/lib/span.f" required
 s" src/lib/ffi-abi.f" required
 s" src/lib/spawn.f" required                 \ PROCESS:request and PROCESS:SPAWN, the spawn every RAW word makes
@@ -443,7 +443,7 @@ public
 
 : CLOSE-CELL ( ^n -- ) {: p:^ :}
    p @ dup 0 >= if
-      close
+      OS-FILE:CLOSE
       NO-FD p !
    else
       drop
@@ -524,7 +524,7 @@ private
    w 0 < if exit then
    w >FD FD:POLLIN PFD!
    1 deadline LEFT-MS MS>N deadline POLL-RESTART drop
-   w close ;
+   w OS-FILE:CLOSE ;
 
 public
 \ Kills the child's tree and never throws: a child that catches SIGTERM gets it
@@ -585,11 +585,11 @@ private
    make catch {: code:n :} 2drop
    code 0<> if E-PROC-SPAWN THROW-CAPTURE then ;
 
-\ /dev/null into the cell, close-on-exec, under the caller's FD-LOCK;
+\ The null device into the cell, close-on-exec, under the caller's FD-LOCK;
 \ flags are open(2)'s access mode.
 : OPEN-NULL ( ^n n -- )
    {: cell:^ flags :}
-   s\" /dev/null\z" STR:DATA flags 0 open
+   OS-FILE:NULL-PATH STR:DATA flags 0 OS-FILE:OPEN
    dup 0 < if drop E-PROC-SPAWN THROW-CAPTURE then
    cell !
    cell CLOEXEC-CELL ;
@@ -711,7 +711,7 @@ public
    lenp @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    lenp @ cap LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
    cap LEN>N lenp @ - 0 <= if E-PROC-OUTPUT THROW-CAPTURE then
-   fdp @ buf lenp @ + cap LEN>N lenp @ - SPAN:MAKE read RD !
+   fdp @ buf lenp @ + cap LEN>N lenp @ - SPAN:MAKE OS-FILE:READ RD !
    RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ cap LEN>N lenp @ - > if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ 0= if
@@ -724,7 +724,7 @@ private
 \ code is the stream's overflow code, E-PROC-STDOUT-CAPACITY or
 \ E-PROC-STDERR-CAPACITY, thrown on a byte past the span.
 : PROBE-FULL-STREAM ( ^n n -- ) {: fdp:^ code:n :}
-   fdp @ PROBE 1 SPAN:MAKE read RD !
+   fdp @ PROBE 1 SPAN:MAKE OS-FILE:READ RD !
    RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ 1 > if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ 0= if
@@ -777,7 +777,7 @@ $10000 constant GROW-CHUNK
 
 : READ-INTO-ROOM ( ^n ^u8 ^n -- )
    {: fdp:^ buf:^ lenp:^ :}
-   fdp @ buf lenp @ + GROW-CHUNK SPAN:MAKE read RD !
+   fdp @ buf lenp @ + GROW-CHUNK SPAN:MAKE OS-FILE:READ RD !
    RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ GROW-CHUNK > if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ 0= if
@@ -829,20 +829,21 @@ private
    events FD:POLLNVAL and 0= 0= if E-PROC-OUTPUT THROW-CAPTURE then
    0 0= 0= ;
 
-\ A rejected write on the non-blocking end is back pressure: the child stopped
-\ reading. The engine collapses every write errno to -1 and the caller has
-\ already asked poll whether the reader is gone, so the offset stays and the
-\ next POLLOUT under the deadline resumes; a short write advances by what
-\ landed. Closing here would truncate the child's stdin. The end closes at
-\ the POLLOUT after its last byte, so the close waits on no write in flight.
+\ A rejected write on the non-blocking end is back pressure: the child
+\ stopped reading, since the caller has already asked poll whether the
+\ reader is gone. The offset stays and the next POLLOUT under the deadline
+\ resumes; a short write advances by what landed. Closing here would
+\ truncate the child's stdin.
 : WRITE-STDIN-ACTIVE ( str -- ) {: src:str :}
    src STR:LEN IN-OFF @ - >LEN STDIN-CHUNK {: chunk :}
-   IN-W @ src STR:DATA IN-OFF @ + chunk LEN>N >str write {: wrote :}
+   IN-W @ src STR:DATA IN-OFF @ + chunk LEN>N >str OS-FILE:WRITE {: wrote :}
    wrote 0 < if exit then
    wrote chunk LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
    IN-OFF @ wrote + IN-OFF ! ;
 
 public
+\ The end closes at the POLLOUT after its last byte, so the close waits on no
+\ write in flight.
 : WRITE-STDIN ( str -- ) {: src:str :}
    IN-W @ 0 < if exit then
    IN-OFF @ src STR:LEN >= if IN-W CLOSE-CELL exit then

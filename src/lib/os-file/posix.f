@@ -178,6 +178,8 @@ public
    else DIRENT-NAMELEN-OFF BYTE+ LE:U16@ then ;
 
 : OPEN ( ^u8 n n -- n ) open ;
+\ The null device's path, NUL-terminated.
+: NULL-PATH ( -- str ) s\" /dev/null\z" ;
 : OPEN-RD ( ^u8 -- n ) open-rd ;
 : ACCESS ( ^u8 n -- n ) access ;
 : STAT64 ( ^u8 ^u8 -- n ) stat64 ;

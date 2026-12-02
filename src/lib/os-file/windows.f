@@ -496,6 +496,8 @@ public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
+\ The null device's path, NUL-terminated.
+: NULL-PATH ( -- str ) s\" NUL\z" ;
 
 \ The HANDLE descriptor n names: 0, 1 and 2 name this process's standard
 \ input, output and error, 0 when it has none; any other value is itself.
