@@ -1,5 +1,12 @@
 \ content-length-test.f - Content-Length framing over real pipes, through
 \ src/lib/content-length.f. Each TEST- word names the failures it covers.
+\ TEST-FRAMING draws a reader's maximum and a stream of messages: Content-Length,
+\ Content-Type, X-Pad and other header lines, each well formed or malformed in
+\ one way the grammar names, ended by CR LF, LF or CR CR LF, then a body; the
+\ stream may end anywhere. A reader with the smallest buffer BIND takes, or a
+\ larger one, reads it beside a model of the grammar, built here, that walks the
+\ same bytes: each answer, each body's bytes and the spent reader after a
+\ rejection agree.
 \ Run: bin/hb --load src/lib/content-length-test.f
 
 require src/lib/error.f
@@ -14,6 +21,7 @@ require src/lib/test/ending.f
 require src/lib/fd.f
 require src/lib/fmt.f
 require src/lib/adt/option.f
+require src/lib/property.f
 require src/lib/content-length.f
 
 package CONTENT-LENGTH-TEST
@@ -42,18 +50,18 @@ variable CHILD-CODE
    {: f:fd max:n :}
    R f INBUF max BIND ;
 
-\ A pipe that holds these bytes and then ends; a reader taking bodies up to the
-\ maximum reads its read end.
-: FEED-MAX ( str n -- )
-   {: s:str max:n :}
+\ A pipe that holds these bytes and then ends; a reader with that buffer, taking
+\ bodies up to the maximum, reads its read end.
+: FEED-WITH ( str SPAN:span<u8> n -- )
+   {: s:str buf max:n :}
    FD:PIPE-PAIR {: r:fd w:fd :}
    w s WRITE-FULL
    w FD>N close
    r FD>N FEED-FD !
-   r max BIND-ON ;
+   R r buf max BIND ;
 
 : FEED ( str -- )
-   MAX-BODY FEED-MAX ;
+   INBUF MAX-BODY FEED-WITH ;
 
 : DONE ( -- )
    FEED-FD @ close ;
@@ -110,113 +118,414 @@ variable CHILD-CODE
    pid ;
 
 
-\ Two messages back to back, then end of file on the boundary: both bodies
-\ exact, then NONE. Nothing at all: NONE.
-: TEST-BOUNDARY ( -- )
-   s\" Content-Length: 2\r\n\r\n{}Content-Length: 5\r\n\r\nhello" FEED
-   NEXT-LEN 2 T=  2 BODY$ s" {}" T$=
-   NEXT-LEN 5 T=  5 BODY$ s" hello" T$=
-   NEXT-LEN -1 T=
-   DONE
-   s" " FEED
-   NEXT-LEN -1 T=
-   DONE ;
+9 constant TAB-BYTE
+10 constant LF-BYTE
+13 constant CR-BYTE
+32 constant SP-BYTE
+34 constant DQ-BYTE
+$1000 constant WHOLE-CAP          \ the bodies' span, as long as the largest maximum drawn
+$4000 constant STREAM-CAP         \ a pipe holds it, so FEED-WITH never blocks
+$2000 constant STREAM-SOFT        \ lists stop growing here; one more element fits
+500 constant PROPERTY-CASES
 
-: TRUNCATED-HEADER ( str -- )
-   FEED
-   [: NEXT-LEN drop ;] E-CONTENT-LENGTH-TRUNCATED TTHROWSQ
-   SPENT
-   DONE ;
+create STREAM STREAM-CAP allot
+variable STREAM-U
+variable MOST                     \ the reader's maximum
+variable BUF-U                    \ the reader's buffer length
+variable MODEL-AT                 \ the model's offset in STREAM
+variable LINE-AT                  \ where the model's last line starts
+variable SEEN                     \ the block's Content-Length, -1 while none
+variable RUNNING                  \ a count's value so far
+WHOLE-CAP SPAN-BUFFER: WHOLE
+create NOTE-CELL 1 allot
+TYPED-VARIABLE PROPERTY-RUN PROP:config
 
-\ End of file inside a header line, after a whole header line, inside a body:
-\ TRUNCATED, and the reader is spent.
-: TEST-TRUNCATED ( -- )
-   s" Content-Len" TRUNCATED-HEADER
-   s\" Content-Length: 2\r\n" TRUNCATED-HEADER
-   s\" Content-Length: 10\r\n\r\n{}" FEED
-   NEXT-LEN 10 T=
-   [: 10 BODY$ drop ;] E-CONTENT-LENGTH-TRUNCATED TTHROWSQ
-   SPENT
-   DONE ;
+: STREAM+ ( str -- )
+   {: s:str :}
+   STREAM-U @ s STR:LEN + STREAM-CAP > if E-SPAN-CAPACITY throw then
+   s STR:DATA STREAM STREAM-U @ + s STR:LEN BYTE-COPY
+   STREAM-U @ s STR:LEN + STREAM-U ! ;
 
-: MALFORMED ( str -- )
-   FEED
-   [: NEXT-LEN drop ;] E-CONTENT-LENGTH-MALFORMED TTHROWSQ
-   SPENT
-   DONE ;
+: BYTE+ ( n -- )
+   {: c:n :}
+   STREAM-U @ 1+ STREAM-CAP > if E-SPAN-CAPACITY throw then
+   c STREAM STREAM-U @ + c!
+   STREAM-U @ 1+ STREAM-U ! ;
 
-\ A header line of an X-Pad name and u - 7 bytes of value: u bytes in all,
-\ ended by CR LF, then a Content-Length line and a body.
-$1000 constant PAD-CAP
-PAD-CAP BUFFER: PAD-BUF
-TYPED-VARIABLE PAD-LEN len
+: GROW? ( n -- bool )
+   {: odds:n :}
+   STREAM-U @ STREAM-SOFT < if odds PROP:RND% 0<> else false then ;
 
-: PAD-LINE$ ( n -- str )
+\ Rarely true, so most elements are well formed.
+: ODD? ( -- bool )
+   16 PROP:RND% 15 = ;
+
+: DECIMAL+ ( n -- )
    {: u:n :}
-   PAD-LEN BUF-RESET
-   s" X-Pad: " PAD-BUF PAD-CAP PAD-LEN BUF-APPEND
-   u 7 - 0 ?do [char] a PAD-BUF PAD-CAP PAD-LEN BUF-APPEND-C loop
-   s\" \r\nContent-Length: 2\r\n\r\n{}" PAD-BUF PAD-CAP PAD-LEN BUF-APPEND
-   PAD-BUF PAD-LEN BUF-LEN@ >str ;
+   u 9 > if u 10 / RECURSE then
+   u 10 mod [char] 0 + BYTE+ ;
 
-\ MALFORMED, and the reader is spent: no Content-Length; a value with letters,
-\ a sign, nothing, an inner blank; a value past a cell, with and without leading
-\ zeros; a value over the maximum; two Content-Length lines; a line with no
-\ colon, no name before it, or a name with a blank or a parenthesis; a
-\ Content-Type charset other than UTF-8, bare or quoted; an LF alone, first or
-\ last; a CR inside a line; a line over LINE-CAP held whole, or still growing
-\ past it.
-: TEST-MALFORMED ( -- )
-   s\" Content-Type: application/vscode-jsonrpc\r\n\r\n{}" MALFORMED
-   s\" Content-Length: abc\r\n\r\n" MALFORMED
-   s\" Content-Length: -2\r\n\r\n{}" MALFORMED
-   s\" Content-Length: +2\r\n\r\n{}" MALFORMED
-   s\" Content-Length:\r\n\r\n" MALFORMED
-   s\" Content-Length: 1 2\r\n\r\n" MALFORMED
-   s\" Content-Length: 99999999999999999999\r\n\r\n" MALFORMED
-   s\" Content-Length: 0099999999999999999999\r\n\r\n" MALFORMED
-   s\" Content-Length: 16777217\r\n\r\n" MALFORMED
-   s\" Content-Length: 2\r\ncontent-length: 2\r\n\r\n{}" MALFORMED
-   s\" Content-Length 2\r\n\r\n{}" MALFORMED
-   s\" : 2\r\nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" Bad Name: a\r\nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" X(y): a\r\nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" Content-Type: application/vscode-jsonrpc; charset=latin1\r\nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" Content-Type: application/json;Charset=\"UTF-16\"\r\nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" Content-Length: 2\n\n{}" MALFORMED
-   s\" \nContent-Length: 2\r\n\r\n{}" MALFORMED
-   s\" Content-Length: 2\r\r\n\r\n{}" MALFORMED
-   LINE-CAP 1+ PAD-LINE$ MALFORMED
-   3000 PAD-LINE$ MALFORMED ;
+: BLANKS+ ( -- )
+   begin 4 PROP:RND% 0<> while
+      2 PROP:RND% 0= if SP-BYTE else TAB-BYTE then BYTE+
+   repeat ;
 
-: FORM ( str str -- )
-   {: s:str want:str :}
-   s FEED
-   NEXT-LEN want STR:LEN T=
-   want STR:LEN BODY$ want T$=
-   NEXT-LEN -1 T=
-   DONE ;
+\ None, a few, or more than a cell has digits.
+: ZEROS+ ( -- )
+   3 PROP:RND% {: kind:n :}
+   kind 1 = if begin 3 PROP:RND% 0<> while [char] 0 BYTE+ repeat then
+   kind 2 = if 18 4 PROP:RND% + 0 ?do [char] 0 BYTE+ loop then ;
 
-\ Read as written: the name in any case, no blank or blanks and tabs around the
-\ value, leading zeros, more of them than a cell has digits, other headers
-\ before and after, a name of every token punctuation byte, a Content-Type with
-\ no charset or with utf-8 or utf8 in any case, bare or quoted, a body of zero
-\ bytes, a line of exactly LINE-CAP bytes.
-: TEST-FORMS ( -- )
-   s\" content-length: 2\r\n\r\n{}" s" {}" FORM
-   s\" CONTENT-LENGTH:2\r\n\r\n{}" s" {}" FORM
-   s\" Content-Length: \t 007 \t\r\n\r\nabcdefg" s" abcdefg" FORM
-   s\" Content-Length: 00000000000000000002\r\n\r\n{}" s" {}" FORM
-   s\" Content-Type: x\r\nContent-Length: 3\r\nX-Other: y\r\n\r\nabc" s" abc" FORM
-   s\" X-A!#$%&'*+.^_`|~9: a\r\nContent-Length: 2\r\n\r\n{}" s" {}" FORM
-   s\" Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: 2\r\n\r\n{}" s" {}" FORM
-   s\" Content-Type: application/json; foo=bar;CHARSET=\"UTF8\"\r\nContent-Length: 2\r\n\r\n{}" s" {}" FORM
-   LINE-CAP PAD-LINE$ s" {}" FORM
-   s\" Content-Length: 0\r\n\r\nContent-Length: 1\r\n\r\nz" FEED
-   NEXT-LEN 0 T=  0 BODY$ STR:LEN 0 T=
-   NEXT-LEN 1 T=  1 BODY$ s" z" T$=
-   NEXT-LEN -1 T=
-   DONE ;
+\ CR LF, else a bare LF or CR CR LF.
+: EOL+ ( -- )
+   ODD? if 2 PROP:RND% 0<> if CR-BYTE BYTE+ CR-BYTE BYTE+ then else CR-BYTE BYTE+ then
+   LF-BYTE BYTE+ ;
+
+\ A value past a cell, letters, a sign, nothing, an inner blank or a hex prefix.
+: ODD-COUNT+ ( n -- )
+   {: u:n :}
+   6 PROP:RND% {: kind:n :}
+   kind 0 = if ZEROS+ s" 99999999999999999999" STREAM+ then
+   kind 1 = if s" abc" STREAM+ then
+   kind 2 = if 2 PROP:RND% 0= if [char] - else [char] + then BYTE+ u DECIMAL+ then
+   kind 4 = if u DECIMAL+ SP-BYTE BYTE+ u DECIMAL+ then
+   kind 5 = if s" 0x" STREAM+ u DECIMAL+ then ;
+
+\ The count of u bytes, or a malformed one; blanks around it.
+: COUNT+ ( n -- )
+   {: u:n :}
+   BLANKS+
+   ODD? if u ODD-COUNT+ else ZEROS+ u DECIMAL+ then
+   BLANKS+ ;
+
+: LENGTH-NAME+ ( -- )
+   ODD? if
+      3 PROP:RND% {: odd:n :}
+      odd 0 = if s" Content-Length :" STREAM+ then
+      odd 1 = if s" Content-Length" STREAM+ then
+      odd 2 = if s" :" STREAM+ then
+      exit
+   then
+   3 PROP:RND% {: kind:n :}
+   kind 0 = if s" Content-Length:" STREAM+ then
+   kind 1 = if s" content-length:" STREAM+ then
+   kind 2 = if s" CONTENT-LENGTH:" STREAM+ then ;
+
+: LENGTH-LINE+ ( n -- )
+   LENGTH-NAME+ COUNT+ EOL+ ;
+
+: OTHER-NAME+ ( -- )
+   ODD? if
+      4 PROP:RND% {: odd:n :}
+      odd 0 = if s" Bad Name:" STREAM+ then
+      odd 1 = if s" X(y):" STREAM+ then
+      odd 2 = if s" :" STREAM+ then
+      odd 3 = if s" X-Other" STREAM+ then
+      exit
+   then
+   3 PROP:RND% {: kind:n :}
+   kind 0 = if s" X-Other:" STREAM+ then
+   kind 1 = if s" X-A!#$%&'*+.^_`|~9:" STREAM+ then
+   kind 2 = if s" Content-Len:" STREAM+ then ;
+
+: OTHER-LINE+ ( -- )
+   OTHER-NAME+
+   ODD? if s" a" STREAM+ CR-BYTE BYTE+ s" b" STREAM+ else
+      3 PROP:RND% {: value:n :}
+      value 0 = if s"  y" STREAM+ then
+      value 2 = if SP-BYTE BYTE+ TAB-BYTE BYTE+ then
+   then
+   EOL+ ;
+
+: CHARSET+ ( -- )
+   ODD? if
+      4 PROP:RND% {: odd:n :}
+      odd 0 = if s" latin1" STREAM+ then
+      odd 1 = if s\" \"UTF-16\"" STREAM+ then
+      odd 2 = if DQ-BYTE BYTE+ then
+      odd 3 = if s" utf-8 x" STREAM+ then
+      exit
+   then
+   6 PROP:RND% {: kind:n :}
+   kind 0 = if s" utf-8" STREAM+ then
+   kind 1 = if s" UTF-8" STREAM+ then
+   kind 2 = if s" utf8" STREAM+ then
+   kind 3 = if s" Utf8" STREAM+ then
+   kind 4 = if s\" \"utf-8\"" STREAM+ then
+   kind 5 = if s\" \"UTF8\"" STREAM+ then ;
+
+: PARAMETER+ ( -- )
+   2 PROP:RND% 0= if s" ; " else s" ;" then STREAM+
+   4 PROP:RND% {: kind:n :}
+   kind 0 = if s" charset=" STREAM+ then
+   kind 1 = if s" Charset = " STREAM+ then
+   kind 2 = if s" CHARSET=" STREAM+ then
+   kind 3 = if s" foo=" STREAM+ then
+   CHARSET+ ;
+
+: TYPE-LINE+ ( -- )
+   3 PROP:RND% {: kind:n :}
+   kind 0 = if s" Content-Type: application/vscode-jsonrpc" STREAM+ then
+   kind 1 = if s" content-type:application/json" STREAM+ then
+   kind 2 = if s" CONTENT-TYPE: x" STREAM+ then
+   begin 2 GROW? while PARAMETER+ repeat
+   EOL+ ;
+
+\ A line's length before its end: short, about LINE-CAP, or far past it.
+: PAD-WIDTH ( -- n )
+   4 PROP:RND% 3 <> if 8 8 PROP:RND% + exit then
+   6 PROP:RND% {: kind:n :}
+   kind 5 = if 3000 exit then
+   LINE-CAP kind + 2 - ;
+
+: PAD-LINE+ ( -- )
+   PAD-WIDTH {: u:n :}
+   s" X-Pad: " STREAM+
+   u 7 - 0 ?do [char] a BYTE+ loop
+   EOL+ ;
+
+: EXTRA-LINE+ ( n -- )
+   {: u:n :}
+   8 PROP:RND% {: kind:n :}
+   kind 3 < if OTHER-LINE+ exit then
+   kind 5 < if TYPE-LINE+ exit then
+   kind 7 < if PAD-LINE+ exit then
+   ODD? if u LENGTH-LINE+ else OTHER-LINE+ then ;
+
+: LINES+ ( n -- )
+   {: u:n :}
+   begin 2 GROW? while u EXTRA-LINE+ repeat ;
+
+\ The reader's maximum or one past it, short, or longer than the smallest buffer.
+: BODY-LENGTH ( -- n )
+   8 PROP:RND% 7 = if MOST @ 2 PROP:RND% + exit then
+   4 PROP:RND% 3 = if 1100 200 PROP:RND% + else 41 PROP:RND% then ;
+
+: MESSAGE+ ( -- )
+   BODY-LENGTH {: u:n :}
+   u LINES+
+   ODD? 0= if u LENGTH-LINE+ then
+   u LINES+
+   EOL+
+   u 0 ?do STREAM-U @ PATTERN-MOD mod BYTE+ loop ;
+
+: DRAW-CASE ( -- )
+   0 STREAM-U !
+   4 PROP:RND% 3 <> if WHOLE-CAP else 65 PROP:RND% then MOST !
+   2 PROP:RND% 0= if LINE-CAP 2 + else INBUF LEN then BUF-U !
+   begin 4 GROW? while MESSAGE+ repeat
+   4 PROP:RND% 3 =  STREAM-U @ 0 >  and if STREAM-U @ PROP:RND% STREAM-U ! then ;
+
+: BYTE@ ( n -- n )  STREAM + c@ ;
+
+\ How far past p the first LF at or after it is, or -1.
+: LF-AFTER ( n -- n )
+   {: p:n :}
+   STREAM-U @ p ?do i BYTE@ LF-BYTE = if i p - unloop exit then loop
+   -1 ;
+
+\ The next line's length without its CR LF, MODEL-AT past its LF; -2 for a
+\ line the grammar rejects, -3 for end of file inside one. A line whose LF is
+\ not in its first LINE-CAP + 2 bytes is over LINE-CAP even when the stream ends
+\ there.
+: MODEL-LINE ( -- n )
+   MODEL-AT @ {: p:n :}
+   p LF-AFTER {: k:n :}
+   k 0 < if STREAM-U @ p - LINE-CAP 2 + < if -3 else -2 then exit then
+   k LINE-CAP 1+ > if -2 exit then
+   k 0= if -2 exit then
+   p k + 1- BYTE@ CR-BYTE <> if -2 exit then
+   p k + 1- p ?do i BYTE@ CR-BYTE = if -2 unloop exit then loop
+   p LINE-AT !
+   p k + 1+ MODEL-AT !
+   k 1- ;
+
+: FOLD ( n -- n )
+   {: c:n :}
+   c [char] A >= c [char] Z <= and if c 32 + else c then ;
+
+: SAME-CI? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN b STR:LEN <> if false exit then
+   a STR:LEN 0 ?do
+      a STR:DATA i + c@ FOLD  b STR:DATA i + c@ FOLD  <> if false unloop exit then
+   loop
+   true ;
+
+: BLANK? ( n -- bool )
+   {: c:n :}
+   c SP-BYTE = c TAB-BYTE = or ;
+
+: TRIMMED ( str -- str )
+   {: s:str :}
+   0 begin dup s STR:LEN < if dup s STR:DATA + c@ BLANK? else false then while 1+ repeat
+   {: a:n :}
+   s STR:LEN begin dup a > if dup 1- s STR:DATA + c@ BLANK? else false then while 1- repeat
+   {: b:n :}
+   s STR:DATA a + b a - >str ;
+
+\ The offset of the first byte c, or -1.
+: OFFSET-OF ( str n -- n )
+   {: s:str c:n :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ c = if i unloop exit then loop
+   -1 ;
+
+: TCHAR? ( n -- bool )
+   {: c:n :}
+   c [char] 0 >= c [char] 9 <= and if true exit then
+   c FOLD {: l:n :}
+   l [char] a >= l [char] z <= and if true exit then
+   s" !#$%&'*+-.^_`|~" c OFFSET-OF 0 >= ;
+
+: TOKEN-NAME? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0= if false exit then
+   s STR:LEN 0 ?do s STR:DATA i + c@ TCHAR? 0= if false unloop exit then loop
+   true ;
+
+: UNQUOTED ( str -- str )
+   {: s:str :}
+   s STR:LEN 2 < if s exit then
+   s STR:DATA c@ DQ-BYTE <>  s STR:DATA s STR:LEN 1- + c@ DQ-BYTE <>  or if s exit then
+   s STR:DATA 1+ s STR:LEN 2 - >str ;
+
+\ False for a charset parameter naming another encoding than UTF-8.
+: PARAMETER-OK? ( str -- bool )
+   {: p:str :}
+   p [char] = OFFSET-OF {: e:n :}
+   e 0 < if true exit then
+   p STR:DATA e >str TRIMMED s" charset" SAME-CI? 0= if true exit then
+   p STR:DATA e + 1+ p STR:LEN e - 1- >str TRIMMED UNQUOTED {: v:str :}
+   v s" utf-8" SAME-CI?  v s" utf8" SAME-CI?  or ;
+
+: TYPE-OK? ( str -- bool )
+   {: s:str :}
+   s [char] ; OFFSET-OF {: k:n :}
+   k 0 < if s PARAMETER-OK? exit then
+   s STR:DATA k >str PARAMETER-OK? 0= if false exit then
+   s STR:DATA k + 1+ s STR:LEN k - 1- >str RECURSE ;
+
+\ A Content-Length value's count, or -2 unless it is decimal digits within MOST.
+: COUNT-OF ( str -- n )
+   TRIMMED {: s:str :}
+   s STR:LEN 0= if -2 exit then
+   0 RUNNING !
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ [char] 0 - {: d:n :}
+      d 0 < d 9 > or if -2 unloop exit then
+      RUNNING @ 10 * d + RUNNING !
+      RUNNING @ MOST @ > if -2 unloop exit then
+   loop
+   RUNNING @ ;
+
+\ A header line of u bytes at LINE-AT; SEEN is set by Content-Length. False
+\ when the grammar rejects it.
+: MODEL-HEADER ( n -- bool )
+   {: u:n :}
+   STREAM LINE-AT @ + u >str {: line:str :}
+   line [char] : OFFSET-OF {: c:n :}
+   c 0 < if false exit then
+   line STR:DATA c >str {: name:str :}
+   line STR:DATA c + 1+ u c - 1- >str {: rest:str :}
+   name TOKEN-NAME? 0= if false exit then
+   name s" Content-Type" SAME-CI? if rest TYPE-OK? 0= if false exit then then
+   name s" Content-Length" SAME-CI? 0= if true exit then
+   SEEN @ 0 >= if false exit then
+   rest COUNT-OF SEEN !
+   SEEN @ 0 >= ;
+
+\ The next body's length; -1 for end of file on a message boundary, -2 for a
+\ block the grammar rejects, -3 for end of file inside one.
+: MODEL-NEXT ( -- n )
+   MODEL-AT @ STREAM-U @ = if -1 exit then
+   -1 SEEN !
+   begin
+      MODEL-LINE {: u:n :}
+      u 0 < if u exit then
+      u 0= if SEEN @ 0 < if -2 else SEEN @ then exit then
+      u MODEL-HEADER 0= if -2 exit then
+   again ;
+
+\ MODEL-AT past a body of u bytes; false when the stream ends inside it.
+: MODEL-BODY ( n -- bool )
+   {: u:n :}
+   STREAM-U @ MODEL-AT @ - u < if false exit then
+   MODEL-AT @ u + MODEL-AT !
+   true ;
+
+\ A rejection as the model answers it; -5 for a spent reader, -4 for any other.
+: OUTCOME ( n -- n )
+   {: code:n :}
+   code E-CONTENT-LENGTH-MALFORMED = if -2 exit then
+   code E-CONTENT-LENGTH-TRUNCATED = if -3 exit then
+   code E-CONTENT-LENGTH-STATE = if -5 exit then
+   -4 ;
+
+: READER-NEXT ( -- n )
+   [: NEXT-LEN ;] catch {: code:n :}
+   code 0= if exit then
+   drop code OUTCOME ;
+
+: READER-BODY ( -- n )
+   [: R WHOLE BODY ;] catch {: code:n :}
+   code 0= if 0 exit then
+   code OUTCOME ;
+
+: NOTE-N ( n -- )
+   SB-RESET FMT:SB-INT SB$ PROP:NOTE ;
+
+: NOTE-BYTE ( n -- )
+   {: c:n :}
+   c CR-BYTE = if s" \r" PROP:NOTE exit then
+   c LF-BYTE = if s" \n" PROP:NOTE exit then
+   c TAB-BYTE = if s" \t" PROP:NOTE exit then
+   c SP-BYTE < c 126 > or if s" ." PROP:NOTE exit then
+   c NOTE-CELL c!  NOTE-CELL 1 >str PROP:NOTE ;
+
+: MISMATCH ( n n -- bool )
+   {: want:n got:n :}
+   s" maximum " PROP:NOTE  MOST @ NOTE-N  s"  buffer " PROP:NOTE  BUF-U @ NOTE-N
+   s"  stream " PROP:NOTE  STREAM-U @ 0 ?do i BYTE@ NOTE-BYTE loop
+   s"  model " PROP:NOTE  want NOTE-N  s"  reader " PROP:NOTE  got NOTE-N
+   false ;
+
+: REJECTED ( -- bool )
+   READER-NEXT {: got:n :}
+   got -5 = if true exit then
+   -5 got MISMATCH ;
+
+: BODY-SAME? ( n -- bool )
+   {: u:n :}
+   WHOLE $ STR:DATA u >str  STREAM MODEL-AT @ u - + u >str  STR:= ;
+
+: AGREE? ( -- bool )
+   begin
+      MODEL-NEXT {: want:n :}
+      READER-NEXT {: got:n :}
+      want got <> if want got MISMATCH exit then
+      want -1 = if true exit then
+      want 0 < if REJECTED exit then
+      want MODEL-BODY {: whole:bool :}
+      READER-BODY {: read:n :}
+      whole 0= if read -3 = if REJECTED else -3 read MISMATCH then exit then
+      read 0<> if 0 read MISMATCH exit then
+      want BODY-SAME? 0= if want -6 MISMATCH exit then
+   again ;
+
+: FRAMING-OK? ( -- bool )
+   DRAW-CASE
+   STREAM STREAM-U @ >str  INBUF BUF-U @ TAKE  MOST @ FEED-WITH
+   0 MODEL-AT !
+   AGREE? {: ok:bool :}
+   DONE
+   ok ;
+
+\ Every boundary, truncation, malformation and form the generator draws.
+: TEST-FRAMING ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   PROPERTY-RUN [: FRAMING-OK? ;] PROP:CHECK TTRUE ;
+
 
 
 : BIG-WRITER ( -- )
@@ -288,6 +597,10 @@ TYPED-VARIABLE PAD-LEN len
    NEXT-LEN -1 T=
    DONE ;
 
+$1000 constant PAD-CAP
+PAD-CAP BUFFER: PAD-BUF
+TYPED-VARIABLE PAD-LEN len
+
 \ A message whose body is LONG bytes of b.
 : LONG$ ( -- str )
    SB-RESET  s" Content-Length: " SB-APPEND  LONG FMT:SB-U  s\" \r\n\r\n" SB-APPEND
@@ -311,16 +624,6 @@ TYPED-VARIABLE PAD-LEN len
    DONE
    [: LONG-BODY ;] E-FS-IO TTHROWSQ
    SPENT ;
-
-\ A reader whose maximum is a body's exact length takes it; one byte more is over.
-: TEST-MAXIMUM ( -- )
-   s\" Content-Length: 5\r\n\r\nhello" 5 FEED-MAX
-   NEXT-LEN 5 T=  5 BODY$ s" hello" T$=
-   NEXT-LEN -1 T=
-   DONE
-   s\" Content-Length: 6\r\n\r\nhello!" 5 FEED-MAX
-   [: NEXT-LEN drop ;] E-CONTENT-LENGTH-MALFORMED TTHROWSQ
-   DONE ;
 
 
 : SENT$ ( fd n -- str )
@@ -364,14 +667,10 @@ TYPED-VARIABLE PAD-LEN len
 : TEST-MAIN ( -- )
    BIG BYTES-ALLOC-LEN ALLOC-SPAN BIG-BODY !
    T-RESET
-   TEST-BOUNDARY
-   TEST-TRUNCATED
-   TEST-MALFORMED
-   TEST-FORMS
+   TEST-FRAMING
    TEST-BIG
    TEST-PIECES
    TEST-MISUSE
-   TEST-MAXIMUM
    TEST-READ-ERROR
    TEST-SEND
    BIG-BODY @ FREE-SPAN

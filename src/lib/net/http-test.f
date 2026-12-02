@@ -3,6 +3,11 @@
 \ client cannot and reads heads CURL does not hand back. A pinned raw head is
 \ compared whole through build/http-transcript.txt; that server runs one worker,
 \ so every request id and error body length repeats.
+\ HOST-PROPERTY and CHUNK-SIZE-PROPERTY draw Host values and chunk-size lines,
+\ each part well formed or broken in one way, send each over a fresh
+\ connection and check the answer against a model of the grammar built here:
+\ 200 for a value it accepts, 400 for one it rejects, 413 for a size past the
+\ body cap.
 require src/lib/date.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
@@ -39,6 +44,7 @@ require src/lib/json/write.f
 require src/lib/json/value.f
 require src/lib/reason.f
 require src/lib/adt/result.f
+require src/lib/property.f
 
 \ Test-image hooks: TEST-PREOPEN initializes START-READY first, so the real
 \ startup initializer rejects after the job queue has opened.
@@ -1553,16 +1559,6 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" bad_request: " HAS? TTRUE ;
 
 
-: PING-LINE ( str -- )
-   {: line:str :}
-   REQ-RESET
-   s\" GET /api/ping HTTP/1.1\r\n" REQ+
-   line REQ+
-   s\" \r\nConnection: close\r\n\r\n" REQ+
-   REQ$ RAW-EXCHANGE
-   line T-LABEL ;
-
-
 : HOST-REJECTED ( -- )
    s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
    s" bad_request: " HAS? TTRUE ;
@@ -1572,33 +1568,442 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" HTTP/1.1 200 OK" BEGINS? TTRUE ;
 
 
-\ RFC 9112 3.2: an HTTP/1.1 request without exactly one valid Host is rejected
-\ before any handler runs, while an HTTP/1.0 one may carry none. A valid Host
-\ is uri-host [":" port] (RFC 3986 3.2.2, 3.2.3).
+\ RFC 9112 3.2: an HTTP/1.1 request without exactly one Host is rejected before
+\ any handler runs, while an HTTP/1.0 one may carry none.
 : HOST-CASE ( -- )
    s\" GET /api/ping HTTP/1.1\r\nConnection: close\r\n\r\n" RAW-ONE
    s" no Host" T-LABEL HOST-REJECTED
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s" two Hosts" T-LABEL HOST-REJECTED
-   s" Host:" PING-LINE HOST-REJECTED
-   s" Host: a b" PING-LINE HOST-REJECTED
-   s" Host: x:80a" PING-LINE HOST-REJECTED
-   s" Host: x%2" PING-LINE HOST-REJECTED
-   s" Host: [::1" PING-LINE HOST-REJECTED
-   s" Host: [1::2::3]" PING-LINE HOST-REJECTED
-   s" Host: [1:2:3:4:5:6:7:8:9]" PING-LINE HOST-REJECTED
-   s" Host: [::1.2.3.256]" PING-LINE HOST-REJECTED
-   s" Host: [::1.2.3.04]" PING-LINE HOST-REJECTED
-   s" Host: [v.a]" PING-LINE HOST-REJECTED
    s\" GET /api/ping HTTP/1.0\r\n\r\n" RAW-ONE
    s" HTTP/1.0 without Host" T-LABEL HOST-SERVED
-   s" Host: 127.0.0.1:8080" PING-LINE HOST-SERVED
-   s" Host: example.com:8080" PING-LINE HOST-SERVED
-   s" Host: %41-._~!$&'()*+,;=:" PING-LINE HOST-SERVED
-   s" Host: [::1]:80" PING-LINE HOST-SERVED
-   s" Host: [1:2:3:4:5:6:7:8]" PING-LINE HOST-SERVED
-   s" Host: [::ffff:1.2.3.255]" PING-LINE HOST-SERVED
-   s" Host: [v1.a:b]" PING-LINE HOST-SERVED
+   T-LABEL-CLEAR ;
+
+
+1000 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+variable GROUP-SUM
+variable FIELD-AT
+variable OCTET-SUM
+variable OCTET-AT
+variable V6-COUNT
+variable V6-GAP
+variable V6-TARGET
+
+\ Rarely true, so most parts are well formed.
+: ODD? ( -- bool )
+   16 PROP:RND% 15 = ;
+
+: PICK+ ( str -- )
+   {: s:str :}
+   s STR:DATA s STR:LEN PROP:RND% + c@ PROP:BUF-C+ ;
+
+: HEX+ ( n -- )
+   {: d:n :}
+   d 10 < if d [char] 0 + PROP:BUF-C+ exit then
+   2 PROP:RND% 0= if [char] a else [char] A then d + 10 - PROP:BUF-C+ ;
+
+: HEX-DIGIT+ ( -- )
+   16 PROP:RND% HEX+ ;
+
+: DECIMAL+ ( n -- )
+   {: u:n :}
+   u 9 > if u 10 / RECURSE then
+   u 10 mod PROP:DIGIT+ ;
+
+: BLANK+ ( -- )
+   s\"  \t" PICK+ ;
+
+: BAD-BYTE+ ( -- )
+   2 PROP:RND% 0= if s\"  \"<>@/?#[]\\^`{|}\t%" PICK+ exit then
+   2 PROP:RND% 0= if $7F else $C3 then PROP:BUF-C+ ;
+
+: H16+ ( -- )
+   ODD? if 2 PROP:RND% 0= if exit then 5 else 4 PROP:RND% 1+ then
+   0 ?do HEX-DIGIT+ loop ;
+
+: OCTET+ ( -- )
+   4 PROP:RND% 3 = if
+      4 PROP:RND% {: odd:n :}
+      odd 0 = if s" 256" PROP:BUF+ then
+      odd 1 = if s" 04" PROP:BUF+ then
+      odd 2 = if s" 1000" PROP:BUF+ then
+      exit
+   then
+   256 PROP:RND% DECIMAL+ ;
+
+: QUAD+ ( -- )
+   OCTET+
+   ODD? if 2 PROP:RND% 0= if 2 else 4 then else 3 then
+   0 ?do [char] . PROP:BUF-C+ OCTET+ loop ;
+
+: COLON+ ( -- )
+   ODD? if 2 PROP:RND% 0= if s" ::" else s" :::" then PROP:BUF+ exit then
+   [char] : PROP:BUF-C+ ;
+
+: V6-GROUP+ ( -- )
+   V6-COUNT @ V6-GAP @ = if s" ::" PROP:BUF+ else V6-COUNT @ 0 > if COLON+ then then
+   H16+
+   V6-COUNT @ 1+ V6-COUNT ! ;
+
+\ Groups gather toward the drawn count and run past it about one time in four.
+: V6-MORE? ( -- bool )
+   16 PROP:RND% {: r:n :}
+   r 0= if false exit then
+   V6-COUNT @ V6-TARGET @ <  r 5 <  or ;
+
+\ Eight groups, or at most seven around a "::"; every bare count and half the
+\ elided ones aim at that limit or one past it, a dotted quad standing for two.
+: IPV6+ ( -- )
+   2 PROP:RND% 0<> {: elided:bool :}
+   4 PROP:RND% 0<> {: quad:bool :}
+   elided if 2 PROP:RND% 0= if 7 2 PROP:RND% + else 8 PROP:RND% then
+   else 8 2 PROP:RND% + then
+   quad if 2 - 0 max then  V6-TARGET !
+   elided if V6-TARGET @ 1+ PROP:RND% else -1 then V6-GAP !
+   0 V6-COUNT !
+   begin V6-MORE? while V6-GROUP+ repeat
+   V6-GAP @ V6-COUNT @ >= if s" ::" PROP:BUF+ then
+   quad if
+      V6-COUNT @ 0 >  V6-GAP @ V6-COUNT @ <  and if [char] : PROP:BUF-C+ then
+      QUAD+
+   then ;
+
+: FUTURE-BYTE+ ( -- )
+   ODD? if BAD-BYTE+ exit then
+   s" aZ09-._~!$&'()*+,;=:" PICK+ ;
+
+: FUTURE+ ( -- )
+   s" vV" PICK+
+   ODD? 0= if 3 PROP:RND% 1+ 0 ?do HEX-DIGIT+ loop then
+   ODD? 0= if [char] . PROP:BUF-C+ then
+   ODD? 0= if FUTURE-BYTE+ then
+   begin 4 PROP:RND% 0<> while FUTURE-BYTE+ repeat ;
+
+: ESCAPE+ ( -- )
+   [char] % PROP:BUF-C+
+   ODD? if 2 PROP:RND% 0= if HEX-DIGIT+ else s" g0" PROP:BUF+ then exit then
+   HEX-DIGIT+ HEX-DIGIT+ ;
+
+: NAME-BYTE+ ( -- )
+   ODD? if BAD-BYTE+ exit then
+   8 PROP:RND% {: kind:n :}
+   kind 4 < if s" abcxyzABCXYZ0189" PICK+ exit then
+   kind 4 = if s" -._~" PICK+ exit then
+   kind 5 = if s" !$&'()*+,;=" PICK+ exit then
+   kind 6 = if ESCAPE+ exit then
+   [char] . PROP:BUF-C+ ;
+
+: REG-NAME+ ( -- )
+   ODD? 0= if NAME-BYTE+ then
+   begin 4 PROP:RND% 0<> while NAME-BYTE+ repeat ;
+
+: LITERAL+ ( -- )
+   [char] [ PROP:BUF-C+
+   4 PROP:RND% 3 = if FUTURE+ else IPV6+ then
+   ODD? 0= if [char] ] PROP:BUF-C+ then ;
+
+: PORT+ ( -- )
+   3 PROP:RND% 0= if exit then
+   [char] : PROP:BUF-C+
+   begin 3 PROP:RND% 0<> while 10 PROP:RND% PROP:DIGIT+ repeat
+   ODD? if [char] a PROP:BUF-C+ then ;
+
+\ A Host value: a reg-name, a dotted quad or an IP-literal, then a port.
+: HOST+ ( -- )
+   ODD? if BLANK+ then
+   4 PROP:RND% {: kind:n :}
+   kind 2 < if REG-NAME+ then
+   kind 2 = if QUAD+ then
+   kind 3 = if LITERAL+ then
+   PORT+
+   ODD? if BLANK+ then ;
+
+: DIGIT? ( n -- bool )
+   {: c:n :}
+   c [char] 0 >= c [char] 9 <= and ;
+
+: HEXDIG? ( n -- bool )
+   {: c:n :}
+   c DIGIT? if true exit then
+   c [char] a >= c [char] f <= and  c [char] A >= c [char] F <= and  or ;
+
+: ONE-OF? ( n str -- bool )
+   {: c:n s:str :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ c = if true unloop exit then loop
+   false ;
+
+\ RFC 3986 2.3 and 2.2.
+: UNRESERVED? ( n -- bool )
+   {: c:n :}
+   c DIGIT? if true exit then
+   c [char] a >= c [char] z <= and  c [char] A >= c [char] Z <= and  or if true exit then
+   c s" -._~" ONE-OF? ;
+
+: SUB-DELIM? ( n -- bool )
+   s" !$&'()*+,;=" ONE-OF? ;
+
+: EVERY-BYTE? ( str [ n -- bool ] -- bool )
+   {: s:str test :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ test execute 0= if false unloop exit then loop
+   true ;
+
+\ The offset of the first byte c, or the length when there is none.
+: UPTO ( str n -- n )
+   {: s:str c:n :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ c = if i unloop exit then loop
+   s STR:LEN ;
+
+: TAIL ( str n -- str )
+   {: s:str at:n :}
+   s STR:DATA at + s STR:LEN at - >str ;
+
+: HEAD ( str n -- str )
+   {: s:str k:n :}
+   s STR:DATA k >str ;
+
+\ port = *DIGIT, after a ":".
+: PORT-OK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0= if true exit then
+   s STR:DATA c@ [char] : <> if false exit then
+   s 1 TAIL [: DIGIT? ;] EVERY-BYTE? ;
+
+\ reg-name = *( unreserved / pct-encoded / sub-delims ), and not empty.
+: REG-NAME-OK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0= if false exit then
+   0 begin dup s STR:LEN < while
+      {: at:n :}
+      s STR:DATA at + c@ {: c:n :}
+      c [char] % = if
+         at 2 + s STR:LEN >= if false exit then
+         s at 1+ TAIL 2 HEAD [: HEXDIG? ;] EVERY-BYTE? 0= if false exit then
+         at 3 +
+      else
+         c UNRESERVED? c SUB-DELIM? or 0= if false exit then
+         at 1+
+      then
+   repeat
+   drop true ;
+
+\ dec-octet: 0 to 255 in decimal, no leading zero.
+: OCTET-OK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 1 < s STR:LEN 3 > or if false exit then
+   s [: DIGIT? ;] EVERY-BYTE? 0= if false exit then
+   s STR:LEN 1 > s STR:DATA c@ [char] 0 = and if false exit then
+   0 s STR:LEN 0 ?do 10 * s STR:DATA i + c@ [char] 0 - + loop
+   256 < ;
+
+\ IPv4address: four dec-octets split by ".".
+: QUAD-OK? ( str -- bool )
+   {: s:str :}
+   0 OCTET-AT !  0 OCTET-SUM !
+   s STR:LEN 1+ 0 ?do
+      i s STR:LEN = if true else s STR:DATA i + c@ [char] . = then if
+         s OCTET-AT @ TAIL i OCTET-AT @ - HEAD OCTET-OK? 0= if false unloop exit then
+         OCTET-SUM @ 1+ OCTET-SUM !
+         i 1+ OCTET-AT !
+      then
+   loop
+   OCTET-SUM @ 4 = ;
+
+: H16-OK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 1 < s STR:LEN 4 > or if false exit then
+   s [: HEXDIG? ;] EVERY-BYTE? ;
+
+\ What one field of a ":"-split run stands for: one group for h16, two for a
+\ dotted quad where one may stand, else -1.
+: FIELD-WORTH ( str bool -- n )
+   {: f:str quad:bool :}
+   f H16-OK? if 1 exit then
+   quad if f QUAD-OK? if 2 exit then then
+   -1 ;
+
+\ The 16-bit groups a run of fields split by ":" stands for, or -1; only its
+\ last field may be a dotted quad, and only when quad is true. An empty run
+\ stands for none.
+: RUN-GROUPS ( str bool -- n )
+   {: s:str quad:bool :}
+   s STR:LEN 0= if 0 exit then
+   0 FIELD-AT !  0 GROUP-SUM !
+   s STR:LEN 1+ 0 ?do
+      i s STR:LEN = if true else s STR:DATA i + c@ [char] : = then if
+         s FIELD-AT @ TAIL i FIELD-AT @ - HEAD
+         i s STR:LEN = quad and FIELD-WORTH {: worth:n :}
+         worth 0 < if -1 unloop exit then
+         GROUP-SUM @ worth + GROUP-SUM !
+         i 1+ FIELD-AT !
+      then
+   loop
+   GROUP-SUM @ ;
+
+\ The offset of the first "::", or -1.
+: ELISION ( str -- n )
+   {: s:str :}
+   s STR:LEN 1 > if
+      s STR:LEN 1- 0 ?do
+         s STR:DATA i + c@ [char] : =  s STR:DATA i + 1+ c@ [char] : =  and if i unloop exit then
+      loop
+   then
+   -1 ;
+
+\ IPv6address (RFC 3986 3.2.2): eight groups, or fewer than eight around one
+\ "::"; a dotted quad only last.
+: IPV6-OK? ( str -- bool )
+   {: s:str :}
+   s ELISION {: at:n :}
+   at 0 < if s true RUN-GROUPS 8 = exit then
+   s at HEAD false RUN-GROUPS {: left:n :}
+   s at 2 + TAIL true RUN-GROUPS {: right:n :}
+   left 0 < right 0 < or if false exit then
+   left right + 8 < ;
+
+: FUTURE-BYTE? ( n -- bool )
+   {: c:n :}
+   c UNRESERVED? c SUB-DELIM? or c [char] : = or ;
+
+\ IPvFuture past its "v": 1*HEXDIG "." 1*( unreserved / sub-delims / ":" ).
+: FUTURE-OK? ( str -- bool )
+   {: s:str :}
+   s [char] . UPTO {: k:n :}
+   k 0= k s STR:LEN = or if false exit then
+   s k HEAD [: HEXDIG? ;] EVERY-BYTE? 0= if false exit then
+   s k 1+ TAIL {: rest:str :}
+   rest STR:LEN 0= if false exit then
+   rest [: FUTURE-BYTE? ;] EVERY-BYTE? ;
+
+: LITERAL-OK? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0= if false exit then
+   s STR:DATA c@ s" vV" ONE-OF? if s 1 TAIL FUTURE-OK? exit then
+   s IPV6-OK? ;
+
+: BLANK? ( n -- bool )
+   s\"  \t" ONE-OF? ;
+
+\ How many blanks the text starts with.
+: BLANKS-AT ( str -- n )
+   {: s:str :}
+   0 begin dup s STR:LEN < if dup s STR:DATA + c@ BLANK? else false then while 1+ repeat ;
+
+: OWS-TRIMMED ( str -- str )
+   {: s:str :}
+   s BLANKS-AT {: a:n :}
+   s STR:LEN begin dup a > if dup 1- s STR:DATA + c@ BLANK? else false then while 1- repeat
+   {: b:n :}
+   s STR:DATA a + b a - >str ;
+
+\ Host = uri-host [ ":" port ] (RFC 9110 7.2, RFC 3986 3.2.2 and 3.2.3), its
+\ blanks around it aside; an IPv4address is a reg-name too.
+: HOST-OK? ( str -- bool )
+   OWS-TRIMMED {: s:str :}
+   s STR:LEN 0 > if s STR:DATA c@ [char] [ = else false then if
+      s [char] ] UPTO {: k:n :}
+      k s STR:LEN = if false exit then
+      s 1 TAIL k 1- HEAD LITERAL-OK? 0= if false exit then
+      s k 1+ TAIL PORT-OK? exit
+   then
+   s [char] : UPTO {: c:n :}
+   s c HEAD REG-NAME-OK? 0= if false exit then
+   s c TAIL PORT-OK? ;
+
+: HOST-VALUE-OK? ( -- bool )
+   PROP:BUF-RESET  s" Host: " PROP:BUF+  HOST+
+   PROP:BUF$ {: line:str :}
+   line PROP:NOTE
+   REQ-RESET
+   s\" GET /api/ping HTTP/1.1\r\n" REQ+
+   line REQ+
+   s\" \r\nConnection: close\r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   line 6 TAIL HOST-OK? if s" HTTP/1.1 200 OK" BEGINS? exit then
+   s" HTTP/1.1 400 Bad Request" BEGINS?  s" bad_request: " HAS?  and ;
+
+: PROPERTY-RESET ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
+
+: HOST-PROPERTY ( -- )
+   PROPERTY-RESET
+   s" Host values" T-LABEL
+   PROPERTY-RUN [: HOST-VALUE-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
+
+
+: TAIL-BYTE+ ( -- )
+   s\"  \t;=x\"g+" PICK+ ;
+
+\ No significant digit, one to three, or seven to eighteen: a size is at most
+\ $FFF or past the body cap.
+: DIGIT-COUNT ( -- n )
+   4 PROP:RND% {: kind:n :}
+   kind 2 < if 3 PROP:RND% 1+ exit then
+   kind 2 = if 12 PROP:RND% 7 + exit then
+   0 ;
+
+\ Leading zeros and the significant digits, then blanks, an extension or stray
+\ bytes; a stray byte may come first.
+: SIZE-LINE+ ( -- )
+   ODD? if TAIL-BYTE+ then
+   begin 4 PROP:RND% 3 = while [char] 0 PROP:BUF-C+ repeat
+   DIGIT-COUNT {: digits:n :}
+   digits 0 > if 15 PROP:RND% 1+ HEX+ then
+   digits 1 > if digits 1- 0 ?do HEX-DIGIT+ loop then
+   begin 3 PROP:RND% 0<> while TAIL-BYTE+ repeat ;
+
+: HEX-VALUE ( n -- n )
+   {: c:n :}
+   c DIGIT? if c [char] 0 - exit then
+   c 32 or [char] a - 10 + ;
+
+\ The value hex digits spell, or -1 past a cell.
+: SIZE-VALUE ( str -- n )
+   {: s:str :}
+   0 begin dup s STR:LEN 1- < if dup s STR:DATA + c@ [char] 0 = else false then while 1+ repeat
+   {: z:n :}
+   s z TAIL {: t:str :}
+   t STR:LEN 16 > if -1 exit then
+   t STR:LEN 16 =  t STR:DATA c@ HEX-VALUE 7 >  and if -1 exit then
+   0 t STR:LEN 0 ?do 16 * t STR:DATA i + c@ HEX-VALUE + loop ;
+
+\ A size line's size (RFC 9112 7.1 as this server reads it): 1*HEXDIG that fit
+\ a cell, then spaces and tabs, then a ";" extension or nothing; else -1.
+: SIZE-OF ( str -- n )
+   {: s:str :}
+   0 begin dup s STR:LEN < if dup s STR:DATA + c@ HEXDIG? else false then while 1+ repeat
+   {: k:n :}
+   k 0= if -1 exit then
+   s k TAIL {: rest:str :}
+   rest BLANKS-AT {: b:n :}
+   b rest STR:LEN < if rest STR:DATA b + c@ [char] ; <> if -1 exit then then
+   s k HEAD SIZE-VALUE ;
+
+\ A chunked body whose first size line is drawn: its data and the last chunk
+\ follow a size the cap admits.
+: CHUNK-SIZE-OK? ( -- bool )
+   PROP:BUF-RESET SIZE-LINE+
+   PROP:BUF$ {: line:str :}
+   s" size line " PROP:NOTE  line PROP:NOTE
+   line SIZE-OF {: size:n :}
+   REQ-RESET
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" REQ+
+   line REQ+  s\" \r\n" REQ+
+   size 0 >  size HTTP:BODY-CAP <=  and if FILL-BYTE size REQ-FILL  s\" \r\n0\r\n" REQ+ then
+   s\" \r\n" REQ+
+   REQ$ RAW-EXCHANGE
+   size 0 < if s" HTTP/1.1 400 Bad Request" BEGINS?  s" bad_request: " HAS?  and exit then
+   size HTTP:BODY-CAP > if s" HTTP/1.1 413" BEGINS? exit then
+   s" HTTP/1.1 200 OK" BEGINS? 0= if false exit then
+   SB-RESET  S\" {\qbytes\q:" SB-APPEND  size FMT:SB-U  s" }" SB-APPEND
+   SB$ HAS? ;
+
+: CHUNK-SIZE-PROPERTY ( -- )
+   PROPERTY-RESET
+   s" chunk-size lines" T-LABEL
+   PROPERTY-RUN [: CHUNK-SIZE-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR ;
 
 
@@ -1659,36 +2064,6 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    S\" {\qbytes\q:11}" HAS? TTRUE
    s" chunked" TRANSCRIBE ;
-
-
-: BAD-SIZE ( str -- )
-   {: line:str :}
-   REQ-RESET
-   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" REQ+
-   line REQ+
-   s\" \r\n\r\n" REQ+
-   REQ$ RAW-EXCHANGE
-   line T-LABEL
-   s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
-   s" bad_request: " HAS? TTRUE ;
-
-
-\ A size line with no digit, or with more than blanks between its digits and
-\ its extension, is malformed, not the last chunk.
-: CHUNK-BAD-SIZE-CASE ( -- )
-   s" ;x" BAD-SIZE
-   s" 5 x" BAD-SIZE
-   T-LABEL-CLEAR ;
-
-
-\ Spaces and tabs may follow a chunk size, before its extension or line end.
-: CHUNK-SPACE-CASE ( -- )
-   REQ-RESET
-   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" REQ+
-   s\" 5 ;ext=1\r\nhello\r\n6\t\r\n world\r\n0\r\n\r\n" REQ+
-   REQ$ RAW-EXCHANGE
-   s" HTTP/1.1 200 OK" BEGINS? TTRUE
-   S\" {\qbytes\q:11}" HAS? TTRUE ;
 
 
 \ An odd configured limit catches exact and one-past comparisons for both
@@ -1766,12 +2141,9 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    [: 0 OLD-REQUEST @ HTTP:BODY$ drop ;] HTTP:E-HANDLE TTHROWSQ ;
 
 
-\ A length that cannot fit a signed cell is malformed framing, not wrapped
-\ into an allowed size. A partial body discarded on disconnect must leave its
-\ worker ready for another request.
+\ A partial body discarded on disconnect must leave its worker ready for
+\ another request.
 : LARGE-RECOVERY-CASE ( -- )
-   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nFFFFFFFFFFFFFFFF\r\n" RAW-ONE
-   s" HTTP/1.1 400" BEGINS? TTRUE
    LARGE-CHUNK-OPEN {: wrong:TCP4:connection :}
    wrong LARGE-CHUNK-FIRST
    wrong s\" X\r\n" RAW-SEND
@@ -3713,8 +4085,6 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    LONG-SEGMENT-BODY-CASE
    CODING-CASE
    CHUNKED-CASE
-   CHUNK-BAD-SIZE-CASE
-   CHUNK-SPACE-CASE
    UNREAD-BODY-CASE
    CONTINUE-CASES
    SWALLOW-CASE
@@ -3736,6 +4106,9 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    CURRENT-ID-CASES
    PARAM-CASES
    COOKIE-CASE
+   \ Last: their requests would lengthen the ids the transcript pins.
+   HOST-PROPERTY
+   CHUNK-SIZE-PROPERTY
    HTTP:STOP
    HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
