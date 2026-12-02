@@ -38,7 +38,6 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/date.f
-require src/lib/utf8-scalar.f
 
 package DATE
 
@@ -107,15 +106,10 @@ ARENA SHIFTS shift
 : DIR$ ( -- str )
    s" TZDIR" GETENV dup STR:LEN 0= if drop SYSTEM-DIR$ then ;
 
-\ Quotes the span, cut at REASON:QUOTE-MOST on a character's first byte.
-: CUT-QUOTE ( str -- ) {: s:str :}
-   s REASON:QUOTE-MOST UTF8:FIT {: k:n :}
-   s STR:DATA k >str  k s STR:LEN <  REASON:QUOTE ;
-
 : NAME-FOUND ( str -- )
    REASON:OPEN
    REASON:EXPECTED s" a name inside the time zone database" REASON:APPEND
-   REASON:FOUND CUT-QUOTE ;
+   REASON:FOUND REASON:SHOWN REASON:QUOTE ;
 
 : NAME-FIX ( str -- )
    REASON:FIX REASON:APPEND E-ZONE REASON:STOP ;
@@ -145,7 +139,7 @@ ARENA SHIFTS shift
    s" ASCII letters, digits, `_`, `+`, `-` or `/` in a zone name" REASON:APPEND
    REASON:FOUND s STR:DATA at + c@ REASON:BYTE
    s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
-   s"  of " REASON:APPEND s CUT-QUOTE
+   s"  of " REASON:APPEND s REASON:SHOWN REASON:QUOTE
    s" spell the zone's IANA name, such as `America/New_York`" NAME-FIX ;
 
 : NAME-BYTE? ( n -- bool ) {: c:n :}
@@ -179,8 +173,9 @@ ARENA SHIFTS shift
 \ the whole process.
 : FOR-IN ( str -- ) {: path:str :}
    DIR$ STR:LEN {: d:n :}
-   s" for " REASON:APPEND path d 1+ path STR:LEN d - 1- STR:SLICE CUT-QUOTE
-   s"  in " REASON:APPEND path 0 d STR:SLICE CUT-QUOTE ;
+   s" for " REASON:APPEND
+   path d 1+ path STR:LEN d - 1- STR:SLICE REASON:SHOWN REASON:QUOTE
+   s"  in " REASON:APPEND path 0 d STR:SLICE REASON:SHOWN REASON:QUOTE ;
 
 : PATH-FOUND ( str str -- ) {: what:str path:str :}
    REASON:OPEN
@@ -400,7 +395,7 @@ HEAP READERS reader
    REASON:EXPECTED s" a number from " REASON:APPEND lo FMT:INT$ REASON:APPEND
    s"  to " REASON:APPEND hi FMT:INT$ REASON:APPEND
    from r READER-PATH @ AT-BYTE
-   REASON:FOUND r from SINCE$ CUT-QUOTE FILE-FIX ;
+   REASON:FOUND r from SINCE$ REASON:SHOWN REASON:QUOTE FILE-FIX ;
 
 \ The next digits' value, wrapped past a cell.
 : DIGITS ( ^reader -- n ) {: r:^ :}

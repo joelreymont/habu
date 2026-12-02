@@ -306,20 +306,13 @@ STRUCTURE syntax DERIVE addr
    from start > if 3 else 0 then lead +
    text from + at from - >str UNICODE-VISIBLE:LEN + CARET ;
 
-\ The text as far as a rejection shows it, and whether that cuts it.
-: SHORTEN ( str -- str bool )
-   {: whole:str :}
-   whole str> {: text size:n :}
-   whole REASON:QUOTE-MOST UTF8:FIT {: shown:n :}
-   text shown >str shown size < ;
-
 \ Appends what was found, quoted; empty is the end of the query.
 : FOUND-TEXT ( str -- )
    {: found:str :}
    found str> nip 0= if
       s" the end of the query" REASON:APPEND exit
    then
-   found SHORTEN REASON:QUOTE ;
+   found REASON:SHOWN REASON:QUOTE ;
 
 \ Throws E-QUERY at decoded offset n with what was expected, what was found
 \ (empty for the end of the query) and the fix.

@@ -63,7 +63,6 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/reason.f
 require src/lib/fmt.f
-require src/lib/utf8-scalar.f
 require src/lib/uri.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
@@ -686,9 +685,8 @@ ENUM lookup-step
 \ REASON:QUOTE-MOST, `(hidden)` inside REASON:HIDDEN, then `: `.
 : SETTING ( str str -- )
    {: value:str name:str :}
-   value REASON:QUOTE-MOST UTF8:FIT {: kept:n :}
    REASON:OPEN name REASON:APPEND s"  " REASON:APPEND
-   value STR:DATA kept >str  kept value STR:LEN <  REASON:QUOTE
+   value REASON:SHOWN REASON:QUOTE
    s" : " REASON:APPEND ;
 
 \ Appends `, found `, the byte, `(hidden)` inside REASON:HIDDEN, and its
@@ -792,8 +790,7 @@ ENUM lookup-step
    {: part:str :}
    REASON:FOUND
    part STR:LEN 0= if s" nothing" REASON:APPEND else
-      part REASON:QUOTE-MOST UTF8:FIT {: kept:n :}
-      part STR:DATA kept >str  kept part STR:LEN <  REASON:QUOTE
+      part REASON:SHOWN REASON:QUOTE
    then
    REASON:FIX ;
 

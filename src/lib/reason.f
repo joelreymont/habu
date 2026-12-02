@@ -26,6 +26,7 @@ require src/lib/span.f
 require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/unicode/visible.f
+require src/lib/utf8-scalar.f
 
 package REASON
 EXPORT BOOT:data-base
@@ -107,9 +108,14 @@ public
    t s STR:LEN VEC:RESIZE
    t VEC:BYTES code REJECTION:PASS-TEXT ;
 
-\ The most bytes of the input a quoted part shows; a caller cuts there and
-\ passes the cut flag.
+\ The most bytes of the input a quoted part shows.
 32 constant QUOTE-MOST
+
+\ The span as far as a quote shows it, cut at QUOTE-MOST on a character's
+\ first byte, and whether that cuts it.
+: SHOWN ( str -- str bool ) {: s:str :}
+   s QUOTE-MOST UTF8:FIT {: k:n :}
+   s STR:DATA k >str  k s STR:LEN < ;
 
 \ Empties the next text.
 : OPEN ( -- )  NEXT-TEXT 0 VEC:RESIZE ;

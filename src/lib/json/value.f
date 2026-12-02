@@ -35,7 +35,6 @@ require src/lib/reason.f
 require src/lib/json/read.f
 require src/lib/json/equal.f
 require src/lib/json/pointer.f
-require src/lib/utf8-scalar.f
 
 package JSON
 
@@ -422,14 +421,9 @@ private
    state NEXT-INNER T-OBJ = if state TOKEN-START exit then
    state s" an object" s" write an object here" WRONG-KIND ;
 
-\ Quotes the span, cut at REASON:QUOTE-MOST on a character's first byte.
-: QUOTE-CUT ( str -- ) {: s:str :}
-   s REASON:QUOTE-MOST UTF8:FIT {: k:n :}
-   s STR:DATA k >str  k s STR:LEN <  REASON:QUOTE ;
-
 : MISSING ( ^cursor n str -- ) {: state:^ at:n name:str :}
    state at REJECT-HEAD
-   s" a member " REASON:APPEND  name QUOTE-CUT
+   s" a member " REASON:APPEND  name REASON:SHOWN REASON:QUOTE
    REASON:FOUND s" none" REASON:APPEND
    REASON:FIX s" add the member to the object" REASON:APPEND
    E-MEMBER REASON:STOP ;

@@ -45,12 +45,6 @@ $5C constant BACKSLASH
    v 0 VEC:RESIZE
    line STR:TAB [: v VEC:PUSH ! ;] STR:EACH-SPLIT ;
 
-\ The line as far as a rejection shows it, and whether that cuts it.
-: SHOWN ( str -- str bool )
-   {: line:str :}
-   line REASON:QUOTE-MOST UTF8:FIT {: k:n :}
-   line STR:DATA k >str  k line STR:LEN < ;
-
 \ The span from the offset to the end.
 : FROM ( str n -- str )
    {: s:str off:n :}
@@ -80,7 +74,7 @@ $5C constant BACKSLASH
 : REJECT-EMPTY ( str str -- )
    {: name:str head:str :}
    name 1 1 PLACE  REASON:EXPECTED
-   s" the header " REASON:APPEND  head SHOWN REASON:QUOTE
+   s" the header " REASON:APPEND  head REASON:SHOWN REASON:QUOTE
    REASON:FOUND  s" an empty text" REASON:APPEND
    REASON:FIX  s" start the text with the header" REASON:APPEND
    E-FIELDS REASON:STOP ;
@@ -91,8 +85,8 @@ $5C constant BACKSLASH
    {: name:str line:str head:str :}
    line head FIELD-START {: off:n :}
    name 1 off 1+ PLACE  REASON:EXPECTED  s" the header's " REASON:APPEND
-   head off FROM SHOWN REASON:QUOTE
-   REASON:FOUND  line off FROM SHOWN REASON:QUOTE
+   head off FROM REASON:SHOWN REASON:QUOTE
+   REASON:FOUND  line off FROM REASON:SHOWN REASON:QUOTE
    REASON:FIX  s" make line 1 the header" REASON:APPEND
    E-FIELDS REASON:STOP ;
 
@@ -103,7 +97,7 @@ $5C constant BACKSLASH
    want FMT:INT$ REASON:APPEND
    s"  tab-separated fields, as the header has" REASON:APPEND
    REASON:FOUND  found FMT:INT$ REASON:APPEND
-   s"  in " REASON:APPEND  line SHOWN REASON:QUOTE
+   s"  in " REASON:APPEND  line REASON:SHOWN REASON:QUOTE
    REASON:FIX  s" give the line one field per header name" REASON:APPEND
    E-FIELDS REASON:STOP ;
 
@@ -112,7 +106,7 @@ $5C constant BACKSLASH
    {: name:str at:n col:n esc:str :}
    name at col PLACE  REASON:EXPECTED
    s" `\\`, `\t` or `\n`" REASON:APPEND
-   REASON:FOUND  esc SHOWN REASON:QUOTE
+   REASON:FOUND  esc REASON:SHOWN REASON:QUOTE
    REASON:FIX  s" write a backslash as `\\`" REASON:APPEND
    E-FIELDS REASON:STOP ;
 

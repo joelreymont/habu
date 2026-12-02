@@ -11,7 +11,6 @@ require src/lib/string.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/reason.f
-require src/lib/utf8-scalar.f
 require src/lib/uri.f
 require src/lib/net/http.f
 require src/lib/net/http-request.f
@@ -42,9 +41,8 @@ TYPED-VARIABLE ROUTE-BODY [ HTTP:request HTTP:response -- ] SCRATCH-ONLY
 
 : ORIGIN-ERROR ( str -- )
    {: s:str :}
-   s REASON:QUOTE-MOST UTF8:FIT {: kept:n :}
    REASON:OPEN s" origin " REASON:APPEND
-   s STR:DATA kept >str kept s STR:LEN < REASON:QUOTE
+   s REASON:SHOWN REASON:QUOTE
    s" : " REASON:APPEND REASON:EXPECTED
    s" http or https, a host and an optional port, alone" REASON:APPEND
    REASON:FIX

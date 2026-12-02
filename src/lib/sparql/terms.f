@@ -6,6 +6,7 @@ require src/lib/sparql/iri.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/siphash.f
+require src/lib/reason.f
 
 package SPARQL
 private
@@ -357,7 +358,7 @@ private
 \ A name as a fix shows it.
 : FIX-NAME ( ^syntax str -- str )
    {: state name:str :}
-   name SHORTEN if state swap s" ..." JOIN$ then ;
+   name REASON:SHOWN if state swap s" ..." JOIN$ then ;
 
 : PREFIX-IRI ( ^syntax str -- n )
    {: state prefix:str :}
