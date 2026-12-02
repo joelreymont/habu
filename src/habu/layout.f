@@ -1069,6 +1069,43 @@ ATOMIC-OFF ATOMIC-BYTES + constant TMP-OFF
 TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a cell
 ;package
 
+\ OS-FILE-ABI is the Windows OS-FILE library's per-task block: its cells,
+\ then each call's buffers, each on a cell, at offsets from its base.
+package OS-FILE-ABI
+public
+\ Each WTF-8 byte makes at most one UTF-16 unit, so a path of PATH-CAP bytes
+\ and its NUL fit.
+PATH-CAP 1 + constant WIDE-UNITS
+32 constant OVL-BYTES                   \ OVERLAPPED
+4096 constant DIR-BYTES
+64 constant MAX-WAIT                    \ MAXIMUM_WAIT_OBJECTS
+52 constant INFO-BYTES                  \ BY_HANDLE_FILE_INFORMATION
+40 constant BASIC-BYTES                 \ FILE_BASIC_INFO
+8 constant END-OF-FILE-BYTES            \ FILE_END_OF_FILE_INFO
+8 constant TAG-BYTES                    \ FILE_ATTRIBUTE_TAG_INFO
+4 constant GOT-BYTES                    \ a DWORD
+64 constant PIPE-NAME-BYTES
+0 constant CAUSE-OFF
+CAUSE-OFF 1 cells + constant ARMED-OFF
+ARMED-OFF 1 cells + constant SETTLED-OFF
+SETTLED-OFF 1 cells + constant SLOT-OVLS-OFF
+SLOT-OVLS-OFF MAX-WAIT OVL-BYTES * + constant EVENTS-OFF
+EVENTS-OFF MAX-WAIT cells + constant PENDING-OFF
+PENDING-OFF MAX-WAIT cells + constant IO-OVL-OFF
+IO-OVL-OFF OVL-BYTES + constant OVL-OFF
+OVL-OFF OVL-BYTES + constant DIR-BLOCK-OFF
+DIR-BLOCK-OFF DIR-BYTES + constant INFO-OFF
+INFO-OFF INFO-BYTES + 7 + 8 / 8 * constant BASIC-OFF
+BASIC-OFF BASIC-BYTES + constant END-OF-FILE-OFF
+END-OF-FILE-OFF END-OF-FILE-BYTES + constant TAG-OFF
+TAG-OFF TAG-BYTES + constant GOT-OFF
+GOT-OFF GOT-BYTES + 7 + 8 / 8 * constant PIPE-NAME-OFF
+PIPE-NAME-OFF PIPE-NAME-BYTES + constant WIDE-A-OFF
+WIDE-A-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant WIDE-B-OFF
+WIDE-B-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant END
+: BYTES ( -- n ) HB-TARGET-WINDOWS? if END exit then 0 ;
+;package
+
 \ A `defer NAME ( E )` in src/core/checker.f before the checker defines
 \ `trust-decl` and `checker-defer` cannot register itself, so the Habu loop's
 \ `defer` copies the qualified name and effect signature into a slot here;

@@ -8,9 +8,10 @@
 \ three bytes ED A0 80 to ED BF BF, so any UTF-16 name converts to bytes and
 \ back unchanged: a surrogate pair is always the four-byte character it
 \ encodes, never two three-byte surrogates.
-\ STORAGE CLASS. PROCESS-WIDE: every SCRATCH-BUFFER, CAUSE, the overlapped
-\ handles' table, PIPES and POLL's slots, since a Windows program runs no
-\ tasks; CALLER-OWNED: every buffer and handle a word takes or answers.
+\ STORAGE CLASS. TASK-LOCAL: CAUSE, POLL's slots and every call's buffers, in
+\ the running task's OS-FILE-ABI block. PROCESS-WIDE: the overlapped handles'
+\ table, under TABLE-LOCK, and PIPES, which one atomic add advances.
+\ CALLER-OWNED: every buffer and handle a word takes or answers.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -51,6 +52,17 @@ FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: CANCEL-IO CancelIoEx ( n n -- i32 ) ;FUNCTION
 FUNCTION: IO-RESULT GetOverlappedResult ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
+FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
+FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
+
+create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
+\ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
+: BLOCK ( -- ^u8 )
+   data-base USER-BAND:AREA-OFF + 0 ptr-field @
+   dup NULL-PTR = if drop MAIN-BLOCK exit then
+   REJECTION:BLOCK-BYTES + FS-PATH-ABI:BYTES + ;
+
+: BLOCK-CELL ( n -- ^n ) BLOCK + cell-view ;
 
 public
 \ Linux's errno numbers (asm-generic/errno.h), in which a Windows program's
@@ -120,7 +132,7 @@ private
    e data-base FS-ABI:ERRNO-OFF + !
    e 0<> if -1 else rc then ;
 
-variable CAUSE
+: CAUSE ( -- ^n ) OS-FILE-ABI:CAUSE-OFF BLOCK-CELL ;
 
 \ A libc call's answer: a failure's errno goes to CAUSE and answers -1.
 : LIBC ( n n -- n ) {: rc e :}
@@ -131,10 +143,8 @@ public
 : ERRNO ( -- n ) CAUSE @ ;
 
 private
-\ Each WTF-8 byte makes at most one UTF-16 unit, so a path of PATH-CAP bytes
-\ and its NUL fit.
-PATH-CAP 1+ constant WIDE-UNITS
-WIDE-UNITS 2 * SCRATCH-BUFFER: WIDE-A
+OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
+: WIDE-A ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-A-OFF + ;
 
 $D800 constant HIGH-FIRST
 $DC00 constant LOW-FIRST
@@ -357,9 +367,10 @@ $80 constant OWNER-WRITE
    flags O-NOFOLLOW and 0<> if OPEN-REPARSE or then ;
 
 \ FILE_ATTRIBUTE_TAG_INFO: the attributes at 0, the reparse tag at 4.
-8 SCRATCH-BUFFER: TAG
+: TAG ( -- ^u8 ) BLOCK OS-FILE-ABI:TAG-OFF + ;
 
-: TAG@ ( n -- bool ) ATTRIBUTE-TAG-INFO TAG 8 FILE-INFO-EX 0<> ;
+: TAG@ ( n -- bool )
+   ATTRIBUTE-TAG-INFO TAG OS-FILE-ABI:TAG-BYTES FILE-INFO-EX 0<> ;
 
 \ Whether a file of these attributes and reparse tag is a link.
 : LINK-TAG? ( n n -- bool ) {: attrs tag :}
@@ -392,33 +403,49 @@ $80 constant OWNER-WRITE
    flags mode OPEN-WIDE ;
 
 \ The overlapped handles PIPE made, which READ and POLL pass an OVERLAPPED,
-\ and beside each 1 while it is marked non-blocking. CLOSE drops one.
+\ and beside each 1 while it is marked non-blocking.
 DYNAMIC-BUFFER HELD n
 DYNAMIC-BUFFER MARKS n
 variable HELD-COUNT
+\ An SRWLOCK, zero when free: any task may use or close a handle another
+\ made, so every access to the table holds it.
+1 cells SCRATCH-BUFFER: TABLE-LOCK
 
+\ SRWLOCK is not recursive: no body calls a word that runs LOCKED.
+: LOCKED ( R [ R -- S ] -- S )
+   TABLE-LOCK SRW-LOCK  [: TABLE-LOCK SRW-UNLOCK ;] finally ;
+
+\ The words up to HOLD run holding TABLE-LOCK.
 \ The handle's index in HELD, or -1.
 : HELD-AT ( n -- n ) {: h :}
    HELD-COUNT @ 0 ?do i HELD @ h = if i unloop exit then loop -1 ;
 
-: HOLD ( n -- ) {: h :}
+: TABLE-ADD ( n -- ) {: h :}
    HELD-COUNT @ {: at :}
    at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE
    h at HELD !  0 at MARKS !
    at 1+ HELD-COUNT ! ;
 
 \ Drops the handle, the last entry taking its place.
-: UNHOLD ( n -- ) HELD-AT {: at :}
+: TABLE-DROP ( n -- ) HELD-AT {: at :}
    at 0 < if exit then
    HELD-COUNT @ 1- {: last :}
    last HELD @ at HELD !  last MARKS @ at MARKS !
    last HELD-COUNT ! ;
 
-: OVERLAPPED? ( n -- bool ) HELD-AT 0 >= ;
-
-: MARKED? ( n -- bool ) HELD-AT {: at :}
+: TABLE-MARKED? ( n -- bool ) HELD-AT {: at :}
    at 0 < if false exit then
    at MARKS @ 0<> ;
+
+: TABLE-MARK! ( n bool -- ) {: h on:bool :}
+   h HELD-AT {: at :}
+   at 0 >= if on if 1 else 0 then at MARKS ! then ;
+
+: HOLD ( n -- ) [: TABLE-ADD ;] LOCKED ;
+: UNHOLD ( n -- ) [: TABLE-DROP ;] LOCKED ;
+: OVERLAPPED? ( n -- bool ) [: HELD-AT 0 >= ;] LOCKED ;
+: MARKED? ( n -- bool ) [: TABLE-MARKED? ;] LOCKED ;
+: MARK! ( n bool -- ) [: TABLE-MARK! ;] LOCKED ;
 
 public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
@@ -431,7 +458,7 @@ private
 \ ReadFile and WriteFile count in a DWORD; a longer span is a short transfer.
 $7FFFFFFF constant IO-MAX
 \ The DWORD ReadFile and WriteFile answer the bytes moved in.
-4 SCRATCH-BUFFER: GOT
+: GOT ( -- ^u8 ) BLOCK OS-FILE-ABI:GOT-OFF + ;
 
 : MOVED ( bool -- n n ) OUTCOME dup 0= if nip GOT LE:U32@ swap then ;
 
@@ -446,9 +473,9 @@ $7FFFFFFF constant IO-MAX
 
 : ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
 
-\ OVERLAPPED (minwinbase.h): 32 bytes, the event at 24; its offsets stay 0,
-\ which a pipe ignores.
-32 constant OVL-BYTES
+\ OVERLAPPED (minwinbase.h): the event at 24; its offsets stay 0, which a
+\ pipe ignores.
+OS-FILE-ABI:OVL-BYTES constant OVL-BYTES
 24 constant OVL-EVENT
 
 \ ovl zeroed with a new manual-reset event: false when Windows made none.
@@ -460,7 +487,7 @@ $7FFFFFFF constant IO-MAX
 
 : OVL-CLOSE ( ^u8 -- ) OVL-EVENT + LE:U64@ CLOSE-HANDLE drop ;
 
-OVL-BYTES SCRATCH-BUFFER: IO-OVL
+: IO-OVL ( -- ^u8 ) BLOCK OS-FILE-ABI:IO-OVL-OFF + ;
 
 \ The read pending on IO-OVL, waited for; a marked handle's is cancelled
 \ first, so a read that would wait answers EAGAIN.
@@ -493,7 +520,7 @@ private
 8 constant STAT-INO-OFF
 
 \ BY_HANDLE_FILE_INFORMATION.
-52 SCRATCH-BUFFER: INFO
+: INFO ( -- ^u8 ) BLOCK OS-FILE-ABI:INFO-OFF + ;
 0 constant INFO-ATTRS
 20 constant INFO-WRITE-TIME
 28 constant INFO-VOLUME
@@ -712,7 +739,7 @@ public
 : UNLINK-AT ( n ^u8 n -- n ) REMOVE-AT LIBC ;
 
 private
-WIDE-UNITS 2 * SCRATCH-BUFFER: WIDE-B
+: WIDE-B ( -- ^u8 ) BLOCK OS-FILE-ABI:WIDE-B-OFF + ;
 
 \ src under from into WIDE-A and dst under to into WIDE-B: 0 or the errno.
 : WIDE-PAIR ( n ^u8 n ^u8 -- n ) {: from src:^ to dst:^ :}
@@ -756,7 +783,7 @@ public
 private
 \ FILE_BASIC_INFO: four FILETIMEs, which 0 leaves as they are, then the
 \ attributes at 32, which 0 also leaves; FILE_ATTRIBUTE_NORMAL clears them.
-40 SCRATCH-BUFFER: BASIC
+: BASIC ( -- ^u8 ) BLOCK OS-FILE-ABI:BASIC-OFF + ;
 0 constant BASIC-INFO
 32 constant BASIC-ATTRS
 
@@ -771,33 +798,35 @@ public
 \ Only the owner-write bit counts, as READONLY; an unchanged file is not
 \ written.
 : FCHMOD ( n n -- n ) {: h mode :}
-   h BASIC-INFO BASIC 40 FILE-INFO-EX 0= if FAILED LIBC exit then
+   h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES FILE-INFO-EX
+   0= if FAILED LIBC exit then
    BASIC BASIC-ATTRS + LE:U32@ {: attrs :}
    attrs mode MODE-ATTRIBUTES {: want :}
    want attrs = if 0 exit then
    BASIC 32 ZERO
    want BASIC BASIC-ATTRS + LE:U32!
-   h BASIC-INFO BASIC 40 SET-FILE-INFO 0<> OUTCOME LIBC ;
+   h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES SET-FILE-INFO 0<> OUTCOME LIBC ;
 
 private
 6 constant END-OF-FILE-INFO
-8 SCRATCH-BUFFER: END-OF-FILE
+: END-OF-FILE ( -- ^u8 ) BLOCK OS-FILE-ABI:END-OF-FILE-OFF + ;
 
 public
 : FTRUNCATE ( n n -- n ) {: h len :}
    len END-OF-FILE LE:U64!
-   h END-OF-FILE-INFO END-OF-FILE 8 SET-FILE-INFO 0<> OUTCOME LIBC ;
+   h END-OF-FILE-INFO END-OF-FILE OS-FILE-ABI:END-OF-FILE-BYTES SET-FILE-INFO
+   0<> OUTCOME LIBC ;
 
 private
 \ OVERLAPPED: the offset's low and high halves at 16 and 20, the rest 0.
-32 SCRATCH-BUFFER: OVL
+: OVL ( -- ^u8 ) BLOCK OS-FILE-ABI:OVL-OFF + ;
 38 constant ERROR-HANDLE-EOF
 
 public
 \ ReadFile at the offset, which also moves the handle's file pointer there
 \ and past the bytes read; at or past the end it answers 0.
 : PREAD ( n ^u8 n n -- n ) {: h buf:^ len off :}
-   OVL 32 ZERO
+   OVL OVL-BYTES ZERO
    off $FFFFFFFF and OVL 16 + LE:U32!
    off 32 rshift OVL 20 + LE:U32!
    h buf len IO-MAX min GOT OVL PTR>N READ-FILE 0<> {: ok :}
@@ -827,8 +856,8 @@ private
 96 constant FILE-ID-OFF
 104 constant NAME-OFF
 
-4096 constant DIR-BYTES
-DIR-BYTES SCRATCH-BUFFER: DIR-BLOCK
+OS-FILE-ABI:DIR-BYTES constant DIR-BYTES
+: DIR-BLOCK ( -- ^u8 ) BLOCK OS-FILE-ABI:DIR-BLOCK-OFF + ;
 
 \ Linux's dirent64, which GETDIRENTRIES64 writes: inode at 0, offset at 8,
 \ length at 16, type at 18, the NUL-ended name at 19, padded to 8 bytes.
@@ -943,14 +972,14 @@ $80000 constant FIRST-INSTANCE
 231 constant ERROR-PIPE-BUSY
 
 variable PIPES                          \ the pipe names this process made
-64 SCRATCH-BUFFER: PIPE-NAME
+: PIPE-NAME ( -- ^u8 ) BLOCK OS-FILE-ABI:PIPE-NAME-OFF + ;
 
 \ \\.\pipe\habu-<pid>-<k> as UTF-16 in WIDE-A: 0 or the errno.
 : PIPE-WIDE ( n -- n ) {: k :}
-   s" \\.\pipe\habu-" PIPE-NAME 0 63 TEXT+ {: at :}
-   getpid PIPE-NAME at 63 DIGITS+ {: dash :}
-   s" -" PIPE-NAME dash 63 TEXT+ {: num :}
-   k PIPE-NAME num 63 DIGITS+ {: end :}
+   s" \\.\pipe\habu-" PIPE-NAME 0 OS-FILE-ABI:PIPE-NAME-BYTES 1- TEXT+ {: at :}
+   getpid PIPE-NAME at OS-FILE-ABI:PIPE-NAME-BYTES 1- DIGITS+ {: dash :}
+   s" -" PIPE-NAME dash OS-FILE-ABI:PIPE-NAME-BYTES 1- TEXT+ {: num :}
+   k PIPE-NAME num OS-FILE-ABI:PIPE-NAME-BYTES 1- DIGITS+ {: end :}
    0 PIPE-NAME end + c!
    PIPE-NAME WIDE-A >WIDE ;
 
@@ -963,7 +992,7 @@ variable PIPES                          \ the pipe names this process made
 \ name an instance outside this process holds moves on to the next.
 : NEW-PIPE ( -- n n )
    begin
-      1 PIPES +!  PIPES @ PIPE-WIDE {: e :}
+      1 PIPES atomic-add 1+ PIPE-WIDE {: e :}
       e 0<> if -1 e exit then
       WIDE-A ACCESS-INBOUND FLAG-OVERLAPPED or FIRST-INSTANCE or
       REJECT-REMOTE 1 0 PIPE-BYTES 0 0 CREATE-PIPE {: h :}
@@ -1011,8 +1040,7 @@ public
 : NONBLOCK! ( n bool -- n ) {: h on:bool :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
-   h HELD-AT {: at :}
-   at 0 >= if on if 1 else 0 then at MARKS ! then
+   h on MARK!
    0 ;
 
 \ Windows raises no SIGPIPE: a write with no reader is always EPIPE.
@@ -1066,12 +1094,17 @@ private
 
 \ The zero-byte reads POLL waits on, one a slot: each completes once its
 \ pipe has bytes or its writer is gone.
-64 constant MAX-WAIT                    \ MAXIMUM_WAIT_OBJECTS
-MAX-WAIT OVL-BYTES * SCRATCH-BUFFER: SLOT-OVLS
-MAX-WAIT 8 * SCRATCH-BUFFER: EVENTS     \ HANDLE[], each slot's event
-MAX-WAIT 8 * SCRATCH-BUFFER: PENDING    \ each slot's handle, 0 when done
-variable ARMED                          \ slots in use
-TYPED-VARIABLE SETTLED bool             \ a read ended as it began
+OS-FILE-ABI:MAX-WAIT constant MAX-WAIT
+: SLOT-OVLS ( -- ^u8 ) BLOCK OS-FILE-ABI:SLOT-OVLS-OFF + ;
+\ HANDLE[], each slot's event.
+: EVENTS ( -- ^u8 ) BLOCK OS-FILE-ABI:EVENTS-OFF + ;
+\ Each slot's handle, 0 when done.
+: PENDING ( -- ^u8 ) BLOCK OS-FILE-ABI:PENDING-OFF + ;
+\ Slots in use.
+: ARMED ( -- ^n ) OS-FILE-ABI:ARMED-OFF BLOCK-CELL ;
+CAST: >FLAG ( ^n -- ^bool )
+\ A read ended as it began.
+: SETTLED ( -- ^bool ) OS-FILE-ABI:SETTLED-OFF BLOCK-CELL >FLAG ;
 
 : SLOT-OVL ( n -- ^u8 ) SLOT-OVLS swap OVL-BYTES * + ;
 : SLOT ( ^u8 n -- ^u8 ) 8 * + ;
