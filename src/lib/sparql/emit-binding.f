@@ -85,6 +85,13 @@ private
    al room [type] n VEC:NEW {: heads:^ :}
    room 0 ?do -1 heads i VEC:AT ! loop heads ;
 
+\ No variables, with room for one of each key the syntax holds so far, at most
+\ MOST: each variable is a read.
+: NEW-VARIABLES ( ^ALLOC:allocator ^syntax -- ^VEC:vector<name> )
+   {: al:^ state :}
+   al 0 [type] name VEC:NEW {: vars:^ :}
+   vars state VAR-COUNT state SYNTAX-SERIAL @ + MOST min VEC:RESERVE vars ;
+
 \ The newest variable with the key, or -1.
 : KEY-HEAD ( ^plan n -- n )
    {: plan key:n :}

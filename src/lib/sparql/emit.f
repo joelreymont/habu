@@ -175,7 +175,7 @@ private
       -- ^VEC:vector<binding> )
    {: plan r:^ names:^ into:n v:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan 0 NEW-BINDINGS {: cols:^ :}
+   plan names VEC:COUNT NEW-BINDINGS {: cols:^ :}
    names VEC:COUNT 0 ?do
       names i VEC:AT @ {: node:n :}
       bs plan node VAR FIND-VAR {: k:n :}
@@ -366,7 +366,7 @@ private
    state SYNTAX-ARENA @ NEW-WRITER plan PLAN-WRITER !
    al [type] n SEG-NEW plan PLAN-ARGUMENTS !
    al [type] argument SEG-NEW plan PLAN-TEXTED !
-   al 0 [type] name VEC:NEW plan PLAN-VARIABLES !
+   al state NEW-VARIABLES plan PLAN-VARIABLES !
    al state NEW-HEADS plan PLAN-HEADS !
    NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !

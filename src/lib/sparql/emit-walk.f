@@ -973,7 +973,8 @@ STRUCTURE term-list DERIVE addr
 : +PART ( ^plan ^walk str ^binding ^binding n ^rel
       -- ^VEC:vector<binding> )
    {: plan w:^ t:str k:^ e:^ form:n v:^ :}
-   plan 0 NEW-BINDINGS {: seen:^ :} plan 0 NEW-BINDINGS {: cols:^ :}
+   \ The seed and the far end bind at most one variable each.
+   plan 2 NEW-BINDINGS {: seen:^ :} plan 2 NEW-BINDINGS {: cols:^ :}
    plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
    plan w SEED-READ? if
       plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond +END
