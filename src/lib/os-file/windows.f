@@ -60,8 +60,10 @@ FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
 FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
 
 LIBRARY ntdll.dll
+FUNCTION: OPEN-RELATIVE NtOpenFile ( ^u8 n ^u8 ^u8 n n -- i32 ) ;FUNCTION
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
+FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) ;FUNCTION
 
 create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
 \ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
@@ -328,6 +330,8 @@ $40000000 constant GENERIC-WRITE
 \ FILE_GENERIC_WRITE less FILE_WRITE_DATA: every write lands at the end.
 $120114 constant APPEND-WRITE
 $80 constant FILE-READ-ATTRIBUTES
+$100 constant FILE-WRITE-ATTRIBUTES
+$2 constant FILE-WRITE-DATA              \ FILE_ADD_FILE on a directory
 \ FILE_SHARE_READ|WRITE|DELETE, and without DELETE, which keeps a directory
 \ from being renamed or removed while its handle lives.
 7 constant SHARE-ALL
@@ -501,6 +505,7 @@ private
 109 constant ERROR-BROKEN-PIPE
 997 constant ERROR-IO-PENDING
 995 constant ERROR-OPERATION-ABORTED
+5 constant ERROR-ACCESS-DENIED
 
 \ ReadFile's outcome: a pipe whose writer is gone is at end of file.
 : READ-OUTCOME ( bool -- n n )
@@ -825,13 +830,49 @@ public
 : RENAME-AT-NOREPLACE ( n ^u8 ^u8 -- n ) {: dir src:^ dst:^ :}
    dir src dir dst 0 MOVE-AT LIBC ;
 
-\ FlushFileBuffers writes the drive's cache through as well, so the three
-\ syncs are one.
-: FSYNC ( n -- n ) HANDLE-OF FLUSH-FILE 0<> OUTCOME LIBC ;
+private
+\ REOPEN's area in WIDE-A: OBJECT_ATTRIBUTES, 0 but Length, root and name;
+\ the empty UNICODE_STRING it names; the handle NtOpenFile answers.
+48 constant OBJECT-BYTES
+8 constant OBJECT-ROOT
+16 constant OBJECT-NAME
+OBJECT-BYTES constant EMPTY-NAME
+64 constant OPENED
+72 constant REOPEN-BYTES
+$100000 constant SYNCHRONIZE
+$20 constant SYNC-NONALERT              \ FILE_SYNCHRONOUS_IO_NONALERT
+
+\ A second handle on h's object, file or directory, with access, and 0; or -1
+\ and the errno. A name empty under h opens h's object, which no rename swaps.
+: REOPEN ( n n -- n n ) {: h access :}
+   WIDE-A REOPEN-BYTES ZERO
+   OBJECT-BYTES WIDE-A LE:U32!
+   h WIDE-A OBJECT-ROOT + LE:U64!
+   WIDE-A EMPTY-NAME + PTR>N WIDE-A OBJECT-NAME + LE:U64!
+   WIDE-A OPENED + access SYNCHRONIZE or WIDE-A IOSB SHARE-ALL SYNC-NONALERT
+   OPEN-RELATIVE {: status :}
+   status 0 < if -1 status STATUS>WIN WIN>ERRNO exit then
+   WIDE-A OPENED + LE:U64@ 0 ;
+
+\ call's outcome on h, or, when h lacks the access call needs, on a second
+\ handle with access.
+: WITH-ACCESS ( n n [ n -- bool ] -- n n ) {: h access call :}
+   h call execute if 0 0 exit then
+   FFI:ERRNO ERROR-ACCESS-DENIED <> if FAILED exit then
+   h access REOPEN {: w e :}
+   e 0<> if -1 e exit then
+   w call execute OUTCOME
+   w CLOSE-HANDLE drop ;
+
+public
+\ FlushFileBuffers needs write access: a read-only descriptor, a directory's
+\ too, flushes through a second handle, which a READONLY file denies (EACCES).
+: FSYNC ( n -- n )
+   HANDLE-OF FILE-WRITE-DATA [: FLUSH-FILE 0<> ;] WITH-ACCESS LIBC ;
+\ The flush writes the drive's cache through, so every sync is FSYNC.
 : FULL-SYNC ( n -- n ) FSYNC ;
 : ORDER-SYNC ( n -- n ) FSYNC ;
-\ Windows has no directory flush; MOVE-AT's rename is on disk already.
-: DIR-SYNC ( n -- n ) drop 0 ;
+: DIR-SYNC ( n -- n ) FSYNC ;
 : WRITEBACK-HINT ( n -- ) drop ;
 : SYNCFS? ( -- bool ) false ;
 
@@ -848,6 +889,9 @@ private
 0 constant BASIC-INFO
 32 constant BASIC-ATTRS
 
+: SET-BASIC ( n -- bool )
+   BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES SET-FILE-INFO 0<> ;
+
 \ The attributes a mode gives a file with attrs: READONLY without the
 \ owner-write bit.
 : MODE-ATTRIBUTES ( n n -- n ) {: attrs mode :}
@@ -857,7 +901,7 @@ private
 
 public
 \ Only the owner-write bit counts, as READONLY; an unchanged file is not
-\ written.
+\ written. A READONLY file still grants FILE_WRITE_ATTRIBUTES.
 : FCHMOD ( n n -- n ) swap HANDLE-OF swap {: h mode :}
    h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES FILE-INFO-EX
    0= if FAILED LIBC exit then
@@ -866,7 +910,7 @@ public
    want attrs = if 0 exit then
    BASIC 32 ZERO
    want BASIC BASIC-ATTRS + LE:U32!
-   h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES SET-FILE-INFO 0<> OUTCOME LIBC ;
+   h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS LIBC ;
 
 private
 6 constant END-OF-FILE-INFO
@@ -900,7 +944,7 @@ public
    BASIC OS-FILE-ABI:BASIC-BYTES ZERO
    times BASIC-ACCESS TIMESPEC>BASIC
    times 16 + BASIC-WRITE TIMESPEC>BASIC
-   h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES SET-FILE-INFO 0<> OUTCOME LIBC ;
+   h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS LIBC ;
 
 \ SetFilePointerEx's FILE_BEGIN, FILE_CURRENT and FILE_END are SEEK_SET,
 \ SEEK_CUR and SEEK_END.
@@ -1117,7 +1161,6 @@ $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
 65536 constant PIPE-BYTES
-5 constant ERROR-ACCESS-DENIED
 231 constant ERROR-PIPE-BUSY
 
 variable PIPES                          \ the pipe names this process made
