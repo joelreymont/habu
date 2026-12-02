@@ -18,10 +18,11 @@ require src/lib/xml/write.f
 \ keeping that error; a reader abandoned by the caller's own throw is released
 \ by the next INIT on its record or by DISPOSE, which is idempotent.
 \ Views stay valid until the next NEXT or CLOSE; text may arrive as several TEXT
-\ events. RAW includes delimiters; CONTENT is what is inside CDATA, comment or
-\ PI delimiters, else the whole text span. `<a/>` gives a start, then a
-\ zero-length end at the byte after the tag; an end keeps its depth and scope
-\ until the next advance; empty CDATA is emitted. Offsets are zero-based source
+\ events. RAW includes delimiters; CONTENT is what is inside CDATA or comment
+\ delimiters, a PI's past its target and the white space after it, else the
+\ whole text span. `<a/>` gives a start, then a zero-length end at the byte
+\ after the tag; an end keeps its depth and scope until the next advance; empty
+\ CDATA is emitted. Offsets are zero-based source
 \ bytes, a BOM included. Tables grow with the document, so depth, attributes
 \ and bindings are bounded only by memory. A failed NEXT poisons the reader:
 \ later reads are E-STATE and CLOSE still consumes it. An input code

@@ -240,6 +240,7 @@ CAST: TOKEN>N ( XML:kind -- n )
 : MARKUP-TEXT ( -- )
    s\" <?xml version='1.0' encoding='uTf-8' standalone='yes'?><!--a&amp;--><a><![CDATA[]]><![CDATA[x&y\r\nz]]><?go a&b?></a>" OPEN
    XML-KIND:PI NEXT= s" xml" NAME=
+   s" version='1.0' encoding='uTf-8' standalone='yes'" TEXT=
    XML-KIND:COMMENT NEXT= s" a&amp;" TEXT=
    XML-KIND:START NEXT=
    XML-KIND:CDATA NEXT= s" " TEXT=

@@ -402,6 +402,20 @@ private
       E-MALFORMED REJECT
    then ;
 
+: DECLARATION-GAP ( ^cursor -- )
+   {: state :}
+   state EOF? if
+      state state CURSOR-POSITION @ s" `?>` to end the XML declaration"
+      s" end the declaration with `?>`" E-TRUNCATED REJECT
+   then
+   state WHITE? 0= if
+      state state CURSOR-POSITION @ s" white space or `?>`"
+      s" separate the declaration's attributes with a space"
+      E-MALFORMED REJECT
+   then
+   state SKIP-WHITE ;
+
+\ The content, as a PI's, starts past the white space after the target.
 : READ-DECLARATION ( ^cursor -- )
    {: state :}
    state DECLARATION-POSITION
@@ -409,19 +423,11 @@ private
       state state CURSOR-NAME-OFF @ s" `xml` in lower case"
       s" begin the XML declaration with `<?xml`" E-MALFORMED REJECT
    then
-   state CURSOR-POSITION @ state CURSOR-VALUE-OFF !
+   state s" ?>" MATCH$ 0= if state DECLARATION-GAP then
+   state VALUE-BEGIN
    begin state s" ?>" MATCH$ 0= while
-      state EOF? if
-         state state CURSOR-POSITION @ s" `?>` to end the XML declaration"
-         s" end the declaration with `?>`" E-TRUNCATED REJECT
-      then
-      state WHITE? 0= if
-         state state CURSOR-POSITION @ s" white space or `?>`"
-         s" separate the declaration's attributes with a space"
-         E-MALFORMED REJECT
-      then
-      state SKIP-WHITE
-      state s" ?>" MATCH$ 0= if state SCAN-ATTRIBUTE then
+      state SCAN-ATTRIBUTE
+      state s" ?>" MATCH$ 0= if state DECLARATION-GAP then
    repeat
    state VERSION-CHECK
    state state ENCODING-CHECK STANDALONE-CHECK
