@@ -43,7 +43,8 @@ require src/os/env-base.f
 -2600 constant E-TIME-FIRST
 -2699 constant E-TIME-LAST
 
-\ Property tests: -2700..-2799, declared at this file's end.
+\ Property tests: -2700..-2799; -2700, -2701 and -2703 declared at this file's
+\ end, the rest in src/lib/property.f.
 -2700 constant E-PROP-FIRST
 -2799 constant E-PROP-LAST
 

@@ -761,8 +761,6 @@ variable WANT-N
 variable CLOCK
 variable NEXT-ID
 variable NEXT-TAG
-variable STEP-AT
-variable FAILED                    \ 1 once a check of this case failed
 variable LAST-PEAK
 variable BOUND                     \ the most PEAK may be
 variable HEAD                      \ an empty arena's position: its record's bytes
@@ -776,29 +774,10 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : HANDLE ( n -- ^ARENA:arena ) NODES NODE-ARENA @ ;
 
 
-\ A case's note names each op as it runs, `name node operands;`, then what
-\ the first failed check of the case found.
+\ A case's note names each op as it runs: `name node operands;`.
 : SAY ( str -- ) PROP:NOTE ;
 : SAY-N ( n -- ) s"  " SAY FMT:INT$ SAY ;
 : SAID ( -- ) s" ; " SAY ;
-
-: WHERE ( str -- )
-   {: what:str :}
-   s" at step " SAY STEP-AT @ FMT:INT$ SAY s" : " SAY what SAY ;
-
-: COUNTED ( -- ) SAID 1 FAILED ! ;
-: WRONG ( str -- ) WHERE COUNTED ;
-
-
-: WRONG-N ( n n str -- )
-   {: got:n want:n what:str :}
-   what WHERE
-   s"  got" SAY got SAY-N
-   s"  want" SAY want SAY-N COUNTED ;
-
-: AGREE ( n n str -- )
-   {: got:n want:n what:str :}
-   got want <> if got want what WRONG-N then ;
 
 
 : CELLS-HOLD? ( ^u8 n n -- bool )
@@ -1011,10 +990,10 @@ variable HEAD                      \ an empty arena's position: its record's byt
 \ held piece but piece `self`, the one resized, -1 for none.
 : CHECK-PLACED ( ^u8 n n -- )
    {: p:^ len:n self:n :}
-   p ALIGNED? 0= if s" block not cell-aligned" WRONG exit then
+   p ALIGNED? 0= if s" block not cell-aligned" PROP:FAIL then
    PIECE-N @ 0 ?do
       i self <> if
-         p len i CLASH? if s" blocks overlap" WRONG unloop exit then
+         p len i CLASH? if s" blocks overlap" PROP:FAIL then
       then
    loop ;
 
@@ -1031,8 +1010,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
    DRAW-SIZE {: want:n :}
    s" alloc" SAY k SAY-N want SAY-N SAID
    k HANDLE want ARENA:ALLOC {: p:^ len:n :}
-   len want s" ALLOC length" AGREE
-   p len 0 HOLDS? 0= if s" ALLOC bytes not zero" WRONG then
+   len want s" ALLOC length" PROP:AGREE
+   p len 0 HOLDS? 0= if s" ALLOC bytes not zero" PROP:FAIL then
    p len -1 CHECK-PLACED
    p len k ADD-BLOCK ;
 
@@ -1068,8 +1047,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
    DRAW-SIZE {: new:n :}
    s" resize" SAY k SAY-N old SAY-N new SAY-N SAID
    k HANDLE ARENA:ALLOCATOR p old new ALLOC:RESIZE {: q:^ len:n :}
-   len new s" resize length" AGREE
-   q old new r PIECE-FILL @ RESIZED? 0= if s" resize bytes" WRONG then
+   len new s" resize length" PROP:AGREE
+   q old new r PIECE-FILL @ RESIZED? 0= if s" resize bytes" PROP:FAIL then
    q len j CHECK-PLACED
    \ The old bytes stay until a CUT below the old stamp, moved or grown in place.
    new old > if p r PIECE-MOST @ 0 K-COPY k r PIECE-BORN @ ADD-PIECE then
@@ -1096,8 +1075,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : LOST ( ^piece -- )
    {: r:^ :}
-   s" block bytes changed, len" WHERE r PIECE-LEN @ SAY-N
-   s"  tag" SAY r PIECE-FILL @ SAY-N COUNTED ;
+   s" len " r PIECE-LEN @ PROP:NOTE-N  s" tag " r PIECE-FILL @ PROP:NOTE-N
+   s" block bytes changed" PROP:FAIL ;
 
 
 : TAGGED? ( ^piece bool -- bool )
@@ -1110,7 +1089,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    {: whole:bool :}
    PIECE-N @ 0 ?do
       i PIECES dup BLOCK? if
-         dup whole TAGGED? if drop else LOST unloop exit then
+         dup whole TAGGED? if drop else LOST then
       else drop then
    loop ;
 
@@ -1132,7 +1111,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    IN-USE {: k:n :}
    s" dispose" SAY k SAY-N SAID
    k HANDLE CELL [: RAN ;] ARENA:ALLOC-DISPOSE {: p:^ len:n :}
-   p len 0 HOLDS? 0= if s" ALLOC-DISPOSE bytes not zero" WRONG then
+   p len 0 HOLDS? 0= if s" ALLOC-DISPOSE bytes not zero" PROP:FAIL then
    p len -1 CHECK-PLACED
    1 NEXT-ID +!  NEXT-ID @ {: id:n :}
    id p CELL-VIEW !
@@ -1153,7 +1132,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    s" kid" SAY k SAY-N j SAY-N SAID
    k HANDLE ARENA:MARK {: at:n :}
    k HANDLE ARENA:NEW-IN j k OPEN-NODE
-   k HANDLE ARENA:MARK at s" NEW-IN moved its parent's position" AGREE ;
+   k HANDLE ARENA:MARK at s" NEW-IN moved its parent's position" PROP:AGREE ;
 
 
 \ RELEASE of an open child, when the node drawn is one.
@@ -1194,9 +1173,9 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 \ The actions the step ran are those the model expects, in its order.
 : CHECK-RUNS ( -- )
-   RAN-N @ WANT-N @ s" actions run" AGREE
+   RAN-N @ WANT-N @ s" actions run" PROP:AGREE
    RAN-N @ WANT-N @ min PIECE-CAP min 0 ?do
-      i RAN-IDS @ i WANT-IDS @ s" action run order" AGREE
+      i RAN-IDS @ i WANT-IDS @ s" action run order" PROP:AGREE
    loop
    0 RAN-N !  0 WANT-N ! ;
 
@@ -1223,14 +1202,20 @@ variable HEAD                      \ an empty arena's position: its record's byt
    0 NODE-CAP 0 ?do i NODES NODE-OPEN @ 0<> if 1+ then loop ;
 
 
+\ Fails the case, noting PEAK and the value it was compared with.
+: PEAK-FAIL ( n n str -- )
+   {: peak:n limit:n what:str :}
+   s" peak " peak PROP:NOTE-N  s" limit " limit PROP:NOTE-N
+   what PROP:FAIL ;
+
 : CHECK-PEAK ( -- )
    0 HANDLE ARENA:PEAK {: peak:n :}
    LIVE-BYTES {: held:n :}
    STUCK-BYTES 2 *  PIECE-N @ RECORD ALONE-RECORD 2 * + * +
    OPEN-N LARGEST 2 * RECORD + HEAD @ + * +  BOUND @ max BOUND !
-   peak LAST-PEAK @ < if peak LAST-PEAK @ s" PEAK fell" WRONG-N then
-   peak held < if peak held s" PEAK below held bytes" WRONG-N then
-   peak BOUND @ > if peak BOUND @ s" PEAK above bound" WRONG-N then
+   peak LAST-PEAK @ < if peak LAST-PEAK @ s" PEAK fell" PEAK-FAIL then
+   peak held < if peak held s" PEAK below held bytes" PEAK-FAIL then
+   peak BOUND @ > if peak BOUND @ s" PEAK above bound" PEAK-FAIL then
    peak LAST-PEAK ! ;
 
 
@@ -1241,19 +1226,17 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : START-WALK ( -- )
    0 PIECE-N !  0 SAVE-N !  0 RAN-N !  0 WANT-N !  0 CLOCK !
-   0 FAILED !  0 LAST-PEAK !  0 BOUND !
+   0 LAST-PEAK !  0 BOUND !
    NODE-CAP 0 ?do i CLOSE-NODE loop
    ARENA:NEW 0 -1 OPEN-NODE ;
 
 
-\ A case's op list stops at its first failed step: the model no longer
-\ matches.
+\ A case's op list stops at its first failed check: PROP:FAIL throws.
 : WALK-STEPS ( -- )
-   0 STEP-AT !
-   begin GO-ON PROP:RND% 0<>  FAILED @ 0= and while
-      ONE-STEP AFTER-STEP  1 STEP-AT +!
+   begin GO-ON PROP:RND% 0<> while
+      ONE-STEP AFTER-STEP
    repeat
-   FAILED @ 0= if SWEEP then ;
+   SWEEP ;
 
 : END-WALK ( -- )
    0 NODES NODE-OPEN @ 0= if exit then
@@ -1263,8 +1246,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : WALK-OK? ( -- bool )
    START-WALK
    [: WALK-STEPS ;] [: END-WALK ;] finally
-   FAILED @ 0= if CHECK-RUNS then
-   FAILED @ 0= ;
+   CHECK-RUNS true ;
 
 
 \ 25. Random op lists, each checked against the model after every op.

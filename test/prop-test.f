@@ -276,33 +276,27 @@ variable MEAS-OUT
    name-ch in-arity RUN1  PBUF$ TEST-EVAL:RC  MEAS-RC
    LAST-TRAP @ 0=  LAST-MEAS @ expected =  and ;
 
-\ A trial returns nothing, so the case's verdict waits here.
-TYPED-VARIABLE GOOD bool
 TYPED-VARIABLE WANT bool
-: FAIL ( str -- )  PROP:NOTE  false GOOD ! ;
 : VERDICT$ ( bool -- str )  IF s" certified" ELSE s" rejected" THEN ;
 
 \ G's body in BBUF, checked again under the generic ( n -- n ) signature.
 : SUBSUME  ( -- )
    1 TFLAG !  83 NIN @ DOUT @ HEAD  BODY+  0 TFLAG !
    [: PBUF$ CHK
-      VERD @ -1 <> IF  s"  ; under n: rejected" FAIL  EXIT  THEN
-      83 NIN @ DOUT @ RUNS-TO? 0= IF  s"  ; under n: other depth" FAIL  THEN
+      VERD @ -1 <> IF  s" under n: rejected" PROP:FAIL  THEN
+      83 NIN @ DOUT @ RUNS-TO? 0= IF  s" under n: other depth" PROP:FAIL  THEN
    ;] TRIAL ;
 
 : CHECK-G  ( -- )
    DOUT @ CERTIFIES? WANT !
    PBUF$ PROP:NOTE
    [: PBUF$ CHK
-      VERD @ -1 = WANT @ xor IF
-         s"  ; checker: " FAIL  VERD @ -1 = VERDICT$ PROP:NOTE
-         s"  ; model: " PROP:NOTE  WANT @ VERDICT$ PROP:NOTE  EXIT
-      THEN
+      VERD @ -1 = VERDICT$  WANT @ VERDICT$  s" checker" PROP:AGREE$
       VERD @ -1 = IF
-         71 NIN @ DOUT @ RUNS-TO? 0= IF  s"  ; ran to another depth" FAIL  THEN
+         71 NIN @ DOUT @ RUNS-TO? 0= IF  s" ran to another depth" PROP:FAIL  THEN
       THEN
    ;] TRIAL
-   GOOD @  VERD @ -1 =  and IF SUBSUME THEN ;
+   VERD @ -1 = IF SUBSUME THEN ;
 
 \ Two bodies the model certifies, X:(x--y) and Y:(y--z), compose:
 \ ": Z X Y ;" certifies ( x -- z ) and runs to z.
@@ -314,16 +308,14 @@ variable CAI  variable CBO
    cao false GEN-BODY  DEP @ CBO !  DEP @ CERTIFIES? 0= IF EXIT THEN
    89 cao CBO @ HEAD  BODY+  PBUF$ C+                           \ Y=89
    0 PBUF-U !  s" : Z ( " P+  CAI @ PTY  s" -- " P+  CBO @ PTY  s" ) X Y ; " P+  PBUF$ C+
+   s"  ; composition: " PROP:NOTE  CBUF CBUF-U @ >str PROP:NOTE
    [: CBUF CBUF-U @ >str CHK
-      VERD @ -1 <> IF  s"  ; composition rejected: " FAIL  CBUF CBUF-U @ >str PROP:NOTE  EXIT  THEN
-      90 CAI @ CBO @ RUNS-TO? 0= IF  s"  ; composition ran to another depth: " FAIL  CBUF CBUF-U @ >str PROP:NOTE  THEN
+      VERD @ -1 <> IF  s" composition rejected" PROP:FAIL  THEN
+      90 CAI @ CBO @ RUNS-TO? 0= IF  s" composition ran to another depth" PROP:FAIL  THEN
    ;] TRIAL ;
 
 : CASE-OK? ( -- bool )
-   true GOOD !
-   GEN  CHECK-G
-   GOOD @ IF COMPOSE THEN
-   GOOD @ ;
+   GEN  CHECK-G  COMPOSE  true ;
 
 : GEN-PROPERTY ( -- )
    CASES PROPERTY-RUN PROP-CONFIG:COUNT !

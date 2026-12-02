@@ -5,6 +5,8 @@
 \
 \ CHECK runs a property, a `[ -- bool ]` that draws its case through RND% and
 \ RND, once per case; a case fails when the property answers false or throws.
+\ FAIL, and AGREE or AGREE$ on a mismatch, throw E-CASE-FAILED with a reason
+\ the report prints in place of the code.
 \ A draw depends on MODE:
 \   PLAIN      from the LCG, nothing recorded; at load and after CHECK.
 \   DRAWING    from the LCG, appended to SEEN; while CHECK runs a case.
@@ -28,8 +30,8 @@
 \ element anywhere. A list whose length is drawn first reduces from its tail
 \ and by value.
 \
-\ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note and source
-\ buffer are static; one task runs a property at a time.
+\ STORAGE CLASS. PROCESS-WIDE: the seed, count, mode, tapes, note, reason and
+\ source buffer are static; one task runs a property at a time.
 
 require src/lib/error.f
 require src/lib/fmt.f
@@ -60,6 +62,10 @@ $7FFFFFFF constant PROP-SEED-MASK
 
 255 constant PROP-BYTE-MAX
 48 constant PROP-ZERO
+34 constant QUOTE
+92 constant BACKSLASH
+
+-2702 s" a property case failed with a reason" ERROR:CODE E-CASE-FAILED
 
 variable PROP-SEED
 variable PROP-COUNT
@@ -79,6 +85,7 @@ TYPED-VARIABLE SEEN-VEC ^VEC:vector<n>
 TYPED-VARIABLE BEST-VEC ^VEC:vector<n>
 TYPED-VARIABLE TRY-VEC ^VEC:vector<n>
 TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
+TYPED-VARIABLE REASON-VEC ^VEC:vector<u8>
 
 : TAPE ( ^^VEC:vector<n> -- ^VEC:vector<n> )
    {: cell:^ :}
@@ -89,9 +96,13 @@ TYPED-VARIABLE NOTE-VEC ^VEC:vector<u8>
 : BEST ( -- ^VEC:vector<n> ) BEST-VEC TAPE ;
 : TRY ( -- ^VEC:vector<n> ) TRY-VEC TAPE ;
 
-: NOTED ( -- ^VEC:vector<u8> )
-   NOTE-VEC @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NOTE-VEC ! then
-   NOTE-VEC @ ;
+: TEXT ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell ! then
+   cell @ ;
+
+: NOTED ( -- ^VEC:vector<u8> ) NOTE-VEC TEXT ;
+: REASON ( -- ^VEC:vector<u8> ) REASON-VEC TEXT ;
 
 : COPY ( ^VEC:vector<n> ^VEC:vector<n> -- )
    {: a:^ b:^ :}
@@ -196,20 +207,85 @@ public
 : BUF$ ( -- str )
    PROP-BUF PROP-BUF-LEN @ >str ;
 
-\ Adds to the text that names the running case in a failure's report.
+private
+
+: ESCAPED? ( n -- bool )
+   {: c:n :}
+   c STR:SPACE <  c 126 >  or  c BACKSLASH =  or ;
+
+\ The index of the first byte from n that ESCAPED? holds, else the length.
+: PLAIN-END ( str n -- n )
+   {: s:str at:n :}
+   s STR:LEN at ?do
+      s STR:DATA i + c@ ESCAPED? if i unloop exit then
+   loop s STR:LEN ;
+
+: ESCAPE+ ( n ^VEC:vector<u8> -- )
+   {: c:n v:^ :}
+   s" \x" v VEC:APPEND  c 2 FMT:HEX-WIDTH$ v VEC:APPEND ;
+
+\ Appends the bytes, each one ESCAPED? holds written as \xHH, so a report
+\ line shows every byte and stays one line.
+: ESCAPED+ ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   0 begin dup s STR:LEN < while
+      {: at:n :}
+      s at PLAIN-END {: end:n :}
+      s at end at - STR:SLICE v VEC:APPEND
+      end s STR:LEN < if s STR:DATA end + c@ v ESCAPE+  end 1+ else end then
+   repeat drop ;
+
+: REASON+ ( str -- ) REASON ESCAPED+ ;
+: START-REASON ( str -- ) REASON 0 VEC:RESIZE  REASON+ ;
+
+: QUOTED+ ( str -- )
+   QUOTE REASON VEC:PUSH c!  REASON+  QUOTE REASON VEC:PUSH c! ;
+
+: UNEQUAL ( n n str -- )
+   {: got:n want:n what:str :}
+   what START-REASON
+   s" : got " REASON+  got FMT:INT$ REASON+
+   s"  want " REASON+  want FMT:INT$ REASON+
+   E-CASE-FAILED throw ;
+
+: UNEQUAL$ ( str str str -- )
+   {: got:str want:str what:str :}
+   what START-REASON
+   s" : got " REASON+  got QUOTED+  s"  want " REASON+  want QUOTED+
+   E-CASE-FAILED throw ;
+
+public
+
+\ Adds to the text that names the running case in a failure's report, each
+\ byte outside printable ASCII, and the backslash, written as \xHH.
 : NOTE ( str -- )
-   NOTED VEC:APPEND ;
+   NOTED ESCAPED+ ;
 
 \ Notes "label n; ".
 : NOTE-N ( str n -- )
    {: label:str n:n :}
    label NOTE  n FMT:INT$ NOTE  s" ; " NOTE ;
 
+\ Ends the running case as failed; the report prints the reason. Outside
+\ CHECK it is a throw of a code private to PROP.
+: FAIL ( str -- )
+   START-REASON  E-CASE-FAILED throw ;
+
+\ Fails the case with "what: got G want W" unless got equals want.
+: AGREE ( n n str -- )
+   {: got:n want:n what:str :}
+   got want <> if got want what UNEQUAL then ;
+
+\ AGREE for two texts, each quoted and escaped as NOTE escapes.
+: AGREE$ ( str str str -- )
+   {: got:str want:str what:str :}
+   got want STR:= 0= if got want what UNEQUAL$ then ;
+
 private
 
 : FAILS? ( [ -- bool ] -- bool )
    {: p :}
-   SEEN 0 VEC:RESIZE  NOTED 0 VEC:RESIZE
+   SEEN 0 VEC:RESIZE  NOTED 0 VEC:RESIZE  REASON 0 VEC:RESIZE
    p catch {: code:n :}
    code CODE !
    code 0<> if drop true exit then
@@ -276,6 +352,16 @@ private
    CHANGED @ 0= until
    BEST TRY COPY  p FAILS? drop ;
 
+\ How the reported case ended: FAIL's reason, or another throw's code.
+: ENDED ( n -- )
+   {: code:n :}
+   code E-CASE-FAILED = if
+      s" prop:   failed: " type REASON VEC:BYTES type cr exit
+   then
+   code 0= if exit then
+   s" prop:   threw " type code FMT:.INT space
+   code ERROR:NAME$ type cr ;
+
 \ The seed is the LCG's state when the failing case began, so a CHECK from it
 \ fails at case 1.
 : REPORT ( n n n -- )
@@ -284,10 +370,7 @@ private
    s"  failed, seed " type seed FMT:.INT
    s" ; its smallest failing form:" type cr
    NOTED VEC:COUNT 0 > if s" prop:   " type NOTED VEC:BYTES type cr then
-   CODE @ 0<> if
-      s" prop:   threw " type CODE @ FMT:.INT space
-      CODE @ ERROR:NAME$ type cr
-   then
+   CODE @ ENDED
    s" prop:   rerun: seed " type seed FMT:.INT cr ;
 
 public
