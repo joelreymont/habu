@@ -336,13 +336,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    S\"    a ARENA:PEAK .  a ARENA:RELEASE ;\n" SB-APPEND
    SB$ s" arena.f" SOURCE! ;
 
-\ Wasm maps 64 KiB pages: the first chunk is one and the next is two.
+\ Wasm maps 64 KiB pages: the first chunk is one, and the second request is
+\ mapped alone in another.
 : ARENA-CASE ( -- )
    ARENA!
    s" an arena's PEAK counts the whole 64 KiB pages a module maps" T-LABEL
    s" arena.wasm" BUILD 0 T=
    RAN 0 T=
-   WASM-HARNESS:OUT$ S\" 65536\n196608\n" T$= ;
+   WASM-HARNESS:OUT$ S\" 65536\n131072\n" T$= ;
 
 
 \ The program nan.f prints the bits of a made NaN, then of a NaN operand on the

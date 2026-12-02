@@ -4,12 +4,13 @@
 \ runs this file on its host, where only the engine's primitives answer for
 \ the host's OS. Every mapping is whole granules. The first chunk is one
 \ granule and holds the arena's record; each next is twice the newest, up to
-\ LARGEST. A request of a granule or more that does not fit in the newest
-\ chunk is mapped alone in whole granules, on a list beside the chain; its
-\ record is bumped from the newest chunk, so a later MARK is above it, and the
-\ newest chunk goes on filling. So neither how many arenas there are nor how
-\ large one grows is limited, and the tail a chunk leaves unused stays under a
-\ granule.
+\ LARGEST, 64 KiB. A request that does not fit in the newest chunk is mapped
+\ alone in whole granules when it is ALONE-FROM or more: a granule, or half of
+\ LARGEST when that is less. It goes on a list beside the chain; its record is
+\ bumped from the newest chunk, so a later MARK is above it, and the newest
+\ chunk goes on filling. So neither how many arenas there are nor how large
+\ one grows is limited, and the tail a chunk leaves unused stays under
+\ ALONE-FROM.
 \ Positions run on from chunk to chunk: the first chunk's bytes after its
 \ chunk record start at 0, each later chunk's at the top when it was made, so
 \ an unused tail has no position. Every byte above the top in the newest
@@ -87,7 +88,8 @@ EXPORT BOOT:page-bytes
 \ The running process's page, at least 16 KiB so 4 KiB pages map no more
 \ often: PEAK never counts less than the kernel maps.
 : GRANULE ( -- n ) page-bytes 16384 max ;
-: LARGEST ( -- n ) GRANULE 4 * ;  \ the most a chain chunk grows to
+: LARGEST ( -- n ) 65536 ;
+: ALONE-FROM ( -- n ) GRANULE LARGEST 2 / min ;
 ARENA-BYTES constant EMPTY         \ an empty arena's position
 
 \ Each cell is 0 or a zeroed first chunk no arena holds. A task takes or gives
@@ -185,8 +187,8 @@ private
    c ;
 
 
-\ A new newest chunk twice the newest, up to LARGEST: two granules or more, so
-\ any bump under a granule fits.
+\ A new newest chunk twice the newest, up to LARGEST: as the newest is a
+\ granule or more, at least twice ALONE-FROM, so any bump under ALONE-FROM fits.
 : GROW ( ^arena -- )
    {: a:^ :}
    a ARENA-NEWEST @ {: old:^chunk :}
@@ -198,7 +200,7 @@ private
    c a ARENA-NEWEST ! ;
 
 
-\ `bytes`, a cell multiple of a granule or more, mapped alone. Its record comes
+\ `bytes`, a cell multiple of ALONE-FROM or more, mapped alone. Its record comes
 \ from the newest chunk, grown first, so a failed map moves no position.
 : ALONE ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
@@ -221,7 +223,7 @@ private
 : BUMP ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
    a ROOM bytes < if
-      bytes GRANULE >= if a bytes ALONE exit then
+      bytes ALONE-FROM >= if a bytes ALONE exit then
       a GROW
    then
    a ARENA-TOP @ {: at:n :}

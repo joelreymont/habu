@@ -18,7 +18,7 @@
 \ keeps one; or whose PEAK leaves out a child's bytes, keeps a released
 \ child's or falls at a CUT; or that starts a chunk before the first is full
 \ to its last cell, sizes a chunk off the ladder of twice the newest up to
-\ LARGEST, maps a request of a granule or more that does not fit the newest
+\ LARGEST, maps a request of ALONE-FROM or more that does not fit the newest
 \ chunk other than alone in the whole granules it needs, bumps other than its
 \ record for it or stops filling the newest chunk after it, keeps mapped a
 \ chunk a CUT ends but the lowest or loses one it keeps, or moves a top block
@@ -44,11 +44,11 @@
 \ after the mark's stamp; a RESET or RELEASE drops all of it and its children.
 \ An arena maps at most twice its pieces' stuck bytes + pieces × (RECORD + 2 ×
 \ ALONE-RECORD) + 2 × LARGEST + RECORD + HEAD: a block alone of b bytes maps
-\ at most 2b - 2 × CELL and bumps an ALONE-RECORD; each chain chunk past the
-\ first holds a RECORD and starts with a live piece's bump b or a record, and
-\ the chunk before leaves a tail under b; the newest chunk and the one a CUT
-\ keeps are at most LARGEST each; each position below the top but a record is
-\ in a live piece.
+\ at most 2b, a granule being at most twice ALONE-FROM, and bumps an
+\ ALONE-RECORD; each chain chunk past the first holds a RECORD and starts
+\ with a live piece's bump b or a record, and the chunk before leaves a tail
+\ under b; the newest chunk and the one a CUT keeps are at most LARGEST
+\ each; each position below the top but a record is in a live piece.
 \ CHECK-PEAK's BOUND is the most, over the steps, of that sum over the open
 \ arenas.
 
@@ -72,7 +72,9 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 
 \ A granule, the host's page but 16 KiB at least: a first chunk's bytes.
 : FIRST ( -- n ) OS-MEMORY:PAGE-SIZE 16384 max ;
-: LARGEST ( -- n ) FIRST 4 * ;     \ the most a chain chunk grows to
+: LARGEST ( -- n ) 65536 ;
+: SECOND-CHUNK ( -- n ) FIRST 2 * LARGEST min ;
+: ALONE-FROM ( -- n ) FIRST LARGEST 2 / min ;
 3 cells constant RECORD            \ a chunk's record
 4 cells constant ALONE-RECORD      \ the record a block alone bumps
 : BIG ( -- n ) FIRST 5 * ;         \ a request past the first chunk
@@ -112,8 +114,8 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 
 
 \ 1. Allocations are zeroed, aligned, distinct and adjacent within a chunk:
-\ 121 KB of 1000-byte blocks fill chunks of 16, 32 and 64 KiB and start a
-\ fourth, each when the newest is full.
+\ 1000-byte blocks, more than the first three chunks hold, fill them and start
+\ a fourth, each when the newest is full.
 : MANY ( -- )
    s" many" T-LABEL
    0 BAD !
@@ -126,7 +128,8 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    a 1000 ARENA:ALLOC {: prev:^ pn:n :}
    prev first - 8 T=
    prev pn >str FILL-FF
-   0 prev 120 0 do a -rot NEXT-ALLOC loop drop
+   FIRST SECOND-CHUNK + LARGEST + 1000 / 6 + {: n:n :}
+   0 prev n 0 do a -rot NEXT-ALLOC loop drop
    3 T=
    BAD @ 0 T=
    first c@ 1 T=  first 4 + c@ 5 T=
@@ -427,7 +430,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 
 \ 14. Blocks fill the first chunk to its last cell, adjacent; one cell more
-\ starts a chunk of two granules, and every earlier block keeps its bytes.
+\ starts the second chunk, and every earlier block keeps its bytes.
 : FILLS ( -- )
    s" fill" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -439,7 +442,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    q qn >str FILL-FF
    a ARENA:PEAK FIRST T=
    a 8 ARENA:ALLOC {: r:^ rn:n :}
-   a ARENA:PEAK FIRST 3 * T=
+   a ARENA:PEAK FIRST SECOND-CHUNK + T=
    r rn >str ZEROED? TTRUE
    p pn >str ALL-FF? TTRUE
    q qn >str ALL-FF? TTRUE
@@ -458,12 +461,12 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 : GROWTH ( -- )
    s" growth" T-LABEL
    ARENA:NEW {: a:^ :}
-   a NEXT-STEP FIRST 2 * T=
+   a NEXT-STEP SECOND-CHUNK T=
    4 0 do a NEXT-STEP LARGEST T= loop
    a ARENA:RELEASE ;
 
 
-\ 16. A request of a granule or more that does not fit in the newest chunk is
+\ 16. A request of ALONE-FROM or more that does not fit in the newest chunk is
 \ mapped alone in the whole granules it needs and bumps its record; the newest
 \ chunk goes on filling. One that fits is bumped there.
 : ALONE ( -- )
@@ -479,11 +482,13 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a 8 ARENA:ALLOC >str ZEROED? TTRUE
    a ARENA:PEAK before - FIRST 2 * T=
    a ARENA:MARK at ALONE-RECORD + CELL + T=
-   a NEXT-STEP FIRST 2 * T=
+   a NEXT-STEP SECOND-CHUNK T=
    a ARENA:MARK {: inside:n :}
-   a FIRST ARENA:ALLOC >str ZEROED? TTRUE
-   a ARENA:MARK inside FIRST + T=
-   a ARENA:PEAK before - FIRST 4 * T=
+   a ALONE-FROM ARENA:ALLOC >str ZEROED? TTRUE
+   a ARENA:MARK inside ALONE-FROM + T=
+   a ARENA:PEAK before - FIRST 2 * SECOND-CHUNK + T=
+   a ALONE-FROM ARENA:ALLOC >str ZEROED? TTRUE
+   a ARENA:MARK inside ALONE-FROM + ALONE-RECORD + T=
    a ARENA:PEAK {: whole:n :}
    a FIRST 3 * ARENA:ALLOC 2drop
    a ARENA:PEAK whole - FIRST 3 * T=
@@ -537,8 +542,8 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    b ARENA:RELEASE ;
 
 
-\ 18. The top block grows in place up to the newest chunk's end, then moves to
-\ a new chunk keeping its bytes, the grown bytes zero.
+\ 18. The top block grows in place up to the newest chunk's end, then moves
+\ keeping its bytes, the grown bytes zero.
 : RESIZE-CHUNK ( -- )
    s" resize chunk" T-LABEL
    ARENA:NEW {: a:^ :}
@@ -674,14 +679,14 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ Fills the first chunk of `a`, empty, and the chunk of two granules after it,
-\ then starts the next: the first blocks of the second chunk and the third.
+\ Fills the first chunk of `a`, empty, and the second, then starts the next:
+\ the first blocks of the second and third.
 : TWO-CHUNKS ( ^ARENA:arena -- ^u8 ^u8 )
    {: a:^ :}
    a a FIRST-ROOM ARENA:ALLOC 2drop
    a 8 ARENA:ALLOC drop {: low:^ :}
-   a FIRST 8 - ARENA:ALLOC 2drop
-   a FIRST RECORD - ARENA:ALLOC 2drop
+   a SECOND-CHUNK 2 / 8 - ARENA:ALLOC 2drop
+   a SECOND-CHUNK 2 / RECORD - ARENA:ALLOC 2drop
    a 8 ARENA:ALLOC drop {: up:^ :}
    low up ;
 
@@ -690,7 +695,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 \ unmaps the upper; RELEASE unmaps the kept one.
 : KEPT-CHUNK ( -- )
    s" kept chunk" T-LABEL
-   FIRST 2 * RECORD - {: held:n :}
+   SECOND-CHUNK RECORD - {: held:n :}
    ARENA:NEW {: a:^ :}
    a ARENA:MARK {: mark:n :}
    a TWO-CHUNKS {: low:^ up:^ :}
