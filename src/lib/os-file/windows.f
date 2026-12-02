@@ -10,7 +10,7 @@
 \ back unchanged: a surrogate pair is always the four-byte character it
 \ encodes, never two three-byte surrogates.
 \ STORAGE CLASS. TASK-LOCAL: CAUSE, POLL's slots and every call's buffers, in
-\ the running task's OS-FILE-ABI block. PROCESS-WIDE: the overlapped handles'
+\ the running task's OS-FILE-ABI block. PROCESS-WIDE: the marked handles'
 \ table, under TABLE-LOCK, and PIPES, which one atomic add advances.
 \ CALLER-OWNED: every buffer and handle a word takes or answers.
 
@@ -57,6 +57,10 @@ FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
+
+LIBRARY ntdll.dll
+FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
+;FUNCTION
 
 create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
 \ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
@@ -412,8 +416,8 @@ $80 constant OWNER-WRITE
    bad 0<> if -1 bad exit then
    flags mode OPEN-WIDE ;
 
-\ The overlapped handles PIPE made, which READ and POLL pass an OVERLAPPED,
-\ and beside each 1 while it is marked non-blocking.
+\ The handles NONBLOCK! has marked or cleared, each with its mark in MARKS: 1
+\ while marked non-blocking.
 DYNAMIC-BUFFER HELD n
 DYNAMIC-BUFFER MARKS n
 variable HELD-COUNT
@@ -425,16 +429,19 @@ variable HELD-COUNT
 : LOCKED ( R [ R -- S ] -- S )
    TABLE-LOCK SRW-LOCK  [: TABLE-LOCK SRW-UNLOCK ;] finally ;
 
-\ The words up to HOLD run holding TABLE-LOCK.
+\ The words up to UNHOLD run holding TABLE-LOCK.
 \ The handle's index in HELD, or -1.
 : HELD-AT ( n -- n ) {: h :}
    HELD-COUNT @ 0 ?do i HELD @ h = if i unloop exit then loop -1 ;
 
-: TABLE-ADD ( n -- ) {: h :}
+\ The handle's index in HELD, adding it unmarked when absent.
+: TABLE-ADD ( n -- n ) {: h :}
+   h HELD-AT dup 0 >= if exit then drop
    HELD-COUNT @ {: at :}
    at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE
    h at HELD !  0 at MARKS !
-   at 1+ HELD-COUNT ! ;
+   at 1+ HELD-COUNT !
+   at ;
 
 \ Drops the handle, the last entry taking its place.
 : TABLE-DROP ( n -- ) HELD-AT {: at :}
@@ -448,19 +455,13 @@ variable HELD-COUNT
    at MARKS @ 0<> ;
 
 : TABLE-MARK! ( n bool -- ) {: h on:bool :}
-   h HELD-AT {: at :}
-   at 0 >= if on if 1 else 0 then at MARKS ! then ;
+   on if 1 else 0 then h TABLE-ADD MARKS ! ;
 
-: HOLD ( n -- ) [: TABLE-ADD ;] LOCKED ;
 : UNHOLD ( n -- ) [: TABLE-DROP ;] LOCKED ;
 : MARKED? ( n -- bool ) [: TABLE-MARKED? ;] LOCKED ;
 : MARK! ( n bool -- ) [: TABLE-MARK! ;] LOCKED ;
 
 public
-\ Whether the handle is one PIPE made overlapped, which a zero-byte read waits
-\ on.
-: OVERLAPPED? ( n -- bool ) [: HELD-AT 0 >= ;] LOCKED ;
-
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
@@ -481,7 +482,19 @@ private
 $7FFFFFFF constant IO-MAX
 \ The DWORD ReadFile and WriteFile answer the bytes moved in.
 : GOT ( -- ^u8 ) BLOCK OS-FILE-ABI:GOT-OFF + ;
+: IOSB ( -- ^u8 ) BLOCK OS-FILE-ABI:IOSB-OFF + ;
+16 constant FILE-MODE-INFO              \ FileModeInformation, a ULONG
+\ FILE_SYNCHRONOUS_IO_ALERT and FILE_SYNCHRONOUS_IO_NONALERT.
+$30 constant MODE-SYNCHRONOUS
 
+public
+\ Whether the handle was opened for overlapped I/O, which a zero-byte read
+\ waits on.
+: OVERLAPPED? ( n -- bool ) {: h :}
+   h IOSB GOT 4 FILE-MODE-INFO QUERY-FILE 0=
+   GOT LE:U32@ MODE-SYNCHRONOUS and 0= and ;
+
+private
 : MOVED ( bool -- n n ) OUTCOME dup 0= if nip GOT LE:U32@ swap then ;
 
 109 constant ERROR-BROKEN-PIPE
@@ -1137,7 +1150,6 @@ public
       r CLOSE-HANDLE drop
       -1 -1 why negate exit
    then
-   r HOLD
    r w 0 ;
 
 private
@@ -1164,7 +1176,7 @@ public
 : NONBLOCK! ( n bool -- n ) swap HANDLE-OF swap {: h on:bool :}
    h KNOWN {: e :}
    e 0<> if e negate exit then
-   h on MARK!
+   h on h OVERLAPPED? and MARK!
    0 ;
 
 \ Windows raises no SIGPIPE: a write with no reader is always EPIPE.
