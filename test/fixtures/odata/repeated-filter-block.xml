@@ -16,7 +16,12 @@
       </EntityContainer>
       <Annotations Target="N.C/As">
         <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions">
-          <Record/>
+          <Record><PropertyValue Property="Filterable" Bool="false"/></Record>
+        </Annotation>
+      </Annotations>
+      <Annotations Target="N.C/As">
+        <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions">
+          <Record><PropertyValue Property="Filterable" Bool="false"/></Record>
         </Annotation>
       </Annotations>
     </Schema>

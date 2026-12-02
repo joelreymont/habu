@@ -10,7 +10,25 @@
       <EntityContainer Name="C">
         <EntitySet Name="As" EntityType="N.A">
           <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions"/>
-          <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions"/>
+          <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions">
+            <Record>
+              <PropertyValue Property="RequiresFilter" Bool="true"/>
+              <PropertyValue Property="NonFilterableProperties">
+                <Collection>
+                  <PropertyPath>ID</PropertyPath>
+                </Collection>
+              </PropertyValue>
+            </Record>
+          </Annotation>
+          <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions">
+            <Record>
+              <PropertyValue Property="RequiredProperties">
+                <Collection>
+                  <PropertyPath>ID</PropertyPath>
+                </Collection>
+              </PropertyValue>
+            </Record>
+          </Annotation>
           <Annotation Term="Org.OData.Capabilities.V1.FilterRestrictions"/>
         </EntitySet>
       </EntityContainer>

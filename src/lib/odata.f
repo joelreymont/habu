@@ -20,7 +20,8 @@
 \ FILTER-REQUIRED? and REQUIRED-IN-FILTER?: each one's Filterable, Sortable or
 \ Readable, its NonFilterableProperties or NonSortableProperties paths, and
 \ FilterRestrictions' RequiresFilter and RequiredProperties paths, every other
-\ member read past; a second of one term on one set is rejected.
+\ member read past. A set's restrictions of one term combine member by member;
+\ a member given twice, by one of them or two, is rejected.
 \ A rejected document is E-METADATA with REASON text `L:C: expected X, found
 \ Y; fix`: L:C is the line and byte column in the document, from 1, counted
 \ as the XML reader counts its own, and a name, value or namespace URI from the

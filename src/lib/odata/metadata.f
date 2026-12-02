@@ -9,7 +9,8 @@
 \ copy with the least offset seen on one target: a target's annotations are in
 \ no order, so each repeat makes the later of it and the held copy a candidate,
 \ and the least candidate, where some term's count first reaches two, is
-\ rejected. One walk of the base types, depth first
+\ rejected. A set's restriction records of one term combine so per member, a
+\ record's own repeat a candidate too. One walk of the base types, depth first
 \ without a stack, numbers the types from 1 and gives each type the last
 \ number of the types under it: U is T or a base type of T exactly when U's
 \ rank <= T's rank <= U's rank-end. A member is redeclared when a type the
@@ -78,8 +79,11 @@ STRUCTURE path DERIVE addr
 \ $orderby's or a read's.
 ENUM capability DERIVE eq filter sort read ;ENUM
 
-\ A V4 Capabilities restriction term: its namespace, an alias resolved when
-\ read; its flag, excluded paths, RequiresFilter and RequiredProperties paths.
+\ The member of a restriction a PropertyValue fills.
+ENUM member allowed required excluded required-paths ;ENUM
+
+\ A V4 Capabilities restriction term, its namespace an alias resolved when
+\ read; an `-at` is a PropertyValue's offset, 0 for none: none starts at 0.
 STRUCTURE restriction DERIVE addr
    FIELD capability capability
    FIELD namespace str
@@ -87,7 +91,12 @@ STRUCTURE restriction DERIVE addr
    FIELD paths ^path
    FIELD required bool
    FIELD required-paths ^path
-   FIELD offset n
+   FIELD allowed-at n
+   FIELD paths-at n
+   FIELD required-at n
+   FIELD required-paths-at n
+   FIELD twice-at n     \ the first PropertyValue giving a member again
+   FIELD twice member   \ the member it gives
    FIELD next ^restriction
 ;STRUCTURE
 
@@ -151,7 +160,7 @@ STRUCTURE metadata OPAQUE DERIVE addr
    FIELD types ^entity-type
 ;STRUCTURE
 \ A set's `restrictions` are the restriction terms read for it, `filter`,
-\ `sort` and `read` the one of each term kept, null for none.
+\ `sort` and `read` each term's restrictions combined, null for none.
 STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD name str
    FIELD type-name str
@@ -299,9 +308,6 @@ ENUM phase DERIVE eq
    container set-body association-body set-pairs annotations enum-body
    restriction-body record paths-value paths path-text bool-value bool-text skip
 ;ENUM
-
-\ The member of a restriction an open PropertyValue fills.
-ENUM member allowed required excluded required-paths ;ENUM
 
 \ An element's namespace: EDMX of V2 or V4, CSDL of V2 (1.0, 1.1, 2.0) or
 \ V4, or another, V3's CSDL among them.
@@ -1463,7 +1469,6 @@ CAST: >RECORD ( n -- ^t )
    c r RESTRICTION-CAPABILITY !
    q r RESTRICTION-NAMESPACE !
    true r RESTRICTION-ALLOWED !
-   d DOC-OFFSET @ r RESTRICTION-OFFSET !
    list @ r RESTRICTION-NEXT ! r list !
    r d DOC-RESTRICTION !
    d DOC-PHASE @ d DOC-HOME !
@@ -1581,24 +1586,51 @@ CAST: >RECORD ( n -- ^t )
    d s" Bool" true BOOL-ATTR d FLAG!
    d SKIP-START ;
 
+\ The PropertyValue name of member M of a restriction of C.
+: MEMBER-NAME$ ( member capability -- str )
+   {: m:member c:capability :}
+   m MATCH member
+      allowed OF c ALLOWED-NAME$ ENDOF
+      excluded OF c PATHS-NAME$ ENDOF
+      required OF s" RequiresFilter" ENDOF
+      required-paths OF s" RequiredProperties" ENDOF
+   ;MATCH ;
+
 \ The member of a restriction of C the PropertyValue NAME fills, and whether
 \ one does; only a FilterRestrictions requires.
 : MEMBER-OF ( str capability -- member bool )
    {: name:str c:capability :}
-   name c ALLOWED-NAME$ STR:= if MEMBER-ALLOWED true exit then
-   name c PATHS-NAME$ STR:= if MEMBER-EXCLUDED true exit then
+   name MEMBER-ALLOWED c MEMBER-NAME$ STR:= if MEMBER-ALLOWED true exit then
+   name MEMBER-EXCLUDED c MEMBER-NAME$ STR:= if MEMBER-EXCLUDED true exit then
    c CAPABILITY-FILTER CAPABILITY-EQ 0= if MEMBER-ALLOWED false exit then
-   name s" RequiresFilter" STR:= if MEMBER-REQUIRED true exit then
-   name s" RequiredProperties" STR:= if MEMBER-REQUIRED-PATHS true exit then
+   name MEMBER-REQUIRED c MEMBER-NAME$ STR:= if MEMBER-REQUIRED true exit then
+   name MEMBER-REQUIRED-PATHS c MEMBER-NAME$ STR:= if
+      MEMBER-REQUIRED-PATHS true exit
+   then
    MEMBER-ALLOWED false ;
+
+\ Where R's offset of the first PropertyValue giving M is.
+: GIVEN-AT ( ^restriction member -- ^n )
+   {: r:^ m:member :}
+   m MATCH member
+      allowed OF r RESTRICTION-ALLOWED-AT ENDOF
+      excluded OF r RESTRICTION-PATHS-AT ENDOF
+      required OF r RESTRICTION-REQUIRED-AT ENDOF
+      required-paths OF r RESTRICTION-REQUIRED-PATHS-AT ENDOF
+   ;MATCH ;
 
 : PROPERTY-VALUE-START ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d s" Property" ATTR$ drop {: name:str :}
-   d DOC-RESTRICTION @ RESTRICTION-CAPABILITY @ {: c:capability :}
-   name c MEMBER-OF 0= if drop d SKIP-START exit then
-   dup d DOC-MEMBER !
-   MATCH member
+   d DOC-RESTRICTION @ {: r:^restriction :}
+   name r RESTRICTION-CAPABILITY @ MEMBER-OF 0= if drop d SKIP-START exit then
+   {: m:member :}
+   m d DOC-MEMBER !
+   r m GIVEN-AT @ 0<> r RESTRICTION-TWICE-AT @ 0= and if
+      d DOC-OFFSET @ r RESTRICTION-TWICE-AT ! m r RESTRICTION-TWICE !
+   then
+   r m GIVEN-AT @ 0= if d DOC-OFFSET @ r m GIVEN-AT ! then
+   m MATCH member
       allowed OF d FLAG-START ENDOF
       required OF d FLAG-START ENDOF
       excluded OF d PHASE-PATHS-VALUE ENTER ENDOF
@@ -2668,45 +2700,80 @@ CAST: >RECORD ( n -- ^t )
 
 : CAPABILITIES$ ( -- str ) s" Org.OData.Capabilities.V1" ;
 
-\ The earlier of R and G in the document; either may be null.
-: EARLIER-RESTRICTION ( ^restriction ^restriction -- ^restriction )
-   {: r:^ g:^ :}
-   r NULL-PTR = if g exit then
-   g NULL-PTR = if r exit then
-   r RESTRICTION-OFFSET @ g RESTRICTION-OFFSET @ < if r else g then ;
-
 : CAPABILITIES? ( ^doc ^restriction -- bool )
    {: d:^ r:^ :}
    d r RESTRICTION-NAMESPACE @ ALIAS CAPABILITIES$ STR:= ;
 
-\ The earliest CAPABILITIES? restriction of C on LIST other than BUT, null for
-\ none.
-: EARLIEST ( ^doc ^restriction capability ^restriction -- ^restriction )
-   {: d:^ list:^ c:capability but:^ :}
-   NULL-PTR list begin dup NULL-PTR <> while
-      {: least:^restriction r:^restriction :}
-      least
-      r RESTRICTION-CAPABILITY @ c CAPABILITY-EQ
-      r but <> and d r CAPABILITIES? and if r EARLIER-RESTRICTION then
-      r RESTRICTION-NEXT @
-   repeat drop ;
+\ The PropertyValue at AT is rejected as a second giving member M of a
+\ restriction of C.
+: SECOND-MEMBER ( ^doc n member capability -- )
+   {: d:^ at:n m:member c:capability :}
+   d at PLACE
+   s" one `PropertyValue` " REASON:APPEND m c MEMBER-NAME$ QUOTE
+   s"  of term " REASON:APPEND c TERM-NAME$ QUOTE
+   s"  of " REASON:APPEND CAPABILITIES$ QUOTE s"  per target" REASON:APPEND
+   s" a second" s" remove one of the two" FOUND ;
 
-\ The earliest of S's restrictions of C is the one kept; a second is rejected.
-: KEPT ( ^doc ^entity-set capability -- ^restriction )
+\ The earlier of the clashes of K at AT and of M at X, an offset of 0 none.
+: EARLIER-CLASH ( member n member n -- member n )
+   {: k:member at:n m:member x:n :}
+   x 0= if k at exit then
+   at 0<> at x < and if k at exit then
+   m x ;
+
+\ G's member M into R.
+: TAKE-MEMBER ( ^restriction ^restriction member -- )
+   {: r:^ g:^ m:member :}
+   g m GIVEN-AT @ {: x:n :}
+   x r m GIVEN-AT !
+   m MATCH member
+      allowed OF g RESTRICTION-ALLOWED @ r RESTRICTION-ALLOWED ! ENDOF
+      excluded OF g RESTRICTION-PATHS @ r RESTRICTION-PATHS ! ENDOF
+      required OF g RESTRICTION-REQUIRED @ r RESTRICTION-REQUIRED ! ENDOF
+      required-paths OF
+         g RESTRICTION-REQUIRED-PATHS @ r RESTRICTION-REQUIRED-PATHS !
+      ENDOF
+   ;MATCH ;
+
+\ G's member M into R when only G gives it; when both do, R keeps the earlier
+\ offset, and the later is a clash, answered when earlier than K at AT.
+: CLASH ( member n ^restriction ^restriction member -- member n )
+   {: k:member at:n r:^ g:^ m:member :}
+   g m GIVEN-AT @ {: x:n :}
+   r m GIVEN-AT @ {: y:n :}
+   x 0= if k at exit then
+   y 0= if r g m TAKE-MEMBER k at exit then
+   x y min r m GIVEN-AT !
+   k at m x y max EARLIER-CLASH ;
+
+\ G's members into R, the earliest of K at AT and their clashes answered.
+: COMBINE ( member n ^restriction ^restriction -- member n )
+   {: k:member at:n r:^ g:^ :}
+   k at r g MEMBER-ALLOWED CLASH r g MEMBER-EXCLUDED CLASH
+   r g MEMBER-REQUIRED CLASH r g MEMBER-REQUIRED-PATHS CLASH ;
+
+\ S's restrictions of C combined into one, in any order; null for none.
+: COMBINED ( ^doc ^entity-set capability -- ^restriction )
    {: d:^ s:^ c:capability :}
-   s ENTITY-SET-RESTRICTIONS @ {: list:^restriction :}
-   d list c NULL-PTR EARLIEST {: first:^restriction :}
-   d list c first EARLIEST {: second:^restriction :}
-   second NULL-PTR <> if
-      d second RESTRICTION-OFFSET @ CAPABILITIES$ c TERM-NAME$ SECOND-TERM
-   then
-   first ;
+   NULL-PTR MEMBER-ALLOWED 0
+   s ENTITY-SET-RESTRICTIONS @ begin dup NULL-PTR <> while
+      {: r:^restriction k:member at:n g:^restriction :}
+      g RESTRICTION-CAPABILITY @ c CAPABILITY-EQ d g CAPABILITIES? and if
+         r NULL-PTR = if g else r then
+         k at g RESTRICTION-TWICE @ g RESTRICTION-TWICE-AT @ EARLIER-CLASH
+         r NULL-PTR <> if r g COMBINE then
+      else r k at then
+      g RESTRICTION-NEXT @
+   repeat drop
+   {: r:^restriction k:member at:n :}
+   at 0<> if d at k c SECOND-MEMBER then
+   r ;
 
 : SET-RESTRICTIONS ( ^doc ^entity-set -- )
    {: d:^ s:^ :}
-   d s CAPABILITY-FILTER KEPT s ENTITY-SET-FILTER !
-   d s CAPABILITY-SORT KEPT s ENTITY-SET-SORT !
-   d s CAPABILITY-READ KEPT s ENTITY-SET-READ ! ;
+   d s CAPABILITY-FILTER COMBINED s ENTITY-SET-FILTER !
+   d s CAPABILITY-SORT COMBINED s ENTITY-SET-SORT !
+   d s CAPABILITY-READ COMBINED s ENTITY-SET-READ ! ;
 
 : RESOLVE-RESTRICTIONS ( ^doc -- )
    {: d:^ :}

@@ -14,9 +14,10 @@
 \ annotation named like a restriction kept; a type and its set each declared
 \ twice read as one; the records of expanded navigations given in order, or
 \ rejected with COPY-ENTITY's texts; records' key objects, read back by
-\ KEY, or rejected; each set's read rules, V2 and V4, and a second
-\ ReadRestrictions on one set rejected; the property paths $filter values
-\ name, or their rejections; and the sets and navigations leading to a set.
+\ KEY, or rejected; each set's read rules, V2 and V4, a set's restrictions of
+\ one term read as one, and a member given twice rejected; the property
+\ paths $filter values name, or their rejections; and the sets and
+\ navigations leading to a set.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -319,18 +320,6 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    s" test/fixtures/odata/enum-is-flags.xml"
    s" 4:7: expected `IsFlags` of `EnumType` to be true or false, found `yes`; set `IsFlags` to true or false"
    REJECTS
-   s" test/fixtures/odata/repeated-filter-inline.xml"
-   s" 17:11: expected one `Annotation` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
-   REJECTS
-   s" test/fixtures/odata/repeated-sort-inline.xml"
-   s" 17:11: expected one `Annotation` of term `SortRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
-   REJECTS
-   s" test/fixtures/odata/repeated-filter-block.xml"
-   s" 18:9: expected one `Annotation` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
-   REJECTS
-   s" test/fixtures/odata/repeated-filter-thrice.xml"
-   s" 13:11: expected one `Annotation` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
-   REJECTS
    s" test/fixtures/odata/filter-path-element.xml"
    s" 16:33: expected text in `PropertyPath`, found an element; write the value as text"
    REJECTS
@@ -383,8 +372,32 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    RULES-V4$
    s\" set PostingRule unreadable\n type\n key Id\n property Id Edm.String not-null\n property Plant Edm.String nullable\n property Note Edm.String nullable\nset Demands filter-required\n type\n key Id\n property Id Edm.String not-null required-in-filter\n property Plant Edm.String nullable required-in-filter\n property Note Edm.String nullable\nset Rules\n type\n key Id\n property Id Edm.String not-null\n property Plant Edm.String nullable\n property Note Edm.String nullable unfilterable\n"
    SOURCE-DESCRIBES
-   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record/></Annotation></EntitySet>\n</EntityContainer>\n<Annotations Target=\"N.C/Rules\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record/></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
-   s" 8:33: expected one `Annotation` of term `ReadRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\"><edmx:Reference Uri=\"/v/$value\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\"><edmx:Include Namespace=\"Org.OData.Capabilities.V1\" Alias=\"Capabilities\"/></edmx:Reference><edmx:DataServices m:DataServiceVersion=\"2.0\"><Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\"><EntityType Name=\"T\"><Key><PropertyRef Name=\"ID\"/></Key><Property Name=\"ID\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType><EntityContainer Name=\"N_Entities\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"S\" EntityType=\"N.T\"/></EntityContainer><Annotations Target=\"N.N_Entities/S\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\"><Annotation Term=\"Capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Description\" String=\"Reads S.\"/></Record></Annotation></Annotations><Annotations Target=\"N.N_Entities/S\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\"><Annotation Term=\"Capabilities.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></Annotation></Annotations></Schema></edmx:DataServices></edmx:Edmx>"
+   s\" set S unreadable\n type\n key ID\n property ID Edm.String not-null\n"
+   SOURCE-DESCRIBES
+   s" test/fixtures/odata/repeated-filter-inline.xml" SRC READ
+   s\" set As\n type\n key ID\n property ID Edm.String not-null unfilterable\n"
+   SOURCE-DESCRIBES
+   s" test/fixtures/odata/repeated-sort-inline.xml" SRC READ
+   s\" set As\n type\n key ID\n property ID Edm.String not-null unsortable\n"
+   SOURCE-DESCRIBES
+   s" test/fixtures/odata/repeated-filter-thrice.xml" SRC READ
+   s\" set As filter-required\n type\n key ID\n property ID Edm.String not-null unfilterable required-in-filter\n"
+   SOURCE-DESCRIBES
+   s" test/fixtures/odata/repeated-filter-block.xml" SRC READ
+   s" 24:19: expected one `PropertyValue` `Filterable` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.FilterRestrictions\"><Record><PropertyValue Property=\"RequiresFilter\" Bool=\"true\"/><PropertyValue Property=\"RequiresFilter\" Bool=\"false\"/></Record></Annotation></EntitySet>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 6:171: expected one `PropertyValue` `RequiresFilter` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Common.FilterRestrictions\"><Record><PropertyValue Property=\"Filterable\" Bool=\"false\"/><PropertyValue Property=\"Filterable\" Bool=\"false\"/></Record></Annotation></EntitySet>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s\" set Rules\n type\n key Id\n property Id Edm.String not-null\n"
+   SOURCE-DESCRIBES
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.FilterRestrictions\"><Record><PropertyValue Property=\"Filterable\" Bool=\"true\"/></Record></Annotation></EntitySet>\n</EntityContainer>\n<Annotations Target=\"N.C/Rules\"><Annotation Term=\"Org.OData.Capabilities.V1.FilterRestrictions\"><Record><PropertyValue Property=\"Filterable\" Bool=\"false\"/><PropertyValue Property=\"Filterable\" Bool=\"true\"/></Record></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 8:105: expected one `PropertyValue` `Filterable` of term `FilterRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n<EntityType Name=\"Rule\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>\n<EntityContainer Name=\"C\">\n<EntitySet Name=\"Rules\" EntityType=\"N.Rule\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"true\"/></Record></Annotation></EntitySet>\n</EntityContainer>\n<Annotations Target=\"N.C/Rules\"><Annotation Term=\"Org.OData.Capabilities.V1.ReadRestrictions\"><Record><PropertyValue Property=\"Readable\" Bool=\"false\"/></Record></Annotation></Annotations>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 8:103: expected one `PropertyValue` `Readable` of term `ReadRestrictions` of `Org.OData.Capabilities.V1` per target, found a second; remove one of the two"
    ODATA:E-METADATA SOURCE-REJECTS ;
 
 : TEST-METADATA-SITE-TEXTS ( -- )
