@@ -417,14 +417,12 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    k MT-LIST@ 0 >= bool>n  s" REMOVE" PROP:AGREE
    -1 k MT-LIST! ;
 
-\ Every step draws a value, so a step and its continue flag are four draws,
-\ a run the reduction deletes whole.
 : MT-MIX-OP ( -- )
    MT-MIX-KEYS PROP:RND% {: k :}
    k MT-MIX-KEY {: key:str :}
-   1000000 PROP:RND% {: v :}
    3 PROP:RND% case
       0 of
+         1000000 PROP:RND% {: v :}
          s" set " PROP:NOTE  key PROP:NOTE  s"  " v PROP:NOTE-N
          v k MT-MIX-SET
       endof

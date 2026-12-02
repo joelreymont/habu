@@ -177,15 +177,14 @@ TYPED-VARIABLE LEX-RUN PROP:config
 : WANT@ ( n n -- n ) {: k:n f:n :}
    WANT-V @ k LEX-CELLS * f + VEC:AT @ ;
 
-: MORE? ( n -- bool )
-   LEX-RUN-MOST <  3 PROP:RND% 0<>  and ;
-
 : DRAW-BYTE ( str -- n ) {: set:str :}
    set STR:DATA  set STR:LEN PROP:RND%  + c@ ;
 
 \ Bytes drawn from set while a continue flag holds.
 : GEN-RUN ( str -- ) {: set:str :}
-   0 begin dup MORE? while set DRAW-BYTE GEN-C+ 1+ repeat drop ;
+   0 begin dup LEX-RUN-MOST <  3 PROP:MORE?  and while
+      set DRAW-BYTE GEN-C+ 1+
+   repeat drop ;
 
 : GEN-BLANKS ( -- ) s\"  \t\n\r" GEN-RUN ;
 
@@ -212,7 +211,9 @@ TYPED-VARIABLE LEX-RUN PROP:config
 
 : GEN-PAYLOAD ( bool -- ) {: esc:bool :}
    esc 0= if s\" a ():;\\" GEN-RUN exit then
-   0 begin dup MORE? while GEN-ESC-UNIT 1+ repeat drop ;
+   0 begin dup LEX-RUN-MOST <  3 PROP:MORE?  and while
+      GEN-ESC-UNIT 1+
+   repeat drop ;
 
 : GEN-LITERAL ( -- )
    GEN-AT {: at:n :}

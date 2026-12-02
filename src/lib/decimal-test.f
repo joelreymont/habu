@@ -304,9 +304,6 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 : DIGIT ( -- n )
    14 PROP:RND% dup 9 > if 11 > if 0 else 9 then then ;
 
-: MORE? ( ^VEC:vector<u8> -- bool )
-   VEC:COUNT MOST-COLUMNS <  24 PROP:RND% 0<>  and ;
-
 : COLUMN ( ^VEC:vector<u8> n -- n )
    {: v:^ at:n :}
    at 0 <  at v VEC:COUNT >=  or if 0 else v at VEC:AT c@ then ;
@@ -357,7 +354,9 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 : SUM-COLUMNS ( -- )
    A @ EMPTY  B @ EMPTY  R @ EMPTY
    ZEROED ENDED ZEROED ENDED {: za:n ha:n zb:n hb:n :}
-   0 begin A @ MORE? while za ha DIGIT-IN  zb hb DIGIT-IN  SUM-COLUMN repeat
+   0 begin A @ VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+      za ha DIGIT-IN  zb hb DIGIT-IN  SUM-COLUMN
+   repeat
    dup 0<> if 0 0 SUM-COLUMN then drop ;
 
 : SET-X ( ^VEC:vector<u8> ^DECIMAL:number -- ) swap VEC:BYTES swap DECIMAL:SET ;
@@ -394,7 +393,9 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 
 : DRAW-NUMBER ( -- n bool )
    A @ EMPTY
-   begin A @ MORE? while DIGIT A @ PUT repeat
+   begin A @ VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+      DIGIT A @ PUT
+   repeat
    MOST-SCALE PROP:RND%  2 PROP:RND% 0<> ;
 
 : ZEROS+ ( n ^VEC:vector<u8> -- )
@@ -494,7 +495,10 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
 
 : DRAW-COLUMNS ( ^VEC:vector<u8> -- )
    {: v:^ :}
-   v EMPTY  begin v MORE? while DIGIT v PUT repeat ;
+   v EMPTY
+   begin v VEC:COUNT MOST-COLUMNS <  24 PROP:MORE?  and while
+      DIGIT v PUT
+   repeat ;
 
 \ x times y = w from the columns: a times b = r, the scales added.
 : MUL-OK? ( -- bool )

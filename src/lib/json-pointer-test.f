@@ -94,7 +94,7 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 
 \ Draws a key onto out.
 : KEY+ ( ^VEC:vector<u8> -- ) {: out:^ :}
-   0 begin dup KEY-MOST <  3 PROP:RND% 0<>  and while KEY-BYTE out PUT 1+ repeat drop ;
+   0 begin dup KEY-MOST <  3 PROP:MORE?  and while KEY-BYTE out PUT 1+ repeat drop ;
 
 : MEMBER-KEY$ ( n -- str ) {: m:n :}
    KEYS @ VEC:BYTES STR:DATA m 0 ROW@ +  m 1 ROW@ >str ;
@@ -134,7 +134,7 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 : DRAW-DOC ( -- n )
    DOC @ 0 VEC:RESIZE  KEYS @ 0 VEC:RESIZE  ROWS @ 0 VEC:RESIZE
    123 DOC @ PUT
-   0 begin dup MEMBERS-MOST <  4 PROP:RND% 0<>  and while dup MEMBER+ 1+ repeat
+   0 begin dup MEMBERS-MOST <  4 PROP:MORE?  and while dup MEMBER+ 1+ repeat
    125 DOC @ PUT ;
 
 \ The first member whose key is the target, -1 for none.

@@ -150,13 +150,15 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    then
    kind kind FIELD+ MODEL-FIELD  false END+ ;
 
-\ Draws a cut into the part from start to TEXT's end, counted back from that
-\ end, zero for none, so it keeps its place when an earlier part is deleted.
+\ Draws a list of cuts into the part from start to TEXT's end, ascending from
+\ start, so a piece may be empty or hold no terminator.
 : CUT+ ( n -- )
    {: start:n :}
    TEXT @ VEC:COUNT {: end:n :}
-   end start - 1+ PROP:RND% {: back:n :}
-   back 0<> if end back - CUTS @ VEC:PUSH ! then ;
+   start begin 3 PROP:MORE? while
+      {: from:n :}
+      end from - 1+ PROP:RND% from +  dup CUTS @ VEC:PUSH !
+   repeat drop ;
 
 : LINE+ ( -- )
    TEXT @ VEC:COUNT  LINE-BODY+  CUT+ ;

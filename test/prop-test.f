@@ -122,9 +122,6 @@ variable EXD                               \ the depth every exit leaves, or -1 
    K @ 4 = IF s" [: 1+ ;] execute " PROP-B+ exit THEN
    STEP-LOCAL ;
 
-: MORE? ( -- bool )
-   BLEN @ BODY-BUDGET < 0= if false exit then
-   4 PROP:RND% 0<> ;
 : SAME-DEPTH ( n -- ) {: d:n :}
    DEP @ d <> if false VALID ! then ;
 \ Ends an arm dead at random: `leave` inside a loop starting at depth loop-d,
@@ -164,7 +161,9 @@ variable EXD                               \ the depth every exit leaves, or -1 
 \ Appends words at nesting level n, inside a loop starting at depth n (-1
 \ outside any loop).
 : GEN-SEQ ( n n -- ) {: level:n loop-d:n :}
-   begin MORE? while
+   begin
+      BLEN @ BODY-BUDGET < if 4 PROP:MORE? else false then
+   while
       level ITEM-KIND case
          4 of STEP-NET0 endof
          5 of IF-OPEN {: d0:n :}
