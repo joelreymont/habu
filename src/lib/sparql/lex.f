@@ -26,12 +26,25 @@ private
 \ The rest of the query, from a token the lexer rejects.
 12 constant T-REJECTED
 
-: AT-BYTE ( ^syntax n -- n )
+\ The byte at offset n, -1 outside the source.
+: SOURCE-BYTE ( ^syntax n -- n )
    {: state offset:n :}
    state SYNTAX-SOURCE @ str> {: text size:n :}
    offset 0 < if -1 exit then
    offset size >= if -1 exit then
    text offset + c@ ;
+
+: SOURCE-PEEK ( ^syntax -- n )
+   dup SYNTAX-POSITION @ SOURCE-BYTE ;
+
+\ The byte at offset n, -1 outside the source; a read past the end of a
+\ cut source rejects the query for its length.
+: AT-BYTE ( ^syntax n -- n )
+   {: state offset:n :}
+   state offset SOURCE-BYTE {: byte:n :}
+   byte -1 =  offset 0 >= and  state SYNTAX-CUT @ 0<> and if
+      state REJECT-LENGTH
+   then byte ;
 
 : PEEK ( ^syntax -- n )
    dup SYNTAX-POSITION @ AT-BYTE ;
@@ -144,18 +157,41 @@ private
          REJECT-SPAN
    then point state SYNTAX-POSITION @ ;
 
-\ Past each code point before the first \u or \U escape; false at the end.
+\ The offset past the hex digits from offset n.
+: HEX-END ( ^syntax n -- n )
+   {: state at:n :}
+   at begin state over SOURCE-BYTE HEX? while 1+ repeat ;
+
+\ Whether a cut source ends inside an escape whose \ is at the position:
+\ right after the \, or among the hex digits of a \u or \U.
+: ESCAPE-CUT? ( ^syntax -- bool )
+   {: state :}
+   state SYNTAX-CUT @ 0= if false exit then
+   state SOURCE-PEEK 92 <> if false exit then
+   state SYNTAX-POSITION @ {: at:n :}
+   state SYNTAX-SOURCE @ STR:LEN {: size:n :}
+   at 1+ size = if true exit then
+   at 2 + state ESCAPE-DIGITS + size >
+   state at 2 + HEX-END size = and ;
+
+\ Whether the escape pass ends at the position.
+: ESCAPES-END? ( ^syntax -- bool )
+   dup SOURCE-PEEK -1 = if drop true exit then ESCAPE-CUT? ;
+
+\ Past each code point before the first \u or \U escape, or before the \
+\ of an escape a cut source ends inside; false at the end.
 : TO-ESCAPE? ( ^syntax -- bool )
    {: state :}
-   begin state PEEK -1 <> while
+   begin state ESCAPES-END? 0= while
       state ESCAPE-DIGITS 0<> if true exit then
       state SCALAR nip state SYNTAX-POSITION !
-   repeat false ;
+   repeat state SOURCE-PEEK -1 <> ;
 
 \ Decodes from the first escape, at the position, into a copy holding the
-\ bytes before it. Read only original input; an emitted backslash is never
-\ rescanned. Each escape's end is recorded and kept with the copy, so a
-\ rejection places itself in the original, during this pass too.
+\ bytes before it, up to where the pass ends. Read only original input; an
+\ emitted backslash is never rescanned. Each escape's end is recorded and
+\ kept with the copy, so a rejection places itself in the original, during
+\ this pass too.
 : DECODE-ESCAPES ( ^syntax -- )
    {: state :}
    state SYNTAX-SOURCE @ str> {: text size:n :}
@@ -164,7 +200,7 @@ private
    state SYNTAX-POSITION @ {: start:n :}
    text out start BYTE-COPY
    alloc 0 [type] escape VEC:NEW {: shifts :}
-   start begin state PEEK -1 <> while
+   start begin state ESCAPES-END? 0= while
       {: used:n :}
       state ESCAPE-DIGITS 0<> {: escape:bool :}
       state ESCAPED-SCALAR {: point:n next:n :}
@@ -185,15 +221,14 @@ private
 
 : SKIP-COMMENT ( ^syntax -- )
    {: state :}
-   begin state PEEK dup -1 <> over 10 <> and swap 13 <> and while
-      state STEP
-   repeat ;
+   begin state SOURCE-PEEK dup -1 <> over 10 <> and swap 13 <> and
+   while state STEP repeat ;
 
 : SKIP-WHITE ( ^syntax -- )
    {: state :}
    begin
-      state PEEK WHITE? if state STEP true else
-         state PEEK 35 = if state SKIP-COMMENT true
+      state SOURCE-PEEK WHITE? if state STEP true else
+         state SOURCE-PEEK 35 = if state SKIP-COMMENT true
          else false then
       then
    while repeat ;
@@ -319,12 +354,10 @@ private
 : IRI-AHEAD? ( ^syntax -- bool )
    {: state :}
    state SYNTAX-POSITION @ 1+
-   begin dup state SYNTAX-SOURCE @ str> nip < while
-      state over AT-BYTE dup 62 = if
-         2drop true exit
-      then
+   begin state over AT-BYTE dup -1 <> while
+      dup 62 = if 2drop true exit then
       IRI-BYTE? 0= if drop false exit then 1+
-   repeat drop false ;
+   repeat 2drop false ;
 
 : SCAN-IRI ( ^syntax -- )
    {: state :}
@@ -636,12 +669,14 @@ private
    ;MATCH ;
 
 \ Lexes the token at the position, and the white space after it, as the
-\ next token; at the end, one of kind 0 and no text. A token the lexer
-\ rejects is a T-REJECTED one, the lexer then at the end.
+\ next token; at the end of a whole source, one of kind 0 and no text. A
+\ token the lexer rejects is a T-REJECTED one, the lexer then at the end.
 : LEX-NEXT ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
-   state PEEK -1 = if state 0 start TOKEN! exit then
+   state SOURCE-PEEK -1 =  state SYNTAX-CUT @ 0=  and if
+      state 0 start TOKEN! exit
+   then
    [: state LEX-ONE ;] catch {: code:n :}
    code 0= if state SKIP-WHITE exit then
    code E-QUERY <> if code throw then
@@ -688,6 +723,11 @@ private
 : LEX-AT ( ^syntax n -- ^token )
    {: state at:n :}
    state at LEX-FROM state LEX-NEXT state SYNTAX-NEXT ;
+
+\ Whether a scan stops at the token: the end, or a rejected one, past
+\ which a cut query lexes only rejected tokens.
+: SCAN-END? ( ^token -- bool )
+   TOKEN-KIND @ dup 0= swap T-REJECTED = or ;
 
 \ The decoded offset of the token after the one at offset n.
 : PAST-TOKEN ( ^syntax n -- n )

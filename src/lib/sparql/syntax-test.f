@@ -1,9 +1,10 @@
 \ Query syntax through the parser's load path: the model-facing examples
 \ and the grammar's other forms parse, and each rejected query, a form this
 \ endpoint drops included, reads exactly its text and following its fixes
-\ takes one per mistake it holds. Flat chains of 10,000 parse, variables
+\ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
-\ little more arena than their text, and only nesting is bounded.
+\ little more arena than their text, and only nesting and length are
+\ bounded.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -2282,43 +2283,39 @@ PROGRESS
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    s" SELECT * { ?s " out VEC:APPEND
-   out s" p" 60000 TIMES
+   out s" p" 16000 TIMES
    s" :x ?o }" out VEC:APPEND
    out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN drop ;
 
-\ Binds a variable of a 60,000-byte name twice.
+\ Binds a variable of an 8,000-byte name twice.
 : LONG-FRESH ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    s" SELECT * { ?s ?p ?" out VEC:APPEND
-   out s" v" 60000 TIMES
+   out s" v" 8000 TIMES
    s"  BIND(1 AS ?" out VEC:APPEND
-   out s" v" 60000 TIMES
+   out s" v" 8000 TIMES
    s" ) }" out VEC:APPEND
    out VEC:BYTES arena PARSE-IN drop ;
 
-\ Selects an ungrouped variable of a 60,000-byte name.
+\ Selects an ungrouped variable of a 16,000-byte name.
 : LONG-GROUPED ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    s" SELECT ?" out VEC:APPEND
-   out s" v" 60000 TIMES
+   out s" v" 16000 TIMES
    s"  { ?s ?p ?o } GROUP BY ?s" out VEC:APPEND
    out VEC:BYTES arena PARSE-IN drop ;
-
-\ The last rejection's text is under 1,000 bytes.
-: SHORT-TEXT ( -- )
-   E-QUERY REASON:TEXT$ str> nip 1000 < TTRUE ;
 
 : CHAINS ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
    s" SELECT * WHERE { ?s <urn:p>" out VEC:APPEND
-   out s" |<urn:p>" 9999 TIMES
+   out s" |<urn:p>" 699 TIMES
    s"  ?o . ?s !(<urn:p>" out VEC:APPEND
-   out s" |^<urn:p>" 9999 TIMES
+   out s" |^<urn:p>" 699 TIMES
    s" ) ?o FILTER(?s" out VEC:APPEND
-   out s"  && ?o" 9999 TIMES
+   out s"  && ?o" 699 TIMES
    s" ) }" out VEC:APPEND
    out 0 VEC:AT out VEC:COUNT >str arena PARSE-IN drop ;
 
@@ -2349,16 +2346,16 @@ PROGRESS
    state TOKENS {: tokens:n :}
    state SYNTAX-NODES @ SEG-COUNT tokens 1- + tokens / ;
 
-25000000 constant RESOLVED-MOST-BYTES
+1048576 constant RESOLVED-MOST-BYTES
 
-\ 2,100 relative references in one VALUES block against a base of 4,000
+\ 2,080 relative references in one VALUES block against a base of 4,000
 \ segments.
 : WIDE-BASE ( ^VEC:vector<u8> -- )
    {: out :}
    s" BASE <http://h" out VEC:APPEND
    out s" /a" 4000 TIMES
    s" /> ASK{VALUES ?x {" out VEC:APPEND
-   out s" <a> " 2100 TIMES
+   out s" <a> " 2080 TIMES
    s" }}" out VEC:APPEND ;
 
 \ Arena bytes the parse takes.
@@ -2371,25 +2368,31 @@ PROGRESS
    arena ARENA:MARK from - ;
 
 : LIMITS ( -- )
-   s" flat chains of 10,000 alternatives and terms parse" T-LABEL
+   s" flat chains of 700 alternatives and terms parse" T-LABEL
    [: CHAINS ;] ARENA:WITH
    s" 300 nested groups are rejected at the 257th" T-LABEL
    [: [: NESTED ;] ARENA:WITH ;] E-QUERY TTHROWSQ
    E-QUERY REASON:TEXT$
    s\" 1:517: expected at most 256 nested groups or expressions, found `{`; nest fewer groups or expressions\n1 | ...{ { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { { ...\n                                               ^"
       T$=
-   s" a 60,000-byte prefix is rejected in under 1,000 bytes" T-LABEL
+   s" a 16,000-byte prefix is rejected in under 1,000 bytes" T-LABEL
    [: [: LONG-PREFIX ;] ARENA:WITH ;] E-QUERY TTHROWSQ
-   SHORT-TEXT
-   s" and so is a 60,000-byte variable bound twice" T-LABEL
+   E-QUERY REASON:TEXT$
+   s\" 1:15: expected a declared prefix, found `pppppppppppppppppppppppppppppppp...`; declare it with PREFIX pppppppppppppppppppppppppppppppp...: <...>\n1 | SELECT * { ?s pppppppppppppppppppppppppppppppppppppppp...\n                  ^"
+      T$=
+   s" and so is an 8,000-byte variable bound twice" T-LABEL
    [: [: LONG-FRESH ;] ARENA:WITH ;] E-QUERY TTHROWSQ
-   SHORT-TEXT
-   s" and an ungrouped one" T-LABEL
+   E-QUERY REASON:TEXT$
+   s\" 1:8030: expected a variable not already in scope, found `?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...`; use a new variable instead of ?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...\n1 | ...vvvvvvvvvvvvvvvvvvvvvvvvvvvvv BIND(1 AS ?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...\n                                               ^"
+      T$=
+   s" and a 16,000-byte ungrouped one" T-LABEL
    [: [: LONG-GROUPED ;] ARENA:WITH ;] E-QUERY TTHROWSQ
-   SHORT-TEXT
+   E-QUERY REASON:TEXT$
+   s\" 1:8: expected a variable in GROUP BY or in an aggregate, found `?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...`; add ?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv... to GROUP BY or wrap it in SAMPLE(?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...)\n1 | SELECT ?vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv...\n           ^"
+      T$=
    s" 1,536 variables under 250 groups make at most 10 nodes per token" T-LABEL
    [: DEEP NODES-PER-TOKEN ;] ARENA:WITH 10 <= TTRUE
-   s" 2,100 references on an 8 KB base take under 25 MB" T-LABEL
+   s" 2,080 references on an 8 KB base take under 25 MB" T-LABEL
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
 

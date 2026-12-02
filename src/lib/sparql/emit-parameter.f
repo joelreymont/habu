@@ -3,7 +3,7 @@
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
 \ them, and as parameters they would grow with the description past the
-\ PARAMETERS one call takes.
+\ 65,535 one PostgreSQL call takes.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -19,10 +19,6 @@ require src/lib/sparql/emit-plan.f
 
 package SPARQL
 private
-
-
-\ The parameters one PostgreSQL call takes.
-65535 constant PARAMETERS
 
 : WRITER ( ^plan -- ^JSON:writer )
    PLAN-WRITER @ JSON:RESET ;
@@ -124,14 +120,11 @@ private
    node a ARGUMENT-NODE ! text a ARGUMENT-TEXT !
    all SEG-COUNT 1- invert ;
 
-\ A new parameter of the value; its number.
+\ A new parameter of the value; its number. A query makes under 16,400 of
+\ PostgreSQL's 65,535: each is a term or text it writes, or one of a dozen.
 : NEW-PARAMETER ( ^plan n -- n )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
-   args SEG-COUNT PARAMETERS = if
-      plan s" at most 65535 parameters, shared by its constants, names and answer texts"
-         s" split the query" TOO-MANY
-   then
    v args SEG-PUSH ! args SEG-COUNT ;
 
 \ The term node's parameter number in this compile, given at its first use.

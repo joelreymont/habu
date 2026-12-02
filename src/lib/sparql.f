@@ -5,19 +5,20 @@
 \ description's format and which a host calling READ-STORE or naming
 \ SPARQL:store requires. The store borrows spans of the description,
 \ which outlives it, and serves any number of compiles.
-\ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles the
-\ parsed query to one PostgreSQL statement on a store. PARSE takes the
-\ query text, a vector and two quotations. True: the first quotation is
-\ run on each constant's name, an IRI's whole text or a plain xsd:string
-\ literal's lexical form, a text perhaps twice, then the second on the
-\ parsed query, which lasts until it returns. COMPILE takes the parsed
-\ query, a store, the keys text (store.f), which lists each key set's
-\ members for this compile, a vector and a quotation. True: the statement
-\ is appended to the vector and the quotation is run on each of its
-\ parameters' text and PostgreSQL type (a pg_type OID), $1's first; a text
-\ is valid until the quotation returns. False from either: the query is
-\ rejected, the vector holds the text `L:C: expected X, found Y; FIX`, the
-\ query's line L and a caret under column C, and no quotation is run. A
+\ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
+\ the parsed query to one PostgreSQL statement on a store. PARSE takes
+\ the query text, a vector and two quotations, and rejects a query past
+\ 16,384 characters. True: the first quotation is run on each constant's
+\ name, an IRI's whole text or a plain xsd:string literal's lexical
+\ form, a text perhaps twice, then the second on the parsed query, which
+\ lasts until it returns. COMPILE takes the parsed query, a store, the
+\ keys text (store.f), which lists each key set's members for this
+\ compile, a vector and a quotation. True: the statement is appended to
+\ the vector and the quotation is run on each of its parameters' text
+\ and PostgreSQL type (a pg_type OID), $1's first; a text is valid until
+\ the quotation returns. False from either: the query is rejected, the
+\ vector holds the text `L:C: expected X, found Y; FIX`, the query's
+\ line L and a caret under column C, and no quotation is run. A
 \ description or keys text not in its format throws JSON:E-MEMBER.
 \ SPARQL:LITERAL+ appends UTF-8 text as a string
 \ literal that reads back as exactly that text; it throws

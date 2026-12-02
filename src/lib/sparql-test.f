@@ -1546,29 +1546,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : BRANCHED ( -- ) [: BRANCHED-IN ;] ARENA:WITH ;
 
-\ One constant more than a PostgreSQL call takes parameters.
-: CONSTANTS-IN ( ^ARENA:arena -- )
-   {: a:^ :}
-   a TEXT-VEC {: q:^ :}
-   s" SELECT ?n WHERE { VALUES ?n {" q VEC:APPEND
-   65536 0 do s"  " q VEC:APPEND i FMT:INT$ q VEC:APPEND loop
-   s"  } }" q VEC:APPEND
-   s" a query of 65536 constants" T-LABEL
-   q $ s" 1048576" a STORE a COMPILED {: sql:^ ok:bool :}
-   ok TFALSE
-   sql $ s" : expected at most 65535 parameters, shared by its constants, names and answer texts, found the end of the query; split the query"
-   STR:CONTAINS? TTRUE ;
-
-: CONSTANTS ( -- ) [: CONSTANTS-IN ;] ARENA:WITH ;
-
-\ A VALUES of 65533 distinct IRIs restricts as one keyed IN.
+\ A VALUES of 2481 distinct IRIs, the most a query of 16,384 characters
+\ holds here, restricts as one keyed IN.
 : DISTINCT-CONSTANTS-IN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEXT-VEC {: q:^ :}
    PREFIXES q VEC:APPEND s" SELECT ?n WHERE { VALUES ?n {" q VEC:APPEND
-   65533 0 do s"  t:" q VEC:APPEND i FMT:INT$ q VEC:APPEND loop
+   2481 0 do s"  t:" q VEC:APPEND i FMT:INT$ q VEC:APPEND loop
    s"  } t:42 ?n t:43 }" q VEC:APPEND
-   s" a VALUES of 65533 distinct terms compiles" T-LABEL
+   s" a VALUES of 2481 distinct terms compiles" T-LABEL
    q $ a FACT-STORE a COMPILED {: sql:^ ok:bool :}
    ok TTRUE
    sql $ s" = ANY(E'" STR:CONTAINS? TTRUE ;
@@ -3520,7 +3506,7 @@ TYPED-VARIABLE DRAWS PROP:config
    TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
-   SUBSTITUTIONS MANY BRANCHED CONSTANTS DISTINCT-CONSTANTS WIDE FORMS
+   SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY

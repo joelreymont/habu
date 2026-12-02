@@ -60,6 +60,10 @@ private
    s" at most 512 patterns, sources they match and variables"
    s" split the query, or state predicates so that fewer sources match" ;
 
+\ The characters, Unicode scalar values, a query may have; each compile of
+\ a query within it maps at most 1 MiB.
+16384 constant MOST-CHARS
+
 1 constant N-IRI
 2 constant N-LITERAL
 3 constant N-VAR
@@ -227,6 +231,7 @@ STRUCTURE syntax DERIVE addr
    FIELD next token
    FIELD source str
    FIELD original str
+   FIELD cut n  \ where the query as written was cut, 0 if it was not
    FIELD escapes ^VEC:vector<escape>
    FIELD position n
    FIELD word-end n
@@ -314,11 +319,10 @@ STRUCTURE syntax DERIVE addr
    then
    found REASON:SHOWN REASON:QUOTE ;
 
-\ Throws E-QUERY at decoded offset n with what was expected, what was found
-\ (empty for the end of the query) and the fix.
-: REJECTED ( ^syntax n str str str -- )
-   {: state at:n x:str y:str f:str :}
-   state at WRITTEN {: spot:n :}
+\ Throws E-QUERY at offset n of the query as written with what was
+\ expected, what was found (empty for the end of the query) and the fix.
+: REJECT-WRITTEN ( ^syntax n str str str -- )
+   {: state spot:n x:str y:str f:str :}
    state SYNTAX-ORIGINAL @ str> drop {: text :}
    text text spot + 1 1 0 REJECTION:POSITION drop
       {: line:n col:n :}
@@ -328,6 +332,11 @@ STRUCTURE syntax DERIVE addr
    REASON:FIX f REASON:APPEND
    state line spot col 1- - spot SHOW-LINE
    E-QUERY REASON:STOP ;
+
+\ Throws E-QUERY at decoded offset n, as REJECT-WRITTEN does.
+: REJECTED ( ^syntax n str str str -- )
+   {: state at:n x:str y:str f:str :}
+   state state at WRITTEN x y f REJECT-WRITTEN ;
 
 \ The text of the token after the parser's current one, empty past the
 \ last.
@@ -350,6 +359,34 @@ STRUCTURE syntax DERIVE addr
    state SYNTAX-SOURCE @ str> drop {: text :}
    state SYNTAX-POSITION @ at - {: wide:n :}
    state at x text at + wide >str f REJECTED ;
+
+\ The offset past the character at offset n; a byte not in UTF-8 is one.
+: CHAR-END ( str n -- n )
+   UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF nip ENDOF
+      raw-byte OF nip ENDOF
+   ;MATCH ;
+
+\ Ends the source before the query's first character past MOST-CHARS.
+: CUT-SOURCE ( ^syntax -- )
+   {: state :}
+   state SYNTAX-SOURCE @ {: text:str :}
+   text STR:LEN MOST-CHARS <= if exit then
+   0 MOST-CHARS 0 ?do
+      dup text STR:LEN = if leave then text swap CHAR-END
+   loop {: at:n :}
+   at text STR:LEN = if exit then
+   at state SYNTAX-CUT !
+   text str> drop at >str state SYNTAX-SOURCE ! ;
+
+\ Rejects the query at its first character past MOST-CHARS.
+: REJECT-LENGTH ( ^syntax -- )
+   {: state :}
+   state SYNTAX-ORIGINAL @ {: text:str :}
+   state SYNTAX-CUT @ {: at:n :}
+   text at UTF8:SUBPART-END at - {: wide:n :}
+   state at s" at most 16,384 characters"
+   text str> drop at + wide >str s" shorten the query" REJECT-WRITTEN ;
 
 : NODE ( ^syntax n -- ^node )
    swap SYNTAX-NODES @ swap SEG-AT ;
@@ -685,6 +722,7 @@ STRUCTURE syntax DERIVE addr
    state SYNTAX-NAMES arena INTERNS-INIT
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !
+   state CUT-SOURCE
    arena ARENA:ALLOCATOR 0 [type] escape VEC:NEW
       state SYNTAX-ESCAPES !
    arena ARENA:ALLOCATOR [type] n SEG-NEW state SYNTAX-EXTRAS !

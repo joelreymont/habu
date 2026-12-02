@@ -155,12 +155,12 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    LEX-AT TOKEN-TEXT @ ;
 
 \ The decoded offset of the token after the closer of the bracket at
-\ offset n, else the query's length; a scan.
+\ offset n, else that of the end or of a rejected token; a scan.
 : PAST-GROUP ( ^syntax n -- n )
    {: state j:n :}
    0 j begin
       state over LEX-AT {: token :}
-      token TOKEN-KIND @ 0= if nip exit then
+      token SCAN-END? if nip exit then
       drop token TOKEN-TEXT @ BRACKET +
       state SYNTAX-POSITION @ over 0= if nip exit then
    again ;

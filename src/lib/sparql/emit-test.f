@@ -78,7 +78,6 @@ require src/lib/sparql/emit-expression.f
 
 package SPARQL
 
-16384 constant HEAVY-CHARS
 1048576 constant HEAVY-MAP
 \ Whether the run threw nothing; an E-QUERY rejection is released.
 : HEAVY-OK? ( n -- bool )
@@ -924,7 +923,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q 0 VEC:RESIZE  q k make execute  q VEC:BYTES ;
 
 : HEAVY-FITS? ( n ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
-   HEAVY-TEXT STR:LEN HEAVY-CHARS <= ;
+   HEAVY-TEXT STR:LEN MOST-CHARS <= ;
 
 : HEAVY-ACCEPTS?
    ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
@@ -1200,6 +1199,29 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    tag s" groups-nested" buf HEAVY-TAGGED many q sql
    [: s"  {" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY ;
 
+\ A query of k + 27 characters: a literal of k U+1F600, four bytes each.
+: HEAVY-WIDE ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" SELECT * WHERE { ?s ?p \"" q VEC:APPEND
+   q s\" \xF0\x9F\x98\x80" k HEAVY-REPEAT  s\" \" }" q VEC:APPEND ;
+
+\ Whether PARSE-IN rejects the query for its length.
+: HEAVY-LONG? ( str ^ARENA:arena -- bool )
+   {: query:str arena:^ :}
+   [: query arena PARSE-IN drop ;] catch {: rc:n :}
+   rc 0= if false exit then
+   rc E-QUERY <> if rc throw then
+   E-QUERY REASON:TEXT$ s" expected at most 16,384 characters"
+   STR:CONTAINS?  REASON:RELEASE ;
+
+\ The longest query of four-byte characters compiles within HEAVY-MAP;
+\ one character more is rejected for its length.
+: TEST-WIDE ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
+   MOST-CHARS 27 - {: k:n :}
+   k s" four-byte" store q sql [: HEAVY-WIDE ;] HEAVY-ACCEPTED
+   s" four-byte, one character more" T-LABEL
+   k 1+ q [: HEAVY-WIDE ;] HEAVY-TEXT [: HEAVY-LONG? ;] ARENA:WITH TTRUE ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -1224,6 +1246,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    store sql TEST-GRAPH-SUMS
    store q sql TEST-WIDE-SUMS
    store q sql TEST-BRANCH-COUNTS
+   store q sql TEST-WIDE
    s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
    s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
@@ -2624,6 +2647,83 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" drawn UTF-8 text reads back through PARSE as itself" T-LABEL
    LITERAL-RUN [: [: DRAWN-BACK? ;] ARENA:WITH ;] PROP:CHECK TTRUE ;
 
+\ A comment line of n bytes, then a query of 27 characters.
+: PADDED ( n ^VEC:vector<u8> -- str ) {: n:n q:^ :}
+   n 0 ?do s" #" q VEC:APPEND loop
+   s\" \nSELECT * WHERE { ?s ?p ?o }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A query of 18,016 bytes and 9,016 characters: 9,000 `é` in a literal.
+: ACCENTED ( ^VEC:vector<u8> -- str ) {: q:^ :}
+   s\" ASK { ?s ?p \"" q VEC:APPEND
+   9000 0 ?do s" é" q VEC:APPEND loop
+   s\" \" }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A query of 16,384 characters parses, and one of more bytes in fewer
+\ characters; one of 16,385 is rejected at the last.
+: TEST-LENGTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a query of 16,384 characters parses" T-LABEL
+   16356 al 0 [type] u8 VEC:NEW PADDED sql [: drop ;] [: drop ;]
+   SPARQL:PARSE TTRUE
+   s" a query of 16,385 characters is rejected" T-LABEL
+   16357 al 0 [type] u8 VEC:NEW PADDED sql [: drop ;] [: drop ;]
+   SPARQL:PARSE TFALSE
+   sql VEC:BYTES
+   s\" 2:27: expected at most 16,384 characters, found `}`; shorten the query\n2 | SELECT * WHERE { ?s ?p ?o }\n                              ^"
+   T$=
+   s" a query of 18,016 bytes and 9,016 characters parses" T-LABEL
+   al 0 [type] u8 VEC:NEW ACCENTED al 0 [type] u8 VEC:NEW
+   [: drop ;] [: drop ;] SPARQL:PARSE TTRUE ;
+
+\ PARSE rejects head, k copies of item and tail, leaving the text.
+: CUT-REJECTS ( n str str str str ^ALLOC:allocator -- )
+   {: k:n head:str item:str tail:str want:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   head q VEC:APPEND  k 0 ?do item q VEC:APPEND loop  tail q VEC:APPEND
+   q VEC:BYTES sql [: drop ;] [: drop ;] SPARQL:PARSE TFALSE
+   sql VEC:BYTES want T$= ;
+
+\ The rejection of a variable as a VALUES value.
+: CUT-VALUES ( -- str )
+   s\" 1:30: expected a value or }, found `?y`; write } here\n1 | SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n                                 ^" ;
+
+\ A query past 16,384 characters is rejected for its first problem: one
+\ before the 16,385th character, else its length there.
+: TEST-CUT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a parser rejection before the cut wins" T-LABEL
+   16400 s\" SELECT * WHERE { ?s <urn:p> }\n" s" #" s" "
+   s\" 1:29: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n1 | SELECT * WHERE { ?s <urn:p> }\n                                ^"
+   al CUT-REJECTS
+   s" a byte not in UTF-8 before the cut wins" T-LABEL
+   16400 s\" SELECT * WHERE { ?s ?p \"a\xFFb\" }\n" s" #" s" "
+   s\" 1:26: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | SELECT * WHERE { ?s ?p \"a\\xFFb\" }\n                             ^"
+   al CUT-REJECTS
+   s" a variable across the cut is rejected for length" T-LABEL
+   16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p ?object }"
+   s\" 2:27: expected at most 16,384 characters, found `j`; shorten the query\n2 | SELECT * WHERE { ?s ?p ?object }\n                              ^"
+   al CUT-REJECTS
+   s" a keyword across the cut is rejected for length" T-LABEL
+   16381 s" " s\" \n" s" SELECT * WHERE { ?s ?p ?o }"
+   s\" 16382:4: expected at most 16,384 characters, found `E`; shorten the query\n16382 | SELECT * WHERE { ?s ?p ?o }\n           ^"
+   al CUT-REJECTS
+   s" an escape across the cut is rejected for length" T-LABEL
+   16356 s" " s" #" s\" \nSELECT * WHERE { ?s ?p \"\\u00E9\" }"
+   s\" 2:28: expected at most 16,384 characters, found `0`; shorten the query\n2 | SELECT * WHERE { ?s ?p \"\\u00E9\" }\n                               ^"
+   al CUT-REJECTS
+   s" an IRI across the cut is rejected for length" T-LABEL
+   16357 s" " s" #" s\" \nSELECT * WHERE { ?s ?p <urn:object> }"
+   s\" 2:27: expected at most 16,384 characters, found `n`; shorten the query\n2 | SELECT * WHERE { ?s ?p <urn:object> }\n                              ^"
+   al CUT-REJECTS
+   s" a variable as a VALUES value is rejected" T-LABEL
+   0 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "
+   CUT-VALUES al CUT-REJECTS
+   s" and so with a comment across the cut after it" T-LABEL
+   16400 s\" SELECT * WHERE { VALUES ?x { ?y <urn:p> }\n" s" #" s" "
+   CUT-VALUES al CUT-REJECTS ;
+
 : TEST-PARSE-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: ran:^ :}
@@ -2800,7 +2900,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
-   [: TEST-PARSE-REJECTS ;] ARENA:WITH
+   [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
+   [: TEST-CUT ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH
    [: TEST-READS-ALL ;] ARENA:WITH [: TEST-NAMED ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH

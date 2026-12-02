@@ -108,7 +108,7 @@ private
    {: state c:str :}
    0 0 state SYNTAX-CURSOR @ begin
       state swap LEX-AT {: token :}
-      token TOKEN-KIND @ 0= if drop exit then
+      token SCAN-END? if drop exit then
       token TOKEN-TEXT @ c AFTER-STEP
    while state SYNTAX-POSITION @ repeat drop ;
 
