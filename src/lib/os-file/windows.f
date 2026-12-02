@@ -1,15 +1,16 @@
-\ os-file/windows.f - OS-FILE on Windows: the file calls over KERNEL32. Each
-\ word has its POSIX twin's effect and answers as that call does, in Linux's
-\ errno numbers: a row-named word leaves the cause in the task's FS-ABI errno
-\ cell as the rows do, a libc-named one in ERRNO. A descriptor is a HANDLE; a
-\ path is NUL-terminated WTF-8, converted to UTF-16 for each call.
+\ os-file/windows.f - OS-FILE on Windows: file and pipe calls over KERNEL32.
+\ Each word has its POSIX twin's effect and answers as that call does, in
+\ Linux's errno numbers: a row-named word leaves the cause in the task's
+\ FS-ABI errno cell as the rows do, a libc-named one in ERRNO. A descriptor
+\ is a HANDLE; a path is NUL-terminated WTF-8, converted to UTF-16 for
+\ each call.
 \ WTF-8 is UTF-8 that also spells a lone surrogate, U+D800 to U+DFFF, in the
 \ three bytes ED A0 80 to ED BF BF, so any UTF-16 name converts to bytes and
 \ back unchanged: a surrogate pair is always the four-byte character it
 \ encodes, never two three-byte surrogates.
-\ STORAGE CLASS. PROCESS-WIDE: every SCRATCH-BUFFER and CAUSE, since a
-\ Windows program runs no tasks; CALLER-OWNED: every buffer and handle a word
-\ takes or answers.
+\ STORAGE CLASS. PROCESS-WIDE: every SCRATCH-BUFFER, CAUSE, the overlapped
+\ handles' table, PIPES and POLL's slots, since a Windows program runs no
+\ tasks; CALLER-OWNED: every buffer and handle a word takes or answers.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -39,6 +40,16 @@ FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
 ;FUNCTION
 FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: CREATE-PIPE CreateNamedPipeW ( ^u8 n n n n n n n -- n )
+;FUNCTION
+FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: FILE-TYPE GetFileType ( n -- i32 ) ;FUNCTION
+FUNCTION: SET-HANDLE-INFO SetHandleInformation ( n n n -- i32 ) ;FUNCTION
+FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
+FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
+FUNCTION: CANCEL-IO CancelIoEx ( n n -- i32 ) ;FUNCTION
+FUNCTION: IO-RESULT GetOverlappedResult ( n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 
 public
 \ Linux's errno numbers (asm-generic/errno.h), in which a Windows program's
@@ -64,9 +75,12 @@ public
 39 constant ENOTEMPTY
 116 constant ESTALE
 61 constant ENODATA
+\ "Try again": a non-blocking read that would wait.
+11 constant EAGAIN
 
 private
 5 constant EIO
+32 constant EPIPE
 
 \ GetLastError's code as an errno; a code with no POSIX twin is EIO.
 : WIN>ERRNO ( n -- n )
@@ -86,6 +100,8 @@ private
       206 of ENAMETOOLONG endof
       145 of ENOTEMPTY endof   267 of ENOTDIR endof
       1921 of ELOOP endof
+      \ ERROR_BROKEN_PIPE and ERROR_NO_DATA: the pipe's other end is gone.
+      109 of EPIPE endof       232 of EPIPE endof
       EIO swap
    endcase ;
 
@@ -372,12 +388,41 @@ $80 constant OWNER-WRITE
    bad 0<> if -1 bad exit then
    flags mode OPEN-WIDE ;
 
+\ The overlapped handles PIPE made, which READ and POLL pass an OVERLAPPED,
+\ and beside each 1 while it is marked non-blocking. CLOSE drops one.
+DYNAMIC-BUFFER HELD n
+DYNAMIC-BUFFER MARKS n
+variable HELD-COUNT
+
+\ The handle's index in HELD, or -1.
+: HELD-AT ( n -- n ) {: h :}
+   HELD-COUNT @ 0 ?do i HELD @ h = if i unloop exit then loop -1 ;
+
+: HOLD ( n -- ) {: h :}
+   HELD-COUNT @ {: at :}
+   at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE
+   h at HELD !  0 at MARKS !
+   at 1+ HELD-COUNT ! ;
+
+\ Drops the handle, the last entry taking its place.
+: UNHOLD ( n -- ) HELD-AT {: at :}
+   at 0 < if exit then
+   HELD-COUNT @ 1- {: last :}
+   last HELD @ at HELD !  last MARKS @ at MARKS !
+   last HELD-COUNT ! ;
+
+: OVERLAPPED? ( n -- bool ) HELD-AT 0 >= ;
+
+: MARKED? ( n -- bool ) HELD-AT {: at :}
+   at 0 < if false exit then
+   at MARKS @ 0<> ;
+
 public
 : OPEN ( ^u8 n n -- n ) OPEN-CORE ROW ;
 : OPEN-RD ( ^u8 -- n ) 0 0 OPEN ;
 : OPEN-ERRNO ( ^u8 n n -- n ) OPEN-CORE LIBC ;
-: CLOSE ( n -- ) CLOSE-HANDLE drop ;
-: CLOSE-ERRNO ( n -- n ) CLOSE-HANDLE 0<> OUTCOME LIBC ;
+: CLOSE ( n -- ) dup UNHOLD CLOSE-HANDLE drop ;
+: CLOSE-ERRNO ( n -- n ) dup UNHOLD CLOSE-HANDLE 0<> OUTCOME LIBC ;
 
 private
 \ ReadFile and WriteFile count in a DWORD; a longer span is a short transfer.
@@ -387,9 +432,53 @@ $7FFFFFFF constant IO-MAX
 
 : MOVED ( bool -- n n ) OUTCOME dup 0= if nip GOT LE:U32@ swap then ;
 
+109 constant ERROR-BROKEN-PIPE
+997 constant ERROR-IO-PENDING
+995 constant ERROR-OPERATION-ABORTED
+
+\ ReadFile's outcome: a pipe whose writer is gone is at end of file.
+: READ-OUTCOME ( bool -- n n )
+   dup 0= FFI:ERRNO ERROR-BROKEN-PIPE = and if drop 0 0 exit then
+   MOVED ;
+
+: ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
+
+\ OVERLAPPED (minwinbase.h): 32 bytes, the event at 24; its offsets stay 0,
+\ which a pipe ignores.
+32 constant OVL-BYTES
+24 constant OVL-EVENT
+
+\ ovl zeroed with a new manual-reset event: false when Windows made none.
+: OVL-OPEN ( ^u8 -- bool ) {: ovl:^ :}
+   ovl OVL-BYTES ZERO
+   0 1 0 0 CREATE-EVENT {: ev :}
+   ev ovl OVL-EVENT + LE:U64!
+   ev 0<> ;
+
+: OVL-CLOSE ( ^u8 -- ) OVL-EVENT + LE:U64@ CLOSE-HANDLE drop ;
+
+OVL-BYTES SCRATCH-BUFFER: IO-OVL
+
+\ The read pending on IO-OVL, waited for; a marked handle's is cancelled
+\ first, so a read that would wait answers EAGAIN.
+: FINISH ( n -- n n ) {: h :}
+   h MARKED? if h IO-OVL PTR>N CANCEL-IO drop then
+   h IO-OVL PTR>N GOT 1 IO-RESULT 0<> {: ok :}
+   ok 0= FFI:ERRNO ERROR-OPERATION-ABORTED = and if -1 EAGAIN exit then
+   ok READ-OUTCOME ;
+
+: READ-OVERLAPPED ( n ^u8 n -- n n ) {: h buf:^ len :}
+   IO-OVL OVL-OPEN 0= if FAILED exit then
+   h buf len GOT IO-OVL PTR>N READ-FILE 0<>
+   FFI:ERRNO ERROR-IO-PENDING = or
+   if h FINISH else false READ-OUTCOME then
+   IO-OVL OVL-CLOSE ;
+
 public
 : READ ( n SPAN:span<u8> -- n ) SPAN:$ {: h buf:str :}
-   h buf STR:DATA buf STR:LEN IO-MAX min GOT 0 READ-FILE 0<> MOVED ROW ;
+   buf STR:DATA buf STR:LEN IO-MAX min {: data:^ len :}
+   h OVERLAPPED? if h data len READ-OVERLAPPED ROW exit then
+   h data len GOT 0 READ-FILE 0<> READ-OUTCOME ROW ;
 
 : WRITE ( n str -- n ) {: h text:str :}
    h text STR:DATA text STR:LEN IO-MAX min GOT 0 WRITE-FILE 0<> MOVED ROW ;
@@ -526,6 +615,8 @@ private
    dup ENOTEMPTY = if drop s" Directory not empty" exit then
    dup ELOOP = if drop s" Too many levels of symbolic links" exit then
    dup ENODATA = if drop s" No data available" exit then
+   dup EAGAIN = if drop s" Resource temporarily unavailable" exit then
+   dup EPIPE = if drop s" Broken pipe" exit then
    ESTALE = if s" Stale file handle" exit then
    s" " ;
 
@@ -660,8 +751,6 @@ public
 : SYNCFS ( n -- n ) drop -1 ENOSYS LIBC ;
 
 private
-: ZERO ( ^u8 n -- ) {: buf:^ len :} len 0 ?do 0 buf i + c! loop ;
-
 \ FILE_BASIC_INFO: four FILETIMEs, which 0 leaves as they are, then the
 \ attributes at 32, which 0 also leaves; FILE_ATTRIBUTE_NORMAL clears them.
 40 SCRATCH-BUFFER: BASIC
@@ -821,5 +910,239 @@ public
    out STR:DATA out STR:LEN RECORDS {: got :}
    got 0 < if -1 EINVAL ROW exit then
    got 0 ROW ;
+
+public
+\ O_NONBLOCK in the numbers OPEN reads, which it ignores; F_DUPFD_CLOEXEC,
+\ which nothing here takes, is Linux's.
+4 constant O-NONBLOCK
+1030 constant F-DUPFD-CLOEXEC
+
+\ The longest wait POLL takes: WaitForMultipleObjects counts a DWORD of ms.
+$7FFFFFFF constant MAX-POLL-MS
+
+\ The words below answer as the POSIX form's do: the result, or the errno
+\ negated.
+
+private
+: ANSWER ( n n -- n ) {: rc e :} e 0<> if e negate else rc then ;
+
+\ 0 for a handle Windows knows, else EBADF.
+: KNOWN ( n -- n ) FILE-TYPE 0= FFI:ERRNO 0<> and if EBADF else 0 then ;
+
+\ PIPE's read end: an inbound, overlapped first instance of a byte pipe that
+\ only local clients reach, with Linux's 64 KiB of buffer.
+1 constant ACCESS-INBOUND
+$40000000 constant FLAG-OVERLAPPED
+$80000 constant FIRST-INSTANCE
+8 constant REJECT-REMOTE
+65536 constant PIPE-BYTES
+5 constant ERROR-ACCESS-DENIED
+231 constant ERROR-PIPE-BUSY
+
+variable PIPES                          \ the pipe names this process made
+64 SCRATCH-BUFFER: PIPE-NAME
+
+\ \\.\pipe\habu-<pid>-<k> as UTF-16 in WIDE-A: 0 or the errno.
+: PIPE-WIDE ( n -- n ) {: k :}
+   s" \\.\pipe\habu-" PIPE-NAME 0 63 TEXT+ {: at :}
+   getpid PIPE-NAME at 63 DIGITS+ {: dash :}
+   s" -" PIPE-NAME dash 63 TEXT+ {: num :}
+   k PIPE-NAME num 63 DIGITS+ {: end :}
+   0 PIPE-NAME end + c!
+   PIPE-NAME WIDE-A >WIDE ;
+
+\ Whether CreateNamedPipeW failed for a name another instance holds.
+: NAME-TAKEN? ( -- bool )
+   FFI:ERRNO {: code :}
+   code ERROR-ACCESS-DENIED = code ERROR-PIPE-BUSY = or ;
+
+\ A new pipe's read end, its name in WIDE-A, and 0; or -1 and the errno. A
+\ name an instance outside this process holds moves on to the next.
+: NEW-PIPE ( -- n n )
+   begin
+      1 PIPES +!  PIPES @ PIPE-WIDE {: e :}
+      e 0<> if -1 e exit then
+      WIDE-A ACCESS-INBOUND FLAG-OVERLAPPED or FIRST-INSTANCE or
+      REJECT-REMOTE 1 0 PIPE-BYTES 0 0 CREATE-PIPE {: h :}
+      h INVALID-HANDLE <> if h 0 exit then
+      NAME-TAKEN? 0= if FAILED exit then
+   again ;
+
+public
+\ A pipe: read end, write end and 0. The read end is overlapped, so POLL can
+\ wait on it; the write end is synchronous. Neither is inherited.
+: PIPE ( -- n n n )
+   NEW-PIPE {: r e :}
+   e 0<> if -1 -1 e negate exit then
+   WIDE-A GENERIC-WRITE FILE-READ-ATTRIBUTES or 0 0 OPEN-EXISTING 0 0
+   CREATE-FILE {: w :}
+   w INVALID-HANDLE = if
+      FAILED nip {: why :}
+      r CLOSE-HANDLE drop
+      -1 -1 why negate exit
+   then
+   r HOLD
+   r w 0 ;
+
+private
+1 constant HANDLE-FLAG-INHERIT
+
+public
+\ Keeps the handle from a child: 0.
+: CLOEXEC! ( n -- n )
+   HANDLE-FLAG-INHERIT 0 SET-HANDLE-INFO 0<> OUTCOME ANSWER ;
+
+\ Whether the handle is marked non-blocking: 1 or 0.
+: NONBLOCK? ( n -- n ) {: h :}
+   h KNOWN {: e :}
+   e 0<> if e negate exit then
+   h MARKED? if 1 else 0 then ;
+
+\ Sets or clears the mark: 0. Only an overlapped handle can answer EAGAIN
+\ where it would wait, so any other drops the mark, as NONBLOCK? shows.
+: NONBLOCK! ( n bool -- n ) {: h on:bool :}
+   h KNOWN {: e :}
+   e 0<> if e negate exit then
+   h HELD-AT {: at :}
+   at 0 >= if on if 1 else 0 then at MARKS ! then
+   0 ;
+
+\ Windows raises no SIGPIPE: a write with no reader is always EPIPE.
+: NOSIGPIPE? ( n -- n ) drop 1 ;
+: NOSIGPIPE! ( n bool -- n ) drop drop 0 ;
+
+private
+1 constant POLLIN
+4 constant POLLOUT
+16 constant POLLHUP
+32 constant POLLNVAL
+3 constant TYPE-PIPE
+\ struct pollfd: int fd, short events, short revents.
+8 constant POLLFD-BYTES
+4 constant EVENTS-OFF
+6 constant REVENTS-OFF
+
+: POLLFD ( ^u8 n -- ^u8 ) POLLFD-BYTES * + ;
+: ROW-FD ( ^u8 n -- n ) POLLFD LE:S32@ ;
+: ROW-EVENTS ( ^u8 n -- n ) POLLFD EVENTS-OFF + LE:U16@ ;
+
+\ A pipe's revents, read without waiting: POLLHUP once it is empty and its
+\ writer gone. A write end, which cannot be peeked, is writable.
+: PIPE-REVENTS ( n n -- n ) {: h events :}
+   h 0 0 0 GOT 0 PEEK-PIPE 0<> if
+      GOT LE:U32@ 0<> if POLLIN else 0 then
+   else
+      FFI:ERRNO ERROR-BROKEN-PIPE = if POLLHUP else 0 then
+   then
+   events POLLIN and POLLHUP or and
+   events POLLOUT and or ;
+
+\ A handle's revents, read without waiting; a file or device is always
+\ ready.
+: HANDLE-REVENTS ( n n -- n ) {: h events :}
+   h FILE-TYPE {: kind :}
+   kind 0= FFI:ERRNO 0<> and if POLLNVAL exit then
+   kind TYPE-PIPE = if h events PIPE-REVENTS exit then
+   events POLLIN POLLOUT or and ;
+
+\ Row i's revents written: a negative descriptor asks nothing.
+: ROW-REVENTS ( ^u8 n -- n ) {: fds:^ i :}
+   fds i ROW-FD {: h :}
+   h 0 < if 0 else h fds i ROW-EVENTS HANDLE-REVENTS then {: got :}
+   got fds i POLLFD REVENTS-OFF + LE:U16!
+   got ;
+
+\ Every row's revents: the rows that have any.
+: ASSESS ( ^u8 n -- n ) {: fds:^ nfds :}
+   0 nfds 0 ?do fds i ROW-REVENTS 0<> if 1+ then loop ;
+
+\ The zero-byte reads POLL waits on, one a slot: each completes once its
+\ pipe has bytes or its writer is gone.
+64 constant MAX-WAIT                    \ MAXIMUM_WAIT_OBJECTS
+MAX-WAIT OVL-BYTES * SCRATCH-BUFFER: SLOT-OVLS
+MAX-WAIT 8 * SCRATCH-BUFFER: EVENTS     \ HANDLE[], each slot's event
+MAX-WAIT 8 * SCRATCH-BUFFER: PENDING    \ each slot's handle, 0 when done
+variable ARMED                          \ slots in use
+TYPED-VARIABLE SETTLED bool             \ a read ended as it began
+
+: SLOT-OVL ( n -- ^u8 ) SLOT-OVLS swap OVL-BYTES * + ;
+: SLOT ( ^u8 n -- ^u8 ) 8 * + ;
+
+\ Begins the handle's zero-byte read in the next slot: 0 or the errno.
+: ARM ( n -- n ) {: h :}
+   ARMED @ {: k :}
+   k MAX-WAIT = if EINVAL exit then
+   k SLOT-OVL {: ovl:^ :}
+   0 PENDING k SLOT LE:U64!
+   ovl OVL-OPEN 0= if FAILED nip exit then
+   ovl OVL-EVENT + LE:U64@ EVENTS k SLOT LE:U64!
+   k 1+ ARMED !
+   h GOT 0 GOT ovl PTR>N READ-FILE 0<> {: ok :}
+   ok 0= FFI:ERRNO ERROR-IO-PENDING = and
+   if h PENDING k SLOT LE:U64! else true SETTLED ! then
+   0 ;
+
+\ Row i's read, when it asks POLLIN: 0 or the errno. A handle that is not
+\ overlapped cannot be waited on: EINVAL.
+: ROW-ARM ( ^u8 n -- n ) {: fds:^ i :}
+   fds i ROW-FD {: h :}
+   h 0 < fds i ROW-EVENTS POLLIN and 0= or if 0 exit then
+   h OVERLAPPED? 0= if EINVAL exit then
+   h ARM ;
+
+: ARM-ALL ( ^u8 n -- n ) {: fds:^ nfds :}
+   nfds 0 ?do
+      fds i ROW-ARM dup 0<> if unloop exit then drop
+   loop 0 ;
+
+\ Ends slot k: a pending read is cancelled and waited for, so its OVERLAPPED
+\ is free.
+: DISARM-SLOT ( n -- ) {: k :}
+   PENDING k SLOT LE:U64@ {: h :}
+   h 0<> if
+      h k SLOT-OVL PTR>N CANCEL-IO drop
+      h k SLOT-OVL PTR>N GOT 1 IO-RESULT drop
+   then
+   k SLOT-OVL OVL-CLOSE ;
+
+: DISARM ( -- )
+   ARMED @ 0 ?do i DISARM-SLOT loop
+   0 ARMED !  false SETTLED ! ;
+
+$FFFFFFFF constant INFINITE
+1000000 constant NS-PER-MS
+
+\ The ms left before the mono-ns deadline, rounded up; INFINITE for none.
+: LEFT-MS ( n -- n ) {: deadline :}
+   deadline 0 < if INFINITE exit then
+   deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / ;
+
+\ Waits up to ms for an armed read to end: 0 or the errno.
+: WAIT-ARMED ( n -- n ) {: ms :}
+   SETTLED @ if 0 exit then
+   ARMED @ 0= if ms SLEEP 0 exit then
+   ARMED @ EVENTS PTR>N 0 ms WAIT-ANY -1 = if FAILED nip exit then
+   0 ;
+
+\ One pass of POLL: its answer and whether it is final. A pass whose wait
+\ ended with no row ready runs again until the deadline.
+: POLL-PASS ( ^u8 n n -- n bool ) {: fds:^ nfds deadline :}
+   fds nfds ASSESS {: ready :}
+   ready 0<> if ready true exit then
+   deadline LEFT-MS {: ms :}
+   ms 0= if 0 true exit then
+   fds nfds ARM-ALL {: e :}
+   e 0= if ms WAIT-ARMED else e then {: why :}
+   DISARM
+   why 0<> if why negate true exit then
+   0 false ;
+
+public
+\ poll(2) over n struct pollfd rows in its layout, waiting at most n ms, or
+\ without end for a negative n. A pipe's read end PIPE made is waited on; a
+\ file or device is always ready.
+: POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
+   ms 0 < if -1 else ms NS-PER-MS * mono-ns + then {: deadline :}
+   begin fds nfds deadline POLL-PASS 0= while drop repeat ;
 
 ;package
