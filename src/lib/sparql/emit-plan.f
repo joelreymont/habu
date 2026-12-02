@@ -22,6 +22,8 @@ require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/sparql/write.f
+require src/lib/hashmap.f
+require src/lib/le.f
 
 package SPARQL
 private
@@ -102,6 +104,10 @@ STRUCTURE clause DERIVE addr
    \ A piece per condition, its separator then the condition as its child.
    FIELD text ^rel
    FIELD conditions ^VEC:vector<condition>  \ oldest first
+   \ Condition numbers by digest in four-byte slots, linearly probed, 0
+   \ empty, at most half full; none while it has SCAN-MOST or fewer.
+   FIELD index ^u8
+   FIELD slots n  \ the index's, a power of two, else 0
    \ Columns a strict condition of it drops a NULL of, each the first len
    \ bytes of sql.
    FIELD reads ^col
@@ -429,6 +435,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    al [type] clause ALLOC:NEW {: c:^ :}
    plan NEW-SQL c CLAUSE-TEXT !
    al 0 [type] condition VEC:NEW c CLAUSE-CONDITIONS !
+   NULL-PTR c CLAUSE-INDEX ! 0 c CLAUSE-SLOTS !
    NULL-PTR c CLAUSE-READS ! NULL-PTR c CLAUSE-NEEDS ! al c CLAUSE-AL ! c ;
 
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
@@ -457,11 +464,51 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : CONDITION-OF ( ^clause n -- ^condition )
    1- swap CLAUSE-CONDITIONS @ swap VEC:AT ;
 
+\ Past this many conditions a clause's index finds one faster than a
+\ scan of them does.
+32 constant SCAN-MOST
+
+\ The first slot of the clause's index to probe for digest h.
+: FIRST-SLOT ( ^clause n -- n ) HM:HASH64 swap CLAUSE-SLOTS @ 1- and ;
+
+\ The slot after slot j of the clause's index.
+: NEXT-SLOT ( ^clause n -- n ) 1+ swap CLAUSE-SLOTS @ 1- and ;
+
+\ The condition number slot j of the clause's index holds, 0 for none.
+: INDEXED@ ( ^clause n -- n ) 4 * swap CLAUSE-INDEX @ + LE:U32@ ;
+
+\ Puts condition k of the clause in its index's first free slot from its
+\ digest's.
+: INDEX-CONDITION ( ^clause n -- )
+   {: c:^ k:n :}
+   c c k CONDITION-OF CONDITION-DIGEST @ FIRST-SLOT
+   begin c over INDEXED@ 0<> while c swap NEXT-SLOT repeat
+   4 * c CLAUSE-INDEX @ + k swap LE:U32! ;
+
+\ Indexes the clause's conditions anew, at most a quarter full.
+: REINDEX ( ^clause -- )
+   {: c:^ :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   1 begin dup k 4 * < while 2 * repeat {: size:n :}
+   c CLAUSE-AL @ {: al:^ :} al c CLAUSE-INDEX @ ALLOC:FREE
+   al size 4 * ALLOC:BYTES drop c CLAUSE-INDEX !
+   size c CLAUSE-SLOTS !
+   k 1+ 1 ?do c i INDEX-CONDITION loop ;
+
+\ Indexes condition k, the clause's newest.
+: +INDEXED ( ^clause n -- )
+   {: c:^ k:n :}
+   c CLAUSE-SLOTS @ {: size:n :}
+   size 0= if k SCAN-MOST > if c REINDEX then exit then
+   k 2 * size > if c REINDEX exit then
+   c k INDEX-CONDITION ;
+
 \ Adds the condition, whose digest is h, to the clause.
 : +LISTED ( ^plan ^clause ^rel n -- )
    {: plan c:^ a:^ h:n :}
    c CLAUSE-CONDITIONS @ {: v:^ :}
    v VEC:PUSH {: e:^ :} a e CONDITION-SQL ! h e CONDITION-DIGEST !
+   c v VEC:COUNT +INDEXED
    c CLAUSE-TEXT @ {: t:^ :} t s"  AND " +SEP t a +REL ;
 
 \ Whether condition k of the clause has digest h and writes the rel's
@@ -472,10 +519,20 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    e CONDITION-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ e CONDITION-SQL @ a REL= ;
 
+\ Whether a condition the clause's index holds has digest h and writes
+\ the rel's text.
+: FINDS? ( ^plan ^clause ^rel n -- bool )
+   {: plan c:^ a:^ h:n :}
+   c h FIRST-SLOT begin c over INDEXED@ dup 0<> while
+      {: k:n :} plan c k a h CONDITION= if drop true exit then
+      c swap NEXT-SLOT
+   repeat drop drop false ;
+
 \ Whether a condition of the clause has digest h and writes the rel's
 \ text.
 : WRITES? ( ^plan ^clause ^rel n -- bool )
    {: plan c:^ a:^ h:n :}
+   c CLAUSE-SLOTS @ 0<> if plan c a h FINDS? exit then
    c CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
       plan c i a h CONDITION= if true unloop exit then
    loop false ;
