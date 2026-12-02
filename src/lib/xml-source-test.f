@@ -11,6 +11,9 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/test/counting-allocator.f
+require src/lib/property.f
+require src/lib/fmt.f
+require src/lib/utf8-scalar.f
 
 package XML-SOURCE-TEST
 
@@ -21,12 +24,6 @@ create BOMLESS 256 allot
 create BOM-INPUT 256 allot
 TYPED-VARIABLE ASCII-OWNER XML:source-owner
 TYPED-VARIABLE RD XML:cursor
-1024 constant MARKED-CAP
-create MARKED MARKED-CAP allot
-create MARKED-AT MARKED-CAP cells allot
-variable MARKED-LEX
-variable MARKED-WIRE
-variable PROBE
 100000 constant CHILDREN
 variable WIDE-BAD
 
@@ -451,28 +448,14 @@ variable WIDE-BAD
    XML-KIND:END NEXT= XML-KIND:EOF NEXT=
    XML:CLOSE XML:SOURCE-CLOSE ;
 
-: MID-RANGE ( XML:source -- XML:source )
-   4 >OFF 0 >LEN XML:SOURCE-RANGE 2drop ;
-
-: END-MID-RANGE ( XML:source -- XML:source )
-   3 >OFF 1 >LEN XML:SOURCE-RANGE 2drop ;
-
 : NEGATIVE-RANGE ( XML:source -- XML:source )
    -1 >OFF 0 >LEN XML:SOURCE-RANGE 2drop ;
 
 : HUGE-RANGE ( XML:source -- XML:source )
    $7FFFFFFFFFFFFFFF >OFF 1 >LEN XML:SOURCE-RANGE 2drop ;
 
-: BOUNDARIES-AND-RECOVERY ( -- )
+: RANGE-RECOVERY ( -- )
    s\" \xFF\xFE<\za\z>\z\x3D\xD8\z\xDE<\z/\za\z>\z" OPEN
-   0 >OFF 0 >LEN XML:SOURCE-RANGE
-   LEN>N 0 T= OFF>N 2 T=
-   3 >OFF 4 >LEN XML:SOURCE-RANGE
-   LEN>N 4 T= OFF>N 8 T=
-   11 >OFF 0 >LEN XML:SOURCE-RANGE
-   LEN>N 0 T= OFF>N 20 T=
-   ['] MID-RANGE catch XML:E-BOUNDARY T=
-   ['] END-MID-RANGE catch XML:E-BOUNDARY T=
    ['] NEGATIVE-RANGE catch XML:E-RANGE T=
    ['] HUGE-RANGE catch XML:E-RANGE T=
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
@@ -486,24 +469,8 @@ variable WIDE-BAD
 
 : UTF8-RANGES ( -- )
    s\" \xEF\xBB\xBF<a>é😀</a>" OPEN
-   0 >OFF 0 >LEN XML:SOURCE-RANGE
-   LEN>N 0 T= OFF>N 3 T=
-   3 >OFF 6 >LEN XML:SOURCE-RANGE
-   LEN>N 6 T= OFF>N 6 T=
-   5 >OFF 4 >LEN XML:SOURCE-RANGE
-   LEN>N 4 T= OFF>N 8 T=
-   13 >OFF 0 >LEN XML:SOURCE-RANGE
-   LEN>N 0 T= OFF>N 16 T=
-   ['] MID-RANGE catch XML:E-BOUNDARY T=
-   ['] END-MID-RANGE catch XML:E-BOUNDARY T=
    ['] NEGATIVE-RANGE catch XML:E-RANGE T=
    ['] HUGE-RANGE catch XML:E-RANGE T=
-   XML:SOURCE-CLOSE
-   s" <a>é😀</a>" OPEN
-   3 >OFF 6 >LEN XML:SOURCE-RANGE
-   LEN>N 6 T= OFF>N 3 T=
-   13 >OFF 0 >LEN XML:SOURCE-RANGE
-   LEN>N 0 T= OFF>N 13 T=
    XML:SOURCE-CLOSE ;
 
 : APPENDS-KEEP ( -- )
@@ -561,13 +528,33 @@ variable WIDE-BAD
    repeat
    0 ALLOC-TEST:REJECTED ! ;
 
-\ MARKED holds a UTF-16 text built scalar by scalar; MARKED-AT holds, per
-\ lexical offset, the original offset that scalar was written at, or -1 inside
-\ one.
-: MARK-UNIT ( n bool -- )
-   {: unit:n little:bool :}
+\ The range property: a document of drawn scalars, as UTF-16LE, UTF-16BE or
+\ UTF-8 with or without a byte order mark, and ranges at drawn lexical offsets,
+\ up to two past the end. MARKED holds the document; MARKED-AT holds, per
+\ lexical offset, the original offset its scalar was written at, or -1 inside
+\ one. SOURCE-RANGE, then OWNER-RANGE on the owned source, answers those
+\ offsets, E-BOUNDARY when an end is -1, and E-RANGE past the end.
+500 constant PROPERTY-CASES
+TYPED-VARIABLE PROPERTY-RUN PROP:config
+1000 constant SCALARS-MOST
+\ Room for SCALARS-MOST astral scalars, a BOM and the end offset.
+4096 constant MARKED-CAP
+create MARKED MARKED-CAP allot
+create MARKED-AT MARKED-CAP cells allot
+variable MARKED-LEX
+variable MARKED-WIRE
+\ 0 UTF-16LE, 1 UTF-16BE, 2 UTF-8 with a BOM, 3 UTF-8 without one.
+variable FORM
+variable GOT-OFF
+variable GOT-LEN
+variable MISSED
+
+: WIDE? ( -- bool ) FORM @ 2 < ;
+
+: MARK-UNIT ( n -- )
+   {: unit:n :}
    MARKED-WIRE @ {: at:n :}
-   little if
+   FORM @ 0= if
       unit $FF and MARKED at + c!
       unit 8 rshift MARKED at 1+ + c!
    else
@@ -576,71 +563,141 @@ variable WIDE-BAD
    then
    at 2 + MARKED-WIRE ! ;
 
+: MARK-WIDE ( n -- )
+   {: scalar:n :}
+   scalar $10000 < if scalar MARK-UNIT exit then
+   scalar $10000 - {: pair:n :}
+   pair 10 rshift $D800 + MARK-UNIT
+   pair $3FF and $DC00 + MARK-UNIT ;
 
-\ Append scalar, width bytes of lexical UTF-8, as one unit or a surrogate pair.
-: MARK-SCALAR ( n n bool -- )
-   {: scalar:n width:n little:bool :}
+: MARK-UTF8 ( n -- )
+   {: scalar:n :}
+   MARKED-WIRE @ {: at:n :}
+   scalar MARKED at + UTF8:SCALAR! drop
+   at scalar UTF8:SCALAR-WIDTH + MARKED-WIRE ! ;
+
+: MARK-BOM ( -- )
+   FORM @ 3 = if exit then
+   WIDE? if $FEFF MARK-UNIT else $FEFF MARK-UTF8 then ;
+
+: MARK-SCALAR ( n -- )
+   {: scalar:n :}
+   scalar UTF8:SCALAR-WIDTH {: width:n :}
    MARKED-LEX @ {: lex:n :}
    MARKED-WIRE @ MARKED-AT lex cells + !
    width 1 ?do -1 MARKED-AT lex i + cells + ! loop
    lex width + MARKED-LEX !
-   scalar $10000 < if scalar little MARK-UNIT exit then
-   scalar $10000 - {: pair:n :}
-   pair 10 rshift $D800 + little MARK-UNIT
-   pair $3FF and $DC00 + little MARK-UNIT ;
+   WIDE? if scalar MARK-WIDE else scalar MARK-UTF8 then ;
 
+\ A scalar XML 1.0 allows, of class + 1 UTF-8 bytes.
+: DRAW-SCALAR ( n -- n )
+   {: class:n :}
+   class 0= if 26 PROP:RND% $61 + exit then
+   class 1 = if $780 PROP:RND% $80 + exit then
+   class 2 = if
+      $EFFE PROP:RND% $800 + dup $D800 >= if $800 + then exit
+   then
+   $100000 PROP:RND% $10000 + ;
 
-: MARK-ASCII ( str bool -- )
-   {: text:str little:bool :}
-   text STR:LEN 0 ?do text STR:DATA i + c@ 1 little MARK-SCALAR loop ;
+: FORM$ ( -- str )
+   FORM @ 0= if s" UTF-16LE:" exit then
+   FORM @ 1 = if s" UTF-16BE:" exit then
+   FORM @ 2 = if s" UTF-8 with a BOM:" exit then
+   s" UTF-8:" ;
 
+: NOTE-SCALAR ( n -- )
+   {: scalar:n :}
+   s"  U+" PROP:NOTE
+   scalar $10000 < if 4 else scalar $100000 < if 5 else 6 then then
+   {: digits:n :}
+   scalar digits FMT:HEX-WIDTH$ PROP:NOTE ;
 
-\ <a>, 64 turns of 😀éx中x, </a>: 711 lexical bytes. A turn is 11 bytes, so
-\ each scalar of each width starts at every residue modulo any power of two up
-\ to 64, and the multibyte ones straddle every such boundary.
-: MARKED-BUILD ( bool -- str )
-   {: little:bool :}
+\ A scalar is two draws, a kind and a value; kind 0 ends the document, so
+\ deleting any two adjacent draws of the list drops one scalar. The low kinds
+\ are the wide scalars: lowering widens, so reduction reaches fewer scalars.
+: DRAW-DOC ( -- str )
+   4 PROP:RND% FORM !
    0 MARKED-LEX ! 0 MARKED-WIRE !
-   $FEFF little MARK-UNIT
-   s" <a>" little MARK-ASCII
-   64 0 ?do
-      $1F600 4 little MARK-SCALAR
-      $E9 2 little MARK-SCALAR
-      $78 1 little MARK-SCALAR
-      $4E2D 3 little MARK-SCALAR
-      $78 1 little MARK-SCALAR
-   loop
-   s" </a>" little MARK-ASCII
+   MARK-BOM FORM$ PROP:NOTE
+   0
+   begin
+      dup SCALARS-MOST < if 129 PROP:RND% else 0 then
+      dup 0<>
+   while
+      1- 4 mod 3 swap - DRAW-SCALAR dup NOTE-SCALAR MARK-SCALAR 1+
+   repeat
+   2drop s" ; " PROP:NOTE
    MARKED-WIRE @ MARKED-AT MARKED-LEX @ cells + !
    MARKED MARKED-WIRE @ >str ;
 
-: PROBE-RANGE ( XML:source -- XML:source )
-   PROBE @ >OFF 0 >LEN XML:SOURCE-RANGE 2drop ;
+\ A start drawn back from two past the end: reduction moves it to the end,
+\ which stays a boundary when a scalar widens.
+: DRAW-RANGE ( -- n n )
+   MARKED-LEX @ 2 + {: last:n :}
+   last last 1+ PROP:RND% - {: start:n :}
+   start last start - 1+ PROP:RND% ;
 
+\ The model's answer for a range: original offset, length and throw code.
+: WANT ( n n -- n n n )
+   {: start:n count:n :}
+   MARKED-LEX @ {: size:n :}
+   start size > count size start - > or if 0 0 XML:E-RANGE exit then
+   MARKED-AT start cells + @ {: from:n :}
+   MARKED-AT start count + cells + @ {: to:n :}
+   from 0< to 0< or if 0 0 XML:E-BOUNDARY exit then
+   from to from - 0 ;
 
-: MARKED-RANGES ( bool -- )
-   {: little:bool :}
-   little MARKED-BUILD {: original:str :}
-   original OPEN
-   XML:SOURCE-LEXICAL$ STR:LEN MARKED-LEX @ T=
-   READER DRAIN XML:CLOSE
-   0
-   MARKED-LEX @ 1+ 0 ?do
-      {: prev:n :}
-      MARKED-AT i cells + @ {: want:n :}
-      want -1 = if
-         i PROBE ! ['] PROBE-RANGE catch XML:E-BOUNDARY T=
-         prev
-      else
-         MARKED-AT prev cells + @ {: from:n :}
-         i >OFF 0 >LEN XML:SOURCE-RANGE LEN>N 0 T= OFF>N want T=
-         prev >OFF i prev - >LEN XML:SOURCE-RANGE
-         LEN>N want from - T= OFF>N from T=
-         i
-      then
-   loop
-   drop
-   XML:SOURCE-CLOSE ;
+: NOTE-ANSWER ( n n n -- )
+   {: off:n len:n code:n :}
+   off FMT:INT$ PROP:NOTE s" +" PROP:NOTE len FMT:INT$ PROP:NOTE
+   s"  code " PROP:NOTE code FMT:INT$ PROP:NOTE ;
+
+\ Counts and notes a range whose answer, GOT-OFF and GOT-LEN after code,
+\ differs from the model's.
+: RANGE-CHECK ( n n n -- )
+   {: start:n count:n code:n :}
+   start count WANT {: off:n len:n want:n :}
+   code want = want 0= if
+      GOT-OFF @ off = and GOT-LEN @ len = and
+   then
+   if exit then
+   1 MISSED +!
+   s" range " PROP:NOTE start FMT:INT$ PROP:NOTE
+   s" +" PROP:NOTE count FMT:INT$ PROP:NOTE
+   s"  wants " PROP:NOTE off len want NOTE-ANSWER
+   s" , got " PROP:NOTE GOT-OFF @ GOT-LEN @ code NOTE-ANSWER
+   s" ; " PROP:NOTE ;
+
+: SOURCE-CASE ( XML:source -- XML:source )
+   DRAW-RANGE {: start:n count:n :}
+   0 GOT-OFF ! 0 GOT-LEN !
+   [: start >OFF count >LEN XML:SOURCE-RANGE
+      LEN>N GOT-LEN ! OFF>N GOT-OFF ! ;] catch
+   start count rot RANGE-CHECK ;
+
+: OWNER-CASE ( XML:source-owner -- )
+   {: owner :}
+   DRAW-RANGE {: start:n count:n :}
+   0 GOT-OFF ! 0 GOT-LEN !
+   [: owner start >OFF count >LEN XML:OWNER-RANGE
+      LEN>N GOT-LEN ! OFF>N GOT-OFF ! ;] catch
+   start count rot RANGE-CHECK ;
+
+: RANGES-OK? ( -- bool )
+   0 MISSED !
+   DRAW-DOC OPEN
+   begin 6 PROP:RND% 0<> while SOURCE-CASE repeat
+   XML:SOURCE-OWN {: owner :}
+   begin 6 PROP:RND% 0<> while owner OWNER-CASE repeat
+   owner XML:OWNER-CLOSE
+   MISSED @ 0= ;
+
+: RANGES ( -- )
+   PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
+   PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
+   s" source ranges" T-LABEL
+   PROPERTY-RUN [: RANGES-OK? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR ;
 
 
 : WIDE-PUT ( ^VEC:vector<u8> str -- )
@@ -788,10 +845,9 @@ false BOMLESS-EDIT
 true COMPOSED-EDIT
 false COMPOSED-EDIT
 EDIT-LE
-BOUNDARIES-AND-RECOVERY
+RANGE-RECOVERY
 UTF8-RANGES
-true MARKED-RANGES
-false MARKED-RANGES
+RANGES
 WIDE-OWNER-RANGES
 APPENDS-KEEP
 ESCAPE-OWN
