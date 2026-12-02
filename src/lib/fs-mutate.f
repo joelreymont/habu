@@ -1174,12 +1174,17 @@ private
    then then ;
 
 \ Under the lock. Newest first, so a parent registered before its child goes
-\ after it.
+\ after it. Every slot is tried; the first removal that threw is thrown again
+\ after the last, with its FS:ERRNO, which a later removal's syscalls replace.
 : CLEANUP-REMOVE-ALL ( -- )
-   CLEANUP-N @ begin dup 0 > while
-      1 - dup CLEANUP-REMOVE
+   0 0 CLEANUP-N @ begin dup 0 > while
+      1 - {: first:n cause:n idx:n :}
+      idx [: CLEANUP-REMOVE ;] catch ERRNO {: code:n now:n :}
+      first 0=  code 0<>  and if code now else first cause then idx
    repeat drop
-   0 CLEANUP-N ! ;
+   0 CLEANUP-N !
+   {: first:n cause:n :}
+   first 0<> if first cause CAUSE-FAIL then ;
 
 public
 \ THE RUN HOLDS THE LOCK FROM ITS FIRST SLOT TO ITS LAST. A slot's path is read

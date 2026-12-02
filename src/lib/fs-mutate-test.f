@@ -2053,6 +2053,45 @@ public
 
 ;package
 
+\ A file and then a directory holding a file nothing registered: the run's
+\ rmdir of the directory, its newest slot, fails, and the file must still go.
+package FMT-STUCK
+private
+
+create P-FILE PATH-CAP allot  variable P-FILE-U
+create P-DIR PATH-CAP allot  variable P-DIR-U
+create P-HELD PATH-CAP allot  variable P-HELD-U
+
+: FILE$ ( -- str ) P-FILE P-FILE-U @ >str ;
+: DIR$ ( -- str ) P-DIR P-DIR-U @ >str ;
+: HELD$ ( -- str ) P-HELD P-HELD-U @ >str ;
+
+: PATHS! ( -- )
+   FMT-ROOT$ s" stuck-file" P-FILE FS:JOIN-PATH P-FILE-U !
+   FMT-ROOT$ s" stuck" P-DIR FS:JOIN-PATH P-DIR-U !
+   DIR$ s" held" P-HELD FS:JOIN-PATH P-HELD-U ! ;
+
+public
+
+: RUN ( -- )
+   PATHS!
+   DIR$ FS:MAKE-DIRS
+   FILE$ s" stuck" FS:WRITE-ALL
+   HELD$ s" stuck" FS:WRITE-ALL
+   FILE$ FS:CLEANUP+
+   DIR$ FS:CLEANUP-DIR+
+   [: FS:CLEANUP-RUN ;] catch FS:ERRNO {: code:n cause:n :}
+   s" a run whose directory holds an unregistered file is E-FS-IO, ENOTEMPTY" T-LABEL
+   code E-FS-IO T=
+   cause FS:ENOTEMPTY T=
+   s" ... and still removes the file registered before the directory" T-LABEL
+   FILE$ FS:EXISTS? TFALSE
+   s" ... and leaves nothing registered for a second run" T-LABEL
+   [: FS:CLEANUP-RUN ;] catch 0 T=
+   FMT-ROOT$ FS:REMOVE-TREE ;
+
+;package
+
 \ The worker registers once the run removes the marker, its newest slot. Without
 \ FS:CLEANUP-RUN's hold, a run over FILES entries reads freed rows: SIGSEGV.
 package FMT-RACE
@@ -2249,6 +2288,7 @@ public
    FMT-TASKS:RUN
    FMT-TEST-CLEANUP
    FMT-RACE:RUN
+   FMT-STUCK:RUN
    T-REPORT
    s" fs-mutate-test: ok" type cr ;
 
