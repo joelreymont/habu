@@ -177,9 +177,6 @@ private
    HB-TARGET-LINUX-X86-64? if RTARGET-NATIVE--PROFILE--ID:LINUX-X64 exit then
    s" rtarget: the engine was built for no host it knows" EXIT-STATUS:INTERNAL die ;
 
-: HOST-PROFILE ( -- native-profile-id )
-   DETECT-NATIVE-PROFILE ;
-
 : NATIVE-PROFILE ( native-profile-id -- profile-id )
    MATCH native-profile-id
       darwin-arm64 OF RTARGET-PROFILE--ID:AARCH64-APPLE-DARWIN ENDOF
@@ -187,9 +184,10 @@ private
       linux-x64 OF RTARGET-PROFILE--ID:X86-64-UNKNOWN-LINUX-GNU ENDOF
    ;MATCH ;
 
-public
+: FEATURES@ ( resolved-target -- CTARGET:features )
+   RTARGET-RESOLVED--TARGET:UNMAKE nip ;
 
-: KNOWN? ( str -- bool ) PROFILE nip ;
+public
 
 \ True for a platform name, one per target; false for a triple.
 : PLATFORM? ( str -- bool ) PLATFORM nip ;
@@ -201,9 +199,6 @@ public
 
 : PROFILE@ ( resolved-target -- profile-id )
    RTARGET-RESOLVED--TARGET:UNMAKE drop ;
-
-: FEATURES@ ( resolved-target -- CTARGET:features )
-   RTARGET-RESOLVED--TARGET:UNMAKE nip ;
 
 : ARCH@ ( resolved-target -- CTARGET:arch )
    PROFILE@ PROFILE-ARCH ;
@@ -221,7 +216,7 @@ public
    x FEATURES@ y FEATURES@ CTARGET-FEATURES:EQ and ;
 
 : HOST-TARGET ( -- resolved-target )
-   HOST-PROFILE NATIVE-PROFILE dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
+   DETECT-NATIVE-PROFILE NATIVE-PROFILE dup DEFAULT-FEATURES RTARGET-RESOLVED--TARGET:MAKE ;
 
 : CORE ( resolved-target -- core-result )
    {: target:resolved-target :}
