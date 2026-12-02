@@ -25,7 +25,7 @@
 \ plain literal of its text. The columns of shapes of type text share one
 \ collation, and it is deterministic. Different shapes hold disjoint terms
 \ unless one is within the other, directly or through parts; parts of one parent
-\ are disjoint. Optionally `keys`, an object naming each key set's t, a
+\ are disjoint. Optionally `keys`, an object naming each key set t, a
 \ SQL array type whose elements `,` delimits (every built-in type but box).
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
@@ -602,15 +602,18 @@ STRUCTURE reading DERIVE addr
       sets i VEC:AT KEY-SET-NAME @ name STR:= if i unloop exit then
    loop -1 ;
 
+: LISTED-REJECT ( JSON:reader -- )
+   s" the name of a key set in `keys`"
+   s" declare the key set in `keys` or name a declared one"
+   JSON:READ-REJECT ;
+
 \ The index of the key set the current string names.
 : SET-AT ( JSON:reader ^reading -- JSON:reader n ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-STR = if
       rd SCRATCH$ {: name:str :}
       rd READING-SETS @ name SET-INDEX dup 0< 0= if exit then drop
    then
-   s" the name of a key set in `keys`"
-   s" declare the key set in `keys` or name a declared one"
-   JSON:READ-REJECT ;
+   LISTED-REJECT ;
 
 \ The place of the member named name among a set's members, sorted by
 \ name, their count when it lists none.
@@ -1779,8 +1782,6 @@ STRUCTURE reading DERIVE addr
 
 public
 
-\ The store the description describes, in arena; it borrows spans of the
-\ text.
 : READ-STORE ( str ^ARENA:arena -- ^store )
    {: text:str arena :}
    [: >r text arena r> READ-WITH ;] ARENA:WITH ;
@@ -1795,11 +1796,6 @@ private
    {: lists:^ :}
    n 0 ?do NULL-PTR lists i VEC:AT ! loop
    lists ;
-
-: LISTED-REJECT ( JSON:reader -- )
-   s" the name of a key set in `keys`"
-   s" declare the key set in `keys` or name a declared one"
-   JSON:READ-REJECT ;
 
 \ Reads the members of the set the current key names into its place.
 : READ-LISTED
@@ -1827,7 +1823,7 @@ private
    [: c text JSON:READ-INIT rd lists READ-LISTS ;]
    [: c JSON:READ-DISPOSE ;] finally ;
 
-\ A set the text leaves out lists none: one empty vector stands for each.
+\ One empty vector stands for each set the text leaves out.
 : FILL-UNLISTED ( ^reading ^VEC:vector<^VEC:vector<member>> -- )
    {: rd:^ lists:^ :}
    rd READING-ARENA @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: none:^ :}

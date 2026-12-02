@@ -1,8 +1,10 @@
-\ SPARQL:READ-STORE reads the description of a host's store
-\ (src/lib/sparql/store.f) into a SPARQL:store in the arena it is given,
-\ which holds the store until the host releases it; its scratch lies in an
-\ arena of its own, released before it returns. The store borrows spans of
-\ the description, which outlives it, and serves any number of compiles.
+\ SPARQL:READ-STORE reads the description of a host's store into a
+\ SPARQL:store in the arena it is given, which holds the store until the
+\ host releases it; its scratch lies in an arena of its own, released
+\ before it returns. Both are src/lib/sparql/store.f's, which states the
+\ description's format and which a host calling READ-STORE or naming
+\ SPARQL:store requires. The store borrows spans of the description,
+\ which outlives it, and serves any number of compiles.
 \ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles the
 \ parsed query to one PostgreSQL statement on a store. PARSE takes the
 \ query text, a vector and two quotations. True: the first quotation is

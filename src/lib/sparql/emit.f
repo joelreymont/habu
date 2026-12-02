@@ -348,7 +348,6 @@ private
 
 \ Appends the query's statement, counted first so the arena holds no copy; the
 \ quotation gets each parameter's type and its text, valid until it returns.
-\ members holds each key set's members, by its index in the store's.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    [ str n -- ] -- )
    {: state store:^ members:^ sql:^ params :}

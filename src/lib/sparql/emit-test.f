@@ -45,6 +45,8 @@
 \ nothing.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
+\ A store read once compiles with each of several keys texts in turn as a
+\ store read anew with that text does.
 \ SPARQL:READS-ALL? holds of a variable verb, a negated set, and a `*` or
 \ `?` path other than a whole verb with a constant end, also where one
 \ object of several is not; of a query where it fails, COMPILE appends the
@@ -1362,6 +1364,34 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
    qn paired keys al PAIR-KEYED-SQL qn store keys al PAIR-KEYED-SQL T$= ;
 
+\ The statement the query compiles to on sc's store with the keys text,
+\ in an arena of its own.
+: ONCE-SQL ( str ^scoped str ^ALLOC:allocator -- str )
+   {: q:str sc:^ keys:str al:^ :}
+   keys sc SCOPED-KEYS !
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   q sc sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
+
+: TEST-READ-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   store keys arena SCOPED-READ {: sc:^ :}
+   s" SELECT ?m WHERE { ?m <sized:weight> 100 }" {: q:str :}
+   q store keys al PAIR-KEYED-SQL {: keyed:str :}
+   s" a store read once compiles with keys text as one read anew" T-LABEL
+   q sc keys al ONCE-SQL keyed T$=
+   s" and then with other keys text" T-LABEL
+   q sc s" {}" al ONCE-SQL {: none:str :}
+   none q store s" {}" al PAIR-KEYED-SQL T$=
+   none keyed T$<>
+   s" and then with the first keys text again" T-LABEL
+   q sc keys al ONCE-SQL keyed T$= ;
+
 \ A store whose sources keyed on their predicate or object have `unscoped`.
 : IN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
@@ -2295,6 +2325,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
+   [: TEST-READ-ONCE ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
