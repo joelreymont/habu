@@ -1,7 +1,8 @@
 \ utf8-scalar-test.f - UTF8:NEXT at every cursor and UTF8:VALID? against a
 \ model of Unicode Table 3-7 over bytes drawn by class, and direct tests of
 \ calls in turn, cursor bounds, the boundary cut UTF8:FIT, the cut-character
-\ check UTF8:CUT? and the writer UTF8:APPEND-SCALAR.
+\ check UTF8:CUT?, the predicate UTF8:SCALAR? and the writer
+\ UTF8:APPEND-SCALAR.
 
 require src/lib/heap.f
 require src/lib/test/assert.f
@@ -293,6 +294,17 @@ create CLASSES
    [: CASE-BUF 1+ -1 >str -1 UTF8:CUT? drop ;] E-STR-BOUNDS TTHROWSQ
    [: CASE-BUF 1+ 1 >str 2 UTF8:CUT? drop ;] E-STR-BOUNDS TTHROWSQ ;
 
+\ Each end of the scalar range and of the surrogates, from either side.
+: SCALAR-CHECKS ( -- )
+   0 UTF8:SCALAR? TTRUE
+   $D7FF UTF8:SCALAR? TTRUE
+   $E000 UTF8:SCALAR? TTRUE
+   $10FFFF UTF8:SCALAR? TTRUE
+   -1 UTF8:SCALAR? TFALSE
+   $D800 UTF8:SCALAR? TFALSE
+   $DFFF UTF8:SCALAR? TFALSE
+   $110000 UTF8:SCALAR? TFALSE ;
+
 \ The bytes one scalar appends to an empty vector.
 : SCALAR= ( n str -- )
    {: scalar:n want:str :}
@@ -316,7 +328,7 @@ public
 : RUN ( -- )
    T-RESET
    NESTED-CALL INTERLEAVED-STATES CURSOR-BOUNDS DECODE-PROPERTY
-   FIT-CUTS CUT-CHECKS APPEND-SCALARS ;
+   FIT-CUTS CUT-CHECKS SCALAR-CHECKS APPEND-SCALARS ;
 
 ;package
 

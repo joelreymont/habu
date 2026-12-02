@@ -6,9 +6,10 @@
 \ SUBPART-END answers the end of the longest prefix of a well-formed sequence at
 \ a cursor (Unicode 3.9, Table 3-7), at least the cursor's byte. CUT? is true
 \ when the bytes from a cursor to the end, at least one, are a proper prefix of
-\ a well-formed sequence. SCALAR-WIDTH answers a scalar's UTF-8 byte count,
-\ SCALAR! writes that UTF-8 at an address and APPEND-SCALAR appends it to a
-\ vector.
+\ a well-formed sequence. SCALAR? is true when a number is a Unicode scalar
+\ value, 0 to U+10FFFF and no surrogate. SCALAR-WIDTH answers a scalar's UTF-8
+\ byte count, SCALAR! writes that UTF-8 at an address and APPEND-SCALAR appends
+\ it to a vector.
 \ Negative lengths, caps and cursors are E-STR-BOUNDS. STORAGE CLASS. CALLER-OWNED.
 
 require src/lib/error.f
@@ -219,6 +220,11 @@ $8F constant F4-SECOND-MOST
    FOUR-LEAD-FIRST ;
 
 public
+
+\ True when n is a Unicode scalar value: 0 to U+10FFFF and no surrogate
+\ (U+D800 to U+DFFF).
+: SCALAR? ( n -- bool )
+   0 CANONICAL-SCALAR? ;
 
 \ The caller passes a scalar (0 to U+10FFFF, no surrogate) and, to SCALAR!,
 \ room for its bytes; nothing checks either.
