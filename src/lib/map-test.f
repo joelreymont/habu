@@ -466,17 +466,10 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    {: k:n :}
    MT-POOL k MT-OFF@ + k MT-LEN@ >str ;
 
-: MT-SAME? ( str str -- bool )
-   {: a:str b:str :}
-   a STR:LEN b STR:LEN <> if false exit then
-   true a STR:LEN 0 ?do
-      a STR:DATA i + c@ b STR:DATA i + c@ = and
-   loop ;
-
 \ The list's index of a key of these bytes, or -1.
 : MT-FIND ( str -- n )
    {: s:str :}
-   -1 MT-KEYS @ 0 ?do i MT-KEY$ s MT-SAME? if drop i then loop ;
+   -1 MT-KEYS @ 0 ?do i MT-KEY$ s STR:= if drop i then loop ;
 
 : MT-DRAW-BYTES ( -- str )
    MT-POOL MT-POOL-LEN @ + {: at:^ :}
