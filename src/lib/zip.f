@@ -2,8 +2,9 @@
 \ deflated member. Every word checks that the archive
 \ is live (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a
 \ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
-\ a caller's length too; a host fault ZIP sees keeps the host's code
-\ (FS:MKTEMP's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
+\ a caller's length too; E-LOCKED (encrypted) and E-METHOD (neither stored nor
+\ deflated) reject a member, not the archive. A host fault ZIP sees keeps the
+\ host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
 \ row. A handle owns its buffers, entries and inputs and has one task owner; an
 \ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
@@ -197,11 +198,11 @@ create CP437-HIGH
 : MEMBER-KIND ( ^n ^n -- n ) {: owner:^ member:^ :}
    member REPLACED? if 0 exit then
    owner member CENTRAL-PTR {: central:^ :}
-   central 8 + U16@ 1 and 0<> if E-READ throw then
+   central 8 + U16@ 1 and 0<> if E-LOCKED throw then
    central $A + U16@ {: method:n :}
    method 0= if 2 exit then
    method 8 = if 3 exit then
-   E-READ throw ;
+   E-METHOD throw ;
 
 : STREAM-OPEN ( ^n -- ^n ) {: node:^ :}
    ZLIB:INFLATE-RAW-OPEN node INPUT-STREAM ! node ;
@@ -411,8 +412,8 @@ public
 \ directory, so later changes to the input path change nothing. No end record
 \ is ZIP:E-OPEN; a snapshot that cannot be made keeps the host's code; either
 \ releases what it made, and there is no in-memory fallback. Members are read
-\ from the snapshot; an encrypted member, or one neither stored nor deflated,
-\ is ZIP:E-READ when read.
+\ from the snapshot; an encrypted member is ZIP:E-LOCKED and one neither
+\ stored nor deflated ZIP:E-METHOD when read.
 : OPEN ( str -- archive ) READONLY-FLAG OPEN-CHECKED ;
 : EDIT ( str -- archive ) 0 OPEN-CHECKED ;
 : OPEN-FILE ( str -- archive ) OPEN ;

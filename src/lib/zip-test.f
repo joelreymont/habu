@@ -7,6 +7,7 @@ require src/lib/zip-framing-fixture.f
 require src/lib/zip-count-fixture.f
 require src/lib/zip-boundary-fixture.f
 require src/lib/zip-name-fixture.f
+require src/lib/zip-kind-fixture.f
 require src/lib/test/assert.f
 require src/lib/zip-types.f
 require src/lib/fs.f
@@ -245,6 +246,19 @@ TASK:SEMAPHORE ZIP-START
    made 0 s" dir/a.txt" NAME=
    made 1 S\" x\\y.txt" NAME=
    made ZIP:CLOSE BAD-PATH-NAME ;
+
+: KIND-OPEN ( ZIP:archive -- ZIP:archive )
+   dup dup 0 ENTRY ZIP:OPEN-ENTRY drop ;
+
+: KIND-CASE ( str n -- ) {: src:str want:n :}
+   INPUT$ src FS:WRITE-ALL INPUT$ ZIP:OPEN {: archive:ZIP:archive :}
+   archive [: KIND-OPEN ;] catch want T= drop
+   archive ZIP:CLOSE ;
+
+: MEMBER-KINDS ( -- )
+   s" an encrypted member is E-LOCKED" T-LABEL LOCKED$ E-LOCKED KIND-CASE
+   s" a bzip2 member is E-METHOD" T-LABEL BZIP2$ E-METHOD KIND-CASE
+   T-LABEL-CLEAR ;
 
 : FRAMING-CASE ( str str -- )
    {: before:str after:str :}
@@ -510,10 +524,11 @@ $10000 constant WIDE-COUNT
    archive archive 0 ENTRY ZIP:OPEN-ENTRY {: input:ZIP:input :}
    input [: dup ZIP:CLOSE-ENTRY ;] catch E-READ T= drop
    archive ZIP:CLOSE ;
-: BOUNDARY-BAD-READ ( -- )
+: BOUNDARY-READ-CODE ( n -- ) {: want:n :}
    BOUNDARY-PATH$ ZIP:OPEN {: archive:ZIP:archive :}
-   archive [: READ-CORRUPT ;] catch E-READ T= drop
+   archive [: READ-CORRUPT ;] catch want T= drop
    archive ZIP:CLOSE ;
+: BOUNDARY-BAD-READ ( -- ) E-READ BOUNDARY-READ-CODE ;
 : BOUNDARY-OPEN-ERRORS ( -- )
    BOUNDARY-BASE 134 3 BOUNDARY-BYTE BOUNDARY-SAVE
    [: BOUNDARY-OPEN ;] E-OPEN TTHROWSQ
@@ -527,11 +542,11 @@ $10000 constant WIDE-COUNT
    [: BOUNDARY-OPEN ;] E-OPEN TTHROWSQ
    BOUNDARY-BASE 8 $FF BOUNDARY-BYTE 9 $FF BOUNDARY-BYTE
       87 $FF BOUNDARY-BYTE 88 $FF BOUNDARY-BYTE BOUNDARY-SAVE
-   BOUNDARY-BAD-READ
+   E-METHOD BOUNDARY-READ-CODE
    BOUNDARY-BASE 6 1 BOUNDARY-BYTE 85 1 BOUNDARY-BYTE BOUNDARY-SAVE
-   BOUNDARY-BAD-READ
+   E-LOCKED BOUNDARY-READ-CODE
    BOUNDARY-BASE 8 99 BOUNDARY-BYTE 87 99 BOUNDARY-BYTE BOUNDARY-SAVE
-   BOUNDARY-BAD-READ ;
+   E-METHOD BOUNDARY-READ-CODE ;
 : BOUNDARY-READ-ERRORS ( -- )
    BOUNDARY-BASE 93 $52 BOUNDARY-BYTE BOUNDARY-SAVE
    BOUNDARY-BAD-READ BOUNDARY-BAD-CLOSE
@@ -1013,7 +1028,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    FILE-INPUT-RETIRE FILE-INSTALL-FAILURE
    BOUNDARY-OPEN-ERRORS BOUNDARY-READ-ERRORS BOUNDARY-DISAGREEMENT BOUNDARY-CURSORS
    BOUNDARY-ZIP64-CASES COMPRESSED-SIZES WIDE-EOCD-CASES INFLATED-MEMBER
-   FILE-REPLACE TASK-READERS NAME-DECODING
+   FILE-REPLACE TASK-READERS NAME-DECODING MEMBER-KINDS
    FS:CLEANUP-RUN T-REPORT ;
 
 RUN
