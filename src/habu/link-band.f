@@ -61,9 +61,18 @@ variable LIVE-COUNT                  \ LIVE-WORK's length
 variable LIVE-I                      \ LIVE-WORK's next record DRAIN reads
 variable WALKING                     \ the live record whose range is read
 
-\ The dictionary records named for a kernel word a stripped program cannot run.
+\ hb's records of the words a stripped program cannot run: UNSAFE-NAME?'s and the run words'.
 DYNAMIC-BUFFER UNSAFE-RECS n
 variable UNSAFE-COUNT
+
+\ The run words: a definer's call of one runs hb's word in a build and the
+\ tree's in the image. Per row hb's entry and record, 0 and -1 when hb lacks it.
+9 constant PROVIDED-N
+PROVIDED-N TYPED-BUFFER PROVIDED-ENTRY n
+PROVIDED-N TYPED-BUFFER PROVIDED-REC n
+\ Per row, the engine link's shadow record of the tree's word, else -1:
+\ ROUTINES clears it, so a stripped link resolves none.
+PROVIDED-N TYPED-BUFFER PROVIDED-TO n
 
 
 : ENTRY-SLOT ( n -- n )
@@ -200,14 +209,49 @@ variable UNSAFE-COUNT
    s s" ;" STR:=CI or ;
 
 
+\ Run word k's provider package: PROVIDED-NAME$'s first six are INTERPRETER's, the rest CHECK's.
+: PROVIDED-PKG$ ( n -- str )
+   6 < if s" INTERPRETER" else s" CHECK" then ;
+
+\ Run word k's name.
+: PROVIDED-NAME$ ( n -- str )
+   {: k:n :}
+   k 0 = if s" DEFINE-RUN" exit then
+   k 1 = if s" ITEM-RUN" exit then
+   k 2 = if s" VARIABLE-RUN" exit then
+   k 3 = if s" CHILD-RUN" exit then
+   k 4 = if s" DEF-SEAL-NAME" exit then
+   k 5 = if s" DEF-TARGET" exit then
+   k 6 = if s" TYPE-OP" exit then
+   k 7 = if s" STORAGE-LINE" exit then
+   s" CELL-LINE" ;
+
+\ The run word whose hb entry is a, or -1.
+: PROVIDED-ROW ( n -- n )
+   {: a:n :}
+   a 0= if -1 exit then
+   PROVIDED-N 0 ?do
+      i PROVIDED-ENTRY @ a = if i unloop exit then
+   loop
+   -1 ;
+
+
+: UNSAFE+ ( n -- )
+   {: d:n :}
+   UNSAFE-COUNT @ 1+ UNSAFE-RECS-RESERVE
+   d UNSAFE-COUNT @ UNSAFE-RECS !
+   1 UNSAFE-COUNT +! ;
+
+\ The UNSAFE-NAME? words' records, then hb's record of each run word: a
+\ stripped program has no tree copy of one to call.
 : UNSAFE-TABLE ( -- )
    0 UNSAFE-COUNT !
    ndict@ 0 ?do
-      i XREF-REC XREF-NAME$ UNSAFE-NAME? if
-         UNSAFE-COUNT @ 1+ UNSAFE-RECS-RESERVE
-         i UNSAFE-COUNT @ UNSAFE-RECS !
-         1 UNSAFE-COUNT +!
-      then
+      i XREF-REC XREF-NAME$ UNSAFE-NAME? if i UNSAFE+ then
+   loop
+   PROVIDED-N 0 ?do
+      i PROVIDED-REC @ {: d:n :}
+      d 0 >= if d UNSAFE+ then
    loop ;
 
 
@@ -225,6 +269,7 @@ variable UNSAFE-COUNT
 \ before ROOT or REACH-ALL.
 : ROUTINES ( -- )
    ENTRY-TABLE  CHAINS  UNSAFE-TABLE
+   PROVIDED-N 0 ?do -1 i PROVIDED-TO ! loop
    NSHADOW:EMISSIONS {: ems:n :}
    NSHADOW:RECORDS {: recs:n :}
    ems PLACED-RESERVE
@@ -298,23 +343,24 @@ variable UNSAFE-COUNT
    1 r NSHADOW:EMISSION@ PLACED ! ;
 
 
-\ Live record r, or -1 for the program's start, reaches the UNSAFE-NAME? word
-\ at dictionary index d. No record keeps its source, so the record is unplaced.
+\ Live record r, or -1 for the program's start, reaches UNSAFE-TABLE's record at
+\ dictionary index d. No record keeps its source, so the record is unplaced.
 : CANNOT-RUN ( n n -- )
    {: r:n d:n :}
    d XREF-REC XREF-NAME$ {: name:str :}
+   r 0< if name else r NSHADOW:RECORD@ XREF-REC XREF-NAME$ then {: run:str :}
    s" E-CANNOT-RUN-STRIPPED" REJECTION:OPEN
    r 0< if
       s" the program starts at `" REJECTION:EMIT-STR
    else
-      s" `" REJECTION:EMIT-STR  r NSHADOW:RECORD@ XREF-REC XREF-NAME$ REJECTION:EMIT-STR
+      s" `" REJECTION:EMIT-STR  run REJECTION:EMIT-STR
       s" ` calls `" REJECTION:EMIT-STR
    then
    name REJECTION:EMIT-STR
    s" `, which a stripped program cannot run" REJECTION:EMIT-STR
    REJECTION:HELP
    s" a stripped program has no dictionary, writable code or interpreter: run `"
-   REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   REJECTION:EMIT-STR  run REJECTION:EMIT-STR
    s" ` while the program builds, never from code its entry reaches" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -338,7 +384,7 @@ variable UNSAFE-COUNT
    NATIVE:ROOT-ENTRY ;
 
 
-\ A target with no record that is no UNSAFE-NAME? word keeps its kernel code;
+\ A target with no record that UNSAFE-TABLE does not hold keeps its kernel code;
 \ the write step rejects one the kernel does not hold.
 : LIVE-TARGET ( n -- )
    {: a:n :}
@@ -454,12 +500,23 @@ variable UNSAFE-COUNT
    BAND-END ! ;
 
 
+\ The shadow record host address a names, or -1: REC-AT's, else for a run
+\ word's hb entry the tree's word the engine link resolved.
+: LINK-REC ( n -- n )
+   {: a:n :}
+   a REC-AT {: r:n :}
+   r 0 >= if r exit then
+   a PROVIDED-ROW {: k:n :}
+   k 0< if -1 exit then
+   k PROVIDED-TO @ ;
+
+
 \ A host address's link address: a placed target routine's entry, a kernel
 \ primitive's, a placed quotation's, or -1. ROUTINES builds the table and
 \ PLACE-ROUTINES the offsets.
 : LINK-ADDRESS ( n -- n )
    {: a:n :}
-   a REC-AT {: r:n :}
+   a LINK-REC {: r:n :}
    r 0 >= if
       r NSHADOW:EMISSION@ {: e:n :}
       e PLACED @ 0= if -1 exit then

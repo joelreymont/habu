@@ -68,6 +68,7 @@ EXPORT CHECK:READ-UNDEFINE
 EXPORT CHECK:AMENDED
 EXPORT CHECK:PRIMITIVE-FACTS
 EXPORT CHECK:OWNED-FACTS
+EXPORT CHECK:FACTS@
 EXPORT CHECK:WORDLIST-PACKAGE
 EXPORT INTERPRETER:PUBLISH-ALIAS
 EXPORT CODE-RECLAIM:TRUNCATE
@@ -285,8 +286,8 @@ DYNAMIC-BUFFER FILE-ROWS n           \ its FILES row k, from 1, as that file's B
 DYNAMIC-BUFFER ALIASES n             \ the linked file's aliases, each its record index, then its source's
 variable ALIASES-N
 
-\ The owned primitives' records the open lays (OWNED-RECORDS), OWNED-CELLS cells each: hb's
-\ kernel record's index, then the offset in OWNED-TEXT and length of its package, name and facts text.
+\ The owned primitives' and run words' records the open lays (OWNED-RECORDS), OWNED-CELLS cells each:
+\ hb's record's index, then the offset in OWNED-TEXT and length of its package, name and facts text.
 7 constant OWNED-CELLS
 DYNAMIC-BUFFER OWNED n
 variable OWNED-N
@@ -1989,11 +1990,12 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
    loop
    false ;
 
-\ hb's own code a site of emission e may name as an offset from rbase: the kernel's, and in a host
+\ hb's own code a site of emission e may name as an offset from rbase: the kernel's, a run word's, and in a host
 \ copy (HOST-COPY?) any of hb's words, as a target word's host copy calls NDEFINITION:TARGET-ERROR.
 : HB-CODE? ( n bool -- bool )
    {: a:n host:bool :}
    a NATIVE:HOST-KERNEL? if true exit then
+   a PROVIDED-ROW 0 >= if true exit then
    host if a HB-ENTRY? else false then ;
 
 \ The reference of emission e's site holding v: a function of e itself (OWN-FUNCTION) as a
@@ -2087,8 +2089,8 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \     P                    the does> slot's site, -1 for none, past the last call row's site; when
 \                          P >= 0 its target's reference
 \ A reference is a tag, then its fields: 0 a dictionary record (file, its name sum, its count
-\ among that part's records with the sum); 1 hb's own code (offset from rbase: the kernel's, or
-\ in a host copy any of hb's word entries, HB-CODE?); 2 a function of a definition, a quotation,
+\ among that part's records with the sum); 1 hb's own code (offset from rbase: the kernel's, a run
+\ word's, or in a host copy any of hb's word entries, HB-CODE?); 2 a function of a definition, a quotation,
 \ a clause, a callback's stub or one of the emission's own (file, its owning definition's name
 \ sum and count as tag 0's, function); 3 a word's data, 6 a
 \ string's and 8 a datum's (file, the extent's sum and count, offset in the extent, at most its
@@ -5546,7 +5548,8 @@ EXPORT CHECK:DROP-FACTS
 \ A primitive a prims.f package row types (EPPRIM:) is its package's to call: the open lays a
 \ record of it in that package's private wordlist, whose code is the kernel's and which carries
 \ the primitive's facts text as every word's record does. The package's first file reopens the
-\ package the open made (interpreter.f PKG-ENSURE).
+\ package the open made (interpreter.f PKG-ENSURE). A run word's record is laid the same way, in
+\ PROVIDED-XT, with hb's word's code and facts text.
 
 : OWNED-COPY ( str -- n n )
    {: s:str :}
@@ -5555,6 +5558,17 @@ EXPORT CHECK:DROP-FACTS
    s STR:DATA  off OWNED-TEXT  s STR:LEN BYTE-COPY
    off s STR:LEN + OWNED-TEXT-N !
    off s STR:LEN ;
+
+\ A row of the records the open lays: hb's record src, the package and name to lay it under, its facts text.
+: OWNED-ROW+ ( ^n str str str -- )
+   {: src:^ ps:str ns:str a:str :}
+   OWNED-N @ OWNED-CELLS * {: at:n :}
+   at OWNED-CELLS + OWNED-RESERVE
+   src REC>INDEX  at OWNED !
+   ps OWNED-COPY  at 2 + OWNED !  at 1 + OWNED !
+   ns OWNED-COPY  at 4 + OWNED !  at 3 + OWNED !
+   a OWNED-COPY  at 6 + OWNED !  at 5 + OWNED !
+   1 OWNED-N +! ;
 
 \ Gathers package ps's primitive ns: hb's kernel record, both names and the facts text its rows give; with no
 \ text the open rejects it. An hb without the primitive gets no record: the owner's first use of the name is undefined.
@@ -5571,13 +5585,20 @@ EXPORT CHECK:DROP-FACTS
       s" give its EPPRIM: row in src/habu/prims.f an effect a facts text can say" REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   OWNED-N @ OWNED-CELLS * {: at:n :}
-   at OWNED-CELLS + OWNED-RESERVE
-   src REC>INDEX  at OWNED !
-   ps OWNED-COPY  at 2 + OWNED !  at 1 + OWNED !
-   ns OWNED-COPY  at 4 + OWNED !  at 3 + OWNED !
-   a OWNED-COPY  at 6 + OWNED !  at 5 + OWNED !
-   1 OWNED-N +! ;
+   src ps ns a OWNED-ROW+ ;
+
+\ Gathers run word k as a row whose record in PROVIDED-XT's private section
+\ is hb's word with its facts text, and files hb's entry and record for the link. An hb without it gets none.
+: PROVIDED+ ( n -- )
+   {: k:n :}
+   0 k PROVIDED-ENTRY !  -1 k PROVIDED-REC !
+   k PROVIDED-PKG$ SAVED-NAMESPACE-WL @ CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
+   pkg XREF-FOUND? 0= if exit then
+   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE {: src:^ :}
+   src XREF-FOUND? 0= if exit then
+   src REC>INDEX {: ix:n :}
+   src XREF-START k PROVIDED-ENTRY !  ix k PROVIDED-REC !
+   src s" PROVIDED-XT" k PROVIDED-NAME$ ix FACTS@ OWNED-ROW+ ;
 
 \ A build that links the object NATIVE:READ read types the kernel's primitives by its rows; a kernel build, the rows
 \ build and a Wasm target's link link no kernel object.
@@ -5607,8 +5628,8 @@ EXPORT CHECK:DROP-FACTS
    pkg XREF-FOUND? if pkg exit then
    s true INTERPRETER:PACKAGE-RECORD XREF-REC ;
 
-\ Owned row r's record, published as MAKE-DEF publishes a definition's, with the kernel's code
-\ and hb's record's immediate and wide bits, the ones alias-record keeps.
+\ Owned row r's record, published as MAKE-DEF publishes a definition's, with the code, immediate and
+\ wide bits of hb's record, the bits alias-record keeps.
 : MAKE-OWNED ( n -- )
    {: r:n :}
    r 0 OWNED@ XREF-REC {: src:^ :}
@@ -5623,7 +5644,7 @@ EXPORT CHECK:DROP-FACTS
 \ (BASIS!) name the objects' directory, so within one directory they never change and one nonzero time is exact.
 1 constant OWNED-TIME
 
-\ After IMAGE-IN, the records OWNED+ gathered as BUILT row 0, laid before any file as header data, keyed by the empty
+\ After IMAGE-IN, the records OWNED+ and PROVIDED+ gathered as BUILT row 0, laid before any file as header data, keyed by the empty
 \ path, which no load has: piece 0 at time 0, its records at OWNED-TIME before BUILT+ indexes them by name.
 : OWNED-RECORDS ( -- )
    FIRST-REC @ FILE-REC !  NSHADOW:EMISSIONS FILE-EM !  false HOLDS-HEADER !
@@ -5662,6 +5683,7 @@ EXPORT CHECK:DROP-FACTS
    OBJECT-ROWS? if  NATIVE:CHECK-ROWS$ STATE-ROWS
    else KERNEL? @ ROWS? @ 0= and if  STATE-HELD
    else  STATE-HB-ROWS  then then
+   PROVIDED-N 0 ?do i PROVIDED+ loop
    BASIS! ;
 
 : OPEN ( -- )

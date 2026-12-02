@@ -69,7 +69,7 @@ TYPED-VARIABLE MAP-PATH ^VEC:vector<u8>
 DYNAMIC-BUFFER MAP-START n           \ row k's code offset, -1 for none
 DYNAMIC-BUFFER MAP-BYTES n           \ its length, -1 until MAP-ENDS for an end CUT unbound
 DYNAMIC-BUFFER MAP-FILE n            \ build row k's BUILT row, -1 for one the build's body made
-DYNAMIC-BUFFER MAP-ORDER n           \ the rows with code, by start, then by row
+DYNAMIC-BUFFER MAP-ORDER n           \ the rows with code, by start, a run word's aliases last, then by row
 variable MAP-ORDER-N
 DYNAMIC-BUFFER MAP-ALIAS n           \ 1 where a row before it spans the same code
 variable MAP-WALK                    \ the BUILT row the record walk has reached
@@ -111,7 +111,7 @@ variable REGION-N
    {: r:n :}
    r XREF-REC XREF-START {: a:n :}
    a 0= if -1 0 exit then
-   a REC-AT {: s:n :}
+   a LINK-REC {: s:n :}
    s 0 >= if
       s NSHADOW:EMISSION@ OFFSET@ {: off:n :}
       off 0 < if -1 0 exit then
@@ -147,10 +147,20 @@ variable REGION-N
    loop ;
 
 
+\ Whether row k is a record that enters at a run word's hb entry: the open's
+\ record of it or an `EXPORT` of that, which load before the tree's word.
+: RUN-ALIAS? ( n -- bool )
+   {: k:n :}
+   k NATIVE:ROW-N < if false exit then
+   k NATIVE:ROW-N - FIRST-REC @ + XREF-REC XREF-START PROVIDED-ROW 0 >= ;
+
+\ By start; at one start a run word's aliases after the tree's word.
 : MAP-BEFORE? ( n n -- bool )
    {: a:n b:n :}
    a MAP-START @  b MAP-START @ {: sa:n sb:n :}
    sa sb <> if sa sb < exit then
+   a RUN-ALIAS?  b RUN-ALIAS? {: ra:bool rb:bool :}
+   ra rb xor if rb exit then
    a b < ;
 
 : MAP-SORT ( -- )

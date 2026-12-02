@@ -299,7 +299,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    a NATIVE:KERNEL-ROW {: k:n :}
    k 0 >= if k PRIM-LEN exit then
    a 0<> if
-      a REC-AT {: s:n :}
+      a LINK-REC {: s:n :}
       s 0 >= if s TARGET-LEN exit then
    then
    rec XREF-LEN ;
@@ -678,6 +678,17 @@ variable COPY-RUN-AT
    9 2 ?do wid i SCOPE-ENTRY! loop ;
 
 
+\ Run word k's code in the image: the shadow record of the tree's word of its
+\ package and name, -1 for a build that defines none.
+: PROVIDED-TO! ( n -- )
+   {: k:n :}
+   k PROVIDED-PKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
+   pkg XREF-FOUND? 0= if exit then
+   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if exit then
+   rec XREF-START REC-AT k PROVIDED-TO ! ;
+
+
 \ An engine's code: the start-up, the whole kernel, every routine, DATA, then
 \ the records, for the image.
 : LINK-ENGINE ( RTARGET:image -- )
@@ -687,6 +698,7 @@ variable COPY-RUN-AT
    NATIVE:SIZE KERNEL-END !
    PRIM-TEXTS
    ROUTINES REACH-ALL
+   PROVIDED-N 0 ?do i PROVIDED-TO! loop
    true ['] DATA-ADDRESS PLACE-ROUTINES
    SCOPE-ENTRIES
    image DATA-IMAGE
