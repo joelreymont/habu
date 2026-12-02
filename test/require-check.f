@@ -1055,6 +1055,36 @@ PATH-CAP BUFFER: SAVED   variable SAVED-U
    e STR:DATA SAVED e STR:LEN BYTE-COPY  e STR:LEN SAVED-U !
    [: LINKED-HELP ;] [: SAVED$ SOURCE-ROOT:ENGINE!  REMOVE ;] finally ;
 
+\ DIR$'s moved/home/lib.f loads while moved/home is the engine root;
+\ moved/reader/main.f calls its word once the root is moved/away.
+: ENGINE-MOVED-HELP ( -- )
+   s" moved/home" IN-DIR FS:MAKE-DIRS
+   s" moved/away" IN-DIR FS:MAKE-DIRS
+   s" moved/reader" IN-DIR FS:MAKE-DIRS
+   s" moved/home/lib.f" IN-DIR
+   s\" package RQC-HOMED\npublic\n: SEVEN ( -- n ) 7 ;\n;package\n" FS:WRITE-ALL
+   s" moved/reader/main.f" IN-DIR
+   s\" : RQC-HOMED-USE ( -- n ) RQC-HOMED:SEVEN ;\n" FS:WRITE-ALL
+   s" moved/home" IN-DIR SOURCE-ROOT:ENGINE!
+   s" moved/home/lib.f" IN-DIR required
+   s" moved/away" IN-DIR SOURCE-ROOT:ENGINE!
+   REJECTION:CAPTURE
+   [: s" moved/reader/main.f" IN-DIR required ;] catch
+   REJECTION:BUFFER-OFF
+   EXIT-STATUS:REJECTED T=
+   SB-RESET  s" `RQC-HOMED:SEVEN` is defined in `" SB-APPEND
+   s" moved/home/lib.f" NAME+  s" `" SB-APPEND  SB$ HAS
+   s" = help: add `require ../home/lib.f`" HAS ;
+
+: ENGINE-MOVED-CASE ( -- )
+   s" a file loaded below an engine root is told by its name there once the root moves"
+   T-LABEL
+   s" habu-require-moved" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   SOURCE-ROOT:ENGINE$ {: e:str :}
+   e STR:DATA SAVED e STR:LEN BYTE-COPY  e STR:LEN SAVED-U !
+   [: ENGINE-MOVED-HELP ;] [: SAVED$ SOURCE-ROOT:ENGINE!  REMOVE ;] finally ;
+
 : TYPE-CASE ( -- )
    s" a family named in a stack effect only another file's require loaded is rejected"
    T-LABEL
@@ -1129,4 +1159,5 @@ RQC-TEST:WARM-CASE
 RQC-TEST:PATH-CASE
 RQC-TEST:VERIFY-CASE
 RQC-TEST:LINKED-CASE
+RQC-TEST:ENGINE-MOVED-CASE
 T-REPORT

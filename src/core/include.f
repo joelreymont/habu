@@ -1436,7 +1436,7 @@ private
 \ A new id for the file at path a u, whose requires resolve under root.
 : FILE-ID ( str str -- n ) {: s:str root:str :}
    root ENGINE$ STR:= if s ENGINE$ RELATIVE else s then {: p:str :}
-   p STR:DATA c@ 47 = if root else NULL$ then {: r:str :}
+   p STR:DATA c@ 47 = if root else ENGINE$ then {: r:str :}
    p r REQUIRES:MINT ;
 
 : REQUEST! ( str -- ) {: s:str :}

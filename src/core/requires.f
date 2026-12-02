@@ -65,6 +65,8 @@ PTR-VARIABLE PATH-ROWS               \ per id, its path's offset and length
 SCRATCH-VARIABLE PATH-ROWS-CAP       \ in cells
 PTR-VARIABLE ROOT-ROWS               \ per id, its root's, as PATH-ROWS
 SCRATCH-VARIABLE ROOT-ROWS-CAP       \ in cells
+PTR-VARIABLE HOME-ROWS               \ per id, its home root's, as PATH-ROWS
+SCRATCH-VARIABLE HOME-ROWS-CAP       \ in cells
 PTR-VARIABLE PATH-TEXT               \ the paths', roots' and spellings' bytes
 SCRATCH-VARIABLE PATH-TEXT-CAP       \ in cells
 SCRATCH-VARIABLE PATH-TEXT-U         \ in bytes
@@ -76,6 +78,10 @@ PERSISTED-PTR-VARIABLE POLICY-BYTES  \ the policy's root (POLICY-ROOT!)
 PERSISTED-PTR-VARIABLE POLICY-LEN
 PTR-VARIABLE JOINED                  \ the bytes of UNDER
 SCRATCH-VARIABLE JOINED-CAP          \ in bytes
+PTR-VARIABLE NAMED-D                 \ the bytes of UNREQUIRED's d
+SCRATCH-VARIABLE NAMED-D-CAP         \ in bytes
+PTR-VARIABLE NAMED-F                 \ the bytes of UNREQUIRED's f
+SCRATCH-VARIABLE NAMED-F-CAP         \ in bytes
 PTR-VARIABLE KEPT                    \ the bytes of KEPT$
 SCRATCH-VARIABLE KEPT-CAP            \ in bytes
 \ The image's: PATH-ROWS for ids to IMAGE-N, then their path bytes; and SPAN-N
@@ -241,44 +247,64 @@ private
    d k UPS 0 > if s" " exit then
    t k PAST ;
 
-\ The name a record gives file id.
-: NAME$ ( n -- str ) {: id:n :}
-   id PATH$ {: p:str :}
-   p PORTABLE? if p exit then
-   p CWD$ BELOW$ {: b:str :}
-   b STR:LEN 0= if p exit then
-   b ;
-
 : ENGINE$ ( -- str )
    ENGINE-LEN @ @ {: u:n :}
    u 0= if CWD$ exit then
    ENGINE-BYTES @ BYTE-VIEW u >str ;
 
-\ Path p in directory d, a NUL after it, until the next.
-: UNDER ( str str -- str ) {: d:str p:str :}
+\ The root file id's relative path is below: the engine root's own for a
+\ built-in file, else the root it was minted under.
+: HOME$ ( n -- str ) {: id:n :}
+   id IMAGE-N @ <= if ENGINE$ exit then
+   id HOME-ROWS @ TEXT$ {: h:str :}
+   h STR:LEN 0= if ENGINE$ exit then
+   h ;
+
+\ Path p in directory d, a NUL after it, in the bytes of arena pair pv capv
+\ until their next use.
+: UNDER-IN ( str str ^^a ^n -- str ) {: d:str p:str pv:^ capv:^ :}
    d STR:LEN 1 + {: at:n :}
    at p STR:LEN + {: u:n :}
-   JOINED JOINED-CAP u 1 + u 1 + ARENA-ROOM
-   JOINED @ BYTE-VIEW {: b:^ :}
+   pv capv u 1 + u 1 + ARENA-ROOM
+   pv @ BYTE-VIEW {: b:^ :}
    d STR:DATA b d STR:LEN >span ARENA-COPY
    47 b d STR:LEN + c!
    p STR:DATA  b at +  p STR:LEN >span  ARENA-COPY
    0 b u + c!
    b u >str ;
 
+: UNDER ( str str -- str ) JOINED JOINED-CAP UNDER-IN ;
+
+\ The name a record gives file id. A portable path whose home root is the
+\ engine root is itself; another, joined to its home root in the bytes of
+\ arena pair pv capv, and an absolute one are named below the working
+\ directory, else whole.
+: NAME$ ( n ^^a ^n -- str ) {: id:n pv:^ capv:^ :}
+   id PATH$ {: p:str :}
+   id HOME$ {: h:str :}
+   p PORTABLE? if
+      h ENGINE$ STR:= if p exit then
+      h p pv capv UNDER-IN
+   else p then {: q:str :}
+   q CWD$ BELOW$ {: b:str :}
+   b STR:LEN 0= if q exit then
+   b ;
+
 : POLICY$ ( -- str ) POLICY-BYTES @ BYTE-VIEW  POLICY-LEN @ @ >str ;
 
 create REAL-BUF PATH-CAP 1 + SCRATCH-ALLOT
 
-\ The path p of a file, an engine file's canonical where it resolves.
-: REAL$ ( str -- str ) {: p:str :}
+\ File id's path p, a portable p's canonical under its home root where it
+\ resolves.
+: REAL$ ( n -- str ) {: id:n :}
+   id PATH$ {: p:str :}
    p PORTABLE? 0= if p exit then
-   ENGINE$ p UNDER {: q:str :}
+   id HOME$ p UNDER {: q:str :}
    q STR:DATA REAL-BUF PATH-CAP 1 + >span realpath {: n:n :}
    n 0 > if REAL-BUF n >str else q then ;
 
 : OUTSIDE? ( n -- bool )
-   PATH$ REAL$ {: q:str :}
+   REAL$ {: q:str :}
    POLICY$ {: r:str :}
    r  q r SHARED  UPS 0 > ;
 
@@ -372,14 +398,15 @@ private
    s STR:DATA b s STR:LEN >span ARENA-COPY
    b s STR:LEN >str ;
 
-\ Path p; for an engine file's, p under the engine root unless a require of p
-\ under root r selects what the engine root's own does, both answers canonical.
-: FROM-ROOT ( str str -- str ) {: p:str r:str :}
+\ File id's path p; for a portable p, p under its home root unless a require of
+\ p under root r selects what its home root's own does, both answers canonical.
+: FROM-ROOT ( n str -- str ) {: id:n r:str :}
+   id PATH$ {: p:str :}
    p PORTABLE? 0= if p exit then
-   ENGINE$ p SELECTED {: e:str found:bool :}
+   id HOME$ p SELECTED {: e:str found:bool :}
    \ Kept, as the second search reuses the bytes of the first's answer.
    found if e KEPT$ p r FINDS? if p exit then then
-   ENGINE$ p UNDER ;
+   id HOME$ p UNDER ;
 
 \ Whether directory r is directory d or below it.
 : WITHIN? ( str str -- bool ) {: r:str d:str :}
@@ -407,7 +434,7 @@ private
    s STR:LEN 0 > if 0 s exit then
    from BASE$ {: r:str :}
    r STR:LEN 0= if 0 t exit then
-   t r FROM-ROOT {: p:str :}
+   to r FROM-ROOT {: p:str :}
    p PORTABLE? if 0 p exit then
    p r SHARED {: k:n :}
    r k UPS {: ups:n :}
@@ -450,8 +477,8 @@ private
 \ require.
 : UNREQUIRED ( str n -- ) {: t:str id:n :}
    READING @ {: cur:n :}
-   id NAME$ {: d:str :}
-   cur NAME$ {: f:str :}
+   id NAMED-D NAMED-D-CAP NAME$ {: d:str :}
+   cur NAMED-F NAMED-F-CAP NAME$ {: f:str :}
    \ Spelled before OPEN, as SPELLED's search may build a record; the REJECTION
    \ words after it move neither the path rows nor UNDER's bytes it is in.
    id cur SPELLED {: ups:n s:str :}
@@ -478,13 +505,19 @@ private
 
 public
 
-\ A new file id. Its file is at canonical path p and its own requires resolve
-\ under root; a portable p, with no `/` first, names an engine root's file, and
-\ its root is empty.
+\ A new file id. Its file is at canonical path p. An absolute p's own
+\ requires resolve under root; a portable p, with no `/` first, is below
+\ root, and its own requires resolve under the engine root's.
 : MINT ( str str -- n ) {: p:str root:str :}
    MINTED @ IMAGE-N @ max 1 + {: id:n :}
    p id PATH-ROWS PATH-ROWS-CAP TEXT!
-   root id ROOT-ROWS ROOT-ROWS-CAP TEXT!
+   p PORTABLE? if
+      s" " id ROOT-ROWS ROOT-ROWS-CAP TEXT!
+      root id HOME-ROWS HOME-ROWS-CAP TEXT!
+   else
+      root id ROOT-ROWS ROOT-ROWS-CAP TEXT!
+      s" " id HOME-ROWS HOME-ROWS-CAP TEXT!
+   then
    id MINTED !
    id ;
 
