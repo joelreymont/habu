@@ -2915,6 +2915,26 @@ public
    n NAVIGATION-OWNER @ TYPE-V2? if s n V2-TARGET exit then
    s n V4-TARGET ;
 
+private
+
+: SOURCE-NAV ( ^navigation ^entity-set ^entity-set [ ^entity-set ^navigation -- ] -- )
+   {: n:^ s:^ t:^ q :}
+   s n NAVIGATION-TARGET MATCH nullable
+      none OF ENDOF
+      some OF t = if s n q execute then ENDOF
+   ;MATCH ;
+
+: SOURCE-SET ( ^entity-set ^entity-set [ ^entity-set ^navigation -- ] -- )
+   {: s:^ t:^ q :}
+   s ENTITY-SET-TYPE @ [: s t q SOURCE-NAV ;] EACH-NAVIGATION ;
+
+public
+
+\ Each set and navigation leading to the given set, by set then by navigation.
+: EACH-SOURCE ( ^metadata ^entity-set [ ^entity-set ^navigation -- ] -- )
+   {: m:^ t:^ q :}
+   m [: t q SOURCE-SET ;] EACH-ENTITY-SET ;
+
 \ The text of the type's annotation of the term NAMESPACE, NAME, and whether
 \ it has one.
 : TYPE-ANNOTATION$ ( ^entity-type str str -- str bool )

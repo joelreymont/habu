@@ -13,8 +13,8 @@
 \ twice read as one; the records of expanded navigations given in order, or
 \ rejected with COPY-ENTITY's texts; records' key objects, read back by
 \ KEY, or rejected; each set's read rules, V2 and V4, and a second
-\ ReadRestrictions on one set rejected; and the property paths $filter
-\ values name, or their rejections.
+\ ReadRestrictions on one set rejected; the property paths $filter values
+\ name, or their rejections; and the sets and navigations leading to a set.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -1193,6 +1193,20 @@ variable VALUE-LEN
    DESC$ S\"  navigation Orders to-many Orders\n navigation Orders to-many ArchivedOrders\n" T$=
    a ARENA:RELEASE ;
 
+: SHOW-SOURCE ( ^ODATA:entity-set ^ODATA:navigation -- )
+   {: s:^ n:^ :}
+   s ODATA:ENTITY-SET-NAME$ ADD s"  " ADD n ODATA:NAVIGATION-NAME$ ADD NL ;
+
+\ Customers' Household and Orders' Buyer lead to Customers; Customers' Orders
+\ leads to Orders, and the other navigations to none.
+: TEST-SOURCES ( -- )
+   0 DESC-LEN !
+   ARENA:NEW {: a:^ :}
+   a V4$ MODEL {: m:^ :}
+   m m s" Customers" SET-NAMED [: SHOW-SOURCE ;] ODATA:EACH-SOURCE
+   DESC$ S\" Customers Household\nOrders Buyer\n" T$=
+   a ARENA:RELEASE ;
+
 : FOUND-PROPERTY$ ( ^ODATA:entity-type str -- str )
    ODATA:PROPERTY MATCH nullable
       none OF s" none" ENDOF
@@ -1277,6 +1291,7 @@ variable VALUE-LEN
    TEST-COPY-KEY
    TEST-FOREIGN-NAVIGATION
    TEST-UNREACHED-PAIR
+   TEST-SOURCES
    TEST-LOOKUPS
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
