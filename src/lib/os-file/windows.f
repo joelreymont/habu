@@ -12,18 +12,24 @@
 \ A marked WRITE to an overlapped handle goes through the handle's write
 \ record, made at its first such write, so a write that would wait stays in
 \ flight. Windows cancels a pending write when the thread that started it
-\ exits, so the record's write starts on a thread-pool thread, which Windows
-\ does not end while I/O it started is pending: a task's end cancels nothing.
+\ exits, so a write that may wait starts on a thread-pool thread, which
+\ Windows does not end while I/O it started is pending: a task's end cancels
+\ nothing. The record keeps an estimate of the pipe's room, and a write
+\ that fits it does not wait, so the calling thread makes it.
 \ The record's machine has the states IDLE, IN-FLIGHT, BROKEN and CLOSING.
 \ Any WRITE, POLL or CLOSE first frees each CLOSING record whose handle its
 \ wait has closed, then observes the handle's IN-FLIGHT write without
 \ waiting: ended well, IDLE; failed, BROKEN.
-\ IDLE takes a marked WRITE of up to PIPE-BYTES and answers the bytes: done
-\ at once it stays IDLE, pending it is IN-FLIGHT. A write that fails, or that
-\ Windows does not queue, answers its errno: EPIPE makes it BROKEN, any other
-\ leaves it IDLE. IN-FLIGHT answers a marked WRITE EAGAIN; an unmarked WRITE
-\ waits for its end. BROKEN is final, since a server end whose client left
-\ gets no other: every WRITE answers EPIPE.
+\ IDLE takes a marked WRITE of n bytes and answers the bytes moved. When n
+\ does not fit the estimate, the estimate becomes the pipe's write quota, 0
+\ when Windows does not answer it. Above 0, the calling thread writes as
+\ many of the n bytes as the estimate holds, waiting for one Windows queues
+\ anyway, and the record stays IDLE. At 0 the thread pool writes up to
+\ PIPE-BYTES: done at once it stays IDLE, pending it is IN-FLIGHT. A write
+\ that fails, or that Windows does not queue, answers its errno: EPIPE makes
+\ it BROKEN, any other leaves it IDLE. IN-FLIGHT answers a marked WRITE
+\ EAGAIN; an unmarked WRITE waits for its end. BROKEN is final, since a pipe
+\ whose reader left gets no other: every WRITE answers EPIPE.
 \ POLL asking POLLOUT reports POLLOUT for IDLE and POLLERR for BROKEN, as
 \ Linux does for a write end with no reader, and waits on IN-FLIGHT's event
 \ after the reads'. CLOSE takes the handle out of the table. It frees an
@@ -588,6 +594,8 @@ $7FFFFFFF constant IO-MAX
 \ The DWORD ReadFile and WriteFile answer the bytes moved in.
 : GOT ( -- ^u8 ) BLOCK OS-FILE-ABI:GOT-OFF + ;
 : IOSB ( -- ^u8 ) BLOCK OS-FILE-ABI:IOSB-OFF + ;
+\ BY_HANDLE_FILE_INFORMATION, or another answer of at most its 52 bytes.
+: INFO ( -- ^u8 ) BLOCK OS-FILE-ABI:INFO-OFF + ;
 16 constant FILE-MODE-INFO              \ FileModeInformation, a ULONG
 \ FILE_SYNCHRONOUS_IO_ALERT and FILE_SYNCHRONOUS_IO_NONALERT.
 $30 constant MODE-SYNCHRONOUS
@@ -692,12 +700,14 @@ private
 3 constant CLOSING
 
 \ A write record: its OVERLAPPED, state, the DWORD its write moved, the thread
-\ pool's wait, the next CLOSING record, its WRITE-ABI frame, then the buffer.
+\ pool's wait, the next CLOSING record, the room estimate, its WRITE-ABI
+\ frame, then the buffer.
 OVL-BYTES constant STATE-OFF
 STATE-OFF 1 cells + constant MOVED-OFF
 MOVED-OFF 1 cells + constant WAIT-OFF
 WAIT-OFF 1 cells + constant LINK-OFF
-LINK-OFF 1 cells + constant FRAME-OFF
+LINK-OFF 1 cells + constant ROOM-OFF
+ROOM-OFF 1 cells + constant FRAME-OFF
 FRAME-OFF WRITE-ABI:BYTES + constant BUF-OFF
 BUF-OFF PIPE-BYTES + constant REC-BYTES
 
@@ -706,6 +716,9 @@ CAST: >LINK ( ^n -- ^^u8 )
 : REC-MOVED ( ^u8 -- ^u8 ) MOVED-OFF + ;
 : REC-WAIT ( ^u8 -- ^u8 ) WAIT-OFF + ;
 : REC-NEXT ( ^u8 -- ^^u8 ) LINK-OFF + cell-view >LINK ;
+\ The room estimate, at most the bytes the pipe has room for: the reader only
+\ raises the room, and only the record's writes lower it.
+: REC-ROOM ( ^u8 -- ^n ) ROOM-OFF + cell-view ;
 : REC-BUF ( ^u8 -- ^u8 ) BUF-OFF + ;
 \ The frame's cell at a WRITE-ABI offset.
 : REC-FRAME ( ^u8 n -- ^u8 ) FRAME-OFF + + ;
@@ -744,7 +757,7 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    rec REC-BUF PTR>N rec WRITE-ABI:DATA-OFF REC-FRAME LE:U64!
    rec REC-MOVED PTR>N rec WRITE-ABI:MOVED-OFF REC-FRAME LE:U64!
    rec PTR>N rec WRITE-ABI:OVL-OFF REC-FRAME LE:U64!
-   IDLE rec REC-STATE !  rec 0 ;
+   IDLE rec REC-STATE !  0 rec REC-ROOM !  rec 0 ;
 
 : REC-FREE ( ^u8 -- ) {: rec:^ :}
    rec WRITE-ABI:DONE-OFF REC-FRAME LE:U64@ CLOSE-HANDLE drop
@@ -761,8 +774,14 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 : REC-AWAIT ( n ^u8 -- ) {: h rec:^ :}
    h rec PTR>N rec REC-MOVED 1 IO-RESULT drop ;
 
-\ An IDLE record's write: the bytes it took and 0, or -1 and the errno. The
-\ caller's TABLE-LOCK spans WriteFile's return, never the write's end.
+\ A record's failed write of Windows error cause: -1 and the errno, EPIPE
+\ making the record BROKEN.
+: REC-FAILED ( ^u8 n -- n n ) {: rec:^ cause :}
+   -1 cause WIN>ERRNO dup EPIPE = if BROKEN rec REC-STATE ! then ;
+
+\ An IDLE record's write on the thread pool: the bytes it took and 0, or -1
+\ and the errno. The caller's TABLE-LOCK spans WriteFile's return, never the
+\ write's end.
 : REC-START ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
    len PIPE-BYTES min {: take :}
    data rec REC-BUF take BYTE-COPY
@@ -774,10 +793,36 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    rec WRITE-ABI:ANSWER-OFF REC-FRAME LE:U64@ 0<>
    if rec REC-MOVED LE:U32@ 0 exit then
    rec WRITE-ABI:CAUSE-OFF REC-FRAME LE:U64@ {: cause :}
-   cause ERROR-IO-PENDING <> if
-      -1 cause WIN>ERRNO dup EPIPE = if BROKEN rec REC-STATE ! then exit
-   then
+   cause ERROR-IO-PENDING <> if rec cause REC-FAILED exit then
    IN-FLIGHT rec REC-STATE !  take 0 ;
+
+\ An IDLE record's write of bytes the room estimate holds, on this thread:
+\ the bytes it moved and 0, or -1 and the errno.
+: REC-INLINE ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
+   h data len rec REC-MOVED rec PTR>N WRITE-FILE 0<>
+   FFI:ERRNO ERROR-IO-PENDING = or
+   if h rec PTR>N rec REC-MOVED 1 IO-RESULT 0<> else false then
+   0= if rec FFI:ERRNO REC-FAILED exit then
+   rec REC-MOVED LE:U32@ {: moved :}
+   rec REC-ROOM @ moved - rec REC-ROOM !  moved 0 ;
+
+24 constant PIPE-LOCAL-INFO             \ FilePipeLocalInformation
+40 constant PIPE-LOCAL-BYTES
+28 constant WRITE-QUOTA-OFF             \ its WriteQuotaAvailable, a ULONG
+
+\ The free bytes of the pipe's buffer the write end h sees, or 0 when
+\ Windows does not answer, as for a file or a pipe's server end.
+: WRITE-QUOTA ( n -- n )
+   IOSB INFO PIPE-LOCAL-BYTES PIPE-LOCAL-INFO QUERY-FILE 0<>
+   if 0 exit then
+   INFO WRITE-QUOTA-OFF + LE:U32@ ;
+
+\ The bytes of len an IDLE record writes inline: all when the room estimate
+\ holds them, else as many as the write quota, which becomes the estimate.
+: REC-FIT ( n ^u8 n -- n ) {: h rec:^ len :}
+   len rec REC-ROOM @ <= if len exit then
+   h WRITE-QUOTA {: quota :}
+   quota rec REC-ROOM !  len quota min ;
 
 \ The words up to REAP run holding TABLE-LOCK.
 \ Whether close-entry has run: REC-START's wait takes write-entry's set of DONE.
@@ -822,6 +867,8 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    h TABLE-REC {: rec:^ e :}
    e 0<> if -1 e exit then
    rec REC-STATE @ IN-FLIGHT = if -1 EAGAIN exit then
+   h rec len REC-FIT {: fit :}
+   fit 0 > if h rec data fit REC-INLINE exit then
    h rec data len REC-START ;
 
 \ The event of the handle's write in flight, or 0, and whether its record
@@ -905,8 +952,7 @@ private
 6 constant STAT-NLINK-OFF               \ 16 bits
 8 constant STAT-INO-OFF
 
-\ BY_HANDLE_FILE_INFORMATION.
-: INFO ( -- ^u8 ) BLOCK OS-FILE-ABI:INFO-OFF + ;
+\ BY_HANDLE_FILE_INFORMATION's fields.
 0 constant INFO-ATTRS
 20 constant INFO-WRITE-TIME
 28 constant INFO-VOLUME
@@ -1698,10 +1744,10 @@ private
 \ 0 for a handle Windows knows, else EBADF.
 : KNOWN ( n -- n ) FILE-TYPE 0= FFI:ERRNO 0<> and if EBADF else 0 then ;
 
-\ A pipe's server end: an overlapped first instance of a byte pipe that only
-\ local clients reach, with PIPE-BYTES of buffer.
+\ A pipe's server end: the read end, a first instance of a byte pipe that
+\ only local clients reach, with PIPE-BYTES of buffer.
 1 constant ACCESS-INBOUND
-2 constant ACCESS-OUTBOUND
+\ FILE_FLAG_OVERLAPPED, to CreateNamedPipeW and CreateFileW alike.
 $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
@@ -1727,30 +1773,27 @@ variable PIPES                          \ the pipe names this process made
    FFI:ERRNO {: code :}
    code ERROR-ACCESS-DENIED = code ERROR-PIPE-BUSY = or ;
 
-\ The server end's out and in buffer sizes: the bytes its way, none the other.
-: BUFFERS ( n -- n n )
-   ACCESS-INBOUND = if 0 PIPE-BYTES else PIPE-BYTES 0 then ;
-
-\ A new pipe's server end, flowing in the direction given, its name in
-\ WIDE-A, and 0; or -1 and the errno. A name an instance outside this
-\ process holds moves on to the next.
-: NEW-PIPE ( n -- n n ) {: dir :}
+\ A new pipe's server end, with the flags given, its name in WIDE-A, and 0;
+\ or -1 and the errno. A name an instance outside this process holds moves
+\ on to the next.
+: NEW-PIPE ( n -- n n ) {: flags :}
    begin
       1 PIPES atomic-add 1+ PIPE-WIDE {: e :}
       e 0<> if -1 e exit then
-      WIDE-A dir FLAG-OVERLAPPED or FIRST-INSTANCE or
-      REJECT-REMOTE 1 dir BUFFERS 0 0 CREATE-PIPE {: h :}
+      WIDE-A ACCESS-INBOUND flags or FIRST-INSTANCE or
+      REJECT-REMOTE 1 0 PIPE-BYTES 0 0 CREATE-PIPE {: h :}
       h INVALID-HANDLE <> if h 0 exit then
       NAME-TAKEN? 0= if FAILED exit then
    again ;
 
-\ The server end, flowing in the direction given and overlapped, the client
-\ end, synchronous with the access given, and 0; or -1 -1 and the errno
-\ negated. Neither is inherited.
-: PIPE-ENDS ( n n -- n n n ) {: dir access :}
-   dir NEW-PIPE {: srv e :}
+\ The read end, the server end with the first flags given, the write end,
+\ the client end with the second, and 0; or -1 -1 and the errno negated.
+\ Neither is inherited. A server end is denied a query of the write quota.
+: PIPE-ENDS ( n n -- n n n ) {: srv-flags cli-flags :}
+   srv-flags NEW-PIPE {: srv e :}
    e 0<> if -1 -1 e negate exit then
-   WIDE-A access 0 0 OPEN-EXISTING 0 0 CREATE-FILE {: cli :}
+   WIDE-A GENERIC-WRITE FILE-READ-ATTRIBUTES or 0 0 OPEN-EXISTING
+   cli-flags 0 CREATE-FILE {: cli :}
    cli INVALID-HANDLE = if
       FAILED nip {: why :}
       srv CLOSE-HANDLE drop
@@ -1761,14 +1804,11 @@ variable PIPES                          \ the pipe names this process made
 public
 \ A pipe: read end, write end and 0. The read end is overlapped, so POLL can
 \ wait on it; the write end is synchronous. Neither is inherited.
-: PIPE ( -- n n n )
-   ACCESS-INBOUND GENERIC-WRITE FILE-READ-ATTRIBUTES or PIPE-ENDS ;
+: PIPE ( -- n n n ) FLAG-OVERLAPPED 0 PIPE-ENDS ;
 
 \ PIPE's mirror, for a child's stdin: a synchronous read end, which a
 \ child's plain ReadFile expects, and an overlapped write end.
-: PIPE-TO-CHILD ( -- n n n )
-   ACCESS-OUTBOUND GENERIC-READ PIPE-ENDS {: w r e :}
-   r w e ;
+: PIPE-TO-CHILD ( -- n n n ) 0 FLAG-OVERLAPPED PIPE-ENDS ;
 
 private
 1 constant HANDLE-FLAG-INHERIT
