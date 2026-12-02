@@ -238,4 +238,71 @@ FUNCTION: RENAME-AT renameat ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SYNCFS syncfs ( n -- i32 ) ;FUNCTION
 FUNCTION: SYNC-FILE-RANGE sync_file_range ( n n n n -- i32 ) ;FUNCTION
 
+private
+\ Darwin's fcntl that flushes the drive's own cache, which its fsync leaves to
+\ a power loss: xnu bsd/sys/fcntl.h.
+51 constant F-FULLFSYNC
+
+\ Darwin's fcntl that orders writes without a drive flush: xnu bsd/sys/fcntl.h.
+85 constant F-BARRIERFSYNC
+
+\ Host errnos: ENOTTY is 25 on macOS and Linux; ENOTSUP is Darwin's sys/errno.h
+\ value, which only the macOS arm reads.
+25 constant ENOTTY
+45 constant ENOTSUP
+
+\ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
+: FCNTL-SYNC ( n n -- n ) {: fd cmd :}
+   HB-TARGET-MACOS? if
+      fd cmd 0 FCNTL 0= if 0 exit then
+      ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
+      0= if -1 exit then
+   then
+   fd FSYNC ;
+
+public
+: FULL-SYNC ( n -- n ) F-FULLFSYNC FCNTL-SYNC ;
+
+\ Orders the data before the rename; Darwin's barrier spares the drive flush.
+: ORDER-SYNC ( n -- n ) F-BARRIERFSYNC FCNTL-SYNC ;
+
+\ A SEARCH-DIR-FLAGS directory's entries on disk; -1 leaves the cause in ERRNO.
+\ Darwin syncs the search-only dir. Linux opened it O_PATH, which fsync rejects
+\ (EBADF), so it syncs the dir reopened to read; one the caller cannot list
+\ stays unsynced.
+: DIR-SYNC ( n -- n ) {: dir :}
+   HB-TARGET-MACOS? if dir FULL-SYNC exit then
+   dir S\" .\z" STR:DATA OPEN-DIR-FLAGS 0 OPEN-AT {: fd:n :}
+   fd 0 < if ERRNO EACCES = if 0 else -1 then exit then
+   fd FSYNC {: rc:n :}
+   fd CLOSE-ERRNO drop
+   rc ;
+
+private
+\ sync_file_range(2) and its SYNC_FILE_RANGE_WRITE, Linux's: starts the
+\ writeback of a file's dirty pages without waiting for it.
+2 constant SFR-WRITE
+
+public
+\ Starting each file's writeback as it is written lets a group's blocks be
+\ allocated in one journal transaction and each later fsync find its data under
+\ way, as PostgreSQL's pre_sync_fname does. A hint: its result is unread.
+\ Darwin has no such call.
+: WRITEBACK-HINT ( n -- ) {: fd :}
+   HB-TARGET-LINUX? if
+      fd 0 0 SFR-WRITE SYNC-FILE-RANGE drop
+   then ;
+
+private
+4 constant RENAME-EXCL                \ renameatx_np's RENAME_EXCL
+
+public
+1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
+: RENAME-AT-NOREPLACE ( n ^u8 ^u8 -- n ) {: dir src:^ dst:^ :}
+   HB-TARGET-MACOS? if dir src dir dst RENAME-EXCL RENAMEATX-NP
+   else dir src dir dst NO-REPLACE RENAMEAT2 then ;
+
+\ Whether SYNCFS exists: Linux's syncfs; Darwin has none.
+: SYNCFS? ( -- bool ) HB-TARGET-LINUX? ;
+
 ;package

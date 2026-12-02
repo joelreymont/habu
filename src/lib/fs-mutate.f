@@ -34,8 +34,7 @@ private
 1 constant CLEANUP-DIR
 2 constant CLEANUP-TREE
 $2D constant DASH
-4 constant RENAME-EXCL                \ renameatx_np's RENAME_EXCL
-1 constant NO-REPLACE                 \ renameat2's RENAME_NOREPLACE
+EXPORT OS-FILE:NO-REPLACE
 
 \ The cleanup registry is one MEM:ALLOC-CELLS row the process owns. Slot i is
 \ CLEANUP-STRIDE cells at cell i * CLEANUP-STRIDE: the path's length, its kind,
@@ -137,8 +136,7 @@ private
 \ kept, if dst names an entry. File systems without it (NFS, 9p) throw E-FS-IO.
 : RENAME-NOREPLACE ( n ^u8 ^u8 -- bool )
    {: dir src:^ dst:^ :}
-   HB-TARGET-MACOS? if dir src dir dst RENAME-EXCL OS-FILE:RENAMEATX-NP
-   else dir src dir dst NO-REPLACE OS-FILE:RENAMEAT2 then
+   dir src dst OS-FILE:RENAME-AT-NOREPLACE
    0= if true exit then
    OS-FILE:ERRNO EEXIST = if false exit then
    E-FS-IO ERRNO-FAIL ;
@@ -562,18 +560,6 @@ private
 : ATOMIC-SEED ( -- n )
    mono-ns getpid xor ;
 
-\ Darwin's fcntl that flushes the drive's own cache, which its fsync leaves to
-\ a power loss: xnu bsd/sys/fcntl.h.
-51 constant F-FULLFSYNC
-
-\ Darwin's fcntl that orders writes without a drive flush: xnu bsd/sys/fcntl.h.
-85 constant F-BARRIERFSYNC
-
-\ Host errnos: macOS sys/errno.h, Linux asm-generic/errno.h.
-25 constant ENOTTY
-: ENOTSUP ( -- n )
-   HB-TARGET-MACOS? if 45 else 95 then ;
-
 \ A line `<CLASS> habu: <place>: <text>` on fd 2 is written in pieces: a place
 \ of PATH-CAP bytes with its text overflows the 1 KiB string builder.
 : SAY ( str -- ) {: s:str :}
@@ -637,20 +623,9 @@ private
    repeat drop
    E-FS-IO ERRNO-FAIL ;
 
-\ Darwin's fcntl cmd, or fsync on a file system that rejects it and elsewhere.
-: FCNTL-SYNC ( n n -- n ) {: fd cmd :}
-   HB-TARGET-MACOS? if
-      fd cmd 0 OS-FILE:FCNTL 0= if fd exit then
-      OS-FILE:ERRNO dup EINVAL = over ENOTTY = or swap ENOTSUP = or
-      0= if E-FS-IO ERRNO-FAIL then
-   then
-   fd OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then
-   fd ;
+: ATOMIC-SYNC ( n -- n ) dup OS-FILE:FULL-SYNC 0<> if E-FS-IO ERRNO-FAIL then ;
 
-: ATOMIC-SYNC ( n -- n ) F-FULLFSYNC FCNTL-SYNC ;
-
-\ Orders the data before the rename; Darwin's barrier spares the drive flush.
-: ORDER-SYNC ( n -- n ) F-BARRIERFSYNC FCNTL-SYNC ;
+: ORDER-SYNC ( n -- n ) dup OS-FILE:ORDER-SYNC 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Stack-preserving under `catch`.
 : ATOMIC-FILL ( n str n -- n str n ) {: fd src:str mode :}
@@ -661,22 +636,9 @@ private
    fd ATOMIC-SYNC drop
    fd src mode ;
 
-\ Runs after the publish, hence E-FS-SYNC. Darwin syncs the search-only dir.
-\ Linux opened it O_PATH, which fsync rejects (EBADF), so it syncs the dir
-\ reopened to read; one the caller cannot list stays unsynced.
-: ATOMIC-SYNC-DIR ( n -- n ) {: dir :}
-   HB-TARGET-LINUX? if
-      dir S\" .\z" STR:DATA OPEN-DIR-FLAGS 0 OS-FILE:OPEN-AT
-   else dir then {: fd:n :}
-   fd 0 < if
-      OS-FILE:ERRNO EACCES = if dir exit then
-      E-FS-SYNC ERRNO-FAIL
-   then
-   fd [: ATOMIC-SYNC ;] catch {: code:n :}
-   drop
-   HB-TARGET-LINUX? if fd CLOSE-FD drop then
-   code 0<> if E-FS-SYNC throw then
-   dir ;
+\ Runs after the publish, hence E-FS-SYNC.
+: ATOMIC-SYNC-DIR ( n -- n )
+   dup OS-FILE:DIR-SYNC 0<> if E-FS-SYNC ERRNO-FAIL then ;
 
 : SYNC-PATH ( str [ n -- n ] -- ) {: path:str sync :}
    path >PATHZ OS-FILE:OPEN-RD {: fd :}
@@ -706,7 +668,7 @@ public
 \ On return directory path, every directory and regular file under it and its
 \ name in its parent are on disk. A throw sets FS:ERRNO.
 : SYNC-TREE ( str -- )
-   HB-TARGET-MACOS? if SYNC-EACH else SYNC-FS then ;
+   OS-FILE:SYNCFS? if SYNC-FS else SYNC-EACH then ;
 
 \ Renames from over to and syncs to's directory, opened first: a throw before
 \ the rename leaves both names; E-FS-SYNC is the sync's, after the rename.
@@ -856,19 +818,6 @@ private
 \ NAME_MAX, the longest name component, in bytes, on Linux and Darwin.
 255 constant NAME-MAX
 
-\ sync_file_range(2) and its SYNC_FILE_RANGE_WRITE, Linux's: starts the
-\ writeback of a file's dirty pages without waiting for it.
-2 constant SFR-WRITE
-
-\ Starts each file's writeback as FILL writes it, so the group's blocks are
-\ allocated in one journal transaction and each SYNC fsync finds its data
-\ under way, as PostgreSQL's pre_sync_fname does. A hint: its result is
-\ unread. Darwin has no such call.
-: HINT-WRITE ( n -- ) {: fd :}
-   HB-TARGET-LINUX? if
-      fd 0 0 SFR-WRITE OS-FILE:SYNC-FILE-RANGE drop
-   then ;
-
 \ A slot: sibling descriptor (-1 none open), name length (0 none to publish or
 \ unlink), byte count; then the sibling's and the target's names, NUL-ended.
 SIBLING-LEN-MAX 1+ constant SIB-ROOM
@@ -905,7 +854,7 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    sibu slot SLOT-SIB-LEN !
    src STR:LEN slot SLOT-BYTES !
    fd src ATOMIC-WRITE-FD
-   fd HINT-WRITE ;
+   fd OS-FILE:WRITEBACK-HINT ;
 
 : CREATE-FILL ( R n str ^u8 n n [ R n -- R str str ] -- R )
    {: dir path:str slots:^ first size body :}
