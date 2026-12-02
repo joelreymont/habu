@@ -104,7 +104,7 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
 
 \ A program calling the file words: the link judges only what MAIN reaches.
 : FILES-SRC ( -- str )
-   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE ;" ;
+   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: MAIN ( -- ) FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS:REMOVE-TREE ;" ;
 
 \ Two builds: the warm one reuses what the cold one left under HABU_OUT.
 : SAME-BUILDS ( CMD:command -- CMD:command )

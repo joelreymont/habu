@@ -193,6 +193,11 @@ public
 : READ ( n SPAN:span<u8> -- n ) read ;
 : WRITE ( n str -- n ) write ;
 
+\ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
+\ (1 << 30) - 2 on Linux, -2 on macOS.
+: UTIME-OMIT ( -- n )
+   HB-TARGET-LINUX? if $3FFFFFFE else -2 then ;
+
 \ "Try again", EWOULDBLOCK on both hosts.
 : EAGAIN ( -- n ) HB-TARGET-MACOS? if 35 else 11 then ;
 

@@ -38,6 +38,7 @@ FUNCTION: REMOVE-DIRECTORY RemoveDirectoryW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-ATTRIBUTES SetFileAttributesW ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: MOVE-FILE MoveFileExW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
+FUNCTION: SET-POINTER SetFilePointerEx ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
 ;FUNCTION
 FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
@@ -517,8 +518,15 @@ public
    h OVERLAPPED? if h data len READ-OVERLAPPED ROW exit then
    h data len GOT 0 READ-FILE 0<> READ-OUTCOME ROW ;
 
-: WRITE ( n str -- n ) {: h text:str :}
-   h text STR:DATA text STR:LEN IO-MAX min GOT 0 WRITE-FILE 0<> MOVED ROW ;
+private
+: WRITE-CORE ( n str -- n n ) {: h text:str :}
+   h text STR:DATA text STR:LEN IO-MAX min GOT 0 WRITE-FILE 0<> MOVED ;
+
+public
+: WRITE ( n str -- n ) WRITE-CORE ROW ;
+
+\ write(2) through libc: a failure's cause is in ERRNO.
+: WRITE-ERRNO ( n str -- n ) WRITE-CORE LIBC ;
 
 private
 \ The stat64 layout's fields FS-ABI does not name.
@@ -828,6 +836,36 @@ public
    len END-OF-FILE LE:U64!
    h END-OF-FILE-INFO END-OF-FILE OS-FILE-ABI:END-OF-FILE-BYTES SET-FILE-INFO
    0<> OUTCOME LIBC ;
+
+\ A tv_nsec FUTIMENS leaves that time for.
+-2 constant UTIME-OMIT
+
+private
+8 constant BASIC-ACCESS
+16 constant BASIC-WRITE
+
+\ The timespec at ts as FILETIME ticks in BASIC at offset n; UTIME-OMIT leaves
+\ the 0 there, which keeps that time.
+: TIMESPEC>BASIC ( ^u8 n -- ) {: ts:^ at :}
+   ts 8 + LE:U64@ {: ns :}
+   ns UTIME-OMIT = if exit then
+   ts LE:U64@ TICKS-PER-S * ns 100 / + EPOCH-TICKS + BASIC at + LE:U64! ;
+
+: POS ( -- ^u8 ) BLOCK OS-FILE-ABI:POS-OFF + ;
+
+public
+\ futimens's two timespecs, access then modification.
+: FUTIMENS ( n ^u8 -- n ) {: h times:^ :}
+   BASIC OS-FILE-ABI:BASIC-BYTES ZERO
+   times BASIC-ACCESS TIMESPEC>BASIC
+   times 16 + BASIC-WRITE TIMESPEC>BASIC
+   h BASIC-INFO BASIC OS-FILE-ABI:BASIC-BYTES SET-FILE-INFO 0<> OUTCOME LIBC ;
+
+\ SetFilePointerEx's FILE_BEGIN, FILE_CURRENT and FILE_END are SEEK_SET,
+\ SEEK_CUR and SEEK_END.
+: LSEEK ( n n n -- n ) {: h off whence :}
+   h off POS whence SET-POINTER 0<> OUTCOME LIBC 0<> if -1 exit then
+   POS LE:U64@ ;
 
 private
 \ OVERLAPPED: the offset's low and high halves at 16 and 20, the rest 0.

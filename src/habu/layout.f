@@ -1085,6 +1085,7 @@ PATH-CAP 1 + constant WIDE-UNITS
 8 constant END-OF-FILE-BYTES            \ FILE_END_OF_FILE_INFO
 8 constant TAG-BYTES                    \ FILE_ATTRIBUTE_TAG_INFO
 4 constant GOT-BYTES                    \ a DWORD
+8 constant POS-BYTES                    \ a LARGE_INTEGER
 64 constant PIPE-NAME-BYTES
 0 constant CAUSE-OFF
 CAUSE-OFF 1 cells + constant ARMED-OFF
@@ -1100,7 +1101,8 @@ INFO-OFF INFO-BYTES + 7 + 8 / 8 * constant BASIC-OFF
 BASIC-OFF BASIC-BYTES + constant END-OF-FILE-OFF
 END-OF-FILE-OFF END-OF-FILE-BYTES + constant TAG-OFF
 TAG-OFF TAG-BYTES + constant GOT-OFF
-GOT-OFF GOT-BYTES + 7 + 8 / 8 * constant PIPE-NAME-OFF
+GOT-OFF GOT-BYTES + 7 + 8 / 8 * constant POS-OFF
+POS-OFF POS-BYTES + constant PIPE-NAME-OFF
 PIPE-NAME-OFF PIPE-NAME-BYTES + constant WIDE-A-OFF
 WIDE-A-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant WIDE-B-OFF
 WIDE-B-OFF WIDE-UNITS 2 * + 7 + 8 / 8 * constant END

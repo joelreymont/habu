@@ -124,12 +124,8 @@ private
 1000000 constant NS-PER-MS
 1000000000 constant NS-PER-S
 
-0 constant SEEK-SET                  \ the same number on macOS and Linux
+0 constant SEEK-SET                  \ the same number on every host
 
-\ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
-\ (1 << 30) - 2 on Linux, -2 on macOS.
-: UTIME-OMIT ( -- n )
-   HB-TARGET-LINUX? if $3FFFFFFE else -2 then ;
 
 \ Throws n with the failed libc call's errno as this task's FS:ERRNO.
 : ERRNO-FAIL ( n -- )
@@ -140,7 +136,7 @@ TASK:+USER POLL-ROW pollfd
 
 : TIMES! ( n n -- )
    {: sec:n ns:n :}
-   UTIME-OMIT 0 TIMES TASK-TIMESPEC:NSEC !
+   OS-FILE:UTIME-OMIT 0 TIMES TASK-TIMESPEC:NSEC !
    sec 1 TIMES TASK-TIMESPEC:SEC !
    ns 1 TIMES TASK-TIMESPEC:NSEC ! ;
 
