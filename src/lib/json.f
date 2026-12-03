@@ -33,8 +33,8 @@
 \ JSON.parse keeps the last. A first value other than an object throws
 \ E-JSON-READ-STATE before the rest is read.
 \ Writing goes through the nominal `^JSON:writer`, minted only by the typed
-\ storage definers; one never opened (the definer's zero image) or already
-\ closed rejects every operation with E-JSON-WRITE-STATE.
+\ storage definers; an emitter, RESET or WRITTEN$ on one never opened (the
+\ definer's zero image) or already closed faults on its null output.
 \ Every emitter answers its writer and appends all of its bytes or none; a
 \ document that hit a rejection is incomplete until RESET or CLOSE.
 \ WRITE-STRING, WRITE-KEY and WRITE-STRING-PART take UTF-8 text, else
@@ -47,13 +47,8 @@
 \ When indented, a START or COMMA puts the next key, value, RAW or START on a
 \ new line indented by depth times width; an END closes on its own line, except
 \ `{}` and `[]`; string parts never break.
-\ A COMMA right after a START writes nothing; after a value it writes the
-\ comma. Between WRITE-STRING-START and WRITE-STRING-END only string parts
-\ and the end are taken. These are E-JSON-WRITE-STATE, rejected before any byte
-\ is written: a COMMA before any token, after a comma or a key, or inside an
-\ open string; an END with no open container, after a comma or a key, or
-\ inside an open string; any other token inside an open string; a string part
-\ or end outside one.
+\ A COMMA right after a START writes nothing; anywhere else it writes the
+\ comma. Calls in an order JSON does not allow write malformed JSON.
 \ WRITE-KEY writes `"k": ` when indented and `"k":` when compact.
 \ WRITE-STRING-PART appends whole UTF-8 scalars, escaped.
 \ COPY-VALUE writes a JSON:value through the writer's tokens, keeping member

@@ -655,10 +655,8 @@ generates: FAULT ( -- n )
 -2806 s" replacing an installed file failed before its rename: the old file is kept" ERROR:CODE E-BUILD-INSTALL
 -3000 s" a table index or count is outside the table" ERROR:CODE E-TBL-BOUNDS
 -3001 s" a table field's value is negative, too long, or of a kind the table has no row for" ERROR:CODE E-TBL-FIELD
--3100 s" the value does not fit the caller's output buffer" ERROR:CODE E-JSON-WRITE-CAPACITY
+-3100 s" the nesting depth times the indent does not fit in memory" ERROR:CODE E-JSON-WRITE-CAPACITY
 -3101 s" a negative U or indent, or string, key or part text that is not UTF-8" ERROR:CODE E-JSON-WRITE-BYTE
--3102 s" the writer is not open, or a call its layout rejects" ERROR:CODE E-JSON-WRITE-STATE
--3103 s" the output buffer is null, or its capacity is negative" ERROR:CODE E-JSON-WRITE-OUTPUT
 -3300 s" an index outside the vector's elements, or a vector not made" ERROR:CODE E-VEC-BOUNDS
 -3301 s" a vector count below 0 or past the most bytes a vector holds" ERROR:CODE E-VEC-CAPACITY
 -3500 s" a declaration's arguments need more cells than a C call passes, or a callback argument index is outside its registers" ERROR:CODE E-FFI-ARITY

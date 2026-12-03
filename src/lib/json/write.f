@@ -84,24 +84,19 @@ create JW-ESC-W
    1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c,   \ $E0
    1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c, 1 c,   \ $F0
 
-\ The output vector, NULL before OPEN and after CLOSE.
-: JW-OUT@ ( ^writer -- ^VEC:vector<u8> )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
-   v ;
-
-\ The output vector, or E-JSON-WRITE-STATE before OPEN and after CLOSE.
 : JW-OUT ( ^writer -- ^VEC:vector<u8> )
-   JW-OUT@ {: v:^ :}
-   v NULL-PTR = if E-JSON-WRITE-STATE throw then
+   @ JSON-WRITER:UNMAKE
+   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
    v ;
 
-\ indent, depth, layout. Unchecked: also reads a closed writer.
 : JW-LAYOUT@ ( ^writer -- n n writer-layout )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   @ JSON-WRITER:UNMAKE
+   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
    indent depth layout ;
 
 : JW-ASCII@ ( ^writer -- bool )
-   @ JSON-WRITER:UNMAKE {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   @ JSON-WRITER:UNMAKE
+   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
    ascii ;
 
 : JW-LAYOUT! ( ^writer n writer-layout -- )
@@ -109,12 +104,10 @@ create JW-ESC-W
    w @ JSON-WRITER:UNMAKE 2drop {: v:^ indent:n ascii:bool :}
    v indent ascii depth layout JSON-WRITER:MAKE w ! ;
 
-\ A span's offset in the writer's output, whose written bytes hold it whole;
-\ -1 for a span outside the output's room and for a closed writer, whose
-\ write then throws E-JSON-WRITE-STATE.
+\ A span's offset in the output, whose written bytes hold it whole; -1 for a
+\ span outside the output's room.
 : JW-ALIAS ( ^writer str -- n ) {: w s:str :}
-   w JW-OUT@ {: v:^ :}
-   v NULL-PTR = if -1 exit then
+   w JW-OUT {: v:^ :}
    v VEC:BYTES STR:DATA {: base:^ :}
    s STR:DATA base < if -1 exit then
    s STR:DATA base - {: off:n :}
@@ -140,12 +133,12 @@ create JW-ESC-W
 \ The indent is the one size memory does not bound: a break is at most half
 \ of MEM-MAX-N bytes, so its sum with any count of bytes in memory fits a cell.
 : JW-BREAK-N ( n n -- n ) {: indent:n depth:n :}
-   indent 0= if 0 exit then
+   indent 0= depth 0< or if 0 exit then
    depth MEM-MAX-N 2 / 1- indent / > if E-JSON-WRITE-CAPACITY throw then
    depth indent * 1+ ;
 
-\ Reserve a token of count bytes behind a break of brk bytes as one room, then
-\ write the break; the token writes into the rest.
+\ One room for a break of brk bytes and the token's count bytes after it, then
+\ the break.
 : JW-BREAK-AT ( ^writer n n -- ^writer ) {: w count:n brk:n :}
    w count brk + JW-ROOM drop
    brk 0= if w exit then
@@ -157,7 +150,6 @@ create JW-ESC-W
 \ A rejection leaves the length, depth and layout unchanged.
 : JW-TOKEN ( ^writer n -- ^writer )
    {: w count:n :}
-   w JW-OUT drop
    w JW-LAYOUT@ {: indent:n depth:n layout:writer-layout :}
    layout MATCH writer-layout
       fresh OF 0 ENDOF
@@ -165,7 +157,7 @@ create JW-ESC-W
       opened OF indent depth JW-BREAK-N ENDOF
       separated OF indent depth JW-BREAK-N ENDOF
       keyed OF 0 ENDOF
-      quoting OF E-JSON-WRITE-STATE throw ENDOF
+      quoting OF 0 ENDOF
    ;MATCH {: brk:n :}
    w count brk JW-BREAK-AT
    depth construct writer-layout valued JW-LAYOUT!
@@ -177,20 +169,6 @@ create JW-ESC-W
    w depth layout JW-LAYOUT!
    w ;
 
-: JW-QUOTING ( ^writer -- ^writer )
-   {: w :}
-   w JW-OUT drop
-   w JW-LAYOUT@ {: indent:n depth:n layout:writer-layout :}
-   layout MATCH writer-layout
-      fresh OF E-JSON-WRITE-STATE throw ENDOF
-      valued OF E-JSON-WRITE-STATE throw ENDOF
-      opened OF E-JSON-WRITE-STATE throw ENDOF
-      separated OF E-JSON-WRITE-STATE throw ENDOF
-      keyed OF E-JSON-WRITE-STATE throw ENDOF
-      quoting OF ENDOF
-   ;MATCH
-   w ;
-
 : JW-START ( ^writer n -- ^writer )
    {: w c:n :}
    w 1 JW-TOKEN c JW-C drop
@@ -200,16 +178,14 @@ create JW-ESC-W
 
 : JW-END ( ^writer n -- ^writer )
    {: w c:n :}
-   w JW-OUT drop
    w JW-LAYOUT@ {: indent:n depth:n layout:writer-layout :}
-   depth 0= if E-JSON-WRITE-STATE throw then
    layout MATCH writer-layout
-      fresh OF E-JSON-WRITE-STATE throw ENDOF
+      fresh OF 0 ENDOF
       valued OF indent depth 1- JW-BREAK-N ENDOF
       opened OF 0 ENDOF
-      separated OF E-JSON-WRITE-STATE throw ENDOF
-      keyed OF E-JSON-WRITE-STATE throw ENDOF
-      quoting OF E-JSON-WRITE-STATE throw ENDOF
+      separated OF 0 ENDOF
+      keyed OF 0 ENDOF
+      quoting OF 0 ENDOF
    ;MATCH {: brk:n :}
    w 1 brk JW-BREAK-AT c JW-C drop
    w depth 1- construct writer-layout valued JW-LAYOUT!
@@ -223,7 +199,6 @@ public
 \ last use.
 : OPEN ( ^writer ^VEC:vector<u8> -- ^writer )
    {: w v:^ :}
-   v NULL-PTR = if E-JSON-WRITE-OUTPUT throw then
    v 0 VEC:RESIZE
    v 0 false 0 construct writer-layout fresh
    JSON-WRITER:MAKE w !
@@ -235,9 +210,8 @@ public
    w 0 construct writer-layout fresh JW-LAYOUT!
    w ;
 
-\ Reads only the writer, so the caller may have deleted the vector already.
+\ Writes only the writer, so the caller may have deleted the vector already.
 : CLOSE ( ^writer -- ) {: w :}
-   w JW-OUT drop
    NULL-PTR 0 false 0 construct writer-layout fresh
    JSON-WRITER:MAKE w ! ;
 
@@ -254,14 +228,12 @@ public
 : WRITE-INDENT! ( ^writer n -- ^writer )
    {: w indent:n :}
    indent 0 < if E-JSON-WRITE-BYTE throw then
-   w JW-OUT drop
    w @ JSON-WRITER:UNMAKE {: v:^ old:n ascii:bool depth:n layout:writer-layout :}
    v indent ascii depth layout JSON-WRITER:MAKE w !
    w ;
 
 : WRITE-ASCII! ( ^writer bool -- ^writer )
    {: w ascii:bool :}
-   w JW-OUT drop
    w @ JSON-WRITER:UNMAKE {: v:^ indent:n old:bool depth:n layout:writer-layout :}
    v indent ascii depth layout JSON-WRITER:MAKE w !
    w ;
@@ -420,11 +392,10 @@ public
    1 JW-TOKEN JW-DQ JW-C construct writer-layout quoting JW-MARK ;
 
 : WRITE-STRING-PART ( ^writer str -- ^writer )
-   {: w s:str :}
-   w JW-QUOTING s false 0 JW-QUOTED ;
+   false 0 JW-QUOTED ;
 
 : WRITE-STRING-END ( ^writer -- ^writer )
-   JW-QUOTING JW-DQ JW-C construct writer-layout valued JW-MARK ;
+   JW-DQ JW-C construct writer-layout valued JW-MARK ;
 
 : WRITE-OBJECT-START ( ^writer -- ^writer )
    JW-LBRACE JW-START ;
@@ -440,19 +411,18 @@ public
 
 : WRITE-COMMA ( ^writer -- ^writer )
    {: w :}
-   w JW-OUT drop
    w JW-LAYOUT@ {: indent:n depth:n layout:writer-layout :}
    layout MATCH writer-layout
-      fresh OF E-JSON-WRITE-STATE throw ENDOF
-      valued OF
-         w JW-COMMA-C JW-C drop
-         w depth construct writer-layout separated JW-LAYOUT!
-      ENDOF
-      opened OF ENDOF
-      separated OF E-JSON-WRITE-STATE throw ENDOF
-      keyed OF E-JSON-WRITE-STATE throw ENDOF
-      quoting OF E-JSON-WRITE-STATE throw ENDOF
-   ;MATCH
+      fresh OF true ENDOF
+      valued OF true ENDOF
+      opened OF false ENDOF
+      separated OF true ENDOF
+      keyed OF true ENDOF
+      quoting OF true ENDOF
+   ;MATCH if
+      w JW-COMMA-C JW-C drop
+      w depth construct writer-layout separated JW-LAYOUT!
+   then
    w ;
 
 : WRITE-NULL ( ^writer -- ^writer )

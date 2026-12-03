@@ -28,3 +28,12 @@ Acceptance case (AIO loop words deleted): E-AIO-STATE no longer exists; the
 switched-off cases in src/lib/aio-test.f (CASE-OWNER-REJECTION, CASE-AWAIT-TWICE,
 CASE-GROUP-OWNER) expect it, so the restored ownership checks name their own code
 and those cases expect that.
+
+Acceptance case (JSON writer checks deleted): E-JSON-WRITE-SOURCE, -STATE and
+-OUTPUT no longer exist. --checks restores src/lib/json/write.f's
+past-written source test in JW-ALIAS, the open-writer test (in CLOSE,
+WRITE-INDENT! and WRITE-ASCII! too), OPEN's null output and the call-order
+rejections of JW-TOKEN, JW-END, WRITE-COMMA and the string parts, each naming
+its own code. Their switched-off cases sit in src/lib/json-write-test.f's
+`false [if]` block, which calls JWT-CHECKS-MAIN. The past-written test and
+WRITE-ASCII!'s open-writer test had no case: each gets one.
