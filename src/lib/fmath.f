@@ -1,12 +1,18 @@
 \ fmath.f - integer roots, rounded integer quotients and transcendental floats
 \ in checked Habu, without libm or a new engine primitive. SIN and COS carry
-\ fdlibm's kernels and its three-piece pi/2 reduction, and ACOS is fdlibm's arc
-\ cosine; FLN uses an atanh series and FPOW is exp(exponent * ln(base)): an
-\ approximation, not a correctly rounded libm.
+\ fdlibm's kernels and its three-piece pi/2 reduction, ACOS is fdlibm's arc
+\ cosine and ATAN2 is FreeBSD msun's fdlibm two-argument arc tangent; FLN uses
+\ an atanh series and FPOW is exp(exponent * ln(base)): an approximation, not
+\ a correctly rounded libm.
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
+\ fdlibm's atan (s_atan.c) and atan2 (e_atan2.c). atan t = t - t^3 P(t^2) for
+\ |t| < 0.4375; past it, atan t = atan c + atan((t - c)/(1 + t c)) for c of
+\ 1/2, 1 or 3/2, or c = infinity, where the reduced argument is -1/t. Each
+\ atan c is a hi and lo pair. atan2 y x = atan(y/x) for x > 0 and
+\ +-(pi - atan|y/x|) for x < 0, PI-LO carrying pi's tail.
 \ Errors: E-DOMAIN, E-OUTPUT. Sampled accuracy: FLN-ACC. Error bounds:
 \ BOUND-INPUTS.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module state.
@@ -482,6 +488,94 @@ public
    x ABS-BITS HALF-BITS < if x ACOS-SMALL exit then
    x f0< if x ACOS-NEGATIVE exit then
    x ACOS-POSITIVE ;
+
+private
+
+: PI-LO ( -- r ) $3CA1A62633145C07 TRIG-BITS ;   \ pi - PI
+: ATAN-T0  ( -- r ) $3FD555555555550D TRIG-BITS ;
+: ATAN-T1  ( -- r ) $BFC999999998EBC4 TRIG-BITS ;
+: ATAN-T2  ( -- r ) $3FC24924920083FF TRIG-BITS ;
+: ATAN-T3  ( -- r ) $BFBC71C6FE231671 TRIG-BITS ;
+: ATAN-T4  ( -- r ) $3FB745CDC54C206E TRIG-BITS ;
+: ATAN-T5  ( -- r ) $BFB3B0F2AF749A6D TRIG-BITS ;
+: ATAN-T6  ( -- r ) $3FB10D66A0D03D51 TRIG-BITS ;
+: ATAN-T7  ( -- r ) $BFADDE2D52DEFD9A TRIG-BITS ;
+: ATAN-T8  ( -- r ) $3FA97B4B24760DEB TRIG-BITS ;
+: ATAN-T9  ( -- r ) $BFA2B4442C6A6C2F TRIG-BITS ;
+: ATAN-T10 ( -- r ) $3F90AD3AE322DA11 TRIG-BITS ;
+
+$4410000000000000 constant ATAN-HUGE-BITS  \ at or above: |t| >= 2^66, +-pi/2
+$3FDC000000000000 constant ATAN-SMALL-BITS \ below: |t| < 0.4375, unreduced
+$3FE6000000000000 constant ATAN-HALF-BITS  \ below: |t| < 0.6875, c = 1/2
+$3FF3000000000000 constant ATAN-ONE-BITS   \ below: |t| < 1.1875, c = 1
+$4003800000000000 constant ATAN-WIDE-BITS  \ below: |t| < 2.4375, c = 3/2
+
+\ t^2 P(t^2), split into odd and even halves in w = t^4 as fdlibm sums them.
+: ATAN-SUM ( r -- r ) {: t:r :}
+   t t f* {: z:r :}  z z f* {: w:r :}
+   ATAN-T10 w f* ATAN-T8 f+ w f* ATAN-T6 f+ w f* ATAN-T4 f+ w f* ATAN-T2 f+
+      w f* ATAN-T0 f+ z f* {: odd:r :}
+   ATAN-T9 w f* ATAN-T7 f+ w f* ATAN-T5 f+ w f* ATAN-T3 f+ w f* ATAN-T1 f+ w f*
+   odd swap f+ ;
+
+\ 0.4375 <= a < 2^66: the reduced argument and atan c's hi and lo.
+: ATAN-REDUCE ( r -- r r r ) {: a:r :}
+   a ABS-BITS ATAN-HALF-BITS < if
+      2.0 a f* 1.0 f-  2.0 a f+  f/
+      $3FDDAC670561BB4F TRIG-BITS $3C7A2B7F222F65E2 TRIG-BITS exit
+   then
+   a ABS-BITS ATAN-ONE-BITS < if
+      a 1.0 f-  a 1.0 f+  f/
+      $3FE921FB54442D18 TRIG-BITS $3C81A62633145C07 TRIG-BITS exit
+   then
+   a ABS-BITS ATAN-WIDE-BITS < if
+      a 1.5 f-  1.0 1.5 a f* f+  f/
+      $3FEF730BD281F69B TRIG-BITS $3C7007887AF0CBBD TRIG-BITS exit
+   then
+   -1.0 a f/  PIO2-HI PIO2-LO ;
+
+\ atan t for a finite t.
+: ATAN-KERNEL ( r -- r ) {: t:r :}
+   t ABS-BITS ATAN-HUGE-BITS >= if
+      PIO2-HI PIO2-LO f+  t f0< if fnegate then exit
+   then
+   t ABS-BITS ATAN-SMALL-BITS < if
+      t ABS-BITS TINY-BITS < if t exit then
+      t  t t ATAN-SUM f*  f- exit
+   then
+   t fabs ATAN-REDUCE {: u:r hi:r lo:r :}
+   hi  u ATAN-SUM u f* lo f- u f-  f- {: z:r :}
+   t f0< if z fnegate exit then
+   z ;
+
+\ fdlibm's k: the difference of y's and x's high words, shifted right 20 bits
+\ with the sign: log2|y/x| give or take one when y and x are normal.
+: EXPONENT-GAP ( r r -- n ) {: y:r x:r :}
+   y ABS-BITS 32 rshift  x ABS-BITS 32 rshift -  $100000 FLOOR/ ;
+
+public
+
+\ The angle of the point (x, y) from the positive x axis, in radians, in
+\ [-PI, PI], bit for bit FreeBSD msun's fdlibm atan2 (e_atan2.c), y given
+\ first. A NaN or infinite argument throws E-DOMAIN.
+: ATAN2 ( r r -- r ) {: y:r x:r :}
+   y FINITE? x FINITE? and 0= if E-DOMAIN throw then
+   x 1.0 f= if y ATAN-KERNEL exit then
+   y IEEE754:F64>BITS 0< {: y-neg:bool :}
+   y f0= if
+      x IEEE754:F64>BITS 0< 0= if y exit then
+      y-neg if PI fnegate exit then
+      PI exit
+   then
+   x f0= if y-neg if PIO2-HI fnegate exit then PIO2-HI exit then
+   y x EXPONENT-GAP {: k:n :}
+   k 60 > if
+      PIO2-HI 0.5 PI-LO f* f+  y-neg if fnegate then exit
+   then
+   x f0< k -60 < and if 0.0 else y x f/ fabs ATAN-KERNEL then {: z:r :}
+   x f0< 0= if y-neg if z fnegate exit then z exit then
+   y-neg if z PI-LO f- PI f- exit then
+   PI  z PI-LO f-  f- ;
 
 \ x * 2^n, exact whenever the result is a normal number or an exact subnormal;
 \ a result in the subnormal range rounds once in the final step. Overflow throws
