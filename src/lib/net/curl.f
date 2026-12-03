@@ -1,8 +1,9 @@
 \ curl.f - HTTPS client over libcurl's easy interface: one request and one
 \ response, with no retry policy, authentication, payload format or URL
 \ construction; TLS, redirects, proxies and the CA bundle are libcurl's, but no
-\ proxy carries a request to localhost, 127.0.0.0/8 or ::1. Every setter but
-\ BORROW-BODY! copies its span before it returns.
+\ proxy carries a request to localhost, 127.0.0.0/8 or ::1, and no_proxy and
+\ NO_PROXY are read as the process started. Every setter but BORROW-BODY!
+\ copies its span before it returns.
 \
 \ A handle under PUBLIC-ONLY! speaks HTTPS alone, follows no redirect, takes no
 \ proxy, whatever the environment names, and no pooled connection, and connects
@@ -80,6 +81,7 @@ require src/lib/adt/result.f
 require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/heap.f
+require src/os/env-base.f
 
 package CURL
 public
@@ -272,11 +274,6 @@ FUNCTION: MULTI-POLL curl_multi_poll ( n n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
 
 
-PROCESS-SYMBOLS
-
-FUNCTION: ENV-READ getenv ( ^u8 -- n ) ;FUNCTION
-
-
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
    value minimum < value maximum > or if E-OPERAND throw then ;
 
@@ -371,14 +368,8 @@ CAST: >BYTES ( n -- ^u8 )
 : LOOPBACK-LIST ( -- str ) s" 127.0.0.0/8,::1,localhost" ;
 
 
-\ no_proxy, or NO_PROXY when no_proxy is unset or empty, as libcurl reads them:
-\ through libc, so a setenv after the process started counts.
 : ENV-NOPROXY ( -- str )
-   S\" no_proxy\z" STR:DATA ENV-READ
-   dup 0<> if dup >BYTES c@ 0= if drop 0 then then
-   dup 0= if drop S\" NO_PROXY\z" STR:DATA ENV-READ then
-   dup 0= if drop s" " exit then
-   >BYTES dup ZLEN >str ;
+   s" no_proxy" GETENV dup STR:LEN 0= if drop s" NO_PROXY" GETENV then ;
 
 
 : NOPROXY-JOIN ( handle str SPAN:span<u8> -- n ) {: subject:handle env:str buf :}

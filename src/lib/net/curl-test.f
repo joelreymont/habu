@@ -4,7 +4,9 @@
 \ at a time while the main task drives CURL. It speaks HTTP/1, and cleartext
 \ HTTP/2 to a client that opens with the HTTP/2 preface. A second listener is
 \ never accepted on: the peer that never answers. HABU_NET_TESTS=1 adds one real
-\ HTTPS request.
+\ HTTPS request. A case that reads http_proxy, no_proxy or NO_PROXY runs in a
+\ child engine of this file, `-- MODE PORT`, started with the environment it
+\ needs, against this process's server on PORT.
 \ Run: bin/hb --load src/lib/net/curl-test.f
 \
 \ Failure hypotheses for incremental receive: a memstream may hide bytes until
@@ -22,6 +24,9 @@ require src/lib/test/wait.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process-env.f
+require src/lib/process.f
+require src/lib/process-command.f
+require src/lib/engine-candidate.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/be.f
@@ -74,6 +79,11 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
    HANDLE>ADDR ;
 
 
+\ Whether FINISH published the response in the record at state.
+: CURL-TEST:PUBLISHED? ( n -- bool )
+   S.VALID STATE-FIELD CELL-VIEW atomic@ 0<> ;
+
+
 : CURL-TEST:HOLD ( -- n ) STREAM-HOLD-BYTES ;
 
 
@@ -110,7 +120,6 @@ private
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: N>BLEN ( n -- NUM:byte-len )
-CAST: STATE>CELL ( n -- ^n )
 
 VERSIONED-LIBRARY curl 4
 FUNCTION: PRIVATE-GET curl_easy_getinfo ( n n ^u8 -- i32 )
@@ -124,13 +133,6 @@ FUNCTION: SOCKET-INFO curl_easy_getinfo ( n n ^u8 -- i32 )
 $100015 constant INFO-PRIVATE
 $50002C constant INFO-SOCKET            \ CURLINFO_ACTIVESOCKET
 
-PROCESS-SYMBOLS
-FUNCTION: OPTION-GET getsockopt ( n n n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: ENV-GET getenv ( ^u8 -- n ) ;FUNCTION
-FUNCTION: ENV-DUP strdup ( n -- n ) ;FUNCTION
-FUNCTION: ENV-SET setenv ( ^u8 n n -- i32 ) ;FUNCTION
-FUNCTION: ENV-UNSET unsetenv ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: ENV-FREE free ( n -- ) ;FUNCTION
 
 $7F000001 constant LOOPBACK
 $80 constant BACKLOG                    \ the concurrent case connects MANY-N times at once
@@ -215,9 +217,6 @@ variable SERVER-DONE
 variable SERVER-BAD
 variable SERVER-ERRNO
 variable SERVER-HITS
-variable HTTP-PROXY-OLD
-variable NO-PROXY-OLD
-variable NO-PROXY-UP-OLD
 variable RETRY-POST-HITS
 variable SILENT-LISTENER
 variable SILENT-PORT
@@ -1329,45 +1328,8 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject ;
 
 
-: HTTP-PROXY-Z ( -- ^u8 ) S\" http_proxy\z" STR:DATA ;
-: NO-PROXY-Z ( -- ^u8 ) S\" no_proxy\z" STR:DATA ;
-: NO-PROXY-UP-Z ( -- ^u8 ) S\" NO_PROXY\z" STR:DATA ;
-
-
 : PROXY-URL$ ( -- str )
    SERVER-PORT @ s" " URL-AT ;
-
-
-: ENV-SAVE ( ^u8 -- n )
-   ENV-GET dup 0= if exit then
-   ENV-DUP dup 0= if E-FS-IO throw then ;
-
-
-: ENV-RESTORE ( ^u8 n -- )
-   {: name old:n :}
-   old 0= if
-      name ENV-UNSET
-   else
-      name old 1 ENV-SET
-   then
-   old ENV-FREE
-   0<> if E-FS-IO throw then ;
-
-
-: PROXY-ENV-SET ( -- )
-   HTTP-PROXY-Z ENV-SAVE HTTP-PROXY-OLD !
-   NO-PROXY-Z ENV-SAVE NO-PROXY-OLD !
-   NO-PROXY-UP-Z ENV-SAVE NO-PROXY-UP-OLD !
-   PROXY-URL$ drop 0 SB-APPEND-C
-   HTTP-PROXY-Z SB$ STR:DATA FFI:>CELL 1 ENV-SET 0 T=
-   NO-PROXY-Z S\" \z" STR:DATA FFI:>CELL 1 ENV-SET 0 T=
-   NO-PROXY-UP-Z S\" \z" STR:DATA FFI:>CELL 1 ENV-SET 0 T= ;
-
-
-: PROXY-ENV-RESTORE ( -- )
-   HTTP-PROXY-Z HTTP-PROXY-OLD @ ENV-RESTORE
-   NO-PROXY-Z NO-PROXY-OLD @ ENV-RESTORE
-   NO-PROXY-UP-Z NO-PROXY-UP-OLD @ ENV-RESTORE ;
 
 
 \ An HTTP proxy receives the absolute URL; the same server returns a distinct
@@ -1423,25 +1385,25 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    BODY$ HELLO$ T$= ;
 
 
-: NO-PROXY! ( ^u8 -- ) NO-PROXY-Z swap FFI:>CELL 1 ENV-SET 0 T= ;
-
-
-\ The environment's no_proxy still holds beside the loopback list.
-: NO-PROXY-CASES ( -- )
-   S\" 0.0.0.0\z" STR:DATA NO-PROXY!
+\ The environment's no_proxy still holds beside the loopback list. Each case
+\ runs in a child started with http_proxy set and the no_proxy it names.
+: NAMED-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
    subject CURL:CLEANUP
    s" a host the environment's no_proxy names is reached directly" T-LABEL
-   BODY$ HELLO$ T$=
-   S\" *\z" STR:DATA NO-PROXY!
+   BODY$ HELLO$ T$= ;
+
+
+: EVERY-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: every:CURL:handle :}
    every BODY-CAP >LEN FETCH
    every CURL:CLEANUP
    s" a no_proxy of * reaches every host directly" T-LABEL
-   BODY$ HELLO$ T$=
-   S\" \z" STR:DATA NO-PROXY!
-   NO-PROXY-UP-Z S\" 0.0.0.0\z" STR:DATA FFI:>CELL 1 ENV-SET 0 T=
+   BODY$ HELLO$ T$= ;
+
+
+: UPPER-CASE ( -- )
    PATH-HELLO$ NAMED-READY {: upper:CURL:handle :}
    upper BODY-CAP >LEN FETCH
    upper CURL:CLEANUP
@@ -1471,10 +1433,58 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-CODE @ 7 T= ;
 
 
+\ The cases MODE names, in a child of this file.
+: CHILD-CASES ( str -- ) {: mode:str :}
+   mode s" proxy" STR:= if PROXY-CASES UNIX-PROXY-CASE exit then
+   mode s" named" STR:= if NAMED-CASE exit then
+   mode s" every" STR:= if EVERY-CASE exit then
+   mode s" upper" STR:= if UPPER-CASE exit then
+   s" curl-test: unknown mode" EXIT-STATUS:USAGE die ;
+
+
+: RESULT-CODE ( result<n,n> -- n )
+   MATCH result ok OF ENDOF err OF ENDOF ;MATCH ;
+
+
+\ Runs this file as `-- MODE PORT` with http_proxy naming the server; a
+\ failing child's output is passed on.
+: CHILD ( CMD:command str -- CMD:command ) {: mode:str :}
+   s" --load" CMD:ARG+  s" src/lib/net/curl-test.f" CMD:ARG+
+   s" --" CMD:ARG+  mode CMD:ARG+  SERVER-PORT @ FMT:INT$ CMD:ARG+
+   s" http_proxy" PROXY-URL$ CMD:ENV+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   {: rc:n :}
+   rc 0<> if CMD:OUT$ type CMD:ERR$ type then
+   s" a child's proxy cases pass" T-LABEL
+   rc 0 T= ;
+
+
+: PROXY-CHILD ( CMD:command -- CMD:command )
+   s" no_proxy" CMD:UNSETENV  s" NO_PROXY" CMD:UNSETENV
+   s" proxy" CHILD ;
+
+
+: NAMED-CHILD ( CMD:command -- CMD:command )
+   s" no_proxy" s" 0.0.0.0" CMD:ENV+  s" NO_PROXY" CMD:UNSETENV
+   s" named" CHILD ;
+
+
+: EVERY-CHILD ( CMD:command -- CMD:command )
+   s" no_proxy" s" *" CMD:ENV+  s" NO_PROXY" CMD:UNSETENV
+   s" every" CHILD ;
+
+
+: UPPER-CHILD ( CMD:command -- CMD:command )
+   s" no_proxy" s" " CMD:ENV+  s" NO_PROXY" s" 0.0.0.0" CMD:ENV+
+   s" upper" CHILD ;
+
+
 : TEST-PROXY ( -- )
-   PROXY-ENV-SET
-   [: PROXY-CASES UNIX-PROXY-CASE LOOPBACK-CASE NO-PROXY-CASES ;]
-   [: PROXY-ENV-RESTORE ;] finally ;
+   [: PROXY-CHILD ;] CMD:WITH-COMMAND
+   LOOPBACK-CASE
+   [: NAMED-CHILD ;] CMD:WITH-COMMAND
+   [: EVERY-CHILD ;] CMD:WITH-COMMAND
+   [: UPPER-CHILD ;] CMD:WITH-COMMAND ;
 
 
 : TEST-GET ( -- )
@@ -1719,7 +1729,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 : OPTION@ ( n n n -- n ) {: fd:n level:n name:n :}
    0 OPTION-VAL LE:U32!
    4 OPTION-LEN LE:U32!
-   fd level name OPTION-VAL OPTION-LEN OPTION-GET 0 T=
+   fd level name OPTION-VAL OPTION-LEN OS-SOCKET:OPTION@ 0 T=
    OPTION-VAL LE:S32@ ;
 
 
@@ -3649,27 +3659,23 @@ variable DEFER-RETURNED
 
 
 \ Read the handle's existing libcurl private slot before START transfers it to
-\ the loop. Its response-valid cell becomes nonzero only when FINISH publishes
-\ the completed peer response; reading it does not call libcurl on a busy handle.
-: DONE-STATE ( CURL:handle -- ^n ) {: subject:CURL:handle :}
+\ the loop, so that polling its record does not call libcurl on a busy handle.
+: DONE-STATE ( CURL:handle -- n ) {: subject:CURL:handle :}
    subject CURL-TEST:EASY PTR>N INFO-PRIVATE DONE-STATE-CELL PRIVATE-GET 0 T=
-   DONE-STATE-CELL LE:U64@ STATE>CELL ;
-
-
-: DONE-PUBLISHED? ( ^n -- bool ) $18 + atomic@ 0<> ;
+   DONE-STATE-CELL LE:U64@ ;
 
 
 \ The wake that finds the response published leaves the record done, so the
 \ halt meets a ready result.
 : DONE-WORK ( -- )
-   DONE-HANDLE @ DONE-STATE {: state:^ :}
+   DONE-HANDLE @ DONE-STATE {: state:n :}
    DONE-HANDLE @ BODY-CAP >LEN BODY CURL:START
    MATCH CURL:status
       ok OF ENDOF
       failed OF CURL:CODE>N DONE-RC ! ENDOF
    ;MATCH
    DONE-RC @ 0<> if 1 DONE-SETTLED atomic! exit then
-   begin TASK:WAIT state DONE-PUBLISHED? until
+   begin TASK:WAIT state CURL-TEST:PUBLISHED? until
    1 DONE-SETTLED atomic!
    WAIT-HALT
    DONE-HANDLE @ AWAIT-ONE
@@ -4159,10 +4165,25 @@ TIGHT-FILL
    ROOT$ FS:REMOVE-TREE ;
 
 
+: CHILD-RUN ( -- )
+   1 SCRIPT-ARGV$ STR:>NUMBER?
+   MATCH option
+      some OF SERVER-PORT ! ENDOF
+      none OF s" curl-test: PORT is not a number" EXIT-STATUS:USAGE die ENDOF
+   ;MATCH
+   NEW-VEC BODY-VEC !
+   MAKE-ROOT
+   0 SCRIPT-ARGV$ CHILD-CASES
+   BODY VEC:DELETE
+   ROOT$ FS:REMOVE-TREE ;
+
+
 public
 
+\ `-- MODE PORT` runs CHILD-CASES against the server on PORT.
 : RUN ( -- )
    T-RESET
+   SCRIPT-ARGC 0 > if CHILD-RUN T-REPORT exit then
    PREPARE
    TEST-PROXY
    TEST-AGENT
