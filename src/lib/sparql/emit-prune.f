@@ -65,13 +65,13 @@ STRUCTURE pruning DERIVE addr
 : DOMAIN@ ( ^pruning n -- ^domain )
    {: w:^ k:n :} w PRUNING-DOMAINS @ k VEC:AT ;
 
-: NEW-PRUNING ( ^plan -- ^pruning )
-   {: plan :}
+: NEW-PRUNING ( ^plan n -- ^pruning )
+   {: plan most:n :}
    plan WORK-AL {: al:^ :}
    al [type] pruning ALLOC:NEW {: w:^ :}
    plan w PRUNING-PLAN !
-   al 0 [type] site VEC:NEW w PRUNING-SITES !
-   al 0 [type] domain VEC:NEW w PRUNING-DOMAINS ! w ;
+   al 0 [type] site VEC:NEW dup most VEC:RESERVE w PRUNING-SITES !
+   al 0 [type] domain VEC:NEW dup most VEC:RESERVE w PRUNING-DOMAINS ! w ;
 
 \ The index of the variable's domain, new on its first use.
 : DOMAIN-OF ( ^pruning n -- n )
@@ -105,6 +105,12 @@ STRUCTURE pruning DERIVE addr
       cols i VEC:AT {: b:^ :}
       b BINDING-ALWAYS @ if w it i b BINDING-VAR @ first +SITE then
    loop ;
+
+\ How many sites the item can have: its columns when it has choices.
+: SITE-ROOM ( ^item -- n )
+   {: it:^ :}
+   it ITEM-CHOICES @ VEC:COUNT 0= if 0 exit then
+   it ITEM-COLUMNS @ VEC:COUNT ;
 
 : SHARED? ( ^pruning ^site -- bool )
    {: w:^ s:^ :}
@@ -435,7 +441,9 @@ STRUCTURE pruning DERIVE addr
    items VEC:COUNT given LEN + 2 < if exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan NEW-PRUNING {: w:^ :}
+   0 items VEC:COUNT 0 ?do items i VEC:AT SITE-ROOM + loop
+   given LEN 0 ?do given i VEC:AT SITE-ROOM + loop {: most:n :}
+   plan most NEW-PRUNING {: w:^ :}
    items given [: w swap +SITES ;] EACH-ITEM
    w +SCRATCH
    w [: CLASSIFY ;] EACH-SHARED
