@@ -1,6 +1,6 @@
 \ check-verify-core.f - check a subject's bytes as its file, in its load context, without running it.
-\ LSP-CHECK:VERIFY-BYTES answers what `bin/hb --load PATH` would reject of the bytes, for a language
-\ server's buffer and `tools/check.f --verify-only`. The closure is composed over the bytes with PATH
+\ LSP-CHECK:VERIFY-BYTES answers what `bin/hb --load PATH` would reject of the bytes, but for what
+\ the top-level stack rejects, for a language server's buffer and `tools/check.f --verify-only`. The closure is composed over the bytes with PATH
 \ as the subject's identity, so a dependency that requires PATH back meets the bytes; a load of an
 \ open document other than PATH meets its text, the first of two for one path holding. A child
 \ (VFY-EXE) runs the check; LSP-CHECK:PREVERIFY-BYTES is check.f's pre-pass on the same child.
