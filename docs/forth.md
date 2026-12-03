@@ -2860,9 +2860,13 @@ sections above.
   a layout family such as an enum, whichever output the value becomes:
   `( -- option<n> option<flag> ) OPTION:NONE OPTION:NONE` builds two
   `option<flag>` and is `E-MISMATCH`. A quotation body holds no payloads on
-  its stack. Constructing only `RESULT:OK` without such a declared output
-  leaves the error type of `result<a,b>` a one-cell variable, which a later,
-  wider error type cannot meet (`` `b` in `OK`'s effect is one cell ``). Use
+  its stack. An argument the family's width reads that neither a payload nor
+  the declared output decides is a one-cell variable: constructing only
+  `RESULT:OK` without such a declared output leaves the error type of
+  `result<a,b>` one cell, which a later, wider error type cannot meet
+  (`` `b` in `OK`'s effect is one cell ``). An argument the width does not
+  read stands for any stored type: `NULLABLE:NONE` passes where a
+  `nullable<t>` of a three-cell record `t` is taken. Use
   a result family whose error alternatives are nullary, such as
   `ENUM foo-result<a>` with a payload-bearing success variant and nullary
   error variants. Spell an arity-one family with its argument in

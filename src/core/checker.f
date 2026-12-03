@@ -1133,9 +1133,8 @@ TV-CLEAR
 \ row when it did neither.
 10 constant TVK-BASE-ONLY
 global
-\ TVK-STORED: any stored type, a wide record included, for a declared variable
-\ in stored positions only, and for `byte-view`'s pointee; a one-cell use meets
-\ it away, a step makes it ANY.
+\ TVK-STORED: any stored type, a wide record included, for a variable met only
+\ in stored positions; a one-cell use meets it away, a step makes it ANY.
 11 constant TVK-STORED
 private
 \ TVK-ADDR: the pointee of a row that reads, writes and sizes nothing through

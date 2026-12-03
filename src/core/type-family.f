@@ -313,6 +313,7 @@ EXPORT CHECK:TOP-STEP
 EXPORT CHECK:TVK-CELL!
 EXPORT CHECK:TVK-REGION!
 EXPORT CHECK:TVK-SCOPE!
+EXPORT CHECK:TVK-STORED!
 EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:TYPE-USE-CHECK
@@ -3689,6 +3690,19 @@ variable TFC-I   variable TFC-J   variable TFC-ROW
       TFC-I @ 1 + TFC-I !
    REPEAT ;
 
+\ Whether FAM's open argument SLOT takes any stored type: a slot of a value
+\ the width does not read, which a scope or region slot is not.
+: TFC-STORED-SLOT? ( n n -- bool ) {: fam:n slot:n :}
+   fam slot TFAM-PK@ PF-NONVALUE? IF RES-FALSE EXIT THEN
+   fam slot TFAM-WIDTH-SLOT? 0= ;
+
+\ Mints FAM's vars for a construct step no seed decides.
+: TFC-MINT-OPEN ( n -- ) {: fam:n :}
+   fam TFAM-ARITY@ TFC-MINT-VARS
+   fam TFAM-ARITY@ 0 ?do
+      fam i TFC-STORED-SLOT? IF i cells TFC-VARS + @ PAY TVK-STORED! THEN
+   loop ;
+
 : TFC-ARGS! ( n -- ) {: term:n :}
    term PARAM>ARGC TFC-VAR-CAP > IF s" tfam: layout arity over cap" EXIT-STATUS:INTERNAL die THEN
    0 TFC-I !
@@ -4514,7 +4528,7 @@ EXPORT CHECK:OK
 \ the TFC-VARS it walks: a seeded closed layout arg expands payload and output even at width 1.
 : TFC-CONSTRUCT-STEP-VID ( n n n bool -- )
    {: fam:n vid:n dt:n seeded:bool :}
-   seeded IF dt TFC-ARGS! ELSE fam TFAM-ARITY@ TFC-MINT-VARS THEN
+   seeded IF dt TFC-ARGS! ELSE fam TFC-MINT-OPEN THEN
    FRESH MK-ROW {: base:n :}
    vid base RES-TRUE TFC-PAY-ROW {: din:n :}
    fam TFC-FAM-TERM {: famterm:n :}

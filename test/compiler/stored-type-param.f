@@ -2,11 +2,14 @@
 \ behind a pointer or in a family slot the family's width does not read, stands
 \ for any stored type, a two-cell record included, while the word's body needs
 \ no one-cell value of it. The rejections land at the call, never at the word.
+\ A generated constructor's open argument the width does not read does too;
+\ one the width reads stays one cell.
 \ A cast's stored variable takes any such type but one that may hold a linear
 \ value, an atom or a width, at every binding, through a generic caller too.
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/core/bytes.f
+require src/lib/test/eval.f
 
 DEFLINEAR stored-type-lin
 
@@ -41,6 +44,10 @@ STRUCTURE qb<a> FIELD f [ -- a ] ;STRUCTURE
 STRUCTURE held<a> DERIVE addr FIELD value a BUFFER mark 5 FIELD set bool ;STRUCTURE
 \ A declared type of one cell.
 ENUM dir north south ;ENUM
+\ A three-cell record: nullable's width does not read its argument, option's does.
+STRUCTURE trio FIELD t1 n FIELD t2 n FIELD t3 n ;STRUCTURE
+: TAKE-NULL ( nullable<trio> n -- n ) nip ;
+: TAKE-OPTION ( option<trio> n -- n ) nip ;
 
 : SAME ( ^t -- ^t ) ;
 : READ ( ^t -- t ) @ ;
@@ -402,6 +409,21 @@ private
    S\" \"help\":\"hold the field as `^a`, or give `a` a concrete type\"" HAS?
    DISARM ;
 
+: CASE-CTOR-STORED ( -- )
+   s" a constructor's argument its width does not read takes a record" T-LABEL
+   s" : STORED-C1 ( -- n ) NULLABLE:NONE 5 STORED:TAKE-NULL ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-C1" TEST-EVAL:N 5 T= ;
+
+: CASE-CTOR-WIDTH ( -- )
+   s" one its width reads stays one cell" T-LABEL
+   ARM
+   [: s" : STORED-R28 ( -- n ) OPTION:NONE 5 STORED:TAKE-OPTION ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"STORED:TAKE-OPTION\"" MISMATCH-AT
+   s" `a` in `NONE`'s effect is one cell" HAS?
+   DISARM ;
+
 : CASE-QUOT-FIELD ( -- )
    s" a quotation field's argument takes a record" T-LABEL
    [: s" : STORED-QF1 ( STORED:qb<STORED:turn> -- n ) STORED:Q-DROP ;" evaluate-closed ;]
@@ -583,6 +605,8 @@ public
    CASE-WIDTH-SLOT
    CASE-LINEAR
    CASE-OPEN
+   CASE-CTOR-STORED
+   CASE-CTOR-WIDTH
    CASE-QUOT-FIELD
    CASE-QUOT-ROW
    CASE-QUOT-PTR
