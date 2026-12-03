@@ -185,6 +185,9 @@ parses: CASES 1
 : RR-R ( n n n -- ) {: a:n b:n want:n :}
    CASE+  a N, b N,  ROW  want WANT-REAL  SETTLED ;
 
+: RRR-R ( n n n n -- ) {: a:n b:n c:n want:n :}
+   CASE+  a N, b N, c N,  ROW  want WANT-REAL  SETTLED ;
+
 : RR-F ( n n n -- ) {: a:n b:n want:n :}
    CASE+  a N, b N,  ROW  want FLAG WANT  SETTLED ;
 

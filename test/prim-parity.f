@@ -274,9 +274,8 @@ $3A constant COLON-B
    ns s" /mod" STR:= IF a b PRIM-REF:DIVREM EXIT THEN
    s" divmod reference" ns NO-ARM ;
 
-\ RR-R, RR-F, R-R and R-F cast a double's bits, reaching infinities, NaN and
-\ signed zeros; no row of them has a reference, so the shapes run the primitive
-\ alone.
+\ RRR-R, RR-R, RR-F, R-R and R-F cast a double's bits, reaching infinities, NaN
+\ and signed zeros; with no reference case, the shapes run the primitive alone.
 : RR-R-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    a IEEE754:BITS>F64 b IEEE754:BITS>F64 {: x:r y:r :}
    ns s" f+" STR:= IF x y f+ IEEE754:F64>BITS EXIT THEN
@@ -293,6 +292,11 @@ $3A constant COLON-B
    ns s" f<=" STR:= IF x y f<= B>N EXIT THEN
    ns s" f>=" STR:= IF x y f>= B>N EXIT THEN
    s" order bits" ns NO-ARM ;
+
+: RRR-R-PRIM ( n n n str -- n ) {: a:n b:n c:n ns:str :}
+   a IEEE754:BITS>F64 b IEEE754:BITS>F64 c IEEE754:BITS>F64 {: x:r y:r z:r :}
+   ns s" fma" STR:= IF x y z fma IEEE754:F64>BITS EXIT THEN
+   s" ternary bits" ns NO-ARM ;
 
 : R-R-PRIM ( n str -- n ) {: a:n ns:str :}
    ns s" fsqrt" STR:= IF a IEEE754:BITS>F64 fsqrt IEEE754:F64>BITS EXIT THEN
@@ -462,6 +466,10 @@ parses: CASES 1
 : RR-R ( n n n -- ) {: a:n b:n want:n :}
    BITS-CASE+
    LBL-PRIM a b SUBJ$ RR-R-PRIM want REAL= ;
+
+: RRR-R ( n n n n -- ) {: a:n b:n c:n want:n :}
+   BITS-CASE+
+   LBL-PRIM a b c SUBJ$ RRR-R-PRIM want REAL= ;
 
 : RR-F ( n n n -- ) {: a:n b:n want:n :}
    BITS-CASE+

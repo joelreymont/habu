@@ -4104,6 +4104,10 @@ package ENGINE-EMIT
 : BFSQRT ( -- )
    A G-POP  0 A FMOVXD,  0 0 FSQRT,  A 0 FMOVDX,  A G-PUSH ;
 
+: BFMA ( -- )
+   C G-POP  B G-POP  A G-POP  0 A FMOVXD,  1 B FMOVXD,  2 C FMOVXD,
+   0 0 1 2 FMADD,  A 0 FMOVDX,  A G-PUSH ;
+
 : (FCMP) ( n -- )
    FP-COND !
    B G-POP  A G-POP  0 A FMOVXD,  1 B FMOVXD,  0 1 FCMP,
@@ -4195,6 +4199,7 @@ package ENGINE-EMIT
    s" f+" ['] BF+ FPRIM-L   s" f-" ['] BF- FPRIM-L   s" f*" ['] BF* FPRIM-L
    s" f/" ['] BF/ FPRIM-L   s" fnegate" ['] BFNEG FPRIM-L
    s" fabs" ['] BFABS FPRIM-L  s" fsqrt" ['] BFSQRT FPRIM-L
+   s" fma" ['] BFMA FPRIM-L
    s" f<" ['] BF< FPRIM-L   s" f>" ['] BF> FPRIM-L   s" f=" ['] BF= FPRIM-L
    s" f<=" ['] BF<= FPRIM-L  s" f>=" ['] BF>= FPRIM-L
    s" f0<" ['] BF0< FPRIM-L  s" f0=" ['] BF0= FPRIM-L

@@ -826,6 +826,8 @@ EPRIM: f/      PE-R PE-IN PE-R PE-IN  PE-R PE-OUT EPRIM;
 EPRIM: fnegate PE-R PE-IN  PE-R PE-OUT EPRIM;
 EPRIM: fabs    PE-R PE-IN  PE-R PE-OUT EPRIM;
 EPRIM: fsqrt   PE-R PE-IN  PE-R PE-OUT EPRIM;
+\ x y z -- x*y + z, rounded once to nearest even.
+EPRIM: fma     PE-R PE-IN PE-R PE-IN PE-R PE-IN  PE-R PE-OUT EPRIM;
 EPRIM: f<      PE-R PE-IN PE-R PE-IN  PE-F PE-OUT EPRIM;
 EPRIM: f>      PE-R PE-IN PE-R PE-IN  PE-F PE-OUT EPRIM;
 EPRIM: f=      PE-R PE-IN PE-R PE-IN  PE-F PE-OUT EPRIM;

@@ -5,14 +5,15 @@
 \ 1.
 
 \ A runner includes the file (never require) with CASES, ;CASES and the shapes
-\ NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F ( n n -- ) in scope;
-\ NN-N, NN-F, N-N and N-F mean what they mean in prim-cases.f.
+\ RRR-R ( n n n n -- ), NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F
+\ ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
+\ prim-cases.f.
 
-\ RR-R and R-R cases are a double's bits in and out. A NaN answer is written
-\ $7FF8000000000000 and checked only as a NaN, since the NaN an operation makes
-\ or passes has the target's sign and payload (docs/xcomp.md "The NaN an
-\ operation makes"); every other answer is checked by its bits. RR-F cases are
-\ two doubles' bits in and a flag out, R-F cases one double's.
+\ RRR-R, RR-R and R-R cases are a double's bits in and out. A NaN answer is
+\ written $7FF8000000000000 and checked only as a NaN, since the NaN an
+\ operation makes or passes has the target's sign and payload (docs/xcomp.md
+\ "The NaN an operation makes"); every other answer is checked by its bits.
+\ RR-F cases are two doubles' bits in and a flag out, R-F cases one double's.
 
 0 CASES f+
            3           4                   7  NN-N
@@ -57,6 +58,33 @@
            0                               0  N-N
   $BFF0000000000000                     $7FF8000000000000  R-R
   $FFF8000000000000                     $7FF8000000000000  R-R
+;CASES
+
+\ Each answer is x*y + z worked out exactly and rounded once to nearest even.
+\ Where `f*` then `f+` answers otherwise, a comment gives that answer.
+0 CASES fma
+\ 2^-104; f* then f+: 0.
+$3FF0000000000001 $3FF0000000000001 $BFF0000000000002 $3970000000000000  RRR-R
+$4008000000000000 $4010000000000000 $C028000000000000                 0  RRR-R
+$C008000000000000 $4010000000000000 $4028000000000000                 0  RRR-R
+$8000000000000000 $4014000000000000 $8000000000000000 $8000000000000000  RRR-R
+$8000000000000000 $4014000000000000                 0                 0  RRR-R
+                0 $C014000000000000 $8000000000000000 $8000000000000000  RRR-R
+\ A tie that rounds up to the least normal.
+$3FEFFFFFFFFFFFFF $0010000000000000                 0 $0010000000000000  RRR-R
+\ A tie below it, to the even subnormal; f* then f+: $000FFFFFFFFFFFFF.
+$3FEFFFFFFFFFFFFF $0010000000000000 $8000000000000001 $000FFFFFFFFFFFFE  RRR-R
+$3FF0000000000001 $0010000000000000 $8010000000000000                 1  RRR-R
+\ A tie between the greatest double and 2^1024 rounds to infinity.
+$7FEFFFFFFFFFFFFF $3FF0000000000000 $7C90000000000000 $7FF0000000000000  RRR-R
+$7FEFFFFFFFFFFFFF $4000000000000000                 0 $7FF0000000000000  RRR-R
+$C000000000000000 $7FF0000000000000 $3FF0000000000000 $FFF0000000000000  RRR-R
+$3FF0000000000000 $3FF0000000000000 $FFF0000000000000 $FFF0000000000000  RRR-R
+$7FF0000000000000 $4000000000000000 $FFF0000000000000 $7FF8000000000000  RRR-R
+$7FF8000000000000 $3FF0000000000000 $3FF0000000000000 $7FF8000000000000  RRR-R
+$3FF0000000000000 $3FF0000000000000 $FFF8000000000000 $7FF8000000000000  RRR-R
+$7FF0000000000000                 0 $3FF0000000000000 $7FF8000000000000  RRR-R
+                0 $FFF0000000000000 $7FF8000000000000 $7FF8000000000000  RRR-R
 ;CASES
 
 0 CASES f<

@@ -4389,6 +4389,10 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
 : FPAIR, ( -- )
    PAIR,  XMM0 RAX ASM-SINK ENC-MOVQ-XR  XMM1 RCX ASM-SINK ENC-MOVQ-XR ;
 
+\ ( a b c -- a ): xmm0 = a, xmm1 = b and xmm2 = c.
+: FTRIPLE, ( -- )
+   RDX POP,  FPAIR,  XMM2 RDX ASM-SINK ENC-MOVQ-XR ;
+
 \ ( a -- a ): xmm0 = a and xmm1 = 0.0.
 : FZERO, ( -- )
    RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-MOVQ-XR  XMM1 XMM1 ASM-SINK ENC-XORPD-RR ;
@@ -4600,6 +4604,7 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
    s" fnegate" [:
       RAX 0 PEEK,  RCX SIGN-BIT IMM64,  RAX RCX ASM-SINK ENC-XOR-RR  RAX TOP!, ;] PRIM
    s" fsqrt" [: FONE,  XMM0 XMM0 ASM-SINK ENC-SQRTSD-RR  FCLOSE, ;] PRIM
+   s" fma" [: FTRIPLE,  XMM0 XMM1 XMM2 ASM-SINK ENC-VFMADD213SD-RR  FCLOSE, ;] PRIM
    s" s>f" [:
       RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-CVTSI2SD-RR  RAX XMM0 ASM-SINK ENC-MOVQ-RX
       RAX TOP!, ;] PRIM
