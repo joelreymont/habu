@@ -38,13 +38,15 @@
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
-\ an object structuredContent, CALL's E-SERVER-ERROR stating the server's JSON-RPC
-\ error for an unknown tool and for a tool body's throw (-32603, status 500), READ's
-\ result holding the widget's page and its logged E-SERVER-ERROR for an unknown uri,
-\ rejections, a reply past the first buffer, timeouts of CALL and TOOLS, TOOLS's over
+\ an object structuredContent, CALL's E-BAD-REQUEST stating the server's JSON-RPC
+\ error for an unknown tool and its E-SERVER-ERROR for a tool body's throw (-32603,
+\ status 500), READ's result holding the widget's page and its logged E-BAD-REQUEST
+\ for an unknown uri, rejections, a reply past the first buffer, timeouts of CALL
+\ and TOOLS, TOOLS's over
 \ all its pages, the Mcp-Name encoding, event-stream replies, one that is not UTF-8 and
-\ one whose event is a JSON-RPC error with the null id, a result naming isError twice,
-\ TOOLS's limit shared by its pages, CLOSE after a halt mid-receive, a closed client
+\ one whose event is a JSON-RPC error with the null id or MCP's -32020 (E-BAD-REQUEST),
+\ a result naming isError twice, TOOLS's limit shared by its pages, CLOSE after a
+\ halt mid-receive, a closed client
 \ rejected once its row is reused, REQUEST-STOP of TOOLS's second page, of an idle client
 \ and of a CALL, after which CALL and TOOLS throw sending nothing, a client on the row a
 \ stopped one left calling normally, and REQUEST-STOP of a closed one. Then /mcp guarded
@@ -1293,6 +1295,10 @@ TASK:MIN-STACK TASK:TASK STALLER
       answer S\" data: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}\n\n"
       HTTP:BODY! exit
    then
+   asked HTTP:BODY$ S\" \"name\":\"mismatch\"" STR:CONTAINS? if
+      answer S\" data: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32020,\"message\":\"Header mismatch\"}}\n\n"
+      HTTP:BODY! exit
+   then
    asked HTTP:BODY$ S\" \"name\":\"none\"" STR:CONTAINS? if
       answer S\" id: 0\ndata:\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n"
       HTTP:BODY! exit
@@ -1456,10 +1462,10 @@ $A constant LF
    LOG$ s" kept" STR:CONTAINS? TFALSE ;
 
 : CLIENT-UNKNOWN ( -- )
-   s" an unknown tool is E-SERVER-ERROR stating the server's -32602 and the client serves the next call"
+   s" an unknown tool is E-BAD-REQUEST stating the server's -32602 and the client serves the next call"
    T-LABEL
-   [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
-   MCP:E-SERVER-ERROR REASON:TEXT$
+   [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
+   MCP:E-BAD-REQUEST REASON:TEXT$
    s" JSON-RPC error -32602: Unknown tool: nosuch; if the client's list of test-server's tools names it, that list is out of date"
    T$=
    REASON:RELEASE
@@ -1473,11 +1479,11 @@ $A constant LF
    REASON:RELEASE ;
 
 : CLIENT-READ-UNKNOWN ( -- )
-   s" READ of an unknown uri is E-SERVER-ERROR stating the server's -32002, logged, and the client serves the next call"
+   s" READ of an unknown uri is E-BAD-REQUEST stating the server's -32002, logged, and the client serves the next call"
    T-LABEL
    [: [: CLIENT @ s" ui://test/none.html" 0 >MS MCP:READ drop ;]
-      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
-   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32002: Resource not found" T$=
+      MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
+   MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32002: Resource not found" T$=
    REASON:RELEASE
    s" is a JSON-RPC error: JSON-RPC error -32002: Resource not found: status 404"
    REPLY-LOGGED
@@ -1594,10 +1600,15 @@ $A constant LF
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" is an event stream that is not UTF-8: status 200" REPLY-LOGGED
    ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
-   s" an event holding a JSON-RPC error with the null id is E-SERVER-ERROR stating it" T-LABEL
+   s" an event holding a JSON-RPC -32600 error with the null id is E-BAD-REQUEST stating it" T-LABEL
    [: [: ROUTE-CLIENT @ s" null" s" {}" 0 >MS MCP:CALL drop drop ;]
-      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
-   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32600: Invalid Request" T$=
+      MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
+   MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32600: Invalid Request" T$=
+   REASON:RELEASE
+   s" an event holding MCP's -32020 error for the request is E-BAD-REQUEST stating it" T-LABEL
+   [: [: ROUTE-CLIENT @ s" mismatch" s" {}" 0 >MS MCP:CALL drop drop ;]
+      MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
+   MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32020: Header mismatch" T$=
    REASON:RELEASE
    s" CALL-STRUCTURED of a result without structuredContent is E-RESPONSE" T-LABEL
    [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]

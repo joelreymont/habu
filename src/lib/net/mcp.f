@@ -130,7 +130,7 @@ public
 -9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
 -9423 s" a client's request could not be sent or its reply received" ERROR:CODE E-TRANSFER
--9424 s" the server's reply, at a status neither E-DENIED's nor E-UNAVAILABLE's, is neither a JSON-RPC error for the request (E-SERVER-ERROR's) nor a 2xx JSON-RPC success for it, or holds a result without its method's shape"
+-9424 s" the server's reply, at a status neither E-DENIED's nor E-UNAVAILABLE's, is neither a JSON-RPC error for the request (E-BAD-REQUEST's or E-SERVER-ERROR's) nor a 2xx JSON-RPC success for it, or holds a result without its method's shape"
    ERROR:CODE E-RESPONSE
 -9425 s" a descriptor, inputSchema, outputSchema, meta, result, content blocks, a page, an origin, a capability or an error's data outside what MCP takes: correct it where its reason text says"
    ERROR:CODE E-SCHEMA
@@ -140,8 +140,10 @@ public
 -9428 s" a bearer token for a client whose URL is neither https nor http to a loopback IP literal: open the client on https"
    ERROR:CODE E-INSECURE
 -9429 s" a tool answered an error result (isError true): its content[0].text is the stated reason, REASON:TEXT$" ERROR:CODE E-TOOL-ERROR
--9430 s" the server answered the request with a JSON-RPC error: its code and message are the stated reason, REASON:TEXT$"
+-9430 s" the server answered the request with a JSON-RPC error other than E-BAD-REQUEST's: its code and message are the stated reason, REASON:TEXT$"
    ERROR:CODE E-SERVER-ERROR
+-9431 s" the server answered that the request itself is wrong (JSON-RPC -32700, -32600, -32601 or -32602, or MCP's -32002, -32020 or -32022): its code and message are the stated reason, REASON:TEXT$"
+   ERROR:CODE E-BAD-REQUEST
 
 \ A client of one server's endpoint, from OPEN until CLOSE.
 NEWTYPE client
@@ -2674,12 +2676,12 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 
 \ `JSON-RPC error <code>: <message>` of an error object, built in the row's
 \ request vector.
-: SERVER-TEXT ( n JSON:value -- str )
-   {: idx:n e :}
+: SERVER-TEXT ( n n JSON:value -- str )
+   {: idx:n c:n e :}
    idx REQUEST-VEC {: v:^ :}
    v 0 VEC:RESIZE
    s" JSON-RPC error " v VEC:APPEND
-   e s" code" JSON:GET JSON:>N FMT:INT$ v VEC:APPEND
+   c FMT:INT$ v VEC:APPEND
    s" : " v VEC:APPEND
    e s" message" JSON:GET v JSON:APPEND-STRING
    v VEC$ ;
@@ -2695,19 +2697,27 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
       s" is not a success" idx E-RESPONSE BAD-REPLY
    then ;
 
-\ A JSON-RPC error for the request or the null id, logged and thrown as E-SERVER-ERROR
-\ stating its code and message; for another id, a logged E-UNAVAILABLE or E-RESPONSE.
+\ Codes for a request wrong as sent, which fails the same when sent again unchanged.
+: BAD-REQUEST? ( n -- bool )
+   {: c:n :}
+   c JSON-RPC:PARSE-ERROR =  c JSON-RPC:INVALID-REQUEST = or
+   c JSON-RPC:METHOD-NOT-FOUND = or  c JSON-RPC:INVALID-PARAMS = or
+   c RESOURCE-MISSING = or  c HEADER-MISMATCH = or  c UNSUPPORTED-VERSION = or ;
+
+\ A JSON-RPC error, logged: the request's or the null id's as E-BAD-REQUEST or
+\ E-SERVER-ERROR stating its code and message, another id's as E-UNAVAILABLE or E-RESPONSE.
 : SERVER-ERROR ( n JSON:value JSON:value -- )
    {: idx:n id e :}
    id JSON:NULL? id JSON:TEXT$ REQUEST-ID$ STR:= or 0= if
       idx SUCCESS-STATUS  s" answers another request" idx E-RESPONSE BAD-REPLY
    then
-   idx e SERVER-TEXT {: text:str :}
+   e s" code" JSON:GET JSON:>N {: c:n :}
+   idx c e SERVER-TEXT {: text:str :}
    s" is a JSON-RPC error" text idx REPLY-LINE
-   text E-SERVER-ERROR REASON:THROW ;
+   text  c BAD-REQUEST? if E-BAD-REQUEST else E-SERVER-ERROR then  REASON:THROW ;
 
-\ The result text of a 2xx JSON-RPC success answering the request; any other reply is
-\ logged and thrown: E-DENIED, else E-SERVER-ERROR, else E-UNAVAILABLE, else E-RESPONSE.
+\ The result text of a 2xx JSON-RPC success for the request; another reply is logged and
+\ thrown: E-DENIED, else E-BAD-REQUEST or E-SERVER-ERROR, else E-UNAVAILABLE or E-RESPONSE.
 : RESULT$ ( n -- str )
    {: idx:n :}
    idx ROW PEER-STATUS @ CURL:HTTP-STATUS>N {: code:n :}
