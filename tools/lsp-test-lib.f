@@ -107,8 +107,8 @@
 \ - one document's words seen by another's check ................ two-in-turn
 \ - a check that ended without a verdict and wrote no packet publishing, or
 \   not saying how it ended ................................ incomplete, held
-\ - the packets a check wrote before a later statement ended it without a
-\   verdict not published ................................ incomplete-packets
+\ - the packets a check wrote before it ended without a verdict not
+\   published ............................................ incomplete-packets
 \ - a definition never ended, at which the verifier stops, not said rejected
 \   with the verifier's prose, or its stop not published at it ...... unended
 \ - a definer with nothing after it, at which the verifier stops, not said
@@ -517,9 +517,9 @@
 \   answered otherwise than in one wave: a location lost, added or out of
 \   order, or the rejected file not the one the warning names
 \   .................................................. references-primitive-wave
-\ - a file whose check overflows losing the uses of the other files in its
-\   batch, or of a later file, or putting them out of order; it not named
-\   incomplete .............................. references-primitive-batch-failure
+\ - a file whose check ends without a verdict losing the uses of the other
+\   files in its batch, or of a later file, or putting them out of order; it
+\   not named incomplete .................... references-primitive-batch-failure
 \ - with the primitives' source open with other text, unsaved, a primitive's
 \   uses left out, or the declaration, asked for, given, or no warning naming
 \   that source as unable to place it; asked without the declaration, the
@@ -1059,20 +1059,30 @@ variable OPEN-N
    LSP-CHECK:VERIFY-LOG$ STR:LEN 0= if drop drop exit then
    SAID ;
 
-\ ---- the refs-halt gate --------------------------------------------------------
+\ ---- the check gate ------------------------------------------------------------
 
-\ The server spawns each check on refs-halt/gate, which runs the engine with
-\ the same arguments; a references check (--of) first reads refs-halt/release,
-\ a FIFO the test holds open, so it waits there until RELEASE. RELEASE unlinks
-\ the FIFO before it closes the test's end, so no later check opens it and the
-\ waiting one reads its end.
+\ Every server spawns its checks on check-gate/gate, which runs the engine with
+\ the same arguments. A references check (--of) first reads check-gate/release,
+\ a FIFO the test holds open from HOLD-REFS, so it waits there until RELEASE.
+\ RELEASE unlinks the FIFO before it closes the test's end, so no later check
+\ opens it and the waiting one reads its end. While check-gate/unrun exists the
+\ gate reads its stdin to the end and exits 89 without running the engine.
+\ While check-gate/incomplete exists, a check whose arguments or stdin hold its
+\ text, any check when it is empty, runs the engine without exec, then exits 89.
 
 PROCESS-SYMBOLS
 FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 384 constant FIFO-MODE                   \ 0600
-TYPED-VARIABLE GATED? bool               \ the server checks through the gate
+TYPED-VARIABLE REFS-HELD? bool           \ the gate holds references checks
 TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
+
+: GATE-PATH ( str -- str )
+   {: s:str :}
+   DIR$ PATH-B BYTES!
+   s" /check-gate/" PATH-B BYTES+
+   s PATH-B BYTES+
+   PATH-B SPAN$ BLEN>N >str ;
 
 \ The text in single quotes, each quote in it written '\''.
 : QUOTED+ ( str -- )
@@ -1087,26 +1097,61 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
 : GATE-TEXT ( -- )
    ENGINE-CANDIDATE:PATH$ {: hb:str :}
    TXT-B CLEAR
-   s\" #!/bin/sh\ncase \" $* \" in *\" --of \"*)\n" TXT-B BYTES+
-   s\"    { read -r _ < \"${0%/*}/release\"; } 2>/dev/null ;;\nesac\n"
+   s\" #!/bin/sh\nexport HABU_UNDER_TEST=" TXT-B BYTES+ hb QUOTED+
+   s\" \nd=${0%/*}\ncase \" $* \" in *\" --of \"*)\n" TXT-B BYTES+
+   s\"    { read -r _ < \"$d/release\"; } 2>/dev/null ;;\nesac\n"
    TXT-B BYTES+
-   s" HABU_UNDER_TEST=" TXT-B BYTES+ hb QUOTED+
-   s"  exec " TXT-B BYTES+ hb QUOTED+ s\"  \"$@\"\n" TXT-B BYTES+ ;
+   s\" if [ -e \"$d/unrun\" ]; then\n   cat >/dev/null\n   exit 89\nfi\n"
+   TXT-B BYTES+
+   s\" end=\nif [ -e \"$d/incomplete\" ]; then\n   end=1\n" TXT-B BYTES+
+   s\"    if [ -s \"$d/incomplete\" ]; then\n      m=$(cat \"$d/incomplete\")\n"
+   TXT-B BYTES+
+   s\"       case \" $* \" in *\"$m\"*) ;;\n      *) cat >\"$d/stdin.$$\"\n"
+   TXT-B BYTES+
+   s\"          grep -qF -f \"$d/incomplete\" \"$d/stdin.$$\" || end=\n"
+   TXT-B BYTES+
+   s\"          exec <\"$d/stdin.$$\"\n         rm -f \"$d/stdin.$$\" ;;\n"
+   TXT-B BYTES+
+   s\"       esac\n   fi\nfi\n" TXT-B BYTES+
+   s\" if [ -n \"$end\" ]; then\n   " TXT-B BYTES+
+   hb QUOTED+ s\"  \"$@\"\n   exit 89\nfi\nexec " TXT-B BYTES+
+   hb QUOTED+ s\"  \"$@\"\n" TXT-B BYTES+ ;
 
-: ARM ( -- )
-   s" refs-halt" FIXTURE FS:MAKE-DIRS
+\ Written once, before the first server starts.
+: WRITE-GATE ( -- )
+   s" " GATE-PATH FS:MAKE-DIR
    GATE-TEXT
-   s" refs-halt/gate" FIXTURE TXT$ FS:WRITE-ALL
-   s" refs-halt/gate" FIXTURE FS:CHMOD-X
-   s" refs-halt/release" FIXTURE FS:>PATHZ FIFO-MODE MKFIFO-CALL
-   0 <> if E-FS-IO throw then
-   s" refs-halt/release" FIXTURE FS:OPEN-RDWR-NOFOLLOW GATE-W !
-   true GATED? ! ;
+   s" gate" GATE-PATH TXT$ FS:WRITE-ALL
+   s" gate" GATE-PATH FS:CHMOD-X ;
 
+: HOLD-REFS ( -- )
+   s" release" GATE-PATH FS:>PATHZ FIFO-MODE MKFIFO-CALL
+   0 <> if E-FS-IO throw then
+   s" release" GATE-PATH FS:OPEN-RDWR-NOFOLLOW GATE-W !
+   true REFS-HELD? ! ;
+
+: INCOMPLETE-ON ( -- )  s" incomplete" GATE-PATH s" " FS:WRITE-ALL ;
+
+\ Only a check whose stdin holds the text ends incomplete.
+: INCOMPLETE-FOR ( str -- )
+   TXT-B BYTES!
+   s" incomplete" GATE-PATH TXT$ FS:WRITE-ALL ;
+
+: UNRUN-ON ( -- )  s" unrun" GATE-PATH s" " FS:WRITE-ALL ;
+
+: MARKER-OFF ( str -- )
+   GATE-PATH {: p:str :}
+   p FS:EXISTS? 0= if exit then
+   p FS:REMOVE-FILE ;
+
+: INCOMPLETE-OFF ( -- )  s" incomplete" MARKER-OFF  s" unrun" MARKER-OFF ;
+
+\ The markers go too, so a case that throws leaves none.
 : RELEASE ( -- )
-   GATED? @ 0= if exit then
-   false GATED? !
-   [: s" refs-halt/release" FIXTURE FS:REMOVE-FILE ;]
+   INCOMPLETE-OFF
+   REFS-HELD? @ 0= if exit then
+   false REFS-HELD? !
+   [: s" release" GATE-PATH FS:REMOVE-FILE ;]
    [: GATE-W @ FD>N close ;] finally ;
 
 \ ---- running the server -------------------------------------------------------
@@ -1123,9 +1168,7 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
    ENGINE-CANDIDATE:PATH$
    s" --load" PROC-ARGV+
    s" tools/lsp.f" PROC-ARGV+
-   GATED? @ if
-      s" HABU_UNDER_TEST" s" refs-halt/gate" FIXTURE PROC-ENV+
-   then
+   s" HABU_UNDER_TEST" s" gate" GATE-PATH PROC-ENV+
    PROC-ENV-INHERIT-MISSING ;
 
 : ARTIFACT$ ( str -- str )
@@ -2376,42 +2419,33 @@ variable PUB-COUNT
    A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 0 0 0 1 1 s" E-MISSING-NAME" DIAG+ PUBLISHES ;
 
-\ One `using` more than the checker holds open at once: the verifier dies and
-\ exits without a verdict, where `--load` rejects that using.
-USE-MAX 1 + constant OVER-USINGS
-
-: OVER-USINGS+ ( -- )
-   OVER-USINGS 0 ?do s\" using SOURCE-ROOT\n" TXT-B BYTES+ loop ;
-
-: OVER-USING-TEXT ( -- )
-   TXT-B CLEAR  OVER-USINGS+ ;
+: TEXT-INC ( -- str )  s\" : INC-K ( -- n ) 1 ;\n" ;
 
 : INCOMPLETE-TURNS ( -- )
    SESSION-INITIALIZE
-   OVER-USING-TEXT
-   A-PATH TXT$ 1 OPENS
+   A-PATH TEXT-INC 1 OPENS
+   INCOMPLETE-ON
    SAY
    SESSION-CAPABILITIES
-   TXT$ A-PATH CHECKS
+   TEXT-INC A-PATH CHECKS
    A-PATH s" not checked: exit 89" SAID
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
-\ H1 is rejected, then one `using` more than the checker holds open: the
-\ verifier dies after writing H1's packet, which is published.
-: REJECTED-OVER-TEXT ( -- )
-   TXT-B CLEAR
-   s\" : H1 ( n -- n ) NOSUCHWORD ;\n" TXT-B BYTES+
-   OVER-USINGS+ ;
+\ H1 is rejected, and the check gate ends the check incomplete after the
+\ verifier wrote H1's packet, which is published.
+: TEXT-H1 ( -- str )  s\" : H1 ( n -- n ) NOSUCHWORD ;\n" ;
 
 : INCOMPLETE-PACKET-TURNS ( -- )
    SESSION-INITIALIZE
-   REJECTED-OVER-TEXT
-   A-PATH TXT$ 1 OPENS
+   A-PATH TEXT-H1 1 OPENS
+   INCOMPLETE-ON
    SAY
    SESSION-CAPABILITIES
-   TXT$ A-PATH CHECKS
+   TEXT-H1 A-PATH CHECKS
    A-PATH s" not checked: exit 89" SAID
-   A-PATH 1 EXPECT 0 16 0 26 1 s" E-UNDEFINED" DIAG+ PUBLISHES ;
+   A-PATH 1 EXPECT 0 16 0 26 1 s" E-UNDEFINED" DIAG+ PUBLISHES
+   INCOMPLETE-OFF ;
 
 \ The verifier's own image holds tools/check-verify-child-lib.f.
 : HELD-PATH ( -- str )  s" tools/check-verify-child-lib.f" IN-TREE ;
@@ -3383,15 +3417,8 @@ DYNAMIC-BUFFER TREE-TEXT u8
 : TEXT-DEF-C ( -- str )
    s\" : DEF-ONE ( -- n ) 1 ;\n: DEF-TWO ( -- n ) 2 ;\n: DEF-SUM ( -- n ) DEF-ONE DEF-TWO + ;\n" ;
 
-\ TEXT-DEF-C with its uses swapped, then one `using` more than the checker
-\ holds open, at which the verifier dies with status 89 and exits without a
-\ verdict as in incomplete.
 : TEXT-DEF-C-SWAPPED ( -- str )
-   TXT-B CLEAR
-   s\" : DEF-ONE ( -- n ) 1 ;\n: DEF-TWO ( -- n ) 2 ;\n: DEF-SUM ( -- n ) DEF-TWO DEF-ONE + ;\n"
-   TXT-B BYTES+
-   OVER-USINGS+
-   TXT$ ;
+   s\" : DEF-ONE ( -- n ) 1 ;\n: DEF-TWO ( -- n ) 2 ;\n: DEF-SUM ( -- n ) DEF-TWO DEF-ONE + ;\n" ;
 
 : DEF-INCOMPLETE-TURNS ( -- )
    SESSION-INITIALIZE
@@ -3402,6 +3429,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 2 19 DEFINITION-ASK
    s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
+   INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
@@ -3411,7 +3439,8 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" DEF-TWO" 12 DEF-A-PATH URI-OF 1 2 9 s" " SYMBOL+
    s" DEF-SUM" 12 DEF-A-PATH URI-OF 2 2 9 s" " SYMBOL+
    SYMBOLS-END
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 \ ---- document symbols --------------------------------------------------------
 
@@ -3490,6 +3519,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH OUTLINE-ASK
    s" 4" s\" {\"query\":\"def-\"}" SYMBOLS-ASK
+   INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
@@ -3499,7 +3529,8 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" DEF-TWO" 12 DEF-A-PATH URI-OF 1 2 9 s" " SYMBOL+
    s" DEF-SUM" 12 DEF-A-PATH URI-OF 2 2 9 s" " SYMBOL+
    SYMBOLS-END
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 \ ---- hover -------------------------------------------------------------------
 
@@ -3865,11 +3896,13 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 2 19 HIGHLIGHT-ASK
+   INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
    HEAR s" 3" NULL-RESULT
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 : HL-COMMON-PATH ( -- str )  s" hl-common.f" FIXTURE ;
 : HL-TWICE-PATH ( -- str )  s" hl-twice.f" FIXTURE ;
@@ -4092,11 +4125,13 @@ DYNAMIC-BUFFER TREE-TEXT u8
    TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH TOKENS-ASK
+   INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
    s" 3" TOKENS-START TOKENS-END
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 \ ---- declaration identities --------------------------------------------------
 
@@ -4452,14 +4487,6 @@ create WAS-B HDR-BYTES allot
 : TEXT-LK ( -- str )
    s\" ( é ) require lk-dep.f\nrequire src/lib/string.f\ns\" lk-dep.f\" required\ninclude lk-inc.f\nrequire lk-gone.f\n" ;
 
-\ TEXT-LK-ONE, then one `using` more than the checker holds open, at which the
-\ verifier dies, its load reported, and exits without a verdict.
-: TEXT-LK-OVER ( -- str )
-   TXT-B CLEAR
-   TEXT-LK-ONE TXT-B BYTES+
-   OVER-USINGS+
-   TXT$ ;
-
 : LINKS-ASK ( str str -- )
    {: id:str p:str :}
    MSG-CLEAR
@@ -4587,13 +4614,15 @@ create WAS-B HDR-BYTES allot
    SAY
    SESSION-CAPABILITIES
    TEXT-LK-ONE LK-PATH 1 s" verified" LISTED
-   LK-PATH TEXT-LK-OVER 2 CHANGES
+   LK-PATH TEXT-LK-MOVED 2 CHANGES
    s" 3" LK-PATH LINKS-ASK
+   INCOMPLETE-ON
    SAY
-   TEXT-LK-OVER LK-PATH CHECKS
+   TEXT-LK-MOVED LK-PATH CHECKS
    LK-PATH s" not checked: exit 89" SAID
    s" 3" LINKS-START LINKS-END
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 \ ---- the files that reach a file -----------------------------------------------
 
@@ -5612,8 +5641,8 @@ variable WS-ROOT-U
    loop
    SYMBOLS-END ;
 
-\ An overflowing subject in the second lane makes that lane retry individually,
-\ including a later subject.
+\ A subject in the second lane whose check ends without a verdict makes that
+\ lane retry individually, including a later subject.
 : PRIM-FAIL-PATH ( n -- str )
    {: k:n :}
    SB-RESET s" refs-prim-fail/w/" SB-APPEND
@@ -5622,16 +5651,14 @@ variable WS-ROOT-U
 
 : PRIM-BATCH-FAIL-TURNS ( -- )
    s" refs-prim-fail" REFS-DIR s" refs-prim-fail/w" REFS-DIR
-   65 0 ?do i PRIM-FAIL-PATH TEXT-PR-A REFS-FILE loop
-   OVER-USING-TEXT
-   65 PRIM-FAIL-PATH TXT$ REFS-FILE
-   66 PRIM-FAIL-PATH TEXT-PR-A REFS-FILE
+   67 0 ?do i PRIM-FAIL-PATH TEXT-PR-A REFS-FILE loop
    s" refs-prim-fail/w" ROOT-URI+ PAR$ INITIALIZE-WITH
    s" refs-prim-fail/w/00.f" FIXTURE TEXT-PR-A 1 OPENS
    SAY
    SESSION-CAPABILITIES
    TEXT-PR-A s" refs-prim-fail/w/00.f" FIXTURE 1 s" verified" LISTED
    s" 3" s" refs-prim-fail/w/00.f" FIXTURE 0 17 DECL-NOT REFS-ASK
+   65 PRIM-FAIL-PATH CANON INCOMPLETE-FOR
    SAY
    1 NAMED 65 PRIM-FAIL-PATH CANON s" incomplete" NAMED+ NAMED-END
    s" 3" SYMBOLS-START
@@ -5642,7 +5669,8 @@ variable WS-ROOT-U
          0 17 18 REF+
       then
    loop
-   SYMBOLS-END ;
+   SYMBOLS-END
+   INCOMPLETE-OFF ;
 
 \ The checker still gives uses their canonical row marker.
 : PRIM-MISSING-TURNS ( -- )
@@ -6127,11 +6155,13 @@ variable PROBE-DECLS
    TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 2 19 DECL-NOT REFS-ASK
+   INCOMPLETE-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
    s" 3" NOWHERE
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 : TEST-REFERENCES ( -- )
    s" references" [: REFS-TURNS ;] TALK
@@ -6877,15 +6907,15 @@ variable PROBE-DECLS
 
 : HALT-TALK ( str [ -- ] -- )
    {: a:str turns :}
-   ARM
+   HOLD-REFS
    [: a turns TALK ;] [: RELEASE ;] finally ;
 
 : HALT-CUT ( str [ -- ] [ -- ] n -- )
    {: a:str turns after rc:n :}
-   ARM
+   HOLD-REFS
    [: a turns after rc TALK-CUT ;] [: RELEASE ;] finally ;
 
-\ Each starts its own server, whose checks run through the gate.
+\ Each starts its own server, whose references checks the gate holds.
 : REFS-HALTS ( -- )
    s" references-cancel" [: REFS-CANCEL-TURNS ;] HALT-TALK
    s" references-modified" [: REFS-MODIFIED-TURNS ;] HALT-TALK
@@ -6909,11 +6939,13 @@ variable PROBE-DECLS
    TEXT-DEF-C DEF-A-PATH 1 s" verified" LISTED
    DEF-A-PATH TEXT-DEF-C-SWAPPED 2 CHANGES
    s" 3" DEF-A-PATH 20 0 COMPLETION-ASK
+   UNRUN-ON
    SAY
    TEXT-DEF-C-SWAPPED DEF-A-PATH CHECKS
    DEF-A-PATH s" not checked: exit 89" SAID
    s" 3" ITEMS-START ITEMS-END
-   LOGGED ;
+   LOGGED
+   INCOMPLETE-OFF ;
 
 : COMPLETION-CASES ( -- )
    s" completion" [: CMP-TURNS ;] TALK
@@ -7159,6 +7191,7 @@ public
    WS-B READY
    LSP-DEFS:DEFS-PREPARE
    s" habu-lsp-test" FS:MKTEMP-DIR DIR-B BYTES!
+   WRITE-GATE
    T-RESET ;
 
 \ These rooted cases share one initialize and a freshly written fixture tree.
