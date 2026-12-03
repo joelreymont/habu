@@ -27,9 +27,10 @@ private
    {: state triple:n :}
    0 3 0 do state state triple i PART VARIABLE? if 1+ then loop ;
 
-\ A leaf of the slot under the alias.
-: SLOT-SQL ( ^plan slot str -- ^rel )
-   {: plan sl alias:str :} plan NEW-SQL {: v:^ :} v sl alias +SLOT-SQL v ;
+\ A leaf of the slot under the alias, its `lookup` read through j.
+: SLOT-SQL ( ^plan slot str ^joins -- ^rel )
+   {: plan sl alias:str j:^ :}
+   plan NEW-SQL {: v:^ :} v sl alias j +SLOT-SQL v ;
 
 \ Whether the store's text t is the constant's.
 : TERM-SAME? ( ^plan n str -- bool )
@@ -386,7 +387,7 @@ STRUCTURE part-test DERIVE addr
    NULL-PTR it ITEM-WHERE !
    NULL-PTR it ITEM-JOINED ! NULL-PTR it ITEM-UNION-COLUMNS !
    NULL-PTR it ITEM-PROBES ! NULL-PTR it ITEM-APART !
-   false it ITEM-VALUED ! 0 it ITEM-PARTS !
+   false it ITEM-LOOKUP ! 0 it ITEM-PARTS !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )

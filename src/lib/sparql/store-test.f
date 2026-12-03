@@ -344,48 +344,62 @@ package SPARQL
    s\" 1:25: expected an array of SQL function names, found `\"f\"`; list the digests that keep order in an array"
    arena ST-READ-REJECTS ;
 
-\ The value function of the column slot's key, empty for none.
-: ST-VALUE ( slot -- str )
+\ The `from` and `on` of the column slot's key's lookup, empty for none.
+: ST-LOOKUP ( slot -- str str )
    MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :}
          k MATCH nullable
-            none OF s" " ENDOF
-            some OF KEY-VALUE @ ENDOF
+            none OF s" " s" " ENDOF
+            some OF {: x:^ :} x KEY-FROM @ x KEY-ON @ ENDOF
          ;MATCH
       ENDOF
-      term OF drop s" " ENDOF
+      term OF drop s" " s" " ENDOF
    ;MATCH ;
 
 \ A description declaring key set k, with one source whose `p` and the
 \ members after it are text.
-: ST-VALUED ( str ^ARENA:arena -- str ) {: text:str arena :}
+: ST-WITH-P ( str ^ARENA:arena -- str ) {: text:str arena :}
    arena ST-NEW {: out:^ :}
    out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"," ST-PART
    out s\"  \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\"," ST-PART
    out s\"  \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": " ST-PART
    out text ST-PART  out s" }]}" ST-PART  out ST-TEXT ;
 
-: TEST-READ-VALUE ( ^ARENA:arena -- ) {: arena :}
-   s" a key's value is read" T-LABEL
-   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
-   arena ST-VALUED arena READ-STORE STORE-SOURCES @ 0 VEC:AT
-   SOURCE-P @ @ ST-VALUE s" v" T$=
-   s" a key's value is a string that is not empty" T-LABEL
-   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"\"}}"
-   arena ST-VALUED
-   s\" 1:244: expected a SQL function name, found `\"\"`; name the function that gives the slot's value for a key"
+: TEST-READ-LOOKUP ( ^ARENA:arena -- ) {: arena :}
+   s" a key's lookup is read" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
+   arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   SOURCE-P @ @ ST-LOOKUP s" id" T$= s" t.pl" T$=
+   s" a lookup names its on" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\"}}}"
+   arena ST-WITH-P
+   s" 1:260: expected a member `on`, found `}`; add the member to the object"
    arena ST-READ-REJECTS
-   s" an only has no value" T-LABEL
-   s\" {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}"
-   arena ST-VALUED
-   s\" 1:246: expected `col` or `set`, found `\"value\"`; remove the member: a key has no other"
+   s" a lookup has only from and on" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"at\": \"id\"}}}"
+   arena ST-WITH-P
+   s\" 1:262: expected `from` or `on`, found `\"at\"`; remove the member: a lookup has no other"
+   arena ST-READ-REJECTS
+   s" an only has no lookup" T-LABEL
+   s\" {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, {\"col\": \"b\", \"shape\": \"id\"}]}"
+   arena ST-WITH-P
+   s\" 1:246: expected `col` or `set`, found `\"lookup\"`; remove the member: a key has no other"
+   arena ST-READ-REJECTS
+   s" a key has only col, set and lookup" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}"
+   arena ST-WITH-P
+   s\" 1:235: expected `col`, `set` or `lookup`, found `\"value\"`; remove the member: a key has no other"
+   arena ST-READ-REJECTS
+   s" a subject slot has no lookup" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"key\": {\"col\": \"sid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   s" 1:211: expected no `lookup` on a subject slot, found `{`; remove `lookup`: a subject's `col` is a column of `from`"
    arena ST-READ-REJECTS ;
 
-: TEST-VALUE-APART ( ^ARENA:arena -- ) {: arena :}
-   s" a key's value keeps two slots apart" T-LABEL
-   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
-   arena ST-VALUED arena READ-STORE STORE-SOURCES @ 1 VEC:AT
-   SOURCE-P @ @ ST-VALUE s" " T$= ;
+: TEST-LOOKUP-APART ( ^ARENA:arena -- ) {: arena :}
+   s" a lookup's on keeps two slots apart" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id2\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
+   arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 1 VEC:AT
+   SOURCE-P @ @ ST-LOOKUP s" id2" T$= s" t.pl" T$= ;
 
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL
@@ -689,8 +703,8 @@ package SPARQL
    [: TEST-READ-DIGEST ;] ARENA:WITH
    [: TEST-READ-PRESENT ;] ARENA:WITH
    [: TEST-READ-ORDERED ;] ARENA:WITH
-   [: TEST-READ-VALUE ;] ARENA:WITH
-   [: TEST-VALUE-APART ;] ARENA:WITH
+   [: TEST-READ-LOOKUP ;] ARENA:WITH
+   [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH

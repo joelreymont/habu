@@ -94,40 +94,48 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ The store's description whose fact source's `p` key has a `value`.
-: VALUED-STORE ( ^ARENA:arena -- ^texts )
+\ The store's description whose fact source's `p` key has a `lookup`.
+: LOOKUP-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources,6,p,key,value}','\"sparql_test.predicate\"')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources,6,p,key,lookup}','{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ VALUED-STORE with the fact source in the graph urn:test:facts.
+\ LOOKUP-STORE whose `lookup` has no row for pid 710.
+: MISSING-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources,6,p,key,lookup}','{\"from\":\"(SELECT * FROM sparql_test.predicate WHERE pid <> 710)\",\"on\":\"pid\"}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ LOOKUP-STORE with the fact source in the graph urn:test:facts.
 : GRAPHED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{sources,6,p,key,value}','\"sparql_test.predicate\"'),'{sources,6,graph}','{\"type\":\"uri\",\"value\":\"urn:test:facts\"}')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(s,'{sources,6,p,key,lookup}','{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}'),'{sources,6,graph}','{\"type\":\"uri\",\"value\":\"urn:test:facts\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ FACT-STORE whose `p` key has a `value`.
-: VALUED-FACT-STORE ( ^ARENA:arena -- ^texts )
+\ FACT-STORE whose `p` key has a `lookup`.
+: LOOKUP-FACT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]')),'{sources,0,p,key,value}','\"sparql_test.predicate\"')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]')),'{sources,0,p,key,lookup}','{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ FACT-STORE whose `p` key's `value` answers 0 for NULL.
-: ZERO-FACT-STORE ( ^ARENA:arena -- ^texts )
-   {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6]')),'{sources,0,p,key,value}','\"sparql_test.predicate_or_zero\"')::text from sparql_test.store($1::bigint) s"
-   s" 1048576" a KEYED-STORE ;
-
-\ VALUED-FACT-STORE and a copy of its source whose `o` is the column s.
+\ LOOKUP-FACT-STORE and a copy of its source whose `o` is the column s.
 : TWO-FACT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(v,'{sources}',jsonb_build_array(v#>'{sources,6}',jsonb_set(v#>'{sources,6}','{o,col}','\"s\"')))::text from (select jsonb_set(s,'{sources,6,p,key,value}','\"sparql_test.predicate\"') v from sparql_test.store($1::bigint) s) t"
+   s\" select jsonb_set(v,'{sources}',jsonb_build_array(v#>'{sources,6}',jsonb_set(v#>'{sources,6}','{o,col}','\"s\"')))::text from (select jsonb_set(s,'{sources,6,p,key,lookup}','{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}') v from sparql_test.store($1::bigint) s) t"
    s" 1048576" a KEYED-STORE ;
 
-\ Four copies of the fact source, `p` t:90-93, `o` its p by the valued key pid.
-: VALUED-OBJECT-STORE ( ^ARENA:arena -- ^texts )
+\ Four copies of the fact source, `p` t:90-93, `o` its p by the key pid's
+\ `lookup`.
+: LOOKUP-OBJECT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',(select jsonb_agg(jsonb_set(jsonb_set(s#>'{sources,6}','{p}',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:9'||n))),'{o}','{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"value\":\"sparql_test.predicate\"}}')) from generate_series(0,3) n))::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',(select jsonb_agg(jsonb_set(jsonb_set(s#>'{sources,6}','{p}',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:9'||n))),'{o}','{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}')) from generate_series(0,3) n))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ Two sources of the fact table by its subject, unique: urn:a's object the
+\ p of predicate's row by pid, urn:b's the label of node's row by o.
+: TWO-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's description with two parts within `thing`: `machine`, which
@@ -1070,39 +1078,69 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : COUNT-70 ( -- str )
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p IN (t:70, t:71))" ;
 
-\ A union's partial, a lone scan's or a branch's, on a slot whose key has
-\ a `value` calls it on the key column, the keys of t:70 regrouped; with
-\ no `value` it answers the same.
+\ The scalar subquery that reads the fact source's p for its key pid.
+: LOOKED-UP ( -- str )
+   s" (SELECT a.p FROM sparql_test.predicate AS a WHERE a.pid = " ;
+
+\ A union's partial, a lone scan's or a branch's, groups a `lookup` slot on
+\ its key column, t:70's keys regrouped; with no `lookup` it answers the same.
 : KEY-GROUPS ( -- )
-   COUNT-70 s" sparql_test.predicate(u.pid)" COUNTED-70
-   [: VALUED-STORE ;] HOLDS-ON
+   COUNT-70 LOOKED-UP COUNTED-70
+   [: LOOKUP-STORE ;] HOLDS-ON
    s" SELECT ?p (COUNT(*) AS ?n) (MIN(?s) AS ?lo) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p IN (t:70, t:71))"
-   s" sparql_test.predicate(u.pid)"
+   LOOKED-UP
    s" {'head':{'vars':['p','n','lo']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'lo':{'type':'uri','value':'urn:test:40'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'lo':{'type':'uri','value':'urn:test:43'}}]}}"
-   [: VALUED-STORE ;] HOLDS-ON
+   [: LOOKUP-STORE ;] HOLDS-ON
    COUNT-70 COUNTED-70 EXPECT
    \ So do a union split by ?g and the fact source grouped whole.
    s" SELECT ?g ?p (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ?p HAVING(?p IN (t:70, t:71))"
-   s" sparql_test.predicate("
+   LOOKED-UP
    s" {'head':{'vars':['g','p','n']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:facts'},'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'g':{'type':'uri','value':'urn:test:facts'},'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    [: GRAPHED-STORE ;] HOLDS-ON
-   COUNT-70 s" sparql_test.predicate(" COUNTED-70
-   [: VALUED-FACT-STORE ;] HOLDS-ON
+   COUNT-70 LOOKED-UP COUNTED-70
+   [: LOOKUP-FACT-STORE ;] HOLDS-ON
    \ So does a union split by constant predicates, keys 700 and 701 one ?o.
    s" SELECT ?p ?o (MIN(?s) AS ?m) WHERE { ?s ?p ?o } GROUP BY ?p ?o"
-   s" sparql_test.predicate("
+   LOOKED-UP
    s" {'head':{'vars':['p','o','m']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:70'},'m':{'type':'uri','value':'urn:test:40'}},{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:71'},'m':{'type':'uri','value':'urn:test:43'}},{'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:70'},'m':{'type':'uri','value':'urn:test:40'}},{'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:71'},'m':{'type':'uri','value':'urn:test:43'}},{'p':{'type':'uri','value':'urn:test:92'},'o':{'type':'uri','value':'urn:test:70'},'m':{'type':'uri','value':'urn:test:40'}},{'p':{'type':'uri','value':'urn:test:92'},'o':{'type':'uri','value':'urn:test:71'},'m':{'type':'uri','value':'urn:test:43'}},{'p':{'type':'uri','value':'urn:test:93'},'o':{'type':'uri','value':'urn:test:70'},'m':{'type':'uri','value':'urn:test:40'}},{'p':{'type':'uri','value':'urn:test:93'},'o':{'type':'uri','value':'urn:test:71'},'m':{'type':'uri','value':'urn:test:43'}}]}}"
-   [: VALUED-OBJECT-STORE ;] HOLDS-ON
+   [: LOOKUP-OBJECT-STORE ;] HOLDS-ON
    \ So do two sources of one `from` counted in one scan.
-   COUNT-70 s" sparql_test.predicate("
+   COUNT-70 LOOKED-UP
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    [: TWO-FACT-STORE ;] HOLDS-ON
-   \ The inner OPTIONAL keeps the outer one's group, its key read as is; an
-   \ unbound key has no value, though f(NULL) is not NULL.
+   \ The inner OPTIONAL keeps the outer one's group, its key read as is.
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?x ?p2 ?y OPTIONAL { ?y ?p ?o OPTIONAL { ?o ?q ?z } } } GROUP BY ?p"
-   s" sparql_test.predicate_or_zero("
+   LOOKED-UP
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
-   [: ZERO-FACT-STORE ;] HOLDS-ON ;
+   [: LOOKUP-FACT-STORE ;] HOLDS-ON ;
+
+\ The query on MISSING-STORE names t and answers as w on LOOKUP-STORE.
+: MISSING-AS ( str str str ^ARENA:arena -- )
+   {: q:str t:str w:str a:^ :}
+   w a LOOKUP-STORE a ANSWER-ON nip {: want:^ :}
+   q a MISSING-STORE a ANSWER-ON {: sql:^ got:^ :}
+   sql $ t STR:CONTAINS? TTRUE
+   got $ want $ a false SAME? TTRUE ;
+
+\ The fact keyed 710, which the `lookup` lacks, is in no solution, joined or
+\ grouped by its key; a HAVING on ?p would hide a group with ?p unbound.
+: MISSING-ROWS ( -- )
+   s" SELECT * WHERE { ?s ?p ?o }"
+   s" LEFT JOIN (SELECT * FROM sparql_test.predicate WHERE pid <> 710) AS up"
+   s" SELECT * WHERE { ?s ?p ?o FILTER(?p != t:71) }"
+   [: MISSING-AS ;] ARENA:WITH
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
+   s" (SELECT a.p FROM (SELECT * FROM sparql_test.predicate WHERE pid <> 710) AS a WHERE a.pid = "
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o FILTER(?p != t:71) } GROUP BY ?p"
+   [: MISSING-AS ;] ARENA:WITH ;
+
+\ Two lookups of one part on a row two sources share each read their own
+\ table: ?l the predicate of the fact's pid, ?m the label of its object.
+: TWO-LOOKUPS ( -- )
+   s" SELECT * WHERE { ?s <urn:a> ?l . ?s <urn:b> ?m }"
+   s" LEFT JOIN sparql_test.node AS t1o2 ON t1o2.id = t1.o"
+   s" {'head':{'vars':['s','l','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'l':{'type':'uri','value':'urn:test:70'},'m':{'type':'literal','value':'B'}},{'s':{'type':'uri','value':'urn:test:42'},'l':{'type':'uri','value':'urn:test:70'},'m':{'type':'literal','value':'é'}},{'s':{'type':'uri','value':'urn:test:43'},'l':{'type':'uri','value':'urn:test:71'},'m':{'type':'literal','value':'b'}}]}}"
+   [: TWO-LOOKUP-STORE ;] HOLDS-ON ;
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
@@ -4535,7 +4573,8 @@ TYPED-VARIABLE DRAWS PROP:config
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
-   STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS UNSCOPED-READS
+   STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS TWO-LOOKUPS MISSING-ROWS
+   UNSCOPED-READS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS

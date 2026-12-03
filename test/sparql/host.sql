@@ -23,6 +23,8 @@ CREATE TABLE sparql_test.note (id bigint NOT NULL, note text NOT NULL);
 CREATE TABLE sparql_test.mark (s bigint NOT NULL, o bigint NOT NULL);
 CREATE TABLE sparql_test.fact (s bigint NOT NULL, p bigint NOT NULL, pid bigint NOT NULL,
     o bigint NOT NULL);
+-- The fact source's p for its key pid.
+CREATE TABLE sparql_test.predicate (pid bigint PRIMARY KEY, p bigint NOT NULL);
 CREATE TABLE sparql_test.typed (s bigint NOT NULL, o_id bigint, o_text text, o_num numeric,
     o_kind bigint, CHECK (num_nonnulls(o_id, o_text, o_num, o_kind) <= 1));
 CREATE TABLE sparql_test.held (id bigint PRIMARY KEY, s bigint NOT NULL, p bigint NOT NULL,
@@ -175,14 +177,6 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                 THEN term->>'value'='true' END
 $$;
 
--- The fact source's p for its key pid.
-CREATE FUNCTION sparql_test.predicate(pid bigint) RETURNS bigint
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$SELECT pid / 10$$;
-
--- sparql_test.predicate, 0 for NULL.
-CREATE FUNCTION sparql_test.predicate_or_zero(pid bigint) RETURNS bigint
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$SELECT coalesce(pid, 0) / 10$$;
-
 CREATE FUNCTION sparql_test.store(bytes bigint DEFAULT 1048576) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT AS $$
 SELECT jsonb_build_object('bytes',bytes) || $store${
@@ -288,6 +282,7 @@ INSERT INTO sparql_test.value VALUES (1,30,1200),(2,30,950.5),(3,30,12),(4,30,0.
 INSERT INTO sparql_test.note VALUES (1,'oiled'),(3,'worn');
 INSERT INTO sparql_test.mark VALUES (1,7),(2,8);
 INSERT INTO sparql_test.fact VALUES (40,70,700,41),(42,70,701,43),(43,71,710,40);
+INSERT INTO sparql_test.predicate VALUES (700,70),(701,70),(710,71);
 INSERT INTO sparql_test.typed VALUES (40,1,NULL,NULL,NULL),(41,NULL,'a',NULL,NULL),
     (42,NULL,NULL,0.25,NULL),(43,NULL,NULL,NULL,10),(43,NULL,NULL,NULL,NULL);
 INSERT INTO sparql_test.held (id, s, p, pid, o_num, o_text) VALUES (801,40,81,810,3,NULL),(802,41,81,810,4.5,NULL),

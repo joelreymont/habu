@@ -49,34 +49,38 @@
 \ gives the same `unscoped`, or none does. A source's optional `rows`,
 \ `{"from": F, "where": c}`, names another SQL FROM item F the statement
 \ aliases, holding every column the source's slots, keys, `only`s and `pair`s
-\ name, and c, a boolean column of F: F's rows where c is true are `from`'s
-\ rows, those columns holding the same values. PostgreSQL can probe a union of
-\ such sources by index only where it plans each F as one table with no row
-\ test, and columns of shapes of one root have one SQL type in every F. A
-\ column slot's optional `"key": {"col": k, "set": name}` names a key set in
-\ `keys`: a row holds constant c in the slot exactly where column k of `from`
-\ is one of c's keys, and a constant the set does not list is in no row of the
-\ slot. A key's optional `"value": f`, f a SQL function name, holds where f(x)
-\ is the slot's value in every row of `from` whose column k holds x. A keyed
-\ slot's shape holds only IRIs or only xsd:string literals, the terms a key
-\ set can list. A column slot's optional `"unique"`, a boolean, is true where
-\ no two rows of `from`, nor with `rows` two rows of F, hold one value in the
-\ column, and its optional `"notnull"`, a boolean, true where no row of `from`
-\ holds NULL in it. A column slot's or a `cols` entry's optional `"present": c`
-\ names a boolean column of `from`, and of `rows`' F and `unscoped` where the
-\ source has them, true exactly in the rows where the slot's column holds a
-\ value, false elsewhere, never NULL: where the conditions on the slot's own
-\ row test the column `IS NOT NULL`, they test c instead, which a statistic on
-\ c can estimate. A column slot's or a `cols` entry's optional `"digest": f`, f
-\ a SQL function name, holds where f(x) = f(y) is true wherever x = y is, for
-\ values of the column: where a statement requires `column = v` in SQL, v a
-\ constant's or a term's value, or `column IN` a list of constants' values, and
-\ no key or pair match tests it, it also compares f(column) with f(v), so an
-\ index on f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two
-\ or more column slots without `key` or `notnull`: at most one of their columns
-\ is non-null in a row, and it holds the slot's value; a row where all are null
-\ holds no triple. Its optional `"notnull"`, a boolean, is true where
-\ every row of `from` holds a value in one of its columns.
+\ name, a `lookup`'s aside, and c, a boolean column of F: F's rows where c is
+\ true are `from`'s rows, those columns holding the same values. PostgreSQL can
+\ probe a union of such sources by index only where it plans each F as one
+\ table with no row test, and columns of shapes of one root have one SQL type
+\ in every F. A column slot's optional `"key": {"col": k, "set": name}` names a
+\ key set in `keys`: a row holds constant c in the slot exactly where column k
+\ of `from` is one of c's keys, and a constant the set does not list is in no
+\ row of the slot. A key's optional `"lookup": {"from": F2, "on": c2}` names
+\ another SQL FROM item F2 the statement aliases, with at most one row per
+\ value of its column c2: the slot's `col` is then F2's, and in a row of `from`
+\ whose column k holds x the slot's value is that column of F2's row whose c2
+\ is x; where k is NULL or F2 has no such row, the slot has no value there. A
+\ subject slot has no `lookup`. A keyed slot's shape holds only IRIs or only
+\ xsd:string literals, the terms a key set can list. A column slot's
+\ optional `"unique"`, a boolean, is true where no two rows of `from`, nor with
+\ `rows` two rows of F, hold one value in the column, and its optional
+\ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A
+\ column slot's or a `cols` entry's optional `"present": c` names a boolean
+\ column of `from`, and of `rows`' F and `unscoped` where the source has them,
+\ true exactly in the rows where the slot's column holds a value, false
+\ elsewhere, never NULL: where the conditions on the slot's own row test the
+\ column `IS NOT NULL`, they test c instead, which a statistic on c can
+\ estimate. A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
+\ function name, holds where f(x) = f(y) is true wherever x = y is, for values
+\ of the column: where a statement requires `column = v` in SQL, v a constant's
+\ or a term's value, or `column IN` a list of constants' values, and no key or
+\ pair match tests it, it also compares f(column) with f(v), so an index on
+\ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
+\ column slots without `key` or `notnull`: at most one of their columns is
+\ non-null in a row, and it holds the slot's value; a row where all are null
+\ holds no triple. Its optional `"notnull"`, a boolean, is true where every row
+\ of `from` holds a value in one of its columns.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
@@ -155,7 +159,11 @@ STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 STRUCTURE key DERIVE addr
    FIELD col str
    FIELD set n
-   FIELD value str  \ the key's `value` function, empty for none
+   \ The `lookup`'s FROM item and its column, both empty for none.
+   FIELD from str
+   FIELD on str
+   FIELD part n  \ its slot's, 1 p or 2 o; 0 for a subject's or an `only`
+   FIELD slot-col str  \ its slot's col where part is set, else empty
 ;STRUCTURE
 
 STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
@@ -323,6 +331,8 @@ STRUCTURE reading DERIVE addr
    FIELD work ^ARENA:arena
    FIELD seen n
    FIELD leaf n  \ members seen of a `key`, `only`, `pair` or `rows`
+   FIELD lookup n  \ members seen of a `lookup`
+   FIELD lookup-at JSON:place  \ the last `lookup` read
    FIELD escapes n  \ bit k for a term's member k whose string held an escape
    FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
@@ -1211,6 +1221,31 @@ STRUCTURE reading DERIVE addr
    s" a column with `col` and `shape`"
    s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
 
+: LOOKUP-MEMBER ( JSON:reader ^reading ^key -- JSON:reader )
+   {: rd:^ row:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" from" STR:= if
+      rd READING-LOOKUP 0 MARK
+      rd s" a SQL FROM item" s" name the lookup's FROM item in `from`"
+      NAME$ row KEY-FROM ! exit
+   then
+   name s" on" STR:= if
+      rd READING-LOOKUP 1 MARK
+      rd s" a SQL column name" s" name the lookup's column in `on`"
+      NAME$ row KEY-ON ! exit
+   then
+   s" `from` or `on`" s" remove the member: a lookup has no other"
+   JSON:READ-REJECT ;
+
+\ A key's `lookup` into its from and on.
+: READ-LOOKUP ( JSON:reader ^reading ^key -- JSON:reader )
+   {: rd:^ row:^ :}
+   REQUIRE-OBJECT
+   0 rd READING-LOOKUP !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd row LOOKUP-MEMBER repeat
+   rd READING-LOOKUP @ 0 s" a member `from`" NEED
+   rd READING-LOOKUP @ 1 s" a member `on`" NEED ;
+
 \ A member of a `key`, where keyed, or of an `only`.
 : KEY-MEMBER ( JSON:reader ^reading ^key bool -- JSON:reader )
    {: rd:^ row:^ keyed:bool :}
@@ -1223,13 +1258,12 @@ STRUCTURE reading DERIVE addr
    name s" set" STR:= if
       rd READING-LEAF 1 MARK rd SET-AT row KEY-SET ! exit
    then
-   keyed name s" value" STR:= and if
+   keyed name s" lookup" STR:= and if
       rd READING-LEAF 2 MARK
-      rd s" a SQL function name"
-      s" name the function that gives the slot's value for a key"
-      NAME$ row KEY-VALUE ! exit
+      JSON:READ-PLACE rd READING-LOOKUP-AT !
+      rd row READ-LOOKUP exit
    then
-   keyed if s" `col`, `set` or `value`" else s" `col` or `set`" then
+   keyed if s" `col`, `set` or `lookup`" else s" `col` or `set`" then
    s" remove the member: a key has no other" JSON:READ-REJECT ;
 
 \ A `key`, where keyed, or an `only`.
@@ -1527,15 +1561,38 @@ STRUCTURE reading DERIVE addr
    rd r CHECK-KEY-SHAPE
    r COLUMN alts VEC:PUSH ! ;
 
-\ Pushes the slot's alternatives, its columns for `cols`, else itself.
-: READ-SLOT ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
-   {: rd:^ alts:^ :}
+\ Rejects a `lookup` on a subject slot: rows, `unique` and subject tests
+\ read a subject's `col` as a column of `from`.
+: SUBJECT-LOOKUP ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
+   r SLOT-READ-KEY @ MATCH nullable
+      none OF false ENDOF
+      some OF KEY-FROM @ STR:LEN 0<> ENDOF
+   ;MATCH 0= if exit then
+   rd READING-LOOKUP-AT @ s" no `lookup` on a subject slot"
+   s" remove `lookup`: a subject's `col` is a column of `from`"
+   JSON:REJECT-PLACE ;
+
+\ Records part k of the slot, and its col, in its key.
+: PART-IN-KEY ( ^slot-read n -- ) {: r:^ k:n :}
+   r SLOT-READ-KEY @ MATCH nullable
+      none OF ENDOF
+      some OF {: key:^ :}
+         k key KEY-PART ! r SLOT-READ-COL @ key KEY-SLOT-COL !
+      ENDOF
+   ;MATCH ;
+
+\ Pushes the slot's alternatives, its columns for `cols`, else itself;
+\ k: the slot's part, 0 s, 1 p, 2 o.
+: READ-SLOT ( JSON:reader ^reading ^VEC:vector<slot> n -- JSON:reader )
+   {: rd:^ alts:^ k:n :}
    REQUIRE-OBJECT
    rd READING-SLOT @ {: r:^ :}
    r SLOT-START
    begin JSON:READ-NEXT JSON:T-KEY = while rd r alts SLOT-MEMBER repeat
    r SLOT-READ-SEEN @ 3 BIT? if r alts COLS-END exit then
-   rd r alts ONE-END ;
+   rd r alts ONE-END
+   k 0= if rd r SUBJECT-LOOKUP exit then
+   r k PART-IN-KEY ;
 
 \ Points the record's slot pos at the slot: 0 s, 1 p, 2 o.
 : SLOT! ( ^slot ^source n -- )
@@ -1594,7 +1651,8 @@ STRUCTURE reading DERIVE addr
             none OF false ENDOF
             some OF {: y:^ :}
                x KEY-COL @ y KEY-COL @ STR:= x KEY-SET @ y KEY-SET @ = and
-               x KEY-VALUE @ y KEY-VALUE @ STR:= and
+               x KEY-FROM @ y KEY-FROM @ STR:= and
+               x KEY-ON @ y KEY-ON @ STR:= and
             ENDOF
          ;MATCH
       ENDOF
@@ -1786,7 +1844,7 @@ STRUCTURE reading DERIVE addr
    then
    k 2 = if rd READ-ROWS exit then
    k 3 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
-   rd rd k ALTS READ-SLOT rd k +NOTNULL ;
+   rd rd k ALTS k 4 - READ-SLOT rd k +NOTNULL ;
 
 : SOURCE-START ( ^reading -- ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}

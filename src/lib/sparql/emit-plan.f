@@ -219,14 +219,28 @@ STRUCTURE item DERIVE addr
    \ each branch binds always to a KNOWN term no other binds; else NULL-PTR.
    FIELD apart ^VEC:vector<n>
    \ A union's read by branch as its query's WHERE: whether a branch binds a
-   \ GROUP BY variable natively by a key with a `value`.
-   FIELD valued bool
+   \ GROUP BY variable natively by a key with a `lookup`.
+   FIELD lookup bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
    FIELD parts n
 ;STRUCTURE
 ;MUTUAL
+
+\ An alias's `lookup` joins: the keys joined into from's FROM so far. A
+\ NULL-PTR ^joins reads a `lookup` by a scalar subquery.
+STRUCTURE joins DERIVE addr
+   FIELD from ^relation
+   FIELD keys ^VEC:vector<^key>
+;STRUCTURE
+
+\ The keys whose `lookup` join is written into the FROM item a kept row is
+\ read under, the alias.
+STRUCTURE joined DERIVE addr
+   FIELD alias str
+   FIELD keys ^VEC:vector<^key>
+;STRUCTURE
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )
@@ -423,6 +437,9 @@ STRUCTURE plan DERIVE addr
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
    \ The OPTIONALs set aside to join after the slice, in fold order.
    FIELD after-slice ^VEC:vector<^item>
+   \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
+   \ reads a kept row.
+   FIELD joined ^VEC:vector<joined>
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )

@@ -333,31 +333,55 @@ private
    plan w WALK-NODE @ n q x TRIPLE-NODE
    plan w WALK-NODE @ x q n TRIPLE-NODE plan n VAR ;
 
-\ Whether the slot is column c and may hold NULL.
-: NULLABLE-ON? ( slot str -- bool )
-   {: sl c:str :}
-   sl MATCH slot
-      column OF {: col:str shape:n k o r u:bool nn:bool d:str pc:str :}
-         col c STR:= nn 0= and
-      ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
+\ Whether lookups x and y, NULL-PTR for none, give one value: none, or
+\ one F2 on one c2 through one key column.
+: ONE-LOOKUP? ( ^key ^key -- bool )
+   {: x:^ y:^ :}
+   x NULL-PTR = y NULL-PTR = or if x y = exit then
+   x KEY-COL @ y KEY-COL @ STR:=
+   x KEY-FROM @ y KEY-FROM @ STR:= and
+   x KEY-ON @ y KEY-ON @ STR:= and ;
 
-\ Slot sl's column where one of a b c may hold NULL there and the end's
-\ `=` does not read it, ec the end's column; else s" ".
-: TESTED-COL ( slot slot slot slot str -- str )
-   {: a b c sl ec:str :}
-   sl SLOT-COL {: col:str :}
-   col STR:LEN 0= col ec STR:= or if s" " exit then
-   a col NULLABLE-ON? b col NULLABLE-ON? or c col NULLABLE-ON? or
-   if col else s" " then ;
+\ Whether two slots of one FROM item read one column: of one name and
+\ one lookup.
+: SAME-COL? ( slot slot -- bool )
+   {: a b :}
+   a SLOT-COL b SLOT-COL STR:= 0= if false exit then
+   a SLOT-KEY LOOKUP-OF b SLOT-KEY LOOKUP-OF ONE-LOOKUP? ;
+
+\ Slot sl's column as a walk tells it apart, in the work arena: its `col`,
+\ or a `lookup`'s scalar subquery, which no column name equals.
+: READ-COL$ ( ^plan slot -- str )
+   {: plan sl :}
+   sl SLOT-KEY LOOKUP-OF {: k:^ :}
+   k NULL-PTR = if sl SLOT-COL exit then
+   plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
+   s" (SELECT a." v VEC:APPEND sl SLOT-COL v VEC:APPEND
+   s"  FROM " v VEC:APPEND k KEY-FROM @ v VEC:APPEND
+   s"  AS a WHERE a." v VEC:APPEND k KEY-ON @ v VEC:APPEND
+   s"  = " v VEC:APPEND k KEY-COL @ v VEC:APPEND
+   s" )" v VEC:APPEND v VEC:BYTES ;
+
+\ Whether slot a is sl's column and may hold NULL.
+: NULLABLE-ON? ( slot slot -- bool )
+   {: a sl :}
+   a sl SAME-COL? a SLOT-NOTNULL? 0= and ;
+
+\ Slot sl's column, READ-COL$, where one of a b c may hold NULL there and
+\ the end's `=` does not read it, end the end's slot; else s" ".
+: TESTED-COL ( ^plan slot slot slot slot slot -- str )
+   {: plan a b c sl end :}
+   sl SLOT-COL STR:LEN 0= sl end SAME-COL? or if s" " exit then
+   a sl NULLABLE-ON? b sl NULLABLE-ON? or c sl NULLABLE-ON? or
+   if plan sl READ-COL$ else s" " then ;
 
 \ Read (r, e)'s columns tested IS NOT NULL by slot of record r, s" " none.
 : READ-TESTS ( ^plan n n -- str str str )
    {: plan r:n e:n :}
    plan r 0 RECORD-SLOT plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT {: a b c :}
-   e 0= if a else e 1 = if b else c then then SLOT-COL {: ec:str :}
-   a b c a ec TESTED-COL a b c b ec TESTED-COL a b c c ec TESTED-COL ;
+   e 0= if a else e 1 = if b else c then then {: end :}
+   plan a b c a end TESTED-COL plan a b c b end TESTED-COL
+   plan a b c c end TESTED-COL ;
 
 : COL-IN? ( str str str str -- bool )
    {: col:str p:str q:str w:str :}
@@ -405,12 +429,12 @@ STRUCTURE run-key DERIVE addr
    FIELD root n
 ;STRUCTURE
 
-\ Read k's key; its shape is 0 or more.
+\ Read k's key, its column READ-COL$; its shape is 0 or more.
 : RUN-KEY ( ^plan n -- str str n )
    {: plan k:n :}
    plan k READ-REC k READ-END RECORD-SLOT {: sl :}
-   plan k READ-REC SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ sl SLOT-COL
-   plan sl SLOT-KIND drop ROOT ;
+   plan k READ-REC SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
+   plan sl READ-COL$ plan sl SLOT-KIND drop ROOT ;
 
 : READ-KEY< ( ^VEC:vector<run-key> n n -- bool )
    {: keys:^ x:n y:n :}

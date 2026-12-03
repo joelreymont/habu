@@ -2447,16 +2447,103 @@ HEAVY-SLICE-READ
    leaf s" FROM k.n AS u" STR:COUNT-SUB 1 T=
    leaf s" k.name($1)" STR:COUNT-SUB 0 T= ;
 
-\ A source whose p slot is keyed on column pid, its value t.pv.
-: VALUED-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"t.pv\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+\ A source whose p slot is keyed on column pid, its value column label of
+\ t.pl's row whose id is pid.
+: LOOKUP-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
-: TEST-VALUED-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+: TEST-LOOKUP-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a one-triple OPTIONAL groups on its key, its value called once" T-LABEL
+   s" a one-triple OPTIONAL groups on its key, its value looked up once" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?x ?p2 ?y OPTIONAL { ?y ?p ?o } } GROUP BY ?p"
-   VALUED-STORE al PAIR-SQL {: a:str :}
-   a s" GROUP BY t1.pid)" STR:COUNT-SUB 1 T=  a s" t.pv(" STR:COUNT-SUB 1 T= ;
+   LOOKUP-STORE al PAIR-SQL {: a:str :}
+   a s" GROUP BY t1.pid)" STR:COUNT-SUB 1 T=
+   a s" (SELECT a.label FROM t.pl AS a WHERE a.id = t1.pid)" STR:COUNT-SUB 1 T= ;
+
+\ LOOKUP-STORE with a unique subject and its o slot keyed on column oid,
+\ its value column label of t.ol's row whose id is oid.
+: LOOKUP-BOTH-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+
+\ Sources of t.f by a unique subject: urn:a's o the label of t.ol's row
+\ whose id is oid, urn:b's o the label of t.ol2's row whose id is oid2.
+: LOOKUP-TWO-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid2\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol2\", \"on\": \"id\"}}}}]}" ;
+
+\ Sources of urn:t and, with `rows`, of urn:e, whose o slot is keyed on
+\ column oid with the label of t.ol's row whose id is oid.
+: LOOKUP-ROWS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.e1\", \"rows\": {\"from\": \"t.e1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.e2\", \"rows\": {\"from\": \"t.e2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+
+\ A lookup slot is read through one LEFT JOIN per alias and key where a
+\ variable or !(...) reads it, none for a key match, a scalar in a rows branch.
+: TEST-LOOKUP-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a variable predicate reads its lookup through a join" T-LABEL
+   s" SELECT ?p WHERE { ?s ?p ?o }" LOOKUP-STORE al PAIR-SQL {: a:str :}
+   a s" LEFT JOIN t.pl AS t1p ON t1p.id = t1.pid" STR:COUNT-SUB 1 T=
+   a s" t1p.label AS v1" STR:COUNT-SUB 1 T=
+   s" two patterns on one kept row write one join per part" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o . ?s ?q ?o2 }" LOOKUP-BOTH-STORE al PAIR-SQL
+   {: b:str :}
+   b s" LEFT JOIN" STR:COUNT-SUB 2 T=
+   b s" LEFT JOIN t.pl AS t1p ON t1p.id = t1.pid" STR:COUNT-SUB 1 T=
+   b s" LEFT JOIN t.ol AS t1o ON t1o.id = t1.oid" STR:COUNT-SUB 1 T=
+   s" a constant predicate in the key set writes no join" T-LABEL
+   s" SELECT ?o WHERE { ?s <urn:x> ?o }" LOOKUP-BOTH-STORE
+   s\" {\"k\": {\"urn:x\": \"{1}\"}}" al PAIR-KEYED-SQL {: c:str :}
+   c s" t1.pid = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   c s" t1p" STR:COUNT-SUB 0 T=
+   c s" LEFT JOIN t.ol AS t1o ON t1o.id = t1.oid" STR:COUNT-SUB 1 T=
+   s" a negated property set reads its lookup through a join" T-LABEL
+   s" SELECT ?s WHERE { ?s !(<urn:x>) ?o }" LOOKUP-STORE al PAIR-SQL
+   {: d:str :}
+   d s" LEFT JOIN t.pl AS t1p ON t1p.id = t1.pid" STR:COUNT-SUB 1 T=
+   d s" (t1p.label IN (" STR:COUNT-SUB 1 T=
+   s" a rows branch reads its lookup by a scalar subquery" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?s . ?s <urn:e> ?o }" LOOKUP-ROWS-STORE
+   al PAIR-SQL {: e:str :}
+   e s" t.e1_rows AS u" STR:COUNT-SUB 1 T=
+   e s" (SELECT a.label FROM t.ol AS a WHERE a.id = u.oid) AS v2"
+   STR:COUNT-SUB 2 T=
+   e s" LEFT JOIN" STR:COUNT-SUB 0 T=
+   s" two keys of one part on a kept row write a join each" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?l . ?s <urn:b> ?m }" LOOKUP-TWO-STORE
+   al PAIR-SQL {: f:str :}
+   f s" LEFT JOIN t.ol AS t1o ON t1o.id = t1.oid" STR:COUNT-SUB 1 T=
+   f s" LEFT JOIN t.ol2 AS t1o2 ON t1o2.id = t1.oid2" STR:COUNT-SUB 1 T=
+   f s" t1o.label AS v1, t1o2.label AS v2" STR:COUNT-SUB 1 T= ;
+
+\ Sources of t.f: urn:a to its column label, urn:b to the label of t.ol's
+\ row whose id is oid, and a predicate the label of t.pl's row by pid.
+: LABEL-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ LOOKUP-STORE with `present` has_p on its p slot.
+: LOOKUP-PRESENT-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   LOOKUP-STORE s\" \"shape\": \"id\", \"key\": {\"col\": \"pid\""
+   s\" \"shape\": \"id\", \"present\": \"has_p\", \"key\": {\"col\": \"pid\""
+   a PAIR-REPLACE a VEC:BYTES ;
+
+: TEST-LOOKUP-PRESENT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a lookup slot's present column tests that it holds a value" T-LABEL
+   s" SELECT ?s ?p WHERE { ?s ?p ?o }" al LOOKUP-PRESENT-STORE
+   al PAIR-SQL {: a:str :}
+   a s" t1.has_p" STR:COUNT-SUB 1 T=
+   a s" t1p.label IS NOT NULL" STR:COUNT-SUB 0 T= ;
+
+\ A walk's node CTE keeps a lookup column apart from a column of `from` of
+\ its name, in its reads and in their IS NOT NULL tests.
+: TEST-LOOKUP-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk's nodes read a lookup column and a column of its name" T-LABEL
+   s" SELECT * WHERE { ?x <urn:a>* ?y }" LABEL-STORE al PAIR-SQL {: a:str :}
+   a s" SELECT u.label AS v" STR:COUNT-SUB 1 T=
+   a s" SELECT uo.label AS v" STR:COUNT-SUB 1 T=
+   s" a walk's nodes keep the subjects of rows a lookup tests" T-LABEL
+   a s" SELECT u.s AS v" STR:COUNT-SUB 3 T= ;
 
 \ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
 \ shape str, and predicate column p to column v.
@@ -3390,7 +3477,8 @@ HEAVY-SLICE-READ
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH
-   [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
+   [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
+   [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH

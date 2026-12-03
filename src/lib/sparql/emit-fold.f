@@ -755,22 +755,22 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : KEY-GROUPS? ( ^binding -- bool )
    BINDING-KEY @ {: k:^ :}
    k NULL-PTR = if false exit then
-   k KEY-VALUE @ STR:LEN 0<> ;
+   k KEY-FROM @ STR:LEN 0<> ;
 
-\ Whether r binds var natively by a key with a `value`.
-: VALUED-VAR? ( ^relation n -- bool )
+\ Whether r binds var natively by a key with a `lookup`.
+: LOOKUP-VAR? ( ^relation n -- bool )
    NATIVE-OF dup NULL-PTR <> if KEY-GROUPS? else drop false then ;
 
-\ Whether branch b binds a variable of xs natively by a key with a `value`.
-: VALUED-IN? ( ^VEC:vector<unshared> ^relation -- bool )
+\ Whether branch b binds a variable of xs natively by a key with a `lookup`.
+: LOOKUP-IN? ( ^VEC:vector<unshared> ^relation -- bool )
    {: xs:^ b:^ :}
    xs VEC:COUNT 0 ?do
-      b xs i VEC:AT UNSHARED-VAR @ VALUED-VAR?
+      b xs i VEC:AT UNSHARED-VAR @ LOOKUP-VAR?
       if true unloop exit then
    loop false ;
 
 \ Folds branch b, number k, of the union item into its probes and its
-\ columns cols, and, unless xs is NULL-PTR, into xs and the item's `valued`.
+\ columns cols, and, unless xs is NULL-PTR, into xs and the item's `lookup`.
 : +BRANCH-OF ( n ^relation ^plan ^item ^VEC:vector<binding>
       ^VEC:vector<unshared> -- )
    {: k:n b:^ plan it:^ cols:^ xs:^ :}
@@ -778,7 +778,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan cols k 0= b +BRANCH-COLUMNS
    xs NULL-PTR <> if
       xs b +UNSHARED
-      xs b VALUED-IN? if true it ITEM-VALUED ! then
+      xs b LOOKUP-IN? if true it ITEM-LOOKUP ! then
    then ;
 
 \ Where the item is read by branch and its group is a select's WHERE, which

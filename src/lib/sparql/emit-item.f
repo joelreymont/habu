@@ -455,7 +455,9 @@ STRUCTURE leaf DERIVE addr
    plan rows k [: plan swap s TERM-KEYS s" {}" STR:= ;] ALL-CELLS?
    if exit then
    plan AL [type] key ALLOC:NEW {: key:^ :}
-   plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET ! s" " key KEY-VALUE !
+   plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET !
+   s" " key KEY-FROM ! s" " key KEY-ON !
+   s" " key KEY-SLOT-COL !
    ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY !
    plan rows k [: plan swap s TERM-KEYS ONE-ELEMENT? ;] ALL-CELLS?
    e DATA-KEY-ONE ! ;

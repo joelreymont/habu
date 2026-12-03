@@ -26,10 +26,10 @@
 \ SAMPLE any bound one; a branch with no solution keeps no partial. SUM and
 \ AVG add doubles one by one, so regrouping changes their answer, and
 \ DISTINCT meets across branches: those group the whole union. A partial
-\ grouped on a keyed slot whose key has a `value` function groups on the key
-\ column and calls the function once per group; keys of one value regroup. A
-\ union that would split, or a query grouped whole, regroups such partials
-\ instead.
+\ grouped on a keyed slot whose key has a `lookup` groups on the key column
+\ and reads the slot's value from the lookup once per group; keys of one
+\ value regroup. A union that would split, or a query grouped whole,
+\ regroups such partials instead.
 
 require src/lib/map.f
 require src/lib/hashmap.f
@@ -116,17 +116,9 @@ STRUCTURE keyed DERIVE addr
 : +KEY-GROUP ( ^plan ^rel ^binding ^binding -- )
    {: plan keys:^ k:^ g:^ :}
    k BINDING-KEY @ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
-   k BINDING-ALWAYS @ 0= {: maybe:bool :}
    keys ky alias +KEY-COL
    plan NEW-SQL {: probe:^ :}
-   \ The store promises f only for a key a row holds; f(NULL) may be anything.
-   maybe if
-      probe s" CASE WHEN " +SQL probe ky alias +KEY-COL
-      probe s"  IS NOT NULL THEN " +SQL
-   then
-   probe ky KEY-VALUE @ +SQL probe s" (" +SQL
-   probe ky alias +KEY-COL probe s" )" +SQL
-   maybe if probe s"  END" +SQL then
+   probe ky alias +LOOKUP-SQL
    plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}
    p k BINDING-VAR @ k BINDING-SHAPE @ probe s" " SET-BINDING
    g BINDING-SPREAD @ NULL-PTR <> if plan p g KEY-PARTS exit then
@@ -135,7 +127,7 @@ STRUCTURE keyed DERIVE addr
    v g false SET-SQL ;
 
 \ Appends gb's keys by BRANCH-KEY; by-key, a slot whose key has a
-\ `value` by +KEY-GROUP.
+\ `lookup` by +KEY-GROUP.
 : +BRANCH-KEYS ( ^plan ^rel ^relation ^relation bool -- )
    {: plan keys:^ b:^ gb:^ by-key:bool :}
    gb RELATION-BINDINGS @ {: gs:^ :}
@@ -932,18 +924,18 @@ STRUCTURE grouping DERIVE addr
       else plan b rot APART? then ;] GROUP-VAR? ;
 
 \ Whether r binds a GROUP BY variable of the query natively by a key with
-\ a `value`.
-: VALUED-GROUP? ( ^plan n ^relation -- bool )
+\ a `lookup`.
+: LOOKUP-GROUP? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
-   plan query [: r swap VALUED-VAR? ;] GROUP-VAR? ;
+   plan query [: r swap LOOKUP-VAR? ;] GROUP-VAR? ;
 
-\ Whether a branch of b is VALUED-GROUP?: as its source union item records,
+\ Whether a branch of b is LOOKUP-GROUP?: as its source union item records,
 \ else of the built branches.
-: VALUED-BRANCH? ( ^plan n ^branches -- bool )
+: LOOKUP-BRANCH? ( ^plan n ^branches -- bool )
    {: plan query:n b:^ :}
    b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if u ITEM-VALUED @ exit then
-   plan b [: nip plan query rot VALUED-GROUP? ;] ANY-OF ;
+   u NULL-PTR <> if u ITEM-LOOKUP @ exit then
+   plan b [: nip plan query rot LOOKUP-GROUP? ;] ANY-OF ;
 
 \ Whether partial groups regroup to the same answer: a GROUP BY key must
 \ bind a variable, which a partial keeps.
@@ -965,12 +957,12 @@ STRUCTURE grouping DERIVE addr
    repeat drop true ;
 
 \ The groups of r's branches b, by SPLIT where split unless a branch is
-\ VALUED-GROUP? and they combine, else by COMBINED with no scan; else NULL-PTR.
+\ LOOKUP-GROUP? and they combine, else by COMBINED with no scan; else NULL-PTR.
 : EACH-GROUPED ( ^plan n ^relation ^branches bool -- ^relation )
    {: plan query:n r:^ b:^ split:bool :}
    plan query COMBINES? {: combines:bool :}
    split if
-      combines if plan query b VALUED-BRANCH? 0= else true then
+      combines if plan query b LOOKUP-BRANCH? 0= else true then
       if plan query r b SPLIT exit then
    then
    combines if plan query r b NULL-PTR COMBINED exit then
@@ -1004,21 +996,21 @@ STRUCTURE grouping DERIVE addr
    then plan query r b plan query b SPLIT? EACH-GROUPED ;
 
 \ Whether r, grouped whole, regroups partials it groups on a key.
-: VALUED-WHOLE? ( ^plan n ^relation -- bool )
+: LOOKUP-WHOLE? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
    plan query COMBINES? 0= if false exit then
    plan query CALLS-EXISTS? if false exit then
-   plan query r VALUED-GROUP? ;
+   plan query r LOOKUP-GROUP? ;
 
 \ The groups over r's solutions: BRANCH-GROUPED's where r is a union's,
-\ else COMBINED over r alone where VALUED-WHOLE?, else r's grouped whole.
+\ else COMBINED over r alone where LOOKUP-WHOLE?, else r's grouped whole.
 : GROUPED ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan query r BRANCHED? if
       plan query r r RELATION-BRANCHES @ BRANCH-GROUPED {: g:^ :}
       g NULL-PTR <> if g exit then
    then
-   plan query r VALUED-WHOLE? if
+   plan query r LOOKUP-WHOLE? if
       plan AL 0 [type] relation VEC:NEW {: bs:^ :}
       plan bs r +RELATION
       plan query r plan AL bs NULL-PTR NEW-BRANCHES NULL-PTR COMBINED exit

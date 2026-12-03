@@ -451,12 +451,75 @@ private
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
-\ Appends the slot under the alias: its column, or its term's reference.
-: +SLOT-SQL ( ^rel slot str -- )
-   {: v:^ sl alias:str :}
+: +KEY-COL ( ^rel ^key str -- )
+   {: where:^ k:^ alias:str :}
+   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
+
+\ Appends `(SELECT a.c FROM F2 AS a WHERE a.c2 = <alias>.<k>)`, column c
+\ of key k's `lookup` F2 on c2, c its slot's col.
+: +LOOKUP-SQL ( ^rel ^key str -- )
+   {: v:^ k:^ alias:str :}
+   v s" (SELECT a." +SQL v k KEY-SLOT-COL @ +SQL
+   v s"  FROM " +SQL v k KEY-FROM @ +TEXT
+   v s"  AS a WHERE a." +SQL v k KEY-ON @ +SQL
+   v s"  = " +SQL v k alias +KEY-COL v s" )" +SQL ;
+
+\ Appends the alias of key k's `lookup` join, number n of its part's, under
+\ the alias: the alias, p or o for the key's part, and n+1 past n = 0.
+: +JOIN-ALIAS ( ^rel ^key str n -- )
+   {: v:^ k:^ alias:str idx:n :}
+   v alias +SQL v k KEY-PART @ 1 = if s" p" else s" o" then +SQL
+   idx 0 > if v idx 1+ +INT then ;
+
+\ The number of key k's join among its part's in keys, from 0, and
+\ whether keys holds k.
+: KEY-INDEX ( ^VEC:vector<^key> ^key -- n bool )
+   {: keys:^ k:^ :}
+   0 keys VEC:COUNT 0 ?do
+      keys i VEC:AT @ {: x:^ :}
+      x KEY-PART @ k KEY-PART @ = if
+         x NULLABLE:SOME k NULLABLE:SOME KEY= if true unloop exit then 1+
+      then
+   loop false ;
+
+\ The number of key k's join among its part's under j, from 0; the first
+\ time, appends `LEFT JOIN F2 AS A ON A.c2 = <alias>.<k>` to j's FROM.
+: +LOOKUP-JOIN ( ^joins ^key str -- n )
+   {: j:^ k:^ alias:str :}
+   j JOINS-KEYS @ k KEY-INDEX {: idx:n had:bool :}
+   had if idx exit then
+   k j JOINS-KEYS @ VEC:PUSH !
+   j JOINS-FROM @ {: r:^ :}
+   r s"  LEFT JOIN " +JOIN
+   r RELATION-FROM @ {: from:^ :}
+   from k KEY-FROM @ +TEXT from s"  AS " +SQL
+   from k alias idx +JOIN-ALIAS from s"  ON " +SQL
+   from k alias idx +JOIN-ALIAS from s" ." +SQL
+   from k KEY-ON @ +SQL from s"  = " +SQL from k alias +KEY-COL idx ;
+
+\ The key where it has a `lookup`, else NULL-PTR.
+: LOOKUP-OF ( nullable<key> -- ^key )
+   MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF dup KEY-FROM @ STR:LEN 0= if drop NULL-PTR then ENDOF
+   ;MATCH ;
+
+\ Appends column c under the alias, of the `lookup` of k unless NULL-PTR:
+\ through j's join, or by +LOOKUP-SQL where j is NULL-PTR.
+: +COLUMN-SQL ( ^rel str ^key str ^joins -- )
+   {: v:^ c:str k:^ alias:str j:^ :}
+   k NULL-PTR = if v alias +SQL v s" ." +SQL v c +SQL exit then
+   j NULL-PTR = if v k alias +LOOKUP-SQL exit then
+   j k alias +LOOKUP-JOIN {: idx:n :}
+   v k alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL ;
+
+\ Appends the slot under the alias: its column, as +COLUMN-SQL reads it
+\ through j, or its term's reference.
+: +SLOT-SQL ( ^rel slot str ^joins -- )
+   {: v:^ sl alias:str j:^ :}
    sl MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :}
-         v alias +SQL v s" ." +SQL v c +SQL
+         v c k LOOKUP-OF alias j +COLUMN-SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
    ;MATCH ;
@@ -605,10 +668,6 @@ private
    d k KEY-SET @ SET-KEY {: e:^ :}
    e NULL-PTR = if NULL-PTR exit then
    plan x BINDING-SHAPE @ d HOLDS-COLUMN? 0= if NULL-PTR exit then e ;
-
-: +KEY-COL ( ^rel ^key str -- )
-   {: where:^ k:^ alias:str :}
-   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
 
 \ `x's key column = y's`, `= ANY(y's)` where y's holds arrays of keys.
 : KEY-SAME ( ^plan ^binding ^binding ^data-key -- ^rel )

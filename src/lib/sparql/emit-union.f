@@ -323,9 +323,9 @@ private
    b RELATION-WHERE @ {: where:^ :}
    plan plan recs 0 VEC:AT @ SOURCE@ where +ROWS-OK
    plan triple recs NEW-READER {: rd:^ :}
-   plan rd s" u" where +SLOT-IN
+   plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
-   plan rd s" u" occs where 1 SLOTS-SQL
+   plan rd s" u" NULL-PTR occs where 1 SLOTS-SQL
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
 
 \ The records of the item's live choices, in the work arena; a description
