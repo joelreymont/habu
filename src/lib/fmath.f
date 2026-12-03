@@ -17,15 +17,36 @@
 \ most 9.751 2^-53 |zh|^3 + 2^-102.02 (zh's error, 6.75 2^-53 |zh| when 1/dh
 \ is subnormal, else 5, through atan's curvature, SECOND-POLY and the sums'
 \ roundings), which eps exceeds by 0.036 bit and 1.35 bits.
-\ What both stages leave, and every pair with exponents 53 or more apart, goes
-\ to a loop of passes at f = 128, 256, 512 ... bits over big naturals of g
-\ fraction bits. With m the smaller and M the larger of |y| and |x|, w = m/M
-\ when 2m <= M, else (M - m)/(M + m), so w <= 1/2 and phi = |atan2 y x| =
-\ c pi/4 + s atan w. atan w = w S, S = sum (-1)^k w^2k/(2k + 1) by Horner from
-\ a tail in (0, 1/(2n + 1)]; pi/4 is Machin's 4 atan 1/5 - atan 1/239. Every
-\ truncation rounds a lower bound down and an upper bound up, a subtracted
-\ quantity taking its opposite bound, to L and U. The answer is right and the
-\ loop ends:
+\ A pair whose magnitudes' bit patterns differ by 53 2^52 or more has
+\ w = m/M <= 2^-53, for m the smaller and M the larger of |x| and |y|, both
+\ times 2^1022 when M < 1, and phi = |atan2 y x| is 0, pi/2 or pi plus or
+\ minus atan w = w - w^3/3 + r, |r| < w^5/5. GAP-STAGE sums the offset,
+\ q = m/M rounded and l = (m - qM)/M in double-double, m - qM exact by FMA
+\ when q >= 2^-920, as M >= 1, and leaves out w^3/3 <= 2^-107.58 q. Its error,
+\ the rounding of rl -+ eps included, is at most 2^-104.77 q with no offset
+\ (2^-106 q each in l and rl -+ eps, and the cubic), 2^-104.08 near pi/2 and
+\ 2^-103.08 near pi (the offset's 2^-109.04 or 2^-108.04, the sums' roundings
+\ and the cubic's 2^-160), which eps = 2^-102 |sh| exceeds by 2.77 bits with
+\ no offset and 2.73 bits with one.
+\ With no offset and q < 2^-920 it needs no eps. M >= 1 is
+\ a multiple of 2^-52 and m of 2^-1074, and every double and every midpoint
+\ between adjacent doubles is a multiple of 2^-1075, so a w that is neither
+\ lies 2^-1127/M > 2^-2151 or more from each, while atan w lies below w by less
+\ than w^3/3 < 2^-2761. So atan w rounds as w does, to q, except on a midpoint,
+\ where it takes the neighbour below. w is never a midpoint between normal
+\ doubles (an odd 54-bit c = a 2^j/b, b odd, would divide the 53-bit a), so
+\ it is one only when q <= 2^-1022, and q's tie to even rounds up exactly when
+\ w = q - 2^-1075: for q = n 2^-1074 and M's exponent e, when the exact terms
+\ m 2^(1023-e) and (2n - 1) M 2^(-e-52) are equal; their difference is a
+\ multiple of 2^-1074, so FMA rounds it to 0 only when it is 0. Any other pair
+\ GAP-STAGE or both stages leave goes to a loop of passes at f = 128, 256,
+\ 512 ... bits over big naturals of g fraction bits. There w = m/M when
+\ 2m <= M, else (M - m)/(M + m), so w <= 1/2 and
+\ phi = |atan2 y x| = c pi/4 + s atan w. atan w = w S, S = sum (-1)^k
+\ w^2k/(2k + 1) by Horner from a tail in (0, 1/(2n + 1)]; pi/4 is Machin's
+\ 4 atan 1/5 - atan 1/239. Every truncation rounds a lower bound down and an
+\ upper bound up, a subtracted quantity taking its opposite bound, to L and U.
+\ The answer is right and the loop ends:
 \ 1. phi is atan r or pi - atan r for the rational r = |y/x| > 0. tan of a
 \    nonzero algebraic number is transcendental (Lindemann-Weierstrass), so
 \    neither is algebraic, let alone a dyadic rational.
@@ -863,6 +884,36 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    th sgn f* oh f+  tl sgn f* ol f+
    y x j SCALED-PAIR  j s>f 64.0 f/  sgn ;
 
+\ ( q m M -- r ): atan(m/M) rounded, from the quotient q < 2^-920 rounded and
+\ M >= 1, by the header's midpoint test.
+: TINY-ATAN ( r r r -- r ) {: q:r m:r big:r :}
+   q -1022 POW2 f> if q exit then
+   q IEEE754:F64>BITS {: n:n :}
+   big IEEE754:F64>BITS $000FFFFFFFFFFFFF and $3CB0000000000000 or
+   IEEE754:BITS>F64 {: unit:r :}
+   n 2 * 1- s>f fnegate unit  m 2046 big EXPONENT-FIELD - POW2 f*  FMA
+   f0= if n 1- IEEE754:BITS>F64 exit then
+   q ;
+
+\ ( y x -- r bool ): the header's gap answer and whether it holds: always with
+\ no offset and q < 2^-920, else when eps, above its bound, leaves one double.
+: GAP-STAGE ( r r -- r bool ) {: y:r x:r :}
+   y ABS-BITS x ABS-BITS > bool>n negate {: gt:n :}
+   gt  x SIGN-BIT xor  y SIGN-BIT xor 0<> if -1.0 else 1.0 then
+   {: sgn:r :}
+   x SIGN-BIT 4 *  y SIGN-BIT 2 * +  gt + OFFSET {: oh:r ol:r :}
+   gt 0<> if x fabs y fabs else y fabs x fabs then {: m0:r big0:r :}
+   big0 1.0 f< if 1022 POW2 else 1.0 then {: k:r :}
+   m0 k f* {: m:r :}  big0 k f* {: big:r :}
+   m big f/ {: q:r :}
+   oh f0= q -920 POW2 f< and if q m big TINY-ATAN sgn f* true exit then
+   q fnegate big m FMA big f/ {: l:r :}
+   oh q sgn f* FAST-TWO-SUM {: sh:r sl:r :}
+   ol  l sgn f*  f+  sl f+ {: rl:r :}
+   sh fabs -102 POW2 f* {: eps:r :}
+   sh rl eps f- f+ {: lb:r :}  sh rl eps f+ f+ {: ub:r :}
+   ub  lb ub f= ;
+
 \ A pass's buffer: g, its fraction bits, in the first cell, then twelve
 \ naturals of SLOT-LIMBS limbs, room for a product of two (g + 2)-bit ones.
 : SLOT-LIMBS ( n -- n ) 32 / 4 + 2 * ;
@@ -1056,7 +1107,9 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
 
 \ atan2 of nonzero finite y and x.
 : ATAN2-FINITE ( r r -- r ) {: y:r x:r :}
-   y x NEAR-EXPONENTS? 0= if y x ATAN2-SLOW exit then
+   y x NEAR-EXPONENTS? 0= if
+      y x GAP-STAGE if exit then drop  y x ATAN2-SLOW exit
+   then
    y x FAST-REDUCE {: fh:r fl:r a:r b:r t0:r sgn:r :}
    fh fl a b t0 sgn FIRST-STAGE if exit then drop
    fh fl a b t0 sgn SECOND-STAGE if exit then drop

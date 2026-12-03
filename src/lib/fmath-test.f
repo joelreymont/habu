@@ -603,15 +603,19 @@ public
    $A83E3A08C45E114A $2A20346E414831FF $BE0DD83C57DC890A ATAN2-AT
    $4357D947CE7CFBD4 $C5E4B6386E498EB7 $400921FB5444287D ATAN2-AT ;
 
-\ Exponents 53 or more apart, the slow loop alone: x > 0, x < 0, a subnormal
-\ result; bounds on Euler's atan series put each 2^-3 ulp from a midpoint.
+\ Exponents 53 or more apart: x > 0, x < 0, a subnormal result, ties to even
+\ toward zero and away; for the loop, 2^-57 and 2^-53 ulp from a midpoint.
 : ATAN2-GAPS ( -- )
    $3FF3C0CA428C59FB $4380000000000003 $3C63C0CA428C59F7 ATAN2-AT
    $3FF3C0CA428C59FB $C380000000000003 $400921FB54442D18 ATAN2-AT
-   $0175555555555555 $4340000000000011 $00000000002AAAAB ATAN2-AT ;
+   $0175555555555555 $4340000000000011 $00000000002AAAAB ATAN2-AT
+   $34541641FC92D5B0 $75B18B8E00000000 $00000000125165E6 ATAN2-AT
+   $855895DD40CBB210 $46B6DECE00000000 $8000000011332A1B ATAN2-AT
+   $3FF0000000000000 $BC8CB3B399D747F2 $3FF921FB54442D18 ATAN2-AT
+   $3B88000000000002 $3FF0000000000001 $3B88000000000000 ATAN2-AT ;
 
-\ atan2 so near a midpoint or a double that only the rising-precision loop
-\ decides it, some at 256 bits; results at the subnormal-normal boundary.
+\ atan2 so near a midpoint or a double that most need the rising-precision
+\ loop, at 256 bits; results at the subnormal-normal boundary.
 : ATAN2-HARD ( -- )
    $3CC8000000000003 $3FF0000000000003 $3CC7FFFFFFFFFFFF ATAN2-AT
    $BCC8000000000003 $3FF0000000000003 $BCC7FFFFFFFFFFFF ATAN2-AT
