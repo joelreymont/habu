@@ -2244,26 +2244,34 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
    r HANDLE-SPLIT {: path:str t:str :}
    path  k s" public" STR:=  t HOME-REC ;
 
-\ The record of the word S run with no definition open, up to its help.
-: NO-DEFINITION ( str -- ) {: s:str :}
+\ The record of the word S run with no definition open at the source token t,
+\ up to its help.
+: NO-DEFINITION ( str str -- ) {: s:str t:str :}
    s" E-NO-DEFINITION" REJECTION:OPEN
    s" `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
    s" ` ran with no definition open" REJECTION:EMIT-STR
-   TOKEN$ REJECTION:AT  s" no definition is open here" REJECTION:EMIT-STR
+   t REJECTION:AT  s" no definition is open here" REJECTION:EMIT-STR
    REJECTION:HELP ;
 
 : BUILT-PENDING ( str -- ) {: s:str :}
    PEND-CELL CELL@ 0<> if exit then
-   s NO-DEFINITION
+   s TOKEN$ NO-DEFINITION
    s" open a definition with `define-word` before `" REJECTION:EMIT-STR
    s REJECTION:EMIT-STR  s" `" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+public
+\ Writes the record of the `;` at the source token t, which closes no
+\ definition, through its help: the caller stops it.
+: STRAY-END-REJECT ( str -- ) {: t:str :}
+   s" ;" t NO-DEFINITION
+   s" a definition begins with `: NAME` and this `;` closes none: delete it, or write `: NAME` where the definition begins"
+   REJECTION:EMIT-STR ;
+private
+
 : STRAY-END ( -- )
    PEND-CELL CELL@ 0<> if exit then
-   s" ;" NO-DEFINITION
-   s" a definition begins with `: NAME` and this `;` closes none: delete it, or write `: NAME` where the definition begins"
-   REJECTION:EMIT-STR
+   TOKEN$ STRAY-END-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ What `;` runs: it ends the definition.

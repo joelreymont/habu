@@ -248,6 +248,13 @@ PTR-VARIABLE TOP-CUR-A
 variable TOP-CUR-U
 variable TOP-DEFER                               \ a stretch is open
 PTR-VARIABLE TOP-DEFER-A  variable TOP-DEFER-U   \ its opener while its report is due, else 0
+\ Whether a definition is open at top level: closed when none is, may-open when
+\ a top-level call may have opened one.
+ENUM def-state closed may-open ;ENUM
+TYPED-VARIABLE TOP-DEF def-state
+: DEF-OPENED ( -- ) construct def-state may-open TOP-DEF ! ;
+: DEF-CLOSED ( -- ) construct def-state closed TOP-DEF ! ;
+DEF-CLOSED
 DYNAMIC-BUFFER BODY-BUF u8
 \ Each run BODY-APPEND copies into BODY-BUF is a row of two cells: the body
 \ offset it starts at and the source offset it was read from. BODY$ hands the
@@ -4184,10 +4191,13 @@ ENUM definer-arm DERIVE eq
    CHECKER-SPLIT-STR @ 0<> IF drop EXIT THEN
    INTERPRETER:SPLIT-STR-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ The effect is the `does>` clause's or the `generates:` row's.
+\ The effect is the `does>` clause's or the `generates:` row's. A definer that
+\ renders may leave a definition open for a later top-level `;` to close.
 : RUN-LEARNED ( str -- )
    {: s:str :}
-   s  s CALL-RENDERS?  BOUND-CALL
+   s CALL-RENDERS? {: renders:bool :}
+   renders IF DEF-OPENED THEN
+   s renders BOUND-CALL
    TICK-CONTEXT-UNKNOWN
    s DEFINER-EFFECT DEF-STORAGE RAW-TRUST-NEXT ;
 
@@ -4383,6 +4393,16 @@ ENUM definer-arm DERIVE eq
    TOP-DEFER @ 0<> IF EXIT THEN
    o false false TOP-RESOLVE ;
 
+\ A top-level `;` closes what a call before it may have opened; the load rejects
+\ one that closes nothing, where the scan judges the token.
+: TOP-END ( str -- ) {: s:str :}
+   TOP-DEF @ MATCH def-state
+      closed OF false ENDOF
+      may-open OF true ENDOF
+   ;MATCH  DEF-CLOSED
+   TOP-DEFER @ 0<> or  COMPOSE-ON @ INDEX-ON @ or 0= or IF EXIT THEN
+   s INTERPRETER:STRAY-END-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
+
 \ A word that may define words this scan never reads (it renders source, as
 \ `;FUNCTION` and `evaluate` do, calls `create`, or is deferred) has the
 \ checker mark the statement's wordlist, with or without composition. Only here
@@ -4396,7 +4416,9 @@ ENUM definer-arm DERIVE eq
    s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
    s NOMINAL-MARK
    s CTL-RENDERS RENDERS-MARK? {: renders:bool :}
-   renders 0= IF s MARK-UNSEEN RENDERS-MARK? drop THEN
+   renders IF true ELSE s MARK-UNSEEN RENDERS-MARK? THEN {: opens:bool :}
+   \ `;` renders too: what it ends is its opener's.
+   s s" ;" STR:= IF s TOP-END ELSE  opens IF DEF-OPENED THEN THEN
    \ Index safety still needs every call after a rejected declaration: an open
    \ diagnostic stretch must not hide a call that can change earlier bindings.
    COMPOSE-ON @ 0= TOP-DEFER @ 0<> or INDEX-ON @ 0= and IF
@@ -4533,7 +4555,7 @@ variable ARM-RESUME
    dup WALK-NAMES
    dup KNOWN-IF? IF drop ELSE
    dup TOP-PARSER? IF TOP-OPERAND ELSE
-   dup COLON? IF drop VERIFY-DEFINITION TOP-CLOSE ELSE
+   dup COLON? IF drop VERIFY-DEFINITION TOP-CLOSE  DEF-CLOSED ELSE
    dup COMPOSE-TOP? IF drop TOP-CLOSE ELSE
    dup TOP-DEFINER? IF drop ELSE TOP-TOKEN THEN THEN THEN THEN THEN
    \ A literal's record lasts the token after it.
@@ -4564,28 +4586,29 @@ variable ARM-RESUME
    SOURCE@ SOURCE-U @ >str 1 1 0 REJECTION:SOURCE! ;
 
 \ Nested files share the checker window but not the scanner cursor. The source,
-\ token and open-stretch context, the loader words the file replaced, and
-\ whether the file is the cursor's subject belong to the caller; declarations,
-\ learned definers and whether a stretch was reported belong to the whole
-\ composition. On return or throw the checker is re-armed with the caller's
-\ bytes, or disarmed when the subject's scan ends, so no nested file's bytes,
-\ which its loader frame releases, stay armed.
+\ token and open-stretch context, whether a call may have opened a definition,
+\ the loader words the file replaced, and whether the file is the cursor's
+\ subject belong to the caller; declarations, learned definers and whether a
+\ stretch was reported belong to the whole composition. On return or throw the
+\ checker is re-armed with the caller's bytes, or disarmed when the subject's
+\ scan ends, so no nested file's bytes, which its loader frame releases, stay
+\ armed.
 : COMPOSE-FILE-SCAN ( str str -- )
    {: src:str path:str :}
    path COMPOSE-DIAG$ {: diag:str :}
    SOURCE-A @ SOURCE-U @ >str SCAN-I @
    TOP-PREV-A @ TOP-PREV-U @ >str TOP-CUR-A @ TOP-CUR-U @ >str
-   TOP-DEFER @ TOP-DEFER-A @ TOP-DEFER-U @ >str TOP-REJECTED @
+   TOP-DEFER @ TOP-DEFER-A @ TOP-DEFER-U @ >str TOP-REJECTED @ TOP-DEF @
    COMPOSE-CUR-PATH-A @ COMPOSE-CUR-PATH-U @ >str
    VISIT-CUR @ CSR-SUBJ @
    SHADOWED @ RETIRED @ CHECKER-SPLIT-STR @
    {: olds:str oldi:n
       oldprev:str oldcur:str
-      olddefer:n olddefs:str oldrejected:^
+      olddefer:n olddefs:str oldrejected:^ olddef:def-state
       oldpath:str
       oldvisit:n oldsubj:n
       oldshadowed:n oldretired:n oldsplit:n :}
-   src SOURCE!
+   src SOURCE!  DEF-CLOSED
    path STR:DATA COMPOSE-CUR-PATH-A !  path STR:LEN COMPOSE-CUR-PATH-U !
    path VISIT-OPEN
    VISIT-CUR @ VISIT-FIRST @ = CSR-SUBJ !
@@ -4605,6 +4628,7 @@ variable ARM-RESUME
    oldcur STR:DATA TOP-CUR-A !  oldcur STR:LEN TOP-CUR-U !
    olddefer TOP-DEFER !  olddefs STR:DATA TOP-DEFER-A !
    olddefs STR:LEN TOP-DEFER-U !  oldrejected TOP-REJECTED !
+   olddef TOP-DEF !
    oldpath STR:DATA COMPOSE-CUR-PATH-A !  oldpath STR:LEN COMPOSE-CUR-PATH-U !
    oldshadowed SHADOWED !  oldretired RETIRED !  oldsplit CHECKER-SPLIT-STR !
    oldpath STR:LEN 0 > IF
@@ -4628,7 +4652,7 @@ COMPOSE-INIT
 : RUN-IN-SCOPE ( [ -- ] -- )
    CHECKER-SPLIT-STR @ {: split:n :}
    TICK-CONTEXT-RESET
-   false TICK-REMAINDER !  ABANDON-FUNCTION  CB-CLOSED!
+   false TICK-REMAINDER !  DEF-CLOSED  ABANDON-FUNCTION  CB-CLOSED!
    0 CERTIFIED-N !  0 DEFERRED-N !  0 DEFER-SEEN !  SOURCE-SEALS-CLEAR
    NCOMP-DISPATCH:DECL-VERIFY-START-OFF OWNER-XT VERIFIER-ACTION execute
    catch {: rc:n :}

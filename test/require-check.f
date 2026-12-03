@@ -20,8 +20,8 @@
 \ would grant, and a call in a file a text included, once the file's own text
 \ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
 \ --verify-only gives each file the load's verdict, at the same place: a call
-\ in a body, a top-level token, a tick, an EXPORT operand, one after a body,
-\ an `is` target, a TRUSTED: body or its clause, a word hb carries that another
+\ in a body, a top-level token, a `;` that closes no definition, a tick, an
+\ EXPORT operand, one after a body, an `is` target, a TRUSTED: body or its clause, a word hb carries that another
 \ file called first and a top-level definer: learned, a storage definer of a library, or FUNCTION:,
 \ whether or not a `using` shadows it. It checks the rest after a definer it
 \ rejects. A text a word evaluates and a body a definer renders are no file's:
@@ -824,6 +824,14 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/print-paren.f"
    s" error[E-UNDEFINED]: cannot find word `.(`"
    s" require-check/print-paren.f:2:20" VERIFY-REJECTS
+   s" and a `;` that closes no definition" T-LABEL
+   s" test/fixtures/require-check/stray-end.f"
+   s" error[E-NO-DEFINITION]: `;` ran with no definition open"
+   s" require-check/stray-end.f:2:12" VERIFY-REJECTS
+   s" and one after a library whose last call renders source" T-LABEL
+   s" test/fixtures/require-check/open-leak.f"
+   s" error[E-NO-DEFINITION]: `;` ran with no definition open"
+   s" require-check/open-leak.f:3:8" VERIFY-REJECTS
    s" and a second `does>`, before any call its definition makes" T-LABEL
    s" test/fixtures/require-check/does-twice.f"
    s" error[E-DOES-TWICE]: `does>` appears twice in one definition"
@@ -837,6 +845,8 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS
    s" test/fixtures/require-check/type-gen-use.f"
    s" and passes a type a definer's generates: row names" VERIFIES
+   s" test/fixtures/require-check/gen-end.f"
+   s" and a `;` that closes what a generates: definer opened" VERIFIES
    s" test/fixtures/require-check/text-good.f"
    s" and passes a call only evaluated text makes" VERIFIES
    s" test/fixtures/require-check/built-good.f"
