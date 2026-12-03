@@ -17,6 +17,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
+require src/lib/engine-candidate.f
 
 package VOCABULARY-TEST
 private
@@ -61,7 +62,7 @@ variable CODE                          \ the last child's exit code, -1 when it 
       s" --" CMD:ARG+
       name FILE-ARG+
    then
-   s" bin/hb" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    name STR:LEN 0 > if name else STEM$ then FILE$ CODE! ;
 
 : ERR-LINE$ ( CMD:command -- CMD:command str )
@@ -281,7 +282,7 @@ PATH-CAP 1 + BUFFER: AT-BUF
    dir s" conf" AT$ FS:MAKE-DIR
    dir CMD:CWD!  s" --load" CMD:ARG+
    SOURCE-ROOT:CWD$ STEM$ FILE$ AT$ CMD:ARG+
-   SOURCE-ROOT:CWD$ s" bin/hb" AT$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    STEM$ FILE$ CODE!
    STEM$ s" stdout" LABEL  CMD:OUT$ s\" 0\n" T$=
    STEM$ s" exit code" LABEL  CODE @ 0 T= ;

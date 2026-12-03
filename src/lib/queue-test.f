@@ -14,6 +14,7 @@ require src/lib/task.f
 require src/lib/queue.f
 require src/lib/test/ending.f
 require src/lib/test/wait.f
+require src/lib/engine-candidate.f
 
 package QUEUE-TEST
 
@@ -233,7 +234,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : Q-RUN-STDIN ( str -- len len PROCESS:ending ) {: src:str :}
    PROC-ARGV-RESET
-   s" bin/hb" src
+   ENGINE-CANDIDATE:PATH$ src
    Q-OUT Q-CAPTURE-CAP >LEN Q-ERR Q-CAPTURE-CAP >LEN
    Q-CAPTURE-MS >MS RUN-ARGV-STDIN-CAPTURE-OUTCOME ;
 

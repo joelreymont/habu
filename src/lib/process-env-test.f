@@ -16,6 +16,7 @@ require src/lib/vector.f
 require src/lib/process-env.f
 require src/lib/task.f
 require src/lib/adt/result.f
+require src/lib/engine-candidate.f
 
 $8000 constant PET-CAP
 $20000 constant PET-EARLY-IN-CAP
@@ -522,7 +523,7 @@ public
    PROC-ENV-N @ COUNT>N PET-BIG-N < TFALSE
    s" --load" PROC-ARGV+
    s" test/process-env-big-child.f" PROC-ARGV+
-   s" bin/hb" PET-OUT PET-CAP PET-ERR PET-CAP PROCESS:WAIT-FOREVER MS>N PET-CAPTURE
+   ENGINE-CANDIDATE:PATH$ PET-OUT PET-CAP PET-ERR PET-CAP PROCESS:WAIT-FOREVER MS>N PET-CAPTURE
    {: outu:n erru:n code:n :}
    code 0 T=
    PET-OUT outu >str PET-BIG-EXPECT$ STR:CONTAINS? TTRUE ;

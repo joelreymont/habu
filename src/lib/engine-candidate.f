@@ -1,11 +1,11 @@
 \ engine-candidate.f - the validated engine binary nested tooling trusts and
 \ spawns: HABU_UNDER_TEST from the child-env default table a gate exports, then
 \ from the live environment, else the running program's own path, so a
-\ standalone tool replays through the binary that launched it. The path is
-\ absolute, a relative override joined to this process's working directory, so
-\ it names the same file to a child spawned in another directory. It is
-\ validated as an executable here, so a bad override is rejected with its record
-\ (E-ENGINE-NOT-EXECUTABLE) before any spawn.
+\ standalone tool replays through the binary that launched it. An override with
+\ no root is joined to this process's working directory, so it names the same
+\ file to a child spawned in another directory. It is validated as an executable
+\ here, so a bad override is rejected with its record (E-ENGINE-NOT-EXECUTABLE)
+\ before any spawn.
 
 require src/core/exit-status.f
 require src/lib/fs.f
@@ -27,11 +27,12 @@ PATH-CAP BUFFER: JOINED
    NAME$ GETENV dup STR:LEN 0 > if exit then
    drop ENGINE-ID:OWN-PATH ;
 
-\ An empty override stays empty for VALIDATE$ to reject; joined, it would name
-\ the working directory.
+\ Only a path with no root is joined: an absolute one, and one whose root hangs
+\ on the current drive (`\x`, `C:x`), stay as given. An empty override stays
+\ empty for VALIDATE$ to reject; joined, it would name the working directory.
 : ABSOLUTE$ ( str -- str ) {: s:str :}
    s STR:LEN 0= if s exit then
-   s STR:DATA c@ [char] / = if s exit then
+   s PATH-ROOT-END 0<> if s exit then
    SOURCE-ROOT:CWD$ s JOINED FS:JOIN-PATH {: ju:n :}
    JOINED ju >str ;
 

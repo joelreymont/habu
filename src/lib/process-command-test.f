@@ -20,6 +20,7 @@ require src/lib/test/wait.f
 require src/lib/fd-lock.f
 require src/lib/ffi-abi.f
 require src/lib/adt/result.f
+require src/lib/engine-candidate.f
 
 package CMD-TEST
 private
@@ -72,7 +73,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:ENV-HERMETIC
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$ ENV-OUT 8 >str T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
@@ -80,7 +81,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:ENV-HERMETIC
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST=entry" CMD:ENV-ENTRY+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$ ENTRY-OUT 8 >str T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
@@ -97,7 +98,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 : INHERITED-ENV ( CMD:command -- CMD:command )
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" alpha" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -118,7 +119,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:RESET
    s" test/process-env-child.f" CMD:ARG+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" default" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -131,7 +132,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" CMD:UNSETENV
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" alpha" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -197,7 +198,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 
 : RUN-FAILS ( CMD:command -- CMD:command )
    s" test/process-command-run-child.f" CMD:ARG+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N RUN# {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# {: rc:n :}
    CMD:ERR$ s" child-err" T$=
    CMD:OUT$ s" test: ok" CHECK-LINE STR:LEN 0 T=
    rc 0 T= ;

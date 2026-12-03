@@ -20,6 +20,7 @@ require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/test/fd-limit.f
 require src/lib/adt/result.f
+require src/lib/engine-candidate.f
 
 variable PT-R
 variable PT-W
@@ -148,14 +149,14 @@ create PT-DRAIN-BUF PT-CHUNK allot
    {: script:str out:^ outcap err:^ errcap timeout :}
    PROC-ARGV-RESET
    script  PROC-ARGV+
-   s" bin/hb" out outcap >LEN err errcap >LEN timeout >MS RUN-ARGV-CAPTURE
+   ENGINE-CANDIDATE:PATH$ out outcap >LEN err errcap >LEN timeout >MS RUN-ARGV-CAPTURE
    PT-CAPTURE>N ;
 
 : PT-RUN-HB-SCRIPT-OUTCOME ( str ^u8 n ^u8 n n -- len len PROCESS:ending )
    {: script:str out:^ outcap err:^ errcap timeout :}
    PROC-ARGV-RESET
    script  PROC-ARGV+
-   s" bin/hb" out outcap >LEN err errcap >LEN timeout >MS RUN-ARGV-CAPTURE-OUTCOME ;
+   ENGINE-CANDIDATE:PATH$ out outcap >LEN err errcap >LEN timeout >MS RUN-ARGV-CAPTURE-OUTCOME ;
 
 : PT-RUN-CAPTURE ( str ^u8 n ^u8 n n -- n n n )
    {: path:str out:^ outcap err:^ errcap timeout :}
@@ -439,7 +440,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : PT-EOF-START ( -- )
    PROC-ARGV-RESET
    PT-CAPTURE-EOF PROC-ARGV+
-   [: s" bin/hb" PROC-ARGV-PREPARE
+   [: ENGINE-CANDIDATE:PATH$ PROC-ARGV-PREPARE
       PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
       PROC-SPAWN-ARGV-CAPTURE ;]
    [: PROC-ARGV-RESET ;] finally
@@ -485,7 +486,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : PT-STARVED-CAPTURE ( -- )
    PROC-ARGV-RESET
    PT-CAPTURE-HANG PROC-ARGV+
-   s" bin/hb" PT-OUT 32 >LEN PT-ERR 32 >LEN 10 >MS RUN-ARGV-CAPTURE
+   ENGINE-CANDIDATE:PATH$ PT-OUT 32 >LEN PT-ERR 32 >LEN 10 >MS RUN-ARGV-CAPTURE
    PT-CAPTURE>N drop drop drop ;
 
 : TEST-STARVED-TIMEOUT ( -- )
@@ -827,7 +828,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    s" --" PROC-ARGV+
    PT-TERM-MARKER PROC-ARGV+
    mode PROC-ARGV+
-   s" bin/hb" PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
+   ENGINE-CANDIDATE:PATH$ PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
    pathz argv PROC-SPAWN-ARGV-CAPTURE
    PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N

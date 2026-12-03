@@ -12,6 +12,7 @@ require src/lib/process-env.f
 require src/lib/process-cwd.f
 require src/lib/test/ending.f
 require src/lib/adt/result.f
+require src/lib/engine-candidate.f
 
 package PROCESS-CWD-TEST
 
@@ -121,14 +122,14 @@ variable PCT-I
 : PCT-EARLY-EOF ( -- )
    PCT-RESET
    PCT-OUT-CLEAR
-   s" bin/hb" s" ." PCT-EARLY-EOF$ PCT-OUT PCT-CAP PCT-ERR PCT-CAP 300
+   ENGINE-CANDIDATE:PATH$ s" ." PCT-EARLY-EOF$ PCT-OUT PCT-CAP PCT-ERR PCT-CAP 300
    PCT-STDIN-CAPTURE drop 2drop ;
 
 : PCT-OUTCOME ( str ms -- len len PROCESS:ending )
    {: src:str deadline:ms :}
    PCT-RESET
    PCT-OUT-CLEAR
-   s" bin/hb" s" ." src
+   ENGINE-CANDIDATE:PATH$ s" ." src
    PCT-OUT PCT-CAP >LEN PCT-ERR PCT-CAP >LEN deadline
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME ;
 
