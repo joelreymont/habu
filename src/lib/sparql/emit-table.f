@@ -1,9 +1,11 @@
 \ Relations as FROM items: columns, select lists, presented columns, the
 \ UNION ALL text, subselects, aliases and adoption.
 \
-\ A union's column is native where every branch binding
-\ it has a shape of one root, the
-\ root's where they differ, NULL where a branch does not bind it.
+\ A union's column is native where every branch binding it has a shape of
+\ one root, the root's where they differ, NULL where a branch does not bind
+\ it. A native one has the digest every branch binding it has, so
+\ PostgreSQL can push a constant's compare through the digest into each
+\ branch.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -46,6 +48,9 @@ private
             plan form t ONE-ROOT? if plan form t UNITED else GENERIC then
             c BINDING-SHAPE !
          then
+         c BINDING-SHAPE @ GENERIC =
+         c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
+         if s" " c BINDING-DIGEST ! then
          c BINDING-SQL @ {: v:^ :} v REL-COPIES @ y COPIED max v REL-COPIES !
       then
    loop
@@ -55,6 +60,7 @@ private
          y BINDING-SHAPE @ {: t:n :} t 0< if GENERIC else t then {: form:n :}
          cols y BINDING-VAR @ form plan NEW-SQL s" " BIND
          first y BINDING-ALWAYS @ and cols LAST BINDING-ALWAYS !
+         y BINDING-DIGEST @ cols LAST BINDING-DIGEST !
          y COPIED cols LAST BINDING-SQL @ REL-COPIES !
       then
    loop ;

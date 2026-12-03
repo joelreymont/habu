@@ -48,7 +48,8 @@
 \ A constant a column with a `digest` d must equal is also compared through
 \ d, outside a negated property set, and so is a term VALUES, BIND or a
 \ filter's `=` or IN gives the column's variable, read through a derived
-\ table too, unless its binding merges sources.
+\ table too, and through a union of sources only where each source binding
+\ the variable reads it from a column with d.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -2456,6 +2457,30 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER(?o IN (\"x\", \"y\"@en)) }"
    w VEC:BYTES IN-KEYS al PAIR-KEYED-SQL s" md5(" STR:COUNT-SUB 0 T= ;
 
+\ DIGEST-STORE with digest d on t.facts' column v, so urn:a's object reads
+\ t.one's md5 column and v.
+: UNION-DIGEST-STORE ( str ^ALLOC:allocator -- str ) {: d:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: to:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s\" {\"col\": \"v\", \"shape\": \"str\", \"digest\": \"" to VEC:APPEND
+   d to VEC:APPEND s\" \"}" to VEC:APPEND
+   al DIGEST-STORE s\" {\"col\": \"v\", \"shape\": \"str\"}" to VEC:BYTES
+   out PAIR-REPLACE out VEC:BYTES ;
+
+: TEST-UNION-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }" {: q:str :}
+   s" a column of sources sharing a digest compares the constant through it"
+   T-LABEL
+   q s" md5" al UNION-DIGEST-STORE al PAIR-SQL
+   s" WHERE t1.v1 = t.txt($2) AND md5(t1.v1) = md5(t.txt($2))) "
+   STR:COUNT-SUB 1 T=
+   s" a column of sources whose digests differ compares the constant alone"
+   T-LABEL
+   q s" sha256" al UNION-DIGEST-STORE al PAIR-SQL {: got:str :}
+   got s" WHERE t1.v1 = t.txt($2)) " STR:COUNT-SUB 1 T=
+   got s" md5(t1." STR:COUNT-SUB 0 T= ;
+
 \ DIGEST-STORE with t.facts' predicate the term urn:f, so urn:a reads
 \ t.one alone.
 : DIGEST-ONE-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
@@ -2543,7 +2568,7 @@ HEAVY-SLICE-READ
    one al PAIR-SQL s" AND md5(t1.o) = md5(t.txt($2))" STR:COUNT-SUB 1 T=
    s\" SELECT ?o WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?o } GROUP BY ?o } FILTER(?o = \"x\") }"
    one al PAIR-SQL s" AND md5(t4.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
-   s" a value merged over two sources has no digest" T-LABEL
+   s" a value merged over a source without a digest has none" T-LABEL
    s\" SELECT ?s WHERE { { ?s <urn:a> ?o } UNION { ?s <urn:c> ?o } FILTER(?o = \"x\") }"
    dg al PAIR-SQL s" = md5(t.txt(" STR:COUNT-SUB 0 T=
    s" an IN list or a VALUES of one slot meets a column through its digest"
@@ -3035,7 +3060,7 @@ HEAVY-SLICE-READ
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
-   [: TEST-DIGEST ;] ARENA:WITH
+   [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
