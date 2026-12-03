@@ -3341,6 +3341,14 @@ private
    t STR:LEN 0= IF EXIT THEN
    BEGIN NEXT-RAW dup STR:LEN 0= IF drop EXIT THEN t PRS-TERM? UNTIL ;
 
+\ The binding's `parses:` row, this scan's before a kept one: its count and
+\ terminators, and true; false when it has none.
+: PARSES-OF ( n n -- n str bool )
+   {: sym:n eff1:n :}
+   sym eff1 PRS-FIND {: row:n :}
+   row 0 <> IF row 1 - PRS-ROW 0 0= EXIT THEN
+   sym PROW-FIND ;
+
 \ Structure bodies take this path too.
 : TOP-PARSER ( str -- )
    {: s:str :}
@@ -3350,9 +3358,7 @@ private
    id CHECKER-OWNER-ABI:BINDING-THROUGH-ID = IF s 0 0= PARSES-ROW EXIT THEN
    id CHECKER-OWNER-ABI:BINDING-NAMES-ID = IF s NAMES-ROW EXIT THEN
    ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0<> IF s DW-DEFER TOP-OPAQUE EXIT THEN
-   sym eff1 PRS-FIND {: row:n :}
-   row 0 <> IF s DW-PARSES DEFER-AT  row 1 - PRS-ROW PRS-CONSUME EXIT THEN
-   sym PROW-FIND {: cnt:n t:str kept:bool :}
+   sym eff1 PARSES-OF {: cnt:n t:str kept:bool :}
    kept 0= IF s DW-PARSER TOP-OPAQUE EXIT THEN
    s DW-PARSES DEFER-AT
    cnt t PRS-CONSUME ;
@@ -4458,6 +4464,19 @@ ENUM definer-arm DERIVE eq
    THEN
    s true renders TOP-RESOLVE ;
 
+\ The name a learned or created arm read is the first operand its `parses:` row
+\ counts; the rest are the run's.
+: DEFINER-OPERANDS ( str n n definer-arm -- )
+   {: s:str sym:n eff1:n arm:definer-arm :}
+   arm construct definer-arm learned DEFINER-ARM-EQ
+   arm construct definer-arm created DEFINER-ARM-EQ or 0= IF EXIT THEN
+   sym eff1 PARSES-OF {: cnt:n t:str kept:bool :}
+   kept 0= IF EXIT THEN
+   cnt 1 - 0 max {: left:n :}
+   left 0=  t STR:LEN 0=  and IF EXIT THEN
+   s DW-PARSES DEFER-AT
+   left t PRS-CONSUME ;
+
 \ A declaration a definer of the table above reads closes the stretch. One the
 \ checker rejected while it was read (where rejections do not throw) opens an
 \ unreported stretch instead: the scan recovers at the next definer or `:`, so
@@ -4468,7 +4487,7 @@ ENUM definer-arm DERIVE eq
    \ A library definer is a replaceable dictionary call, not structural syntax.
    INDEX-ON @ native 0= and IF false EXIT THEN
    TOKEN-BYTE @ {: at:n :}
-   s TOP-BINDING nip {: sym:n ctl:n :}
+   s TOP-BINDING {: sym:n eff1:n ctl:n :}
    s s" host" STR:=CI  s s" target" STR:=CI or {: section:bool :}
    \ A rejected name goes on as an ordinary word, rejected as one.
    ctl CHECKER-OWNER-ABI:BINDING-REJECTED and 0<>
@@ -4480,6 +4499,7 @@ ENUM definer-arm DERIVE eq
    s DEFINER-USE
    REJECTION:TALLY {: before:n :}
    s arm RUN-ARM
+   s sym eff1 arm DEFINER-OPERANDS
    native 0= IF TICK-CONTEXT-UNKNOWN THEN
    native 0= IF s at sym ENGINE-ORIGIN-USE THEN
    TOP-CLOSE

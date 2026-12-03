@@ -916,7 +916,9 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/names-row.f"
    s" and passes a names: row's target, which is no call" VERIFIES
    s" test/fixtures/require-check/names-lit.f"
-   s" and a name in a literal, which is no call" VERIFIES ;
+   s" and a name in a literal, which is no call" VERIFIES
+   s" test/fixtures/require-check/definer-parses-use.f"
+   s" check.f --verify-only reads a definer's parses: row, in its file and another" VERIFIES ;
 
 \ The verifier child's --index of a source that calls a library word.
 : INDEX-CASE ( CMD:command -- CMD:command )
