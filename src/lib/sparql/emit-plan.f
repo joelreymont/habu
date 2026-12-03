@@ -41,12 +41,14 @@ STRUCTURE name DERIVE addr
    FIELD prev n  \ the variable with its key made before it, else -1
 ;STRUCTURE
 
-\ A GENERIC binding's columns: slot k of the records under the alias, at
-\ most one non-null in a row.
+\ A column of a spread: its shape and its name under the spread's alias,
+\ the store's own string, which every copy shares.
+STRUCTURE spread-part DERIVE addr FIELD shape n FIELD text str ;STRUCTURE
+
+\ A GENERIC binding's columns, each of one shape, at most one set in a row.
 STRUCTURE spread DERIVE addr
-   FIELD recs ^VEC:vector<n>
-   FIELD slot n
    FIELD alias str
+   FIELD parts ^VEC:vector<spread-part>
 ;STRUCTURE
 
 \ A VALUES column's key column of one key set: its name and set, and whether

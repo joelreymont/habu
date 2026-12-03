@@ -468,26 +468,30 @@ private
    {: plan recs:^ j:n k:n :}
    plan recs j VEC:AT @ k RECORD-SLOT SLOT-KIND drop ;
 
-: PART-COUNT ( ^spread -- n ) SPREAD-RECS @ LEN ;
+: PART-COUNT ( ^spread -- n ) SPREAD-PARTS @ LEN ;
 
-: PART-SLOT ( ^plan ^spread n -- slot )
-   {: plan sp:^ i:n :}
-   plan sp SPREAD-RECS @ i VEC:AT @ sp SPREAD-SLOT @ RECORD-SLOT ;
+: PART-AT ( ^spread n -- ^spread-part )
+   swap SPREAD-PARTS @ swap VEC:AT ;
+
+: +PART-UNDER ( ^rel ^spread-part str -- )
+   {: v:^ p:^ alias:str :}
+   v alias +SQL v s" ." +SQL v p SPREAD-PART-TEXT @ +SQL ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )
-   {: plan sp:^ i:n :} plan sp i PART-SLOT {: sl :}
-   plan NEW-SQL {: v:^ :} v sl sp SPREAD-ALIAS @ +SLOT-SQL
-   sl SLOT-KIND drop v ;
+   {: plan sp:^ i:n :} sp i PART-AT {: p:^ :}
+   plan NEW-SQL {: v:^ :} v p sp SPREAD-ALIAS @ +PART-UNDER
+   p SPREAD-PART-SHAPE @ v ;
 
 \ The spread's columns whose number keep chooses, each written by put:
 \ one alone, several in COALESCE, empty for none.
-: SPREAD-COLUMNS ( ^plan ^spread [ n -- bool ] [ ^rel slot -- ] -- ^rel )
+: SPREAD-COLUMNS ( ^plan ^spread [ n -- bool ] [ ^rel ^spread-part -- ]
+      -- ^rel )
    {: plan sp:^ keep put :}
    plan NEW-SQL {: cs:^ :}
    0 sp PART-COUNT 0 ?do
       i keep execute if
-         cs s" ," +SEP 1+ cs plan sp i PART-SLOT put execute
+         cs s" ," +SEP 1+ cs sp i PART-AT put execute
       then
    loop 2 < if cs exit then
    plan NEW-SQL {: v:^ :} v s" COALESCE(" +SQL
@@ -496,19 +500,20 @@ private
 \ The spread's columns whose shape is one root with shape x.
 : ROOT-COLUMNS ( ^plan n ^spread -- ^rel )
    {: plan x:n sp:^ :}
-   plan sp [: plan sp rot PART-SLOT SLOT-KIND drop plan swap x ONE-ROOT? ;]
-   [: sp SPREAD-ALIAS @ +SLOT-SQL ;] SPREAD-COLUMNS ;
+   plan sp
+   [: sp swap PART-AT SPREAD-PART-SHAPE @ plan swap x ONE-ROOT? ;]
+   [: sp SPREAD-ALIAS @ +PART-UNDER ;] SPREAD-COLUMNS ;
 
-\ Appends the slot's term: its shape's output function of its SQL.
-: +SLOT-TERM ( ^plan ^rel slot str -- )
-   {: plan v:^ sl alias:str :}
-   v plan sl SLOT-KIND drop SHAPE@ SHAPE-OUT @ +SQL
-   v s" (" +SQL v sl alias +SLOT-SQL v s" )" +SQL ;
+\ Appends the part's term: its shape's output function of its SQL.
+: +PART-TERM ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   v plan p SPREAD-PART-SHAPE @ SHAPE@ SHAPE-OUT @ +SQL
+   v s" (" +SQL v p alias +PART-UNDER v s" )" +SQL ;
 
 \ The terms of the spread's columns whose number q chooses.
 : TERM-COLUMNS ( ^plan ^spread [ n -- bool ] -- ^rel )
    {: plan sp:^ q :}
-   plan sp q [: plan -rot sp SPREAD-ALIAS @ +SLOT-TERM ;] SPREAD-COLUMNS ;
+   plan sp q [: plan -rot sp SPREAD-ALIAS @ +PART-TERM ;] SPREAD-COLUMNS ;
 
 \ Appends ` AND d(x) = d(f(y))` for x's digest d, nothing for none.
 : +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )

@@ -77,8 +77,20 @@ STRUCTURE leaf DERIVE addr
          +FILTER
    loop r ;
 
+\ A copy of the spread and its parts in the allocator.
+: COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )
+   {: al:^ sp:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   sp PART-COUNT 0 ?do
+      sp i PART-AT {: p:^ :} ps i VEC:AT {: c:^ :}
+      p SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
+      p SPREAD-PART-TEXT @ c SPREAD-PART-TEXT !
+   loop
+   al [type] spread ALLOC:NEW {: c:^ :}
+   sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
+
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
-\ in the texts, a spread and its recs copied, no VALUES keys, the rest as is.
+\ in the texts, a spread copied, no VALUES keys, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
       -- ^VEC:vector<binding> )
    {: cols:^ al:^ ts:^ :}
@@ -91,14 +103,7 @@ STRUCTURE leaf DERIVE addr
          ts NEW-REL {: v:^ :} v sql +REL v b BINDING-SQL !
       then
       b BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if
-         al [type] spread ALLOC:NEW {: c:^ :}
-         sp SPREAD-SLOT @ c SPREAD-SLOT ! sp SPREAD-ALIAS @ c SPREAD-ALIAS !
-         sp SPREAD-RECS @ {: recs:^ :}
-         al recs LEN [type] n VEC:NEW {: rs:^ :}
-         recs LEN 0 ?do recs i VEC:AT @ rs i VEC:AT ! loop
-         rs c SPREAD-RECS ! c b BINDING-SPREAD !
-      then
+      sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
    loop copy ;
 
 \ A nested group as a derived table, its columns and whether it is empty,

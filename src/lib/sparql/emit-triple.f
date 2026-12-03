@@ -416,19 +416,30 @@ private
    plan AL list LEN [type] n VEC:NEW {: out:^ :}
    list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
 
+: SLOT-PART ( slot ^spread-part -- )
+   {: sl p:^ :}
+   sl SLOT-KIND drop p SPREAD-PART-SHAPE ! sl SLOT-COL p SPREAD-PART-TEXT ! ;
+
+\ The spread of the records' columns at slot k under the alias, in record
+\ order, in AL, which may be the work arena's.
+: NEW-SPREAD ( ^plan ^VEC:vector<n> n str -- ^spread )
+   {: plan recs:^ k:n alias:str :}
+   plan AL recs LEN [type] spread-part VEC:NEW {: ps:^ :}
+   recs LEN 0 ?do
+      plan recs i VEC:AT @ k RECORD-SLOT ps i VEC:AT SLOT-PART
+   loop
+   plan AL [type] spread ALLOC:NEW {: sp:^ :}
+   alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! sp ;
+
 \ Slot k over several columns: a variable binds their COALESCE, or one holds
-\ the constant; a spread copies recs, maybe in the work arena.
+\ the constant.
 : +COLUMNS ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
       ^clause -- )
    {: plan node:n recs:^ k:n alias:str occs:^ where:^ :}
    plan TREE node VARIABLE? if
       plan recs k alias COALESCE-COLUMNS {: form:n sql:^ :}
-      NULL-PTR form 0< if
-         drop plan AL [type] spread ALLOC:NEW {: sp:^ :}
-         plan recs KEEP-LIST sp SPREAD-RECS !
-         k sp SPREAD-SLOT !
-         alias sp SPREAD-ALIAS ! sp
-      then {: sp:^ :}
+      form 0< if plan recs k alias NEW-SPREAD else NULL-PTR then
+      {: sp:^ :}
       plan occs plan node VAR form sql s" " sp NULL-PTR s" " s" " false
       where OCCUR
    then

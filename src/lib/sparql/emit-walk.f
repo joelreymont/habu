@@ -157,10 +157,9 @@ private
    sp NULL-PTR = if
       plan end b BINDING-SHAPE @ b BINDING-TERM @ t ROOT-FOR? exit
    then
-   sp SPREAD-RECS @ {: recs:^ :} sp SPREAD-SLOT @ {: k:n :}
-   recs LEN 0 ?do
-      plan recs i VEC:AT @ k RECORD-SLOT SLOT-KIND {: x:n s:str :}
-      plan end x s t ROOT-FOR? 0= if false unloop exit then
+   sp PART-COUNT 0 ?do
+      sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
+      plan end x s" " t ROOT-FOR? 0= if false unloop exit then
    loop true ;
 
 \ Sets in rs the root of shape x, which b, a binding of the steps' start,
@@ -175,15 +174,14 @@ private
    plan root t b HELD? if hs root +BIT then ;
 
 \ +START-ROOT of each shape AN picks columns of b by: its own and its
-\ spread's slots'.
+\ spread's parts'.
 : +START-ROOTS ( ^plan ^n ^n str ^binding -- )
    {: plan rs:^ hs:^ t:str b:^ :}
    plan rs hs t b b BINDING-SHAPE @ +START-ROOT
    b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if exit then
-   sp SPREAD-RECS @ {: recs:^ :} sp SPREAD-SLOT @ {: k:n :}
-   recs LEN 0 ?do
-      plan rs hs t b plan recs i k SLOT-SHAPE +START-ROOT
+   sp PART-COUNT 0 ?do
+      plan rs hs t b sp i PART-AT SPREAD-PART-SHAPE @ +START-ROOT
    loop ;
 
 \ Sets bits to new where first holds, else to the bits both hold.

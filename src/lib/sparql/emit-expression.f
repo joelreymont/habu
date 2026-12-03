@@ -373,7 +373,7 @@ private
    plan s" (" SQL+
    sp PART-COUNT 0 ?do
       i 0<> if plan s"  OR " SQL+ then
-      plan PLAN-OUT @ plan sp i PART-SLOT sp SPREAD-ALIAS @ +SLOT-SQL
+      plan PLAN-OUT @ sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
       plan s"  IS NOT NULL" SQL+
    loop plan s" )" SQL+ ;
 
