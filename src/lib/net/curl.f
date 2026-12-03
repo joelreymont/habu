@@ -225,17 +225,13 @@ PROTO-HTTP PROTO-HTTPS or constant PROTO-WEB
 $08 constant CELL-BYTES
 
 \ Per-task cells that foreign calls read or fill.
-$C8 TASK:+USERS IO-STORAGE u8
+$30 TASK:+USERS IO-STORAGE u8
 : INFO-CELL ( -- ^u8 ) 0 IO-STORAGE ;
 : BUF-CELL ( -- ^u8 ) $08 IO-STORAGE ;
 : LEN-CELL ( -- ^u8 ) $10 IO-STORAGE ;
 : BLOCK-END-CELL ( -- ^u8 ) $18 IO-STORAGE ;
 : STATUS-SEEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
-: ADDRESS-BUF ( -- ^u8 ) $30 IO-STORAGE ;
-: ADDRESS-LEN ( -- ^u8 ) $B0 IO-STORAGE ;
-: TYPE-CELL ( -- ^u8 ) $B8 IO-STORAGE ;
-: TYPE-LEN ( -- ^u8 ) $C0 IO-STORAGE ;
 
 
 \ CURL* is OPAQUE here, and so is curl_slist* outside SLIST-RELEASE; both are
@@ -393,6 +389,7 @@ CAST: >BYTES ( n -- ^u8 )
 \ of the current or last transfer. S.VALID: 0 none, VALID-WHOLE a response's
 \ headers, VALID-EARLY a stream's, published once its body began.
 \ S.REJECTED: 1 once the check rejected an address in the current transfer.
+\ S.PUBLIC: 1 while the handle is under PUBLIC-ONLY!.
 \ S.ERRNO-MARK: libcurl's OS errno as the transfer began, last made a
 \ socket or was about to send its request; S.ERRNO: its own, as it ended.
 0 constant S.LIST
@@ -403,7 +400,8 @@ CAST: >BYTES ( n -- ^u8 )
 40 constant S.CONNECTION
 48 constant S.ERRNO
 56 constant S.ERRNO-MARK
-8 constant STATE-CELLS
+64 constant S.PUBLIC
+9 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -436,6 +434,8 @@ CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
    0 state S.LIST STATE-FIELD LE:U64! ;
 
 : STATE-REJECTED! ( n n -- ) S.REJECTED STATE-FIELD LE:U64! ;
+: STATE-PUBLIC@ ( n -- n ) S.PUBLIC STATE-FIELD LE:U64@ ;
+: STATE-PUBLIC! ( n n -- ) S.PUBLIC STATE-FIELD LE:U64! ;
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 
@@ -615,9 +615,6 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 1 constant SOCKOPT-ERROR                  \ CURL_SOCKOPT_ERROR
 2 constant AF-INET
 1 constant SOCK-STREAM
-\ A sockaddr_storage: Winsock's getsockname fails on a buffer too short for
-\ the address, where POSIX's cuts the address.
-128 constant ADDRESS-BYTES
 
 : IP? ( n -- bool ) {: family:n :}
    family AF-INET = family OS-SOCKET:AF-INET6 = or ;
@@ -642,27 +639,17 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    fd OS-SOCKET:ERRNO s" setsockopt" SOCKET-FAILED ;
 
 
-\ int sockopt(void *easy, curl_socket_t fd, curlsocktype) on
-\ each socket libcurl makes; CURL_SOCKOPT_ERROR fails it.
+\ int sockopt(void *easy, curl_socket_t fd, curlsocktype) on each socket
+\ OPEN-SOCKET made, before libcurl connects it; CURL_SOCKOPT_ERROR fails it.
 CALLBACK: SOCKET-SETUP ( n i32 i32 -- i32 ) SOCKOPT-ERROR FALLBACK ;CALLBACK
 
-\ Keeps the connection's id, a failed one's too. TCP ends once
-\ data waits DEAD-SECONDS unacked or, on Linux, unsent.
-: SOCKET-LIMIT ( n n n -- n ) drop {: easy:n fd:n :}
-   easy CONNECTION-READ
-   ADDRESS-BYTES ADDRESS-LEN LE:U32!
-   fd ADDRESS-BUF ADDRESS-LEN OS-SOCKET:LOCAL-NAME 0<> if
-      fd OS-SOCKET:ERRNO s" getsockname" SOCKET-FAILED exit
-   then
-   ADDRESS-BUF OS-SOCKET:FAMILY@ IP? 0= if SOCKOPT-OK exit then
-   4 TYPE-LEN LE:U32!
-   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-TYPE TYPE-CELL TYPE-LEN
-   OS-SOCKET:OPTION@ 0<> if
-      fd OS-SOCKET:ERRNO s" getsockopt" SOCKET-FAILED exit
-   then
-   TYPE-CELL LE:U32@ SOCK-STREAM <> if SOCKOPT-OK exit then
-   fd LIMIT-SET ;
-' SOCKET-LIMIT SOCKET-SETUP-BODY !
+\ Keeps the connection's id, a failed one's too.
+: SOCKET-CONNECTION ( n n n -- n ) 2drop CONNECTION-READ SOCKOPT-OK ;
+' SOCKET-CONNECTION SOCKET-SETUP-BODY !
+
+\ curl_socket_t opensocket(void *easy, curlsocktype, struct curl_sockaddr *).
+\ CURL_SOCKET_BAD, -1, makes libcurl try its next address; a throw answers it.
+CALLBACK: OPEN-SOCKET ( n n ^u8 -- n ) -1 FALLBACK ;CALLBACK
 
 
 \ A NAT may drop a flow idle for minutes and tell neither end; a probe after
@@ -695,13 +682,15 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
 
 
 \ libcurl must not reach for signals inside a tasked engine. A stall ends only
-\ its HTTP/2 stream; SOCKET-LIMIT takes a dead connection out of the pool. TLS
+\ its HTTP/2 stream; OPEN-SOCKET takes a dead connection out of the pool. TLS
 \ trusts the OS's store: a libcurl's own bundle path need not exist on the host.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy KEEPALIVE dup CURLE-OK <> if exit then drop
    easy SOCKET-SETUP OPT-SOCKOPT OPT-SOCKOPT-DATA CB-SINK
+   dup CURLE-OK <> if exit then drop
+   easy OPEN-SOCKET OPT-OPEN-SOCKET OPT-OPEN-SOCKET-DATA CB-SINK
    dup CURLE-OK <> if exit then drop
    easy OPT-HEADER-FUNCTION
    HEADER-WRITE TASK:CALLER-CONTEXT FFI-CB:ENTRY SETOPT-NUM
@@ -919,24 +908,23 @@ private
    at 0 >str ;
 
 
-\ curl_socket_t opensocket(void *state, curlsocktype, struct curl_sockaddr *).
-\ CURL_SOCKET_BAD, -1, makes libcurl try its next address; a throw answers it.
-CALLBACK: OPEN-SOCKET ( n n ^u8 -- n ) -1 FALLBACK ;CALLBACK
-
-\ A public address gets the socket libcurl's own opener would make.
-: SOCKET-CHECK ( n n ^u8 -- n ) {: state:n kind:n at :}
-   at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
-      1 state STATE-REJECTED! -1 exit
+\ libcurl's own opener's socket, under PUBLIC-ONLY! for a public address only;
+\ TCP ends once data waits DEAD-SECONDS unacked or, on Linux, unsent.
+: SOCKET-MAKE ( n n ^u8 -- n ) nip {: easy:n at :}
+   easy STATE-GET {: state:n :}
+   state STATE-PUBLIC@ 0<> if
+      at SOCKADDR-BYTES PUBLIC-ADDRESS? 0= if
+         1 state STATE-REJECTED! -1 exit
+      then
    then
-   at LE:U32@ at 4 + LE:U32@ at 8 + LE:U32@ OS-SOCKET:SOCKET ;
-' SOCKET-CHECK OPEN-SOCKET-BODY !
-
-
-\ libcurl calls OPEN-SOCKET on whichever task drives the handle.
-: CHECK-SINK ( n -- n ) {: easy:n :}
-   OPEN-SOCKET TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
-   easy OPT-OPEN-SOCKET entry SETOPT-NUM dup CURLE-OK <> if exit then drop
-   easy OPT-OPEN-SOCKET-DATA easy STATE-GET SETOPT-NUM ;
+   at LE:U32@ {: family:n :}
+   at 4 + LE:U32@ {: kind:n :}
+   family kind at 8 + LE:U32@ OS-SOCKET:SOCKET {: fd:n :}
+   fd 0< if fd exit then
+   family IP? kind SOCK-STREAM = and 0= if fd exit then
+   fd LIMIT-SET SOCKOPT-OK = if fd exit then
+   fd OS-SOCKET:CLOSE drop -1 ;
+' SOCKET-MAKE OPEN-SOCKET-BODY !
 
 
 : HTTPS-ONLY ( n -- n ) {: easy:n :}
@@ -953,7 +941,7 @@ public
    [: easy OPT-FOLLOW 0 SETOPT-NUM ;] OK-THEN
    [: subject OPT-PROXY s" " SET-TEXT-RAW ;] OK-THEN
    [: easy OPT-FRESH-CONNECT 1 SETOPT-NUM ;] OK-THEN
-   [: easy CHECK-SINK ;] OK-THEN CODE>STATUS ;
+   [: 1 easy STATE-GET STATE-PUBLIC! CURLE-OK ;] OK-THEN CODE>STATUS ;
 
 
 \ libcurl's static text for the code, never freed and valid for the process;
@@ -2156,6 +2144,7 @@ public
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET {: state:n :}
    easy EASY-RESET
+   0 state STATE-PUBLIC!
    state STATE-CLEAR-LIST
    state STATE-CLEAR-RESPONSE
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if

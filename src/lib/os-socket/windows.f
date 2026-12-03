@@ -28,7 +28,6 @@ public
 \ DROP-OPTION's value for n seconds, which TCP_MAXRT counts.
 : DROP-AFTER ( n -- n ) ;
 $FFFF constant SOL-SOCKET
-$1008 constant SO-TYPE             \ SO_TYPE, the socket's type.
 \ The SOL_SOCKET option a listener sets to 1 before BIND:
 \ SO_EXCLUSIVEADDRUSE, as SO_REUSEADDR would let another program bind
 \ the same port.
@@ -184,9 +183,6 @@ public
 \ Writes the header of a sockaddr of family n and length n: Windows' u16
 \ family, as Linux's.
 : FAMILY! ( n n ^u8 -- ) nip LE:U16! ;
-
-\ The family of a sockaddr: Windows' u16 at 0, as Linux's.
-: FAMILY@ ( ^u8 -- n ) LE:U16@ ;
 
 \ Winsock's WSAE code (winerror.h) as Linux's errno number, 0 as 0; a code
 \ with no twin is EIO.

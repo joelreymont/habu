@@ -31,7 +31,6 @@ public
 \ DROP-OPTION's value for n seconds: Linux counts milliseconds, macOS seconds.
 : DROP-AFTER ( n -- n ) HB-TARGET-LINUX? if 1000 * then ;
 : SOL-SOCKET ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
-: SO-TYPE ( -- n ) HB-TARGET-LINUX? if 3 else $1008 then ;   \ SO_TYPE, the socket's type.
 \ The SOL_SOCKET option a listener sets to 1 before BIND: SO_REUSEADDR,
 \ which lets it rebind a port another socket left in TIME_WAIT.
 : LISTEN-OPTION ( -- n ) HB-TARGET-LINUX? if 2 else 4 then ;
@@ -102,9 +101,6 @@ public
    {: family:n length:n row :}
    HB-TARGET-LINUX? if family row LE:U16! exit then
    length row c! family row 1+ c! ;
-
-\ The family of a sockaddr: Linux's u16 at 0, or macOS's u8 after the length.
-: FAMILY@ ( ^u8 -- n ) HB-TARGET-LINUX? if LE:U16@ else 1+ c@ then ;
 
 \ The errno of the calling thread's last failed socket call.
 : ERRNO ( -- n ) FFI:ERRNO ;
