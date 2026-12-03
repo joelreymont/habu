@@ -379,6 +379,22 @@ public
      none OF OPTION:NONE ENDOF
      some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 CLOCK THEN ENDOF
    ;MATCH ;
+
+: PARSE-EPOCH-UTC ( str -- option<n> )
+   {: s:str :}   \ SOME epoch seconds, NONE on text FORMAT-EPOCH-UTC does not write
+   s STR:LEN TIME-LEN <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-T-POS + c@ DATE-T-CHAR <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-Z-POS + c@ DATE-Z-CHAR <> IF OPTION:NONE exit THEN
+   s STR:DATA LEN >str PARSE-YMD MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF
+        {: days:n :}
+        s STR:DATA DATE-HOUR-POS + DATE-CLOCK-LEN >str PARSE-HMS MATCH option
+          none OF OPTION:NONE ENDOF
+          some OF days SECONDS-DAY * + OPTION:SOME ENDOF
+        ;MATCH
+     ENDOF
+   ;MATCH ;
 private
 
 : MOMENT ( n n n n -- option<n> )
