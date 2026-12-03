@@ -37,6 +37,10 @@ package AIO
 : AIO-TEST:ARMED? ( ticket -- bool )
    TICKET>REC ARMED? ;
 
+\ A claim takes AIO-LOCK, so holding it stalls a POLL as a loaded host does.
+: AIO-TEST:LOCK-HOLD ( -- ) AIO-LOCK TASK:GET ;
+: AIO-TEST:LOCK-FREE ( -- ) AIO-LOCK TASK:RELEASE ;
+
 ;package
 
 package AIO-TEST
@@ -47,6 +51,8 @@ package AIO-TEST
 0 constant F-DUPFD
 20 constant TIMER-MS
 30 constant SILENT-MS
+300 constant STALL-MS
+1000 constant STALL-MARGIN-MS      \ past any stall between the flag and the poll's call
 8 constant FAN-TASKS
 8 constant FAN-EACH
 FAN-TASKS FAN-EACH * constant FAN-N
@@ -92,6 +98,8 @@ variable STARVE-RC
 variable STARVE-BEFORE
 variable STARVE-AFTER
 variable SAVED-LIMIT
+variable STALL-ASKED
+variable STALL-GOT
 create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 2 TYPED-BUFFER HALVES n
 
@@ -157,6 +165,7 @@ TASK:MIN-STACK TASK:TASK REUSE-TASK
 TASK:MIN-STACK TASK:TASK LISTEN-TASK
 TASK:MIN-STACK TASK:TASK CLEAN-TASK
 TASK:MIN-STACK TASK:TASK STARVE-TASK
+TASK:MIN-STACK TASK:TASK STALL-TASK
 TASK:MIN-STACK TASK:TASK FAN0
 TASK:MIN-STACK TASK:TASK FAN1
 TASK:MIN-STACK TASK:TASK FAN2
@@ -272,6 +281,42 @@ TASK:MIN-STACK TASK:TASK FAN7
    mono-ns {: t0:n :}
    begin mono-ns t0 - 2 NS-PER-MS * >= until
    LONE-TICKET @ AWAIT>N AIO:READABLE T=
+   P-R P-W PIPE-CLOSE ;
+
+\ A POLL that stalls on AIO-LOCK counts its ms from the call: once the stall
+\ has outlasted them, the poll's first wait finds its deadline passed and ends
+\ timed-out. The pipe turns readable once that wait has blocked or ended, as an
+\ event already there when a wait starts wins over a passed deadline.
+: STALL-WORK ( -- )
+   1 STALL-ASKED atomic!
+   P-R @ >FD AIO:READABLE STALL-MS >MS AIO:POLL AWAIT>N STALL-GOT ! ;
+
+\ Holds AIO-LOCK from before the poll is asked for until its ms and a margin
+\ have passed since it was.
+: STALL-HELD ( -- )
+   ['] STALL-WORK STALL-TASK TASK:ACTIVATE
+   STALL-ASKED 1 REACH
+   mono-ns [: dup mono-ns swap - STALL-MS STALL-MARGIN-MS + NS-PER-MS * >= ;]
+   TEST-WAIT:POLL drop ;
+
+\ Waits until the poller is blocked in its kernel wait, the want-th thread in
+\ one, or has ended.
+: STALL-WAITING ( n -- )
+   [: dup TEST-WAIT:EPOLL-BLOCKED <= STALL-TASK TASK:DONE? or ;]
+   TEST-WAIT:POLL drop ;
+
+: CASE-STALLED-POLL ( -- )
+   0 STALL-ASKED !  0 STALL-GOT !
+   P-R P-W PIPE-OPEN
+   TEST-WAIT:EPOLL-BLOCKED {: blocked:n :}
+   AIO-TEST:LOCK-HOLD
+   [: STALL-HELD ;] [: AIO-TEST:LOCK-FREE ;] finally
+   blocked 1+ STALL-WAITING
+   P-W @ POKE
+   STALL-TASK AWAIT-END
+   STALL-TASK TASK:THROW@ 0 T=
+   STALL-GOT @ MARK-TIMED-OUT T=
+   STALL-TASK TASK:KILL
    P-R P-W PIPE-CLOSE ;
 
 : CASE-CANCEL ( -- )
@@ -971,6 +1016,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-TIMER
    CASE-POLL-DEADLINE
    CASE-READY-PAST-DEADLINE
+   CASE-STALLED-POLL
    CASE-CANCEL
    CASE-AWAIT-ANY
    CASE-FAN

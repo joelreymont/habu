@@ -616,9 +616,11 @@ TASK:+USER FLOOR n
    r DISARM
    r OUT-CANCELLED 0 FINISH ;
 
-: DEADLINE! ( ^n n -- ) {: r:^ ms:n :}
+\ The deadline is ms after start, the mono-ns its submission was called at, so
+\ a submission that stalls on AIO-LOCK spends its own ms. -1 ms arms none.
+: DEADLINE! ( ^n n n -- ) {: r:^ ms:n start:n :}
    ms 0 < if exit then
-   mono-ns ms NS-PER-MS * + r REC.DEADLINE !
+   start ms NS-PER-MS * + r REC.DEADLINE !
    r H-PUSH ;
 
 : CHAIN-JOIN ( ^n -- ) {: r:^ :}
@@ -927,12 +929,12 @@ $18 constant EV-FAULT
 \ ---- arming into another task's group ----------------------------------------
 \ FREE->ARMED, unpublished. The owner is pushed, -2 minus the worker's id, so
 \ its CAS cannot match the record once freed and claimed again.
-: INTO-CLAIM ( n n n n n -- ^n )
-   {: fd:n events:n ms:n gn:n tag:n :}
+: INTO-CLAIM ( n n n n n n -- ^n )
+   {: fd:n events:n ms:n gn:n tag:n start:n :}
    REC-CLAIM {: r:^ :}
    fd r REC.FD !  events r REC.EVENTS !
    gn 1 + r REC.GROUP !  tag r REC.TAG !
-   ms 0 < if -1 else mono-ns ms NS-PER-MS * + then r REC.DEADLINE !
+   ms 0 < if -1 else start ms NS-PER-MS * + then r REC.DEADLINE !
    -2 TASK:SELF-N - r REC.OWNER !
    r ;
 
@@ -959,9 +961,11 @@ public
 : WRITABLE ( -- n )
    EV-WRITABLE ;
 
-\ Waits up to ms, -1 for no bound, for one of the mask's events. A reader reads
-\ non-blocking: a `ready` can be spurious. On Windows, one task per socket.
+\ Waits up to ms from the call, -1 for no bound, for one of the mask's events.
+\ A reader reads non-blocking: a `ready` can be spurious. On Windows, one task
+\ per socket.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
+   mono-ns {: start:n :}
    ENSURE-SCRUB
    H-ROOM
    TASK:QUEUE drop
@@ -969,18 +973,19 @@ public
    REC-CLAIM {: r:^ :}
    f FD-INT r REC.FD !
    events r REC.EVENTS !
-   r timeout MS>N DEADLINE!
+   r timeout MS>N start DEADLINE!
    rc 0<> if r rc ARM-FAILED else r ARM-FD then
    r >TICKET ;
 
-\ Fires once, after ms milliseconds. The outcome is timed-out, or cancelled when
-\ a CANCEL reached it first.
+\ Fires once, ms milliseconds after the call. The outcome is timed-out, or
+\ cancelled when a CANCEL reached it first.
 : TIMEOUT ( ms -- ticket ) {: timeout:ms :}
+   mono-ns {: start:n :}
    ENSURE-SCRUB
    H-ROOM
    TASK:QUEUE drop
    REC-CLAIM {: r:^ :}
-   r timeout MS>N DEADLINE!
+   r timeout MS>N start DEADLINE!
    r >TICKET ;
 
 \ Ends that operation as cancelled unless it has ended already; the ticket
@@ -1102,10 +1107,11 @@ public
 \ are replaced.
 : POLL-INTO ( fd n ms n group -- ticket )
    {: f:fd events:n timeout:ms tag:n g:group :}
+   mono-ns {: start:n :}
    g GROUP>N {: gn:n :}
    gn G-ENTRY {: e:^ :}
    f FD-INT {: fd:n :}
-   fd events timeout MS>N gn tag INTO-CLAIM {: r:^ :}
+   fd events timeout MS>N gn tag start INTO-CLAIM {: r:^ :}
    e G-PIN 0= if STATE-FREE r REC.STATE atomic! E-AIO-GROUP throw then
    e r fd events INTO-PUBLISH
    r >TICKET ;
