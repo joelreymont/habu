@@ -1078,7 +1078,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    s SERVED-BY-MODEL @ 0 VEC:RESIZE
    OPTION:NONE s SERVED-BY-CREATED ! ;
 
-\ A call reports only the counts of its own answered reply.
+\ A call reports only the counts of its own reply, a rejected one included.
 : CLEAR-COUNTS ( ^call -- )
    {: c :}
    0 c MODEL-CALL:INPUT-TOKENS !
@@ -3649,11 +3649,11 @@ ENUM poll none fed spoiled done ;ENUM
 : CHAT-PARSE ( ^call -- ^call )
    {: c :}
    [: c READ-CHAT ;] catch {: code:n :}
-   code RESPONSE-ERROR
    c TOKENS TOKENS-INPUT @ OR-ZERO c MODEL-CALL:INPUT-TOKENS !
    c TOKENS TOKENS-CACHED @ OR-ZERO c MODEL-CALL:CACHED-TOKENS !
    c TOKENS TOKENS-OUTPUT @ OR-ZERO c MODEL-CALL:OUTPUT-TOKENS !
    c TOKENS TOKENS-REASONING @ OR-ZERO c MODEL-CALL:REASONING-TOKENS !
+   code RESPONSE-ERROR
    c ;
 
 \ Reads an embed reply's vectors and usage.

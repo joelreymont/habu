@@ -544,6 +544,14 @@ $300000 constant BIG-U
    FIXED-USAGE S\" ,\qservice_tier\q:\qflex\q}" JSON:WRITE-RAW ;
 
 
+\ An incomplete reply cut at the output limit whose response object carries
+\ usage, which the call reads before the cut.
+: INCOMPLETE-USAGE ( ^JSON:writer -- ^JSON:writer )
+   s" incomplete" REPLY-HEAD
+   S\" ],\qincomplete_details\q:{\qreason\q:\qmax_output_tokens\q},\qerror\q:null" JSON:WRITE-RAW
+   FIXED-USAGE s" }" JSON:WRITE-RAW ;
+
+
 \ A response whose service_tier member is the JSON value text, naming the
 \ model that served it and when it was created.
 : TIERED-RESPONSE ( ^JSON:writer str -- ^JSON:writer )
@@ -747,6 +755,9 @@ $300000 constant BIG-U
    t s" long-finish" STR:= if
       response [: LONG-FINISH$ INCOMPLETE ;] INCOMPLETE$ STREAMED
       exit
+   then
+   t s" incomplete-usage" STR:= if
+      response [: INCOMPLETE-USAGE ;] INCOMPLETE$ STREAMED exit
    then
    t s" bad-content" STR:= if
       response [: BAD-CONTENT$ JSON:WRITE-RAW ;] COMPLETED$ STREAMED exit
@@ -1993,6 +2004,15 @@ variable REJECTED-BASE-U
    M MODEL:CACHED-TOKENS 0 = ASSERT
    M MODEL:OUTPUT-TOKENS 0 = ASSERT
    M MODEL:REASONING-TOKENS 0 = ASSERT ;
+
+
+\ A reply rejected after its usage was read reports that usage.
+: REJECTED-COUNTS ( -- )
+   s" incomplete-usage" MODEL:E-INCOMPLETE FAILS
+   M MODEL:INPUT-TOKENS 11 = ASSERT
+   M MODEL:CACHED-TOKENS 4 = ASSERT
+   M MODEL:OUTPUT-TOKENS 6 = ASSERT
+   M MODEL:REASONING-TOKENS 2 = ASSERT ;
 
 
 \ The vector is three binary32 values with these bits.
@@ -5512,7 +5532,7 @@ variable COUNTED-U
    SETUP HELD-SERVE MANY-CALLS SPOILED-SERVE
    STOP-ACTIVE
    M MODEL:CLOSE
-   SETUP STOPPED-COUNTS
+   SETUP REJECTED-COUNTS STOPPED-COUNTS
    M MODEL:CLOSE
    SETUP s" valid" DURATION-AT-END
    M MODEL:CLOSE
