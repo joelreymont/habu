@@ -370,8 +370,8 @@ require src/os/env-base.f
 \ BASE85.
 \ Engine faults: -9850..-9859, thrown by the kernel (src/habu/habu2.f) and
 \ the interpreter (src/habu/interpreter.f), declared at this file's end.
-\ Finite binary64 text: -9860..-9869, minted in src/lib/f64-text.f, which owns
-\ package F64-TEXT.
+\ Big naturals: -9860..-9869, minted in src/lib/bignum.f, which owns package
+\ BIGNUM.
 \ JSON Pointers: -9870..-9879, minted in src/lib/json/pointer.f, a file of
 \ package JSON (src/lib/json.f).
 \ Enum tags: -9880..-9889, minted in src/core/sumtype.f (FAM:TAG>).

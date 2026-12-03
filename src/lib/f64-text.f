@@ -4,7 +4,7 @@
 \ neither calls anything foreign. Output is copied only after success.
 \ STORAGE CLASS. TASK-LOCAL: the work buffers. No conversion yields.
 
-require src/lib/error.f
+require src/lib/bignum.f
 require src/lib/ieee754.f
 require src/lib/memory.f
 require src/lib/string.f
@@ -21,16 +21,13 @@ public
 ENUM fault malformed trailing nonfinite capacity runtime ;ENUM
 
 private
--9860 constant E-FIRST
--9869 constant E-LAST
--9860 s" a number needs more limbs than its capacity" ERROR:CODE E-LIMBS
 $7FFFFFFFFFFFFFFF constant MAGNITUDE-MASK
 $7FF0000000000000 constant EXPONENT-MASK
 \ FORMAT's work: its length cell at 112, its text at 128, its number at BIG-AT.
 \ PARSE's work is its number alone, of the limbs LIMBS gives.
 512 constant BIG-AT
 39 constant FORMAT-LIMBS
-BIG-AT FORMAT-LIMBS 2 + 8 * + constant FORMAT-BYTES
+BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
 
 : DIGIT? ( n -- bool ) dup $30 >= swap $39 <= and ;
 : DIGITS ( str n -- n ) {: text:str offset:n :}
@@ -66,111 +63,24 @@ BIG-AT FORMAT-LIMBS 2 + 8 * + constant FORMAT-BYTES
 : PUT-DIGITS ( n ^u8 n -- ) {: value:n out:^ width:n :}
    value width 0 ?do 10 /mod swap $30 + out width i - 1- + c! loop drop ;
 
-\ A natural number: the count of limbs in use, its capacity, then that many
-\ limbs of 32 bits, low first. A limb times 10^9 plus a carry fits a cell.
-$FFFFFFFF constant LIMB-MASK
 1000000000 constant BILLION
-
-: LIMB@ ( ^n n -- n ) {: big:^ at:n :}
-   at 0 >= at big @ < and if big at 2 + cells + @ else 0 then ;
-: LIMB! ( n ^n n -- ) 2 + cells + ! ;
-: LIMB-CAP ( ^n -- n ) 1 cells + @ ;
-: BIG-INIT ( n ^n -- ) {: limbs:n big:^ :} 0 big ! limbs big 1 cells + ! ;
-: NEED-LIMBS ( n ^n -- ) LIMB-CAP > if E-LIMBS throw then ;
-
-\ Appends a top limb.
-: BIG-PUSH ( n ^n -- ) {: limb:n big:^ :}
-   big @ 1+ big NEED-LIMBS limb big big @ LIMB! big @ 1+ big ! ;
-
-: TRIM ( ^n -- ) {: big:^ :}
-   big @ begin dup 0 > if big over 1- LIMB@ 0= else false then while
-      1-
-   repeat big ! ;
-
-: BIG-SET ( n ^n -- ) {: value:n big:^ :}
-   0 big !
-   value 0<> if value LIMB-MASK and big BIG-PUSH then
-   value 32 rshift dup 0<> if big BIG-PUSH else drop then ;
-
-: BIG-CELL ( ^n -- n ) {: big:^ :}
-   big 0 LIMB@ big 1 LIMB@ 32 lshift or ;
-
-: BIT-LENGTH ( n -- n )
-   0 swap begin dup 0<> while 1 rshift swap 1+ swap repeat drop ;
-: BIG-BITS ( ^n -- n )
-   {: big:^ :}
-   big @ 0= if 0 exit then
-   big @ 1- 32 * big big @ 1- LIMB@ BIT-LENGTH + ;
-
-
-: BIG-MUL ( n ^n -- ) {: factor:n big:^ :}
-   0 big @ 0 ?do
-      big i LIMB@ factor * + dup LIMB-MASK and big i LIMB! 32 rshift
-   loop
-   dup 0<> if big BIG-PUSH else drop then ;
-
-\ Adds a number below 2^32.
-: BIG-ADD ( n ^n -- )
-   {: addend:n big:^ :}
-   addend big @ 0 ?do
-      big i LIMB@ + dup LIMB-MASK and big i LIMB! 32 rshift
-   loop
-   dup 0<> if big BIG-PUSH else drop then ;
-
-
-\ Answers whether the remainder was nonzero.
-: BIG-DIV ( n ^n -- bool ) {: divisor:n big:^ :}
-   0 big @ 0 ?do
-      32 lshift big big @ 1- i - LIMB@ + divisor /mod
-      big big @ 1- i - LIMB!
-   loop 0<> big TRIM ;
-
-
-\ The top limb first, so each limb is read before it is written; the result
-\ has exactly the limbs its bits need.
-: BIG-SHL ( n ^n -- ) {: count:n big:^ :}
-   big BIG-BITS dup 0= if drop exit then
-   count + 31 + 32 / {: top:n :}
-   top big NEED-LIMBS
-   count 32 / {: whole:n :} count 32 mod {: part:n :}
-   top 0 ?do
-      big top 1- i - whole - LIMB@ part lshift
-      big top 2 - i - whole - LIMB@ 32 part - rshift or LIMB-MASK and
-      big top 1- i - LIMB!
-   loop top big ! ;
-
-
-\ Answers whether a one bit was shifted out.
-: BIG-SHR ( n ^n -- bool ) {: count:n big:^ :}
-   count 32 / {: whole:n :} count 32 mod {: part:n :}
-   big @ {: len:n :}
-   false whole len min 0 ?do big i LIMB@ 0<> or loop
-   big whole LIMB@ 1 part lshift 1- and 0<> or {: lost:bool :}
-   len whole - 0 max {: kept:n :}
-   kept 0 ?do
-      big i whole + LIMB@ part rshift
-      big i whole + 1+ LIMB@ 32 part - lshift or LIMB-MASK and
-      big i LIMB!
-   loop kept big ! big TRIM lost ;
-
-
 : BIG-MUL-TENS ( n ^n -- ) {: power:n big:^ :}
-   power 9 / 0 ?do BILLION big BIG-MUL loop
-   power 9 mod POW10 big BIG-MUL ;
+   power 9 / 0 ?do BILLION big BIGNUM:MUL loop
+   power 9 mod POW10 big BIGNUM:MUL ;
 : BIG-DIV-TENS ( n ^n -- bool ) {: power:n big:^ :}
-   false power 9 / 0 ?do BILLION big BIG-DIV or loop
-   power 9 mod POW10 big BIG-DIV or ;
+   false power 9 / 0 ?do BILLION big BIGNUM:DIV or loop
+   power 9 mod POW10 big BIGNUM:DIV or ;
 
 
 \ floor(value x 2^shift x 10^power) and whether that dropped a fraction.
 : SCALED ( n n n ^n -- n bool ) {: value:n shift:n power:n big:^ :}
-   value big BIG-SET
-   shift 0 > if shift big BIG-SHL then
+   value big BIGNUM:SET
+   shift 0 > if shift big BIGNUM:SHL then
    power 0 > if power big BIG-MUL-TENS then
    false
    power 0 < if power negate big BIG-DIV-TENS or then
-   shift 0 < if shift negate big BIG-SHR or then
-   {: lost:bool :} big BIG-CELL lost ;
+   shift 0 < if shift negate big BIGNUM:SHR or then
+   {: lost:bool :} big BIGNUM:CELL lost ;
 
 
 \ At precision p, of D = floor(value / 10^(18-p)) and D + 1, those inside
@@ -205,8 +115,8 @@ $FFFFFFFF constant LIMB-MASK
    mantissa 0= biased 1 > and if 1 else 2 then {: below:n :}
    f 1 and 0= {: even:bool :}
    work BIG-AT + CELL-VIEW {: big :}
-   FORMAT-LIMBS big BIG-INIT
-   f BIT-LENGTH e + 1292913986 * 2000 32 lshift + 32 rshift 2000 - {: guess:n :}
+   FORMAT-LIMBS big BIGNUM:INIT
+   f BIGNUM:CELL-BITS e + 1292913986 * 2000 32 lshift + 32 rshift 2000 - {: guess:n :}
    f 2 lshift {: v:n :}
    v e 2 - 17 guess - big SCALED {: first:n first-cut:bool :}
    first 17 POW10 < if guess 1- else guess then {: k:n :}
@@ -278,7 +188,7 @@ private
 100000000000000000 constant EXPONENT-CAP
 
 : FOLD ( n n ^n -- ) {: pending:n width:n big:^ :}
-   width POW10 big BIG-MUL pending big BIG-ADD ;
+   width POW10 big BIGNUM:MUL pending big BIGNUM:ADD ;
 
 
 \ The state: digits kept, their power of ten and whether a dropped digit was
@@ -358,24 +268,8 @@ private
 : BINARY-SCALE ( n ^n -- n bool )
    {: q:n big:^ :}
    q 0 >= if q big BIG-MUL-TENS 0 false exit then
-   q negate 3402 * 1024 / 65 + big BIG-BITS - 0 max {: s:n :}
-   s big BIG-SHL q negate big BIG-DIV-TENS s swap ;
-
-
-\ The pattern of the binary64 nearest B x 2^-s, ties to even, lost a fraction
-\ below B; the round's carry runs into the exponent, up to the infinite pattern.
-: ROUNDED ( n bool ^n -- n )
-   {: s:n lost:bool big:^ :}
-   big BIG-BITS 1- s - {: top:n :}
-   top 1023 > if $7FF0000000000000 exit then
-   top -1022 < if 0 s 1074 - else top 1022 + top 52 - s + then
-   {: field:n shift:n :}
-   shift 1 < if big BIG-CELL shift negate lshift field 52 lshift + exit then
-   shift 1- big BIG-SHR lost or {: sticky:bool :}
-   big BIG-CELL 1 and 1 = {: half:bool :}
-   1 big BIG-SHR drop
-   big BIG-CELL field 52 lshift + {: pattern:n :}
-   half sticky pattern 1 and 1 = or and if pattern 1+ else pattern then ;
+   q negate 3402 * 1024 / 65 + big BIGNUM:BITS - 0 max {: s:n :}
+   s big BIGNUM:SHL q negate big BIG-DIV-TENS s swap ;
 
 
 \ Every number for `count` digits and q has at most n x 3402 / 1024 + 65 bits,
@@ -387,9 +281,9 @@ private
 : CONVERT ( str n n bool n n ^u8 NUM:alloc-byte-len -- result<r,fault> )
    drop {: text:str count:n q:n dropped:bool limbs:n sign:n work:^ :}
    work CELL-VIEW {: big :}
-   limbs big BIG-INIT
+   limbs big BIGNUM:INIT
    text count big FILL-DECIMAL
-   q big BINARY-SCALE dropped or big ROUNDED {: bits:n :}
+   q big BINARY-SCALE dropped or big BIGNUM:ROUND-F64 {: bits:n :}
    bits $7FF0000000000000 >= if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
    bits sign or IEEE754:BITS>F64 RESULT:OK ;
 
@@ -403,7 +297,7 @@ private
    count q + 310 > if F64--TEXT-FAULT:NONFINITE RESULT:ERR exit then
    count q LIMBS {: limbs:n :}
    text count q dropped limbs sign
-   limbs 2 + cells BYTES-ALLOC-LEN [: CONVERT ;] WITH-BYTES ;
+   limbs BIGNUM:BYTES BYTES-ALLOC-LEN [: CONVERT ;] WITH-BYTES ;
 
 
 public
