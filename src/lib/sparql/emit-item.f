@@ -193,14 +193,6 @@ STRUCTURE leaf DERIVE addr
    flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS !
    b f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE ! NULL-PTR f LEAF-POOL ! ;
 
-\ Appends a copy of leaf f to ls.
-: +SAME-LEAF ( ^VEC:vector<leaf> ^leaf -- )
-   {: ls:^ f:^ :}
-   ls VEC:PUSH {: c:^ :}
-   f LEAF-BRANCH @ c LEAF-BRANCH ! f LEAF-CONSTANTS @ c LEAF-CONSTANTS !
-   f LEAF-SCAN @ c LEAF-SCAN ! f LEAF-TRIPLE @ c LEAF-TRIPLE !
-   f LEAF-POOL @ c LEAF-POOL ! ;
-
 \ Adds r's branches bs to flat, each with r's constants.
 : +CARRIED ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<relation> -- )
    {: plan flat:^ r:^ bs:^ :}

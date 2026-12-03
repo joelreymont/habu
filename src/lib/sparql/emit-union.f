@@ -326,7 +326,8 @@ private
 : +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
    {: plan triple:n recs:^ b:^ :}
    b RELATION-WHERE @ {: where:^ :}
-   plan plan recs 0 VEC:AT @ SOURCE@ where +ROWS-OK
+   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+   plan src plan src SOURCE-ORIGIN @ ROWS-TEST where +ROWS-OK
    plan triple recs NEW-READER {: rd:^ :}
    plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
@@ -407,18 +408,18 @@ private
       j 1+ x ITEM-JOINED @
    repeat 2drop ;
 
-\ Branch b over recs k..stop, of a rows union where rows holds, under the
-\ FILTERs of its item's group, with room for `more` bindings and rs's.
+\ Branch b over recs k..stop, of a rows union with `rows` c where rows
+\ holds, under the FILTERs of its item's group, room for `more` and rs's.
 : RUN-BRANCH
    ( n n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> ^relation bool
-     n bool -- )
-   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool more:n bare:bool :}
+     ^rel n bool -- )
+   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool c:^ more:n bare:bool :}
    plan PLAN-COLLECTED @ {: outer:^ :}
    it ITEM-COLLECTED @ plan PLAN-COLLECTED !
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan recs k stop RUN-COPY {: run:^ :}
-   plan it ITEM-NODE @ run b rows more bare SOURCE-BRANCH
+   plan it ITEM-NODE @ run b rows c more bare SOURCE-BRANCH
    plan it rs plan run 0 VEC:AT @ SOURCE@ b +JOINED
    work mark ARENA:CUT
    outer plan PLAN-COLLECTED ! ;
@@ -456,6 +457,30 @@ private
    plan rows lo RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0=
    plan rows hi 1- RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0= or ;
 
+\ The `rows` c of the run at record k by ROWS-TEST, or c where its text
+\ is w, c's.
+: RUN-TEST ( ^plan ^VEC:vector<n> n str ^rel -- str ^rel )
+   {: plan recs:^ k:n w:str c:^ :}
+   plan recs k RECORD-ORIGIN {: o:^ :}
+   o ORIGIN-WHERE @ {: v:str :}
+   v w STR:= if w c exit then
+   v plan o ROWS-TEST ;
+
+\ Pushes to bs the branch of each run of recs, with room for `more` and rs's,
+\ by ROWS-SHARED? of rows; runs with one `rows` c text share one c.
+: +RUN-BRANCHES ( ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>>
+      ^VEC:vector<n> ^VEC:vector<relation> n -- )
+   {: plan it:^ recs:^ rs:^ rows:^ bs:^ more:n :}
+   s" " NULL-PTR 0 begin dup recs VEC:COUNT < while
+      {: w:str c:^ k:n :}
+      plan recs k RUN-STOP {: stop:n :}
+      plan recs k rows ROWS-SHARED? {: on:bool :}
+      on if plan recs k w c RUN-TEST else w c then {: v:str d:^ :}
+      k stop plan it recs rs bs VEC:PUSH on
+      on if d else NULL-PTR then more false RUN-BRANCH
+      v d stop
+   repeat 2drop drop ;
+
 \ The item's branches in tx; a run whose `rows` F ROWS-SHARED? holds over
 \ rows, NULL-PTR for none, reads F, so a scan of F may count it with others.
 : BRANCHES ( ^plan ^item ^texts ^VEC:vector<n> -- ^VEC:vector<relation> )
@@ -466,12 +491,7 @@ private
    plan it LIVE-RECORDS {: recs:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
    branches plan it ORIGIN-COUNT VEC:RESERVE
-   plan tx [:
-      0 begin dup recs VEC:COUNT < while
-         dup plan recs rot RUN-STOP tuck
-         over plan recs rot rows ROWS-SHARED? >r
-         plan it recs rs branches VEC:PUSH r> more false RUN-BRANCH
-      repeat drop ;] IN-TEXTS
+   plan tx [: plan it recs rs rows branches more +RUN-BRANCHES ;] IN-TEXTS
    work mark ARENA:CUT branches ;
 
 \ Runs q with the plan's allocator and texts on a relation build makes with
@@ -496,7 +516,9 @@ private
    plan it LIVE-RECORDS {: recs:^ :}
    false 0 begin over 0= over recs VEC:COUNT < and while
       nip {: k:n :} plan recs k RUN-STOP {: stop:n :}
-      plan [: >r k stop plan it recs rs r> rows more bare RUN-BRANCH ;]
+      plan [: >r k stop plan it recs rs r> rows
+         rows bare 0= and if plan plan recs k RECORD-ORIGIN ROWS-TEST
+         else NULL-PTR then more bare RUN-BRANCH ;]
       [: k swap q execute ;] ONCE stop
    repeat drop
    work mark ARENA:CUT ;
@@ -753,7 +775,8 @@ STRUCTURE from-run DERIVE addr
    {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
    out s" (" +TEXT
    plan tx [:
-      plan out recs [: >r plan it recs rs r> false more false RUN-BRANCH ;]
+      plan out recs [: >r plan it recs rs r> false NULL-PTR more false
+         RUN-BRANCH ;]
       cols ch +BY-RUNS ;] IN-TEXTS
    out s" )" +TEXT
    rg END-REGION work mark ARENA:CUT ;
