@@ -305,14 +305,9 @@ CAST: >BYTES ( n -- ^u8 )
 \ A URL, a header line or a response can carry a credential, so every text
 \ copy, request list and response buffer this file frees is zeroed first.
 \ libcurl's own receive and TLS buffers are outside that guarantee.
-: BYTES-WIPE ( n n -- )
-   {: source:n u:n :}
-   source >BYTES {: bytes :}
-   u 0 ?do 0 bytes i + c! loop ;
-
-
 : WIPE ( n -- )
-   dup >BYTES ZLEN BYTES-WIPE ;
+   >BYTES {: bytes :}
+   bytes ZLEN 0 ?do 0 bytes i + c! loop ;
 
 
 \ libcurl reads a NUL-terminated copy and duplicates it for itself, so the copy
@@ -1051,7 +1046,7 @@ CHUNK-HEAD RECS-FIRST REC-BYTES * + SCRATCH-BUFFER: CURL-RECS
 \ under the facility, after the chunk's link; read with atomic@ by REC-COUNT.
 SCRATCH-VARIABLE REC-GROWN
 
-CELL BUFFER: MULTI-STAGE
+CELL BUFFER: COUNT-CELL
 MSG-BYTES BUFFER: MSG-BUF
 
 variable MULTI-CELL                       \ the CURLM* the loop drives
@@ -1063,8 +1058,6 @@ variable LOOP-MRC                         \ the CURLMcode the loop's own body en
 
 TASK:FACILITY CURL-LOCK
 TASK:MIN-STACK TASK:TASK LOOP-TASK
-
-: COUNT-CELL ( -- ^u8 )    MULTI-STAGE ;
 
 
 \ A record chunk, which this module names by address as n: 0 ends the chain.
