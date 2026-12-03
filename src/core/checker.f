@@ -14806,7 +14806,9 @@ EXPORT CHECKER-USE:NAME!
 
 : CHECKER-USING ( str -- ) {: s:str :}
    CK-USE-DEPTH {: d:n :}
-   d USE-MAX >= IF s" checker: using stack overflow" EXIT-STATUS:INTERNAL die THEN
+   d USE-MAX >= IF
+      s REJECTION:USING-OVERFLOW  EXIT-STATUS:REJECTED REJECTION:STOP
+   THEN
    s HEAD-ROW {: row:^ :}
    row NULL-PTR = IF s ELSE row CK-REC-NAME$ THEN {: r:str :}
    r d NAME! ;
@@ -15971,10 +15973,10 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 \ NS-ENSURE's placeholder; the run rejects it if none does.
 \ NAME, not the slot CHECKER-USE:NAME! folds to lower case, spells a new row.
 : OPEN-USING ( str -- ) {: s:str :}
-   s CHECKER-USING
    s CHECKER-COLON-SCAN drop 0 <> IF
       s REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
+   s CHECKER-USING
    s HEAD-ROW {: row:^ :}
    row NULL-PTR = IF s RES-TRUE NS-ENSURE ELSE row THEN {: rec:^ :}
    USE-DEPTH-CELL DATA@ {: d:n :}

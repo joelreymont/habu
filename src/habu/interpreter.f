@@ -1244,23 +1244,15 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
    then
    row XREF-PKG-PUBLIC ;
 
-: USING-OVERFLOW ( -- )
-   s" E-USING-OVERFLOW" REJECTION:OPEN
-   s" using " SAY  TOKEN$ TICKS
-   s"  opens more usings than may be open at once" SAY
-   TOKEN$ REJECTION:AT  s" one using too many" SAY
-   USE-MAX s" " REJECTION:LIMIT
-   REJECTION:HELP  s" close a using with " SAY  s" ;using" TICKS
-   s"  before opening another" SAY
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 \ The using depth the buffer may close down to: its entry depth.
 variable USE-FLOOR
 
 : PKG-USING ( -- )
    PKG-USED-WID {: wid:n :}
    USE-DEPTH-CELL CELL@ {: d:n :}
-   d USE-MAX >= if USING-OVERFLOW then
+   d USE-MAX >= if
+      TOKEN$ REJECTION:USING-OVERFLOW  EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    wid  d cells USE-WIDS-OFF +  CELL!
    PKG-NOTIFY-USING
    d 1+ USE-DEPTH-CELL CELL! ;

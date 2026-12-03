@@ -21,7 +21,8 @@
 \ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
 \ --verify-only gives each file the load's verdict, at the same place: a call in
 \ a body, a top-level token, a `;` that closes no definition, an EXPORT outside
-\ a package, a tick, an EXPORT operand, one after a body, an `is` target, a
+\ a package, a `using` past the most that may be open at once, and its name's
+\ colon first, a tick, an EXPORT operand, one after a body, an `is` target, a
 \ TRUSTED: body or its clause, a word hb carries that another file called first,
 \ a `(` comment the source ends inside, at top level or in a body, and a
 \ top-level definer: learned, a storage definer of a library, or FUNCTION:,
@@ -878,6 +879,14 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/export-outside.f"
    s" error[E-EXPORT-NO-PACKAGE]: `EXPORT` publishes a word from a package, and no package is open here"
    s" require-check/export-outside.f:2:1" VERIFY-REJECTS
+   s" and a using past the most that may be open at once" T-LABEL
+   s" test/fixtures/require-check/using-over.f"
+   s" error[E-USING-OVERFLOW]: using `RQC-OVER` opens more usings than may be open at once"
+   s" require-check/using-over.f:7:7" VERIFY-REJECTS
+   s" and a colon in that using's name before its depth" T-LABEL
+   s" test/fixtures/require-check/using-over-name.f"
+   s" error[E-USING-BAD-NAME]: the package name `RQC-OVER:X` contains a colon"
+   s" require-check/using-over-name.f:7:7" VERIFY-REJECTS
    s" and a family a SUMTYPE payload names, at its token" T-LABEL
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS

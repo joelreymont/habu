@@ -1577,6 +1577,16 @@ public
    t AT  s" not a package name" EMIT-STR
    HELP  s" use a top-level package, named without `:`" EMIT-STR ;
 
+\ The `using` of the package name t tu would open more usings than may be open
+\ at once. It is written through its help, and the caller stops it.
+: USING-OVERFLOW ( str -- ) {: t:str :}
+   s" E-USING-OVERFLOW" OPEN
+   s" using `" EMIT-STR  t EMIT-STR
+   s" ` opens more usings than may be open at once" EMIT-STR
+   t AT  s" one using too many" EMIT-STR
+   USE-MAX s" " LIMIT
+   HELP  s" close a using with `;using` before opening another" EMIT-STR ;
+
 \ The `;using` token t tu has no open using to close. It is written through its
 \ help, and the caller stops it.
 : USING-UNBALANCED ( str -- ) {: t:str :}
