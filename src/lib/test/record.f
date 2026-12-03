@@ -3,62 +3,39 @@
 \ Shared so gate logs and repair loops parse one record shape
 \ across all test layers.
 \
-\ STORAGE CLASS. PROCESS-WIDE: the record line is built in one static buffer.
+\ STORAGE CLASS. None: the record is written straight to the output.
 
-require src/lib/error.f
 require src/lib/string.f
-
-512 constant TREC-CAP
-
-create TREC-BUF TREC-CAP allot
-
-variable TREC-U
-
-: TREC-RESET ( -- )
-   0 TREC-U ! ;
-
-: TREC-C+ ( n -- )
-   TREC-U @ TREC-CAP >= if drop E-STR-CAPACITY throw then
-   TREC-BUF TREC-U @ + c!
-   TREC-U @ 1+ TREC-U ! ;
+require src/lib/fmt.f
 
 \ Tab/CR/LF in a payload would break the one-line TSV record contract, so they
-\ degrade to spaces.
-: TREC-PAYLOAD-C ( n -- n )
-   dup STR:TAB = over STR:LF = or over STR:CR = or if drop STR:SPACE then ;
+\ are written as spaces.
+: TREC-BREAK? ( n -- bool )
+   dup STR:TAB = over STR:LF = or swap STR:CR = or ;
 
-: TREC-$+ ( str -- ) {: s:str :}
+\ Where the run of s from i ends: its next tab, CR or LF, or its end.
+: TREC-RUN-END ( str n -- n ) {: s:str i:n :}
+   i begin
+      dup s STR:LEN < if dup s STR:DATA + c@ TREC-BREAK? 0= else false then
+   while 1+ repeat ;
+
+: TREC-RUN ( str n -- n ) {: s:str i:n :}
+   s i TREC-RUN-END {: j:n :}
+   s i j i - STR:SLICE type
+   j ;
+
+: TREC-PAYLOAD ( str -- ) {: s:str :}
    0 begin dup s STR:LEN < while
-      dup s STR:DATA + c@ TREC-PAYLOAD-C TREC-C+
-      1+
+      s swap TREC-RUN
+      dup s STR:LEN < if STR:SPACE emit 1+ then
    repeat drop ;
-
-: TREC-DIGITS+ ( n -- )
-   dup 10 >= if dup 10 / RECURSE then
-   10 mod STR:ZERO + TREC-C+ ;
-
-: TREC-N+ ( n -- )
-   dup 0 < if STR:MINUS TREC-C+ negate then
-   TREC-DIGITS+ ;
 
 : TREC-TAG$ ( -- str )
    s" TFAIL" ;
 
-: TREC$ ( -- str )
-   TREC-BUF TREC-U @ >str ;
-
-\ The returned span is TREC-BUF scratch: the next record build clobbers it.
-: TREC-FAIL$ ( str n str -- str )
-   {: ls:str id:n bs:str :}
-   TREC-RESET
-   TREC-TAG$ TREC-$+
-   STR:TAB TREC-C+
-   ls TREC-$+
-   STR:TAB TREC-C+
-   id TREC-N+
-   STR:TAB TREC-C+
-   bs TREC-$+
-   TREC$ ;
-
 : TREC-FAIL ( str n str -- )
-   TREC-FAIL$ type cr ;
+   {: ls:str id:n bs:str :}
+   TREC-TAG$ type STR:TAB emit
+   ls TREC-PAYLOAD STR:TAB emit
+   id FMT:.INT STR:TAB emit
+   bs TREC-PAYLOAD cr ;

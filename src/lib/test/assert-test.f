@@ -4,6 +4,7 @@
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/record.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
@@ -115,13 +116,27 @@ variable TAT-SCRIPT-U
    outu LEN>N GT-OUT-U !
    rc 0<> if rc throw then ;
 
+\ The field of line from at up to its next tab, and where the next starts.
+: TAT-FIELD ( str n -- str n ) {: line:str at:n :}
+   line STR:TAB at STR:SPLIT-NEXT drop ;
+
+: TAT-RECORD? ( str n str -- bool ) {: line:str id:n label:str :}
+   line 0 TAT-FIELD {: tag:str a:n :}
+   line a TAT-FIELD {: layer:str b:n :}
+   line b TAT-FIELD {: num:str c:n :}
+   line c TAT-FIELD {: rest:str d:n :}
+   tag s" TFAIL" STR:=
+   layer s" assert" STR:= and
+   num id FMT:INT$ STR:= and
+   rest label STR:= and
+   d line STR:LEN 1+ = and ;
+
 \ The capture holds case id's record, labelled label, as a whole line: a
 \ record that starts mid-line fails no row.
 : TAT-EXPECT-RECORD ( n str -- ) {: id:n label:str :}
-   s" assert" id label TREC-FAIL$ {: rec:str :}
    GT-OUT$ {: out:str :}
    0 begin out STR:LF rot STR:SPLIT-NEXT while
-      swap rec STR:= over out STR:LEN <= and if drop exit then
+      swap id label TAT-RECORD? over out STR:LEN <= and if drop exit then
    repeat 2drop
    out type
    s" assert-test: missing failure record" EXIT-STATUS:FAILURE die ;
@@ -175,15 +190,29 @@ variable TAT-SCRIPT-U
 
 1000 BUFFER: TAT-LONG
 
+: TAT-LONG-FILL ( -- )
+   1000 0 ?do  i 26 mod [char] a +  TAT-LONG i + c!  loop ;
+
 \ A label of 1000 bytes is answered whole, and a label taken from the label's
 \ own bytes is kept.
 : TAT-TEST-LONG-LABEL ( -- )
-   1000 0 ?do  i 26 mod [char] a +  TAT-LONG i + c!  loop
+   TAT-LONG-FILL
    TAT-LONG 1000 >str {: long:str :}
    long T-LABEL
    T-LABEL$ long T$=
    T-LABEL$ STR:DATA 500 + 500 >str T-LABEL
    T-LABEL$ TAT-LONG 500 + 500 >str T$=
+   T-LABEL-CLEAR ;
+
+\ A record has no length limit: a failing case's 600-byte label is written
+\ whole and the run goes on.
+: TAT-TEST-LONG-RECORD ( -- )
+   TAT-LONG-FILL
+   T-RESET
+   TAT-LONG 600 >str T-LABEL
+   ['] TAT-FAIL-EQ TAT-CAPTURE
+   1 TAT-EXPECT-FAILURES
+   1 TAT-LONG 600 >str TAT-EXPECT-RECORD
    T-LABEL-CLEAR ;
 
 T-RESET
@@ -204,6 +233,8 @@ T-RESET
 1 s" " TAT-EXPECT-RECORD
 T-CASES 1 T=
 1 TAT-EXPECT-FAILURES
+
+TAT-TEST-LONG-RECORD
 
 T-RESET
 TT-DEADLINE-PASSES
