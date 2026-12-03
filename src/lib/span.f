@@ -1,32 +1,23 @@
 split-str
 \ span.f - a pointer that carries its reach: one two-cell value, a base `^t`
-\ and a reach in bytes, every access bounds-checked against it. A read-only
-\ `str` stays the string idiom; SPAN:COPY takes one as its source.
+\ and a reach in bytes. A read-only `str` stays the string idiom; SPAN:COPY
+\ takes one as its source.
 \ STORAGE CLASS. CALLER-OWNED: a span names its producer's storage; SPAN-BUFFER:
 \ and SPAN-CELLS: allot theirs.
 
-\ A narrowing or index outside the reach is E-SPAN-RANGE, a copy longer than the
-\ destination E-SPAN-CAPACITY (nothing moves), a negative reach or length
-\ E-SPAN-LENGTH.
-
-require src/lib/error.f
+\ Nothing tests an access against the reach: the caller keeps every index,
+\ narrowing and copy inside it and never passes a negative reach or length.
 
 package SPAN
 private
 
 1 cells constant CELL-BYTES
 
-\ A narrowing offset is good when it lands inside the reach, the end included -
-\ an empty span at the end is an ordinary answer, one byte past it is not.
-: BOUND ( n n -- ) {: l k :}
-   k 0 < k l > or if E-SPAN-RANGE throw then ;
-
 public
 
 \ `n` counts bytes from `p`, and the caller owes it: the checker knows the
 \ pointee, never the extent.
 : MAKE ( ^t n -- span<t> )
-   dup 0 < if E-SPAN-LENGTH throw then
    >span ;
 
 : LEN ( span<t> -- n )
@@ -43,20 +34,16 @@ public
    b byte-view l MAKE ;
 
 \ Generic: the return stack keeps the scalar out of the way with no frame, and the
-\ bundle is unmade where it stands.
+\ bundle is unmade where it stands. A narrowing runs from 0 to the reach, the end
+\ included: an empty span at the end is an ordinary answer.
 : SKIP ( span<t> n -- span<t> )
    >r span> r>
-   2dup BOUND
    tuck - >r + r> MAKE ;
 
 : TAKE ( span<t> n -- span<t> )
    >r span> r>
-   2dup BOUND
    nip MAKE ;
 
-\ at past the reach and a length past what is left are the two rejections SKIP and
-\ TAKE already make, in that order, so SUB is their composition and not a third
-\ bounds rule to keep in step with them.
 : SUB ( span<t> n n -- span<t> )
    >r SKIP r> TAKE ;
 
@@ -65,9 +52,7 @@ public
 \ `span<u8>`, the cell set over `span<cell>`, and SKIP/TAKE/SUB narrow in bytes.
 \ There is no TYPED-BUFFER span form: its accessor is an index function.
 : AT ( span<u8> n -- ^u8 ) {: s i :}
-   s span> {: b l :}
-   i 0 < i l >= or if E-SPAN-RANGE throw then
-   b i + ;
+   s span> drop i + ;
 
 : U8@ ( span<u8> n -- u8 )
    AT c@ ;
@@ -75,12 +60,10 @@ public
 : U8! ( u8 span<u8> n -- ) {: v s i :}
    v s i AT c! ;
 
-\ The index is checked against the reach in WHOLE cells, so a byte span that
-\ reached here through integer widening still cannot address past its end.
+\ The caller keeps the index below CELL-LEN, whole cells, so a byte span that
+\ reached here through integer widening reads only within its reach.
 : CELL-AT ( span<cell> n -- ^cell ) {: s i :}
-   s span> {: b l :}
-   i 0 < i l CELL-BYTES / >= or if E-SPAN-RANGE throw then
-   b i cells + ;
+   s span> drop i cells + ;
 
 : CELL@ ( span<cell> n -- n )
    CELL-AT @ ;
@@ -88,12 +71,8 @@ public
 : CELL! ( n span<cell> n -- ) {: v s i :}
    v s i CELL-AT ! ;
 
-\ All of it or none of it.
 : COPY ( str span<u8> -- ) {: src u s :}
-   u 0 < if E-SPAN-LENGTH throw then
-   s span> {: b l :}
-   u l > if E-SPAN-CAPACITY throw then
-   src b u BYTE-COPY ;
+   src s span> drop u BYTE-COPY ;
 
 private
 

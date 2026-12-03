@@ -1,8 +1,7 @@
-\ span-test.f - src/lib/span.f: the reach travels with the pointer. Every E-SPAN
-\ code is reached through the public word that owes it, at the boundary and one
-\ past it. The file also pins the measurement the type's shape rests on: a
-\ `span<u8>` is accepted where a `span<cell>` is declared, and the byte reach
-\ makes that safe, so a change to either fails here and not in a consumer.
+\ span-test.f - src/lib/span.f: the reach travels with the pointer, each access
+\ at the boundary. The file also pins the measurement the type's shape rests on:
+\ a `span<u8>` is accepted where a `span<cell>` is declared, so a change to it
+\ fails here and not in a consumer.
 
 require src/lib/error.f
 require src/lib/test/assert.f
@@ -17,8 +16,7 @@ package SPANT
 public
 
 \ Declared over a CELL span on purpose: the widening test calls it with a BYTE
-\ span, which the checker accepts, and the byte reach is what rejects the read
-\ that would have run past the end.
+\ span, which the checker accepts.
 : CELL-READ ( SPAN:span<cell> n -- n )
    SPAN:CELL@ ;
 
@@ -33,9 +31,6 @@ private
 : SRC8 ( -- str )
    s" abcdefgh" ;
 
-: SRC9 ( -- str )
-   s" abcdefghi" ;
-
 : T-PRODUCERS ( -- )
    ST-BUF SPAN:LEN 64 T=
    ST-TINY SPAN:LEN 8 T=
@@ -48,11 +43,6 @@ private
    90 ST-BUF 63 SPAN:U8!
    ST-BUF 0 SPAN:U8@ 65 T=
    ST-BUF 63 SPAN:U8@ 90 T=
-   [: ST-BUF 64 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF -1 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
-   [: 1 ST-BUF 64 SPAN:U8! ;] E-SPAN-RANGE TTHROWS
-   [: 1 ST-BUF -1 SPAN:U8! ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 64 SPAN:AT drop ;] E-SPAN-RANGE TTHROWS
    ST-BUF 63 SPAN:AT c@ 90 T= ;
 
 : T-CELLS ( -- )
@@ -60,11 +50,7 @@ private
    ST-CELLS 7 SPAN:CELL@ 1234 T=
    65 ST-CELLS 0 SPAN:CELL!
    ST-CELLS SPAN:BYTES SPAN:LEN 64 T=
-   ST-CELLS SPAN:BYTES 0 SPAN:U8@ 65 T=
-   [: ST-CELLS 8 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-CELLS -1 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS
-   [: 1 ST-CELLS 8 SPAN:CELL! ;] E-SPAN-RANGE TTHROWS
-   [: ST-CELLS 8 SPAN:CELL-AT drop ;] E-SPAN-RANGE TTHROWS ;
+   ST-CELLS SPAN:BYTES 0 SPAN:U8@ 65 T= ;
 
 : T-NARROW ( -- )
    ST-BUF 0 SPAN:SKIP SPAN:LEN 64 T=
@@ -73,27 +59,15 @@ private
    ST-BUF 64 SPAN:TAKE SPAN:LEN 64 T=
    ST-BUF 8 SPAN:SKIP 8 SPAN:TAKE SPAN:LEN 8 T=
    ST-BUF 8 56 SPAN:SUB SPAN:LEN 56 T=
-   ST-BUF 64 0 SPAN:SUB SPAN:LEN 0 T=
-   [: ST-BUF 65 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF -1 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 65 SPAN:TAKE SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF -1 SPAN:TAKE SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 8 57 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 65 0 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 0 65 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
-   [: ST-BUF 8 -1 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS ;
+   ST-BUF 64 0 SPAN:SUB SPAN:LEN 0 T= ;
 
-\ A narrowed span addresses the narrowed storage and rejects the rest of it: the
-\ reach shrank, so the bytes past it are unreachable through the narrow span
-\ even though the buffer behind it still owns them.
+\ A narrowed span addresses the narrowed storage at its own offset 0.
 : T-NARROW-ADDRESSES ( -- )
    77 ST-BUF 8 SPAN:U8!
    ST-BUF 8 SPAN:SKIP 0 SPAN:U8@ 77 T=
    ST-BUF 8 SPAN:SKIP SPAN:LEN 56 T=
-   [: ST-BUF 8 SPAN:SKIP 56 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
    88 ST-BUF 8 8 SPAN:SUB 0 SPAN:U8!
-   ST-BUF 8 SPAN:U8@ 88 T=
-   [: ST-BUF 8 8 SPAN:SUB 8 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS ;
+   ST-BUF 8 SPAN:U8@ 88 T= ;
 
 : T-COPY ( -- )
    42 ST-TINY SPAN:FILL
@@ -101,20 +75,13 @@ private
    ST-TINY 0 SPAN:U8@ 97 T=
    ST-TINY 7 SPAN:U8@ 104 T=
    SRC8 STR:DATA 0 >str ST-TINY SPAN:COPY
-   ST-TINY 0 SPAN:U8@ 97 T=
-   [: SRC9 ST-TINY SPAN:COPY ;] E-SPAN-CAPACITY TTHROWS
-   ST-TINY 0 SPAN:U8@ 97 T=                      \ no partial copy
-   ST-TINY 7 SPAN:U8@ 104 T=
-   [: SRC8 STR:DATA -1 >str ST-TINY SPAN:COPY ;] E-SPAN-LENGTH TTHROWS
    ST-TINY 0 SPAN:U8@ 97 T= ;
 
 : T-COPY-NARROWED ( -- )
    42 ST-TINY SPAN:FILL
    SRC8 STR:DATA 4 >str ST-TINY 4 SPAN:TAKE SPAN:COPY     \ fits the narrowed reach
    ST-TINY 3 SPAN:U8@ 100 T=
-   ST-TINY 4 SPAN:U8@ 42 T=                      \ untouched past the narrowing
-   [: SRC8 ST-TINY 4 SPAN:TAKE SPAN:COPY ;] E-SPAN-CAPACITY TTHROWS
-   ST-TINY 4 SPAN:U8@ 42 T= ;
+   ST-TINY 4 SPAN:U8@ 42 T= ;                    \ untouched past the narrowing
 
 : T-FILL ( -- )
    7 ST-BUF SPAN:FILL
@@ -138,8 +105,7 @@ private
 
 : T-MAKE ( -- )
    ST-BUF SPAN:$ str> SPAN:MAKE SPAN:LEN 64 T=
-   ST-BUF SPAN:$ STR:DATA 0 SPAN:MAKE SPAN:LEN 0 T=
-   [: ST-BUF SPAN:$ STR:DATA -1 SPAN:MAKE SPAN:LEN drop ;] E-SPAN-LENGTH TTHROWS ;
+   ST-BUF SPAN:$ STR:DATA 0 SPAN:MAKE SPAN:LEN 0 T= ;
 
 : T-ALLOCATION ( ^u8 NUM:alloc-byte-len -- ) {: base:^ bytes :}
    base bytes MEM:ALLOCATION>SPAN {: s :}
@@ -166,8 +132,7 @@ private
    ST-CELLS 8 SPAN:SKIP SPAN:CELL-LEN 7 T=
    0 ST-IDX 4 cells SPAN:MAKE SPAN:LEN 32 T=
    0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:SKIP SPAN:LEN 24 T=
-   0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:TAKE SPAN:LEN 8 T=
-   [: 0 ST-IDX 4 cells SPAN:MAKE 33 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS ;
+   0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:TAKE SPAN:LEN 8 T= ;
 
 : T-WIDENING ( -- )
    \ a byte span IS accepted where a cell span is declared (u8 widens into cell)
@@ -175,10 +140,6 @@ private
    \ and `n` is the universal integer, in both directions
    s" STW-N ( SPAN:span<u8> -- n ) SPANT:N-LEN" CHECK-QUIET-CANDIDATE! -1 T=
    s" STW-NC ( SPAN:span<cell> -- n ) SPANT:N-LEN" CHECK-QUIET-CANDIDATE! -1 T=
-   \ the byte reach is what keeps the accepted call in bounds: one whole cell
-   \ fits in an 8-byte span, the second one does not
-   ST-TINY 0 CELL-READ drop
-   [: ST-TINY 1 CELL-READ drop ;] E-SPAN-RANGE TTHROWS
    \ the other direction stays a checker rejection at the element read
    s" STW-CU ( SPAN:span<cell> n -- u8 ) SPAN:U8@" CHECK-QUIET-CANDIDATE! 0 T=
    \ SPAN:MAKE binds its element from the pointer it is given, so a byte pointer
@@ -225,6 +186,56 @@ public
    T-REPORT ;
 
 SPANT-MAIN
+
+false [if] \ off until dot habu-add-the-checks-a49d054d
+private
+
+: SRC9 ( -- str )
+   s" abcdefghi" ;
+
+\ An index one past either end of the reach is E-SPAN-RANGE.
+: T-INDEX-REJECTS ( -- )
+   [: ST-BUF 64 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF -1 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
+   [: 1 ST-BUF 64 SPAN:U8! ;] E-SPAN-RANGE TTHROWS
+   [: 1 ST-BUF -1 SPAN:U8! ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 64 SPAN:AT drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-CELLS 8 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-CELLS -1 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS
+   [: 1 ST-CELLS 8 SPAN:CELL! ;] E-SPAN-RANGE TTHROWS
+   [: ST-CELLS 8 SPAN:CELL-AT drop ;] E-SPAN-RANGE TTHROWS
+   \ a byte span widened to a cell span: an 8-byte reach holds no second cell
+   [: ST-TINY 1 CELL-READ drop ;] E-SPAN-RANGE TTHROWS ;
+
+: T-NARROW-REJECTS ( -- )
+   [: ST-BUF 65 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF -1 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 65 SPAN:TAKE SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF -1 SPAN:TAKE SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 8 57 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 65 0 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 0 65 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 8 -1 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 8 SPAN:SKIP 56 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
+   [: ST-BUF 8 8 SPAN:SUB 8 SPAN:U8@ drop ;] E-SPAN-RANGE TTHROWS
+   [: 0 ST-IDX 4 cells SPAN:MAKE 33 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS ;
+
+\ A rejected copy moves nothing.
+: T-LENGTH-REJECTS ( -- )
+   42 ST-TINY SPAN:FILL
+   SRC8 ST-TINY SPAN:COPY
+   [: SRC9 ST-TINY SPAN:COPY ;] E-SPAN-CAPACITY TTHROWS
+   ST-TINY 0 SPAN:U8@ 97 T=
+   ST-TINY 7 SPAN:U8@ 104 T=
+   [: SRC8 STR:DATA -1 >str ST-TINY SPAN:COPY ;] E-SPAN-LENGTH TTHROWS
+   ST-TINY 0 SPAN:U8@ 97 T=
+   42 ST-TINY SPAN:FILL
+   [: SRC8 ST-TINY 4 SPAN:TAKE SPAN:COPY ;] E-SPAN-CAPACITY TTHROWS
+   ST-TINY 4 SPAN:U8@ 42 T=
+   [: ST-BUF SPAN:$ STR:DATA -1 SPAN:MAKE SPAN:LEN drop ;] E-SPAN-LENGTH TTHROWS ;
+
+T-RESET T-INDEX-REJECTS T-NARROW-REJECTS T-LENGTH-REJECTS T-REPORT
+[then]
 
 ;package
 

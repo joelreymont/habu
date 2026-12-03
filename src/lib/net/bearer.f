@@ -243,8 +243,8 @@ TASK:+USER FROM n
       some OF INT-OF ENDOF
    ;MATCH ;
 
-\ A string decoded into the room, its length; -1 for another kind. A string
-\ longer than the room throws E-SPAN-CAPACITY.
+\ The decoded string copied into the room, its length: each caller's room is at
+\ least the encoded text, which a decoded string never outgrows.
 : COPIED ( str SPAN:span<u8> -- n )
    {: s:str room :}
    s room SPAN:COPY s STR:LEN ;

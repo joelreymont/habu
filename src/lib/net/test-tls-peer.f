@@ -38,7 +38,7 @@ $2900 negate constant X509-FILE-IO      \ MBEDTLS_ERR_X509_FILE_IO_ERROR
 private
 
 8 constant BACKLOG
-$200 constant DIR-ROOM
+PATH-CAP constant DIR-ROOM                \ the longest path FS:MKTEMP-DIR answers
 DIR-ROOM BUFFER: DIR                    \ the scratch directory's path
 variable DIR-U
 $8000 constant OUT-ROOM

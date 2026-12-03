@@ -57,9 +57,8 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
 
 
 \ The work buffer is one span split in two: the stat block the foreign call
-\ writes and the NUL-padded path behind it. Both halves are narrowings, so the
-\ split cannot address past what SAMEFILE allocated. Device and inode are 0 0
-\ when the stat failed; the errno is on top.
+\ writes and the NUL-padded path behind it, WORK-BYTES as each caller allocates
+\ it. Device and inode are 0 0 when the stat failed; the errno is on top.
 : IDENTITY ( str SPAN:span<u8> -- n n n )
    {: text:str work :}
    text CHECK-PATH

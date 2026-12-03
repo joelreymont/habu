@@ -377,8 +377,8 @@ callback gets fresh ones, also through repeated calls and saved schemes, so a
 view cannot be carried out of the callback that scoped it. Every mutable view
 counts as one linear unit, inside records and sums too. No ordinary
 constructor, destructor or raw address accessor exists. An allocation identity
-alone never establishes a live scope; `SPAN` checks bounds and narrowing, not
-lifetime. forth.md "Owners and views" has the rules for writing owner code.
+alone never establishes a live scope; a `SPAN` carries its reach for the caller
+to keep within, and no lifetime. forth.md "Owners and views" has the rules for writing owner code.
 
 **Cleanup state lives outside the stack.** The owner scope keeps authoritative
 cleanup state outside cells `catch` may restore as stale. A callback that

@@ -2124,9 +2124,8 @@ variable V6-TARGET
    s" body-too-large" TRANSCRIBE ;
 
 
-\ One byte over the body limit is still the request reader's own rejection and
-\ not a span throw escaping the worker: 413, and the worker takes the next
-\ request on a new connection.
+\ One byte over the body limit is the request reader's own rejection: 413, and
+\ the worker takes the next request on a new connection.
 : OVER-BODY-CASE ( -- )
    s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n" RAW-ONE
    s" HTTP/1.1 413" BEGINS? TTRUE

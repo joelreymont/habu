@@ -1595,8 +1595,8 @@ Records that mix a pointer field with scalars use `STRUCTURE … DERIVE addr`
 (`: F ( ^a -- ^^u8 ) 0 ptr-field ;` over a `create`d cell, or
 `NULL-PTR swap ptr-field @ @`), and a scalar store through a view of a
 declared pointer cell (`V BYTE-VIEW CELL-VIEW !`). The reach is not closed
-either: `^a n + -- ^a` admits any offset, so a bounded reach needs a span
-(**Spans: a pointer that carries its reach**).
+either: `^a n + -- ^a` admits any offset; a span carries the reach for its
+caller to keep within (**Spans: a pointer that carries its reach**).
 
 #### An undeclared cell holds no execution token
 
@@ -3010,11 +3010,12 @@ sections above.
 
 A word reads bytes as `str` and writes them into a `^VEC:vector<u8>`, which
 grows; a row never says `^u8 n`. A `SPAN:span<u8>` is for storage a word is
-handed to index: `src/lib/span.f` checks each access against the reach it
-carries. Take one from a producer — `n SPAN-BUFFER: NAME`, `n SPAN-CELLS:
-NAME`, `MEM:ALLOC-SPAN` — or narrow one with `SPAN:SKIP` / `SPAN:TAKE` /
-`SPAN:SUB`, which can never widen it. `SPAN:MAKE` makes a reach from an
-address and a number and rejects a negative one; it belongs to library source,
+handed to index, within the reach it carries: the caller keeps every index,
+narrowing and copy inside that reach, and nothing tests it at run time. Take
+one from a producer — `n SPAN-BUFFER: NAME`, `n SPAN-CELLS: NAME`,
+`MEM:ALLOC-SPAN` — or narrow one with `SPAN:SKIP` / `SPAN:TAKE` / `SPAN:SUB`.
+`SPAN:MAKE` makes a reach from an address and a number the caller owes; it
+belongs to library source,
 and so does bare `BYTE-COPY`. The primitives `>span` and `span>` cross between
 a span and `^a n` unchecked, as `>str` and `str>` do for `str`; code that
 loads before `src/lib/span.f` uses them. `read`, `readlink`, `realpath` and

@@ -194,8 +194,8 @@ create MAIN-PATHS FS-PATH-ABI:BYTES SCRATCH-ALLOT
 \ the mapping before a descent needs a frame past it, and a tree is as deep as
 \ PATH-CAP lets its paths be (E-FS-CAPACITY at the join). Growth MOVES the
 \ frames, so no helper holds an address into them across a descent. A frame and
-\ its slots are narrowings of the whole frames span, so a depth reaches no
-\ further than its own record (E-SPAN-RANGE).
+\ its slots are narrowings of the whole frames span at constant offsets, and
+\ ENSURE-DEPTH keeps every depth's frame inside it.
 0 constant WALK-FRAMES-IDX
 1 constant WALK-CAP-CELL
 2 constant WALK-DEPTH-CELL
@@ -895,9 +895,9 @@ private
 : DIR-MORE? ( ^n -- bool ) {: ctx:^ :}
    ctx OFF@ ctx N@ < ;
 
-\ The block offset is a running sum of kernel-supplied record lengths, so the
-\ entry address is taken through the dir span: an offset past the block is
-\ E-SPAN-RANGE. The cursor is the answer, not a context cell: an address never
+\ The block offset is a running sum of kernel-supplied record lengths; DIR-MORE?
+\ keeps it below the bytes the kernel wrote, at most DIR-CAP, and CHECK-RECORD
+\ keeps each record inside them. The cursor is the answer, not a context cell: an address never
 \ lands in raw storage.
 : CUR-ENTRY ( ^n -- ^u8 ) {: ctx:^ :}
    ctx CUR-DIR ctx OFF@ SPAN:AT ;

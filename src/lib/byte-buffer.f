@@ -72,8 +72,8 @@ private
 \ both), so the extent SPAN:MAKE is told is the extent this module owns. Storing
 \ a minted span's two cells instead would put a base address in a raw cell
 \ (docs/forth.md "Raw storage never holds an address") and change HDR-BYTES, a
-\ footprint every caller allots. Every write goes through SPAN:U8! / SPAN:COPY
-\ against the owned reach.
+\ footprint every caller allots. Each writer ensures, reserves or resizes the
+\ capacity before its SPAN:U8! or SPAN:COPY, which keeps the write in the reach.
 : BUF-SPAN ( ^a -- SPAN:span<u8> ) {: buf:^ :}
    buf DATA@ buf CAP-RAW@ SPAN:MAKE ;
 

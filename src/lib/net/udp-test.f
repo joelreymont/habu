@@ -18,6 +18,8 @@ require src/lib/net/udp.f
 require src/core/exit-status.f
 
 package UDP-TEST
+private
+EXPORT UDP:SOCKADDR-BYTES
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 
@@ -209,7 +211,6 @@ HB-TARGET-LINUX? [if]
 [then]
 
 
-HB-TARGET-MACOS? [if]
 : BIND-ERRNO ( UDP:open-result -- n )
    MATCH UDP:open-result
       opened OF UDP:CLOSE drop 0 ENDOF
@@ -217,6 +218,7 @@ HB-TARGET-MACOS? [if]
    ;MATCH ;
 
 
+HB-TARGET-MACOS? [if]
 : T-ABSTRACT ( -- )
    s" macOS has no abstract names: binding @name answers ENOENT" T-LABEL
    NAME!
@@ -233,6 +235,21 @@ HB-TARGET-MACOS? [if]
    $61 LONG LONG-N SPAN:MAKE SPAN:FILL
    LONG LONG-N >str PATH!
    [: BIND-LONG ;] E-SPAN-CAPACITY TTHROWSQ ;
+
+
+\ Binds @ and n bytes after it, closing what opens.
+: BIND-NAME-OF ( n -- ) 1+ {: len:n :}
+   $61 LONG len SPAN:MAKE SPAN:FILL
+   [char] @ LONG c!
+   LONG len >str UDP:BIND BIND-ERRNO drop ;
+
+
+\ sun_path holds the NUL the @ becomes and SOCKADDR-BYTES - 3 name bytes.
+: T-NAME-BOUNDARY ( -- )
+   s" an @name that fills sun_path throws nothing" T-LABEL
+   [: SOCKADDR-BYTES 3 - BIND-NAME-OF ;] 0 TTHROWSQ
+   s" one byte more throws E-SPAN-CAPACITY" T-LABEL
+   [: SOCKADDR-BYTES 2 - BIND-NAME-OF ;] E-SPAN-CAPACITY TTHROWSQ ;
 
 
 : DIR! ( str -- ) {: s:str :}
@@ -255,6 +272,7 @@ HB-TARGET-MACOS? [if]
    T-TRUNCATED
    T-ABSTRACT
    T-LONG
+   T-NAME-BOUNDARY
    FS:CLEANUP-RUN
    T-REPORT
    s" udp-test: ok" type cr ;

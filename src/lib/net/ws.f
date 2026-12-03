@@ -377,8 +377,7 @@ LOCK TASK:FACILITY-INIT
    CALLS @ MESSAGE-MAX * TAIL-BYTES + ;
 
 
-\ Each narrows a mapping. A slot with no mapping holds a span with no reach, so
-\ every narrowing of it throws instead of addressing a null base.
+\ Each narrows a slot's mapping (REGION), made by FILL and given back by VACATE.
 
 \ The buffer of the row the message being reassembled fills.
 : MSG-BUF ( n -- SPAN:span<u8> ) {: idx:n :}

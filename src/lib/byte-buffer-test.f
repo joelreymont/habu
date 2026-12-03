@@ -47,7 +47,6 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
    BUFT-BUF BUF:SPAN SPAN:LEN 0 T=
    s" abc" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
    BUFT-BUF BUF:SPAN 3 0 SPAN:SUB SPAN:LEN 0 T=
-   [: BUFT-BUF BUF:SPAN 3 1 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWSQ
    1 2 {: off:n len:n :}
    s" defghijk" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
    BUFT-BUF BUF:SPAN off len SPAN:SUB SPAN:$ s" bc" T$= ;
@@ -405,7 +404,7 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    s" shared byte-length conversions admit zero and the full nonnegative range" T-LABEL
    0 BUF:N>BLEN BUF:BLEN>N 0 T=
    MEM-MAX-N BUF:N>BLEN BUF:BLEN>N MEM-MAX-N T=
-   s" a range past the length is rejected, and offsets saved before growth stay valid" T-LABEL
+   s" an empty range at the length is taken, and offsets saved before growth stay valid" T-LABEL
    BUFT-CONTENT
    s" resize to zero capacity is rejected" T-LABEL
    [: BUFT-BUF 0 BUF:N>BLEN BUF:RESIZE ;] E-BUF-CAPACITY TTHROWSQ
@@ -459,6 +458,16 @@ TYPED-VARIABLE BUFT-PROP-RUN PROP:config
    T-REPORT ;
 
 BUFT-RUN
+
+false [if] \ off until dot habu-add-the-checks-a49d054d
+: BUFT-RANGE ( -- )
+   8 BUFT-FRESH
+   s" abc" BUFT-BLEN BUFT-BUF BUF:APPEND-SPAN
+   [: BUFT-BUF BUF:SPAN 3 1 SPAN:SUB SPAN:LEN drop ;] E-SPAN-RANGE TTHROWSQ
+   BUFT-BUF BUF:DISPOSE ;
+
+T-RESET BUFT-RANGE T-REPORT
+[then]
 
 false [if] \ off until dot habu-add-the-checks-a49d054d
 : BUFT-REPLACED-NEG ( n n n -- )

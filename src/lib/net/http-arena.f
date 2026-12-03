@@ -6,8 +6,9 @@
 \ STORAGE CLASS. PROCESS-WIDE tables indexed by worker slot, rows of typed
 \ buffers and never bare globals; the running worker's slot is a TASK:+USER row.
 
-\ A narrowing past the region throws E-SPAN-RANGE instead of reaching the next
-\ slot. No socket here.
+\ A region is SPAN-BYTES long and each buffer a constant offset and capacity in
+\ it, so every fixed narrowing stays in its slot; an offset the parser records
+\ lies inside the input it read. No socket here.
 
 require src/lib/error.f
 require src/lib/prelude.f
@@ -134,8 +135,8 @@ TASK:+USER MY-SLOT n
    idx ;
 
 
-\ The whole region of one worker. An unopened slot answers a zero-reach span,
-\ so every narrowing below it throws rather than addressing a null base.
+\ The whole region of one worker. An unopened slot answers a zero-reach span
+\ over a null base, which the caller never narrows.
 : SLOT-SPAN ( n -- SPAN:span<u8> )
    BOUNDED SLOT-REGION @ ;
 
@@ -244,9 +245,6 @@ private
       then
    loop ;
 
-
-\ Each fixed one narrows the worker's region to its own offset and capacity, so
-\ the value a caller holds cannot reach the buffer next to it.
 
 : IN-BUF ( n -- SPAN:span<u8> )
    SLOT-SPAN IN-CAP SPAN:TAKE ;

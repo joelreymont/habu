@@ -74,7 +74,10 @@ SOCKADDR-BYTES TASK:+USERS ADDRESS-ROW u8
 \ A NUL, then the name after its @, and no NUL that the length counts: Linux
 \ reads an abstract name, macOS answers ENOENT.
 : ABSTRACT! ( str -- n ) {: name:str :}
-   name STR:DATA 1+ name STR:LEN 1- >str 1 PATH-SPAN SPAN:COPY
+   name STR:DATA 1+ name STR:LEN 1- >str {: tail:str :}
+   1 PATH-SPAN {: room :}
+   tail STR:LEN room SPAN:LEN > if E-SPAN-CAPACITY throw then
+   tail room SPAN:COPY
    0 SOCKADDR 2 + c! name STR:LEN 2 + ;
 
 
