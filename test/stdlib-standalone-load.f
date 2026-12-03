@@ -3,7 +3,8 @@
 \ require is masked by the gate's resident load order and surfaces only here.
 \ Each module loads as the walk of src/lib finds it, with no list or exclusion
 \ table; nested src/lib/<sub>/ and *-test.f files are out of scope, covered by
-\ their own suites.
+\ their own suites. A module whose own ?TARGET excludes this host ends in that
+\ E-TARGET rejection, status 70, naming the module's file.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -47,6 +48,10 @@ TYPED-VARIABLE JSON-SEEN bool
    s s" -test.f" SUFFIX? if FALSE exit then
    s SLASHES 2 = ;
 
+: ELSEWHERE? ( str str -- bool ) {: p:str err:str :}
+   err s" error[E-TARGET]" STR:STARTS-WITH? 0= if FALSE exit then
+   err p STR:COUNT-SUB 0 > ;
+
 : LOADS ( str -- )
    {: p:str :}
    PROC-ARGV-RESET
@@ -55,8 +60,10 @@ TYPED-VARIABLE JSON-SEEN bool
    ENGINE-CANDIDATE:PATH$  EMPTY 0 >str  OUT CAP >LEN
    ERR CAP >LEN  PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    {: outu:len erru:len oc :}
+   ERR erru LEN>N >str {: err:str :}
    p T-LABEL
-   p OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED= ;
+   p OUT outu LEN>N >str err oc  p err ELSEWHERE? if 70 else 0 then
+   T-ENDING-EXITED= ;
 
 : COLLECT ( str -- ) {: s:str :}     \ FS:WALK-FILES callback
    s FLAT-MODULE? 0= if exit then
