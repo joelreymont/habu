@@ -17,7 +17,8 @@
 \ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
 \ its text into room the vector makes at once, keeping a moved input's place,
 \ so an input may lie in the vector; RANDOM+ and RS256-KEYGEN write into such
-\ room too. Input spans are borrowed per call and nothing is kept between calls.
+\ room too. Input spans are borrowed per call. Between calls a task keeps only
+\ the bytes of the last public key whose check RS256-VERIFY? ran and passed.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/string.f
@@ -202,10 +203,17 @@ STRUCTURE signer DERIVE addr
    FIELD md-ctx n
    FIELD digest-ctx n
    FIELD sig-len n
+   \ Widths of the bytes in CHECKED-N-ROW and CHECKED-E-ROW.
+   FIELD checked-n n
+   FIELD checked-e n
 ;STRUCTURE
 TASK:+USER SIGNER signer
 \ A signature: RS-KEY-CHECK caps the key at RSA-MAX-BITS, so RS256-MAX-BYTES.
 RS256-MAX-BYTES TASK:+USERS SIG-ROW u8
+\ RS-JWK-CHECK caps n at RS256-MAX-BYTES and bars leading zero bytes, and
+\ RS-PUBLIC-IMPORT keeps e below n, so e is no wider than n.
+RS256-MAX-BYTES TASK:+USERS CHECKED-N-ROW u8
+RS256-MAX-BYTES TASK:+USERS CHECKED-E-ROW u8
 
 : SIG-BUF ( -- ^u8 )
    0 SIG-ROW ;
@@ -257,8 +265,9 @@ CAST: RS>BYTES ( n -- ^u8 )
    0 PARAM-BLD-FREE 0 BN-FREE ;
 
 : RS-CLEAR ( -- )
+   SIGNER SIGNER-CHECKED-N @ SIGNER SIGNER-CHECKED-E @ {: n-len:n e-len:n :}
    0 0 0 0 0 0 0 0 0 0 0 0
-   0 0 0 0 0 0 0 0 0 0 0 SIGNER-MAKE SIGNER ! ;
+   0 0 0 0 0 0 0 0 0 0 0 n-len e-len SIGNER-MAKE SIGNER ! ;
 
 : RS-OPEN ( -- )
    SIGNER SIGNER-ACTIVE @ 0 <> if E-OPERAND throw then
@@ -333,13 +342,17 @@ CAST: RS>BYTES ( n -- ^u8 )
    RS-KEY@ 0= if E-KEY throw then
    bits 7 + 8 / ;
 
-: RS-KEY-CHECK ( bool -- n )
-   {: pair:bool :}
+: RS-KEY-SHAPE ( -- n )
    RS-KEY@ RSA-NAME PKEY-IS-A OSSL-OK <> if E-KEY throw then
    RS-KEY@ PKEY-BITS {: bits:n :}
    bits RSA-MIN-BITS < bits RSA-MAX-BITS > or if E-KEY throw then
    bits 7 + 8 / {: k:n :}
    RS-KEY@ PKEY-SIZE k <> if E-KEY throw then
+   k ;
+
+: RS-KEY-CHECK ( bool -- n )
+   {: pair:bool :}
+   RS-KEY-SHAPE {: k:n :}
    0 RS-KEY@ DEFAULT-PROPS PKEY-CTX-FROM-KEY
    dup SIGNER SIGNER-CHECK-CTX ! 0= if E-KEY throw then
    SIGNER SIGNER-CHECK-CTX @ PKEY-PUBLIC-CHECK OSSL-OK <> if E-KEY throw then
@@ -571,10 +584,29 @@ CAST: RS>BYTES ( n -- ^u8 )
       dup 0= if drop false exit then
    again ;
 
+: RS-CHECKED? ( str str -- bool )
+   {: modulus:str exponent:str :}
+   modulus 0 CHECKED-N-ROW SIGNER SIGNER-CHECKED-N @ >str STR:=
+   exponent 0 CHECKED-E-ROW SIGNER SIGNER-CHECKED-E @ >str STR:= and ;
+
+: RS-CHECKED! ( str str -- )
+   {: modulus:str exponent:str :}
+   modulus STR:DATA 0 CHECKED-N-ROW modulus STR:LEN BYTE-COPY
+   modulus STR:LEN SIGNER SIGNER-CHECKED-N !
+   exponent STR:DATA 0 CHECKED-E-ROW exponent STR:LEN BYTE-COPY
+   exponent STR:LEN SIGNER SIGNER-CHECKED-E ! ;
+
 : RS-VERIFY-RUN ( str str str str -- bool )
    {: modulus:str exponent:str msg:str sig:str :}
    modulus exponent RS-PUBLIC-IMPORT {: k:n :}
-   false RS-KEY-CHECK k <> if E-KEY throw then
+   \ The public check's answer depends only on the key's bytes, so the last key
+   \ this task's check passed skips it.
+   modulus exponent RS-CHECKED? if
+      RS-KEY-SHAPE k <> if E-KEY throw then
+   else
+      false RS-KEY-CHECK k <> if E-KEY throw then
+      modulus exponent RS-CHECKED!
+   then
    sig STR:LEN k <> if false exit then
    false RS-DIGEST-INIT
    \ Clear import/init errors just before this operation; only its own queue

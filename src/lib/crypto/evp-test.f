@@ -283,6 +283,21 @@ variable JWS-N
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-SIG RSA-BYTES 1- >str
    CRYPTO:RS256-VERIFY? TFALSE ;
 
+\ 2^2048 - 1: odd, full width and above e, so only the public check rejects it,
+\ by its factor 3.
+create RSA-ONES RSA-BYTES allot
+
+: RSA-ONES-VERIFY ( -- )
+   RSA-ONES RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-SIG RSA-BYTES >str
+   CRYPTO:RS256-VERIFY? drop ;
+
+: RSA-CHECKED-KEY ( -- )
+   s" a key the public check rejects throws after a checked key, each time" T-LABEL
+   RFC-VERIFY TTRUE
+   RSA-BYTES 0 ?do $FF RSA-ONES i + c! loop
+   [: RSA-ONES-VERIFY ;] CRYPTO:E-KEY TTHROWSQ
+   [: RSA-ONES-VERIFY ;] CRYPTO:E-KEY TTHROWSQ ;
+
 
 \ Additional external controls: a separately generated RSA public key and a
 \ SHA-384 RSA-PSS signature of the RFC message. Neither is an RS256 signature.
@@ -1384,6 +1399,7 @@ create LOG-TEXT LOG-CAP allot
 : RUN ( -- )
    NULL-PTR [: GRANT ;] [: DENY ;] [: RELEASE ;] GROWTHLESS ALLOC:INIT
    RSA-VECTORS
+   RSA-CHECKED-KEY
    RSA-LARGE-VECTOR
    RSA-E3-VECTOR
    RSA-ODD-WIDTH
