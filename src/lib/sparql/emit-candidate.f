@@ -87,6 +87,10 @@ private
    {: plan node:n :}
    plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
 
+\ Constant c's keys among a key set's members, their SQL array literal.
+: KEYS-AMONG ( ^plan ^VEC:vector<member> n -- str )
+   {: plan ms:^ c:n :} ms plan c KEY-NAME drop KEYS$ ;
+
 \ Runs the quotation on each IRI and literal node of the query in node
 \ order, the order the constants first appear; the slots are in hash order.
 : EACH-TERM ( ^syntax [ n -- ] -- )

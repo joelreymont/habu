@@ -452,8 +452,7 @@ private
    {: plan k:^ c:n :}
    plan TREE c NODE-K N-IRI <> if false exit then
    plan k c KEY-FITS? 0= if false exit then
-   plan k BINDING-KEY @ KEY-MEMBERS@ plan c KEY-NAME drop KEYS$
-   s" {}" STR:= 0= ;
+   plan plan k BINDING-KEY @ KEY-MEMBERS@ c KEYS-AMONG s" {}" STR:= 0= ;
 
 \ Whether each member of the list is an IRI and one has a key in keyed
 \ native binding k's set.

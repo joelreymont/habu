@@ -139,14 +139,9 @@ private
 \ Appends the constant's keys in the key's set, `E'<keys>'::<type>`.
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
-   plan node KEY-NAME drop {: name:str :}
    where s" E'" +SQL
-   where plan k KEY-MEMBERS@ name KEYS$ +ESCAPED
+   where plan plan k KEY-MEMBERS@ node KEYS-AMONG +ESCAPED
    where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
-
-\ Constant c's keys among a key set's members, their SQL array literal.
-: KEYS-AMONG ( ^plan ^VEC:vector<member> n -- str )
-   {: plan ms:^ c:n :} ms plan c KEY-NAME drop KEYS$ ;
 
 \ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
 \ planner folds it to a constant; answers the column it matches.
