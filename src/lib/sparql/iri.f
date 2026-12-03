@@ -87,11 +87,18 @@ private
    {: state index:n :}
    state state index NODE-C@ state index NODE-D@ HEAD-BYTES ;
 
+\ IRI node n's whole text, the node left as it is: a compile reads a parse it
+\ shares with SYNTAX-FORK, so it must not write a node.
+: WHOLE-IRI$ ( ^syntax n -- str )
+   {: state index:n :}
+   state index NODE-C@ 0= if state index TEXT$ exit then
+   state state index HEAD$ state index TEXT$ JOIN$ ;
+
 \ IRI node n's whole text; a headed node is made whole, once.
 : IRI$ ( ^syntax n -- str )
    {: state index:n :}
    state index NODE-C@ 0= if state index TEXT$ exit then
-   state state index HEAD$ state index TEXT$ JOIN$ {: whole:str :}
+   state index WHOLE-IRI$ {: whole:str :}
    state index whole TEXT!
    state index 0 NODE-C! state index 0 NODE-D! whole ;
 

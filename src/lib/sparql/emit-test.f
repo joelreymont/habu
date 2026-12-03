@@ -2906,6 +2906,9 @@ HEAVY-SLICE-READ
    s" PREFIX :<u:> SELECT ?s WHERE { ?s (:p|^:q)+ :o }" store keys KEPT
    s" a compile leaves them past a node segment, with headed datatypes" T-LABEL
    s\" PREFIX x:<http://x/> PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(?a != xsd:integer) ?a <zen:text> \"5\"^^x:t . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
+   store keys KEPT
+   s" a compile leaves them past a node segment, with DATATYPE = a headed IRI" T-LABEL
+   s" PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(DATATYPE(?n) = xsd:dateTime) ?a <zen:text> ?n . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
    store keys KEPT ;
 
 \ Objects of t.f: urn:state's a column of the part state of str, which

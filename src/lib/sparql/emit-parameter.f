@@ -49,7 +49,7 @@ private
       {: language:n :}
       s" xml:lang" state language TEXT$ +TERM-MEMBER
    else drop state term NODE-A@ dup 0<> if
-      state swap IRI$ {: dtype:str :}
+      state swap WHOLE-IRI$ {: dtype:str :}
       dtype s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if
          s" datatype" dtype +TERM-MEMBER
       then
@@ -63,7 +63,7 @@ private
    then
    state term NODE-A@ {: datatype:n :}
    datatype 0= if s" http://www.w3.org/2001/XMLSchema#string" exit then
-   state datatype IRI$ ;
+   state datatype WHOLE-IRI$ ;
 
 \ The IRI or literal node's JSON text, valid until the plan's writer is
 \ next used.

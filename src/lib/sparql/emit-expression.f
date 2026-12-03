@@ -119,7 +119,7 @@ private
    plan state call 0 ARGUMENT@ SQL-EXPRESSION plan s" ," SQL+
    state SYNTAX-DECLARED-BASE @ {: base:n :}
    base 0= if plan s" NULL::text" SQL+
-   else plan state base IRI$ STRING+ then
+   else plan state base WHOLE-IRI$ STRING+ then
    plan s" )" SQL+ ;
 
 \ The aggregate call's SQL among the plan's aggregates.
@@ -344,7 +344,7 @@ private
    call 0= if false exit then
    plan call NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
-   plan TREE c IRI$ {: iri:str :}
+   plan TREE c WHOLE-IRI$ {: iri:str :}
    plan node s" !=" INFIX-IS? {: negated:bool :}
    plan b HOLDS@ MATCH holds
       any OF false ENDOF
