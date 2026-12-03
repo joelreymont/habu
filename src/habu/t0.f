@@ -791,14 +791,13 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
       r RELEASE
    loop ;
 
-\ The group's names come into scope only once their cells are bound.
-: CLOSE-GROUP ( -- )
+\ Bind n cells from the stack into the slots from L-N, which then holds them.
+: BIND-GROUP ( n -- ) {: n:n :}
    L-N @ {: base:n :}
-   G-CELLS @ {: cells:n :}
-   base cells + EMIT-SLOTS
-   base cells BIND-CELLS
-   base cells + L-N !
-   0 G-CELLS ! ;
+   base n + EMIT-SLOTS  base n BIND-CELLS  base n + L-N ! ;
+
+\ The group's names come into scope only once their cells are bound.
+: CLOSE-GROUP ( -- ) G-CELLS @ BIND-GROUP  0 G-CELLS ! ;
 
 \ The cells of bind sequence seq in the scan that holds text offset at.
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
@@ -2072,28 +2071,40 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ ---- copy words --------------------------------------------------------------
 \ COPY WORDS. A defined copy word's body is at most COPY-MAX steps: an integer,
 \ real or character literal, a `constant`'s value, a data word's address, an
-\ operation INLINE lowers with no call over one-cell operands, and the steps of
-\ a copy word it mentions. An element or movable child's fixed body publishes
-\ its steps, up to five. A mention lowers the steps in the caller's registers
-\ instead of a call (REPLAY); one whose last step is a comparison stays a call
-\ unless the caller's next row branches on it, since a flag costs more than a
-\ call. The publisher places the steps after the word's code (CODED$); their
-\ byte count is one byte, so COPY-MAX is at most 23.
+\ operation INLINE lowers with no call over one-cell operands, a `{: ... :}`
+\ group of one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), and the
+\ steps of a copy word it mentions. An offset, index, element or movable
+\ child's fixed body publishes its steps, up to five. A mention lowers the
+\ steps in the caller's registers instead of a call (REPLAY); one whose last
+\ step is a comparison stays a call unless the caller's next row branches on
+\ it, since a flag costs more than a call. The publisher places the steps after
+\ the word's code (CODED$); their byte count is one byte, so a word whose steps
+\ take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX bounds the code
+\ every mention copies.
+\
+\ The locals a copy word binds are numbered from 0 in bind order across its
+\ steps, a mentioned copy word's after the mentioning word's binds so far. A
+\ replay binds them into fresh frame slots of the caller above its locals in
+\ scope, and frees the slots at its end.
 \
 \ The recorder reads the definition's rows as the walk lowers them and is
-\ RECORDING or LOST. Its inputs: a literal (LIT+), a data address (ADDR-STEP+)
-\ or an operation (OP+) adds a step, a replayed mention (REPLAY) adds its
-\ steps, and any other row, a wide operand, an operation of UNSTEPPED? or a
-\ step past COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
+\ RECORDING or LOST. Its inputs: a literal (LIT+), a data address (ADDR-STEP+),
+\ an operation (OP+), a `{: ... :}` group's bind (BIND-STEP) or a local's read
+\ (LOCAL-STEP) adds a step, a replayed mention (REPLAY) adds its steps, a
+\ one-cell local's name (DECL-STEP) and a keyword's operand add none, and any
+\ other row, a wide operand or local, an operation of UNSTEPPED? or a step past
+\ COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
 \ RECORDING, a `does>` definer's and a `define-word` product's LOST.
 \ PUBLISH-IT reads the state once, at `;`.
-4 constant COPY-MAX
+32 constant COPY-MAX
 0 constant LOST
 1 constant RECORDING
 variable RECORDER
 variable STEPS-N                     \ the steps recorded
 DYNAMIC-BUFFER STEP-OP n
 DYNAMIC-BUFFER STEP-VAL n            \ a literal's or address's value
+variable STEP-LOCALS                 \ the locals the steps bind so far
+DYNAMIC-BUFFER LOCAL-NUM n           \ by the walk's bind sequence: the steps' number
 10 constant LEB-MOST                 \ the bytes of the longest signed LEB128
 DYNAMIC-BUFFER CODED u8              \ the steps as the publisher takes them
 variable GIVEN-N                     \ the steps of the word mentioned
@@ -2101,7 +2112,7 @@ DYNAMIC-BUFFER GIVEN-OP n
 DYNAMIC-BUFFER GIVEN-VAL n
 
 : RECORD-START ( -- )
-   0 STEPS-N !
+   0 STEPS-N !  0 STEP-LOCALS !
    NDEFINITION:M-DOES @ 0<>  data-base BODY-ITEMS:EFFECT-CELL + @ 0<>  or
    if LOST else RECORDING then RECORDER ! ;
 
@@ -2156,20 +2167,47 @@ DYNAMIC-BUFFER GIVEN-VAL n
    then
    code 0 STEP+ ;
 
+\ A K-LOCAL-DECL row of bind sequence seq at text offset at, after DECLARE: a
+\ one-cell local takes the number after the steps' binds so far and its
+\ group's names before it.
+: DECL-STEP ( n n -- ) {: seq:n at:n :}
+   RECORDER @ LOST = if exit then
+   seq at LOCAL-CELLS 1 <> if LOSE exit then
+   seq 1+ LOCAL-NUM-RESERVE
+   STEP-LOCALS @ G-CELLS @ + 1-  seq LOCAL-NUM ! ;
+
+\ A K-LOCAL-CLOSE row, before CLOSE-GROUP: its group's names, one cell each.
+: BIND-STEP ( -- )
+   G-CELLS @ {: n:n :}
+   NDICT:STEP-BIND n STEP+
+   n STEP-LOCALS +! ;
+
+\ A K-LOCAL-REF row of bind sequence seq.
+: LOCAL-STEP ( n -- ) {: seq:n :}
+   RECORDER @ LOST = if exit then
+   NDICT:STEP-LOCAL  seq LOCAL-NUM @  STEP+ ;
+
 : CODE-STEP ( n n -- n ) {: at:n k:n :}
    k STEP-OP @ {: op:n :}
    op at CODED c!
    op NDICT:STEP-ADDR = if  k STEP-VAL @  at 1+ CODED LE:U64!  at 9 + exit  then
-   op NDICT:STEP-LIT <> if at 1+ exit then
+   op NDICT:STEP-LEB? 0= if at 1+ exit then
    k STEP-VAL @  at 1+ CODED LEB-MOST SPAN:MAKE  WLEB:S64!  at 1+ + ;
+
+\ The recorded steps coded into CODED from offset 1: their byte count.
+: CODE-STEPS ( -- n )
+   STEPS-N @ LEB-MOST 1+ * 4 + CODED-RESERVE
+   1  STEPS-N @ 0 ?do i CODE-STEP loop  1- ;
+
+\ Whether the recorded steps' byte count fits the trailer's count byte.
+: STEPS-FIT? ( -- bool ) CODE-STEPS 255 <= ;
 
 \ The recorded steps' trailer.
 : CODED$ ( -- str )
-   STEPS-N @ LEB-MOST 1+ * 4 + CODED-RESERVE
-   1  STEPS-N @ 0 ?do i CODE-STEP loop {: end:n :}
-   end 1- 0 CODED c!
-   end 3 + -4 and {: size:n :}
-   size end ?do 0 i CODED c! loop
+   CODE-STEPS {: u:n :}
+   u 0 CODED c!
+   u 4 + -4 and {: size:n :}
+   size u 1+ ?do 0 i CODED c! loop
    0 CODED size >str ;
 
 \ The steps of copy word rec, into GIVEN-OP and GIVEN-VAL. Each step takes at
@@ -2192,6 +2230,10 @@ DYNAMIC-BUFFER GIVEN-VAL n
    GIVEN-N @ 0= if false exit then
    GIVEN-N @ 1- GIVEN-OP @ COMPARED 0<> ;
 
+variable REPLAY-BASE                 \ the frame slot of the replay's local 0
+: LOWER-LOCAL ( n -- ) {: i:n :}
+   ROOM  REPLAY-BASE @ i + KEY-CELL PUSH-REG ;
+
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
 : REPLAYED? ( n -- bool )
@@ -2206,12 +2248,23 @@ DYNAMIC-BUFFER GIVEN-VAL n
    k GIVEN-OP @ {: op:n :}
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
    op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
+   op NDICT:STEP-BIND = if k GIVEN-VAL @ BIND-GROUP exit then
+   op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
    TXT$ op INLINE drop ;
 
+\ A replayed step added to the recording, its locals numbered from off.
+: RE-STEP ( n n n -- ) {: op:n v:n off:n :}
+   op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
+   op NDICT:STEP-BIND = if v STEP-LOCALS +! then
+   op v STEP+ ;
+
 : REPLAY ( -- )
+   L-N @ REPLAY-BASE !
    GIVEN-N @ 0 ?do i LOWER-STEP loop
    -1 STEPS-LEFT !
-   GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ STEP+ loop ;
+   REPLAY-BASE @ L-N !
+   STEP-LOCALS @ {: off:n :}
+   GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
 
 \ A K-CONTROL row at a: code is the marker's place in the checker's list
 \ (src/core/checker.f CF-CODE, then RS-KEYWORD's `>r` `r>` `r@`). The `;]`
@@ -2271,13 +2324,19 @@ EXPORT CHECK:WF-N@
 \ adds that instance's number inline, as FIXED-BODY adds the declared one.
 : MEMBER-INLINE? ( n -- bool ) {: at:n :}
    at NDICT:MEMBER-OFFSET {: off:n :}
-   off 0 >= if off PUSH-CONST  [: + ;] OP-ADD true ALU2  true exit then
+   off 0 >= if
+      off LIT+  off PUSH-CONST  [: + ;] OP-ADD true ALU2  1 0 STEP+  true exit
+   then
    at NDICT:MEMBER-SPAN {: boff:n extent:n :}
    boff 0 >= if
-      boff PUSH-CONST  [: + ;] OP-ADD true ALU2  extent PUSH-CONST  true exit
+      boff LIT+  boff PUSH-CONST  [: + ;] OP-ADD true ALU2  1 0 STEP+
+      extent LIT+  extent PUSH-CONST  true exit
    then
    at NDICT:MEMBER-STRIDE {: stride:n :}
-   stride 0 >= if stride PUSH-CONST  MUL2  [: + ;] OP-ADD true ALU2  true exit then
+   stride 0 >= if
+      stride LIT+  stride PUSH-CONST  MUL2  3 0 STEP+
+      [: + ;] OP-ADD true ALU2  1 0 STEP+  true exit
+   then
    false ;
 
 \ A fixed word is its stamped value and a cast compiles nothing; r files a DATA
@@ -2293,7 +2352,7 @@ EXPORT CHECK:WF-N@
       to COMP-BODY:ADDRESS NDICT:BOUND-VALUE  dup ADDR-STEP+  PUSH-ADDR exit
    then
    ORD @ 1- {: at:n :}
-   at MEMBER-INLINE? if LOSE exit then
+   at MEMBER-INLINE? if exit then
    at NDICT:CALL-EXTRAS {: extras:n :}
    extras 0 ?do  at i NDICT:CALL-EXTRA PUSH-CONST  loop
    extras 0<> if LOSE then
@@ -2362,7 +2421,9 @@ EXPORT TFAM:TFAM-NAME$
 
 \ A K-CALL row is a postponed call, which no copy word holds.
 : STEP-ROW? ( n -- bool ) {: event:n :}
-   event K-NAME =  event K-INT = or  event K-REAL = or  event K-CHAR = or ;
+   event K-NAME =  event K-INT = or  event K-REAL = or  event K-CHAR = or
+   event K-LOCAL-DECL = or  event K-LOCAL-REF = or  event K-LOCAL-CLOSE = or
+   event K-OPERAND = or ;
 
 \ The row at the cursor, which the walk then passes, by the event the checker
 \ filed for it (THE EVENTS). A string or character literal's span is its
@@ -2384,9 +2445,9 @@ EXPORT TFAM:TFAM-NAME$
       K-REAL of a0 LIT+ a0 PUSH-CONST endof
       K-CHAR of a0 LIT+ k DO-CHAR endof
       K-CONTROL of tok STR:DATA a0 DO-CONTROL endof
-      K-LOCAL-DECL of a0 loc DECLARE endof
-      K-LOCAL-CLOSE of CLOSE-GROUP endof
-      K-LOCAL-REF of a0 DO-LOCAL endof
+      K-LOCAL-DECL of a0 loc DECLARE  a0 loc DECL-STEP endof
+      K-LOCAL-CLOSE of BIND-STEP CLOSE-GROUP endof
+      K-LOCAL-REF of a0 DO-LOCAL  a0 LOCAL-STEP endof
       K-OPERAND of endof
       K-UNREACHED of tok UNREACHED endof
       K-TICK of a0 DO-TICK endof
@@ -2673,7 +2734,7 @@ EXPORT CHECKER-TAPE:DISARM
 \ A target word has no steps: its host walk is an error emission.
 : TARGET-FLAG? ( -- bool ) ndict@ XREF-REC XREF-FLAGS DNAME-TARGET and 0<> ;
 
-: COPY-WORD? ( -- bool ) RECORDER @ RECORDING =  TARGET-FLAG? 0= and ;
+: COPY-WORD? ( -- bool ) RECORDER @ RECORDING =  TARGET-FLAG? 0= and  STEPS-FIT? and ;
 
 \ A `does>` publication ends the split's checker frame, which RETRACT and
 \ SETTLE-UNIT read.
@@ -2691,8 +2752,8 @@ EXPORT CHECKER-TAPE:DISARM
       address OF NPUB:PUBLISH-RAW ENDOF
       deferred OF FIXED-VAL @ NPUB:PUBLISH-PENDING-DEFER ENDOF
       cast OF NPUB:PUBLISH-RAW ENDOF
-      offset OF NPUB:PUBLISH-RAW ENDOF
-      index OF NPUB:PUBLISH-RAW ENDOF
+      offset OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
+      index OF CODED$ NPUB:PUBLISH-RAW-COPY ENDOF
       routine OF NPUB:PUBLISH-RAW ENDOF
       getter OF NPUB:PUBLISH-RAW ENDOF
       setter OF NPUB:PUBLISH-RAW ENDOF
@@ -2812,8 +2873,9 @@ EXPORT TFAM:PF-CELLS@
 
 \ A bytes child's value is its BUFFER field's id: it adds the field's offset to
 \ the record pointer on top and pushes the field's byte count, base below
-\ length as SPAN:MAKE lays a span. An element or movable body records the
-\ steps it lowers; 1, 3 and 5 are the operation codes of `+`, `*` and `@`.
+\ length as SPAN:MAKE lays a span. An offset, index, element or movable body
+\ records the steps it lowers; 1, 3 and 5 are the operation codes of `+`, `*`
+\ and `@`.
 : FIXED-BODY ( -- )
    FIXED-VAL @ {: val:n :}
    RESET-STATE
@@ -2830,11 +2892,12 @@ EXPORT TFAM:PF-CELLS@
       ENDOF
       cast OF EMIT-RETURN  EMIT-CLOSE ENDOF
       offset OF
-         val PUSH-CONST  [: + ;] OP-ADD true ALU2
+         val PUSH-CONST  NDICT:STEP-LIT val ADD-STEP  ELEMENT-ADD
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       index OF
-         val PUSH-CONST  MUL2  [: + ;] OP-ADD true ALU2
+         val PUSH-CONST  MUL2  NDICT:STEP-LIT val ADD-STEP  3 0 ADD-STEP
+         ELEMENT-ADD
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       routine OF

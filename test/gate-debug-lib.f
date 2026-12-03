@@ -262,13 +262,13 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" PASS: profiler sample totals are exact (sum == samples >= limit)" type cr ;
 
 \ GDBLATE compiles after prof-on, so only the report's replay of deferred
-\ samples names its words. Two `0 drop` make LEAF too long to copy into BUSY.
+\ samples names its words. An `exit` keeps LEAF from being copied into BUSY.
 : GDB-PROF-LATE-SRC ( -- )
    GDB-SRC-PROF
    s" 0 prof-on" GE-SRC-LINE
    s" package GDBLATE" GE-SRC-LINE
    s" public" GE-SRC-LINE
-   s" : LEAF ( n -- n ) 1+ 0 drop 0 drop ;" GE-SRC-LINE
+   s" : LEAF ( n -- n ) 1+ exit ;" GE-SRC-LINE
    s" : BUSY ( -- ) 80000000 begin 1- LEAF 1- dup dup * drop dup 0= until drop ;" GE-SRC-LINE
    s" : OUTER ( -- n ) BUSY 0 ;" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
@@ -659,13 +659,13 @@ variable GDB-SKEWED
    s" error[E-SEALED-PACKAGE]: `DEBUG` would change a sealed package" s" reopening package DEBUG names it sealed" GE-EXPECT-ERR-HAS
    s" PASS: the baked package DEBUG is sealed" type cr ;
 
-\ SUBJECT is padded past COPY-MAX steps with `0 drop`, as LEAF is, so its
-\ mentions call it and the trap at its entry fires.
+\ SUBJECT ends in `exit`, as LEAF does, so it is no copy word: its mentions
+\ call it and the trap at its entry fires.
 : GDB-BREAKPOINT-NATIVE ( -- )
    GE-HB-RESET GE-SRC-RESET
    s" require src/habu/debug.f" GE-SRC-LINE
    s" package GDBNBP" GE-SRC-LINE
-   s" : SUBJECT ( n -- n ) 3 + 0 drop 0 drop ; ' SUBJECT DEBUG:BP+ 4 SUBJECT . 5 SUBJECT . ;package" GE-SRC-LINE
+   s" : SUBJECT ( n -- n ) 3 + exit ; ' SUBJECT DEBUG:BP+ 4 SUBJECT . 5 SUBJECT . ;package" GE-SRC-LINE
    s" native breakpoint resumes" GE-HB-RUN-STDIN
    S\" 7\n8\n" s" native target resumes and runs again" GE-EXPECT-OUT
    s" habu-bp:" s" native breakpoint was hit" GE-EXPECT-ERR-HAS
