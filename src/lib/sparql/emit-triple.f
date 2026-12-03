@@ -149,15 +149,15 @@ private
    where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
 
 \ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
-\ planner folds it to a constant; answers where's length to the column's end.
-: +KEY-MATCH ( ^plan n ^key str ^rel -- n )
+\ planner folds it to a constant; answers the column it matches.
+: +KEY-MATCH ( ^plan n ^key str ^rel -- ^rel )
    {: plan node:n k:^ alias:str where:^ :}
-   where k alias +KEY-COL where SQL-LEN
+   plan NEW-SQL {: col:^ :} col k alias +KEY-COL where col +REL
    plan k KEY-MEMBERS@ plan node KEY-NAME drop KEYS$ ONE-ELEMENT?
    {: one:bool :}
    where one if s"  = (" else s"  = ANY(" then +SQL
    plan node k where +KEY-ARRAY
-   where one if s" )[1]" else s" )" then +SQL ;
+   where one if s" )[1]" else s" )" then +SQL col ;
 
 \ Whether a slot keyed by key in the shape holds constant c through the
 \ key: c has a key name and the shape holds it.
@@ -244,8 +244,8 @@ private
    where s" (" +SQL plan where f node +CALL-TERM where s" )" +SQL ;
 
 \ Appends to where that column slot holds the constant, by its key if any, or
-\ for !(...) none of its IRIs; answers where's length to the column's end.
-: +CONSTANT ( ^plan n slot str ^rel -- n )
+\ for !(...) none of its IRIs; answers the column it matches.
+: +CONSTANT ( ^plan n slot str ^rel -- ^rel )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node NEGATED? 0= if
       sl SLOT-KEY MATCH nullable
@@ -257,14 +257,14 @@ private
    then
    sl SLOT-KIND {: shape:n t:str :}
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
-   where sl alias +SLOT-SQL where SQL-LEN {: k:n :}
+   plan sl alias SLOT-SQL {: col:^ :} where col +REL
    plan TREE node NEGATED? 0= if
       where s"  = " +SQL plan where f node +CALL-TERM
-      plan node sl alias where f +COLUMN-DIGEST k exit
+      plan node sl alias where f +COLUMN-DIGEST col exit
    then
    where s"  IS NOT NULL" +SQL
-   plan TREE node NODE-A@ 0= if k exit then
-   where s"  AND " +SQL plan node sl alias where +NOT-IN k ;
+   plan TREE node NODE-A@ 0= if col exit then
+   where s"  AND " +SQL plan node sl alias where +NOT-IN col ;
 
 \ The constant a column slot holds, to where; a negated one tests the
 \ column at the end of where.
@@ -277,7 +277,7 @@ private
       plan where col plan col REL-HASH +NEED
       plan node sl alias v +NOT-IN plan where v +CONDITION exit
    then
-   plan node sl alias v +CONSTANT {: k:n :} plan where v k +HELD ;
+   plan node sl alias v +CONSTANT {: col:^ :} plan where v col +HELD ;
 
 \ Appends the pair match of the predicate IRI's keys under key k and the
 \ object constant at slot sl.

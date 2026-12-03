@@ -1474,6 +1474,10 @@ HEAVY-SLICE-READ
    HEAVY-SHAPE
    s" optional-tests" store q sql [: HEAVY-OPTIONAL-TESTS ;] HEAVY-SHAPE
    s" both-tests" store q sql [: HEAVY-BOTH-TESTS ;] HEAVY-SHAPE
+   \ Of 80 tests of 40 variables in one clause, each is written once.
+   80 s" both-tests repeated" store q sql [: HEAVY-BOTH-TESTS ;]
+   HEAVY-ACCEPTED
+   sql VEC:BYTES s" NOT sparql.equal(" STR:COUNT-SUB 40 T=
    s" both-filters 20" store q sql [: 20 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
    s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
    s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
@@ -1856,6 +1860,8 @@ HEAVY-SLICE-READ
    s" a lowered VALUES spends no read" T-LABEL
    al FIXED-WIDE store keys al PAIR-KEYED-SQL {: w:str :}
    w s" k.b AS" STR:COUNT-SUB 1 T=
+   s" a clause tests each column it needs once" T-LABEL
+   w s" IS NOT NULL" STR:COUNT-SUB 169 T=
    s" a site of several classes keeps only the supported ones" T-LABEL
    \ ?x twice kills ?p's urn:label and urn:b choices before pruning.
    s" SELECT * WHERE { ?x ?p ?x . ?p a ?c }" store keys al PAIR-KEYED-SQL

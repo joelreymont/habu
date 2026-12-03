@@ -408,44 +408,38 @@ STRUCTURE from-run DERIVE addr
 : COPY-REL ( ^texts ^rel -- ^rel )
    {: ts:^ a:^ :} ts NEW-REL {: c:^ :} c a +REL c ;
 
-\ The conditions of the clause, copied into the texts, but those whose
-\ digest is their text's address: such a one equals no other, and another
-\ build may reuse the address.
+\ The clause's conditions copied into the texts, less those whose digest
+\ comes from their address, which another build may reuse.
 : COPY-CONDITIONS ( ^texts ^clause -- ^VEC:vector<^condition> )
    {: ts:^ w:^ :}
    ts TEXTS-AL @ {: al:^ :} al 0 [type] ^condition VEC:NEW {: cs:^ :}
    w CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
       w i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
       e CONDITION-DIGEST @ {: h:n :}
-      h a PTR>N <> if
+      h a OWN-DIGEST <> if
          al [type] condition ALLOC:NEW {: d:^ :}
          ts a COPY-REL d CONDITION-SQL ! h d CONDITION-DIGEST ! d cs VEC:PUSH !
       then
    loop cs ;
 
-\ Whether the clause writes its need n: no strict condition of it reads n.
-: WRITES-NEED? ( ^plan ^clause ^col -- bool ) CLAUSE-READ? 0= ;
-
 \ How many conditions and written needs the clause has.
-: CLAUSE-WRITES ( ^plan ^clause -- n )
-   {: plan w:^ :}
-   w CLAUSE-CONDITIONS @ VEC:COUNT
-   w CLAUSE-NEEDS @ begin dup NULL-PTR <> while
-      {: n:^ :} plan w n WRITES-NEED? if 1+ then n COL-NEXT @
-   repeat drop ;
+: CLAUSE-WRITES ( ^clause -- n )
+   {: w:^ :}
+   w CLAUSE-CONDITIONS @ VEC:COUNT w CLAUSE-COLS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do cs i VEC:AT WRITES-NEED? if 1+ then loop ;
 
 \ The needs the clause writes, copied into the texts.
-: COPY-NEEDS ( ^plan ^texts ^clause -- ^VEC:vector<^col> )
-   {: plan ts:^ w:^ :}
+: COPY-NEEDS ( ^texts ^clause -- ^VEC:vector<^col> )
+   {: ts:^ w:^ :}
    ts TEXTS-AL @ {: al:^ :} al 0 [type] ^col VEC:NEW {: ns:^ :}
-   w CLAUSE-NEEDS @ begin dup NULL-PTR <> while
-      {: n:^ :}
-      plan w n WRITES-NEED? if
+   w CLAUSE-COLS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: n:^ :}
+      n WRITES-NEED? if
          ts n COL-SQL @ COPY-REL {: a:^ :}
-         al a n COL-LEN @ NEW-COL {: d:^ :}
-         n COL-DIGEST @ d COL-DIGEST ! d ns VEC:PUSH !
-      then n COL-NEXT @
-   repeat drop ns ;
+         al a n COL-DIGEST @ NEW-COL ns VEC:PUSH !
+      then
+   loop ns ;
 
 \ Opens p's run at branch b, b's FROM, conditions and written needs
 \ copied into a region of the run's own.
@@ -457,16 +451,16 @@ STRUCTURE from-run DERIVE addr
    b RELATION-WHERE @ {: w:^ :}
    ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
    ts w COPY-CONDITIONS p FUSING-COMMON !
-   plan ts w COPY-NEEDS p FUSING-NEEDS !
-   plan w CLAUSE-WRITES p FUSING-MOST ! ;
+   ts w COPY-NEEDS p FUSING-NEEDS !
+   w CLAUSE-WRITES p FUSING-MOST ! ;
 
 \ Keeps of the needs ns those the clause also writes.
 : NARROW-NEEDS ( ^plan ^VEC:vector<^col> ^clause -- )
    {: plan ns:^ w:^ :}
    0 ns VEC:COUNT 0 ?do
       ns i VEC:AT @ {: n:^ :}
-      plan w n COL-SQL @ n COL-DIGEST @ NEEDS?
-      plan w n WRITES-NEED? and
+      plan w n COL-SQL @ n COL-DIGEST @ FIND-COL {: f:^ :}
+      f NULL-PTR <> if f WRITES-NEED? else false then
       if n over ns swap VEC:AT ! 1+ then
    loop ns swap VEC:RESIZE ;
 
@@ -480,7 +474,7 @@ STRUCTURE from-run DERIVE addr
       plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? if e over cs swap VEC:AT ! 1+ then
    loop cs swap VEC:RESIZE
    plan p FUSING-NEEDS @ w NARROW-NEEDS
-   plan w CLAUSE-WRITES p FUSING-MOST @ max p FUSING-MOST !
+   w CLAUSE-WRITES p FUSING-MOST @ max p FUSING-MOST !
    1 p FUSING-COUNT +! ;
 
 \ p's common conditions and needs as a clause, copied out of its region.

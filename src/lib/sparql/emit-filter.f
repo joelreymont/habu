@@ -440,7 +440,7 @@ private
    {: plan e:n where:^ :}
    plan e NATIVE-VAR {: b:^ :}
    b NULL-PTR = if exit then
-   b BINDING-SQL @ {: x:^ :} plan where x x SQL-LEN +CLAUSE-READ ;
+   b BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ ;
 
 \ Reads the columns a lowered comparison drops a NULL of: each operand's,
 \ or IN's left one, as `1 IN (1, NULL)` holds; a DAY compares a call.
