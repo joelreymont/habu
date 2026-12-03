@@ -32,8 +32,10 @@
 \ A VALUES or a BIND of a constant term narrows a triple's sources as
 \ that constant written in the triple would, and so does a FILTER
 \ conjunct `=` of the variable and a constant `=` finds equal to no other
-\ term; a FILTER `||`, `!=`, or `=` of a literal of another datatype
-\ narrows nothing.
+\ term; on a column without `values` a FILTER `||`, `!=`, or `=` of a
+\ literal of another datatype narrows nothing. A FILTER conjunct over one
+\ variable and IRI or plain string constants kills each candidate on whose
+\ constant, or each text its part's `values` lists, it is false or an error.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
@@ -1698,8 +1700,9 @@ HEAVY-SLICE-READ
    STR:COUNT-SUB 1 T=
    d s" k.other_all AS u WHERE u.q = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
-   d s" k.fact AS u " STR:COUNT-SUB 1 T=  d s" k.word AS u " STR:COUNT-SUB 1 T=
    d s"  = ANY(" STR:COUNT-SUB 2 T=
+   s" the IN list kills each branch whose predicate it does not list" T-LABEL
+   d s" k.fact AS u " STR:COUNT-SUB 0 T=  d s" k.word AS u " STR:COUNT-SUB 0 T=
    s" a FILTER outside the OPTIONAL keeps from" T-LABEL
    s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: e:str :}
@@ -1915,6 +1918,23 @@ HEAVY-SLICE-READ
 \ to a, urn:q from a to a; no shape is within another.
 : LOST-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"a\": {\"in\": \"k.a\", \"out\": \"k.a_term\", \"holds\": \"uri\"}, \"b\": {\"in\": \"k.b\", \"out\": \"k.b_term\", \"holds\": \"uri\"}, \"c\": {\"in\": \"k.c\", \"out\": \"k.c_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"c\"}}, {\"from\": \"k.r1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.r2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.q1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}]}" ;
+
+\ Sources: rdf:type from an id to a kind name and from a fact to
+\ rdf:Statement, urn:fp from a fact, and a predicate column from an id;
+\ neither id nor fact is within the other.
+: FACT-KIND-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"fact\": {\"in\": \"k.fact_id\", \"out\": \"k.fact_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.fp\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fp\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A FILTER on a kind's text kills the rdf:Statement candidate, so the
+\ subject is no fact and no fact-keyed source is read.
+: TEST-FILTER-KIND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a STRSTARTS(STR(?kind)) FILTER drops the fact-keyed sources" T-LABEL
+   s\" SELECT ?kind ?p WHERE { ?s a ?kind ; ?p ?o . FILTER(STRSTARTS(STR(?kind), \"urn:\")) }"
+   FACT-KIND-STORE al PAIR-SQL {: got:str :}
+   got s" k.fact AS" STR:COUNT-SUB 0 T=  got s" k.fp AS" STR:COUNT-SUB 0 T=
+   got s" k.type AS" STR:COUNT-SUB 0 <> TTRUE
+   got s" k.direct AS" STR:COUNT-SUB 0 <> TTRUE ;
 
 \ A class a variable's site loses to another variable's pruning, after the
 \ variable was pruned, is pruned again at the variable's other sites.
@@ -2613,9 +2633,10 @@ HEAVY-SLICE-READ
    store keys KEPT ;
 
 \ Objects of t.f: urn:state's a column of the part state of str, which
-\ lists "known", "unknown" and `a"b`; urn:text's a column of str.
+\ lists "known", "unknown" and `a"b`; urn:text's a column of str;
+\ urn:link's a column of the part link of id, which lists urn:y.
 : VALUES-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"state\": {\"within\": \"str\", \"values\": [\"known\", \"unknown\", \"a\\\"b\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:state\"}}, \"o\": {\"col\": \"st\", \"shape\": \"state\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:text\"}}, \"o\": {\"col\": \"tx\", \"shape\": \"str\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"state\": {\"within\": \"str\", \"values\": [\"known\", \"unknown\", \"a\\\"b\"]}, \"link\": {\"within\": \"id\", \"values\": [\"urn:y\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:state\"}}, \"o\": {\"col\": \"st\", \"shape\": \"state\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:text\"}}, \"o\": {\"col\": \"tx\", \"shape\": \"str\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"ln\", \"shape\": \"link\"}}]}" ;
 
 \ VALUES-STORE with a source of t.g whose urn:fixed object is term t.
 : TERM-VALUES-STORE ( str ^ALLOC:allocator -- str ) {: t:str al:^ :}
@@ -2641,6 +2662,24 @@ HEAVY-SLICE-READ
    s" a store term the values do not list leaves the query empty" T-LABEL
    s\" {\"type\": \"literal\", \"value\": \"C-100\"}" al TERM-JOIN-SQL
    s" (SELECT WHERE false)" STR:COUNT-SUB 1 T= ;
+
+: TEST-TESTED-VALUES ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" a FILTER a listed text passes keeps the part's candidate" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:state> ?o FILTER(STRSTARTS(?o, \"un\")) }"
+   VALUES-STORE al PAIR-SQL s" t.f" STR:COUNT-SUB 1 T=
+   s" a FILTER no listed text passes kills it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:state> ?o FILTER(isIRI(?o)) }"
+   VALUES-STORE al PAIR-SQL s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
+   s" a FILTER a listed IRI passes keeps the part's candidate" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:link> ?o FILTER(isIRI(?o)) }"
+   VALUES-STORE al PAIR-SQL s" t.f" STR:COUNT-SUB 1 T=
+   s" a FILTER no listed IRI passes kills it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:link> ?o FILTER(?o != <urn:y>) }"
+   VALUES-STORE al PAIR-SQL s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
+   s" a FILTER is judged per shape of a candidate's column" T-LABEL
+   s" SELECT ?s ?p WHERE { ?s ?p ?o FILTER(isIRI(?o)) }"
+   VALUES-STORE al PAIR-SQL {: h:str :}
+   h s" urn:state" STR:COUNT-SUB 0 T=  h s" urn:link" STR:COUNT-SUB 1 T= ;
 
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -2671,13 +2710,18 @@ HEAVY-SLICE-READ
    e s" t.f" STR:COUNT-SUB 0 T=
    e s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
    e s" sparql.in" STR:COUNT-SUB 0 T=
-   s" a FILTER IN of only unlisted texts writes its clause as false alone"
-   T-LABEL
+   s" a FILTER IN of only unlisted texts kills the part's candidate" T-LABEL
    s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o IN (\"C-100\", \"zz\")) }"
    VALUES-STORE al PAIR-SQL {: f:str :}
-   f s" t.f AS t1 WHERE false)" STR:COUNT-SUB 1 T=
-   f s" sparql.in" STR:COUNT-SUB 0 T=
-   al TEST-TERM-VALUES ;
+   f s" t.f" STR:COUNT-SUB 0 T=
+   f s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
+   s" an undecided FILTER IN of unlisted texts writes false alone" T-LABEL
+   \ The language tag leaves the IN undecided while compiling.
+   s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o IN (\"C-100\", \"zz\"@en)) }"
+   VALUES-STORE al PAIR-SQL {: g:str :}
+   g s" t.f AS t1 WHERE false)" STR:COUNT-SUB 1 T=
+   g s" sparql.in" STR:COUNT-SUB 0 T=
+   al TEST-TESTED-VALUES al TEST-TERM-VALUES ;
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
@@ -2686,6 +2730,7 @@ HEAVY-SLICE-READ
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
+   [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH

@@ -1,18 +1,27 @@
-\ Narrowing a triple's candidates before shape inference: pins and fixed
-\ term sets.
+\ Narrowing a triple's candidates before shape inference: pins, fixed
+\ term sets and FILTER conjuncts decided on constants.
 \
 \ A variable fixed to a set of terms, by a joined VALUES column with no
 \ UNDEF, a BIND of a constant or, where neither fixes it, its first
 \ FILTER conjunct `=` of it and a constant `=` finds equal to no other
 \ term, narrows as those constants would:
 \ before shape inference a joined triple loses each candidate whose slot
-\ at that variable holds none of them. Before shape inference a joined
-\ triple loses each candidate whose `cols` entry has `only` {k, N} once
-\ an IRI i is pinned in column k of its row, N does not list i and
-\ another entry's `only` on k of the slot lists it: the triple's own
-\ constant at a slot keyed on k pins it, and so does that of another
-\ joined triple of its subject whose every candidate reads the row by the
-\ same unique subject slot. A nested group's items
+\ at that variable holds none of them. Each other conjunct of the group's
+\ FILTERs that reads one variable and is built only of `=`, `!=`, IN,
+\ NOT IN, sameTerm, isIRI, isURI, isLiteral, isBlank, STR, STRSTARTS,
+\ STRENDS, CONTAINS, `&&`, `||` and `!` over it and IRI or plain string
+\ constants is evaluated as runtime.sql evaluates it, comparing bytes, on
+\ each term a candidate's slot at the variable can hold: its `term`, or
+\ each text its part's `values` lists, as an IRI and as a plain string
+\ where the part holds them. The triple loses the candidate when the
+\ conjunct is false or an error on each; another term, a column without
+\ `values` or any other operand leaves it undecided.
+\ Before shape inference a joined triple loses each candidate whose `cols`
+\ entry has `only` {k, N} once an IRI i is pinned in column k of its row,
+\ N does not list i and another entry's `only` on k of the slot lists it:
+\ the triple's own constant at a slot keyed on k pins it, and so does that
+\ of another joined triple of its subject whose every candidate reads the
+\ row by the same unique subject slot. A nested group's items
 \ are narrowed with its parent's joined items before it, as one group,
 \ the parent's items keeping their choices; an EXISTS group, a subquery
 \ and a walk step are narrowed alone.
@@ -20,7 +29,10 @@
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
+require src/lib/string-option.f
+require src/lib/sparql/expression.f
 require src/lib/sparql/emit-plan.f
+require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-prune.f
@@ -295,16 +307,22 @@ STRUCTURE pinned DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ A VALUES item's column or, with no item and column -1, a BIND's or a
-\ FILTER equality's constant term, fixing a variable; next indexes the
-\ variable's next fix, else -1.
+\ A fix's kind: column `column` of VALUES item `item`, a BIND's or a
+\ FILTER equality's constant `term`, or a FILTER conjunct `term` DECIDE
+\ evaluates.
+0 constant BY-COLUMN
+1 constant BY-TERM
+2 constant BY-TEST
+
+\ A fix of a variable; next indexes the variable's next fix, else -1.
 STRUCTURE fix DERIVE addr
+   FIELD kind n
    FIELD item ^item
    FIELD column n
    FIELD term n
    FIELD next n
-   \ A VALUES fix's: per store slot, 0 until found, then 1 when a term of
-   \ its column fits the slot, else 2; NULL-PTR until first read.
+   \ NULL-PTR until first read; then a BY-COLUMN fix's CACHED? verdicts
+   \ per store slot, a BY-TEST fix's per shape.
    FIELD verdicts ^VEC:vector<u8>
 ;STRUCTURE
 
@@ -314,14 +332,15 @@ STRUCTURE fixes DERIVE addr
    FIELD list ^VEC:vector<fix>
 ;STRUCTURE
 
-\ Adds a fix of variable v as its first.
-: +FIX ( ^fixes n ^item n n -- )
-   {: fx:^ v:n f:^ k:n term:n :}
+\ Adds a fix of variable v, of the kind, as its first.
+: +FIX ( ^fixes n n ^item n n -- )
+   {: fx:^ v:n kind:n f:^ k:n term:n :}
    fx FIXES-LIST @ {: list:^ :}
    fx FIXES-HEADS @ v VEC:AT {: head:^ :}
    list VEC:PUSH {: x:^ :}
-   f x FIX-ITEM ! k x FIX-COLUMN ! term x FIX-TERM !
-   head @ x FIX-NEXT ! NULL-PTR x FIX-VERDICTS !
+   kind x FIX-KIND ! f x FIX-ITEM ! k x FIX-COLUMN !
+   term x FIX-TERM ! head @ x FIX-NEXT !
+   NULL-PTR x FIX-VERDICTS !
    list VEC:COUNT 1- head ! ;
 
 \ The variable node n is, -1 for another node or a name no pattern has.
@@ -341,7 +360,7 @@ STRUCTURE fixes DERIVE addr
       plan state list NODE-A@ FOUND-VAR {: v:n :}
       v 0 >= if
          state state node NODE-B@ k UNDEF-AT? 0= if
-            fx v f k 0 +FIX
+            fx v BY-COLUMN f k 0 +FIX
          then
       then
       k 1+ state list NODE-B@
@@ -356,20 +375,242 @@ STRUCTURE fixes DERIVE addr
    state value CONSTANT? 0= if exit then
    plan state node NODE-B@ FOUND-VAR {: v:n :}
    v 0< if exit then
-   fx v NULL-PTR -1 value +FIX ;
+   fx v BY-TERM NULL-PTR 0 value +FIX ;
 
-\ Adds the fix of `a = b` when a is a variable with no fix and b UNTYPED?:
-\ any one fix is a condition a's slot must meet, so one suffices.
-: +EQUAL-FIX ( ^plan ^fixes n n -- )
+\ Adds the fix of `a = b` when a is a variable with no fix and b
+\ UNTYPED?, and whether it did.
+: +EQUAL-FIX ( ^plan ^fixes n n -- bool )
    {: plan fx:^ a:n b:n :}
-   plan b UNTYPED? 0= if exit then
+   plan b UNTYPED? 0= if false exit then
    plan a FOUND-VAR {: v:n :}
-   v 0< if exit then
-   fx FIXES-HEADS @ v VEC:AT @ 0 >= if exit then
-   fx v NULL-PTR -1 b +FIX ;
+   v 0< if false exit then
+   fx FIXES-HEADS @ v VEC:AT @ 0 >= if false exit then
+   fx v BY-TERM NULL-PTR 0 b +FIX true ;
 
-\ Adds the fixes of FILTER test e: each conjunct, through `&&` alone,
-\ that is `=` of a variable and an UNTYPED? constant.
+\ Adds the fix of conjunct e when it is `=` +EQUAL-FIX takes either way
+\ round, and whether it did.
+: +EQUALITY ( ^plan ^fixes n -- bool )
+   {: plan fx:^ e:n :}
+   plan TREE {: state :}
+   state e s" =" INFIX? 0= if false exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan fx a b +EQUAL-FIX if true exit then
+   plan fx b a +EQUAL-FIX ;
+
+\ A value DECIDE finds: undecided, an error, false, true, or a term, an
+\ IRI or a plain string, whose text goes with it.
+0 constant V-UNSURE
+1 constant V-ERROR
+2 constant V-FALSE
+3 constant V-TRUE
+4 constant V-IRI
+5 constant V-STRING
+
+: TERM-CODE? ( n -- bool ) V-IRI >= ;
+
+\ A test's operand: a term, whose EBV is left to the SQL, is undecided.
+: AS-TEST ( n -- n ) dup TERM-CODE? if drop V-UNSURE then ;
+
+\ What a call of operand a that is no term gives: an error, else
+\ undecided.
+: ERROR-OR-UNSURE ( n -- n ) V-ERROR = if V-ERROR else V-UNSURE then ;
+
+: NOT-TEST ( n -- n )
+   AS-TEST dup V-TRUE = if drop V-FALSE exit then
+   dup V-FALSE = if drop V-TRUE then ;
+
+\ a && b as SQL's AND, an error being its NULL.
+: AND-TEST ( n n -- n )
+   AS-TEST swap AS-TEST {: a:n b:n :}
+   a V-FALSE = b V-FALSE = or if V-FALSE exit then
+   a V-UNSURE = b V-UNSURE = or if V-UNSURE exit then
+   a V-ERROR = b V-ERROR = or if V-ERROR exit then
+   V-TRUE ;
+
+: OR-TEST ( n n -- n ) NOT-TEST swap NOT-TEST AND-TEST NOT-TEST ;
+
+\ `=`, or sameTerm, of two values, as sparql.equal finds two terms equal
+\ only when they are of one kind and text.
+: EQUAL-TEST ( n str n str -- n )
+   {: a:n s:str b:n t:str :}
+   a V-ERROR = b V-ERROR = or if V-ERROR exit then
+   a TERM-CODE? b TERM-CODE? and 0= if V-UNSURE exit then
+   a b = s t STR:= and if V-TRUE else V-FALSE then ;
+
+\ STR of the value: a term's text as a plain string.
+: STR-VALUE ( n str -- n str )
+   {: a:n s:str :}
+   a TERM-CODE? if V-STRING s exit then
+   a ERROR-OR-UNSURE s" " ;
+
+\ isIRI, isLiteral or isBlank of a: whether a's code is want; isBlank
+\ wants V-UNSURE, which no term has.
+: KIND-TEST ( n n -- n )
+   {: a:n want:n :}
+   a TERM-CODE? 0= if a ERROR-OR-UNSURE exit then
+   a want = if V-TRUE else V-FALSE then ;
+
+: KIND-WANTED ( ^syntax n -- n )
+   {: state e:n :}
+   state e s" ISIRI ISURI" CALL-IN? if V-IRI exit then
+   state e s" ISLITERAL" CALL-IS? if V-STRING exit then
+   V-UNSURE ;
+
+: STRING-CALL? ( ^syntax n str str -- bool )
+   {: state e:n s:str t:str :}
+   state e s" STRSTARTS" CALL-IS? if s t STR:STARTS-WITH? exit then
+   state e s" STRENDS" CALL-IS? if s t STR:ENDS-WITH? exit then
+   s t STR:CONTAINS? ;
+
+\ STRSTARTS, STRENDS or CONTAINS e of a and b: an error where either is
+\ an error or an IRI, which sparql.string reads as NULL.
+: STRING-TEST ( ^syntax n n str n str -- n )
+   {: state e:n a:n s:str b:n t:str :}
+   a V-ERROR = b V-ERROR = or if V-ERROR exit then
+   a V-IRI = b V-IRI = or if V-ERROR exit then
+   a V-STRING = b V-STRING = and 0= if V-UNSURE exit then
+   state e s t STRING-CALL? if V-TRUE else V-FALSE then ;
+
+: CALL-VALUE ( ^syntax n n str n str -- n str )
+   {: state e:n a:n s:str b:n t:str :}
+   state e s" STR" CALL-IS? if a s STR-VALUE exit then
+   state e s" SAMETERM" CALL-IS? if a s b t EQUAL-TEST s" " exit then
+   state e s" STRSTARTS STRENDS CONTAINS" CALL-IN? if
+      state e a s b t STRING-TEST s" " exit
+   then
+   a state e KIND-WANTED KIND-TEST s" " ;
+
+\ The value of operator or call e of operand values a and b, b undecided
+\ where e takes one operand.
+: APPLY ( ^syntax n n str n str -- n str )
+   {: state e:n a:n s:str b:n t:str :}
+   state e NODE-K N-CALL = if state e a s b t CALL-VALUE exit then
+   state e s" !" CALL-IS? if a NOT-TEST s" " exit then
+   state e s" &&" CALL-IS? if a b AND-TEST s" " exit then
+   state e s" ||" CALL-IS? if a b OR-TEST s" " exit then
+   a s b t EQUAL-TEST
+   state e s" !=" CALL-IS? if NOT-TEST then s" " ;
+
+\ Whether the literal node is a plain string: no language tag and no
+\ datatype but xsd:string.
+: PLAIN? ( ^syntax n -- bool )
+   NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+
+\ Whether DECIDE evaluates the operator or call node from its operands.
+: DECIDED? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e NODE-K {: k:n :}
+   k N-UNARY = if state e s" !" CALL-IS? exit then
+   k N-BINARY = if
+      state e IN? state e s" && || = !=" CALL-IN? or exit
+   then
+   k N-CALL <> if false exit then
+   state e
+   s" STR ISIRI ISURI ISLITERAL ISBLANK SAMETERM STRSTARTS STRENDS CONTAINS"
+   CALL-IN? ;
+
+\ The node's first and second operand, 0 for none: a unary's, a
+\ binary's, or a call's first two arguments.
+: OPERANDS ( ^syntax n -- n n )
+   {: state e:n :}
+   state e NODE-K N-CALL <> if state e NODE-A@ state e NODE-B@ exit then
+   state e NODE-A@ {: list:n :}
+   state list NODE-A@
+   state list NODE-B@ dup 0<> if state swap NODE-A@ then ;
+
+\ The variable both of two expressions read: -1 where neither reads one,
+\ -2 where either is not decidable or they read two.
+: JOIN-VAR ( n n -- n )
+   {: a:n b:n :}
+   a -2 = b -2 = or if -2 exit then
+   a -1 = if b exit then
+   b -1 = if a exit then
+   a b = if a else -2 then ;
+
+\ The variable the expression reads where DECIDE evaluates each of its
+\ nodes and it reads at most one, -1 where it reads none, else -2.
+defer TEST-VAR ( ^plan n -- n )
+
+: IN-VAR ( ^plan n -- n )
+   {: plan e:n :}
+   plan TREE {: state :}
+   plan state e NODE-A@ TEST-VAR state e NODE-B@
+   begin dup 0<> while
+      >r plan state r@ NODE-A@ TEST-VAR JOIN-VAR r> state swap NODE-B@
+   repeat drop ;
+
+: EXPRESSION-VAR ( ^plan n -- n )
+   {: plan e:n :}
+   plan TREE {: state :}
+   state e NODE-K {: k:n :}
+   k N-VAR = if plan e FOUND-VAR dup 0< if drop -2 then exit then
+   k N-IRI = if -1 exit then
+   k N-LITERAL = if state e PLAIN? if -1 else -2 then exit then
+   state e DECIDED? 0= if -2 exit then
+   state e IN? if plan e IN-VAR exit then
+   state e OPERANDS {: x:n y:n :}
+   plan x RECURSE
+   y 0= if exit then
+   plan y RECURSE JOIN-VAR ;
+
+\ The IRI node's code and whole text, in a buffer of the work arena.
+: IRI-VALUE ( ^plan n -- n str )
+   {: plan e:n :}
+   plan WORK-AL 0 [type] u8 VEC:NEW {: buf:^ :}
+   V-IRI plan TREE e buf IRI-NAME ;
+
+\ The value of expression e, which TEST-VAR finds decidable, where its
+\ variable holds the term of code c and text t: as runtime.sql's, where
+\ an IN is the OR of its equalities, else undecided.
+defer DECIDE ( ^plan n n str -- n str )
+
+: IN-VALUE ( ^plan n n str -- n str )
+   {: plan e:n c:n t:str :}
+   plan TREE {: state :}
+   plan state e NODE-A@ c t DECIDE {: a:n s:str :}
+   V-FALSE state e NODE-B@ begin dup 0<> while
+      >r a s plan state r@ NODE-A@ c t DECIDE EQUAL-TEST OR-TEST
+      r> state swap NODE-B@
+   repeat drop
+   state e s" NOT IN" INFIX? if NOT-TEST then s" " ;
+
+: EXPRESSION-VALUE ( ^plan n n str -- n str )
+   {: plan e:n c:n t:str :}
+   plan TREE {: state :}
+   state e NODE-K {: k:n :}
+   k N-VAR = if c t exit then
+   k N-IRI = if plan e IRI-VALUE exit then
+   k N-LITERAL = if V-STRING state e TEXT$ exit then
+   state e IN? if plan e c t IN-VALUE exit then
+   state e OPERANDS {: x:n y:n :}
+   state e plan x c t RECURSE
+   y 0= if V-UNSURE s" " else plan y c t RECURSE then APPLY ;
+
+: INSTALL-NARROW ( -- )
+   [: EXPRESSION-VAR ;] is TEST-VAR
+   [: EXPRESSION-VALUE ;] is DECIDE ;
+
+INSTALL-NARROW
+
+\ Whether conjunct e is false or an error where its variable holds the
+\ term of code c and text t; what DECIDE allots is cut back.
+: DIES? ( ^plan n n str -- bool )
+   {: plan e:n c:n t:str :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan e c t DECIDE drop AS-TEST {: v:n :}
+   work mark ARENA:CUT
+   v V-FALSE = v V-ERROR = or ;
+
+\ Adds the fix of conjunct e when TEST-VAR finds its variable.
+: +TEST-FIX ( ^plan ^fixes n -- )
+   {: plan fx:^ e:n :}
+   plan e TEST-VAR {: v:n :}
+   v 0< if exit then
+   fx v BY-TEST NULL-PTR 0 e +FIX ;
+
+\ Adds the fixes of FILTER test e: per conjunct, through `&&` alone, the
+\ fix +EQUALITY adds, else the one +TEST-FIX does.
 : +FILTER-FIXES ( ^plan ^fixes n -- )
    {: plan fx:^ e:n :}
    plan TREE {: state :}
@@ -377,9 +618,8 @@ STRUCTURE fixes DERIVE addr
       plan fx state e NODE-A@ RECURSE
       plan fx state e NODE-B@ RECURSE exit
    then
-   state e s" =" INFIX? 0= if exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
-   plan fx a b +EQUAL-FIX plan fx b a +EQUAL-FIX ;
+   plan fx e +EQUALITY if exit then
+   plan fx e +TEST-FIX ;
 
 : +FIXES ( ^plan ^fixes ^item -- )
    {: plan fx:^ it:^ :}
@@ -420,31 +660,92 @@ STRUCTURE fixes DERIVE addr
 \ The store's slots, three per source.
 : SLOTS ( ^plan -- n ) PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 3 * ;
 
-\ The VALUES fix's verdicts, made zero at the first call in the work
-\ arena, with the fix.
-: VERDICTS ( ^plan ^fix -- ^VEC:vector<u8> )
-   {: plan x:^ :}
+: SHAPES ( ^plan -- n ) PLAN-STORE @ STORE-SHAPES @ VEC:COUNT ;
+
+\ Fix x's n verdicts, made zero at the first call in the work arena,
+\ with the fix.
+: VERDICTS ( ^plan ^fix n -- ^VEC:vector<u8> )
+   {: plan x:^ n:n :}
    x FIX-VERDICTS @ {: had:^ :}
    had NULL-PTR <> if had exit then
-   plan WORK-AL plan SLOTS [type] u8 VEC:NEW {: vs:^ :}
+   plan WORK-AL n [type] u8 VEC:NEW {: vs:^ :}
    vs x FIX-VERDICTS ! vs ;
+
+\ The verdict v holds: 0 until found, then 1 for true, else 2; q finds
+\ it at the first call.
+: CACHED? ( ^u8 [ -- bool ] -- bool )
+   {: v:^ q :}
+   v c@ 0<> if v c@ 1 = exit then
+   q execute {: yes:bool :}
+   yes if 1 else 2 then v c! yes ;
 
 \ Whether a term of fix x's column fits the slot, store slot at; found
 \ once per fix and slot.
 : COLUMN-HOLDS? ( ^plan ^fix n slot -- bool )
    {: plan x:^ at:n sl :}
-   x FIX-ITEM @ {: f:^ :}
-   plan x VERDICTS at VEC:AT {: v:^ :}
-   v c@ 0<> if v c@ 1 = exit then
-   plan f ITEM-DATA @ x FIX-COLUMN @ sl COLUMN-FITS? {: fits:bool :}
-   fits if 1 else 2 then v c! fits ;
+   plan x plan SLOTS VERDICTS at VEC:AT [:
+      plan x FIX-ITEM @ ITEM-DATA @ x FIX-COLUMN @ sl COLUMN-FITS?
+   ;] CACHED? ;
+
+\ Whether shape sh holds IRIs, and whether it holds plain strings.
+: HOLDS-KINDS ( ^shape -- bool bool )
+   SHAPE-HOLDS @ MATCH holds
+      any OF true true ENDOF
+      uris OF true false ENDOF
+      literals OF {: list:^ :}
+         false list s" http://www.w3.org/2001/XMLSchema#string" LISTED$?
+      ENDOF
+   ;MATCH ;
+
+\ Whether conjunct e is false or an error on text t as an IRI where iri
+\ holds and as a plain string where plain does.
+: TEXT-OUT? ( ^plan n bool bool str -- bool )
+   {: plan e:n iri:bool plain:bool t:str :}
+   iri if plan e V-IRI t DIES? 0= if false exit then then
+   plain 0= if true exit then
+   plan e V-STRING t DIES? ;
+
+\ Whether conjunct e is false or an error on each term shape k holds;
+\ false for a shape without `values`.
+: VALUES-OUT? ( ^plan n n -- bool )
+   {: plan e:n k:n :}
+   plan k SHAPE@ {: sh:^ :}
+   sh SHAPE-VALUES @ {: list:^ :}
+   list NULL-PTR = if false exit then
+   sh HOLDS-KINDS {: iri:bool plain:bool :}
+   list VEC:COUNT 0 ?do
+      plan e iri plain list i VEC:AT MEMBER-NAME @ TEXT-OUT?
+      0= if false unloop exit then
+   loop true ;
+
+\ Whether conjunct e is false or an error on the term of JSON text t;
+\ false for a literal that is no plain string.
+: TERM-OUT? ( ^plan n str -- bool )
+   {: plan e:n t:str :}
+   plan t TEXT-KNOWN {: kt:^ :}
+   kt IRI-OR-PLAIN? 0= if false exit then
+   kt KNOWN-TERM-URI @ if V-IRI else V-STRING then {: c:n :}
+   plan e c plan kt KNOWN-TEXT$ DIES? ;
+
+\ Whether BY-TEST fix x's conjunct is false or an error on each term the
+\ slot holds; found once per fix and shape for a column slot.
+: TESTED-OUT? ( ^plan ^fix slot -- bool )
+   {: plan x:^ sl :}
+   x FIX-TERM @ {: e:n :}
+   sl MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
+         plan x plan SHAPES VERDICTS shape VEC:AT
+         [: plan e shape VALUES-OUT? ;] CACHED?
+      ENDOF
+      term OF {: t:str :} plan e t TERM-OUT? ENDOF
+   ;MATCH ;
 
 \ Whether fix x leaves the slot, store slot at, holding none of its terms.
 : FIX-OUT? ( ^plan ^fix n slot -- bool )
    {: plan x:^ at:n sl :}
-   x FIX-ITEM @ NULL-PTR = if
-      plan x FIX-TERM @ sl TERM-FITS? 0= exit
-   then
+   x FIX-KIND @ {: kind:n :}
+   kind BY-TEST = if plan x sl TESTED-OUT? exit then
+   kind BY-TERM = if plan x FIX-TERM @ sl TERM-FITS? 0= exit then
    plan x at sl COLUMN-HOLDS? 0= ;
 
 \ Whether a fix of variable v leaves the slot, store slot at, holding none

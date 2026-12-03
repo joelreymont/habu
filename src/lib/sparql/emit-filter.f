@@ -511,7 +511,7 @@ private
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e NODE-K N-BINARY <> if exit then
-   state e s" IN" INFIX? state e s" NOT IN" INFIX? or if
+   state e IN? if
       plan e IN-CLASS {: c:n :}
       c 0= c DAY = or if exit then
       plan state e NODE-A@ where +OPERAND-READ exit

@@ -1296,6 +1296,135 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Mill'}},{'l':{'type':'literal','value':'Machine'}}]}}"
    EXPECT ;
 
+\ The store's two node sources, the rdfs:label one's object the constant
+\ "Lathe" in place of label.
+: LABEL-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')),'{sources,0,o}',jsonb_build_object('term',jsonb_build_object('type','literal','value','Lathe')))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ The query of the pattern with the filter, negated when neg.
+: FILTERED ( str str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: pat:str x:str neg:bool a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" SELECT * WHERE { " out VEC:APPEND  pat out VEC:APPEND
+   s"  FILTER(" out VEC:APPEND
+   neg if s" !(" out VEC:APPEND then
+   x out VEC:APPEND
+   neg if s" )" out VEC:APPEND then
+   s" ) }" out VEC:APPEND out ;
+
+\ On the node sources runtime.sql keeps the one row when keep, and on the
+\ term store the compiler keeps the candidate reading node when keep; the
+\ two answer alike.
+: DECIDED ( str ^texts bool ^ARENA:arena -- )
+   {: q:str store:^ keep:bool a:^ :}
+   q a NODE-STORE a ANSWER-ON {: csql:^ cdoc:^ :}
+   q store a ANSWER-ON {: tsql:^ tdoc:^ :}
+   tdoc $ cdoc $ a false SAME? dup TTRUE
+   0= if tdoc $ type cr cdoc $ type cr exit then
+   cdoc $ JSON:PARSE a ROWS VEC:COUNT 0<> keep xor 0= TTRUE
+   tsql $ s" sparql_test.node" STR:CONTAINS? keep xor 0= TTRUE ;
+
+: DECIDES-ON ( str str bool bool ^texts ^ARENA:arena -- )
+   {: pat:str x:str kx:bool kn:bool store:^ a:^ :}
+   pat x false a FILTERED $ store kx a DECIDED
+   pat x true a FILTERED $ store kn a DECIDED ;
+
+: IRI-IN ( str bool bool ^ARENA:arena -- )
+   {: x:str kx:bool kn:bool a:^ :}
+   s" t:5 a ?k" x kx kn a CONSTANT-STORE a DECIDES-ON ;
+
+: STRING-IN ( str bool bool ^ARENA:arena -- )
+   {: x:str kx:bool kn:bool a:^ :}
+   s" t:1 rdfs:label ?l" x kx kn a LABEL-STORE a DECIDES-ON ;
+
+\ The filter over ?k, which is t:11 on t:5, decides as runtime.sql does:
+\ the two flags say whether the filter and its negation keep the row
+\ (true is true false, false is false true, an error is false false).
+: IRI-DECIDED ( str bool bool -- ) [: IRI-IN ;] ARENA:WITH ;
+
+\ The filter over ?l, which is "Lathe" on t:1, decides as IRI-DECIDED.
+: STRING-DECIDED ( str bool bool -- ) [: STRING-IN ;] ARENA:WITH ;
+
+: DECIDED-EQUALS ( -- )
+   s" ?k = t:11" true false IRI-DECIDED
+   s" ?k = t:10" false true IRI-DECIDED
+   s" ?k = 'urn:test:11'" false true IRI-DECIDED
+   s" ?k != t:11" false true IRI-DECIDED
+   s" ?k != t:10" true false IRI-DECIDED
+   s" ?l = 'Lathe'" true false STRING-DECIDED
+   s" ?l = 'Mill'" false true STRING-DECIDED
+   s" ?l = t:1" false true STRING-DECIDED
+   s" ?l != 'Lathe'" false true STRING-DECIDED
+   s" ?l != 'Mill'" true false STRING-DECIDED ;
+
+: DECIDED-INS ( -- )
+   s" ?k IN (t:10, t:11)" true false IRI-DECIDED
+   s" ?k IN (t:10)" false true IRI-DECIDED
+   s" ?k NOT IN (t:10)" true false IRI-DECIDED
+   s" ?k NOT IN (t:11)" false true IRI-DECIDED
+   s" ?l IN ('Mill', 'Lathe')" true false STRING-DECIDED
+   s" ?l IN ('Mill')" false true STRING-DECIDED
+   s" ?l NOT IN ('Mill')" true false STRING-DECIDED
+   s" ?l NOT IN ('Lathe')" false true STRING-DECIDED ;
+
+: DECIDED-SAMETERMS ( -- )
+   s" sameTerm(?k, t:11)" true false IRI-DECIDED
+   s" sameTerm(?k, 'urn:test:11')" false true IRI-DECIDED
+   s" sameTerm(?l, 'Lathe')" true false STRING-DECIDED
+   s" sameTerm(?l, t:1)" false true STRING-DECIDED ;
+
+: DECIDED-KINDS ( -- )
+   s" isIRI(?k)" true false IRI-DECIDED
+   s" isURI(?k)" true false IRI-DECIDED
+   s" isLiteral(?k)" false true IRI-DECIDED
+   s" isBlank(?k)" false true IRI-DECIDED
+   s" isIRI(?l)" false true STRING-DECIDED
+   s" isLiteral(?l)" true false STRING-DECIDED
+   s" isBlank(?l)" false true STRING-DECIDED ;
+
+: DECIDED-STRS ( -- )
+   s" STR(?k) = 'urn:test:11'" true false IRI-DECIDED
+   s" STR(?k) = 'urn:test:1'" false true IRI-DECIDED
+   s" STR(?l) = 'Lathe'" true false STRING-DECIDED
+   s" STR(?l) = 'Mill'" false true STRING-DECIDED ;
+
+: DECIDED-STARTS ( -- )
+   s" STRSTARTS(STR(?k), 'urn:')" true false IRI-DECIDED
+   s" STRSTARTS(STR(?k), 'tender:')" false true IRI-DECIDED
+   s" STRSTARTS(?k, 'urn:')" false false IRI-DECIDED
+   s" STRSTARTS(?l, 'La')" true false STRING-DECIDED
+   s" STRSTARTS(?l, 'Mi')" false true STRING-DECIDED
+   s" STRSTARTS(?l, t:1)" false false STRING-DECIDED ;
+
+: DECIDED-ENDS ( -- )
+   s" STRENDS(STR(?k), ':11')" true false IRI-DECIDED
+   s" STRENDS(STR(?k), ':10')" false true IRI-DECIDED
+   s" STRENDS(?k, '11')" false false IRI-DECIDED
+   s" STRENDS(?l, 'he')" true false STRING-DECIDED
+   s" STRENDS(?l, 'x')" false true STRING-DECIDED
+   s" STRENDS(?l, t:1)" false false STRING-DECIDED ;
+
+: DECIDED-CONTAINS ( -- )
+   s" CONTAINS(STR(?k), 'test')" true false IRI-DECIDED
+   s" CONTAINS(STR(?k), 'x')" false true IRI-DECIDED
+   s" CONTAINS(?k, 'test')" false false IRI-DECIDED
+   s" CONTAINS(?l, 'ath')" true false STRING-DECIDED
+   s" CONTAINS(?l, '')" true false STRING-DECIDED
+   s" CONTAINS(?l, 'z')" false true STRING-DECIDED
+   s" CONTAINS(?l, t:1)" false false STRING-DECIDED ;
+
+\ `&&`, `||` and `!` are three-valued, an error as SQL's NULL.
+: DECIDED-LOGIC ( -- )
+   s" isIRI(?k) && STRSTARTS(?k, 'u')" false false IRI-DECIDED
+   s" isLiteral(?k) && STRSTARTS(?k, 'u')" false true IRI-DECIDED
+   s" isIRI(?k) || STRSTARTS(?k, 'u')" true false IRI-DECIDED
+   s" isLiteral(?k) || STRSTARTS(?k, 'u')" false false IRI-DECIDED
+   s" isLiteral(?k) || isBlank(?k)" false true IRI-DECIDED
+   s" ?l = 'Lathe' || ?l = 'Mill'" true false STRING-DECIDED
+   s" ?l = 'Mill' || STRSTARTS(?l, t:1)" false false STRING-DECIDED ;
+
 : FILTER-EQUALITIES ( -- )
    \ An equality conjunct becomes the native equality it implies.
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?s = t:1) }"
@@ -3836,7 +3965,9 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS UNSCOPED-READS
    ROWS-READS ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
+   NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
+   DECIDED-CONTAINS DECIDED-LOGIC GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS

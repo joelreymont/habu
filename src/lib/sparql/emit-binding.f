@@ -335,13 +335,16 @@ private
    uri 0= if plan TREE node TEXT$ exit then
    plan TREE node plan PLAN-KNOWN-TEXT @ IRI-NAME ;
 
+: IRI-OR-PLAIN? ( ^known-term -- bool )
+   {: term:^ :}
+   term KNOWN-TERM-URI @ if true exit then
+   term KNOWN-TERM-DATATYPE @
+   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+
 \ Whether a shape's values list the term.
 : VALUES-LIST? ( ^plan ^VEC:vector<member> ^known-term -- bool )
    {: plan list:^ term:^ :}
-   term KNOWN-TERM-URI @ 0= if
-      term KNOWN-TERM-DATATYPE @
-      s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if false exit then
-   then
+   term IRI-OR-PLAIN? 0= if false exit then
    list plan term KNOWN-TEXT$ SET-LISTS? ;
 
 \ Whether shape k holds the term.

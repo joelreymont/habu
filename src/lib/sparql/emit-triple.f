@@ -542,6 +542,10 @@ private
    state node NODE-K N-BINARY <> if false exit then
    state node TEXT$ op STR:= ;
 
+: IN? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e s" IN" INFIX? state e s" NOT IN" INFIX? or ;
+
 : CONSTANT? ( ^syntax n -- bool )
    NODE-K dup N-IRI = swap N-LITERAL = or ;
 
