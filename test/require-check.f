@@ -29,7 +29,8 @@
 \ of a library, or FUNCTION:, whether or not a `using` shadows it. It passes a
 \ `using` of a package only evaluated text makes, and leaves to the run an
 \ EXPORT after text that may open a package. It checks the rest after a definer
-\ it rejects. A text a word evaluates and a body a definer renders are
+\ it rejects; where it stops, a `(` or a bad string escape after rejects nothing.
+\ A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
 \ So are the types a definer's own text or its generates: row names. The file's
