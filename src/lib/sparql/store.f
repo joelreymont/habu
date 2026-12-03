@@ -40,23 +40,19 @@
 \ column name of `from`, emitted as written, holding native values of a shape
 \ in `shapes`, or `{"term": t}`, a constant uri or literal term. A datatype, in
 \ `holds` or a term, is an IRI: no byte of it is a space, a control byte or one
-\ of "\<>{}|^`. A source's optional `unscoped`, another SQL FROM item
-\ the statement aliases, has rows that include `from`'s: where a slot keyed on
-\ column k holds a constant c, its rows whose k is one of c's keys are the
-\ `from` rows that are; where it holds a variable that an IN list of such
-\ constants limits, its rows whose k is one of their keys are the `from` rows
-\ that are; where `from` has a row whose subject column holds v, its rows whose
-\ subject column holds v are `from`'s rows that do. Every source of one `from`
-\ gives the same `unscoped`, or none does. A source's optional `rows`,
-\ `{"from": F, "where": c}`, names another SQL FROM item F the statement
-\ aliases, holding every column the source's slots, keys, `only`s and `pair`s
-\ name, a `lookup`'s aside, and c, a boolean column of F: F's rows where c is
-\ true are `from`'s rows, those columns holding the same values. PostgreSQL can
-\ probe a union of such sources by index only where it plans each F as one
-\ table with no row test, and columns of shapes of one root have one SQL type
-\ in every F. A column slot's optional `"key": {"col": k, "set": name}` names a
-\ key set in `keys`: a row holds constant c in the slot exactly where column k
-\ of `from` is one of c's keys, and a constant the set does not list is in no
+\ of "\<>{}|^`. A source of one table gives, in place of `from`, `rows`,
+\ `{"from": F, "where": c, "scope": d}`, F a SQL FROM item the statement
+\ aliases and c and d, d optional, boolean columns of F: its `from` is F's
+\ rows where c and d are true. PostgreSQL can probe a union of such sources
+\ by index only where it plans each F as one table with no row test, and
+\ columns of shapes of one root have one SQL type in every F. Of F's rows
+\ where c is true, d is true in each whose column k, of a slot keyed on k,
+\ holds one of the key set's keys, and in each whose subject column holds a
+\ value that the subject column of a row of a source with `scope`, its c and
+\ d true, holds; a statement reads such rows without testing d. A column
+\ slot's optional `"key": {"col": k, "set": name}` names a key set in
+\ `keys`: a row holds constant c in the slot exactly where column k of
+\ `from` is one of c's keys, and a constant the set does not list is in no
 \ row of the slot. A key's optional `"lookup": {"from": F2, "on": c2}` names
 \ another SQL FROM item F2 the statement aliases, with at most one row per
 \ value of its column c2: the slot's `col` is then F2's, and in a row of `from`
@@ -68,16 +64,15 @@
 \ `rows` two rows of F, hold one value in the column, and its optional
 \ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A
 \ column slot's or a `cols` entry's optional `"present": c` names a boolean
-\ column of `from`, and of `rows`' F and `unscoped` where the source has them,
-\ true exactly in the rows where the slot's column holds a value, false
-\ elsewhere, never NULL: where the conditions on the slot's own row test the
-\ column `IS NOT NULL`, they test c instead, which a statistic on c can
-\ estimate. A column slot's optional `"carries": {"from": F2, "key": {"col":
-\ k, "set": name}}` names a key set in `keys` and F2, the `from` of a source
+\ column of `from`, true exactly in the rows where the slot's column holds a
+\ value, false elsewhere, never NULL: where the conditions on the slot's own
+\ row test the column `IS NOT NULL`, they test c instead, which a statistic
+\ on c can estimate. A column slot's optional `"carries": {"from": F2,
+\ "key": {"col": k, "set": name}}` names a key set in `keys` and F2, the `from` of a source
 \ of the slot's graph whose s is a `unique` column slot, p a term slot and o
 \ a keyed slot: in a row of `from` whose column holds x, each such source T
 \ holds (x, T's p, c) exactly where column k of `from` is one of c's keys in
-\ the set; `rows`' F holds column k too.
+\ the set.
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
@@ -249,9 +244,10 @@ ENUM slot
 \ store's sources.
 STRUCTURE origin DERIVE addr
    FIELD from str
-   FIELD unscoped str  \ empty for a source without one
+   FIELD unscoped str  \ F's rows where c is true, for a source with `scope`; else empty
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD where str  \ its `rows` c, empty for a source without `rows`
+   FIELD scope str  \ its `rows` d, else empty
    FIELD graph str  \ empty for the default graph
    FIELD notnull n  \ bit k where slot k, 0 s to 2 o, is a `notnull` `cols`
    FIELD first n
@@ -353,6 +349,7 @@ STRUCTURE source-read DERIVE addr
    FIELD unscoped str
    FIELD rows str
    FIELD where str
+   FIELD scope str
    FIELD graph str
    FIELD notnull n
 ;STRUCTURE
@@ -391,7 +388,6 @@ STRUCTURE reading DERIVE addr
    FIELD sets ^VEC:vector<key-set>
    FIELD ordered ^VEC:vector<str>
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
-   FIELD froms ^n  \ a MAP of each `from` to its first source's block
    FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
    FIELD blocks ^VEC:vector<record-block>  \ one for each source, in order
@@ -1746,6 +1742,7 @@ STRUCTURE reading DERIVE addr
    src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
+   src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
    src SOURCE-READ-GRAPH @ org ORIGIN-GRAPH !
    src SOURCE-READ-NOTNULL @ org ORIGIN-NOTNULL !
    list ;
@@ -1879,29 +1876,9 @@ STRUCTURE reading DERIVE addr
    rd READING-P @ 0 VEC:AT @ TERM-SLOT? if rd READING-TERMS else rd READING-COLUMNS then
    count swap +! ;
 
-\ Rejects the source, at its `}`, when the first source of its `from` gives
-\ another `unscoped`, and makes it its `from`'s first where none came before.
-: CHECK-UNSCOPED ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
-   rd READING-SOURCE @ {: src:^ :}
-   rd READING-BLOCKS @ {: blocks:^ :}
-   rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:GET MATCH option
-      none OF
-         rd READING-FROMS
-         rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
-         blocks VEC:COUNT
-         rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:SET exit
-      ENDOF
-      some OF ENDOF
-   ;MATCH {: first:n :}
-   blocks first VEC:AT RECORD-BLOCK-ORIGIN ORIGIN-UNSCOPED @
-   src SOURCE-READ-UNSCOPED @ STR:= if exit then
-   s" the `unscoped` of the other sources of its `from`"
-   s" give every source of this `from` the same `unscoped`, or none"
-   JSON:READ-REJECT ;
-
 : ROWS-REJECT ( JSON:reader -- )
-   s\" an object {\"from\": F, \"where\": c} of two strings that are not empty"
-   s" give `rows` a FROM item in `from` and its boolean column in `where`"
+   s\" an object {\"from\": F, \"where\": c, \"scope\": d} of strings that are not empty, `scope` optional"
+   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope`"
    JSON:READ-REJECT ;
 
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -1917,12 +1894,18 @@ STRUCTURE reading DERIVE addr
       rd s" a SQL column name" s" name the boolean column of `rows` in `where`"
       NAME$ src SOURCE-READ-WHERE ! exit
    then
-   s" `from` or `where`" s" remove the member: `rows` has no other"
-   JSON:READ-REJECT ;
+   name s" scope" STR:= if
+      rd READING-LEAF 2 MARK
+      rd s" a SQL column name"
+      s" name the scope column of `rows` in `scope`, or remove `scope`"
+      NAME$ src SOURCE-READ-SCOPE ! exit
+   then
+   s" `from`, `where` or `scope`"
+   s" remove the member: `rows` has no other" JSON:READ-REJECT ;
 
 : READ-ROWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
-      s\" an object {\"from\": F, \"where\": c}"
+      s\" an object {\"from\": F, \"where\": c, \"scope\": d}"
       s" write `rows` as a JSON object" JSON:READ-REJECT
    then
    0 rd READING-LEAF !
@@ -1932,33 +1915,32 @@ STRUCTURE reading DERIVE addr
 
 : SOURCE-INDEX ( str -- n ) {: name:str :}
    name s" from" STR:= if 0 exit then
-   name s" unscoped" STR:= if 1 exit then
-   name s" rows" STR:= if 2 exit then
-   name s" graph" STR:= if 3 exit then
-   name s" s" STR:= if 4 exit then
-   name s" p" STR:= if 5 exit then
-   name s" o" STR:= if 6 exit then
+   name s" rows" STR:= if 1 exit then
+   name s" graph" STR:= if 2 exit then
+   name s" s" STR:= if 3 exit then
+   name s" p" STR:= if 4 exit then
+   name s" o" STR:= if 5 exit then
    -1 ;
 
-\ The alternatives of slot member k: 4 s, 5 p, 6 o.
+\ The alternatives of slot member k: 3 s, 4 p, 5 o.
 : ALTS ( ^reading n -- ^VEC:vector<slot> ) {: rd:^ k:n :}
-   k 4 = if rd READING-S @ exit then
-   k 5 = if rd READING-P @ exit then
+   k 3 = if rd READING-S @ exit then
+   k 4 = if rd READING-P @ exit then
    rd READING-O @ ;
 
-\ Sets bit k-4 of the source's notnull where slot member k, just read, is
+\ Sets bit k-3 of the source's notnull where slot member k, just read, is
 \ a `cols` with `notnull`.
 : +NOTNULL ( ^reading n -- ) {: rd:^ k:n :}
    rd READING-SLOT @ {: r:^ :}
    r SLOT-READ-SEEN @ 3 BIT? r SLOT-READ-NOTNULL @ and 0= if exit then
    rd READING-SOURCE @ SOURCE-READ-NOTNULL {: m:^ :}
-   m @ k 4 - BIT or m ! ;
+   m @ k 3 - BIT or m ! ;
 
 : SOURCE-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    rd SCRATCH$ SOURCE-INDEX {: k:n :}
    k 0< if
-      s" `from`, `unscoped`, `rows`, `graph`, `s`, `p` or `o`"
+      s" `from`, `rows`, `graph`, `s`, `p` or `o`"
       s" remove the member: a source has no other" JSON:READ-REJECT
    then
    src SOURCE-READ-SEEN k MARK
@@ -1966,37 +1948,70 @@ STRUCTURE reading DERIVE addr
       rd s" a SQL FROM item" s" name the FROM item the source reads in `from`"
       NAME$ src SOURCE-READ-FROM ! exit
    then
-   k 1 = if
-      rd s" a SQL FROM item"
-      s" name the FROM item holding the rows of `from` in `unscoped`, or remove `unscoped`"
-      NAME$ src SOURCE-READ-UNSCOPED ! exit
-   then
-   k 2 = if rd READ-ROWS exit then
-   k 3 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
-   rd rd k ALTS k 4 - READ-SLOT rd k +NOTNULL ;
+   k 1 = if rd READ-ROWS exit then
+   k 2 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
+   rd rd k ALTS k 3 - READ-SLOT rd k +NOTNULL ;
 
 : SOURCE-START ( ^reading -- ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    0 src SOURCE-READ-SEEN !
    0 src SOURCE-READ-NOTNULL !
+   s" " src SOURCE-READ-FROM !
    s" " src SOURCE-READ-UNSCOPED !
    s" " src SOURCE-READ-ROWS !
    s" " src SOURCE-READ-WHERE !
+   s" " src SOURCE-READ-SCOPE !
    rd READING-S @ 0 VEC:RESIZE
    rd READING-P @ 0 VEC:RESIZE
    rd READING-O @ 0 VEC:RESIZE ;
+
+\ The FROM item of F's rows where c, and d unless empty, are true.
+: ROWS-ITEM$ ( ^reading str str str -- str )
+   {: rd:^ f:str c:str d:str :}
+   rd READING-WORK @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: b:^ :}
+   s" (SELECT * FROM " b VEC:APPEND  f b VEC:APPEND
+   s"  AS u WHERE u." b VEC:APPEND  c b VEC:APPEND
+   d STR:LEN 0<> if s"  AND u." b VEC:APPEND  d b VEC:APPEND then
+   s" )" b VEC:APPEND
+   b VEC:BYTES rd READING-ARENA @ SAVE$ ;
+
+\ Sets a `rows` source's `from` and, with a scope, its `unscoped`.
+: ROWS-FROM ( ^reading -- ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   src SOURCE-READ-ROWS @ {: f:str :}
+   src SOURCE-READ-WHERE @ {: c:str :}
+   src SOURCE-READ-SCOPE @ {: d:str :}
+   rd f c d ROWS-ITEM$ src SOURCE-READ-FROM !
+   d STR:LEN 0= if exit then
+   rd f c s" " ROWS-ITEM$ src SOURCE-READ-UNSCOPED ! ;
+
+\ At a source's `}`: rejects it unless seen holds exactly one of `from`
+\ and `rows`.
+: FROM-OR-ROWS ( JSON:reader ^reading n -- JSON:reader )
+   {: rd:^ seen:n :}
+   seen 0 BIT? seen 1 BIT? and if
+      s" `from` or `rows`, not both"
+      s" remove `from`: `rows` gives the source's FROM item"
+      JSON:READ-REJECT
+   then
+   seen 0 BIT? if exit then
+   seen 1 BIT? 0= if
+      s" a member `from` or `rows`"
+      s" give a source `from`, or `rows` for a source of one table"
+      JSON:READ-REJECT
+   then
+   rd ROWS-FROM ;
 
 : READ-SOURCE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    REQUIRE-OBJECT
    rd SOURCE-START
    begin JSON:READ-NEXT JSON:T-KEY = while rd SOURCE-MEMBER repeat
    rd READING-SOURCE @ SOURCE-READ-SEEN @ {: seen:n :}
-   seen 0 s" a member `from`" NEED
-   rd CHECK-UNSCOPED
-   seen 3 s" a member `graph`" NEED
-   seen 4 s" a member `s`" NEED
-   seen 5 s" a member `p`" NEED
-   seen 6 s" a member `o`" NEED
+   rd seen FROM-OR-ROWS
+   seen 2 s" a member `graph`" NEED
+   seen 3 s" a member `s`" NEED
+   seen 4 s" a member `p`" NEED
+   seen 5 s" a member `o`" NEED
    rd ADD-RECORDS ;
 
 \ The term slot's text, empty for a column.
@@ -2268,7 +2283,6 @@ STRUCTURE reading DERIVE addr
    0 rd READING-SEEN !  0 rd READING-TERMS !  0 rd READING-COLUMNS !
    0 rd READING-RECORDS !
    rd NEW-VECTORS-OF
-   rd READING-FROMS 8 work MAP-FOR
    rd READING-NAMED 8 work MAP-FOR
    work NEW-WRITER rd READING-WRITER !
    rd NEW-RECORDS-OF

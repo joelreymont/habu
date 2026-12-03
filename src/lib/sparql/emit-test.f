@@ -1,16 +1,16 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, the 400 also each with `rows` of its own, on ones of 2 and of
-\ 400 each with `rows` and a subject shape of its own, on one of 504
-\ sources of a table each sharing one `rows`, their subjects and objects
-\ nullable, for COUNT(STR(?o)), on ones of 400 sources whose objects are
-\ constants or `cols` of seven columns, with and without an `only` and a
-\ `pair` on each entry, and on ones whose keyed predicate's key set has
-\ 2,000 members or each name of the longest IN list of short names, the
-\ latter also beside two more sets that list the same, on
-\ DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose columns a constant meets
-\ through their digest, and on GRAPH-ROWS-STORE of 256 role graphs.
+\ a column, on ones of 2 and of 400 each with `rows` and a subject shape of
+\ its own, on one of 504 sources sharing one `rows` F and c, each with a d
+\ of its own, their subjects and objects nullable, for COUNT(STR(?o)), on
+\ ones of 400 sources whose objects are constants or `cols` of seven
+\ columns, with and without an `only` and a `pair` on each entry, and on
+\ ones whose keyed predicate's key set has 2,000 members or each name of
+\ the longest IN list of short names, the latter also beside two more sets
+\ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
+\ columns a constant meets through their digest, and on GRAPH-ROWS-STORE
+\ of 256 role graphs.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -25,10 +25,10 @@
 \   HABU_SPARQL_SIZES=I/N hb --load src/lib/sparql/emit-test.f </dev/null
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
-\ On a store whose keyed sources have `unscoped`, a triple whose variable
-\ its group's keyed IN list limits reads `unscoped` with that list's key
-\ match, once on the row of its subject it shares with other triples; where
-\ those sources give `rows`, each branch of their rows union reads F with it.
+\ On a store whose keyed sources have `scope`, a triple whose variable its
+\ group's keyed IN list limits reads F where c is true with that list's key
+\ match, once on the row of its subject it shares with other triples; each
+\ branch of a rows union of such sources reads its F with it.
 \ A VALUES or a BIND of a constant term narrows a triple's sources as
 \ that constant written in the triple would, and so does a FILTER
 \ conjunct `=` of the variable and a constant `=` finds equal to no other
@@ -397,12 +397,6 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c:" d VEC:APPEND
    k FMT:INT$ d VEC:APPEND  s\" \"}}" d VEC:APPEND ;
 
-\ HEAVY-COLUMN, then source k's `rows`, a FROM item of its own.
-: HEAVY-ROWS ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
-   d k HEAVY-COLUMN
-   s\" , \"rows\": {\"from\": \"t.rows_" d VEC:APPEND  k FMT:INT$ d VEC:APPEND
-   s\" \", \"where\": \"ok\"}" d VEC:APPEND ;
-
 \ n sources of one table after the members in head: urn:seed, then
 \ urn:p:1 up to urn:p:<n-1>, each object, and the members after it, made
 \ by object.
@@ -429,7 +423,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
    s" " HEAVY-SOURCES-AFTER ;
 
-\ n sources of one table, the i-th of predicate urn:p:<i>, `rows` t.rows_<i>
+\ n sources, the i-th of predicate urn:p:<i>, `rows` t.rows_<i> where ok
 \ and a unique subject column of its own shape s<i> over t.id_<i>, t.term_<i>.
 : HEAVY-OWN-ROWS ( ^VEC:vector<u8> n -- str )
    {: d:^ k:n :}
@@ -445,8 +439,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    k 0 ?do
       i FMT:INT$ {: n:str :}
       i 0<> if s" , " d VEC:APPEND then
-      s\" {\"from\": \"t.facts\", \"rows\": {\"from\": \"t.rows_"
-      d VEC:APPEND  n d VEC:APPEND
+      s\" {\"rows\": {\"from\": \"t.rows_" d VEC:APPEND  n d VEC:APPEND
       s\" \", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", "
       d VEC:APPEND  s\" \"shape\": \"s" d VEC:APPEND  n d VEC:APPEND
       s\" \", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", "
@@ -454,9 +447,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
-\ n sources, the i-th of table t.a<i> and predicate urn:p:<i>, each with
-\ `rows` t.r where c1, its subject and its object column object_value_<i>
-\ nullable.
+\ n sources, the i-th of predicate urn:p:<i> and `rows` t.r, c c1 and d
+\ d<i>, its subject and its object column object_value_<i> nullable.
 : HEAVY-SHARED-ROWS ( ^VEC:vector<u8> n -- str )
    {: d:^ k:n :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
@@ -466,9 +458,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    k 0 ?do
       i FMT:INT$ {: n:str :}
       i 0<> if s" , " d VEC:APPEND then
-      s\" {\"from\": \"t.a" d VEC:APPEND  n d VEC:APPEND
-      s\" \", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, "
-      d VEC:APPEND
+      s\" {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d"
+      d VEC:APPEND  n d VEC:APPEND  s\" \"}, " d VEC:APPEND
       s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, "
       d VEC:APPEND
       s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:"
@@ -1141,10 +1132,10 @@ HEAVY-SLICE-READ
    text s" knowledge.sparql_fact AS u" STR:COUNT-SUB 1 T=
    text s" sum(CASE WHEN " STR:COUNT-SUB 0 T<> ;
 
-\ Sources of t.a and t.b, of predicates urn:a and urn:b, both with `rows`
-\ F t.r, each its own c.
+\ Sources of predicates urn:a and urn:b, both with `rows` F t.r, each its
+\ own c.
 : SHARED-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
 \ A count over sources of two FROM items and one `rows` F scans F once, its
 \ WHERE the OR of each source's c.
@@ -1158,10 +1149,10 @@ HEAVY-SLICE-READ
    text s" t.r AS u WHERE (u.c1) OR (u.c2) HAVING" STR:COUNT-SUB 1 T=
    text s" t.r AS u" STR:COUNT-SUB 1 T= ;
 
-\ Sources of t.a, t.b and t.c, of predicates urn:a, urn:b and urn:c, each
-\ with `rows` F t.r and c c1; t.c's o may be NULL.
+\ Sources of predicates urn:a, urn:b and urn:c, each with `rows` F t.r and
+\ c c1, d d1 for urn:a and urn:b, d2 for urn:c; urn:c's o may be NULL.
 : ONE-WHERE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.c\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
 \ A count over sources whose conditions start alike tests that condition
 \ once in the WHERE and once in the sum per row, the rest of each under it.
@@ -1173,13 +1164,15 @@ HEAVY-SLICE-READ
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" u.c1" STR:COUNT-SUB 2 T=
-   text s" CASE WHEN u.c1 THEN 2 + " STR:COUNT-SUB 1 T=
+   text s" CASE WHEN u.c1 THEN CASE WHEN u.d1 THEN 2 ELSE 0 END + "
+   STR:COUNT-SUB 1 T=
    text s" FILTER" STR:COUNT-SUB 0 T=
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p <urn:k> } GROUP BY ?s"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: rest:str :}
-   rest s" CASE WHEN u.c1 THEN CASE WHEN u.o = t.id(" STR:COUNT-SUB 1 T=
-   rest s" WHERE (u.c1 AND (u.o = t.id(" STR:COUNT-SUB 1 T= ;
+   rest s" CASE WHEN u.c1 THEN CASE WHEN u.d1 AND u.o = t.id("
+   STR:COUNT-SUB 1 T=
+   rest s" WHERE (u.c1 AND (u.d1 AND u.o = t.id(" STR:COUNT-SUB 1 T= ;
 
 \ A count of a variable adds the sources that bind it always to a plain
 \ count; an expression, and the others, keep the operand's null test.
@@ -1190,19 +1183,20 @@ HEAVY-SLICE-READ
    s" SELECT (COUNT(?x) AS ?n) WHERE { { ?s ?p ?x } UNION { ?s ?q ?o } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" CASE WHEN u.c1 THEN 2 + " STR:COUNT-SUB 1 T=
+   text s" CASE WHEN u.c1 THEN CASE WHEN u.d1 THEN 2 ELSE 0 END + "
+   STR:COUNT-SUB 1 T=
    text s" (t.id(NULL::jsonb)) IS NOT NULL THEN 2 " STR:COUNT-SUB 1 T=
    s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" (sparql.str(t.term(u.o))) IS NOT NULL THEN 2 "
    STR:COUNT-SUB 1 T= ;
 
-\ Sources of t.a, of predicates urn:a and urn:b, both with `rows` F t.r.
+\ Sources of predicates urn:a and urn:b, both with `rows` F t.r where c1.
 : ONE-FROM-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.a\", \"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
-\ A count over sources of one FROM item and one `rows` F scans the FROM
-\ item once: no other FROM item gives F, so reading F saves no read.
+\ A count over sources of one `rows` FROM item scans it once: no other
+\ FROM item gives its F, so reading F saves no read.
 : TEST-ONE-FROM-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" one from rows scan" T-LABEL
@@ -1210,8 +1204,8 @@ HEAVY-SLICE-READ
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" t.a AS u" STR:COUNT-SUB 1 T=
-   text s" t.r" STR:COUNT-SUB 0 T= ;
+   text s" (SELECT * FROM t.r AS u WHERE u.c1) AS u" STR:COUNT-SUB 1 T=
+   text s" t.r AS u" STR:COUNT-SUB 1 T= ;
 
 \ Keys read from one column under shapes of two roots never share a scan.
 : TEST-ROOT-SCANS ( ^scoped ^VEC:vector<u8> -- )
@@ -1403,9 +1397,8 @@ HEAVY-SLICE-READ
    p d VEC:APPEND  s\" \"}}, " d VEC:APPEND  d s" o" NOTNULL-ID
    s" }" d VEC:APPEND ;
 
-\ Sources of graphs urn:g0 to urn:g<n-1>, the i-th of t.a<i> with `rows` F
-\ t.r and c c<i>, columns not null; where g4, two of t.facts in urn:g4
-\ follow.
+\ Sources of graphs urn:g0 to urn:g<n-1>, the i-th with `rows` F t.r and c
+\ c<i>, columns not null; where g4, two of t.facts in urn:g4 follow.
 : GRAPH-ROWS-STORE ( ^VEC:vector<u8> n bool -- str ) {: d:^ n:n g4:bool :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
    d VEC:APPEND
@@ -1414,8 +1407,7 @@ HEAVY-SLICE-READ
    n 0 ?do
       i FMT:INT$ {: k:str :}
       i 0<> if s" , " d VEC:APPEND then
-      s\" {\"from\": \"t.a" d VEC:APPEND  k d VEC:APPEND
-      s\" \", \"rows\": {\"from\": \"t.r\", \"where\": \"c" d VEC:APPEND
+      s\" {\"rows\": {\"from\": \"t.r\", \"where\": \"c" d VEC:APPEND
       k d VEC:APPEND
       s\" \"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g"
       d VEC:APPEND  k d VEC:APPEND  s\" \"}, " d VEC:APPEND
@@ -1478,9 +1470,6 @@ HEAVY-SLICE-READ
    s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
    s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
    HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 400 [: HEAVY-ROWS ;] HEAVY-SOURCES
-   s" {}" arena SCOPED-READ {: rows:^ :}
-   s" 400 rows" rows q sql buf HEAVY-MANY
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS
    s" {}" arena SCOPED-READ {: own:^ :}
    arena q sql TEST-ROW-FOLD
@@ -1702,28 +1691,21 @@ HEAVY-SLICE-READ
    one VEC:BYTES kf VEC:BYTES al PAIR-KEYED-SQL {: opt:str :}
    opt s"  LEFT JOIN " STR:COUNT-SUB 0 T<>  opt s"  AS rn" STR:COUNT-SUB 0 T= ;
 
-\ A store whose sources keyed on their predicate or object have `unscoped`.
+\ A store whose sources keyed on their predicate or object have `scope`.
 : IN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.word_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
 
 \ IN-STORE's keys text.
 : IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
 
-\ IN-STORE with `rows` {from k.r, where ok} on every source.
-: IN-ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
-   al 0 [type] u8 VEC:NEW {: out:^ :}
-   IN-STORE s\" \"graph\": null,"
-   s\" \"rows\": {\"from\": \"k.r\", \"where\": \"ok\"}, \"graph\": null,"
-   out PAIR-REPLACE out VEC:BYTES ;
-
 \ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
 : IN-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.f1\", \"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.f1\", \"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.f2\", \"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.f2\", \"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
 
-\ k.fact's source of IN-STORE and one of the same `from`, `unscoped` and
-\ subject slot for rdf:subject.
+\ k.fact's source of IN-STORE and one of the same `rows` and subject slot
+\ for rdf:subject.
 : IN-ROW-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
 
 \ IN-ROW-STORE's keys text.
 : IN-ROW-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}" ;
@@ -1731,14 +1713,14 @@ HEAVY-SLICE-READ
 \ Sources on which a row opened past an unlinked driver keeps its key
 \ match: k.fact keyed and for rdf:subject, two for urn:e, one for urn:t.
 : IN-LATE-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
 \ IN-LATE-STORE's and ROWS-STORE's keys text.
 : IN-LATE-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\"}}" ;
 
-\ Two sources keyed on their predicate, the first with `unscoped`.
+\ Two sources keyed on their predicate, the first with `scope`.
 : IN-BRANCH-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.d1\", \"unscoped\": \"k.d1_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.d1_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
 \ IN-BRANCH-STORE's keys text.
 : IN-BRANCH-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}" ;
@@ -1774,43 +1756,44 @@ HEAVY-SLICE-READ
    repeat drop s" " ;
 
 \ A triple whose variable a keyed IN list of its group limits carries that
-\ list's key match on its alias, over `unscoped`, or a rows union's `rows` F.
-: TEST-IN-UNSCOPED ( ^ARENA:arena -- ) {: arena:^ :}
+\ list's key match on its alias, over F where c is true where its source has
+\ `scope`, or over a rows union's F.
+: TEST-IN-SCOPE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
    s" t1.p = ANY(E'{1,2,3}'::bigint[])" {: t1:str :}
-   s" a VALUES list reads unscoped with one key match" T-LABEL
+   s" a VALUES list reads F where c is true with one key match" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    store keys al PAIR-KEYED-SQL {: a:str :}
-   a s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
+   a s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
    a t1 STR:COUNT-SUB 1 T=  a s"  = ANY(" STR:COUNT-SUB 1 T=
-   s" a FILTER IN list reads unscoped with one key match" T-LABEL
+   s" a FILTER IN list reads F where c is true with one key match" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: b:str :}
-   b s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
+   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
    b t1 STR:COUNT-SUB 1 T=  b s"  = ANY(" STR:COUNT-SUB 1 T=
    s" two triples of the listed variable each write the key match" T-LABEL
    s" SELECT ?f ?g WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    store keys al PAIR-KEYED-SQL {: c:str :}
-   c s" k.fact_all AS t1 CROSS JOIN k.fact_all AS t2 " STR:COUNT-SUB 1 T=
+   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 CROSS JOIN (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t2 "
+   STR:COUNT-SUB 1 T=
    c t1 STR:COUNT-SUB 1 T=
    c s" t2.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    c s"  = ANY(" STR:COUNT-SUB 2 T=
-   s" each keyed branch of a union writes the key match" T-LABEL
+   s" each keyed branch of a union of sources with scope tests c, d and the key match"
+   T-LABEL
    s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: d:str :}
-   d s" k.direct_all AS u WHERE u.p = ANY(E'{1,2,3}'::bigint[])"
-   STR:COUNT-SUB 1 T=
-   d s" k.other_all AS u WHERE u.q = ANY(E'{1,2,3}'::bigint[])"
-   STR:COUNT-SUB 1 T=
+   d s" (u.ok AND u.scope AND " STR:COUNT-SUB 2 T=
+   d s" k.direct_rows AS u" STR:COUNT-SUB 1 T=
+   d s" u.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   d s" u.q = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    d s"  = ANY(" STR:COUNT-SUB 2 T=
    s" the IN list kills each branch whose predicate it does not list" T-LABEL
-   d s" k.fact AS u " STR:COUNT-SUB 0 T=  d s" k.word AS u " STR:COUNT-SUB 0 T=
-   s" each keyed branch of a rows union writes the key match" T-LABEL
-   s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
-   al IN-ROWS-STORE keys al PAIR-KEYED-SQL {: r:str :}
-   r s" u.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
-   r s" u.q = ANY(" STR:COUNT-SUB 1 T=  r s"  = ANY(" STR:COUNT-SUB 2 T=
+   d s" k.fact_rows AS u " STR:COUNT-SUB 0 T=
+   d s" k.word_rows AS u " STR:COUNT-SUB 0 T=
    s" a joined triple of a rows union writes the key match" T-LABEL
    s" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?x . ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
    IN-JOIN-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: j:str :}
@@ -1819,25 +1802,32 @@ HEAVY-SLICE-READ
    s" a FILTER outside the OPTIONAL keeps from" T-LABEL
    s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: e:str :}
-   e s" k.fact AS t1 " STR:COUNT-SUB 1 T=  e s" _all" STR:COUNT-SUB 0 T=
+   e s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   STR:COUNT-SUB 1 T=
+   e s" WHERE u.ok)" STR:COUNT-SUB 0 T=
    s" an IN list under || keeps from" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>) || ?p = <urn:b>) }"
    store keys al PAIR-KEYED-SQL {: f:str :}
-   f s" k.fact AS t1 " STR:COUNT-SUB 1 T=  f s" _all" STR:COUNT-SUB 0 T=
-   s" a plain string reads unscoped" T-LABEL
+   f s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   STR:COUNT-SUB 1 T=
+   f s" WHERE u.ok)" STR:COUNT-SUB 0 T=
+   s" a plain string reads F where c is true" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
    store keys al PAIR-KEYED-SQL {: g:str :}
-   g s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
-   s" an IN list with a language-tagged string still reads unscoped"
+   g s" (SELECT * FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]"
+   STR:COUNT-SUB 1 T=
+   s" an IN list with a language-tagged string still reads F where c is true"
    T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
    store keys al PAIR-KEYED-SQL
-   s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" (SELECT * FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]"
+   STR:COUNT-SUB 1 T=
    s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: i:str :}
    s" u.p = ANY(E'{1,2,3}'::bigint[])" {: um:str :}
-   i s" k.d1_all AS u WHERE " LAST-BRANCH {: d1:str :}
+   i s" (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE "
+   LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
    s" coalesce((u.predicate IN (" {: in:str :}
    d1 in STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
@@ -1872,7 +1862,7 @@ HEAVY-SLICE-READ
    s" an OPTIONAL's union written later keeps its key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } } }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: a:str :}
-   a s" k.d1_all AS u WHERE " LAST-BRANCH
+   a s" (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE " LAST-BRANCH
    s" u.p = ANY(E'{1,2,3}'::bigint[]) AND u.s = t1.v1 AND u.o IS NOT NULL"
    T$=
    a s" k.d2 AS u WHERE " LAST-BRANCH
@@ -1880,7 +1870,8 @@ HEAVY-SLICE-READ
    s" a rebuilt union takes no key match from an outer FILTER" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: b:str :}
-   b s" CROSS JOIN k.d1 AS u WHERE " LAST-BRANCH
+   b s" CROSS JOIN (SELECT * FROM k.d1_rows AS u WHERE u.ok AND u.scope) AS u WHERE "
+   LAST-BRANCH
    s" t15.v1 = u.s AND (t15.v2 IS NULL OR t15.v2 = u.o) AND u.predicate IS NOT NULL AND u.o IS NOT NULL"
    T$=
    b s" {1,2,3}" STR:COUNT-SUB 0 T= ;
@@ -1891,24 +1882,29 @@ HEAVY-SLICE-READ
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_all AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_all AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r"
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v3 AS a,t3.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t3) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t4.v0 AS v0, t5.v2 AS v2 FROM t2r AS t4 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t4.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r"
    T$= ;
 
-\ The query on IN-ROW-STORE reads k.fact_all once, as t1, its key match once.
+\ The query on IN-ROW-STORE reads k.fact_rows where ok once, as t1, its key
+\ match once.
 : ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
    q IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" k.fact_all AS t1 WHERE " STR:COUNT-SUB 1 T=
-   got s" _all" STR:COUNT-SUB 1 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
+   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
+   got s" WHERE u.ok)" STR:COUNT-SUB 1 T=
+   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS"
+   STR:COUNT-SUB 0 T=
    got s" t1.p = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
    got s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
-\ A row a later triple's keyed IN list limits reads `unscoped`, one key match;
+\ A row a later triple's keyed IN list limits reads F where c is true, one
+\ key match;
 \ a triple past a BIND opens its own row, which leaves the first `from`.
 : TEST-IN-ROW ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a row a later triple's IN list keys reads unscoped once" T-LABEL
+   s" a row a later triple's IN list keys reads F where c is true once" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    al ONE-WIDE-ROW
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
@@ -1916,14 +1912,18 @@ HEAVY-SLICE-READ
    s" a row a triple past a BIND would key reads from" T-LABEL
    s\" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . BIND(CONCAT(STR(?s), \"x\") AS ?x) ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
    IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: b:str :}
-   b s" k.fact AS t1 WHERE " STR:COUNT-SUB 1 T=
-   b s" _all" STR:COUNT-SUB 1 T=  b s" k.fact_all AS t3 " STR:COUNT-SUB 1 T=
+   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
+   b s" WHERE u.ok)" STR:COUNT-SUB 1 T=
+   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t3 " STR:COUNT-SUB 1 T=
    b s" t3.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a row opened past an unlinked driver keeps its key match" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?s <urn:e> ?o . ?o <urn:t> ?z . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: c:str :}
-   c s" k.fact AS t1 " STR:COUNT-SUB 1 T=  c s" _all" STR:COUNT-SUB 1 T=
-   c s" k.fact_all AS t7 " STR:COUNT-SUB 1 T=
+   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   STR:COUNT-SUB 1 T=
+   c s" WHERE u.ok)" STR:COUNT-SUB 1 T=
+   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t7 " STR:COUNT-SUB 1 T=
    c s" t7.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
 
 \ An IN list of two one-key constants matches both keys by `= ANY(`.
@@ -2222,26 +2222,32 @@ HEAVY-SLICE-READ
    s" role graphs with no aggregate each probe their own from" T-LABEL
    s" SELECT DISTINCT ?g WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } }"
    src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3))::text AS b FROM (SELECT t6.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a0 AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a1 AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a2 AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a3 AS t4)) AS t6) AS t7 OFFSET 0) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3))::text AS b FROM (SELECT t6.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c0) AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c1) AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c2) AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c3) AS t4)) AS t6) AS t7 OFFSET 0) AS q) AS r"
    T$=
    s" a role graph whose rows no other gives reads its own from" T-LABEL
    al 0 [type] u8 VEC:NEW {: own:^ :}
    src s\" \"t.r\", \"where\": \"c3\"" s\" \"t.q\", \"where\": \"c3\""
    own PAIR-REPLACE
    per own VEC:BYTES al PAIR-SQL {: lone:str :}
-   lone s" t.r AS u" STR:COUNT-SUB 1 T=  lone s" t.q" STR:COUNT-SUB 0 T=
-   lone s" t.a3 AS t" STR:COUNT-SUB 1 T=
+   lone s" t.r AS u" STR:COUNT-SUB 1 T=  lone s" t.q" STR:COUNT-SUB 1 T=
+   lone s" (SELECT * FROM t.q AS u WHERE u.c3) AS t" STR:COUNT-SUB 1 T=
    s" a role graph sharing no scan reads its own from" T-LABEL
    al 0 [type] u8 VEC:NEW 4 true GRAPH-ROWS-STORE {: more:str :}
    s" SELECT ?g ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> <urn:g4> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ?s"
    more al PAIR-SQL {: mixed:str :}
-   mixed s" t.r" STR:COUNT-SUB 0 T=  mixed s" t.facts AS" STR:COUNT-SUB 1 T=
+   mixed s" t.r AS u" STR:COUNT-SUB
+   mixed s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
+   mixed s" t.facts AS" STR:COUNT-SUB 1 T=
    s" a graph its own pattern binds reads no shared rows" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?g ?p ?o } } GROUP BY ?g"
-   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T=
+   src al PAIR-SQL {: bound:str :}
+   bound s" t.r AS u" STR:COUNT-SUB
+   bound s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
    s" a group with a FILTER reads no shared rows" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o FILTER(?o != <urn:x>) } } GROUP BY ?g"
-   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T=
+   src al PAIR-SQL {: kept:str :}
+   kept s" t.r AS u" STR:COUNT-SUB
+   kept s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
    s" a repeated key shares scans as the key once does" T-LABEL
    src al DOC-SUBJECTS {: docs:str :}
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?s ?s"
@@ -2332,15 +2338,15 @@ HEAVY-SLICE-READ
    text s"  UNION ALL " STR:COUNT-SUB 3 T=
    text s" VALUES" STR:COUNT-SUB 0 T= ;
 
-\ IN-LATE-STORE with `rows` on its two sources of urn:e.
+\ IN-LATE-STORE with `rows` in place of `from` on its two sources of urn:e.
 : ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: half:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    IN-LATE-STORE s\" \"from\": \"k.e1\","
-   s\" \"from\": \"k.e1\", \"rows\": {\"from\": \"k.e1_rows\", \"where\": \"ok\"},"
+   s\" \"rows\": {\"from\": \"k.e1_rows\", \"where\": \"ok\"},"
    half PAIR-REPLACE
    half VEC:BYTES s\" \"from\": \"k.e2\","
-   s\" \"from\": \"k.e2\", \"rows\": {\"from\": \"k.e2_rows\", \"where\": \"ok\"},"
+   s\" \"rows\": {\"from\": \"k.e2_rows\", \"where\": \"ok\"},"
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ The text after the first at in text, empty where text holds no at.
@@ -2373,7 +2379,6 @@ HEAVY-SLICE-READ
    T-LABEL
    q al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: got:str :}
    got s" MATERIALIZED" STR:COUNT-SUB 0 T=
-   got s" k.e1 AS" STR:COUNT-SUB 0 T=  got s" k.e2 AS" STR:COUNT-SUB 0 T=
    got s" k.e1_rows AS u" STR:COUNT-SUB 1 T=
    got s" k.e2_rows AS u" STR:COUNT-SUB 1 T=
    got s" k.e1_rows AS u" LAST-BRANCH s" " T$=
@@ -2386,7 +2391,7 @@ HEAVY-SLICE-READ
 \ rdf:type of node, fact and other, urn:label of node and fact, each by its rows
 \ F, subjects unique; node, fact, other within id; other's subject two below it.
 : ROW-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"mid\": {\"within\": \"other\"}, \"leaf\": {\"within\": \"mid\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.node\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"from\": \"k.other\", \"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"leaf\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"mid\": {\"within\": \"other\"}, \"leaf\": {\"within\": \"mid\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"leaf\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
 
 \ The statement of the query on ROW-JOIN-STORE with each `from` replaced
 \ by `to`.
@@ -2407,7 +2412,6 @@ HEAVY-SLICE-READ
    got s"  UNION ALL " STR:COUNT-SUB 1 T=
    got s" k.node_rows AS u" STR:COUNT-SUB 1 T=
    got s" k.fact_rows AS u" STR:COUNT-SUB 1 T=
-   got s" k.label AS" STR:COUNT-SUB 0 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
    got s" u.kind AS v1_0, NULL::jsonb AS v1_1, u.label AS v2, (u.ok AND u.labelled AND "
    STR:COUNT-SUB 1 T=
    got s" u.flabel AS v2, (u.ok AND " STR:COUNT-SUB 1 T=
@@ -2422,7 +2426,7 @@ HEAVY-SLICE-READ
    loose s" k.node_rows AS u" STR:COUNT-SUB 2 T=
    s" two sources of one F in a union keep two unions" T-LABEL
    q s" ]}"
-   s\" , {\"from\": \"k.alias\", \"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\"}}]}"
+   s\" , {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\"}}]}"
    al ROW-JOIN-SQL {: twice:str :}
    twice s"  UNION ALL " STR:COUNT-SUB 3 T=
    twice s" k.node_rows AS u" STR:COUNT-SUB 3 T=
@@ -2555,7 +2559,8 @@ HEAVY-SLICE-READ
    s" a row a triple after the union keys is read once, keyed" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s1> . { ?f <urn:e> ?o } UNION { ?o <urn:e> ?f } . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: row:str :}
-   row s" k.fact_all" STR:COUNT-SUB 1 T=  row s" k.fact AS" STR:COUNT-SUB 0 T=
+   row s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS" STR:COUNT-SUB 1 T=
+   row s" WHERE u.ok AND u.scope)" STR:COUNT-SUB 0 T=
    row s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a union of groups joined as one table writes its groups' tables" T-LABEL
    s" SELECT * WHERE { { ?s <urn:d> ?o } UNION { ?s <urn:d> ?o } }"
@@ -2593,7 +2598,7 @@ HEAVY-SLICE-READ
 \ Sources of urn:t and, with `rows`, of urn:e, whose o slot is keyed on
 \ column oid with the label of t.ol's row whose id is oid.
 : LOOKUP-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.e1\", \"rows\": {\"from\": \"t.e1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.e2\", \"rows\": {\"from\": \"t.e2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.e1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"rows\": {\"from\": \"t.e2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
 
 \ A lookup slot is read through one LEFT JOIN per alias and key where a
 \ variable or !(...) reads it, none for a key match, a scalar in a rows branch.
@@ -4122,7 +4127,7 @@ HEAVY-SLICE-READ
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
-   [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
+   [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH

@@ -159,18 +159,19 @@ STRUCTURE texts DERIVE addr
    s\" select jsonb_set(s,'{sources,3,graph}','{\"type\":\"uri\",\"value\":\"urn:test:values\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ The store's description whose fact source reads, unscoped, also a row
-\ `from` lacks: subject 99, predicate 72 keyed 720.
-: UNSCOPED-STORE ( ^ARENA:arena -- ^texts )
+\ The store's description whose fact source gives `rows` with `scope`, F
+\ holding also a row outside it: subject 99, predicate 72 keyed 720.
+: SCOPE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12))'::text))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources,6}',((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose default graph's sources give `rows`: each
-\ F its `from` and a row whose `ok` is false, of subject 2 or, in node, 6.
+\ F its table in the store and a row whose `ok` is false, of subject 2 or, in
+\ node, 6.
 : ROWS-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,10,10,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else (e-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,10,10,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ Four `rows` sources over all nodes: rdfs:label and rdf:type of classes 10
@@ -179,23 +180,23 @@ STRUCTURE texts DERIVE addr
    {: type:str a:^ :}
    a TEXT-VEC {: sql:^ :}
    s" select jsonb_set(s,'{sources}',format($j$[" sql VEC:APPEND
-   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node)\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node)\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id NOT IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node%1$s)\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node%1$s)\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"from\":\"(SELECT * FROM sparql_test.node WHERE id NOT IN (10,11))\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node%1$s UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}}"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node%1$s UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}}"
    sql VEC:APPEND
    s" ]$j$,$t$" sql VEC:APPEND  type sql VEC:APPEND
    s" $t$)::jsonb)::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
    sql $ s" 1048576" a KEYED-STORE ;
 
-\ The store's description whose mark source reads, unscoped, also a row
-\ `from` lacks: subject 1, object 9.
-: UNSCOPED-MARK-STORE ( ^ARENA:arena -- ^texts )
+\ The store's description whose mark source gives `rows` with `scope`, F
+\ holding also a row outside it: subject 1, object 9.
+: SCOPE-MARK-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources,5,unscoped}',to_jsonb('(SELECT * FROM sparql_test.mark UNION ALL VALUES (1,9))'::text))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (1,9,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : PREFIXES ( -- str )
@@ -597,21 +598,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ and y.
 : BOTH ( str str str str -- ) [: BOTH-IN ;] ARENA:WITH ;
 
-: UNSCOPED-IN ( str str str str ^ARENA:arena -- )
+: SCOPE-IN ( str str str str ^ARENA:arena -- )
    {: q:str keep:str gone:str w:str a:^ :}
-   q a UNSCOPED-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   q a SCOPE-STORE a ANSWER-ON {: sql:^ doc:^ :}
    sql doc keep gone w a ALONE-OF ;
 
-\ On UNSCOPED-STORE the query answers the expected document and its
+\ On SCOPE-STORE the query answers the expected document and its
 \ statement names keep but never gone.
-: UNSCOPED ( str str str str -- ) [: UNSCOPED-IN ;] ARENA:WITH ;
+: SCOPED ( str str str str -- ) [: SCOPE-IN ;] ARENA:WITH ;
 
-: UNSCOPED-MARK-IN ( str str n str ^ARENA:arena -- )
-   {: a:^ :} a UNSCOPED-MARK-STORE a TIMES-ON ;
+: SCOPE-MARK-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SCOPE-MARK-STORE a TIMES-ON ;
 
-\ On UNSCOPED-MARK-STORE the query answers the expected document and its
+\ On SCOPE-MARK-STORE the query answers the expected document and its
 \ statement names t n times.
-: UNSCOPED-MARK ( str str n str -- ) [: UNSCOPED-MARK-IN ;] ARENA:WITH ;
+: SCOPE-MARK ( str str n str -- ) [: SCOPE-MARK-IN ;] ARENA:WITH ;
 
 : ROWS-TIMES-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a ROWS-STORE a TIMES-ON ;
@@ -1139,26 +1140,28 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    [: TWO-LOOKUP-STORE ;] HOLDS-ON ;
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
-\ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
-: UNSCOPED-READS ( -- )
+\ source's F where c is true, the subject under an EXISTS on `from`; else
+\ `from`.
+: SCOPE-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
-   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE u.pid = ANY(" s" EXISTS"
+   s" VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS u WHERE u.ok) AS u WHERE u.pid = ANY("
+   s" EXISTS"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
-   UNSCOPED
+   SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
-   s" sparql_test.fact AS u"
+   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact "
+   s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
-   UNSCOPED
+   SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
-   s" sparql_test.fact AS u"
+   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact "
+   s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
-   UNSCOPED
+   SCOPED
    s" SELECT ?s ?p WHERE { ?s ?p t:41 }"
-   s" sparql_test.fact AS u" s" VALUES (99"
+   s" WHERE u.ok AND u.scope) AS u" s" WHERE u.ok) AS u"
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
-   UNSCOPED ;
+   SCOPED ;
 
 \ A union of `rows` sources answers as their `from` does, false rows unseen,
 \ with a variable predicate, in an OPTIONAL, an EXISTS and a MINUS.
@@ -1197,7 +1200,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?a ?b WHERE { GRAPH t:7 { t:1 t:23 ?a . t:1 t:23 ?b } }"
    s" EXISTS (SELECT FROM" 1
    s" {'head':{'vars':['a','b']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:9'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:9'}}]}}"
-   UNSCOPED-MARK ;
+   SCOPE-MARK ;
 
 \ A slot over typed columns reads its table once; a constant or a join
 \ reads only the columns that can hold it, any one of several.
@@ -5138,7 +5141,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS TWO-LOOKUPS MISSING-ROWS
-   UNSCOPED-READS
+   SCOPE-READS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
