@@ -2432,6 +2432,37 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
    TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
 
+\ CONTAINS of a text column and a string is a LIKE of the column, which
+\ the planner estimates from its statistics.
+: TEST-TEXT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a string test of a text column is a LIKE of it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(?x, 'a')) }"
+   TYPED-STORE al PAIR-SQL {: sql:str :}
+   sql s" (t1.o LIKE $" STR:COUNT-SUB 1 T=
+   sql s" sparql.contains(" STR:COUNT-SUB 0 T= ;
+
+: HEAVY-TEXT-CALL ( n -- str )
+   3 mod {: j:n :}
+   j 0= if s" LCASE(" exit then
+   j 1 = if s" CONCAT('a'," exit then
+   s" UCASE(" ;
+
+\ CONTAINS of k calls of LCASE, CONCAT('a', …) and UCASE in turn, each
+\ inside the one before, of a text column.
+: HEAVY-TEXT-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" ASK { ?s <urn:n> ?x FILTER(CONTAINS(" q VEC:APPEND
+   k 0 ?do i HEAVY-TEXT-CALL q VEC:APPEND loop
+   s" ?x" q VEC:APPEND  q s" )" k HEAVY-REPEAT
+   s" , 'q')) }" q VEC:APPEND ;
+
+: TEST-TEXT-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
+
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
@@ -2661,6 +2692,7 @@ HEAVY-SLICE-READ
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
+   [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH

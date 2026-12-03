@@ -2167,8 +2167,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : EDGE-STRINGS ( -- str )
    s" (SELECT * FROM (VALUES (1::bigint,$$b$$),(1,$$B$$),(1,$$é$$),(1,$$a$$),(2,$$$$),(2,$$😀$$),(2,$$z$$)) t(s,x))" ;
 
+\ Strings with `%`, `_` and `\`, LIKE's special bytes, for subject 4.
 : MORE-STRINGS ( -- str )
-   s" (SELECT * FROM (VALUES (1::bigint,$$A$$),(3,$$c$$)) t(s,x))" ;
+   s" (SELECT * FROM (VALUES (1::bigint,$$A$$),(3,$$c$$),(4,$$a%b$$),(4,$$a_b$$),(4,$$axb$$),(4,$$a\\b$$),(4,$$%b$$),(4,$$_b$$),(4,$$\\b$$)) t(s,x))" ;
+
+\ Strings by subject of a third of the byte limit, of half of it and of
+\ one byte past it, and of U+0390s whose UCASE, three times their bytes,
+\ is past it.
+: LONG-STRINGS ( -- str )
+   s" (SELECT * FROM (VALUES (1::bigint,repeat($$x$$,349525)),(2,repeat($$x$$,524288)),(3,repeat($$x$$,1048577)),(4,repeat($$ΐ$$,174763))) t(s,x))" ;
 
 \ Appends a source of from's rows, predicate t:n, objects of the shape.
 : +EDGE ( str str str ^VEC:vector<u8> -- )
@@ -2179,9 +2186,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    shape out VEC:APPEND s" '}}" out VEC:APPEND ;
 
 \ t:97 holds EDGE-NUMBERS, t:95 them and MORE-NUMBERS, t:94 them of shape
-\ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS, t:89 the
-\ instants of sparql_test.event, t:88 the dates of sparql_test.dated, t:87
-\ the times of sparql_test.timed.
+\ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS, t:86
+\ LONG-STRINGS, t:89 the instants of sparql_test.event, t:88 the dates of
+\ sparql_test.dated, t:87 the times of sparql_test.timed.
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -2193,6 +2200,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EDGE-STRINGS s" 96" s" string" out +EDGE s" ," out VEC:APPEND
    EDGE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
+   LONG-STRINGS s" 86" s" string" out +EDGE s" ," out VEC:APPEND
    s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant'}},"
    out VEC:APPEND
    s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}},"
@@ -2251,8 +2259,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ The query answers alike on both descriptions; each text call of the
 \ space-separated list is in the second's statement, and in the first's
-\ all when generic, else none.
-: ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- )
+\ all when generic, else none. Leaves the first's statement.
+: ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
    q typed a ANSWER-ON {: tsql:^ tdoc:^ :}
    q plain a ANSWER-ON {: psql:^ pdoc:^ :}
@@ -2260,9 +2268,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    tsql $ call HELD generic if calls else 0 then = TTRUE
    psql $ call HELD calls = TTRUE
    tdoc $ pdoc $ a false SAME? dup TTRUE
-   0= if tdoc $ type cr pdoc $ type cr then ;
+   0= if tdoc $ type cr pdoc $ type cr then
+   tsql ;
 
-: TYPED-IN ( str bool str ^ARENA:arena -- )
+: TYPED-IN ( str bool str ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str a:^ :}
    q generic call TYPED-SQL a EDGE-STORE UNTYPED-SQL a EDGE-STORE
    a ALIKE-ON ;
@@ -2270,11 +2279,24 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers alike on EDGE-SOURCES with and without the shapes'
 \ `type` and `day`; with them, its statement holds the generic calls,
 \ each named up to its `(`, when generic.
-: TYPED ( str bool str -- ) [: TYPED-IN ;] ARENA:WITH ;
+: TYPED ( str bool str -- ) [: TYPED-IN drop ;] ARENA:WITH ;
+
+\ What native LCASE and UCASE keep: their collation.
+: CASED ( -- str ) s" pg_unicode_fast" ;
+
+\ What native CONCAT keeps: its start.
+: JOINED ( -- str ) s" (''||" ;
+
+: TYPED-KEEPS-IN ( str str str ^ARENA:arena -- )
+   {: q:str call:str kept:str a:^ :}
+   q false call a TYPED-IN $ kept STR:CONTAINS? TTRUE ;
+
+\ As TYPED, not generic, its typed statement holding the kept text.
+: TYPED-KEEPS ( str str str -- ) [: TYPED-KEEPS-IN ;] ARENA:WITH ;
 
 \ The query answers alike on MIXED-SQL's description and without types.
 : MIXED ( str bool str -- )
-   [: >r MIXED-SQL r@ EDGE-STORE UNTYPED-SQL r@ EDGE-STORE r> ALIKE-ON ;]
+   [: >r MIXED-SQL r@ EDGE-STORE UNTYPED-SQL r@ EDGE-STORE r> ALIKE-ON drop ;]
    ARENA:WITH ;
 
 \ SUM, AVG, MIN and MAX of a numeric column and MIN and MAX of a text
@@ -2387,6 +2409,88 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    true EQUAL-CALL TYPED
    s" SELECT ?s ?x ?y WHERE { ?s t:97 ?x . ?s t:96 ?y FILTER(?x < ?y) }"
    true RELATION-CALL TYPED ;
+
+: CONTAINS-CALL ( -- str ) s" sparql.contains(" ;
+: STARTS-CALL ( -- str ) s" sparql.strstarts(" ;
+: ENDS-CALL ( -- str ) s" sparql.strends(" ;
+
+\ CONTAINS, STRSTARTS and STRENDS of text columns, strings, and LCASE,
+\ UCASE and CONCAT of them test natively, alike with the generic call:
+\ `%`, `_` and `\` match only themselves, an unbound argument is an
+\ error, and a language-tagged argument stays generic.
+: TYPED-STRINGS ( -- )
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(CONTAINS(?x, 'a')) }"
+   false CONTAINS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(CONTAINS(?x, '%')) }"
+   false CONTAINS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(CONTAINS(?x, '\\')) }"
+   false CONTAINS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(STRSTARTS(?x, 'a_')) }"
+   false STARTS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(STRENDS(?x, '%b')) }"
+   false ENDS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(STRENDS(?x, ''^^<http://www.w3.org/2001/XMLSchema#string>)) }"
+   false ENDS-CALL TYPED
+   s" SELECT ?x ?y WHERE { t:4 t:98 ?x . t:4 t:98 ?y FILTER(CONTAINS(?x, ?y)) }"
+   false CONTAINS-CALL TYPED
+   s" SELECT ?x ?y WHERE { t:4 t:98 ?x . t:4 t:98 ?y FILTER(STRSTARTS(?x, ?y)) }"
+   false STARTS-CALL TYPED
+   s" SELECT ?x ?y WHERE { t:4 t:98 ?x . t:4 t:98 ?y FILTER(STRENDS(?x, ?y)) }"
+   false ENDS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(STRSTARTS('😀z', ?x)) }"
+   false STARTS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(CONTAINS(LCASE(?x), 'b')) }"
+   CONTAINS-CALL CASED TYPED-KEEPS
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(STRSTARTS(UCASE(?x), 'É')) }"
+   STARTS-CALL CASED TYPED-KEEPS
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(STRENDS(CONCAT(?x, '_', LCASE(?x)), 'b_b')) }"
+   ENDS-CALL CASED TYPED-KEEPS
+   s" SELECT ?x ?y WHERE { t:1 t:96 ?x . t:1 t:98 ?y FILTER(CONTAINS(UCASE(LCASE(?y)), CONCAT(?x, CONCAT()))) }"
+   CONTAINS-CALL CASED TYPED-KEEPS
+   \ An unbound argument, under `!` and in a BIND.
+   s" SELECT ?s ?w WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(!CONTAINS(?w, 'b')) }"
+   false CONTAINS-CALL TYPED
+   s" SELECT ?s ?w WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(!STRSTARTS('b', LCASE(?w))) }"
+   STARTS-CALL CASED TYPED-KEEPS
+   s" SELECT ?s ?w ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(STRENDS(CONCAT('a', ?w), 'z') AS ?b) }"
+   ENDS-CALL JOINED TYPED-KEEPS
+   \ A language-tagged string and a number stay generic.
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(CONTAINS(?x, 'b'@en)) }"
+   true CONTAINS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(STRSTARTS(CONCAT(?x, 'b'@en), 'b')) }"
+   true STARTS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(CONTAINS(?x, '1')) }"
+   true CONTAINS-CALL TYPED ;
+
+\ The query's statements on both descriptions fail alike past the byte
+\ limit, the typed one holding the kept text and not the test's call.
+: TYPED-OVER-IN ( str str str ^ARENA:arena -- )
+   {: q:str call:str kept:str a:^ :}
+   q TYPED-SQL a EDGE-STORE a ANSWER-ON {: tsql:^ tdoc:^ :}
+   q UNTYPED-SQL a EDGE-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   tsql $ call HELD 0 T=
+   tsql $ kept STR:CONTAINS? TTRUE
+   tdoc $ pdoc $ T$=
+   tdoc $ s" 54000: SPARQL value exceeds 1048576 bytes" STR:STARTS-WITH?
+   TTRUE ;
+
+: TYPED-OVER ( str str str -- ) [: TYPED-OVER-IN ;] ARENA:WITH ;
+
+\ Native LCASE, UCASE and CONCAT hold the byte limit as the generic
+\ calls do: a value up to it answers, one past it fails.
+: TYPED-GROWTHS ( -- )
+   s" ASK { t:1 t:86 ?x FILTER(CONTAINS(LCASE(?x), 'q')) }"
+   CONTAINS-CALL CASED TYPED-KEEPS
+   s" ASK { t:2 t:86 ?x FILTER(CONTAINS(UCASE(?x), 'X')) }"
+   CONTAINS-CALL CASED TYPED-KEEPS
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(?x, ?x), 'x')) }"
+   STARTS-CALL JOINED TYPED-KEEPS
+   s" ASK { t:3 t:86 ?x FILTER(CONTAINS(LCASE(?x), 'q')) }"
+   CONTAINS-CALL CASED TYPED-OVER
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(?x, 'y', ?x), 'x')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   s" ASK { t:4 t:86 ?x FILTER(CONTAINS(UCASE(?x), 'Q')) }"
+   CONTAINS-CALL CASED TYPED-OVER ;
 
 \ A comparison of an instant column and instants compares natively,
 \ alike with the generic call.
@@ -2562,7 +2666,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : ONLY-IN ( str bool str bool ^ARENA:arena -- )
    {: q:str generic:bool call:str subj:bool a:^ :}
    q generic call true subj a HELD-STORE false subj a HELD-STORE
-   a ALIKE-ON ;
+   a ALIKE-ON drop ;
 
 \ The query answers alike on held with and without the value's `only`;
 \ each call of the list is in the statement without it, and in the one
@@ -3738,7 +3842,7 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY
-   TYPED-FILTERS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
+   TYPED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES

@@ -5,6 +5,22 @@
 \ test is sparql.ebv of it. CASE and COALESCE keep SPARQL's selected terms
 \ and short-circuiting. A SPARQL function is `sparql.` and the parser's name
 \ for it, one of a fixed list, in lower case.
+\
+\ CONTAINS, STRSTARTS and STRENDS of two native texts, each a string
+\ operand that compares natively or LCASE, UCASE or CONCAT of native
+\ texts, are SQL's own, which the planner estimates: with a literal
+\ second argument `LIKE` its text with `\`, `%` and `_` escaped, which a
+\ trigram index on a column serves; else strpos, starts_with, and LIKE of
+\ the escaped text.
+\ LCASE and UCASE are lower and upper COLLATE "pg_unicode_fast", CONCAT `||`,
+\ each NULL where an argument is. An argument holding them is built so only
+\ where its bound (a column's bytes, a literal's, three times an LCASE's or
+\ UCASE's argument's, the sum of CONCAT's arguments') is within the share of
+\ the byte limit, so no value it builds passes it; else it is the generic
+\ call's, which fails with SQLSTATE 54000 where it does. Each part is
+\ written at most three times however deep the calls nest.
+\ Native texts carry no language tag, so the two are compatible; a tagged
+\ argument stays generic.
 
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
@@ -62,12 +78,13 @@ private
    plan s" coalesce(" SQL+
    plan plan TREE call NODE-A@ EXPRESSIONS+ plan s" )" SQL+ ;
 
+: SHARE+ ( ^plan n -- )
+   {: plan d:n :} plan PLAN-OUT @ plan PLAN-SHARE @ d + +INT ;
+
 \ The plan's share of the byte limit and a comma: the first argument of
 \ a function whose value can be longer than any one of its arguments.
 : LIMIT+ ( ^plan -- )
-   {: plan :}
-   plan PLAN-OUT @ plan PLAN-SHARE @ +INT
-   plan s" ," SQL+ ;
+   {: plan :} plan 0 SHARE+ plan s" ," SQL+ ;
 
 : IRI-FUNCTION+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
@@ -179,10 +196,132 @@ private
    plan s" (" SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL)" SQL+ ;
 
+\ Whether e is native text: a string operand that compares natively, or
+\ LCASE, UCASE or CONCAT of native texts.
+: TEXT? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if plan e OPERAND-CLASS TEXTUAL = exit then
+   state e s" LCASE UCASE CONCAT" CALL-IN? 0= if false exit then
+   state e NODE-A@ begin dup 0<> while
+      {: list:n :}
+      plan state list NODE-A@ recurse 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Native text e that is no call: its column or its string.
+: LEAF+ ( ^plan n -- )
+   {: plan e:n :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR <> if plan PLAN-OUT @ b +BINDING exit then
+   plan plan TREE e TEXT$ STRING+ ;
+
+: LEAF-BYTES+ ( ^plan n -- )
+   {: plan e:n :}
+   plan e NATIVE-VAR NULL-PTR = if
+      plan PLAN-OUT @ plan TREE e TEXT$ STR:LEN +INT exit
+   then
+   plan s" octet_length(" SQL+ plan e LEAF+ plan s" )" SQL+ ;
+
+\ An upper bound of native text e's bytes, an LCASE's or UCASE's cut to
+\ one past the share so no depth overflows a bigint.
+: MAX-BYTES+ ( ^plan n -- )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if plan e LEAF-BYTES+ exit then
+   state e s" CONCAT" CALL-IS? if
+      plan s" (0::bigint" SQL+
+      state e NODE-A@ begin dup 0<> while
+         {: list:n :} plan s" +" SQL+
+         plan state list NODE-A@ recurse  state list NODE-B@
+      repeat drop plan s" )" SQL+ exit
+   then
+   plan s" least(3::bigint*" SQL+ plan state e 0 ARGUMENT@ recurse
+   plan s" ," SQL+ plan 1 SHARE+ plan s" )" SQL+ ;
+
+\ Native text e built with no bound.
+: PLAIN+ ( ^plan n -- )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if plan e LEAF+ exit then
+   state e s" CONCAT" CALL-IS? if
+      plan s" (''" SQL+
+      state e NODE-A@ begin dup 0<> while
+         {: list:n :} plan s" ||" SQL+
+         plan state list NODE-A@ recurse  state list NODE-B@
+      repeat drop plan s" )" SQL+ exit
+   then
+   state e s" LCASE" CALL-IS?
+   if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
+   plan state e 0 ARGUMENT@ recurse
+   plan s\"  COLLATE \"pg_unicode_fast\")" SQL+ ;
+
+\ Native text e as SQL text.
+: TEXT+ ( ^plan n -- )
+   {: plan e:n :}
+   plan TREE e NODE-K N-CALL <> if plan e LEAF+ exit then
+   plan s" (CASE WHEN " SQL+ plan e MAX-BYTES+
+   plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e PLAIN+
+   plan s"  ELSE (" SQL+ plan e SQL-EXPRESSION
+   plan s" )->>'value' END)" SQL+ ;
+
+\ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
+: TEXT-TEST? ( ^plan n -- bool )
+   {: plan call:n :} plan TREE {: state :}
+   state call s" CONTAINS STRSTARTS STRENDS" CALL-IN? 0= if false exit then
+   plan state call 0 ARGUMENT@ TEXT?
+   plan state call 1 ARGUMENT@ TEXT? and ;
+
+\ The LIKE pattern of text, its `\`, `%` and `_` escaped, with `%`
+\ before it unless it starts, and after it unless it ends.
+: PATTERN$ ( ^plan str bool bool -- str )
+   {: plan text:str starts:bool ends:bool :}
+   plan AL 0 [type] u8 VEC:NEW {: out:^ :}
+   out text STR:LEN 2 * 2 + VEC:RESERVE
+   starts 0= if [char] % out VEC:PUSH c! then
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ {: b:n :}
+      b [char] \ = b [char] % = or b [char] _ = or
+      if [char] \ out VEC:PUSH c! then
+      b out VEC:PUSH c!
+   loop
+   ends 0= if [char] % out VEC:PUSH c! then
+   out VEC:BYTES ;
+
+\ `'%'||` text b with LIKE's `\`, `%` and `_` escaped.
+: SUFFIX+ ( ^plan n -- )
+   {: plan b:n :}
+   plan s" '%'||replace(replace(replace(" SQL+ plan b TEXT+
+   plan s" ,E'\\',E'\\\\'),'%',E'\\%'),'_',E'\\_')" SQL+ ;
+
+\ The test with a literal second argument as a LIKE pattern.
+: LITERAL-LIKE+ ( ^plan n -- )
+   {: plan call:n :} plan TREE {: state :}
+   state call s" STRSTARTS" CALL-IS? {: starts:bool :}
+   state call s" STRENDS" CALL-IS? {: ends:bool :}
+   plan s" (" SQL+ plan state call 0 ARGUMENT@ TEXT+
+   plan s"  LIKE " SQL+
+   state state call 1 ARGUMENT@ TEXT$ {: text:str :}
+   plan plan text starts ends PATTERN$ STRING+ plan s" )" SQL+ ;
+
+: POSITION+ ( ^plan n n bool -- )
+   {: plan a:n b:n starts:bool :}
+   starts if plan s" starts_with(" SQL+ else plan s" (strpos(" SQL+ then
+   plan a TEXT+ plan s" ," SQL+ plan b TEXT+
+   starts if plan s" )" SQL+ else plan s" )>0)" SQL+ then ;
+
+: TEXT-TEST+ ( ^plan n -- )
+   {: plan call:n :} plan TREE {: state :}
+   state call 0 ARGUMENT@ {: a:n :}  state call 1 ARGUMENT@ {: b:n :}
+   state b NODE-K N-LITERAL = if plan call LITERAL-LIKE+ exit then
+   state call s" STRENDS" CALL-IS? if
+      plan s" (" SQL+ plan a TEXT+ plan s"  LIKE " SQL+
+      plan b SUFFIX+ plan s" )" SQL+ exit
+   then
+   plan a b state call s" STRSTARTS" CALL-IS? POSITION+ ;
+
 : CALL-TEST+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
    state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
+   plan call TEXT-TEST? if plan call TEXT-TEST+ exit then
    plan call NAMED+ ;
 
 : INFIX-IS? ( ^plan n str -- bool )
