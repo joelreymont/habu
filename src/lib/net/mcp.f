@@ -79,8 +79,9 @@
 \ the URL; the reply; the tool list TOOLS assembles; the response an
 \ event-stream reply carried; and the token TOKEN! set, empty for none. The
 \ record's request vector holds the request, then, once BODY! has copied it, a
-\ header line, then an error result's content[0].text CALL-STRUCTURED decoded,
-\ and is made and deleted with the region's BUFs. The handle of the exchange in
+\ header line, then a JSON-RPC error's text SERVER-TEXT built or an error
+\ result's content[0].text CALL-STRUCTURED decoded, and is made and deleted
+\ with the region's BUFs. The handle of the exchange in
 \ flight, none between exchanges, and the row's run state,
 \ which REQUEST-STOP sets from another task (ROW-RUN), are read and written
 \ under LOCK. So is a record's region, except that its own client reads it
@@ -122,22 +123,25 @@ require src/lib/fsm.f
 
 package MCP
 public
--9480 constant E-FIRST
--9489 constant E-LAST
--9481 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER or FINISH off a request worker, a body that does not give its result exactly once, HOLD outside a tool's body before its result, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, FINISH of a call not held, or a client word given a closed client"
+-9420 constant E-FIRST
+-9439 constant E-LAST
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER or FINISH off a request worker, a body that does not give its result exactly once, HOLD outside a tool's body before its result, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, FINISH of a call not held, or a client word given a closed client"
    ERROR:FAULT E-STATE
--9482 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
+-9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
--9483 s" a client's request could not be sent or its reply received" ERROR:CODE E-TRANSFER
--9484 s" the server's reply has a status other than 2xx that is neither E-DENIED's nor E-UNAVAILABLE's, is not a JSON-RPC success for the request, or holds a result without its method's shape"
+-9423 s" a client's request could not be sent or its reply received" ERROR:CODE E-TRANSFER
+-9424 s" the server's reply, at a status neither E-DENIED's nor E-UNAVAILABLE's, is neither a JSON-RPC error for the request (E-SERVER-ERROR's) nor a 2xx JSON-RPC success for it, or holds a result without its method's shape"
    ERROR:CODE E-RESPONSE
--9485 s" a descriptor, inputSchema, outputSchema, meta, result, content blocks, a page, an origin, a capability or an error's data outside what MCP takes: correct it where its reason text says"
+-9425 s" a descriptor, inputSchema, outputSchema, meta, result, content blocks, a page, an origin, a capability or an error's data outside what MCP takes: correct it where its reason text says"
    ERROR:CODE E-SCHEMA
--9486 s" the server rejected a client's call with 401 or 403" ERROR:CODE E-DENIED
--9487 s" the server answered a status CURL:UNAVAILABLE? accepts" ERROR:CODE E-UNAVAILABLE
--9488 s" a bearer token for a client whose URL is neither https nor http to a loopback IP literal: open the client on https"
+-9426 s" the server rejected a client's call with 401 or 403" ERROR:CODE E-DENIED
+-9427 s" the server answered a status CURL:UNAVAILABLE? accepts, with no JSON-RPC error for the request"
+   ERROR:CODE E-UNAVAILABLE
+-9428 s" a bearer token for a client whose URL is neither https nor http to a loopback IP literal: open the client on https"
    ERROR:CODE E-INSECURE
--9489 s" a tool answered an error result (isError true): its content[0].text is the stated reason, REASON:TEXT$" ERROR:CODE E-TOOL-ERROR
+-9429 s" a tool answered an error result (isError true): its content[0].text is the stated reason, REASON:TEXT$" ERROR:CODE E-TOOL-ERROR
+-9430 s" the server answered the request with a JSON-RPC error: its code and message are the stated reason, REASON:TEXT$"
+   ERROR:CODE E-SERVER-ERROR
 
 \ A client of one server's endpoint, from OPEN until CLOSE.
 NEWTYPE client
@@ -151,7 +155,7 @@ private
 EXPORT URI:HTTP-READ
 
 \ Thrown only through REASON, its text the why FAULTED answers.
--9480 s" input a client sent that MCP's params rules reject (JSON-RPC -32602 with its reason)" ERROR:CODE E-INPUT
+-9420 s" input a client sent that MCP's params rules reject (JSON-RPC -32602 with its reason)" ERROR:CODE E-INPUT
 
 0 constant MODERN            \ 2026-07-28
 1 constant LEGACY            \ 2025-11-25
@@ -2053,8 +2057,12 @@ private
 CAST: >CLIENT ( n -- client )
 CAST: CLIENT>N ( client -- n )
 
-\ What MESSAGE$'s buffer holds.
+\ What REPLY-MESSAGE's buffer holds.
 ENUM found nothing stray response ;ENUM
+ENUM reply-text
+   VARIANT message FIELD text str ;VARIANT
+   VARIANT absent FIELD why str ;VARIANT
+;ENUM
 \ A row's record, kept by the row for its next client: the cursor parses a
 \ reply and the writer builds a request in request, the client's vector, NULL
 \ for a free row; status is the HTTP status the last exchange ended with, and
@@ -2552,7 +2560,9 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    m MATCH JSON-RPC:message
       invalid OF 2drop 2drop construct found stray ENDOF
       success OF 2drop construct found nothing ENDOF
-      failure OF 2drop construct found nothing ENDOF
+      failure OF
+         drop JSON:NULL? if construct found response else construct found nothing then
+      ENDOF
       request OF drop 2drop construct found nothing ENDOF
       notification OF 2drop construct found nothing ENDOF
    ;MATCH ;
@@ -2581,8 +2591,8 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
       nothing OF ENDOF
    ;MATCH ;
 
-\ Keeps in the row's message buffer the first event answering the request,
-\ and until one does, the first that is not JSON-RPC.
+\ Keeps in the row's message buffer the first response to the request or error with
+\ the null id, and until one comes, the first event that is not JSON-RPC.
 : EVENT ( ^peer str str -- )
    {: rec:^ kind:str data:str :}
    rec PEER-FOUND @ MATCH found
@@ -2598,12 +2608,11 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    d SSE:FINISH
    d reply rec ;
 
-\ The reply's JSON-RPC text: its body, or the event EVENT keeps, else a logged
-\ E-RESPONSE; the decoder is always closed.
-: MESSAGE$ ( n -- str )
+\ The reply's JSON-RPC text, its body or the event EVENT keeps, else why it has none.
+: REPLY-MESSAGE ( n -- reply-text )
    {: idx:n :}
    idx REPLY-BUF BUF$ {: reply:str :}
-   idx ROW PEER-STREAM @ 0= if reply exit then
+   idx ROW PEER-STREAM @ 0= if reply construct reply-text message exit then
    idx MESSAGE-BUF {: buf:^ :}
    buf BUF:CLEAR
    idx ROW {: rec :}
@@ -2613,17 +2622,14 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    \ Nothing since OPEN pauses, so a halt cannot skip this CLOSE.
    d SSE:CLOSE
    code SSE:E-UTF8 = if
-      s" is an event stream that is not UTF-8" idx E-RESPONSE BAD-REPLY
+      s" is an event stream that is not UTF-8" construct reply-text absent exit
    then
    code 0<> if code throw then
    rec PEER-FOUND @ MATCH found
-      nothing OF
-         s" has no event answering the request" idx E-RESPONSE BAD-REPLY
-      ENDOF
-      stray OF ENDOF
-      response OF ENDOF
-   ;MATCH
-   buf BUF$ ;
+      nothing OF s" has no event answering the request" construct reply-text absent ENDOF
+      stray OF buf BUF$ construct reply-text message ENDOF
+      response OF buf BUF$ construct reply-text message ENDOF
+   ;MATCH ;
 
 
 \ A member of a JSON object text: its text (a string with quotes), token kind
@@ -2666,38 +2672,67 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    text E-TOOL-ERROR REASON:THROW ;
 
 
-\ The result text of a 2xx reply answering the request, else a logged E-DENIED
-\ (401, 403), E-UNAVAILABLE (CURL:UNAVAILABLE?) or E-RESPONSE (any other).
-: RESULT$ ( n -- str )
+\ `JSON-RPC error <code>: <message>` of an error object, built in the row's
+\ request vector.
+: SERVER-TEXT ( n JSON:value -- str )
+   {: idx:n e :}
+   idx REQUEST-VEC {: v:^ :}
+   v 0 VEC:RESIZE
+   s" JSON-RPC error " v VEC:APPEND
+   e s" code" JSON:GET JSON:>N FMT:INT$ v VEC:APPEND
+   s" : " v VEC:APPEND
+   e s" message" JSON:GET v JSON:APPEND-STRING
+   v VEC$ ;
+
+: SUCCESS-STATUS ( n -- )
    {: idx:n :}
    idx ROW PEER-STATUS @ {: status:CURL:http-status :}
-   status CURL:HTTP-STATUS>N {: code:n :}
-   code 401 = code 403 = or if
-      s" rejected the client" idx E-DENIED BAD-REPLY
-   then
    status CURL:UNAVAILABLE? if
       s" reports the server unavailable" idx E-UNAVAILABLE BAD-REPLY
    then
+   status CURL:HTTP-STATUS>N {: code:n :}
    code 200 < code 299 > or if
       s" is not a success" idx E-RESPONSE BAD-REPLY
+   then ;
+
+\ A JSON-RPC error for the request or the null id, logged and thrown as E-SERVER-ERROR
+\ stating its code and message; for another id, a logged E-UNAVAILABLE or E-RESPONSE.
+: SERVER-ERROR ( n JSON:value JSON:value -- )
+   {: idx:n id e :}
+   id JSON:NULL? id JSON:TEXT$ REQUEST-ID$ STR:= or 0= if
+      idx SUCCESS-STATUS  s" answers another request" idx E-RESPONSE BAD-REPLY
    then
-   idx MESSAGE$ {: m:str :}
-   m JSON-RPC:>MESSAGE
-   MATCH JSON-RPC:message
-      success OF {: id value :}
-         id JSON:TEXT$ REQUEST-ID$ STR:= 0= if
-            s" answers another request" idx E-RESPONSE BAD-REPLY
-         then
-         value JSON:TEXT$ ENDOF
-      request OF drop drop drop
-         s" is a request, not a response" idx E-RESPONSE BAD-REPLY ENDOF
-      notification OF drop drop
-         s" is a notification, not a response" idx E-RESPONSE BAD-REPLY ENDOF
-      failure OF drop drop
-         s" is a JSON-RPC error" idx E-RESPONSE BAD-REPLY ENDOF
-      invalid OF drop {: why:^ wu:n :} drop
-         s" is not JSON-RPC" why wu >str idx REPLY-LINE
-         E-RESPONSE throw ENDOF
+   idx e SERVER-TEXT {: text:str :}
+   s" is a JSON-RPC error" text idx REPLY-LINE
+   text E-SERVER-ERROR REASON:THROW ;
+
+\ The result text of a 2xx JSON-RPC success answering the request; any other reply is
+\ logged and thrown: E-DENIED, else E-SERVER-ERROR, else E-UNAVAILABLE, else E-RESPONSE.
+: RESULT$ ( n -- str )
+   {: idx:n :}
+   idx ROW PEER-STATUS @ CURL:HTTP-STATUS>N {: code:n :}
+   code 401 = code 403 = or if
+      s" rejected the client" idx E-DENIED BAD-REPLY
+   then
+   idx REPLY-MESSAGE MATCH reply-text
+      absent OF {: why:str :}
+         idx SUCCESS-STATUS  why idx E-RESPONSE BAD-REPLY ENDOF
+      message OF JSON-RPC:>MESSAGE MATCH JSON-RPC:message
+         failure OF {: id e :} idx id e SERVER-ERROR ENDOF
+         success OF {: id value :}
+            idx SUCCESS-STATUS
+            id JSON:TEXT$ REQUEST-ID$ STR:= 0= if
+               s" answers another request" idx E-RESPONSE BAD-REPLY
+            then
+            value JSON:TEXT$ ENDOF
+         request OF drop drop drop  idx SUCCESS-STATUS
+            s" is a request, not a response" idx E-RESPONSE BAD-REPLY ENDOF
+         notification OF drop drop  idx SUCCESS-STATUS
+            s" is a notification, not a response" idx E-RESPONSE BAD-REPLY ENDOF
+         invalid OF drop {: why:^ wu:n :} drop  idx SUCCESS-STATUS
+            s" is not JSON-RPC" why wu >str idx REPLY-LINE
+            E-RESPONSE throw ENDOF
+      ;MATCH ENDOF
    ;MATCH ;
 
 

@@ -322,10 +322,10 @@ require src/os/env-base.f
 -9410 constant E-WS-CONN-FIRST
 -9419 constant E-WS-CONN-LAST
 
+\ MCP tool server and client (package MCP, src/lib/net/mcp.f): -9420..-9439,
+\ minted there.
 \ SSE owns -9450..-9459. DECIMAL owns -9460..-9469.
 \ JSONL framing (package JSONL, src/lib/jsonl.f): -9470..-9479.
-\ MCP tool server and client (package MCP, src/lib/net/mcp.f): -9480..-9489,
-\ minted there.
 \ SVG to PDF (package SVG-PDF): -9490..-9499, minted in src/lib/svg-pdf.f.
 \ Secret store, native or host-bound: -9500..-9509, minted in src/lib/secret.f.
 

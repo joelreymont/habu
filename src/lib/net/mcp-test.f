@@ -38,19 +38,22 @@
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
-\ an object structuredContent, READ's result holding the widget's page and its logged
-\ E-RESPONSE for an unknown uri, rejections, a reply past the first buffer,
-\ timeouts of CALL and TOOLS, TOOLS's over all its pages, the Mcp-Name encoding,
-\ event-stream replies and one that is not UTF-8, a result naming isError twice, TOOLS's
-\ limit shared by its pages, CLOSE after a halt mid-receive, a closed client rejected once
-\ its row is reused, REQUEST-STOP of TOOLS's second page, of an idle client and of a
-\ CALL, after which CALL and TOOLS throw sending nothing, a client on the row a stopped
-\ one left calling normally, and REQUEST-STOP of a closed one. Then /mcp guarded by
-\ BEARER:ADMIT?: VISIBLE! hiding a tool by the caller's claim from tools/list and
+\ an object structuredContent, CALL's E-SERVER-ERROR stating the server's JSON-RPC
+\ error for an unknown tool and for a tool body's throw (-32603, status 500), READ's
+\ result holding the widget's page and its logged E-SERVER-ERROR for an unknown uri,
+\ rejections, a reply past the first buffer, timeouts of CALL and TOOLS, TOOLS's over
+\ all its pages, the Mcp-Name encoding, event-stream replies, one that is not UTF-8 and
+\ one whose event is a JSON-RPC error with the null id, a result naming isError twice,
+\ TOOLS's limit shared by its pages, CLOSE after a halt mid-receive, a closed client
+\ rejected once its row is reused, REQUEST-STOP of TOOLS's second page, of an idle client
+\ and of a CALL, after which CALL and TOOLS throw sending nothing, a client on the row a
+\ stopped one left calling normally, and REQUEST-STOP of a closed one. Then /mcp guarded
+\ by BEARER:ADMIT?: VISIBLE! hiding a tool by the caller's claim from tools/list and
 \ tools/call, and rejected while HTTP serves; a client's TOKEN!, E-DENIED for no token, an
-\ empty one and a 403, E-UNAVAILABLE for a 503 and a 429, E-RESPONSE for a 418, TOKEN!
-\ on plain http to a host that is not a loopback literal and on a URL URI cannot read,
-\ and TOKEN! of a closed client.
+\ empty one and a 403, E-UNAVAILABLE for a 503 event stream with no answering event, a
+\ 503 JSON-RPC error for another request and a 429 whose body is not JSON-RPC,
+\ E-RESPONSE for a 418, TOKEN! on plain http to a host that is not a loopback literal
+\ and on a URL URI cannot read, and TOKEN! of a closed client.
 \ Run: bin/hb --load src/lib/net/mcp-test.f
 
 require src/lib/date.f
@@ -1286,6 +1289,10 @@ TASK:MIN-STACK TASK:TASK STALLER
    asked HTTP:BODY$ S\" \"name\":\"bad\"" STR:CONTAINS? if
       answer s\" data: \xFF\n\n" HTTP:BODY! exit
    then
+   asked HTTP:BODY$ S\" \"name\":\"null\"" STR:CONTAINS? if
+      answer S\" data: {\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}\n\n"
+      HTTP:BODY! exit
+   then
    asked HTTP:BODY$ S\" \"name\":\"none\"" STR:CONTAINS? if
       answer S\" id: 0\ndata:\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n"
       HTTP:BODY! exit
@@ -1449,16 +1456,31 @@ $A constant LF
    LOG$ s" kept" STR:CONTAINS? TFALSE ;
 
 : CLIENT-UNKNOWN ( -- )
-   s" an unknown tool is E-RESPONSE and the client serves the next call" T-LABEL
-   [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
+   s" an unknown tool is E-SERVER-ERROR stating the server's -32602 and the client serves the next call"
+   T-LABEL
+   [: [: s" nosuch" s" {}" ASK drop drop ;] MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-SERVER-ERROR REASON:TEXT$
+   s" JSON-RPC error -32602: Unknown tool: nosuch; if the client's list of test-server's tools names it, that list is out of date"
+   T$=
+   REASON:RELEASE
    s" echo" s" {}" ASK TFALSE drop ;
 
+: CLIENT-INTERNAL ( -- )
+   s" a tool body's throw is E-SERVER-ERROR stating the server's -32603 at status 500" T-LABEL
+   [: [: s" raw" s" {}" ASK drop drop ;] MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32603: -3900 E-JSON-READ-MALFORMED: a bare word, a bad byte or a trailing comma for a value"
+   T$=
+   REASON:RELEASE ;
+
 : CLIENT-READ-UNKNOWN ( -- )
-   s" READ of an unknown uri is E-RESPONSE, logged, and the client serves the next call"
+   s" READ of an unknown uri is E-SERVER-ERROR stating the server's -32002, logged, and the client serves the next call"
    T-LABEL
    [: [: CLIENT @ s" ui://test/none.html" 0 >MS MCP:READ drop ;]
-      MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
-   s" is not a success: status 404" REPLY-LOGGED
+      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32002: Resource not found" T$=
+   REASON:RELEASE
+   s" is a JSON-RPC error: JSON-RPC error -32002: Resource not found: status 404"
+   REPLY-LOGGED
    s" echo" s" {}" ASK TFALSE drop ;
 
 : CLIENT-TOOL-ERROR ( -- )
@@ -1572,6 +1594,11 @@ $A constant LF
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" is an event stream that is not UTF-8: status 200" REPLY-LOGGED
    ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
+   s" an event holding a JSON-RPC error with the null id is E-SERVER-ERROR stating it" T-LABEL
+   [: [: ROUTE-CLIENT @ s" null" s" {}" 0 >MS MCP:CALL drop drop ;]
+      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32600: Invalid Request" T$=
+   REASON:RELEASE
    s" CALL-STRUCTURED of a result without structuredContent is E-RESPONSE" T-LABEL
    [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
@@ -1731,7 +1758,7 @@ TYPED-VARIABLE NEVER MCP:client
    CURL:LOOP-START LOG-INIT SERVER-LOGGED
    s" /mcp" URL MCP:OPEN CLIENT !
    CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED CLIENT-READ
-   CLIENT-UNKNOWN CLIENT-READ-UNKNOWN CLIENT-TOOL-ERROR
+   CLIENT-UNKNOWN CLIENT-INTERNAL CLIENT-READ-UNKNOWN CLIENT-TOOL-ERROR
    CLIENT-BIG CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
@@ -1809,7 +1836,14 @@ variable KEY-SET-U
    asked answer BEARER:ADMIT? if asked answer MCP:HANDLE then ;
 
 : DENIED-ROUTE ( HTTP:request HTTP:response -- ) nip 403 HTTP:STATUS! ;
-: BUSY-ROUTE ( HTTP:request HTTP:response -- ) nip 503 HTTP:STATUS! ;
+: BUSY-ROUTE ( HTTP:request HTTP:response -- )
+   nip {: answer:HTTP:response :}
+   answer 503 HTTP:STATUS!  answer s" Content-Type" s" text/event-stream" HTTP:HEADER! ;
+: ELSEWHERE-ROUTE ( HTTP:request HTTP:response -- )
+   nip {: answer:HTTP:response :}
+   answer 503 HTTP:STATUS!  answer s" Content-Type" s" application/json" HTTP:HEADER!
+   answer S\" {\"jsonrpc\":\"2.0\",\"id\":999,\"error\":{\"code\":-32603,\"message\":\"elsewhere\"}}"
+   HTTP:BODY! ;
 : LIMITED-ROUTE ( HTTP:request HTTP:response -- ) nip 429 HTTP:STATUS! ;
 : TEAPOT-ROUTE ( HTTP:request HTTP:response -- )
    nip {: answer:HTTP:response :}
@@ -1930,9 +1964,11 @@ variable KEY-SET-U
    CLIENT @ MCP:CLOSE
    s" a 403 is E-DENIED" T-LABEL
    s" /denied" MCP:E-DENIED s" rejected the client: status 403" PATH-THROWS
-   s" a 503 is E-UNAVAILABLE" T-LABEL
+   s" a 503 event stream with no event answering the request is E-UNAVAILABLE" T-LABEL
    s" /busy" MCP:E-UNAVAILABLE s" reports the server unavailable: status 503" PATH-THROWS
-   s" a 429 is E-UNAVAILABLE" T-LABEL
+   s" a 503 JSON-RPC error for another request is E-UNAVAILABLE" T-LABEL
+   s" /elsewhere" MCP:E-UNAVAILABLE s" reports the server unavailable: status 503" PATH-THROWS
+   s" a 429 whose body is not JSON-RPC is E-UNAVAILABLE" T-LABEL
    s" /limited" MCP:E-UNAVAILABLE s" reports the server unavailable: status 429" PATH-THROWS
    s" a 418 is E-RESPONSE, logged with its body" T-LABEL
    s" /teapot" MCP:E-RESPONSE s" is not a success: status 418 body: short and stout" PATH-THROWS
@@ -1965,6 +2001,7 @@ variable KEY-SET-U
    s" POST" s" /mcp" [: GUARDED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /denied" [: DENIED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /busy" [: BUSY-ROUTE ;] HTTP:ROUTE
+   s" POST" s" /elsewhere" [: ELSEWHERE-ROUTE ;] HTTP:ROUTE
    s" POST" s" /limited" [: LIMITED-ROUTE ;] HTTP:ROUTE
    s" POST" s" /teapot" [: TEAPOT-ROUTE ;] HTTP:ROUTE
    KEY-SET-FILL
