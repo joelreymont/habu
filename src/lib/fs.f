@@ -70,7 +70,7 @@ public
 $2E constant DOT
 $2F constant SLASH
 
-\ Win32 also takes \ between path components; a path is written with SLASH.
+\ Win32 also takes \ between path components.
 : SEPARATOR? ( n -- bool ) PATH-SEP? ;
 
 EXPORT OS-FILE:EPERM
@@ -525,6 +525,13 @@ public
    ps STR:DATA ps STR:LEN 1 - + c@ SEPARATOR? ;
 
 private
+\ Win32 turns / into \ in every path but one that starts `\\?\`.
+: JOIN-SEPARATOR ( str -- n ) {: ps:str :}
+   HB-TARGET-WINDOWS? 0= if SLASH exit then
+   ps STR:LEN 4 < if SLASH exit then
+   ps STR:DATA 4 >str s" \\?\" STR:= if [char] \ exit then
+   SLASH ;
+
 : JOIN-LEN ( str n -- n ) {: ps:str nu :}
    ps JOIN-SEPARATED? if ps STR:LEN nu + exit then
    ps STR:LEN 1 + nu + ;
@@ -544,7 +551,7 @@ public
       ns dst ps STR:LEN SPAN:SKIP SPAN:COPY
       ps STR:LEN ns STR:LEN + exit
    then
-   SLASH dst ps STR:LEN SPAN:U8!
+   ps JOIN-SEPARATOR dst ps STR:LEN SPAN:U8!
    ns dst ps STR:LEN 1 + SPAN:SKIP SPAN:COPY
    ps STR:LEN 1 + ns STR:LEN + ;
 

@@ -31,7 +31,7 @@ create PZB PATH-CAP 1 + allot
    {: s:str :}
    s PZB PATH-CAP 1 + PATHZ  PZB ;     \ shared scratch
 
-\ A path's root. Win32 takes \ as well as / between components; Habu writes /.
+\ A path's root. Win32 takes \ as well as / between components.
 \ A root's bytes: on Windows `C:\` 3, drive-relative `C:` 2, `\\srv\share\`,
 \ `\\srv\share` or `\\?\UNC\srv\share\` its whole length; then a leading
 \ separator 1, else 0.

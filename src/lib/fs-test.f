@@ -479,6 +479,17 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
    PATH-CAP FS-TEST=
    0 FS-TEST-JOIN-NAME-FILL PATH-CAP FS-TEST= ;
 
+HB-TARGET-WINDOWS? [if]
+: FS-TEST-JOIN-DEVICE ( -- )
+   s" \\?\C:\x" s" y" FS-TEST-JOIN$ s" \\?\C:\x\y" FS-TEST$=
+   s" C:\x" s" y" FS-TEST-JOIN$ s" C:\x/y" FS-TEST$= ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+\ POSIX has no `\\?\` root: the bytes are a plain name.
+: FS-TEST-JOIN-DEVICE ( -- )
+   s" \\?\x" s" y" FS-TEST-JOIN$ s" \\?\x/y" FS-TEST$= ;
+[then]
+
 : FS-TEST-WALK-CB ( str -- ) {: s:str :}
    FS-TEST-WALK-COUNT @ 1 + FS-TEST-WALK-COUNT !
    s s" /alpha/aa-child/deep.txt" STR:ENDS-WITH? if
@@ -1187,6 +1198,7 @@ public
    FS-TEST-FILE-META
    FS-TEST-BASENAME
    FS-TEST-JOIN
+   FS-TEST-JOIN-DEVICE
    FS-TEST-WALK
    FS-TEST-WALK-GONE
    FS-TEST-PATH-CAP-EDGE
