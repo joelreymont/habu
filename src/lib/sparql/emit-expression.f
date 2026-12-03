@@ -7,28 +7,29 @@
 \ for it, one of a fixed list, in lower case.
 \
 \ CONTAINS, STRSTARTS and STRENDS of two native texts, each a string
-\ operand that compares natively or LCASE, UCASE or CONCAT of native
-\ texts, are SQL's own, which the planner estimates: with a literal
-\ second argument `LIKE` its text with `\`, `%` and `_` escaped, of a
-\ column or literal COLLATE "pg_unicode_fast" or its lower or upper, as
-\ a trigram index on them is declared; else strpos, starts_with, and
-\ LIKE of the escaped text.
-\ REGEX of a text column with literal pattern and flags, the pattern
-\ ASCII, is `~` of the column COLLATE "pg_unicode_fast" and
+\ operand that compares natively, STR of a natively bound variable whose
+\ shape holds IRIs alone or literals alone (its text column, else its
+\ term's `value`), or LCASE, UCASE or CONCAT of native texts, are SQL's
+\ own, which the planner estimates: with a literal second argument
+\ `LIKE` its text with `\`, `%` and `_` escaped, of a column, STR or
+\ literal COLLATE "pg_unicode_fast" or its lower or upper, as a trigram
+\ index on them is declared; else strpos, starts_with, and LIKE of the
+\ escaped text.
+\ REGEX of a text column or such a STR with literal pattern and flags,
+\ the pattern ASCII, is `~` of it COLLATE "pg_unicode_fast" and
 \ sparql.regex_operand of them, which the planner computes once and a
-\ trigram index on the column serves; under LC_CTYPE C such an index
-\ misses rows for a non-ASCII cased letter, so any other REGEX is the
-\ generic call.
+\ trigram index on it serves; under LC_CTYPE C such an index misses rows
+\ for a non-ASCII cased letter, so any other REGEX is the generic call.
 \ LCASE and UCASE are lower and upper COLLATE "pg_unicode_fast", CONCAT `||`,
 \ each NULL where an argument is. An argument holding them is built so only
-\ where its bound (a column's bytes, a literal's, three times an LCASE's or
-\ UCASE's argument's, the sum of CONCAT's arguments') is within the share of
-\ the byte limit, so no value it builds passes it; else it is the generic
-\ call's, which fails with SQLSTATE 54000 where it does. LIKE's LCASE or
-\ UCASE of a column or literal has no bound: it enters no answer, is at
-\ most three times its argument, and a per-row error would bar the
-\ index. Each part is written at most three times however deep the calls
-\ nest.
+\ where its bound (a column's or STR's bytes, a literal's, three times an
+\ LCASE's or UCASE's argument's, the sum of CONCAT's arguments') is within
+\ the share of the byte limit, so no value it builds passes it; else it is
+\ the generic call's, which fails with SQLSTATE 54000 where it does.
+\ LIKE's LCASE or UCASE of a column, STR or literal has no bound: it
+\ enters no answer, is at most three times its argument, and a per-row
+\ error would bar the index. Each part is written at most three times
+\ however deep the calls nest.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -387,10 +388,32 @@ private
    plan s" (" SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL)" SQL+ ;
 
-\ Whether e is native text: a string operand that compares natively, or
-\ LCASE, UCASE or CONCAT of native texts.
+\ Where e is STR of a natively bound variable whose shape holds IRIs
+\ alone or literals alone, its binding; else NULL-PTR. A blank node's
+\ STR is an error, so a shape that may hold one stays generic.
+: STR-VAR ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if NULL-PTR exit then
+   state e s" STR" CALL-IS? 0= if NULL-PTR exit then
+   plan e NATIVE-ARGUMENT {: b:^ :}
+   b NULL-PTR = if b exit then
+   plan b HOLDS@ MATCH holds
+      any OF NULL-PTR ENDOF
+      uris OF b ENDOF
+      literals OF drop b ENDOF
+   ;MATCH ;
+
+\ Whether native text e is written whole: no call, or a STR-VAR.
+: LEAF? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan TREE e NODE-K N-CALL <> if true exit then
+   plan e STR-VAR NULL-PTR <> ;
+
+\ Whether e is native text: a string operand that compares natively, a
+\ STR-VAR, or LCASE, UCASE or CONCAT of native texts.
 : TEXT? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
+   plan e STR-VAR NULL-PTR <> if true exit then
    state e NODE-K N-CALL <> if plan e OPERAND-CLASS TEXTUAL = exit then
    state e s" LCASE UCASE CONCAT" CALL-IN? 0= if false exit then
    state e NODE-A@ begin dup 0<> while
@@ -399,16 +422,26 @@ private
       state list NODE-B@
    repeat drop true ;
 
-\ Native text e that is no call: its column or its string.
+\ STR of b's value, an IRI's text or a literal's lexical form: a text
+\ column itself, else its term's `value`.
+: STR-LEAF+ ( ^plan ^binding -- )
+   {: plan b:^ :}
+   plan b BINDING-SHAPE @ STRINGS? if plan PLAN-OUT @ b +BINDING exit then
+   plan s" ((" SQL+ plan plan PLAN-OUT @ b +TERM
+   plan s" )->>'value')" SQL+ ;
+
+\ Native text e that is LEAF?: its column, its STR or its string.
 : LEAF+ ( ^plan n -- )
    {: plan e:n :}
+   plan e STR-VAR {: s:^ :}
+   s NULL-PTR <> if plan s STR-LEAF+ exit then
    plan e NATIVE-VAR {: b:^ :}
    b NULL-PTR <> if plan PLAN-OUT @ b +BINDING exit then
    plan plan TREE e TEXT$ STRING+ ;
 
 : LEAF-BYTES+ ( ^plan n -- )
    {: plan e:n :}
-   plan e NATIVE-VAR NULL-PTR = if
+   plan TREE e NODE-K N-LITERAL = if
       plan PLAN-OUT @ plan TREE e TEXT$ STR:LEN +INT exit
    then
    plan s" octet_length(" SQL+ plan e LEAF+ plan s" )" SQL+ ;
@@ -417,7 +450,7 @@ private
 \ one past the share so no depth overflows a bigint.
 : MAX-BYTES+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
-   state e NODE-K N-CALL <> if plan e LEAF-BYTES+ exit then
+   plan e LEAF? if plan e LEAF-BYTES+ exit then
    state e s" CONCAT" CALL-IS? if
       plan s" (0::bigint" SQL+
       state e NODE-A@ begin dup 0<> while
@@ -431,7 +464,7 @@ private
 \ Native text e built with no bound.
 : PLAIN+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
-   state e NODE-K N-CALL <> if plan e LEAF+ exit then
+   plan e LEAF? if plan e LEAF+ exit then
    state e s" CONCAT" CALL-IS? if
       plan s" (''" SQL+
       state e NODE-A@ begin dup 0<> while
@@ -447,7 +480,7 @@ private
 \ Native text e as SQL text.
 : TEXT+ ( ^plan n -- )
    {: plan e:n :}
-   plan TREE e NODE-K N-CALL <> if plan e LEAF+ exit then
+   plan e LEAF? if plan e LEAF+ exit then
    plan s" (CASE WHEN " SQL+ plan e MAX-BYTES+
    plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e PLAIN+
    plan s"  ELSE (" SQL+ plan e SQL-EXPRESSION
@@ -485,11 +518,11 @@ private
 \ Native text e as LIKE's left side.
 : LIKE-OPERAND+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
-   state e NODE-K N-CALL <> if
+   plan e LEAF? if
       plan e LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ exit
    then
    state e s" LCASE UCASE" CALL-IN? if
-      state state e 0 ARGUMENT@ NODE-K N-CALL <> if plan e PLAIN+ exit then
+      plan state e 0 ARGUMENT@ LEAF? if plan e PLAIN+ exit then
    then
    plan e TEXT+ ;
 
@@ -519,13 +552,18 @@ private
    then
    plan a b state call s" STRSTARTS" CALL-IS? POSITION+ ;
 
-\ Whether it is REGEX of a text column and literals, the pattern ASCII.
+\ Whether e is a variable's native text: its text column or a STR-VAR.
+: VAR-TEXT? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan e STR-VAR NULL-PTR <> if true exit then
+   plan e NATIVE-VAR NULL-PTR = if false exit then
+   plan e OPERAND-CLASS TEXTUAL = ;
+
+\ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
 : REGEX-TEST? ( ^plan n -- bool )
    {: plan call:n :} plan TREE {: state :}
    state call s" REGEX" CALL-IS? 0= if false exit then
-   state call 0 ARGUMENT@ {: e:n :}
-   plan e NATIVE-VAR NULL-PTR = if false exit then
-   plan e OPERAND-CLASS TEXTUAL <> if false exit then
+   plan state call 0 ARGUMENT@ VAR-TEXT? 0= if false exit then
    state call 1 ARGUMENT@ {: p:n :}
    plan p LITERAL-CLASS TEXTUAL <> if false exit then
    state call CALL-COUNT 3 = if
@@ -536,7 +574,7 @@ private
       text STR:DATA i + c@ $7F > if false unloop exit then
    loop true ;
 
-\ `~` of the column and the operand of the pattern and flags, '' if none.
+\ `~` of the text and the operand of the pattern and flags, '' if none.
 : REGEX-TEST+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
    plan s" (" SQL+ plan state call 0 ARGUMENT@ LEAF+

@@ -2692,6 +2692,45 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, 'é', 'i')) }"
    TYPED-STORE al PAIR-SQL s" sparql.regex(" STR:COUNT-SUB 1 T= ;
 
+\ Objects of t.a: a column whose shape may hold any term.
+: ANY-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"node\": {\"in\": \"t.node\", \"out\": \"t.node_term\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"node\", \"notnull\": true}}]}" ;
+
+\ STR of a variable whose shape holds IRIs alone or literals alone is
+\ native text: its term's `value`, or a text column itself.
+: TEST-STR-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a string test of an IRI's STR is a LIKE of its value" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(STRSTARTS(STR(?s), 'u')) }"
+   TYPED-STORE al PAIR-SQL {: iri:str :}
+   iri s\" ->>'value') COLLATE \"pg_unicode_fast\" LIKE $"
+   STR:COUNT-SUB 1 T=
+   iri s" sparql.str(" STR:COUNT-SUB 0 T=
+   s" a bound of an IRI's STR is its value's bytes" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(STRSTARTS(?x, CONCAT(STR(?s), 'a'))) }"
+   TYPED-STORE al PAIR-SQL s" octet_length(((" STR:COUNT-SUB 1 T=
+   s" a string test of an IRI's STR's LCASE is a LIKE of its lower" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(LCASE(STR(?s)), 'u')) }"
+   TYPED-STORE al PAIR-SQL {: low:str :}
+   low s\" ->>'value') COLLATE \"pg_unicode_fast\") LIKE $" STR:COUNT-SUB 1 T=
+   low s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a string test of a text column's STR is a LIKE of it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(STRSTARTS(STR(?x), 'A')) }"
+   TYPED-STORE al PAIR-SQL {: txt:str :}
+   txt s\" (t1.o COLLATE \"pg_unicode_fast\" LIKE $" STR:COUNT-SUB 1 T=
+   txt s" sparql.str(" STR:COUNT-SUB 0 T=
+   s" a string test of STR of any term is the generic call" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?x FILTER(STRSTARTS(STR(?x), 'A')) }"
+   ANY-STORE al PAIR-SQL {: any:str :}
+   any s" sparql.str(" STR:COUNT-SUB 1 T=
+   any s" LIKE" STR:COUNT-SUB 0 T=
+   s" REGEX of an IRI's STR is `~` of its value" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(STR(?s), '^u')) }"
+   TYPED-STORE al PAIR-SQL {: re:str :}
+   re s\" ->>'value') COLLATE \"pg_unicode_fast\" ~ sparql.regex_operand("
+   STR:COUNT-SUB 1 T=
+   re s" sparql.regex(" STR:COUNT-SUB 0 T= ;
+
 \ How often sql calls a kind or datatype function or a TYPED-STORE
 \ shape's `out`.
 : KIND-CALLS ( str -- n )
@@ -3060,6 +3099,7 @@ HEAVY-SLICE-READ
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
+   [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
