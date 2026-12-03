@@ -1,0 +1,350 @@
+\ com.f - calls into COM interfaces on Windows, package COM. Every method call
+\ goes through oleaut32's DispCallFunc: METHOD names the vtable byte offset
+\ and argument count, PASS and PASS-R stage each argument as a VT_I8 or VT_R8
+\ VARIANTARG, and DONE or DONE-N make the call, whose result is read as VT_UI4,
+\ the method's 32-bit result. An interface CREATE-INSTANCE, QUERY, QUERY? or
+\ OWN answers, or a method writes into an OUT-SLOT cell, is released when its
+\ arena is, newest first, as are >BSTR's strings; a call record lives in the
+\ arena METHOD takes.
+\ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
+\ thrown as E-COM; each call first clears the thread's error object, so a
+\ description is the failing call's. HRESULTs are answered as their 32 bits.
+\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
+\ vector the task's ending releases (the main task's lasts the process), and
+\ the VARIANT a Release answers into.
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/arena.f
+require src/lib/error.f
+require src/lib/ffi-abi.f
+require src/lib/fmt.f
+require src/lib/heap.f
+require src/lib/ieee754.f
+require src/lib/le.f
+require src/lib/log.f
+require src/lib/string.f
+require src/lib/task.f
+require src/lib/utf16.f
+require src/lib/uuid.f
+require src/lib/vector.f
+
+package COM
+private
+
+\ Codes -10140..-10149, the block after CMS's.
+-10140 constant E-FIRST
+-10149 constant E-LAST
+
+public
+
+-10140 s" a COM call answered a failed HRESULT" ERROR:FAULT E-COM
+
+\ An interface pointer.
+NEWTYPE unknown
+\ A method call being staged.
+NEWTYPE call
+
+private
+
+LIBRARY oleaut32.dll
+FUNCTION: DISP-CALL DispCallFunc ( n n n n n ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SYS-ALLOC SysAllocStringLen ( ^u8 n -- n ) ;FUNCTION
+FUNCTION: SYS-FREE SysFreeString ( n -- ) ;FUNCTION
+FUNCTION: SYS-BYTES SysStringByteLen ( n -- u32 ) ;FUNCTION
+FUNCTION: GET-ERROR-INFO GetErrorInfo ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-ERROR-INFO SetErrorInfo ( n n -- i32 ) ;FUNCTION
+LIBRARY ole32.dll
+FUNCTION: CO-INIT CoInitializeEx ( n n -- i32 ) ;FUNCTION
+FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
+FUNCTION: CO-CREATE CoCreateInstance ( ^u8 n n ^u8 ^u8 -- i32 ) ;FUNCTION
+
+4 constant CC-STDCALL
+5 constant VT-R8
+19 constant VT-UI4
+20 constant VT-I8
+2 constant COINIT-APARTMENT        \ COINIT_APARTMENTTHREADED
+$15 constant CLSCTX-SERVER         \ in-process, local and remote servers
+$80004002 constant E-NOINTERFACE
+$8007000E constant E-OUTOFMEMORY
+$FFFFFFFF constant LOW32
+\ IUnknown's and IErrorInfo's vtable byte offsets.
+0 constant QUERY-SLOT
+16 constant RELEASE-SLOT
+40 constant DESCRIPTION-SLOT
+
+\ An x64 VARIANTARG: vt in the low 16 bits of the first cell, whose three
+\ reserved words stay zero, and the value in the second.
+STRUCTURE arg DERIVE addr
+   FIELD vt n
+   FIELD value n
+   FIELD high n
+;STRUCTURE
+
+\ METHOD's record. `values` holds `count` VARIANTARGs and the result's, then
+\ `args`, their addresses, then `types`, their VARTYPEs.
+STRUCTURE frame DERIVE addr
+   FIELD this n
+   FIELD offset n
+   FIELD count n
+   FIELD staged n
+   FIELD values ^u8
+   FIELD args ^u8
+   FIELD types ^u8
+;STRUCTURE
+
+CAST: >ARG ( ^u8 -- ^arg )
+CAST: >FRAME ( ^u8 -- ^frame )
+CAST: FRAME>CALL ( ^frame -- call )
+CAST: CALL>FRAME ( call -- ^frame )
+CAST: UNKNOWN>N ( unknown -- n )
+CAST: >UNKNOWN-CELL ( ^u8 -- ^unknown )
+\ A BSTR's characters, SysStringByteLen bytes long.
+CAST: BSTR>BYTES ( n -- ^u8 )
+
+\ The task's latest E-COM: its HRESULT, and its description, null until the
+\ task's first.
+TASK:+USER LAST-HR n
+TASK:+USER LAST-TEXT ^VEC:vector<u8>
+TASK:+USER RELEASED arg
+
+: FAILED? ( n -- bool ) $80000000 and 0<> ;
+
+: RELEASE ( n -- )
+   RELEASE-SLOT CC-STDCALL VT-UI4 0 NULL-PTR NULL-PTR RELEASED BYTE-VIEW
+   DISP-CALL drop ;
+
+: RELEASE-HELD ( ^u8 -- )
+   CELL-VIEW @ {: u:n :}
+   u 0<> if u RELEASE then ;
+
+public
+
+\ A cell for an interface out-parameter, zero until a method writes one there;
+\ that interface is released with the arena, a cell still 0 releases nothing.
+: OUT-SLOT ( ^ARENA:arena -- ^unknown )
+   1 cells [: RELEASE-HELD ;] ARENA:ALLOC-DISPOSE drop >UNKNOWN-CELL ;
+
+private
+
+: FRESH ( -- ) 0 0 SET-ERROR-INFO drop ;
+
+: FREE-HELD-BSTR ( ^u8 -- ) CELL-VIEW @ SYS-FREE ;
+
+: NTH-ARG ( ^frame n -- ^arg )
+   ARG-BYTES * swap FRAME-VALUES @ + >ARG ;
+
+: STAGE ( call n n -- call )
+   {: c:call vt:n v:n :}
+   c CALL>FRAME {: f:^ :}
+   f FRAME-STAGED @ {: i:n :}
+   f i NTH-ARG {: a:^ :}
+   vt a ARG-VT !
+   v a ARG-VALUE !
+   vt f FRAME-TYPES @ i 2 * + LE:U16!
+   a FFI:>CELL f FRAME-ARGS @ i cells + CELL-VIEW !
+   i 1+ f FRAME-STAGED !
+   c ;
+
+\ DispCallFunc's HRESULT and the method's result.
+: INVOKE ( call -- n n )
+   CALL>FRAME {: f:^ :}
+   FRESH
+   f f FRAME-COUNT @ NTH-ARG {: r:^ :}
+   f FRAME-THIS @ f FRAME-OFFSET @ CC-STDCALL VT-UI4 f FRAME-COUNT @
+   f FRAME-TYPES @ f FRAME-ARGS @ r BYTE-VIEW DISP-CALL
+   r ARG-VALUE @ LOW32 and ;
+
+public
+
+: METHOD ( ^ARENA:arena unknown n n -- call )
+   {: a:^ u:unknown off:n count:n :}
+   a FRAME-BYTES ARENA:ALLOC drop >FRAME {: f:^ :}
+   count 1+ ARG-BYTES * {: arg-bytes:n :}
+   a arg-bytes count cells + count 2 * + ARENA:ALLOC drop {: p:^ :}
+   p f FRAME-VALUES !
+   p arg-bytes + f FRAME-ARGS !
+   p arg-bytes + count cells + f FRAME-TYPES !
+   u UNKNOWN>N f FRAME-THIS !
+   off f FRAME-OFFSET !
+   count f FRAME-COUNT !
+   f FRAME>CALL ;
+
+: PASS ( call n -- call ) VT-I8 swap STAGE ;
+
+: PASS-R ( call r -- call ) IEEE754:F64>BITS VT-R8 swap STAGE ;
+
+private
+
+: TEXT-DISPOSE ( -- )
+   LAST-TEXT @ VEC:DELETE  NULL-PTR LAST-TEXT ! ;
+
+: TEXT-REGISTER ( -- )
+   TASK:SELF-N 0= if exit then
+   [: TEXT-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
+
+\ A rejected registration releases the vector, so a live one has its release armed.
+: TEXT-OPEN ( -- )
+   LAST-TEXT @ NULL-PTR <> if exit then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW LAST-TEXT !
+   [: TEXT-REGISTER ;] catch {: code:n :}
+   code 0<> if TEXT-DISPOSE code throw then ;
+
+: APPEND-BSTR ( n ^VEC:vector<u8> -- )
+   {: b:n v:^ :}
+   [: b BSTR>BYTES b SYS-BYTES >str v UTF16:APPEND-LE>UTF8 ;]
+   [: b SYS-FREE ;] finally ;
+
+\ The thread's error object's description, appended to LAST-TEXT.
+: DESCRIBE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a OUT-SLOT {: info:^ :}
+   0 info BYTE-VIEW GET-ERROR-INFO drop
+   info @ UNKNOWN>N 0= if exit then
+   a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
+   a info @ DESCRIPTION-SLOT 1 METHOD
+   out FFI:>CELL PASS INVOKE {: hr:n result:n :}
+   hr FAILED? result FAILED? or if exit then
+   out @ 0= if exit then
+   out @ LAST-TEXT @ APPEND-BSTR ;
+
+\ Records the HRESULT as the task's latest E-COM, logs it and throws E-COM.
+: FAIL ( n -- )
+   LOW32 and {: hr:n :}
+   hr LAST-HR !
+   TEXT-OPEN
+   LAST-TEXT @ 0 VEC:RESIZE
+   [: DESCRIBE ;] ARENA:WITH
+   LAST-TEXT @ VEC:BYTES {: text:str :}
+   LOG:ERROR s" com" LOG:LINE
+   s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
+   text STR:LEN 0<> if s" : " LOG:TEXT+ text LOG:TEXT+ then
+   LOG:;LINE
+   E-COM throw ;
+
+: CHECKED ( n -- ) dup FAILED? if FAIL then drop ;
+
+\ Registry-format GUID text: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}.
+: REGISTRY? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 38 <> if false exit then
+   s STR:DATA c@ [char] { <> if false exit then
+   s STR:DATA 37 + c@ [char] } <> if false exit then
+   s STR:DATA 1+ 36 >str UUID:TEXT? ;
+
+: HEX-AT ( str n n -- n )
+   {: s:str at:n len:n :}
+   0 len 0 ?do 4 lshift s STR:DATA at + i + c@ STR:HEX-DIGIT-VALUE or loop ;
+
+\ Lays the low `k` bytes of `v`, the lowest first.
+: LE, ( n n -- )
+   {: v:n k:n :}
+   k 0 ?do v i 8 * rshift $FF and c, loop ;
+
+: GUID-REJECT ( str -- )
+   {: t:str :}
+   s" E-BAD-DECLARATION" REJECTION:OPEN
+   s" `GUID:` takes a GUID in registry format" REJECTION:EMIT-STR
+   t REJECTION:AT  s" not a GUID" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" write it as {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}, 32 hex digits" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Data1, Data2 and Data3 little-endian, then Data4's eight bytes in order.
+: GUID, ( str -- )
+   {: s:str :}
+   s REGISTRY? 0= if s GUID-REJECT then
+   s 1 8 HEX-AT 4 LE,
+   s 10 4 HEX-AT 2 LE,
+   s 15 4 HEX-AT 2 LE,
+   2 0 ?do s 20 i 2 * + 2 HEX-AT c, loop
+   6 0 ?do s 25 i 2 * + 2 HEX-AT c, loop ;
+
+: OWN-IN ( unknown ^ARENA:arena -- ) OUT-SLOT ! ;
+
+public
+
+\ The method's 32-bit result; E-COM only when DispCallFunc fails.
+: DONE-N ( call -- n )
+   INVOKE {: hr:n result:n :}
+   hr CHECKED
+   result ;
+
+: DONE ( call -- ) DONE-N CHECKED ;
+
+\ Defines NAME ( -- ^u8 ), the 16 bytes of the GUID the text after it names.
+\ Global: a package word ending in a colon cannot be reached qualified.
+global
+: GUID: ( -- )
+   create parse-name GUID,
+   does> ( -- ^u8 ) ;
+parses: GUID: 2
+public
+
+\ Runs the body in a single-threaded apartment with an arena its interfaces
+\ live in, released before the apartment is left, however the body ends.
+: WITH-STA ( R [ R ^ARENA:arena -- S ] -- S )
+   {: body :}
+   FRESH
+   0 COINIT-APARTMENT CO-INIT CHECKED
+   body [: ARENA:WITH ;] [: CO-UNINIT ;] finally ;
+
+: CREATE-INSTANCE ( ^ARENA:arena ^u8 ^u8 -- unknown )
+   {: a:^ clsid:^ iid:^ :}
+   a OUT-SLOT {: out:^ :}
+   FRESH
+   clsid 0 CLSCTX-SERVER iid out BYTE-VIEW CO-CREATE CHECKED
+   out @ ;
+
+\ QueryInterface's result, and whether the object answers the IID; E-COM for
+\ any failure but E_NOINTERFACE.
+: QUERY? ( ^ARENA:arena unknown ^u8 -- unknown bool )
+   {: a:^ u:unknown iid:^ :}
+   a OUT-SLOT {: out:^ :}
+   a u QUERY-SLOT 2 METHOD iid FFI:>CELL PASS out FFI:>CELL PASS
+   DONE-N {: hr:n :}
+   hr E-NOINTERFACE = if out @ false exit then
+   hr CHECKED
+   out @ true ;
+
+: QUERY ( ^ARENA:arena unknown ^u8 -- unknown )
+   {: a:^ u:unknown iid:^ :}
+   a OUT-SLOT {: out:^ :}
+   a u QUERY-SLOT 2 METHOD iid FFI:>CELL PASS out FFI:>CELL PASS DONE
+   out @ ;
+
+\ The interface, released with the arena, or at once when the arena cannot
+\ take it.
+: OWN ( ^ARENA:arena unknown -- unknown )
+   {: a:^ u:unknown :}
+   u a [: OWN-IN ;] catch {: code:n :}
+   code 0<> if u UNKNOWN>N RELEASE code throw then
+   u ;
+
+\ A BSTR of the text, freed with the arena.
+: >BSTR ( ^ARENA:arena str -- n )
+   {: a:^ s:str :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s v UTF16:APPEND-UTF8>LE
+   a 1 cells [: FREE-HELD-BSTR ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW {: held:^ :}
+   v VEC:BYTES {: w:str :}
+   FRESH
+   w STR:DATA w STR:LEN 2 / SYS-ALLOC {: b:n :}
+   b 0= if E-OUTOFMEMORY FAIL then
+   b held !
+   b ;
+
+\ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
+\ the empty text.
+: BSTR> ( ^ARENA:arena n -- str )
+   {: a:^ b:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   b 0<> if b v APPEND-BSTR then
+   v VEC:BYTES ;
+
+\ The task's latest E-COM: its HRESULT and its IErrorInfo description, empty
+\ when the call set none. Valid until the task's next E-COM.
+: FAILURE ( -- n str )
+   LAST-HR @
+   LAST-TEXT @ NULL-PTR = if s" " exit then
+   LAST-TEXT @ VEC:BYTES ;
+
+;package

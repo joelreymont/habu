@@ -1,0 +1,205 @@
+\ E2E of package COM against Windows' own servers: stdole2.tlb's ITypeLib, a
+\ WIC imaging factory and bitmap. A windows-x86-64 program: build it and run
+\ its MAIN by hand; it needs COM, so it runs in no suite. Fails on: a wrong
+\ argument or result through DispCallFunc (integers, BSTR in and out, doubles
+\ in and out); a failed HRESULT not E-COM, or FAILURE not its HRESULT; FAILURE
+\ answering an earlier call's description, or none the failing call set; QUERY?
+\ answering true for an IID the object does not answer; an owned interface
+\ released out of newest-first order, twice or never; WITH-STA's apartment not
+\ left when its body throws.
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/com.f
+require src/lib/arena.f
+require src/lib/ffi-abi.f
+require src/lib/ieee754.f
+require src/lib/test/assert.f
+
+package COM-TEST
+private
+
+LIBRARY oleaut32.dll
+FUNCTION: LOAD-TLB LoadTypeLibEx ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CREATE-ERROR-INFO CreateErrorInfo ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-ERROR-INFO SetErrorInfo ( n n -- i32 ) ;FUNCTION
+LIBRARY ole32.dll
+FUNCTION: CO-INIT CoInitializeEx ( n n -- i32 ) ;FUNCTION
+FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
+
+2 constant REGKIND-NONE
+2 constant CACHE-ON-LOAD           \ WICBitmapCacheOnLoad
+2 constant COINIT-APARTMENT        \ COINIT_APARTMENTTHREADED
+\ Vtable byte offsets.
+8 constant ADDREF-SLOT
+16 constant RELEASE-SLOT
+24 constant TYPE-COUNT-SLOT        \ ITypeLib::GetTypeInfoCount
+72 constant DOCUMENTATION-SLOT     \ ITypeLib::GetDocumentation
+136 constant CREATE-BITMAP-SLOT    \ IWICImagingFactory::CreateBitmap
+40 constant GET-RESOLUTION-SLOT    \ IWICBitmapSource::GetResolution
+80 constant SET-RESOLUTION-SLOT    \ IWICBitmap::SetResolution
+40 constant SET-DESCRIPTION-SLOT   \ ICreateErrorInfo::SetDescription
+
+GUID: WIC-FACTORY {cacaf262-9370-4615-a13b-9f5539da4c0a}
+GUID: IWIC-FACTORY {ec5ec8a9-c395-4314-9c77-54d7a935ff70}
+GUID: BGRA32 {6fddc324-4e03-4bfe-b185-3d77768dc90f}
+GUID: IUNKNOWN {00000000-0000-0000-c000-000000000046}
+GUID: NOT-ANSWERED {0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}
+GUID: IERRORINFO {1cf2b120-547d-101b-8e65-08002b2bd119}
+GUID: UNREGISTERED {5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d}
+
+CAST: UNKNOWN>N ( COM:unknown -- n )
+
+\ A test action's record: the object whose count it reads, the arena it
+\ calls through and where it stores the count.
+STRUCTURE probe DERIVE addr
+   FIELD object COM:unknown
+   FIELD arena ^ARENA:arena
+   FIELD seen ^n
+;STRUCTURE
+
+CAST: >PROBE ( ^u8 -- ^probe )
+
+: CELLS-IN ( ^ARENA:arena n -- ^n ) cells ARENA:ALLOC drop CELL-VIEW ;
+
+\ The object's reference count: AddRef's answer less the one it added.
+: REFS ( ^ARENA:arena COM:unknown -- n )
+   {: a:^ u:COM:unknown :}
+   a u ADDREF-SLOT 0 COM:METHOD COM:DONE-N drop
+   a u RELEASE-SLOT 0 COM:METHOD COM:DONE-N ;
+
+: RECORD ( ^u8 -- )
+   >PROBE {: p:^ :}
+   p PROBE-ARENA @ p PROBE-OBJECT @ REFS p PROBE-SEEN @ ! ;
+
+\ Registers an action in `in` that stores the object's count in `seen`.
+: WATCH ( ^ARENA:arena ^ARENA:arena COM:unknown ^n -- )
+   {: in:^ a:^ u:COM:unknown seen:^ :}
+   in PROBE-BYTES [: RECORD ;] ARENA:ALLOC-DISPOSE drop >PROBE {: p:^ :}
+   u p PROBE-OBJECT !
+   a p PROBE-ARENA !
+   seen p PROBE-SEEN ! ;
+
+: TYPELIB ( ^ARENA:arena -- COM:unknown )
+   {: a:^ :}
+   a COM:OUT-SLOT {: out:^ :}
+   a s" stdole2.tlb" COM:>BSTR REGKIND-NONE out BYTE-VIEW LOAD-TLB
+   s" LoadTypeLibEx loads stdole2.tlb by a >BSTR name" T-LABEL 0 T=
+   out @ ;
+
+: TEST-TYPELIB ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TYPELIB {: lib:COM:unknown :}
+   s" GetTypeInfoCount answers stdole2's types through DONE-N" T-LABEL
+   a lib TYPE-COUNT-SLOT 0 COM:METHOD COM:DONE-N 0 > TTRUE
+   a 4 CELLS-IN {: outs:^ :}
+   a lib DOCUMENTATION-SLOT 5 COM:METHOD -1 COM:PASS
+   outs FFI:>CELL COM:PASS  outs FFI:>CELL 1 cells + COM:PASS
+   outs FFI:>CELL 2 cells + COM:PASS  outs FFI:>CELL 3 cells + COM:PASS
+   COM:DONE
+   s" GetDocumentation's name BSTR reads back" T-LABEL
+   a outs @ COM:BSTR> s" stdole" T$=
+   s" GetDocumentation's doc string BSTR reads back" T-LABEL
+   a outs 1 cells + @ COM:BSTR> s" OLE Automation" T$=
+   a outs 3 cells + @ COM:BSTR> drop ;
+
+: BITMAP ( ^ARENA:arena COM:unknown -- COM:unknown )
+   {: a:^ factory:COM:unknown :}
+   a COM:OUT-SLOT {: out:^ :}
+   a factory CREATE-BITMAP-SLOT 5 COM:METHOD 64 COM:PASS 32 COM:PASS
+   BGRA32 FFI:>CELL COM:PASS CACHE-ON-LOAD COM:PASS out FFI:>CELL COM:PASS
+   COM:DONE
+   out @ ;
+
+: TEST-DOUBLES ( ^ARENA:arena COM:unknown -- )
+   {: a:^ bitmap:COM:unknown :}
+   a bitmap SET-RESOLUTION-SLOT 2 COM:METHOD 72.5 COM:PASS-R 150.25 COM:PASS-R
+   COM:DONE
+   a 2 CELLS-IN {: outs:^ :}
+   a bitmap GET-RESOLUTION-SLOT 2 COM:METHOD
+   outs FFI:>CELL COM:PASS  outs FFI:>CELL 1 cells + COM:PASS  COM:DONE
+   s" GetResolution reads back SetResolution's x" T-LABEL
+   outs @ 72.5 IEEE754:F64>BITS T=
+   s" GetResolution reads back SetResolution's y" T-LABEL
+   outs 1 cells + @ 150.25 IEEE754:F64>BITS T= ;
+
+: TEST-FAILED ( ^ARENA:arena COM:unknown -- )
+   {: a:^ bitmap:COM:unknown :}
+   s" QUERY of an IID the bitmap does not answer throws E-COM" T-LABEL
+   [: a bitmap NOT-ANSWERED COM:QUERY drop ;] COM:E-COM TTHROWSQ
+   s" FAILURE answers E_NOINTERFACE" T-LABEL
+   COM:FAILURE drop $80004002 T=
+   s" QUERY? answers false for it" T-LABEL
+   a bitmap NOT-ANSWERED COM:QUERY? TFALSE drop
+   s" QUERY? answers true for an IID the object answers" T-LABEL
+   a bitmap IUNKNOWN COM:QUERY? TTRUE drop ;
+
+\ Two references owned by `in`, each followed by an action that reads the
+\ factory's count: newest first, the second action sees both, the first one.
+: OWN-TWO ( ^ARENA:arena COM:unknown ^n ^ARENA:arena -- )
+   {: a:^ factory:COM:unknown seen:^ in:^ :}
+   in factory IWIC-FACTORY COM:QUERY drop
+   in a factory seen WATCH
+   in factory IWIC-FACTORY COM:QUERY drop
+   in a factory seen 1 cells + WATCH ;
+
+: TEST-ORDER ( ^ARENA:arena COM:unknown -- )
+   {: a:^ factory:COM:unknown :}
+   a factory REFS {: base:n :}
+   a 2 CELLS-IN {: seen:^ :}
+   a factory seen [: OWN-TWO ;] ARENA:WITH
+   s" the newest reference is released first" T-LABEL
+   seen 1 cells + @ base 2 + T=
+   s" the older reference is released next" T-LABEL
+   seen @ base 1+ T=
+   s" every owned reference is released once" T-LABEL
+   a factory REFS base T= ;
+
+\ Leaves the thread an error object whose description no later call set.
+: STALE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a COM:OUT-SLOT {: made:^ :}
+   made BYTE-VIEW CREATE-ERROR-INFO
+   s" CreateErrorInfo makes an error object" T-LABEL 0 T=
+   a made @ SET-DESCRIPTION-SLOT 1 COM:METHOD
+   a s" stale" COM:>BSTR COM:PASS COM:DONE
+   0 a made @ IERRORINFO COM:QUERY UNKNOWN>N SET-ERROR-INFO
+   s" SetErrorInfo sets the thread's error object" T-LABEL 0 T= ;
+
+: TEST-STALE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a STALE
+   s" CREATE-INSTANCE for an IID the factory does not answer throws E-COM" T-LABEL
+   [: a WIC-FACTORY NOT-ANSWERED COM:CREATE-INSTANCE drop ;] COM:E-COM TTHROWSQ
+   s" FAILURE answers no description an earlier call set" T-LABEL
+   COM:FAILURE nip STR:LEN 0 T=
+   s" CREATE-INSTANCE of an unregistered class throws E-COM" T-LABEL
+   [: a UNREGISTERED IUNKNOWN COM:CREATE-INSTANCE drop ;] COM:E-COM TTHROWSQ
+   s" FAILURE answers the failing call's description" T-LABEL
+   COM:FAILURE nip STR:LEN 0<> TTRUE ;
+
+: RUN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEST-TYPELIB
+   a WIC-FACTORY IWIC-FACTORY COM:CREATE-INSTANCE {: factory:COM:unknown :}
+   a factory BITMAP {: bitmap:COM:unknown :}
+   a bitmap TEST-DOUBLES
+   a bitmap TEST-FAILED
+   a factory TEST-ORDER
+   a TEST-STALE ;
+
+\ Run outside any apartment: CoInitializeEx answers S_OK (0) on a thread
+\ outside one, S_FALSE (1) on one already in it.
+: TEST-LEAVE ( -- )
+   s" a throw out of WITH-STA's body passes out" T-LABEL
+   [: [: drop E-DIV-ZERO throw ;] COM:WITH-STA ;] E-DIV-ZERO TTHROWSQ
+   s" WITH-STA leaves the apartment when its body throws" T-LABEL
+   0 COINIT-APARTMENT CO-INIT 0 T=
+   CO-UNINIT ;
+
+global
+: MAIN ( -- )
+   T-RESET
+   [: RUN ;] COM:WITH-STA
+   TEST-LEAVE
+   T-REPORT ;
+private
+;package

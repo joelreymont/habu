@@ -400,6 +400,7 @@ require src/os/env-base.f
 \ Fonts through HarfBuzz: $7B00..$7BFF, minted in src/lib/font.f, which owns
 \ package FONT.
 \ Signed files' content (package CMS): -10130..-10139, minted in src/lib/cms.f.
+\ COM calls (package COM): -10140..-10149, minted in src/lib/com.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST
