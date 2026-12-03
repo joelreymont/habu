@@ -1025,17 +1025,35 @@ $40 constant INTEGER-BIT
    then
    s" send a whole number" ;
 
-: TYPE-FIX$ ( ^node ^place -- str ) {: nd:^ pl:^ :}
+\ The quoted names the node requires, in the schema's order: `a`, `b` and `c`.
+: SAY-REQUIRED ( ^node ^place -- ) {: nd:^ pl:^ :}
+   nd NODE-REQUIRED @ begin dup NULL-PTR <> while
+      dup ENTRY-NAME @ pl QUOTE
+      ENTRY-NEXT @ dup NULL-PTR <> if
+         dup ENTRY-NEXT @ NULL-PTR = if s"  and " else s" , " then
+         pl ADD
+      then
+   repeat drop ;
+
+\ The fix for a value not of the node's type; a node whose one type is
+\ `object` and which requires names says the members to send.
+: TYPE-FIX ( ^node ^place -- ) {: nd:^ pl:^ :}
    nd NODE-TYPES @ {: t:n :}
    pl PLACE-KIND @ NUMBER-BIT and 0<> t INTEGER-BIT and 0<> and if
-      pl WHOLE-FIX$ exit
+      pl WHOLE-FIX$ pl FIX exit
    then
-   t dup 1- and 0= if s" send a value of that type" exit then
-   s" send a value of one of those types" ;
+   nd NODE-REQUIRED @ {: en:^ :}
+   t OBJECT-BIT = en NULL-PTR <> and if
+      s" ; send an object with member" pl ADD
+      en ENTRY-NEXT @ NULL-PTR <> if s" s" pl ADD then
+      s"  " pl ADD  nd pl SAY-REQUIRED exit
+   then
+   t dup 1- and 0= if s" send a value of that type" pl FIX exit then
+   s" send a value of one of those types" pl FIX ;
 
 : WRONG-TYPE ( ^node ^place -- ) {: nd:^ pl:^ :}
    pl EXPECTED  s" a value of type " pl ADD  nd pl SAY-TYPES
-   pl FOUND  nd pl TYPE-FIX$ pl FIX ;
+   pl FOUND  nd pl TYPE-FIX ;
 
 \ ---- enum and numbers ------------------------------------------------------
 

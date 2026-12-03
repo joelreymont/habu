@@ -164,7 +164,17 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    SAPD$ s\" {\"filter\":\"x\",\"top\":5,\"key\":{\"a\":\"b\"}}" PASSES
    s" VALID? rejects a root of the wrong type" T-LABEL
    SAPD$ s" []"
-   s" : expected a value of type `object`, found `[]`; send a value of that type"
+   s" : expected a value of type `object`, found `[]`; send an object with member `filter`"
+   FAILS
+   s" VALID? names the member an object of the wrong type needs" T-LABEL
+   s\" {\"type\":\"object\",\"required\":[\"mm\"],\"properties\":{\"mm\":{\"type\":\"number\"}}}"
+   s" 1"
+   s" : expected a value of type `object`, found `1`; send an object with member `mm`"
+   FAILS
+   s" VALID? names the members an object of the wrong type needs" T-LABEL
+   s\" {\"type\":\"object\",\"required\":[\"x\",\"y\"],\"properties\":{\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"}}}"
+   s" 1"
+   s" : expected a value of type `object`, found `1`; send an object with members `x` and `y`"
    FAILS
    s" VALID? rejects a member properties does not name, listing them" T-LABEL
    SAPD$ s\" {\"filters\":\"x\"}"
