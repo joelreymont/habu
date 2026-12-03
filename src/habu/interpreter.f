@@ -915,16 +915,28 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 : PUSH-XT ( -- )
    [: TICKED TICK-OBSERVE TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL ;
 
-: LITERAL? ( -- bool )
+: QUOTE-LITERAL? ( -- bool )
    S\" s\q" TOKEN-IS? if PUSH-STR true exit then
    S\" c\q" TOKEN-IS? if PUSH-CSTR true exit then
    S\" .\q" TOKEN-IS? if TYPE-STR true exit then
+   false ;
+
+: ESC-LITERAL? ( -- bool )
    S\" s\\\q" TOKEN-IS? if PUSH-ESC-STR true exit then
    S\" c\\\q" TOKEN-IS? if PUSH-ESC-CSTR true exit then
    S\" .\\\q" TOKEN-IS? if TYPE-ESC-STR true exit then
-   s" [package]" TOKEN-IS? if PUSH-PKG true exit then
-   s" char" TOKEN-IS? if PUSH-CHAR true exit then
-   s" '" TOKEN-IS? if PUSH-XT true exit then
+   false ;
+
+\ The interpreter asks this of every top-level token, so the length decides
+\ which spellings it compares.
+: LITERAL? ( -- bool )
+   TOKEN$ STR:LEN case
+      1 of s" '" TOKEN-IS? if PUSH-XT true exit then endof
+      2 of QUOTE-LITERAL? exit endof
+      3 of ESC-LITERAL? exit endof
+      4 of s" char" TOKEN-IS? if PUSH-CHAR true exit then endof
+      9 of s" [package]" TOKEN-IS? if PUSH-PKG true exit then endof
+   endcase
    false ;
 
 public

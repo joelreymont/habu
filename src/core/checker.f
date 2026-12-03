@@ -15063,16 +15063,41 @@ variable SEALS-N
 \ The end of the spelling that starts at s in list k.
 : KEYWORD-END ( str n -- n ) {: k:str s:n :}
    s BEGIN dup k STR:LEN < WHILE  k STR:DATA over + c@ 32 = IF EXIT THEN  1 + REPEAT ;
+
+\ The number of spellings in list k and the length of the longest.
+: KEYWORDS-SHAPE ( str -- n n ) {: k:str :}
+   0 0 0 BEGIN dup k STR:LEN < WHILE
+      {: n:n most:n s:n :}
+      k s KEYWORD-END {: e:n :}
+      n 1 +  most e s - max  e 1 +
+   REPEAT
+   drop ;
+TOP-KEYWORDS KEYWORDS-SHAPE constant TOP-KEYWORD-LONGEST constant TOP-KEYWORD-N
+\ The keywords split once: each id's start in TOP-KEYWORDS, and per length a
+\ chain of the ids that long, from the first to the next, -1 ending it.
+create TOP-KEYWORD-START TOP-KEYWORD-N cells allot
+create TOP-KEYWORD-NEXT TOP-KEYWORD-N cells allot
+create TOP-KEYWORD-FIRST TOP-KEYWORD-LONGEST 1 + cells allot
+: TOP-KEYWORD-LINK ( n n -- ) {: s:n id:n :}
+   s id cells TOP-KEYWORD-START + !
+   TOP-KEYWORDS s KEYWORD-END s -  cells TOP-KEYWORD-FIRST + {: head:^ :}
+   head @  id cells TOP-KEYWORD-NEXT + !  id head ! ;
+: TOP-KEYWORDS-SPLIT ( -- )
+   TOP-KEYWORD-LONGEST 1 + 0 ?do  -1 i cells TOP-KEYWORD-FIRST + !  loop
+   0 TOP-KEYWORD-N 0 ?do
+      dup i TOP-KEYWORD-LINK  TOP-KEYWORDS swap KEYWORD-END 1 +
+   loop drop ;
+TOP-KEYWORDS-SPLIT
 \ The id of top-level keyword t, folding case, or -1.
 : TOP-KEYWORD-ID ( str -- n ) {: t:str :}
-   TOP-KEYWORDS {: k:str :}
-   0 0 BEGIN over k STR:LEN < WHILE
-      {: s:n id:n :}
-      k s KEYWORD-END {: e:n :}
-      t  k STR:DATA s +  e s -  >str STR:=CI IF id EXIT THEN
-      e 1 +  id 1 +
-   REPEAT
-   2drop -1 ;
+   t STR:LEN TOP-KEYWORD-LONGEST > IF -1 EXIT THEN
+   t STR:LEN cells TOP-KEYWORD-FIRST + @
+   BEGIN dup 0 >= WHILE
+      {: id:n :}
+      TOP-KEYWORDS STR:DATA  id cells TOP-KEYWORD-START + @ +
+      t STR:LEN >str  t STR:=CI IF id EXIT THEN
+      id cells TOP-KEYWORD-NEXT + @
+   REPEAT ;
 : TOP-KEYWORD? ( str -- bool ) TOP-KEYWORD-ID 0 >= ;
 \ The top-level parsers, whose body forms are `[char]` and `[']`.
 : TOP-PARSER? ( str -- bool ) {: s:str :}
