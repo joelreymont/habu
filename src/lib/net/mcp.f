@@ -11,10 +11,10 @@
 \ each message it dispatches, a notification included, as one LOG:INFO line
 \ `mcp: <method>`, then a tools/call's params.name or a resources/read's params.uri when it
 \ is a string, written between its quotes as sent, never the arguments, without LOG;
-\ with it, one line after the answer, `req <id> <method> <target> -> <outcome> in <n> ms`, at
+\ with it, one line after the answer, `req <id> <method> <target> -> <outcome> in <n> us`, at
 \ LOG ERROR for a fault and LOG INFO otherwise. id is the HTTP:REQUEST-ID$ of HANDLE's
 \ request or the id ANSWER is given; method and target are as without LOG, `-` when no
-\ method was read; n is whole milliseconds from the request's start, ANSWER's entry or,
+\ method was read; n is whole microseconds from the request's start, ANSWER's entry or,
 \ for FINISH's line, the holding request's start. outcome is `ok`, `tool error` (a schema
 \ rejection's included), `error <code>: <message>` for a JSON-RPC error (UNKNOWN-TOOL's
 \ included), `error <code>` alone for a body JSON-RPC does not read as a message, `held`
@@ -291,7 +291,7 @@ HTTP:MAX-WORKERS HTTP:HEAD-CAP * constant NAMES-BYTES
 create NAME-ROWS NAMES-BYTES SCRATCH-ALLOT
 : NAMES ( -- SPAN:span<u8> ) NAME-ROWS NAMES-BYTES SPAN:MAKE ;
 HTTP:MAX-WORKERS TYPED-BUFFER HOLDING n SCRATCH-ONLY  \ the held row of a body HOLD kept
-\ The TIME:MONO-NS reading the message's milliseconds count from.
+\ The TIME:MONO-NS reading the message's microseconds count from.
 HTTP:MAX-WORKERS TYPED-BUFFER START n SCRATCH-ONLY
 \ Each worker's vector, where FINISH writes a held call's response; NULL-PTR
 \ until its first FINISH.
@@ -1568,9 +1568,9 @@ CAST: HELD>N ( held -- n )
    QUOTES? 0= if exit then
    LOG:DEBUG s" mcp" LOG:LINE  id REQ+  REPLY+ WHY+  LOG:;LINE ;
 
-\ ` in <n> ms`, n the whole milliseconds since the TIME:MONO-NS reading.
+\ ` in <n> us`, n the whole microseconds since the TIME:MONO-NS reading.
 : ELAPSED+ ( n -- )
-   s"  in " LOG:TEXT+  TIME:ELAPSED-MS LOG:INT+  s"  ms" LOG:TEXT+ ;
+   s"  in " LOG:TEXT+  TIME:MONO-NS swap - 1000 / LOG:INT+  s"  us" LOG:TEXT+ ;
 
 \ The level of the line for the message's fault or 0.
 : LEVEL ( n -- LOG:level )

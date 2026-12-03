@@ -2225,7 +2225,7 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    s STR:LEN 0 ?do s STR:DATA i + c@ STR:DIGIT? 0= if i unloop exit then loop
    s STR:LEN ;
 
-\ Whether the text starts ` in <digits> ms` and LF.
+\ Whether the text starts ` in <digits> us` and LF.
 : TIMED? ( str -- bool )
    {: s:str :}
    s"  in " {: in:str :}
@@ -2233,9 +2233,9 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    s STR:DATA in STR:LEN + s STR:LEN in STR:LEN - >str {: b:str :}
    b DIGITS-LEN {: len:n :}
    len 0= if false exit then
-   b STR:DATA len + b STR:LEN len - >str S\"  ms\n" STR:STARTS-WITH? ;
+   b STR:DATA len + b STR:LEN len - >str S\"  us\n" STR:STARTS-WITH? ;
 
-\ Where the text holds the rest followed by ` in <digits> ms` and LF, or -1
+\ Where the text holds the rest followed by ` in <digits> us` and LF, or -1
 \ after a failed check.
 : TIMED-AT ( str str -- n )
    {: s:str rest:str :}
@@ -2245,7 +2245,7 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    s STR:DATA end + s STR:LEN end - >str TIMED? TTRUE
    at ;
 
-\ The id of the text's `<stamp><head><id><rest> in <n> ms` line, rest from
+\ The id of the text's `<stamp><head><id><rest> in <n> us` line, rest from
 \ the space after the id; empty when there is none.
 : HEAD-ID$ ( str str str -- str )
    {: s:str head:str rest:str :}
