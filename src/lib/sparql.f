@@ -30,12 +30,13 @@
 \ raises SQLSTATE 54000, and so does a value the statement builds once it
 \ passes its share of them: all of them in a query with at most 16 calls
 \ of CONCAT, REPLACE, UCASE, LCASE, ENCODE_FOR_URI, IRI, URI and
-\ GROUP_CONCAT, else 16 times them over the calls, rounded down. The host
-\ runs it on PostgreSQL 18 or later, in a transaction where the sources
-\ are scoped and schema sparql holds src/lib/sparql/runtime.sql from this
-\ tree. Each source row whose slot columns are non-null, for a `cols` slot
-\ the one holding its value, is one triple of its graph, none twice within
-\ a graph.
+\ GROUP_CONCAT, else 16 times them over the calls, rounded down. An LCASE
+\ or UCASE that CONTAINS, STRSTARTS or STRENDS tests against a literal may
+\ pass its share and not raise. The host runs it on PostgreSQL 18 or
+\ later, in a transaction where the sources are scoped and schema sparql
+\ holds src/lib/sparql/runtime.sql from this tree. Each source row whose
+\ slot columns are non-null, for a `cols` slot the one holding its value,
+\ is one triple of its graph, none twice within a graph.
 \ A shape's `in` and `day` are strict and immutable, `in` NULL for every
 \ term outside its `holds`, its `out` canonical, the two inverse, native
 \ `=` term identity; a shape `within` another is a part of it, and

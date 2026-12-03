@@ -2525,15 +2525,30 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
    TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
 
-\ CONTAINS of a text column and a string is a LIKE of the column, which
-\ the planner estimates from its statistics.
+\ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
+\ ASCII pattern `~`, of the expression a trigram index is declared on.
 : TEST-TEXT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a string test of a text column is a LIKE of it" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(?x, 'a')) }"
    TYPED-STORE al PAIR-SQL {: sql:str :}
-   sql s" (t1.o LIKE $" STR:COUNT-SUB 1 T=
-   sql s" sparql.contains(" STR:COUNT-SUB 0 T= ;
+   sql s\" (t1.o COLLATE \"pg_unicode_fast\" LIKE $" STR:COUNT-SUB 1 T=
+   sql s" sparql.contains(" STR:COUNT-SUB 0 T=
+   s" a string test of a text column's LCASE is a LIKE of its lower" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(LCASE(?x), 'a')) }"
+   TYPED-STORE al PAIR-SQL {: low:str :}
+   low s\" (lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $" STR:COUNT-SUB 1 T=
+   low s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" REGEX of a text column and an ASCII pattern is `~` of it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, '^a.c', 'i')) }"
+   TYPED-STORE al PAIR-SQL {: ascii:str :}
+   ascii s\" COLLATE \"pg_unicode_fast\" ~ sparql.regex_operand(" STR:COUNT-SUB
+   1 T=
+   ascii s" sparql.regex(" STR:COUNT-SUB 0 T=
+   s" REGEX of a text column and a non-ASCII pattern is the generic call"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, 'é', 'i')) }"
+   TYPED-STORE al PAIR-SQL s" sparql.regex(" STR:COUNT-SUB 1 T= ;
 
 : HEAVY-TEXT-CALL ( n -- str )
    3 mod {: j:n :}

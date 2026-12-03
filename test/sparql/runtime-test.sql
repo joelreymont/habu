@@ -98,6 +98,14 @@ BEGIN
        OR sparql.replace(max_bytes,sparql.term('É'),sparql.term('é'),sparql.term('e'),sparql.term('i'))->>'value'
           IS DISTINCT FROM 'e'
        THEN RAISE EXCEPTION 'regex classes and case are Unicode'; END IF;
+    IF sparql.regex_operand('warrant(y|ies)','i') IS DISTINCT FROM '(?si)warrant(y|ies)'
+       OR sparql.regex_operand('a','z') IS NOT NULL OR sparql.regex_operand('[z-a]','') IS NOT NULL
+       THEN RAISE EXCEPTION 'regex operand'; END IF;
+    BEGIN
+        PERFORM sparql.regex_operand('\p{L}','');
+        RAISE EXCEPTION 'regex operand of a pattern past PostgreSQL';
+    EXCEPTION WHEN feature_not_supported THEN NULL;
+    END;
     IF EXISTS (SELECT FROM (VALUES ('[$0]','L[a]the'),('<$2$1$3>','L<ta>he'),(E'\\$','L$the'),(E'\\$1','L$1the'),
             (E'\\\\',E'L\\the'),(E'\\\\$1',E'L\\athe'),('&','L&the'),('$x',NULL),('$',NULL),(E'\\1',NULL),(E'\\',NULL)
           ) t(replacement,expected)

@@ -1062,20 +1062,27 @@ BEGIN
     END IF;
 END $$;
 
-CREATE FUNCTION sparql.matches(term jsonb,pattern text,flags text) RETURNS boolean
+-- The operand of `~` for an XPath pattern and flags: the flags embedded,
+-- the pattern translated, NULL for a flag XPath lacks or a pattern
+-- PostgreSQL rejects, SQLSTATE 0A000 past its limits.
+CREATE FUNCTION sparql.regex_operand(pattern text,flags text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE options text := sparql.regex_flags(flags); translated text;
 BEGIN
-    RETURN regexp_like(sparql.string(term),pattern COLLATE "pg_unicode_fast",flags);
+    IF options IS NULL THEN RETURN NULL; END IF;
+    translated := sparql.regex_pattern(pattern,flags);
+    PERFORM regexp_like('','(?'||options||')'||translated COLLATE "pg_unicode_fast");
+    RETURN '(?'||options||')'||translated;
 EXCEPTION WHEN invalid_regular_expression THEN
-    PERFORM sparql.regex_limit(pattern,SQLERRM);
+    PERFORM sparql.regex_limit(translated,SQLERRM);
     RETURN NULL;
 END $$;
 
--- Inlined, so the planner translates a constant pattern once for all rows.
+-- Inlined, so the planner computes a constant pattern's operand once.
 CREATE FUNCTION sparql.regex(term jsonb,pattern jsonb,flags jsonb DEFAULT '{"type":"literal","value":""}') RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT sparql.matches(term,sparql.regex_pattern(sparql.simple(pattern),sparql.simple(flags)),
-                          sparql.regex_flags(sparql.simple(flags)))
+    SELECT sparql.string(term) COLLATE "pg_unicode_fast" ~
+        sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags))
 $$;
 
 -- PostgreSQL's replacement for XPath's, NULL where it is none.

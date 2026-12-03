@@ -9,16 +9,26 @@
 \ CONTAINS, STRSTARTS and STRENDS of two native texts, each a string
 \ operand that compares natively or LCASE, UCASE or CONCAT of native
 \ texts, are SQL's own, which the planner estimates: with a literal
-\ second argument `LIKE` its text with `\`, `%` and `_` escaped, which a
-\ trigram index on a column serves; else strpos, starts_with, and LIKE of
-\ the escaped text.
+\ second argument `LIKE` its text with `\`, `%` and `_` escaped, of a
+\ column or literal COLLATE "pg_unicode_fast" or its lower or upper, as
+\ a trigram index on them is declared; else strpos, starts_with, and
+\ LIKE of the escaped text.
+\ REGEX of a text column with literal pattern and flags, the pattern
+\ ASCII, is `~` of the column COLLATE "pg_unicode_fast" and
+\ sparql.regex_operand of them, which the planner computes once and a
+\ trigram index on the column serves; under LC_CTYPE C such an index
+\ misses rows for a non-ASCII cased letter, so any other REGEX is the
+\ generic call.
 \ LCASE and UCASE are lower and upper COLLATE "pg_unicode_fast", CONCAT `||`,
 \ each NULL where an argument is. An argument holding them is built so only
 \ where its bound (a column's bytes, a literal's, three times an LCASE's or
 \ UCASE's argument's, the sum of CONCAT's arguments') is within the share of
 \ the byte limit, so no value it builds passes it; else it is the generic
-\ call's, which fails with SQLSTATE 54000 where it does. Each part is
-\ written at most three times however deep the calls nest.
+\ call's, which fails with SQLSTATE 54000 where it does. LIKE's LCASE or
+\ UCASE of a column or literal has no bound: it enters no answer, is at
+\ most three times its argument, and a per-row error would bar the
+\ index. Each part is written at most three times however deep the calls
+\ nest.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 
@@ -291,12 +301,23 @@ private
    plan s" '%'||replace(replace(replace(" SQL+ plan b TEXT+
    plan s" ,E'\\',E'\\\\'),'%',E'\\%'),'_',E'\\_')" SQL+ ;
 
+\ Native text e as LIKE's left side.
+: LIKE-OPERAND+ ( ^plan n -- )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if
+      plan e LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ exit
+   then
+   state e s" LCASE UCASE" CALL-IN? if
+      state state e 0 ARGUMENT@ NODE-K N-CALL <> if plan e PLAIN+ exit then
+   then
+   plan e TEXT+ ;
+
 \ The test with a literal second argument as a LIKE pattern.
 : LITERAL-LIKE+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
    state call s" STRSTARTS" CALL-IS? {: starts:bool :}
    state call s" STRENDS" CALL-IS? {: ends:bool :}
-   plan s" (" SQL+ plan state call 0 ARGUMENT@ TEXT+
+   plan s" (" SQL+ plan state call 0 ARGUMENT@ LIKE-OPERAND+
    plan s"  LIKE " SQL+
    state state call 1 ARGUMENT@ TEXT$ {: text:str :}
    plan plan text starts ends PATTERN$ STRING+ plan s" )" SQL+ ;
@@ -317,11 +338,39 @@ private
    then
    plan a b state call s" STRSTARTS" CALL-IS? POSITION+ ;
 
+\ Whether it is REGEX of a text column and literals, the pattern ASCII.
+: REGEX-TEST? ( ^plan n -- bool )
+   {: plan call:n :} plan TREE {: state :}
+   state call s" REGEX" CALL-IS? 0= if false exit then
+   state call 0 ARGUMENT@ {: e:n :}
+   plan e NATIVE-VAR NULL-PTR = if false exit then
+   plan e OPERAND-CLASS TEXTUAL <> if false exit then
+   state call 1 ARGUMENT@ {: p:n :}
+   plan p LITERAL-CLASS TEXTUAL <> if false exit then
+   state call CALL-COUNT 3 = if
+      plan state call 2 ARGUMENT@ LITERAL-CLASS TEXTUAL <> if false exit then
+   then
+   state p TEXT$ {: text:str :}
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ $7F > if false unloop exit then
+   loop true ;
+
+\ `~` of the column and the operand of the pattern and flags, '' if none.
+: REGEX-TEST+ ( ^plan n -- )
+   {: plan call:n :} plan TREE {: state :}
+   plan s" (" SQL+ plan state call 0 ARGUMENT@ LEAF+
+   plan s\"  COLLATE \"pg_unicode_fast\" ~ sparql.regex_operand(" SQL+
+   plan state state call 1 ARGUMENT@ TEXT$ STRING+ plan s" ," SQL+
+   state call CALL-COUNT 3 = if state state call 2 ARGUMENT@ TEXT$
+   else s" " then {: flags:str :}
+   plan flags STRING+ plan s" ))" SQL+ ;
+
 : CALL-TEST+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
    state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
    plan call TEXT-TEST? if plan call TEXT-TEST+ exit then
+   plan call REGEX-TEST? if plan call REGEX-TEST+ exit then
    plan call NAMED+ ;
 
 : INFIX-IS? ( ^plan n str -- bool )

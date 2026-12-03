@@ -2577,10 +2577,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : STARTS-CALL ( -- str ) s" sparql.strstarts(" ;
 : ENDS-CALL ( -- str ) s" sparql.strends(" ;
 
-\ CONTAINS, STRSTARTS and STRENDS of text columns, strings, and LCASE,
-\ UCASE and CONCAT of them test natively, alike with the generic call:
-\ `%`, `_` and `\` match only themselves, an unbound argument is an
-\ error, and a language-tagged argument stays generic.
+\ String tests of text columns, strings and LCASE, UCASE and CONCAT of them,
+\ and REGEX of a text column, answer natively as the generic calls do.
 : TYPED-STRINGS ( -- )
    s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(CONTAINS(?x, 'a')) }"
    false CONTAINS-CALL TYPED
@@ -2610,6 +2608,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ENDS-CALL CASED TYPED-KEEPS
    s" SELECT ?x ?y WHERE { t:1 t:96 ?x . t:1 t:98 ?y FILTER(CONTAINS(UCASE(LCASE(?y)), CONCAT(?x, CONCAT()))) }"
    CONTAINS-CALL CASED TYPED-KEEPS
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(REGEX(?x, '^A(.b)?$', 'i')) }"
+   false s" sparql.regex(" TYPED
+   \ Without flags the pattern's space counts: a flag `x` would drop it.
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(REGEX(?x, '^. ?b$')) }"
+   false s" sparql.regex(" TYPED
    \ An unbound argument, under `!` and in a BIND.
    s" SELECT ?s ?w WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(!CONTAINS(?w, 'b')) }"
    false CONTAINS-CALL TYPED
@@ -2622,6 +2625,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    true CONTAINS-CALL TYPED
    s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(STRSTARTS(CONCAT(?x, 'b'@en), 'b')) }"
    true STARTS-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(REGEX(?x, 'b'@en)) }"
+   true s" sparql.regex(" TYPED
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(CONTAINS(?x, '1')) }"
    true CONTAINS-CALL TYPED ;
 
@@ -2639,8 +2644,23 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : TYPED-OVER ( str str str -- ) [: TYPED-OVER-IN ;] ARENA:WITH ;
 
-\ Native LCASE, UCASE and CONCAT hold the byte limit as the generic
-\ calls do: a value up to it answers, one past it fails.
+\ Past the byte limit the query's untyped statement fails, and its typed
+\ one, with the kept text and no test call or bound `(CASE WHEN`, answers w.
+: TYPED-PAST-IN ( str str str str ^ARENA:arena -- )
+   {: q:str call:str kept:str w:str a:^ :}
+   q TYPED-SQL a EDGE-STORE a ANSWER-ON {: tsql:^ tdoc:^ :}
+   q UNTYPED-SQL a EDGE-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   tsql $ call HELD 0 T=
+   tsql $ kept STR:CONTAINS? TTRUE
+   tsql $ s" (CASE WHEN" STR:CONTAINS? TFALSE
+   tdoc $ w a UNQUOTE $ a false SAME? TTRUE
+   pdoc $ s" 54000: SPARQL value exceeds 1048576 bytes" STR:STARTS-WITH?
+   TTRUE ;
+
+: TYPED-PAST ( str str str str -- ) [: TYPED-PAST-IN ;] ARENA:WITH ;
+
+\ Native CONCAT holds the byte limit as the generic call does: up to it
+\ answers, past it fails; LCASE and UCASE tested against a literal have none.
 : TYPED-GROWTHS ( -- )
    s" ASK { t:1 t:86 ?x FILTER(CONTAINS(LCASE(?x), 'q')) }"
    CONTAINS-CALL CASED TYPED-KEEPS
@@ -2649,11 +2669,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(?x, ?x), 'x')) }"
    STARTS-CALL JOINED TYPED-KEEPS
    s" ASK { t:3 t:86 ?x FILTER(CONTAINS(LCASE(?x), 'q')) }"
-   CONTAINS-CALL CASED TYPED-OVER
+   CONTAINS-CALL CASED s" {'head':{},'boolean':false}" TYPED-PAST
    s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(?x, 'y', ?x), 'x')) }"
    STARTS-CALL JOINED TYPED-OVER
    s" ASK { t:4 t:86 ?x FILTER(CONTAINS(UCASE(?x), 'Q')) }"
-   CONTAINS-CALL CASED TYPED-OVER ;
+   CONTAINS-CALL CASED s" {'head':{},'boolean':false}" TYPED-PAST ;
 
 \ A comparison of an instant column and instants compares natively,
 \ alike with the generic call.
