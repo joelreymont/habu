@@ -340,7 +340,9 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ class the entry has, and every other operation wants integer. A guess costs
 \ at most one EMIT-MOV when wrong, never a wrong value. A fill from memory goes
 \ to the class the consumer wants, and a moving word's to integer, except that a
-\ fill landing in a float vreg of the open structure's layout keeps it (STEER).
+\ fill landing in a float vreg of the open structure's layout keeps it (STEER),
+\ and a bind's fill of a cell the checker filed as a float (LOCW-FLOAT?) goes
+\ to float.
 \ A real literal's constant (K-FCONST) settles at a join in a float vreg. A target
 \ with no float vreg answers integer to every want (CLASS). The stack holds at
 \ most VS-MAX entries, no more than either class has vregs, so each argument
@@ -759,6 +761,7 @@ DYNAMIC-BUFFER MEASURE-CELLS n
 DYNAMIC-BUFFER MEASURE-FAM n         \ the family the checker filed, CHECK:WF-FAM-R a float
 variable MEASURES
 DYNAMIC-BUFFER BIND-WIDTHS n
+DYNAMIC-BUFFER BIND-FLOATS n         \ nonzero for a bind LOCW-FLOAT? answers
 variable BIND-COUNT
 variable HEAD-BINDS                  \ the binds of the scan at the text's start
 
@@ -865,7 +868,8 @@ variable WS-K                        \ operands the word moves
 \ ---- the locals --------------------------------------------------------------
 \ Each `{: ... :}` group binds its names once, left to right from the deepest
 \ cell, into slots of the body's machine-stack frame; a local holds the cells
-\ the checker measured for its bind, and T0 never reads a type annotation. A
+\ the checker measured for its bind, filled from memory into a float vreg
+\ where the checker filed its one cell as a float. A
 \ bind past the scan's count, or a body that binds fewer than it counts, is
 \ E-T0-BINDS; a body that binds nothing reads none and
 \ is not checked. A local is in scope from its group to the closer of the
@@ -878,6 +882,7 @@ variable WS-K                        \ operands the word moves
 DYNAMIC-BUFFER L-SLOT n              \ by sequence: the first of its frame slots
 variable L-N                         \ the frame slots the locals in scope hold
 variable G-CELLS                     \ the cells the open group's names hold so far
+DYNAMIC-BUFFER G-FL n                \ by cell of the open group: nonzero for float
 variable BINDS                       \ binds so far: the next one's sequence
 variable CLAUSE                      \ a does> definer's clause unit, else -1
 
@@ -885,10 +890,19 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    at SPLIT-BINDS {: first:n count:n :}
    seq count >= if E-T0-BINDS throw then
    first seq + BIND-WIDTHS @ {: w:n :}
+   first seq + BIND-FLOATS @ {: fl:n :}
    seq 1+ BINDS !
    seq 1+ L-SLOT-RESERVE
    L-N @ G-CELLS @ +  seq L-SLOT !
+   G-CELLS @ w + G-FL-RESERVE
+   w 0 ?do fl G-CELLS @ i + G-FL ! loop
    w G-CELLS +! ;
+
+\ Whether cell j of the open group, from its deepest, is a float bind's; a
+\ replayed bind opens no group, so its cells are integer.
+: G-FLOAT? ( n -- bool ) {: j:n :}
+   j G-CELLS @ >= if false exit then
+   j G-FL @ 0<> ;
 
 \ Vreg v stored into slot k, which reloads in v's class (THE SLOT CLASSES).
 : SLOT-PUT ( vreg n -- ) {: v:vreg k:n :}
@@ -903,7 +917,7 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
       TOP REMOVE
    loop
    c v ?do
-      false ALLOC {: r:vreg :}
+      c 1- i - G-FLOAT? ALLOC {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
       r  base c + 1- i -  SLOT-PUT
@@ -2425,6 +2439,7 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
 
 EXPORT CHECK:LOCW-HW-N@
 EXPORT CHECK:LOCW-HW@
+EXPORT CHECK:LOCW-FLOAT?
 EXPORT CHECK:NAME-IMM-READS
 EXPORT CHECK:WF-FACT@
 EXPORT CHECK:WF-FAM@
@@ -2761,8 +2776,11 @@ variable SCAN-LO                     \ the ordinal of its first row
    total MEASURES !
    LOCW-HW-N@ {: binds:n :}
    BIND-COUNT @ {: b:n :}
-   b binds + BIND-WIDTHS-RESERVE
-   binds 0 ?do i LOCW-HW@  b i + BIND-WIDTHS ! loop
+   b binds + BIND-WIDTHS-RESERVE  b binds + BIND-FLOATS-RESERVE
+   binds 0 ?do
+      i LOCW-HW@  b i + BIND-WIDTHS !
+      i LOCW-FLOAT? bool>n  b i + BIND-FLOATS !
+   loop
    b binds + BIND-COUNT !
    base 0= if BIND-COUNT @ HEAD-BINDS ! then ;
 

@@ -21667,11 +21667,12 @@ variable #LOC  variable LMODE  variable LGRP  variable LI  variable LRF
 \ their slots rebound by sibling arms, so the compiler must not read
 \ LOCW by live index after the verdict. LOCW-HW records every bind
 \ occurrence's FINAL width keyed by a monotone bind sequence that is never
-\ popped.
+\ popped; LOC-HT beside it keeps the bind's type term, resolved when read.
 256 constant LOC-HW-INIT
 $0FFFFFFFFFFFFFFF constant LOC-HW-MAX-CELLS
 SCRATCH{
 PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
+PTR-VARIABLE LOC-HT-P
 }SCRATCH
 : LOCSEQIX ( -- ^n ) LOCSEQIX-P @ ;
 : LOC-ENSURE ( n -- ) {: need:n :}
@@ -21696,6 +21697,7 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
    idx LOC-START {: start:n :}
    LOCNB start +  idx cells LOCEND + @ start - >str ;
 : LOC-HW ( -- ^n ) LOC-HW-P @ ;
+: LOC-HT ( -- ^n ) LOC-HT-P @ ;
 : LOC-HW-GROW-CAP ( n -- n ) {: need:n :}
    LOC-HW-CAP @ LOC-HW-MAX-CELLS 2 / <= IF LOC-HW-CAP @ 2 * need max LOC-HW-INIT max EXIT THEN
    need ;
@@ -21703,8 +21705,13 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
    need LOC-HW-CAP @ <= IF EXIT THEN
    need LOC-HW-GROW-CAP {: cap:n :}
    LOC-HW-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-HW-P !
+   LOC-HT-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-HT-P !
    cap LOC-HW-CAP ! ;
 : LOCW-HW@ ( n -- n ) cells LOC-HW + @ ;
+\ Whether bind n holds one cell, of type `r`.
+: LOCW-FLOAT? ( n -- bool ) {: seq:n :}
+   seq LOCW-HW@ 1 <> IF RES-FALSE EXIT THEN
+   seq cells LOC-HT + @ FLOAT-CON? ;
 : LOCW-HW-N@ ( -- n ) LOCSEQ @ ;
 \ The no-op default keeps the call effect-known and drops the name span,
 \ length and type.
@@ -21789,7 +21796,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    ix LOC-SHOW-OFF!
    s STR:DATA  LOCNB off +  s STR:LEN CCOPY
    off s STR:LEN + ix cells LOCEND + !
-   FRESH MK-VAR ix cells LOCTV + !
+   FRESH MK-VAR dup ix cells LOCTV + !  LOCSEQ @ cells LOC-HT + !
    0 ix cells LOCVAL + !
    1 ix cells LOCW + !
    LOCSEQ @ ix cells LOCSEQIX + !
