@@ -27,8 +27,9 @@
 \ a `(` comment the source ends inside, at top level or in a body, and a
 \ top-level definer: learned, a storage definer of a library, or FUNCTION:,
 \ whether or not a `using` shadows it, and a `using` of a package no source
-\ makes, but not one only evaluated text makes. It checks the rest after a
-\ definer it rejects. A text a word evaluates and a body a definer renders are
+\ makes, but not one only evaluated text makes. It leaves to the run an EXPORT
+\ after text that may open a package. It checks the rest after a definer it
+\ rejects. A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
 \ So are the types a definer's own text or its generates: row names. The file's
@@ -887,6 +888,11 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/using-over-name.f"
    s" error[E-USING-BAD-NAME]: the package name `RQC-OVER:X` contains a colon"
    s" require-check/using-over-name.f:7:7" VERIFY-REJECTS
+   s" and leaves to the run an EXPORT after text that may open a package" T-LABEL
+   s" test/fixtures/require-check/export-text.f" VERIFY 0 T=
+   s" warning[W-CHECK-DEFERRED]: the check leaves `EXPORT` to the run because rendered source may change what it does"
+   ERR-HAS
+   s" require-check/export-text.f:5:1" ERR-HAS
    s" and a family a SUMTYPE payload names, at its token" T-LABEL
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS

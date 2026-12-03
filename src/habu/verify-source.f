@@ -3415,11 +3415,11 @@ private
    s src priv RES-FALSE CHECKER-EXPORT-ROW  true ;
 
 \ Rejects an `EXPORT` with no package open, as `--load` does, unless rendered
-\ text the run alone reads may have opened one.
+\ text the run alone reads may have opened one; then the check defers.
 : EXPORT-GUARD ( -- )
    CHECKER-AUTH-PACKAGE-ACTIVE? IF EXIT THEN
    TOP-CUR-A @ TOP-CUR-U @ >str {: s:str :}
-   s UNSEEN-COVERS? IF EXIT THEN
+   s UNSEEN-COVERS? IF s DW-RENDERED DEFER-AT  EXIT THEN
    s INTERPRETER:EXPORT-NO-PACKAGE-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ The catch only disarms before a stop passes on.
