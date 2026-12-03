@@ -4,8 +4,12 @@
 \ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid. The child runs
 \ in a process group of its own; PROCESS:WITH-CALLER puts it in the caller's,
 \ and on Windows PROCESS:DETACHED gives it no console and no job of its own.
-\ STORAGE CLASS. CALLER-OWNED: each request maps its own record, string chunks and
-\ vectors, shared with no process-wide staging. PROCESS:ERRNO is a TASK:+USER slot.
+\ PROCESS:PASS-FD answers the child fd one past the map's end on POSIX, and on
+\ Windows the value of an inheritable duplicate the request holds until it is
+\ freed.
+\ STORAGE CLASS. CALLER-OWNED: each request maps its own record, string chunks,
+\ vectors and Windows duplicates, shared with no process-wide staging.
+\ PROCESS:ERRNO is a TASK:+USER slot.
 
 require src/lib/error.f
 require src/core/compile-reads.f
@@ -41,6 +45,7 @@ STRUCTURE vectors DERIVE addr
    FIELD args ^VEC:vector<^u8>
    FIELD envs ^VEC:vector<^u8>
    FIELD map ^VEC:vector<n>
+   FIELD passed ^VEC:vector<n>
 ;STRUCTURE
 
 CAST: >VECTORS ( ^n -- ^vectors )
@@ -73,6 +78,9 @@ HERM-AT 1+ constant RECORD-CELLS
    ARGS-AT cells + >VECTORS VECTORS-ENVS ;
 : MAP ( ^n -- ^^VEC:vector<n> )
    ARGS-AT cells + >VECTORS VECTORS-MAP ;
+\ The Windows duplicates PASS-FD made, NULL-PTR until it makes one.
+: PASSED ( ^n -- ^^VEC:vector<n> )
+   ARGS-AT cells + >VECTORS VECTORS-PASSED ;
 : SET ( ^n -- ^n ) SET-AT cells + ;
 : HERM ( ^n -- ^n ) HERM-AT cells + ;
 
@@ -80,9 +88,17 @@ HERM-AT 1+ constant RECORD-CELLS
 : MAP! ( n ^n n -- ) swap MAP @ swap VEC:AT ! ;
 
 
+: CLOSE-PASSED ( ^n -- )
+   {: h:^ :}
+   h PASSED @ NULL-PTR = if exit then
+   h PASSED @ VEC:COUNT 0 ?do h PASSED @ i VEC:AT @ OS-FILE:CLOSE loop ;
+
+
 \ A vector never made is NULL-PTR in its cell, which VEC:DELETE ignores.
 : RELEASE ( ^n -- )
    {: h:^ :}
+   h CLOSE-PASSED
+   h PASSED @ VEC:DELETE
    h CHUNKS PROC-CHUNKS:OWNED-FREE
    h ARGS @ VEC:DELETE
    h ENVS @ VEC:DELETE
@@ -176,13 +192,51 @@ HERM-AT 1+ constant RECORD-CELLS
    h dir ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
+: CHECK-CHILD ( n -- ) drop ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ Only PASS-FD gives a Windows child a slot past 2.
+: CHECK-CHILD ( n -- )
+   2 > if OS-FILE:EINVAL ERRNO-CELL ! E-PROC-SPAWN throw then ;
+[then]
+
+
 : SET-FD ( ^n fd fd -- ^n fd fd )
    {: h:^ child parent :}
    child FD>N 0 < parent FD>N 0 < or if E-PROC-OUTPUT throw then
+   child FD>N CHECK-CHILD
    begin h MAP-LEN child FD>N <= while -1 h MAP @ VEC:PUSH ! repeat
    parent FD>N h child FD>N MAP!
    child FD>N 3 < if h SET @ 1 child FD>N lshift or h SET ! then
    h child parent ;
+
+
+HB-TARGET-WINDOWS? 0= [if]
+: ADD-PASS ( ^n fd n -- ^n fd n )
+   drop {: h:^ fd :}
+   fd FD>N 0 < if E-PROC-OUTPUT throw then
+   h MAP-LEN {: slot :}
+   fd FD>N h MAP @ VEC:PUSH !
+   h fd slot ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+\ Both vectors have room before the duplicate is made, so no push after it
+\ can throw and leave it unrecorded.
+: ADD-PASS ( ^n fd n -- ^n fd n )
+   drop {: h:^ fd :}
+   fd FD>N 0 < if E-PROC-OUTPUT throw then
+   h PASSED @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] n VEC:NEW h PASSED ! then
+   h PASSED @  h PASSED @ VEC:COUNT 1+  VEC:RESERVE
+   h MAP @  h MAP-LEN 1+  VEC:RESERVE
+   fd FD>N OS-PROCESS:INHERITABLE {: d :}
+   d 0 < if d negate ERRNO-CELL ! E-PROC-SPAWN throw then
+   d h PASSED @ VEC:PUSH !
+   d h MAP @ VEC:PUSH !
+   h fd d ;
+[then]
 
 
 : SET-CLOSED ( ^n fd -- ^n fd )
@@ -336,11 +390,23 @@ HB-TARGET-WINDOWS? [if]
 \ The child's fd child is the parent's fd parent; the map starts [0 1 2], and a
 \ child fd past it grows it with closed slots. Every child fd at or past the map's
 \ end is closed. Either negative: E-PROC-OUTPUT.
+\ On Windows a child fd past 2: E-PROC-SPAWN, EINVAL in ERRNO.
 : FD ( PROCESS:request fd fd -- PROCESS:request )
    rot ERASE {: child parent h:^ :}
    h child parent [: SET-FD ;] catch {: rc :} drop drop drop
    rc h SETTLE
    h MINT ;
+
+
+\ The child inherits fd and knows it by n, as `n >FD`; on Windows the duplicate
+\ is made now. A negative fd: E-PROC-OUTPUT; a duplicate Windows will not make:
+\ E-PROC-SPAWN, the positive errno in ERRNO.
+: PASS-FD ( PROCESS:request fd -- PROCESS:request n )
+   swap ERASE {: fd h:^ :}
+   h fd 0 [: ADD-PASS ;] catch {: rc :}
+   rc 0<> if drop drop drop h RELEASE rc throw then
+   nip nip {: n :}
+   h MINT n ;
 
 
 \ The child's fd starts closed; past the map's end this does nothing. A negative

@@ -433,9 +433,29 @@ variable DEAD-FD
    OUT$ GETPGRP FMT:INT$ T$=
    pid WAIT 0 T= ;
 
+: TEST-PASS-FD ( -- )
+   s" PASS-FD gives the child a pipe it reads by the number PASS-FD answers" T-LABEL
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   FD:PIPE-PAIR {: pr:fd pw:fd :}
+   pw s" passed" FD:WRITE-FULL
+   pw FD>N close
+   s" /bin/sh" PROCESS:NEW
+   pr PROCESS:PASS-FD {: n :}
+   s" cat /dev/fd/@" SCRIPT!
+   n [char] @ PATCH
+   SCRIPT$ SH
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   pr FD>N close
+   r DRAIN
+   OUT$ s" passed" T$=
+   pid WAIT 0 T= ;
+
 HB-TARGET-WINDOWS? [if]
 \ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
 10000 constant KILLED-MS
+22 constant EINVAL
 
 : PING$ ( -- str )
    s" SystemRoot" GETENV SCRIPT!
@@ -454,7 +474,13 @@ HB-TARGET-WINDOWS? [if]
    pid KILLED-MS >MS PROCESS:WAIT-BOUNDED PROCESS:ENDING>DEADLINE-RC RC>N
    128 PROCESS:SIGKILL + T= ;
 
-: TARGET-TESTS ( -- ) TEST-DETACHED-KILL ;
+: TEST-FD-PAST-2 ( -- )
+   s" FD rejects a Windows child fd past 2 with EINVAL" T-LABEL
+   [: s" cmd.exe" PROCESS:NEW 5 >FD FD:STDOUT PROCESS:FD PROCESS:DISCARD ;]
+   E-PROC-SPAWN TTHROWSQ
+   PROCESS:ERRNO EINVAL T= ;
+
+: TARGET-TESTS ( -- ) TEST-DETACHED-KILL TEST-FD-PAST-2 ;
 [then]
 
 HB-TARGET-WINDOWS? 0= [if]
@@ -480,6 +506,7 @@ public
    TEST-DISCARD
    TEST-CHECK-FD
    TEST-WITH-CALLER
+   TEST-PASS-FD
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;

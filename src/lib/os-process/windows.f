@@ -10,15 +10,18 @@
 \ ends the job, or a DETACHED child alone, with exit code 128 + signal, as a
 \ POSIX shell reads a signalled child; no child ever reads as signalled.
 \ A failure's cause is GetLastError in Linux's errno numbers.
-\ SPAWN reads a SPAWN-ABI request. Windows numbers no descriptor past the
-\ three standard handles, so a request with NFDS past 3 answers EINVAL. A slot
-\ of 0, 1 or 2 names this process's GetStdHandle of that number, any other
-\ value the handle itself, and a negative one leaves the child's slot closed.
-\ The child inherits an inheritable duplicate of each slot's handle, which
-\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. A child of
-\ PLACE OWN-GROUP starts a process group of its own, one of CALLER-GROUP stays
-\ in this process's, and a PGROUP that is not 0 names a reaper's job, which
-\ the child joins before its own job nests inside it.
+\ SPAWN reads a SPAWN-ABI request. A slot of 0, 1 or 2 names this process's
+\ GetStdHandle of that number, any other value the handle itself, and a
+\ negative one leaves the child's slot closed. The child inherits an
+\ inheritable duplicate of the handle of each of slots 0 to 2, as its standard
+\ handles, and the handle of each slot past 2 itself, which must be
+\ inheritable (INHERITABLE makes one). An inherited handle has the value in
+\ the child it has here, so a slot past 2 sets no number.
+\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names these handles, and the child
+\ inherits no other. A child of PLACE OWN-GROUP starts a process group of its
+\ own, one of CALLER-GROUP stays in this process's, and a PGROUP that is not 0
+\ names a reaper's job, which the child joins before its own job nests inside
+\ it.
 \ BLOCKED has no Windows meaning.
 \ The command line joins argv under CommandLineToArgvW's rules: an argument
 \ that is empty or holds a space, tab, newline, vertical tab or quote is
@@ -35,7 +38,8 @@
 \ STORAGE CLASS. PROCESS-WIDE: the FUNCTION: rows, the job table under
 \ JOB-LOCK, and the scratch flags HANDLER-ON and CTRL-C-OFF; CALLER-OWNED:
 \ every request and buffer a word takes; SCOPE-OWNED: the MEM:WITH-BYTES area
-\ each call of SPAWN, WAIT-STATUS, WATCH, OWN-PATH and NEW-REAPER makes.
+\ each call of SPAWN, WAIT-STATUS, WATCH, INHERITABLE, OWN-PATH and NEW-REAPER
+\ makes.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -114,8 +118,7 @@ $100 constant USE-STD-HANDLES           \ STARTF_USESTDHANDLES
 \ process HANDLE at 0 and the thread's at 8.
 SI-BYTES constant PI-AT
 PI-AT 24 + constant DUPS-AT
-DUPS-AT 3 cells + constant HANDLES-AT
-HANDLES-AT 3 cells + constant SIZE-AT
+DUPS-AT 3 cells + constant SIZE-AT
 SIZE-AT 1 cells + constant LIST-AT
 \ A one-attribute list takes 48 bytes on x64.
 128 constant LIST-CAP
@@ -302,14 +305,6 @@ LIST-AT LIST-CAP + constant PARTS-AT
       req area i DUP-SLOT dup 0<> if area CLOSE-DUPS unloop exit then drop
    loop 0 ;
 
-\ The duplicates made, packed into the area's handle list: their count.
-: PACK ( ^u8 -- n ) {: area:^ :}
-   0 3 0 do
-      area i DUP@ dup 0<> if
-         over cells area HANDLES-AT + swap + LE:U64! 1+
-      else drop then
-   loop ;
-
 \ ---- the jobs ------------------------------------------------------------------
 
 \ Each child's HANDLE and its job's, until the child is reaped.
@@ -395,12 +390,12 @@ JOB-LOCK TASK:FACILITY-INIT
 
 \ ---- the spawn -----------------------------------------------------------------
 
-\ The attribute list naming the count handles: 0 or the cause negated.
-: ATTRS ( ^u8 n -- n ) {: area:^ count :}
+\ The attribute list naming the count handles at list: 0 or the cause negated.
+: ATTRS ( ^u8 ^u8 n -- n ) {: area:^ list:^ count :}
    0 1 0 area SIZE-AT + LIST-INIT drop
    area SIZE-AT + LE:U64@ LIST-CAP > if OS-FILE:ENOMEM negate exit then
    area LIST-AT + PTR>N 1 0 area SIZE-AT + LIST-INIT 0= if FAILED exit then
-   area LIST-AT + 0 HANDLE-LIST area HANDLES-AT + count cells 0 0
+   area LIST-AT + 0 HANDLE-LIST list count cells 0 0
    LIST-SET 0= if FAILED area LIST-AT + LIST-DELETE exit then
    0 ;
 
@@ -417,11 +412,15 @@ JOB-LOCK TASK:FACILITY-INIT
 : CMD-W-BYTES ( ^n -- n ) ARGV@ COMMAND-BYTES 2 * ;
 : ENV-BYTES ( ^n -- n ) ENVP@ ENV-UNITS 2 * ;
 
-\ The parts after the head, in order: the environment's offsets, the path,
-\ the directory, the command line in UTF-16, the two environment blocks and
-\ the command line's bytes.
+\ The handle list's room: one handle a slot, at least the three standard ones.
+: LIST-BYTES ( ^n -- n ) NFDS@ 3 max cells ;
+
+\ The parts after the head, in order: the environment's offsets, the handle
+\ list, the path, the directory, the command line in UTF-16, the two
+\ environment blocks and the command line's bytes.
 : OFFS ( ^u8 -- ^n ) PARTS-AT + CELL-VIEW ;
-: PATH-W ( ^n ^u8 -- ^u8 ) PARTS-AT + swap OFFS-BYTES + ;
+: HANDLES ( ^n ^u8 -- ^u8 ) PARTS-AT + swap OFFS-BYTES + ;
+: PATH-W ( ^n ^u8 -- ^u8 ) over swap HANDLES swap LIST-BYTES + ;
 : CWD-W ( ^n ^u8 -- ^u8 ) over swap PATH-W swap PATH-BYTES + ;
 : CMD-W ( ^n ^u8 -- ^u8 ) over swap CWD-W swap CWD-BYTES + ;
 : ENV-W ( ^n ^u8 -- ^u8 ) over swap CMD-W swap CMD-W-BYTES + ;
@@ -429,7 +428,7 @@ JOB-LOCK TASK:FACILITY-INIT
 : CMD ( ^n ^u8 -- ^u8 ) over swap SORTED-W swap ENV-BYTES + ;
 
 : AREA-BYTES ( ^n -- n ) {: req:^ :}
-   PARTS-AT req OFFS-BYTES + req PATH-BYTES + req CWD-BYTES +
+   PARTS-AT req OFFS-BYTES + req LIST-BYTES + req PATH-BYTES + req CWD-BYTES +
    req CMD-W-BYTES + req ENV-BYTES 2 * + req ARGV@ COMMAND-BYTES + ;
 
 \ The command line, then the path, command line and directory in UTF-16: 0
@@ -484,12 +483,25 @@ JOB-LOCK TASK:FACILITY-INIT
    then
    area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ req PGROUP@ req PLACE@ ADOPT ;
 
+\ The duplicates made, then each slot past 2's handle, packed into the
+\ handle list: their count.
+: PACK ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   req area HANDLES {: list:^ :}
+   0 3 0 do
+      area i DUP@ dup 0<> if over cells list + LE:U64! 1+ else drop then
+   loop
+   req NFDS@ 3 max 3 ?do
+      req i SLOT@ dup 0 >= if
+         HANDLE-OF over cells list + LE:U64! 1+
+      else drop then
+   loop ;
+
 \ With the duplicates made: their attribute list, then the child.
 : INHERIT ( ^n ^u8 -- n ) {: req:^ area:^ :}
    area STARTUP
-   area PACK {: count :}
+   req area PACK {: count :}
    count 0= if req area 0 START-CHILD exit then
-   area count ATTRS dup 0<> if exit then drop
+   area req area HANDLES count ATTRS dup 0<> if exit then drop
    area LIST-AT + PTR>N area SI-LIST + LE:U64!
    req area count START-CHILD
    area LIST-AT + LIST-DELETE ;
@@ -515,7 +527,6 @@ JOB-LOCK TASK:FACILITY-INIT
    ext s" .bat" STR:=CI ext s" .cmd" STR:=CI or ;
 
 : REJECTED? ( ^n -- bool ) {: req:^ :}
-   req NFDS@ 3 > if true exit then
    req PATH@ BATCH? if true exit then
    req ARGV@ ROWS 0= if false exit then
    req ARGV@ @ dup ZLEN >str 34 STR:COUNT-CHAR 0<> ;
@@ -572,15 +583,20 @@ public
 : CATCHES? ( n n -- bool ) 2drop false ;
 
 private
-: DUPLICATED ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h cell:^ :}
-   SELF h SELF cell 0 0 SAME-ACCESS DUPLICATE 0= if FAILED exit then
+: DUPLICATED ( n n ^u8 NUM:alloc-byte-len -- n ) drop {: h inherit cell:^ :}
+   SELF h SELF cell 0 inherit SAME-ACCESS DUPLICATE 0= if FAILED exit then
    cell LE:U64@ ;
 
 public
 \ A duplicate of the child's HANDLE, signalled once the child ends, or the
 \ cause negated.
 : WATCH ( n -- n )
-   8 MEM:BYTES-ALLOC-LEN [: DUPLICATED ;] MEM:WITH-BYTES ;
+   0 8 MEM:BYTES-ALLOC-LEN [: DUPLICATED ;] MEM:WITH-BYTES ;
+
+\ An inheritable duplicate of descriptor n's HANDLE, for a SPAWN slot past 2,
+\ or the cause negated.
+: INHERITABLE ( n -- n )
+   OS-FILE:HANDLE-OF 1 8 MEM:BYTES-ALLOC-LEN [: DUPLICATED ;] MEM:WITH-BYTES ;
 
 private
 \ JOBOBJECT_EXTENDED_LIMIT_INFORMATION (winnt.h, x64): 144 bytes, LimitFlags

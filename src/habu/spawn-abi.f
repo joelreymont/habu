@@ -4,11 +4,13 @@ package SPAWN-ABI
 public
 
 \ One cell each. PATH, CWD: NUL-terminated paths; CWD 0 stays. ARGV, ENVP:
-\ NULL-terminated arrays of NUL-terminated strings. FDS: NFDS cells, the child's
-\ fd i is the parent's fd FDS[i], -1 leaves it closed; child fds at or above
-\ NFDS are closed. PGROUP: 0 leaves the child's group to PLACE; else the
-\ child joins what it names: on POSIX the group whose id it is, on Windows the
-\ job whose HANDLE it is. PLACE: one of the three values below.
+\ NULL-terminated arrays of NUL-terminated strings. FDS: NFDS cells, -1 for a
+\ closed slot: on POSIX the child's fd i is the parent's fd FDS[i]; on Windows
+\ slots 0 to 2 are the child's standard handles and a slot past 2 a handle it
+\ inherits at its own value. Child fds at or above NFDS are closed. PGROUP: 0
+\ leaves the child's group to PLACE; else the child joins what it names: on
+\ POSIX the group whose id it is, on Windows the job whose HANDLE it is. PLACE:
+\ one of the three values below.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
