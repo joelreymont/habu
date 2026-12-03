@@ -10,6 +10,7 @@ require src/lib/string.f
 require src/lib/process.f
 require src/lib/process-fork.f
 require src/lib/fd.f
+require src/lib/test/subject-report.f
 
 package SUBJECT
 
@@ -82,29 +83,6 @@ public
    PROCESS:CAPTURE-FINISH-ENDING {: outu:len erru:len oc :}
    outu LEN>N OUT-U !  erru LEN>N ERR-U !
    OUT$ ERR$ oc ;
-
-: SHOW ( str str str -- )
-   {: src:str out:str err:str :}
-   s" program:" type cr src type cr
-   s" stdout:" type cr out type cr
-   s" stderr:" type cr err type cr ;
-
-\ The capture is the only evidence of where a child stopped before its deadline,
-\ so the timeout arm prints the program and its streams, then throws
-\ E-PROC-TIMEOUT so the row still reports a timeout.
-: TIMED-OUT ( str str str -- )
-   {: src:str out:str err:str :}
-   s" timeout: the child passed its deadline" type cr
-   src out err SHOW
-   E-PROC-TIMEOUT throw ;
-
-\ A throw code cannot cross a process boundary, so a child that met a deadline
-\ exits 124. Its parent passes the program, the captured stdout and
-\ stderr and the exit code; on that code TIMED-OUT prints them and throws
-\ E-PROC-TIMEOUT. Any other code is the caller's to assert.
-: RC-TIMED-OUT ( str str str n -- )
-   {: src:str out:str err:str rc:n :}
-   rc 124 = if src out err TIMED-OUT then ;
 
 private
 

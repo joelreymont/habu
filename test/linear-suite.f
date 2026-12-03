@@ -10,6 +10,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs-mutate.f
 require src/lib/test/subject.f
+require src/lib/test/subject-report.f
 require src/habu/verify-source.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f

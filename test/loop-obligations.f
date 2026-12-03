@@ -6,7 +6,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
-require src/lib/test/subject.f
+require src/lib/test/subject-report.f
 
 package LOOP-OBLIGATIONS-TEST
 

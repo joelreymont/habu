@@ -14,6 +14,7 @@ require src/lib/signal.f
 require src/lib/task.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
+require src/lib/test/subject-report.f
 require src/lib/spawn.f
 require src/lib/fmt.f
 require src/lib/fd.f

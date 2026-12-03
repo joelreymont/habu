@@ -9,7 +9,7 @@ require src/lib/fmt.f
 require src/lib/test/assert.f
 require src/lib/process.f
 require src/lib/process-command.f
-require src/lib/test/subject.f
+require src/lib/test/subject-report.f
 
 : T-TIMED-OUT ( str str str -- )
    T-LABEL. SUBJECT:TIMED-OUT ;

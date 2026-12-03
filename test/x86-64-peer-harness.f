@@ -5,7 +5,7 @@
 \ digits, moves with the kernel's layout: a statement writes it `0xADDR`.
 require src/lib/test/assert.f
 require src/lib/test/ending.f
-require src/lib/test/subject.f
+require src/lib/test/subject-report.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/habu/fdio.f
