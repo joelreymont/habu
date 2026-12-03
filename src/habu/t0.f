@@ -340,7 +340,8 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ class the entry has, and every other operation wants integer. A guess costs
 \ at most one EMIT-MOV when wrong, never a wrong value. A fill from memory goes
 \ to the class the consumer wants, and a moving word's to integer, except that a
-\ fill landing in a float vreg of the open structure's layout keeps it (STEER).
+\ fill landing in a float vreg of the open structure's layout keeps it (STEER),
+\ and a float bind's fill goes to float (BIND-CELLS).
 \ A real literal's constant (K-FCONST) settles at a join in a float vreg. A target
 \ with no float vreg answers integer to every want (CLASS). The stack holds at
 \ most VS-MAX entries, no more than either class has vregs, so each argument
@@ -495,8 +496,9 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : ENSURE ( n -- ) false ENSURE-AS ;
 
 \ THE SLOT CLASSES. A local's slot is reloaded (KEY-CELL) in the class of the
-\ vreg last stored to it (SLOT-PUT), or that a read of it was last copied into
-\ (CROSS); a slot with neither is integer. Paths that meet keep whichever came
+\ vreg last stored to it (SLOT-PUT), which for a float bind filled from memory
+\ is float (BIND-CELLS), or that a read of it was last copied into (CROSS); a
+\ slot with neither is integer. Paths that meet keep whichever came
 \ last in the text, which is only a guess.
 DYNAMIC-BUFFER SLOT-FL n             \ by slot: nonzero for float
 variable SLOT-FL-N                   \ the slots SLOT-FL holds
@@ -759,6 +761,7 @@ DYNAMIC-BUFFER MEASURE-CELLS n
 DYNAMIC-BUFFER MEASURE-FAM n         \ the family the checker filed, CHECK:WF-FAM-R a float
 variable MEASURES
 DYNAMIC-BUFFER BIND-WIDTHS n
+DYNAMIC-BUFFER BIND-FL n             \ beside BIND-WIDTHS: nonzero for a float bind (CHECK:LOCW-FL@)
 variable BIND-COUNT
 variable HEAD-BINDS                  \ the binds of the scan at the text's start
 
@@ -865,7 +868,10 @@ variable WS-K                        \ operands the word moves
 \ ---- the locals --------------------------------------------------------------
 \ Each `{: ... :}` group binds its names once, left to right from the deepest
 \ cell, into slots of the body's machine-stack frame; a local holds the cells
-\ the checker measured for its bind, and T0 never reads a type annotation. A
+\ the checker measured for its bind, and T0 never reads a type annotation:
+\ whether a bind is float, its type `r`, comes from the checker too
+\ (CHECK:LOCW-FL@), and its cells filled from memory go to float vregs
+\ (BIND-CELLS). A
 \ bind past the scan's count, or a body that binds fewer than it counts, is
 \ E-T0-BINDS; a body that binds nothing reads none and
 \ is not checked. A local is in scope from its group to the closer of the
@@ -878,6 +884,7 @@ variable WS-K                        \ operands the word moves
 DYNAMIC-BUFFER L-SLOT n              \ by sequence: the first of its frame slots
 variable L-N                         \ the frame slots the locals in scope hold
 variable G-CELLS                     \ the cells the open group's names hold so far
+DYNAMIC-BUFFER G-FL n                \ by cell of the open group: nonzero for a float bind's
 variable BINDS                       \ binds so far: the next one's sequence
 variable CLAUSE                      \ a does> definer's clause unit, else -1
 
@@ -885,9 +892,12 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    at SPLIT-BINDS {: first:n count:n :}
    seq count >= if E-T0-BINDS throw then
    first seq + BIND-WIDTHS @ {: w:n :}
+   first seq + BIND-FL @ {: fl:n :}
    seq 1+ BINDS !
    seq 1+ L-SLOT-RESERVE
    L-N @ G-CELLS @ +  seq L-SLOT !
+   G-CELLS @ w + G-FL-RESERVE
+   w 0 ?do fl  G-CELLS @ i +  G-FL ! loop
    w G-CELLS +! ;
 
 \ Vreg v stored into slot k, which reloads in v's class (THE SLOT CLASSES).
@@ -895,28 +905,34 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    v FLOAT? k SLOT-FL!
    v k EMIT-SLOT-STORE ;
 
-\ Pop c cells into slots base .. base+c-1, the top cell into the last.
-: BIND-CELLS ( n n -- ) {: base:n c:n :}
+\ Pop c cells into slots base .. base+c-1, the top cell into the last. A cell
+\ in a vreg stays in its class. With decl, a cell filled from memory whose
+\ place in the group, counted from the deepest, G-FL marks as a float bind's
+\ goes to a float vreg, so its slot reloads in float (THE SLOT CLASSES); every
+\ other fill, a replayed step's (decl false) included, goes to integer.
+: BIND-CELLS ( n n bool -- ) {: base:n c:n decl:bool :}
    VS-N @ c min {: v:n :}
    v 0 ?do
       TOP MAT-ANY  base c + 1- i -  SLOT-PUT
       TOP REMOVE
    loop
    c v ?do
-      false ALLOC {: r:vreg :}
+      c 1- i - {: j:n :}
+      decl if j G-FL @ 0<> else false then ALLOC {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
-      r  base c + 1- i -  SLOT-PUT
+      r  base j +  SLOT-PUT
       r RELEASE
    loop ;
 
-\ Bind n cells from the stack into the slots from L-N, which then holds them.
-: BIND-GROUP ( n -- ) {: n:n :}
+\ Bind n cells from the stack into the slots from L-N, which then holds them;
+\ decl as BIND-CELLS takes it.
+: BIND-GROUP ( n bool -- ) {: n:n decl:bool :}
    L-N @ {: base:n :}
-   base n + EMIT-SLOTS  base n BIND-CELLS  base n + L-N ! ;
+   base n + EMIT-SLOTS  base n decl BIND-CELLS  base n + L-N ! ;
 
 \ The group's names come into scope only once their cells are bound.
-: CLOSE-GROUP ( -- ) G-CELLS @ BIND-GROUP  0 G-CELLS ! ;
+: CLOSE-GROUP ( -- ) G-CELLS @ true BIND-GROUP  0 G-CELLS ! ;
 
 \ The cells of bind sequence seq in the scan that holds text offset at.
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
@@ -2407,7 +2423,7 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    k GIVEN-OP @ {: op:n :}
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
    op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
-   op NDICT:STEP-BIND = if k GIVEN-VAL @ BIND-GROUP exit then
+   op NDICT:STEP-BIND = if k GIVEN-VAL @ false BIND-GROUP exit then
    op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
    TXT$ op INLINE drop ;
 
@@ -2462,6 +2478,7 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
 
 EXPORT CHECK:LOCW-HW-N@
 EXPORT CHECK:LOCW-HW@
+EXPORT CHECK:LOCW-FL@
 EXPORT CHECK:NAME-IMM-READS
 EXPORT CHECK:WF-FACT@
 EXPORT CHECK:WF-FAM@
@@ -2798,8 +2815,11 @@ variable SCAN-LO                     \ the ordinal of its first row
    total MEASURES !
    LOCW-HW-N@ {: binds:n :}
    BIND-COUNT @ {: b:n :}
-   b binds + BIND-WIDTHS-RESERVE
-   binds 0 ?do i LOCW-HW@  b i + BIND-WIDTHS ! loop
+   b binds + BIND-WIDTHS-RESERVE  b binds + BIND-FL-RESERVE
+   binds 0 ?do
+      i LOCW-HW@  b i + BIND-WIDTHS !
+      i LOCW-FL@ bool>n  b i + BIND-FL !
+   loop
    b binds + BIND-COUNT !
    base 0= if BIND-COUNT @ HEAD-BINDS ! then ;
 

@@ -21667,11 +21667,14 @@ variable #LOC  variable LMODE  variable LGRP  variable LI  variable LRF
 \ their slots rebound by sibling arms, so the compiler must not read
 \ LOCW by live index after the verdict. LOCW-HW records every bind
 \ occurrence's FINAL width keyed by a monotone bind sequence that is never
-\ popped.
+\ popped. LOCW-FL, under the same key and lifetime, records whether the
+\ local's type is the float `r` once its group binds (LOC-GROUP-BIND); any other
+\ bind, and one whose type is still unknown there, is 0. Tier 0 fills such a
+\ bind's cells from memory into float registers (src/habu/t0.f BIND-CELLS).
 256 constant LOC-HW-INIT
 $0FFFFFFFFFFFFFFF constant LOC-HW-MAX-CELLS
 SCRATCH{
-PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
+PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC-FL-P
 }SCRATCH
 : LOCSEQIX ( -- ^n ) LOCSEQIX-P @ ;
 : LOC-ENSURE ( n -- ) {: need:n :}
@@ -21696,6 +21699,7 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
    idx LOC-START {: start:n :}
    LOCNB start +  idx cells LOCEND + @ start - >str ;
 : LOC-HW ( -- ^n ) LOC-HW-P @ ;
+: LOC-FL ( -- ^n ) LOC-FL-P @ ;
 : LOC-HW-GROW-CAP ( n -- n ) {: need:n :}
    LOC-HW-CAP @ LOC-HW-MAX-CELLS 2 / <= IF LOC-HW-CAP @ 2 * need max LOC-HW-INIT max EXIT THEN
    need ;
@@ -21703,8 +21707,10 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ
    need LOC-HW-CAP @ <= IF EXIT THEN
    need LOC-HW-GROW-CAP {: cap:n :}
    LOC-HW-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-HW-P !
+   LOC-FL-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-FL-P !
    cap LOC-HW-CAP ! ;
 : LOCW-HW@ ( n -- n ) cells LOC-HW + @ ;
+: LOCW-FL@ ( n -- bool ) cells LOC-FL + @ 0 <> ;
 : LOCW-HW-N@ ( -- n ) LOCSEQ @ ;
 \ The no-op default keeps the call effect-known and drops the name span,
 \ length and type.
@@ -21794,6 +21800,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    1 ix cells LOCW + !
    LOCSEQ @ ix cells LOCSEQIX + !
    1 LOCSEQ @ cells LOC-HW + !
+   0 LOCSEQ @ cells LOC-FL + !
    K-LOCAL-DECL LOCSEQ @ 0 EVENT!
    LOCSEQ @ 1 + LOCSEQ ! ;
 
@@ -21895,6 +21902,12 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    OK @ and OK ! ;
 
 
+\ Whether local idx's bind is the float `r` (LOCW-FL), from its type as the
+\ bind left it.
+: LOC-FL! ( n -- ) {: idx:n :}
+   idx cells LOCTV + @ FLOAT-CON? IF 1 ELSE 0 THEN
+   idx cells LOCSEQIX + @ cells LOC-FL + ! ;
+
 : LOC-GROUP-BIND ( n -- ) {: gi:n :}
    #LOC @ 1 - gi - {: idx:n :}
    gi XG-TERM0@ T-RES HIDDEN-PARAM? IF
@@ -21902,6 +21915,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    ELSE
       gi idx LOC-SCALAR-BIND
    THEN
+   idx LOC-FL!
    OK @ IF gi idx LOC-CAPTURE-GROUP THEN ;
 
 : LOC-BIND-GROUPS ( -- )

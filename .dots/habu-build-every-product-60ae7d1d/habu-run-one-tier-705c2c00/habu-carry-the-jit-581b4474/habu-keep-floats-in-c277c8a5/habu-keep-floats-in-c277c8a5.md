@@ -1,13 +1,9 @@
 ---
-title: Keep floats in registers in T0 as the JIT does
-status: open
+title: Keep floats in float registers on wasm
+status: active
 priority: 2
 issue-type: task
 created-at: "2026-10-29T09:56:38.306358+02:00"
 ---
 
-The JIT ran f+ f- f* f/ s>f in its d8-d31 pool; T0 calls them. Keeping floats in registers needs a float register kind in the T0-EMIT seam.
-
-Parked: zz meets the run bar without floats. Now that the JIT is deleted, measure a float-heavy workload on T0 against the last JIT engine (bookmark `jit`) and resume only if T0's run is over 1.05x the JIT's.
-
-Claim: unassigned.
+Problem: tier 0 keeps floats in float vregs on arm64 (d16-d31, src/habu/t0-arm64.f NFREG) and x86-64 (xmm1-xmm15, src/habu/t0-x64.f NFREG), but wasm has none (t0-wasm.f sets EMIT-IREGS-N to NVREG), so every float operation there moves its operands out of i64 locals and the result back (an i64/f64 reinterpret each way), and a float bind's or fetch's class guess goes to integer. Joel asked that Habu's float code be fixed for arm64 and x86 both (2026-12-03); Maki's viewer runs as wasm. Acceptance: wasm float vregs as f64 locals, declared only in a unit that uses them, every 64-bit moving seam word choosing its instruction by class, each float operation the bare instruction on float vregs; a float loop's code has no reinterpret between its float operations; the suites that run tier 0 pass, wasm-device with no added failure. Depends: none. Claim: tim (workspace tim-cg1c).
