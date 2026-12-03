@@ -1,4 +1,5 @@
-\ os-file/windows.f - OS-FILE on Windows: file and pipe calls over KERNEL32.
+\ os-file/windows.f - OS-FILE on Windows: file and pipe calls over KERNEL32
+\ and ntdll.
 \ A POSIX-named word has its POSIX twin's effect and answers as that call does,
 \ in Linux's errno numbers: a row-named word leaves the cause in the task's
 \ FS-ABI errno cell as the rows do, a libc-named one in ERRNO. A descriptor
@@ -106,6 +107,8 @@ LIBRARY ntdll.dll
 FUNCTION: CREATE-RELATIVE NtCreateFile ( ^u8 n ^u8 ^u8 n n n n n n n -- i32 )
 ;FUNCTION
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
+;FUNCTION
+FUNCTION: QUERY-VOLUME NtQueryVolumeInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
@@ -1046,13 +1049,77 @@ private
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
 
+4 constant R-OK
+2 constant W-OK
+$120089 constant FILE-GENERIC-READ
+$120116 constant FILE-GENERIC-WRITE
+1 constant LIST-DIRECTORY
+\ FILE_ADD_FILE|FILE_ADD_SUBDIRECTORY.
+6 constant ADD-ENTRY
+
+: RIGHTS-OF ( n bool -- n ) {: mode dir :}
+   dir if LIST-DIRECTORY ADD-ENTRY
+   else FILE-GENERIC-READ FILE-GENERIC-WRITE then {: read write :}
+   mode R-OK and 0<> if read else 0 then
+   mode W-OK and 0<> if write or then ;
+
+\ Adding an entry meets no sharing check, and a local volume checks access
+\ before sharing; a redirector checks its own handles' sharing first.
+32 constant ERROR-SHARING-VIOLATION
+4 constant FS-DEVICE-INFO               \ FileFsDeviceInformation
+\ FILE_FS_DEVICE_INFORMATION: DeviceType, then Characteristics, ULONGs.
+8 constant FS-DEVICE-BYTES
+4 constant CHARACTERISTICS-OFF
+$10 constant REMOTE-DEVICE              \ FILE_REMOTE_DEVICE
+
+\ Whether WIDE-A's volume is local; false when its device cannot be read.
+: LOCAL? ( -- bool )
+   0 ATTR-HANDLE {: h :}
+   h INVALID-HANDLE = if false exit then
+   h IOSB INFO FS-DEVICE-BYTES FS-DEVICE-INFO QUERY-VOLUME {: status :}
+   h CLOSE-HANDLE drop
+   status 0<> if false exit then
+   INFO CHARACTERISTICS-OFF + LE:U32@ REMOTE-DEVICE and 0= ;
+
+\ WIDE-A's object opened with the rights and closed at once: 0 0, or the
+\ open's failure; a local adding open's sharing violation is 0 0.
+: RIGHTS-OPEN ( n bool -- n n ) {: rights dir :}
+   WIDE-A rights SHARE-ALL 0 OPEN-EXISTING
+   dir if BACKUP-SEMANTICS else 0 then 0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if
+      FFI:ERRNO {: code :}
+      code ERROR-SHARING-VIOLATION = rights ADD-ENTRY = and dir and
+      if LOCAL? if 0 0 exit then then
+      code WIDE-A PATH-FAILED exit
+   then
+   h CLOSE-HANDLE drop 0 0 ;
+
+\ A folder opens each right alone, so a listing open's sharing violation is
+\ never taken for the adding open's.
+: MODE-OPEN ( n bool -- n n ) {: mode dir :}
+   R-OK W-OK or {: both :}
+   dir 0= mode both and both <> or
+   if mode dir RIGHTS-OF dir RIGHTS-OPEN exit then
+   LIST-DIRECTORY true RIGHTS-OPEN {: rc e :}
+   rc 0<> if rc e exit then
+   ADD-ENTRY true RIGHTS-OPEN ;
+
 public
 : STAT64 ( ^u8 ^u8 -- n ) stat64 ;
 : LSTAT64 ( ^u8 ^u8 -- n ) lstat64 ;
 \ Fills the stat64 layout, which the LIBC- readers below read.
 : FSTAT ( n ^u8 -- n ) swap HANDLE-OF swap STAT-HANDLE OUTCOME LIBC ;
 
-: ACCESS ( ^u8 n -- n ) access ;
+\ The access row never reads the ACL, so R_OK and W_OK also open the path with
+\ those rights.
+: ACCESS ( ^u8 n -- n ) {: path:^ mode :}
+   path mode access {: rc :}
+   rc 0<> mode R-OK W-OK or and 0= or if rc exit then
+   path WIDE-A >WIDE {: bad :}
+   bad 0<> if -1 bad ROW exit then
+   WIDE-A FILE-ATTRS {: attrs :}
+   attrs -1 = if FFI:ERRNO WIDE-A PATH-FAILED ROW exit then
+   mode attrs ATTR-DIRECTORY and 0<> MODE-OPEN ROW ;
 
 \ The mode is unused: Windows ignores a directory's read-only attribute.
 : MKDIR ( ^u8 n -- n ) drop {: path:^ :}
