@@ -109,23 +109,16 @@ create JW-ESC-W
    w @ JSON-WRITER:UNMAKE 2drop {: v:^ indent:n ascii:bool :}
    v indent ascii depth layout JSON-WRITER:MAKE w ! ;
 
-: JW-SPAN ( str -- ) {: s:str :}
-   s STR:LEN 0 < if E-JSON-WRITE-SOURCE throw then
-   s STR:LEN 0 > s STR:DATA 0= and if E-JSON-WRITE-SOURCE throw then ;
-
-\ A span's offset in the writer's output; -1 for a span outside the room the
-\ output holds, and for a closed writer, whose write then throws
-\ E-JSON-WRITE-STATE; a span inside that room but past the written bytes is
-\ E-JSON-WRITE-SOURCE.
+\ A span's offset in the writer's output, whose written bytes hold it whole;
+\ -1 for a span outside the output's room and for a closed writer, whose
+\ write then throws E-JSON-WRITE-STATE.
 : JW-ALIAS ( ^writer str -- n ) {: w s:str :}
    w JW-OUT@ {: v:^ :}
    v NULL-PTR = if -1 exit then
-   v VEC:BYTES dup STR:DATA swap STR:LEN {: base:^ used:n :}
+   v VEC:BYTES STR:DATA {: base:^ :}
    s STR:DATA base < if -1 exit then
    s STR:DATA base - {: off:n :}
    off v VEC:CAP >= if -1 exit then
-   off used > if E-JSON-WRITE-SOURCE throw then
-   s STR:LEN used off - > if E-JSON-WRITE-SOURCE throw then
    off ;
 
 \ The source span where it lies now, given JW-ALIAS's answer for it.
@@ -253,7 +246,6 @@ public
    JW-OUT VEC:BYTES ;
 
 : WRITE-RAW ( ^writer str -- ^writer ) {: w t:str :}
-   t JW-SPAN
    w t JW-ALIAS {: off:n :}
    w t STR:LEN JW-TOKEN JW-OUT t STR:LEN VEC:EXTEND {: s :}
    w t off JW-REBASE s SPAN:COPY
@@ -399,7 +391,6 @@ private
 \ it; a string part never breaks.
 : JW-QUOTED ( ^writer str bool n -- ^writer )
    {: w t:str quoted:bool sep:n :}
-   t JW-SPAN
    w t JW-ALIAS {: off:n :}
    t UTF8:VALID? 0= if E-JSON-WRITE-BYTE throw then
    quoted if 1 JW-QUOTE-N else 0 0 then {: lead:n delims:n :}

@@ -659,7 +659,6 @@ generates: FAULT ( -- n )
 -3101 s" a negative U or indent, or string, key or part text that is not UTF-8" ERROR:CODE E-JSON-WRITE-BYTE
 -3102 s" the writer is not open, or a call its layout rejects" ERROR:CODE E-JSON-WRITE-STATE
 -3103 s" the output buffer is null, or its capacity is negative" ERROR:CODE E-JSON-WRITE-OUTPUT
--3104 s" an appended span is negative, null with a positive length, or inside a growable output past its written bytes" ERROR:CODE E-JSON-WRITE-SOURCE
 -3300 s" an index outside the vector's elements, or a vector not made" ERROR:CODE E-VEC-BOUNDS
 -3301 s" a vector count below 0 or past the most bytes a vector holds" ERROR:CODE E-VEC-CAPACITY
 -3500 s" a declaration's arguments need more cells than a C call passes, or a callback argument index is outside its registers" ERROR:CODE E-FFI-ARITY
