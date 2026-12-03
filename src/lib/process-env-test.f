@@ -6,6 +6,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/memory.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
@@ -29,6 +30,10 @@ create PET-OUT PET-CAP allot
 create PET-ERR PET-CAP allot
 create PET-LONG-PATH PATH-CAP 5 + allot     \ an entry past PATH-CAP, then `bin`
 create PET-PATH PATH-CAP allot
+create PET-ROOT PATH-CAP allot
+variable PET-ROOT-U
+create PET-DIRS PATH-CAP 2 * 1+ allot     \ a PATH value of two directories
+create PET-CMD PATH-CAP allot
 create PET-EARLY-IN PET-EARLY-IN-CAP allot
 variable PET-I
 variable PET-START-NS
@@ -550,6 +555,33 @@ public
    s" bin/hb" s" nowhere" PET-PATH PET-FIND-IN-PATH TTRUE
    PET-PATH swap >str s" bin/hb" T$= ;
 
+: PET-ROOT$ ( -- str )
+   PET-ROOT PET-ROOT-U @ >str ;
+
+\ A directory named like the command in the first PATH entry is skipped for
+\ the executable file in the second.
+: PET-PATH-SKIPS-DIR ( -- )
+   FS:CLEANUP-RESET
+   s" habu-process-env" FS:MKTEMP-DIR {: made:str :}
+   made STR:DATA PET-ROOT made STR:LEN BYTE-COPY
+   made STR:LEN PET-ROOT-U !
+   PET-ROOT$ FS:CLEANUP-TREE+
+   PET-ROOT$ s" a" PET-DIRS FS:JOIN-PATH {: au :}
+   PROC-PATH-SEP PET-DIRS au + c!
+   PET-ROOT$ s" b" PET-DIRS au 1+ + FS:JOIN-PATH {: bu :}
+   PET-DIRS au >str {: a:str :}
+   PET-DIRS au 1+ + bu >str {: b:str :}
+   a FS:MAKE-DIR
+   b FS:MAKE-DIR
+   PET-CMD a s" habu-pet-cmd" PET-CMD FS:JOIN-PATH >str FS:MAKE-DIR
+   PET-CMD b s" habu-pet-cmd" PET-CMD FS:JOIN-PATH >str {: cmd:str :}
+   cmd s" " FS:WRITE-ALL
+   cmd FS:CHMOD-X
+   s" a PATH lookup skips a directory named like the command" T-LABEL
+   s" habu-pet-cmd" PET-DIRS au 1+ bu + >str PET-PATH PET-FIND-IN-PATH TTRUE
+   PET-PATH swap >str cmd T$=
+   FS:CLEANUP-RUN ;
+
 : PET-PATH-MISSING ( -- )
    s" no-habu-process-env-test" s" bin" PET-PATH PET-FIND-IN-PATH TFALSE
    drop ;
@@ -772,6 +804,7 @@ public
    s" path-find-hb" [: PET-PATH-FIND-HB ;] PET-CASE
    s" path-skips-long" [: PET-PATH-SKIPS-LONG ;] PET-CASE
    s" path-direct-hb" [: PET-PATH-DIRECT-HB ;] PET-CASE
+   s" path-skips-dir" [: PET-PATH-SKIPS-DIR ;] PET-CASE
    s" path-missing" [: PET-PATH-MISSING ;] PET-CASE
    s" resolve-missing" [: PET-RESOLVE-MISSING-THROWS ;] PET-CASE
    s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE

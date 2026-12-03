@@ -399,8 +399,11 @@ public
       1+
    repeat drop PROC-ENV-FALSE ;
 
-: PROC-EXECUTABLE? ( str -- bool )
-   FS:EXECUTABLE? ;
+\ A directory passes FS:EXECUTABLE? (an execute bit on POSIX, existence on
+\ Windows), but exec skips it.
+: PROC-EXECUTABLE? ( str -- bool ) {: s:str :}
+   s FS:FILE? if s FS:EXECUTABLE? exit then
+   PROC-ENV-FALSE ;
 
 \ s is a name PROC-EXECUTABLE? accepted: at most PATH-CAP bytes, so it fits dst.
 : PROC-COPY-PATH ( str ^u8 -- n ) {: s:str dst:^ :}
