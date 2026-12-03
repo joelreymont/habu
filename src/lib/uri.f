@@ -5,7 +5,8 @@
 \ whether a request path holds a dot segment, and http(s) URLs read: one's
 \ origin, whether a text is an origin alone, whether one is secure, a
 \ reference resolved against one, two compared by origin, the request target
-\ sliced out, and one percent-encoded by the URL Standard's sets. A file path
+\ sliced out, and one percent-encoded by the URL Standard's sets, its host's
+\ well-formed non-ASCII UTF-8 kept for libcurl to map. A file path
 \ is bytes, as the file system takes them: a decoded NUL or `/` is kept.
 \ Input is checked and output measured before a byte is written, so no
 \ rejection leaves a byte behind. RESOLVE removes dot segments in place, after
@@ -19,6 +20,7 @@ require src/lib/span.f
 require src/lib/adt/option.f
 require src/lib/vector.f
 require src/lib/reason.f
+require src/lib/utf8-scalar.f
 
 package URI
 private
@@ -285,6 +287,18 @@ $5D constant CLOSE-BRACKET
    s STR:LEN 0 > if s STR:DATA c@ OPEN-BRACKET = if s BRACKETED exit then then
    s [: UNRESERVED? 0= ;] SCAN ;
 
+: NAME-BYTE? ( n -- bool )
+   {: c:n :}
+   c UNRESERVED? c $80 >= or ;
+
+\ HOST-LEN's length for a host whose name may also hold non-ASCII UTF-8, or 0
+\ when those bytes are not well-formed.
+: IDN-HOST-LEN ( str -- n )
+   {: s:str :}
+   s STR:LEN 0 > if s STR:DATA c@ OPEN-BRACKET = if s BRACKETED exit then then
+   s [: NAME-BYTE? 0= ;] SCAN {: len:n :}
+   s STR:DATA len >str UTF8:VALID? if len else 0 then ;
+
 : PORT-DIGIT ( n n -- n )
    {: acc:n c:n :}
    acc BAD-PORT = if BAD-PORT exit then
@@ -304,12 +318,13 @@ $5D constant CLOSE-BRACKET
    p 0= if BAD-PORT exit then
    p ;
 
-\ The host, the port and the length of the authority the bytes after `//`
-\ start with, which ends at the first `/`, `?` or `#`, or at the end.
-: AUTHORITY ( str -- str n n )
-   {: s:str :}
+\ The host the quotation measures, the port and the length of the authority
+\ the bytes after `//` start with, which ends at the first `/`, `?` or `#`, or
+\ at the end.
+: AUTHORITY ( str [ str -- n ] -- str n n )
+   {: s:str host-len :}
    s [: AUTHORITY-END? ;] SCAN {: end:n :}
-   s STR:DATA end >str HOST-LEN {: h:n :}
+   s STR:DATA end >str host-len execute {: h:n :}
    h 0= if s STR:DATA 0 >str BAD-PORT end exit then
    s STR:DATA h >str  s STR:DATA h + end h - >str PORT  end ;
 
@@ -332,16 +347,20 @@ $5D constant CLOSE-BRACKET
    p NO-PORT <> if p exit then
    s HTTP$ STR:LEN = if HTTP-PORT else HTTPS-PORT then ;
 
-\ An http(s) URL's scheme length, host, port (the scheme's default when absent
-\ or empty) and authority end, then a code: 0, E-URI-HTTP or E-URI-HOST.
-: HTTP-READ ( str -- n str n n n )
-   {: t:str :}
+\ An http(s) URL's scheme length, host as the quotation measures it, port (the
+\ scheme's default when absent or empty) and authority end, then a code: 0,
+\ E-URI-HTTP or E-URI-HOST.
+: HTTP-READ-WITH ( str [ str -- n ] -- n str n n n )
+   {: t:str host-len :}
    t SCHEME-LEN {: s:n :}
    s 0= if 0 t STR:DATA 0 >str 0 0 E-URI-HTTP exit then
    s SEPARATOR$ STR:LEN + {: from:n :}
-   t STR:DATA from + t STR:LEN from - >str AUTHORITY {: h:str p:n end:n :}
+   t STR:DATA from + t STR:LEN from - >str host-len AUTHORITY {: h:str p:n end:n :}
    p BAD-PORT = if 0 t STR:DATA 0 >str 0 0 E-URI-HOST exit then
    s h  s p DEFAULT-PORT  from end +  0 ;
+
+: HTTP-READ ( str -- n str n n n )
+   [: HOST-LEN ;] HTTP-READ-WITH ;
 
 \ HTTP-READ's answers but its code, which is thrown unless 0.
 : HTTP-AT ( str -- n str n n )
@@ -415,7 +434,7 @@ $5D constant CLOSE-BRACKET
    {: b:str r:str :}
    b SCHEME-LEN 1+ {: al:n :}
    MARKER$ STR:LEN {: m:n :}
-   r STR:DATA m + r STR:LEN m - >str AUTHORITY {: h:str p:n end:n :}
+   r STR:DATA m + r STR:LEN m - >str [: HOST-LEN ;] AUTHORITY {: h:str p:n end:n :}
    p BAD-PORT = if E-URI-HOST throw then
    al 0  al m + end +  r m end + PATH-END al + ;
 
@@ -564,10 +583,12 @@ public
    s STR:DATA from + to from - >str ;
 
 \ Appends an http(s) URL with its path, query and fragment escaped by their sets
-\ and no other change; it may lie in the vector. Rejected as HTTP-AT rejects.
+\ and no other change; it may lie in the vector. Rejected as HTTP-AT rejects, but
+\ for a host's well-formed non-ASCII UTF-8.
 : URL-ESCAPE+ ( str ^VEC:vector<u8> -- )
    {: t:str v:^ :}
-   t HTTP-END {: p:n :}
+   t [: IDN-HOST-LEN ;] HTTP-READ-WITH {: sl:n h:str port:n p:n code:n :}
+   code 0<> if code throw then
    t p PATH-END {: q:n :}
    t HASH-END {: f:n :}
    t p q p - STR:SLICE [: PATH-KEPT? ;] ENCODED-LEN

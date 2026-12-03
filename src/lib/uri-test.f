@@ -544,6 +544,13 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" HTTPS://H.example:8443/a%20b" T$=
    s" https://u:p@h/a" E-URI-HOST URL-REJECTED ;
 
+\ A host's non-ASCII UTF-8 appended as it is; a host byte that is not
+\ well-formed UTF-8 rejected.
+: URL-IDN ( -- )
+   s" http://bücher.example/a b?q=1#f" ESCAPED-URL$
+   s" http://bücher.example/a%20b?q=1#f" T$=
+   s\" http://b\xFCcher.example/a" E-URI-HOST URL-REJECTED ;
+
 \ The vector's own URL escaped into it while its block moves.
 : URL-OWN ( -- )
    ALLOC-TEST:MOVING 0 [type] u8 VEC:NEW {: v:^ :}
@@ -664,6 +671,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    URL-UTF8
    URL-PERCENTS
    URL-AUTHORITIES
+   URL-IDN
    URL-OWN
    s" ftp://h/a b" E-URI-HTTP URL-REJECTED
    T-REPORT
