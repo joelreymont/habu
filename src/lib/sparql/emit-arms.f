@@ -77,15 +77,15 @@ private
    then
    plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
 
-\ Appends branch b's FROM to from, and to where its WHERE, its meeting
-\ with the scope and the FILTERs; the scope takes b's bindings.
-: +MET-BRANCH ( ^plan ^VEC:vector<n> ^relation ^VEC:vector<binding> ^rel
-      ^clause -- )
-   {: plan filters:^ b:^ scope:^ from:^ where:^ :}
+\ Appends branch b's FROM to r's, and to r's WHERE b's WHERE, its meeting
+\ with r's bindings and the FILTERs; r's bindings take b's.
+: +MET-BRANCH ( ^plan ^VEC:vector<n> ^relation ^relation -- )
+   {: plan filters:^ b:^ r:^ :}
    b RELATION-FROM @ {: bf:^ :}
    bf EMPTY? 0= if
-      from s"  CROSS JOIN " +SEP from bf +VIEW
+      r s"  CROSS JOIN " +JOIN r RELATION-FROM @ bf +VIEW
    then
+   r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
    plan scope filters where +OPTIONAL-FILTERS ;
@@ -98,8 +98,8 @@ private
    plan NEW-SQL {: from:^ :} plan al CLAUSE-IN {: where:^ :}
    plan TEXTS name TEXT-REL from c +AS-OF
    plan al c cols b RELATION-BINDINGS @ VEC:COUNT ALIASED-IN {: scope:^ :}
-   plan filters b scope from where +MET-BRANCH
-   al from where scope RELATION-IN ;
+   al from where scope RELATION-IN {: r:^ :}
+   plan filters b r +MET-BRANCH r ;
 
 \ Whether b binds a variable of shared to a constant, which tests the
 \ CTE's row alone.
@@ -136,7 +136,8 @@ private
    plan plan WORK-AL c shared 0 ALIASED-IN {: head:^ :}
    plan b head ok where MET {: scope:^ :}
    plan ok where +READS
-   plan WORK-AL from where scope RELATION-IN head ;
+   plan WORK-AL from where scope RELATION-IN {: r:^ :}
+   true r RELATION-JOINED ! r head ;
 
 \ Branch b MET in the work arena with head, leader MET m's shared columns,
 \ over m's FROM and WHERE, whose reads ok takes: by ONE-MEET? b's meet is m's.
@@ -146,7 +147,8 @@ private
    m RELATION-WHERE @ {: meet:^ :}
    plan b head ok NULL-PTR MET {: scope:^ :}
    plan ok meet +READS
-   plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN ;
+   plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN {: r:^ :}
+   m RELATION-JOINED @ r RELATION-JOINED ! r ;
 
 \ The arm of group leader k under alias c of CTE name: the header's VALUES
 \ form over k's MET bound to x's cols, each led MET cut after its row.
@@ -157,7 +159,7 @@ private
    plan plan WORK-AL CLAUSE-IN {: ok:^ :}
    plan bs k VEC:AT name c shared ok LEAD-MET {: m:^ head:^ :}
    m RELATION-FROM @ {: from:^ :}
-   from s"  CROSS JOIN LATERAL (VALUES " +TEXT
+   m s"  CROSS JOIN LATERAL (VALUES " +JOIN
    plan from ok m cols +VALUES-ROW
    lead LEN k 1+ ?do
       lead i VEC:AT @ k = if

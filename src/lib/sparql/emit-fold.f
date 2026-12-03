@@ -89,20 +89,18 @@ private
       r done FORGET-ALL
       work mark ARENA:CUT exit
    then
-   r RELATION-FROM @ {: from:^ :}
-   from s"  CROSS JOIN " +SEP
+   r s"  CROSS JOIN " +JOIN
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
-\ in on: a group in parentheses, its WHERE in on, else a derived table.
+\ in on: a group's FROM as it is, its WHERE in on, else a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- )
    {: plan it:^ r:^ on:^ :}
    it ITEM-WHERE @ {: where:^ :}
    where NULL-PTR = if
       plan it ITEM-TABLE @ it ITEM-COLUMNS @ r on ADOPT-TABLE exit
    then
-   r RELATION-FROM @ {: from:^ :}
-   from s" (" +TEXT from it ITEM-TABLE @ +VIEW from s" )" +TEXT
+   r RELATION-FROM @ it ITEM-TABLE @ +VIEW
    plan r it ITEM-COLUMNS @ on ADOPT-ALL
    plan on where ABSORB ;
 
@@ -116,7 +114,7 @@ private
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
-   from s"  LEFT JOIN " +TEXT true r RELATION-OPTIONAL !
+   r s"  LEFT JOIN " +JOIN
    plan NEW-CLAUSE {: on:^ :}
    plan it r on +OPTIONAL-TABLE
    plan r RELATION-BINDINGS @ it ITEM-FILTERS @ on +OPTIONAL-FILTERS

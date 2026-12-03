@@ -2135,7 +2135,7 @@ HEAVY-SLICE-READ
    s" a lone nested group in an OPTIONAL's group is a derived table" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?x OPTIONAL { { { { ?s <urn:p:1> ?o FILTER(?o != <urn:a>) } FILTER(?o != <urn:b>) } FILTER(?o != <urn:c>) } } }"
    src al PAIR-SQL {: b:str :}
-   b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 3 T=
+   b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 2 T=
    b s" NOT sparql.equal(" STR:COUNT-SUB 3 T= ;
 
 \ Sources of k.n by a unique subject: urn:t, urn:a and urn:b; urn:c of
@@ -2194,6 +2194,17 @@ HEAVY-SLICE-READ
    T-LABEL
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?b) } ?s <urn:b> ?b } LIMIT 5"
    al LATE-JOINS 0 T= ;
+
+\ A source whose p slot is keyed on column pid, its value t.pv.
+: VALUED-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"t.pv\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+: TEST-VALUED-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a one-triple OPTIONAL groups on its key, its value called once" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?x ?p2 ?y OPTIONAL { ?y ?p ?o } } GROUP BY ?p"
+   VALUED-STORE al PAIR-SQL {: a:str :}
+   a s" GROUP BY t1.pid)" STR:COUNT-SUB 1 T=  a s" t.pv(" STR:COUNT-SUB 1 T= ;
 
 \ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
 \ shape str, and predicate column p to column v.
@@ -2308,13 +2319,13 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }" one al PAIR-SQL
    s" t1.o = t.txt($1) AND md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s" a column renamed through a derived table keeps its digest" T-LABEL
-   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o } }"
+   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) } }"
    one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { VALUES ?o {\"x\"} MINUS { ?s <urn:a> ?o } }"
    one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
-   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o FILTER(?o = \"x\") } }"
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) FILTER(?o = \"x\") } }"
    one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
-   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o } FILTER(?o = \"x\") }"
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) } FILTER(?o = \"x\") }"
    one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") }"
    one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
@@ -2647,7 +2658,8 @@ HEAVY-SLICE-READ
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
-   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-KEPT ;] ARENA:WITH
+   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
+   [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH ;
 
 TEST-EMIT

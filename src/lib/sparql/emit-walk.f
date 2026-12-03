@@ -1127,8 +1127,7 @@ STRUCTURE term-list DERIVE addr
    then
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
-   r RELATION-FROM @ {: from:^ :}
-   from s"  CROSS JOIN " +SEP
+   r s"  CROSS JOIN " +JOIN
    plan a cols r JOIN-TABLE drop w ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;

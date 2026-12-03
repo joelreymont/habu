@@ -231,7 +231,7 @@ private
    al NEW-TEXTS {: ts:^ :} LIFETIME-SCRATCH ts TEXTS-LIFETIME !
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
-   u INIT-RELATION
+   u INIT-RELATION b RELATION-JOINED @ u RELATION-JOINED !
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan ts u RELATION-BINDINGS @ b c BINDING-VAR @
@@ -477,8 +477,8 @@ STRUCTURE chain DERIVE addr
 : ALIASED ( ^plan str ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan alias:str cols:^ :} plan plan AL alias cols 0 ALIASED-IN ;
 
-\ Closes from's VALUES as x([ok,] <cols>) and answers the work arena's
-\ relation over from and where, which gains x.ok where ok holds.
+\ Closes from's lateral VALUES as x([ok,] <cols>) and answers the work
+\ arena's joined relation over from and where, gaining x.ok where ok holds.
 : VALUES-RELATION ( ^plan ^rel ^clause ^VEC:vector<binding> bool
       -- ^relation )
    {: plan from:^ where:^ cols:^ ok:bool :}
@@ -488,7 +488,7 @@ STRUCTURE chain DERIVE addr
       plan NEW-SQL {: a:^ :} a x +SQL a s" .ok" +SQL plan where a +NAMED
    then
    plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
-   RELATION-IN ;
+   RELATION-IN {: r:^ :} true r RELATION-JOINED ! r ;
 
 \ Appends the derived table under a new alias to from and answers its
 \ columns as bindings there, and the alias.

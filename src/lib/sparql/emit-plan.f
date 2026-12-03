@@ -162,7 +162,7 @@ STRUCTURE relation DERIVE addr
    FIELD rows ^VEC:vector<subject-row>
    FIELD empty bool
    FIELD branches ^branches
-   FIELD optional bool  \ an OPTIONAL LEFT JOINed into from
+   FIELD joined bool  \ from holds more than one FROM item
    FIELD bind bool  \ a BIND bound a variable here
 ;STRUCTURE
 

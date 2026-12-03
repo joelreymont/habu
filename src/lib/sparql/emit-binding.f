@@ -168,13 +168,21 @@ private
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
 \ r becomes the FROM, the WHERE and the bindings, with no rows, no
-\ branches, no OPTIONAL and no BIND; its emptiness stays.
+\ branches, no join and no BIND; its emptiness stays.
 : INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
    {: from:^ where:^ bs:^ r:^ :}
    from r RELATION-FROM ! where r RELATION-WHERE !
    bs r RELATION-BINDINGS !
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-BRANCHES !
-   false r RELATION-OPTIONAL ! false r RELATION-BIND ! ;
+   false r RELATION-JOINED ! false r RELATION-BIND ! ;
+
+\ Appends the join to r's FROM before its next item, which an empty FROM
+\ starts with no join.
+: +JOIN ( ^relation str -- )
+   {: r:^ t:str :}
+   r RELATION-FROM @ {: from:^ :}
+   from EMPTY? if exit then
+   from t +SQL true r RELATION-JOINED ! ;
 
 : RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>
       -- ^relation )

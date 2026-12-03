@@ -852,7 +852,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
    \ An EXISTS reading a maybe bound outer variable tests its column once.
-   s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { ?s t:94 ?o } FILTER EXISTS { ?o t:94 ?z } }"
+   s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { ?s t:94 ?o BIND(?s AS ?b) } FILTER EXISTS { ?o t:94 ?z } }"
    s" t4.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
@@ -1301,7 +1301,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  AND t2.id = sparql_test.id(" 1
    s" {'head':{'vars':['l','m']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'},'m':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
-   s" SELECT ?l WHERE { ?s rdfs:label ?l OPTIONAL { ?s a ?k } FILTER(?k = t:10) }"
+   s" SELECT ?l WHERE { ?s rdfs:label ?l OPTIONAL { ?s a ?k BIND(?s AS ?b) } FILTER(?k = t:10) }"
    s" t3.v2 = sparql_test.id(" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
@@ -2553,7 +2553,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (MIN(?w) AS ?lo) WHERE { ?s t:83 ?w }" true s" sparql.min(" ONLY
    s" SELECT (MIN(?w) AS ?lo) WHERE { ?s t:84 ?w }" true s" sparql.min(" ONLY
    s" SELECT ?s ?w WHERE { ?s t:84 ?w }" true s" o_text" SUBJECT-ONLY
-   s" SELECT ?s ?x WHERE { ?s t:82 ?w OPTIONAL { ?x rdfs:label ?w } }"
+   s" SELECT ?s ?x WHERE { ?s t:82 ?w OPTIONAL { ?x rdfs:label ?w BIND(?x AS ?b) } }"
    s" ON t3.v1 = t2.o_text WHERE" s" sparql_test.string(COALESCE("
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'x':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'},'x':{'type':'uri','value':'urn:test:42'}}]}}"
    ONLY-ALONE

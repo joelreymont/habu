@@ -650,7 +650,7 @@ STRUCTURE from-run DERIVE addr
 \ branches; the group tests a rows union's ok column.
 : UNION-SQL ( ^plan ^item bool ^relation -- )
    {: plan it:^ rows:bool group:^ :}
-   group RELATION-FROM @ s"  CROSS JOIN " +SEP
+   group s"  CROSS JOIN " +JOIN
    it ITEM-UNION-COLUMNS @ {: cols:^ :}
    plan it BRANCHES-READ? if
       plan NEW-SQL {: t:^ :}

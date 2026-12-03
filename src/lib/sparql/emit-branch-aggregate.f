@@ -143,6 +143,7 @@ STRUCTURE keyed DERIVE addr
    {: u:^ :}
    plan WORK-AL {: al:^ :} al [type] relation ALLOC:NEW {: gb:^ :}
    u RELATION-FROM @ u RELATION-WHERE @ al 0 BINDINGS-IN gb INIT-RELATION
+   u RELATION-JOINED @ gb RELATION-JOINED !
    plan query u gb keys KEYS-OF
    state state query QUERY-AGGREGATES CONCATS-IN? if
       keys gb +KEY-COLUMNS
@@ -633,7 +634,8 @@ STRUCTURE grouping DERIVE addr
    many 0= if plan u true PARTS u gb exit then
    plan NEW-CLAUSE {: w:^ :} plan w cond +CONDITION
    plan WORK-AL [type] relation ALLOC:NEW {: s:^ :}
-   u RELATION-FROM @ w u RELATION-BINDINGS @ s INIT-RELATION s gb ;
+   u RELATION-FROM @ w u RELATION-BINDINGS @ s INIT-RELATION
+   u RELATION-JOINED @ s RELATION-JOINED ! s gb ;
 
 \ Appends the partial SELECT of leaf k and the leaves ALIKE takes with
 \ it as cols present them.

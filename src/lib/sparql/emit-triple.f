@@ -511,10 +511,11 @@ private
       else plan triple recs i alias occs where +PART-SQL then
    loop ;
 
-: +FROM ( ^rel str str -- )
-   {: from:^ item:str alias:str :}
-   from s"  CROSS JOIN " +SEP from item +TEXT
-   from s"  AS " +TEXT from alias +TEXT ;
+: +FROM ( ^relation str str -- )
+   {: r:^ item:str alias:str :}
+   r s"  CROSS JOIN " +JOIN
+   r RELATION-FROM @ {: from:^ :}
+   from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
 
 : SLOT-UNIQUE? ( slot -- bool )
    MATCH slot
@@ -681,26 +682,27 @@ STRUCTURE reader DERIVE addr
       if r unloop exit then
    loop NULL-PTR ;
 
-\ Writes the FROM item a row's readers read through: the source's
+\ Writes into r the FROM item a row's readers read through: the source's
 \ `unscoped` where any is PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?.
-: +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^rel ^clause -- )
-   {: plan rs:^ alias:str from:^ where:^ :}
+: +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^relation -- )
+   {: plan rs:^ alias:str r:^ :}
+   r RELATION-WHERE @ {: where:^ :}
    plan rs 0 VEC:AT READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
    src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
-   wide STR:LEN 0= if from own alias +FROM exit then
+   wide STR:LEN 0= if r own alias +FROM exit then
    plan rs [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
-      from wide alias +FROM exit
+      r wide alias +FROM exit
    then
    plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
       kr READER-RECS @ {: krecs:^ :}
       plan kr READER-TRIPLE @ krecs KEYED-IN-SLOT {: k:n list:n :}
-      from wide alias +FROM plan krecs k list alias where +SLOT-IN exit
+      r wide alias +FROM plan krecs k list alias where +SLOT-IN exit
    then
    plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
-   sr NULL-PTR = if from own alias +FROM exit then
-   from wide alias +FROM
+   sr NULL-PTR = if r own alias +FROM exit then
+   r wide alias +FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
 \ Whether two nodes are one variable, or constants that are one term.
@@ -814,7 +816,7 @@ STRUCTURE reader DERIVE addr
    plan NEXT-ALIAS {: alias:str :}
    plan node recs alias group KEEP-ROW
    plan items at to recs group READERS {: rs:^ :}
-   plan rs alias group RELATION-FROM @ where +TRIPLE-FROM
+   plan rs alias group +TRIPLE-FROM
    plan triple recs alias occs where 0 SLOTS-SQL occs ;
 
 \ Adds the source's `rows` c under u to where.
@@ -825,11 +827,11 @@ STRUCTURE reader DERIVE addr
    v s" u." +SQL v src SOURCE-ORIGIN @ ORIGIN-WHERE @ +SQL
    plan where v +CONDITION ;
 
-\ Writes the source's `rows` F as u, and its c first in where.
-: +ROWS-FROM ( ^plan ^source ^rel ^clause -- )
-   {: plan src:^ from:^ where:^ :}
-   from src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
-   plan src where +ROWS-OK ;
+\ Writes the source's `rows` F as u into r, and its c first in r's WHERE.
+: +ROWS-FROM ( ^plan ^source ^relation -- )
+   {: plan src:^ r:^ :}
+   r src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
+   plan src r RELATION-WHERE @ +ROWS-OK ;
 
 \ Branch r, its own relation, of the triple over one source's records, room
 \ for n more bindings; reads `rows` F where rows holds; bindings alone if bare.
@@ -839,14 +841,15 @@ STRUCTURE reader DERIVE addr
    work ARENA:MARK {: mark:n :}
    bare if NULL-PTR NULL-PTR
    else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
+   from where NULL-PTR r INIT-RELATION
    bare 0= if
-      rows if plan plan recs 0 VEC:AT @ SOURCE@ from where +ROWS-FROM
-      else plan plan triple recs NEW-READERS s" u" from where +TRIPLE-FROM then
+      rows if plan plan recs 0 VEC:AT @ SOURCE@ r +ROWS-FROM
+      else plan plan triple recs NEW-READERS s" u" r +TRIPLE-FROM then
    then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 0 SLOTS-SQL
-   from where plan occs where more JOINS r INIT-RELATION
+   plan occs where more JOINS r RELATION-BINDINGS !
    work mark ARENA:CUT ;
 
 \ Record k alone.

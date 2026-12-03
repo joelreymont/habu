@@ -14,9 +14,9 @@
 \ variable bound to its graph, counts as that union's branches, each
 \ binding the constants.
 \
-\ An OPTIONAL's group with an OPTIONAL in it, no BIND
-\ and no known binding joins as its
-\ own FROM in parentheses, its WHERE in the ON; any other is a derived table.
+\ An OPTIONAL's group with a FROM item, no BIND, no union's branches and no
+\ known binding joins as its FROM, in parentheses when it holds several items,
+\ its WHERE in the ON; any other is a derived table.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -132,6 +132,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-FROM @ r RELATION-WHERE @ r RELATION-BINDINGS @
    c INIT-RELATION
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
+   r RELATION-JOINED @ c RELATION-JOINED !
    false c RELATION-EMPTY ! ;
 
 \ Adds the group to the branches unless it is statically empty.
@@ -202,7 +203,8 @@ STRUCTURE leaf DERIVE addr
    bs VEC:COUNT 0 ?do bs i VEC:AT list COPY-BINDING loop
    cs VEC:COUNT 0 ?do cs i VEC:AT list COPY-BINDING loop
    al [type] relation ALLOC:NEW {: c:^ :}
-   b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION c ;
+   b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION
+   b RELATION-JOINED @ c RELATION-JOINED ! c ;
 
 : +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
    {: flat:^ b:^ cs:^ :}
@@ -326,11 +328,12 @@ STRUCTURE leaf DERIVE addr
       then
    loop false ;
 
-\ Whether r's FROM holds an OPTIONAL's LEFT JOIN, so no union's branches,
-\ each binding is NULL on rows it extends and none MET-SPREAD? in items.
+\ Whether r joins as it is: no BIND, no union's branches, a FROM item, and
+\ each binding NULL on rows a LEFT JOIN extends, none MET-SPREAD? in items.
 : AS-IS? ( ^VEC:vector<item> ^relation -- bool )
    {: items:^ r:^ :}
-   r RELATION-OPTIONAL @ 0= r RELATION-BIND @ or if false exit then
+   r RELATION-BIND @ r RELATION-BRANCHES @ NULL-PTR <> or if false exit then
+   r RELATION-FROM @ EMPTY? if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
@@ -345,6 +348,12 @@ STRUCTURE leaf DERIVE addr
    plan items 0 k NEW-ITEM {: it:^ :}
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
    r RELATION-BINDINGS @ it ITEM-COLUMNS ! it ;
+
+\ r's FROM in parentheses, which make its items one table reference.
+: JOINED-TABLE ( ^plan ^relation -- ^rel )
+   {: plan r:^ :}
+   plan NEW-SQL {: t:^ :}
+   t s" (" +SQL t r RELATION-FROM @ +VIEW t s" )" +SQL t ;
 
 \ Whether the group's parts are FILTERs and one triple whose verb is no
 \ path.
@@ -381,7 +390,9 @@ STRUCTURE leaf DERIVE addr
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY @ if exit then
-   items r AS-IS? if plan items r KIND-OPTIONAL AS-IS-ITEM
+   items r AS-IS? if
+      plan items r KIND-OPTIONAL AS-IS-ITEM
+      r RELATION-JOINED @ if plan r JOINED-TABLE over ITEM-TABLE ! then
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
