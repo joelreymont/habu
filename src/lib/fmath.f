@@ -1,8 +1,8 @@
 \ fmath.f - integer roots, rounded integer quotients, greatest common divisors
-\ and transcendental floats in checked Habu, without libm or a new engine
-\ primitive. SIN and COS carry fdlibm's kernels and its three-piece pi/2
-\ reduction, and ACOS is fdlibm's arc cosine; FLN uses an atanh series and FPOW
-\ is exp(exponent * ln(base)): an approximation, not a correctly rounded libm.
+\ and transcendental floats in checked Habu, without libm. SIN and COS carry
+\ fdlibm's kernels and its three-piece pi/2 reduction, and ACOS is fdlibm's arc
+\ cosine; FLN uses an atanh series and FPOW is exp(exponent * ln(base)): an
+\ approximation, not a correctly rounded libm.
 \ ATAN2 is correctly rounded, its fast stages CORE-MATH's cr_atan2. With a the
 \ larger and b the smaller of |x| and |y|, and t0 = j/64 nearest b/a,
 \ atan(b/a) = atan t0 + atan((b - t0 a)/(a + t0 b)): a table of atan t0
@@ -21,7 +21,7 @@
 \ w = m/M <= 2^-53, for m the smaller and M the larger of |x| and |y|, both
 \ times 2^1022 when M < 1, and phi = |atan2 y x| is 0, pi/2 or pi plus or
 \ minus atan w = w - w^3/3 + r, |r| < w^5/5. GAP-STAGE sums the offset,
-\ q = m/M rounded and l = (m - qM)/M in double-double, m - qM exact by FMA
+\ q = m/M rounded and l = (m - qM)/M in double-double, m - qM exact by fma
 \ when q >= 2^-920, as M >= 1, and leaves out w^3/3 <= 2^-107.58 q. Its error,
 \ the rounding of rl -+ eps included, is at most 2^-104.77 q with no offset
 \ (2^-106 q each in l and rl -+ eps, and the cubic), 2^-104.08 near pi/2 and
@@ -38,7 +38,7 @@
 \ it is one only when q <= 2^-1022, and q's tie to even rounds up exactly when
 \ w = q - 2^-1075: for q = n 2^-1074 and M's exponent e, when the exact terms
 \ m 2^(1023-e) and (2n - 1) M 2^(-e-52) are equal; their difference is a
-\ multiple of 2^-1074, so FMA rounds it to 0 only when it is 0. Any other pair
+\ multiple of 2^-1074, so fma rounds it to 0 only when it is 0. Any other pair
 \ GAP-STAGE or both stages leave goes to a loop of passes at f = 128, 256,
 \ 512 ... bits over big naturals of g fraction bits. There w = m/M when
 \ 2m <= M, else (M - m)/(M + m), so w <= 1/2 and
@@ -56,8 +56,6 @@
 \    ends agree, every value between them, phi included, rounds alike.
 \ 4. As f grows, L and U close in on phi, which lies a positive distance
 \    from every rounding boundary, so some pass agrees.
-\ FMA is musl's exact fused multiply-add on integers. Habu rounds to nearest,
-\ so the C's directed-rounding and exception-flag code is left out.
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
@@ -548,8 +546,7 @@ public
 
 private
 
-\ CORE-MATH's cr_atan2 (src/binary64/atan2/atan2.c), its fast stages, with FMA
-\ from musl's fma (src/math/fma.c).
+\ CORE-MATH's cr_atan2 (src/binary64/atan2/atan2.c), its fast stages.
 \
 \ atan2.c: Copyright (c) 2024-2025 Paul Zimmermann and Alexei Sibidanov
 \ This file is part of the CORE-MATH project
@@ -572,145 +569,6 @@ private
 \ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 \ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 \ SOFTWARE.
-\
-\ fma.c: Copyright (c) 2005-2020 Rich Felker, et al., under the same
-\ permission notice and disclaimer.
-
-$8000000000000000 constant TOP-BIT
-$FFFFFFFF constant LOW-HALF
-
-: UNSIGNED< ( n n -- bool ) TOP-BIT xor swap TOP-BIT xor swap < ;
-
-\ a + b and the carry out of the cell, 0 or 1.
-: CARRY-ADD ( n n -- n n ) {: a:n b:n :}
-   a b + dup a UNSIGNED< bool>n negate ;
-
-\ The 128-bit product of two unsigned cells, low cell first, summed from
-\ products of 32-bit halves.
-: WIDE-MUL ( n n -- n n ) {: x:n y:n :}
-   x LOW-HALF and {: xl:n :}  x 32 rshift {: xh:n :}
-   y LOW-HALF and {: yl:n :}  y 32 rshift {: yh:n :}
-   xl yl * {: ll:n :}  xl yh * {: lh:n :}  xh yl * {: hl:n :}
-   ll 32 rshift  lh LOW-HALF and +  hl LOW-HALF and + {: mid:n :}
-   mid 32 lshift  ll LOW-HALF and or
-   xh yh *  lh 32 rshift +  hl 32 rshift +  mid 32 rshift + ;
-
-\ c plus k, and v shifted up k bits, when v's top k bits are clear.
-: ZERO-STEP ( n n n -- n n ) {: c:n v:n k:n :}
-   v 64 k - rshift 0= if c k +  v k lshift exit then
-   c v ;
-
-\ The leading zero bits of a nonzero cell.
-: LEAD-ZEROS ( n -- n )
-   0 swap  32 ZERO-STEP 16 ZERO-STEP 8 ZERO-STEP
-   4 ZERO-STEP 2 ZERO-STEP 1 ZERO-STEP drop ;
-
-\ v shifted right by k, 0 <= k <= 64; rshift takes k below 64.
-: SHIFT-RIGHT ( n n -- n ) {: v:n k:n :}
-   k 64 = if 0 exit then v k rshift ;
-
-\ musl's normalize: ( mantissa exponent sign ), top ten bits and last bit
-\ clear; a zero's exponent is above ZERO-INF-NAN, an infinity's or NaN's is it.
-971 constant ZERO-INF-NAN
-
-: SCALED-BITS ( r -- n n )
-   $43E0000000000000 TRIG-BITS f* IEEE754:F64>BITS {: ix:n :}
-   ix 52 rshift $7FF and {: e:n :}
-   ix  e 0<> if e 63 - else $800 then ;
-
-: FMA-SPLIT ( r -- n n n ) {: x:r :}
-   x IEEE754:F64>BITS {: ix:n :}
-   ix 52 rshift $7FF and {: e0:n :}
-   e0 0<> if ix e0 else x SCALED-BITS then {: jx:n e:n :}
-   jx HIDDEN-BIT 1- and HIDDEN-BIT or 1 lshift
-   e 1076 -  ix 63 rshift ;
-
-\ v shifted right k bits, 0 < k < 64, with a sticky last bit.
-: STICKY-RIGHT ( n n -- n ) {: v:n k:n :}
-   v k rshift  v 64 k - lshift 0<> bool>n negate or ;
-
-\ For z's exponent ez above the product's by d: ( rhi rlo zhi zlo e ).
-: ALIGN-UP ( n n n n n -- n n n n n )
-   {: rhi:n rlo:n mz:n ez:n d:n :}
-   d 64 < if rhi rlo  mz 64 d - rshift  mz d lshift  ez d - exit then
-   d 64 - {: k:n :}
-   k 0= if rhi rlo mz 0 ez 64 - exit then
-   k 64 < if
-      rhi k rshift  rhi 64 k - lshift rlo k STICKY-RIGHT or
-      mz 0 ez 64 - exit
-   then
-   0 1 mz 0 ez 64 - ;
-
-\ The product (rhi rlo) of exponent ep and z's mantissa mz of exponent ez
-\ on one exponent e: ( rhi rlo zhi zlo e ).
-: FMA-ALIGN ( n n n n n -- n n n n n )
-   {: rhi:n rlo:n mz:n ez:n ep:n :}
-   ez ep - {: d:n :}
-   d 0 > if rhi rlo mz ez d ALIGN-UP exit then
-   d negate {: k:n :}
-   k 0= if rhi rlo 0 mz ep exit then
-   k 64 < if rhi rlo 0 mz k STICKY-RIGHT ep exit then
-   rhi rlo 0 1 ep ;
-
-: FMA-SUM ( n n n n -- n n n ) {: rhi:n rlo:n zhi:n zlo:n :}
-   rlo zlo CARRY-ADD {: lo:n c:n :}
-   rhi zhi + c +  lo  0 ;
-
-\ (rhi rlo) - (zhi zlo), negated when negative: ( hi lo negated ).
-: FMA-SUB ( n n n n -- n n n ) {: rhi:n rlo:n zhi:n zlo:n :}
-   rlo zlo - {: lo:n :}
-   rhi zhi -  rlo lo UNSIGNED< bool>n negate - {: hi:n :}
-   hi 0< 0= if hi lo 0 exit then
-   hi negate  lo 0<> bool>n negate -  lo negate  1 ;
-
-\ The top 63 bits of (hi lo), the last one sticky, and the shift d.
-: HIGH-TOP ( n n -- n n ) {: hi:n lo:n :}
-   hi LEAD-ZEROS 1- {: d:n :}
-   hi d lshift  lo 64 d - SHIFT-RIGHT or
-   lo d lshift 0<> bool>n negate or  d ;
-
-: LOW-TOP ( n -- n n ) {: lo:n :}
-   lo LEAD-ZEROS 1- {: d:n :}
-   d 0< if lo 1 rshift lo 1 and or d exit then
-   lo d lshift d ;
-
-\ e = -1085: a top that rounds to 2^63 is the least normal; any other
-\ rounds once in LDEXP-STEPS, with a top bit added for the conversion.
-: EDGE-RESULT ( n n n -- r ) {: top:n e:n s:n :}
-   s 0<> if -1.0 else 1.0 then {: sf:r :}
-   top s>f sf f* {: r:r :}
-   $43E0000000000000 TRIG-BITS sf f* {: c:r :}
-   r c f= if -1022 POW2 sf f* exit then
-   top 53 lshift 0= if r e LDEXP-STEPS exit then
-   top 1 rshift  top 1 and or  1 62 lshift or  s>f sf f*
-   2.0 f* c f-  e LDEXP-STEPS ;
-
-\ The signed top times 2^(e0 - d). Below 2^-1022 the conversion keeps 53
-\ bits, the last one sticky, so that only the scaling rounds.
-: FMA-RESULT ( n n n n -- r ) {: top:n d:n e0:n s:n :}
-   e0 d - {: e:n :}
-   e -1084 < 0= if top s 0<> if negate then s>f e LDEXP-STEPS exit then
-   e -1085 = if top e s EDGE-RESULT exit then
-   top 10 STICKY-RIGHT 10 lshift  s 0<> if negate then
-   s>f e LDEXP-STEPS ;
-
-\ musl's fma: x y + z rounded once, exactly as a fused operation.
-: FMA ( r r r -- r ) {: x:r y:r z:r :}
-   x FMA-SPLIT {: mx:n ex:n sx:n :}
-   y FMA-SPLIT {: my:n ey:n sy:n :}
-   z FMA-SPLIT {: mz:n ez:n sz:n :}
-   ex ZERO-INF-NAN >= ey ZERO-INF-NAN >= or if x y f* z f+ exit then
-   ez ZERO-INF-NAN > if x y f* exit then
-   ez ZERO-INF-NAN = if z exit then
-   mx my WIDE-MUL swap  mz ez ex ey + FMA-ALIGN
-   {: rhi:n rlo:n zhi:n zlo:n e:n :}
-   sx sy xor {: s:n :}
-   rhi rlo zhi zlo  s sz = if FMA-SUM else FMA-SUB then
-   {: hi:n lo:n flip:n :}
-   s flip xor {: neg:n :}
-   hi 0<> if hi lo HIGH-TOP e 64 + neg FMA-RESULT exit then
-   lo 0= if x y f* z f+ exit then
-   lo LOW-TOP e neg FMA-RESULT ;
 
 : PI-LO ( -- r ) $3CA1A62633145C07 TRIG-BITS ;   \ pi - PI
 
@@ -812,7 +670,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
 \ ( fh fl x y t0 sgn -- r bool ): fh + fl plus atan of (y - t0 x)/(x + t0 y)
 \ with sgn's sign, and whether eps, above the header's bound, leaves one double.
 : FIRST-STAGE ( r r r r r r -- r bool ) {: fh:r fl:r x:r y:r t0:r sgn:r :}
-   t0 fnegate x y FMA  t0 y x FMA  f/ {: z:r :}
+   t0 fnegate x y fma  t0 y x fma  f/ {: z:r :}
    z z f* {: z2:r :}
    z sgn f* {: zs:r :}
    zs z2 f*  z2 FIRST-POLY f* {: dz:r :}
@@ -824,7 +682,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
 
 \ y - x t0 as nh + nl.
 : NUMERATOR ( r r r -- r r ) {: x:r y:r t0:r :}
-   x t0 f* {: nh:r :}  x t0 nh fnegate FMA {: nl:r :}
+   x t0 f* {: nh:r :}  x t0 nh fnegate fma {: nl:r :}
    y nh f- {: dt:r :}  dt nh f+ {: y1:r :}
    y1 y f= if dt nl fnegate FAST-TWO-SUM exit then
    dt  y y1 f-  nl f-  FAST-TWO-SUM ;
@@ -834,7 +692,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    1.0 dh f/ {: rdh:r :}
    nh rdh f* {: zh:r :}
    zh zh f* {: z2:r :}
-   dh zh fnegate nh FMA  nl  nh rdh f* dl f*  f-  f+  rdh f* {: zl:r :}
+   dh zh fnegate nh fma  nl  nh rdh f* dl f*  f-  f+  rdh f* {: zl:r :}
    zh  zl  zh z2 f* z2 SECOND-POLY f*  f+ ;
 
 \ FIRST-STAGE's answer from the double-double ratio and SECOND-POLY, under the
@@ -842,7 +700,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
 : SECOND-STAGE ( r r r r r r -- r bool ) {: fh:r fl:r x:r y:r t0:r sgn:r :}
    y t0 f* {: dp:r :}
    x dp FAST-TWO-SUM {: dh:r de:r :}
-   y t0 dp fnegate FMA de f+ {: dl:r :}
+   y t0 dp fnegate fma de f+ {: dl:r :}
    x y t0 NUMERATOR dh dl SECOND-RATIO {: zh0:r zl0:r :}
    zh0 sgn f* {: zh:r :}  zl0 sgn f* {: zl:r :}
    zh fabs zh0 zh0 f* f*  -51 POW2 f+  $3CD4000000000000 TRIG-BITS f*
@@ -891,7 +749,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    q IEEE754:F64>BITS {: n:n :}
    big IEEE754:F64>BITS $000FFFFFFFFFFFFF and $3CB0000000000000 or
    IEEE754:BITS>F64 {: unit:r :}
-   n 2 * 1- s>f fnegate unit  m 2046 big EXPONENT-FIELD - POW2 f*  FMA
+   n 2 * 1- s>f fnegate unit  m 2046 big EXPONENT-FIELD - POW2 f*  fma
    f0= if n 1- IEEE754:BITS>F64 exit then
    q ;
 
@@ -907,7 +765,7 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    m0 k f* {: m:r :}  big0 k f* {: big:r :}
    m big f/ {: q:r :}
    oh f0= q -920 POW2 f< and if q m big TINY-ATAN sgn f* true exit then
-   q fnegate big m FMA big f/ {: l:r :}
+   q fnegate big m fma big f/ {: l:r :}
    oh q sgn f* FAST-TWO-SUM {: sh:r sl:r :}
    ol  l sgn f*  f+  sl f+ {: rl:r :}
    sh fabs -102 POW2 f* {: eps:r :}
