@@ -83,8 +83,7 @@ DIR-LOCK TASK:FACILITY-INIT
 
 
 \ The item path's length for an account of n bytes.
-: DIR-ITEM-LEN ( n -- n )
-   DIR-PATH-U @ + DIR-PATH$ FS:JOIN-SEPARATED? 0= if 1+ then ;
+: DIR-ITEM-LEN ( n -- n ) DIR-PATH$ swap FS:JOIN-LEN ;
 
 
 : DIR-OPEN ( -- )

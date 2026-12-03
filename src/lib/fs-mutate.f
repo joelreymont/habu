@@ -998,13 +998,9 @@ private
       CAUSE-CLEAR E-FS-CAPACITY throw
    then
    TMP-PATH-BUF {: dst :}
-   base dst SPAN:COPY
-   base JOIN-SEPARATED? if base STR:LEN else
-      SLASH dst base STR:LEN SPAN:U8! base STR:LEN 1+
-   then {: off:n :}
-   prefix dst off SPAN:SKIP SPAN:COPY
-   DASH dst off prefix STR:LEN + SPAN:U8!
-   seed dst off prefix STR:LEN + 1+ ATOMIC-U+ {: next:n :}
+   base prefix dst JOIN-PATH-INTO {: off:n :}
+   DASH dst off SPAN:U8!
+   seed dst off 1+ ATOMIC-U+ {: next:n :}
    DASH dst next SPAN:U8!
    attempt dst next 1+ ATOMIC-U+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
