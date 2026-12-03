@@ -2,17 +2,20 @@
 \ WIC imaging factory and bitmap. A windows-x86-64 program: build it and run
 \ its MAIN by hand; it needs COM, so it runs in no suite. Fails on: a wrong
 \ argument or result through DispCallFunc (integers, BSTR in and out, doubles
-\ in and out); a failed HRESULT not E-COM, or FAILURE not its HRESULT; FAILURE
-\ answering an earlier call's description, or none the failing call set; QUERY?
-\ answering true for an IID the object does not answer; an owned interface
-\ released out of newest-first order, twice or never; WITH-STA's apartment not
-\ left when its body throws.
+\ in and out); BSTR text in or out not WTF-8, an unpaired surrogate or a scalar
+\ past U+FFFF included, or malformed text made a BSTR; a failed HRESULT not
+\ E-COM, or FAILURE not its HRESULT; FAILURE answering an earlier call's
+\ description, or none the failing call set; QUERY? answering true for an IID
+\ the object does not answer; an owned interface released out of newest-first
+\ order, twice or never; WITH-STA's apartment not left when its body throws.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/ieee754.f
+require src/lib/le.f
 require src/lib/test/assert.f
+require src/lib/utf16.f
 
 package COM-TEST
 private
@@ -21,6 +24,8 @@ LIBRARY oleaut32.dll
 FUNCTION: LOAD-TLB LoadTypeLibEx ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-ERROR-INFO CreateErrorInfo ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SET-ERROR-INFO SetErrorInfo ( n n -- i32 ) ;FUNCTION
+FUNCTION: SYS-ALLOC SysAllocStringLen ( n n -- n ) ;FUNCTION
+FUNCTION: SYS-LEN SysStringLen ( n -- u32 ) ;FUNCTION
 LIBRARY ole32.dll
 FUNCTION: CO-INIT CoInitializeEx ( n n -- i32 ) ;FUNCTION
 FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
@@ -47,6 +52,7 @@ GUID: IERRORINFO {1cf2b120-547d-101b-8e65-08002b2bd119}
 GUID: UNREGISTERED {5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d}
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
+CAST: BSTR>BYTES ( n -- ^u8 )
 
 \ A test action's record: the object whose count it reads, the arena it
 \ calls through and where it stores the count.
@@ -132,6 +138,26 @@ CAST: >PROBE ( ^u8 -- ^probe )
    s" QUERY? answers true for an IID the object answers" T-LABEL
    a bitmap IUNKNOWN COM:QUERY? TTRUE drop ;
 
+\ The text through >BSTR, then BSTR> of a copy: the arena frees >BSTR's own.
+: ROUND-TRIP ( ^ARENA:arena str -- str )
+   {: a:^ s:str :}
+   a s COM:>BSTR {: b:n :}
+   a  b b SYS-LEN SYS-ALLOC  COM:BSTR> ;
+
+: TEST-WTF8 ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" U+D800's WTF-8 comes back through >BSTR and BSTR>" T-LABEL
+   a s\" \xED\xA0\x80" ROUND-TRIP s\" \xED\xA0\x80" T$=
+   a s\" \xED\xA0\x80" COM:>BSTR {: b:n :}
+   s" >BSTR makes U+D800's WTF-8 one unit" T-LABEL
+   b SYS-LEN 1 T=
+   s" >BSTR makes U+D800's WTF-8 the unit $D800" T-LABEL
+   b BSTR>BYTES LE:U16@ $D800 T=
+   s" >BSTR of an overlong NUL throws E-UTF8" T-LABEL
+   [: a s\" \xC0\x80" COM:>BSTR drop ;] UTF16:E-UTF8 TTHROWSQ
+   s" e acute and U+1F600 come back through >BSTR and BSTR>" T-LABEL
+   a s\" \xC3\xA9 \xF0\x9F\x98\x80" ROUND-TRIP s\" \xC3\xA9 \xF0\x9F\x98\x80" T$= ;
+
 \ Two references owned by `in`, each followed by an action that reads the
 \ factory's count: newest first, the second action sees both, the first one.
 : OWN-TWO ( ^ARENA:arena COM:unknown ^n ^ARENA:arena -- )
@@ -179,6 +205,7 @@ CAST: >PROBE ( ^u8 -- ^probe )
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEST-TYPELIB
+   a TEST-WTF8
    a WIC-FACTORY IWIC-FACTORY COM:CREATE-INSTANCE {: factory:COM:unknown :}
    a factory BITMAP {: bitmap:COM:unknown :}
    a bitmap TEST-DOUBLES

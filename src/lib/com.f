@@ -5,7 +5,8 @@
 \ the method's 32-bit result. An interface CREATE-INSTANCE, QUERY, QUERY? or
 \ OWN answers, or a method writes into an OUT-SLOT cell, is released when its
 \ arena is, newest first, as are >BSTR's strings; a call record lives in the
-\ arena METHOD takes.
+\ arena METHOD takes. COM text is WTF-8, so any BSTR, an unpaired surrogate
+\ included, converts to it and back unchanged.
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
 \ thrown as E-COM; each call first clears the thread's error object, so a
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
@@ -188,9 +189,13 @@ private
    [: TEXT-REGISTER ;] catch {: code:n :}
    code 0<> if TEXT-DISPOSE code throw then ;
 
+\ Room for 3 bytes a unit, the most WTF-8 one takes.
 : APPEND-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
-   [: b BSTR>BYTES b SYS-BYTES >str v UTF16:APPEND-LE>UTF8 ;]
+   v VEC:COUNT {: old:n :}
+   [: b BSTR>BYTES b SYS-BYTES >str
+      v b SYS-BYTES 2 / 3 * VEC:EXTEND UTF16:LE>WTF8
+      v swap old + VEC:RESIZE ;]
    [: b SYS-FREE ;] finally ;
 
 \ The thread's error object's description, appended to LAST-TEXT.
@@ -319,17 +324,16 @@ public
    code 0<> if u UNKNOWN>N RELEASE code throw then
    u ;
 
-\ A BSTR of the text, freed with the arena.
+\ A BSTR of the text, freed with the arena. The UTF-16 is staged on the heap
+\ in 2 bytes a text byte, the most any byte takes.
 : >BSTR ( ^ARENA:arena str -- n )
    {: a:^ s:str :}
-   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   s v UTF16:APPEND-UTF8>LE
    a 1 cells [: FREE-HELD-BSTR ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW {: held:^ :}
-   v VEC:BYTES {: w:str :}
-   FRESH
-   w STR:DATA w STR:LEN 2 / SYS-ALLOC {: b:n :}
+   HEAP:ALLOCATOR s STR:LEN 2 * [type] u8 VEC:NEW {: v:^ :}
+   [: s v VEC:SPAN UTF16:WTF8>LE 2 /  v VEC:SPAN SPAN:$ STR:DATA swap
+      FRESH SYS-ALLOC dup held ! ;]
+   [: v VEC:DELETE ;] finally {: b:n :}
    b 0= if E-OUTOFMEMORY FAIL then
-   b held !
    b ;
 
 \ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
