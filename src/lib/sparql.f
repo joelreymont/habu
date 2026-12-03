@@ -61,6 +61,7 @@ require src/lib/sparql/emit.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/store.f
+require src/lib/sparql/results.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
