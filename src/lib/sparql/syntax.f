@@ -133,6 +133,7 @@ STRUCTURE node DERIVE addr
 : SIDE-BITS ( -- n n ) 49 1 ;
 : EXTRA-BITS ( -- n n ) 50 1 ;
 : FLAGS-BITS ( -- n n ) 51 7 ;
+\ The top field: NODE-K and PART@ read it with a shift alone.
 : KIND-BITS ( -- n n ) 58 6 ;
 
 0 constant PART-A
@@ -433,7 +434,7 @@ STRUCTURE syntax DERIVE addr
       1 DELTA-BITS nip lshift -
    then ;
 
-: NODE-K ( ^syntax n -- n ) NODE KIND-BITS PACKED@ ;
+: NODE-K ( ^syntax n -- n ) NODE NODE-PACKED @ KIND-BITS drop rshift ;
 
 : LAYOUT ( ^syntax n -- n ) NODE-K LAYOUTS @ ;
 
@@ -453,10 +454,13 @@ STRUCTURE syntax DERIVE addr
 : PART@ ( ^syntax n n -- n )
    {: state index:n part:n :}
    state index NODE {: node :}
-   node part PLACE-OF {: place:n :}
+   node NODE-PACKED @ {: packed:n :}
+   packed KIND-BITS drop rshift LAYOUTS @ part 4 * rshift 15 and {: place:n :}
    place IN-NONE = if 0 exit then
    place IN-A = if node NODE-A @ exit then
-   node EXTRA? if state node place IN-B - EXTRA @ exit then
+   packed EXTRA-BITS drop rshift 1 and 0<> if
+      state node place IN-B - EXTRA @ exit
+   then
    place IN-B = if node NODE-B @ else 0 then ;
 
 \ Gives node n n new extra cells holding its fields' extra cells, or
