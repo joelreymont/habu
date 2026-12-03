@@ -305,15 +305,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ statement names keep.
 : BLANK ( str str str -- ) [: BLANK-IN ;] ARENA:WITH ;
 
-: SAME-STATEMENT-IN ( str str ^ARENA:arena -- )
-   {: q:str r:str a:^ :}
+: SAME-STATEMENT-IN ( str str ^ARENA:arena bool -- )
+   {: q:str r:str a:^ same:bool :}
+   q T-LABEL
    s" 1048576" a STORE {: store:^ :}
    q a PREFIXED $ store a COMPILED TTRUE {: x:^ :}
    r a PREFIXED $ store a COMPILED TTRUE {: y:^ :}
-   x $ y $ STR:= TTRUE ;
+   x $ y $ STR:= same xor TFALSE ;
 
 \ The two queries compile to the same statement.
-: SAME-STATEMENT ( str str -- ) [: SAME-STATEMENT-IN ;] ARENA:WITH ;
+: SAME-STATEMENT ( str str -- )
+   [: true SAME-STATEMENT-IN ;] ARENA:WITH ;
+
+\ The two queries compile to different statements.
+: OTHER-STATEMENT ( str str -- )
+   [: false SAME-STATEMENT-IN ;] ARENA:WITH ;
 
 \ The query answers no rows and its statement never names gone.
 : DEAD ( str str -- )
@@ -2682,6 +2688,47 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } ORDER BY DESC(?o)"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   ORDERED
+   \ DISTINCT of variables ordered by them alone is GROUP BY of them.
+   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } ORDER BY DESC(?o)"
+   s" SELECT ?o WHERE { ?s t:20 ?o } GROUP BY ?o ORDER BY DESC(?o)"
+   SAME-STATEMENT
+   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o }"
+   s" SELECT ?o WHERE { ?s t:20 ?o } GROUP BY ?o"
+   SAME-STATEMENT
+   \ An unbound value is one group, ordered first.
+   s" SELECT DISTINCT ?o ?l WHERE { ?s t:20 ?o OPTIONAL { ?s rdfs:label ?l } } ORDER BY ?o ?l"
+   s" {'head':{'vars':['o','l']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'}},{'o':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Spindle'}},{'o':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Bolt'}}]}}"
+   ORDERED
+   \ An alias or * keeps DISTINCT, ordered by projected names alone.
+   s" SELECT DISTINCT ?o (STR(?o) AS ?t) WHERE { ?s t:20 ?o } ORDER BY DESC(?t)"
+   s" {'head':{'vars':['o','t']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'},'t':{'type':'literal','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'},'t':{'type':'literal','value':'urn:test:1'}}]}}"
+   ORDERED
+   s" SELECT DISTINCT * WHERE { { ?s t:20 ?o } UNION { ?s t:20 ?o } } ORDER BY DESC(?o) ?s"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   ORDERED
+   \ Ordered by another variable or an aggregate, each value keeps its
+   \ first place.
+   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o FILTER(?s != t:3) } ORDER BY ?s"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   ORDERED
+   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } GROUP BY ?o ORDER BY COUNT(?s)"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   ORDERED
+   \ A volatile key may differ between solutions of one value.
+   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } ORDER BY RAND() LIMIT 1"
+   s" SELECT ?o WHERE { ?s t:20 ?o } GROUP BY ?o ORDER BY RAND() LIMIT 1"
+   OTHER-STATEMENT
+   \ Each branch's scan is grouped, then their union once.
+   s" SELECT DISTINCT ?o WHERE { { ?s t:20 ?o } UNION { ?s t:20 ?o } UNION { t:1 rdfs:label ?o } UNION { ?s t:30 ?w } } ORDER BY ?o"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{},{'o':{'type':'uri','value':'urn:test:1'}},{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'Lathe'}}]}}"
+   ORDERED
+   s" SELECT DISTINCT ?o WHERE { { ?s t:20 ?o } UNION { ?s t:20 ?o } UNION { t:1 rdfs:label ?o } UNION { ?s t:30 ?w } } ORDER BY ?o"
+   s"  GROUP BY " 6
+   s" {'head':{'vars':['o']},'results':{'bindings':[{},{'o':{'type':'uri','value':'urn:test:1'}},{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'Lathe'}}]}}"
+   TIMES
+   s" SELECT DISTINCT ?p WHERE { ?s ?p ?o } ORDER BY ?p"
+   s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'}},{'p':{'type':'uri','value':'urn:test:20'}},{'p':{'type':'uri','value':'urn:test:21'}},{'p':{'type':'uri','value':'urn:test:22'}},{'p':{'type':'uri','value':'urn:test:25'}},{'p':{'type':'uri','value':'urn:test:26'}},{'p':{'type':'uri','value':'urn:test:30'}},{'p':{'type':'uri','value':'urn:test:31'}},{'p':{'type':'uri','value':'urn:test:70'}},{'p':{'type':'uri','value':'urn:test:71'}},{'p':{'type':'uri','value':'urn:test:80'}},{'p':{'type':'uri','value':'urn:test:85'}}]}}"
    ORDERED ;
 
 \ COUNT(DISTINCT *) counts the named variables only: the path meets t:1

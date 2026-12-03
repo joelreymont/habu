@@ -501,6 +501,75 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       then state list NODE-B@
    repeat drop ;
 
+\ Whether variable node v is one of the list's names.
+: PROJECTED-VAR? ( ^syntax n n -- bool )
+   {: state names:n v:n :}
+   state v NODE-VALUE@ {: k:n :}
+   names begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ NODE-VALUE@ k = if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether node n is a call that gives a new value at each call.
+: VOLATILE-CALL? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-CALL <> if false exit then
+   state node s" RAND UUID STRUUID" CALL-IN? ;
+
+\ Whether leaf n may differ between solutions equal on the names.
+: GROUP-VARIES? ( ^syntax n -- bool )
+   {: state leaf:n :}
+   state leaf NODE-K {: kind:n :}
+   kind N-CALL <> if false exit then
+   state leaf AGGREGATE? state leaf EXISTS-CALL? or state leaf
+   VOLATILE-CALL? or ;
+
+\ Clears the flag at a variable not among the names or a leaf that
+\ GROUP-VARIES?.
+: NAMED-LEAF ( bool ^syntax n n -- bool n )
+   {: named:bool state leaf:n names:n :}
+   state leaf NODE-K N-VAR = if
+      named state names leaf PROJECTED-VAR? and 0 exit
+   then
+   state leaf GROUP-VARIES? if false 0 exit then
+   named state leaf OPERAND ;
+
+\ Whether solutions equal on the projected names are equal on ORDER BY's keys.
+: ORDER-NAMED? ( ^syntax n -- bool )
+   {: state query:n :}
+   state query QUERY-NAMES {: names:n :}
+   true state query NODE-D@ begin dup 0<> while
+      {: named:bool list:n :} state list NODE-A@ {: m:n :}
+      state m NODE-K N-ORDER = if
+         named state state m NODE-A@ [: names NAMED-LEAF ;] WALK
+      else named then state list NODE-B@
+   repeat drop ;
+
+\ Whether the list holds a node of the kind.
+: HOLDS-KIND? ( ^syntax n n -- bool )
+   {: state list:n kind:n :}
+   list begin dup 0<> while
+      {: at:n :}
+      state state at NODE-A@ NODE-K kind = if true exit then
+      state at NODE-B@
+   repeat drop false ;
+
+\ Turns SELECT DISTINCT of variables into GROUP BY of them, which groups a
+\ union branch by branch on native columns, before their terms are built.
+: DISTINCT-GROUPS ( ^syntax n bool -- )
+   {: state query:n aggregate:bool :}
+   aggregate state query NODE-K N-SELECT <> or if exit then
+   state query NODE-FLAGS@ {: flags:n :}
+   flags F-DISTINCT and 0= flags F-STAR and 0<> or if exit then
+   state query QUERY-VALUES@ 0<> if exit then
+   state state query NODE-D@ N-HAVING HOLDS-KIND? if exit then
+   state state query NODE-A@ N-ALIAS HOLDS-KIND? if exit then
+   state query ORDER-NAMED? 0= if exit then
+   state N-GROUPBY state query QUERY-NAMES UNARY-NODE {: by:n :}
+   state query state by state query NODE-D@ CONS NODE-D!
+   state query flags F-DISTINCT invert and NODE-FLAGS! ;
+
 : CHECK-QUERY ( ^syntax n -- ^var-set )
    {: state query:n :}
    state state query NODE-B@ SCOPE {: names :}
@@ -520,6 +589,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       state query names extended aggregate PROJECT-SCOPE
    else names then {: projected :}
    state query grouped projected aggregate QUERY-MODIFIERS
+   state query aggregate DISTINCT-GROUPS
    projected ;
 
 : INSTALL-VALIDATION ( -- )

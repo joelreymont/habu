@@ -281,13 +281,6 @@ private
    kind N-SELECT = if b a d state node QUERY-VALUES@ exit then
    b c d a ;
 
-\ Whether node n calls RAND, UUID or STRUUID, which give a new value at
-\ each call.
-: VOLATILE-CALL? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node NODE-K N-CALL <> if false exit then
-   state node s" RAND UUID STRUUID" CALL-IN? ;
-
 \ Whether the node is a call whose value can be longer than any one of
 \ its arguments.
 : BUILDS? ( ^syntax n -- bool )
@@ -340,9 +333,8 @@ private
    {: last:n node:n flags:n f:n :}
    flags f and 0<> if node else last then ;
 
-\ Flags F-VOLATILE each node at or below top that calls VOLATILE-CALL?,
-\ and F-BUILDS each that calls BUILDS?, but not by its own query's
-\ aggregate calls; the flags top got.
+\ Flags F-VOLATILE each volatile call at or below top and F-BUILDS each
+\ building call, but not by its own query's aggregate calls; the flags top got.
 : FLAG-CALLS ( ^syntax n -- n )
    {: state top:n :}
    0 0 top begin dup 0<> while

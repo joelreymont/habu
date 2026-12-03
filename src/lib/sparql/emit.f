@@ -4,9 +4,11 @@
 \
 \ SELECT's expressions bind as BIND's do, over the solutions, each a maybe
 \ binding but an always bound aggregate's. DISTINCT groups the projected
-\ columns. ORDER BY's keys number the solutions, and the number orders the
-\ slice, the running byte total and the document. The projection is one
-\ derived table, which the document or a subquery reads.
+\ columns. ORDER BY's keys number the solutions; under DISTINCT they number
+\ the groups where the projected names decide them, else each group keeps
+\ its first solution's number. The number orders the slice, the running
+\ byte total and the document. The projection is one derived table, which
+\ the document or a subquery reads.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
 \ step's scratch in its work arena, an unkept branch, an EXISTS's, a
 \ walk's and a nested group's records in blocks of the syntax's arena
@@ -14,6 +16,7 @@
 \ copied its columns out.
 
 require src/lib/sparql/parse.f
+require src/lib/sparql/validate.f
 require src/lib/sparql/store.f
 require src/lib/json/write.f
 require src/lib/sparql/syntax.f
@@ -133,7 +136,7 @@ private
    loop drop v s" ))::text" +SQL ;
 
 \ The projected columns, native where native, made distinct by GROUP BY; with
-\ ORDER BY's keys each keeps its first place, column i, answered, else empty.
+\ keys each keeps its first place under them, column i, answered, else empty.
 : DISTINCT-SQL ( ^plan ^relation ^VEC:vector<n> ^rel -- ^relation ^rel )
    {: plan r:^ names:^ keys:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -206,6 +209,27 @@ private
       then
    loop work mark ARENA:CUT ;
 
+\ Each solution's place under ORDER BY's keys over relation d, and the
+\ keys; both empty without ORDER BY.
+: RANK-SQL ( ^plan n ^relation -- ^rel ^rel )
+   {: plan query:n d:^ :}
+   plan query d ORDER-KEYS {: keys:^ :}
+   plan NEW-SQL {: rank:^ :}
+   keys EMPTY? 0= if
+      rank s" row_number() OVER (ORDER BY " +SQL
+      rank keys +REL rank s" )" +SQL
+   then rank keys ;
+
+\ s's projected solutions made distinct, each one's place and what orders them.
+: DISTINCT-RANKED ( ^plan n ^relation ^VEC:vector<n>
+      -- ^relation ^rel ^rel )
+   {: plan query:n s:^ names:^ :}
+   plan TREE query ORDER-NAMED? if
+      plan s names plan NEW-SQL DISTINCT-SQL drop {: d:^ :}
+      d plan query d RANK-SQL exit
+   then
+   plan s names plan query s ORDER-KEYS DISTINCT-SQL dup ;
+
 \ r's projected solutions, a derived table in frame into, native where native;
 \ with ORDER BY its column i is each solution's place.
 : SELECTED ( ^plan n ^relation n ^VEC:vector<^item>
@@ -214,16 +238,9 @@ private
    plan query NAMES {: names:^ :}
    plan query r GROUPS {: s:^ :}
    plan query s EXTEND
-   plan query s ORDER-KEYS {: keys:^ :}
-   plan NEW-SQL {: w:^ :}
    plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> if
-      plan s names keys DISTINCT-SQL dup
-   else
-      keys EMPTY? 0= if
-         w s" row_number() OVER (ORDER BY " +SQL
-         w keys +REL w s" )" +SQL
-      then s w keys
-   then {: d:^ rank:^ order:^ :}
+      plan query s names DISTINCT-RANKED
+   else s plan query s RANK-SQL then {: d:^ rank:^ order:^ :}
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +SQL
    plan d names into v +PROJECTED {: cols:^ :}

@@ -40,14 +40,12 @@ private
 \ An ORDER BY or GROUP BY key's expression and its EXPRESSION-HASH.
 STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
-\ Whether the node is an operator, call, list cell or ORDER BY condition
-\ but a call of RAND, UUID or STRUUID, which is new at each call.
 : HEADED? ( ^syntax n -- bool )
    {: state node:n :}
    state node NODE-K {: k:n :}
    k N-CALL = k N-UNARY = or k N-BINARY = or
    k N-LIST = or k N-ORDER = or 0= if false exit then
-   state node s" RAND UUID STRUUID" CALL-IN? 0= ;
+   state node VOLATILE-CALL? 0= ;
 
 \ Whether nodes a and b of one kind are one head by text and flags; a node
 \ that is not HEADED? is one with no other.
