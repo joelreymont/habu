@@ -10,6 +10,7 @@ require src/lib/task.f
 \ File-global: the programs below compile at run time, in the scope a real
 \ program writes them in.
 variable RCP-V
+variable RCP-VV
 create RCP-C 8 allot
 $1234 constant RCP-K
 create RCP-BYTES 256 allot
@@ -148,6 +149,19 @@ private
       70 TTHROWSQ
    CODE$ HAS?  FIELD-REASON$ HAS?
    DISARM ;
+
+\ A `create … does>` clause's address is raw storage, after a step and a bind
+\ to a local.
+: CASE-DOES-CLAUSE ( -- )
+   s" a does> clause cannot fetch a pointer from its raw storage" T-LABEL
+   ARM
+   [: s" : RCP-DPEEK ( -- ) create 1 cells allot does> ( -- ^u8 ) 0 cells + {: c:^ :} c @ ;" evaluate-closed ;]
+      70 TTHROWSQ
+   NAMED
+   DISARM
+   s" a does> clause may store a declared value in raw storage" T-LABEL
+   [: s" : RCP-DSTORE ( -- ) create 1 cells allot does> ( b -- ^a ) swap RCP-VV ! ;" evaluate-closed ;]
+      0 TTHROWSQ ;
 
 \ A rejection with no token to sit on: every token accepts the value (`@` takes
 \ `^a`, answers `a`) and only the DECLARED output row rejects it, after the
@@ -316,6 +330,7 @@ public
    CASE-POINTER-IN
    CASE-FIELD-FORGE
    CASE-FIELD-FORGE-NOMINAL
+   CASE-DOES-CLAUSE
    CASE-SIGNATURE-BOUNDARY
    CASE-RETURN-JOIN
    CASE-RETURN-BALANCE

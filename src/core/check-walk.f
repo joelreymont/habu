@@ -2224,8 +2224,24 @@ EXPORT CHECK:WRITE-WINDOW-CK
 ;package
 package CHECK
 
+\ A clause's data-field address is the created word's raw storage, so its
+\ pointee is sealed RAW, as a `create`d cell's is.
+SCRATCH{
+variable DOES-CELL   \ the type variable of the data-field address's pointee
+}SCRATCH
+
 : DOES-DIN ( n -- n )
-   FRESH MK-VAR MK-PTR swap MK-PUSH ;
+   FRESH dup DOES-CELL !  dup TVK-RAW! MK-VAR MK-PTR swap MK-PUSH ;
+
+\ trust-raw publishes every quantifier of a created word's signature RAW,
+\ so the clause may narrow any of them to RAW.
+: DOES-RAW-DECLARE ( -- )
+   0 BEGIN dup NP-ORIG-N @ < WHILE
+      dup cells NP-ORIG + @ MK-VAR T-RES
+      dup ISVAR IF PAY TVK-RAW? IF TVK-RAW over cells NP-ORIG-KIND + ! THEN
+      ELSE drop THEN
+      1 +
+   REPEAT drop ;
 
 \ Capture both rows' physical widths before checking binds either row tail;
 \ they are read after the scan, so they are taken by value.
@@ -2421,6 +2437,9 @@ package CHECK
    bs ss CLAUSE-START 0= IF 2 EXIT THEN
    s" ;" CHECK-SCAN
    TORDER-SCAN-UNKNOWN @ IF WRAP-CLEAR SIG-EFF-DROP 2 EXIT THEN
+   \ A clause that walked no token reads nothing through the address: its
+   \ signature alone declares what the cell holds.
+   TOKIX @ 0= IF TVK-ANY DOES-CELL @ TVK! THEN
    \ The end-of-body checks after the exits' join pin no token of their own: their
    \ packet names the token walked last. A clause that walked none names its `;` instead.
    FAILSET @ 0= FAILTU @ 0= and IF s" ;" CLOSER-PIN! THEN
@@ -2439,7 +2458,7 @@ package CHECK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
    SGHASR? CHECK-RETURNS? and IF SGROUT @ RSUNI-COERCE THEN
-   OK @ IF NP-CHECK THEN
+   OK @ IF DOES-RAW-DECLARE NP-CHECK THEN
    UNFIT-UNCHECKABLE
    CHECK-VERDICT dup DVERD !
    dup VERDICT-CHECKED =  over VERDICT-DEFERRED =  or IF SIG-EFF-DROP THEN
