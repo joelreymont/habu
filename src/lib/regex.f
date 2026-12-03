@@ -12,8 +12,12 @@
 \ \r`, `\0` not before a digit, `\uXXXX` (a high and low surrogate pair in
 \ sequence is one code point), `\u{X...}` up to 10FFFF, `\d \D \w \W \s \S`
 \ (`\s` is ECMA's WhiteSpace and LineTerminator), and `\` before any of
-\ `^ $ \ . * + ? ( ) [ ] { } | / -`; in a class `\b` is U+0008. COMPILE
-\ rejects the rest: backreferences, lookahead, lookbehind, named groups,
+\ `^ $ \ . * + ? ( ) [ ] { } | / -`; in a class `\b` is U+0008. `(?i:X)`,
+\ ECMAScript 2025's modifier, matches X ignoring case as the u and i flags
+\ do: a literal, class or range takes a code point whose simple case folding
+\ is a member's, and `\w` gains ſ and K (U+212A), which fold into it; `.`
+\ and `\d \D \s \S` are unchanged. COMPILE rejects the rest:
+\ backreferences, lookahead, lookbehind, named groups, any other modifier,
 \ `\b \B \p \P \c`, any other escape, an unbalanced group or class, a
 \ quantifier with nothing to repeat, `{n,m}` with m < n or a count a cell
 \ does not hold, a reversed range, and a byte that is not UTF-8.
@@ -21,9 +25,13 @@
 \ COMPILE reads the pattern in one pass with no recursion, a stack of open
 \ groups in a scratch arena, into a tree whose nodes know their instruction
 \ counts; it then lays out Thompson's construction as an instruction array, a
-\ split's targets known from the sizes. The layout runs on an explicit stack
-\ of work in the scratch arena, a node to lay out or a split or jump to put,
-\ so nothing recurses as deep as the pattern nests.
+\ split's targets known from the sizes. Under `(?i:` a literal is a class,
+\ and each class is closed over simple case folding in two passes over
+\ Unicode's folding table: the first adds the folding of each member, the
+\ second each code point that folds to a member, so MATCH? compares code
+\ points alone. The layout runs on an explicit stack of work in the scratch
+\ arena, a node to lay out or a split or jump to put, so nothing recurses as
+\ deep as the pattern nests.
 \ MATCH? is a Pike VM: the threads at a text offset are a list of program
 \ counters, each added once per offset through a generation mark per
 \ instruction, and a new thread starts at every offset. The closure over
@@ -48,6 +56,8 @@ require src/lib/arena.f
 require src/lib/utf8-scalar.f
 require src/lib/reason.f
 require src/lib/sort.f
+require src/lib/unicode/table.f
+require src/lib/unicode/simple-fold-data.f
 
 package REGEX
 private
@@ -111,12 +121,14 @@ STRUCTURE node DERIVE addr
 ;STRUCTURE
 
 \ An open group. last is seq's last member, NULL-PTR before the first;
-\ repeatable is whether a quantifier may follow it.
+\ repeatable is whether a quantifier may follow it; fold is whether it
+\ matches ignoring case.
 STRUCTURE frame DERIVE addr
    FIELD choice ^node
    FIELD seq ^node
    FIELD last ^node
    FIELD repeatable bool
+   FIELD fold bool
    FIELD outer ^frame
 ;STRUCTURE
 
@@ -139,6 +151,7 @@ ARENA PARSERS parser
 : TEXT@ ( ^parser n -- n ) swap PARSER-SRC @ + c@ ;
 : POS ( ^parser -- n ) PARSER-POS @ ;
 : SKIP ( ^parser n -- ) swap PARSER-POS +! ;
+: FOLDING? ( ^parser -- bool ) PARSER-TOP @ FRAME-FOLD @ ;
 
 \ The byte k past the offset read next, -1 past the end.
 : BYTE-AT ( ^parser n -- n ) {: p:^ k:n :}
@@ -242,8 +255,14 @@ ARENA PARSERS parser
    s" write `(` or `(?:` in its place" REJECT ;
 
 : NOT-COLON ( ^parser -- )
-   s" `:` after `(?`"
-   s" write `(?:` for a group that captures nothing" REJECT-HERE ;
+   s" `:` or `i:` after `(?`"
+   s" write `(?:` for a group that captures nothing, or `(?i:` for one that ignores case"
+   REJECT-HERE ;
+
+: NOT-I-COLON ( ^parser -- )
+   s" `:` after `(?i`"
+   s" write `(?i:` for a group that ignores case; no other modifier is taken"
+   REJECT-HERE ;
 
 : BACKREFERENCE ( ^parser n n -- )
    s" an escape other than a backreference"
@@ -481,11 +500,33 @@ ENUM escaped
 
 : DIGIT-RANGES ( ^parser -- ) [char] 0 [char] 9 ADD-RANGE ;
 
+\ Entry i's scalar for side 0, its simple case folding for side 1.
+: ENTRY@ ( ^n n n -- n ) {: t:^ i:n side:n :}
+   t i 2 * side + CELL@ ;
+
+\ Whether entry i's key side is in the k pairs at r.
+: ENTRY-IN? ( ^n n ^n n n -- bool ) {: r:^ k:n t:^ i:n key:n :}
+   t i key ENTRY@ r k UNICODE-TABLE:IN-RANGES? ;
+
+\ Adds each scalar outside the 4 word pairs at w that folds into them.
+: FOLDED-WORDS ( ^parser ^n -- ) {: p:^ w:^ :}
+   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   m 0 ?do
+      w 4 t i 1 ENTRY-IN?  w 4 t i 0 ENTRY-IN? 0= and if
+         p t i 0 ENTRY@ dup ADD-RANGE
+      then
+   loop ;
+
+\ Ignoring case, each scalar that folds to a word character joins the set
+\ before \W complements it: left in the complement, the case closure would add
+\ s, S, k and K to \W.
 : WORD-RANGES ( ^parser -- ) {: p:^ :}
+   p PARSER-COUNT @ {: start:n :}
    p [char] 0 [char] 9 ADD-RANGE
    p [char] A [char] Z ADD-RANGE
    p [char] _ dup ADD-RANGE
-   p [char] a [char] z ADD-RANGE ;
+   p [char] a [char] z ADD-RANGE
+   p FOLDING? if p p PARSER-RANGES @ start PAIR-AT FOLDED-WORDS then ;
 
 : SPACE-RANGES ( ^parser -- ) {: p:^ :}
    p $9 $D ADD-RANGE  p $20 $20 ADD-RANGE  p $A0 $A0 ADD-RANGE
@@ -555,6 +596,36 @@ ENUM escaped
    0 k 0 ?do r swap i MERGE-PAIR loop ;
 
 
+\ ---- case folding ----------------------------------------------------------
+
+: KEYED-COUNT ( ^n n n -- n ) {: r:^ k:n key:n :}
+   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   0 m 0 ?do r k t i key ENTRY-IN? if 1+ then loop ;
+
+: PUT-POINT ( n ^n n -- n ) {: v:n dst:^ j:n :}
+   v v dst j PAIR!  j 1+ ;
+
+: COPY-PAIRS ( ^n ^n n -- ) {: from:^ dst:^ k:n :}
+   k 2 * 0 ?do from i CELL@ dst i CELL! loop ;
+
+\ The k pairs at r, ascending and apart, with the other side of each entry
+\ whose key side they hold, normalized in new room.
+: ADD-PARTNERS ( ^parser ^n n n -- ^n n ) {: p:^ r:^ k:n key:n :}
+   r k key KEYED-COUNT k + {: room:n :}
+   p PARSER-SCRATCH @ room 2 * cells ARENA:ALLOC
+   drop CELL-VIEW {: dst:^ :}
+   r dst k COPY-PAIRS
+   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: t:^ m:n :}
+   k m 0 ?do
+      r k t i key ENTRY-IN? if t i 1 key - ENTRY@ dst rot PUT-POINT then
+   loop
+   dst swap NORMALIZE dst swap ;
+
+: CASE-CLOSURE ( ^parser ^n n -- ^n n ) {: p:^ r:^ k:n :}
+   p r k 0 ADD-PARTNERS {: wide:^ w:n :}
+   p wide w 1 ADD-PARTNERS ;
+
+
 \ ---- the tree's nodes ------------------------------------------------------
 
 : NEW-NODE ( ^parser kind -- ^node ) {: p:^ form :}
@@ -566,17 +637,23 @@ ENUM escaped
    op nd NODE-OP !  x nd NODE-X !  1 nd NODE-SIZE !  nd ;
 
 : CLASS-NODE ( ^parser bool -- ^node ) {: p:^ neg:bool :}
-   p PARSER-RANGES @ p PARSER-COUNT @ NORMALIZE {: k:n :}
-   p OPCODE-CLASS k ATOM {: nd:^ :}
-   p PARSER-RANGES @ nd NODE-RANGES !
+   p PARSER-RANGES @ {: r:^ :}
+   r p PARSER-COUNT @ NORMALIZE {: k:n :}
+   p FOLDING? if p r k CASE-CLOSURE else r k then {: cr:^ ck:n :}
+   p OPCODE-CLASS ck ATOM {: nd:^ :}
+   cr nd NODE-RANGES !
    neg nd NODE-NEGATED !  nd ;
+
+: POINT-NODE ( ^parser n -- ^node ) {: p:^ cp:n :}
+   p FOLDING? 0= if p OPCODE-SINGLE cp ATOM exit then
+   p 1 OPEN-RANGES  p cp cp ADD-RANGE  p false CLASS-NODE ;
 
 : SET-NODE ( charset bool ^parser -- ^node ) {: which inv:bool p:^ :}
    p 2 OPEN-RANGES  p which inv ADD-SET  p false CLASS-NODE ;
 
 : ESCAPED-NODE ( ^parser escaped -- ^node ) {: p:^ e :}
    e MATCH escaped
-      one OF p OPCODE-SINGLE rot ATOM ENDOF
+      one OF p swap POINT-NODE ENDOF
       many OF p SET-NODE ENDOF
    ;MATCH ;
 
@@ -618,8 +695,9 @@ ENUM escaped
 
 \ ---- reading the pattern ---------------------------------------------------
 
-: OPEN-FRAME ( ^parser -- ) {: p:^ :}
+: OPEN-FRAME ( ^parser bool -- ) {: p:^ fold:bool :}
    p PARSER-SCRATCH @ FRAMES-NEW {: f:^ :}
+   fold f FRAME-FOLD !
    p KIND-CHOICE NEW-NODE f FRAME-CHOICE !
    p KIND-SEQUENCE NEW-NODE f FRAME-SEQ !
    p PARSER-TOP @ f FRAME-OUTER !
@@ -651,11 +729,18 @@ ENUM escaped
    NULL-PTR f FRAME-LAST !
    false f FRAME-REPEATABLE ! ;
 
-\ At `(?`, at the `(`: `(?:` reads on; every other form is rejected.
-: GROUP-FORM ( ^parser -- ) {: p:^ :}
+\ At `(?i`, at the `(`.
+: IGNORE-CASE ( ^parser -- ) {: p:^ :}
+   p 3 BYTE-AT [char] : <> if p 3 SKIP p NOT-I-COLON then
+   p 4 SKIP ;
+
+\ At `(?`, at the `(`: `(?:` and `(?i:` read on, answering whether the
+\ group ignores case; every other form is rejected.
+: GROUP-FORM ( ^parser -- bool ) {: p:^ :}
    p POS {: at:n :}
    p 2 BYTE-AT {: c:n :}
-   c [char] : = if p 3 SKIP exit then
+   c [char] : = if p 3 SKIP false exit then
+   c [char] i = if p IGNORE-CASE true exit then
    c [char] = = c [char] ! = or if p at LOOKAHEAD then
    c [char] < <> if p 2 SKIP p NOT-COLON then
    p 3 BYTE-AT {: d:n :}
@@ -663,8 +748,9 @@ ENUM escaped
    p at NAMED ;
 
 : OPEN-GROUP ( ^parser -- ) {: p:^ :}
-   p 1 BYTE-AT [char] ? = if p GROUP-FORM else p 1 SKIP then
-   p OPEN-FRAME ;
+   p 1 BYTE-AT [char] ? = if p GROUP-FORM else p 1 SKIP false then
+   p FOLDING? or {: fold:bool :}
+   p fold OPEN-FRAME ;
 
 : CLOSE-GROUP ( ^parser -- ) {: p:^ :}
    p PARSER-TOP @ {: f:^ :}
@@ -777,8 +863,7 @@ ENUM escaped
    c [char] [ = if p CLASS exit then
    c BACKSLASH = if p p false ESCAPE ESCAPED-NODE exit then
    c [char] ] = c [char] } = or if p STRAY then
-   p TAKE-POINT {: cp:n :}
-   p OPCODE-SINGLE cp ATOM ;
+   p p TAKE-POINT POINT-NODE ;
 
 : ASSERTION ( ^parser opcode -- ) {: p:^ op :}
    p 1 SKIP
@@ -795,7 +880,7 @@ ENUM escaped
    p p ITEM true APPEND ;
 
 : READ-PATTERN ( ^parser -- ^node ) {: p:^ :}
-   p OPEN-FRAME
+   p false OPEN-FRAME
    begin p POS p PARSER-LEN @ < while p STEP repeat
    p PARSER-TOP @ {: f:^ :}
    f FRAME-OUTER @ NULL-PTR <> if p UNCLOSED-GROUP then
@@ -882,9 +967,8 @@ ARENA GENS gen
    nd NODE-RANGES @ {: r:^ :}
    r NULL-PTR = if r exit then
    nd NODE-X @ 0= if NULL-PTR exit then
-   nd NODE-X @ 2 * {: k:n :}
-   g GEN-ARENA @ k cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
-   k 0 ?do r i CELL@ dst i CELL! loop
+   g GEN-ARENA @ nd NODE-X @ 2 * cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
+   r dst nd NODE-X @ COPY-PAIRS
    dst ;
 
 : EMIT-ATOM ( ^gen ^node -- ) {: g:^ nd:^ :}

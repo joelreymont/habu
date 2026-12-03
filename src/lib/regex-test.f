@@ -1,6 +1,6 @@
 \ regex-test.f - patterns through REGEX:COMPILE and REGEX:MATCH?: the ones
 \ consumers state, written as their JSON strings decode, the dialect's
-\ parts beyond ASCII, drawn patterns against a model, the time bound, a
+\ parts beyond ASCII, case ignored under `(?i:`, drawn patterns against a model, the time bound, a
 \ nesting too deep to recurse through and each rejected construct's text.
 \ Run: bin/hb --load src/lib/regex-test.f
 
@@ -337,11 +337,34 @@ NESTED-LEN BUFFER: NESTED
    REJECTS
    s" [z-a]"
    s" 4: expected a range end no less than its start, found `a`; write the range's lower end first"
+   REJECTS
+   s" (?i)a"
+   s" 4: expected `:` after `(?i`, found `)`; write `(?i:` for a group that ignores case; no other modifier is taken"
+   REJECTS
+   s" a(?m:b)"
+   s" 4: expected `:` or `i:` after `(?`, found `m`; write `(?:` for a group that captures nothing, or `(?i:` for one that ignores case"
    REJECTS ;
+
+: IGNORING-CASE ( -- )
+   s" `(?i:` folds a literal, a class and a range simply; case counts outside it"
+   T-LABEL
+   s" ^a(?i:k)c$" dup s" aKc" YES dup s" aKc" YES
+   dup s" AKc" NO s" akC" NO
+   s" ^(?i:[ß])$" dup s" ẞ" YES s" SS" NO
+   s" ^(?i:[^k])$" s" K" NO
+   s" ^(?i:[a-z])$" dup s" K" YES dup s" ſ" YES s" 1" NO
+   s" ^(?i:K)$" s" K" YES
+   s" ^(?i:\w)$" s" ſ" YES
+   s" ^(?i:\W)$" dup s" K" NO s" ſ" NO ;
+
+: NESTED-CASE ( -- )
+   s" a group nested in `(?i:` ignores case; one after it does not" T-LABEL
+   s" ^(?i:a(?:b|(c)))d$" dup s" ACd" YES s" ACD" NO
+   s" ^(?:(?i:a)b)+$" dup s" Abab" YES s" AbaB" NO ;
 
 : RUN ( -- )
    T-RESET
-   MAKI MAKI-NAME ZEN DIALECT MODEL LINEAR DEEP EMPTY-COUNT REJECTED
+   MAKI MAKI-NAME ZEN DIALECT IGNORING-CASE NESTED-CASE MODEL LINEAR DEEP EMPTY-COUNT REJECTED
    T-REPORT ;
 
 RUN
