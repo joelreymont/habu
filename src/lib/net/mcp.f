@@ -49,16 +49,16 @@
 \ table, and the body returns with no result; later FINISH, on any request
 \ worker, runs a quotation as that call's body and sends the response HANDLE
 \ would have sent on the kept connection.
-\ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE, its root typed
-\ "object", and a tools/call whose arguments break it is a tool error before
-\ the body runs, its text `arguments` and VALID?'s. A tool result's JSON goes
-\ only in structuredContent, as itself when its output schema's "type" is
-\ "object"; any other schema describes that JSON as structuredContent's
-\ "data", and tools/list shows that wrapper in the schema's place. The client
-\ side, OPEN, TOOLS, CALL, CALL-STRUCTURED, READ and CLOSE, speaks the 2026-07-28 era
-\ to one server over CURL and takes a JSON or an event-stream reply. TOKEN! sets
-\ the bearer token a client sends, and REQUEST-STOP stops the client from another
-\ task.
+\ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
+\ root typed "object", and a tools/call whose arguments break it is a tool
+\ error before the body runs, its text `arguments` and VALID?'s. A tool
+\ result's JSON goes only in structuredContent, as itself when its output
+\ schema's "type" is "object"; any other schema describes that JSON as
+\ structuredContent's "data", and tools/list shows that wrapper in the
+\ schema's place. The client side, OPEN, TOOLS, CALL, CALL-STRUCTURED, READ
+\ and CLOSE, speaks the 2026-07-28 era to one server over CURL and takes a
+\ JSON or an event-stream reply. TOKEN! sets the bearer token a client sends,
+\ and REQUEST-STOP stops the client from another task.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
@@ -1199,7 +1199,7 @@ CAST: HELD>N ( held -- n )
 : INPUT-SCHEMA ( str n -- )
    {: in:str idx:n :}
    ARENA:NEW {: ar:^ :}
-   [: in JSON:PARSE ar JSON-SCHEMA:COMPILE idx TOOL-INPUT !
+   [: in JSON:PARSE ar JSON-SCHEMA:COMPILE-ASSERTING idx TOOL-INPUT !
       in OBJECT-ROOT ;] catch
    {: code:n :}
    code REASON:TEXT$ {: text:str :}

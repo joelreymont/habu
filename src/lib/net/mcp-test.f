@@ -9,7 +9,8 @@
 \ descriptor as registered (annotations and _meta raw) with a non-object output schema's
 \ wrapper in its place, and ADD-TOOL's rejections of a bad descriptor or inputSchema. A
 \ tools/call whose arguments, given or absent, break the inputSchema is a tool error that
-\ runs no body, from HANDLE and from ANSWER, and params that name a member twice are
+\ runs no body, from HANDLE and from ANSWER, as is a day that does not exist against
+\ format date from HANDLE, and params that name a member twice are
 \ 400 -32600 with no id. ui:// resources: the resources capability, resources/list and
 \ resources/read in both eras, a read's Mcp-Name, a read without _meta, an unknown uri
 \ and one that is no string, an empty resources/templates/list, and ADD-RESOURCE's
@@ -155,6 +156,7 @@ variable SHAPE-CODE                 \ what shape's RESULT threw, 0 for nothing
 variable META-CODE                  \ what framed's RESULT-META threw, 0 for nothing
 variable BLOCKS-CODE                \ what pictured's RESULT-CONTENT threw, 0 for nothing
 variable STRICT-RAN                 \ set once strict's body runs
+variable DATED-RAN                  \ set once dated's body runs
 \ Each code's text, kept from the body's task beside the code.
 $100 constant KEPT-CAP
 KEPT-CAP BUFFER: SHAPE-TEXT
@@ -476,6 +478,15 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"structuredContent\":{\"data\":{\"ran\":true}},\"isError\":false}}" SB-APPEND
    200 SB$ ANSWERED
    STRICT-RAN atomic@ 1 T= ;
+
+: DATED-REJECTED ( -- )
+   s" a day that does not exist against format date is a tool error and the body does not run" T-LABEL
+   LEGACY
+   S\" {\"jsonrpc\":\"2.0\",\"id\":74,\"method\":\"tools/call\",\"params\":{\"name\":\"dated\",\"arguments\":{\"day\":\"2026-02-30\"}}}" POST
+   200 74
+   S\" arguments.day: expected a date as YYYY-MM-DD, found `\\\"2026-02-30\\\"`; send a day that exists as YYYY-MM-DD"
+   ERROR-REPLY ANSWERED
+   DATED-RAN atomic@ 0 T= ;
 
 
 \ A modern call of echo with {"a":1}, in SB.
@@ -804,6 +815,9 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"name\":\"strict\",\"description\":\"Answer a filter.\",\"inputSchema\":" W+
    S\" {\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"}}," W+
    S\" \"required\":[\"filter\"],\"additionalProperties\":false}," W+
+   s" {}" OUTPUT s" true}},{" W+
+   S\" \"name\":\"dated\",\"description\":\"Answer a day.\",\"inputSchema\":" W+
+   S\" {\"type\":\"object\",\"properties\":{\"day\":{\"type\":\"string\",\"format\":\"date\"}}}," W+
    s" {}" OUTPUT s" true}}" W+ ;
 
 \ Every tool the open phase registers, as tools/list answers them, before the
@@ -1100,6 +1114,11 @@ TASK:MIN-STACK TASK:TASK STALLER
 : ADD-STRICT ( -- )
    S\" {\"name\":\"strict\",\"description\":\"Answer a filter.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"}},\"required\":[\"filter\"],\"additionalProperties\":false},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
    [: drop 1 STRICT-RAN atomic! S\" {\"ran\":true}" MCP:RESULT ;] MCP:ADD-TOOL ;
+
+\ A tool whose argument day, when given, is a date.
+: ADD-DATED ( -- )
+   S\" {\"name\":\"dated\",\"description\":\"Answer a day.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"day\":{\"type\":\"string\",\"format\":\"date\"}}},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
+   [: drop 1 DATED-RAN atomic! S\" {\"ran\":true}" MCP:RESULT ;] MCP:ADD-TOOL ;
 
 : ADD-LATE ( -- )
    S\" {\"name\":\"late\",\"description\":\"Registered while serving.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
@@ -2471,7 +2490,7 @@ create CHILD-ERR CHILD-CAP allot
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
-   ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT ADD-METHODS
+   ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT ADD-DATED ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL
    [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
    s" ADD-METHOD rejects a registered method" T-LABEL
@@ -2548,7 +2567,7 @@ create CHILD-ERR CHILD-CAP allot
    LEGACY-INITIALIZE LEGACY-INITIALIZED MODERN-DISCOVER UNSUPPORTED
    METHOD-MISMATCH UNACCEPTED UNKNOWN-METHOD ERA-METHODS METHOD-ANSWERED METHOD-FAILED
    METHOD-UNSHAPED METHOD-NOTIFIED UNKNOWN-TOOL LONG-UNKNOWN TOOL-ERROR
-   STRICT-REJECTED
+   STRICT-REJECTED DATED-REJECTED
    TOOL-RESULT SHAPE-RESULT SHAPE-NOT-OBJECT META-LEGACY META-MODERN META-EMPTY
    META-NOT-OBJECT META-REPEATED META-SERVER-INFO
    BLOCKS-LEGACY BLOCKS-MODERN BLOCKS-OWN-TEXT BLOCKS-EMPTY BLOCKS-REJECTIONS BAD-ENVELOPE NULL-ID RESPONSE-SENT
