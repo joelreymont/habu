@@ -62,6 +62,33 @@ public
    loop
    dup 0<> if big PUSH else drop then ;
 
+private
+\ Adds carry into big from limb at up; the sum fits big's limbs.
+: CARRY-IN ( n n ^n -- ) {: carry:n at:n big:^ :}
+   carry 0= if exit then
+   big at LIMB@ carry + dup LIMB-MASK and big at LIMB!
+   32 rshift at 1+ big RECURSE ;
+
+\ Adds a x d x 2^at into big, for d below 2^16, so each a d is below 2^48.
+: ADD-ROW ( ^n n n ^n -- ) {: a:^ d:n at:n big:^ :}
+   at 32 / {: base:n :} at 32 mod {: part:n :}
+   0 a @ 0 ?do
+      a i LIMB@ d * dup part lshift LIMB-MASK and rot +
+      big base i + LIMB@ + dup LIMB-MASK and big base i + LIMB!
+      32 rshift swap 32 part - rshift +
+   loop base a @ + big CARRY-IN ;
+
+public
+\ Writes the product of the first two naturals into the third, a distinct one.
+: PRODUCT ( ^n ^n ^n -- ) {: a:^ b:^ big:^ :}
+   a @ b @ + {: len:n :}
+   len big NEED-LIMBS
+   len 0 ?do 0 big i LIMB! loop len big !
+   b @ 0 ?do
+      a b i LIMB@ $FFFF and i 32 * big ADD-ROW
+      a b i LIMB@ 16 rshift i 32 * 16 + big ADD-ROW
+   loop big TRIM ;
+
 \ Adds a number below 2^32.
 : ADD ( n ^n -- )
    {: addend:n big:^ :}
@@ -69,6 +96,22 @@ public
       big i LIMB@ + dup LIMB-MASK and big i LIMB! 32 rshift
    loop
    dup 0<> if big PUSH else drop then ;
+
+\ Adds the first natural into the second.
+: SUM ( ^n ^n -- ) {: addend:^ big:^ :}
+   addend @ big @ max {: len:n :}
+   len big NEED-LIMBS
+   0 len 0 ?do
+      big i LIMB@ + addend i LIMB@ + dup LIMB-MASK and big i LIMB! 32 rshift
+   loop
+   len big ! dup 0<> if big PUSH else drop then ;
+
+\ Subtracts the first natural from the second, which is not smaller.
+: DIFF ( ^n ^n -- ) {: sub:^ big:^ :}
+   0 big @ 0 ?do
+      big i LIMB@ swap - sub i LIMB@ -
+      dup LIMB-MASK and big i LIMB! 0< bool>n negate
+   loop drop big TRIM ;
 
 
 \ Answers whether the remainder was nonzero.
@@ -105,6 +148,30 @@ public
       big i whole + 1+ LIMB@ 32 part - lshift or LIMB-MASK and
       big i LIMB!
    loop kept big ! big TRIM lost ;
+
+
+private
+\ One more bit of r / b, r below b, and the remainder after it; b - r keeps
+\ 2 r from passing a cell.
+: QUOTIENT-BIT ( n n n -- n n ) {: bits:n r:n b:n :}
+   b r - {: rest:n :}
+   r rest < if bits 2 * r 2 * exit then
+   bits 2 * 1+ r rest - ;
+
+\ The next 32 bits of r / b and the remainder after them.
+: QUOTIENT-LIMB ( n n -- n n ) {: r:n b:n :}
+   0 r 32 0 ?do b QUOTIENT-BIT loop ;
+
+public
+\ Writes floor(a 2^k / b) for a >= 0, b > 0, k >= 0; true for a remainder.
+: QUOTIENT ( n n n ^n -- bool ) {: a:n b:n k:n big:^ :}
+   k 31 + 32 / {: whole:n :}
+   whole 2 + big NEED-LIMBS  whole 2 + big !
+   a b /mod {: r:n q:n :}
+   q LIMB-MASK and big whole LIMB!  q 32 rshift big whole 1+ LIMB!
+   r whole 0 ?do b QUOTIENT-LIMB swap big whole 1- i - LIMB! loop
+   0<> {: rest:bool :}
+   big TRIM whole 32 * k - big SHR rest or ;
 
 
 \ The pattern of the binary64 nearest big x 2^-s, ties to even, where lost

@@ -1,24 +1,55 @@
 \ fmath.f - integer roots, rounded integer quotients, greatest common divisors
 \ and transcendental floats in checked Habu, without libm or a new engine
 \ primitive. SIN and COS carry fdlibm's kernels and its three-piece pi/2
-\ reduction, ACOS is fdlibm's arc cosine and ATAN2 is FreeBSD msun's fdlibm
-\ two-argument arc tangent; FLN uses an atanh series and FPOW is exp(exponent *
-\ ln(base)): an approximation, not a correctly rounded libm.
+\ reduction, and ACOS is fdlibm's arc cosine; FLN uses an atanh series and FPOW
+\ is exp(exponent * ln(base)): an approximation, not a correctly rounded libm.
+\ ATAN2 is correctly rounded, its fast stages CORE-MATH's cr_atan2. With a the
+\ larger and b the smaller of |x| and |y|, and t0 = j/64 nearest b/a,
+\ atan(b/a) = atan t0 + atan((b - t0 a)/(a + t0 b)): a table of atan t0
+\ as a high and a low part, plus the quadrant's 0, pi/2 or pi, is summed
+\ with an odd polynomial of the reduced ratio in double-double. When the
+\ sum's error bound straddles a rounding boundary a longer polynomial
+\ tries again; each stage answers only when both ends of its error bound
+\ round alike. Under round to nearest the error of the first stage's sum, the
+\ rounding of rl -+ eps included, is at most 0.7502 |z| 2^-51 + 2^-102.09
+\ (three roundings in z, FIRST-POLY's 2^-64.6 |z|, the table, pi and the sums'
+\ roundings), which eps exceeds by 0.44 bit and 12 bits; the second's is at
+\ most 9.751 2^-53 |zh|^3 + 2^-102.02 (zh's error, 6.75 2^-53 |zh| when 1/dh
+\ is subnormal, else 5, through atan's curvature, SECOND-POLY and the sums'
+\ roundings), which eps exceeds by 0.036 bit and 1.35 bits.
+\ What both stages leave, and every pair with exponents 53 or more apart, goes
+\ to a loop of passes at f = 128, 256, 512 ... bits over big naturals of g
+\ fraction bits. With m the smaller and M the larger of |y| and |x|, w = m/M
+\ when 2m <= M, else (M - m)/(M + m), so w <= 1/2 and phi = |atan2 y x| =
+\ c pi/4 + s atan w. atan w = w S, S = sum (-1)^k w^2k/(2k + 1) by Horner from
+\ a tail in (0, 1/(2n + 1)]; pi/4 is Machin's 4 atan 1/5 - atan 1/239. Every
+\ truncation rounds a lower bound down and an upper bound up, a subtracted
+\ quantity taking its opposite bound, to L and U. The answer is right and the
+\ loop ends:
+\ 1. phi is atan r or pi - atan r for the rational r = |y/x| > 0. tan of a
+\    nonzero algebraic number is transcendental (Lindemann-Weierstrass), so
+\    neither is algebraic, let alone a dyadic rational.
+\ 2. Hence L < phi < U strictly, and the doubles nearest a value just above
+\    L and just below U bracket phi's.
+\ 3. Rounding to nearest never decreases as its input grows: when both
+\    ends agree, every value between them, phi included, rounds alike.
+\ 4. As f grows, L and U close in on phi, which lies a positive distance
+\    from every rounding boundary, so some pass agrees.
+\ FMA is musl's exact fused multiply-add on integers. Habu rounds to nearest,
+\ so the C's directed-rounding and exception-flag code is left out.
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
-\ fdlibm's atan (s_atan.c) and atan2 (e_atan2.c). atan t = t - t^3 P(t^2) for
-\ |t| < 0.4375; past it, atan t = atan c + atan((t - c)/(1 + t c)) for c of
-\ 1/2, 1 or 3/2, or c = infinity, where the reduced argument is -1/t. Each
-\ atan c is a hi and lo pair. atan2 y x = atan(y/x) for x > 0 and
-\ +-(pi - atan|y/x|) for x < 0, PI-LO carrying pi's tail.
-\ Errors: E-DOMAIN, E-OUTPUT. Sampled accuracy: FLN-ACC. Error bounds:
-\ BOUND-INPUTS.
-\ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module state.
+\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2. Sampled accuracy:
+\ FLN-ACC. Error bounds: BOUND-INPUTS.
+\ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
+\ state. TASK-LOCAL: ATAN2's work buffers, through MEM:WITH-BYTES.
 
 require src/lib/error.f
 require src/lib/ieee754.f
+require src/lib/memory.f
+require src/lib/bignum.f
 
 \ Floating mathematics: -9020..-9029, a small shared range because application
 \ error blocks begin nearby. Minted here, beside the package its codes belong
@@ -496,76 +527,547 @@ public
 
 private
 
+\ CORE-MATH's cr_atan2 (src/binary64/atan2/atan2.c), its fast stages, with FMA
+\ from musl's fma (src/math/fma.c).
+\
+\ atan2.c: Copyright (c) 2024-2025 Paul Zimmermann and Alexei Sibidanov
+\ This file is part of the CORE-MATH project
+\ (https://core-math.gitlabpages.inria.fr/).
+\
+\ Permission is hereby granted, free of charge, to any person obtaining a copy
+\ of this software and associated documentation files (the "Software"), to deal
+\ in the Software without restriction, including without limitation the rights
+\ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+\ copies of the Software, and to permit persons to whom the Software is
+\ furnished to do so, subject to the following conditions:
+\
+\ The above copyright notice and this permission notice shall be included in
+\ all copies or substantial portions of the Software.
+\
+\ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+\ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+\ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+\ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+\ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+\ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+\ SOFTWARE.
+\
+\ fma.c: Copyright (c) 2005-2020 Rich Felker, et al., under the same
+\ permission notice and disclaimer.
+
+$8000000000000000 constant TOP-BIT
+$FFFFFFFF constant LOW-HALF
+
+: UNSIGNED< ( n n -- bool ) TOP-BIT xor swap TOP-BIT xor swap < ;
+
+\ a + b and the carry out of the cell, 0 or 1.
+: CARRY-ADD ( n n -- n n ) {: a:n b:n :}
+   a b + dup a UNSIGNED< bool>n negate ;
+
+\ The 128-bit product of two unsigned cells, low cell first, summed from
+\ products of 32-bit halves.
+: WIDE-MUL ( n n -- n n ) {: x:n y:n :}
+   x LOW-HALF and {: xl:n :}  x 32 rshift {: xh:n :}
+   y LOW-HALF and {: yl:n :}  y 32 rshift {: yh:n :}
+   xl yl * {: ll:n :}  xl yh * {: lh:n :}  xh yl * {: hl:n :}
+   ll 32 rshift  lh LOW-HALF and +  hl LOW-HALF and + {: mid:n :}
+   mid 32 lshift  ll LOW-HALF and or
+   xh yh *  lh 32 rshift +  hl 32 rshift +  mid 32 rshift + ;
+
+\ c plus k, and v shifted up k bits, when v's top k bits are clear.
+: ZERO-STEP ( n n n -- n n ) {: c:n v:n k:n :}
+   v 64 k - rshift 0= if c k +  v k lshift exit then
+   c v ;
+
+\ The leading zero bits of a nonzero cell.
+: LEAD-ZEROS ( n -- n )
+   0 swap  32 ZERO-STEP 16 ZERO-STEP 8 ZERO-STEP
+   4 ZERO-STEP 2 ZERO-STEP 1 ZERO-STEP drop ;
+
+\ v shifted right by k, 0 <= k <= 64; rshift takes k below 64.
+: SHIFT-RIGHT ( n n -- n ) {: v:n k:n :}
+   k 64 = if 0 exit then v k rshift ;
+
+\ musl's normalize: ( mantissa exponent sign ), top ten bits and last bit
+\ clear; a zero's exponent is above ZERO-INF-NAN, an infinity's or NaN's is it.
+971 constant ZERO-INF-NAN
+
+: SCALED-BITS ( r -- n n )
+   $43E0000000000000 TRIG-BITS f* IEEE754:F64>BITS {: ix:n :}
+   ix 52 rshift $7FF and {: e:n :}
+   ix  e 0<> if e 63 - else $800 then ;
+
+: FMA-SPLIT ( r -- n n n ) {: x:r :}
+   x IEEE754:F64>BITS {: ix:n :}
+   ix 52 rshift $7FF and {: e0:n :}
+   e0 0<> if ix e0 else x SCALED-BITS then {: jx:n e:n :}
+   jx HIDDEN-BIT 1- and HIDDEN-BIT or 1 lshift
+   e 1076 -  ix 63 rshift ;
+
+\ v shifted right k bits, 0 < k < 64, with a sticky last bit.
+: STICKY-RIGHT ( n n -- n ) {: v:n k:n :}
+   v k rshift  v 64 k - lshift 0<> bool>n negate or ;
+
+\ For z's exponent ez above the product's by d: ( rhi rlo zhi zlo e ).
+: ALIGN-UP ( n n n n n -- n n n n n )
+   {: rhi:n rlo:n mz:n ez:n d:n :}
+   d 64 < if rhi rlo  mz 64 d - rshift  mz d lshift  ez d - exit then
+   d 64 - {: k:n :}
+   k 0= if rhi rlo mz 0 ez 64 - exit then
+   k 64 < if
+      rhi k rshift  rhi 64 k - lshift rlo k STICKY-RIGHT or
+      mz 0 ez 64 - exit
+   then
+   0 1 mz 0 ez 64 - ;
+
+\ The product (rhi rlo) of exponent ep and z's mantissa mz of exponent ez
+\ on one exponent e: ( rhi rlo zhi zlo e ).
+: FMA-ALIGN ( n n n n n -- n n n n n )
+   {: rhi:n rlo:n mz:n ez:n ep:n :}
+   ez ep - {: d:n :}
+   d 0 > if rhi rlo mz ez d ALIGN-UP exit then
+   d negate {: k:n :}
+   k 0= if rhi rlo 0 mz ep exit then
+   k 64 < if rhi rlo 0 mz k STICKY-RIGHT ep exit then
+   rhi rlo 0 1 ep ;
+
+: FMA-SUM ( n n n n -- n n n ) {: rhi:n rlo:n zhi:n zlo:n :}
+   rlo zlo CARRY-ADD {: lo:n c:n :}
+   rhi zhi + c +  lo  0 ;
+
+\ (rhi rlo) - (zhi zlo), negated when negative: ( hi lo negated ).
+: FMA-SUB ( n n n n -- n n n ) {: rhi:n rlo:n zhi:n zlo:n :}
+   rlo zlo - {: lo:n :}
+   rhi zhi -  rlo lo UNSIGNED< bool>n negate - {: hi:n :}
+   hi 0< 0= if hi lo 0 exit then
+   hi negate  lo 0<> bool>n negate -  lo negate  1 ;
+
+\ The top 63 bits of (hi lo), the last one sticky, and the shift d.
+: HIGH-TOP ( n n -- n n ) {: hi:n lo:n :}
+   hi LEAD-ZEROS 1- {: d:n :}
+   hi d lshift  lo 64 d - SHIFT-RIGHT or
+   lo d lshift 0<> bool>n negate or  d ;
+
+: LOW-TOP ( n -- n n ) {: lo:n :}
+   lo LEAD-ZEROS 1- {: d:n :}
+   d 0< if lo 1 rshift lo 1 and or d exit then
+   lo d lshift d ;
+
+\ e = -1085: a top that rounds to 2^63 is the least normal; any other
+\ rounds once in LDEXP-STEPS, with a top bit added for the conversion.
+: EDGE-RESULT ( n n n -- r ) {: top:n e:n s:n :}
+   s 0<> if -1.0 else 1.0 then {: sf:r :}
+   top s>f sf f* {: r:r :}
+   $43E0000000000000 TRIG-BITS sf f* {: c:r :}
+   r c f= if -1022 POW2 sf f* exit then
+   top 53 lshift 0= if r e LDEXP-STEPS exit then
+   top 1 rshift  top 1 and or  1 62 lshift or  s>f sf f*
+   2.0 f* c f-  e LDEXP-STEPS ;
+
+\ The signed top times 2^(e0 - d). Below 2^-1022 the conversion keeps 53
+\ bits, the last one sticky, so that only the scaling rounds.
+: FMA-RESULT ( n n n n -- r ) {: top:n d:n e0:n s:n :}
+   e0 d - {: e:n :}
+   e -1084 < 0= if top s 0<> if negate then s>f e LDEXP-STEPS exit then
+   e -1085 = if top e s EDGE-RESULT exit then
+   top 10 STICKY-RIGHT 10 lshift  s 0<> if negate then
+   s>f e LDEXP-STEPS ;
+
+\ musl's fma: x y + z rounded once, exactly as a fused operation.
+: FMA ( r r r -- r ) {: x:r y:r z:r :}
+   x FMA-SPLIT {: mx:n ex:n sx:n :}
+   y FMA-SPLIT {: my:n ey:n sy:n :}
+   z FMA-SPLIT {: mz:n ez:n sz:n :}
+   ex ZERO-INF-NAN >= ey ZERO-INF-NAN >= or if x y f* z f+ exit then
+   ez ZERO-INF-NAN > if x y f* exit then
+   ez ZERO-INF-NAN = if z exit then
+   mx my WIDE-MUL swap  mz ez ex ey + FMA-ALIGN
+   {: rhi:n rlo:n zhi:n zlo:n e:n :}
+   sx sy xor {: s:n :}
+   rhi rlo zhi zlo  s sz = if FMA-SUM else FMA-SUB then
+   {: hi:n lo:n flip:n :}
+   s flip xor {: neg:n :}
+   hi 0<> if hi lo HIGH-TOP e 64 + neg FMA-RESULT exit then
+   lo 0= if x y f* z f+ exit then
+   lo LOW-TOP e neg FMA-RESULT ;
+
 : PI-LO ( -- r ) $3CA1A62633145C07 TRIG-BITS ;   \ pi - PI
-: ATAN-T0  ( -- r ) $3FD555555555550D TRIG-BITS ;
-: ATAN-T1  ( -- r ) $BFC999999998EBC4 TRIG-BITS ;
-: ATAN-T2  ( -- r ) $3FC24924920083FF TRIG-BITS ;
-: ATAN-T3  ( -- r ) $BFBC71C6FE231671 TRIG-BITS ;
-: ATAN-T4  ( -- r ) $3FB745CDC54C206E TRIG-BITS ;
-: ATAN-T5  ( -- r ) $BFB3B0F2AF749A6D TRIG-BITS ;
-: ATAN-T6  ( -- r ) $3FB10D66A0D03D51 TRIG-BITS ;
-: ATAN-T7  ( -- r ) $BFADDE2D52DEFD9A TRIG-BITS ;
-: ATAN-T8  ( -- r ) $3FA97B4B24760DEB TRIG-BITS ;
-: ATAN-T9  ( -- r ) $BFA2B4442C6A6C2F TRIG-BITS ;
-: ATAN-T10 ( -- r ) $3F90AD3AE322DA11 TRIG-BITS ;
 
-$4410000000000000 constant ATAN-HUGE-BITS  \ at or above: |t| >= 2^66, +-pi/2
-$3FDC000000000000 constant ATAN-SMALL-BITS \ below: |t| < 0.4375, unreduced
-$3FE6000000000000 constant ATAN-HALF-BITS  \ below: |t| < 0.6875, c = 1/2
-$3FF3000000000000 constant ATAN-ONE-BITS   \ below: |t| < 1.1875, c = 1
-$4003800000000000 constant ATAN-WIDE-BITS  \ below: |t| < 2.4375, c = 3/2
+\ atan(j/64) for j = 0..64, the high part then the low part.
+create ATAN-TABLE
+$0000000000000000 , $0000000000000000 ,
+$3F8FFF555BBB7300 , $BCA95220C39D4DFF ,
+$3F9FFD55BBA97600 , $3CA2542779D776DE ,
+$3FA7FB818430DA40 , $BCA6061BBE3DE53C ,
+$3FAFF55BB72CFE00 , $BCA639269B0DA47E ,
+$3FB3F59F0E7C55A0 , $BC84A7663AF440F7 ,
+$3FB7EE182602F100 , $3CAD1824D59F9E13 ,
+$3FBBE39EBE6F07C0 , $3C8BEF71E5340B31 ,
+$3FBFD5BA9AAC2F60 , $3CAB8CB225E627D0 ,
+$3FC1E1FAFB043720 , $3CAB92DE9BAC94C2 ,
+$3FC3D6EEE8C66270 , $BC9D3CB89E62DAFD ,
+$3FC5C9811E3EC270 , $BCA882A55960087A ,
+$3FC7B97B4BCE5B00 , $3C91347B0B4F881D ,
+$3FC9A6A8E96C8620 , $3CA873D8079ED0D2 ,
+$3FCB90D7529260A0 , $3C9022F621A5C1CB ,
+$3FCD77D5DF205730 , $3CA9C648D1534598 ,
+$3FCF5B75F92C80E0 , $BC94EA9238610A08 ,
+$3FD09DC597D86360 , $3CA2C5C8E721970D ,
+$3FD18BF5A30BF178 , $3C630CA4748B1BF9 ,
+$3FD278372057EF48 , $BCA20EF9BA6DBF90 ,
+$3FD362773707EBC8 , $3CAE69C5ABB498D2 ,
+$3FD44AA436C2AF08 , $3C9A8A86F0EA9311 ,
+$3FD530AD9951CD48 , $3C9DB5336FEEF7F0 ,
+$3FD614840309CFE0 , $3C99636A3AA3B840 ,
+$3FD6F61941E4DEF0 , $3C81CE2A8C848B74 ,
+$3FD7D5604B63B3F8 , $BC84B1BBD1EA6DB3 ,
+$3FD8B24D394A1B28 , $BCA4925E8B916E0B ,
+$3FD98CD5454D6B18 , $3C79E6C988FD0A77 ,
+$3FDA64EEC3CC2400 , $BCAA49BD836A1700 ,
+$3FDB3A911DA65C70 , $BCACA3CF09C6B5F8 ,
+$3FDC0DB4C94EC9F0 , $BC7CC1CE70934C34 ,
+$3FDCDE53432C1350 , $3C82E982DDF3872A ,
+$3FDDAC670561BB50 , $BC82EA406EE84D0F ,
+$3FDE77EB7F175A38 , $BCADE35847C81979 ,
+$3FDF40DD0B541418 , $BC6A3992DC382A23 ,
+$3FE0039C73C1A40C , $BC8B32C949C9D593 ,
+$3FE0657E94DB30D0 , $BC7D5B495F6349E6 ,
+$3FE0C6145B5B43DC , $BCAF34582F6255FE ,
+$3FE1255D9BFBD2A8 , $3C9ED42511E3F11D ,
+$3FE1835A88BE7C14 , $BC91CEF189FF9E7F ,
+$3FE1E00BABDEFEB4 , $BC5928DF287A668F ,
+$3FE23B71E2CC9E6C , $BCAE3BDE360C7DDB ,
+$3FE2958E59308E30 , $3C9BD86313CE4FDE ,
+$3FE2EE628406CBCC , $BCA8E8A85803CC1D ,
+$3FE345F01CCE37BC , $BC977EF7641C777F ,
+$3FE39C391CD41718 , $3CAB73EF3389D02F ,
+$3FE3F13FB89E96F4 , $3C7ECF8B492644F0 ,
+$3FE445065B795B54 , $3CAC1125FD3810C7 ,
+$3FE4978FA3269EE0 , $3CA2483350FE548B ,
+$3FE4E8DE5BB6EC04 , $3C84A33DBEB3796C ,
+$3FE538F57B890620 , $BCA46EDD2AF69483 ,
+$3FE587D81F732FBC , $BCA2BCB93B18B52A ,
+$3FE5D58987169B18 , $3C60028E4BC5E7CA ,
+$3FE6220D115D7B8C , $3CAED487ACAF1174 ,
+$3FE66D663923E088 , $BCA2DD4DFD7D1777 ,
+$3FE6B798920B3D98 , $3C92BFE3CF3B9D79 ,
+$3FE700A7C5784634 , $BC78C34D25AADEF6 ,
+$3FE748978FBA8E10 , $BC9F426ACF4D3BDB ,
+$3FE78F6BBD5D3160 , $BCAAFE57DD9FF230 ,
+$3FE7D528289FA094 , $BC954FBEF0E862AB ,
+$3FE819D0B7158A4C , $3C990227758B11BA ,
+$3FE85D69576CC2C4 , $3CA16B66E7FC8B8C ,
+$3FE89FF5FF57F1F8 , $BC855B9A5E177A1B ,
+$3FE8E17AA99CC05C , $3CAC27CFAA9F7A14 ,
+$3FE921FB54442D18 , $3C81A62633145C07 ,
 
-\ t^2 P(t^2), split into odd and even halves in w = t^4 as fdlibm sums them.
-: ATAN-SUM ( r -- r ) {: t:r :}
-   t t f* {: z:r :}  z z f* {: w:r :}
-   ATAN-T10 w f* ATAN-T8 f+ w f* ATAN-T6 f+ w f* ATAN-T4 f+ w f* ATAN-T2 f+
-      w f* ATAN-T0 f+ z f* {: odd:r :}
-   ATAN-T9 w f* ATAN-T7 f+ w f* ATAN-T5 f+ w f* ATAN-T3 f+ w f* ATAN-T1 f+ w f*
-   odd swap f+ ;
+: TABLE-ATAN ( n -- r r ) 2 * cells ATAN-TABLE + {: p:^n :}
+   p @ TRIG-BITS  p cell+ @ TRIG-BITS ;
 
-\ 0.4375 <= a < 2^66: the reduced argument and atan c's hi and lo.
-: ATAN-REDUCE ( r -- r r r ) {: a:r :}
-   a ABS-BITS ATAN-HALF-BITS < if
-      2.0 a f* 1.0 f-  2.0 a f+  f/
-      $3FDDAC670561BB4F TRIG-BITS $3C7A2B7F222F65E2 TRIG-BITS exit
-   then
-   a ABS-BITS ATAN-ONE-BITS < if
-      a 1.0 f-  a 1.0 f+  f/
-      $3FE921FB54442D18 TRIG-BITS $3C81A62633145C07 TRIG-BITS exit
-   then
-   a ABS-BITS ATAN-WIDE-BITS < if
-      a 1.5 f-  1.0 1.5 a f* f+  f/
-      $3FEF730BD281F69B TRIG-BITS $3C7007887AF0CBBD TRIG-BITS exit
-   then
-   -1.0 a f/  PIO2-HI PIO2-LO ;
+\ The result's offset, high and low part, for the class k = 4 sx + 2 sy
+\ + gt: 0, pi/2 or pi, negated for a negative y.
+: OFFSET ( n -- r r ) {: k:n :}
+   k 1 and 0<> if PIO2-HI PIO2-LO else PI PI-LO then {: hi:r lo:r :}
+   k 5 and 0= if 0.0 0.0 exit then
+   k 2 and 0<> if hi fnegate lo fnegate exit then
+   hi lo ;
 
-\ atan t for a finite t.
-: ATAN-KERNEL ( r -- r ) {: t:r :}
-   t ABS-BITS ATAN-HUGE-BITS >= if
-      PIO2-HI PIO2-LO f+  t f0< if fnegate then exit
-   then
-   t ABS-BITS ATAN-SMALL-BITS < if
-      t ABS-BITS TINY-BITS < if t exit then
-      t  t t ATAN-SUM f*  f- exit
-   then
-   t fabs ATAN-REDUCE {: u:r hi:r lo:r :}
-   hi  u ATAN-SUM u f* lo f- u f-  f- {: z:r :}
-   t f0< if z fnegate exit then
-   z ;
+\ a + b as s + t exactly, round to nearest, when a = 0 or |a| >= |b|
+\ (Dekker); every call in this file meets that.
+: FAST-TWO-SUM ( r r -- r r ) {: a:r b:r :}
+   a b f+ {: s:r :}  s  b s a f- f- ;
 
-\ fdlibm's k: the difference of y's and x's high words, shifted right 20 bits
-\ with the sign: log2|y/x| give or take one when y and x are normal.
-: EXPONENT-GAP ( r r -- n ) {: y:r x:r :}
-   y ABS-BITS 32 rshift  x ABS-BITS 32 rshift -  $100000 FLOOR/ ;
+\ (atan z - z)/z^3 from z^2, to each stage's accuracy.
+: FIRST-POLY ( r -- r ) {: z2:r :}
+   $BFC248AD469844A1 TRIG-BITS z2 f*  $3FC999999860E1CA TRIG-BITS f+
+   z2 f*  $BFD55555555554D2 TRIG-BITS f+ ;
+
+: SECOND-POLY ( r -- r ) {: z2:r :}
+   $BFD5555555555555 TRIG-BITS  z2 $3FC999999999755E TRIG-BITS f*  f+
+   z2 z2 f*
+   $BFC24924883596F8 TRIG-BITS  z2 $3FBC6F7D73531BC2 TRIG-BITS f*  f+
+   f*  f+ ;
+
+\ ( fh fl x y t0 sgn -- r bool ): fh + fl plus atan of (y - t0 x)/(x + t0 y)
+\ with sgn's sign, and whether eps, above the header's bound, leaves one double.
+: FIRST-STAGE ( r r r r r r -- r bool ) {: fh:r fl:r x:r y:r t0:r sgn:r :}
+   t0 fnegate x y FMA  t0 y x FMA  f/ {: z:r :}
+   z z f* {: z2:r :}
+   z sgn f* {: zs:r :}
+   zs z2 f*  z2 FIRST-POLY f* {: dz:r :}
+   zs fabs $3CC0510000000000 TRIG-BITS f*  -90 POW2 f+ {: eps:r :}
+   fh zs FAST-TWO-SUM {: rh:r e:r :}
+   fl dz f+ e f+ {: rl:r :}
+   rh rl eps f- f+ {: lb:r :}  rh rl eps f+ f+ {: ub:r :}
+   ub  lb ub f= ;
+
+\ y - x t0 as nh + nl.
+: NUMERATOR ( r r r -- r r ) {: x:r y:r t0:r :}
+   x t0 f* {: nh:r :}  x t0 nh fnegate FMA {: nl:r :}
+   y nh f- {: dt:r :}  dt nh f+ {: y1:r :}
+   y1 y f= if dt nl fnegate FAST-TWO-SUM exit then
+   dt  y y1 f-  nl f-  FAST-TWO-SUM ;
+
+\ atan((nh + nl)/(dh + dl)) as zh + zl.
+: SECOND-RATIO ( r r r r -- r r ) {: nh:r nl:r dh:r dl:r :}
+   1.0 dh f/ {: rdh:r :}
+   nh rdh f* {: zh:r :}
+   zh zh f* {: z2:r :}
+   dh zh fnegate nh FMA  nl  nh rdh f* dl f*  f-  f+  rdh f* {: zl:r :}
+   zh  zl  zh z2 f* z2 SECOND-POLY f*  f+ ;
+
+\ FIRST-STAGE's answer from the double-double ratio and SECOND-POLY, under the
+\ header's second bound.
+: SECOND-STAGE ( r r r r r r -- r bool ) {: fh:r fl:r x:r y:r t0:r sgn:r :}
+   y t0 f* {: dp:r :}
+   x dp FAST-TWO-SUM {: dh:r de:r :}
+   y t0 dp fnegate FMA de f+ {: dl:r :}
+   x y t0 NUMERATOR dh dl SECOND-RATIO {: zh0:r zl0:r :}
+   zh0 sgn f* {: zh:r :}  zl0 sgn f* {: zl:r :}
+   zh fabs zh0 zh0 f* f*  -51 POW2 f+  $3CD4000000000000 TRIG-BITS f*
+   {: eps:r :}
+   fh zh FAST-TWO-SUM {: sh:r sl:r :}
+   fl zl f+ sl f+ {: rl:r :}
+   sh rl eps f- f+ {: lb:r :}  sh rl eps f+ f+ {: ub:r :}
+   ub  lb ub f= ;
+
+\ Whether the exponents of y and x are less than 53 apart.
+: NEAR-EXPONENTS? ( r r -- bool ) {: y:r x:r :}
+   y ABS-BITS {: aiy:n :}  x ABS-BITS {: aix:n :}
+   aix aiy -  aix aiy < if invert then  53 52 lshift < ;
+
+\ max(|x|, |y|) and min(|x|, |y|), both scaled up when tiny, or halved
+\ when the larger exceeds 2^1022 and j is not 0.
+: SCALED-PAIR ( r r n -- r r ) {: y:r x:r j:n :}
+   x fabs y fabs f< if y fabs x fabs else x fabs y fabs then
+   {: a:r b:r :}
+   a -920 POW2 f< if a 920 POW2 f* b 920 POW2 f* exit then
+   a 1022 POW2 f> j 0<> and if a 0.5 f* b 0.5 f* exit then
+   a b ;
+
+\ The table point j: round(64 min/max).
+: TABLE-POINT ( r r -- n ) {: y:r x:r :}
+   x fabs y fabs f< if x fabs y fabs else y fabs x fabs then f/
+   $4000100000000000 TRIG-BITS f+  IEEE754:F64>BITS 45 rshift 127 and ;
+
+: SIGN-BIT ( r -- n ) IEEE754:F64>BITS 63 rshift ;
+
+\ ( y x -- fh fl max min t0 sgn ): the reduction of cr_atan2's fast path.
+: FAST-REDUCE ( r r -- r r r r r r ) {: y:r x:r :}
+   y ABS-BITS x ABS-BITS > bool>n negate {: gt:n :}
+   gt  x SIGN-BIT xor  y SIGN-BIT xor 0<> if -1.0 else 1.0 then
+   {: sgn:r :}
+   y x TABLE-POINT {: j:n :}
+   j TABLE-ATAN {: th:r tl:r :}
+   x SIGN-BIT 4 *  y SIGN-BIT 2 * +  gt + OFFSET {: oh:r ol:r :}
+   th sgn f* oh f+  tl sgn f* ol f+
+   y x j SCALED-PAIR  j s>f 64.0 f/  sgn ;
+
+\ A pass's buffer: g, its fraction bits, in the first cell, then twelve
+\ naturals of SLOT-LIMBS limbs, room for a product of two (g + 2)-bit ones.
+: SLOT-LIMBS ( n -- n ) 32 / 4 + 2 * ;
+: SCRATCH-BYTES ( n -- n ) SLOT-LIMBS BIGNUM:BYTES 12 * 1 cells + ;
+: PREC ( ^u8 -- n ) CELL-VIEW @ ;
+: SLOT ( ^u8 n -- ^n ) {: work:^ idx:n :}
+   work  work PREC SLOT-LIMBS BIGNUM:BYTES idx * 1 cells +  + CELL-VIEW ;
+
+\ Lower and upper bounds of w, w^2, a Horner sum, a product or quotient, pi/4
+\ and phi.
+: W-LO ( ^u8 -- ^n ) 0 SLOT ;
+: W-HI ( ^u8 -- ^n ) 1 SLOT ;
+: U-LO ( ^u8 -- ^n ) 2 SLOT ;
+: U-HI ( ^u8 -- ^n ) 3 SLOT ;
+: H-LO ( ^u8 -- ^n ) 4 SLOT ;
+: H-HI ( ^u8 -- ^n ) 5 SLOT ;
+: T-LO ( ^u8 -- ^n ) 6 SLOT ;
+: T-HI ( ^u8 -- ^n ) 7 SLOT ;
+: P-LO ( ^u8 -- ^n ) 8 SLOT ;
+: P-HI ( ^u8 -- ^n ) 9 SLOT ;
+: R-LO ( ^u8 -- ^n ) 10 SLOT ;
+: R-HI ( ^u8 -- ^n ) 11 SLOT ;
+
+: SLOTS-INIT ( n ^u8 -- ) {: g:n work:^ :}
+   g work CELL-VIEW !
+   12 0 ?do g SLOT-LIMBS work i SLOT BIGNUM:INIT loop ;
+
+: COPY ( ^n ^n -- ) {: src:^ dst:^ :} 0 dst BIGNUM:SET  src dst BIGNUM:SUM ;
+
+\ t = a b 2^-g, the shift rounding down.
+: TIMES-DOWN ( ^n ^n ^n n -- ) {: a:^ b:^ t:^ g:n :}
+   a b t BIGNUM:PRODUCT  g t BIGNUM:SHR drop ;
+
+\ t = a b 2^-g, rounded up: one more when the shift dropped a one bit.
+: TIMES-UP ( ^n ^n ^n n -- ) {: a:^ b:^ t:^ g:n :}
+   a b t BIGNUM:PRODUCT  g t BIGNUM:SHR if 1 t BIGNUM:ADD then ;
+
+\ big / q rounded up: one more when the division left a remainder.
+: DIV-UP ( n ^n -- ) {: q:n big:^ :}
+   q big BIGNUM:DIV if 1 big BIGNUM:ADD then ;
+
+\ floor(2^g / q), and whether a remainder was dropped.
+: RECIPROCAL ( n n ^n -- bool ) {: q:n g:n big:^ :}
+   1 big BIGNUM:SET  g big BIGNUM:SHL  q big BIGNUM:DIV ;
+
+\ |y| and |x| as ( ma ea mb eb ), a the smaller: m 2^(e - 1075), bit 52 set.
+: ORDERED ( r r -- n n n n ) {: y:r x:r :}
+   y ABS-BITS x ABS-BITS > if x SPLIT y SPLIT exit then
+   y SPLIT x SPLIT ;
+
+\ Whether 2a <= b, so that w = a/b; otherwise w = (b - a)/(b + a).
+: DIRECT? ( n n n n -- bool ) {: ma:n ea:n mb:n eb:n :}
+   eb ea - {: d:n :}
+   d 1 > if true exit then
+   ma 2 * mb d lshift <= ;
+
+\ b's exponent less a's.
+: GAP ( r r -- n ) ORDERED rot - nip nip ;
+
+\ c and whether s is +1 in phi = c pi/4 + s atan w: a swap of |x| and |y| is
+\ pi/2 less, a reflection pi/4 less, and x < 0 pi less.
+: QUADRANT ( r r -- n bool ) {: y:r x:r :}
+   y ABS-BITS x ABS-BITS > {: swapped:bool :}
+   y x ORDERED DIRECT? {: direct:bool :}
+   direct if swapped if 2 else 0 then else 1 then {: c:n :}
+   swapped direct xor {: plus:bool :}
+   x f0< if 4 c - plus 0= exit then
+   c plus ;
+
+\ The fraction bits g of a pass at f bits: f, or when c = 0, where phi = atan w
+\ exceeds 2^(-2 - gap), f + gap.
+: PRECISION ( r r n -- n ) {: y:r x:r f:n :}
+   y x QUADRANT drop 0<> if f exit then
+   y x GAP f + ;
+
+\ W-LO = floor(num 2^k / den) and W-HI its ceiling; a k below zero has
+\ w < 2^-g, which 0 and 1 bound.
+: W-SET ( n n n ^u8 -- ) {: num:n den:n k:n work:^ :}
+   k 0< if 0 work W-LO BIGNUM:SET  1 work W-HI BIGNUM:SET exit then
+   num den k work W-LO BIGNUM:QUOTIENT
+   work W-LO work W-HI COPY  if 1 work W-HI BIGNUM:ADD then ;
+
+\ w as a ratio of cells: a/b, or (b - a)/(b + a) on a's exponent, which b's
+\ passes by one at most, so both stay below 2^55.
+: W-BOUNDS ( r r ^u8 -- ) {: y:r x:r work:^ :}
+   y x ORDERED {: ma:n ea:n mb:n eb:n :}
+   eb ea - {: d:n :}
+   ma ea mb eb DIRECT? if ma mb work PREC d - work W-SET exit then
+   mb d lshift ma -  mb d lshift ma +  work PREC work W-SET ;
+
+\ u = w^2: U-LO rounds down from W-LO, U-HI up from W-HI.
+: SQUARES ( ^u8 -- ) {: work:^ :}
+   work W-LO dup work U-LO work PREC TIMES-DOWN
+   work W-HI dup work U-HI work PREC TIMES-UP ;
+
+\ The alternating tail H_n = sum (-1)^i u^i/(2(n + i) + 1) lies in
+\ (0, 1/(2n + 1)]: H-LO = 0, H-HI = 1/(2n + 1) rounded up.
+: HORNER-START ( ^u8 n -- ) {: work:^ n:n :}
+   0 work H-LO BIGNUM:SET
+   n 2 * 1+ work PREC work H-HI RECIPROCAL if 1 work H-HI BIGNUM:ADD then ;
+
+\ H_k = 1/(2k + 1) - u H_(k+1): H-LO is 1/(2k + 1) rounded down less T-HI, H-HI
+\ rounded up less T-LO. T-HI, 1/(4 (2k + 3)) and a few units, is below both.
+: HORNER-STEP ( ^u8 n -- ) {: work:^ k:n :}
+   k 2 * 1+ work PREC work H-LO RECIPROCAL
+   work H-LO work H-HI COPY  if 1 work H-HI BIGNUM:ADD then
+   work T-HI work H-LO BIGNUM:DIFF  work T-LO work H-HI BIGNUM:DIFF ;
+
+\ Terms enough that u^n <= 2^-g: u <= 2^-2z for z >= 1 the zero bits above
+\ W-HI among g.
+: W-TERMS ( ^u8 -- n ) {: work:^ :}
+   work PREC  work W-HI BIGNUM:BITS -  1 max {: z:n :}
+   work PREC z 2 * / 1+ ;
+
+\ u H_(k+1): T-HI from the upper bounds rounded up, T-LO from the lower ones
+\ rounded down.
+: W-PRODUCTS ( ^u8 -- ) {: work:^ :}
+   work U-HI work H-HI work T-HI work PREC TIMES-UP
+   work U-LO work H-LO work T-LO work PREC TIMES-DOWN ;
+
+\ S = sum (-1)^k u^k/(2k + 1) = H_0 into H-LO and H-HI.
+: W-SERIES ( ^u8 -- ) {: work:^ :}
+   work W-TERMS {: n:n :}
+   work n HORNER-START
+   n 0 ?do work W-PRODUCTS  work n 1- i - HORNER-STEP loop ;
+
+\ atan w = w S: T-LO from the lower bounds rounded down, T-HI from the upper
+\ ones rounded up.
+: ARC-W ( ^u8 -- ) {: work:^ :}
+   work SQUARES  work W-SERIES
+   work W-LO work H-LO work T-LO work PREC TIMES-DOWN
+   work W-HI work H-HI work T-HI work PREC TIMES-UP ;
+
+\ H-HI / q rounded up into T-HI, H-LO / q rounded down into T-LO.
+: DIVIDED ( ^u8 n -- ) {: work:^ q:n :}
+   work H-HI work T-HI COPY  q work T-HI DIV-UP
+   work H-LO work T-LO COPY  q work T-LO BIGNUM:DIV drop ;
+
+\ atan 1/m = H_0 / m over n terms of u = 1/m^2, into T-LO and T-HI.
+: ARC-INVERSE ( ^u8 n n -- ) {: work:^ m:n n:n :}
+   work n HORNER-START
+   n 0 ?do work m m * DIVIDED  work n 1- i - HORNER-STEP loop
+   work m DIVIDED ;
+
+\ Machin's pi/4 = 4 atan 1/5 - atan 1/239 into P-LO and P-HI, each end less the
+\ other end of atan 1/239; 25^(g/4 + 1) and 57121^(g/15 + 1) pass 2^g.
+: PI-QUARTER ( ^u8 -- ) {: work:^ :}
+   work 5 work PREC 4 / 1+ ARC-INVERSE
+   work T-LO work P-LO COPY  4 work P-LO BIGNUM:MUL
+   work T-HI work P-HI COPY  4 work P-HI BIGNUM:MUL
+   work 239 work PREC 15 / 1+ ARC-INVERSE
+   work T-HI work P-LO BIGNUM:DIFF  work T-LO work P-HI BIGNUM:DIFF ;
+
+\ phi = c pi/4 + s atan w into R-LO and R-HI, an end subtracting atan w's other
+\ end. s is -1 only for c >= 1, where c pi/4 exceeds atan w <= atan 1/2.
+: ASSEMBLE ( ^u8 n bool -- ) {: work:^ c:n plus:bool :}
+   0 work R-LO BIGNUM:SET  0 work R-HI BIGNUM:SET
+   c 0 ?do work P-LO work R-LO BIGNUM:SUM  work P-HI work R-HI BIGNUM:SUM loop
+   plus if
+      work T-LO work R-LO BIGNUM:SUM  work T-HI work R-HI BIGNUM:SUM exit
+   then
+   work T-HI work R-LO BIGNUM:DIFF  work T-LO work R-HI BIGNUM:DIFF ;
+
+\ The double nearest just above R-LO, and whether just below R-HI rounds to it.
+\ No boundary lies in a unit: 126 bits or more, g > 1075 for a subnormal phi.
+: ENDS ( ^u8 -- n bool ) {: work:^ :}
+   1 work T-LO BIGNUM:SET  work T-LO work R-HI BIGNUM:DIFF
+   work PREC true work R-LO BIGNUM:ROUND-F64 {: lo:n :}
+   work PREC true work R-HI BIGNUM:ROUND-F64 {: hi:n :}
+   lo  lo hi = ;
+
+: ATAN2-PASS ( r r n ^u8 NUM:alloc-byte-len -- n bool )
+   drop {: y:r x:r g:n work:^ :}
+   g work SLOTS-INIT  y x work W-BOUNDS
+   y x QUADRANT {: c:n plus:bool :}
+   c 0<> if work PI-QUARTER then
+   work ARC-W  work c plus ASSEMBLE  work ENDS ;
+
+\ One pass at f bits for finite nonzero y and x: the double nearest just above
+\ phi's lower bound, with y's sign, and whether the upper bound agrees.
+: ATAN2-AT ( r r n -- r bool ) {: y:r x:r f:n :}
+   y x f PRECISION {: g:n :}
+   y x g  g SCRATCH-BYTES MEM:BYTES-ALLOC-LEN [: ATAN2-PASS ;] MEM:WITH-BYTES
+   {: bits:n agreed:bool :}
+   bits y SIGN-BIT 63 lshift or IEEE754:BITS>F64 agreed ;
+
+\ Passes at f = 128, 256, 512 ... bits until both ends agree: the correctly
+\ rounded atan2 of finite nonzero y and x, by the header's four steps.
+: ATAN2-SLOW ( r r -- r ) {: y:r x:r :}
+   128 begin dup y x rot ATAN2-AT 0= while drop 2 * repeat nip ;
+
+\ atan2 of nonzero finite y and x.
+: ATAN2-FINITE ( r r -- r ) {: y:r x:r :}
+   y x NEAR-EXPONENTS? 0= if y x ATAN2-SLOW exit then
+   y x FAST-REDUCE {: fh:r fl:r a:r b:r t0:r sgn:r :}
+   fh fl a b t0 sgn FIRST-STAGE if exit then drop
+   fh fl a b t0 sgn SECOND-STAGE if exit then drop
+   y x ATAN2-SLOW ;
 
 public
 
-\ The angle of the point (x, y) from the positive x axis, in radians, in
-\ [-PI, PI], bit for bit FreeBSD msun's fdlibm atan2 (e_atan2.c), y given
-\ first. A NaN or infinite argument throws E-DOMAIN.
+\ The angle of (x, y) from the positive x axis in [-PI, PI], y first, correctly
+\ rounded; zeros as C Annex F. A NaN or infinite argument throws E-DOMAIN.
 : ATAN2 ( r r -- r ) {: y:r x:r :}
    y FINITE? x FINITE? and 0= if E-DOMAIN throw then
-   x 1.0 f= if y ATAN-KERNEL exit then
    y IEEE754:F64>BITS 0< {: y-neg:bool :}
    y f0= if
       x IEEE754:F64>BITS 0< 0= if y exit then
@@ -573,14 +1075,7 @@ public
       PI exit
    then
    x f0= if y-neg if PIO2-HI fnegate exit then PIO2-HI exit then
-   y x EXPONENT-GAP {: k:n :}
-   k 60 > if
-      PIO2-HI 0.5 PI-LO f* f+  y-neg if fnegate then exit
-   then
-   x f0< k -60 < and if 0.0 else y x f/ fabs ATAN-KERNEL then {: z:r :}
-   x f0< 0= if y-neg if z fnegate exit then z exit then
-   y-neg if z PI-LO f- PI f- exit then
-   PI  z PI-LO f-  f- ;
+   y x ATAN2-FINITE ;
 
 \ x * 2^n, exact whenever the result is a normal number or an exact subnormal;
 \ a result in the subnormal range rounds once in the final step. Overflow throws
