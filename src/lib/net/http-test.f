@@ -3110,7 +3110,6 @@ $3E8 constant FLOOD-IDLE-MS       \ far past the read of a flood's head
 \ The first flood's late reading: its socket's queue at the deadline, up to a
 \ 4 MiB macOS buffer at about 2 MB/s; under 160 KB measured on Linux arm64.
 $BB8 constant FLOOD-MARGIN-MS
-variable FLOOD-ENDED
 variable FLOOD-ENTERED            \ mono-ns as the flood's handler starts
 variable FLOOD-GO
 variable LOCK-HELD
@@ -3165,10 +3164,12 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    mono-ns {: began:n :}
    conn 0 SENDER-CONN !
    conn s\" POST /api/flood HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-SEND
-   [: REQ$ KEEP-SENDING mono-ns FLOOD-ENDED ! ;] FLOOD-TASK TASK:ACTIVATE
+   [: REQ$ KEEP-SENDING ;] FLOOD-TASK TASK:ACTIVATE
    conn began ;
 
 
+\ The second flood, stalled past its deadline, ends at the stop: its worker
+\ ends itself, reads nothing late and closes with no answer.
 : FLOOD-CASE ( -- )
    FLOOD-ROUTE
    LOOPBACK 0 ONE-WORKER FLOOD-IDLE-MS SERVE-ON
@@ -3186,14 +3187,14 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    0 LOCK-HELD !
    FLOOD drop {: second:TCP4:connection :}
    STALL-LATE
-   mono-ns {: raised:n :}
    HTTP:STOP
-   s" a stop ends the flooded worker's late reading within the stop margin" T-LABEL
+   s" a stop ends the stalled flood unanswered, with nothing read late" T-LABEL
    HTTP:KILLED-TASKS 0 T=
    HTTP-TEST:LATE-UNTAKEN? TTRUE
    FLOOD-TASK TASK-AWAIT
    HOLD-TASK TASK-AWAIT
-   FLOOD-ENDED @ raised - HTTP-TEST:STOP-MARGIN-MS NS-PER-MS * < TTRUE
+   second RAW-DRAIN
+   RES @ VEC:COUNT 0 T=
    FLOOD-TASK TASK:KILL
    HOLD-TASK TASK:KILL
    second TCP4:CLOSE DROP-TCP-STATUS ;
@@ -4129,17 +4130,20 @@ variable CALL-ID-FLAG             \ and its flag, as bool>n
    SUBMIT-ID-CASE ;
 
 
-variable CALL-AT                  \ mono-ns when the submitted call ran
-$32 constant CALL-WAIT-MS         \ far under IDLE-MS, which a held worker waits
+2 TYPED-BUFFER IDLE-CONN TCP4:connection
+variable CALL-HUNG                \ whether either had hung up, as bool>n
 
+\ Records, as the call runs, whether either kept connection has hung up: a
+\ worker held in its IDLE-MS wait closes its connection before the call.
 : STAMP-CALL ( n -- )
    drop
-   mono-ns CALL-AT !
+   0 IDLE-CONN @ TCP4:HUNG-UP? 1 IDLE-CONN @ TCP4:HUNG-UP? or
+   bool>n CALL-HUNG !
    1 CALL-DONE atomic! ;
 
 
 \ Two workers, each having answered a peer that keeps its connection open and
-\ says nothing more: a call queued then runs at once, not past IDLE-MS.
+\ says nothing more: a call queued then runs while both connections are open.
 : IDLE-CALL-CASE ( -- )
    TRACE-RESET
    LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON
@@ -4147,12 +4151,14 @@ $32 constant CALL-WAIT-MS         \ far under IDLE-MS, which a held worker waits
    RAW-OPEN {: two:TCP4:connection :}
    one PING-KEPT
    two PING-KEPT
+   one 0 IDLE-CONN !
+   two 1 IDLE-CONN !
    0 CALL-DONE atomic!
-   mono-ns {: began:n :}
+   -1 CALL-HUNG !
    0 [: STAMP-CALL ;] HTTP:SUBMIT
    [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
-   s" a call waits for no idle keep-alive connection" T-LABEL
-   CALL-AT @ began - CALL-WAIT-MS NS-PER-MS * < TTRUE
+   s" a call runs while both idle keep-alive connections are open" T-LABEL
+   CALL-HUNG @ 0 T=
    one TCP4:CLOSE DROP-TCP-STATUS
    two TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
