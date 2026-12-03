@@ -65,12 +65,12 @@ private
       then
    loop false ;
 
-\ Whether every branch of the OPTIONAL's union group is ANCHORED? in the
-\ scope: by a source union's always columns, else by a pass over its branches.
+\ Whether the OPTIONAL's union group has two or more branches, each ANCHORED?
+\ in the scope: by a source union's always columns, else by a pass over them.
 : BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ scope:^ :}
    it ITEM-BRANCHES @ {: b:^ :}
-   plan b BRANCH-COUNT 0= if false exit then
+   plan b BRANCH-COUNT 2 < if false exit then
    b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR <> if
       scope u ITEM-UNION-COLUMNS @ ANCHORED? if true exit then

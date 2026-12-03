@@ -823,11 +823,13 @@ STRUCTURE grouping DERIVE addr
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
 
-\ Whether r's union may group per branch.
+\ Whether r's union may group per branch; a lone branch, with none to group
+\ apart from, counts the branches it carries.
 : BRANCHED? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
+   r RELATION-BRANCHES @ {: b:^ :}
    plan query
-   plan r RELATION-BRANCHES @ BRANCH-COUNT
+   plan b BRANCH-COUNT dup 1 = if drop plan b FLAT-COUNT then
    BY-BRANCHES? ;
 
 \ Whether each kept branch of b binds var always to a term no other binds

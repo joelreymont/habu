@@ -75,14 +75,6 @@ STRUCTURE leaf DERIVE addr
          +FILTER
    loop r ;
 
-\ A nested group: its relation as a derived table.
-: GROUP-ITEM ( ^plan ^VEC:vector<item> ^relation -- )
-   {: plan items:^ r:^ :}
-   r RELATION-EMPTY @ if
-      plan items plan NEW-SQL r RELATION-BINDINGS @ true CHILD-ITEM
-      exit
-   then plan r WRITE-WHOLE plan items plan r SUBSELECT false CHILD-ITEM ;
-
 \ A copy of the columns in the allocator: a sql rel that does not last the
 \ compile as one of the texts, a spread and its recs copied, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
@@ -327,10 +319,7 @@ STRUCTURE leaf DERIVE addr
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
       plan g picks k READS? if plan branches node k items +GRAPH then
-   loop
-   branches VEC:COUNT 1 = if
-      plan items branches 0 VEC:AT GROUP-ITEM exit
-   then plan items branches UNION-CHILD ;
+   loop plan items branches UNION-CHILD ;
 
 \ An OPTIONAL's group as a derived table.
 : SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
