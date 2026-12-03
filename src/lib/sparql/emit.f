@@ -29,6 +29,7 @@ require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-alias.f
@@ -61,7 +62,7 @@ private
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
-      list plan TOP-LEVEL LEVEL-CELL !
+      list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
          plan NULL-PTR r e filters +ALIAS
       then

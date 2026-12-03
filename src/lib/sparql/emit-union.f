@@ -134,13 +134,14 @@ private
       else false then
    while 1- repeat ;
 
-\ Whether a node at or below node top is variable var.
+\ Whether a node at or below node top names variable node var: by name,
+\ so the answer holds before the plan registers either.
 : HOLDS-VAR? ( ^plan n n -- bool )
    {: plan top:n var:n :}
    plan TREE {: state :}
    top begin dup 0<> while
       {: node:n :}
-      plan node FOUND-VAR var = if true exit then
+      state node var ONE-NAME? if true exit then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
       plan one var RECURSE if true exit then
       plan two var RECURSE if true exit then
@@ -148,7 +149,8 @@ private
       next
    repeat drop false ;
 
-\ Whether a member of the group other than a FILTER holds variable var.
+\ Whether a member of the group other than a FILTER names variable node
+\ var.
 : MEMBER-HOLDS? ( ^plan n n -- bool )
    {: plan group:n var:n :}
    plan TREE {: state :}
@@ -159,7 +161,7 @@ private
       then state list NODE-B@
    repeat drop false ;
 
-\ Whether a member of the group other than a FILTER holds each variable at
+\ Whether a member of the group other than a FILTER names each variable at
 \ or below node top.
 : MEMBERS-HOLD? ( ^plan n n -- bool )
    {: plan group:n top:n :}
@@ -167,8 +169,7 @@ private
    top begin dup 0<> while
       {: node:n :}
       state node VARIABLE? if
-         plan node FOUND-VAR dup 0< if drop false exit then
-         plan group rot MEMBER-HOLDS? 0= if false exit then
+         plan group node MEMBER-HOLDS? 0= if false exit then
       then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
       plan group one RECURSE 0= if false exit then
@@ -207,6 +208,17 @@ private
       at LINK-NEXT @
    repeat drop
    work mark ARENA:CUT ;
+
+\ Sets the top level's cell to list, and its arms to EXACT-ARMS? of the
+\ list's node where that is a UNION, so a chain is walked once.
+: TOP-CELL! ( n ^plan -- )
+   {: list:n plan :}
+   plan TREE {: state :}
+   state list NODE-A@ {: node:n :}
+   plan TOP-LEVEL {: l:^ :}
+   list l LEVEL-CELL !
+   state node NODE-K N-UNION = if plan node EXACT-ARMS? else false then
+   l LEVEL-ARMS ! ;
 
 \ How many branches b has, 0 for NULL-PTR: its source union item's sources
 \ where it has one, else its kept branches.
@@ -273,13 +285,11 @@ private
    {: plan k:n it:^ bare:bool :}
    plan TREE {: state :}
    plan PLAN-LEVELS @ {: ls:^ :}
-   ls k VEC:AT LEVEL-CELL @ {: cell:n :}
-   state state cell NODE-A@ NODE-K {: kind:n :}
+   ls k VEC:AT {: l:^ :}
+   state state l LEVEL-CELL @ NODE-A@ NODE-K {: kind:n :}
    kind N-OPTIONAL = if true exit then
    kind N-GROUP = bare 0= or if false exit then
-   kind N-UNION = if
-      plan state cell NODE-A@ EXACT-ARMS? if true exit then
-   then
+   l LEVEL-ARMS @ if true exit then
    plan k ITEMS-LEVEL {: owner:n :}
    owner 0= if false exit then
    plan ls owner 1- VEC:AT plan it ITEM-COUNT LEVEL-GROUPS? ;

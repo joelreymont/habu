@@ -290,6 +290,9 @@ STRUCTURE level DERIVE addr
    FIELD node n
    \ A group's list cell or a query's projection cell compiled, else 0.
    FIELD cell n
+   \ The cell's node is a chain of UNIONs each of whose groups joins its
+   \ arm as SPARQL joins the group; set with the cell.
+   FIELD arms bool
    FIELD object n  \ the object of a triple's object list compiled, else 0
    \ A joined nested group's are its enclosing group's.
    FIELD items ^VEC:vector<item>

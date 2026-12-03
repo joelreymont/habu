@@ -260,9 +260,9 @@ STRUCTURE leaf DERIVE addr
    items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
 
 \ A chain of UNIONs: one UNION ALL derived table of its groups, with its
-\ leaves' probes where it may join by arms.
-: UNION-ITEM ( ^plan ^VEC:vector<item> n -- )
-   {: plan items:^ node:n :}
+\ leaves' probes where exact says it may join by arms.
+: UNION-ITEM ( ^plan ^VEC:vector<item> n bool -- )
+   {: plan items:^ node:n exact:bool :}
    plan TREE {: state :}
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
@@ -276,7 +276,7 @@ STRUCTURE leaf DERIVE addr
    repeat drop
    plan items branches UNION-CHILD
    branches VEC:COUNT 0= if exit then
-   plan node EXACT-ARMS? 0= if exit then
+   exact 0= if exit then
    plan items dup VEC:COUNT 1- VEC:AT LEAF-PROBES ;
 
 \ Whether a row of the one-variable VALUES holds the term.
@@ -883,7 +883,7 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ left:n right:n :}
    plan TREE N-UNION plan left GROUP-NODE plan right GROUP-NODE
       BINARY-NODE {: u:n :}
-   plan items u UNION-ITEM ;
+   plan items u plan u EXACT-ARMS? UNION-ITEM ;
 
 \ s !(...) o: the forward members' triple, the inverse members' with s
 \ and o swapped, or a UNION of the two (SPARQL 1.1 section 18.2.2.9).
@@ -943,7 +943,8 @@ STRUCTURE leaf DERIVE addr
    state path s" |" OPERATOR? if
       \ Each member reads at least once: reject a long chain before it is built.
       plan state path CHAIN-MEMBERS CHECK-READS
-      plan items plan 0 at s path o PATH-UNION UNION-ITEM exit
+      plan 0 at s path o PATH-UNION {: u:n :}
+      plan items u plan u EXACT-ARMS? UNION-ITEM exit
    then
    state path NEGATED? if plan items at s path o NEGATED-ITEM exit then
    plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
@@ -1002,7 +1003,7 @@ STRUCTURE leaf DERIVE addr
    plan PLAN-GRAPH @ {: outer:str :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
-      list plan TOP-LEVEL LEVEL-CELL !
+      list plan TOP-CELL!
       state node NODE-K case
          N-TRIPLE of plan items node PATTERN-ITEM endof
          N-OBJECTS of plan items node OBJECTS-ITEMS endof
@@ -1014,7 +1015,9 @@ STRUCTURE leaf DERIVE addr
                plan POP-LEVEL
             else plan items plan node items GROUP-FRAME CHILD-ITEM then
          endof
-         N-UNION of plan items node UNION-ITEM endof
+         N-UNION of
+            plan items node plan TOP-LEVEL LEVEL-ARMS @ UNION-ITEM
+         endof
          N-OPTIONAL of plan items node OPTIONAL-ITEM endof
          N-MINUS of plan items node MINUS-ITEM endof
          N-GRAPH of
