@@ -1797,6 +1797,17 @@ create TEPOCH-BYTE 120 c,
 : TEPOCH-AFTER-WRITEERR ( -- bool )
    99 TEPOCH-BYTE 1 >str write drop epoch-seconds 1600000000 > ;
 TEPOCH-AFTER-WRITEERR TTRUE
+: TEPOCH-NS ( -- bool ) epoch-seconds epoch-ns 1000000000 / swap - abs 1 <= ;
+TEPOCH-NS TTRUE
+\ epoch-ns advances as mono-ns does over 20 ms, to within 1 ms; reading
+\ mono, epoch, mono at each end lets preemption only widen the bracket.
+: TEPOCH-NS-STEP ( -- bool )
+   mono-ns epoch-ns mono-ns {: m0:n e0:n m1:n :}
+   begin mono-ns m1 - 20000000 >= until
+   mono-ns epoch-ns mono-ns {: m2:n e1:n m3:n :}
+   e1 e0 - m2 m1 - 1000000 - >=
+   e1 e0 - m3 m0 - 1000000 + <=  and ;
+TEPOCH-NS-STEP TTRUE
 mono-ns mono-ns <= TTRUE
 : TMONO-ELAPSED ( -- n ) mono-ns 0 100000 0 do i + loop drop mono-ns swap - ;
 TMONO-ELAPSED 0 > TTRUE

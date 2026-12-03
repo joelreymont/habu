@@ -84,7 +84,9 @@ $1   constant NR-EXIT-GROUP
 \ 0 is the indirect `syscall` entry, which dispatches on x0.
 -1   constant NR-CLOSE-RANGE
 -1   constant NR-MREMAP
-\ Linux's mremap flags, which only the Linux emitters name.
+-1   constant NR-CLOCK-GETTIME
+\ Linux's CLOCK_REALTIME and mremap flags, which only the Linux emitters name.
+0    constant CLOCK-REALTIME
 $1   constant MREMAP-MAYMOVE
 $3   constant MREMAP-MOVE-FIXED
 

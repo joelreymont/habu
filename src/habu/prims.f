@@ -575,6 +575,7 @@ EPRIM: write         PE-N PE-IN PE-STR PE-IN  PE-N PE-OUT EPRIM;
 EPRIM: close         PE-N PE-IN EPRIM;
 EPRIM: close-rc      PE-N PE-IN  PE-N PE-OUT EPRIM;   \ close returning host status (0 ok, <0 fail)
 EPRIM: epoch-seconds PE-N PE-OUT EPRIM;
+EPRIM: epoch-ns      PE-N PE-OUT EPRIM;
 EPRIM: mono-ns       PE-N PE-OUT EPRIM;
 \ Package PROFILER's thread and timer primitives read no region cell, so a signal
 \ handler may run them.

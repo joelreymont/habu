@@ -96,9 +96,10 @@ public
       26 of s" GetFileInformationByHandleEx" endof
       27 of s" GetFinalPathNameByHandleW" endof
       28 of s" QueryFullProcessImageNameW" endof
+      29 of s" GetSystemTimePreciseAsFileTime" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-29 constant IMPORTS
+30 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )
@@ -171,7 +172,7 @@ PTR-VARIABLE CARRIER-A
       0 IMG-M64
    endcase ;
 
-\ Linker version 0.0, OS and subsystem version 6.0, image version 0.0.
+\ Linker version 0.0, OS and subsystem version 6.2, image version 0.0.
 : OPTIONAL, ( -- )
    PE32+-MAGIC IMG-M16  0 IMG-M8  0 IMG-M8
    CODELEN @ PAGE-UP IMG-M32
@@ -179,7 +180,7 @@ PTR-VARIABLE CARRIER-A
    TEXT-RVA IMG-M32  TEXT-RVA IMG-M32
    VMBASE @ IMG-M64
    SECTION-ALIGN IMG-M32  SECTION-ALIGN IMG-M32
-   6 IMG-M16  0 IMG-M16  0 IMG-M16  0 IMG-M16  6 IMG-M16  0 IMG-M16
+   6 IMG-M16  2 IMG-M16  0 IMG-M16  0 IMG-M16  6 IMG-M16  2 IMG-M16
    0 IMG-M32  IMAGE-SIZE IMG-M32  HEADERS-SIZE IMG-M32  0 IMG-M32
    SUBSYSTEM-CONSOLE IMG-M16  NX-COMPAT IMG-M16
    STACK-RESERVE IMG-M64  $1000 IMG-M64  $100000 IMG-M64  $1000 IMG-M64

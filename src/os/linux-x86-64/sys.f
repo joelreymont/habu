@@ -102,6 +102,7 @@ $1 constant MREMAP-MAYMOVE
 -100 constant AT-FDCWD
 $100 constant AT-SYMLINK-NOFOLLOW
 $200 constant AT-REMOVEDIR
+0 constant CLOCK-REALTIME
 1 constant CLOCK-MONOTONIC
 3 constant RLIMIT-STACK
 -1 constant RLIM-INFINITY

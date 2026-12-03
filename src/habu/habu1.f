@@ -1395,6 +1395,24 @@ private
    TIME-OK LABEL@ LBL,
    9 XREG-RBASE GTOD-SCRATCH LDR,  9 G-PUSH ;
 
+\ Darwin has no clock_gettime system call, so it reads gettimeofday's
+\ microseconds. Either sub-second field fits its low 32 bits.
+: BEPOCHNS ( -- )
+   LBL TIME-OK !
+   HB-TARGET-LINUX? IF
+      0 CLOCK-REALTIME MOVZ,  1 XREG-RBASE GTOD-SCRATCH ADDI,  NR-CLOCK-GETTIME SYS,
+   ELSE
+      HB-TARGET-MACOS? IF
+         0 XREG-RBASE GTOD-SCRATCH ADDI,  1 0 MOVZ,  2 0 MOVZ,  NR-GETTIMEOFDAY SYS,
+      ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
+   THEN
+   9 C-CS CSET,  9 9 0 ORR,  9 0 CMPI,  C-EQ TIME-OK LABEL@ BCOND,  BRK,
+   TIME-OK LABEL@ LBL,
+   9 XREG-RBASE GTOD-SCRATCH LDR,  10 XREG-RBASE GTOD-SCRATCH 8 + LDRW,
+   11 $3B9ACA00 LIT64,  9 9 11 MUL,
+   HB-TARGET-MACOS? IF  11 1000 LIT64,  10 10 11 MUL,  THEN
+   9 9 10 ADD,  9 G-PUSH ;
+
 \ Monotonic nanoseconds on the clock the OS's timers expire on; quotient and
 \ remainder keep the ticks * 10^9 multiply from overflowing.
 : BMONONS ( -- )
@@ -3972,6 +3990,7 @@ package ENGINE-EMIT
    s" policy-admit" ['] BPOLICYADMIT FPRIM
    s" policy-seal" ['] BPOLICYSEAL FPRIM
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
+   s" epoch-ns" ['] BEPOCHNS FPRIM-L
    s" mono-ns" ['] BMONONS FPRIM-L
    s" thread-self" ['] BTHREADSELF FPRIM-L
    s" thread-handle" ['] BTHREADHANDLE FPRIM-L

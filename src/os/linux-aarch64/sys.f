@@ -70,6 +70,8 @@ public
 -1  constant RLIM-INFINITY
 132 constant NR-SIGALTSTACK
 169 constant NR-GETTIMEOFDAY
+113 constant NR-CLOCK-GETTIME
+0   constant CLOCK-REALTIME
 222 constant NR-MMAP
 73  constant NR-POLL
 220 constant NR-SPAWN

@@ -223,6 +223,14 @@ $7FFFFFFF constant READ-MOST
    RCX S-1601-TO-1970 IMM64,  RAX RCX ASM-SINK ENC-SUB-RR
    RAX PUSH, ;
 
+\ ( -- ns ) The precise system time in nanoseconds since 1970: the 100 ns ticks
+\ from 1601, less 1970's, times 100.
+: EPOCH-NS-ROW ( -- )
+   s" GetSystemTimePreciseAsFileTime" QUERY-CELL,
+   RCX S-1601-TO-1970 TICKS-PER-S * IMM64,  RAX RCX ASM-SINK ENC-SUB-RR
+   RAX RAX 100 >IMM32 ASM-SINK ENC-IMUL-RRI32
+   RAX PUSH, ;
+
 \ ( -- pid ) GetCurrentProcessId answers a DWORD.
 : GETPID-ROW ( -- )
    s" GetCurrentProcessId" 0 WIN-CALL,
@@ -786,6 +794,7 @@ public
    s" mremap" [: MREMAP-ROW ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM
    s" epoch-seconds" [: EPOCH-ROW ;] PRIM
+   s" epoch-ns" [: EPOCH-NS-ROW ;] PRIM
    s" mono-ns" [: MONO-ROW ;] PRIM
    s" getpid" [: GETPID-ROW ;] PRIM
    s" open-rd" [: OPEN-RD-ROW ;] PRIM

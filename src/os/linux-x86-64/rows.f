@@ -102,22 +102,26 @@ using X64RT
 
 16 constant TIMESPEC-BYTES           \ seconds, then nanoseconds
 
-\ ( -- ns ) CLOCK_MONOTONIC, the timers' clock, by libc's clock_gettime, which
-\ reads the vDSO, no system call. It answers an int, so eax alone is tested.
-\ No rbp: the profiler's sampler runs it with rbp zeroed, so the GOT comes
-\ through the main DATA and the timespec sits on the machine stack.
-: MONO-ROW ( -- )
+\ ( -- ns ) libc's clock_gettime, the vDSO. With rbp zeroed in the profiler's
+\ sampler, the GOT comes through the main DATA and the timespec is on the stack.
+: CLOCK-ROW ( n -- ) {: clock:n :}
    RAX SHARED-DATA,  RAX RAX RBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    s" clock_gettime" GOT-ENTRY,
    RSP TIMESPEC-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
-   RDI CLOCK-MONOTONIC IMM32,  RSI RSP ASM-SINK ENC-MOV-RR
+   RDI clock IMM32,  RSI RSP ASM-SINK ENC-MOV-RR
    C-CALL,
-   RAX R64>N >R32 RAX R64>N >R32 ASM-SINK ENC-MOV32-RR  TIME-CHECK,
+   RAX R64>N >R32 RAX R64>N >R32 ASM-SINK ENC-MOV32-RR  TIME-CHECK, \ an int: eax alone
    RAX RSP 0 MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX NS-PER-S >IMM32 ASM-SINK ENC-IMUL-RRI32
    RAX RSP CELL MEM-OFF ASM-SINK ENC-ADD-RM
    RSP TIMESPEC-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
    0 G-PUSH ;
+
+\ ( -- ns ) CLOCK_MONOTONIC, the timers' clock.
+: MONO-ROW ( -- ) CLOCK-MONOTONIC CLOCK-ROW ;
+
+\ ( -- ns )
+: EPOCH-NS-ROW ( -- ) CLOCK-REALTIME CLOCK-ROW ;
 
 \ 4096 is Linux's PATH_MAX: the most realpath writes at RP-BUF, its NUL included.
 0 constant RP-DST
@@ -681,6 +685,7 @@ public
    \ getdents64 keeps no base cookie: the pointer is dropped.
    s" getdirentries64" [: DROP,  RDX POP, RSI POP, RDI POP,  NR-GETDIRENTRIES64 FS-SYS-PUSH, ;] PRIM
    s" epoch-seconds" [: EPOCH-ROW ;] PRIM
+   s" epoch-ns" [: EPOCH-NS-ROW ;] PRIM
    s" mono-ns" [: MONO-ROW ;] PRIM
    s" getpid" [: NR-GETPID SYS-PUSH, ;] PRIM
    s" pipe" [: PIPE-ROW ;] PRIM
