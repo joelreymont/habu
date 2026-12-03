@@ -20,6 +20,7 @@ require src/lib/fs-identity.f
 require src/lib/fd.f
 require src/lib/process-argv.f
 require src/lib/process.f
+require src/lib/process-cwd.f
 require src/lib/ffi-abi.f
 require src/lib/adt/result.f
 require src/lib/reason.f
@@ -1434,6 +1435,59 @@ public
 
 ;package
 
+\ getcwd answers the resolved path. The link case runs a child started there:
+\ this process's working directory is every other test's too.
+package FMT-CWD
+private
+
+PATH-CAP 1+ constant CAP
+create OUT CAP allot
+create ERR CAP allot
+create PROG-BUF PATH-CAP allot
+variable PROG-U
+
+: PROG$ ( -- str ) PROG-BUF PROG-U @ >str ;
+
+: PROG-SRC$ ( -- str ) S\" require src/lib/fs-mutate.f\nFS:CURRENT-DIR type\n" ;
+
+: PROG! ( -- )
+   FMT-ROOT$ s" cwd-child.f" PROG-BUF FS:JOIN-PATH PROG-U !
+   PROG$ PROG-SRC$ FS:WRITE-ALL
+   PROG$ FS:CLEANUP+ ;
+
+: CHILD ( str -- str ) {: cwd:str :}
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING  PROG$ PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ cwd s" "
+   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   PROG$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   OUT outu LEN>N >str ;
+
+: THROUGH-LINK ( -- )
+   FMT-PARENT-A FS:MAKE-DIR
+   FMT-PARENT-A FMT-PARENT-LINK FS:MAKE-SYMLINK
+   FMT-PARENT-LINK CHILD {: got:str :}
+   got FMT-PARENT-A FMT-REAL T$=
+   FMT-PARENT-LINK FS:REMOVE-FILE
+   FMT-PARENT-A FS:REMOVE-DIR ;
+
+: AT-PATH-CAP ( -- )
+   PATH-CAP FMT-DEEP-DIR {: deep:str :}
+   deep CHILD deep T$= ;
+
+public
+
+: RUN ( -- )
+   PROG!
+   s" FS:CURRENT-DIR is getcwd's spelling of ." T-LABEL
+   FS:CURRENT-DIR s" ." FMT-REAL T$=
+   s" FS:CURRENT-DIR under a symlinked directory is the resolved directory" T-LABEL
+   THROUGH-LINK
+   s" FS:CURRENT-DIR answers a directory of PATH-CAP bytes" T-LABEL
+   AT-PATH-CAP ;
+
+;package
+
 : FMT-PATH-IDENTITY-MISSING ( -- )
    FMT-BROKEN-TARGET FS:PATH-IDENTITY 2drop ;
 
@@ -2363,6 +2417,7 @@ public
    FMT-TEST-TEMP-SLASH
    FMT-TEST-MKTEMP
    FMT-TMPDIR:RUN
+   FMT-CWD:RUN
    FMT-TEST-SYMLINK
    FMT-TEST-BROKEN-SYMLINK
    FMT-TEST-READ-LINK

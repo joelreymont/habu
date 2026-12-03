@@ -450,4 +450,15 @@ public
 PROCESS-SYMBOLS
 FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 
+private
+PROCESS-SYMBOLS
+FUNCTION: GETCWD getcwd ( ^u8 n -- ^u8 ) ;FUNCTION
+
+public
+\ getcwd(3)'s directory into dst, no NUL: its length, -2 when it and its NUL
+\ do not fit, or -1 with the cause in ERRNO.
+: CURRENT-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
+   dst STR:DATA dst STR:LEN GETCWD PTR>N 0<> if dst STR:DATA ZLEN exit then
+   ERRNO ERANGE = if -2 else -1 then ;
+
 ;package

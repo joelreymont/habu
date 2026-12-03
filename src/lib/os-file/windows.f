@@ -102,6 +102,7 @@ FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
 FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CURRENT-PATH GetCurrentDirectoryW ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
    ;FUNCTION
 FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- ^u8 ) ;FUNCTION
@@ -1678,19 +1679,26 @@ private
 : SLASHES ( ^u8 n -- ) {: p:^ len :}
    len 0 ?do p i + c@ [char] \ = if [char] / p i + c! then loop ;
 
-public
-: REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
-
-\ GetTempPathW's directory into dst as WTF-8 with / separators, no NUL: the
-\ length, -2 when it does not fit, or -1 with the cause in ERRNO.
-: TEMP-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
-   WIDE-UNITS WIDE-A TEMP-PATH {: len :}
+\ The directory a GetTempPathW-shaped call answering len left in WIDE-A, as
+\ WTF-8 with / in dst, no NUL: its length, -2 if it does not fit, -1 and ERRNO.
+: WIDE-DIR ( n str -- n ) {: len dst:str :}
    len 0= if FAILED LIBC exit then
    len WIDE-UNITS >= if -2 exit then
    WIDE-A len dst STR:DATA dst STR:LEN WIDE> {: n :}
    n 0 < if -2 exit then
    dst STR:DATA n SLASHES
    n ;
+
+public
+: REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;
+
+\ GetTempPathW's directory, as WIDE-DIR answers it.
+: TEMP-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
+   WIDE-UNITS WIDE-A TEMP-PATH dst WIDE-DIR ;
+
+\ GetCurrentDirectoryW's directory, as WIDE-DIR answers it.
+: CURRENT-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
+   WIDE-UNITS WIDE-A CURRENT-PATH dst WIDE-DIR ;
 
 private
 \ FILE_ID_BOTH_DIR_INFO (winbase.h): the offset of the next record, 0 on the
