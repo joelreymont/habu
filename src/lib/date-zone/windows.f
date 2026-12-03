@@ -1,12 +1,13 @@
 \ date-zone/windows.f - DATE's zone record on Windows, asked of ICU in
 \ icu.dll. LOOKUP accepts exactly the names in ICU's list of system zone IDs
 \ and keeps the name as UTF-16. OFFSET-AT opens a Gregorian calendar on that
-\ ID, sets the instant and answers ZONE_OFFSET plus DST_OFFSET; no transition
-\ is copied out of ICU. Each ICU sequence is checked once at its end: ICU
-\ calls return at once on a failed status, and a status above 0 throws
-\ E-ZONE-ICU. The zone data ships with Windows and may be older than a Linux
-\ host's tzdata: a zone whose rules changed since answers the older rules, and
-\ ICU's list holds legacy names, such as Asia/Calcutta, that have no TZif file.
+\ ID, sets the instant and answers ZONE_OFFSET plus DST_OFFSET; STANDARD-AT
+\ answers ZONE_OFFSET alone. No transition is copied out of ICU. Each ICU
+\ sequence is checked once at its end: ICU calls return at once on a failed
+\ status, and a status above 0 throws E-ZONE-ICU. The zone data ships with
+\ Windows and may be older than a Linux host's tzdata: a zone whose rules
+\ changed since answers the older rules, and ICU's list holds legacy names,
+\ such as Asia/Calcutta, that have no TZif file.
 \ ICU takes an instant as a double of milliseconds, exact to 2^53 ms. Past
 \ that, EXACT moves the instant back by whole 400-year Gregorian cycles: past
 \ its last transition ICU's offset repeats with that cycle. An instant before
@@ -97,14 +98,13 @@ ARENA ZONES zone
    ZONE-CELLS-LEN MEM:BYTES-ALLOC-LEN
    [: drop name SCAN ;] MEM:WITH-BYTES ;
 
-: ASK ( ^u8 ^zone r -- n ) {: cells:^ z:^ ms:r :}
+: ASK-IN ( ^u8 ^zone r [ ^u8 ^u8 -- n ] -- n )
+   {: cells:^ z:^ ms:r read :}
    0 cells LE:U32!
    z ZONE-ID @ VEC:BYTES {: id:str :}
    id STR:DATA id STR:LEN 2 / NULL-PTR ZONE-GREGORIAN cells ICU-OPEN
    {: cal:^ :}
-   [: cal ms cells ICU-MILLIS!
-      cal ZONE-OFFSET-FIELD cells ICU-FIELD
-      cal ZONE-DST-FIELD cells ICU-FIELD + ;]
+   [: cal ms cells ICU-MILLIS!  cal cells read execute ;]
    [: cal ICU-CLOSE ;] finally
    cells s" `ucal_open`, `ucal_setMillis` and `ucal_get`" STATUS-CHECK
    1000 / ;
@@ -114,10 +114,22 @@ ARENA ZONES zone
    t ZONE-EXACT-SECONDS - 1- ZONE-ERA-SECONDS / 1+ ZONE-ERA-SECONDS *
    t swap - ;
 
-: OFFSET-AT ( ^zone n -- n ) {: z:^ t:n :}
+\ What read answers, in ms, from a calendar set to instant t, in seconds.
+: ASK ( ^zone n [ ^u8 ^u8 -- n ] -- n ) {: z:^ t:n read :}
    t EXACT s>f 1000.0 f* {: ms:r :}
    ZONE-STATUS-LEN MEM:BYTES-ALLOC-LEN
-   [: drop z ms ASK ;] MEM:WITH-BYTES ;
+   [: drop z ms read ASK-IN ;] MEM:WITH-BYTES ;
+
+: ZONE+DST ( ^u8 ^u8 -- n ) {: cal:^ cells:^ :}
+   cal ZONE-OFFSET-FIELD cells ICU-FIELD
+   cal ZONE-DST-FIELD cells ICU-FIELD + ;
+
+: ZONE-ONLY ( ^u8 ^u8 -- n ) {: cal:^ cells:^ :}
+   cal ZONE-OFFSET-FIELD cells ICU-FIELD ;
+
+: OFFSET-AT ( ^zone n -- n ) ['] ZONE+DST ASK ;
+
+: STANDARD-AT ( ^zone n -- n ) ['] ZONE-ONLY ASK ;
 
 : LOOKUP ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
    name KNOWN? 0= if name REJECT-UNKNOWN then

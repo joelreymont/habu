@@ -2,10 +2,13 @@
 \ host's tz database: under the directory TZDIR names when set and non-empty,
 \ else /usr/share/zoneinfo. The file is TZif version 2 or later (RFC 8536):
 \ the version 1 block is skipped and the 64-bit block read. The record keeps
-\ the transitions, each type's UT offset and the footer's rule. An instant
-\ before the first transition has type 0. One at or after the last, or any
-\ when there are none, takes its offset from the footer; with an empty
-\ footer, the last transition's type, or type 0.
+\ the transitions, each type's UT offset and daylight flag, and the footer's
+\ rule. An instant before the first transition has type 0. One at or after
+\ the last, or any when there are none, takes its offset from the footer;
+\ with an empty footer, the last transition's type, or type 0.
+\ Where the footer gives the offset, the standard offset is its std; elsewhere
+\ it is that of the latest transition at or before the instant whose type is
+\ standard; with none, the first standard type's, else type 0's.
 \ The footer is POSIX TZ (IEEE 1003.1 section 8.3) as RFC 8536 section 3.3
 \ extends it: `std offset [dst [offset] ,start[/time],end[/time]]`. A name is
 \ 3 or more letters, or 3 or more letters, digits, `+` and `-` inside `<>`. An
@@ -58,6 +61,7 @@ STRUCTURE zone OPAQUE DERIVE addr
    FIELD times ^VEC:vector<n>           \ transition instants, ascending
    FIELD kinds ^VEC:vector<u8>          \ each transition's type
    FIELD offsets ^VEC:vector<n>         \ each type's UT offset in seconds
+   FIELD daylights ^VEC:vector<u8>      \ each type's tt_isdst, 0 standard
    FIELD ruled bool
    FIELD std-offset n
    FIELD daylight bool
@@ -84,6 +88,7 @@ ARENA SHIFTS shift
 8 constant ZONE-TIME-LEN
 4 constant ZONE-LEAP-LEN                \ a leap record's correction
 6 constant ZONE-TYPE-LEN                \ UT offset i32, DST flag, name index
+4 constant ZONE-DST-POS                 \ a type's DST flag
 10 constant ZONE-NEWLINE
 
 3 constant ZONE-NAME-MIN
@@ -301,6 +306,12 @@ ARENA SHIFTS shift
    arena ARENA:ALLOCATOR count [type] n VEC:NEW {: v:^ :}
    count 0 ?do b head i TYPE-AT BE:S32@ v i VEC:AT ! loop v ;
 
+: DAYLIGHTS-NEW ( ^ARENA:arena str n -- ^VEC:vector<u8> )
+   {: arena:^ b:str head:n :}
+   b head ZONE-TYPE-POS COUNT@ {: count:n :}
+   arena ARENA:ALLOCATOR count [type] u8 VEC:NEW {: v:^ :}
+   count 0 ?do b head i TYPE-AT ZONE-DST-POS + c@ v i VEC:AT c! loop v ;
+
 \ The footer being read: text is the file up to the footer's closing newline,
 \ so next, the byte to read, is an offset in the file. A TZ rule is read as
 \ a footer whose text is TZ's value; a rejection calls the text's end ending
@@ -468,6 +479,7 @@ HEAP READERS reader
    arena b head TIMES-NEW z ZONE-TIMES !
    arena b head KINDS-NEW z ZONE-KINDS !
    arena b head OFFSETS-NEW z ZONE-OFFSETS !
+   arena b head DAYLIGHTS-NEW z ZONE-DAYLIGHTS !
    arena z b tail path READER-NEW RULE-READ
    z ;
 
@@ -549,13 +561,39 @@ HEAP READERS reader
    z ZONE-DAYLIGHT @ if z t IN-DST? if z ZONE-DST-OFFSET @ exit then then
    z ZONE-STD-OFFSET @ ;
 
+\ Whether the footer answers once k transitions have passed.
+: FOOTER? ( ^zone n -- bool ) {: z:^ k:n :}
+   z ZONE-RULED @  k z ZONE-TIMES @ VEC:COUNT = and ;
+
 : OFFSET-AT ( ^zone n -- n ) {: z:^ t:n :}
    z t PASSED {: k:n :}
-   z ZONE-RULED @  k z ZONE-TIMES @ VEC:COUNT = and if
+   z k FOOTER? if
       z t RULE-OFFSET exit
    then
    k 0= if 0 else z ZONE-KINDS @ k 1- VEC:AT c@ then
    z ZONE-OFFSETS @ swap VEC:AT @ ;
+
+: STANDARD? ( ^zone n -- bool ) {: z:^ type:n :}
+   z ZONE-DAYLIGHTS @ type VEC:AT c@ 0= ;
+
+: FIRST-STANDARD ( ^zone -- n ) {: z:^ :}
+   z ZONE-OFFSETS @ VEC:COUNT 0 ?do
+      z i STANDARD? if i unloop exit then
+   loop 0 ;
+
+\ k is how many transitions lie at or before the instant.
+: STANDARD-TYPE ( ^zone n -- n ) {: z:^ k:n :}
+   k 0 ?do
+      z ZONE-KINDS @ k 1- i - VEC:AT c@ {: type:n :}
+      z type STANDARD? if type unloop exit then
+   loop z FIRST-STANDARD ;
+
+: STANDARD-AT ( ^zone n -- n ) {: z:^ t:n :}
+   z t PASSED {: k:n :}
+   z k FOOTER? if
+      z ZONE-STD-OFFSET @ exit
+   then
+   z ZONE-OFFSETS @  z k STANDARD-TYPE VEC:AT @ ;
 
 : LOOKUP ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
@@ -569,7 +607,8 @@ HEAP READERS reader
    arena ARENA:ALLOCATOR 0 [type] n VEC:NEW z ZONE-TIMES !
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW z ZONE-KINDS !
    arena ARENA:ALLOCATOR 1 [type] n VEC:NEW {: v:^ :}
-   0 v 0 VEC:AT !  v z ZONE-OFFSETS !  z ;
+   0 v 0 VEC:AT !  v z ZONE-OFFSETS !
+   arena ARENA:ALLOCATOR 1 [type] u8 VEC:NEW z ZONE-DAYLIGHTS !  z ;
 
 : TZ-READER ( str n -- ^reader ) {: tz:str from:n :}
    READERS-NEW {: r:^ :}

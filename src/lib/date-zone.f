@@ -10,7 +10,8 @@
 \ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
 \ n - o2. Transitions closer than two days apart are outside this rule.
 \ EPOCH>LOCAL answers instant n's local date and time counted as if UTC: n
-\ plus the offset in effect at n.
+\ plus the offset in effect at n. STANDARD-OFFSET answers the standard,
+\ non-daylight, UT offset in seconds in effect at instant n.
 \ HOST-ZONE answers the host's own time zone, read as the form's header states.
 \ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
 \ ZONE and HOST-ZONE free their scratch on every path; no module state. PROCESS-WIDE: the
@@ -119,5 +120,8 @@ ENUM occurs DERIVE eq once twice never ;ENUM
 
 : EPOCH>LOCAL ( n ^zone -- n ) {: t:n z:^ :}
    z t OFFSET-AT t + ;
+
+: STANDARD-OFFSET ( n ^zone -- n ) {: t:n z:^ :}
+   z t STANDARD-AT ;
 
 ;package

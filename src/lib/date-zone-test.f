@@ -1,10 +1,11 @@
-\ date-zone-test.f - DATE:ZONE, DATE:HOST-ZONE, DATE:LOCAL>EPOCH and
-\ DATE:EPOCH>LOCAL in child engines: GETENV reads the environment a process
-\ started with, so the TZDIR and TZ a case needs are set when its child
-\ starts. One child reads test/fixtures/zoneinfo, another the host's database
-\ with TZDIR unset, and one per form of TZ answers HOST-ZONE beside ZONE. A
-\ child prints a line per case, a local time's answer, an instant's local time
-\ or a rejection's code and text, and its output is compared whole.
+\ date-zone-test.f - DATE:ZONE, DATE:HOST-ZONE, DATE:LOCAL>EPOCH,
+\ DATE:EPOCH>LOCAL and DATE:STANDARD-OFFSET in child engines: GETENV reads
+\ the environment a process started with, so the TZDIR and TZ a case needs
+\ are set when its child starts. One child reads test/fixtures/zoneinfo,
+\ another the host's database with TZDIR unset, and one per form of TZ
+\ answers HOST-ZONE beside ZONE. A child prints a line per case, a local
+\ time's answer, an instant's local time, a standard offset, or a
+\ rejection's code and text, and its output is compared whole.
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -30,8 +31,9 @@ CODEGEN:BUFFER SAVED
 : W-LINE ( -- )  10 WANT CODEGEN:APPEND-BYTE ;
 
 \ The child's words: AT prints a zone's answer for a local time, LOCAL-AT the
-\ local time of a UTC instant, HOST-AT that at HOST-ZONE, REJECTS the code and
-\ REASON text ZONE throws for a name, HOST-REJECTS those HOST-ZONE throws.
+\ local time of a UTC instant, STD its standard offset, HOST-AT that local
+\ time at HOST-ZONE, REJECTS the code and REASON text ZONE throws for a name,
+\ HOST-REJECTS those HOST-ZONE throws.
 : PRELUDE ( -- )
    PROG CODEGEN:RESET  WANT CODEGEN:RESET
    s" require src/lib/date.f" L+
@@ -54,6 +56,11 @@ CODEGEN:BUFFER SAVED
    s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
    s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:EPOCH>LOCAL" L+
    S\"    name type s\"  local\" type UTC. cr a ARENA:RELEASE ;" L+
+   s" : STD ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
+   s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
+   s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:STANDARD-OFFSET" L+
+   S\"    name type s\"  standard \" type FMT:INT$ type cr" L+
+   s"    a ARENA:RELEASE ;" L+
    s" : HOST-AT ( n n n n n -- ) {: y:n m:n d:n h:n mi:n :}" L+
    s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
    s"    ARENA:NEW {: a:^ :} a DATE:HOST-ZONE DATE:EPOCH>LOCAL" L+
@@ -84,6 +91,13 @@ CODEGEN:BUFFER SAVED
    S\" s\" " P+ name P+ S\" \" " P+
    y P# m P# d P# h P# mi P# s" LOCAL-AT" P+ P-LINE
    name W+ s"  local " W+ want W+ W-LINE ;
+
+\ A UTC instant at a zone, and the standard offset the child must print for it.
+: STANDARD ( str n n n n n str -- )
+   {: name:str y:n m:n d:n h:n mi:n want:str :}
+   S\" s\" " P+ name P+ S\" \" " P+
+   y P# m P# d P# h P# mi P# s" STD" P+ P-LINE
+   name W+ s"  standard " W+ want W+ W-LINE ;
 
 \ A name ZONE rejects; the REASON text it must state follows, ended by W-LINE.
 : REJECTS ( str -- ) {: name:str :}
@@ -190,6 +204,15 @@ CODEGEN:BUFFER SAVED
    s" Slim/Tehran" 2026 6 1 12 0
    s" once 2026-06-01T07:30:00Z 2026-06-01T07:30:00Z" LOCAL ;
 
+\ Each zone's standard offset, the expected values Python's zoneinfo gives as
+\ utcoffset minus dst: in daylight time, from the footer, and in Monrovia's
+\ standard time of -0:44:30, an offset that is not whole minutes.
+: STANDARDS ( -- )
+   s" America/New_York" 2026 7 1 12 0 s" -18000" STANDARD
+   s" Australia/Lord_Howe" 2026 12 1 0 0 s" 37800" STANDARD
+   s" Slim/Sydney" 2040 1 1 0 0 s" 36000" STANDARD
+   s" Africa/Monrovia" 1971 6 1 12 0 s" -2670" STANDARD ;
+
 5000 constant LONG-LEN                  \ past the longest path FS spells
 32 constant QUOTED-LEN                  \ the bytes a cut quote shows
 
@@ -268,7 +291,7 @@ CODEGEN:BUFFER SAVED
 
 : FIXTURES ( CMD:command -- CMD:command )
    s" TZDIR" s" test/fixtures/zoneinfo" CMD:ENV+
-   PRELUDE ANSWERS SLIM-BERLIN SLIM-SYDNEY SLIM-TEHRAN
+   PRELUDE ANSWERS SLIM-BERLIN SLIM-SYDNEY SLIM-TEHRAN STANDARDS
    NAME-REJECTIONS PATH-REJECTIONS FILE-REJECTIONS
    s" the fixture database answers each local time and rejection" T-LABEL
    COMPARE ;
