@@ -39,8 +39,8 @@
 \
 \ A use of a variable bound to several columns, at most one set in a row,
 \ is split at its outermost kind test, DATATYPE, LANG, text test,
-\ comparison or IN that is NULL wherever the variable is unbound and
-\ reads no EXISTS, aggregate or second such variable: a CASE with an arm
+\ sameTerm, comparison or IN that is NULL wherever the variable is unbound
+\ and reads no EXISTS, aggregate or second such variable: a CASE with an arm
 \ per column the use reads natively, the use with the variable bound to
 \ that column, and an ELSE of the use over the COALESCE of the other
 \ columns' terms, none where no column is left. It reads a column natively
@@ -586,6 +586,29 @@ private
    else s" " then {: flags:str :}
    plan flags STRING+ plan s" ))" SQL+ ;
 
+\ Appends coalesce's `,false)`, `,true)` where negated.
+: MISSED+ ( ^plan bool -- )
+   {: plan negated:bool :}
+   plan s" ," SQL+ plan negated BOOL>SQL SQL+ plan s" )" SQL+ ;
+
+\ Appends `coalesce(k = in(c),false)`, `<>` and `true` where negated, of
+\ a and b, a native IRI binding k and an IRI c; whether they are.
+: +IRI-EQUAL ( ^plan n n bool -- bool )
+   {: plan a:n b:n negated:bool :}
+   plan a b IRI-PAIR {: k:^ c:n :}
+   k NULL-PTR = if false exit then
+   negated if s"  <> " else s"  = " then {: op:str :}
+   plan k [:
+      plan s" coalesce(" SQL+ plan PLAN-OUT @ k +BINDING plan op SQL+
+      plan plan PLAN-OUT @ 0 k c +NATIVE plan negated MISSED+
+   ;] ANSWER+ true ;
+
+\ Appends sameTerm of an IRI-PAIR as +IRI-EQUAL does; whether it did.
+: +SAME-TERM ( ^plan n -- bool )
+   {: plan call:n :} plan TREE {: state :}
+   state call s" SAMETERM" CALL-IS? 0= if false exit then
+   plan state call 0 ARGUMENT@ state call 1 ARGUMENT@ false +IRI-EQUAL ;
+
 : CALL-TEST+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
@@ -593,6 +616,7 @@ private
    plan call +KIND if exit then
    plan call TEXT-TEST? if plan call TEXT-TEST+ exit then
    plan call REGEX-TEST? if plan call REGEX-TEST+ exit then
+   plan call +SAME-TERM if exit then
    plan call NAMED+ ;
 
 : LOGICAL+ ( ^plan n -- )
@@ -677,6 +701,17 @@ private
       state each NODE-B@
    repeat drop plan s" ))" SQL+ ;
 
+\ Appends `coalesce((k IN (in(c1),...)),false)`, NOT IN and `true` where
+\ negated, of `a IN (list)` with a native IRI binding k; whether it did.
+: +IRI-IN ( ^plan n -- bool )
+   {: plan node:n :}
+   plan node IRI-IN-VAR {: k:^ :}
+   k NULL-PTR = if false exit then
+   plan node s" NOT IN" INFIX-IS? {: negated:bool :}
+   plan k [:
+      plan s" coalesce(" SQL+ plan node 0 NATIVE-IN+ plan negated MISSED+
+   ;] ANSWER+ true ;
+
 : IN+ ( ^plan n -- )
    {: plan node:n :} plan TREE {: state :}
    plan node IN-CLASS {: c:n :}
@@ -685,6 +720,7 @@ private
    k NULL-PTR <> if
       plan plan PLAN-OUT @ k state node NODE-B@ +KEYED-NOT-IN exit
    then
+   plan node +IRI-IN if exit then
    plan node s" NOT IN" NEGATED+ {: negated:bool :}
    plan s" sparql.in(" SQL+
    plan state node NODE-A@ SQL-EXPRESSION
@@ -713,7 +749,7 @@ private
    plan c k state node NODE-B@ NATIVE+ plan s" )" SQL+ ;
 
 : EQUAL+ ( ^plan n -- )
-   {: plan node:n :}
+   {: plan node:n :} plan TREE {: state :}
    plan node +DATATYPE-EQUAL if exit then
    plan node PAIR-CLASS {: c:n :}
    c 0<> if
@@ -722,6 +758,8 @@ private
    then
    plan node KEYED-UNEQUAL {: k:^ x:n :}
    k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
+   plan state node NODE-A@ state node NODE-B@
+   plan node s" !=" INFIX-IS? +IRI-EQUAL if exit then
    plan node s" !=" NEGATED+ {: negated:bool :}
    plan s" sparql.equal(" SQL+ plan node OPERANDS+
    negated if plan s" )" SQL+ then ;
@@ -799,7 +837,7 @@ private
    plan e USE? 0= if false exit then
    state e NODE-K N-CALL <> if true exit then
    state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG" CALL-IN?
-   state e s" CONTAINS STRSTARTS STRENDS" CALL-IN? or ;
+   state e s" CONTAINS STRSTARTS STRENDS SAMETERM" CALL-IN? or ;
 
 \ Whether e is SQL NULL wherever variable var is unbound: var, or a USE?
 \ node of such an argument.

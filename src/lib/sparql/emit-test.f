@@ -1785,9 +1785,10 @@ HEAVY-SLICE-READ
    s" u.p = ANY(E'{1,2,3}'::bigint[])" {: um:str :}
    i s" k.d1_all AS u WHERE " LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
-   d1 s" sparql.in(" STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
+   s" coalesce((u.predicate IN (" {: in:str :}
+   d1 in STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
    d1 s"  = ANY(" STR:COUNT-SUB 1 T=
-   d2 s" sparql.in(" STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
+   d2 in STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
 \ A VALUES column meets a keyed slot by its key column, `= ANY(` where a term
@@ -2017,15 +2018,16 @@ HEAVY-SLICE-READ
    tail q VEC:APPEND q VEC:BYTES ;
 
 : TEST-GENERIC-USE ( ^ALLOC:allocator -- ) {: al:^ :}
-   s" ?o1 != 1, no column compared natively, is one sparql.equal, no CASE" T-LABEL
+   s" ?o1 < 1, no column compared natively, is one sparql.relation, no CASE"
+   T-LABEL
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
    al 0 [type] u8 VEC:NEW {: kf:^ :}
    s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
-   s" PREFIX zen: <zen:> SELECT * WHERE { ?s zen:has ?o1 FILTER(?o1 != 1) }"
+   s" PREFIX zen: <zen:> SELECT * WHERE { ?s zen:has ?o1 FILTER(?o1 < 1) }"
    file VEC:BYTES kf VEC:BYTES al PAIR-KEYED-SQL {: got:str :}
    got s" (CASE WHEN" STR:COUNT-SUB 0 T=
-   got s" sparql.equal(" STR:COUNT-SUB 1 T= ;
+   got s" sparql.relation(" STR:COUNT-SUB 1 T= ;
 
 : TEST-SPREAD-USES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -2109,7 +2111,7 @@ HEAVY-SLICE-READ
    s" nested groups beside a VALUES keep their columns" T-LABEL
    s" SELECT * WHERE { VALUES ?s { <urn:a> <urn:b> } { ?s <urn:p:1> ?o FILTER(?o != <urn:c>) } { ?s <urn:p:2> ?x FILTER(?x != <urn:c>) } }"
    src al PAIR-SQL
-   s" SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE (NOT sparql.equal(t.term(t1.o),$3)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE (NOT sparql.equal(t.term(t2.o),$3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
+   s" SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE coalesce(t1.o <> t.id($3),true) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE coalesce(t2.o <> t.id($3),true) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6) AS q) AS r"
    T$=
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
@@ -2338,12 +2340,12 @@ HEAVY-SLICE-READ
    s" lone nested groups join their parent, FILTERs and all" T-LABEL
    s" SELECT * WHERE { { { { ?s <urn:p:1> ?o FILTER(?o != <urn:a>) } FILTER(?o != <urn:b>) } FILTER(?o != <urn:c>) } }"
    src al PAIR-SQL {: a:str :}
-   a s"  AS v0" STR:COUNT-SUB 1 T=  a s" NOT sparql.equal(" STR:COUNT-SUB 3 T=
+   a s"  AS v0" STR:COUNT-SUB 1 T=  a s"  <> t.id($" STR:COUNT-SUB 3 T=
    s" a lone nested group in an OPTIONAL's group is a derived table" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?x OPTIONAL { { { { ?s <urn:p:1> ?o FILTER(?o != <urn:a>) } FILTER(?o != <urn:b>) } FILTER(?o != <urn:c>) } } }"
    src al PAIR-SQL {: b:str :}
    b s" LEFT JOIN (SELECT " STR:COUNT-SUB 1 T=  b s"  AS v0" STR:COUNT-SUB 2 T=
-   b s" NOT sparql.equal(" STR:COUNT-SUB 3 T= ;
+   b s"  <> t.id($" STR:COUNT-SUB 3 T= ;
 
 \ Sources of k.n by a unique subject: urn:t, urn:a and urn:b; urn:c of
 \ k.m by a subject that is not unique; urn:d of k.d1 and of k.d2.
@@ -3128,6 +3130,36 @@ HEAVY-SLICE-READ
    s\" {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"text\"}]}"
    IRI-OBJECT al OBJECTS-SQL s" v1_" STR:COUNT-SUB 0 T= ;
 
+\ The statement of query q on OBJECTS-STORE of NATIVE-OBJECT and b.
+: OBJECT-QUERY-SQL ( str str ^ALLOC:allocator -- str )
+   {: q:str b:str al:^ :} q NATIVE-OBJECT b al OBJECTS-STORE al PAIR-SQL ;
+
+: TEST-IRI-COMPARE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" != splits a spread: its id part native, its term part generic"
+   T-LABEL
+   s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o != <urn:a>) }"
+   IRI-OBJECT al OBJECT-QUERY-SQL {: ne:str :}
+   ne s" THEN coalesce(t5.v2_0 <> k.id($1),true)" STR:COUNT-SUB 1 T=
+   ne s" ELSE (NOT sparql.equal(t5.v2_1,$1))" STR:COUNT-SUB 1 T=
+   s" =, IN and sameTerm split a spread alike" T-LABEL
+   s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o = <urn:a> || ?o IN (<urn:b>, <urn:c>) || sameTerm(?o, <urn:d>)) }"
+   IRI-OBJECT al OBJECT-QUERY-SQL {: got:str :}
+   got s" THEN coalesce(t5.v2_0 = k.id($1),false) ELSE sparql.equal(t5.v2_1,$1) END"
+   STR:COUNT-SUB 1 T=
+   got s" THEN coalesce((t5.v2_0 IN (k.id($2),k.id($3))),false) ELSE sparql.in(t5.v2_1,ARRAY[$2,$3]::jsonb[]) END"
+   STR:COUNT-SUB 1 T=
+   got s" THEN coalesce(t5.v2_0 = k.id($4),false) ELSE sparql.sameterm(t5.v2_1,$4) END"
+   STR:COUNT-SUB 1 T=
+   s" != of a native id column is native" T-LABEL
+   s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(?o != <urn:a>) }"
+   NATIVE-OBJECT al OBJECT-QUERY-SQL
+   s" WHERE coalesce(t1.v1 <> k.id($1),true))" STR:COUNT-SUB 1 T=
+   s" IN of an id column and a list holding a float is generic" T-LABEL
+   s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:a>, 1.5e0)) }"
+   NATIVE-OBJECT al OBJECT-QUERY-SQL
+   s" sparql.in(" STR:COUNT-SUB 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -3471,6 +3503,7 @@ HEAVY-SLICE-READ
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
+   [: TEST-IRI-COMPARE ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH

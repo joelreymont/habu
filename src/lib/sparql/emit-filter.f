@@ -33,9 +33,14 @@
 \ and IRIs alone, one with a key, and `!=` of one and an IRI with a key,
 \ either way round, lower to the negation of the binding's key match: a
 \ row that holds an IRI has one of its keys, so the match is NULL only
-\ where the binding is unbound; an IRI with no key matches nothing. A
-\ lowered comparison answers as the generic call does; an unbound operand
-\ and an ill-typed number, instant, time or date are NULL in both. A
+\ where the binding is unbound; an IRI with no key matches nothing. Any
+\ other `=`, `!=` or sameTerm of a native binding whose shape holds IRIs
+\ alone and an IRI, either way round, and IN or NOT IN of one and a list
+\ of IRIs compare its column with each IRI's `in`, coalesced to false, to
+\ true for `!=` and NOT IN: an IRI whose `in` is NULL equals no term the
+\ shape holds; a literal stays generic. A lowered comparison answers as
+\ the generic call does; an unbound operand and an ill-typed number,
+\ instant, time or date are NULL in both. A
 \ float or double literal d meets a number x as SPARQL promotes x to d's
 \ type: x is compared with the edges of the decimals that round to d, and
 \ an IN or NOT IN with one is the OR, or its negation, of each member's
@@ -144,6 +149,14 @@ private
       any OF false ENDOF
       uris OF false ENDOF
       literals OF DATES$? ENDOF
+   ;MATCH ;
+
+\ Whether shape k holds IRIs alone.
+: IRIS? ( ^plan n -- bool )
+   SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF true ENDOF
+      literals OF drop false ENDOF
    ;MATCH ;
 
 \ The expression's binding, a variable's in the plan's scope, when
@@ -310,6 +323,37 @@ private
       plan c state each NODE-A@ JOIN-CLASS state each NODE-B@
    repeat drop {: c:n :}
    c DAY = plan e NATIVES 1 > and if 0 else c then ;
+
+\ Operand e's native binding where its shape holds IRIs alone, else
+\ NULL-PTR.
+: IRI-VAR ( ^plan n -- ^binding )
+   {: plan e:n :}
+   plan e NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if b exit then
+   plan b BINDING-SHAPE @ IRIS? if b else NULL-PTR then ;
+
+\ Of operands a and b, an IRI-VAR one and an IRI the other, either
+\ way round: its binding and the IRI; NULL-PTR 0 for any other.
+: IRI-PAIR ( ^plan n n -- ^binding n )
+   {: plan a:n b:n :} plan TREE {: state :}
+   plan a IRI-VAR {: ka:^ :}
+   ka NULL-PTR <> state b NODE-K N-IRI = and if ka b exit then
+   plan b IRI-VAR {: kb:^ :}
+   kb NULL-PTR <> state a NODE-K N-IRI = and if kb a exit then
+   NULL-PTR 0 ;
+
+\ Of `a IN (list)`, a's IRI-VAR binding where the list is IRIs alone and
+\ not empty, else NULL-PTR.
+: IRI-IN-VAR ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-B@ {: list:n :}
+   list 0= if NULL-PTR exit then
+   list begin dup 0<> while
+      {: each:n :}
+      state state each NODE-A@ NODE-K N-IRI = 0= if NULL-PTR exit then
+      state each NODE-B@
+   repeat drop
+   plan state e NODE-A@ IRI-VAR ;
 
 \ Appends `f(` the term node's value `,` its datatype `)`: SQL reader f
 \ of a literal's value, such as sparql.instant.

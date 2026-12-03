@@ -1043,10 +1043,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : NEGATED-BASES ( -- str )
    s" {'head':{'vars':['s','n','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:45'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:46'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}" ;
 
-\ NOT IN of a keyed slot's variable and IRIs alone, and its != of an IRI,
-\ negate the key match, NULL where it is unbound, and answer as the generic
-\ !(IN) and !(=) do; with no IRI keyed, t:99 alone or a string's key set,
-\ they stay generic.
+\ Keyed NOT IN and != of IRIs negate the key match, answering as !(IN) and
+\ !(=); with no IRI keyed they compare natively, a string's stay generic.
 : UNMATCHED-KEYS ( -- )
    s" SELECT ?o (?p NOT IN (t:70, t:99) AS ?n) (?p != t:71 AS ?u) (t:99 != ?p AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
    s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))" NEGATED-70
@@ -1055,7 +1053,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" (NOT (t1.pid = (E'{710}'::bigint[])[1]))" NEGATED-70
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?o (!(?p IN (t:70, t:99)) AS ?n) (!(?p = t:71) AS ?u) (!(t:99 = ?p) AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
-   s" sparql.in(" NEGATED-70 [: FACT-STORE ;] HOLDS-ON
+   s" coalesce((t1.p IN (" NEGATED-70 [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p NOT IN (t:70, t:99)) }"
    s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))"
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
@@ -1065,7 +1063,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p NOT IN (t:99)) }"
-   s" sparql.in("
+   s" coalesce((t1.p NOT IN ("
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s (?b NOT IN (t:70) AS ?n) (?b != t:70 AS ?u) WHERE { ?s t:85 ?b }"
@@ -1729,7 +1727,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ON-VALUES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?s = t:1 || ?s = t:2) }"
-   s" t1.id = sparql_test.id(" 0
+   s"  t1.id = sparql_test.id(" 0
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s a t:10 ; rdfs:label ?l FILTER(?s NOT IN (t:1, t:3)) }"
@@ -1737,7 +1735,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s a t:10 ; rdfs:label ?l FILTER(!(?s = t:1)) }"
-   s" t1.id = sparql_test.id(" 0
+   s"  t1.id = sparql_test.id(" 0
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?s IN ()) }"
@@ -3483,6 +3481,88 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ and joins as terms would, one its shape's `values` leave out included.
 : CARRIED-CONSTANTS ( -- ) [: CARRIED-CONSTANTS-IN ;] ARENA:WITH ;
 
+\ The query of ?s, ?k and use u of ?k bound as ?r after pattern g.
+: BIND-QUERY ( str str ^ARENA:arena -- str )
+   {: g:str u:str a:^ :}
+   s" SELECT ?s ?k ?r WHERE { " g s"  BIND((" a THREE$
+   u s" ) AS ?r) }" a THREE$ ;
+
+\ The query of ?s and ?k after pattern g, filtered by use u of ?k.
+: FILTER-QUERY ( str str ^ARENA:arena -- str )
+   {: g:str u:str a:^ :}
+   s" SELECT ?s ?k WHERE { " g s"  FILTER(" a THREE$ u s" ) }" a THREE$ ;
+
+\ Queries n and e answer alike on the store; their statements.
+: ANSWER-ALIKE ( str str ^texts ^ARENA:arena
+      -- ^VEC:vector<u8> ^VEC:vector<u8> )
+   {: n:str e:str store:^ a:^ :}
+   n store a ANSWER-ON {: nsql:^ ndoc:^ :}
+   e store a ANSWER-ON {: esql:^ edoc:^ :}
+   ndoc $ edoc $ a false SAME? dup TTRUE
+   0= if ndoc $ type cr edoc $ type cr then nsql esql ;
+
+\ Use p ?k q, bound to ?r and in a FILTER after pattern g, answers as the
+\ generic p COALESCE(?k,?k) q does; bound to ?r, its statement names m
+\ and the generic's not.
+: AS-GENERIC ( str str str str ^texts ^ARENA:arena -- )
+   {: g:str p:str q:str m:str store:^ a:^ :}
+   p s" ?k" q a THREE$ {: n:str :}
+   p s" COALESCE(?k,?k)" q a THREE$ {: e:str :}
+   g n a BIND-QUERY g e a BIND-QUERY store a ANSWER-ALIKE
+   {: nsql:^ esql:^ :}
+   nsql $ m STR:CONTAINS? TTRUE esql $ m STR:CONTAINS? TFALSE
+   g n a FILTER-QUERY g e a FILTER-QUERY store a ANSWER-ALIKE 2drop ;
+
+\ The text after a native IRI compare of ?k, false or true where negated,
+\ then t.
+: COMPARE-END ( bool str ^ARENA:arena -- str )
+   {: negated:bool t:str a:^ :}
+   s" )," negated if s" true) " else s" false) " then t a THREE$ ;
+
+\ AS-GENERIC of `=`, `!=`, IN, NOT IN and sameTerm of ?k and constant c
+\ after pattern g; t follows the native compare in the bound use.
+: COMPARES ( str str str ^texts ^ARENA:arena -- )
+   {: g:str c:str t:str store:^ a:^ :}
+   false t a COMPARE-END {: equal:str :}
+   true t a COMPARE-END {: unequal:str :}
+   g s" " s"  = " c s" " a THREE$ equal store a AS-GENERIC
+   g s" " s"  != " c s" " a THREE$ unequal store a AS-GENERIC
+   g s" " s"  IN (" c s" , t:11)" a THREE$ equal store a AS-GENERIC
+   g s" " s"  NOT IN (" c s" , t:11)" a THREE$ unequal store a AS-GENERIC
+   g s" sameTerm(" s" , " c s" )" a THREE$ equal store a AS-GENERIC ;
+
+\ COMPARES of an IRI held and present, and held and absent with an id and
+\ without; `=` and IN of ?k and a literal answer as the generic does, and
+\ neither bound statement names the native compare.
+: CONSTANTS-COMPARE ( str str ^texts ^ARENA:arena -- )
+   {: g:str t:str store:^ a:^ :}
+   g s" t:10" t store a COMPARES
+   g s" t:99" t store a COMPARES
+   g s" <urn:x>" t store a COMPARES
+   false t a COMPARE-END {: m:str :}
+   g s" ?k = 'Lathe'" a BIND-QUERY
+   g s" COALESCE(?k,?k) = 'Lathe'" a BIND-QUERY store a ANSWER-ALIKE
+   drop $ m STR:CONTAINS? TFALSE
+   g s" ?k = 'Lathe'" a FILTER-QUERY
+   g s" COALESCE(?k,?k) = 'Lathe'" a FILTER-QUERY store a ANSWER-ALIKE 2drop
+   g s" ?k IN ('Lathe', t:11)" a BIND-QUERY
+   g s" COALESCE(?k,?k) IN ('Lathe', t:11)" a BIND-QUERY store a ANSWER-ALIKE
+   drop $ m STR:CONTAINS? TFALSE
+   g s" ?k IN ('Lathe', t:11)" a FILTER-QUERY
+   g s" COALESCE(?k,?k) IN ('Lathe', t:11)" a FILTER-QUERY
+   store a ANSWER-ALIKE 2drop ;
+
+: IRI-COMPARES-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" VALUES ?s { t:1 t:10 } OPTIONAL { ?s a ?k }" s" END" a NODE-STORE
+   a CONSTANTS-COMPARE
+   s" VALUES ?s { t:1 t:3 t:99 } OPTIONAL { SELECT DISTINCT ?s ?k WHERE { ?s a ?k } }"
+   s" ELSE" a MIXED-STORE a CONSTANTS-COMPARE ;
+
+\ A compare of an IRI column, plain or a union's native part beside its
+\ terms, with a constant answers as the generic compare, ?k bound or not.
+: IRI-COMPARES ( -- ) [: IRI-COMPARES-IN ;] ARENA:WITH ;
+
 \ A union grouped branch by branch answers as the whole union does when a
 \ branch has an error or no solution. STRLEN of an IRI is an error.
 : BRANCH-GROUPING ( -- )
@@ -4585,6 +4665,7 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
+   IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS

@@ -176,14 +176,6 @@ private
    state m NODE-K N-ORDER <> if false exit then
    plan seen state m NODE-A@ SEEN? 0= ;
 
-\ Whether shape k holds IRIs alone.
-: IRIS? ( ^plan n -- bool )
-   SHAPE@ SHAPE-HOLDS @ MATCH holds
-      any OF false ENDOF
-      uris OF true ENDOF
-      literals OF drop false ENDOF
-   ;MATCH ;
-
 \ The shape of ORDER BY condition m's variable over r, else -1: one whose
 \ +ORDER-TERM key orders as sparql.order orders the variable's terms.
 : ORDER-SHAPE ( ^plan ^relation n -- n )
