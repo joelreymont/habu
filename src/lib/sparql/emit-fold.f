@@ -294,7 +294,7 @@ private
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
       plan it r it ITEM-NODE @ filters +ALIAS
-      true r RELATION-BIND !
+      true r RELATION-BIND!
    then true ;
 
 \ Whether the walk item has an end r binds always.
@@ -514,7 +514,7 @@ private
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts false BRANCHES
+   it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts NULL-PTR BRANCHES
    else plan it ts LEAVES then {: bs:^ :}
    plan it bs r DISTRIBUTE
    work mark ARENA:CUT rg END-REGION ;
@@ -890,7 +890,15 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    then
    items VEC:COUNT 0 ?do plan items i VEC:AT ITEM-BRANCHES @ WRITE-KEPT loop ;
 
-\ The group's items folded in order, and its FILTERs the fold has not applied.
+\ The items' one item where it is a triple, else NULL-PTR.
+: LONE-TRIPLE ( ^VEC:vector<item> -- ^item )
+   {: items:^ :}
+   items VEC:COUNT 1 <> if NULL-PTR exit then
+   items 0 VEC:AT {: it:^ :}
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ if it else NULL-PTR then ;
+
+\ The group's items folded in order, and its FILTERs the fold has not
+\ applied; a group of one triple under no FILTER records that triple.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan PLAN-COLLECTED @ {: outer:^ :}
@@ -902,12 +910,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items given filters NARROW
    items DROP-NARROWING
    plan NEW-RELATION {: r:^ :}
-   items DEAD? r RELATION-EMPTY !
-   r RELATION-EMPTY @ 0= if
+   items DEAD? r RELATION-EMPTY!
+   r RELATION-EMPTY? 0= if
+      filters VEC:COUNT 0= {: bare:bool :}
       \ The fold only drops FILTERs, so an empty list stays as collected.
-      filters VEC:COUNT 0= if filters else plan filters KEEP-LIST then
+      bare if filters else plan filters KEEP-LIST then
       plan PLAN-COLLECTED !
       plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
+      bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
    then
    outer plan PLAN-COLLECTED !
    plan POP-LEVEL r filters ;
@@ -940,7 +950,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan plan TREE call NODE-A@ NULL-PTR CLOSED
    plan POP-LEVEL
    outer plan PLAN-OUTER !
-   dup RELATION-EMPTY @ {: empty:bool :}
+   dup RELATION-EMPTY? {: empty:bool :}
    empty if
       drop negated if out s" true" +SQL else out s" false" +SQL then
    else plan swap negated EXISTS-REL out swap +REL then

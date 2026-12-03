@@ -8,9 +8,9 @@
 \ constants or `cols` of seven columns, with and without an `only` and a
 \ `pair` on each entry, and on ones whose keyed predicate's key set has
 \ 2,000 members or each name of the longest IN list of short names, the
-\ latter also beside two more sets that list the same, and on
+\ latter also beside two more sets that list the same, on
 \ DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose columns a constant meets
-\ through their digest.
+\ through their digest, and on GRAPH-ROWS-STORE of 256 role graphs.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -1382,6 +1382,50 @@ HEAVY-SLICE-READ
    s" four-byte, one character more" T-LABEL
    k 1+ q [: HEAVY-WIDE ;] HEAVY-TEXT [: HEAVY-LONG? ;] ARENA:WITH TTRUE ;
 
+\ Appends member x, column x of shape id, not null.
+: NOTNULL-ID ( ^VEC:vector<u8> str -- ) {: d:^ x:str :}
+   s\" \"" d VEC:APPEND  x d VEC:APPEND  s\" \": {\"col\": \"" d VEC:APPEND
+   x d VEC:APPEND  s\" \", \"shape\": \"id\", \"notnull\": true}" d VEC:APPEND ;
+
+\ Appends a source of t.facts in graph urn:g4 of predicate p.
+: FACTS-IN-G4 ( ^VEC:vector<u8> str -- ) {: d:^ p:str :}
+   s\" , {\"from\": \"t.facts\", \"graph\": {\"type\": \"uri\", "
+   d VEC:APPEND  s\" \"value\": \"urn:g4\"}, " d VEC:APPEND
+   d s" s" NOTNULL-ID
+   s\" , \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"" d VEC:APPEND
+   p d VEC:APPEND  s\" \"}}, " d VEC:APPEND  d s" o" NOTNULL-ID
+   s" }" d VEC:APPEND ;
+
+\ Sources of graphs urn:g0 to urn:g<n-1>, the i-th of t.a<i> with `rows` F
+\ t.r and c c<i>, columns not null; where g4, two of t.facts in urn:g4
+\ follow.
+: GRAPH-ROWS-STORE ( ^VEC:vector<u8> n bool -- str ) {: d:^ n:n g4:bool :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND
+   s\" \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": ["
+   d VEC:APPEND
+   n 0 ?do
+      i FMT:INT$ {: k:str :}
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"from\": \"t.a" d VEC:APPEND  k d VEC:APPEND
+      s\" \", \"rows\": {\"from\": \"t.r\", \"where\": \"c" d VEC:APPEND
+      k d VEC:APPEND
+      s\" \"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g"
+      d VEC:APPEND  k d VEC:APPEND  s\" \"}, " d VEC:APPEND
+      d s" s" NOTNULL-ID  s" , " d VEC:APPEND  d s" p" NOTNULL-ID
+      s" , " d VEC:APPEND  d s" o" NOTNULL-ID  s" }" d VEC:APPEND
+   loop
+   g4 if d s" urn:a" FACTS-IN-G4  d s" urn:b" FACTS-IN-G4 then
+   s" ]}" d VEC:APPEND  d VEC:BYTES ;
+
+\ A count per graph of k role graphs a VALUES names, grouped by graph.
+: HEAVY-GRAPH-VALUES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { VALUES ?g {" q VEC:APPEND
+   k 0 ?do
+      s"  <urn:g" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND
+   loop
+   s"  } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g" q VEC:APPEND ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -1458,6 +1502,9 @@ HEAVY-SLICE-READ
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 256 false GRAPH-ROWS-STORE
+   s" {}" arena SCOPED-READ {: roles:^ :}
+   s" 256 role graphs" roles q sql [: HEAVY-GRAPH-VALUES ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
    s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY
    s" Sboth" store q sql [: HEAVY-S-BOTH ;] HEAVY-FAMILY
@@ -2126,7 +2173,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
    s" a count per apart constant scans the sources once" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t4.v1,$3,t4.v3))::text AS b FROM (SELECT t3.v1 AS v1, (t3.a0) AS v3 FROM (SELECT t2.v1 AS v1, sparql.number(coalesce(sum(t2.a0),0),'integer') AS a0 FROM (SELECT x.v1, x.a0 FROM (SELECT count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c0, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c1, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c2, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c3, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c4, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c5, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c6, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c7 FROM t.facts AS u WHERE (u.s IS NOT NULL AND u.o IS NOT NULL)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb, s.c1), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, s.c3), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, s.c5), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, s.c7)) AS x(ok, v1, a0) WHERE x.ok) AS t2 GROUP BY t2.v1) AS t3) AS t4 OFFSET 0) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t4.v1,$3,t4.v3))::text AS b FROM (SELECT t3.v1 AS v1, (t3.a0) AS v3 FROM (SELECT t2.v1 AS v1, sparql.number(coalesce(sum(t2.a0),0),'integer') AS a0 FROM (SELECT x.v1, x.a0 FROM (SELECT count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c0, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c2, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c4, count(*) FILTER (WHERE u.s IS NOT NULL AND u.o IS NOT NULL) AS c6 FROM t.facts AS u WHERE (u.s IS NOT NULL AND u.o IS NOT NULL)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, s.c6)) AS x(ok, v1, a0) WHERE x.ok) AS t2 GROUP BY t2.v1) AS t3) AS t4 OFFSET 0) AS q) AS r"
    T$=
    s" a sample per apart constant groups each source" T-LABEL
    s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
@@ -2135,6 +2182,44 @@ HEAVY-SLICE-READ
    s" a sample per shared column regroups the sources" T-LABEL
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
    s" GROUP BY " STR:COUNT-SUB 5 T= ;
+
+\ Role graphs of one source each, whose `from`s differ and whose `rows` F
+\ is one: a count per graph reads F once where the graphs share its scan.
+: TEST-GRAPH-ROWS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 false GRAPH-ROWS-STORE {: src:str :}
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   {: per:str :}
+   s" a count per role graph scans their shared rows once, counting each once"
+   T-LABEL per src al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t8.v3,$3,t8.v4))::text AS b FROM (SELECT t7.v3 AS v3, (t7.a0) AS v4 FROM (SELECT t6.v3 AS v3, sparql.number(coalesce(sum(t6.a0),0),'integer') AS a0 FROM (SELECT x.v3, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0) AS c0, count(*) FILTER (WHERE u.c1) AS c2, count(*) FILTER (WHERE u.c2) AS c4, count(*) FILTER (WHERE u.c3) AS c6 FROM t.r AS u WHERE (u.c0) OR (u.c1) OR (u.c2) OR (u.c3)) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb, s.c6)) AS x(ok, v3, a0) WHERE x.ok) AS t6 GROUP BY t6.v3) AS t7) AS t8 OFFSET 0) AS q) AS r"
+   T$=
+   s" a count of a variable bound always reads its graph's one count" T-LABEL
+   s" SELECT ?g (COUNT(?s) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   src al PAIR-SQL s" count(" STR:COUNT-SUB 4 T=
+   s" role graphs with no aggregate each probe their own from" T-LABEL
+   s" SELECT DISTINCT ?g WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } }"
+   src al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3))::text AS b FROM (SELECT t6.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a0 AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a1 AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a2 AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM t.a3 AS t4)) AS t6) AS t7 OFFSET 0) AS q) AS r"
+   T$=
+   s" a role graph whose rows no other gives reads its own from" T-LABEL
+   al 0 [type] u8 VEC:NEW {: own:^ :}
+   src s\" \"t.r\", \"where\": \"c3\"" s\" \"t.q\", \"where\": \"c3\""
+   own PAIR-REPLACE
+   per own VEC:BYTES al PAIR-SQL {: lone:str :}
+   lone s" t.r AS u" STR:COUNT-SUB 1 T=  lone s" t.q" STR:COUNT-SUB 0 T=
+   lone s" t.a3 AS t" STR:COUNT-SUB 1 T=
+   s" a role graph sharing no scan reads its own from" T-LABEL
+   al 0 [type] u8 VEC:NEW 4 true GRAPH-ROWS-STORE {: more:str :}
+   s" SELECT ?g ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> <urn:g4> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ?s"
+   more al PAIR-SQL {: mixed:str :}
+   mixed s" t.r" STR:COUNT-SUB 0 T=  mixed s" t.facts AS" STR:COUNT-SUB 1 T=
+   s" a graph its own pattern binds reads no shared rows" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?g ?p ?o } } GROUP BY ?g"
+   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T=
+   s" a group with a FILTER reads no shared rows" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o FILTER(?o != <urn:x>) } } GROUP BY ?g"
+   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T= ;
 
 \ src with the sources of urn:p:1 and urn:p:2 reading their predicate from
 \ column p.
@@ -3492,6 +3577,7 @@ HEAVY-SLICE-READ
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
+   [: TEST-GRAPH-ROWS ;] ARENA:WITH
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH

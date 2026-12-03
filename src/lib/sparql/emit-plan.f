@@ -183,10 +183,13 @@ STRUCTURE relation DERIVE addr
    FIELD where ^clause
    FIELD bindings ^VEC:vector<binding>
    FIELD rows ^VEC:vector<subject-row>
-   FIELD empty bool
    FIELD branches ^branches
-   FIELD joined bool  \ from holds more than one FROM item
-   FIELD bind bool  \ a BIND bound a variable here
+   \ Bit 0: empty; bit 1: joined, from holds more than one FROM item;
+   \ bit 2: bind, a BIND bound a variable here.
+   FIELD flags n
+   \ The triple item of one description source whose solutions, each with
+   \ the other bindings, all KNOWN, are these; else NULL-PTR.
+   FIELD triple ^item
 ;STRUCTURE
 
 \ A group's item. A triple's columns are its variables by part, made with
@@ -241,6 +244,19 @@ STRUCTURE joined DERIVE addr
    FIELD alias str
    FIELD keys ^VEC:vector<^key>
 ;STRUCTURE
+
+: RELATION-FLAG? ( ^relation n -- bool ) swap RELATION-FLAGS @ and 0<> ;
+
+: RELATION-FLAG! ( bool ^relation n -- )
+   {: on:bool r:^ bit:n :}
+   r RELATION-FLAGS @ bit invert and on if bit or then r RELATION-FLAGS ! ;
+
+: RELATION-EMPTY? ( ^relation -- bool ) 1 RELATION-FLAG? ;
+: RELATION-EMPTY! ( bool ^relation -- ) 1 RELATION-FLAG! ;
+: RELATION-JOINED? ( ^relation -- bool ) 2 RELATION-FLAG? ;
+: RELATION-JOINED! ( bool ^relation -- ) 2 RELATION-FLAG! ;
+: RELATION-BIND? ( ^relation -- bool ) 4 RELATION-FLAG? ;
+: RELATION-BIND! ( bool ^relation -- ) 4 RELATION-FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

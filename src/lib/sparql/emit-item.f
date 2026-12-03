@@ -41,6 +41,7 @@ require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
 require src/lib/sparql/region.f
 require src/lib/hashmap.f
 require src/lib/fmt.f
@@ -58,10 +59,14 @@ require src/lib/sparql/emit-filter.f
 package SPARQL
 private
 
-\ A branch of a union, as FLAT lists it, and the constants the branch
-\ carrying it adds, NULL-PTR for none.
+\ A branch of a union, as FLAT lists it; the constants the branch carrying it
+\ adds, NULL-PTR for none; the FROM and table its scan reads.
 STRUCTURE leaf DERIVE addr
    FIELD branch ^relation  FIELD constants ^VEC:vector<binding>
+   FIELD scan ^relation
+   \ Where the leaf reads a `rows` F: its triple and the records BRANCHES
+   \ reads F by, its F branch built anew by FORM; else NULL-PTR.
+   FIELD triple ^item  FIELD pool ^VEC:vector<n>
 ;STRUCTURE
 
 \ The group with its FILTERs on all its bindings; a FILTER leaves its
@@ -122,7 +127,7 @@ STRUCTURE leaf DERIVE addr
    rg REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
    rg plan PLAN-REGION !
    plan group given CLOSED {: r:^ :}
-   r RELATION-EMPTY @ {: empty:bool :}
+   r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
    else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -143,25 +148,26 @@ STRUCTURE leaf DERIVE addr
    c INIT-RELATION
    r RELATION-TABLE @ c RELATION-TABLE !
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
-   r RELATION-JOINED @ c RELATION-JOINED !
-   false c RELATION-EMPTY ! ;
+   r RELATION-JOINED? c RELATION-JOINED!
+   r RELATION-TRIPLE @ c RELATION-TRIPLE !
+   false c RELATION-EMPTY! ;
 
 \ Adds the group to the branches unless it is statically empty.
 : +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
    {: plan branches:^ group:n given:^ :}
    plan group given CLOSED {: r:^ :}
-   r RELATION-EMPTY @ if exit then
+   r RELATION-EMPTY? if exit then
    plan branches r +RELATION ;
 
-\ The bindings of r that none of its union's branches makes, in the
-\ work arena; NULL-PTR for none.
-: CONSTANTS ( ^plan ^relation -- ^VEC:vector<binding> )
-   {: plan r:^ :}
-   r RELATION-BRANCHES @ {: b:^ :}
+\ The bindings of r that no relation of bs binds, in the work arena;
+\ NULL-PTR for none.
+: CONSTANTS ( ^plan ^relation ^VEC:vector<relation>
+      -- ^VEC:vector<binding> )
+   {: plan r:^ bs:^ :}
    r RELATION-BINDINGS @ {: own:^ :}
    NULL-PTR own VEC:COUNT 0 ?do
       own i VEC:AT {: c:^ :}
-      b c BINDING-VAR @ MADE? 0= if
+      bs c BINDING-VAR @ BOUND-IN? 0= if
          dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
          c over COPY-BINDING
       then
@@ -179,23 +185,131 @@ STRUCTURE leaf DERIVE addr
    cs VEC:COUNT 0 ?do cs i VEC:AT list COPY-BINDING loop
    al [type] relation ALLOC:NEW {: c:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION
-   b RELATION-JOINED @ c RELATION-JOINED ! c ;
+   b RELATION-JOINED? c RELATION-JOINED! c ;
 
 : +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
    {: flat:^ b:^ cs:^ :}
-   flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS ! ;
+   flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS !
+   b f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE ! NULL-PTR f LEAF-POOL ! ;
+
+\ Appends a copy of leaf f to ls.
+: +SAME-LEAF ( ^VEC:vector<leaf> ^leaf -- )
+   {: ls:^ f:^ :}
+   ls VEC:PUSH {: c:^ :}
+   f LEAF-BRANCH @ c LEAF-BRANCH ! f LEAF-CONSTANTS @ c LEAF-CONSTANTS !
+   f LEAF-SCAN @ c LEAF-SCAN ! f LEAF-TRIPLE @ c LEAF-TRIPLE !
+   f LEAF-POOL @ c LEAF-POOL ! ;
 
 \ Adds r's branches bs to flat, each with r's constants.
 : +CARRIED ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<relation> -- )
    {: plan flat:^ r:^ bs:^ :}
-   plan r CONSTANTS {: cs:^ :}
+   plan r bs CONSTANTS {: cs:^ :}
    bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
 
-\ The leaves of b's kept branches, in the work arena: a branch that CARRIES?
-\ gives its union's branches in tx, with its constants; any other, itself.
-: FLAT ( ^plan ^branches ^texts -- ^VEC:vector<leaf> )
-   {: plan b:^ tx:^ :}
+\ Appends to recs the item's live records whose origin gives a `rows` F.
+: +LIVE ( ^plan ^item ^VEC:vector<n> -- )
+   {: plan it:^ recs:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         c CHOICE-SOURCE @ {: k:n :}
+         plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:LEN 0<>
+         if k recs VEC:PUSH ! then
+      then
+   loop ;
+
+\ The live records giving a `rows` F, by BY-ROWS in the work arena, of each
+\ given relation's source union item where it CARRIES? and of its triple;
+\ NULL-PTR for none.
+: LEAF-RECORDS ( ^plan ^VEC:vector<relation> -- ^VEC:vector<n> )
+   {: plan given:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: pool:^ :}
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      plan r CARRIES? if
+         r RELATION-BRANCHES @ BRANCHES-ITEM @ {: u:^ :}
+         u NULL-PTR <> if plan u pool +LIVE then
+      then
+      r RELATION-TRIPLE @ {: t:^ :}
+      t NULL-PTR <> if plan t pool +LIVE then
+   loop
+   pool VEC:COUNT 0= if NULL-PTR exit then
+   plan pool BY-ROWS ;
+
+\ Whether ROWS-SHARED? holds over pool, NULL-PTR for none, for r's triple: its
+\ live records are one source's, so the first answers for all.
+: READS-ROWS? ( ^plan ^relation ^VEC:vector<n> -- bool )
+   {: plan r:^ pool:^ :}
+   r RELATION-TRIPLE @ {: t:^ :}
+   t NULL-PTR = pool NULL-PTR = or if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan t LIVE-RECORDS 0 pool ROWS-SHARED?
+   work mark ARENA:CUT ;
+
+\ The branches of t in a region of their own, which reads F where
+\ READS-ROWS? held over pool; the caller ends the region.
+: F-BRANCHES ( ^plan ^item ^VEC:vector<n> -- ^VEC:vector<relation> ^region )
+   {: plan t:^ pool:^ :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   {: rg:^ :}
+   plan t rg REGION-ALLOCATOR NEW-TRANSIENT pool BRANCHES rg ;
+
+\ Leaf f's branch with its constants, CARRIED's in the work arena, and the
+\ region holding it, ended by END-FORM: a leaf reading F gets its F branch
+\ built anew, so no leaf holds one.
+: FORM ( ^plan ^leaf -- ^relation ^region )
+   {: plan f:^ :}
+   f LEAF-TRIPLE @ {: t:^ :}
+   t NULL-PTR = if plan f CARRIED NULL-PTR exit then
+   plan t f LEAF-POOL @ F-BRANCHES {: bs:^ rg:^ :}
+   plan WORK-AL 0 [type] leaf VEC:NEW {: one:^ :}
+   plan one f LEAF-BRANCH @ bs +CARRIED
+   plan one 0 VEC:AT CARRIED rg ;
+
+: END-FORM ( ^region -- ) dup NULL-PTR = if drop exit then END-REGION ;
+
+\ A relation in tx of b's FROM, table and whether it joins, for a scan.
+: KEPT-SCAN ( ^texts ^relation -- ^relation )
+   {: tx:^ b:^ :}
+   tx TEXTS-AL @ [type] relation ALLOC:NEW {: c:^ :}
+   tx NEW-REL {: from:^ :} from b RELATION-FROM @ +VIEW
+   from NULL-PTR NULL-PTR c INIT-RELATION
+   b RELATION-TABLE @ c RELATION-TABLE !
+   b RELATION-JOINED? c RELATION-JOINED! c ;
+
+\ last where it reads b's FROM and table, else KEPT-SCAN's of b; last may be
+\ NULL-PTR.
+: SCAN-FOR ( ^plan ^relation ^relation ^texts -- ^relation )
+   {: plan last:^ b:^ tx:^ :}
+   last NULL-PTR <> if
+      plan PLAN-CURSORS @ last RELATION-FROM @ b RELATION-FROM @ REL=
+      last RELATION-TABLE @ b RELATION-TABLE @ STR:= and
+      if last exit then
+   then tx b KEPT-SCAN ;
+
+\ Adds r to flat; where READS-ROWS? and r's triple has one branch, which
+\ reads F, the leaf scans that branch's FROM, shared with the leaf before.
+: +KEPT ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<n> ^texts -- )
+   {: plan flat:^ r:^ pool:^ tx:^ :}
+   flat r NULL-PTR +LEAF
+   plan r pool READS-ROWS? 0= if exit then
+   r RELATION-TRIPLE @ {: t:^ :}
+   plan t pool F-BRANCHES {: bs:^ rg:^ :}
+   bs VEC:COUNT 1 = if
+      flat VEC:COUNT {: n:n :}
+      n 1 > if flat n 2 - VEC:AT LEAF-SCAN @ else NULL-PTR then {: last:^ :}
+      flat n 1- VEC:AT {: f:^ :}
+      plan last bs 0 VEC:AT tx SCAN-FOR f LEAF-SCAN !
+      t f LEAF-TRIPLE ! pool f LEAF-POOL !
+   then rg END-REGION ;
+
+\ b's kept branches' leaves, in the work arena: one that CARRIES? gives its
+\ union's branches in tx, with its constants; any other +KEPT adds.
+: FLAT ( ^plan ^branches ^texts bool -- ^VEC:vector<leaf> )
+   {: plan b:^ tx:^ shared:bool :}
    b BRANCHES-KEPT @ {: given:^ :}
+   shared if plan given LEAF-RECORDS else NULL-PTR then {: pool:^ :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
    flat plan b FLAT-COUNT VEC:RESERVE
    given VEC:COUNT 0 ?do
@@ -203,14 +317,14 @@ STRUCTURE leaf DERIVE addr
       plan r CARRIES? if
          plan r RELATION-BRANCHES @ tx true BRANCHES-OF
          {: bs:^ :} plan flat r bs +CARRIED
-      else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
+      else plan r WRITE-WHOLE plan flat r pool tx +KEPT then
    loop flat ;
 
 \ The item's FLAT leaves, each CARRIED, in the work arena; a source
 \ union's branches built into tx.
 : LEAVES ( ^plan ^item ^texts -- ^VEC:vector<relation> )
    {: plan it:^ tx:^ :}
-   plan it ITEM-BRANCHES @ tx FLAT {: flat:^ :}
+   plan it ITEM-BRANCHES @ tx false FLAT {: flat:^ :}
    plan WORK-AL 0 [type] relation VEC:NEW {: bs:^ :}
    bs flat VEC:COUNT VEC:RESERVE
    flat VEC:COUNT 0 ?do plan bs plan flat i VEC:AT CARRIED +RELATION loop
@@ -311,11 +425,15 @@ STRUCTURE leaf DERIVE addr
    t plan PLAN-GRAPH !
    plan state node NODE-B@ given CLOSED {: r:^ :}
    outer plan PLAN-GRAPH !
-   r RELATION-EMPTY @ if exit then
+   r RELATION-EMPTY? if exit then
    state node NODE-A@ {: g:n :}
    state g VARIABLE? if
+      plan g VAR {: v:n :}
+      \ Meeting a g that r binds adds to r's WHERE.
+      r RELATION-BINDINGS @ v FIND-VAR -1 >
+      if NULL-PTR r RELATION-TRIPLE ! then
       plan 0 NEW-BINDINGS {: own:^ :}
-      own plan g VAR KNOWN plan t TERM-LITERAL t BIND
+      own v KNOWN plan t TERM-LITERAL t BIND
       plan own LAST r RELATION-WHERE @ +OUTER
       plan r RELATION-BINDINGS @ own r RELATION-WHERE @ false MEET-ALL
    then plan branches r +RELATION ;
@@ -356,7 +474,7 @@ STRUCTURE leaf DERIVE addr
 \ each binding NULL on rows a LEFT JOIN extends, none MET-SPREAD? in items.
 : AS-IS? ( ^VEC:vector<item> ^relation -- bool )
    {: items:^ r:^ :}
-   r RELATION-BIND @ r RELATION-BRANCHES @ NULL-PTR <> or if false exit then
+   r RELATION-BIND? r RELATION-BRANCHES @ NULL-PTR <> or if false exit then
    r RELATION-FROM @ EMPTY? if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
@@ -413,10 +531,10 @@ STRUCTURE leaf DERIVE addr
    group plan PLAN-OPTIONAL !
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
-   r RELATION-EMPTY @ if exit then
+   r RELATION-EMPTY? if exit then
    items r AS-IS? if
       plan items r KIND-OPTIONAL AS-IS-ITEM
-      r RELATION-JOINED @ if plan r JOINED-TABLE over ITEM-TABLE ! then
+      r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
@@ -427,7 +545,7 @@ STRUCTURE leaf DERIVE addr
    plan EDGE-MINUS node NULL-PTR NULL-PTR PUSH-LEVEL
    plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
    plan POP-LEVEL
-   r RELATION-EMPTY @ if exit then
+   r RELATION-EMPTY? if exit then
    plan items r KIND-MINUS AS-IS-ITEM drop ;
 
 \ BIND: an item whose place in the fold is its Extend.

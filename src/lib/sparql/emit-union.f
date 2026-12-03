@@ -228,6 +228,14 @@ private
    b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR <> if plan u ORIGIN-COUNT else b BRANCHES-KEPT @ LEN then ;
 
+\ Whether a relation of bs binds var.
+: BOUND-IN? ( ^VEC:vector<relation> n -- bool )
+   {: bs:^ var:n :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
+      if true unloop exit then
+   loop false ;
+
 \ Whether a branch of b binds var: of a source union item, a column of its
 \ union's columns, else of the kept branches' bindings.
 : MADE? ( ^branches n -- bool )
@@ -236,11 +244,7 @@ private
    u NULL-PTR <> if
       u ITEM-UNION-COLUMNS @ var FIND-VAR -1 > exit
    then
-   b BRANCHES-KEPT @ {: bs:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
-      if true unloop exit then
-   loop false ;
+   b BRANCHES-KEPT @ var BOUND-IN? ;
 
 \ Whether r is its union's two or more branches with constants added: no
 \ condition, and each binding no branch makes is known.
@@ -362,12 +366,15 @@ private
    plan y x FROM< if false exit then
    x y < ;
 
-\ The item's live records by their `rows` F, then `from`, then ascending,
-\ in the work arena; a folded item's Fs differ, so each F is one run.
-: ROW-RECORDS ( ^plan ^item -- ^VEC:vector<n> )
-   {: plan it:^ :}
-   plan it LIVE-RECORDS {: recs:^ :}
+\ recs sorted in place by their `rows` F, then `from`, then ascending.
+: BY-ROWS ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
+   {: plan recs:^ :}
    recs 0 VEC:AT recs VEC:COUNT [: plan -rot RECORD< ;] SORT:SORT! recs ;
+
+\ The item's live records by BY-ROWS, in the work arena; a folded item's
+\ Fs differ, so each F is one run.
+: ROW-RECORDS ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan it:^ :} plan plan it LIVE-RECORDS BY-ROWS ;
 
 \ The end of the run of recs from k read from one description source.
 : RUN-STOP ( ^plan ^VEC:vector<n> n -- n )
@@ -430,8 +437,8 @@ private
 : RECORD-ORIGIN ( ^plan ^VEC:vector<n> n -- ^origin )
    {: plan recs:^ k:n :} plan recs k VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ;
 
-\ Whether rows, ROW-RECORDS's or NULL-PTR for none, holds a record that
-\ gives record k of recs's `rows` F under another `from`.
+\ Whether rows, records sorted by their `rows` F or NULL-PTR for none, holds
+\ a record that gives record k of recs's F under another `from`.
 : ROWS-SHARED? ( ^plan ^VEC:vector<n> n ^VEC:vector<n> -- bool )
    {: plan recs:^ k:n rows:^ :}
    rows NULL-PTR = if false exit then
@@ -448,15 +455,14 @@ private
    plan rows lo RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0=
    plan rows hi 1- RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0= or ;
 
-\ The item's branches in tx; where share holds, a run whose `rows` F
-\ ROWS-SHARED? holds reads F, so a scan of F may count it with others.
-: BRANCHES ( ^plan ^item ^texts bool -- ^VEC:vector<relation> )
-   {: plan it:^ tx:^ share:bool :}
+\ The item's branches in tx; a run whose `rows` F ROWS-SHARED? holds over
+\ rows, NULL-PTR for none, reads F, so a scan of F may count it with others.
+: BRANCHES ( ^plan ^item ^texts ^VEC:vector<n> -- ^VEC:vector<relation> )
+   {: plan it:^ tx:^ rows:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
-   share if plan it ROW-RECORDS else NULL-PTR then {: rows:^ :}
    tx TEXTS-AL @ 0 [type] relation VEC:NEW {: branches:^ :}
    branches plan it ORIGIN-COUNT VEC:RESERVE
    plan tx [:
@@ -800,7 +806,11 @@ STRUCTURE from-run DERIVE addr
    {: plan b:^ tx:^ share:bool :}
    b BRANCHES-ITEM @ {: u:^ :}
    u NULL-PTR = if b BRANCHES-KEPT @ exit then
-   plan u tx share BRANCHES ;
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   share if plan u ROW-RECORDS else NULL-PTR then {: rows:^ :}
+   plan u tx rows BRANCHES
+   work mark ARENA:CUT ;
 
 \ Runs q on each of b's branches, an item's by one ANY-BRANCH pass as no rows
 \ union, until q answers true; q's number is 0 for the first branch.

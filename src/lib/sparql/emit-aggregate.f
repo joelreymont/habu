@@ -641,7 +641,7 @@ private
    plan NEW-SQL {: from:^ :}
    plan t r RELATION-BINDINGS @ from +TABLE {: bs:^ :}
    plan from plan NEW-CLAUSE bs RELATION-OF {: s:^ :}
-   r RELATION-EMPTY @ s RELATION-EMPTY ! s ;
+   r RELATION-EMPTY? s RELATION-EMPTY! s ;
 
 \ r's solutions as a derived table of the columns KEY-TERM and CONCAT-SQL
 \ read, then FIRSTS? calls' columns above it if any; r with no GROUP_CONCAT.

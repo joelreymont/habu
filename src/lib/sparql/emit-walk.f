@@ -267,7 +267,7 @@ private
    w plan TOP-LEVEL LEVEL-WALK !
    plan g NULL-PTR CLOSED {: rp:^ :}
    plan POP-LEVEL
-   rp RELATION-EMPTY @ if
+   rp RELATION-EMPTY? if
       GENERIC w WALK-START ! GENERIC w WALK-END !
       NULL-PTR w WALK-STEPS !
       plan w s" (SELECT NULL::jsonb AS a,NULL::jsonb AS b WHERE false)"

@@ -311,7 +311,7 @@ private
    {: plan query:n :}
    plan TREE {: state :}
    plan state query NODE-B@ NULL-PTR CLOSED {: r:^ :}
-   r RELATION-EMPTY @ if
+   r RELATION-EMPTY? if
       plan r RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
    then r ;
 
