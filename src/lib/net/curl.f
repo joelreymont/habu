@@ -640,7 +640,8 @@ CALLBACK: OPEN-SOCKET ( n n ^u8 -- n ) -1 FALLBACK ;CALLBACK
 
 
 \ A NAT may drop a flow idle for minutes and tell neither end; a probe after
-\ DEAD-SECONDS idle keeps the flow alive.
+\ DEAD-SECONDS idle keeps it alive. Unanswered, Linux ends the connection one
+\ probe later (TCP_USER_TIMEOUT), Darwin TCP_KEEPCNT probes later.
 : KEEPALIVE ( n -- n ) {: easy:n :}
    easy OPT-KEEPALIVE 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-KEEP-IDLE DEAD-SECONDS SETOPT-NUM
@@ -787,6 +788,12 @@ public
 : TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
    limit MS>N 0 MAX-TIMEOUT WITHIN-RANGE
    subject OPT-TIMEOUT-MS limit MS>N SET-NUM-RAW CODE>STATUS ;
+
+
+\ Ends a connect (DNS, TCP, TLS) past ms; zero restores libcurl's default.
+: CONNECT-TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
+   limit MS>N 0 MAX-TIMEOUT WITHIN-RANGE
+   subject OPT-CONNECT-MS limit MS>N SET-NUM-RAW CODE>STATUS ;
 
 
 \ Ends a transfer under `rate` bytes a second for `seconds` s, and a connect

@@ -134,7 +134,7 @@ public
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or INPUT+ was given an input past INPUT-MAX"
    ERROR:CODE E-CAPACITY
--9703 s" the transfer failed, stalled, or its stream ended before the response did, and the provider may still finish and bill the response"
+-9703 s" the transfer failed or ran past its time limit, or its stream ended before the response did, and the provider may still finish and bill the response"
    ERROR:CODE E-TRANSPORT
 -9704 s" the provider answered a status other than 200, or a failed response's error code, that no other MODEL code names"
    ERROR:CODE E-HTTP
@@ -373,11 +373,11 @@ CAST: >RECEIPT ( ^u8 -- ^receipt )
 33 constant DOUBLINGS-MAX
 \ The longest wait a Retry-After is given.
 900 constant RETRY-SECONDS-MAX
-\ No byte for this long ends a chat, count or compaction, curl 28 logged; an
-\ embedding reply comes whole, so its call ends at its caller's deadline. A
-\ thinking model's reasoning items arrive at most 9 s apart (OpenAI, measured
-\ to 2 minutes).
-60 constant STALL-SECONDS
+\ A chat, count or compaction send past this ends E-TRANSPORT, curl 28; the
+\ longest measured took 11 minutes. Silence ends none, as a model may reason.
+1800 constant SEND-SECONDS
+\ A chat, count or compaction connect (DNS, TCP, TLS) past this ends E-TRANSPORT.
+60 constant CONNECT-SECONDS
 \ The room each read of an event stream lands in; an event may span reads.
 16384 constant CHUNK-BYTES
 1 constant OPENAI
@@ -4588,13 +4588,21 @@ ENUM dispatch-event armed faulted ;ENUM
    hit if c RESTORE construct lookup-event replayed exit then
    construct lookup-event missed ;
 
+: SEND-MS ( -- ms ) SEND-SECONDS 1000 * >MS ;
+: CONNECT-MS ( -- ms ) CONNECT-SECONDS 1000 * >MS ;
+
+: SEND-BOUND ( CURL:handle ^call -- CURL:status )
+   {: h:CURL:handle c :}
+   h SEND-MS CURL:TIMEOUT! c CHECK-STATUS
+   h CONNECT-MS CURL:CONNECT-TIMEOUT! ;
+
 : BOUND ( CURL:handle ^call -- CURL:status )
    {: h:CURL:handle c :}
    c MODEL-CALL:KIND @ MATCH call-kind
       embed OF h c MODEL-CALL:DEADLINE @ >MS CURL:TIMEOUT! ENDOF
-      chat OF h 1 STALL-SECONDS CURL:LOW-SPEED! ENDOF
-      tally OF h 1 STALL-SECONDS CURL:LOW-SPEED! ENDOF
-      compaction OF h 1 STALL-SECONDS CURL:LOW-SPEED! ENDOF
+      chat OF h c SEND-BOUND ENDOF
+      tally OF h c SEND-BOUND ENDOF
+      compaction OF h c SEND-BOUND ENDOF
    ;MATCH ;
 
 \ Sends the request on a fresh handle the land machine cleans up; the key is
@@ -4997,7 +5005,7 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
 public
 
 \ Whether fault n of the call is one RESEND-WAIT! rests: the provider away
-\ (E-UNAVAILABLE), a failed or stalled transfer (E-TRANSPORT), a rejected key
+\ (E-UNAVAILABLE), a failed or timed-out transfer (E-TRANSPORT), a rejected key
 \ (E-KEY), an unknown model (E-CONFIG with HTTP status 404), or the key
 \ store's SECRET:E-CONFIG, E-ACCESS or E-UNAVAILABLE from the key read at
 \ dispatch.

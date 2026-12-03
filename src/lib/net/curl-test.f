@@ -2405,11 +2405,37 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    elapsed STALL-MOST-MS < TTRUE ;
 
 
+\ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone; the dribble
+\ outlasts that bound yet finishes whole, so it bounds the connect alone, never
+\ the whole transfer.
+: STALL-CONNECT-TIMEOUT ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
+   subject 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
+   mono-ns {: started:n :}
+   subject BODY-CAP >LEN FETCH
+   started ELAPSED-MS {: elapsed:n :}
+   subject CURL:CLEANUP
+   s" a stalled TLS handshake ends under the connect bound" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 28 T=
+   elapsed STALL-MOST-MS < TTRUE
+   PATH-DRIBBLE$ GET-READY {: dribble:CURL:handle :}
+   dribble 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
+   dribble BODY-CAP >LEN FETCH
+   dribble CURL:CLEANUP
+   s" a dribble longer than the connect bound finishes whole" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   LAST-LEN @ DRIBBLE-U T= ;
+
+
 : TEST-LOW-SPEED ( -- )
    DRIBBLE-CEILING
    DRIBBLE-LOW-SPEED
    STALL-LOW-SPEED
-   STALL-CONNECT ;
+   STALL-CONNECT
+   STALL-CONNECT-TIMEOUT ;
 
 
 : TEST-NO-URL ( -- )
@@ -4020,7 +4046,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   137 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   138 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
