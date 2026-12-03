@@ -644,10 +644,13 @@ private
    v s"  AS x WHERE " +TEXT v sl s" x" +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
-\ Adds to where that slot k of the records under alias is in the list, by its
-\ key match, which makes the source's `unscoped` rows `from`'s.
-: +SLOT-IN ( ^plan ^VEC:vector<n> n n str ^clause -- )
-   {: plan recs:^ k:n list:n alias:str where:^ :}
+\ Adds to where, unless NULL-PTR, the triple's KEYED-IN-SLOT key match under
+\ alias, which narrows `rows` F and makes `unscoped` rows `from`'s.
+: +SLOT-IN ( ^plan n ^VEC:vector<n> str ^clause -- )
+   {: plan triple:n recs:^ alias:str where:^ :}
+   where NULL-PTR = if exit then
+   plan triple recs KEYED-IN-SLOT {: k:n list:n :}
+   k -1 = if exit then
    plan recs 0 VEC:AT @ k RECORD-SLOT {: sl :}
    sl KEY-OF {: key:^ :}
    plan NEW-SQL {: v:^ :}
@@ -695,9 +698,8 @@ STRUCTURE reader DERIVE addr
    then
    plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
-      kr READER-RECS @ {: krecs:^ :}
-      plan kr READER-TRIPLE @ krecs KEYED-IN-SLOT {: k:n list:n :}
-      r wide alias +FROM plan krecs k list alias where +SLOT-IN exit
+      r wide alias +FROM
+      plan kr READER-TRIPLE @ kr READER-RECS @ alias where +SLOT-IN exit
    then
    plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
    sr NULL-PTR = if r own alias +FROM exit then
@@ -833,7 +835,7 @@ STRUCTURE reader DERIVE addr
    plan src r RELATION-WHERE @ +ROWS-OK ;
 
 \ Branch r, its own relation, of the triple over one source's records, room
-\ for n more bindings; reads `rows` F where rows holds; bindings alone if bare.
+\ for n more bindings; bare: bindings alone; rows: `rows` F, keyed IN matched.
 : SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n bool -- )
    {: plan triple:n recs:^ r:^ rows:bool more:n bare:bool :}
    plan WORK-ARENA {: work:^ :}
@@ -842,7 +844,9 @@ STRUCTURE reader DERIVE addr
    else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
    from where NULL-PTR r INIT-RELATION
    bare 0= if
-      rows if plan plan recs 0 VEC:AT @ SOURCE@ r +ROWS-FROM
+      rows if
+         plan plan recs 0 VEC:AT @ SOURCE@ r +ROWS-FROM
+         plan triple recs s" u" where +SLOT-IN
       else plan plan triple recs NEW-READERS s" u" r +TRIPLE-FROM then
    then
    \ Room for one occurrence of each part.

@@ -166,12 +166,13 @@ private
       ENDOF
    ;MATCH ;
 
-\ Branch b also reads the triple over the records from its row u: their
-\ `rows` c, then their slots after the subject, met in b's bindings.
+\ Branch b also reads the triple over the records from its row u: `rows` c and
+\ keyed IN match, then their slots after the subject, met in b's bindings.
 : +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
    {: plan triple:n recs:^ b:^ :}
    b RELATION-WHERE @ {: where:^ :}
    plan plan recs 0 VEC:AT @ SOURCE@ where +ROWS-OK
+   plan triple recs s" u" where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan triple recs s" u" occs where 1 SLOTS-SQL
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;

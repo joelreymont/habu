@@ -28,7 +28,8 @@
 \ and object compile to one pair match.
 \ On a store whose keyed sources have `unscoped`, a triple whose variable
 \ its group's keyed IN list limits reads `unscoped` with that list's key
-\ match, once on the row of its subject it shares with other triples.
+\ match, once on the row of its subject it shares with other triples; where
+\ those sources give `rows`, each branch of their rows union reads F with it.
 \ A VALUES or a BIND of a constant term narrows a triple's sources as
 \ that constant written in the triple would, and so does a FILTER
 \ conjunct `=` of the variable and a constant `=` finds equal to no other
@@ -1637,6 +1638,17 @@ HEAVY-SLICE-READ
 \ IN-STORE's keys text.
 : IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
 
+\ IN-STORE with `rows` {from k.r, where ok} on every source.
+: IN-ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   IN-STORE s\" \"graph\": null,"
+   s\" \"rows\": {\"from\": \"k.r\", \"where\": \"ok\"}, \"graph\": null,"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
+: IN-JOIN-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.f1\", \"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.f1\", \"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.f2\", \"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.f2\", \"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+
 \ k.fact's source of IN-STORE and one of the same `from`, `unscoped` and
 \ subject slot for rdf:subject.
 : IN-ROW-STORE ( -- str )
@@ -1691,7 +1703,7 @@ HEAVY-SLICE-READ
    repeat drop s" " ;
 
 \ A triple whose variable a keyed IN list of its group limits carries that
-\ list's key match on its alias, and reads `unscoped` where its source has it.
+\ list's key match on its alias, over `unscoped`, or a rows union's `rows` F.
 : TEST-IN-UNSCOPED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
@@ -1723,6 +1735,16 @@ HEAVY-SLICE-READ
    d s"  = ANY(" STR:COUNT-SUB 2 T=
    s" the IN list kills each branch whose predicate it does not list" T-LABEL
    d s" k.fact AS u " STR:COUNT-SUB 0 T=  d s" k.word AS u " STR:COUNT-SUB 0 T=
+   s" each keyed branch of a rows union writes the key match" T-LABEL
+   s" SELECT ?f ?o WHERE { ?f ?p ?o FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   al IN-ROWS-STORE keys al PAIR-KEYED-SQL {: r:str :}
+   r s" u.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   r s" u.q = ANY(" STR:COUNT-SUB 1 T=  r s"  = ANY(" STR:COUNT-SUB 2 T=
+   s" a joined triple of a rows union writes the key match" T-LABEL
+   s" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?x . ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
+   IN-JOIN-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: j:str :}
+   j s" k.f1_rows AS u" STR:COUNT-SUB 1 T=  j s" k.f2_rows AS u" STR:COUNT-SUB 1 T=
+   j s"  = ANY(" STR:COUNT-SUB 2 T=
    s" a FILTER outside the OPTIONAL keeps from" T-LABEL
    s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: e:str :}

@@ -589,6 +589,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ statement names t n times.
 : UNSCOPED-MARK ( str str n str -- ) [: UNSCOPED-MARK-IN ;] ARENA:WITH ;
 
+: ROWS-TIMES-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a ROWS-STORE a TIMES-ON ;
+
+\ On ROWS-STORE the query answers the expected document and its statement
+\ names t n times.
+: ROWS-TIMES ( str str n str -- ) [: ROWS-TIMES-IN ;] ARENA:WITH ;
+
 : ROWS-ALIKE-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
    q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
@@ -1107,6 +1114,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s a t:10 MINUS { ?s ?p t:1 } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    ROWS-ALIKE ;
+
+\ A rows union's keyed branch matches a keyed IN list by its key.
+: ROWS-KEYED ( -- )
+   s" SELECT ?s ?o WHERE { ?s ?p ?o FILTER (?p IN (t:70, t:71)) }"
+   s"  = ANY(" 1
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}},{'s':{'type':'uri','value':'urn:test:43'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   ROWS-TIMES ;
 
 \ Two rows unions on one subject answer as on the store, false rows unseen,
 \ one union where their sources share the Fs, two where they share none.
@@ -3972,7 +3986,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS UNSCOPED-READS
-   ROWS-READS ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
