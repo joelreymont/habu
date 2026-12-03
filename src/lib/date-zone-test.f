@@ -1,10 +1,10 @@
-\ date-zone-test.f - DATE:ZONE, DATE:LOCAL>EPOCH and DATE:EPOCH>LOCAL in
-\ child engines: GETENV
-\ reads the environment a process started with, so the TZDIR a case needs is
-\ set when its child starts. One child reads test/fixtures/zoneinfo, the other
-\ the host's database with TZDIR unset. A child prints a line per case, a
-\ local time's answer, an instant's local time or a rejection's code and text,
-\ and its output is compared whole.
+\ date-zone-test.f - DATE:ZONE, DATE:HOST-ZONE, DATE:LOCAL>EPOCH and
+\ DATE:EPOCH>LOCAL in child engines: GETENV reads the environment a process
+\ started with, so the TZDIR and TZ a case needs are set when its child
+\ starts. One child reads test/fixtures/zoneinfo, another the host's database
+\ with TZDIR unset, and one per form of TZ answers HOST-ZONE beside ZONE. A
+\ child prints a line per case, a local time's answer, an instant's local time
+\ or a rejection's code and text, and its output is compared whole.
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -13,12 +13,14 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/adt/result.f
+require src/lib/fs.f
 
 package DATE-ZONE-TEST
 private
 
 CODEGEN:BUFFER PROG
 CODEGEN:BUFFER WANT
+CODEGEN:BUFFER SAVED
 
 : P+ ( str -- )  PROG CODEGEN:APPEND-STRING ;
 : P-LINE ( -- )  10 PROG CODEGEN:APPEND-BYTE ;
@@ -28,8 +30,8 @@ CODEGEN:BUFFER WANT
 : W-LINE ( -- )  10 WANT CODEGEN:APPEND-BYTE ;
 
 \ The child's words: AT prints a zone's answer for a local time, LOCAL-AT the
-\ local time of a UTC instant, REJECTS the code and REASON text ZONE throws
-\ for a name.
+\ local time of a UTC instant, HOST-AT that at HOST-ZONE, REJECTS the code and
+\ REASON text ZONE throws for a name, HOST-REJECTS those HOST-ZONE throws.
 : PRELUDE ( -- )
    PROG CODEGEN:RESET  WANT CODEGEN:RESET
    s" require src/lib/date.f" L+
@@ -52,12 +54,22 @@ CODEGEN:BUFFER WANT
    s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
    s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:EPOCH>LOCAL" L+
    S\"    name type s\"  local\" type UTC. cr a ARENA:RELEASE ;" L+
+   s" : HOST-AT ( n n n n n -- ) {: y:n m:n d:n h:n mi:n :}" L+
+   s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
+   s"    ARENA:NEW {: a:^ :} a DATE:HOST-ZONE DATE:EPOCH>LOCAL" L+
+   S\"    s\" host local\" type UTC. cr a ARENA:RELEASE ;" L+
    s" : REJECTS ( str -- ) {: name:str :}" L+
    s"    ARENA:NEW {: a:^ :}" L+
    s"    [: a name DATE:ZONE drop ;] catch {: code:n :}" L+
    s"    code REASON:TEXT$ {: why:str :}" L+
    S\"    name type s\" : \" type code ERROR:NAME$ type" L+
-   S\"    s\" : \" type why type cr a ARENA:RELEASE ;" P+ P-LINE ;
+   S\"    s\" : \" type why type cr a ARENA:RELEASE ;" L+
+   s" : HOST-REJECTS ( -- )" L+
+   s"    ARENA:NEW {: a:^ :}" L+
+   s"    [: a DATE:HOST-ZONE drop ;] catch {: code:n :}" L+
+   s"    code REASON:TEXT$ {: why:str :}" L+
+   S\"    s\" host: \" type code ERROR:NAME$ type" L+
+   S\"    s\" : \" type why type cr a ARENA:RELEASE ;" L+ ;
 
 \ A local time at a zone, and the answer the child must print.
 : LOCAL ( str n n n n n str -- )
@@ -269,11 +281,98 @@ CODEGEN:BUFFER WANT
    s" with TZDIR unset, the host's database answers" T-LABEL
    COMPARE ;
 
+\ HOST-ZONE's local time for a UTC instant, without its answer.
+: P-HOST ( n n n n n -- ) {: y:n m:n d:n h:n mi:n :}
+   y P# m P# d P# h P# mi P# s" HOST-AT" P+ P-LINE ;
+
+\ HOST-ZONE's and ZONE's local times at noon UTC on a winter and a summer day,
+\ which must both be winter's and summer's.
+: SEASONS ( str str str -- ) {: name:str winter:str summer:str :}
+   2026 1 15 12 0 P-HOST  s" host local " W+ winter W+ W-LINE
+   name 2026 1 15 12 0 winter INSTANT
+   2026 7 1 12 0 P-HOST  s" host local " W+ summer W+ W-LINE
+   name 2026 7 1 12 0 summer INSTANT ;
+
+\ Lord Howe's half-hour shift is no other zone's, so a HOST-ZONE that ignores
+\ TZ fails these.
+: LORD-HOWE ( -- )
+   s" Australia/Lord_Howe" s" 2026-01-15T23:00:00Z" s" 2026-07-01T22:30:00Z"
+   SEASONS ;
+
+\ A child whose TZ is tz, with the fixture database; it answers as Lord Howe.
+: AS-LORD-HOWE ( CMD:command str -- CMD:command ) {: tz:str :}
+   s" TZDIR" s" test/fixtures/zoneinfo" CMD:ENV+  s" TZ" tz CMD:ENV+
+   PRELUDE LORD-HOWE COMPARE ;
+
+: TZ-EMPTY ( CMD:command -- CMD:command )
+   s" TZ" s" " CMD:ENV+
+   PRELUDE
+   s" Etc/UTC" s" 2026-01-15T12:00:00Z" s" 2026-07-01T12:00:00Z" SEASONS
+   s" with TZ empty, HOST-ZONE answers UTC" T-LABEL
+   COMPARE ;
+
+: TZ-COLON ( CMD:command -- CMD:command )
+   s" with TZ `:Australia/Lord_Howe`, HOST-ZONE answers as ZONE" T-LABEL
+   s" :Australia/Lord_Howe" AS-LORD-HOWE ;
+
+create REAL-BUF FS:PATHZ-CAP allot
+
+: TZ-PATH ( CMD:command -- CMD:command )
+   s" test/fixtures/zoneinfo/Australia/Lord_Howe" FS:>PATHZ
+   REAL-BUF FS:PATHZ-CAP SPAN:MAKE realpath {: u:n :}
+   s" a fixture's path resolves" T-LABEL  u 0 > TTRUE
+   s" with TZ a zone file's path, HOST-ZONE answers as ZONE" T-LABEL
+   REAL-BUF u >str AS-LORD-HOWE ;
+
+: TZ-NAME ( CMD:command -- CMD:command )
+   s" with TZ `Australia/Lord_Howe`, HOST-ZONE answers as ZONE" T-LABEL
+   s" Australia/Lord_Howe" AS-LORD-HOWE ;
+
+\ Lord Howe's rule.
+: TZ-RULE ( CMD:command -- CMD:command )
+   s" with TZ a POSIX rule, HOST-ZONE answers by the rule" T-LABEL
+   s" <+1030>-10:30<+11>-11,M10.1.0,M4.1.0" AS-LORD-HOWE ;
+
+: TZ-REJECTED ( CMD:command -- CMD:command )
+   s" TZ" s" :CET-1CEST," CMD:ENV+
+   PRELUDE s" HOST-REJECTS" L+
+   s" host: E-ZONE: expected a digit at byte 11 of `TZ`, " W+
+   s" found the end of the rule; " W+
+   s" set TZ to a zone name, a zone file's path or a POSIX TZ rule" W+ W-LINE
+   s" with TZ a broken POSIX rule, HOST-ZONE rejects it" T-LABEL
+   COMPARE ;
+
+\ The program of TZ-UNSET, whose output becomes SAVED.
+: TZ-LOCALTIME ( CMD:command -- CMD:command )
+   s" TZ" s" /etc/localtime" CMD:ENV+
+   PRELUDE 2026 1 15 12 0 P-HOST 2026 7 1 12 0 P-HOST
+   PROG CODEGEN:CONTENTS CMD:IN!
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   {: rc:n :}
+   s" with TZ `/etc/localtime`, HOST-ZONE answers" T-LABEL
+   CMD:ERR$ s" " T$=  rc 0 T=
+   SAVED CODEGEN:RESET  CMD:OUT$ SAVED CODEGEN:APPEND-STRING ;
+
+: TZ-UNSET ( CMD:command -- CMD:command )
+   s" TZ" CMD:UNSETENV
+   PRELUDE 2026 1 15 12 0 P-HOST 2026 7 1 12 0 P-HOST
+   SAVED CODEGEN:CONTENTS W+
+   s" with TZ unset, HOST-ZONE answers as `/etc/localtime`" T-LABEL
+   COMPARE ;
+
 public
 
 : MAIN ( -- )
    [: FIXTURES ;] CMD:WITH-COMMAND
    [: HOST ;] CMD:WITH-COMMAND
+   [: TZ-EMPTY ;] CMD:WITH-COMMAND
+   [: TZ-COLON ;] CMD:WITH-COMMAND
+   [: TZ-PATH ;] CMD:WITH-COMMAND
+   [: TZ-NAME ;] CMD:WITH-COMMAND
+   [: TZ-RULE ;] CMD:WITH-COMMAND
+   [: TZ-REJECTED ;] CMD:WITH-COMMAND
+   [: TZ-LOCALTIME ;] CMD:WITH-COMMAND
+   [: TZ-UNSET ;] CMD:WITH-COMMAND
    T-LABEL-CLEAR
    T-REPORT ;
 

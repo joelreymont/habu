@@ -11,6 +11,8 @@
 \ that, EXACT moves the instant back by whole 400-year Gregorian cycles: past
 \ its last transition ICU's offset repeats with that cycle. An instant before
 \ the first transition answers the zone's first offset however it rounds.
+\ HOST-LOOKUP looks up the ID of ICU's default zone, which follows Windows'
+\ time zone setting.
 
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
@@ -18,6 +20,7 @@ require src/lib/memory.f
 require src/lib/le.f
 require src/lib/utf16.f
 require src/lib/vector.f
+require src/lib/heap.f
 require src/lib/arena.f
 require src/lib/reason.f
 
@@ -36,6 +39,7 @@ FUNCTION: ICU-MILLIS! ucal_setMillis ( ^u8 r ^u8 -- ) ;FUNCTION
 FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) ;FUNCTION
 FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
 
 0 constant ZONE-TYPE-ANY
 1 constant ZONE-GREGORIAN
@@ -44,6 +48,7 @@ FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) ;FUNCTION
 4 constant ZONE-STATUS-LEN
 4 constant ZONE-LENGTH-AT              \ an ID's length, after the status
 8 constant ZONE-CELLS-LEN
+15 constant ZONE-OVERFLOW              \ U_BUFFER_OVERFLOW_ERROR
 \ 2^53 ms in whole seconds.
 9007199254740 constant ZONE-EXACT-SECONDS
 DATE-DAYS-ERA SECONDS-DAY * constant ZONE-ERA-SECONDS
@@ -120,5 +125,32 @@ ARENA ZONES zone
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    name v UTF16:APPEND-UTF8>LE
    v z ZONE-ID !  z ;
+
+\ The default zone's ID's length in UTF-16 units. Asked with no room, ICU
+\ answers it with U_BUFFER_OVERFLOW_ERROR, which is expected and cleared.
+: ID-UNITS ( ^u8 -- n ) {: cells:^ :}
+   0 cells LE:U32!
+   NULL-PTR 0 cells ICU-DEFAULT {: len:n :}
+   cells LE:S32@ ZONE-OVERFLOW = if 0 cells LE:U32! then
+   cells s" `ucal_getDefaultTimeZone`" STATUS-CHECK  len ;
+
+\ The default zone's ID of units UTF-16 units as UTF-16LE, after the status
+\ in cells.
+: DEFAULT-ID ( ^u8 n -- str ) {: cells:^ units:n :}
+   0 cells LE:U32!
+   cells ZONE-STATUS-LEN + units cells ICU-DEFAULT {: len:n :}
+   cells s" `ucal_getDefaultTimeZone`" STATUS-CHECK
+   cells ZONE-STATUS-LEN + len 2 * >str ;
+
+: DEFAULT-NAME ( ^VEC:vector<u8> -- ) {: name:^ :}
+   ZONE-STATUS-LEN MEM:BYTES-ALLOC-LEN [: drop ID-UNITS ;] MEM:WITH-BYTES
+   {: units:n :}
+   ZONE-STATUS-LEN units 2 * + MEM:BYTES-ALLOC-LEN
+   [: drop units DEFAULT-ID name UTF16:APPEND-LE>UTF8 ;] MEM:WITH-BYTES ;
+
+: HOST-LOOKUP ( ^ARENA:arena -- ^zone ) {: arena:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: name:^ :}
+   [: name DEFAULT-NAME arena name VEC:BYTES LOOKUP ;]
+   [: name VEC:DELETE ;] finally ;
 
 ;package

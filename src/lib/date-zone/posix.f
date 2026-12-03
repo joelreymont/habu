@@ -18,7 +18,16 @@
 \ enters dst, its local time under std's offset; an end leaves it, under
 \ dst's. They are sought from two years before the instant's UTC year to one
 \ after: an event lies within 10 days of its year.
-\ A zone file the host does not let LOOKUP read throws FS's code.
+\ HOST-LOOKUP reads TZ from the starting environment. Unset, the zone is the
+\ file /etc/localtime, or UTC where no such path exists; empty or `:`, UTC. A
+\ leading `:` is dropped; then a value starting with `/` is a zone file's
+\ path. A value that names a file in the database is a zone name, and so is
+\ one that cannot be a POSIX TZ rule: with no digit, or with a `/` before
+\ any `,`; a name is checked and looked up as ZONE does. Any other value is
+\ a POSIX TZ string read as a footer is, with no transitions. A value none
+\ of these accepts is rejected, where glibc would answer UTC.
+\ A zone file the host does not let LOOKUP or HOST-LOOKUP read throws FS's
+\ code.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/be.f
@@ -113,14 +122,34 @@ ARENA SHIFTS shift
    s" that holds the time zone database" REASON:APPEND
    E-ZONE REASON:STOP ;
 
+: FIX-STOP ( str -- )
+   REASON:FIX REASON:APPEND E-ZONE REASON:STOP ;
+
+: FILE-FIX$ ( -- str )
+   s" reinstall the zone file, which is cut short or corrupt" ;
+
+: FILE-FIX ( -- ) FILE-FIX$ FIX-STOP ;
+
+: TZ-FIX$ ( -- str )
+   s" set TZ to a zone name, a zone file's path or a POSIX TZ rule" ;
+
+\ A zone file's path that is no database name.
+: FILE-FOUND ( str str -- ) {: what:str path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" a zone file at " REASON:APPEND path false REASON:QUOTE
+   REASON:FOUND what REASON:APPEND TZ-FIX$ FIX-STOP ;
+
+: REJECT-PATH-LONG ( str -- ) {: path:str :}
+   REASON:OPEN
+   REASON:EXPECTED s" a zone file at " REASON:APPEND
+   path REASON:SHOWN REASON:QUOTE
+   REASON:FOUND s" a path longer than the host allows" REASON:APPEND
+   TZ-FIX$ FIX-STOP ;
+
 \ `byte K of PATH`
 : AT-BYTE ( n str -- ) {: at:n path:str :}
    s"  at byte " REASON:APPEND at FMT:INT$ REASON:APPEND
    s"  of " REASON:APPEND path false REASON:QUOTE ;
-
-: FILE-FIX ( -- )
-   REASON:FIX s" reinstall the zone file, which is cut short or corrupt"
-   REASON:APPEND E-ZONE REASON:STOP ;
 
 : REJECT-SHORT ( n n n str -- ) {: want:n at:n got:n path:str :}
    REASON:OPEN
@@ -133,19 +162,16 @@ ARENA SHIFTS shift
    b STR:LEN at - 0 max {: got:n :}
    got len < if len at got path REJECT-SHORT then ;
 
-: CHECK-MAGIC ( str n str -- ) {: b:str at:n path:str :}
-   b STR:DATA at + ZONE-MAGIC-LEN >str {: m:str :}
+: TZDIR-FIX$ ( -- str )
+   s" point TZDIR at a database of compiled zone files" ;
+
+: CHECK-MAGIC ( str n str str -- ) {: b:str at:n path:str fix:str :}
+   b STR:LEN at - 0 max ZONE-MAGIC-LEN min {: held:n :}
+   b STR:DATA at + held >str {: m:str :}
    m s" TZif" STR:= if exit then
    REASON:OPEN
    REASON:EXPECTED s" `TZif`" REASON:APPEND at path AT-BYTE
-   REASON:FOUND m false REASON:QUOTE
-   REASON:FIX
-   s" point TZDIR at a database of compiled zone files" REASON:APPEND
-   E-ZONE REASON:STOP ;
-
-: HEADER ( str n str -- ) {: b:str at:n path:str :}
-   b at ZONE-HEADER-LEN path NEED
-   b at path CHECK-MAGIC ;
+   REASON:FOUND m false REASON:QUOTE fix FIX-STOP ;
 
 : CHECK-VERSION ( str str -- ) {: b:str path:str :}
    b STR:DATA ZONE-VERSION-POS + c@ 0<> if exit then
@@ -240,11 +266,13 @@ ARENA SHIFTS shift
    loop ;
 
 \ The checked file's 64-bit header offset; every rejection is E-ZONE.
-: CHECK ( str str -- n ) {: b:str path:str :}
-   b 0 path HEADER
+: CHECK ( str str str -- n ) {: b:str path:str fix:str :}
+   b 0 path fix CHECK-MAGIC
+   b 0 ZONE-HEADER-LEN path NEED
    b path CHECK-VERSION
    b 0 ZONE-V1-TIME-LEN DATA-LEN ZONE-HEADER-LEN + {: head:n :}
-   b head path HEADER
+   b head ZONE-HEADER-LEN path NEED
+   b head path FILE-FIX$ CHECK-MAGIC
    b head path CHECK-TYPES
    b head TIMES-AT b head ZONE-TIME-LEN DATA-LEN path NEED
    b head path CHECK-INDEXES
@@ -274,11 +302,15 @@ ARENA SHIFTS shift
    count 0 ?do b head i TYPE-AT BE:S32@ v i VEC:AT ! loop v ;
 
 \ The footer being read: text is the file up to the footer's closing newline,
-\ so next, the byte to read, is an offset in the file.
+\ so next, the byte to read, is an offset in the file. A TZ rule is read as
+\ a footer whose text is TZ's value; a rejection calls the text's end ending
+\ and states fix.
 STRUCTURE reader DERIVE addr
    FIELD text str
    FIELD next n
    FIELD path str
+   FIELD ending str
+   FIELD fix str
 ;STRUCTURE
 
 HEAP READERS reader
@@ -300,7 +332,7 @@ HEAP READERS reader
    r ADVANCE true ;
 
 : FOUND-AT ( ^reader -- ) {: r:^ :}
-   r ENDED? if s" the end of the footer" REASON:APPEND exit then
+   r ENDED? if r READER-ENDING @ REASON:APPEND exit then
    r PEEK REASON:BYTE ;
 
 \ Rejects the next byte; what says what was expected there.
@@ -308,7 +340,7 @@ HEAP READERS reader
    REASON:OPEN
    REASON:EXPECTED what REASON:APPEND
    r READER-NEXT @ r READER-PATH @ AT-BYTE
-   REASON:FOUND r FOUND-AT FILE-FIX ;
+   REASON:FOUND r FOUND-AT r READER-FIX @ FIX-STOP ;
 
 : EXPECT-BYTE ( ^reader n str -- ) {: r:^ c:n what:str :}
    r c TAKE? 0= if r what REJECT-AT then ;
@@ -322,7 +354,8 @@ HEAP READERS reader
    REASON:EXPECTED s" a number from " REASON:APPEND lo FMT:INT$ REASON:APPEND
    s"  to " REASON:APPEND hi FMT:INT$ REASON:APPEND
    from r READER-PATH @ AT-BYTE
-   REASON:FOUND r from SINCE$ REASON:SHOWN REASON:QUOTE FILE-FIX ;
+   REASON:FOUND r from SINCE$ REASON:SHOWN REASON:QUOTE
+   r READER-FIX @ FIX-STOP ;
 
 \ The next digits' value, wrapped past a cell.
 : DIGITS ( ^reader -- n ) {: r:^ :}
@@ -414,20 +447,22 @@ HEAP READERS reader
    true z ZONE-RULED !
    r ENDED? if exit then
    arena z r DST-READ
-   r ENDED? 0= if r s" the end of the footer" REJECT-AT then ;
+   r ENDED? 0= if r r READER-ENDING @ REJECT-AT then ;
 
 \ The footer after the data block ending at byte tail.
 : READER-NEW ( str n str -- ^reader ) {: b:str tail:n path:str :}
    b tail path FOOTER-END {: end:n :}
    READERS-NEW {: r:^ :}
    b STR:DATA end >str r READER-TEXT !
-   tail 1+ r READER-NEXT !  path r READER-PATH !  r ;
+   tail 1+ r READER-NEXT !  path r READER-PATH !
+   s" the end of the footer" r READER-ENDING !  FILE-FIX$ r READER-FIX !  r ;
 
 : RULE-READ ( ^ARENA:arena ^zone ^reader -- ) {: arena:^ z:^ r:^ :}
    [: arena z r FOOTER-READ ;] [: r READERS-RELEASE ;] finally ;
 
-: BUILD ( ^ARENA:arena str str -- ^zone ) {: arena:^ b:str path:str :}
-   b path CHECK {: head:n :}
+: BUILD ( ^ARENA:arena str str str -- ^zone )
+   {: arena:^ b:str path:str fix:str :}
+   b path fix CHECK {: head:n :}
    head TIMES-AT b head ZONE-TIME-LEN DATA-LEN + {: tail:n :}
    arena ZONES-NEW {: z:^ :}
    arena b head TIMES-NEW z ZONE-TIMES !
@@ -436,16 +471,18 @@ HEAP READERS reader
    arena z b tail path READER-NEW RULE-READ
    z ;
 
-: LOAD ( ^ARENA:arena str ^VEC:vector<u8> -- ^zone )
-   {: arena:^ path:str bytes:^ :}
-   path FS:DIR? if s" a directory" path PATH-FOUND then
-   path bytes FS:READ-FILE+ 0= if s" none" path PATH-FOUND then
-   arena bytes VEC:BYTES path BUILD ;
+: LOAD ( ^ARENA:arena str ^VEC:vector<u8> [ str str -- ] str -- ^zone )
+   {: arena:^ path:str bytes:^ found fix:str :}
+   path FS:DIR? if s" a directory" path found execute then
+   path bytes FS:READ-FILE+ 0= if s" none" path found execute then
+   arena bytes VEC:BYTES path fix BUILD ;
 
-: READ ( ^ARENA:arena ^VEC:vector<u8> -- ^zone ) {: arena:^ path:^ :}
-   path VEC:BYTES {: p:str :}
+\ found rejects a path that holds no file, given what it holds; fix says how
+\ to reach a zone file when the path holds another file.
+: READ ( ^ARENA:arena str [ str str -- ] str -- ^zone )
+   {: arena:^ p:str found fix:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: bytes:^ :}
-   [: arena p bytes LOAD ;] [: bytes VEC:DELETE ;] finally ;
+   [: arena p bytes found fix LOAD ;] [: bytes VEC:DELETE ;] finally ;
 
 : PATH! ( ^VEC:vector<u8> str -- ) {: v:^ name:str :}
    DIR$ v VEC:APPEND s" /" v VEC:APPEND name v VEC:APPEND ;
@@ -522,7 +559,59 @@ HEAP READERS reader
 
 : LOOKUP ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
-   [: path name PATH! path VEC:BYTES name CHECK-PATH arena path READ ;]
+   [: path name PATH! path VEC:BYTES name CHECK-PATH
+      arena path VEC:BYTES ['] PATH-FOUND TZDIR-FIX$ READ ;]
    [: path VEC:DELETE ;] finally ;
+
+\ A zone of no transitions whose one type has offset 0.
+: BARE ( ^ARENA:arena -- ^zone ) {: arena:^ :}
+   arena ZONES-NEW {: z:^ :}
+   arena ARENA:ALLOCATOR 0 [type] n VEC:NEW z ZONE-TIMES !
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW z ZONE-KINDS !
+   arena ARENA:ALLOCATOR 1 [type] n VEC:NEW {: v:^ :}
+   0 v 0 VEC:AT !  v z ZONE-OFFSETS !  z ;
+
+: TZ-READER ( str n -- ^reader ) {: tz:str from:n :}
+   READERS-NEW {: r:^ :}
+   tz r READER-TEXT !  from r READER-NEXT !  s" TZ" r READER-PATH !
+   s" the end of the rule" r READER-ENDING !  TZ-FIX$ r READER-FIX !  r ;
+
+: RULED ( ^ARENA:arena str n -- ^zone ) {: arena:^ tz:str from:n :}
+   arena BARE {: z:^ :}
+   arena z tz from TZ-READER RULE-READ  z ;
+
+\ Whether the name names a file in the database.
+: LISTED? ( str -- bool ) {: name:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: path:^ :}
+   [: path name PATH! path VEC:BYTES
+      dup FS:PATHZ? if FS:FILE? else drop false then ;]
+   [: path VEC:DELETE ;] finally ;
+
+: RULE? ( str -- bool ) {: s:str :}
+   s [char] , 0 STR:SPLIT-NEXT 2drop [char] / STR:COUNT-CHAR 0<> if
+      false exit
+   then
+   s STR:LEN 0 ?do s STR:DATA i + c@ DIGIT? if unloop true exit then loop
+   false ;
+
+\ TZ's value tz, read from byte from: 1 past a leading `:`, else 0.
+: HOST-FORM ( ^ARENA:arena str n -- ^zone ) {: arena:^ tz:str from:n :}
+   tz from tz STR:LEN from - STR:SLICE {: v:str :}
+   v STR:LEN 0= if arena BARE exit then
+   v STR:DATA c@ [char] / = if
+      v FS:PATHZ? 0= if v REJECT-PATH-LONG then
+      arena v ['] FILE-FOUND TZ-FIX$ READ exit
+   then
+   v LISTED?  v RULE? 0= or if v CHECK-NAME arena v LOOKUP exit then
+   arena tz from RULED ;
+
+: HOST-LOOKUP ( ^ARENA:arena -- ^zone ) {: arena:^ :}
+   s" TZ" GETENV {: tz:str :}
+   tz STR:DATA NULL-PTR = if
+      s" /etc/localtime" FS:EXISTS? 0= if arena BARE exit then
+      arena s" /etc/localtime" ['] FILE-FOUND TZ-FIX$ READ exit
+   then
+   tz s" :" STR:STARTS-WITH? if arena tz 1 HOST-FORM exit then
+   arena tz 0 HOST-FORM ;
 
 ;package

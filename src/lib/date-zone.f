@@ -11,8 +11,9 @@
 \ n - o2. Transitions closer than two days apart are outside this rule.
 \ EPOCH>LOCAL answers instant n's local date and time counted as if UTC: n
 \ plus the offset in effect at n.
+\ HOST-ZONE answers the host's own time zone, read as the form's header states.
 \ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
-\ ZONE frees its scratch on every path; no module state. PROCESS-WIDE: the
+\ ZONE and HOST-ZONE free their scratch on every path; no module state. PROCESS-WIDE: the
 \ Windows form's FUNCTION: rows; its per-call ICU cells live in
 \ MEM:WITH-BYTES scopes.
 
@@ -102,6 +103,8 @@ ENUM occurs DERIVE eq once twice never ;ENUM
 
 : ZONE ( ^ARENA:arena str -- ^zone ) {: arena:^ name:str :}
    name CHECK-NAME arena name LOOKUP ;
+
+: HOST-ZONE ( ^ARENA:arena -- ^zone ) HOST-LOOKUP ;
 
 : LOCAL>EPOCH ( n ^zone -- n n occurs ) {: t:n z:^ :}
    z t SECONDS-DAY - OFFSET-AT {: o1:n :}

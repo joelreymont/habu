@@ -48,7 +48,8 @@ $2D constant ENV-DASH
    NULL-PTR 0 >str ;
 
 \ CURRENT$ reads a variable unrecorded; GETENV records the read in the
-\ active compile-reads recording.
+\ active compile-reads recording. Both answer no address for an unset
+\ variable and an address with length 0 for an empty one.
 package ENV-INPUT
 public
 
