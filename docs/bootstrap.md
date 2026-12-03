@@ -27,8 +27,8 @@ then qualified on x86-64.
 
 ## Recovery
 
-A trusted native hb of the same OS and machine (a previous release asset, or
-a copy from a trusted checkout) rebuilds `bin/hb` from the checkout:
+A trusted native hb of the same OS and machine (a seed release asset, or a
+copy from a trusted checkout) rebuilds `bin/hb` from the checkout:
 
 ```sh
 HABU_SEED_SHA256=<hex> /path/to/trusted-hb --load tools/seed-main.f \
@@ -41,6 +41,16 @@ current source with `tools/hb-build.f -- --engine -o bin/hb`. That result is a
 candidate, not a qualified target: run the
 [convergence check](#convergence-check) from it, then
 [qualify](#refresh-binhb) the converged hb before installing it.
+
+The [seed-02d9d4f0](https://github.com/joelreymont/habu/releases/tag/seed-02d9d4f0)
+release holds trusted seeds built from commit 02d9d4f0; each rebuilds that
+commit's `bin/hb` to its own bytes. Make the machine's seed executable and run
+the command above from the checkout's root with its digest:
+
+| Asset | SHA-256 |
+|---|---|
+| `hb-linux-arm64` | `f19dca9ddde804ba71c7bf738b34e964801e27f23726c4ee032e9d83eac2cc5d` |
+| `hb-linux-x86-64` | `6d14e22a861105fa60738430a0b7a24829c86e28f5c0c62a2af3970ce8272df9` |
 
 A trusted hb too old to build the tree needs a [staged host](#staged-hosts).
 
