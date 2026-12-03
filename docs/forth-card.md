@@ -151,10 +151,11 @@ and a field typed with `q` takes only pointers made there.
      p @ ;
   ```
 - A type var named only behind `^`, a quotation's rows included, or in a
-  family argument the family's width does not read, takes any stored type:
-  `: SAME ( ^t -- ^t ) ;` takes `^turn`. On a quotation's own row (`[ -- t ]`)
-  it is one cell; moving, dropping or running the quotation keeps its `^t`
-  stored. Fetching, storing or stepping through it, or passing it to
+  family argument the family's width does not read, takes any stored type, a
+  record of open width included: `: SAME ( ^t -- ^t ) ;` takes `^turn` and
+  `^box<a>`. On a quotation's own row (`[ -- t ]`) it is one cell; moving,
+  dropping or running the quotation keeps its `^t` stored. Fetching, storing
+  or stepping through it, or passing it to
   a `defer`, `RECURSE` or any primitive but a distance, a pointer comparison
   and `PTR>N`, makes it one cell: a record is `E-MISMATCH` at the call.
 - A type var named only on the stack, whose body only moves it (stack words,

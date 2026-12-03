@@ -399,14 +399,14 @@ s" C-HELD ( ALLOC:region<c> -- ^ALLOC:allocator ) [type] rr-hold<c> ALLOC:NEW-IN
 s" C-HELDV ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @"  RR-CHECK -1 T=
 s" defer RR-DH ( ^rr-hold<a> -- ALLOC:region<a> ) : RR-WH ( ^rr-hold<a> -- ALLOC:region<a> ) RR-HOLD-R @ ; : RR-SETH ( -- ) ['] RR-WH is RR-DH ;"  TEST-EVAL:RC  0 T=
 \ (38) a record holds another region's record only through a pointer; a generic
-\ word takes a closed width-in; a pointer's record restricts its variable, so
-\ it passes `byte-view` and a caller binding it to a linear type is rejected.
+\ word takes a width-in of open width; a pointer's record restricts its
+\ variable, so it passes `byte-view` and a caller binding it to a linear type is
+\ rejected.
 s" C-CROSS ( ALLOC:region<c> ALLOC:region<d> -- ^rr-pair<d> ) drop [type] rr-two<c,d> ALLOC:NEW-IN RR-TWO-INNER"  RR-CHECK 0 T=
 s" field `inner` holds `rr-pair<d>`" RR-DIAG? TTRUE
 s" C-REF ( ALLOC:region<w> -- ^rr-ref<w,c> ) [type] rr-ref<w,c> ALLOC:NEW-IN"  RR-CHECK -1 T=
 s" C-GW ( ALLOC:region<c> -- ALLOC:region<c> n ) [type] rr-pair<c> RR-GW"  RR-CHECK -1 T=
-s" C-GWO ( width-in<c,rr-box<a>> -- n ) RR-GW"  RR-CHECK 0 T=
-s" a stored type's width would be open; field `v` holds `a`" RR-DIAG? TTRUE
+s" C-GWO ( width-in<c,rr-box<a>> -- n ) RR-GW"  RR-CHECK -1 T=
 REJECTION:CAPTURE
 s" : RR-H ( ^rr-pair<x> -- ^rr-pair<x> ^u8 ) dup byte-view ; : RR-K ( ^rr-pair<RIGID-REGION:rr-tok> -- ^rr-pair<RIGID-REGION:rr-tok> ^u8 ) RR-H ;"  TEST-EVAL:RC  70 T=
 s" linear type for a stored variable" RR-DIAG? TTRUE

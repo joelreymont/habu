@@ -616,11 +616,11 @@ multi-cell type rationale is `docs/design.md` "Types".
   `( ^point -- SPAN:span<u8> )` of N bytes
   (`docs/design.md` "Families and layout policies" gives the layout
   policies). A call of a field accessor or `AT` on a known instance uses that
-  instance's layout, while a generic word that calls one on an open receiver
-  takes one-cell types. `DERIVE eq`/`DERIVE hash` on an arity-0 family
-  generate those operations; compare an enum with its family's derived `EQ`,
-  never raw `=`. `DERIVE tag` on an arity-0 enum whose variants carry no
-  payload adds `PKG-FAMILY:TAG> ( n -- family )`, the inverse of the
+  instance's layout; on an open receiver, a type variable the field's offset
+  or `AT`'s stride reads stands for one cell. `DERIVE eq`/`DERIVE hash` on an
+  arity-0 family generate those operations; compare an enum with its family's
+  derived `EQ`, never raw `=`. `DERIVE tag` on an arity-0 enum whose variants
+  carry no payload adds `PKG-FAMILY:TAG> ( n -- family )`, the inverse of the
   `PKG-FAMILY:TAG ( family -- n )` (the variant's declaration order) that any
   `DERIVE` on an enum generates; a number that is not one of the enum's tags
   throws `TYPE-DECL:E-ENUM-TAG` (-9880). `DERIVE name` on an arity-0 enum,
@@ -1330,11 +1330,13 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   anywhere, a quotation's rows included, or as an argument of a family whose
   width does not read it (a `NEWTYPE`'s, a `STRUCTURE`'s phantom argument), at
   any depth through such positions. There it stands for any stored type, a
-  two-cell record included: `: SAME ( ^t -- ^t ) ;` takes `^turn`. A var on a
-  quotation's own row (`[ -- t ]`) is one cell; moving, dropping or running
-  the quotation leaves a `^t` in its rows stored. A body that fetches, stores
-  or steps through the pointer, one a quotation yields included, or hands the
-  var to a word whose var stands for one cell (a
+  two-cell record included, and a record whose width the caller's own variable
+  leaves open: `: SAME ( ^t -- ^t ) ;` takes `^turn` and `^box<a>`. Memory
+  holds no value of open width whole: `@` or `!` through `^box<a>` is
+  rejected. A var on a quotation's own row (`[ -- t ]`) is one cell; moving,
+  dropping or running the quotation leaves a `^t` in its rows stored. A body
+  that fetches, stores or steps through the pointer, one a quotation yields
+  included, or hands the var to a word whose var stands for one cell (a
   primitive other than a distance, a pointer comparison or `PTR>N`, a
   `defer`, the word's own `RECURSE`), makes it one cell again, and a record
   is rejected at the call (`E-MISMATCH`). A var a

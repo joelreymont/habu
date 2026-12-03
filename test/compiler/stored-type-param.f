@@ -1,7 +1,8 @@
 \ stored-type-param.f - a type variable that occurs only where a type is stored,
 \ behind a pointer or in a family slot the family's width does not read, stands
-\ for any stored type, a two-cell record included, while the word's body needs
-\ no one-cell value of it. The rejections land at the call, never at the word.
+\ for any stored type, a two-cell record included and a record whose width a
+\ caller's variable leaves open, while the word's body needs no one-cell value
+\ of it. The rejections land at the call, never at the word.
 \ A generated constructor's open argument the width does not read does too;
 \ one the width reads stays one cell.
 \ A cast's stored variable takes any such type but one that may hold a linear
@@ -10,6 +11,8 @@ require src/lib/test/assert.f
 require src/lib/string.f
 require src/core/bytes.f
 require src/lib/test/eval.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 DEFLINEAR stored-type-lin
 
@@ -37,6 +40,11 @@ NEWTYPE ev<a>
 STRUCTURE run<a> DERIVE addr FIELD count n FIELD step n ;STRUCTURE
 \ A width argument: `item` holds an `a` by value.
 STRUCTURE box<a> DERIVE addr FIELD item a FIELD rest n ;STRUCTURE
+\ A width argument through a nested record.
+STRUCTURE wrap<a> DERIVE addr FIELD inner box<a> ;STRUCTURE
+\ A width argument last, so `key`'s offset reads none.
+STRUCTURE grp<k,t> DERIVE addr FIELD items ^t FIELD key k ;STRUCTURE
+STRUCTURE xyz DERIVE addr FIELD x n FIELD y n FIELD z n ;STRUCTURE
 STRUCTURE lrec DERIVE addr FIELD hold stored-type-lin ;STRUCTURE
 \ A quotation argument: qb's width is the quotation's one cell.
 STRUCTURE qb<a> FIELD f [ -- a ] ;STRUCTURE
@@ -71,6 +79,7 @@ defer P ( ^a -- ^a )
 : Q-ROW ( [ -- t ] -- [ -- t ] ) ;
 : RUN-AT ( R ^t [ R ^t -- S ] -- S ) execute ;
 defer Q-DEFER ( qb<t> -- n )
+: BOX-COUNT ( ^VEC:vector<box<k>> -- n ) VEC:COUNT ;
 TYPED-VARIABLE TA turn
 4 TYPED-BUFFER HELDS held<turn>
 \ Each reads one cell through its open receiver.
@@ -165,6 +174,10 @@ private
 \ The offset of mark's span in a held<turn>.
 : MARK-AT ( -- n ) 0 HELDS STORED-HELD:MARK SPAN:$ STR:DATA NULL-PTR -  0 HELDS HELD-ADDR - ;
 
+\ Each reaches the key of a vector's grp at the width the caller's k gives.
+: GRP-PUSH ( ^VEC:vector<grp<k,t>> -- ^k ) VEC:PUSH STORED-GRP:KEY ;
+: GRP-KEY ( ^VEC:vector<grp<k,t>> n -- ^k ) VEC:AT STORED-GRP:KEY ;
+
 
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
    REJECTION:CAPTURE  true REJECTION:JSON ! ;
@@ -178,6 +191,34 @@ private
 \ The rejection is a mismatch at the call token the string names.
 : MISMATCH-AT ( str -- )
    HAS?  S\" \"code\":\"E-MISMATCH\"" HAS? ;
+
+\ Two keys pushed through GRP-PUSH read back through GRP-KEY, one stride apart.
+: GRP-N ( -- )
+   HEAP:ALLOCATOR 0 [type] grp<n,n> VEC:NEW {: v:^ :}
+   7 v GRP-PUSH !  9 v GRP-PUSH !
+   v 0 GRP-KEY @ 7 T=  v 1 GRP-KEY @ 9 T=
+   v 1 GRP-KEY  v 0 GRP-KEY -  [type] grp<n,n> width>n T=
+   v VEC:DELETE ;
+
+: GRP-STR ( -- )
+   HEAP:ALLOCATOR 0 [type] grp<str,n> VEC:NEW {: v:^ :}
+   s" alpha" v GRP-PUSH !  s" beta" v GRP-PUSH !
+   v 0 GRP-KEY @ s" alpha" T$=  v 1 GRP-KEY @ s" beta" T$=
+   v 1 GRP-KEY  v 0 GRP-KEY -  [type] grp<str,n> width>n T=
+   v VEC:DELETE ;
+
+: XYZ! ( n n n ^xyz -- )
+   {: x:n y:n z:n p:^ :}
+   x p STORED-XYZ:X !  y p STORED-XYZ:Y !  z p STORED-XYZ:Z ! ;
+: XYZ-SUM ( ^xyz -- n )
+   {: p:^ :}
+   p STORED-XYZ:X @ 100 *  p STORED-XYZ:Y @ 10 * +  p STORED-XYZ:Z @ + ;
+: GRP-XYZ ( -- )
+   HEAP:ALLOCATOR 0 [type] grp<xyz,n> VEC:NEW {: v:^ :}
+   1 2 3 v GRP-PUSH XYZ!  4 5 6 v GRP-PUSH XYZ!
+   v 0 GRP-KEY XYZ-SUM 123 T=  v 1 GRP-KEY XYZ-SUM 456 T=
+   v 1 GRP-KEY  v 0 GRP-KEY -  [type] grp<xyz,n> width>n T=
+   v VEC:DELETE ;
 
 : CASE-PASS ( -- )
    s" a record, a number and a pointer pass through ev<t>" T-LABEL
@@ -400,13 +441,50 @@ private
    DISARM ;
 
 : CASE-OPEN ( -- )
-   s" nor is a record open in the caller's own variable" T-LABEL
-   ARM
+   s" a record whose width the caller's variable leaves open is a stored type" T-LABEL
    [: s" : STORED-R8 ( ^STORED:box<a> -- ^STORED:box<a> ) STORED:SAME ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-OPEN1 ( ^VEC:vector<STORED:box<a>> -- n ) VEC:COUNT ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-OPEN2 ( ^STORED:box<a> -- ^STORED:box<a> ) {: g:^ :} g ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-OPEN3 ( ^ALLOC:allocator width<STORED:box<a>> -- ^VEC:vector<STORED:box<a>> ) 0 swap VEC:NEW ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-OPEN4 ( ^VEC:vector<STORED:box<a>> -- ^VEC:vector<STORED:box<a>> ) STORED:SAME ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-OPEN5 ( ^STORED:wrap<a> -- ^STORED:wrap<a> ) STORED:SAME ;" evaluate-closed ;]
+      0 TTHROWSQ ;
+
+: CASE-OPEN-RUN ( -- )
+   s" a generic word reaches a vector's keys of one, two and three cells" T-LABEL
+   GRP-N  GRP-STR  GRP-XYZ ;
+
+: CASE-OPEN-LINEAR ( -- )
+   s" a caller's linear type does not bind an open record's stored variable" T-LABEL
+   ARM
+   [: s" : STORED-R40 ( ^VEC:vector<STORED:box<stored-type-lin>> -- n ) STORED:BOX-COUNT ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"token\":\"STORED:SAME\"" MISMATCH-AT
-   S\" \"message\":\"a stored type's width would be open; field `item` holds `a`\"" HAS?
-   S\" \"help\":\"hold the field as `^a`, or give `a` a concrete type\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\"" HAS?
+   DISARM ;
+
+\ The rejection is the open width the string's token met.
+: OPEN-AT ( str -- )
+   HAS?
+   S\" \"code\":\"E-MISMATCH\",\"message\":\"a value whose width is open cannot go through memory; field `item` holds `a`\"" HAS?
+   S\" \"label\":\"open width in memory\"" HAS?
+   S\" \"help\":\"reach the fields through their accessors, or give `a` a concrete type\"" HAS? ;
+
+: CASE-OPEN-MEMORY ( -- )
+   s" a value whose width is open goes through no `@` or `!`" T-LABEL
+   ARM
+   [: s" : STORED-R41 ( ^STORED:box<a> -- STORED:box<a> ) @ ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"@\"" OPEN-AT
+   DISARM
+   ARM
+   [: s" : STORED-R42 ( STORED:box<a> ^STORED:box<a> -- ) ! ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"!\"" OPEN-AT
    DISARM ;
 
 : CASE-CTOR-STORED ( -- )
@@ -607,6 +685,9 @@ public
    CASE-OPEN
    CASE-CTOR-STORED
    CASE-CTOR-WIDTH
+   CASE-OPEN-RUN
+   CASE-OPEN-LINEAR
+   CASE-OPEN-MEMORY
    CASE-QUOT-FIELD
    CASE-QUOT-ROW
    CASE-QUOT-PTR

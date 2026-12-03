@@ -1146,7 +1146,7 @@ variable MDV-I   variable MDV-F
       MD-ONE-CELL   of s" E-MISMATCH" endof
       MD-OFF-STEP   of s" E-MISMATCH" endof
       MD-MOVED-LINEAR of s" E-LINEAR-COPY" endof
-      MD-STORED-WIDTH of s" E-MISMATCH" endof
+      MD-MEMORY-OPEN of s" E-MISMATCH" endof
       MD-FACT-UNSTATED of s" E-MISMATCH" endof
       MD-FACT-INPUT of s" E-MISMATCH" endof
       MD-FACT-PASSED of s" E-MISMATCH" endof
@@ -1279,7 +1279,7 @@ variable MDV-I   variable MDV-F
       MD-CATCH-TOP  of s" move the catch inside a definition" endof
       MD-CATCH-LINEAR of s" open the handle inside the caught body" endof
       MD-ONE-CELL   of s" call it with a plain one-cell type (`n`, a pointer), or do the work in a word whose effect names" endof
-      MD-STORED-WIDTH of s" hold each field whose width is open through a pointer, or give its type variables concrete types" endof
+      MD-MEMORY-OPEN of s" reach the fields through their accessors, or give its type variables concrete types" endof
       MD-FACT-UNSTATED of s" state" endof
       MD-FACT-INPUT of s" state" endof
       MD-FACT-PASSED of s" state" endof
@@ -1397,7 +1397,7 @@ variable MDV-I   variable MDV-F
       MD-ONE-CELL   of s"  is one cell" endof
       MD-OFF-STEP   of s"  is stepped by an offset" endof
       MD-MOVED-LINEAR of s"  is moved by stack words that may copy or drop it" endof
-      MD-STORED-WIDTH of s" a stored type's width would be open" endof
+      MD-MEMORY-OPEN of s" a value whose width is open cannot go through memory" endof
       MD-FACT-UNSTATED of s" this quotation does more than the type that keeps it states" endof
       MD-FACT-INPUT of s" the type that keeps this quotation hands it a quotation its input type does not allow" endof
       MD-FACT-PASSED of s" the type this quotation is passed as hands it a quotation its input type does not allow" endof
@@ -1490,7 +1490,7 @@ variable MDV-I   variable MDV-F
       MD-ONE-CELL   of s" takes one cell" endof
       MD-OFF-STEP   of s" steps by an offset" endof
       MD-MOVED-LINEAR of s" may copy a linear value" endof
-      MD-STORED-WIDTH of s" open width for a stored variable" endof
+      MD-MEMORY-OPEN of s" open width in memory" endof
       MD-FACT-UNSTATED of s" kept here" endof
       MD-FACT-INPUT of s" kept here" endof
       MD-FACT-PASSED of s" passed here" endof
@@ -1657,7 +1657,7 @@ variable MDV-I   variable MDV-F
    REPEAT 2drop ;
 
 \ The member a record holds by value: outside its home region for `[type]`, of
-\ open width for a stored variable.
+\ open width at `@` or `!`.
 : TYPE-MEMBER-COUNTS ( -- )
    MDIAG-CELL-VAR @ 1 < IF EXIT THEN
    MDIAG-CELL @ T-RES T-UNSTALE {: t:n :}
@@ -1678,7 +1678,7 @@ variable MDV-I   variable MDV-F
    MDIAG @ MD-OFF-STEP = IF OFF-STEP-COUNTS EXIT THEN
    MDIAG @ MD-MOVED-LINEAR =  MDIAG @ MD-CATCH-LINEAR = or IF MOVED-LIN-COUNTS EXIT THEN
    MDIAG @ MD-UNDERFLOW = IF MDIAG-UF-COUNTS EXIT THEN
-   MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-STORED-WIDTH = or IF TYPE-MEMBER-COUNTS EXIT THEN
+   MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-MEMORY-OPEN = or IF TYPE-MEMBER-COUNTS EXIT THEN
    MDIAG @ MD-EFFECT-DEPTH = IF DEPTH-COUNTS THEN ;
 
 
@@ -2643,19 +2643,16 @@ PTR-VARIABLE HOLDER-FIRST
       1 - TYPE-MEMBER-AT T-RES T-UNSTALE nip
    REPEAT ;
 
-: STORED-WIDTH-HELP ( -- )
-   MDIAG-CELL-VAR @ 1 < IF MD-STORED-WIDTH MD-SUGGEST$ EMIT-STR EXIT THEN
+: MEMORY-OPEN-HELP ( -- )
+   MDIAG-CELL-VAR @ 1 < IF MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
    MDIAG-CELL @ T-RES T-UNSTALE {: t:n :}
-   t MDIAG-CELL-VAR @ 1 - TYPE-MEMBER-AT {: m:n :}
-   m OPEN-VAR {: v:n :}
+   t MDIAG-CELL-VAR @ 1 - TYPE-MEMBER-AT OPEN-VAR {: v:n :}
+   v 0 = IF MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
    AT-PIN
-   t PARAM>FAM TFAM-PRODUCT? IF s" hold the field as `^" ELSE s" hold the member as `^" THEN
-   EMIT-STR  m REND-TYPE
-   v 0 = IF
-      s" `, or give its type variables concrete types" EMIT-STR
-   ELSE
-      s" `, or give `" EMIT-STR  v REND-TYPE  s" ` a concrete type" EMIT-STR
+   t PARAM>FAM TFAM-PRODUCT? IF
+      s" reach the fields through their accessors, or " EMIT-STR
    THEN
+   s" give `" EMIT-STR  v REND-TYPE  s" ` a concrete type" EMIT-STR
    ;AT-PIN ;
 
 : OFF-STEP-HELP ( -- )
@@ -2765,7 +2762,7 @@ PTR-VARIABLE HOLDER-FIRST
       MDIAG @ MD-ONE-CELL = IF ONE-CELL-HELP EXIT THEN
       MDIAG @ MD-OFF-STEP = IF OFF-STEP-HELP EXIT THEN
       MDIAG @ MD-MOVED-LINEAR = IF MOVED-LIN-HELP EXIT THEN
-      MDIAG @ MD-STORED-WIDTH = IF STORED-WIDTH-HELP EXIT THEN
+      MDIAG @ MD-MEMORY-OPEN = IF MEMORY-OPEN-HELP EXIT THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or IF
          FACT-HELP EXIT
       THEN
