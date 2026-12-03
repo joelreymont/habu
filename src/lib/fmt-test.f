@@ -134,6 +134,7 @@ using FMT
    -123                 T-PINT
    STR:MIN-I64          T-PINT             \ the table-emitted magnitude prints too
    -7 s" -7" T-INT$
+   true BOOL$ s" true" T$=  false BOOL$ s" false" T$=
    $1ED 4 s" 0755" T-OCT
    $3FF 4 s" 1777" T-OCT
    5 3 s" 005" T-PAD
