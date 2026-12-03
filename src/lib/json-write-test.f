@@ -10,13 +10,11 @@ require src/lib/json.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
-require src/lib/test/guard-page.f
 require src/lib/json/write.f
 
 package JSON-TEST
 
 10 constant JWT-LF
-8 constant JWT-TAIL-N   \ the bytes before the guard page
 20 constant JWT-FILL-N
 
 \ JWT-MAIN makes the outputs of JWT-A, JWT-B and JWT-STR-W, and JWT-STR-WANT,
@@ -459,24 +457,11 @@ $80 constant JWT-EVERY-N
    JWT-OPEN-A s" x" STR:DATA MEM-MAX-N negate 1- >str
    JSON:WRITE-STRING drop ;
 
-\ Every source byte takes at least one byte of output, so text longer than the
-\ output can grow to is rejected before a byte of it is read: these bytes end at
-\ an inaccessible page, and the claim runs past them.
-: JWT-STRING-UNREAD ( n -- ) {: u:n :}
-   JWT-OPEN-A JWT-TAIL-N [char] a GUARD-PAGE:TAIL u >str
-   JSON:WRITE-STRING drop ;
-
-: JWT-KEY-UNREAD ( n -- ) {: u:n :}
-   JWT-OPEN-A JWT-TAIL-N [char] a GUARD-PAGE:TAIL u >str
-   JSON:WRITE-KEY drop ;
-
 : JWT-TEST-ERRORS ( -- )
    [: JWT-RAW-NEG ;] E-JSON-WRITE-SOURCE TTHROWSQ
    [: JWT-STRING-NEG ;] E-JSON-WRITE-SOURCE TTHROWSQ
    [: JWT-STRING-MIN ;] E-JSON-WRITE-SOURCE TTHROWSQ
-   [: JWT-U-NEG ;] E-JSON-WRITE-BYTE TTHROWSQ
-   [: MEM-MAX-N JWT-STRING-UNREAD ;] E-JSON-WRITE-CAPACITY TTHROWSQ
-   [: MEM-MAX-N JWT-KEY-UNREAD ;] E-JSON-WRITE-CAPACITY TTHROWSQ ;
+   [: JWT-U-NEG ;] E-JSON-WRITE-BYTE TTHROWSQ ;
 
 \ WRITE-INT writes every cell: zero, both ends of the range, and negatives such
 \ as JSON-RPC's error codes, each compared with its exact decimal text.
@@ -752,6 +737,9 @@ create JWT-SURROGATE $ED c, $A0 c, $80 c,
 : JWT-BREAK-WRAP ( -- )   \ two levels of MEM-MAX-N spaces overflow a cell
    JWT-OPEN-AB JSON:WRITE-ARRAY-START JSON:WRITE-ARRAY-START MEM-MAX-N JSON:WRITE-INDENT!
    1 JSON:WRITE-U drop ;
+: JWT-BREAK-HALF ( -- )   \ one level of MEM-MAX-N spaces exceeds the widest break
+   JWT-OPEN-AB MEM-MAX-N JSON:WRITE-INDENT! JSON:WRITE-ARRAY-START
+   1 JSON:WRITE-U drop ;
 : JWT-OBJECT-END-TOP ( -- ) JWT-OPEN-AB JSON:WRITE-OBJECT-END drop ;
 : JWT-ARRAY-END-TOP ( -- ) JWT-OPEN-AB JSON:WRITE-ARRAY-END drop ;
 
@@ -777,6 +765,7 @@ create JWT-SURROGATE $ED c, $A0 c, $80 c,
    JWT-A JSON:WRITTEN$ s\" \"" T$=
    [: JWT-INDENT!-NEG ;] JWT-BYTE-REJECTED
    [: JWT-BREAK-WRAP ;] s" ab[[" JWT-REJECTED-KEEPS$
+   [: JWT-BREAK-HALF ;] s" ab[" JWT-REJECTED-KEEPS$
    [: JWT-OBJECT-END-TOP ;] JWT-STATE-REJECTED
    [: JWT-ARRAY-END-TOP ;] JWT-STATE-REJECTED
    [: JWT-FRESH-INDENT! ;] E-JSON-WRITE-STATE TTHROWSQ

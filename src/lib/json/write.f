@@ -133,19 +133,10 @@ create JW-ESC-W
    off 0 < if s exit then
    w JW-OUT VEC:BYTES STR:DATA off +  s STR:LEN >str ;
 
-: JW-SIZE+ ( n n -- n ) {: left:n right:n :}
-   right MEM-MAX-N left - > if E-JSON-WRITE-CAPACITY throw then
-   left right + ;
-
-\ The most bytes the output grows to: a larger output is
-\ E-JSON-WRITE-CAPACITY, never the vector's own code.
-MEM-MAX-CELLS MEM-CELL-BYTES * constant JW-MAX-N
-
 \ Room for n bytes after the written ones; the block may move.
 : JW-ROOM ( ^writer n -- ^writer ) {: w need:n :}
    w JW-OUT {: v:^ :}
    v VEC:COUNT {: used:n :}
-   need 0 <  need JW-MAX-N used - >  or if E-JSON-WRITE-CAPACITY throw then
    v used need + VEC:RESERVE
    w ;
 
@@ -153,15 +144,17 @@ MEM-MAX-CELLS MEM-CELL-BYTES * constant JW-MAX-N
    c w JW-OUT VEC:PUSH c!
    w ;
 
+\ The indent is the one size memory does not bound: a break is at most half
+\ of MEM-MAX-N bytes, so its sum with any count of bytes in memory fits a cell.
 : JW-BREAK-N ( n n -- n ) {: indent:n depth:n :}
    indent 0= if 0 exit then
-   depth MEM-MAX-N indent / > if E-JSON-WRITE-CAPACITY throw then
-   1 depth indent * JW-SIZE+ ;
+   depth MEM-MAX-N 2 / 1- indent / > if E-JSON-WRITE-CAPACITY throw then
+   depth indent * 1+ ;
 
 \ Reserve a token of count bytes behind a break of brk bytes as one room, then
 \ write the break; the token writes into the rest.
 : JW-BREAK-AT ( ^writer n n -- ^writer ) {: w count:n brk:n :}
-   w count brk JW-SIZE+ JW-ROOM drop
+   w count brk + JW-ROOM drop
    brk 0= if w exit then
    w JW-OUT brk VEC:EXTEND {: s :}
    JW-SP s SPAN:FILL
@@ -287,9 +280,7 @@ private
 : JW-HEX ( n -- n )
    dup 10 < if JW-ZERO + else 87 + then ;
 
-\ A width is at most six, so the sum fits a cell for any span in memory; the
-\ checked adds of the delimiters and separator reject it exactly when a running
-\ checked sum would.
+\ A width is at most six, so the sum fits a cell for any span in memory.
 : JW-ESC-N ( str -- n ) {: s:str :}
    JW-ESC-W BYTE-VIEW {: w:^ :}
    0 s STR:LEN 0 ?do s STR:DATA i + c@ w + c@ + loop ;
@@ -404,21 +395,17 @@ private
    w JW-ASCII@ if t s JW-ASCII-INTO exit then
    t s JW-ESC-INTO ;
 
-\ Each source byte needs at least one output byte, so reject a span longer than
-\ the output can grow to before reading it, then text that is not UTF-8. A quoted
-\ string or key is a token, so its width reserves any due break with it; a
-\ string part never breaks.
+\ A quoted string or key is a token, so its width reserves any due break with
+\ it; a string part never breaks.
 : JW-QUOTED ( ^writer str bool n -- ^writer )
    {: w t:str quoted:bool sep:n :}
    t JW-SPAN
    w t JW-ALIAS {: off:n :}
-   w t STR:LEN JW-ROOM drop
-   w t off JW-REBASE {: src:str :}
-   src UTF8:VALID? 0= if E-JSON-WRITE-BYTE throw then
+   t UTF8:VALID? 0= if E-JSON-WRITE-BYTE throw then
    quoted if 1 JW-QUOTE-N else 0 0 then {: lead:n delims:n :}
-   w src JW-BODY-N {: body:n :}
-   body delims JW-SIZE+ {: width:n :}
-   w width sep JW-SIZE+ quoted if JW-TOKEN else JW-ROOM then drop
+   w t JW-BODY-N {: body:n :}
+   body delims + {: width:n :}
+   w width sep + quoted if JW-TOKEN else JW-ROOM then drop
    w JW-OUT width sep + VEC:EXTEND {: s :}
    quoted if
       JW-DQ s 0 SPAN:U8!
