@@ -34,6 +34,7 @@ public
    s s" BYTE-COPY-LEN" STR:=CI if s" WKWORDS:COPY-LEN" exit then
    s s" BYTE-COPY" STR:=CI if s" WKWORDS:COPY-BYTES" exit then
    s s" sha256-blocks" STR:=CI if s" WKWORDS:SHA-BLOCKS" exit then
+   s s" fma" STR:=CI if s" WKWORDS:FMA" exit then
    s" " ;
 
 ;package

@@ -98,6 +98,18 @@ s" N06-CONTRACTION"
 s" require src/lib/ieee754.f : N06-CONTRACTION ( -- ) $3FF0000000400000 IEEE754:BITS>F64 fdup f* $3FF0000000800000 IEEE754:BITS>F64 f- depth . .s fdrop ;"
 s\" 1\n0\n" ROW
 
+\ fma rounds once: (1+2^-52)^2 - (1+2^-51) is 2^-104, 0 by f* then f+; a tie
+\ past the greatest double is +inf; below the least normal, the even subnormal.
+s" N06-FMA"
+s" require src/lib/ieee754.f : N06-FMA-R ( n -- r ) IEEE754:BITS>F64 ; : N06-FMA ( -- ) $3FF0000000000001 N06-FMA-R $3FF0000000000001 N06-FMA-R $BFF0000000000002 N06-FMA-R fma $7FEFFFFFFFFFFFFF N06-FMA-R $3FF0000000000000 N06-FMA-R $7C90000000000000 N06-FMA-R fma $3FEFFFFFFFFFFFFF N06-FMA-R $0010000000000000 N06-FMA-R $8000000000000001 N06-FMA-R fma depth . .s fdrop fdrop fdrop ;"
+s\" 3\n4138808057553485824\n9218868437227405312\n4503599627370494\n" ROW
+
+\ fma through a one-token word: a copy word's replay would drop the call a
+\ Wasm emitter makes of it.
+s" N06-FMA-COPY"
+s" require src/lib/ieee754.f : N06-FMA-COPY-R ( n -- r ) IEEE754:BITS>F64 ; : N06-FMA-COPY-F ( r r r -- r ) fma ; : N06-FMA-COPY ( -- ) $3FF0000000000001 N06-FMA-COPY-R $3FF0000000000001 N06-FMA-COPY-R $BFF0000000000002 N06-FMA-COPY-R N06-FMA-COPY-F depth . .s fdrop ;"
+s\" 1\n4138808057553485824\n" ROW
+
 s" N06-PRINT-SQRT"
 s" : N06-PRINT-SQRT ( -- ) -1 s>f fsqrt f. depth . ;"
 s\" nan\n0\n" ROW
