@@ -12,6 +12,9 @@ require src/lib/sparql/iri.f
 require src/lib/sparql/lex.f
 require src/lib/fmt.f
 require src/lib/allocator.f
+require src/lib/vector.f
+require src/lib/unicode/visible.f
+require src/lib/utf8-scalar.f
 
 package SPARQL
 private
@@ -339,28 +342,112 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       then state list NODE-B@
    repeat drop ;
 
-\ `add ?x to GROUP BY or wrap it in SAMPLE(?x)` for variable node n.
-: GROUP-FIX ( ^syntax n -- str )
-   {: state name:n :}
+\ The `(E AS ?x)` of list selects that names variable node n, else 0.
+: ALIAS-OF ( ^syntax n n -- n )
+   {: state selects:n name:n :}
+   state name NUMBER@ {: k:n :}
+   selects begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if
+         state state e NODE-B@ NUMBER@ k = if e exit then
+      then state list NODE-B@
+   repeat ;
+
+: CODEPOINT-ESCAPE ( n ^VEC:vector<u8> -- )
+   {: cp:n out :}
+   cp $FFFF <= if
+      s" \u" out VEC:APPEND  cp 4 FMT:HEX-WIDTH$ out VEC:APPEND exit
+   then
+   s" \U" out VEC:APPEND  cp 8 FMT:HEX-WIDTH$ out VEC:APPEND ;
+
+\ Whether the token's character at the offset is written as its escape.
+: ESCAPED? ( str n n -- bool )
+   {: token:str at:n cp:n :}
+   cp UNICODE-VISIBLE:HIDDEN? if true exit then
+   token at JOINED-U? ;
+
+\ Appends the token's character at offset n, a byte outside UTF-8 as it
+\ is; answers the offset after it.
+: TOKEN-CHAR ( str n ^VEC:vector<u8> -- n )
+   {: token:str at:n out :}
+   token at UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF ENDOF
+      raw-byte OF nip -1 swap ENDOF
+   ;MATCH {: cp:n next:n :}
+   token at cp ESCAPED? if cp out CODEPOINT-ESCAPE next exit then
+   token STR:DATA at +  next at -  >str out VEC:APPEND  next ;
+
+\ Whether the token is a comparison, written with a space each side: a < and
+\ a > with only IRI bytes between read as an IRI.
+: COMPARE-OP? ( str -- bool )
+   {: token:str :}
+   token s" <" STR:= token s" <=" STR:= or
+   token s" >" STR:= or token s" >=" STR:= or ;
+
+: TOKEN+ ( str bool ^VEC:vector<u8> -- )
+   {: token:str spaced:bool out :}
+   spaced out VEC:COUNT 0<> and if s"  " out VEC:APPEND then
+   0 begin dup token STR:LEN < while token swap out TOKEN-CHAR repeat
+   drop ;
+
+\ The slice's tokens as query text on one line, one space parting two where
+\ white space or a comment does, and the first and last tokens' kinds.
+: TOKENS$ ( ^syntax str -- str n n )
+   {: state text:str :}
+   state SYNTAX-SOURCE @ STR:DATA {: base :}
+   text STR:DATA base - {: start:n :}
+   start text STR:LEN + {: past:n :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
+   state start LEX-AT TOKEN-KIND @ {: first:n :}
+   text STR:DATA false 0 start begin dup past < while
+      {: prior after:bool kind:n at:n :}
+      state at LEX-AT {: token :}  token TOKEN-TEXT @ {: word:str :}
+      word COMPARE-OP? {: cmp:bool :}
+      word  prior word STR:DATA <>  after or  cmp or  out TOKEN+
+      word str> +  cmp  token TOKEN-KIND @  state SYNTAX-POSITION @
+   repeat drop nip nip {: last:n :} out VEC:BYTES first last ;
+
+\ `replace it with E` for the `(E AS ?x)` node n, `(E)` where an operator
+\ heads E or a - beside it could join its first or last token to a neighbour.
+: ALIAS-FIX ( ^syntax n -- str )
+   {: state alias:n :}
+   state  state alias TEXT$ TOKENS$ {: e:str first:n last:n :}
+   state state alias NODE-A@ NODE-K {: k:n :}
+   k N-BINARY = k N-UNARY = or
+   last T-NAME = or  last T-LANG = or  last T-WORD = or
+   first T-NAME = or if
+      state  state s" (" e JOIN$  s" )" JOIN$
+   else e then {: shown:str :}
+   state s" replace it with " shown JOIN$ ;
+
+\ ALIAS-FIX's fix where list selects names variable node n, which HAVING
+\ runs before; else `add ?x to GROUP BY or wrap it in SAMPLE(?x)`.
+: GROUP-FIX ( ^syntax n n -- str )
+   {: state name:n selects:n :}
+   state selects name ALIAS-OF {: alias:n :}
+   alias 0<> if state alias ALIAS-FIX exit then
    state state name TEXT$ FIX-NAME {: var:str :}
    state s" add ?" var JOIN$
    state swap s"  to GROUP BY or wrap it in SAMPLE(?" JOIN$
    state swap var JOIN$
    state swap s" )" JOIN$ ;
 
-: GROUPED-LEAF ( ^syntax n ^var-set -- n )
-   {: state leaf:n grouped :}
+\ Rejects leaf n where it is a variable grouped lacks, its fix from the
+\ SELECT list selects, 0 for none; answers what WALK walks next.
+: GROUPED-LEAF ( ^syntax n ^var-set n -- n )
+   {: state leaf:n grouped selects:n :}
    state leaf NODE-K N-VAR = if
       state grouped leaf MEMBER? 0= if
          state leaf s" a variable in GROUP BY or in an aggregate"
-            state leaf GROUP-FIX REJECT-NODE
+            state leaf selects GROUP-FIX REJECT-NODE
       then
    then
    state leaf AGGREGATE-CALL? if 0 else state leaf OPERAND then ;
 
-: CHECK-GROUPED ( ^syntax n ^var-set -- )
-   {: state expression:n grouped :}
-   state expression [: grouped GROUPED-LEAF ;] WALK ;
+\ Rejects a variable outside aggregates that grouped does not hold.
+: CHECK-GROUPED ( ^syntax n ^var-set n -- )
+   {: state expression:n grouped selects:n :}
+   state expression [: grouped selects GROUPED-LEAF ;] WALK ;
 
 : GROUP-BY-NODE ( ^syntax n -- n )
    {: state query:n :}
@@ -459,7 +546,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       {: names:n list:n :}
       state list NODE-A@ {: expression:n :}
       state expression true EXPRESSION-CHECK
-      aggregate if state expression grouped CHECK-GROUPED then
+      aggregate if state expression grouped 0 CHECK-GROUPED then
       state expression NODE-K N-ALIAS = if
          state expression NODE-B@ {: name:n :}
          state scope name FRESH-VAR
@@ -495,7 +582,8 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
          state expression true EXPRESSION-CHECK
          aggregate if
             state expression
-            state modifier NODE-K N-ORDER = if ordered else grouped then
+            state modifier NODE-K N-ORDER = if ordered 0
+            else grouped state query NODE-A@ then
             CHECK-GROUPED
          then
       then state list NODE-B@

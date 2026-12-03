@@ -166,6 +166,15 @@ private
          REJECT-SPAN
    then point state SYNTAX-POSITION @ ;
 
+\ Whether the byte at offset n is a u or U after a \, which \u decoding
+\ joins to it.
+: JOINED-U? ( str n -- bool )
+   {: text:str at:n :}
+   at 0= if false exit then
+   text STR:DATA at + 1- c@ 92 <> if false exit then
+   text STR:DATA at + c@ {: byte:n :}
+   byte 117 = byte 85 = or ;
+
 \ Whether the position holds the \ of a \u or \U escape or a \ that ends
 \ the source.
 : ESCAPE-STOP? ( ^syntax -- bool )

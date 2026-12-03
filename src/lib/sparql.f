@@ -60,6 +60,7 @@ require src/lib/reason.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/parse.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/store.f
 require src/lib/sparql/results.f
 require src/lib/utf8-scalar.f
@@ -110,16 +111,13 @@ private
    byte 9 = if s\" \\t" exit then
    s" " ;
 
-\ The escape of the byte at the offset. A u or U after a backslash is
-\ written as its \u escape, or \u decoding would join it to the written \\.
+\ The escape of the byte at the offset.
 : ESCAPE ( str n -- str )
    {: text:str at:n :}
    text STR:DATA at + c@ {: byte:n :}
-   at 0= if byte ECHAR exit then
-   text STR:DATA at + 1- c@ 92 <> if byte ECHAR exit then
+   text at JOINED-U? 0= if byte ECHAR exit then
    byte 117 = if s\" \\u0075" exit then
-   byte 85 = if s\" \\u0055" exit then
-   byte ECHAR ;
+   s\" \\u0055" ;
 
 \ The bytes LITERAL+ appends for the text, quotes included.
 : LITERAL-LEN ( str -- n )

@@ -1441,6 +1441,35 @@ DOTTED-AUTHORITY
 : REJECTS ( str str -- )
    1 REJECTS-FIXES ;
 
+\ The query is rejected with exactly the text, and the query its fix makes,
+\ written by hand, parses.
+: REJECTS-APPLIED ( str str str -- )
+   {: query:str want:str applied:str :}
+   [: query ACCEPT ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$ want T$=
+   applied ACCEPT ;
+
+\ The query's last `-` node.
+: MINUS ( ^syntax -- n )
+   {: state :}
+   0 state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-K N-BINARY = if
+         state i TEXT$ s" -" STR:= if drop i then
+      then
+   loop ;
+
+\ The query's `-` takes 1 from "5"^^xsd:integer.
+: FIVE-LESS-ONE ( str ^ARENA:arena -- )
+   {: query:str arena :}
+   query arena PARSE-IN {: state :}
+   state MINUS {: minus:n :}
+   state minus NODE-A@ {: left:n :}
+   state left NODE-K N-LITERAL T=
+   state left TEXT$ s" 5" T$=
+   state state left NODE-A@ IRI$
+   s" http://www.w3.org/2001/XMLSchema#integer" T$=
+   state state minus NODE-B@ TEXT$ s" 1" T$= ;
+
 : REJECTIONS ( -- )
    s" a rejection shows its place, what was expected and the fix" T-LABEL
    \ On line 1.
@@ -1663,6 +1692,56 @@ DOTTED-AUTHORITY
    \ At a node: an ungrouped variable.
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
    s\" 1:8: expected a variable in GROUP BY or in an aggregate, found `?s`; add ?s to GROUP BY or wrap it in SAMPLE(?s)\n1 | SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p\n           ^"
+      REJECTS
+   \ At a node: a name HAVING reads before SELECT gives it.
+   s" SELECT ?name (COUNT(?scenario) AS ?n) WHERE { ?scenario ?p ?name } GROUP BY ?name HAVING (?n > 1) ORDER BY DESC(?n)"
+   s\" 1:91: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with COUNT(?scenario)\n1 | ...nario ?p ?name } GROUP BY ?name HAVING (?n > 1) ORDER BY DESC(?n)\n                                               ^"
+      REJECTS
+   \ The expression in parentheses where an operator heads it.
+   s" SELECT ?g (COUNT(?s) + 1 AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n * 2 > 4)"
+   s\" 1:72: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (COUNT(?s) + 1)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n * 2 > 4)\n                                               ^"
+      REJECTS
+   \ Its tokens on one line, without the comment.
+   s\" SELECT ?g (COUNT(?s) # how many\n   + 1 AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n * 2 > 4)"
+   s\" 2:54: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (COUNT(?s) + 1)\n2 |    + 1 AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n * 2 > 4)\n                                                         ^"
+      REJECTS
+   \ A line break in it written as its escape.
+   s\" SELECT ?g (STRLEN(\"\"\"a\nb\"\"\") AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n > 1)"
+   s\" 2:53: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with STRLEN(\"\"\"a\\u000Ab\"\"\")\n2 | b\"\"\") AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n > 1)\n                                                        ^"
+      REJECTS
+   \ Shown whole, however long.
+   s" SELECT ?c (SUM(?price * ?qty) / COUNT(?order) AS ?n) WHERE { ?order ?price ?qty . ?order ?p ?c } GROUP BY ?c HAVING (?n > 1)"
+   s\" 1:118: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (SUM(?price * ?qty) / COUNT(?order))\n1 | ...ty . ?order ?p ?c } GROUP BY ?c HAVING (?n > 1)\n                                               ^"
+      REJECTS
+   \ Its comparisons spaced and no space before it.
+   s" SELECT ?g (IF(COUNT(?s)>1, 1, 0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (0<?n)"
+   s\" 1:82: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with IF(COUNT(?s) > 1, 1, 0)\n1 | ...HERE { ?s ?p ?g } GROUP BY ?g HAVING (0<?n)\n                                               ^"
+   s" SELECT ?g (IF(COUNT(?s)>1, 1, 0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (0<IF(COUNT(?s) > 1, 1, 0))"
+      REJECTS-APPLIED
+   s" SELECT ?g (IF(COUNT(?s)>1, 1, 0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (0<=?n)"
+   s\" 1:83: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with IF(COUNT(?s) > 1, 1, 0)\n1 | ...ERE { ?s ?p ?g } GROUP BY ?g HAVING (0<=?n)\n                                               ^"
+   s" SELECT ?g (IF(COUNT(?s)>1, 1, 0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (0<=IF(COUNT(?s) > 1, 1, 0))"
+      REJECTS-APPLIED
+   s" SELECT ?g (IF(COUNT(?s)<10,1,0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n>0)"
+   s\" 1:79: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with IF(COUNT(?s) < 10,1,0)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n>0)\n                                               ^"
+   s" SELECT ?g (IF(COUNT(?s)<10,1,0) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (IF(COUNT(?s) < 10,1,0)>0)"
+      REJECTS-APPLIED
+   \ In parentheses where a prefixed name ends it.
+   s\" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?g (\"5\"^^xsd:integer AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-1 > 0)"
+   s\" 1:123: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (\"5\"^^xsd:integer)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-1 > 0)\n                                               ^"
+      REJECTS
+   [: s\" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?g (\"5\"^^xsd:integer AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING ((\"5\"^^xsd:integer)-1 > 0)"
+      swap FIVE-LESS-ONE ;] ARENA:WITH
+   \ In parentheses where a prefixed name heads it or a keyword ends it.
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?g (xsd:integer(SAMPLE(?s)) AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (true-?n > 0)"
+   s\" 1:135: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (xsd:integer(SAMPLE(?s)))\n1 | ...E { ?s ?p ?g } GROUP BY ?g HAVING (true-?n > 0)\n                                               ^"
+      REJECTS
+   s" PREFIX ex: <urn:ex:> SELECT ?g (true AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-ex:a > 0)"
+   s\" 1:84: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with (true)\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n-ex:a > 0)\n                                               ^"
+      REJECTS
+   \ A u after a \ written as its escape.
+   s\" SELECT ?g (STRLEN(\"\\u005C\\u005Cu\") AS ?n) WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n > 1)"
+   s\" 1:82: expected a variable in GROUP BY or in an aggregate, found `?n`; replace it with STRLEN(\"\\\\\\u0075\")\n1 | ... WHERE { ?s ?p ?g } GROUP BY ?g HAVING (?n > 1)\n                                               ^"
       REJECTS
    \ At a built-in call: an aggregate where none is allowed.
    s" SELECT ?s WHERE { ?s ?p ?o FILTER(COUNT(?o) > 1) }"

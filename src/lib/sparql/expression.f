@@ -696,15 +696,20 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
       state N-ORDER rot UNARY-NODE
    then ;
 
+\ `(E AS ?v)`, its node's text E's source from its first token to its
+\ last.
 : ALIAS ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state s" (" EXPECT$
+   state SYNTAX-CURRENT TOKEN-TEXT @ str> drop {: from :}
    state 0 follows EXPRESSION {: value:n :}
+   state SYNTAX-PREVIOUS TOKEN-TEXT @ str> + {: past :}
    state s" AS" EXPECT$
    state T-VAR s" a variable" [: s" )" IS$ ;] REQUIRE-KIND
    state READ-VAR {: name:n :}
    state s" " follows CLOSE-PAREN
-   state N-ALIAS value name BINARY-NODE ;
+   state N-ALIAS value name BINARY-NODE {: alias:n :}
+   state alias  from past from - >str  TEXT!  alias ;
 
 : INSTALL-EXPRESSION ( -- )
    ['] READ-EXPRESSION is EXPRESSION
