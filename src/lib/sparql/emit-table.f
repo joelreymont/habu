@@ -452,8 +452,13 @@ STRUCTURE chain DERIVE addr
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS @ {: always:bool :} c COPIED {: copied:n :}
+   c BINDING-DATA @ {: data:^ :} c BINDING-ALIAS @ {: was:str :}
    var b BINDING-VAR ! always b BINDING-ALWAYS ! b c TAKE
    plan alias var COLUMN-OF b true SET-SQL
+   \ Only the first table c is read under selects c's key columns.
+   data NULL-PTR <> was STR:LEN 0= and if
+      data b BINDING-DATA ! alias b BINDING-ALIAS !
+   then
    copied b BINDING-SQL @ REL-COPIES ! ;
 
 \ Each binding of cols becomes, in place, its column of the derived table

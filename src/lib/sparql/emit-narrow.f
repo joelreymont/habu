@@ -306,9 +306,10 @@ STRUCTURE pinned DERIVE addr
 : UNDEF-AT? ( ^syntax n n -- bool )
    {: state rows:n k:n :}
    rows begin dup 0<> while
-      {: list:n :} state list NODE-A@
-      k 0 ?do state swap NODE-B@ loop {: cell:n :}
-      state state cell NODE-A@ NODE-K N-UNDEF = if true exit then
+      {: list:n :}
+      state state state list NODE-A@ k ROW-CELL NODE-K N-UNDEF = if
+         true exit
+      then
       state list NODE-B@
    repeat drop false ;
 

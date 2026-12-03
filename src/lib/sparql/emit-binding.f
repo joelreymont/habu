@@ -4,7 +4,8 @@
 \ Two always bindings of a variable meet as equal,
 \ a native one the anchor: native
 \ `=` within a shape and between a part and a shape it is within, `col =
-\ in(term)` against a term, JSONB `=` between terms. A maybe binding
+\ in(term)` against a term, a keyed column's key `=` or `= ANY` a VALUES
+\ column's keys in its set, JSONB `=` between terms. A maybe binding
 \ meets also where either is NULL, and the variable is then the first
 \ bound of the two. Each condition is written once, a volatile one
 \ (RAND, UUID, STRUUID) at each writing.
@@ -205,9 +206,11 @@ private
    {: plan :}
    plan plan NEW-SQL plan NEW-CLAUSE plan 0 NEW-BINDINGS RELATION-OF ;
 
-\ b reads no slot's key and, unless kept, no column with a digest.
+\ b reads no slot's or VALUES column's key and, unless kept, no column
+\ with a digest.
 : UNKEYED ( ^binding bool -- )
    {: b:^ kept:bool :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS !
+   NULL-PTR b BINDING-DATA !
    kept 0= if s" " b BINDING-DIGEST ! then ;
 
 \ b binds var in the shape to sql and the term, always, through no key.
@@ -428,7 +431,7 @@ private
    b BINDING-ALWAYS @ c BINDING-ALWAYS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
    b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS !
-   b BINDING-DIGEST @ c BINDING-DIGEST ! ;
+   b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA ! ;
 
 : COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan scope:^ :}
@@ -489,6 +492,65 @@ private
    v s"  AND " +SQL v d x BINDING-SQL @ +APPLY v s"  = " +SQL
    v d +SQL v s" (" +SQL v f y +CALL-OF v s" )" +SQL ;
 
+\ The term in column k of the data block's row.
+: ROW-CELL ( ^syntax n n -- n )
+   {: state row:n k:n :}
+   row k 0 ?do state swap NODE-B@ loop state swap NODE-A@ ;
+
+\ Whether q holds of each term but UNDEF in column k of the data block's
+\ rows.
+: ALL-CELLS? ( ^plan n n [ n -- bool ] -- bool )
+   {: plan rows:n k:n q :}
+   plan TREE {: state :}
+   rows begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ k ROW-CELL {: t:n :}
+      state t NODE-K N-UNDEF <> if
+         t q execute 0= if false exit then
+      then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether shape x holds every term but UNDEF of the VALUES column.
+: HOLDS-COLUMN? ( ^plan n ^data-keys -- bool )
+   {: plan x:n d:^ :}
+   plan d DATA-KEYS-ROWS @ d DATA-KEYS-COLUMN @
+   [: plan swap NODE-KNOWN plan x rot HOLDS? ;] ALL-CELLS? ;
+
+\ The VALUES column's key column of set k, NULL-PTR for none.
+: SET-KEY ( ^data-keys n -- ^data-key )
+   {: d:^ k:n :}
+   d DATA-KEYS-KEYS @ {: ks:^ :}
+   ks VEC:COUNT 0 ?do
+      ks i VEC:AT {: e:^ :}
+      e DATA-KEY-KEY @ KEY-SET @ k = if e unloop exit then
+   loop NULL-PTR ;
+
+\ y's key column in keyed x's set, NULL-PTR unless y has its table's alias
+\ and x's shape holds each term: a plain literal shares an IRI's key name.
+: DATA-KEY-OF ( ^plan ^binding ^binding -- ^data-key )
+   {: plan x:^ y:^ :}
+   x BINDING-KEY @ {: k:^ :} y BINDING-DATA @ {: d:^ :}
+   k NULL-PTR = d NULL-PTR = or if NULL-PTR exit then
+   y BINDING-ALIAS @ STR:LEN 0= if NULL-PTR exit then
+   d k KEY-SET @ SET-KEY {: e:^ :}
+   e NULL-PTR = if NULL-PTR exit then
+   plan x BINDING-SHAPE @ d HOLDS-COLUMN? 0= if NULL-PTR exit then e ;
+
+: +KEY-COL ( ^rel ^key str -- )
+   {: where:^ k:^ alias:str :}
+   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
+
+\ `x's key column = y's`, `= ANY(y's)` where y's holds arrays of keys.
+: KEY-SAME ( ^plan ^binding ^binding ^data-key -- ^rel )
+   {: plan x:^ y:^ e:^ :}
+   plan NEW-SQL {: v:^ :}
+   e DATA-KEY-ONE @ {: one:bool :}
+   v x BINDING-KEY @ x BINDING-ALIAS @ +KEY-COL
+   v one if s"  = " else s"  = ANY(" then +SQL
+   v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
+   one 0= if v s" )" +SQL then v ;
+
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ empty if one, `false` if none fits; native meets generic by its root.
 : SAME-SQL ( ^plan ^binding ^binding -- ^rel )
@@ -501,6 +563,8 @@ private
       plan NEW-SQL exit
    then
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
+   plan x y DATA-KEY-OF {: e:^ :}
+   e NULL-PTR <> if plan x y e KEY-SAME exit then
    x BINDING-SHAPE @ {: shape:n :}
    plan NEW-SQL {: v:^ :}
    v x +BINDING v s"  = " +SQL
@@ -547,7 +611,7 @@ private
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS !
-   o BINDING-DIGEST @ s BINDING-DIGEST ! ;
+   o BINDING-DIGEST @ s BINDING-DIGEST ! o BINDING-DATA @ s BINDING-DATA ! ;
 
 \ b reads sql, which its spread and key do not describe; kept: sql reads
 \ b's column through a derived table, so its digest still holds.

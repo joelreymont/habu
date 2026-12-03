@@ -49,6 +49,17 @@ STRUCTURE spread DERIVE addr
    FIELD alias str
 ;STRUCTURE
 
+\ A VALUES column's key column of one key set: its name and set, and whether
+\ it holds each row's one key or an array of its keys.
+STRUCTURE data-key DERIVE addr FIELD key ^key FIELD one bool ;STRUCTURE
+
+\ A VALUES column's key columns, of its data block's rows node and column.
+STRUCTURE data-keys DERIVE addr
+   FIELD keys ^VEC:vector<data-key>
+   FIELD rows n
+   FIELD column n
+;STRUCTURE
+
 \ Nothing appends to sql once it is stored, and copies are set only on a
 \ rel no other binding holds.
 STRUCTURE binding DERIVE addr
@@ -59,8 +70,9 @@ STRUCTURE binding DERIVE addr
    FIELD always bool
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
    FIELD key ^key  \ sql's slot's key, else NULL-PTR
-   FIELD alias str  \ the FROM item key is read under, empty with no key
+   FIELD alias str  \ the FROM item key or data keys are read under, else empty
    FIELD digest str  \ sql's column's `digest`, empty with none
+   FIELD data ^data-keys  \ sql's VALUES column's keys, else NULL-PTR
 ;STRUCTURE
 
 \ A scope's layer of bindings over the one under it, NULL-PTR outermost; no

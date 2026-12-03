@@ -43,6 +43,8 @@ require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/hashmap.f
+require src/lib/fmt.f
+require src/lib/sparql/iri.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
@@ -75,14 +77,15 @@ STRUCTURE leaf DERIVE addr
          +FILTER
    loop r ;
 
-\ A copy of the columns in the allocator: a sql rel that does not last the
-\ compile as one of the texts, a spread and its recs copied, the rest as is.
+\ A copy of the columns in the allocator: a sql rel not lasting the compile
+\ in the texts, a spread and its recs copied, no VALUES keys, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
       -- ^VEC:vector<binding> )
    {: cols:^ al:^ ts:^ :}
    al cols VEC:COUNT BINDINGS-IN {: copy:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      NULL-PTR b BINDING-DATA !
       b BINDING-SQL @ {: sql:^ :}
       sql LASTING? 0= if
          ts NEW-REL {: v:^ :} v sql +REL v b BINDING-SQL !
@@ -423,22 +426,89 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan items node KIND-BIND NEW-ITEM drop ;
 
+\ The constant's keys in key set k, their SQL array literal.
+: TERM-KEYS ( ^plan n n -- str )
+   {: plan t:n k:n :}
+   plan plan PLAN-MEMBERS @ k VEC:AT @ t KEYS-AMONG ;
+
+\ `v<var>k<set>`, the data table's column of variable var's keys in set s.
+: KEY-COLUMN$ ( ^plan n n -- str )
+   {: plan var:n s:n :}
+   plan TREE {: state :}
+   state s" v" var FMT:INT$ JOIN$ {: a:str :}
+   state a s" k" JOIN$ {: b:str :}
+   state b s FMT:INT$ JOIN$ ;
+
+\ Appends to ks the key column of set s for column k of the rows, which
+\ holds variable var, unless the set lists none of its terms.
+: +SET-KEY ( ^plan ^VEC:vector<data-key> n n n n -- )
+   {: plan ks:^ rows:n k:n var:n s:n :}
+   plan rows k [: plan swap s TERM-KEYS s" {}" STR:= ;] ALL-CELLS?
+   if exit then
+   plan AL [type] key ALLOC:NEW {: key:^ :}
+   plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET ! s" " key KEY-VALUE !
+   ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY !
+   plan rows k [: plan swap s TERM-KEYS ONE-ELEMENT? ;] ALL-CELLS?
+   e DATA-KEY-ONE ! ;
+
+\ Column k's key columns, of variable var, where each of its terms but
+\ UNDEF has a key name; NULL-PTR for none.
+: COLUMN-KEYS ( ^plan n n n -- ^data-keys )
+   {: plan rows:n k:n var:n :}
+   plan rows k [: plan swap KEY-NAME nip ;] ALL-CELLS? 0= if
+      NULL-PTR exit
+   then
+   plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
+   plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT 0 ?do
+      plan ks rows k var i +SET-KEY
+   loop
+   ks VEC:COUNT 0= if NULL-PTR exit then
+   plan AL [type] data-keys ALLOC:NEW {: d:^ :}
+   ks d DATA-KEYS-KEYS ! rows d DATA-KEYS-ROWS ! k d DATA-KEYS-COLUMN ! d ;
+
 \ The data block's columns: each variable a term, always bound unless an
-\ UNDEF is in its column.
+\ UNDEF is in its column, with its COLUMN-KEYS.
 : DATA-COLUMNS ( ^plan n -- ^VEC:vector<binding> )
    {: plan node:n :}
    plan TREE {: state :}
+   state node NODE-B@ {: rows:n :}
    plan 0 NEW-BINDINGS {: cols:^ :}
    0 state node NODE-A@ begin dup 0<> while
       {: k:n list:n :}
       cols plan state list NODE-A@ VAR GENERIC plan PLAN-EMPTY @ s" " BIND
-      state state node NODE-B@ k UNDEF-AT? 0= cols LAST BINDING-ALWAYS !
+      cols LAST {: b:^ :}
+      state rows k UNDEF-AT? 0= b BINDING-ALWAYS !
+      plan rows k b BINDING-VAR @ COLUMN-KEYS b BINDING-DATA !
       k 1+ state list NODE-B@
    repeat 2drop cols ;
 
-\ Appends the row `(t,...)`, each term a parameter, UNDEF NULL.
-: +DATA-ROW ( ^plan ^rel n -- )
-   {: plan v:^ row:n :}
+\ Appends `,` and the term's keys for key column e: an array, `[1]` of it
+\ for one key, NULL for UNDEF.
+: +KEYS-CELL ( ^plan ^rel n ^data-key -- )
+   {: plan v:^ t:n e:^ :}
+   v s" ," +SQL
+   plan TREE t NODE-K N-UNDEF = if v s" NULL" +SQL exit then
+   e DATA-KEY-ONE @ {: one:bool :}
+   one if v s" (" +SQL then
+   plan t e DATA-KEY-KEY @ v +KEY-ARRAY
+   one if v s" )[1]" +SQL then ;
+
+\ Appends the row's cells of each key column of cols.
+: +KEY-CELLS ( ^plan ^rel n ^VEC:vector<binding> -- )
+   {: plan v:^ row:n cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-DATA @ {: d:^ :}
+      d NULL-PTR <> if
+         plan TREE row d DATA-KEYS-COLUMN @ ROW-CELL {: t:n :}
+         d DATA-KEYS-KEYS @ {: ks:^ :}
+         ks VEC:COUNT 0 ?do plan v t ks i VEC:AT +KEYS-CELL loop
+      then
+   loop ;
+
+\ Appends the row `(t,...)`, each term a parameter, UNDEF NULL, then its
+\ key cells.
+: +DATA-ROW ( ^plan ^rel n ^VEC:vector<binding> -- )
+   {: plan v:^ row:n cols:^ :}
    plan TREE {: state :}
    v s" (" +SQL
    row begin dup 0<> while
@@ -447,10 +517,23 @@ STRUCTURE leaf DERIVE addr
       state term NODE-K N-UNDEF = if v s" NULL::jsonb" +SQL
       else plan v term +TERM-ARG then
       state list NODE-B@
-   repeat drop v s" )" +SQL ;
+   repeat drop plan v row cols +KEY-CELLS v s" )" +SQL ;
+
+\ Appends `,` and the name of each key column of cols.
+: +KEY-NAMES ( ^rel ^VEC:vector<binding> -- )
+   {: v:^ cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-DATA @ {: d:^ :}
+      d NULL-PTR <> if
+         d DATA-KEYS-KEYS @ {: ks:^ :}
+         ks VEC:COUNT 0 ?do
+            v s" ," +SQL v ks i VEC:AT DATA-KEY-KEY @ KEY-COL @ +SQL
+         loop
+      then
+   loop ;
 
 \ The data block as a derived table, `(SELECT * FROM (VALUES ...) AS
-\ d(vK,...))`; with no variables, one empty solution per row.
+\ d(vK,...,vKkS,...))`; with no variables, one empty solution per row.
 : DATA-TABLE ( ^plan n ^VEC:vector<binding> -- ^rel )
    {: plan node:n cols:^ :}
    plan TREE {: state :}
@@ -465,14 +548,14 @@ STRUCTURE leaf DERIVE addr
    rows begin dup 0<> while
       {: list:n :}
       list rows <> if v s" ," +SQL then
-      plan v state list NODE-A@ +DATA-ROW
+      plan v state list NODE-A@ cols +DATA-ROW
       state list NODE-B@
    repeat drop
    v s" ) AS d(" +SQL
    cols VEC:COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       v cols i VEC:AT BINDING-VAR @ +NAME
-   loop v s" ))" +SQL v ;
+   loop v cols +KEY-NAMES v s" ))" +SQL v ;
 
 \ VALUES: its data block as a joined derived table; one with no rows is
 \ statically empty.

@@ -144,16 +144,16 @@ private
    where plan k KEY-MEMBERS@ name KEYS$ +ESCAPED
    where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
 
-: +KEY-COL ( ^rel ^key str -- )
-   {: where:^ k:^ alias:str :}
-   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
+\ Constant c's keys among a key set's members, their SQL array literal.
+: KEYS-AMONG ( ^plan ^VEC:vector<member> n -- str )
+   {: plan ms:^ c:n :} ms plan c KEY-NAME drop KEYS$ ;
 
 \ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
 \ planner folds it to a constant; answers the column it matches.
 : +KEY-MATCH ( ^plan n ^key str ^rel -- ^rel )
    {: plan node:n k:^ alias:str where:^ :}
    plan NEW-SQL {: col:^ :} col k alias +KEY-COL where col +REL
-   plan k KEY-MEMBERS@ plan node KEY-NAME drop KEYS$ ONE-ELEMENT?
+   plan plan k KEY-MEMBERS@ node KEYS-AMONG ONE-ELEMENT?
    {: one:bool :}
    where one if s"  = (" else s"  = ANY(" then +SQL
    plan node k where +KEY-ARRAY
@@ -195,7 +195,7 @@ private
 : +KEYS-OF ( ^plan ^key n n ^rel -- n )
    {: plan key:^ shape:n c:n v:^ :}
    plan key shape c KEY-HOLDS? 0= if 0 exit then
-   plan key KEY-MEMBERS@ plan c KEY-NAME drop KEYS$ {: t:str :}
+   plan plan key KEY-MEMBERS@ c KEYS-AMONG {: t:str :}
    t STR:LEN 2 - {: len:n :}
    len 0= if 0 exit then
    v s" ," +SEP v t 1 len STR:SLICE +ESCAPED

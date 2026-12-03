@@ -965,8 +965,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : FACTS-70 ( -- str )
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}}]}}" ;
 
-\ A FILTER fixing a keyed slot's variable, an IN list in one, matches its key
-\ column; an unlisted IRI no row; a HAVING on grouped ?p, or the union, no key.
+\ A FILTER, IN list or VALUES column fixing a keyed slot's variable matches
+\ its key column; an unlisted IRI no row; HAVING, union or nested group no key.
 : FIXED-KEYS ( -- )
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p = t:70) }"
    FACTS-70 FACT-KEYED
@@ -975,6 +975,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:99)) }"
    s" pid = ANY(E'{700,701}'::bigint[])"
    FACTS-70 [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (t:70 1) (t:71 2) } ?s ?p ?o }"
+   s" pid = ANY(t1.v0k1)"
+   s" {'head':{'vars':['s','p','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s ?p ?x WHERE { { VALUES (?p ?x) { (t:70 1) (t:71 2) } FILTER(?x > 0) } ?s ?p ?o }"
+   s" FROM (VALUES"
+   s" {'head':{'vars':['s','p','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:99)) }"
    s" WHERE false"
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[]}}"

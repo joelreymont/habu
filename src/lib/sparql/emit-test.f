@@ -1749,6 +1749,26 @@ HEAVY-SLICE-READ
    d2 s" sparql.in(" STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ A VALUES column meets a keyed slot by its key column, `= ANY(` where a term
+\ has two keys, `=` where each has one; by `in` where the shape lacks a term.
+: TEST-VALUES-KEYS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   IN-LATE-STORE {: store:str :}  IN-ROW-KEYS {: keys:str :}
+   s" a VALUES column meets a keyed slot by its array of keys" T-LABEL
+   s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:b> 2) } ?s ?p ?o }"
+   store keys al PAIR-KEYED-SQL {: a:str :}
+   a s" t2.p = ANY(t1.v0k0)" STR:COUNT-SUB 1 T=
+   a s" k.name(" STR:COUNT-SUB 0 T=
+   s" a VALUES column of one key per term meets it by =" T-LABEL
+   s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:a> 2) } ?s ?p ?o }"
+   store keys al PAIR-KEYED-SQL {: b:str :}
+   b s" t2.p = t1.v0k0" STR:COUNT-SUB 1 T=
+   b s"  = ANY(" STR:COUNT-SUB 0 T=  b s" k.name(" STR:COUNT-SUB 0 T=
+   s" a VALUES column with a term its slot's shape does not hold meets by in" T-LABEL
+   s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) ('urn:a' 2) } ?s ?p ?o }"
+   store keys al PAIR-KEYED-SQL {: c:str :}
+   c s" k.name(t1.v0)" STR:COUNT-SUB 1 T=  c s" t1.v0k0" STR:COUNT-SUB 0 T= ;
+
 \ A union's branches rebuilt while another group folds take the key match
 \ of their own group's FILTERs, and none of the folding group's.
 : TEST-IN-REBUILD ( ^ARENA:arena -- ) {: arena:^ :}
@@ -2747,6 +2767,7 @@ HEAVY-SLICE-READ
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-UNSCOPED ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
+   [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
