@@ -978,9 +978,34 @@ variable PENDING
    drop
    TOP MAT  TOP REMOVE  0 c COMPARE-LIT ;
 
-\ A float operation's operands and result are float vregs (THE CLASSES).
-: FOP2 ( fop -- ) {: o:fop :}
+\ Whether the innermost recorded layout (STEERING) names vreg r.
+: LAID? ( vreg -- bool ) {: r:vreg :}
+   STEERING {: s:n :}
+   s 0< if false exit then
+   1 r VREG>N lshift  s s CS-LAY-N @ HELD-BACK  and 0<> ;
+
+\ Whether entry k's vreg, consumed with entry x, takes a float result in place
+\ and is one the layout names (LAID?): MAT-AS crosses a vreg of the other
+\ class, OWN-AS copies one a third entry holds, and the write drops the cell
+\ (a local's) one holds.
+: TAKES? ( n n -- bool ) {: k:n x:n :}
+   k REG? 0= if false exit then
+   k VREG@ {: r:vreg :}
+   r FLOAT? true CLASS xor 0=  k x SHARED? 0= and  r LAID? and
+   1 r VREG>N lshift CACHED @ and 0= and ;
+
+\ Whether the top's vreg alone of the two TAKES?.
+: TOP-TAKES? ( -- bool )
+   TOP TOP 1- TAKES?  TOP 1- TOP TAKES? 0= and ;
+
+\ A float operation's operands and result are float vregs (THE CLASSES). The
+\ result goes over the second entry's vreg, or, when o commutes (comm), the
+\ top's if only the top TAKES?, guessing it spares the join a copy; a later
+\ shuffle can turn that into an exchange. The swap may pass the other of two
+\ NaN operands (docs/xcomp.md "The NaN an operation makes").
+: FOP2 ( fop bool -- ) {: o:fop comm:bool :}
    2 true ENSURE-AS
+   comm if TOP-TAKES? if TOP 1- TOP SWAP-AT then then
    TOP 1- TOP true OWN-AS  TOP true MAT-AS {: d:vreg s:vreg :}
    d s o EMIT-FOP
    TOP REMOVE ;
@@ -2186,10 +2211,10 @@ DYNAMIC-BUFFER COUNT-SLOT n
       56 of a CELL1 2 >WIDTH STORE true endof
       57 of a CELL1 4 >WIDTH STORE true endof
       58 of PUSH-BASE true endof
-      59 of a CELL1 construct fop add FOP2 true endof
-      60 of a CELL1 construct fop sub FOP2 true endof
-      61 of a CELL1 construct fop mul FOP2 true endof
-      62 of a CELL1 construct fop div FOP2 true endof
+      59 of a CELL1 construct fop add true FOP2 true endof
+      60 of a CELL1 construct fop sub false FOP2 true endof
+      61 of a CELL1 construct fop mul true FOP2 true endof
+      62 of a CELL1 construct fop div false FOP2 true endof
       63 of a CELL1 construct fcc lt FCMP2 true endof
       64 of a CELL1 construct fcc gt FCMP2 true endof
       65 of a CELL1 construct fcc eq FCMP2 true endof
