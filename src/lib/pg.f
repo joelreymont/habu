@@ -163,7 +163,13 @@ $FFFFFFFFFFFFFFF8 constant CELL-MASK      \ round an arena offset up to a cell
 $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piece's length as a C int
 4 constant INT-BYTES                      \ a C int's size
 8 constant F64-LEN                        \ float8's binary form
-3 constant LOGIN-N                        \ dbname, password and the NULL ending each array
+\ libpq's TCP liveness settings. A link that drops without a word otherwise
+\ gives its socket no event until the OS's keepalive, about two hours idle.
+10 constant IDLE-S                        \ keepalives_idle: idle s before the first probe
+5 constant PROBE-S                        \ keepalives_interval: s between unanswered probes
+3 constant PROBES                         \ keepalives_count: unanswered probes that end the link without tcp_user_timeout; Windows ignores it
+30000 constant USER-TIMEOUT-MS            \ tcp_user_timeout, Linux only: ms the peer may go unheard while data or a probe is out
+7 constant LOGIN-N                        \ the four liveness settings, dbname, password and the NULL ending each array
 -1 constant NO-CONN                       \ RES-CONN of a free or half-claimed slot
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
@@ -525,6 +531,17 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    off ;
 
 
+\ len unwritten bytes at the arena's next cell-aligned offset, which they end;
+\ that offset. The caller fills them.
+: ARENA-ALIGNED ( n n -- n )
+   {: len:n slot:n :}
+   slot ARENA-U@ CELL 1 - + CELL-MASK and {: off:n :}
+   off len + {: end:n :}
+   slot end slot ARENA-U@ - ARENA-ENSURE
+   end slot ARENA-U!
+   off ;
+
+
 : ARENA-DIGITS ( n n -- ) {: value:n slot:n :}
    value DEC-BASE < if
       value DIGIT-ZERO + slot ARENA-BYTE+ exit
@@ -669,16 +686,16 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 \ u32 OIDs if one is typed, else NO-OFFSET; appended last, at the final base.
 : PARAM-ARRAY ( n -- n n n n )
    {: slot:n :}
-   slot ARENA-U@ CELL 1 - + CELL-MASK and {: off:n :}
    slot PARAM-N@ INT-BYTES * {: ints:n :}
-   off slot PARAM-N@ cells + {: lens:n :}
-   lens ints + {: fmts:n :}
    slot BINARY? {: binary:bool :}
    slot TYPED? {: typed:bool :}
-   binary if fmts ints + else lens then {: types:n :}
-   typed if types ints + else types then {: end:n :}
-   slot end slot ARENA-U@ - ARENA-ENSURE
-   end slot ARENA-U!
+   slot PARAM-N@ cells {: ptrs:n :}
+   binary if ints 2 * else 0 then {: lenfmt:n :}
+   typed if ints else 0 then {: oids:n :}
+   ptrs lenfmt + oids + slot ARENA-ALIGNED {: off:n :}
+   off ptrs + {: lens:n :}
+   lens ints + {: fmts:n :}
+   lens lenfmt + {: types:n :}
    slot off FILL-PARAM-ARRAY
    binary if slot lens fmts FILL-LENS-FORMATS then
    typed if slot types FILL-TYPES then
@@ -1775,25 +1792,55 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    s slot ;
 
 
-: NULL-ENDED ( ^u8 ^u8 ^u8 -- ) {: first second arr :}
-   first arr 0 ptr-field !
-   second arr 1 ptr-field !
-   NULL-ARG arr 2 ptr-field ! ;
+\ A keyword and its decimal value, staged as C strings; their offsets.
+: STAGE-SETTING ( str n n -- n n )
+   {: key:str value:n slot:n :}
+   key slot ARENA-CSTR value slot ARENA-INT ;
+
+
+\ The idx'th keyword and value of the login arrays at off, from offsets.
+: LOGIN-PAIR! ( n n n n n -- )
+   {: slot:n off:n idx:n key:n val:n :}
+   slot ARENA-BASE {: base :}
+   base key + base off + idx ptr-field !
+   base val + base off + LOGIN-N cells + idx ptr-field ! ;
+
+
+: LOGIN-END! ( n n -- )
+   {: slot:n off:n :}
+   slot ARENA-BASE off + {: keys :}
+   NULL-ARG keys LOGIN-N 1 - ptr-field !
+   NULL-ARG keys LOGIN-N cells + LOGIN-N 1 - ptr-field ! ;
+
+
+\ The login arrays' cell-aligned offset, the arena grown to end with them.
+: LOGIN-RESERVE ( n -- n )
+   {: slot:n :}
+   LOGIN-N 2 * cells slot ARENA-ALIGNED ;
 
 
 \ PQconnectStartParams's keyword and value arrays end the arena, written after
 \ its last growth, as PARAM-ARRAY's are; the conninfo stays at offset zero.
+\ The liveness settings come before dbname, so a conninfo that states one
+\ overrides it; the password comes after, so it overrides the conninfo's.
 : STAGE-LOGIN ( str n -- str n ) {: s:str slot:n :}
+   s" keepalives_idle" IDLE-S slot STAGE-SETTING {: k0:n v0:n :}
+   s" keepalives_interval" PROBE-S slot STAGE-SETTING
+   {: k1:n v1:n :}
+   s" keepalives_count" PROBES slot STAGE-SETTING {: k2:n v2:n :}
+   s" tcp_user_timeout" USER-TIMEOUT-MS slot STAGE-SETTING
+   {: k3:n v3:n :}
    s" dbname" slot ARENA-CSTR {: db:n :}
    s" password" slot ARENA-CSTR {: key:n :}
    s slot ARENA-CSTR {: pw:n :}
-   slot ARENA-U@ CELL 1 - + CELL-MASK and {: off:n :}
-   off LOGIN-N 2 * cells + {: end:n :}
-   slot end slot ARENA-U@ - ARENA-ENSURE
-   end slot ARENA-U!
-   slot ARENA-BASE {: base :}
-   base db + base key + base off + NULL-ENDED
-   base base pw + base off + LOGIN-N cells + NULL-ENDED
+   slot LOGIN-RESERVE {: off:n :}
+   slot off 0 k0 v0 LOGIN-PAIR!
+   slot off 1 k1 v1 LOGIN-PAIR!
+   slot off 2 k2 v2 LOGIN-PAIR!
+   slot off 3 k3 v3 LOGIN-PAIR!
+   slot off 4 db 0 LOGIN-PAIR!
+   slot off 5 key pw LOGIN-PAIR!
+   slot off LOGIN-END!
    s slot ;
 
 
@@ -1824,6 +1871,8 @@ public
 \ libpq's parse message can quote the conninfo's values, a password among them.
 \ The password never goes through that parse. An empty one is ignored, leaving
 \ the conninfo's or libpq's default; any other overrides both.
+\ Over TCP a dead link is found within about 30 s on Linux, an idle one within
+\ about a minute elsewhere; liveness settings the conninfo itself states win.
 : CONNECT-START ( str str -- connection )
    {: s:str ps:str :}
    OP-START
