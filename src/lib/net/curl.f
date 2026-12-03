@@ -26,9 +26,8 @@
 \ not `failed`. A body longer than the limit is `truncated` with exactly the
 \ limit appended; len is the bytes the transfer appended. A followed redirect's
 \ own body never reaches the vector; a `failed` or cancelled transfer may leave
-\ part of its body there. The first libcurl error wins; only an otherwise
-\ successful transfer maps a close failure to 23, and then a reply cut inside
-\ its header block to 18.
+\ part of its body there. The first libcurl error wins; an otherwise successful
+\ transfer whose reply was cut inside its header block is 18.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS, HTTP-VERSION,
 \ RECEIVED and FIRST-BYTE-US read an idle handle's last transfer, a failed one
@@ -235,10 +234,8 @@ $30 TASK:+USERS IO-STORAGE u8
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
 
 
-\ CURL* is OPAQUE here, and so is curl_slist* outside SLIST-RELEASE; both are
-\ declared `n`: both host ABIs pass a pointer and an integer in
-\ the same register. Only a span Habu or the callee really reads or writes is
-\ declared `^u8`. The two fixed arguments precede a variadic value.
+\ CURL* and curl_slist* are opaque and declared `n`, which every host ABI passes
+\ as it passes a pointer. The two fixed arguments precede a variadic value.
 VERSIONED-LIBRARY curl 4
 
 FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
@@ -258,9 +255,7 @@ FUNCTION: GETINFO-CELL curl_easy_getinfo ( n n ^u8 -- i32 )
 ;FUNCTION
 
 
-\ CURLM* is opaque like CURL*, every answer is a CURLMcode.
-\ curl_multi_info_read answers a CURLMsg* or zero, which is foreign memory this
-\ package copies before it reads.
+\ CURLM* is opaque like CURL*; every answer is a CURLMcode.
 FUNCTION: MULTI-INIT curl_multi_init ( -- n ) ;FUNCTION
 FUNCTION: MULTI-CLEANUP curl_multi_cleanup ( n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-ADD curl_multi_add_handle ( n n -- i32 ) ;FUNCTION
@@ -302,9 +297,8 @@ FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
 CAST: >BYTES ( n -- ^u8 )
 
 
-\ A URL, a header line or a response can carry a credential, so every text
-\ copy, request list and response buffer this file frees is zeroed first.
-\ libcurl's own receive and TLS buffers are outside that guarantee.
+\ A URL or a header line can carry a credential, so every text copy and request
+\ list this file frees is zeroed first; libcurl's own buffers are not.
 : WIPE ( n -- )
    >BYTES {: bytes :}
    bytes ZLEN 0 ?do 0 bytes i + c! loop ;
@@ -381,22 +375,19 @@ CAST: >BYTES ( n -- ^u8 )
    [: MEM:ALLOCATION>SPAN NOPROXY-JOIN ;] MEM:WITH-BYTES ;
 
 
-\ One record per CURL*, lasting exactly as long. S.HEADERS: the header lines
-\ of the current or last transfer. S.VALID: 0 none, VALID-WHOLE a response's
-\ headers, VALID-EARLY a stream's, published once its body began.
-\ S.REJECTED: 1 once the check rejected an address in the current transfer.
-\ S.PUBLIC: 1 while the handle is under PUBLIC-ONLY!.
-\ S.ERRNO-MARK: libcurl's OS errno as the transfer began, last made a
-\ socket or was about to send its request; S.ERRNO: its own, as it ended.
+\ One record per CURL*, lasting exactly as long.
 0 constant S.LIST
-8 constant S.HEADERS
+8 constant S.HEADERS        \ the current or last transfer's header lines
 16 constant S.ENDED
+\ 0 none, VALID-WHOLE a response's, VALID-EARLY a stream's once its body began
 24 constant S.VALID
-32 constant S.REJECTED
+32 constant S.REJECTED      \ 1 once the check rejected an address in this transfer
 40 constant S.CONNECTION
-48 constant S.ERRNO
+48 constant S.ERRNO         \ the transfer's own OS errno, as it ended
+\ libcurl's OS errno as the transfer began, last made a socket or was about to
+\ send its request
 56 constant S.ERRNO-MARK
-64 constant S.PUBLIC
+64 constant S.PUBLIC        \ 1 while the handle is under PUBLIC-ONLY!
 9 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
@@ -677,9 +668,8 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
 ' CONNECTION-KEEP PREREQ-BODY !
 
 
-\ libcurl must not reach for signals inside a tasked engine. A stall ends only
-\ its HTTP/2 stream; OPEN-SOCKET takes a dead connection out of the pool. TLS
-\ trusts the OS's store: a libcurl's own bundle path need not exist on the host.
+\ No signals inside a tasked engine. OPEN-SOCKET takes a dead connection out of
+\ the pool; TLS trusts the OS's store, as libcurl's bundle path may not exist.
 : DEFAULTS ( n -- n ) {: easy:n :}
    easy OPT-NO-SIGNAL 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM dup CURLE-OK <> if exit then drop
@@ -1035,11 +1025,8 @@ END-STRUCTURE
 $20 constant RECS-FIRST
 CELL constant CHUNK-HEAD
 
-\ BUFFER: and SCRATCH-BUFFER: allot zeroed storage on a cell-rounded address and
-\ a grown chunk is a mapping, page-aligned, which is the alignment every row
-\ below wants - the atomic record fields, the CURLMsg copy and the
-\ out-parameter cells libcurl reads and writes as aligned C objects. A
-\ program reads the first chunk as zero: no grown chunk, every record free.
+\ Zeroed, cell-aligned storage, as the atomic fields and libcurl's aligned C
+\ objects need; a program starts with no grown chunk and every record free.
 CHUNK-HEAD RECS-FIRST REC-BYTES * + SCRATCH-BUFFER: CURL-RECS
 
 \ The records the grown chunks hold, so zero is the first chunk alone. Grown
@@ -1289,11 +1276,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 idx REC R.BODY ! ;
 
 
-\ An owner that left never collects the response, even if FINISH already
-\ closed both streams and published it before the halt reached AWAIT. Runs
-\ under CURL-LOCK once the handle is out of the multi handle. An owner waiting
-\ in ABANDON, halted or in CLEANUP, is woken to free the record itself; the lock
-\ it takes to do so keeps it alive until this wake has landed.
+\ Under CURL-LOCK, out of the multi handle; no owner collects this response.
+\ An owner in ABANDON is woken to free the record; its lock outlasts the wake.
 : LEAVE-DONE ( n -- ) {: idx:n :}
    idx REC-EASY@ STATE-GET STATE-CLEAR-RESPONSE
    idx BODY-DROP
@@ -1430,9 +1414,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 \ True when the last status line's block reaches a line led by CR or LF, as
-\ libcurl ends one. Task-local scratch: BUF-CELL holds the scan offset,
-\ LEN-CELL the block's start, BLOCK-END-CELL its end, STATUS-SEEN-CELL whether
-\ a status line was seen.
+\ libcurl ends one. BUF-CELL is the scan offset, LEN-CELL the block's start.
 : FINAL-BLOCK? ( str -- bool ) {: source:str :}
    0 BUF-CELL LE:U64!
    0 LEN-CELL LE:U64!
@@ -1541,9 +1523,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    VALID-EARLY state STATE-VALID! ;
 
 
-\ Past the claim, readers hold CURL-LOCK, as the copy does until REQUEST-CHUNK;
-\ then the loop leaves the span until NEXT-ARM. A stream that ended keeps R.LEN
-\ bytes, and none once BODY-DROP freed them.
+\ The copy holds CURL-LOCK until REQUEST-CHUNK, then the loop leaves the span
+\ until NEXT-ARM. An ended stream keeps R.LEN bytes until BODY-DROP frees them.
 : STREAM-DELIVER ( n -- n ) {: idx:n :}
    idx REC-MODE@ MODE-STREAM <> if CURLM-OK exit then
    idx REC R.REQUEST atomic@ REQUEST-WAITING <> if CURLM-OK exit then
@@ -1715,9 +1696,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    LOOP-RUN LOOP-MRC ! ;
 
 
-\ However the loop ends - a multi call that failed, or a throw - no owner is
-\ left parked on a loop that is gone: every transfer in flight is ended first
-\ and what ended the loop is the task's answer, which LOOP-STOP rethrows.
+\ However the loop ends, by a failed multi call or a throw, every transfer in
+\ flight is ended first so no owner stays parked; LOOP-STOP rethrows the cause.
 : LOOP-BODY ( -- )
    CURLM-OK LOOP-MRC !
    [: LOOP-RUN-STORE ;] catch {: rc:n :}
@@ -1819,11 +1799,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    STATE-ABANDONED idx REC-STATE!
    true ;
 
-\ Every task exit precedes release of its TCB. Marking its records under the
-\ loop's lock stops a later copy or wake, but this runs after the task's
-\ cleanups, so it gives no vector or span back: each must outlive its record.
-\ It wakes the loop before releasing the lock, so the loop cannot stop and
-\ release the multi handle under that wake.
+\ Runs after the task's cleanups and frees no vector or span: each must outlive
+\ its record. The wake is under the lock, so no stop frees the multi first.
 : OWNER-END ( -- )
    TASK:SELF {: owner:^ :}
    CURL-LOCK TASK:GET
@@ -1894,9 +1871,8 @@ public
    1 LOOP-LIVE atomic! ;
 
 
-\ Ends the loop and gives the multi handle back. Every transfer
-\ must have been awaited first: a record that is not free is E-STATE. What
-\ ended the loop is rethrown here. After a stop the loop can be started again.
+\ Ends the loop and rethrows what ended it; a record not yet awaited is E-STATE.
+\ After a stop the loop can be started again.
 : LOOP-STOP ( -- )
    LOOP-LIVE atomic@ 0= if E-STATE throw then
    CURL-LOCK TASK:GET
@@ -2235,9 +2211,8 @@ public
 \ or connected none.
 : CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
 
-\ The errno the idle handle's last transfer's own failing socket call
-\ set, 0 when none did. libcurl holds the host's code, Winsock's on Windows,
-\ so it answers in OS-SOCKET:ERRNO's numbering.
+\ The errno the idle handle's last transfer's own failing socket call set, 0
+\ when none did; libcurl holds the host's code, Winsock's on Windows.
 : OS-ERRNO ( handle -- n )
    {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}

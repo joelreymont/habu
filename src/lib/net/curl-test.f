@@ -9,11 +9,11 @@
 \ needs, against this process's server on PORT.
 \ Run: bin/hb --load src/lib/net/curl-test.f
 \
-\ Failure hypotheses for incremental receive: a memstream may hide bytes until
-\ close, move its buffer while growing, or expose binary/UTF-8 fragments; a
-\ short NEXT span may duplicate, skip or overwrite bytes; completion may race
-\ a reader; a second mode or foreign owner may collect the wrong record; cancel
-\ and HALT may strand a parked reader or wake a dead TCB.
+\ Failure hypotheses for incremental receive: the record's vector may move its
+\ bytes while growing or expose binary/UTF-8 fragments; a short NEXT span may
+\ duplicate, skip or overwrite bytes; completion may race a reader; a second
+\ mode or foreign owner may collect the wrong record; cancel and HALT may strand
+\ a parked reader or wake a dead TCB.
 
 require src/lib/error.f
 require src/lib/prelude.f
@@ -146,7 +146,7 @@ $20 constant NUM-CAP
 1000 constant QUIET-MS                  \ long enough for a TFTP read request to go out
 $FE constant FILL-BYTE                  \ the sentinel NEXT must not write past a chunk
 $300 constant DRIBBLE-U                 \ the dribble body, served whole but slowly
-$3003 constant STREAM-U                \ forces several memstream growths and short reads
+$3003 constant STREAM-U                \ forces several vector growths and short reads
 $7F constant STREAM-CAP                 \ much shorter than the response
 $40 constant DRIBBLE-STEP               \ bytes per timed write
 100 constant DRIBBLE-GAP-MS
@@ -1797,8 +1797,8 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    ;MATCH ;
 
 
-\ TFTP's UDP socket stands in for HTTP/3's: had SOCKET-SETUP failed it, libcurl
-\ would answer 42 at once and send nothing, not 28 after the read request.
+\ TFTP's UDP socket stands in for HTTP/3's: had OPEN-SOCKET failed it, libcurl
+\ would send nothing and answer at once, not 28 after the read request.
 : TEST-UDP-SOCKET ( -- )
    OPEN-QUIET
    OPEN-HANDLE {: subject:CURL:handle :}
@@ -2987,7 +2987,7 @@ $10000 constant BOUNDED-CAP
 create BOUNDED-BUF BOUNDED-CAP allot
 variable BOUNDED-READ
 variable BOUNDED-BAD                     \ chunks that are not the body at their offset
-variable BOUNDED-MOST                    \ the largest memstream length after a NEXT
+variable BOUNDED-MOST                    \ the most bytes the body vector held after a NEXT
 
 : BOUNDED-TAKE ( CURL:handle len -- ) {: subject:CURL:handle u:len :}
    u LEN>N {: count:n :}
@@ -3011,9 +3011,8 @@ variable BOUNDED-MOST                    \ the largest memstream length after a 
    0= until ;
 
 
-\ The server writes far faster than NEXT takes, so a loop that kept every
-\ untaken byte would hold the whole body; a paused read holds the stream hold
-\ and at most one piece.
+\ The server writes far faster than NEXT takes: a loop that kept every untaken
+\ byte would hold the whole body, a paused read the stream hold and one piece.
 : BOUNDED-RUN ( -- )
    s" a streamed body holds only what NEXT has not taken" T-LABEL
    HUGE-ALLOC HUGE-SENT !
@@ -4066,9 +4065,8 @@ TIGHT-FILL
    [: CLOSE-FILLERS [: SAVED-LIMIT @ FD-LIMIT:SOFT! ;] catch 0 T= ;] finally ;
 
 
-\ With the descriptor table full, libcurl cannot make the multi handle's wake
-\ socket, so LOOP-START's first wakeup fails; curl's global init ran in an
-\ earlier test, so that socket is the first descriptor the loop needs.
+\ With the descriptor table full, libcurl makes no wake socket for the multi
+\ handle, the loop's first descriptor once an earlier test ran global init.
 : TEST-WAKE-REJECTED ( -- )
    FD-LIMIT:SOFT SAVED-LIMIT !
    s" stderr.txt" CAPTURE-BUF UNDER-ROOT {: u:n :}
@@ -4176,7 +4174,6 @@ TIGHT-FILL
 
 public
 
-\ `-- MODE PORT` runs CHILD-CASES against the server on PORT.
 : RUN ( -- )
    T-RESET
    SCRIPT-ARGC 0 > if CHILD-RUN T-REPORT exit then
