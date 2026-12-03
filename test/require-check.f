@@ -20,26 +20,27 @@
 \ would grant, and a call in a file a text included, once the file's own text
 \ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
 \ --verify-only gives each file the load's verdict, at the same place: a call in
-\ a body, a top-level token, a `;` that closes no definition, a tick, an EXPORT
-\ operand, one after a body, an `is` target, a TRUSTED: body or its clause, a
-\ word hb carries that another file called first, a `(` comment the source ends
-\ inside, at top level or in a body, and a top-level definer: learned, a storage
-\ definer of a library, or FUNCTION:, whether or not a `using` shadows it, and a
-\ `using` of a package no source makes, but not one only evaluated text makes.
-\ It checks the rest after a definer it rejects. A text a word evaluates and a
-\ body a definer renders are no file's: their calls are not judged and a require
-\ the text makes grants the file that evaluates it nothing, while the words they
-\ define are that file's. So are the types a definer's own text or its
-\ generates: row names. The file's own tokens are judged after such a text, one
-\ that throws too, and in such a body. A scan that follows no requires, of a
-\ buffer or the child's --index, is judged as no file's. A `names:` row's target
-\ and a name in a literal are no call. A part's top-level call stays fresh warm
-\ while its file is required, and rejects warm once it is not. A file loads with
-\ the require its rejection suggests, of an engine file whose name its own root
-\ holds, of a file whose path holds blanks and after the file moves its root,
-\ and is told a file only the working directory holds by its name there, unless
-\ the engine root holds that name. It is told a file hb carries by its name from
-\ a root that lacks that name where the engine root's src is a symlink.
+\ a body, a top-level token, a `;` that closes no definition, an EXPORT outside
+\ a package, a tick, an EXPORT operand, one after a body, an `is` target, a
+\ TRUSTED: body or its clause, a word hb carries that another file called first,
+\ a `(` comment the source ends inside, at top level or in a body, and a
+\ top-level definer: learned, a storage definer of a library, or FUNCTION:,
+\ whether or not a `using` shadows it, and a `using` of a package no source
+\ makes, but not one only evaluated text makes. It checks the rest after a
+\ definer it rejects. A text a word evaluates and a body a definer renders are
+\ no file's: their calls are not judged and a require the text makes grants the
+\ file that evaluates it nothing, while the words they define are that file's.
+\ So are the types a definer's own text or its generates: row names. The file's
+\ own tokens are judged after such a text, one that throws too, and in such a
+\ body. A scan that follows no requires, of a buffer or the child's --index, is
+\ judged as no file's. A `names:` row's target and a name in a literal are no
+\ call. A part's top-level call stays fresh warm while its file is required, and
+\ rejects warm once it is not. A file loads with the require its rejection
+\ suggests, of an engine file whose name its own root holds, of a file whose
+\ path holds blanks and after the file moves its root, and is told a file only
+\ the working directory holds by its name there, unless the engine root holds
+\ that name. It is told a file hb carries by its name from a root that lacks
+\ that name where the engine root's src is a symlink.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -873,6 +874,10 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/using-bad.f"
    s" error[E-USING-UNKNOWN]: no package is named `RQC-NO-PACKAGE`"
    s" require-check/using-bad.f:2:7" VERIFY-REJECTS
+   s" and an EXPORT outside a package" T-LABEL
+   s" test/fixtures/require-check/export-outside.f"
+   s" error[E-EXPORT-NO-PACKAGE]: `EXPORT` publishes a word from a package, and no package is open here"
+   s" require-check/export-outside.f:2:1" VERIFY-REJECTS
    s" and a family a SUMTYPE payload names, at its token" T-LABEL
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS

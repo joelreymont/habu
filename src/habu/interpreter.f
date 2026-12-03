@@ -1347,20 +1347,24 @@ EXPORT CHECK:EXPORT-UNSAFE
    then
    s src wid alias-record ;
 
-\ It names the `EXPORT` token, before its operand is read.
-: EXPORT-NO-PACKAGE ( -- )
+public
+\ Writes the record of the source token t, an `EXPORT` with no package open,
+\ through its help; the caller ends it, before the operand is read.
+: EXPORT-NO-PACKAGE-REJECT ( str -- ) {: t:str :}
    s" E-EXPORT-NO-PACKAGE" REJECTION:OPEN
    s" EXPORT" TICKS  s"  publishes a word from a package, and no package is open here" SAY
-   TOKEN$ REJECTION:AT  s" outside a package" SAY
+   t REJECTION:AT  s" outside a package" SAY
    REJECTION:HELP  s" write " SAY  s" EXPORT NAME" TICKS
-   s"  in a package, after " SAY  s" package P" TICKS
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
+   s"  in a package, after " SAY  s" package P" TICKS ;
+private
 
 \ In a package, publish an existing word under its tail into the current
 \ wordlist: its code, its immediate, wide and certified-input bits, and a
 \ does> definer's clause in the slot above.
 : PKG-EXPORT ( -- )
-   PKG-PUB-CELL CELL@ 0= if EXPORT-NO-PACKAGE then
+   PKG-PUB-CELL CELL@ 0= if
+      TOKEN$ EXPORT-NO-PACKAGE-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    PKG-NAME
    OVERLAY-GUARD
    TOKEN$ {: operand:str :}

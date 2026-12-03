@@ -3414,9 +3414,18 @@ private
    s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
    s src priv RES-FALSE CHECKER-EXPORT-ROW  true ;
 
+\ Rejects an `EXPORT` with no package open, as `--load` does, unless rendered
+\ text the run alone reads may have opened one.
+: EXPORT-GUARD ( -- )
+   CHECKER-AUTH-PACKAGE-ACTIVE? IF EXIT THEN
+   TOP-CUR-A @ TOP-CUR-U @ >str {: s:str :}
+   s UNSEEN-COVERS? IF EXIT THEN
+   s INTERPRETER:EXPORT-NO-PACKAGE-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
+
 \ The catch only disarms before a stop passes on.
 : RECORD-EXPORT ( -- )
    0 NEWEST-SYM !
+   EXPORT-GUARD
    NAME-TOKEN TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF NAME-STOP THEN
    CHECKER-AUTH-PACKAGE-ACTIVE? 0= IF EXIT THEN
