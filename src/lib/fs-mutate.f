@@ -275,8 +275,12 @@ private
 \ non-directory there throws cause: ENOTDIR for a parent, EEXIST for the last.
 : MKDIR-ONE ( str n -- ) {: s:str cause:n :}
    s >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if exit then
-   ERRNO EEXIST <> if E-FS-IO throw then
-   s DIR? 0= if E-FS-IO cause CAUSE-FAIL then ;
+   ERRNO EEXIST = if s DIR? if exit then cause else ERRNO then {: e:n :}
+   e CAUSE!
+   REASON:OPEN
+   s" cannot make " REASON:APPEND  s false REASON:QUOTE
+   s" : " REASON:APPEND  e ERRNO$ REASON:APPEND
+   E-FS-IO REASON:STOP ;
 
 public
 \ A root that is a directory makes nothing: CreateDirectoryW rejects a root
