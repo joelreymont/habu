@@ -1,6 +1,6 @@
 \ utf16-test.f - UTF-16 code units of UTF-8 spans, the byte back from a unit,
-\ their order, strict UTF-16LE conversion and strict UTF-16BE decoding, through
-\ src/lib/utf16.f.
+\ their order, strict UTF-16LE conversion, strict UTF-16BE decoding, and WTF-8
+\ to and from UTF-16LE in a span, through src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
 \ The cases pin edges and rejections, their counts and bytes written from the
 \ definitions. The property draws mixed texts and checks them against a model
@@ -194,6 +194,61 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
    UTF8-REJECTIONS
    LE-BUF RELEASE  LE-OUT RELEASE ;
 
+\ ---- WTF-8 and UTF-16LE in a span ----------------------------------------
+
+16 SPAN-BUFFER: WTF-OUT
+16 SPAN-BUFFER: WTF-BACK
+
+\ Each conversion writes want into a span of its length, and answers -1 into a
+\ span one byte shorter.
+: WTF8>LE= ( str str -- )
+   {: text:str want:str :}
+   text WTF-OUT want STR:LEN SPAN:TAKE UTF16:WTF8>LE want STR:LEN T=
+   WTF-OUT want STR:LEN SPAN:TAKE SPAN:$ want T$=
+   text WTF-OUT want STR:LEN 1- SPAN:TAKE UTF16:WTF8>LE -1 T= ;
+
+: LE>WTF8= ( str str -- )
+   {: le:str want:str :}
+   le WTF-OUT want STR:LEN SPAN:TAKE UTF16:LE>WTF8 want STR:LEN T=
+   WTF-OUT want STR:LEN SPAN:TAKE SPAN:$ want T$=
+   le WTF-OUT want STR:LEN 1- SPAN:TAKE UTF16:LE>WTF8 -1 T= ;
+
+: WTF-BOTH= ( str str -- )
+   {: le:str text:str :}
+   text le WTF8>LE=
+   le text LE>WTF8= ;
+
+: WTF-VECTORS ( -- )
+   s\" a\x00b\x00" s" ab" WTF-BOTH=                         \ ASCII
+   s\" a\x00\x00\x00b\x00" s\" a\x00b" WTF-BOTH=            \ an embedded NUL
+   s\" \x3D\xD8\x00\xDE" s\" \xF0\x9F\x98\x80" WTF-BOTH=    \ U+1F600, a pair
+   s\" \x00\xD8" s\" \xED\xA0\x80" WTF-BOTH=                \ a lone high surrogate
+   s\" \xFF\xDF" s\" \xED\xBF\xBF" WTF-BOTH= ;              \ a lone low surrogate
+
+\ Lone surrogates around a pair come back from their WTF-8.
+: WTF-ROUND-TRIP ( -- )
+   s\" a\x00\x00\xD8\x3D\xD8\x00\xDE\x00\xDC" {: le:str :}
+   le WTF-OUT UTF16:LE>WTF8 {: n:n :}
+   n 11 T=
+   WTF-OUT n SPAN:TAKE SPAN:$ WTF-BACK UTF16:WTF8>LE le STR:LEN T=
+   WTF-BACK le STR:LEN SPAN:TAKE SPAN:$ le T$= ;
+
+: WTF-REJECTIONS ( -- )
+   [: s\" \xED\xA0\x80\xED\xB0\x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ \ a pair split in two
+   [: s\" \x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                     \ a lone continuation
+   [: s\" \xED\xA0\x41" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                 \ a surrogate cut by A
+   [: s\" \xED\x41\x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                 \ ED cut by A
+   [: s\" \xF0\xA0\x80" WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ                 \ a four-byte prefix cut by the end
+   [: s\" \xED\xA0\x80" STR:DATA 2 >str WTF-OUT UTF16:WTF8>LE drop ;] UTF16:E-UTF8 TTHROWSQ \ a surrogate cut by the span's end
+   [: s" a" STR:DATA -1 >str WTF-OUT UTF16:WTF8>LE drop ;] E-STR-BOUNDS TTHROWSQ
+   [: s" ab" STR:DATA -2 >str WTF-OUT UTF16:LE>WTF8 drop ;] E-STR-BOUNDS TTHROWSQ
+   [: s\" a\x00b" WTF-OUT UTF16:LE>WTF8 drop ;] UTF16:E-UTF16 TTHROWSQ ;                \ an odd length
+
+: WTF ( -- )
+   WTF-VECTORS
+   WTF-ROUND-TRIP
+   WTF-REJECTIONS ;
+
 \ ---- A drawn text against a model built beside it --------------------------
 \ A text is a list of elements, each a scalar of a drawn UTF-8 width or a stray
 \ byte. The model holds its scalars' UTF-16LE and BE units and, per element
@@ -369,6 +424,7 @@ variable PAST
    OFFSET-INVALID
    REJECTIONS
    CONVERSIONS
+   WTF
    PROPERTY
    HIGHS
    COMPARES

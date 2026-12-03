@@ -1,16 +1,28 @@
 \ utf16.f - UTF-16 code units of UTF-8 text (UNITS and OFFSET, the measure LSP
 \ positions take by default), the order of two texts' units (COMPARE), strict
-\ UTF-16LE conversion both ways and strict UTF-16BE decoding. UNITS, OFFSET and
+\ UTF-16LE conversion both ways, strict UTF-16BE decoding, and WTF-8 to and from
+\ UTF-16LE in a caller's span (WTF8>LE, LE>WTF8). UNITS, OFFSET and
 \ COMPARE take each byte UTF8:NEXT answers as `raw-byte` as one unit, U+FFFD,
 \ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
 \ Substitution of Maximal Subparts") only for a truncated sequence that starts
 \ well (E2 82 then `A`, or F0 9F 98 at the span's end), which that practice
-\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS.
+\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS. Every
+\ conversion is strict: no replacement character, BOM, terminator or
+\ normalisation; NUL is ordinary; input may not overlap the destination. An
+\ APPEND- conversion appends to a vector without clearing it, which may move its
+\ storage; a negative length throws before a byte moves, any other throw may
+\ leave part of the append, which the caller discards. WTF-8 is UTF-8 that also
+\ spells a surrogate, U+D800 to U+DFFF, in its three bytes ED A0 80 to ED BF BF,
+\ so any UTF-16 converts to bytes and back unchanged: a pair is always the
+\ four-byte scalar it encodes. WTF8>LE and LE>WTF8 write from the span's start
+\ and answer the bytes written, or -1 when they do not fit, the span's bytes
+\ then unspecified.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/be.f
 require src/lib/error.f
 require src/lib/le.f
+require src/lib/span.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
@@ -173,14 +185,8 @@ private
 
 public
 
-\ Every conversion appends to a vector without clearing it, strictly:
-\ no replacement character, BOM, terminator or normalisation; NUL is ordinary.
-\ A negative length is E-STR-BOUNDS before a byte moves. Input may not overlap
-\ the destination's storage, which an append may move. A throw while
-\ converting may leave part of the append; the caller discards it.
-\ Two-byte little-endian units; a high-then-low pair is one scalar. An odd byte
-\ length or an unpaired surrogate, high (at the span's end included) or low, is
-\ E-UTF16.
+\ Two-byte little-endian units, a high-then-low pair one scalar; an odd byte
+\ length or an unpaired surrogate (a high at the span's end too) is E-UTF16.
 : APPEND-LE>UTF8 ( str ^VEC:vector<u8> -- )
    {: s:str v:^ :}
    s [: LE:U16@ ;] v DECODE-UNITS ;
@@ -198,5 +204,111 @@ public
    s STR:LEN 0 < if E-STR-BOUNDS throw then
    0 begin dup s STR:LEN < while s v ENCODE-STEP repeat
    drop ;
+
+private
+
+$ED constant SURROGATE-LEAD
+$E0 constant SURROGATE-MASK
+$A0 constant SURROGATE-SECOND
+3 constant SURROGATE-BYTES
+$0F constant THREE-LEAD-BITS
+$C0 constant CONT-MASK
+$80 constant CONT-TAG
+$3F constant CONT-BITS
+6 constant CONT-SHIFT
+
+: SURROGATE? ( n -- bool )
+   {: unit:n :}
+   unit HIGH-FIRST >= unit LOW-END < and ;
+
+\ The surrogate WTF-8 spells in the three bytes at the byte, else 0.
+: SURROGATE@ ( str n -- n )
+   {: s:str at:n :}
+   at SURROGATE-BYTES + s STR:LEN > if 0 exit then
+   s STR:DATA at + {: p:^ :}
+   p c@ {: lead:n :}  p 1+ c@ {: second:n :}  p 2 + c@ {: third:n :}
+   lead SURROGATE-LEAD =
+   second SURROGATE-MASK and SURROGATE-SECOND = and
+   third CONT-MASK and CONT-TAG = and 0= if 0 exit then
+   lead THREE-LEAD-BITS and CONT-SHIFT 2 * lshift
+   second CONT-BITS and CONT-SHIFT lshift or
+   third CONT-BITS and or ;
+
+: SURROGATE! ( n ^u8 -- )
+   {: unit:n p:^ :}
+   SURROGATE-LEAD p c!
+   unit CONT-SHIFT rshift CONT-BITS and CONT-TAG or p 1+ c!
+   unit CONT-BITS and CONT-TAG or p 2 + c! ;
+
+\ The scalar or surrogate as UTF-16LE at byte out of the span: the next byte,
+\ or -1 when it does not fit.
+: UNITS>SPAN ( n SPAN:span<u8> n -- n )
+   {: code:n dst out:n :}
+   code SCALAR-UNITS UNIT-BYTES * out + {: next:n :}
+   next dst SPAN:LEN > if -1 exit then
+   code PAIR-FIRST < if code dst out SPAN:AT LE:U16! next exit then
+   code SCALAR>PAIR {: high:n low:n :}
+   high dst out SPAN:AT LE:U16!
+   low dst out UNIT-BYTES + SPAN:AT LE:U16!
+   next ;
+
+: SURROGATE-STEP ( n n str SPAN:span<u8> -- n n )
+   {: at:n out:n s:str dst :}
+   s at SURROGATE@ {: unit:n :}
+   unit 0= if E-UTF8 throw then
+   unit HIGH? if
+      s at SURROGATE-BYTES + SURROGATE@ LOW? if E-UTF8 throw then
+   then
+   at SURROGATE-BYTES +  unit dst out UNITS>SPAN ;
+
+\ The character at byte at as units at byte out of the span: the next byte
+\ and out, out -1 when they do not fit.
+: WTF8-STEP ( n n str SPAN:span<u8> -- n n )
+   {: at:n out:n s:str dst :}
+   s at UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF swap dst out UNITS>SPAN ENDOF
+      raw-byte OF 2drop at out s dst SURROGATE-STEP ENDOF
+   ;MATCH ;
+
+\ The unit at byte at, or the scalar of a high-then-low pair there, and the
+\ bytes it takes.
+: CODE-AT ( str n -- n n )
+   {: s:str at:n :}
+   s STR:DATA at + LE:U16@ {: unit:n :}
+   unit HIGH? 0=  at UNIT-BYTES + s STR:LEN >=  or if unit UNIT-BYTES exit then
+   s STR:DATA at UNIT-BYTES + + LE:U16@ {: low:n :}
+   low LOW? 0= if unit UNIT-BYTES exit then
+   unit low PAIR>SCALAR UNIT-BYTES 2 * ;
+
+\ The code at byte at as WTF-8 at byte out of the span: the next byte and
+\ out, out -1 when it does not fit.
+: LE-STEP ( n n str SPAN:span<u8> -- n n )
+   {: at:n out:n s:str dst :}
+   s at CODE-AT {: code:n bytes:n :}
+   code SURROGATE? {: lone:bool :}
+   lone if SURROGATE-BYTES else code UTF8:SCALAR-WIDTH then out + {: next:n :}
+   at bytes +
+   next dst SPAN:LEN > if -1 exit then
+   lone if code dst out SPAN:AT SURROGATE! next exit then
+   code dst out SPAN:AT UTF8:SCALAR! drop next ;
+
+public
+
+\ A surrogate's three bytes are one unit; a high surrogate's bytes followed by a
+\ low one's, and every other byte APPEND-UTF8>LE rejects, are E-UTF8.
+: WTF8>LE ( str SPAN:span<u8> -- n )
+   {: s:str dst :}
+   s STR:LEN 0 < if E-STR-BOUNDS throw then
+   0 0 begin over s STR:LEN < over 0 >= and while s dst WTF8-STEP repeat
+   nip ;
+
+\ A high-then-low pair is one scalar, any other surrogate its three bytes. An
+\ odd byte length is E-UTF16.
+: LE>WTF8 ( str SPAN:span<u8> -- n )
+   {: s:str dst :}
+   s STR:LEN 0 < if E-STR-BOUNDS throw then
+   s STR:LEN UNIT-BYTES mod 0<> if E-UTF16 throw then
+   0 0 begin over s STR:LEN < over 0 >= and while s dst LE-STEP repeat
+   nip ;
 
 ;package

@@ -6,10 +6,6 @@
 \ is a HANDLE or, as the runtime's rows read it, 0, 1 or 2 for a standard
 \ handle (HANDLE-OF); a path is NUL-terminated WTF-8, converted to UTF-16 for
 \ each call.
-\ WTF-8 is UTF-8 that also spells a lone surrogate, U+D800 to U+DFFF, in the
-\ three bytes ED A0 80 to ED BF BF, so any UTF-16 name converts to bytes and
-\ back unchanged: a surrogate pair is always the four-byte character it
-\ encodes, never two three-byte surrogates.
 \ A marked WRITE to an overlapped handle goes through the handle's write
 \ record, made at its first such write, so a write that would wait stays in
 \ flight. Windows cancels a pending write when the thread that started it
@@ -51,6 +47,7 @@
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/utf16.f
 
 package OS-FILE
 
@@ -222,139 +219,28 @@ OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 : WIDE-LEN ( ^u8 -- n ) {: p:^ :}
    0 begin p over 2 * + LE:U16@ 0<> while 1+ repeat ;
 
-$D800 constant HIGH-FIRST
-$DC00 constant LOW-FIRST
-$E000 constant LOW-END
-$10000 constant PAIR-FIRST
-10 constant PAIR-SHIFT
-$3FF constant PAIR-MASK
-
-: HIGH? ( n -- bool ) {: u :} u HIGH-FIRST >= u LOW-FIRST < and ;
-: LOW? ( n -- bool ) {: u :} u LOW-FIRST >= u LOW-END < and ;
-
-\ The bytes of a sequence that starts with lead, 0 for a byte none starts
-\ with.
-: LEAD-LEN ( n -- n ) {: lead :}
-   lead $80 < if 1 exit then
-   lead $C2 < if 0 exit then
-   lead $E0 < if 2 exit then
-   lead $F0 < if 3 exit then
-   lead $F5 < if 4 exit then
-   0 ;
-
-\ The least and most second byte after lead, which reject an overlong form
-\ and a character past U+10FFFF; after ED, A0 to BF spell a surrogate.
-: SECOND-RANGE ( n -- n n ) {: lead :}
-   lead $E0 = if $A0 $BF exit then
-   lead $F0 = if $90 $BF exit then
-   lead $F4 = if $80 $8F exit then
-   $80 $BF ;
-
 : CONT? ( n -- bool ) $C0 and $80 = ;
 
-\ Whether the len-byte sequence at p is well formed. It reads no byte past
-\ the first that fails, so the path's NUL stops it.
-: WELL-FORMED? ( ^u8 n -- bool ) {: p:^ len :}
-   len 1 = if true exit then
-   p 1+ c@ {: second :}
-   p c@ SECOND-RANGE {: least most :}
-   second least < second most > or if false exit then
-   2 begin dup len < while
-      p over + c@ CONT? 0= if drop false exit then 1+
-   repeat drop true ;
-
-\ The code point a well-formed len-byte sequence at p spells.
-: CODE@ ( ^u8 n -- n ) {: p:^ len :}
-   len 1 = if p c@ exit then
-   p c@ $FF len 1+ rshift and
-   len 1 ?do 6 lshift p i + c@ $3F and or loop ;
-
-\ The code point as UTF-16 at unit out of dst, past U+FFFF as a surrogate
-\ pair; the next unit.
-: UNITS! ( n ^u8 n -- n ) {: code dst:^ out :}
-   dst out 2 * + {: at:^ :}
-   code PAIR-FIRST < if code at LE:U16! out 1+ exit then
-   code PAIR-FIRST - {: bits :}
-   bits PAIR-SHIFT rshift HIGH-FIRST + at LE:U16!
-   bits PAIR-MASK and LOW-FIRST + at 2 + LE:U16!
-   out 2 + ;
-
-\ Whether code is a lone low surrogate after a lone high one at unit out of
-\ dst: their six bytes spell a pair, which WTF-8 spells in four.
-: SPLIT-PAIR? ( n ^u8 n -- bool ) {: code dst:^ out :}
-   code LOW? 0= out 0= or if false exit then
-   dst out 1- 2 * + LE:U16@ HIGH? ;
-
-: UNIT-COUNT ( n -- n ) PAIR-FIRST < if 1 else 2 then ;
-
-\ The character at byte in of src as units from unit out of dst's cap units,
-\ the last kept for the NUL: the next byte and unit, and 0 or the errno that
-\ ends the conversion.
-: WIDE-STEP ( n n ^u8 ^u8 n -- n n n ) {: in out src:^ dst:^ cap :}
-   src in + {: p:^ :}
-   p c@ LEAD-LEN {: len :}
-   len 0= if in out EINVAL exit then
-   p len WELL-FORMED? 0= if in out EINVAL exit then
-   p len CODE@ {: code :}
-   code dst out SPLIT-PAIR? if in out EINVAL exit then
-   out code UNIT-COUNT + cap 1- > if in out ENAMETOOLONG exit then
-   in len + code dst out UNITS! 0 ;
-
 public
-\ The NUL-terminated WTF-8 at src as NUL-terminated UTF-16 in dst's cap
-\ units: 0, or EINVAL for malformed WTF-8, ENAMETOOLONG when it does not fit.
+\ The NUL-terminated WTF-8 at src as NUL-terminated UTF-16 in dst's cap units,
+\ at least 1: 0, or EINVAL for malformed WTF-8, ENAMETOOLONG when it does not fit.
 : >WIDE-CAP ( ^u8 ^u8 n -- n ) {: src:^ dst:^ cap :}
-   0 0 begin over src swap + c@ 0<> while
-      src dst cap WIDE-STEP {: e :}
-      e 0<> if 2drop e exit then
-   repeat
-   nip 2 * dst swap + 0 swap LE:U16! 0 ;
+   src dup ZLEN >str  dst cap 1- 2 * SPAN:MAKE
+   [: UTF16:WTF8>LE ;] catch {: len rc:n :}
+   rc UTF16:E-UTF8 = if EINVAL exit then
+   rc 0<> if rc throw then
+   len 0 < if ENAMETOOLONG exit then
+   0 dst len + LE:U16! 0 ;
 
 private
 \ The path as UTF-16 in dst's WIDE-UNITS.
 : >WIDE ( ^u8 ^u8 -- n ) WIDE-UNITS >WIDE-CAP ;
 
-\ WTF-8's bytes for the code point.
-: WTF8-WIDTH ( n -- n ) {: code :}
-   code $80 < if 1 exit then
-   code $800 < if 2 exit then
-   code PAIR-FIRST < if 3 exit then
-   4 ;
-
-\ The code point's width bytes at p: a lead holding its high bits, then six
-\ bits a byte, highest first.
-: WTF8! ( n ^u8 n -- ) {: code p:^ width :}
-   width 1 = if code p c! exit then
-   code width 1- 6 * rshift $FF00 width rshift $FF and or p c!
-   width 1 ?do
-      code width 1- i - 6 * rshift $3F and $80 or p i + c!
-   loop ;
-
-\ The code point at unit i of the units at src and the units it takes: a
-\ high surrogate before a low one is their pair, any other unit itself.
-: CODE-AT ( ^u8 n n -- n n ) {: src:^ units i :}
-   src i 2 * + LE:U16@ {: u :}
-   u HIGH? 0= i 1+ units >= or if u 1 exit then
-   src i 1+ 2 * + LE:U16@ {: v :}
-   v LOW? 0= if u 1 exit then
-   u HIGH-FIRST - PAIR-SHIFT lshift v LOW-FIRST - or PAIR-FIRST + 2 ;
-
-\ The code point at unit i of src as WTF-8 at byte at of dst's cap bytes: the
-\ next unit and byte, or -1 as the byte when it does not fit.
-: OUT-STEP ( n n ^u8 n ^u8 n -- n n ) {: i at src:^ units dst:^ cap :}
-   src units i CODE-AT {: code k :}
-   code WTF8-WIDTH {: width :}
-   at width + cap > if i -1 exit then
-   code dst at + width WTF8!
-   i k + at width + ;
-
 public
 \ The n UTF-16 units at src as WTF-8 in dst's cap bytes, unterminated: their
 \ length, or -1 when they do not fit.
 : WIDE> ( ^u8 n ^u8 n -- n ) {: src:^ units dst:^ cap :}
-   0 0 begin over units < over 0 >= and while
-      src units dst cap OUT-STEP
-   repeat nip ;
+   src units 2 * >str  dst cap SPAN:MAKE UTF16:LE>WTF8 ;
 
 private
 \ OPEN's flags: Habu's portable open bits, with Darwin's numbers for the
@@ -1758,8 +1644,10 @@ private
 : DIRENT! ( n n ^u8 n -- n ) {: off at out:^ cap :}
    DIR-BLOCK off + {: info:^ :}
    out at + {: ent:^ :}
+   cap at - DIRENT-NAME-OFFSET - 1- {: room :}
+   room 0 < if -1 exit then
    info NAME-OFF + info NAME-BYTES-OFF + LE:U32@ 2 /
-   ent DIRENT-NAME-OFFSET + cap at - DIRENT-NAME-OFFSET - 1- WIDE>
+   ent DIRENT-NAME-OFFSET + room WIDE>
    {: len :}
    len 0 < if -1 exit then
    DIRENT-NAME-OFFSET len + 1+ 7 + -8 and {: rec :}
