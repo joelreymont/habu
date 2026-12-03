@@ -287,7 +287,9 @@ private
    v bytes +INT v s" ) AS n FROM (SELECT " +SQL
    plan p names v +OBJECT v s"  AS b" +SQL
    ranked if v s" ,i" +SQL then
-   plan v p +FROM-WHERE v s" ) AS q) AS r" +TEXT v ;
+   \ OFFSET 0 keeps PostgreSQL from pulling q up, which would plan the
+   \ object expression twice: in the window's sum and in the output.
+   plan v p +FROM-WHERE v s"  OFFSET 0) AS q) AS r" +TEXT v ;
 
 : ASK-SQL ( ^plan n ^relation -- ^rel )
    {: plan query:n r:^ :}
