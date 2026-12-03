@@ -15,9 +15,11 @@ const linuxGpu = process.platform === "linux"
 // answers. --disable-extensions keeps out the extensions a machine installs in
 // every new profile, whose tabs take the foreground and leave the test's page
 // hidden, where it draws no frames; --disable-background-networking keeps
-// Chrome's own requests off the network.
+// Chrome's own requests off the network. --no-sandbox lets Chrome start on a
+// host that forbids the user namespace its sandbox needs, as Ubuntu does,
+// which otherwise stops it, as src/lib/browser/chrome.f's SWITCHES say.
 export function launch(chrome, profile, log) {
-  return Bun.spawn([chrome, "--headless=new", "--no-first-run", "--no-default-browser-check",
+  return Bun.spawn([chrome, "--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
     "--password-store=basic", "--disable-extensions", "--disable-background-networking",
     "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--disable-gpu-sandbox", ...linuxGpu,
     "--disable-updater-scheduler", `--breakpad-dump-location=${profile}`, "--remote-debugging-port=0",
