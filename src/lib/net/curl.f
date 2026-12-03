@@ -34,7 +34,7 @@
 \ included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
-\ calls the vector's allocator, so each whole-body record holds a window: open,
+\ calls a whole body's allocator, so each whole-body record holds a window: open,
 \ the callback appends a piece that fits the block's room; full, a piece did
 \ not fit, the callback answered CURL_WRITEFUNC_PAUSE and woke the owner;
 \ ready, AWAIT reserved the room on the owner's task and woke the loop, which
@@ -42,17 +42,21 @@
 \ back; closed, the limit cut a piece short, which ends the transfer.
 \
 \ Header lines land through a callback in a vector the handle keeps, and the
-\ final block is appended to a caller's vector. A streamed body is an
-\ open_memstream stream libcurl writes with fwrite, copied from there into
-\ caller spans. The loop task wakes a stream's owner for every chunk and end,
-\ and parks in curl_multi_poll outside CURL-LOCK, which returns once a socket
+\ final block is appended to a caller's vector. A streamed body lands through
+\ a callback in a vector the record keeps, copied from there into caller
+\ spans. The loop task wakes a stream's owner for every chunk and end, and
+\ parks in curl_multi_poll outside CURL-LOCK, which returns once a socket
 \ libcurl waits on is ready, one of its timers is due or curl_multi_wakeup was
-\ called. A streamed record's memstream
-\ is rewound once all it holds is copied into spans NEXT-ARM armed. Its receive
-\ keeps the server's pace until the memstream holds STREAM-HOLD-BYTES, copied
-\ or not, and is then paused until the rewind, so a fast server waits in the
-\ kernel's window. The pause is decided between curl_multi_perform calls, so a
-\ stream holds at most the hold and one call's writes (0.6 MiB on loopback).
+\ called.
+\
+\ A stream's pace is a machine whose state, R.PAUSED, is flowing or held. A
+\ piece arriving while flowing is appended whole if the vector holds fewer than
+\ STREAM-HOLD-BYTES; otherwise the callback answers CURL_WRITEFUNC_PAUSE,
+\ libcurl keeps the piece, and the stream is held. Once the owner has copied
+\ all the vector holds into spans NEXT-ARM armed, the loop empties it in either
+\ state, and a held stream resumes: libcurl hands the kept piece back and it
+\ is flowing. A fast server waits in the kernel's window, and a stream holds
+\ at most the hold and one piece (CURL_MAX_WRITE_SIZE, 16384 bytes).
 \
 \ curl_multi_wakeup says "a record changed": a START, a NEXT-ARM, a ready
 \ window, a CANCEL, an abandoned record or the stop; the loop scans the table
@@ -232,8 +236,8 @@ $C8 TASK:+USERS IO-STORAGE u8
 : TYPE-LEN ( -- ^u8 ) $C0 IO-STORAGE ;
 
 
-\ CURL* and FILE* are OPAQUE here, and so is curl_slist* outside SLIST-RELEASE;
-\ all three are declared `n`: both host ABIs pass a pointer and an integer in
+\ CURL* is OPAQUE here, and so is curl_slist* outside SLIST-RELEASE; both are
+\ declared `n`: both host ABIs pass a pointer and an integer in
 \ the same register. Only a span Habu or the callee really reads or writes is
 \ declared `^u8`. The two fixed arguments precede a variadic value.
 VERSIONED-LIBRARY curl 4
@@ -270,12 +274,7 @@ FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
 
 PROCESS-SYMBOLS
 
-FUNCTION: STREAM-CLOSE fclose ( n -- i32 ) ;FUNCTION
-FUNCTION: STREAM-FLUSH fflush ( n -- i32 ) ;FUNCTION
-FUNCTION: STREAM-SEEK fseek ( n n n -- i32 ) ;FUNCTION
 FUNCTION: ENV-READ getenv ( ^u8 -- n ) ;FUNCTION
-FUNCTION: RELEASE free ( n -- ) ;FUNCTION
-FUNCTION: MEMSTREAM open_memstream ( ^u8 ^u8 -- n ) ;FUNCTION
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -311,8 +310,7 @@ CAST: >BYTES ( n -- ^u8 )
 
 \ A URL, a header line or a response can carry a credential, so every text
 \ copy, request list and response buffer this file frees is zeroed first.
-\ libcurl's own receive and TLS buffers, and the copies open_memstream leaves
-\ behind as it grows a streamed body, are outside that guarantee.
+\ libcurl's own receive and TLS buffers are outside that guarantee.
 : BYTES-WIPE ( n n -- )
    {: source:n u:n :}
    source >BYTES {: bytes :}
@@ -321,14 +319,6 @@ CAST: >BYTES ( n -- ^u8 )
 
 : WIPE ( n -- )
    dup >BYTES ZLEN BYTES-WIPE ;
-
-
-\ A body whose stream never published a buffer is zero, which owns nothing.
-: BYTES-RELEASE ( n n -- )
-   {: source:n u:n :}
-   source 0= if exit then
-   source u BYTES-WIPE
-   source RELEASE ;
 
 
 \ libcurl reads a NUL-terminated copy and duplicates it for itself, so the copy
@@ -557,22 +547,6 @@ CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
    loop ;
 
 
-\ The two cells open_memstream publishes the finished buffer and its length in
-\ are the record's, because the task that closes the stream is the loop and
-\ not the task that opened it.
-: STREAM-OPEN ( ^u8 ^u8 -- n ) {: buf len :}
-   buf CELL-CLEAR
-   len CELL-CLEAR
-   buf len MEMSTREAM ;
-
-
-\ open_memstream publishes its buffer and length when the stream closes; the
-\ buffer is the caller's to free from then on.
-: STREAM-TAKE ( n ^u8 ^u8 -- n n n ) {: stream:n buf len :}
-   stream STREAM-CLOSE 0= if CURLE-OK else CURLE-WRITE-ERROR then
-   buf LE:U64@ len LE:U64@ rot ;
-
-
 \ A body the limit cut short is `truncated` whatever code ends the transfer:
 \ 23 over HTTP/1.1, 56 over HTTP/2 on libcurl 8.7.1.
 : BODY-RC ( n bool -- n ) {: rc:n rejected:bool :}
@@ -593,12 +567,6 @@ CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
    easy INFO-STATUS INFO-CELL GETINFO-CELL CURLE-OK <> if 0 false exit then
    INFO-CELL LE:U64@ dup 0 < over MAX-STATUS > or if drop 0 false exit then
    true ;
-
-
-: BODY-COPY ( ^u8 n n -- ) {: target source:n u:n :}
-   u 0= if exit then
-   source 0= if E-RESULT throw then
-   source >BYTES target u BYTE-COPY ;
 
 
 : FETCH-RESULT ( n n bool -- fetch-result ) {: status:n u:n full:bool :}
@@ -1015,9 +983,7 @@ $100000 constant STREAM-HOLD-BYTES
 0 constant CURLM-OK
 1 constant MSG-DONE                       \ CURLMSG_DONE
 42 constant CURLE-ABORTED                 \ CURLE_ABORTED_BY_CALLBACK
-1 constant CURLPAUSE-RECV
 0 constant CURLPAUSE-CONT
-0 constant SEEK-SET
 
 \ struct CURLMsg {int msg; CURL *easy_handle; union {void *whatever; CURLcode
 \ result;} data;}, on AArch64 with its int padded.
@@ -1062,7 +1028,6 @@ BEGIN-STRUCTURE REC-BYTES
    CELL +FIELD R.STATE
    CELL +FIELD R.EASY
    CELL +FIELD R.CAP                      \ the limit, or the armed span's length
-   CELL +FIELD R.STREAM
    CELL +FIELD R.ADDED                    \ the handle is in the multi handle
    CELL +FIELD R.KIND
    CELL +FIELD R.STATUS
@@ -1071,9 +1036,9 @@ BEGIN-STRUCTURE REC-BYTES
    CELL +FIELD R.MODE
    CELL +FIELD R.REQUEST
    CELL +FIELD R.OFFSET
-   CELL +FIELD R.BODY
+   CELL +FIELD R.BODY                     \ a streamed body's vector
    CELL +FIELD R.DELIVERED
-   CELL +FIELD R.PAUSED                   \ the loop paused the handle's receive
+   CELL +FIELD R.PAUSED                   \ the pace machine: 0 flowing, 1 held
    CELL +FIELD R.OWNER                    \ the TCB pointer
    CELL +FIELD R.TARGET                   \ the span NEXT-ARM armed
    CELL +FIELD R.VEC                      \ a whole body's vector
@@ -1081,11 +1046,6 @@ BEGIN-STRUCTURE REC-BYTES
    CELL +FIELD R.WANTED                   \ the room a full window waits for
    CELL +FIELD R.THROW                    \ what the callback's append threw
    CELL +FIELD R.PRIVATE                  \ the handle's state record
-   \ open_memstream's buffer and length for a streamed body, because the
-   \ loop is what closes the stream and the opening task's row is not where
-   \ it can read.
-   CELL +FIELD R.BUF
-   CELL +FIELD R.BUF-LEN
 END-STRUCTURE
 
 \ One record per transfer, in cells the loop reads with atomic@ and atomic!.
@@ -1163,14 +1123,9 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
    drop CHUNK-REC ;
 
 
-: REC-BUF-CELL ( n -- ^u8 )  REC R.BUF BYTE-VIEW ;
-: REC-LEN-CELL ( n -- ^u8 )  REC R.BUF-LEN BYTE-VIEW ;
-
-
 : REC-STATE@ ( n -- n )     REC R.STATE atomic@ ;
 : REC-EASY@ ( n -- n )      REC R.EASY @ ;
 : REC-CAP@ ( n -- n )       REC R.CAP @ ;
-: REC-STREAM@ ( n -- n )    REC R.STREAM @ ;
 : REC-MODE@ ( n -- n )      REC R.MODE @ ;
 : REC-TARGET@ ( n -- ^u8 ) REC R.TARGET TARGET-SLOT @ ;
 : REC-OWNER@ ( n -- ^n ) REC R.OWNER OWNER-SLOT @ ;
@@ -1192,6 +1147,7 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
 : CLOSED? ( ^n -- bool ) WINDOW@ WINDOW-CLOSED = ;
 
 : VEC@ ( ^n -- ^VEC:vector<u8> ) R.VEC VEC-SLOT @ ;
+: BODY@ ( ^n -- ^VEC:vector<u8> ) R.BODY VEC-SLOT @ ;
 
 : ROOM ( ^VEC:vector<u8> -- n ) dup VEC:CAP swap VEC:COUNT - ;
 
@@ -1260,6 +1216,28 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    easy OPT-WRITE-DATA r FFI:>CELL SETOPT-NUM ;
 
 
+\ The pace machine's piece arriving, on the loop task.
+: STREAM-PUT ( str ^n -- n ) {: src:str r:^ :}
+   r BODY@ {: v:^ :}
+   v VEC:COUNT STREAM-HOLD-BYTES >= if
+      1 r R.PAUSED !
+      WRITE-PAUSE exit
+   then
+   src v VEC:APPEND
+   src STR:LEN ;
+
+
+\ size_t write(char *, size_t, size_t, void *record). A throw answers 0, which
+\ libcurl ends the transfer on with CURLE_WRITE_ERROR.
+CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
+
+: STREAM-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
+   data CURL-N>PTR {: r:^ :}
+   [: src size count * >str r STREAM-PUT ;] catch 0= if exit then
+   drop 0 ;
+' STREAM-BODY STREAM-WRITE-BODY !
+
+
 \ libcurl 8.18 leaves a handle whose transfer ended while paused blocked, and
 \ this limit's default unblocks it; releases after 8.18 fix it.
 : TRANSFER-SINK ( n n -- n ) {: easy:n state:n :}
@@ -1321,12 +1299,18 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ match a record whose transfer is over.
 : REC-RELEASE ( n -- ) {: idx:n :}
    0 idx REC R.EASY !
-   0 idx REC R.STREAM !
    0 idx REC R.BODY !
    MODE-WHOLE idx REC R.MODE !
    REQUEST-NONE idx REC R.REQUEST atomic!
    0 idx REC R.ADDED !
    STATE-FREE idx REC-STATE! ;
+
+
+\ A whole body's vector keeps what it was given; a streamed body is the
+\ record's own and is freed.
+: BODY-DROP ( n -- ) {: idx:n :}
+   idx REC BODY@ VEC:DELETE
+   0 idx REC R.BODY ! ;
 
 
 \ An owner that left never collects the response, even if FINISH already
@@ -1336,8 +1320,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ it takes to do so keeps it alive until this wake has landed.
 : LEAVE-DONE ( n -- ) {: idx:n :}
    idx REC-EASY@ STATE-GET STATE-CLEAR-RESPONSE
-   idx REC R.BODY @ idx REC R.LEN @ BYTES-RELEASE
-   0 idx REC R.BODY !
+   idx BODY-DROP
    idx REC-STATE@ STATE-LEAVING = if
       STATE-LEFT idx REC-STATE!
       idx REC-OWNER@ TASK:WAKE
@@ -1376,7 +1359,6 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : REC-FILL ( n n n -- ) {: idx:n easy:n mode:n :}
    easy idx REC R.EASY !
    0 idx REC R.CAP !
-   0 idx REC R.STREAM !
    0 idx REC R.ADDED !
    TASK:SELF idx REC R.OWNER OWNER-SLOT !
    KIND-FAILED idx REC R.KIND !
@@ -1391,29 +1373,14 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 idx REC R.PAUSED ! ;
 
 
-: REC-STREAM-TAKE ( n -- n n n ) {: idx:n :}
-   idx REC-STREAM@ idx REC-BUF-CELL idx REC-LEN-CELL STREAM-TAKE ;
-
-\ The handle forgets the record and the body stream, so it keeps no pointer to
-\ a closed one.
+\ The handle forgets the record, so it keeps no pointer to one that is freed.
 : SINKS-CLEAR ( n -- n ) {: idx:n :}
-   idx REC-EASY@ DATA-CLEAR
-   0 idx REC R.STREAM ! ;
-
-
-\ A whole body's vector keeps what it was given; a streamed body is the loop's
-\ own buffer and is freed.
-: BODY-DROP ( n -- n ) {: idx:n :}
-   idx REC-STREAM@ 0= if CURLE-OK exit then
-   idx REC-STREAM-TAKE {: body:n bodyu:n bodyrc:n :}
-   body bodyu BYTES-RELEASE
-   bodyrc ;
+   idx REC-EASY@ DATA-CLEAR ;
 
 
 : STREAM-DROP ( n -- n ) {: idx:n :}
-   idx BODY-DROP {: bodyrc:n :}
-   idx SINKS-CLEAR {: clear-rc:n :}
-   bodyrc clear-rc FIRST-ERROR ;
+   idx BODY-DROP
+   idx SINKS-CLEAR ;
 
 
 : FAILED-STORE ( n n -- ) {: idx:n rc:n :}
@@ -1529,16 +1496,12 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ owner that left gets no result: LEAVE-DONE wakes only an owner still waiting
 \ in ABANDON, which keeps this loop from waking a TCB the join released.
 : STREAM-FINISH ( n n -- n ) {: idx:n rc:n :}
-   idx REC-STREAM-TAKE {: source:n u:n bodyrc:n :}
    idx SINKS-CLEAR {: clear-rc:n :}
-   idx LEAVING? if
-      source u BYTES-RELEASE
-      idx LEAVE-DONE CURLM-OK exit
-   then
+   idx LEAVING? if idx LEAVE-DONE CURLM-OK exit then
    idx REC R.PRIVATE @ {: state:n :}
-   rc bodyrc FIRST-ERROR clear-rc FIRST-ERROR
+   rc clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
-   source idx REC R.BODY !
+   idx REC BODY@ VEC:COUNT {: u:n :}
    u idx REC R.LEN !
    idx REC-EASY@ STATUS-TRY {: status:n valid:bool :}
    status idx REC R.STATUS !
@@ -1600,20 +1563,14 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    VALID-EARLY state STATE-VALID! ;
 
 
-\ The loop alone calls fflush; past the claim, readers hold CURL-LOCK, as the
-\ copy does until REQUEST-CHUNK; then the loop leaves the span until NEXT-ARM.
+\ Past the claim, readers hold CURL-LOCK, as the copy does until REQUEST-CHUNK;
+\ then the loop leaves the span until NEXT-ARM. A stream that ended keeps R.LEN
+\ bytes, and none once BODY-DROP freed them.
 : STREAM-DELIVER ( n -- n ) {: idx:n :}
    idx REC-MODE@ MODE-STREAM <> if CURLM-OK exit then
    idx REC R.REQUEST atomic@ REQUEST-WAITING <> if CURLM-OK exit then
-   idx REC-STATE@ STATE-DONE = if
-      idx REC R.BODY @ idx REC R.LEN @ CURLM-OK
-   else
-      idx REC-STREAM@ STREAM-FLUSH 0= if
-         idx REC-BUF-CELL LE:U64@ idx REC-LEN-CELL LE:U64@ CURLM-OK
-      else 0 0 CURLE-WRITE-ERROR then
-   then
-   {: source:n u:n frc:n :}
-   frc CURLE-OK <> if idx frc FAIL-RUN exit then
+   idx REC-STATE@ STATE-DONE = if idx REC R.LEN @
+   else idx REC BODY@ VEC:COUNT then {: u:n :}
    u idx REC R.OFFSET @ > if
       idx REC-STATE@ STATE-DONE <> if idx HEADERS-PUBLISH then
       idx REC-CAP@ u idx REC R.OFFSET @ - min {: count:n :}
@@ -1623,7 +1580,8 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
          idx REC-EASY@ STATUS-TRY 0= if drop E-RESULT throw then
       then
       idx REC R.STATUS !
-      idx REC-TARGET@ source idx REC R.OFFSET @ + count BODY-COPY
+      idx REC BODY@ VEC:BYTES STR:DATA idx REC R.OFFSET @ +
+         idx REC-TARGET@ count BYTE-COPY
       idx REC R.OFFSET @ count + idx REC R.OFFSET !
       count idx REC R.DELIVERED !
       REQUEST-CHUNK idx REC R.REQUEST atomic!
@@ -1639,23 +1597,17 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURLM-OK ;
 
 
-\ A rewind first wipes what reads NEXT-ARM armed copied, before the resume, so
-\ what libcurl held lands at start.
+\ The pace machine's owner-copied-all step. The vector is emptied before the
+\ resume, inside which libcurl may hand the kept piece back.
 : PACE-STEP ( n -- n ) {: idx:n :}
-   idx REC-STREAM@ STREAM-FLUSH 0<> if CURLE-WRITE-ERROR exit then
-   idx REC-LEN-CELL LE:U64@ {: held:n :}
-   held idx REC R.OFFSET @ > if
-      held STREAM-HOLD-BYTES < if CURLE-OK exit then
-      idx REC R.PAUSED @ 0<> if CURLE-OK exit then
-      idx REC-EASY@ CURLPAUSE-RECV EASY-PAUSE dup CURLE-OK <> if exit then
-      1 idx REC R.PAUSED ! exit
-   then
-   idx REC-BUF-CELL LE:U64@ idx REC R.OFFSET @ BYTES-WIPE
-   idx REC-STREAM@ 0 SEEK-SET STREAM-SEEK 0<> if CURLE-WRITE-ERROR exit then
-   0 idx REC R.OFFSET !
-   idx REC R.PAUSED @ 0= if CURLE-OK exit then
-   0 idx REC R.PAUSED !
-   idx REC-EASY@ CURLPAUSE-CONT EASY-PAUSE ;
+   idx REC {: r:^ :}
+   r BODY@ {: v:^ :}
+   v VEC:COUNT r R.OFFSET @ > if CURLE-OK exit then
+   v 0 VEC:RESIZE
+   0 r R.OFFSET !
+   r R.PAUSED @ 0= if CURLE-OK exit then
+   0 r R.PAUSED !
+   r R.EASY @ CURLPAUSE-CONT EASY-PAUSE ;
 
 
 : STREAM-PACE ( n -- n ) {: idx:n :}
@@ -1758,8 +1710,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    st STATE-FREE = st STATE-CLAIMING = or st STATE-LEFT = or if exit then
    st STATE-DONE = if
       idx REC-MODE@ MODE-WHOLE = if exit then
-      idx REC R.BODY @ idx REC R.LEN @ BYTES-RELEASE
-      0 idx REC R.BODY !
+      idx BODY-DROP
       idx REC R.OFFSET @ idx REC R.LEN !
       idx CURLE-ABORTED FAILED-STORE
       idx REC R.REQUEST atomic@ REQUEST-WAITING = if
@@ -1990,19 +1941,22 @@ public
 private
 
 \ A whole body's sink is a window onto the owner's vector; a streamed one grows
-\ in the record's memstream until the loop copies it into a span NEXT-ARM armed.
+\ in the record's vector until the loop copies it into a span NEXT-ARM armed.
 : WHOLE-SINK ( n n ^VEC:vector<u8> -- n ) {: idx:n limit:n v:^ :}
    idx REC limit v WINDOW-INIT
    idx REC-EASY@ idx REC BODY-SINK ;
 
 
+\ The body can carry a credential, so it lives over HEAP:WIPING. libcurl calls
+\ STREAM-WRITE on the loop task.
 : STREAM-SINK ( n -- n ) {: idx:n :}
-   idx REC-BUF-CELL idx REC-LEN-CELL STREAM-OPEN {: stream:n :}
-   stream 0= if CURLE-OUT-OF-MEMORY exit then
-   stream idx REC R.STREAM !
-   idx REC-EASY@ {: easy:n :}
-   easy OPT-WRITE-FUNCTION 0 SETOPT-NUM dup CURLE-OK <> if exit then drop
-   easy OPT-WRITE-DATA stream SETOPT-NUM ;
+   idx REC {: r:^ :}
+   [: HEAP:WIPING 0 [type] u8 VEC:NEW r R.BODY VEC-SLOT ! ;] catch
+   0<> if CURLE-OUT-OF-MEMORY exit then
+   r R.EASY @ {: easy:n :}
+   STREAM-WRITE TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
+   easy OPT-WRITE-FUNCTION entry SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-WRITE-DATA r FFI:>CELL SETOPT-NUM ;
 
 
 : START-WITH-BODY ( handle n [ n -- n ] -- status )
@@ -2054,7 +2008,7 @@ private
    kind REQUEST-CHUNK = if
       REQUEST-NONE idx REC R.REQUEST atomic!
    else
-      idx REC R.BODY @ idx REC R.LEN @ BYTES-RELEASE
+      idx BODY-DROP
       idx REC-RELEASE
    then
    CURL-LOCK TASK:RELEASE

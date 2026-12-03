@@ -48,12 +48,12 @@ package CURL
    REC-COUNT ;
 
 
-\ The length the handle's record's memstream last published, read under the
-\ lock the loop publishes it under.
+\ The bytes the handle's record's body vector holds, read under the lock the
+\ loop appends under; none once the body is freed.
 : CURL-TEST:HELD ( CURL:handle -- n ) {: subject:CURL:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    CURL-LOCK TASK:GET
-   idx REC-LEN-CELL LE:U64@
+   idx REC R.BODY @ 0= if 0 else idx REC BODY@ VEC:COUNT then
    CURL-LOCK TASK:RELEASE ;
 
 
@@ -3007,7 +3007,7 @@ variable BOUNDED-MOST                    \ the largest memstream length after a 
 
 \ The server writes far faster than NEXT takes, so a loop that kept every
 \ untaken byte would hold the whole body; a paused read holds the stream hold
-\ and about one turn's.
+\ and at most one piece.
 : BOUNDED-RUN ( -- )
    s" a streamed body holds only what NEXT has not taken" T-LABEL
    HUGE-ALLOC HUGE-SENT !
