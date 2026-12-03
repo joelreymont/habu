@@ -1850,9 +1850,11 @@ variable PUB-COUNT
    dup s\" {\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" STR:STARTS-WITH?
    >r s\" \",\"diagnostics\":[]}}" STR:ENDS-WITH? r> and ;
 
+\ An empty body is MISFRAMED's, which has failed the case and read the rest.
 : CLEANUP-DRAIN ( -- )
    begin
-      HEAR NEXT-BODY dup CLEANUP-REPLY? if drop exit then
+      HEAR NEXT-BODY dup STR:LEN 0= if drop exit then
+      dup CLEANUP-REPLY? if drop exit then
       CLEANUP-EMPTY? LABEL$ T-LABEL TTRUE
    again ;
 
