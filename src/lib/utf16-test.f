@@ -1,10 +1,10 @@
 \ utf16-test.f - UTF-16 code units of UTF-8 spans, the byte back from a unit,
-\ strict UTF-16LE conversion and strict UTF-16BE decoding, through
+\ their order, strict UTF-16LE conversion and strict UTF-16BE decoding, through
 \ src/lib/utf16.f.
 \ Run: bin/hb --load src/lib/utf16-test.f
 \ The cases pin edges and rejections, their counts and bytes written from the
-\ definitions; each byte UTF8:NEXT answers as `raw-byte` is one unit. The
-\ property draws mixed texts and checks them against a model built beside them.
+\ definitions. The property draws mixed texts and checks them against a model
+\ built beside them.
 
 require src/lib/error.f
 require src/lib/fmt.f
@@ -79,11 +79,15 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 : OFFSET-EMPTY-NEGATIVE ( -- )
    s" " -1 UTF16:OFFSET drop ;
 
+: COMPARE-NEGATIVE-LENGTH ( -- )
+   s" a" STR:DATA -1 >str s" a" UTF16:COMPARE drop ;
+
 : REJECTIONS ( -- )
    [: NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ
    [: OFFSET-NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ
    [: OFFSET-NEGATIVE-INDEX ;] E-STR-BOUNDS TTHROWSQ
-   [: OFFSET-EMPTY-NEGATIVE ;] E-STR-BOUNDS TTHROWSQ ;
+   [: OFFSET-EMPTY-NEGATIVE ;] E-STR-BOUNDS TTHROWSQ
+   [: COMPARE-NEGATIVE-LENGTH ;] E-STR-BOUNDS TTHROWSQ ;
 
 : LE>UTF8= ( str str -- )
    {: le:str want:str :}
@@ -336,6 +340,21 @@ variable PAST
    UNIT-ENDS @ VEC:DELETE  BYTE-ENDS @ VEC:DELETE
    LE-OUT RELEASE  LE-BUF RELEASE  WANT-BE RELEASE  WANT-LE RELEASE  DRAWN RELEASE ;
 
+: COMPARE= ( str str n -- )
+   {: a:str b:str want:n :}
+   a b UTF16:COMPARE want T= ;
+
+\ U+10000 sorts below U+E000 in units, above it in bytes; U+103FF's low
+\ surrogate is above U+10400's, its high one below.
+: COMPARES ( -- )
+   s\" \xF0\x90\x80\x80" s\" \xEE\x80\x80" -1 COMPARE=
+   s\" \xEE\x80\x80" s\" \xF0\x90\x80\x80" 1 COMPARE=
+   s\" a\xC3\xA9" s\" a\xC3\xA9" 0 COMPARE=
+   s" ab" s" abc" -1 COMPARE=
+   s" abc" s" ab" 1 COMPARE=
+   s\" \xF0\x90\x8F\xBF" s\" \xF0\x90\x90\x80" -1 COMPARE=
+   s\" \xFFa" s\" \xEF\xBF\xBDa" 0 COMPARE= ;   \ a raw byte orders as U+FFFD
+
 \ The high surrogates' edges, and a low surrogate, which is none.
 : HIGHS ( -- )
    $D7FF UTF16:HIGH? TFALSE
@@ -352,6 +371,7 @@ variable PAST
    CONVERSIONS
    PROPERTY
    HIGHS
+   COMPARES
    T-REPORT
    s" utf16-test: ok" type cr ;
 

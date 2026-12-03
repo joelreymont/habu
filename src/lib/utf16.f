@@ -1,9 +1,11 @@
 \ utf16.f - UTF-16 code units of UTF-8 text (UNITS and OFFSET, the measure LSP
-\ positions take by default), strict UTF-16LE conversion both ways and strict
-\ UTF-16BE decoding. UTF-8 is read with UTF8:NEXT and written with
-\ UTF8:APPEND-SCALAR (src/lib/utf8-scalar.f): each byte UTF8:NEXT answers as
-\ `raw-byte` is one unit, the width of its U+FFFD. A negative length or unit index is
-\ E-STR-BOUNDS, as UTF8:NEXT rejects a negative length.
+\ positions take by default), the order of two texts' units (COMPARE), strict
+\ UTF-16LE conversion both ways and strict UTF-16BE decoding. UNITS, OFFSET and
+\ COMPARE take each byte UTF8:NEXT answers as `raw-byte` as one unit, U+FFFD,
+\ departing from Unicode's maximal-subpart practice (chapter 3, "U+FFFD
+\ Substitution of Maximal Subparts") only for a truncated sequence that starts
+\ well (E2 82 then `A`, or F0 9F 98 at the span's end), which that practice
+\ makes one U+FFFD. A negative length or unit index is E-STR-BOUNDS.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state.
 
 require src/lib/be.f
@@ -31,25 +33,25 @@ $3FF constant PAIR-MASK
 2 constant UNIT-BYTES
 8 constant BYTE-SHIFT
 $FF constant BYTE-MASK
+16 constant UNIT-BITS
+$FFFD constant REPLACEMENT
 
 : SCALAR-UNITS ( n -- n )
    PAIR-FIRST < if 1 else 2 then ;
 
+: NEXT-SCALAR ( str n -- n n )
+   UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF ENDOF
+      raw-byte OF nip REPLACEMENT swap ENDOF
+   ;MATCH ;
+
 : STEP ( n n str -- n n )
    {: units:n cursor:n s:str :}
-   s cursor UTF8:NEXT MATCH UTF8:scalar-step
-      scalar OF swap SCALAR-UNITS swap ENDOF
-      raw-byte OF nip 1 swap ENDOF
-   ;MATCH
-   swap units + swap ;
+   s cursor NEXT-SCALAR swap SCALAR-UNITS units + swap ;
 
 public
 
-\ A scalar below U+10000 is one unit, one at or above it a surrogate pair. One
-\ unit per raw byte departs from Unicode's maximal-subpart practice (chapter 3,
-\ "U+FFFD Substitution of Maximal Subparts") only for a truncated sequence that
-\ starts well (E2 82 then `A`, or F0 9F 98 at the span's end), which it counts
-\ as one unit.
+\ A scalar below U+10000 is one unit, one at or above it a surrogate pair.
 : UNITS ( str -- n )
    {: s:str :}
    s STR:LEN 0 < if E-STR-BOUNDS throw then
@@ -81,6 +83,41 @@ public
 : HIGH? ( n -- bool )
    {: unit:n :}
    unit HIGH-FIRST >= unit LOW-FIRST < and ;
+
+private
+
+\ A scalar's units in one number, the first unit in the high bits, so that
+\ numbers order as the units do.
+: UNIT-KEY ( n -- n )
+   {: c:n :}
+   c PAIR-FIRST < if c UNIT-BITS lshift exit then
+   c SCALAR>PAIR swap UNIT-BITS lshift or ;
+
+: KEY-STEP ( str n -- n n )
+   NEXT-SCALAR swap UNIT-KEY swap ;
+
+: ORDER ( n n -- n )
+   2dup < if 2drop -1 exit then
+   > if 1 else 0 then ;
+
+: STEP-BOTH ( n n str str -- n n n )
+   {: at-a:n at-b:n a:str b:str :}
+   a at-a KEY-STEP {: key-a:n next-a:n :}
+   b at-b KEY-STEP {: key-b:n next-b:n :}
+   next-a next-b key-a key-b ORDER ;
+
+public
+
+\ -1, 0 or 1 by .NET's String.CompareOrdinal order of the texts' units: a
+\ scalar at or above U+10000 sorts below U+E000..U+FFFF, a prefix first.
+: COMPARE ( str str -- n )
+   {: a:str b:str :}
+   a STR:LEN 0 <  b STR:LEN 0 <  or if E-STR-BOUNDS throw then
+   0 0 begin over a STR:LEN <  over b STR:LEN <  and while
+      a b STEP-BOTH dup 0<> if nip nip exit then drop
+   repeat
+   {: at-a:n at-b:n :}
+   a STR:LEN at-a -  b STR:LEN at-b -  ORDER ;
 
 private
 
