@@ -4,8 +4,8 @@
 \ section 3.5, without its `#`),
 \ whether a request path holds a dot segment, and http(s) URLs read: one's
 \ origin, whether a text is an origin alone, whether one is secure, a
-\ reference resolved against one, two compared by origin, and the request
-\ target sliced out. A file path
+\ reference resolved against one, two compared by origin, the request target
+\ sliced out, and one percent-encoded by the URL Standard's sets. A file path
 \ is bytes, as the file system takes them: a decoded NUL or `/` is kept.
 \ Input is checked and output measured before a byte is written, so no
 \ rejection leaves a byte behind. RESOLVE removes dot segments in place, after
@@ -132,6 +132,34 @@ $5D constant CLOSE-BRACKET
    {: c:n out:^ at:n kept :}
    c kept execute if c out at + c! at 1+ exit then
    c out at ESCAPE ;
+
+\ Writes the bytes at that offset, each one the quotation does not keep as
+\ upper-case `%XX`; answers the offset after them.
+: ENCODE-PIECE ( n ^u8 str [ n -- bool ] -- n )
+   {: at:n out:^ s:str kept :}
+   at s STR:LEN 0 ?do s STR:DATA i + c@ out rot kept ENCODE-BYTE loop ;
+
+\ The bytes the URL Standard's C0 control percent-encode set keeps, less a
+\ space, `"`, `<` and `>`, which its fragment, query and path sets add.
+: URL-KEPT? ( n -- bool )
+   {: c:n :}
+   c STR:SPACE > c $7F < and
+   c [char] " <> and  c [char] < <> and  c [char] > <> and ;
+
+\ The path percent-encode set's complement and `?` and `#`, which end a path.
+: PATH-KEPT? ( n -- bool )
+   {: c:n :}
+   c URL-KEPT?  c [char] ^ <> and  c [char] ` <> and  c [char] { <> and
+   c [char] } <> and ;
+
+\ The special-query percent-encode set's complement and `#`, which ends a query.
+: QUERY-KEPT? ( n -- bool )
+   {: c:n :}
+   c URL-KEPT?  c [char] ' <> and ;
+
+: FRAGMENT-KEPT? ( n -- bool )   \ the fragment percent-encode set's complement
+   {: c:n :}
+   c URL-KEPT?  c [char] ` <> and ;
 
 : FORM-KEPT? ( n -- bool )
    {: c:n :}
@@ -519,7 +547,7 @@ public
    v at len + s STR:DATA VEC:MAKE-ROOM {: src:^ :}
    v at len + VEC:ENSURE
    v VEC:BYTES STR:DATA {: out:^ :}
-   at s STR:LEN 0 ?do src i + c@ out rot kept ENCODE-BYTE loop drop ;
+   at out src s STR:LEN >str kept ENCODE-PIECE drop ;
 
 \ Appends the bytes as an RFC 3986 query component: unreserved bytes as they
 \ are, every other byte, a space included, as upper-case `%XX`.
@@ -534,6 +562,25 @@ public
    s HTTP-END {: from:n :}
    s HASH-END {: to:n :}
    s STR:DATA from + to from - >str ;
+
+\ Appends an http(s) URL with its path, query and fragment escaped by their sets
+\ and no other change; it may lie in the vector. Rejected as HTTP-AT rejects.
+: URL-ESCAPE+ ( str ^VEC:vector<u8> -- )
+   {: t:str v:^ :}
+   t HTTP-END {: p:n :}
+   t p PATH-END {: q:n :}
+   t HASH-END {: f:n :}
+   t p q p - STR:SLICE [: PATH-KEPT? ;] ENCODED-LEN
+   t q f q - STR:SLICE [: QUERY-KEPT? ;] ENCODED-LEN +
+   t f t STR:LEN f - STR:SLICE [: FRAGMENT-KEPT? ;] ENCODED-LEN +  p + {: len:n :}
+   v VEC:COUNT {: at:n :}
+   v at len + t STR:DATA VEC:MAKE-ROOM t STR:LEN >str {: s:str :}
+   v at len + VEC:ENSURE
+   v VEC:BYTES STR:DATA {: out:^ :}
+   s STR:DATA out at + p BYTE-COPY
+   at p + out s p q p - STR:SLICE [: PATH-KEPT? ;] ENCODE-PIECE
+   out s q f q - STR:SLICE [: QUERY-KEPT? ;] ENCODE-PIECE
+   out s f s STR:LEN f - STR:SLICE [: FRAGMENT-KEPT? ;] ENCODE-PIECE drop ;
 
 \ The scheme, the host, brackets kept, and the port HTTP-AT reads from an
 \ http(s) URL. Rejected as HTTP-AT rejects.

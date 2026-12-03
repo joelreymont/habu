@@ -2,7 +2,7 @@
 \ encoded as a web form, as a query component or with each byte a caller picks
 \ as `%XX`, bytes decoded from a form or a fragment, request paths checked
 \ for a dot segment, and http(s) URLs
-\ resolved, compared, sliced and checked for an origin alone, through
+\ resolved, compared, sliced, escaped and checked for an origin alone, through
 \ src/lib/uri.f.
 \ Run: bin/hb --load src/lib/uri-test.f
 
@@ -498,6 +498,60 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    v VEC:SPAN $ s" a b/a%20b%2F" T$=
    v VEC:DELETE ;
 
+\ The URL escaped into the emptied vector.
+: ESCAPED-URL$ ( str -- str )
+   DECODED @ 0 VEC:RESIZE
+   DECODED @ URI:URL-ESCAPE+
+   DECODED @ VEC:BYTES ;
+
+\ A path's space as `%20`; its `^`, `` ` ``, `{`, `}`, `"`, `<`, `>`, a control byte
+\ and DEL escaped and its `'` kept.
+: URL-PATHS ( -- )
+   s" https://h/portal-notice/Information om meddelandet.pdf" ESCAPED-URL$
+   s" https://h/portal-notice/Information%20om%20meddelandet.pdf" T$=
+   s\" http://h/a'b^`{c}\q<>\x01\x7F" ESCAPED-URL$ s" http://h/a'b%5E%60%7Bc%7D%22%3C%3E%01%7F" T$= ;
+
+\ A query's space and `'` escaped; its `?`, `&`, `=`, `^` and `` ` `` kept.
+: URL-QUERIES ( -- )
+   s" https://h/a?q=a b&x='y'?^`" ESCAPED-URL$
+   s" https://h/a?q=a%20b&x=%27y%27?^`" T$= ;
+
+\ A fragment's space and `` ` `` escaped; its `'`, `?` and `#` kept.
+: URL-FRAGMENTS ( -- )
+   s" https://h/a?b#x y`'?#" ESCAPED-URL$ s" https://h/a?b#x%20y%60'?#" T$= ;
+
+\ Each byte of a non-ASCII character in the path as its own `%XX`.
+: URL-UTF8 ( -- )
+   s" https://h/Å/é" ESCAPED-URL$ s" https://h/%C3%85/%C3%A9" T$= ;
+
+\ An escape and a bare `%` kept in the path, the query and the fragment.
+: URL-PERCENTS ( -- )
+   s" https://h/a%20b%?c%20d%#e%20f%" ESCAPED-URL$
+   s" https://h/a%20b%?c%20d%#e%20f%" T$= ;
+
+\ The text appended to `x`; a rejected text leaves `x` alone.
+: URL-REJECTED ( str n -- )
+   {: s:str code:n :}
+   DECODED @ 0 VEC:RESIZE
+   s" x" DECODED @ VEC:APPEND
+   [: s DECODED @ URI:URL-ESCAPE+ ;] code TTHROWSQ
+   DECODED @ VEC:BYTES s" x" T$= ;
+
+\ An authority with a port appended as it is, its scheme's and host's case
+\ kept; user information rejected.
+: URL-AUTHORITIES ( -- )
+   s" HTTPS://H.example:8443/a b" ESCAPED-URL$
+   s" HTTPS://H.example:8443/a%20b" T$=
+   s" https://u:p@h/a" E-URI-HOST URL-REJECTED ;
+
+\ The vector's own URL escaped into it while its block moves.
+: URL-OWN ( -- )
+   ALLOC-TEST:MOVING 0 [type] u8 VEC:NEW {: v:^ :}
+   s" http://h/a b?c d#e f" v VEC:APPEND
+   v VEC:SPAN $ v URI:URL-ESCAPE+
+   v VEC:SPAN $ s" http://h/a b?c d#e fhttp://h/a%20b?c%20d#e%20f" T$=
+   v VEC:DELETE ;
+
 : KEY-KEPT? ( n -- bool )
    dup [char] % <> swap [char] / <> and ;
 
@@ -604,6 +658,14 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    QUERY-OWN
    PERCENT-ENCODES
    PERCENT-PROPERTY
+   URL-PATHS
+   URL-QUERIES
+   URL-FRAGMENTS
+   URL-UTF8
+   URL-PERCENTS
+   URL-AUTHORITIES
+   URL-OWN
+   s" ftp://h/a b" E-URI-HTTP URL-REJECTED
    T-REPORT
    DECODED @ VEC:DELETE
    s" uri-test: ok" type cr ;
