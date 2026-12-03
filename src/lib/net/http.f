@@ -114,16 +114,10 @@ SCRATCH-VARIABLE ACCEPT-ARMED
 SCRATCH-VARIABLE WAKE-ARMED
 
 WORKER-STACK TASK:TASK LISTENER-TASK
-WORKER-STACK TASK:TASK WORKER-0
-WORKER-STACK TASK:TASK WORKER-1
-WORKER-STACK TASK:TASK WORKER-2
-WORKER-STACK TASK:TASK WORKER-3
-WORKER-STACK TASK:TASK WORKER-4
-WORKER-STACK TASK:TASK WORKER-5
-WORKER-STACK TASK:TASK WORKER-6
-WORKER-STACK TASK:TASK WORKER-7
 
-MAX-WORKERS TYPED-BUFFER WORKER-TCB ^n
+\ Each worker's task, null until a START that runs it makes it; a stop leaves
+\ it EMPTY for the next START.
+MAX-WORKERS TYPED-BUFFER WORKER-TCB ^n SCRATCH-ONLY
 
 \ The job each worker took last: its argument and, for a call, its quotation.
 MAX-WORKERS TYPED-BUFFER TAKEN-ARG n SCRATCH-ONLY
@@ -133,15 +127,6 @@ MAX-WORKERS TYPED-BUFFER TAKEN-RUN [ n -- ] SCRATCH-ONLY
 \ Zero is the main thread's own record, which is the thread every caller of STOP
 \ is on, so a hint before the first stop still reaches a thread that re-checks.
 1 TYPED-BUFFER STOPPER-TCB ^n SCRATCH-ONLY
-
-WORKER-0 0 WORKER-TCB !
-WORKER-1 1 WORKER-TCB !
-WORKER-2 2 WORKER-TCB !
-WORKER-3 3 WORKER-TCB !
-WORKER-4 4 WORKER-TCB !
-WORKER-5 5 WORKER-TCB !
-WORKER-6 6 WORKER-TCB !
-WORKER-7 7 WORKER-TCB !
 
 SCRATCH-VARIABLE LISTENER-CELL
 SCRATCH-VARIABLE BOUND-PORT
@@ -789,6 +774,14 @@ variable EXIT-HOOK-N
    [: SERVE-JOBS ;] catch {: code:n :}
    LEAVING
    code 0 <> if code throw then ;
+
+
+: MAKE-WORKERS ( -- )
+   WORKER-COUNT @ 0 ?do
+      i WORKER-TCB @ NULL-PTR = if
+         WORKER-STACK TASK:NEW i WORKER-TCB !
+      then
+   loop ;
 
 
 \ The cleanup is registered on the task before the task runs, so it is already
@@ -1526,6 +1519,7 @@ public
    0 START-ERROR atomic!
    0 STARTED !
    0 ACCEPTED-COUNT !
+   MAKE-WORKERS
    address port BIND-LISTENER
    [: workers OPEN-RESOURCES ;] catch {: code:n :}
    code 0 <> if RELEASE-RESOURCES code throw then

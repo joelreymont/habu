@@ -3573,15 +3573,25 @@ variable REJECTED-CODE
 
 : SAID ( str -- ) HTTP:E-WORKERS REASON:TEXT$ swap T$= ;
 
+
+: WORKERS-SAID ( n -- )
+   {: count:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   s" HTTP:START's workers " text VEC:APPEND
+   count FMT:INT$ text VEC:APPEND
+   s" : expected 1 to " text VEC:APPEND
+   HTTP:MAX-WORKERS FMT:INT$ text VEC:APPEND
+   s" ; give how many request workers to run" text VEC:APPEND
+   text VEC:BYTES SAID
+   text VEC:DELETE ;
+
 \ A worker count outside 1 to MAX-WORKERS and an idle deadline under 1 ms are
 \ each rejected before anything opens, with the setting, its value and the fix.
 : SETTINGS-CASE ( -- )
    [: LOOPBACK 0 0 IDLE-MS SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
-   s" HTTP:START's workers 0: expected 1 to 8; give how many request workers to run"
-   SAID
+   0 WORKERS-SAID
    [: LOOPBACK 0 HTTP:MAX-WORKERS 1+ IDLE-MS SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
-   s" HTTP:START's workers 9: expected 1 to 8; give how many request workers to run"
-   SAID
+   HTTP:MAX-WORKERS 1+ WORKERS-SAID
    [: LOOPBACK 0 ONE-WORKER 0 SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
    s" HTTP:START's idle 0 ms: expected at least 1 ms; give how long a connection may stay silent, 1 ms or more"
    SAID
