@@ -406,7 +406,7 @@ s" field `inner` holds `rr-pair<d>`" RR-DIAG? TTRUE
 s" C-REF ( ALLOC:region<w> -- ^rr-ref<w,c> ) [type] rr-ref<w,c> ALLOC:NEW-IN"  RR-CHECK -1 T=
 s" C-GW ( ALLOC:region<c> -- ALLOC:region<c> n ) [type] rr-pair<c> RR-GW"  RR-CHECK -1 T=
 s" C-GWO ( width-in<c,rr-box<a>> -- n ) RR-GW"  RR-CHECK 0 T=
-s" takes width-in<q,t>; the stack holds width-in<c,rr-box<a>>" RR-DIAG? TTRUE
+s" a stored type's width would be open; field `v` holds `a`" RR-DIAG? TTRUE
 REJECTION:CAPTURE
 s" : RR-H ( ^rr-pair<x> -- ^rr-pair<x> ^u8 ) dup byte-view ; : RR-K ( ^rr-pair<RIGID-REGION:rr-tok> -- ^rr-pair<RIGID-REGION:rr-tok> ^u8 ) RR-H ;"  TEST-EVAL:RC  70 T=
 s" linear type for a stored variable" RR-DIAG? TTRUE
