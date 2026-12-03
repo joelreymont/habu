@@ -785,12 +785,20 @@ SUITE unicode-casefold
    src/lib/unicode-test.f
 ;SUITE
 
+SUITE unicode-nfc
+   src/lib/unicode-nfc-test.f
+;SUITE
+
 SUITE unicode-class-exhaustive
    tools/unicode/class-verify-main.f
 ;SUITE
 
 SUITE unicode-decompose-exhaustive
    tools/unicode/decompose-verify-main.f
+;SUITE
+
+SUITE unicode-compose-exhaustive
+   tools/unicode/compose-verify-main.f
 ;SUITE
 
 SUITE unicode-case-exhaustive

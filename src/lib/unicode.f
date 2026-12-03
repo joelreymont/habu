@@ -1,6 +1,7 @@
 \ unicode.f - Unicode whitespace, locale-independent full casefold equality
 \ and full lowercasing, from the pinned Unicode 16.0.0 case data generated
-\ into src/lib/unicode/case-data.f. CASEFOLD= compares whole UTF-8 spans by
+\ into src/lib/unicode/case-data.f, and NFC from its composition and
+\ decomposition data. CASEFOLD= compares whole UTF-8 spans by
 \ full case folding (Straße equals STRASSE), with no normalization, keeping
 \ embedded NULs. FOLD appends a span's full case folding to a vector and
 \ LOWER its full lowercase, the span lying outside that vector, whose growth
@@ -16,14 +17,25 @@
 \ No language applies: each scalar maps by itself except U+03A3 under LOWER,
 \ which lowers by Final_Sigma as Rust's str::to_lowercase decides it, to ς
 \ when, past Case_Ignorable scalars, a Cased scalar precedes it and none
-\ follows. Every span word walks a span's mapped scalars with NEXT; only FOLD,
-\ LOWER, SIMPLE-UPPER and SIMPLE-LOWER allocate, growing the vector they
+\ follows. The case words walk a span's mapped scalars with NEXT; only FOLD,
+\ LOWER, SIMPLE-UPPER, SIMPLE-LOWER and NFC allocate, growing the vector they
 \ append to.
+\ NFC appends a span's Normalization Form C (UAX #15) to a vector, the span
+\ lying outside it, in place in the bytes it appends: the full canonical
+\ decomposition, Hangul syllables by arithmetic, is written as UTF-8; each
+\ run of nonzero canonical combining classes is copied to scratch past it and
+\ back one class at a time, lowest first, a stable sort; then one walk
+\ composes each scalar with the last starter when no scalar between has class
+\ 0 or one at least its own, else copies it down. A composite's UTF-8 is
+\ never longer than its pair's, so the composed bytes never overtake the
+\ bytes still to read.
 \ STORAGE CLASS. PROCESS-WIDE read-only tables; any task may call.
 
 require src/lib/unicode/class.f
 require src/lib/unicode/table.f
 require src/lib/unicode/case-data.f
+require src/lib/unicode/decompose.f
+require src/lib/unicode/compose-data.f
 require src/lib/utf8-scalar.f
 require src/lib/string.f
 require src/lib/span.f
@@ -53,6 +65,18 @@ $C0 constant CONTINUATION-MASK
 $80 constant CONTINUATION-TAG
 21 constant TARGET-BITS
 $1FFFFF constant TARGET-MASK
+\ Hangul syllables are SYLLABLE-BASE + (lead * VOWEL-COUNT + vowel) *
+\ TRAIL-COUNT + trail, trail 0 for none.
+$AC00 constant SYLLABLE-BASE
+11172 constant SYLLABLE-COUNT
+$1100 constant LEAD-BASE
+19 constant LEAD-COUNT
+$1161 constant VOWEL-BASE
+21 constant VOWEL-COUNT
+$11A7 constant TRAIL-BASE
+28 constant TRAIL-COUNT
+\ A class above every canonical combining class: nothing composes past it.
+256 constant BLOCKED
 
 \ A walk's mode: a span's scalars as they are, folded, lowered, by simple
 \ uppercase or lowercase, or by OrdinalIgnoreCase's uppercase.
@@ -203,6 +227,167 @@ $1FFFFF constant TARGET-MASK
       la2 lr2 ra2 rr2
    again ;
 
+: CLASS ( n -- n )
+   UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ROW
+   if 2 cells + @ else drop 0 then ;
+
+: SYLLABLE? ( n -- bool )
+   {: cp:n :}
+   cp SYLLABLE-BASE >= cp SYLLABLE-BASE SYLLABLE-COUNT + < and ;
+
+\ A syllable's leading and vowel jamo, and its trailing jamo or 0.
+: JAMO ( n -- n n n )
+   SYLLABLE-BASE - {: s:n :}
+   s VOWEL-COUNT TRAIL-COUNT * / LEAD-BASE +
+   s VOWEL-COUNT TRAIL-COUNT * mod TRAIL-COUNT / VOWEL-BASE +
+   s TRAIL-COUNT mod dup 0<> if TRAIL-BASE + then ;
+
+\ The UTF-8 length of a scalar's full canonical decomposition.
+: DECOMPOSED-WIDTH ( n -- n )
+   {: cp:n :}
+   cp SYLLABLE? if
+      cp JAMO {: l:n v:n t:n :}
+      l UTF8:SCALAR-WIDTH v UTF8:SCALAR-WIDTH +
+      t 0<> if t UTF8:SCALAR-WIDTH + then exit
+   then
+   cp UNICODE-DECOMPOSE:MAPPING {: type:n bytes:str :}
+   type UNICODE-DECOMPOSE:DT-CANONICAL <> if cp UTF8:SCALAR-WIDTH exit then
+   0 0 begin dup bytes STR:LEN < while
+      {: size:n at:n :}
+      bytes at SCALAR@ {: d:n next:n :}
+      size d recurse + next
+   repeat drop ;
+
+\ Writes a scalar's full canonical decomposition at an address and answers
+\ the address after it.
+: DECOMPOSE ( n ^u8 -- ^u8 )
+   {: cp:n to:^ :}
+   cp SYLLABLE? if
+      cp JAMO {: l:n v:n t:n :}
+      l to UTF8:SCALAR! v swap UTF8:SCALAR!
+      t 0<> if t swap UTF8:SCALAR! then exit
+   then
+   cp UNICODE-DECOMPOSE:MAPPING {: type:n bytes:str :}
+   type UNICODE-DECOMPOSE:DT-CANONICAL <> if cp to UTF8:SCALAR! exit then
+   to 0 begin dup bytes STR:LEN < while
+      {: out:^ at:n :}
+      bytes at SCALAR@ {: d:n next:n :}
+      d out recurse next
+   repeat drop ;
+
+: DECOMPOSED-BYTES ( str -- n )
+   {: text:str :}
+   0 0 begin dup text STR:LEN < while
+      {: size:n at:n :}
+      text at SCALAR@ {: cp:n next:n :}
+      size cp DECOMPOSED-WIDTH + next
+   repeat drop ;
+
+: DECOMPOSE-ALL ( str ^u8 -- )
+   {: text:str to:^ :}
+   to 0 begin dup text STR:LEN < while
+      {: out:^ at:n :}
+      text at SCALAR@ {: cp:n next:n :}
+      cp out DECOMPOSE next
+   repeat 2drop ;
+
+\ The cursor after the run of nonzero classes from a cursor.
+: RUN-END ( str n -- n )
+   {: text:str at:n :}
+   at begin
+      {: r:n :}
+      r text STR:LEN >= if r exit then
+      text r SCALAR@ {: cp:n next:n :}
+      cp CLASS 0= if r exit then
+      next
+   again ;
+
+\ Writes a run's scalars of one class from an address and answers the
+\ address after them and the least class in the run above it, else BLOCKED.
+: GATHER ( str ^u8 n -- ^u8 n )
+   {: run:str to:^ class:n :}
+   to BLOCKED 0 begin dup run STR:LEN < while
+      {: out:^ least:n at:n :}
+      run at SCALAR@ {: cp:n next:n :}
+      cp CLASS {: c:n :}
+      c class = if cp out UTF8:SCALAR! else out then
+      c class > c least < and if c else least then
+      next
+   repeat drop ;
+
+: SORT-RUN ( ^u8 str -- )
+   {: to:^ run:str :}
+   to 0 begin
+      {: out:^ class:n :}
+      run out class GATHER {: after:^ least:n :}
+      least BLOCKED = if exit then
+      after least
+   again ;
+
+: REORDER ( str ^u8 -- )
+   {: text:str scratch:^ :}
+   0 begin dup text STR:LEN < while
+      {: at:n :}
+      text at RUN-END {: end:n :}
+      end at = if
+         text at SCALAR@ nip
+      else
+         text STR:DATA at + {: from:^ :}
+         from scratch end at - BYTE-COPY
+         from scratch end at - >str SORT-RUN
+         end
+      then
+   repeat drop ;
+
+\ The scalar a pair composes to and true, else false.
+: COMPOSITE ( n n -- n bool )
+   {: first:n second:n :}
+   first LEAD-BASE - {: lead:n :}
+   second VOWEL-BASE - {: vowel:n :}
+   lead 0 >= lead LEAD-COUNT < and vowel 0 >= vowel VOWEL-COUNT < and and if
+      lead VOWEL-COUNT * vowel + TRAIL-COUNT * SYLLABLE-BASE + true exit
+   then
+   second TRAIL-BASE - {: trail:n :}
+   first SYLLABLE? first SYLLABLE-BASE - TRAIL-COUNT mod 0= and
+   trail 0 > and trail TRAIL-COUNT < and if first trail + true exit then
+   first second UNICODE-COMPOSE-DATA:KEY
+   UNICODE-COMPOSE-DATA:PAIRS UNICODE-TABLE:PAIR ;
+
+\ Copies n bytes between overlapping places, either way.
+: SHIFT ( ^u8 ^u8 n -- )
+   {: from:^ to:^ len:n :}
+   to from <= if from to len BYTE-COPY exit then
+   len 0 ?do from len 1- i - + c@ to len 1- i - + c! loop ;
+
+\ The scalar at r joins starter scp (sa, ws bytes) or is written at w; last is
+\ the class written last, BLOCKED at first. scp starts at U+0000, in no pair.
+: COMPOSE-STEP ( str n n n n n n -- n n n n n n )
+   {: text:str sa:n ws:n scp:n last:n r:n w:n :}
+   text r SCALAR@ {: cp:n next:n :}
+   cp CLASS {: class:n :}
+   last class < last 0= or if
+      scp cp COMPOSITE if
+         {: made:n :}
+         made UTF8:SCALAR-WIDTH {: wide:n :}
+         text STR:DATA sa + {: at:^ :}
+         at ws + at wide + w sa - ws - SHIFT
+         made at UTF8:SCALAR! drop
+         sa wide made last next w wide + ws - exit
+      then drop
+   then
+   cp text STR:DATA w + UTF8:SCALAR! drop
+   class 0= if w next r - cp else sa ws scp then
+   class next w next r - + ;
+
+\ Composes reordered bytes in place and answers their new length.
+: COMPOSE ( str -- n )
+   {: text:str :}
+   0 0 0 BLOCKED 0 0 begin
+      {: sa:n ws:n scp:n last:n r:n w:n :}
+      r text STR:LEN >= if w exit then
+      text sa ws scp last r w COMPOSE-STEP
+   again ;
+
 public
 
 : CASEFOLD= ( str str -- bool )
@@ -242,6 +427,18 @@ public
    {: left:str right:str :}
    left VALID-UTF8 right VALID-UTF8
    left ORDINAL-UPPERING right ORDINAL-UPPERING SAME-WALKS? ;
+
+\ Malformed UTF-8 throws E-UTF8 before the vector changes.
+: NFC ( str ^VEC:vector<u8> -- )
+   {: text:str v:^ :}
+   text VALID-UTF8
+   v VEC:COUNT {: old:n :}
+   text DECOMPOSED-BYTES {: size:n :}
+   v size size + VEC:EXTEND SPAN:$ STR:DATA {: at:^ :}
+   text at DECOMPOSE-ALL
+   at size >str {: out:str :}
+   out at size + REORDER
+   v old out COMPOSE + VEC:RESIZE ;
 
 seal-package
 ;package
