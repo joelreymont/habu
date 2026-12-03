@@ -34,7 +34,8 @@
 \ "draw", picks with ids 1 to 4 a pixel of the left square's face 1, of the
 \ right square's face 0, of the background and one below the canvas, over the
 \ flat triangle's plane. Typed "nearer", after
-\ "draw", draws ids 6 and 7, mesh 1 at z 0.5 and 0.625, the farther last,
+\ "draw", draws no rows, then, held behind that draw, ids 6 and 7, mesh 1
+\ at z 0.5 and 0.625, the farther last,
 \ through twice the identity moved by x 0.4, y -0.2 and z 0.5, so w is 2,
 \ and picks with id 5 a pixel of their face 1 that the identity leaves
 \ empty. Each picked event comes back as the text picked and its a, b, c and
@@ -443,6 +444,9 @@ TYPED-VARIABLE SHOWN held
    5 1 $BECCCCCD $BECCCCCD PLACE  5 6 0 $FFFFFFFF MARK
    6 1 $BECCCCCD $BECCCCCD PLACE  6 7 0 $FFFFFFFF MARK
    $3F200000 INSTANCE-ROWS 6 72 * + 44 + U32!  SHIFT
+   \ A draw of no rows first, read in the same run, holds the RENDER behind
+   \ it, so the PICK probes a held frame: it must read that frame's rows.
+   INSTANCE-ROWS 0 DRAW
    INSTANCE-ROWS 360 + 2 SHIFTED RENDER
    5 2 5 PICK ;
 

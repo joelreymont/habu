@@ -1070,8 +1070,9 @@ function grouped(rows, count, origin) {
 // The renderer holds each mesh by handle as a vertex buffer of its 12-byte
 // vertices and an index buffer of its u16 triangles, and its origin. draw
 // takes its rows, matrix, view, section, light and highlight words as its
-// record is read; a submitted draw writes the rows, each with its mesh's
-// origin, to an instance buffer and its words to a storage buffer, and
+// record is read; a submitted draw, and a pick's probe of a held draw, write
+// the rows, each with its mesh's origin, to an instance buffer; a submitted
+// draw writes its words to a storage buffer, and
 // issues one indexed, instanced draw per handle. Each buffer is padded to
 // the 4 bytes WebGPU's sizes and writes need, and the instance and
 // highlight buffers grow when a write needs more. A draw samples 4 times
@@ -1086,8 +1087,9 @@ function grouped(rows, count, origin) {
 // SHADOW_SIDE square, and with shade and clears, half the drawing buffer's
 // size rounded up, which a submitted draw that shades makes again when that
 // size has changed. section keeps a section record's plane and colour as
-// cut's eight f32s, which each submitted draw writes to the cut buffer, so
-// its shadow, and a pick or occlude, reads the last draw's section. Each
+// cut's eight f32s, which each submitted draw, and a pick's probe of a held
+// draw, write to the cut buffer, so its shadow, and a pick or occlude, reads
+// the last draw's section. Each
 // submitted draw that shades writes light and shadeMatrix, so these stay the
 // last such draw's until the next, and occlude after a resize answers the
 // last draw. clears is
@@ -1111,37 +1113,48 @@ function grouped(rows, count, origin) {
 // one per box, and reads the resolved sample counts back through buffers of
 // its own, released once read, so a box passes a test when any sample does.
 // pick, single-sample, submits its probe draws of the last draw's runs and
-// markers before
-// it returns, so queue order puts it after that draw and before any later
-// write, and maps the pixel by the drawing buffer's size when it is called,
+// markers before it returns, with that draw's rows and section written ahead
+// of it when that draw is held, so queue order puts it after that draw's
+// writes and before any later write, and maps the pixel by the drawing
+// buffer's size when it is called,
 // the size pointer events give. A buffer destroyed while a submitted pick uses
 // it lives until the pick's work completes (WebGPU's destroy).
 //
-// The renderer holds a draw back while another is on the GPU, unless a need
-// submits it: a machine over state, step(input, value) its one entry. The
+// The renderer holds a draw back while another draw or a pick's probe is on
+// the GPU, unless a need submits it: a machine over state, step(input, value)
+// its one entry. Draws and probes are numbered as submitted (sent). The
 // states are
-//   idle     no draw on the GPU
-//   busy     last is submitted and its done has not arrived
-//   waiting  a draw is on the GPU and last, a later draw, is not submitted
+//   idle     no draw or probe on the GPU
+//   busy     last is submitted, and the done of the latest draw or probe has
+//            not arrived
+//   waiting  a draw or probe is on the GPU and last, a later draw, is not
+//            submitted
 //   ended    the renderer is released
 // and the inputs
 //   draw     a draw record was read; last is its frame
-//   done     the GPU finished draw n submitted (onSubmittedWorkDone)
-//   need     a pick or occlude is about to submit, or a ground of none is
-//            about to destroy the shadow targets
+//   probe    a pick's probe of last, encode answering its command buffer
+//   done     the GPU finished draw or probe n submitted (onSubmittedWorkDone)
+//   need     an occlude, which reads last's depth, is about to submit, or a
+//            ground of none is about to destroy the shadow targets
 //   release  renderer.release
 // The table:
 //   idle     draw: submit, busy
+//            probe: send the probe, busy
 //   busy     draw: waiting
+//            probe: send the probe
 //            done n: idle when n is sent
 //   waiting  draw: none, as last is already replaced
+//            probe: write last's rows and section, send the probe
 //            done n: when n is sent, idle, then submit, busy
 //            need: submit, busy
 // Every state but ended goes to ended on release; every other pairing is
-// none. An older done arrives only after a need put two draws on the GPU, and
-// dones settle in submission order, so none reaches idle early. A throw while
-// a record is read leaves the state; a throw in a done reaches fail with the
-// state idle.
+// none. A probe thus never submits a held frame: while last is held it
+// writes last's rows and section itself, and a draw read while a probe is
+// on the GPU is held, as behind a draw, until the latest submission's done.
+// An older done arrives only after a need or a probe put two submissions on
+// the GPU, and dones settle in submission order, so none reaches idle early.
+// A throw while a record is read leaves the state; a throw in a done
+// reaches fail with the state idle.
 function setup(canvas, context, device, release, fail) {
   device.lost.then((info) => fail(`WebGPU device lost: ${info.message}`));
   device.addEventListener("uncapturederror", (e) => fail(`WebGPU: ${e.error.message}`));
@@ -1420,15 +1433,29 @@ function setup(canvas, context, device, release, fail) {
     step("draw");
   };
 
-  // Draws last: writes its buffers, encodes and submits its passes.
-  const submit = () => {
-    const { ordered, runs, casts, markers, count, clip, cast } = last;
+  // Writes last's rows and section, all a probe reads of it but probeMatrix.
+  const current = () => {
+    const { ordered, count } = last;
     if (count) {
       instances = grown(instances, ordered.byteLength, VERTEX | COPY_DST);
       device.queue.writeBuffer(instances, 0, ordered);
     }
-    device.queue.writeBuffer(matrix, 0, clip);
     device.queue.writeBuffer(cut, 0, last.cut);
+  };
+
+  // Numbers the work just submitted, stepping done with its number once the
+  // GPU has finished it.
+  const counted = () => {
+    const n = ++sent;
+    const settle = () => step("done", n);
+    device.queue.onSubmittedWorkDone().then(settle, settle).catch(fail);
+  };
+
+  // Draws last: writes its buffers, encodes and submits its passes.
+  const submit = () => {
+    const { runs, casts, markers, count, clip, cast } = last;
+    current();
+    device.queue.writeBuffer(matrix, 0, clip);
     device.queue.writeBuffer(view, 0, last.view);
     written(last.words);
     const encoder = device.createCommandEncoder();
@@ -1515,9 +1542,7 @@ function setup(canvas, context, device, release, fail) {
       over.end();
     }
     device.queue.submit([encoder.finish()]);
-    const n = ++sent;
-    const settle = () => step("done", n);
-    device.queue.onSubmittedWorkDone().then(settle, settle).catch(fail);
+    counted();
   };
 
   // Encodes into pass, through pipeline and bind group, one indexed instanced
@@ -1535,24 +1560,42 @@ function setup(canvas, context, device, release, fail) {
   }
 
   let state = "idle";
-  let sent = 0; // the draws submitted
+  let sent = 0; // the draws and probes submitted
   const none = () => {};
   const sending = () => {
     submit();
     state = "busy";
   };
+  const probing = (encode) => {
+    device.queue.submit([encode()]);
+    counted();
+  };
   const ended = () => { state = "ended"; };
   // state -> input -> transition(value); every input in every state.
   const table = {
-    idle: { draw: sending, done: none, need: none, release: ended },
+    idle: {
+      draw: sending,
+      probe: (encode) => {
+        probing(encode);
+        state = "busy";
+      },
+      done: none,
+      need: none,
+      release: ended,
+    },
     busy: {
       draw: () => { state = "waiting"; },
+      probe: probing,
       done: (n) => { if (n === sent) state = "idle"; },
       need: none,
       release: ended,
     },
     waiting: {
       draw: none,
+      probe: (encode) => {
+        current();
+        probing(encode);
+      },
       done: (n) => {
         if (n !== sent) return;
         state = "idle";
@@ -1561,7 +1604,7 @@ function setup(canvas, context, device, release, fail) {
       need: sending,
       release: ended,
     },
-    ended: { draw: none, done: none, need: none, release: none },
+    ended: { draw: none, probe: none, done: none, need: none, release: none },
   };
   function step(input, value) {
     table[state][input](value);
@@ -1640,25 +1683,29 @@ function setup(canvas, context, device, release, fail) {
     if (!(last?.runs.length || last?.markers.length) || x < 0n || y < 0n ||
         x >= BigInt(width) || y >= BigInt(height))
       return NONE;
-    step("need");
     device.queue.writeBuffer(probeMatrix, 0, windowed(Number(x), Number(y), 1, 1));
-    const encoder = device.createCommandEncoder();
-    // The drawn rows, then any markers over them.
-    const passes = [[last.runs, "clear"], ...(last.markers.length ? [[last.markers, "load"]] : [])];
-    for (const [list, loadOp] of passes) {
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: texel.createView(), clearValue: [0, 0, 0, 0],
-          loadOp, storeOp: "store" }],
-        depthStencilAttachment: { view: texelDepth.createView(),
-          depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
-      });
-      drawn(pass, prober, probeBind, instances, list);
-      pass.end();
-    }
     const read = device.createBuffer({ size: 16, usage: MAP_READ | COPY_DST });
-    encoder.copyTextureToBuffer({ texture: texel }, { buffer: read }, [1, 1]);
-    device.queue.submit([encoder.finish()]);
     try {
+      // Encoded once the step has written what it reads, into instances as it
+      // is then.
+      step("probe", () => {
+        const encoder = device.createCommandEncoder();
+        // The drawn rows, then any markers over them.
+        const passes = [[last.runs, "clear"],
+          ...(last.markers.length ? [[last.markers, "load"]] : [])];
+        for (const [list, loadOp] of passes) {
+          const pass = encoder.beginRenderPass({
+            colorAttachments: [{ view: texel.createView(), clearValue: [0, 0, 0, 0],
+              loadOp, storeOp: "store" }],
+            depthStencilAttachment: { view: texelDepth.createView(),
+              depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
+          });
+          drawn(pass, prober, probeBind, instances, list);
+          pass.end();
+        }
+        encoder.copyTextureToBuffer({ texture: texel }, { buffer: read }, [1, 1]);
+        return encoder.finish();
+      });
       await read.mapAsync(GPUMapMode.READ);
       const [id, face, depth, hit] = new Uint32Array(read.getMappedRange());
       return hit ? [id, face, depth] : NONE;
