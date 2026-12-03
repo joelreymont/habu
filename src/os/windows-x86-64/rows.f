@@ -938,12 +938,12 @@ private
 \ The Microsoft x64 twin of linux-x86-64/rows.f TASK-ENTRY,: a thread start
 \ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
 \ keeps rbx rbp rdi rsi r12-r15 and xmm6-xmm15: the VM's six registers, rdi
-\ and rsi, which Habu code uses as scratch, and xmm6-xmm15, which row
-\ sha256-blocks writes, are saved. No alternate stack is registered: a fault
-\ reaches the vectored exception handler. As on Linux it writes the TCB
-\ address into the task's region and, once the body returns, DONE into the
-\ status through xchg's release; never RUNNING, which TASK:ACTIVATE stores
-\ before the thread starts.
+\ and rsi, which Habu code uses as scratch, and xmm6-xmm15, which compiled
+\ code's float vregs and row sha256-blocks write, are saved. No alternate
+\ stack is registered: a fault reaches the vectored exception handler. As on
+\ Linux it writes the TCB address into the task's region and, once the body
+\ returns, DONE into the status through xchg's release; never RUNNING, which
+\ TASK:ACTIVATE stores before the thread starts.
 : SAVE-VM, ( -- )
    RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
    INDEX-REG ASM-SINK ENC-PUSH  DATA-REG ASM-SINK ENC-PUSH  DSP ASM-SINK ENC-PUSH

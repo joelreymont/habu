@@ -66,6 +66,8 @@ using X64ASM
 using PLACE
 
 8 constant NVREG
+15 constant NFREG                     \ float vregs NVREG .., xmm1 to xmm15
+1 constant FBASE                      \ the xmm register of float vreg NVREG
 
 \ An immediate is a sign-extended imm32.
 : IMM? ( n -- bool ) {: v:n :}
@@ -100,10 +102,10 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ A body's contract: rbp is DATA, rbx the data stack pointer, r12 the loop
 \ index and r13-r15 the other engine registers; compiled code writes rbx as
 \ the stack and r12 as the loop words do, and none of the others. The
-\ vregs are rcx rdx rsi rdi r8-r11; rax is this file's temporary and holds no
-\ value between two of its words. A body is entered by `call`, leaves by `ret`
-\ and saves nothing; its frame on the machine stack is its own cells rounded to
-\ 16.
+\ integer vregs are rcx rdx rsi rdi r8-r11 and the float vregs xmm1-xmm15; rax
+\ is this file's temporary, and xmm0 its float one, and neither holds a value
+\ between two of its words. A body is entered by `call`, leaves by `ret` and
+\ saves nothing; its frame on the machine stack is its own cells rounded to 16.
 : DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
 : IDX ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
@@ -117,6 +119,17 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    k 2 = if RSI exit then
    k 3 = if RDI exit then
    k 4 + >R64 ;
+
+\ The xmm register of a float vreg, xmm1-xmm15; xmm0 is tier 0's temporary.
+\ Every call spills the virtual stack first, since a callee may write any xmm.
+: XREG ( vreg -- xmm ) VREG>N NVREG - FBASE + >XMM ;
+
+\ One cell moved between vreg v, of either class, and m.
+: VXFER ( vreg mem bool -- ) {: v:vreg m:mem st:bool :}
+   v FLOAT? if
+      v XREG m SINK  st if ENC-MOVSD-MR exit then  ENC-MOVSD-RM exit
+   then
+   v REG m SINK  st if ENC-MOV-MR exit then  ENC-MOV-RM ;
 
 \ The low k bytes of v into OUT at off.
 : PUT ( n n n -- ) {: v:n off:n k:n :}
@@ -267,9 +280,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    loop ;
 
 \ ---- values ------------------------------------------------------------------
-: LIT ( n vreg -- )
-   {: v:n d:vreg :}
-   v d REG LIT-R ;
+\ A float vreg takes the bits through rax, or a zero by xorpd.
+: LIT ( n vreg -- ) {: v:n d:vreg :}
+   d FLOAT? 0= if v d REG LIT-R exit then
+   v 0= if d XREG d XREG SINK ENC-XORPD-RR exit then
+   v RAX LIT-R
+   d XREG RAX SINK ENC-MOVQ-XR ;
 
 : ADDR-DATA ( n vreg -- ) NEMIT:ADDR-DATA ADDR ;
 
@@ -282,7 +298,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d REG 0 MEM-RIP SINK ENC-LEA ;
 
 : PUSH ( vreg n -- ) {: s:vreg k:n :}
-   s REG 0 TOP-MEM SINK ENC-MOV-MR
+   s 0 TOP-MEM true VXFER
    k DSP+ ;
 
 \ Store the constant n at m, keeping held condition codes.
@@ -297,39 +313,59 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : POP ( vreg n -- ) {: d:vreg k:n :}
    k negate DSP+
-   d REG 0 TOP-MEM SINK ENC-MOV-RM ;
+   d 0 TOP-MEM false VXFER ;
 
 : SPILL ( vreg n -- )
    {: s:vreg k:n :}
-   s REG k TOP-MEM SINK ENC-MOV-MR ;
+   s k TOP-MEM true VXFER ;
 
 : SPILL-LIT ( n n -- ) {: v:n k:n :}
    v k TOP-MEM LIT-M ;
 
 : FILL ( vreg n -- )
    {: d:vreg k:n :}
-   d REG k TOP-MEM SINK ENC-MOV-RM ;
+   d k TOP-MEM false VXFER ;
+
+\ A register move by number, each side integer (false) or xmm (true); across
+\ the files it is movq.
+: MOVE-R ( n bool n bool -- ) {: rd:n dfl:bool rs:n sfl:bool :}
+   dfl sfl and if rd >XMM rs >XMM SINK ENC-MOVSD-RR exit then
+   dfl if rd >XMM rs >R64 SINK ENC-MOVQ-XR exit then
+   sfl if rd >R64 rs >XMM SINK ENC-MOVQ-RX exit then
+   rd >R64 rs >R64 SINK ENC-MOV-RR ;
+
+\ A vreg's register number and class.
+: R+ ( vreg -- n bool ) {: v:vreg :}
+   v FLOAT? if v XREG XMM>N true exit then
+   v REG R64>N false ;
 
 : MOV ( vreg vreg -- )
    {: d:vreg s:vreg :}
-   d REG s REG SINK ENC-MOV-RR ;
+   d R+ s R+ MOVE-R ;
 
 : BASE ( vreg -- ) REG DATA-REG SINK ENC-MOV-RR ;
 
+\ Two integer vregs swap by xchg; otherwise a goes through rax, or xmm0 for a
+\ float vreg.
 : EXCHANGE ( vreg vreg -- )
    {: a:vreg b:vreg :}
-   a REG b REG SINK ENC-XCHG-RR ;
+   a FLOAT? {: afl:bool :}
+   afl b FLOAT? or 0= if a REG b REG SINK ENC-XCHG-RR exit then
+   afl if XMM0 XMM>N else RAX R64>N then {: t:n :}
+   t afl a R+ MOVE-R
+   a R+ b R+ MOVE-R
+   b R+ t afl MOVE-R ;
 
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
    HERE-OFF {: at:n :}
-   s REG RSP k SLOT-OFF MEM-OFF SINK ENC-MOV-MR
+   s RSP k SLOT-OFF MEM-OFF true VXFER
    k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
    k LOAD-SITE
-   d REG RSP k SLOT-OFF MEM-OFF SINK ENC-MOV-RM ;
+   d RSP k SLOT-OFF MEM-OFF false VXFER ;
 
 : ENV-OPEN ( -- )
    BODY-EMPTY 1 ENV !
@@ -337,7 +373,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : REC-STORE ( vreg n -- )
    {: s:vreg n:n :}
-   s REG RSP n REC-OFF MEM-OFF SINK ENC-MOV-MR ;
+   s RSP n REC-OFF MEM-OFF true VXFER ;
 
 : REC-QUOT ( n vreg -- )
    {: n:n d:vreg :}
@@ -623,48 +659,41 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d c via FLAG-END ;
 
 \ ---- floats ------------------------------------------------------------------
-\ A vreg holds a double's bits, worked in xmm0, xmm1 and xmm2, where tier 0
-\ keeps no value; a NaN is the bare SSE or FMA3 instruction's (docs/xcomp.md).
-
-: FBIN ( vreg -- ) {: s:vreg :}  XMM1 s REG SINK ENC-MOVQ-XR ;
-
-: FCLOSE ( vreg -- ) {: d:vreg :}  d REG XMM0 SINK ENC-MOVQ-RX ;
+\ A float vreg is an xmm register (XREG); a NaN is the bare SSE or FMA3
+\ instruction's (docs/xcomp.md).
 
 : FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
-   XMM0 d REG SINK ENC-MOVQ-XR
+   d XREG {: x:xmm :}  s XREG {: y:xmm :}
    o MATCH fop
-      add OF s FBIN  XMM0 XMM1 SINK ENC-ADDSD-RR ENDOF
-      sub OF s FBIN  XMM0 XMM1 SINK ENC-SUBSD-RR ENDOF
-      mul OF s FBIN  XMM0 XMM1 SINK ENC-MULSD-RR ENDOF
-      div OF s FBIN  XMM0 XMM1 SINK ENC-DIVSD-RR ENDOF
-      sqrt OF XMM0 XMM0 SINK ENC-SQRTSD-RR ENDOF
-   ;MATCH
-   d FCLOSE ;
+      add OF x y SINK ENC-ADDSD-RR ENDOF
+      sub OF x y SINK ENC-SUBSD-RR ENDOF
+      mul OF x y SINK ENC-MULSD-RR ENDOF
+      div OF x y SINK ENC-DIVSD-RR ENDOF
+      sqrt OF x x SINK ENC-SQRTSD-RR ENDOF
+   ;MATCH ;
 
 \ FMA3 is required: a CPU without it faults on the instruction.
 : FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
-   XMM0 d REG SINK ENC-MOVQ-XR  a FBIN  XMM2 z REG SINK ENC-MOVQ-XR
-   XMM0 XMM1 XMM2 SINK ENC-VFMADD213SD-RR
-   d FCLOSE ;
+   d XREG a XREG z XREG SINK ENC-VFMADD213SD-RR ;
 
 \ d's low byte where c holds for ucomisd x, y. An unordered pair sets ZF, PF
 \ and CF, so A and AE are false when either is a NaN.
 : FSET ( xmm xmm condition vreg -- ) {: x:xmm y:xmm c:condition d:vreg :}
    x y SINK ENC-UCOMISD-RR  c d REG R64>N >R8 SINK ENC-SETCC ;
 
-\ a and b are read before d is zeroed, since d may be either; = also needs PF
-\ clear, so rax's zero replaces d's byte when the pair is unordered.
+\ d is an integer vreg, a and b float ones, so d is zeroed first; = also needs
+\ PF clear, so rax's zero replaces d's byte when the pair is unordered.
 : FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
-   XMM0 a REG SINK ENC-MOVQ-XR  XMM1 b REG SINK ENC-MOVQ-XR
+   a XREG {: x:xmm :}  b XREG {: y:xmm :}
    d ZERO
    c MATCH fcc
-      lt OF XMM1 XMM0 C-A d FSET ENDOF
-      gt OF XMM0 XMM1 C-A d FSET ENDOF
-      le OF XMM1 XMM0 C-AE d FSET ENDOF
-      ge OF XMM0 XMM1 C-AE d FSET ENDOF
+      lt OF y x C-A d FSET ENDOF
+      gt OF x y C-A d FSET ENDOF
+      le OF y x C-AE d FSET ENDOF
+      ge OF x y C-AE d FSET ENDOF
       eq OF
          RAX R64>N >R32 dup SINK ENC-XOR32-RR
-         XMM0 XMM1 C-E d FSET  C-P d REG RAX SINK ENC-CMOVCC ENDOF
+         x y C-E d FSET  C-P d REG RAX SINK ENC-CMOVCC ENDOF
    ;MATCH
    d REG SINK ENC-NEG ;
 
@@ -675,12 +704,14 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    n 1 = if d REG a REG MEM-AT SINK ENC-MOVZX-8-RM exit then
    n 2 = if d REG a REG MEM-AT SINK ENC-MOVZX-16-RM exit then
    n 4 = if d REG R64>N >R32 a REG MEM-AT SINK ENC-MOV32-RM exit then
+   d FLOAT? if d XREG a REG MEM-AT SINK ENC-MOVSD-RM exit then
    d REG a REG MEM-AT SINK ENC-MOV-RM ;
 
 : STORE ( vreg vreg width -- )
    {: s:vreg a:vreg w:width :}
-   s REG {: r:r64 :}
    w WIDTH>N {: n:n :}
+   n 8 = s FLOAT? and if s XREG a REG MEM-AT SINK ENC-MOVSD-MR exit then
+   s REG {: r:r64 :}
    n 1 = if r R64>N >R8 a REG MEM-AT SINK ENC-MOV8-MR exit then
    n 2 = if r R64>N >R16 a REG MEM-AT SINK ENC-MOV16-MR exit then
    n 4 = if r R64>N >R32 a REG MEM-AT SINK ENC-MOV32-MR exit then
@@ -870,8 +901,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ EMIT- operations run at slot k.
 : FILL-SLOT ( n -- )
    {: k:n :}
-   NVREG k EMIT-VREGS-N !
-   NVREG k EMIT-IREGS-N !               \ no float vregs: every vreg is integer
+   NVREG NFREG + k EMIT-VREGS-N !
+   NVREG k EMIT-IREGS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
