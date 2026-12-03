@@ -680,6 +680,22 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    s\" {\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}" T$=
    JRT-COPY$ 0 JRT-COPY JRT-COPY$ T$= ;
 
+\ COPY-MEMBERS writes another object's members among the writer's own.
+: JRT-TEST-COPY-MEMBERS ( -- )
+   s" COPY-MEMBERS writes an object's members, a comma before each" T-LABEL
+   s\" {\"a\":1,\"b\":[2,3]}" JSON:PARSE {: v :}
+   JRT-WRITER JRT-WRITE-OUT @ JSON:OPEN
+   JSON:WRITE-OBJECT-START  v JSON:COPY-MEMBERS
+   JSON:WRITE-COMMA s" c" JSON:WRITE-KEY  3 JSON:WRITE-INT
+   JSON:WRITE-OBJECT-END JSON:WRITTEN$
+   s\" {\"a\":1,\"b\":[2,3],\"c\":3}" T$=
+   s" {}" JSON:PARSE {: e :}
+   JRT-WRITER JRT-WRITE-OUT @ JSON:OPEN
+   JSON:WRITE-OBJECT-START  e JSON:COPY-MEMBERS
+   JSON:WRITE-COMMA s" c" JSON:WRITE-KEY  3 JSON:WRITE-INT
+   JSON:WRITE-OBJECT-END JSON:WRITTEN$
+   s\" {\"c\":3}" T$= ;
+
 : JRT-SCALARS$ ( -- str )
    s\" {\"ké\":\"a\\nb\",\"f\":1.5e3,\"t\":[true,false,null]}" ;
 
@@ -2357,7 +2373,7 @@ create JRT-NAMES 400 allot
    JRT-TEST-DEEP
    JRT-TEST-END-SPAN
    JRT-TEST-ROUNDTRIP
-   JRT-TEST-COPY-LAYOUT
+   JRT-TEST-COPY-LAYOUT  JRT-TEST-COPY-MEMBERS
    JRT-TEST-COPY-SCALARS
    JRT-TEST-COPY-DEEP
    JRT-TEST-FIND-HIT

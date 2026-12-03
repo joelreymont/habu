@@ -1,4 +1,5 @@
-\ copy.f - COPY-VALUE, one JSON:value into a writer.
+\ copy.f - COPY-VALUE, one JSON:value into a writer, and COPY-MEMBERS, an
+\ object's members into an object being written.
 \
 \ COPY-VALUE walks the value's tokens with a cursor in one loop, counting
 \ containers opened minus closed, and stops after the token that brings the
@@ -76,5 +77,17 @@ public
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
    [: w v [: text COPY-WALK ;] WITH-CURSOR ;]
    [: text VEC:DELETE ;] finally ;
+
+private
+
+: COPY-MEMBER ( ^writer value value -- ^writer )
+   {: name v :}
+   WRITE-COMMA name [: WRITE-KEY ;] WITH-STRING  v swap COPY-VALUE ;
+
+public
+
+\ Each member of the object value, WRITE-COMMA before each.
+: COPY-MEMBERS ( ^JSON:writer JSON:value -- ^JSON:writer )
+   [: COPY-MEMBER ;] EACH-MEMBER ;
 
 ;package
