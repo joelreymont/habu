@@ -23,7 +23,7 @@
 //   onSvg(bytes)           an svg record's copied bytes, shown in place of the
 //                          canvas, whose visibility it hides; null when a draw
 //                          removes the shown image
-//   onInput(enabled)       true as the module starts, then each input record
+//   onInput(enabled)       true first, then each input record
 //   onLabels(placed)       after each draw, labels and svg record and each
 //                          resize: the held labels record's labels (turn.js)
 //                          whose points the last draw's matrix takes inside
@@ -67,8 +67,14 @@
 // visible, or else at the next visibilitychange to visible. A read record reads
 // File.slice(offset, offset + length) of its numbered File.
 //
-// mount resolves once the start turn has begun; it rejects, having released
-// what it took, if WebGPU, the module's fetch or its instantiation fails.
+// mount resolves once the start turn has begun and the GPU device exists; it
+// rejects, having released what it took, if WebGPU, the module's fetch or its
+// instantiation fails. The module starts while the device is made, so fetch
+// and rpc may be called before mount resolves, but the onTree, onToolbar,
+// onText, onSvg, onInput and onLabels calls made until then are held, in call
+// order, and delivered in a task queued as it resolves, so after every promise
+// reaction that follows the resolution, a caller's await among them; a failed
+// mount drops them.
 
 // A vertex is a held mesh's four u16, x, y and z on the mesh's grid, which
 // the instance's 3x4 transform (four float32x3 columns) takes to world, then
@@ -976,14 +982,42 @@ function lit(fit, a) {
   return out;
 }
 
+// The waits between requestAdapter's tries, in ms: 1.5 s in all.
+const RETRIES = [100, 200, 400, 800];
+
+// WebGPU's adapter, or null. Headless GPU Chromium has answered null within
+// about a second of its start, so a null is asked again after each of
+// RETRIES' waits before it stands. The signal's abort ends a wait and rejects.
+async function adapterOf(signal) {
+  let adapter = await navigator.gpu.requestAdapter();
+  for (const ms of RETRIES) {
+    if (adapter) break;
+    signal.throwIfAborted();
+    await new Promise((resolve, reject) => {
+      const stop = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    adapter = await navigator.gpu.requestAdapter();
+  }
+  return adapter;
+}
+
 // WebGPU on the canvas: setup's renderer, whose release destroys the device
 // and everything allocated from it. A canvas holding another context is
 // rejected before a device exists; a later setup failure releases the device.
-async function gpu(canvas, fail) {
+// The mount's signal ends the adapter's retries.
+async function gpu(canvas, fail, signal) {
   if (!navigator.gpu) throw new Error("this browser has no WebGPU");
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("the canvas already has a context other than WebGPU");
-  const adapter = await navigator.gpu.requestAdapter();
+  const adapter = await adapterOf(signal);
   if (!adapter) throw new Error("WebGPU found no adapter");
   const device = await adapter.requestDevice();
   const release = () => {
@@ -1002,11 +1036,13 @@ async function gpu(canvas, fail) {
 // rows (bit 1) and the markers (bit 2), each by handle, each handle in the
 // order it first appears, each row followed by origin(handle)'s three u32s in
 // PLACED bytes; and the [handle, first, count] runs over each of the three.
+// A row whose origin(handle) is null, a failed mesh's, is left out.
 function grouped(rows, count, origin) {
   const v = new DataView(rows.buffer, rows.byteOffset, rows.byteLength);
   const groups = [new Map(), new Map(), new Map()];
   for (let i = 0; i < count; i++) {
     const handle = v.getUint32(i * ROW + 48, true);
+    if (origin(handle) === null) continue;
     const flags = v.getUint32(i * ROW + 56, true);
     const group = groups[flags & CAST_ONLY ? 1 : flags & MARKER ? 2 : 0];
     if (!group.has(handle)) group.set(handle, []);
@@ -1279,7 +1315,8 @@ function setup(canvas, context, device, release, fail) {
   let depth = depthTexture();
   let color = colorTexture();
   let overlay = null;
-  // A held handle -> { vertices, indices, count, origin }.
+  // A held handle -> { vertices, indices, count, origin, cast }, or null for
+  // a failed mesh, which holds nothing and is not drawn.
   const meshes = new Map();
   let instances = null;
   let words = null;
@@ -1333,10 +1370,15 @@ function setup(canvas, context, device, release, fail) {
     meshes.set(handle, { vertices: held, indices, count: 3 * triangleCount,
       origin: origin.slice(), cast });
   };
+  // A mesh whose creation threw after turn.js took its handle as held is
+  // held as failed until its unmesh.
+  const failed = (handle) => { meshes.set(handle, null); };
   const unmesh = (handle) => {
-    const { vertices, indices } = meshes.get(handle);
-    vertices.destroy();
-    indices.destroy();
+    const held = meshes.get(handle);
+    if (held !== null) {
+      held.vertices.destroy();
+      held.indices.destroy();
+    }
     meshes.delete(handle);
   };
 
@@ -1363,7 +1405,10 @@ function setup(canvas, context, device, release, fail) {
   // rows, count instance rows of held meshes (turn.js); 0 rows clears.
   const draw = (rows, count, clip) => {
     const [ordered, runs, casts, markers] = grouped(rows, count,
-      (h) => meshes.get(h).origin);
+      (h) => {
+        const held = meshes.get(h);
+        return held === null ? null : held.origin;
+      });
     const copy = new Float32Array(clip.slice().buffer);
     seen = viewer(copy) ?? seen;
     const axes = fit ? [...seen.slice(0, 4), ...fit.subarray(4, 7), 0,
@@ -1622,7 +1667,7 @@ function setup(canvas, context, device, release, fail) {
     }
   };
 
-  return { mesh, unmesh, highlight, ground, section, draw, pick, occlude,
+  return { mesh, failed, unmesh, highlight, ground, section, draw, pick, occlude,
     release: () => {
       step("release");
       release();
@@ -1700,23 +1745,34 @@ function projected(labels, m, w, h) {
 
 export async function mount(canvas, { Module, module: url, fetch: load, rpc, onTree, onToolbar, onText, onSvg,
   onInput, onLabels }) {
+  // The caller's callbacks wait in held, each as a call, in call order, until
+  // deliver runs them in a task queued as mount resolves; held is null after.
+  let held = [];
+  const hold = (fn) => (...args) => {
+    if (held) held.push(() => fn(...args));
+    else fn(...args);
+  };
+  [onTree, onToolbar, onText, onSvg, onInput, onLabels] =
+    [onTree, onToolbar, onText, onSvg, onInput, onLabels].map(hold);
   // One signal aborts the outstanding fetches and removes every listener.
   const ending = new AbortController();
   const { signal } = ending;
-  let disposed = false;
-  let renderer = null;
+  let phase = "waiting"; // the device's phase, step's machine (below)
+  let renderer = null; // the renderer, once the device exists
   let observer = null;
   let module = null;
+  let starting = null; // the renderer's promise
+  let frame = 0; // the animation frame that sends the held moves, or 0
   const timers = new Set();
   const due = []; // the tokens whose ms passed while the document was hidden
   const files = new Map(); // a file number -> its File
 
   const fail = (e) => {
-    if (disposed) return;
+    if (phase === "ended") return;
     onText(String(e), true);
     console.error(e);
   };
-  const live = (fn) => (...args) => (disposed ? undefined : fn(...args));
+  const live = (fn) => (...args) => (phase === "ended" ? undefined : fn(...args));
   const answer = async (path, init) => {
     const r = await load(path, { ...init, signal });
     return { status: r.status, bytes: new Uint8Array(await r.arrayBuffer()) };
@@ -1733,17 +1789,119 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
   };
 
   const dispose = () => {
-    if (disposed) return;
-    disposed = true;
+    if (!step("end")) return;
     ending.abort();
     for (const timer of timers) clearTimeout(timer);
     timers.clear();
+    cancelAnimationFrame(frame);
     observer?.disconnect();
-    renderer?.release();
     module?.end();
     canvas.style.visibility = "";
-    renderer = null;
     module = null;
+  };
+
+  // The module starts while the device is made, so the renderer's calls it
+  // makes before the phase is running wait here, each as { run, lost,
+  // reject }, in record order; the device's arrival runs them all before any later call,
+  // so each reads the state its record left (turn.js). Every argument is a
+  // copy turn.js or draw made, never the module's memory. A waiting call has
+  // already returned to turn.js, so a mesh among them is held there: one
+  // whose creation throws as they run is held by the renderer as failed,
+  // which its draws skip and its unmesh releases.
+  const waiting = [];
+  // Runs call(renderer) now while running, else once running, its throw then
+  // reaching fail as a run's throw does, after lost(renderer) when given.
+  // Ended drops it.
+  const use = (call, lost) => {
+    if (phase === "running") return call(renderer);
+    if (phase !== "ended") waiting.push({ run: call, lost, reject: () => {} });
+  };
+  // A pick's or an occlude's answer, now while running, else once running; a
+  // device that fails rejects it. Ended drops it, answering undefined.
+  const ask = (call) => {
+    if (phase === "running") return call(renderer);
+    if (phase === "ended") return undefined;
+    return new Promise((resolve, reject) => {
+      waiting.push({
+        run: (made) => {
+          try {
+            resolve(call(made));
+          } catch (e) {
+            reject(e);
+          }
+        },
+        reject,
+      });
+    });
+  };
+  // Runs what waits on made, in order, for step to then make made the
+  // running renderer. A waiting call's throw reaches fail after its lost;
+  // arrive undoes nothing it did, and the calls after it still run.
+  const arrive = (made) => {
+    for (const { run, lost } of waiting) {
+      try {
+        run(made);
+      } catch (e) {
+        lost?.(made);
+        fail(e);
+      }
+    }
+    waiting.length = 0;
+  };
+  // The device's phase is one machine, and step is the only place it moves.
+  // States:
+  //   waiting  the device is being made; calls wait
+  //   ready    the device exists; calls wait until start or resumed runs them
+  //   running  the device is the renderer; calls run at once
+  //   ended    disposed; calls are dropped
+  // Inputs, and what each state does with them:
+  //   made(r)      the device resolved. waiting -> ready, holding r.
+  //                ended: ignored, as the mount's first catch releases r.
+  //   start        the start is about to be sent. ready -> running, after
+  //                running what waits, so the start's calls run at once and
+  //                their throws reach the start turn. waiting: ignored, as
+  //                resumed runs what waits.
+  //   resumed      the mount's await of the device resumed. made's reaction
+  //                runs first, so this meets ready when the device was made
+  //                after the start: ready -> running, as start does. running:
+  //                ignored.
+  //   rejected(e)  the mount's await of the device threw e. waiting stays,
+  //                its picks and occludes rejected with e and the rest
+  //                dropped; the mount's dispose follows.
+  //   end          dispose. waiting, ready or running -> ended, releasing a
+  //                running renderer; a ready one is the mount's first
+  //                catch's to release. ended: ignored, answering false.
+  // Any other pair is a defect here and throws. Answers whether the input
+  // was taken.
+  const step = (input, value) => {
+    switch (`${phase} ${input}`) {
+      case "waiting made":
+        renderer = value;
+        phase = "ready";
+        return true;
+      case "ready start":
+      case "ready resumed":
+        arrive(renderer);
+        phase = "running";
+        return true;
+      case "waiting rejected":
+        for (const { reject } of waiting.splice(0)) reject(value);
+        return true;
+      case "waiting end":
+      case "ready end":
+      case "running end":
+        if (phase === "running") renderer.release();
+        renderer = null;
+        phase = "ended";
+        return true;
+      case "ended made":
+      case "waiting start":
+      case "running resumed":
+      case "ended end":
+        return false;
+      default:
+        throw new Error(`the view's device: ${input} while ${phase}`);
+    }
   };
 
   try {
@@ -1763,13 +1921,14 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       read: async (file, offset, length) =>
         new Uint8Array(await files.get(Number(file)).slice(Number(offset), Number(offset + length)).arrayBuffer()),
       error: fail,
-      mesh: live((...args) => renderer.mesh(...args)),
-      unmesh: live((handle) => renderer.unmesh(handle)),
-      highlight: live((words) => renderer.highlight(words)),
-      ground: live((held) => renderer.ground(held)),
-      section: live((plane, colour) => renderer.section(plane, colour)),
-      pick: live((x, y) => renderer.pick(x, y)),
-      occlude: live((boxes) => renderer.occlude(boxes)),
+      mesh: live((...args) =>
+        use((made) => made.mesh(...args), (made) => made.failed(args[0]))),
+      unmesh: live((handle) => use((made) => made.unmesh(handle))),
+      highlight: live((words) => use((made) => made.highlight(words))),
+      ground: live((held) => use((made) => made.ground(held))),
+      section: live((plane, colour) => use((made) => made.section(plane, colour))),
+      pick: live((x, y) => ask((made) => made.pick(x, y))),
+      occlude: live((boxes) => ask((made) => made.occlude(boxes))),
       draw: live((rows, count, matrix) => {
         if (shown) {
           shown = false;
@@ -1777,8 +1936,11 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
           canvas.style.visibility = "visible";
           onSvg(null);
         }
-        renderer.draw(rows, count, matrix);
-        clip = new Float32Array(matrix.slice().buffer);
+        // The matrix names the module's memory, which a later run rewrites:
+        // a draw that waits for the renderer holds this copy.
+        const copy = new Float32Array(matrix.slice().buffer);
+        use((made) => made.draw(rows, count, copy));
+        clip = copy;
         place();
       }),
       labels: live((held) => {
@@ -1798,20 +1960,23 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       size: () => [canvas.width, canvas.height],
       ratio,
     };
-    const starting = gpu(canvas, fail);
+    // The module starts once it is loaded, whether or not the device exists
+    // yet. A device failure before then rejects the mount at once; a load
+    // failure ends the adapter's retries and rejects it once a device being
+    // made has been released (below).
+    starting = gpu(canvas, fail, signal);
+    starting.then((made) => step("made", made), () => {});
     const loading = (async () => {
       const r = await load(url, { signal });
       if (!r.ok) throw new Error(`${url}: ${r.status} ${r.statusText}`);
       return Module.load(await r.arrayBuffer(), host);
     })();
-    // A failed load leaves the renderer out of dispose's reach: it is released
-    // before mount rejects.
-    [renderer, module] = await Promise.all([starting, loading]).catch(async (e) => {
-      await starting.then((made) => made.release(), () => {});
-      throw e;
-    });
+    module = await Promise.race([loading, starting.then(() => loading)]);
   } catch (e) {
+    // dispose ends the adapter's retries. A device made all the same is out of
+    // dispose's reach: it is released before mount rejects.
     dispose();
+    await starting?.then((made) => made.release(), () => {});
     throw e;
   }
 
@@ -1843,17 +2008,35 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
   // the canvas even outside it. pointerup's buttons is 0, so the capture, not
   // the buttons, says the pointer is dragging.
   const active = new Set();
+  // A dragging pointer's moves are held, the latest of each pointer as its
+  // moved turn's x, y, buttons and mods, and sent as one moved turn per
+  // pointer per animation frame. Every held move is sent before a pointer or
+  // released turn, so the turns keep the order of the events.
+  const moves = new Map();
+  const flush = () => {
+    for (const move of moves.values()) send(() => module.moved(...move));
+    moves.clear();
+  };
+  const framed = () => {
+    frame = 0;
+    flush();
+  };
   on("pointerdown", (e) => {
     canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
     active.add(e.pointerId);
+    flush();
     send(() => module.pointer(...at(canvas, e), e.buttons, modifiers(e)));
   });
   on("pointermove", (e) => {
-    if (active.has(e.pointerId)) send(() => module.moved(...at(canvas, e), e.buttons, modifiers(e)));
+    if (!active.has(e.pointerId)) return;
+    moves.set(e.pointerId, [...at(canvas, e), e.buttons, modifiers(e)]);
+    frame ||= requestAnimationFrame(framed);
   });
   const release = (e) => {
-    if (active.delete(e.pointerId)) send(() => module.released(...at(canvas, e), 0, modifiers(e)));
+    if (!active.delete(e.pointerId)) return;
+    flush();
+    send(() => module.released(...at(canvas, e), 0, modifiers(e)));
   };
   on("pointerup", release);
   on("pointercancel", release);
@@ -1876,6 +2059,8 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     if (!e.isComposing) send(() => module.key(e.key, modifiers(e)));
   });
 
+  // A device that exists before the start is the renderer before it.
+  step("start");
   // Enabled only before start: its first records may immediately disable it.
   onInput(true);
   // The start and light turns report their first failure once: a module
@@ -1910,10 +2095,22 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
   watch();
   resize();
 
+  // The mount resolves once the renderer exists. A device that fails rejects
+  // the waiting picks and occludes and the mount, and dispose releases the
+  // module and listeners the start made.
+  try {
+    await starting;
+  } catch (e) {
+    step("rejected", e);
+    dispose();
+    throw e;
+  }
+  step("resumed");
+
   const open = () => {
-    if (disposed) throw new Error("the viewport is disposed");
+    if (phase === "ended") throw new Error("the viewport is disposed");
   };
-  return {
+  const view = {
     post(event) {
       open();
       switch (event.kind) {
@@ -1953,4 +2150,28 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
     },
     dispose,
   };
+  // Calls made while the held ones run, a turn a callback posts among them,
+  // join held behind them, so the order stays the order of the calls. A
+  // callback's throw reaches fail at once, past the hold, and a throw from
+  // fail's own report is only logged, as it was in the turn that made it; a
+  // dispose, by the caller or a callback, drops the rest.
+  const deliver = () => {
+    for (let i = 0; i < held.length && phase !== "ended"; i++) {
+      try {
+        held[i]();
+      } catch (e) {
+        const rest = held;
+        held = null;
+        try {
+          fail(e);
+        } catch (again) {
+          console.error(again);
+        }
+        held = rest;
+      }
+    }
+    held = null;
+  };
+  setTimeout(deliver);
+  return view;
 }

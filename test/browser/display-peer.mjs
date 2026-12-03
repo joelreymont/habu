@@ -176,7 +176,9 @@ async function browser() {
     // wheel turn's cells in wheels and each WebGPU device, so a disposed viewport's listeners and device can be
     // checked. Keeps each matchMedia list, since emulating another ratio fires
     // no change event. breakPipeline makes the next device's pipeline throw;
-    // ignoreAbort fetches without the signal.
+    // ignoreAbort fetches without the signal; deviceDelay holds each device
+    // that many ms, then keeps in atDevice the modules loaded and the last
+    // one's turns.
     if (path === "/mount-boot.js") return new Response(`
       import { Module } from '/turn.js';
       import { mount } from '/viewport.js';
@@ -193,6 +195,8 @@ async function browser() {
       const request = GPUAdapter.prototype.requestDevice;
       GPUAdapter.prototype.requestDevice = async function (...args) { const d = await request.apply(this, args);
         devices.push(d); d.lost.then((info) => { d.reason = info.reason; });
+        if (window.deviceDelay) { await new Promise((r) => setTimeout(r, deviceDelay));
+          window.atDevice = [modules.length, modules.at(-1)?.turns]; }
         if (window.breakPipeline) { breakPipeline = false; d.createRenderPipeline = () => { throw new Error('pipeline rejected'); }; }
         return d; };
       window.canvas = document.querySelector('canvas');
@@ -1301,7 +1305,22 @@ async function browser() {
       await evaluate("late");
       assert.equal(await evaluate("modules[0].turns"), ran, "a late reply runs no turn");
       assert.equal((await evaluate("records")).length, heard + 3, "a late reply reaches no callback");
-      console.log("Headless Chrome: viewport mount, turns, load, focus, highlight, dispose, remount, rejected mounts and disposed replies passed");
+
+      // The module starts while a slow device is made, yet no callback reaches
+      // the page before mount resolves: a caller's code after its await, which
+      // holds the viewport, runs first, then the held calls in call order.
+      const early = (await evaluate("records")).length;
+      const loaded = await evaluate("modules.length");
+      await evaluate(`(async () => { window.deviceDelay = 200;
+        try { window.fifth = await mountOne(); records.push(['mounted']); } finally { delete window.deviceDelay; } })()`);
+      await until(() => evaluate(`records.length >= ${early + 4}`));
+      assert.deepEqual((await evaluate("records")).slice(early),
+        [["mounted"], ["input", true], ["input", false], ["svg", svgLength]],
+        "the callbacks made while the device is made arrive after mount resolves, in call order");
+      const [count, turned] = await evaluate("atDevice");
+      assert.ok(count === loaded + 1 && turned > 0, "the module started before its device arrived");
+      await evaluate("fifth.dispose()");
+      console.log("Headless Chrome: viewport mount, turns, load, focus, highlight, dispose, remount, rejected mounts, disposed replies and held callbacks passed");
     }
   } catch (error) {
     failure = error; throw error;
