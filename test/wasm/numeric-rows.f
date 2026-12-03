@@ -65,17 +65,19 @@ s" : N05-SPECIAL-TO-INT ( -- ) 1 s>f 0 s>f f/ f>s -1 s>f 0 s>f f/ f>s 0 s>f 0 s>
 s\" 3\n9223372036854775807\n-9223372036854775808\n0\n" ROW
 
 \ ---- N06 NaNs, signed zero, infinities, subnormals, contraction --------------
-\ Every operation that makes a NaN answers $7FF8000000000000
-\ (docs/xcomp.md "Numeric admission").
+\ Every operation that makes a NaN answers a NaN whose sign and payload are the
+\ target's (docs/xcomp.md "The NaN an operation makes"), so each answer prints
+\ 1 when it is a NaN, unequal to itself, then itself through `f.`, which shows
+\ a NaN without a sign.
 s" N06-MADE-NAN"
-s" : N06-MADE-NAN-INF ( -- r ) 1 s>f 0 s>f f/ ; : N06-MADE-NAN ( -- ) -1 s>f fsqrt 0 s>f 0 s>f f/ N06-MADE-NAN-INF N06-MADE-NAN-INF f- 0 s>f N06-MADE-NAN-INF f* N06-MADE-NAN-INF N06-MADE-NAN-INF f/ N06-MADE-NAN-INF fnegate N06-MADE-NAN-INF f+ depth . .s fdrop fdrop fdrop fdrop fdrop fdrop ;"
-s\" 6\n9221120237041090560\n9221120237041090560\n9221120237041090560\n9221120237041090560\n9221120237041090560\n9221120237041090560\n" ROW
+s" : N06-MADE-NAN-INF ( -- r ) 1 s>f 0 s>f f/ ; : N06-MADE-NAN-SHOW ( r -- ) fdup fdup f= if 0 else 1 then . f. ; : N06-MADE-NAN ( -- ) -1 s>f fsqrt N06-MADE-NAN-SHOW 0 s>f 0 s>f f/ N06-MADE-NAN-SHOW N06-MADE-NAN-INF N06-MADE-NAN-INF f- N06-MADE-NAN-SHOW 0 s>f N06-MADE-NAN-INF f* N06-MADE-NAN-SHOW N06-MADE-NAN-INF N06-MADE-NAN-INF f/ N06-MADE-NAN-SHOW N06-MADE-NAN-INF fnegate N06-MADE-NAN-INF f+ N06-MADE-NAN-SHOW depth . ;"
+s\" 1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0.000000\n0\n" ROW
 
-\ A quiet NaN operand passes through unchanged, the left one of two; payloads
-\ $ABC and $DEF tell the operands apart, and a negative NaN keeps its sign.
+\ A NaN operand gives a NaN, which one is the target's: each answer prints as
+\ in N06-MADE-NAN; a NaN is unequal to itself.
 s" N06-NAN-PASSED"
-s" require src/lib/ieee754.f : N06-NAN-PASSED-R ( n -- r ) IEEE754:BITS>F64 ; : N06-NAN-PASSED ( -- ) $7FF8000000000ABC N06-NAN-PASSED-R $7FF8000000000DEF N06-NAN-PASSED-R f+ $7FF8000000000DEF N06-NAN-PASSED-R $7FF8000000000ABC N06-NAN-PASSED-R f* 1 s>f $7FF8000000000ABC N06-NAN-PASSED-R f- $FFF8000000000000 N06-NAN-PASSED-R 1 s>f f+ $FFF8000000000000 N06-NAN-PASSED-R fsqrt $7FF8000000000ABC N06-NAN-PASSED-R fdup f= depth . .s drop fdrop fdrop fdrop fdrop fdrop ;"
-s\" 6\n9221120237041093308\n9221120237041094127\n9221120237041093308\n-2251799813685248\n-2251799813685248\n0\n" ROW
+s" require src/lib/ieee754.f : N06-NAN-PASSED-R ( n -- r ) IEEE754:BITS>F64 ; : N06-NAN-PASSED-SHOW ( r -- ) fdup fdup f= if 0 else 1 then . f. ; : N06-NAN-PASSED ( -- ) $7FF8000000000ABC N06-NAN-PASSED-R $7FF8000000000DEF N06-NAN-PASSED-R f+ N06-NAN-PASSED-SHOW $7FF8000000000DEF N06-NAN-PASSED-R $7FF8000000000ABC N06-NAN-PASSED-R f* N06-NAN-PASSED-SHOW 1 s>f $7FF8000000000ABC N06-NAN-PASSED-R f- N06-NAN-PASSED-SHOW $FFF8000000000000 N06-NAN-PASSED-R 1 s>f f+ N06-NAN-PASSED-SHOW $FFF8000000000000 N06-NAN-PASSED-R fsqrt N06-NAN-PASSED-SHOW $7FF8000000000ABC N06-NAN-PASSED-R fdup f= depth . .s drop ;"
+s\" 1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0.000000\n1\n0\n" ROW
 
 s" N06-SIGNED-ZERO"
 s" : N06-SIGNED-ZERO-NEG ( -- r ) 0 s>f fnegate ; : N06-SIGNED-ZERO ( -- ) N06-SIGNED-ZERO-NEG N06-SIGNED-ZERO-NEG 0 s>f f+ N06-SIGNED-ZERO-NEG N06-SIGNED-ZERO-NEG f+ N06-SIGNED-ZERO-NEG f0= N06-SIGNED-ZERO-NEG 0 s>f f= 1 s>f N06-SIGNED-ZERO-NEG f/ 1 s>f 0 s>f f/ depth . .s fdrop fdrop 2drop fdrop fdrop fdrop ;"

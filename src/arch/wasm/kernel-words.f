@@ -67,7 +67,8 @@ public
 \ The printers match the engine's (src/habu/rt.f G-PRINT9, G-PRINTU9; habu1.f
 \ BFDOT): the digits, then a newline. F-DOT prints the integer part of the
 \ magnitude, a point and six fraction digits, both truncated by f>s (saturating,
-\ 0 for a NaN, as BFDOT's FCVTZS), behind a `-` exactly when bit 63 is set.
+\ 0 for a NaN, as BFDOT's FCVTZS), behind a `-` when bit 63 is set and the
+\ value is not a NaN, unequal to itself: a NaN's sign is the engine's.
 : NEWLINE ( -- )
    10 emit ;
 
@@ -93,7 +94,7 @@ public
 
 : F-DOT ( r -- )
    {: x:r :}
-   x F>BITS 0 < if  45 emit  then
+   x x f= if  x F>BITS 0 < if  45 emit  then  then
    x fabs {: a:r :}
    a f>s {: i:n :}
    a i s>f f-  1000000 s>f f*  f>s {: f:n :}

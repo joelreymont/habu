@@ -4323,13 +4323,11 @@ public
 \ compiled stores call rather than inline, and f. is the twin of habu1.f BFDOT,
 \ which writes its own line.
 \
-\ A float is a double's bits in a cell, worked in xmm0 and xmm1. An operation
-\ that makes a NaN from numbers makes SSE's default NaN, $FFF8000000000000,
-\ where ARM64 makes $7FF8000000000000, so the arithmetic rows flip that sign
-\ (FCLOSE,). A NaN operand comes back quieted, but of two NaN operands SSE
-\ answers the deeper and ARM64 a signalling one before a quiet one: on x86
-\ `$7FF8000000000002 $7FF0000000000001 f+` is $7FF8000000000002, on ARM64
-\ $7FF8000000000001.
+\ A float is a double's bits in a cell, worked in xmm0 and xmm1. An arithmetic
+\ row is the bare SSE instruction between moves, so a NaN it makes or passes is
+\ SSE's: $FFF8000000000000 from numbers, where ARM64 makes $7FF8000000000000,
+\ and of two NaN operands the deeper, quieted (docs/xcomp.md "The NaN an
+\ operation makes").
 
 private
 
@@ -4395,22 +4393,11 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
 : FZERO, ( -- )
    RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-MOVQ-XR  XMM1 XMM1 ASM-SINK ENC-XORPD-RR ;
 
-\ An arithmetic row's operands, ucomisd setting the parity flag where one is a
-\ NaN: the SSE operations between it and FCLOSE, leave the flags alone.
-: FBIN, ( -- ) FPAIR,  XMM0 XMM1 ASM-SINK ENC-UCOMISD-RR ;
-: FONE, ( -- )
-   RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-MOVQ-XR  XMM0 XMM0 ASM-SINK ENC-UCOMISD-RR ;
+\ ( a -- a ): xmm0 = a.
+: FONE, ( -- )  RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-MOVQ-XR ;
 
-\ Write xmm0 over the top cell, its sign flipped when it is a NaN its operands
-\ were not: SSE's default NaN becomes ARM64's.
-: FCLOSE, ( -- )
-   X64CODE:LBL {: done:label :}
-   RAX XMM0 ASM-SINK ENC-MOVQ-RX
-   C-P done JCC,
-   XMM0 XMM0 ASM-SINK ENC-UCOMISD-RR  C-NP done JCC,
-   RCX SIGN-BIT IMM64,  RAX RCX ASM-SINK ENC-XOR-RR
-   done X64CODE:LBL,
-   RAX TOP!, ;
+\ Write xmm0 over the top cell.
+: FCLOSE, ( -- )  RAX XMM0 ASM-SINK ENC-MOVQ-RX  RAX TOP!, ;
 
 \ All ones over the top cell where c holds for ucomisd x, y. An unordered pair
 \ sets ZF, PF and CF, so A and AE are false when either is a NaN.
@@ -4473,10 +4460,10 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
    x x ASM-SINK ENC-UCOMISD-RR  C-P RAX RCX ASM-SINK ENC-CMOVCC ;
 
 \ The twin of habu1.f BFDOT: one write through the output device of `-`
-\ when bit 63 is set, the decimal of I = fcvtzs(|x|), `.`, the six low digits,
-\ zero-padded, of fcvtzs((|x| - I) * 1e6) and a newline. |x| clears bit 63, so
-\ an infinity prints MAX-N and MAX-N's six low digits, and a NaN 0.000000
-\ after its sign.
+\ when bit 63 is set and x is not a NaN, the decimal of I = fcvtzs(|x|), `.`,
+\ the six low digits, zero-padded, of fcvtzs((|x| - I) * 1e6) and a newline.
+\ |x| clears bit 63, so an infinity prints MAX-N and MAX-N's six low digits,
+\ and a NaN 0.000000 whatever its sign.
 : FDOT-BODY ( -- )
    X64CODE:LBL X64CODE:LBL {: frac:label pos:label :}
    R8 POP,                                          \ the bits
@@ -4499,6 +4486,7 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
       R10 ASM-SINK ENC-DEC  C-NE frac JCC,
    [char] . CHAR,
    RAX R9 ASM-SINK ENC-MOV-RR  DIGITS,
+   XMM0 R8 ASM-SINK ENC-MOVQ-XR  XMM0 XMM0 ASM-SINK ENC-UCOMISD-RR  C-P pos JCC,
    R8 R8 ASM-SINK ENC-TEST-RR  C-NS pos JCC,
    [char] - CHAR,
    pos X64CODE:LBL,
@@ -4589,10 +4577,10 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
       RAX ASM-SINK ENC-INC  RAX TOP!,  RCX PUSH, ;] PRIM ;
 
 : FLOAT-ROWS, ( -- )
-   s" f+" [: FBIN,  XMM0 XMM1 ASM-SINK ENC-ADDSD-RR  FCLOSE, ;] PRIM
-   s" f-" [: FBIN,  XMM0 XMM1 ASM-SINK ENC-SUBSD-RR  FCLOSE, ;] PRIM
-   s" f*" [: FBIN,  XMM0 XMM1 ASM-SINK ENC-MULSD-RR  FCLOSE, ;] PRIM
-   s" f/" [: FBIN,  XMM0 XMM1 ASM-SINK ENC-DIVSD-RR  FCLOSE, ;] PRIM
+   s" f+" [: FPAIR,  XMM0 XMM1 ASM-SINK ENC-ADDSD-RR  FCLOSE, ;] PRIM
+   s" f-" [: FPAIR,  XMM0 XMM1 ASM-SINK ENC-SUBSD-RR  FCLOSE, ;] PRIM
+   s" f*" [: FPAIR,  XMM0 XMM1 ASM-SINK ENC-MULSD-RR  FCLOSE, ;] PRIM
+   s" f/" [: FPAIR,  XMM0 XMM1 ASM-SINK ENC-DIVSD-RR  FCLOSE, ;] PRIM
    s" f<" [: FPAIR,  XMM1 XMM0 C-A FCOMPARE, ;] PRIM
    s" f=" [: FPAIR,  XMM0 XMM1 FEQ, ;] PRIM
    s" f>" [: FPAIR,  XMM0 XMM1 C-A FCOMPARE, ;] PRIM

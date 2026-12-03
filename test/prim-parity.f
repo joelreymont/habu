@@ -379,6 +379,13 @@ $3A constant COLON-B
    CASE+
    REF? IF s" bits reference" SUBJ$ NO-ARM THEN ;
 
+\ A double's bits against a case's answer: a NaN answer only as a NaN, unequal
+\ to itself, since its sign and payload are the target's (prim-float-cases.f);
+\ every other answer by its bits.
+: REAL= ( n n -- ) {: got:n want:n :}
+   want IEEE754:BITS>F64 dup f= IF got want T= EXIT THEN
+   got IEEE754:BITS>F64 dup f= TFALSE ;
+
 \ Not held here: I/O, syscall, process, code publication, profiler, engine-state
 \ and FFI rows (no inputs-to-outputs case, no honest reference; several are
 \ TRUSTED-only or owner-private); they are listed as uncovered.
@@ -454,7 +461,7 @@ parses: CASES 1
 
 : RR-R ( n n n -- ) {: a:n b:n want:n :}
    BITS-CASE+
-   LBL-PRIM a b SUBJ$ RR-R-PRIM want T= ;
+   LBL-PRIM a b SUBJ$ RR-R-PRIM want REAL= ;
 
 : RR-F ( n n n -- ) {: a:n b:n want:n :}
    BITS-CASE+
@@ -462,7 +469,7 @@ parses: CASES 1
 
 : R-R ( n n -- ) {: a:n want:n :}
    BITS-CASE+
-   LBL-PRIM a SUBJ$ R-R-PRIM want T= ;
+   LBL-PRIM a SUBJ$ R-R-PRIM want REAL= ;
 
 : R-F ( n n -- ) {: a:n want:n :}
    BITS-CASE+

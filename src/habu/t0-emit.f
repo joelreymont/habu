@@ -62,7 +62,6 @@ DEFTYPE WIDTH
 \ The float operations and comparisons, on cells holding a double's bits.
 ENUM fop add sub mul div sqrt ;ENUM
 ENUM fcc lt gt eq le ge ;ENUM
-$7FF8000000000000 constant NAN-MADE   \ the NaN a float operation makes
 
 : CELL-W ( -- width ) 8 >WIDTH ;
 : BYTE-W ( -- width ) 1 >WIDTH ;
@@ -483,8 +482,9 @@ ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
    d CACHE-DROP  d a v c CUR @ EMIT-FLAG-LIT-XT @ execute ;
 
 \ EMIT-FOP replaces the double in d with d o s, or with o d when o is unary (s
-\ is then d); a NaN it makes from numbers is NAN-MADE, and of two quiet NaN
-\ operands d's is the answer. EMIT-FFLAG makes d the flag of a c b, false when
+\ is then d), by the target's bare instruction: a NaN it makes or passes has
+\ the target's sign and payload (docs/xcomp.md "The NaN an operation makes").
+\ EMIT-FFLAG makes d the flag of a c b, false when
 \ either is a NaN. d may be a or b; every other vreg keeps its value, and both
 \ may overwrite the condition codes.
 : EMIT-FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}

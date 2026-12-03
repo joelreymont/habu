@@ -8,31 +8,32 @@
 \ NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F ( n n -- ) in scope;
 \ NN-N, NN-F, N-N and N-F mean what they mean in prim-cases.f.
 
-\ RR-R and R-R cases are a double's bits in and out: a NaN made from numbers is
-\ $7FF8000000000000 on every target, and a NaN operand passes through, the left
-\ one of two. RR-F cases are two doubles' bits in and a flag out, R-F cases one
-\ double's.
+\ RR-R and R-R cases are a double's bits in and out. A NaN answer is written
+\ $7FF8000000000000 and checked only as a NaN, since the NaN an operation makes
+\ or passes has the target's sign and payload (docs/xcomp.md "The NaN an
+\ operation makes"); every other answer is checked by its bits. RR-F cases are
+\ two doubles' bits in and a flag out, R-F cases one double's.
 
 0 CASES f+
            3           4                   7  NN-N
           -3           4                   1  NN-N
            0           0                   0  NN-N
   $7FF0000000000000  $FFF0000000000000  $7FF8000000000000  RR-R
-                  0  $FFF8000000000000  $FFF8000000000000  RR-R
+                  0  $FFF8000000000000  $7FF8000000000000  RR-R
 ;CASES
 
 0 CASES f-
            7           4                   3  NN-N
            4           7                  -3  NN-N
   $7FF0000000000000  $7FF0000000000000  $7FF8000000000000  RR-R
-  $FFF8000000000000                  0  $FFF8000000000000  RR-R
+  $FFF8000000000000                  0  $7FF8000000000000  RR-R
 ;CASES
 
 0 CASES f*
            6           7                  42  NN-N
           -6           7                 -42  NN-N
                   0  $7FF0000000000000  $7FF8000000000000  RR-R
-  $7FF8000000000001  $FFF8000000000002  $7FF8000000000001  RR-R
+  $7FF8000000000001  $FFF8000000000002  $7FF8000000000000  RR-R
 ;CASES
 
 0 CASES f/
@@ -55,7 +56,7 @@
           16                               4  N-N
            0                               0  N-N
   $BFF0000000000000                     $7FF8000000000000  R-R
-  $FFF8000000000000                     $FFF8000000000000  R-R
+  $FFF8000000000000                     $7FF8000000000000  R-R
 ;CASES
 
 0 CASES f<

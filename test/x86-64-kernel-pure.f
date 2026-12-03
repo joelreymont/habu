@@ -14,6 +14,7 @@ require src/os/linux-x86-64/sys.f
 require test/x86-64-peer-harness.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
+require src/lib/ieee754.f
 
 package X64K-PURE
 using X64ASM
@@ -174,14 +175,21 @@ parses: CASES 1
    CASE+  a IN, b IN,  ROW  want FLAG WANT  SETTLED ;
 
 \ A double travels as its bits, so a bit case pushes and pops them as they stand.
+\ A NaN answer is checked only as a NaN, unequal to itself through the `dup` and
+\ `f=` rows, since its sign and payload are the target's (prim-float-cases.f);
+\ every other answer by its bits.
+: WANT-REAL ( n -- ) {: v:n :}
+   v IEEE754:BITS>F64 dup f= if v WANT exit then
+   s" dup" CALL  s" f=" CALL  0 WANT ;
+
 : RR-R ( n n n -- ) {: a:n b:n want:n :}
-   CASE+  a N, b N,  ROW  want WANT  SETTLED ;
+   CASE+  a N, b N,  ROW  want WANT-REAL  SETTLED ;
 
 : RR-F ( n n n -- ) {: a:n b:n want:n :}
    CASE+  a N, b N,  ROW  want FLAG WANT  SETTLED ;
 
 : R-R ( n n -- ) {: a:n want:n :}
-   CASE+  a N,  ROW  want WANT  SETTLED ;
+   CASE+  a N,  ROW  want WANT-REAL  SETTLED ;
 
 : R-F ( n n -- ) {: a:n want:n :}
    CASE+  a N,  ROW  want FLAG WANT  SETTLED ;
@@ -275,9 +283,9 @@ $40 constant GOT-CAP
    CASE+  s" pipe" CALL  0 WANT  1 N,  s" dup2" CALL  1 WANT  RFD KEEP,
    SETTLED ;
 
-\ The texts are ARM64 BFDOT's, measured: the sign bit's `-`, the truncated
-\ magnitude, which saturates at MAX-N and is 0 for a NaN, and the first six
-\ digits of the rest, truncated; infinity's rest is MAX-N too.
+\ The texts are ARM64 BFDOT's, measured: the sign bit's `-` except on a NaN,
+\ the truncated magnitude, which saturates at MAX-N and is 0 for a NaN, and the
+\ first six digits of the rest, truncated; infinity's rest is MAX-N too.
 : FDOT-CASES ( -- )
    s" f." SUBJ!  0 OVERLOAD !  0 CASE-N !
    0 S\" 0.000000\n" FDOT
@@ -290,7 +298,7 @@ $40 constant GOT-CAP
    $7FF0000000000000 S\" 9223372036854775807.775807\n" FDOT
    $FFF0000000000000 S\" -9223372036854775807.775807\n" FDOT
    $7FF8000000000000 S\" 0.000000\n" FDOT
-   $FFF8000000000000 S\" -0.000000\n" FDOT
+   $FFF8000000000000 S\" 0.000000\n" FDOT
    0 SUBJ-U ! ;
 
 T-RESET

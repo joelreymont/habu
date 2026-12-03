@@ -346,30 +346,28 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WASM-HARNESS:OUT$ S\" 65536\n131072\n" T$= ;
 
 
-\ The program nan.f prints the bits of a made NaN, then of a NaN operand on the
-\ left, on the right, the left of two, and under a unary word.
+\ The program nan.f prints 1 for each answer that is a NaN, unequal to itself:
+\ a made NaN, then a NaN operand on the left, on the right, both, and under a
+\ unary word. An operation that makes a NaN answers a quiet NaN whose sign and
+\ payload are the target's, and a NaN operand gives a NaN, which one the
+\ target's (docs/xcomp.md "The NaN an operation makes"), so no bits are checked.
 : NAN! ( -- )
    SB-RESET
-   S\" package N\nprivate\nCAST: BITS ( r -- n )\nCAST: >FLOAT ( n -- r )\n" SB-APPEND
+   S\" package N\nprivate\nCAST: >FLOAT ( n -- r )\n" SB-APPEND
+   S\" : NAN ( r -- n ) dup f= if 0 else 1 then ;\n" SB-APPEND
    S\" : ADD ( r r -- r ) f+ ;\n: MUL ( r r -- r ) f* ;\n: ROOT ( r -- r ) fsqrt ;\n" SB-APPEND
    S\" : ODD ( n -- r ) $7FF8000000000000 + >FLOAT ;\npublic\n: MAIN ( -- )\n" SB-APPEND
-   S\"    -4.0 ROOT BITS .\n" SB-APPEND
-   S\"    1 ODD 1.5 ADD BITS .  1.5 2 ODD ADD BITS .  1 ODD 2 ODD MUL BITS .\n" SB-APPEND
-   S\"    1 ODD ROOT BITS . ;\n;package\n: MAIN ( -- ) N:MAIN ;\n" SB-APPEND
+   S\"    -4.0 ROOT NAN .\n" SB-APPEND
+   S\"    1 ODD 1.5 ADD NAN .  1.5 2 ODD ADD NAN .  1 ODD 2 ODD MUL NAN .\n" SB-APPEND
+   S\"    1 ODD ROOT NAN . ;\n;package\n: MAIN ( -- ) N:MAIN ;\n" SB-APPEND
    SB$ s" nan.f" SOURCE! ;
-
-: NAN-HOST$ ( -- str )
-   SB-RESET
-   S\" 9221120237041090560\n9221120237041090561\n9221120237041090562\n" SB-APPEND
-   S\" 9221120237041090561\n9221120237041090561\n" SB-APPEND
-   SB$ ;
 
 : NAN-CASE ( -- )
    NAN!
-   s" a made NaN is the one NaN, and a NaN operand is the answer, the left before the right" T-LABEL
+   s" a made NaN and every answer with a NaN operand is a NaN" T-LABEL
    s" nan.wasm" BUILD 0 T=
    RAN 0 T=
-   WASM-HARNESS:OUT$ NAN-HOST$ T$= ;
+   WASM-HARNESS:OUT$ S\" 1\n1\n1\n1\n1\n" T$= ;
 
 
 \ Package M in m.f: map-anon and munmap through words.

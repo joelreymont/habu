@@ -112,9 +112,9 @@ answer (`src/compiler/numeric-policy.f`):
 - `lshift`/`rshift` take the count modulo 64 and `rshift` is logical;
 - a comparison observed as a cell is the all-ones flag, never 0/1;
 - `f>s` truncates, saturates and answers 0 for a NaN;
-- an operation that makes a NaN answers the positive quiet NaN and a quiet NaN
-  operand passes through, the left of two; no profile selects the rule away
-  ("The NaN an operation makes").
+- an operation that makes a NaN answers a quiet NaN whose sign and payload are
+  the target's, and a NaN operand gives a NaN, which one the target's; `f.`
+  prints a NaN without a sign ("The NaN an operation makes").
 
 Constant folding uses target semantics, never the build host's rounding or
 integer width. Catchable throws keep the full 64-bit code; no Habu unwind
@@ -141,19 +141,19 @@ never turned into a catchable error.
 
 ## The NaN an operation makes
 
-One rule holds on every target: an operation that makes a NaN from numbers
-answers `$7FF8000000000000`, the positive quiet NaN, and a quiet NaN operand
-passes through unchanged, the left of two. `f.` prints `-` exactly when bit 63 is set,
-so `-1 fsqrt f.` and `0 0 f/ f.` print `0.000000` everywhere.
+A float operation is the target's bare instruction, as in C. One that makes a
+NaN answers a quiet NaN whose sign and payload are the target's: ARM64 makes
+`$7FF8000000000000`, SSE `$FFF8000000000000`, and Wasm whatever its engine
+gives. A NaN operand gives a NaN; which one is the target's. `f.` prints a NaN
+without a sign, so `-1.0 fsqrt f.` and `0.0 0.0 f/ f.` print `0.000000` on
+every engine.
 
-ARM64 answers the rule as it stands; SSE makes the negative NaN, so the x86-64
-selector corrects the sign without a branch, and Wasm's selector does the same
-for its permitted payloads. The rule was chosen over a sign-blind `f.`, which
-costs nothing per operation but changes output both engines pin, and over
-making ARM64 answer SSE's NaN, which would cost ARM64 the same test on every
-operation. `test/prim-float-cases.f` pins the rule on both native targets. A
-signalling NaN beside a quiet one, which only a bit cast or memory supplies,
-is not covered: ARM64 answers the signalling one quieted, SSE the left one.
+The rule matches C and Wasm, neither of which makes a NaN's bits portable.
+Pinning one NaN would cost every operation a test and a fix-up on the targets
+that make another, where C pays nothing; printing is sign-blind instead, so
+output stays the same on every engine. A program that needs particular NaN
+bits makes them with a bit cast. `test/prim-float-cases.f` checks a made NaN
+as a NaN and every other answer by its bits on both native targets.
 
 ## x86-64
 
@@ -295,11 +295,11 @@ before it becomes an `i32`; truncating it can turn nonzero into false.
 
 ### Floating point
 
-Wasm permits several NaN payloads; Habu's NaN rule binds it anyway, applied
-without a branch. `f>s` is `i64.trunc_sat_f64_s`, which already truncates,
-saturates and answers 0 for a NaN. Contraction, reassociation and relaxed SIMD
-stay off. Base Wasm has no fused multiply-add, and a multiply followed by an
-add is not a substitute where one rounding is required.
+Wasm permits several NaN payloads, and a float operation answers the engine's
+("The NaN an operation makes"). `f>s` is `i64.trunc_sat_f64_s`, which already
+truncates, saturates and answers 0 for a NaN. Contraction, reassociation and
+relaxed SIMD stay off. Base Wasm has no fused multiply-add, and a multiply
+followed by an add is not a substitute where one rounding is required.
 
 ### Execution tokens
 

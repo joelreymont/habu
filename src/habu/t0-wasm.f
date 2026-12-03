@@ -52,20 +52,17 @@ using WCODE
 
 \ Locals: ctx (the unit's parameter), SP (the data stack pointer), AT (a return
 \ or loop word's address), ENV (the record a reading quotation was called with),
-\ REC (this unit's records), the doubles FA, FB and FR (a float operation's
-\ operands and answer), the vregs, CA and CB (the last compare), frame slot k.
+\ REC (this unit's records), the vregs, CA and CB (the last compare), frame
+\ slot k.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-AT
 3 constant L-ENV
 4 constant L-REC
-5 constant L-FA
-6 constant L-FB
-7 constant L-FR
-8 constant L-VREG
-23 constant L-CA
-24 constant L-CB
-25 constant L-SLOT
+5 constant L-VREG
+20 constant L-CA
+21 constant L-CB
+22 constant L-SLOT
 17 constant FIXED-I64                \ the i64 locals before the frame
 
 \ ---- the sink ------------------------------------------------------------------
@@ -151,13 +148,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    c I32,  c TOP@,  k I64,  OP-I64-ADD B,  0 ST64, ;
 
 \ A unit is a function (i32 ctx) -> (i32 status): four i32 locals, SP, AT, ENV
-\ and REC, three f64 locals, then FIXED-I64 + FRAME-CELLS i64 locals, a padded
-\ count CLOSE writes.
+\ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count CLOSE
+\ writes.
 : UNIT-BEGIN ( -- )
    HERE-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   3 B,  4 B,  I32 B,  3 B,  F64 B,
+   2 B,  4 B,  I32 B,
    HERE-OFF COUNT-AT !  FIXED-I64 PAD32,  I64 B,
    SP@,
    HERE-OFF BODY-AT ! ;
@@ -347,19 +344,6 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : F-GET ( vreg -- ) GET-REG  OP-F64-REINTERPRET-I64 B, ;
 
-\ Its eight bytes follow the opcode low first.
-: F64, ( n -- ) {: v:n :}
-   OP-F64-CONST B,  8 0 do  v i 8 * rshift $FF and B,  loop ;
-
-\ Over x and y on the Wasm stack: x when the double in local c is a NaN, else y.
-: IF-NAN, ( n -- ) {: c:n :}
-   c GET,  c GET,  OP-F64-NE B,  OP-SELECT B, ;
-
-\ The NaN rule, a module's only copy of it, without a branch: FR becomes
-\ NAN-MADE when it is a NaN, then the operand in local c when that is one.
-: CANON, ( -- ) NAN-MADE F64,  L-FR GET,  L-FR IF-NAN,  L-FR SET, ;
-: PASS, ( n -- ) {: c:n :} c GET,  L-FR GET,  c IF-NAN,  L-FR SET, ;
-
 : FCC-CODE ( fcc -- n )
    MATCH fcc
       lt OF OP-F64-LT ENDOF
@@ -369,24 +353,18 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
       ge OF OP-F64-GE ENDOF
    ;MATCH ;
 
-\ FR becomes FA op s under the rule, all but FA's pass.
-: FOP2, ( vreg n -- ) {: s:vreg op:n :}
-   s F-GET  L-FB SET,
-   L-FA GET,  L-FB GET,  op B,  L-FR SET,
-   CANON,  L-FB PASS, ;
-
+\ The bare Wasm operation: a NaN it makes or passes is the engine's (docs/xcomp.md
+\ "The NaN an operation makes").
 : FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
-   d F-GET  L-FA SET,
+   d F-GET
    o MATCH fop
-      add OF s OP-F64-ADD FOP2, ENDOF
-      sub OF s OP-F64-SUB FOP2, ENDOF
-      mul OF s OP-F64-MUL FOP2, ENDOF
-      div OF s OP-F64-DIV FOP2, ENDOF
-      sqrt OF L-FA GET,  OP-F64-SQRT B,  L-FR SET,  CANON, ENDOF
+      add OF s F-GET  OP-F64-ADD B, ENDOF
+      sub OF s F-GET  OP-F64-SUB B, ENDOF
+      mul OF s F-GET  OP-F64-MUL B, ENDOF
+      div OF s F-GET  OP-F64-DIV B, ENDOF
+      sqrt OF OP-F64-SQRT B, ENDOF
    ;MATCH
-   \ FA passes last, so of two NaN operands d is the answer.
-   L-FA PASS,
-   L-FR GET,  OP-I64-REINTERPRET-F64 B,  d SET-REG ;
+   OP-I64-REINTERPRET-F64 B,  d SET-REG ;
 
 : FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
    0 I64,  a F-GET  b F-GET  d c FCC-CODE FLAG-END ;

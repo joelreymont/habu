@@ -624,22 +624,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 \ ---- floats ------------------------------------------------------------------
 \ A vreg holds a double's bits, worked in xmm0 and xmm1, which no tier 0 code
-\ keeps a value in. An operation's first ucomisd sets PF where an operand is a
-\ NaN, and the SSE operation and moves after it leave the flags alone. SSE makes
-\ $FFF8000000000000 for a NaN from numbers where the language makes NAN-MADE:
-\ FCLOSE picks rax, NAN-MADE unless an operand was a NaN, where the answer is
-\ one.
+\ keeps a value in. An operation is the bare SSE instruction between moves: a
+\ NaN it makes or passes is SSE's (docs/xcomp.md "The NaN an operation makes").
 
-: FBIN ( vreg -- ) {: s:vreg :}
-   XMM1 s REG SINK ENC-MOVQ-XR  XMM0 XMM1 SINK ENC-UCOMISD-RR ;
+: FBIN ( vreg -- ) {: s:vreg :}  XMM1 s REG SINK ENC-MOVQ-XR ;
 
-: FCLOSE ( vreg -- ) {: d:vreg :}
-   d REG {: r:r64 :}
-   r XMM0 SINK ENC-MOVQ-RX
-   RAX NAN-MADE >IMM64 SINK ENC-MOV-RI64
-   C-P RAX r SINK ENC-CMOVCC
-   XMM0 XMM0 SINK ENC-UCOMISD-RR
-   C-P r RAX SINK ENC-CMOVCC ;
+: FCLOSE ( vreg -- ) {: d:vreg :}  d REG XMM0 SINK ENC-MOVQ-RX ;
 
 : FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
    XMM0 d REG SINK ENC-MOVQ-XR
@@ -648,7 +638,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
       sub OF s FBIN  XMM0 XMM1 SINK ENC-SUBSD-RR ENDOF
       mul OF s FBIN  XMM0 XMM1 SINK ENC-MULSD-RR ENDOF
       div OF s FBIN  XMM0 XMM1 SINK ENC-DIVSD-RR ENDOF
-      sqrt OF XMM0 XMM0 SINK ENC-UCOMISD-RR  XMM0 XMM0 SINK ENC-SQRTSD-RR ENDOF
+      sqrt OF XMM0 XMM0 SINK ENC-SQRTSD-RR ENDOF
    ;MATCH
    d FCLOSE ;
 

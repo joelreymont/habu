@@ -4137,6 +4137,10 @@ package ENGINE-EMIT
 : BF>S ( -- )
    A G-POP  0 A FMOVXD,  A 0 FCVTZS,  A G-PUSH ;
 
+\ f.: `-` when bit 63 is set and x is not a NaN, the decimal of
+\ I = fcvtzs(|x|), `.`, the six low digits of fcvtzs((|x| - I) * 1e6) and a
+\ newline, in one write. A NaN prints 0.000000 whatever its sign, since the
+\ sign of a NaN an operation makes is the target's.
 : BFDOT ( -- )
    LBL FD-FRAC !
    LBL FD-INT !
@@ -4160,6 +4164,7 @@ package ENGINE-EMIT
      11 9 10 SDIV,  13 11 10 MUL,  13 9 13 SUB,
      13 13 48 ADDI,  12 12 1 SUBI,  13 12 0 STRB,
      9 11 0 ADDI,  9 FD-INT LABEL@ CBNZ,
+   0 0 FCMP,  C-VS FD-SIGN LABEL@ BCOND,               \ a NaN: no sign
    15 15 63 LSRI,  15 FD-SIGN LABEL@ CBZ,
      13 45 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,         \ '-'
    FD-SIGN LABEL@ LBL,
