@@ -2298,12 +2298,13 @@ public
 : CONNECTS ( handle -- n ) INFO-CONNECTS IDLE-INFO ;
 
 \ The errno the idle handle's last transfer's own failing socket call
-\ set, 0 when none did.
+\ set, 0 when none did. libcurl holds the host's code, Winsock's on Windows,
+\ so it answers in OS-SOCKET:ERRNO's numbering.
 : OS-ERRNO ( handle -- n )
    {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
-   easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ ;
+   easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ OS-SOCKET:>ERRNO ;
 
 \ The request bytes an idle handle's last transfer sent, 0 when it sent
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot

@@ -109,6 +109,9 @@ public
 \ The errno of the calling thread's last failed socket call.
 : ERRNO ( -- n ) FFI:ERRNO ;
 
+\ A socket error code as ERRNO numbers it: libc's own.
+: >ERRNO ( n -- n ) ;
+
 \ One poll(2) of socket n for events n, waiting n ms or, at -1, until ready: its
 \ revents, 0 unless the count is 1, then the count, 0 on timeout, or -errno.
 : POLL ( n n n -- n n )

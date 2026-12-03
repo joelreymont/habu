@@ -112,26 +112,6 @@ FUNCTION: SET-ERROR WSASetLastError ( n -- ) ;FUNCTION
    STARTED atomic@ 0<> if exit then
    VERSION WSA-DATA STARTUP 0= if 1 STARTED atomic! then ;
 
-\ Winsock's WSAE code (winerror.h) as Linux's errno number; a code with no
-\ twin is EIO.
-: WSA>ERRNO ( n -- n )
-   case
-      10004 of 4 endof         10009 of 9 endof
-      10013 of 13 endof        10014 of 14 endof
-      10022 of 22 endof        10024 of 24 endof
-      10035 of 11 endof        10036 of 115 endof
-      10037 of 114 endof       10038 of 88 endof
-      10040 of 90 endof        10047 of 97 endof
-      10048 of 98 endof        10049 of 99 endof
-      10050 of 100 endof       10051 of 101 endof
-      10053 of 103 endof       10054 of 104 endof
-      10055 of 105 endof       10056 of 106 endof
-      10057 of 107 endof       10058 of 32 endof
-      10060 of 110 endof       10061 of 111 endof
-      10065 of 113 endof
-      5 swap
-   endcase ;
-
 : RENAME-ERROR ( n n -- ) {: from:n into:n :}
    LAST-ERROR from = if into SET-ERROR then ;
 
@@ -208,8 +188,29 @@ public
 \ The family of a sockaddr: Windows' u16 at 0, as Linux's.
 : FAMILY@ ( ^u8 -- n ) LE:U16@ ;
 
+\ Winsock's WSAE code (winerror.h) as Linux's errno number, 0 as 0; a code
+\ with no twin is EIO.
+: >ERRNO ( n -- n )
+   case
+      0 of 0 endof
+      10004 of 4 endof         10009 of 9 endof
+      10013 of 13 endof        10014 of 14 endof
+      10022 of 22 endof        10024 of 24 endof
+      10035 of 11 endof        10036 of 115 endof
+      10037 of 114 endof       10038 of 88 endof
+      10040 of 90 endof        10047 of 97 endof
+      10048 of 98 endof        10049 of 99 endof
+      10050 of 100 endof       10051 of 101 endof
+      10053 of 103 endof       10054 of 104 endof
+      10055 of 105 endof       10056 of 106 endof
+      10057 of 107 endof       10058 of 32 endof
+      10060 of 110 endof       10061 of 111 endof
+      10065 of 113 endof
+      5 swap
+   endcase ;
+
 \ The errno of the calling thread's last failed socket call.
-: ERRNO ( -- n ) LAST-ERROR WSA>ERRNO ;
+: ERRNO ( -- n ) LAST-ERROR >ERRNO ;
 
 \ One WSAPoll of socket n for poll(2)'s events n, waiting n ms or, at -1,
 \ until ready: its revents, 0 unless the count is 1, then the count, 0 on
