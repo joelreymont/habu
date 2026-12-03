@@ -595,8 +595,8 @@ STRUCTURE term-list DERIVE addr
    {: plan l:^ down:n up:n out:^ :}
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
    plan
-   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false 0 false
-      SOURCE-BRANCH ;]
+   [: >r plan triple plan l TERM-LIST-REC @ RECORD r> false NULL-PTR 0
+      false SOURCE-BRANCH ;]
    [: out s" EXISTS (SELECT 1" +TEXT plan out rot +FROM-WHERE
       out s" )" +TEXT false ;] ONCE drop ;
 
@@ -621,7 +621,7 @@ STRUCTURE term-list DERIVE addr
 \ listed variables it binds always; bindings alone if bare.
 : NODE-BRANCH ( ^relation ^plan n ^VEC:vector<n> ^VEC:vector<n> bool -- )
    {: r:^ plan triple:n recs:^ kept:^ bare:bool :}
-   plan triple recs r false 0 bare SOURCE-BRANCH
+   plan triple recs r false NULL-PTR 0 bare SOURCE-BRANCH
    plan kept r KEEP-READ ;
 
 : NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
@@ -712,7 +712,7 @@ STRUCTURE term-list DERIVE addr
 \ inside it for the column's index; that `=` drops its NULL.
 : EXISTS-BRANCH ( ^relation ^plan n ^VEC:vector<n> n ^binding -- )
    {: r:^ plan triple:n recs:^ var:n k:^ :}
-   plan triple recs r false 0 false SOURCE-BRANCH
+   plan triple recs r false NULL-PTR 0 false SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}

@@ -491,7 +491,7 @@ private
 : PRESENTED ( ^plan ^relation ^VEC:vector<binding> -- ^relation )
    {: plan b:^ cols:^ :}
    plan WORK-AL {: al:^ :}
-   al NEW-TEXTS {: ts:^ :} LIFETIME-SCRATCH ts TEXTS-LIFETIME !
+   al NEW-TRANSIENT {: ts:^ :}
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION b RELATION-JOINED? u RELATION-JOINED!

@@ -995,30 +995,36 @@ STRUCTURE reader DERIVE addr
    plan rd group +SUBJECT
    plan rd alias j occs where 0 SLOTS-SQL occs ;
 
-: +U-COLUMN ( ^plan str ^clause -- )
-   {: plan col:str where:^ :}
-   col STR:LEN 0= if exit then
+\ col under u, NULL-PTR where col is empty.
+: U-COLUMN ( ^plan str -- ^rel )
+   {: plan col:str :}
+   col STR:LEN 0= if NULL-PTR exit then
    plan NEW-SQL {: v:^ :}
-   v s" u." +SQL v col +SQL plan where v +CONDITION ;
+   v s" u." +SQL v col +SQL v ;
 
-\ Adds the source's `rows` c, and d where it has `scope`, under u to where.
-: +ROWS-OK ( ^plan ^source ^clause -- )
-   {: plan src:^ where:^ :}
+\ The origin's `rows` c under u, NULL-PTR where it has none.
+: ROWS-TEST ( ^plan ^origin -- ^rel ) ORIGIN-WHERE @ U-COLUMN ;
+
+\ Adds c, the source's `rows` c by ROWS-TEST, and d where the source has
+\ `scope`, under u to where.
+: +ROWS-OK ( ^plan ^source ^rel ^clause -- )
+   {: plan src:^ c:^ where:^ :}
    where NULL-PTR = if exit then
-   src SOURCE-ORIGIN @ {: org:^ :}
-   plan org ORIGIN-WHERE @ where +U-COLUMN
-   plan org ORIGIN-SCOPE @ where +U-COLUMN ;
+   c NULL-PTR <> if plan where c +CONDITION then
+   plan src SOURCE-ORIGIN @ ORIGIN-SCOPE @ U-COLUMN {: d:^ :}
+   d NULL-PTR <> if plan where d +CONDITION then ;
 
-\ Writes the source's `rows` F as u into r, and its c and d first in r's WHERE.
-: +ROWS-FROM ( ^plan ^source ^relation -- )
-   {: plan src:^ r:^ :}
+\ Writes the source's `rows` F as u into r, and c and its d first in r's WHERE.
+: +ROWS-FROM ( ^plan ^source ^rel ^relation -- )
+   {: plan src:^ c:^ r:^ :}
    r src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
-   plan src r RELATION-WHERE @ +ROWS-OK ;
+   plan src c r RELATION-WHERE @ +ROWS-OK ;
 
 \ Branch r, its own relation, of the triple over one source's records, room
 \ for n more bindings; bare: bindings alone; rows: `rows` F, keyed IN matched.
-: SOURCE-BRANCH ( ^plan n ^VEC:vector<n> ^relation bool n bool -- )
-   {: plan triple:n recs:^ r:^ rows:bool more:n bare:bool :}
+: SOURCE-BRANCH
+   ( ^plan n ^VEC:vector<n> ^relation bool ^rel n bool -- )
+   {: plan triple:n recs:^ r:^ rows:bool c:^ more:n bare:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan triple recs NEW-READER {: rd:^ :}
@@ -1029,7 +1035,7 @@ STRUCTURE reader DERIVE addr
    else plan r plan rd LOOKUP-READER? NEW-JOINS then {: j:^ :}
    bare 0= if
       rows if
-         plan plan recs 0 VEC:AT @ SOURCE@ r +ROWS-FROM
+         plan plan recs 0 VEC:AT @ SOURCE@ c r +ROWS-FROM
          plan rd s" u" j where +SLOT-IN
       else plan plan rd NEW-READERS s" u" j r false +TRIPLE-FROM then
    then
