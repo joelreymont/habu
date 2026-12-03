@@ -38,6 +38,8 @@ public
    CELL +FIELD TCB.STOP
    CELL +FIELD TCB.RET
    CELL +FIELD TCB.USER-XT-CELL
+   \ The one cell a run whose quotation takes one is started with.
+   CELL +FIELD TCB.ARG-CELL
    PTR-FIELD: TCB.RSTACK
    CELL +FIELD TCB.RSTACK-U
    PTR-FIELD: TCB.LSTACK

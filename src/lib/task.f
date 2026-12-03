@@ -75,7 +75,7 @@
 \ first, and rethrows past every other catch, so no code after a catch observes
 \ the halt and a body that swallows errors still ends. halt-throw carries n, 0
 \ for PAUSE, to the task's root unchanged: the halt is not a body error.
-\ TASK-RUNNER's catch takes n, or a code a cleanup threw during the unwind, or,
+\ TASK-RUN's catch takes n, or a code a cleanup threw during the unwind, or,
 \ when the halt began inside a cleanup, the body's error that cleanup ran for.
 
 s" src/lib/error.f" required
@@ -172,15 +172,26 @@ CAST: TASK-N>PTR ( n -- ^n )
 
 CAST: TASK-CELL>PTR-SLOT ( ^n -- ^^n )
 
-\ TCB.XT, TCB.USER-XT and an AT-EXIT row's EXIT-QT are quotation slots of the
-\ fixed pthread entry ABI; every store and load uses the declared empty effect.
+\ TCB.XT and an AT-EXIT row's EXIT-QT hold [ -- ] in every store and load, and
+\ TCB.USER-XT-CELL does for a run TASK-RUNNER enters.
 CAST: TASK-CELL>XT-SLOT ( ^n -- ^[ -- ] )
+
+\ A run TASK-RUNNER-ARG enters holds [ ^x -- ] in TCB.USER-XT-CELL and its ^x in
+\ TCB.ARG-CELL, stored by the one ACTIVATE-WITH that chose that runner.
+CAST: TASK-CELL>ARG ( ^n -- ^^x )
+CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
 
 : TCB.XT ( ^n -- ^[ -- ] )
    TCB.XT-CELL TASK-CELL>XT-SLOT ;
 
 : TCB.USER-XT ( ^n -- ^[ -- ] )
    TCB.USER-XT-CELL TASK-CELL>XT-SLOT ;
+
+: TCB.ARG ( ^n -- ^^x )
+   TCB.ARG-CELL TASK-CELL>ARG ;
+
+: TCB.ARG-XT ( ^n -- ^[ ^x -- ] )
+   TCB.USER-XT-CELL TASK-CELL>ARG-SLOT ;
 
 \ Sets the host errno FS:ERRNO answers after an E-TASK-THREAD, 0 when the
 \ rejected call gave none.
@@ -202,7 +213,7 @@ CAST: TASK-CELL>XT-SLOT ( ^n -- ^[ -- ] )
 : TASK-STATE@ ( ^n -- n )
    TCB.STATUS atomic@ ;
 
-\ Owner-only: PREPARE and ACTIVATE store before pthread_create orders the store
+\ Owner-only: PREPARE and TASK-START store before pthread_create orders the store
 \ into the thread, TASK-KILL on a task with no thread. A worker publishes DONE,
 \ and TASK-JOIN-RELEASE EMPTY, with a release store.
 : TASK-STATE! ( n ^n -- )
@@ -372,7 +383,7 @@ create TASK-SEM-POOL CELL SCRATCH-ALLOT
    TCB.PARK >SEM ;
 
 \ The park outlives every release of its TCB, TASK:FREE included: a post from
-\ any thread (TASK-WAKE, HALT) is ordered before no KILL, JOIN or ACTIVATE.
+\ any thread (TASK-WAKE, HALT) is ordered before no KILL, JOIN or TASK-START.
 : PARK-CREATE ( ^n -- ) {: tcb:^ :}
    tcb TASK-PARK-SEM SEM-LIVE? if exit then
    0 tcb TASK-PARK-SEM SEM-INIT ;
@@ -529,7 +540,7 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
    0 1 self TCB.RESULT-SET atomic-cas 0 <> if E-TASK-STATE throw then
    value self TCB.RESULT ! ;
 
-\ Cleared by ACTIVATE, so a reactivated task answers for its new run alone.
+\ Cleared by TASK-START, so a reactivated task answers for its new run alone.
 : TASK-OUTCOME-RESET ( ^n -- ) {: tcb:^ :}
    0 tcb TCB.RESULT !
    0 tcb TCB.RESULT-SET atomic!
@@ -868,8 +879,8 @@ variable ROW-N
 
 \ AN EMPTY TCB HOLDS NOTHING THIS PROCESS TOOK BUT ITS PARK, which outlives every
 \ release (PARK-CREATE). The five cells cleared last are what the run
-\ acquired; clearing them changes no run: ACTIVATE writes THREAD again, the
-\ join writes RET, and ACTIVATE writes DBASE, NDICT and CP.
+\ acquired; clearing them changes no run: TASK-START writes THREAD again, the
+\ join writes RET, and TASK-START writes DBASE, NDICT and CP.
 : TASK-RELEASE-MEM ( ^n -- ) {: tcb:^ :}
    tcb DONE-DESTROY
    tcb TCB.STACK-U @ 0 <> if
@@ -1104,7 +1115,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    total TASK-REGION-MAP
    total tcb TCB.REGION-U !
    tcb TCB.REGION !
-   \ A plain store, as ACTIVATE's: pthread_create orders it into the new thread,
+   \ A plain store, as TASK-START's: pthread_create orders it into the new thread,
    \ the cell's only writer afterwards (TCB-HALT-PENDING?).
    0 tcb TCB.STOP !
    tcb TASK-REGION-INIT
@@ -1146,23 +1157,34 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    tcb TASK-RELEASE-MEM
    TASK-EMPTY tcb TCB.STATUS atomic! ;
 
-: TASK-RUN-USER ( -- n )
-   [: KEY-ENSURE CALLER-REGISTER TASK-SELF TCB.USER-XT @ execute ;] catch ;
+: TASK-RUN-USER ( -- )
+   TASK-SELF TCB.USER-XT @ execute ;
+
+: TASK-RUN-ARG ( -- )
+   TASK-SELF dup TCB.ARG @ swap TCB.ARG-XT @ execute ;
 
 \ An uncaught worker throw ends this task only: the code is recorded, the entry
 \ marks the task DONE and the other tasks keep running. A worker `die` is not
 \ catchable and exits the process with its own status (Linux uses exit_group).
-: TASK-RUNNER ( -- )
-   TASK-RUN-USER dup 0= if drop else TASK-SELF TASK-THROW! then
+: TASK-RUN ( [ -- ] -- ) {: body :}
+   [: KEY-ENSURE CALLER-REGISTER body execute ;] catch
+   dup 0= if drop else TASK-SELF TASK-THROW! then
    TASK-END ;
 
+\ The entries TCB.XT holds: a run of TCB.USER-XT, or of TCB.ARG-XT given TCB.ARG.
+: TASK-RUNNER ( -- )
+   ['] TASK-RUN-USER TASK-RUN ;
+
+: TASK-RUNNER-ARG ( -- )
+   ['] TASK-RUN-ARG TASK-RUN ;
+
 \ A create attempt that failed started no thread, so this takes back what
-\ ACTIVATE published for one: the live count and RUNNING.
+\ TASK-START published for one: the live count and RUNNING.
 : TASK-CREATE-ROLLBACK ( ^n -- ) {: tcb:^ :}
    TASK-LIVE-
    TASK-CONSTRUCTED tcb TASK-STATE! ;
 
-\ The code end a task takes as it goes live, in ACTIVATE: the lowest code not
+\ The code end a task takes as it goes live, in TASK-START: the lowest code not
 \ yet flushed. An immediate word may activate inside an open definition, whose
 \ body below CP is patched and flushed only at `;`, after the thread exists,
 \ and CP may move back within it. So with a definition pending it is the
@@ -1172,19 +1194,24 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    data-base PEND-CELL + @ {: pend:n :}
    pend 0= if cp@ else pend TASK-N>PTR @ then ;
 
-: ACTIVATE ( [ -- ] ^n -- ) {: xt tcb:^ :}
+\ Runs before a start stores TCB.USER-XT-CELL and TCB.ARG-CELL: a RUNNING or
+\ HALT-REQ task may not yet have read them.
+: TASK-STARTABLE ( ^n -- ) {: tcb:^ :}
    \ A task started while the checker's replay parks a definition may be live at
    \ the replay's close, which keeps the replay's code inside that definition.
    MAIN-BASE REPLAY-SCOPE:PEND + @ 0<> if E-TASK-STATE throw then
    tcb TASK-STATE@ TASK-RUNNING = if E-TASK-STATE throw then
    tcb TASK-STATE@ TASK-HALT-REQ = if E-TASK-STATE throw then
-   tcb TASK-STATE@ TASK-DONE = if tcb TASK-JOIN-RELEASE then
+   tcb TASK-STATE@ TASK-DONE = if tcb TASK-JOIN-RELEASE then ;
+
+\ The caller has passed TASK-STARTABLE and stored the cells runner reads.
+: TASK-START ( [ -- ] ^n -- ) {: runner tcb:^ :}
    tcb PREPARE
    tcb TASK-REGION-FIT
    \ A task may bind a slot this thread is called back through.
    KEY-ENSURE CALLER-REGISTER
    \ The dictionary the task runs on is taken here, as it goes live, not at
-   \ PREPARE: main may still compile between a public PREPARE and this ACTIVATE,
+   \ PREPARE: main may still compile between a public PREPARE and this start,
    \ or after a failed create, and the task's NDICT and CP registers, loaded
    \ from these, bound what LIBC-OS:FORK copies on the task.
    dbase@ tcb TCB.DBASE !
@@ -1193,8 +1220,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ The park outlives this TCB's earlier runs (PARK-CREATE), so it may hold a
    \ hint posted after a run ended or around a create that failed.
    tcb PARK-DRAIN
-   xt tcb TCB.USER-XT !
-   ['] TASK-RUNNER tcb TCB.XT !
+   runner tcb TCB.XT !
    0 tcb TCB.STOP !
    0 tcb TASK-THROW!
    tcb TASK-OUTCOME-RESET
@@ -1212,12 +1238,23 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    dup 0 <> if tcb TASK-CREATE-ROLLBACK throw then
    drop ;
 
+: ACTIVATE ( [ -- ] ^n -- ) {: xt tcb:^ :}
+   tcb TASK-STARTABLE
+   xt tcb TCB.USER-XT !
+   ['] TASK-RUNNER tcb TASK-START ;
+
+: ACTIVATE-WITH ( ^x [ ^x -- ] ^n -- ) {: x:^ xt tcb:^ :}
+   tcb TASK-STARTABLE
+   x tcb TCB.ARG !
+   xt tcb TCB.ARG-XT !
+   ['] TASK-RUNNER-ARG tcb TASK-START ;
+
 \ HALT'S REQUEST IS THE STATUS ITSELF: HALT-REQ, which only HALT's CAS writes,
 \ over RUNNING. The CAS is a CASAL and TASK-STATE@ an LDAR, so the request and
 \ the worker's stop read here are a release/acquire pair. TCB.STOP is the run's
 \ own mark that it is ending: PAUSE sets it before it starts the halt unwind
 \ and TASK-END sets it first for every ending, so a cleanup that pauses yields
-\ instead of starting a second unwind, and PREPARE and ACTIVATE clear it before the
+\ instead of starting a second unwind, and PREPARE and TASK-START clear it before the
 \ thread exists. No other thread writes it, so it is a plain cell, and a second
 \ HALT racing the exit cannot re-arm it.
 : TCB-HALT-PENDING? ( ^n -- bool ) {: tcb:^ :}
@@ -1256,7 +1293,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \ and ends at its next PAUSE.
 \
 \ THE CAS RUNNING -> HALT-REQ IS THE WHOLE REQUEST (TCB-HALT-PENDING?): only it
-\ writes HALT-REQ, and the run's end replaces it before ACTIVATE writes RUNNING.
+\ writes HALT-REQ, and the run's end replaces it before TASK-START writes RUNNING.
 \
 \ Any other answer means nothing to halt (never activated, only prepared, or
 \ ended) and the state is left alone: an ended task has no PAUSE to reach, and
@@ -1675,6 +1712,10 @@ TASK-MIN-STACK constant MIN-STACK
 : ACTIVATE ( [ -- ] ^n -- )
    ACTIVATE ;
 
+\ As ACTIVATE, and the run's quotation takes the ^x on its data stack.
+: ACTIVATE-WITH ( ^x [ ^x -- ] ^n -- )
+   ACTIVATE-WITH ;
+
 : SELF ( -- ^n )
    TASK-SELF ;
 
@@ -1837,7 +1878,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 : DONE? ( ^n -- bool )
    TASK-DONE? ;
 
-\ Zero until this task's body ends with an uncaught throw; cleared by ACTIVATE.
+\ Zero until this task's body ends with an uncaught throw; cleared as each run starts.
 : THROW@ ( ^n -- n )
    TASK-THROW@ ;
 
@@ -1859,7 +1900,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    TASK-JOIN ;
 
 \ A task made at run time, EMPTY as a defined one is before its first
-\ TASK:ACTIVATE, with a data stack of n bytes; it defines nothing, so any
+\ start, with a data stack of n bytes; it defines nothing, so any
 \ thread may call it while tasks run. n below TASK:MIN-STACK is E-TASK-SIZE.
 : NEW ( n -- ^n )
    TASK-NEW ;
