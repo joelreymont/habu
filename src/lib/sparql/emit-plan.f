@@ -183,6 +183,9 @@ STRUCTURE relation DERIVE addr
    FIELD where ^clause
    FIELD bindings ^VEC:vector<binding>
    FIELD rows ^VEC:vector<subject-row>
+   \ Subject variables a read of a source with `scope` binds; NULL-PTR
+   \ until the first.
+   FIELD subjects ^VEC:vector<n>
    FIELD branches ^branches
    \ Bit 0: empty; bit 1: joined, from holds more than one FROM item;
    \ bit 2: bind, a BIND bound a variable here.
