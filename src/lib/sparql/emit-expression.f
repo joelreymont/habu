@@ -978,9 +978,13 @@ private
    b NULL-PTR <> if plan node b [: BOOLEAN-FORM+ ;] SPREAD+ exit then
    plan node BOOLEAN-FORM+ ;
 
+\ The expression's effective boolean value; a native boolean binding's is
+\ its column.
 : TEST+ ( ^plan n -- )
    {: plan node:n :}
    plan node BOOLEAN? if plan node BOOLEAN+ exit then
+   plan node BOOLEAN-VAR {: b:^ :}
+   b NULL-PTR <> if plan PLAN-OUT @ b +BINDING exit then
    plan s" sparql.ebv(" SQL+ plan node SQL-EXPRESSION
    plan s" )" SQL+ ;
 

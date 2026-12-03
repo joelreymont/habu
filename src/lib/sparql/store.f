@@ -23,7 +23,9 @@
 \ one of type timestamptz holding xsd:dateTime holds, for each value, a term
 \ whose sparql.instant is that value, so its values are finite; one of type
 \ time holding xsd:time holds, for each value, a term
-\ whose sparql.time_of_day is that value; one with a `day` holds, for
+\ whose sparql.time_of_day is that value; one of type boolean holding
+\ xsd:boolean holds the xsd:boolean literal `true` for true and `false`
+\ for false; one with a `day` holds, for
 \ each value whose term is an xsd:date, a term whose sparql.instant is
 \ the midnight UTC of its `day`; one of type text holding xsd:string holds the
 \ plain literal of its text. The columns of shapes of type text share one

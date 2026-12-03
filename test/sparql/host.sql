@@ -1,13 +1,14 @@
 -- host.sql - a mapped store for src/lib/sparql-test.f: schema sparql_test,
 -- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant`,
--- `date` and `time`, the key sets `predicates` and `bases`, sparql_test.store, the
+-- `date`, `time` and `boolean`, the key sets `predicates` and `bases`, sparql_test.store, the
 -- store description, and sparql_test.keys, its keys text. Node n is the IRI urn:test:n; a number renders an
 -- integral value as xsd:integer and others as canonical xsd:decimal; a
 -- decimal renders every value as canonical xsd:decimal; an instant renders
 -- its value as canonical xsd:dateTime in UTC, with Z; a date renders a range
 -- of one year, one month or one day as xsd:gYear, xsd:gYearMonth or xsd:date
 -- without a zone; a time renders its value as xsd:time without a zone,
--- 24:00:00 included. The parts `class` and `thing` of `id` hold node kinds and
+-- 24:00:00 included; a boolean renders its value as xsd:boolean `true` or
+-- `false`. The parts `class` and `thing` of `id` hold node kinds and
 -- the subjects and objects of edge and value, which are
 -- never a kind.
 DROP SCHEMA IF EXISTS sparql_test CASCADE;
@@ -27,6 +28,7 @@ CREATE TABLE sparql_test.held (id bigint PRIMARY KEY, s bigint NOT NULL, p bigin
 CREATE TABLE sparql_test.event (s bigint NOT NULL, at timestamptz NOT NULL);
 CREATE TABLE sparql_test.dated (s bigint NOT NULL, days daterange NOT NULL);
 CREATE TABLE sparql_test.timed (s bigint NOT NULL, at time NOT NULL);
+CREATE TABLE sparql_test.flagged (s bigint NOT NULL, on_hand boolean);
 CREATE TABLE sparql_test.base (s bigint NOT NULL, name text NOT NULL, bid bigint NOT NULL);
 
 CREATE FUNCTION sparql_test.id(term jsonb) RETURNS bigint
@@ -161,6 +163,16 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                 THEN sparql.time_of_day(term->>'value',term->>'datatype') END
 $$;
 
+-- Only `true` and `false`, the forms sparql.boolean writes, are in the
+-- shape, so `in` inverts `out`.
+CREATE FUNCTION sparql_test.flag(term jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN term->>'type'='literal'
+                 AND term->>'datatype'='http://www.w3.org/2001/XMLSchema#boolean'
+                 AND term->>'value' IN ('true','false')
+                THEN term->>'value'='true' END
+$$;
+
 -- The fact source's p for its key pid.
 CREATE FUNCTION sparql_test.predicate(pid bigint) RETURNS bigint
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$SELECT pid / 10$$;
@@ -193,7 +205,9 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
                        "http://www.w3.org/2001/XMLSchema#date"],
              "day": "sparql_test.day"},
     "time": {"in": "sparql_test.time", "out": "sparql_test.time_term",
-             "holds": ["http://www.w3.org/2001/XMLSchema#time"], "type": "time"}},
+             "holds": ["http://www.w3.org/2001/XMLSchema#time"], "type": "time"},
+    "boolean": {"in": "sparql_test.flag", "out": "sparql.boolean",
+                "holds": ["http://www.w3.org/2001/XMLSchema#boolean"], "type": "boolean"}},
   "keys": {"predicates": "bigint[]", "bases": "bigint[]"},
   "sources": [
     {"from": "sparql_test.node", "graph": null,
@@ -257,7 +271,8 @@ $$;
 -- are whole seconds, fractions, years 1 and 9999, and of 2, 5 and 9 one
 -- instant written from UTC, +02:00 and -05:00. The dates of 2-5 and 9-13 are
 -- days around 2020-06-01, which 2 and 3 share, its month and year, and the
--- days and years at the ends of years 1 and 9999. The named graphs are
+-- days and years at the ends of years 1 and 9999. The flags of 1, 2 and
+-- 6 are true, false and true, and 3's is NULL. The named graphs are
 -- urn:test:notes and urn:test:7, a node's IRI, so an id column can hold its
 -- name.
 INSERT INTO sparql_test.node VALUES
@@ -286,4 +301,5 @@ INSERT INTO sparql_test.dated SELECT s,daterange(first,(first+span)::date) FROM 
     (13,date '0001-01-01',interval '1 year'),(13,date '9999-01-01',interval '1 year')) t(s,first,span);
 INSERT INTO sparql_test.timed VALUES (2,'00:00:00'),(3,'06:00:00'),(4,'07:00:00'),
     (5,'08:00:00.5'),(9,'23:59:59'),(10,'24:00:00');
+INSERT INTO sparql_test.flagged VALUES (1,true),(2,false),(3,NULL),(6,true);
 INSERT INTO sparql_test.base VALUES (44,'sap',850),(45,'erp',851),(46,'sap',850);

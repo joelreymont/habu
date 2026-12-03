@@ -2486,7 +2486,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    out VEC:APPEND
    s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time'}}]"
+   s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time'}},"
+   out VEC:APPEND
+   s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean'}}]"
    out VEC:APPEND
    out $ a UNQUOTE ;
 
@@ -2621,6 +2623,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : EQUAL-CALL ( -- str ) s" sparql.equal(" ;
 : RELATION-CALL ( -- str ) s" sparql.relation(" ;
 : IN-CALL ( -- str ) s" sparql.in(" ;
+: EBV-CALL ( -- str ) s" sparql.ebv(" ;
 
 \ A comparison of numeric columns, numbers, text columns and strings
 \ without a language tag compares natively, alike with the generic call
@@ -2956,6 +2959,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x < '09:00:00+02:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
    true RELATION-CALL TYPED
    s" SELECT ?s ?x WHERE { ?s t:87 ?x FILTER(?x = '09:00:00+02:00'^^<http://www.w3.org/2001/XMLSchema#time>) }"
+   true EQUAL-CALL TYPED ;
+
+\ A boolean column's compare or test reads the column, alike with the generic
+\ call: a NULL column holds no triple and an unbound variable fails the test.
+: TYPED-BOOLEANS ( -- )
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b = true) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b) }"
+   false EBV-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b IN (true)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b NOT IN (true)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b != true) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b < true) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?b WHERE { ?s t:97 ?n OPTIONAL { ?s t:79 ?b } FILTER(!?b) }"
+   false EBV-CALL TYPED
+   \ A literal written 1 stays generic.
+   s" SELECT ?s ?b WHERE { ?s t:79 ?b FILTER(?b = '1'^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
    true EQUAL-CALL TYPED ;
 
 \ A `cols` entry on held, with its `only` on pid when only.
@@ -4443,7 +4467,8 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED
-   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
+   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
+   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES

@@ -5,8 +5,8 @@
 \ lowers to SQL's own on the native columns, which an index on the
 \ column (a date's, one on its `day`) serves, when one operand is a
 \ natively bound variable and all are numbers, all strings, all
-\ instants, all times or all dates: a variable bound to a column of a
-\ numeric shape holding xsd:integer and xsd:decimal or a literal of
+\ instants, all times, all booleans or all dates: a variable bound to a
+\ column of a numeric shape holding xsd:integer and xsd:decimal or a literal of
 \ xsd:decimal, a type derived from it, xsd:float or xsd:double, but a
 \ float or double both left of an IN and among its members, a variable
 \ bound to a text shape holding
@@ -14,7 +14,9 @@
 \ xsd:string, a variable bound to a timestamptz shape holding
 \ xsd:dateTime or an xsd:dateTime literal, a variable bound to a time
 \ shape holding xsd:time or an xsd:time literal whose zone is none, `Z`,
-\ `+00:00` or `-00:00`, or one variable bound to a shape with a `day`
+\ `+00:00` or `-00:00`, a variable bound to a boolean shape holding
+\ xsd:boolean or an xsd:boolean literal written `true` or `false`, or
+\ one variable bound to a shape with a `day`
 \ holding no datatype but xsd:date, xsd:gYear and xsd:gYearMonth,
 \ compared as its `day`, and xsd:date literals; two date variables stay
 \ generic: the generic call finds a year's or month's term equal to
@@ -128,6 +130,11 @@ private
    s" time" s" http://www.w3.org/2001/XMLSchema#time"
    s" http://www.w3.org/2001/XMLSchema#time" CLASS? ;
 
+\ Whether shape k holds xsd:boolean alone, its values booleans.
+: BOOLEANS? ( ^plan n -- bool )
+   s" boolean" s" http://www.w3.org/2001/XMLSchema#boolean"
+   s" http://www.w3.org/2001/XMLSchema#boolean" CLASS? ;
+
 \ Whether shape k has a `day` and holds the datatypes DATES$? admits,
 \ its values dates.
 : DAYS? ( ^plan n -- bool )
@@ -148,12 +155,21 @@ private
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
+\ The expression's binding where it is a variable bound natively to a
+\ boolean shape, else NULL-PTR.
+: BOOLEAN-VAR ( ^plan n -- ^binding )
+   {: plan node:n :}
+   plan node NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if b exit then
+   plan b BINDING-SHAPE @ BOOLEANS? if b else NULL-PTR then ;
+
 \ The classes of a comparison's operands that compare natively.
 1 constant NUMERIC
 2 constant TEXTUAL
 3 constant INSTANT
 4 constant DAY
 5 constant TIME
+6 constant BOOLEAN
 
 \ Whether the time has no zone or UTC's, which keeps it on its day; an
 \ ill-formed one that passes is NULL natively and generically.
@@ -164,6 +180,11 @@ private
    t STR:LEN 6 < if true exit then
    t STR:DATA t STR:LEN + 6 - c@ {: c:n :}
    c [char] + <> c [char] - <> and ;
+
+\ Whether the text is `true` or `false`, the form a boolean shape's terms
+\ take: its `in` of `1` or `0` is NULL, which the generic call finds equal.
+: BOOLEAN-TEXT? ( str -- bool )
+   {: t:str :} t s" true" STR:= t s" false" STR:= or ;
 
 \ Whether d is xsd:decimal or a type derived from it.
 : DECIMAL-TYPE? ( str -- bool )
@@ -200,6 +221,8 @@ private
    if INSTANT exit then
    d s" http://www.w3.org/2001/XMLSchema#date" STR:=
    if DAY exit then
+   d s" http://www.w3.org/2001/XMLSchema#boolean" STR:=
+   plan TREE e TEXT$ BOOLEAN-TEXT? and if BOOLEAN exit then
    d s" http://www.w3.org/2001/XMLSchema#time" STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
@@ -214,7 +237,8 @@ private
    plan y STRINGS? if TEXTUAL exit then
    plan y INSTANTS? if INSTANT exit then
    plan y DAYS? if DAY exit then
-   plan y TIMES? if TIME else 0 then ;
+   plan y TIMES? if TIME exit then
+   plan y BOOLEANS? if BOOLEAN else 0 then ;
 
 \ Folds operand e into class c of the operands before it, -1 before the
 \ first: 0 once two differ or one has none.
@@ -603,11 +627,14 @@ private
    b NULL-PTR = if exit then
    b BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ ;
 
-\ Reads the columns a lowered comparison drops a NULL of: each operand's,
-\ or IN's left one, as `1 IN (1, NULL)` holds; a DAY compares a call.
+\ Reads each column a lowered comparison or a native boolean test drops a
+\ NULL of: IN's left only, as `1 IN (1, NULL)` holds; a DAY compares a call.
 : +COMPARED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
+   plan e BOOLEAN-VAR NULL-PTR <> if
+      plan e where +OPERAND-READ exit
+   then
    state e NODE-K N-BINARY <> if exit then
    state e IN? if
       plan e IN-CLASS {: c:n :}

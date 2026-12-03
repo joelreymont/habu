@@ -2747,6 +2747,29 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
    TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
 
+\ Objects of t.b: a boolean column.
+: BOOLEAN-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\"}}]}" ;
+
+\ A FILTER compares or tests a boolean variable's column; `=` of it and a
+\ boolean literal written `1` stays generic.
+: TEST-BOOLEAN-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a boolean variable equal to true compares its column" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b = true) }"
+   BOOLEAN-STORE al PAIR-SQL {: eq:str :}
+   eq s" sparql.equal(" STR:COUNT-SUB 0 T=
+   eq s" WHERE (t1.o = t.flag($1))" STR:COUNT-SUB 1 T=
+   s" a boolean variable's test is its column" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b) }"
+   BOOLEAN-STORE al PAIR-SQL {: ebv:str :}
+   ebv s" sparql.ebv(" STR:COUNT-SUB 0 T=
+   ebv s" WHERE t1.o AND" STR:COUNT-SUB 1 T=
+   ebv s" t1.o IS NOT NULL" STR:COUNT-SUB 0 T=
+   s" a boolean variable equal to a literal 1 stays generic" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b = '1'^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
+   BOOLEAN-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 1 T= ;
+
 \ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
 \ ASCII pattern `~`, of the expression a trigram index is declared on.
 : TEST-TEXT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3201,6 +3224,7 @@ HEAVY-SLICE-READ
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
+   [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
