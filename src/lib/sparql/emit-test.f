@@ -2433,7 +2433,16 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s1> . { ?f <urn:e> ?o } UNION { ?o <urn:e> ?f } . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: row:str :}
    row s" k.fact_all" STR:COUNT-SUB 1 T=  row s" k.fact AS" STR:COUNT-SUB 0 T=
-   row s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+   row s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" a union of groups joined as one table writes its groups' tables" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:d> ?o } UNION { ?s <urn:d> ?o } }"
+   LATE-STORE al PAIR-SQL s" FROM  AS" STR:COUNT-SUB 0 T=
+   s" grouped per source, it writes no table the groups do not read" T-LABEL
+   \ A table written first numbers its terms first: <urn:x> would be $1.
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { { ?s ?p <urn:x> } UNION { ?s <urn:zz> ?o } } GROUP BY ?s"
+   LATE-STORE al PAIR-SQL {: leaf:str :}
+   leaf s" FROM k.n AS u" STR:COUNT-SUB 1 T=
+   leaf s" k.name($1)" STR:COUNT-SUB 0 T= ;
 
 \ A source whose p slot is keyed on column pid, its value t.pv.
 : VALUED-STORE ( -- str )

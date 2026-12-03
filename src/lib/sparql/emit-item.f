@@ -153,42 +153,6 @@ STRUCTURE leaf DERIVE addr
    r RELATION-EMPTY @ if exit then
    plan branches r +RELATION ;
 
-\ How many branches b has, 0 for NULL-PTR: its source union item's sources
-\ where it has one, else its kept branches.
-: BRANCH-COUNT ( ^plan ^branches -- n )
-   {: plan b:^ :}
-   b NULL-PTR = if 0 exit then
-   b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if plan u ORIGIN-COUNT else b BRANCHES-KEPT @ LEN then ;
-
-\ Whether a branch of b binds var: of a source union item, a column of its
-\ union's columns, else of the kept branches' bindings.
-: MADE? ( ^branches n -- bool )
-   {: b:^ var:n :}
-   b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if
-      u ITEM-UNION-COLUMNS @ var FIND-VAR -1 > exit
-   then
-   b BRANCHES-KEPT @ {: bs:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
-      if true unloop exit then
-   loop false ;
-
-\ Whether r is its union's two or more branches with constants added: no
-\ condition, and each binding no branch makes is known.
-: CARRIES? ( ^plan ^relation -- bool )
-   {: plan r:^ :}
-   r RELATION-BRANCHES @ {: b:^ :}
-   plan b BRANCH-COUNT 2 < if false exit then
-   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
-   r RELATION-BINDINGS @ {: own:^ :}
-   own VEC:COUNT 0 ?do
-      own i VEC:AT {: c:^ :}
-      b c BINDING-VAR @ MADE? 0= c BINDING-SHAPE @ KNOWN <> and
-      if false unloop exit then
-   loop true ;
-
 \ The bindings of r that none of its union's branches makes, in the
 \ work arena; NULL-PTR for none.
 : CONSTANTS ( ^plan ^relation -- ^VEC:vector<binding> )
@@ -226,17 +190,6 @@ STRUCTURE leaf DERIVE addr
    {: plan flat:^ r:^ bs:^ :}
    plan r CONSTANTS {: cs:^ :}
    bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
-
-\ How many leaves FLAT lists for b's kept branches, or BRANCH-COUNT's for a
-\ source union's, whose branches carry none.
-: FLAT-COUNT ( ^plan ^branches -- n )
-   {: plan b:^ :}
-   b BRANCHES-ITEM @ NULL-PTR <> if plan b BRANCH-COUNT exit then
-   b BRANCHES-KEPT @ {: given:^ :}
-   0 given VEC:COUNT 0 ?do
-      given i VEC:AT {: r:^ :}
-      plan r CARRIES? if plan r RELATION-BRANCHES @ BRANCH-COUNT else 1 then +
-   loop ;
 
 \ The leaves of b's kept branches, in the work arena: a branch that CARRIES?
 \ gives its union's branches in tx, with its constants; any other, itself.

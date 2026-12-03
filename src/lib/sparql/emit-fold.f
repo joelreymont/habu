@@ -520,12 +520,16 @@ private
    work mark ARENA:CUT rg END-REGION ;
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
-\ one derived table.
+\ one derived table; a UNION of groups whose branches no later step reads
+\ first writes the tables they read whole, which its table's text names.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
-   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if plan it r TABLE-STEP exit then
-   plan it plan it ROWS-UNION? r UNION-SQL ;
+   it ITEM-KIND @ KIND-UNION KIND-EQ if
+      plan it plan it ROWS-UNION? r UNION-SQL exit
+   then
+   plan it BRANCHES-READ? 0= if plan it ITEM-BRANCHES @ WRITE-KEPT then
+   plan it r TABLE-STEP ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -882,13 +886,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    if
       items 0 VEC:AT ITEM-BRANCHES @ r RELATION-BRANCHES ! exit
    then
-   items VEC:COUNT 0 ?do
-      items i VEC:AT ITEM-BRANCHES @ {: b:^ :}
-      b NULL-PTR <> if
-         b BRANCHES-KEPT @ {: bs:^ :}
-         bs LEN 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
-      then
-   loop ;
+   items VEC:COUNT 0 ?do plan items i VEC:AT ITEM-BRANCHES @ WRITE-KEPT loop ;
 
 \ The group's items folded in order, and its FILTERs the fold has not applied.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )

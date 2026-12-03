@@ -208,6 +208,65 @@ private
    repeat drop
    work mark ARENA:CUT ;
 
+\ How many branches b has, 0 for NULL-PTR: its source union item's sources
+\ where it has one, else its kept branches.
+: BRANCH-COUNT ( ^plan ^branches -- n )
+   {: plan b:^ :}
+   b NULL-PTR = if 0 exit then
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if plan u ORIGIN-COUNT else b BRANCHES-KEPT @ LEN then ;
+
+\ Whether a branch of b binds var: of a source union item, a column of its
+\ union's columns, else of the kept branches' bindings.
+: MADE? ( ^branches n -- bool )
+   {: b:^ var:n :}
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if
+      u ITEM-UNION-COLUMNS @ var FIND-VAR -1 > exit
+   then
+   b BRANCHES-KEPT @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT RELATION-BINDINGS @ var FIND-VAR -1 >
+      if true unloop exit then
+   loop false ;
+
+\ Whether r is its union's two or more branches with constants added: no
+\ condition, and each binding no branch makes is known.
+: CARRIES? ( ^plan ^relation -- bool )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ {: b:^ :}
+   plan b BRANCH-COUNT 2 < if false exit then
+   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
+   r RELATION-BINDINGS @ {: own:^ :}
+   own VEC:COUNT 0 ?do
+      own i VEC:AT {: c:^ :}
+      b c BINDING-VAR @ MADE? 0= c BINDING-SHAPE @ KNOWN <> and
+      if false unloop exit then
+   loop true ;
+
+\ How many leaves FLAT lists for b's kept branches, or BRANCH-COUNT's for a
+\ source union's, whose branches carry none.
+: FLAT-COUNT ( ^plan ^branches -- n )
+   {: plan b:^ :}
+   b BRANCHES-ITEM @ NULL-PTR <> if plan b BRANCH-COUNT exit then
+   b BRANCHES-KEPT @ {: given:^ :}
+   0 given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      plan r CARRIES? if plan r RELATION-BRANCHES @ BRANCH-COUNT else 1 then +
+   loop ;
+
+\ How many branches a union of b groups per branch; a lone branch, with
+\ none to group apart from, counts the branches it carries.
+: UNION-COUNT ( ^plan ^branches -- n )
+   {: plan b:^ :}
+   plan b BRANCH-COUNT dup 1 = if drop plan b FLAT-COUNT then ;
+
+\ UNION-COUNT of the union item's branches, a source union's sources.
+: ITEM-COUNT ( ^plan ^item -- n )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ORIGIN-COUNT exit then
+   plan it ITEM-BRANCHES @ UNION-COUNT ;
+
 \ BRANCHES-READ? of the item of a group that is a part of level k's
 \ group; bare when the item's group has no FILTER.
 : PART-READ? ( ^plan n ^item bool -- bool )
@@ -223,7 +282,7 @@ private
    then
    plan k ITEMS-LEVEL {: owner:n :}
    owner 0= if false exit then
-   plan ls owner 1- VEC:AT plan it ORIGIN-COUNT LEVEL-GROUPS? ;
+   plan ls owner 1- VEC:AT plan it ITEM-COUNT LEVEL-GROUPS? ;
 
 \ Whether a step after the union item's fold may read its branches; the
 \ header says which.
@@ -242,7 +301,7 @@ private
       exists OF false ENDOF
       steps OF bare ENDOF
       select OF
-         plan b LEVEL-NODE @ plan it ORIGIN-COUNT GROUPS-BRANCHES?
+         plan b LEVEL-NODE @ plan it ITEM-COUNT GROUPS-BRANCHES?
          bare and
       ENDOF
    ;MATCH ;
@@ -709,6 +768,13 @@ STRUCTURE from-run DERIVE addr
    b BRANCHES-KEPT @ {: bs:^ :}
    bs LEN 0 ?do plan bs i VEC:AT RECURSE loop
    plan b WRITE-UNION ;
+
+\ Writes the union tables b's kept branches read whole.
+: WRITE-KEPT ( ^plan ^branches -- )
+   {: plan b:^ :}
+   b NULL-PTR = if exit then
+   b BRANCHES-KEPT @ {: bs:^ :}
+   bs LEN 0 ?do plan bs i VEC:AT WRITE-WHOLE loop ;
 
 \ b's branches: where b has a source union item, its branches built into
 \ tx, reading `rows` F as BRANCHES says where share holds; else the kept ones.
