@@ -702,8 +702,7 @@ generates: FAULT ( -- n )
 -5702 s" a buffer in the wrong state for the operation: used after it was disposed, or initialized while it is live" ERROR:CODE E-BUF-STATE
 -5800 s" a probe capacity that is not a nonzero power of two" ERROR:CODE E-HM-CAP
 -5801 s" a probe scanned every slot without finding an empty slot or the key" ERROR:CODE E-HM-FULL
--5900 s" an unsigned formatter (SB-U or .U) given a negative value" ERROR:CODE E-FMT-DOMAIN
--5901 s" an SB-FIX scaled magnitude |x|*10^k does not fit an i64" ERROR:CODE E-FMT-OVERFLOW
+-5900 s" a formatter given a value, width or place count outside its domain" ERROR:CODE E-FMT-DOMAIN
 -5902 s" the layout's FMT-ABI band width disagrees with FMT-NUM-CAP" ERROR:FAULT E-FMT-BAND
 -6100 s" a narrowing or an index outside the span's byte reach" ERROR:CODE E-SPAN-RANGE
 -6101 s" a copy source longer than the destination span's reach" ERROR:CODE E-SPAN-CAPACITY

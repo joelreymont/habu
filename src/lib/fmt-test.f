@@ -49,15 +49,12 @@ using FMT
    F.N   SB$ s T$= ;
 
 : NEG-U-CASE ( -- )        SB-RESET -1 SB-U ;
-: OVERFLOW-FIX-CASE ( -- ) SB-RESET 1000000000000000000.0 2 SB-FIX ;     \ 1e18 * 10^2 overflows i64
-: OVERFLOW-2P63-CASE ( -- ) SB-RESET 4611686018427387904.0 2.0 f* 0 SB-FIX ;  \ boundary is exclusive at 2^63
-: FIX-HIGH-CASE ( -- ) SB-RESET 0.0 19 SB-FIX ;
 : FIX-LOW-CASE ( -- ) SB-RESET 1234.5 -1 SB-FIX ;
-: PFN-HIGH-CASE ( -- ) 0.0 20 F.N ;
+: FIX-INF-CASE ( -- ) SB-RESET $7FF0000000000000 IEEE754:BITS>F64 2 SB-FIX ;
+: FIX-NAN-CASE ( -- ) SB-RESET $7FF8000000000000 IEEE754:BITS>F64 2 SB-FIX ;
 : SCALED-LOW-CASE ( -- ) 1 -1 SB-SCALED ;
 : SCALED-HIGH-CASE ( -- ) 1 19 SB-SCALED ;
 : SCI-LOW-CASE ( -- ) 1.0 -1 SB-SCI ;
-: SCI-HIGH-CASE ( -- ) 1.0 18 SB-SCI ;
 : SCI-INF-CASE ( -- ) $7FF0000000000000 IEEE754:BITS>F64 16 SB-SCI ;
 : SCI-NAN-CASE ( -- ) $7FF8000000000000 IEEE754:BITS>F64 16 SB-SCI ;
 
@@ -106,19 +103,35 @@ using FMT
    -2.5    1 s" -2.5"   T-FIX
    52.5    1 s" 52.5"   T-FIX
    100.0   1 s" 100.0"  T-FIX
-   9.999   2 s" 10.00"  T-FIX         \ round half-up carries into the integer part
+   9.999   2 s" 10.00"  T-FIX         \ rounding carries into the integer part
    45.0    0 s" 45"     T-FIX         \ zero places omits the point
    0.0     2 s" 0.00"   T-FIX
-   0.0    18 s" 0.000000000000000000" T-FIX  \ 18 places, the most SB-FIX writes
-   9223372036854774784.0 0 s" 9223372036854774784" T-FIX  \ 2^63-1024: largest scaled magnitude that fits
+   -0.0    2 s" -0.00"  T-FIX
+   \ an exact tie rounds to the even digit
+   2.5     0 s" 2"      T-FIX
+   0.5     0 s" 0"      T-FIX
+   0.125   2 s" 0.12"   T-FIX
+   0.375   2 s" 0.38"   T-FIX
+   \ the digits of the double's exact binary value
+   0.1    18 s" 0.100000000000000006" T-FIX
+   2.675   2 s" 2.67"   T-FIX
+   10000000000.0 10 s" 10000000000.0000000000" T-FIX
+   \ the round-up carries through full limbs into a new one
+   0.0000000000000001 20 s" 0.00000000000000010000" T-FIX
+   $7FEFFFFFFFFFFFFF IEEE754:BITS>F64 0
+      s" 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368"
+      T-FIX
    0.0 16 s" 0.0000000000000000e0" T-SCI
    -0.0 16 s" -0.0000000000000000e0" T-SCI
    1.5 2 s" 1.50e0" T-SCI
    -150.0 2 s" -1.50e2" T-SCI
    0.00125 4 s" 1.2500e-3" T-SCI
-   1.25 1 s" 1.3e0" T-SCI              \ exact halfway rounds away from zero
-   -1.25 1 s" -1.3e0" T-SCI
+   1.25 1 s" 1.2e0" T-SCI              \ an exact tie rounds to the even digit
+   -1.25 1 s" -1.2e0" T-SCI
+   0.125 1 s" 1.2e-1" T-SCI
+   2.5 0 s" 2e0" T-SCI
    9.5 0 s" 1e1" T-SCI                 \ rounding carry changes exponent
+   0.1 25 s" 1.0000000000000000555111512e-1" T-SCI
    $0000000000000001 IEEE754:BITS>F64 16
       s" 4.9406564584124654e-324" T-SCI
    $0010000000000000 IEEE754:BITS>F64 16
@@ -166,16 +179,13 @@ using FMT
    [: -1 3 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: 0 0 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
    [: 0 22 PAD$ drop ;] E-FMT-DOMAIN TTHROWSQ
-   [: OVERFLOW-FIX-CASE ;]  E-FMT-OVERFLOW TTHROWSQ
-   [: OVERFLOW-2P63-CASE ;] E-FMT-OVERFLOW TTHROWSQ \ exactly 2^63 does not fit i64
-   [: FIX-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
-   SB$ s" " T$=
    [: FIX-LOW-CASE ;] E-FMT-DOMAIN TTHROWSQ
    SB$ s" " T$=
-   [: PFN-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
+   [: FIX-INF-CASE ;] E-FMT-DOMAIN TTHROWSQ
+   SB$ s" " T$=
+   [: FIX-NAN-CASE ;] E-FMT-DOMAIN TTHROWSQ
    SB$ s" " T$=
    [: SCI-LOW-CASE ;] E-FMT-DOMAIN TTHROWSQ
-   [: SCI-HIGH-CASE ;] E-FMT-DOMAIN TTHROWSQ
    [: SCI-INF-CASE ;] E-FMT-DOMAIN TTHROWSQ
    [: SCI-NAN-CASE ;] E-FMT-DOMAIN TTHROWSQ
    SB-RESET s" carry" SB-APPEND

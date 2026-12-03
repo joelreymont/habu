@@ -934,19 +934,20 @@ START BYTES + constant END
 START constant HEAD-OFF
 ;package
 
-\ FMT-ABI is src/lib/fmt.f's integer render buffer, its four scratch cells, and
-\ the base-10^9 limbs for exact binary64 scientific text. src/habu/habu2.f
+\ FMT-ABI is src/lib/fmt.f's integer render buffer, its three scratch cells,
+\ and the base-10^9 limbs for exact binary64 text. src/habu/habu2.f
 \ requires fmt.f, so fmt is in the engine's own closure, and a require of
 \ src/lib/task.f there would bake the task runtime (pthread, mmap, the FFI
 \ staging tables) into the base image. The rule: a module the engine bakes takes
 \ a declared band.
 \
-\ The four cells sit at the band base, a cell boundary, so they are cell-aligned
-\ whatever the render buffer's width. The greatest exact coefficient is
-\ (2^53-1)*5^1074, 767 decimal digits, so 86 nine-digit limbs suffice.
+\ The three cells sit at the band base, a cell boundary, so they are
+\ cell-aligned whatever the render buffer's width. The greatest exact
+\ coefficient is (2^53-1)*5^1074, 767 decimal digits, and rounding adds at
+\ most one, so 86 nine-digit limbs suffice.
 package FMT-ABI
 public
-4 constant SCRATCH-CELLS
+3 constant SCRATCH-CELLS
 86 constant SCI-LIMBS
 21 constant NUM-BUF-BYTES
 SCRATCH-CELLS SCI-LIMBS + cells NUM-BUF-BYTES + constant MEMBER-BYTES
@@ -956,8 +957,7 @@ START BYTES + constant END
 START constant NUM-U-OFF
 NUM-U-OFF 8 + constant IX-OFF
 IX-OFF 8 + constant FR-OFF
-FR-OFF 8 + constant DV-OFF
-DV-OFF 8 + constant SCI-LIMBS-OFF
+FR-OFF 8 + constant SCI-LIMBS-OFF
 SCI-LIMBS-OFF SCI-LIMBS cells + constant NUM-BUF-OFF
 ;package
 

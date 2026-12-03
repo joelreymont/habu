@@ -1,7 +1,7 @@
 \ fmt.f - checked number formatting, package FMT: appenders into src/lib/string.f's
 \ SB and direct printers. Integers render through a private buffer, so FMT:.U,
 \ FMT:.INT and FMT:INT$ leave SB alone; FMT:F.N has no bounded width and resets
-\ SB. Every appender is fail-closed on its domain (E-FMT-DOMAIN, E-FMT-OVERFLOW).
+\ SB. Every appender is fail-closed on its domain (E-FMT-DOMAIN).
 \ STORAGE CLASS. TASK-LOCAL: the render buffer and scratch cells live in the
 \ FMT-ABI band of the per-task DATA region; SB is task-local too.
 
@@ -26,9 +26,6 @@ EXPORT BOOT:data-base
 
 : FMT-FR ( -- ^n )
    data-base FMT-ABI:FR-OFF + ;
-
-: FMT-DV ( -- ^n )
-   data-base FMT-ABI:DV-OFF + ;
 
 \ The widest text is a sign byte and STR:I64-DIGITS decimal digits, or the
 \ octal digits of the largest cell, so the renderers need no capacity check.
@@ -174,55 +171,8 @@ public
       p digits places - + frac >str SB-APPEND
    then ;
 
-private
-
-: POW10+ ( n -- r ) {: k:n :}
-   1.0 k 0 ?do
-      10.0 f*
-   loop ;
-
-: POW10I ( n -- n ) {: k :}
-   1  0 FMT-IX !
-   begin FMT-IX @ k < while
-      10 *  FMT-IX @ 1+ FMT-IX !
-   repeat ;
-
-\ append frac (0 .. 10^k-1) as exactly k zero-padded digits
-: SB-FRAC ( n n -- ) {: frac k :}
-   k 0= if exit then
-   frac FMT-FR !  k 1- POW10I FMT-DV !
-   begin FMT-DV @ 0 > while
-      FMT-FR @ FMT-DV @ / FMT-ZERO + SB-APPEND-C
-      FMT-FR @ FMT-DV @ mod FMT-FR !
-      FMT-DV @ 10 / FMT-DV !
-   repeat ;
-
-\ Fits-i64 guard: a nonnegative rounded magnitude is representable iff it stays
-\ below 2^63 (STR:MAX-I64 s>f rounds to 2^63, the first double f>s cannot hold).
-\ Beyond that, f>s would saturate to STR:MAX-I64 and print wrong digits.
-: FIT-I64 ( r -- )
-   STR:MAX-I64 s>f f< 0= if E-FMT-OVERFLOW throw then ;
-
-\ SB-FIX appends a float with exactly k decimal places, k from 0 through 18,
-\ rounded half-up (k=0 omits the point).
-public
-
-: SB-FIX ( r n -- ) {: k :}
-   k 0 < k 18 > or if E-FMT-DOMAIN throw then
-   dup f0< if STR:MINUS SB-APPEND-C fnegate then
-   k POW10+ f*  0.5 f+                      \ rounded scaled magnitude ( r >= 0 )
-   dup FIT-I64
-   f>s {: scaled:n :}
-   k POW10I {: ps :}
-   scaled ps / SB-U
-   k 0 > if FMT-DOT SB-APPEND-C  scaled ps mod k SB-FRAC then ;
-
-\ Convert the exact finite binary64 value m*2^e to a decimal coefficient.
-\ For e>=0 the coefficient is m*2^e; for e<0 it is m*5^-e with -e decimal
-\ places. Base 10^9 limbs stay below 5*10^9 during multiplication, so signed
-\ cell arithmetic is exact. The greatest coefficient is (2^53-1)*5^1074:
-\ 767 digits, fitting FMT-ABI's 86 task-local limbs. Only the leading k+2
-\ digits are needed to round to k+1 significant digits, with k at most 17.
+\ A double's exact value m*2^e as a decimal coefficient in base-10^9 limbs. A
+\ limb stays below 5*10^9 while it multiplies, so cell arithmetic is exact.
 private
 $FFFFFFFFFFFFF constant SCI-FRAC-MASK
 $10000000000000 constant SCI-HIDDEN-BIT
@@ -265,38 +215,10 @@ $7FFFFFFFFFFFFFFF constant SCI-MAG-MASK
       10 / swap 1+ swap
    repeat drop ;
 
-\ Extend the render buffer with the next limb's nine digits, including zeros.
-: SCI-ADD-LIMB ( n n -- )
-   {: limb:n target:n :}
-   100000000 FMT-DV !
-   9 0 ?do
-      FMT-NUM-U @ target < if
-         limb FMT-DV @ / 10 mod FMT-ZERO + NUM-C+
-      then
-      FMT-DV @ 10 / FMT-DV !
-   loop ;
-
-: SCI-LEADING ( n -- )
-   {: target:n :}
-   FMT-IX @ 1- SCI-LIMB @ U>NUM
-   FMT-NUM-U @ target >= if target FMT-NUM-U ! exit then
-   FMT-IX @ 1- 0 ?do
-      FMT-IX @ 2 - i - SCI-LIMB @ target SCI-ADD-LIMB
-   loop
-   begin FMT-NUM-U @ target < while FMT-ZERO NUM-C+ repeat ;
-
-\ One guard digit rounds half-up. The coefficient is at most 10^18, fitting
-\ signed i64 even when all nines carry. A carry advances the decimal exponent.
-: SCI-COEFF ( n -- n bool )
-   {: places:n :}
-   0 places 1+ 0 ?do
-      10 * FMT-NUM-BUF i + c@ FMT-ZERO - +
-   loop
-   FMT-NUM-BUF places 1+ + c@ [char] 5 >= if 1+ then
-   dup places 1+ POW10I = if 10 / true else false then ;
-
-: SCI-DECIMAL ( n n -- n n )
-   {: bits:n places:n :}
+\ Fill the limbs with the coefficient of bits, a finite nonnegative binary64,
+\ and answer its decimal places: the value is the coefficient * 10^-places.
+: SCI-DECIMAL ( n -- n )
+   {: bits:n :}
    bits SCI-PARTS {: mantissa:n exponent:n :}
    mantissa SCI-INIT
    exponent 0 >= if
@@ -305,36 +227,96 @@ $7FFFFFFFFFFFFFFF constant SCI-MAG-MASK
    else
       exponent negate 0 ?do 5 SCI-MUL loop
       exponent negate
-   then {: shift:n :}
-   FMT-IX @ 1- SCI-LIMB @ SCI-DIGITS
-   FMT-IX @ 1- 9 * + shift - 1- {: decimal-exponent:n :}
-   places 2 + SCI-LEADING
-   places SCI-COEFF {: coefficient:n carry:bool :}
-   coefficient
-   carry if decimal-exponent 1+ else decimal-exponent then ;
+   then ;
+
+: POW10 ( n -- n )
+   1 swap 0 ?do 10 * loop ;
+
+\ The decimal digit at position p of the coefficient, 0 the units digit; zero
+\ outside the limbs.
+: DIGIT@ ( n -- n )
+   {: p:n :}
+   p 0 < if 0 exit then
+   p 9 / FMT-IX @ >= if 0 exit then
+   p 9 / SCI-LIMB @  p 9 mod POW10 /  10 mod ;
+
+: DIGIT-COUNT ( -- n )
+   FMT-IX @
+   begin dup 0 > if dup 1- SCI-LIMB @ 0= else false then while 1- repeat
+   {: top:n :}
+   top 0= if 0 exit then
+   top 1- 9 *  top 1- SCI-LIMB @ SCI-DIGITS + ;
+
+: BELOW? ( n -- bool )
+   {: p:n :}
+   p 9 / FMT-IX @ min {: q:n :}
+   false q 0 ?do i SCI-LIMB @ 0<> or loop
+   q FMT-IX @ < if q SCI-LIMB @ p 9 mod POW10 mod 0<> or then ;
+
+: TRUNCATE ( n -- )
+   {: p:n :}
+   p 9 / FMT-IX @ min {: q:n :}
+   q 0 ?do 0 i SCI-LIMB ! loop
+   q FMT-IX @ < if
+      q SCI-LIMB @ dup p 9 mod POW10 mod - q SCI-LIMB !
+   then ;
+
+\ Add n into limb idx and carry upward; idx is at most the limb count, so a
+\ carry adds at most one limb.
+: LIMB+ ( n n -- )
+   {: add:n idx:n :}
+   idx FMT-IX @ = if 0 idx SCI-LIMB !  idx 1+ FMT-IX ! then
+   idx SCI-LIMB @ add + {: sum:n :}
+   sum SCI-BASE mod idx SCI-LIMB !
+   sum SCI-BASE >= if sum SCI-BASE / idx 1+ RECURSE then ;
+
+\ Round the coefficient to a multiple of 10^p, an exact tie to the even digit.
+: ROUND-LIMBS ( n -- )
+   {: p:n :}
+   p 0 > if
+      p 1- DIGIT@ {: d:n :}
+      d 5 = if p 1- BELOW? p DIGIT@ 1 and 0<> or else d 5 > then {: up:bool :}
+      p TRUNCATE
+      up if p 9 mod POW10 p 9 / LIMB+ then
+   then ;
+
+\ Append count digits of the coefficient, from position p downward.
+: DIGITS+ ( n n -- )
+   {: p:n count:n :}
+   count 0 ?do p i - DIGIT@ FMT-ZERO + SB-APPEND-C loop ;
 
 public
+
+\ r's exact value rounded to n places, an exact tie to the even digit, signed
+\ by its sign bit. n below zero, a NaN or an infinity is E-FMT-DOMAIN.
+: SB-FIX ( r n -- )
+   {: k:n :}
+   dup IEEE754:F64>BITS {: bits:n :}
+   drop
+   k 0 < bits SCI-EXP-MASK and SCI-EXP-MASK = or if E-FMT-DOMAIN throw then
+   bits 0 < if STR:MINUS SB-APPEND-C then
+   bits SCI-MAG-MASK and SCI-DECIMAL {: shift:n :}
+   shift k - ROUND-LIMBS
+   DIGIT-COUNT shift - {: whole:n :}
+   whole 0 > if shift whole + 1- whole DIGITS+ else FMT-ZERO SB-APPEND-C then
+   k 0 > if FMT-DOT SB-APPEND-C  shift 1- k DIGITS+ then ;
+
+\ n+1 significant digits of r's exact value, an exact tie to the even digit;
+\ zero's exponent is 0. n below zero, a NaN or an infinity is E-FMT-DOMAIN.
 : SB-SCI ( r n -- )
    {: k:n :}
-   k 0 < k 17 > or if E-FMT-DOMAIN throw then
    dup IEEE754:F64>BITS {: bits:n :}
-   bits SCI-EXP-MASK and SCI-EXP-MASK = if
-      E-FMT-DOMAIN throw
-   then
    drop
-   bits SCI-MAG-MASK and 0= if
-      bits 0 < if STR:MINUS SB-APPEND-C then
-      0.0 k SB-FIX
-      s" e0" SB-APPEND exit
-   then
-   bits SCI-MAG-MASK and k SCI-DECIMAL
-      {: coefficient:n exponent:n :}
+   k 0 < bits SCI-EXP-MASK and SCI-EXP-MASK = or if E-FMT-DOMAIN throw then
    bits 0 < if STR:MINUS SB-APPEND-C then
-   k POW10I {: scale:n :}
-   coefficient scale / SB-U
-   k 0 > if FMT-DOT SB-APPEND-C  coefficient scale mod k SB-FRAC then
+   bits SCI-MAG-MASK and 0= if 0.0 k SB-FIX  s" e0" SB-APPEND exit then
+   bits SCI-MAG-MASK and SCI-DECIMAL {: shift:n :}
+   DIGIT-COUNT k 1+ - ROUND-LIMBS
+   DIGIT-COUNT 1- {: lead:n :}
+   lead 1 DIGITS+
+   k 0 > if FMT-DOT SB-APPEND-C  lead 1- k DIGITS+ then
    [char] e SB-APPEND-C
-   exponent SB-INT ;
+   lead shift - SB-INT ;
 
 : .U ( n -- )     U>NUM   NUM$ type ;          \ unsigned, no trailing space, SB untouched
 : .INT ( n -- )   INT>NUM NUM$ type ;          \ signed, no trailing space, SB untouched
