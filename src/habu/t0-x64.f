@@ -623,9 +623,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d c via FLAG-END ;
 
 \ ---- floats ------------------------------------------------------------------
-\ A vreg holds a double's bits, worked in xmm0 and xmm1, which no tier 0 code
-\ keeps a value in. An operation is the bare SSE instruction between moves: a
-\ NaN it makes or passes is SSE's (docs/xcomp.md "The NaN an operation makes").
+\ A vreg holds a double's bits, worked in xmm0, xmm1 and xmm2, where tier 0
+\ keeps no value; a NaN is the bare SSE or FMA3 instruction's (docs/xcomp.md).
 
 : FBIN ( vreg -- ) {: s:vreg :}  XMM1 s REG SINK ENC-MOVQ-XR ;
 
@@ -640,6 +639,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
       div OF s FBIN  XMM0 XMM1 SINK ENC-DIVSD-RR ENDOF
       sqrt OF XMM0 XMM0 SINK ENC-SQRTSD-RR ENDOF
    ;MATCH
+   d FCLOSE ;
+
+\ FMA3 is required: a CPU without it faults on the instruction.
+: FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
+   XMM0 d REG SINK ENC-MOVQ-XR  a FBIN  XMM2 z REG SINK ENC-MOVQ-XR
+   XMM0 XMM1 XMM2 SINK ENC-VFMADD213SD-RR
    d FCLOSE ;
 
 \ d's low byte where c holds for ucomisd x, y. An unordered pair sets ZF, PF
@@ -914,6 +919,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] FLAG-LIT k EMIT-FLAG-LIT-XT !
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
+   ['] FMUL-ADD k EMIT-FMA-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

@@ -14,8 +14,8 @@
 \ picks the instruction: EMIT-LIT, EMIT-PUSH, EMIT-POP, EMIT-SPILL, EMIT-FILL,
 \ EMIT-MOV, EMIT-EXCHANGE, EMIT-SLOT-STORE, EMIT-SLOT-LOAD, EMIT-REC-STORE, and
 \ EMIT-LOAD and EMIT-STORE at CELL-W for the loaded or stored value. EMIT-FOP's
-\ vregs and EMIT-FFLAG's operands are float vregs on a target that has them;
-\ every other vreg operand is an integer vreg.
+\ and EMIT-FMA's vregs and EMIT-FFLAG's operands are float vregs on a target
+\ that has them; every other vreg operand is an integer vreg.
 \
 \ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
 \ the boundary between limit - 1 and limit in the step's direction; `?do` enters
@@ -433,6 +433,7 @@ ARCHES TYPED-BUFFER EMIT-FLAG-LIT-XT [ vreg vreg n cc -- ]
 ARCHES TYPED-BUFFER EMIT-IMM?-XT [ n -- bool ]
 ARCHES TYPED-BUFFER EMIT-FOP-XT [ vreg vreg fop -- ]
 ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
+ARCHES TYPED-BUFFER EMIT-FMA-XT [ vreg vreg vreg -- ]
 
 \ Whether EMIT-OP-LIT, EMIT-MUL-LIT, EMIT-CMP-LIT, EMIT-FLAG-LIT and EMIT-OF-LIT
 \ take n as their immediate; each of them requires n to answer true.
@@ -507,6 +508,12 @@ ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
    d CACHE-DROP  d s o CUR @ EMIT-FOP-XT @ execute ;
 : EMIT-FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
    d CACHE-DROP  d a b c CUR @ EMIT-FFLAG-XT @ execute ;
+
+\ d becomes d*a + z rounded once, by the target's bare instruction, and no other
+\ vreg changes; a and z may be d or each other. EMIT-FMA?: the emitter has one.
+: EMIT-FMA ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
+   d CACHE-DROP  d a z CUR @ EMIT-FMA-XT @ FILLED execute ;
+: EMIT-FMA? ( -- bool ) CUR @ EMIT-FMA-XT @ CALLABLE>N 0<> ;
 
 \ ---- memory ------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg width -- ]

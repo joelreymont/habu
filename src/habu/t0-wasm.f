@@ -2,8 +2,8 @@
 \ COMP.
 \
 \ Implements the straight-line, control, return-stack and loop EMIT- operations;
-\ this file holds only Wasm encodings and local choices. The callback stub cell
-\ stays unset.
+\ this file holds only Wasm encodings and local choices. The callback stub and
+\ fused multiply-add cells stay unset.
 \
 \ THE ROWS. A call or tail site is `call` and a padded five-byte u32 function
 \ index, zero here; an address site is `i64.const` and a padded ten-byte s64

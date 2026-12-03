@@ -988,6 +988,16 @@ variable PENDING
 : FOP1 ( fop -- ) {: o:fop :}
    1 true ENSURE-AS  TOP NO-ENTRY true OWN-AS dup o EMIT-FOP ;
 
+\ `fma` on float vregs (THE CLASSES): x's entry, in a vreg no entry but y's
+\ holds, takes the result. False when the emitter has none: the name is a call.
+: FMA3 ( -- bool )
+   EMIT-FMA? 0= if false exit then
+   3 true ENSURE-AS
+   TOP 2 - TOP 1- true OWN-AS  TOP 1- true MAT-AS  TOP true MAT-AS
+   {: d:vreg a:vreg z:vreg :}
+   d a z EMIT-FMA
+   REMOVE2 true ;
+
 \ The flag goes to an integer vreg.
 : FCMP2 ( fcc -- ) {: c:fcc :}
    2 true ENSURE-AS
@@ -1950,6 +1960,7 @@ variable CATCH-REC                   \ catch's
    s" f+" 59 OP-MAP  s" f-" 60 OP-MAP  s" f*" 61 OP-MAP  s" f/" 62 OP-MAP
    s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
    s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
+   s" fma" 71 OP-MAP
    s" catch" SEEDED CATCH-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2112,8 +2123,8 @@ DYNAMIC-BUFFER COUNT-SLOT n
    d STR:DATA m STR:LEN STR-BUF d STR:LEN BYTE-COPY
    0 STR-BUF m STR:LEN d STR:LEN + >str EXIT-STATUS:INTERNAL die ;
 
-\ Operation code at a: false when it is not inlined after all (DIV2), so the
-\ name is a call.
+\ Operation code at a: false when it is not inlined after all (DIV2, FMA3), so
+\ the name is a call.
 : INLINE ( ^u8 n -- bool )
    {: a:^ code:n :}
    code case
@@ -2187,6 +2198,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
       68 of a CELL1 construct fcc lt FCMP0 true endof
       69 of a CELL1 construct fcc eq FCMP0 true endof
       70 of a CELL1 construct fop sqrt FOP1 true endof
+      71 of a CELL1 FMA3 endof
       NO-INLINE
    endcase ;
 
@@ -2266,10 +2278,10 @@ DYNAMIC-BUFFER GIVEN-VAL n
    STEPS-N @ k < if false exit then
    true  STEPS-N @ dup k - ?do i STEP-OP @ NDICT:STEP-LIT = and loop ;
 
-\ `/` and `mod`, which may lower to a call, and `2>r` `2r>` `2r@`, which use the
-\ return stack.
+\ `/`, `mod` and `fma`, which may lower to a call, and `2>r` `2r>` `2r@`, which
+\ use the return stack.
 : UNSTEPPED? ( n -- bool ) {: code:n :}
-   code 4 =  code 26 = or  code 22 >= code 24 <= and or ;
+   code 4 =  code 26 = or  code 71 = or  code 22 >= code 24 <= and or ;
 
 \ Whether the checker measured another operand than one cell at the token.
 : WIDE-TOKEN? ( n -- bool ) {: at:n :}

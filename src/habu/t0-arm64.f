@@ -562,6 +562,9 @@ variable LINKED                       \ nonzero once this unit calls
       sqrt OF r r ENC-FSQRT W ENDOF
    ;MATCH ;
 
+: FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
+   d DREG d DREG a DREG z DREG ENC-FMADD W ;
+
 \ Each condition is false on fcmp's unordered flags, NZCV 0011.
 : FCC-COND ( fcc -- n )
    MATCH fcc
@@ -795,6 +798,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] FLAG-LIT k EMIT-FLAG-LIT-XT !
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
+   ['] FMUL-ADD k EMIT-FMA-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] TOR k EMIT-TOR-XT !
