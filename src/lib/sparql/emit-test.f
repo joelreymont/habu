@@ -60,6 +60,9 @@
 \ Inside an EXISTS, a variable bound outside it on every row is bound by no
 \ OPTIONAL joined branch by branch: no arm gives it NULL and no join tests
 \ it IS NULL.
+\ An OPTIONAL's FILTER, and each EXISTS in it, meets a variable the group
+\ binds on every row with a strict `=`, and one only a nested OPTIONAL
+\ binds also where it is NULL.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -3166,6 +3169,23 @@ HEAVY-SLICE-READ
    b s" IS NULL OR" STR:COUNT-SUB 0 T=
    b s" NULL::jsonb" STR:COUNT-SUB 0 T= ;
 
+: TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL's FILTER meets the group's own variable with a strict =" T-LABEL
+   s" SELECT ?s ?f WHERE { ?s <urn:q> ?m OPTIONAL { ?f <urn:p> ?s . ?f <urn:q> ?z FILTER NOT EXISTS { ?b <urn:q> ?f } } }"
+   SLOTS-STORE al PAIR-SQL s"  LEFT JOIN " TEXT-AFTER {: a:str :}
+   a s" NOT EXISTS (" STR:COUNT-SUB 1 T=
+   a s" IS NULL OR" STR:COUNT-SUB 0 T=
+   s" and so does an EXISTS nested in it" T-LABEL
+   s" SELECT ?s ?f WHERE { ?s <urn:q> ?m OPTIONAL { ?f <urn:p> ?s FILTER NOT EXISTS { ?g <urn:p> ?s FILTER NOT EXISTS { ?b <urn:q> ?f } } } }"
+   SLOTS-STORE al PAIR-SQL s"  LEFT JOIN " TEXT-AFTER {: b:str :}
+   b s" NOT EXISTS (" STR:COUNT-SUB 2 T=
+   b s" IS NULL OR" STR:COUNT-SUB 0 T=
+   s" a variable only a nested OPTIONAL binds meets where it is NULL" T-LABEL
+   s" SELECT ?s ?f WHERE { ?s <urn:q> ?m OPTIONAL { ?f <urn:p> ?s OPTIONAL { ?f <urn:q> ?x } FILTER NOT EXISTS { ?b <urn:p> ?x } } }"
+   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER
+   s" IS NULL OR" STR:COUNT-SUB 1 T= ;
+
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a constant a part's values do not list meets none of its columns"
@@ -3238,7 +3258,8 @@ HEAVY-SLICE-READ
    [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
-   [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH ;
+   [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
+   [: TEST-OPTIONAL-OWN ;] ARENA:WITH ;
 
 TEST-EMIT
 

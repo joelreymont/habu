@@ -103,17 +103,27 @@ private
    then
    plan it r TABLE-STEP ;
 
+\ The scope the OPTIONAL's FILTERs read: LeftJoin tests them on the rows the
+\ group matched, so its columns are bound as the group binds them.
+: FILTER-SCOPE ( ^plan ^item ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: plan it:^ scope:^ :}
+   it ITEM-FILTERS @ LEN 0= if scope exit then
+   plan scope COPY-SCOPE {: seen:^ :}
+   plan seen it ITEM-COLUMNS @ NULL-PTR false MEET-ALL seen ;
+
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
-: +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- )
+: +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- ^VEC:vector<binding> )
    {: plan it:^ r:^ on:^ :}
-   it ITEM-WHERE @ {: where:^ :}
+   it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
+   r RELATION-FROM @ {: from:^ :}
    where NULL-PTR = if
-      plan it ITEM-TABLE @ it ITEM-COLUMNS @ r on ADOPT-TABLE exit
-   then
-   r RELATION-FROM @ it ITEM-TABLE @ +VIEW
-   plan r it ITEM-COLUMNS @ on ADOPT-ALL
-   plan on where ABSORB ;
+      plan plan it ITEM-TABLE @ from +AS cols RELABEL
+   else from it ITEM-TABLE @ +VIEW then
+   \ Before ADOPT-ALL, which consumes a list longer than the scope.
+   plan it r RELATION-BINDINGS @ FILTER-SCOPE {: seen:^ :}
+   plan r cols on ADOPT-ALL
+   where NULL-PTR <> if plan on where ABSORB then seen ;
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
 \ unless it joins branch by branch. An empty FROM is one empty row.
@@ -127,8 +137,8 @@ private
    then
    r s"  LEFT JOIN " +JOIN
    plan NEW-CLAUSE {: on:^ :}
-   plan it r on +OPTIONAL-TABLE
-   plan r RELATION-BINDINGS @ it ITEM-FILTERS @ on +OPTIONAL-FILTERS
+   plan it r on +OPTIONAL-TABLE {: seen:^ :}
+   plan seen it ITEM-FILTERS @ on +OPTIONAL-FILTERS
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT exit then
    plan from on +CLAUSE ;

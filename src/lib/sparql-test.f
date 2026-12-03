@@ -885,6 +885,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t4.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
+   \ The FILTER reads ?f, bound maybe by the first OPTIONAL and always by the
+   \ group, from the group's column: 1 keeps 5 of 3 and 5; 2 keeps its 4.
+   s" SELECT ?s ?f WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s FILTER(?f = t:4) } OPTIONAL { ?f t:20 ?s FILTER NOT EXISTS { ?f rdfs:label ?l } } }"
+   s" IS NULL OR" 1
+   s" {'head':{'vars':['s','f']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   TIMES
+   \ A variable the group binds only through a nested OPTIONAL stays maybe
+   \ bound in the FILTER: 1's rows, with ?x unbound, meet 1 t:21 2 and go.
+   s" SELECT ?s ?f ?x WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s OPTIONAL { ?f t:22 ?x } FILTER NOT EXISTS { ?x t:21 ?y } } }"
+   s" {'head':{'vars':['s','f','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   EXPECT
    \ An outer variable in two slots on one column meets it once.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER EXISTS { ?s t:94 ?s } }"
    s" t2.id = t1.id" 1

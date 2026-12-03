@@ -712,14 +712,6 @@ STRUCTURE chain DERIVE addr
    scope list DROP-MET scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
-\ Appends the OPTIONAL's derived table under a new alias to r's FROM; its
-\ columns, rewritten in place, meet r's bindings in on and r may adopt them.
-: ADOPT-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation
-      ^clause -- )
-   {: plan t:^ cols:^ r:^ on:^ :}
-   plan t r RELATION-FROM @ +AS {: alias:str :}
-   plan alias cols RELABEL plan r cols on ADOPT-ALL ;
-
 \ Joins the derived table into r under the alias it answers, less what it
 \ SETTLED, meeting by the plan's column binding; the item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
