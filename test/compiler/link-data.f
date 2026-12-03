@@ -103,8 +103,8 @@ $100000 constant OVER-STEP                \ over's first allot step, in bytes
 : FIXTURE ( -- )
    ROWS-WRITE  ROWS$ included
    s" variable LD-V  11 LD-V !" evaluate-closed
-   s" : LD-PTR ( -- ) create here ptr-cell-mark 0 , does> ( -- ^^n ) ;" evaluate-closed
-   s" : LD-CODE ( -- ) create 0 , does> ( -- ^[ n -- n ] ) ;" evaluate-closed
+   s" TRUSTED: LD-PTR ( -- ) create here ptr-cell-mark 0 , does> ( -- ^^n ) ;" evaluate-closed
+   s" TRUSTED: LD-CODE ( -- ) create 0 , does> ( -- ^[ n -- n ] ) ;" evaluate-closed
    s" LD-PTR LD-P  LD-V LD-P !" evaluate-closed
    s" : LD-ADDR ( -- ^n ) LD-V ;" evaluate-closed
    s" : LD-LEAF ( n -- n ) LD-ADDR @ + ;" evaluate-closed

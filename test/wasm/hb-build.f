@@ -690,24 +690,24 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ fixture's type; its table slot is execute's kernel routine.
 : EXECUTE-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\n: CODE-CELL: ( -- ) create 0 , does> ( -- ^[ [ -- ] -- ] ) ;\n" SB-APPEND
-   S\" CODE-CELL: ACTION\nTRUSTED: ACTION-XT ( -- [ [ -- ] -- ] ) ['] execute ;\npublic\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
+   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- ]\n" SB-APPEND
+   S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- ] ) ['] execute ;\npublic\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
    S\" : MAIN ( -- ) ['] TARGET ACTION @ execute ;\nACTION-XT ACTION xt!\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" execute-cell.f" SOURCE! ;
 
 : CATCH-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\n: CODE-CELL: ( -- ) create 0 , does> ( -- ^[ [ -- ] -- n ] ) ;\n" SB-APPEND
-   S\" CODE-CELL: ACTION\nTRUSTED: ACTION-XT ( -- [ [ -- ] -- n ] ) ['] catch ;\npublic\n: TARGET ( -- ) -37 throw ;\n" SB-APPEND
+   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- n ]\n" SB-APPEND
+   S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- n ] ) ['] catch ;\npublic\n: TARGET ( -- ) -37 throw ;\n" SB-APPEND
    S\" : MAIN ( -- ) ['] TARGET ACTION @ execute . ;\nACTION-XT ACTION xt!\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" catch-cell.f" SOURCE! ;
 
 : WORD-CELL! ( -- )
    SB-RESET
-   S\" package PROBE\nprivate\n: CODE-CELL: ( -- ) create 0 , does> ( -- ^[ -- ] ) ;\n" SB-APPEND
-   S\" CODE-CELL: ACTION\npublic\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
+   S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ -- ]\n" SB-APPEND
+   S\" public\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
    S\" : MAIN ( -- ) ACTION @ execute ;\n' TARGET ACTION xt!\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" word-cell.f" SOURCE! ;

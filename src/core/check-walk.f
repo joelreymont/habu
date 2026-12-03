@@ -2437,9 +2437,9 @@ package CHECK
    bs ss CLAUSE-START 0= IF 2 EXIT THEN
    s" ;" CHECK-SCAN
    TORDER-SCAN-UNKNOWN @ IF WRAP-CLEAR SIG-EFF-DROP 2 EXIT THEN
-   \ A clause that walked no token reads nothing through the address: its
-   \ signature alone declares what the cell holds.
-   TOKIX @ 0= IF TVK-ANY DOES-CELL @ TVK! THEN
+   \ A clause that walked no token reads nothing through the address: under a
+   \ TRUSTED: definer, its signature alone types the cell; elsewhere it stays raw.
+   TOKIX @ 0=  BWIN-UNJUDGED @ 0 <>  and IF TVK-ANY DOES-CELL @ TVK! THEN
    \ The end-of-body checks after the exits' join pin no token of their own: their
    \ packet names the token walked last. A clause that walked none names its `;` instead.
    FAILSET @ 0= FAILTU @ 0= and IF s" ;" CLOSER-PIN! THEN

@@ -3140,9 +3140,9 @@ DYNAMIC-BUFFER TREE-TEXT u8
    s" 14" NOWHERE
    s" 15" NOWHERE
    s" 16" NOWHERE
-   s" 17" AIO-PTR-PATH s" : PTR-VARIABLE" URI-LINE 2 14 LOCATED
-   s" 18" AIO-PTR-PATH s" : PTR-VARIABLE" URI-LINE 2 14 LOCATED
-   s" 19" AIO-PTR-PATH s" : PTR-VARIABLE" URI-LINE 2 14 LOCATED
+   s" 17" AIO-PTR-PATH s" TRUSTED: PTR-VARIABLE" URI-LINE 9 21 LOCATED
+   s" 18" AIO-PTR-PATH s" TRUSTED: PTR-VARIABLE" URI-LINE 9 21 LOCATED
+   s" 19" AIO-PTR-PATH s" TRUSTED: PTR-VARIABLE" URI-LINE 9 21 LOCATED
    AIO-PTR-PATH s\" \\ changed\n" 1 OPENS
    SAY
    AIO-PTR-PATH 1 EXPECT PUBLISHES
@@ -5841,7 +5841,7 @@ variable PROBE-DECLS
 : BI-SOURCE-TRUST-DOES$ ( -- str )
    s\" TRUSTED: PTR-VARIABLE ( -- ) create 0 , does> ( -- ^^a ) ;\n" ;
 : BI-SOURCE-CHECKED-DOES$ ( -- str )
-   s\" : PTR-VARIABLE ( -- ) create 0 , does> ( -- ^^a ) ;\n" ;
+   s\" : PTR-VARIABLE ( -- ) create 0 , does> ( -- ^a ) ;\n" ;
 
 : BI-USES+ ( -- )
    s" refs-builtin/w/a.f" OPEN-URI 0 13 24 REF+

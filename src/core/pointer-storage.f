@@ -7,14 +7,12 @@
    7 + 3 rshift  align here over cells allot
    swap 0 ?do dup i cells + scratch-cell-mark loop drop ;
 
-\ The clauses are empty on purpose: an empty clause declares the effect only, and
-\ the engine leaves the word the body and DKIND:ADDR stamp `create` gave it
-\ (src/habu/t0.f EMPTY-CLAUSE), so a read costs one load (`0 ptr-field` cost a
-\ call, a branch and a frame).
+\ An empty clause declares the effect only, so a read costs one load. A definer
+\ whose cell holds an address is TRUSTED: and lays marked storage.
 : SCRATCH-VARIABLE ( -- )
    create 1 cells SCRATCH-ALLOT does> ( -- ^a ) ;
 
-: PTR-VARIABLE ( -- )
+TRUSTED: PTR-VARIABLE ( -- )
    create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) ;
 
 \ The DATA cell at an offset the engine layout reserves, declared as a cell that
@@ -48,7 +46,7 @@ global
 
 \ Scratch slots (PTR-VARIABLE, PTR-U8-TABLE, PTR-U8-TABLE-VARIABLE) are saved as null; a slot
 \ whose value must survive an image or capture uses this definer.
-: PERSISTED-PTR-VARIABLE ( -- )
+TRUSTED: PERSISTED-PTR-VARIABLE ( -- )
    create here ptr-cell-mark 0 , does> ( -- ^^a ) ;
 
 \ ---- a cell whose pointee the declaration chooses -----------------------------
@@ -66,17 +64,17 @@ global
 \ A table of byte pointers: `n` cells, each holding a `^u8`. `n PTR-U8-TABLE
 \ NAME` publishes NAME as the table's BASE, so `i cells NAME + 0 ptr-field` takes
 \ the field of a declared pointer cell rather than of raw dictionary storage.
-: PTR-U8-TABLE ( n -- )
+TRUSTED: PTR-U8-TABLE ( n -- )
    create cells SCRATCH-ALLOT does> ( -- ^^u8 ) ;
 
 \ A PTR-U8-TABLE whose cells keep their addresses across a save.
-: PERSISTED-PTR-U8-TABLE ( n -- )
+TRUSTED: PERSISTED-PTR-U8-TABLE ( n -- )
    create dup 0 ?do here i cells + ptr-cell-mark loop cells allot does> ( -- ^^u8 ) ;
 
 \ A persisted cell holding a PTR-U8-TABLE's base: the head of an arena that
 \ starts in a boot table and is repointed at a grown allocation.
-: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
+TRUSTED: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
    create here ptr-cell-mark 0 , does> ( -- ^^^u8 ) ;
 
-: PTR-U8-TABLE-VARIABLE ( -- )
+TRUSTED: PTR-U8-TABLE-VARIABLE ( -- )
    create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) ;

@@ -923,6 +923,10 @@ multi-cell type rationale is `docs/design.md` "Types".
 - **A definer that only wants a type writes an EMPTY `does>` clause**: on a
   fresh word it is elided, so a read costs one load; `0 ptr-field`
   in the clause is a body and pays a call, a branch and a frame per read.
+  Outside a `TRUSTED:` definer, such as `src/core/pointer-storage.f`'s, the
+  cell is raw storage (**Raw storage never holds an address**): the clause
+  cannot declare it holding an address, code, a nominal value or a linear
+  token.
 - **A definer may replace another definer's `does>` clause.** Calling the inner
   definer creates the word; a nonempty outer clause then replaces its behavior
   and declared effect. Minimum input depth and the interpret-mode wide-value

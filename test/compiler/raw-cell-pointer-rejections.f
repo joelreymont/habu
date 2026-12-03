@@ -24,6 +24,8 @@ TYPED-VARIABLE RCP-HK [ -- n ]
 
 \ The nominal identity CASE-FIELD-FORGE-NOMINAL tries to forge.
 NEWTYPE rcpthing
+\ The linear token CASE-DOES-CLAUSE tries to forge; only its package mints one.
+DEFLINEAR rcplin
 
 package RAW-CELL-PTR-TEST
 
@@ -49,6 +51,12 @@ private
 \ reason: a declared CODE cell, not a declared pointer cell.
 : EXEC-REASON$ ( -- str )
    S\" \"message\":\"raw storage cell: an undeclared cell cannot hold an execution token / a quotation\"" ;
+
+: PTR-HELP$ ( -- str )
+   S\" \"help\":\"declare the cell that holds the address with `PTR-VARIABLE`" ;
+
+: EXEC-HELP$ ( -- str )
+   S\" \"help\":\"declare the cell that holds the code as `TYPED-VARIABLE NAME [ in -- out ]`" ;
 
 : RETURN-REASON$ ( -- str )
    S\" \"message\":\"return stack: the return row does not balance at exit\"" ;
@@ -161,7 +169,24 @@ private
    DISARM
    s" a does> clause may store a declared value in raw storage" T-LABEL
    [: s" : RCP-DSTORE ( -- ) create 1 cells allot does> ( b -- ^a ) swap RCP-VV ! ;" evaluate-closed ;]
-      0 TTHROWSQ ;
+      0 TTHROWSQ
+   \ An empty clause's signature alone would make an integer an address or code.
+   s" an empty does> clause cannot declare its raw storage a pointer cell" T-LABEL
+   ARM
+   [: s" : RCP-DFORGE ( n -- ) create , does> ( -- ^^u8 ) ;" evaluate-closed ;] 70 TTHROWSQ
+   NAMED  PTR-HELP$ HAS?
+   DISARM
+   s" nor a code cell" T-LABEL
+   ARM
+   [: s" : RCP-DFORGE-X ( n -- ) create , does> ( -- ^[ -- ] ) ;" evaluate-closed ;] 70 TTHROWSQ
+   NAMED-EXEC  EXEC-HELP$ HAS?
+   DISARM
+   s" nor a linear token's cell" T-LABEL
+   ARM
+   [: s" : RCP-DFORGE-L ( n -- ) create , does> ( -- ^rcplin ) ;" evaluate-closed ;] 70 TTHROWSQ
+   S\" \"code\":\"E-MISMATCH\"" HAS?
+   S\" \"message\":\"the `does>` clause of RCP-DFORGE-L ends with ^a on the stack; its signature promises ^rcplin\"" HAS?
+   DISARM ;
 
 \ A rejection with no token to sit on: every token accepts the value (`@` takes
 \ `^a`, answers `a`) and only the DECLARED output row rejects it, after the
