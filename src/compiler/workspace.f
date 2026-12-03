@@ -87,7 +87,8 @@ CAST: AS-WORKS-ENTRY ( [ n ^n -- ^u8 ] -- n )
    then
    ns CHILD-ABI:WORK ['] WORK AS-WORK-ENTRY ts CHILD-RUN drop ;
 
-\ A variable's element is whole cells, a buffer's or span's may be a byte.
+\ A variable's element is whole cells, a buffer's or span's may be a `u8`,
+\ `u16` or `u32`.
 \ The line reader reports a rejected type and answers 0 bytes.
 : DECLARE ( n n -- ) {: operand:n kind:n :}
    kind DEFINER$ kind VARIABLE-KIND = if CELL-LINE else STORAGE-LINE then

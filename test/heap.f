@@ -120,7 +120,7 @@ variable EVAL-U
 
 : REJECTIONS ( -- )
    s" a rejected declaration defines nothing" T-LABEL
-   s" HEAP BAD u16" EVAL 70 T=
+   s" HEAP BAD char" EVAL 70 T=
    s" BAD-NEW" UNDEFINED? TTRUE
    s" HEAP WORSE no-such-type" EVAL 70 T=
    s" WORSE-NEW" UNDEFINED? TTRUE ;

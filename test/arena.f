@@ -1,5 +1,6 @@
 \ ARENA records come from the real definer and runtime: NAME-NEW's records are
-\ zeroed, cell-aligned and distinct, NAME-NEW-DISPOSE's actions run once,
+\ zeroed, cell-aligned and distinct, a u32 one held through `l@`/`l!`,
+\ NAME-NEW-DISPOSE's actions run once,
 \ newest first, at the arena's reset or release, a public declaration publishes
 \ NAME-NEW, a HEAP or DYNAMIC-BUFFER element holds an arena handle, and a
 \ rejected declaration defines neither of its two words.
@@ -50,6 +51,7 @@ package ARENA-TEST
 STRUCTURE holder DERIVE addr FIELD arena ^ARENA:arena FIELD id n ;STRUCTURE
 HEAP HOLDERS holder
 DYNAMIC-BUFFER HOLDBUF holder
+ARENA QUADS u32
 
 100 constant TAKEN-N
 TAKEN-N TYPED-BUFFER SEEN ^ARENA-FIX:rec
@@ -107,6 +109,16 @@ variable EVAL-U
    a ARENA-FIX:PRIV-NEW ARENA--FIX-REC:ID @ 0 T=
    a ARENA:RELEASE ;
 
+\ A u32 record is NAME-NEW's `^u32`, read and written with l@ and l!.
+: QUAD-RECORDS ( -- )
+   s" a u32 record is zeroed and keeps all four of its bytes" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a QUADS-NEW {: p:^ :}
+   a QUADS-NEW {: q:^ :}
+   p l@ 0 T=  q l@ 0 T=
+   $F1E2D3C4 p l!  $FFFFFFFF q l!
+   p l@ $F1E2D3C4 T=  q l@ $FFFFFFFF T=
+   a ARENA:RELEASE ;
 
 : NOTE ( ^ARENA-FIX:rec -- )
    {: r:^ :}
@@ -196,7 +208,7 @@ private
 
 : REJECTIONS ( -- )
    s" a rejected element type defines neither of the two words" T-LABEL
-   s" ARENA BAD u16" EVAL 70 T=
+   s" ARENA BAD char" EVAL 70 T=
    s" BAD" NO-WORDS
    s" ARENA WORSE no-such-type" EVAL 70 T=
    s" WORSE" NO-WORDS
@@ -215,7 +227,7 @@ private
    s" ARENA TAKEN n" QUIET-EVAL 70 T=
    s" TAKEN" s" -NEW" ABSENT
    s" a rejection counted by a multi-error load defines nothing" T-LABEL
-   s" ARENA MBAD u16" MULTI 1 T= 0 T=
+   s" ARENA MBAD char" MULTI 1 T= 0 T=
    s" MBAD" NO-WORDS
    s" a name whose word is taken in the other section defines neither word" T-LABEL
    s" public ARENA PUBDIS n" QUIET-EVAL 70 T=  s" private" EVAL 0 T=
@@ -290,7 +302,7 @@ private
 
 : RUN ( -- )
    T-RESET
-   RECORDS DISPOSALS CAPTURE VISIBILITY HANDLES REJECTIONS VERIFY-USES ;
+   RECORDS QUAD-RECORDS DISPOSALS CAPTURE VISIBILITY HANDLES REJECTIONS VERIFY-USES ;
 
 RUN
 

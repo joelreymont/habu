@@ -151,12 +151,12 @@ private
    s" : TX6 ( -- n ) [type] width<n> width>n ;" FORM-REJECTED
    s" : TX7 ( -- n ) [type] nosuch width>n ;" FORM-REJECTED
    s" : TX8 ( -- n ) [type] ;" FORM-REJECTED
-   s" : TX11 ( -- n ) drop [type] u32 width>n ;"
-   S\" \"token\":\"u32\"" FORM-PINNED
+   s" : TX11 ( -- n ) drop [type] char width>n ;"
+   S\" \"token\":\"char\"" FORM-PINNED
    s" : TX12 ( -- n ) drop [type] ;"
    S\" \"token\":\"[type]\"" FORM-PINNED
-   s" : TX13 ( -- n ) [type] u32 then ;"
-   S\" \"token\":\"u32\"" FORM-PINNED ;
+   s" : TX13 ( -- n ) [type] char then ;"
+   S\" \"token\":\"char\"" FORM-PINNED ;
 
 : CASE-TYPE-FORM-END ( -- )
    s" a [type] span ends where its definition or quotation ends" T-LABEL

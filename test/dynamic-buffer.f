@@ -24,6 +24,10 @@ DYNAMIC-BUFFER ADDRS ^u8
 \ A cell row cannot be named CELLS: it collides with the built-in `cells`
 \ (E-DUPLICATE-DEFINITION, rc 70).
 DYNAMIC-BUFFER BYTES u8
+\ The u16 and u32 rows: the accessor is `^u16` or `^u32` at index times the
+\ width, and a reserve counts elements.
+DYNAMIC-BUFFER HALVES u16
+DYNAMIC-BUFFER QUADS u32
 DYNAMIC-BUFFER CELLROW n
 STRUCTURE triple DERIVE addr FIELD a n FIELD b n FIELD c n ;STRUCTURE
 DYNAMIC-BUFFER WIDE triple
@@ -67,13 +71,49 @@ variable DB-EVAL-U
    0 BYTES c@ 7 T=
    99 BYTES c@ 9 T=
    s" BAD-BYTE-FETCH ( n -- n ) BYTES @" CHECK! 0 T=
-   s" DYNAMIC-BUFFER BAD-U16 u16" DB-EVAL 70 T=
-   s" BAD-U16" 0 search-wl 0= TTRUE
    BYTES-RELEASE
    1 BYTES-RESERVE
    65 0 BYTES c!
    0 BYTES c@ 65 T=
    BYTES-RELEASE ;
+
+\ Element i's value, every byte set: a high byte of $80 or more for every
+\ index the rows below reach, the low bytes varying with i.
+: HALF ( n -- n ) $FFFF swap - ;
+: QUAD ( n -- n ) $F1E2D3C4 + ;
+
+\ How many of elements from..to-1 of HALVES or QUADS do not hold their value.
+: HALF-MISSES ( n n -- n ) {: from:n to:n :}
+   0 to from ?do i HALVES w@ i HALF <> if 1+ then loop ;
+: QUAD-MISSES ( n n -- n ) {: from:n to:n :}
+   0 to from ?do i QUADS l@ i QUAD <> if 1+ then loop ;
+
+\ A u16 and a u32 row filled in their first block, then grown past it into a
+\ mapping (80000 bytes) and filled there: each keeps every element, its
+\ elements lie its width apart, and a store of all ones writes only its own.
+: SUBCELL-ROWS ( -- )
+   1 HALVES-RESERVE
+   1 HALVES PTR>N 0 HALVES PTR>N - 2 T=
+   32 0 ?do i HALF i HALVES w! loop
+   40000 HALVES-RESERVE
+   0 32 HALF-MISSES 0 T=
+   40000 32 ?do i HALF i HALVES w! loop
+   0 40000 HALF-MISSES 0 T=
+   $FFFF 39998 HALVES w!
+   39998 HALVES w@ $FFFF T=
+   39997 39998 HALF-MISSES 0 T=  39999 40000 HALF-MISSES 0 T=
+   HALVES-RELEASE
+   1 QUADS-RESERVE
+   1 QUADS PTR>N 0 QUADS PTR>N - 4 T=
+   16 0 ?do i QUAD i QUADS l! loop
+   20000 QUADS-RESERVE
+   0 16 QUAD-MISSES 0 T=
+   20000 16 ?do i QUAD i QUADS l! loop
+   0 20000 QUAD-MISSES 0 T=
+   $FFFFFFFF 19998 QUADS l!
+   19998 QUADS l@ $FFFFFFFF T=
+   19997 19998 QUAD-MISSES 0 T=  19999 20000 QUAD-MISSES 0 T=
+   QUADS-RELEASE ;
 
 : RAW-RESERVE ( -- ) 3 RAW-CTRL RAW-CTL 24 DYNAMIC-STORAGE:RESERVE ;
 : WIDE-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 24 / WIDE-RESERVE ;
@@ -224,6 +264,7 @@ TYPED-VARIABLE DB-RUN PROP:config
    OPTIONS-RELEASE
    ADDRS-RELEASE
    BYTE-ROWS
+   SUBCELL-ROWS
    DB-PROPERTY
    GROWN-ROWS
    MREMAP-ROWS

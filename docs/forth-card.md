@@ -138,8 +138,8 @@ and a field typed with `q` takes only pointers made there.
 - A cell address is `^a`, `n` only a genuine scalar.
   `^a` needs a body that keeps the pointee parametric — a `^` local admits
   `@` and `!`, but reading the cell specialises `a`; read it as a number and
-  declare `( ^n -- n )`. `^u8` is a byte span — `c@`/`c!`; cell `@` on
-  it is `E-MISMATCH`.
+  declare `( ^n -- n )`. `^u8` is a byte span — `c@`/`c!`; a `^u16` uses
+  `w@`/`w!` and a `^u32` `l@`/`l!`; cell `@` on any of them is `E-MISMATCH`.
 
   ```forth
   : PEEK-A ( ^a -- n )    \ E-NONPARAMETRIC-EFFECT: a is specialised
@@ -443,7 +443,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `TYPED-VARIABLE V t SCRATCH-ONLY`, `n TYPED-BUFFER TB t SCRATCH-ONLY` | typed storage a build leaves out, zero again in its next piece | `( -- ^t )`, `( n -- ^t )` |
 | `n PTR-U8-TABLE TT` | a fixed table of byte pointers | `( -- ^^u8 )`, indexed with `ptr-field` |
 | `n PERSISTED-PTR-U8-TABLE TT` | a `PTR-U8-TABLE` whose cells keep their addresses across a save | `( -- ^^u8 )`, indexed with `ptr-field` |
-| `DYNAMIC-BUFFER DB t` | a growable array, `u8` a byte row | `( n -- ^t )` plus `DB-RESERVE` / `DB-RELEASE`; growth moves it — keep indices, reacquire ptrs, release before an image save |
+| `DYNAMIC-BUFFER DB t` | a growable array; `u8`, `u16`, `u32` rows by their width | `( n -- ^t )` plus `DB-RESERVE` / `DB-RELEASE`; growth moves it — keep indices, reacquire ptrs, release before an image save |
 | `ARENA AR t` | records of `t` in an arena the caller holds, never moved | `AR-NEW ( ^ARENA:arena -- ^t )` a zeroed record, `AR-NEW-DISPOSE ( ^ARENA:arena [ ^t -- ] -- ^t )` with an action run once at reset or release; `ARENA:NEW` or `ARENA:WITH` makes the arena, `ARENA:ALLOC` and `ARENA:ALLOC-DISPOSE` (with an action) answer raw bytes in it, `ARENA:RESET` or `ARENA:RELEASE` frees its records at once, and a pointer kept across either is stale; tasks sharing one arena serialise every call |
 | `HEAP H t` | one record with its own lifetime, never moved | `H-NEW ( -- ^t )` a zero-filled record, `H-RELEASE ( ^t -- )` frees it; a pointer kept across it is stale, and a second RELEASE corrupts the heap (later NEWs can answer one record twice); nothing registers a record, so release it before an image save |
 | `n LAYOUT-BUFFER LB fam` | capacity for a declared family | `( n -- ^fam )` |

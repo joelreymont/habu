@@ -284,7 +284,7 @@ CAST: ROW-XT ( n -- [ str str -- bool ] )
    shape swap TFAM-STORED-ROWS ;
 
 \ Type t's bytes in storage: whole cells only when WHOLE, else as DYNAMIC
-\ admits, which takes `u8` too.
+\ admits, which takes `u8`, `u16` and `u32` too.
 : TYPE-BYTES ( str bool -- n bool )
    {: ts:str whole:bool :}
    whole 0= if ts CHECKER-DYNAMIC-INFO exit then
@@ -327,7 +327,7 @@ CAST: ROW-XT ( n -- [ str str -- bool ] )
    ns PENDING-FACTS
    val h ;
 
-\ The line of a definer whose element may be a byte.
+\ The line of a definer whose element may be a `u8`, `u16` or `u32`.
 : STORAGE-LINE ( str -- str str n ) RES-FALSE DECL-LINE ;
 
 \ The line of a definer whose element is whole cells.

@@ -1540,7 +1540,8 @@ a stored type, so a word that measures a family pointer names the family
 A **byte view** re-reads a pointer as bytes: `: NAME ( ^a -- ^u8 ) ;`
 certifies, because the input pointee stays generalized. `BYTE-VIEW` takes a
 pointer to any stored type, a closed record or family included. A `^u8` uses
-`c@`/`c!`; cell `@`/`!` on it is rejected.
+`c@`/`c!`, a `^u16` `w@`/`w!` and a `^u32` `l@`/`l!`; cell `@`/`!` on any of
+them is rejected.
 
 A pointee is **invariant**: widening never applies inside a `^`, so
 `^u8` never satisfies `^cell` or `^u32`, at any depth. A byte pointer
@@ -2359,9 +2360,9 @@ runtime or analysis layer.
   `XREF`/`SEE`/`USES`/`USED-BY` in the live image, with CLIs as thin wrappers;
   source search where it answers, native inspection where runtime state matters.
 - **`DYNAMIC-BUFFER NAME Type` for growing typed tables**: the stored types of
-  `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`**, the
-  growable byte row; it and `ARENA` are the definers that take `u8`
-  (`DYNAMIC-BUFFER X u16` is rejected). `count NAME-RESERVE` allocates at least that many elements
+  `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16` and
+  `u32`**, the growable rows of sub-cell integers; it and `ARENA` are the
+  definers that take them. `count NAME-RESERVE` allocates at least that many elements
   and keeps contents; `index NAME` answers `^Type` and checks no index; a
   smaller reserve keeps the allocation; growth may move it, so retain indices
   and reacquire pointers. A growing reserve copies the whole old capacity, so
@@ -2370,8 +2371,10 @@ runtime or analysis layer.
   `NAME-RELEASE` frees the storage and is safe to repeat. The storage is
   transient: release before saving an image; image-retained values use
   dictionary storage. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
-  `index`, read and written with `c@`/`c!`, never cell `@`; `count NAME-RESERVE`
-  counts bytes, and the capacity is the request rounded up to a cell.
+  `index`, read and written with `c@`/`c!`, never cell `@`; with `u16` or `u32`
+  it is `( n -- ^u16 )` or `( n -- ^u32 )` at byte `index` times 2 or 4, read
+  and written with `w@`/`w!` or `l@`/`l!`. `count NAME-RESERVE` counts
+  elements, and the capacity is the request's bytes rounded up to a cell.
 - **An arena is a `^ARENA:arena` for records that share one lifetime**
   (`src/lib/arena.f`). `ARENA:NEW ( -- ^ARENA:arena )` makes one;
   `ARENA:NEW-IN ( ^ARENA:arena -- ^ARENA:arena )` makes a child, released
@@ -2628,8 +2631,8 @@ sections above.
   and takes any sum.
 - **Fixed `TYPED-BUFFER` elements occupy whole cells.** `2 TYPED-BUFFER TB
   u8` is rejected `E-BAD-STORAGE`. Use `n BUFFER: B` for fixed bytes, yielding
-  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` alone store `u8`, with
-  `c@`/`c!`; `u16` is rejected. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
+  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16` and `u32`,
+  with `c@`/`c!`, `w@`/`w!` and `l@`/`l!`. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
   allocate zeroed, cell-aligned storage; `allot`, `c,` and `,` do not realign
   following storage (see **Habu Native Tooling Gotchas**).
 - **A fixed buffer's count may be a literal, `( -- n )` word or expression.**

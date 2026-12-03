@@ -10255,13 +10255,19 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 
 \ Admissibility for the DYNAMIC definer, in bytes, because its accessor scales
 \ the index by the element width: the CHECKER-STORAGE-INFO surface plus `u8`,
-\ the one sub-cell con with an accessor pair.
-: STORAGE-BYTE-CON? ( n -- bool ) {: t:n :}
-   t TAG T-CON <> IF RES-FALSE EXIT THEN
-   t PAY CC-U8 = ;
+\ `u16` and `u32`, the sub-cell cons with an accessor pair (`c@`/`c!`,
+\ `w@`/`w!`, `l@`/`l!`). A sub-cell con's width in bytes, else 0.
+: STORAGE-BYTE-W ( n -- n ) {: t:n :}
+   t TAG T-CON <> IF 0 EXIT THEN
+   t PAY {: c:n :}
+   c CC-U8 = IF 1 EXIT THEN
+   c CC-U16 = IF 2 EXIT THEN
+   c CC-U32 = IF 4 EXIT THEN
+   0 ;
 
 : DYNAMIC-BYTES ( -- n bool )
-   LBI-T @ STORAGE-BYTE-CON? IF 1 RES-TRUE EXIT THEN
+   LBI-T @ STORAGE-BYTE-W {: w:n :}
+   w 0 <> IF w RES-TRUE EXIT THEN
    STORAGE-CELL-W 0= IF drop 0 RES-FALSE EXIT THEN
    CELL * RES-TRUE ;
 
@@ -10271,7 +10277,8 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 
 \ LBI-T, if the type read into it may be stored as DYNAMIC stores it. The term
 \ is live until the next checker parse; its family name alone loses the
-\ arguments of an applied product such as entry<n>. A `u8` element has one.
+\ arguments of an applied product such as entry<n>. A `u8`, `u16` or `u32`
+\ element has one.
 : LBI-TERM ( -- n bool )
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF drop 0 RES-FALSE EXIT THEN
@@ -18154,8 +18161,9 @@ EXPORT CHECKER-LBUF:COUNT-OK?
    drop                                    \ single cell: extent is one slot, width unused here
    type CHECKER-STORAGE-VAR-SIG$ name CHECKER-USIG-CERT-ADD ;
 
-\ Byte-strided arrays (compiler workspace arrays, a task's slot rows) admit u8
-\ as well as stored cell types; their accessor keeps the ordinary typed signature.
+\ Byte-strided arrays (compiler workspace arrays, a task's slot rows) admit u8,
+\ u16 and u32 as well as stored cell types; their accessor keeps the ordinary
+\ typed signature.
 : CHECKER-DEFBYTE-BUFFER
    ( str str str -- )
    {: type:str count:str name:str :}
