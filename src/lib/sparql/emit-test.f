@@ -2195,6 +2195,12 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?b) } ?s <urn:b> ?b } LIMIT 5"
    al LATE-JOINS 0 T= ;
 
+: TEST-SLICED-SUBQUERY ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a sliced subquery is read through a CTE" T-LABEL
+   s" SELECT ?s ?a WHERE { ?s <urn:t> ?k { SELECT ?s ?a WHERE { ?s <urn:a> ?a } LIMIT 2 } }"
+   LATE-STORE al PAIR-SQL s" WITH c AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T= ;
+
 \ A source whose p slot is keyed on column pid, its value t.pv.
 : VALUED-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"t.pv\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
@@ -2658,7 +2664,8 @@ HEAVY-SLICE-READ
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
-   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
+   [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
+   [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH ;
 

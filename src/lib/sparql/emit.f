@@ -297,6 +297,12 @@ private
       plan r RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
    then r ;
 
+\ cols, read through t's CTE, copy nothing.
+: SLICE-TABLE ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
+   {: plan t:^ cols:^ :}
+   cols VEC:COUNT 0 ?do plan PLAN-EMPTY @ cols i VEC:AT BINDING-SQL ! loop
+   plan t THROUGH-CTE ;
+
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
 \ no outer aggregate, and its variables are a frame of their own.
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -310,10 +316,11 @@ private
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULL-PTR SELECTED drop
       {: t:^ cols:^ :}
+   plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
-   plan items plan t cols SUBSTITUTED cols false CHILD-ITEM ;
+   plan items plan table cols SUBSTITUTED cols false CHILD-ITEM ;
 
 \ The statement: the plan's CTEs, then the query's text.
 : STATEMENT ( ^plan -- ^rel )

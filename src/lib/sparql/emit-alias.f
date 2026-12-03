@@ -239,17 +239,25 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
       c as i VEC:AT AGGREGATE-SQL !
    loop ;
 
+\ t, a derived table, read through a materialized CTE: PostgreSQL runs it
+\ once where it may rerun t per joined row, and copies no column of it.
+: THROUGH-CTE ( ^plan ^rel -- ^rel )
+   {: plan t:^ :}
+   plan NEW-SQL {: out:^ :}
+   out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
+   out s"  SELECT * FROM c)" +TEXT out ;
+
 \ r's solutions as a materialized CTE's table; with grouped, the plan's
 \ aggregates too.
 : CTE-TABLE ( ^plan ^relation bool -- ^rel )
    {: plan r:^ grouped:bool :}
    plan NEW-SQL {: out:^ :}
-   out s" (WITH c AS MATERIALIZED (" +TEXT plan out r +SELECT-LIST
+   out s" (" +TEXT plan out r +SELECT-LIST
    grouped if plan out true +AGGREGATE-COLUMNS then
-   plan out r +FROM-WHERE out s" ) SELECT * FROM c)" +TEXT out ;
+   plan out r +FROM-WHERE out s" )" +TEXT plan out THROUGH-CTE ;
 
-\ PostgreSQL runs a materialized CTE once, but may rerun a LATERAL or OFFSET 0
-\ table per joined row, so r reads a CTE, whose column leaves copy nothing.
+\ r reads its solutions, var bound to x, through a CTE, not a LATERAL or
+\ OFFSET 0 table; its column leaves copy nothing.
 : +EVALUATED ( ^plan ^relation n ^rel bool -- )
    {: plan r:^ var:n x:^ grouped:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}

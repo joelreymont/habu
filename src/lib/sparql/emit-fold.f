@@ -186,6 +186,15 @@ private
    \ Its text names the alias made for its own subselect.
    plan r RELATION-WHERE @ v +NAMED ;
 
+\ Whether the query has LIMIT or OFFSET.
+: SLICED? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   false state query NODE-D@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
+      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
+   repeat drop ;
+
 \ Whether the query is a SELECT with LIMIT or OFFSET that neither groups
 \ nor is DISTINCT.
 : PLAIN-SLICE? ( ^plan n -- bool )
@@ -194,10 +203,7 @@ private
    state query NODE-K N-SELECT <> if false exit then
    plan query GROUPS? if false exit then
    state query NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
-   false state query NODE-D@ begin dup 0<> while
-      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
-      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
-   repeat drop ;
+   plan query SLICED? ;
 
 \ The item's columns, each bound always, then r's bindings, as a relation
 \ in the work arena.

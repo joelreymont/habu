@@ -2705,6 +2705,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?l WHERE { ?s rdfs:label ?l { SELECT ?s WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 OFFSET 1 } }"
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Mill'}},{'l':{'type':'literal','value':'Spindle'}}]}}"
    EXPECT
+   \ EXISTS meets the outer ?s with the sliced rows: Spindle and Bolt weigh
+   \ less than the first two.
+   s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER EXISTS { { SELECT ?s WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 } } }"
+   s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
+   EXPECT
    s" SELECT ?s ?k WHERE { ?s t:20 ?o { SELECT ?k WHERE { ?s a ?k FILTER(?s = t:1) } } }"
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
    EXPECT ;
