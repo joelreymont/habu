@@ -120,16 +120,14 @@ private
    EACH-TERM
    work ARENA:RESET ;
 
-\ Whether the key's set lists the key name; has is false for none.
-: KEY-LISTS? ( ^plan ^key str bool -- bool )
-   {: plan k:^ name:str has:bool :}
-   has 0= if false exit then
+: KEY-LISTS? ( ^plan ^key str -- bool )
+   {: plan k:^ name:str :}
    plan k KEY-MEMBERS@ name SET-LISTS? ;
 
-\ Whether the node is a constant the key's set lists.
+\ Whether the key's set lists the IRI at the node.
 : LISTED-KEY? ( ^plan n ^key -- bool )
    {: plan node:n k:^ :}
-   plan k plan node KEY-NAME KEY-LISTS? ;
+   plan k plan node KEY-NAME drop KEY-LISTS? ;
 
 : GRAPH-FITS? ( ^plan ^source -- bool )
    {: plan src:^ :}
@@ -216,7 +214,6 @@ STRUCTURE part-test DERIVE addr
    FIELD var bool
    FIELD json str
    FIELD key str
-   FIELD keyed bool  \ whether the constant has a key name
    FIELD known known-term
    FIELD members ^VEC:vector<str>  \ !(...)'s, else NULL-PTR
 ;STRUCTURE
@@ -247,8 +244,7 @@ STRUCTURE part-test DERIVE addr
    then
    plan WORK-ARENA {: work:^ :}
    plan node TERM-JSON work ARENA:COPY pt PART-TEST-JSON !
-   plan node KEY-NAME pt PART-TEST-KEYED !
-   work ARENA:COPY pt PART-TEST-KEY !
+   plan node KEY-NAME drop work ARENA:COPY pt PART-TEST-KEY !
    plan node NODE-KNOWN {: kt:^ :}
    pt PART-TEST-KNOWN {: own:^ :}
    kt KNOWN-TERM-URI @ own KNOWN-TERM-URI !
@@ -264,12 +260,12 @@ STRUCTURE part-test DERIVE addr
 
 \ Whether a column of shape and key k takes the constant of the known
 \ term and key name: the shape holds it and any key set lists it.
-: COLUMN-TAKES? ( ^plan n nullable<key> ^known-term str bool -- bool )
-   {: plan shape:n k term:^ name:str has:bool :}
+: COLUMN-TAKES? ( ^plan n nullable<key> ^known-term str -- bool )
+   {: plan shape:n k term:^ name:str :}
    plan shape term HOLDS?
    k MATCH nullable
       none OF ENDOF
-      some OF {: key:^ :} plan key name has KEY-LISTS? and ENDOF
+      some OF {: key:^ :} plan key name KEY-LISTS? and ENDOF
    ;MATCH ;
 
 \ Whether the constant fits the slot: a column that takes it, the slot's
@@ -281,7 +277,7 @@ STRUCTURE part-test DERIVE addr
    sl MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
          plan shape k pt PART-TEST-KNOWN
-         pt PART-TEST-KEY @ pt PART-TEST-KEYED @ COLUMN-TAKES?
+         pt PART-TEST-KEY @ COLUMN-TAKES?
       ENDOF
       term OF {: t:str :} pt PART-TEST-JSON @ t STR:= ENDOF
    ;MATCH ;
@@ -295,8 +291,8 @@ STRUCTURE part-test DERIVE addr
       column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
          plan shape k plan node NODE-KNOWN
          k MATCH nullable
-            none OF s" " false ENDOF
-            some OF drop plan node KEY-NAME ENDOF
+            none OF s" " ENDOF
+            some OF drop plan node KEY-NAME drop ENDOF
          ;MATCH COLUMN-TAKES?
       ENDOF
       term OF {: t:str :} plan node t TERM-SAME? ENDOF

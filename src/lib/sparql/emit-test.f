@@ -1644,7 +1644,7 @@ HEAVY-SLICE-READ
 
 \ A store whose sources keyed on their predicate or object have `unscoped`.
 : IN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.fact\", \"unscoped\": \"k.fact_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"k.direct\", \"unscoped\": \"k.direct_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.other\", \"unscoped\": \"k.other_all\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"from\": \"k.word\", \"unscoped\": \"k.word_all\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
 
 \ IN-STORE's keys text.
 : IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
@@ -1764,13 +1764,15 @@ HEAVY-SLICE-READ
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>) || ?p = <urn:b>) }"
    store keys al PAIR-KEYED-SQL {: f:str :}
    f s" k.fact AS t1 " STR:COUNT-SUB 1 T=  f s" _all" STR:COUNT-SUB 0 T=
-   s" a plain string reads unscoped, a language-tagged one keeps from" T-LABEL
+   s" a plain string reads unscoped" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
    store keys al PAIR-KEYED-SQL {: g:str :}
    g s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" an IN list with a language-tagged string still reads unscoped"
+   T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
-   store keys al PAIR-KEYED-SQL {: h:str :}
-   h s" k.word AS t1 " STR:COUNT-SUB 1 T=  h s" _all" STR:COUNT-SUB 0 T=
+   store keys al PAIR-KEYED-SQL
+   s" k.word_all AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: i:str :}

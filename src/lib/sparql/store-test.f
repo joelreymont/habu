@@ -566,10 +566,21 @@ package SPARQL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"no\"}}}]}"
    s\" 1:178: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
    arena ST-READ-REJECTS
-   s" a keyed slot's shape holds IRIs or literals" T-LABEL
+   s" a keyed slot's shape holds no term but IRIs and strings" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
-   s" 1:158: expected no `key` on a slot whose shape holds any term, found `{`; give the slot a shape that holds IRIs or literals"
-   arena ST-READ-REJECTS ;
+   s\" 1:145: expected a shape holding only IRIs or only xsd:string literals beside `key`, found `\"id\"`; give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
+   arena ST-READ-REJECTS
+   s" a keyed slot's shape holds no typed literal" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"number\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"o\": {\"col\": \"c\", \"shape\": \"number\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s\" 1:204: expected a shape holding only IRIs or only xsd:string literals beside `key`, found `\"number\"`; give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
+   arena ST-READ-REJECTS
+   s" a keyed part listing values of a root holding any term" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}, \"word\": {\"within\": \"id\", \"values\": [\"x\"]}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"word\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s\" 1:188: expected a shape holding only IRIs or only xsd:string literals beside `key`, found `\"word\"`; give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
+   arena ST-READ-REJECTS
+   s" a keyed part listing values holds only strings of a mixed root" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"text\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"word\": {\"within\": \"text\", \"values\": [\"x\", \"y\"]}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"text\"}, \"p\": {\"col\": \"p\", \"shape\": \"text\"}, \"o\": {\"col\": \"c\", \"shape\": \"word\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   arena READ-STORE STORE-SOURCES @ VEC:COUNT 1 T= ;
 
 \ Members the format does not name, out of order or repeated, each
 \ rejected at its key.

@@ -339,9 +339,6 @@ private
 \ can hold c; else only numbers c's parameter. Answers whether it appended.
 : +FIXED-TERM ( ^plan ^rel ^binding n bool -- bool )
    {: plan v:^ k:^ c:n before:bool :}
-   plan k c KEY-FITS? if
-      v before +OR plan v k c +KEY-TERM true exit
-   then
    plan k c HOLDS-CONSTANT? 0= if plan c TERM-PARAMETER drop false exit then
    v before +OR plan v k c true +HELD-TERM true ;
 
@@ -421,8 +418,7 @@ private
    v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL
    plan where v k +STRICT-ON ;
 
-\ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any;
-\ none where k's key fits one, whose key match holds where k = in(c) need not.
+\ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any.
 : +DIGEST-IN ( ^plan ^binding n ^clause -- )
    {: plan k:^ list:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
@@ -432,7 +428,6 @@ private
    list begin dup 0<> while
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
-      plan k c KEY-FITS? if exit then
       plan k c HOLDS-CONSTANT? if
          ins s" ," +SEP ins d +SQL ins s" (" +SQL
          plan ins f c +CALL-TERM ins s" )" +SQL
@@ -472,7 +467,7 @@ private
       plan k c list where +VALUES-DIGEST exit
    then
    k BINDING-KEY @ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
-   plan key shape list KEYED-LIST? if
+   key NULL-PTR <> if
       plan NEW-SQL {: v:^ :}
       plan key shape k BINDING-ALIAS @ list v +KEYED-IN
       plan where v k +STRICT-ON exit

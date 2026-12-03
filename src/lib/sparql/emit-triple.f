@@ -151,36 +151,16 @@ private
    plan node k where +KEY-ARRAY
    where one if s" )[1]" else s" )" then +SQL col ;
 
-\ Whether a slot keyed by key in the shape holds constant c through the
-\ key: c has a key name and the shape holds it.
+\ Whether a slot keyed by key in the shape holds constant c through the key.
 : KEY-HOLDS? ( ^plan ^key n n -- bool )
    {: plan key:^ shape:n c:n :}
    key NULL-PTR = if false exit then
-   plan c KEY-NAME nip 0= if false exit then
    plan shape plan c NODE-KNOWN HOLDS? ;
 
 \ Whether native binding k holds constant c through its key.
 : KEY-FITS? ( ^plan ^binding n -- bool )
    {: plan k:^ c:n :}
    plan k BINDING-KEY @ k BINDING-SHAPE @ c KEY-HOLDS? ;
-
-\ Whether c has a key name or is a term the shape does not hold: a member
-\ of an IN list a slot keyed in the shape matches through its keys.
-: KEYABLE? ( ^plan n n -- bool )
-   {: plan shape:n c:n :}
-   plan c KEY-NAME nip if true exit then
-   plan shape plan c NODE-KNOWN HOLDS? 0= ;
-
-\ Whether key is a key and each member of the list is KEYABLE? in the
-\ shape: a slot keyed by key in the shape matches the list by its keys.
-: KEYED-LIST? ( ^plan ^key n n -- bool )
-   {: plan key:^ shape:n list:n :}
-   key NULL-PTR = if false exit then
-   list begin dup 0<> while
-      {: each:n :}
-      plan shape plan TREE each NODE-A@ KEYABLE? 0= if false exit then
-      plan TREE each NODE-B@
-   repeat drop true ;
 
 \ Appends c's keys in key's set, their array's elements, after `,` unless the
 \ rel is empty, none where KEY-HOLDS? fails; answers how many, 2 for more.
@@ -576,29 +556,28 @@ private
    loop false ;
 
 \ The list of a conjunct of test e, through `&&` alone, that is `v IN
-\ (list)`, ALL-UNTYPED? and KEYED-LIST? for key and the shape; 0 for none.
-: CONJUNCT-IN ( ^plan n n ^key n -- n )
-   {: plan e:n v:n key:^ shape:n :}
+\ (list)` and ALL-UNTYPED?; 0 for none.
+: CONJUNCT-IN ( ^plan n n -- n )
+   {: plan e:n v:n :}
    plan TREE {: state :}
    state e s" &&" INFIX? if
-      plan state e NODE-A@ v key shape RECURSE
+      plan state e NODE-A@ v RECURSE
       dup 0<> if exit then drop
-      plan state e NODE-B@ v key shape RECURSE exit
+      plan state e NODE-B@ v RECURSE exit
    then
    state e s" IN" INFIX? 0= if 0 exit then
    state e NODE-A@ {: a:n :}
    state a VARIABLE? 0= if 0 exit then
    state a v ONE-NAME? 0= if 0 exit then
    state e NODE-B@ {: list:n :}
-   plan list ALL-UNTYPED? 0= if 0 exit then
-   plan key shape list KEYED-LIST? if list else 0 then ;
+   plan list ALL-UNTYPED? if list else 0 then ;
 
 \ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
-: GROUP-IN ( ^plan n ^key n -- n )
-   {: plan v:n key:^ shape:n :}
+: GROUP-IN ( ^plan n -- n )
+   {: plan v:n :}
    plan PLAN-COLLECTED @ {: fs:^ :}
    fs LEN 0 ?do
-      plan plan TREE fs i VEC:AT @ NODE-A@ v key shape CONJUNCT-IN
+      plan plan TREE fs i VEC:AT @ NODE-A@ v CONJUNCT-IN
       dup 0<> if unloop exit then drop
    loop 0 ;
 
@@ -611,8 +590,7 @@ private
       state triple i PART {: v:n :}
       state v VARIABLE? plan recs i ONE-SLOT? and
       plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and if
-         plan recs 0 VEC:AT @ i RECORD-SLOT {: sl :}
-         plan v sl KEY-OF sl SLOT-KIND drop GROUP-IN {: list:n :}
+         plan v GROUP-IN {: list:n :}
          list 0<> if i list unloop exit then
       then
    loop -1 0 ;

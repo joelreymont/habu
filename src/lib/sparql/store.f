@@ -56,8 +56,8 @@
 \ is one of c's keys, and a constant the set does not list is in no row of the
 \ slot. A key's optional `"value": f`, f a SQL function name, holds where f(x)
 \ is the slot's value in every row of `from` whose column k holds x. A keyed
-\ slot's shape holds IRIs or literals, never any term. A column slot's
-\ optional `"unique"`, a boolean, is true where
+\ slot's shape holds only IRIs or only xsd:string literals, the terms a key
+\ set can list. A column slot's optional `"unique"`, a boolean, is true where
 \ no two rows of `from`, nor with `rows` two rows of F, hold one value in the
 \ column, and its optional `"notnull"`, a boolean, true where no row of `from`
 \ holds NULL in it. A column slot's or a `cols` entry's optional `"digest": f`,
@@ -1390,21 +1390,28 @@ STRUCTURE reading DERIVE addr
       s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
    then ;
 
-\ Rejects a `key` on a shape holding any term: a set names an IRI by its
-\ text and a plain string by its lexical form, so a name there means both.
+: STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @
+      s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if
+         false unloop exit
+      then
+   loop true ;
+
+\ Rejects a `key` on a shape holding a term no key set lists, or IRIs and
+\ strings both: a set's name x would mean the IRI x and the string x.
 : CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
    r SLOT-READ-SEEN @ 4 BIT? 0= if exit then
-   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT
-   SHAPE-HOLDS @ MATCH holds
-      any OF
-         r SLOT-READ-KEY-AT @
-         s" no `key` on a slot whose shape holds any term"
-         s" give the slot a shape that holds IRIs or literals"
-         JSON:REJECT-PLACE
-      ENDOF
-      uris OF ENDOF
-      literals OF drop ENDOF
-   ;MATCH ;
+   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT {: sh:^ :}
+   sh SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF true ENDOF
+      literals OF STRING-TYPES? sh SHAPE-VALUES @ NULL-PTR <> or ENDOF
+   ;MATCH if exit then
+   r SLOT-READ-SHAPE-AT @
+   s" a shape holding only IRIs or only xsd:string literals beside `key`"
+   s" give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
+   JSON:REJECT-PLACE ;
 
 \ The members a term slot rejects beside `term`, at their values.
 : TERM-CHECK ( ^slot-read -- ) {: r:^ :}
