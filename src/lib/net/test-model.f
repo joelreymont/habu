@@ -5,8 +5,9 @@
 \ created and in_progress events and then the terminal event carrying the
 \ reply; CUT! sends those two events alone. Each terminal reply carries
 \ fixed usage, input 11 tokens (4 cached), output 6 (2 reasoning), total 17,
-\ so a test may assert them. The host routes the request to its own handler
-\ and calls one of them there.
+\ so a test may assert them. RATE-LIMIT! adds a rate-limit meter's headers
+\ to a reply before one of them sends it. The host routes the request to its
+\ own handler and calls them there.
 \ STORAGE CLASS. PROCESS-WIDE: rows indexed by HTTP:WORKER-SLOT, each a reply
 \ body and its writer, whose vector a slot's first reply makes and the process
 \ keeps; a body stays in its row, as HTTP:BODY! borrows it, until the slot's
@@ -139,6 +140,16 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
    type 2 RESPONSE-OPEN text body execute EVENT-CLOSE
    answer SENT ;
 
+\ The header x-ratelimit-<part>-<meter> with the value.
+: METER-HEADER! ( HTTP:response str str str -- )
+   {: answer:HTTP:response part:str meter:str value:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
+   [:
+      s" x-ratelimit-" v VEC:APPEND part v VEC:APPEND
+      s" -" v VEC:APPEND meter v VEC:APPEND
+      answer v VEC:BYTES value HTTP:HEADER!
+   ;] [: v VEC:DELETE ;] finally ;
+
 public
 
 \ A stream ending in a completed reply whose message holds the text.
@@ -193,5 +204,15 @@ public
    JSON:CLOSE
    answer s" Content-Type" s" application/json" HTTP:HEADER!
    answer ROW$ HTTP:BODY! ;
+
+
+\ Adds the headers x-ratelimit-limit-, -remaining- and -reset- with the meter's
+\ name, such as requests or tokens, holding the limit, the remaining and the
+\ reset texts as OpenAI writes them, such as 500, 499 and 120ms.
+: RATE-LIMIT! ( HTTP:response str str str str -- )
+   {: answer:HTTP:response meter:str limit:str left:str reset:str :}
+   answer s" limit" meter limit METER-HEADER!
+   answer s" remaining" meter left METER-HEADER!
+   answer s" reset" meter reset METER-HEADER! ;
 
 ;package

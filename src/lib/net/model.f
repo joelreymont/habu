@@ -10,7 +10,8 @@
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body.
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
-\ OPEN allocates for a call until CLOSE; the module keeps no state.
+\ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the table of rate-limit
+\ windows chat replies report, under its own lock.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -114,9 +115,9 @@ ENUM call-state idle prepared started landed ;ENUM
 ENUM call-kind chat embed tally compaction ;ENUM
 \ What the last awaited call left for CONTENT$ or VECTOR@.
 ENUM call-result none content vectors ;ENUM
-\ How SERVE and AWAIT resume a started call's transfer: reading feeds each
-\ chunk; dropping discards them until it ends.
-ENUM receive-rest reading dropping ;ENUM
+\ How SERVE and AWAIT resume a transfer: reading feeds each chunk, dropping
+\ discards them to its end, heading reads a chat's reply head, then reads on.
+ENUM receive-rest reading dropping heading ;ENUM
 \ A call's chat input: none, building (PARTS-RESET started it, every write
 \ done), broken (a write did not complete) or finished (PART-FINISH closed it;
 \ a count keeps it finished for the CHAT or START that sends it, and a
@@ -2510,8 +2511,262 @@ private
    m JSON:STRING? 0= if exit then
    m [: c ERROR-BUF REPLACE$ ;] JSON:WITH-STRING ;
 
-\ Keeps that the provider throttled the send.
-: THROTTLED! ( ^call -- ) true swap LEDGER LEDGER-THROTTLED ! ;
+\ A rate-limit meter's last report: limit and left, at TIME:MONO-NS told. It
+\ refills gain units per span ms, as the last report that showed it short said.
+STRUCTURE meter DERIVE addr
+   FIELD seen bool
+   FIELD limit n
+   FIELD left n
+   FIELD told n
+   FIELD gain n
+   FIELD span n
+;STRUCTURE
+
+\ A provider's window: used, the TIME:MONO-NS of its last report or throttle,
+\ 0 while free; until, the TIME:MONO-NS a throttled reply asked no send before.
+STRUCTURE window DERIVE addr
+   BUFFER key 32
+   FIELD used n
+   FIELD requests meter
+   FIELD tokens meter
+   FIELD project meter
+   FIELD until n
+;STRUCTURE
+
+\ The windows kept, at most: a new key past them takes the row reported
+\ least recently.
+64 constant WINDOW-ROWS
+WINDOW-ROWS TYPED-BUFFER WINDOWS window SCRATCH-ONLY
+\ Held for a row's arithmetic only.
+TASK:FACILITY WINDOW-LOCK
+WINDOW-LOCK TASK:FACILITY-INIT
+
+\ The sha256 of the call's base URL, key item, model and tier sent,
+\ NUL-separated, which keys its window; valid until HASH-WORK's next use.
+: WINDOW-KEY$ ( ^call -- str )
+   {: c :}
+   c HASH-WORK {: w :}
+   w SHA256-BEGIN
+   w c BASE$ SHA256-FEED  w s\" \x00" SHA256-FEED
+   w c KEY-SPEC$ SHA256-FEED  w s\" \x00" SHA256-FEED
+   w c GEN$ SHA256-FEED  w s\" \x00" SHA256-FEED
+   w c TIER$ SHA256-FEED
+   w w SHA256-CTX-BYTES + SHA256-END
+   w SHA256-CTX-BYTES + 32 >str ;
+
+: ROW-KEYED? ( str ^window -- bool )
+   {: key:str r :}
+   r WINDOW-USED @ 0<> r WINDOW-KEY SPAN:$ key STR:= and ;
+
+\ The index of the row keyed so, -1 for none.
+: KEYED-ROW ( str -- n )
+   {: key:str :}
+   WINDOW-ROWS 0 ?do
+      key i WINDOWS ROW-KEYED? if i unloop exit then
+   loop -1 ;
+
+\ The index of the row used least recently, a free one first.
+: STALEST ( -- n )
+   0 WINDOW-ROWS 1 ?do
+      i WINDOWS WINDOW-USED @ over WINDOWS WINDOW-USED @ <
+      if drop i then
+   loop ;
+
+: METER-CLEAR ( ^meter -- )
+   {: m :}
+   false m METER-SEEN !
+   0 m METER-LIMIT !  0 m METER-LEFT !  0 m METER-TOLD !
+   0 m METER-GAIN !  0 m METER-SPAN ! ;
+
+\ Gives the row at the index to the key, its meters and wait cleared.
+: CLAIM ( str n -- ^window )
+   {: key:str idx:n :}
+   idx WINDOWS {: r :}
+   key r WINDOW-KEY SPAN:COPY
+   r WINDOW-REQUESTS METER-CLEAR
+   r WINDOW-TOKENS METER-CLEAR
+   r WINDOW-PROJECT METER-CLEAR
+   0 r WINDOW-UNTIL !
+   r ;
+
+\ The row keyed so, claimed when none is, used at the TIME:MONO-NS. Under
+\ WINDOW-LOCK.
+: WINDOW-ROW ( str n -- ^window )
+   {: key:str now:n :}
+   key KEYED-ROW {: idx:n :}
+   idx 0< if key STALEST CLAIM else idx WINDOWS then
+   now over WINDOW-USED ! ;
+
+\ What a head reported of one meter: its limit, what is left and the ms
+\ until it is whole; limit -1 unless its three headers all parse.
+STRUCTURE gauge
+   FIELD limit n
+   FIELD left n
+   FIELD reset n
+;STRUCTURE
+
+: READ? ( gauge -- bool ) GAUGE-UNMAKE 2drop 0< 0= ;
+
+\ The meter's limit, -1 while none was reported.
+: SEEN-LIMIT ( ^meter -- n )
+   {: m :}
+   m METER-SEEN @ if m METER-LIMIT @ else -1 then ;
+
+\ Takes the gauge into the meter at the TIME:MONO-NS; answers whether it
+\ gave the meter its first limit or a new one.
+: METER-TAKE ( gauge n ^meter -- bool )
+   {: g:gauge now:n m :}
+   g GAUGE-UNMAKE {: limit:n left:n reset:n :}
+   limit 0< if false exit then
+   m METER-SEEN @ 0= m METER-LIMIT @ limit <> or
+   true m METER-SEEN !
+   limit m METER-LIMIT !  left m METER-LEFT !  now m METER-TOLD !
+   left limit < if
+      limit left - m METER-GAIN !  reset m METER-SPAN !
+   then ;
+
+\ Takes a head's requests, tokens and project tokens gauges into the row
+\ keyed so. Answers the row's three SEEN-LIMITs and whether one is new.
+: WINDOW-TAKE ( gauge gauge gauge str n -- n n n bool )
+   {: rq:gauge tk:gauge pj:gauge key:str now:n :}
+   WINDOW-LOCK TASK:GET
+   key now WINDOW-ROW {: r :}
+   rq now r WINDOW-REQUESTS METER-TAKE
+   tk now r WINDOW-TOKENS METER-TAKE or
+   pj now r WINDOW-PROJECT METER-TAKE or {: changed:bool :}
+   r WINDOW-REQUESTS SEEN-LIMIT
+   r WINDOW-TOKENS SEEN-LIMIT
+   r WINDOW-PROJECT SEEN-LIMIT
+   WINDOW-LOCK TASK:RELEASE
+   changed ;
+
+\ The index past the bytes of the text from at on that pass the test.
+: RUN-END ( str n [ n -- bool ] -- n )
+   {: s:str at:n test :}
+   at begin dup s STR:LEN < while
+      dup s STR:DATA + c@ test execute 0= if exit then 1+
+   repeat ;
+
+\ The number the 1 to 9 digits from..to spell, -1 for none or more.
+: DIGITS-AT ( str n n -- n )
+   {: s:str from:n to:n :}
+   to from - {: k:n :}
+   k 1 < k 9 > or if -1 exit then
+   s from k STR:SLICE STR:PARSE-POS MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: TEN-POWER ( n -- n ) 1 swap 0 ?do 10 * loop ;
+
+\ The ms in a reset duration's unit, 0 for a text that names none.
+: UNIT-MS ( str -- n )
+   {: u:str :}
+   u s" h" STR:= if 3600000 exit then
+   u s" m" STR:= if 60000 exit then
+   u s" s" STR:= if 1000 exit then
+   u s" ms" STR:= if 1 exit then
+   0 ;
+
+: LOWER? ( n -- bool ) dup [char] a < 0= swap [char] z > 0= and ;
+
+\ The whole ms of the duration term from at, digits, an optional fraction
+\ and a unit, and the index past it; -1 ms when it does not parse.
+: TERM-MS ( str n -- n n )
+   {: s:str at:n :}
+   s at [: STR:DIGIT? ;] RUN-END {: whole-end:n :}
+   s at whole-end DIGITS-AT {: whole:n :}
+   whole-end s STR:LEN < if whole-end s STR:DATA + c@ [char] . =
+   else false then {: dotted:bool :}
+   dotted if whole-end 1+ else whole-end then {: part-at:n :}
+   s part-at [: STR:DIGIT? ;] RUN-END {: part-end:n :}
+   dotted if s part-at part-end DIGITS-AT else 0 then {: part:n :}
+   s part-end [: LOWER? ;] RUN-END {: unit-end:n :}
+   s part-end unit-end part-end - STR:SLICE UNIT-MS {: unit:n :}
+   whole 0< part 0< or unit 0= or if -1 unit-end exit then
+   whole unit *  part unit * part-end part-at - TEN-POWER /  +
+   unit-end ;
+
+\ The ms of the duration's terms from at on, added to the total; -1 when one
+\ does not parse.
+: TERMS-MS ( str n n -- n )
+   {: s:str at:n total:n :}
+   at s STR:LEN < 0= if total exit then
+   s at TERM-MS {: ms:n next:n :}
+   ms 0< if -1 exit then
+   s next total ms + RECURSE ;
+
+\ The ms a reset header's duration gives, such as 1s, 6m0s, 120ms or 1.5s, in
+\ hours, minutes, seconds and ms; -1 for an empty or any other text.
+: RESET-MS ( str -- n )
+   {: s:str :}
+   s STR:LEN 0= if -1 exit then
+   s 0 0 TERMS-MS ;
+
+\ Whether the header line's name is the name, letters in any case.
+: HEADER-NAMED? ( str str -- bool )
+   {: line:str name:str :}
+   line STR:LEN name STR:LEN > 0= if false exit then
+   line STR:DATA name STR:LEN + c@ [char] : <> if false exit then
+   line 0 name STR:LEN STR:SLICE name STR:=CI ;
+
+\ The trimmed value of the first header from at in the head named so, and
+\ true; false when none is.
+: HEADER-FROM ( str str n -- str bool )
+   {: head:str name:str at:n :}
+   head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
+   more 0= if line false exit then
+   line name HEADER-NAMED? if
+      line name STR:LEN 1+ line STR:LEN name STR:LEN - 1- STR:SLICE
+      STR:TRIM true exit
+   then
+   head name next RECURSE ;
+
+\ The head's header named so as a whole number, -1 for none or another text.
+: HEADER-N ( str str -- n )
+   0 HEADER-FROM {: v:str found:bool :}
+   found 0= if -1 exit then
+   v STR:PARSE-POS MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The head's reset header named so in ms, -1 for none or another text.
+: HEADER-MS ( str str -- n )
+   0 HEADER-FROM {: v:str found:bool :}
+   found 0= if -1 exit then
+   v RESET-MS ;
+
+\ What the head reports in its limit, remaining and reset headers named so.
+: GAUGE-OF ( str str str str -- gauge )
+   {: head:str limit-name:str left-name:str reset-name:str :}
+   head limit-name HEADER-N  head left-name HEADER-N  head reset-name HEADER-MS
+   {: limit:n left:n ms:n :}
+   left 0< ms 0< or if -1 0 0 GAUGE-MAKE exit then
+   limit left ms GAUGE-MAKE ;
+
+\ A throttled chat's row takes no send for the wait its reply asked.
+: THROTTLE-WINDOW ( ^call -- )
+   {: c :}
+   c WINDOW-KEY$ {: key:str :}
+   c RECEIPT RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min
+   1000 * NS-PER-MS * {: wait:n :}
+   TIME:MONO-NS {: now:n :}
+   WINDOW-LOCK TASK:GET
+   now wait + key now WINDOW-ROW WINDOW-UNTIL !
+   WINDOW-LOCK TASK:RELEASE ;
+
+\ Keeps that the provider throttled the send; a chat's row takes the wait its
+\ reply asked so far: an error object's, or a 429's Retry-After.
+: THROTTLED! ( ^call -- )
+   {: c :}
+   true c LEDGER LEDGER-THROTTLED !
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF c THROTTLE-WINDOW ENDOF
+      embed OF ENDOF
+      tally OF ENDOF
+      compaction OF ENDOF
+   ;MATCH ;
 
 \ Keeps the longest wait, in seconds, the send's reply asked for.
 : RETRY-AFTER! ( n ^call -- )
@@ -3423,10 +3678,16 @@ private
    code throw ;
 
 
-ENUM receive-step reading waiting dropping drop-waiting parked parked-dropping ended lost ;ENUM
+ENUM receive-step
+   heading head-waiting reading waiting dropping drop-waiting
+   parked parked-heading parked-dropping ended lost
+;ENUM
 ENUM answer fed spoiled done ;ENUM
 \ What SERVE's takes answer: none while the armed read holds nothing yet.
 ENUM poll none fed spoiled done ;ENUM
+\ What a chat's first take answers: as poll, with the transfer's end told
+\ apart as answered, a response that has a head, or failed.
+ENUM head-poll none fed spoiled answered failed ;ENUM
 
 \ Records how the transfer ended: its status, libcurl code and fault, a code
 \ just caught, kept with its text, or 0.
@@ -3531,6 +3792,14 @@ ENUM poll none fed spoiled done ;ENUM
    0 CURL:>HTTP-STATUS rc 0 c KEEP-ENDING ;
 
 
+: RESPONSE-TAKEN ( CURL:http-status ^call -- )
+   {: status:CURL:http-status c :}
+   status 0 0 c KEEP-ENDING c TRANSFER-ENDED ;
+
+: FAILURE-TAKEN ( CURL:code ^call -- )
+   {: code:CURL:code c :}
+   code CURL:CODE>N c FAILED-END c TRANSFER-ENDED ;
+
 : TAKE-WAIT ( ^call -- answer )
    {: c :}
    c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
@@ -3542,12 +3811,22 @@ ENUM poll none fed spoiled done ;ENUM
             compaction OF drop got c EMBED-CHUNK ENDOF
          ;MATCH
       ENDOF
-      response OF
-         0 0 c KEEP-ENDING c TRANSFER-ENDED construct answer done
+      response OF c RESPONSE-TAKEN construct answer done ENDOF
+      failed OF c FAILURE-TAKEN construct answer done ENDOF
+   ;MATCH ;
+
+\ As TAKE-WAIT for a chat's first take.
+: TAKE-HEAD-WAIT ( ^call -- head-poll )
+   {: c :}
+   c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
+      chunk OF LEN>N c CHAT-CHUNK MATCH answer
+            fed OF construct head-poll fed ENDOF
+            spoiled OF construct head-poll spoiled ENDOF
+            done OF E-STATE throw ENDOF
+         ;MATCH
       ENDOF
-      failed OF
-         CURL:CODE>N c FAILED-END c TRANSFER-ENDED construct answer done
-      ENDOF
+      response OF c RESPONSE-TAKEN construct head-poll answered ENDOF
+      failed OF c FAILURE-TAKEN construct head-poll failed ENDOF
    ;MATCH ;
 
 
@@ -3585,6 +3864,88 @@ ENUM poll none fed spoiled done ;ENUM
    c DISCARD-WAIT POLLED ;
 
 
+\ As TAKE-HEAD-WAIT, but answers none at once while the armed read holds
+\ nothing.
+: TAKE-HEAD ( ^call -- head-poll )
+   {: c :}
+   c CALL-HANDLE CURL:NEXT-READY? 0= if construct head-poll none exit then
+   c TAKE-HEAD-WAIT ;
+
+
+: RATE-HEADER? ( str -- bool )
+   {: line:str :}
+   s" x-ratelimit-" {: prefix:str :}
+   line STR:LEN prefix STR:LEN < if false exit then
+   line 0 prefix STR:LEN STR:SLICE prefix STR:=CI ;
+
+\ Writes each x-ratelimit-* line of the head from at, comma-separated after
+\ the first of them; written counts those already written.
+: RATE-LINES+ ( str n n -- )
+   {: head:str at:n written:n :}
+   head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
+   more 0= if exit then
+   line STR:TRIM {: t:str :}
+   t RATE-HEADER? 0= if head next written RECURSE exit then
+   written 0= if s"  " else s" , " then LOG:TEXT+ t LOG:TEXT+
+   head next written 1+ RECURSE ;
+
+\ The debug line of a chat reply's head: its x-ratelimit-* headers.
+: HEAD-REPORT ( str ^call -- )
+   {: head:str c :}
+   LOG:DEBUG s" model" LOG:LINE
+   c NOTE$ {: note:str :}
+   note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
+   s" head" LOG:TEXT+
+   head 0 0 RATE-LINES+
+   LOG:;LINE ;
+
+\ Writes a meter's limit, unless it is -1, and its unit; written counts the
+\ limits written before it.
+: LIMIT+ ( n n str -- n )
+   {: written:n limit:n unit:str :}
+   limit 0< if written exit then
+   written 0= if s"  " else s" , " then LOG:TEXT+
+   limit LOG:INT+ s"  " LOG:TEXT+ unit LOG:TEXT+
+   written 1+ ;
+
+\ The line of a window whose limits are new: requests, tokens and project
+\ tokens, -1 for one never reported.
+: WINDOW-REPORT ( n n n ^call -- )
+   {: requests:n tokens:n project:n c :}
+   LOG:INFO s" model" LOG:LINE
+   s" window " LOG:TEXT+ c GEN$ LOG:TEXT+
+   c TIER$ {: tier:str :}
+   tier STR:LEN 0<> if s"  " LOG:TEXT+ tier LOG:TEXT+ then
+   s" : limit" LOG:TEXT+
+   0 tokens s" tokens" LIMIT+ requests s" requests" LIMIT+
+   project s" project tokens" LIMIT+ drop
+   LOG:;LINE ;
+
+: HEAD-READ ( str ^call -- )
+   {: head:str c :}
+   head c HEAD-REPORT
+   head s" x-ratelimit-limit-requests" s" x-ratelimit-remaining-requests"
+   s" x-ratelimit-reset-requests" GAUGE-OF
+   head s" x-ratelimit-limit-tokens" s" x-ratelimit-remaining-tokens"
+   s" x-ratelimit-reset-tokens" GAUGE-OF
+   head s" x-ratelimit-limit-project-tokens"
+   s" x-ratelimit-remaining-project-tokens"
+   s" x-ratelimit-reset-project-tokens" GAUGE-OF
+   {: rq:gauge tk:gauge pj:gauge :}
+   rq READ? tk READ? or pj READ? or 0= if exit then
+   rq tk pj c WINDOW-KEY$ TIME:MONO-NS WINDOW-TAKE
+   {: requests:n tokens:n project:n changed:bool :}
+   changed if requests tokens project c WINDOW-REPORT then ;
+
+\ Reads a chat send's reply head, at its first chunk or response, into its
+\ debug line and its window.
+: READ-HEAD ( ^call -- )
+   {: c :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
+   [: c CALL-HANDLE v CURL:HEADERS v VEC:BYTES c HEAD-READ ;]
+   [: v VEC:DELETE ;] finally ;
+
+
 : REARM ( ^call -- )
    {: c :}
    c CALL-HANDLE
@@ -3614,12 +3975,26 @@ ENUM poll none fed spoiled done ;ENUM
 : LOST ( ^call -- ) drop E-STATE throw ;
 
 
+: HEAD-REARM ( ^call -- ) dup READ-HEAD REARM ;
+: HEAD-DROP ( ^call -- ) dup READ-HEAD DROP-REPLY ;
+
+
+\ How SERVE and AWAIT resume a fed first read: at a chat's head.
+: FED-REST ( ^call -- receive-rest )
+   MODEL-CALL:KIND @ MATCH call-kind
+      chat OF construct receive-rest heading ENDOF
+      embed OF construct receive-rest reading ENDOF
+      tally OF construct receive-rest reading ENDOF
+      compaction OF construct receive-rest reading ENDOF
+   ;MATCH ;
+
+
 \ Arms a started transfer's first read and keeps how SERVE and AWAIT resume it:
 \ a reply the call cannot hold is dropped and drained.
 : ARM ( ^call -- )
    {: c :}
    c CLEAR-REPLY MATCH answer
-      fed OF c REARM construct receive-rest reading ENDOF
+      fed OF c REARM c FED-REST ENDOF
       spoiled OF c DROP-REPLY construct receive-rest dropping ENDOF
       done OF E-STATE throw ENDOF
    ;MATCH c MODEL-CALL:RECEIVE ! ;
@@ -3628,6 +4003,8 @@ ENUM poll none fed spoiled done ;ENUM
 \ Keeps where SERVE or AWAIT resumes a parked transfer.
 : PARK ( ^call -- )
    construct receive-rest reading swap MODEL-CALL:RECEIVE ! ;
+: PARK-HEAD ( ^call -- )
+   construct receive-rest heading swap MODEL-CALL:RECEIVE ! ;
 : PARK-DROP ( ^call -- )
    construct receive-rest dropping swap MODEL-CALL:RECEIVE ! ;
 
@@ -4730,9 +5107,22 @@ CAST: N>CALL ( n -- ^call )
 : LAND ( ^call -- )
    dup SETTLE ACCOUNT ;
 
-\ Receives the reply, or drops one the call cannot keep and drains its
-\ transfer, settling the call when it ends; reading and dropping park, not wait.
+\ Receives the reply, a chat's head first, or drops one the call cannot keep
+\ and drains it, settling the call at its end; heading, reading and dropping
+\ park, not wait.
 FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
+   IN heading       TAKE-HEAD ( head-poll )
+      none      -           >parked-heading
+      fed       HEAD-REARM  >reading
+      spoiled   HEAD-DROP   >dropping
+      answered  READ-HEAD   >ended
+      failed    -           >ended
+   IN head-waiting  TAKE-HEAD-WAIT ( head-poll )
+      none      -           >lost
+      fed       HEAD-REARM  >waiting
+      spoiled   HEAD-DROP   >drop-waiting
+      answered  READ-HEAD   >ended
+      failed    -           >ended
    IN reading       TAKE ( poll )
       none     -           >parked
       fed      REARM       >reading
@@ -4752,6 +5142,7 @@ FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
       spoiled  -           >lost
       done     -           >ended
    FINAL parked           PARK
+   FINAL parked-heading   PARK-HEAD
    FINAL parked-dropping  PARK-DROP
    FINAL ended            SETTLE
    FINAL lost             LOST
@@ -4761,6 +5152,7 @@ FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
 : RECEIVE ( ^call -- )
    {: c :}
    c c MODEL-CALL:RECEIVE @ MATCH receive-rest
+      heading OF construct receive-step head-waiting ENDOF
       reading OF construct receive-step waiting ENDOF
       dropping OF construct receive-step drop-waiting ENDOF
    ;MATCH RECEIVE-MACHINE ;
@@ -4768,6 +5160,7 @@ FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
 : RECEIVE-READY ( ^call -- )
    {: c :}
    c c MODEL-CALL:RECEIVE @ MATCH receive-rest
+      heading OF construct receive-step heading ENDOF
       reading OF construct receive-step reading ENDOF
       dropping OF construct receive-step dropping ENDOF
    ;MATCH RECEIVE-MACHINE ;

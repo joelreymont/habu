@@ -34,6 +34,7 @@ require src/lib/vector.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/model.f
+require src/lib/net/test-model.f
 require src/lib/net/tcp4.f
 require src/lib/json/value.f
 require src/lib/json/write.f
@@ -734,9 +735,30 @@ $300000 constant BIG-U
 
 
 \ Responds as the scenario the text names, a chat request's first text.
+\ The rate-limit headers of a window of 500 requests and the tokens.
+: WINDOW! ( HTTP:response str -- )
+   {: answer:HTTP:response tokens:str :}
+   answer s" requests" s" 500" s" 499" s" 120ms" TEST-MODEL:RATE-LIMIT!
+   answer s" tokens" tokens s" 29000" s" 6m0s" TEST-MODEL:RATE-LIMIT! ;
+
+
+\ A valid reply that reports its window; a window scenario's name says how.
+: WINDOW-REPLY? ( HTTP:response str -- bool )
+   {: answer:HTTP:response t:str :}
+   t s" window-first" STR:= t s" window-same" STR:= or if
+      answer s" 30000" WINDOW!
+   else t s" window-new" STR:= if
+      answer s" 40000" WINDOW!
+      answer s" project-tokens" s" 1000000" s" 999000" s" 1.5s"
+      TEST-MODEL:RATE-LIMIT!
+   else false exit then then
+   answer [: CHAT-RESPONSE ;] COMPLETED$ STREAMED true ;
+
+
 : REPLY ( HTTP:request HTTP:response str -- )
    {: r:HTTP:request response:HTTP:response t:str :}
    response t TOOL-REPLY? if exit then
+   response t WINDOW-REPLY? if exit then
    t s" image" STR:= if
       r IMAGE-ECHO
       response [: ECHO$ COMPLETED ;] COMPLETED$ STREAMED exit
@@ -5512,6 +5534,30 @@ variable COUNTED-U
    0 M MODEL:MAX-OUTPUT! ;
 
 
+\ The window lines logged so far.
+: WINDOW-LINES ( -- n ) LOG$ s"  info model: window " STR:COUNT-SUB ;
+
+: WINDOW-CHAT ( str -- ) PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT ;
+
+: WINDOW-LOGGED ( str -- )
+   {: limits:str :}
+   SB-RESET s"  info model: window test-generation: limit " SB-APPEND
+   limits SB-APPEND SB-LOGGED ;
+
+\ A chat whose reply reports its window logs the window's limits at its first
+\ report and when one changes; a reply that reports none logs no window line.
+: RATE-WINDOWS ( -- )
+   WINDOW-LINES {: before:n :}
+   s" window-first" WINDOW-CHAT
+   s" 30000 tokens, 500 requests" WINDOW-LOGGED
+   s" window-same" WINDOW-CHAT
+   WINDOW-LINES before 1+ = ASSERT
+   s" window-new" WINDOW-CHAT
+   s" 40000 tokens, 500 requests, 1000000 project tokens" WINDOW-LOGGED
+   CHAT
+   WINDOW-LINES before 2 + = ASSERT ;
+
+
 : CASES ( -- )
    SETUP
    M MODEL:CANCEL 0= ASSERT
@@ -5567,6 +5613,8 @@ variable COUNTED-U
    SETUP START-LOST-WAKE
    M MODEL:CLOSE
    SETUP OPENAI-BASE
+   M MODEL:CLOSE
+   SETUP RATE-WINDOWS
    M MODEL:CLOSE
    SETUP OLLAMA-CASES
    M MODEL:CLOSE
