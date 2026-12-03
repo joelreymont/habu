@@ -3074,6 +3074,170 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'w':{'type':'uri','value':'urn:test:10'}}]}}"
    EXPECT ;
 
+\ The query answers the expected document on the store; its statement.
+: EXPECT-ON ( str str ^texts ^ARENA:arena -- ^VEC:vector<u8> )
+   {: q:str w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? TTRUE sql ;
+
+\ The three texts one after another.
+: THREE$ ( str str str ^ARENA:arena -- str )
+   {: x:str y:str z:str a:^ :}
+   a TEXT-VEC {: out:^ :}
+   x out VEC:APPEND y out VEC:APPEND z out VEC:APPEND out $ ;
+
+\ Test t of ?o, t:84's object on held, over o_num and o_text, answers w in
+\ a FILTER, v in an OPTIONAL's and u after the OPTIONAL, ?o maybe unbound.
+: SPREAD-TEST ( str bool str str str ^texts ^ARENA:arena -- )
+   {: t:str split:bool w:str v:str u:str store:^ a:^ :}
+   s" SELECT ?s ?o WHERE { ?s t:84 ?o FILTER(" t s" ) }" a THREE$
+   w store a EXPECT-ON {: sql:^ :}
+   split if sql $ s" (CASE WHEN" STR:COUNT-SUB 0<> TTRUE then
+   s" SELECT ?s ?o WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o FILTER("
+   t s" ) } }" a THREE$ v store a EXPECT-ON drop
+   s" SELECT ?s ?o WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } FILTER("
+   t s" ) }" a THREE$ u store a EXPECT-ON drop ;
+
+: SPREAD-USES-IN ( ^ARENA:arena -- )
+   {: a:^ :} false false a HELD-STORE {: store:^ :}
+   s" isIRI(?o)" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   store a SPREAD-TEST
+   s" isURI(?o)" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   store a SPREAD-TEST
+   s" isBlank(?o)" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   store a SPREAD-TEST
+   s" isLiteral(?o)" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" isNumeric(?o)" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a SPREAD-TEST
+   s" DATATYPE(?o) = <http://www.w3.org/2001/XMLSchema#string>" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" LANG(?o) = ''" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" STR(?o) = 'd'" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" sameTerm(?o, 'd')" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" CONTAINS(?o, 'd')" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" STRSTARTS(?o, 'd')" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" STRENDS(?o, 'd')" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" LCASE(?o) = 'd'" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" UCASE(?o) = 'D'" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" CONCAT(?o, 'b') = 'db'" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" ?o = 'd'" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" ?o != 'd'" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   store a SPREAD-TEST
+   s" ?o < 3" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a SPREAD-TEST
+   s" ?o <= 2" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a SPREAD-TEST
+   s" ?o > 1" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a SPREAD-TEST
+   s" ?o >= 2" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a SPREAD-TEST
+   s" ?o IN ('d', 2)" false
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a SPREAD-TEST
+   s" ?o NOT IN ('d')" true
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s': {'type': 'uri', 'value': 'urn:test:40'}},{'s': {'type': 'uri', 'value': 'urn:test:42'}},{'s': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   store a SPREAD-TEST
+   s" SELECT * WHERE { ?s t:84 ?o BIND(isIRI(?o) AS ?b0) BIND(isURI(?o) AS ?b1) BIND(isBlank(?o) AS ?b2) BIND(isLiteral(?o) AS ?b3) BIND(isNumeric(?o) AS ?b4) BIND(DATATYPE(?o) = <http://www.w3.org/2001/XMLSchema#string> AS ?b5) BIND(LANG(?o) = '' AS ?b6) BIND(STR(?o) = 'd' AS ?b7) BIND(sameTerm(?o, 'd') AS ?b8) BIND(CONTAINS(?o, 'd') AS ?b9) }"
+   s" {'head':{'vars':['s','o','b0','b1','b2','b3','b4','b5','b6','b7','b8','b9']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b0': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b1': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b2': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b3': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b4': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b5': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b6': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b7': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b8': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b0': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b1': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b2': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b3': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b4': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b5': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b6': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b7': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b8': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b9': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT * WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(isIRI(?o) AS ?b0) BIND(isURI(?o) AS ?b1) BIND(isBlank(?o) AS ?b2) BIND(isLiteral(?o) AS ?b3) BIND(isNumeric(?o) AS ?b4) BIND(DATATYPE(?o) = <http://www.w3.org/2001/XMLSchema#string> AS ?b5) BIND(LANG(?o) = '' AS ?b6) BIND(STR(?o) = 'd' AS ?b7) BIND(sameTerm(?o, 'd') AS ?b8) BIND(CONTAINS(?o, 'd') AS ?b9) }"
+   s" {'head':{'vars':['s','o','b0','b1','b2','b3','b4','b5','b6','b7','b8','b9']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b0': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b1': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b2': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b3': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b4': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b5': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b6': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b7': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b8': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b0': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b1': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b2': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b3': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b4': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b5': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b6': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b7': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b8': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b9': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'s': {'type': 'uri', 'value': 'urn:test:40'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT * WHERE { ?s t:84 ?o BIND(STRSTARTS(?o, 'd') AS ?b10) BIND(STRENDS(?o, 'd') AS ?b11) BIND(LCASE(?o) = 'd' AS ?b12) BIND(UCASE(?o) = 'D' AS ?b13) BIND(CONCAT(?o, 'b') = 'db' AS ?b14) BIND(?o = 'd' AS ?b15) BIND(?o != 'd' AS ?b16) BIND(?o < 3 AS ?b17) BIND(?o <= 2 AS ?b18) BIND(?o > 1 AS ?b19) }"
+   s" {'head':{'vars':['s','o','b10','b11','b12','b13','b14','b15','b16','b17','b18','b19']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b17': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b18': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b19': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b10': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b11': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b12': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b13': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b14': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b15': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b16': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT * WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(STRSTARTS(?o, 'd') AS ?b10) BIND(STRENDS(?o, 'd') AS ?b11) BIND(LCASE(?o) = 'd' AS ?b12) BIND(UCASE(?o) = 'D' AS ?b13) BIND(CONCAT(?o, 'b') = 'db' AS ?b14) BIND(?o = 'd' AS ?b15) BIND(?o != 'd' AS ?b16) BIND(?o < 3 AS ?b17) BIND(?o <= 2 AS ?b18) BIND(?o > 1 AS ?b19) }"
+   s" {'head':{'vars':['s','o','b10','b11','b12','b13','b14','b15','b16','b17','b18','b19']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b17': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b18': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b19': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b10': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b11': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b12': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b13': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b14': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b15': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b16': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}},{'s': {'type': 'uri', 'value': 'urn:test:40'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT * WHERE { ?s t:84 ?o BIND(?o >= 2 AS ?b20) BIND(?o IN ('d', 2) AS ?b21) BIND(?o NOT IN ('d') AS ?b22) BIND(DATATYPE(?o) AS ?b23) BIND(LANG(?o) AS ?b24) BIND(STR(?o) AS ?b25) BIND(LCASE(?o) AS ?b26) BIND(UCASE(?o) AS ?b27) BIND(CONCAT(?o, 'b') AS ?b28) }"
+   s" {'head':{'vars':['s','o','b20','b21','b22','b23','b24','b25','b26','b27','b28']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b20': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#integer'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': '2'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b22': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#string'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': 'd'}, 'b26': {'type': 'literal', 'value': 'd'}, 'b27': {'type': 'literal', 'value': 'D'}, 'b28': {'type': 'literal', 'value': 'db'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT * WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(?o >= 2 AS ?b20) BIND(?o IN ('d', 2) AS ?b21) BIND(?o NOT IN ('d') AS ?b22) BIND(DATATYPE(?o) AS ?b23) BIND(LANG(?o) AS ?b24) BIND(STR(?o) AS ?b25) BIND(LCASE(?o) AS ?b26) BIND(UCASE(?o) AS ?b27) BIND(CONCAT(?o, 'b') AS ?b28) }"
+   s" {'head':{'vars':['s','o','b20','b21','b22','b23','b24','b25','b26','b27','b28']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b20': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#integer'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': '2'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b22': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#string'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': 'd'}, 'b26': {'type': 'literal', 'value': 'd'}, 'b27': {'type': 'literal', 'value': 'D'}, 'b28': {'type': 'literal', 'value': 'db'}},{'s': {'type': 'uri', 'value': 'urn:test:40'}}]}}"
+   store a EXPECT-ON drop ;
+
+\ Each kind test, comparison and term of a variable bound to several
+\ columns answers as its generic form does, the variable bound or not.
+: SPREAD-USES ( -- ) [: SPREAD-USES-IN ;] ARENA:WITH ;
+
 \ A union grouped branch by branch answers as the whole union does when a
 \ branch has an error or no solution. STRLEN of an IRI is an error.
 : BRANCH-GROUPING ( -- )
@@ -4153,7 +4317,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
-   ONLY-COLUMNS NESTED-ONLY
+   ONLY-COLUMNS NESTED-ONLY SPREAD-USES
    TYPED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES

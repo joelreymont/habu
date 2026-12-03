@@ -35,6 +35,17 @@
 \ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG, and
 \ DATATYPE = or != an IRI, of a natively bound variable are answered from
 \ its shape's `holds` where that settles them, NULL where it is unbound.
+\
+\ A use of a variable bound to several columns, at most one set in a row,
+\ is split at its outermost kind test, DATATYPE, LANG, text test,
+\ comparison or IN that is NULL wherever the variable is unbound and
+\ reads no EXISTS, aggregate or second such variable: a CASE with an arm
+\ per column the use reads natively, the use with the variable bound to
+\ that column, and an ELSE of the use over the COALESCE of the other
+\ columns' terms, none where no column is left. It reads a column natively
+\ where its text with the column differs from its text with the column's
+\ term; a use that reads none natively is written over the COALESCE of
+\ every term. BOUND of the variable tests the columns.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/emit-plan.f
@@ -44,6 +55,7 @@ require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
@@ -366,11 +378,23 @@ private
    state call s" CONCAT" CALL-IS? if plan call CONCAT+ exit then
    plan call NAMED+ ;
 
+\ `(c0 IS NOT NULL OR c1 IS NOT NULL ...)` of the spread's columns.
+: ANY-PART+ ( ^plan ^spread -- )
+   {: plan sp:^ :}
+   plan s" (" SQL+
+   sp PART-COUNT 0 ?do
+      i 0<> if plan s"  OR " SQL+ then
+      plan PLAN-OUT @ plan sp i PART-SLOT sp SPREAD-ALIAS @ +SLOT-SQL
+      plan s"  IS NOT NULL" SQL+
+   loop plan s" )" SQL+ ;
+
 : BOUND+ ( ^plan n -- )
    {: plan call:n :}
    plan plan TREE call 0 ARGUMENT@ VAR {: var:n :}
    plan plan PLAN-SCOPE @ var LOOKUP {: b:^ :}
    b NULL-PTR = if plan s" false" SQL+ exit then
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR <> if plan sp ANY-PART+ exit then
    plan s" (" SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL)" SQL+ ;
 
@@ -447,11 +471,11 @@ private
    plan state call 0 ARGUMENT@ TEXT?
    plan state call 1 ARGUMENT@ TEXT? and ;
 
-\ The LIKE pattern of text, its `\`, `%` and `_` escaped, with `%`
-\ before it unless it starts, and after it unless it ends.
+\ text as a LIKE pattern, `\`, `%` and `_` escaped, `%` before unless it
+\ starts and after unless it ends; in the syntax arena, as the plan keeps it.
 : PATTERN$ ( ^plan str bool bool -- str )
    {: plan text:str starts:bool ends:bool :}
-   plan AL 0 [type] u8 VEC:NEW {: out:^ :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out:^ :}
    out text STR:LEN 2 * 2 + VEC:RESERVE
    starts 0= if [char] % out VEC:PUSH c! then
    text STR:LEN 0 ?do
@@ -664,6 +688,184 @@ private
    plan s" NULL::jsonb," SQL+
    plan plan TREE node NODE-A@ SQL-EXPRESSION plan s" )" SQL+ ;
 
+: COMPARISON? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan e s" =" s" !=" EITHER? plan e s" <" s" <=" EITHER? or
+   plan e s" >" s" >=" EITHER? or ;
+
+\ Whether e is a call or operator SQL NULL wherever an argument is: IN and
+\ NOT IN only on the left and with a list, as sparql.in of none is false.
+: USE? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K {: k:n :}
+   k N-CALL = if
+      state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG"
+      CALL-IN?
+      state e s" STR SAMETERM CONTAINS STRSTARTS STRENDS LCASE UCASE CONCAT"
+      CALL-IN? or exit
+   then
+   k N-BINARY <> if false exit then
+   plan e s" IN" s" NOT IN" EITHER? if state e NODE-B@ 0<> exit then
+   plan e COMPARISON? ;
+
+\ Whether a spread splits at USE? node e: only these writers read a variable
+\ operand natively; any other writes the same text with a column or its term.
+: SPLIT-AT? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   plan e USE? 0= if false exit then
+   state e NODE-K N-CALL <> if true exit then
+   state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG" CALL-IN?
+   state e s" CONTAINS STRSTARTS STRENDS" CALL-IN? or ;
+
+\ Whether e is SQL NULL wherever variable var is unbound: var, or a USE?
+\ node of such an argument.
+: NULLS? ( ^plan n n -- bool )
+   {: plan e:n var:n :} plan TREE {: state :}
+   state e VARIABLE? if plan e VAR var = exit then
+   plan e USE? 0= if false exit then
+   state e NODE-K N-BINARY = if
+      plan state e NODE-A@ var RECURSE if true exit then
+      plan e s" IN" s" NOT IN" EITHER? if false exit then
+      plan state e NODE-B@ var RECURSE exit
+   then
+   state e NODE-A@ begin dup 0<> while
+      {: list:n :}
+      plan state list NODE-A@ var RECURSE if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Variable node e's number where the scope binds it with a spread, else
+\ -1.
+: SPREAD-NUMBER ( ^plan n -- n )
+   {: plan e:n :} plan e VAR {: k:n :}
+   plan plan PLAN-SCOPE @ k LOOKUP {: b:^ :}
+   b NULL-PTR = if -1 exit then
+   b BINDING-SPREAD @ NULL-PTR = if -1 else k then ;
+
+\ v, the variable found so far (-1 none, -2 several), after finding w (-1 none).
+: ONE-OF ( n n -- n )
+   {: v:n w:n :}
+   w 0< v w = or if v exit then
+   v -1 = if w else -2 then ;
+
+\ The variable with a spread that e reads, v the one found so far: -1
+\ for none, -2 for several or where e holds EXISTS or an aggregate.
+: SPREAD-VAR ( ^plan n n -- n )
+   {: plan e:n v:n :} plan TREE {: state :}
+   e 0= v -2 = or if v exit then
+   state e VARIABLE? if v plan e SPREAD-NUMBER ONE-OF exit then
+   state e NODE-K {: k:n :}
+   k N-CALL = if
+      state e EXISTS-CALL? state e AGGREGATE? or if -2 exit then
+   then
+   k N-CALL = k N-UNARY = or k N-BINARY = or k N-LIST = or
+   0= if v exit then
+   plan state e NODE-A@ v RECURSE {: a:n :}
+   plan state e NODE-B@ a RECURSE {: b:n :}
+   plan state e NODE-C@ b RECURSE ;
+
+\ For SPLIT-AT? node e, NULL wherever the one variable with a spread it
+\ reads is unbound, that variable's binding; else NULL-PTR.
+: SPREAD-OF ( ^plan n -- ^binding )
+   {: plan e:n :}
+   plan e SPLIT-AT? 0= if NULL-PTR exit then
+   plan e -1 SPREAD-VAR {: v:n :}
+   v 0< if NULL-PTR exit then
+   plan e v NULLS? 0= if NULL-PTR exit then
+   plan plan PLAN-SCOPE @ v LOOKUP ;
+
+\ Copies to list the scope's binding of each variable but var that e
+\ reads, once each.
+: +READ-BINDINGS ( ^plan n n ^VEC:vector<binding> -- )
+   {: plan e:n var:n list:^ :} plan TREE {: state :}
+   e 0= if exit then
+   state e VARIABLE? if
+      plan e VAR {: k:n :}
+      k var = list k FIND-VAR -1 > or if exit then
+      plan plan PLAN-SCOPE @ k LOOKUP {: o:^ :}
+      o NULL-PTR <> if o list COPY-BINDING then exit
+   then
+   state e NODE-K {: kind:n :}
+   kind N-CALL = kind N-UNARY = or kind N-BINARY = or kind N-LIST = or
+   0= if exit then
+   plan state e NODE-A@ var list RECURSE
+   plan state e NODE-B@ var list RECURSE
+   plan state e NODE-C@ var list RECURSE ;
+
+\ A layer under no scope, in the work arena, of copies of the bindings of
+\ e's variables, b's last for ARM+: over the scope LOOKUP may answer b.
+: ARM-LAYER ( ^plan n ^binding -- ^layer )
+   {: plan e:n b:^ :}
+   plan WORK-AL 2 BINDINGS-IN {: bs:^ :}
+   plan e b BINDING-VAR @ bs +READ-BINDINGS b bs COPY-BINDING
+   plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! NULL-PTR l LAYER-UNDER ! l ;
+
+\ e written by q in scope l, l's last binding set, always bound, to shape and sql.
+: ARM+ ( ^plan n [ ^plan n -- ] ^layer n ^rel -- )
+   {: plan e:n q l:^ shape:n sql:^ :}
+   l LAYER-BINDINGS @ LAST {: c:^ :}
+   c c BINDING-VAR @ shape sql s" " SET-BINDING
+   plan PLAN-SCOPE @ {: scope:^ :}
+   l plan PLAN-SCOPE ! plan e q execute scope plan PLAN-SCOPE ! ;
+
+\ ARM+'s text, in a new rel.
+: ARM-SQL ( ^plan n [ ^plan n -- ] ^layer n ^rel -- ^rel )
+   {: plan e:n q l:^ shape:n sql:^ :}
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
+   v plan PLAN-OUT ! plan e q l shape sql ARM+ out plan PLAN-OUT ! v ;
+
+\ Whether e, written by q, reads column k of the spread natively.
+: NATIVE? ( ^plan n [ ^plan n -- ] ^layer ^spread n -- bool )
+   {: plan e:n q l:^ sp:^ k:n :}
+   plan sp k SPREAD-PART {: shape:n v:^ :}
+   plan e q l shape v ARM-SQL {: a:^ :}
+   plan sp [: k = ;] TERM-COLUMNS {: t:^ :}
+   plan PLAN-CURSORS @ a plan e q l GENERIC t ARM-SQL REL= 0= ;
+
+\ Stores NATIVE? of column k at flag; the work arena drops the trial
+\ texts, not the parameters they add.
+: MARK-NATIVE ( ^plan n [ ^plan n -- ] ^layer ^spread n ^bool -- )
+   {: plan e:n q l:^ sp:^ k:n flag:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan WORK-AL NEW-TRANSIENT
+   [: plan e q l sp k NATIVE? flag ! ;] IN-TEXTS work mark ARENA:CUT ;
+
+: ANY-SET? ( ^VEC:vector<bool> -- bool )
+   {: flags:^ :}
+   flags VEC:COUNT 0 ?do
+      flags i VEC:AT @ if true unloop exit then
+   loop false ;
+
+\ `(CASE WHEN c IS NOT NULL THEN e ... ELSE e END)`: an arm per column whose
+\ flag is set, the ELSE over the other columns' terms where any is left.
+: CASE+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> -- )
+   {: plan e:n q l:^ sp:^ natives:^ :}
+   plan s" (CASE" SQL+
+   sp PART-COUNT 0 ?do
+      natives i VEC:AT @ if
+         plan sp i SPREAD-PART {: shape:n v:^ :}
+         plan s"  WHEN " SQL+ plan PLAN-OUT @ v +SPLICE
+         plan s"  IS NOT NULL THEN " SQL+ plan e q l shape v ARM+
+      then
+   loop
+   plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS {: rest:^ :}
+   rest EMPTY? 0= if
+      plan s"  ELSE " SQL+ plan e q l GENERIC rest ARM+
+   then plan s"  END)" SQL+ ;
+
+\ CASE+ over the columns of b's spread that e, written by q, reads
+\ natively; e as q writes it where it reads none natively.
+: SPREAD+ ( ^plan n ^binding [ ^plan n -- ] -- )
+   {: plan e:n b:^ q :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e b ARM-LAYER {: l:^ :}
+   plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
+   sp PART-COUNT 0 ?do plan e q l sp i natives i VEC:AT MARK-NATIVE loop
+   natives ANY-SET? if plan e q l sp natives CASE+ else plan e q execute then
+   work mark ARENA:CUT ;
+
 : BOOLEAN-CALL? ( ^plan n -- bool )
    {: plan call:n :}
    plan TREE call EXISTS-CALL? if true exit then
@@ -679,8 +881,7 @@ private
       N-CALL of plan node BOOLEAN-CALL? exit endof
    endcase false ;
 
-\ The boolean-valued expression as an SQL boolean.
-: BOOLEAN+ ( ^plan n -- )
+: BOOLEAN-FORM+ ( ^plan n -- )
    {: plan node:n :}
    plan TREE node NODE-K case
       N-UNARY of plan node NOT+ endof
@@ -688,18 +889,21 @@ private
       plan node CALL-TEST+
    endcase ;
 
+\ The boolean-valued expression as an SQL boolean.
+: BOOLEAN+ ( ^plan n -- )
+   {: plan node:n :}
+   plan node SPREAD-OF {: b:^ :}
+   b NULL-PTR <> if plan node b [: BOOLEAN-FORM+ ;] SPREAD+ exit then
+   plan node BOOLEAN-FORM+ ;
+
 : TEST+ ( ^plan n -- )
    {: plan node:n :}
    plan node BOOLEAN? if plan node BOOLEAN+ exit then
    plan s" sparql.ebv(" SQL+ plan node SQL-EXPRESSION
    plan s" )" SQL+ ;
 
-: EXPRESSION+ ( ^plan n -- )
+: TERM-FORM+ ( ^plan n -- )
    {: plan node:n :}
-   plan node BOOLEAN? if
-      plan s" sparql.boolean(" SQL+ plan node BOOLEAN+
-      plan s" )" SQL+ exit
-   then
    plan TREE node NODE-K case
       N-UNARY of plan node SIGN+ endof
       N-BINARY of plan node BINARY-TERM+ endof
@@ -707,6 +911,16 @@ private
       \ N-VAR, N-IRI or N-LITERAL: the parser makes no other expression.
       plan node TERM+
    endcase ;
+
+: EXPRESSION+ ( ^plan n -- )
+   {: plan node:n :}
+   plan node BOOLEAN? if
+      plan s" sparql.boolean(" SQL+ plan node BOOLEAN+
+      plan s" )" SQL+ exit
+   then
+   plan node SPREAD-OF {: b:^ :}
+   b NULL-PTR <> if plan node b [: TERM-FORM+ ;] SPREAD+ exit then
+   plan node TERM-FORM+ ;
 
 : INSTALL-FORMS ( -- )
    ['] EXPRESSION+ is SQL-EXPRESSION ['] TEST+ is SQL-TEST ;

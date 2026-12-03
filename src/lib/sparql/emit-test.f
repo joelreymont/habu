@@ -1987,6 +1987,51 @@ HEAVY-SLICE-READ
    s" a FILTER = of a number reads either entry"
    s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = 5) }" al READS-BOTH ;
 
+\ A FILTER that ?o is a literal neither numeric nor boolean.
+: KINDS-FILTER ( -- str )
+   s" FILTER(isLiteral(?o) && !isNumeric(?o) && DATATYPE(?o) != <http://www.w3.org/2001/XMLSchema#boolean>)" ;
+
+\ The query, labelled, reads ?o's columns in each test and writes its
+\ term once, for the output.
+: READS-COLUMNS ( str str ^ALLOC:allocator -- )
+   {: label:str q:str al:^ :}
+   label T-LABEL
+   q EQUAL-STORE al PAIR-SQL {: got:str :}
+   got s" COALESCE(k.text_term(" STR:COUNT-SUB 1 T=
+   got s" sparql.isliteral(" STR:COUNT-SUB 0 T=
+   got s" sparql.datatype(" STR:COUNT-SUB 0 T= ;
+
+\ The query of head, KINDS-FILTER and tail.
+: AROUND-KINDS ( str str ^ALLOC:allocator -- str )
+   {: head:str tail:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   head q VEC:APPEND KINDS-FILTER q VEC:APPEND
+   tail q VEC:APPEND q VEC:BYTES ;
+
+: TEST-GENERIC-USE ( ^ALLOC:allocator -- ) {: al:^ :}
+   s" ?o1 != 1, no column compared natively, is one sparql.equal, no CASE" T-LABEL
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   s" PREFIX zen: <zen:> SELECT * WHERE { ?s zen:has ?o1 FILTER(?o1 != 1) }"
+   file VEC:BYTES kf VEC:BYTES al PAIR-KEYED-SQL {: got:str :}
+   got s" (CASE WHEN" STR:COUNT-SUB 0 T=
+   got s" sparql.equal(" STR:COUNT-SUB 1 T= ;
+
+: TEST-SPREAD-USES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a FILTER of ?o's kinds reads its columns"
+   s" SELECT ?o WHERE { ?s <urn:p> ?o " s"  }" al AROUND-KINDS al READS-COLUMNS
+   s" an OPTIONAL's FILTER of ?o's kinds reads its columns"
+   s" SELECT ?s ?o WHERE { ?s <urn:p> ?x OPTIONAL { ?s <urn:p> ?o "
+   s"  } }" al AROUND-KINDS al READS-COLUMNS
+   s" BOUND(?o) in an OPTIONAL reads its columns" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?x OPTIONAL { ?s <urn:p> ?o FILTER(BOUND(?o)) } }"
+   EQUAL-STORE al PAIR-SQL {: b:str :}
+   b s" (t1.o_text IS NOT NULL OR t1.o_num IS NOT NULL)" STR:COUNT-SUB 1 T=
+   b s" COALESCE(" STR:COUNT-SUB 0 T=  al TEST-GENERIC-USE ;
+
 \ Sources: urn:p from shape a to a and from b to c, urn:r from a and from b
 \ to a, urn:q from a to a; no shape is within another.
 : LOST-STORE ( -- str )
@@ -2968,7 +3013,7 @@ HEAVY-SLICE-READ
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH
-   [: TEST-FILTER-FIXED ;] ARENA:WITH
+   [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH
