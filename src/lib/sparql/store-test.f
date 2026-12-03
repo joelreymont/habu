@@ -308,6 +308,49 @@ package SPARQL
    s\" 1:125: expected no `digest` beside `cols`, found `\"md5\"`; remove `digest`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS ;
 
+\ The value function of the column slot's key, empty for none.
+: ST-VALUE ( slot -- str )
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
+         k MATCH nullable
+            none OF s" " ENDOF
+            some OF KEY-VALUE @ ENDOF
+         ;MATCH
+      ENDOF
+      term OF drop s" " ENDOF
+   ;MATCH ;
+
+\ A description declaring key set k, with one source whose `p` and the
+\ members after it are text.
+: ST-VALUED ( str ^ARENA:arena -- str ) {: text:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"," ST-PART
+   out s\"  \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\"," ST-PART
+   out s\"  \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": " ST-PART
+   out text ST-PART  out s" }]}" ST-PART  out ST-TEXT ;
+
+: TEST-READ-VALUE ( ^ARENA:arena -- ) {: arena :}
+   s" a key's value is read" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
+   arena ST-VALUED arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   SOURCE-P @ @ ST-VALUE s" v" T$=
+   s" a key's value is a string that is not empty" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"\"}}"
+   arena ST-VALUED
+   s\" 1:244: expected a SQL function name, found `\"\"`; name the function that gives the slot's value for a key"
+   arena ST-READ-REJECTS
+   s" an only has no value" T-LABEL
+   s\" {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}"
+   arena ST-VALUED
+   s\" 1:246: expected `col` or `set`, found `\"value\"`; remove the member: a key has no other"
+   arena ST-READ-REJECTS ;
+
+: TEST-VALUE-APART ( ^ARENA:arena -- ) {: arena :}
+   s" a key's value keeps two slots apart" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
+   arena ST-VALUED arena READ-STORE STORE-SOURCES @ 1 VEC:AT
+   SOURCE-P @ @ ST-VALUE s" " T$= ;
+
 : TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
    s" a source's unscoped is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
@@ -572,6 +615,8 @@ package SPARQL
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
    [: TEST-READ-DIGEST ;] ARENA:WITH
+   [: TEST-READ-VALUE ;] ARENA:WITH
+   [: TEST-VALUE-APART ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH

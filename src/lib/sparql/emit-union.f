@@ -72,15 +72,19 @@ private
       state each NODE-B@
    repeat drop false ;
 
+\ Whether an aggregate or GROUP BY key of the query calls EXISTS.
+: CALLS-EXISTS? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state state query QUERY-AGGREGATES EXISTS-IN?
+   state state query KEY-LIST EXISTS-IN? or ;
+
 \ Whether the query may group a union of n branches per branch, writing each
 \ key and aggregate per branch.
 : BY-BRANCHES? ( ^plan n n -- bool )
    {: plan query:n branches:n :}
    branches 2 < if false exit then
-   plan TREE {: state :}
-   state query QUERY-AGGREGATES {: calls:n :}
-   state query KEY-LIST {: keys:n :}
-   state calls EXISTS-IN? state keys EXISTS-IN? or if false exit then
+   plan query CALLS-EXISTS? if false exit then
    plan query PER-BRANCH branches * MOST > 0= ;
 
 \ Whether the query groups, by aggregates or GROUP BY.

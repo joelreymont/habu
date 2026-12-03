@@ -21,10 +21,15 @@
 \ partials, and SAMPLE any bound one; a branch with no solution keeps no
 \ partial. SUM and AVG add doubles one by one, so regrouping changes their
 \ answer, and DISTINCT meets across branches: those group the whole union.
+\ A partial grouped on a keyed slot whose key has a `value` function groups
+\ on the key column and calls the function once per group; keys of one
+\ value regroup. A union that would split, or a query grouped whole,
+\ regroups such partials instead.
 
 require src/lib/map.f
 require src/lib/hashmap.f
 require src/lib/le.f
+require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
@@ -35,6 +40,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
@@ -89,24 +95,49 @@ STRUCTURE keyed DERIVE addr
 \ Branch b's binding of g's variable where b binds it native, else g.
 : BRANCH-KEY ( ^relation ^binding -- ^binding )
    {: b:^ g:^ :}
-   b RELATION-BINDINGS @ {: bs:^ :}
-   bs g BINDING-VAR @ FIND-VAR {: k:n :}
-   k 0< if g exit then
-   bs k VEC:AT {: n:^ :}
-   n BINDING-SHAPE @ -1 > if n else g then ;
+   b g BINDING-VAR @ NATIVE-OF {: n:^ :}
+   n NULL-PTR = if g else n then ;
 
-: +BRANCH-KEYS ( ^rel ^relation ^relation -- )
-   {: keys:^ b:^ gb:^ :}
+\ Appends k's key column to keys; g reads the slot's value from that
+\ column, presented as g presents it.
+: +KEY-GROUP ( ^plan ^rel ^binding ^binding -- )
+   {: plan keys:^ k:^ g:^ :}
+   k BINDING-KEY @ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
+   k BINDING-ALWAYS @ 0= {: maybe:bool :}
+   keys ky alias +KEY-COL
+   plan NEW-SQL {: probe:^ :}
+   \ The store promises f only for a key a row holds; f(NULL) may be anything.
+   maybe if
+      probe s" CASE WHEN " +SQL probe ky alias +KEY-COL
+      probe s"  IS NOT NULL THEN " +SQL
+   then
+   probe ky KEY-VALUE @ +SQL probe s" (" +SQL
+   probe ky alias +KEY-COL probe s" )" +SQL
+   maybe if probe s"  END" +SQL then
+   plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}
+   p k BINDING-VAR @ k BINDING-SHAPE @ probe s" " SET-BINDING
+   plan NEW-SQL {: v:^ :}
+   plan v p g BINDING-SHAPE @ +VALUE
+   v g false SET-SQL ;
+
+\ Appends gb's keys by BRANCH-KEY; by-key, a slot whose key has a
+\ `value` by +KEY-GROUP.
+: +BRANCH-KEYS ( ^plan ^rel ^relation ^relation bool -- )
+   {: plan keys:^ b:^ gb:^ by-key:bool :}
    gb RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
-      keys s" ," +SEP keys b gs i VEC:AT BRANCH-KEY +BINDING
+      keys s" ," +SEP
+      gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
+      by-key k KEY-GROUPS? and if plan keys k g +KEY-GROUP
+      else keys k +BINDING then
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys
-\ gets the key terms, then gb's columns, by BRANCH-KEY without a GROUP_CONCAT.
-: KEY-BRANCH ( ^plan n ^relation ^VEC:vector<binding> ^rel
+\ gets the key terms, then gb's columns, by +BRANCH-KEYS without a
+\ GROUP_CONCAT.
+: KEY-BRANCH ( ^plan n ^relation ^VEC:vector<binding> ^rel bool
       -- ^relation ^relation )
-   {: plan query:n b:^ cols:^ keys:^ :}
+   {: plan query:n b:^ cols:^ keys:^ by-key:bool :}
    plan TREE {: state :}
    plan query plan b cols PRESENTED CONCAT-ROWS
    {: u:^ :}
@@ -115,7 +146,7 @@ STRUCTURE keyed DERIVE addr
    plan query u gb keys KEYS-OF
    state state query QUERY-AGGREGATES CONCATS-IN? if
       keys gb +KEY-COLUMNS
-   else keys b gb +BRANCH-KEYS then u gb ;
+   else plan keys b gb by-key +BRANCH-KEYS then u gb ;
 
 \ Appends the groups of keys over u's FROM and WHERE, gb's columns and
 \ the aggregates' SQL; without a key, u with no solution has none.
@@ -133,7 +164,8 @@ STRUCTURE keyed DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
-   plan query b r RELATION-BINDINGS @ keys KEY-BRANCH {: u:^ gb:^ :}
+   plan query b r RELATION-BINDINGS @ keys partial KEY-BRANCH
+   {: u:^ gb:^ :}
    plan u partial PARTS
    plan from u gb keys +KEYED-GROUPS
    work mark ARENA:CUT ;
@@ -245,7 +277,7 @@ STRUCTURE keyed DERIVE addr
    {: plan query:n ks:^ t:^ k:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan ks KEYED-LEAVES @ k VEC:AT CARRIED {: b:^ :}
-   plan query b ks KEYED-COLS @ t KEY-BRANCH nip
+   plan query b ks KEYED-COLS @ t false KEY-BRANCH nip
    RELATION-BINDINGS @ {: gs:^ :}
    ks KEYED-ROOTS @ {: rs:^ :} k ks STRIDE * {: at:n :}
    gs VEC:COUNT 0<> gs VEC:COUNT 0 ?do
@@ -597,7 +629,7 @@ STRUCTURE grouping DERIVE addr
    many if plan cols ms SCAN-WHERE else NULL-PTR then
    {: cond:^ :}
    plan ks KEYED-LEAVES @ k VEC:AT CARRIED {: b:^ :}
-   plan query b cols keys KEY-BRANCH {: u:^ gb:^ :}
+   plan query b cols keys true KEY-BRANCH {: u:^ gb:^ :}
    many 0= if plan u true PARTS u gb exit then
    plan NEW-CLAUSE {: w:^ :} plan w cond +CONDITION
    plan WORK-AL [type] relation ALLOC:NEW {: s:^ :}
@@ -677,8 +709,8 @@ STRUCTURE grouping DERIVE addr
 \ their FROM item, as cols present them.
 : +UNPIVOT ( ^plan n ^rel ^VEC:vector<binding> ^VEC:vector<leaf> -- )
    {: plan query:n from:^ cols:^ ms:^ :}
-   plan query plan ms 0 VEC:AT CARRIED cols plan NEW-SQL KEY-BRANCH
-   nip RELATION-BINDINGS @ {: gs:^ :}
+   plan query plan ms 0 VEC:AT CARRIED cols plan NEW-SQL false
+   KEY-BRANCH nip RELATION-BINDINGS @ {: gs:^ :}
    plan WORK-AL 0 [type] binding VEC:NEW {: ks:^ :}  \ gs's columns of cols
    gs VEC:COUNT 0 ?do
       cols cols gs i VEC:AT BINDING-VAR @ FIND-VAR VEC:AT ks COPY-BINDING
@@ -815,22 +847,40 @@ STRUCTURE grouping DERIVE addr
       ap i VEC:AT @ var = if true unloop exit then
    loop false ;
 
-\ Whether a GROUP BY variable of the query is apart in branches b: as their
-\ source union item records, else APART?.
-: SPLIT? ( ^plan n ^branches -- bool )
-   {: plan query:n b:^ :}
-   b BRANCHES-ITEM @ {: u:^ :}
+\ Whether q holds for a variable a GROUP BY key of the query names.
+: GROUP-VAR? ( ^plan n [ n -- bool ] -- bool )
+   {: plan query:n q :}
    plan TREE {: state :}
    state query GROUP-BY-NODE {: grouping:n :}
    grouping 0= if false exit then
    state grouping NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
       state e NODE-K N-VAR = if
-         plan e VAR {: var:n :}
-         u NULL-PTR <> if u var APART-IN? else plan b var APART? then
-         if true exit then
+         plan e VAR q execute if true exit then
       then state list NODE-B@
    repeat drop false ;
+
+\ Whether a GROUP BY variable of the query is apart in branches b: as their
+\ source union item records, else APART?.
+: SPLIT? ( ^plan n ^branches -- bool )
+   {: plan query:n b:^ :}
+   b BRANCHES-ITEM @ {: u:^ :}
+   plan query [: u NULL-PTR <> if u swap APART-IN?
+      else plan b rot APART? then ;] GROUP-VAR? ;
+
+\ Whether r binds a GROUP BY variable of the query natively by a key with
+\ a `value`.
+: VALUED-GROUP? ( ^plan n ^relation -- bool )
+   {: plan query:n r:^ :}
+   plan query [: r swap VALUED-VAR? ;] GROUP-VAR? ;
+
+\ Whether a branch of b is VALUED-GROUP?: as its source union item records,
+\ else of the built branches.
+: VALUED-BRANCH? ( ^plan n ^branches -- bool )
+   {: plan query:n b:^ :}
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if u ITEM-VALUED @ exit then
+   plan b [: nip plan query rot VALUED-GROUP? ;] ANY-OF ;
 
 \ Whether partial groups regroup to the same answer: a GROUP BY key must
 \ bind a variable, which a partial keeps.
@@ -851,12 +901,16 @@ STRUCTURE grouping DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
-\ The groups of r's branches b, by SPLIT where split, else by COMBINED with
-\ no scan; else NULL-PTR.
+\ The groups of r's branches b, by SPLIT where split unless a branch is
+\ VALUED-GROUP? and they combine, else by COMBINED with no scan; else NULL-PTR.
 : EACH-GROUPED ( ^plan n ^relation ^branches bool -- ^relation )
    {: plan query:n r:^ b:^ split:bool :}
-   split if plan query r b SPLIT exit then
-   plan query COMBINES? if plan query r b NULL-PTR COMBINED exit then
+   plan query COMBINES? {: combines:bool :}
+   split if
+      combines if plan query b VALUED-BRANCH? 0= else true then
+      if plan query r b SPLIT exit then
+   then
+   combines if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
 \ COMBINED of SCANNED's counts of r's branches b, built in a region with
@@ -886,13 +940,25 @@ STRUCTURE grouping DERIVE addr
       g NULL-PTR <> if g exit then
    then plan query r b plan query b SPLIT? EACH-GROUPED ;
 
+\ Whether r, grouped whole, regroups partials it groups on a key.
+: VALUED-WHOLE? ( ^plan n ^relation -- bool )
+   {: plan query:n r:^ :}
+   plan query COMBINES? 0= if false exit then
+   plan query CALLS-EXISTS? if false exit then
+   plan query r VALUED-GROUP? ;
+
 \ The groups over r's solutions: BRANCH-GROUPED's where r is a union's,
-\ else r's grouped whole.
+\ else COMBINED over r alone where VALUED-WHOLE?, else r's grouped whole.
 : GROUPED ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan query r BRANCHED? if
       plan query r r RELATION-BRANCHES @ BRANCH-GROUPED {: g:^ :}
       g NULL-PTR <> if g exit then
+   then
+   plan query r VALUED-WHOLE? if
+      plan AL 0 [type] relation VEC:NEW {: bs:^ :}
+      plan bs r +RELATION
+      plan query r plan AL bs NULL-PTR NEW-BRANCHES NULL-PTR COMBINED exit
    then
    plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}

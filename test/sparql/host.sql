@@ -161,6 +161,14 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                 THEN sparql.time_of_day(term->>'value',term->>'datatype') END
 $$;
 
+-- The fact source's p for its key pid.
+CREATE FUNCTION sparql_test.predicate(pid bigint) RETURNS bigint
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$SELECT pid / 10$$;
+
+-- sparql_test.predicate, 0 for NULL.
+CREATE FUNCTION sparql_test.predicate_or_zero(pid bigint) RETURNS bigint
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$SELECT coalesce(pid, 0) / 10$$;
+
 CREATE FUNCTION sparql_test.store(bytes bigint DEFAULT 1048576) RETURNS jsonb
 LANGUAGE sql IMMUTABLE STRICT AS $$
 SELECT jsonb_build_object('bytes',bytes) || $store${

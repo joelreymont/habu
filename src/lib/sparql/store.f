@@ -54,19 +54,21 @@
 \ column slot's optional `"key": {"col": k, "set": name}` names a key set in
 \ `keys`: a row holds constant c in the slot exactly where column k of `from`
 \ is one of c's keys, and a constant the set does not list is in no row of the
-\ slot. A keyed slot's shape holds IRIs or literals, never any term. A column
-\ slot's optional `"unique"`, a boolean, is true where no two rows of `from`,
-\ nor with `rows` two rows of F, hold one value in the column, and its optional
-\ `"notnull"`, a boolean, true where no row of `from` holds NULL in it. A
-\ column slot's or a `cols` entry's optional `"digest": f`, f a SQL function
-\ name, holds where f(x) = f(y) is true wherever x = y is, for values of the
-\ column: where a statement requires `column = v` in SQL, v a constant's or a
-\ term's value, or `column IN` a list of constants' values, and no key or pair
-\ match tests it, it also compares f(column) with f(v), so an index on
-\ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or
-\ more column slots without `key` or `notnull`: at most one of their columns
-\ is non-null in a row, and it holds the slot's value; a row where all are
-\ null holds no triple. Its optional `"notnull"`, a boolean, is true where
+\ slot. A key's optional `"value": f`, f a SQL function name, holds where f(x)
+\ is the slot's value in every row of `from` whose column k holds x. A keyed
+\ slot's shape holds IRIs or literals, never any term. A column slot's
+\ optional `"unique"`, a boolean, is true where
+\ no two rows of `from`, nor with `rows` two rows of F, hold one value in the
+\ column, and its optional `"notnull"`, a boolean, true where no row of `from`
+\ holds NULL in it. A column slot's or a `cols` entry's optional `"digest": f`,
+\ f a SQL function name, holds where f(x) = f(y) is true wherever x = y is, for
+\ values of the column: where a statement requires `column = v` in SQL, v a
+\ constant's or a term's value, or `column IN` a list of constants' values, and
+\ no key or pair match tests it, it also compares f(column) with f(v), so an
+\ index on f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two
+\ or more column slots without `key` or `notnull`: at most one of their columns
+\ is non-null in a row, and it holds the slot's value; a row where all are null
+\ holds no triple. Its optional `"notnull"`, a boolean, is true where
 \ every row of `from` holds a value in one of its columns.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
@@ -138,7 +140,11 @@ STRUCTURE shape DERIVE addr
 STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 
 \ set indexes the store's key sets.
-STRUCTURE key DERIVE addr FIELD col str FIELD set n ;STRUCTURE
+STRUCTURE key DERIVE addr
+   FIELD col str
+   FIELD set n
+   FIELD value str  \ the key's `value` function, empty for none
+;STRUCTURE
 
 STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
 
@@ -1139,8 +1145,16 @@ STRUCTURE reading DERIVE addr
    s" a column with `col` and `shape`"
    s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
 
-: KEY-MEMBER ( JSON:reader ^reading ^key -- JSON:reader )
-   {: rd:^ row:^ :}
+\ A SQL function's name, rejected empty with the fix.
+: FUNCTION$ ( JSON:reader ^reading str -- JSON:reader str )
+   {: rd:^ fix:str :}
+   rd STRING$ {: f:str :}
+   f STR:LEN 0<> if f exit then
+   JSON:READ-PLACE s" a SQL function name" fix JSON:REJECT-PLACE ;
+
+\ A member of a `key`, where keyed, or of an `only`.
+: KEY-MEMBER ( JSON:reader ^reading ^key bool -- JSON:reader )
+   {: rd:^ row:^ keyed:bool :}
    rd SCRATCH$ {: name:str :}
    name s" col" STR:= if
       rd READING-LEAF 0 MARK rd STRING$ row KEY-COL ! exit
@@ -1148,15 +1162,23 @@ STRUCTURE reading DERIVE addr
    name s" set" STR:= if
       rd READING-LEAF 1 MARK rd SET-AT row KEY-SET ! exit
    then
-   s" `col` or `set`" s" remove the member: a key has no other"
-   JSON:READ-REJECT ;
+   keyed name s" value" STR:= and if
+      rd READING-LEAF 2 MARK
+      rd s" name the function that gives the slot's value for a key"
+      FUNCTION$ row KEY-VALUE ! exit
+   then
+   keyed if s" `col`, `set` or `value`" else s" `col` or `set`" then
+   s" remove the member: a key has no other" JSON:READ-REJECT ;
 
-\ A `key` or an `only`.
-: READ-KEY ( JSON:reader ^reading -- JSON:reader ^key ) {: rd:^ :}
+\ A `key`, where keyed, or an `only`.
+: READ-KEY ( JSON:reader ^reading bool -- JSON:reader ^key )
+   {: rd:^ keyed:bool :}
    REQUIRE-OBJECT
    rd READING-ARENA @ ARENA:ALLOCATOR [type] key ALLOC:NEW {: row:^ :}
    0 rd READING-LEAF !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd row KEY-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while
+      rd row keyed KEY-MEMBER
+   repeat
    rd READING-LEAF @ 0 s" a member `col`" NEED
    rd READING-LEAF @ 1 s" a member `set`" NEED
    row ;
@@ -1187,12 +1209,6 @@ STRUCTURE reading DERIVE addr
    JSON:READ-TOKEN JSON:T-FALSE = if false exit then
    s" true or false" s" write the value as a JSON boolean"
    JSON:READ-REJECT ;
-
-: DIGEST$ ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
-   rd STRING$ {: f:str :}
-   f STR:LEN 0<> if f exit then
-   JSON:READ-PLACE s" a SQL function name"
-   s" name the function the column is indexed through" JSON:REJECT-PLACE ;
 
 : SLOT-INDEX ( str -- n ) {: name:str :}
    name s" col" STR:= if 0 exit then
@@ -1234,10 +1250,13 @@ STRUCTURE reading DERIVE addr
    k 0 = if rd STRING$ r SLOT-READ-COL ! exit then
    k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
    k 2 = if REQUIRE-OBJECT rd READ-TERM$ r SLOT-READ-TEXT ! exit then
-   k 4 = if rd READ-KEY NULLABLE:SOME r SLOT-READ-KEY ! exit then
-   k 5 = if rd READ-KEY NULLABLE:SOME r SLOT-READ-ONLY ! exit then
+   k 4 = if rd true READ-KEY NULLABLE:SOME r SLOT-READ-KEY ! exit then
+   k 5 = if rd false READ-KEY NULLABLE:SOME r SLOT-READ-ONLY ! exit then
    k 6 = if rd READ-PAIR NULLABLE:SOME r SLOT-READ-PAIR ! exit then
-   k 9 = if rd DIGEST$ r SLOT-READ-DIGEST ! exit then
+   k 9 = if
+      rd s" name the function the column is indexed through" FUNCTION$
+      r SLOT-READ-DIGEST ! exit
+   then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
 
@@ -1482,6 +1501,7 @@ STRUCTURE reading DERIVE addr
             none OF false ENDOF
             some OF {: y:^ :}
                x KEY-COL @ y KEY-COL @ STR:= x KEY-SET @ y KEY-SET @ = and
+               x KEY-VALUE @ y KEY-VALUE @ STR:= and
             ENDOF
          ;MATCH
       ENDOF

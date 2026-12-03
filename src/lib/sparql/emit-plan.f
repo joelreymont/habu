@@ -190,6 +190,9 @@ STRUCTURE item DERIVE addr
    \ A union's read by branch as its query's WHERE: the GROUP BY variables
    \ each branch binds always to a KNOWN term no other binds; else NULL-PTR.
    FIELD apart ^VEC:vector<n>
+   \ A union's read by branch as its query's WHERE: whether a branch binds a
+   \ GROUP BY variable natively by a key with a `value`.
+   FIELD valued bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
 ;STRUCTURE
