@@ -182,9 +182,12 @@ SCRIPT-CAP SPAN-BUFFER: WANT-BUF    \ the transcript this file expects
 SCRIPT-CAP SPAN-BUFFER: BACK-BUF    \ the transcript read back from its file
 ERR-CAP SPAN-BUFFER: ERR-BUF        \ what WS wrote to stderr, read back
 ERR-CAP SPAN-BUFFER: ERR-WANT       \ the lines this file expects there
+$20 constant ID-CAP               \ room for one request id
+ID-CAP SPAN-BUFFER: ID-BUF          \ the request id the last opening route read
 variable SCRIPT-U
 variable WANT-U
 variable HEAD-U
+variable ID-U
 variable STREAM-AT
 variable STREAM-U
 variable REQ-U
@@ -609,14 +612,42 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : PATTERN$ ( n -- str )
    PATTERN swap SPAN:TAKE SPAN:$ ;
 
-: LOG-HEAD ( -- )
-   HEAD$ {: h:str :}
-   h STR:LEN 0 ?do h STR:DATA i + c@ dup CR = if drop else LOG-C then loop ;
+: LOG-BYTES ( str -- ) {: s:str :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ dup CR = if drop else LOG-C then loop ;
+
+: ID-NAME$ ( -- str )
+   S\" \r\nRequest-Id: " ;
 
 : FIRST-LINE ( str -- str ) {: s:str :}
    s STR:LEN 0 ?do
       s STR:DATA i + c@ CR = if s STR:DATA i >str unloop exit then
    loop s ;
+
+\ Where the head's Request-Id value starts, or -1.
+: ID-AT ( -- n )
+   HEAD$ ID-NAME$ STR:FIND-SUB
+   MATCH option
+      some OF {: at:idx :} at IDX>N ID-NAME$ STR:LEN + ENDOF
+      none OF -1 ENDOF
+   ;MATCH ;
+
+: HEAD-FROM ( n -- str ) {: at:n :}
+   HEAD$ STR:DATA at + HEAD$ STR:LEN at - >str ;
+
+\ The head's Request-Id value, empty when it carries none.
+: HEAD-ID$ ( -- str )
+   ID-AT {: at:n :}
+   at 0 < if s" " exit then
+   at HEAD-FROM FIRST-LINE ;
+
+\ The head without its CRs, a Request-Id value written <id>: the id names the
+\ worker that read the handshake.
+: LOG-HEAD ( -- )
+   ID-AT {: at:n :}
+   at 0 < if HEAD$ LOG-BYTES exit then
+   HEAD$ STR:DATA at >str LOG-BYTES
+   s" <id>" LOG
+   at HEAD-ID$ STR:LEN + HEAD-FROM LOG-BYTES ;
 
 
 : CLOSED-OF ( WS:socket -- n ) {: sock:WS:socket :}
@@ -757,8 +788,17 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    catch nip nip ROUTE-CODE !
    ACCEPTED TASK:SIGNAL-SEM ;
 
+\ The id the response is reported under, kept past its handler.
+: NOTE-ID ( HTTP:response -- )
+   HTTP:REQUEST-ID$ {: id:str :}
+   id ID-BUF SPAN:COPY
+   id STR:LEN ID-U ! ;
+
+: ID$ ( -- str )
+   ID-BUF ID-U @ SPAN:TAKE SPAN:$ ;
+
 : OPEN ( HTTP:request HTTP:response -- )
-   [: 2dup [: NOTE ;] 0 WS:ACCEPT KEEP ;] ROUTED ;
+   [: 2dup dup NOTE-ID [: NOTE ;] 0 WS:ACCEPT KEEP ;] ROUTED ;
 
 : SEVEN ( HTTP:request HTTP:response -- )
    [: 2dup [: RECORD ;] 7 WS:ACCEPT KEEP ;] ROUTED ;
@@ -846,7 +886,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    LOG-HEAD
    conn TCP4:SENDING TCP4:SHUTDOWN DROP-STATUS
    conn ENDS
-   sock LOST CLOSED-WITH ;
+   sock LOST CLOSED-WITH
+   s" the 101's Request-Id is the id its route read" T-LABEL
+   HEAD-ID$ ID$ T$= ;
 
 \ The status line a rejected handshake is answered with, and the status the
 \ route was told it was rejected with: 0 when the server rejected the request
@@ -1941,6 +1983,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" HTTP/1.1 101 Switching Protocols" W
    s" Upgrade: websocket" W
    s" Connection: Upgrade" W
+   s" Request-Id: <id>" W
    s" Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" W
    s" " W
    s" < end of stream" W

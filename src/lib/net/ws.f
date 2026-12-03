@@ -1505,11 +1505,14 @@ ENUM course
    idx DIGEST-BUF SPAN:$ idx OUT @ idx OUT-U @ SPAN:SKIP BASE64:ENCODE idx OUT-U +! ;
 
 
-\ The 101 answer, first in the queue. No subprotocol or extension is negotiated,
-\ and it carries no header line the handler added to the response.
-: SWITCHING ( n n -- ) {: idx:n w:n :}
+\ The 101 answer, first in the queue, its Request-Id the id given. No
+\ subprotocol or extension is negotiated, and it carries no header line the
+\ handler added to the response.
+: SWITCHING ( n n str -- ) {: idx:n w:n id:str :}
    idx S\" HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" QUEUE
-   idx S\" Connection: Upgrade\r\nSec-WebSocket-Accept: " QUEUE
+   idx S\" Connection: Upgrade\r\nRequest-Id: " QUEUE
+   idx id QUEUE
+   idx S\" \r\nSec-WebSocket-Accept: " QUEUE
    idx w ACCEPT-VALUE
    idx S\" \r\n\r\n" QUEUE ;
 
@@ -1566,9 +1569,9 @@ ENUM course
    code false ;
 
 
-: PREPARE ( n n -- n n ) {: idx:n w:n :}
+: PREPARE ( n n str -- n n ) {: idx:n w:n id:str :}
    idx FILL
-   idx w SWITCHING
+   idx w id SWITCHING
    idx w ;
 
 
@@ -1608,7 +1611,8 @@ ENUM course
 : OPEN-SOCKET ( HTTP:request HTTP:response [ socket n message -- ] n n n -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n idx:n w:n :}
    idx HANDLE {: h:n :}
-   idx w [: PREPARE ;] catch {: failed:n :} 2drop
+   answer HTTP:REQUEST-ID$ {: id:str :}
+   idx w [: id PREPARE ;] catch {: failed:n :} 2drop
    failed 0 <> if idx GIVE-BACK failed throw then
    LOCK TASK:GET
    asked idx ADOPT {: code:n gone:bool :}

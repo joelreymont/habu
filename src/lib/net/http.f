@@ -1297,7 +1297,8 @@ variable EXIT-HOOK-N
    0 LINGER-SCRATCH LINGER-CAP SPAN:MAKE ;
 
 
-: REPLY-HEAD ( n str n -- ) {: status:n type:str body-n:n :}
+: REPLY-HEAD ( str n str n -- )
+   {: id:str status:n type:str body-n:n :}
    SB-RESET
    s" HTTP/1.1 " SB-APPEND
    status FMT:SB-U
@@ -1306,6 +1307,7 @@ variable EXIT-HOOK-N
    s\" \r\nContent-Type: " SB-APPEND
    type SB-APPEND
    s\" \r\n" SB-APPEND
+   id [: SB-APPEND ;] ID-LINE
    status BODYLESS? 0= if
       s" Content-Length: " SB-APPEND
       body-n FMT:SB-U
@@ -1318,9 +1320,9 @@ variable EXIT-HOOK-N
    REPLYING @ TCP4:>CONNECTION CLOSE-CONNECTION ;
 
 
-: SEND-REPLY ( n str str -- bool )
-   {: status:n type:str body:str :}
-   status type body STR:LEN REPLY-HEAD
+: SEND-REPLY ( str n str str -- bool )
+   {: id:str status:n type:str body:str :}
+   id status type body STR:LEN REPLY-HEAD
    REPLYING @ TCP4:>CONNECTION {: conn:TCP4:connection :}
    conn SB$ WRITE-SPAN 0= if false exit then
    status BODYLESS? 0= if
@@ -1334,13 +1336,14 @@ public
 
 \ From the next START on, every request the server reads writes one LOG INFO
 \ line, tag http: `req <id> <method> <route> <status> <n> B in <ms> ms`, id the
-\ REQUEST-ID$, route the pattern of the route the request matched, n the body
-\ bytes sent and ms the whole milliseconds from the end of the head's read to
-\ the line. A method the request did not give, and the route of a request no
-\ route matched, is `-`. In place of `<status> <n> B`, a send that
-\ failed writes `<status> unsent`, a connection its handler took `taken`, and
-\ a request given no answer `unanswered`. No header value is written. It
-\ lasts across STOP; E-STATE while running.
+\ REQUEST-ID$ the answer's Request-Id header carries, route the pattern of the
+\ route the request matched, n the body bytes sent and ms the whole
+\ milliseconds from the end of the head's read to the line. A method the
+\ request did not give, and the route of a request no route matched, is `-`.
+\ In place of `<status> <n> B`, a send that failed writes `<status> unsent`, a
+\ connection its handler took `taken`, and a request given no answer
+\ `unanswered`. No header value is written. It lasts across STOP; E-STATE
+\ while running.
 : LOG ( -- )
    RUNNING @ 0 <> if E-STATE throw then
    1 LOGGING ! ;
@@ -1393,7 +1396,8 @@ public
 \ (400, 404, 405, 413, 431, 500, 501) and every ERROR! a handler calls, given
 \ the response, the status, a short code and a message. The hook sets the
 \ status and the body through the public response words; REQUEST-ID$ is the id
-\ the fault was reported under. It replaces the plain-text default, one line
+\ the fault was reported under, which the server writes as the answer's
+\ Request-Id header itself. It replaces the plain-text default, one line
 \ of `code: message (request id)`. For a rejection or a fault the hook runs
 \ outside the handler's boundary under the worker's own catch: a hook that
 \ throws there is reported on stderr under the request id, and the client gets
@@ -1456,16 +1460,17 @@ public
 
 
 \ One whole answer on a connection a handler took, from any task: the status,
-\ the content type and the body, with Connection: close; a BODYLESS? status
+\ the content type and the body, with Connection: close and Request-Id the id
+\ given, a copy of the REQUEST-ID$ its handler read; a BODYLESS? status
 \ sends no length and no body. Then the lingering close an answered worker
 \ connection gets. True when the OS took every byte, false when a write failed
 \ (the peer has reset the connection). The head is built in the calling task's
-\ string builder, so a content type past its room is E-STR-CAPACITY. REPLY
-\ closes the connection on every way out, a throw or a TASK:HALT included.
-: REPLY ( TCP4:connection n str str -- bool )
-   {: conn:TCP4:connection status:n type:str body:str :}
+\ string builder, so a head past its room is E-STR-CAPACITY. REPLY closes the
+\ connection on every way out, a throw or a TASK:HALT included.
+: REPLY ( TCP4:connection str n str str -- bool )
+   {: conn:TCP4:connection id:str status:n type:str body:str :}
    conn TCP4:CONNECTION>N REPLYING !
-   status type body [: SEND-REPLY ;] [: CLOSE-REPLYING ;] finally ;
+   id status type body [: SEND-REPLY ;] [: CLOSE-REPLYING ;] finally ;
 
 
 \ The address and port to listen on, how many request workers to run, and how

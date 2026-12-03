@@ -185,10 +185,19 @@ MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
    idx CRLF+ ;
 
 
+\ The Request-Id line, written through the quotation: a slot's answer and a
+\ taken connection's build their heads in different buffers.
+: ID-LINE ( str [ str -- ] -- ) {: id:str put :}
+   s" Request-Id: " put execute
+   id put execute
+   s\" \r\n" put execute ;
+
+
 : HEAD-BYTES ( n -- ) {: idx:n :}
    idx OUT-BUF BUF:CLEAR
    idx STATUS-LINE
    idx HDR-BUF BUF$ idx OUT+
+   idx SLOT-ID$ [: idx OUT+ ;] ID-LINE
    idx CONNECTION-HEADER
    idx LENGTH-HEADER
    idx CRLF+ ;
@@ -339,8 +348,10 @@ PLAIN-ERRORS
 
 public
 
-\ The id this request is reported under, which is what an error answer quotes
-\ so a client's report and the server's own line name one request.
+\ The id this request is reported under: the head of every answer sent from
+\ the response carries it as `Request-Id`, and an error answer's body quotes it
+\ too, so a client's report and the server's own line name one request.
+\ The bytes are the worker's, rewritten by its next request.
 : REQUEST-ID$ ( response -- str )
    SLOT-OF-RESPONSE SLOT-ID$ ;
 

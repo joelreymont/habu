@@ -1130,14 +1130,25 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    body FMT:INT$ STR:= ;
 
 
-\ A length equal to the body's is written <body>, so no
-\ request id's length reaches the transcript.
+: ID-NAME$ ( -- str )
+   s" Request-Id: " ;
+
+
+: NAMES-ID? ( str -- bool ) {: line:str :}
+   line ID-NAME$ STR:STARTS-WITH? 0= if false exit then
+   line STR:LEN ID-NAME$ STR:LEN > ;
+
+
+\ A length equal to the body's is written <body> and a named request id <id>,
+\ so no request id or its length reaches the transcript.
 : LINE+ ( str n -- ) {: line:str body:n :}
    line body COUNTS-BODY? if
       LENGTH-NAME$ SCRIPT+ s" <body>" SCRIPT+
+   else line NAMES-ID? if
+      ID-NAME$ SCRIPT+ s" <id>" SCRIPT+
    else
       line SCRIPT+
-   then
+   then then
    LF SCRIPT+C ;
 
 
@@ -1210,12 +1221,14 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" == json-route" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == not-found" W
    s" HTTP/1.1 404 Not Found" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
@@ -1223,12 +1236,14 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" HTTP/1.1 405 Method Not Allowed" W
    s" Allow: GET" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == handler-fault" W
    s" HTTP/1.1 500 Internal Server Error" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
@@ -1237,6 +1252,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    S\" ETag: \q959b733170daf59207c197e3a71d6fb20063009d923b1206cdf7bcb70075f561\q" W
    s" Cache-Control: no-cache" W
    s" Content-Type: text/html; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
@@ -1244,6 +1260,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" HTTP/1.1 304 Not Modified" W
    S\" ETag: \q959b733170daf59207c197e3a71d6fb20063009d923b1206cdf7bcb70075f561\q" W
    s" Cache-Control: no-cache" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" " W
    s" == static-asset" W
@@ -1251,66 +1268,77 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    S\" ETag: \qc813d0130320a76737eae33cecb7b0ed2053504fa4139c74e8f9536439fa57a3\q" W
    s" Cache-Control: no-cache" W
    s" Content-Type: text/javascript; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == bad-request" W
    s" HTTP/1.1 400 Bad Request" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == headers-too-large" W
    s" HTTP/1.1 431 Request Header Fields Too Large" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == body-too-large" W
    s" HTTP/1.1 413 Content Too Large" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == not-implemented" W
    s" HTTP/1.1 501 Not Implemented" W
    s" Content-Type: text/plain; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == chunked" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == keep-alive" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: keep-alive" W
    s" Keep-Alive: timeout=0" W
    s" Content-Length: <body>" W
    s" " W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == split-head-1" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == split-head-2" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == split-head-3" W
    s" HTTP/1.1 200 OK" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
@@ -1319,6 +1347,7 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    S\" ETag: \qc813d0130320a76737eae33cecb7b0ed2053504fa4139c74e8f9536439fa57a3\q" W
    s" Cache-Control: public, max-age=31536000, immutable" W
    s" Content-Type: text/javascript; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
@@ -1327,24 +1356,28 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    S\" ETag: \q959b733170daf59207c197e3a71d6fb20063009d923b1206cdf7bcb70075f561\q" W
    s" Cache-Control: no-cache" W
    s" Content-Type: text/html; charset=utf-8" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == policy-not-found" W
    s" HTTP/1.1 404 Not Found" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == policy-bad-request" W
    s" HTTP/1.1 400 Bad Request" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
    s" == policy-handler-fault" W
    s" HTTP/1.1 500 Internal Server Error" W
    s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W ;
@@ -3362,7 +3395,7 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    s STR:DATA s STR:LEN + 0 >str ;
 
 
-\ True when `<want>in <digits> ms` and its LF start at a.
+\ True when s starts with `<want>in <digits> ms` and its LF.
 : ACCESS-AT? ( str str -- bool ) {: s:str want:str :}
    s want STR:STARTS-WITH? 0= if false exit then
    s STR:DATA want STR:LEN + s STR:LEN want STR:LEN - >str {: at:str :}
@@ -3391,12 +3424,19 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    loop ;
 
 
+$20 constant ID-CAP               \ room for one request id
+
+
 : LOGGED-SERVER ( -- )
    TRACE-RESET
    LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
    s\" GET /api/items/p-secret?token=q-secret HTTP/1.1\r\nHost: x\r\nX-Secret: h-secret\r\nConnection: close\r\n\r\n" RAW-ONE
+   s" an answer carries its request's id" T-LABEL
+   RES$ S\" \r\nRequest-Id: r0-1\r\n" STR:CONTAINS? TTRUE
    s\" GET /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" GET\r\nHost: x\r\n\r\n" RAW-ONE
+   s" an error answer carries its request's id" T-LABEL
+   RES$ S\" \r\nRequest-Id: r0-3\r\n" STR:CONTAINS? TTRUE
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" POST /api/body-probe HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" RAW-ONE
    s\" HEAD /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
@@ -3407,11 +3447,11 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
 
 
 : UNLOGGED-CASE ( -- )
-   s" without HTTP:LOG a request writes no access line" T-LABEL
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
    [: LOGGED-SERVER ;] [: STDERR:;CAPTURE ;] finally
    READ-STDERR
+   s" without HTTP:LOG a request writes no access line" T-LABEL
    ACCESS-LINES 0 T= ;
 
 
@@ -3725,10 +3765,19 @@ TASK:MIN-STACK TASK:TASK LATER-TASK
 $40 constant LATER-CAP
 LATER-CAP SPAN-BUFFER: LATER-BUF
 SB-CAP SPAN-BUFFER: LONG-TYPE
+variable LATER-ID-U
+ID-CAP SPAN-BUFFER: LATER-ID-BUF
+$100 constant LATER-WANT-CAP      \ room for one whole expected answer
+variable LATER-WANT-U
+LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
 
 
 : LATER$ ( -- str )
    LATER-BUF LATER-U @ SPAN:TAKE SPAN:$ ;
+
+
+: LATER-ID$ ( -- str )
+   LATER-ID-BUF LATER-ID-U @ SPAN:TAKE SPAN:$ ;
 
 
 \ True once a write fails: the reset an end that has closed sends back.
@@ -3746,7 +3795,8 @@ SB-CAP SPAN-BUFFER: LONG-TYPE
 
 
 : LATER-REPLY ( -- )
-   0 LATER-CONN @ LATER-STATUS @ LATER-TYPE$ LATER$ HTTP:REPLY
+   0 LATER-CONN @ LATER-ID$
+   LATER-STATUS @ LATER-TYPE$ LATER$ HTTP:REPLY
    if 1 else 2 then LATER-RESULT ! ;
 
 
@@ -3765,12 +3815,15 @@ SB-CAP SPAN-BUFFER: LONG-TYPE
    LATER-WAY @ catch LATER-CODE ! ;
 
 
-\ The request's body is the answer's, copied out: the request's bytes end with
-\ the handler.
+\ The request's body and id are the answer's, copied out: both end with the
+\ handler.
 : LATER ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked HTTP:BODY$ {: bytes:str :}
    bytes LATER-BUF SPAN:COPY
    bytes STR:LEN LATER-U !
+   answer HTTP:REQUEST-ID$ {: id:str :}
+   id LATER-ID-BUF SPAN:COPY
+   id STR:LEN LATER-ID-U !
    asked HTTP:TAKE-OVER drop 0 LATER-CONN !
    HTTP:CURRENT-ID$ bool>n LATER-ID-FLAG ! drop
    [: LATER-ANSWER ;] LATER-TASK TASK:ACTIVATE
@@ -3802,12 +3855,29 @@ SB-CAP SPAN-BUFFER: LONG-TYPE
    [: LATER-REPLY ;] LATER-ASK ;
 
 
+: LATER-WANT+ ( str -- ) {: s:str :}
+   s LATER-WANT-BUF LATER-WANT-U @ SPAN:SKIP SPAN:COPY
+   s STR:LEN LATER-WANT-U +! ;
+
+
+\ The answer whose bytes are the first string, the request's id, the second.
+: LATER-WANT$ ( str str -- str ) {: head:str tail:str :}
+   0 LATER-WANT-U !
+   head LATER-WANT+
+   LATER-ID$ LATER-WANT+
+   tail LATER-WANT+
+   LATER-WANT-BUF LATER-WANT-U @ SPAN:TAKE SPAN:$ ;
+
+
 : LATER-OK$ ( -- str )
-   S\" HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{\qlater\q:true}" ;
+   S\" HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nRequest-Id: "
+   S\" \r\nContent-Length: 14\r\nConnection: close\r\n\r\n{\qlater\q:true}"
+   LATER-WANT$ ;
 
 
 : LATER-EMPTY$ ( -- str )
-   S\" HTTP/1.1 204 No Content\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" ;
+   S\" HTTP/1.1 204 No Content\r\nContent-Type: application/json\r\nRequest-Id: "
+   S\" \r\nConnection: close\r\n\r\n" LATER-WANT$ ;
 
 
 : TAKE-OVER-CASE ( -- )
@@ -3882,6 +3952,29 @@ SB-CAP SPAN-BUFFER: LONG-TYPE
    LONG-TYPE-CASE
    HALTED-REPLY-CASE
    LATER-TASK TASK:KILL ;
+
+
+: LOGGED-REPLY ( -- )
+   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   200 REPLY-ASK {: conn:TCP4:connection :}
+   1 LATER-GO !
+   conn LATER-OK$ RAW-COLLECT TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   LATER-TASK TASK-AWAIT
+   HTTP:STOP ;
+
+
+\ LOG is set only while no server runs, so this case runs its own server.
+: REPLY-LOG-CASE ( -- )
+   s" a REPLY answer's Request-Id is its access line's id" T-LABEL
+   HTTP:LOG
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: LOGGED-REPLY ;]
+   [: STDERR:;CAPTURE HTTP-TEST:UNLOG LATER-TASK TASK:KILL ;] finally
+   READ-STDERR
+   LATER-ID$ s" r0-1" T$=
+   s" req r0-1 POST /api/later taken " ACCESS? TTRUE ;
 
 
 1 constant SAW-GONE               \ the client's close was seen
@@ -4249,6 +4342,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    SENDING-PEER-CASE
    FLOOD-CASE
    ACCESS-LOG-CASE
+   REPLY-LOG-CASE
    ERROR-HOOK-CASE
    HB-TARGET-LINUX? if LISTENER-THROW-CASE then
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then

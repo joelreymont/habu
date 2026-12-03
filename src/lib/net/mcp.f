@@ -967,6 +967,7 @@ CAST: HELD>N ( held -- n )
 \ A held row's id BUF.
 : KEEP-ID ( n -- ^n ) BUF:HDR-BYTES * KEEP-IDS + CELL-VIEW ;
 : KEEP-REQ ( n -- ^n ) BUF:HDR-BYTES * KEEP-REQS + CELL-VIEW ;
+: KEEP-REQ$ ( n -- str ) KEEP-REQ BUF:SPAN$ BUF:BLEN>N >str ;
 : KEEP-UNLOCK ( -- ) KEEP-LOCK TASK:RELEASE ;
 
 \ The text written into the BUF, which grows to hold it.
@@ -1594,7 +1595,7 @@ CAST: HELD>N ( held -- n )
 : HELD-LOGGED ( n str n -- )
    {: idx:n why:str code:n :}
    LOGGING @ 0= if exit then
-   idx KEEP-REQ BUF:SPAN$ BUF:BLEN>N >str {: id:str :}
+   idx KEEP-REQ$ {: id:str :}
    code LEVEL s" mcp" LOG:LINE  id REQ+
    s" tools/call " LOG:TEXT+
    idx KEEPS KEEP-TOOL @ TOOL-NAME @ LOG:TEXT+
@@ -1694,12 +1695,14 @@ CAST: HELD>N ( held -- n )
    500 -32603 code ERROR:TEXT$ code FAULT$ BAD ;
 
 \ The response ANSWER-W holds once the quotation has written it, sent on the
-\ row's connection with the slot's status; a throw closes the connection.
+\ row's connection with the slot's status under the id of the request that
+\ held it; a throw closes the connection.
 : KEPT-SEND ( n [ -- ] -- )
    {: idx:n q :}
    q catch {: code:n :}
    code 0<> if idx CLOSE-KEPT code throw then
-   idx KEEPS KEEP-CONN @ SLOT STATUS @ s" application/json"
+   idx KEEPS KEEP-CONN @ idx KEEP-REQ$
+   SLOT STATUS @ s" application/json"
    SLOT ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
 
 : KEPT-FAULT ( n n -- )
