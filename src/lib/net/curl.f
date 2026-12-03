@@ -710,8 +710,9 @@ public
    easy DEFAULTS dup CURLE-OK <> if
       easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
    then drop
-   [: STATE-NEW ;] catch {: code:n :}
-   code 0<> if easy EASY-CLEANUP code throw then
+   [: STATE-NEW ;] catch 0<> if
+      drop easy EASY-CLEANUP CURLE-OUT-OF-MEMORY >CODE CURL-INIT--RESULT:FAILED exit
+   then
    {: state:n :}
    -1 state STATE-CONNECTION!
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
