@@ -168,11 +168,11 @@ private
 : NEW-BINDINGS ( ^plan n -- ^VEC:vector<binding> )
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
-\ r becomes the FROM, the WHERE and the bindings, with no rows, no
-\ branches, no join and no BIND; its emptiness stays.
+\ r becomes the FROM, the WHERE and the bindings, with no known table, no
+\ rows, no branches, no join and no BIND; its emptiness stays.
 : INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
    {: from:^ where:^ bs:^ r:^ :}
-   from r RELATION-FROM ! where r RELATION-WHERE !
+   from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !
    bs r RELATION-BINDINGS !
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-BRANCHES !
    false r RELATION-JOINED ! false r RELATION-BIND ! ;

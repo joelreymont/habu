@@ -2081,6 +2081,67 @@ HEAVY-SLICE-READ
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
    s" GROUP BY " STR:COUNT-SUB 5 T= ;
 
+\ src with the sources of urn:p:1 and urn:p:2 reading their predicate from
+\ column p.
+: COLUMN-PREDICATES ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   src s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}"
+   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" half PAIR-REPLACE
+   half VEC:BYTES s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}"
+   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" out PAIR-REPLACE
+   out VEC:BYTES ;
+
+\ src with urn:p:1's source on table t.other and urn:p:2's on t.third.
+: OWN-TABLES ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   src s\" \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   s\" \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   half PAIR-REPLACE
+   half VEC:BYTES s\" \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\""
+   s\" \"t.third\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ A source binding a DISTINCT variable to a constant probes for one row
+\ only alone on its table; constant sources sharing a FROM item are one scan.
+: TEST-CONSTANT-PROBE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" distinct constants of one FROM item are one scan" T-LABEL
+   s" SELECT DISTINCT ?p WHERE{?s?p?o}" src al PAIR-SQL {: all:str :}
+   all s" EXISTS (" STR:COUNT-SUB 0 T=
+   all s" AS x(ok, " STR:COUNT-SUB 1 T=
+   s" a constant branch sharing a table with a grouped one groups" T-LABEL
+   s" SELECT DISTINCT ?p WHERE{{?s?p?o VALUES ?p{<urn:p:1>}}UNION{?p<urn:seed>?o}}"
+   src al PAIR-SQL {: mixed:str :}
+   mixed s" EXISTS (" STR:COUNT-SUB 0 T=
+   mixed s\"  GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION"
+   STR:COUNT-SUB 1 T=
+   mixed s"  GROUP BY t3.s)" STR:COUNT-SUB 1 T=
+   s" a constant source sharing a table with a column source groups" T-LABEL
+   al 0 [type] u8 VEC:NEW 2 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   al COLUMN-PREDICATES {: one:str :}
+   s" SELECT DISTINCT ?p WHERE{?s?p?o}" one al PAIR-SQL {: column:str :}
+   column s" EXISTS (" STR:COUNT-SUB 0 T=
+   column s"  GROUP BY u.p" STR:COUNT-SUB 1 T=
+   al 0 [type] u8 VEC:NEW 3 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   al COLUMN-PREDICATES {: two:str :}
+   s" SELECT DISTINCT ?p WHERE{?s?p?o}" two al PAIR-SQL {: columns:str :}
+   columns s" EXISTS (" STR:COUNT-SUB 0 T=
+   columns s"  GROUP BY u.p" STR:COUNT-SUB 1 T=
+   s" constant branches of one table group" T-LABEL
+   s" SELECT DISTINCT ?p WHERE{{?s?p?o FILTER(?p=<urn:p:1>)}UNION{?s?p?o FILTER(?p=<urn:p:2>)}}"
+   {: branches:str :}
+   branches src al PAIR-SQL s" EXISTS (" STR:COUNT-SUB 0 T=
+   al 0 [type] u8 VEC:NEW 3 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   al OWN-TABLES {: own:str :}
+   s" each constant alone on its table probes" T-LABEL
+   s" SELECT DISTINCT ?p WHERE{?s?p?o}" own al PAIR-SQL
+   s" EXISTS (" STR:COUNT-SUB 3 T=
+   s" each constant branch alone on its table probes" T-LABEL
+   branches own al PAIR-SQL s" EXISTS (" STR:COUNT-SUB 2 T= ;
+
 \ src with the subject column of urn:p:1's and urn:p:3's sources s2.
 : SPLIT-SUBJECTS ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
    al 0 [type] u8 VEC:NEW {: half:^ :}
@@ -2863,6 +2924,7 @@ HEAVY-SLICE-READ
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
+   [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH

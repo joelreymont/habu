@@ -501,8 +501,9 @@ private
 
 : +FROM ( ^relation str str -- )
    {: r:^ item:str alias:str :}
-   r s"  CROSS JOIN " +JOIN
    r RELATION-FROM @ {: from:^ :}
+   from EMPTY? if item r RELATION-TABLE ! then
+   r s"  CROSS JOIN " +JOIN
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
 
 : SLOT-UNIQUE? ( slot -- bool )

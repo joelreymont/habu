@@ -3,28 +3,33 @@
 \ Where the grouped solutions are one union's of two or more branches and
 \ no key or aggregate calls EXISTS, each branch groups on its own, on its
 \ keys' anchors as the whole query does, and presents its columns as the
-\ union's columns do. Where every aggregate is COUNT without DISTINCT,
-\ every GROUP BY key binds a variable and two of the branches' sources
-\ read one FROM item with keys equal in text and shape root, or each
-\ binding every key to a constant, the partial counts regroup, one sum per
-\ row counting those alike in one scan, testing a first condition they
-\ share once; one scan of constant keys has no GROUP BY, and a VALUES row
-\ per source with a solution gives its keys and counts. Else, where a
-\ GROUP BY variable binds each branch always to a term no other branch
-\ binds it to, each group lies in one branch: the branches' groups are the
-\ groups, and a WHERE over them holds the conditions. Else, where every
-\ aggregate is COUNT, MIN, MAX or SAMPLE without DISTINCT and every GROUP
-\ BY key binds a variable, the branches' partial groups regroup: COUNT
-\ sums its counts, 0 for none; MIN and MAX take the first of their
-\ partials in ORDER BY's order, which an unbound leads as in the whole, or
-\ where the union's column is native the min or max of their native
-\ partials, and SAMPLE any bound one; a branch with no solution keeps no
-\ partial. SUM and AVG add doubles one by one, so regrouping changes their
-\ answer, and DISTINCT meets across branches: those group the whole union.
-\ A partial grouped on a keyed slot whose key has a `value` function groups
-\ on the key column and calls the function once per group; keys of one
-\ value regroup. A union that would split, or a query grouped whole,
-\ regroups such partials instead.
+\ union's columns do. With no aggregate, a branch binding every key to a
+\ constant whose table, its first FROM item aliases aside, no other branch
+\ reads is those constants where EXISTS finds a row of it, which stops at
+\ the first where GROUP BY reads every row; PostgreSQL costs an EXISTS as if
+\ rows lay evenly over the table, so where they lie together, probes of
+\ branches sharing a table may each read all of it. Where every aggregate
+\ is COUNT without DISTINCT, every GROUP BY key binds a variable and two of
+\ the branches' sources read one FROM item with keys equal in text and shape
+\ root, or each binding every key to a constant, the partial counts regroup,
+\ one sum per row counting those alike in one scan, testing a first
+\ condition they share once; one scan of constant keys has no GROUP BY, and
+\ a VALUES row per source with a solution gives its keys and counts. Else,
+\ where a GROUP BY variable binds each branch always to a term no other
+\ branch binds it to, each group lies in one branch: the branches' groups
+\ are the groups, and a WHERE over them holds the conditions. Else, where
+\ every aggregate is COUNT, MIN, MAX or SAMPLE without DISTINCT and every
+\ GROUP BY key binds a variable, the branches' partial groups regroup: COUNT
+\ sums its counts, 0 for none; MIN and MAX take the first of their partials
+\ in ORDER BY's order, which an unbound leads as in the whole, or where the
+\ union's column is native the min or max of their native partials, and
+\ SAMPLE any bound one; a branch with no solution keeps no partial. SUM and
+\ AVG add doubles one by one, so regrouping changes their answer, and
+\ DISTINCT meets across branches: those group the whole union. A partial
+\ grouped on a keyed slot whose key has a `value` function groups on the key
+\ column and calls the function once per group; keys of one value regroup. A
+\ union that would split, or a query grouped whole, regroups such partials
+\ instead.
 
 require src/lib/map.f
 require src/lib/hashmap.f
@@ -149,10 +154,37 @@ STRUCTURE keyed DERIVE addr
       keys gb +KEY-COLUMNS
    else plan keys b gb by-key +BRANCH-KEYS then u gb ;
 
+\ Whether branch b binds g's variable to a constant.
+: CONSTANT-KEY? ( ^relation ^binding -- bool )
+   {: b:^ g:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   bs g BINDING-VAR @ FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT {: x:^ :} x x CONSTANTS? ;
+
+\ Whether branch b binds each of gb's keys, one at least, to a constant.
+: CONSTANT-GROUPS? ( ^relation ^relation -- bool )
+   {: b:^ gb:^ :}
+   gb RELATION-BINDINGS @ {: gs:^ :}
+   gs VEC:COUNT 0<>
+   gs VEC:COUNT 0 ?do b gs i VEC:AT CONSTANT-KEY? and loop ;
+
+\ Appends gb's columns, constants, where u has a row: EXISTS stops at
+\ u's first row.
+: +PROBE ( ^plan ^rel ^relation ^relation -- )
+   {: plan out:^ u:^ gb:^ :}
+   plan out gb +SELECT-LIST
+   out s"  WHERE EXISTS (SELECT" +TEXT plan out u +FROM-WHERE
+   out s" )" +TEXT ;
+
 \ Appends the groups of keys over u's FROM and WHERE, gb's columns and
-\ the aggregates' SQL; without a key, u with no solution has none.
-: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel -- )
-   {: plan from:^ u:^ gb:^ keys:^ :}
+\ the aggregates' SQL; without a key, u with no solution has none. Keys
+\ all constants with no aggregate are one group where u has a row.
+: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool -- )
+   {: plan from:^ u:^ gb:^ keys:^ constant:bool :}
+   constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
+      plan from u gb +PROBE exit
+   then
    plan NEW-CLAUSE {: having:^ :}
    keys EMPTY? if
       plan having plan TEXTS s" count(*)>0" TEXT-REL +CONDITION
@@ -160,27 +192,27 @@ STRUCTURE keyed DERIVE addr
    plan from u gb keys having +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
-: +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool -- )
-   {: plan query:n from:^ b:^ r:^ partial:bool :}
+: +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool -- )
+   {: plan query:n from:^ b:^ r:^ partial:bool alone:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
    plan query b r RELATION-BINDINGS @ keys partial KEY-BRANCH
    {: u:^ gb:^ :}
    plan u partial PARTS
-   plan from u gb keys +KEYED-GROUPS
+   plan from u gb keys b gb CONSTANT-GROUPS? alone and +KEYED-GROUPS
    work mark ARENA:CUT ;
 
 \ Appends branch b, number k, as +GROUPED-BRANCH in a region of its own; the
 \ aggregates it leaves there are set again before any read.
-: +BRANCH-GROUPS ( n ^relation ^plan n ^rel ^relation bool -- )
-   {: k:n b:^ plan query:n from:^ r:^ partial:bool :}
+: +BRANCH-GROUPS ( n ^relation ^plan n ^rel ^relation bool bool -- )
+   {: k:n b:^ plan query:n from:^ r:^ partial:bool alone:bool :}
    k 0<> if from s"  UNION ALL " +TEXT then
    plan b WRITE-WHOLE
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
    plan rg REGION-ALLOCATOR NEW-TRANSIENT
-   [: plan query from b r partial +GROUPED-BRANCH ;] IN-TEXTS
+   [: plan query from b r partial alone +GROUPED-BRANCH ;] IN-TEXTS
    rg END-REGION ;
 
 : COUNTS-ONLY? ( ^plan n -- bool )
@@ -220,6 +252,37 @@ STRUCTURE keyed DERIVE addr
          plan ls j i ONE-FROM? if true unloop unloop exit then
       loop
    loop false ;
+
+\ Whether tables a and b may be one table.
+: ONE-TABLE? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN 0= b STR:LEN 0= or if true exit then
+   a b STR:= ;
+
+\ The table of each of b's branches, in ANY-OF's order, in the work arena; its
+\ room comes first, as a source union item's ANY-OF cuts the arena per branch.
+: TABLES ( ^plan ^branches -- ^VEC:vector<str> )
+   {: plan b:^ :}
+   plan WORK-AL 0 [type] str VEC:NEW {: ts:^ :}
+   ts plan b BRANCH-COUNT VEC:RESERVE
+   plan b [: nip RELATION-TABLE @ ts VEC:PUSH ! false ;] ANY-OF drop ts ;
+
+\ Whether table t, one entry of ts, is ONE-TABLE? with no other entry.
+: ALONE? ( ^VEC:vector<str> str -- bool )
+   {: ts:^ t:str :}
+   0 ts LEN 0 ?do ts i VEC:AT @ t ONE-TABLE? if 1+ then loop 1 = ;
+
+\ Whether no leaf of ks but leaf k may read leaf k's table.
+: ALONE-LEAF? ( ^keyed n -- bool )
+   {: ks:^ k:n :}
+   ks KEYED-LEAVES @ {: ls:^ :}
+   ls k VEC:AT LEAF-BRANCH @ RELATION-TABLE @ {: t:str :}
+   ls LEN 0 ?do
+      i k <> if
+         ls i VEC:AT LEAF-BRANCH @ RELATION-TABLE @ t ONE-TABLE?
+         if false unloop exit then
+      then
+   loop true ;
 
 \ Whether leaves i and j of ks, where they are keyed, group by one text,
 \ each key native in both under one root or in neither.
@@ -264,28 +327,17 @@ STRUCTURE keyed DERIVE addr
    state state state query GROUP-BY-NODE NODE-A@ LIST-LENGTH {: m:n :}
    plan WORK-AL m k * [type] n VEC:NEW ;
 
-\ Whether branch b binds g's variable to a constant.
-: CONSTANT-KEY? ( ^relation ^binding -- bool )
-   {: b:^ g:^ :}
-   b RELATION-BINDINGS @ {: bs:^ :}
-   bs g BINDING-VAR @ FIND-VAR {: k:n :}
-   k 0< if false exit then
-   bs k VEC:AT {: x:^ :} x x CONSTANTS? ;
-
 \ Leaf k's key text into t, its keys' roots into ks and whether it has keys
 \ and binds each to a constant, read before the leaf's cut.
 : KEYED-LEAF ( ^plan n ^keyed ^rel n -- )
    {: plan query:n ks:^ t:^ k:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan ks KEYED-LEAVES @ k VEC:AT CARRIED {: b:^ :}
-   plan query b ks KEYED-COLS @ t false KEY-BRANCH nip
-   RELATION-BINDINGS @ {: gs:^ :}
+   plan query b ks KEYED-COLS @ t false KEY-BRANCH nip {: gb:^ :}
+   gb RELATION-BINDINGS @ {: gs:^ :}
    ks KEYED-ROOTS @ {: rs:^ :} k ks STRIDE * {: at:n :}
-   gs VEC:COUNT 0<> gs VEC:COUNT 0 ?do
-      gs i VEC:AT {: g:^ :}
-      plan b g KEY-ROOT rs at i + VEC:AT !
-      b g CONSTANT-KEY? and
-   loop if 1 ks KEYED-CONSTANT @ k VEC:AT c! then
+   gs VEC:COUNT 0 ?do plan b gs i VEC:AT KEY-ROOT rs at i + VEC:AT ! loop
+   b gb CONSTANT-GROUPS? if 1 ks KEYED-CONSTANT @ k VEC:AT c! then
    work mark ARENA:CUT ;
 
 \ Leaves ls and r's READ-COLUMNS in the work arena; with a GROUP BY, each
@@ -643,7 +695,7 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n from:^ cols:^ ks:^ k:n :}
    plan NEW-SQL {: keys:^ :}
    plan query cols ks k keys SCAN-OF {: s:^ gb:^ :}
-   plan from s gb keys +KEYED-GROUPS ;
+   plan from s gb keys ks k CONSTANT-KEYS? ks k ALONE-LEAF? and +KEYED-GROUPS ;
 
 \ Column k of an unpivoted scan's counts, `cK`.
 : +COUNT-NAME ( ^rel n -- ) {: v:^ k:n :} v s" c" +SQL v k +INT ;
@@ -772,7 +824,9 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n from:^ r:^ b:^ partial:bool ks:^ :}
    from s" (" +TEXT
    ks NULL-PTR <> if plan query from ks +SCANS exit then
-   plan b [: plan query from r partial +BRANCH-GROUPS false ;] ANY-OF
+   plan b TABLES {: ts:^ :}
+   plan b [: ts over RELATION-TABLE @ ALONE? >r
+      plan query from r partial r> +BRANCH-GROUPS false ;] ANY-OF
    drop ;
 
 \ The aggregate call over the partials in column c: COUNT sums them, a call

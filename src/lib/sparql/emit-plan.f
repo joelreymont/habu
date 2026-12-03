@@ -169,6 +169,7 @@ STRUCTURE branches DERIVE addr
 \ its solutions are a union's.
 STRUCTURE relation DERIVE addr
    FIELD from ^rel
+   FIELD table str  \ from's first FROM item, empty where unknown
    FIELD where ^clause
    FIELD bindings ^VEC:vector<binding>
    FIELD rows ^VEC:vector<subject-row>
