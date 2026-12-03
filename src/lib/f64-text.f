@@ -174,14 +174,17 @@ $FFFFFFFF constant LIMB-MASK
 
 
 \ At precision p, of D = floor(value / 10^(18-p)) and D + 1, those inside
-\ [least, most], the nearer, ties upward; and whether either was inside.
-: PICK ( n n n n -- n bool ) {: value:n least:n most:n p:n :}
+\ [least, most], the nearer, ties to even; and whether either was inside.
+\ `lost`: value was floored, so at the midpoint the true value lies above it.
+: PICK ( n bool n n n -- n bool ) {: value:n lost:bool least:n most:n p:n :}
    18 p - POW10 {: unit:n :}
    value unit / {: d:n :}
    d unit * least >= {: down:bool :}
    d 1+ unit * most <= {: up:bool :}
    down up and if
-      d value d unit * unit 2 / + >= if 1+ then true exit
+      d unit * unit 2 / + {: mid:n :}
+      value mid = lost 0= and if d d 1 and + true exit then
+      d value mid >= if 1+ then true exit
    then
    down if d true exit then
    d 1+ up ;
@@ -205,18 +208,19 @@ $FFFFFFFF constant LIMB-MASK
    FORMAT-LIMBS big BIG-INIT
    f BIT-LENGTH e + 1292913986 * 2000 32 lshift + 32 rshift 2000 - {: guess:n :}
    f 2 lshift {: v:n :}
-   v e 2 - 17 guess - big SCALED drop {: first:n :}
+   v e 2 - 17 guess - big SCALED {: first:n first-cut:bool :}
    first 17 POW10 < if guess 1- else guess then {: k:n :}
-   first 17 POW10 < if v e 2 - 17 k - big SCALED drop else first then {: s:n :}
+   first 17 POW10 < if v e 2 - 17 k - big SCALED else first first-cut then
+   {: s:n s-cut:bool :}
    v below - e 2 - 17 k - big SCALED {: low:n low-cut:bool :}
    v 2 + e 2 - 17 k - big SCALED {: high:n high-cut:bool :}
    low-cut even 0= or if low 1+ else low then {: least:n :}
    high-cut even or if high else high 1- then {: most:n :}
    17 1 do
-      s least most i PICK if k i ANSWER unloop exit then drop
+      s s-cut least most i PICK if k i ANSWER unloop exit then drop
    loop
    \ The interval is wider than the 17-digit step, so one candidate is inside.
-   s least most 17 PICK drop k 17 ANSWER ;
+   s s-cut least most 17 PICK drop k 17 ANSWER ;
 
 : PLAIN! ( ^u8 n n n bool -- n )
    {: out:^ digits:n exponent:n precision:n negative:bool :}
