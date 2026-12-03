@@ -85,6 +85,14 @@ private
    k 0< if GENERIC exit then
    bs k VEC:AT BINDING-SHAPE @ dup 0< if drop GENERIC then ;
 
+\ Appends variable var's column of derived table name, bs its bindings;
+\ `name.vK` where bs does not bind var.
+: +VAR-COLUMN ( ^plan ^rel str ^VEC:vector<binding> n -- )
+   {: plan v:^ name:str bs:^ var:n :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if v name var +NAME-OF exit then
+   plan v name bs k VEC:AT +COLUMN-READ ;
+
 \ A value of the shape at sql, a leaf of its bytes, outside any scope.
 : VALUE ( ^plan n str -- ^binding )
    {: plan shape:n s:str :}
@@ -653,7 +661,7 @@ STRUCTURE term-list DERIVE addr
    work mark ARENA:CUT
    plan NEXT-ALIAS {: name:str :}
    plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
-   body s" n" var +NAME-OF body s"  AS k FROM " +TEXT
+   plan body s" n" cols var +VAR-COLUMN body s"  AS k FROM " +TEXT
    body t +REL body s"  AS n)" +TEXT
    plan AL plan PLAN-CTES @ name CTE-AS-PLAIN false body +CTE
    name cols var SHAPE-OF ;
@@ -785,9 +793,11 @@ STRUCTURE term-list DERIVE addr
    r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
    plan w s" r" WALK-CTE-NAME {: n:str :}
    w PLUS? plan items var at to NODE? or if
-      out n var +NAME-OF out s"  AS k FROM " +TEXT out n +TEXT exit
+      plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
+      out s"  AS k FROM " +TEXT out n +TEXT exit
    then
-   out s" k FROM (SELECT " +TEXT out n var +NAME-OF
+   out s" k FROM (SELECT " +TEXT
+   plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
    out s"  AS k FROM " +TEXT out n +TEXT out s" ) AS x" +TEXT
    out s"  WHERE (" +TEXT out plan w NODE-SQL +REL out s" )" +TEXT ;
 

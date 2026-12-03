@@ -134,7 +134,7 @@ STRUCTURE keyed DERIVE addr
       keys s" ," +SEP
       gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
       by-key k KEY-GROUPS? and if plan keys k g +KEY-GROUP
-      else keys k +BINDING then
+      else keys k +PART-VALUES then
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys
@@ -753,7 +753,7 @@ STRUCTURE grouping DERIVE addr
    {: plan v:^ prefix:str gs:^ :}
    gs VEC:COUNT 0 ?do
       i 0<> if v s" , " +SQL then
-      v prefix +SQL v gs i VEC:AT BINDING-VAR @ +NAME
+      v prefix gs i VEC:AT +COLUMN-NAMES
    loop
    plan PLAN-AGGREGATES @ VEC:COUNT 0 ?do
       v s" , " +SQL v prefix +SQL v s" a" +SQL v i +INT

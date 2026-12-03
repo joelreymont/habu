@@ -473,8 +473,11 @@ private
 : PART-AT ( ^spread n -- ^spread-part )
    swap SPREAD-PARTS @ swap VEC:AT ;
 
+\ Appends the part's value: its sql where set, else its column under alias.
 : +PART-UNDER ( ^rel ^spread-part str -- )
    {: v:^ p:^ alias:str :}
+   p SPREAD-PART-SQL @ {: sql:^ :}
+   sql NULL-PTR <> if v sql +SPLICE exit then
    v alias +SQL v s" ." +SQL v p SPREAD-PART-TEXT @ +SQL ;
 
 \ Column i of the spread: its shape and its SQL.
@@ -514,6 +517,32 @@ private
 : TERM-COLUMNS ( ^plan ^spread [ n -- bool ] -- ^rel )
    {: plan sp:^ q :}
    plan sp q [: plan -rot sp SPREAD-ALIAS @ +PART-TERM ;] SPREAD-COLUMNS ;
+
+\ Part i's name `vK_i` of variable K's column, in the syntax arena; v's
+\ open text is all of it, as `vK_` is never longer than a piece.
+: PART-NAME$ ( ^plan n n -- str )
+   {: plan var:n i:n :}
+   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
+   v var i +PART-NAME v OPEN$ ;
+
+\ The syntax arena's allocator: what it answers outlasts every region of
+\ the compile.
+: SYNTAX-AL ( ^plan -- ^ALLOC:allocator )
+   TREE SYNTAX-ARENA @ ARENA:ALLOCATOR ;
+
+\ The spread of sp's parts as columns vK_i of a derived table under alias,
+\ in the syntax arena.
+: COLUMN-SPREAD ( ^plan str n ^spread -- ^spread )
+   {: plan alias:str var:n sp:^ :}
+   plan SYNTAX-AL {: al:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   sp PART-COUNT 0 ?do
+      ps i VEC:AT {: c:^ :}
+      sp i PART-AT SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
+      plan var i PART-NAME$ c SPREAD-PART-TEXT !
+   loop
+   al [type] spread ALLOC:NEW {: c:^ :}
+   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
 
 \ Appends ` AND d(x) = d(f(y))` for x's digest d, nothing for none.
 : +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )
@@ -649,6 +678,44 @@ private
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
+
+\ b reads sp's parts as its variable's columns vK_i of a derived table
+\ under alias: GENERIC, its term their COALESCE, a leaf.
+: SET-PARTS ( ^plan ^binding str ^spread -- )
+   {: plan b:^ alias:str sp:^ :}
+   plan alias b BINDING-VAR @ sp COLUMN-SPREAD {: c:^ :}
+   plan PLAN-LEAVES @ {: ls:^ :} ls NEW-REL {: v:^ :}
+   plan ls
+   [: v plan c [: drop true ;] TERM-COLUMNS +SPLICE ;] IN-TEXTS
+   GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
+   v b false SET-SQL c b BINDING-SPREAD ! ;
+
+\ b reads its variable's column of a derived table under alias: `alias.vK`,
+\ its digest kept, or its spread's parts `alias.vK_i`.
+: COLUMN-READ ( ^plan ^binding str -- )
+   {: plan b:^ alias:str :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR <> if plan b alias sp SET-PARTS exit then
+   plan alias b BINDING-VAR @ COLUMN-OF b true SET-SQL ;
+
+\ Appends b's variable's column of a derived table under alias as
+\ COLUMN-READ binds it: `alias.vK`, or the term of its parts.
+: +COLUMN-READ ( ^plan ^rel str ^binding -- )
+   {: plan v:^ alias:str b:^ :}
+   b BINDING-VAR @ {: var:n :} b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if v alias var +NAME-OF exit then
+   plan alias var sp COLUMN-SPREAD {: c:^ :}
+   v plan c [: drop true ;] TERM-COLUMNS +SPLICE ;
+
+\ Appends b's value, or each part's of its spread, `,` between two.
+: +PART-VALUES ( ^rel ^binding -- )
+   {: v:^ b:^ :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if v b +BINDING exit then
+   sp PART-COUNT 0 ?do
+      i 0<> if v s" ," +SQL then
+      v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+   loop ;
 
 \ s becomes the first bound of maybe bindings s and o: native where their
 \ shapes share a root, of the root where they differ, else a term.

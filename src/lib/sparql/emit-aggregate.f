@@ -437,7 +437,7 @@ private
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
       gs i VEC:AT {: b:^ :}
-      plan alias b BINDING-VAR @ COLUMN-OF b true SET-SQL
+      plan b alias COLUMN-READ
    loop
    plan alias RENAME-AGGREGATES ;
 
@@ -478,7 +478,7 @@ private
    {: keys:^ g:^ :}
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
-      keys s" ," +SEP keys gs i VEC:AT +BINDING
+      keys s" ," +SEP keys gs i VEC:AT +PART-VALUES
    loop ;
 
 \ Whether a call of the list is a GROUP_CONCAT.

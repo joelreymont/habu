@@ -41,9 +41,13 @@ STRUCTURE name DERIVE addr
    FIELD prev n  \ the variable with its key made before it, else -1
 ;STRUCTURE
 
-\ A column of a spread: its shape and its name under the spread's alias,
-\ the store's own string, which every copy shares.
-STRUCTURE spread-part DERIVE addr FIELD shape n FIELD text str ;STRUCTURE
+\ A column of a spread: its shape and its name under the spread's alias, a
+\ string every copy shares.
+STRUCTURE spread-part DERIVE addr
+   FIELD shape n
+   FIELD text str
+   FIELD sql ^rel  \ the part's value, else NULL-PTR
+;STRUCTURE
 
 \ A GENERIC binding's columns, each of one shape, at most one set in a row.
 STRUCTURE spread DERIVE addr
@@ -739,6 +743,10 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ Appends `alias.vK`.
 : +NAME-OF ( ^rel str n -- )
    {: v:^ alias:str var:n :} v alias +SQL v s" ." +SQL v var +NAME ;
+
+\ Appends `vK_i`, part i of variable K's column in a derived table.
+: +PART-NAME ( ^rel n n -- )
+   {: v:^ var:n i:n :} v var +NAME v s" _" +SQL v i +INT ;
 
 : SQL+ ( ^plan str -- ) {: plan a:str :} plan PLAN-OUT @ a +SQL ;
 

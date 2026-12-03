@@ -3306,6 +3306,42 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ columns answers as its generic form does, the variable bound or not.
 : SPREAD-USES ( -- ) [: SPREAD-USES-IN ;] ARENA:WITH ;
 
+\ A variable bound to several columns answers through a union, a subquery,
+\ DISTINCT, a VALUES join and GROUP BY as it does bound to a term.
+: CARRIED-IN ( ^ARENA:arena -- )
+   {: a:^ :} false false a HELD-STORE {: store:^ :}
+   s" SELECT ?o WHERE { { ?s t:84 ?o } UNION { ?o t:84 ?x } UNION { BIND('z' AS ?o) } }"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}},{'o': {'type': 'literal', 'value': 'd'}},{'o': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'uri', 'value': 'urn:test:43'}},{'o': {'type': 'literal', 'value': 'z'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?o WHERE { { ?s t:83 ?o } UNION { ?s t:84 ?o } FILTER(isLiteral(?o)) }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '7', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:40'}},{'o': {'type': 'literal', 'value': 'c'}, 's': {'type': 'uri', 'value': 'urn:test:41'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?o WHERE { { SELECT ?s ?o WHERE { ?s t:84 ?o } LIMIT 5 } FILTER(isNumeric(?o)) }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT DISTINCT ?o WHERE { { ?s t:84 ?o } UNION { ?s t:84 ?o } }"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': 'd'}},{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?o WHERE { VALUES ?o { 2 'd' 'e' } ?s t:84 ?o }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s t:84 ?o } UNION { ?s t:84 ?o } } GROUP BY ?o"
+   s" {'head':{'vars':['o','n']},'results':{'bindings':[{'n': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 'o': {'type': 'literal', 'value': 'd'}},{'n': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   store a EXPECT-ON drop
+   \ Grouped branch by branch, an aggregate reads the term of the
+   \ spread each branch presents.
+   s" SELECT ?s (COUNT(?o) AS ?n) WHERE { { ?s t:83 ?o } UNION { ?s t:84 ?o } } GROUP BY ?s"
+   s" {'head':{'vars':['s','n']},'results':{'bindings':[{'n': {'type': 'literal', 'value': '1', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:40'}},{'n': {'type': 'literal', 'value': '1', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:41'}},{'n': {'type': 'literal', 'value': '1', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'n': {'type': 'literal', 'value': '1', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s (SAMPLE(?o) AS ?x) WHERE { { ?s t:83 ?o } UNION { ?s t:84 ?o } } GROUP BY ?s"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'x': {'type': 'literal', 'value': '7', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:40'}},{'x': {'type': 'literal', 'value': 'c'}, 's': {'type': 'uri', 'value': 'urn:test:41'}},{'x': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'x': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s (MIN(?o) AS ?x) WHERE { { ?s t:83 ?o } UNION { ?s t:84 ?o } } GROUP BY ?s"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'x': {'type': 'literal', 'value': '7', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:40'}},{'x': {'type': 'literal', 'value': 'c'}, 's': {'type': 'uri', 'value': 'urn:test:41'}},{'x': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'x': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}}]}}"
+   store a EXPECT-ON drop ;
+
+: CARRIED ( -- ) [: CARRIED-IN ;] ARENA:WITH ;
+
 \ A union grouped branch by branch answers as the whole union does when a
 \ branch has an error or no solution. STRLEN of an IRI is an error.
 : BRANCH-GROUPING ( -- )
@@ -4385,7 +4421,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
-   ONLY-COLUMNS NESTED-ONLY SPREAD-USES
+   ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES

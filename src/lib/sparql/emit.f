@@ -148,11 +148,9 @@ private
       bs plan names i VEC:AT @ VAR FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
-         b BINDING-VAR @ {: var:n :}
          inner s" ," +SEP plan inner b b BINDING-SHAPE @ +COLUMN
-         cols s" ," +SEP cols s" p" var +NAME-OF
-         b ds COPY-BINDING
-         plan alias var COLUMN-OF ds LAST true SET-SQL
+         cols s" ," +SEP cols s" p." b +COLUMN-NAMES
+         b ds COPY-BINDING plan ds LAST alias COLUMN-READ
       then
    loop
    d RELATION-FROM @ {: from:^ :}

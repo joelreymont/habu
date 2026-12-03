@@ -2851,6 +2851,29 @@ HEAVY-SLICE-READ
    held-cte s" SELECT t.term(u.s) AS " STR:COUNT-SUB 1 T=
    held-cte s" FROM t.c AS u WHERE u.s IS NOT NULL UNION" STR:COUNT-SUB 1 T= ;
 
+\ The query, labelled, on EQUAL-STORE: derived tables carry o's parts and
+\ only the output, an argument of jsonb_build_object, writes its term.
+: CARRIES ( str str ^ALLOC:allocator -- str )
+   {: label:str q:str al:^ :}
+   label T-LABEL
+   q EQUAL-STORE al PAIR-SQL {: got:str :}
+   got s" k.text_term(" STR:COUNT-SUB 1 T=
+   got s" ,COALESCE(k.text_term(" STR:COUNT-SUB 1 T= got ;
+
+: TEST-CARRIED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union carries a spread of the same roots"
+   s" SELECT ?o WHERE { { ?s <urn:p> ?o } UNION { ?t <urn:p> ?o } FILTER(isLiteral(?o)) }"
+   al CARRIES drop
+   s" a subquery carries a spread"
+   s" SELECT ?o WHERE { { SELECT ?o WHERE { ?s <urn:p> ?o } LIMIT 5 } FILTER(isLiteral(?o)) }"
+   al CARRIES drop
+   s" DISTINCT carries a spread"
+   s" SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o }" al CARRIES drop
+   s" GROUP BY carries a spread and groups on its parts"
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p> ?o } GROUP BY ?o"
+   al CARRIES s" GROUP BY t1.o_text,t1.o_num)" STR:COUNT-SUB 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -3102,6 +3125,7 @@ HEAVY-SLICE-READ
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
+   [: TEST-CARRIED ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH

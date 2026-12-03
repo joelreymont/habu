@@ -3,9 +3,11 @@
 \
 \ A union's column is native where every branch binding it has a shape of
 \ one root, the root's where they differ, NULL where a branch does not bind
-\ it. A native one has the digest every branch binding it has, so
-\ PostgreSQL can push a constant's compare through the digest into each
-\ branch.
+\ it. Where every branch binds it through a spread of the same roots it
+\ carries a part per root, written as columns vK_i, each branch's part its
+\ columns of that root; else it is a term. A native one has the digest
+\ every branch binding it has, so PostgreSQL can push a constant's compare
+\ through the digest into each branch.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -31,6 +33,82 @@ private
 \ behind it.
 : COPIED ( ^binding -- n ) BINDING-SQL @ dup SQL-LEN swap COPIES + ;
 
+\ c becomes a term column.
+: TERM-COLUMN ( ^binding -- )
+   {: c:^ :} GENERIC c BINDING-SHAPE ! NULL-PTR c BINDING-SPREAD ! ;
+
+\ Folds shape t into the spread: the part of t's root takes their UNITED
+\ shape, else t adds one.
+: +ROOT-PART ( ^plan ^spread n -- )
+   {: plan sp:^ t:n :}
+   sp PART-COUNT 0 ?do
+      sp i PART-AT {: p:^ :} p SPREAD-PART-SHAPE @ {: x:n :}
+      plan x t ONE-ROOT? if
+         plan x t UNITED p SPREAD-PART-SHAPE ! unloop exit
+      then
+   loop
+   sp SPREAD-PARTS @ VEC:PUSH {: p:^ :}
+   t p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
+   NULL-PTR p SPREAD-PART-SQL ! ;
+
+\ A part per root of spread sp, in the syntax arena: it lasts as long as
+\ the columns it describes.
+: ROOT-PARTS ( ^plan ^spread -- ^spread )
+   {: plan sp:^ :}
+   plan SYNTAX-AL {: al:^ :}
+   al 0 [type] spread-part VEC:NEW {: ps:^ :}
+   al [type] spread ALLOC:NEW {: c:^ :}
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS !
+   sp PART-COUNT 0 ?do plan c sp i PART-AT SPREAD-PART-SHAPE @ +ROOT-PART loop
+   c ;
+
+\ Whether spread sp has a part of shape t's root.
+: HAS-ROOT? ( ^plan ^spread n -- bool )
+   {: plan sp:^ t:n :}
+   sp PART-COUNT 0 ?do
+      plan sp i PART-AT SPREAD-PART-SHAPE @ t ONE-ROOT? if
+         true unloop exit
+      then
+   loop false ;
+
+\ Whether every part of a has a part of its root in b.
+: ROOTS-IN? ( ^plan ^spread ^spread -- bool )
+   {: plan a:^ b:^ :}
+   a PART-COUNT 0 ?do
+      plan b a i PART-AT SPREAD-PART-SHAPE @ HAS-ROOT? 0= if
+         false unloop exit
+      then
+   loop true ;
+
+\ Folds branch binding y into column c: native while both are of one
+\ root, parts while both are spreads of the same roots, else a term.
+: +BRANCH-FORM ( ^plan ^binding ^binding -- )
+   {: plan c:^ y:^ :}
+   c BINDING-SPREAD @ {: cs:^ :} y BINDING-SPREAD @ {: ys:^ :}
+   c BINDING-SHAPE @ {: f:n :} y BINDING-SHAPE @ {: t:n :}
+   cs NULL-PTR = ys NULL-PTR = and if
+      f 0< if exit then
+      plan f t ONE-ROOT? if plan f t UNITED c BINDING-SHAPE ! exit then
+      c TERM-COLUMN exit
+   then
+   cs NULL-PTR = ys NULL-PTR = or if c TERM-COLUMN exit then
+   plan cs ys ROOTS-IN? plan ys cs ROOTS-IN? and 0= if
+      c TERM-COLUMN exit
+   then
+   ys PART-COUNT 0 ?do
+      plan cs ys i PART-AT SPREAD-PART-SHAPE @ +ROOT-PART
+   loop ;
+
+\ Column c, made for y, the first branch binding it: parts of y's
+\ spread's roots where the branch is the union's first and they are several.
+: FIRST-FORM ( ^plan ^binding ^binding bool -- )
+   {: plan c:^ y:^ first:bool :}
+   y BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = first 0= or if exit then
+   plan sp ROOT-PARTS {: ps:^ :}
+   ps PART-COUNT 1 = if exit then
+   ps c BINDING-SPREAD ! s" " c BINDING-DIGEST ! ;
+
 \ Folds branch b, the first where first holds, into the union's columns:
 \ one per variable some branch binds, always only where every branch's is.
 : +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool ^relation -- )
@@ -39,15 +117,13 @@ private
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
-      k 0< if false c BINDING-ALWAYS !
+      k 0< if
+         false c BINDING-ALWAYS !
+         c BINDING-SPREAD @ NULL-PTR <> if c TERM-COLUMN then
       else
          bs k VEC:AT {: y:^ :}
          y BINDING-ALWAYS @ 0= if false c BINDING-ALWAYS ! then
-         c BINDING-SHAPE @ {: form:n :} y BINDING-SHAPE @ {: t:n :}
-         form GENERIC <> if
-            plan form t ONE-ROOT? if plan form t UNITED else GENERIC then
-            c BINDING-SHAPE !
-         then
+         plan c y +BRANCH-FORM
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
          if s" " c BINDING-DIGEST ! then
@@ -59,9 +135,11 @@ private
       cols y BINDING-VAR @ FIND-VAR 0< if
          y BINDING-SHAPE @ {: t:n :} t 0< if GENERIC else t then {: form:n :}
          cols y BINDING-VAR @ form plan NEW-SQL s" " BIND
-         first y BINDING-ALWAYS @ and cols LAST BINDING-ALWAYS !
-         y BINDING-DIGEST @ cols LAST BINDING-DIGEST !
-         y COPIED cols LAST BINDING-SQL @ REL-COPIES !
+         cols LAST {: c:^ :}
+         first y BINDING-ALWAYS @ and c BINDING-ALWAYS !
+         y BINDING-DIGEST @ c BINDING-DIGEST !
+         y COPIED c BINDING-SQL @ REL-COPIES !
+         plan c y first FIRST-FORM
       then
    loop ;
 
@@ -193,9 +271,21 @@ private
    {: plan v:^ b:^ shape:n :}
    shape 0< if plan v b +TERM else v b +BINDING then ;
 
-\ Appends ` x AS vK`, the binding as a column of form shape.
+\ Appends ` p AS vK_i` for each part of b's spread, `,` between two.
+: +PART-COLUMNS ( ^rel ^binding -- )
+   {: v:^ b:^ :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp PART-COUNT 0 ?do
+      i 0<> if v s" ," +SQL then
+      v s"  " +SQL v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+      v s"  AS " +SQL v b BINDING-VAR @ i +PART-NAME
+   loop ;
+
+\ Appends ` x AS vK`, the binding as a column of form shape; one with a
+\ spread as its parts.
 : +COLUMN ( ^plan ^rel ^binding n -- )
    {: plan v:^ b:^ shape:n :}
+   b BINDING-SPREAD @ NULL-PTR <> if v b +PART-COLUMNS exit then
    v s"  " +SQL plan v b shape +VALUE
    v s"  AS " +SQL v b BINDING-VAR @ +NAME ;
 
@@ -204,6 +294,17 @@ private
    {: plan v:^ shape:n :}
    shape 0< if v s" NULL::jsonb" +SQL
    else v plan shape SHAPE@ SHAPE-IN @ s" NULL::jsonb" +CALL then ;
+
+\ Appends each of c's column names after prefix: `vK`, or its spread's
+\ parts' `vK_i`, `, ` between two.
+: +COLUMN-NAMES ( ^rel str ^binding -- )
+   {: v:^ prefix:str c:^ :}
+   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if v prefix +SQL v var +NAME exit then
+   sp PART-COUNT 0 ?do
+      i 0<> if v s" , " +SQL then
+      v prefix +SQL v var i +PART-NAME
+   loop ;
 
 \ Appends `SELECT columns`, the relation's bindings.
 : +SELECT-LIST ( ^plan ^rel ^relation -- )
@@ -230,17 +331,50 @@ private
    out s"  " +SQL out x +SQL out s"  AS rn" +SQL
    plan out r +FROM-WHERE ;
 
-\ Binds var to what the union's column of form shape holds in branch b:
-\ b's value in that form, NULL where b binds none, a rel of ts.
-: +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation n n -- )
-   {: plan ts:^ list:^ b:^ var:n shape:n :}
+\ Branch binding y's columns of shape x's root, a rel of ts; y's spread
+\ has that root.
+: PRESENTED-PART ( ^plan ^texts ^binding n -- ^rel )
+   {: plan ts:^ y:^ x:n :}
+   y BINDING-SPREAD @ {: sp:^ :} ts NEW-REL {: v:^ :}
+   plan ts [: plan x sp ROOT-COLUMNS v swap +REL ;] IN-TEXTS v ;
+
+\ Spread sp's parts as branch binding y, whose spread has their roots,
+\ presents them: each part's sql its PRESENTED-PART, in ts.
+: PRESENTED-SPREAD ( ^plan ^texts ^binding ^spread -- ^spread )
+   {: plan ts:^ y:^ sp:^ :}
+   ts TEXTS-AL @ {: al:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   sp PART-COUNT 0 ?do
+      ps i VEC:AT {: p:^ :} sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
+      x p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
+      plan ts y x PRESENTED-PART p SPREAD-PART-SQL !
+   loop
+   al [type] spread ALLOC:NEW {: c:^ :}
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
+
+\ Binds c's variable to what the union's column c holds in branch b: b's
+\ value in c's form, NULL where b binds none, a rel of ts; a spread
+\ column, which every branch binds, to b's columns of its parts' roots,
+\ its term their COALESCE.
+: +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation ^binding -- )
+   {: plan ts:^ list:^ b:^ c:^ :}
+   c BINDING-VAR @ {: var:n :} c BINDING-SHAPE @ {: shape:n :}
+   c BINDING-SPREAD @ {: sp:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    ts NEW-REL {: v:^ :}
-   k 0< if plan v shape +NULL else plan v bs k VEC:AT shape +VALUE then
+   k 0< if
+      plan v shape +NULL list var shape v s" " BIND
+      false list LAST BINDING-ALWAYS ! exit
+   then
+   bs k VEC:AT {: y:^ :}
+   sp NULL-PTR = if NULL-PTR else plan ts y sp PRESENTED-SPREAD then {: p:^ :}
+   p NULL-PTR = if plan v y shape +VALUE else
+      plan ts [: v plan p [: drop true ;] TERM-COLUMNS +SPLICE ;] IN-TEXTS
+   then
    list var shape v s" " BIND
-   k 0< if false list LAST BINDING-ALWAYS ! exit then
-   bs k VEC:AT BINDING-ALWAYS @ list LAST BINDING-ALWAYS ! ;
+   y BINDING-ALWAYS @ list LAST BINDING-ALWAYS !
+   p list LAST BINDING-SPREAD ! ;
 
 \ Branch b as the union of columns cols presents it, u and its values
 \ in the work arena: the values are of transient texts.
@@ -253,8 +387,7 @@ private
    u INIT-RELATION b RELATION-JOINED @ u RELATION-JOINED !
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      plan ts u RELATION-BINDINGS @ b c BINDING-VAR @
-         c BINDING-SHAPE @ +PRESENTED
+      plan ts u RELATION-BINDINGS @ b c +PRESENTED
    loop u ;
 
 \ A NULL chain: a rel of columns, each a text that may take several
@@ -393,7 +526,7 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ vs:^ :}
    vs VEC:COUNT 0 ?do
       i 0<> if out s" , " +SQL then
-      vs i VEC:AT {: v:^ :} plan out v v BINDING-SHAPE @ +VALUE
+      out vs i VEC:AT +PART-VALUES
    loop ;
 
 \ Appends `, <value>` for each binding.
@@ -418,7 +551,7 @@ STRUCTURE chain DERIVE addr
    ok if out s" ok" +SQL then
    cols VEC:COUNT 0 ?do
       i 0<> ok or if out s" , " +SQL then
-      out cols i VEC:AT BINDING-VAR @ +NAME
+      out s" " cols i VEC:AT +COLUMN-NAMES
    loop out s" )" +SQL ;
 
 \ Appends the branches as the union of columns cols presents them, each
@@ -465,15 +598,15 @@ STRUCTURE chain DERIVE addr
    {: plan t:^ from:^ :}
    plan NEXT-ALIAS {: alias:str :} t from alias +AS-OF alias ;
 
-\ b binds column c of the derived table under alias, each leaf's copies
-\ what c copies; b may be c.
+\ b binds column c of the derived table under alias, or its parts, each
+\ leaf's copies what c copies; b may be c.
 : SET-COLUMN ( ^plan ^binding str ^binding -- )
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS @ {: always:bool :} c COPIED {: copied:n :}
    c BINDING-DATA @ {: data:^ :} c BINDING-ALIAS @ {: was:str :}
    var b BINDING-VAR ! always b BINDING-ALWAYS ! b c TAKE
-   plan alias var COLUMN-OF b true SET-SQL
+   plan b alias COLUMN-READ
    \ Only the first table c is read under selects c's key columns.
    data NULL-PTR <> was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
