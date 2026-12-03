@@ -591,7 +591,7 @@ package SPARQL
    ST-KEYED arena READ-STORE {: st:^ :}
    s\" {\"j\": {\"urn:a\": \"{\\\"a,\\\\\\\"}\\\",c}\"}}" {: keys:str :}
    [: >r keys st arena r> READ-MEMBERS ;] ARENA:WITH {: lists:^ :}
-   lists 1 VEC:AT @ s" urn:a" KEYS$ s\" {\"a,\\\"}\",c}" T$=
+   lists 1 VEC:AT @ 0 VEC:AT MEMBER-KEYS @ s\" {\"a,\\\"}\",c}" T$=
    s" a set the keys text leaves out lists none" T-LABEL
    lists 0 VEC:AT @ VEC:COUNT 0 T=
    s" a key's set is declared" T-LABEL

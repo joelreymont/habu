@@ -295,7 +295,9 @@ STRUCTURE leaf DERIVE addr
 : READS? ( ^plan n n n -- bool )
    {: plan g:n picks:n k:n :}
    plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
-   plan TREE g VARIABLE? 0= if plan g t TERM-SAME? exit then
+   plan TREE g VARIABLE? 0= if
+      plan g KEEP-TERM drop plan g t TERM-SAME? exit
+   then
    picks 0= if true exit then
    plan picks t HOLDS-TERM? ;
 
@@ -436,7 +438,7 @@ STRUCTURE leaf DERIVE addr
 \ The constant's keys in key set k, their SQL array literal.
 : TERM-KEYS ( ^plan n n -- str )
    {: plan t:n k:n :}
-   plan plan PLAN-MEMBERS @ k VEC:AT @ t KEYS-AMONG ;
+   plan k t KEYS-AMONG ;
 
 \ `v<var>k<set>`, the data table's column of variable var's keys in set s.
 : KEY-COLUMN$ ( ^plan n n -- str )
@@ -462,7 +464,7 @@ STRUCTURE leaf DERIVE addr
 \ UNDEF has a key name; NULL-PTR for none.
 : COLUMN-KEYS ( ^plan n n n -- ^data-keys )
    {: plan rows:n k:n var:n :}
-   plan rows k [: plan swap KEY-NAME nip ;] ALL-CELLS? 0= if
+   plan rows k [: plan TREE swap NAMED? ;] ALL-CELLS? 0= if
       NULL-PTR exit
    then
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
@@ -759,7 +761,7 @@ STRUCTURE leaf DERIVE addr
       plan parts i -1 HOLDS-PARTS? if plan swap i +WORK-INDEX then
    loop {: recs:^ :}
    recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
-   if plan recs k ONE-SLOT? else false then
+   if plan plan t recs NEW-READER k ONE-SLOT? else false then
    work mark ARENA:CUT ;
 
 \ Whether item n is a GRAPH of the variable.

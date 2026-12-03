@@ -215,6 +215,9 @@ STRUCTURE store OPAQUE DERIVE addr
    \ order: one graph's records are a run.
    FIELD columns ^VEC:vector<n>
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
+   \ Each slot's term text and each named graph's text once, as members
+   \ with empty keys sorted by name.
+   FIELD texts ^VEC:vector<member>
 ;STRUCTURE
 
 private
@@ -798,14 +801,6 @@ STRUCTURE reading DERIVE addr
       rd READING-SETS @ name SET-INDEX dup 0< 0= if exit then drop
    then
    LISTED-REJECT ;
-
-\ The SQL array literal of the named constant's keys, an empty one for a
-\ constant a set's members do not list.
-: KEYS$ ( ^VEC:vector<member> str -- str )
-   {: ms:^ name:str :}
-   ms name FIND-MEMBER {: k:n :}
-   k ms VEC:COUNT = if s" {}" exit then
-   ms k VEC:AT MEMBER-KEYS @ ;
 
 \ Whether the byte may stand in an unquoted array element: none of `{}",\`
 \ nor PostgreSQL's array whitespace, space and tab to CR.
@@ -1776,13 +1771,17 @@ STRUCTURE reading DERIVE addr
    seen 6 s" a member `o`" NEED
    rd ADD-RECORDS ;
 
-\ The text of record k's `p` term, empty for a column.
-: P-TEXT ( ^store n -- str )
-   {: store:^ k:n :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-P @ @ MATCH slot
+\ The term slot's text, empty for a column.
+: SLOT-TEXT ( slot -- str )
+   MATCH slot
       column OF 2drop 2drop 2drop 2drop s" " ENDOF
       term OF ENDOF
    ;MATCH ;
+
+\ The text of record k's `p` term, empty for a column.
+: P-TEXT ( ^store n -- str )
+   {: store:^ k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-P @ @ SLOT-TEXT ;
 
 \ Whether record j's `p` text sorts before record k's, or they are equal
 \ and j is before k.
@@ -1800,6 +1799,42 @@ STRUCTURE reading DERIVE addr
    store j GRAPH-OF {: a:str :}  store k GRAPH-OF {: b:str :}
    a b STR:= if j k < else a b STR:< then ;
 
+\ A column's or the default graph's text is empty and names no term.
+: +TEXT-MEMBER ( ^VEC:vector<member> str -- )
+   {: read:^ t:str :}
+   t STR:LEN 0= if exit then
+   read VEC:PUSH {: m:^ :}  t m MEMBER-NAME !  s" " m MEMBER-KEYS ! ;
+
+\ Whether the order's k-th name differs from the one before it.
+: NEW-NAME? ( ^VEC:vector<member> ^VEC:vector<n> n -- bool )
+   {: read:^ order:^ k:n :}
+   k 0= if true exit then
+   read order k 1- ORDER-NAME read order k ORDER-NAME STR:= 0= ;
+
+: KEEP-TEXTS ( ^reading -- ) {: rd:^ :}
+   rd READING-STORE @ {: store:^ :}
+   rd READING-WORK @ {: work :}  work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR 0 [type] member VEC:NEW {: read:^ :}
+   store STORE-SOURCES @ {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: src:^ :}
+      read src SOURCE-S @ @ SLOT-TEXT +TEXT-MEMBER
+      read src SOURCE-P @ @ SLOT-TEXT +TEXT-MEMBER
+      read src SOURCE-O @ @ SLOT-TEXT +TEXT-MEMBER
+   loop
+   store STORE-GRAPHS @ {: firsts:^ :}
+   firsts VEC:COUNT 0 ?do
+      read store firsts i VEC:AT @ GRAPH-OF +TEXT-MEMBER
+   loop
+   rd read ORDER-OF {: order:^ :}
+   0 order VEC:COUNT 0 ?do
+      read order i NEW-NAME? if
+         order i VEC:AT @  over order swap VEC:AT !  1+
+      then
+   loop order swap VEC:RESIZE
+   rd read order KEEP-SORTED store STORE-TEXTS !
+   work mark ARENA:CUT ;
+
 : INDEX-RECORDS ( ^reading -- ) {: rd:^ :}
    rd READING-STORE @ {: store:^ :}
    store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
@@ -1811,7 +1846,8 @@ STRUCTURE reading DERIVE addr
    terms VEC:COUNT {: k:n :}
    k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then
    columns VEC:COUNT {: c:n :}
-   c 1 > if columns 0 VEC:AT c [: store GRAPH-BEFORE? ;] SORT:SORT! then ;
+   c 1 > if columns 0 VEC:AT c [: store GRAPH-BEFORE? ;] SORT:SORT! then
+   rd KEEP-TEXTS ;
 
 \ Keeps the block's origin at org and its sources as the store's from
 \ first on, which point at it; answers the record after them.

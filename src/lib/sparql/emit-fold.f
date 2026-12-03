@@ -82,8 +82,8 @@ private
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
-      plan it LIVE-RECS {: recs:^ :}
-      plan items at to recs r SINGLE-SQL {: occs:^ :}
+      plan it ITEM-NODE @ plan it LIVE-RECS NEW-READER {: rd:^ :}
+      plan items at to rd r SINGLE-SQL {: occs:^ :}
       plan scope occs SETTLED {: done:^ :}
       plan scope occs r RELATION-WHERE @ false MEET-ALL
       r done FORGET-ALL

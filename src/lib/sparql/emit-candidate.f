@@ -31,8 +31,12 @@ private
 : SLOT-SQL ( ^plan slot str -- ^rel )
    {: plan sl alias:str :} plan NEW-SQL {: v:^ :} v sl alias +SLOT-SQL v ;
 
+\ Whether the store's text t is the constant's.
 : TERM-SAME? ( ^plan n str -- bool )
-   {: plan node:n t:str :} plan node TERM-JSON t STR:= ;
+   {: plan node:n t:str :}
+   plan node KEPT-TERM {: k:n :}
+   k 0< if plan node TERM-JSON t STR:= exit then
+   plan k t KEPT-SAME? ;
 
 \ Whether the texts list the term.
 : LISTED? ( ^VEC:vector<str> str -- bool )
@@ -68,18 +72,20 @@ private
    {: plan k:^ :}
    plan PLAN-STORE @ STORE-KEYS @ k KEY-SET @ VEC:AT ;
 
-\ The members of the key set the key names.
-: KEY-MEMBERS@ ( ^plan ^key -- ^VEC:vector<member> )
-   {: plan k:^ :}
-   plan PLAN-MEMBERS @ k KEY-SET @ VEC:AT @ ;
+\ Whether the constant has a key name: an IRI or a plain xsd:string.
+: NAMED? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-IRI = if true exit then
+   state node NODE-K N-LITERAL <> if false exit then
+   state node NODE-DATATYPE$
+   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
 
 \ The buffer holds a headed IRI's name.
 : TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )
    {: state node:n buf:^ :}
    state node NODE-K N-IRI = if state node buf IRI-NAME true exit then
    state node NODE-K N-LITERAL <> if s" " false exit then
-   state node TEXT$ state node NODE-DATATYPE$
-   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+   state node TEXT$ state node NAMED? ;
 
 \ The constant's key set name (an IRI's whole text, headed if headed, or a
 \ plain xsd:string's lexical form) until the next call, and whether it has one.
@@ -87,9 +93,40 @@ private
    {: plan node:n :}
    plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
 
-\ Constant c's keys among a key set's members, their SQL array literal.
-: KEYS-AMONG ( ^plan ^VEC:vector<member> n -- str )
-   {: plan ms:^ c:n :} ms plan c KEY-NAME drop KEYS$ ;
+\ Key set s's entry for kept place k.
+: SET-PLACE ( ^plan n n -- ^u8 )
+   {: plan s:n k:n :}
+   plan PLAN-PLACES @ {: sets:^ :}
+   sets s 1+ VEC:ENSURE
+   sets s VEC:AT {: set:^ :}
+   set @ NULL-PTR = if
+      plan SYNTAX-AL VEC:NEW-BYTES set !
+   then
+   set @ {: v:^ :}
+   v k 1+ 4 * VEC:ENSURE
+   v k 4 * VEC:AT ;
+
+\ Where key set s's members list the constant's key name (a typed literal's
+\ lexical form), else their count; kept per set where it has a kept place.
+: MEMBER-PLACE ( ^plan n n -- n )
+   {: plan s:n node:n :}
+   plan PLAN-MEMBERS @ s VEC:AT @ {: ms:^ :}
+   plan node KEPT-TERM {: k:n :}
+   k 0< if ms plan node KEY-NAME drop FIND-MEMBER exit then
+   plan s k SET-PLACE {: at :}
+   at LE:U32@ {: had:n :}
+   had 0<> if had 1- exit then
+   ms plan node KEY-NAME drop FIND-MEMBER {: m:n :}
+   m 1+ at LE:U32! m ;
+
+\ Constant c's keys in key set s, their SQL array literal, `{}` where its
+\ members do not list c; c has a key name.
+: KEYS-AMONG ( ^plan n n -- str )
+   {: plan s:n c:n :}
+   plan PLAN-MEMBERS @ s VEC:AT @ {: ms:^ :}
+   plan s c MEMBER-PLACE {: k:n :}
+   k ms VEC:COUNT = if s" {}" exit then
+   ms k VEC:AT MEMBER-KEYS @ ;
 
 \ Runs the quotation on each IRI and literal node of the query in node
 \ order, the order the constants first appear; the slots are in hash order.
@@ -120,14 +157,11 @@ private
    EACH-TERM
    work ARENA:RESET ;
 
-: KEY-LISTS? ( ^plan ^key str -- bool )
-   {: plan k:^ name:str :}
-   plan k KEY-MEMBERS@ name SET-LISTS? ;
-
-\ Whether the key's set lists the IRI at the node.
+\ Whether the key's set lists the constant at the node, which has a key name.
 : LISTED-KEY? ( ^plan n ^key -- bool )
    {: plan node:n k:^ :}
-   plan k plan node KEY-NAME drop KEY-LISTS? ;
+   k KEY-SET @ {: s:n :}
+   plan s node MEMBER-PLACE plan PLAN-MEMBERS @ s VEC:AT @ VEC:COUNT < ;
 
 : GRAPH-FITS? ( ^plan ^source -- bool )
    {: plan src:^ :}
@@ -207,13 +241,12 @@ private
       then
    loop cols it ITEM-COLUMNS ! ;
 
-\ A term as each record's slot is tested against it; a constant's JSON
-\ text, key name and datatype, or !(...)'s member texts, are work-arena copies.
+\ A term as each record's slot is tested against it; a constant's
+\ datatype, or !(...)'s member texts, are work-arena copies.
 STRUCTURE part-test DERIVE addr
    FIELD node n
    FIELD var bool
-   FIELD json str
-   FIELD key str
+   FIELD kept n  \ a constant's kept place, else -1
    FIELD known known-term
    FIELD members ^VEC:vector<str>  \ !(...)'s, else NULL-PTR
 ;STRUCTURE
@@ -231,20 +264,20 @@ STRUCTURE part-test DERIVE addr
       state each NODE-B@
    repeat drop ts ;
 
-\ Fills the test of the term at the node; TERM-JSON, KEY-NAME and
-\ NODE-KNOWN reuse their buffers, so their texts are copied.
+\ Fills the test of the term at the node; NODE-KNOWN reuses its buffer,
+\ so its datatype is copied.
 : PART-TEST! ( ^plan ^part-test n -- )
    {: plan pt:^ node:n :}
    plan TREE {: state :}
    node pt PART-TEST-NODE ! NULL-PTR pt PART-TEST-MEMBERS !
+   -1 pt PART-TEST-KEPT !
    state node VARIABLE? dup pt PART-TEST-VAR ! if exit then
    state node NEGATED? if
       plan state node NODE-A@ MEMBER-TEXTS pt PART-TEST-MEMBERS !
       exit
    then
    plan WORK-ARENA {: work:^ :}
-   plan node TERM-JSON work ARENA:COPY pt PART-TEST-JSON !
-   plan node KEY-NAME drop work ARENA:COPY pt PART-TEST-KEY !
+   plan node KEEP-TERM pt PART-TEST-KEPT !
    plan node NODE-KNOWN {: kt:^ :}
    pt PART-TEST-KNOWN {: own:^ :}
    kt KNOWN-TERM-URI @ own KNOWN-TERM-URI !
@@ -258,14 +291,14 @@ STRUCTURE part-test DERIVE addr
       plan parts i VEC:AT plan TREE triple i PART PART-TEST!
    loop parts ;
 
-\ Whether a column of shape and key k takes the constant of the known
-\ term and key name: the shape holds it and any key set lists it.
-: COLUMN-TAKES? ( ^plan n nullable<key> ^known-term str -- bool )
-   {: plan shape:n k term:^ name:str :}
-   plan shape term HOLDS?
+\ Whether a column of shape and key k takes the known term's constant: the
+\ shape holds it and any key set lists it.
+: COLUMN-TAKES? ( ^plan n nullable<key> ^known-term -- bool )
+   {: plan shape:n k term:^ :}
+   plan shape term HOLDS? 0= if false exit then
    k MATCH nullable
-      none OF ENDOF
-      some OF {: key:^ :} plan key name KEY-LISTS? and ENDOF
+      none OF true ENDOF
+      some OF {: key:^ :} plan term KNOWN-TERM-NODE @ key LISTED-KEY? ENDOF
    ;MATCH ;
 
 \ Whether the constant fits the slot: a column that takes it, the slot's
@@ -276,24 +309,18 @@ STRUCTURE part-test DERIVE addr
    ts NULL-PTR <> if ts sl OUTSIDE? exit then
    sl MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
-         plan shape k pt PART-TEST-KNOWN
-         pt PART-TEST-KEY @ COLUMN-TAKES?
+         plan shape k pt PART-TEST-KNOWN COLUMN-TAKES?
       ENDOF
-      term OF {: t:str :} pt PART-TEST-JSON @ t STR:= ENDOF
+      term OF {: t:str :} plan pt PART-TEST-KEPT @ t KEPT-SAME? ENDOF
    ;MATCH ;
 
 \ Whether the constant at the node fits the slot, tested in place, as a
-\ part-test kept per VALUES term would pass 1 MiB; only a keyed column
-\ costs its key name.
+\ part-test kept per VALUES term would pass 1 MiB.
 : TERM-FITS? ( ^plan n slot -- bool )
    {: plan node:n sl :}
    sl MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
-         plan shape k plan node NODE-KNOWN
-         k MATCH nullable
-            none OF s" " ENDOF
-            some OF drop plan node KEY-NAME drop ENDOF
-         ;MATCH COLUMN-TAKES?
+         plan shape k plan node NODE-KNOWN COLUMN-TAKES?
       ENDOF
       term OF {: t:str :} plan node t TERM-SAME? ENDOF
    ;MATCH ;
@@ -397,12 +424,14 @@ STRUCTURE part-test DERIVE addr
    plan PLAN-STORE @ {: st:^ :}
    st STORE-TERMS @ {: terms:^ :}
    st STORE-COLUMNS @ {: columns:^ :}
-   parts 1 VEC:AT PART-TEST-JSON @ {: t:str :}
+   plan parts 1 VEC:AT PART-TEST-KEPT @ KEPT-TEXT {: t:str has:bool :}
    plan PLAN-GRAPH @ {: g:str :}
    0 terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:< ;]
    SORT:PARTITION-POINT {: lo:n :}
-   lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
-   SORT:PARTITION-POINT {: hi:n :}
+   has 0= if lo else
+      lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
+      SORT:PARTITION-POINT
+   then {: hi:n :}
    0 columns VEC:COUNT [: columns swap VEC:AT @ st swap GRAPH-OF g STR:< ;]
    SORT:PARTITION-POINT {: from:n :}
    from columns VEC:COUNT

@@ -377,6 +377,8 @@ private
    al [type] plan ALLOC:NEW {: plan:^ :}
    al state SYNTAX-NODES @ SEG-COUNT 4 * ALLOC:BYTES drop
       plan PLAN-NUMBERS !
+   al VEC:NEW-BYTES plan PLAN-KEPT !
+   al 0 [type] ^VEC:vector<u8> VEC:NEW plan PLAN-PLACES !
    state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
    members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE

@@ -137,7 +137,7 @@ private
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
    where s" E'" +SQL
-   where plan plan k KEY-MEMBERS@ node KEYS-AMONG +ESCAPED
+   where plan k KEY-SET @ node KEYS-AMONG +ESCAPED
    where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
 
 \ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
@@ -145,7 +145,7 @@ private
 : +KEY-MATCH ( ^plan n ^key str ^rel -- ^rel )
    {: plan node:n k:^ alias:str where:^ :}
    plan NEW-SQL {: col:^ :} col k alias +KEY-COL where col +REL
-   plan plan k KEY-MEMBERS@ node KEYS-AMONG ONE-ELEMENT?
+   plan k KEY-SET @ node KEYS-AMONG ONE-ELEMENT?
    {: one:bool :}
    where one if s"  = (" else s"  = ANY(" then +SQL
    plan node k where +KEY-ARRAY
@@ -167,7 +167,7 @@ private
 : +KEYS-OF ( ^plan ^key n n ^rel -- n )
    {: plan key:^ shape:n c:n v:^ :}
    plan key shape c KEY-HOLDS? 0= if 0 exit then
-   plan plan key KEY-MEMBERS@ c KEYS-AMONG {: t:str :}
+   plan key KEY-SET @ c KEYS-AMONG {: t:str :}
    t STR:LEN 2 - {: len:n :}
    len 0= if 0 exit then
    v s" ," +SEP v t 1 len STR:SLICE +ESCAPED
@@ -349,6 +349,29 @@ private
       else plan out r +WORK-INDEX then
    loop ;
 
+\ A triple that reads a FROM item under one alias, its records, and their
+\ DISTINCT-AT at the subject, predicate and object, NULL-PTR until asked.
+STRUCTURE reader DERIVE addr
+   FIELD triple n
+   FIELD recs ^VEC:vector<n>
+   FIELD s ^VEC:vector<n>
+   FIELD p ^VEC:vector<n>
+   FIELD o ^VEC:vector<n>
+;STRUCTURE
+
+\ The triple over the records as a reader, in the work arena.
+: NEW-READER ( ^plan n ^VEC:vector<n> -- ^reader )
+   {: plan triple:n recs:^ :}
+   plan WORK-AL [type] reader ALLOC:NEW {: rd:^ :}
+   triple rd READER-TRIPLE ! recs rd READER-RECS !
+   NULL-PTR rd READER-S ! NULL-PTR rd READER-P ! NULL-PTR rd READER-O ! rd ;
+
+\ The reader's records' DISTINCT-AT part k, found at the first ask.
+: SLOTS-AT ( ^plan ^reader n -- ^VEC:vector<n> )
+   {: plan rd:^ k:n :}
+   k 0 = if rd READER-S else k 1 = if rd READER-P else rd READER-O then then
+   dup @ NULL-PTR = if plan rd READER-RECS @ k DISTINCT-AT over ! then @ ;
+
 \ The form of the records' columns at slot k: their one shape, the root
 \ of shapes of one root that differ, else generic.
 : COLUMNS-FORM ( ^plan ^VEC:vector<n> n -- n )
@@ -456,23 +479,23 @@ private
 
 \ Whether the records read the triple's constant IRI predicate and constant
 \ object at one slot each, the object's paired on the predicate's key column.
-: PAIRED? ( ^plan n ^VEC:vector<n> -- bool )
-   {: plan triple:n recs:^ :}
+: PAIRED? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
    plan TREE {: state :}
+   rd READER-TRIPLE @ {: triple:n :}
    state state triple 1 PART NODE-K N-IRI <> if false exit then
    state state triple 2 PART VARIABLE? if false exit then
-   plan recs 1 DISTINCT-AT LEN 1 <> if false exit then
-   plan recs 2 DISTINCT-AT LEN 1 <> if false exit then
-   recs 0 VEC:AT @ {: r:n :}
+   plan rd 1 SLOTS-AT LEN 1 <> if false exit then
+   plan rd 2 SLOTS-AT LEN 1 <> if false exit then
+   rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT PAIRED-ON? ;
 
 \ The triple's part k for the records under the alias: one slot where
 \ they read one column or term there, else their several columns.
-: +PART-SQL ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
-      ^clause -- )
-   {: plan triple:n recs:^ k:n alias:str occs:^ where:^ :}
-   plan TREE triple k PART {: node:n :}
-   plan recs k DISTINCT-AT {: cols:^ :}
+: +PART-SQL ( ^plan ^reader n str ^VEC:vector<binding> ^clause -- )
+   {: plan rd:^ k:n alias:str occs:^ where:^ :}
+   plan TREE rd READER-TRIPLE @ k PART {: node:n :}
+   plan rd k SLOTS-AT {: cols:^ :}
    cols LEN 1 = if
       plan node plan cols 0 VEC:AT @ k RECORD-SLOT alias occs where
       +SLOT exit
@@ -480,14 +503,15 @@ private
 
 \ The triple's slots from part first on for the records, of one description
 \ source, under the alias. A paired predicate's condition is its object's.
-: SLOTS-SQL ( ^plan n ^VEC:vector<n> str ^VEC:vector<binding>
-      ^clause n -- )
-   {: plan triple:n recs:^ alias:str occs:^ where:^ first:n :}
-   plan triple recs PAIRED? {: paired:bool :}
+: SLOTS-SQL ( ^plan ^reader str ^VEC:vector<binding> ^clause n -- )
+   {: plan rd:^ alias:str occs:^ where:^ first:n :}
+   plan rd PAIRED? {: paired:bool :}
    3 first do
       paired i 0<> and if
-         i 2 = if plan triple recs alias where +PAIRED then
-      else plan triple recs i alias occs where +PART-SQL then
+         i 2 = if
+            plan rd READER-TRIPLE @ rd READER-RECS @ alias where +PAIRED
+         then
+      else plan rd i alias occs where +PART-SQL then
    loop ;
 
 : +FROM ( ^relation str str -- )
@@ -503,18 +527,14 @@ private
       term OF drop false ENDOF
    ;MATCH ;
 
-\ Whether the records read part k from one slot.
-: ONE-SLOT? ( ^plan ^VEC:vector<n> n -- bool )
-   {: plan recs:^ k:n :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   plan recs k DISTINCT-AT LEN work mark ARENA:CUT 1 = ;
+\ Whether the reader's records read part k from one slot.
+: ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;
 
-\ Whether the records read one subject slot, a unique column.
-: UNIQUE-SUBJECT? ( ^plan ^VEC:vector<n> -- bool )
-   {: plan recs:^ :}
-   plan recs 0 ONE-SLOT? 0= if false exit then
-   plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
+\ Whether the reader's records read one subject slot, a unique column.
+: UNIQUE-SUBJECT? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   plan rd 0 ONE-SLOT? 0= if false exit then
+   plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
 
 \ Whether the node is an infix expression of the operator.
 : INFIX? ( ^syntax n str -- bool )
@@ -556,13 +576,14 @@ private
 
 \ Whether +CONSTANT matches a constant of the triple through a key, or
 \ PAIRED? pairs it: the records read it from one slot with a key.
-: PINS-KEY? ( ^plan n ^VEC:vector<n> -- bool )
-   {: plan triple:n recs:^ :}
+: PINS-KEY? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
    plan TREE {: state :}
+   rd READER-TRIPLE @ {: triple:n :}
    3 0 do
-      plan state triple i PART KEY-NAME nip
-      plan recs i ONE-SLOT? and
-      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
+      state state triple i PART NAMED?
+      plan rd i ONE-SLOT? and
+      plan rd READER-RECS @ 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then
    loop false ;
 
@@ -594,13 +615,14 @@ private
 
 \ The part of the triple holding a variable the records read from one
 \ slot with a key, and the list GROUP-IN finds for it; -1 and 0 for none.
-: KEYED-IN-SLOT ( ^plan n ^VEC:vector<n> -- n n )
-   {: plan triple:n recs:^ :}
+: KEYED-IN-SLOT ( ^plan ^reader -- n n )
+   {: plan rd:^ :}
    plan TREE {: state :}
+   rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    3 0 do
-      state triple i PART {: v:n :}
-      state v VARIABLE? plan recs i ONE-SLOT? and
-      plan recs 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and if
+      state rd READER-TRIPLE @ i PART {: v:n :}
+      state v VARIABLE? plan rd i ONE-SLOT? and
+      plan r i RECORD-SLOT HAS-KEY? and if
          plan v GROUP-IN {: list:n :}
          list 0<> if i list unloop exit then
       then
@@ -608,11 +630,11 @@ private
 
 \ Whether the triple's subject is a constant the records read from one
 \ column.
-: PINS-SUBJECT? ( ^plan n ^VEC:vector<n> -- bool )
-   {: plan triple:n recs:^ :}
-   plan TREE dup triple 0 PART VARIABLE? if false exit then
-   plan recs 0 ONE-SLOT? 0= if false exit then
-   plan recs 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
+: PINS-SUBJECT? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   plan TREE dup rd READER-TRIPLE @ 0 PART VARIABLE? if false exit then
+   plan rd 0 ONE-SLOT? 0= if false exit then
+   plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
 
 \ Adds to where that `from` holds the triple's constant subject, which
 \ makes the source's `unscoped` rows of that subject `from`'s.
@@ -629,50 +651,38 @@ private
 
 \ Adds to where, unless NULL-PTR, the triple's KEYED-IN-SLOT key match under
 \ alias, which narrows `rows` F and makes `unscoped` rows `from`'s.
-: +SLOT-IN ( ^plan n ^VEC:vector<n> str ^clause -- )
-   {: plan triple:n recs:^ alias:str where:^ :}
+: +SLOT-IN ( ^plan ^reader str ^clause -- )
+   {: plan rd:^ alias:str where:^ :}
    where NULL-PTR = if exit then
-   plan triple recs KEYED-IN-SLOT {: k:n list:n :}
+   plan rd KEYED-IN-SLOT {: k:n list:n :}
    k -1 = if exit then
-   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl :}
    sl KEY-OF {: key:^ :}
    plan NEW-SQL {: v:^ :}
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias SLOT-SQL NULL-PTR +STRICT ;
 
-\ A triple that reads a FROM item under one alias, and its records.
-STRUCTURE reader DERIVE addr
-   FIELD triple n
-   FIELD recs ^VEC:vector<n>
-;STRUCTURE
-
-: +READER ( n ^VEC:vector<n> ^VEC:vector<reader> -- )
-   {: triple:n recs:^ rs:^ :}
-   rs VEC:PUSH {: r:^ :}
-   triple r READER-TRIPLE ! recs r READER-RECS ! ;
-
-\ The triple over the records as the one reader, in the work arena.
-: NEW-READERS ( ^plan n ^VEC:vector<n> -- ^VEC:vector<reader> )
-   {: plan triple:n recs:^ :}
-   plan WORK-AL 0 [type] reader VEC:NEW {: rs:^ :}
-   triple recs rs +READER rs ;
+\ A list of the one reader, in the work arena.
+: NEW-READERS ( ^plan ^reader -- ^VEC:vector<^reader> )
+   {: plan rd:^ :}
+   plan WORK-AL 0 [type] ^reader VEC:NEW {: rs:^ :}
+   rd rs VEC:PUSH ! rs ;
 
 \ The first reader the test holds of, else NULL-PTR.
-: FIRST-READER ( ^plan ^VEC:vector<reader>
-      [ ^plan n ^VEC:vector<n> -- bool ] -- ^reader )
+: FIRST-READER ( ^plan ^VEC:vector<^reader> [ ^plan ^reader -- bool ]
+      -- ^reader )
    {: plan rs:^ test :}
    rs VEC:COUNT 0 ?do
-      rs i VEC:AT {: r:^ :}
-      plan r READER-TRIPLE @ r READER-RECS @ test execute
-      if r unloop exit then
+      rs i VEC:AT @ {: r:^ :}
+      plan r test execute if r unloop exit then
    loop NULL-PTR ;
 
 \ Writes into r the FROM item a row's readers read through: the source's
 \ `unscoped` where any is PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?.
-: +TRIPLE-FROM ( ^plan ^VEC:vector<reader> str ^relation -- )
+: +TRIPLE-FROM ( ^plan ^VEC:vector<^reader> str ^relation -- )
    {: plan rs:^ alias:str r:^ :}
    r RELATION-WHERE @ {: where:^ :}
-   plan rs 0 VEC:AT READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   plan rs 0 VEC:AT @ READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
    src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
    wide STR:LEN 0= if r own alias +FROM exit then
@@ -682,7 +692,7 @@ STRUCTURE reader DERIVE addr
    plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
       r wide alias +FROM
-      plan kr READER-TRIPLE @ kr READER-RECS @ alias where +SLOT-IN exit
+      plan kr alias where +SLOT-IN exit
    then
    plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
    sr NULL-PTR = if r own alias +FROM exit then
@@ -707,11 +717,12 @@ STRUCTURE reader DERIVE addr
    then
    plan row SUBJECT-ROW-NODE @ node SAME-NODE? ;
 
-\ The group's row the records read for the subject node, else -1.
-: FIND-ROW ( ^plan n ^VEC:vector<n> ^relation -- n )
-   {: plan node:n recs:^ group:^ :}
-   plan recs UNIQUE-SUBJECT? 0= if -1 exit then
-   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+\ The group's row the reader's records read for its subject, else -1.
+: FIND-ROW ( ^plan ^reader ^relation -- n )
+   {: plan rd:^ group:^ :}
+   plan rd UNIQUE-SUBJECT? 0= if -1 exit then
+   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    group RELATION-ROWS @ {: rows:^ :}
    rows LEN 0 ?do
       plan rows i VEC:AT node src ROW-OF? if i unloop exit then
@@ -725,12 +736,13 @@ STRUCTURE reader DERIVE addr
       dup group RELATION-ROWS !
    then ;
 
-\ Keeps the row the records read under the alias for the subject node
+\ Keeps the row the reader's records read under the alias for its subject
 \ when their subject slot is unique.
-: KEEP-ROW ( ^plan n ^VEC:vector<n> str ^relation -- )
-   {: plan node:n recs:^ alias:str group:^ :}
-   plan recs UNIQUE-SUBJECT? 0= if exit then
-   plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
+: KEEP-ROW ( ^plan ^reader str ^relation -- )
+   {: plan rd:^ alias:str group:^ :}
+   plan rd UNIQUE-SUBJECT? 0= if exit then
+   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan group ROWS VEC:PUSH {: row:^ :}
    node row SUBJECT-ROW-NODE !
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
@@ -760,48 +772,45 @@ STRUCTURE reader DERIVE addr
 
 \ Adds the item to the readers when FIND-ROW finds the group's row k for
 \ its records.
-: +ROW-READER ( ^plan ^item n ^relation ^VEC:vector<reader> -- )
+: +ROW-READER ( ^plan ^item n ^relation ^VEC:vector<^reader> -- )
    {: plan x:^ k:n group:^ rs:^ :}
    plan x JOINED-RECS {: recs:^ :}
    recs NULL-PTR = if exit then
-   x ITEM-NODE @ {: triple:n :}
-   plan TREE triple 0 PART {: node:n :}
-   plan node recs group FIND-ROW k <> if exit then
-   triple recs rs +READER ;
+   plan x ITEM-NODE @ recs NEW-READER {: rd:^ :}
+   plan rd group FIND-ROW k <> if exit then
+   rd rs VEC:PUSH ! ;
 
-\ The readers of the group's last kept row: the triple, then each later
-\ driver of its run whose subject is its variable, which r keeps it for.
-: READERS ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
-      -- ^VEC:vector<reader> )
-   {: plan items:^ at:n to:n recs:^ group:^ :}
-   items at VEC:AT ITEM-NODE @ {: triple:n :}
-   plan triple recs NEW-READERS {: rs:^ :}
-   plan recs UNIQUE-SUBJECT? 0= if rs exit then
+\ The readers of the group's last kept row: rd, then each later driver of
+\ its run whose subject is its variable, which the group keeps the row for.
+: READERS ( ^plan ^VEC:vector<item> n n ^reader ^relation
+      -- ^VEC:vector<^reader> )
+   {: plan items:^ at:n to:n rd:^ group:^ :}
+   plan rd NEW-READERS {: rs:^ :}
+   plan rd UNIQUE-SUBJECT? 0= if rs exit then
    plan TREE {: state :}
-   state state triple 0 PART VARIABLE? 0= if rs exit then
+   state state rd READER-TRIPLE @ 0 PART VARIABLE? 0= if rs exit then
    group RELATION-ROWS @ LEN 1- {: k:n :}
    to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop rs ;
 
-\ A pattern whose live choices are records of one description source, and
-\ its occurrences: it reads its subject's row in the group, else joins it.
-: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^VEC:vector<n> ^relation
+\ Item at, rd's pattern over one description source's live records, and its
+\ occurrences: it reads its subject's row in the group, else joins it.
+: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^reader ^relation
       -- ^VEC:vector<binding> )
-   {: plan items:^ at:n to:n recs:^ group:^ :}
-   items at VEC:AT ITEM-NODE @ {: triple:n :}
+   {: plan items:^ at:n to:n rd:^ group:^ :}
+   rd READER-TRIPLE @ {: triple:n :}
    group RELATION-WHERE @ {: where:^ :}
-   plan TREE triple 0 PART {: node:n :}
-   plan node recs group FIND-ROW {: k:n :}
+   plan rd group FIND-ROW {: k:n :}
    k -1 > if
       plan plan triple 1 OCCURRENCES NEW-BINDINGS {: occs:^ :}
       group RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @ {: kept:str :}
-      plan triple recs kept occs where 1 SLOTS-SQL occs exit
+      plan rd kept occs where 1 SLOTS-SQL occs exit
    then
    plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
    plan NEXT-ALIAS {: alias:str :}
-   plan node recs alias group KEEP-ROW
-   plan items at to recs group READERS {: rs:^ :}
+   plan rd alias group KEEP-ROW
+   plan items at to rd group READERS {: rs:^ :}
    plan rs alias group +TRIPLE-FROM
-   plan triple recs alias occs where 0 SLOTS-SQL occs ;
+   plan rd alias occs where 0 SLOTS-SQL occs ;
 
 \ Adds the source's `rows` c under u to where.
 : +ROWS-OK ( ^plan ^source ^clause -- )
@@ -823,18 +832,19 @@ STRUCTURE reader DERIVE addr
    {: plan triple:n recs:^ r:^ rows:bool more:n bare:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
+   plan triple recs NEW-READER {: rd:^ :}
    bare if NULL-PTR NULL-PTR
    else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
    from where NULL-PTR r INIT-RELATION
    bare 0= if
       rows if
          plan plan recs 0 VEC:AT @ SOURCE@ r +ROWS-FROM
-         plan triple recs s" u" where +SLOT-IN
-      else plan plan triple recs NEW-READERS s" u" r +TRIPLE-FROM then
+         plan rd s" u" where +SLOT-IN
+      else plan plan rd NEW-READERS s" u" r +TRIPLE-FROM then
    then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
-   plan triple recs s" u" occs where 0 SLOTS-SQL
+   plan rd s" u" occs where 0 SLOTS-SQL
    plan occs where more JOINS r RELATION-BINDINGS !
    work mark ARENA:CUT ;
 

@@ -348,8 +348,15 @@ STRUCTURE plan DERIVE addr
    FIELD arguments ^segs<n>
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
-   \ 4 B per node PARSE made: its term's parameter number, 0 for none.
+   \ 4 B per node PARSE made, two u16, each 0 for none and below 65,536 in
+   \ 16,384 characters: its term's parameter number, its kept place and 1.
    FIELD numbers ^u8
+   \ 4 B per kept place, a triple part's or GRAPH's constant: its text's
+   \ place in the store's texts, their count where the store states none.
+   FIELD kept ^VEC:vector<u8>
+   \ By key set, NULL-PTR until asked: 4 B per kept place, the place of
+   \ its key name among the set's members and 1, 0 until asked.
+   FIELD places ^VEC:vector<^VEC:vector<u8>>
    FIELD variables ^VEC:vector<name>
    \ At the variable count less a key, the newest one with that key, else -1.
    FIELD heads ^VEC:vector<n>

@@ -131,10 +131,43 @@ private
 : TERM-PARAMETER ( ^plan n -- n )
    {: plan node:n :}
    plan PLAN-NUMBERS @ node ENTRY {: at :}
-   at LE:U32@ {: k:n :}
+   at LE:U16@ {: k:n :}
    k 0<> if k exit then
    plan node NEW-PARAMETER {: new:n :}
-   new at LE:U32! new ;
+   new at LE:U16! new ;
+
+\ The constant node's kept place, -1 until KEEP-TERM gives it one.
+: KEPT-TERM ( ^plan n -- n )
+   {: plan node:n :}
+   plan PLAN-NUMBERS @ node ENTRY 2 + LE:U16@ 1- ;
+
+\ The constant node's kept place, given at its first use with its text
+\ found once among the store's texts.
+: KEEP-TERM ( ^plan n -- n )
+   {: plan node:n :}
+   plan node KEPT-TERM {: had:n :}
+   had 0< 0= if had exit then
+   plan PLAN-KEPT @ {: kept:^ :}
+   kept VEC:COUNT 4 / {: k:n :}
+   kept k 1+ 4 * VEC:ENSURE
+   plan PLAN-STORE @ STORE-TEXTS @ plan node TERM-JSON FIND-MEMBER
+   kept k 4 * VEC:AT LE:U32!
+   k 1+ plan PLAN-NUMBERS @ node ENTRY 2 + LE:U16! k ;
+
+\ Kept place k's text among the store's texts and true, or false where
+\ the store states none: an absent store term fits no slot or graph.
+: KEPT-TEXT ( ^plan n -- str bool )
+   {: plan k:n :}
+   plan PLAN-STORE @ STORE-TEXTS @ {: texts:^ :}
+   plan PLAN-KEPT @ k 4 * VEC:AT LE:U32@ {: m:n :}
+   m texts VEC:COUNT = if s" " false exit then
+   texts m VEC:AT MEMBER-NAME @ true ;
+
+\ Whether the store's text t is kept place k's.
+: KEPT-SAME? ( ^plan n str -- bool )
+   {: plan k:n t:str :}
+   plan k KEPT-TEXT {: s:str has:bool :}
+   has if s t STR:= else false then ;
 
 \ The IRI or literal node's JSON text, copied once into its parameter's
 \ argument: it lives as long as the plan.
