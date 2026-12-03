@@ -152,27 +152,34 @@ create LONG-SRC 1048600 allot
    a X @ DECIMAL:SET
    X @ places DECIMAL:CEIL  want X= ;
 
+: CEILED-QUOTIENT= ( str str n str -- )
+   {: a:str b:str places:n want:str :}
+   a X @ DECIMAL:SET  b Y @ DECIMAL:SET
+   X @ Y @ places DECIMAL:DIV-CEIL  want X= ;
+
 : SQUARE ( -- )
    s" 123456789012345678.9" X @ DECIMAL:SET
    X @ X @ DECIMAL:MUL
    s" 15241578753238836750190519987501905.21" X= ;
 
-: SELF-QUOTIENT ( -- )
+: SELF-QUOTIENT ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+   {: w :}
    s" 123456789012345678.9" X @ DECIMAL:SET
-   X @ X @ 4 DECIMAL:DIV  s" 1.0000" X= ;
+   X @ X @ 4 w execute  s" 1.0000" X= ;
 
 \ A zero divisor is rejected and X keeps its value.
-: DIVISOR-REJECTED ( -- )
+: DIVISOR-REJECTED ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+   {: w :}
    s" 7.25" X @ DECIMAL:SET  s" 0" Y @ DECIMAL:SET
-   [: X @ Y @ 2 DECIMAL:DIV ;] DECIMAL:E-DIVISOR TTHROWSQ
+   [: X @ Y @ 2 w execute ;] DECIMAL:E-DIVISOR TTHROWSQ
    s" 7.25" X= ;
 
 \ A quotient's place count outside 0 through 16383 is rejected and X keeps
 \ its value.
-: DIV-PLACES-REJECTED ( n -- )
-   {: n:n :}
+: DIV-PLACES-REJECTED ( n [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+   {: n:n w :}
    s" 7.25" X @ DECIMAL:SET  s" 2" Y @ DECIMAL:SET
-   [: X @ Y @ n DECIMAL:DIV ;] DECIMAL:E-SCALE TTHROWSQ
+   [: X @ Y @ n w execute ;] DECIMAL:E-SCALE TTHROWSQ
    s" 7.25" X= ;
 
 \ A place count outside 0 through 16383 is rejected and X keeps its value.
@@ -227,18 +234,29 @@ create LONG-SRC 1048600 allot
    s" 1e65535" X @ DECIMAL:SET  X @ Y @ DECIMAL:MUL
    s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
 
+\ A quotient past 131072 whole digits only once rounded up is rejected and X
+\ keeps its value.
+: CEIL-OVERFLOW ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .1" v VEC:APPEND
+   v VEC:BYTES X @ DECIMAL:SET  s" 1" Y @ DECIMAL:SET
+   [: X @ Y @ 0 DECIMAL:DIV-CEIL ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X= ;
+
 \ A quotient past 131072 whole digits is rejected and X keeps its value.
-: DIV-OVERFLOW ( -- )
+: DIV-OVERFLOW ( [ ^DECIMAL:number ^DECIMAL:number n -- ] -- )
+   {: w :}
    s" 1e131071" X @ DECIMAL:SET  s" 0.1" Y @ DECIMAL:SET
-   [: X @ Y @ 0 DECIMAL:DIV ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   [: X @ Y @ 0 w execute ;] DECIMAL:E-OVERFLOW TTHROWSQ
    s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE
-   s" 1" Y @ DECIMAL:SET  X @ Y @ 0 DECIMAL:DIV
+   s" 1" Y @ DECIMAL:SET  X @ Y @ 0 w execute
    s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
 
 : OVERFLOW-REJECTED ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: v SUM-OVERFLOW ;] [: v VEC:DELETE ;] finally
-   MUL-OVERFLOW  DIV-OVERFLOW ;
+   [: v SUM-OVERFLOW  v CEIL-OVERFLOW ;] [: v VEC:DELETE ;] finally
+   MUL-OVERFLOW
+   ['] DECIMAL:DIV DIV-OVERFLOW  ['] DECIMAL:DIV-CEIL DIV-OVERFLOW ;
 
 \ The text is rejected and X keeps its value.
 : REJECTED ( str -- )
@@ -306,6 +324,9 @@ TYPED-VARIABLE X$ ^VEC:vector<u8>
 TYPED-VARIABLE Y$ ^VEC:vector<u8>
 TYPED-VARIABLE WANT$ ^VEC:vector<u8>
 TYPED-VARIABLE GOT$ ^VEC:vector<u8>
+\ A quotient and a bound on it.
+TYPED-VARIABLE Q ^DECIMAL:number
+TYPED-VARIABLE W ^DECIMAL:number
 
 : BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
@@ -665,6 +686,32 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    X @ Y @ places DECIMAL:DIV
    X @ TEXT-OF AGREES true ;
 
+\ q = x DIV-CEIL y to n places and u = 10^-n give q*y >= x > (q-u)*y, both
+\ reversed for a negative y; an exact x has n more places than y.
+: CEIL-OK? ( -- bool )
+   A @ DRAW-COLUMNS  B @ DRAW-COLUMNS
+   B @ TOP 0 < if 1 B @ PUT then
+   2 PROP:RND% 0<> {: exact:bool :}
+   exact if MUL-COLUMNS  R @ A @ COPY then
+   MOST-SCALE PROP:RND%  MOST-SCALE PROP:RND%
+   2 PROP:RND% 0<>  2 PROP:RND% 0<>
+   {: sb:n places:n na:bool nb:bool :}
+   exact if sb places + else MOST-SCALE PROP:RND% then {: sa:n :}
+   X$ @ EMPTY  Y$ @ EMPTY  GOT$ @ EMPTY
+   A @ 0 sa na X$ @ SPELL  B @ 0 sb nb Y$ @ SPELL
+   s"  / " NAMED  s"  to " PROP:NOTE  places FMT:INT$ PROP:NOTE
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   X @ Q @ DECIMAL:COPY  Q @ Y @ places DECIMAL:DIV-CEIL
+   s" -1e-" GOT$ @ VEC:APPEND  places FMT:INT$ GOT$ @ VEC:APPEND
+   GOT$ @ W @ SET-X  W @ Q @ DECIMAL:ADD  W @ Y @ DECIMAL:MUL
+   Q @ Y @ DECIMAL:MUL
+   nb if -1 else 1 then {: sign:n :}
+   Q @ X @ DECIMAL:COMPARE sign * 0<
+   if s" q*y on the wrong side of x" PROP:FAIL then
+   X @ W @ DECIMAL:COMPARE sign *  1
+   s" x COMPARE (q-u)*y, times y's sign" PROP:AGREE
+   true ;
+
 \ The byte in the plain text and the underscored one.
 : BOTH+ ( n -- )
    dup X$ @ PUT  Y$ @ PUT ;
@@ -789,13 +836,14 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : OPEN ( -- )
    BYTES A !  BYTES B !  BYTES R !  BYTES REST !
    BYTES X$ !  BYTES Y$ !  BYTES WANT$ !  BYTES GOT$ !
+   HEAP:ALLOCATOR DECIMAL:NEW Q !  HEAP:ALLOCATOR DECIMAL:NEW W !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED ! ;
 
 : CLOSE ( -- )
    A @ VEC:DELETE  B @ VEC:DELETE  R @ VEC:DELETE  REST @ VEC:DELETE
    X$ @ VEC:DELETE  Y$ @ VEC:DELETE  WANT$ @ VEC:DELETE
-   GOT$ @ VEC:DELETE ;
+   GOT$ @ VEC:DELETE  Q @ DECIMAL:DELETE  W @ DECIMAL:DELETE ;
 
 : NUMBER-CASES ( -- )
    s" 999999999999999999" s" 1" s" 1000000000000000000" SUM=
@@ -855,7 +903,16 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    \ The estimate is one too large and algorithm D adds the divisor back.
    s" 999999999000000000000000000" s" 999999999000000000000000001" 2
    s" 1.00" QUOTIENT=
-   SELF-QUOTIENT
+   ['] DECIMAL:DIV SELF-QUOTIENT
+   s" 1" s" 3" 0 s" 1" CEILED-QUOTIENT=
+   s" -1" s" 3" 0 s" 0" CEILED-QUOTIENT=
+   s" 1" s" -3" 0 s" 0" CEILED-QUOTIENT=
+   s" -1" s" -3" 0 s" 1" CEILED-QUOTIENT=
+   s" 6" s" 3" 0 s" 2" CEILED-QUOTIENT=
+   s" 10" s" 3" 2 s" 3.34" CEILED-QUOTIENT=
+   s" -10" s" 3" 2 s" -3.33" CEILED-QUOTIENT=
+   s" 1.00000000000000000001" s" 1" 0 s" 2" CEILED-QUOTIENT=
+   ['] DECIMAL:DIV-CEIL SELF-QUOTIENT
    s" 2.5" 2 s" 2.50" ROUNDED=
    s" 2.345" 2 s" 2.35" ROUNDED=
    s" -2.345" 2 s" -2.35" ROUNDED=
@@ -877,7 +934,12 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    -1 ['] DECIMAL:ROUND PLACES-REJECTED  16384 ['] DECIMAL:ROUND PLACES-REJECTED
    -1 ['] DECIMAL:CEIL PLACES-REJECTED  16384 ['] DECIMAL:CEIL PLACES-REJECTED
    SCALE-REJECTED  SCALE-ADMITTED  OVERFLOW-REJECTED
-   DIVISOR-REJECTED  -1 DIV-PLACES-REJECTED  16384 DIV-PLACES-REJECTED
+   ['] DECIMAL:DIV DIVISOR-REJECTED
+   -1 ['] DECIMAL:DIV DIV-PLACES-REJECTED
+   16384 ['] DECIMAL:DIV DIV-PLACES-REJECTED
+   ['] DECIMAL:DIV-CEIL DIVISOR-REJECTED
+   -1 ['] DECIMAL:DIV-CEIL DIV-PLACES-REJECTED
+   16384 ['] DECIMAL:DIV-CEIL DIV-PLACES-REJECTED
    OPEN
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
    s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
@@ -886,6 +948,8 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" decimal product" T-LABEL  PROPERTY-RUN [: MUL-OK? ;] PROP:CHECK TTRUE
    s" decimal round" T-LABEL  PROPERTY-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE
    s" decimal quotient" T-LABEL  PROPERTY-RUN [: DIV-OK? ;] PROP:CHECK TTRUE
+   s" decimal ceiling quotient" T-LABEL
+   PROPERTY-RUN [: CEIL-OK? ;] PROP:CHECK TTRUE
    s" decimal exact" T-LABEL  PROPERTY-RUN [: EXACT-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    CLOSE ;

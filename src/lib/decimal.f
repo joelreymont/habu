@@ -9,8 +9,8 @@
 \ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
 \ SAME?, COMPARE, MUL, ROUND and DIV follow PostgreSQL numeric's add_var, add_abs,
 \ sub_abs, cmp_abs, mul_var, round_var and div_var; CEIL rounds toward
-\ positive infinity. MUL multiplies schoolbook in base 10^9, the halves
-\ of each limb, so a half-product fits a cell,
+\ positive infinity and DIV-CEIL divides rounding so. MUL multiplies schoolbook
+\ in base 10^9, the halves of each limb, so a half-product fits a cell,
 \ carrying as it goes. DIV divides by Knuth's algorithm D (TAOCP 4.3.1) in
 \ base 10^9 halves and rounds by the remainder: up when twice it is at least
 \ the divisor. A one-half divisor needs no short division: its second half
@@ -40,7 +40,7 @@ public
    ERROR:CODE E-TEXT
 -9462 s" a scale outside PostgreSQL numeric's 0 through 16383 decimals"
    ERROR:CODE E-SCALE
--9463 s" a DECIMAL:DIV divisor of zero" ERROR:CODE E-DIVISOR
+-9463 s" a DECIMAL:DIV or DIV-CEIL divisor of zero" ERROR:CODE E-DIVISOR
 -9464 s" a result past PostgreSQL numeric's 131072 whole digits"
    ERROR:CODE E-OVERFLOW
 
@@ -687,30 +687,44 @@ private
       a b <> if a b > unloop exit then
    -1 +loop true ;
 
+: REMAINS? ( ^VEC:vector<n> n -- bool )
+   {: u:^ n:n :}
+   0 n 0 ?do u i LIMB or loop  0<> ;
+
 \ x becomes the halves u over v to n places, negative when x's and y's signs
-\ differ.
-: DIVIDED ( ^number ^number ^VEC:vector<n> ^VEC:vector<n> n -- )
-   {: x:^ y:^ u:^ v:^ n:n :}
+\ differ; toward positive infinity when ceil, else half away from zero.
+: DIVIDED ( ^number ^number ^VEC:vector<n> ^VEC:vector<n> n bool -- )
+   {: x:^ y:^ u:^ v:^ n:n ceil:bool :}
    \ Even, for PACK, and a limb more, so INCREMENT never allocates.
    u VEC:COUNT  v VEC:COUNT -  1+ 2 / 1+ 2 * {: k:n :}
    x NUMBER-ALLOCATOR @  k [type] n VEC:NEW {: q:^ :}
+   x NEG? bool>n  y NEG? bool>n <> {: differ:bool :}
    u v q DIVIDE
-   u v v VEC:COUNT ROUNDS-UP? {: up:bool :}
+   ceil if differ 0=  u v VEC:COUNT REMAINS?  and
+   else u v v VEC:COUNT ROUNDS-UP? then {: up:bool :}
    q PACK  up if q INCREMENT then
    q n KEPT
-   x NEG? bool>n  y NEG? bool>n <>  q VEC:COUNT 0<>  and
-   {: neg:bool :}
+   differ  q VEC:COUNT 0<>  and {: neg:bool :}
    x LIMBS VEC:DELETE  q x NUMBER-LIMBS !
    n x NUMBER-SCALE !  neg x NUMBER-NEGATIVE ! ;
 
 \ x becomes x shifted up e digits, when e is positive, over the halves v, to
-\ n places.
-: DIVIDE-BY ( ^number ^number ^VEC:vector<n> n n -- )
-   {: x:^ y:^ v:^ e:n n:n :}
+\ n places, rounded as DIVIDED rounds by ceil.
+: DIVIDE-BY ( ^number ^number ^VEC:vector<n> n n bool -- )
+   {: x:^ y:^ v:^ e:n n:n ceil:bool :}
    v TRIM
    x NUMBER-ALLOCATOR @  x LIMBS  e 0 max  v VEC:COUNT 1+  HALVES
    {: u:^ :}
-   [: x y u v n DIVIDED ;] [: u VEC:DELETE ;] finally ;
+   [: x y u v n ceil DIVIDED ;] [: u VEC:DELETE ;] finally ;
+
+\ x becomes x over y to n places, rounded as DIVIDED rounds by ceil.
+: QUOTIENT ( ^number ^number n bool -- )
+   {: x:^ y:^ n:n ceil:bool :}
+   n 0 <  n MOST-DECIMALS >  or if n PLACES then
+   y LIMBS VEC:COUNT 0= if DIVISOR then
+   y NUMBER-SCALE @ n +  x NUMBER-SCALE @ - {: e:n :}
+   x NUMBER-ALLOCATOR @  y LIMBS  e negate 0 max  0 HALVES {: v:^ :}
+   [: x y v e n ceil DIVIDE-BY ;] [: v VEC:DELETE ;] finally ;
 
 public
 
@@ -830,13 +844,11 @@ public
 
 \ Half away from zero, to exactly n places; the second number may be the
 \ first; a rejected count, divisor or quotient leaves the first as it was.
-: DIV ( ^number ^number n -- )
-   {: x:^ y:^ n:n :}
-   n 0 <  n MOST-DECIMALS >  or if n PLACES then
-   y LIMBS VEC:COUNT 0= if DIVISOR then
-   y NUMBER-SCALE @ n +  x NUMBER-SCALE @ - {: e:n :}
-   x NUMBER-ALLOCATOR @  y LIMBS  e negate 0 max  0 HALVES {: v:^ :}
-   [: x y v e n DIVIDE-BY ;] [: v VEC:DELETE ;] finally ;
+: DIV ( ^number ^number n -- )  false QUOTIENT ;
+
+\ Toward positive infinity, to exactly n places; the second number may be the
+\ first; a rejected count, divisor or quotient leaves the first as it was.
+: DIV-CEIL ( ^number ^number n -- )  true QUOTIENT ;
 
 \ -1, 0 or 1 as the first number is below, equal to or above the second.
 : COMPARE ( ^number ^number -- n )
