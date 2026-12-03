@@ -473,6 +473,12 @@ private
 : PART-AT ( ^spread n -- ^spread-part )
    swap SPREAD-PARTS @ swap VEC:AT ;
 
+: LAST-PART ( ^spread -- ^spread-part ) dup PART-COUNT 1- PART-AT ;
+
+\ Whether the spread ends in a term part, of shape GENERIC, which holds
+\ the terms its other part's shape does not.
+: TERM-PART? ( ^spread -- bool ) LAST-PART SPREAD-PART-SHAPE @ 0< ;
+
 \ Appends the part's value: its sql where set, else its column under alias.
 : +PART-UNDER ( ^rel ^spread-part str -- )
    {: v:^ p:^ alias:str :}
@@ -507,10 +513,13 @@ private
    [: sp swap PART-AT SPREAD-PART-SHAPE @ plan swap x ONE-ROOT? ;]
    [: sp SPREAD-ALIAS @ +PART-UNDER ;] SPREAD-COLUMNS ;
 
-\ Appends the part's term: its shape's output function of its SQL.
+\ Appends the part's term: its shape's output function of its SQL, a term
+\ part's SQL itself.
 : +PART-TERM ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   v plan p SPREAD-PART-SHAPE @ SHAPE@ SHAPE-OUT @ +SQL
+   p SPREAD-PART-SHAPE @ {: x:n :}
+   x 0< if v p alias +PART-UNDER exit then
+   v plan x SHAPE@ SHAPE-OUT @ +SQL
    v s" (" +SQL v p alias +PART-UNDER v s" )" +SQL ;
 
 \ The terms of the spread's columns whose number q chooses.
@@ -611,6 +620,17 @@ private
    v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
    one 0= if v s" )" +SQL then v ;
 
+\ Appends what a native value of shape t equals in spread sp: its columns
+\ of t's root, else t's input function of sp's term part; answers false
+\ for neither, as no other column holds a term of t.
+: +SPREAD-SAME ( ^plan ^rel n ^spread -- bool )
+   {: plan v:^ t:n sp:^ :}
+   plan t sp ROOT-COLUMNS {: cs:^ :}
+   cs EMPTY? 0= if v cs +REL true exit then
+   sp TERM-PART? 0= if false exit then
+   v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
+   v sp LAST-PART sp SPREAD-ALIAS @ +PART-UNDER v s" )" +SQL true ;
+
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ empty if one, `false` if none fits; native meets generic by its root.
 : SAME-SQL ( ^plan ^binding ^binding -- ^rel )
@@ -634,9 +654,9 @@ private
          plan shape SHAPE@ SHAPE-IN @ {: f:str :}
          v f y +CALL-OF plan v x y f +DIGEST-OF v exit
       then
-      plan shape sp ROOT-COLUMNS {: cs:^ :}
-      cs EMPTY? if plan TEXTS s" false" TEXT-REL exit then
-      v cs +REL
+      plan v shape sp +SPREAD-SAME 0= if
+         plan TEXTS s" false" TEXT-REL exit
+      then
    else v y +BINDING then v ;
 
 \ The constant's value, a binding outside any scope.

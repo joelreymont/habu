@@ -2169,7 +2169,7 @@ HEAVY-SLICE-READ
    s" SELECT DISTINCT ?p WHERE{{?s?p?o VALUES ?p{<urn:p:1>}}UNION{?p<urn:seed>?o}}"
    src al PAIR-SQL {: mixed:str :}
    mixed s" EXISTS (" STR:COUNT-SUB 0 T=
-   mixed s\"  GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION"
+   mixed s\"  GROUP BY t.id(E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb),CASE WHEN "
    STR:COUNT-SUB 1 T=
    mixed s"  GROUP BY t3.s)" STR:COUNT-SUB 1 T=
    s" a constant source sharing a table with a column source groups" T-LABEL
@@ -2293,7 +2293,7 @@ HEAVY-SLICE-READ
    got s" k.node_rows AS u" STR:COUNT-SUB 1 T=
    got s" k.fact_rows AS u" STR:COUNT-SUB 1 T=
    got s" k.label AS" STR:COUNT-SUB 0 T=  got s" k.fact AS" STR:COUNT-SUB 0 T=
-   got s" k.name_term(u.kind) AS v1, u.label AS v2, (u.ok AND u.labelled AND "
+   got s" u.kind AS v1_0, NULL::jsonb AS v1_1, u.label AS v2, (u.ok AND u.labelled AND "
    STR:COUNT-SUB 1 T=
    got s" u.flabel AS v2, (u.ok AND " STR:COUNT-SUB 1 T=
    got s" ) AS t1 WHERE t1.ok)" STR:COUNT-SUB 1 T=
@@ -2992,6 +2992,55 @@ HEAVY-SLICE-READ
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p> ?o } GROUP BY ?o"
    al CARRIES s" GROUP BY t1.o_text,t1.o_num)" STR:COUNT-SUB 1 T= ;
 
+\ Appends a source of urn:p on table t, its subject an id and its object o.
+: +OBJECT-SOURCE ( str str ^VEC:vector<u8> -- ) {: t:str o:str out:^ :}
+   s\" {\"from\": \"" out VEC:APPEND t out VEC:APPEND
+   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": " out VEC:APPEND
+   o out VEC:APPEND s" }" out VEC:APPEND ;
+
+\ A store of two sources of urn:p, on k.f and k.e, their objects a and b.
+: OBJECTS-STORE ( str str ^ALLOC:allocator -- str ) {: a:str b:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [" out VEC:APPEND
+   s" k.f" a out +OBJECT-SOURCE s" , " out VEC:APPEND
+   s" k.e" b out +OBJECT-SOURCE s" ]}" out VEC:APPEND out VEC:BYTES ;
+
+: NATIVE-OBJECT ( -- str ) s\" {\"col\": \"o\", \"shape\": \"id\"}" ;
+
+: IRI-OBJECT ( -- str )
+   s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}" ;
+
+\ The statement of ?o over urn:p on OBJECTS-STORE of a and b.
+: OBJECTS-SQL ( str str ^ALLOC:allocator -- str ) {: a:str b:str al:^ :}
+   s" SELECT ?o WHERE { ?s <urn:p> ?o }" a b al OBJECTS-STORE al PAIR-SQL ;
+
+\ Statement got carries ?o's native column and IRI-OBJECT's term part.
+: CARRIES-CONSTANT ( str -- ) {: got:str :}
+   got s" u.o AS v1_0, NULL::jsonb AS v1_1" STR:COUNT-SUB 1 T=
+   got s\" k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb) AS v1_0, CASE WHEN k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb) IS NULL THEN E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb END AS v1_1"
+   STR:COUNT-SUB 1 T=
+   got s" COALESCE(k.id_term(t2.v1_0),t2.v1_1)" STR:COUNT-SUB 1 T= ;
+
+: TEST-CARRIED-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union carries a constant beside a native column as a term part"
+   T-LABEL
+   NATIVE-OBJECT IRI-OBJECT al OBJECTS-SQL {: a:str :} a CARRIES-CONSTANT
+   s" a constant first carries the same columns" T-LABEL
+   IRI-OBJECT NATIVE-OBJECT al OBJECTS-SQL {: b:str :} b CARRIES-CONSTANT
+   b STR:LEN a STR:LEN T=
+   s" a constant the native shape cannot hold is its typed NULL and c"
+   T-LABEL
+   NATIVE-OBJECT s\" {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}"
+   al OBJECTS-SQL
+   s\" k.id(NULL::jsonb) AS v1_0, E'{\"type\":\"literal\",\"value\":\"a\"}'::jsonb AS v1_1"
+   STR:COUNT-SUB 1 T=
+   s" constants alone, or beside a spread, stay a term" T-LABEL
+   IRI-OBJECT s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}"
+   al OBJECTS-SQL s" v1_" STR:COUNT-SUB 0 T=
+   s\" {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"text\"}]}"
+   IRI-OBJECT al OBJECTS-SQL s" v1_" STR:COUNT-SUB 0 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, three cells each.
@@ -3304,7 +3353,7 @@ HEAVY-SLICE-READ
    s" (u.o_text IS NOT NULL OR " 1 al PRESENT-SAME
    s" a need one FROM item's sources share tests the present column" T-LABEL
    s" SELECT * WHERE { <urn:x> ?p ?o }"
-   s" AS t1(v0, v1) WHERE u.id = t.id($1) AND u.label IS NOT NULL" 1
+   s" AS t1(v0_0, v0_1, v1) WHERE u.id = t.id($1) AND u.label IS NOT NULL" 1
    al PRESENT-SAME
    s" a joined group's need tests the present column" T-LABEL
    s" SELECT ?s ?l ?m WHERE { ?s <urn:label> ?l . ?s <urn:name> ?m }"
@@ -3334,7 +3383,7 @@ HEAVY-SLICE-READ
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
-   [: TEST-CARRIED ;] ARENA:WITH
+   [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH

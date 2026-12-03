@@ -1197,7 +1197,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ The second union's node branches are one arm on node's id, each
    \ row's ok opening with its test of the first's ?p.
    s" SELECT ?o ?w WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o . ?s ?p ?w }"
-   s" (E'" 2
+   s"  (E'" 2
    s" {'head':{'vars':['o','w']},'results':{'bindings':[{'o':{'type':'literal','value':'Lathe'},'w':{'type':'literal','value':'Lathe'}},{'o':{'type':'uri','value':'urn:test:10'},'w':{'type':'uri','value':'urn:test:10'}},{'o':{'type':'uri','value':'urn:test:2'},'w':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'w':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
    \ t:90's branch meets ?s on node's kind, node's others on its id.
@@ -3411,6 +3411,40 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : CARRIED ( -- ) [: CARRIED-IN ;] ARENA:WITH ;
 
+\ The node label and rdf:type sources, then two copies of the rdf:type
+\ source, their objects the constants t:10 and 'Lathe'.
+: MIXED-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,0}',s#>'{sources,1}',jsonb_set(s#>'{sources,1}','{o}','{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:10\"}}'),jsonb_set(s#>'{sources,1}','{o}','{\"term\":{\"type\":\"literal\",\"value\":\"Lathe\"}}')))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ urn:p from note's id to the part st of id, which lists t:1 and t:3, and
+\ to the constant t:2, and urn:r from mark's o to its s.
+: LISTED-PART-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(s,'{shapes,st}','{\"within\":\"id\",\"values\":[\"urn:test:1\",\"urn:test:3\"]}'),'{sources}','[{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"col\":\"id\",\"shape\":\"st\"}},{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:2\"}}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"o\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:r\"}},\"o\":{\"col\":\"s\",\"shape\":\"id\"}}]')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: CARRIED-CONSTANTS-IN ( ^ARENA:arena -- )
+   {: a:^ :} a MIXED-STORE {: store:^ :}
+   s" SELECT DISTINCT ?k WHERE { ?s a ?k }"
+   s" {'head':{'vars':['k']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:10'}},{'k':{'type':'uri','value':'urn:test:11'}},{'k':{'type':'uri','value':'urn:test:12'}},{'k':{'type':'literal','value':'Lathe'}}]}}"
+   store a EXPECT-ON $ s"  AS v1_1" STR:CONTAINS? TTRUE
+   s" SELECT ?l (COUNT(*) AS ?n) WHERE { ?s a ?k . ?k rdfs:label ?l } GROUP BY ?l"
+   s" {'head':{'vars':['l','n']},'results':{'bindings':[{'l':{'type':'literal','value':'Machine'},'n':{'type':'literal','value':'15','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'l':{'type':'literal','value':'Part'},'n':{'type':'literal','value':'3','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?x (COUNT(*) AS ?n) WHERE { ?s a ?k . ?x rdfs:label ?k } GROUP BY ?x"
+   s" {'head':{'vars':['x','n']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'13','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   store a EXPECT-ON drop
+   a LISTED-PART-STORE {: listed:^ :}
+   s" SELECT ?z ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } ?z <urn:r> ?o }"
+   s" {'head':{'vars':['z','o']},'results':{'bindings':[{'z':{'type':'uri','value':'urn:test:7'},'o':{'type':'uri','value':'urn:test:1'}},{'z':{'type':'uri','value':'urn:test:8'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   listed a EXPECT-ON drop ;
+
+\ A union carries constants beside its native column, and answers DISTINCT
+\ and joins as terms would, one its shape's `values` leave out included.
+: CARRIED-CONSTANTS ( -- ) [: CARRIED-CONSTANTS-IN ;] ARENA:WITH ;
+
 \ A union grouped branch by branch answers as the whole union does when a
 \ branch has an error or no solution. STRLEN of an IRI is an error.
 : BRANCH-GROUPING ( -- )
@@ -4511,7 +4545,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
-   ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED
+   ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS

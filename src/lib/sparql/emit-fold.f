@@ -814,6 +814,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan it NEW-UNSHARED {: xs:^ :}
    plan it rows true [: w NULL-PTR <> if 2dup plan w t +WALK-ROOTS then
       plan it cols xs +BRANCH-OF false ;] ANY-BRANCH drop
+   cols END-COLUMNS
    xs NULL-PTR <> if
       plan AL 0 [type] n VEC:NEW {: ap:^ :} ap it ITEM-APART !
       xs VEC:COUNT 0 ?do
