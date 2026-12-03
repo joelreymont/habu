@@ -1302,6 +1302,36 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
    s" t5.v0 = u.s" s" u.s IS NOT NULL" LATHE ALONE ;
 
+\ The store with its rdfs:label source reading sparql_test.label, whose
+\ `present` is labelled where with.
+: LABELLED-STORE ( bool ^ARENA:arena -- ^texts )
+   {: with:bool a:^ :}
+   with if
+      s\" select jsonb_set(jsonb_set(s,'{sources,0,from}','\"sparql_test.label\"'),'{sources,0,o,present}','\"labelled\"')::text from sparql_test.store($1::bigint) s"
+   else
+      s\" select jsonb_set(s,'{sources,0,from}','\"sparql_test.label\"')::text from sparql_test.store($1::bigint) s"
+   then s" 1048576" a KEYED-STORE ;
+
+: PRESENT-IN ( str n ^ARENA:arena -- )
+   {: q:str n:n a:^ :}
+   q false a LABELLED-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   q true a LABELLED-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   psql $ s" .label IS NOT NULL" STR:CONTAINS? TTRUE
+   sql $ s" .label IS NOT NULL" STR:CONTAINS? TFALSE
+   sql $ s" .labelled" STR:CONTAINS? TTRUE
+   doc $ pdoc $ a false SAME? TTRUE
+   doc $ JSON:PARSE a ROWS VEC:COUNT n T= ;
+
+\ On a label column whose `present` column is stored, the query tests that
+\ column and answers its n rows as it does testing the label IS NOT NULL.
+: PRESENT ( str n -- ) [: PRESENT-IN ;] ARENA:WITH ;
+
+\ A slot's `present` column replaces its IS NOT NULL test; node 5 has no
+\ label.
+: PRESENT-TESTS ( -- )
+   s" SELECT ?s ?l WHERE { ?s rdfs:label ?l }" 12 PRESENT
+   s" SELECT ?s ?l WHERE { ?s rdfs:label ?l . ?s a t:11 }" 2 PRESENT ;
+
 \ Patterns of one subject read its row once where the source's subject
 \ column is unique, while the FROM holds that row.
 : SUBJECT-ROWS ( -- )
@@ -4469,7 +4499,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS UNSCOPED-READS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS

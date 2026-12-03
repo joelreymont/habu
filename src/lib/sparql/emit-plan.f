@@ -6,11 +6,12 @@
 \ a native column of one shape or a JSONB term, GENERIC or KNOWN (a term
 \ the compiler knows).
 \
-\ A slot's column that may hold NULL is tested `IS NOT NULL` at the end of
-\ its WHERE or ON, unless an `=` of that WHERE or ON reads it (a meeting, an
-\ IN's `=`s, a constant, a key match, a pair match, an equality a FILTER
-\ implies) or a FILTER's conjunct there compares the column itself natively,
-\ not as an IN list's member, since PostgreSQL would count the column's null
+\ A slot's column that may hold NULL is tested, by its `present` column
+\ where it has one, else `IS NOT NULL`, at the end of its WHERE or ON,
+\ unless an `=` of that WHERE or ON reads it (a meeting, an IN's `=`s, a
+\ constant, a key match, a pair match, an equality a FILTER implies) or a
+\ FILTER's conjunct there compares the column itself natively, not as an
+\ IN list's member, since PostgreSQL would count the column's null
 \ fraction twice; a FILTER's other text is not read.
 
 require src/lib/sparql/store.f
@@ -111,7 +112,10 @@ STRUCTURE subject-row DERIVE addr
 STRUCTURE col DERIVE addr
    FIELD sql ^rel
    FIELD digest n  \ sql's REL-HASH
-   FIELD need bool  \ to test IS NOT NULL
+   FIELD need bool  \ to write its null test
+   \ The slot's `present` column, tested in place of sql IS NOT NULL;
+   \ NULL-PTR for none.
+   FIELD present ^rel
    FIELD read bool  \ a strict condition of the clause drops a NULL of it
 ;STRUCTURE
 
@@ -656,15 +660,17 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    FIND-COL {: f:^ :}
    f NULL-PTR = if false exit then f COL-NEED @ ;
 
-\ Marks the column sql, whose digest is h, to test IS NOT NULL.
-: +NEED ( ^plan ^clause ^rel n -- )
-   {: plan c:^ sql:^ h:n :}
+\ Marks the column sql, whose digest is h, to test: by its `present`
+\ column pres, else NULL-PTR and IS NOT NULL.
+: +NEED ( ^plan ^clause ^rel n ^rel -- )
+   {: plan c:^ sql:^ h:n pres:^ :}
    c NULL-PTR = if exit then
    plan c sql h CLAUSE-COL {: e:^ :}
    e COL-NEED @ if exit then
+   pres e COL-PRESENT !
    true e COL-NEED ! 1 c CLAUSE-NEEDS +! ;
 
-\ Whether its clause writes the col's IS NOT NULL test.
+\ Whether its clause writes the col's null test.
 : WRITES-NEED? ( ^col -- bool )
    {: n:^ :} n COL-NEED @ n COL-READ @ 0= and ;
 
@@ -690,7 +696,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       inner i COL-OF {: n:^ :} n COL-SQL @ {: a:^ :}
       n COL-DIGEST @ {: h:n :}
       n COL-NEED @ if
-         plan w a h NEEDS? 0= if plan c a h +NEED then
+         plan w a h NEEDS? 0= if plan c a h n COL-PRESENT @ +NEED then
       then
    loop ;
 
@@ -705,6 +711,14 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    plan PLAN-FALSE @ {: f:^ :}
    plan c f CONDITION-SQL @ f CONDITION-DIGEST @ WRITES? ;
 
+\ Appends to out the col's null test: its `present` column, else its
+\ column IS NOT NULL.
+: +NULL-TEST ( ^rel ^col -- )
+   {: out:^ n:^ :}
+   n COL-PRESENT @ {: p:^ :}
+   p NULL-PTR <> if out p +SPLICE exit then
+   out n COL-SQL @ +SPLICE out s"  IS NOT NULL" +SQL ;
+
 \ Appends to out the null test of each need the clause writes, each after
 \ ` AND ` but the first where first.
 : +NULL-TESTS ( ^rel ^clause bool -- )
@@ -714,7 +728,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       cs i VEC:AT {: n:^ :}
       n WRITES-NEED? if
          0= if out s"  AND " +SQL then
-         out n COL-SQL @ +SPLICE out s"  IS NOT NULL" +SQL false
+         out n +NULL-TEST false
       then
    loop drop ;
 

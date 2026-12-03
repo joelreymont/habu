@@ -62,8 +62,13 @@
 \ set can list. A column slot's optional `"unique"`, a boolean, is true where
 \ no two rows of `from`, nor with `rows` two rows of F, hold one value in the
 \ column, and its optional `"notnull"`, a boolean, true where no row of `from`
-\ holds NULL in it. A column slot's or a `cols` entry's optional `"digest": f`,
-\ f a SQL function name, holds where f(x) = f(y) is true wherever x = y is, for
+\ holds NULL in it. A column slot's or a `cols` entry's optional `"present": c`
+\ names a boolean column of `from`, and of `rows`' F and `unscoped` where the
+\ source has them, true exactly in the rows where the slot's column holds a
+\ value, false elsewhere, never NULL: where the conditions on the slot's own
+\ row test the column `IS NOT NULL`, they test c instead, which a statistic on
+\ c can estimate. A column slot's or a `cols` entry's optional `"digest": f`, f
+\ a SQL function name, holds where f(x) = f(y) is true wherever x = y is, for
 \ values of the column: where a statement requires `column = v` in SQL, v a
 \ constant's or a term's value, or `column IN` a list of constants' values, and
 \ no key or pair match tests it, it also compares f(column) with f(v), so an
@@ -162,20 +167,34 @@ ENUM slot
       FIELD only nullable<key> FIELD pair nullable<pair>
       FIELD unique bool FIELD notnull bool
       FIELD digest str  \ empty for none
+      FIELD present str  \ empty for none
    ;VARIANT
    VARIANT term FIELD text str ;VARIANT
 ;ENUM
 
 : SLOT-NOTNULL? ( slot -- bool )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} nn ENDOF
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} nn
+      ENDOF
       term OF drop false ENDOF
    ;MATCH ;
 
 \ The column slot's `digest`, empty for a term slot.
 : SLOT-DIGEST ( slot -- str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str :} d ENDOF
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} d
+      ENDOF
+      term OF drop s" " ENDOF
+   ;MATCH ;
+
+\ The column slot's `present`, empty for a term slot.
+: SLOT-PRESENT ( slot -- str )
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} pc
+      ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
 
@@ -251,6 +270,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD unique bool
    FIELD notnull bool
    FIELD digest str
+   FIELD present str
    FIELD col-at JSON:place
    FIELD shape-at JSON:place
    FIELD term-at JSON:place
@@ -261,6 +281,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD unique-at JSON:place
    FIELD notnull-at JSON:place
    FIELD digest-at JSON:place
+   FIELD present-at JSON:place
 ;STRUCTURE
 
 \ A term while it is read; its `}`, where its type is known, checks
@@ -1266,6 +1287,7 @@ STRUCTURE reading DERIVE addr
    name s" unique" STR:= if 7 exit then
    name s" notnull" STR:= if 8 exit then
    name s" digest" STR:= if 9 exit then
+   name s" present" STR:= if 10 exit then
    -1 ;
 
 : AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
@@ -1278,15 +1300,16 @@ STRUCTURE reading DERIVE addr
    k 6 = if at r SLOT-READ-PAIR-AT ! exit then
    k 7 = if at r SLOT-READ-UNIQUE-AT ! exit then
    k 8 = if at r SLOT-READ-NOTNULL-AT ! exit then
-   k 9 = if at r SLOT-READ-DIGEST-AT ! then ;
+   k 9 = if at r SLOT-READ-DIGEST-AT ! exit then
+   k 10 = if at r SLOT-READ-PRESENT-AT ! then ;
 
 : SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
    r SLOT-READ-ENTRY @ if
-      s" `col`, `shape`, `only`, `pair`, `unique` or `digest`"
+      s" `col`, `shape`, `only`, `pair`, `unique`, `digest` or `present`"
       s" remove the member: a column of `cols` has no other"
       JSON:READ-REJECT
    then
-   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull` or `digest`"
+   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest` or `present`"
    s" remove the member: a slot has no other" JSON:READ-REJECT ;
 
 \ A slot member's value, `cols` aside.
@@ -1305,6 +1328,11 @@ STRUCTURE reading DERIVE addr
       rd s" a SQL function name"
       s" name the function the column is indexed through"
       NAME$ r SLOT-READ-DIGEST ! exit
+   then
+   k 10 = if
+      rd s" a SQL column name"
+      s" name the boolean column of `from` true where the slot's column holds a value"
+      NAME$ r SLOT-READ-PRESENT ! exit
    then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
@@ -1334,13 +1362,14 @@ STRUCTURE reading DERIVE addr
    NO-PAIR r SLOT-READ-PAIR !
    false r SLOT-READ-UNIQUE !
    false r SLOT-READ-NOTNULL !
-   s" " r SLOT-READ-DIGEST ! ;
+   s" " r SLOT-READ-DIGEST !
+   s" " r SLOT-READ-PRESENT ! ;
 
 : COLUMN ( ^slot-read -- slot ) {: r:^ :}
    r SLOT-READ-COL @ r SLOT-READ-SHAPE @
    r SLOT-READ-KEY @ r SLOT-READ-ONLY @ r SLOT-READ-PAIR @
    r SLOT-READ-UNIQUE @ r SLOT-READ-NOTNULL @ r SLOT-READ-DIGEST @
-   SLOT-COLUMN ;
+   r SLOT-READ-PRESENT @ SLOT-COLUMN ;
 
 \ At a column of `cols`'s `}`.
 : ENTRY-END ( JSON:reader ^slot-read ^VEC:vector<slot> -- JSON:reader )
@@ -1416,6 +1445,11 @@ STRUCTURE reading DERIVE addr
       s" remove `digest`: it belongs on a column slot or a column of `cols`"
       JSON:REJECT-PLACE
    then
+   seen 10 BIT? if
+      r SLOT-READ-PRESENT-AT @ s" no `present` beside `cols`"
+      s" move `present` into each column of `cols`: it tests that column's value"
+      JSON:REJECT-PLACE
+   then
    alts VEC:COUNT 2 < if
       r SLOT-READ-COLS-AT @ s" at least two columns"
       s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
@@ -1461,6 +1495,9 @@ STRUCTURE reading DERIVE addr
    then
    seen 9 BIT? if
       r SLOT-READ-DIGEST-AT @ s" no `digest` on a term slot" TERM-ALONE
+   then
+   seen 10 BIT? if
+      r SLOT-READ-PRESENT-AT @ s" no `present` on a term slot" TERM-ALONE
    then ;
 
 \ At the `}` of a column or term slot, which it pushes onto alts.
@@ -1525,7 +1562,7 @@ STRUCTURE reading DERIVE addr
 
 : TERM-SLOT? ( slot -- bool )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop drop false ENDOF
       term OF drop true ENDOF
    ;MATCH ;
 
@@ -1585,13 +1622,15 @@ STRUCTURE reading DERIVE addr
 \ Whether the slot is a column equal in every field to the one given.
 : COLUMN=
       ( str n nullable<key> nullable<key> nullable<pair> bool bool str
-        slot -- bool )
-   {: c:str sh:n k o r u:bool nn:bool d:str sl :}
+        str slot -- bool )
+   {: c:str sh:n k o r u:bool nn:bool d:str pc:str sl :}
    sl MATCH slot
-      column OF {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str :}
+      column OF
+         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str :}
          c c2 STR:= sh sh2 = and
          k k2 KEY= and  o o2 KEY= and  r r2 PAIR= and
          u u2 BOOL= and  nn nn2 BOOL= and  d d2 STR:= and
+         pc pc2 STR:= and
       ENDOF
       term OF drop false ENDOF
    ;MATCH ;
@@ -1599,7 +1638,7 @@ STRUCTURE reading DERIVE addr
 : TERM= ( str slot -- bool )
    {: t:str sl :}
    sl MATCH slot
-      column OF 2drop 2drop 2drop 2drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop drop false ENDOF
       term OF t STR:= ENDOF
    ;MATCH ;
 
@@ -1776,7 +1815,7 @@ STRUCTURE reading DERIVE addr
 \ The term slot's text, empty for a column.
 : SLOT-TEXT ( slot -- str )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop s" " ENDOF
+      column OF 2drop 2drop 2drop 2drop drop s" " ENDOF
       term OF ENDOF
    ;MATCH ;
 

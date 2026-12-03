@@ -378,6 +378,8 @@ private
       plan s"  IS NOT NULL" SQL+
    loop plan s" )" SQL+ ;
 
+\ Tests the variable's columns IS NOT NULL, never a slot's `present`
+\ column: that is NULL in a row an OPTIONAL leaves out.
 : BOUND+ ( ^plan n -- )
    {: plan call:n :}
    plan plan TREE call 0 ARGUMENT@ VAR {: var:n :}

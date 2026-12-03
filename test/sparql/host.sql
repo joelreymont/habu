@@ -15,6 +15,8 @@ DROP SCHEMA IF EXISTS sparql_test CASCADE;
 CREATE SCHEMA sparql_test;
 
 CREATE TABLE sparql_test.node (id bigint PRIMARY KEY, label text, kind bigint);
+CREATE TABLE sparql_test.label (id bigint PRIMARY KEY, label text,
+    labelled boolean GENERATED ALWAYS AS (label IS NOT NULL) STORED);
 CREATE TABLE sparql_test.edge (s bigint NOT NULL, p bigint NOT NULL, o bigint NOT NULL);
 CREATE TABLE sparql_test.value (s bigint NOT NULL, p bigint NOT NULL, v numeric NOT NULL);
 CREATE TABLE sparql_test.note (id bigint NOT NULL, note text NOT NULL);
@@ -274,11 +276,12 @@ $$;
 -- days and years at the ends of years 1 and 9999. The flags of 1, 2 and
 -- 6 are true, false and true, and 3's is NULL. The named graphs are
 -- urn:test:notes and urn:test:7, a node's IRI, so an id column can hold its
--- name.
+-- name. sparql_test.label holds each node's label.
 INSERT INTO sparql_test.node VALUES
     (1,'Lathe',10),(2,'Mill',10),(3,'Spindle',11),(4,'Bolt',11),(5,NULL,11),
     (10,'Machine',NULL),(11,'Part',NULL),(20,'part of',NULL),(30,'weight',NULL),
     (40,'b',12),(41,'B',12),(42,'a',12),(43,'é',12);
+INSERT INTO sparql_test.label (id, label) SELECT id, label FROM sparql_test.node;
 INSERT INTO sparql_test.edge VALUES (3,20,1),(4,20,2),(5,20,1),(1,21,2),(4,22,4),
     (50,25,51),(51,25,52),(52,25,50),(60,26,61),(61,26,62);
 INSERT INTO sparql_test.value VALUES (1,30,1200),(2,30,950.5),(3,30,12),(4,30,0.25),(1,31,2);

@@ -49,6 +49,9 @@
 \ filter's `=` or IN gives the column's variable, read through a derived
 \ table too, and through a union of sources only where each source binding
 \ the variable reads it from a column with d.
+\ A column slot or `cols` entry stating `present` c is tested by c where
+\ the same store without it tests the column IS NOT NULL on the slot's own
+\ row, and otherwise compiles to the same text.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -3237,6 +3240,79 @@ HEAVY-SLICE-READ
    g s" sparql.in" STR:COUNT-SUB 0 T=
    al TEST-TESTED-VALUES al TEST-TERM-VALUES ;
 
+\ Labels in t.node, read by urn:label and urn:name, maybe NULL; t.facts
+\ by its predicate column p; urn:b in t.many's `cols`; t.pairs by its
+\ predicate `cols`.
+: PRESENT-BASE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_name\", \"shape\": \"str\"}]}}, {\"from\": \"t.pairs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"cols\": [{\"col\": \"p1\", \"shape\": \"id\"}, {\"col\": \"p2\", \"shape\": \"id\"}]}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ PRESENT-BASE with `present` labelled on label, has_p on p, has_text on
+\ o_text and has_p1 on p1.
+: PRESENT-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   al 0 [type] u8 VEC:NEW {: c:^ :}
+   al 0 [type] u8 VEC:NEW {: d:^ :}
+   PRESENT-BASE s\" {\"col\": \"label\", \"shape\": \"str\"}"
+   s\" {\"col\": \"label\", \"shape\": \"str\", \"present\": \"labelled\"}"
+   a PAIR-REPLACE
+   a VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\"}"
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"present\": \"has_p\"}"
+   b PAIR-REPLACE
+   b VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\"}"
+   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"present\": \"has_text\"}"
+   c PAIR-REPLACE
+   c VEC:BYTES s\" {\"col\": \"p1\", \"shape\": \"id\"}"
+   s\" {\"col\": \"p1\", \"shape\": \"id\", \"present\": \"has_p1\"}"
+   d PAIR-REPLACE d VEC:BYTES ;
+
+\ text with each null test of a column PRESENT-STORE gives `present`
+\ replaced by that test.
+: PRESENT-TESTS ( str ^ALLOC:allocator -- str ) {: text:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   al 0 [type] u8 VEC:NEW {: c:^ :}
+   al 0 [type] u8 VEC:NEW {: d:^ :}
+   text s" .label IS NOT NULL" s" .labelled" a PAIR-REPLACE
+   a VEC:BYTES s" .p IS NOT NULL" s" .has_p" b PAIR-REPLACE
+   b VEC:BYTES s" .o_text IS NOT NULL" s" .has_text" c PAIR-REPLACE
+   c VEC:BYTES s" .p1 IS NOT NULL" s" .has_p1" d PAIR-REPLACE
+   d VEC:BYTES ;
+
+\ The query on PRESENT-STORE writes what it writes on PRESENT-BASE with
+\ PRESENT-TESTS, where that text tests `col` n times.
+: PRESENT-SAME ( str str n ^ALLOC:allocator -- )
+   {: q:str col:str n:n al:^ :}
+   q PRESENT-BASE al PAIR-SQL {: before:str :}
+   before col STR:COUNT-SUB n T=
+   before al PRESENT-TESTS q al PRESENT-STORE al PAIR-SQL T$= ;
+
+: TEST-PRESENT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a variable at a present slot tests its present column" T-LABEL
+   s" SELECT ?s ?l WHERE { ?s <urn:label> ?l }"
+   s" u.label IS NOT NULL" 1 al PRESENT-SAME
+   s" a negated set at a present slot tests its present column" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s !(<urn:x>) ?o }"
+   s" IS NOT TRUE AND u.p IS NOT NULL" 1 al PRESENT-SAME
+   s" a negated set at a present cols entry tests its present column"
+   T-LABEL
+   s" SELECT ?s ?o WHERE { ?s !(<urn:x>) ?o }"
+   s" (u.p1 IS NOT NULL AND (u.p1 IN " 1 al PRESENT-SAME
+   s" a cols entry's present column tests it among the others" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:b> ?o }"
+   s" (u.o_text IS NOT NULL OR " 1 al PRESENT-SAME
+   s" a need one FROM item's sources share tests the present column" T-LABEL
+   s" SELECT * WHERE { <urn:x> ?p ?o }"
+   s" AS t1(v0, v1) WHERE u.id = t.id($1) AND u.label IS NOT NULL" 1
+   al PRESENT-SAME
+   s" a joined group's need tests the present column" T-LABEL
+   s" SELECT ?s ?l ?m WHERE { ?s <urn:label> ?l . ?s <urn:name> ?m }"
+   s" u.label IS NOT NULL" 2 al PRESENT-SAME
+   s" an OPTIONAL's need tests the present column in its ON" T-LABEL
+   s" SELECT ?s ?l WHERE { ?s <urn:x> ?o OPTIONAL { ?s <urn:label> ?l } }"
+   s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
@@ -3261,6 +3337,7 @@ HEAVY-SLICE-READ
    [: TEST-CARRIED ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-PRESENT ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH

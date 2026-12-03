@@ -308,6 +308,28 @@ package SPARQL
    s\" 1:125: expected no `digest` beside `cols`, found `\"md5\"`; remove `digest`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS ;
 
+\ A column slot's and a column of cols's `present`, empty for none.
+: TEST-READ-PRESENT ( ^ARENA:arena -- ) {: arena :}
+   s" a column's and a column of cols's present is read" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"present\": \"has_s\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"present\": \"has_a\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
+   arena READ-STORE STORE-SOURCES @ {: list:^ :}
+   list 0 VEC:AT SOURCE-S @ @ SLOT-PRESENT s" has_s" T$=
+   list 0 VEC:AT SOURCE-P @ @ SLOT-PRESENT s" " T$=
+   list 0 VEC:AT SOURCE-O @ @ SLOT-PRESENT s" has_a" T$=
+   list 1 VEC:AT SOURCE-O @ @ SLOT-PRESENT s" " T$=
+   s" a present is a column name that is not empty" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"present\": \"\"}}"
+   s\" 1:141: expected a SQL column name, found `\"\"`; name the boolean column of `from` true where the slot's column holds a value"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no present" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"present\": \"h\"}}"
+   s\" 1:153: expected no `present` on a term slot, found `\"h\"`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" cols has no present beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"present\": \"h\"}}"
+   s\" 1:126: expected no `present` beside `cols`, found `\"h\"`; move `present` into each column of `cols`: it tests that column's value"
+   arena ST-SOURCE-REJECTS ;
+
 \ The names a description lists in `ordered`, none where it has none.
 : TEST-READ-ORDERED ( ^ARENA:arena -- ) {: arena :}
    s" ordered's names are read" T-LABEL
@@ -325,7 +347,7 @@ package SPARQL
 \ The value function of the column slot's key, empty for none.
 : ST-VALUE ( slot -- str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :}
          k MATCH nullable
             none OF s" " ENDOF
             some OF KEY-VALUE @ ENDOF
@@ -627,7 +649,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
-   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull` or `digest`, found `\"uniq\"`; remove the member: a slot has no other"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest` or `present`, found `\"uniq\"`; remove the member: a slot has no other"
    arena ST-SOURCE-REJECTS
    s" sources comes after shapes" T-LABEL
    s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"
@@ -665,6 +687,7 @@ package SPARQL
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
    [: TEST-READ-DIGEST ;] ARENA:WITH
+   [: TEST-READ-PRESENT ;] ARENA:WITH
    [: TEST-READ-ORDERED ;] ARENA:WITH
    [: TEST-READ-VALUE ;] ARENA:WITH
    [: TEST-VALUE-APART ;] ARENA:WITH

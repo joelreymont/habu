@@ -570,6 +570,12 @@ STRUCTURE from-run DERIVE addr
    w CLAUSE-CONDITIONS @ VEC:COUNT w CLAUSE-COLS @ {: cs:^ :}
    cs VEC:COUNT 0 ?do cs i VEC:AT WRITES-NEED? if 1+ then loop ;
 
+\ The col's `present` column copied into the texts, NULL-PTR for none.
+: COPY-PRESENT ( ^texts ^col -- ^rel )
+   {: ts:^ n:^ :}
+   n COL-PRESENT @ {: p:^ :}
+   p NULL-PTR = if NULL-PTR exit then ts p COPY-REL ;
+
 \ The needs the clause writes, copied into the texts.
 : COPY-NEEDS ( ^texts ^clause -- ^VEC:vector<^col> )
    {: ts:^ w:^ :}
@@ -579,7 +585,8 @@ STRUCTURE from-run DERIVE addr
       cs i VEC:AT {: n:^ :}
       n WRITES-NEED? if
          ts n COL-SQL @ COPY-REL {: a:^ :}
-         al a n COL-DIGEST @ NEW-COL ns VEC:PUSH !
+         al a n COL-DIGEST @ NEW-COL {: e:^ :}
+         ts n COPY-PRESENT e COL-PRESENT ! e ns VEC:PUSH !
       then
    loop ns ;
 
@@ -631,7 +638,8 @@ STRUCTURE from-run DERIVE addr
    p FUSING-NEEDS @ {: ns:^ :}
    ns VEC:COUNT 0 ?do
       ns i VEC:AT @ {: n:^ :}
-      plan c plan TEXTS n COL-SQL @ COPY-REL n COL-DIGEST @ +NEED
+      plan c plan TEXTS n COL-SQL @ COPY-REL n COL-DIGEST @
+      plan TEXTS n COPY-PRESENT +NEED
    loop c ;
 
 \ Ends p's open run, if any, at record stop as the last of runs, shared
