@@ -144,6 +144,13 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{shapes,term}',jsonb_build_object('in','sparql_test.id','out','sparql_test.id_term'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's description with its value source in the graph
+\ urn:test:values.
+: GRAPHED-VALUE-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources,3,graph}','{\"type\":\"uri\",\"value\":\"urn:test:values\"}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description whose fact source reads, unscoped, also a row
 \ `from` lacks: subject 99, predicate 72 keyed 720.
 : UNSCOPED-STORE ( ^ARENA:arena -- ^texts )
@@ -285,15 +292,24 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document, its bindings in order.
 : ORDERED ( str str -- ) [: true EXPECT-IN ;] ARENA:WITH ;
 
-: WITHOUT-IN ( str str str ^ARENA:arena -- )
-   {: q:str gone:str w:str a:^ :}
-   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+: WITHOUT-ON ( str str str ^texts ^ARENA:arena -- )
+   {: q:str gone:str w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
    sql $ gone STR:CONTAINS? TFALSE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+: WITHOUT-IN ( str str str ^ARENA:arena -- )
+   {: a:^ :} s" 1048576" a STORE a WITHOUT-ON ;
 
 \ The query answers the expected document and its statement never names
 \ gone.
 : WITHOUT ( str str str -- ) [: WITHOUT-IN ;] ARENA:WITH ;
+
+: VALUE-WITHOUT-IN ( str str str ^ARENA:arena -- )
+   {: a:^ :} a GRAPHED-VALUE-STORE a WITHOUT-ON ;
+
+\ WITHOUT on GRAPHED-VALUE-STORE.
+: VALUE-WITHOUT ( str str str -- ) [: VALUE-WITHOUT-IN ;] ARENA:WITH ;
 
 : BLANK-IN ( str str str ^ARENA:arena -- )
    {: q:str keep:str w:str a:^ :}
@@ -1446,6 +1462,105 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" isLiteral(?k) || isBlank(?k)" false true IRI-DECIDED
    s" ?l = 'Lathe' || ?l = 'Mill'" true false STRING-DECIDED
    s" ?l = 'Mill' || STRSTARTS(?l, t:1)" false false STRING-DECIDED ;
+
+\ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG and DATATYPE
+\ = or != an IRI of an id column, bound and unbound, in BIND, FILTER and
+\ an OPTIONAL's FILTER.
+: ID-KINDS ( -- )
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { GRAPH t:7 { t:1 t:23 ?v } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'i':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { VALUES ?s { t:1 t:3 } OPTIONAL { GRAPH t:7 { ?s t:23 ?v } } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['s','i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'i':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'s':{'type':'uri','value':'urn:test:1'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH t:7 { ?s t:23 ?v } FILTER(isIRI(?v) && isURI(?v) && !isBlank(?v) && !isLiteral(?v) && !isNumeric(?v)) }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH t:7 { ?s t:23 ?v } FILTER(!(DATATYPE(?v) = xsd:string) || !(xsd:string != DATATYPE(?v)) || !isIRI(?v)) }"
+   s" sparql.datatype("
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { VALUES ?s { t:1 t:3 } OPTIONAL { GRAPH t:7 { ?s t:23 ?v } } FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?v WHERE { VALUES ?s { t:1 t:3 } OPTIONAL { GRAPH t:7 { ?s t:23 ?v } FILTER(isIRI(?v) && isURI(?v) && !isBlank(?v) && !isLiteral(?v) && !isNumeric(?v)) } }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?w WHERE { VALUES ?s { t:1 t:3 } OPTIONAL { GRAPH t:7 { ?s t:23 ?v } } OPTIONAL { ?s rdfs:label ?w FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') } }"
+   s" sparql.isiri("
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'w':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT ;
+
+\ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG and DATATYPE
+\ = or != an IRI of a text column, bound and unbound, in BIND, FILTER and
+\ an OPTIONAL's FILTER.
+: TEXT-KINDS ( -- )
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { GRAPH t:notes { t:3 rdfs:comment ?v } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'uri','value':'http://www.w3.org/2001/XMLSchema#string'},'e':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'f':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'g':{'type':'literal','value':''},'i':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { VALUES ?s { t:3 t:5 } OPTIONAL { GRAPH t:notes { ?s rdfs:comment ?v } } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['s','i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'uri','value':'http://www.w3.org/2001/XMLSchema#string'},'e':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'f':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'g':{'type':'literal','value':''},'i':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'s':{'type':'uri','value':'urn:test:3'},'u':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH t:notes { ?s rdfs:comment ?v } FILTER(isLiteral(?v) && !isIRI(?v) && !isURI(?v) && !isBlank(?v) && !isNumeric(?v)) }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH t:notes { ?s rdfs:comment ?v } FILTER(DATATYPE(?v) = xsd:string && !(xsd:string != DATATYPE(?v)) && sameTerm(DATATYPE(?v), xsd:string) && LANG(?v) = '') }"
+   s" sparql.datatype("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { VALUES ?s { t:3 t:5 } OPTIONAL { GRAPH t:notes { ?s rdfs:comment ?v } } FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?v WHERE { VALUES ?s { t:3 t:5 } OPTIONAL { GRAPH t:notes { ?s rdfs:comment ?v } FILTER(isLiteral(?v) && !isIRI(?v) && !isURI(?v) && !isBlank(?v) && !isNumeric(?v)) } }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'v':{'type':'literal','value':'worn'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?w WHERE { VALUES ?s { t:3 t:5 } OPTIONAL { GRAPH t:notes { ?s rdfs:comment ?v } } OPTIONAL { ?s a ?w FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') } }"
+   s" sparql.isliteral("
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   WITHOUT ;
+
+\ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG and DATATYPE
+\ = or != an IRI of a number column, bound and unbound, in BIND, FILTER and
+\ an OPTIONAL's FILTER.
+: NUMBER-KINDS ( -- )
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { GRAPH <urn:test:values> { t:3 t:30 ?v } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'uri','value':'http://www.w3.org/2001/XMLSchema#integer'},'e':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'f':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'g':{'type':'literal','value':''},'i':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?i ?u ?b ?l ?n ?d ?g ?e ?f WHERE { VALUES ?s { t:3 t:10 } OPTIONAL { GRAPH <urn:test:values> { ?s t:30 ?v } } BIND(isIRI(?v) AS ?i) BIND(isURI(?v) AS ?u) BIND(isBlank(?v) AS ?b) BIND(isLiteral(?v) AS ?l) BIND(isNumeric(?v) AS ?n) BIND(DATATYPE(?v) AS ?d) BIND(LANG(?v) AS ?g) BIND(DATATYPE(?v) = xsd:string AS ?e) BIND(xsd:string != DATATYPE(?v) AS ?f) }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['s','i','u','b','l','n','d','g','e','f']},'results':{'bindings':[{'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'uri','value':'http://www.w3.org/2001/XMLSchema#integer'},'e':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'f':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'g':{'type':'literal','value':''},'i':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'l':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'s':{'type':'uri','value':'urn:test:3'},'u':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:10'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH <urn:test:values> { ?s t:30 ?v } FILTER(isLiteral(?v) && isNumeric(?v) && !isIRI(?v) && !isURI(?v) && !isBlank(?v)) }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { GRAPH <urn:test:values> { ?s t:30 ?v } FILTER(DATATYPE(?v) != xsd:string && !(xsd:string = DATATYPE(?v)) && LANG(?v) = '') }"
+   s" sparql.datatype("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s WHERE { VALUES ?s { t:3 t:10 } OPTIONAL { GRAPH <urn:test:values> { ?s t:30 ?v } } FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?v WHERE { VALUES ?s { t:3 t:10 } OPTIONAL { GRAPH <urn:test:values> { ?s t:30 ?v } FILTER(isLiteral(?v) && isNumeric(?v) && !isIRI(?v) && !isURI(?v) && !isBlank(?v)) } }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'v':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:10'}}]}}"
+   VALUE-WITHOUT
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?w WHERE { VALUES ?s { t:3 t:10 } OPTIONAL { GRAPH <urn:test:values> { ?s t:30 ?v } } OPTIONAL { ?s rdfs:label ?w FILTER(isIRI(?v) || !isIRI(?v) || isURI(?v) || !isURI(?v) || isBlank(?v) || !isBlank(?v) || isLiteral(?v) || !isLiteral(?v) || isNumeric(?v) || !isNumeric(?v) || DATATYPE(?v) = xsd:string || DATATYPE(?v) != xsd:string || LANG(?v) = '' || LANG(?v) != '') } }"
+   s" sparql.isnumeric("
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'Spindle'}},{'s':{'type':'uri','value':'urn:test:10'}}]}}"
+   VALUE-WITHOUT ;
 
 : FILTER-EQUALITIES ( -- )
    \ An equality conjunct becomes the native equality it implies.
@@ -4032,7 +4147,8 @@ TYPED-VARIABLE DRAWS PROP:config
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
-   DECIDED-CONTAINS DECIDED-LOGIC GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
+   DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
+   GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS

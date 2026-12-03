@@ -31,7 +31,12 @@
 \ nest.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
+\
+\ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG, and
+\ DATATYPE = or != an IRI, of a natively bound variable are answered from
+\ its shape's `holds` where that settles them, NULL where it is unbound.
 
+require src/lib/sparql/store.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
@@ -186,8 +191,171 @@ private
    plan s" ," SQL+ plan state call 0 ARGUMENT@ SQL-EXPRESSION
    plan s" )" SQL+ ;
 
+: INFIX-IS? ( ^plan n str -- bool )
+   {: plan node:n text:str :}
+   plan TREE node TEXT$ text STR:=CI ;
+
+\ The binding of the call's one argument where it is native, else
+\ NULL-PTR.
+: NATIVE-ARGUMENT ( ^plan n -- ^binding )
+   {: plan call:n :}
+   plan TREE call CALL-COUNT 1 <> if NULL-PTR exit then
+   plan plan TREE call 0 ARGUMENT@ NATIVE-VAR ;
+
+: HOLDS@ ( ^plan ^binding -- holds )
+   BINDING-SHAPE @ SHAPE@ SHAPE-HOLDS @ ;
+
+: BOOL>SQL ( bool -- str ) if s" true" else s" false" then ;
+
+\ Runs q, which appends an answer about b's term; where b may be
+\ unbound, the answer is NULL there, as a function's of a NULL term is.
+: ANSWER+ ( ^plan ^binding [ -- ] -- )
+   {: plan b:^ q :}
+   b BINDING-ALWAYS @ if q execute exit then
+   plan s" (CASE WHEN " SQL+ plan PLAN-OUT @ b +BINDING
+   plan s"  IS NOT NULL THEN " SQL+ q execute plan s"  END)" SQL+ ;
+
+\ Appends SQL a as b's answer and answers true; false for an empty a.
+: ANSWERED+ ( ^plan ^binding str -- bool )
+   {: plan b:^ a:str :}
+   a STR:LEN 0= if false exit then
+   plan b [: plan a SQL+ ;] ANSWER+ true ;
+
+\ Appends JSON term t as b's answer and answers true; false for an
+\ empty t.
+: TERM-ANSWERED+ ( ^plan ^binding str -- bool )
+   {: plan b:^ t:str :}
+   t STR:LEN 0= if false exit then
+   plan b [: plan PLAN-OUT @ t +TERM-LITERAL ;] ANSWER+ true ;
+
+\ Whether d is an xsd datatype whose local name, in any case, sparql.numeric's
+\ CASE lists; a case variant only leaves isNumeric to the call.
+: NUMERIC-TYPE? ( str -- bool )
+   {: d:str :} s" http://www.w3.org/2001/XMLSchema#" {: xsd:str :}
+   d xsd STR:STARTS-WITH? 0= if false exit then
+   d xsd STR:LEN d STR:LEN xsd STR:LEN - STR:SLICE {: name:str :}
+   s" integer decimal double float long int short byte" name LISTS?
+   s" nonPositiveInteger negativeInteger nonNegativeInteger positiveInteger"
+   name LISTS? or
+   s" unsignedLong unsignedInt unsignedShort unsignedByte" name LISTS? or ;
+
+\ Whether sparql.numeric reads none of the datatypes.
+: NO-NUMBERS? ( ^VEC:vector<datatype> -- bool )
+   {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ NUMERIC-TYPE? if false unloop exit then
+   loop true ;
+
+\ isNumeric's answer, SQL, of a value of shape k; empty where the
+\ shape's holds settle none.
+: NUMERIC-ANSWER$ ( ^plan n -- str )
+   {: plan k:n :}
+   plan k NUMBERS? if s" true" exit then
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF s" " ENDOF
+      uris OF s" false" ENDOF
+      literals OF NO-NUMBERS? if s" false" else s" " then ENDOF
+   ;MATCH ;
+
+\ The kind test's answer, SQL, of a value of shape k; empty where the
+\ shape's holds settle none.
+: KIND-ANSWER$ ( ^plan n n -- str )
+   {: plan call:n k:n :} plan TREE {: state :}
+   state call s" ISNUMERIC" CALL-IS? if plan k NUMERIC-ANSWER$ exit then
+   state call s" ISIRI ISURI" CALL-IN? {: iri:bool :}
+   state call s" ISLITERAL" CALL-IS? {: literal:bool :}
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF s" " ENDOF
+      uris OF iri BOOL>SQL ENDOF
+      literals OF drop literal BOOL>SQL ENDOF
+   ;MATCH ;
+
+\ Appends isIRI's, isURI's, isBlank's, isLiteral's or isNumeric's
+\ answer where its native argument's holds settle it; whether it did.
+: +KIND ( ^plan n -- bool )
+   {: plan call:n :}
+   plan TREE call s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
+   0= if false exit then
+   plan call NATIVE-ARGUMENT {: b:^ :}
+   b NULL-PTR = if false exit then
+   plan b plan call b BINDING-SHAPE @ KIND-ANSWER$ ANSWERED+ ;
+
+\ The JSON term of IRI text iri, which holds no `"` or `\`.
+: IRI-TERM$ ( ^plan str -- str )
+   {: plan iri:str :} plan TREE {: state :}
+   state s\" {\"type\":\"uri\",\"value\":\"" iri JOIN$ {: head:str :}
+   state head s\" \"}" JOIN$ ;
+
+\ DATATYPE's or LANG's term, JSON, of a literal of the datatypes; empty
+\ where they settle none.
+: LITERAL-TERM$ ( ^plan n ^VEC:vector<datatype> -- str )
+   {: plan call:n list:^ :}
+   plan TREE call s" LANG" CALL-IS? if
+      list s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+      LISTED$? if s" " exit then
+      s\" {\"type\":\"literal\",\"value\":\"\"}" exit
+   then
+   list VEC:COUNT 0= if s" " exit then
+   list 0 VEC:AT DATATYPE-IRI @ {: d:str :}
+   list d d ONLY$? if plan d IRI-TERM$ else s" " then ;
+
+\ Appends DATATYPE's or LANG's term where its native argument's holds
+\ settle it; whether it did.
+: +KIND-TERM ( ^plan n -- bool )
+   {: plan call:n :}
+   plan TREE call s" DATATYPE LANG" CALL-IN? 0= if false exit then
+   plan call NATIVE-ARGUMENT {: b:^ :}
+   b NULL-PTR = if false exit then
+   plan b HOLDS@ MATCH holds
+      any OF false ENDOF
+      uris OF plan s" NULL::jsonb" SQL+ true ENDOF
+      literals OF {: list:^ :}
+         plan b plan call list LITERAL-TERM$ TERM-ANSWERED+
+      ENDOF
+   ;MATCH ;
+
+: DATATYPE-CALL? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e NODE-K N-CALL <> if false exit then
+   state e s" DATATYPE" CALL-IS? ;
+
+\ The comparison's DATATYPE operand and IRI operand, either way round;
+\ 0 0 where it has none.
+: DATATYPE-PAIR ( ^plan n -- n n )
+   {: plan node:n :} plan TREE {: state :}
+   state node NODE-A@ {: a:n :}  state node NODE-B@ {: b:n :}
+   state a DATATYPE-CALL? state b NODE-K N-IRI = and if a b exit then
+   state b DATATYPE-CALL? state a NODE-K N-IRI = and if b a exit then
+   0 0 ;
+
+\ DATATYPE = c's answer, SQL, of a literal of the datatypes, `!=`'s
+\ where negated; empty where they settle none.
+: DATATYPE-EQUAL$ ( ^VEC:vector<datatype> str bool -- str )
+   {: list:^ c:str negated:bool :}
+   list c LISTED$? 0= if negated BOOL>SQL exit then
+   list c c ONLY$? if negated 0= BOOL>SQL else s" " then ;
+
+\ Appends DATATYPE = or != an IRI where the native argument's holds
+\ settle it; whether it did.
+: +DATATYPE-EQUAL ( ^plan n -- bool )
+   {: plan node:n :}
+   plan node DATATYPE-PAIR {: call:n c:n :}
+   call 0= if false exit then
+   plan call NATIVE-ARGUMENT {: b:^ :}
+   b NULL-PTR = if false exit then
+   plan TREE c IRI$ {: iri:str :}
+   plan node s" !=" INFIX-IS? {: negated:bool :}
+   plan b HOLDS@ MATCH holds
+      any OF false ENDOF
+      uris OF plan s" NULL::boolean" SQL+ true ENDOF
+      literals OF {: list:^ :}
+         plan b list iri negated DATATYPE-EQUAL$ ANSWERED+
+      ENDOF
+   ;MATCH ;
+
 : CALL-TERM+ ( ^plan n -- )
    {: plan call:n :} plan TREE {: state :}
+   plan call +KIND-TERM if exit then
    state call TEXT$ BUILTIN? 0= if plan call CONSTRUCTOR+ exit then
    state call s" IF" CALL-IS? if plan call IF+ exit then
    state call s" COALESCE" CALL-IS? if plan call COALESCE+ exit then
@@ -369,13 +537,10 @@ private
    {: plan call:n :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
    state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
+   plan call +KIND if exit then
    plan call TEXT-TEST? if plan call TEXT-TEST+ exit then
    plan call REGEX-TEST? if plan call REGEX-TEST+ exit then
    plan call NAMED+ ;
-
-: INFIX-IS? ( ^plan n str -- bool )
-   {: plan node:n text:str :}
-   plan TREE node TEXT$ text STR:=CI ;
 
 : LOGICAL+ ( ^plan n -- )
    {: plan node:n :} plan TREE {: state :}
@@ -441,6 +606,7 @@ private
 
 : EQUAL+ ( ^plan n -- )
    {: plan node:n :}
+   plan node +DATATYPE-EQUAL if exit then
    plan node PAIR-CLASS {: c:n :}
    c 0<> if
       plan node s" !=" INFIX-IS? if s" <>" else s" =" then {: op:str :}

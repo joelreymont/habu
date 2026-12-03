@@ -2611,6 +2611,52 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, 'é', 'i')) }"
    TYPED-STORE al PAIR-SQL s" sparql.regex(" STR:COUNT-SUB 1 T= ;
 
+\ How often sql calls a kind or datatype function or a TYPED-STORE
+\ shape's `out`.
+: KIND-CALLS ( str -- n )
+   {: sql:str :}
+   s" sparql.isiri( sparql.isliteral( sparql.isnumeric( sparql.isblank( sparql.datatype( sparql.lang( t.term( t.num_term( t.txt_term( t.ts_term("
+   {: calls:str :}
+   0 calls STR:SPACE 0 begin STR:SPLIT-NEXT while {: c:str next:n :}
+      sql c STR:COUNT-SUB +
+      calls STR:SPACE next
+   repeat 2drop ;
+
+\ The query, its xsd prefix declared, on TYPED-STORE.
+: KIND-SQL ( str ^ALLOC:allocator -- str )
+   {: q:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: text:^ :}
+   s" PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> " text VEC:APPEND
+   q text VEC:APPEND text VEC:BYTES TYPED-STORE al PAIR-SQL ;
+
+\ A kind test, DATATYPE, LANG or DATATYPE = an IRI of a native variable
+\ is answered from its shape's holds, building no term.
+: TEST-KIND-HOLDS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a native variable's kind is its shape's" T-LABEL
+   s" ASK { ?s <urn:w> ?x FILTER(isNumeric(?x) && isLiteral(?x) && !isIRI(?x) && !isURI(?x) && !isBlank(?x) && isIRI(?s) && !isLiteral(?s) && !isNumeric(?s)) }"
+   al KIND-SQL KIND-CALLS 0 T=
+   s" ASK { ?s <urn:n> ?x . ?s <urn:i> ?y FILTER(!isNumeric(?x) && !isNumeric(?y)) }"
+   al KIND-SQL KIND-CALLS 0 T=
+   s" a native variable's DATATYPE and LANG are its shape's" T-LABEL
+   s" ASK { ?s <urn:i> ?x FILTER(sameTerm(DATATYPE(?x), LANG(?x)) || sameTerm(DATATYPE(?s), LANG(?s))) }"
+   al KIND-SQL {: terms:str :}
+   terms KIND-CALLS 0 T=
+   terms s\" {\"type\":\"uri\",\"value\":\"http://www.w3.org/2001/XMLSchema#dateTime\"}"
+   STR:COUNT-SUB 1 T=
+   terms s\" {\"type\":\"literal\",\"value\":\"\"}" STR:COUNT-SUB 1 T=
+   s" DATATYPE = an IRI of a native variable is its shape's" T-LABEL
+   s" ASK { ?s <urn:n> ?x FILTER(DATATYPE(?x) = xsd:string && xsd:integer != DATATYPE(?x) && DATATYPE(?s) = xsd:string) }"
+   al KIND-SQL {: equal:str :}
+   equal KIND-CALLS 0 T=  equal s" sparql.equal(" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL variable's answer is NULL where it is unbound" T-LABEL
+   s\" ASK { ?s <urn:w> ?y OPTIONAL { ?s <urn:n> ?x } FILTER(isLiteral(?x) && DATATYPE(?x) = xsd:string && sameTerm(LANG(?x), \"\")) }"
+   al KIND-SQL {: maybe:str :}
+   maybe KIND-CALLS 0 T=
+   maybe s"  IS NOT NULL THEN true END)" STR:COUNT-SUB 2 T=
+   maybe s\"  IS NOT NULL THEN E'{\"type\":\"literal\",\"value\":\"\"}'::jsonb END)"
+   STR:COUNT-SUB 1 T= ;
+
 : HEAVY-TEXT-CALL ( n -- str )
    3 mod {: j:n :}
    j 0= if s" LCASE(" exit then
@@ -2930,6 +2976,7 @@ HEAVY-SLICE-READ
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
+   [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
