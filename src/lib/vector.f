@@ -102,6 +102,8 @@ public
 
 : NEW ( ^ALLOC:allocator n width<t> -- ^vector<t> ) width>n MAKE ;
 
+: NEW-BYTES ( ^ALLOC:allocator -- ^vector<u8> ) 0 [type] u8 NEW ;
+
 \ The header and elements come from the allocator the region was made from.
 : NEW-IN ( ALLOC:region<q> n width-in<q,t> -- ^vector<t> )
    width-in>n {: k:n wn:n :} ALLOC:>ALLOCATOR k wn MAKE ;

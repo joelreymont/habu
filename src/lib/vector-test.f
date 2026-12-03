@@ -70,6 +70,15 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    [: al $2000000000000001 [type] n VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ
    [: al $7FFFFFFFFFFFFFFF [type] u8 VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ ;
 
+: NEW-BYTES ( ^ALLOC:allocator -- )
+   {: al:^ :}
+   s" VEC:NEW-BYTES makes an empty byte vector that takes appended bytes" T-LABEL
+   al VEC:NEW-BYTES {: v:^ :}
+   v VEC:COUNT 0 T=
+   s" abc" v VEC:APPEND
+   v VEC:BYTES s" abc" T$=
+   v VEC:DELETE ;
+
 : PUSH-TURNS ( ^ALLOC:allocator -- )
    {: al:^ :}
    s" and pushes records whose fields read back through VEC:AT" T-LABEL
@@ -458,7 +467,7 @@ public
    POOL [: P-ALLOC ;] [: P-RESIZE ;] [: P-FREE ;] AL ALLOC:INIT
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
-   al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY
+   al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY  al NEW-BYTES
    al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
    DELETES  REJECTED  REJECTED-GROWTH  AMORTIZED
    MODELED
