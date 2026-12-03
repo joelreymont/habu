@@ -24,10 +24,11 @@
 \ operand, one after a body, an `is` target, a TRUSTED: body or its clause, a
 \ word hb carries that another file called first, a `(` comment the source ends
 \ inside, at top level or in a body, and a top-level definer: learned, a storage
-\ definer of a library, or FUNCTION:, whether or not a `using` shadows it. It
-\ checks the rest after a definer it rejects. A text a word evaluates and a body
-\ a definer renders are no file's: their calls are not judged and a require the
-\ text makes grants the file that evaluates it nothing, while the words they
+\ definer of a library, or FUNCTION:, whether or not a `using` shadows it, and a
+\ `using` of a package no source makes, but not one only evaluated text makes.
+\ It checks the rest after a definer it rejects. A text a word evaluates and a
+\ body a definer renders are no file's: their calls are not judged and a require
+\ the text makes grants the file that evaluates it nothing, while the words they
 \ define are that file's. So are the types a definer's own text or its
 \ generates: row names. The file's own tokens are judged after such a text, one
 \ that throws too, and in such a body. A scan that follows no requires, of a
@@ -868,6 +869,10 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/trusted-twice.f"
    s" error[E-DOES-TWICE]: `does>` appears twice in one definition"
    s" require-check/trusted-twice.f:5:41" VERIFY-REJECTS
+   s" and a using of a package no source makes" T-LABEL
+   s" test/fixtures/require-check/using-bad.f"
+   s" error[E-USING-UNKNOWN]: no package is named `RQC-NO-PACKAGE`"
+   s" require-check/using-bad.f:2:7" VERIFY-REJECTS
    s" and a family a SUMTYPE payload names, at its token" T-LABEL
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS
@@ -877,6 +882,10 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and a `;` that closes what a generates: definer opened" VERIFIES
    s" test/fixtures/require-check/text-good.f"
    s" and passes a call only evaluated text makes" VERIFIES
+   s" test/fixtures/require-check/using-text.f"
+   s" and a using of a package only evaluated text makes" VERIFIES
+   s" test/fixtures/require-check/gen-using.f"
+   s" and one a generates: definer's text makes" VERIFIES
    s" test/fixtures/require-check/built-good.f"
    s" and a call only a definer renders" VERIFIES
    s" test/fixtures/require-check/definer-good.f"

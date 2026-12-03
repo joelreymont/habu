@@ -2578,6 +2578,17 @@ EXPORT CHECKER-RESOLVE:PART-PATH
 : RECORD-END-PACKAGE ( -- )
    PACKAGE-KEYWORD-GUARD IF CHECKER-END-PACKAGE THEN ;
 
+EXPORT CHECK:CHECKER-COLON-SCAN
+
+\ A name the run rejects as no package's is rejected here, unless an open
+\ stretch or rendered text the run alone reads may have made the package.
+: USING-KNOWN ( str -- ) {: name:str :}
+   TOP-DEFER @ 0<>  TICK-REMAINDER @ or IF EXIT THEN
+   name CHECKER-COLON-SCAN drop 0<> IF EXIT THEN
+   name HEAD-ROW NULL-PTR <> IF EXIT THEN
+   name UNSEEN-COVERS? IF EXIT THEN
+   name INTERPRETER:USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
+
 \ `using NAME` and `;using` are source events like `package` and `;package`:
 \ without these rows a replayed file's own
 \ imports do nothing and a name it imports is rejected E-UNDEFINED. The checker
@@ -2586,6 +2597,7 @@ EXPORT CHECKER-RESOLVE:PART-PATH
 : RECORD-USING ( -- )
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
+   name USING-KNOWN
    name OPEN-USING ;
 
 \ Takes the `;using` token.

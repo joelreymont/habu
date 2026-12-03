@@ -15967,7 +15967,8 @@ EXPORT CHECKER-RESOLVE:CK-REC-NAME$
 
 EXPORT CHECKER-RESOLVE:HEAD-ROW
 
-\ A name with no row gets NS-ENSURE's placeholder; the run rejects USING-UNKNOWN.
+\ A name with no row, which code the check does not follow may make, gets
+\ NS-ENSURE's placeholder; the run rejects it if none does.
 \ NAME, not the slot CHECKER-USE:NAME! folds to lower case, spells a new row.
 : OPEN-USING ( str -- ) {: s:str :}
    s CHECKER-USING

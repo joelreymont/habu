@@ -1220,13 +1220,16 @@ EXPORT CHECKER-RESOLVE:PART-GUARD
    then
    NCOMP-DISPATCH:DECL-PKG-RESYNC-OFF PKG-NOTIFY ;
 
-: USING-UNKNOWN ( -- )
+public
+\ Writes the record of `using`'s operand t, which names no package, through its
+\ help; the caller stops it.
+: USING-UNKNOWN-REJECT ( str -- ) {: t:str :}
    s" E-USING-UNKNOWN" REJECTION:OPEN
-   s" no package is named " SAY  TOKEN$ TICKS
-   TOKEN$ REJECTION:AT  s" unknown package" SAY
-   REJECTION:HELP  s" load the file that defines " SAY  TOKEN$ TICKS
-   s"  before this using, or check its spelling" SAY
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
+   s" no package is named " SAY  t TICKS
+   t REJECTION:AT  s" unknown package" SAY
+   REJECTION:HELP  s" load the file that defines " SAY  t TICKS
+   s"  before this using, or check its spelling" SAY ;
+private
 
 EXPORT CHECKER-RESOLVE:HEAD-ROW
 
@@ -1236,7 +1239,9 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
       TOKEN$ REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    then
    TOKEN$ HEAD-ROW {: row:^ :}
-   row XREF-FOUND? 0= if USING-UNKNOWN then
+   row XREF-FOUND? 0= if
+      TOKEN$ USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
+   then
    row XREF-PKG-PUBLIC ;
 
 : USING-OVERFLOW ( -- )
