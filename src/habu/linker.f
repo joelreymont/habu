@@ -276,32 +276,6 @@ KEY-BYTES BUFFER: FILE-KEY
 3 8 * constant STAMP-BYTES
 STAMP-BYTES BUFFER: INPUT-STAMP      \ the source's stamp (INPUT!)
 
-HB-TARGET-WINDOWS? 0= [if]
-\ clock_gettime writes a struct timespec: seconds, then nanoseconds, eight bytes each.
-$10 constant TIMESPEC-BYTES
-TIMESPEC-BYTES BUFFER: CLOCK-SPEC
-PROCESS-SYMBOLS
-FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 )
-;FUNCTION
-
-\ Nanoseconds since the epoch on clock 0, CLOCK_REALTIME on macOS and Linux: a piece's time.
-: NOW ( -- n )
-   0 CLOCK-SPEC CLOCK-GETTIME-CALL 0<> if E-COMP-STATE throw then
-   CLOCK-SPEC LE:U64@ 1000000000 *  CLOCK-SPEC 8 + LE:U64@ + ;
-[then]
-
-HB-TARGET-WINDOWS? [if]
-\ A FILETIME: a u64 count of 100 ns ticks since 1601.
-8 BUFFER: FILE-TIME
-116444736000000000 constant EPOCH-TICKS     \ ticks from 1601 to 1970
-LIBRARY KERNEL32.dll
-FUNCTION: FILE-TIME-CALL GetSystemTimePreciseAsFileTime ( ^u8 -- ) ;FUNCTION
-
-\ Nanoseconds since the epoch: a piece's time.
-: NOW ( -- n )
-   FILE-TIME FILE-TIME-CALL  FILE-TIME LE:U64@ EPOCH-TICKS - 100 * ;
-[then]
-
 DYNAMIC-BUFFER ENTRY-OFFS n          \ a read object's entries' offsets in OBJECT (PART-FRESH?)
 DYNAMIC-BUFFER GRANTS n              \ the built packages a checked piece gives a private wordlist, by record
 variable GRANTS-N
@@ -3974,7 +3948,7 @@ variable PRIOR-STORES-SIZE
 \ The part's time, its piece starting at the offset in PIECES (KEPT-TIME); its TIMES block (TIMES+, STORES-TIMES+).
 : COMPILED-TIME ( n -- n )
    {: start:n :}
-   NOW {: now:n :}
+   epoch-ns {: now:n :}
    PRIOR-READ {: old:bool :}
    old PRIOR-PIECE!
    start now TIMES+
