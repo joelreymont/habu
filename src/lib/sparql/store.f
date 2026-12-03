@@ -382,10 +382,6 @@ STRUCTURE reading DERIVE addr
 : WORK$ ( JSON:reader ^reading -- JSON:reader str )
    dup READING-WORK @ COPIED$ ;
 
-: STRING$ ( JSON:reader ^reading -- JSON:reader str )
-   {: rd:^ :}
-   REQUIRE-STRING rd SAVED$ ;
-
 : ZERO? ( str -- bool )
    0 STR:INDEX-OF MATCH option
      none OF false ENDOF
@@ -397,6 +393,15 @@ STRUCTURE reading DERIVE addr
    s" a string without U+0000"
    s" remove U+0000 from the string: PostgreSQL text cannot hold it"
    JSON:REJECT-PLACE ;
+
+\ A SQL name, which PostgreSQL would reject empty or holding U+0000 only
+\ when the statement runs.
+: NAME$ ( JSON:reader ^reading str str -- JSON:reader str )
+   {: rd:^ what:str fix:str :}
+   REQUIRE-STRING rd SAVED$ {: name:str :}
+   name ZERO? if JSON:READ-PLACE ZERO-REJECT then
+   name STR:LEN 0<> if name exit then
+   JSON:READ-PLACE what fix JSON:REJECT-PLACE ;
 
 \ The string, decoded into arena a where it holds an escape, rejected where
 \ it holds U+0000, which only an escape can write.
@@ -582,11 +587,27 @@ STRUCTURE reading DERIVE addr
       s" remove the member: a shape has no other" JSON:READ-REJECT
    then
    item SHAPE-ITEM-SEEN k MARK
-   k 0 = if rd STRING$ row SHAPE-IN ! exit then
-   k 1 = if rd STRING$ row SHAPE-OUT ! exit then
+   k 0 = if
+      rd s" a SQL function name"
+      s" name the function from a term to the shape's value in `in`"
+      NAME$ row SHAPE-IN ! exit
+   then
+   k 1 = if
+      rd s" a SQL function name"
+      s" name the function from the shape's value to a term in `out`"
+      NAME$ row SHAPE-OUT ! exit
+   then
    k 2 = if rd READ-HOLDS row SHAPE-HOLDS ! exit then
-   k 3 = if rd STRING$ row SHAPE-TYPE ! exit then
-   k 4 = if rd STRING$ row SHAPE-DAY ! exit then
+   k 3 = if
+      rd s" a SQL type name"
+      s" name the SQL type of the shape's values in `type`, or remove `type`"
+      NAME$ row SHAPE-TYPE ! exit
+   then
+   k 4 = if
+      rd s" a SQL function name"
+      s" name the function from the shape's value to a date in `day`, or remove `day`"
+      NAME$ row SHAPE-DAY ! exit
+   then
    k 5 = if rd item READ-WITHIN exit then
    JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
    rd READ-PART-VALUES row SHAPE-VALUES ! ;
@@ -903,7 +924,9 @@ STRUCTURE reading DERIVE addr
       JSON:READ-PLACE REPEAT-REJECT
    then
    JSON:READ-NEXT drop
-   rd STRING$ {: type:str :}
+   rd s" a SQL array type name"
+   s" name the set's SQL array type in `keys`"
+   NAME$ {: type:str :}
    rd READING-SETS @ VEC:PUSH {: set:^ :}
    name set KEY-SET-NAME !  type set KEY-SET-TYPE ! ;
 
@@ -1163,27 +1186,23 @@ STRUCTURE reading DERIVE addr
    s" a column with `col` and `shape`"
    s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
 
-\ A SQL function's name, rejected empty with the fix.
-: FUNCTION$ ( JSON:reader ^reading str -- JSON:reader str )
-   {: rd:^ fix:str :}
-   rd STRING$ {: f:str :}
-   f STR:LEN 0<> if f exit then
-   JSON:READ-PLACE s" a SQL function name" fix JSON:REJECT-PLACE ;
-
 \ A member of a `key`, where keyed, or of an `only`.
 : KEY-MEMBER ( JSON:reader ^reading ^key bool -- JSON:reader )
    {: rd:^ row:^ keyed:bool :}
    rd SCRATCH$ {: name:str :}
    name s" col" STR:= if
-      rd READING-LEAF 0 MARK rd STRING$ row KEY-COL ! exit
+      rd READING-LEAF 0 MARK
+      rd s" a SQL column name" s" name the key's column of `from` in `col`"
+      NAME$ row KEY-COL ! exit
    then
    name s" set" STR:= if
       rd READING-LEAF 1 MARK rd SET-AT row KEY-SET ! exit
    then
    keyed name s" value" STR:= and if
       rd READING-LEAF 2 MARK
-      rd s" name the function that gives the slot's value for a key"
-      FUNCTION$ row KEY-VALUE ! exit
+      rd s" a SQL function name"
+      s" name the function that gives the slot's value for a key"
+      NAME$ row KEY-VALUE ! exit
    then
    keyed if s" `col`, `set` or `value`" else s" `col` or `set`" then
    s" remove the member: a key has no other" JSON:READ-REJECT ;
@@ -1205,10 +1224,14 @@ STRUCTURE reading DERIVE addr
    {: rd:^ row:^ :}
    rd SCRATCH$ {: name:str :}
    name s" col" STR:= if
-      rd READING-LEAF 0 MARK rd STRING$ row PAIR-COL ! exit
+      rd READING-LEAF 0 MARK
+      rd s" a SQL column name" s" name the pair's key column of `from` in `col`"
+      NAME$ row PAIR-COL ! exit
    then
    name s" call" STR:= if
-      rd READING-LEAF 1 MARK rd STRING$ row PAIR-CALL ! exit
+      rd READING-LEAF 1 MARK
+      rd s" a SQL function name" s" name the pair's function in `call`"
+      NAME$ row PAIR-CALL ! exit
    then
    s" `col` or `call`" s" remove the member: a pair has no other"
    JSON:READ-REJECT ;
@@ -1265,15 +1288,19 @@ STRUCTURE reading DERIVE addr
 \ A slot member's value, `cols` aside.
 : MEMBER-VALUE ( JSON:reader ^reading ^slot-read n -- JSON:reader )
    {: rd:^ r:^ k:n :}
-   k 0 = if rd STRING$ r SLOT-READ-COL ! exit then
+   k 0 = if
+      rd s" a SQL column name" s" name the slot's column of `from` in `col`"
+      NAME$ r SLOT-READ-COL ! exit
+   then
    k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
    k 2 = if REQUIRE-OBJECT rd READ-TERM$ r SLOT-READ-TEXT ! exit then
    k 4 = if rd true READ-KEY NULLABLE:SOME r SLOT-READ-KEY ! exit then
    k 5 = if rd false READ-KEY NULLABLE:SOME r SLOT-READ-ONLY ! exit then
    k 6 = if rd READ-PAIR NULLABLE:SOME r SLOT-READ-PAIR ! exit then
    k 9 = if
-      rd s" name the function the column is indexed through" FUNCTION$
-      r SLOT-READ-DIGEST ! exit
+      rd s" a SQL function name"
+      s" name the function the column is indexed through"
+      NAME$ r SLOT-READ-DIGEST ! exit
    then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
@@ -1647,20 +1674,18 @@ STRUCTURE reading DERIVE addr
    s" give `rows` a FROM item in `from` and its boolean column in `where`"
    JSON:READ-REJECT ;
 
-: ROWS$ ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
-   JSON:READ-TOKEN JSON:T-STR <> if ROWS-REJECT then
-   rd SAVED$ {: text:str :}
-   text STR:LEN 0= if ROWS-REJECT then
-   text ;
-
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    rd SCRATCH$ {: name:str :}
    name s" from" STR:= if
-      rd READING-LEAF 0 MARK rd ROWS$ src SOURCE-READ-ROWS ! exit
+      rd READING-LEAF 0 MARK
+      rd s" a SQL FROM item" s" name the FROM item `rows` reads in `from`"
+      NAME$ src SOURCE-READ-ROWS ! exit
    then
    name s" where" STR:= if
-      rd READING-LEAF 1 MARK rd ROWS$ src SOURCE-READ-WHERE ! exit
+      rd READING-LEAF 1 MARK
+      rd s" a SQL column name" s" name the boolean column of `rows` in `where`"
+      NAME$ src SOURCE-READ-WHERE ! exit
    then
    s" `from` or `where`" s" remove the member: `rows` has no other"
    JSON:READ-REJECT ;
@@ -1707,8 +1732,15 @@ STRUCTURE reading DERIVE addr
       s" remove the member: a source has no other" JSON:READ-REJECT
    then
    src SOURCE-READ-SEEN k MARK
-   k 0 = if rd STRING$ src SOURCE-READ-FROM ! exit then
-   k 1 = if rd STRING$ src SOURCE-READ-UNSCOPED ! exit then
+   k 0 = if
+      rd s" a SQL FROM item" s" name the FROM item the source reads in `from`"
+      NAME$ src SOURCE-READ-FROM ! exit
+   then
+   k 1 = if
+      rd s" a SQL FROM item"
+      s" name the FROM item holding the rows of `from` in `unscoped`, or remove `unscoped`"
+      NAME$ src SOURCE-READ-UNSCOPED ! exit
+   then
    k 2 = if rd READ-ROWS exit then
    k 3 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
    rd rd k ALTS READ-SLOT rd k +NOTNULL ;

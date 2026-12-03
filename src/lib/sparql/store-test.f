@@ -383,7 +383,22 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a rows member is a string that is not empty" T-LABEL
    s\" {\"from\": \"f\", \"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
-   s\" 1:99: expected an object {\"from\": F, \"where\": c} of two strings that are not empty, found `\"\"`; give `rows` a FROM item in `from` and its boolean column in `where`"
+   s\" 1:99: expected a SQL FROM item, found `\"\"`; name the FROM item `rows` reads in `from`"
+   arena ST-SOURCE-REJECTS ;
+
+: TEST-EMPTY-NAME ( ^ARENA:arena -- ) {: arena :}
+   s" a SQL name is a string that is not empty and holds no U+0000" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"\", \"shape\": \"id\"}}"
+   s\" 1:110: expected a SQL column name, found `\"\"`; name the slot's column of `from` in `col`"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"\"}"
+   s\" 1:77: expected a SQL FROM item, found `\"\"`; name the FROM item the source reads in `from`"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"pair\": {\"col\": \"k\", \"call\": \"\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}"
+   s\" 1:169: expected a SQL function name, found `\"\"`; name the pair's function in `call`"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\\u0000\"}"
+   s\" 1:77: expected a string without U+0000, found `\"f\\u0000\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}
@@ -500,6 +515,9 @@ package SPARQL
    arena ST-READ-REJECTS
    s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": {\"type\": \"t\"}}, \"sources\": []}"
    s" 1:42: expected a string, found `{`; write the value as a JSON string"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {}, \"keys\": {\"k\": \"\"}, \"sources\": []}"
+   s\" 1:42: expected a SQL array type name, found `\"\"`; name the set's SQL array type in `keys`"
    arena ST-READ-REJECTS
    s" the keys text is an object" T-LABEL
    s" 1"
@@ -637,6 +655,7 @@ package SPARQL
    [: TEST-VALUE-APART ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
+   [: TEST-EMPTY-NAME ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH
