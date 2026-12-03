@@ -165,22 +165,36 @@ private
    state m NODE-K N-ORDER <> if false exit then
    plan seen state m NODE-A@ SEEN? 0= ;
 
+\ Whether shape k holds IRIs alone.
+: IRIS? ( ^plan n -- bool )
+   SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF true ENDOF
+      literals OF drop false ENDOF
+   ;MATCH ;
+
 \ The shape of ORDER BY condition m's column over r, else -1: one whose
-\ values order as sparql.order orders their terms, text by code point.
+\ values order as sparql.order orders their terms, text by code point, or
+\ one of IRIs alone, which sparql.order orders by their text.
 : ORDER-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ m:n :}
    plan r plan TREE m NODE-A@ BOUND-SHAPE {: k:n :}
    k 0< if -1 exit then
-   plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or
+   plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
-\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, else
-\ sparql.order of its term. An always bound column holds no NULL.
+\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, or
+\ its term's text where that shape holds IRIs, else sparql.order of its
+\ term. An always bound column holds no NULL.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-A@ {: e:n :}
    plan r m ORDER-SHAPE {: k:n :}
    k -1 > if
+      plan k IRIS? if
+         v s" ((" +SQL plan v r e +EXPRESSION
+         v s\" )->>'value') COLLATE \"C\"" +SQL exit
+      then
       v plan r e VAR-BINDING +BINDING
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
