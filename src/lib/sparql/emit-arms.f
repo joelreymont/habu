@@ -357,9 +357,15 @@ private
    plan TREE node VARIABLE? 0= if true exit then
    plan node OUTER-ALWAYS NULL-PTR <> ;
 
+\ Whether the item is a source union, or a UNION of groups that may join by
+\ arms.
+: LATE-UNION? ( ^item -- bool )
+   {: it:^ :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULL-PTR <> or ;
+
 : DRIVER? ( ^item -- bool )
    {: it:^ :}
-   it JOINED-ITEM? it ITEM-KIND @ KIND-UNION KIND-EQ 0= and ;
+   it JOINED-ITEM? it LATE-UNION? 0= and ;
 
 \ The level's one folded item, else NULL-PTR.
 : LONE-FOLDED ( ^level -- ^item )
@@ -397,8 +403,8 @@ private
    plan it r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
-   \ Each branch binds every variable of the triple, and a MET one the CTE
-   \ does not share as its branch does: the meet copies it.
+   \ A column a branch leaves unbound is NULL in its arm; one the CTE binds
+   \ is the CTE's, which a branch binding it meets.
    plan plan WORK-AL bs COLUMNS-IN {: cols:^ :}
    plan it cols DROP-UNREAD
    plan scope cols SETTLED {: done:^ :}

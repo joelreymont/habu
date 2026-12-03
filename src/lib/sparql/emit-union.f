@@ -14,18 +14,21 @@
 \ union's item under the FILTERs its group had when it started, one at a time,
 \ or together in a region scoped to the step that reads them together: an
 \ OPTIONAL joined branch by branch, a join by arms, a grouped union's counts,
-\ or a constant subject's union, built a branch at a time in two passes.
-\ Its first pass folds its columns. A step after its fold may read its branches
+\ or a constant subject's union, built a branch at a time in two passes. Its
+\ first pass folds its columns. A step after its fold may read its branches
 \ only where it is its group's one joined item: the group is an OPTIONAL's, or
-\ has no FILTER and is a walk's steps or, where the query groups and may group
-\ per branch, its WHERE or a union, GRAPH or path member in the WHERE or in
-\ nested groups the WHERE joins. There the fold joins the union's table empty,
-\ and each step that reads the relation whole, not branch by branch, writes it
-\ first; one that reads only the branches leaves it empty and unread. Elsewhere
-\ its fold builds its branches again, to write its table or to join by arms.
+\ has no FILTER and is a walk's steps, a group of a UNION that may join by
+\ arms, or, where the query groups and may group per branch, its WHERE or a
+\ union, GRAPH or path member in the WHERE or in nested groups the WHERE
+\ joins. There the fold joins the union's table empty, and each step that
+\ reads the relation whole, not branch by branch, writes it first; one that
+\ reads only the branches leaves it empty and unread. Elsewhere its fold
+\ builds its branches again, to write its table or to join by arms.
 
 require src/lib/sparql/store.f
+require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/pattern.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -38,6 +41,7 @@ require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-narrow.f
 
 package SPARQL
 private
@@ -130,6 +134,80 @@ private
       else false then
    while 1- repeat ;
 
+\ Whether a node at or below node top is variable var.
+: HOLDS-VAR? ( ^plan n n -- bool )
+   {: plan top:n var:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      plan node FOUND-VAR var = if true exit then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one var RECURSE if true exit then
+      plan two var RECURSE if true exit then
+      plan three var RECURSE if true exit then
+      next
+   repeat drop false ;
+
+\ Whether a member of the group other than a FILTER holds variable var.
+: MEMBER-HOLDS? ( ^plan n n -- bool )
+   {: plan group:n var:n :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K N-FILTER <> if
+         plan node var HOLDS-VAR? if true exit then
+      then state list NODE-B@
+   repeat drop false ;
+
+\ Whether a member of the group other than a FILTER holds each variable at
+\ or below node top.
+: MEMBERS-HOLD? ( ^plan n n -- bool )
+   {: plan group:n top:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node VARIABLE? if
+         plan node FOUND-VAR dup 0< if drop false exit then
+         plan group rot MEMBER-HOLDS? 0= if false exit then
+      then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan group one RECURSE 0= if false exit then
+      plan group two RECURSE 0= if false exit then
+      plan group three RECURSE 0= if false exit then
+      next
+   repeat drop true ;
+
+\ Whether the group's member joins an arm as SPARQL joins the group: a
+\ triple, or a FILTER reading only variables the group's triples bind.
+: EXACT-MEMBER? ( ^plan n n -- bool )
+   {: plan group:n node:n :}
+   plan TREE node NODE-K {: k:n :}
+   k N-FILTER = if plan group plan TREE node NODE-A@ MEMBERS-HOLD? exit then
+   k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or ;
+
+: EXACT-ARM? ( ^plan n -- bool )
+   {: plan group:n :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :}
+      plan group state list NODE-A@ EXACT-MEMBER? 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether each group of the chain of UNIONs at node EXACT-ARM?.
+: EXACT-ARMS? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   plan leaf EXACT-ARM?
+   spine begin dup NULL-PTR <> while
+      {: exact:bool at:^ :}
+      exact plan state at LINK-NODE @ NODE-B@ EXACT-ARM? and
+      at LINK-NEXT @
+   repeat drop
+   work mark ARENA:CUT ;
+
 \ BRANCHES-READ? of the item of a group that is a part of level k's
 \ group; bare when the item's group has no FILTER.
 : PART-READ? ( ^plan n ^item bool -- bool )
@@ -140,6 +218,9 @@ private
    state state cell NODE-A@ NODE-K {: kind:n :}
    kind N-OPTIONAL = if true exit then
    kind N-GROUP = bare 0= or if false exit then
+   kind N-UNION = if
+      plan state cell NODE-A@ EXACT-ARMS? if true exit then
+   then
    plan k ITEMS-LEVEL {: owner:n :}
    owner 0= if false exit then
    plan ls owner 1- VEC:AT plan it ORIGIN-COUNT LEVEL-GROUPS? ;

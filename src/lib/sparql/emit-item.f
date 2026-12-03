@@ -253,6 +253,49 @@ STRUCTURE leaf DERIVE addr
       else plan r WRITE-WHOLE flat r NULL-PTR +LEAF then
    loop flat ;
 
+\ The item's FLAT leaves, each CARRIED, in the work arena; a source
+\ union's branches built into tx.
+: LEAVES ( ^plan ^item ^texts -- ^VEC:vector<relation> )
+   {: plan it:^ tx:^ :}
+   plan it ITEM-BRANCHES @ tx FLAT {: flat:^ :}
+   plan WORK-AL 0 [type] relation VEC:NEW {: bs:^ :}
+   bs flat VEC:COUNT VEC:RESERVE
+   flat VEC:COUNT 0 ?do plan bs plan flat i VEC:AT CARRIED +RELATION loop
+   bs ;
+
+\ Adds source union u's probes to the item's.
+: +UNION-PROBES ( ^plan ^item ^item -- )
+   {: plan it:^ u:^ :}
+   it ITEM-PROBES @ {: xs:^ :}
+   u ITEM-PROBES @ {: us:^ :}
+   us VEC:COUNT 0 ?do
+      us i VEC:AT {: x:^ :}
+      plan xs x PROBE-VAR @ PROBE-OF PROBE-ROOTS @ {: to:^ :}
+      x PROBE-ROOTS @ {: from:^ :}
+      plan BIT-CELLS 0 ?do
+         to i cells + {: c:^ :} c @ from i cells + @ or c !
+      loop
+   loop ;
+
+\ Gives the item the probes of its FLAT leaves: of a branch that carries a
+\ source union, that union's.
+: LEAF-PROBES ( ^plan ^item -- )
+   {: plan it:^ :}
+   plan AL 0 [type] probe VEC:NEW it ITEM-PROBES !
+   it ITEM-BRANCHES @ BRANCHES-KEPT @ {: given:^ :}
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: r:^ :}
+      plan r CARRIES? if
+         r RELATION-BRANCHES @ {: b:^ :}
+         b BRANCHES-ITEM @ {: u:^ :}
+         u NULL-PTR <> if plan it u +UNION-PROBES
+         else
+            b BRANCHES-KEPT @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do plan it bs i VEC:AT +PROBES loop
+         then
+      else plan it r +PROBES then
+   loop ;
+
 \ The branches, none statically empty, as one UNION ALL derived table
 \ and as the item's branches.
 : UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> -- )
@@ -263,7 +306,8 @@ STRUCTURE leaf DERIVE addr
    plan AL branches NULL-PTR NEW-BRANCHES
    items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
 
-\ A chain of UNIONs: one UNION ALL derived table of its groups.
+\ A chain of UNIONs: one UNION ALL derived table of its groups, with its
+\ leaves' probes where it may join by arms.
 : UNION-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan TREE {: state :}
@@ -277,7 +321,10 @@ STRUCTURE leaf DERIVE addr
       plan branches state at LINK-NODE @ NODE-B@ items +GROUP
       at LINK-NEXT @
    repeat drop
-   plan items branches UNION-CHILD ;
+   plan items branches UNION-CHILD
+   branches VEC:COUNT 0= if exit then
+   plan node EXACT-ARMS? 0= if exit then
+   plan items dup VEC:COUNT 1- VEC:AT LEAF-PROBES ;
 
 \ Whether a row of the one-variable VALUES holds the term.
 : HOLDS-TERM? ( ^plan n str -- bool )

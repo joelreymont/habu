@@ -44,6 +44,13 @@
 \ other union or walk folds after the joined items up to the next
 \ OPTIONAL, MINUS or BIND, a union not joined by arms as one derived table.
 \
+\ A UNION of groups each holding only triples and FILTERs reading only
+\ variables its triples bind joins by arms as such a union does, given end or
+\ not: its arms read each group, or the branches of a group whose solutions are
+\ a union's. Join distributes over Union (SPARQL 1.1 section 18.5). It folds
+\ where a union that is no rows union does, by arms or as one derived table.
+\ Any other UNION of groups is one derived table.
+\
 \ The group's other FILTERs read the folded bindings.
 
 require src/lib/sparql/store.f
@@ -73,6 +80,11 @@ require src/lib/sparql/emit-walk.f
 package SPARQL
 private
 
+: TABLE-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   r s"  CROSS JOIN " +JOIN
+   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
+
 \ Joins item at, a derived table or a triple of one description source, into
 \ r less settled variables; the drivers after it before index to join this r.
 : JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
@@ -89,8 +101,7 @@ private
       r done FORGET-ALL
       work mark ARENA:CUT exit
    then
-   r s"  CROSS JOIN " +JOIN
-   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
+   plan it r TABLE-STEP ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
@@ -467,35 +478,44 @@ private
       then
    loop false ;
 
-\ Whether the union item may join by arms whatever it is joined to.
+\ Whether the item may join by arms whatever it is joined to.
 : DISTRIBUTABLE? ( ^plan ^item -- bool )
    {: plan it:^ :}
+   it ITEM-PROBES @ NULL-PTR = if false exit then
    plan PLAN-OUTER @ BINDS-ANY? if false exit then
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
    plan it ROWS-UNION? if false exit then
    plan TREE {: state :}
    it ITEM-NODE @ {: triple:n :}
    plan state triple NODE-A@ GIVEN?
    plan state triple NODE-C@ GIVEN? or 0= ;
 
-\ Whether the union item joins r by arms.
+\ Whether the item joins r by arms.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan it DISTRIBUTABLE? 0= if false exit then
    plan it r PROBED-ALWAYS? ;
 
-\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
-\ one derived table; r then drops the variables it settles.
-: UNION-STEP ( ^plan ^item ^relation -- )
+\ Joins the union item into r by arms over a source union's branches or a
+\ group union's leaves; r then drops the variables it settles.
+: ARMS-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
-   plan it r DISTRIBUTED? 0= if
-      plan it plan it ROWS-UNION? r UNION-SQL exit
-   then
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
-   plan it rg REGION-ALLOCATOR NEW-TRANSIENT false BRANCHES
-   {: bs:^ :}
+   rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts false BRANCHES
+   else plan it ts LEAVES then {: bs:^ :}
    plan it bs r DISTRIBUTE
-   rg END-REGION ;
+   work mark ARENA:CUT rg END-REGION ;
+
+\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
+\ one derived table.
+: UNION-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if plan it r TABLE-STEP exit then
+   plan it plan it ROWS-UNION? r UNION-SQL ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -508,7 +528,7 @@ ENUM fold-on unlinked end ;ENUM
    it ITEM-FOLDED @ if false exit then
    input MATCH fold-on
       unlinked OF
-         it ITEM-KIND @ KIND-UNION KIND-EQ if plan it r DISTRIBUTED?
+         it LATE-UNION? if plan it r DISTRIBUTED?
          else plan it r BOUND-END? then
       ENDOF
       end OF true ENDOF
@@ -532,13 +552,13 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop {: last:^ :} plan r last KEEP-COLUMNS ;
 
-\ Folds each union among items from..to that READY? takes on the input,
-\ then WALKS on it.
+\ Folds each union, and each UNION of groups that may join by arms, among
+\ items from..to that READY? takes on the input, then WALKS on it.
 : LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    to from ?do
       items i VEC:AT {: it:^ :}
-      it ITEM-KIND @ KIND-UNION KIND-EQ if
+      it LATE-UNION? if
          plan it input r READY? if
             plan it r UNION-STEP true it ITEM-FOLDED !
          then

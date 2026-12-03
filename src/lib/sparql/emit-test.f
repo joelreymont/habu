@@ -2402,6 +2402,36 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k { SELECT ?s ?a WHERE { ?s <urn:a> ?a } LIMIT 2 } }"
    LATE-STORE al PAIR-SQL s" WITH c AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T= ;
 
+\ A union of groups joins by arms, an arm per FROM item, only where the
+\ bindings so far bind its shared variable always and its FILTERs read its own;
+\ it never folds between triples that share a row, so they read the row once.
+: TEST-UNION-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union of groups over the bindings so far is joined by arms" T-LABEL
+   s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . { ?p ?q ?o } UNION { ?o ?q ?p } }"
+   LATE-STORE al PAIR-SQL {: arms:str :}
+   arms s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   arms s" .*, " STR:COUNT-SUB 5 T=
+   arms s" CROSS JOIN k.d1 AS u" STR:COUNT-SUB 1 T=
+   arms s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T=
+   s" a FILTER of its group's own variables keeps the arms" T-LABEL
+   s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . ?p <urn:a> ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?q) } }"
+   LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" a FILTER of a variable its group leaves unbound keeps one table" T-LABEL
+   s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . ?p <urn:a> ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?k) } }"
+   LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a shared variable bound always keeps the arms" T-LABEL
+   s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o } UNION { ?o ?q ?p } }"
+   LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" a shared variable bound maybe keeps one table" T-LABEL
+   s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> OPTIONAL { ?x <urn:c> ?p } { ?p ?q ?o } UNION { ?o ?q ?p } }"
+   LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a row a triple after the union keys is read once, keyed" T-LABEL
+   s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s1> . { ?f <urn:e> ?o } UNION { ?o <urn:e> ?f } . ?f <urn:a> ?v }"
+   IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: row:str :}
+   row s" k.fact_all" STR:COUNT-SUB 1 T=  row s" k.fact AS" STR:COUNT-SUB 0 T=
+   row s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+
 \ A source whose p slot is keyed on column pid, its value t.pv.
 : VALUED-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"t.pv\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
@@ -3168,6 +3198,7 @@ HEAVY-SLICE-READ
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
+   [: TEST-UNION-ARMS ;] ARENA:WITH
    [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
