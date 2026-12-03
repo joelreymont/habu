@@ -63,13 +63,14 @@ require src/lib/adt/result.f
 \ false leaves no answered read behind it, a call it sent again included: the
 \ call rests, or waits on a read whose answer the CURL loop hints. The task
 \ TASK:WAITs only straight after a round in which every SERVE answered false,
-\ and parks no longer than the earliest RESEND-DUE of its resting calls. A
-\ wait inside START, START-EMBED or SERVE, in a journal lookup, a recorder, a
-\ journal put or CURL's ABANDON, may take the CURL loop's hint for another
-\ call, so START, START-EMBED, and a SERVE that answers false after sending its
-\ call again or resting it, post the task's park: its next TASK:WAIT returns
-\ at once. With TIER-RESEND!, a call whose send fails E-TIER is sent again
-\ inside SERVE or AWAIT, and SERVE answers false until that send lands. With
+\ and parks no longer than the earliest RESEND-DUE of its resting and held
+\ calls. A wait inside START, START-EMBED or SERVE, in a journal lookup, a
+\ recorder, a journal put or CURL's ABANDON, may take the CURL loop's hint
+\ for another call, so START, START-EMBED, and a SERVE that answers false
+\ after sending its call again or resting it, post the task's park: its next
+\ TASK:WAIT returns at once. With TIER-RESEND!, a call whose send fails
+\ E-TIER is sent again inside SERVE or AWAIT, and SERVE answers false until
+\ that send lands. With
 \ RESEND-WAIT!, a send that fails in RESENDS?'s class once its request left,
 \ or in its key read at dispatch, has its line written, is recorded when it
 \ was dispatched or an earlier send of the call was recorded, and the call
@@ -77,15 +78,25 @@ require src/lib/adt/result.f
 \ Retry-After asked and a random time after it, whose bound doubles with each
 \ resend; SERVE answers false until RESEND-DUE, then it or AWAIT sends the
 \ same request again: body, journal input, purpose, model, tier as last sent
-\ and cache key. A CANCEL or REQUEST-STOP during the rest wakes the starter,
-\ and the call lands E-CANCELLED with a cancelled record when a send of it
-\ was recorded. SERVE and AWAIT of a started call run on the task that started
+\ and cache key. With PACE!, a chat send that the rate-limit window its
+\ provider reported has no room for is held, started with no transfer:
+\ SERVE answers false and senses the window again, until it has room, and
+\ AWAIT parks until RESEND-DUE; a CANCEL or REQUEST-STOP lands it
+\ E-CANCELLED. A resting or held call's starter is woken, so its SERVE or
+\ AWAIT lands it at once. A CANCEL that keeps a landed send from being sent
+\ again, by a rest or by TIER-RESEND!, lands the call E-CANCELLED, with a
+\ cancelled record when the call records its last send (RECORDS?), at its
+\ next SERVE or AWAIT step, which does not park, and answers true. A CANCEL
+\ of a landed send that would not be sent again leaves its outcome and
+\ answers whether it is E-CANCELLED. REQUEST-STOP does the same. SERVE and
+\ AWAIT of a started call run on the task that started
 \ it; a halt pending at their take gives the transfer up, a ready answer
 \ included, and lands the call first, and one at a SERVE with nothing to take
 \ leaves it started; one served during a rest leaves it resting, and one
 \ served where a send that ended E-TIER is to be sent again lands the call
 \ with that send's outcome. A task that may be halted CANCELs, then AWAITs,
-\ each call still started in a finally, catching each AWAIT's fault.
+\ each call still started in a finally, catching each AWAIT's fault: a call
+\ left started keeps its transfer and its window charge.
 
 \ A journal's and a recorder's callbacks each get the caller's ctx unchanged.
 \ get fills the MODEL-owned buffer with one record on a hit, which restores
@@ -207,6 +218,7 @@ STRUCTURE call DERIVE addr
    FIELD journal-put [ n str str -- ]
    FIELD journal-ready bool
    FIELD tier-resend bool
+   FIELD pace bool
    FIELD system-cached bool
    FIELD resend-wait n
    FIELD replay-kind option<call-kind>
@@ -299,17 +311,22 @@ ENUM ending
 \ halted, a halt of its starter served there.
 ENUM tier-step preferred resuming standard done ;ENUM
 ENUM tier-event settled tier-out halted ;ENUM
-\ The resend machine's states: sending, a send is out or has landed; begun, a
-\ rest just begun, sensed once more in the step that began it; resting, a
-\ send RESENDS? accepts waits its rest out; resuming, a due rest's
-\ resend begins; done sends no more.
-\ A landed send is settled, outside the work or stopped; a rest is early, due
-\ or stopped. A landed call's next send is begun, rejected by a stop or CANCEL,
-\ or faulted.
-ENUM resend-step sending begun resting resuming done ;ENUM
-ENUM sent-event settled outside stopped ;ENUM
+\ The resend machine's states: sending, a send is out, has landed or is held;
+\ begun, a rest just begun, sensed once more in the step that began it;
+\ resting, a send RESENDS? accepts waits its rest out; resuming, a due rest's
+\ resend begins; held, a paced send waits for its window; done sends no more.
+\ A landed send is settled, outside the work or stopped, and a send that
+\ never went out held; a rest is early, due or stopped; a held send's window
+\ is short or clear, or it is stopped. A landed call's next send is begun,
+\ rejected by a stop or CANCEL, or faulted.
+ENUM resend-step sending begun resting resuming held done ;ENUM
+ENUM sent-event settled outside stopped held ;ENUM
 ENUM rest-event early due stopped ;ENUM
+ENUM hold-event short clear stopped ;ENUM
 ENUM begin-event begun rejected faulted ;ENUM
+\ The send machine's states; out, its transfer armed; held, waiting for its
+\ window with no transfer; ended, landed.
+ENUM send-step looking building pacing sending out held ended ;ENUM
 \ How the send's key failed: none when it did not; the item missing, empty
 \ or not printable (E-KEY); the store's access denied (SECRET:E-ACCESS), the
 \ store not answering for now (SECRET:E-UNAVAILABLE), or no store set up or
@@ -319,11 +336,23 @@ ENUM key-fault
    none missing empty unprintable denied unavailable config rejected
 ;ENUM
 
+\ A paced send's charge: the row it was added to, -1 while none is out, the
+\ row's claims then, and what its three meters took into out.
+STRUCTURE charge DERIVE addr
+   FIELD row n
+   FIELD claim n
+   FIELD requests n
+   FIELD tokens n
+   FIELD project n
+;STRUCTURE
+
 \ END-TRANSFER's status, code, spoiling fault and cut; outcome, the fault it
 \ throws; step, the land machine's next; tier, the tier machine's; sent, the
 \ tier step the last send went out at; resend, the resend machine's state;
-\ due, the TIME:MONO-NS a resting call is sent again, 0 when it is not
-\ resting; resends, how many rests this start has begun; begun, the call's
+\ send, the send machine's last; due, the TIME:MONO-NS a resting call is sent
+\ again or a held send senses its window again, 0 when it is neither; held,
+\ the TIME:MONO-NS the send was held at; charge, the send's on its window;
+\ resends, how many rests this start has begun; begun, the call's
 \ sends and rests begun since START; retry-after, the seconds the last send's
 \ reply asked to wait, in its header or its error object, 0 for none or no
 \ reply; report, the fault of a failed send whose line is still to be
@@ -345,7 +374,10 @@ STRUCTURE receipt DERIVE addr
    FIELD tier tier-step
    FIELD sent tier-step
    FIELD resend resend-step
+   FIELD send send-step
    FIELD due n
+   FIELD held n
+   FIELD charge charge
    FIELD resends n
    FIELD begun n
    FIELD retry-after n
@@ -1118,9 +1150,11 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    construct call-result none c MODEL-CALL:RESULT !
    false c MODEL-CALL:JOURNAL-READY !
    false c MODEL-CALL:TIER-RESEND !
+   false c MODEL-CALL:PACE !
    false c MODEL-CALL:SYSTEM-CACHED !
    0 c MODEL-CALL:RESEND-WAIT !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
+   -1 c RECEIPT RECEIPT-CHARGE CHARGE-ROW !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    0 c PICK-CELL !
    0 c MAX-OUTPUT-CELL !
@@ -1380,6 +1414,13 @@ public
    {: on:bool c :}
    c REQUIRE-REST
    on c MODEL-CALL:TIER-RESEND ! ;
+
+\ Whether the call's chat sends wait for room in their rate-limit window, as
+\ last reported or throttled; none waits before its first report or throttle.
+: PACE! ( bool ^call -- )
+   {: on:bool c :}
+   c REQUIRE-REST
+   on c MODEL-CALL:PACE ! ;
 
 \ The most ms a send that ends in RESENDS?'s class rests before the same
 \ request is sent again when its reply names no Retry-After: a random time
@@ -2513,6 +2554,7 @@ private
 
 \ A rate-limit meter's last report: limit and left, at TIME:MONO-NS told. It
 \ refills gain units per span ms, as the last report that showed it short said.
+\ out sums the charges of paced sends dispatched whose reply head has not come.
 STRUCTURE meter DERIVE addr
    FIELD seen bool
    FIELD limit n
@@ -2520,6 +2562,7 @@ STRUCTURE meter DERIVE addr
    FIELD told n
    FIELD gain n
    FIELD span n
+   FIELD out n
 ;STRUCTURE
 
 \ A provider's window: used, the TIME:MONO-NS of its last report or throttle,
@@ -2527,6 +2570,7 @@ STRUCTURE meter DERIVE addr
 STRUCTURE window DERIVE addr
    BUFFER key 32
    FIELD used n
+   FIELD claims n    \ how many times CLAIM gave the row to a key
    FIELD requests meter
    FIELD tokens meter
    FIELD project meter
@@ -2576,13 +2620,15 @@ WINDOW-LOCK TASK:FACILITY-INIT
    {: m :}
    false m METER-SEEN !
    0 m METER-LIMIT !  0 m METER-LEFT !  0 m METER-TOLD !
-   0 m METER-GAIN !  0 m METER-SPAN ! ;
+   0 m METER-GAIN !  0 m METER-SPAN !  0 m METER-OUT ! ;
 
-\ Gives the row at the index to the key, its meters and wait cleared.
+\ Gives the row at the index to the key, counted in its claims, its meters
+\ and wait cleared.
 : CLAIM ( str n -- ^window )
    {: key:str idx:n :}
    idx WINDOWS {: r :}
    key r WINDOW-KEY SPAN:COPY
+   1 r WINDOW-CLAIMS +!
    r WINDOW-REQUESTS METER-CLEAR
    r WINDOW-TOKENS METER-CLEAR
    r WINDOW-PROJECT METER-CLEAR
@@ -2745,7 +2791,17 @@ STRUCTURE gauge
    left 0< ms 0< or if -1 0 0 GAUGE-MAKE exit then
    limit left ms GAUGE-MAKE ;
 
-\ A throttled chat's row takes no send for the wait its reply asked.
+: CHAT-KIND? ( ^call -- bool )
+   MODEL-CALL:KIND @ MATCH call-kind
+      chat OF true ENDOF
+      embed OF false ENDOF
+      tally OF false ENDOF
+      compaction OF false ENDOF
+   ;MATCH ;
+
+
+\ A throttled chat's row takes no send for the wait its reply asked so far,
+\ or for the later wait it keeps.
 : THROTTLE-WINDOW ( ^call -- )
    {: c :}
    c WINDOW-KEY$ {: key:str :}
@@ -2753,24 +2809,172 @@ STRUCTURE gauge
    1000 * NS-PER-MS * {: wait:n :}
    TIME:MONO-NS {: now:n :}
    WINDOW-LOCK TASK:GET
-   now wait + key now WINDOW-ROW WINDOW-UNTIL !
+   key now WINDOW-ROW WINDOW-UNTIL {: until-at:^ :}
+   until-at @ now wait + max until-at !
    WINDOW-LOCK TASK:RELEASE ;
+
+: WINDOW-WAIT ( ^call -- )
+   dup CHAT-KIND? if THROTTLE-WINDOW else drop then ;
 
 \ Keeps that the provider throttled the send; a chat's row takes the wait its
 \ reply asked so far: an error object's, or a 429's Retry-After.
 : THROTTLED! ( ^call -- )
    {: c :}
    true c LEDGER LEDGER-THROTTLED !
-   c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF c THROTTLE-WINDOW ENDOF
-      embed OF ENDOF
-      tally OF ENDOF
-      compaction OF ENDOF
-   ;MATCH ;
+   c WINDOW-WAIT ;
 
-\ Keeps the longest wait, in seconds, the send's reply asked for.
+\ Keeps the longest wait, in seconds, the send's reply asked for; a chat
+\ throttled before it came takes it into its row too.
 : RETRY-AFTER! ( n ^call -- )
-   RECEIPT RECEIPT-RETRY-AFTER tuck @ max swap ! ;
+   {: seconds:n c :}
+   c RECEIPT RECEIPT-RETRY-AFTER {: kept:^ :}
+   kept @ seconds max kept !
+   c LEDGER LEDGER-THROTTLED @ if c WINDOW-WAIT then ;
+
+
+\ How long a held send waits to sense its window again when its charge and
+\ the charges out pass a meter's limit: only their heads make room.
+1000 constant HEADS-WAIT-MS
+
+\ Whether a meter paces sends: reported, and short in a report.
+: PACING? ( ^meter -- bool )
+   {: m :}
+   m METER-SEEN @ m METER-GAIN @ 0 > and ;
+
+\ The meter's level at the TIME:MONO-NS: what was left, refilled since, at
+\ most its limit; a span of 0, a reset of 0s, refills it at once.
+: LEVEL ( n ^meter -- n )
+   {: now:n m :}
+   m METER-SPAN @ 0= if m METER-LIMIT @ exit then
+   now m METER-TOLD @ - NS-PER-MS /
+   m METER-GAIN @ * m METER-SPAN @ /
+   m METER-LEFT @ +  m METER-LIMIT @ min ;
+
+: CAPPED ( n ^meter -- n )
+   {: amount:n m :}
+   m METER-SEEN @ if amount m METER-LIMIT @ min else amount then ;
+
+\ When the meter has room for the amount on top of what is out: now if it
+\ has or does not pace, else a later TIME:MONO-NS.
+: ROOM-AT ( n n ^meter -- n )
+   {: amount:n now:n m :}
+   m PACING? 0= if now exit then
+   m METER-OUT @ amount + {: want:n :}
+   now m LEVEL want >= if now exit then
+   want m METER-LIMIT @ > if HEADS-WAIT-MS NS-PER-MS * now + exit then
+   m METER-GAIN @ {: gain:n :}
+   want m METER-LEFT @ - m METER-SPAN @ * gain 1- + gain /
+   NS-PER-MS * m METER-TOLD @ + ;
+
+\ The amounts a send of so many tokens charges a row's requests, tokens and
+\ project tokens meters.
+: AMOUNTS ( n ^window -- n n n )
+   {: tokens:n r :}
+   1 r WINDOW-REQUESTS CAPPED
+   tokens r WINDOW-TOKENS CAPPED
+   tokens r WINDOW-PROJECT CAPPED ;
+
+\ When the row has room for the amounts: the latest of its until and each
+\ meter's ROOM-AT, now when it has room now.
+: ROW-DUE ( n n n n ^window -- n )
+   {: rq:n tk:n pj:n now:n r :}
+   rq now r WINDOW-REQUESTS ROOM-AT
+   tk now r WINDOW-TOKENS ROOM-AT max
+   pj now r WINDOW-PROJECT ROOM-AT max
+   r WINDOW-UNTIL @ max ;
+
+\ Adds the amounts to the meters' out of row idx and keeps them, with the
+\ row's claims, as the call's charge.
+: TAKE-CHARGE ( n n n n ^call -- )
+   {: rq:n tk:n pj:n idx:n c :}
+   idx WINDOWS {: r :}
+   rq r WINDOW-REQUESTS METER-OUT +!
+   tk r WINDOW-TOKENS METER-OUT +!
+   pj r WINDOW-PROJECT METER-OUT +!
+   c RECEIPT RECEIPT-CHARGE {: g :}
+   idx g CHARGE-ROW !  r WINDOW-CLAIMS @ g CHARGE-CLAIM !
+   rq g CHARGE-REQUESTS !
+   tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT ! ;
+
+\ The tokens a chat send charges its window: the most of its output limit
+\ and a token per 4 bytes of its request body.
+: SEND-TOKENS ( ^call -- n )
+   {: c :}
+   c MAX-OUTPUT-CELL @ c BODY$ STR:LEN 4 / max ;
+
+\ Under WINDOW-LOCK: 0 when row idx has room for the call's send at now and
+\ has taken its charge, else the TIME:MONO-NS it has room at.
+: ROW-SENSE ( n n ^call -- n )
+   {: idx:n now:n c :}
+   idx WINDOWS {: r :}
+   c SEND-TOKENS r AMOUNTS {: rq:n tk:n pj:n :}
+   rq tk pj now r ROW-DUE {: due:n :}
+   due now > if due exit then
+   rq tk pj idx c TAKE-CHARGE
+   0 ;
+
+\ 0 when the call's window has room for its send and took its charge, else
+\ the TIME:MONO-NS it has room at; a key with no row holds nothing.
+: WINDOW-DUE ( ^call -- n )
+   {: c :}
+   c WINDOW-KEY$ {: key:str :}
+   WINDOW-LOCK TASK:GET
+   key KEYED-ROW {: idx:n :}
+   idx 0< if 0 else idx TIME:MONO-NS c ROW-SENSE then
+   WINDOW-LOCK TASK:RELEASE ;
+
+\ Gives the call's charge back to its row's meters, once; a row claimed
+\ since has cleared its out.
+: UNCHARGE ( ^call -- )
+   {: c :}
+   c RECEIPT RECEIPT-CHARGE {: g :}
+   g CHARGE-ROW @ {: idx:n :}
+   idx 0< if exit then
+   -1 g CHARGE-ROW !
+   WINDOW-LOCK TASK:GET
+   idx WINDOWS {: r :}
+   r WINDOW-CLAIMS @ g CHARGE-CLAIM @ = if
+      g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
+      g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
+      g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +!
+   then
+   WINDOW-LOCK TASK:RELEASE ;
+
+\ A meter's left and limit as last reported, -1 and -1 before its first
+\ report.
+: SHOWN ( ^meter -- n n )
+   {: m :}
+   m METER-SEEN @ 0= if -1 -1 exit then
+   m METER-LEFT @ m METER-LIMIT @ ;
+
+\ The call's window as lines show it: tokens left and limit, requests left
+\ and limit, and tokens out; -1 each and 0 out for a key with no row.
+: WINDOW-SHOWN ( ^call -- n n n n n )
+   {: c :}
+   c WINDOW-KEY$ {: key:str :}
+   WINDOW-LOCK TASK:GET
+   key KEYED-ROW {: idx:n :}
+   idx 0< if -1 -1 -1 -1 0 else
+      idx WINDOWS {: r :}
+      r WINDOW-TOKENS SHOWN r WINDOW-REQUESTS SHOWN
+      r WINDOW-TOKENS METER-OUT @
+   then
+   WINDOW-LOCK TASK:RELEASE ;
+
+: METER+ ( str n n -- )
+   {: unit:str left:n limit:n :}
+   unit LOG:TEXT+ s"  " LOG:TEXT+ left LOG:INT+
+   s"  of " LOG:TEXT+ limit LOG:INT+ ;
+
+\ Writes the lead, then the tokens and the requests meters that were
+\ reported, comma-separated; nothing when neither was.
+: METERS+ ( str n n n n -- )
+   {: lead:str tk-left:n tk-limit:n rq-left:n rq-limit:n :}
+   tk-limit 0< rq-limit 0< and if exit then
+   lead LOG:TEXT+
+   tk-limit 0< 0= if s" tokens" tk-left tk-limit METER+ then
+   tk-limit 0< 0= rq-limit 0< 0= and if s" , " LOG:TEXT+ then
+   rq-limit 0< 0= if s" requests" rq-left rq-limit METER+ then ;
 
 \ OpenAI's error codes for a send it throttled.
 : THROTTLE-CODE? ( JSON:value -- bool )
@@ -3938,12 +4142,13 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    changed if requests tokens project c WINDOW-REPORT then ;
 
 \ Reads a chat send's reply head, at its first chunk or response, into its
-\ debug line and its window.
+\ debug line and its window, then gives back the charge the provider counted.
 : READ-HEAD ( ^call -- )
    {: c :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v :}
    [: c CALL-HANDLE v CURL:HEADERS v VEC:BYTES c HEAD-READ ;]
-   [: v VEC:DELETE ;] finally ;
+   [: v VEC:DELETE ;] finally
+   c UNCHARGE ;
 
 
 : REARM ( ^call -- )
@@ -4447,6 +4652,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    false l LEDGER-THROTTLED !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
    construct resend-step sending c RECEIPT RECEIPT-RESEND !
+   construct send-step looking c RECEIPT RECEIPT-SEND !
    0 c RECEIPT RECEIPT-RESENDS !
    0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
@@ -4522,14 +4728,27 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    c JOURNAL-EMBED-INPUT ;
 
 \ Whether the call's resend machine is sending: its send is out, or has
-\ landed and not yet been sensed.
+\ landed or been held and not yet been sensed.
 : SENDING? ( ^call -- bool )
    RECEIPT RECEIPT-RESEND @ MATCH resend-step
       sending OF true ENDOF
       begun OF false ENDOF
       resting OF false ENDOF
       resuming OF false ENDOF
+      held OF false ENDOF
       done OF false ENDOF
+   ;MATCH ;
+
+\ Whether the send machine left the call's send held for its window.
+: HELD-SEND? ( ^call -- bool )
+   RECEIPT RECEIPT-SEND @ MATCH send-step
+      looking OF false ENDOF
+      building OF false ENDOF
+      pacing OF false ENDOF
+      sending OF false ENDOF
+      out OF false ENDOF
+      held OF true ENDOF
+      ended OF false ENDOF
    ;MATCH ;
 
 public
@@ -4710,10 +4929,20 @@ private
    code c REPORT+
    LOG:;LINE ;
 
+\ Writes a throttled chat's window: its tokens and requests meters that were
+\ reported and the tokens out; nothing when neither was.
+: THROTTLE+ ( ^call -- )
+   {: c :}
+   c LEDGER LEDGER-THROTTLED @ c CHAT-KIND? and 0= if exit then
+   c WINDOW-SHOWN {: tk-left:n tk-limit:n rq-left:n rq-limit:n out:n :}
+   tk-limit 0< rq-limit 0< and if exit then
+   s" , window " tk-left tk-limit rq-left rq-limit METERS+
+   s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
+
 \ The line of a send that rests ms, naming the rest and which resend follows
-\ it, 1 the first: a warning for a fault that clears without a person (the
-\ provider away, a failed transfer, a key store that did not answer), an
-\ error for one a person must fix.
+\ it, 1 the first, and a throttled chat's window: a warning for a fault that
+\ clears without a person (the provider away, a failed transfer, a key store
+\ that did not answer), an error for one a person must fix.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code SECRET:E-UNAVAILABLE = or
@@ -4722,6 +4951,7 @@ private
    s" ; sent again in " LOG:TEXT+
    ms LOG:INT+ s"  ms, resend " LOG:TEXT+
    c RECEIPT RECEIPT-RESENDS @ LOG:INT+
+   c THROTTLE+
    LOG:;LINE ;
 
 ENUM record-event kept faulted ;ENUM
@@ -4791,13 +5021,14 @@ ENUM record-event kept faulted ;ENUM
    cancelled  fault replayed cancelled c KEPT-ENDING
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM ;
 
-\ Ends the call's transfer, decoder and handle, wipes its header and parses its
-\ reply, keeping the first fault; then lands the call and answers its ending.
+\ Ends the call's transfer, charge, decoder and handle, wipes its header and
+\ parses its reply, keeping the first fault; lands it and answers its ending.
 : SETTLE-SENSE ( ^call -- ending )
    {: c :}
    c RECEIPT {: r :}
    r RECEIPT-REPLAYED @ {: replayed:bool :}
    c END-TRANSFER
+   c UNCHARGE
    replayed 0= if c [: RECEIPT-CHECK ;] CHECK-STEP then
    c STREAM STREAM-DECODER @ MATCH option
       none OF ENDOF
@@ -4948,8 +5179,9 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
 ;DEFINE
 
 
-ENUM send-step looking sending out ended ;ENUM
 ENUM lookup-event missed replayed faulted ;ENUM
+ENUM build-event built faulted ;ENUM
+ENUM pace-event clear short ;ENUM
 ENUM dispatch-event armed faulted ;ENUM
 
 \ Restores the journal record in JOURNAL-OUT-BUF as the call's reply.
@@ -4988,9 +5220,7 @@ ENUM dispatch-event armed faulted ;ENUM
       compaction OF h c SEND-BOUND ENDOF
    ;MATCH ;
 
-\ Sends the request on a fresh handle the land machine cleans up; the key is
-\ read once and wiped once libcurl copies it.
-: POST ( ^call -- ^call )
+: WRITE-BODY ( ^call -- ^call )
    {: c :}
    c MODEL-CALL:KIND @ MATCH call-kind
       chat OF c CHAT-BODY ENDOF
@@ -4998,6 +5228,44 @@ ENUM dispatch-event armed faulted ;ENUM
       tally OF c COUNT-BODY ENDOF
       compaction OF c COMPACT-BODY ENDOF
    ;MATCH
+   c ;
+
+\ Builds the send's request body, which pacing measures and POST sends.
+: BUILD ( ^call -- build-event )
+   {: c :}
+   c [: WRITE-BODY ;] catch {: code:n :} drop
+   code 0= if construct build-event built exit then
+   code c KEEP-FAULT
+   c ENDED-NOW
+   construct build-event faulted ;
+
+: PACED? ( ^call -- bool )
+   {: c :}
+   c MODEL-CALL:PACE @ c CHAT-KIND? and ;
+
+\ Whether the call's send has room in its window, its charge then taken;
+\ else its due, published under the call's gate, is when it has room.
+: ROOM-TAKEN? ( ^call -- bool )
+   {: c :}
+   c WINDOW-DUE {: due:n :}
+   due 0= if true exit then
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   due c RECEIPT RECEIPT-DUE !
+   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   false ;
+
+: PACE-SENSE ( ^call -- pace-event )
+   {: c :}
+   c PACED? 0= if construct pace-event clear exit then
+   c ROOM-TAKEN? if construct pace-event clear exit then
+   construct pace-event short ;
+
+: HOLD ( ^call -- ) TIME:MONO-NS swap RECEIPT RECEIPT-HELD ! ;
+
+\ Sends the built request on a fresh handle the land machine cleans up; the
+\ key is read once and wiped once libcurl copies it.
+: POST ( ^call -- ^call )
+   {: c :}
    0 c MODEL-CALL:RESPONSE-U !
    0 c MODEL-CALL:HTTP-STATUS !
    c OPEN-HANDLE OPTION:SOME c MODEL-CALL:HANDLE !
@@ -5175,18 +5443,35 @@ FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
    c SETTLE ;
 
 \ Sends a begun call's request, or restores its journal hit: out with the
-\ transfer armed, or landed.
+\ transfer armed, held for its window with none, or landed.
 FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    IN looking  LOOK-UP
-      missed    -  >sending
+      missed    -  >building
       replayed  -  >ended
       faulted   -  >ended
-   IN sending  DISPATCH ( dispatch-event )
-      armed     -  >out
+   IN building  BUILD ( build-event )
+      built     -  >pacing
       faulted   -  >ended
+   IN pacing  PACE-SENSE ( pace-event )
+      clear     -  >sending
+      short     -  >held
+   IN sending  DISPATCH ( dispatch-event )
+      armed     -         >out
+      faulted   UNCHARGE  >ended
    FINAL out    -
+   FINAL held   HOLD
    FINAL ended  LAND
 ;DEFINE
+
+\ Runs the send machine from the step, keeping each state it reaches.
+: SEND-RUN ( send-step ^call -- )
+   {: step c :}
+   c RECEIPT {: r :}
+   step r RECEIPT-SEND !
+   begin
+      c r RECEIPT-SEND @ SEND-MACHINE-STEP
+      swap r RECEIPT-SEND !
+   until ;
 
 : NO-CONNECTION ( ^receipt -- )
    {: r :}
@@ -5219,7 +5504,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    c RECEIPT {: r :}
    r RECEIPT-TIER @ r RECEIPT-SENT !
    construct land-step settling c STEP!
-   c construct send-step looking SEND-MACHINE ;
+   construct send-step looking c SEND-RUN ;
 
 
 : LANDED? ( ^call -- bool )
@@ -5415,8 +5700,8 @@ public
    code SECRET:E-CONFIG = or code SECRET:E-ACCESS = or
    code SECRET:E-UNAVAILABLE = or ;
 
-\ The TIME:MONO-NS at which a resting call is sent again, 0 when the call is
-\ not resting.
+\ The TIME:MONO-NS at which a resting call is sent again or a held one
+\ senses its window again, 0 when the call is neither.
 : RESEND-DUE ( ^call -- n )
    {: c :}
    c REQUIRE-OPEN
@@ -5477,11 +5762,13 @@ private
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
    marked c RECEIPT RECEIPT-OUTCOME @ E-CANCELLED <> and ;
 
-\ A landed send is stopped when a stop or CANCEL kept it from being sent
-\ again, the mark binding even if a later recorder fault takes it out of the
-\ class; else outside when it is in REST-OUT?'s class, else settled.
+\ A send its window held is held. A landed send is stopped when a stop or
+\ CANCEL kept it from being sent again, the mark binding even if a later
+\ recorder fault takes it out of the class; else outside when it is in
+\ REST-OUT?'s class, else settled.
 : SENT-SENSE ( ^call -- sent-event )
    {: c :}
+   c HELD-SEND? if construct sent-event held exit then
    c CANCEL-KEPT? if construct sent-event stopped exit then
    c REST-OUT? if construct sent-event outside exit then
    construct sent-event settled ;
@@ -5526,7 +5813,7 @@ private
    then
    construct rest-event due ;
 
-\ Ends a rest under the gate: the call lands as its send left it.
+\ Ends a rest or a hold under the gate: the call lands as its send left it.
 : REST-END-LOCKED ( ^call -- ^call )
    {: c :}
    0 c RECEIPT RECEIPT-DUE !
@@ -5538,7 +5825,7 @@ private
 : RESUME-LOCKED ( ^call -- ^call ) REST-END-LOCKED RESEND-LOCKED ;
 
 \ Lands E-CANCELLED a call a stop or CANCEL kept from being sent again,
-\ resting or not, after the line its send keeps, if any. The outcome is
+\ resting, held or not, after the line its send keeps, if any. The outcome is
 \ stored in the gate hold that lands it, so a CANCEL once it is released
 \ finds it.
 : LAND-CANCELLED ( ^call -- )
@@ -5566,6 +5853,39 @@ private
    c LEDGER-RESET
    c SEND-BEGUN ;
 
+: HOLD-SENSE ( ^call -- hold-event )
+   {: c :}
+   c STOP-ASKED? if construct hold-event stopped exit then
+   c ROOM-TAKEN? if construct hold-event clear exit then
+   construct hold-event short ;
+
+\ The line of a held send as it is dispatched: how long it was held, the
+\ tokens it charged and its window.
+: HELD-REPORT ( ^call -- )
+   {: c :}
+   c WINDOW-SHOWN drop {: tk-left:n tk-limit:n rq-left:n rq-limit:n :}
+   LOG:INFO s" model" LOG:LINE
+   c NOTE$ {: note:str :}
+   note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
+   c GEN$ LOG:TEXT+ s"  held for its window in " LOG:TEXT+
+   TIME:MONO-NS c RECEIPT RECEIPT-HELD @ - NS-PER-MS / LOG:INT+
+   s"  ms, " LOG:TEXT+
+   c RECEIPT RECEIPT-CHARGE CHARGE-TOKENS @ LOG:INT+ s"  tokens" LOG:TEXT+
+   s" , " tk-left tk-limit rq-left rq-limit METERS+
+   LOG:;LINE ;
+
+\ Dispatches a held send whose charge HOLD-SENSE took, after its line; a
+\ pending halt of its starter is served first, the charge given back.
+: SEND-HELD ( ^call -- )
+   {: c :}
+   TASK:HALT-DUE? if c UNCHARGE 0 TASK:HALT-UNWIND then
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   0 c RECEIPT RECEIPT-DUE !
+   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   c HELD-REPORT
+   1 c RECEIPT RECEIPT-BEGUN +!
+   construct send-step sending c SEND-RUN ;
+
 \ Rests a send that failed for want of the provider, the transport, the key
 \ or its store, and sends it again when due, until it is settled or stopped.
 \ A stop or CANCEL that keeps a send from being sent again, before the rest
@@ -5575,13 +5895,16 @@ private
 \ published lands it in that step; a due one is sent at the next step, a halt
 \ of its starter due there served first. A fault beginning the resend becomes
 \ its outcome, recorded when the call has a record (FAULT-RECORD), and is
-\ sensed as a landed send's. Stepped after ACCOUNT and the tier machine, so it
-\ senses a settled send.
+\ sensed as a landed send's. A send its window held waits, started with no
+\ transfer, until the window has room for it, then is dispatched; a stop or
+\ CANCEL first lands it E-CANCELLED. Stepped after ACCOUNT and the tier
+\ machine, so it senses a settled send.
 FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    IN sending  SENT-SENSE
       settled  REPORT-SENT     >done
       outside  BEGIN-REST      >begun
       stopped  LAND-CANCELLED  >done
+      held     -               >held
    IN begun    REST-SENSE ( rest-event )
       early    -               >resting
       due      -               >resting
@@ -5594,15 +5917,22 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
       begun    SEND-AGAIN      >sending
       rejected  CANCEL-RECORD   >done
       faulted  FAULT-RECORD    >sending
+   IN held  HOLD-SENSE ( hold-event )
+      short    -               >held
+      clear    SEND-HELD       >sending
+      stopped  LAND-CANCELLED  >done
    FINAL done  -
 ;DEFINE
 
+\ A held send rests as a resting call does: started with no transfer until
+\ its due.
 : RESTING? ( ^call -- bool )
    RECEIPT RECEIPT-RESEND @ MATCH resend-step
       sending OF false ENDOF
       begun OF true ENDOF
       resting OF true ENDOF
       resuming OF false ENDOF
+      held OF true ENDOF
       done OF false ENDOF
    ;MATCH ;
 
@@ -5612,6 +5942,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
       begun OF true ENDOF
       resting OF false ENDOF
       resuming OF false ENDOF
+      held OF false ENDOF
       done OF false ENDOF
    ;MATCH ;
 
@@ -5621,13 +5952,14 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
       begun OF false ENDOF
       resting OF false ENDOF
       resuming OF true ENDOF
+      held OF false ENDOF
       done OF false ENDOF
    ;MATCH ;
 
-\ Whether the machine is sending and its send has landed.
+\ Whether the machine is sending and its send has landed or is held.
 : SENT? ( ^call -- bool )
    {: c :}
-   c LANDED? 0= if false exit then
+   c LANDED? c HELD-SEND? or 0= if false exit then
    c SENDING? ;
 
 \ Whether the tier machine is to send the landed send again. Resuming, TIER$ is
@@ -5644,9 +5976,11 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
 \ Whether a landed send not yet sensed is to be sent again: by a rest, or by
 \ the tier machine. A resend that lands at once, or whose begin faulted,
 \ leaves the machine resuming until RESEND-MOVE stores sending outside the
-\ gate, so it reads REST-OUT? as sending does. Only LAND-CANCELLED lands a
-\ call resting, and RESEND's rejected begin one resuming, each E-CANCELLED,
-\ which CANCEL-LOCKED's own check marks. Read under the call's gate.
+\ gate, so it reads REST-OUT? as sending does; a held send whose dispatch
+\ landed at once leaves it held, read as sending. Only LAND-CANCELLED lands a
+\ call resting or held, and RESEND's rejected begin one resuming, each
+\ E-CANCELLED, which CANCEL-LOCKED's own check marks. Read under the call's
+\ gate.
 : RESEND-NEXT? ( ^call -- bool )
    {: c :}
    c RECEIPT RECEIPT-RESEND @ MATCH resend-step
@@ -5654,17 +5988,19 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
       begun OF false ENDOF
       resting OF false ENDOF
       resuming OF c REST-OUT? ENDOF
+      held OF c REST-OUT? c TIER-NEXT? or ENDOF
       done OF false ENDOF
    ;MATCH ;
 
 \ Whether the resend machine has yet to sense the landed send: sending, or
-\ resuming while a resend that landed at once waits for RESEND-MOVE.
+\ resuming or held while a send that landed at once waits for RESEND-MOVE.
 : UNSENSED? ( ^call -- bool )
    RECEIPT RECEIPT-RESEND @ MATCH resend-step
       sending OF true ENDOF
       begun OF false ENDOF
       resting OF false ENDOF
       resuming OF true ENDOF
+      held OF true ENDOF
       done OF false ENDOF
    ;MATCH ;
 
@@ -5717,7 +6053,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    c SENT? if c RESEND-MOVE then
    c BEGUN? if c RESEND-MOVE then ;
 
-\ Parks AWAIT's task until a resting call is due or a hint wakes it.
+\ Parks AWAIT's task until a resting or held call is due or a hint wakes it.
 : REST-PARK ( ^call -- )
    {: c :}
    c RESTING? 0= if exit then
@@ -5789,15 +6125,8 @@ CAST: N>TASK ( n -- ^n )
 
 public
 
-\ Makes a started call end with E-CANCELLED, cutting any transfer at once, and
-\ answers whether the call ends E-CANCELLED; the provider, not told, may bill
-\ it. A resting call's starter is woken, so its SERVE or AWAIT lands it at
-\ once. A CANCEL that keeps a landed send from being sent again, by a rest or
-\ by TIER-RESEND!, lands the call E-CANCELLED, with a cancelled record when
-\ the call records its last send (RECORDS?), at its next SERVE or AWAIT step,
-\ which does not park, and answers true. A CANCEL of a landed send that would
-\ not be sent again leaves its outcome and answers whether it is E-CANCELLED.
-\ REQUEST-STOP does the same.
+\ Makes a started call end E-CANCELLED, cutting any transfer at once, unknown
+\ to the provider, which may bill it; answers whether it ends E-CANCELLED.
 : CANCEL ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN
@@ -5860,7 +6189,8 @@ public
 \ Takes what a started call's transfer holds without waiting for more and
 \ answers whether the call landed, as a landed call has; AWAIT ends it. A take
 \ that faults gives the transfer up and waits until the loop leaves it. A
-\ resting call answers false, and is sent again by the SERVE that finds it due.
+\ resting call answers false, and is sent again by the SERVE that finds it due;
+\ a held one, by the SERVE that finds its window with room for it.
 : SERVE ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN
@@ -5888,7 +6218,8 @@ public
 \ without a fault: one that faults keeps it, as a count, a compaction and an
 \ embed keep theirs, and PURPOSE! then START or CHAT sends it again. It waits
 \ through a resend TIER-RESEND! makes, and through each rest RESEND-WAIT!
-\ makes, parked until it is due or a CANCEL or stop wakes it.
+\ makes or hold PACE! makes, parked until it is due or a CANCEL or stop wakes
+\ it.
 : AWAIT ( ^call -- )
    {: c :}
    c REQUIRE-OPEN

@@ -127,8 +127,8 @@ is never sent again, are facts about REST-OUT? and TIER-OUT?, which the spec
 does not check.
 SENT-SENSE chooses the rest, BEGIN-REST then publishes it under
 the gate, and REST-SENSE senses the rest just begun before SERVE or AWAIT
-returns. A resting call is started with no transfer, record or read, and its
-resend machine holds a rest that has ended only inside the action that ends
+returns. A resting or held call is started with no transfer, record or read,
+and its resend machine holds a rest or hold that has ended only inside the action that ends
 it or after a halt cut that action's ACCOUNT (RestIdle). The tier machine's
 resend comes first. A rest keeps the tier its send went out at: a fact about
 the code that src/lib/net/model-test.f shows and the spec, which does not
@@ -140,12 +140,12 @@ AWAIT parks until it is due or a hint wakes it. A halt due in a rest
 SERVE-HALT's HALT-UNWIND when the call is due. One due when a send that ended
 E-TIER is to be sent again stops the tier machine, and the call lands with
 that send's outcome, or E-CANCELLED when a CANCEL kept it from being sent
-again. NoHaltedSend shows that no send a rest starts begins while a halt of
+again. NoHaltedSend shows that no send a rest or a hold starts begins while a halt of
 the owner is due, and that the tier machine moves to resuming only while none
 is; inside DEFER-ENTER, where a halt is not served, both go on. A halt that
 comes while TIER-STANDARD waits for the gate is served once the send has
 begun, as one just after it is. A CANCEL
-or stop during a rest posts the owner's park, and RestStops shows that it
+or stop during a rest or a hold posts the owner's park, and RestStops shows that it
 lands the call E-CANCELLED unless the owner ends first; CancelLands shows the
 same of a CANCEL that answered true. As AWAIT makes a call idle, CancelEnds
 checks what it shows: a CANCEL that answered true ends the call E-CANCELLED;
@@ -166,8 +166,9 @@ round posts the park, which then returns at once. ParkedHinted shows that no
 hint is lost: a journal lookup, recorder or journal put inside START or SERVE
 may take every hint the loop posted, and START, and a SERVE that answers false
 after a send or rest of its call began in it, post the park. The park may time
-out while a call rests. Time is not modelled: a resting call may be found due at any
-SERVE or AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
+out while a call rests or is held. Time and the window are not modelled: a
+resting call may be found due, and a held one its window clear, at any SERVE or
+AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
 every send lands outside the class. Whether the owner follows the caller rule
 is fixed for a run: one that does unwinds through a finally that CANCELs, then
@@ -177,14 +178,26 @@ the loop. It leaves out another task's SERVE or AWAIT, which REQUIRE-STARTER
 rejects with the call unchanged, a later task on an ended owner's TCB, whose
 OWNED-INDEX rejects that owner's record, and a dispatch fault after the
 transfer has started (ARM's): a send lands at once only before START-LOCKED.
+With PACE!, a send of a paced call (Paced) whose journal lookup missed may be
+held (PACE-SENSE short): it stays started with no transfer, record or read, its
+due published under the gate, and SENT-SENSE moves the resend machine to held.
+At any SERVE or AWAIT a held call's window may be found short, when it stays
+held, or clear, when SEND-HELD dispatches it from the send machine's sending
+step, which neither looks it up nor holds it again. A stop or CANCEL lands a
+held call E-CANCELLED through LAND-CANCELLED; a halt due when its window clears
+is served first, the call still held. HoldKinds bounds which sends may be held,
+by who began them (new, tier or rest). The spec does not model the window's
+charges: that a charge leaves the window once is a fact about model.f that TLC
+does not check.
 The bounds are two calls, each started once and resting at most once a start,
-and a reply of at most two chunks. The actions stand for these words: Start,
+the first paced, and a reply of at most two chunks. The actions stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
 and Stop for CANCEL and REQUEST-STOP; Dispatch for SEND-BEGUN's SEND-MACHINE
-(LOOK-UP, DISPATCH, START-LOCKED) up to END-RUN, after START's BEGIN-CALL,
+(LOOK-UP, BUILD, PACE-SENSE, DISPATCH, START-LOCKED), or SEND-HELD's from
+DISPATCH, up to END-RUN, after START's BEGIN-CALL,
 TIER-STANDARD's RESEND-LOCKED or RESEND's RESUME-LOCKED, and, for a cut send
 START or SEND-STANDARD began, on through LAND-CUT and SENT-SENSE's settle;
-LandCut for a cut send SEND-AGAIN began: LAND-CUT, SEND-AGAIN's return,
+LandCut for a cut send SEND-AGAIN or SEND-HELD began: LAND-CUT, its return,
 RESEND-MOVE and SENT-SENSE's settle; the takes and
 re-arms in Serve and Await for CURL's NEXT-ARM, NEXT-READY? and NEXT-TAKE, the
 halted wait and CleanupStep for ABANDON, PutDone and PutCut for ACCOUNT's
@@ -196,13 +209,15 @@ CANCEL-RECORD's or FAULT-RECORD's record, or for the step a send that landed
 unsent at once goes on to after its record (Sense or Resent); TierStandard
 for TIER-STEP's second TIER-MOVE, TIER-STANDARD's hold (BEGIN-AGAIN,
 RESEND-LOCKED); Resent for
-RESEND-MOVE's store after SEND-AGAIN's send landed at once or RESEND's begin
+RESEND-MOVE's store after SEND-AGAIN's or SEND-HELD's send landed at once or RESEND's begin
 faulted; Sense for SENT-SENSE of a send that landed at once; Publish for
 BEGIN-REST; BegunSense for REST-SENSE of a rest just begun; Cut for
 CANCEL-RECORD after LAND-CANCELLED's or RESUME-LOCKED's REST-END-LOCKED, whose
 gate hold stored the outcome E-CANCELLED; RestServe and RestAwait for SERVE's
 and AWAIT's RESEND-STEP of a resting call (REST-SENSE, SERVE-HALT's
-HALT-UNWIND, RESEND's RESUME-LOCKED) and AWAIT's REST-PARK; the owner's end
+HALT-UNWIND, RESEND's RESUME-LOCKED) and AWAIT's REST-PARK; HoldServe and
+HoldAwait for SERVE's and AWAIT's RESEND-STEP of a held call (HOLD-SENSE,
+SEND-HELD's halt check and gate hold, LAND-CANCELLED) and AWAIT's REST-PARK; the owner's end
 for OWNER-END, and Add, Produce, Deliver, Finish, CancelRun and LeaveRun for
 SERVICE-ONE and the
 finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
@@ -210,8 +225,9 @@ TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
 Check it from the repository root, with both configurations: `ModelCall.cfg`
-runs two calls with one rest each; `ModelCall-rests.cfg` runs one call through
-two rests, which a resend that rests again needs (NoSendAfterCancel).
+runs two calls with one rest each, the first call's new and tier sends free to
+be held; `ModelCall-rests.cfg` runs one call through two rests, which a resend
+that rests again needs (NoSendAfterCancel), its rests' resends free to be held.
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla

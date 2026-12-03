@@ -198,7 +198,7 @@ variable IMAGES
 16384 constant RECEIVED-CAP
 create RECEIVED RECEIVED-CAP allot
 variable RECEIVED-U
-\ The body bytes the last stream RAW-STREAM began has sent, chunk framing
+\ The body bytes the last stream RAW-HEADED began has sent, chunk framing
 \ aside.
 variable RAW-SENT
 \ How many inputs that request held.
@@ -416,15 +416,21 @@ $300000 constant BIG-U
    conn S\" \r\n" RAW-WRITE ;
 
 
-\ Takes the request's connection over and sends a chunked event-stream head
-\ and the written events as one chunk, leaving the stream open.
-: RAW-STREAM ( HTTP:request ^JSON:writer -- TCP4:connection )
+\ Takes the request's connection over, sends a chunked event-stream head with
+\ the CRLF-ended header lines, then the written events as one chunk, left open.
+: RAW-HEADED ( HTTP:request ^JSON:writer str -- TCP4:connection )
+   {: lines:str :}
    JSON:CLOSE
    HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
    0 RAW-SENT atomic!
-   conn S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-WRITE
+   conn S\" HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n" RAW-WRITE
+   lines STR:LEN 0<> if conn lines RAW-WRITE then
+   conn S\" \r\n" RAW-WRITE
    conn CHUNK-SEND
    conn ;
+
+: RAW-STREAM ( HTTP:request ^JSON:writer -- TCP4:connection )
+   s" " RAW-HEADED ;
 
 
 : RAW-CLOSE ( TCP4:connection -- )
@@ -435,11 +441,11 @@ $300000 constant BIG-U
    ;MATCH ;
 
 
-\ Sends the written events as the next chunk of a stream RAW-STREAM began.
+\ Sends the written events as the next chunk of a stream RAW-HEADED began.
 : RAW-CHUNK ( TCP4:connection ^JSON:writer -- ) JSON:CLOSE CHUNK-SEND ;
 
 
-\ Ends a stream RAW-STREAM began with its last chunk, and closes it.
+\ Ends a stream RAW-HEADED began with its last chunk, and closes it.
 : RAW-END ( TCP4:connection -- )
    dup S\" 0\r\n\r\n" RAW-WRITE RAW-CLOSE ;
 
@@ -734,27 +740,52 @@ $300000 constant BIG-U
    response [: S\" {\qerror\q:{\qmessage\q:\qYour input exceeds the context window of this model.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:\qinput\q,\qcode\q:\qcontext_length_exceeded\q}}" JSON:WRITE-RAW ;] HTTP:JSON! ;
 
 
-\ Responds as the scenario the text names, a chat request's first text.
-\ The rate-limit headers of a window of 500 requests and the tokens.
-: WINDOW! ( HTTP:response str -- )
-   {: answer:HTTP:response tokens:str :}
+\ The rate-limit headers of a window of 500 requests and the tokens: their
+\ limit, what is left and the reset.
+: TOKEN-WINDOW! ( HTTP:response str str str -- )
+   {: answer:HTTP:response limit:str left:str reset:str :}
    answer s" requests" s" 500" s" 499" s" 120ms" TEST-MODEL:RATE-LIMIT!
-   answer s" tokens" tokens s" 29000" s" 6m0s" TEST-MODEL:RATE-LIMIT! ;
+   answer s" tokens" limit left reset TEST-MODEL:RATE-LIMIT! ;
 
+: WINDOW! ( HTTP:response str -- ) s" 29000" s" 6m0s" TOKEN-WINDOW! ;
+
+
+\ The tokens meter head-gate's head reports.
+: HEAD-GATE$ ( -- str )
+   S\" x-ratelimit-limit-tokens: 3000\r\nx-ratelimit-remaining-tokens: 1500\r\nx-ratelimit-reset-tokens: 6m0s\r\n" ;
+
+
+\ Writes the window the scenario names and answers whether it names one:
+\ empty refills in 3 s, dry in 6 minutes, pair holds a second 1000 for minutes.
+: WINDOW-HEADERS? ( HTTP:response str -- bool )
+   {: answer:HTTP:response t:str :}
+   t s" window-first" STR:= t s" window-same" STR:= or if
+      answer s" 30000" WINDOW! true exit
+   then
+   t s" window-new" STR:= if
+      answer s" 40000" WINDOW!
+      answer s" project-tokens" s" 1000000" s" 999000" s" 1.5s"
+      TEST-MODEL:RATE-LIMIT! true exit
+   then
+   t s" window-empty" STR:= if
+      answer s" 1000" s" 0" s" 3s" TOKEN-WINDOW! true exit
+   then
+   t s" window-dry" STR:= if
+      answer s" 1000" s" 0" s" 6m0s" TOKEN-WINDOW! true exit
+   then
+   t s" window-pair" STR:= if
+      answer s" 2000" s" 1500" s" 6m0s" TOKEN-WINDOW! true exit
+   then
+   false ;
 
 \ A valid reply that reports its window; a window scenario's name says how.
 : WINDOW-REPLY? ( HTTP:response str -- bool )
    {: answer:HTTP:response t:str :}
-   t s" window-first" STR:= t s" window-same" STR:= or if
-      answer s" 30000" WINDOW!
-   else t s" window-new" STR:= if
-      answer s" 40000" WINDOW!
-      answer s" project-tokens" s" 1000000" s" 999000" s" 1.5s"
-      TEST-MODEL:RATE-LIMIT!
-   else false exit then then
+   answer t WINDOW-HEADERS? 0= if false exit then
    answer [: CHAT-RESPONSE ;] COMPLETED$ STREAMED true ;
 
 
+\ Responds as the scenario the text names, a chat request's first text.
 : REPLY ( HTTP:request HTTP:response str -- )
    {: r:HTTP:request response:HTTP:response t:str :}
    response t TOOL-REPLY? if exit then
@@ -866,6 +897,13 @@ $300000 constant BIG-U
       dup STREAM-OPEN COMPLETED$ LAST-SEQ 1+ RESPONSE-OPEN CHAT-RESPONSE
       EVENT-CLOSE RAW-CHUNK PARTS-GAP
       RAW-END exit
+   then
+   \ valid's reply, its head reporting 1500 of 3000 tokens left, as resp_1's
+   \ PRELUDE, then the rest once the gate lets it go.
+   t s" head-gate" STR:= if
+      r STREAM-OPEN s" resp_1" PRELUDE HEAD-GATE$ RAW-HEADED GATE
+      dup STREAM-OPEN COMPLETED$ LAST-SEQ 1+ RESPONSE-OPEN CHAT-RESPONSE
+      EVENT-CLOSE RAW-CHUNK RAW-END exit
    then
    \ A keepalive and then a drop, before an event names the response.
    t s" early-drop" STR:= if
@@ -5558,6 +5596,165 @@ variable COUNTED-U
    WINDOW-LINES before 2 + = ASSERT ;
 
 
+\ The held lines logged so far.
+: HELD-LINES ( -- n ) LOG$ s"  held for its window in " STR:COUNT-SUB ;
+
+\ Opens call n for paced chats of 1000 tokens to test-pacing, a model whose
+\ window no other case reports or throttles.
+: PACED-CALL ( n -- )
+   dup SETUP-CALL CALL {: c:^ :}
+   s" test-pacing" c MODEL:GENERATION-MODEL!
+   1000 c MODEL:MAX-OUTPUT!
+   true c MODEL:PACE! ;
+
+\ An unpaced chat on M whose reply reports the window the scenario names.
+: REPORTS ( str -- )
+   false M MODEL:PACE!
+   WINDOW-CHAT
+   true M MODEL:PACE! ;
+
+: HELD-LOGGED ( -- )
+   SB-RESET
+   s"  info model: test-pacing held for its window in # ms, " SB-APPEND
+   s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
+   SB-PATTERN-LOGGED ;
+
+\ A paced chat its window is short for is held, unsent, until the window
+\ refills, then sent with its held line; an unpaced one is sent at once.
+: PACED-HELD ( -- )
+   HELD-LINES {: before:n :}
+   s" window-empty" REPORTS
+   MODEL-PEER:CALLS@ {: calls:n :}
+   s" valid" PREP M MODEL:START
+   M MODEL:RESEND-DUE {: due:n :}
+   due 0<> ASSERT
+   M MODEL:SERVE 0= ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   M MODEL:AWAIT
+   mono-ns due >= ASSERT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:CALLS@ calls 1+ = ASSERT
+   HELD-LOGGED
+   HELD-LINES before 1+ = ASSERT
+   s" window-empty" REPORTS
+   false M MODEL:PACE!
+   s" valid" PREP M MODEL:START
+   M MODEL:RESEND-DUE 0= ASSERT
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   HELD-LINES before 1+ = ASSERT
+   true M MODEL:PACE! ;
+
+\ Two paced chats on a window with room for one: the second is held while
+\ the first's reply head has not come, and sent once the first has landed.
+: PAIR-HELD ( -- )
+   s" window-pair" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   s" flex-gate" PREP M MODEL:START
+   M MODEL:RESEND-DUE 0= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   c MODEL:SERVE 0= ASSERT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:SERVE drop
+   c MODEL:RESEND-DUE 0= ASSERT
+   c MODEL:AWAIT
+   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:CLOSE ;
+
+\ How many windows MODEL keeps.
+64 constant KEPT-WINDOWS
+
+\ An unpaced chat on the call to model test-evict-<n>, whose reply reports
+\ a window.
+: EVICTOR ( n ^MODEL:call -- )
+   {: n:n c:^ :}
+   SB-RESET s" test-evict-" SB-APPEND n FMT:SB-INT
+   SB$ c MODEL:GENERATION-MODEL!
+   s" window-first" c START-CHAT c MODEL:AWAIT
+   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
+
+\ A charge out while its row goes to another key and back to its own leaves
+\ the new claim's out alone, so a pair on the window is held as before.
+: RECLAIMED ( -- )
+   s" window-first" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   false c MODEL:PACE!
+   s" flex-gate" PREP M MODEL:START
+   M MODEL:RESEND-DUE 0= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   KEPT-WINDOWS 1- 0 ?do i c EVICTOR loop
+   KEPT-WINDOWS 1- c EVICTOR
+   KEPT-WINDOWS 1- 0 ?do i c EVICTOR loop
+   s"  info model: window test-pacing: limit 30000 tokens, 500 requests"
+   {: claimed:str :}
+   LOG$ claimed STR:COUNT-SUB {: before:n :}
+   s" test-pacing" c MODEL:GENERATION-MODEL!
+   s" window-first" c START-CHAT c MODEL:AWAIT
+   LOG$ claimed STR:COUNT-SUB before 1+ = ASSERT
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:CLOSE
+   PAIR-HELD ;
+
+\ A paced chat's charge comes back at its reply head: while the first of two
+\ chats on a window with room for one still streams, the second is sent.
+: HEAD-RETURNED ( -- )
+   s" window-pair" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   WINDOW-LINES {: before:n :}
+   s" head-gate" PREP M MODEL:START
+   M MODEL:RESEND-DUE 0= ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   [: M MODEL:SERVE drop WINDOW-LINES before > ;] TEST-WAIT:POLL
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0= ASSERT
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:AWAIT
+   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:CLOSE ;
+
+: AWAIT-CODE-1 ( -- n ) 0 [: drop 1 CALL MODEL:AWAIT 0 ;] CODE-OF ;
+
+\ A paced chat held for a dry window lands E-CANCELLED at once, with no
+\ record and nothing sent, when CANCELled, and on another call when stopped.
+: HELD-CANCELLED ( -- )
+   s" window-dry" REPORTS
+   TEST-RECORDER
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
+   ROWS-MADE @ {: rows:n :}
+   MODEL-PEER:CALLS@ {: calls:n :}
+   PURPOSE s" valid" PREP M MODEL:START
+   M MODEL:RESEND-DUE 0<> ASSERT
+   M MODEL:CANCEL ASSERT
+   mono-ns {: t0:n :}
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   s" assemble" c MODEL:PURPOSE!
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   c MODEL:REQUEST-STOP
+   AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
+   mono-ns t0 - PROMPT-NS < ASSERT
+   ROWS-MADE @ rows = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   c MODEL:CLOSE ;
+
+: PACING ( -- )
+   PACED-HELD PAIR-HELD RECLAIMED HEAD-RETURNED HELD-CANCELLED ;
+
+
 : CASES ( -- )
    SETUP
    M MODEL:CANCEL 0= ASSERT
@@ -5615,6 +5812,8 @@ variable COUNTED-U
    SETUP OPENAI-BASE
    M MODEL:CLOSE
    SETUP RATE-WINDOWS
+   M MODEL:CLOSE
+   0 PACED-CALL PACING
    M MODEL:CLOSE
    SETUP OLLAMA-CASES
    M MODEL:CLOSE

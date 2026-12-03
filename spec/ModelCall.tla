@@ -1,7 +1,7 @@
 ----------------------------- MODULE ModelCall -----------------------------
 (* MODEL's call (src/lib/net/model.f: START, SERVE, AWAIT, CLOSE, CANCEL,  *)
-(* REQUEST-STOP, ACCOUNT, the resend TIER-RESEND! turns on and the rest   *)
-(* and resend RESEND-WAIT! turns on), over                                 *)
+(* REQUEST-STOP, ACCOUNT, the resend TIER-RESEND! turns on, the rest and  *)
+(* resend RESEND-WAIT! turns on and the hold PACE! turns on), over         *)
 (* CURL's record and request machines                                      *)
 (* (src/lib/net/curl.f: NEXT-ARM, NEXT-READY?, NEXT-TAKE, ABANDON,         *)
 (* CLEANUP, OWNER-END, SERVICE-ONE) and TASK's halt and wait               *)
@@ -15,7 +15,9 @@
 (* come between any two.                                                   *)
 EXTENDS Naturals
 
-CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests
+CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds
+
+ASSUME Paced \subseteq Calls /\ HoldKinds \subseteq {"new", "tier", "rest"}
 
 (* tier is the call's TIER-MACHINE state, kept in its receipt; tierOut,    *)
 (* whether its landed send ended E-TIER with TIER-SENSE's other conditions *)
@@ -31,9 +33,10 @@ CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests
 (* on, and its record is kept. It holds through the rest the send begins,  *)
 (* as the receipt does, until the next send is claimed; rests, how many    *)
 (* times this start has rested. A send outside the class                   *)
-(* steps as out = FALSE. due, whether the call is resting: RECEIPT-DUE is  *)
-(* not 0. Time is not modelled: a resting call may be found due at any     *)
-(* SERVE or AWAIT, and a park while a call rests may time out.             *)
+(* steps as out = FALSE. due, whether the call is resting or held:         *)
+(* RECEIPT-DUE is not 0. Time and the window are not modelled: a resting   *)
+(* call may be found due, and a held one its window clear, at any SERVE or *)
+(* AWAIT, and a park while a call rests or is held may time out.           *)
 (* What the caller sees of a call's start: ecan, whether its outcome is    *)
 (* E-CANCELLED; said, the answer of the last CANCEL since START; crecs,    *)
 (* how many cancelled accounting records ACCOUNT has written; sent,        *)
@@ -66,7 +69,7 @@ Records == {"none", "claimed", "running", "cancel", "done",
 Requests == {"none", "waiting", "chunk", "response", "failed"}
 Answered == {"chunk", "response", "failed"}
 Tiers == {"preferred", "resuming", "standard", "done"}
-Steps == {"sending", "begun", "resting", "resuming", "done"}
+Steps == {"sending", "begun", "resting", "resuming", "held", "done"}
 Rests == [step : Steps, out : BOOLEAN, rests : 0..MaxRests]
 Sending == [step |-> "sending", out |-> FALSE, rests |-> 0]
 (* MaxRests bounds the rests of one start as MaxStarts bounds the starts: *)
@@ -77,20 +80,26 @@ Rested(c) ==
     [resend EXCEPT ![c].step = "begun", ![c].rests = @ + 1]
 Settled(c) ==
     [resend EXCEPT ![c].step = "done", ![c].out = FALSE]
-(* A landed send is to be sent again by the tier machine (TIER-OUT? at    *)
-(* preferred, its outcome E-TIER at resuming, until TIER-STANDARD's hold, *)
-(* while the resend machine sends) or by a rest (REST-OUT?                *)
-(* while it sends or resumes: a resend landed at once or rejected, its     *)
-(* move on not yet stored). A landed call resting came only from          *)
-(* LAND-CANCELLED, whose E-CANCELLED outcome CANCEL-LOCKED's own check    *)
-(* marks (ecan), so RESEND-NEXT? answers false there.                     *)
+(* A landed send is to be sent again by the tier machine (TIER-OUT? at     *)
+(* preferred, its outcome E-TIER at resuming, until TIER-STANDARD's hold,  *)
+(* while the resend machine sends or holds) or by a rest (REST-OUT? while  *)
+(* it sends, resumes or holds: a resend or a held send landed at once, or  *)
+(* a resend rejected, its move on not yet stored). A landed call resting   *)
+(* came only from LAND-CANCELLED, whose E-CANCELLED outcome                *)
+(* CANCEL-LOCKED's own check marks (ecan), so RESEND-NEXT? answers false   *)
+(* there.                                                                  *)
 TierClass(c) == tier[c] \in {"preferred", "resuming"} /\ tierOut[c]
 RestClass(c) ==
-    resend[c].step \in {"sending", "resuming"} /\ resend[c].out
+    resend[c].step \in {"sending", "resuming", "held"} /\ resend[c].out
 (* Who runs a call's send: START, or SERVE's or AWAIT's RECEIVE-STARTED. *)
 Froms == {"start", "serve", "await"}
-(* Who began it: START (new), the tier machine (tier) or a rest (rest).   *)
-Kinds == {"new", "tier", "rest"}
+(* Who began it: START (new), the tier machine (tier), a rest (rest), or   *)
+(* SEND-HELD, dispatching a held send whose window cleared (held).         *)
+Kinds == {"new", "tier", "rest", "held"}
+(* Paced is the calls PACE! turns on: only their sends may be held.        *)
+(* HoldKinds bounds which of their sends may be held, by who began it      *)
+(* (Kinds): any other finds its window with room.                          *)
+CanHold(c, k) == c \in Paced /\ k \in HoldKinds
 Takers == {"serve", "await"}
 (* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a *)
 (* received send; settle, the resend machine settling a send that never   *)
@@ -299,8 +308,9 @@ Take(c) ==
 
 (* CANCEL-LOCKED under the gate (model.f): a started call is cut. A landed *)
 (* call is marked when its send, not yet sensed, is marked already         *)
-(* (UNSENSED?: sending, or resuming for a resend landed at once) or is to  *)
-(* be sent again (RESEND-NEXT?), or when its outcome is E-CANCELLED; any   *)
+(* (UNSENSED?: sending, or resuming or held for a resend or a held send    *)
+(* landed at once) or is to be sent again (RESEND-NEXT?), or when its      *)
+(* outcome is E-CANCELLED; any                                             *)
 (* other has its mark cleared. A mark is kept until the send is sensed, so *)
 (* the call lands E-CANCELLED. The mark is CANCEL's answer.                *)
 CancelBody(c) ==
@@ -313,9 +323,9 @@ CancelBody(c) ==
     ELSE /\ cancelled' = [cancelled EXCEPT ![c] =
                 /\ lc[c] = "landed"
                 /\ \/ ecan[c]
-                   \/ /\ resend[c].step \in {"sending", "resuming"}
+                   \/ /\ resend[c].step \in {"sending", "resuming", "held"}
                       /\ cancelled[c]
-                   \/ /\ resend[c].step = "sending"
+                   \/ /\ resend[c].step \in {"sending", "held"}
                       /\ TierClass(c)
                    \/ RestClass(c)]
          /\ UNCHANGED <<transport, rec>>
@@ -498,70 +508,87 @@ SentOn(c, f, h, b) ==
          /\ UNCHANGED <<unwound, quiet>>
     ELSE TailAt(c, f, "started", h, b)
 
-(* SEND-BEGUN's SEND-MACHINE, to END-RUN under the gate. A cancel since    *)
-(* the send began lands the call E-CANCELLED with no transfer: START-      *)
-(* LOCKED's E-CANCELLED, or a failure the send met before it (cut-unsent), *)
-(* whose line it keeps; nothing was dispatched, so ACCOUNT runs its        *)
-(* cancelled record only when the send is recorded (sent), a resend after  *)
-(* a recorded send, and SENT-SENSE settles it. For a send SEND-AGAIN       *)
-(* began, END-RUN lands it here, never out, since a cut ending does not    *)
-(* rest (ENDING-RESTS?), and LAND-CUT stores E-CANCELLED in a later step   *)
-(* (LandCut), the resend machine still resuming. Else a transfer is        *)
-(* claimed; or the send lands at once with nothing dispatched, its ending  *)
-(* chosen here: a journal hit (replayed or replay-failed), never recorded, *)
-(* or unsent after a failed journal lookup or a dispatch fault, recorded   *)
-(* by ACCOUNT when sent; key, whether its key read failed (KEY-FAILED?).   *)
-(* It is out only when unsent after its key read failed in RESENDS?'s      *)
-(* class (REST-OUT?: a SECRET code rests only from the key read). A rest's *)
-(* move to sending is stored once SEND-AGAIN returns: at once with a       *)
-(* transfer out, else at resent. LOOK-UP's journal lookup may wait, which  *)
-(* takes none or all of the owner's hints (h), and a send begun in a SERVE *)
-(* is kept for its end (begunIn).                                          *)
+(* SEND-BEGUN's SEND-MACHINE, to END-RUN under the gate, or SEND-HELD's    *)
+(* from sending, which neither looks a held send up again nor paces it. A  *)
+(* send its journal lookup missed may be held (PACE-SENSE short: the call  *)
+(* paced and its window short), whether or not a cancel came: it stays     *)
+(* started with no transfer and its due published, and the resend machine  *)
+(* stores held once SEND-BEGUN returns (SENT-SENSE), where HOLD-SENSE      *)
+(* reads the cancel. A cancel since the send began lands the call          *)
+(* E-CANCELLED with no transfer: START-LOCKED's E-CANCELLED, or a failure  *)
+(* the send met before it (cut-unsent), whose line it keeps; nothing was   *)
+(* dispatched, so ACCOUNT runs its cancelled record only when the send is  *)
+(* recorded (sent), a resend after a recorded send, and SENT-SENSE settles *)
+(* it. For a send SEND-AGAIN or SEND-HELD began, END-RUN lands it here,    *)
+(* never out, since a cut ending does not rest (ENDING-RESTS?), and        *)
+(* LAND-CUT stores E-CANCELLED in a later step (LandCut), the resend       *)
+(* machine still resuming or held. Else a transfer is claimed; or the send *)
+(* lands at once with nothing dispatched, its ending chosen here: a        *)
+(* journal hit (replayed or replay-failed), never recorded, or unsent      *)
+(* after a failed journal lookup or a dispatch fault, recorded by ACCOUNT  *)
+(* when sent; key, whether its key read failed (KEY-FAILED?). It is out    *)
+(* only when unsent after its key read failed in RESENDS?'s class          *)
+(* (REST-OUT?: a SECRET code rests only from the key read). A rest's or a  *)
+(* held send's move to sending is stored once SEND-AGAIN or SEND-HELD      *)
+(* returns: at once with a transfer out, else at resent. LOOK-UP's journal *)
+(* lookup may wait, which takes none or all of the owner's hints (h), and  *)
+(* a send begun in a SERVE is kept for its end (begunIn).                  *)
 Dispatch(c) ==
     \E f \in Froms, k \in Kinds, h \in {hints, 0} :
         LET b == begunIn \/ f = "serve" IN
         /\ opc = <<"dispatch", c, f, k>>
-        /\ IF cancelled[c] /\ k = "rest"
-           THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
-                /\ resend' = [resend EXCEPT ![c].out = FALSE]
-                /\ opc' = <<"landcut", c, f>>
-                /\ hints' = h
-                /\ begunIn' = b
-                /\ UNCHANGED <<rest, transport, rec, req, left, held, ends,
-                               sent, ecan, unwound, quiet>>
-           ELSE IF cancelled[c]
-           THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
-                /\ IF sent[c]
-                   THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
-                        /\ opc' = <<"account", c, f, "settle">>
-                        /\ hints' = h
-                        /\ begunIn' = b
-                        /\ UNCHANGED <<unwound, resend, quiet>>
-                   ELSE /\ resend' = Settled(c)
-                        /\ TailAt(c, f, "landed", h, b)
-                /\ UNCHANGED <<rest, transport, rec, req, left, held, ends,
-                               sent>>
-           ELSE \/ /\ Claim(c)
-                   /\ resend' = [resend EXCEPT ![c].step = "sending",
-                                                ![c].out = FALSE]
-                   /\ SentOn(c, f, h, b)
-                   /\ UNCHANGED ecan
-                \/ \E e \in {"replayed", "replay-failed", "unsent"},
-                      key \in BOOLEAN :
-                   \E o \in IF e = "unsent" /\ key /\ CanRest(c)
-                            THEN BOOLEAN ELSE {FALSE} :
-                      /\ lc' = [lc EXCEPT ![c] = "landed"]
-                      /\ resend' = [resend EXCEPT ![c].out = o]
-                      /\ LET m == IF k = "rest" THEN "resent" ELSE "sense"
-                         IN opc' = IF e = "unsent" /\ sent[c]
-                                   THEN <<"account", c, f, m>>
-                                   ELSE <<m, c, f>>
+        /\ k = "held" => h = hints
+        /\ \/ /\ CanHold(c, k)
+              /\ resend' = [resend EXCEPT ![c].step = "held", ![c].out = FALSE]
+              /\ due' = [due EXCEPT ![c] = TRUE]
+              /\ TailAt(c, f, "started", h, b)
+              /\ UNCHANGED <<rest, transport, rec, req, left, held, ends, sent,
+                             ecan>>
+           \/ /\ UNCHANGED due
+              /\ IF cancelled[c] /\ k \in {"rest", "held"}
+                 THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
+                      /\ resend' = [resend EXCEPT ![c].out = FALSE]
+                      /\ opc' = <<"landcut", c, f>>
                       /\ hints' = h
                       /\ begunIn' = b
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
                                      ends, sent, ecan, unwound, quiet>>
+                 ELSE IF cancelled[c]
+                 THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
+                      /\ IF sent[c]
+                         THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
+                              /\ opc' = <<"account", c, f, "settle">>
+                              /\ hints' = h
+                              /\ begunIn' = b
+                              /\ UNCHANGED <<unwound, resend, quiet>>
+                         ELSE /\ resend' = Settled(c)
+                              /\ TailAt(c, f, "landed", h, b)
+                      /\ UNCHANGED <<rest, transport, rec, req, left, held,
+                                     ends, sent>>
+                 ELSE \/ /\ Claim(c)
+                         /\ resend' = [resend EXCEPT ![c].step = "sending",
+                                                      ![c].out = FALSE]
+                         /\ SentOn(c, f, h, b)
+                         /\ UNCHANGED ecan
+                      \/ \E e \in IF k = "held" THEN {"unsent"}
+                                 ELSE {"replayed", "replay-failed", "unsent"},
+                            key \in BOOLEAN :
+                         \E o \in IF e = "unsent" /\ key /\ CanRest(c)
+                                  THEN BOOLEAN ELSE {FALSE} :
+                            /\ lc' = [lc EXCEPT ![c] = "landed"]
+                            /\ resend' = [resend EXCEPT ![c].out = o]
+                            /\ LET m == IF k \in {"rest", "held"}
+                                        THEN "resent" ELSE "sense"
+                               IN opc' = IF e = "unsent" /\ sent[c]
+                                         THEN <<"account", c, f, m>>
+                                         ELSE <<m, c, f>>
+                            /\ hints' = h
+                            /\ begunIn' = b
+                            /\ UNCHANGED <<rest, transport, rec, req, left,
+                                           held, ends, sent, ecan, unwound,
+                                           quiet>>
         /\ UNCHANGED <<cancelled, stopped, span, starts, halted, deferred,
-                       wroteFreed, wokeEnded, rule, tier, tierOut, due, said,
+                       wroteFreed, wokeEnded, rule, tier, tierOut, said,
                        crecs, hcut>>
 
 (* LAND-CUT of a send SEND-AGAIN began, out of the gate, its cancelled     *)
@@ -706,13 +733,13 @@ Serve(c) ==
 (* The caller rule's park, straight after a round in which every SERVE     *)
 (* answered false: the owner parks on what it knows, not on a read's       *)
 (* state. It has SERVEd every started call since its last park, each       *)
-(* answering false (quiet), so each rests or has its read waiting, whose   *)
-(* answer the loop hints (Deliver, CancelRun); a wait inside START or      *)
-(* SERVE that took such a hint was followed by a post (Tail, ServeEndAt).  *)
-(* No resting one is stopped or cancelled, which that round's SERVE would  *)
-(* have landed. A stop or CANCEL after the round posts the park            *)
-(* (RestWake), which then returns at once, so parking only before it loses *)
-(* no ending.                                                              *)
+(* answering false (quiet), so each rests, is held or has its read         *)
+(* waiting, whose answer the loop hints (Deliver, CancelRun); a wait       *)
+(* inside START or SERVE that took such a hint was followed by a post      *)
+(* (Tail, ServeEndAt). No resting or held one is stopped or cancelled,     *)
+(* which that round's SERVE would have landed. A stop or CANCEL after the  *)
+(* round posts the park (RestWake), which then returns at once, so parking *)
+(* only before it loses no ending.                                         *)
 RestWaits(c) ==
     due[c] => ~cancelled[c] /\ ~stopped[c]
 
@@ -727,9 +754,9 @@ WaitAny ==
                    due, seen, quiet, begunIn>>
 
 (* TASK:WAIT returns by taking one hint, whoever posted it. With a call    *)
-(* resting, the caller rule parks no longer than its RESEND-DUE: a timed   *)
-(* park (TASK:WAIT-MS) may also return with no hint. The owner has SERVEd  *)
-(* no call since.                                                          *)
+(* resting or held, the caller rule parks no longer than its RESEND-DUE: a *)
+(* timed park (TASK:WAIT-MS) may also return with no hint. The owner has   *)
+(* SERVEd no call since.                                                   *)
 Resume ==
     /\ opc = <<"parked">>
     /\ \/ /\ hints > 0
@@ -1025,6 +1052,55 @@ RestServe(c) == opc = <<"free">> /\ RestStep(c, "serve")
 
 RestAwait(c) == opc = <<"await", c>> /\ RestStep(c, "await")
 
+(* RESEND-STEP of a held call (HOLD-SENSE), in SERVE or AWAIT, which       *)
+(* receive nothing for it. A stop or CANCEL lands it (LAND-CANCELLED:      *)
+(* REST-END-LOCKED and the outcome E-CANCELLED under the gate, then Cut),  *)
+(* the machine held until CANCEL-RECORD returns. A short one stays, as an  *)
+(* early rest does: SERVE's arm ends; AWAIT's starts the unwind on a       *)
+(* pending halt, else parks in REST-PARK until a hint or its due: a hint   *)
+(* taken here, or the next HoldAwait. A clear one, its charge taken, is    *)
+(* dispatched by SEND-HELD, which serves a pending halt first with its     *)
+(* charge given back, leaving the call held; else it ends the hold under   *)
+(* the gate, writes its line and runs the send machine from sending        *)
+(* (Dispatch, held), the machine held until SEND-HELD returns.             *)
+HoldStep(c, f) ==
+    /\ lc[c] = "started"
+    /\ resend[c].step = "held"
+    /\ \/ /\ cancelled[c] \/ stopped[c]
+          /\ lc' = [lc EXCEPT ![c] = "landed"]
+          /\ due' = [due EXCEPT ![c] = FALSE]
+          /\ ecan' = [ecan EXCEPT ![c] = TRUE]
+          /\ opc' = <<"cut", c, f>>
+          /\ UNCHANGED <<unwound, hints, quiet, begunIn>>
+       \/ /\ ~cancelled[c] /\ ~stopped[c]
+          /\ IF f = "serve"
+             THEN ServeEnd(c, "started")
+             ELSE IF Pending
+                  THEN /\ unwound' = TRUE
+                       /\ opc' = Unwind
+                       /\ UNCHANGED <<hints, quiet, begunIn>>
+                  ELSE /\ hints > 0
+                       /\ hints' = hints - 1
+                       /\ UNCHANGED <<opc, unwound, quiet, begunIn>>
+          /\ UNCHANGED <<lc, due, ecan>>
+       \/ /\ ~cancelled[c] /\ ~stopped[c]
+          /\ IF Pending
+             THEN /\ unwound' = TRUE
+                  /\ opc' = Unwind
+                  /\ UNCHANGED due
+             ELSE /\ due' = [due EXCEPT ![c] = FALSE]
+                  /\ opc' = <<"dispatch", c, f, "held">>
+                  /\ UNCHANGED unwound
+          /\ UNCHANGED <<lc, hints, ecan, quiet, begunIn>>
+    /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, halted,
+                   deferred, rec, req, left, held, ends, wroteFreed,
+                   wokeEnded, rule, tier, tierOut, resend, said, crecs, sent,
+                   hcut>>
+
+HoldServe(c) == opc = <<"free">> /\ HoldStep(c, "serve")
+
+HoldAwait(c) == opc = <<"await", c>> /\ HoldStep(c, "await")
+
 (* CLOSE (model.f) frees an idle or landed call's arena; a started one is  *)
 (* rejected.                                                                *)
 CloseBody(c) ==
@@ -1148,12 +1224,12 @@ Halt ==
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
                    seen, quiet, begunIn>>
 
-(* WAKE-STARTER: a CANCEL or stop of a resting call (its RESEND-DUE read  *)
-(* under the gate) posts the owner's park; an ended owner's TASK:WAKE      *)
-(* posts nothing. Only the first CANCEL or stop of a rest                  *)
-(* posts here, and the owner's own CANCEL in its cleanups does not: a      *)
-(* later post is a spare hint that only ends a park early, and leaving it  *)
-(* out keeps the hint count bounded.                                       *)
+(* WAKE-STARTER: a CANCEL or stop of a resting or held call (its           *)
+(* RESEND-DUE read under the gate) posts the owner's park; an ended        *)
+(* owner's TASK:WAKE posts nothing. Only the first CANCEL or stop of a     *)
+(* rest or a hold posts here, and the owner's own CANCEL in its cleanups   *)
+(* does not: a later post is a spare hint that only ends a park early, and *)
+(* leaving it out keeps the hint count bounded.                            *)
 RestWake(c) ==
     IF due[c] /\ ~cancelled[c] /\ opc /= <<"ended">>
     THEN hints' = hints + 1
@@ -1275,7 +1351,8 @@ OwnerStep ==
           \/ AwaitStep(c)
           \/ AbandonStep(c) \/ CleanupStep(c) \/ PutDone(c) \/ PutCut(c)
           \/ TierStandard(c)
-          \/ Close(c) \/ RestServe(c) \/ RestAwait(c)
+          \/ Close(c) \/ RestServe(c) \/ RestAwait(c) \/ HoldServe(c)
+          \/ HoldAwait(c)
     \/ WaitAny \/ Resume \/ Quit \/ HaltEnter \/ HaltStep \/ UnwindStep
     \/ FinallyStep
 
@@ -1305,6 +1382,7 @@ Fairness ==
           /\ WF_vars(Finish(c)) /\ WF_vars(CancelRun(c))
           /\ WF_vars(LeaveRun(c))
           /\ WF_vars(RestServe(c)) /\ WF_vars(RestAwait(c))
+          /\ WF_vars(HoldServe(c)) /\ WF_vars(HoldAwait(c))
     /\ WF_vars(WaitAny) /\ WF_vars(Resume) /\ WF_vars(HaltEnter)
     /\ WF_vars(HaltStep) /\ WF_vars(UnwindStep) /\ WF_vars(FinallyStep)
 
@@ -1334,10 +1412,10 @@ ParkedHinted ==
     opc = <<"parked">> =>
         \A c \in Calls : lc[c] = "started" /\ req[c] \in Answered => hints > 0
 
-(* A resting call is started with no transfer, record or read, its resend *)
-(* machine begun or resting. The machine holds begun, resting or resuming *)
-(* with the rest ended only inside the action that ends it, or after a    *)
-(* halt cut that action's ACCOUNT.                                         *)
+(* A resting or held call is started with no transfer, record or read, its *)
+(* resend machine begun, resting or held. The machine holds begun,         *)
+(* resting, resuming or held with the rest or hold ended only inside the   *)
+(* action that ends it, or after a halt cut that action's ACCOUNT.         *)
 RestIdle ==
     \A c \in Calls :
         /\ due[c]
@@ -1345,8 +1423,9 @@ RestIdle ==
                   /\ ~transport[c]
                   /\ rec[c] = "none"
                   /\ req[c] = "none"
-                  /\ resend[c].step \in {"begun", "resting"}
-        /\ (resend[c].step \in {"begun", "resting", "resuming"} /\ ~due[c])
+                  /\ resend[c].step \in {"begun", "resting", "held"}
+        /\ (resend[c].step \in {"begun", "resting", "resuming", "held"}
+            /\ ~due[c])
                => Acting(c) \/ Unwinding
         /\ resend[c].step = "begun" => Acting(c) \/ Unwinding
 
@@ -1392,21 +1471,23 @@ CancelLands ==
         (said[c] = "yes" \/ (lc[c] = "started" /\ cancelled[c]))
             ~> (ecan[c] \/ opc = <<"ended">>)
 
-(* A stop or CANCEL during a rest lands the call E-CANCELLED, unless its   *)
-(* owner ends first.                                                       *)
+(* A stop or CANCEL during a rest or a hold lands the call E-CANCELLED,    *)
+(* unless its owner ends first.                                            *)
 RestStops ==
     \A c \in Calls :
         (due[c] /\ (cancelled[c] \/ stopped[c]))
             ~> (ecan[c] \/ opc = <<"ended">>)
 
-(* No send a rest starts begins while a halt of the owner is due          *)
-(* (Pending): SERVE-HALT serves it before a rest's resend. The tier        *)
-(* machine moves to resuming only while none is due: finding it due, it    *)
-(* sends no more. A halt that comes while TIER-STANDARD waits for the      *)
-(* gate is served once the send has begun, as one just after it is.        *)
+(* No send a rest or a hold starts begins while a halt of the owner is due *)
+(* (Pending): SERVE-HALT serves it before a rest's resend, and SEND-HELD   *)
+(* before a held send's dispatch. The tier machine moves to resuming only  *)
+(* while none is due: finding it due, it sends no more. A halt that comes  *)
+(* while TIER-STANDARD waits for the gate is served once the send has      *)
+(* begun, as one just after it is.                                         *)
 NoHaltedSend ==
     [][\A c \in Calls :
-          /\ (~Sends(c) /\ Sends(c)' /\ opc'[4] = "rest") => ~Pending
+          /\ (~Sends(c) /\ Sends(c)' /\ opc'[4] \in {"rest", "held"})
+                 => ~Pending
           /\ (tier[c] = "preferred" /\ tier'[c] = "resuming") => ~Pending]_vars
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
