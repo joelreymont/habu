@@ -707,6 +707,13 @@ private
       l LAYER-UNDER @
    repeat drop NULL-PTR ;
 
+\ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
+\ it a constant of the group, not one of its variables.
+: SUBSTITUTED? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   o NULL-PTR = if false exit then o BINDING-ALWAYS @ ;
+
 \ Joins o into the scope, its condition to where unless that is NULL-PTR;
 \ an OPTIONAL's ON drops no row of the scope.
 : MEET ( ^plan ^VEC:vector<binding> ^binding ^clause bool -- )

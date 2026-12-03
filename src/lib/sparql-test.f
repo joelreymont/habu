@@ -1739,6 +1739,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?s WHERE { ?s a t:11 FILTER NOT EXISTS { ?s t:20 t:1 } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   EXPECT
+   \ The group reads the outer ?n at two slots, which meet each other.
+   s" SELECT ?n WHERE { VALUES ?n { t:1 t:2 t:3 t:4 } FILTER NOT EXISTS { ?h t:20 ?n . ?n a t:10 } }"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'uri','value':'urn:test:3'}},{'n':{'type':'uri','value':'urn:test:4'}}]}}"
+   EXPECT
+   s" SELECT ?n WHERE { VALUES ?n { t:1 t:2 t:3 t:4 } FILTER EXISTS { ?h t:20 ?n . ?n a t:10 } }"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'uri','value':'urn:test:1'}},{'n':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT ;
 
 \ EXISTS substitutes the outer solution in its whole pattern.
@@ -1759,6 +1766,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ ?m is maybe bound: substituted where bound, the pattern's where not.
    s" SELECT ?s ?m WHERE { ?s t:30 ?w OPTIONAL { ?s t:20 ?m } FILTER EXISTS { ?m t:21 ?n { FILTER(!BOUND(?m)) } } }"
    s" {'head':{'vars':['s','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   \ Where ?m is bound the MINUS shares no variable and keeps t:1 t:21 t:2,
+   \ so t:3 goes; where unbound it removes ?m t:1, so t:1 and t:2 stay.
+   s" SELECT ?s ?m WHERE { ?s t:30 ?w OPTIONAL { ?s t:20 ?m } FILTER NOT EXISTS { ?m t:21 ?o MINUS { ?m t:30 ?v } } }"
+   s" {'head':{'vars':['s','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT
    \ GRAPH's ?g, a VALUES column, a subquery's column and BIND's variable
    \ each meet the outer binding.

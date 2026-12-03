@@ -49,6 +49,17 @@
 \ d, outside a negated property set, and so is a term VALUES, BIND or a
 \ filter's `=` or IN gives the column's variable, read through a derived
 \ table too, unless its binding merges sources.
+\ Inside a NOT EXISTS, two columns of different FROM items that read a
+\ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
+\ are equated with each other.
+\ Inside an EXISTS, a variable bound outside it on every row is no variable
+\ of the group: a MINUS sharing only it is dropped, and a union of groups
+\ does not project it.
+\ Inside an EXISTS, an OPTIONAL over two sources that shares with the group
+\ only a variable bound outside it on every row is a LEFT JOIN.
+\ Inside an EXISTS, a variable bound outside it on every row is bound by no
+\ OPTIONAL joined branch by branch: no arm gives it NULL and no join tests
+\ it IS NULL.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -2743,6 +2754,47 @@ HEAVY-SLICE-READ
    VALUES-STORE al PAIR-SQL {: h:str :}
    h s" urn:state" STR:COUNT-SUB 0 T=  h s" urn:link" STR:COUNT-SUB 1 T= ;
 
+\ Sources: urn:p from t.held's s to its o_ref, urn:q from t.prod's id to
+\ its z.
+: SLOTS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
+
+: TEST-EXISTS-SLOTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an outer variable's slots in a NOT EXISTS meet each other" T-LABEL
+   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER NOT EXISTS { ?h <urn:p> ?n . ?n <urn:q> ?z } }"
+   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER
+   s" t2.o_ref = t3.id" STR:COUNT-SUB 1 T= ;
+
+: TEST-EXISTS-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a MINUS sharing only an outer variable in a NOT EXISTS is dropped"
+   T-LABEL
+   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER NOT EXISTS { ?h <urn:p> ?n MINUS { ?n <urn:q> ?z } } }"
+   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER {: m:str :}
+   m s" NOT EXISTS (" STR:COUNT-SUB 0 T=
+   m s" IS NULL" STR:COUNT-SUB 0 T=
+   s" a union in an EXISTS projects no outer variable" T-LABEL
+   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER EXISTS { { ?h <urn:p> ?n } UNION { ?n <urn:q> ?h } } }"
+   SLOTS-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
+   s"  AS v0" STR:COUNT-SUB 0 T= ;
+
+: TEST-EXISTS-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL over two sources in an EXISTS is a LEFT JOIN" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:anchor> ?m FILTER EXISTS { ?s <urn:maybe> ?x OPTIONAL { ?s <urn:a> ?l } } }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL s" EXISTS (" TEXT-AFTER
+   {: e:str :}
+   e s"  LEFT JOIN (" STR:COUNT-SUB 1 T=
+   e s" row_number()" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL in an EXISTS joined branch by branch binds no variable bound outside on every row"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:anchor> ?m FILTER EXISTS { ?x <urn:maybe> ?s OPTIONAL { ?x <urn:a> ?s } ?s <urn:b> ?w } }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL s" EXISTS (" TEXT-AFTER
+   {: b:str :}
+   b s" IS NULL OR" STR:COUNT-SUB 0 T=
+   b s" NULL::jsonb" STR:COUNT-SUB 0 T= ;
+
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a constant a part's values do not list meets none of its columns"
@@ -2807,7 +2859,8 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
-   [: TEST-PART-VALUES ;] ARENA:WITH ;
+   [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
+   [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH ;
 
 TEST-EMIT
 

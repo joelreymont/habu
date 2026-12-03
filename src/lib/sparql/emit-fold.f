@@ -122,17 +122,17 @@ private
    on CLAUSE-EMPTY? if from s" true" +TEXT exit then
    plan from on +CLAUSE ;
 
-\ How the scope shares a variable with the list: 0 not at all, 1 where
-\ both sides are bound, 2 with both sides always bound.
-: SHARING ( ^VEC:vector<binding> ^VEC:vector<binding> -- n )
-   {: scope:^ list:^ :}
+\ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
+\ on every row; 1 for one the outer layers bind, which bind it maybe.
+: SHARING ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- n )
+   {: plan scope:^ list:^ :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
-         scope k VEC:AT BINDING-ALWAYS @ o BINDING-ALWAYS @ and if
-            drop 2 unloop exit
-         then drop 1
+         scope k VEC:AT BINDING-ALWAYS @ o BINDING-ALWAYS @ and
+         plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP NULL-PTR = and
+         if drop 2 unloop exit then drop 1
       then
    loop ;
 
@@ -142,16 +142,20 @@ private
    v s"  AND " +SEP v b +BINDING v s"  IS NOT NULL" +SQL ;
 
 \ Adds to where that some variable of occs the scope binds is bound on
-\ both sides.
+\ both sides and unbound in the outer layers, which bind it maybe.
 : +BOUND-BOTH ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
       ^clause -- )
    {: plan scope:^ occs:^ where:^ :}
    plan NEW-SQL {: any:^ :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
+      plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP {: u:^ :}
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          plan NEW-SQL {: both:^ :}
+         u NULL-PTR <> if
+            both u +BINDING both s"  IS NULL" +SQL
+         then
          both scope k VEC:AT +NOT-NULL both o +NOT-NULL
          any s"  OR " +SEP any s" (" +SQL
          any both +REL any s" )" +SQL
@@ -166,7 +170,7 @@ private
    {: plan it:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    it ITEM-COLUMNS @ {: cols:^ :}
-   scope cols SHARING {: sharing:n :}
+   plan scope cols SHARING {: sharing:n :}
    sharing 0= if exit then
    \ Cuts the item's own column list: nothing reads it after.
    scope cols KEEP-MET
@@ -822,7 +826,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          true it ITEM-FOLDED !
       then
    loop
-   plan items from to FOLD-ON-END r LATE ;
+   plan items from to FOLD-ON-END r LATE
+   plan r UNSUBSTITUTE ;
 
 \ Folds the items run by run: joins commute; a left join, a minus and an
 \ Extend read the solutions so far, so each ends a run.

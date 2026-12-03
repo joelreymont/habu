@@ -8,10 +8,10 @@
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
 \ once, where it is made: a slot, GRAPH's variable, BIND's, a VALUES or
-\ subquery column, a walk's end. A variable it binds always is no slot's
-\ variable. A FILTER's and a BIND's expression read their scope through the
-\ substitution, and a nested EXISTS substitutes that scope, the innermost
-\ solution first.
+\ subquery column, a walk's end. A variable it binds always is bound only
+\ within a run of joins, whose slots also meet each other there. A FILTER's
+\ and a BIND's expression read their scope through the substitution, and a
+\ nested EXISTS substitutes that scope, the innermost solution first.
 
 require src/lib/sparql/store.f
 require src/lib/vector.f
@@ -156,6 +156,19 @@ private
 : FORGET-ALL ( ^relation ^VEC:vector<n> -- )
    {: r:^ vars:^ :}
    vars LEN 0 ?do r vars i VEC:AT @ FORGET loop ;
+
+\ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met.
+: UNSUBSTITUTE ( ^plan ^relation -- )
+   {: plan r:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   INDEXES bs LEN 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      plan var SUBSTITUTED? if plan swap var +WORK-INDEX then
+   loop {: vars:^ :}
+   r vars FORGET-ALL
+   work mark ARENA:CUT ;
 
 \ Appends ` FROM ` with r's FROM as it is now, since it may grow.
 : +FROM-OF ( ^rel ^relation -- )

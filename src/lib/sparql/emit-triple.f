@@ -79,21 +79,18 @@ private
    sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS !
    d b BINDING-DIGEST ! ;
 
-\ Binds var into occs as DESCRIBED, alone where the substitution binds it
-\ always, and meets that; nl: the column may hold NULL.
+\ Binds var into occs as DESCRIBED, so the group equates its later slots
+\ to it, and meets the substitution's binding; nl: the column may be NULL.
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str str
       bool ^clause -- )
    {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str d:str
       nl:bool w:^ :}
    plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   occs var shape sql t BIND occs LAST {: b:^ :}
+   b sp k al d DESCRIBED
    o NULL-PTR = if
-      occs var shape sql t BIND occs LAST sp k al d DESCRIBED
       nl w NULL-PTR <> and if plan w sql plan sql REL-HASH +NEED then exit
    then
-   o BINDING-ALWAYS @ if
-      plan AL [type] binding ALLOC:NEW dup var shape sql t SET-BINDING
-   else occs var shape sql t BIND occs LAST then {: b:^ :}
-   b sp k al d DESCRIBED
    w NULL-PTR = if exit then
    plan b o w +MEETS 0= nl and
    plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and
@@ -457,17 +454,13 @@ private
    then
    plan node recs k alias where +ANY-COLUMN ;
 
-\ How many of the triple's variable parts from part first on OCCUR binds
-\ into occs: those the substitution does not always bind.
+\ How many of the triple's parts from part first on OCCUR binds into
+\ occs: its variable ones.
 : OCCURRENCES ( ^plan n n -- n )
    {: plan triple:n first:n :}
    plan TREE {: state :}
    0 3 first do
-      state triple i PART {: node:n :}
-      state node VARIABLE? if
-         plan plan PLAN-OUTER @ plan node VAR LOOKUP {: o:^ :}
-         o NULL-PTR = if 1+ else o BINDING-ALWAYS @ 0= if 1+ then then
-      then
+      state state triple i PART VARIABLE? if 1+ then
    loop ;
 
 \ Whether the records read the triple's constant IRI predicate and constant
