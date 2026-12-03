@@ -147,6 +147,11 @@ create LONG-SRC 1048600 allot
    a X @ DECIMAL:SET
    X @ places DECIMAL:ROUND  want X= ;
 
+: CEILED= ( str n str -- )
+   {: a:str places:n want:str :}
+   a X @ DECIMAL:SET
+   X @ places DECIMAL:CEIL  want X= ;
+
 : SQUARE ( -- )
    s" 123456789012345678.9" X @ DECIMAL:SET
    X @ X @ DECIMAL:MUL
@@ -171,10 +176,10 @@ create LONG-SRC 1048600 allot
    s" 7.25" X= ;
 
 \ A place count outside 0 through 16383 is rejected and X keeps its value.
-: PLACES-REJECTED ( n -- )
-   {: n:n :}
+: PLACES-REJECTED ( n [ ^DECIMAL:number n -- ] -- )
+   {: n:n w :}
    s" 7.25" X @ DECIMAL:SET
-   [: X @ n DECIMAL:ROUND ;] DECIMAL:E-SCALE TTHROWSQ
+   [: X @ n w execute ;] DECIMAL:E-SCALE TTHROWSQ
    s" 7.25" X= ;
 
 \ A product of 18000 decimals is rejected and X keeps its value.
@@ -861,7 +866,16 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 999.995" 2 s" 1000.00" ROUNDED=
    s" 999999999999999999.5" 0 s" 1000000000000000000" ROUNDED=
    s" 1.5" 4 s" 1.5000" ROUNDED=
-   -1 PLACES-REJECTED  16384 PLACES-REJECTED
+   s" 2.0001" 0 s" 3" CEILED=
+   s" 1.2341" 3 s" 1.235" CEILED=
+   s" -1.5" 0 s" -1" CEILED=
+   s" -0.4" 0 s" 0" CEILED=
+   s" 2.000" 1 s" 2.0" CEILED=
+   s" 999.991" 2 s" 1000.00" CEILED=
+   \ The nonzero digit sits two limbs below the kept place.
+   s" 7.0000000000000000000000000000000000001" 0 s" 8" CEILED=
+   -1 ['] DECIMAL:ROUND PLACES-REJECTED  16384 ['] DECIMAL:ROUND PLACES-REJECTED
+   -1 ['] DECIMAL:CEIL PLACES-REJECTED  16384 ['] DECIMAL:CEIL PLACES-REJECTED
    SCALE-REJECTED  SCALE-ADMITTED  OVERFLOW-REJECTED
    DIVISOR-REJECTED  -1 DIV-PLACES-REJECTED  16384 DIV-PLACES-REJECTED
    OPEN

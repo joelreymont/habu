@@ -8,8 +8,9 @@
 \ digits (base 10^18, the largest power of ten a signed cell holds), least
 \ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
 \ SAME?, COMPARE, MUL, ROUND and DIV follow PostgreSQL numeric's add_var, add_abs,
-\ sub_abs, cmp_abs, mul_var, round_var and div_var. MUL multiplies schoolbook
-\ in base 10^9, the halves of each limb, so a half-product fits a cell,
+\ sub_abs, cmp_abs, mul_var, round_var and div_var; CEIL rounds toward
+\ positive infinity. MUL multiplies schoolbook in base 10^9, the halves
+\ of each limb, so a half-product fits a cell,
 \ carrying as it goes. DIV divides by Knuth's algorithm D (TAOCP 4.3.1) in
 \ base 10^9 halves and rounds by the remainder: up when twice it is at least
 \ the divisor. A one-half divisor needs no short division: its second half
@@ -532,6 +533,24 @@ private
    loop
    1 v VEC:PUSH ! ;
 
+\ Whether any of the integer's last n digits is nonzero.
+: ANY-BELOW? ( ^VEC:vector<n> n -- bool )
+   {: v:^ d:n :}
+   d LIMB-DIGITS / {: q:n :}
+   v q LIMB  d LIMB-DIGITS mod POW10 mod
+   q 0 ?do v i LIMB or loop  0<> ;
+
+\ Drops the number's places past n, n below its scale, then adds one unit in
+\ the last kept place when up.
+: CUT-TO ( ^number n bool -- )
+   {: x:^ n:n up:bool :}
+   x LIMBS {: v:^ :}
+   v  v VEC:COUNT 1+  VEC:RESERVE
+   v  x NUMBER-SCALE @ n -  DROP-DIGITS
+   up if v INCREMENT then
+   n x NUMBER-SCALE !
+   v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
+
 \ Appends `0 through MOST-DECIMALS places`.
 : PLACE-RANGE ( -- )
    s" 0 through " REASON:APPEND
@@ -798,13 +817,16 @@ public
    n 0 <  n MOST-DECIMALS >  or if n PLACES then
    x NUMBER-SCALE @ {: s:n :}
    n s >= if x n RESCALE exit then
-   x LIMBS {: v:^ :}
-   v  v VEC:COUNT 1+  VEC:RESERVE
-   v s n - 1- DIGIT 5 >= {: up:bool :}
-   v s n - DROP-DIGITS
-   up if v INCREMENT then
-   n x NUMBER-SCALE !
-   v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
+   x n  x LIMBS s n - 1- DIGIT 5 >=  CUT-TO ;
+
+\ Toward positive infinity, to exactly n places; a rejected count or growth
+\ leaves the number as it was.
+: CEIL ( ^number n -- )
+   {: x:^ n:n :}
+   n 0 <  n MOST-DECIMALS >  or if n PLACES then
+   x NUMBER-SCALE @ {: s:n :}
+   n s >= if x n RESCALE exit then
+   x n  x NEG? 0=  x LIMBS s n - ANY-BELOW?  and  CUT-TO ;
 
 \ Half away from zero, to exactly n places; the second number may be the
 \ first; a rejected count, divisor or quotient leaves the first as it was.
