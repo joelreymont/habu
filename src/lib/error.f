@@ -640,7 +640,7 @@ generates: FAULT ( -- n )
 -2508 s" a pseudoterminal child handle is stale, another process's, or in the wrong state for the call" ERROR:CODE E-PROC-PTY-HANDLE
 -2510 s" the caller's borrowed cancellation fd became ready" ERROR:CODE E-PROC-CANCELLED
 -2511 s" a child wrote more to its stderr than the capture holds" ERROR:CODE E-PROC-STDERR-CAPACITY
--2600 s" a date's year is outside 0..9999, or a time is before the epoch" ERROR:CODE E-TIME-RANGE
+-2600 s" a date's year is outside 0..9999, or a second of the day is outside 0..86400" ERROR:CODE E-TIME-RANGE
 -2601 s" the buffer is shorter than the date or time text" ERROR:CODE E-TIME-CAPACITY
 -2602 s" reading the clock failed" ERROR:FAULT E-TIME-CLOCK
 -2603 s" a time zone name the host's database does not hold, or a malformed zone file" ERROR:CODE E-ZONE

@@ -10,6 +10,9 @@
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
 \ cannot write: FORMAT-EPOCH-UTC writes the seconds EPOCH-MIN..EPOCH-MAX.
+\ FORMAT-HMS writes a second of the day, 0..SECONDS-DAY, as HH:MM:SS, the day's
+\ end as 24:00:00; it throws E-TIME-CAPACITY for a buffer shorter than HMS-LEN
+\ and E-TIME-RANGE for any other second.
 \ FORMAT-REFORM-YMD writes a day in the calendar of the 1582 reform, proleptic
 \ Julian before 1582-10-15 and Gregorian from it, with FORMAT-YMD's rejections.
 \ DAYS>WEEKDAY answers a day number's ISO weekday, 1 Monday to 7 Sunday;
@@ -25,6 +28,7 @@ package DATE
 public
 10 constant LEN
 20 constant TIME-LEN
+8 constant HMS-LEN
 private
 4 constant DATE-YEAR-LEN
 9999 constant DATE-YEAR-MAX             \ the largest year DATE-YEAR-LEN digits write
@@ -298,7 +302,6 @@ private
 60 constant DATE-LEAP-SECOND
 3 constant DATE-CLOCK-MINUTE            \ offsets in HH:MM:SS
 6 constant DATE-CLOCK-SECOND
-8 constant DATE-CLOCK-LEN
 2 constant DATE-STAMP-DAY               \ offsets after the day name
 5 constant DATE-STAMP-MONTH
 9 constant DATE-STAMP-YEAR
@@ -370,9 +373,20 @@ private
    ;MATCH ;
 
 public
+: FORMAT-HMS ( n ^u8 n -- str )
+   {: seconds:n dst:^ cap:n :}
+   cap HMS-LEN < IF E-TIME-CAPACITY throw THEN
+   seconds 0 < seconds SECONDS-DAY > or IF E-TIME-RANGE throw THEN
+   seconds DATE-SECONDS-HOUR / DATE-PART-LEN dst 0 WIDTH!
+   DATE-COLON dst DATE-CLOCK-MINUTE 1- + c!
+   seconds DATE-SECONDS-HOUR mod DATE-SECONDS-MINUTE / DATE-PART-LEN dst DATE-CLOCK-MINUTE WIDTH!
+   DATE-COLON dst DATE-CLOCK-SECOND 1- + c!
+   seconds DATE-SECONDS-MINUTE mod DATE-PART-LEN dst DATE-CLOCK-SECOND WIDTH!
+   dst HMS-LEN >str ;
+
 : PARSE-HMS ( str -- option<n> )
    {: s:str :}   \ SOME seconds into the day, NONE on bad HH:MM:SS or a second 60
-   s STR:LEN DATE-CLOCK-LEN <> IF OPTION:NONE exit THEN
+   s STR:LEN HMS-LEN <> IF OPTION:NONE exit THEN
    s STR:DATA DATE-CLOCK-MINUTE 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
    s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
    s STR:DATA DATE-CLOCK-SECOND DATE-PART-LEN N MATCH option
@@ -389,7 +403,7 @@ public
      none OF OPTION:NONE ENDOF
      some OF
         {: days:n :}
-        s STR:DATA DATE-HOUR-POS + DATE-CLOCK-LEN >str PARSE-HMS MATCH option
+        s STR:DATA DATE-HOUR-POS + HMS-LEN >str PARSE-HMS MATCH option
           none OF OPTION:NONE ENDOF
           some OF days SECONDS-DAY * + OPTION:SOME ENDOF
         ;MATCH
