@@ -14,14 +14,15 @@
 \ A constant IRI predicate at a slot keyed on column k and a constant object at
 \ a column whose `pair` is on k are one pair match, `call(k, col) =
 \ ANY(call(keys, in(term)))`, so PostgreSQL estimates them from the pair's
-\ statistics, not as two independent clauses. A subject's row reads its source's
-\ `unscoped` FROM item where it has one when the triple that opens it, or a
-\ later driver of its run before the first sharing no variable with the bindings
-\ so far, holds a constant IRI or plain string through a key, a variable its
-\ group's keyed IN list limits there, with that list's key match, or a constant
-\ subject at one column, a subject under an EXISTS that `from` holds it; so
-\ PostgreSQL's estimate multiplies in no clause of `from` that the constant
-\ makes redundant. Any other triple that reads the row reads it as it is.
+\ statistics, not as two independent clauses. A subject's row of a source
+\ with `scope` reads F's rows where c is true, d untested, when the triple
+\ that opens it, or a later driver of its run before the first sharing no
+\ variable with the bindings so far, holds a constant IRI or plain string
+\ through a key, a variable its group's keyed IN list limits there, with
+\ that list's key match, or a constant subject at one column, a subject
+\ under an EXISTS that `from` holds it; so PostgreSQL's estimate multiplies
+\ in no scope test the constant makes redundant. Any other triple that
+\ reads the row reads `from`.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
 \ appended to the row's FROM the first time a variable or !(...) reads it;
@@ -678,7 +679,7 @@ STRUCTURE reader DERIVE addr
    plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
 
 \ Adds to where that `from` holds the triple's constant subject, which
-\ makes the source's `unscoped` rows of that subject `from`'s.
+\ gives d to F's rows of that subject where c is true.
 : +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
    {: plan triple:n src:^ where:^ :}
    plan TREE triple 0 PART {: node:n :}
@@ -691,7 +692,7 @@ STRUCTURE reader DERIVE addr
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
 \ Adds to where, unless NULL-PTR, the triple's KEYED-IN-SLOT key match under
-\ alias, which narrows `rows` F and makes `unscoped` rows `from`'s.
+\ alias, which narrows F's rows and gives d to F's rows where c is true.
 : +SLOT-IN ( ^plan ^reader str ^joins ^clause -- )
    {: plan rd:^ alias:str j:^ where:^ :}
    where NULL-PTR = if exit then
@@ -718,8 +719,9 @@ STRUCTURE reader DERIVE addr
       plan r test execute if r unloop exit then
    loop NULL-PTR ;
 
-\ Writes into r the FROM item a row's readers read through: the source's
-\ `unscoped` where any is PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?.
+\ Writes into r the FROM item a row's readers read through: F's rows where c
+\ is true where the source has `scope` and any is PINS-KEY?, KEYED-IN-SLOT or
+\ PINS-SUBJECT?, else `from`.
 : +TRIPLE-FROM ( ^plan ^VEC:vector<^reader> str ^joins ^relation -- )
    {: plan rs:^ alias:str j:^ r:^ :}
    r RELATION-WHERE @ {: where:^ :}
@@ -928,15 +930,21 @@ STRUCTURE reader DERIVE addr
    plan rs alias j group +TRIPLE-FROM
    plan rd alias j occs where 0 SLOTS-SQL occs ;
 
-\ Adds the source's `rows` c under u to where.
+: +U-COLUMN ( ^plan str ^clause -- )
+   {: plan col:str where:^ :}
+   col STR:LEN 0= if exit then
+   plan NEW-SQL {: v:^ :}
+   v s" u." +SQL v col +SQL plan where v +CONDITION ;
+
+\ Adds the source's `rows` c, and d where it has `scope`, under u to where.
 : +ROWS-OK ( ^plan ^source ^clause -- )
    {: plan src:^ where:^ :}
    where NULL-PTR = if exit then
-   plan NEW-SQL {: v:^ :}
-   v s" u." +SQL v src SOURCE-ORIGIN @ ORIGIN-WHERE @ +SQL
-   plan where v +CONDITION ;
+   src SOURCE-ORIGIN @ {: org:^ :}
+   plan org ORIGIN-WHERE @ where +U-COLUMN
+   plan org ORIGIN-SCOPE @ where +U-COLUMN ;
 
-\ Writes the source's `rows` F as u into r, and its c first in r's WHERE.
+\ Writes the source's `rows` F as u into r, and its c and d first in r's WHERE.
 : +ROWS-FROM ( ^plan ^source ^relation -- )
    {: plan src:^ r:^ :}
    r src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM

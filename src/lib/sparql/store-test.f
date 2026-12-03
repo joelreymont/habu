@@ -402,39 +402,61 @@ package SPARQL
    arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 1 VEC:AT
    SOURCE-P @ @ ST-LOOKUP s" id2" T$= s" t.pl" T$= ;
 
-: TEST-UNSCOPED ( ^ARENA:arena -- ) {: arena :}
-   s" a source's unscoped is read" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   arena READ-STORE STORE-SOURCES @ 0 VEC:AT
-   SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ s" u" T$=
-   s" a source's unscoped is a string" T-LABEL
-   s\" {\"from\": \"f\", \"unscoped\": 1}"
-   s" 1:94: expected a string, found `1`; write the value as a JSON string"
+\ A source's graph and id-shaped slots, from its `,` to its `}`.
+: ST-SLOTS ( -- str )
+   s\" , \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" ;
+
+\ The origin of the one source of a description whose source reads
+\ through rows, the text of its `rows` object.
+: ST-ROWS-ORIGIN ( str ^ARENA:arena -- ^origin ) {: rows:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\"," ST-PART
+   out s\" \"out\": \"o\"}}, \"sources\": [{\"rows\": " ST-PART
+   out rows ST-PART  out ST-SLOTS ST-PART  out s" ]}" ST-PART
+   out ST-TEXT arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   SOURCE-ORIGIN @ ;
+
+: TEST-SCOPE ( ^ARENA:arena -- ) {: arena :}
+   s" a scoped rows source reads its rows and theirs" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\", \"scope\": \"d\"}"
+   arena ST-ROWS-ORIGIN {: org:^ :}
+   org ORIGIN-FROM @ s" (SELECT * FROM f AS u WHERE u.c AND u.d)" T$=
+   org ORIGIN-UNSCOPED @ s" (SELECT * FROM f AS u WHERE u.c)" T$=
+   org ORIGIN-SCOPE @ s" d" T$=
+   s" a rows source without scope reads its rows" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\"}"
+   arena ST-ROWS-ORIGIN {: one:^ :}
+   one ORIGIN-FROM @ s" (SELECT * FROM f AS u WHERE u.c)" T$=
+   one ORIGIN-UNSCOPED @ s" " T$=
+   s" a source has no unscoped" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"unscoped\": \"u\"}"
+   s\" 1:106: expected `from`, `rows`, `graph`, `s`, `p` or `o`, found `\"unscoped\"`; remove the member: a source has no other"
    arena ST-SOURCE-REJECTS
-   s" the sources of one from give one unscoped" T-LABEL
-   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:363: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
+   s" a source gives from or rows, not both" T-LABEL
+   s\" {\"from\": \"f\", \"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:234: expected `from` or `rows`, not both, found `}`; remove `from`: `rows` gives the source's FROM item"
    arena ST-SOURCE-REJECTS
-   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:346: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
+   s" a source gives from or rows" T-LABEL
+   s\" {\"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:184: expected a member `from` or `rows`, found `}`; give a source `from`, or `rows` for a source of one table"
    arena ST-SOURCE-REJECTS
-   s" sources of one from between another's agree" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
-   arena READ-STORE STORE-SOURCES @ 2 VEC:AT
-   SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ s" u" T$=
-   s" sources of one from between another's differ" T-LABEL
-   s\" {\"from\": \"f\", \"unscoped\": \"u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"g\", \"unscoped\": \"w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"unscoped\": \"v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:512: expected the `unscoped` of the other sources of its `from`, found `}`; give every source of this `from` the same `unscoped`, or none"
+   s" a rows scope is a string" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scope\": 1}}"
+   s" 1:114: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" a rows scope is not empty" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scope\": \"\"}}"
+   s\" 1:114: expected a SQL column name, found `\"\"`; name the scope column of `rows` in `scope`, or remove `scope`"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a source's rows is an object" T-LABEL
-   s\" {\"from\": \"f\", \"rows\": 1}"
-   s\" 1:90: expected an object {\"from\": F, \"where\": c}, found `1`; write `rows` as a JSON object"
+   s\" {\"rows\": 1}"
+   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d}, found `1`; write `rows` as a JSON object"
    arena ST-SOURCE-REJECTS
    s" a rows member is a string that is not empty" T-LABEL
-   s\" {\"from\": \"f\", \"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
-   s\" 1:99: expected a SQL FROM item, found `\"\"`; name the FROM item `rows` reads in `from`"
+   s\" {\"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
+   s\" 1:86: expected a SQL FROM item, found `\"\"`; name the FROM item `rows` reads in `from`"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-EMPTY-NAME ( ^ARENA:arena -- ) {: arena :}
@@ -660,7 +682,7 @@ package SPARQL
    arena ST-READ-REJECTS
    s" an unknown source member is rejected" T-LABEL
    s\" {\"form\": \"f\"}"
-   s\" 1:69: expected `from`, `unscoped`, `rows`, `graph`, `s`, `p` or `o`, found `\"form\"`; remove the member: a source has no other"
+   s\" 1:69: expected `from`, `rows`, `graph`, `s`, `p` or `o`, found `\"form\"`; remove the member: a source has no other"
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
@@ -784,7 +806,7 @@ package SPARQL
    [: TEST-READ-ORDERED ;] ARENA:WITH
    [: TEST-READ-LOOKUP ;] ARENA:WITH
    [: TEST-LOOKUP-APART ;] ARENA:WITH
-   [: TEST-UNSCOPED ;] ARENA:WITH
+   [: TEST-SCOPE ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
