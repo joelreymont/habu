@@ -398,18 +398,24 @@ STRUCTURE part-test DERIVE addr
    loop drop ;
 
 \ The records that fit the parts among those whose `p` can be the IRI: its
-\ term's run of the store's terms, and the columns.
+\ term's run of the store's terms, and the graph's run of the columns.
 : IRI-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
    {: plan parts:^ :}
    plan PLAN-STORE @ {: st:^ :}
    st STORE-TERMS @ {: terms:^ :}
    st STORE-COLUMNS @ {: columns:^ :}
    parts 1 VEC:AT PART-TEST-JSON @ {: t:str :}
+   plan PLAN-GRAPH @ {: g:str :}
    0 terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:< ;]
    SORT:PARTITION-POINT {: lo:n :}
    lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
    SORT:PARTITION-POINT {: hi:n :}
-   plan parts terms lo hi columns 0 columns VEC:COUNT MERGED-FITTING ;
+   0 columns VEC:COUNT [: columns swap VEC:AT @ st swap GRAPH-OF g STR:< ;]
+   SORT:PARTITION-POINT {: from:n :}
+   from columns VEC:COUNT
+   [: columns swap VEC:AT @ st swap GRAPH-OF g STR:= ;]
+   SORT:PARTITION-POINT {: to:n :}
+   plan parts terms lo hi columns from to MERGED-FITTING ;
 
 \ Each record is tested once, its index kept in the work arena until the
 \ choices are made.

@@ -205,7 +205,9 @@ STRUCTURE store OPAQUE DERIVE addr
    \ Records whose `p` is a term, by its text, a uri's being its value
    \ alone, then record order: one IRI's records are a run.
    FIELD terms ^VEC:vector<n>
-   FIELD columns ^VEC:vector<n>  \ records whose `p` is a column, in order
+   \ Records whose `p` is a column, by their graph's text, then record
+   \ order: one graph's records are a run.
+   FIELD columns ^VEC:vector<n>
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
 ;STRUCTURE
 
@@ -1727,6 +1729,15 @@ STRUCTURE reading DERIVE addr
    store j P-TEXT {: a:str :}  store k P-TEXT {: b:str :}
    a b STR:= if j k < else a b STR:< then ;
 
+: GRAPH-OF ( ^store n -- str )
+   {: store:^ k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-ORIGIN @ ORIGIN-GRAPH @ ;
+
+: GRAPH-BEFORE? ( n n ^store -- bool )
+   {: j:n k:n store:^ :}
+   store j GRAPH-OF {: a:str :}  store k GRAPH-OF {: b:str :}
+   a b STR:= if j k < else a b STR:< then ;
+
 : INDEX-RECORDS ( ^reading -- ) {: rd:^ :}
    rd READING-STORE @ {: store:^ :}
    store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
@@ -1736,7 +1747,9 @@ STRUCTURE reading DERIVE addr
       VEC:PUSH i swap !
    loop
    terms VEC:COUNT {: k:n :}
-   k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then ;
+   k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then
+   columns VEC:COUNT {: c:n :}
+   c 1 > if columns 0 VEC:AT c [: store GRAPH-BEFORE? ;] SORT:SORT! then ;
 
 \ Keeps the block's origin at org and its sources as the store's from
 \ first on, which point at it; answers the record after them.
