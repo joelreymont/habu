@@ -2,20 +2,23 @@
 \ is the child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees
 \ the end close. A wait status is the POSIX exited form, the exit code shifted
 \ left 8.
-\ Each child SPAWN makes runs in a job of its own: made suspended and resumed
-\ once in the job, so every process it starts is in the job too, since the job
-\ allows no breakaway. A kill of any signal but 0 ends the job with exit code
-\ 128 + signal, as a POSIX shell reads a signalled child; no child ever reads
-\ as signalled.
+\ Each child SPAWN makes but a DETACHED one runs in a job of its own: made
+\ suspended and resumed once in the job, so every process it starts is in the
+\ job too, since the job allows no breakaway. A DETACHED child has no console
+\ and no job of its own: it is made with CREATE_BREAKAWAY_FROM_JOB, and again
+\ without it, staying in this process's jobs, when one forbids breakaway. A kill
+\ ends the job, or a DETACHED child alone, with exit code 128 + signal, as a
+\ POSIX shell reads a signalled child; no child ever reads as signalled.
 \ A failure's cause is GetLastError in Linux's errno numbers.
 \ SPAWN reads a SPAWN-ABI request. Windows numbers no descriptor past the
 \ three standard handles, so a request with NFDS past 3 answers EINVAL. A slot
 \ of 0, 1 or 2 names this process's GetStdHandle of that number, any other
 \ value the handle itself, and a negative one leaves the child's slot closed.
 \ The child inherits an inheritable duplicate of each slot's handle, which
-\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. Every child
-\ starts a process group of its own, and a PGROUP that is not 0 names a
-\ reaper's job, which the child joins before its own job nests inside it.
+\ PROC_THREAD_ATTRIBUTE_HANDLE_LIST names, and no other handle. A child of
+\ PLACE OWN-GROUP starts a process group of its own, one of CALLER-GROUP stays
+\ in this process's, and a PGROUP that is not 0 names a reaper's job, which
+\ the child joins before its own job nests inside it.
 \ BLOCKED has no Windows meaning.
 \ The command line joins argv under CommandLineToArgvW's rules: an argument
 \ that is empty or holds a space, tab, newline, vertical tab or quote is
@@ -87,6 +90,7 @@ FUNCTION: SAME-FILES NtAreMappedFilesTheSame ( ^u8 ^u8 -- i32 ) ;FUNCTION
 $FFFFFFFF constant INFINITE
 258 constant WAIT-TIMEOUT
 6 constant ERROR-INVALID-HANDLE
+5 constant ERROR-ACCESS-DENIED
 9 constant SIGKILL
 2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
 1 constant LESS-THAN                    \ CSTR_LESS_THAN
@@ -94,6 +98,8 @@ $20002 constant HANDLE-LIST             \ PROC_THREAD_ATTRIBUTE_HANDLE_LIST
 $4 constant SUSPENDED                   \ CREATE_SUSPENDED
 $200 constant NEW-GROUP                 \ CREATE_NEW_PROCESS_GROUP
 $400 constant UNICODE-ENV               \ CREATE_UNICODE_ENVIRONMENT
+$8 constant NO-CONSOLE                  \ DETACHED_PROCESS
+$1000000 constant BREAKAWAY             \ CREATE_BREAKAWAY_FROM_JOB
 $80000 constant EXTENDED-INFO           \ EXTENDED_STARTUPINFO_PRESENT
 $100 constant USE-STD-HANDLES           \ STARTF_USESTDHANDLES
 
@@ -125,6 +131,7 @@ LIST-AT LIST-CAP + constant PARTS-AT
 : FDS@ ( ^n -- ^n ) SPAWN-ABI:FDS 1 cells / ptr-field @ ;
 : NFDS@ ( ^n -- n ) SPAWN-ABI:NFDS + @ ;
 : PGROUP@ ( ^n -- n ) SPAWN-ABI:PGROUP + @ ;
+: PLACE@ ( ^n -- n ) SPAWN-ABI:PLACE + @ ;
 
 \ The rows before the NULL that ends a row array.
 : ROWS ( ^^u8 -- n ) {: rows:^ :}
@@ -336,11 +343,14 @@ JOB-LOCK TASK:FACILITY-INIT
 : CLOSE-CHILD ( n -- )
    dup [: FORGET-JOB ;] LOCKED  CLOSE-HANDLE drop ;
 
-\ Ends the child's job, or the child if the job will not end, with the exit
-\ code: 0, the negated ESRCH for a HANDLE with no job, or the cause negated.
+\ Ends the child's job, or the child if it has no job or the job will not end,
+\ with the exit code: 0, or the cause negated.
 : TERMINATE ( n n -- n ) {: h code :}
    h JOB-AT {: at :}
-   at 0 < if OS-FILE:ESRCH negate exit then
+   at 0 < if
+      h code END-PROCESS 0<> if 0 exit then
+      FAILED exit
+   then
    at JOBS @ code END-JOB 0<> if 0 exit then
    FAILED  h code END-PROCESS drop ;
 
@@ -358,10 +368,15 @@ JOB-LOCK TASK:FACILITY-INIT
    reaper h JOIN-JOB 0= if FAILED exit then
    0 ;
 
-\ The suspended child in the reaper's job, if any, then in a job of its own,
-\ resumed: 0 and the job, or the cause negated and 0.
-: JOB-FOR ( n n n -- n n ) {: h thread reaper :}
+\ The suspended child in the reaper's job, if any, then, unless DETACHED, in a
+\ job of its own, resumed: 0 and the job or 0 for none, or the cause negated
+\ and 0.
+: JOB-FOR ( n n n n -- n n ) {: h thread reaper place :}
    h reaper ENLIST dup 0<> if 0 exit then drop
+   place SPAWN-ABI:DETACHED = if
+      thread RESUME $FFFFFFFF = if FAILED 0 exit then
+      0 0 exit
+   then
    0 0 NEW-JOB {: job :}
    job 0= if FAILED 0 exit then
    h thread job JOINED {: e :}
@@ -371,10 +386,11 @@ JOB-LOCK TASK:FACILITY-INIT
 \ The child CreateProcessW made suspended, in its jobs and running: its
 \ HANDLE, or the cause negated with the child, which never ran, ended and
 \ closed. The thread's HANDLE is closed.
-: ADOPT ( n n n -- n ) {: h thread reaper :}
-   h thread reaper JOB-FOR {: e job :}
+: ADOPT ( n n n n -- n ) {: h thread reaper place :}
+   h thread reaper place JOB-FOR {: e job :}
    thread CLOSE-HANDLE drop
    e 0<> if h 1 END-PROCESS drop  h CLOSE-HANDLE drop  e exit then
+   job 0= if h exit then
    h job [: RECORD-JOB ;] LOCKED  h ;
 
 \ ---- the spawn -----------------------------------------------------------------
@@ -438,17 +454,35 @@ JOB-LOCK TASK:FACILITY-INIT
 : DIRECTORY ( ^n ^u8 -- n )
    over CWD@ NULL-PTR = if 2drop 0 exit then CWD-W PTR>N ;
 
-: FLAGS ( n -- n ) {: count :}
-   UNICODE-ENV SUSPENDED or NEW-GROUP or
+: PLACE-FLAGS ( n -- n ) {: place :}
+   place SPAWN-ABI:CALLER-GROUP = if 0 exit then
+   place SPAWN-ABI:DETACHED = if NO-CONSOLE BREAKAWAY or exit then
+   NEW-GROUP ;
+
+: FLAGS ( n n -- n ) {: count place :}
+   UNICODE-ENV SUSPENDED or place PLACE-FLAGS or
    count 0<> if EXTENDED-INFO or then ;
 
-\ CreateProcessW over the prepared area: the process HANDLE, or the cause
-\ negated.
-: START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
+\ CreateProcessW over the prepared area with the flags: true once it made the
+\ child.
+: CREATED? ( ^n ^u8 n n -- bool ) {: req:^ area:^ count flags :}
    req area PATH-W req area CMD-W 0 0 count 0<> if 1 else 0 then
-   count FLAGS req area SORTED-W req area DIRECTORY
-   area area PI-AT + CREATE-PROCESS 0= if FAILED exit then
-   area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ req PGROUP@ ADOPT ;
+   flags req area SORTED-W req area DIRECTORY
+   area area PI-AT + CREATE-PROCESS 0<> ;
+
+\ The rejection of flags asking for breakaway that a job forbids.
+: NO-BREAKAWAY? ( n -- bool )
+   BREAKAWAY and 0<> FFI:ERRNO ERROR-ACCESS-DENIED = and ;
+
+\ CreateProcessW over the prepared area, once more without breakaway when a
+\ job forbids it: the process HANDLE, or the cause negated.
+: START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
+   count req PLACE@ FLAGS {: flags :}
+   req area count flags CREATED? 0= if
+      flags NO-BREAKAWAY? 0= if FAILED exit then
+      req area count flags BREAKAWAY invert and CREATED? 0= if FAILED exit then
+   then
+   area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ req PGROUP@ req PLACE@ ADOPT ;
 
 \ With the duplicates made: their attribute list, then the child.
 : INHERIT ( ^n ^u8 -- n ) {: req:^ area:^ :}
@@ -525,12 +559,13 @@ public
    FFI:ERRNO ERROR-INVALID-HANDLE = if OS-FILE:ESRCH negate exit then
    0 ;
 
-\ ALIVE? for signal 0, else the child's job ended: Windows delivers no signal.
+\ ALIVE? for signal 0, else the child's job, or a DETACHED child alone, ended:
+\ Windows delivers no signal.
 : KILL ( n n -- n ) {: h sig :}
    sig 0= if h ALIVE? exit then
    h 128 sig + [: TERMINATE ;] LOCKED ;
 
-\ Ends the child's job: 0, or the cause negated.
+\ Ends the child's job, or a DETACHED child alone: 0, or the cause negated.
 : KILL-TREE ( n -- n ) SIGKILL KILL ;
 
 \ No process runs a handler for a signal KILL sends: it ends the job.

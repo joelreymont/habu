@@ -7,6 +7,7 @@ HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/span.f
 require src/lib/process-tree.f
+require src/habu/spawn-abi.f
 
 package OS-PROCESS
 
@@ -26,6 +27,9 @@ PROCESS-SYMBOLS
 FUNCTION: WAITPID waitpid ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
 FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
+
+: PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
 
 public
 PROCESS-SYMBOLS
@@ -34,8 +38,12 @@ FUNCTION: MAIN-HEADER _NSGetMachExecuteHeader ( -- n ) ;FUNCTION
 FUNCTION: MAPPED-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 
-\ The row spawn-fds over a SPAWN-ABI request: the pid, or the negated errno.
-: SPAWN ( ^n -- n ) spawn-fds ;
+\ The row spawn-fds over a SPAWN-ABI request, this process's group given to a
+\ CALLER-GROUP one whose PGROUP is 0: the pid, or the negated errno.
+: SPAWN ( ^n -- n ) {: req:^ :}
+   req SPAWN-ABI:PLACE + @ SPAWN-ABI:CALLER-GROUP =
+   req PGROUP-CELL @ 0= and if GETPGRP req PGROUP-CELL ! then
+   req spawn-fds ;
 
 \ The row wait-status: the child's wait status, negative on failure.
 : WAIT-STATUS ( n -- n ) wait-status ;

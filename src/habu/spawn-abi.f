@@ -6,9 +6,9 @@ public
 \ One cell each. PATH, CWD: NUL-terminated paths; CWD 0 stays. ARGV, ENVP:
 \ NULL-terminated arrays of NUL-terminated strings. FDS: NFDS cells, the child's
 \ fd i is the parent's fd FDS[i], -1 leaves it closed; child fds at or above
-\ NFDS are closed. PGROUP: 0 puts the child in a process group of its own,
-\ whose id is its pid; else the child joins what it names: on POSIX the
-\ group whose id it is, on Windows the job whose HANDLE it is.
+\ NFDS are closed. PGROUP: 0 leaves the child's group to PLACE; else the
+\ child joins what it names: on POSIX the group whose id it is, on Windows the
+\ job whose HANDLE it is. PLACE: one of the three values below.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
@@ -17,6 +17,15 @@ public
 40 constant NFDS
 48 constant PGROUP
 56 constant BLOCKED                \ signals the child blocks before exec, bit n-1 for signal n
-64 constant BYTES
+64 constant PLACE
+72 constant BYTES
+
+\ A process group of its own, whose id is its pid.
+0 constant OWN-GROUP
+\ The caller's process group, on POSIX while PGROUP is 0; on Windows the
+\ caller's console group.
+1 constant CALLER-GROUP
+\ Windows only: no console and no job of its own.
+2 constant DETACHED
 
 ;package

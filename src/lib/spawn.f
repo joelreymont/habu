@@ -1,7 +1,9 @@
 \ spawn.f - a child-process request, built word by word and spawned once:
 \ PROCESS:NEW starts one for a program path, the builders add to it, PROCESS:SPAWN
 \ spawns it through OS-PROCESS:SPAWN (src/habu/spawn-abi.f lays out what it
-\ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid.
+\ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid. The child runs
+\ in a process group of its own; PROCESS:WITH-CALLER puts it in the caller's,
+\ and on Windows PROCESS:DETACHED gives it no console and no job of its own.
 \ STORAGE CLASS. CALLER-OWNED: each request maps its own record, string chunks and
 \ vectors, shared with no process-wide staging. PROCESS:ERRNO is a TASK:+USER slot.
 
@@ -43,8 +45,8 @@ STRUCTURE vectors DERIVE addr
 
 CAST: >VECTORS ( ^n -- ^vectors )
 
-\ The SPAWN-ABI cells OS-PROCESS:SPAWN reads come first: PATH, CWD, PGROUP
-\ and BLOCKED written as given, the rest just before the spawn.
+\ The SPAWN-ABI cells OS-PROCESS:SPAWN reads come first: PATH, CWD, PGROUP,
+\ BLOCKED and PLACE written as given, the rest just before the spawn.
 SPAWN-ABI:BYTES 1 cells / constant ABI-CELLS
 \ The owned string chunks.
 ABI-CELLS constant CHUNKS-AT
@@ -63,6 +65,7 @@ HERM-AT 1+ constant RECORD-CELLS
 : NFDS-CELL ( ^n -- ^n ) SPAWN-ABI:NFDS + ;
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
 : BLOCKED-CELL ( ^n -- ^n ) SPAWN-ABI:BLOCKED + ;
+: PLACE-CELL ( ^n -- ^n ) SPAWN-ABI:PLACE + ;
 : CHUNKS ( ^n -- ^n ) CHUNKS-AT cells + ;
 : ARGS ( ^n -- ^^VEC:vector<^u8> )
    ARGS-AT cells + >VECTORS VECTORS-ARGS ;
@@ -281,6 +284,24 @@ public
    ERASE {: h:^ :}
    1 h HERM !
    h MINT ;
+
+
+\ The child shares this process's group, so a Ctrl-C at the terminal reaches it
+\ and it may read the terminal.
+: WITH-CALLER ( PROCESS:request -- PROCESS:request )
+   ERASE {: h:^ :}
+   SPAWN-ABI:CALLER-GROUP h PLACE-CELL !
+   h MINT ;
+
+
+HB-TARGET-WINDOWS? [if]
+\ The child has no console and no job of its own, and leaves this process's jobs
+\ unless one forbids it. KILL ends it alone; WAIT works.
+: DETACHED ( PROCESS:request -- PROCESS:request )
+   ERASE {: h:^ :}
+   SPAWN-ABI:DETACHED h PLACE-CELL !
+   h MINT ;
+[then]
 
 
 \ Appends a copy of one argument; the first is argv[1], and a request with none

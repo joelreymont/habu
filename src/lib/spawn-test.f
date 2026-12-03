@@ -7,6 +7,7 @@
 
 require src/lib/error.f
 require src/lib/fd.f
+require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -23,6 +24,9 @@ private
 9 constant EBADF
 $3D constant EQUAL-BYTE
 $0A constant LF-BYTE
+
+PROCESS-SYMBOLS
+FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
 
 $1000 constant READ-CHUNK
 DYNAMIC-BUFFER OUT u8
@@ -415,6 +419,48 @@ variable DEAD-FD
    FD:STDOUT PROCESS:CHECK-FD
    PROCESS:ERRNO EBADF T= ;
 
+
+: TEST-WITH-CALLER ( -- )
+   s" WITH-CALLER starts the child in the caller's process group" T-LABEL
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" /bin/sh" PROCESS:NEW
+   s" printf %s $(ps -o pgid= -p $$)" SH
+   1 >FD w PROCESS:FD
+   PROCESS:WITH-CALLER
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   r DRAIN
+   OUT$ GETPGRP FMT:INT$ T$=
+   pid WAIT 0 T= ;
+
+HB-TARGET-WINDOWS? [if]
+\ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
+10000 constant KILLED-MS
+
+: PING$ ( -- str )
+   s" SystemRoot" GETENV SCRIPT!
+   s" \System32\ping.exe" {: tail:str :}
+   tail STR:DATA SCRIPT-BYTES SCRIPT-LEN @ + tail STR:LEN BYTE-COPY
+   tail STR:LEN SCRIPT-LEN +!
+   SCRIPT$ ;
+
+: TEST-DETACHED-KILL ( -- )
+   s" KILL-TREE ends a DETACHED child, which WAIT then reaps" T-LABEL
+   PING$ PROCESS:NEW
+   s" -n" PROCESS:ARG s" 30" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG
+   PROCESS:DETACHED
+   PROCESS:SPAWN {: pid :}
+   pid PROCESS:KILL-TREE
+   pid KILLED-MS >MS PROCESS:WAIT-BOUNDED PROCESS:ENDING>DEADLINE-RC RC>N
+   128 PROCESS:SIGKILL + T= ;
+
+: TARGET-TESTS ( -- ) TEST-DETACHED-KILL ;
+[then]
+
+HB-TARGET-WINDOWS? 0= [if]
+: TARGET-TESTS ( -- ) ;
+[then]
+
 public
 
 : SPAWN-TEST-MAIN ( -- )
@@ -433,6 +479,8 @@ public
    TEST-CLOSED-STDIO
    TEST-DISCARD
    TEST-CHECK-FD
+   TEST-WITH-CALLER
+   TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;
 
