@@ -554,25 +554,16 @@ public
 
 private
 
-: TICKS ( str -- ) {: s:str :}
-   96 REJECTION:EMIT1  s REJECTION:EMIT-STR  96 REJECTION:EMIT1 ;
-
-\ An unclosed `(` runs to the input's end, where the cursor stays: no body is left to resync.
-: UNCLOSED ( str -- ) {: s:str :}
-   s" E-UNTERMINATED-COMMENT" REJECTION:OPEN
-   s" the comment " REJECTION:EMIT-STR  s TICKS
-   s"  opens is never closed" REJECTION:EMIT-STR
-   s REJECTION:AT  s" the comment opens here" REJECTION:EMIT-STR
-   REJECTION:HELP  s" close the comment with " REJECTION:EMIT-STR  s" )" TICKS
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ Skips the live input past the comment token s opens, as code skips one.
+\ Skips the live input past the comment token s opens, as code skips one; after
+\ an unclosed `(` the cursor stays at the input's end: no body is left to resync.
 : SKIP-COMMENT ( str n -- ) {: s:str c:n :}
    INPUT-AT @ INPUT-END @ {: p:^ e:^ :}
    p BEGIN dup e < IF dup c@ c <> ELSE NO THEN WHILE 1 + REPEAT
    dup e < IF 1 + INPUT-AT ! EXIT THEN
    INPUT-AT !
-   c 41 = IF s UNCLOSED THEN ;
+   c 41 = IF
+      s REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP
+   THEN ;
 
 public
 

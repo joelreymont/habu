@@ -1587,6 +1587,14 @@ public
    USE-MAX s" " LIMIT
    HELP  s" close a using with `;using` before opening another" EMIT-STR ;
 
+\ The comment its opener t tu, a `(`, opens is never closed. It is written
+\ through its help, and the caller stops it.
+: UNCLOSED-COMMENT ( str -- ) {: t:str :}
+   s" E-UNTERMINATED-COMMENT" OPEN
+   s" the comment `" EMIT-STR  t EMIT-STR  s" ` opens is never closed" EMIT-STR
+   t AT  s" the comment opens here" EMIT-STR
+   HELP  s" close the comment with `)`" EMIT-STR ;
+
 \ The `;using` token t tu has no open using to close. It is written through its
 \ help, and the caller stops it.
 : USING-UNBALANCED ( str -- ) {: t:str :}

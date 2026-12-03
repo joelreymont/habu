@@ -703,7 +703,7 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
 : SKIP-COMMENT ( str n -- ) {: t:str ch:n :}
    ch SKIP-PAST
    FOUND @ 0=  ch 41 =  and IF
-      t INTERPRETER:COMMENT-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
+      t REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN ;
 
 : NEXT ( -- str )

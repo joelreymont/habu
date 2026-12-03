@@ -21,15 +21,15 @@
 \ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
 \ --verify-only gives each file the load's verdict, at the same place: a call in
 \ a body, a top-level token, a `;` that closes no definition, an EXPORT outside
-\ a package, a `using` past the most that may be open at once, and its name's
-\ colon first, a tick, an EXPORT operand, one after a body, an `is` target, a
+\ a package, a tick, an EXPORT operand, one after a body, an `is` target, a
 \ TRUSTED: body or its clause, a word hb carries that another file called first,
-\ a `(` comment the source ends inside, at top level or in a body, and a
-\ top-level definer: learned, a storage definer of a library, or FUNCTION:,
-\ whether or not a `using` shadows it, and a `using` of a package no source
-\ makes, but not one only evaluated text makes. It leaves to the run an EXPORT
-\ after text that may open a package. It checks the rest after a definer it
-\ rejects. A text a word evaluates and a body a definer renders are
+\ a `(` comment the source ends inside, at top level or in a body, a `using` of
+\ a package no source makes, a `using` past the most that may be open at once
+\ (its name's colon first), and a top-level definer: learned, a storage definer
+\ of a library, or FUNCTION:, whether or not a `using` shadows it. It passes a
+\ `using` of a package only evaluated text makes, and leaves to the run an
+\ EXPORT after text that may open a package. It checks the rest after a definer
+\ it rejects. A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
 \ So are the types a definer's own text or its generates: row names. The file's
