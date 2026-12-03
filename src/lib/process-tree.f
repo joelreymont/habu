@@ -29,7 +29,8 @@ split-str
 \ A STOPPED PROCESS STILL FINISHES THE SYSTEM CALL IT WAS IN, and a spawn is
 \ one. So a member is settled only when it is stopped and no thread of it runs
 \ in the kernel, and the walk ends on QUIET-PASSES such passes in a row. A
-\ member found running is stopped again, on every host.
+\ member found running is stopped again, on every host. A walk that reaches
+\ SETTLE-MS first writes one line saying so to fd 2, in one write.
 \
 \ CPU-NS adds up the CPU time, user and system, that a process and every live
 \ process descended from it have run, each with the time of the children it
@@ -45,6 +46,8 @@ split-str
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 require src/lib/adt/option.f
 require src/lib/le.f
 require src/lib/ffi-abi.f
@@ -415,11 +418,25 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    SCAN
    ADDED @ 0= AWAKE @ 0= and ;
 
+: WALK-NAME ( -- )
+   GROUP @ 0<> if s" group " SB-APPEND  GROUP @ FMT:SB-U exit then
+   ROOT @ FMT:SB-U ;
+
+\ A raw write, as ERROR-TEXT:TYPE: a failed diagnostic write has nowhere
+\ further to go, and this runs on a kill path.
+: CUT-OFF ( -- )
+   SB-RESET
+   s" proc-tree: walk of " SB-APPEND  WALK-NAME
+   s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
+   s"  ms, " SB-APPEND  MEMBER-N @ FMT:SB-U
+   s"  members killed as they stood" SB-APPEND  $0A SB-APPEND-C
+   2 SB$ write drop ;
+
 : SETTLE ( -- )
    mono-ns SETTLE-MS NS-PER-MS * + {: deadline:n :}
    0 begin dup QUIET-PASSES < while
       PASS if 1+ else drop 0 then
-      mono-ns deadline >= if drop exit then
+      mono-ns deadline >= if drop CUT-OFF exit then
    repeat drop ;
 
 \ The answer is not read: a member that ended since it joined has nothing left

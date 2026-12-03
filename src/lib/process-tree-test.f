@@ -22,6 +22,8 @@ require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/task.f
 require src/lib/adt/result.f
+require src/lib/arena.f
+require src/lib/test/stderr.f
 
 package PROC-TREE-TEST
 
@@ -245,10 +247,12 @@ PROCESS:NO-FD CROWD-WR !
 
 \ RESUME: a pinger outside the tree sends a member SIGCONT without pause from
 \ before the walk to half a second on: the walk finds it resumed after it joins.
-1000 constant RESUME-LIMIT-MS        \ half the window a member left running uses up
-1000000 constant NS-PER-MS
+\ It must still settle within its own window, which a walk cut off at it says
+\ on fd 2; the case captures fd 2 in RESUME-LOG.
 
 create PING-BYTE 1 allot
+create RESUME-LOG PATH-CAP allot
+variable RESUME-LOG-U
 variable RESUMED                     \ the tree, one /bin/sleep, until reaped
 variable PINGER
 variable PING-RD
@@ -294,15 +298,38 @@ PROCESS:NO-FD PING-WR !
 : RESUMED-KILL ( -- )
    RESUMED @ >PID PROC-TREE:KILL-TREE ;
 
+: RESUME-LOG$ ( -- str ) RESUME-LOG RESUME-LOG-U @ >str ;
+
+: RESUME-LOG-MAKE ( -- )
+   s" proc-tree-resume" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" stderr.txt" RESUME-LOG FS:JOIN-PATH RESUME-LOG-U ! ;
+
+\ The cut-off lines in a capture of fd 2, shown when there are any.
+: CUT-OFFS ( str -- n )
+   {: text:str :}
+   text s" cut off" STR:COUNT-SUB {: n:n :}
+   n 0<> if text type then
+   n ;
+
+: RESUME-WALK-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" resume: KILL-TREE ends a tree a SIGCONT keeps resuming" T-LABEL
+   [: [: RESUMED-KILL ;] 0 TTHROWSQ ;] RESUME-LOG$ a STDERR:CAPTURING
+   {: code:n text:str :}
+   code 0 T=
+   s" resume: the walk stops the resumed member again and settles" T-LABEL
+   text CUT-OFFS 0 T= ;
+
+: RESUME-WALK ( -- )
+   RESUME-LOG-MAKE
+   [: RESUME-WALK-IN ;] ARENA:WITH ;
+
 : RESUME-BODY ( -- )
    RESUME-START
    s" resume: the pinger resumes the member before the walk starts" T-LABEL
    PINGING? TTRUE
-   mono-ns {: start:n :}
-   s" resume: KILL-TREE ends a tree a SIGCONT keeps resuming" T-LABEL
-   [: RESUMED-KILL ;] 0 TTHROWSQ
-   s" resume: the walk stops the resumed member again and settles" T-LABEL
-   mono-ns start - NS-PER-MS / RESUME-LIMIT-MS < TTRUE
+   RESUME-WALK
    PINGER @ >PID PROCESS:WAIT drop
    PROCESS:NO-PID PINGER !
    s" resume: the member died of SIGKILL" T-LABEL
