@@ -4064,8 +4064,9 @@ TIGHT-FILL
    [: CLOSE-FILLERS [: SAVED-LIMIT @ FD-LIMIT:SOFT! ;] catch 0 T= ;] finally ;
 
 
-\ With the descriptor table full, LOOP-START cannot open its wake pipe; curl's
-\ global init ran in an earlier test, so the pipe is the first fd it needs.
+\ With the descriptor table full, libcurl cannot make the multi handle's wake
+\ socket, so LOOP-START's first wakeup fails; curl's global init ran in an
+\ earlier test, so that socket is the first descriptor the loop needs.
 : TEST-PIPE-REJECTED ( -- )
    FD-LIMIT:SOFT SAVED-LIMIT !
    s" stderr.txt" CAPTURE-BUF UNDER-ROOT {: u:n :}
@@ -4074,11 +4075,9 @@ TIGHT-FILL
    [: STARVED-START ;] CAPTURE-BUF u >str a STDERR:CAPTURING
    {: text:str :}
    CURL:E-LOOP T=
-   s" CURL logs the rejected pipe and the code it was rejected with" T-LABEL
-   text s"  error curl: the wake pipe was not made: " STR:CONTAINS? TTRUE
-   text E-FS-IO ERROR:NAME$ STR:CONTAINS? TTRUE
-   s" CURL logs the host's text for EMFILE" T-LABEL
-   text FS:EMFILE FS:ERRNO$ STR:CONTAINS? TTRUE
+   s" CURL logs the rejected wake and the code it was rejected with" T-LABEL
+   text s"  error curl: the loop cannot be woken: curl_multi_wakeup answered "
+   STR:CONTAINS? TTRUE
    a ARENA:RELEASE ;
 
 

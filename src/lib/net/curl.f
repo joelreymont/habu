@@ -44,21 +44,19 @@
 \ Header lines land through a callback in a vector the handle keeps, and the
 \ final block is appended to a caller's vector. A streamed body is an
 \ open_memstream stream libcurl writes with fwrite, copied from there into
-\ caller spans. The loop task uses no
-\ CURLMOPT_SOCKETFUNCTION or CURLMOPT_TIMERFUNCTION. It wakes a stream's owner
-\ for every chunk and end, and parks in package AIO and not in libcurl: after
-\ every curl_multi_perform it asks curl_multi_fdset which descriptors libcurl
-\ is waiting on and curl_multi_timeout how long it may wait, turns those into
-\ AIO tickets, and takes the first one that ends. A streamed record's memstream
+\ caller spans. The loop task wakes a stream's owner for every chunk and end,
+\ and parks in curl_multi_poll outside CURL-LOCK, which returns once a socket
+\ libcurl waits on is ready, one of its timers is due or curl_multi_wakeup was
+\ called. A streamed record's memstream
 \ is rewound once all it holds is copied into spans NEXT-ARM armed. Its receive
 \ keeps the server's pace until the memstream holds STREAM-HOLD-BYTES, copied
 \ or not, and is then paused until the rewind, so a fast server waits in the
 \ kernel's window. The pause is decided between curl_multi_perform calls, so a
 \ stream holds at most the hold and one call's writes (0.6 MiB on loopback).
 \
-\ One byte on the wake pipe says "a record changed": a START, a NEXT-ARM, a
-\ ready window, a CANCEL, an abandoned record or the stop; the loop scans the
-\ table after each.
+\ curl_multi_wakeup says "a record changed": a START, a NEXT-ARM, a ready
+\ window, a CANCEL, an abandoned record or the stop; the loop scans the table
+\ after each poll. A wake with no poll running ends the next poll at once.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/le.f
@@ -72,9 +70,7 @@ require src/lib/num-types.f
 require src/lib/task.f
 require src/lib/time.f
 require src/lib/fs.f
-require src/lib/fd.f
 require src/lib/os-socket.f
-require src/lib/aio.f
 require src/lib/log.f
 require src/lib/adt/result.f
 require src/lib/vector.f
@@ -261,16 +257,15 @@ FUNCTION: GETINFO-CELL curl_easy_getinfo ( n n ^u8 -- i32 )
 
 \ CURLM* is opaque like CURL*, every answer is a CURLMcode.
 \ curl_multi_info_read answers a CURLMsg* or zero, which is foreign memory this
-\ package copies before it reads, and curl_multi_fdset fills three fd_sets the
-\ CALLER cleared.
+\ package copies before it reads.
 FUNCTION: MULTI-INIT curl_multi_init ( -- n ) ;FUNCTION
 FUNCTION: MULTI-CLEANUP curl_multi_cleanup ( n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-ADD curl_multi_add_handle ( n n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-REMOVE curl_multi_remove_handle ( n n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-PERFORM curl_multi_perform ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-INFO-READ curl_multi_info_read ( n ^u8 -- n ) ;FUNCTION
-FUNCTION: MULTI-FDSET curl_multi_fdset ( n ^u8 ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: MULTI-TIMEOUT curl_multi_timeout ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MULTI-POLL curl_multi_poll ( n n n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
 
 
 PROCESS-SYMBOLS
@@ -1011,11 +1006,9 @@ public
 
 private
 
-$400 constant FD-SETSIZE
-$80 constant FD-SET-BYTES
-100 constant IDLE-MS                      \ the turn to take when libcurl names none
-1000 constant LONGEST-MS                  \ the longest turn to take at all
-1 constant SHORTEST-MS                    \ and the shortest, so zero is not a spin
+\ The largest C int: every record change wakes the poll, and libcurl shortens
+\ the wait for its own timers.
+$7FFFFFFF constant POLL-MS
 \ Bounds a stream's memory.
 $100000 constant STREAM-HOLD-BYTES
 
@@ -1106,8 +1099,8 @@ CELL constant CHUNK-HEAD
 
 \ BUFFER: and SCRATCH-BUFFER: allot zeroed storage on a cell-rounded address and
 \ a grown chunk is a mapping, page-aligned, which is the alignment every row
-\ below wants - the atomic record fields, and the fd_sets, the CURLMsg copy and
-\ the out-parameter cells libcurl reads and writes as aligned C objects. A
+\ below wants - the atomic record fields, the CURLMsg copy and the
+\ out-parameter cells libcurl reads and writes as aligned C objects. A
 \ program reads the first chunk as zero: no grown chunk, every record free.
 CHUNK-HEAD RECS-FIRST REC-BYTES * + SCRATCH-BUFFER: CURL-RECS
 
@@ -1115,19 +1108,8 @@ CHUNK-HEAD RECS-FIRST REC-BYTES * + SCRATCH-BUFFER: CURL-RECS
 \ under the facility, after the chunk's link; read with atomic@ by REC-COUNT.
 SCRATCH-VARIABLE REC-GROWN
 
-FD-SET-BYTES BUFFER: SET-READ
-FD-SET-BYTES BUFFER: SET-WRITE
-FD-SET-BYTES BUFFER: SET-EXC
-FD-SETSIZE BUFFER: SET-KEPT
-$20 BUFFER: MULTI-STAGE
+CELL BUFFER: MULTI-STAGE
 MSG-BYTES BUFFER: MSG-BUF
-
-\ One ticket per descriptor libcurl wants, in slots a zero mask says are free.
-\ A slot holds the descriptor itself, or -1 for none, so the row is plain cells.
-\ Every descriptor comes from the fd_sets, so FD-SETSIZE slots hold them all.
-FD-SETSIZE TYPED-BUFFER FD-FDS n
-FD-SETSIZE TYPED-BUFFER FD-MASKS n
-FD-SETSIZE TYPED-BUFFER FD-TICKETS AIO:ticket SCRATCH-ONLY
 
 variable MULTI-CELL                       \ the CURLM* the loop drives
 variable LOOP-LIVE                        \ atomic: a loop is running
@@ -1135,23 +1117,11 @@ variable STOP-FLAG                        \ atomic: the loop takes no new record
 variable LOCK-READY                       \ the facility has been initialized once
 variable LOOP-THROW                       \ what ended the loop, reported by LOOP-STOP
 variable LOOP-MRC                         \ the CURLMcode the loop's own body ended on
-TYPED-VARIABLE WAKER AIO:waker             \ the wake pipe the loop is woken through
-variable TIMER-MS                         \ the ms the pending timer holds, -1 for none
 
 TASK:FACILITY CURL-LOCK
 TASK:MIN-STACK TASK:TASK LOOP-TASK
-AIO:GROUP LOOP-GROUP
-TYPED-VARIABLE WAKE-TICKET AIO:ticket SCRATCH-ONLY
-TYPED-VARIABLE TIMER-TICKET AIO:ticket SCRATCH-ONLY
-
-\ The numbers LOOP-GROUP's own waits carry, outside the fd slots an fd's wait
-\ carries.
--1 constant WAKE-WAIT
--2 constant TIMER-WAIT
 
 : COUNT-CELL ( -- ^u8 )    MULTI-STAGE ;
-: MAXFD-CELL ( -- ^u8 )    MULTI-STAGE $08 + ;
-: TIMEOUT-CELL ( -- ^u8 )  MULTI-STAGE $10 + ;
 
 
 \ A record chunk, which this module names by address as n: 0 ends the chain.
@@ -1762,203 +1732,21 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    SERVICE-RECORDS ;
 
 
-\ A throw out of either locked body still holds CURL-LOCK: LOOP-BODY's FAIL-ALL,
+\ A throw out of the locked body still holds CURL-LOCK: LOOP-BODY's FAIL-ALL,
 \ whose GET is idempotent for the loop task, releases it.
-: LOCKED-SERVICE ( -- n )
+: LOCKED-TURN ( -- n )
    CURL-LOCK TASK:GET
-   SERVICE-RECORDS
+   SERVICE-RECORDS dup CURLM-OK = if drop TRANSFERS-RUN then
    CURL-LOCK TASK:RELEASE ;
-
-
-: LOCKED-TRANSFERS ( -- n )
-   CURL-LOCK TASK:GET
-   TRANSFERS-RUN
-   CURL-LOCK TASK:RELEASE ;
-
-
-\ An fd_set is a bitmap of FD_SETSIZE bits, bit i in byte i/8, which is the same
-\ byte whatever the word size the C library reads it in. An fd at or above
-\ FD_SETSIZE cannot appear in one at all, so the sets bound this loop at 1024
-\ descriptors and that ceiling is libcurl's own.
-
-: SET-CLEAR ( ^u8 -- ) {: target :}
-   FD-SET-BYTES 0 do 0 target i + c! loop ;
-
-
-: SET-BIT? ( ^u8 n -- bool ) {: target fd:n :}
-   fd 0 < fd FD-SETSIZE >= or if false exit then
-   target fd 8 / + c@ 1 fd 7 and lshift and 0 <> ;
-
-
-: KEPT-CLEAR ( n -- ) {: maxfd:n :}
-   maxfd 1 + 0 ?do 0 SET-KEPT i + c! loop ;
-
-
-: KEPT! ( n -- ) {: fd:n :}
-   1 SET-KEPT fd + c! ;
-
-
-: KEPT? ( n -- bool ) {: fd:n :}
-   SET-KEPT fd + c@ 0 <> ;
-
-
-\ An exception is neither readable nor writable to the kernel this loop polls
-\ with, so it is asked for as both.
-: WANT-MASK ( n -- n ) {: fd:n :}
-   SET-EXC fd SET-BIT? if AIO:READABLE AIO:WRITABLE or exit then
-   0
-   SET-READ fd SET-BIT? if AIO:READABLE or then
-   SET-WRITE fd SET-BIT? if AIO:WRITABLE or then ;
-
-
-: FD-FD@ ( n -- n ) FD-FDS @ ;
-
-
-: FD-FD! ( n n -- ) {: fd:n slot:n :}
-   fd slot FD-FDS ! ;
-
-
-: FD-MASK@ ( n -- n ) FD-MASKS @ ;
-
-
-: FD-MASK! ( n n -- ) {: mask:n slot:n :}
-   mask slot FD-MASKS ! ;
-
-
-: FD-TABLE-CLEAR ( -- )
-   FD-SETSIZE 0 ?do 0 i FD-MASK! -1 i FD-FD! loop ;
-
-
-\ An fd FD-REVIEW arms holds no slot, and every fd that does is another one
-\ below FD-SETSIZE, so a slot is always free.
-: FD-FREE-SLOT ( -- n )
-   0 begin dup FD-MASK@ 0<> while 1+ repeat ;
-
-
-: FD-RELEASE ( n -- ) {: slot:n :}
-   0 slot FD-MASK!
-   -1 slot FD-FD! ;
-
-
-: OUTCOME-DROP ( AIO:outcome -- )
-   MATCH AIO:outcome
-      ready OF drop ENDOF
-      timed-out OF ENDOF
-      cancelled OF ENDOF
-      rejected OF drop ENDOF
-   ;MATCH ;
-
-
-\ A wait the loop no longer wants leaves the group and is awaited here, so it
-\ never comes back with a number reused since.
-: UNWAIT ( AIO:ticket -- ) {: t:AIO:ticket :}
-   t LOOP-GROUP AIO:GROUP-
-   t AIO:CANCEL
-   t AIO:AWAIT OUTCOME-DROP ;
-
-
-: FD-DROP ( n -- ) {: slot:n :}
-   slot FD-TICKETS @ UNWAIT
-   slot FD-RELEASE ;
-
-
-: FD-ARM ( n n -- ) {: fd:n mask:n :}
-   FD-FREE-SLOT {: slot:n :}
-   fd >FD mask -1 >MS AIO:POLL {: t:AIO:ticket :}
-   t slot LOOP-GROUP AIO:GROUP+
-   t slot FD-TICKETS !
-   fd slot FD-FD!
-   mask slot FD-MASK! ;
-
-
-\ max_fd is the one foreign int read signed: curl_multi_fdset reports an empty
-\ set as -1.
-: SETS-READ ( -- n n )                    \ ( -- CURLMcode max-fd )
-   SET-READ SET-CLEAR
-   SET-WRITE SET-CLEAR
-   SET-EXC SET-CLEAR
-   MAXFD-CELL CELL-CLEAR
-   MULTI-CELL atomic@ SET-READ SET-WRITE SET-EXC MAXFD-CELL MULTI-FDSET
-   dup CURLM-OK <> if -1 exit then drop
-   CURLM-OK MAXFD-CELL LE:S32@ ;
-
-
-: SLOT-REVIEW ( n -- ) {: slot:n :}
-   slot FD-MASK@ dup 0= if drop exit then {: mask:n :}
-   slot FD-FD@ {: fd:n :}
-   fd WANT-MASK mask <> if slot FD-DROP exit then
-   fd KEPT! ;
-
-
-: FD-REVIEW ( n -- ) {: fd:n :}
-   fd KEPT? if exit then
-   fd WANT-MASK dup 0= if drop exit then
-   fd swap FD-ARM ;
-
-
-: SETS-REBUILD ( -- n )
-   SETS-READ {: mrc:n maxfd:n :}
-   mrc CURLM-OK <> if mrc exit then
-   maxfd KEPT-CLEAR
-   FD-SETSIZE 0 ?do i SLOT-REVIEW loop
-   maxfd 1 + 0 ?do i FD-REVIEW loop
-   CURLM-OK ;
-
-
-: WANT-MS ( -- n n )                      \ ( -- CURLMcode ms )
-   TIMEOUT-CELL CELL-CLEAR
-   MULTI-CELL atomic@ TIMEOUT-CELL MULTI-TIMEOUT dup CURLM-OK <> if IDLE-MS exit then
-   drop
-   TIMEOUT-CELL LE:U64@ {: ms:n :}
-   ms 0 < if CURLM-OK IDLE-MS exit then
-   CURLM-OK ms SHORTEST-MS max LONGEST-MS min ;
-
-
-: TIMER-ARM ( n -- ) {: ms:n :}
-   ms >MS AIO:TIMEOUT {: t:AIO:ticket :}
-   t TIMER-WAIT LOOP-GROUP AIO:GROUP+
-   t TIMER-TICKET !
-   ms TIMER-MS ! ;
-
-
-\ One timer ticket at a time. A shorter answer than the pending one replaces it;
-\ a longer one waits, because the pending timer fires first and asks again.
-: TIMER-REVIEW ( -- n )
-   WANT-MS {: mrc:n ms:n :}
-   mrc CURLM-OK <> if mrc exit then
-   TIMER-MS @ 0 < if ms TIMER-ARM CURLM-OK exit then
-   ms TIMER-MS @ >= if CURLM-OK exit then
-   TIMER-TICKET @ UNWAIT
-   -1 TIMER-MS !
-   ms TIMER-ARM
-   CURLM-OK ;
-
-
-: WAKE-ARM ( -- )
-   WAKER AIO:WAKER-POLL {: t:AIO:ticket :}
-   t WAKE-WAIT LOOP-GROUP AIO:GROUP+
-   t WAKE-TICKET ! ;
-
-
-: TURN-ANSWER ( n -- n ) {: wait:n :}
-   wait WAKE-WAIT = if WAKER AIO:WOKE WAKE-ARM LOCKED-SERVICE exit then
-   wait TIMER-WAIT = if -1 TIMER-MS ! CURLM-OK exit then
-   wait FD-RELEASE CURLM-OK ;
 
 
 : TURN ( -- n )
-   LOOP-GROUP AIO:AWAIT-ANY OUTCOME-DROP
-   TURN-ANSWER dup CURLM-OK <> if exit then drop
-   LOCKED-TRANSFERS dup CURLM-OK <> if exit then drop
-   SETS-REBUILD dup CURLM-OK <> if exit then drop
-   TIMER-REVIEW ;
+   MULTI-CELL atomic@ 0 0 POLL-MS COUNT-CELL MULTI-POLL
+   dup CURLM-OK <> if exit then drop
+   LOCKED-TURN ;
 
 
 : LOOP-RUN ( -- n )
-   WAKE-ARM
-   IDLE-MS TIMER-ARM
-   LOCKED-TRANSFERS dup CURLM-OK <> if exit then drop
-   SETS-REBUILD dup CURLM-OK <> if exit then drop
    begin
       STOP-FLAG atomic@ 0 <> if CURLM-OK exit then
       TURN dup CURLM-OK <> if exit then drop
@@ -1994,28 +1782,19 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURL-LOCK TASK:RELEASE ;
 
 
-: GROUP-DRAIN ( -- )
-   FD-SETSIZE 0 ?do i FD-MASK@ 0 <> if i FD-DROP then loop
-   WAKE-TICKET @ UNWAIT
-   TIMER-MS @ 0 >= if TIMER-TICKET @ UNWAIT -1 TIMER-MS ! then ;
-
-
 : LOOP-RUN-STORE ( -- )
    LOOP-RUN LOOP-MRC ! ;
 
 
-\ However the loop ends - a multi call that failed, or a throw out of AIO - no
-\ owner is left parked on a loop that is gone: every transfer in flight is ended
-\ first and what ended the loop is the task's answer, which LOOP-STOP rethrows.
-\ A loop that ended by a throw leaves its tickets to AIO's own per-task cleanup,
-\ because the wait is what just failed.
+\ However the loop ends - a multi call that failed, or a throw - no owner is
+\ left parked on a loop that is gone: every transfer in flight is ended first
+\ and what ended the loop is the task's answer, which LOOP-STOP rethrows.
 : LOOP-BODY ( -- )
    CURLM-OK LOOP-MRC !
    [: LOOP-RUN-STORE ;] catch {: rc:n :}
    LOOP-MRC @ {: mrc:n :}
    rc 0 <> mrc CURLM-OK <> or if FAIL-ALL then
    rc 0 <> if rc throw then
-   GROUP-DRAIN
    mrc CURLM-OK <> if E-RESULT throw then
    0 TASK:RETURN ;
 
@@ -2090,7 +1869,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    then
    STATE-LEAVING idx REC-STATE!
    CURL-LOCK TASK:RELEASE
-   WAKER AIO:WAKE
+   MULTI-CELL atomic@ MULTI-WAKEUP drop
    begin idx REC-STATE@ STATE-LEFT <> while TASK:WAIT repeat
    CURL-LOCK TASK:GET
    idx REC-RELEASE
@@ -2115,12 +1894,12 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ loop's lock stops a later copy or wake, but this runs after the task's
 \ cleanups, so it gives no vector or span back: each must outlive its record.
 \ It wakes the loop before releasing the lock, so the loop cannot stop and
-\ close the waker under that wake.
+\ release the multi handle under that wake.
 : OWNER-END ( -- )
    TASK:SELF {: owner:^ :}
    CURL-LOCK TASK:GET
    false REC-COUNT 0 ?do owner i OWNER-MARK or loop
-   if WAKER AIO:WAKE then
+   if MULTI-CELL atomic@ MULTI-WAKEUP drop then
    CURL-LOCK TASK:RELEASE ;
 
 
@@ -2142,9 +1921,9 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    >CODE ERROR$ LOG:TEXT+ LOOP-FAILED ;
 
 
-: PIPE-FAILED ( n n -- ) {: code:n e:n :}
-   s" the wake pipe was not made: " LOOP-LINE
-   code LOG:CODE+ e CAUSE+ LOOP-FAILED ;
+: WAKE-FAILED ( n -- ) {: mrc:n :}
+   s" the loop cannot be woken: curl_multi_wakeup answered " LOOP-LINE
+   mrc LOG:INT+ LOOP-FAILED ;
 
 
 : THREAD-FAILED ( n n -- ) {: code:n e:n :}
@@ -2152,12 +1931,10 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    code LOG:CODE+ e CAUSE+ LOOP-FAILED ;
 
 
-\ Gives the multi handle and the wake pipe back, answering curl_multi_cleanup's
-\ code.
+\ Gives the multi handle back, answering curl_multi_cleanup's code.
 : LOOP-RELEASE ( -- n )
    MULTI-CELL atomic@ MULTI-CLEANUP
-   0 MULTI-CELL atomic!
-   WAKER AIO:WAKER-CLOSE ;
+   0 MULTI-CELL atomic! ;
 
 
 : MULTI-FAILED ( -- )
@@ -2165,19 +1942,17 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 public
 
-\ Starts the task that drives every multiplexed transfer. A failed libcurl,
-\ wake pipe or thread setup is logged, then E-LOOP.
+\ Starts the task that drives every multiplexed transfer. A failed libcurl
+\ setup, wake or thread start is logged, then E-LOOP.
 : LOOP-START ( -- )
    LOOP-LIVE atomic@ 0 <> if E-STATE throw then
    GLOBAL-READY dup CURLE-OK <> if GLOBAL-FAILED then drop
    LOCK-READY @ 0= if CURL-LOCK TASK:FACILITY-INIT 1 LOCK-READY ! then
-   FS:CAUSE-CLEAR [: WAKER AIO:WAKER-OPEN ;] catch FS:ERRNO {: pcode:n e:n :}
-   pcode 0 <> if pcode e PIPE-FAILED then
-   MULTI-INIT dup 0= if drop WAKER AIO:WAKER-CLOSE MULTI-FAILED then
+   MULTI-INIT dup 0= if drop MULTI-FAILED then
    MULTI-CELL atomic!
+   MULTI-CELL atomic@ MULTI-WAKEUP {: wrc:n :}
+   wrc CURLM-OK <> if LOOP-RELEASE drop wrc WAKE-FAILED then
    TABLE-CLEAR
-   FD-TABLE-CLEAR
-   -1 TIMER-MS !
    0 LOOP-THROW !
    0 STOP-FLAG atomic!
    FS:CAUSE-CLEAR [: ['] LOOP-BODY LOOP-TASK TASK:ACTIVATE ;] catch FS:ERRNO {: tcode:n te:n :}
@@ -2185,7 +1960,7 @@ public
    1 LOOP-LIVE atomic! ;
 
 
-\ Ends the loop and gives the multi handle and the pipe back. Every transfer
+\ Ends the loop and gives the multi handle back. Every transfer
 \ must have been awaited first: a record that is not free is E-STATE. What
 \ ended the loop is rethrown here. After a stop the loop can be started again.
 : LOOP-STOP ( -- )
@@ -2195,7 +1970,7 @@ public
    CURL-LOCK TASK:RELEASE
    if E-STATE throw then
    0 LOOP-LIVE atomic!
-   WAKER AIO:WAKE
+   MULTI-CELL atomic@ MULTI-WAKEUP drop
    LOOP-TASK TASK:JOIN MATCH result
       ok OF drop ENDOF
       err OF LOOP-THROW ! ENDOF
@@ -2252,7 +2027,7 @@ private
    live if STATE-CLAIMED idx REC-STATE! then
    CURL-LOCK TASK:RELEASE
    live 0= if idx STREAM-DROP drop idx REC-RELEASE E-STATE throw then
-   WAKER AIO:WAKE
+   MULTI-CELL atomic@ MULTI-WAKEUP drop
    CURL-STATUS:OK ;
 
 
@@ -2295,7 +2070,7 @@ private
    CURL-LOCK TASK:GET
    WINDOW-READY r WINDOW!
    CURL-LOCK TASK:RELEASE
-   WAKER AIO:WAKE ;
+   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
 
 public
 
@@ -2343,7 +2118,7 @@ public
    request idx REC R.REQUEST atomic!
    CURL-LOCK TASK:RELEASE
    ready if exit then
-   WAKER AIO:WAKE ;
+   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
 
 
 \ Answers whether the armed read holds a chunk or the end; it never waits.
@@ -2400,7 +2175,9 @@ public
 : CANCEL ( handle -- ) {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    CURL-LOCK TASK:GET
-   easy REC-FIND dup 0 >= if dup CANCEL-MARK WAKER AIO:WAKE then
+   easy REC-FIND dup 0 >= if
+      dup CANCEL-MARK MULTI-CELL atomic@ MULTI-WAKEUP drop
+   then
    CURL-LOCK TASK:RELEASE
    0 < if E-STATE throw then ;
 
