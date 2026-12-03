@@ -26,7 +26,6 @@ private
 GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
 72 constant DOCUMENTATION-SLOT     \ ITypeLib::GetDocumentation
-3 constant VT-I4
 1 constant PARAMFLAG-IN
 4 constant INVOKE-PUT
 
@@ -129,7 +128,7 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 : VARIANT-I4 ( ^ARENA:arena n -- n )
    {: a:^ v:n :}
    a 24 ARENA:ALLOC drop {: p:^ :}
-   VT-I4 p LE:U16!  v p 8 + LE:U32!
+   COM:VT-I4 p LE:U16!  v p 8 + LE:U32!
    p FFI:>CELL ;
 
 : DICT-COUNT ( ^ARENA:arena COM:unknown n -- n )

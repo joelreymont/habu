@@ -12,7 +12,7 @@
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
 \ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
 \ vector the task's ending releases (the main task's lasts the process), and
-\ the VARIANT a Release answers into.
+\ the VARIANT AddRef and Release answer into.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/error.f
@@ -38,6 +38,31 @@ private
 public
 
 -10140 s" a COM call answered a failed HRESULT" ERROR:FAULT E-COM
+-10141 s" a VARIANT, array or VARTYPE was another type than the word takes" ERROR:CODE E-VARIANT
+
+0 constant VT-EMPTY
+1 constant VT-NULL
+2 constant VT-I2
+3 constant VT-I4
+4 constant VT-R4
+5 constant VT-R8
+7 constant VT-DATE
+8 constant VT-BSTR
+9 constant VT-DISPATCH
+10 constant VT-ERROR
+11 constant VT-BOOL
+12 constant VT-VARIANT
+13 constant VT-UNKNOWN
+16 constant VT-I1
+17 constant VT-UI1
+18 constant VT-UI2
+19 constant VT-UI4
+20 constant VT-I8
+21 constant VT-UI8
+22 constant VT-INT
+23 constant VT-UINT
+36 constant VT-RECORD
+$2000 constant VT-ARRAY
 
 \ An interface pointer.
 NEWTYPE unknown
@@ -59,9 +84,6 @@ FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
 FUNCTION: CO-CREATE CoCreateInstance ( ^u8 n n ^u8 ^u8 -- i32 ) ;FUNCTION
 
 4 constant CC-STDCALL
-5 constant VT-R8
-19 constant VT-UI4
-20 constant VT-I8
 2 constant COINIT-APARTMENT        \ COINIT_APARTMENTTHREADED
 $15 constant CLSCTX-SERVER         \ in-process, local and remote servers
 $80004002 constant E-NOINTERFACE
@@ -69,6 +91,7 @@ $8007000E constant E-OUTOFMEMORY
 $FFFFFFFF constant LOW32
 \ IUnknown's and IErrorInfo's vtable byte offsets.
 0 constant QUERY-SLOT
+8 constant ADDREF-SLOT
 16 constant RELEASE-SLOT
 40 constant DESCRIPTION-SLOT
 
@@ -108,6 +131,10 @@ TASK:+USER LAST-TEXT ^VEC:vector<u8>
 TASK:+USER RELEASED arg
 
 : FAILED? ( n -- bool ) $80000000 and 0<> ;
+
+: ADDREF ( n -- )
+   ADDREF-SLOT CC-STDCALL VT-UI4 0 NULL-PTR NULL-PTR RELEASED BYTE-VIEW
+   DISP-CALL drop ;
 
 : RELEASE ( n -- )
    RELEASE-SLOT CC-STDCALL VT-UI4 0 NULL-PTR NULL-PTR RELEASED BYTE-VIEW
@@ -190,13 +217,16 @@ private
    code 0<> if TEXT-DISPOSE code throw then ;
 
 \ Room for 3 bytes a unit, the most WTF-8 one takes.
-: APPEND-BSTR ( n ^VEC:vector<u8> -- )
+: COPY-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
    v VEC:COUNT {: old:n :}
-   [: b BSTR>BYTES b SYS-BYTES >str
-      v b SYS-BYTES 2 / 3 * VEC:EXTEND UTF16:LE>WTF8
-      v swap old + VEC:RESIZE ;]
-   [: b SYS-FREE ;] finally ;
+   b BSTR>BYTES b SYS-BYTES >str
+   v b SYS-BYTES 2 / 3 * VEC:EXTEND UTF16:LE>WTF8
+   v swap old + VEC:RESIZE ;
+
+: APPEND-BSTR ( n ^VEC:vector<u8> -- )
+   {: b:n v:^ :}
+   [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
 
 \ The thread's error object's description, appended to LAST-TEXT.
 : DESCRIBE ( ^ARENA:arena -- )
@@ -226,6 +256,17 @@ private
    E-COM throw ;
 
 : CHECKED ( n -- ) dup FAILED? if FAIL then drop ;
+
+\ A BSTR of the text, the caller's to free. The UTF-16 is staged on the heap
+\ in 2 bytes a text byte, the most any byte takes.
+: NEW-BSTR ( str -- n )
+   {: s:str :}
+   HEAP:ALLOCATOR s STR:LEN 2 * [type] u8 VEC:NEW {: v:^ :}
+   [: s v VEC:SPAN UTF16:WTF8>LE 2 /  v VEC:SPAN SPAN:$ STR:DATA swap
+      FRESH SYS-ALLOC ;]
+   [: v VEC:DELETE ;] finally {: b:n :}
+   b 0= if E-OUTOFMEMORY FAIL then
+   b ;
 
 \ Registry-format GUID text: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}.
 : REGISTRY? ( str -- bool )
@@ -324,17 +365,11 @@ public
    code 0<> if u UNKNOWN>N RELEASE code throw then
    u ;
 
-\ A BSTR of the text, freed with the arena. The UTF-16 is staged on the heap
-\ in 2 bytes a text byte, the most any byte takes.
+\ A BSTR of the text, freed with the arena.
 : >BSTR ( ^ARENA:arena str -- n )
    {: a:^ s:str :}
    a 1 cells [: FREE-HELD-BSTR ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW {: held:^ :}
-   HEAP:ALLOCATOR s STR:LEN 2 * [type] u8 VEC:NEW {: v:^ :}
-   [: s v VEC:SPAN UTF16:WTF8>LE 2 /  v VEC:SPAN SPAN:$ STR:DATA swap
-      FRESH SYS-ALLOC dup held ! ;]
-   [: v VEC:DELETE ;] finally {: b:n :}
-   b 0= if E-OUTOFMEMORY FAIL then
-   b ;
+   s NEW-BSTR dup held ! ;
 
 \ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
 \ the empty text.
