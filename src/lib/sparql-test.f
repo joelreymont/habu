@@ -1400,6 +1400,41 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':[]},'results':{'bindings':[]}}"
    EXPECT ;
 
+\ A VALUES of graphs a GRAPH of its variable meets reads only the graphs
+\ it lists; one with two variables or a typed term stays joined, reading
+\ every graph, and answers the same.
+: PICKED-GRAPHS ( -- )
+   s" SELECT ?g ?s WHERE { VALUES ?g { <urn:test:notes> } GRAPH ?g { ?s ?p ?o } }"
+   s" sparql_test.mark" 0
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   TIMES
+   s" SELECT ?g ?s WHERE { GRAPH ?g { ?s ?p ?o } VALUES ?g { <urn:test:notes> <urn:test:none> } }"
+   s" sparql_test.mark" 0
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   TIMES
+   s" SELECT ?g ?s WHERE { VALUES ?g { <urn:test:none> } GRAPH ?g { ?s ?p ?o } }"
+   s" sparql_test." 0
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[]}}"
+   TIMES
+   s" SELECT ?g ?s WHERE { VALUES (?g ?z) { (<urn:test:notes> UNDEF) } GRAPH ?g { ?s ?p ?o } }"
+   s" sparql_test.mark" 1
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   TIMES
+   s" SELECT ?g ?s WHERE { VALUES ?g { <urn:test:notes> 1 } GRAPH ?g { ?s ?p ?o } }"
+   s" sparql_test.mark" 1
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   TIMES
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:test:notes> <urn:test:7> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   s" FROM (VALUES" 0
+   s" {'head':{'vars':['g','n']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'g':{'type':'uri','value':'urn:test:7'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   TIMES
+   s" SELECT ?g ?s WHERE { VALUES ?g { <urn:test:notes> <urn:test:7> } VALUES ?g { <urn:test:7> } GRAPH ?g { ?s ?p ?o } }"
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?g ?s ?p ?o WHERE { VALUES ?s { <urn:test:3> } GRAPH ?g { ?s ?p ?o } }"
+   s" {'head':{'vars':['g','s','p','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#comment'},'o':{'type':'literal','value':'worn'}}]}}"
+   EXPECT ;
+
 : OPTIONALS ( -- )
    \ No source matches the OPTIONAL, so the 'Gone' its nested group wrote is
    \ a parameter nothing in the statement reads.
@@ -3660,7 +3695,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS KEY-GROUPS UNSCOPED-READS ROWS-READS ROW-JOINS
    ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS OPTIONALS
+   NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS

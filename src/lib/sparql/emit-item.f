@@ -14,6 +14,15 @@
 \ variable bound to its graph, counts as that union's branches, each
 \ binding the constants.
 \
+\ A one-variable VALUES of distinct untyped terms whose variable ends no
+\ walk meets an item of its group before it, or after it with no OPTIONAL,
+\ MINUS or BIND between. Of each variable's such VALUES in the group, the
+\ first that a GRAPH of the variable meets joins no table, and each GRAPH of
+\ the variable in the group reads only the named graphs it lists, one the
+\ store lacks adding no branch: GRAPH binds the variable always and the
+\ terms are distinct, so the join is that restriction. Else one that a
+\ triple reading the variable from one slot meets is `?v IN (terms)`.
+\
 \ An OPTIONAL's group with a FROM item, no BIND, no union's branches and no
 \ known binding joins as its FROM, in parentheses when it holds several items,
 \ its WHERE in the ON; any other is a derived table.
@@ -268,12 +277,25 @@ STRUCTURE leaf DERIVE addr
    repeat drop
    plan items branches UNION-CHILD ;
 
-\ Whether GRAPH g reads source k's named graph: any for a variable g, an
-\ IRI's own.
-: READS? ( ^plan n n -- bool )
-   {: plan g:n k:n :}
-   plan TREE g VARIABLE? if true exit then
-   plan g plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ TERM-SAME? ;
+\ Whether a row of the one-variable VALUES holds the term.
+: HOLDS-TERM? ( ^plan n str -- bool )
+   {: plan node:n t:str :}
+   plan TREE {: state :}
+   state node NODE-B@ begin dup 0<> while
+      {: list:n :}
+      plan state state list NODE-A@ NODE-A@ t TERM-SAME?
+      if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether GRAPH g reads source k's named graph: an IRI's own; for a
+\ variable, any, or one the VALUES picks lists unless picks is 0.
+: READS? ( ^plan n n n -- bool )
+   {: plan g:n picks:n k:n :}
+   plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
+   plan TREE g VARIABLE? 0= if plan g t TERM-SAME? exit then
+   picks 0= if true exit then
+   plan picks t HOLDS-TERM? ;
 
 \ The GRAPH's group with source k's graph active, a variable g joined with
 \ that graph, to the branches unless statically empty.
@@ -296,14 +318,15 @@ STRUCTURE leaf DERIVE addr
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5): P with each named graph g can be
 \ active, a variable g bound to it; a branch keeps its columns' forms.
-: GRAPH-ITEM ( ^plan ^VEC:vector<item> n -- )
-   {: plan items:^ node:n :}
+\ picks, unless 0, is the VALUES whose graphs alone g can be.
+: GRAPH-ITEM ( ^plan ^VEC:vector<item> n n -- )
+   {: plan items:^ node:n picks:n :}
    plan TREE node NODE-A@ {: g:n :}
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
-      plan g k READS? if plan branches node k items +GRAPH then
+      plan g picks k READS? if plan branches node k items +GRAPH then
    loop
    branches VEC:COUNT 1 = if
       plan items branches 0 VEC:AT GROUP-ITEM exit
@@ -608,7 +631,7 @@ STRUCTURE leaf DERIVE addr
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
-      plan g k READS? if k unloop exit then
+      plan g 0 k READS? if k unloop exit then
    loop -1 ;
 
 \ Whether a pattern of the group, or of a group or GRAPH group ITEMS
@@ -660,36 +683,75 @@ STRUCTURE leaf DERIVE addr
    if plan recs k ONE-SLOT? else false then
    work mark ARENA:CUT ;
 
-\ Whether a triple of the group before list cell at, or after it with no
-\ ORDERED? item between, reads the variable from one slot.
-: BOUND-NEAR? ( ^plan n n str -- bool )
-   {: plan group:n at:n name:str :}
+\ Whether item n is a GRAPH of the variable.
+: GRAPH-OF? ( ^plan n str -- bool )
+   {: plan node:n name:str :}
+   plan TREE {: state :}
+   state node NODE-K N-GRAPH <> if false exit then
+   state state node NODE-A@ name VAR-NAMED? ;
+
+\ Whether an item of the group before list cell at, or after it with no
+\ ORDERED? item between, meets test for the variable.
+: NEAR? ( ^plan n n str [ ^plan n str -- bool ] -- bool )
+   {: plan group:n at:n name:str test :}
    plan TREE {: state :}
    state group NODE-A@ begin dup at <> while
       {: list:n :}
-      plan state list NODE-A@ name ONE-SLOT-READS? if true exit then
+      plan state list NODE-A@ name test execute if true exit then
       state list NODE-B@
    repeat
    state swap NODE-B@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: item:n :}
-      plan item name ONE-SLOT-READS? if true exit then
+      plan item name test execute if true exit then
       state item ORDERED? if false exit then
       state list NODE-B@
    repeat drop false ;
 
-\ Whether the one-variable VALUES at cell at, of distinct untyped terms, is
-\ `?v IN (terms)`: ?v ends no walk of top, a near triple reads it at one slot.
-: RESTRICTS? ( ^plan n n n n -- bool )
-   {: plan top:n group:n at:n node:n :}
+\ The name of the VALUES' first variable.
+: VALUES-VAR$ ( ^syntax n -- str )
+   {: state node:n :} state state state node NODE-A@ NODE-A@ TEXT$ ;
+
+\ Whether the VALUES has one variable, which ends no walk of top, and
+\ its rows are distinct untyped terms.
+: TERMS-ONLY? ( ^plan n n -- bool )
+   {: plan top:n node:n :}
    plan TREE {: state :}
    state node NODE-A@ {: names:n :}
    state names NODE-B@ 0<> if false exit then
    state node NODE-B@ {: rows:n :}
    rows 0= if false exit then
    plan rows DISTINCT-TERMS? 0= if false exit then
-   state state names NODE-A@ TEXT$ {: name:str :}
-   plan top top name WALK-ENDED? if false exit then
-   plan group at name BOUND-NEAR? ;
+   plan top top state node VALUES-VAR$ WALK-ENDED? 0= ;
+
+\ Whether the VALUES at list cell at is of the variable, TERMS-ONLY?
+\ admits it, and a GRAPH of the variable meets it.
+: PICKS? ( ^plan n n n str -- bool )
+   {: plan top:n group:n at:n name:str :}
+   plan TREE {: state :}
+   state at NODE-A@ {: v:n :}
+   state v NODE-K N-VALUES <> if false exit then
+   state v VALUES-VAR$ name STR:= 0= if false exit then
+   plan top v TERMS-ONLY? 0= if false exit then
+   plan group at name [: GRAPH-OF? ;] NEAR? ;
+
+\ The group's first VALUES of the variable that PICKS? admits, else 0.
+: PICKER ( ^plan n n str -- n )
+   {: plan top:n group:n name:str :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :}
+      plan top group list name PICKS?
+      if state list NODE-A@ exit then
+      state list NODE-B@
+   repeat drop 0 ;
+
+\ The VALUES whose graphs alone GRAPH node's variable can be, else 0.
+: GRAPH-PICKS ( ^plan n n n -- n )
+   {: plan top:n group:n node:n :}
+   plan TREE {: state :}
+   state node NODE-A@ {: g:n :}
+   state g NODE-K N-VAR <> if 0 exit then
+   plan top group state g TEXT$ PICKER ;
 
 \ The FILTER `?v IN (t, ...)` of the one-variable VALUES' terms, placed
 \ at the VALUES.
@@ -706,6 +768,20 @@ STRUCTURE leaf DERIVE addr
    state N-FILTER e UNARY-NODE {: f:n :}
    state node NODE-TOKEN@ {: at:n :}
    state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
+
+\ VALUES at cell at: nothing where it picks its variable's graphs,
+\ `?v IN (terms)` where a triple it meets reads ?v from one slot, else
+\ its joined table.
+: +VALUES ( ^plan n n n n ^VEC:vector<item> ^VEC:vector<n> -- )
+   {: plan top:n group:n at:n node:n items:^ filters:^ :}
+   plan top node TERMS-ONLY? if
+      plan TREE node VALUES-VAR$ {: name:str :}
+      plan top group name PICKER node = if exit then
+      plan group at name [: ONE-SLOT-READS? ;] NEAR? if
+         plan node IN-FILTER filters VEC:PUSH !
+         plan items node NARROWING-ITEM exit
+      then
+   then plan items node VALUES-ITEM ;
 
 \ A triple node s p o, placed at node at's token.
 : TRIPLE-NODE ( ^plan n n n n -- n )
@@ -862,7 +938,9 @@ STRUCTURE leaf DERIVE addr
          N-MINUS of plan items node MINUS-ITEM endof
          N-GRAPH of
             plan node JOINED-GRAPH {: k:n :}
-            k 0< if plan items node GRAPH-ITEM else
+            k 0< if
+               plan items node plan top group node GRAPH-PICKS GRAPH-ITEM
+            else
                plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
                plan PLAN-GRAPH !
                state node NODE-B@ {: inner:n :}
@@ -873,12 +951,7 @@ STRUCTURE leaf DERIVE addr
             then
          endof
          N-BIND of plan items node BIND-ITEM endof
-         N-VALUES of
-            plan top group list node RESTRICTS? if
-               plan node IN-FILTER filters VEC:PUSH !
-               plan items node NARROWING-ITEM
-            else plan items node VALUES-ITEM then
-         endof
+         N-VALUES of plan top group list node items filters +VALUES endof
          N-SELECT of plan items node SUBQUERY-ITEM endof
          \ N-FILTER: a group holds no other pattern.
          node filters VEC:PUSH !
