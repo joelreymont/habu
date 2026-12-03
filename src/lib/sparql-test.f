@@ -3411,6 +3411,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : UNHASHED-GROUPS ( -- ) [: UNHASHED-ON ;] ARENA:WITH ;
 
+: TYPED-ORDERED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q TYPED-SQL a EDGE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a true SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ The query answers the expected document on EDGE-SOURCES, its bindings
+\ in order.
+: TYPED-ORDERED ( str str -- ) [: TYPED-ORDERED-IN ;] ARENA:WITH ;
+
 \ ORDER BY, then OFFSET and LIMIT; strings order by code point.
 : ORDERS ( -- )
    s" SELECT ?s ?w WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 OFFSET 1"
@@ -3419,6 +3429,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?l WHERE { ?s a t:12 . ?s rdfs:label ?l } ORDER BY ?l"
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'B'}},{'l':{'type':'literal','value':'a'}},{'l':{'type':'literal','value':'b'}},{'l':{'type':'literal','value':'é'}}]}}"
    ORDERED
+   \ A number or an IRI that may be unbound orders unbound first, and
+   \ last descending, in GROUP_CONCAT too.
+   s" SELECT ?s ?k WHERE { ?s rdfs:label ?l OPTIONAL { GRAPH t:7 { ?s t:23 ?k } } FILTER(?s IN (t:1, t:2, t:3)) } ORDER BY ?k"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:8'}}]}}"
+   ORDERED
+   s" SELECT (GROUP_CONCAT(STR(?s); SEPARATOR=','; ORDER BY ?k) AS ?c) WHERE { ?s rdfs:label ?l OPTIONAL { GRAPH t:7 { ?s t:23 ?k } } FILTER(?s IN (t:1, t:2, t:3)) }"
+   s" {'head':{'vars':['c']},'results':{'bindings':[{'c':{'type':'literal','value':'urn:test:3,urn:test:1,urn:test:2'}}]}}"
+   ORDERED
+   s" SELECT ?s ?x WHERE { ?s t:87 ?t OPTIONAL { ?s t:97 ?x FILTER(?x > -1 && ?x < 1) } } ORDER BY DESC(?x) ?s"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'literal','value':'0.1','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'literal','value':'-0.1','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:9'}}]}}"
+   TYPED-ORDERED
    \ A variable an earlier key sorts by adds no key.
    s" SELECT ?k ?l WHERE { ?s a ?k ; rdfs:label ?l } ORDER BY ?k ?l DESC(?k) ?l"
    s" SELECT ?k ?l WHERE { ?s a ?k ; rdfs:label ?l } ORDER BY ?k ?l"

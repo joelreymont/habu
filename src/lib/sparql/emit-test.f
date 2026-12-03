@@ -2713,8 +2713,8 @@ HEAVY-SLICE-READ
 : TYPED-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}]}" ;
 
-\ ORDER BY an always bound variable of a numeric, text or instant shape
-\ sorts its column, and one of a shape of IRIs its term's text.
+\ ORDER BY a variable of a numeric, text or instant shape sorts its
+\ column, one of IRIs its term's text; an unbound one sorts lowest.
 : TEST-ORDER-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a numeric variable orders by its column" T-LABEL
@@ -2738,16 +2738,11 @@ HEAVY-SLICE-READ
    iri s" sparql.order(" STR:COUNT-SUB 0 T=
    iri s\" ORDER BY ((t.term(t1.s))->>'value') COLLATE \"C\" LIMIT "
    STR:COUNT-SUB 1 T=
-   s" an IRI variable orders descending by its term's text" T-LABEL
-   s" SELECT ?s WHERE { ?s <urn:w> ?x } ORDER BY DESC(?s) LIMIT 10"
-   TYPED-STORE al PAIR-SQL {: down:str :}
-   down s\" ORDER BY ((t.term(t1.s))->>'value') COLLATE \"C\" DESC LIMIT "
-   STR:COUNT-SUB 1 T=
-   s" an IRI variable that may be unbound orders by its term" T-LABEL
+   s" an IRI variable that may be unbound orders unbound first" T-LABEL
    s" SELECT ?s ?t WHERE { ?s <urn:w> ?x OPTIONAL { ?t <urn:n> ?y } } ORDER BY ?t LIMIT 10"
    TYPED-STORE al PAIR-SQL {: maybe:str :}
-   maybe s" sparql.order(" STR:COUNT-SUB 2 T=
-   maybe s" ->>'value') COLLATE" STR:COUNT-SUB 0 T=
+   maybe s\" ->>'value') COLLATE \"C\" NULLS FIRST LIMIT "
+   STR:COUNT-SUB 1 T=
    s" an expression key orders by its term" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
    TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;

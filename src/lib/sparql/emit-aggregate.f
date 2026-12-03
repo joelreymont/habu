@@ -39,6 +39,7 @@ require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-filter.f
+require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-arms.f
 require src/lib/sparql/emit-alias.f
 
@@ -89,11 +90,21 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs plan e VAR FIND-VAR VEC:AT ;
 
+\ The shape of r's binding of node e, a variable r binds always or maybe,
+\ else -1.
+: VAR-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ e:n :}
+   plan e FOUND-VAR {: var:n :}
+   var 0< if -1 exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if -1 exit then
+   bs k VEC:AT BINDING-SHAPE @ ;
+
 \ The shape of r's binding of node e, a variable r binds always, else -1.
 : BOUND-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
-   plan r e BOUND? 0= if -1 exit then
-   plan r e VAR-BINDING BINDING-SHAPE @ ;
+   plan r e BOUND? 0= if -1 exit then plan r e VAR-SHAPE ;
 
 \ Appends the value of the call's operand in r.
 : +OPERAND ( ^plan ^rel ^relation n -- )
@@ -173,19 +184,17 @@ private
       literals OF drop false ENDOF
    ;MATCH ;
 
-\ The shape of ORDER BY condition m's column over r, else -1: one whose
-\ values order as sparql.order orders their terms, text by code point, or
-\ one of IRIs alone, which sparql.order orders by their text.
+\ The shape of ORDER BY condition m's variable over r, else -1: one whose
+\ +ORDER-TERM key orders as sparql.order orders the variable's terms.
 : ORDER-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ m:n :}
-   plan r plan TREE m NODE-A@ BOUND-SHAPE {: k:n :}
+   plan r plan TREE m NODE-A@ VAR-SHAPE {: k:n :}
    k 0< if -1 exit then
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
-\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, or
-\ its term's text where that shape holds IRIs, else sparql.order of its
-\ term. An always bound column holds no NULL.
+\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, its
+\ term's text where that shape holds IRIs, else sparql.order of its term.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-A@ {: e:n :}
@@ -201,10 +210,21 @@ private
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
-\ Appends ` DESC` where ORDER BY condition m is descending.
-: +DESC ( ^syntax ^rel n -- )
-   {: state v:^ m:n :}
-   state m NODE-FLAGS@ F-DESC and 0<> if v s"  DESC" +SQL then ;
+\ Whether ORDER BY condition m's key over r is an ORDER-SHAPE one of a
+\ variable r binds only maybe, NULL exactly where it is unbound.
+: MAYBE-KEY? ( ^plan ^relation n -- bool )
+   {: plan r:^ m:n :}
+   plan r m ORDER-SHAPE 0< if false exit then
+   plan r plan TREE m NODE-A@ BOUND? 0= ;
+
+\ Appends ` DESC` where ORDER BY condition m is descending; a MAYBE-KEY?
+\ key's NULLs sort lowest, as sparql.order sorts an unbound term.
+: +DIRECTION ( ^plan ^rel ^relation n -- )
+   {: plan v:^ r:^ m:n :}
+   plan TREE m NODE-FLAGS@ F-DESC and 0<> {: down:bool :}
+   down if v s"  DESC" +SQL then
+   plan r m MAYBE-KEY? 0= if exit then
+   down if v s"  NULLS LAST" +SQL else v s"  NULLS FIRST" +SQL then ;
 
 \ List n's ORDER BY keys over r, `,`-joined. An expression an earlier key
 \ sorts by adds none: rows that tie on that key hold one value for it.
@@ -216,7 +236,7 @@ private
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
-         v s" ," +SEP plan v r m +ORDER-TERM state v m +DESC
+         v s" ," +SEP plan v r m +ORDER-TERM plan v r m +DIRECTION
       then state each NODE-B@
    repeat drop v ;
 
@@ -224,17 +244,17 @@ private
 : +NODE-COLUMN ( ^rel str n -- )
    {: v:^ prefix:str k:n :} v prefix +SQL v k +INT ;
 
-\ List n's ORDER BY keys as CONDITION-KEYS writes them, each read from
-\ CONCAT-ROWS's column `oK` of condition node K.
-: ORDER-COLUMNS ( ^plan n -- ^rel )
-   {: plan list:n :}
+\ List n's ORDER BY keys over r as CONDITION-KEYS writes them, each read
+\ from CONCAT-ROWS's column `oK` of condition node K.
+: ORDER-COLUMNS ( ^plan ^relation n -- ^rel )
+   {: plan r:^ list:n :}
    plan TREE {: state :}
    plan NEW-SQL {: v:^ :}
    plan list NEW-SEEN {: seen:^ :}
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
-         v s" ," +SEP v s" o" m +NODE-COLUMN state v m +DESC
+         v s" ," +SEP v s" o" m +NODE-COLUMN plan v r m +DIRECTION
       then state each NODE-B@
    repeat drop v ;
 
@@ -284,13 +304,13 @@ private
    then v s" c" call +NODE-COLUMN v s" ->>'value'" +SQL
    firsts if v s"  END" +SQL then ;
 
-\ Ends string_agg's arguments with the call's order and `)`.
-: +CONCAT-END ( ^plan ^rel n -- )
-   {: plan v:^ call:n :}
+\ Ends string_agg's arguments with the call's order over r and `)`.
+: +CONCAT-END ( ^plan ^rel ^relation n -- )
+   {: plan v:^ r:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
    \ 1 is a constant, not a column: it sorts nothing, yet orders the aggregate.
    conditions 0= if v s"  ORDER BY 1)" +SQL exit then
-   v s"  ORDER BY " +SQL v plan conditions ORDER-COLUMNS +REL
+   v s"  ORDER BY " +SQL v plan r conditions ORDER-COLUMNS +REL
    v s" )" +SQL ;
 
 \ Appends GROUP_CONCAT's separator and the plan's share of the byte limit.
@@ -299,10 +319,10 @@ private
    v s" ," +SQL plan v sep +SEPARATOR
    v s" ," +SQL v plan PLAN-SHARE @ +INT ;
 
-\ GROUP_CONCAT over CONCAT-ROWS's columns. sparql.concat_bound, unordered
-\ and written first, counts each row before string_agg takes it.
-: CONCAT-SQL ( ^plan n -- ^rel )
-   {: plan call:n :}
+\ GROUP_CONCAT over r, CONCAT-ROWS's columns. sparql.concat_bound,
+\ unordered and written first, counts each row before string_agg takes it.
+: CONCAT-SQL ( ^plan ^relation n -- ^rel )
+   {: plan r:^ call:n :}
    plan TREE {: state :}
    state call NODE-B@ {: sep:n :}
    plan NEW-SQL {: v:^ :}
@@ -311,14 +331,14 @@ private
    plan v sep +CONCAT-ARGS state v call +BOUND-END
    v s"  THEN sparql.term(coalesce(string_agg(" +SQL
    state v call +CONCAT-TEXT v s" ," +SQL
-   plan v sep +SEPARATOR plan v call +CONCAT-END
+   plan v sep +SEPARATOR plan v r call +CONCAT-END
    v s" ,'')) END" +SQL v ;
 
 \ The call's aggregate over r.
 : FOLD-SQL ( ^plan ^relation n -- ^rel )
    {: plan r:^ call:n :}
    plan TREE {: state :}
-   state call s" GROUP_CONCAT" CALL-IS? if plan call CONCAT-SQL exit then
+   state call s" GROUP_CONCAT" CALL-IS? if plan r call CONCAT-SQL exit then
    plan NEW-SQL {: v:^ :}
    v state call FOLD$ +SQL plan v r call +FOLD-OPERAND v s" )" +SQL v ;
 
@@ -589,16 +609,16 @@ private
    repeat drop false ;
 
 \ Appends a FIRSTS? call's column `fK` of call node K: 1 on the first row
-\ of each group's value, in its ORDER BY's order, the group's keys parts.
-: +FIRST ( ^plan ^rel ^rel n -- )
-   {: plan v:^ parts:^ call:n :}
+\ of each value of a group of parts, in its ORDER BY's order over s.
+: +FIRST ( ^plan ^rel ^rel ^relation n -- )
+   {: plan v:^ parts:^ s:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
    v s"  row_number() OVER (PARTITION BY " +SQL
    parts EMPTY? 0= if v parts +REL v s" ," +SQL then
    v s" sparql.normalize(" +SQL v s" c" call +NODE-COLUMN
    v s" )" +SQL
    conditions 0<> if
-      v s"  ORDER BY " +SQL v plan conditions ORDER-COLUMNS +REL
+      v s"  ORDER BY " +SQL v plan s conditions ORDER-COLUMNS +REL
    then v s" ) AS " +SQL v s" f" call +NODE-COLUMN ;
 
 \ Appends `,` and the column of each FIRSTS? call of the query over s,
@@ -613,7 +633,7 @@ private
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       plan seen call NEW-CONCAT? state call FIRSTS? and if
-         v s" ," +SQL plan v parts call +FIRST
+         v s" ," +SQL plan v parts s call +FIRST
       then state list NODE-B@
    repeat drop ;
 
