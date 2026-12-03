@@ -46,9 +46,14 @@
 \ which a lowered `=` or IN of it adds too. Each other native equality or
 \ IN of a column with a `digest` f, implied or lowered, but a `day`
 \ compare or one with a float or double compared as a number, also adds
-\ f(column) = f(value), or f(column) IN their f. Each
-\ conjunct of the test stays and decides, except such an `=` that is not
-\ lowered, which its implied equality states exactly.
+\ f(column) = f(value), or f(column) IN their f. A conjunct that is a
+\ lowered `<`, `<=`, `>` or `>=` of a number, instant or time column whose
+\ `digest` f the store lists in `ordered` and a constant also adds
+\ f(column) <= f(value) where the column is the lesser side, else >=, a
+\ float or double's value the edge its compare meets; a lowered `=` of
+\ one and a float or double adds both edges'. Each conjunct of the test
+\ stays and decides, except such an `=` that is not lowered, which its
+\ implied equality states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -534,6 +539,64 @@ private
    {: plan v:^ k:^ c:n :}
    v s" (NOT (" +SQL plan v k c +KEY-TERM v s" ))" +SQL ;
 
+\ The operator of `b op a` that is `a op b`'s.
+: MIRRORED ( str -- str )
+   {: op:str :}
+   op s" <" STR:= if s" >" exit then
+   op s" <=" STR:= if s" >=" exit then
+   op s" >" STR:= if s" <" exit then
+   op s" >=" STR:= if s" <=" else op then ;
+
+\ Whether native k's digest is one the store lists in `ordered`.
+: ORDERED-DIGEST? ( ^plan ^binding -- bool )
+   {: plan k:^ :}
+   plan PLAN-STORE @ STORE-ORDERED @ k BINDING-DIGEST @ LISTED? ;
+
+\ Appends `f(x,'op')`, f a function of a float or double literal x and
+\ comparison op.
+: +EDGE-CALL ( ^plan ^rel str n str -- )
+   {: plan v:^ f:str x:n op:str :}
+   v f +SQL v s" (" +SQL plan v x +TERM-ARG
+   v s" ,'" +SQL v op +SQL v s" ')" +SQL ;
+
+\ Adds `d(k) <= d(x)` of `k op x`, `>=` for op `>` or `>=`: native k's
+\ digest d, x a constant of class c, a float or double by its edge.
+: +BOUND ( ^plan ^binding n n str ^clause -- )
+   {: plan k:^ c:n x:n op:str where:^ :}
+   k BINDING-DIGEST @ {: d:str :}
+   op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
+   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY v test +SQL
+   plan x FLOATING? if
+      v d +SQL v s" (" +SQL plan v s" sparql.promoted_edge" x op +EDGE-CALL
+      v s" )" +SQL
+   else plan v d c k x +DIGEST-NATIVE then
+   plan where v k +STRICT-ON ;
+
+\ Adds +BOUND of `k op x` where x is a constant: for `=`, of both edges
+\ where x is a float or double, else none.
+: +BOUNDS-OF ( ^plan ^binding n n str ^clause -- )
+   {: plan k:^ c:n x:n op:str where:^ :}
+   plan TREE x CONSTANT? 0= if exit then
+   op s" =" STR:= 0= if plan k c x op where +BOUND exit then
+   plan x FLOATING? 0= if exit then
+   plan k c x s" >=" where +BOUND plan k c x s" <=" where +BOUND ;
+
+\ Adds the bounds of comparison e of a number, instant or time on native
+\ k whose digest is ordered: +BOUNDS-OF with k on the left.
+: +BOUNDS ( ^plan n ^clause -- )
+   {: plan e:n where:^ :} plan TREE {: state :}
+   state e NODE-K N-BINARY <> if exit then
+   state e s" = < <= > >=" CALL-IN? 0= if exit then
+   plan e PAIR-CLASS {: c:n :}
+   c NUMERIC <> c INSTANT <> and c TIME <> and if exit then
+   plan e PAIR-NATIVE {: k:^ :}
+   plan k ORDERED-DIGEST? 0= if exit then
+   state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n op:str :}
+   plan a NATIVE-VAR NULL-PTR <> if
+      plan k c b op where +BOUNDS-OF exit
+   then
+   plan k c a op MIRRORED where +BOUNDS-OF ;
+
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan e NATIVE-VAR {: b:^ :}
@@ -567,6 +630,7 @@ private
       plan state e NODE-B@ where RECURSE exit
    then
    plan e where +COMPARED
+   plan e where +BOUNDS
    state e s" =" INFIX? if plan e where +EQUAL-FIXED exit then
    state e s" IN" INFIX? if plan e where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then

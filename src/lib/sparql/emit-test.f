@@ -2605,6 +2605,44 @@ HEAVY-SLICE-READ
    two s" (t1.n = sparql.numeric($1)) OR" STR:COUNT-SUB 1 T=
    two s" hash_numeric(" STR:COUNT-SUB 0 T= ;
 
+\ TYPED-DIGEST-STORE with hash_numeric listed in `ordered`.
+: ORDERED-DIGEST-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al TYPED-DIGEST-STORE s\" \"shapes\": {"
+   s\" \"ordered\": [\"hash_numeric\"], \"shapes\": {" a PAIR-REPLACE
+   a VEC:BYTES ;
+
+: TEST-ORDERED-BOUND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al ORDERED-DIGEST-STORE {: ord:str :}
+   s" hash_numeric(t1.n) >= hash_numeric(sparql.numeric($1))" {: low:str :}
+   s" hash_numeric(t1.n) <= hash_numeric(sparql.numeric($1))" {: high:str :}
+   s" a range compare meets an ordered digest's column through its bound"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n > 5) }" ord al PAIR-SQL
+   low STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n <= 5) }" ord al PAIR-SQL
+   high STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(5 > ?n) }" ord al PAIR-SQL
+   high STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(5 <= ?n) }" ord al PAIR-SQL
+   low STR:COUNT-SUB 1 T=
+   s" a double's bound is its edge, both edges' for `=`" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 2933137e0) }" ord al
+   PAIR-SQL {: eq:str :}
+   eq s" hash_numeric(t1.n) >= hash_numeric(sparql.promoted_edge($1,'>='))"
+   STR:COUNT-SUB 1 T=
+   eq s" hash_numeric(t1.n) <= hash_numeric(sparql.promoted_edge($1,'<='))"
+   STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(1e0 > ?n) }" ord al PAIR-SQL
+   s" hash_numeric(t1.n) <= hash_numeric(sparql.promoted_edge($1,'<'))"
+   STR:COUNT-SUB 1 T=
+   s" no bound without `ordered`, nor for `!=`" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n > 5) }"
+   al TYPED-DIGEST-STORE al PAIR-SQL s" hash_numeric(" STR:COUNT-SUB 0 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n != 5) }" ord al PAIR-SQL
+   s" hash_numeric(" STR:COUNT-SUB 0 T= ;
+
 \ Sources: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
 : HELD-STORE ( -- str )
@@ -3128,6 +3166,7 @@ HEAVY-SLICE-READ
    [: TEST-CARRIED ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-VALUED-OPTIONAL ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH

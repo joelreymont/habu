@@ -615,11 +615,9 @@ private
    {: plan k:^ x:n d:n op:str :}
    plan NUMERIC k x NATIVE+
    op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
-   plan test SQL+ plan s" sparql.promoted_edge(" SQL+
-   plan plan PLAN-OUT @ d +TERM-ARG plan s" ,'" SQL+ plan op SQL+
-   plan s" ') AND " SQL+ plan NUMERIC k x NATIVE+
-   plan s"  <> sparql.promoted_open(" SQL+ plan plan PLAN-OUT @ d +TERM-ARG
-   plan s" ,'" SQL+ plan op SQL+ plan s" ')" SQL+ ;
+   plan test SQL+ plan plan PLAN-OUT @ s" sparql.promoted_edge" d op +EDGE-CALL
+   plan s"  AND " SQL+ plan NUMERIC k x NATIVE+ plan s"  <> " SQL+
+   plan plan PLAN-OUT @ s" sparql.promoted_open" d op +EDGE-CALL ;
 
 \ Appends `(x op d)` for op = <> < <= > or >=, x a number and d a float or
 \ double literal, x promoted to d's type as SPARQL does.
@@ -633,14 +631,6 @@ private
       plan k x d s" >=" EDGE+ plan s"  AND " SQL+ plan k x d s" <=" EDGE+
    else plan k x d op EDGE+ then
    plan s" )" SQL+ ;
-
-\ The operator of `b op a` that is `a op b`'s.
-: MIRRORED ( str -- str )
-   {: op:str :}
-   op s" <" STR:= if s" >" exit then
-   op s" <=" STR:= if s" >=" exit then
-   op s" >" STR:= if s" <" exit then
-   op s" >=" STR:= if s" <=" else op then ;
 
 \ Appends `(a = m)` of operands a and m in class c, by PROMOTED+ where one
 \ is a float or double literal.

@@ -79,9 +79,14 @@
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
 \ of the type of a key set on k and v a native value of the entry's
-\ shape. `keys` and `shapes` come before `sources`, and no object holds a
-\ member the format does not name. A description not in the format is the
-\ host's defect, rejected with JSON:E-MEMBER at its place.
+\ shape. Optionally `ordered`, an array of SQL function names: each f
+\ holds where f(x) <= f(v) is true wherever x <= v is, and f(x) >= f(v)
+\ wherever x >= v is, x a value of a column whose `digest` is f and v a
+\ value a statement compares with it in SQL; a name no slot's `digest`
+\ gives says nothing. `keys` and `shapes` come before `sources`, and no
+\ object holds a member the format does not name. A description not in
+\ the format is the host's defect, rejected with JSON:E-MEMBER at its
+\ place.
 \ The keys text is a JSON object naming key sets of `keys`, each `{c: a}`,
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
@@ -201,6 +206,7 @@ STRUCTURE store OPAQUE DERIVE addr
    FIELD limit n
    FIELD shapes ^VEC:vector<shape>
    FIELD keys ^VEC:vector<key-set>
+   FIELD ordered ^VEC:vector<str>
    FIELD sources ^VEC:vector<source>
    \ Records whose `p` is a term, by its text, a uri's being its value
    \ alone, then record order: one IRI's records are a run.
@@ -296,6 +302,7 @@ STRUCTURE reading DERIVE addr
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
    FIELD sets ^VEC:vector<key-set>
+   FIELD ordered ^VEC:vector<str>
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD froms ^n  \ a MAP of each `from` to its first source's block
    FIELD named ^n  \ a MAP of each named graph's text to its first record
@@ -1850,11 +1857,30 @@ STRUCTURE reading DERIVE addr
    rd KEEP-RECORDS
    rd INDEX-RECORDS ;
 
+: READ-ORDERED ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of SQL function names"
+      s" list the digests that keep order in an array" JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while
+      rd s" a SQL function name" s" name a digest that keeps order" NAME$
+      rd READING-ORDERED @ VEC:PUSH !
+   repeat ;
+
+\ Copies the names `ordered` lists into the store's, exact.
+: KEEP-ORDERED ( ^reading -- ) {: rd:^ :}
+   rd READING-ORDERED @ {: from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop
+   to rd READING-STORE @ STORE-ORDERED ! ;
+
 : TOP-INDEX ( str -- n ) {: name:str :}
    name s" bytes" STR:= if 0 exit then
    name s" shapes" STR:= if 1 exit then
    name s" keys" STR:= if 2 exit then
    name s" sources" STR:= if 3 exit then
+   name s" ordered" STR:= if 4 exit then
    -1 ;
 
 \ Rejects top-level member k at its key unless `shapes`, and `keys` where
@@ -1874,7 +1900,7 @@ STRUCTURE reading DERIVE addr
 : TOP-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd SCRATCH$ TOP-INDEX {: k:n :}
    k 0< if
-      s" `bytes`, `shapes`, `keys` or `sources`"
+      s" `bytes`, `shapes`, `keys`, `ordered` or `sources`"
       s" remove the member: a description has no other" JSON:READ-REJECT
    then
    rd READING-SEEN @ k CHECK-ORDER
@@ -1882,6 +1908,7 @@ STRUCTURE reading DERIVE addr
    k 0 = if rd READ-BYTES exit then
    k 1 = if rd READ-SHAPES exit then
    k 2 = if rd READ-KEYS exit then
+   k 4 = if rd READ-ORDERED exit then
    rd READ-SOURCES ;
 
 \ Copies the key sets read into the store's, exact.
@@ -1907,7 +1934,7 @@ STRUCTURE reading DERIVE addr
    seen 1 s" a member `shapes`" NEED
    seen 3 s" a member `sources`" NEED
    JSON:READ-FINISH
-   rd KEEP-KEYS ;
+   rd KEEP-KEYS rd KEEP-ORDERED ;
 
 \ Its vectors are made, exact, once their counts are known.
 : NEW-STORE ( ^ARENA:arena -- ^store )
@@ -1926,6 +1953,7 @@ STRUCTURE reading DERIVE addr
    rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
    al 0 [type] key-set VEC:NEW rd READING-SETS !
+   al 0 [type] str VEC:NEW rd READING-ORDERED !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] slot VEC:NEW rd READING-S !

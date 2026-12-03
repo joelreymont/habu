@@ -308,6 +308,20 @@ package SPARQL
    s\" 1:125: expected no `digest` beside `cols`, found `\"md5\"`; remove `digest`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS ;
 
+\ The names a description lists in `ordered`, none where it has none.
+: TEST-READ-ORDERED ( ^ARENA:arena -- ) {: arena :}
+   s" ordered's names are read" T-LABEL
+   s\" {\"bytes\": 1, \"ordered\": [\"f\", \"g\"], \"shapes\": {}, \"sources\": []}"
+   arena READ-STORE STORE-ORDERED @ {: names:^ :}
+   names VEC:COUNT 2 T=
+   names 0 VEC:AT @ s" f" T$=  names 1 VEC:AT @ s" g" T$=
+   s\" {\"bytes\": 1, \"shapes\": {}, \"sources\": []}"
+   arena READ-STORE STORE-ORDERED @ VEC:COUNT 0 T=
+   s" ordered is an array" T-LABEL
+   s\" {\"bytes\": 1, \"ordered\": \"f\", \"shapes\": {}, \"sources\": []}"
+   s\" 1:25: expected an array of SQL function names, found `\"f\"`; list the digests that keep order in an array"
+   arena ST-READ-REJECTS ;
+
 \ The value function of the column slot's key, empty for none.
 : ST-VALUE ( slot -- str )
    MATCH slot
@@ -605,7 +619,7 @@ package SPARQL
 : TEST-MEMBER-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" an unknown top-level member is rejected" T-LABEL
    s\" {\"bytes\": 1, \"shape\": {}, \"sources\": []}"
-   s\" 1:14: expected `bytes`, `shapes`, `keys` or `sources`, found `\"shape\"`; remove the member: a description has no other"
+   s\" 1:14: expected `bytes`, `shapes`, `keys`, `ordered` or `sources`, found `\"shape\"`; remove the member: a description has no other"
    arena ST-READ-REJECTS
    s" an unknown source member is rejected" T-LABEL
    s\" {\"form\": \"f\"}"
@@ -651,6 +665,7 @@ package SPARQL
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
    [: TEST-READ-DIGEST ;] ARENA:WITH
+   [: TEST-READ-ORDERED ;] ARENA:WITH
    [: TEST-READ-VALUE ;] ARENA:WITH
    [: TEST-VALUE-APART ;] ARENA:WITH
    [: TEST-UNSCOPED ;] ARENA:WITH
