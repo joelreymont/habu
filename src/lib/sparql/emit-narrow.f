@@ -49,8 +49,8 @@ STRUCTURE pin DERIVE addr
    FIELD iri n
 ;STRUCTURE
 
-\ A subject node's pins; the verdict at k*3+j says whether they leave
-\ record k's slot j's `only` entry empty: 0 undecided, 1 no, 2 yes.
+\ A subject node's pins; the CACHED? verdict at k*3+j says whether they
+\ leave record k's slot j's `only` entry empty.
 STRUCTURE pinned DERIVE addr
    FIELD subject n
    FIELD pins ^VEC:vector<pin>
@@ -236,15 +236,20 @@ STRUCTURE pinned DERIVE addr
       if true unloop exit then
    loop false ;
 
+\ The verdict v holds: 0 until found, then 1 for true, else 2; q finds
+\ it at the first call.
+: CACHED? ( ^u8 [ -- bool ] -- bool )
+   {: v:^ q :}
+   v c@ 0<> if v c@ 1 = exit then
+   q execute {: yes:bool :}
+   yes if 1 else 2 then v c! yes ;
+
 \ Whether the subject's pins leave record k's entry o at slot j empty,
 \ decided at the first call and kept.
 : VERDICT? ( ^plan ^pinned n n ^key -- bool )
    {: plan g:^ k:n j:n o:^ :}
-   g PINNED-VERDICTS @ k 3 * j + VEC:AT {: v:^ :}
-   v c@ 0= if
-      plan g plan k SOURCE@ j o PINS-EXCLUDE? if 2 else 1 then v c!
-   then
-   v c@ 2 = ;
+   g PINNED-VERDICTS @ k 3 * j + VEC:AT
+   [: plan g plan k SOURCE@ j o PINS-EXCLUDE? ;] CACHED? ;
 
 \ Whether item b's own constant, or one of its subject's pins g,
 \ leaves record k's entry o at slot j empty.
@@ -670,14 +675,6 @@ INSTALL-NARROW
    had NULL-PTR <> if had exit then
    plan WORK-AL n [type] u8 VEC:NEW {: vs:^ :}
    vs x FIX-VERDICTS ! vs ;
-
-\ The verdict v holds: 0 until found, then 1 for true, else 2; q finds
-\ it at the first call.
-: CACHED? ( ^u8 [ -- bool ] -- bool )
-   {: v:^ q :}
-   v c@ 0<> if v c@ 1 = exit then
-   q execute {: yes:bool :}
-   yes if 1 else 2 then v c! yes ;
 
 \ Whether a term of fix x's column fits the slot, store slot at; found
 \ once per fix and slot.
