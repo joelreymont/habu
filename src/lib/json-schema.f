@@ -1,18 +1,13 @@
-\ json-schema.f - JSON Schema, package JSON-SCHEMA: COMPILE and
-\ COMPILE-ASSERTING read a schema, a JSON:value, into nodes that state what a
-\ JSON value must be; VALID? checks a value against them.
+\ json-schema.f - JSON Schema, package JSON-SCHEMA: COMPILE reads a schema, a
+\ JSON:value, into nodes that state what a JSON value must be; VALID? checks a
+\ value against them.
 \
 \ CONTRACT. COMPILE takes one schema object of the 2020-12 dialect. Its
 \ keywords with a rule are type, enum, minimum, maximum, minLength,
 \ maxLength, pattern, properties, required, additionalProperties,
 \ maxProperties, items, minItems, maxItems, uniqueItems, anyOf and oneOf;
 \ description, title, default, examples, deprecated, readOnly, writeOnly,
-\ $comment and format are read past, format as 2020-12's format-annotation
-\ vocabulary reads it by default. COMPILE-ASSERTING reads the same keywords
-\ and asserts format: date, RFC 3339's full-date, is the one format it
-\ judges, a string holding only when it is exactly YYYY-MM-DD naming a day
-\ that exists, and it refuses any other format value, so no schema claims
-\ a check that does not run. `$schema` stands only at the root and
+\ $comment and format are read past. `$schema` stands only at the root and
 \ names https://json-schema.org/draft/2020-12/schema. A sub-schema is an
 \ object; additionalProperties may also be true or false. uniqueItems is
 \ true only beside an `items` whose `type` names scalar types only. Another
@@ -48,10 +43,10 @@
 \ Without $ref each schema node is live at most once per value, so memory
 \ bounds the live lanes.
 \ STORAGE CLASS. CALLER-OWNED: the nodes, their name maps, the decoded names
-\ and each pattern's decoded text and program lie in the arena COMPILE or
-\ COMPILE-ASSERTING was given, read-only after it; they borrow the schema
-\ text, which must outlive the schema. VALID?'s scratch is one ARENA:WITH, so
-\ calls on several threads at once are safe.
+\ and each pattern's decoded text and program lie in the arena COMPILE was
+\ given, read-only after COMPILE; they borrow the schema text, which must
+\ outlive the schema. VALID?'s scratch is one ARENA:WITH, so calls on several
+\ threads at once are safe.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -71,7 +66,6 @@ require src/lib/map-core.f
 require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/equal.f
-require src/lib/date.f
 
 package JSON-SCHEMA
 private
@@ -113,7 +107,6 @@ STRUCTURE node DERIVE addr
    FIELD min-items n
    FIELD max-items n
    FIELD patterned bool
-   FIELD dated bool
    FIELD pattern REGEX:regex
    FIELD pattern-text str
    FIELD properties ^property
@@ -150,9 +143,8 @@ private
 \ name or schema, or an element of its anyOf or oneOf array.
 ENUM reading keywords value properties member choice ;ENUM
 
-\ build: one compile, asserting `format` when asserts. top is the innermost
-\ open level, null outside the root; skip counts the containers open in a
-\ value judged whole at its close.
+\ build: one COMPILE call. top is the innermost open level, null outside the
+\ root; skip counts the containers open in a value judged whole at its close.
 \ level: one open schema object. Root indexes: base of names' first name,
 \ keyword of the keyword or choice being read. name's schema is read next.
 MUTUAL build level
@@ -162,7 +154,6 @@ STRUCTURE build DERIVE addr
    FIELD root ^node
    FIELD top ^level
    FIELD skip n
-   FIELD asserts bool
 ;STRUCTURE
 STRUCTURE level DERIVE addr
    FIELD build ^build
@@ -580,23 +571,13 @@ CAST: >PROPERTY ( n -- ^property )
 
 \ ---- schemas ---------------------------------------------------------------
 
-\ `format`'s value, a rule only in a build that asserts it.
-: FORMAT-RULE ( JSON:value ^level -- ) {: v lv:^ :}
-   lv LEVEL-BUILD @ BUILD-ASSERTS @ 0= if exit then
-   v s" date" JSON:STRING= if
-      true lv LEVEL-NODE @ NODE-DATED ! exit
-   then
-   v s" `format` as `date`, the one format the checker asserts"
-   s" remove `format`, or have JSON-SCHEMA assert it" REJECT ;
-
 \ Keyword idx's value when it opens no level, `properties` object or
-\ choice array; of the keywords from 18 on only format, 26, states a rule.
+\ choice array; keywords from 18 on state no rule.
 : KEYWORD ( JSON:value n ^level -- ) {: v idx:n lv:^ :}
    idx 8 < if v idx lv VALUE-KEYWORD exit then
    idx 12 < if v idx lv OBJECT-KEYWORD exit then
    idx 16 < if v idx lv ARRAY-KEYWORD exit then
-   idx 18 < if v idx CHOICE-EXPECTED$ CHOICE-FIX$ REJECT then
-   idx 26 = if v lv FORMAT-RULE then ;
+   idx 18 < if v idx CHOICE-EXPECTED$ CHOICE-FIX$ REJECT then ;
 
 \ Whether the node's items state scalar types only.
 : SCALAR-ITEMS? ( ^node -- bool )
@@ -747,13 +728,13 @@ CAST: >PROPERTY ( n -- ^property )
    b BUILD-TOP @ NULL-PTR <> ;
 
 \ s is the scratch arena.
-: READ-ROOT ( JSON:value bool ^ARENA:arena ^ARENA:arena -- schema )
-   {: root asserts:bool a:^ s:^ :}
+: READ-ROOT ( JSON:value ^ARENA:arena ^ARENA:arena -- schema )
+   {: root a:^ s:^ :}
    root JSON:OBJECT? 0= if
       root s" a schema object" s" write the schema as a JSON object" REJECT
    then
    s BUILDS-NEW {: b:^ :}
-   a b BUILD-ARENA !  s b BUILD-SCRATCH !  asserts b BUILD-ASSERTS !
+   a b BUILD-ARENA !  s b BUILD-SCRATCH !
    root [: b STEP ;] JSON:WALK
    b BUILD-ROOT @ SCHEMA-MAKE ;
 
@@ -1151,35 +1132,19 @@ $40 constant INTEGER-BIT
    nd NODE-PATTERN-TEXT @ pl QUOTE  s"  matches" pl ADD
    pl FOUND  s" send a string it matches" pl FIX ;
 
-: UNDATED ( ^place -- ) {: pl:^ :}
-   pl EXPECTED  s" a date as YYYY-MM-DD" pl ADD
-   pl FOUND  s" send a day that exists as YYYY-MM-DD" pl FIX ;
-
-: PATTERN-OK? ( str ^node ^place -- bool ) {: s:str nd:^ pl:^ :}
-   nd NODE-PATTERNED @ 0= if true exit then
-   s nd NODE-PATTERN @ REGEX:MATCH? if true exit then
-   nd pl UNMATCHED false ;
-
-: DATE-OK? ( str ^node ^place -- bool ) {: s:str nd:^ pl:^ :}
-   nd NODE-DATED @ 0= if true exit then
-   s DATE:PARSE-YMD MATCH option
-      none OF pl UNDATED false ENDOF
-      some OF drop true ENDOF
-   ;MATCH ;
-
-\ The decoded string against the node's lengths, pattern and date.
+\ The decoded string against the node's lengths and pattern.
 : TEXT-OK? ( str ^node ^place -- bool ) {: s:str nd:^ pl:^ :}
    nd NODE-MIN-LENGTH @ {: least:n :}  nd NODE-MAX-LENGTH @ {: most:n :}
    s CHARACTERS {: k:n :}
    k least < if least false pl BAD-LENGTH false exit then
    most 0 >= k most > and if most true pl BAD-LENGTH false exit then
-   s nd pl PATTERN-OK? 0= if false exit then
-   s nd pl DATE-OK? ;
+   nd NODE-PATTERNED @ 0= if true exit then
+   s nd NODE-PATTERN @ REGEX:MATCH? if true exit then
+   nd pl UNMATCHED false ;
 
 : STRING-OK? ( ^node ^place -- bool ) {: nd:^ pl:^ :}
    nd NODE-MIN-LENGTH @ 0<  nd NODE-MAX-LENGTH @ 0< and
-   nd NODE-PATTERNED @ 0= and  nd NODE-DATED @ 0= and
-   if true exit then
+   nd NODE-PATTERNED @ 0= and if true exit then
    pl PLACE-VALUE @ [: nd pl TEXT-OK? ;] JSON:WITH-STRING ;
 
 \ ---- objects ---------------------------------------------------------------
@@ -1591,7 +1556,7 @@ ARENA TABLES table
 
 \ ---- judging ---------------------------------------------------------------
 
-\ A number's bounds, or a string's lengths, pattern and date.
+\ A number's bounds, or a string's lengths and pattern.
 : KIND-OK? ( n ^node ^place -- bool ) {: bits:n nd:^ pl:^ :}
    bits NUMBER-BIT and 0<> if nd pl NUMBER-OK? exit then
    bits STRING-BIT = if nd pl STRING-OK? exit then
@@ -1765,15 +1730,11 @@ ARENA TABLES table
    w v [: FEED ;] JSON:WALK drop
    ln FLATTEN  ln LANE-VERDICT @ ;
 
-: BUILT ( JSON:value ^ARENA:arena bool -- schema )
-   {: v a:^ asserts:bool :}
-   v asserts a [: READ-ROOT ;] ARENA:WITH ;
-
 public
 
-: COMPILE ( JSON:value ^ARENA:arena -- schema ) false BUILT ;
-
-: COMPILE-ASSERTING ( JSON:value ^ARENA:arena -- schema ) true BUILT ;
+: COMPILE ( JSON:value ^ARENA:arena -- schema )
+   {: v a:^ :}
+   v a [: READ-ROOT ;] ARENA:WITH ;
 
 : VALID? ( JSON:value schema ^VEC:vector<u8> -- bool ) {: v sc buf:^ :}
    buf VEC:COUNT {: at:n :}

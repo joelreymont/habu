@@ -1,7 +1,6 @@
 \ json-schema-test.f - schemas through JSON-SCHEMA:COMPILE: the shapes the
-\ consumers register and each rejected schema's text; through
-\ JSON-SCHEMA:COMPILE-ASSERTING: format date and the formats it refuses;
-\ values through JSON-SCHEMA:VALID?, each violation's text.
+\ consumers register and each rejected schema's text; values through
+\ JSON-SCHEMA:VALID?, each violation's text.
 \ Run: bin/hb --load src/lib/json-schema-test.f
 
 require src/lib/error.f
@@ -20,25 +19,17 @@ package JSON-SCHEMA-TEST
 : PARSED ( str ^ARENA:arena -- JSON-SCHEMA:schema ) {: t:str a:^ :}
    t JSON:PARSE a JSON-SCHEMA:COMPILE ;
 
-: ASSERTED ( str ^ARENA:arena -- JSON-SCHEMA:schema ) {: t:str a:^ :}
-   t JSON:PARSE a JSON-SCHEMA:COMPILE-ASSERTING ;
-
-\ The schema compiled, format asserted when asserts.
-: COMPILE-ONLY ( str bool -- ) {: t:str asserts:bool :}
-   asserts if t [: ASSERTED drop ;] ARENA:WITH exit then
-   t [: PARSED drop ;] ARENA:WITH ;
+: COMPILE-ONLY ( str -- )
+   [: PARSED drop ;] ARENA:WITH ;
 
 : ACCEPTS ( str -- ) {: t:str :}
-   [: t false COMPILE-ONLY ;] catch 0 T= ;
+   [: t COMPILE-ONLY ;] catch 0 T= ;
 
-\ The schema is rejected with exactly the text given, format asserted when
-\ asserts.
-: REFUSED ( str str bool -- ) {: t:str w:str asserts:bool :}
-   [: t asserts COMPILE-ONLY ;] JSON-SCHEMA:E-SCHEMA TTHROWSQ
+\ The schema is rejected with exactly the text given.
+: REJECTS ( str str -- ) {: t:str w:str :}
+   [: t COMPILE-ONLY ;] JSON-SCHEMA:E-SCHEMA TTHROWSQ
    JSON-SCHEMA:E-SCHEMA REASON:TEXT$ w T$=
    REASON:RELEASE ;
-
-: REJECTS ( str str -- ) false REFUSED ;
 
 : TAKEN ( -- )
    s" COMPILE takes the sapd shape" T-LABEL
@@ -148,18 +139,15 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
 
 : VIOLATION$ ( -- str ) VIOLATION @ VEC:BYTES ;
 
-: CHECKED ( str str bool ^ARENA:arena -- bool )
-   {: v:str s:str asserts:bool a:^ :}
-   asserts if s a ASSERTED else s a PARSED then {: sc :}
+: CHECKED ( str str ^ARENA:arena -- bool )
+   {: v:str s:str a:^ :}
+   s a PARSED {: sc :}
    v JSON:PARSE sc VIOLATION @ JSON-SCHEMA:VALID? ;
 
-\ The value v checked against the schema s, the vector cleared first,
-\ format asserted when asserts.
-: JUDGED ( str str bool -- bool ) {: s:str v:str asserts:bool :}
+\ The value v checked against the schema s, the vector cleared first.
+: VERDICT ( str str -- bool ) {: s:str v:str :}
    VIOLATION @ 0 VEC:RESIZE
-   v s asserts [: CHECKED ;] ARENA:WITH ;
-
-: VERDICT ( str str -- bool ) false JUDGED ;
+   v s [: CHECKED ;] ARENA:WITH ;
 
 : PASSES ( str str -- )
    VERDICT TTRUE  VIOLATION$ s" " T$= ;
@@ -167,13 +155,6 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
 \ The value fails with exactly the text given.
 : FAILS ( str str str -- ) {: s:str v:str w:str :}
    s v VERDICT TFALSE  VIOLATION$ w T$= ;
-
-: ASSERTED-PASSES ( str str -- )
-   true JUDGED TTRUE  VIOLATION$ s" " T$= ;
-
-\ The value fails, format asserted, with exactly the text given.
-: ASSERTED-FAILS ( str str str -- ) {: s:str v:str w:str :}
-   s v true JUDGED TFALSE  VIOLATION$ w T$= ;
 
 : SAPD$ ( -- str )
    s\" {\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"},\"top\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":500},\"key\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"filter\"],\"additionalProperties\":false}" ;
@@ -456,40 +437,11 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    s" : expected a value exactly one schema of `oneOf` takes, found `0`, which schemas [0], [2] and [3] take; send a value only one of them takes"
    FAILS ;
 
-: DATE$ ( -- str ) s\" {\"type\":\"string\",\"format\":\"date\"}" ;
-
-: DATES ( -- )
-   s" COMPILE-ASSERTING takes a day that exists" T-LABEL
-   DATE$ s\" \"2024-02-29\"" ASSERTED-PASSES
-   s" COMPILE-ASSERTING rejects a day that does not exist" T-LABEL
-   DATE$ s\" \"2026-02-30\""
-   s\" : expected a date as YYYY-MM-DD, found `\"2026-02-30\"`; send a day that exists as YYYY-MM-DD"
-   ASSERTED-FAILS
-   s" COMPILE-ASSERTING rejects a string that is no date" T-LABEL
-   DATE$ s\" \"yesterday\""
-   s\" : expected a date as YYYY-MM-DD, found `\"yesterday\"`; send a day that exists as YYYY-MM-DD"
-   ASSERTED-FAILS
-   s" COMPILE-ASSERTING rejects an empty string" T-LABEL
-   DATE$ s\" \"\""
-   s\" : expected a date as YYYY-MM-DD, found `\"\"`; send a day that exists as YYYY-MM-DD"
-   ASSERTED-FAILS
-   s" COMPILE-ASSERTING places a date below its member" T-LABEL
-   s\" {\"properties\":{\"dated\":{\"type\":\"string\",\"format\":\"date\"}}}"
-   s\" {\"dated\":\"2026-02-30\"}"
-   s\" .dated: expected a date as YYYY-MM-DD, found `\"2026-02-30\"`; send a day that exists as YYYY-MM-DD"
-   ASSERTED-FAILS
-   s" COMPILE-ASSERTING rejects a format other than date" T-LABEL
-   s\" {\"type\":\"string\",\"format\":\"date-time\"}"
-   s\" 1:27: expected `format` as `date`, the one format the checker asserts, found `\"date-time\"`; remove `format`, or have JSON-SCHEMA assert it"
-   true REFUSED
-   s" COMPILE reads format past" T-LABEL
-   DATE$ s\" \"yesterday\"" PASSES ;
-
 : RUN ( -- )
    T-RESET
    TAKEN REJECTED
    VIOLATION MAKE
-   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES DATES
+   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES
    VIOLATION UNMAKE
    T-REPORT ;
 
