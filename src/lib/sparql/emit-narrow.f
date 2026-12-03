@@ -465,7 +465,7 @@ STRUCTURE fixes DERIVE addr
    plan k SOURCE@ {: r:^ :}
    b ITEM-COLUMNS @ {: cols:^ :}
    cols VEC:COUNT 0 ?do
-      plan TREE b ITEM-NODE @ i VAR-PART {: part:n :}
+      b i COLUMN-PART {: part:n :}
       plan fx cols i VEC:AT BINDING-VAR @ k 3 * part + r part SLOT@
       VAR-OUT? if true unloop exit then
    loop false ;

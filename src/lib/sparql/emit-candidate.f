@@ -131,14 +131,8 @@ private
    {: plan src:^ :}
    src SOURCE-ORIGIN @ ORIGIN-GRAPH @ plan PLAN-GRAPH @ STR:= ;
 
-\ The part of the triple holding its kind'th variable.
-: VAR-PART ( ^syntax n n -- n )
-   {: state triple:n kind:n :}
-   0 3 0 do
-      state state triple i PART VARIABLE? if
-         dup kind = if drop i unloop exit then 1+
-      then
-   loop drop -1 ;
+: COLUMN-PART ( ^item n -- n )
+   {: it:^ k:n :} it ITEM-PARTS @ k 2 * rshift 3 and ;
 
 \ The shape and term choice c gives the item's kind'th column: a derived
 \ table's own, else its source's slot at the triple's part.
@@ -148,8 +142,7 @@ private
       it ITEM-COLUMNS @ kind VEC:AT {: b:^ :}
       b BINDING-SHAPE @ b BINDING-TERM @ exit
    then
-   plan c CHOICE-SOURCE @ SOURCE@
-   plan TREE it ITEM-NODE @ kind VAR-PART SLOT@ SLOT-KIND ;
+   plan c CHOICE-SOURCE @ SOURCE@ it kind COLUMN-PART SLOT@ SLOT-KIND ;
 
 \ Whether every column of column k's variable can meet it under choice c.
 : MEETS? ( ^plan ^item ^choice n -- bool )
@@ -197,17 +190,20 @@ private
    it ITEM-CHOICES @ VEC:PUSH {: c:^ :}
    k c CHOICE-SOURCE ! true c CHOICE-ALIVE ! c ;
 
-\ The triple's variables by part, each bound always.
-: TRIPLE-COLUMNS ( ^plan n -- ^VEC:vector<binding> )
-   {: plan triple:n :}
+\ The triple item's variables by part, each bound always, and the part of
+\ each.
+: TRIPLE-COLUMNS ( ^plan ^item -- )
+   {: plan it:^ :}
    plan TREE {: state :}
+   it ITEM-NODE @ {: triple:n :}
    plan state triple TRIPLE-VARS NEW-BINDINGS {: cols:^ :}
    3 0 do
       state triple i PART {: node:n :}
       state node VARIABLE? if
+         i cols VEC:COUNT 2 * lshift it ITEM-PARTS @ or it ITEM-PARTS !
          cols plan node VAR GENERIC plan PLAN-EMPTY @ s" " BIND
       then
-   loop cols ;
+   loop cols it ITEM-COLUMNS ! ;
 
 \ A term as each record's slot is tested against it; a constant's JSON
 \ text, key name and datatype, or !(...)'s member texts, are work-arena copies.
@@ -318,10 +314,7 @@ STRUCTURE part-test DERIVE addr
 \ Adds source k, which fits the triple, as the item's choice.
 : TRIPLE-CHOICE ( ^plan ^item n -- )
    {: plan it:^ k:n :}
-   it ITEM-NODE @ {: triple:n :}
-   it ITEM-COLUMNS @ NULL-PTR = if
-      plan triple TRIPLE-COLUMNS it ITEM-COLUMNS !
-   then
+   it ITEM-COLUMNS @ NULL-PTR = if plan it TRIPLE-COLUMNS then
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
 
@@ -366,7 +359,7 @@ STRUCTURE part-test DERIVE addr
    NULL-PTR it ITEM-WHERE !
    NULL-PTR it ITEM-JOINED ! NULL-PTR it ITEM-UNION-COLUMNS !
    NULL-PTR it ITEM-PROBES ! NULL-PTR it ITEM-APART !
-   false it ITEM-VALUED !
+   false it ITEM-VALUED ! 0 it ITEM-PARTS !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )

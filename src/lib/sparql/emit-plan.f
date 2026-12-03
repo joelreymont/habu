@@ -200,6 +200,8 @@ STRUCTURE item DERIVE addr
    FIELD valued bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
+   \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
+   FIELD parts n
 ;STRUCTURE
 ;MUTUAL
 
