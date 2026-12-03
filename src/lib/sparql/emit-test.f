@@ -16,9 +16,8 @@
 \ Bisection finds the largest size k a family accepts within the cap and
 \ the largest size p it parses, each falling once with size; the peak is
 \ checked at k, at k+1, at p and at the largest size whose text fits.
-\ A compile's peak is not monotone in size, so those sizes miss maxima:
-\ const maps 1,048,576 at its rejected size 506 and at most 557,056 at
-\ the sizes checked. Too slow for the suite, HABU_SPARQL_SIZES=I/N numbers
+\ A compile's peak is not monotone in size, so those sizes can miss a
+\ family's maximum. Too slow for the suite, HABU_SPARQL_SIZES=I/N numbers
 \ the families and shapes from 0 as they run and compiles each whose
 \ number modulo N is I at every size up to the largest whose text fits,
 \ printing the greatest peak, the first size with it and whether that
