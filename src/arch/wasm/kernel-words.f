@@ -65,10 +65,11 @@ public
 : SHA-BLOCKS ( ^n ^u8 n -- n ) 2drop drop 0 ;
 
 \ The printers match the engine's (src/habu/rt.f G-PRINT9, G-PRINTU9; habu1.f
-\ BFDOT): the digits, then a newline. F-DOT prints the integer part of the
-\ magnitude, a point and six fraction digits, both truncated by f>s (saturating,
-\ 0 for a NaN, as BFDOT's FCVTZS), behind a `-` when bit 63 is set and the
-\ value is not a NaN, unequal to itself: a NaN's sign is the engine's.
+\ BFDOT): the text, then a newline. F-DOT prints `nan` for a NaN, unequal to
+\ itself, whatever its sign (a NaN's sign is the engine's), and `inf` or `-inf`
+\ for an infinity; else the integer part of the magnitude, a point and six
+\ fraction digits, both truncated by f>s (saturating, as BFDOT's FCVTZS),
+\ behind a `-` when bit 63 is set.
 : NEWLINE ( -- )
    10 emit ;
 
@@ -94,8 +95,10 @@ public
 
 : F-DOT ( r -- )
    {: x:r :}
-   x x f= if  x F>BITS 0 < if  45 emit  then  then
+   x x f= 0= if  110 emit  97 emit  110 emit  NEWLINE exit  then
+   x F>BITS 0 < if  45 emit  then
    x fabs {: a:r :}
+   a F>BITS $7FF0000000000000 = if  105 emit  110 emit  102 emit  NEWLINE exit  then
    a f>s {: i:n :}
    a i s>f f-  1000000 s>f f*  f>s {: f:n :}
    i DIGITS  46 emit  f FRACTION  NEWLINE ;

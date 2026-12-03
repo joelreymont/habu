@@ -283,9 +283,10 @@ $40 constant GOT-CAP
    CASE+  s" pipe" CALL  0 WANT  1 N,  s" dup2" CALL  1 WANT  RFD KEEP,
    SETTLED ;
 
-\ The texts are ARM64 BFDOT's, measured: the sign bit's `-` except on a NaN,
-\ the truncated magnitude, which saturates at MAX-N and is 0 for a NaN, and the
-\ first six digits of the rest, truncated; infinity's rest is MAX-N too.
+\ The texts are ARM64 BFDOT's, measured: `nan` for a NaN whatever its sign,
+\ `inf` or `-inf` for an infinity, else the sign bit's `-`, the truncated
+\ magnitude, which saturates at MAX-N, and the first six digits of the rest,
+\ truncated.
 : FDOT-CASES ( -- )
    s" f." SUBJ!  0 OVERLOAD !  0 CASE-N !
    0 S\" 0.000000\n" FDOT
@@ -295,10 +296,10 @@ $40 constant GOT-CAP
    1 S\" 0.000000\n" FDOT
    $43DFFFFFFFFFFFFF S\" 9223372036854774784.000000\n" FDOT
    $43E0000000000000 S\" 9223372036854775807.000000\n" FDOT
-   $7FF0000000000000 S\" 9223372036854775807.775807\n" FDOT
-   $FFF0000000000000 S\" -9223372036854775807.775807\n" FDOT
-   $7FF8000000000000 S\" 0.000000\n" FDOT
-   $FFF8000000000000 S\" 0.000000\n" FDOT
+   $7FF0000000000000 S\" inf\n" FDOT
+   $FFF0000000000000 S\" -inf\n" FDOT
+   $7FF8000000000000 S\" nan\n" FDOT
+   $FFF8000000000000 S\" nan\n" FDOT
    0 SUBJ-U ! ;
 
 T-RESET

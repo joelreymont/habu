@@ -4448,30 +4448,30 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
 
 : CHAR, ( n -- ) {: c:n :}  RCX c IMM32,  RCX PUT, ;
 
-\ rax = ARM64 fcvtzs of a double that is a NaN or not negative, which is all
-\ f. converts. cvttsd2si answers MIN-N for a NaN and past a cell, where fcvtzs
-\ answers 0 and saturates to MAX-N: MIN-N's sign smeared over rcx flips it to
-\ MAX-N, and a NaN, unordered with itself, then takes zero. It clobbers rcx.
+\ rax = ARM64 fcvtzs of a finite double that is not negative, which is all f.
+\ converts. cvttsd2si answers MIN-N past a cell, where fcvtzs saturates to
+\ MAX-N: MIN-N's sign smeared over rcx flips it to MAX-N. It clobbers rcx.
 : TRUNC-MAG, ( xmm -- ) {: x:xmm :}
    RAX x ASM-SINK ENC-CVTTSD2SI-RR
    RCX RAX ASM-SINK ENC-MOV-RR  RCX 63 >IMM8 ASM-SINK ENC-SAR-RI8
-   RAX RCX ASM-SINK ENC-XOR-RR
-   RCX ZERO-REG,
-   x x ASM-SINK ENC-UCOMISD-RR  C-P RAX RCX ASM-SINK ENC-CMOVCC ;
+   RAX RCX ASM-SINK ENC-XOR-RR ;
 
-\ The twin of habu1.f BFDOT: one write through the output device of `-`
-\ when bit 63 is set and x is not a NaN, the decimal of I = fcvtzs(|x|), `.`,
-\ the six low digits, zero-padded, of fcvtzs((|x| - I) * 1e6) and a newline.
-\ |x| clears bit 63, so an infinity prints MAX-N and MAX-N's six low digits,
-\ and a NaN 0.000000 whatever its sign.
+\ The twin of habu1.f BFDOT: one write through the output device of `nan` for
+\ any NaN, whatever its sign, `inf` or `-inf` for an infinity, else `-` when
+\ bit 63 is set, the decimal of I = fcvtzs(|x|), `.` and the six low digits,
+\ zero-padded, of fcvtzs((|x| - I) * 1e6); then a newline. |x|'s bits above
+\ +inf's are a NaN's.
 : FDOT-BODY ( -- )
-   X64CODE:LBL X64CODE:LBL {: frac:label pos:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: frac:label pos:label nan:label inf:label tail:label :}
    R8 POP,                                          \ the bits
    RSP FDOT-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    RSI RSP FDOT-BYTES MEM-OFF ASM-SINK ENC-LEA
    STR:LF CHAR,
    RAX R8 ASM-SINK ENC-MOV-RR
    RAX 1 >IMM8 ASM-SINK ENC-SHL-RI8  RAX 1 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX $7FF0000000000000 IMM64,  RAX RCX ASM-SINK ENC-CMP-RR
+   C-E inf JCC,  C-A nan JCC,
    XMM1 RAX ASM-SINK ENC-MOVQ-XR                    \ |x|
    XMM1 TRUNC-MAG,  R9 RAX ASM-SINK ENC-MOV-RR      \ r9 = I
    XMM2 R9 ASM-SINK ENC-CVTSI2SD-RR
@@ -4486,7 +4486,13 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
       R10 ASM-SINK ENC-DEC  C-NE frac JCC,
    [char] . CHAR,
    RAX R9 ASM-SINK ENC-MOV-RR  DIGITS,
-   XMM0 R8 ASM-SINK ENC-MOVQ-XR  XMM0 XMM0 ASM-SINK ENC-UCOMISD-RR  C-P pos JCC,
+   tail JMP,
+   nan X64CODE:LBL,                                 \ "nan", no sign
+   [char] n CHAR,  [char] a CHAR,  [char] n CHAR,
+   pos JMP,
+   inf X64CODE:LBL,                                 \ "inf"
+   [char] f CHAR,  [char] n CHAR,  [char] i CHAR,
+   tail X64CODE:LBL,
    R8 R8 ASM-SINK ENC-TEST-RR  C-NS pos JCC,
    [char] - CHAR,
    pos X64CODE:LBL,

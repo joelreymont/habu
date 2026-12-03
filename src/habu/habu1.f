@@ -275,6 +275,9 @@ variable FP-COND
 variable FD-FRAC
 variable FD-INT
 variable FD-SIGN
+variable FD-NAN
+variable FD-INF
+variable FD-TAIL
 variable BCAP-OK
 variable BCAP-CP
 variable BCAP-CD
@@ -4137,19 +4140,25 @@ package ENGINE-EMIT
 : BF>S ( -- )
    A G-POP  0 A FMOVXD,  A 0 FCVTZS,  A G-PUSH ;
 
-\ f.: `-` when bit 63 is set and x is not a NaN, the decimal of
-\ I = fcvtzs(|x|), `.`, the six low digits of fcvtzs((|x| - I) * 1e6) and a
-\ newline, in one write. A NaN prints 0.000000 whatever its sign, since the
-\ sign of a NaN an operation makes is the target's.
+\ f.: `nan` for any NaN, whatever its sign (the sign of a NaN an operation
+\ makes is the target's), `inf` or `-inf` for an infinity; else `-` when bit 63
+\ is set, the decimal of I = fcvtzs(|x|), `.` and the six low digits of
+\ fcvtzs((|x| - I) * 1e6). Then a newline, in one write.
 : BFDOT ( -- )
    LBL FD-FRAC !
    LBL FD-INT !
    LBL FD-SIGN !
+   LBL FD-NAN !
+   LBL FD-INF !
+   LBL FD-TAIL !
    A G-POP  15 A 0 ADDI,
    SP SP 48 SUBI,
    12 SP 48 ADDI,
    13 10 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,           \ newline
    0 15 FMOVXD,  1 0 FABS,
+   1 1 FCMP,  C-VS FD-NAN LABEL@ BCOND,
+   14 $7FF0000000000000 LIT64,  2 14 FMOVXD,
+   1 2 FCMP,  C-EQ FD-INF LABEL@ BCOND,
    9 1 FCVTZS,
    2 9 SCVTF,  3 1 2 FSUB,
    14 $F4240 LIT64,  2 14 SCVTF,  3 3 2 FMUL,
@@ -4164,7 +4173,17 @@ package ENGINE-EMIT
      11 9 10 SDIV,  13 11 10 MUL,  13 9 13 SUB,
      13 13 48 ADDI,  12 12 1 SUBI,  13 12 0 STRB,
      9 11 0 ADDI,  9 FD-INT LABEL@ CBNZ,
-   0 0 FCMP,  C-VS FD-SIGN LABEL@ BCOND,               \ a NaN: no sign
+   FD-TAIL LABEL@ B,
+   FD-NAN LABEL@ LBL,                                  \ "nan", no sign
+     13 110 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+     13 97 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+     13 110 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+     FD-SIGN LABEL@ B,
+   FD-INF LABEL@ LBL,                                  \ "inf"
+     13 102 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+     13 110 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+     13 105 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,
+   FD-TAIL LABEL@ LBL,
    15 15 63 LSRI,  15 FD-SIGN LABEL@ CBZ,
      13 45 MOVZ,  12 12 1 SUBI,  13 12 0 STRB,         \ '-'
    FD-SIGN LABEL@ LBL,

@@ -114,7 +114,8 @@ answer (`src/compiler/numeric-policy.f`):
 - `f>s` truncates, saturates and answers 0 for a NaN;
 - an operation that makes a NaN answers a quiet NaN whose sign and payload are
   the target's, and a NaN operand gives a NaN, which one the target's; `f.`
-  prints a NaN without a sign ("The NaN an operation makes").
+  prints any NaN as `nan`, without a sign ("The NaN an operation makes"), and
+  the infinities as `inf` and `-inf`.
 
 Constant folding uses target semantics, never the build host's rounding or
 integer width. Catchable throws keep the full 64-bit code; no Habu unwind
@@ -144,9 +145,9 @@ never turned into a catchable error.
 A float operation is the target's bare instruction, as in C. One that makes a
 NaN answers a quiet NaN whose sign and payload are the target's: ARM64 makes
 `$7FF8000000000000`, SSE `$FFF8000000000000`, and Wasm whatever its engine
-gives. A NaN operand gives a NaN; which one is the target's. `f.` prints a NaN
-without a sign, so `-1.0 fsqrt f.` and `0.0 0.0 f/ f.` print `0.000000` on
-every engine.
+gives. A NaN operand gives a NaN; which one is the target's. `f.` prints any
+NaN as `nan`, without a sign, so `-1.0 fsqrt f.` and `0.0 0.0 f/ f.` print
+`nan` on every engine; it prints the infinities as `inf` and `-inf`.
 
 The rule matches C and Wasm, neither of which makes a NaN's bits portable.
 Pinning one NaN would cost every operation a test and a fix-up on the targets
