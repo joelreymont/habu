@@ -1109,6 +1109,25 @@ public
    cause FMT-EACCES T=
    FMT-NEST-C FS:DIR? TFALSE ;
 
+: FMT-TEST-DIRS-FILE ( -- )
+   FMT-RENAME-DST s" x" FMT-COLLIDE-BUF FS:JOIN-PATH FMT-COLLIDE-U !
+   s" FS:MAKE-DIRS under a file throws E-FS-IO with ENOTDIR" T-LABEL
+   [: FMT-COLLIDE FS:MAKE-DIRS ;] catch FS:ERRNO {: code:n cause:n :}
+   code E-FS-IO T=
+   cause FMT-ENOTDIR T=
+   s" FS:MAKE-DIRS of a file throws E-FS-IO with EEXIST" T-LABEL
+   [: FMT-RENAME-DST FS:MAKE-DIRS ;] catch FS:ERRNO {: fcode:n fcause:n :}
+   fcode E-FS-IO T=
+   fcause FS:EEXIST T=
+   FMT-RENAME-DST FMT-COLLIDE-BUF FMT-COLLIDE-U FMT-COPY!
+   FS:SLASH FMT-COLLIDE-BUF FMT-COLLIDE-U @ + c!
+   FMT-COLLIDE-U @ 1+ FMT-COLLIDE-U !
+   s" FS:MAKE-DIRS of a file and a separator throws E-FS-IO with EEXIST" T-LABEL
+   [: FMT-COLLIDE FS:MAKE-DIRS ;] catch FS:ERRNO {: scode:n scause:n :}
+   scode E-FS-IO T=
+   scause FS:EEXIST T=
+   T-LABEL-CLEAR ;
+
 \ FS:MKTEMP-DIR-IN under a base it cannot write fails with mkdir's own
 \ FS:ERRNO, EACCES, which the collision probe and the mode restored after it do
 \ not replace. The call is caught so the mode comes back before an assert.
@@ -2300,6 +2319,7 @@ public
    FMT-TEST-STAGED-PRIMARY
    FMT-TEST-DIRS
    FMT-TEST-DIRS-DENIED
+   FMT-TEST-DIRS-FILE
    FMT-TEST-TEMP-DENIED
    FS-TEST:DIRS-NAME-TOO-LONG
    250 FS-TEST:ATOMIC-NAMED

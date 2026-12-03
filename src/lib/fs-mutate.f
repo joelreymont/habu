@@ -271,13 +271,12 @@ public
    s WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: REMOVE-SCOPE ;] MEM:WITH-BYTES ;
 
 private
-\ Only EEXIST can mean the folder is already there, so only it is checked
-\ with a stat, which accepts a link to a directory. Any other failure throws at
-\ once with mkdir's cause; a non-directory in the way throws with EEXIST.
-: MKDIR-ONE ( str -- ) {: s:str :}
+\ Only EEXIST can mean the folder is there, and DIR? accepts a link to one. A
+\ non-directory there throws cause: ENOTDIR for a parent, EEXIST for the last.
+: MKDIR-ONE ( str n -- ) {: s:str cause:n :}
    s >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if exit then
    ERRNO EEXIST <> if E-FS-IO throw then
-   s DIR? 0= if E-FS-IO EEXIST CAUSE-FAIL then ;
+   s DIR? 0= if E-FS-IO cause CAUSE-FAIL then ;
 
 public
 \ A root that is a directory makes nothing: CreateDirectoryW rejects a root
@@ -286,15 +285,15 @@ public
    s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
    s STR:LEN begin
       dup 0 > if dup 1 - s STR:DATA + c@ SEPARATOR? else false then
-   while 1 - repeat
-   s PATH-ROOT-END <= if s DIR? if exit then then
-   s PATH-ROOT-END 1+ begin dup s STR:LEN < while
+   while 1 - repeat {: len:n :}
+   len s PATH-ROOT-END <= if s DIR? if exit then then
+   s PATH-ROOT-END 1+ begin dup len < while
       s STR:DATA over + c@ SEPARATOR? if
-         s STR:DATA over >str MKDIR-ONE
+         s STR:DATA over >str ENOTDIR MKDIR-ONE
       then
       1+
    repeat drop
-   s MKDIR-ONE ;
+   s EEXIST MKDIR-ONE ;
 
 private
 : PREPARE-DST ( fd fd -- ) {: source dest :}
