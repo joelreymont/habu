@@ -227,6 +227,21 @@ TASK:SEMAPHORE ZIP-START
 
 : NAMES-OPEN ( -- ) INPUT$ ZIP:OPEN drop ;
 
+: PAGE-NAME= ( ZIP:archive n ZIP:code-page str -- )
+   {: archive:ZIP:archive idx:n page:ZIP:code-page want:str :}
+   archive idx ENTRY archive swap page NAME-IN$ want T$= ;
+
+\ An undeclared name is read in the code page the caller names; a flagged
+\ one is UTF-8 whatever it names.
+: CODE-PAGES ( -- )
+   INPUT$ CODE-PAGE$ FS:WRITE-ALL INPUT$ ZIP:OPEN {: archive:ZIP:archive :}
+   archive 0 ZIP-CODE--PAGE:CP775 s" Juodupės.txt" PAGE-NAME=
+   archive 0 ZIP-CODE--PAGE:CP437 s" Juodup╙s.txt" PAGE-NAME=
+   archive 0 s" Juodup╙s.txt" NAME=
+   archive 1 ZIP-CODE--PAGE:CP775 s" Juodupės.txt" PAGE-NAME=
+   archive 1 ZIP-CODE--PAGE:CP437 s" Juodupės.txt" PAGE-NAME=
+   archive ZIP:CLOSE ;
+
 \ The field's CRC-32 covers the raw name, so it still matches.
 : BAD-PATH-NAME ( -- )
    NAMES$ {: src:str :}
@@ -245,7 +260,7 @@ TASK:SEMAPHORE ZIP-START
    INPUT$ SEPARATORS$ FS:WRITE-ALL INPUT$ ZIP:OPEN {: made:ZIP:archive :}
    made 0 s" dir/a.txt" NAME=
    made 1 S\" x\\y.txt" NAME=
-   made ZIP:CLOSE BAD-PATH-NAME ;
+   made ZIP:CLOSE BAD-PATH-NAME CODE-PAGES ;
 
 : KIND-OPEN ( ZIP:archive -- ZIP:archive )
    dup dup 0 ENTRY ZIP:OPEN-ENTRY drop ;

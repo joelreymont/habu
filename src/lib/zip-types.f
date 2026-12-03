@@ -7,6 +7,9 @@ public
 NEWTYPE archive
 NEWTYPE entry
 NEWTYPE input
+\ The DOS code page an archiver wrote an undeclared name in: APPNOTE names
+\ 437, and Windows' own zip writes its system's code page.
+ENUM code-page cp437 cp775 ;ENUM
 $7A00 constant E-FIRST
 $7AFF constant E-LAST
 $7A01 s" not an archive this reader takes: its end record or directory is malformed"

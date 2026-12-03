@@ -135,18 +135,49 @@ create CP437-HIGH
    $2261 , $00B1 , $2265 , $2264 , $2320 , $2321 , $00F7 , $2248 ,
    $00B0 , $2219 , $00B7 , $221A , $207F , $00B2 , $25A0 , $00A0 ,
 
-: CP437 ( n -- n ) dup $80 < if exit then $80 - cells CP437-HIGH + @ ;
+\ Code page 775's scalars for the bytes $80-$FF (Unicode's
+\ VENDORS/MICSFT/PC/CP775.TXT); the bytes below $80 are ASCII.
+create CP775-HIGH
+   $0106 , $00FC , $00E9 , $0101 , $00E4 , $0123 , $00E5 , $0107 ,
+   $0142 , $0113 , $0156 , $0157 , $012B , $0179 , $00C4 , $00C5 ,
+   $00C9 , $00E6 , $00C6 , $014D , $00F6 , $0122 , $00A2 , $015A ,
+   $015B , $00D6 , $00DC , $00F8 , $00A3 , $00D8 , $00D7 , $00A4 ,
+   $0100 , $012A , $00F3 , $017B , $017C , $017A , $201D , $00A6 ,
+   $00A9 , $00AE , $00AC , $00BD , $00BC , $0141 , $00AB , $00BB ,
+   $2591 , $2592 , $2593 , $2502 , $2524 , $0104 , $010C , $0118 ,
+   $0116 , $2563 , $2551 , $2557 , $255D , $012E , $0160 , $2510 ,
+   $2514 , $2534 , $252C , $251C , $2500 , $253C , $0172 , $016A ,
+   $255A , $2554 , $2569 , $2566 , $2560 , $2550 , $256C , $017D ,
+   $0105 , $010D , $0119 , $0117 , $012F , $0161 , $0173 , $016B ,
+   $017E , $2518 , $250C , $2588 , $2584 , $258C , $2590 , $2580 ,
+   $00D3 , $00DF , $014C , $0143 , $00F5 , $00D5 , $00B5 , $0144 ,
+   $0136 , $0137 , $013B , $013C , $0146 , $0112 , $0145 , $2019 ,
+   $00AD , $00B1 , $201C , $00BE , $00B6 , $00A7 , $00F7 , $201E ,
+   $00B0 , $2219 , $00B7 , $00B9 , $00B3 , $00B2 , $25A0 , $00A0 ,
 
-: CP437-LEN ( str -- n ) {: raw:str :}
+: PAGE-HIGH ( code-page -- ^n )
+   MATCH code-page
+      cp437 OF CP437-HIGH ENDOF
+      cp775 OF CP775-HIGH ENDOF
+   ;MATCH ;
+
+: PAGE-SCALAR ( n code-page -- n )
+   {: byte:n page:code-page :}
+   byte $80 < if byte exit then
+   byte $80 - cells page PAGE-HIGH + @ ;
+
+: PAGE-LEN ( str code-page -- n )
+   {: raw:str page:code-page :}
    0 raw STR:LEN 0 ?do
-      raw STR:DATA i + c@ CP437 UTF8:SCALAR-WIDTH +
+      raw STR:DATA i + c@ page PAGE-SCALAR UTF8:SCALAR-WIDTH +
    loop ;
 
-: CP437-COPY ( ^n str -- str ) {: node:^ raw:str :}
-   raw CP437-LEN {: len:n :}
+: PAGE-COPY ( ^n str code-page -- str )
+   {: node:^ raw:str page:code-page :}
+   raw page PAGE-LEN {: len:n :}
    node len 1 max CHUNK-RESERVE {: dst:^ :}
    dst raw STR:LEN 0 ?do
-      raw STR:DATA i + c@ CP437 swap UTF8:SCALAR!
+      raw STR:DATA i + c@ page PAGE-SCALAR swap UTF8:SCALAR!
    loop drop dst len >str ;
 
 : BYTES-COPY ( ^n str -- str ) {: node:^ name:str :}
@@ -155,8 +186,8 @@ create CP437-HIGH
 
 \ Bit 11 is APPNOTE 4.4.4's; OPEN checked a flagged name and a matching
 \ Unicode Path name as UTF-8.
-: NAME-DECODE ( ^n n -- str )
-   {: node:^ idx:n :}
+: NAME-DECODE ( ^n n code-page -- str )
+   {: node:^ idx:n page:code-page :}
    node idx MEMBER-AT {: member:^ :}
    node member CENTRAL-NAME {: raw:str :}
    node member CENTRAL-PTR 8 + U16@ $800 and 0<> if
@@ -165,7 +196,7 @@ create CP437-HIGH
    node member UNICODE-PATH {: path:str found:bool :}
    found if node path BYTES-COPY exit then
    raw UTF8:VALID? if node raw BYTES-COPY exit then
-   node raw CP437-COPY ;
+   node raw page PAGE-COPY ;
 
 \ The hosts of APPNOTE 4.4.2.2 whose file systems hold no \ in a name.
 0 constant HOST-MS-DOS
@@ -187,8 +218,9 @@ create CP437-HIGH
 
 \ APPNOTE 4.4.17.1 separates a path's parts with / only; archivers on a DOS
 \ host wrote \ there.
-: NAME-COPY ( ^n n -- str ) {: node:^ idx:n :}
-   node idx NAME-DECODE
+: NAME-COPY ( ^n n code-page -- str )
+   {: node:^ idx:n page:code-page :}
+   node idx page NAME-DECODE
    node node idx MEMBER-AT CENTRAL-PTR DOS-HOST? if SLASHES then ;
 
 : MEMBER-SIZE ( ^n n -- n ) MEMBER-AT PLAIN-SIZE @ ;
@@ -433,11 +465,15 @@ public
 \ fixed entry limit.
 : ENTRY ( archive n -- entry ) swap ARCHIVE-NODE swap NEW-ENTRY ;
 
+\ NAME$ with the code page given in place of 437.
+: NAME-IN$ ( archive entry code-page -- str )
+   {: archive:archive entry:entry page:code-page :}
+   archive ARCHIVE-NODE dup entry ENTRY-INDEX page NAME-COPY ;
+
 \ Always UTF-8: flag bit 11's bytes, else a matching version 1 Unicode
 \ Path field's name, else the bytes if UTF-8, else read as code page 437.
 \ Each \ is / in a name made on an MS-DOS, OS/2 HPFS, NTFS or VFAT host.
-: NAME$ ( archive entry -- str )
-   swap ARCHIVE-NODE dup rot ENTRY-INDEX NAME-COPY ;
+: NAME$ ( archive entry -- str ) ZIP-CODE--PAGE:CP437 NAME-IN$ ;
 
 \ Sees a pending replacement.
 : READ ( archive entry -- str )
