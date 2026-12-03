@@ -21,6 +21,9 @@
 \ NEXT-ARM, NEXT-READY? and NEXT-TAKE let one task have several streams armed
 \ and take each as it answers.
 \
+\ A COMPRESSED! handle's body arrives decoded, and the limit and a stream count
+\ decoded bytes.
+\
 \ A whole body lands in the caller's vector through a write callback, at most
 \ the limit START or PERFORM was given. An HTTP error status is a `response`,
 \ not `failed`. A body longer than the limit is `truncated` with exactly the
@@ -55,8 +58,9 @@
 \ libcurl keeps the piece, and the stream is held. Once the owner has copied
 \ all the vector holds into spans NEXT-ARM armed, the loop empties it in either
 \ state, and a held stream resumes: libcurl hands the kept piece back and it
-\ is flowing. A fast server waits in the kernel's window, and a stream holds
-\ at most the hold and one piece (CURL_MAX_WRITE_SIZE, 16384 bytes).
+\ is flowing. A fast server waits in the kernel's window, and a stream not
+\ COMPRESSED! holds at most the hold and one piece (CURL_MAX_WRITE_SIZE, 16384
+\ bytes).
 \
 \ curl_multi_wakeup says "a record changed": a START, a NEXT-ARM, a ready
 \ window, a CANCEL, an abandoned record or the stop; the loop scans the table
@@ -169,6 +173,7 @@ OPT-OBJECT 23 + constant OPT-HTTP-HEADER  \ CURLOPT_HTTPHEADER
 OPT-OBJECT 31 + constant OPT-COOKIE-FILE  \ CURLOPT_COOKIEFILE
 OPT-OBJECT 36 + constant OPT-METHOD       \ CURLOPT_CUSTOMREQUEST
 OPT-OBJECT 82 + constant OPT-COOKIE-JAR   \ CURLOPT_COOKIEJAR
+OPT-OBJECT 102 + constant OPT-ACCEPT-ENCODING \ CURLOPT_ACCEPT_ENCODING
 OPT-OBJECT 103 + constant OPT-PRIVATE     \ CURLOPT_PRIVATE
 OPT-OBJECT 165 + constant OPT-COPY-BODY   \ CURLOPT_COPYPOSTFIELDS
 OPT-OBJECT 15 + constant OPT-BODY        \ CURLOPT_POSTFIELDS
@@ -813,6 +818,12 @@ public
 
 : FOLLOW! ( handle bool -- status ) {: subject:handle on:bool :}
    subject OPT-FOLLOW on FLAG>N SET-NUM-RAW CODE>STATUS ;
+
+
+\ Offers every encoding libcurl decodes. A paused transfer's decoded rest of
+\ the current read waits in libcurl, which fails the transfer past 64 MiB.
+: COMPRESSED! ( handle -- status ) {: subject:handle :}
+   subject OPT-ACCEPT-ENCODING s" " SET-TEXT ;
 
 
 \ False restores libcurl's default attempt to reuse a connection from its pool.
@@ -2239,7 +2250,8 @@ public
 \ CURL_HTTP_VERSION_*: 1 1.0, 2 1.1, 3 2, 30 3; 0 for none.
 : HTTP-VERSION ( handle -- n ) INFO-VERSION IDLE-INFO ;
 
-\ The body bytes an idle handle's last transfer received.
+\ The still-coded body bytes an idle handle's last transfer received, less
+\ the read a limit or failure cut short.
 : RECEIVED ( handle -- n ) INFO-RECEIVED IDLE-INFO ;
 
 \ The microseconds from an idle handle's last transfer's start to its first

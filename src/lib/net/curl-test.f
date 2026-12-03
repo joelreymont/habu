@@ -262,6 +262,11 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : JAR$ ( -- str )        JAR-BUF JAR-U @ >str ;
 : HELLO$ ( -- str )      S\" hello\n" ;
 : PROXY-BODY$ ( -- str ) S\" proxy\n" ;
+: DECODED$ ( -- str )    S\" hello, decoded\n" ;
+: UNCODED$ ( -- str )    S\" hello, plain\n" ;
+\ DECODED$ as python3's gzip.compress(..., mtime=0) makes it.
+: GZIPPED$ ( -- str )
+   S\" \x1F\x8B\x08\x00\x00\x00\x00\x00\x02\x03\xCB\x48\xCD\xC9\xC9\xD7\x51\x48\x49\x4D\xCE\x4F\x49\x4D\xE1\x02\x00\xA1\x54\x86\xFC\x0F\x00\x00\x00" ;
 : COOKIE-PAIR$ ( -- str ) s" probe=value1" ;
 : NO-COOKIE$ ( -- str )  s" none" ;
 : PATH-HELLO$ ( -- str ) s" /hello.txt" ;
@@ -289,6 +294,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-CR-END$ ( -- str ) s" /cr-end" ;
 : PATH-HINT-CUT$ ( -- str ) s" /hint-cut" ;
 : PATH-BAD-CHUNK$ ( -- str ) s" /bad-chunk" ;
+: PATH-CODED$ ( -- str ) s" /coded" ;
 : SENT-BYTES ( -- ^u8 ) HUGE-SENT @ ;
 : FORM$ ( -- str ) s" a=1" ;
 : JSON$ ( -- str ) s" {}" ;
@@ -976,6 +982,24 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+: GZIP-ASKED? ( -- bool ) s" Accept-Encoding:" REQ-HAS-CI? ;
+
+
+\ The plain answer differs from the decoded one, so a body shows which was sent.
+: SERVE-CODED ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   GZIP-ASKED? if
+      RES-RESET
+      s" 200 OK" STATUS-LINE
+      s" Content-Encoding: gzip" RES+ CRLF+
+      s" Content-Length: " RES+ GZIPPED$ STR:LEN RES-NUM CRLF+
+      s" Connection: close" RES+ CRLF+ CRLF+
+      GZIPPED$ RES+
+   else
+      s" 200 OK" UNCODED$ RESPOND
+   then
+   conn SEND-RESPONSE ;
+
+
 : SERVE-UNIMPLEMENTED ( TCP4:connection -- ) {: conn:TCP4:connection :}
    s" 501 Not Implemented" s" not implemented" RESPOND
    conn SEND-RESPONSE ;
@@ -1017,6 +1041,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    PATH-BODIED-REDIRECT$ PATH-IS? if conn SERVE-BODIED-REDIRECT exit then
    PATH-HELLO$ PATH-IS? if conn SERVE-HELLO exit then
    PATH-COOKIE$ PATH-IS? if conn SERVE-COOKIE exit then
+   PATH-CODED$ PATH-IS? if conn SERVE-CODED exit then
    conn SERVE-MISSING ;
 
 
@@ -1534,6 +1559,24 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 304 T=
    LAST-LEN @ 0 T= ;
+
+
+: TEST-CODED ( -- )
+   PATH-CODED$ GET-READY {: subject:CURL:handle :}
+   subject CURL:COMPRESSED! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" a COMPRESSED! handle offers gzip and its reply arrives decoded" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   BODY$ DECODED$ T$=
+   s" RECEIVED counts the coded bytes" T-LABEL
+   subject CURL:RECEIVED GZIPPED$ STR:LEN T=
+   subject CURL:CLEANUP
+   PATH-CODED$ GET-READY {: plain:CURL:handle :}
+   plain BODY-CAP >LEN FETCH
+   plain CURL:CLEANUP
+   s" a handle without COMPRESSED! offers no coding" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   BODY$ UNCODED$ T$= ;
 
 
 : TEST-POST ( -- )
@@ -4046,7 +4089,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   138 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   140 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -4213,6 +4256,7 @@ public
    TEST-CONNECTION
    TEST-MISSING
    TEST-HEADER
+   TEST-CODED
    TEST-POST
    TEST-HUGE-POST
    TEST-BORROWED-POST
