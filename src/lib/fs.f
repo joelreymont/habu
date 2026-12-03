@@ -532,11 +532,11 @@ private
    ps STR:DATA 4 >str s" \\?\" STR:= if [char] \ exit then
    SLASH ;
 
+public
 : JOIN-LEN ( str n -- n ) {: ps:str nu :}
    ps JOIN-SEPARATED? if ps STR:LEN nu + exit then
    ps STR:LEN 1 + nu + ;
 
-public
 \ A join that does not fit dst is E-FS-CAPACITY, with nothing written. Each
 \ length meets dst's on its own first, so a huge one cannot wrap the sum.
 : JOIN-PATH-INTO ( str str SPAN:span<u8> -- n ) {: ps:str ns:str dst :}

@@ -5,6 +5,11 @@
 \ the task preparing a spawn until the spawn resets them; a reset keeps the
 \ storage. It is scratch, so a build leaves it out. An owned CMD run reads only
 \ the defaults.
+\ On Windows PATH splits on each `;` outside a pair of `"`, an empty entry is
+\ skipped, an entry's enclosing pair of `"` is dropped, and a name with a drive
+\ is a path. Only a name whose last component holds a `.` is tried as given,
+\ then each candidate with `.com` and `.exe`: Windows marks no file executable,
+\ and SPAWN names the program to CreateProcessW, which appends no extension.
 
 \ A row's bytes never move once added: process-command.f INHERIT-Z holds them
 \ from PREPARE to spawn.
@@ -25,8 +30,8 @@ require src/lib/process-chunks.f
 require src/lib/spawn.f
 
 61 constant PROC-ENV-EQUAL
-58 constant PROC-PATH-SEP
-47 constant PROC-PATH-SLASH
+HB-TARGET-WINDOWS? [if] 59 constant PROC-PATH-SEP [then]
+HB-TARGET-WINDOWS? 0= [if] 58 constant PROC-PATH-SEP [then]
 SCRATCH-VARIABLE PROC-ENV-N
 SCRATCH-VARIABLE PROC-ENV-I
 SCRATCH-VARIABLE PROC-PATH-I
@@ -387,45 +392,95 @@ public
    in out err PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
    PROCESS:CAPTURE-FINISH-ENDING ;
 
-: PROC-HAS-SLASH? ( str -- bool )
-   PROC-PATH-SLASH STR:INDEX-OF MATCH option
-     none OF PROC-ENV-FALSE ENDOF
-     some OF drop PROC-ENV-TRUE ENDOF
-   ;MATCH ;
+: PROC-PATH-NAME? ( str -- bool ) {: s:str :}
+   s PATH-ROOT-END 0 > if PROC-ENV-TRUE exit then
+   0 begin dup s STR:LEN < while
+      dup s STR:DATA + c@ PATH-SEP? if drop PROC-ENV-TRUE exit then
+      1+
+   repeat drop PROC-ENV-FALSE ;
 
 : PROC-EXECUTABLE? ( str -- bool )
    FS:EXECUTABLE? ;
 
+\ s is a name PROC-EXECUTABLE? accepted: at most PATH-CAP bytes, so it fits dst.
 : PROC-COPY-PATH ( str ^u8 -- n ) {: s:str dst:^ :}
-   s STR:LEN 0 < if E-PROC-PATH throw then
-   s STR:LEN PATH-CAP > if E-PROC-PATH throw then
    s STR:DATA dst s STR:LEN BYTE-COPY
    s STR:LEN ;
 
-: PROC-JOIN-PATH-SEG ( str str ^u8 -- n )
-   {: seg:str cmd:str dst:^ :}
-   seg STR:LEN 0= if
-      s" ." cmd dst FS:JOIN-PATH
-   else
-      seg cmd dst FS:JOIN-PATH
-   then ;
+: PROC-AS-GIVEN? ( str -- bool ) {: cmd:str :}
+   HB-TARGET-WINDOWS? 0= if PROC-ENV-TRUE exit then
+   cmd FS:BASENAME [char] . STR:INDEX-OF MATCH option
+     none OF PROC-ENV-FALSE ENDOF
+     some OF drop PROC-ENV-TRUE ENDOF
+   ;MATCH ;
+
+: PROC-PATH-DIR ( str -- str ) {: seg:str :}
+   seg STR:LEN 0= if s" ." exit then
+   HB-TARGET-WINDOWS? 0= if seg exit then
+   seg STR:LEN 3 < if seg exit then
+   seg STR:DATA c@ [char] " <> if seg exit then
+   seg STR:DATA seg STR:LEN 1- + c@ [char] " <> if seg exit then
+   seg STR:DATA 1+ seg STR:LEN 2 - >str ;
+
+\ An entry too long to join is skipped and the search goes on.
+: PROC-JOIN-PATH-SEG ( str str ^u8 -- option<n> )
+   {: dir:str cmd:str dst:^ :}
+   dir cmd STR:LEN FS:JOIN-LEN PATH-CAP > if OPTION:NONE exit then
+   dir cmd dst FS:JOIN-PATH OPTION:SOME ;
+
+: PROC-TRY-EXT ( str str ^u8 -- option<n> ) {: base:str ext:str dst:^ :}
+   base STR:LEN ext STR:LEN + {: m :}
+   m PATH-CAP > if OPTION:NONE exit then
+   base STR:DATA dst base STR:LEN BYTE-COPY
+   ext STR:DATA dst base STR:LEN + ext STR:LEN BYTE-COPY
+   dst m >str PROC-EXECUTABLE? if m OPTION:SOME exit then
+   OPTION:NONE ;
+
+: PROC-TRY-EXTS ( str ^u8 -- option<n> ) {: base:str dst:^ :}
+   base s" .com" dst PROC-TRY-EXT MATCH option
+     none OF ENDOF
+     some OF OPTION:SOME exit ENDOF
+   ;MATCH
+   base s" .exe" dst PROC-TRY-EXT ;
 
 : PROC-TRY-PATH-SEG ( str str ^u8 -- option<n> )
    {: seg:str cmd:str dst:^ :}
-   seg cmd dst PROC-JOIN-PATH-SEG {: gotu :}
-   dst gotu >str PROC-EXECUTABLE? if gotu OPTION:SOME exit then
+   HB-TARGET-WINDOWS? seg STR:LEN 0= and if OPTION:NONE exit then
+   seg PROC-PATH-DIR cmd dst PROC-JOIN-PATH-SEG MATCH option
+     none OF OPTION:NONE exit ENDOF
+     some OF ENDOF
+   ;MATCH {: gotu :}
+   cmd PROC-AS-GIVEN? if
+      dst gotu >str PROC-EXECUTABLE? if gotu OPTION:SOME exit then
+   then
+   HB-TARGET-WINDOWS? if dst gotu >str dst PROC-TRY-EXTS exit then
    OPTION:NONE ;
+
+\ The index of the `;` that ends the entry at i, or s's length.
+: PROC-PATH-END ( str n -- n ) {: s:str i :}
+   PROC-ENV-FALSE i begin dup s STR:LEN < while
+      dup s STR:DATA + c@ [char] " = if swap 0= swap then
+      over 0= over s STR:DATA + c@ PROC-PATH-SEP = and if nip exit then
+      1+
+   repeat nip ;
+
+: PROC-PATH-NEXT ( str n -- str n bool ) {: path:str i :}
+   HB-TARGET-WINDOWS? 0= if path PROC-PATH-SEP i STR:SPLIT-NEXT exit then
+   i path STR:LEN > if path STR:DATA 0 >str i PROC-ENV-FALSE exit then
+   path i PROC-PATH-END {: e :}
+   path STR:DATA i + e i - >str e 1+ PROC-ENV-TRUE ;
 
 : FIND-EXECUTABLE-IN-PATH ( str str ^u8 -- option<n> )   \ SOME resolved length in dst, else NONE
    {: cmd:str path:str dst:^ :}
-   cmd PROC-HAS-SLASH? if
-      cmd PROC-EXECUTABLE? if
-         cmd dst PROC-COPY-PATH OPTION:SOME exit
+   cmd PROC-PATH-NAME? if
+      cmd PROC-AS-GIVEN? if
+         cmd PROC-EXECUTABLE? if cmd dst PROC-COPY-PATH OPTION:SOME exit then
       then
+      HB-TARGET-WINDOWS? if cmd dst PROC-TRY-EXTS exit then
       OPTION:NONE exit
    then
    0 >OFF PROC-PATH-I !
-   begin path PROC-PATH-SEP PROC-PATH-I @ OFF>N STR:SPLIT-NEXT
+   begin path PROC-PATH-I @ OFF>N PROC-PATH-NEXT
    while
       >OFF PROC-PATH-I !
       cmd dst PROC-TRY-PATH-SEG MATCH option

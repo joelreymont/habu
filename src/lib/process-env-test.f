@@ -27,6 +27,7 @@ $C constant PET-BIG-NAME-U               \ prefix plus three digits
 create PET-BIG-NAME PET-BIG-NAME-U allot
 create PET-OUT PET-CAP allot
 create PET-ERR PET-CAP allot
+create PET-LONG-PATH PATH-CAP 5 + allot     \ an entry past PATH-CAP, then `bin`
 create PET-PATH PATH-CAP allot
 create PET-EARLY-IN PET-EARLY-IN-CAP allot
 variable PET-I
@@ -537,6 +538,14 @@ public
    s" hb" s" bin" PET-PATH PET-FIND-IN-PATH TTRUE
    PET-PATH swap >str s" bin/hb" T$= ;
 
+: PET-PATH-SKIPS-LONG ( -- )
+   PATH-CAP 1+ {: lu :}
+   lu 0 ?do [char] x PET-LONG-PATH i + c! loop
+   PROC-PATH-SEP PET-LONG-PATH lu + c!
+   s" bin" STR:DATA PET-LONG-PATH lu 1+ + 3 BYTE-COPY
+   s" hb" PET-LONG-PATH lu 4 + >str PET-PATH PET-FIND-IN-PATH TTRUE
+   PET-PATH swap >str s" bin/hb" T$= ;
+
 : PET-PATH-DIRECT-HB ( -- )
    s" bin/hb" s" nowhere" PET-PATH PET-FIND-IN-PATH TTRUE
    PET-PATH swap >str s" bin/hb" T$= ;
@@ -761,6 +770,7 @@ public
    s" nul-env" [: PET-NUL-ENV-THROWS ;] PET-CASE
    s" env-bound-before-scan" [: PET-ENV-BOUND-BEFORE-SCAN ;] PET-CASE
    s" path-find-hb" [: PET-PATH-FIND-HB ;] PET-CASE
+   s" path-skips-long" [: PET-PATH-SKIPS-LONG ;] PET-CASE
    s" path-direct-hb" [: PET-PATH-DIRECT-HB ;] PET-CASE
    s" path-missing" [: PET-PATH-MISSING ;] PET-CASE
    s" resolve-missing" [: PET-RESOLVE-MISSING-THROWS ;] PET-CASE
