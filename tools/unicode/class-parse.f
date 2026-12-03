@@ -32,6 +32,7 @@ $DFFF constant SURROGATE-LAST
 6 constant CLASS-MATH-SYMBOL
 7 constant CLASS-OTHER-SYMBOL
 8 constant CLASS-HIDDEN
+9 constant CLASS-DIGIT
 111 constant OPEN-TYPE
 99 constant CLOSE-TYPE
 
@@ -39,10 +40,13 @@ RANGE-CAPACITY TYPED-BUFFER LETTER-LO n
 RANGE-CAPACITY TYPED-BUFFER LETTER-HI n
 RANGE-CAPACITY TYPED-BUFFER NUMBER-LO n
 RANGE-CAPACITY TYPED-BUFFER NUMBER-HI n
+RANGE-CAPACITY TYPED-BUFFER DIGIT-LO n
+RANGE-CAPACITY TYPED-BUFFER DIGIT-HI n
 RANGE-CAPACITY TYPED-BUFFER SPACE-LO n
 RANGE-CAPACITY TYPED-BUFFER SPACE-HI n
 variable LETTER-N
 variable NUMBER-N
+variable DIGIT-N
 variable SPACE-N
 RANGE-CAPACITY TYPED-BUFFER NL-LO n
 RANGE-CAPACITY TYPED-BUFFER NL-HI n
@@ -155,7 +159,9 @@ private
    then
    s STR:DATA c@ 78 = if
       s STR:DATA 1+ c@ s" dlo" CATEGORY-SECOND? 0= if E-SYNTAX throw then
-      s STR:DATA 1+ c@ 108 = if CLASS-LETTER-NUMBER else CLASS-NUMBER then exit
+      s STR:DATA 1+ c@ 108 = if CLASS-LETTER-NUMBER exit then
+      s STR:DATA 1+ c@ 100 = if CLASS-DIGIT exit then
+      CLASS-NUMBER exit
    then
    s STR:DATA c@ 77 = if s STR:DATA 1+ c@ s" nce" CATEGORY-SECOND? 0= if E-SYNTAX throw then CLASS-MARK exit then
    s STR:DATA c@ 80 = if s STR:DATA 1+ c@ s" cdseifo" CATEGORY-SECOND? 0= if E-SYNTAX throw then 0 exit then
@@ -218,7 +224,10 @@ private
    class CLASS-LETTER-NUMBER = if
       lo hi 0 NL-LO 0 NL-HI NL-N RANGE-APPEND
    then
-   class CLASS-NUMBER = class CLASS-LETTER-NUMBER = or if
+   class CLASS-DIGIT = if
+      lo hi 0 DIGIT-LO 0 DIGIT-HI DIGIT-N RANGE-APPEND
+   then
+   class CLASS-NUMBER = class CLASS-LETTER-NUMBER = or class CLASS-DIGIT = or if
       lo hi 0 NUMBER-LO 0 NUMBER-HI NUMBER-N RANGE-APPEND
    then ;
 
@@ -387,12 +396,13 @@ public
 : RESET ( -- )
    0 LETTER-N !
    0 NUMBER-N !
+   0 DIGIT-N !
    0 SPACE-N ! 0 NL-N ! 0 OTHER-N ! 0 UPPER-N ! 0 OTHER-UPPER-N ! 0 MARK-N !
    0 MATH-N ! 0 SO-N ! 0 HIDDEN-N ! 0 IGNORABLE-N !
    0 OPEN-N ! 0 CLOSE-N ! ;
 
 : PARSE-UNICODE ( str -- )
-   0 LETTER-N ! 0 NUMBER-N ! 0 NL-N ! 0 UPPER-N ! 0 MARK-N !
+   0 LETTER-N ! 0 NUMBER-N ! 0 DIGIT-N ! 0 NL-N ! 0 UPPER-N ! 0 MARK-N !
    0 MATH-N ! 0 SO-N ! 0 HIDDEN-N !
    -1 SOURCE-PREV ! FALSE-VALUE PENDING !
    SCAN-UNICODE ;
@@ -412,6 +422,7 @@ public
 
 : LETTER-COUNT ( -- n )   LETTER-N @ ;
 : NUMBER-COUNT ( -- n )   NUMBER-N @ ;
+: DIGIT-COUNT ( -- n )    DIGIT-N @ ;
 : SPACE-COUNT ( -- n )    SPACE-N @ ;
 : LETTER-NUMBER-COUNT ( -- n ) NL-N @ ;
 : OTHER-ALPHABETIC-COUNT ( -- n ) OTHER-N @ ;
@@ -421,6 +432,9 @@ public
 
 : NUMBER-RANGE@ ( n -- n n )
    0 NUMBER-LO 0 NUMBER-HI NUMBER-N @ RANGE@ ;
+
+: DIGIT-RANGE@ ( n -- n n )
+   0 DIGIT-LO 0 DIGIT-HI DIGIT-N @ RANGE@ ;
 
 : SPACE-RANGE@ ( n -- n n )
    0 SPACE-LO 0 SPACE-HI SPACE-N @ RANGE@ ;

@@ -31,6 +31,12 @@ public
    cp UNICODE-CLASS-DATA:NUMBER-RANGES
    UNICODE-TABLE:IN-RANGES? ;
 
+\ Unicode General_Category Nd.
+: DIGIT? ( n -- bool ) {: cp:n :}
+   cp SCALAR? 0= if false exit then
+   cp UNICODE-CLASS-DATA:DIGIT-RANGES
+   UNICODE-TABLE:IN-RANGES? ;
+
 \ Unicode General_Category M: Mn, Mc and Me.
 : MARK? ( n -- bool ) {: cp:n :}
    cp SCALAR? 0= if false exit then
