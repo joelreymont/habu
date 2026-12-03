@@ -507,6 +507,15 @@ public
      some OF S-IFMT and S-IFLNK = ENDOF
    ;MATCH ;
 
+\ The link's target into buf: its length. An empty buf, or a target filling it,
+\ which readlink cuts silently, is E-FS-CAPACITY; no link, E-FS-IO with EINVAL.
+: READ-LINK ( str SPAN:span<u8> -- n ) {: s:str buf :}
+   buf SPAN:LEN 1 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   s READ-LPATHZ buf OS-FILE:READLINK {: got:n :}
+   got 0 < if E-FS-IO throw then
+   got buf SPAN:LEN >= if CAUSE-CLEAR E-FS-CAPACITY throw then
+   got ;
+
 : EXECUTABLE? ( str -- bool )
    READ-PATHZ X-OK OS-FILE:ACCESS 0= ;
 

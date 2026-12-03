@@ -71,6 +71,12 @@ FUNCTION: SET-POINTER SetFilePointerEx ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
 ;FUNCTION
 FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+\ CreateSymbolicLinkW answers a BOOLEAN, which only the low byte holds.
+FUNCTION: SYMBOLIC-LINK CreateSymbolicLinkW ( ^u8 ^u8 n -- n ) ;FUNCTION
+FUNCTION: DOS-DEVICE QueryDosDeviceW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: FULL-PATH GetFullPathNameW ( ^u8 n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: DEVICE-CONTROL DeviceIoControl ( n n n n ^u8 n ^u8 n -- i32 )
+;FUNCTION
 FUNCTION: CREATE-PIPE CreateNamedPipeW ( ^u8 n n n n n n n -- n )
 ;FUNCTION
 FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) ;FUNCTION
@@ -177,6 +183,7 @@ public
       206 of ENAMETOOLONG endof
       145 of ENOTEMPTY endof   267 of ENOTDIR endof
       1921 of ELOOP endof
+      1314 of EPERM endof      \ ERROR_PRIVILEGE_NOT_HELD
       \ ERROR_BROKEN_PIPE and ERROR_NO_DATA: the pipe's other end is gone.
       109 of EPIPE endof       232 of EPIPE endof
       EIO swap
@@ -1354,19 +1361,24 @@ public
 private
 $10000 constant DELETE-ACCESS
 
+\ The entry the path names, a link itself, opened with access: the handle and
+\ 0, or -1 and the errno.
+: OPEN-PATH-ENTRY ( ^u8 n -- n n ) {: name:^ access :}
+   name WIDE-A >WIDE {: bad :}
+   bad 0<> if -1 bad exit then
+   WIDE-A access SHARE-ALL 0 OPEN-EXISTING
+   name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
+   0 CREATE-FILE {: h :}
+   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
+   h 0 ;
+
 \ The entry name names under dir, or the path name for AT-CWD, a link itself,
 \ opened to be removed or renamed: the handle and 0, or -1 and the errno.
 : OPEN-ENTRY ( n ^u8 -- n n ) {: dir name:^ :}
    dir AT-CWD <> if
       dir name DELETE-ACCESS 0 NT-OPEN OPEN-REPARSE OPEN-UNDER exit
    then
-   name WIDE-A >WIDE {: bad :}
-   bad 0<> if -1 bad exit then
-   WIDE-A DELETE-ACCESS FILE-READ-ATTRIBUTES or SHARE-ALL 0 OPEN-EXISTING
-   name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
-   0 CREATE-FILE {: h :}
-   h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED exit then
-   h 0 ;
+   name DELETE-ACCESS FILE-READ-ATTRIBUTES or OPEN-PATH-ENTRY ;
 
 \ unlinkat's check of the entry h holds: EISDIR for a directory without
 \ AT-REMOVEDIR, ENOTDIR for a non-directory, a link included, with it; else 0.
@@ -1779,6 +1791,255 @@ public
    out STR:DATA out STR:LEN RECORDS {: got :}
    got 0 < if -1 EINVAL ROW exit then
    got 0 ROW ;
+
+private
+\ FSCTL_GET_REPARSE_POINT's REPARSE_DATA_BUFFER: the tag at 0, then the
+\ substitute name's offset from the names and its bytes at 8 and 10; a
+\ symbolic link's flags at 16 and names at 20, a junction's names at 16.
+$900A8 constant GET-REPARSE
+$A000000C constant TAG-SYMLINK
+$A0000003 constant TAG-JUNCTION
+1 constant LINK-RELATIVE                \ SYMLINK_FLAG_RELATIVE
+234 constant ERROR-MORE-DATA
+4390 constant ERROR-NOT-REPARSE
+
+\ The reparse data of the entry h holds into DIR-BLOCK: 0, or the errno.
+\ EINVAL when it is no reparse point; ENAMETOOLONG past DIR-BYTES, which only
+\ a target longer than PATH-CAP takes.
+: REPARSE@ ( n -- n ) {: h :}
+   h GET-REPARSE 0 0 DIR-BLOCK DIR-BYTES GOT 0 DEVICE-CONTROL
+   0<> if 0 exit then
+   FFI:ERRNO {: code :}
+   code ERROR-NOT-REPARSE = if EINVAL exit then
+   code ERROR-MORE-DATA = if ENAMETOOLONG exit then
+   code WIN>ERRNO ;
+
+\ Whether the units at p, units of them, start with the ASCII text.
+: UNITS-START? ( ^u8 n str -- bool ) {: p:^ units text:str :}
+   text STR:LEN units > if false exit then
+   text STR:LEN 0 ?do
+      p i 2 * + LE:U16@ text STR:DATA i + c@ <> if false unloop exit then
+   loop true ;
+
+\ An absolute substitute name, an NT path, as the Win32 path it names, in
+\ place: \??\C:\x is C:\x, \??\UNC\s\x is \\s\x, any other \??\x is \\?\x.
+: WIN32-NAME ( ^u8 n -- ^u8 n ) {: p:^ units :}
+   p units s" \??\" UNITS-START? 0= if p units exit then
+   p units s" \??\UNC\" UNITS-START? if
+      [char] \ p 12 + LE:U16!  p 12 + units 6 - exit
+   then
+   units 6 >= if
+      p 10 + LE:U16@ [char] : = if p 8 + units 4 - exit then
+   then
+   [char] \ p 2 + LE:U16!  p units ;
+
+\ DIR-BLOCK's link target as Win32 units: address, count and 0; EINVAL for no
+\ link or junction, EIO for a name past the GOT bytes the file system answered.
+: TARGET-UNITS ( -- ^u8 n n )
+   DIR-BLOCK LE:U32@ {: tag :}
+   tag TAG-SYMLINK = if 20 else tag TAG-JUNCTION = if 16 else 0 then then
+   {: names :}
+   names 0= if DIR-BLOCK 0 EINVAL exit then
+   DIR-BLOCK 8 + LE:U16@ {: off :}
+   DIR-BLOCK 10 + LE:U16@ {: len :}
+   names off + len + GOT LE:U32@ > if DIR-BLOCK 0 EIO exit then
+   DIR-BLOCK names + off + {: p:^ :}
+   len 2 / {: units :}
+   tag TAG-SYMLINK = DIR-BLOCK 16 + LE:U32@ LINK-RELATIVE and 0<> and if
+      p units 0 exit
+   then
+   p units WIN32-NAME 0 ;
+
+: BACKSLASHES ( ^u8 -- ) {: w:^ :}
+   w WIDE-LEN 0 ?do
+      w i 2 * + LE:U16@ [char] / = if [char] \ w i 2 * + LE:U16! then
+   loop ;
+
+DIR-BYTES 2 / constant DIR-UNITS
+\ A chain of more subst drives than there are letters repeats one: a cycle.
+26 constant DRIVES
+
+\ Whether the units at w, units of them, start with \\?\ or \\.\.
+: DEVICE-PREFIX? ( ^u8 n -- bool ) {: w:^ units :}
+   units 4 < if false exit then
+   w 4 + LE:U16@ {: mark :}
+   w LE:U16@ PATH-SEP? w 2 + LE:U16@ PATH-SEP? and
+   mark [char] ? = mark [char] . = or and
+   w 6 + LE:U16@ PATH-SEP? and ;
+
+\ Whether unit i of the units at w, units of them, starts a drive `X:` and a
+\ separator.
+: DRIVE-AT? ( ^u8 n n -- bool ) {: w:^ units i :}
+   units i 2 + <= if false exit then
+   w i 2 * + LE:U16@ $20 or {: c :}
+   c [char] a >= c [char] z <= and
+   w i 1+ 2 * + LE:U16@ [char] : = and
+   w i 2 + 2 * + LE:U16@ PATH-SEP? and ;
+
+\ n units from src to dst, last first, so a dst above an overlapping src
+\ gets them whole.
+: COPY-BACK ( ^u8 ^u8 n -- ) {: src:^ dst:^ n :}
+   n 0 ?do
+      src n 1- i - 2 * + LE:U16@ dst n 1- i - 2 * + LE:U16!
+   loop ;
+
+\ The path from unit c to DIR-BLOCK's end with its subst drive replaced: its
+\ new c and true, c and false for none, -1 and false if QueryDosDeviceW fails.
+: SUBST-STEP ( n -- n bool ) {: c :}
+   DIR-BLOCK c 2 * + {: w:^ :}
+   DIR-UNITS c - {: units :}
+   w units DEVICE-PREFIX? if 4 else 0 then {: d :}
+   w units d DRIVE-AT? 0= if c false exit then
+   w d 2 * + LE:U16@ DIR-BLOCK LE:U16!
+   [char] : DIR-BLOCK 2 + LE:U16!
+   0 DIR-BLOCK 4 + LE:U16!
+   DIR-BLOCK 8 + {: ans:^ :}
+   DIR-BLOCK ans c 4 - DOS-DEVICE 0= if -1 false exit then
+   ans WIDE-LEN {: m :}
+   ans m s" \??\" UNITS-START? 0= if c false exit then
+   d 0= if ans m WIN32-NAME else
+      [char] \ ans 2 + LE:U16!  w 4 + LE:U16@ ans 4 + LE:U16!  ans m
+   then {: p:^ u :}
+   c d + 2 + u - {: next :}
+   p DIR-BLOCK next 2 * + u COPY-BACK
+   next true ;
+
+\ WIDE-A made full with its subst drives replaced, at DIR-BLOCK's end: its first
+\ unit, or -1 when GetFullPathNameW fails, the full path does not fit, SUBST-STEP
+\ answers -1 or the substs cycle.
+: SUBST-PATH ( -- n )
+   WIDE-A DIR-UNITS 4 - DIR-BLOCK 0 FULL-PATH {: n :}
+   n 0= n DIR-UNITS 4 - >= or if -1 exit then
+   DIR-UNITS n - {: c :}
+   DIR-BLOCK DIR-BLOCK c 2 * + n COPY-BACK
+   c DRIVES 0 ?do SUBST-STEP 0= if unloop exit then loop drop -1 ;
+
+\ The bytes of the path s's root without a separator ending it.
+: VOLUME-BYTES ( str -- n ) {: s:str :}
+   s PATH-ROOT-END {: root :}
+   root 0 > if s STR:DATA root 1- + c@ PATH-SEP? if root 1- exit then then
+   root ;
+
+\ The bytes of the path s up to its last separator and that separator, 0
+\ when it has none.
+: FOLDER-BYTES ( str -- n ) {: s:str :}
+   s STR:LEN begin dup 0 > while
+      s STR:DATA over 1- + c@ PATH-SEP? if exit then
+      1-
+   repeat ;
+
+\ The UTF-16 units of the n bytes of whole WTF-8 characters at p.
+: UNITS-OF ( ^u8 n -- n ) {: p:^ n :}
+   0 n 0 ?do
+      p i + c@ CONT? 0= if 1+ then
+      p i + c@ $F0 >= if 1+ then
+   loop ;
+
+\ SUBST-PATH's path to its volume when volume, else its folder, at DIR-BLOCK's
+\ start, and its root: their units; -1 for SUBST-PATH's -1 or WTF-8 too long.
+: LINK-UNITS ( bool -- n n ) {: volume :}
+   SUBST-PATH {: c :}
+   c 0 < if -1 0 exit then
+   DIR-BLOCK c 2 * + {: w:^ :}
+   w DIR-UNITS c - DIR-BLOCK c 2 * WIDE> {: len :}
+   len 0 < if -1 0 exit then
+   DIR-BLOCK len >str {: s:str :}
+   DIR-BLOCK s PATH-ROOT-END UNITS-OF {: root :}
+   volume if s VOLUME-BYTES else s FOLDER-BYTES then {: bytes :}
+   DIR-BLOCK bytes UNITS-OF {: k :}
+   w DIR-BLOCK k 2 * BYTE-COPY
+   k root ;
+
+: UNIT@ ( n -- n ) 2 * DIR-BLOCK + LE:U16@ ;
+
+\ The end of the segment at unit i of DIR-BLOCK's n units: its \ or n.
+: PART-END ( n n -- n ) {: i n :}
+   i begin dup n < while
+      dup UNIT@ [char] \ = if exit then
+      1+
+   repeat ;
+
+\ The start of the last segment kept before o, which its \ ends; -1 for none
+\ above floor.
+: PART-UP ( n n -- n ) {: o floor :}
+   o floor <= if -1 exit then
+   o 1- begin dup floor > while
+      dup 1- UNIT@ [char] \ = if exit then
+      1-
+   repeat ;
+
+\ RESOLVE-DOTS's step on the segment at unit i, kept from unit o: the next i
+\ and o.
+: DOT-STEP ( n n n n -- n n ) {: i o n floor :}
+   i n PART-END {: e :}
+   e n < if e 1+ else e then {: next :}
+   e i = e i - 1 = i UNIT@ [char] . = and or if next o exit then
+   e i - 2 = i UNIT@ [char] . = and i 1+ UNIT@ [char] . = and if
+      next o floor PART-UP exit
+   then
+   i 2 * DIR-BLOCK + o 2 * DIR-BLOCK + next i - 2 * BYTE-COPY
+   next o next i - + ;
+
+\ The relative link target joined at n units in DIR-BLOCK with its empty, `.` and
+\ `..` segments resolved above floor as Windows does; false for a `..` past it.
+: RESOLVE-DOTS ( n n -- bool ) {: n floor :}
+   floor floor begin over n < over 0 >= and while n floor DOT-STEP repeat
+   nip {: o :}
+   o 0 < if false exit then
+   0 o 2 * DIR-BLOCK + LE:U16! true ;
+
+\ Whether the target in WIDE-B names a directory as Windows resolves it from the
+\ link at WIDE-A, links followed; false when DIR-BLOCK cannot hold the path.
+: TARGET-DIR? ( -- bool )
+   WIDE-B WIDE-LEN 1+ {: units :}
+   WIDE-B LE:U16@ PATH-SEP? {: rooted :}
+   units 1 > if WIDE-B 2 + LE:U16@ else 0 then {: second :}
+   rooted second PATH-SEP? and second [char] : = or if 0 0 else
+      rooted LINK-UNITS
+   then {: k root :}
+   k 0 < if false exit then
+   k units + DIR-UNITS > if false exit then
+   WIDE-B DIR-BLOCK k 2 * + units 2 * BYTE-COPY
+   k 0 > if k units + 1- root RESOLVE-DOTS 0= if false exit then then
+   DIR-BLOCK FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING BACKUP-SEMANTICS 0
+   CREATE-FILE {: h :}
+   h INVALID-HANDLE = if false exit then
+   h TAG@ TAG LE:U32@ ATTR-DIRECTORY and 0<> and
+   h CLOSE-HANDLE drop ;
+
+1 constant SYMLINK-DIRECTORY            \ SYMBOLIC_LINK_FLAG_DIRECTORY
+\ SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE: under Developer Mode a process
+\ that is not elevated makes links.
+2 constant SYMLINK-UNPRIVILEGED
+
+public
+\ readlink(2): the target of the symbolic link or junction the path names
+\ into dst as WTF-8 with / separators, no NUL: its length. A target past dst
+\ answers dst's length, as readlink's cut does.
+: READLINK ( ^u8 SPAN:span<u8> -- n ) SPAN:$ {: path:^ dst:str :}
+   path FILE-READ-ATTRIBUTES OPEN-PATH-ENTRY {: h opened :}
+   opened 0<> if -1 opened ROW exit then
+   h REPARSE@ {: read :}
+   h CLOSE-HANDLE drop
+   read 0<> if -1 read ROW exit then
+   TARGET-UNITS {: p:^ units kind :}
+   kind 0<> if -1 kind ROW exit then
+   p units dst STR:DATA dst STR:LEN WIDE> {: n :}
+   n 0 < if dst STR:LEN 0 ROW exit then
+   dst STR:DATA n SLASHES
+   n 0 ROW ;
+
+\ symlink(2): a link at link to target, its / written as \, made a directory
+\ link when the target resolved from the link's folder is a directory.
+: SYMLINK ( ^u8 ^u8 -- n ) {: target:^ link:^ :}
+   link WIDE-A >WIDE {: bad :}
+   bad 0= if target WIDE-B >WIDE else bad then {: e :}
+   e 0<> if -1 e ROW exit then
+   WIDE-B BACKSLASHES
+   TARGET-DIR? if SYMLINK-DIRECTORY else 0 then
+   SYMLINK-UNPRIVILEGED or {: flags :}
+   WIDE-A WIDE-B flags SYMBOLIC-LINK $FF and 0<> if 0 0 ROW exit then
+   FFI:ERRNO WIDE-A PATH-FAILED ROW ;
 
 public
 \ O_NONBLOCK in the numbers OPEN reads, which it ignores; F_DUPFD_CLOEXEC,

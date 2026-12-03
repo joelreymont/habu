@@ -150,11 +150,9 @@ public
    s STAT-MODE MODE-PERM and MODE-EXEC or {: mode :}
    s mode CHMOD-MODE ;
 
-HB-TARGET-WINDOWS? 0= [if]
 \ A throw sets FS:ERRNO.
 : MAKE-SYMLINK ( str str -- ) {: target:str link:str :}
    target >PATHZ link >PATHZ2 OS-FILE:SYMLINK 0 < if E-FS-IO throw then ;
-[then]
 
 \ A hard link; an existing LINK is E-FS-IO, not replaced. A throw sets FS:ERRNO.
 : MAKE-LINK ( str str -- )

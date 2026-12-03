@@ -204,6 +204,7 @@ public
 : RENAME ( ^u8 ^u8 -- n ) rename ;
 : CHMOD ( ^u8 n -- n ) chmod ;
 : SYMLINK ( ^u8 ^u8 -- n ) symlink ;
+: READLINK ( ^u8 SPAN:span<u8> -- n ) readlink ;
 : MKDIR ( ^u8 n -- n ) mkdir ;
 : RMDIR ( ^u8 -- n ) rmdir ;
 : REALPATH ( ^u8 SPAN:span<u8> -- n ) realpath ;

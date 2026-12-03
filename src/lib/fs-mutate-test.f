@@ -1501,6 +1501,38 @@ public
    FMT-BROKEN-LINK FS:REMOVE-FILE
    FMT-BROKEN-LINK FS:SYMLINK? TFALSE ;
 
+create FMT-TARGET-BUF PATH-CAP allot
+
+: FMT-READ-LINK ( str -- str )
+   FMT-TARGET-BUF PATH-CAP SPAN:MAKE FS:READ-LINK {: n :}
+   FMT-TARGET-BUF n >str ;
+
+: FMT-READ-LINK-FILE ( -- )
+   FMT-LINK-TARGET FMT-READ-LINK drop ;
+
+: FMT-READ-LINK-INTO ( n -- ) {: len :}
+   FMT-LINK FMT-TARGET-BUF len SPAN:MAKE FS:READ-LINK drop ;
+
+: FMT-TEST-READ-LINK ( -- )
+   FMT-LINK-TARGET s" link-target" FS:WRITE-ALL
+   s" a link's absolute target reads back" T-LABEL
+   FMT-LINK-TARGET FMT-LINK FS:MAKE-SYMLINK
+   FMT-LINK FMT-READ-LINK FMT-LINK-TARGET T$=
+   FMT-LINK FS:REMOVE-FILE
+   s" a link's relative target reads back" T-LABEL
+   s" link-target.txt" FMT-LINK FS:MAKE-SYMLINK
+   FMT-LINK FMT-READ-LINK s" link-target.txt" T$=
+   s" a target exactly filling its span is E-FS-CAPACITY" T-LABEL
+   [: 15 FMT-READ-LINK-INTO ;] E-FS-CAPACITY TTHROWSQ
+   s" a link read into an empty span is E-FS-CAPACITY" T-LABEL
+   [: 0 FMT-READ-LINK-INTO ;] E-FS-CAPACITY TTHROWSQ
+   FMT-LINK FS:REMOVE-FILE
+   s" a plain file read as a link is E-FS-IO with EINVAL" T-LABEL
+   [: FMT-READ-LINK-FILE ;] E-FS-IO TTHROWSQ
+   FS:ERRNO FS:EINVAL T=
+   T-LABEL-CLEAR
+   FMT-LINK-TARGET FS:REMOVE-FILE ;
+
 : FMT-TEST-REMOVE-TREE ( -- )
    FMT-WRITE-TREE
    FMT-TREE-ROOT-FILE FS:FILE? TTRUE
@@ -2333,6 +2365,7 @@ public
    FMT-TMPDIR:RUN
    FMT-TEST-SYMLINK
    FMT-TEST-BROKEN-SYMLINK
+   FMT-TEST-READ-LINK
    s" removing a missing file is E-FS-IO" T-LABEL
    [: FMT-REMOVE-MISSING ;] E-FS-IO TTHROWSQ
    s" renaming a missing file is E-FS-IO" T-LABEL
