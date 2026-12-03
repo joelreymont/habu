@@ -21,7 +21,7 @@ create IMDT-RET PATH-CAP allot
 create IMDT-LDRB PATH-CAP allot
 create IMDT-FORMS PATH-CAP allot
 create IMDT-BYTES 4 allot
-16 constant IMDT-FORM-N
+17 constant IMDT-FORM-N
 create IMDT-FORM-BYTES IMDT-FORM-N 4 * allot
 
 variable IMDT-ROOT-U
@@ -86,6 +86,7 @@ variable IMDT-FORMS-U
    $F2E00041 13 IMDT-FORM!
    $91400420 14 IMDT-FORM!
    $F1400D3F 15 IMDT-FORM!
+   $1F410800 16 IMDT-FORM!
    IMDT-FORMS$ IMDT-FORM-BYTES IMDT-FORM-N 4 * >str FS:WRITE-ALL ;
 
 : IMDT-PREPARE ( -- )
@@ -141,9 +142,9 @@ variable IMDT-FORMS-U
    IMDT-OUT outu >str s" ldrb" STR:CONTAINS? TTRUE ;
 
 : IMDT-TEST-FORMS ( -- )
-   IMDT-FORMS$ s" 0" s" 16" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
+   IMDT-FORMS$ s" 0" s" 17" IMDT-RUN 0 IMDT-EXPECT-EXIT {: outu erru :}
    erru 0 T=
-   outu 260 T=
+   outu 281 T=
    IMDT-OUT outu >str s\" str x5, [x19], #8\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" ldr x11, [x19, #-8]!\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" blr x9\n" STR:CONTAINS? TTRUE
@@ -159,7 +160,8 @@ variable IMDT-FORMS-U
    IMDT-OUT outu >str s\" mov x0, #0x10000\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" movk x1, #0x2, lsl #48\n" STR:CONTAINS? TTRUE
    IMDT-OUT outu >str s\" add x0, x1, #0x1, lsl #12\n" STR:CONTAINS? TTRUE
-   IMDT-OUT outu >str s\" cmp x9, #0x3, lsl #12\n" STR:CONTAINS? TTRUE ;
+   IMDT-OUT outu >str s\" cmp x9, #0x3, lsl #12\n" STR:CONTAINS? TTRUE
+   IMDT-OUT outu >str s\" fmadd d0, d0, d1, d2\n" STR:CONTAINS? TTRUE ;
 
 : IMDT-TEST-RANGE ( -- )
    IMDT-RET$ s" 4" s" 1" IMDT-RUN 64 IMDT-EXPECT-EXIT {: outu erru :}

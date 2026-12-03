@@ -118,6 +118,8 @@ private
 
 : DR3 ( n n n -- n n n )  ?REG rot ?REG rot ?REG rot ;
 
+: DR4 ( n n n n -- n n n n )  DR2 2swap DR2 2swap ;
+
 \ The transfer is a D register, the base an X register.
 : DRXN ( n n n -- n n n )  rot ?REG rot XREG? rot ;
 
@@ -562,6 +564,9 @@ public
 : ENC-FABS ( n n -- n )  DR2 $1E60C000 RR ;
 
 : ENC-FSQRT ( n n -- n )  DR2 $1E61C000 RR ;
+
+\ fmadd d, n, m, a: d = a + n*m, rounded once.
+: ENC-FMADD ( n n n n -- n ) DR4 $1F400000 RRRA ;
 
 : ENC-FCMP ( n n -- n )
    DR2 {: rn:n rm:n :}

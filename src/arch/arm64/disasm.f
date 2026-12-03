@@ -40,6 +40,7 @@ variable DTB-N
 48 constant K-FCSEL   49 constant K-DX      50 constant K-XD      51 constant K-VLP
 52 constant K-VL      53 constant K-VMOV    54 constant K-V3B     55 constant K-V3
 56 constant K-V2B     57 constant K-SHAH    58 constant K-V3S     59 constant K-V2S
+60 constant K-DDDD
 
 
 \ Data-processing rows decode the 64-bit forms only. A K-SYS row's name is the
@@ -165,6 +166,7 @@ variable DTB-N
    $FFFFFC00 $1E614000 K-DD s" fneg" ROW,
    $FFFFFC00 $1E60C000 K-DD s" fabs" ROW,
    $FFFFFC00 $1E61C000 K-DD s" fsqrt" ROW,
+   $FFE08000 $1F400000 K-DDDD s" fmadd" ROW,
    $FFE01FE0 $1E601000 K-FMOVI s" fmov" ROW,
    $FFE0FC1F $1E602000 K-FCMP s" fcmp" ROW,
    $FFFFFC1F $1E602008 K-FCMP0 s" fcmp" ROW,
@@ -545,6 +547,7 @@ create CHB 4 allot
    {: w kind :}
    kind K-DDD = IF w FRD .D CM w FRN .D CM w FRM .D EXIT THEN
    kind K-DD = IF w FRD .D CM w FRN .D EXIT THEN
+   kind K-DDDD = IF w FRD .D CM w FRN .D CM w FRM .D CM w FRA .D EXIT THEN
    kind K-FMOVI = IF w FRD .D CM w .FIMM EXIT THEN
    kind K-FCMP = IF w FRN .D CM w FRM .D EXIT THEN
    kind K-FCMP0 = IF w FRN .D s" , #0.0" type EXIT THEN

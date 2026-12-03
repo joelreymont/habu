@@ -571,6 +571,18 @@ public
 : ENC-CMPUNORDSD-RR ( xmm xmm ^VEC:vector<u8> -- ) {: d:xmm sr:xmm s:^ :}
    $F2 W32 $0FC2 d XMM>N sr XMM>N s SSE-RR  3 s EMIT-B ;
 
+\ FMA3's VEX.LIG.66.0F38.W1 A9 /r: d = m*d + a, rounded once. The three-byte
+\ C4 prefix holds R, X and B inverted, then W1, m inverted in vvvv, L0, pp 66.
+: ENC-VFMADD213SD-RR ( xmm xmm xmm ^VEC:vector<u8> -- )
+   {: d:xmm m:xmm a:xmm s:^ :}
+   d XMM>N REG-NUM {: dn:n :}  m XMM>N REG-NUM {: mn:n :}
+   a XMM>N REG-NUM {: an:n :}
+   $C4 s EMIT-B
+   dn 3 rshift 1 xor 7 lshift  an 3 rshift 1 xor 5 lshift or  $42 or s EMIT-B
+   mn 15 xor 3 lshift  $81 or s EMIT-B
+   $A9 s EMIT-B
+   3 dn an MODRM s EMIT-B ;
+
 \ Hardware conversions only: range/NaN handling for Habu's realint belongs to
 \ lowering (src/compiler/native/select-x64.f EMIT-REALINT), not this byte
 \ encoder.

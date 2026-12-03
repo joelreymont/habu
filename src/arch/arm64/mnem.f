@@ -141,6 +141,8 @@ ENGINE-GPR:A64-DSTACK constant XDS  31 constant SP
 
 : FSQRT, ( n n -- )  ENC-FSQRT EMITW ;
 
+: FMADD, ( n n n n -- )  ENC-FMADD EMITW ;
+
 : FCMP, ( n n -- )  ENC-FCMP EMITW ;
 
 : FCMP0, ( n -- )  ENC-FCMP0 EMITW ;

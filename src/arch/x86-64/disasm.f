@@ -501,6 +501,20 @@ variable DQUIET  variable DSEG
       s" movq" OUT GAP 64 RM. SEP DREG @ XMM. true exit then
    false ;
 
+\ vfmadd213sd, the one VEX instruction decoded: C4; R X B inverted, map 0F38;
+\ W1, vvvv inverted, L0, pp 66; A9 /r. VEX after a legacy prefix or REX is #UD.
+: VEX-FMA ( -- bool )
+   DOP @ $C4 <> if false exit then
+   PLAIN-PREFIX D-HASREX @ 0<> if UNKNOWN then
+   NEXT {: b1:n :}  NEXT {: b2:n :}
+   b1 $1F and 2 <> b2 $87 and $81 <> or if UNKNOWN then
+   NEXT $A9 <> if UNKNOWN then
+   b1 5 rshift 7 xor 8 or DREX !
+   MODRM
+   s" vfmadd213sd" OUT GAP DREG @ XMM. SEP
+   b2 3 rshift 15 and 15 xor XMM. SEP XRM.
+   true ;
+
 : SSE-PACKED ( -- bool )
    DOP @ $17F = if $F3 SSE-PREFIX s" movdqu" SSE-RM-REG true exit then
    DOP @ $16F = DPFX @ $F3 = and if $F3 SSE-PREFIX s" movdqu" SSE-REG-RM true exit then
@@ -586,6 +600,7 @@ private
    DECODE-ONE if exit then
    DECODE-GROUP if exit then
    SIMPLE-GROUP if exit then
+   VEX-FMA if exit then
    DECODE-TWO if exit then
    UNKNOWN ;
 

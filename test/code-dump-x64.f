@@ -20,6 +20,7 @@ create LEA-CODE $48 c, $8D c, $44 c, $8D c, $F8 c,
 create FP-CODE $F2 c, $0F c, $10 c, $C1 c,
 create FP-ADD $F2 c, $0F c, $58 c, $C1 c,
 create FP-CVT $F2 c, $48 c, $0F c, $2A c, $C1 c,
+create FP-FMA $C4 c, $42 c, $B1 c, $A9 c, $C2 c,
 create IMM-CODE $48 c, $B8 c, $C3 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,
 create JMP-CODE $E9 c, $FB c, $FF c, $FF c, $FF c,
 create RET-CODE $C3 c,
@@ -95,6 +96,8 @@ private
    s" addsd xmm0, xmm1" s" scalar floating arithmetic" GE-EXPECT-OUT-HAS
    [: FP-CVT 5 >str $2000 X64DIS:DIS1 5 T= ;] GE-CAPTURE-ACTION
    s" cvtsi2sd xmm0, rcx" s" scalar integer conversion" GE-EXPECT-OUT-HAS
+   [: FP-FMA 5 >str $2000 X64DIS:DIS1 5 T= ;] GE-CAPTURE-ACTION
+   s" vfmadd213sd xmm8, xmm9, xmm10" s" VEX prefix and its third register" GE-EXPECT-OUT-HAS
    [: PALIGNR-CODE 7 >str $2000 X64DIS:DIS1 7 T= ;] GE-CAPTURE-ACTION
    s" palignr xmm8, xmm15, 0x4" s" three-byte opcode and its immediate" GE-EXPECT-OUT-HAS ;
 

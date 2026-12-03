@@ -555,6 +555,10 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    XMM8 XMM9 SINK ENC-DIVSD-RR   s" f2450f5ec1" X=
    \ llvm-mc: sqrtsd %xmm9, %xmm8
    XMM8 XMM9 SINK ENC-SQRTSD-RR   s" f2450f51c1" X=
+   \ llvm-mc: vfmadd213sd %xmm2, %xmm1, %xmm0
+   XMM0 XMM1 XMM2 SINK ENC-VFMADD213SD-RR   s" c4e2f1a9c2" X=
+   \ llvm-mc: vfmadd213sd %xmm10, %xmm9, %xmm8
+   XMM8 XMM9 XMM10 SINK ENC-VFMADD213SD-RR   s" c442b1a9c2" X=
    \ llvm-mc: andpd %xmm15, %xmm8
    XMM8 XMM15 SINK ENC-ANDPD-RR   s" 66450f54c7" X=
    \ llvm-mc: xorpd %xmm15, %xmm8
