@@ -6,12 +6,19 @@
 \ LOWER its full lowercase, the span lying outside that vector, whose growth
 \ releases it (Straße folds to strasse but lowercases to straße).
 \ LOWERS-TO? tells whether a span's full lowercase is another span byte for
-\ byte, and LOWER= whether two spans' full lowercases are the same bytes. No
-\ language applies: each scalar maps by itself except U+03A3,
+\ byte, and LOWER= whether two spans' full lowercases are the same bytes.
+\ SIMPLE-UPPER and SIMPLE-LOWER append a span's simple (one-to-one) uppercase
+\ and lowercase, as .NET's ToUpperInvariant and ToLowerInvariant do (ß stays
+\ ß), keeping .NET's exceptions: ı under SIMPLE-UPPER and İ under
+\ SIMPLE-LOWER stay as they are. SIMPLE-CASE= compares two spans' simple
+\ uppercases, with ı and ſ as their own uppercase, as .NET's
+\ OrdinalIgnoreCase does.
+\ No language applies: each scalar maps by itself except U+03A3 under LOWER,
 \ which lowers by Final_Sigma as Rust's str::to_lowercase decides it, to ς
 \ when, past Case_Ignorable scalars, a Cased scalar precedes it and none
-\ follows. Every word walks a span's mapped scalars with NEXT; only FOLD and
-\ LOWER allocate, growing the vector they append to.
+\ follows. Every span word walks a span's mapped scalars with NEXT; only FOLD,
+\ LOWER, SIMPLE-UPPER and SIMPLE-LOWER allocate, growing the vector they
+\ append to.
 \ STORAGE CLASS. PROCESS-WIDE read-only tables; any task may call.
 
 require src/lib/unicode/class.f
@@ -39,15 +46,22 @@ $80 constant ASCII-LIMIT
 $3A3 constant CAPITAL-SIGMA
 $3C3 constant SMALL-SIGMA
 $3C2 constant FINAL-SIGMA
+$131 constant DOTLESS-I
+$130 constant DOTTED-CAPITAL-I
+$17F constant LONG-S
 $C0 constant CONTINUATION-MASK
 $80 constant CONTINUATION-TAG
 21 constant TARGET-BITS
 $1FFFFF constant TARGET-MASK
 
-\ A walk's mode: a span's scalars as they are, folded or lowered.
+\ A walk's mode: a span's scalars as they are, folded, lowered, by simple
+\ uppercase or lowercase, or by OrdinalIgnoreCase's uppercase.
 0 constant AS-IS
 1 constant FOLDING
 2 constant LOWERING
+3 constant SIMPLE-UPPERING
+4 constant SIMPLE-LOWERING
+5 constant ORDINAL-UPPERING
 
 : VALID-LENGTH ( n -- )
    0 < if E-UTF8 throw then ;
@@ -118,9 +132,19 @@ $1FFFFF constant TARGET-MASK
 : MAPPED ( str n n n n -- n )
    {: text:str at:n next:n cp:n mode:n :}
    mode AS-IS = if cp exit then
+   mode SIMPLE-UPPERING = mode ORDINAL-UPPERING = or if
+      cp ASCII-LIMIT < if cp STR:ASCII-UPPER exit then
+      cp DOTLESS-I = if cp exit then
+      mode ORDINAL-UPPERING = cp LONG-S = and if cp exit then
+      cp UNICODE-CASE-DATA:SIMPLE-UPPER-MAPPINGS MAPPING exit
+   then
    cp ASCII-LIMIT < if cp STR:ASCII-LOWER exit then
    mode FOLDING = if
       cp UNICODE-CASE-DATA:FOLD-MAPPINGS MAPPING exit
+   then
+   mode SIMPLE-LOWERING = if
+      cp DOTTED-CAPITAL-I = if cp exit then
+      cp UNICODE-CASE-DATA:SIMPLE-LOWER-MAPPINGS MAPPING exit
    then
    cp CAPITAL-SIGMA = if text at next SIGMA exit then
    cp UNICODE-CASE-DATA:LOWER-MAPPINGS MAPPING ;
@@ -207,6 +231,17 @@ public
    {: left:str right:str :}
    left VALID-UTF8 right VALID-UTF8
    left LOWERING right LOWERING SAME-WALKS? ;
+
+: SIMPLE-UPPER ( str ^VEC:vector<u8> -- )
+   SIMPLE-UPPERING MAP-INTO ;
+
+: SIMPLE-LOWER ( str ^VEC:vector<u8> -- )
+   SIMPLE-LOWERING MAP-INTO ;
+
+: SIMPLE-CASE= ( str str -- bool )
+   {: left:str right:str :}
+   left VALID-UTF8 right VALID-UTF8
+   left ORDINAL-UPPERING right ORDINAL-UPPERING SAME-WALKS? ;
 
 seal-package
 ;package

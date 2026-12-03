@@ -1,8 +1,10 @@
 \ case-generate.f - deterministic Unicode case-mapping source generator.
 \ A scalar's full lowercase is UnicodeData.txt field 13, replaced by the lower
 \ field of an unconditional SpecialCasing.txt row; its full folding is its
-\ CaseFolding.txt C or F row. Both are kept per scalar, packed, and a walk over
-\ every scalar lists those that do not map to themselves, in order. The Cased
+\ CaseFolding.txt C or F row. Its simple uppercase and lowercase are fields 12
+\ and 13, and its simple folding its C or S row, one target each. All five are
+\ kept per scalar, packed, and a walk over every scalar lists those that do not
+\ map to themselves, in order. The Cased
 \ and Case_Ignorable rows of DerivedCoreProperties.txt mark each scalar, and a
 \ walk joins the runs of a mark into ranges.
 
@@ -34,6 +36,9 @@ $1FFFFF constant TARGET-MASK
 \ scalar maps to itself.
 DYNAMIC-BUFFER LOWERS n
 DYNAMIC-BUFFER FOLDS n
+DYNAMIC-BUFFER SIMPLE-UPPERS n
+DYNAMIC-BUFFER SIMPLE-LOWERS n
+DYNAMIC-BUFFER SIMPLE-FOLDS n
 \ Each scalar's CASED-BIT, IGNORABLE-BIT and SPECIAL-BIT, the last set by
 \ its unconditional SpecialCasing.txt row.
 DYNAMIC-BUFFER MARKS n
@@ -54,6 +59,9 @@ CODEGEN:BUFFER OUTPUT
 
 : OUTPUT-PATH$ ( -- str )
    s" src/lib/unicode/case-data.f" ;
+
+: SIMPLE-FOLD-PATH$ ( -- str )
+   s" src/lib/unicode/simple-fold-data.f" ;
 
 : EXPECTED-UNICODE-DIGEST$ ( -- str )
    s" ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f" ;
@@ -123,18 +131,23 @@ CODEGEN:BUFFER OUTPUT
    at @ bit and 0<> if BAD-RANGE then
    at @ bit or at ! ;
 
-\ The 14 fields after a UnicodeData.txt row's code; field 13 is index 12.
-\ Rows ascend; the surrogates' range rows have no lowercase.
+\ Stores the one scalar of a nonempty field in a table cell.
+: SIMPLE! ( n str ^n -- ) {: cp:n f:str at:^ :}
+   f STR:LEN 0= if exit then
+   cp cp UNICODE-CLASS-TOOL:SCALAR-RANGE
+   cp f UNICODE-CLASS-TOOL:PARSE-HEX dup dup UNICODE-CLASS-TOOL:SCALAR-RANGE
+   at TARGETS! ;
+
+\ The 14 fields after a UnicodeData.txt row's code; field 12 is index 11.
+\ Rows ascend; the surrogates' range rows have no case mappings.
 : UNICODE-ROW ( n n str -- ) {: lo:n hi:n s:str :}
    lo hi <> if SYNTAX then
    lo PREVIOUS @ <= if BAD-RANGE then
    lo PREVIOUS !
    s SEMICOLON STR:COUNT-CHAR 13 <> if SYNTAX then
-   s 12 FIELD {: lower:str :}
-   lower STR:LEN 0= if exit then
-   lo lo UNICODE-CLASS-TOOL:SCALAR-RANGE
-   lo lower UNICODE-CLASS-TOOL:PARSE-HEX dup dup UNICODE-CLASS-TOOL:SCALAR-RANGE
-   lo LOWERS TARGETS! ;
+   lo s 12 FIELD lo LOWERS SIMPLE!
+   lo s 12 FIELD lo SIMPLE-LOWERS SIMPLE!
+   lo s 11 FIELD lo SIMPLE-UPPERS SIMPLE! ;
 
 \ `lower; title; upper;` after the code, then a condition list on a
 \ conditional row; only an unconditional row's lower field counts.
@@ -148,15 +161,21 @@ CODEGEN:BUFFER OUTPUT
    lo SPECIAL-BIT MARK!
    lo lower PARSE-TARGETS lo LOWERS TARGETS! ;
 
-\ `status; mapping;` after the code; statuses C and F are full folding.
+\ `status; mapping;` after the code; statuses C and F are full folding, C
+\ and S simple folding.
 : FOLDING-ROW ( n n str -- ) {: lo:n hi:n s:str :}
    lo hi CHECK-SCALAR
    s SEMICOLON STR:COUNT-CHAR 2 <> if SYNTAX then
    s 0 FIELD {: status:str :}
    status STR:LEN 1 <> if SYNTAX then
    status STR:DATA c@ {: c:n :}
-   c [char] S = c [char] T = or if exit then
-   c [char] C = c [char] F = or 0= if SYNTAX then
+   c [char] T = if exit then
+   c [char] C = c [char] F = c [char] S = or or 0= if SYNTAX then
+   c [char] F <> if
+      lo SIMPLE-FOLDS @ 0<> if BAD-RANGE then
+      lo s 1 FIELD lo SIMPLE-FOLDS SIMPLE!
+   then
+   c [char] S = if exit then
    lo FOLDS @ 0<> if BAD-RANGE then
    lo s 1 FIELD PARSE-TARGETS lo FOLDS TARGETS! ;
 
@@ -171,8 +190,14 @@ CODEGEN:BUFFER OUTPUT
 : CLEAR ( -- )
    SCALAR-COUNT LOWERS-RESERVE
    SCALAR-COUNT FOLDS-RESERVE
+   SCALAR-COUNT SIMPLE-UPPERS-RESERVE
+   SCALAR-COUNT SIMPLE-LOWERS-RESERVE
+   SCALAR-COUNT SIMPLE-FOLDS-RESERVE
    SCALAR-COUNT MARKS-RESERVE
-   SCALAR-COUNT 0 ?do 0 i LOWERS ! 0 i FOLDS ! 0 i MARKS ! loop
+   SCALAR-COUNT 0 ?do
+      0 i LOWERS ! 0 i FOLDS ! 0 i MARKS !
+      0 i SIMPLE-UPPERS ! 0 i SIMPLE-LOWERS ! 0 i SIMPLE-FOLDS !
+   loop
    -1 PREVIOUS ! ;
 
 : OUT$ ( str -- )
@@ -206,13 +231,21 @@ CODEGEN:BUFFER OUTPUT
 : MAPPING-COUNT ( [ n -- ^n ] -- n ) {: table :}
    0 SCALAR-COUNT 0 ?do i table execute @ 0<> if 1+ then loop ;
 
-: OUT-MAPPINGS ( str [ n -- ^n ] -- ) {: name:str table :}
+: OUT-ENTRIES ( str [ n -- ^n ] [ n n -- ] -- )
+   {: name:str table line :}
    name table MAPPING-COUNT OUT-HEAD
    SCALAR-COUNT 0 ?do
       i table execute @ {: packed:n :}
-      packed 0<> if i packed OUT-MAPPING then
+      packed 0<> if i packed line execute then
    loop
    OUT-TAIL ;
+
+: OUT-MAPPINGS ( str [ n -- ^n ] -- )
+   [: OUT-MAPPING ;] OUT-ENTRIES ;
+
+\ A simple folding line: the scalar and its one target.
+: OUT-FOLD ( n n -- ) {: cp:n target:n :}
+   s"    " OUT$ cp OUT-N s"  " OUT$ target OUT-N s"  F," OUT-LINE ;
 
 : MARKED? ( n n -- bool ) {: cp:n bit:n :}
    cp MARKS @ bit and 0<> ;
@@ -245,19 +278,23 @@ CODEGEN:BUFFER OUTPUT
    repeat drop
    OUT-TAIL ;
 
-: OUT-PREAMBLE ( -- )
-   s" \ case-data.f - generated Unicode 16.0.0 full case mappings and case properties." OUT-LINE
-   s" \ Generated by tools/unicode/case-generate.f; do not edit." OUT-LINE
-   s" \ Each mapping table holds a scalar and a target cell per entry, sorted by scalar;" OUT-LINE
-   s" \ the target cell packs one to three scalars 21 bits apart, first lowest, then zero." OUT-LINE
-   s" \ Each range table holds sorted, disjoint, inclusive first and last cell pairs." OUT-LINE
+: OUT-PACKAGE ( -- )
    s" " OUT-LINE
    s" require src/lib/prelude.f" OUT-LINE
    s" " OUT-LINE
    s" package UNICODE-CASE-DATA" OUT-LINE
    s" " OUT-LINE
    s" private" OUT-LINE
-   s" " OUT-LINE
+   s" " OUT-LINE ;
+
+: OUT-PREAMBLE ( -- )
+   s" \ case-data.f - generated Unicode 16.0.0 full and simple case mappings and case" OUT-LINE
+   s" \ properties." OUT-LINE
+   s" \ Generated by tools/unicode/case-generate.f; do not edit." OUT-LINE
+   s" \ Each mapping table holds a scalar and a target cell per entry, sorted by scalar;" OUT-LINE
+   s" \ the target cell packs one to three scalars 21 bits apart, first lowest, then zero." OUT-LINE
+   s" \ Each range table holds sorted, disjoint, inclusive first and last cell pairs." OUT-LINE
+   OUT-PACKAGE
    s" : M, ( ^n n n n n -- ^n )" OUT-LINE
    s"    {: at:^ cp:n first:n second:n third:n :}" OUT-LINE
    s"    third 21 lshift second or 21 lshift first or" OUT-LINE
@@ -282,9 +319,23 @@ CODEGEN:BUFFER OUTPUT
    s" " OUT-LINE
    s" LOWER" s" -MAPPINGS" OUT-ACCESSOR
    s" FOLD" s" -MAPPINGS" OUT-ACCESSOR
+   s" SIMPLE-UPPER" s" -MAPPINGS" OUT-ACCESSOR
+   s" SIMPLE-LOWER" s" -MAPPINGS" OUT-ACCESSOR
    s" CASED" s" -RANGES" OUT-ACCESSOR
    s" CASE-IGNORABLE" s" -RANGES" OUT-ACCESSOR
    s" ;package" OUT-LINE ;
+
+: OUT-SIMPLE-FOLD-PREAMBLE ( -- )
+   s" \ simple-fold-data.f - generated Unicode 16.0.0 simple case folding." OUT-LINE
+   s" \ Generated by tools/unicode/case-generate.f; do not edit." OUT-LINE
+   OUT-PACKAGE
+   s" : F, ( ^n n n -- ^n )" OUT-LINE
+   s"    {: at:^ cp:n target:n :}" OUT-LINE
+   s"    cp at ! target at cell+ !" OUT-LINE
+   s"    at 2 cells + ;" OUT-LINE
+   s" " OUT-LINE ;
+
+public
 
 : LOAD-PINNED ( -- )
    CHECK-INPUT-DIGESTS
@@ -298,20 +349,33 @@ CODEGEN:BUFFER OUTPUT
    DERIVED-PATH$ READ-INPUT
    [: DERIVED-ROW ;] UNICODE-CLASS-TOOL:RANGE-ROWS ;
 
-public
-
+\ Renders the tables the last LOAD-PINNED loaded.
 : RENDER ( -- str )
-   LOAD-PINNED
    OUTPUT CODEGEN:RESET
    OUT-PREAMBLE
    s" LOWER" [: LOWERS ;] OUT-MAPPINGS
    s" FOLD" [: FOLDS ;] OUT-MAPPINGS
+   s" SIMPLE-UPPER" [: SIMPLE-UPPERS ;] OUT-MAPPINGS
+   s" SIMPLE-LOWER" [: SIMPLE-LOWERS ;] OUT-MAPPINGS
    s" CASED" CASED-BIT OUT-RANGES
    s" CASE-IGNORABLE" IGNORABLE-BIT OUT-RANGES
    OUT-ACCESSORS
    OUTPUT CODEGEN:CONTENTS ;
 
+\ Writes into RENDER's buffer: RENDER's answer is stale after it.
+: RENDER-SIMPLE-FOLD ( -- str )
+   OUTPUT CODEGEN:RESET
+   OUT-SIMPLE-FOLD-PREAMBLE
+   s" SIMPLE-FOLD" [: SIMPLE-FOLDS ;] [: OUT-FOLD ;] OUT-ENTRIES
+   s" public" OUT-LINE
+   s" " OUT-LINE
+   s" SIMPLE-FOLD" s" -MAPPINGS" OUT-ACCESSOR
+   s" ;package" OUT-LINE
+   OUTPUT CODEGEN:CONTENTS ;
+
 : WRITE-PINNED ( -- )
-   OUTPUT-PATH$ RENDER FS:ATOMIC-WRITE-FILE ;
+   LOAD-PINNED
+   OUTPUT-PATH$ RENDER FS:ATOMIC-WRITE-FILE
+   SIMPLE-FOLD-PATH$ RENDER-SIMPLE-FOLD FS:ATOMIC-WRITE-FILE ;
 
 ;package

@@ -1,10 +1,13 @@
 \ case-verify.f - independent exhaustive verifier for the Unicode case tables.
 \ It reads the four inputs with a parser of its own and checks, for every
-\ scalar, UNICODE:FOLD and UNICODE:LOWER of the scalar alone against
-\ CaseFolding.txt, UnicodeData.txt and SpecialCasing.txt; its Cased and
-\ Case_Ignorable ranges against DerivedCoreProperties.txt; and how it sets a
-\ following and a preceding U+03A3 by Final_Sigma. It then compares the table
-\ with a fresh byte-identical regeneration.
+\ scalar alone: UNICODE:FOLD against CaseFolding.txt; UNICODE:LOWER against
+\ UnicodeData.txt and SpecialCasing.txt; UNICODE:SIMPLE-UPPER,
+\ UNICODE:SIMPLE-LOWER and UNICODE:SIMPLE-CASE= against UnicodeData.txt and
+\ .NET's three exceptions; the simple folding table against CaseFolding.txt.
+\ It checks the Cased and Case_Ignorable ranges against
+\ DerivedCoreProperties.txt and how UNICODE:LOWER sets a following and a
+\ preceding U+03A3 by Final_Sigma, then compares both generated files with a
+\ fresh byte-identical regeneration.
 
 require src/lib/prelude.f
 require src/lib/string.f
@@ -15,6 +18,7 @@ require src/lib/vector.f
 require src/lib/unicode.f
 require tools/unicode/case-generate.f
 require src/lib/unicode/case-data.f
+require src/lib/unicode/simple-fold-data.f
 require tools/unicode/class-generate.f
 
 package UNICODE-CASE-VERIFY
@@ -36,14 +40,25 @@ $DFFF constant SURROGATE-LAST
 46 constant DOT
 32 constant SPACE
 64 constant CAPACITY
+\ .NET's exceptions to UnicodeData: ToUpperInvariant keeps U+0131,
+\ ToLowerInvariant keeps U+0130, and OrdinalIgnoreCase takes U+0131 and
+\ U+017F as their own uppercase.
+$131 constant DOTLESS-I
+$130 constant DOTTED-CAPITAL-I
+$17F constant LONG-S
 
 \ Each scalar's mapping in four cells: its target count, zero when it maps
 \ to itself, then up to three targets.
 DYNAMIC-BUFFER LOWER-TRUTH n
 DYNAMIC-BUFFER FOLD-TRUTH n
+DYNAMIC-BUFFER SIMPLE-UPPER-TRUTH n
+DYNAMIC-BUFFER SIMPLE-LOWER-TRUTH n
+DYNAMIC-BUFFER SIMPLE-FOLD-TRUTH n
 \ Each scalar's CASED-BIT and IGNORABLE-BIT, from the source and the table.
 DYNAMIC-BUFFER PROP-TRUTH n
 DYNAMIC-BUFFER PROP-TABLE n
+\ Each scalar's target in the simple folding table, else the scalar.
+DYNAMIC-BUFFER SIMPLE-FOLD-TABLE n
 create INPUT CAPACITY allot
 create WANT CAPACITY allot
 \ The mapping under check; CHECK-ALL-SCALARS makes and deletes it.
@@ -63,6 +78,9 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
 
 : DATA-PATH$ ( -- str )
    s" src/lib/unicode/case-data.f" ;
+
+: SIMPLE-FOLD-PATH$ ( -- str )
+   s" src/lib/unicode/simple-fold-data.f" ;
 
 : CHECK-DIGESTS ( -- )
    UNICODE-PATH$
@@ -142,9 +160,14 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
 
 : UNICODE-LINE ( str -- ) {: row:str :}
    row 0 FIELD-AT {: code:str next:n :}
-   next 12 0 ?do row swap FIELD-AT {: f:str after:n :} after loop
-   row swap FIELD-AT {: lower:str after:n :}
+   next 11 0 ?do row swap FIELD-AT {: f:str after:n :} after loop
+   row swap FIELD-AT {: upper:str after:n :}
+   row after FIELD-AT {: lower:str after2:n :}
+   upper STR:LEN 0<> if
+      code PARSE-HEX upper [: SIMPLE-UPPER-TRUTH ;] TRUTH!
+   then
    lower STR:LEN 0= if exit then
+   code PARSE-HEX lower [: SIMPLE-LOWER-TRUTH ;] TRUTH!
    code PARSE-HEX lower [: LOWER-TRUTH ;] TRUTH! ;
 
 \ Only an unconditional row, whose fifth field is empty, sets a lowercase.
@@ -161,6 +184,9 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
    row 0 FIELD-AT {: code:str next:n :}
    row next FIELD-AT {: status:str next2:n :}
    row next2 FIELD-AT {: mapping:str next3:n :}
+   status s" C" STR:= status s" S" STR:= or if
+      code PARSE-HEX mapping [: SIMPLE-FOLD-TRUTH ;] TRUTH!
+   then
    status s" C" STR:= status s" F" STR:= or 0= if exit then
    code PARSE-HEX mapping [: FOLD-TRUTH ;] TRUTH! ;
 
@@ -191,11 +217,17 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
 : CLEAR ( -- )
    SCALAR-COUNT 4 * LOWER-TRUTH-RESERVE
    SCALAR-COUNT 4 * FOLD-TRUTH-RESERVE
+   SCALAR-COUNT 4 * SIMPLE-UPPER-TRUTH-RESERVE
+   SCALAR-COUNT 4 * SIMPLE-LOWER-TRUTH-RESERVE
+   SCALAR-COUNT 4 * SIMPLE-FOLD-TRUTH-RESERVE
    SCALAR-COUNT PROP-TRUTH-RESERVE
    SCALAR-COUNT PROP-TABLE-RESERVE
+   SCALAR-COUNT SIMPLE-FOLD-TABLE-RESERVE
    SCALAR-COUNT 0 ?do
       0 i 4 * LOWER-TRUTH ! 0 i 4 * FOLD-TRUTH !
-      0 i PROP-TRUTH ! 0 i PROP-TABLE !
+      0 i 4 * SIMPLE-UPPER-TRUTH ! 0 i 4 * SIMPLE-LOWER-TRUTH !
+      0 i 4 * SIMPLE-FOLD-TRUTH !
+      0 i PROP-TRUTH ! 0 i PROP-TABLE ! i i SIMPLE-FOLD-TABLE !
    loop ;
 
 : LOAD-TRUTH ( -- )
@@ -235,6 +267,30 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
    INPUT size >str GOT @ map execute
    cp truth EXPECTED {: want:n :}
    GOT @ VEC:BYTES WANT want >str STR:= 0= if MISMATCH then ;
+
+\ Checks that the map leaves a scalar of INPUT as it is.
+: CHECK-KEPT ( n [ str ^VEC:vector<u8> -- ] -- ) {: size:n map :}
+   GOT @ 0 VEC:RESIZE
+   INPUT size >str GOT @ map execute
+   GOT @ VEC:BYTES INPUT size >str STR:= 0= if MISMATCH then ;
+
+\ A scalar's one target in a truth, else the scalar.
+: ONE-TARGET ( n [ n -- ^n ] -- n ) {: cp:n truth :}
+   cp 4 * truth execute @ {: count:n :}
+   count 1 > if MISMATCH then
+   count 0= if cp exit then
+   cp 4 * 1+ truth execute @ ;
+
+\ The scalar OrdinalIgnoreCase compares a scalar by.
+: CASE-KEY ( n -- n ) {: cp:n :}
+   cp DOTLESS-I = cp LONG-S = or if cp exit then
+   cp [: SIMPLE-UPPER-TRUTH ;] ONE-TARGET ;
+
+\ Checks UNICODE:SIMPLE-CASE= of the scalar cp in INPUT and another.
+: CHECK-CASE= ( n n n -- ) {: cp:n size:n other:n :}
+   other WANT ENCODE WANT - {: want:n :}
+   INPUT size >str WANT want >str UNICODE:SIMPLE-CASE= bool>n
+   cp CASE-KEY other CASE-KEY = bool>n <> if MISMATCH then ;
 
 \ Lowers INPUT up to an end into GOT; answers the lowercase's length.
 : LOWER-INPUT ( ^u8 -- n ) {: end:^ :}
@@ -279,6 +335,18 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
    cp INPUT ENCODE INPUT - {: size:n :}
    cp size [: UNICODE:FOLD ;] [: FOLD-TRUTH ;] CHECK-MAP
    cp size [: UNICODE:LOWER ;] [: LOWER-TRUTH ;] CHECK-MAP
+   cp DOTLESS-I = if
+      size [: UNICODE:SIMPLE-UPPER ;] CHECK-KEPT
+   else
+      cp size [: UNICODE:SIMPLE-UPPER ;] [: SIMPLE-UPPER-TRUTH ;] CHECK-MAP
+   then
+   cp DOTTED-CAPITAL-I = if
+      size [: UNICODE:SIMPLE-LOWER ;] CHECK-KEPT
+   else
+      cp size [: UNICODE:SIMPLE-LOWER ;] [: SIMPLE-LOWER-TRUTH ;] CHECK-MAP
+   then
+   cp size cp [: SIMPLE-UPPER-TRUTH ;] ONE-TARGET CHECK-CASE=
+   cp size cp [: SIMPLE-LOWER-TRUTH ;] ONE-TARGET CHECK-CASE=
    cp CHECK-SIGMA ;
 
 : CHECK-ALL-SCALARS ( -- )
@@ -307,10 +375,31 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
       i PROP-TABLE @ i PROP-TRUTH @ <> if MISMATCH then
    loop ;
 
+\ Checks that the simple folding table's scalars rise, each with one target,
+\ and that each scalar's entry, else the scalar, is its truth.
+: CHECK-SIMPLE-FOLDS ( -- )
+   UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS {: table:^ count:n :}
+   -1 count 0 ?do
+      {: last:n :}
+      table i 2 * cells + @ table i 2 * cells + cell+ @ {: cp:n target:n :}
+      cp last <= cp SCALAR? 0= or if MISMATCH then
+      target SCALAR? 0= if MISMATCH then
+      target cp SIMPLE-FOLD-TABLE !
+      cp
+   loop drop
+   SCALAR-COUNT 0 ?do
+      i SIMPLE-FOLD-TABLE @ i [: SIMPLE-FOLD-TRUTH ;] ONE-TARGET <> if
+         MISMATCH
+      then
+   loop ;
+
+: CHECK-FILE ( str str -- ) {: generated:str path:str :}
+   path READ-INPUT generated STR:= 0= if MISMATCH then ;
+
 : CHECK-REGENERATION ( -- )
-   UNICODE-CASE-TOOL:RENDER {: generated:str :}
-   DATA-PATH$ READ-INPUT {: buf:str :}
-   generated buf STR:= 0= if MISMATCH then ;
+   UNICODE-CASE-TOOL:LOAD-PINNED
+   UNICODE-CASE-TOOL:RENDER DATA-PATH$ CHECK-FILE
+   UNICODE-CASE-TOOL:RENDER-SIMPLE-FOLD SIMPLE-FOLD-PATH$ CHECK-FILE ;
 
 public
 
@@ -318,6 +407,7 @@ public
    CHECK-DIGESTS
    LOAD-TRUTH
    CHECK-RANGES
+   CHECK-SIMPLE-FOLDS
    CHECK-ALL-SCALARS
    CHECK-REGENERATION ;
 

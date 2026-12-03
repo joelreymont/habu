@@ -33,6 +33,18 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    OUT @ UNICODE:LOWER
    OUT @ VEC:BYTES expected T$= ;
 
+: SIMPLE-UPPERED= ( str str -- )
+   {: expected:str :}
+   OUT @ 0 VEC:RESIZE
+   OUT @ UNICODE:SIMPLE-UPPER
+   OUT @ VEC:BYTES expected T$= ;
+
+: SIMPLE-LOWERED= ( str str -- )
+   {: expected:str :}
+   OUT @ 0 VEC:RESIZE
+   OUT @ UNICODE:SIMPLE-LOWER
+   OUT @ VEC:BYTES expected T$= ;
+
 : CANARY! ( -- )
    OUT @ 0 VEC:RESIZE s" ab" OUT @ VEC:APPEND ;
 
@@ -65,6 +77,10 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    s" ΟΔΟΣ" s" οδος" LOWER= TTRUE
    [: s\" x\xFF" s" x" LOWER= drop ;] E-UTF8 TTHROWSQ
    [: s" x" s\" x\xFF" LOWER= drop ;] E-UTF8 TTHROWSQ ;
+
+: SAME-SIMPLE-CASE ( -- )
+   s" ß" s" SS" SIMPLE-CASE= TFALSE
+   [: s\" x\xFF" s" x" SIMPLE-CASE= drop ;] E-UTF8 TTHROWSQ ;
 
 : CHUNK$ ( -- str )
    8 RND% case
@@ -188,6 +204,9 @@ s\" A\zB" s\" a\zb" LOWERED=
 s" @AZ[`az{ MiXeD" s" @az[`az{ mixed" LOWERED=
 LOWER-PREFLIGHT
 SAME-LOWER
+s" Straße" s" STRAßE" SIMPLE-UPPERED=
+s" ΑΣ ΟΔΟΣ Σ" s" ασ οδοσ σ" SIMPLE-LOWERED=
+SAME-SIMPLE-CASE
 RANDOM-FOLDS
 DELETE-VECTORS
 T-REPORT
