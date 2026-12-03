@@ -189,6 +189,7 @@ create BORROWED-BUF 3 allot             \ FORM$'s length
 create ADDR-BUF 16 allot                \ an address's bytes, network order
 $40 constant SOFT-LIMIT                 \ the descriptor limit the starved start sets
 0 constant F-DUPFD                      \ the same number on Linux and macOS
+1 constant F-GETFD                      \ answers FD_CLOEXEC, 1 on Linux and macOS, when set
 SOFT-LIMIT TYPED-BUFFER FILLER n
 variable FILLED                         \ FILLER's descriptors still open
 variable SAVED-LIMIT                    \ the soft limit the run started with
@@ -1750,6 +1751,8 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject PRIME-FETCH
    s" INIT's pooled connection carries keepalive and the dead-peer limit" T-LABEL
    subject LIMITED
+   s" a CURL connection's socket closes on exec" T-LABEL
+   subject ACTIVE-SOCKET F-GETFD 0 fcntl 1 T=
    subject CURL:RESET EXPECT-OK
    subject PATH-RETRY$ URL-FOR CURL:URL! EXPECT-OK
    subject true CURL:FRESH-CONNECT! EXPECT-OK

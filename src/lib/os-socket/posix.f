@@ -67,6 +67,7 @@ FUNCTION: QUEUED ioctl ( n n ^u8 -- i32 )
 
 private
 
+$80000 constant SOCK-CLOEXEC       \ Linux's: socket(2)'s type flag for a socket no child inherits.
 $80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.
 TASK:+USER POLLFD-ROW FD:pollfd
 
@@ -83,9 +84,10 @@ public
 \ F_SETFD in SOCKET and ACCEPT.
 : NONBLOCK ( n -- ) true OS-FILE:NONBLOCK! drop ;
 
-: SOCKET ( n n n -- n )
-   SOCKET-CALL {: fd:n :}
-   HB-TARGET-MACOS? fd 0 >= and if fd OS-FILE:CLOEXEC! drop then
+: SOCKET ( n n n -- n ) {: family:n type:n protocol:n :}
+   HB-TARGET-LINUX? if family type SOCK-CLOEXEC or protocol SOCKET-CALL exit then
+   family type protocol SOCKET-CALL {: fd:n :}
+   fd 0 >= if fd OS-FILE:CLOEXEC! drop then
    fd ;
 
 : ACCEPT ( n ^u8 ^u8 -- n )
