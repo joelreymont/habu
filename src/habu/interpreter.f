@@ -456,14 +456,20 @@ variable ANSWERED
    INP-CELL ADDR!
    found ;
 
+public
+\ Writes the record of the comment its opener t, a `(`, opens and never closes,
+\ through its help and leaves it open: the caller ends it.
+: COMMENT-REJECT ( str -- ) {: t:str :}
+   s" E-UNTERMINATED-COMMENT" REJECTION:OPEN
+   s" the comment " SAY  t TICKS  s"  opens is never closed" SAY
+   t REJECTION:AT  s" the comment opens here" SAY
+   REJECTION:HELP  s" close the comment with " SAY  s" )" TICKS ;
+private
+
 \ The cursor goes back to the `(`, so the input's line is the comment's.
 : UNCLOSED ( -- )
    TKA-CELL CELL@ INP-CELL CELL!
-   s" E-UNTERMINATED-COMMENT" REJECTION:OPEN
-   s" the comment " SAY  TOKEN$ TICKS  s"  opens is never closed" SAY
-   TOKEN$ REJECTION:AT  s" the comment opens here" SAY
-   REJECTION:HELP  s" close the comment with " SAY  s" )" TICKS
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
+   TOKEN$ COMMENT-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : COMMENT? ( -- bool )
    TKL-CELL CELL@ 1 <> if false exit then

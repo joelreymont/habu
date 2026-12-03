@@ -946,9 +946,8 @@ multi-cell type rationale is `docs/design.md` "Types".
 - **A `STRUCTURE`, `ENUM`, `SUMTYPE` or `MUTUAL` body is parsed by its
   definer.** It takes `\` and `( … )` comments as code does, on the load and
   in `tools/check.f`: a comment beside a `FIELD` or `VARIANT` line declares
-  nothing. An unclosed `(` runs to the end of the input: the load rejects it
-  `E-UNTERMINATED-COMMENT`, and `tools/check.f` the declaration it leaves
-  open, `E-BAD-DECLARATION`.
+  nothing. An unclosed `(` runs to the end of the input and is rejected
+  `E-UNTERMINATED-COMMENT`, on the load and in `tools/check.f`.
 - **A `FIELD` holds a value, not a body.** A payload is a type expression
   (letter param, concrete cell type, `^T`, closed arity-0 family, applied
   family such as `option<n>`, or a quotation `[ in -- out ]`). A quotation

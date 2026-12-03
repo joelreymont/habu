@@ -19,26 +19,26 @@
 \ granted by an include's dropped require, a call only a text's require
 \ would grant, and a call in a file a text included, once the file's own text
 \ includes it. A build keeps the kernel of a builder a text ran. tools/check.f
-\ --verify-only gives each file the load's verdict, at the same place: a call
-\ in a body, a top-level token, a `;` that closes no definition, a tick, an
-\ EXPORT operand, one after a body, an `is` target, a TRUSTED: body or its clause, a word hb carries that another
-\ file called first and a top-level definer: learned, a storage definer of a library, or FUNCTION:,
-\ whether or not a `using` shadows it. It checks the rest after a definer it
-\ rejects. A text a word evaluates and a body a definer renders are no file's:
-\ their calls are not judged and a require the text makes grants the file that
-\ evaluates it nothing, while the words they define are that file's. So are
-\ the types a definer's own text or its generates: row names. The
-\ file's own tokens are judged after such a text, one that throws too, and in
-\ such a body. A scan
-\ that follows no requires, of a buffer or the child's --index, is judged as
-\ no file's. A `names:` row's target and a name in a literal are no call. A
-\ part's top-level call stays fresh warm while its file is required, and
-\ rejects warm once it is not. A file loads with the require its rejection
-\ suggests, of an engine file whose name its own root holds, of a file whose
-\ path holds blanks and after the file moves its root, and is told a file
-\ only the working directory holds by its name there, unless the engine root
-\ holds that name. It is told a file hb carries by its name from a root that
-\ lacks that name where the engine root's src is a symlink.
+\ --verify-only gives each file the load's verdict, at the same place: a call in
+\ a body, a top-level token, a `;` that closes no definition, a tick, an EXPORT
+\ operand, one after a body, an `is` target, a TRUSTED: body or its clause, a
+\ word hb carries that another file called first, a `(` comment the source ends
+\ inside, at top level or in a body, and a top-level definer: learned, a storage
+\ definer of a library, or FUNCTION:, whether or not a `using` shadows it. It
+\ checks the rest after a definer it rejects. A text a word evaluates and a body
+\ a definer renders are no file's: their calls are not judged and a require the
+\ text makes grants the file that evaluates it nothing, while the words they
+\ define are that file's. So are the types a definer's own text or its
+\ generates: row names. The file's own tokens are judged after such a text, one
+\ that throws too, and in such a body. A scan that follows no requires, of a
+\ buffer or the child's --index, is judged as no file's. A `names:` row's target
+\ and a name in a literal are no call. A part's top-level call stays fresh warm
+\ while its file is required, and rejects warm once it is not. A file loads with
+\ the require its rejection suggests, of an engine file whose name its own root
+\ holds, of a file whose path holds blanks and after the file moves its root,
+\ and is told a file only the working directory holds by its name there, unless
+\ the engine root holds that name. It is told a file hb carries by its name from
+\ a root that lacks that name where the engine root's src is a symlink.
 \ hb-build.f and check.f read their argv, so they are spawned, one process per
 \ file.
 
@@ -318,6 +318,9 @@ private
 
 : FUNCTION-HEAD ( -- str )
    s" error[E-UNREQUIRED]: `FUNCTION:` is defined in `src/lib/ffi-abi.f`, which `test/fixtures/require-check/function-bad.f` does not require" ;
+
+: COMMENT-HEAD ( -- str )
+   s" error[E-UNTERMINATED-COMMENT]: the comment `(` opens is never closed" ;
 
 : SHADOW-HEAD ( -- str )
    s" error[E-UNREQUIRED]: `CWORK-BUFFER` is defined in `src/compiler/workspace.f`, which `test/fixtures/require-check/shadow-bad.f` does not require" ;
@@ -757,6 +760,13 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    f VERIFY EXIT-STATUS:REJECTED T=
    h ERR-HAS  p ERR-HAS ;
 
+\ check.f --verify-only stops in the file f with no rejection, naming head and
+\ place.
+: VERIFY-STOPS ( CMD:command str str str -- CMD:command )
+   {: f:str h:str p:str :}
+   f VERIFY EXIT-STATUS:FAILURE T=
+   h ERR-HAS  p ERR-HAS ;
+
 : USE-CASES ( CMD:command -- CMD:command )
    s" check.f --verify-only rejects a top-level token as the load does" T-LABEL
    s" test/fixtures/require-check/top-bad.f" TOP-HEAD
@@ -782,6 +792,24 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and a word hb carries that another file called first" T-LABEL
    s" test/fixtures/require-check/exists-again.f" EXISTS-AGAIN-HEAD
    s" require-check/exists-again.f:6:29" VERIFY-REJECTS
+   s" and a comment the source ends inside at top level" T-LABEL
+   s" test/fixtures/require-check/comment-top.f" COMMENT-HEAD
+   s" require-check/comment-top.f:2:1" VERIFY-REJECTS
+   s" and in a body" T-LABEL
+   s" test/fixtures/require-check/comment-body.f" COMMENT-HEAD
+   s" require-check/comment-body.f:2:22" VERIFY-REJECTS
+   s" and leaves to the run a comment the word it stops at reads" T-LABEL
+   s" test/fixtures/require-check/stop-comment.f"
+   s" warning[W-CHECK-STOPPED]: the check leaves the source after `RVF2` to the run"
+   s" require-check/stop-comment.f:3:1" VERIFY-STOPS
+   s" and one a false [if] skips" T-LABEL
+   s" test/fixtures/require-check/if-comment.f"
+   s" warning[W-CHECK-STOPPED]: the check leaves the source after `[if]` to the run"
+   s" require-check/if-comment.f:2:7" VERIFY-STOPS
+   s" and a bad escape a false [if] skips" T-LABEL
+   s" test/fixtures/require-check/if-escape.f"
+   s" warning[W-CHECK-STOPPED]: the check leaves the source after `[if]` to the run"
+   s" require-check/if-escape.f:2:7" VERIFY-STOPS
    s" and a learned definer at top level" T-LABEL
    s" test/fixtures/require-check/definer-bad.f" DEFINER-HEAD
    s" require-check/definer-bad.f:4:3" VERIFY-REJECTS

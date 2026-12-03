@@ -886,8 +886,8 @@ s" error[E-UNDEFINED]: cannot find word `RPCM:GONE`"
    s" :13:21" s" not found" EC-RECORD
 \ An unclosed `(` runs to the end of input, as in code, and the rejection
 \ is placed at it.
-s" error[E-BAD-DECLARATION]: bad enum declaration `rpdangle`"
-   s" :14:23" s" missing variant name" EC-RECORD
+s" error[E-UNTERMINATED-COMMENT]: the comment `(` opens is never closed"
+   s" :14:23" s" the comment opens here" EC-RECORD
 FS:CLEANUP-RUN
 ;package
 

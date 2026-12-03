@@ -698,12 +698,20 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
    s STR:DATA c@ 40 = IF 41 EXIT THEN
    0 ;
 
+\ Skips the comment the token t opens, which byte ch ends; a `\` comment also
+\ ends at the source's end.
+: SKIP-COMMENT ( str n -- ) {: t:str ch:n :}
+   ch SKIP-PAST
+   FOUND @ 0=  ch 41 =  and IF
+      t INTERPRETER:COMMENT-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
+   THEN ;
+
 : NEXT ( -- str )
    BEGIN
       NEXT-RAW
       dup STR:LEN 0= IF EXIT THEN
       dup SHEBANG? IF drop 10 SKIP-PAST ELSE
-      dup COMMENT-END dup 0<> IF nip SKIP-PAST ELSE drop
+      dup COMMENT-END dup 0<> IF SKIP-COMMENT ELSE drop
       SKIP-STRINGS @ 0= IF dup LOCAL? IF EXIT THEN THEN
       SKIP-STRINGS @ 0= 0= IF
          dup ESCAPED-STRING-OPENER? IF LIT-KIND SKIP-ESCAPED-QUOTE RECORD-ESCAPED-STRING ELSE
@@ -2664,7 +2672,7 @@ variable SUM-VAR-NEXT
    BEGIN
       NEXT-RAW dup COMMENT-END dup 0<>
    WHILE
-      nip SKIP-PAST CSR-SKIPPED
+      SKIP-COMMENT CSR-SKIPPED
    REPEAT
    drop ;
 
@@ -4571,7 +4579,8 @@ variable ARM-RESUME
    0 SHADOWED !  0 RETIRED !  0 NEWEST-SYM !
    TOP-CLOSE
    BEGIN
-      NEXT-SCAN dup STR:LEN 0 > TICK-REMAINDER @ 0= and WHILE
+      TICK-REMAINDER @ IF NULL-PTR 0 >str ELSE NEXT-SCAN THEN
+      dup STR:LEN 0 > WHILE
       TOP-DUE
       dup dup STR:LEN TOP-CUR-U !  STR:DATA TOP-CUR-A !
       [: TOP-CUR-A @ TOP-CUR-U @ >str SCAN-TOP ;] REJECTION:READING
