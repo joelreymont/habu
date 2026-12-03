@@ -47,14 +47,23 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                 THEN term - 'datatype' ELSE term END
 $$;
 
--- A value without a zone is UTC's, the implicit timezone. Years are 0001 to
--- 294276, PostgreSQL's range, and fractions past a microsecond are cut. One out
--- of range is no instant; pg_input_is_valid tells without a subtransaction.
+-- A value without a zone is UTC's, the implicit timezone. Both XSD 1.1 and
+-- PostgreSQL use the proleptic Gregorian calendar, XSD's year 0000 being
+-- PostgreSQL's 1 BC and -Y its (Y+1) BC. Fractions past a microsecond are cut.
+-- A value whose instant or zone-less reading is outside PostgreSQL's range,
+-- 4714-11-24 BC (XSD -4713-11-24) to 294276, is no instant, so every instant
+-- has a clock; pg_input_is_valid tells without a subtransaction, and reads a
+-- timestamp without its zone. Only a year -4713, 294276 or 294277 can have one
+-- reading in range and not the other: 294276-12-31T24:00:00 reads as 294277.
+-- A form longer than 16,383 bytes is no instant, as it is no number: so the
+-- year's cast cannot raise.
 CREATE FUNCTION sparql.instant(value text,datatype text) RETURNS timestamptz
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE year numeric;
 BEGIN
-    IF (strpos(value,'T')>0)<>(datatype='http://www.w3.org/2001/XMLSchema#dateTime') THEN RETURN NULL; END IF;
-    IF value !~ '^([1-9][0-9]*)?[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]+)?)?(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?$' THEN RETURN NULL; END IF;
+    IF (strpos(value,'T')>0)<>(datatype='http://www.w3.org/2001/XMLSchema#dateTime')
+       OR octet_length(value)>16383 THEN RETURN NULL; END IF;
+    IF value !~ '^-?([1-9][0-9]*)?[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-5][0-9](\.[0-9]+)?)?(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?$' THEN RETURN NULL; END IF;
     IF substr(split_part(value,'.',2),7,1) NOT IN ('','Z','+','-') THEN
         -- XSD 1.1: the end of a day, 24:00:00, has no fraction but zeros.
         IF value ~ 'T24:00:00\.0*[1-9]' THEN RETURN NULL; END IF;
@@ -63,7 +72,11 @@ BEGIN
     -- PostgreSQL reads no date with a zone west of UTC.
     IF value LIKE '%-__-__-__:__' THEN value := left(value,-6) || 'T00:00:00' || right(value,6); END IF;
     value := value || CASE WHEN value LIKE '%Z' OR value LIKE '%+__:__' OR value LIKE '%-__:__' THEN '' ELSE 'Z' END;
-    RETURN CASE WHEN pg_input_is_valid(value,'timestamptz') THEN value::timestamptz END;
+    year := substring(value FROM '^-?[0-9]+')::numeric;
+    IF year<=0 THEN value := '000' || (1-year)::text || substring(value FROM '^-?[0-9]+(.*)$') || ' BC'; END IF;
+    RETURN CASE WHEN pg_input_is_valid(value,'timestamptz')
+                     AND (year BETWEEN -4712 AND 294275 OR pg_input_is_valid(value,'timestamp'))
+                THEN value::timestamptz END;
 END $$;
 
 -- An xsd:time compares as its instant on XSD 1.1's reference date 1972-12-31.
@@ -825,26 +838,47 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT sparql.term(value::text,'literal','http://www.w3.org/2001/XMLSchema#integer')
 $$;
 
-CREATE FUNCTION sparql.year(term jsonb) RETURNS jsonb
+-- A dateTime's, date's, gYearMonth's or gYear's year, month and day as
+-- xsd:integer lexical forms, NULL for a part its type lacks; NULL for any
+-- other or invalid term. A dateTime's are its clock's, so 24:00:00 starts
+-- the next day; the rest are read from the lexical form, which XSD 1.1
+-- reads with any signed year, a year 0 and the proleptic Gregorian leap
+-- years. A form longer than 16,383 bytes is no date, as it is no number: so
+-- the cast cannot raise.
+CREATE FUNCTION sparql.calendar(term jsonb) RETURNS text[]
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE part integer := extract(year FROM sparql.clock(term));
+DECLARE x constant text := 'http://www.w3.org/2001/XMLSchema#'; at timestamp := sparql.clock(term);
+        parts text[]; year numeric := extract(year FROM at); month integer; day integer;
 BEGIN
-    RETURN sparql.integer(part);
+    -- extract gives the year of (Y+1) BC as -(Y+1).
+    IF at IS NOT NULL THEN RETURN ARRAY[year+(year<0)::integer,extract(month FROM at),extract(day FROM at)]::text[]; END IF;
+    IF term->>'type'<>'literal' OR term ? 'xml:lang' OR octet_length(term->>'value')>16383 THEN RETURN NULL; END IF;
+    parts := regexp_match(term->>'value','^(-?(?:[1-9][0-9]*)?[0-9]{4})' ||
+        CASE term->>'datatype' WHEN x || 'date' THEN '-([0-9]{2})-([0-9]{2})'
+            WHEN x || 'gYearMonth' THEN '-([0-9]{2})()' WHEN x || 'gYear' THEN '()()' END ||
+        '(?:Z|[+-](?:0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?$');
+    IF parts IS NULL THEN RETURN NULL; END IF;
+    year := parts[1]::numeric; month := nullif(parts[2],'')::integer; day := nullif(parts[3],'')::integer;
+    IF month NOT BETWEEN 1 AND 12 OR day NOT BETWEEN 1 AND (CASE
+        WHEN month=2 THEN CASE WHEN year%4=0 AND (year%100<>0 OR year%400=0) THEN 29 ELSE 28 END
+        WHEN month IN (4,6,9,11) THEN 30 ELSE 31 END) THEN RETURN NULL; END IF;
+    RETURN ARRAY[year::text,month::text,day::text];
 END $$;
+
+CREATE FUNCTION sparql.year(term jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT sparql.term((sparql.calendar(term))[1],'literal','http://www.w3.org/2001/XMLSchema#integer')
+$$;
 
 CREATE FUNCTION sparql.month(term jsonb) RETURNS jsonb
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE part integer := extract(month FROM sparql.clock(term));
-BEGIN
-    RETURN sparql.integer(part);
-END $$;
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT sparql.term((sparql.calendar(term))[2],'literal','http://www.w3.org/2001/XMLSchema#integer')
+$$;
 
 CREATE FUNCTION sparql.day(term jsonb) RETURNS jsonb
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE part integer := extract(day FROM sparql.clock(term));
-BEGIN
-    RETURN sparql.integer(part);
-END $$;
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT sparql.term((sparql.calendar(term))[3],'literal','http://www.w3.org/2001/XMLSchema#integer')
+$$;
 
 CREATE FUNCTION sparql.hours(term jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$

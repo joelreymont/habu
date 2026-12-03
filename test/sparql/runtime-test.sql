@@ -113,13 +113,31 @@ BEGIN
     IF sparql.timezone(sparql.term('2026-11-13T10:20:30+02:30','literal',x || 'dateTime'))->>'value' IS DISTINCT FROM 'PT2H30M' THEN RAISE EXCEPTION 'timezone'; END IF;
     IF sparql.sha256(sparql.term('abc'))->>'value' IS DISTINCT FROM 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN RAISE EXCEPTION 'SHA256'; END IF;
     IF sparql.year(sparql.term('2024-01-01T00:00:00Z')) IS NOT NULL
-       OR sparql.year(sparql.term('2024-01-01','literal',x || 'date')) IS NOT NULL
        OR sparql.substr(sparql.term('abcd'),one,sparql.term('invalid')) IS NOT NULL
        OR sparql.substr(sparql.term('abcd'),decimal) IS NOT NULL
        OR sparql.regex(sparql.term('a'),sparql.term('a'),one) IS NOT NULL
        OR sparql.replace(max_bytes,sparql.term('a'),sparql.term(''),sparql.term('-')) IS NOT NULL
        OR sparql.sha256('{"type":"literal","value":"a","xml:lang":"en"}'::jsonb) IS NOT NULL
        THEN RAISE EXCEPTION 'function argument and pattern errors'; END IF;
+    IF EXISTS (SELECT FROM (VALUES ('date','2025-03-14',2025,3,14),('date','2024-02-29Z',2024,2,29),
+            ('date','2025-12-31-05:00',2025,12,31),('date','12345-06-07+14:00',12345,6,7),
+            ('date','-0044-03-15',-44,3,15),('date','-0400-02-29',-400,2,29),
+            ('gYearMonth','2025-07',2025,7,NULL),('gYearMonth','-0001-12Z',-1,12,NULL),
+            ('gYear','2025',2025,NULL,NULL),('gYear','-0500',-500,NULL,NULL),('gYear','0000',0,NULL,NULL),
+            ('dateTime','2025-12-31T24:00:00Z',2026,1,1),
+            ('date','2025-02-29',NULL,NULL,NULL),('date','-0100-02-29',NULL,NULL,NULL),
+            ('date','2025-13-01',NULL,NULL,NULL),('gYearMonth','2025-00',NULL,NULL,NULL),
+            ('gYear','02025',NULL,NULL,NULL),('gYear','25',NULL,NULL,NULL),
+            ('time','10:00:00',NULL,NULL,NULL),('gMonthDay','--03-14',NULL,NULL,NULL),
+            ('gMonth','--03',NULL,NULL,NULL),('gDay','---14',NULL,NULL,NULL),
+            ('string','2025-03-14',NULL,NULL,NULL),('gYear',repeat('9',131073),NULL,NULL,NULL),
+            ('dateTime',repeat('9',131073) || '-01-01T00:00:00Z',NULL,NULL,NULL),
+            ('date','2025-04-31',NULL,NULL,NULL),('date','2025-03-14+14:01',NULL,NULL,NULL)) v(kind,value,y,m,d)
+          CROSS JOIN LATERAL (SELECT sparql.term(value,'literal',x || kind) AS term) a
+          WHERE sparql.year(term) IS DISTINCT FROM sparql.term(y::text,'literal',x || 'integer')
+             OR sparql.month(term) IS DISTINCT FROM sparql.term(m::text,'literal',x || 'integer')
+             OR sparql.day(term) IS DISTINCT FROM sparql.term(d::text,'literal',x || 'integer'))
+       THEN RAISE EXCEPTION 'year, month and day of dates and Gregorian years'; END IF;
     IF EXISTS (SELECT FROM (VALUES ('float'),('double')) d(kind)
          CROSS JOIN (VALUES ('u+','-0','-INF'),('u-','0','-INF'),('u-','-0','INF')) v(op,lexical,expected)
          WHERE sparql.arithmetic('/',one,sparql.arithmetic(op,NULL,
@@ -407,7 +425,11 @@ BEGIN
         ('2024-06-30T23:59:60Z',NULL),('2024-06-30T23:59:59Z','2024-06-30 23:59:59Z'),
         ('2024-06-30','2024-06-30 00:00:00Z'),('2024-06-30+02:00','2024-06-29 22:00:00Z'),
         ('2024-06-30-02:00','2024-06-30 02:00:00Z'),('10000-01-01','10000-01-01 00:00:00Z'),
-        ('02024-01-01',NULL)) v(lexical,expected)
+        ('02024-01-01',NULL),('0000-01-01T00:00:00Z','0001-01-01 00:00:00Z BC'),
+        ('0000-12-31T23:00:00-05:00','0001-01-01 04:00:00Z'),('-0044-03-15T12:00:00+02:00','0045-03-15 10:00:00Z BC'),
+        ('-0044-03-15-05:00','0045-03-15 05:00:00Z BC'),('-4712-01-01','4713-01-01 00:00:00Z BC'),
+        ('-4713-11-24T00:00:00Z','4714-11-24 00:00:00Z BC'),('-4713-11-23T23:59:59Z',NULL),('-4713-01-01',NULL),
+        ('-0001-02-29',NULL),('-99999-01-01',NULL)) v(lexical,expected)
         WHERE sparql.instant(lexical,x || CASE WHEN lexical LIKE '%T%' THEN 'dateTime' ELSE 'date' END)
               IS DISTINCT FROM expected::timestamptz)
        OR sparql.year(sparql.term('2024-12-31T23:59:59.9999999Z','literal',x || 'dateTime'))
@@ -424,6 +446,30 @@ BEGIN
            OR sparql.cast(x || 'string',term) IS NOT NULL OR sparql.cast(x || kind,term) IS NOT NULL
            OR sparql.cast(x || kind,sparql.term(lexical)) IS NOT NULL OR sparql.year(term) IS NOT NULL)
        THEN RAISE EXCEPTION 'a date with a time or a dateTime without one is ill-typed'; END IF;
+    IF EXISTS (WITH t AS (SELECT kind,rank,y,m,d,sparql.term(lexical || clock,'literal',x || kind) AS term
+            FROM (VALUES ('dateTime','T12:00:00Z'),('date','')) k(kind,clock)
+            CROSS JOIN (VALUES (1,'-4712-01-01',-4712,1,1),(2,'-0044-03-15',-44,3,15),(3,'0000-02-29',0,2,29),
+                (4,'0000-12-31',0,12,31),(5,'0001-01-01',1,1,1)) v(rank,lexical,y,m,d))
+        SELECT FROM t a LEFT JOIN t b ON b.kind=a.kind AND b.rank=a.rank+1
+        WHERE b.term IS NOT NULL AND (sparql.relation('<',a.term,b.term) IS DISTINCT FROM true
+                OR sparql.relation('>',b.term,a.term) IS DISTINCT FROM true
+                OR sparql.equal(a.term,b.term) IS DISTINCT FROM false OR sparql.order(a.term)>=sparql.order(b.term))
+           OR sparql.equal(a.term,a.term) IS DISTINCT FROM true
+           OR sparql.cast(x || a.kind,sparql.term(a.term->>'value')) IS DISTINCT FROM a.term
+           OR sparql.year(a.term) IS DISTINCT FROM sparql.integer(a.y)
+           OR sparql.month(a.term) IS DISTINCT FROM sparql.integer(a.m)
+           OR sparql.day(a.term) IS DISTINCT FROM sparql.integer(a.d))
+       OR sparql.year(sparql.term('0000-12-31T23:00:00-05:00','literal',x || 'dateTime')) IS DISTINCT FROM sparql.integer(0)
+       OR sparql.relation('>',sparql.term('0000-12-31T23:00:00-05:00','literal',x || 'dateTime'),
+              sparql.term('0001-01-01T03:00:00Z','literal',x || 'dateTime')) IS DISTINCT FROM true
+       OR sparql.year(sparql.term('-4713-01-01T00:00:00Z','literal',x || 'dateTime')) IS NOT NULL
+       OR sparql.relation('<',sparql.term('-4713-01-01','literal',x || 'date'),
+              sparql.term('-4712-01-01','literal',x || 'date')) IS NOT NULL
+       OR EXISTS (SELECT FROM (VALUES ('-4713-11-23T23:00:00-01:00'),('294277-01-01T00:30:00+01:00'),('294276-12-31T24:00:00+01:00')) v(lexical)
+            CROSS JOIN LATERAL (SELECT sparql.term(lexical,'literal',x || 'dateTime') AS term) a
+            WHERE sparql.year(term) IS NOT NULL
+               OR sparql.relation('<',term,sparql.term('0001-01-01T00:00:00Z','literal',x || 'dateTime')) IS NOT NULL)
+       THEN RAISE EXCEPTION 'dates and dateTimes before year 1: XSD 0000 is 1 BC, -Y is (Y+1) BC'; END IF;
     IF sparql.relation('>=',sparql.term('08:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM true
        OR sparql.relation('<',sparql.term('06:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM true
        OR sparql.equal(sparql.term('08:00:00','literal',x || 'time'),sparql.term('07:00:00','literal',x || 'time')) IS DISTINCT FROM false
