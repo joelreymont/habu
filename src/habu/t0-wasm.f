@@ -45,15 +45,19 @@ package COMP
 package WASM
 using WCODE
 
-15 constant NVREG
+15 constant NVREG                    \ integer vregs, i64 locals
+16 constant NFREG                    \ float vregs, f64 locals
 
 \ ---- the Wasm bytes ------------------------------------------------------------
 8 constant CELL-BYTES
 
 \ Locals: ctx (the unit's parameter), SP (the data stack pointer), AT (a return
 \ or loop word's address), ENV (the record a reading quotation was called with),
-\ REC (this unit's records), the vregs, CA and CB (the last compare), frame
-\ slot k.
+\ REC (this unit's records), the integer vregs, CA and CB (the last compare),
+\ frame slot k, then float vregs 0 .. NFLOAT - 1, the unit's own count of them,
+\ none in a unit that names no float vreg. A frame slot is an i64 whatever class
+\ stored it. The float locals follow the frame, whose size is known only at
+\ CLOSE, so each float local's index is a padded five-byte field CLOSE writes.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-AT
@@ -69,6 +73,10 @@ using WCODE
 TYPED-VARIABLE SINK ^VEC:vector<u8> SCRATCH-ONLY \ null until OPEN makes it
 variable FRAME-CELLS
 variable COUNT-AT                     \ the unit's padded i64 count field
+variable FCOUNT-AT                    \ the unit's one-byte f64 count field
+variable NFLOAT                       \ the unit's float vregs named: highest + 1
+DYNAMIC-BUFFER FSITE-AT n             \ each float local index field's offset
+variable NFSITE
 variable REC-CELLS
 variable ENV                          \ nonzero once ENV-OPEN ran
 variable BODY-AT                      \ HERE-OFF where the unit's body begins
@@ -114,13 +122,45 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : MEM, ( n n n -- ) {: o:n al:n off:n :}
    o B,  al U32,  off U32, ;
 
+\ f64.const's operand: the eight bytes, low first.
+: F64, ( n -- ) {: v:n :}
+   8 0 ?do  v i 8 * rshift $FF and B,  loop ;
+
+\ An integer vreg's local.
 : REG ( vreg -- n )
    VREG>N {: k:n :}
    k 0 < k NVREG >= or if E-T0-OPERAND throw then
    k L-VREG + ;
 
+\ A float vreg's number among the float vregs.
+: FREG ( vreg -- n )
+   VREG>N NVREG - {: k:n :}
+   k 0 < k NFREG >= or if E-T0-OPERAND throw then
+   k ;
+
 : GET-REG ( vreg -- ) REG GET, ;
 : SET-REG ( vreg -- ) REG SET, ;
+
+\ Float vreg k's local index field, holding k until CLOSE adds the first float
+\ local's index.
+: FSITE, ( n -- ) {: k:n :}
+   NFSITE @ {: j:n :}
+   j 1 + FSITE-AT-RESERVE
+   HERE-OFF j FSITE-AT !  j 1 + NFSITE !
+   k 1 + NFLOAT @ max NFLOAT !
+   k PAD32, ;
+
+: FGET, ( vreg -- ) FREG  OP-LOCAL-GET B,  FSITE, ;
+: FSET, ( vreg -- ) FREG  OP-LOCAL-SET B,  FSITE, ;
+
+\ A vreg of either class (the seam's THE CLASSES).
+: GET-V ( vreg -- ) dup FLOAT? if FGET, exit then GET-REG ;
+: SET-V ( vreg -- ) dup FLOAT? if FSET, exit then SET-REG ;
+
+\ The operand stack's top, of class sfl, becomes the same bits in class dfl.
+: RECLASS ( bool bool -- ) {: sfl:bool dfl:bool :}
+   sfl dfl xor 0= if exit then
+   sfl if OP-I64-REINTERPRET-F64 else OP-F64-REINTERPRET-I64 then B, ;
 
 \ SP, the offset of the data stack's top cell in its region, is loaded from the
 \ context at a unit's start and after each call; SYNC alone writes the context's top.
@@ -147,15 +187,23 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : TOP+!, ( n n -- ) {: c:n k:n :}
    c I32,  c TOP@,  k I64,  OP-I64-ADD B,  0 ST64, ;
 
+\ A cell's load or store at memarg offset off, as an f64 when fl, else an i64.
+: LD-AS ( bool n -- ) {: fl:bool off:n :}
+   fl if OP-F64-LOAD else OP-I64-LOAD then ALIGN-64 off MEM, ;
+: ST-AS ( bool n -- ) {: fl:bool off:n :}
+   fl if OP-F64-STORE else OP-I64-STORE then ALIGN-64 off MEM, ;
+
 \ A unit is a function (i32 ctx) -> (i32 status): four i32 locals, SP, AT, ENV
-\ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count CLOSE
-\ writes.
+\ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count, then NFLOAT
+\ f64 locals, a one-byte count since NFLOAT is at most NFREG; CLOSE writes both
+\ counts, and an entry of count 0 declares no local.
 : UNIT-BEGIN ( -- )
    HERE-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
-   0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
-   2 B,  4 B,  I32 B,
+   0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !  0 NFLOAT !  0 NFSITE !
+   3 B,  4 B,  I32 B,
    HERE-OFF COUNT-AT !  FIXED-I64 PAD32,  I64 B,
+   HERE-OFF FCOUNT-AT !  0 B,  F64 B,
    SP@,
    HERE-OFF BODY-AT ! ;
 
@@ -188,6 +236,12 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ makes the fall-through valid whatever precedes it.
 : CLOSE ( -- )
    FIXED-I64 FRAME-CELLS @ +  SINK @ VEC:SPAN  COUNT-AT @  WLEB:U32-PATCH
+   NFLOAT @  SINK @ FCOUNT-AT @ VEC:AT c!
+   L-SLOT FRAME-CELLS @ + {: f0:n :}
+   NFSITE @ 0 ?do
+      SINK @ VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +
+      SINK @ VEC:SPAN  i FSITE-AT @  WLEB:U32-PATCH
+   loop
    OP-UNREACHABLE B,  END, ;
 
 
@@ -209,7 +263,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 \ ---- values ------------------------------------------------------------------
 : LIT ( n vreg -- ) {: v:n d:vreg :}
-   v I64,  d SET-REG ;
+   d FLOAT? if OP-F64-CONST B,  v F64, else v I64, then
+   d SET-V ;
 
 : ADDR ( n vreg n -- ) {: v:n d:vreg kind:n :}
    HERE-OFF kind v EMIT-ADDR-ROW+
@@ -226,13 +281,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    OP-I64-CONST B,  HERE-OFF n UNIT-REF !  0 PAD64,  d SET-REG ;
 
 : SPILL ( vreg n -- ) {: s:vreg k:n :}
-   k CELL-AT, {: off:n :}  s GET-REG  off ST64, ;
+   k CELL-AT, {: off:n :}  s GET-V  s FLOAT? off ST-AS ;
 
 : SPILL-LIT ( n n -- ) {: v:n k:n :}
    k CELL-AT, {: off:n :}  v I64,  off ST64, ;
 
 : FILL ( vreg n -- ) {: d:vreg k:n :}
-   k CELL-AT, LD64,  d SET-REG ;
+   k CELL-AT, {: off:n :}  d FLOAT? off LD-AS  d SET-V ;
 
 \ The top moves k cells up: SP falls 8k bytes.
 : DSP+ ( n -- ) {: k:n :}
@@ -251,22 +306,25 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : POP ( vreg n -- ) {: d:vreg k:n :}
    d k negate FILL  k negate DSP+ ;
 
+\ A copy across the classes is a reinterpret, which keeps every bit.
 : MOV ( vreg vreg -- ) {: d:vreg s:vreg :}
-   s GET-REG  d SET-REG ;
+   s GET-V  s FLOAT? d FLOAT? RECLASS  d SET-V ;
 
 : BASE ( vreg -- ) WPROF:DATA-VA I64,  SET-REG ;
 
+\ Through the operand stack; across the classes each value is reinterpreted.
 : EXCHANGE ( vreg vreg -- ) {: a:vreg b:vreg :}
-   a GET-REG  b GET-REG  a SET-REG  b SET-REG ;
+   a FLOAT? {: afl:bool :}  b FLOAT? {: bfl:bool :}
+   a GET-V  afl bfl RECLASS  b GET-V  bfl afl RECLASS  a SET-V  b SET-V ;
 
 : SLOTS ( n -- ) {: k:n :}
    k FRAME-CELLS @ > if k FRAME-CELLS ! then ;
 
 : SLOT-STORE ( vreg n -- ) {: s:vreg k:n :}
-   s GET-REG  k L-SLOT + SET, ;
+   s GET-V  s FLOAT? false RECLASS  k L-SLOT + SET, ;
 
 : SLOT-LOAD ( vreg n -- ) {: d:vreg k:n :}
-   k L-SLOT + GET,  d SET-REG ;
+   k L-SLOT + GET,  false d FLOAT? RECLASS  d SET-V ;
 
 \ ---- arithmetic --------------------------------------------------------------
 : ALU-OP ( alu -- n )
@@ -340,9 +398,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    0 I64,  a GET-REG  v I64,  d c COND FLAG-END ;
 
 \ ---- floats --------------------------------------------------------------------
-\ A vreg holds a double's bits; each operation reinterprets them.
-
-: F-GET ( vreg -- ) GET-REG  OP-F64-REINTERPRET-I64 B, ;
+\ The operands are float vregs, f64 locals the operation reads straight.
 
 : FCC-CODE ( fcc -- n )
    MATCH fcc
@@ -356,36 +412,39 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ The bare Wasm operation: a NaN it makes or passes is the engine's (docs/xcomp.md
 \ "The NaN an operation makes").
 : FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
-   d F-GET
+   d FGET,
    o MATCH fop
-      add OF s F-GET  OP-F64-ADD B, ENDOF
-      sub OF s F-GET  OP-F64-SUB B, ENDOF
-      mul OF s F-GET  OP-F64-MUL B, ENDOF
-      div OF s F-GET  OP-F64-DIV B, ENDOF
+      add OF s FGET,  OP-F64-ADD B, ENDOF
+      sub OF s FGET,  OP-F64-SUB B, ENDOF
+      mul OF s FGET,  OP-F64-MUL B, ENDOF
+      div OF s FGET,  OP-F64-DIV B, ENDOF
       sqrt OF OP-F64-SQRT B, ENDOF
    ;MATCH
-   OP-I64-REINTERPRET-F64 B,  d SET-REG ;
+   d FSET, ;
 
+\ The flag d is an integer vreg.
 : FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
-   0 I64,  a F-GET  b F-GET  d c FCC-CODE FLAG-END ;
+   0 I64,  a FGET,  b FGET,  d c FCC-CODE FLAG-END ;
 
 \ ---- memory ------------------------------------------------------------------
+\ A cell's value vreg is of either class; a narrower one's is integer.
 : LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
    a GET-REG  OP-I32-WRAP-I64 B,
    w WIDTH>N {: n:n :}
+   n 8 = if d FLOAT? 0 LD-AS  d SET-V exit then
    n 1 = if OP-I64-LOAD8-U ALIGN-8 0 MEM, then
    n 2 = if OP-I64-LOAD16-U ALIGN-8 0 MEM, then
    n 4 = if OP-I64-LOAD32-U ALIGN-8 0 MEM, then
-   n 8 = if 0 LD64, then
    d SET-REG ;
 
 : STORE ( vreg vreg width -- ) {: s:vreg a:vreg w:width :}
-   a GET-REG  OP-I32-WRAP-I64 B,  s GET-REG
+   a GET-REG  OP-I32-WRAP-I64 B,
    w WIDTH>N {: n:n :}
+   n 8 = if s GET-V  s FLOAT? 0 ST-AS exit then
+   s GET-REG
    n 1 = if OP-I64-STORE8 ALIGN-8 0 MEM, then
    n 2 = if OP-I64-STORE16 ALIGN-8 0 MEM, then
-   n 4 = if OP-I64-STORE32 ALIGN-8 0 MEM, then
-   n 8 = if 0 ST64, then ;
+   n 4 = if OP-I64-STORE32 ALIGN-8 0 MEM, then ;
 
 \ ---- calls -------------------------------------------------------------------
 : CALL-SITE ( n n n -- ) {: kind:n to:n loc:n :}
@@ -530,7 +589,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    HERE-OFF BODY-AT ! ;
 
 : REC-STORE ( vreg n -- ) {: s:vreg n:n :}
-   L-REC GET,  s GET-REG  OP-I64-STORE ALIGN-64 n RCELL MEM, ;
+   L-REC GET,  s GET-V  s FLOAT? n RCELL ST-AS ;
 
 \ The record's address in the lower half, $80000000 in the upper.
 : REC-QUOT ( n vreg -- ) {: n:n d:vreg :}
@@ -607,8 +666,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ ---- the seam ----------------------------------------------------------------
 : FILL-SLOT ( n -- )
    {: k:n :}
-   NVREG k EMIT-VREGS-N !
-   NVREG k EMIT-IREGS-N !               \ no float vregs: every vreg is integer
+   NVREG NFREG + k EMIT-VREGS-N !
+   NVREG k EMIT-IREGS-N !
    ['] OPEN k EMIT-OPEN-XT !
    ['] QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] UNIT-OPEN k EMIT-UNIT-OPEN-XT !
