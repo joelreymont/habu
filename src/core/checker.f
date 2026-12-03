@@ -4674,30 +4674,21 @@ variable NMOFF                           \ its token's offset in the checked tex
 : ADDR-VAR? ( n -- bool )
    dup ISVAR IF PAY TVK@ TVK-ADDR = ELSE drop RES-FALSE THEN ;
 
-\ A stored v takes a closed-width layout t typed memory holds. LAYOUT-BLOCK?
-\ precedes TV-BIND, so TV!'s NLINEAR spread of a restricted v runs here first.
-: STORED-TAKES? ( n n -- bool ) {: v:n t:n :}
-   v ISVAR 0= IF RES-FALSE EXIT THEN
-   v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
-   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
-   v PAY NLINEAR@ IF TWALK-RESET t NLINEAR-SPREAD* THEN
-   t LAYOUT-MEM-OK? ;
-
 SCRATCH{
 \ Why an undeclared cell or a base address rejected this token's value: a FENCE-
 \ reason, FENCE-OK for none.
 variable RAW-FENCE
 \ Why a variable met a type it may not take in this token's unify: one of these
-\ MD- codes, numbered with the MD- block below; 0 for none.
+\ MD- codes or MD-MEMORY-ARG, numbered with the MD- block below; 0 for none.
 102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
 103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
 110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
+119 constant MD-STORED-WIDTH \ a STORED variable met a layout type whose width is open
 variable CELL-HIT
 \ The type the variable met, set with CELL-HIT.
 variable CELL-HIT-TYPE
-\ The id of the variable that met it, set with CELL-HIT.
+\ The id of the variable that met it, set with CELL-HIT; MEMBERS-OPEN's answer
+\ for MD-STORED-WIDTH.
 variable ONE-CELL-VAR
 \ The facts a kept quotation has and its slot's type lacks.
 variable FACT-HIT
@@ -4729,6 +4720,33 @@ variable XT-DECL
 
 : CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
    code CELL-HIT !  t CELL-HIT-TYPE !  vid ONE-CELL-VAR ! ;
+
+\ The members at and below row node, and one more than the index of the first,
+\ deepest, whose width is open, else 0.
+: MEMBERS-OPEN ( n -- n n ) {: node:n :}
+   node R-RES {: r:n :}
+   r TAG S-PUSH <> IF 0 0 EXIT THEN
+   r P>REST RECURSE {: below:n open:n :}
+   open 0 <> IF below 1 + open EXIT THEN
+   r P>TYPE T-RES T-UNSTALE {: m:n :}
+   m ISVAR  m LAYOUT-PARAM? IF TWALK-RESET m LAYOUT-WIDTH-OPEN? or THEN
+   IF below 1 + dup ELSE below 1 + 0 THEN ;
+
+\ A stored v takes a closed-width layout t typed memory holds. LAYOUT-BLOCK?
+\ precedes TV-BIND, so TV!'s NLINEAR spread of a restricted v runs here first.
+: STORED-TAKES? ( n n -- bool ) {: v:n t:n :}
+   v ISVAR 0= IF RES-FALSE EXIT THEN
+   v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
+   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
+   t LAYOUT-WIDTH-OPEN? IF
+      MD-STORED-WIDTH t  t TFAM-MEMBERS-XT MEMBERS-OPEN nip  CELL-HIT!  RES-FALSE EXIT
+   THEN
+   v PAY NLINEAR@ IF TWALK-RESET t NLINEAR-SPREAD* THEN
+   t LAYOUT-MEM-WHY {: why:n :}
+   why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT ! THEN
+   why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
+   why 0 = ;
 
 \ A move var takes a one-cell layout value, the hidden cell included; an
 \ UNSIZED one also takes a logical value of any width outside a step.
@@ -6158,8 +6176,8 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
-variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; fact rules: FACT-TERM; stale reads: STALE-SELF; `[type]`: TYPE-LIT-MEMBER's answer
+variable MDIAG-CELL   \ one-cell, step, moved-linear and stored-width rules: the layout type a variable met; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
+variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; stored width: MEMBERS-OPEN's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; `[type]`: TYPE-LIT-MEMBER's answer
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none

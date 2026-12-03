@@ -382,7 +382,14 @@ private
    ARM
    [: s" : STORED-R7 ( ^STORED:lrec -- ^STORED:lrec ) STORED:SAME ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"token\":\"STORED:SAME\"" MISMATCH-AT
+   S\" \"token\":\"STORED:SAME\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R28 ( ^STORED:run<stored-type-lin> -- ^STORED:run<stored-type-lin> ) STORED:SAME ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"STORED:SAME\"" HAS?
+   S\" \"code\":\"E-LINEAR-MEMORY\"" HAS?
    DISARM ;
 
 : CASE-OPEN ( -- )
@@ -391,6 +398,8 @@ private
    [: s" : STORED-R8 ( ^STORED:box<a> -- ^STORED:box<a> ) STORED:SAME ;" evaluate-closed ;]
       70 TTHROWSQ
    S\" \"token\":\"STORED:SAME\"" MISMATCH-AT
+   S\" \"message\":\"a stored type's width would be open; field `item` holds `a`\"" HAS?
+   S\" \"help\":\"hold the field as `^a`, or give `a` a concrete type\"" HAS?
    DISARM ;
 
 : CASE-QUOT-FIELD ( -- )
@@ -451,7 +460,7 @@ private
    ARM
    [: s" : STORED-R13 ( ^u8 -- ^STORED:lrec ) STORED:AT ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"token\":\"STORED:AT\"" MISMATCH-AT
+   S\" \"code\":\"E-CAST-LINEAR\"" CAST-AT
    DISARM ;
 
 : CASE-ELEM-CLASS ( -- )
