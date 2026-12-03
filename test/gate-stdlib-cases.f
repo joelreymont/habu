@@ -423,6 +423,10 @@ SUITE uuid
    src/lib/uuid-test.f
 ;SUITE
 
+SUITE sort
+   src/lib/sort-test.f
+;SUITE
+
 SUITE utf16-units
    src/lib/utf16-test.f
 ;SUITE
