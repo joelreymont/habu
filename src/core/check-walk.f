@@ -2325,7 +2325,7 @@ package CHECKER-IDENTITY
    SIG-UNRES @ IF E-CHECKER-IDENTITY-UNRESOLVED throw THEN ;
 
 \ A variable STORED-DERIVE left stored binds no view and no linear value, so a
-\ cast through it hands out neither: TV! checks every binding.
+\ cast through it hands out neither: every binding of it is checked.
 : STORED-RAISE ( -- )
    0 BEGIN dup 26 < WHILE
       dup NMAP-SLOT @

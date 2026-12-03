@@ -80,6 +80,7 @@ defer P ( ^a -- ^a )
 : RUN-AT ( R ^t [ R ^t -- S ] -- S ) execute ;
 defer Q-DEFER ( qb<t> -- n )
 : BOX-COUNT ( ^VEC:vector<box<k>> -- n ) VEC:COUNT ;
+: GRP-COUNT ( ^VEC:vector<grp<k,t>> -- n ) VEC:COUNT ;
 TYPED-VARIABLE TA turn
 4 TYPED-BUFFER HELDS held<turn>
 \ Each reads one cell through its open receiver.
@@ -97,6 +98,8 @@ CAST: N>EV-NODE ( n -- ev<^node> )
 CAST: EV-NODE>N ( ev<^node> -- n )
 CAST: >ELEM ( ^u8 -- ^t )
 CAST: ELEM> ( ^t -- ^u8 )
+CAST: >BOX ( ^u8 -- ^box<^k> )
+: TAKE-LIN-BOX ( ^box<^stored-type-lin> -- ) drop ;
 
 TYPED-VARIABLE TV turn
 TYPED-VARIABLE PV ^turn
@@ -431,13 +434,33 @@ private
    [: s" : STORED-R7 ( ^STORED:lrec -- ^STORED:lrec ) STORED:SAME ;" evaluate-closed ;]
       70 TTHROWSQ
    S\" \"token\":\"STORED:SAME\"" HAS?
-   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `hold` holds `stored-type-lin`\"" HAS?
    DISARM
    ARM
    [: s" : STORED-R28 ( ^STORED:run<stored-type-lin> -- ^STORED:run<stored-type-lin> ) STORED:SAME ;" evaluate-closed ;]
       70 TTHROWSQ
    S\" \"token\":\"STORED:SAME\"" HAS?
    S\" \"code\":\"E-LINEAR-MEMORY\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R44 ( -- n ) [type] STORED:lrec width>n ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-BAD-STORAGE\",\"message\":\"[type] names a type that may hold a linear value, which storage does not hold; field `hold` holds `stored-type-lin`\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R43 ( ^VEC:vector<STORED:grp<stored-type-lin,n>> -- n ) VEC:COUNT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `key` holds `stored-type-lin`\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R47 ( ^VEC:vector<STORED:box<^stored-type-lin>> -- n ) VEC:COUNT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `item` holds `^stored-type-lin`\"" HAS?
+   DISARM
+   ARM
+   [: s" package STORED : STORED-R46 ( ^u8 -- ) >BOX TAKE-LIN-BOX ; ;package" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `item` holds `^stored-type-lin`\"" HAS?
    DISARM ;
 
 : CASE-OPEN ( -- )
@@ -464,7 +487,22 @@ private
    ARM
    [: s" : STORED-R40 ( ^VEC:vector<STORED:box<stored-type-lin>> -- n ) STORED:BOX-COUNT ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"code\":\"E-CAST-LINEAR\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `item` holds `stored-type-lin`\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R45 ( ^VEC:vector<STORED:grp<n,stored-type-lin>> -- n ) STORED:GRP-COUNT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `items` holds `^stored-type-lin`\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R48 ( ^VEC:vector<STORED:box<STORED:run<^stored-type-lin>>> -- n ) STORED:BOX-COUNT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `item` holds `stored:run<^stored-type-lin>`\"" HAS?
+   DISARM
+   ARM
+   [: s" : STORED-R49 ( ^VEC:vector<STORED:grp<STORED:box<^stored-type-lin>,n>> -- n ) STORED:GRP-COUNT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-CAST-LINEAR\",\"message\":\"a stored type would hold a linear value; field `item` holds `^stored-type-lin`\"" HAS?
    DISARM ;
 
 \ The rejection is the open width the string's token met.

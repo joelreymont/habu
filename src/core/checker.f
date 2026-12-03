@@ -750,8 +750,8 @@
 \ answer, and a walk ends at its first hit, so an instance met again adds
 \ nothing. A member is instantiated over its owner's own argument terms, so a
 \ recursive member names the same terms, not copies. Each walk starts empty.
-\ CAST-MAY-LINEAR? counts a type variable without NLINEAR, as TV! checks each
-\ binding of one with it, and walks pointees, quotation rows and layout
+\ CAST-MAY-LINEAR? counts a type variable without NLINEAR, as TV-HOLD! checks
+\ each binding of one with it, and walks pointees, quotation rows and layout
 \ members, since a projection hands out what they reach; cell-family arguments
 \ are phantom, and a scope or region variable binds no value. A quotation whose
 \ in and out rows end in one tail passes that tail through; one whose tails
@@ -2491,7 +2491,7 @@ variable JOIN-FACTS
 SCRATCH{
 PTR-VARIABLE UWL   variable UWL-CAP   variable USP
 }SCRATCH
-9 constant UWL-ROW
+11 constant UWL-ROW
 : UWL-AT ( n -- ^n ) UWL-ROW * cells UWL @ + ;
 variable UOK
 variable UF-ACT   variable UF-EXP   variable UF-SET
@@ -2521,6 +2521,9 @@ variable CUR-ROLE
 \ Row cell 8, the pair's literal fact: the actual cell's CP-LIT proof, 0 for
 \ none or when the wanted side's chain is provided (U-TYPE); LIT-FITS? reads it.
 variable CUR-LIT
+\ Row cells 9 and 10, the layouts on the pair's first and second side whose
+\ family argument holds the pair (PARAM-PAIR-SLOT), 0 for none.
+variable CUR-HOLD1   variable CUR-HOLD2
 1 constant ROLE-D1   2 constant ROLE-D2
 \ Set on a pair inside a quotation's inputs: its first term comes from the
 \ quotation's runner. A quotation pair's input pairs toggle it.
@@ -2547,7 +2550,7 @@ CWIN-BOOT-DEFAULT
    CUR-STRICT @ row 2 cells + !  CUR-UPOS @ row 3 cells + !
    CUR-CALL @ row 4 cells + !  CUR-QUOT @ row 5 cells + !
    CUR-ARG @ row 6 cells + !  CUR-ROLE @ row 7 cells + !
-   CUR-LIT @ row 8 cells + !
+   CUR-LIT @ row 8 cells + !  CUR-HOLD1 @ row 9 cells + !  CUR-HOLD2 @ row 10 cells + !
    USP @ 1 + USP ! ;
 
 
@@ -2558,15 +2561,16 @@ CWIN-BOOT-DEFAULT
    -1 row 2 cells + !  CUR-UPOS @ row 3 cells + !
    0 row 4 cells + !  CUR-QUOT @ row 5 cells + !
    CUR-ARG @ row 6 cells + !  CUR-ROLE @ row 7 cells + !
-   0 row 8 cells + !
+   0 row 8 cells + !  CUR-HOLD1 @ row 9 cells + !  CUR-HOLD2 @ row 10 cells + !
    USP @ 1 + USP ! ;
 
 
 : PAIR-QUOT ( n n n -- )
    {: a:n b:n role:n :}
    CUR-QUOT @ {: q0:n :}   CUR-ARG @ {: g0:n :}   CUR-ROLE @ {: r0:n :}
-   -1 CUR-QUOT !  0 CUR-ARG !  role CUR-ROLE !  a b PAIR
-   q0 CUR-QUOT !  g0 CUR-ARG !  r0 CUR-ROLE ! ;
+   CUR-HOLD1 @ {: h1:n :}   CUR-HOLD2 @ {: h2:n :}
+   -1 CUR-QUOT !  0 CUR-ARG !  role CUR-ROLE !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  a b PAIR
+   q0 CUR-QUOT !  g0 CUR-ARG !  r0 CUR-ROLE !  h1 CUR-HOLD1 !  h2 CUR-HOLD2 ! ;
 
 
 : UNPAIR ( -- n n )
@@ -2575,7 +2579,7 @@ CWIN-BOOT-DEFAULT
    row 2 cells + @ CUR-STRICT !  row 3 cells + @ CUR-UPOS !
    row 4 cells + @ CUR-CALL !  row 5 cells + @ CUR-QUOT !
    row 6 cells + @ CUR-ARG !  row 7 cells + @ CUR-ROLE !
-   row 8 cells + @ CUR-LIT !
+   row 8 cells + @ CUR-LIT !  row 9 cells + @ CUR-HOLD1 !  row 10 cells + @ CUR-HOLD2 !
    row @  row cell+ @ ;
 
 
@@ -4294,6 +4298,37 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
    t CAST-BOTH [: drop WIDTH-HIT? ;] CAST-INTRO? IF 5 EXIT THEN
    0 ;
 
+SCRATCH{
+\ Why a variable met a type it may not take in this token's unify: one of these
+\ MD- codes or MD-MEMORY-ARG, numbered with the MD- block below; 0 for none.
+102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
+103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
+110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
+68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (STORED-TAKES?, TV-HOLD! STORED-TERM-HIT)
+variable CELL-HIT
+\ The type the variable met, set with CELL-HIT.
+variable CELL-HIT-TYPE
+\ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
+\ MEMBERS-LINEAR's answer.
+variable ONE-CELL-VAR
+}SCRATCH
+
+: CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
+   code CELL-HIT !  t CELL-HIT-TYPE !  vid ONE-CELL-VAR ! ;
+
+\ The members at and below row node, and one more than the index of the first,
+\ deepest, member m for which `m lin?` is true, else 0.
+: MEMBERS-LINEAR ( n [ n -- bool ] -- n n ) {: node:n lin? :}
+   node R-RES {: r:n :}
+   r TAG S-PUSH <> IF 0 0 EXIT THEN
+   r P>REST lin? RECURSE {: below:n hit:n :}
+   hit 0 <> IF below 1 + hit EXIT THEN
+   r P>TYPE T-RES T-UNSTALE lin? execute
+   IF below 1 + dup ELSE below 1 + 0 THEN ;
+
+: STORED-LINEAR-HIT! ( n [ n -- bool ] -- ) {: t:n lin? :}
+   MD-STORED-LINEAR t  t TFAM-MEMBERS-XT lin? MEMBERS-LINEAR nip  CELL-HIT! ;
+
 \ Whether variable id is a body-supplied fresh name's (SIG-BODY-FRESH).
 : FB-VAR? ( n -- bool ) {: id:n :}
    0 BEGIN dup FB-N @ < WHILE
@@ -4356,8 +4391,10 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
 : LEFT-BIND ( n -- )
    T-RES dup ISVAR IF PAY NS-LEFT NSCOPE-RAISE-TO ELSE drop DW-QUOT LEFT-CALL! THEN ;
 
-: TV! ( n n -- )
-   {: term:n id:n :}
+\ Hold is the layout whose field holds term, 0 for none. A rejection names the
+\ term's own member that may be linear, else hold's field.
+: TV-HOLD! ( n n n -- )
+   {: term:n id:n hold:n :}
    id NSCOPE-OF NS-LEFT = IF term LEFT-BIND ELSE
       id NSCOPE@ IF term NO-SCOPE? 0= IF
          STORE-HIT SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
@@ -4368,12 +4405,21 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
       \ A region atom passes the stored check as a region variable does in
       \ CAST-MAY-LINEAR*.
       term REGION-ATOM? IF 0 ELSE term STORED-TERM-HIT THEN dup 0 <> IF
+         dup 4 = IF
+            term T-RES T-UNSTALE {: x:n :}
+            x LAYOUT-PARAM? IF x [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT! THEN
+            x LAYOUT-PARAM? 0=  ONE-CELL-VAR @ 0= or  hold 0 <> and IF
+               hold [: RES-TRUE CAST-MAY-LINEAR? ;] STORED-LINEAR-HIT!
+            THEN
+         THEN
          SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
       THEN drop
    THEN
    term HELD {: held:n :}
    held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL EXIT THEN THEN
    id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL! ;
+
+: TV! ( n n -- ) 0 TV-HOLD! ;
 
 
 : RV! ( n n -- ) {: row:n id:n :}
@@ -4389,7 +4435,9 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
 \ is.
 : TV-BIND ( n n n -- )
    {: term:n id:n mask:n :}
-   term id TV!  id CUR-ROLE @ mask and 0= TV-PROV! ;
+   mask ROLE-D1 = IF CUR-HOLD1 @ ELSE mask ROLE-D2 = IF CUR-HOLD2 @ ELSE 0 THEN THEN
+   {: hold:n :}
+   term id hold TV-HOLD!  id CUR-ROLE @ mask and 0= TV-PROV! ;
 
 
 \ Every bit pattern is a valid value, so it lowers as a plain scalar cell;
@@ -4698,16 +4746,6 @@ SCRATCH{
 \ Why an undeclared cell or a base address rejected this token's value: a FENCE-
 \ reason, FENCE-OK for none.
 variable RAW-FENCE
-\ Why a variable met a type it may not take in this token's unify: one of these
-\ MD- codes or MD-MEMORY-ARG, numbered with the MD- block below; 0 for none.
-102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
-103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
-110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
-variable CELL-HIT
-\ The type the variable met, set with CELL-HIT.
-variable CELL-HIT-TYPE
-\ The id of the variable that met it, set with CELL-HIT.
-variable ONE-CELL-VAR
 \ The facts a kept quotation has and its slot's type lacks.
 variable FACT-HIT
 \ The type the fact record names, 0 for none: the kept quotation's input type
@@ -4736,9 +4774,6 @@ variable STALE-SELF
 variable XT-DECL
 }SCRATCH
 
-: CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
-   code CELL-HIT !  t CELL-HIT-TYPE !  vid ONE-CELL-VAR ! ;
-
 \ The members at and below row node, and one more than the index of the first,
 \ deepest, whose width is open, else 0.
 : MEMBERS-OPEN ( n -- n n ) {: node:n :}
@@ -4750,8 +4785,15 @@ variable XT-DECL
    m ISVAR  m LAYOUT-PARAM? IF TWALK-RESET m LAYOUT-WIDTH-OPEN? or THEN
    IF below 1 + dup ELSE below 1 + 0 THEN ;
 
+\ Whether layout member m may hold a linear value in typed memory.
+: MEMORY-LINEAR-MEMBER? ( n -- bool ) {: m:n :}
+   m ISVAR IF m PAY TVK@ TVK-SCOPE <>  m PAY NLINEAR@ 0= and EXIT THEN
+   m TAG T-CON = IF m PAY CT-LINEAR? EXIT THEN
+   m TAG T-PARAM = IF TWALK-RESET m MEM-MAY-LINEAR? EXIT THEN
+   RES-FALSE ;
+
 \ A stored v takes a layout t typed memory holds, of any width. LAYOUT-BLOCK?
-\ precedes TV-BIND, so TV!'s NLINEAR spread of a restricted v runs here first.
+\ precedes TV-BIND, so TV-HOLD!'s NLINEAR spread of a restricted v runs here first.
 : STORED-TAKES? ( n n -- bool ) {: v:n t:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
@@ -4759,7 +4801,7 @@ variable XT-DECL
    t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
    v PAY NLINEAR@ IF TWALK-RESET t NLINEAR-SPREAD* THEN
    t LAYOUT-MEM-WHY {: why:n :}
-   why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT ! THEN
+   why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT !  t ['] MEMORY-LINEAR-MEMBER? STORED-LINEAR-HIT! THEN
    why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
    why 0 =  why MD-MEMORY-OPEN = or ;
 
@@ -4974,11 +5016,13 @@ variable XT-DECL
    ELSE b a fam slot PARAM-BIND-OK? IF
       a b PAY TV!
    ELSE
-      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r
+      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r
       fam slot TFAM-STORE-SLOT-XT IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
+      t1 LAYOUT-PARAM? IF t1 ELSE 0 THEN CUR-HOLD1 !
+      t2 LAYOUT-PARAM? IF t2 ELSE 0 THEN CUR-HOLD2 !
       fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or
       fam slot TFAM-TYPE-SLOT-XT or IF a b PAIR-STRICT ELSE a b PAIR THEN
-      r> CUR-ROLE !  r> CUR-ARG !
+      r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG !
    THEN THEN ;
 
 
@@ -5791,7 +5835,7 @@ U-DRAIN-INSTALL
 : UNIFY ( n n -- bool )
    over FORALL-INPUT-ROOT !
    1 UNIFY-GEN +!
-   0 USP !  RES-TRUE UOK !  0 CUR-STRICT !  0 CUR-QUOT !
+   0 USP !  RES-TRUE UOK !  0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !
    0 FORALL-OPEN-N !
    SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
    CALL-ARMED @ CUR-CALL !
@@ -6109,8 +6153,7 @@ private
 46 constant MD-IS-NOT-DEFER  \ an `is` target names a word that is not deferred (IS-TOK)
 47 constant MD-IS-MISSING    \ `is` ends the checked text with no target (IS-TOK)
 67 constant MD-TYPE-FORM     \ a body's `[type]` names no type storage holds, for a reason TYPE-LIT-WHY does not name
-68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (TV! STORED-TERM-HIT)
-69 constant MD-STORED-CLASS  \ it hands out an atom or a width (TV! STORED-TERM-HIT)
+69 constant MD-STORED-CLASS  \ a type bound to a stored type variable hands out an atom or a width (TV-HOLD! STORED-TERM-HIT)
 70 constant MD-IS-STORED     \ a callable's stored type variable meets a cell's unrestricted one (QCON-OK?)
 71 constant MD-DIV-ZERO      \ a literal 0 at an input the callee always divides by (ZERO-AT?)
 72 constant MD-THROW-ZERO    \ a literal 0 at an input the callee always throws (ZERO-AT?)
@@ -6191,8 +6234,8 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step, moved-linear and open-width rules: the layout type a variable met; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
-variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; `[type]`: TYPE-LIT-MEMBER's answer
+variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
+variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none
@@ -6291,7 +6334,12 @@ TAIL-CAPTURE-DEFAULT
    SCOPE-HIT @ 1 = IF MD-SCOPE-STORE MDIAG! THEN
    SCOPE-HIT @ 2 = IF MD-SCOPE-KIND MDIAG! THEN
    SCOPE-HIT @ 3 = IF MD-LOCAL-ESCAPE MDIAG! THEN
-   SCOPE-HIT @ 4 = IF MD-STORED-LINEAR MDIAG! THEN
+   SCOPE-HIT @ 4 = IF
+      MDIAG @  MD-STORED-LINEAR MDIAG!  MDIAG @ <>
+      CELL-HIT @ MD-STORED-LINEAR = and IF
+         CELL-HIT-TYPE @ MDIAG-CELL !  ONE-CELL-VAR @ MDIAG-CELL-VAR !
+      THEN
+   THEN
    SCOPE-HIT @ 5 = IF MD-STORED-CLASS MDIAG! THEN
    \ a cell with no type left to read answers before any rule about which type
    \ it is
@@ -25142,7 +25190,12 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    whole IF s TADDR e s - >str TYPE-LIT-INFO ELSE 0 0 0 MD-TYPE-FORM RES-FALSE THEN
    {: bytes:n q:n member:n why:n unres:bool :}
    unres IF TYPE-LIT-DEFER EXIT THEN
-   why 0 <> IF s e why  whole IF LBI-T @ ELSE 0 THEN  member TYPE-LIT-FAIL EXIT THEN
+   member
+   why MD-TYPE-LINEAR = IF
+      LBI-T @ T-RES T-UNSTALE {: x:n :}
+      x LAYOUT-PARAM? IF drop  x TFAM-MEMBERS-XT [: RES-TRUE CAST-MAY-LINEAR? ;] MEMBERS-LINEAR nip THEN
+   THEN {: held:n :}
+   why 0 <> IF s e why  whole IF LBI-T @ ELSE 0 THEN  held TYPE-LIT-FAIL EXIT THEN
    bytes K-INT swap 0 EVENT!
    q 0 <> IF LBI-T @ q TYPE-LIT-WIDTH-IN ELSE LBI-T @ TYPE-LIT-WIDTH THEN
    STEP-TYPE-OUT

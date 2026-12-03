@@ -1657,7 +1657,7 @@ variable MDV-I   variable MDV-F
    REPEAT 2drop ;
 
 \ The member a record holds by value: outside its home region for `[type]`, of
-\ open width at `@` or `!`.
+\ open width at `@` or `!`, or one that may hold a linear value.
 : TYPE-MEMBER-COUNTS ( -- )
    MDIAG-CELL-VAR @ 1 < IF EXIT THEN
    MDIAG-CELL @ T-RES T-UNSTALE {: t:n :}
@@ -1678,7 +1678,9 @@ variable MDV-I   variable MDV-F
    MDIAG @ MD-OFF-STEP = IF OFF-STEP-COUNTS EXIT THEN
    MDIAG @ MD-MOVED-LINEAR =  MDIAG @ MD-CATCH-LINEAR = or IF MOVED-LIN-COUNTS EXIT THEN
    MDIAG @ MD-UNDERFLOW = IF MDIAG-UF-COUNTS EXIT THEN
-   MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-MEMORY-OPEN = or IF TYPE-MEMBER-COUNTS EXIT THEN
+   MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-MEMORY-OPEN = or
+   MDIAG @ MD-STORED-LINEAR = or  MDIAG @ MD-TYPE-LINEAR = or
+   IF TYPE-MEMBER-COUNTS EXIT THEN
    MDIAG @ MD-EFFECT-DEPTH = IF DEPTH-COUNTS THEN ;
 
 
