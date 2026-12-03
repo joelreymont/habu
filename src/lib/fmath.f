@@ -1,9 +1,9 @@
-\ fmath.f - integer roots, rounded integer quotients and transcendental floats
-\ in checked Habu, without libm or a new engine primitive. SIN and COS carry
-\ fdlibm's kernels and its three-piece pi/2 reduction, ACOS is fdlibm's arc
-\ cosine and ATAN2 is FreeBSD msun's fdlibm two-argument arc tangent; FLN uses
-\ an atanh series and FPOW is exp(exponent * ln(base)): an approximation, not
-\ a correctly rounded libm.
+\ fmath.f - integer roots, rounded integer quotients, greatest common divisors
+\ and transcendental floats in checked Habu, without libm or a new engine
+\ primitive. SIN and COS carry fdlibm's kernels and its three-piece pi/2
+\ reduction, ACOS is fdlibm's arc cosine and ATAN2 is FreeBSD msun's fdlibm
+\ two-argument arc tangent; FLN uses an atanh series and FPOW is exp(exponent *
+\ ln(base)): an approximation, not a correctly rounded libm.
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
@@ -373,6 +373,11 @@ public
 : CEIL/ ( n n -- n ) {: n:n d:n :}
    n d /mod {: r:n q:n :}
    r 0<> r d xor 0< 0= and if q 1+ else q then ;
+
+\ The greatest common divisor of a and b, both at or above zero; a for a zero b.
+: GCD ( n n -- n ) {: a:n b:n :}
+   b 0= if a exit then
+   b  a b mod  RECURSE ;
 
 : FLN ( r -- r ) {: value:r :}
    value POSITIVE-FINITE? 0= if E-DOMAIN throw then
