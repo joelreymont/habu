@@ -229,8 +229,8 @@ $C8 TASK:+USERS IO-STORAGE u8
 : INFO-CELL ( -- ^u8 ) 0 IO-STORAGE ;
 : BUF-CELL ( -- ^u8 ) $08 IO-STORAGE ;
 : LEN-CELL ( -- ^u8 ) $10 IO-STORAGE ;
-: HBUF-CELL ( -- ^u8 ) $18 IO-STORAGE ;
-: HLEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
+: BLOCK-END-CELL ( -- ^u8 ) $18 IO-STORAGE ;
+: STATUS-SEEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
 : ADDRESS-BUF ( -- ^u8 ) $30 IO-STORAGE ;
 : ADDRESS-LEN ( -- ^u8 ) $B0 IO-STORAGE ;
@@ -1440,17 +1440,19 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : HEADER-CANDIDATE ( n -- ) {: at:n :}
    at LEN-CELL LE:U64!
-   0 HBUF-CELL LE:U64!
-   1 HLEN-CELL LE:U64! ;
+   0 BLOCK-END-CELL LE:U64!
+   1 STATUS-SEEN-CELL LE:U64! ;
 
 
-\ Task-local scratch. True when the last status line's block reaches a line led
-\ by CR or LF, as libcurl ends one; LEN-CELL holds its start, HBUF-CELL its end.
+\ True when the last status line's block reaches a line led by CR or LF, as
+\ libcurl ends one. Task-local scratch: BUF-CELL holds the scan offset,
+\ LEN-CELL the block's start, BLOCK-END-CELL its end, STATUS-SEEN-CELL whether
+\ a status line was seen.
 : FINAL-BLOCK? ( str -- bool ) {: source:str :}
    0 BUF-CELL LE:U64!
    0 LEN-CELL LE:U64!
-   0 HBUF-CELL LE:U64!
-   0 HLEN-CELL LE:U64!
+   0 BLOCK-END-CELL LE:U64!
+   0 STATUS-SEEN-CELL LE:U64!
    begin BUF-CELL LE:U64@ source STR:LEN < while
       BUF-CELL LE:U64@ {: at:n :}
       source at HEADER-LF dup 0 < if
@@ -1460,20 +1462,20 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
          {: lf:n :}
          source STR:DATA lf >str at HEADER-STATUS?
          if at HEADER-CANDIDATE then
-         HLEN-CELL LE:U64@ 0 <> HBUF-CELL LE:U64@ 0= and if
-            source STR:DATA at HEADER-BLANK? if lf 1+ HBUF-CELL LE:U64! then
+         STATUS-SEEN-CELL LE:U64@ 0 <> BLOCK-END-CELL LE:U64@ 0= and if
+            source STR:DATA at HEADER-BLANK? if lf 1+ BLOCK-END-CELL LE:U64! then
          then
          lf 1+ BUF-CELL LE:U64!
       then
    repeat
-   HBUF-CELL LE:U64@ 0<> ;
+   BLOCK-END-CELL LE:U64@ 0<> ;
 
 
 \ Only a capture FINAL-BLOCK? accepts is published, so a peer's bytes never
 \ reach this E-RESULT.
 : FINAL-BLOCK ( str -- n n )
    FINAL-BLOCK? 0= if E-RESULT throw then
-   LEN-CELL LE:U64@ HBUF-CELL LE:U64@ ;
+   LEN-CELL LE:U64@ BLOCK-END-CELL LE:U64@ ;
 
 
 \ libcurl answers CURLE_OK for a peer that closes inside the header block

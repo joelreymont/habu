@@ -23,7 +23,6 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/process-env.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
@@ -1712,11 +1711,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject CURL:CLEANUP ;
 
 
-6 constant IPPROTO-TCP
-: SOCKET-LEVEL ( -- n ) HB-TARGET-LINUX? if 1 else $FFFF then ;
 : KEEPALIVE-OPTION ( -- n ) HB-TARGET-LINUX? if 9 else 8 then ;
-\ Linux's TCP_USER_TIMEOUT, Darwin's TCP_RXT_CONNDROPTIME.
-: DROP-OPTION ( -- n ) HB-TARGET-LINUX? if 18 else $80 then ;
 
 
 \ The socket of the handle's last connection while libcurl pools it, else -1.
@@ -1737,8 +1732,9 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 : LIMITED ( CURL:handle -- ) {: subject:CURL:handle :}
    subject ACTIVE-SOCKET {: fd:n :}
    fd 0 >= TTRUE
-   fd IPPROTO-TCP DROP-OPTION OPTION@ CURL-TEST:DROP-AFTER T=
-   fd SOCKET-LEVEL KEEPALIVE-OPTION OPTION@ 0 <> TTRUE ;
+   fd OS-SOCKET:IPPROTO-TCP OS-SOCKET:DROP-OPTION OPTION@
+   CURL-TEST:DROP-AFTER T=
+   fd OS-SOCKET:SOL-SOCKET KEEPALIVE-OPTION OPTION@ 0 <> TTRUE ;
 
 
 : PRIME-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
