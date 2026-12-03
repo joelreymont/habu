@@ -608,6 +608,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : FILL-SLOT ( n -- )
    {: k:n :}
    NVREG k EMIT-VREGS-N !
+   NVREG k EMIT-IREGS-N !               \ no float vregs: every vreg is integer
    ['] OPEN k EMIT-OPEN-XT !
    ['] QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] UNIT-OPEN k EMIT-UNIT-OPEN-XT !

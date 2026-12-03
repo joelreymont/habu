@@ -46,6 +46,8 @@ using A64ASM
 using PLACE
 
 15 constant NVREG
+16 constant NFREG                     \ float vregs NVREG .., d16 to d31
+16 constant FBASE                     \ the d register of float vreg NVREG
 16 constant TMP
 17 constant ADR
 30 constant LR
@@ -55,21 +57,29 @@ ENGINE-GPR:A64-INDEX constant IDX
 31 constant SP                        \ as a base or an add/sub operand
 31 constant XZR                       \ as a source or a destination
 4 constant REC-ARG                    \ x4, a reading quotation's record on entry
+0 constant FA                         \ d0, a float exchange's temporary
 
 \ Registers. x19 is the data stack and grows up. x19, x20 (XREG-RBASE), x26, x27
 \ and x28 are the engine's; compiled code writes none of them except x19 as
 \ the stack. x18 is Darwin's. x29 is the innermost loop index. x16 and x17 are
 \ this file's temporaries, a literal and an address, and hold no value between
-\ two of its words. A body is entered by `bl` or `blr` and leaves by `ret`
+\ two of its words; d0 is its float temporary likewise. The float vregs are
+\ d16 to d31. A body is entered by `bl` or `blr` and leaves by `ret`
 \ through x30.
 \
-\ The machine register of each vreg; an index past it throws E-LAYOUT-BOUNDS.
+\ The machine register of each integer vreg; an index past it, a float vreg,
+\ throws E-LAYOUT-BOUNDS.
 NVREG TYPED-BUFFER REGS n
  9 0 REGS !  10 1 REGS !  11 2 REGS !  12 3 REGS !  13 4 REGS !
 14 5 REGS !  15 6 REGS !  25 7 REGS !  23 8 REGS !  24 9 REGS !
 21 10 REGS !  22 11 REGS !  6 12 REGS !  7 13 REGS !  8 14 REGS !
 
 : REG ( vreg -- n ) VREG>N REGS @ ;
+
+\ The d register of a float vreg. d16 to d31 are caller-saved and carry no
+\ argument under AAPCS64, so no entry, thunk or foreign call saves them, and
+\ every call spills the virtual stack first.
+: DREG ( vreg -- n ) VREG>N NVREG - FBASE + ;
 
 6 TYPED-BUFFER CONDS n
 C-EQ CC-EQ CC>N CONDS !
@@ -183,6 +193,19 @@ variable LINKED                       \ nonzero once this unit calls
    base off ADDRESS {: b:n o:n :}
    rt b o st ACCESS ;
 
+\ ACCESS for d register rt.
+: DACCESS ( n n n bool -- ) {: rt:n base:n off:n st:bool :}
+   off SCALED? if
+      rt base off st if ENC-STRD else ENC-LDRD then W exit
+   then
+   rt base off st if ENC-STURD else ENC-LDURD then W ;
+
+\ One cell moved between vreg v, of either class, and base + off.
+: VXFER ( vreg n n bool -- ) {: v:vreg base:n off:n st:bool :}
+   base off ADDRESS {: b:n o:n :}
+   v FLOAT? if v DREG b o st DACCESS exit then
+   v REG b o st ACCESS ;
+
 : DSP ( -- n ) ENGINE-GPR:A64-DSTACK ;
 
 : SP-PAGES ( n bool -- n )
@@ -289,7 +312,12 @@ variable LINKED                       \ nonzero once this unit calls
    loop ;
 
 \ ---- values ------------------------------------------------------------------
-: LIT ( n vreg -- ) REG LIT-R ;
+\ A float vreg takes the bits through x16, or from xzr for 0.
+: LIT ( n vreg -- ) {: v:n d:vreg :}
+   d FLOAT? 0= if v d REG LIT-R exit then
+   v 0= if d DREG XZR ENC-FMOVXD W exit then
+   v TMP LIT-R
+   d DREG TMP ENC-FMOVXD W ;
 
 : ADDR-DATA ( n vreg -- )
    {: v:n d:vreg :}
@@ -314,7 +342,9 @@ variable LINKED                       \ nonzero once this unit calls
 \ reach.
 : PUSH-R ( n n -- ) {: r:n k:n :}  r DSP k CELL * ENC-STRPOST W ;
 
-: PUSH ( vreg n -- ) {: s:vreg k:n :}  s REG k PUSH-R ;
+: PUSH ( vreg n -- ) {: s:vreg k:n :}
+   s FLOAT? if s DREG DSP k CELL * ENC-STRDPOST W exit then
+   s REG k PUSH-R ;
 
 : PUSH-LIT ( n n -- ) {: v:n k:n :}
    v TMP LIT-R
@@ -324,13 +354,16 @@ variable LINKED                       \ nonzero once this unit calls
 \ pre-index `ldr` while the move fits its offset.
 : POP ( vreg n -- ) {: d:vreg k:n :}
    k CELL * negate {: off:n :}
-   off SIMM9? if d REG DSP off ENC-LDRPRE W exit then
+   off SIMM9? if
+      d FLOAT? if d DREG DSP off ENC-LDRDPRE W exit then
+      d REG DSP off ENC-LDRPRE W exit
+   then
    k negate DSP+
-   d REG DSP 0 false ACCESS ;
+   d DSP 0 false VXFER ;
 
 : SPILL ( vreg n -- )
    {: s:vreg k:n :}
-   s REG DSP k CELL * true XFER ;
+   s DSP k CELL * true VXFER ;
 
 \ The address first, since its fallback uses x16 too, then the value.
 : SPILL-LIT ( n n -- ) {: v:n k:n :}
@@ -340,30 +373,46 @@ variable LINKED                       \ nonzero once this unit calls
 
 : FILL ( vreg n -- )
    {: d:vreg k:n :}
-   d REG DSP k CELL * false XFER ;
+   d DSP k CELL * false VXFER ;
+
+\ A register move by machine number, each side integer (false) or d (true);
+\ across the files it is the one cross-class copy, fmov.
+: MOVE-R ( n bool n bool -- ) {: rd:n dfl:bool rs:n sfl:bool :}
+   dfl sfl and if rd rs ENC-FMOVDD W exit then
+   dfl if rd rs ENC-FMOVXD W exit then
+   sfl if rd rs ENC-FMOVDX W exit then
+   rd rs ENC-MOV W ;
+
+\ A vreg's machine number and class.
+: R+ ( vreg -- n bool ) {: v:vreg :}
+   v FLOAT? if v DREG true exit then
+   v REG false ;
 
 : MOV ( vreg vreg -- )
    {: d:vreg s:vreg :}
-   d REG s REG ENC-MOV W ;
+   d R+ s R+ MOVE-R ;
 
 : BASE ( vreg -- ) REG XREG-RBASE ENC-MOV W ;
 
+\ a goes through x16, or d0 for a float vreg.
 : EXCHANGE ( vreg vreg -- )
    {: a:vreg b:vreg :}
-   TMP a REG ENC-MOV W
-   a REG b REG ENC-MOV W
-   b REG TMP ENC-MOV W ;
+   a FLOAT? {: afl:bool :}
+   afl if FA else TMP then {: t:n :}
+   t afl a R+ MOVE-R
+   a R+ b R+ MOVE-R
+   b R+ t afl MOVE-R ;
 
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
    HERE-OFF {: at:n :}
-   s REG SP k SLOT-OFF true XFER
+   s SP k SLOT-OFF true VXFER
    k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
    k LOAD-SITE
-   d REG SP k SLOT-OFF false XFER ;
+   d SP k SLOT-OFF false VXFER ;
 
 : ENV-OPEN ( -- )
    BODY-EMPTY
@@ -372,7 +421,7 @@ variable LINKED                       \ nonzero once this unit calls
 
 : REC-STORE ( vreg n -- )
    {: s:vreg n:n :}
-   s REG SP n REC-OFF true XFER ;
+   s SP n REC-OFF true VXFER ;
 
 : REC-QUOT ( n vreg -- )
    {: n:n d:vreg :}
@@ -501,24 +550,17 @@ variable LINKED                       \ nonzero once this unit calls
 : IMM? ( n -- bool ) drop true ;
 
 \ ---- floats ------------------------------------------------------------------
-\ A vreg holds a double's bits. A float operation moves its operands into d0
-\ and d1, which no T0 code keeps a value in, as the kernel's float bodies do.
-0 constant FA
-1 constant FB
-
-: D-IN ( n vreg -- ) REG ENC-FMOVXD W ;
-
+\ The operands are float vregs, and the operation is one instruction on them.
 : FOP ( vreg vreg fop -- )
    {: d:vreg s:vreg o:fop :}
-   FA d D-IN
+   d DREG {: r:n :}  s DREG {: q:n :}
    o MATCH fop
-      add OF FB s D-IN  FA FA FB ENC-FADD W ENDOF
-      sub OF FB s D-IN  FA FA FB ENC-FSUB W ENDOF
-      mul OF FB s D-IN  FA FA FB ENC-FMUL W ENDOF
-      div OF FB s D-IN  FA FA FB ENC-FDIV W ENDOF
-      sqrt OF FA FA ENC-FSQRT W ENDOF
-   ;MATCH
-   d REG FA ENC-FMOVDX W ;
+      add OF r r q ENC-FADD W ENDOF
+      sub OF r r q ENC-FSUB W ENDOF
+      mul OF r r q ENC-FMUL W ENDOF
+      div OF r r q ENC-FDIV W ENDOF
+      sqrt OF r r ENC-FSQRT W ENDOF
+   ;MATCH ;
 
 \ Each condition is false on fcmp's unordered flags, NZCV 0011.
 : FCC-COND ( fcc -- n )
@@ -532,7 +574,7 @@ variable LINKED                       \ nonzero once this unit calls
 
 : FFLAG ( vreg vreg vreg fcc -- )
    {: d:vreg a:vreg b:vreg c:fcc :}
-   FA a D-IN  FB b D-IN  FA FB ENC-FCMP W
+   a DREG b DREG ENC-FCMP W
    d REG c FCC-COND ENC-CSETM W ;
 
 \ ---- memory ------------------------------------------------------------------
@@ -542,6 +584,7 @@ variable LINKED                       \ nonzero once this unit calls
    n 1 = if d REG a REG 0 ENC-LDRB W exit then
    n 2 = if d REG a REG 0 ENC-LDRH W exit then
    n 4 = if d REG a REG 0 ENC-LDRW W exit then
+   d FLOAT? if d DREG a REG 0 ENC-LDRD W exit then
    d REG a REG 0 ENC-LDR W ;
 
 : STORE ( vreg vreg width -- )
@@ -550,6 +593,7 @@ variable LINKED                       \ nonzero once this unit calls
    n 1 = if s REG a REG 0 ENC-STRB W exit then
    n 2 = if s REG a REG 0 ENC-STRH W exit then
    n 4 = if s REG a REG 0 ENC-STRW W exit then
+   s FLOAT? if s DREG a REG 0 ENC-STRD W exit then
    s REG a REG 0 ENC-STR W ;
 
 \ ---- the return stack --------------------------------------------------------
@@ -702,7 +746,8 @@ variable LINKED                       \ nonzero once this unit calls
 \ ---- the seam ----------------------------------------------------------------
 : FILL-SLOT ( n -- )
    {: k:n :}
-   NVREG k EMIT-VREGS-N !
+   NVREG NFREG + k EMIT-VREGS-N !
+   NVREG k EMIT-IREGS-N !
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !

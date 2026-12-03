@@ -6,6 +6,17 @@
 \ The front end names values by vreg (0 .. EMIT-VREGS - 1), never by machine
 \ register, so the types, constants and rules here hold on every target.
 \
+\ THE CLASSES. A vreg's number fixes its class: 0 .. EMIT-IREGS - 1 are
+\ integer registers, EMIT-IREGS .. EMIT-VREGS - 1 float registers (FLOAT?). A
+\ class says where a cell's 64 bits are, not what they mean: a value in either
+\ class is the same value, and EMIT-MOV between classes copies every bit. The
+\ words that move a whole cell take a vreg of either class and the emitter
+\ picks the instruction: EMIT-LIT, EMIT-PUSH, EMIT-POP, EMIT-SPILL, EMIT-FILL,
+\ EMIT-MOV, EMIT-EXCHANGE, EMIT-SLOT-STORE, EMIT-SLOT-LOAD, EMIT-REC-STORE, and
+\ EMIT-LOAD and EMIT-STORE at CELL-W for the loaded or stored value. EMIT-FOP's
+\ vregs and EMIT-FFLAG's operands are float vregs on a target that has them;
+\ every other vreg operand is an integer vreg.
+\
 \ `loop` steps while index < limit, signed; `+loop` steps until the index crosses
 \ the boundary between limit - 1 and limit in the step's direction; `?do` enters
 \ while start < limit, and EMIT-LOOP-STEP makes the entry of its level skip equal
@@ -170,7 +181,12 @@ variable PLACED-AT
    k ADDR-AT @  k ADDR-KIND-AT @  k ADDR-TO @ ;
 
 ARCHES TYPED-BUFFER EMIT-VREGS-N n
+ARCHES TYPED-BUFFER EMIT-IREGS-N n
 : EMIT-VREGS ( -- n ) CUR @ EMIT-VREGS-N @ ;
+: EMIT-IREGS ( -- n ) CUR @ EMIT-IREGS-N @ ;
+
+\ Whether the vreg is a float register (THE CLASSES).
+: FLOAT? ( vreg -- bool ) VREG>N EMIT-IREGS >= ;
 
 \ ---- the cells vregs hold ------------------------------------------------------
 \ A vreg is unknown or holds a cell, allocated or free: frame slot k, whose key is
@@ -484,9 +500,9 @@ ARCHES TYPED-BUFFER EMIT-FFLAG-XT [ vreg vreg vreg fcc -- ]
 \ EMIT-FOP replaces the double in d with d o s, or with o d when o is unary (s
 \ is then d), by the target's bare instruction: a NaN it makes or passes has
 \ the target's sign and payload (docs/xcomp.md "The NaN an operation makes").
-\ EMIT-FFLAG makes d the flag of a c b, false when
-\ either is a NaN. d may be a or b; every other vreg keeps its value, and both
-\ may overwrite the condition codes.
+\ EMIT-FFLAG makes the integer vreg d the flag of a c b, false when either is a
+\ NaN. d may be a or b where they share a class; every other vreg keeps its
+\ value, and both may overwrite the condition codes.
 : EMIT-FOP ( vreg vreg fop -- ) {: d:vreg s:vreg o:fop :}
    d CACHE-DROP  d s o CUR @ EMIT-FOP-XT @ execute ;
 : EMIT-FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}

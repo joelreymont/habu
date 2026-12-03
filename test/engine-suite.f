@@ -1860,6 +1860,14 @@ TJSF TTRUE
 5 KR 15 T=
 : KW ( n -- n ) {: a:n :} 0 begin dup 12 < while a + repeat ;
 4 KW 12 T=
+\ `@` of a local's read with 15 values live, which hold every integer vreg on
+\ arm64: the cell, not the address, reaches the sum.
+variable KP-CELL
+: KP {: a:n b:n c:n d:n e:n f:n g:n h:n i:n j:n k:n l:n m:n o:n p:^n :}
+   a b c d e f g h i j k l m o p @
+   + + + + + + + + + + + + + + ;
+1000 KP-CELL !
+1 2 3 4 5 6 7 8 9 10 11 12 13 14 KP-CELL KP 1105 T=
 
 \ Public parser primitive: runtime and immediate paths both use the native
 \ tokenizer and advance the caller's input cursor.

@@ -20280,9 +20280,26 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
       ROWS-PIN  UF>DIAG  -1 FAILSET !
    THEN ;
 
+\ The family of the width row `@` files for a cell it reads through `^r`, which
+\ tier 0 loads into a float register (src/habu/t0.f FLOAT-CELL?). `r` is the
+\ built-in con CC-R, not a family parameter, so PARAM>FAM gives it nothing;
+\ family ids count from 0. `@` is the one token that reads a cell through a
+\ pointer: a getter that answers `r` is a call.
+-2 constant WF-FAM-R
+
+: FLOAT-CON? ( n -- bool )
+   T-RES dup TAG T-CON = IF PAY CC-R = EXIT THEN drop RES-FALSE ;
+
+: FLOAT-PTR? ( n -- bool )
+   T-RES dup TAG T-PTR = IF PTR>INNER FLOAT-CON? EXIT THEN drop RES-FALSE ;
+
+: ROW-TOP-FLOAT-PTR? ( n -- bool )
+   R-RES dup TAG S-PUSH = IF P>TYPE FLOAT-PTR? EXIT THEN drop RES-FALSE ;
+
 : CELL-FETCH-TOK ( -- )
    LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   DCUR @ ROW-TOP-FLOAT-PTR? IF TSTART @ 0 WF-FAM-R PE-R 1 WF-ADD-FULL THEN
    STEP-FETCH
    bad IF MEM-BYTE-PTR-REJECT THEN ;
 

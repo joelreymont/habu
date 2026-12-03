@@ -315,7 +315,7 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
    CS-N @ 1- begin dup 0 >= if dup CS-LAY-N @ 0< else false then while 1- repeat ;
 
 \ ---- the virtual stack -------------------------------------------------------
-\ THE VIRTUAL STACK. The top of the data stack lives in at most EMIT-VREGS
+\ THE VIRTUAL STACK. The top of the data stack lives in at most VS-MAX
 \ entries, each a vreg or a constant, and one more for DO-LOCAL's stand-in until
 \ the next row drops it; below them it is in memory. Paths that
 \ meet at an `else` or `then`, a `begin` loop's head and exits and a counted
@@ -332,8 +332,22 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \
 \ A local's read takes the vreg that holds its cell, sharing one an entry
 \ holds, and loads only when none does.
+\
+\ THE CLASSES (t0-emit.f). An entry's vreg is of the class its consumer wants:
+\ a float operation's operands are float vregs, an `@` of a cell the checker
+\ filed as a float (FLOAT-CELL?) loads into one, the words that move a whole
+\ cell (a shuffle, a spill, a local's bind and read, a store's value) take the
+\ class the entry has, and every other operation wants integer. A guess costs
+\ at most one EMIT-MOV when wrong, never a wrong value. A fill from memory goes
+\ to the class the consumer wants, and a moving word's to integer, except that a
+\ fill landing in a float vreg of the open structure's layout keeps it (STEER).
+\ A real literal's constant (K-FCONST) settles at a join in a float vreg. A target
+\ with no float vreg answers integer to every want (CLASS). The stack holds at
+\ most VS-MAX entries, no more than either class has vregs, so each argument
+\ below that a free vreg exists holds within one class.
 0 constant K-REG
 1 constant K-CONST
+2 constant K-FCONST                 \ a constant from a real literal
 
 DYNAMIC-BUFFER VS-KIND n            \ reserved to EMIT-VREGS 1+ by RESET-STATE
 DYNAMIC-BUFFER VS-VAL n
@@ -341,6 +355,20 @@ variable VS-N
 variable FREE                       \ bit k set: no entry holds vreg k
 
 : ALL-FREE ( -- n ) 1 EMIT-VREGS lshift 1- ;
+
+\ The class a want of class fl gets: float only where the target has float
+\ vregs.
+: CLASS ( bool -- bool ) EMIT-IREGS EMIT-VREGS < and ;
+
+: INT-MASK ( -- n ) 1 EMIT-IREGS lshift 1- ;
+
+\ The vregs of class fl.
+: CLASS-MASK ( bool -- n ) if ALL-FREE INT-MASK xor else INT-MASK then ;
+
+: VS-MAX ( -- n )
+   EMIT-VREGS EMIT-IREGS - {: f:n :}
+   f 0= if EMIT-IREGS exit then
+   EMIT-IREGS f min ;
 
 : TOP ( -- n ) VS-N @ 1- ;
 
@@ -385,7 +413,7 @@ variable FREE                       \ bit k set: no entry holds vreg k
    0 REMOVE ;
 
 : ROOM ( -- )
-   VS-N @ EMIT-VREGS = if EVICT then ;
+   VS-N @ VS-MAX = if EVICT then ;
 
 \ Vreg n, which no entry holds, allocated.
 : CLAIM ( n -- vreg ) {: n:n :}
@@ -400,22 +428,25 @@ variable FREE                       \ bit k set: no entry holds vreg k
    m SPARE dup 0= if drop m then {: pick:n :}
    0 begin 1 over lshift pick and 0= while 1+ repeat CLAIM ;
 
-\ A vreg no entry or TAKE holds. A caller holding a taken vreg ALLOCs only for
-\ an entry with none, at most EMIT-VREGS - 1 entries being left, so a vreg is
-\ free; with none taken, entries holding every vreg hold one each, so EVICT
-\ frees the bottom one's.
-: ALLOC ( -- vreg )
-   FREE @ 0= if EVICT then
-   FREE @ LOWEST ;
+\ A vreg of class fl (CLASS) no entry or TAKE holds. A caller holding a taken
+\ vreg ALLOCs only for an entry with none, at most VS-MAX - 1 entries being
+\ left, so a vreg is free; with none taken, entries holding every vreg of the
+\ class hold one each, so EVICT from the bottom frees one.
+: ALLOC ( bool -- vreg )
+   CLASS CLASS-MASK {: m:n :}
+   begin FREE @ m and 0= while EVICT repeat
+   FREE @ m and LOWEST ;
 
 : PUSH-REG ( vreg -- ) {: r:vreg :}
    K-REG r VREG>N VS-N @ ENTRY!
    VS-N @ 1+ VS-N ! ;
 
-: PUSH-CONST ( n -- ) {: v:n :}
+: PUSH-KIND ( n n -- ) {: kind:n v:n :}
    ROOM
-   K-CONST v VS-N @ ENTRY!
+   kind v VS-N @ ENTRY!
    VS-N @ 1+ VS-N ! ;
+
+: PUSH-CONST ( n -- ) K-CONST swap PUSH-KIND ;
 
 : SPILL-ALL ( -- )
    VS-N @ {: n:n :}
@@ -435,35 +466,93 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : HELD-BACK ( n n -- n ) {: s:n j:n :}
    0 j 0 ?do s i AIM dup 0< if drop else 1 swap lshift or then loop ;
 
-\ Steers a fill: a value filled after a call inside a loop or an `if` lands in
-\ the vreg the back edge or `then` needs. ENSURE asks for at most EMIT-VREGS
-\ entries, so with the held-back vregs aside one is free for LOWEST and nothing
-\ is evicted.
-: STEER ( n n -- vreg ) {: s:n j:n :}
+\ Steers a fill of class fl: a value filled after a call inside a loop or an
+\ `if` lands in the vreg the back edge or `then` needs, when it is of that
+\ class. A layout's float vreg makes the fill float whatever fl is, since the
+\ value is on its way there. ENSURE asks for at most VS-MAX entries, so with
+\ the held-back vregs aside one of the class is free for LOWEST and nothing is
+\ evicted.
+: STEER ( n n bool -- vreg ) {: s:n j:n fl:bool :}
    s j AIM {: g:n :}
-   g 0< if false else 1 g lshift FREE @ and 0<> then if g CLAIM exit then
-   s j HELD-BACK invert FREE @ and LOWEST ;
+   g 0< if fl else g >VREG FLOAT? fl or then CLASS CLASS-MASK {: m:n :}
+   g 0< if false else 1 g lshift FREE @ m and and 0<> then if g CLAIM exit then
+   s j HELD-BACK invert FREE @ and m and LOWEST ;
 
-: FILL-ENTRY ( n n n -- ) {: s:n k:n m:n :}
-   s k STEER {: r:vreg :}
+: FILL-ENTRY ( n n n bool -- ) {: s:n k:n m:n fl:bool :}
+   s k fl STEER {: r:vreg :}
    k 0= if r m EMIT-POP else r k m - EMIT-FILL then
    K-REG r VREG>N k ENTRY! ;
 
-: ENSURE ( n -- ) {: k:n :}
+\ At least k entries, those filled from memory in vregs of class fl.
+: ENSURE-AS ( n bool -- ) {: k:n fl:bool :}
    VS-N @ k >= if exit then
    k VS-N @ - {: m:n :}
    VS-N @ 0 ?do VS-N @ 1- i - dup m + COPY-ENTRY loop
    STEERING {: s:n :}
-   m 0 ?do s m 1- i - m FILL-ENTRY loop
+   m 0 ?do s m 1- i - m fl FILL-ENTRY loop
    VS-N @ m + VS-N ! ;
 
-\ A constant entry means a vreg is free, so ALLOC evicts nothing and k stays put.
-: MAT ( n -- vreg ) {: k:n :}
-   k REG? if k VREG@ exit then
-   ALLOC {: r:vreg :}
+: ENSURE ( n -- ) false ENSURE-AS ;
+
+\ THE SLOT CLASSES. A local's slot is reloaded (KEY-CELL) in the class of the
+\ vreg last stored to it (SLOT-PUT), or that a read of it was last copied into
+\ (CROSS); a slot with neither is integer. Paths that meet keep whichever came
+\ last in the text, which is only a guess.
+DYNAMIC-BUFFER SLOT-FL n             \ by slot: nonzero for float
+variable SLOT-FL-N                   \ the slots SLOT-FL holds
+
+: SLOT-FL! ( bool n -- ) {: fl:bool k:n :}
+   k SLOT-FL-N @ >= if
+      k 1+ SLOT-FL-RESERVE
+      k 1+ SLOT-FL-N @ ?do 0 i SLOT-FL ! loop
+      k 1+ SLOT-FL-N !
+   then
+   fl bool>n k SLOT-FL ! ;
+
+\ Key k's class; a record cell's (k < 0) is integer.
+: SLOT-FL? ( n -- bool ) {: k:n :}
+   k 0<  k SLOT-FL-N @ >=  or if false exit then
+   k SLOT-FL @ 0<> ;
+
+\ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
+\ and every entry holding the old vreg moved with it. The copy holds the cell
+\ the old vreg held (t0-emit.f THE CELLS VREGS HOLD), so a later read of that
+\ local takes the copy, and a frame slot reloads in fl. The entry holds no vreg
+\ of class fl, so ALLOC evicts nothing and k stays put.
+: CROSS ( n bool -- vreg ) {: k:n fl:bool :}
+   k VS-VAL @ {: rn:n :}
+   fl ALLOC {: d:vreg :}
+   d rn >VREG EMIT-MOV
+   1 rn lshift CACHED @ and 0<> if
+      rn CACHE-KEY @ {: key:n :}
+      d key CACHE-FILE
+      key 0 >= if fl key SLOT-FL! then
+   then
+   VS-N @ 0 ?do i REG? i VS-VAL @ rn = and if d VREG>N i VS-VAL ! then loop
+   rn >VREG RELEASE
+   d ;
+
+\ Entry k in a vreg of class fl (CLASS): a constant built there, an entry of
+\ the other class copied (CROSS). A constant entry means a vreg is free, so
+\ ALLOC evicts nothing and k stays put.
+: MAT-AS ( n bool -- vreg ) {: k:n fl:bool :}
+   fl CLASS {: c:bool :}
+   k REG? if
+      k VREG@ FLOAT? c xor 0= if k VREG@ exit then
+      k c CROSS exit
+   then
+   c ALLOC {: r:vreg :}
    k VS-VAL @ r EMIT-LIT
    K-REG r VREG>N k ENTRY!
    r ;
+
+: MAT ( n -- vreg ) false MAT-AS ;
+
+\ Entry k in a vreg of the class it has, a constant in an integer one, for a
+\ word that moves the whole cell.
+: MAT-ANY ( n -- vreg ) {: k:n :}
+   k REG? if k VREG@ exit then
+   k MAT ;
 
 \ The top entry in a vreg, taken off the virtual stack. The vreg stays allocated
 \ until the caller's next SPILL-ALL or RELEASE, and an entry below may still
@@ -476,26 +565,31 @@ variable FREE                       \ bit k set: no entry holds vreg k
 
 : SHARED? ( n n -- bool ) {: k:n x:n :} k VS-VAL @ x HOLDERS 1 > ;
 
-\ A vreg is free, as one is while k's is shared or KEEP-CELL? holds, so ALLOC
-\ evicts nothing and k stays put.
-: RELABEL ( n -- vreg ) {: k:n :}
-   ALLOC {: d:vreg :}
+\ Entry k moved to a fresh vreg of class fl. A vreg of the class is free, as
+\ one is while k's is shared, KEEP-CELL? holds or k's is of the other class,
+\ so ALLOC evicts nothing and k stays put.
+: RELABEL ( n bool -- vreg ) {: k:n fl:bool :}
+   fl ALLOC {: d:vreg :}
    K-REG d VREG>N k ENTRY!
    d ;
 
-\ Entry k in a vreg no entry other than k and x holds, for an operation that
-\ writes it in place (d op= s) and consumes entry x, NO-ENTRY when it consumes
-\ none: a vreg shared with a third entry is copied into a fresh one first.
-: OWN ( n n -- vreg ) {: k:n x:n :}
-   k MAT {: r:vreg :}
+\ Entry k in a vreg of class fl no entry other than k and x holds, for an
+\ operation that writes it in place (d op= s) and consumes entry x, NO-ENTRY
+\ when it consumes none: a vreg shared with a third entry is copied into a
+\ fresh one first.
+: OWN-AS ( n n bool -- vreg ) {: k:n x:n fl:bool :}
+   k fl MAT-AS {: r:vreg :}
    k x SHARED? 0= if r exit then
-   k RELABEL {: d:vreg :}
+   k r FLOAT? RELABEL {: d:vreg :}
    d r EMIT-MOV
    d ;
 
-\ Whether r holds a cell and a free vreg holds none.
+: OWN ( n n -- vreg ) false OWN-AS ;
+
+\ Whether r holds a cell and a free vreg of r's class holds none.
 : KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
-   1 r VREG>N lshift CACHED @ and 0<>  FREE @ SPARE 0<>  and ;
+   1 r VREG>N lshift CACHED @ and 0<>
+   FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
 
 \ Entry k's vreg for an operation that overwrites it whole and reads the old
 \ value only as an input register: an entry that shares its vreg, or whose vreg
@@ -504,11 +598,11 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : WRITE-TARGET ( n -- vreg ) {: k:n :}
    k MAT {: r:vreg :}
    k NO-ENTRY SHARED?  r KEEP-CELL?  or 0= if r exit then
-   k RELABEL
+   k false RELABEL
    r RELEASE ;
 
 \ ---- inline operations -------------------------------------------------------
-: CONST? ( n -- bool ) VS-KIND @ K-CONST = ;
+: CONST? ( n -- bool ) VS-KIND @ K-REG <> ;
 
 : ENTRY-IMM? ( n -- bool ) {: k:n :}
    k CONST? if k VS-VAL @ EMIT-IMM? exit then
@@ -602,22 +696,25 @@ variable FREE                       \ bit k set: no entry holds vreg k
    TOP CONST? if drop FOLD1 exit then
    nip TOP NO-ENTRY OWN swap execute ;
 
-: FETCH ( width -- ) {: w:width :}
+\ The w bytes at the top's address, into a float vreg when fl (CLASS).
+: FETCH ( width bool -- ) {: w:width fl:bool :}
    1 ENSURE
    TOP MAT {: a:vreg :}
-   TOP WRITE-TARGET {: d:vreg :}
+   fl CLASS if TOP true RELABEL  a RELEASE else TOP WRITE-TARGET then {: d:vreg :}
    d a w EMIT-LOAD ;
 
+\ A whole cell's value stores from the class it is in.
 : STORE ( width -- ) {: w:width :}
    2 ENSURE
-   TOP 1- MAT  TOP MAT {: s:vreg a:vreg :}
+   w WIDTH>N CELL = if TOP 1- MAT-ANY else TOP 1- MAT then
+   TOP MAT {: s:vreg a:vreg :}
    s a w EMIT-STORE
    REMOVE2 ;
 
 \ ---- the stack shuffles ------------------------------------------------------
 : PICK-ENTRY ( n -- ) {: k:n :}
-   k CONST? if k VS-VAL @ PUSH-CONST exit then
-   VS-N @ EMIT-VREGS = if EVICT k 1- else k then {: j:n :}
+   k CONST? if k VS-KIND @ k VS-VAL @ PUSH-KIND exit then
+   VS-N @ VS-MAX = if EVICT k 1- else k then {: j:n :}
    j VREG@ PUSH-REG ;
 
 : SWAP-AT ( n n -- ) {: a:n b:n :}
@@ -659,6 +756,7 @@ variable STEPS-LEFT
 DYNAMIC-BUFFER MEASURE-AT n
 DYNAMIC-BUFFER MEASURE-POS n
 DYNAMIC-BUFFER MEASURE-CELLS n
+DYNAMIC-BUFFER MEASURE-FAM n         \ the family the checker filed, CHECK:WF-FAM-R a float
 variable MEASURES
 DYNAMIC-BUFFER BIND-WIDTHS n
 variable BIND-COUNT
@@ -669,6 +767,22 @@ variable HEAD-BINDS                  \ the binds of the scan at the text's start
       i MEASURE-AT @ at =  i MEASURE-POS @ pos =  and if i MEASURE-CELLS @ unloop exit then
    loop
    1 ;
+
+\ The family filed for the operand, -1 for none.
+: OPERAND-FAM ( n n -- n ) {: at:n pos:n :}
+   MEASURES @ 0 ?do
+      i MEASURE-AT @ at =  i MEASURE-POS @ pos =  and if i MEASURE-FAM @ unloop exit then
+   loop
+   -1 ;
+
+EXPORT CHECK:WF-FAM-R
+
+\ Whether the `@` at a reads a float: the checker files the fact at `@`
+\ through `^r` (src/core/checker.f CELL-FETCH-TOK). A replayed step has no
+\ token of its own, so its cell is integer.
+: FLOAT-CELL? ( ^u8 -- bool ) {: a:^ :}
+   REPLAYING? if false exit then
+   a TXT$ - 0 OPERAND-FAM WF-FAM-R = ;
 
 : SPLIT-BINDS ( n -- n n ) {: at:n :}
    CUT @ 0<>  at CUT @ >=  and if HEAD-BINDS @  BIND-COUNT @ HEAD-BINDS @ -  exit then
@@ -698,7 +812,7 @@ variable WS-K                        \ operands the word moves
 : DEEP ( n -- ) {: d:n :}
    ROOM
    d VS-N @ < if TOP d - PICK-ENTRY exit then
-   ALLOC {: r:vreg :}
+   false ALLOC {: r:vreg :}
    r d VS-N @ - 1+ negate EMIT-FILL
    r PUSH-REG ;
 
@@ -719,7 +833,7 @@ variable WS-K                        \ operands the word moves
    then
    SPILL-ALL
    o 0 ?do
-      ALLOC {: r:vreg :}
+      false ALLOC {: r:vreg :}
       r i o - EMIT-FILL
       r i o - c - EMIT-SPILL
       r RELEASE
@@ -776,18 +890,23 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    L-N @ G-CELLS @ +  seq L-SLOT !
    w G-CELLS +! ;
 
+\ Vreg v stored into slot k, which reloads in v's class (THE SLOT CLASSES).
+: SLOT-PUT ( vreg n -- ) {: v:vreg k:n :}
+   v FLOAT? k SLOT-FL!
+   v k EMIT-SLOT-STORE ;
+
 \ Pop c cells into slots base .. base+c-1, the top cell into the last.
 : BIND-CELLS ( n n -- ) {: base:n c:n :}
    VS-N @ c min {: v:n :}
    v 0 ?do
-      TOP MAT  base c + 1- i -  EMIT-SLOT-STORE
+      TOP MAT-ANY  base c + 1- i -  SLOT-PUT
       TOP REMOVE
    loop
    c v ?do
-      ALLOC {: r:vreg :}
+      false ALLOC {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
-      r  base c + 1- i -  EMIT-SLOT-STORE
+      r  base c + 1- i -  SLOT-PUT
       r RELEASE
    loop ;
 
@@ -807,12 +926,12 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
 \ The operands' entries are removed, so ALLOC emits nothing and may answer an
 \ operand's vreg.
 : PUSH-FLAG ( vreg vreg cc -- ) {: a:vreg b:vreg c:cc :}
-   ALLOC {: d:vreg :}
+   false ALLOC {: d:vreg :}
    d a b c EMIT-FLAG
    d PUSH-REG ;
 
 : PUSH-FLAG-LIT ( vreg n cc -- ) {: a:vreg v:n c:cc :}
-   ALLOC {: d:vreg :}
+   false ALLOC {: d:vreg :}
    d a v c EMIT-FLAG-LIT
    d PUSH-REG ;
 
@@ -859,18 +978,21 @@ variable PENDING
    drop
    TOP MAT  TOP REMOVE  0 c COMPARE-LIT ;
 
+\ A float operation's operands and result are float vregs (THE CLASSES).
 : FOP2 ( fop -- ) {: o:fop :}
-   2 ENSURE
-   INTO-SECOND {: d:vreg s:vreg :}
+   2 true ENSURE-AS
+   TOP 1- TOP true OWN-AS  TOP true MAT-AS {: d:vreg s:vreg :}
    d s o EMIT-FOP
    TOP REMOVE ;
 
-: FOP1 ( fop -- ) {: o:fop :} 1 ENSURE TOP NO-ENTRY OWN dup o EMIT-FOP ;
+: FOP1 ( fop -- ) {: o:fop :}
+   1 true ENSURE-AS  TOP NO-ENTRY true OWN-AS dup o EMIT-FOP ;
 
+\ The flag goes to an integer vreg.
 : FCMP2 ( fcc -- ) {: c:fcc :}
-   2 ENSURE
-   TOP 1- MAT TOP MAT  REMOVE2 {: a:vreg b:vreg :}
-   ALLOC {: d:vreg :}
+   2 true ENSURE-AS
+   TOP 1- true MAT-AS TOP true MAT-AS  REMOVE2 {: a:vreg b:vreg :}
+   false ALLOC {: d:vreg :}
    d a b c EMIT-FFLAG
    d PUSH-REG ;
 
@@ -923,15 +1045,15 @@ variable PENDING
    false k 0 ?do i REG? i VS-VAL @ v = and or loop ;
 
 \ FREE is exactly the vregs no entry holds (ADOPT), less the flag `if` took off
-\ the stack, so the entries and that flag, at most EMIT-VREGS, leave ALLOC a
+\ the stack, so the entries and that flag, at most VS-MAX, leave ALLOC a
 \ free vreg each time and it evicts nothing. EMIT-LIT and EMIT-MOV keep the
 \ condition codes for a fused branch.
 : SETTLE ( -- )
    VS-N @ 0 ?do
-      i CONST? if i MAT drop else
+      i CONST? if i  i VS-KIND @ K-FCONST =  MAT-AS drop else
          i HELD-BELOW? if
             i VREG@ {: s:vreg :}
-            i RELABEL s EMIT-MOV
+            i s FLOAT? RELABEL s EMIT-MOV
          then
       then
    loop ;
@@ -1143,7 +1265,7 @@ variable PENDING
 \ `leave` exits and the `?do` entry on the frame's pop, so every way out leaves
 \ through that pop in the level's layout.
 \ A `do` level's layout L is the virtual stack under the start and limit, so it
-\ holds at most EMIT-VREGS - 2 entries: the closer's step and scratch vregs lie
+\ holds at most VS-MAX - 2 entries: the closer's step and scratch vregs lie
 \ outside it, and the emitter's loop words touch no other vreg.
 variable DO-N                       \ the open levels
 
@@ -1174,7 +1296,7 @@ variable DO-N                       \ the open levels
 : DO-LOOP ( -- )
    CLOSING
    CS-N @ RECONCILE
-   ALLOC {: t:vreg :}
+   false ALLOC {: t:vreg :}
    t EMIT-LOOP-NEXT
    t RELEASE
    CLOSE-LEVEL ;
@@ -1197,7 +1319,7 @@ variable DO-N                       \ the open levels
    k STEP-LAYOUT
    k 1+ RECONCILE
    TAKE {: s:vreg :}
-   ALLOC {: t:vreg :}
+   false ALLOC {: t:vreg :}
    s t EMIT-LOOP-STEP
    s RELEASE  t RELEASE
    CLOSE-LEVEL ;
@@ -1215,7 +1337,7 @@ variable DO-N                       \ the open levels
 
 : DO-INDEX ( [ vreg -- ] n -- ) {: k:n :}
    k LEVELS
-   ROOM ALLOC {: r:vreg :}
+   ROOM false ALLOC {: r:vreg :}
    r swap execute
    r PUSH-REG ;
 
@@ -1295,7 +1417,7 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
                                      \ return-stack move's vregs, the deepest
                                      \ slot first
 
-: RS-PART ( n -- n ) EMIT-VREGS min ;
+: RS-PART ( n -- n ) VS-MAX min ;
 
 \ The top cell goes into the deepest slot.
 : TOR-PART ( n -- ) {: c:n :}
@@ -1305,8 +1427,8 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 
 \ c free vregs in RS-V, with room for an entry each.
 : RS-ALLOC ( n -- ) {: c:n :}
-   begin VS-N @ c + EMIT-VREGS > while EVICT repeat
-   c 0 ?do ALLOC i RS-V ! loop ;
+   begin VS-N @ c + VS-MAX > while EVICT repeat
+   c 0 ?do false ALLOC i RS-V ! loop ;
 
 \ RS-V's c vregs pushed in the order `r>` leaves cells: the top slot's deepest.
 : RS-PUSH ( n -- ) {: c:n :}
@@ -1349,7 +1471,7 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    rec NDICT:TICK-REJECTED? if tok NO-TICK then
    rec REC-START {: xt:n :}
    xt 0= if tok NO-CODE then
-   ROOM ALLOC {: r:vreg :}
+   ROOM false ALLOC {: r:vreg :}
    xt r EMIT-ADDR-CODE
    r PUSH-REG ;
 
@@ -1380,17 +1502,17 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    k cells PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
 : PUSH-ADDR ( n -- ) {: v:n :}
-   ROOM ALLOC {: r:vreg :}
+   ROOM false ALLOC {: r:vreg :}
    v r EMIT-ADDR-DATA
    r PUSH-REG ;
 
-: PUSH-BASE ( -- ) ROOM ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
+: PUSH-BASE ( -- ) ROOM false ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
 
 : DO-FETCH ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if CELL-W FETCH exit then
-   w 0 ?do i DEEP i ADDR+ CELL-W FETCH loop
+   w 1 = if CELL-W a FLOAT-CELL? FETCH exit then
+   w 0 ?do i DEEP i ADDR+ CELL-W false FETCH loop
    w 1 NIP-CELLS ;
 
 : DO-STORE ( ^u8 -- ) {: a:^ :}
@@ -1550,11 +1672,11 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    loop
    drop -1 ;
 
-\ A vreg holding the cell of key k.
+\ A vreg holding the cell of key k, loaded in the class SLOT-FL? names.
 : KEY-CELL ( n -- vreg ) {: k:n :}
    k KEY-VREG {: v:n :}
    v 0< if
-      ALLOC {: r:vreg :}
+      k SLOT-FL? ALLOC {: r:vreg :}
       r k  k 0< if invert EMIT-ENV-LOAD else EMIT-SLOT-LOAD then
       r exit
    then
@@ -1583,7 +1705,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    1 begin dup 0 > while ORD @ SKIP-ROW +  1 ORD +! repeat drop ;
 
 : PUSH-UNIT ( n -- ) {: k:n :}
-   ROOM ALLOC {: r:vreg :}
+   ROOM false ALLOC {: r:vreg :}
    k r EMIT-ADDR-QUOT
    r PUSH-REG ;
 
@@ -1592,7 +1714,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 : MAKE-RECORD ( n n -- ) {: k:n lo:n :}
    lo 1- ROW-OFF @ {: at:n :}
    REC-NEXT @ {: base:n :}
-   ALLOC {: r:vreg :}
+   false ALLOC {: r:vreg :}
    k r EMIT-ADDR-QUOT  r base EMIT-REC-STORE  r RELEASE
    base 1+  k QR-AT @ dup k QR-N @ + swap ?do
       i READS @ {: seq:n :}
@@ -1602,7 +1724,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
       loop
    loop
    REC-NEXT !
-   ROOM ALLOC {: q:vreg :}
+   ROOM false ALLOC {: q:vreg :}
    base q EMIT-REC-QUOT
    q PUSH-REG ;
 
@@ -1930,7 +2052,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ After the call of a counted catch: count or (code = 0) into slot s. CMP0
 \ would hand the flag to an `if` after `catch`.
 : KEEP-COUNT ( n -- ) {: s:n :}
-   THROWS-AT  CELL-W FETCH
+   THROWS-AT  CELL-W false FETCH
    OVER1  TOP MAT  TOP REMOVE  0 CC-EQ PUSH-FLAG-LIT
    [: or ;] OP-OR true ALU2
    TOP MAT s EMIT-SLOT-STORE  TOP REMOVE ;
@@ -1939,11 +2061,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ in DATA cell c := (stamp = kept) ? count + 1 : stamp, the throw's number.
 : STAMP-ON ( n n -- ) {: s:n c:n :}
    THROWS-AT
-   DUP1 CELL-W FETCH  1 PUSH-CONST [: + ;] OP-ADD true ALU2
+   DUP1 CELL-W false FETCH  1 PUSH-CONST [: + ;] OP-ADD true ALU2
    SWAP1  c THROWS-CELL - PUSH-CONST [: + ;] OP-ADD true ALU2
-   DUP1 CELL-W FETCH
+   DUP1 CELL-W false FETCH
    ROT1  OVER1 [: - ;] OP-SUB false ALU2
-   OVER1  ROOM ALLOC {: v:vreg :}  v s EMIT-SLOT-LOAD  v PUSH-REG
+   OVER1  ROOM false ALLOC {: v:vreg :}  v s EMIT-SLOT-LOAD  v PUSH-REG
    TOP 1- MAT TOP MAT  REMOVE2  CC-EQ PUSH-FLAG
    [: and ;] OP-AND true ALU2
    [: + ;] OP-ADD true ALU2
@@ -1968,7 +2090,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ pushed as 0, or -d cut. Code follows the call, so it is never a tail call.
 : EVEN-CALL ( n n n -- ) {: to:n loc:n d:n :}
    SPILL-ALL  to loc EMIT-CALL
-   ALLOC {: c:vreg :}
+   false ALLOC {: c:vreg :}
    c -1 EMIT-FILL
    c 0 EMIT-CMP-LIT  CC-NE EMIT-IF-CC,
    d 0 max 0 ?do  0 i 1- EMIT-SPILL-LIT  loop
@@ -2007,7 +2129,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
       10 of a CELL1 [: or ;] OP-OR true ALU2 true endof
       11 of a CELL1 1 PUSH-CONST [: + ;] OP-ADD true ALU2 true endof
       12 of a CELL1 1 PUSH-CONST [: - ;] OP-SUB false ALU2 true endof
-      13 of a CELL1 BYTE-W FETCH true endof
+      13 of a CELL1 BYTE-W false FETCH true endof
       14 of a CELL1 [: 0= bool>n ;] CC-EQ CMP0 true endof
       15 of a CELL1 [: 0< bool>n ;] CC-LT CMP0 true endof
       16 of a CELL1 [: <> bool>n ;] CC-NE CMP2 true endof
@@ -2048,8 +2170,8 @@ DYNAMIC-BUFFER COUNT-SLOT n
       51 of true endof
       52 of true endof
       53 of 0 PUSH-CONST true endof
-      54 of a CELL1 2 >WIDTH FETCH true endof
-      55 of a CELL1 4 >WIDTH FETCH true endof
+      54 of a CELL1 2 >WIDTH false FETCH true endof
+      55 of a CELL1 4 >WIDTH false FETCH true endof
       56 of a CELL1 2 >WIDTH STORE true endof
       57 of a CELL1 4 >WIDTH STORE true endof
       58 of PUSH-BASE true endof
@@ -2305,6 +2427,7 @@ EXPORT CHECK:LOCW-HW-N@
 EXPORT CHECK:LOCW-HW@
 EXPORT CHECK:NAME-IMM-READS
 EXPORT CHECK:WF-FACT@
+EXPORT CHECK:WF-FAM@
 EXPORT CHECK:WF-N@
 \ ---- one token ---------------------------------------------------------------
 \ THE EVENTS. A token is what the checker filed it as (CHECKER-TAPE's kinds). A
@@ -2442,7 +2565,7 @@ EXPORT TFAM:TFAM-NAME$
       K-NAME of tok a0 loc NAME-TOKEN endof
       K-CALL of tok a0 loc CALL-TOKEN endof
       K-INT of a0 LIT+ a0 PUSH-CONST endof
-      K-REAL of a0 LIT+ a0 PUSH-CONST endof
+      K-REAL of a0 LIT+ K-FCONST a0 PUSH-KIND endof
       K-CHAR of a0 LIT+ k DO-CHAR endof
       K-CONTROL of tok STR:DATA a0 DO-CONTROL endof
       K-LOCAL-DECL of a0 loc DECLARE  a0 loc DECL-STEP endof
@@ -2474,7 +2597,8 @@ EXPORT TFAM:TFAM-NAME$
 : RESET-STATE ( -- )
    EMIT-VREGS 1+ VS-KIND-RESERVE  EMIT-VREGS 1+ VS-VAL-RESERVE  EMIT-VREGS RS-V-RESERVE
    0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
-   0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT ! ;
+   0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
+   0 SLOT-FL-N ! ;
 
 \ The token that ended a body short of a `;]`: the split's `does>`, or `;` past
 \ the last row.
@@ -2627,10 +2751,12 @@ variable SCAN-LO                     \ the ordinal of its first row
    MEASURES @ {: m:n :}
    m rows + {: total:n :}
    total MEASURE-AT-RESERVE  total MEASURE-POS-RESERVE  total MEASURE-CELLS-RESERVE
+   total MEASURE-FAM-RESERVE
    rows 0 ?do
       i WF-FACT@ {: off:n pos:n w:n :}
       m i + {: k:n :}
       off base + k MEASURE-AT !  pos k MEASURE-POS !  w k MEASURE-CELLS !
+      i WF-FAM@ k MEASURE-FAM !
    loop
    total MEASURES !
    LOCW-HW-N@ {: binds:n :}
@@ -2844,7 +2970,7 @@ EXPORT TFAM:PF-CELLS@
    fid PF-BYTE-OFF@ {: off:n :}
    fid PF-CELLS@ 0 ?do
       i 1+ DEEP  off i cells + PUSH-CONST  [: + ;] OP-ADD true ALU2
-      CELL-W FETCH
+      CELL-W false FETCH
    loop ;
 
 \ A setter's cells are over the view: it stores each where GET-CELLS reads it
@@ -2886,7 +3012,7 @@ EXPORT TFAM:PF-CELLS@
       value OF val PUSH-CONST  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF
       address OF val PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
       deferred OF
-         val PUSH-ADDR  CELL-W FETCH
+         val PUSH-ADDR  CELL-W false FETCH
          SPILL-ALL  ['] execute XT>N 0 EMIT-CALL
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
@@ -2916,7 +3042,7 @@ EXPORT TFAM:PF-CELLS@
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF
       movable OF
-         FIXED-ENTRY @ STRIDED  val ELEMENT-ADDR  CELL-W FETCH  5 0 ADD-STEP
+         FIXED-ENTRY @ STRIDED  val ELEMENT-ADDR  CELL-W false FETCH  5 0 ADD-STEP
          ELEMENT-ADD
          SPILL-ALL  EMIT-RETURN  EMIT-CLOSE
       ENDOF

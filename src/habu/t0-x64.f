@@ -866,6 +866,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : FILL-SLOT ( n -- )
    {: k:n :}
    NVREG k EMIT-VREGS-N !
+   NVREG k EMIT-IREGS-N !               \ no float vregs: every vreg is integer
    ['] PLACE:OPEN k EMIT-OPEN-XT !
    ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
    ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
