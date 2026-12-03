@@ -1926,6 +1926,59 @@ HEAVY-SLICE-READ
    c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t7 " STR:COUNT-SUB 1 T=
    c s" t7.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
 
+\ Sources with `scope` whose subjects meet: rdf:type urn:T of the unique
+\ k.fact_rows id, urn:label of the unique k.label_rows id, and k.direct_rows
+\ keyed on its predicate; urn:plain of k.plain, without `scope`.
+: JOIN-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.label_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.plain\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:plain\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ JOIN-STORE's keys text.
+: JOIN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:p\": \"{1}\"}}" ;
+
+\ The query on JOIN-STORE reads k.fact_rows where ok, d untested, and
+\ k.direct_rows by key.
+: FACT-WIDE ( str ^ALLOC:allocator -- )
+   {: q:str al:^ :}
+   q JOIN-STORE JOIN-KEYS al PAIR-KEYED-SQL {: got:str :}
+   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 1 T=
+   got s" (SELECT * FROM k.direct_rows AS u WHERE u.ok) AS "
+   STR:COUNT-SUB 1 T=
+   got s" u.ok AND u.scope" STR:COUNT-SUB 0 T=
+   got s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+
+\ The query on JOIN-STORE tests k.fact_rows' scope.
+: FACT-SCOPED ( str ^ALLOC:allocator -- )
+   {: q:str al:^ :}
+   q JOIN-STORE JOIN-KEYS al PAIR-KEYED-SQL {: got:str :}
+   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS "
+   STR:COUNT-SUB 1 T=
+   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
+
+\ A read of a subject a keyed read of a source with `scope` binds in the
+\ relation, in either order, reads F where c is true; so does the second
+\ of two unkeyed reads of one subject. An OPTIONAL's read, a read of a
+\ variable that read binds as an object, and one of a subject only a source
+\ without `scope` binds test d.
+: TEST-SCOPE-JOIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a subject a later keyed read binds is read without its scope" T-LABEL
+   s" SELECT ?o WHERE { ?f a <urn:T> ; <urn:p> ?o }" al FACT-WIDE
+   s" the same two triples reversed read the same" T-LABEL
+   s" SELECT ?o WHERE { ?f <urn:p> ?o . ?f a <urn:T> }" al FACT-WIDE
+   s" the second of two unkeyed reads of a subject tests no scope" T-LABEL
+   s" SELECT ?l WHERE { ?f a <urn:T> ; <urn:label> ?l }"
+   JOIN-STORE JOIN-KEYS al PAIR-KEYED-SQL {: c:str :}
+   c s" u.ok AND u.scope) AS t1 " STR:COUNT-SUB 1 T=
+   c s" WHERE u.ok) AS t2 " STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's read after a keyed one tests its scope" T-LABEL
+   s" SELECT ?o WHERE { ?f <urn:p> ?o OPTIONAL { ?f a <urn:T> } }"
+   al FACT-SCOPED
+   s" a read of a keyed read's object tests its scope" T-LABEL
+   s" SELECT ?x WHERE { ?x <urn:p> ?f . ?f a <urn:T> }" al FACT-SCOPED
+   s" a source without scope anchors no subject" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:plain> <urn:x> . ?f a <urn:T> }"
+   al FACT-SCOPED ;
+
 \ An IN list of two one-key constants matches both keys by `= ANY(`.
 : TEST-ONE-KEYS-IN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -4130,7 +4183,7 @@ HEAVY-SLICE-READ
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
-   [: TEST-ONE-KEYS-IN ;] ARENA:WITH
+   [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH

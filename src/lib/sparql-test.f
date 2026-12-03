@@ -166,6 +166,14 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources,6}',((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's description of its rdfs:label and fact sources alone, each
+\ giving `rows` with `scope`, F holding also a row outside it of no subject a
+\ row in it holds: a label 'Ghost' of 97, and a fact 47 t:70 97 in it.
+: SCOPE-JOIN-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_build_array(((s#>'{sources,0}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node UNION ALL VALUES (97,''Ghost'',12,true,false))','where','ok','scope','scope')),((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (47,70,700,97,NULL::bigint,NULL::bigint,true,true))','where','ok','scope','scope'))))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description whose default graph's sources give `rows`: each
 \ F its table in the store and a row whose `ok` is false, of subject 2 or, in
 \ node, 6.
@@ -193,10 +201,11 @@ STRUCTURE texts DERIVE addr
    sql $ s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose mark source gives `rows` with `scope`, F
-\ holding also a row outside it: subject 1, object 9.
+\ holding also a row outside it of no subject a row in it holds: subject 3,
+\ object 9.
 : SCOPE-MARK-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (1,9,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : PREFIXES ( -- str )
@@ -613,6 +622,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ On SCOPE-MARK-STORE the query answers the expected document and its
 \ statement names t n times.
 : SCOPE-MARK ( str str n str -- ) [: SCOPE-MARK-IN ;] ARENA:WITH ;
+
+: SCOPE-JOIN-IN ( str str str str ^ARENA:arena -- )
+   {: q:str keep:str gone:str w:str a:^ :}
+   q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
+   pdoc $ w a UNQUOTE $ a false SAME? TTRUE
+   q a SCOPE-JOIN-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql doc keep gone w a ALONE-OF ;
+
+\ The query answers the expected document on the store and on
+\ SCOPE-JOIN-STORE, whose statement names keep but never gone.
+: SCOPE-JOINED ( str str str str -- ) [: SCOPE-JOIN-IN ;] ARENA:WITH ;
 
 : ROWS-TIMES-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a ROWS-STORE a TIMES-ON ;
@@ -1163,6 +1183,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
    SCOPED ;
 
+\ A read of a subject a keyed read of a source with `scope` binds reads F
+\ where c is true; a read of its object tests the scope.
+: SCOPE-JOINS ( -- )
+   s" SELECT ?f ?l WHERE { ?f rdfs:label ?l ; t:70 ?o }"
+   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok) AS "
+   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok AND u.scope)"
+   s" {'head':{'vars':['f','l']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'b'}},{'f':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'a'}}]}}"
+   SCOPE-JOINED
+   s" SELECT ?x ?l WHERE { ?x t:70 ?f . ?f rdfs:label ?l }"
+   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok AND u.scope)"
+   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok) AS "
+   s" {'head':{'vars':['x','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'é'}}]}}"
+   SCOPE-JOINED ;
+
 \ A union of `rows` sources answers as their `from` does, false rows unseen,
 \ with a variable predicate, in an OPTIONAL, an EXISTS and a MINUS.
 : ROWS-READS ( -- )
@@ -1195,11 +1229,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q w s" " 1 ROW-JOIN  q w s"  AS n" 2 ROW-JOIN ;
 
 \ Two triples of one constant subject, each its own FROM item of the mark
-\ source, share one EXISTS.
+\ source, share one EXISTS, which drops the row outside the scope.
 : ONE-EXISTS ( -- )
    s" SELECT ?a ?b WHERE { GRAPH t:7 { t:1 t:23 ?a . t:1 t:23 ?b } }"
    s" EXISTS (SELECT FROM" 1
-   s" {'head':{'vars':['a','b']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:9'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:7'}},{'a':{'type':'uri','value':'urn:test:9'},'b':{'type':'uri','value':'urn:test:9'}}]}}"
+   s" {'head':{'vars':['a','b']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:7'},'b':{'type':'uri','value':'urn:test:7'}}]}}"
+   SCOPE-MARK
+   s" SELECT ?a ?b WHERE { GRAPH t:7 { t:3 t:23 ?a . t:3 t:23 ?b } }"
+   s" EXISTS (SELECT FROM" 1
+   s" {'head':{'vars':['a','b']},'results':{'bindings':[]}}"
    SCOPE-MARK ;
 
 \ A slot over typed columns reads its table once; a constant or a join
@@ -5141,7 +5179,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS TWO-LOOKUPS MISSING-ROWS
-   SCOPE-READS
+   SCOPE-READS SCOPE-JOINS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
