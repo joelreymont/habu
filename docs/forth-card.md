@@ -156,8 +156,9 @@ and a field typed with `q` takes only pointers made there.
   `^box<a>`. On a quotation's own row (`[ -- t ]`) it is one cell; moving,
   dropping or running the quotation keeps its `^t` stored. Fetching, storing
   or stepping through it, or passing it to
-  a `defer`, `RECURSE` or any primitive but a distance, a pointer comparison
-  and `PTR>N`, makes it one cell: a record is `E-MISMATCH` at the call.
+  a `defer`, `RECURSE` or any primitive but a distance, a pointer comparison,
+  `PTR>N`, `byte-view`, `>span` and `span>`, makes it one cell: a record is
+  `E-MISMATCH` at the call.
 - A type var named only on the stack, whose body only moves it (stack words,
   locals, calls of words that only move theirs), also takes a
   one-cell enum, sum or structure; passing it to a primitive, a `defer` or

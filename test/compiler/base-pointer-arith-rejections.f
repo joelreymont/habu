@@ -374,21 +374,22 @@ private
    S\" \"code\":\"E-MISMATCH\"" HAS?
    DISARM ;
 
-\ A definition that declares `^a` may rely on `a` being closed and laid out,
-\ so its callers still pass it no open family.
-: CASE-DECLARED-POINTEE-CLOSED ( -- )
-   s" a declared ^a still rejects an open family" T-LABEL
-   s" BPA-D2O ( ^option<a> -- n ) BPA-NDIST" MISMATCH
+\ A declared `^a` the body only measures stands for any stored type, an open
+\ family included; one the body fetches through is one cell.
+: CASE-DECLARED-POINTEE ( -- )
+   s" a declared ^a the body only measures takes an open family" T-LABEL
+   s" BPA-D2O ( ^option<a> -- n ) BPA-NDIST" CERTIFIES
+   s" and one it fetches through rejects it" T-LABEL
    s" BPA-QRO ( ^option<a> -- ) BPA-QR" MISMATCH ;
 
 \ A byte view of a closed record shows no more than the view of each field
-\ (`rec FIELD BYTE-VIEW`). An open family has no layout yet, so the view still
-\ rejects a pointer to one.
+\ (`rec FIELD BYTE-VIEW`). The view sizes nothing, so it takes a pointer to
+\ any stored type, an open family included.
 : CASE-RECORD-BYTE-VIEW ( -- )
    s" a byte view of a pointer to a closed record certifies" T-LABEL
    s" BPA-RBV ( ^bpa-rec -- ^u8 ) BYTE-VIEW" CERTIFIES
-   s" and of a pointer to an open family is still rejected" T-LABEL
-   s" BPA-OBV ( ^option<a> -- ^u8 ) BYTE-VIEW" MISMATCH ;
+   s" and of a pointer to an open family" T-LABEL
+   s" BPA-OBV ( ^option<a> -- ^u8 ) BYTE-VIEW" CERTIFIES ;
 
 \ A base row matches only a base address's own pointee. An operand still being
 \ inferred -- a quotation's input, a signature-less word's input -- is not one,
@@ -519,7 +520,7 @@ public
    CASE-NULL-DIFF
    CASE-NULL-DIST-FREE
    CASE-ANY-POINTEE
-   CASE-DECLARED-POINTEE-CLOSED
+   CASE-DECLARED-POINTEE
    CASE-RECORD-BYTE-VIEW
    CASE-NULL-DIST-READ
    CASE-DIST-INFERRED-OPERAND
