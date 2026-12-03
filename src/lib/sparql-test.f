@@ -2440,6 +2440,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : MORE-NUMBERS ( -- str )
    s" (SELECT * FROM (VALUES (1::bigint,-7.25::numeric),(2,10),(10,0.5)) t(s,x))" ;
 
+\ Numbers at the edges of the decimals that round to a double or float and
+\ past them, by subject: 2 near 2^53, 3 near 2^24, 4 overflow, 5 near zero.
+: ROUNDED-NUMBERS ( -- str )
+   s" (SELECT * FROM (VALUES (1::bigint,0.1::numeric),(1,-0.1),(1,0),(1,1),(1,2.5),(2,9007199254740991.4999999999),(2,9007199254740991.5),(2,9007199254740992),(2,9007199254740993),(2,9007199254740993.0000000001),(2,9007199254740994),(2,9007199254740995),(3,16777215.4999999),(3,16777215.5),(3,16777217),(3,16777217.000000001),(4,340282356779733661637539395458142568447),(4,340282356779733661637539395458142568448),(4,1e39),(4,2::numeric^1024-2::numeric^970-1),(4,2::numeric^1024-2::numeric^970),(4,1e400),(4,-1e400),(5,5::numeric^1075*1e-1075),(5,3*5::numeric^1076*1e-1076),(5,-5::numeric^1075*1e-1075),(5,5::numeric^150*1e-150),(5,3*5::numeric^151*1e-151)) t(s,x))" ;
+
 \ Strings by subject that order by code point: cases, an accent, the
 \ empty string, a character past U+FFFF.
 : EDGE-STRINGS ( -- str )
@@ -2463,10 +2468,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    n out VEC:APPEND s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
    shape out VEC:APPEND s" '}}" out VEC:APPEND ;
 
-\ t:97 holds EDGE-NUMBERS, t:95 them and MORE-NUMBERS, t:94 them of shape
-\ `decimal`, t:96 EDGE-STRINGS, t:98 them and MORE-STRINGS, t:86
-\ LONG-STRINGS, t:89 the instants of sparql_test.event, t:88 the dates of
-\ sparql_test.dated, t:87 the times of sparql_test.timed.
+\ The edge tests' sources: each fixture's rows under its predicate t:n.
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -2475,6 +2477,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EDGE-NUMBERS s" 95" s" number" out +EDGE s" ," out VEC:APPEND
    MORE-NUMBERS s" 95" s" number" out +EDGE s" ," out VEC:APPEND
    EDGE-NUMBERS s" 94" s" decimal" out +EDGE s" ," out VEC:APPEND
+   ROUNDED-NUMBERS s" 93" s" number" out +EDGE s" ," out VEC:APPEND
    EDGE-STRINGS s" 96" s" string" out +EDGE s" ," out VEC:APPEND
    EDGE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
@@ -2677,16 +2680,81 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false RELATION-CALL TYPED
    s" SELECT ?s ?w ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND((?w = 'B') AS ?b) }"
    false EQUAL-CALL TYPED
-   \ A double, a language-tagged string, a string against numbers and
-   \ numbers against strings stay generic.
-   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(?x = 1.0e0) }"
-   true EQUAL-CALL TYPED
+   \ A language-tagged string, a string against numbers and numbers
+   \ against strings stay generic.
    s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x < 'b'@en) }"
    true RELATION-CALL TYPED
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(?x != 'b') }"
    true EQUAL-CALL TYPED
    s" SELECT ?s ?x ?y WHERE { ?s t:97 ?x . ?s t:96 ?y FILTER(?x < ?y) }"
    true RELATION-CALL TYPED ;
+
+\ A number compares natively with a float, a double or a type derived from
+\ xsd:integer, answering as the generic call does at each rounding edge.
+: PROMOTED-FILTERS ( -- )
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = '0.1'^^<http://www.w3.org/2001/XMLSchema#double>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = 9007199254740992e0) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x != 9007199254740994e0) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x < 9007199254740992e0) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x <= 9007199254740994e0) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x > 9007199254740992e0) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(9007199254740994e0 <= ?x) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = '16777216'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x > '16777216'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = '0.1'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = 'INF'^^<http://www.w3.org/2001/XMLSchema#double> || ?x = '-INF'^^<http://www.w3.org/2001/XMLSchema#double>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x < 'INF'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x >= 'INF'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER('-INF'^^<http://www.w3.org/2001/XMLSchema#double> < ?x) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x <= 1.7976931348623157e308) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = '3.4028235e38'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = '-0'^^<http://www.w3.org/2001/XMLSchema#double>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x <= '-0'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x > 4.9e-324) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x = 'NaN'^^<http://www.w3.org/2001/XMLSchema#double> || ?x < 'NaN'^^<http://www.w3.org/2001/XMLSchema#double>) }"
+   false s" sparql.equal( sparql.relation(" TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x != 'NaN'^^<http://www.w3.org/2001/XMLSchema#float>) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(!(?x >= 'NaN'^^<http://www.w3.org/2001/XMLSchema#double>)) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(!(?x < 'x'^^<http://www.w3.org/2001/XMLSchema#double>) || ?x = 1) }"
+   false RELATION-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x IN (1, 0.1e0, 'INF'^^<http://www.w3.org/2001/XMLSchema#float>, 9007199254740992e0)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(?x NOT IN ('NaN'^^<http://www.w3.org/2001/XMLSchema#double>, 9007199254740994e0)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(!(?x IN ('x'^^<http://www.w3.org/2001/XMLSchema#double>, 0e0))) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(9007199254740992e0 IN (?x, 2)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?y WHERE { ?s t:97 ?x OPTIONAL { ?s t:93 ?y } FILTER(!(?y = 0.1e0)) }"
+   false EQUAL-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(?x IN ('1'^^<http://www.w3.org/2001/XMLSchema#long>, '-3'^^<http://www.w3.org/2001/XMLSchema#short>, '300'^^<http://www.w3.org/2001/XMLSchema#byte>)) }"
+   false IN-CALL TYPED
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(?x < '2'^^<http://www.w3.org/2001/XMLSchema#unsignedByte>) }"
+   false RELATION-CALL TYPED
+   \ A double both left of IN and among its members stays generic.
+   s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(1e0 IN (2e0, ?x)) }"
+   true IN-CALL TYPED ;
 
 : CONTAINS-CALL ( -- str ) s" sparql.contains(" ;
 : STARTS-CALL ( -- str ) s" sparql.strstarts(" ;
@@ -4318,7 +4386,7 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES
-   TYPED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
+   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS TYPED-DATES TYPED-TIMES BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES

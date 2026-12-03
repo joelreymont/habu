@@ -324,6 +324,66 @@ BEGIN
     RETURN CASE kind WHEN 'float' THEN value::real WHEN 'double' THEN value::double precision END;
 END $$;
 
+-- The decimals that a float or double literal's value v is the promotion of
+-- (SPARQL 1.1 section 17.3), {low, high, closed}: closed is 1 where low and
+-- high promote to v, as round-half-even takes a midpoint to the even
+-- significand. low and high are the exact midpoints between v and its
+-- neighbours, an infinity's far one numeric's infinity: the casts that
+-- sparql.floating makes round a numeric's text through strtof and strtod, to
+-- nearest. {NaN,NaN,0} for NaN; NULL where the term has no value.
+CREATE FUNCTION sparql.rounding(term jsonb) RETURNS numeric[]
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE
+    single boolean := term->>'datatype'='http://www.w3.org/2001/XMLSchema#float';
+    value double precision := CASE WHEN (term->>'type'<>'literal') IS NOT TRUE
+        THEN sparql.float_value(term->>'value',CASE WHEN single THEN 'float' ELSE 'double' END) END;
+    width integer := CASE WHEN single THEN 23 ELSE 52 END;
+    top integer := CASE WHEN single THEN 255 ELSE 2047 END;
+    bias integer := CASE WHEN single THEN 150 ELSE 1075 END;
+    bits bigint; field integer; significand numeric; scale integer; quarter numeric;
+    low numeric; high numeric; closed integer;
+BEGIN
+    IF value IS NULL THEN RETURN NULL; END IF;
+    IF value='NaN' THEN RETURN ARRAY['NaN','NaN',0]::numeric[]; END IF;
+    bits := CASE WHEN single THEN ('x'||encode(float4send(abs(value)::real),'hex'))::bit(32)::integer
+                 ELSE ('x'||encode(float8send(abs(value)),'hex'))::bit(64)::bigint END;
+    field := bits>>width;
+    -- An infinity's low edge is the largest finite value's high one.
+    significand := CASE WHEN field=top THEN 2::numeric^(width+1)-1
+                        ELSE (bits&((1::bigint<<width)-1)) + CASE WHEN field>0 THEN 2::numeric^width ELSE 0 END END;
+    -- A quarter of the last significand bit, exact: 2^-k is 5^k/10^k.
+    scale := greatest(least(field,top-1),1)-bias-2;
+    quarter := CASE WHEN scale>=0 THEN 2::numeric^scale ELSE 5::numeric^(-scale)*('1e'||scale)::numeric END;
+    high := (4*significand+2)*quarter;
+    -- Below a power of two but the least normal the neighbour is half as far.
+    low := (4*significand-CASE WHEN significand=2::numeric^width AND field>1 THEN 1 ELSE 2 END)*quarter;
+    closed := 1-(significand%2)::integer;
+    IF field=top THEN low := high; high := 'Infinity'; closed := 1; END IF;
+    RETURN CASE WHEN value<0 THEN ARRAY[-high,-low,closed] ELSE ARRAY[low,high,closed] END;
+END $$;
+
+-- Of `x op d`, x a number SPARQL promotes to float or double literal d's type
+-- and op '<', '<=', '>' or '>=': the edge e with x op d exactly when x <= e
+-- (op '<' or '<='), or x >= e (op '>' or '>='), and x <> sparql.promoted_open.
+-- NaN is no decimal's promotion: its e is -Infinity or NaN, past every x.
+CREATE FUNCTION sparql.promoted_edge(term jsonb,op text) RETURNS numeric
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE bounds numeric[] := sparql.rounding(term);
+BEGIN
+    IF bounds[1]='NaN' THEN RETURN CASE WHEN op IN ('<','<=') THEN '-Infinity' ELSE 'NaN' END; END IF;
+    RETURN CASE WHEN op IN ('<','>=') THEN bounds[1] ELSE bounds[2] END;
+END $$;
+
+-- sparql.promoted_edge where it fails `x op d` itself, else NaN, which no
+-- decimal x is.
+CREATE FUNCTION sparql.promoted_open(term jsonb,op text) RETURNS numeric
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE bounds numeric[] := sparql.rounding(term);
+BEGIN
+    IF bounds IS NULL THEN RETURN NULL; END IF;
+    RETURN CASE WHEN (op IN ('<','>'))=(bounds[3]=1) THEN sparql.promoted_edge(term,op) ELSE 'NaN' END;
+END $$;
+
 CREATE FUNCTION sparql.ebv(term jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE kind text := term->>'datatype'; value numeric;

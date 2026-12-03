@@ -6,8 +6,10 @@
 \ column (a date's, one on its `day`) serves, when one operand is a
 \ natively bound variable and all are numbers, all strings, all
 \ instants, all times or all dates: a variable bound to a column of a
-\ numeric shape holding xsd:integer and xsd:decimal or an xsd:integer or
-\ xsd:decimal literal, a variable bound to a text shape holding
+\ numeric shape holding xsd:integer and xsd:decimal or a literal of
+\ xsd:decimal, a type derived from it, xsd:float or xsd:double, but a
+\ float or double both left of an IN and among its members, a variable
+\ bound to a text shape holding
 \ xsd:string or a literal with no language tag and no datatype but
 \ xsd:string, a variable bound to a timestamptz shape holding
 \ xsd:dateTime or an xsd:dateTime literal, a variable bound to a time
@@ -31,7 +33,11 @@
 \ row that holds an IRI has one of its keys, so the match is NULL only
 \ where the binding is unbound; an IRI with no key matches nothing. A
 \ lowered comparison answers as the generic call does; an unbound operand
-\ and an ill-typed number, instant, time or date are NULL in both. Each
+\ and an ill-typed number, instant, time or date are NULL in both. A
+\ float or double literal d meets a number x as SPARQL promotes x to d's
+\ type: x is compared with the edges of the decimals that round to d, and
+\ an IN or NOT IN with one is the OR, or its negation, of each member's
+\ `=`. Each
 \ other conjunct of such a test that is `=` of a natively bound variable
 \ and an IRI or a plain or language-tagged string, either way round, IN a
 \ list of only those, or sameTerm of it and any constant also adds the
@@ -39,7 +45,8 @@
 \ with an IRI or a plain string is its key match, one for an IN list,
 \ which a lowered `=` or IN of it adds too. Each other native equality or
 \ IN of a column with a `digest` f, implied or lowered, but a `day`
-\ compare, also adds f(column) = f(value), or f(column) IN their f. Each
+\ compare or one with a float or double compared as a number, also adds
+\ f(column) = f(value), or f(column) IN their f. Each
 \ conjunct of the test stays and decides, except such an `=` that is not
 \ lowered, which its implied equality states exactly.
 
@@ -153,14 +160,35 @@ private
    t STR:DATA t STR:LEN + 6 - c@ {: c:n :}
    c [char] + <> c [char] - <> and ;
 
+\ Whether d is xsd:decimal or a type derived from it.
+: DECIMAL-TYPE? ( str -- bool )
+   {: d:str :} s" http://www.w3.org/2001/XMLSchema#" {: xsd:str :}
+   d xsd STR:STARTS-WITH? 0= if false exit then
+   d xsd STR:LEN d STR:LEN xsd STR:LEN - STR:SLICE {: name:str :}
+   name STR:LEN 0= if false exit then
+   s" decimal integer nonPositiveInteger negativeInteger long int short byte nonNegativeInteger unsignedLong unsignedInt unsignedShort unsignedByte positiveInteger"
+   name LISTED name STR:= ;
+
+: FLOAT-TYPE? ( str -- bool )
+   {: d:str :}
+   d s" http://www.w3.org/2001/XMLSchema#float" STR:=
+   d s" http://www.w3.org/2001/XMLSchema#double" STR:= or ;
+
+\ Whether d is a datatype sparql.numeric's CASE lists.
+: NUMERIC-TYPE? ( str -- bool )
+   {: d:str :} d DECIMAL-TYPE? d FLOAT-TYPE? or ;
+
+: FLOATING? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan TREE e NODE-K N-LITERAL <> if false exit then
+   plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ FLOAT-TYPE? ;
+
 \ The literal's class, 0 for none.
 : LITERAL-CLASS ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL <> if 0 exit then
    plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ {: d:str :}
-   d s" http://www.w3.org/2001/XMLSchema#integer" STR:=
-   d s" http://www.w3.org/2001/XMLSchema#decimal" STR:= or
-   if NUMERIC exit then
+   d NUMERIC-TYPE? if NUMERIC exit then
    d s" http://www.w3.org/2001/XMLSchema#string" STR:=
    if TEXTUAL exit then
    d s" http://www.w3.org/2001/XMLSchema#dateTime" STR:=
@@ -231,12 +259,22 @@ private
       if c 1 + else c then state each NODE-B@
    repeat drop ;
 
-\ The class `a IN (list)`'s operands share, else 0, as for an empty
-\ list (SQL's IN takes none), no natively bound operand, or two for DAY.
+\ Whether a member of `a IN (list)` is an xsd:float or xsd:double literal.
+: FLOATING-MEMBER? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-B@ begin dup 0<> while
+      {: each:n :}
+      plan state each NODE-A@ FLOATING? if true exit then
+      state each NODE-B@
+   repeat drop false ;
+
+\ The class `a IN (list)`'s operands share, else 0: none native, an empty list
+\ (SQL's IN takes none), two for DAY, or a float or double left and in the list.
 : IN-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-B@ 0= if 0 exit then
    plan e IN-NATIVE NULL-PTR = if 0 exit then
+   plan state e NODE-A@ FLOATING? plan e FLOATING-MEMBER? and if 0 exit then
    plan -1 state e NODE-A@ JOIN-CLASS
    state e NODE-B@ begin dup 0<> while
       {: c:n each:n :}
@@ -323,11 +361,13 @@ private
    {: plan v:^ d:str c:n k:^ x:n :}
    v d +SQL v s" (" +SQL plan v c k x +NATIVE v s" )" +SQL ;
 
-\ Adds `d(k) = d(x)` for native k's digest d, operand x of class c.
+\ Adds `d(k) = d(x)` for native k's digest d, x of class c; none for a float
+\ or double x compared as a number: 0.1 = 0.1e0, yet their digests differ.
 : +VALUE-DIGEST ( ^plan ^binding n n ^clause -- )
    {: plan k:^ c:n x:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
+   c NUMERIC = plan x FLOATING? and if exit then
    plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY v s"  = " +SQL
    plan v d c k x +DIGEST-NATIVE plan where v k +STRICT-ON ;
 
@@ -401,8 +441,8 @@ private
    ins EMPTY? if exit then
    plan k d ins where +IN-DIGEST ;
 
-\ Adds `d(k) IN (d(x1), ...)` for native k's digest d, each member xi of
-\ class c written as +NATIVE writes it; nothing unless each is a constant.
+\ Adds `d(k) IN (d(x1), ...)` for native k's digest d, members of class c;
+\ nothing unless each is a constant and none a float or double.
 : +VALUES-DIGEST ( ^plan ^binding n n ^clause -- )
    {: plan k:^ c:n list:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
@@ -412,6 +452,7 @@ private
       {: each:n :}
       plan TREE each NODE-A@ {: x:n :}
       plan TREE x CONSTANT? 0= if exit then
+      plan x FLOATING? if exit then
       ins s" ," +SEP plan ins d c k x +DIGEST-NATIVE
       plan TREE each NODE-B@
    repeat drop

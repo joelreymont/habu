@@ -240,17 +240,6 @@ private
    t STR:LEN 0= if false exit then
    plan b [: plan PLAN-OUT @ t +TERM-LITERAL ;] ANSWER+ true ;
 
-\ Whether d is an xsd datatype whose local name, in any case, sparql.numeric's
-\ CASE lists; a case variant only leaves isNumeric to the call.
-: NUMERIC-TYPE? ( str -- bool )
-   {: d:str :} s" http://www.w3.org/2001/XMLSchema#" {: xsd:str :}
-   d xsd STR:STARTS-WITH? 0= if false exit then
-   d xsd STR:LEN d STR:LEN xsd STR:LEN - STR:SLICE {: name:str :}
-   s" integer decimal double float long int short byte" name LISTS?
-   s" nonPositiveInteger negativeInteger nonNegativeInteger positiveInteger"
-   name LISTS? or
-   s" unsignedLong unsignedInt unsignedShort unsignedByte" name LISTS? or ;
-
 \ Whether sparql.numeric reads none of the datatypes.
 : NO-NUMBERS? ( ^VEC:vector<datatype> -- bool )
    {: list:^ :}
@@ -582,10 +571,71 @@ private
 : NATIVE+ ( ^plan n ^binding n -- )
    {: plan c:n k:^ e:n :} plan plan PLAN-OUT @ c k e +NATIVE ;
 
-\ `(a IN (list))` or NOT IN of the node's native operands in class c.
+\ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
+\ `x op d`, x a number and d a float or double literal.
+: EDGE+ ( ^plan ^binding n n str -- )
+   {: plan k:^ x:n d:n op:str :}
+   plan NUMERIC k x NATIVE+
+   op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
+   plan test SQL+ plan s" sparql.promoted_edge(" SQL+
+   plan plan PLAN-OUT @ d +TERM-ARG plan s" ,'" SQL+ plan op SQL+
+   plan s" ') AND " SQL+ plan NUMERIC k x NATIVE+
+   plan s"  <> sparql.promoted_open(" SQL+ plan plan PLAN-OUT @ d +TERM-ARG
+   plan s" ,'" SQL+ plan op SQL+ plan s" ')" SQL+ ;
+
+\ Appends `(x op d)` for op = <> < <= > or >=, x a number and d a float or
+\ double literal, x promoted to d's type as SPARQL does.
+: PROMOTED+ ( ^plan ^binding n n str -- )
+   {: plan k:^ x:n d:n op:str :}
+   op s" <>" STR:= if
+      plan s" (NOT " SQL+ plan k x d s" =" RECURSE plan s" )" SQL+ exit
+   then
+   plan s" (" SQL+
+   op s" =" STR:= if
+      plan k x d s" >=" EDGE+ plan s"  AND " SQL+ plan k x d s" <=" EDGE+
+   else plan k x d op EDGE+ then
+   plan s" )" SQL+ ;
+
+\ The operator of `b op a` that is `a op b`'s.
+: MIRRORED ( str -- str )
+   {: op:str :}
+   op s" <" STR:= if s" >" exit then
+   op s" <=" STR:= if s" >=" exit then
+   op s" >" STR:= if s" <" exit then
+   op s" >=" STR:= if s" <=" else op then ;
+
+\ Appends `(a = m)` of operands a and m in class c, by PROMOTED+ where one
+\ is a float or double literal.
+: IN-MEMBER+ ( ^plan n ^binding n n -- )
+   {: plan c:n k:^ a:n m:n :}
+   plan m FLOATING? if plan k a m s" =" PROMOTED+ exit then
+   plan a FLOATING? if plan k m a s" =" PROMOTED+ exit then
+   plan s" (" SQL+ plan c k a NATIVE+ plan s"  = " SQL+
+   plan c k m NATIVE+ plan s" )" SQL+ ;
+
+\ `(a = m1 OR ...)`, under NOT for NOT IN, of `a IN (list)` in class c.
+: IN-MEMBERS+ ( ^plan n n ^binding -- )
+   {: plan node:n c:n k:^ :} plan TREE {: state :}
+   plan node s" NOT IN" NEGATED+ {: negated:bool :}
+   state node NODE-A@ {: a:n :}
+   state node NODE-B@ {: list:n :}
+   plan s" (" SQL+
+   list begin dup 0<> while
+      {: each:n :}
+      each list <> if plan s"  OR " SQL+ then
+      plan c k a state each NODE-A@ IN-MEMBER+
+      state each NODE-B@
+   repeat drop plan s" )" SQL+
+   negated if plan s" )" SQL+ then ;
+
+\ `(a IN (list))` or NOT IN of the node's native operands in class c;
+\ IN-MEMBERS+ where one is a float or double literal.
 : NATIVE-IN+ ( ^plan n n -- )
    {: plan node:n c:n :} plan TREE {: state :}
    plan node IN-NATIVE {: k:^ :}
+   plan state node NODE-A@ FLOATING? plan node FLOATING-MEMBER? or if
+      plan node c k IN-MEMBERS+ exit
+   then
    plan s" (" SQL+ plan c k state node NODE-A@ NATIVE+
    plan node s" NOT IN" INFIX-IS? if plan s"  NOT" SQL+ then
    plan s"  IN (" SQL+
@@ -619,10 +669,14 @@ private
    plan state node NODE-A@ SQL-EXPRESSION plan s" ," SQL+
    plan state node NODE-B@ SQL-EXPRESSION plan s" )" SQL+ ;
 
-\ `(a op b)` of the node's native operands in class c.
+\ `(a op b)` of the node's native operands in class c; PROMOTED+ where one
+\ is a float or double literal.
 : NATIVE-PAIR+ ( ^plan n n str bool -- )
    {: plan node:n c:n op:str ordered:bool :} plan TREE {: state :}
    plan node PAIR-NATIVE {: k:^ :}
+   state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
+   plan b FLOATING? if plan k a b op PROMOTED+ exit then
+   plan a FLOATING? if plan k b a op MIRRORED PROMOTED+ exit then
    plan s" (" SQL+ plan c k state node NODE-A@ NATIVE+
    ordered c TEXTUAL = and if plan s\"  COLLATE \"C\"" SQL+ then
    plan s"  " SQL+ plan op SQL+ plan s"  " SQL+

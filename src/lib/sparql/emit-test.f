@@ -2567,7 +2567,17 @@ HEAVY-SLICE-READ
    1 T=
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n IN (5, 6)) }" typed al PAIR-SQL
    s" hash_numeric(t1.n) IN (hash_numeric(sparql.numeric($1)),hash_numeric(sparql.numeric($2)))"
-   STR:COUNT-SUB 1 T= ;
+   STR:COUNT-SUB 1 T=
+   s" a double compares with a number natively, without the number's digest"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 1e0) }" typed al PAIR-SQL
+   {: one:str :}
+   one s" t1.n >= sparql.promoted_edge($1,'>=')" STR:COUNT-SUB 1 T=
+   one s" hash_numeric(" STR:COUNT-SUB 0 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n IN (5, 1e0)) }" typed al PAIR-SQL
+   {: two:str :}
+   two s" (t1.n = sparql.numeric($1)) OR" STR:COUNT-SUB 1 T=
+   two s" hash_numeric(" STR:COUNT-SUB 0 T= ;
 
 \ Sources: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
