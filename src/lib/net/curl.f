@@ -1835,10 +1835,13 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURL-LOCK TASK:RELEASE ;
 
 
-: CANCEL-MARK ( n -- ) {: idx:n :}
+\ True when it marked: a CLAIMED or RUNNING record under CURL-LOCK keeps
+\ LOOP-STOP from freeing the multi handle, so only then may CANCEL wake it.
+: CANCEL-MARK ( n -- bool ) {: idx:n :}
    idx REC-STATE@ {: st:n :}
-   st STATE-CLAIMED = st STATE-RUNNING = or 0= if exit then
-   STATE-CANCEL idx REC-STATE! ;
+   st STATE-CLAIMED = st STATE-RUNNING = or 0= if false exit then
+   STATE-CANCEL idx REC-STATE!
+   true ;
 
 
 : LOOP-LINE ( str -- )
@@ -1855,7 +1858,9 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : WAKE-FAILED ( n -- ) {: mrc:n :}
    s" the loop cannot be woken: curl_multi_wakeup answered " LOOP-LINE
-   mrc LOG:INT+ LOOP-FAILED ;
+   mrc LOG:INT+
+   s" ; 9 means libcurl made no wake socket for the multi handle, as a full descriptor table causes"
+   LOG:TEXT+ LOOP-FAILED ;
 
 
 : THREAD-FAILED ( n n -- ) {: code:n e:n :}
@@ -2111,7 +2116,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    CURL-LOCK TASK:GET
    easy REC-FIND dup 0 >= if
-      dup CANCEL-MARK MULTI-CELL atomic@ MULTI-WAKEUP drop
+      dup CANCEL-MARK if MULTI-CELL atomic@ MULTI-WAKEUP drop then
    then
    CURL-LOCK TASK:RELEASE
    0 < if E-STATE throw then ;
