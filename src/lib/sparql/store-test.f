@@ -536,6 +536,13 @@ package SPARQL
    s\" {\"k\": {\"urn:a\": \"{a}b\"}}"
    s\" 1:17: expected a one-dimensional SQL array literal, found `\"{a}b\"`; write the keys as PostgreSQL writes an array, such as {1,2}"
    arena ST-KEYS-REJECT
+   s" a key set holds no NULL" T-LABEL
+   s\" {\"k\": {\"urn:a\": \"{700,nUlL}\"}}"
+   s\" 1:17: expected keys without NULL, found `\"{700,nUlL}\"`; remove the NULL: a key set holds no NULL"
+   arena ST-KEYS-REJECT
+   s\" {\"k\": {\"urn:a\": \"{NULL}\"}}"
+   s\" 1:17: expected keys without NULL, found `\"{NULL}\"`; remove the NULL: a key set holds no NULL"
+   arena ST-KEYS-REJECT
    s" a keys text names declared sets" T-LABEL
    s\" {\"k\": {}, \"no\": {}}"
    s\" 1:11: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"

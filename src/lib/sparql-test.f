@@ -984,6 +984,43 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    FACT-HAVING ;
 
+\ ?o's ?p, unbound for ?o 41, NOT IN (t:70, t:99), t:99 keyed by no row,
+\ and != t:71.
+: NEGATED-70 ( -- str )
+   s" {'head':{'vars':['o','n','u','z']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:41'}},{'o':{'type':'uri','value':'urn:test:43'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'z':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'o':{'type':'uri','value':'urn:test:40'},'n':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'z':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}" ;
+
+\ ?b, a keyed string, NOT IN and != t:70.
+: NEGATED-BASES ( -- str )
+   s" {'head':{'vars':['s','n','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:45'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:46'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}" ;
+
+\ NOT IN of a keyed slot's variable and IRIs alone, and its != of an IRI,
+\ negate the key match, NULL where it is unbound, and answer as the generic
+\ !(IN) and !(=) do; with no IRI keyed, t:99 alone or a string's key set,
+\ they stay generic.
+: UNMATCHED-KEYS ( -- )
+   s" SELECT ?o (?p NOT IN (t:70, t:99) AS ?n) (?p != t:71 AS ?u) (t:99 != ?p AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
+   s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))" NEGATED-70
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?o (?p NOT IN (t:70, t:99) AS ?n) (?p != t:71 AS ?u) (t:99 != ?p AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
+   s" (NOT (t1.pid = (E'{710}'::bigint[])[1]))" NEGATED-70
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?o (!(?p IN (t:70, t:99)) AS ?n) (!(?p = t:71) AS ?u) (!(t:99 = ?p) AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
+   s" sparql.in(" NEGATED-70 [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p NOT IN (t:70, t:99)) }"
+   s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))"
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p != t:71) }"
+   s" (NOT (t1.pid = (E'{710}'::bigint[])[1]))"
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p NOT IN (t:99)) }"
+   s" sparql.in("
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   [: FACT-STORE ;] HOLDS-ON
+   s" SELECT ?s (?b NOT IN (t:70) AS ?n) (?b != t:70 AS ?u) WHERE { ?s t:85 ?b }"
+   s" sparql.in(" NEGATED-BASES [: BASE-STORE ;] HOLDS-ON ;
+
 \ t:70 and t:71 counted, t:70 under its keys 700 and 701.
 : COUNTED-70 ( -- str )
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}" ;
@@ -3693,8 +3730,8 @@ TYPED-VARIABLE DRAWS PROP:config
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
-   STRING-KEYS FIXED-KEYS KEY-GROUPS UNSCOPED-READS ROWS-READS ROW-JOINS
-   ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS UNSCOPED-READS
+   ROWS-READS ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS

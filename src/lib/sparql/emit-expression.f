@@ -224,6 +224,10 @@ private
    {: plan node:n :} plan TREE {: state :}
    plan node IN-CLASS {: c:n :}
    c 0<> if plan node c NATIVE-IN+ exit then
+   plan node KEYED-NOT-IN {: k:^ :}
+   k NULL-PTR <> if
+      plan plan PLAN-OUT @ k state node NODE-B@ +KEYED-NOT-IN exit
+   then
    plan node s" NOT IN" NEGATED+ {: negated:bool :}
    plan s" sparql.in(" SQL+
    plan state node NODE-A@ SQL-EXPRESSION
@@ -254,6 +258,8 @@ private
       plan node s" !=" INFIX-IS? if s" <>" else s" =" then {: op:str :}
       plan node c op false NATIVE-PAIR+ exit
    then
+   plan node KEYED-UNEQUAL {: k:^ x:n :}
+   k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
    plan node s" !=" NEGATED+ {: negated:bool :}
    plan s" sparql.equal(" SQL+ plan node OPERANDS+
    negated if plan s" )" SQL+ then ;

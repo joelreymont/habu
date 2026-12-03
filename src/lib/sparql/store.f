@@ -85,11 +85,11 @@
 \ The keys text is a JSON object naming key sets of `keys`, each `{c: a}`,
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
-\ as PostgreSQL writes a one-dimensional array with lower bound 1; a
-\ language-tagged or otherwise typed literal is never listed, and a set the
-\ text leaves out lists no constant. A keys text not in this form, or
-\ naming a set `keys` does not declare, a set twice or a constant twice in
-\ one set, is rejected the same way.
+\ as PostgreSQL writes a one-dimensional array with lower bound 1, no
+\ element NULL; a language-tagged or otherwise typed literal is never
+\ listed, and a set the text leaves out lists no constant. A keys text not
+\ in this form, or naming a set `keys` does not declare, a set twice or a
+\ constant twice in one set, is rejected the same way.
 \ STORAGE CLASS. CALLER-OWNED: the store lives in the arena READ-STORE is
 \ given, a keys text's members in the compile's; their spans lie there or
 \ borrow the text read, which outlives them.
@@ -826,6 +826,21 @@ STRUCTURE reading DERIVE addr
    s" write the keys as PostgreSQL writes an array, such as {1,2}"
    JSON:REJECT-PLACE ;
 
+\ Whether t, an ARRAY? literal, holds an unquoted NULL in any case, which
+\ PostgreSQL reads as no value.
+: NULL-ELEMENT? ( str -- bool ) {: t:str :}
+   t s" {}" STR:= if false exit then
+   1 begin
+      t over ELEMENT-END {: i:n e:n :}
+      t i e i - STR:SLICE s" NULL" STR:=CI if true exit then
+      e t STR:LEN 1- <
+   while e 1+ repeat false ;
+
+: NULL-REJECT ( JSON:place -- )
+   s" keys without NULL"
+   s" remove the NULL: a key set holds no NULL"
+   JSON:REJECT-PLACE ;
+
 : READ-CONSTANT ( JSON:reader ^reading ^VEC:vector<member> -- JSON:reader )
    {: rd:^ read:^ :}
    read VEC:PUSH {: m:^ :}
@@ -833,6 +848,7 @@ STRUCTURE reading DERIVE addr
    JSON:READ-NEXT drop
    rd dup READING-ARENA @ TERM-STRING$ {: keys:str :}
    keys ARRAY? 0= if JSON:READ-PLACE ARRAY-REJECT then
+   keys NULL-ELEMENT? if JSON:READ-PLACE NULL-REJECT then
    keys m MEMBER-KEYS ! ;
 
 \ The members of the object the reader is on, in read order, exact, in work.

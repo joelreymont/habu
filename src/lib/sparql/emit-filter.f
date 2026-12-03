@@ -25,19 +25,23 @@
 \ SPARQL's do: COLLATE "C", which only an index COLLATE "C" serves; `=`,
 \ `!=`, IN and NOT IN take the columns' one deterministic collation,
 \ under which strings are equal exactly when their code points are, so
-\ an index on the column serves them. A lowered comparison answers as
-\ the generic call does; an unbound operand and an ill-typed number,
-\ instant, time or date are NULL in both. Each other conjunct of such a
-\ test that is `=` of a natively bound variable and an IRI or a plain or
-\ language-tagged string, either way round, IN a list of only those, or
-\ sameTerm of it and any constant also adds the native equality it
-\ implies. A keyed native binding's implied equality with an IRI or a
-\ plain string is its key match, one for an IN list, which a lowered `=`
-\ or IN of it adds too. Each other native equality or IN of a column with a
-\ `digest` f, implied or lowered, but a `day` compare, also adds f(column) =
-\ f(value), or f(column) IN their f. Each conjunct of the test stays and
-\ decides, except such an `=` that is not lowered, which its implied
-\ equality states exactly.
+\ an index on the column serves them. NOT IN of a keyed native binding
+\ and IRIs alone, one with a key, and `!=` of one and an IRI with a key,
+\ either way round, lower to the negation of the binding's key match: a
+\ row that holds an IRI has one of its keys, so the match is NULL only
+\ where the binding is unbound; an IRI with no key matches nothing. A
+\ lowered comparison answers as the generic call does; an unbound operand
+\ and an ill-typed number, instant, time or date are NULL in both. Each
+\ other conjunct of such a test that is `=` of a natively bound variable
+\ and an IRI or a plain or language-tagged string, either way round, IN a
+\ list of only those, or sameTerm of it and any constant also adds the
+\ native equality it implies. A keyed native binding's implied equality
+\ with an IRI or a plain string is its key match, one for an IN list,
+\ which a lowered `=` or IN of it adds too. Each other native equality or
+\ IN of a column with a `digest` f, implied or lowered, but a `day`
+\ compare, also adds f(column) = f(value), or f(column) IN their f. Each
+\ conjunct of the test stays and decides, except such an `=` that is not
+\ lowered, which its implied equality states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -48,6 +52,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 
 package SPARQL
@@ -435,6 +440,64 @@ private
       plan NEW-SQL {: v:^ :} plan k list v +FIXED-OR
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
+
+\ Variable e's native binding where it has a key, else NULL-PTR.
+: KEYED-VAR ( ^plan n -- ^binding )
+   NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if b exit then
+   b BINDING-KEY @ NULL-PTR = if NULL-PTR else b then ;
+
+\ Whether constant c is an IRI with a key in keyed native binding k's set.
+: KEYED-IRI? ( ^plan ^binding n -- bool )
+   {: plan k:^ c:n :}
+   plan TREE c NODE-K N-IRI <> if false exit then
+   plan k c KEY-FITS? 0= if false exit then
+   plan k BINDING-KEY @ KEY-MEMBERS@ plan c KEY-NAME drop KEYS$
+   s" {}" STR:= 0= ;
+
+\ Whether each member of the list is an IRI and one has a key in keyed
+\ native binding k's set.
+: KEYED-IRIS? ( ^plan ^binding n -- bool )
+   {: plan k:^ list:n :} plan TREE {: state :}
+   false list begin dup 0<> while
+      {: any:bool each:n :}
+      state each NODE-A@ {: c:n :}
+      state c NODE-K N-IRI <> if false exit then
+      plan k c KEYED-IRI? any or state each NODE-B@
+   repeat drop ;
+
+\ The keyed native binding of `a NOT IN (list)`, KEYED-IRIS? of the list,
+\ else NULL-PTR.
+: KEYED-NOT-IN ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e s" NOT IN" INFIX? 0= if NULL-PTR exit then
+   plan state e NODE-A@ KEYED-VAR {: k:^ :}
+   k NULL-PTR = if k exit then
+   plan k state e NODE-B@ KEYED-IRIS? if k else NULL-PTR then ;
+
+\ Of `a != b`, a keyed native binding and a KEYED-IRI? of it either way
+\ round, the binding and the IRI; the binding NULL-PTR for any other node.
+: KEYED-UNEQUAL ( ^plan n -- ^binding n )
+   {: plan e:n :} plan TREE {: state :}
+   state e s" !=" INFIX? 0= if NULL-PTR 0 exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a KEYED-VAR {: ka:^ :}
+   ka NULL-PTR <> if plan ka b KEYED-IRI? if ka b exit then then
+   plan b KEYED-VAR {: kb:^ :}
+   kb NULL-PTR <> if plan kb a KEYED-IRI? if kb a exit then then
+   NULL-PTR 0 ;
+
+\ Appends that keyed native binding k holds none of the list's IRIs.
+: +KEYED-NOT-IN ( ^plan ^rel ^binding n -- )
+   {: plan v:^ k:^ list:n :}
+   v s" (NOT (" +SQL
+   plan k BINDING-KEY @ k BINDING-SHAPE @ k BINDING-ALIAS @
+   list v +KEYED-IN v s" ))" +SQL ;
+
+\ Appends `k != c` of keyed native binding k and IRI c.
+: +KEYED-UNEQUAL ( ^plan ^rel ^binding n -- )
+   {: plan v:^ k:^ c:n :}
+   v s" (NOT (" +SQL plan v k c +KEY-TERM v s" ))" +SQL ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
