@@ -695,7 +695,8 @@ public
       drop CURLE-FAILED-INIT >CODE CURL-INIT--RESULT:FAILED exit
    then
    {: easy:n :}
-   easy DEFAULTS dup CURLE-OK <> if
+   [: easy DEFAULTS ;] catch dup 0<> if nip easy EASY-CLEANUP throw then drop
+   dup CURLE-OK <> if
       easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
    then drop
    [: STATE-NEW ;] catch 0<> if
