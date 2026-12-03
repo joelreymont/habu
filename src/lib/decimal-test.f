@@ -113,6 +113,11 @@ create LONG-SRC 1048600 allot
    X @ DECODED @ DECIMAL:TEXT+
    DECODED @ VEC:BYTES want T$= ;
 
+\ X takes Y's sign, scale and digits, its longer limbs cut.
+: COPIED ( -- )
+   s" 1234567890123456789012345678901234567890" X @ DECIMAL:SET
+   s" -12.340" Y @ DECIMAL:SET  Y @ X @ DECIMAL:COPY  s" -12.340" X= ;
+
 : SET= ( str str -- )
    {: s:str want:str :}
    s X @ DECIMAL:SET  want X= ;
@@ -483,6 +488,25 @@ TYPED-VARIABLE GOT$ ^VEC:vector<u8>
    s"  same as " NAMED
    want SAME-BOTH true ;
 
+\ From a + b = r, r against a is b's sign, or r's sign when the signs differ
+\ (0 when r, and so a, is zero); reversed for both negated and when swapped.
+: ORDER-OK? ( -- bool )
+   SUM-COLUMNS
+   4 PROP:RND%  2 PROP:RND% 0<> {: signs:n swapped:bool :}
+   MOST-SCALE PROP:RND% {: scale:n :}
+   R @ scale LOW-ZEROS  scale 1+ PROP:RND% min
+   A @ scale LOW-ZEROS  scale 1+ PROP:RND% min {: tr:n ta:n :}
+   swapped if Y$ @ X$ @ else X$ @ Y$ @ then {: rs:^ as:^ :}
+   rs EMPTY  as EMPTY
+   R @ tr scale tr -  signs 1 =  signs 3 =  or  rs SPELL
+   A @ ta scale ta -  signs 1 =  signs 2 =  or  as SPELL
+   signs 2 < if B @ else R @ then TOP 0< if 0 else 1 then
+   signs 1 =  signs 3 =  or if negate then
+   swapped if negate then {: want:n :}
+   X$ @ X @ SET-X  Y$ @ Y @ SET-X
+   s"  compared with " NAMED
+   X @ Y @ DECIMAL:COMPARE  want  s" x COMPARE y" PROP:AGREE true ;
+
 \ R becomes A times B by column multiplication.
 : MUL-COLUMNS ( -- )
    R @ EMPTY
@@ -787,6 +811,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 9.259e-05" s" 0.00009259" SET=
    s" 1.5E3" s" 1500" SET=
    SELF-SUM
+   COPIED
    s" 1.50" s" 1.5" true SAME=
    s" -0" s" 0.000" true SAME=
    s" 1.5" s" -1.5" false SAME=
@@ -843,6 +868,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" decimal text" T-LABEL  PROPERTY-RUN [: TEXT-OK? ;] PROP:CHECK TTRUE
    s" decimal sum" T-LABEL  PROPERTY-RUN [: SUM-OK? ;] PROP:CHECK TTRUE
    s" decimal same" T-LABEL  PROPERTY-RUN [: SAME-OK? ;] PROP:CHECK TTRUE
+   s" decimal order" T-LABEL  PROPERTY-RUN [: ORDER-OK? ;] PROP:CHECK TTRUE
    s" decimal product" T-LABEL  PROPERTY-RUN [: MUL-OK? ;] PROP:CHECK TTRUE
    s" decimal round" T-LABEL  PROPERTY-RUN [: ROUND-OK? ;] PROP:CHECK TTRUE
    s" decimal quotient" T-LABEL  PROPERTY-RUN [: DIV-OK? ;] PROP:CHECK TTRUE

@@ -7,7 +7,7 @@
 \ decimals after the point) and an unscaled integer in limbs of 18 decimal
 \ digits (base 10^18, the largest power of ten a signed cell holds), least
 \ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
-\ SAME?, MUL, ROUND and DIV follow PostgreSQL numeric's add_var, add_abs,
+\ SAME?, COMPARE, MUL, ROUND and DIV follow PostgreSQL numeric's add_var, add_abs,
 \ sub_abs, cmp_abs, mul_var, round_var and div_var. MUL multiplies schoolbook
 \ in base 10^9, the halves of each limb, so a half-product fits a cell,
 \ carrying as it goes. DIV divides by Knuth's algorithm D (TAOCP 4.3.1) in
@@ -16,7 +16,7 @@
 \ reads as 0, so each estimate is exact.
 \ ADD shifts the first number's limbs up to the larger scale in place, or a
 \ copy's when an operand has the most whole digits, and reads the second
-\ shifted; SAME? reads the one of smaller scale shifted. SET takes PostgreSQL
+\ shifted; SAME? and COMPARE read the one of smaller scale shifted. SET takes PostgreSQL
 \ numeric's limits; ADD, MUL and DIV keep them, rejecting with E-SCALE or
 \ E-OVERFLOW and leaving the first number as it was.
 \ STORAGE CLASS. CALLER-OWNED: the caller's allocator holds each number and its
@@ -741,6 +741,8 @@ private
 : FULL? ( ^number -- bool )
    dup LIMBS  swap NUMBER-SCALE @  WHOLE-OF  MOST-WHOLE >= ;
 
+public
+
 \ The second number becomes the first's value.
 : COPY ( ^number ^number -- )
    {: x:^ c:^ :}
@@ -749,6 +751,8 @@ private
    v VEC:COUNT 0 ?do v i VEC:AT @  w i VEC:AT ! loop
    x NUMBER-SCALE @ c NUMBER-SCALE !
    x NEG? c NUMBER-NEGATIVE ! ;
+
+private
 
 \ The first number takes the second's value; the second takes its limbs.
 : TAKE ( ^number ^number -- )
@@ -812,11 +816,16 @@ public
    x NUMBER-ALLOCATOR @  y LIMBS  e negate 0 max  0 HALVES {: v:^ :}
    [: x y v e n DIVIDE-BY ;] [: v VEC:DELETE ;] finally ;
 
-: SAME? ( ^number ^number -- bool )
+\ -1, 0 or 1 as the first number is below, equal to or above the second.
+: COMPARE ( ^number ^number -- n )
    {: x:^ y:^ :}
-   x NEG? bool>n  y NEG? bool>n  <> if false exit then
-   x NUMBER-SCALE @  y NUMBER-SCALE @  >= if x y else y x then {: a:^ b:^ :}
-   a LIMBS  b LIMBS  b a NUMBER-SCALE @ SHIFT-TO  CMP-ABS 0= ;
+   x NEG? bool>n  y NEG? bool>n  <> if y NEG? if 1 else -1 then exit then
+   x NUMBER-SCALE @  y NUMBER-SCALE @  >=
+   if x LIMBS  y LIMBS  y x NUMBER-SCALE @ SHIFT-TO  CMP-ABS
+   else y LIMBS  x LIMBS  x y NUMBER-SCALE @ SHIFT-TO  CMP-ABS negate then
+   x NEG? if negate then ;
+
+: SAME? ( ^number ^number -- bool )  COMPARE 0= ;
 
 \ Never an exponent; SET of the text gives back the value and the scale.
 : TEXT+ ( ^number ^VEC:vector<u8> -- )
