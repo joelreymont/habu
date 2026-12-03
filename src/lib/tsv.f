@@ -1,6 +1,8 @@
 \ tsv.f - tab-separated text (package TSV). EACH-LINE checks that line 1 of
 \ a text is the header given, then runs a quotation on each later line with
 \ that line's fields in a vector, emptied before each line, and its number.
+\ READ-FILE runs EACH-LINE on the file at a path and a check that may refuse
+\ a line, throwing the caller's error code.
 \ WRITE-FIELD and WRITE-LINE-END append a line to a byte vector.
 \ CONTRACT. An LF ends a line, and any text after the last LF is one more
 \ line; a tab ends a field. In a field `\\`, `\t` and `\n` stand for a
@@ -11,15 +13,21 @@
 \ that starts none of the three escapes throw E-FIELDS, after the lines
 \ before it have run; line 1 never reaches the quotation, so the first line
 \ it sees is numbered 2.
-\ Every text thrown starts `<name>:<line>:<col>: `, the name being the
+\ Every E-FIELDS text starts `<name>:<line>:<col>: `, the name being the
 \ source the caller gives and col that of the first differing field of a
 \ line 1, of a bad escape's backslash, else 1.
+\ READ-FILE throws the caller's code where EACH-LINE throws E-FIELDS, its
+\ text unchanged, with `<path>: no such file` for a path that names nothing,
+\ `<path>: ` and the caught code's text for a read that throws, and
+\ `<path>:<line>: ` and the check's text for a line the check refuses.
 \ STORAGE CLASS. CALLER-OWNED: the module keeps no state; a field is a span
 \ of the caller's text or, where it holds an escape, of bytes EACH-LINE
 \ appends to the caller's byte vector. A field lasts while the text lasts and
 \ the vector's block neither moves nor shrinks; EACH-LINE may move it only
 \ before line 2, so a later call on the same vector can end the fields of an
-\ earlier one. The vector of fields EACH-LINE deletes on every exit.
+\ earlier one. A field READ-FILE lends lasts while its two vectors last and
+\ their blocks neither move nor shrink. The vector of fields EACH-LINE
+\ deletes on every exit.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -28,6 +36,7 @@ require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/utf8-scalar.f
 require src/lib/reason.f
+require src/lib/fs.f
 
 package TSV
 public
@@ -195,6 +204,33 @@ $5C constant BACKSLASH
    b STR:LF = if [char] n exit then
    0 ;
 
+\ Throws the code with the text begun, `: ` and the reason.
+: REFUSE ( str n -- )
+   {: why:str code:n :}
+   s" : " REASON:APPEND  why REASON:APPEND  code REASON:STOP ;
+
+\ Appends the file at the path to the vector; a read that throws, or a path
+\ that names nothing, throws the code.
+: LOAD ( str n ^VEC:vector<u8> -- )
+   {: path:str code:n file:^ :}
+   [: path file FS:READ-FILE+ ;] catch {: c:n :}
+   c REASON:CAUGHT$ {: why:str :}
+   REASON:OPEN  path REASON:APPEND
+   c 0<> if why code REFUSE then
+   0= if s" no such file" code REFUSE then ;
+
+\ Runs the check on the line numbered n; a text it answers throws the code.
+: CHECK ( ^VEC:vector<str> n str n [ ^VEC:vector<str> n -- option<str> ] -- )
+   {: v:^ at:n path:str code:n q :}
+   v at q execute MATCH option
+      none OF ENDOF
+      some OF
+         {: why:str :}
+         REASON:OPEN  path REASON:APPEND  s" :" REASON:APPEND
+         at FMT:INT$ REASON:APPEND  why code REFUSE
+      ENDOF
+   ;MATCH ;
+
 public
 \ Takes the text, the name of its source, the header, its names separated
 \ by tabs, and the vector escaped fields are decoded into.
@@ -209,6 +245,18 @@ public
    then
    HEAP:ALLOCATOR 0 [type] str VEC:NEW {: v:^ :}
    [: text name v buf q want off ROWS ;] [: v VEC:DELETE ;] finally ;
+
+\ Takes the path, the header, the code, the file's vector, the decode vector
+\ and the check, whose refusal text must not lie in FMT's buffer.
+: READ-FILE ( str str n ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<str> n -- option<str> ] -- )
+   {: path:str head:str code:n file:^ buf:^ q :}
+   file VEC:COUNT {: start:n :}
+   path code file LOAD
+   file VEC:BYTES start FROM {: text:str :}
+   [: text path head buf [: path code q CHECK ;] EACH-LINE ;] catch
+   {: c:n :}
+   c E-FIELDS = if c REASON:TEXT$ code REASON:THROW then
+   c 0<> if c throw then ;
 
 \ Appends the field, its backslashes, tabs and LFs escaped, then a tab.
 : WRITE-FIELD ( str ^VEC:vector<u8> -- )

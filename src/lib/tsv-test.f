@@ -1,8 +1,10 @@
 \ tsv-test.f - TSV:EACH-LINE on a text named `src.tsv`: the E-FIELDS
 \ rejections' texts, with each line's fields and number as the quotation
 \ sees them before the rejection, written into a transcript `n:f|f|f;` per
-\ call; the bytes TSV:WRITE-FIELD writes; and rows of drawn fields written
-\ then read back as themselves.
+\ call; the bytes TSV:WRITE-FIELD writes; rows of drawn fields written
+\ then read back as themselves; and TSV:READ-FILE on files written in a
+\ fresh directory, its rejections' codes and texts and the lines its check
+\ saw.
 \ Run: bin/hb --load src/lib/tsv-test.f
 
 require src/lib/string.f
@@ -11,6 +13,8 @@ require src/lib/vector.f
 require src/lib/fmt.f
 require src/lib/reason.f
 require src/lib/property.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/tsv.f
 require src/lib/test/assert.f
 
@@ -214,10 +218,118 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
    GOT @ VEC:DELETE
    LINES @ VEC:DELETE  FIELDS @ VEC:DELETE ;
 
+\ READ-FILE throws E-CALLER on files written in a fresh directory that
+\ READ-FILES removes whatever the cases do.
+-9961 constant E-CALLER   \ this file's own, outside every lib block
+-9962 constant E-OTHER   \ a check's own throw, which READ-FILE passes on
+TYPED-VARIABLE DIR ^VEC:vector<u8>
+TYPED-VARIABLE PATH ^VEC:vector<u8>
+TYPED-VARIABLE SAID ^VEC:vector<u8>
+TYPED-VARIABLE CONTENT ^VEC:vector<u8>
+
+\ The path of the file named in the directory, until the next call.
+: PATH$ ( str -- str )
+   {: name:str :}
+   PATH @ 0 VEC:RESIZE  DIR @ VEC:BYTES PATH @ VEC:APPEND
+   s" /" PATH @ VEC:APPEND  name PATH @ VEC:APPEND  PATH @ VEC:BYTES ;
+
+: WRITE ( str str -- )
+   {: name:str text:str :}
+   name PATH$ text FS:WRITE-ALL ;
+
+: TAKE ( ^VEC:vector<str> n -- option<str> )   RECORD OPTION:NONE ;
+
+: TAKE-TO-3 ( ^VEC:vector<str> n -- option<str> )
+   {: v:^ at:n :}
+   at 3 = if s" a refused line" OPTION:SOME exit then
+   v at TAKE ;
+
+\ Throws E-OTHER stating `its text` on line 2.
+: THROW-AT-2 ( ^VEC:vector<str> n -- option<str> )
+   {: v:^ at:n :}
+   at 2 = if s" its text" E-OTHER REASON:THROW then
+   v at TAKE ;
+
+: SETUP ( -- )   FRESH SEEN !  FRESH BYTES !  FRESH CONTENT ! ;
+
+: CLEAN ( -- )
+   SEEN @ VEC:DELETE  BYTES @ VEC:DELETE  CONTENT @ VEC:DELETE ;
+
+: READ ( str str [ ^VEC:vector<str> n -- option<str> ] -- )
+   {: name:str head:str q :}
+   name PATH$ head E-CALLER CONTENT @ BYTES @ q TSV:READ-FILE ;
+
+\ READ throws E-CALLER stating the file's path then the given text, after the
+\ lines before ran as the transcript says.
+: READ-REJECTS ( str str [ ^VEC:vector<str> n -- option<str> ] str str -- )
+   {: name:str head:str q said:str want:str :}
+   SETUP  [: name head q READ ;] E-CALLER TTHROWSQ
+   SAID @ 0 VEC:RESIZE  name PATH$ SAID @ VEC:APPEND
+   said SAID @ VEC:APPEND
+   E-CALLER REASON:TEXT$ SAID @ VEC:BYTES T$=
+   REASON:RELEASE
+   SEEN @ VEC:BYTES want T$=  CLEAN ;
+
+\ READ throws E-CALLER on the directory with `: ` and the text FS's own
+\ read of it throws.
+: READ-DIR ( -- )
+   FRESH {: why:^ :}
+   s" : " why VEC:APPEND
+   FRESH {: v:^ :}
+   [: s" dir" PATH$ v FS:READ-FILE+ drop ;] catch {: c:n :}
+   c REASON:CAUGHT$ why VEC:APPEND
+   v VEC:DELETE
+   s" dir" s\" a\tb" [: TAKE ;] why VEC:BYTES s" " READ-REJECTS
+   why VEC:DELETE ;
+
+: FILES ( -- )
+   s" READ-FILE runs the check on each line with its fields" T-LABEL
+   s" lines.tsv" s\" a\tb\nx\ty\nu\tv\n" WRITE
+   SETUP  s" left" CONTENT @ VEC:APPEND
+   s" lines.tsv" s\" a\tb" [: TAKE ;] READ
+   SEEN @ VEC:BYTES s" 2:x|y;3:u|v;" T$=  CLEAN
+   s" a read that throws is the caller's code with FS's text" T-LABEL
+   s" dir" PATH$ FS:MAKE-DIR  READ-DIR
+   s" a path that names nothing is the caller's code" T-LABEL
+   s" gone.tsv" s\" a\tb" [: TAKE ;]
+   s" : no such file" s" " READ-REJECTS
+   s" a header that differs is the caller's code" T-LABEL
+   s" head.tsv" s\" a\tc\nx\ty\n" WRITE
+   s" head.tsv" s\" a\tb" [: TAKE ;]
+   s" :1:3: expected the header's `b`, found `c`; make line 1 the header"
+   s" " READ-REJECTS
+   s" a line the check refuses is the caller's code" T-LABEL
+   s" refuse.tsv" s\" a\tb\nx\ty\nu\tv\nw\tz\n" WRITE
+   s" refuse.tsv" s\" a\tb" [: TAKE-TO-3 ;]
+   s" :3: a refused line" s" 2:x|y;" READ-REJECTS
+   s" a check's own throw passes on with its code and text" T-LABEL
+   s" other.tsv" s\" a\tb\nx\ty\nu\tv\n" WRITE
+   SETUP  [: s" other.tsv" s\" a\tb" [: THROW-AT-2 ;] READ ;] E-OTHER TTHROWSQ
+   E-OTHER REASON:TEXT$ s" its text" T$=
+   REASON:RELEASE
+   SEEN @ VEC:BYTES s" " T$=  CLEAN ;
+
+: REMOVE ( str -- )
+   PATH$ {: path:str :}
+   path FS:EXISTS? if path FS:REMOVE-FILE then ;
+
+: REMOVE-ALL ( -- )
+   s" lines.tsv" REMOVE  s" head.tsv" REMOVE  s" refuse.tsv" REMOVE
+   s" other.tsv" REMOVE
+   s" dir" PATH$ {: sub:str :}
+   sub FS:EXISTS? if sub FS:REMOVE-DIR then
+   DIR @ VEC:BYTES FS:REMOVE-DIR
+   DIR @ VEC:DELETE  PATH @ VEC:DELETE  SAID @ VEC:DELETE ;
+
+: READ-FILES ( -- )
+   FRESH DIR !  FRESH PATH !  FRESH SAID !
+   s" habu-tsv" FS:MKTEMP-DIR DIR @ VEC:APPEND
+   [: FILES ;] [: REMOVE-ALL ;] finally ;
+
 public
 : RUN ( -- )
    T-RESET
-   HEADERS COUNTS WRITER ESCAPES ROUND-TRIP
+   HEADERS COUNTS WRITER ESCAPES ROUND-TRIP READ-FILES
    T-REPORT ;
 ;package
 
