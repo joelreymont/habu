@@ -64,6 +64,7 @@ require src/lib/test/wait.f
 require src/lib/property.f
 require src/lib/fmt.f
 require src/lib/test/mapped.f
+require src/lib/reason.f
 
 package ARENA-TEST
 
@@ -177,6 +178,22 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    ORDER @ 31 T=
    a ARENA:RELEASE
    ORDER @ 31 T= ;
+
+
+: THROW-STATED ( ^u8 -- ) drop s" the action failed" E-MEM-SIZE REASON:THROW ;
+
+\ 4b. An action's stated text reaches the catch of RELEASE, from a child arena
+\ and past the action after it.
+: ACTION-TEXT ( -- )
+   s" action-text" T-LABEL
+   0 ORDER !
+   ARENA:NEW {: a:^ :}
+   a ARENA:NEW-IN {: kid:^ :}
+   kid 1 TAGGED
+   kid 8 [: THROW-STATED ;] ARENA:ALLOC-DISPOSE 2drop
+   [: a ARENA:RELEASE ;] E-MEM-SIZE TTHROWSQ
+   E-MEM-SIZE REASON:TEXT$ s" the action failed" T$=
+   ORDER @ 1 T= ;
 
 
 \ 5. A chunk the OS cannot map and RELEASE of NULL-PTR.
@@ -1266,7 +1283,7 @@ public
 
 : RUN ( -- )
    T-RESET
-   MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS
+   MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
    KID-INSIDE KID-TURNS KID-ZEROED KEPT-CHUNK MODEL T-REPORT ;

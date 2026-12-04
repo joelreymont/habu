@@ -558,18 +558,19 @@ variable JSON?   true JSON? !           \ records are JSON, false after `--prose
 
 \ Run the verification in one neutral checker scope, every diagnostic the
 \ checker renders on stdout, a JSON record unless `--prose` asked for a prose
-\ one: the code it threw, 0 for none.
-: SCOPED ( [ -- ] -- n ) {: q :}
+\ one: true when it threw, which STOP-RESULT has answered.
+: SCOPED ( [ -- ] -- bool ) {: q :}
    JSON? @ REJECTION:JSON !
    OUT-FD REJECTION:FD!
-   [: q CHECK:SCOPED ;] catch ;
+   [: q CHECK:SCOPED ;] catch {: rc:n :}
+   rc 0<> if rc STOP-RESULT then
+   rc 0<> ;
 
 
 : VERIFY-CLOSURE ( -- )
    0 FAILED !
    true VERIFY:REPORT-DEFERRALS
-   [: VERIFY-ALL ;] SCOPED {: rc:n :}
-   rc 0<> if rc STOP-RESULT exit then
+   [: VERIFY-ALL ;] SCOPED if exit then
    FAILED @ 0<> if s" rejected" RESULT exit then
    VERIFY:STOPPED? if s" stopped" RESULT exit then
    VERIFY:DEFERRED? if s" deferred" RESULT exit then
@@ -590,8 +591,7 @@ variable JSON?   true JSON? !           \ records are JSON, false after `--prose
 \ This pre-pass leaves deferred source to the run; only VERIFY-CLOSURE warns.
 \ Q composes the subject.
 : PREVERIFY ( [ -- ] -- ) {: q :}
-   [: q PREVERIFY-CUR ;] SCOPED {: rc:n :}
-   rc 0<> if rc STOP-RESULT exit then
+   [: q PREVERIFY-CUR ;] SCOPED if exit then
    s" verified" RESULT ;
 
 public

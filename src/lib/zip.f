@@ -91,14 +91,12 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    NULL-PTR node RAW-PTR !
    node path flags ;
 
-: OPEN-ATTEMPT ( ^n str n -- n )
-   [: OPEN-WORK ;] catch >r drop drop drop r> ;
-
 : OPEN-CHECKED ( str n -- archive )
    {: path:str flags:n :}
    path STR:LEN PATH-CHECK REGISTER {: archive:archive :}
    archive ARCHIVE-NODE {: node:^ :}
-   node path flags OPEN-ATTEMPT {: code:n :}
+   node path flags [: OPEN-WORK ;] catch >r drop drop drop r>
+   {: code:n :}
    code 0<> if node code DISCARD-FAILED then
    archive ;
 
@@ -301,13 +299,13 @@ create CP775-HIGH
    0 node INPUT-POS ! len node INPUT-FILL ! ;
 
 \ Invalid deflate data is the member's bytes disagreeing with its records.
-: DATA-CODE ( n -- n ) dup ZLIB:E-DATA = if drop E-READ then ;
+: DATA-THROW ( n -- ) dup ZLIB:E-DATA = if drop E-READ throw then throw ;
 
 : INFLATE-PIECE ( ^n ^u8 n -- n n bool ) {: node:^ dst:^ cap:n :}
    node INPUT-STREAM @
    node INPUT-PACKED node INPUT-POS @ + node INPUT-FILL @ node INPUT-POS @ - >str
    dst cap SPAN:MAKE [: ZLIB:INFLATE-STEP ;] catch
-   dup 0<> if nip nip nip DATA-CODE throw then drop ;
+   dup 0<> if nip nip nip DATA-THROW then drop ;
 
 \ 0 at the stream's end or where libz cannot move on, which INPUT-END rejects.
 : INFLATE-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
@@ -395,8 +393,14 @@ $7FFFFFFF constant PIECE-MAX
    node buf STR:DATA 1 SPAN:MAKE READ-INNER 0<> if E-READ throw then
    node buf ;
 
-: COPY-ATTEMPT ( ^n str -- n )
-   [: COPY-INPUT ;] catch >r drop drop r> ;
+\ Discards the input, then throws code n when it is not 0, else what ending
+\ the input threw.
+: DISCARD-THROW ( ^n n -- ) {: node:^ code:n :}
+   node UNREGISTER-INPUT
+   node [: dup SHUT-INPUT ;] catch nip {: close-code:n :}
+   node NODE-FREE
+   code 0<> if code throw then
+   close-code 0<> if close-code throw then ;
 
 : READ-COPY ( ^n n -- str ) {: node:^ idx:n :}
    node idx MEMBER-AT {: member:^ :}
@@ -405,10 +409,9 @@ $7FFFFFFF constant PIECE-MAX
    node idx MEMBER-SIZE {: len:n :}
    node len BUFFER-ALLOC {: buf:^ :}
    node idx OPEN-INPUT INPUT-NODE {: input:^ :}
-   input buf len >str COPY-ATTEMPT {: code:n :}
-   input DISCARD-INPUT {: close-code:n :}
-   code 0<> if code throw then
-   close-code 0<> if close-code throw then
+   input buf len >str [: COPY-INPUT ;] catch >r drop drop r>
+   {: code:n :}
+   input code DISCARD-THROW
    buf len >str ;
 
 : WRITABLE ( ^n -- )

@@ -271,17 +271,15 @@ CAST: >STREAM-CELL ( ^n -- ^^ZLIB:zstream )
    repeat
    @ STATE-RELEASE ;
 
-\ 0, E-FS-IO for a failed descriptor close, or the code of a failed
-\ inflater end.
-: CLOSE-INPUT ( ^n -- n ) {: node:^ :}
+\ Ends the input's descriptor, E-FS-IO when its close fails, or its inflater.
+: SHUT-INPUT ( ^n -- ) {: node:^ :}
    node INPUT-KIND @ 1 = if
-      node INPUT-FD @ OS-FILE:CLOSE-ERRNO 0<>
-      if E-FS-IO else 0 then exit
+      node INPUT-FD @ OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then exit
    then
-   node INPUT-KIND @ 3 = if
-      node INPUT-STREAM @ [: dup ZLIB:INFLATE-CLOSE ;] catch nip exit
-   then
-   0 ;
+   node INPUT-KIND @ 3 = if node INPUT-STREAM @ ZLIB:INFLATE-CLOSE then ;
+
+\ 0, or the code SHUT-INPUT threw.
+: CLOSE-INPUT ( ^n -- n ) [: dup SHUT-INPUT ;] catch nip ;
 
 : WORSE-CODE ( n n -- n ) {: a:n b:n :}
    a E-FS-IO = b E-FS-IO = or if E-FS-IO exit then

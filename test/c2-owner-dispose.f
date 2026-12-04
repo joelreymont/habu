@@ -7,15 +7,16 @@ require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/fmt.f
 require src/lib/adt/result.f
+require src/lib/reason.f
 
 package C2-OWNER-DISPOSE
 private
 
-21 PTR-U8-TABLE FOREIGN
-21 TYPED-BUFFER FOREIGN-LEN NUM:alloc-byte-len
-21 TYPED-BUFFER CALLS n
-21 TYPED-BUFFER ORDER n
-21 TYPED-BUFFER CHUNK-LENGTH n
+23 PTR-U8-TABLE FOREIGN
+23 TYPED-BUFFER FOREIGN-LEN NUM:alloc-byte-len
+23 TYPED-BUFFER CALLS n
+23 TYPED-BUFFER ORDER n
+23 TYPED-BUFFER CHUNK-LENGTH n
 variable RELEASES
 variable EMPTY-CALLS
 variable READY
@@ -301,6 +302,24 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 : CHUNK-CALL ( -- )
    C2-MEM:OWNER-SIZE [: CHUNK-BODY ;] C2-MEM:WITH-MUT ;
 
+: DISPOSE-STATED ( mut-view<p,p,a,u8> -- )
+   DISPOSE s" the disposer failed" -9362 REASON:THROW ;
+
+: ALLOC-STATED-ID ( C2-MEM:owner<p,i,a> n -- C2-MEM:owner<p,i,a> )
+   >r 16 MEM:BYTES-ALLOC-LEN [: DISPOSE-STATED ;] C2-MEM:ALLOC-DISPOSE r> MARK ;
+
+: STATED-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
+   C2-MEM:BIND
+   21 ACQUIRE 21 ALLOC-ID
+   22 ACQUIRE 22 ALLOC-STATED-ID
+   C2-MEM:UNBIND ;
+
+: STATED-BODY ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
+   C2-MEM:SEED-OWNER [: STATED-INIT ;] C2-MEM:WITH-INIT ;
+
+: STATED-CALL ( -- )
+   C2-MEM:OWNER-SIZE [: STATED-BODY ;] C2-MEM:WITH-MUT ;
+
 : CHUNK-PAUSE-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
    C2-MEM:BIND
    14 ACQUIRE 14 65488 ALLOC-CHUNK-ID
@@ -481,6 +500,10 @@ public
    SEEN-CALLS @ 0 T=
    SEEN-BYTE @ 20 T=
    20 CALLS @ 1 T=
+   s" a disposer's stated text reaches the catch past the older disposal" T-LABEL
+   ['] STATED-CALL catch -9362 T=
+   -9362 REASON:TEXT$ s" the disposer failed" T$=
+   21 CALLS @ 1 T=
    T-REPORT
    s" c2-owner-dispose release-order:" type
    RELEASES @ 0 ?do STR:SPACE emit i ORDER @ FMT:.INT loop cr
