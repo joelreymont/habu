@@ -1,11 +1,12 @@
-\ http-arena.f - per-worker storage for the HTTP/1.1 server
-\ (src/lib/net/http.f): one record per worker, holding what its request
-\ parses and answers, with one OS-backed span carved into the input buffer,
-\ the fixed buffers and the headers of three growing ones; the JSON vector and
-\ the header and segment rows are held beside it, and the request body owns a
-\ block while a request is live.
-\ STORAGE CLASS. Records on the heap, made and freed by the server; the running
-\ worker's record is a TASK:+USER row.
+\ http-arena.f - per-connection storage for the HTTP/1.1 server
+\ (src/lib/net/http.f): one record per accepted connection, holding its task,
+\ its socket and what its request parses and answers, with one OS-backed span
+\ carved into the input buffer, the fixed buffers and the headers of three
+\ growing ones; the JSON vector and the header and segment rows are held beside
+\ it, and the request body owns a block while a request is live.
+\ STORAGE CLASS. Records on the heap, made by the listener as it accepts and
+\ freed once the connection's task is joined; the running task's record is a
+\ TASK:+USER row.
 
 \ A region is SPAN-BYTES long and each buffer a constant offset and capacity in
 \ it, so every fixed narrowing stays in its record; an offset the parser records
@@ -28,22 +29,21 @@ package HTTP
 public
 E-HTTP-STATE constant E-STATE
 E-HTTP-HANDLE constant E-HANDLE
-E-HTTP-WORKERS constant E-WORKERS
+E-HTTP-IDLE constant E-IDLE
 E-HTTP-CAPACITY constant E-CAPACITY
 E-HTTP-ROUTE constant E-ROUTE
 E-HTTP-STATIC constant E-STATIC
 E-HTTP-SOCKET constant E-SOCKET
 
-\ A worker's request under two names: the request it is parsing and the
+\ A connection's request under two names: the request it is parsing and the
 \ response it is building. Both carry a serial no other request has had, so a
 \ handle kept past the request it belonged to is rejected instead of
 \ addressing the next one.
 DEFTYPE REQUEST
 DEFTYPE RESPONSE
 
-\ The worker count and the request-head limits below are the server's defence
-\ against a hostile client, as nginx's header limits are: they stay fixed.
-8 constant MAX-WORKERS
+\ The request-head limits below are the server's defence against a hostile
+\ client, as nginx's header limits are: they stay fixed.
 64 constant MAX-HEADERS
 8 constant MAX-SEGMENTS
 
@@ -110,7 +110,14 @@ STRUCTURE conn DERIVE addr
    FIELD region SPAN:span<u8>
    FIELD live n
    FIELD serial n             \ the request its handles name
-   FIELD idx n                \ the worker's index
+   FIELD number n             \ its place among the connections accepted since START
+   FIELD task ^n
+   \ What the task runs, given after-arg, once a handler took the connection.
+   FIELD after [ n -- ]
+   FIELD after-arg n
+   FIELD next ^conn           \ the LIVE list's links (src/lib/net/http.f)
+   FIELD prev ^conn
+   FIELD gone ^conn           \ the ENDED stack's link
    FIELD in-u n               \ bytes read into the input buffer
    FIELD in-at n              \ bytes of it already consumed
    FIELD head-u n             \ bytes of the current request head
@@ -137,16 +144,14 @@ STRUCTURE conn DERIVE addr
    FIELD body-len n
    FIELD seg-u n              \ bytes of decoded segment text
    FIELD id-u n               \ bytes of the current request id
-   FIELD seq n                \ requests this worker has answered
+   FIELD seq n                \ requests this connection has had
    FIELD start-ns n           \ mono-ns at the current request's id
    FIELD access-state access
    FIELD late-left n          \ bytes a request may still read past its deadline
    FIELD holder n             \ who holds the connection: KEPT, OFFERED or TAKEN
-   \ The connection the worker is serving, live from SERVE-CONNECTION's entry
-   \ until its close or until a handler takes it (TAKE-OVER): what TAKE-OVER
-   \ hands that handler, what a handler's body read reads from, and what the
-   \ worker's exit closes when a stop killed it before that close
-   \ (RUN-EXIT-HOOKS).
+   \ The connection: what TAKE-OVER hands a handler and what a handler's body
+   \ read reads from. serving-live is 1 until a handler takes it or a CAS to 0
+   \ wins the close.
    FIELD serving TCP4:connection
    FIELD serving-live n
    \ How the request's read ended: its head's when READ-REQUEST returns, then
@@ -253,14 +258,17 @@ private
       rec CONN-SEGMENTS ! ;
 
 
-\ Worker n's record, zeroed: no span, vector or row is made yet.
-: NEW-RECORD ( n -- ^conn ) {: worker:n :}
+\ The record of a connection and its number, otherwise zeroed: no span,
+\ vector or row is made yet.
+: NEW-RECORD ( TCP4:connection n -- ^conn ) {: conn:TCP4:connection number:n :}
    CONNS-NEW {: rec:^conn :}
-   worker rec CONN-IDX !
+   conn rec CONN-SERVING !
+   1 rec CONN-SERVING-LIVE !
+   number rec CONN-NUMBER !
    rec ;
 
 
-\ A record's span, buffers and rows, taken before its worker's task is live.
+\ A record's span, buffers and rows, taken before its task is live.
 \ A record is live once carved, so ARENA-CLOSE gives back whatever an open
 \ that failed part way had taken: a header never opened is zero, which is a
 \ disposed one, and a vector never made is NULL.
@@ -277,7 +285,7 @@ private
 
 
 \ Everything the record holds and the record itself, given back after its
-\ worker's task has ended.
+\ task has been joined.
 : ARENA-CLOSE ( ^conn -- ) {: rec:^conn :}
    rec CONN-LIVE @ 0 <> if
       rec BODY-CLOSE
@@ -541,14 +549,8 @@ public
 \ The configured incoming body maximum, in bytes; zero accepts empty bodies.
 : BODY-CAP ( -- n ) BODY-LIMIT @ ;
 
-\ Bounded by MAX-WORKERS: the index a handler package keys its own per-request
-\ storage by. A task that is no request worker gets E-HANDLE.
-: WORKER-SLOT ( -- n )
-   SELF-CONN CONN-IDX @ ;
-
-
-\ True only on the worker answering that request: a retired handle, another
-\ worker's request or a task that is no worker answers false, never a throw.
+\ True only on the task answering that request: a retired handle, another
+\ connection's request or a task that serves none answers false, never a throw.
 : SERVING? ( request -- bool )
    REQUEST>N CURRENT? ;
 

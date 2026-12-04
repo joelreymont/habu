@@ -17,7 +17,7 @@ private
 $7B constant LBRACE
 $7D constant RBRACE
 
-\ A route added may move the columns under a worker reading them.
+\ A route added may move the columns under a task reading them.
 DYNAMIC-BUFFER ROUTE-METHOD-A ^u8
 DYNAMIC-BUFFER ROUTE-METHOD-N n
 DYNAMIC-BUFFER ROUTE-PATTERN-A ^u8
@@ -25,7 +25,6 @@ DYNAMIC-BUFFER ROUTE-PATTERN-N n
 DYNAMIC-BUFFER ROUTE-HANDLER [ request response -- ]
 DYNAMIC-BUFFER ROUTE-CAP n       \ -1 inherits BODY-CAP
 
-SCRATCH-VARIABLE RUNNING
 SCRATCH-VARIABLE ROUTE-COUNT
 
 
@@ -225,7 +224,7 @@ SCRATCH-VARIABLE ROUTE-COUNT
 
 : ADD-ROUTE ( str str n [ request response -- ] -- )
    {: method:str pattern:str cap:n handler :}
-   RUNNING @ 0 <> if E-STATE throw then
+   NOT-RUNNING
    method STR:LEN 0 <= if E-ROUTE throw then
    pattern STR:LEN 0 <= if E-ROUTE throw then
    pattern STR:DATA c@ SLASH <> if E-ROUTE throw then
@@ -263,7 +262,7 @@ public
 
 
 : ROUTES-RESET ( -- )
-   RUNNING @ 0 <> if E-STATE throw then
+   NOT-RUNNING
    0 ROUTE-COUNT ! ;
 
 
