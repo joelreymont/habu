@@ -913,8 +913,8 @@ pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP: 1,033,650 distinct states
-in 10 min 37 s with four workers.
+twice, and two STARTs, so one START follows a STOP: 1,051,218 distinct states
+in 6 min 41 s with four workers.
 
 Check it from the repository root:
 

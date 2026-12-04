@@ -469,7 +469,7 @@ Step(c, w) ==
     /\ wstep' = [wstep EXCEPT ![c] = w]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, serve, live, closes,
                    joins, frees, recs, halt, took, starved, tdone, visits,
-                   queue, pend>>
+                   queue>>
 
 (* The body's finally closes the socket if the CAS of live wins.           *)
 Finally(c) ==
@@ -518,12 +518,14 @@ RunThrows(c) ==
 Check(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] = "check"
-    /\ IF run = "stopping" THEN End(c) ELSE Step(c, "read")
+    /\ IF run = "stopping" THEN End(c)
+       ELSE Step(c, "read") /\ UNCHANGED pend
 
 Park(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] = "read"
     /\ Step(c, "parked")
+    /\ UNCHANGED pend
 
 (* A wake ends the wait, which reads STOPPING? again.                      *)
 Rouse(c) ==
