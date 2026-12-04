@@ -139,8 +139,10 @@ public
    need MEM-MAX-N >= if E-PROC-ENV throw then
    need ;
 
+\ A row's name runs to its first `=` after byte 0, as Windows reads it: its
+\ hidden rows such as `=C:=C:\dir` name a drive's directory.
 : PROC-ENV-HAS-EQUAL? ( str -- bool ) {: s:str :}
-   0 begin dup s STR:LEN < while
+   1 begin dup s STR:LEN < while
       dup s STR:DATA + c@ PROC-ENV-EQUAL = if drop PROC-ENV-TRUE exit then
       1+
    repeat drop PROC-ENV-FALSE ;
@@ -159,7 +161,6 @@ public
 
 : PROC-ENV-CHECK-ENTRY ( str -- ) {: s:str :}
    s STR:LEN 0 <= if E-PROC-ENV throw then
-   s STR:DATA c@ PROC-ENV-EQUAL = if E-PROC-ENV throw then
    s PROC-ENV-HAS-EQUAL? 0= if E-PROC-ENV throw then ;
 
 \ The size is checked before the entry is read: a length past it is rejected
@@ -183,7 +184,7 @@ public
    PROC-ENV-STORE-Z PROC-ENV-INSTALL-Z ;
 
 : PROC-ENV-NAME-LEN ( str -- n ) {: s:str :}
-   0 begin dup s STR:LEN < while
+   1 s STR:LEN min begin dup s STR:LEN < while
       dup s STR:DATA + c@ PROC-ENV-EQUAL = if exit then
       1+
    repeat ;

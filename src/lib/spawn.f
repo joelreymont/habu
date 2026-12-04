@@ -265,11 +265,12 @@ HB-TARGET-WINDOWS? [if]
    -1 h slot MAP! ;
 
 
-\ The length of a NUL-terminated row's name: the bytes before its first `=`,
-\ or the whole row.
+\ The length of a NUL-terminated row's name: the bytes before its first `=`
+\ after byte 0, or the whole row.
 : NAME-LEN ( ^u8 -- n )
    {: z:^ :}
-   0 begin dup z + c@ dup 0<> swap EQUAL-BYTE <> and while 1+ repeat ;
+   z c@ 0= if 0 exit then
+   1 begin dup z + c@ dup 0<> swap EQUAL-BYTE <> and while 1+ repeat ;
 
 : SAME-NAME? ( ^u8 ^u8 -- bool )
    {: a:^ b:^ :}

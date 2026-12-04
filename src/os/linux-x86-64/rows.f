@@ -631,11 +631,13 @@ SPN-ARGV0 constant SPN-LIFTED
    RSP 2 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
    RAX PUSH, ;
 
-\ ( entry query -- n ): env-match, comparing bytes.
+\ ( entry query -- n ): env-match, comparing bytes; an empty query matches
+\ no entry.
 : ENV-MATCH-ROW ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: scan:label tail:label miss:label done:label :}
    RDX POP,  RSI POP,  RDI POP,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-LE miss JCC,
    RCX ZERO-REG,
    scan X64CODE:LBL,
    RCX RDX ASM-SINK ENC-CMP-RR  C-GE tail JCC,

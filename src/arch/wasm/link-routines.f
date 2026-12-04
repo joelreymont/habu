@@ -533,7 +533,7 @@ variable BUF-U
    a GET,  i GET,  OP-I64-ADD B,  OP-I32-WRAP-I64 B,  OP-I64-LOAD8-U ALIGN-8 0 MEM, ;
 
 \ env-match ( entry query -- n ): the value's offset when the entry starts with
-\ the query's bytes and `=` follows them, else -1.
+\ the query's bytes and `=` follows them, else -1; an empty query matches none.
 : ENV-MATCH-BODY ( -- )
    2 U32,  1 U32,  I32 B,  4 U32,  I64 B,
    0 SP-AT,
@@ -542,6 +542,7 @@ variable BUF-U
    L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-QLEN SET,
    L-SP GET,  -1 I64,  OP-I64-STORE ALIGN-64 2 SCELL MEM,
    BLOCK,
+      L-QLEN GET,  0 I64,  OP-I64-LE-S B,  0 BR-IF,
       BLOCK,
          LOOP,
             L-IDX GET,  L-QLEN GET,  OP-I64-GE-S B,  1 BR-IF,

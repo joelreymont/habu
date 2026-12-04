@@ -1897,10 +1897,12 @@ private
    done LBL,  0 G-PUSH  1 G-PUSH ;
 
 \ ( entry query -- n ): the value's offset when the entry starts with the
-\ query's bytes and `=` follows them, else -1.
+\ query's bytes and `=` follows them, else -1. An empty query matches no
+\ entry: a name is never empty.
 : BENVMATCH ( -- )
    LBL LBL LBL LBL {: scan:label tail:label miss:label done:label :}
    2 G-POP  1 G-POP  0 G-POP
+   2 0 CMPI,  C-LE miss BCOND,
    3 0 MOVZ,
    scan LBL,
       3 2 CMP,  C-GE tail BCOND,

@@ -101,7 +101,8 @@ variable SCRIPT-LEN
 
 : NAME-LEN ( str -- n )
    {: z:str :}
-   0 begin dup z STR:LEN < if dup z STR:DATA + c@ EQUAL-BYTE <> else false then while 1+ repeat ;
+   z STR:LEN 0= if 0 exit then
+   1 begin dup z STR:LEN < if dup z STR:DATA + c@ EQUAL-BYTE <> else false then while 1+ repeat ;
 
 : SAFE-ROW? ( n -- bool )
    ENVP dup ZLEN >str {: z:str :}

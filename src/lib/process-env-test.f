@@ -135,9 +135,11 @@ TASK:SEMAPHORE PET-ENV-START
    SB$ ;
 
 : PET-CASE ( str [ -- ] -- ) {: label:str q :}
+   T-FAILURES {: before:n :}
+   label T-LABEL
    mono-ns PET-START-NS !
    q execute
-   s" PASS: " type label type
+   T-FAILURES before = if s" PASS: " else s" FAIL: " then type label type
    s"  (" type mono-ns PET-START-NS @ - PROCESS:NS-PER-MS / PET-U-TYPE s" ms)" type cr ;
 
 : PET-RUN-ENV-CHILD ( -- )
@@ -599,6 +601,44 @@ public
 : PET-BAD-ENV-EMPTY-THROWS ( -- )
    [: PET-BAD-ENV-EMPTY ;] E-PROC-ENV TTHROWSQ ;
 
+\ Windows keeps hidden rows such as `=C:=C:\x` in every environment.
+: PET-EQ-ENTRY ( -- )
+   s" a row named from a leading `=` to its next `=` passes" T-LABEL
+   s" =C:=C:\x" {: row:str :}
+   [: row PROC-ENV-CHECK-ENTRY ;] 0 TTHROWSQ
+   row STR:DATA row PROC-ENV-NAME-LEN >str s" =C:" T$=
+   s" and one with no `=` after byte 0 is rejected" T-LABEL
+   [: s" =" PROC-ENV-CHECK-ENTRY ;] E-PROC-ENV TTHROWSQ
+   [: s" =x" PROC-ENV-CHECK-ENTRY ;] E-PROC-ENV TTHROWSQ ;
+
+\ The child prints each row it inherits that starts with `=`, then its value
+\ of the empty name in brackets.
+: PET-EQ-CHILD$ ( -- str )
+   SB-RESET
+   S\" require src/lib/process-env.f\n" SB-APPEND
+   S\" : ROW ( ^u8 -- ) dup c@ 61 <> if drop exit then\n" SB-APPEND
+   S\"    dup ZLEN >str type cr ;\n" SB-APPEND
+   S\" : ROWS ( -- ) PROC-ENV-N @ COUNT>N 0 ?do\n" SB-APPEND
+   S\"    i >IDX PROC-ENV-SLOT @ ROW loop ;\n" SB-APPEND
+   S\" : MAIN ( -- ) PROC-ENV-RESET PROC-ENV-INHERIT-MISSING ROWS\n" SB-APPEND
+   S\"    [char] [ emit s\" \" GETENV type [char] ] emit cr ;\n" SB-APPEND
+   S\" MAIN\n" SB-APPEND
+   SB$ ;
+
+\ Rows `=C:` and `=D:` are two names, so the child keeps both; a lookup of
+\ the empty name matches neither.
+: PET-EQ-CHILD ( -- )
+   PET-RESET
+   s" =C:=C:\x" PROC-ENV-ENTRY+
+   s" =D:=b" PROC-ENV-ENTRY+
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ PET-EQ-CHILD$ PET-OUT PET-CAP PET-ERR PET-CAP
+   PROCESS:WAIT-FOREVER MS>N PET-STDIN-CAPTURE
+   0 T= 0 T= {: outu:n :}
+   PET-OUT outu >str {: out:str :}
+   out S\" =C:=C:\\x\n=D:=b\n" STR:STARTS-WITH? TTRUE
+   out S\" \n[]" STR:CONTAINS? TTRUE ;
+
 : PET-RESOLVE-MISSING-THROWS ( -- )
    [: PET-RESOLVE-MISSING ;] E-PROC-PATH TTHROWSQ ;
 
@@ -770,8 +810,8 @@ public
 
 ;package
 
-: PROCESS-ENV-TEST-MAIN ( -- )
-   T-RESET
+HB-TARGET-WINDOWS? 0= [if]
+: PET-POSIX-CASES ( -- )
    s" env-child" [: PET-RUN-ENV-CHILD ;] PET-CASE
    s" empty-env-child" [: PET-RUN-EMPTY-ENV-CHILD ;] PET-CASE
    s" env-line-boundaries" [: PET-ENV-LINE-BOUNDARIES ;] PET-CASE
@@ -808,7 +848,19 @@ public
    s" path-skips-dir" [: PET-PATH-SKIPS-DIR ;] PET-CASE
    s" path-missing" [: PET-PATH-MISSING ;] PET-CASE
    s" resolve-missing" [: PET-RESOLVE-MISSING-THROWS ;] PET-CASE
-   s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE
+   s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE ;
+[then]
+
+\ The other cases run programs under /usr/bin and /bin.
+HB-TARGET-WINDOWS? [if]
+: PET-POSIX-CASES ( -- ) ;
+[then]
+
+: PROCESS-ENV-TEST-MAIN ( -- )
+   T-RESET
+   s" eq-entry" [: PET-EQ-ENTRY ;] PET-CASE
+   s" eq-child" [: PET-EQ-CHILD ;] PET-CASE
+   PET-POSIX-CASES
    T-REPORT
    s" process-env-test: ok" type cr ;
 
