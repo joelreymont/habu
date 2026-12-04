@@ -1,9 +1,9 @@
 ---
-title: Speed a SPARQL label filter on a predicate variable
+title: Speed Zen corpus query 1627
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-04T20:46:43.808877+01:00"
 ---
 
-Problem: Zen corpus queries 1627-1646 (a FILTER on a predicate variable's label, STRSTARTS(STR(?p),...)) take about 260 ms each on master's emitter (carl_load). Reading the notnull lookup through an inner JOIN was measured and rejected: PostgreSQL estimates the join at 1/n_distinct(node.id) of the fact rows (70-300x too few) and slows other queries (162: 16 to 203 ms). Acceptance: the cause found and fixed in the emitted statement; 1627's answer unchanged; no Zen corpus query slower. Depends: none. Claim: unassigned.
+Problem: Zen corpus query 1627 (1627-1646 are one query) takes about 260 ms on master's emitter, its time spread over parts: a 150 KB statement with 68 parameters that plans in 33-67 ms; a per-predicate facts sub-select of 126-136 ms (15k rows, eight value builders each); label and key lookups that hash every labelled node (12-22 ms each) on a join estimate of 94,010 rows against 1,219; a zen:has+ closure of 70 ms started from all 839 subjects. Its label filter is not the cost. Acceptance: 1627's answer unchanged and its time at or below the cheapest same-answer form measured by hand (208-222 ms); no Zen corpus query slower. Depends: none. Claim: unassigned.
