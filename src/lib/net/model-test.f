@@ -2799,29 +2799,35 @@ variable PAUSED-ROWS
    M MODEL:CLOSE ;
 
 
-\ Two calls one task started, the second asking the text: the second, whose
-\ reply ends while the task lands the first and then waits LATE-MS, records
-\ the time to its transfer's end, not to its landing.
+\ A call asking the text records the time to its transfer's end, at most
+\ t1 - t0, not to its landing LATE-MS later.
 300 constant LATE-MS
-\ The CURL loop's wake for the second call ends a TASK:WAIT-UNTIL early,
-\ so this waits again until the deadline.
-: WAIT-LATE ( -- )
-   TIME:MONO-NS LATE-MS 1000000 * + {: due:n :}
-   begin due TASK:WAIT-UNTIL 0= until ;
+\ Call 1's chat runs on its transport, the handle of the transfer in flight.
+: TRANSFER-END ( -- )
+   1 CALL MODEL-CALL:TRANSPORT @ MATCH option
+      none OF FAIL ENDOF
+      some OF {: h:CURL:handle :}
+         begin h CURL:ENDED? 0= while TASK:WAIT repeat
+      ENDOF
+   ;MATCH ;
+\ Whole ms from t0 to t1; duration_ms truncates its span the same way.
+: SPAN-MS ( n n -- n ) swap - 1000000 / ;
 : DURATION-AT-END ( str -- )
    {: text:str :}
    1 SETUP-CALL
    TEST-RECORDER
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] 1 CALL MODEL:RECORDER!
    false ROW-FAIL !
-   PURPOSE s" valid" PREP M MODEL:START
    s" assemble" 1 CALL MODEL:PURPOSE!
+   TIME:MONO-NS {: t0:n :}
    text 1 CALL START-CHAT
-   M MODEL:AWAIT
-   WAIT-LATE
+   TRANSFER-END
+   TIME:MONO-NS {: t1:n :}
+   LATE-MS >MS TASK:SLEEP
    1 CALL MODEL:AWAIT
    1 CALL MODEL:CALL-ID ROWS-MADE @ = ASSERT
-   s" duration_ms" ROW JSON:>N dup 0 >= ASSERT LATE-MS < ASSERT
+   s" duration_ms" ROW JSON:>N dup 0 >= ASSERT
+   t0 t1 SPAN-MS <= ASSERT
    1 CALL MODEL:CLOSE ;
 
 
