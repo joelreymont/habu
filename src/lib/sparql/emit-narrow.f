@@ -29,7 +29,7 @@
 \ object constants, whose live choices read type sources (TYPE-RECORD?),
 \ leaves the group's items where another triple of the group, every live
 \ choice of which holds that variable at a slot whose `carries` names the
-\ `from` of all the first's live choices in its graph, stays: that
+\ p of all the first's live choices in its graph, stays: that
 \ triple's row matches the object by the `carries` key instead. A triple
 \ that could leave this way is no such other triple, so none is lost.
 
@@ -854,31 +854,33 @@ INSTALL-NARROW
       then
    loop true ;
 
-\ Whether the item's live choices in graph g are some and all read sources
-\ of `from` f.
+\ Whether the item's live choices in graph g are some and all read
+\ TYPE-RECORD? sources whose p term's text is p.
 : READS-IN? ( ^plan ^item str str -- bool )
-   {: plan a:^ f:str g:str :}
+   {: plan a:^ p:str g:str :}
    false a ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
-         plan c ORIGIN {: o:^ :}
-         o ORIGIN-GRAPH @ g STR:= if
-            o ORIGIN-FROM @ f STR:= 0= if drop false unloop exit then
+         plan c ORIGIN ORIGIN-GRAPH @ g STR:= if
+            plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
+            r TYPE-RECORD?  r SOURCE-P @ @ SLOT-TEXT p STR:=  and 0= if
+               drop false unloop exit
+            then
             drop true
          then
       then
    loop ;
 
-\ The `from` the slot's `carries` names, empty for none.
-: CARRIES-FROM ( slot -- str )
+\ The p term's text the slot's `carries` names, empty for none.
+: CARRIED-P ( slot -- str )
    SLOT-CARRIES MATCH nullable
       none OF s" " ENDOF
-      some OF CARRY-FROM @ ENDOF
+      some OF CARRY-P @ ENDOF
    ;MATCH ;
 
 \ Whether every live choice of b holds a's subject at part j in a slot
-\ whose `carries` names the `from` of a's live choices in its graph.
+\ whose `carries` names the p of a's live choices in its graph.
 : CARRIES-AT? ( ^plan ^item ^item n -- bool )
    {: plan a:^ b:^ j:n :}
    plan TREE {: state :}
@@ -890,9 +892,9 @@ INSTALL-NARROW
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
          plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
-         r j SLOT@ CARRIES-FROM {: f:str :}
-         f STR:LEN 0=
-         plan a f r SOURCE-ORIGIN @ ORIGIN-GRAPH @ READS-IN? 0=  or if
+         r j SLOT@ CARRIED-P {: p:str :}
+         p STR:LEN 0=
+         plan a p r SOURCE-ORIGIN @ ORIGIN-GRAPH @ READS-IN? 0=  or if
             false unloop exit
          then
       then
