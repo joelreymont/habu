@@ -283,7 +283,11 @@ public
   path Habu also has loads Habu's file, so an entry below its tree requires
   the tree's files relative to itself (`../src/model.f`). A relative `--load`
   entry or program file is relative to the working directory alone; a dependency keeps the root that resolved it for
-  its own loads; absolute paths bypass the search; the process working
+  its own loads; an absolute path bypasses the search, and its root is the
+  first of the requiring file's root, the engine root and the working
+  directory that holds it, else its own directory, so a tree placed inside a
+  Habu checkout and required by absolute path resolves its relative requires
+  from the checkout's root; the process working
   directory never changes. So `/work/app/main.f` can require `src/model.f`,
   and that file `src/math.f`. Nested loads, file sizes and the loads a file
   makes have no fixed limit.
