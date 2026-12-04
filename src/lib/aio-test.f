@@ -1,6 +1,6 @@
 \ aio-test.f - AIO on each task's own queue: readiness, two masks on one
-\ descriptor, a regular file, timers, cancellation, grouped waits, the
-\ per-task cleanup, halts and every rejection. Pipes, loopback streams this
+\ descriptor, a regular file, timers, cancellation, grouped waits, a wait a
+\ queue's wake ends, the per-task cleanup, halts and every rejection. Pipes, loopback streams this
 \ process is both ends of and a temporary file; no clock but the monotonic one.
 
 require src/lib/error.f
@@ -101,6 +101,11 @@ variable STARVE-AFTER
 variable SAVED-LIMIT
 variable STALL-ASKED
 variable STALL-GOT
+variable WAKE-PARKED
+variable WAKE-STEP
+variable WAKE-FIRST
+variable WAKE-SECOND
+variable WAKE-FREE
 create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 2 TYPED-BUFFER HALVES n
 
@@ -128,6 +133,8 @@ TYPED-VARIABLE LONE-TICKET AIO:ticket SCRATCH-ONLY
 TYPED-VARIABLE THIEF-TICKET AIO:ticket SCRATCH-ONLY
 TYPED-VARIABLE HALTED-TICKET AIO:ticket SCRATCH-ONLY
 TYPED-VARIABLE HALTED-ARMED bool
+TYPED-VARIABLE WAKE-FIRST-WOKE bool
+TYPED-VARIABLE WAKE-SECOND-WOKE bool
 TYPED-VARIABLE XL TCP4:listener
 TYPED-VARIABLE XC TCP4:connection
 
@@ -167,6 +174,7 @@ TASK:MIN-STACK TASK:TASK LISTEN-TASK
 TASK:MIN-STACK TASK:TASK CLEAN-TASK
 TASK:MIN-STACK TASK:TASK STARVE-TASK
 TASK:MIN-STACK TASK:TASK STALL-TASK
+TASK:MIN-STACK TASK:TASK WAKE-TASK
 TASK:MIN-STACK TASK:TASK FAN0
 TASK:MIN-STACK TASK:TASK FAN1
 TASK:MIN-STACK TASK:TASK FAN2
@@ -325,6 +333,63 @@ TASK:MIN-STACK TASK:TASK FAN7
    P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
    LONE-TICKET @ AIO:CANCEL
    LONE-TICKET @ AWAIT>N MARK-CANCELLED T=
+   P-R P-W PIPE-CLOSE ;
+
+: READINESS>N ( AIO:readiness -- n )
+   MATCH AIO:readiness
+      ready OF ENDOF
+      timed-out OF MARK-TIMED-OUT ENDOF
+      rejected OF negate ENDOF
+   ;MATCH ;
+
+\ A wait with no deadline on the pipe's read end that a wake also ends.
+: WAKE-ONCE ( -- n bool )
+   P-R @ >FD AIO:READABLE -1 >MS AIO:WAIT-READY-WAKE
+   {: r:AIO:readiness woke:bool :}
+   r READINESS>N woke ;
+
+\ The free count is read before the task ends, as its exit frees what it holds.
+: WAKE-WORK ( -- )
+   1 WAKE-PARKED atomic!
+   WAKE-ONCE WAKE-FIRST-WOKE ! WAKE-FIRST !
+   1 WAKE-STEP atomic!
+   WAKE-ONCE WAKE-SECOND-WOKE ! WAKE-SECOND !
+   AIO-TEST:FREE-COUNT WAKE-FREE ! ;
+
+\ A wake ends a parked wait, which gives its record back: the next wait on the
+\ descriptor ends ready on its byte, and no record stays taken.
+: CASE-WAKE-ENDS ( -- )
+   0 WAKE-PARKED !  0 WAKE-STEP !
+   P-R P-W PIPE-OPEN
+   AIO-TEST:FREE-COUNT {: free:n :}
+   TEST-WAIT:EPOLL-BLOCKED {: blocked:n :}
+   ['] WAKE-WORK WAKE-TASK TASK:ACTIVATE
+   WAKE-PARKED 1 WAKE-TASK TEST-WAIT:FOR-CELL
+   blocked 1+ WAKE-TASK TEST-WAIT:FOR-EPOLL
+   WAKE-TASK TASK:QUEUE-WAKE
+   WAKE-STEP 1 WAKE-TASK TEST-WAIT:FOR-CELL
+   P-W @ POKE
+   WAKE-TASK AWAIT-END
+   WAKE-TASK TASK:THROW@ 0 T=
+   WAKE-FIRST @ MARK-TIMED-OUT T=
+   WAKE-FIRST-WOKE @ TTRUE
+   WAKE-SECOND @ AIO:READABLE T=
+   WAKE-SECOND-WOKE @ TFALSE
+   WAKE-FREE @ free T=
+   WAKE-TASK TASK:KILL
+   P-R P-W PIPE-CLOSE ;
+
+\ The queue keeps a wake posted before the wait, which ends it at once.
+: CASE-WAKE-EARLY ( -- )
+   P-R P-W PIPE-OPEN
+   TASK:SELF TASK:QUEUE-WAKE
+   WAKE-ONCE TTRUE MARK-TIMED-OUT T=
+   P-R P-W PIPE-CLOSE ;
+
+: CASE-WAKE-READY ( -- )
+   P-R P-W PIPE-OPEN
+   P-W @ POKE
+   WAKE-ONCE TFALSE AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
 
 : ANY-DROP? ( -- bool )
@@ -1025,6 +1090,9 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-READY-PAST-DEADLINE
    CASE-STALLED-POLL
    CASE-CANCEL
+   CASE-WAKE-ENDS
+   CASE-WAKE-EARLY
+   CASE-WAKE-READY
    CASE-AWAIT-ANY
    CASE-FAN
    CASE-GROW

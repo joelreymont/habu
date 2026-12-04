@@ -809,9 +809,10 @@ $18 constant EV-FAULT
 : EXPIRE ( -- )
    mono-ns begin dup EXPIRE-TOP 0= until drop ;
 
-\ One kernel wait and what it ended. The queue is made and fenced before the
-\ halt check, so a TASK:HALT after the check posts it and ends the wait.
-: WAIT-PASS ( -- )
+\ One kernel wait and what it ended, answering whether the queue's wake was
+\ among its events. The queue is made and fenced before the halt check, so a
+\ TASK:HALT after the check posts it and ends the wait.
+: WAIT-PASS ( -- bool )
    TASK:QUEUE drop fence
    0 TASK:HALT-UNWIND
    mono-ns {: start:n :}
@@ -819,15 +820,16 @@ $18 constant EV-FAULT
    ms Q-WAIT {: count:n :}
    mono-ns {: end:n :}
    ADOPT-HELD
-   count start end EVENTS-TAKE
+   count start end EVENTS-TAKE {: woke:bool :}
    EXPIRE
-   if 0 TASK:HALT-UNWIND then ;
+   woke if 0 TASK:HALT-UNWIND then
+   woke ;
 
 : REC-WAIT ( n -- ) {: idx:n :}
    idx REC {: r:^ :}
    begin r DONE? 0= while
       idx AIO-PARKED !
-      WAIT-PASS
+      WAIT-PASS drop
       -1 AIO-PARKED !
    repeat ;
 
@@ -844,11 +846,28 @@ $18 constant EV-FAULT
 : AWAIT-ONE ( n -- outcome ) {: idx:n :}
    idx WAIT-DONE idx REC TAKE ;
 
+\ REC-WAIT that also ends after a pass that took the queue's wake, cancelling
+\ the record unless it ended in that pass; answers whether the wake ended it.
+: WAKE-WAIT ( n -- bool ) {: idx:n :}
+   idx REC {: r:^ :}
+   begin r DONE? 0= while
+      idx AIO-PARKED !
+      WAIT-PASS
+      -1 AIO-PARKED !
+      r DONE? 0= and if r CANCEL-REC true exit then
+   repeat
+   false ;
+
+: AWAIT-WAKE ( n -- outcome bool ) {: idx:n :}
+   -1 AIO-PARKED !
+   idx [: WAKE-WAIT ;] [: WAIT-GIVE-BACK ;] finally {: woke:bool :}
+   idx REC TAKE woke ;
+
 : GROUP-WAIT ( n -- ) {: g:n :}
    g G-ENTRY {: e:^ :}
    begin e G.HEAD @ 0= while
       g AIO-PARKED !
-      WAIT-PASS
+      WAIT-PASS drop
       -1 AIO-PARKED !
    repeat ;
 
@@ -1021,17 +1040,30 @@ ENUM readiness
    VARIANT rejected FIELD errno n ;VARIANT
 ;ENUM
 
-\ POLL and AWAIT in one call, under the same rules. Nothing outside this
-\ word holds the ticket, so nothing cancels it; the cancelled arm answers
-\ ECANCELED.
-: WAIT-READY ( fd n ms -- readiness )
-   POLL AWAIT
+private
+
+: >READINESS ( outcome -- readiness )
    MATCH outcome
       ready OF AIO-READINESS:READY ENDOF
       timed-out OF AIO-READINESS:TIMED-OUT ENDOF
       cancelled OF ERR-CANCELED AIO-READINESS:REJECTED ENDOF
       rejected OF AIO-READINESS:REJECTED ENDOF
    ;MATCH ;
+
+public
+
+\ POLL and AWAIT in one call, under the same rules. Nothing outside this
+\ word holds the ticket, so nothing cancels it.
+: WAIT-READY ( fd n ms -- readiness )
+   POLL AWAIT >READINESS ;
+
+\ WAIT-READY, answering false, that a wake of the calling task's queue ends
+\ as `timed-out true`; a wake may be stale, so re-check what the waker changes.
+: WAIT-READY-WAKE ( fd n ms -- readiness bool )
+   POLL TICKET>REC dup ADOPT-OF REC.IDX @ AWAIT-WAKE
+   {: o:outcome woke:bool :}
+   woke if AIO-READINESS:TIMED-OUT true exit then
+   o >READINESS false ;
 
 \ ---- the waker ---------------------------------------------------------------
 \ A self-pipe one parked task is woken through: other tasks change shared state
