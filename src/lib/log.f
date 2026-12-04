@@ -1,7 +1,8 @@
 \ log.f - lines on fd 2 that say why a program failed, and, at info, what a
 \ service did, and, at debug, what it was given, package LOG. A failure caused
 \ outside the program (a provider, the network, the OS) is logged once, with
-\ its text, by the library that saw it, just before it throws.
+\ its text, by the library that saw it, just before it throws; one its callers
+\ catch to go on is stated on the throw with REASON:STOP and not logged.
 \ The threshold is the last level written, in the order error, warn, info,
 \ debug: the environment variable HABU_LOG_LEVEL, one of those names, at the
 \ process's start, info when it is unset or empty. The first LINE reads it, and

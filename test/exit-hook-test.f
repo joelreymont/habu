@@ -12,6 +12,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
@@ -205,6 +206,29 @@ variable WANT-U
    erru s" hb: cleanup at exit threw -2105" ERR-HAS? TTRUE
    erru REPORT-WANT$ ERR-HAS? TTRUE
    TREE$ FS:EXISTS? TTRUE ;
+
+\ A spawn the child catches writes nothing to fd 2; the same one uncaught
+\ ends the child with its record, which shows the cause the spawn stated.
+: CASE-SPAWN-CAUSE ( -- )
+   s" spawn.f" s" spawn-tree" CASE-PATHS
+   S\" require src/lib/error.f\nrequire src/lib/process.f\n" TEXT+
+   S\" require src/lib/process-command.f\n" TEXT+
+   S\" : CHILD-RUN ( CMD:command -- CMD:command )\n" TEXT+
+   S\"    s\q /nonexistent-exit-hook\q PROCESS:WAIT-FOREVER CMD:RUN-RC drop ;\n" TEXT+
+   S\" : CHILD-MAIN ( -- ) [: CHILD-RUN ;] CMD:WITH-COMMAND ;\n" TEXT+
+   S\" : CHILD-CAUGHT ( -- ) [: CHILD-MAIN ;] catch\n" TEXT+
+   S\"    E-PROC-SPAWN = if s\q caught\q type cr then ;\n" TEXT+
+   S\" CHILD-CAUGHT\nCHILD-MAIN\n" TEXT+
+   RUN-CHILD {: outu:n erru:n rc:n :}
+   s" an uncaught spawn failure's record states its cause; a caught one writes nothing" T-LABEL
+   outu erru rc EXIT-STATUS:UNCAUGHT EXPECT-RC
+   outu s" caught" OUT-HAS? TTRUE
+   ERR erru >str s" error[E-PROC-SPAWN]: " STR:STARTS-WITH? TTRUE
+   0 TEXT-U !
+   s"   = reason: cannot start `/nonexistent-exit-hook`: " TEXT+
+   OS-FILE:ENOENT FS:ERRNO$ TEXT+
+   ERR erru >str TEXT$ STR:COUNT-SUB 1 T=
+   ERR erru >str s" error[" STR:COUNT-SUB 1 T= ;
 
 \ Actions run newest first, each taken off before it runs. The child's action,
 \ added after the registry's, dies inside `die`'s call of the vector, which runs
@@ -713,6 +737,7 @@ variable AWAY-KERNELS
    CASE-DIE
    CASE-THROW
    CASE-REPORT
+   CASE-SPAWN-CAUSE
    CASE-CHAIN
    CASE-HOOK-THROW
    CASE-ACTIONS-MANY

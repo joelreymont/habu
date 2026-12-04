@@ -3,7 +3,14 @@
 \ CMD:command naming it and releases the context with everything it grew when
 \ the body returns or throws. Every member grows; no caller-visible ceiling.
 \ No word writes the process-wide argv/env staging: a run spawns from the
-\ context's own vectors. STORAGE CLASS. TASK-LOCAL.
+\ context's own vectors. In a run, a rejected path, deadline or closed placed
+\ fd throws before CAPTURE-RESET forgets the last run, so a rejected run keeps
+\ the previous outcome; from the reset on, RUN-DONE keeps every throw.
+\ CHECK-PLACED also runs before CAPTURE opens the capture pipes, which could
+\ take a closed placed fd's number and hand the child a capture pipe in its
+\ place. RUNNING names the context only while its capture runs, and is cleared
+\ on every path out, so no task row keeps a context's address past its run.
+\ STORAGE CLASS. TASK-LOCAL.
 require src/lib/error.f
 require src/lib/memory.f
 require src/lib/task.f
@@ -479,14 +486,12 @@ private
      timeout OF 0 h CODE ! 0 h EXITED ! 1 h TIMED-OUT ! ENDOF
    ;MATCH ;
 
-\ The command disconnects at entry; release the capture's borrowed reference
-\ after its cleanup. A throw has no ending variant: OUTCOME@ and RC@ throw its
-\ code again until the next run or RESET.
+\ After the capture's cleanup: drops the borrowed cancel fd and keeps the
+\ run's code, which OUTCOME@ and RC@ throw again with no text.
 : RUN-DONE ( n ^n -- )
    {: code:n h:^ :}
    PROCESS:NO-FD PROCESS:CANCEL-FD !
-   code h FAILED !
-   code 0<> if code throw then ;
+   code h FAILED ! ;
 
 : START-CANCEL ( fd -- )
    FD>N PROCESS:CANCEL-FD !
@@ -507,13 +512,8 @@ private
    h EXITED @ 0<> if h CODE @ PROCESS-ENDING:EXITED exit then
    h CODE @ PROCESS-ENDING:SIGNALED ;
 
-\ A rejected path, deadline or closed placed fd throws before CAPTURE-RESET
-\ forgets the last run, so a rejected run keeps the previous outcome; from the
-\ reset on, every throw reaches RUN-DONE. CHECK-PLACED also runs before CAPTURE
-\ opens the capture pipes, which could take a closed placed fd's number and hand
-\ the child a capture pipe in its place. RUNNING names the context only while its
-\ capture runs, and is cleared on every path out, so no task row keeps a
-\ context's address past its run.
+\ A caught code is thrown here, in the body that caught it, so it keeps its
+\ stated text.
 : RUN-CAPTURE ( ^n str ms -- )
    {: h:^ path:str timeout:ms :}
    h CANCEL-FD @ >FD {: cancel:fd :}
@@ -528,6 +528,7 @@ private
    PROCESS:OUT-LEN @ h OUT-LEN !
    PROCESS:ERR-LEN @ h ERR-LEN !
    code h RUN-DONE
+   code 0<> if code throw then
    PROCESS:CAPTURE-FINISH-ENDING h STORE-OUTCOME 2drop ;
 
 public

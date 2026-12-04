@@ -16,6 +16,7 @@ require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/test/subject-report.f
 require src/lib/spawn.f
+require src/lib/reason.f
 require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/test/fd-limit.f
@@ -1010,10 +1011,20 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
      ENDOF
    ;MATCH ;
 
-: TEST-RUN-MISSING ( -- )
+: PT-RUN-MISSING ( -- )
    s" /nonexistent/habu-run" PROCESS:NEW
    PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
    PT-EXITED drop 2drop ;
+
+\ The capture's throw carries the text the spawn stated: the path and the
+\ host's reason.
+: TEST-RUN-MISSING ( -- )
+   [: PT-RUN-MISSING ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   s" run: a missing program's throw states its cause" T-LABEL
+   code E-PROC-SPAWN T=
+   t s" cannot start `/nonexistent/habu-run`" STR:STARTS-WITH? TTRUE
+   t PROCESS:ERRNO FS:ERRNO$ STR:CONTAINS? TTRUE ;
 
 : TEST-RUN-EXIT-CODE ( -- )
    s" exit 3" PT-SH-REQUEST
@@ -1081,7 +1092,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-RUN-NULL-SLOT
    TEST-RUN-CLOSED-FD
    TEST-RUN-CLOSED-STDIN
-   [: TEST-RUN-MISSING ;] E-PROC-SPAWN TTHROWSQ
+   TEST-RUN-MISSING
    TEST-RUN-EXIT-CODE
    [: TEST-PROC-READ-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ
    [: TEST-PROC-READ-HIGH-LEN ;] E-PROC-OUTPUT TTHROWSQ

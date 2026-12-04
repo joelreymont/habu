@@ -15,6 +15,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/spawn.f
 require src/lib/process-command.f
+require src/lib/reason.f
 require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/fd-lock.f
@@ -207,9 +208,20 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" 5" CMD:ARG+
    s" /bin/sleep" 1 >MS 7 CMD:RUN ;
 
+\ RUN-RC's throw carries the text the spawn stated: the path and the host's
+\ reason.
+: SPAWN-STATES ( CMD:command -- CMD:command )
+   [: s" /nonexistent-pcmdt-path" CMD-TIMEOUT-MS >MS CMD:RUN-RC drop ;]
+   catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code E-PROC-SPAWN T=
+   t s" cannot start `/nonexistent-pcmdt-path`" STR:STARTS-WITH? TTRUE
+   t PROCESS:ERRNO FS:ERRNO$ STR:CONTAINS? TTRUE ;
+
 \ A run that fails leaves its code, not the clean exit of an earlier run:
 \ OUTCOME@ and RC@ throw it again. The catch sits inside the scope.
 : SPAWN-FAILS ( CMD:command -- CMD:command )
+   SPAWN-STATES
    s" /usr/bin/true" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    [: s" /nonexistent-pcmdt-path" CMD-TIMEOUT-MS >MS CMD:RUN-OUTCOME drop ;]
    catch E-PROC-SPAWN T=

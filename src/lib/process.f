@@ -1068,11 +1068,11 @@ public
    CLOSE-ALL-CAPTURE-FDS
    CAPTURE-ENDING@ ;
 
-\ Runs a capture's spawn: a throw out of it ends the capture with its code, a
-\ negative pid with E-PROC-SPAWN; a pid becomes the child, its pipe ends closed.
+\ Runs a capture's spawn. A caught code is thrown in this body, so it keeps
+\ its stated text; a negative pid ends the capture with E-PROC-SPAWN.
 : CAPTURE-ADOPT-SPAWN ( [ -- pid ] -- ) {: spawn :}
    [: spawn execute ;] catch {: pid code:n :}
-   code 0<> if code THROW-CAPTURE then
+   code 0<> if END-CAPTURE code throw then
    pid PID>N 0 < if E-PROC-SPAWN THROW-CAPTURE then
    pid CAPTURE-PID!
    IN-R CLOSE-CELL

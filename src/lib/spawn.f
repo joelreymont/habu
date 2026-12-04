@@ -1,7 +1,9 @@
 \ spawn.f - a child-process request, built word by word and spawned once:
 \ PROCESS:NEW starts one for a program path, the builders add to it, PROCESS:SPAWN
 \ spawns it through OS-PROCESS:SPAWN (src/habu/spawn-abi.f lays out what it
-\ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid. The child runs
+\ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid; a spawn the OS
+\ rejects throws E-PROC-SPAWN stating the program, the directory, the host's
+\ reason and what must hold (REASON:TEXT$). The child runs
 \ in a process group of its own; PROCESS:WITH-CALLER puts it in the caller's,
 \ and on Windows PROCESS:DETACHED gives it no console and no job of its own.
 \ PROCESS:PASS-FD answers the child fd one past the map's end on POSIX, and on
@@ -12,6 +14,8 @@
 \ PROCESS:ERRNO is a TASK:+USER slot.
 
 require src/lib/error.f
+require src/lib/reason.f
+require src/lib/fs.f
 require src/core/compile-reads.f
 require src/lib/memory.f
 require src/lib/span.f
@@ -317,6 +321,52 @@ HB-TARGET-WINDOWS? [if]
    h MAP-LEN h NFDS-CELL !
    h [: OS-PROCESS:SPAWN ;] FD-LOCK:WITH ;
 
+\ Appends a C string's bytes in backticks, whole.
+: QUOTE-Z ( ^u8 -- ) dup ZLEN >str false REASON:QUOTE ;
+
+\ Whether the request names a directory to start in.
+: DIR-SET? ( ^n -- bool ) CWD-CELL @ NULL-PTR <> ;
+
+: MISSING-FIX ( ^n -- ) {: h:^ :}
+   REASON:FIX  s" the path, and the interpreter its `#!` line names," REASON:APPEND
+   s"  must be existing files" REASON:APPEND
+   h DIR-SET? if
+      s"  and the directory an existing directory" REASON:APPEND
+   then
+   s" , and a bare name is not searched on PATH" REASON:APPEND ;
+
+\ What must hold for a spawn the errno stopped; neither execve nor
+\ CreateProcessW given an application name searches PATH.
+: SPAWN-FIX ( ^n n -- ) {: h:^ errno:n :}
+   errno OS-FILE:ENOENT = if h MISSING-FIX exit then
+   errno OS-FILE:EACCES <> if exit then
+   REASON:FIX  s" the path must name an executable file" REASON:APPEND
+   s"  this user may run" REASON:APPEND
+   h DIR-SET? if
+      s" , and the directory must be one this user may enter" REASON:APPEND
+   then ;
+
+\ Throws E-PROC-SPAWN with the errno kept in ERRNO; the text is composed
+\ here, while the request still holds both paths.
+: SPAWN-STOP ( ^n n -- ) {: h:^ errno:n :}
+   errno ERRNO-CELL !
+   errno FS:ERRNO$ {: why:str :}
+   REASON:OPEN
+   s" cannot start " REASON:APPEND  h PATH-CELL @ QUOTE-Z
+   h DIR-SET? if
+      s"  in directory " REASON:APPEND  h CWD-CELL @ QUOTE-Z
+   then
+   s" : " REASON:APPEND  why REASON:APPEND
+   h errno SPAWN-FIX
+   E-PROC-SPAWN REASON:STOP ;
+
+\ The request's child; a negative answer stops through SPAWN-STOP.
+: SPAWNED ( ^n -- pid ) {: h:^ :}
+   h LAUNCH {: result :}
+   result 0 < if h result negate SPAWN-STOP then
+   0 ERRNO-CELL !
+   result >PID ;
+
 public
 
 \ Positive errno of this task's last failed spawn; 0 after one that succeeded.
@@ -447,17 +497,12 @@ HB-TARGET-WINDOWS? [if]
    E-PROC-SPAWN throw ;
 
 
-\ Spawns the request and frees it whatever the outcome. A rejection throws
-\ E-PROC-SPAWN with the positive errno in ERRNO; a spawn that succeeds sets it 0.
+\ Spawns the request and frees it whatever the outcome; a spawn that
+\ succeeds sets ERRNO 0.
 : SPAWN ( PROCESS:request -- pid )
    COMPILE-READS:MISS
    ERASE {: h:^ :}
-   [: h LAUNCH ;] catch {: result rc :}
-   rc 0<> if h RELEASE rc throw then
-   h RELEASE
-   result 0 < if result negate ERRNO-CELL ! E-PROC-SPAWN throw then
-   0 ERRNO-CELL !
-   result >PID ;
+   [: h SPAWNED ;] [: h RELEASE ;] finally ;
 
 
 \ Frees a request that will not be spawned and everything it holds; a caller

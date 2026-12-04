@@ -13,6 +13,9 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/process.f
 require src/lib/spawn.f
+require src/lib/reason.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/test/mapped.f
 require src/core/exit-status.f
 
@@ -22,6 +25,7 @@ private
 1 constant F-GETFD                       \ fcntl's F_GETFD on Darwin and Linux alike
 2 constant ENOENT
 9 constant EBADF
+13 constant EACCES
 $3D constant EQUAL-BYTE
 $0A constant LF-BYTE
 
@@ -334,16 +338,69 @@ variable SCRIPT-LEN
    pid WAIT 0 T= ;
 
 
+variable CAUGHT-CODE
+
+\ The spawn's text, read at its catch; its code goes to CAUGHT-CODE.
+: CAUGHT$ ( [ -- ] -- str )
+   catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code CAUGHT-CODE !
+   t ;
+
+\ The text states E-PROC-SPAWN's cause: it starts with the prefix and holds the
+\ host's text for the errno ERRNO keeps.
+: STATES? ( str str n -- ) {: t:str prefix:str errno:n :}
+   CAUGHT-CODE @ E-PROC-SPAWN T=
+   PROCESS:ERRNO errno T=
+   t prefix STR:STARTS-WITH? TTRUE
+   t errno FS:ERRNO$ STR:CONTAINS? TTRUE ;
+
+
 \ 10
 : TEST-MISSING ( -- )
    s" a missing program throws ENOENT in ERRNO and the next spawn clears it" T-LABEL
-   [: s" /nonexistent" PROCESS:NEW PROCESS:SPAWN drop ;] E-PROC-SPAWN TTHROWSQ
-   PROCESS:ERRNO ENOENT T=
+   [: s" /nonexistent" PROCESS:NEW PROCESS:SPAWN drop ;] CAUGHT$
+   s" cannot start `/nonexistent`: " ENOENT STATES?
    s" /bin/sh" PROCESS:NEW
    s" exit 0" SH
    PROCESS:SPAWN {: pid :}
    PROCESS:ERRNO 0 T=
    pid WAIT 0 T= ;
+
+
+HB-TARGET-WINDOWS? 0= [if]
+384 constant MODE-0600
+
+\ A file with no execute bit, which no user may run.
+: NOEXEC-CAUSE ( -- )
+   [: s" /etc/passwd" PROCESS:NEW PROCESS:SPAWN drop ;] CAUGHT$ {: t:str :}
+   t s" cannot start `/etc/passwd`: " EACCES STATES?
+   t s" the path must name an executable file this user may run" STR:CONTAINS? TTRUE ;
+
+\ A directory with no search bit, which this user may not enter.
+: NOSEARCH-CAUSE ( -- )
+   FS:CLEANUP-RESET
+   s" spawn-test" FS:MKTEMP-DIR {: d:str :}
+   d FS:CLEANUP-TREE+
+   d MODE-0600 FS:CHMOD-MODE
+   [: s" /bin/sh" PROCESS:NEW d PROCESS:CWD PROCESS:SPAWN drop ;] CAUGHT$ {: t:str :}
+   CAUGHT-CODE @ E-PROC-SPAWN T=
+   t s" , and the directory must be one this user may enter" STR:CONTAINS? TTRUE
+   FS:CLEANUP-RUN ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: NOEXEC-CAUSE ( -- ) ;
+: NOSEARCH-CAUSE ( -- ) ;
+[then]
+
+\ 10a
+: TEST-CAUSE ( -- )
+   s" a failed spawn states the path, its directory and the host's reason" T-LABEL
+   [: s" /bin/sh" PROCESS:NEW s" /nonexistent-dir" PROCESS:CWD
+      PROCESS:SPAWN drop ;] CAUGHT$
+   s" cannot start `/bin/sh` in directory `/nonexistent-dir`: " ENOENT STATES?
+   NOEXEC-CAUSE
+   NOSEARCH-CAUSE ;
 
 
 variable DEAD-FD
@@ -501,6 +558,7 @@ public
    TEST-OVERRIDE
    TEST-ARGV-CHUNKS
    TEST-MISSING
+   TEST-CAUSE
    TEST-REJECTIONS
    TEST-NUL
    TEST-CLOSED-STDIO
