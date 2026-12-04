@@ -15,10 +15,6 @@ TYPED-VARIABLE OUT-IDS ^u8
 variable BASE-N
 variable THREAD-N
 
-PROCESS-SYMBOLS
-FUNCTION: PID-THREADS proc_pidinfo ( n n n ^u8 n -- i32 )
-;FUNCTION
-
 : ADD-ID ( n -- ) {: id:n :}
    THREAD-N @ THREAD-CAP >= if s" thread snapshot: capacity exceeded" EXIT-STATUS:FAILURE die then
    id OUT-IDS @ THREAD-N @ THREAD-ID-BYTES * + LE:U64!
@@ -29,6 +25,11 @@ FUNCTION: PID-THREADS proc_pidinfo ( n n n ^u8 n -- i32 )
       some OF ADD-ID ENDOF
       none OF s" thread snapshot: invalid task name" EXIT-STATUS:FAILURE die ENDOF
    ;MATCH ;
+
+HB-TARGET-WINDOWS? 0= [if]
+PROCESS-SYMBOLS
+FUNCTION: PID-THREADS proc_pidinfo ( n n n ^u8 n -- i32 )
+;FUNCTION
 
 \ Flavor 28 (PROC_PIDLISTTHREADIDS) lists each thread's unique id. Flavor 6
 \ lists pthread_t addresses, and a thread created after a joined one gets its
@@ -47,6 +48,63 @@ FUNCTION: PID-THREADS proc_pidinfo ( n n n ^u8 n -- i32 )
    s" /proc/self/task" [: ADD-NAME ;] FS-LIST:EACH
    THREAD-N @ ;
 
+: PIN-BASE ( -- ) ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: TOOLHELP-SNAPSHOT CreateToolhelp32Snapshot ( u32 u32 -- n )
+;FUNCTION
+FUNCTION: FIRST-THREAD Thread32First ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: NEXT-THREAD Thread32Next ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: OPEN-THREAD OpenThread ( u32 i32 u32 -- n ) ;FUNCTION
+FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
+FUNCTION: PROCESS-ID GetCurrentProcessId ( -- u32 ) ;FUNCTION
+
+4 constant SNAP-THREAD                  \ TH32CS_SNAPTHREAD
+$800 constant QUERY-LIMITED             \ THREAD_QUERY_LIMITED_INFORMATION
+28 constant ENTRY-BYTES                 \ THREADENTRY32
+8 constant ENTRY-ID-AT                  \ th32ThreadID
+12 constant ENTRY-OWNER-AT              \ th32OwnerProcessID
+ENTRY-BYTES BUFFER: ENTRY
+THREAD-CAP cells BUFFER: PINS
+variable PIN-N
+
+: ADD-OWN ( -- )
+   ENTRY ENTRY-OWNER-AT + LE:U32@ PROCESS-ID <> if exit then
+   ENTRY ENTRY-ID-AT + LE:U32@ ADD-ID ;
+
+\ The snapshot lists every thread on the host with its process's id.
+: COLLECT ( ^u8 -- n ) {: out:^ :}
+   out OUT-IDS !
+   0 THREAD-N !
+   SNAP-THREAD 0 TOOLHELP-SNAPSHOT {: snap:n :}
+   snap -1 = if
+      s" thread snapshot: CreateToolhelp32Snapshot failed" EXIT-STATUS:SYSTEM die
+   then
+   ENTRY-BYTES ENTRY LE:U32!
+   snap ENTRY FIRST-THREAD
+   begin 0<> while ADD-OWN snap ENTRY NEXT-THREAD repeat
+   snap CLOSE-HANDLE drop
+   THREAD-N @ ;
+
+: UNPIN ( -- )
+   PIN-N @ 0 ?do PINS i cells + LE:U64@ CLOSE-HANDLE drop loop
+   0 PIN-N ! ;
+
+: PIN ( n -- ) {: id:n :}
+   QUERY-LIMITED 0 id OPEN-THREAD {: handle:n :}
+   handle 0= if exit then
+   handle PINS PIN-N @ cells + LE:U64!
+   1 PIN-N +! ;
+
+\ Windows gives a thread's id to a new thread once no handle holds the old
+\ one, so the snapshot holds a handle on each thread it lists.
+: PIN-BASE ( -- )
+   UNPIN
+   BASE-N @ 0 ?do BASE-IDS i THREAD-ID-BYTES * + LE:U64@ PIN loop ;
+[then]
+
 : IN-BASE? ( n -- bool ) {: id:n :}
    BASE-N @ 0 ?do
       BASE-IDS i THREAD-ID-BYTES * + LE:U64@ id = if true unloop exit then
@@ -56,7 +114,7 @@ FUNCTION: PID-THREADS proc_pidinfo ( n n n ^u8 n -- i32 )
 public
 : THREADS ( -- n ) NOW-IDS COLLECT ;
 
-: SNAPSHOT ( -- ) BASE-IDS COLLECT BASE-N ! ;
+: SNAPSHOT ( -- ) BASE-IDS COLLECT BASE-N ! PIN-BASE ;
 
 : NEW-THREADS ( -- n )
    NOW-IDS COLLECT {: count:n :}

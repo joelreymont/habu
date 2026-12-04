@@ -483,8 +483,6 @@ public
 ;package
 
 package FS-TEST
-PROCESS-SYMBOLS
-FUNCTION: UMASK-CALL umask ( u32 -- u32 ) ;FUNCTION
 1 constant F-GETFD
 3 constant F-GETFL
 3 constant ACCESS-MODE                  \ O_ACCMODE on both targets
@@ -505,6 +503,10 @@ variable CREATED-FD
 : ACCESS ( fd -- n )
    FD>N F-GETFL 0 fcntl ACCESS-MODE and ;
 
+HB-TARGET-WINDOWS? 0= [if]
+PROCESS-SYMBOLS
+FUNCTION: UMASK-CALL umask ( u32 -- u32 ) ;FUNCTION
+
 \ The new file's descriptor and mode under umask 0, which keeps the group and
 \ other write bits a default umask clears; the umask is restored first.
 : CREATED-MODE ( -- fd n )
@@ -515,6 +517,7 @@ variable CREATED-FD
    code 0<> if code throw then
    CREATED-FD @ >FD
    s" lock.new" LOCK-PATH$ FS:STAT-MODE FMT-MODE-PERM and ;
+[then]
 
 : CREATE-PRESENT ( -- )
    s" lock.new" LOCK-PATH$ FMT-MODE-0600 FS:CREATE-NEW FD>N close ;
@@ -535,6 +538,7 @@ variable CREATED-FD
    got cause T= ;
 
 public
+HB-TARGET-WINDOWS? 0= [if]
 \ FS:CREATE-NEW makes a write-only, close-on-exec file at the mode asked, and
 \ rejects a present file and a dangling link alike with EEXIST.
 : CREATE-NEW ( -- )
@@ -553,6 +557,12 @@ public
    T-LABEL-CLEAR
    s" lock.dangling" LOCK-LINK$ FS:REMOVE-FILE
    s" lock.new" LOCK-PATH$ FS:REMOVE-FILE ;
+[then]
+
+\ Windows has no umask, which the case sets.
+HB-TARGET-WINDOWS? [if]
+: CREATE-NEW ( -- ) ;
+[then]
 
 \ FS:OPEN-RDWR-NOFOLLOW opens a present file read-write and close-on-exec,
 \ rejects a link to it with ELOOP and a missing path with ENOENT.

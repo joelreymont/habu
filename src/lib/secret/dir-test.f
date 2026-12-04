@@ -25,10 +25,6 @@ TYPED-VARIABLE OUT-VEC ^VEC:vector<u8>
 PATH-CAP SPAN-BUFFER: ROOT
 variable ROOT-U
 PATH-CAP SPAN-BUFFER: ENTRY-PATH
-$180 constant FIFO-MODE                \ 0600
-
-PROCESS-SYMBOLS
-FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : ROOT$ ( -- str ) ROOT SPAN:$ STR:DATA ROOT-U @ >str ;
 : SERVICE$ ( -- str ) s" org.habu.secret-dir-test" ;
@@ -84,6 +80,25 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    SERVICE$ s" empty" OUT SECRET:READ TTRUE OUT VEC:COUNT 0 T= ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
+$180 constant FIFO-MODE                \ 0600
+PROCESS-SYMBOLS
+FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
+
+: TEST-FIFO ( -- )
+   s" a FIFO item is E-ACCESS without waiting for a writer" T-LABEL
+   s" fifo" ENTRY FS:>PATHZ FIFO-MODE MKFIFO-CALL 0 T=
+   HOLD
+   [: SERVICE$ s" fifo" OUT SECRET:READ drop ;] SECRET:E-ACCESS TTHROWSQ
+   HELD ;
+[then]
+
+\ Windows has no FIFO a directory entry names.
+HB-TARGET-WINDOWS? [if]
+: TEST-FIFO ( -- ) ;
+[then]
+
+
 : TEST-REJECTIONS ( -- )
    s" an account naming no plain file is E-CONFIG" T-LABEL
    [: SERVICE$ s" a/b" OUT SECRET:READ drop ;] SECRET:E-CONFIG TTHROWSQ
@@ -95,11 +110,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" write and erase are E-ACCESS" T-LABEL
    [: SERVICE$ s" key" s" new" SECRET:WRITE ;] SECRET:E-ACCESS TTHROWSQ
    [: SERVICE$ s" key" SECRET:ERASE drop ;] SECRET:E-ACCESS TTHROWSQ
-   s" a FIFO item is E-ACCESS without waiting for a writer" T-LABEL
-   s" fifo" ENTRY FS:>PATHZ FIFO-MODE MKFIFO-CALL 0 T=
-   HOLD
-   [: SERVICE$ s" fifo" OUT SECRET:READ drop ;] SECRET:E-ACCESS TTHROWSQ
-   HELD
+   TEST-FIFO
    s" key" s\" dir\x00value" FOUND ;
 
 

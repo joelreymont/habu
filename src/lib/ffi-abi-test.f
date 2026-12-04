@@ -24,7 +24,8 @@ package SHADOW
 variable SEEN
 : and ( n n -- n ) + ;
 : drop ( n -- ) SEEN ! ;
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 FUNCTION: LOW labs ( n -- u32 ) ;FUNCTION
 FUNCTION: GONE labs ( n -- ) ;FUNCTION
 public
@@ -37,7 +38,8 @@ public
 
 \ C writes through a staged cell: strtol stores its end pointer in argument 1,
 \ an eight-byte output.
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 FUNCTION: FFI-T-STRTOL strtol ( ^u8 ^u8 n -- n ) ;FUNCTION
 FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
 
@@ -52,6 +54,10 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    s" include test/fixtures/ffi-grow.f  1 throw" ;
 
 : FFI-T-AFTER-TEXT$ ( -- str )
+   HB-TARGET-WINDOWS? if
+      s\" LIBRARY ucrtbase.dll FUNCTION: FFI-T-LLABS llabs ( n -- n ) ;FUNCTION  -7 FFI-T-LLABS"
+      exit
+   then
    s\" FUNCTION: FFI-T-LLABS llabs ( n -- n ) ;FUNCTION  -7 FFI-T-LLABS" ;
 
 : FFI-T-FILL ( n -- ) 0 ?do 777 , loop ;
