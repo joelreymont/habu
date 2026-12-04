@@ -7,6 +7,9 @@ require src/lib/string-option.f
 require src/lib/test/guard-page.f
 require src/lib/fmt.f
 require src/core/exit-status.f
+require src/lib/vector.f
+require src/lib/heap.f
+require src/lib/time.f
 
 64 constant STR-TEST-BUF-LEN
 44 constant STR-TEST-COMMA
@@ -280,6 +283,68 @@ variable STR-TEST-BUF2-LEN
      some OF drop STR:FALSE ENDOF
    ;MATCH STR-ASSERT ;
 
+\ The quadratic search FIND-SUB-FROM replaced: the first offset of t in s
+\ at or after start, else -1.
+: STR-TEST-NAIVE ( str str n -- n )
+   {: s:str t:str start:n :}
+   start 0< start s STR:LEN > or if -1 exit then
+   start begin dup s STR:LEN t STR:LEN - <= while
+      dup s STR:DATA + t STR:LEN >str t STR:= if exit then
+      1+
+   repeat drop -1 ;
+
+variable STR-TEST-SEED
+24 BUFFER: STR-TEST-HAY
+24 BUFFER: STR-TEST-NEEDLE
+
+\ A value in [0, n) from a fixed-seed linear congruential sequence.
+: STR-TEST-RAND ( n -- n )
+   STR-TEST-SEED @ 6364136223846793005 * 1442695040888963407 +
+   dup STR-TEST-SEED !
+   33 rshift swap mod ;
+
+\ Fewer than n random bytes from a and b at buf.
+: STR-TEST-RAND$ ( ^u8 n -- str )
+   {: buf len:n :}
+   len STR-TEST-RAND {: u:n :}
+   u 0 ?do 2 STR-TEST-RAND 97 + buf i + c! loop
+   buf u >str ;
+
+\ Against the naive search at every start from -1 to past the end;
+\ two-letter texts are often periodic, so they reach both shift rules.
+: STR-TEST-FIND-SUB-RANDOM ( -- )
+   1 STR-TEST-SEED !
+   3000 0 ?do
+      STR-TEST-HAY 21 STR-TEST-RAND$ STR-TEST-NEEDLE 9 STR-TEST-RAND$
+      {: s:str t:str :}
+      s t STR-FIND-SUB>N  s t 0 STR-TEST-NAIVE STR-ASSERT=
+      s STR:LEN 3 + 0 ?do
+         s t i 1- STR-FIND-SUB-FROM>N  s t i 1- STR-TEST-NAIVE STR-ASSERT=
+      loop
+   loop ;
+
+1048576 constant STR-TEST-MIB
+
+\ n bytes of a, the last one b when tail is set.
+: STR-TEST-RUN-OF ( n bool -- ^VEC:vector<u8> )
+   {: n:n tail:bool :}
+   HEAP:ALLOCATOR n [type] u8 VEC:NEW {: v:^VEC:vector<u8> :}
+   n 0 ?do 97 v i VEC:AT c! loop
+   tail if 98 v n 1- VEC:AT c! then
+   v ;
+
+\ Repeated bytes cost a naive search time quadratic in the lengths, about
+\ 24 s for each search here; 2 s is far above linear time.
+: STR-TEST-FIND-SUB-REPEATED ( -- )
+   STR-TEST-MIB false STR-TEST-RUN-OF {: a:^VEC:vector<u8> :}
+   STR-TEST-MIB true STR-TEST-RUN-OF {: ab:^VEC:vector<u8> :}
+   STR-TEST-MIB 2 / true STR-TEST-RUN-OF {: t:^VEC:vector<u8> :}
+   TIME:MONO-NS {: t0:n :}
+   a VEC:BYTES t VEC:BYTES STR-FIND-SUB>N -1 STR-ASSERT=
+   ab VEC:BYTES t VEC:BYTES STR-FIND-SUB>N STR-TEST-MIB 2 / STR-ASSERT=
+   t0 TIME:ELAPSED-MS 2000 < STR-ASSERT
+   a VEC:DELETE  ab VEC:DELETE  t VEC:DELETE ;
+
 \ The end of readable memory: a word that reads a byte of a span it should have
 \ rejected faults here instead of answering.
 : STR-TEST-EDGE ( -- ^u8 )
@@ -367,6 +432,21 @@ s" abc" s" c" 3 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
 s" abc" s" " 4 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
 s" abc" s" a" -1 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
 STR-TEST-EDGE 0 >str s" a" 5 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
+s" abababc" s" ababc" STR-FIND-SUB>N 2 STR-ASSERT=
+s" abababab" s" ababab" STR-FIND-SUB>N 0 STR-ASSERT=
+s" abababab" s" ababab" 1 STR-FIND-SUB-FROM>N 2 STR-ASSERT=
+s" abababab" s" ababab" 3 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
+s" aabaabaabaac" s" aabaac" STR-FIND-SUB>N 6 STR-ASSERT=
+s" ababab" s" abababa" STR-FIND-SUB>N -1 STR-ASSERT=
+s" abc" s" abcd" STR-FIND-SUB>N -1 STR-ASSERT=
+s" abcxyz" s" abc" STR-FIND-SUB>N 0 STR-ASSERT=
+s" xyzabc" s" abc" STR-FIND-SUB>N 3 STR-ASSERT=
+s" aaaa" s" aa" 1 STR-FIND-SUB-FROM>N 1 STR-ASSERT=
+s" aaaa" s" aaa" 1 STR-FIND-SUB-FROM>N 1 STR-ASSERT=
+s" aaaa" s" aa" 3 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
+s" xxabxx" s" ab" 1 STR-FIND-SUB-FROM>N 2 STR-ASSERT=
+s" xxabxx" s" ab" 2 STR-FIND-SUB-FROM>N 2 STR-ASSERT=
+s" xxabxx" s" ab" 3 STR-FIND-SUB-FROM>N -1 STR-ASSERT=
 s" abcdef" s" cde" STR:CONTAINS? STR-ASSERT
 s" abcdef" s" " STR:CONTAINS? STR-ASSERT
 s" abcdef" s" xyz" STR:CONTAINS? 0= STR-ASSERT
@@ -415,6 +495,8 @@ STR-TEST-HEX-DIGIT
 STR-TEST-ALNUM
 STR-TEST-INDEX-OF-OPTION
 STR-TEST-FIND-SUB-OPTION
+STR-TEST-FIND-SUB-RANDOM
+STR-TEST-FIND-SUB-REPEATED
 STR-TEST-EQ-SPANS
 STR-TEST-ORDER
 

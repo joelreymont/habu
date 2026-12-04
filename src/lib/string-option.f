@@ -4,6 +4,16 @@
 \ instead of truncating, and the SB builder keeps its text in task data.
 \ STORAGE CLASS: the SB builder is TASK-LOCAL (SB-BUF); the BUF-* family is
 \ CALLER-OWNED, the builder for one shared by two tasks; the rest is pure.
+\
+\ FIND-SUB-FROM is Crochemore-Perrin Two-Way, as glibc's memmem: time linear
+\ in both texts, no storage. The needle t, m bytes, splits after offset ell
+\ at its critical factorization: the right part is the shorter of t's
+\ maximal suffixes under the byte order and under its reverse, and p is its
+\ period. Each window of the haystack is compared right of the split first,
+\ then leftward. A right mismatch at i shifts the window by i - ell. A left
+\ mismatch shifts it by p when t's first ell + 1 bytes repeat p bytes on,
+\ and the shifted window's first m - p bytes are then known equal (the
+\ memory); otherwise by one more than the longer part, nothing known.
 
 s" src/lib/error.f" required
 s" src/lib/adt/option.f" required
@@ -64,15 +74,99 @@ public
       1+
    repeat drop OPTION:SOME ;
 
+private
+
+\ x[j+k] minus x[ms+k], negated when inv: the maximal-suffix order.
+: SUF-ORDER ( str bool n n n -- n )
+   {: x:str inv:bool ms:n j:n k:n :}
+   x STR:DATA j k + + c@ x STR:DATA ms k + + c@ -
+   inv if negate then ;
+
+\ The suffix scan's next state after a comparison of order d: a smaller
+\ byte lengthens the period to the whole scan, an equal one steps within
+\ it, a larger one moves the suffix to start after j.
+: SUF-NEXT ( n n n n n -- n n n n )
+   {: d:n ms:n j:n k:n p:n :}
+   d 0< if ms j k + 1 j k + ms - exit then
+   d 0 > if j j 1+ 1 1 exit then
+   k p <> if ms j k 1+ p exit then
+   ms j p + 1 p ;
+
+\ The offset before x's maximal suffix in the order, and its period.
+: MAX-SUF ( str bool -- n n )
+   {: x:str inv:bool :}
+   -1 0 1 1 begin {: ms:n j:n k:n p:n :}
+      x STR:LEN j k + > 0= if ms p exit then
+      x inv ms j k SUF-ORDER ms j k p SUF-NEXT
+   again ;
+
+\ The critical factorization: t splits after offset ell, and p is the
+\ period of the part right of it.
+: CRIT-FACTOR ( str -- n n )
+   {: t:str :}
+   t FALSE MAX-SUF t TRUE MAX-SUF {: e1:n p1:n e2:n p2:n :}
+   e1 e2 > if e1 p1 else e2 p2 then ;
+
+\ The window shift after a left mismatch and the last offset it leaves
+\ known equal: p and m - p - 1 when the left part repeats p bytes on, else
+\ one more than the longer part and -1.
+: TW-SHIFT ( str n n -- n n )
+   {: t:str ell:n p:n :}
+   t STR:DATA ell 1+ >str  t STR:DATA p + ell 1+ >str = if
+      p  t STR:LEN p - 1- exit
+   then
+   ell 1+ t STR:LEN ell - 1- max 1+  -1 ;
+
+\ Whether byte i of the window w is byte i of t.
+: SAME? ( str str n -- bool )
+   {: w:str t:str i:n :}
+   w STR:DATA i + c@ t STR:DATA i + c@ <> 0= ;
+
+\ The first offset from i0 where w and t differ, else t's length.
+: SCAN-RIGHT ( str str n -- n )
+   {: w:str t:str i0:n :}
+   i0 begin {: i:n :} i
+      t STR:LEN i > if w t i SAME? else FALSE then
+   while 1+ repeat ;
+
+\ The first offset down from i0 above lo where w and t differ; at most lo
+\ when none does.
+: SCAN-LEFT ( str str n n -- n )
+   {: w:str t:str i0:n lo:n :}
+   i0 begin {: i:n :} i
+      i lo > if w t i SAME? else FALSE then
+   while 1- repeat ;
+
+\ Where w first differs from t split after ell, offsets 0 to mem known
+\ equal: an offset right of the split, t's length when the left part
+\ differs, or -1 when w is t.
+: TW-CHECK ( str str n n -- n )
+   {: w:str t:str ell:n mem:n :}
+   w t ell mem max 1+ SCAN-RIGHT {: i:n :}
+   t STR:LEN i > if i exit then
+   w t ell mem SCAN-LEFT mem > if i exit then
+   -1 ;
+
+\ The first offset of t in s at or after start, with t not empty.
+: TWO-WAY ( str str n -- option<idx> )
+   {: s:str t:str start:n :}
+   t CRIT-FACTOR {: ell:n p:n :}
+   t ell p TW-SHIFT {: per:n rem:n :}
+   start -1 begin {: j:n mem:n :}
+      j s STR:LEN t STR:LEN - > if OPTION:NONE exit then
+      s j t STR:LEN SLICE t ell mem TW-CHECK {: c:n :}
+      c 0< if j >IDX OPTION:SOME exit then
+      t STR:LEN c > if j c + ell - -1 else j per + rem then
+   again ;
+
+public
+
 \ An offset into the whole text; NONE for a start outside [0, length].
 : FIND-SUB-FROM ( str str n -- option<idx> )   \ SOME first offset of b in a at or after start, else NONE
    {: s:str t:str start:n :}
    start 0< start s STR:LEN > or if OPTION:NONE exit then
    t STR:LEN 0= if start >IDX OPTION:SOME exit then
-   start begin dup s STR:LEN t STR:LEN - <= while
-      dup s STR:DATA + t STR:LEN >str t = if >IDX OPTION:SOME exit then
-      1+
-   repeat drop OPTION:NONE ;
+   s t start TWO-WAY ;
 
 : FIND-SUB ( str str -- option<idx> )   \ SOME first offset of b in a (empty needle -> SOME 0), else NONE
    0 FIND-SUB-FROM ;
