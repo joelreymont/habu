@@ -400,12 +400,6 @@ private
    n 10 < if 1 exit then
    n 10 / RECURSE 1+ ;
 
-: ATOMIC-U+ ( n SPAN:span<u8> n -- n ) {: value:n dst off:n :}
-   value 0 < if E-FS-PATH throw then
-   value 10 >= if value 10 / dst off RECURSE else off then {: next:n :}
-   value 10 mod 48 + dst next SPAN:U8!
-   next 1+ ;
-
 \ Writes value at off as exactly width digits, zero-padded, and answers the
 \ offset past them.
 : PADDED-U+ ( n SPAN:span<u8> n n -- n ) {: value:n dst off:n width:n :}
@@ -981,16 +975,32 @@ public
    code 0<> if cause CAUSE!  code throw then ;
 
 
+private
+\ A temp's name ends in `-` and this many base-32 digits, 40 bits.
+8 constant TEMP-DIGITS
+
+public
 \ The longest base FS:MKTEMP-DIR-IN makes its temp in for a prefix of n bytes:
-\ its `<base>/<prefix>-<seed>-<attempt>` path still fits PATH-CAP with the
-\ largest seed, the largest nonnegative cell, and the last attempt, so whether
-\ a base has room for one never depends on the seed it drew.
+\ its `<base>/<prefix>-<digits>` path still fits PATH-CAP.
 : TEMP-DIR-BASE-MAX ( n -- n ) {: prefixu:n :}
-   PATH-CAP 3 - prefixu -
-   -1 1 rshift U-DIGITS -
-   TMP-RETRIES 1- U-DIGITS - ;
+   PATH-CAP 2 - prefixu - TEMP-DIGITS - ;
 
 private
+\ The step is odd, so the attempts of one seed draw distinct names.
+: TEMP-DRAW ( n n -- n ) {: seed attempt :}
+   attempt $9E3779B97F4A7C15 * seed + ;
+
+\ The base-32 digit `0-9a-v` of a value below 32.
+: B32-DIGIT ( n -- n )
+   dup 10 < if [char] 0 else [char] a 10 - then + ;
+
+: TEMP-DIGITS+ ( n SPAN:span<u8> n -- n ) {: draw:n dst off:n :}
+   TEMP-DIGITS 0 ?do
+      draw TEMP-DIGITS 1- i - 5 * rshift 31 and B32-DIGIT
+      dst off i + SPAN:U8!
+   loop
+   off TEMP-DIGITS + ;
+
 : BUILD-TEMP-TRY ( str str n n -- str ) {: base:str prefix:str seed attempt :}
    base STR:LEN prefix STR:LEN TEMP-DIR-BASE-MAX > if
       CAUSE-CLEAR E-FS-CAPACITY throw
@@ -998,9 +1008,7 @@ private
    TMP-PATH-BUF {: dst :}
    base prefix dst JOIN-PATH-INTO {: off:n :}
    DASH dst off SPAN:U8!
-   seed dst off 1+ ATOMIC-U+ {: next:n :}
-   DASH dst next SPAN:U8!
-   attempt dst next 1+ ATOMIC-U+ {: u:n :}
+   seed attempt TEMP-DRAW dst off 1+ TEMP-DIGITS+ {: u:n :}
    dst u SPAN:TAKE SPAN:$ ;
 
 : TMP-COLLISION? ( str -- bool ) {: s:str :}
@@ -1164,11 +1172,8 @@ public
    {: prefix:str :}
    prefix STR:LEN TEMP-ROOT prefix MKTEMP-DIR-IN ;
 
-\ Create and open a new file `<root>/<prefix>-<seed>-<attempt>` under the temp
-\ root, read-write and mode 0600, as mkstemp(3) does. Answers its path, which
-\ stays this task's until its next FS:MKTEMP, FS:MKTEMP-DIR, FS:MKTEMP-DIR-IN,
-\ FS:TEMP-DIR or FS:CURRENT-DIR, and the descriptor. The caller owns both and
-\ the removal; nothing is registered.
+\ Creates and opens a new file `<root>/<prefix>-<digits>` in the temp root, as
+\ mkstemp(3) does. The caller closes and removes it; nothing is registered.
 : MKTEMP ( str -- str fd )
    {: prefix:str :}
    prefix STR:LEN TEMP-ROOT prefix mono-ns MKTEMP-SEED >FD ;

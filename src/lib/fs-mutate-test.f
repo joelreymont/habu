@@ -242,8 +242,7 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
 
 \ The root prefers HB_SOCK_TMP to TMPDIR: REMOVE-SPECIAL-TREE binds a Unix
 \ socket at <root>/remove-tree/root.txt, sun_path holds 107 bytes on Linux and
-\ 103 on macOS, and a pool slot's TMPDIR alone is 97 bytes (measured: the
-\ listener never binds). HB_SOCK_TMP is the short directory the gate pool makes
+\ 103 on macOS, which a pool slot's nested TMPDIR can outgrow. HB_SOCK_TMP is the short directory the gate pool makes
 \ per slot and removes when the slot retires or is killed (test/gate-pool.f
 \ GT-POOL-CHILD-SOCK!). Without it the root goes under
 \ TMPDIR, then /tmp. FMT-PREPARE registers the root as a tree, so a throw before
@@ -1223,11 +1222,22 @@ public
    temp FS:DIR? TTRUE
    temp STR:DATA base STR:LEN >str base T$= ;
 
+\ The name's length does not grow with mono-ns, its seed, as the host stays up.
+: FMT-TEMP-NAME-LEN ( -- )
+   s" a temp's name has 8 characters after its prefix" T-LABEL
+   FMT-TEMP-BASE s" len" FS:MKTEMP-DIR-IN {: temp:str :}
+   temp FS:DIR? TTRUE
+   FMT-TEMP-BASE s" len-" FMT-UNIQUE-BUF FS:JOIN-PATH {: wantu:n :}
+   temp FMT-UNIQUE-BUF wantu >str STR:STARTS-WITH? TTRUE
+   temp STR:LEN wantu 8 + T=
+   temp FS:CLEANUP-DIR+ ;
+
 : FMT-TEST-TEMPS ( -- )
    FMT-TEMP-BASE s" one" FS:MKTEMP-DIR-IN dup FS:DIR? TTRUE FS:CLEANUP-DIR+
    FMT-TEMP-BASE s" two" FS:MKTEMP-DIR-IN dup FS:DIR? TTRUE FS:CLEANUP-DIR+
    s" habu-fs-mut" FS:MKTEMP-DIR dup FS:DIR? TTRUE FS:CLEANUP-DIR+
-   FMT-TEMP-BASE-MAX ;
+   FMT-TEMP-BASE-MAX
+   FMT-TEMP-NAME-LEN ;
 
 \ A base that already ends in a slash, as macOS's TMPDIR does, takes no second
 \ one. FMT-TEST-DIRS left FMT-MKDIR-PATH for the base.

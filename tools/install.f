@@ -2,8 +2,8 @@
 \ Run from the root of a tree with its own bin/hb and bin/hb.map:
 \ bin/hb --load tools/install.f
 \ It copies the tree's bin/hb, bin/hb.map, src/, tools/ and test/, without
-\ their symlinks, into a new $HOME/.local/lib/habu-trees/tree-<seed>-<attempt>,
-\ then renames a fresh link, habu.next, over $HOME/.local/lib/habu to name it.
+\ their symlinks, into a new tree in $HOME/.local/lib/habu-trees, then
+\ renames a fresh link, habu.next, over $HOME/.local/lib/habu to name it.
 \ The new tree is synced to disk before the link moves and the link's directory
 \ after, so a crash leaves the link naming the old tree or the new one, whole.
 \ An hb whose working directory is no Habu tree reads the tree its executable's

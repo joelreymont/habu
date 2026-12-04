@@ -32,8 +32,8 @@
 \ stopped member, which ends a member that does not ignore SIGHUP.
 \
 \ A ROW'S SOCKET DIRECTORY IS SHORT: a Unix-domain socket's path has to fit
-\ sun_path - 104 bytes on macOS, 108 on Linux - and a gate test's TMPDIR is
-\ about 100 bytes long already. It is `<seq>`, the row's capture sequence
+\ sun_path - 104 bytes on macOS, 108 on Linux - and a gate test's TMPDIR may
+\ take most of that already. It is `<seq>`, the row's capture sequence
 \ number, in the socket root, and goes with the row's scratch. Each is made
 \ fresh, never shared: a `<seq>` already there - a sibling pool given the same
 \ HB_SOCK_TMP counts from 1 too, and a root killed before its cleanup leaves
