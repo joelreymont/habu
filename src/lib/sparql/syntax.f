@@ -45,7 +45,7 @@ private
 
 public
 
--10002 s" a SPARQL literal's text that is not UTF-8 or holds U+0000"
+-10002 s" a SPARQL literal whose text is not UTF-8 or holds U+0000, or whose datatype IRI is empty, not UTF-8 or holds a byte an IRIREF cannot"
    ERROR:CODE E-LITERAL
 
 private

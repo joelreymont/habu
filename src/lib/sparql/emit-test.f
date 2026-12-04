@@ -74,7 +74,10 @@
 \ SPARQL:LITERAL+ text, quotes, backslashes, escapes as text, controls and
 \ 4-byte characters among it, reads back through PARSE as exactly that
 \ text; text that is not UTF-8 or holds NUL throws E-LITERAL and appends
-\ nothing.
+\ nothing. SPARQL:TYPED-LITERAL+ of those texts and xsd:string reads back
+\ the same, and of a date and xsd:date as that literal; an IRI with `>`, a
+\ space or a byte not in UTF-8, an empty IRI, or text LITERAL+ rejects
+\ throws E-LITERAL and appends nothing.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
 \ A store read once compiles with each of several keys texts in turn as a
@@ -3700,27 +3703,77 @@ package SPARQL-EMIT-TEST
    name s" http://www.w3.org/2001/XMLSchema#string" STR:= if exit then
    name out NAME+ ;
 
-\ Whether PARSE accepts the text's literal query and gets exactly the text
-\ as its only plain literal.
-: BACK? ( str ^ARENA:arena -- bool ) {: text:str arena:^ :}
+\ Appends `SELECT * WHERE { ?s ?p "…"^^<…#string> }` with the text as
+\ its literal.
+: STRING-QUERY ( str ^VEC:vector<u8> -- ) {: text:str out:^ :}
+   s" SELECT * WHERE { ?s ?p " out VEC:APPEND
+   text s" http://www.w3.org/2001/XMLSchema#string" out
+   SPARQL:TYPED-LITERAL+  s"  }" out VEC:APPEND ;
+
+\ Whether PARSE accepts the query the quotation writes for the text and
+\ gets exactly the text as its only plain literal.
+: BACK-WITH? ( str [ str ^VEC:vector<u8> -- ] ^ARENA:arena -- bool )
+   {: text:str write arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: query:^ :}
    al 0 [type] u8 VEC:NEW {: names:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   text query LITERAL-QUERY
+   text query write execute
    query VEC:BYTES sql [: names LEXICAL+ ;] [: drop ;] SPARQL:PARSE
    0= if false exit then
    names VEC:BYTES text al ONLY-NAME? ;
 
+: BACK? ( str ^ARENA:arena -- bool ) {: text:str arena:^ :}
+   text [: LITERAL-QUERY ;] arena BACK-WITH? ;
+
+: STRING-BACK? ( str ^ARENA:arena -- bool ) {: text:str arena:^ :}
+   text [: STRING-QUERY ;] arena BACK-WITH? ;
+
+\ Asserts the read-back of texts with quotes, backslashes, escapes as
+\ text, controls and a 4-byte character.
+: TEXTS-BACK ( ^ARENA:arena [ str ^ARENA:arena -- bool ] -- )
+   {: arena:^ back :}
+   s" " arena back execute TTRUE  s\" \"" arena back execute TTRUE
+   s\" \\" arena back execute TTRUE  s\" a\\" arena back execute TTRUE
+   s\" \n\r\t" arena back execute TTRUE
+   s\" \\U00000022" arena back execute TTRUE
+   s\" \\\\u0022" arena back execute TTRUE
+   s" '''" arena back execute TTRUE
+   s\" \"\"\"" arena back execute TTRUE
+   s\" \xF0\x9F\x98\x80" arena back execute TTRUE ;
+
 : TEST-LITERAL ( ^ARENA:arena -- ) {: arena:^ :}
    s" LITERAL+ text reads back through PARSE as itself" T-LABEL
-   s" " arena BACK? TTRUE  s\" \"" arena BACK? TTRUE
-   s\" \\" arena BACK? TTRUE  s\" a\\" arena BACK? TTRUE
-   s\" \n\r\t" arena BACK? TTRUE
-   s\" \\U00000022" arena BACK? TTRUE
-   s\" \\\\u0022" arena BACK? TTRUE
-   s" '''" arena BACK? TTRUE  s\" \"\"\"" arena BACK? TTRUE
-   s\" \xF0\x9F\x98\x80" arena BACK? TTRUE ;
+   arena [: BACK? ;] TEXTS-BACK ;
+
+\ Appends a query binding the date 2024-01-02.
+: DATE-QUERY ( ^VEC:vector<u8> -- ) {: out:^ :}
+   s" SELECT ?x WHERE { BIND(" out VEC:APPEND
+   s" 2024-01-02" s" http://www.w3.org/2001/XMLSchema#date" out
+   SPARQL:TYPED-LITERAL+  s"  AS ?x) }" out VEC:APPEND ;
+
+\ The parameters, each `|text|`, COMPILE gives for DATE-QUERY on the wide
+\ store.
+: DATE-PARAMETERS ( ^ARENA:arena -- str ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: query:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: params:^ :}
+   query DATE-QUERY
+   query VEC:BYTES sql [: drop ;]
+   [: store s" {}" sql [: drop params NAME+ ;] SPARQL:COMPILE TTRUE ;]
+   SPARQL:PARSE TTRUE  params VEC:BYTES ;
+
+: TEST-TYPED-LITERAL ( ^ARENA:arena -- ) {: arena:^ :}
+   s" TYPED-LITERAL+ text of xsd:string reads back as itself" T-LABEL
+   arena [: STRING-BACK? ;] TEXTS-BACK
+   s" TYPED-LITERAL+ of a date reads back as that date" T-LABEL
+   arena DATE-PARAMETERS
+   s\" |{\"type\":\"literal\",\"value\":\"2024-01-02\",\"datatype\":\"http://www.w3.org/2001/XMLSchema#date\"}|"
+   STR:COUNT-SUB 1 T= ;
 
 \ LITERAL+ throws E-LITERAL for the text and leaves the vector as it was.
 : REJECTED ( str ^ALLOC:allocator -- ) {: text:str al:^ :}
@@ -3733,6 +3786,22 @@ package SPARQL-EMIT-TEST
    arena ARENA:ALLOCATOR {: al:^ :}
    s" LITERAL+ rejects text that is not UTF-8 or holds NUL" T-LABEL
    s\" \xFF" al REJECTED  s\" a\x80" al REJECTED  s\" a\x00b" al REJECTED ;
+
+\ TYPED-LITERAL+ throws E-LITERAL for the text and IRI and leaves the
+\ vector as it was.
+: TYPED-REJECTED ( str str ^ALLOC:allocator -- )
+   {: text:str iri:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" x" out VEC:APPEND
+   [: text iri out SPARQL:TYPED-LITERAL+ ;] SPARQL:E-LITERAL TTHROWSQ
+   out VEC:BYTES s" x" T$= ;
+
+: TEST-TYPED-REJECTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" TYPED-LITERAL+ rejects an IRI no IRIREF holds, and bad text" T-LABEL
+   s" a" s" urn:a>b" al TYPED-REJECTED  s" a" s" urn:a b" al TYPED-REJECTED
+   s" a" s" " al TYPED-REJECTED  s" a" s\" urn:\xFF" al TYPED-REJECTED
+   s\" a\x00b" s" urn:a" al TYPED-REJECTED ;
 
 \ A scalar of one byte: `"`, `\`, `u`, `U`, a control other than NUL or a
 \ printable.
@@ -3962,6 +4031,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    [: TEST-CUT ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
+   [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-TYPED-REJECTS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API

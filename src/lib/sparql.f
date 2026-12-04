@@ -20,10 +20,12 @@
 \ vector holds the text `L:C: expected X, found Y; FIX`, the query's
 \ line L and a caret under column C, and no quotation is run. A
 \ description or keys text not in its format throws JSON:E-MEMBER.
-\ SPARQL:LITERAL+ appends UTF-8 text as a string
-\ literal that reads back as exactly that text; it throws
-\ SPARQL:E-LITERAL, appending nothing, for text that is not UTF-8 or holds
-\ U+0000, which PARSE rejects in any string.
+\ SPARQL:LITERAL+ appends UTF-8 text as a string literal that reads back
+\ as exactly that text, and SPARQL:TYPED-LITERAL+ as a literal of the
+\ datatype whose IRI it is given. Each throws SPARQL:E-LITERAL, appending
+\ nothing, for text that is not UTF-8 or holds U+0000, which PARSE
+\ rejects in any string; TYPED-LITERAL+ also for an IRI that is empty,
+\ not UTF-8 or holds a byte an IRIREF cannot.
 \ CONTRACT. The statement takes its parameters as text, of the types the
 \ quotation is given, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
@@ -134,6 +136,13 @@ private
    then
    esc out pos SPAN:SKIP SPAN:COPY pos esc STR:LEN + ;
 
+\ Whether the IRI is not empty and, between `<` and `>`, an IRIREF PARSE
+\ reads.
+: IRIREF? ( str -- bool )
+   {: iri:str :}
+   iri STR:LEN 0= if false exit then
+   iri UTF8:VALID? iri IRI-TEXT? and ;
+
 public
 
 \ Appends the text as a SPARQL string literal, `"…"`: `"`, `\`, LF, CR
@@ -146,6 +155,15 @@ public
    34 span 0 SPAN:U8!
    1 text STR:LEN 0 ?do text i span PUT loop
    {: last:n :} 34 span last SPAN:U8! ;
+
+\ Appends the text as a SPARQL literal of the datatype, `"…"^^<IRI>`, the
+\ text as LITERAL+ writes it. Rejects what LITERAL+ rejects and an IRI
+\ that is empty, not UTF-8 or holds a byte an IRIREF cannot.
+: TYPED-LITERAL+ ( str str ^VEC:vector<u8> -- )
+   {: text:str iri:str out:^ :}
+   iri IRIREF? 0= if E-LITERAL throw then
+   text out LITERAL+
+   s" ^^<" out VEC:APPEND  iri out VEC:APPEND  s" >" out VEC:APPEND ;
 
 seal-package
 ;package
