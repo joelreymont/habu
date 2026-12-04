@@ -1480,6 +1480,13 @@ DOTTED-AUTHORITY
    s\" SELECT ?s\nWHERE { ?s ?p ?o\n  FILTER(?s = ) }"
    s\" 3:15: expected a variable, IRI, prefixed name or literal, found `)`; write a term such as ?x or <iri> here\n3 |   FILTER(?s = ) }\n                  ^"
       REJECTS
+   \ At the byte that breaks an IRI, in a term and where an IRI must be.
+   s" SELECT ?s WHERE { ?s a ?kind FILTER(?kind = <urn:audit firm>) }"
+   s\" 1:55: expected a character an IRI holds or the > that ends it, found ` `; write it as %20\n1 | SELECT ?s WHERE { ?s a ?kind FILTER(?kind = <urn:audit firm>) }\n                                                          ^"
+      REJECTS
+   s" PREFIX x: <http://a b/> SELECT * WHERE { ?s ?p ?o }"
+   s\" 1:20: expected a character an IRI holds or the > that ends it, found ` `; write it as %20\n1 | PREFIX x: <http://a b/> SELECT * WHERE { ?s ?p ?o }\n                       ^"
+      REJECTS
    \ Found cut at REASON:QUOTE-MOST bytes.
    s" SELECT * WHERE { ?s ?p ?o } <http://example.org/a-very-long-iri-name/x>"
    s\" 1:29: expected the end of the query, found `<http://example.org/a-very-long-...`; remove it\n1 | SELECT * WHERE { ?s ?p ?o } <http://example.org/a-very-long-iri-name/x>\n                                ^"

@@ -7,6 +7,7 @@ require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/siphash.f
 require src/lib/reason.f
+require src/lib/fmt.f
 
 package SPARQL
 private
@@ -163,10 +164,34 @@ private
       state x s" remove it" REJECT
    then state x w REPLACE-WITH ;
 
-\ Rejects the token expecting x: the fix writes w before it when the flag
-\ says it may follow, else replaces it with w.
+\ Whether a > is at or after offset n on its line.
+: CLOSED-ON-LINE? ( ^syntax n -- bool )
+   {: state at:n :}
+   at begin state over AT-BYTE
+      dup 62 = if 2drop true exit then
+      dup -1 = over 10 = or swap 13 = or 0= while 1+
+   repeat drop false ;
+
+\ Rejects a current token < whose IRI stops at a byte other than >, with
+\ a > after it on its line, at that byte.
+: BROKEN-IRI ( ^syntax -- )
+   {: state :}
+   state TOKEN$ s" <" STR:= 0= if exit then
+   state  state SYNTAX-CURSOR @ 1+  IRI-STOP {: at:n :}
+   state at AT-BYTE {: byte:n :}
+   byte -1 =  byte 62 =  or if exit then
+   state at CLOSED-ON-LINE? 0= if exit then
+   state s" write it as %" byte 2 FMT:HEX-WIDTH$ JOIN$ {: fix:str :}
+   state SYNTAX-SOURCE @ str> drop at + 1 >str {: found:str :}
+   state at s" a character an IRI holds or the > that ends it" found fix
+      REJECTED ;
+
+\ Rejects the token expecting x, first rejecting a broken IRI there: the
+\ fix writes w before it when the flag says it may follow, else replaces
+\ it with w.
 : MISSING ( ^syntax str str bool -- )
    {: state x:str w:str before:bool :}
+   state BROKEN-IRI
    before if
       state s" write " w JOIN$ {: fix:str :}
       state x state fix s"  here" JOIN$ REJECT

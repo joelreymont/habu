@@ -369,13 +369,17 @@ private
       some OF drop false ENDOF
    ;MATCH ;
 
+\ The offset of the first byte at or after offset n that an IRI cannot
+\ hold, -1 at the source's end.
+: IRI-STOP ( ^syntax n -- n )
+   {: state at:n :}
+   at begin state over AT-BYTE dup -1 <> while
+      IRI-BYTE? 0= if exit then 1+
+   repeat 2drop -1 ;
+
 : IRI-AHEAD? ( ^syntax -- bool )
    {: state :}
-   state SYNTAX-POSITION @ 1+
-   begin state over AT-BYTE dup -1 <> while
-      dup 62 = if 2drop true exit then
-      IRI-BYTE? 0= if drop false exit then 1+
-   repeat 2drop false ;
+   state  state  state SYNTAX-POSITION @ 1+ IRI-STOP  AT-BYTE 62 = ;
 
 : SCAN-IRI ( ^syntax -- )
    {: state :}
