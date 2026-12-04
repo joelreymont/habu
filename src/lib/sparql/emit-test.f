@@ -2183,6 +2183,21 @@ HEAVY-SLICE-READ
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
    s" GROUP BY " STR:COUNT-SUB 5 T= ;
 
+\ src with a shape doc listed before id, through which the sources of
+\ urn:g1 and urn:g3 read s.
+: DOC-SUBJECTS ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: shaped:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   src s\" \"shapes\": {\"id\": "
+   s\" \"shapes\": {\"doc\": {\"in\": \"t.doc\", \"out\": \"t.doc_term\", \"holds\": \"uri\"}, \"id\": "
+   shaped PAIR-REPLACE
+   shaped VEC:BYTES s\" \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\""
+   s\" \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"doc\"" half PAIR-REPLACE
+   half VEC:BYTES s\" \"urn:g3\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\""
+   s\" \"urn:g3\"}, \"s\": {\"col\": \"s\", \"shape\": \"doc\"" out PAIR-REPLACE
+   out VEC:BYTES ;
+
 \ Role graphs of one source each, whose `from`s differ and whose `rows` F
 \ is one: a count per graph reads F once where the graphs share its scan.
 : TEST-GRAPH-ROWS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -2219,7 +2234,13 @@ HEAVY-SLICE-READ
    src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T=
    s" a group with a FILTER reads no shared rows" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o FILTER(?o != <urn:x>) } } GROUP BY ?g"
-   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T= ;
+   src al PAIR-SQL s" t.r" STR:COUNT-SUB 0 T=
+   s" a repeated key shares scans as the key once does" T-LABEL
+   src al DOC-SUBJECTS {: docs:str :}
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?s ?s"
+   docs al PAIR-SQL
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?s"
+   docs al PAIR-SQL T$= ;
 
 \ src with the sources of urn:p:1 and urn:p:2 reading their predicate from
 \ column p.

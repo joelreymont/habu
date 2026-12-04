@@ -36,6 +36,7 @@
 require src/lib/map.f
 require src/lib/hashmap.f
 require src/lib/le.f
+require src/lib/siphash.f
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
@@ -59,21 +60,23 @@ require src/lib/sparql/emit-aggregate.f
 package SPARQL
 private
 
-\ A union's leaves, the columns they are presented as, 1 per leaf ALIKE or
-\ UNPIVOTED took, and the query whose keys LEAF-KEYS makes per use.
+\ Whether a leaf has keys and binds each to a constant; until put back,
+\ its GROUP BY text's TEXT-DIGEST and first leaf of equal text and roots.
+STRUCTURE leaf-keys DERIVE addr
+   FIELD digest n
+   FIELD constant bool
+   FIELD same n
+;STRUCTURE
+
+\ Leaves, their columns as presented, 1 per leaf ALIKE or UNPIVOTED took, the
+\ query; with GROUP BY, each leaf's keys and KEY-COUNT roots, else NULL-PTR.
 STRUCTURE keyed DERIVE addr
    FIELD leaves ^VEC:vector<leaf>
    FIELD cols ^VEC:vector<binding>
    FIELD done ^VEC:vector<u8>
    FIELD query n
-;STRUCTURE
-
-\ A leaf's GROUP BY text, each key's KEY-ROOT, and whether it has keys and
-\ binds each to a constant.
-STRUCTURE leaf-keys DERIVE addr
-   FIELD text ^rel
+   FIELD keys ^VEC:vector<leaf-keys>
    FIELD roots ^VEC:vector<n>
-   FIELD constant bool
 ;STRUCTURE
 
 \ Appends COUNT's bare count of the call over u.
@@ -300,11 +303,13 @@ STRUCTURE leaf-keys DERIVE addr
    k g = if -1 exit then
    plan k BINDING-SHAPE @ ROOT ;
 
-\ Whether rs and qs hold equal roots, key by key.
-: SAME-ROOTS? ( ^VEC:vector<n> ^VEC:vector<n> -- bool )
-   {: rs:^ qs:^ :}
-   rs LEN 0 ?do
-      rs i VEC:AT @ qs i VEC:AT @ <> if false unloop exit then
+\ Whether leaves a and b hold equal roots in rs, c per leaf, key by key.
+: SAME-ROOTS? ( ^VEC:vector<n> n n n -- bool )
+   {: rs:^ a:n b:n c:n :}
+   c 0 ?do
+      rs a c * i + VEC:AT @ rs b c * i + VEC:AT @ <> if
+         false unloop exit
+      then
    loop true ;
 
 \ How many GROUP BY keys the query has.
@@ -318,44 +323,113 @@ STRUCTURE leaf-keys DERIVE addr
    {: plan :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
 
-\ Fills lk with leaf k of ks's keys.
-: +LEAF-KEYS ( ^plan ^keyed n ^leaf-keys -- )
-   {: plan ks:^ k:n lk:^ :}
+\ Puts leaf k of ks's GROUP BY text in text, its roots in ks's and its
+\ constant flag in lk.
+: +LEAF-KEYS ( ^plan ^keyed n ^rel ^leaf-keys -- )
+   {: plan ks:^ k:n text:^ lk:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan ks KEYED-LEAVES @ k VEC:AT FORM {: b:^ rg:^ :}
-   plan ks KEYED-QUERY @ b ks KEYED-COLS @ lk LEAF-KEYS-TEXT @ false
+   plan ks KEYED-QUERY @ b ks KEYED-COLS @ text false
    KEY-BRANCH nip {: gb:^ :}
-   gb RELATION-BINDINGS @ {: gs:^ :} lk LEAF-KEYS-ROOTS @ {: rs:^ :}
-   gs VEC:COUNT 0 ?do plan b gs i VEC:AT KEY-ROOT rs i VEC:AT ! loop
+   gb RELATION-BINDINGS @ {: gs:^ :} ks KEYED-ROOTS @ {: rs:^ :}
+   plan ks KEYED-QUERY @ KEY-COUNT {: c:n :}
+   gs VEC:COUNT 0 ?do plan b gs i VEC:AT KEY-ROOT rs k c * i + VEC:AT ! loop
    b gb CONSTANT-GROUPS? lk LEAF-KEYS-CONSTANT !
    rg END-FORM work mark ARENA:CUT ;
 
-\ Leaf k of ks's keys, made in region rg with TEXTS and AL rg's.
-: LEAF-KEYS ( ^plan ^keyed n ^region -- ^leaf-keys )
-   {: plan ks:^ k:n rg:^ :}
-   rg REGION-ALLOCATOR {: al:^ :} al NEW-TRANSIENT {: ts:^ :}
-   al [type] leaf-keys ALLOC:NEW {: lk:^ :}
-   ts NEW-REL lk LEAF-KEYS-TEXT !
-   al plan ks KEYED-QUERY @ KEY-COUNT [type] n VEC:NEW
-   lk LEAF-KEYS-ROOTS !
-   plan ts [: plan ks k lk +LEAF-KEYS ;] IN-TEXTS lk ;
+\ Leaf k of ks's GROUP BY text, made in region rg; +LEAF-KEYS fills lk.
+: LEAF-TEXT ( ^plan ^keyed n ^region ^leaf-keys -- ^rel )
+   {: plan ks:^ k:n rg:^ lk:^ :}
+   rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :} ts NEW-REL {: t:^ :}
+   plan ts [: plan ks k t lk +LEAF-KEYS ;] IN-TEXTS t ;
+
+\ SipHash of r's text as written, so equal texts have equal digests
+\ however their rels nest.
+: TEXT-DIGEST ( ^plan ^rel -- n )
+   {: plan r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
+   v r SQL-LEN VEC:RESERVE al v NEW-SINK r WRITE-REL
+   plan PLAN-STRINGS INTERNS-KEY v VEC:BYTES SIPHASH:BYTES
+   work mark ARENA:CUT ;
 
 \ Whether the query of ks has a GROUP BY.
 : GROUPS-KEYED? ( ^plan ^keyed -- bool )
    {: plan ks:^ :} plan TREE ks KEYED-QUERY @ GROUP-BY-NODE 0<> ;
 
-\ Whether leaves i and j of ks, where they are keyed, group by one text,
-\ each key native in both under one root or in neither; their keys are
-\ made in a region ended after.
+\ The one leaf text +KEYS holds besides the text of the leaf it builds:
+\ its leaf, -1 for none, and the region it is made in.
+STRUCTURE held-text DERIVE addr
+   FIELD leaf n
+   FIELD region ^region
+   FIELD rel ^rel
+;STRUCTURE
+
+\ Ends h's region, if it holds one; h then holds no text.
+: END-HELD ( ^held-text -- )
+   {: h:^ :}
+   h HELD-TEXT-REGION @ {: rg:^ :}
+   rg NULL-PTR <> if rg END-REGION then
+   NULL-PTR h HELD-TEXT-REGION ! -1 h HELD-TEXT-LEAF ! ;
+
+\ Ends the text h holds; h then holds leaf k's text t, made in rg.
+: KEEP-TEXT ( ^held-text n ^region ^rel -- )
+   {: h:^ k:n rg:^ t:^ :}
+   h END-HELD k h HELD-TEXT-LEAF ! rg h HELD-TEXT-REGION !
+   t h HELD-TEXT-REL ! ;
+
+\ Leaf j of ks's GROUP BY text: h's where h holds j's, else built anew
+\ after h's region ends, refilling j's roots and flag as they were; h holds it.
+: HELD-REL ( ^plan ^keyed n ^held-text -- ^rel )
+   {: plan ks:^ j:n h:^ :}
+   h HELD-TEXT-LEAF @ j = if h HELD-TEXT-REL @ exit then
+   h END-HELD plan SPARE-REGION {: rg:^ :}
+   plan ks j rg ks KEYED-KEYS @ j VEC:AT LEAF-TEXT {: t:^ :}
+   h j rg t KEEP-TEXT t ;
+
+\ The first leaf before leaf k of ks that is its own same and groups by
+\ k's text t under k's roots, else k.
+: SAME-AS ( ^plan ^keyed n ^rel ^held-text -- n )
+   {: plan ks:^ k:n t:^ h:^ :}
+   ks KEYED-KEYS @ {: v:^ :} v k VEC:AT LEAF-KEYS-DIGEST @ {: d:n :}
+   plan ks KEYED-QUERY @ KEY-COUNT {: c:n :}
+   k 0 ?do
+      v i VEC:AT {: a:^ :}
+      a LEAF-KEYS-SAME @ i = a LEAF-KEYS-DIGEST @ d = and if
+         ks KEYED-ROOTS @ i k c SAME-ROOTS? if
+            plan PLAN-CURSORS @ plan ks i h HELD-REL t REL=
+            if i unloop exit then
+         then
+      then
+   loop k ;
+
+\ Fills leaf k of ks's entry from its text; h then holds the text where k
+\ is its own same, else the text's region ends.
+: +LEAF-ENTRY ( ^plan ^keyed n ^held-text -- )
+   {: plan ks:^ k:n h:^ :}
+   ks KEYED-KEYS @ k VEC:AT {: lk:^ :} plan SPARE-REGION {: rg:^ :}
+   plan ks k rg lk LEAF-TEXT {: t:^ :}
+   plan t TEXT-DIGEST lk LEAF-KEYS-DIGEST !
+   plan ks k t h SAME-AS {: s:n :} s lk LEAF-KEYS-SAME !
+   s k = if h k rg t KEEP-TEXT else rg END-REGION then ;
+
+\ Each leaf's keys and roots in ks, in the work arena, where the query
+\ has a GROUP BY.
+: +KEYS ( ^plan ^keyed -- )
+   {: plan ks:^ :}
+   plan ks GROUPS-KEYED? 0= if exit then
+   plan WORK-AL {: al:^ :} ks KEYED-LEAVES @ LEN {: n:n :}
+   al n [type] leaf-keys VEC:NEW ks KEYED-KEYS !
+   al n plan ks KEYED-QUERY @ KEY-COUNT * [type] n VEC:NEW ks KEYED-ROOTS !
+   al [type] held-text ALLOC:NEW {: h:^ :} -1 h HELD-TEXT-LEAF !
+   n 0 ?do plan ks i h +LEAF-ENTRY loop h END-HELD ;
+
+\ Whether leaves i and j of ks, where they are keyed, have one same.
 : SAME-KEYS? ( ^plan ^keyed n n -- bool )
    {: plan ks:^ i:n j:n :}
-   plan ks GROUPS-KEYED? 0= if true exit then
-   plan SPARE-REGION {: rg:^ :}
-   plan ks i rg LEAF-KEYS {: a:^ :} plan ks j rg LEAF-KEYS {: b:^ :}
-   plan PLAN-CURSORS @ a LEAF-KEYS-TEXT @ b LEAF-KEYS-TEXT @ REL=
-   dup if
-      drop a LEAF-KEYS-ROOTS @ b LEAF-KEYS-ROOTS @ SAME-ROOTS?
-   then rg END-REGION ;
+   ks KEYED-KEYS @ NULL-PTR = i j = or if true exit then
+   ks KEYED-KEYS @ {: v:^ :}
+   v i VEC:AT LEAF-KEYS-SAME @ v j VEC:AT LEAF-KEYS-SAME @ = ;
 
 : ONE-SCAN? ( ^plan ^keyed n n -- bool )
    {: plan ks:^ i:n j:n :}
@@ -384,13 +458,11 @@ STRUCTURE leaf-keys DERIVE addr
       then
    loop ms ;
 
-\ Whether leaf k of ks has keys and binds each to a constant; its keys are
-\ made in a region ended after.
+\ Whether leaf k of ks has keys and binds each to a constant.
 : CONSTANT-KEYS? ( ^plan ^keyed n -- bool )
    {: plan ks:^ k:n :}
-   plan ks GROUPS-KEYED? 0= if false exit then
-   plan SPARE-REGION {: rg:^ :}
-   plan ks k rg LEAF-KEYS LEAF-KEYS-CONSTANT @ rg END-REGION ;
+   ks KEYED-KEYS @ NULL-PTR = if false exit then
+   ks KEYED-KEYS @ k VEC:AT LEAF-KEYS-CONSTANT @ ;
 
 : UNPIVOTS? ( ^plan ^keyed n n -- bool )
    {: plan ks:^ i:n j:n :}
@@ -460,6 +532,7 @@ STRUCTURE term DERIVE addr
 \ first to last.
 STRUCTURE group DERIVE addr
    FIELD leaf ^leaf
+   FIELD digest n  \ the first condition's CONDITION-DIGEST
    FIELD plain n
    FIELD terms ^term
    FIELD last ^term
@@ -514,11 +587,12 @@ STRUCTURE grouping DERIVE addr
 
 : ENTRY! ( n ^u8 n -- ) 4 * + LE:U32! ;
 
-\ A new group of first condition e, recorded in slot j.
-: NEW-GROUP ( ^grouping ^leaf n -- n )
-   {: g:^ f:^ j:n :}
+\ A new group of first leaf f and first condition digest h, recorded in
+\ slot j.
+: NEW-GROUP ( ^grouping ^leaf n n -- n )
+   {: g:^ f:^ h:n j:n :}
    g GROUPING-GROUPS @ {: gs:^ :} gs VEC:COUNT {: x:n :}
-   f gs VEC:PUSH GROUP-LEAF !
+   gs VEC:PUSH {: y:^ :} f y GROUP-LEAF ! h y GROUP-DIGEST !
    x g GROUPING-FIRSTS @ j ENTRY! x ;
 
 \ Whether group y's first condition is e.
@@ -536,10 +610,12 @@ STRUCTURE grouping DERIVE addr
    {: plan g:^ c:^ f:^ :}
    c CLAUSE-CONDITIONS @ VEC:COUNT 0= if 0 exit then
    c 1 CONDITION-OF {: e:^ :} g GROUPING-GROUPS @ {: gs:^ :}
-   g e CONDITION-DIGEST @ HOME-SLOT begin {: j:n :}
+   e CONDITION-DIGEST @ {: h:n :}
+   g h HOME-SLOT begin {: j:n :}
       g GROUPING-FIRSTS @ j ENTRY@ {: x:n :}
-      x 0= if g f j NEW-GROUP exit then
-      plan gs x VEC:AT e FIRST-IS? if x exit then
+      x 0= if g f h j NEW-GROUP exit then
+      gs x VEC:AT {: y:^ :}
+      y GROUP-DIGEST @ h = if plan y e FIRST-IS? if x exit then then
       g j SLOT-AFTER
    again ;
 
@@ -880,9 +956,9 @@ STRUCTURE grouping DERIVE addr
       then
    loop false ;
 
-\ Puts each leaf of ks that reads F, where it SHARES-SCAN? with no leaf,
-\ judged before any is, back on its own branch; whether one was.
-: UNSHARED ( ^plan ^keyed -- bool )
+\ Puts each leaf of ks that reads F and SHARES-SCAN? with no leaf, judged
+\ before any is, back on its own branch, which binds its keys as F's did.
+: UNSHARED ( ^plan ^keyed -- )
    {: plan ks:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: back:^ :}
@@ -895,7 +971,11 @@ STRUCTURE grouping DERIVE addr
       back i VEC:AT @ {: k:n :} ls k VEC:AT {: f:^ :}
       f LEAF-BRANCH @ f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE !
       NULL-PTR f LEAF-POOL !
-   loop back LEN 0<> ;
+      plan ks GROUPS-KEYED? if
+         \ It shares no scan, so it takes a same no other leaf holds.
+         ls LEN k + ks KEYED-KEYS @ k VEC:AT LEAF-KEYS-SAME !
+      then
+   loop ;
 
 \ KEYED-BRANCHES of the leaves of b's kept branches, made once two are
 \ ONE-FROM?, where two are ONE-SCAN? or UNPIVOTS?; else NULL-PTR.
@@ -903,9 +983,9 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n r:^ b:^ tx:^ :}
    plan b tx plan TREE query QUERY-AGGREGATES 0<> FLAT {: ls:^ :}
    plan ls SHARE-FROM? 0= if NULL-PTR exit then
-   plan query r ls KEYED-BRANCHES {: ks:^ :}
+   plan query r ls KEYED-BRANCHES {: ks:^ :} plan ks +KEYS
    \ A leaf put back shared no scan, so no other leaf loses one.
-   plan ks UNSHARED drop
+   plan ks UNSHARED
    ks KEYED-LEAVES @ LEN 0 ?do
       plan ks i SHARES-SCAN? if ks unloop exit then
    loop NULL-PTR ;
