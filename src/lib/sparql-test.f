@@ -2556,11 +2556,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    n out VEC:APPEND s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
    shape out VEC:APPEND s" '}}" out VEC:APPEND ;
 
-\ The edge tests' sources: each fixture's rows under its predicate t:n.
-: EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
-   {: a:^ :}
-   a TEXT-VEC {: out:^ :}
-   s" [" out VEC:APPEND
+\ Appends the edge tests' sources, `,`-joined: each fixture's rows under
+\ its predicate t:n.
+: +EDGE-SOURCES ( ^VEC:vector<u8> -- )
+   {: out:^ :}
    EDGE-NUMBERS s" 97" s" number" out +EDGE s" ," out VEC:APPEND
    EDGE-NUMBERS s" 95" s" number" out +EDGE s" ," out VEC:APPEND
    MORE-NUMBERS s" 95" s" number" out +EDGE s" ," out VEC:APPEND
@@ -2577,9 +2576,40 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    out VEC:APPEND
    s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time'}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean'}}]"
-   out VEC:APPEND
+   s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean'}}"
+   out VEC:APPEND ;
+
+\ The edge tests' sources.
+: EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" [" out VEC:APPEND out +EDGE-SOURCES s" ]" out VEC:APPEND
    out $ a UNQUOTE ;
+
+\ Appends a source of the subject s, predicate t:n and the constant term.
+: +CONSTANT-EDGE ( str str str ^VEC:vector<u8> -- )
+   {: s:str n:str term:str out:^ :}
+   s" ,{'from':'(SELECT " out VEC:APPEND s out VEC:APPEND
+   s" ::bigint AS s)','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:" out VEC:APPEND
+   n out VEC:APPEND s" '}},'o':{'term':" out VEC:APPEND
+   term out VEC:APPEND s" }}" out VEC:APPEND ;
+
+\ The edge tests' sources, and under t:77 numbers beside the constants
+\ "1"^^xsd:double and "1.0"^^xsd:decimal, under t:76 strings beside
+\ "a"@en: their values tie with the column's 1 and 'a'.
+: ORDER-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" [" out VEC:APPEND out +EDGE-SOURCES s" ," out VEC:APPEND
+   EDGE-NUMBERS s" 77" s" number" out +EDGE
+   s" 2" s" 77" s" {'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#double'}"
+   out +CONSTANT-EDGE
+   s" 3" s" 77" s" {'type':'literal','value':'1.0','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}"
+   out +CONSTANT-EDGE
+   s" ," out VEC:APPEND EDGE-STRINGS s" 76" s" string" out +EDGE
+   s" 2" s" 76" s" {'type':'literal','value':'a','xml:lang':'en'}"
+   out +CONSTANT-EDGE
+   s" ]" out VEC:APPEND out $ a UNQUOTE ;
 
 : TYPED-SQL ( -- str )
    s" select jsonb_set(s,'{sources}',$1::jsonb)::text from sparql_test.store(1048576) s" ;
@@ -2591,11 +2621,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : MIXED-SQL ( -- str )
    s" select jsonb_insert(jsonb_set(s,'{sources}',$1::jsonb),'{shapes,date,holds,-1}',to_jsonb('http://www.w3.org/2001/XMLSchema#dateTime'::text),true)::text from sparql_test.store(1048576) s" ;
 
+\ The description of the sources that the statement sql answers.
+: SOURCES-STORE ( str ^VEC:vector<u8> ^ARENA:arena -- ^texts )
+   {: sql:str sources:^ a:^ :}
+   a TEXT-VEC {: out:^ :}
+   sql sources $ out RUN-TEXT TTRUE out a KEYS a STORE-TEXTS ;
+
 \ The description of EDGE-SOURCES that the statement sql answers.
 : EDGE-STORE ( str ^ARENA:arena -- ^texts )
-   {: sql:str a:^ :}
-   a TEXT-VEC {: out:^ :}
-   sql a EDGE-SOURCES $ out RUN-TEXT TTRUE out a KEYS a STORE-TEXTS ;
+   {: sql:str a:^ :} sql a EDGE-SOURCES a SOURCES-STORE ;
+
+\ The description of ORDER-SOURCES that the statement sql answers.
+: ORDER-STORE ( str ^ARENA:arena -- ^texts )
+   {: sql:str a:^ :} sql a ORDER-SOURCES a SOURCES-STORE ;
 
 \ The description the select answers.
 : SELECTED-STORE ( str ^ARENA:arena -- ^texts )
@@ -2629,19 +2667,26 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
       calls STR:SPACE next
    repeat 2drop ;
 
-\ The query answers alike on both descriptions; each text call of the
-\ space-separated list is in the second's statement, and in the first's
-\ all when generic, else none. Leaves the first's statement.
-: ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- ^VEC:vector<u8> )
-   {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
+\ The query answers alike on both descriptions, its bindings in order
+\ where ordered; each text call of the space-separated list is in the
+\ second's statement, and in the first's all when generic, else none.
+\ Leaves the first's statement.
+: ALIKE-ORDER-ON ( str bool str ^texts ^texts bool ^ARENA:arena
+      -- ^VEC:vector<u8> )
+   {: q:str generic:bool call:str typed:^ plain:^ ordered:bool a:^ :}
    q typed a ANSWER-ON {: tsql:^ tdoc:^ :}
    q plain a ANSWER-ON {: psql:^ pdoc:^ :}
    call STR:SPACE STR:COUNT-CHAR 1+ {: calls:n :}
    tsql $ call HELD generic if calls else 0 then = TTRUE
    psql $ call HELD calls = TTRUE
-   tdoc $ pdoc $ a false SAME? dup TTRUE
+   tdoc $ pdoc $ a ordered SAME? dup TTRUE
    0= if tdoc $ type cr pdoc $ type cr then
    tsql ;
+
+\ ALIKE-ORDER-ON, the bindings in any order.
+: ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- ^VEC:vector<u8> )
+   {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
+   q generic call typed plain false a ALIKE-ORDER-ON ;
 
 : TYPED-IN ( str bool str ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str a:^ :}
@@ -2905,17 +2950,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(CONTAINS(?x, '1')) }"
    true CONTAINS-CALL TYPED ;
 
-\ The query answers on EDGE-SOURCES as g, the same written to stay
-\ generic, does; g's statement holds call and the query's does not.
-: GENERIC-ALIKE-IN ( str str str ^ARENA:arena -- )
-   {: q:str g:str call:str a:^ :}
-   TYPED-SQL a EDGE-STORE {: store:^ :}
+\ The query answers on the store as g, the same written to stay generic,
+\ does, its bindings in order where ordered; g's statement holds call and
+\ the query's does not.
+: GENERIC-ON ( str str str ^texts bool ^ARENA:arena -- )
+   {: q:str g:str call:str store:^ ordered:bool a:^ :}
    q store a ANSWER-ON {: qsql:^ qdoc:^ :}
    g store a ANSWER-ON {: gsql:^ gdoc:^ :}
    qsql $ call STR:CONTAINS? TFALSE
    gsql $ call STR:CONTAINS? TTRUE
-   qdoc $ gdoc $ a false SAME? dup TTRUE
+   qdoc $ gdoc $ a ordered SAME? dup TTRUE
    0= if qdoc $ type cr gdoc $ type cr then ;
+
+\ GENERIC-ON EDGE-SOURCES, the bindings in any order.
+: GENERIC-ALIKE-IN ( str str str ^ARENA:arena -- )
+   {: q:str g:str call:str a:^ :}
+   q g call TYPED-SQL a EDGE-STORE false a GENERIC-ON ;
 
 : GENERIC-ALIKE ( str str str -- ) [: GENERIC-ALIKE-IN ;] ARENA:WITH ;
 
@@ -3031,6 +3081,62 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false s" sparql.number(count( sparql.relation(" TYPED
    s" SELECT ?s (GROUP_CONCAT(?x; SEPARATOR='|') AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { { ?s t:96 ?x } UNION { ?s t:98 ?x } } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 2) ORDER BY ?c"
    false s" sparql.term(coalesce( sparql.number(count( sparql.relation(" TYPED ;
+
+: ORDER-TYPED-IN ( str bool ^ARENA:arena -- )
+   {: q:str generic:bool a:^ :}
+   q generic s" sparql.order(" TYPED-SQL a ORDER-STORE
+   UNTYPED-SQL a ORDER-STORE true a ALIKE-ORDER-ON drop ;
+
+\ The query answers alike, its bindings in order, on ORDER-SOURCES with
+\ and without the shapes' `type` and `day`; with them its statement holds
+\ sparql.order when generic.
+: ORDER-TYPED ( str bool -- ) [: ORDER-TYPED-IN ;] ARENA:WITH ;
+
+: ORDER-GENERIC-IN ( str str str ^ARENA:arena -- )
+   {: q:str g:str call:str a:^ :}
+   q g call TYPED-SQL a ORDER-STORE true a GENERIC-ON ;
+
+\ GENERIC-ON ORDER-SOURCES, the bindings in order.
+: ORDER-GENERIC ( str str str -- ) [: ORDER-GENERIC-IN ;] ARENA:WITH ;
+
+\ ORDER BY a value spread over several roots, ascending and descending:
+\ a COALESCE and an IF across roots, a variable whose number or string
+\ column sits beside constants and a union's variable bound in several
+\ shapes, unbound in some rows, with ties only the lexical form, datatype
+\ or language break.
+: SPREAD-ORDERS ( -- )
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY ?z"
+   false ORDER-TYPED
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY DESC(?z)"
+   false ORDER-TYPED
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o, ?nope) AS ?z) } ORDER BY DESC(?z)"
+   s" coalesce(sparql_test." ORDER-GENERIC
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e) AS ?z) } ORDER BY ?z"
+   true ORDER-TYPED
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e) AS ?z) } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e, ?nope) AS ?z) } ORDER BY DESC(?z)"
+   s" coalesce(sparql_test." ORDER-GENERIC
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 1, ?w, ?x) AS ?z) } ORDER BY DESC(?z) ?s"
+   false ORDER-TYPED
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 1, ?w, ?x) AS ?z) } ORDER BY ?z ?s"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 1, ?w, COALESCE(?x, ?nope)) AS ?z) } ORDER BY ?z ?s"
+   s" WHEN false THEN coalesce(" ORDER-GENERIC
+   s" SELECT ?s ?x WHERE { ?s t:87 ?t OPTIONAL { ?s t:77 ?x } } ORDER BY ?x ?s"
+   true ORDER-TYPED
+   s" SELECT ?s ?x WHERE { ?s t:77 ?x } ORDER BY DESC(?x) ?s"
+   s" SELECT ?s ?x WHERE { ?s t:77 ?x } ORDER BY DESC(COALESCE(?x, ?nope)) ?s"
+   s" sparql.order(coalesce(" ORDER-GENERIC
+   s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY DESC(?w) ?s"
+   true ORDER-TYPED
+   s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY ?w ?s"
+   s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY COALESCE(?w, ?nope) ?s"
+   s" sparql.order(coalesce(" ORDER-GENERIC
+   s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, ?w) AS ?z) } } ORDER BY ?z"
+   false ORDER-TYPED
+   s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, ?w) AS ?z) } } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, COALESCE(?w, ?nope)) AS ?z) } } ORDER BY DESC(?z)"
+   s" coalesce(sparql_test." ORDER-GENERIC ;
 
 \ The query's statements on both descriptions fail alike past the byte
 \ limit, the typed one holding the kept text and not the test's call.
@@ -4849,7 +4955,7 @@ TYPED-VARIABLE DRAWS PROP:config
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
-   TYPED-AGGREGATES AGGREGATE-VALUES
+   TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS

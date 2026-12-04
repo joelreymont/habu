@@ -2987,6 +2987,36 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b = '1'^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
    BOOLEAN-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 1 T= ;
 
+\ Objects: t.w's a numeric column, t.n's a text one, t.i's an instant one,
+\ t.b's a boolean one and t.d's a date one; urn:c's t.c's numbers beside
+\ t.k's constant "a"@en.
+: SPREAD-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
+
+\ ORDER BY a value spread over several roots sorts a CASE of its parts'
+\ keys: an IRI, number, string, instant or boolean part's built from its
+\ column, a date or term part's sparql.order of its term. A statement
+\ writes each key twice, in its row_number and its ORDER BY.
+: TEST-ORDER-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a spread key builds its IRI, number, string, instant and boolean keys"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:n> ?b } OPTIONAL { ?s <urn:i> ?c } OPTIONAL { ?s <urn:b> ?d } } ORDER BY DESC(COALESCE(?b, ?a, ?c, ?d, ?s)) LIMIT 10"
+   SPREAD-STORE al PAIR-SQL {: built:str :}
+   built s" sparql.order(" STR:COUNT-SUB 0 T=
+   built s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END DESC LIMIT "
+   STR:COUNT-SUB 1 T=
+   s" a spread key's date part is sparql.order of its term" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:d> ?e } } ORDER BY COALESCE(?e, ?a) LIMIT 10"
+   SPREAD-STORE al PAIR-SQL {: dated:str :}
+   dated s" sparql.order(" STR:COUNT-SUB 2 T=
+   dated s" THEN sparql.order(t.day_term(" STR:COUNT-SUB 2 T=
+   s" a spread key's term part is sparql.order of its term" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:c> ?x } ORDER BY ?x LIMIT 10"
+   SPREAD-STORE al PAIR-SQL {: termed:str :}
+   termed s" sparql.order(" STR:COUNT-SUB 2 T=
+   termed s" THEN sparql.order(t1.v1_1) ELSE " STR:COUNT-SUB 2 T= ;
+
 \ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
 \ ASCII pattern `~`, of the expression a trigram index is declared on.
 : TEST-TEXT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3811,7 +3841,7 @@ HEAVY-SLICE-READ
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
-   [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH
+   [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
