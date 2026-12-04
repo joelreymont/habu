@@ -5,21 +5,25 @@
 \ - code: the map's code rows, which end where its first pad or region row starts;
 \ - names: the names, records and record-list rows, what the program holds to
 \   find a word by its name;
-\ - data written and data zero: the data and data-list rows and, in ELF, the
-\   carrier from its first byte; in Mach-O data zero is the zero cells inside the DATA
-\   image's runs, data written the rest, the runs' headers included; in ELF
-\   the run table is data written, and the carrier's zero cells are data zero
-\   and the rest data written;
+\ - data written and data zero: the data and data-list rows and, in ELF and
+\   PE, the carrier: in ELF from its first byte, in PE .data's bytes; in Mach-O
+\   data zero is the zero cells inside the DATA image's runs, data written the
+\   rest, the runs' headers included; in ELF and PE the run table is data
+\   written, and the carrier's zero cells are data zero and the rest data
+\   written;
 \ - padding: the pad rows; in Mach-O the gap after the load commands up to
 \   __text, the gap after __text to its segment's end and __DATA_CONST past
 \   __got; in ELF the bytes before the code no header or table holds, the
 \   gap after the code to its load's end and the gaps before and after the
-\   read-write load, up to the carrier's first byte;
+\   read-write load, up to the carrier's first byte; in PE the headers' page
+\   past the section table and each section's gap to its page end;
 \ - other: in Mach-O the header and load commands, __got and __LINKEDIT; in
 \   ELF the header, the program headers, the dynamic-linking tables and the
-\   read-write load's dynamic section and slots.
+\   read-write load's dynamic section and slots; in PE the DOS, PE and
+\   optional headers, the section table and .idata.
 \ An ELF records no length for the code, so the code ends where the map's rows
-\ do and its classes sum by construction; ELF-TEXT-END checks that end instead.
+\ do and its classes sum by construction; TEXT-END checks that end instead, and
+\ that a PE's rows end at .text's length.
 \ A Wasm module is rejected by name.
 
 require src/lib/le.f
@@ -28,6 +32,7 @@ require src/lib/fs.f
 require tools/image-names.f
 require src/os/macos/macho.f
 require src/os/linux/elf.f
+require src/os/windows/pe.f
 require src/core/exit-status.f
 
 package IMAGE-SIZE
@@ -55,6 +60,7 @@ variable OTHER-SIZE
    then ;
 
 : ELF? ( -- bool ) IMG@ ILEN @ >str ELF:MAGIC? ;
+: PE? ( -- bool ) IMG@ ILEN @ >str PE:MAGIC? ;
 
 : REJECTION$ ( -- str )
    IMG@ LE:U32@ $6D736100 = if
@@ -63,11 +69,12 @@ variable OTHER-SIZE
    s" image-size: not a Habu program" ;
 
 : REJECT ( -- )
-   ELF? IMG@ ILEN @ >str MACHO:MAGIC? or
+   ELF? PE? or IMG@ ILEN @ >str MACHO:MAGIC? or
    0= if REJECTION$ EXIT-STATUS:DATAERR die then ;
 
 : OPEN ( -- )
    ELF? if IMG@ ILEN @ >str ELF:OPEN exit then
+   PE? if IMG@ ILEN @ >str PE:OPEN exit then
    IMG@ ILEN @ >str MACHO:OPEN ;
 
 : MAP-CHECK ( str -- )
@@ -86,18 +93,20 @@ variable OTHER-SIZE
    s" records" IMAGE-NAMES:KIND-BYTES +
    s" record-list" IMAGE-NAMES:KIND-BYTES + ;
 
-\ The map's rows end where the text's load does.
-: ELF-TEXT-END ( -- n )
-   ELF:TEXT-OFF MAP-BYTES + {: end:n :}
-   end ELF:TEXT-LIMIT = 0= if
+: ROWS-END ( n n -- n ) {: off:n end:n :}
+   off MAP-BYTES + end = 0= if
       s" image-size: the map's rows do not end at the text's end" EXIT-STATUS:DATAERR die
    then end ;
 
 : TEXT-OFF ( -- n )
-   ELF? if ELF:TEXT-OFF exit then MACHO:TEXT-OFF ;
+   ELF? if ELF:TEXT-OFF exit then
+   PE? if PE:TEXT-OFF exit then
+   MACHO:TEXT-OFF ;
 
 : TEXT-END ( -- n )
-   ELF? if ELF-TEXT-END exit then MACHO:TEXT-END ;
+   ELF? if ELF:TEXT-OFF ELF:TEXT-LIMIT ROWS-END exit then
+   PE? if PE:TEXT-OFF PE:TEXT-END ROWS-END exit then
+   MACHO:TEXT-END ;
 
 : MACHO-CONTAINER ( -- )
    MACHO:COMMANDS-END MACHO:GOT-BYTES + MACHO:LINK-BYTES +
@@ -114,8 +123,19 @@ variable OTHER-SIZE
    ELF:CARRIER drop ELF:TEXT-LIMIT - ELF:RW-BYTES - +
    PAD-SIZE ! ;
 
+: PE-CONTAINER ( -- )
+   PE:HEADERS-BYTES PE:TABLE-BYTES + {: head:n :}
+   PE:IDATA {: idata:n idata-len:n :}
+   PE:CARRIER {: at:n len:n :}
+   head idata-len + OTHER-SIZE !
+   PE:TEXT-OFF head -  idata TEXT-END - +
+   at idata - idata-len - +  ILEN @ at - len - +
+   PAD-SIZE ! ;
+
 : CONTAINER ( -- )
-   ELF? if ELF-CONTAINER exit then MACHO-CONTAINER ;
+   ELF? if ELF-CONTAINER exit then
+   PE? if PE-CONTAINER exit then
+   MACHO-CONTAINER ;
 
 : IMG-U64@ ( n -- n ) IMG@ + LE:U64@ ;
 
@@ -157,18 +177,16 @@ variable OTHER-SIZE
    s" names" IMAGE-NAMES:KIND-BYTES s" records" IMAGE-NAMES:KIND-BYTES +
    s" record-list" IMAGE-NAMES:KIND-BYTES + NAME-SIZE ! ;
 
-\ An ELF image's data rows are its run table, all data written.
 : DATA-CLASSES ( n n -- )
    {: start:n len:n :}
    TEXT-OFF start + {: at:n :}
    at len + TEXT-END > if
       s" image-size: the DATA image passes the code" EXIT-STATUS:DATAERR die then
-   ELF? if 0 else at at len + DATA-ZEROS then ZERO-SIZE !
+   ELF? PE? or if 0 else at at len + DATA-ZEROS then ZERO-SIZE !
    len s" data-list" IMAGE-NAMES:KIND-BYTES + ZERO-SIZE @ - WRITTEN-SIZE ! ;
 
-\ An ELF image's carrier: its zero cells are data zero, the rest data written.
 : CARRIER-CLASSES ( -- )
-   ELF:CARRIER {: at:n len:n :}
+   ELF? if ELF:CARRIER else PE:CARRIER then {: at:n len:n :}
    at len ZERO-CELLS {: zero:n :}
    zero ZERO-SIZE +!  len zero - WRITTEN-SIZE +! ;
 
@@ -178,7 +196,7 @@ variable OTHER-SIZE
    NAME-CLASS
    s" pad" IMAGE-NAMES:KIND-BYTES PAD-SIZE +!
    start len DATA-CLASSES
-   ELF? if CARRIER-CLASSES then ;
+   ELF? PE? or if CARRIER-CLASSES then ;
 
 : SUMS ( -- )
    CODE-SIZE @ NAME-SIZE @ + WRITTEN-SIZE @ + ZERO-SIZE @ +

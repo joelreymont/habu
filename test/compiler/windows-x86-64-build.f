@@ -2,8 +2,8 @@
 \ so it runs on every host and never runs the .exe. One program holding the
 \ file words, FFI calls of 8 and 10 arguments and of floats, a CALLBACK: of 5
 \ arguments, an AIO wait, a zone conversion, a ZIP edit and a stop catch builds
-\ cold, then warm into the same output directory, writing byte-identical files
-\ whose header is a console x64 PE at its fixed base. A program under
+\ cold, then warm into the same output directory with a size report, writing
+\ byte-identical files whose header is a console x64 PE at its fixed base. A program under
 \ VERSIONED-LIBRARY curl 4 holds the name libcurl-4.dll. A program that calls
 \ fork, a primitive the Windows kernel lacks, is rejected at the link by name;
 \ one that calls thread-self, another, finds no such word, as on Linux; a
@@ -81,6 +81,9 @@ IMAGE-CAP BUFFER: IMAGE
 : BUILD ( CMD:command -- CMD:command n )
    HB-BUILD SOURCE$ CMD:ARG+ OUTCOME ;
 
+: SIZED-BUILD ( CMD:command -- CMD:command n )
+   HB-BUILD s" --size-report" CMD:ARG+ SOURCE$ CMD:ARG+ OUTCOME ;
+
 : BUILT ( CMD:command n -- CMD:command )
    {: rc:n :}
    s" the build reports the program it wrote" T-LABEL
@@ -108,12 +111,15 @@ IMAGE-CAP BUFFER: IMAGE
 : PROGRAM-SRC ( -- str )
    s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/fs-list.f\nrequire src/lib/fd.f\nrequire src/lib/ffi-abi.f\nrequire src/lib/ffi-callback.f\nrequire src/lib/aio.f\nrequire src/lib/date-zone.f\nrequire src/lib/arena.f\nrequire src/lib/zip.f\nrequire src/lib/fs-lock.f\nrequire src/lib/signal.f\nrequire src/lib/com.f\nrequire src/lib/com-object.f\nrequire src/lib/com-typelib.f\nrequire src/lib/com-variant.f\nLIBRARY KERNEL32.dll\nFUNCTION: W2M WideCharToMultiByte ( n n n n n n n n -- i32 ) ;FUNCTION\nFUNCTION: SPAWN CreateProcessW ( n n n n n n n n n n -- i32 ) ;FUNCTION\nLIBRARY ucrtbase.dll\nFUNCTION: POW pow ( r r -- r ) ;FUNCTION\nCALLBACK: FIVE ( n n r n n -- n ) 0 FALLBACK ;CALLBACK\n16 BUFFER: B\n: SHOW ( str -- ) type ;\n: EDITS ( -- ) s\" a.zip\" ZIP:EDIT dup ZIP:SOURCE$ type dup dup 0 ZIP:ENTRY ZIP:READ type dup dup 0 ZIP:ENTRY s\" x\" ZIP:REPLACE ZIP:COMMIT s\" a.zip\" ZIP:EDIT ZIP:CLOSE ;\n: STOPS ( -- ) SIGNAL:CATCH-STOPS SIGNAL:TAKE drop 0 >MS SIGNAL:WAIT drop SIGNAL:PENDING? drop s\" stop\" 15 SIGNAL:DIE-OF ;\n: MAIN ( -- ) EDITS FD:STDOUT s\" ok\" FD:TRY-WRITE . s\" d/e\" FS:MAKE-DIRS s\" d/f\" s\" x\" FS:WRITE-ALL s\" d/f\" B 16 FS:READ-ALL . s\" d/f\" FS:FILE-SIZE . s\" d/g\" s\" y\" FS:ATOMIC-WRITE-FILE s\" d\" [: SHOW ;] FS-LIST:EACH s\" d\" FS-LOCK:OPEN-DIR dup FS-LOCK:TRY drop dup FS-LOCK:WAIT FS-LOCK:RELEASE s\" d\" FS:REMOVE-TREE 0 0 0 0 0 0 0 0 W2M . 0 0 0 0 0 0 0 0 0 0 SPAWN . 2.0 10.0 POW f>s . 0 >FD AIO:READABLE 0 >MS AIO:POLL drop ARENA:NEW {: a:^ :} 0 a s\" Europe/Zurich\" DATE:ZONE DATE:LOCAL>EPOCH drop . . a ARENA:RELEASE STOPS ;" ;
 
-\ Two builds: the warm one reuses what the cold one left under HABU_OUT.
+\ Two builds: the warm one reuses what the cold one left under HABU_OUT and
+\ reports the program's size.
 : SAME-BUILDS ( CMD:command -- CMD:command )
    PROGRAM-SRC s" program.f" s" program.exe" CASE!
    ROOT$ s" program.exe.map" MAP FS:JOIN-PATH MAP-U !
    BUILD BUILT COLD DIGESTS
-   BUILD BUILT WARM DIGESTS
+   SIZED-BUILD BUILT WARM DIGESTS
+   s" the size report prints its total" T-LABEL
+   CMD:OUT$ s\" \ntotal\t" STR:CONTAINS? TTRUE
    s" cold and warm builds write byte-identical files" T-LABEL
    COLD 64 >str WARM 64 >str T$= ;
 

@@ -1,7 +1,7 @@
-\ pe.f - the PE32+ writer for Windows x64: BUILD writes a console executable
-\ whose code is the .text section at the image's first page past the headers,
-\ whose .idata section imports the names the link gives from KERNEL32.dll, and
-\ whose .data section holds the carrier the link gives.
+\ pe.f - the PE32+ writer and reader for Windows x64: BUILD writes a console
+\ executable whose code is the .text section at the image's first page past
+\ the headers, whose .idata section imports the names the link gives from
+\ KERNEL32.dll, and whose .data section holds the carrier the link gives.
 \
 \ FIXED BASE, NO RELOCATIONS. The link resolves every address at write time
 \ and runs no relocation at boot, so the image loads only at its ImageBase: the
@@ -31,10 +31,14 @@
 \
 \ DETERMINISTIC. TimeDateStamp and CheckSum are 0, and every byte comes from
 \ the code, its address, the import names and the carrier.
+\
+\ OPEN reads the extents of such an executable from its own headers: the DOS,
+\ PE and optional headers, the section table, and .text, .idata and .data.
 
 require src/core/exit-status.f
 require src/os/image-bytes.f
 require src/os/import-names.f
+require src/lib/le.f
 require src/lib/string.f
 using IMAGE-BYTES
 package PE
@@ -259,5 +263,89 @@ public
    dup STR:LEN CODELEN ! STR:DATA TEXT !
    BUILD-PE
    IMG-PHASE ;
+
+private
+
+PTR-VARIABLE IMAGE
+variable BYTES
+variable SIG-AT                      \ the PE signature's offset, e_lfanew
+variable TABLE-AT
+
+: CHECK ( bool str -- ) {: ok:bool why:str :}
+   ok 0= if why EXIT-STATUS:DATAERR die then ;
+
+: AT ( n n -- ^u8 ) {: off:n size:n :}
+   off 0 >= size 0 >= and off BYTES @ <= and
+   size BYTES @ off - <= and
+   s" pe: an extent passes the file's end" CHECK
+   IMAGE @ off + ;
+
+: U8@ ( n -- n ) 1 AT c@ ;
+: U16@ ( n -- n ) 2 AT LE:U16@ ;
+: U32@ ( n -- n ) 4 AT LE:U32@ ;
+
+\ The file offset of the optional header's field at off.
+: OPT-AT ( n -- n ) SIG-AT @ 4 + COFF-SZ + + ;
+
+\ Section i's header and its VirtualSize, SizeOfRawData and PointerToRawData.
+: SECTION-AT ( n -- n ) SECTION-SZ * TABLE-AT @ + ;
+: S-SIZE ( n -- n ) SECTION-AT 8 + U32@ ;
+: S-RAW ( n -- n ) SECTION-AT 16 + U32@ ;
+: S-OFF ( n -- n ) SECTION-AT 20 + U32@ ;
+
+: NAMED? ( n str -- bool ) {: i:n name:str :}
+   i SECTION-AT name STR:LEN AT name STR:LEN >str name STR:=
+   i SECTION-AT name STR:LEN + U8@ 0= and ;
+
+public
+
+\ The 64-byte DOS header's MZ, and the PE signature at the offset its e_lfanew
+\ holds.
+: MAGIC? ( str -- bool ) {: image:str :}
+   image STR:LEN $40 < if false exit then
+   image STR:DATA LE:U16@ $5A4D = 0= if false exit then
+   image STR:DATA $3C + LE:U32@ {: at:n :}
+   at 4 + image STR:LEN > if false exit then
+   image STR:DATA at + LE:U32@ $4550 = ;
+
+\ The DOS, PE and optional headers, which end where the section table starts.
+: HEADERS-BYTES ( -- n ) TABLE-AT @ ;
+: TABLE-BYTES ( -- n ) SIG-AT @ 6 + U16@ SECTION-SZ * ;
+: TEXT-OFF ( -- n ) 0 S-OFF ;
+: TEXT-END ( -- n ) TEXT-OFF 0 S-SIZE + ;
+\ .idata's and the carrier's file offset and length.
+: IDATA ( -- n n ) 1 S-OFF 1 S-SIZE ;
+: CARRIER ( -- n n ) 2 S-OFF 2 S-SIZE ;
+
+private
+
+\ SizeOfHeaders holds the section table, and each section's raw data holds its
+\ VirtualSize bytes, starting where the one before it ends; the last ends the file.
+: CHECK-SECTIONS ( -- )
+   SIG-AT @ 6 + U16@ SECTIONS =
+   0 s" .text" NAMED? and  1 s" .idata" NAMED? and  2 s" .data" NAMED? and
+   s" pe: not the .text, .idata and .data sections the linker writes" CHECK
+   60 OPT-AT U32@ {: headers:n :}
+   HEADERS-BYTES TABLE-BYTES + headers <=
+   s" pe: the section table passes SizeOfHeaders" CHECK
+   headers
+   SECTIONS 0 ?do
+      i S-OFF = i S-SIZE i S-RAW <= and
+      s" pe: a section's raw data does not follow the one before it" CHECK
+      i S-OFF i S-RAW AT drop
+      i S-OFF i S-RAW +
+   loop
+   BYTES @ = s" pe: the sections do not end the file" CHECK ;
+
+public
+
+: OPEN ( str -- ) {: image:str :}
+   image MAGIC? s" pe: not a PE file" CHECK
+   image STR:DATA IMAGE ! image STR:LEN BYTES !
+   $3C U32@ SIG-AT !
+   SIG-AT @ 4 + U16@ MACHINE-AMD64 =  0 OPT-AT U16@ PE32+-MAGIC = and
+   s" pe: not a PE32+ x64 image" CHECK
+   0 OPT-AT SIG-AT @ 20 + U16@ + TABLE-AT !
+   CHECK-SECTIONS ;
 ;package
 ;using
