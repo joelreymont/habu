@@ -138,31 +138,25 @@ variable TARGET
    TARGET @ 0 kill-errno PROCESS:ESRCH# negate T=
    T-REPORT ;
 
-\ A walk with a fixed table of 1,024 members, or 1,024 listed children of one,
-\ would throw at a bigger tree and leave the rest running, reparented to init.
-\ CROWD runs on any host: KILL-TREE returns, and then every one of the root's
-\ DESCENDANTS children stops answering a signal.
-\ A root, /bin/sh, starts DESCENDANTS sleepers in its own group, writes each pid
-\ on a pipe, closes it and waits. The sleepers hold no end of the pipe, so end
-\ of file says every one has started. The root stays unreaped until CROWD-END,
-\ so its pid, which is the group's id, names nobody else while a check or the
-\ cleanup signals the group. Every sleeper ends on its own within 30 s.
+\ CROWD: a root, /bin/sh, starts DESCENDANTS sleepers, more than a fixed table
+\ of 1,024 holds, and KILL-TREE must end every one, on any host.
 
 1100 constant DESCENDANTS
 4096 constant READ-CHUNK
 
 DYNAMIC-BUFFER LISTING u8            \ the root's report: a child's pid a line
 variable LISTING-U
-variable ROOT                        \ the root's pid until CROWD-END reaps it
-variable CROWD-RD
-variable CROWD-WR
+variable ROOT                        \ the root's pid until ROOT-END reaps it
+variable ROOT-RD
+variable ROOT-WR
 variable PID-ACC                     \ the pid TALLY is reading
 variable SEEN                        \ pids TALLY read
 variable ALIVE                       \ of those, still there
 PROCESS:NO-PID ROOT !
-PROCESS:NO-FD CROWD-RD !
-PROCESS:NO-FD CROWD-WR !
+PROCESS:NO-FD ROOT-RD !
+PROCESS:NO-FD ROOT-WR !
 
+\ The sleepers hold no end of the pipe: its end of file says all have started.
 : CROWD-SCRIPT$ ( -- str )
    SB-RESET
    s" i=0; while [ $i -lt " SB-APPEND
@@ -170,30 +164,30 @@ PROCESS:NO-FD CROWD-WR !
    s"  ]; do sleep 30 </dev/null >/dev/null 2>&1 & echo $!; i=$((i+1)); done; exec >&-; wait" SB-APPEND
    SB$ ;
 
-: CROWD-START ( -- )
+: ROOT-START ( str -- ) {: script:str :}
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
    w FD:FD-CLOEXEC!
-   r FD>N CROWD-RD !
-   w FD>N CROWD-WR !
+   r FD>N ROOT-RD !
+   w FD>N ROOT-WR !
    0 LISTING-U !
    PROC-ARGV-RESET
    s" -c" PROC-ARGV+
-   CROWD-SCRIPT$ PROC-ARGV+
+   script PROC-ARGV+
    s" /bin/sh" -1 >FD w -1 >FD PROC-SPAWN-ARGV-IO PID>N ROOT !
-   CROWD-WR PROCESS:CLOSE-CELL ;
+   ROOT-WR PROCESS:CLOSE-CELL ;
 
 \ Everything the root writes, until it closes the pipe.
-: CROWD-READ ( -- )
+: ROOT-READ ( -- )
    begin
       LISTING-U @ READ-CHUNK + LISTING-RESERVE
-      CROWD-RD @ LISTING-U @ LISTING READ-CHUNK SPAN:MAKE read {: got:n :}
+      ROOT-RD @ LISTING-U @ LISTING READ-CHUNK SPAN:MAKE read {: got:n :}
       got 0 < if E-PROC-OUTPUT throw then
       got 0 >
    while
       LISTING-U @ got + LISTING-U !
    repeat
-   CROWD-RD PROCESS:CLOSE-CELL ;
+   ROOT-RD PROCESS:CLOSE-CELL ;
 
 \ The listing read again: SEEN pids, ALIVE of them still answering a signal.
 : TALLY ( -- )
@@ -224,8 +218,8 @@ PROCESS:NO-FD CROWD-WR !
    ROOT @ >PID PROC-TREE:KILL-TREE ;
 
 : CROWD-BODY ( -- )
-   CROWD-START
-   CROWD-READ
+   CROWD-SCRIPT$ ROOT-START
+   ROOT-READ
    s" crowd: the root reported every child it started" T-LABEL
    TALLY SEEN @ DESCENDANTS T=
    s" crowd: KILL-TREE ends a tree past 1,024 members" T-LABEL
@@ -233,11 +227,11 @@ PROCESS:NO-FD CROWD-WR !
    s" crowd: a second listing finds none of the root's children alive" T-LABEL
    ALIVE-AFTER 0 T= ;
 
-\ Whatever the body asserted or threw: the group, the root with it, is killed
-\ and the root reaped, so no sleeper outlives a failed case.
-: CROWD-END ( -- )
-   CROWD-WR PROCESS:CLOSE-CELL
-   CROWD-RD PROCESS:CLOSE-CELL
+\ Only here is the root reaped, so its pid, the group's id, names no other
+\ process until then; whatever the body did, the group dies, the root with it.
+: ROOT-END ( -- )
+   ROOT-WR PROCESS:CLOSE-CELL
+   ROOT-RD PROCESS:CLOSE-CELL
    ROOT @ PROCESS:NO-PID <> if
       ROOT @ negate PROCESS:SIGKILL kill drop
       ROOT @ >PID PROCESS:WAIT drop
@@ -246,7 +240,7 @@ PROCESS:NO-FD CROWD-WR !
    LISTING-RELEASE ;
 
 : CROWD ( -- )
-   [: CROWD-BODY ;] [: CROWD-END ;] finally ;
+   [: CROWD-BODY ;] [: ROOT-END ;] finally ;
 
 \ RESUME: a pinger outside the tree sends a member SIGCONT without pause from
 \ before the walk to half a second on: the walk finds it resumed after it joins.
@@ -377,6 +371,44 @@ variable IDLE-COPY-U
 : RUNS-DIR$ ( -- str ) RUNS-DIR RUNS-DIR-U @ >str ;
 : IDLE-COPY$ ( -- str ) IDLE-COPY IDLE-COPY-U @ >str ;
 
+\ NESTED: a root waits while its child, read as a second root, spins. Had the
+\ outer reading counted the child, read after its own, it could not be below it.
+200 constant SPIN-MS                  \ the inner root's CPU time before the reading
+2 TYPED-BUFFER NESTED-PIDS n
+2 TYPED-BUFFER NESTED-NS n
+
+: NESTED-SCRIPT$ ( -- str )
+   s" while :; do :; done >/dev/null & echo $!; exec >&-; wait" ;
+
+\ The one pid the root reported, its newline dropped.
+: REPORTED-PID ( -- n )
+   LISTING-U @ 0= if 0 exit then
+   0 LISTING LISTING-U @ 1- >str STR:>NUMBER? MATCH option
+      none OF 0 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: SPUN ( -- )
+   begin
+      1 NESTED-PIDS @ >PID PROC-TREE:CPU-NS
+      SPIN-MS PROCESS:NS-PER-MS * <
+   while
+      10 >MS TASK:SLEEP
+   repeat ;
+
+: NESTED-BODY ( -- )
+   NESTED-SCRIPT$ ROOT-START
+   ROOT-READ
+   ROOT @ 0 NESTED-PIDS !
+   REPORTED-PID 1 NESTED-PIDS !
+   SPUN
+   0 NESTED-PIDS 0 NESTED-NS 2 PROC-TREE:CPU-NS-EACH
+   s" nested: the outer root's reading leaves out the inner root's time" T-LABEL
+   0 NESTED-NS @ 1 NESTED-NS @ < TTRUE ;
+
+: NESTED ( -- )
+   [: NESTED-BODY ;] [: ROOT-END ;] finally ;
+
 : RUNS-BODY ( -- )
    RUNS-DIR$ s" hb" IDLE-COPY FS:JOIN-PATH IDLE-COPY-U !
    PROCESS:OWN-PATH IDLE-COPY$ FS:COPY-FILE-STREAM
@@ -466,6 +498,7 @@ variable IDLE-COPY-U
    CROWD
    RESUME
    ENDED
+   NESTED
    RUNS
    HB-TARGET-MACOS? 0= if
       s" process-tree-test: the rejection cases need macOS sandbox-exec" type cr

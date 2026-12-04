@@ -6,10 +6,11 @@
 \* A row moves STARTING (GT-POOL-START: scratch made, then the spawn and the
 \* reaper) -> LIVE -> EXITED (a step sees the exit watch) -> DRAINING
 \* (GT-POOL-FINISH reads the output) -> RETIRED (GT-POOL-REAP: scratch
-\* removed, red recorded). A start that fails, EMFILE or fork's EAGAIN, before
-\* any process runs retires the row red at once, with no wait and no retry.
-\* Output still open after the exit is held by something the row left behind:
-\* DRAINING -> KILLING, whose tree kill ends it, then DRAINING reads to EOF.
+\* removed, red recorded). A start the host rejects retires the row red at
+\* once, its tree killed first when the process already runs, with no wait and
+\* no retry. Output still open after the exit is held by something the row
+\* left behind: DRAINING -> KILLING, whose tree kill ends it, then DRAINING
+\* reads to EOF.
 \* When the run ends early (GT-POOL-THROW) or a step answers a caught signal
 \* (GT-POOL-SIGNAL-DIE), every row not retired -> KILLING, and GT-POOL-KILL-ALL
 \* kills each tree and removes its scratch; such a row is never reaped.
@@ -19,9 +20,10 @@
 \* SIGNALLED or THROWN. The caller starts every row before it drains, one
 \* START at a time. Row steps other than a START's run inside GT-POOL-STEP,
 \* which answers a pending signal first; the model lets them run while the
-\* pool is RUNNING too, which covers a START that steps. A signal arrives at
-\* any time and a step may throw at any time; a SIGKILL of the pool is left
-\* out, as the code leaves its rows to their reapers.
+\* pool is RUNNING too, which covers GT-POOL-DRAIN-SOFT between groups and a
+\* caller's own GT-POOL-STEP. A signal arrives at any time and a step may
+\* throw at any time; a SIGKILL of the pool is left out, as the code leaves
+\* its rows to their reapers.
 EXTENDS Naturals
 
 \* N rows: three let one row retire red, one be held open after its exit and
@@ -59,7 +61,8 @@ TreeEnded(r) == proc[r] # "running" /\ ~left[r]
 
 Live == pool \in {"running", "draining"}
 
-\* A row step of the pool, which a pending signal stops.
+\* The row steps of a STEP, which a pending signal stops; a START's steps run
+\* with one pending, and the next STEP answers it.
 Stepping == Live /\ ~sig
 
 Move(r, from, to) ==
@@ -110,22 +113,34 @@ LeftEnds(r) ==
 \* ---- The pool's row steps
 
 Spawn(r) ==
-    /\ Stepping
+    /\ Live
     /\ row[r] = "starting"
     /\ proc[r] = "none"
     /\ proc' = [proc EXCEPT ![r] = "running"]
     /\ UNCHANGED <<row, left, scratch, retires, red, pool, cause, sig>>
 
 StartFail(r) ==
-    /\ Stepping
+    /\ Live
     /\ proc[r] = "none"
     /\ Move(r, "starting", "retired")
     /\ Retire(r)
     /\ red' = [red EXCEPT ![r] = TRUE]
     /\ UNCHANGED <<proc, left, pool, cause, sig>>
 
+\* GT-POOL-START-RED: a start rejected once the process runs (its watch,
+\* its reaper's fork) kills the tree, then retires the row red.
+StartKill(r) ==
+    /\ Live
+    /\ proc[r] # "none"
+    /\ Move(r, "starting", "retired")
+    /\ Retire(r)
+    /\ proc' = [proc EXCEPT ![r] = "ended"]
+    /\ left' = [left EXCEPT ![r] = FALSE]
+    /\ red' = [red EXCEPT ![r] = TRUE]
+    /\ UNCHANGED <<pool, cause, sig>>
+
 Armed(r) ==
-    /\ Stepping
+    /\ Live
     /\ proc[r] # "none"
     /\ Move(r, "starting", "live")
     /\ UNCHANGED <<proc, left, scratch, retires, red, pool, cause, sig>>
@@ -212,8 +227,8 @@ Done ==
     /\ UNCHANGED vars
 
 RowStep(r) ==
-    \/ Spawn(r) \/ StartFail(r) \/ Armed(r) \/ Seen(r) \/ Finish(r)
-    \/ Held(r) \/ Reap(r) \/ Kill(r)
+    \/ Spawn(r) \/ StartFail(r) \/ StartKill(r) \/ Armed(r) \/ Seen(r)
+    \/ Finish(r) \/ Held(r) \/ Reap(r) \/ Kill(r)
 
 Next ==
     \/ \E r \in Rows : Start(r) \/ Exit(r) \/ LeftEnds(r) \/ RowStep(r)

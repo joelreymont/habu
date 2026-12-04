@@ -582,35 +582,36 @@ handle then passes.
 starts with no limit on how many run, and GT-POOL-DRAIN waiting for every
 one. A row moves STARTING (scratch made, then the spawn and the reaper) ->
 LIVE -> EXITED, when a step sees its exit watch -> DRAINING, its output read
--> RETIRED, its scratch removed and red recorded. A start that fails with
-EMFILE or fork's EAGAIN before any process runs retires the row red at once,
-with no wait and no retry. Output still open after the exit is held by
+-> RETIRED, its scratch removed and red recorded. A start the host rejects
+retires the row red at once, its tree killed first when the process already
+runs, with no wait and no retry. Output still open after the exit is held by
 something the row left behind: DRAINING -> KILLING, whose tree kill ends it,
-then back to DRAINING. When a step throws or answers a caught signal, every
-row not retired -> KILLING, and its tree is killed and its scratch removed;
-such a row is never reaped. The pool moves RUNNING -> DRAINING -> DONE0 or
-DONE1, or through the kill of every row to SIGNALLED or THROWN. The caller
-starts every row before it drains, one START at a time; the pool's other row
-steps may run while it is RUNNING too, which covers a START that steps. It
-proves that each row is retired once (RetiredOnce); that a row's scratch is
-removed only after its tree has ended (ScratchAfterTree); that GT-POOL-DRAIN
-returns only when every row is retired, exit 1 exactly when one is red
+then back to DRAINING. When a step or a START throws, or a step answers a
+caught signal, every row not retired -> KILLING, and its tree is killed and
+its scratch removed; such a row is never reaped. The pool moves RUNNING ->
+DRAINING -> DONE0 or DONE1, or through the kill of every row to SIGNALLED or
+THROWN. The caller starts every row before it drains, one START at a time;
+the pool's other row steps may run while it is RUNNING too, which covers
+GT-POOL-DRAIN-SOFT between groups and a caller's own GT-POOL-STEP. It proves
+that each row is retired once (RetiredOnce); that a row's scratch is removed
+only after its tree has ended (ScratchAfterTree); that GT-POOL-DRAIN returns
+only when every row is retired, exit 1 exactly when one is red
 (DrainReturns); that on a signal every tree has ended before the pool dies
 (SignalEndsTrees); and that DRAIN ends once every row's process ends
 (DrainEnds). The pool's steps and each row's process ending are weakly fair;
 what a row left behind may never end. A SIGKILL of the pool is left out. The
-bound is three rows: 15,248 distinct states in 2 s on neubau with four
-workers.
+bound is three rows: 15,248 distinct states.
 
 Check it from the repository root:
 
 ```sh
-~/.agents/bin/tlc-neubau spec GatePool.cfg GatePool.tla -workers 4
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/GatePool.cfg spec/GatePool.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Two mutants, each a copy of `GatePool.tla` with one change, must fail: the
+Three mutants, each a copy of `GatePool.tla` with one change, must fail: the
 scratch removed when a step sees the exit watch violates ScratchAfterTree,
 something the row left behind still running; DRAIN returning with a row
-still DRAINING violates DrainReturns.
+still DRAINING violates DrainReturns; StartKill leaving the process running
+violates ScratchAfterTree.
