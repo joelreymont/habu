@@ -1,7 +1,8 @@
 \ fmath-basis.f - exact binary64 basis scaling in `package FBASIS`: SCALE3 maps p
 \ to o + A diag(s) A^-1 (p-o) and rounds each coordinate once, to nearest even.
 \ The frame is twelve bit patterns by rows [a00 a01 a02 o0, ...], axes in the
-\ first three columns; scratch holds WORK-CELLS cells and must not overlap it.
+\ first three columns. The caller's contract: the frame span holds 12 cells
+\ and the scratch span WORK-CELLS cells, and the two do not overlap.
 \ 408 base-2^26 limbs hold every value: bit 0 is 2^LOW-EXP, five times -1074;
 \ a sum of 42 products of five finite doubles is below 2^(10496 + LOW-EXP),
 \ limb 404, and a denominator shifted up 52 bits is below limb 406.
@@ -98,13 +99,13 @@ $4000000 constant BASE
 : ZERO? ( ^cell -- bool )
    {: w:^ :}
    w PLEN-OFF cells + @ 1 = w PROD @ 0= and ;
+\ x is finite.
 : MUL-FACTOR ( ^cell r -- )
    {: w:^ x:r :}
    w ZERO? if exit then
    x IEEE754:F64>BITS {: bits:n :}
    bits 63 rshift w SIGN-OFF cells + @ xor w SIGN-OFF cells + !
    bits 52 rshift $7FF and {: exponent:n :}
-   exponent $7FF = if FMATH:E-DOMAIN throw then
    exponent 0<> if
       bits $FFFFFFFFFFFFF and $10000000000000 or
       exponent 1075 -
@@ -272,13 +273,16 @@ $4000000 constant BASE
    w NUM 1 w SHIFTED SHIFT
    w SHIFTED w DEN BUF-CMP {: cmp:n :}
    cmp 0 > cmp 0= quot 1 and 0<> and or if quot 1+ else quot then ;
+\ +inf's bits: a coordinate too large for a double answers its signed infinity.
+: INF ( -- n ) $7FF0000000000000 ;
+
 : PACK ( n n n -- n )
    {: quot:n rexp:n sign:n :}
    rexp -1022 < if quot sign or exit then
    quot $20000000000000 = if quot 1 rshift rexp 1+ else quot rexp then
    {: q:n e:n :}
    e 1023 + {: exponent:n :}
-   exponent $7FF >= if FMATH:E-OUTPUT throw then
+   exponent $7FF >= if INF sign or exit then
    exponent 52 lshift q $FFFFFFFFFFFFF and or sign or ;
 
 : RATIO-BITS ( ^cell n -- n )
@@ -288,7 +292,7 @@ $4000000 constant BASE
    ntop 0< if 0 exit then
    ntop dtop - {: rough:n :}
    w rough BELOW? if rough 1- else rough then {: rexp:n :}
-   rexp 1024 > if FMATH:E-OUTPUT throw then
+   rexp 1024 > if INF sign or exit then
    rexp -1075 < if sign exit then
    w rexp 52 - -1074 max ALIGN
    w w DIVIDE ROUND rexp sign PACK ;
@@ -337,24 +341,22 @@ $4000000 constant BASE
       sx sy sz j CHOOSE3 row j i N-COF
    loop loop ;
 
+\ A NaN made by an operation, for an input with no coordinate.
+: NAN ( -- r ) 0.0 0.0 f/ ;
+
+\ A singular frame answers a NaN.
 : COORD ( ^cell ^cell r r r r r r n -- r )
    {: w:^ frame:^ px:r py:r pz:r sx:r sy:r sz:r row:n :}
    w START
    w frame 1.0 D-TERMS
    w w DEN FINISH w DSIGN-OFF cells + !
    w DEN HIGH-BIT {: dtop:n :}
-   dtop 0< if FMATH:E-DOMAIN throw then
+   dtop 0< if NAN exit then
    w START
    w frame px py pz sx sy sz row N-TERMS
    w w NUM FINISH w NSIGN-OFF cells + !
    w dtop RATIO-BITS IEEE754:BITS>F64 ;
 
-: NO-OVERLAP? ( SPAN:span<cell> SPAN:span<cell> -- bool )
-   {: frame work :}
-   frame SPAN:BYTES SPAN:$ {: f:str :}
-   work SPAN:BYTES SPAN:$ {: w:str :}
-   f STR:DATA NULL-PTR - w STR:DATA NULL-PTR - {: fa:n wa:n :}
-   fa wa <= if wa fa - f STR:LEN >= else fa wa - w STR:LEN >= then ;
 : FINITE-FRAME? ( ^cell -- bool )
    {: frame:^ :}
    true 12 0 ?do
@@ -365,21 +367,16 @@ public
 
 2087 constant WORK-CELLS
 
-\ The length check and the header's limb bounds keep every offset the private
-\ words form inside the work buffer, so they address its cells directly.
+\ The spans' contracted lengths and the header's limb bounds keep every offset
+\ inside the work buffer. A nonfinite input or a singular frame answers three NaNs.
 : SCALE3 ( r r r SPAN:span<cell> r r r SPAN:span<cell> -- r r r )
    {: px:r py:r pz:r frame sx:r sy:r sz:r work :}
-   frame SPAN:CELL-LEN 12 < work SPAN:CELL-LEN WORK-CELLS < or if
-      FMATH:E-DOMAIN throw
-   then
-   frame 0 12 cells SPAN:SUB work 0 WORK-CELLS cells SPAN:SUB
-   NO-OVERLAP? 0= if FMATH:E-DOMAIN throw then
    px FMATH:FINITE? py FMATH:FINITE? and pz FMATH:FINITE? and
    sx FMATH:FINITE? and sy FMATH:FINITE? and sz FMATH:FINITE? and 0= if
-      FMATH:E-DOMAIN throw
+      NAN NAN NAN exit
    then
    frame 0 SPAN:CELL-AT work 0 SPAN:CELL-AT {: f:^ w:^ :}
-   f FINITE-FRAME? 0= if FMATH:E-DOMAIN throw then
+   f FINITE-FRAME? 0= if NAN NAN NAN exit then
    w PREPARE
    w f px py pz sx sy sz 0 COORD
    w f px py pz sx sy sz 1 COORD

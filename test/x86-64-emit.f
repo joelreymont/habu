@@ -10,7 +10,6 @@ require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
 require src/lib/error.f
-require src/lib/fmath.f                       \ FMATH:E-DOMAIN, borrowed for a malformed expected string
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 \ Own suite: the seam's sys.f redefines host syscall words.
@@ -28,9 +27,11 @@ using X64CODE
 using X64RT
 
 \ ---- comparing a byte span against its expected string -----------------------
+\ A malformed expected string matches no bytes: a non-hex digit is -1, which
+\ makes its byte negative.
 : HEX-DIGIT ( n -- n ) {: c:n :}
    c 48 >= c 57 <= and if c 48 - exit then
-   c 97 >= c 102 <= and 0= if FMATH:E-DOMAIN throw then
+   c 97 >= c 102 <= and 0= if -1 exit then
    c 97 - 10 + ;
 
 : HEX-BYTE ( ^u8 n -- n ) {: a:^ i:n :}
@@ -38,7 +39,7 @@ using X64RT
    a i 2 * 1 + + c@ HEX-DIGIT or ;
 
 : SPAN=HEX? ( str str -- bool ) {: ds:str es:str :}
-   es STR:LEN 2 mod 0<> if FMATH:E-DOMAIN throw then
+   es STR:LEN 2 mod 0<> if false exit then
    ds STR:LEN es STR:LEN 2 / <> if false exit then
    ds STR:LEN 0 ?do
       es STR:DATA i HEX-BYTE ds STR:DATA i + c@ <> if false unloop exit then
@@ -63,8 +64,8 @@ using X64RT
 create WANT WANT-CAP allot
 variable WANT-N
 
+\ es is well-formed lowercase hex: an even count of digits 0-9 and a-f.
 : E+ ( str -- ) {: es:str :}
-   es STR:LEN 2 mod 0<> if FMATH:E-DOMAIN throw then
    es STR:LEN 2 / 0 ?do
       WANT-N @ WANT-CAP >= if E-BUF-BOUNDS throw then
       es STR:DATA i HEX-BYTE WANT WANT-N @ + c!

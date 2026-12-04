@@ -7,7 +7,6 @@
 
 require src/lib/test/assert.f
 require src/arch/x86-64/asm.f
-require src/lib/fmath.f                       \ FMATH:E-DOMAIN, borrowed for a malformed expected string
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
@@ -23,11 +22,11 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
 
 : SINK-LEN ( -- n ) SINK VEC:COUNT ;
 
-\ A malformed expected string is a defect in this suite's own data, so it dies
-\ with FMATH:E-DOMAIN, the tree's "input outside this word's domain" code.
+\ A malformed expected string matches no bytes: a non-hex digit is -1, which
+\ makes its byte negative.
 : HEX-DIGIT ( n -- n ) {: c:n :}
    c 48 >= c 57 <= and if c 48 - exit then
-   c 97 >= c 102 <= and 0= if FMATH:E-DOMAIN throw then
+   c 97 >= c 102 <= and 0= if -1 exit then
    c 97 - 10 + ;
 
 : HEX-BYTE ( ^u8 n -- n ) {: a:^ i:n :}
@@ -35,7 +34,7 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    a i 2 * 1 + + c@ HEX-DIGIT or ;
 
 : SPAN=HEX? ( str str -- bool ) {: d:str e:str :}
-   e STR:LEN 2 mod 0<> if FMATH:E-DOMAIN throw then
+   e STR:LEN 2 mod 0<> if false exit then
    d STR:LEN e STR:LEN 2 / <> if false exit then
    d STR:LEN 0 ?do
       e STR:DATA i HEX-BYTE d STR:DATA i + c@ <>

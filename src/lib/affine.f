@@ -66,8 +66,7 @@ public
 \ Replaces the transform T at m by R∘T, R the right-handed rotation by angle
 \ radians about the line through px py pz with direction dx dy dz, whose unit
 \ length is the caller's contract: A becomes R A and t becomes
-\ R (t - p) + p. An angle outside FMATH:SIN's domain is FMATH:E-DOMAIN,
-\ with m unchanged.
+\ R (t - p) + p. A NaN or infinite angle makes every entry of m a NaN.
 : ROTATE ( ^r r r r r r r r -- )
    {: m:^ px:r py:r pz:r dx:r dy:r dz:r angle:r :}
    dx dy dz angle RODRIGUES

@@ -1,14 +1,13 @@
-\ Observable exact basis maps, final rounding, and rejected
-\ domains. SCALE3 is checked against exact rationals: the
+\ Observable exact basis maps, final rounding, and the answers
+\ to nonfinite inputs. SCALE3 is checked against exact rationals: the
 \ frame is 2^a times an integer matrix M, entries in
 \ [-8, 8], with origin O*2^k; p is P*2^k and s is S*2^js,
 \ |O| and |P| below 2^20, |S| <= 16, js in [-8, 8]. With
 \ W = M diag(S) adj(M) (P - O), coordinate i is
 \ (O_i det M + W_i 2^js) / det M times 2^k, numerator and
 \ denominator integers below 2^53, so one IEEE division
-\ rounds it once. A singular M is rejected. Every case
+\ rounds it once. A singular M answers three NaNs. Every case
 \ starts from scratch full of set bits.
-require src/lib/fmath.f
 require src/lib/test/assert.f
 require src/lib/fmath-basis.f
 require src/lib/ieee754.f
@@ -184,11 +183,12 @@ TYPED-VARIABLE SCALE-RUN PROP:config
    loop
    FBASIS:WORK-CELLS 0 ?do -1 WORK i SPAN:CELL! loop ;
 
+: NAN3? ( r r r -- bool ) {: x:r y:r z:r :}
+   x x f= 0=  y y f= 0= and  z z f= 0= and ;
+
 : SCALE-OK? ( -- bool )
    DRAW DETERMINANT DET !
-   DET @ 0= if
-      [: CALL drop drop drop ;] catch FMATH:E-DOMAIN = exit
-   then
+   DET @ 0= if CALL NAN3? exit then
    MAP CALL {: x:r y:r z:r :}
    x 0 WANT f=  y 1 WANT f= and  z 2 WANT f= and ;
 
@@ -197,30 +197,36 @@ TYPED-VARIABLE SCALE-RUN PROP:config
    PROP:DEFAULT-SEED SCALE-RUN PROP-CONFIG:SEED !
    SCALE-RUN [: SCALE-OK? ;] PROP:CHECK TTRUE ;
 
+\ A nonfinite frame entry or point answers three NaNs, and so does a singular
+\ frame.
 : NONFINITE ( -- )
    IDENTITY $7FF0000000000000 BITS 0 SET
-   1.0 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3
-   drop drop drop ;
+   1.0 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3 NAN3? TTRUE
+   IDENTITY
+   0.0 0.0 f/ 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3 NAN3? TTRUE
+   IDENTITY 0.0 10 SET
+   1.0 2.0 3.0 FRAME 2.0 1.0 1.0 WORK FBASIS:SCALE3 NAN3? TTRUE ;
+
+\ A coordinate past the largest double answers its signed infinity: in 2^1024's
+\ binade, and above it.
 : OVERFLOW ( -- )
    IDENTITY
    $7FEFFFFFFFFFFFFF BITS 0.0 0.0 FRAME
-   2.0 1.0 1.0 WORK FBASIS:SCALE3 drop drop drop ;
-: ALIAS ( -- )
-   1.0 IEEE754:F64>BITS WORK 0 SPAN:CELL!
-   0.0 0.0 0.0 WORK 0 12 cells SPAN:SUB
-   1.0 1.0 1.0 WORK FBASIS:SCALE3 drop drop drop ;
-
-: REJECTIONS ( -- )
-   [: NONFINITE ;] FMATH:E-DOMAIN TTHROWSQ
-   [: OVERFLOW ;] FMATH:E-OUTPUT TTHROWSQ
-   [: ALIAS ;] FMATH:E-DOMAIN TTHROWSQ
-   WORK 0 SPAN:CELL@ $3FF0000000000000 T= ;
+   2.0 1.0 1.0 WORK FBASIS:SCALE3
+   IEEE754:F64>BITS 0 T=
+   IEEE754:F64>BITS 0 T=
+   IEEE754:F64>BITS $7FF0000000000000 T=
+   $FFEFFFFFFFFFFFFF BITS 0.0 0.0 FRAME
+   4.0 1.0 1.0 WORK FBASIS:SCALE3
+   IEEE754:F64>BITS 0 T=
+   IEEE754:F64>BITS 0 T=
+   IEEE754:F64>BITS $FFF0000000000000 T= ;
 
 public
 : RUN ( -- )
    T-RESET
    TINY-AND-PIVOT ROTATED-AXIS UNDERFLOW-RECOVERY SUBNORMAL-TIE
-   SCALE-PROPERTY REJECTIONS
+   SCALE-PROPERTY NONFINITE OVERFLOW
    T-REPORT ;
 
 ;package

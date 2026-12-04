@@ -1,8 +1,9 @@
 \ fmath.f - integer roots, rounded integer quotients, greatest common divisors
 \ and transcendental floats in checked Habu, without libm. SIN and COS carry
-\ fdlibm's kernels and its three-piece pi/2 reduction, and ACOS is fdlibm's arc
-\ cosine; FLN uses an atanh series and FPOW is exp(exponent * ln(base)): an
-\ approximation, not a correctly rounded libm.
+\ fdlibm's kernels and its three-piece pi/2 reduction below 1647100 and TAN's
+\ reduction and kernel from there, and ACOS is fdlibm's arc cosine; FLN uses
+\ an atanh series and FPOW is exp(exponent * ln(base)): an approximation, not
+\ a correctly rounded libm.
 \ ATAN2, TAN and ASIN are correctly rounded, their fast paths CORE-MATH's
 \ cr_atan2, cr_tan and cr_asin. For ATAN2, with a the larger and b the smaller
 \ of |x| and |y|, and t0 = j/64 nearest b/a,
@@ -59,7 +60,8 @@
 \    from every rounding boundary, so some pass agrees.
 \ TAN's fast path reduces |x|/(2 pi) modulo 1/4, folded at 1/8, to
 \ R = i/2^11 + h + l, by a double-double 1/(2 pi) up to 0x1.921fb54442d17p+2 and
-\ by 1280 bits of it above, and divides sin 2 pi R by cos 2 pi R, or the
+\ by 1280 bits of it above, there taking the quarter and the fold off the
+\ 128-bit integer fraction, and divides sin 2 pi R by cos 2 pi R, or the
 \ reverse, each from the table point i/2^11 and short polynomials in
 \ double-double. tan.c's comments and tan.sage bound the quotient's relative
 \ error by 2^-65.864 unless i = 0 and h < 2^-37; the answer stands when both
@@ -80,6 +82,16 @@
 \ (Lindemann-Weierstrass). No rounding boundary lies inside a unit of 2^-G:
 \ |tan x| > 2^-60 there (tan x > x below 1, and CORE-MATH's tan.wc gives its
 \ least value above).
+\ SIN and COS at |x| >= 1647100 round sin 2 pi R and cos 2 pi R, picked and
+\ signed by the quarter, and are within 1 ulp of correctly rounded. The
+\ fraction is good to 2^-128 and h + l carries its leading 106 bits, so R errs
+\ by less than 2^-128 + 2^-105 R. A continued-fraction search over every
+\ binade puts no double nearer a multiple of pi/2 than 7506AC5B262CA1FF
+\ (6381956970095103 2^797), at 2^-60.89, so R >= 2^-63.55 and R's relative
+\ error is below 2^-64.4; at t = 2 pi R <= pi/4 the sine's and cosine's are no
+\ larger, as t cot t <= 1 and t tan t < 1. With tan.c's 2^-67.777 and
+\ 2^-68.073 for the double-double sums, each lies within 2^-64.2 of its value,
+\ 2^-11.2 of a unit in its last place, before the one rounding.
 \ ASIN's first stage takes asin x = x P_j(x^2 - j/128), j = round(128 x^2),
 \ for |x| <= 1/2, and past 1/2, asin x = sign(x) pi/2 + z P_j(t/4 - j/128)
 \ for t = 2 - 2|x|, z = -sign(x) sqrt t and j = round(32 t): 33 polynomials
@@ -113,8 +125,16 @@
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
-\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2, TAN and ASIN.
-\ Sampled accuracy: FLN-ACC. Error bounds: BOUND-INPUTS.
+\ Where DEG-REDUCE's s is 0 in radians, SINCOS-DEG-BOUND's values are exactly
+\ 1, 0 or -1, every zero +0.0, and each bound DEG>RAD's bound of |s| plus the
+\ input error in radians, which is the input error alone at s = 0. Otherwise
+\ each bound adds outward TRIG-BOUND of the value, DEG>RAD's bound of |s| and
+\ the input error in radians. Where 90 - x is exact, cos x and sin(90 - x)
+\ give the same bits; sin(-x) is -sin x, and the four quarters of one s give
+\ the same magnitudes.
+\ Errors: E-MEM-MAP from ATAN2, TAN and ASIN. E-DOMAIN and E-OUTPUT are declared
+\ for callers that name them; no FMATH word throws them.
+\ Sampled accuracy: FLN-ACC.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
 \ state. TASK-LOCAL: ATAN2's, TAN's and ASIN's work buffers, through
 \ MEM:WITH-BYTES.
@@ -134,10 +154,9 @@ package FMATH
 
 public
 
-\ Underflow may return zero.
--9020 s" an invalid root or logarithm input, an FPOW base that is not positive and finite, zero to the zero included, or an exponent that is not finite, an ACOS or ASIN input outside [-1, 1], a SIN or COS argument of magnitude 1647100 or more, a negative absolute error given to a *-BOUND word, a zero FMOD divisor, or a nonfinite input to a word other than FINITE? and the IEEE wrappers ADD..FMIN"
+-9020 s" an argument outside the function's domain"
    ERROR:CODE E-DOMAIN
--9021 s" an overflowing power, a nonfinite intermediate exponent product or an out-of-range FROUND, FFLOOR or FCEIL"
+-9021 s" a result the double format cannot hold"
    ERROR:CODE E-OUTPUT
 
 \ Whether r is finite: a finite r times zero is zero, while an infinity or a
@@ -145,6 +164,10 @@ public
 : FINITE? ( r -- bool ) 0.0 f* f0= ;
 
 private
+
+\ A quiet NaN for an invalid operation on r: r - r is NaN for an infinity or
+\ a NaN, whose payload it keeps, and 0 / 0 is NaN for a finite r.
+: INVALID ( r -- r ) dup f- dup f/ ;
 
 \ exp(r) for |r| <= ln2/2 via degree-6 Horner (error ~ r^7/5040 ~ 1e-8)
 : FEXP-POLY ( r -- r ) {: r:r :}
@@ -204,19 +227,6 @@ private
 : FLN-INNER ( r -- r )
    0 FLN-REDUCE {: unit:r exponent:n :}
    unit FLN-UNIT exponent s>f 0.6931471805599453 f* f+ ;
-
-: FRESULT ( r -- r )
-   dup FINITE? 0= if E-OUTPUT throw then ;
-
-
-\ 2^63, the first binary64 above every cell.
-: ROUND-LIMIT ( -- r ) $43E0000000000000 IEEE754:BITS>F64 ;
-
-: ROUND-DOMAIN ( r -- ) {: value:r :}
-   value FINITE? 0= if E-DOMAIN throw then
-   value ROUND-LIMIT f>= value ROUND-LIMIT fnegate f< or if E-OUTPUT throw then ;
-
-
 
 \ fdlibm's __kernel_sin / __kernel_cos and its medium-argument reduction
 \ (__ieee754_rem_pio2: Cody-Waite in three pieces of pi/2), in checked binary64.
@@ -315,10 +325,6 @@ $413921FC00000000 constant MEDIUM-BITS
    x f0< if y0 fnegate y1 fnegate n negate exit then
    y0 y1 n ;
 
-: TRIG-DOMAIN ( r -- ) {: x:r :}
-   x FINITE? 0= if E-DOMAIN throw then
-   x ABS-BITS MEDIUM-BITS >= if E-DOMAIN throw then ;
-
 \ 2^k for -1074 <= k <= 1023, exact: the subnormal ones are a shifted bit.
 : POW2 ( n -- r ) {: k:n :}
    k -1022 < if 1 k 1074 + lshift IEEE754:BITS>F64 exit then
@@ -331,7 +337,7 @@ $413921FC00000000 constant MEDIUM-BITS
 -2200 constant LDEXP-MIN
 
 : LDEXP-STEPS ( r n -- r ) {: x:r n:n :}
-   n 1023 > if x 1023 POW2 f* FRESULT n 1023 - recurse exit then
+   n 1023 > if x 1023 POW2 f* n 1023 - recurse exit then
    n -1074 < if x -1022 POW2 f* n 1022 + recurse exit then
    x n POW2 f* ;
 
@@ -380,6 +386,15 @@ $10000000000000 constant HIDDEN-BIT
 
 : SIGN-BITS ( r -- n ) IEEE754:F64>BITS $8000000000000000 and ;
 
+\ FMOD of x and y, one of them a NaN or an infinity.
+: FMOD-SPECIAL ( r r -- r ) {: x:r y:r :}
+   x FINITE? y y f= and if x exit then
+   x y f+ INVALID ;
+
+\ Whether r has no fraction to round: |r| at least 2^52, an infinity or a NaN,
+\ which f>s answers alone; below 2^52 a step from its truncation stays a cell.
+: NO-FRACTION? ( r -- bool ) ABS-BITS $4330000000000000 >= ;
+
 public
 
 \ Binary64 arithmetic for callers whose admitted vocabulary excludes the
@@ -414,52 +429,53 @@ public
    b b f= if b exit then
    a b f+ ;
 
-\ Compare the fractional part before rounding; adding 0.5 first can round a
-\ binary64 value immediately below the halfway point up to the next integer.
+\ The fraction is compared before rounding: adding 0.5 first can round the value
+\ just below a half up. Past a cell r saturates, as f>s does; a NaN answers 0.
 : FROUND ( r -- n ) {: value:r :}
-   value ROUND-DOMAIN
    value f>s {: whole:n :}
+   value NO-FRACTION? if whole exit then
    value whole s>f f- {: fraction:r :}
    fraction 0.5 f>= if whole 1+ exit then
    fraction -0.5 f<= if whole 1- exit then
    whole ;
 
 \ The largest integer not above r; f>s truncates toward zero, so a value below
-\ its truncation steps down one. A binary64 at or above 2^52 in magnitude is
-\ integral, so the step never leaves the cell.
+\ its truncation steps down one. Saturation and NaN as FROUND.
 : FFLOOR ( r -- n ) {: value:r :}
-   value ROUND-DOMAIN
    value f>s {: whole:n :}
+   value NO-FRACTION? if whole exit then
    whole s>f value f> if whole 1- exit then
    whole ;
 
 \ The smallest integer not below r, as FFLOOR with the step up.
 : FCEIL ( r -- n ) {: value:r :}
-   value ROUND-DOMAIN
    value f>s {: whole:n :}
+   value NO-FRACTION? if whole exit then
    whole s>f value f< if whole 1+ exit then
    whole ;
 
-\ x - n*y for n = trunc(x/y), exact, with x's sign: a zero keeps its sign.
+\ x - n*y for n = trunc(x/y), exact, with x's sign, a zero's kept. A NaN, an
+\ infinite x or a zero y answers NaN; a finite x by an infinite y answers x.
 : FMOD ( r r -- r )
    {: x:r y:r :}
-   x FINITE? y FINITE? and 0= if E-DOMAIN throw then
-   y f0= if E-DOMAIN throw then
+   x FINITE? y FINITE? and 0= if x y FMOD-SPECIAL exit then
+   y f0= if x INVALID exit then
    x ABS-BITS y ABS-BITS < if x exit then
    x SPLIT y SPLIT REDUCE {: m:n e:n :}
    m 0= if x SIGN-BITS IEEE754:BITS>F64 exit then
    m e NORMALISE PACK x SIGN-BITS or IEEE754:BITS>F64 ;
 
+\ exp(x); +inf for +inf, +0 for -inf, NaN for a NaN.
 : FEXP ( r -- r ) {: x:r :}
-   x FINITE? 0= if E-DOMAIN throw then
+   x x f= 0= if x INVALID exit then
    \ Clamp before FROUND: even a finite x can exceed the integer range or
    \ request trillions of scaling steps. Reduced k stays in [-1075,1024].
    x 709.782712893384 f> if $7FF0000000000000 IEEE754:BITS>F64 exit then
    x -745.1332191019411 f< if 0.0 exit then
    x  x 1.4426950408889634 f* FROUND  FEXP-K ;
 
+\ n >= 0 is the caller's contract.
 : ISQRT-FLOOR ( n -- n )
-   dup 0 < if E-DOMAIN throw then
    dup 2 < if exit then
    4294967296 ISQRT-ITER ;
 
@@ -483,48 +499,81 @@ public
    b 0= if a exit then
    b  a b mod  RECURSE ;
 
+private
+
+\ FLN of a NaN, an infinity, a zero or a negative x.
+: FLN-SPECIAL ( r -- r ) {: x:r :}
+   x f0= if $FFF0000000000000 IEEE754:BITS>F64 exit then
+   x 0.0 f> if x exit then
+   x INVALID ;
+
+\ Whether r is a finite integer.
+: INTEGRAL? ( r -- bool ) {: r:r :}
+   r FINITE? 0= if false exit then
+   r fabs 52 POW2 f>= if true exit then
+   r f>s s>f r f= ;
+
+\ Whether r is an odd integer; every binary64 of magnitude 2^53 or more is even.
+: ODD-INTEGER? ( r -- bool ) {: r:r :}
+   r fabs 53 POW2 f< 0= if false exit then
+   r f>s {: n:n :}
+   n s>f r f= n 1 and 0<> and ;
+
+\ A negative finite base to a finite integer power: FPOW answers |base|'s
+\ power, negated for an odd exponent.
+: SIGNED-POWER? ( r r -- bool ) {: base:r exponent:r :}
+   base FINITE? base f0< and exponent INTEGRAL? and ;
+
+\ A base other than +1 to an infinite power: +inf when |base| < 1 and the
+\ exponent is -inf or |base| > 1 and it is +inf, else +0; 1 for base -1.
+: POWER-INF-EXPONENT ( r r -- r ) {: base:r exponent:r :}
+   base fabs 1.0 f= if 1.0 exit then
+   base fabs 1.0 f< exponent f0< xor if 0 else $7FF0000000000000 then
+   IEEE754:BITS>F64 ;
+
+\ A zero or infinite base to a finite nonzero power: +inf for 0^negative and
+\ inf^positive, else +0; an odd integer exponent gives the base's sign.
+: POWER-EDGE-BASE ( r r -- r ) {: base:r exponent:r :}
+   base f0= exponent f0< xor if 0 else $7FF0000000000000 then
+   exponent ODD-INTEGER? if base SIGN-BITS or then
+   IEEE754:BITS>F64 ;
+
+\ FPOW as C17 Annex F.10.4.4 gives it for a base and exponent that are not a
+\ positive finite base and a finite exponent, and not SIGNED-POWER?.
+: FPOW-SPECIAL ( r r -- r ) {: base:r exponent:r :}
+   exponent f0= base 1.0 f= or if 1.0 exit then
+   base base f= exponent exponent f= and 0= if base exponent f+ exit then
+   exponent FINITE? 0= if base exponent POWER-INF-EXPONENT exit then
+   base FINITE? base f0= 0= and if base INVALID exit then
+   base exponent POWER-EDGE-BASE ;
+
+public
+
+\ The natural logarithm: -inf for +-0, +inf for +inf, NaN for a NaN or x < 0.
 : FLN ( r -- r ) {: value:r :}
-   value POSITIVE-FINITE? 0= if E-DOMAIN throw then
+   value POSITIVE-FINITE? 0= if value FLN-SPECIAL exit then
    value FLN-INNER ;
 
+\ base to the power exponent as C17 Annex F.10.4.4: overflow +inf, underflow +0,
+\ each negated for a negative base to an odd integer power.
 : FPOW ( r r -- r ) {: base:r exponent:r :}
-   base POSITIVE-FINITE? 0= if E-DOMAIN throw then
-   exponent FINITE? 0= if E-DOMAIN throw then
+   base POSITIVE-FINITE? exponent FINITE? and 0= if
+      base exponent SIGNED-POWER? 0= if base exponent FPOW-SPECIAL exit then
+      base fnegate exponent RECURSE
+      exponent ODD-INTEGER? if fnegate then exit
+   then
    exponent f0= if 1.0 exit then
    base 1.0 f= if 1.0 exit then
    exponent 1.0 f= if base exit then
    base FLN-INNER exponent f* {: power:r :}
-   power FINITE? 0= if E-OUTPUT throw then
-   power 709.782712893384 f> if E-OUTPUT throw then
+   power 709.782712893384 f> if $7FF0000000000000 IEEE754:BITS>F64 exit then
    \ Values below half the least subnormal round to zero. Clamping also keeps
    \ FEXP's integer range reduction from attempting an unbounded loop.
    power -745.1332191019411 f< if 0.0 exit then
-   power power 1.4426950408889634 f* FROUND FEXP-SCALED FRESULT ;
+   power power 1.4426950408889634 f* FROUND FEXP-SCALED ;
 
 
 : PI ( -- r ) $400921FB54442D18 IEEE754:BITS>F64 ;
-
-\ SIN and COS are within 1 ulp of correctly rounded; a
-\ finite |x| of 1647100 or more is E-DOMAIN.
-: SIN ( r -- r ) {: x:r :}
-   x TRIG-DOMAIN
-   x ABS-BITS PIO4-BITS < if x KSIN-DIRECT exit then
-   x PIO2-REDUCE {: y0:r y1:r n:n :}
-   n 3 and {: q:n :}
-   q 0 = if y0 y1 KSIN exit then
-   q 1 = if y0 y1 KCOS exit then
-   q 2 = if y0 y1 KSIN fnegate exit then
-   y0 y1 KCOS fnegate ;
-
-: COS ( r -- r ) {: x:r :}
-   x TRIG-DOMAIN
-   x ABS-BITS PIO4-BITS < if x 0.0 KCOS exit then
-   x PIO2-REDUCE {: y0:r y1:r n:n :}
-   n 3 and {: q:n :}
-   q 0 = if y0 y1 KCOS exit then
-   q 1 = if y0 y1 KSIN fnegate exit then
-   q 2 = if y0 y1 KCOS fnegate exit then
-   y0 y1 KSIN ;
 
 private
 
@@ -585,13 +634,11 @@ $3C60000100000000 constant ACOS-TINY-BITS \ below: (fdlibm 0x3c600000) pi/2
 
 public
 
-\ The arc cosine of x in radians, in [0, PI], bit for bit fdlibm's
-\ __ieee754_acos (e_acos.c).
-\ As fdlibm gives them, ACOS(1) = +0, ACOS(-1) = PI and ACOS(0) = pi/2
-\ rounded. A nonfinite x or |x| > 1 throws E-DOMAIN before any arithmetic.
+\ The arc cosine in [0, PI], bit for bit fdlibm's __ieee754_acos: ACOS(1) = +0,
+\ ACOS(-1) = PI. A NaN, an infinity or |x| > 1 answers NaN.
 : ACOS ( r -- r )
    {: x:r :}
-   x ABS-BITS ONE-BITS > if E-DOMAIN throw then
+   x ABS-BITS ONE-BITS > if x INVALID exit then
    x 1.0 f= if 0.0 exit then
    x -1.0 f= if PI 2.0 PIO2-LO f* f+ exit then
    x ABS-BITS HALF-BITS < if x ACOS-SMALL exit then
@@ -1029,12 +1076,26 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    fh fl a b t0 sgn SECOND-STAGE if exit then drop
    y x ATAN2-SLOW ;
 
+\ |atan2 y x|'s bits for y or x infinite, neither a NaN, as C Annex F gives
+\ it: pi/4 or 3pi/4 for both infinite, pi/2 for y alone, 0 or pi for x alone.
+: ATAN2-INF-BITS ( r r -- n ) {: y:r x:r :}
+   y FINITE? if x f0< if $400921FB54442D18 else 0 then exit then
+   x FINITE? if $3FF921FB54442D18 exit then
+   x f0< if $4002D97C7F3321D2 exit then
+   $3FE921FB54442D18 ;
+
+\ atan2 with y or x a NaN or an infinity: NaN for a NaN, else y's sign on
+\ ATAN2-INF-BITS.
+: ATAN2-NONFINITE ( r r -- r ) {: y:r x:r :}
+   y y f= x x f= and 0= if y x f+ exit then
+   y x ATAN2-INF-BITS y SIGN-BITS or IEEE754:BITS>F64 ;
+
 public
 
 \ The angle of (x, y) from the positive x axis in [-PI, PI], y first, correctly
-\ rounded; zeros as C Annex F. A NaN or infinite argument throws E-DOMAIN.
+\ rounded; zeros, infinities and NaNs as C Annex F.
 : ATAN2 ( r r -- r ) {: y:r x:r :}
-   y FINITE? x FINITE? and 0= if E-DOMAIN throw then
+   y FINITE? x FINITE? and 0= if y x ATAN2-NONFINITE exit then
    y IEEE754:F64>BITS 0< {: y-neg:bool :}
    y f0= if
       x IEEE754:F64>BITS 0< 0= if y exit then
@@ -1412,21 +1473,47 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
    f 52 lshift  d 12 rshift  or TRIG-BITS
    d 52 lshift  f TRUNC-DOUBLE ;
 
-\ x/(2 pi) modulo 1, |x| above 0x1.d12ed0af1a27ep-27, as h + l: 1/(2 pi) as a
-\ double-double up to 0x1.921fb54442d17p+2, the table's words above.
-: FRACTION-HL ( r -- r r )
+\ x/(2 pi), x above 0x1.d12ed0af1a27ep-27 and up to 0x1.921fb54442d17p+2, as
+\ h + l by a double-double 1/(2 pi).
+: NEAR-HL ( r -- r r )
    {: x:r :}
-   x $401921FB54442D17 TRIG-BITS f> if x WIDE-FRACTION SET-DD exit then
    $3FC45F306DC9C883 TRIG-BITS {: ch:r :}
    ch x f* {: h:r :}
    h  $BC66B01EC5417056 TRIG-BITS x  ch x h fnegate fma  fma ;
 
-\ ( x -- h l i ): x/(2 pi) modulo 1 = i/2^11 + h + l, 0 <= h < 2^-11.
-: REDUCE-FAST ( r -- r r n )
+\ ( h l i -- h l i reflected ): R past 1/8 taken as 1/4 - R.
+: TAN-REFLECT ( r r n -- r r n bool )
+   {: h:r l:r i:n :}
+   i $100 and 0= if h l i false exit then
+   $3F40000000000000 TRIG-BITS h f-  l fnegate  $1FF i -  true ;
+
+\ ( r1 r0 -- r1 r0 flip ): a quarter's fraction r1 2^64 + r0 below 2^126,
+\ taken as 2^126 less it from 2^125 up.
+: REFLECT-REST ( n n -- n n bool )
+   {: r1:n r0:n :}
+   r1 $2000000000000000 and 0= if r1 r0 false exit then
+   $4000000000000000 r1 -  r0 0<> bool>n +  r0 negate  true ;
+
+\ REDUCE-FAST above 0x1.921fb54442d17p+2: the quarter and the fold come off
+\ the 128-bit integer fraction, so R keeps every bit down to 2^-128.
+: WIDE-REDUCE ( r -- r r n n bool )
    {: x:r :}
-   x FRACTION-HL {: h:r l:r :}
-   h 2048.0 f* f>s {: i:n :}
-   i s>f  $BF40000000000000 TRIG-BITS  h fma  l  i ;
+   x WIDE-FRACTION {: c1:n c0:n :}
+   c1 $3FFFFFFFFFFFFFFF and c0 REFLECT-REST {: r1:n r0:n flip:bool :}
+   r1 r0 SET-DD {: h:r l:r :}
+   h 2048.0 f* f>s 255 min {: i:n :}
+   i s>f  $BF40000000000000 TRIG-BITS  h fma  l  i  c1 62 rshift  flip ;
+
+\ ( x -- h l i q flip ): x/(2 pi) mod 1 = q/4 + R, or q/4 + 1/4 - R for flip;
+\ R = i/2^11 + h + l <= 1/8, 0 <= h <= 2^-11; |x| above 0x1.d12ed0af1a27ep-27.
+: REDUCE-FAST ( r -- r r n n bool )
+   {: x:r :}
+   x $401921FB54442D17 TRIG-BITS f> if x WIDE-REDUCE exit then
+   x NEAR-HL {: h0:r l0:r :}
+   h0 2048.0 f* f>s {: i0:n :}
+   i0 s>f  $BF40000000000000 TRIG-BITS  h0 fma  l0
+   i0 $1FF and TAN-REFLECT {: h:r l:r i:n flip:bool :}
+   h l i  i0 9 rshift  flip ;
 
 \ a (bh + bl) as h + l, its error below ulp(l).
 : S-MUL ( r r r -- r r )
@@ -1471,39 +1558,68 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
    p q FAST-TWO-SUM {: h:r t:r :}
    h  t pl ql f+ f+ ;
 
-\ ( h l i cot -- h l ): tan 2 pi R, or its reciprocal for cot, at
-\ R = i/2^11 + h + l: sin 2 pi R and cos 2 pi R from row i and the polynomials.
-: TAN-KERNEL ( r r n bool -- r r )
-   {: h0:r l0:r i:n cot:bool :}
+\ ( h l i -- sh sl ch cl ): sin 2 pi R and cos 2 pi R at R = i/2^11 + h + l,
+\ from row i and the polynomials.
+: SINCOS-KERNEL ( r r n -- r r r r )
+   {: h0:r l0:r i:n :}
    i SC-ROW {: d:r s0:r c0:r :}
    h0 d f-  l0 FAST-TWO-SUM {: h:r l:r :}
    h h f* {: uh:r :}
    h h f+  l  h h uh fnegate fma  fma {: ul:r :}
    h l uh ul SIN-FAST {: sh:r sl:r :}
    uh ul COS-FAST {: ch:r cl:r :}
-   s0 ch cl c0 sh sl MIXED-SUM {: h1:r l1:r :}
-   c0 ch cl s0 fnegate sh sl MIXED-SUM {: h2:r l2:r :}
-   cot if h2 l2 h1 l1 else h1 l1 h2 l2 then DD-DIV ;
+   s0 ch cl c0 sh sl MIXED-SUM
+   c0 ch cl s0 fnegate sh sl MIXED-SUM ;
 
-\ ( h l i -- h l i reflected ): R past 1/8 taken as 1/4 - R.
-: TAN-REFLECT ( r r n -- r r n bool )
-   {: h:r l:r i:n :}
-   i $100 and 0= if h l i false exit then
-   $3F40000000000000 TRIG-BITS h f-  l fnegate  $1FF i -  true ;
+\ ( h l i cot -- h l ): tan 2 pi R, or its reciprocal for cot.
+: TAN-KERNEL ( r r n bool -- r r )
+   {: h:r l:r i:n cot:bool :}
+   h l i SINCOS-KERNEL {: h1:r l1:r h2:r l2:r :}
+   cot if h2 l2 h1 l1 else h1 l1 h2 l2 then DD-DIV ;
 
 \ ( x -- r bool ): the fast path's answer, and whether both ends of its error
 \ bound, |x| above 0x1.d12ed0af1a27ep-27, round alike.
 : TAN-FAST ( r -- r bool )
    {: x:r :}
-   x fabs REDUCE-FAST {: h0:r l0:r i0:n :}
-   i0 9 rshift 1 and 1 = {: half:bool :}
-   h0 l0 i0 $1FF and TAN-REFLECT {: h:r l:r i:n reflected:bool :}
+   x fabs REDUCE-FAST {: h:r l:r i:n q:n reflected:bool :}
+   q 1 and 1 = {: half:bool :}
    i 0= h $3DA0000000000000 TRIG-BITS f< and if 0.0 false exit then
    h l i half reflected xor TAN-KERNEL {: th:r tl:r :}
    half x f0< xor if th fnegate tl fnegate else th tl then {: sh:r sl:r :}
    sh $3BD1A00000000000 TRIG-BITS f* {: err:r :}
    sh sl err f- f+ {: lb:r :}  sh sl err f+ f+ {: ub:r :}
    ub  lb ub f= ;
+
+\ ( |x| -- s c q ): sin t and cos t, each h + l rounded, for |x| = q pi/2 + t
+\ modulo 2 pi, 0 <= t < pi/2.
+: WIDE-SINCOS ( r -- r r n )
+   {: a:r :}
+   a REDUCE-FAST {: h:r l:r i:n q:n flip:bool :}
+   h l i SINCOS-KERNEL {: sh:r sl:r ch:r cl:r :}
+   sh sl f+ {: s:r :}  ch cl f+ {: c:r :}
+   flip if c s else s c then  q ;
+
+\ sin(t + q pi/2) from sin t and cos t.
+: QUARTER-SIN ( r r n -- r )
+   {: s:r c:r q:n :}
+   q 3 and {: k:n :}
+   k 0 = if s exit then
+   k 1 = if c exit then
+   k 2 = if s fnegate exit then
+   c fnegate ;
+
+\ SIN and COS at |x| >= 1647100 by the header's argument; NaN for a NaN or
+\ infinite x.
+: SIN-WIDE ( r -- r )
+   {: x:r :}
+   x FINITE? 0= if x x f- exit then
+   x fabs WIDE-SINCOS QUARTER-SIN
+   x f0< if fnegate then ;
+
+: COS-WIDE ( r -- r )
+   {: x:r :}
+   x FINITE? 0= if x x f- exit then
+   x fabs WIDE-SINCOS 1+ QUARTER-SIN ;
 
 \ 4/pi into W-LO and W-HI, from P-LO and P-HI at the same fraction bits.
 : FOUR-BY-PI ( ^u8 -- )
@@ -1639,11 +1755,33 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
 
 public
 
-\ The tangent of x radians, correctly rounded; tan(+-0) = +-0. A NaN or
-\ infinite argument throws E-DOMAIN.
+\ SIN and COS are within 1 ulp of correctly rounded; a NaN or infinite x
+\ answers NaN.
+: SIN ( r -- r ) {: x:r :}
+   x ABS-BITS PIO4-BITS < if x KSIN-DIRECT exit then
+   x ABS-BITS MEDIUM-BITS >= if x SIN-WIDE exit then
+   x PIO2-REDUCE {: y0:r y1:r n:n :}
+   n 3 and {: q:n :}
+   q 0 = if y0 y1 KSIN exit then
+   q 1 = if y0 y1 KCOS exit then
+   q 2 = if y0 y1 KSIN fnegate exit then
+   y0 y1 KCOS fnegate ;
+
+: COS ( r -- r ) {: x:r :}
+   x ABS-BITS PIO4-BITS < if x 0.0 KCOS exit then
+   x ABS-BITS MEDIUM-BITS >= if x COS-WIDE exit then
+   x PIO2-REDUCE {: y0:r y1:r n:n :}
+   n 3 and {: q:n :}
+   q 0 = if y0 y1 KCOS exit then
+   q 1 = if y0 y1 KSIN fnegate exit then
+   q 2 = if y0 y1 KCOS fnegate exit then
+   y0 y1 KSIN ;
+
+\ The tangent of x radians, correctly rounded; tan(+-0) = +-0. A NaN or an
+\ infinity answers NaN.
 : TAN ( r -- r )
    {: x:r :}
-   x FINITE? 0= if E-DOMAIN throw then
+   x FINITE? 0= if x INVALID exit then
    x ABS-BITS TAN-TINY-BITS <= if x exit then
    x TAN-FAST if exit then drop
    x TAN-SLOW ;
@@ -2051,12 +2189,11 @@ $3E57137449123EF6 constant ASIN-TINY-BITS   \ below: asin x rounds to x
 
 public
 
-\ The arc sine of x in radians, in [-PI/2, PI/2] rounded, correctly rounded;
-\ ASIN(+-0) = +-0 and ASIN(+-1) = +-pi/2 rounded. As for ACOS, a NaN or
-\ infinite x or |x| > 1 throws E-DOMAIN.
+\ The arc sine in [-PI/2, PI/2], correctly rounded; ASIN(+-0) = +-0. A NaN, an
+\ infinity or |x| > 1 answers NaN.
 : ASIN ( r -- r )
    {: x:r :}
-   x ABS-BITS ONE-BITS > if E-DOMAIN throw then
+   x ABS-BITS ONE-BITS > if x INVALID exit then
    x ABS-BITS ONE-BITS = if
       x f0< if PIO2-HI fnegate exit then
       PIO2-HI exit
@@ -2066,83 +2203,67 @@ public
    x lb ASIN-REFINE if exit then {: guess:r :}
    x guess ASIN-SLOW ;
 
-\ x * 2^n, exact whenever the result is a normal number or an exact subnormal;
-\ a result in the subnormal range rounds once in the final step. Overflow throws
-\ E-OUTPUT, underflow returns signed zero, and a nonfinite x throws E-DOMAIN.
+\ x * 2^n, rounded once, in the final step, when the result is subnormal. Overflow
+\ answers signed infinity, underflow signed zero; a NaN or an infinity itself.
 : LDEXP ( r n -- r ) {: x:r n:n :}
-   x FINITE? 0= if E-DOMAIN throw then
    x f0= n 0= or if x exit then
    n LDEXP-MAX min LDEXP-MIN max {: k:n :}
-   x k LDEXP-STEPS FRESULT ;
+   x k LDEXP-STEPS ;
 
 private
 
-\ The next representable nonnegative value is an outward bound after one
-\ rounded positive operation. Keep exact zero operands exact, but advance a
-\ nonzero product or quotient even when it rounded all the way to zero.
-: NEXT-UP ( r -- r )
-   IEEE754:F64>BITS 1+ IEEE754:BITS>F64 FRESULT ;
+\ The next double up: an outward bound after one rounded positive operation, even
+\ one that rounded to zero. The largest double steps to +inf.
+: NEXT-UP ( r -- r ) {: x:r :}
+   x FINITE? 0= if x exit then
+   x IEEE754:F64>BITS 1+ IEEE754:BITS>F64 ;
 
 : UP-ADD ( r r -- r ) {: a:r b:r :}
    a f0= if b exit then
    b f0= if a exit then
-   a b f+ FRESULT NEXT-UP ;
+   a b f+ NEXT-UP ;
 
 : UP-MUL ( r r -- r ) {: a:r b:r :}
    a f0= b f0= or if 0.0 exit then
-   a b f* FRESULT NEXT-UP ;
+   a b f* NEXT-UP ;
 
 : UP-DIV ( r r -- r ) {: a:r b:r :}
    a f0= if 0.0 exit then
-   a b f/ FRESULT NEXT-UP ;
+   a b f/ NEXT-UP ;
 
-\ Spacing at |x|, including eta at zero and throughout the subnormal range.
-\ At an exact binade edge the spacing below may be smaller; this choice is
-\ conservative on either side and for either sign.
-: SPACING ( r -- r )
-   ABS-BITS 52 rshift {: exponent:n :}
+\ Spacing at |x|, eta at zero and through the subnormals; at a binade edge the
+\ larger spacing, conservative on either side. A nonfinite x answers |x|.
+: SPACING ( r -- r ) {: x:r :}
+   x ABS-BITS 52 rshift {: exponent:n :}
+   exponent $7FF = if x fabs exit then
    exponent 0= if 1 IEEE754:BITS>F64 exit then
    1.0 exponent 1075 - LDEXP ;
 
-\ One rounded operation is within half an output spacing for normal results.
-\ Half eta is not representable, so use eta at zero and the first binade.
+\ One rounded operation is within half an output spacing; half eta is not
+\ representable, so eta at zero and the first binade.
 : ROUND-BOUND ( r -- r ) {: x:r :}
    x ABS-BITS 52 rshift 1 <= if 1 IEEE754:BITS>F64 exit then
    x SPACING 0.5 f* ;
 
 : TRIG-BOUND ( r -- r ) SPACING 4.0 f* ;
 
-\ The *-BOUND words and DEG>RAD return the plain binary64 result plus an
-\ absolute error bound whose every term rounds outward, so a bound can be
-\ conservative and can overflow (E-OUTPUT) where a tighter one would fit.
-\ Their inputs are finite and their absolute errors nonnegative.
-: BOUND-INPUTS ( r r r r -- )
-   {: a:r ea:r b:r eb:r :}
-   a FINITE? b FINITE? and
-   ea FINITE? and eb FINITE? and
-   ea 0.0 f< 0= and eb 0.0 f< 0= and
-      0= if E-DOMAIN throw then ;
-
 public
 
-\ Carry absolute input errors through one binary64 operation. Positive bound
-\ arithmetic rounds outward; ROUND-BOUND also covers subnormal underflow.
+\ The binary64 result and an outward bound on its absolute error: +inf when the
+\ bound overflows or the result is infinite, NaN for a NaN operand. Errors are >= 0.
 : ADD-BOUND ( r r r r -- r r )
    {: a:r ea:r b:r eb:r :}
-   a ea b eb BOUND-INPUTS
-   a b f+ FRESULT {: result:r :}
+   a b f+ {: result:r :}
    result ea eb UP-ADD result ROUND-BOUND UP-ADD ;
 
 : SUB-BOUND ( r r r r -- r r )
    {: a:r ea:r b:r eb:r :}
-   a ea b eb BOUND-INPUTS
-   a b f- FRESULT {: result:r :}
+   a b f- {: result:r :}
    result ea eb UP-ADD result ROUND-BOUND UP-ADD ;
 
 : MUL-BOUND ( r r r r -- r r )
    {: a:r ea:r b:r eb:r :}
-   a ea b eb BOUND-INPUTS
-   a b f* FRESULT {: result:r :}
+   a b f* {: result:r :}
    result
    a fabs eb UP-MUL b fabs ea UP-MUL UP-ADD
    ea eb UP-MUL UP-ADD
@@ -2152,23 +2273,18 @@ public
 \ conversion from binary64 degrees to ideal radians. PI's constant error is
 \ bounded by half its spacing, 2^-52.
 : DEG>RAD ( r -- r r ) {: degrees:r :}
-   degrees FINITE? 0= if E-DOMAIN throw then
    degrees f0= if 0.0 0.0 exit then
-   degrees PI f* FRESULT {: product:r :}
-   product 180.0 f/ FRESULT {: radians:r :}
+   degrees PI f* {: product:r :}
+   product 180.0 f/ {: radians:r :}
    radians
    product ROUND-BOUND
    degrees fabs 1.0 -52 LDEXP UP-MUL UP-ADD
    180.0 UP-DIV
    radians ROUND-BOUND UP-ADD ;
 
-\ SIN/COS stay the source of the returned values. Their one-ulp contract,
-\ including argument reduction, costs at most four output spacings relative
-\ to the exact real function. Sine and cosine are 1-Lipschitz, so the input
-\ error adds directly to each evaluation bound.
+\ COS and SIN with a bound on each: their one-ulp contract costs at most four
+\ output spacings, and the input error, >= 0, adds directly (1-Lipschitz).
 : SINCOS-BOUND ( r r -- r r r r ) {: radians:r input-error:r :}
-   radians TRIG-DOMAIN
-   input-error FINITE? 0= input-error 0.0 f< or if E-DOMAIN throw then
    radians COS {: cosine:r :}
    radians SIN {: sine:r :}
    radians f0= if cosine sine input-error input-error exit then
@@ -2218,20 +2334,9 @@ private
 
 public
 
-\ SINCOS-BOUND for an angle stated in degrees, with an absolute input error
-\ in degrees: the cosine, the sine, and an outward bound on each one's error
-\ against the exact functions of the stated degrees. Nonfinite degrees, or a
-\ negative or nonfinite input error, is E-DOMAIN.
-\ Where DEG-REDUCE's s is 0 in radians, each value is exactly 1, 0 or -1,
-\ every zero +0.0, and each bound DEG>RAD's bound of |s| plus the input
-\ error in radians, which is the input error alone at s = 0. Otherwise each
-\ bound adds outward TRIG-BOUND of the value, DEG>RAD's bound of |s| and the
-\ input error in radians.
-\ Where 90 - x is exact, cos x and sin(90 - x) give the same bits; sin(-x) is
-\ -sin x, and the four quarters of one s give the same magnitudes.
+\ SINCOS-BOUND for degrees with an absolute input error in degrees, >= 0: exact
+\ 1, 0 or -1 at the quarter turns, every zero +0.0.
 : SINCOS-DEG-BOUND ( r r -- r r r r ) {: degrees:r input-error:r :}
-   degrees FINITE? 0= if E-DOMAIN throw then
-   input-error FINITE? 0= input-error 0.0 f< or if E-DOMAIN throw then
    input-error DEG>RAD UP-ADD {: slack:r :}
    degrees DEG-REDUCE {: s:r q:n :}
    s DEG-SINCOS q ROTATE {: c:r sn:r ec:r es:r :}
