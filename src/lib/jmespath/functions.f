@@ -27,6 +27,7 @@ require src/lib/decimal.f
 require src/lib/f64-text.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
+require src/lib/json/read.f
 require src/lib/json/value.f
 require src/lib/json/equal.f
 require src/lib/json/write.f
@@ -141,23 +142,26 @@ private
    odd 0= if s" an array of numbers and strings" REASON:APPEND exit then
    s" an array holding " REASON:APPEND  odd TYPE-NAME$ REASON:APPEND ;
 
-\ Opens the reason `expected <types> as argument i of f, found `; i
+\ Opens a reason `at N: expected ` at the call's function name.
+: OPEN-CALL ( ^node -- ) NODE-OFFSET @ OPEN-AT REASON:EXPECTED ;
+
+\ Opens the reason `at N: expected <types> as argument i of f, found `; i
 \ counts from 0.
-: SAY-ARGUMENT ( builtin n n -- ) {: b i:n mask:n :}
-   REASON:OPEN  REASON:EXPECTED  mask SAY-TYPES
+: SAY-ARGUMENT ( ^node n n -- ) {: call:^ i:n mask:n :}
+   call OPEN-CALL  mask SAY-TYPES
    s"  as argument " REASON:APPEND  i 1+ FMT:INT$ REASON:APPEND
-   s"  of " REASON:APPEND  b NAME$ REASON:APPEND
+   s"  of " REASON:APPEND  call NODE-BUILTIN @ NAME$ REASON:APPEND
    REASON:FOUND ;
 
-\ Rejects argument i, the node, its value v unless the node is an
-\ expression reference, when its function's signature does not take it.
-: CHECK ( builtin n ^node JSON:value -- ) {: b i:n nd:^ v :}
-   b i PARAMETER {: mask:n :}
+\ Rejects argument i of the call, the node, its value v unless the node is
+\ an expression reference, when its function's signature does not take it.
+: CHECK ( ^node n ^node JSON:value -- ) {: call:^ i:n nd:^ v :}
+   call NODE-BUILTIN @ i PARAMETER {: mask:n :}
    nd NODE-KIND @ KIND-EXPREF KIND-EQ {: ref:bool :}
    mask T-EXPRESSION = {: wants:bool :}
    wants ref and if exit then
    wants ref or 0= if mask v TAKES? if exit then then
-   b i mask SAY-ARGUMENT
+   call i mask SAY-ARGUMENT
    ref if s" an expression" REASON:APPEND else mask v SAY-FOUND then
    E-INVALID-TYPE REASON:STOP ;
 
@@ -166,28 +170,30 @@ private
    call NODE-FIRST @
    j VISIT-ITEMS @ VEC:COUNT 0 ?do
       {: nd:^ :}
-      call NODE-BUILTIN @ i nd j i ARG CHECK
+      call i nd j i ARG CHECK
       nd NODE-NEXT @
    loop drop ;
 
-\ Rejects a key of a type the function's expression may not answer: the
-\ types are what it takes there.
-: KEY-REJECT ( builtin n n -- ) {: b mask:n found:n :}
-   REASON:OPEN  REASON:EXPECTED  mask SAY-TYPES
-   s"  from the expression of " REASON:APPEND  b NAME$ REASON:APPEND
+\ Rejects a key of a type the call's expression may not answer: the types
+\ are what it takes there.
+: KEY-REJECT ( ^node n n -- ) {: call:^ mask:n found:n :}
+   call OPEN-CALL  mask SAY-TYPES
+   s"  from the expression of " REASON:APPEND
+   call NODE-BUILTIN @ NAME$ REASON:APPEND
    REASON:FOUND  found TYPE-NAME$ REASON:APPEND
    E-INVALID-TYPE REASON:STOP ;
 
-\ Whether the keys are numbers; they must be all numbers or all strings.
-: KEY-TYPES ( builtin ^VEC:vector<JSON:value> -- bool ) {: b keys:^ :}
+\ Whether the call's keys are numbers; they must be all numbers or all
+\ strings.
+: KEY-TYPES ( ^node ^VEC:vector<JSON:value> -- bool ) {: call:^ keys:^ :}
    keys VEC:COUNT 0= if true exit then
    keys 0 VEC:AT @ TYPE-BIT {: first:n :}
    first T-NUMBER = first T-STRING = or 0= if
-      b T-NUMBER T-STRING + first KEY-REJECT
+      call T-NUMBER T-STRING + first KEY-REJECT
    then
    keys VEC:COUNT 1 ?do
       keys i VEC:AT @ TYPE-BIT {: t:n :}
-      t first <> if b first t KEY-REJECT then
+      t first <> if call first t KEY-REJECT then
    loop
    first T-NUMBER = ;
 
@@ -207,6 +213,14 @@ private
       some OF ENDOF
       none OF UNORDERED ENDOF
    ;MATCH ;
+
+\ 0 when the texts hold one value, else 1. JSON:VALUE= reads a number whose
+\ exponent no cell holds as no value, as NUMBER-ORDER does.
+: DIFFERS ( str str -- n ) {: a:str b:str :}
+   [: a b JSON:VALUE= ;] catch {: same code:n :}
+   code 0= if same if 0 else 1 then exit then
+   code E-JSON-READ-NUMBER <> if code throw then
+   UNORDERED ;
 
 \ What a key is compared by: a number's lexeme, a string's decoded bytes.
 : KEY-TEXTS ( ^engine ^VEC:vector<JSON:value> -- ^VEC:vector<str> )
@@ -423,24 +437,6 @@ private
       s
    repeat drop ;
 
-\ Whether the text is one JSON number, nothing around it.
-: NUMBER-TEXT? ( str -- bool ) {: t:str :}
-   t 0 BYTE@ [char] - = if 1 else 0 then {: a:n :}
-   t a DIGITS-END {: b:n :}
-   b a = if false exit then
-   t a BYTE@ [char] 0 =  b a 1+ >  and if false exit then
-   b
-   t b BYTE@ [char] . = if
-      drop t b 1+ DIGITS-END  dup b 1+ = if drop false exit then
-   then {: c:n :}
-   c
-   t c BYTE@ $20 or [char] e = if
-      drop  t c 1+ BYTE@ {: sign:n :}
-      sign [char] + = sign [char] - = or if c 2 + else c 1+ then {: d:n :}
-      t d DIGITS-END  dup d = if drop false exit then
-   then
-   t STR:LEN = ;
-
 \ The value's text without the white space between its tokens.
 : COMPACT-BYTE ( bool bool n ^VEC:vector<u8> -- bool bool )
    {: quoted:bool escaped:bool b:n out:^ :}
@@ -466,7 +462,7 @@ private
 
 \ Whether the element is the value of the text, and false to stop then.
 : HIT-STEP ( bool JSON:value str -- bool bool ) {: none:bool e want:str :}
-   e JSON:TEXT$ want JSON:VALUE= {: hit:bool :}
+   e JSON:TEXT$ want DIFFERS 0= {: hit:bool :}
    hit hit 0= ;
 
 : CONTAINS ( ^engine JSON:value JSON:value -- JSON:value ) {: g:^ v x :}
@@ -577,12 +573,18 @@ private
    v out ADD
    out s" ]" CLOSED ;
 
+\ A string's number when the string is one JSON number, nothing around it.
 : TO-NUMBER ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:NUMBER? if v exit then
    v JSON:STRING? 0= if g NULL exit then
    g v DECODED {: t:str :}
-   t NUMBER-TEXT? 0= if g NULL exit then
-   t JSON:PARSE ;
+   [: t JSON:PARSE ;] catch {: x code:n :}
+   code 0= if
+      x JSON:NUMBER?  x JSON:TEXT$ STR:LEN t STR:LEN =  and if x exit then
+      g NULL exit
+   then
+   code JSON:INPUT-FAULT? if g NULL exit then
+   code throw ;
 
 : TO-STRING ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:STRING? if v exit then
@@ -608,11 +610,11 @@ private
 : EXTREME-BY ( ^engine ^visit n -- JSON:value ) {: g:^ j:^ sign:n :}
    j VISIT-ELEMENTS @ {: vs:^ :}
    vs VEC:COUNT 0= if g NULL exit then
-   j VISIT-NODE @ NODE-BUILTIN @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
+   j VISIT-NODE @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
    vs  g j VISIT-KEYS @ KEY-TEXTS num sign BEST  VEC:AT @ ;
 
 : SORT-BY ( ^engine ^visit -- JSON:value ) {: g:^ j:^ :}
-   j VISIT-NODE @ NODE-BUILTIN @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
+   j VISIT-NODE @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
    g j VISIT-ELEMENTS @  g j VISIT-KEYS @ KEY-TEXTS  num SORTED ;
 
 \ ---- the call -------------------------------------------------------------

@@ -7,8 +7,8 @@
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/fmt.f
-require src/lib/memory.f
 require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/reason.f
@@ -79,11 +79,15 @@ ARENA SOURCES source
    u 1 = b RAW? and if b REASON:BYTE exit then
    s at at u + PIECE REASON:SHOWN REASON:QUOTE ;
 
+\ Opens a REASON text with `at N: `, N a byte offset in the expression.
+: OPEN-AT ( n -- ) {: at:n :}
+   REASON:OPEN
+   s" at " REASON:APPEND  at FMT:INT$ REASON:APPEND  s" : " REASON:APPEND ;
+
 \ Throws the code with the text `at N: expected e, found Y`, Y the u bytes
 \ at byte offset N, the expression's end when u is 0.
 : FAIL ( ^source n n str n -- ) {: s:^ at:n u:n e:str code:n :}
-   REASON:OPEN
-   s" at " REASON:APPEND  at FMT:INT$ REASON:APPEND  s" : " REASON:APPEND
+   at OPEN-AT
    REASON:EXPECTED e REASON:APPEND
    REASON:FOUND s at u PUT-FOUND
    code REASON:STOP ;
@@ -132,44 +136,19 @@ ARENA SOURCES source
    s i e PIECE s SOURCE-ARENA @ ARENA:COPY k TOKEN-NAME !
    e ;
 
-\ m * 10 stays a cell for m >= -TEN-CUT; TEN-LAST is the largest digit
-\ after m = -TEN-CUT.
-MEM-MAX-N 10 / constant TEN-CUT
-MEM-MAX-N 10 mod 1+ constant TEN-LAST
-MEM-MAX-N negate 1- constant LEAST-N
-
-\ m * 10 - d, none when no cell holds it; m is at most 0.
-: DIGIT-ON ( n n -- option<n> ) {: m:n d:n :}
-   m TEN-CUT negate < if OPTION:NONE exit then
-   m TEN-CUT negate = d TEN-LAST > and if OPTION:NONE exit then
-   m 10 * d - OPTION:SOME ;
-
-\ The digits from i, negated so the least cell reads too, and their end.
-: NEGATED ( ^source n -- option<n> n ) {: s:^ i:n :}
-   0 OPTION:SOME i begin s over BYTE-AT STR:DIGIT? while
-      {: m j:n :}
-      m MATCH option
-         none OF OPTION:NONE ENDOF
-         some OF s j BYTE-AT STR:DIGIT-VALUE DIGIT-ON ENDOF
-      ;MATCH
-      j 1+
-   repeat ;
-
 : CELL-REJECT ( ^source n n -- ) {: s:^ i:n e:n :}
    s i e i - s" a number a cell holds" REJECT ;
 
 : LEX-NUMBER ( ^source n -- n ) {: s:^ i:n :}
-   s i BYTE-AT [char] - = {: minus:bool :}
-   minus if i 1+ else i then {: d:n :}
+   s i BYTE-AT [char] - = if i 1+ else i then {: d:n :}
    s d BYTE-AT STR:DIGIT? 0= if s d s" a digit" CHAR-REJECT then
-   s d NEGATED {: m e:n :}
-   m MATCH option
+   d begin s over BYTE-AT STR:DIGIT? while 1+ repeat {: e:n :}
+   s i e PIECE STR:>NUMBER? MATCH option
       none OF s i e CELL-REJECT ENDOF
       some OF ENDOF
    ;MATCH {: v:n :}
-   minus 0= v LEAST-N = and if s i e CELL-REJECT then
    s LEXEME-NUMBER i e i - PUSH-TOKEN {: k:^ :}
-   minus if v else v negate then k TOKEN-NUMBER !
+   v k TOKEN-NUMBER !
    e ;
 
 \ The index of the closing byte q after i, past each byte a backslash

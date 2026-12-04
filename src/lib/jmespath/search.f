@@ -203,12 +203,6 @@ private
    j STEP@ 0= if g j 1 j OP-A j INPUT DESCEND exit then
    j j OP-B g RESULT TAIL ;
 
-\ sub: a chain that answers null when a does.
-: SUB-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
-   j STEP@ 0= if g j 1 j OP-A j INPUT DESCEND exit then
-   g RESULT JSON:NULL? if g g NULL RETURN exit then
-   j j OP-B g RESULT TAIL ;
-
 \ either answers a's result when it is truthy, both when it is not; else
 \ b over the input.
 : LOGIC-STEP ( ^engine ^visit bool -- ) {: g:^ j:^ want:bool :}
@@ -240,13 +234,12 @@ private
       greater-equal OF false ENDOF
    ;MATCH ;
 
-\ == and != hold on any two values, by JSON:VALUE=; an order holds only
+\ == and != hold on any two values, by DIFFERS; an order holds only
 \ between numbers, by value, and is null for any other pair.
 : COMPARED ( ^engine JSON:value JSON:value relation -- JSON:value )
    {: g:^ a b rel :}
    rel EQUALITY? if
-      g  rel  a JSON:TEXT$ b JSON:TEXT$ JSON:VALUE= if 0 else 1 then
-      HOLDS? BOOL exit
+      g  rel  a JSON:TEXT$ b JSON:TEXT$ DIFFERS  HOLDS? BOOL exit
    then
    a JSON:NUMBER? b JSON:NUMBER? and 0= if g NULL exit then
    a JSON:TEXT$ b JSON:TEXT$ JSON:NUMBER-COMPARE MATCH option
@@ -292,7 +285,6 @@ private
       index OF g j INDEX-STEP ENDOF
       slice OF g j SLICE-STEP ENDOF
       chain OF g j CHAIN-STEP ENDOF
-      sub OF g j SUB-STEP ENDOF
       projection OF g j PROJECTION-STEP ENDOF
       values OF g j PROJECTION-STEP ENDOF
       filter OF g j FILTER-STEP ENDOF
@@ -332,7 +324,8 @@ public
 \ The scratch is one ARENA:WITH, freed on return or throw; it grows with
 \ the work. The expression and the value are only read, so many tasks may
 \ search one expression at once. An error the specification names at run
-\ time throws its code with a REASON text.
+\ time throws its code with a REASON text; one about a call's argument or
+\ its expression's keys starts `at N: `, N its function's name's offset.
 : SEARCH ( expr JSON:value ^VEC:vector<u8> -- ) {: e v out:^ :}
    [: e v out DRIVE ;] ARENA:WITH ;
 

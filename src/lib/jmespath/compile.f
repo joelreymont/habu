@@ -379,7 +379,7 @@ ARENA PARSERS parser
    p LEXEME-STAR ON? if
       p ADVANCE  p KIND-VALUES left LEXEME-DOT POWER PROJECT exit
    then
-   p PENDING-BINARY left PUSH-LEFT FRAME-KIND KIND-SUB swap !
+   p PENDING-BINARY left PUSH-LEFT FRAME-KIND KIND-CHAIN swap !
    p LEXEME-DOT POWER DOT-RIGHT ;
 
 \ ---- calls ----------------------------------------------------------------
@@ -435,6 +435,7 @@ ARENA PARSERS parser
    p ADVANCE
    p KIND-FUNCTION NEW-NODE {: nd:^ :}
    left NODE-NAME @ nd NODE-NAME !
+   name TOKEN-OFFSET @ nd NODE-OFFSET !
    left NODE-NAME @ NAMED MATCH option
       none OF p name E-UNKNOWN-FUNCTION s" a JMESPath function" FAULT ENDOF
       some OF nd NODE-BUILTIN ! ENDOF

@@ -11,7 +11,9 @@
 \ truthiness; comparisons, == and != on any values, the orders on numbers
 \ only; `@`; JSON literals in backticks; raw strings; the 26 built-in
 \ functions, each with the specification's signature, and expression
-\ references. Null propagates as the specification says. A grammar rule
+\ references. Null propagates as the specification says: a sub-expression
+\ runs its right side on whatever its left answers, null included, so
+\ `missing.type(@)` is "null". A grammar rule
 \ jmespath.py relaxes holds here: a multi-select hash's pairs and a call's
 \ arguments are separated by commas, and & starts only a function's
 \ argument. A literal is JSON as JSON:PARSE reads it, so a repeated member

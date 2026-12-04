@@ -30,14 +30,14 @@ ERROR:CODE E-UNKNOWN-FUNCTION
 private
 
 \ lookup is a field. identity is `@`, and what a projection with nothing
-\ after it applies. chain runs b on what a answers: a pipe, and an index or
-\ slice after an expression. sub is a chain that answers null at once when a
-\ does. projection, values and filter run b on each element of a list, the
+\ after it applies. chain runs b on what a answers, null included: a
+\ sub-expression, a pipe, and an index or slice after an expression.
+\ projection, values and filter run b on each element of a list, the
 \ values of an object, and the elements c holds for. multi-list and
 \ multi-hash are the multi-select list and hash; pair is one element of a
 \ multi-hash. either, both and negation are `||`, `&&` and `!`.
 ENUM kind DERIVE eq
-   identity lookup literal index slice chain sub projection values filter
+   identity lookup literal index slice chain projection values filter
    flatten either both negation compare multi-list multi-hash pair
    function expref
 ;ENUM
@@ -49,7 +49,8 @@ ENUM relation equal unequal less less-equal greater greater-equal ;ENUM
 \ a field's or a function's name, a pair's key, decoded. value: a
 \ literal's value, a pair's key as a JSON string. hidden: a pair a later
 \ pair of the same key replaces. step: a slice's, 1 when none is given.
-\ builtin: the function a call names, once COMPILE has found it.
+\ builtin: the function a call names, once COMPILE has found it. offset:
+\ a call's, the byte offset of its function's name in the text.
 STRUCTURE node DERIVE addr
    FIELD kind kind
    FIELD a ^node
@@ -66,6 +67,7 @@ STRUCTURE node DERIVE addr
    FIELD step n
    FIELD hidden bool
    FIELD builtin builtin
+   FIELD offset n
 ;STRUCTURE
 
 ARENA NODES node

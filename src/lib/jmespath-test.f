@@ -4,10 +4,13 @@
 \ test/fixtures/jmespath/. Each case is compiled and searched over its
 \ given value: a result case passes when the result's text is JSON:VALUE=
 \ to the expected one, an error case when COMPILE or SEARCH throws its
-\ kind's code, and a case with neither, a parse benchmark, when COMPILE
-\ takes it; every other case fails. Each failure prints its file,
-\ expression, given value, expected and actual result; each file prints its
-\ passed count.
+\ kind's code, COMPILE alone for a syntax error, an unknown function and an
+\ invalid arity, and a case with neither, a parse benchmark, when COMPILE
+\ takes it; every other case fails, an error of a kind JMESPath does not
+\ name too. Each failure prints its file, expression, given value, expected
+\ and actual result; each file prints its passed count, and its count of
+\ cases and the total are asserted, so a fixture that loses cases fails.
+\ The pinned cases after them hold what the compliance tests do not.
 \ Run: bin/hb --load src/lib/jmespath-test.f
 
 require src/lib/error.f
@@ -31,6 +34,8 @@ require src/lib/jmespath/search.f
 package JMESPATH-TEST
 
 variable PASSED
+variable CASES
+variable TOTAL
 
 \ The compiled expression between COMPILE and SEARCH; the reason text the
 \ last throw stated; the search's result.
@@ -40,53 +45,78 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : NEW-TEXT ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR VEC:NEW-BYTES ;
 
-: KIND-CODE ( JSON:value -- n ) {: k :}
-   k s" syntax" JSON:STRING= if JMESPATH:E-SYNTAX exit then
-   k s" invalid-type" JSON:STRING= if JMESPATH:E-INVALID-TYPE exit then
-   k s" invalid-value" JSON:STRING= if JMESPATH:E-INVALID-VALUE exit then
-   k s" invalid-arity" JSON:STRING= if JMESPATH:E-INVALID-ARITY exit then
-   k s" unknown-function" JSON:STRING= if
-      JMESPATH:E-UNKNOWN-FUNCTION exit
+\ The code of an error kind, none for a kind JMESPath does not name.
+: KIND-CODE ( JSON:value -- option<n> ) {: k :}
+   k s" syntax" JSON:STRING= if JMESPATH:E-SYNTAX OPTION:SOME exit then
+   k s" invalid-type" JSON:STRING= if
+      JMESPATH:E-INVALID-TYPE OPTION:SOME exit
    then
-   0 ;
+   k s" invalid-value" JSON:STRING= if
+      JMESPATH:E-INVALID-VALUE OPTION:SOME exit
+   then
+   k s" invalid-arity" JSON:STRING= if
+      JMESPATH:E-INVALID-ARITY OPTION:SOME exit
+   then
+   k s" unknown-function" JSON:STRING= if
+      JMESPATH:E-UNKNOWN-FUNCTION OPTION:SOME exit
+   then
+   OPTION:NONE ;
+
+\ The kinds the CONTRACT has COMPILE throw, so that compiling an
+\ expression is enough to reject it.
+: COMPILE-CODE? ( n -- bool ) {: code:n :}
+   code JMESPATH:E-SYNTAX =  code JMESPATH:E-UNKNOWN-FUNCTION =  or
+   code JMESPATH:E-INVALID-ARITY = or ;
 
 : KEEP-WHY ( n -- ) {: code:n :}
    WHY @ 0 VEC:RESIZE
    code REASON:TEXT$ WHY @ VEC:APPEND ;
 
 \ Compiles the text into the arena and searches the given value: 0 when
-\ both returned, else the code the first throw answered.
-: ATTEMPT ( str JSON:value ^ARENA:arena -- n ) {: t:str given a:^ :}
+\ both returned, else the code the first throw answered; true when COMPILE
+\ threw it.
+: ATTEMPT ( str JSON:value ^ARENA:arena -- n bool ) {: t:str given a:^ :}
    OUT @ 0 VEC:RESIZE
    [: t a JMESPATH:COMPILE COMPILED ! ;] catch {: c1:n :}
-   c1 0<> if c1 KEEP-WHY c1 exit then
+   c1 0<> if c1 KEEP-WHY c1 true exit then
    [: COMPILED @ given OUT @ JMESPATH:SEARCH ;] catch {: c2:n :}
    c2 0<> if c2 KEEP-WHY then
-   c2 ;
+   c2 false ;
 
 : SHOW ( str str -- ) {: label:str s:str :}
    s"   " type label type s" : " type s type cr ;
 
-: SHOW-ACTUAL ( n -- ) {: code:n :}
+: SHOW-ACTUAL ( n bool -- ) {: code:n compiled:bool :}
    code 0= if s" actual" OUT @ VEC:BYTES SHOW exit then
    s"   actual: error " type code ERROR:NAME$ type
+   compiled if s"  from COMPILE" else s"  from SEARCH" then type
    s" : " type WHY @ VEC:BYTES type cr ;
 
 \ Prints the failed case and counts it failed.
-: FAILED ( str str JSON:value JSON:value n -- )
-   {: file:str t:str given want code:n :}
+: FAILED ( str str JSON:value JSON:value n bool -- )
+   {: file:str t:str given want code:n compiled:bool :}
    s" FAIL " type file type s" : " type t type cr
    s" given" given JSON:TEXT$ SHOW
    s" expected" want JSON:TEXT$ SHOW
-   code SHOW-ACTUAL
+   code compiled SHOW-ACTUAL
    file T-LABEL false TTRUE ;
 
 : PASS ( -- ) 1 PASSED +! true TTRUE ;
 
-\ The case's verdict, given the code ATTEMPT answered.
-: VERDICT ( JSON:value n -- bool ) {: c code:n :}
+\ Whether the code is the kind's, thrown by COMPILE for a kind
+\ COMPILE-CODE? holds.
+: THREW? ( JSON:value n bool -- bool ) {: kind code:n compiled:bool :}
+   kind KIND-CODE MATCH option
+      none OF false ENDOF
+      some OF {: want:n :}
+         code want =  want COMPILE-CODE? 0= compiled or  and
+      ENDOF
+   ;MATCH ;
+
+\ The case's verdict, given what ATTEMPT answered.
+: VERDICT ( JSON:value n bool -- bool ) {: c code:n compiled:bool :}
    c s" error" JSON:FIND MATCH option
-      some OF KIND-CODE code = ENDOF
+      some OF code compiled THREW? ENDOF
       none OF
          c s" result" JSON:FIND MATCH option
             some OF
@@ -112,11 +142,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    ;MATCH ;
 
 : JUDGE ( str str JSON:value JSON:value -- ) {: t:str file:str given c :}
-   t given [: ATTEMPT ;] ARENA:WITH {: code:n :}
-   c code VERDICT if PASS exit then
-   file t given c WANT code FAILED ;
+   t given [: ATTEMPT ;] ARENA:WITH {: code:n compiled:bool :}
+   c code compiled VERDICT if PASS exit then
+   file t given c WANT code compiled FAILED ;
 
 : RUN-CASE ( JSON:value str JSON:value -- ) {: c file:str given :}
+   1 CASES +!
    c s" expression" JSON:GET [: file given c JUDGE ;] JSON:WITH-STRING ;
 
 : RUN-GROUP ( JSON:value str -- ) {: g file:str :}
@@ -126,8 +157,9 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : REPORT ( str -- ) {: file:str :}
    file type s" : " type PASSED @ FMT:.INT s"  passed" type cr ;
 
-: RUN-FILE ( str -- ) {: name:str :}
-   0 PASSED !
+\ Runs the file's cases, of which it holds count.
+: RUN-FILE ( str n -- ) {: name:str count:n :}
+   0 PASSED !  0 CASES !
    NEW-TEXT {: path:^ :}
    s" test/fixtures/jmespath/" path VEC:APPEND  name path VEC:APPEND
    NEW-TEXT {: text:^ :}
@@ -136,27 +168,83 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    then
    text VEC:BYTES JSON:PARSE [: name RUN-GROUP ;] JSON:EACH
    name REPORT
+   name T-LABEL  CASES @ count T=
+   CASES @ TOTAL +!
    text VEC:DELETE  path VEC:DELETE ;
+
+\ ---- pinned cases ---------------------------------------------------------
+
+\ The case c, a JSON text with a result or an error, of the expression
+\ over the given JSON text, judged as a compliance case is.
+: PIN ( str str str -- ) {: t:str given:str c:str :}
+   t s" pinned" given JSON:PARSE c JSON:PARSE JUDGE ;
+
+: OVER-NULL ( str str -- ) {: t:str c:str :}
+   t s\" {\"foo\": null}" c PIN ;
+
+\ A sub-expression is search(right, search(left, doc)): its right side
+\ runs on a null left side too.
+: PIN-SUB ( -- )
+   s" foo.type(@)" s\" {\"result\": \"null\"}" OVER-NULL
+   s" missing.type(@)" s\" {\"result\": \"null\"}" OVER-NULL
+   s" missing.to_string(@)" s\" {\"result\": \"null\"}" OVER-NULL
+   s" missing.not_null(@, 'x')" s\" {\"result\": \"x\"}" OVER-NULL
+   s" missing.length(@)" s\" {\"error\": \"invalid-type\"}" OVER-NULL ;
+
+\ Two numbers whose exponent no cell holds have no value to compare.
+: PIN-HUGE ( -- )
+   s" `1e99999999999999999999` == `1e99999999999999999999`"
+   s" null" s\" {\"error\": \"invalid-value\"}" PIN
+   s" contains(`[1e99999999999999999999]`, `1e99999999999999999999`)"
+   s" null" s\" {\"error\": \"invalid-value\"}" PIN ;
+
+\ A syntax error's text: the byte offset, what belongs there, what is.
+: PIN-REASON ( -- )
+   s" foo.]" s" null" JSON:PARSE [: ATTEMPT ;] ARENA:WITH
+   {: code:n compiled:bool :}
+   s" pinned: foo.]" T-LABEL
+   code JMESPATH:E-SYNTAX T=  compiled TTRUE
+   WHY @ VEC:BYTES
+   s" at 4: expected a name, *, [ or { after ., found `]`" T$= ;
+
+300000 constant DEEP
+
+\ DEEP negations of @: COMPILE and SEARCH each keep a stack of their own,
+\ so neither recurses as deep as the expression nests.
+: PIN-DEEP ( -- )
+   NEW-TEXT {: v:^ :}
+   DEEP 0 ?do s" !" v VEC:APPEND loop
+   s" @" v VEC:APPEND
+   v VEC:BYTES s" true" s\" {\"result\": true}" PIN
+   v VEC:DELETE ;
+
+: RUN-PINNED ( -- )
+   0 PASSED !
+   PIN-SUB PIN-HUGE PIN-REASON PIN-DEEP
+   s" pinned" REPORT ;
 
 : RUN ( -- )
    T-RESET
-   NEW-TEXT WHY !  NEW-TEXT OUT !
-   s" basic.json" RUN-FILE
-   s" benchmarks.json" RUN-FILE
-   s" boolean.json" RUN-FILE
-   s" current.json" RUN-FILE
-   s" escape.json" RUN-FILE
-   s" filters.json" RUN-FILE
-   s" functions.json" RUN-FILE
-   s" identifiers.json" RUN-FILE
-   s" indices.json" RUN-FILE
-   s" literal.json" RUN-FILE
-   s" multiselect.json" RUN-FILE
-   s" pipe.json" RUN-FILE
-   s" slice.json" RUN-FILE
-   s" syntax.json" RUN-FILE
-   s" unicode.json" RUN-FILE
-   s" wildcard.json" RUN-FILE
+   NEW-TEXT WHY !  NEW-TEXT OUT !  0 TOTAL !
+   s" basic.json" 18 RUN-FILE
+   s" benchmarks.json" 16 RUN-FILE
+   s" boolean.json" 60 RUN-FILE
+   s" current.json" 3 RUN-FILE
+   s" escape.json" 8 RUN-FILE
+   s" filters.json" 88 RUN-FILE
+   s" functions.json" 175 RUN-FILE
+   s" identifiers.json" 125 RUN-FILE
+   s" indices.json" 59 RUN-FILE
+   s" literal.json" 41 RUN-FILE
+   s" multiselect.json" 53 RUN-FILE
+   s" pipe.json" 17 RUN-FILE
+   s" slice.json" 41 RUN-FILE
+   s" syntax.json" 135 RUN-FILE
+   s" unicode.json" 4 RUN-FILE
+   s" wildcard.json" 65 RUN-FILE
+   s" every file" T-LABEL  TOTAL @ 908 T=
+   s" all: " type TOTAL @ FMT:.INT s"  cases" type cr
+   RUN-PINNED
    WHY @ VEC:DELETE  OUT @ VEC:DELETE
    T-REPORT ;
 
