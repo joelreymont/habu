@@ -306,6 +306,8 @@ $3C88 constant TASK-TCB-CELL
 $3870 constant HALT-UNWIND-CELL
 $3C90 constant TASKS-LIVE-CELL
 $3C98 constant HIDXP-CELL
+\ REMAP-LOCK-CELL: src/core/dynamic-storage.f's remap lock, main's region only.
+$3CA8 constant REMAP-LOCK-CELL
 \ HIDX:CLAIMS: hash-index slots ever claimed, live rows plus the stale slots
 \ rollback leaves. C-HIDX-INS raises it only when it claims an EMPTY slot, only
 \ the rebuild (from live [0,NDICT)) lowers it, and LHIDXADD compacts the table
@@ -1064,9 +1066,8 @@ REQ-OFF 2 cells + constant REM-OFF
 ;package
 
 \ BLOCK-HEAP-ABI is src/core/block-heap.f's per-region cell: the region's heap
-\ record, 0 until the region's first take. TABLE-CELL and MUTEX-CELL are header
-\ cells only main's region uses: the heap table's address, 0 until the first
-\ take, and the lock.
+\ record, 0 until the region's first take. TABLE-CELL is a header cell only
+\ main's region uses: the heap table's address, 0 until the first take.
 package BLOCK-HEAP-ABI
 public
 1 cells constant BYTES
@@ -1074,7 +1075,6 @@ OS-TASK-ABI:END constant START
 START BYTES + constant END
 START constant HEAP-OFF
 $3CA0 constant TABLE-CELL
-$3CA8 constant MUTEX-CELL
 ;package
 
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so

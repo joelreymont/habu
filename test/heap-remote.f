@@ -1,0 +1,344 @@
+\ Three tests of the block heap's claims. Two tasks hand each other every
+\ block they take, each into two banks, so a side's next takes, a list miss
+\ and a drain of its REMOTE, race the other side's pushes onto it; then main
+\ frees half the blocks each finished task kept, pushes that claim the unheld
+\ records, and the rest after. A task parked on a semaphore keeps main's free
+\ on its REMOTE until it ends. A task ends while another frees its blocks, so
+\ pushes race the join's drain and unclaim. After each test the records are
+\ unheld, their REMOTEs empty, their kept regions NULL, and every free block
+\ of their regions is on exactly one list of its own heap. The offsets below are
+\ src/core/block-heap.f's heap record on a 64-bit target.
+require src/lib/test/assert.f
+require src/lib/test/wait.f
+require src/lib/task.f
+require src/lib/adt/result.f
+require src/lib/sort.f
+
+package HEAP-REMOTE-TEST
+private
+
+CAST: >CELL ( n -- ^n )
+CAST: P>N ( ^u8 -- n )
+CAST: N>P ( n -- ^u8 )
+CAST: B>N ( ^n -- n )
+
+10000 constant ROUNDS
+4 constant HANDED                   \ blocks each task takes a round
+2 constant BANKS                    \ rounds of a side's blocks in OUT at once
+200 constant KEEP                   \ blocks each task keeps for main
+100 constant ENDS                   \ tasks ended while their blocks are freed
+1024 constant ENDED-N               \ blocks each of them takes
+1000 constant POLLS
+8 constant RECS
+48 constant INDEX-SHIFT
+$FFFF INDEX-SHIFT lshift constant INDEX-MASK
+INDEX-MASK 15 or invert constant SIZE-MASK
+41 constant FL-COUNT
+16 constant SL-COUNT
+FL-COUNT SL-COUNT * constant LISTS
+8 constant KEPT-OFF
+16 constant INDEX-OFF
+24 constant CLAIM-OFF
+32 constant HEADS-OFF
+HEADS-OFF LISTS cells + constant MAPS-OFF
+MAPS-OFF FL-COUNT cells + constant REMOTE-OFF
+0 constant UNHELD
+1 constant HELD
+
+2 TYPED-BUFFER SENT n               \ rounds each side has handed over
+2 TYPED-BUFFER GOT n                \ rounds each side has freed
+HANDED BANKS * 2 * TYPED-BUFFER OUT n
+KEEP 2 * TYPED-BUFFER KEPT n
+2 TYPED-BUFFER CLAIMED n            \ each side's claim, read while it runs
+RECS TYPED-BUFFER REC n
+ENDED-N TYPED-BUFFER ENDED n
+200000 TYPED-BUFFER ENTRIES n
+20000 TYPED-BUFFER REGIONS n
+variable RECS-N
+variable ENTRIES-N
+variable REGIONS-N
+variable FREE-N
+variable BAD
+variable PREV
+variable CUR
+variable WAS-FREE
+variable LO
+variable HI
+variable SEED
+variable ENDED-REC
+
+TASK:MIN-STACK TASK:TASK WORKER-A
+TASK:MIN-STACK TASK:TASK WORKER-B
+TASK:SEMAPHORE TAKEN                \ the task's blocks are in place
+TASK:SEMAPHORE GO                   \ the task may end
+
+: AT ( n -- n ) >CELL @ ;
+: FAIL ( str n -- ) {: s:str v:n :} s type space v . cr 1 BAD +! ;
+
+: TABLE ( -- n ) TASK:MAIN-BASE B>N BLOCK-HEAP-ABI:TABLE-CELL + AT ;
+\ The record of the heap whose take answered the payload.
+: RECORD ( n -- n ) 8 - AT INDEX-SHIFT rshift cells TABLE + AT ;
+
+: RAND ( n -- n ) 6364136223846793005 * 1442695040888963407 + ;
+\ Up to 2000 bytes, and every 997th take a region of its own.
+: SIZE ( n n -- n )
+   {: x:n k:n :}
+   k 997 mod 0= if $180000 exit then
+   x 33 rshift 2000 mod 1+ ;
+
+\ Side s's task.
+: WORKER ( n -- ^n ) 0= if WORKER-A else WORKER-B then ;
+
+\ Side s's slot k of round r in OUT.
+: SLOT ( n n n -- n )
+   {: s:n r:n k:n :}
+   s BANKS * r BANKS mod + HANDED * k + ;
+
+\ Side s's takes of round r; answers the next seed.
+: FILL ( n n n -- n )
+   {: s:n r:n x:n :}
+   x HANDED 0 ?do
+      RAND dup r HANDED * i + SIZE BLOCK-HEAP:TAKE P>N  s r i SLOT OUT !
+   loop ;
+
+: EMPTY ( n n -- )
+   {: s:n r:n :}
+   HANDED 0 ?do s r i SLOT OUT @ N>P BLOCK-HEAP:FREE loop ;
+
+\ Each round side s takes into a bank once the other side has freed what it
+\ held, hands the blocks over and frees the other side's.
+: SIDE ( n n -- )
+   {: s:n seed:n :}
+   1 s - {: o:n :}
+   seed
+   ROUNDS 0 ?do
+      o GOT i 1+ BANKS -  o WORKER TEST-WAIT:FOR-CELL
+      s i rot FILL
+      i 1+ s SENT atomic!
+      o SENT i 1+  o WORKER TEST-WAIT:FOR-CELL
+      o i EMPTY
+      i 1+ s GOT atomic!
+   loop
+   KEEP 0 ?do RAND dup i SIZE BLOCK-HEAP:TAKE P>N  s KEEP * i + KEPT ! loop
+   drop
+   s KEEP * KEPT @ RECORD {: rec:n :}
+   rec s REC !
+   rec CLAIM-OFF + AT s CLAIMED ! ;
+
+: WORK-A ( -- ) 0 12345 SIDE  0 TASK:RETURN ;
+: WORK-B ( -- ) 1 67890 SIDE  0 TASK:RETURN ;
+
+\ Takes one block for main, then parks until main has read its REMOTE.
+: PARK ( -- )
+   64 BLOCK-HEAP:TAKE P>N 0 ENDED !
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+\ Takes ENDED-N blocks and ends once the freer has freed half of them.
+: ENDER ( -- )
+   SEED @  ENDED-N 0 ?do RAND dup i SIZE BLOCK-HEAP:TAKE P>N i ENDED ! loop drop
+   0 ENDED @ RECORD ENDED-REC !
+   TAKEN TASK:SIGNAL-SEM
+   GO TASK:WAIT-SEM
+   0 TASK:RETURN ;
+
+\ Reads the ender's claim until its join unclaims it, at most POLLS times.
+: POLL ( -- )
+   ENDED-REC @ CLAIM-OFF + >CELL {: claim:^ :}
+   POLLS 0 ?do claim atomic@ UNHELD = if unloop exit then loop ;
+
+\ Frees half the ender's blocks while it runs, the rest each after a POLL, so
+\ they straddle its join's drain and unclaim instead of all preceding it.
+: FREER ( -- )
+   TAKEN TASK:WAIT-SEM
+   ENDED-N 0 ?do
+      i ENDED-N 2 / = if GO TASK:SIGNAL-SEM then
+      i ENDED @ N>P BLOCK-HEAP:FREE
+      i ENDED-N 2 / >= if POLL then
+   loop
+   0 TASK:RETURN ;
+
+: JOIN-CODE ( result<n,n> -- n )
+   MATCH result ok OF drop 0 ENDOF err OF ENDOF ;MATCH ;
+
+: LOG2 ( n -- n ) leading-zeros 63 swap - ;
+: CLASS ( n -- n )
+   {: len:n :}
+   len 256 < if len 16 / exit then
+   len LOG2 {: f:n :}
+   f 7 - 16 *  len f 4 - rshift 16 - + ;
+
+: ENTRY ( n n n n -- )
+   {: idx:n list:n prev:n e:n :}
+   e 8 + AT {: sz:n :}
+   sz 1 and 0= if s" listed block not free" e FAIL then
+   sz INDEX-SHIFT rshift idx <> if s" listed block of another heap" e FAIL then
+   sz SIZE-MASK and CLASS list <> if s" listed in the wrong class" e FAIL then
+   e 24 + AT prev <> if s" prev-free link wrong" e FAIL then
+   e ENTRIES-N @ ENTRIES !  1 ENTRIES-N +! ;
+
+\ Every list of a record: each entry free, of this heap, in its class, linked
+\ both ways; each map bit set exactly when its list or level holds a block.
+: CHECK-LISTS ( n -- )
+   {: rec:n :}
+   rec INDEX-OFF + AT {: idx:n :}
+   TABLE idx cells + AT rec <> if s" table slot does not name the record" idx FAIL then
+   LISTS 0 ?do
+      rec HEADS-OFF + i cells + AT {: head:n :}
+      rec MAPS-OFF + i 16 / cells + AT  1 i 16 mod lshift and 0<>  head 0<>  xor if
+         s" sl-map bit wrong for list" i FAIL
+      then
+      0 PREV !  head CUR !
+      begin CUR @ 0<> while
+         idx i PREV @ CUR @ ENTRY
+         CUR @ PREV !  CUR @ 16 + AT CUR !
+      repeat
+   loop
+   FL-COUNT 0 ?do
+      rec MAPS-OFF + i cells + AT 0<>  rec AT 1 i lshift and 0<>  xor if
+         s" fl-map bit wrong for level" i FAIL
+      then
+   loop ;
+
+: SORTED ( [ n -- ^n ] n -- ) {: arr len:n :} 0 arr execute len [: < ;] SORT:SORT! ;
+
+: DUPLICATES ( -- )
+   ENTRIES-N @ 1 ?do
+      i ENTRIES @  i 1- ENTRIES @ = if s" listed twice" i ENTRIES @ FAIL then
+   loop ;
+
+: LISTED? ( n -- bool )
+   {: e:n :}
+   0 LO !  ENTRIES-N @ HI !
+   begin LO @ HI @ < while
+      LO @ HI @ + 2 / {: mid:n :}
+      mid ENTRIES @ e = if 0 0= exit then
+      mid ENTRIES @ e < if mid 1+ LO ! else mid HI ! then
+   repeat 0 0= 0= ;
+
+: FIRST ( n -- n ) begin dup AT 0<> while AT repeat ;
+
+: REGION+ ( n -- ) FIRST REGIONS-N @ REGIONS !  1 REGIONS-N +! ;
+
+\ One region from its first block: every block of its tag, linked back to the
+\ one before, no two free blocks adjacent, each free block listed.
+: WALK ( n -- )
+   {: first:n :}
+   first 8 + AT INDEX-SHIFT rshift {: tag:n :}
+   0 PREV !  first CUR !  0 WAS-FREE !
+   begin CUR @ 8 + AT 0<> while
+      CUR @ 8 + AT {: sz:n :}
+      sz INDEX-SHIFT rshift tag <> if s" block of another tag in a region" CUR @ FAIL then
+      CUR @ AT PREV @ <> if s" prev link wrong" CUR @ FAIL then
+      sz 1 and 0<> if
+         WAS-FREE @ 0<> if s" free neighbours not merged" CUR @ FAIL then
+         CUR @ LISTED? 0= if s" free block on no list" CUR @ FAIL then
+         1 FREE-N +!
+      then
+      sz 1 and WAS-FREE !
+      CUR @ PREV !  CUR @ 16 + sz SIZE-MASK and + CUR !
+   repeat
+   CUR @ AT PREV @ <> if s" end header's prev wrong" CUR @ FAIL then ;
+
+: WALK-ALL ( -- )
+   ['] REGIONS REGIONS-N @ SORTED
+   0 REGIONS-N @ 0 ?do
+      i REGIONS @ over <> if drop i REGIONS @ dup WALK then
+   loop drop ;
+
+: KEPT-LIVE? ( n -- bool ) {: k:n :} k 1 and 0<> ;
+
+\ The first RECS-N records unheld with REMOTE empty and no kept region, their
+\ lists, and every region a listed block, or a kept block still live, lies in.
+: CHECK ( bool -- )
+   {: live:bool :}
+   0 BAD !  0 ENTRIES-N !  0 REGIONS-N !  0 FREE-N !
+   RECS-N @ 0 ?do
+      s" each finished task's record is unheld" T-LABEL
+      i REC @ CLAIM-OFF + AT UNHELD T=
+      s" each finished task's REMOTE is empty" T-LABEL
+      i REC @ REMOTE-OFF + AT 0 T=
+      s" each finished task's kept region is NULL" T-LABEL
+      i REC @ KEPT-OFF + AT 0 T=
+      i REC @ CHECK-LISTS
+   loop
+   ['] ENTRIES ENTRIES-N @ SORTED  DUPLICATES
+   live if
+      KEEP 2 * 0 ?do i KEPT-LIVE? if i KEPT @ 16 - REGION+ then loop
+   then
+   ENTRIES-N @ 0 ?do i ENTRIES @ REGION+ loop
+   WALK-ALL
+   s" every free block of their regions is on one list of its own heap" T-LABEL
+   BAD @ 0 T=
+   FREE-N @ ENTRIES-N @ T= ;
+
+: FREE-KEPT ( n -- )
+   {: parity:n :}
+   KEEP 2 * 0 ?do i 1 and parity = if i KEPT @ N>P BLOCK-HEAP:FREE then loop ;
+
+: HAND-OVER ( -- )
+   0 0 SENT atomic!  0 1 SENT atomic!  0 0 GOT atomic!  0 1 GOT atomic!
+   s" two tasks free each other's blocks" T-LABEL
+   ['] WORK-A WORKER-A TASK:ACTIVATE  ['] WORK-B WORKER-B TASK:ACTIVATE
+   WORKER-A TASK:JOIN JOIN-CODE 0 T=
+   WORKER-B TASK:JOIN JOIN-CODE 0 T=
+   0 REC @ 1 REC @ <> TTRUE
+   s" each side's record is held while it runs" T-LABEL
+   0 CLAIMED @ HELD T=  1 CLAIMED @ HELD T=
+   2 RECS-N !
+   0 FREE-KEPT
+   0 0= CHECK
+   1 FREE-KEPT
+   0 0= 0= CHECK ;
+
+: PARKED ( -- )
+   0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+   ['] PARK WORKER-A TASK:ACTIVATE
+   TAKEN TASK:WAIT-SEM
+   0 ENDED @ RECORD {: rec:n :}
+   0 ENDED @ N>P BLOCK-HEAP:FREE
+   s" a held record's REMOTE keeps a foreign free" T-LABEL
+   rec REMOTE-OFF + AT 0<> TTRUE
+   GO TASK:SIGNAL-SEM
+   WORKER-A TASK:JOIN JOIN-CODE 0 T=
+   rec 0 REC !  1 RECS-N !
+   0 0= 0= CHECK
+   TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY ;
+
+\ The ended task's record among the first RECS-N records, added if new.
+: REC+ ( -- )
+   ENDED-REC @ {: rec:n :}
+   RECS-N @ 0 ?do i REC @ rec = if unloop exit then loop
+   s" the ended tasks used at most RECS records" T-LABEL
+   RECS-N @ RECS < TTRUE
+   RECS-N @ RECS < if rec RECS-N @ REC !  1 RECS-N +! then ;
+
+: ENDINGS ( -- )
+   0 RECS-N !
+   ENDS 0 ?do
+      i 1+ 2654435761 * SEED !
+      0 TAKEN TASK:SEMAPHORE-INIT  0 GO TASK:SEMAPHORE-INIT
+      s" a task ends while another frees its blocks" T-LABEL
+      ['] ENDER WORKER-A TASK:ACTIVATE  ['] FREER WORKER-B TASK:ACTIVATE
+      WORKER-A TASK:JOIN JOIN-CODE 0 T=
+      WORKER-B TASK:JOIN JOIN-CODE 0 T=
+      s" the ended task's record is unheld with REMOTE empty" T-LABEL
+      ENDED-REC @ CLAIM-OFF + AT UNHELD T=
+      ENDED-REC @ REMOTE-OFF + AT 0 T=
+      s" the ended task's kept region is NULL" T-LABEL
+      ENDED-REC @ KEPT-OFF + AT 0 T=
+      TAKEN TASK:SEMAPHORE-DESTROY  GO TASK:SEMAPHORE-DESTROY
+      REC+
+   loop
+   0 0= 0= CHECK ;
+
+: RUN ( -- )
+   T-RESET
+   HAND-OVER
+   PARKED
+   ENDINGS
+   T-REPORT ;
+
+RUN
+;package

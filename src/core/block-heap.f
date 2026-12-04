@@ -20,14 +20,27 @@
 \ record from a table of SLOTS records, else maps one into the next empty
 \ slot; RELEASE gives it up with its lists, for the next claimer. A block's
 \ size cell carries its heap's index in the table above INDEX-SHIFT, every
-\ block of a region the index of the heap that mapped it, so a free or refit
-\ works on the block's own heap, whichever region runs it.
-\ STORAGE CLASS. PROCESS-WIDE: one spin lock guards every heap's lists, and a
-\ region is mapped and unmapped outside it. The table's cell and the lock are
-\ header cells of main's region, 0 in a built image as the band cell is, so a
-\ save holds no heap. A build's in-process copy of this file shares the table,
-\ the lock and the records with the engine running it, so their layouts change
-\ only through a staged landing.
+\ block of a region the index of the heap that mapped it.
+\
+\ Only a heap's holder touches its lists. A record's CLAIM is UNHELD or HELD,
+\ and its REMOTE is the head of a stack of blocks other regions freed, linked
+\ through each payload's first cell; the machine is spec/BlockHeap.tla, whose
+\ FREE is UNHELD here. Claim: atomic-cas of CLAIM from UNHELD to HELD. Push,
+\ a free of a block of a heap the region does not own: atomic-cas of REMOTE's
+\ head to the block, retried until it wins. Drain, by the holder: atomic-cas
+\ of the head to 0, then the chain it took freed onto the lists. Unclaim:
+\ atomic! of UNHELD. Settle, after a Push or an Unclaim: while an atomic@ of
+\ REMOTE finds blocks and a Claim wins, Drain, unmap the kept region and
+\ Unclaim, so no unheld heap keeps blocks on REMOTE or an empty region. A region
+\ drains its own heap when FIND misses.
+\ STORAGE CLASS. PROCESS-WIDE: each heap has one holder at a time, its region
+\ or a thread settling it, and no lock; a region takes, frees and refits its
+\ own blocks with plain loads and stores. The table's cell is a header cell of
+\ main's region, 0 in a built image as the band cell is, so a save holds no
+\ heap. A build's in-process copy of this file shares the table and the
+\ records with the engine running it, so their layouts change only through a
+\ staged landing. A fork child has only the forking thread: a heap another
+\ region held stays HELD, and blocks of it the child frees stay on its REMOTE.
 \ CALLER-OWNED: the caller frees each block it takes.
 
 package BLOCK-HEAP
@@ -81,9 +94,8 @@ SLOTS cells constant TABLE-BYTES
 0 constant UNHELD
 1 constant HELD
 
-\ heads is each class's first free block, sl-maps per first level the lists
-\ not empty, fl-map the first levels not empty, kept the empty region the
-\ lists keep or NULL, index the record's slot, claim UNHELD or HELD.
+\ sl-maps is per first level the lists not empty, fl-map the first levels not
+\ empty, kept the empty region the lists keep or NULL.
 STRUCTURE heap DERIVE addr
    FIELD fl-map n
    FIELD kept ^block
@@ -91,6 +103,7 @@ STRUCTURE heap DERIVE addr
    FIELD claim n
    BUFFER heads HEADS-BYTES
    BUFFER sl-maps MAPS-BYTES
+   FIELD remote ^block
 ;STRUCTURE
 
 CAST: >HEAP ( ^u8 -- ^heap )
@@ -100,11 +113,6 @@ CAST: >BAND ( ^u8 -- ^^heap )
 CAST: >TABLE ( ^u8 -- ^^^heap )
 
 : TABLE ( -- ^^^heap ) BOOT:MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
-: MUTEX ( -- ^n ) BOOT:MAIN-REGION BLOCK-HEAP-ABI:MUTEX-CELL + cell-view ;
-
-: LOCK ( ^n -- ) begin dup 0 1 rot atomic-cas 0= until drop ;
-: UNLOCK ( ^n -- ) 0 swap atomic! ;
-
 
 : YES ( -- bool ) 0 0= ;
 : NO ( -- bool ) 0 0= 0= ;
@@ -135,8 +143,9 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 : SL-MAPS ( ^heap n -- ^n )
    cells swap HEAP-SL-MAPS span> drop + cell-view ;
 
-: HEAP-OF ( ^block -- ^heap )
-   BLOCK-SIZE @ INDEX-SHIFT rshift  TABLE @ swap SLOT @ ;
+: INDEX-OF ( ^block -- n ) BLOCK-SIZE @ INDEX-SHIFT rshift ;
+
+: HEAP-OF ( ^block -- ^heap ) TABLE @  swap INDEX-OF  SLOT @ ;
 
 
 \ The class of a size: its first level and its list's index.
@@ -210,8 +219,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    then ;
 
 
-\ A region of a heap holding a size, as one used block before its end header;
-\ mapped outside the lock, so a rejected map throws with the lock free.
+\ A region of a heap holding a size, as one used block before its end header.
 : MAP-REGION ( ^heap n -- ^block )
    {: h:^ len:n :}
    len HEAD 2 * + PAGE-MASK + PAGE-MASK invert and  REGION-BYTES max {: bytes:n :}
@@ -226,7 +234,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    b ;
 
 
-\ A region that is one free block again, unmapped outside the lock.
+\ A region that is one free block again.
 : UNMAP-REGION ( ^block -- )
    {: b:^ :}
    b BLOCK>  b REGION-OF  UNMAP ;
@@ -282,19 +290,24 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 
 \ The table, mapped by the first take; a racing loser unmaps its own.
 : TABLE@ ( -- ^^heap )
-   TABLE atomic@ {: t:^ :}
+   TABLE {: cell:^ :}
+   cell atomic@ {: t:^ :}
    t NULL-PTR <> if t exit then
    TABLE-BYTES map-anon 0< if
       drop TABLE-BYTES s" a heap table" REJECTION:MAP-PASS
    then >SLOTS {: mine:^ :}
-   NULL-PTR mine TABLE atomic-cas {: was:^ :}
+   NULL-PTR mine cell atomic-cas {: was:^ :}
    was NULL-PTR = if mine exit then
    mine byte-view TABLE-BYTES UNMAP
    was ;
 
 
-\ Whether the claim moved a record from UNHELD to HELD.
-: CLAIM? ( ^heap -- bool ) UNHELD HELD rot HEAP-CLAIM atomic-cas UNHELD = ;
+\ Whether the claim moved a record from UNHELD to HELD. A held record is only
+\ read: a failing atomic-cas would take its line exclusive from the holder.
+: CLAIM? ( ^heap -- bool )
+   HEAP-CLAIM {: cell:^ :}
+   cell atomic@ UNHELD <> if NO exit then
+   UNHELD HELD cell atomic-cas UNHELD = ;
 
 \ A record the scan claimed, else NULL and the first empty slot: records are
 \ published in slot order, so the held slots are a prefix.
@@ -318,7 +331,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    loop
    NO ;
 
-\ A held record, mapped outside the lock.
+\ A held record.
 : NEW-RECORD ( -- ^heap )
    RECORD-BYTES map-anon 0< if
       drop RECORD-BYTES s" a heap record" REJECTION:MAP-PASS
@@ -350,6 +363,84 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    h NULL-PTR <> if h exit then
    len CLAIM dup cell ! ;
 
+\ The running region's heap, NULL before its first take.
+: OWN@ ( -- ^heap ) data-base BYTE-VIEW BAND @ ;
+
+\ Whether a block is of the heap, the running region's or NULL.
+: MINE? ( ^heap ^block -- bool )
+   {: h:^ b:^ :}
+   h NULL-PTR = if NO exit then
+   h HEAP-INDEX @  b INDEX-OF = ;
+
+: UNCLAIM ( ^heap -- ) UNHELD swap HEAP-CLAIM atomic! ;
+
+\ A free by the heap's holder: onto its lists, or a region that is one free
+\ block again unmapped unless the lists keep it.
+: PUT ( ^heap ^block -- )
+   {: h:^ u:^ :}
+   h u MERGE {: b:^ :}
+   b BLOCK-PREV @ NULL-PTR =  b NEXT END?  and if
+      h b KEEP? 0= if b UNMAP-REGION exit then
+   then
+   h b INSERT ;
+
+\ Each block of a chain taken off REMOTE, put by the holder; a block's link is
+\ read before PUT reuses its payload.
+: PUT-CHAIN ( ^heap ^block -- )
+   {: h:^ chain:^ :}
+   chain begin dup NULL-PTR <> while
+      dup BLOCK-NEXT-FREE @  h rot PUT
+   repeat drop ;
+
+: DRAIN ( ^heap -- )
+   {: h:^ :}
+   h HEAP-REMOTE {: cell:^ :}
+   cell atomic@
+   begin dup NULL-PTR <> while
+      dup NULL-PTR cell atomic-cas  tuck = if h swap PUT-CHAIN exit then
+   repeat drop ;
+
+: PUSH ( ^heap ^block -- )
+   {: h:^ b:^ :}
+   h HEAP-REMOTE {: cell:^ :}
+   cell atomic@
+   begin dup b BLOCK-NEXT-FREE !  dup b cell atomic-cas  tuck <> while repeat
+   drop ;
+
+: LET-GO ( ^heap -- )
+   {: h:^ :}
+   h DRAIN
+   h HEAP-KEPT @ {: kept:^ :}
+   kept NULL-PTR <> if h kept REMOVE  kept UNMAP-REGION then
+   h UNCLAIM ;
+
+: SETTLE ( ^heap -- )
+   {: h:^ :}
+   begin h HEAP-REMOTE atomic@ NULL-PTR <> while
+      h CLAIM? 0= if exit then
+      h LET-GO
+   repeat ;
+
+\ The first block holding a size, REMOTE drained into the lists when they
+\ have none; NULL when neither has one.
+: SEARCH ( ^heap n -- ^block )
+   {: h:^ len:n :}
+   h len FIND dup NULL-PTR <> if exit then drop
+   h DRAIN
+   h len FIND ;
+
+\ Grows a block of the heap into a free next block when the two hold a size.
+: ABSORB ( ^heap ^block n -- )
+   {: h:^ b:^ want:n :}
+   b NEXT {: next:^ :}
+   want b SIZE-OF > next FREE? and if
+      b SIZE-OF HEAD + next SIZE-OF + want >= if
+         h next REMOVE
+         b SIZE-OF HEAD + next SIZE-OF + b SIZE!
+         b b NEXT BLOCK-PREV !
+      then
+   then ;
+
 public
 
 \ A block of n bytes, zeroed: a block from the lists is cleared, one from a
@@ -359,83 +450,56 @@ public
    len CHECK
    len ROUND {: want:n :}
    len OWN {: h:^ :}
-   MUTEX {: m:^ :}
-   m LOCK
-   h want FIND {: found:^ :}
+   h want SEARCH {: found:^ :}
    found NULL-PTR <> if
       h found REMOVE
       found SIZE-OF found SIZE!
       h found want TRIM
-      m UNLOCK
       found PAYLOAD {: p:^ :}
       p len >span ARENA-ZERO
       p exit
    then
-   m UNLOCK
    h want MAP-REGION {: b:^ :}
-   m LOCK  h b want TRIM  m UNLOCK
+   h b want TRIM
    b PAYLOAD ;
 
 
 \ Whether p's block, holding old bytes, now holds new where it lies, the added
-\ bytes zeroed; false leaves it as it was.
+\ bytes zeroed; false leaves it as it was. Another heap's block is not resized.
 : REFIT ( ^u8 n n -- bool )
    {: p:^ old:n new:n :}
    new MOST > if NO exit then
    p OWNER {: b:^ :}
-   b HEAP-OF {: h:^ :}
    new ROUND {: want:n :}
-   MUTEX {: m:^ :}
-   m LOCK
-   b NEXT {: next:^ :}
-   want b SIZE-OF > next FREE? and if
-      b SIZE-OF HEAD + next SIZE-OF + want >= if
-         h next REMOVE
-         b SIZE-OF HEAD + next SIZE-OF + b SIZE!
-         b b NEXT BLOCK-PREV !
-      then
-   then
-   want b SIZE-OF > if m UNLOCK NO exit then
-   h b want TRIM
-   m UNLOCK
+   OWN@ {: h:^ :}
+   h b MINE? {: mine:bool :}
+   mine if h b want ABSORB then
+   want b SIZE-OF > if NO exit then
+   mine if h b want TRIM then
    new old > if p old + new old - >span ARENA-ZERO then
    YES ;
 
 
+\ A block of the running region's heap is put; another heap's is pushed on
+\ that heap's REMOTE, which is then settled.
 : FREE ( ^u8 -- )
-   OWNER {: u:^ :}
-   u HEAP-OF {: h:^ :}
-   MUTEX {: m:^ :}
-   m LOCK
-   h u MERGE {: b:^ :}
-   b BLOCK-PREV @ NULL-PTR =  b NEXT END?  and if
-      h b KEEP? 0= if m UNLOCK b UNMAP-REGION exit then
-   then
-   h b INSERT
-   m UNLOCK ;
+   OWNER {: b:^ :}
+   OWN@ {: h:^ :}
+   h b MINE? if h b PUT exit then
+   b HEAP-OF {: other:^ :}
+   other b PUSH
+   other SETTLE ;
 
 
-\ Gives up the heap of the region at the base, if it has one: its kept region
-\ is unmapped and its record left unheld, its lists for the next claimer.
+\ Lets go of the heap of the region at the base, if it has one, for the next
+\ claimer, then settles it.
 : RELEASE ( ^u8 -- )
    BAND {: cell:^ :}
    cell @ {: h:^ :}
    h NULL-PTR = if exit then
    NULL-PTR cell !
-   MUTEX {: m:^ :}
-   m LOCK
-   h HEAP-KEPT @ {: kept:^ :}
-   kept NULL-PTR <> if h kept REMOVE then
-   UNHELD h HEAP-CLAIM atomic!
-   m UNLOCK
-   kept NULL-PTR <> if kept UNMAP-REGION then ;
-
-
-\ Runs the quotation with the lock held, so a fork lands before or after it,
-\ never inside. Parent and child each unlock their own copy.
-: ACROSS-FORK ( [ -- n ] -- n )
-   MUTEX {: m:^ :}
-   m LOCK [: m UNLOCK ;] finally ;
+   h LET-GO
+   h SETTLE ;
 
 seal-package
 ;package

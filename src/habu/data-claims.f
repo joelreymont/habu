@@ -171,7 +171,7 @@ create TAB
    TASKS-LIVE-CELL                    1 cells                 CLAIM TASKS-LIVE-CELL
    HIDXP-CELL                         1 cells                 CLAIM HIDXP-CELL
    BLOCK-HEAP-ABI:TABLE-CELL          1 cells                 CLAIM BLOCK-HEAP-TABLE-CELL
-   BLOCK-HEAP-ABI:MUTEX-CELL          1 cells                 CLAIM BLOCK-HEAP-MUTEX-CELL
+   REMAP-LOCK-CELL                    1 cells                 CLAIM REMAP-LOCK-CELL
    BOOT:USER-END                      1 cells                 CLAIM BOOT-USER-END
    UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL
    CB-XDS                             CB-BAND-BYTES           CLAIM CALLBACK-BAND

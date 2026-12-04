@@ -61,8 +61,24 @@ CAST: >STORAGE ( ^u8 -- ^a )
       EXIT-STATUS:SYSTEM die
    then ;
 
+\ The spin lock a remap runs under, one for the process.
+: REMAP-LOCK ( -- ^n ) BOOT:MAIN-REGION REMAP-LOCK-CELL + cell-view ;
+
+: LOCK ( ^n -- ) begin dup 0 1 rot atomic-cas 0= until drop ;
+: UNLOCK ( ^n -- ) 0 swap atomic! ;
+
+public
+
+\ Runs the quotation with the remap lock held, so a fork lands before or
+\ after a remap, never inside. Parent and child each unlock their own copy.
+: ACROSS-FORK ( [ -- n ] -- n )
+   REMAP-LOCK {: m:^ :}
+   m LOCK [: m UNLOCK ;] finally ;
+
+private
+
 \ Pointer before capacity: a fork child holds no capacity its storage lacks;
-\ fresh before the old's return and a remap in the fork lock: no freed storage.
+\ fresh before the old's return and a remap in the remap lock: no freed storage.
 : GROW ( n ^^a ^n n -- )
    {: need:n cb:^ ctl:^ old:n :}
    need old CAPACITY {: cap:n :}
@@ -72,7 +88,7 @@ CAST: >STORAGE ( ^u8 -- ^a )
    then
    old SMALL? 0= if
       [: cb @ old cap mremap dup 0< if nip else drop cb ! cap ctl ! 0 then ;]
-      BLOCK-HEAP:ACROSS-FORK 0< if cap s" a dynamic buffer" REJECTION:MAP-PASS then
+      ACROSS-FORK 0< if cap s" a dynamic buffer" REJECTION:MAP-PASS then
       exit
    then
    cap TAKE {: fresh:^ :}

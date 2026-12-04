@@ -9,7 +9,7 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/core/compile-reads.f
 require src/lib/task.f                       \ TASK:CHILD-RESET, registered below
-require src/core/block-heap.f
+require src/core/dynamic-storage.f
 require src/habu/address-cells.f
 require src/habu/profiler.f                 \ PROFILER:CHILD-RESET, registered below, and ACROSS-FORK
 require src/lib/process.f
@@ -37,12 +37,12 @@ private
 REGISTER-RESETS
 
 \ Only ACROSS-FORK runs a caller's word under the address-cell registry's lock
-\ or the block heap's, so the thread forking here holds neither already.
+\ or the remap lock, so the thread forking here holds neither already.
 : FORK-REGISTRIES-HELD ( -- n )
-   [: [: fork ;] BLOCK-HEAP:ACROSS-FORK ;] ADDRESS-CELLS:ACROSS-FORK ;
+   [: [: fork ;] DYNAMIC-STORAGE:ACROSS-FORK ;] ADDRESS-CELLS:ACROSS-FORK ;
 
-\ FD-LOCK, then the profiler's lock, the address-cell registry's and the block
-\ heap's: a holder of one takes only locks after it.
+\ FD-LOCK, then the profiler's lock, the address-cell registry's and the
+\ remap lock: a holder of one takes only locks after it.
 : FORK-HELD ( -- n )
    [: [: FORK-REGISTRIES-HELD ;] PROFILER:ACROSS-FORK ;] FD-LOCK:WITH ;
 

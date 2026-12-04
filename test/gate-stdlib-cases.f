@@ -1506,6 +1506,7 @@ SUITE allocator
 SUITE heap
    test/heap.f
    src/lib/heap-test.f
+   test/heap-remote.f
 ;SUITE
 
 SUITE dynamic-buffer-tasks
