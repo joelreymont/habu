@@ -124,12 +124,12 @@ Kinds == {"new", "tier", "rest", "held"}
 (* (Kinds): any other finds its window with room.                          *)
 CanHold(c, k) == c \in Paced /\ k \in HoldKinds
 Takers == {"serve", "await"}
-(* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a *)
-(* received send; settle, the resend machine settling a send that never   *)
-(* went out, after CANCEL-RECORD, FAULT-RECORD or a cut resend's record,  *)
-(* the tier machine moving from resuming to done first after the two      *)
-(* TIER-STANDARD runs;                                                     *)
-(* sense or resent, the step a send that landed unsent at once goes on to. *)
+(* What follows ACCOUNT (PutDone): receive, TIER-STEP and SENT-SENSE of a  *)
+(* received send; settle, the resend machine settling a send that never    *)
+(* went out, after UNBEGUN-RECORD (LAND-STOPPED, CANCEL-RECORD or          *)
+(* FAULT-RECORD) or a cut resend's record, the tier machine moving from    *)
+(* resuming to done first after the two TIER-STANDARD runs; sense or       *)
+(* resent, the step a send that landed unsent at once goes on to.          *)
 Accounts == {"receive", "settle", "sense", "resent"}
 (* The owner's places. A place naming a call is a step of that call's      *)
 (* send: dispatch, SEND-BEGUN's dispatch of a send of a kind; landcut, a   *)
@@ -137,9 +137,9 @@ Accounts == {"receive", "settle", "sense", "resent"}
 (* resent, a rest's resend landed at once or its begin faulted, the move   *)
 (* to sending not yet stored; sense, SENT-SENSE of a send landed at once;  *)
 (* publish, BEGIN-REST chosen and not yet published; begun, REST-SENSE of  *)
-(* a rest just published; cut, LAND-CANCELLED or a rejected RESEND,        *)
+(* a rest just published; cut, LAND-STOPPED or a rejected RESEND,          *)
 (* E-CANCELLED stored as the outcome under the gate, past the gate and     *)
-(* before CANCEL-RECORD; standard, TIER-STANDARD's hold, the tier machine  *)
+(* before UNBEGUN-RECORD; standard, TIER-STANDARD's hold, the tier machine *)
 (* resuming; account, ACCOUNT of a recorded send, then the                 *)
 (* step its kind names (Accounts). serve: SERVE's RECEIVE-STARTED goes on  *)
 (* to receive the call's read, which a REARM or a resend's ARM answered at *)
@@ -458,7 +458,7 @@ HaltAbandon(c, f) ==
          /\ UNCHANGED <<lc, transport, unwound, req, held, ecan, resend,
                         quiet>>
 
-(* CANCEL-RECORD of a send a stop or CANCEL kept from being sent again,    *)
+(* UNBEGUN-RECORD of a send a stop or CANCEL kept from being sent again,   *)
 (* its outcome E-CANCELLED already, stored by the gate hold that decided   *)
 (* so, or the record of a resend a CANCEL cut before it went out (LandCut): *)
 (* ACCOUNT runs the cancelled record of a recorded send, the resend        *)
@@ -648,8 +648,8 @@ Resent(c) ==
                        seen, quiet, begunIn>>
 
 (* RESEND-STEP's SENT-SENSE of a send that landed at once, under the gate: *)
-(* a send a CANCEL marked (CANCEL-KEPT?) lands E-CANCELLED (LAND-CANCELLED,*)
-(* CANCEL-RECORD); one in REST-OUT?'s class rests (BEGIN-REST, Publish);   *)
+(* a send a CANCEL marked (CANCEL-KEPT?) lands E-CANCELLED                 *)
+(* (LAND-CANCELLED); one in REST-OUT?'s class rests (BEGIN-REST, Publish); *)
 (* any other is settled, its line written (REPORT-SENT).                   *)
 Sense(c) ==
     \E f \in Froms :
@@ -706,9 +706,10 @@ BegunSense(c) ==
                        wroteFreed, wokeEnded, rule, tier, tierOut, said, crecs,
                        sent, hcut>>
 
-(* CANCEL-RECORD after REST-END-LOCKED, out of the gate: LAND-CANCELLED's  *)
-(* of a rest, or the resuming row's when RESEND's RESUME-LOCKED rejected    *)
-(* the begin. The hold that ended the rest stored the outcome.             *)
+(* UNBEGUN-RECORD after REST-END-LOCKED, out of the gate: LAND-STOPPED's   *)
+(* of a rest or a hold, or CANCEL-RECORD's of the resuming row when        *)
+(* RESEND's RESUME-LOCKED rejected the begin. The hold that ended the rest *)
+(* or the hold stored the outcome.                                         *)
 Cut(c) ==
     \E f \in Froms :
         /\ opc = <<"cut", c, f>>
@@ -897,11 +898,11 @@ CleanupStep(c) ==
                        hcut, quiet, begunIn>>
 
 (* ACCOUNT (model.f), run after RECEIVE-STARTED's DEFER-LEAVE, by the land *)
-(* machine of a send that landed unsent at once, or by CANCEL-RECORD or    *)
-(* FAULT-RECORD: the recorder and journal put, which may wait, taking none *)
-(* or all of the owner's hints (h), end; a cancelled record is one of an   *)
-(* E-CANCELLED call whose last send is recorded (sent). Then the machine   *)
-(* whose action ran it moves on.                                           *)
+(* machine of a send that landed unsent at once, or by UNBEGUN-RECORD      *)
+(* (LAND-STOPPED, CANCEL-RECORD or FAULT-RECORD): the recorder and journal *)
+(* put, which may wait, taking none or all of the owner's hints (h), end;  *)
+(* a cancelled record is one of an E-CANCELLED call whose last send is     *)
+(* recorded (sent). Then the machine whose action ran it moves on.         *)
 (* After settle's record the tier machine, when resuming, and the resend  *)
 (* machine move to done; after sense's                                     *)
 (* or resent's, the step it names, as Dispatch would have gone on, a       *)
@@ -915,7 +916,7 @@ CleanupStep(c) ==
 (* own, which another task's CANCEL or stop may come before.               *)
 (* Any other send, one halted included, steps the tier machine to done,    *)
 (* then SENT-SENSE reads the gate: a                                       *)
-(* send a CANCEL marked lands E-CANCELLED (LAND-CANCELLED, CANCEL-RECORD), *)
+(* send a CANCEL marked lands E-CANCELLED (LAND-CANCELLED),                *)
 (* even when the recorder's fault took it out of the class; one in         *)
 (* REST-OUT?'s class rests (Publish), keeping the tier its send went out   *)
 (* at (SEND-AGAIN restores TIER-STEP's move from RECEIPT-SENT); any other  *)
@@ -1084,16 +1085,17 @@ RestServe(c) == opc = <<"free">> /\ RestStep(c, "serve")
 RestAwait(c) == opc = <<"await", c>> /\ RestStep(c, "await")
 
 (* RESEND-STEP of a held call (HOLD-SENSE), in SERVE or AWAIT, which       *)
-(* receive nothing for it. A stop or CANCEL lands it (LAND-CANCELLED:      *)
-(* REST-END-LOCKED and the outcome E-CANCELLED under the gate, then Cut),  *)
-(* the machine held until CANCEL-RECORD returns. A short one stays, as an  *)
-(* early rest does: SERVE's arm ends; AWAIT's starts the unwind on a       *)
-(* pending halt, else parks in REST-PARK until a hint or its due: a hint   *)
-(* taken here, or the next HoldAwait. A clear one, its charge taken, is    *)
-(* dispatched by SEND-HELD, which serves a pending halt first with its     *)
-(* charge given back, leaving the call held; else it ends the hold under   *)
-(* the gate, writes its line and runs the send machine from sending        *)
-(* (Dispatch, held), the machine held until SEND-HELD returns.             *)
+(* receive nothing for it. A stop or CANCEL lands it (LAND-HELD:           *)
+(* REST-END-LOCKED and the outcome E-CANCELLED under the gate, then Cut,   *)
+(* its record holding the ms it was held), the machine held until          *)
+(* UNBEGUN-RECORD returns. A short one stays, as an early rest does:       *)
+(* SERVE's arm ends; AWAIT's starts the unwind on a pending halt, else     *)
+(* parks in REST-PARK until a hint or its due: a hint taken here, or the   *)
+(* next HoldAwait. A clear one, its charge taken, is dispatched by         *)
+(* SEND-HELD, which serves a pending halt first with its charge given      *)
+(* back, leaving the call held; else it ends the hold under the gate,      *)
+(* writes its line and runs the send machine from sending (Dispatch,       *)
+(* held), the machine held until SEND-HELD returns.                        *)
 HoldStep(c, f) ==
     /\ lc[c] = "started"
     /\ resend[c].step = "held"

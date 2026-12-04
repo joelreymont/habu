@@ -7,11 +7,14 @@
 \ window. The client's API key is read from the native credential store
 \ through SECRET, with a caller's journal and recorder and bounded inputs.
 \ Each failure the provider, the transport or the key's store caused is logged
-\ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body.
+\ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body
+\ nor, above debug, the reply's text. After MODEL:LOG each send that went out
+\ writes one info line as it lands.
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
 \ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the table of rate-limit
-\ windows chat and embedding replies report, under its own lock.
+\ windows chat and embedding replies report, under its own lock, and
+\ MODEL:LOG's flag, written before the first call.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -251,9 +254,10 @@ CAST: >TOKENS ( ^u8 -- ^tokens )
 \ send reached the backend, the TIME:MONO-NS a resend began at or, once
 \ dispatched, the send left at, when its transfer ended, its recorded call id,
 \ whether its recorder has run for the call, thrown or not, the recorder's
-\ fault, the libcurl code of the call's failed step, 0 when none, and whether
+\ fault, the libcurl code of the call's failed step, 0 when none, whether
 \ the provider throttled the send: HTTP 429, or an error coded
-\ rate_limit_exceeded or slow_down.
+\ rate_limit_exceeded or slow_down, and the ms the send was held for its
+\ window before it was dispatched, 0 when it was not held.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -271,6 +275,7 @@ STRUCTURE ledger DERIVE addr
    FIELD cancelled bool
    FIELD transport n
    FIELD throttled bool
+   FIELD held-ms n
 ;STRUCTURE
 
 CAST: >LEDGER ( ^u8 -- ^ledger )
@@ -357,7 +362,8 @@ STRUCTURE charge DERIVE addr
 \ send, the send machine's last; due, the TIME:MONO-NS a resting call is sent
 \ again or a held send senses its window again, 0 when it is neither; held,
 \ the TIME:MONO-NS the send was held at; charge, the send's on its window;
-\ resends, how many rests this start has begun; begun, the call's
+\ resends, how many rests this start has begun; rested, the ms they sum to;
+\ begun, the call's
 \ sends and rests begun since START; retry-after, the seconds the last send's
 \ reply asked to wait, in its header or its error object, 0 for none or no
 \ reply; report, the fault of a failed send whose line is still to be
@@ -384,6 +390,7 @@ STRUCTURE receipt DERIVE addr
    FIELD held n
    FIELD charge charge
    FIELD resends n
+   FIELD rested n
    FIELD begun n
    FIELD retry-after n
    FIELD report n
@@ -4528,12 +4535,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
       tally OF s" input_tokens" ENDOF
       compaction OF s" compaction" ENDOF
    ;MATCH JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" model" c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF c GEN$ ENDOF
-      embed OF c EMBED-MODEL$ ENDOF
-      tally OF c GEN$ ENDOF
-      compaction OF c GEN$ ENDOF
-   ;MATCH JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" model" c SENT-MODEL$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" input_tokens" c TOKENS TOKENS-INPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" cached_tokens" c TOKENS TOKENS-CACHED @ COUNT-FIELD
    JSON:WRITE-COMMA s" cache_write_tokens" c TOKENS TOKENS-WRITTEN @ COUNT-FIELD
@@ -4608,16 +4610,45 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    w SHA256-CTX-BYTES + w SHA256-CTX-BYTES + 32 + SHA256>HEX
    w SHA256-CTX-BYTES + 32 + 64 >str ;
 
+\ The landed send's fault, E-CANCELLED for a cut, 0 for none.
+: SEND-FAULT ( ^ledger -- n )
+   {: l :}
+   l LEDGER-CANCELLED @ if E-CANCELLED exit then
+   l LEDGER-CODE @ ;
+
+\ The landed send's outcome: ok, cancelled, tier_unavailable for E-TIER, else
+\ failed.
+: OUTCOME$ ( ^ledger -- str )
+   {: l :}
+   l LEDGER-CANCELLED @ if s" cancelled" exit then
+   l LEDGER-CODE @ {: fault:n :}
+   fault E-TIER = if s" tier_unavailable" exit then
+   fault 0<> if s" failed" exit then
+   s" ok" ;
+
+\ The ms from the send's dispatch to its transfer's end.
+: SENT-MS ( ^ledger -- n )
+   {: l :}
+   l LEDGER-ENDED-NS @ l LEDGER-STARTED-NS @ - NS-PER-MS / ;
+
+\ The ms from the start of the send's transfer to its reply's first byte,
+\ none when no byte came.
+: FIRST-BYTE ( ^call -- option<n> )
+   RECEIPT RECEIPT-FIRST-BYTE @ {: us:n :}
+   us 0= if OPTION:NONE else us US-PER-MS / OPTION:SOME then ;
+
 \ The call's accounting record, the JSON object RECORDER!'s record receives.
-\ outcome is ok, cancelled, tier_unavailable for E-TIER, else failed. A send
-\ the provider throttled has throttled true; any other has no such member.
-\ served_model is the model the reply names and served_at its created_at, in
-\ seconds since the epoch, each null when the reply names none.
-\ request_bytes is 0 for a send never dispatched.
+\ outcome is OUTCOME$. A send the provider throttled has throttled true; any
+\ other has no such member. served_model is the model the reply names and
+\ served_at its created_at, in seconds since the epoch, each null when the
+\ reply names none. request_bytes is 0 for a send never dispatched. held_ms
+\ is the ms the send was held for its window, first_byte_ms FIRST-BYTE, null
+\ when none came, and resend the rests its call began before it, 0 for its
+\ first send.
 : CALL-RECORD ( ^call -- )
    {: c :}
    c LEDGER {: l :}
-   l LEDGER-CANCELLED @ if E-CANCELLED else l LEDGER-CODE @ then {: fault:n :}
+   l SEND-FAULT {: fault:n :}
    c JOURNAL-RECORD-BYTES c RESET-BYTES
    c WRITER c JOURNAL-RECORD-BYTES JSON:OPEN drop
    c WRITER JSON:WRITE-OBJECT-START
@@ -4628,12 +4659,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
       compaction OF s" compaction" ENDOF
    ;MATCH JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" backend" c BACKEND$ JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" model" c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF c GEN$ ENDOF
-      embed OF c EMBED-MODEL$ ENDOF
-      tally OF c GEN$ ENDOF
-      compaction OF c GEN$ ENDOF
-   ;MATCH JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" model" c SENT-MODEL$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" effort" c MODEL-CALL:KIND @ MATCH call-kind
       chat OF c EFFORT$ STR:LEN 0<> ENDOF
       embed OF false ENDOF
@@ -4657,9 +4683,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    JSON:WRITE-COMMA s" served_at"
    c SERVED-BY SERVED-BY-CREATED @ COUNT-FIELD
    JSON:WRITE-COMMA s" purpose" c LABEL$ JSON:WRITE-FIELD-S
-   JSON:WRITE-COMMA s" outcome" l LEDGER-CANCELLED @ if s" cancelled"
-   else fault E-TIER = if s" tier_unavailable"
-   else fault 0<> if s" failed" else s" ok" then then then JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" outcome" l OUTCOME$ JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" fault" fault NONZERO COUNT-FIELD
    JSON:WRITE-COMMA s" http_status" c MODEL-CALL:HTTP-STATUS @ NONZERO COUNT-FIELD
    l LEDGER-THROTTLED @ if
@@ -4680,9 +4704,10 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
       tally OF ENDOF
       compaction OF ENDOF
    ;MATCH
-   JSON:WRITE-COMMA s" duration_ms"
-   l LEDGER-ENDED-NS @ l LEDGER-STARTED-NS @ - NS-PER-MS /
-   JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" duration_ms" l SENT-MS JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" held_ms" l LEDGER-HELD-MS @ JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" first_byte_ms" c FIRST-BYTE COUNT-FIELD
+   JSON:WRITE-COMMA s" resend" c RECEIPT RECEIPT-RESENDS @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA s" input_tokens" c TOKENS TOKENS-INPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" cached_tokens" c TOKENS TOKENS-CACHED @ COUNT-FIELD
    JSON:WRITE-COMMA s" cache_write_tokens" c TOKENS TOKENS-WRITTEN @ COUNT-FIELD
@@ -4733,7 +4758,9 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
    construct resend-step sending c RECEIPT RECEIPT-RESEND !
    construct send-step looking c RECEIPT RECEIPT-SEND !
+   0 l LEDGER-HELD-MS !
    0 c RECEIPT RECEIPT-RESENDS !
+   0 c RECEIPT RECEIPT-RESTED !
    0 c RECEIPT RECEIPT-BEGUN !
    l LEDGER-READY @ u 0= and if E-STATE throw then ;
 
@@ -4745,11 +4772,10 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    l LEDGER-READY @ 0= if false exit then
    l LEDGER-DISPATCHED @ l LEDGER-RECORDED @ or ;
 
-\ Keeps a recorded send's fault and cut for its record (RECORDS?).
+\ Keeps a landed send's fault and cut for its record and its MODEL:LOG line.
 : END-LEDGER ( n bool ^call -- )
    {: code:n cancelled:bool c :}
    c LEDGER {: l :}
-   l RECORDS? 0= if exit then
    code l LEDGER-CODE !
    cancelled l LEDGER-CANCELLED ! ;
 
@@ -4842,25 +4868,39 @@ public
 
 private
 
-\ STREAM-CHECK's E-TRANSPORT is the only one with a status.
+\ Whether fault n's line names the reply's body: always for a reply MODEL
+\ could not use (E-RESPONSE, E-REFUSED, STREAM-CHECK's E-TRANSPORT, the only
+\ one with a status), else a non-empty body that came with a status and
+\ neither an OK status with no provider message nor a provider message that
+\ no stream error event carried.
+: BODY? ( n ^call -- bool )
+   {: code:n c :}
+   c MODEL-CALL:HTTP-STATUS @ {: status:n :}
+   code E-RESPONSE = code E-REFUSED = or
+   code E-TRANSPORT = status 200 = and or if true exit then
+   status 0= if false exit then
+   c STREAM STREAM-FAULT @ 0<> {: event:bool :}
+   c ERROR$ STR:LEN 0<> {: told:bool :}
+   status 200 = told 0= and event 0= and if false exit then
+   told event 0= and if false exit then
+   c RESPONSE$ STR:LEN 0<> ;
+
+\ The reply's status and provider message, and its body's size when BODY?
+\ names it: the body is customer text, written only on BODY-LINE's debug line.
 : REPLY+ ( n ^call -- )
    {: code:n c :}
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
    code E-RESPONSE = code E-REFUSED = or
-   code E-TRANSPORT = status 200 = and or if
-      s"  status " LOG:TEXT+ status LOG:INT+
-      s"  body: " LOG:TEXT+ c RESPONSE$ LOG:TEXT+ exit
+   code E-TRANSPORT = status 200 = and or {: unusable:bool :}
+   c ERROR$ STR:LEN 0<> unusable 0= and {: told:bool :}
+   unusable 0= if
+      status 0= if exit then
+      status 200 = told 0= and c STREAM STREAM-FAULT @ 0= and if exit then
    then
-   status 0= if exit then
-   c STREAM STREAM-FAULT @ 0<> {: event:bool :}
-   status 200 = c ERROR$ STR:LEN 0= and event 0= and if exit then
    s"  status " LOG:TEXT+ status LOG:INT+
-   c ERROR$ STR:LEN 0<> if
-      s" : " LOG:TEXT+ c ERROR$ LOG:TEXT+
-      event 0= if exit then
-   then
-   c RESPONSE$ STR:LEN 0= if exit then
-   s"  body: " LOG:TEXT+ c RESPONSE$ LOG:TEXT+ ;
+   told if s" : " LOG:TEXT+ c ERROR$ LOG:TEXT+ then
+   code c BODY? 0= if exit then
+   s"  body " LOG:TEXT+ c RESPONSE$ STR:LEN LOG:INT+ s"  B" LOG:TEXT+ ;
 
 
 \ libcurl's CURL_HTTP_VERSION_* as HTTP names it; empty for none.
@@ -4944,11 +4984,34 @@ private
    at c LEDGER LEDGER-STARTED-NS @ - NS-PER-MS / LOG:INT+ s"  ms" LOG:TEXT+ ;
 
 
-\ The text LOG-NOTE! set, then a colon; nothing when none is set.
-: NOTE+ ( ^call -- )
-   NOTE$ {: s:str :}
-   s STR:LEN 0= if exit then
-   s"  " LOG:TEXT+ s LOG:TEXT+ s" :" LOG:TEXT+ ;
+\ The call's kind and model.
+: KIND+ ( ^call -- )
+   {: c :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF s" chat " ENDOF
+      embed OF s" embed " ENDOF
+      tally OF s" count " ENDOF
+      compaction OF s" compact " ENDOF
+   ;MATCH LOG:TEXT+
+   c SENT-MODEL$ LOG:TEXT+ ;
+
+\ Where a failed send went, after its numbers: the text LOG-NOTE! set and a
+\ colon, when one is set, the request's URL and the response id once known.
+: PLACE+ ( ^call -- )
+   {: c :}
+   s" , " LOG:TEXT+
+   c NOTE$ {: note:str :}
+   note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
+   c REQUEST-URL$ LOG:TEXT+
+   c RESPONSE-ID$ STR:LEN 0<> if s"  " LOG:TEXT+ c RESPONSE-ID$ LOG:TEXT+ then ;
+
+\ The debug line of the reply's body a failed send's line names by size only.
+: BODY-LINE ( n ^call -- )
+   {: code:n c :}
+   code c BODY? 0= if exit then
+   LOG:DEBUG s" model" LOG:LINE
+   c KIND+ c PLACE+ s"  body: " LOG:TEXT+ c RESPONSE$ LOG:TEXT+
+   LOG:;LINE ;
 
 
 : KEY-REASON$ ( key-fault -- str )
@@ -4979,35 +5042,38 @@ private
    s" : " LOG:TEXT+ c RECEIPT RECEIPT-KEY-READ @ KEY-REASON$ LOG:TEXT+ ;
 
 
-\ The text of a failed chat, embed, count or compaction call's line: its model
-\ and URL, response id once known, the caller's note, the code's name, a failed
-\ key's service, account and reason, the code's cause, a failed transfer's
-\ connection, and a chat stream's events, its added output items counted by
-\ type and a message's by phase.
-: REPORT+ ( n ^call -- )
+\ The numbers of a failed chat, embed, count or compaction send's line: its
+\ kind and model, the code's name, a failed key's service, account and reason,
+\ the reply's status, the ms from dispatch to the transfer's end for a send
+\ that went out, the code's cause, a failed transfer's connection, and a chat
+\ stream's events, its added output items counted by type and a message's by
+\ phase.
+: FAILURE+ ( n ^call -- )
    {: code:n c :}
-   c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF s" chat " LOG:TEXT+ c GEN$ ENDOF
-      embed OF s" embed " LOG:TEXT+ c EMBED-MODEL$ ENDOF
-      tally OF s" count " LOG:TEXT+ c GEN$ ENDOF
-      compaction OF s" compact " LOG:TEXT+ c GEN$ ENDOF
-   ;MATCH LOG:TEXT+
-   s"  " LOG:TEXT+ c REQUEST-URL$ LOG:TEXT+
-   c RESPONSE-ID$ STR:LEN 0<> if s"  " LOG:TEXT+ c RESPONSE-ID$ LOG:TEXT+ then
-   c NOTE+
+   c KIND+
    s"  " LOG:TEXT+ code ERROR:NAME$ dup STR:LEN 0= if drop code FMT:INT$ then
    LOG:TEXT+
    c KEY+
    code c REPLY+
+   c LEDGER {: l :}
+   l LEDGER-DISPATCHED @ if
+      s"  in " LOG:TEXT+ l SENT-MS LOG:INT+ s"  ms" LOG:TEXT+
+   then
    code c CAUSE+
    c EVENTS+ ;
+
+: REPORT+ ( n ^call -- )
+   {: code:n c :}
+   code c FAILURE+
+   c PLACE+ ;
 
 \ One line for a failed call, a warning for a rejection.
 : REPORT ( n ^call -- )
    {: code:n c :}
    code REJECTION? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
    code c REPORT+
-   LOG:;LINE ;
+   LOG:;LINE
+   code c BODY-LINE ;
 
 \ Writes a throttled WINDOWED? call's window: its tokens and requests meters
 \ that were reported and the tokens out; nothing when neither was.
@@ -5019,20 +5085,35 @@ private
    s" , window " tk-left tk-limit rq-left rq-limit METERS+
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
-\ The line of a send that rests ms, naming the rest and which resend follows
-\ it, 1 the first, and a throttled WINDOWED? call's window: a warning for a
+\ The class of a fault RESENDS? rests: throttled, unavailable, transport,
+\ key, model for an unknown model's 404, or secret for the key's store.
+: REST-CLASS$ ( n ^call -- str )
+   {: code:n c :}
+   c LEDGER LEDGER-THROTTLED @ if s" throttled" exit then
+   code E-UNAVAILABLE = if s" unavailable" exit then
+   code E-TRANSPORT = if s" transport" exit then
+   code E-KEY = if s" key" exit then
+   code E-CONFIG = if s" model" exit then
+   s" secret" ;
+
+\ The line of a send that rests ms: its class, the rest, which resend follows
+\ it, 1 the first, the ms of the call's rests so far, this one included, and
+\ a throttled WINDOWED? call's window, joined by commas: a warning for a
 \ fault that clears without a person (the provider away, a failed transfer, a
 \ key store that did not answer), an error for one a person must fix.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code SECRET:E-UNAVAILABLE = or
    if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
-   code c REPORT+
-   s" ; sent again in " LOG:TEXT+
-   ms LOG:INT+ s"  ms, resend " LOG:TEXT+
+   code c FAILURE+
+   s" , " LOG:TEXT+ code c REST-CLASS$ LOG:TEXT+
+   s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
    c RECEIPT RECEIPT-RESENDS @ LOG:INT+
+   s" , " LOG:TEXT+ c RECEIPT RECEIPT-RESTED @ LOG:INT+ s"  ms in rests" LOG:TEXT+
    c THROTTLE+
-   LOG:;LINE ;
+   c PLACE+
+   LOG:;LINE
+   code c BODY-LINE ;
 
 ENUM record-event kept faulted ;ENUM
 
@@ -5153,7 +5234,7 @@ ENUM record-event kept faulted ;ENUM
 
 \ Records the send when RECORDS? says so, keeping the recorder's fault; the
 \ recorder has run for the call once it returns or throws.
-: RECORD-SENSE ( ^call -- record-event )
+: RECORDED ( ^call -- record-event )
    {: c :}
    c LEDGER {: l :}
    l RECORDS? 0= if
@@ -5165,6 +5246,53 @@ ENUM record-event kept faulted ;ENUM
    rc c RECORD-TEXT-BUF CAUGHT-TEXT!
    rc 0<> if construct record-event faulted exit then
    construct record-event kept ;
+
+\ Set by MODEL:LOG: each landed send that went out writes SENT-LOG's line.
+variable LOGGING
+
+\ A usage count of the reply and what it counts, when the reply gave it.
+: USAGE-COUNT+ ( option<n> str -- )
+   swap MATCH option
+      none OF drop ENDOF
+      some OF s" , " LOG:TEXT+ LOG:INT+ LOG:TEXT+ ENDOF
+   ;MATCH ;
+
+\ After MODEL:LOG, the info line of a landed send that went out.
+: SENT-LOG ( ^call -- )
+   {: c :}
+   LOGGING @ 0= if exit then
+   c LEDGER {: l :}
+   l LEDGER-DISPATCHED @ 0= if exit then
+   LOG:INFO s" model" LOG:LINE
+   c NOTE$ {: note:str :}
+   note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
+   c LABEL$ {: purpose:str :}
+   purpose STR:LEN 0<> if purpose LOG:TEXT+ s"  " LOG:TEXT+ then
+   c SENT-MODEL$ LOG:TEXT+ s"  tier " LOG:TEXT+
+   c SERVED-BY SERVED-BY-TIER @ VEC:BYTES {: tier:str :}
+   tier STR:LEN 0<> if tier else s" none" then LOG:TEXT+
+   s"  " LOG:TEXT+ l OUTCOME$ LOG:TEXT+
+   s"  in " LOG:TEXT+ l SENT-MS LOG:INT+
+   s"  ms, held " LOG:TEXT+ l LEDGER-HELD-MS @ LOG:INT+ s"  ms" LOG:TEXT+
+   c FIRST-BYTE MATCH option
+      none OF s" , no first byte" LOG:TEXT+ ENDOF
+      some OF s" , first byte " LOG:TEXT+ LOG:INT+ s"  ms" LOG:TEXT+ ENDOF
+   ;MATCH
+   s" , " LOG:TEXT+ c BODY$ STR:LEN LOG:INT+ s"  B sent" LOG:TEXT+
+   c TOKENS {: t :}
+   t TOKENS-SEEN @ if
+      t TOKENS-INPUT @ s"  input tokens" USAGE-COUNT+
+      t TOKENS-CACHED @ s"  cached tokens" USAGE-COUNT+
+      t TOKENS-OUTPUT @ s"  output tokens" USAGE-COUNT+
+      t TOKENS-REASONING @ s"  reasoning tokens" USAGE-COUNT+
+   then
+   s" , resend " LOG:TEXT+ c RECEIPT RECEIPT-RESENDS @ LOG:INT+
+   LOG:;LINE ;
+
+: RECORD-SENSE ( ^call -- record-event )
+   {: c :}
+   c RECORDED
+   c SENT-LOG ;
 
 \ A put fault replaces the outcome.
 : LAND-SERVED ( ^call -- )
@@ -5231,7 +5359,8 @@ ENUM record-event kept faulted ;ENUM
    LOG:WARN s" model" LOG:LINE
    code c REPORT+
    s" ; sent again with no tier" LOG:TEXT+
-   LOG:;LINE ;
+   LOG:;LINE
+   code c BODY-LINE ;
 
 \ Lands a call once its run ends: what each ending reports, records, saves and
 \ leaves as the outcome. Settling runs in SETTLE, the rest in ACCOUNT.
@@ -5341,6 +5470,10 @@ ENUM dispatch-event armed faulted ;ENUM
    construct pace-event short ;
 
 : HOLD ( ^call -- ) TIME:MONO-NS swap RECEIPT RECEIPT-HELD ! ;
+
+\ The ms a held send has been held since HOLD.
+: HOLD-MS ( ^call -- n )
+   RECEIPT RECEIPT-HELD @ TIME:MONO-NS swap - NS-PER-MS / ;
 
 \ Sends the built request on a fresh handle the land machine cleans up; the
 \ key is read once and wiped once libcurl copies it.
@@ -5643,7 +5776,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    construct tier-event tier-out ;
 
 \ A resend's ledger: nothing dispatched, no call id, recorder fault, failed
-\ step or throttle yet, no HTTP status, and timed from here until it is
+\ step, throttle or hold yet, no HTTP status, and timed from here until it is
 \ dispatched; whether the call has a record is kept.
 : LEDGER-RESET ( ^call -- )
    {: c :}
@@ -5655,16 +5788,18 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 l LEDGER-FAULT !
    c RECORD-TEXT-BUF BUF:CLEAR
    0 l LEDGER-TRANSPORT !
-   false l LEDGER-THROTTLED ! ;
+   false l LEDGER-THROTTLED !
+   0 l LEDGER-HELD-MS ! ;
 
-\ Ends a landed call whose resend never began with fault n, cancelled when
-\ bool; one with a record (RECORDS?) is recorded so, as a send that never
-\ went out.
-: UNBEGUN-RECORD ( n bool ^call -- )
-   {: code:n cancelled:bool c :}
+\ Ends a landed call whose resend never began, given the ms it was held for
+\ its window, its fault and whether it was cancelled; one with a record
+\ (RECORDS?) is recorded so, as a send that never went out.
+: UNBEGUN-RECORD ( n n bool ^call -- )
+   {: held:n code:n cancelled:bool c :}
    0 c MODEL-CALL:HTTP-STATUS !
    false c LEDGER LEDGER-DISPATCHED !
    false c LEDGER LEDGER-THROTTLED !
+   held c LEDGER LEDGER-HELD-MS !
    c CLEAR-SERVED-BY
    c RESET-USAGE
    TIME:MONO-NS {: now:n :}
@@ -5675,13 +5810,16 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    c ACCOUNT ;
 
 \ Ends a call a stop or CANCEL kept from being resent, E-CANCELLED stored by
-\ RESEND-LOCKED or LAND-CANCELLED.
-: CANCEL-RECORD ( ^call -- ) E-CANCELLED true rot UNBEGUN-RECORD ;
+\ RESEND-LOCKED.
+: CANCEL-RECORD ( ^call -- )
+   {: c :}
+   0 E-CANCELLED true c UNBEGUN-RECORD ;
 
 \ Ends a call whose resend faulted as it began, the fault stored as its
 \ outcome by BEGIN-EVENT.
 : FAULT-RECORD ( ^call -- )
-   dup RECEIPT RECEIPT-OUTCOME @ false rot UNBEGUN-RECORD ;
+   {: c :}
+   0 c RECEIPT RECEIPT-OUTCOME @ false c UNBEGUN-RECORD ;
 
 \ How beginning a landed call's next send went, its fault n, run in the gate
 \ hold that begins it: begun; rejected, E-CANCELLED, which RESEND-LOCKED
@@ -5879,6 +6017,7 @@ private
    r RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min 1000 *
    c REST-BOUND JITTER + {: ms:n :}
    1 r RECEIPT-RESENDS +!
+   ms r RECEIPT-RESTED +!
    1 r RECEIPT-BEGUN +!
    r RECEIPT-REPORT @ {: code:n :}
    code 0<> if 0 r RECEIPT-REPORT ! ms code c REST-REPORT then
@@ -5907,17 +6046,23 @@ private
 \ E-CANCELLED.
 : RESUME-LOCKED ( ^call -- ^call ) REST-END-LOCKED RESEND-LOCKED ;
 
-\ Lands E-CANCELLED a call a stop or CANCEL kept from being sent again,
-\ resting, held or not, after the line its send keeps, if any. The outcome is
-\ stored in the gate hold that lands it, so a CANCEL once it is released
-\ finds it.
-: LAND-CANCELLED ( ^call -- )
-   {: c :}
+\ Lands E-CANCELLED, with n ms held for its window, a call a stop or CANCEL
+\ kept from being sent again, after the line its send keeps, if any. The
+\ outcome is stored in the gate hold that lands it, so a CANCEL once it is
+\ released finds it.
+: LAND-STOPPED ( n ^call -- )
+   {: held:n c :}
    c REPORT-SENT
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    c REST-END-LOCKED LAND-CUT
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   c CANCEL-RECORD ;
+   held E-CANCELLED true c UNBEGUN-RECORD ;
+
+\ Lands a call stopped as its send landed or while it rests, never held.
+: LAND-CANCELLED ( ^call -- ) 0 swap LAND-STOPPED ;
+
+\ Lands a held call, held for its window until now.
+: LAND-HELD ( ^call -- ) dup HOLD-MS swap LAND-STOPPED ;
 
 \ Serves a halt of the starter pending here, where PAUSE would serve it,
 \ before a due rest's resend begins: the throw leaves the call resting.
@@ -5951,7 +6096,7 @@ private
    c NOTE$ {: note:str :}
    note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
    c SENT-MODEL$ LOG:TEXT+ s"  held for its window in " LOG:TEXT+
-   TIME:MONO-NS c RECEIPT RECEIPT-HELD @ - NS-PER-MS / LOG:INT+
+   c LEDGER LEDGER-HELD-MS @ LOG:INT+
    s"  ms, " LOG:TEXT+
    c RECEIPT RECEIPT-CHARGE CHARGE-TOKENS @ LOG:INT+ s"  tokens" LOG:TEXT+
    s" , " tk-left tk-limit rq-left rq-limit METERS+
@@ -5965,6 +6110,7 @@ private
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    0 c RECEIPT RECEIPT-DUE !
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   c HOLD-MS c LEDGER LEDGER-HELD-MS !
    c HELD-REPORT
    1 c RECEIPT RECEIPT-BEGUN +!
    construct send-step sending c SEND-RUN ;
@@ -5980,8 +6126,8 @@ private
 \ its outcome, recorded when the call has a record (FAULT-RECORD), and is
 \ sensed as a landed send's. A send its window held waits, started with no
 \ transfer, until the window has room for it, then is dispatched; a stop or
-\ CANCEL first lands it E-CANCELLED. Stepped after ACCOUNT and the tier
-\ machine, so it senses a settled send.
+\ CANCEL first lands it E-CANCELLED with the ms it was held.
+\ Stepped after ACCOUNT and the tier machine, so it senses a settled send.
 FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    IN sending  SENT-SENSE
       settled  REPORT-SENT     >done
@@ -6003,7 +6149,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    IN held  HOLD-SENSE ( hold-event )
       short    -               >held
       clear    SEND-HELD       >sending
-      stopped  LAND-CANCELLED  >done
+      stopped  LAND-HELD       >done
    FINAL done  -
 ;DEFINE
 
@@ -6060,7 +6206,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
 \ the tier machine. A resend that lands at once, or whose begin faulted,
 \ leaves the machine resuming until RESEND-MOVE stores sending outside the
 \ gate, so it reads REST-OUT? as sending does; a held send whose dispatch
-\ landed at once leaves it held, read as sending. Only LAND-CANCELLED lands a
+\ landed at once leaves it held, read as sending. Only LAND-STOPPED lands a
 \ call resting or held, and RESEND's rejected begin one resuming, each
 \ E-CANCELLED, which CANCEL-LOCKED's own check marks. Read under the call's
 \ gate.
@@ -6531,5 +6677,21 @@ public
 : OUTPUT-TOKENS ( ^call -- n ) MODEL-CALL:OUTPUT-TOKENS @ ;
 \ Reasoning tokens are counted inside OUTPUT-TOKENS, not beside them.
 : REASONING-TOKENS ( ^call -- n ) MODEL-CALL:REASONING-TOKENS @ ;
+\ The ms the last call's last send was held for its window, 0 when it was not.
+: HELD-MS ( ^call -- n ) LEDGER LEDGER-HELD-MS @ ;
+\ How many rests the last call's START began (RESEND-WAIT!).
+: RESENDS ( ^call -- n ) RECEIPT RECEIPT-RESENDS @ ;
+\ The ms from the start of the last call's last transfer to its reply's first
+\ byte, none when no byte came.
+: FIRST-BYTE-MS ( ^call -- option<n> ) FIRST-BYTE ;
+\ From now on, each send that went out writes one info line as it lands,
+\ once its record is written: `<note>: <purpose> <model> tier <tier>
+\ <outcome> in <ms> ms, held <h> ms, first byte <f> ms, <n> B sent, <i> input
+\ tokens, <c> cached tokens, <o> output tokens, <r> reasoning tokens, resend
+\ <k>`. The note and purpose are left out when empty, tier is the one the
+\ reply names, none for none, outcome as the record's, `no first byte` stands
+\ for a reply with none, and each usage count is left out when the reply gave
+\ none. Call it before the first call.
+: LOG ( -- ) 1 LOGGING ! ;
 
 ;package
