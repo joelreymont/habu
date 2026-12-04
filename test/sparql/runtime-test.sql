@@ -329,7 +329,7 @@ BEGIN
     BEGIN
         PERFORM sparql.within(11,10);
     EXCEPTION WHEN SQLSTATE '54000' THEN
-        IF SQLERRM IS DISTINCT FROM 'SPARQL result exceeds 10 bytes' THEN RAISE EXCEPTION 'within message: %',SQLERRM; END IF;
+        IF SQLERRM IS DISTINCT FROM 'SPARQL result exceeds 10 bytes; select fewer variables or rows, or page through it with ORDER BY, LIMIT and OFFSET' THEN RAISE EXCEPTION 'within message: %',SQLERRM; END IF;
         raised := true;
     END;
     IF NOT raised THEN RAISE EXCEPTION 'within one past the limit'; END IF;

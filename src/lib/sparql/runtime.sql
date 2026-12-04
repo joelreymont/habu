@@ -149,7 +149,8 @@ CREATE FUNCTION sparql.within(total bigint, bytes bigint) RETURNS bigint
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 BEGIN
     IF total>bytes THEN
-        RAISE EXCEPTION 'SPARQL result exceeds % bytes',bytes USING ERRCODE='54000';
+        RAISE EXCEPTION 'SPARQL result exceeds % bytes; select fewer variables or rows, or page through it with ORDER BY, LIMIT and OFFSET',
+            bytes USING ERRCODE='54000';
     END IF;
     RETURN total;
 END $$;
