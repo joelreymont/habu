@@ -1,6 +1,6 @@
 \ http-request.f - one HTTP/1.1 request read off a connection into a worker's
-\ slot. Every span the parser records addresses the slot's own input buffer and
-\ lives until the worker starts the next request.
+\ record. Every span the parser records addresses the record's own input buffer
+\ and lives until the worker starts the next request.
 \ The head is read before the handler runs; the body only when the handler
 \ first asks for it (BODY$). Limits are answered, not thrown: a head past
 \ HEAD-CAP is 431, a body past the route or server cap is 413, a transfer coding
@@ -31,21 +31,6 @@ require src/lib/vector.f
 package HTTP
 
 private
-
-\ How one request ended: complete, rejected with a status (400, 431, 413, 501),
-\ or over before it was whole or answered (the peer left, the idle deadline
-\ passed, the connection failed, a stop was raised).
-SUMTYPE parse-result
-   VARIANT complete ;VARIANT
-   VARIANT malformed ;VARIANT
-   VARIANT head-too-large ;VARIANT
-   VARIANT body-too-large ;VARIANT
-   VARIANT unsupported ;VARIANT
-   VARIANT ended ;VARIANT
-   VARIANT late ;VARIANT
-   VARIANT broken ;VARIANT
-;SUMTYPE
-
 
 : COMPLETE? ( parse-result -- bool )
    MATCH parse-result
@@ -109,12 +94,12 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    if 1 else 0 then ;
 
 
-: AT-BYTE ( n n -- n ) {: idx:n at:n :}
-   idx IN-BUF at SPAN:U8@ ;
+: AT-BYTE ( ^conn n -- n ) {: rec:^conn at:n :}
+   rec IN-BUF at SPAN:U8@ ;
 
 
-: SPAN$ ( n n n -- str ) {: idx:n at:n len:n :}
-   idx IN-BUF at len SPAN:SUB SPAN:$ ;
+: SPAN$ ( ^conn n n -- str ) {: rec:^conn at:n len:n :}
+   rec IN-BUF at len SPAN:SUB SPAN:$ ;
 
 
 SCRATCH-VARIABLE STOPPING           \ raised by STOP (src/lib/net/http.f)
@@ -139,9 +124,9 @@ private
 
 -1 constant UNTAKEN                 \ the late budget before a read finds the deadline passed
 
-\ A slot's next deadline, ms from now, with no late budget taken against it.
-: READ-DEADLINE ( n n -- n ) {: idx:n ms:n :}
-   UNTAKEN idx LATE-LEFT!
+\ A record's next deadline, ms from now, with no late budget taken against it.
+: READ-DEADLINE ( ^conn n -- n ) {: rec:^conn ms:n :}
+   UNTAKEN rec LATE-LEFT!
    ms DEADLINE-AT ;
 
 
@@ -170,89 +155,89 @@ private
 
 
 \ Counts a transfer into the window, and off the late budget once one is taken.
-: TOOK ( n n -- ) {: got:n idx:n :}
-   idx IN-U@ got + idx IN-U!
-   idx LATE-LEFT@ {: left:n :}
+: TOOK ( n ^conn -- ) {: got:n rec:^conn :}
+   rec IN-U@ got + rec IN-U!
+   rec LATE-LEFT@ {: left:n :}
    left UNTAKEN = if exit then
-   left got - idx LATE-LEFT! ;
+   left got - rec LATE-LEFT! ;
 
 
 \ Consumed bytes are dropped, but the head the handler still reads is not: the
 \ stream window starts where the current head ends.
-: COMPACT ( n -- ) {: idx:n :}
-   idx HEAD-U@ {: base:n :}
-   idx IN-AT@ base <= if exit then
-   idx IN-U@ idx IN-AT@ - {: left:n :}
-   idx IN-BUF idx IN-AT@ left SPAN:SUB SPAN:$ idx IN-BUF base SPAN:SKIP SPAN:COPY
-   base idx IN-AT!
-   base left + idx IN-U! ;
+: COMPACT ( ^conn -- ) {: rec:^conn :}
+   rec HEAD-U@ {: base:n :}
+   rec IN-AT@ base <= if exit then
+   rec IN-U@ rec IN-AT@ - {: left:n :}
+   rec IN-BUF rec IN-AT@ left SPAN:SUB SPAN:$ rec IN-BUF base SPAN:SKIP SPAN:COPY
+   base rec IN-AT!
+   base left + rec IN-U! ;
 
 
-\ The free tail of the slot's input buffer, at most what is left of a late
+\ The free tail of the record's input buffer, at most what is left of a late
 \ budget once one is taken.
-: READ-SPAN ( n -- ^u8 NUM:byte-len ) {: idx:n :}
-   IN-CAP idx IN-U@ - {: room:n :}
-   idx LATE-LEFT@ {: left:n :}
+: READ-SPAN ( ^conn -- ^u8 NUM:byte-len ) {: rec:^conn :}
+   IN-CAP rec IN-U@ - {: room:n :}
+   rec LATE-LEFT@ {: left:n :}
    left UNTAKEN = if room else room left min then {: want:n :}
-   idx IN-BUF idx IN-U@ want SPAN:SUB SPAN:$ str>
+   rec IN-BUF rec IN-U@ want SPAN:SUB SPAN:$ str>
    TCP4:TRANSFER-BYTES ;
 
 
-: READ-INTO ( TCP4:connection n -- fill-outcome ) {: conn:TCP4:connection idx:n :}
-   conn idx READ-SPAN TCP4:READ
+: READ-INTO ( TCP4:connection ^conn -- fill-outcome ) {: conn:TCP4:connection rec:^conn :}
+   conn rec READ-SPAN TCP4:READ
    MATCH TCP4:read-result
-      data OF BLEN>N idx TOOK construct fill-outcome filled ENDOF
+      data OF BLEN>N rec TOOK construct fill-outcome filled ENDOF
       closed OF drop construct fill-outcome ended ENDOF
       failed OF drop construct fill-outcome broken ENDOF
    ;MATCH ;
 
 
-\ The late budget against the deadline the slot's reads run to: the bytes the
+\ The late budget against the deadline the record's reads run to: the bytes the
 \ socket holds (FIONREAD) when a read first finds that deadline passed, taken
 \ once. False when the socket cannot say.
-: TAKE-BUDGET ( TCP4:connection n -- bool ) {: conn:TCP4:connection idx:n :}
-   idx LATE-LEFT@ UNTAKEN <> if true exit then
+: TAKE-BUDGET ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
+   rec LATE-LEFT@ UNTAKEN <> if true exit then
    conn TCP4:UNREAD
    MATCH TCP4:queue-result
-      queued OF BLEN>N idx LATE-LEFT! true ENDOF
+      queued OF BLEN>N rec LATE-LEFT! true ENDOF
       failed OF drop false ENDOF
    ;MATCH ;
 
 \ Waits in STOP-READ-MS turns until the peer speaks, the deadline passes or a
 \ stop is raised, reading STOPPING? after each turn: a turn that ends readable
 \ after a stop takes no late budget.
-: WAIT-FILL ( TCP4:connection n n -- fill-outcome ) {: conn:TCP4:connection idx:n deadline:n :}
+: WAIT-FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
    begin
       conn STOP-READ-MS DEADLINE-AT deadline min WAIT-READABLE
       STOPPING? if drop construct fill-outcome stopped exit then
       dup 0= mono-ns deadline >= and if drop construct fill-outcome late exit then
    until
    mono-ns deadline >= if
-      conn idx TAKE-BUDGET 0= if construct fill-outcome broken exit then
-      idx LATE-LEFT@ 0= if construct fill-outcome late exit then
+      conn rec TAKE-BUDGET 0= if construct fill-outcome broken exit then
+      rec LATE-LEFT@ 0= if construct fill-outcome late exit then
    then
-   conn idx READ-INTO ;
+   conn rec READ-INTO ;
 
 
 \ The read did not wait, so no AIO wait has served a pending TASK:HALT.
-: COUNT-READ ( NUM:byte-len n -- ) {: got:NUM:byte-len idx:n :}
-   got BLEN>N idx TOOK TASK:HALT-DUE? if TASK:PAUSE then ;
+: COUNT-READ ( NUM:byte-len ^conn -- ) {: got:NUM:byte-len rec:^conn :}
+   got BLEN>N rec TOOK TASK:HALT-DUE? if TASK:PAUSE then ;
 
 
-\ One transfer into the slot's window; the caller proves there is room for it.
+\ One transfer into the record's window; the caller proves there is room for it.
 \ Its deadlines and late budget: the file's header.
-: FILL ( TCP4:connection n n -- fill-outcome ) {: conn:TCP4:connection idx:n deadline:n :}
-   idx IN-U@ IN-CAP >= if E-CAPACITY throw then
+: FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
+   rec IN-U@ IN-CAP >= if E-CAPACITY throw then
    STOPPING? if construct fill-outcome stopped exit then
-   mono-ns deadline >= if conn idx deadline WAIT-FILL exit then
-   conn idx READ-SPAN TCP4:TRY-READ
+   mono-ns deadline >= if conn rec deadline WAIT-FILL exit then
+   conn rec READ-SPAN TCP4:TRY-READ
    MATCH TCP4:try-read-result
       data OF
-         idx COUNT-READ
+         rec COUNT-READ
          construct fill-outcome filled
       ENDOF
       closed OF drop construct fill-outcome ended ENDOF
-      empty OF conn idx deadline WAIT-FILL ENDOF
+      empty OF conn rec deadline WAIT-FILL ENDOF
       failed OF drop construct fill-outcome broken ENDOF
    ;MATCH ;
 
@@ -260,37 +245,37 @@ private
 ENUM first-read taken empty closed failed ;ENUM
 
 \ One read into a window the caller proves empty.
-: READ-FIRST ( TCP4:connection n n -- first-read ) {: conn:TCP4:connection idx:n deadline:n :}
+: READ-FIRST ( TCP4:connection ^conn n -- first-read ) {: conn:TCP4:connection rec:^conn deadline:n :}
    mono-ns deadline >= if construct first-read empty exit then
-   conn idx READ-SPAN TCP4:TRY-READ
+   conn rec READ-SPAN TCP4:TRY-READ
    MATCH TCP4:try-read-result
-      data OF idx COUNT-READ construct first-read taken ENDOF
+      data OF rec COUNT-READ construct first-read taken ENDOF
       closed OF drop construct first-read closed ENDOF
       empty OF construct first-read empty ENDOF
       failed OF drop construct first-read failed ENDOF
    ;MATCH ;
 
 
-: AVAIL ( n -- n ) {: idx:n :}
-   idx IN-U@ idx IN-AT@ - ;
+: AVAIL ( ^conn -- n ) {: rec:^conn :}
+   rec IN-U@ rec IN-AT@ - ;
 
 
-: CRLF-AT? ( n n -- bool ) {: idx:n at:n :}
-   at 1+ idx IN-U@ >= if false exit then
-   idx at AT-BYTE CR <> if false exit then
-   idx at 1+ AT-BYTE LF = ;
+: CRLF-AT? ( ^conn n -- bool ) {: rec:^conn at:n :}
+   at 1+ rec IN-U@ >= if false exit then
+   rec at AT-BYTE CR <> if false exit then
+   rec at 1+ AT-BYTE LF = ;
 
 
 \ The offset just past the blank line that ends the head, or -1 while it is
 \ absent, scanning from the given offset. READ-HEAD resumes three bytes before
 \ the end of the window it last scanned, where a blank line a fill completes can
 \ begin, so a head that arrives a byte at a time is scanned in linear time.
-: HEAD-END ( n n -- n )
-   {: idx:n start:n :}
-   idx IN-U@ 3 - {: limit:n :}
+: HEAD-END ( ^conn n -- n )
+   {: rec:^conn start:n :}
+   rec IN-U@ 3 - {: limit:n :}
    limit 1+ start ?do
-      idx i CRLF-AT? if
-         idx i 2 + CRLF-AT? if i 4 + unloop exit then
+      rec i CRLF-AT? if
+         rec i 2 + CRLF-AT? if i 4 + unloop exit then
       then
    loop
    -1 ;
@@ -305,105 +290,105 @@ ENUM first-read taken empty closed failed ;ENUM
    c $5E = c $5F = or c $60 = or c $7C = or c $7E = or ;
 
 
-: TOKEN? ( n n n -- bool ) {: idx:n at:n len:n :}
+: TOKEN? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 <= if false exit then
    len 0 ?do
-      idx at i + AT-BYTE TOKEN-BYTE? 0= if false unloop exit then
+      rec at i + AT-BYTE TOKEN-BYTE? 0= if false unloop exit then
    loop
    true ;
 
 
 \ Percent escapes are validated once, here, so a route that decodes a bound
 \ segment later can trust every escape it meets.
-: ESCAPES-OK? ( n n n -- bool ) {: idx:n at:n len:n :}
+: ESCAPES-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 ?do
-      idx at i + AT-BYTE PERCENT = if
+      rec at i + AT-BYTE PERCENT = if
          i 2 + len >= if false unloop exit then
-         idx at i + 1+ AT-BYTE STR:HEX-DIGIT? 0= if false unloop exit then
-         idx at i + 2 + AT-BYTE STR:HEX-DIGIT? 0= if false unloop exit then
+         rec at i + 1+ AT-BYTE STR:HEX-DIGIT? 0= if false unloop exit then
+         rec at i + 2 + AT-BYTE STR:HEX-DIGIT? 0= if false unloop exit then
       then
    loop
    true ;
 
 
-: BYTE-INDEX ( n n n n -- n ) {: idx:n at:n len:n c:n :}
+: BYTE-INDEX ( ^conn n n n -- n ) {: rec:^conn at:n len:n c:n :}
    len 0 ?do
-      idx at i + AT-BYTE c = if i unloop exit then
+      rec at i + AT-BYTE c = if i unloop exit then
    loop
    -1 ;
 
 
-: TRIM-LEFT ( n n n -- n n ) {: idx:n at:n len:n :}
+: TRIM-LEFT ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
    len 0 <= if at len exit then
-   idx at AT-BYTE {: c:n :}
+   rec at AT-BYTE {: c:n :}
    c SP <> c TAB <> and if at len exit then
-   idx at 1+ len 1- RECURSE ;
+   rec at 1+ len 1- RECURSE ;
 
 
-: TRIM-RIGHT ( n n n -- n n ) {: idx:n at:n len:n :}
+: TRIM-RIGHT ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
    len 0 <= if at len exit then
-   idx at len + 1- AT-BYTE {: c:n :}
+   rec at len + 1- AT-BYTE {: c:n :}
    c SP <> c TAB <> and if at len exit then
-   idx at len 1- RECURSE ;
+   rec at len 1- RECURSE ;
 
 
-: TRIM-OWS ( n n n -- n n ) {: idx:n at:n len:n :}
-   idx at len TRIM-LEFT {: la:n ll:n :}
-   idx la ll TRIM-RIGHT ;
+: TRIM-OWS ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
+   rec at len TRIM-LEFT {: la:n ll:n :}
+   rec la ll TRIM-RIGHT ;
 
 
-: LINE-END ( n n -- n ) {: idx:n at:n :}
-   idx HEAD-U@ 1- {: limit:n :}
+: LINE-END ( ^conn n -- n ) {: rec:^conn at:n :}
+   rec HEAD-U@ 1- {: limit:n :}
    limit at ?do
-      idx i CRLF-AT? if i unloop exit then
+      rec i CRLF-AT? if i unloop exit then
    loop
    -1 ;
 
 
-: VERSION-OK? ( n n n -- bool ) {: idx:n at:n len:n :}
-   idx at len SPAN$ s" HTTP/1.1" STR:= if true exit then
-   idx at len SPAN$ s" HTTP/1.0" STR:= ;
+: VERSION-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
+   rec at len SPAN$ s" HTTP/1.1" STR:= if true exit then
+   rec at len SPAN$ s" HTTP/1.0" STR:= ;
 
 
-: SPLIT-TARGET ( n n n -- ) {: idx:n at:n len:n :}
-   idx at len QUESTION BYTE-INDEX {: mark:n :}
+: SPLIT-TARGET ( ^conn n n -- ) {: rec:^conn at:n len:n :}
+   rec at len QUESTION BYTE-INDEX {: mark:n :}
    mark 0 < if
-      at len idx PATH!
-      at len + 0 idx QUERY!
+      at len rec PATH!
+      at len + 0 rec QUERY!
       exit
    then
-   at mark idx PATH!
-   at mark + 1+ len mark - 1- idx QUERY! ;
+   at mark rec PATH!
+   at mark + 1+ len mark - 1- rec QUERY! ;
 
 
-: TARGET-OK? ( n n n -- bool ) {: idx:n at:n len:n :}
+: TARGET-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 <= if false exit then
-   idx at AT-BYTE SLASH <> if false exit then
-   idx at len ESCAPES-OK? ;
+   rec at AT-BYTE SLASH <> if false exit then
+   rec at len ESCAPES-OK? ;
 
 
 \ METHOD SP TARGET SP VERSION: two spaces exactly, and a version this server
 \ speaks. A third space leaves the version unequal to either spelling.
-: PARSE-REQUEST-LINE ( n n -- bool ) {: idx:n end:n :}
-   idx 0 end SP BYTE-INDEX {: first:n :}
+: PARSE-REQUEST-LINE ( ^conn n -- bool ) {: rec:^conn end:n :}
+   rec 0 end SP BYTE-INDEX {: first:n :}
    first 1 < if false exit then
-   idx first 1+ end first - 1- SP BYTE-INDEX {: gap:n :}
+   rec first 1+ end first - 1- SP BYTE-INDEX {: gap:n :}
    gap 1 < if false exit then
    first 1+ gap + {: second:n :}
-   idx 0 first TOKEN? 0= if false exit then
-   idx first 1+ second first - 1- TARGET-OK? 0= if false exit then
-   idx second 1+ end second - 1- VERSION-OK? 0= if false exit then
-   0 first idx METHOD!
-   idx first 1+ second first - 1- SPLIT-TARGET
-   second 1+ end second - 1- idx VERSION!
+   rec 0 first TOKEN? 0= if false exit then
+   rec first 1+ second first - 1- TARGET-OK? 0= if false exit then
+   rec second 1+ end second - 1- VERSION-OK? 0= if false exit then
+   0 first rec METHOD!
+   rec first 1+ second first - 1- SPLIT-TARGET
+   second 1+ end second - 1- rec VERSION!
    true ;
 
 
 \ RFC 9110 5.5: a recipient rejects a field value that holds a CR, an LF or a
 \ NUL, since a peer that ends a line at a bare LF reads a different request.
-: VALUE-BYTES-OK? ( n n n -- bool ) {: idx:n at:n len:n :}
+: VALUE-BYTES-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 ?do
-      idx at i + AT-BYTE {: byte:n :}
+      rec at i + AT-BYTE {: byte:n :}
       byte CR = byte LF = or byte 0= or if false unloop exit then
    loop
    true ;
@@ -411,58 +396,58 @@ ENUM first-read taken empty closed failed ;ENUM
 
 \ name ":" OWS value OWS, with no space before the colon, no obsolete fold, and
 \ no CR, LF or NUL in the value.
-: PARSE-HEADER ( n n n -- bool ) {: idx:n at:n end:n :}
-   idx at AT-BYTE SP = idx at AT-BYTE TAB = or if false exit then
-   idx at end at - COLON BYTE-INDEX {: mark:n :}
+: PARSE-HEADER ( ^conn n n -- bool ) {: rec:^conn at:n end:n :}
+   rec at AT-BYTE SP = rec at AT-BYTE TAB = or if false exit then
+   rec at end at - COLON BYTE-INDEX {: mark:n :}
    mark 1 < if false exit then
-   idx at mark TOKEN? 0= if false exit then
-   idx at mark + 1+ end at - mark - 1- TRIM-OWS {: va:n vl:n :}
-   idx va vl VALUE-BYTES-OK? 0= if false exit then
-   at mark va vl idx HEADER+
+   rec at mark TOKEN? 0= if false exit then
+   rec at mark + 1+ end at - mark - 1- TRIM-OWS {: va:n vl:n :}
+   rec va vl VALUE-BYTES-OK? 0= if false exit then
+   at mark va vl rec HEADER+
    true ;
 
 
-: PARSE-HEADERS-FROM ( n n -- parse-result ) {: idx:n at:n :}
-   idx at LINE-END {: end:n :}
+: PARSE-HEADERS-FROM ( ^conn n -- parse-result ) {: rec:^conn at:n :}
+   rec at LINE-END {: end:n :}
    end 0 < if BAD exit then
    end at = if OK exit then
-   idx HEADER-N@ MAX-HEADERS >= if TOO-MUCH-HEAD exit then
-   idx at end PARSE-HEADER 0= if BAD exit then
-   idx end 2 + RECURSE ;
+   rec HEADER-N@ MAX-HEADERS >= if TOO-MUCH-HEAD exit then
+   rec at end PARSE-HEADER 0= if BAD exit then
+   rec end 2 + RECURSE ;
 
 
-: PARSE-HEAD ( n -- parse-result ) {: idx:n :}
-   idx 0 LINE-END {: end:n :}
+: PARSE-HEAD ( ^conn -- parse-result ) {: rec:^conn :}
+   rec 0 LINE-END {: end:n :}
    end 0 < if BAD exit then
-   idx end PARSE-REQUEST-LINE 0= if BAD exit then
-   idx end 2 + PARSE-HEADERS-FROM ;
+   rec end PARSE-REQUEST-LINE 0= if BAD exit then
+   rec end 2 + PARSE-HEADERS-FROM ;
 
 
-: HEADER-MATCH ( n n str -- n ) {: idx:n at:n name:str :}
-   at idx HEADER-N@ >= if -1 exit then
-   idx at HEADER-NAME$ name STR:=CI if at exit then
-   idx at 1+ name RECURSE ;
+: HEADER-MATCH ( ^conn n str -- n ) {: rec:^conn at:n name:str :}
+   at rec HEADER-N@ >= if -1 exit then
+   rec at HEADER-NAME$ name STR:=CI if at exit then
+   rec at 1+ name RECURSE ;
 
 
-: FIND-HEADER ( n str -- n ) {: idx:n name:str :}
-   idx 0 name HEADER-MATCH ;
+: FIND-HEADER ( ^conn str -- n ) {: rec:^conn name:str :}
+   rec 0 name HEADER-MATCH ;
 
 
-: COUNT-FROM ( n n str -- n ) {: idx:n at:n name:str :}
-   at idx HEADER-N@ >= if 0 exit then
-   idx at 1+ name RECURSE {: rest:n :}
-   idx at HEADER-NAME$ name STR:=CI if rest 1+ exit then
+: COUNT-FROM ( ^conn n str -- n ) {: rec:^conn at:n name:str :}
+   at rec HEADER-N@ >= if 0 exit then
+   rec at 1+ name RECURSE {: rest:n :}
+   rec at HEADER-NAME$ name STR:=CI if rest 1+ exit then
    rest ;
 
 
-: COUNT-HEADER ( n str -- n ) {: idx:n name:str :}
-   idx 0 name COUNT-FROM ;
+: COUNT-HEADER ( ^conn str -- n ) {: rec:^conn name:str :}
+   rec 0 name COUNT-FROM ;
 
 
-: HEADER$ ( n str -- str bool ) {: idx:n name:str :}
-   idx name FIND-HEADER {: at:n :}
-   at 0 < if idx 0 0 SPAN$ false exit then
-   idx at HEADER-VALUE$ true ;
+: HEADER$ ( ^conn str -- str bool ) {: rec:^conn name:str :}
+   rec name FIND-HEADER {: at:n :}
+   at 0 < if rec 0 0 SPAN$ false exit then
+   rec at HEADER-VALUE$ true ;
 
 
 $2E constant DOT
@@ -657,12 +642,12 @@ $5D constant CLOSE-BRACKET
 
 \ RFC 9112 3.2: an HTTP/1.1 request carries one Host and an HTTP/1.0 request
 \ one at most, and a Host that arrives is valid.
-: HOST-OK? ( n -- bool )
-   {: idx:n :}
-   idx s" host" COUNT-HEADER {: count:n :}
+: HOST-OK? ( ^conn -- bool )
+   {: rec:^conn :}
+   rec s" host" COUNT-HEADER {: count:n :}
    count 1 > if false exit then
-   count 0= if idx SLOT-VERSION$ s" HTTP/1.0" STR:= exit then
-   idx s" host" HEADER$ drop HOST-VALUE? ;
+   count 0= if rec SLOT-VERSION$ s" HTTP/1.0" STR:= exit then
+   rec s" host" HEADER$ drop HOST-VALUE? ;
 
 
 public
@@ -682,17 +667,17 @@ public
 
 private
 
-: KEEP-ALIVE-DEFAULT ( n -- bool ) {: idx:n :}
-   idx SLOT-VERSION$ s" HTTP/1.1" STR:= ;
+: KEEP-ALIVE-DEFAULT ( ^conn -- bool ) {: rec:^conn :}
+   rec SLOT-VERSION$ s" HTTP/1.1" STR:= ;
 
 
-: DECIDE-KEEP-ALIVE ( n -- ) {: idx:n :}
-   idx KEEP-ALIVE-DEFAULT {: alive:bool :}
-   idx s" connection" HEADER$ {: v:str found:bool :}
-   found 0= if alive FLAG>N idx KEEP-ALIVE! exit then
-   v s" close" LIST-HAS? if 0 idx KEEP-ALIVE! exit then
-   v s" keep-alive" LIST-HAS? if 1 idx KEEP-ALIVE! exit then
-   alive FLAG>N idx KEEP-ALIVE! ;
+: DECIDE-KEEP-ALIVE ( ^conn -- ) {: rec:^conn :}
+   rec KEEP-ALIVE-DEFAULT {: alive:bool :}
+   rec s" connection" HEADER$ {: v:str found:bool :}
+   found 0= if alive FLAG>N rec KEEP-ALIVE! exit then
+   v s" close" LIST-HAS? if 0 rec KEEP-ALIVE! exit then
+   v s" keep-alive" LIST-HAS? if 1 rec KEEP-ALIVE! exit then
+   alive FLAG>N rec KEEP-ALIVE! ;
 
 
 : FILLED? ( fill-outcome -- bool )
@@ -728,120 +713,120 @@ private
    ;MATCH ;
 
 
-: TAKE-WINDOW ( n n -- ) {: idx:n end:n :}
-   end idx BODY-U@ - idx AVAIL min {: take:n :}
+: TAKE-WINDOW ( ^conn n -- ) {: rec:^conn end:n :}
+   end rec BODY-U@ - rec AVAIL min {: take:n :}
    take 0 <= if exit then
-   idx IN-BUF idx IN-AT@ take SPAN:SUB SPAN:$ idx BODY-APPEND
-   idx IN-AT@ take + idx IN-AT! ;
+   rec IN-BUF rec IN-AT@ take SPAN:SUB SPAN:$ rec BODY-APPEND
+   rec IN-AT@ take + rec IN-AT! ;
 
 
 \ Both body framings append through the input window. Its surplus stays there
 \ for a pipelined request, while BUF grows only with bytes actually received.
-: PUMP-BODY ( TCP4:connection n n n -- parse-result )
-   {: conn:TCP4:connection idx:n end:n deadline:n :}
+: PUMP-BODY ( TCP4:connection ^conn n n -- parse-result )
+   {: conn:TCP4:connection rec:^conn end:n deadline:n :}
    begin
-      idx BODY-U@ end >= if OK exit then
-      idx AVAIL 0 > if
-         idx end TAKE-WINDOW
+      rec BODY-U@ end >= if OK exit then
+      rec AVAIL 0 > if
+         rec end TAKE-WINDOW
       else
-         idx COMPACT
-         conn idx deadline FILL {: outcome:fill-outcome :}
+         rec COMPACT
+         conn rec deadline FILL {: outcome:fill-outcome :}
          outcome FILLED? 0= if outcome OUTCOME>RESULT exit then
       then
    again ;
 
 
-: WINDOW-LINE ( n -- n ) {: idx:n :}
-   idx IN-U@ 1- {: limit:n :}
-   limit idx IN-AT@ ?do
-      idx i CRLF-AT? if i unloop exit then
+: WINDOW-LINE ( ^conn -- n ) {: rec:^conn :}
+   rec IN-U@ 1- {: limit:n :}
+   limit rec IN-AT@ ?do
+      rec i CRLF-AT? if i unloop exit then
    loop
    -1 ;
 
 
 \ The offset of the CRLF that ends the next framing line, with the window
 \ refilled until it holds one. A line that cannot fit the window is malformed.
-: ENSURE-LINE ( TCP4:connection n n -- parse-result n )
-   {: conn:TCP4:connection idx:n deadline:n :}
+: ENSURE-LINE ( TCP4:connection ^conn n -- parse-result n )
+   {: conn:TCP4:connection rec:^conn deadline:n :}
    begin
-      idx WINDOW-LINE {: at:n :}
+      rec WINDOW-LINE {: at:n :}
       at 0 >= if OK at exit then
-      idx COMPACT
-      idx IN-U@ IN-CAP >= if BAD -1 exit then
-      conn idx deadline FILL {: outcome:fill-outcome :}
+      rec COMPACT
+      rec IN-U@ IN-CAP >= if BAD -1 exit then
+      conn rec deadline FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if outcome OUTCOME>RESULT -1 exit then
    again ;
 
 
-: SIZE-TAIL? ( n n n -- bool ) {: idx:n at:n end:n :}
+: SIZE-TAIL? ( ^conn n n -- bool ) {: rec:^conn at:n end:n :}
    at end >= if true exit then
-   idx at AT-BYTE {: c:n :}
+   rec at AT-BYTE {: c:n :}
    c SEMICOLON = if true exit then
    c SP = c TAB = or 0= if false exit then
-   idx at 1+ end RECURSE ;
+   rec at 1+ end RECURSE ;
 
 
-: HEX-SCAN ( n n n n -- n ) {: idx:n at:n end:n value:n :}
+: HEX-SCAN ( ^conn n n n -- n ) {: rec:^conn at:n end:n value:n :}
    at end >= if value exit then
-   idx at AT-BYTE {: c:n :}
-   c STR:HEX-DIGIT? 0= if idx at end SIZE-TAIL? if value else -1 then exit then
+   rec at AT-BYTE {: c:n :}
+   c STR:HEX-DIGIT? 0= if rec at end SIZE-TAIL? if value else -1 then exit then
    c STR:HEX-DIGIT-VALUE {: digit:n :}
    value MEM-MAX-N digit - HEX-BASE / > if -1 exit then
    value HEX-BASE * digit + {: next:n :}
-   idx at 1+ end next RECURSE ;
+   rec at 1+ end next RECURSE ;
 
 
 \ A size line is one or more hex digits, optional spaces and tabs, then an
 \ extension or the line's end (RFC 9112 7.1); any other line answers -1.
-: CHUNK-SIZE ( n n n -- n ) {: idx:n at:n end:n :}
+: CHUNK-SIZE ( ^conn n n -- n ) {: rec:^conn at:n end:n :}
    end at <= if -1 exit then
-   idx at AT-BYTE STR:HEX-DIGIT? 0= if -1 exit then
-   idx at end 0 HEX-SCAN ;
+   rec at AT-BYTE STR:HEX-DIGIT? 0= if -1 exit then
+   rec at end 0 HEX-SCAN ;
 
 
 \ The CRLF that closes a chunk's data, and nothing else.
-: EXPECT-CRLF ( TCP4:connection n n -- parse-result )
-   {: conn:TCP4:connection idx:n deadline:n :}
-   conn idx deadline ENSURE-LINE {: outcome:parse-result at:n :}
+: EXPECT-CRLF ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn deadline:n :}
+   conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
    outcome COMPLETE? 0= if outcome exit then
-   at idx IN-AT@ <> if BAD exit then
-   at 2 + idx IN-AT!
+   at rec IN-AT@ <> if BAD exit then
+   at 2 + rec IN-AT!
    OK ;
 
 
-: READ-TRAILERS ( TCP4:connection n n -- parse-result )
-   {: conn:TCP4:connection idx:n deadline:n :}
+: READ-TRAILERS ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn deadline:n :}
    MAX-HEADERS 0 ?do
-      conn idx deadline ENSURE-LINE {: outcome:parse-result at:n :}
+      conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
       outcome COMPLETE? 0= if outcome unloop exit then
-      at idx IN-AT@ = if at 2 + idx IN-AT! OK unloop exit then
-      at 2 + idx IN-AT!
+      at rec IN-AT@ = if at 2 + rec IN-AT! OK unloop exit then
+      at 2 + rec IN-AT!
    loop
    TOO-MUCH-HEAD ;
 
 
-: READ-CHUNKED ( TCP4:connection n n n -- parse-result )
-   {: conn:TCP4:connection idx:n deadline:n cap:n :}
+: READ-CHUNKED ( TCP4:connection ^conn n n -- parse-result )
+   {: conn:TCP4:connection rec:^conn deadline:n cap:n :}
    begin
-      conn idx deadline ENSURE-LINE {: outcome:parse-result at:n :}
+      conn rec deadline ENSURE-LINE {: outcome:parse-result at:n :}
       outcome COMPLETE? 0= if outcome exit then
-      idx idx IN-AT@ at CHUNK-SIZE {: size:n :}
+      rec rec IN-AT@ at CHUNK-SIZE {: size:n :}
       size 0 < if BAD exit then
-      at 2 + idx IN-AT!
-      size 0= if conn idx deadline READ-TRAILERS exit then
-      size cap idx BODY-U@ - > if TOO-MUCH-BODY exit then
-      conn idx idx BODY-U@ size + deadline PUMP-BODY {: moved:parse-result :}
+      at 2 + rec IN-AT!
+      size 0= if conn rec deadline READ-TRAILERS exit then
+      size cap rec BODY-U@ - > if TOO-MUCH-BODY exit then
+      conn rec rec BODY-U@ size + deadline PUMP-BODY {: moved:parse-result :}
       moved COMPLETE? 0= if moved exit then
-      conn idx deadline EXPECT-CRLF {: closed:parse-result :}
+      conn rec deadline EXPECT-CRLF {: closed:parse-result :}
       closed COMPLETE? 0= if closed exit then
    again ;
 
 
-: CONTENT-LENGTH ( n -- n ) {: idx:n :}
-   idx s" content-length" COUNT-HEADER {: count:n :}
+: CONTENT-LENGTH ( ^conn -- n ) {: rec:^conn :}
+   rec s" content-length" COUNT-HEADER {: count:n :}
    count 0= if -1 exit then
    count 1 > if -2 exit then
-   idx s" content-length" HEADER$ drop {: v:str :}
+   rec s" content-length" HEADER$ drop {: v:str :}
    v STR:LEN 0= if -2 exit then
    v STR:DIGITS? 0= if -2 exit then
    v STR:>NUMBER?
@@ -851,8 +836,8 @@ private
    ;MATCH ;
 
 
-: CHUNKED? ( n -- bool ) {: idx:n :}
-   idx s" transfer-encoding" HEADER$ {: v:str found:bool :}
+: CHUNKED? ( ^conn -- bool ) {: rec:^conn :}
+   rec s" transfer-encoding" HEADER$ {: v:str found:bool :}
    found 0= if false exit then
    v STR:TRIM s" chunked" STR:=CI ;
 
@@ -860,12 +845,12 @@ private
 \ The body framing the head declares, rejected from the headers alone before
 \ any handler runs (RFC 9112 6.3): both framings at once or a malformed length
 \ is 400, a coding other than chunked 501, a length over the cap 413.
-: CHECK-BODY ( n n -- parse-result ) {: idx:n cap:n :}
-   idx s" transfer-encoding" HEADER$ nip {: coded:bool :}
-   idx CONTENT-LENGTH {: declared:n :}
+: CHECK-BODY ( ^conn n -- parse-result ) {: rec:^conn cap:n :}
+   rec s" transfer-encoding" HEADER$ nip {: coded:bool :}
+   rec CONTENT-LENGTH {: declared:n :}
    coded declared -1 <> and if BAD exit then
    coded if
-      idx CHUNKED? 0= if NOT-SUPPORTED exit then
+      rec CHUNKED? 0= if NOT-SUPPORTED exit then
       OK exit
    then
    declared -2 = if BAD exit then
@@ -875,35 +860,35 @@ private
 
 \ A head CHECK-BODY passed declares a body when it is chunked or its length is
 \ above 0.
-: BODY-DECLARED? ( n -- bool ) {: idx:n :}
-   idx CHUNKED? idx CONTENT-LENGTH 0 > or ;
+: BODY-DECLARED? ( ^conn -- bool ) {: rec:^conn :}
+   rec CHUNKED? rec CONTENT-LENGTH 0 > or ;
 
 
 \ The body a head CHECK-BODY passed declares; the chunk sizes, known only while
 \ reading, are held to the cap here.
-: READ-BODY ( TCP4:connection n n n -- parse-result )
-   {: conn:TCP4:connection idx:n deadline:n cap:n :}
-   idx CHUNKED? if conn idx deadline cap READ-CHUNKED exit then
-   conn idx idx CONTENT-LENGTH deadline PUMP-BODY ;
+: READ-BODY ( TCP4:connection ^conn n n -- parse-result )
+   {: conn:TCP4:connection rec:^conn deadline:n cap:n :}
+   rec CHUNKED? if conn rec deadline cap READ-CHUNKED exit then
+   conn rec rec CONTENT-LENGTH deadline PUMP-BODY ;
 
 
-: READ-HEAD ( TCP4:connection n n -- parse-result )
-   {: conn:TCP4:connection idx:n deadline:n :}
+: READ-HEAD ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn deadline:n :}
    0
    begin {: start:n :}
-      idx start HEAD-END {: end:n :}
+      rec start HEAD-END {: end:n :}
       end 0 >= if
          end HEAD-CAP > if TOO-MUCH-HEAD exit then
-         end idx HEAD-U!
-         end idx IN-AT!
+         end rec HEAD-U!
+         end rec IN-AT!
          OK exit
       then
-      idx IN-U@ {: scanned:n :}
+      rec IN-U@ {: scanned:n :}
       scanned HEAD-CAP >= if TOO-MUCH-HEAD exit then
-      conn idx deadline FILL {: outcome:fill-outcome :}
+      conn rec deadline FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if
          outcome ENDED? if
-            idx IN-U@ 0= if CLOSED else BAD then exit
+            rec IN-U@ 0= if CLOSED else BAD then exit
          then
          outcome OUTCOME>RESULT exit
       then
@@ -919,31 +904,11 @@ private
 1 constant OFFERED                \ a handler is running and may take it
 2 constant TAKEN                  \ the handler took it for good
 
-MAX-WORKERS TYPED-BUFFER HOLDER n SCRATCH-ONLY
-
-
-\ The connection each worker is serving, live from SERVE-CONNECTION's entry
-\ until its close or until a handler takes it (TAKE-OVER): what TAKE-OVER
-\ hands that handler, what a handler's body read reads from, and what the
-\ worker's exit closes when a stop killed it before that close
-\ (RUN-EXIT-HOOKS).
-MAX-WORKERS TYPED-BUFFER SERVING TCP4:connection SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER SERVING-LIVE n SCRATCH-ONLY
-
-
-\ How the request's read ended: its head's when READ-REQUEST returns, then its
-\ body's once its handler has asked for that.
-MAX-WORKERS TYPED-BUFFER READ-RESULT parse-result SCRATCH-ONLY
-
 \ How far the request's body has been read: none of it, a read begun that did
 \ not complete, or all of it. A request that declares no body starts whole.
 0 constant UNREAD
 1 constant READING
 2 constant WHOLE
-
-MAX-WORKERS TYPED-BUFFER BODY-STATE n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER BODY-BOUND n SCRATCH-ONLY \ the selected route's body cap
-MAX-WORKERS TYPED-BUFFER REQUEST-DEADLINE n SCRATCH-ONLY
 
 \ The throw that ends a handler whose body read did not complete. The server
 \ answers it from READ-RESULT, never as a fault.
@@ -952,32 +917,32 @@ E-HTTP-BODY-READ constant E-BODY-READ
 
 \ What the body read needs once the handler asks: the request's deadline and
 \ the selected route's cap.
-: BODY-AWAIT ( n n n -- ) {: idx:n deadline:n cap:n :}
-   deadline idx REQUEST-DEADLINE !
-   cap idx BODY-BOUND !
-   idx BODY-DECLARED? if UNREAD else WHOLE then idx BODY-STATE ! ;
+: BODY-AWAIT ( ^conn n n -- ) {: rec:^conn deadline:n cap:n :}
+   deadline rec CONN-REQUEST-DEADLINE !
+   cap rec CONN-BODY-BOUND !
+   rec BODY-DECLARED? if UNREAD else WHOLE then rec CONN-BODY-STATE ! ;
 
 
-: BODY-REJECTED? ( n -- bool )
-   READ-RESULT @ COMPLETE? 0= ;
+: BODY-REJECTED? ( ^conn -- bool )
+   CONN-READ-RESULT @ COMPLETE? 0= ;
 
 
-: BODY-UNREAD? ( n -- bool )
-   BODY-STATE @ WHOLE <> ;
+: BODY-UNREAD? ( ^conn -- bool )
+   CONN-BODY-STATE @ WHOLE <> ;
 
 
 \ With BODY-TIMEOUT-MS 0 the body shares the request's deadline; a positive
 \ value starts a fresh one now, as its read begins.
-: BODY-DEADLINE ( n -- n ) {: idx:n :}
+: BODY-DEADLINE ( ^conn -- n ) {: rec:^conn :}
    BODY-TIMEOUT-MS @ {: ms:n :}
-   ms 0 > if idx ms READ-DEADLINE exit then
-   idx REQUEST-DEADLINE @ ;
+   ms 0 > if rec ms READ-DEADLINE exit then
+   rec CONN-REQUEST-DEADLINE @ ;
 
 
 \ RFC 9110 10.1.1: answer 100-continue in HTTP/1.1, ignore it in HTTP/1.0.
-: EXPECTS-CONTINUE? ( n -- bool ) {: idx:n :}
-   idx SLOT-VERSION$ s" HTTP/1.1" STR:= 0= if false exit then
-   idx s" expect" HEADER$ {: v:str found:bool :}
+: EXPECTS-CONTINUE? ( ^conn -- bool ) {: rec:^conn :}
+   rec SLOT-VERSION$ s" HTTP/1.1" STR:= 0= if false exit then
+   rec s" expect" HEADER$ {: v:str found:bool :}
    found 0= if false exit then
    v s" 100-continue" STR:=CI ;
 
@@ -993,32 +958,31 @@ E-HTTP-BODY-READ constant E-BODY-READ
 
 
 \ A rejected 100 ends the body read as a broken connection ends it.
-: ANSWER-EXPECT ( n -- ) {: idx:n :}
-   idx EXPECTS-CONTINUE? 0= if exit then
-   idx SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WRITE-SPAN if exit then
-   construct fill-outcome broken OUTCOME>RESULT idx READ-RESULT !
+: ANSWER-EXPECT ( ^conn -- ) {: rec:^conn :}
+   rec EXPECTS-CONTINUE? 0= if exit then
+   rec CONN-SERVING @ s\" HTTP/1.1 100 Continue\r\n\r\n" WRITE-SPAN if exit then
+   construct fill-outcome broken OUTCOME>RESULT rec CONN-READ-RESULT !
    E-BODY-READ throw ;
 
 
-: HOLDING ( n -- ) {: idx:n :}
-   idx SELF-SLOT <> if E-HANDLE throw then
-   idx HOLDER @ OFFERED <> if E-STATE throw then ;
+: HOLDING ( ^conn -- ) {: rec:^conn :}
+   rec CONN-HOLDER @ OFFERED <> if E-STATE throw then ;
 
 
 \ Reads the body on the first ask, from the request's own worker inside its
 \ handler; a later ask finds it whole or throws again.
-: BODY-READY ( n -- ) {: idx:n :}
-   idx HOLDING
-   idx BODY-STATE @ {: state:n :}
+: BODY-READY ( ^conn -- ) {: rec:^conn :}
+   rec HOLDING
+   rec CONN-BODY-STATE @ {: state:n :}
    state WHOLE = if exit then
    state READING = if E-BODY-READ throw then
-   READING idx BODY-STATE !
-   idx ANSWER-EXPECT
-   idx SERVING @ idx idx BODY-DEADLINE idx BODY-BOUND @ READ-BODY
+   READING rec CONN-BODY-STATE !
+   rec ANSWER-EXPECT
+   rec CONN-SERVING @ rec rec BODY-DEADLINE rec CONN-BODY-BOUND @ READ-BODY
    {: result:parse-result :}
-   result idx READ-RESULT !
+   result rec CONN-READ-RESULT !
    result COMPLETE? 0= if E-BODY-READ throw then
-   WHOLE idx BODY-STATE ! ;
+   WHOLE rec CONN-BODY-STATE ! ;
 
 
 \ A query pair's name and value; a pair with no "=" has the empty value.
@@ -1053,15 +1017,15 @@ E-HTTP-BODY-READ constant E-BODY-READ
 public
 
 : METHOD$ ( request -- str )
-   SLOT-OF-REQUEST SLOT-METHOD$ ;
+   CONN-OF-REQUEST SLOT-METHOD$ ;
 
 
 : PATH$ ( request -- str )
-   SLOT-OF-REQUEST SLOT-PATH$ ;
+   CONN-OF-REQUEST SLOT-PATH$ ;
 
 
 : QUERY$ ( request -- str )
-   SLOT-OF-REQUEST SLOT-QUERY$ ;
+   CONN-OF-REQUEST SLOT-QUERY$ ;
 
 
 \ Appends to the vector the value of the query's first name=value pair whose
@@ -1083,7 +1047,7 @@ public
 
 \ The version as sent: `HTTP/1.1`, `HTTP/1.0`.
 : VERSION$ ( request -- str )
-   SLOT-OF-REQUEST SLOT-VERSION$ ;
+   CONN-OF-REQUEST SLOT-VERSION$ ;
 
 
 \ The body is read off the connection the first time BODY$ asks, inside the
@@ -1094,9 +1058,9 @@ public
 \ is E-HANDLE; after the handler or its TAKE-OVER, E-STATE. A body the handler
 \ never asked for closes the connection after the answer.
 : BODY$ ( request -- str )
-   SLOT-OF-REQUEST {: idx:n :}
-   idx BODY-READY
-   idx SLOT-BODY$ ;
+   CONN-OF-REQUEST {: rec:^conn :}
+   rec BODY-READY
+   rec SLOT-BODY$ ;
 
 
 \ The status the request is answered with because its body read did not
@@ -1104,16 +1068,16 @@ public
 \ when nothing is answered (the peer left, the deadline passed or a stop was
 \ raised).
 : BODY-REJECTION ( request -- n )
-   SLOT-OF-REQUEST READ-RESULT @ REJECTION-STATUS ;
+   CONN-OF-REQUEST CONN-READ-RESULT @ REJECTION-STATUS ;
 
 
 : HEADER-OF$ ( request str -- str bool ) {: subject:request name:str :}
-   subject SLOT-OF-REQUEST name HEADER$ ;
+   subject CONN-OF-REQUEST name HEADER$ ;
 
 
 \ A header whose value is trusted is read only when exactly one arrived.
 : HEADER-COUNT-OF ( request str -- n ) {: subject:request name:str :}
-   subject SLOT-OF-REQUEST name COUNT-HEADER ;
+   subject CONN-OF-REQUEST name COUNT-HEADER ;
 
 
 \ The value, as sent, of the first cookie of that name in the one Cookie header:
@@ -1131,9 +1095,9 @@ public
 
 
 : CLIENT-GONE? ( request -- bool )
-   SLOT-OF-REQUEST {: idx:n :}
-   idx HOLDING
-   idx SERVING @ TCP4:HUNG-UP? ;
+   CONN-OF-REQUEST {: rec:^conn :}
+   rec HOLDING
+   rec CONN-SERVING @ TCP4:HUNG-UP? ;
 
 
 ;package

@@ -72,21 +72,22 @@ package HTTP
 : HTTP-TEST:LINGER-MS ( -- n ) LINGER-MS ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
-\ A stop leaves the slot's late budget as its last deadline left it, so this
-\ answers once the server has stopped.
-: HTTP-TEST:LATE-UNTAKEN? ( -- bool ) 0 LATE-LEFT@ UNTAKEN = ;
-: HTTP-TEST:BODY-TAKEN ( -- n ) 0 BODY-U@ ;
+\ The first worker's record, read while the server runs: a stop frees it.
+: HTTP-TEST:LATE-UNTAKEN? ( -- bool ) 0 CREW @ LATE-LEFT@ UNTAKEN = ;
+\ The calling worker's: an exit hook reads it before the stop frees it.
+: HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
+: HTTP-TEST:BODY-TAKEN ( -- n ) 0 CREW @ BODY-U@ ;
 \ Bytes the first worker has read into its input since its connection began.
-: HTTP-TEST:HEAD-TAKEN ( -- n ) 0 IN-U@ ;
+: HTTP-TEST:HEAD-TAKEN ( -- n ) 0 CREW @ IN-U@ ;
 \ The one worker idle and nothing left for the listener to arm before it waits:
 \ no job queued, no row taken, its accept and wake polls armed.
 : HTTP-TEST:QUIET? ( -- bool )
-   0 SERVING-LIVE @ 0= JOB-N @ 0= and
+   0 CREW @ CONN-SERVING-LIVE @ 0= JOB-N @ 0= and
    ACCEPT-ARMED @ 0<> and WAKE-ARMED @ 0<> and
    PARK-SLOTS 0 ?do i VACANT? and loop ;
 \ Whether the first worker's last request found a route: READ-REQUEST clears
 \ it once the next request's deadline has started.
-: HTTP-TEST:ROUTED? ( -- bool ) 0 ROUTE-AT@ 0 >= ;
+: HTTP-TEST:ROUTED? ( -- bool ) 0 CREW @ ROUTE-AT@ 0 >= ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
 ;package
@@ -3119,6 +3120,7 @@ $BB8 constant FLOOD-MARGIN-MS
 variable FLOOD-ENTERED            \ mono-ns as the flood's handler starts
 variable FLOOD-GO
 variable LOCK-HELD
+variable EXIT-UNTAKEN             \ nonzero: the last worker to exit took no late budget
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 TASK:MIN-STACK TASK:TASK HOLD-TASK
 
@@ -3174,10 +3176,17 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    conn began ;
 
 
+\ Each worker's exit hook, run while the worker still holds its record.
+: NOTE-LATE ( -- )
+   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n EXIT-UNTAKEN ! ;
+
+
 \ The second flood, stalled past its deadline, ends at the stop: its worker
 \ ends itself, reads nothing late and closes with no answer.
 : FLOOD-CASE ( -- )
    FLOOD-ROUTE
+   0 EXIT-UNTAKEN !
+   [: NOTE-LATE ;] HTTP:ON-WORKER-EXIT
    LOOPBACK 0 ONE-WORKER FLOOD-IDLE-MS SERVE-ON
    REQ-RESET
    s" 1;" REQ+
@@ -3196,7 +3205,7 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    HTTP:STOP
    s" a stop ends the stalled flood unanswered, with nothing read late" T-LABEL
    HTTP:KILLED-TASKS 0 T=
-   HTTP-TEST:LATE-UNTAKEN? TTRUE
+   EXIT-UNTAKEN @ 0<> TTRUE
    FLOOD-TASK TASK-AWAIT
    HOLD-TASK TASK-AWAIT
    second RAW-DRAIN

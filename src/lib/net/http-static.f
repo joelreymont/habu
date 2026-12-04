@@ -295,8 +295,8 @@ DEFAULT-RULES
    false ;
 
 
-: SERVED-PATH$ ( n -- str ) {: idx:n :}
-   idx SLOT-PATH$ {: path:str :}
+: SERVED-PATH$ ( ^conn -- str ) {: rec:^conn :}
+   rec SLOT-PATH$ {: path:str :}
    path s" /" STR:= if s" /index.html" exit then
    path ;
 
@@ -310,48 +310,48 @@ DEFAULT-RULES
 
 \ The file that answers this request: the one the path names, or the one the
 \ fallback rule names for it. An empty answer is no fallback.
-: SERVED-FILE ( n -- n ) {: idx:n :}
-   idx SERVED-PATH$ FIND-FILE {: at:n :}
+: SERVED-FILE ( ^conn -- n ) {: rec:^conn :}
+   rec SERVED-PATH$ FIND-FILE {: at:n :}
    at 0 >= if at exit then
-   idx SLOT-PATH$ 0 FALLBACK-HOOK @ execute {: fallback:str :}
+   rec SLOT-PATH$ 0 FALLBACK-HOOK @ execute {: fallback:str :}
    fallback STR:LEN 0= if -1 exit then
    fallback FIND-FILE ;
 
 
 \ If-None-Match may list several tags, and * matches any file.
-: MATCHES-ETAG? ( n n -- bool ) {: idx:n at:n :}
-   idx s" if-none-match" HEADER$ {: v:str found:bool :}
+: MATCHES-ETAG? ( ^conn n -- bool ) {: rec:^conn at:n :}
+   rec s" if-none-match" HEADER$ {: v:str found:bool :}
    found 0= if false exit then
    v STR:TRIM s" *" STR:= if true exit then
    v at FILE-ETAG$ STR:CONTAINS? ;
 
 
-: STATIC-HEADERS ( n n -- ) {: idx:n at:n :}
-   idx RESPONSE-OF s" ETag" at FILE-ETAG$ HEADER!
-   idx RESPONSE-OF s" Cache-Control" at FILE-PATH$ CACHE$ HEADER! ;
+: STATIC-HEADERS ( ^conn n -- ) {: rec:^conn at:n :}
+   rec RESPONSE-OF s" ETag" at FILE-ETAG$ HEADER!
+   rec RESPONSE-OF s" Cache-Control" at FILE-PATH$ CACHE$ HEADER! ;
 
 
 \ True when the static root answered the request, including the rejection of a
 \ path that climbs: the table is keyed on whole paths, so a dot-dot segment
 \ names no file, and answering it plainly beats letting it look like a typo.
-: SERVE-STATIC ( n -- bool ) {: idx:n :}
+: SERVE-STATIC ( ^conn -- bool ) {: rec:^conn :}
    FILE-COUNT @ 0= if false exit then
-   idx SLOT-METHOD$ s" GET" STR:= idx SLOT-METHOD$ s" HEAD" STR:= or 0= if false exit then
-   idx SLOT-PATH$ TRAVERSAL? if
-      idx RESPONSE-OF 400 s" bad_path"
+   rec SLOT-METHOD$ s" GET" STR:= rec SLOT-METHOD$ s" HEAD" STR:= or 0= if false exit then
+   rec SLOT-PATH$ TRAVERSAL? if
+      rec RESPONSE-OF 400 s" bad_path"
       s" the path of a static file may not climb out of the root" ERROR!
       true exit
    then
-   idx SERVED-FILE {: at:n :}
+   rec SERVED-FILE {: at:n :}
    at 0 < if false exit then
-   idx at STATIC-HEADERS
-   idx at MATCHES-ETAG? if
-      idx RESPONSE-OF 304 STATUS!
+   rec at STATIC-HEADERS
+   rec at MATCHES-ETAG? if
+      rec RESPONSE-OF 304 STATUS!
       true exit
    then
-   idx RESPONSE-OF 200 STATUS!
-   idx RESPONSE-OF s" Content-Type" at FILE-PATH$ CONTENT-TYPE$ HEADER!
-   idx RESPONSE-OF at FILE-BODY$ BODY!
+   rec RESPONSE-OF 200 STATUS!
+   rec RESPONSE-OF s" Content-Type" at FILE-PATH$ CONTENT-TYPE$ HEADER!
+   rec RESPONSE-OF at FILE-BODY$ BODY!
    true ;
 
 
