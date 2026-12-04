@@ -22,9 +22,6 @@ $3F constant SEXTET              \ the six bits one character carries
 $FF constant OCTET
 $0F constant ONE-BYTE-SPARE      \ "xx==" carries 12 bits for 8: the second character's low 4
 $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third character's low 2
-26 constant LOWER-FIRST          \ the value of 'a' in Table 1
-52 constant DIGIT-FIRST          \ the value of '0' in Table 1
-62 constant SYMBOL-FIRST         \ '+', or Table 2's '-'; '/' or '_' is next
 
 \ RFC 4648 section 4, Table 1: the character for each six-bit value, in order.
 : ALPHABET ( -- str )
@@ -40,20 +37,30 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
    URL-ALPHABET STR:DATA v + c@ ;
 
 
-\ A character's six bits by its range in Table 1, or as the symbol sym62 or
-\ sym63; -1 for any other byte.
-: TABLE-SEXTET ( n n n -- n )
-   {: c:n sym62:n sym63:n :}
-   c [char] A >= c [char] Z <= and if c [char] A - exit then
-   c [char] a >= c [char] z <= and if c [char] a - LOWER-FIRST + exit then
-   c [char] 0 >= c [char] 9 <= and if c [char] 0 - DIGIT-FIRST + exit then
-   c sym62 = if SYMBOL-FIRST exit then
-   c sym63 = if SYMBOL-FIRST 1+ exit then
-   -1 ;
+\ By byte, its six bits in Table 1, or Table 2 for URL-SEXTETS; -1 for a byte
+\ outside the table.
+256 TYPED-BUFFER SEXTETS n
+256 TYPED-BUFFER URL-SEXTETS n
 
+: INVERT ( str ^n -- ) {: a:str t:^ :}
+   256 0 do -1 t i cells + ! loop
+   a STR:LEN 0 do i t a STR:DATA i + c@ cells + ! loop ;
 
-: CHAR>SEXTET ( n -- n )  [char] + [char] / TABLE-SEXTET ;
-: URL-CHAR>SEXTET ( n -- n )  [char] - [char] _ TABLE-SEXTET ;
+ALPHABET 0 SEXTETS INVERT
+URL-ALPHABET 0 URL-SEXTETS INVERT
+
+: TABLE ( bool -- ^n )
+   if 0 URL-SEXTETS exit then 0 SEXTETS ;
+
+: SEXTET@ ( n ^n -- n ) swap cells + @ ;
+
+\ The 24 bits of the four characters at p by table t; negative when one has
+\ no entry, since -1 shifted left keeps the sign bit.
+: QUAD ( ^u8 ^n -- n ) {: p t:^ :}
+   p c@ t SEXTET@ 18 lshift
+   p 1+ c@ t SEXTET@ 12 lshift or
+   p 2 + c@ t SEXTET@ 6 lshift or
+   p 3 + c@ t SEXTET@ or ;
 
 
 : END$ ( -- str ) s" the end of the input" ;
@@ -66,8 +73,8 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
    c GRAPHIC? if s STR:DATA off + 1 >str false REASON:QUOTE exit then
    c REASON:BYTE ;
 
-\ Throws code with the header's text, ea as X and fa as the fix, placed at off
-\ in the input a u.
+\ Throws code with the header's text, es as X and fs as the fix, placed at off
+\ in s.
 : REJECT ( str n str str n -- )
    {: s:str off:n es:str fs:str code:n :}
    s STR:DATA s STR:DATA off + 1 1 0 REJECTION:POSITION drop {: line:n col:n :}
@@ -104,14 +111,15 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
    else s" a length that is a multiple of four" then
    url FIX$ E-BASE64-LENGTH REJECT ;
 
-\ The six bits of the byte at off in the input a u, by Table 2 when url; '=' is
-\ padding out of place, and any other byte outside the table a bad character.
+\ The byte at off in s has no entry in the table url selects.
+: REJECT-BYTE ( str n bool -- ) {: s:str off:n url:bool :}
+   s STR:DATA off + c@ PAD-CHAR =
+   if s off url REJECT-PAD else s off url REJECT-CHAR then ;
+
+\ The six bits of the byte at off in s, by Table 2 when url.
 : CHECKED-SEXTET ( str n bool -- n ) {: s:str off:n url:bool :}
-   s STR:DATA off + c@ {: c:n :}
-   url if c URL-CHAR>SEXTET else c CHAR>SEXTET then {: v:n :}
-   v 0< if
-      c PAD-CHAR = if s off url REJECT-PAD else s off url REJECT-CHAR then
-   then
+   s STR:DATA off + c@ url TABLE SEXTET@ {: v:n :}
+   v 0< if s off url REJECT-BYTE then
    v ;
 
 : GATHER ( str -- n ) {: p:str :}
@@ -132,7 +140,7 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
 : PAD? ( ^u8 -- bool )
    c@ PAD-CHAR = ;
 
-\ The bytes the group at g in the input a u decodes to, once checked: 3, or for
+\ The bytes the group at g in s decodes to, once checked: 3, or for
 \ the last group 2 when it ends "=" and 1 when "==", its spare bits zero.
 : GROUP ( str n bool -- n ) {: s:str g:n last:bool :}
    s g false CHECKED-SEXTET drop
@@ -153,34 +161,52 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
 : CHECKED ( str -- n ) {: s:str :}
    s STR:LEN 3 and 0<> if s false REJECT-LENGTH then
    s STR:LEN 4 / {: groups:n :}
-   0 groups 0 ?do s i 4 * i 1+ groups = GROUP + loop ;
+   groups 0= if 0 exit then
+   s STR:DATA {: p :}
+   false TABLE {: t:^ :}
+   \ GROUP rejects a group QUAD finds a bad character in, in its own order.
+   groups 1- 0 ?do
+      p i 4 * + t QUAD 0< if s i 4 * false GROUP drop then
+   loop
+   groups 1- 3 * s groups 1- 4 * true GROUP + ;
+
+\ The low bits of the last character a base64url text of length n leaves unused.
+: SPARE ( n -- n ) 3 and {: r:n :}
+   r 2 = if ONE-BYTE-SPARE exit then
+   r 3 = if TWO-BYTE-SPARE exit then
+   0 ;
 
 : URL-CHECKED ( str -- ) {: s:str :}
-   s STR:LEN 0 ?do s i true CHECKED-SEXTET drop loop
-   s STR:LEN 3 and 2 = if
-      s STR:DATA s STR:LEN 1- + c@ URL-CHAR>SEXTET ONE-BYTE-SPARE and
-      0<> if s s STR:LEN 1- true REJECT-SPARE then
-   then
-   s STR:LEN 3 and 3 = if
-      s STR:DATA s STR:LEN 1- + c@ URL-CHAR>SEXTET TWO-BYTE-SPARE and
-      0<> if s s STR:LEN 1- true REJECT-SPARE then
-   then ;
+   s STR:LEN {: u:n :}
+   u 0= if exit then
+   s STR:DATA {: p :}
+   true TABLE {: t:^ :}
+   u 1- 0 ?do
+      p i + c@ t SEXTET@ 0< if s i true REJECT-BYTE then
+   loop
+   s u 1- true CHECKED-SEXTET u SPARE and
+   0<> if s u 1- true REJECT-SPARE then ;
 
-: BITS ( ^u8 n -- n ) {: g k:n :}
-   0 k 1+ 0 ?do g i + c@ CHAR>SEXTET 18 i 6 * - lshift or loop ;
-
-: URL-BITS ( ^u8 n -- n ) {: g k:n :}
-   0 k 1+ 0 ?do g i + c@ URL-CHAR>SEXTET 18 i 6 * - lshift or loop ;
+\ The k * 8 bits of the k + 1 characters at g by table t.
+: BITS ( ^u8 ^n n -- n ) {: g t:^ k:n :}
+   0 k 1+ 0 ?do g i + c@ t SEXTET@ 18 i 6 * - lshift or loop ;
 
 : PUT ( n ^u8 n -- ) {: v out k:n :}
    k 0 ?do v 16 i 8 * - rshift OCTET and out i + c! loop ;
 
-\ The bytes of src's checked groups, len in all, written at out.
-: PUT-GROUPS ( str ^u8 n -- ) {: src:str out len:n :}
-   src STR:LEN 4 / 0 ?do
-      len i 3 * - 3 min {: k:n :}
-      src STR:DATA i 4 * + k BITS out i 3 * + k PUT
-   loop ;
+: PUT3 ( n ^u8 -- ) {: v out :}
+   v 16 rshift out c!
+   v 8 rshift OCTET and out 1+ c!
+   v OCTET and out 2 + c! ;
+
+\ The len bytes src's checked characters decode to by table t, written at out.
+: PUT-GROUPS ( str ^n ^u8 n -- ) {: src:str t:^ out len:n :}
+   src STR:DATA {: p :}
+   len 3 / {: whole:n :}
+   whole 0 ?do p i 4 * + t QUAD out i 3 * + PUT3 loop
+   len 3 mod {: k:n :}
+   k 0= if exit then
+   p whole 4 * + t k BITS out whole 3 * + k PUT ;
 
 \ The bytes a base64url text decodes to; a length one past a whole group is
 \ rejected.
@@ -188,14 +214,6 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
    s STR:LEN {: u:n :}
    u 3 and 1 = if s true REJECT-LENGTH then
    u 4 / 3 * u 3 and dup 0<> if 1- then + ;
-
-\ The bytes of src's checked base64url groups, len in all, written at out.
-: URL-PUT-GROUPS ( str ^u8 n -- ) {: src:str out len:n :}
-   src STR:LEN {: u:n :}
-   u 4 / u 3 and 0<> if 1+ then 0 ?do
-      len i 3 * - 3 min {: k:n :}
-      src STR:DATA i 4 * + k URL-BITS out i 3 * + k PUT
-   loop ;
 
 \ cap becomes the input bytes it can encode, three per four, before it meets u:
 \ u scaled up instead wraps near the maximum cell and can pass any cap.
@@ -237,7 +255,7 @@ public
    if E-SPAN-CAPACITY throw then
    src CHECKED {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then
-   src s SPAN:$ STR:DATA len PUT-GROUPS
+   src false TABLE s SPAN:$ STR:DATA len PUT-GROUPS
    len ;
 
 : ENCODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
@@ -261,19 +279,19 @@ public
 : DECODE+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src CHECKED {: len:n :}
-   src v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
+   src false TABLE v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
 : DECODE-URL+ ( str ^VEC:vector<u8> -- )
    {: src:str v:^ :}
    src URL-LEN {: len:n :}
    src URL-CHECKED
-   src v len VEC:EXTEND SPAN:$ STR:DATA len URL-PUT-GROUPS ;
+   src true TABLE v len VEC:EXTEND SPAN:$ STR:DATA len PUT-GROUPS ;
 
 : DECODE-URL ( str SPAN:span<u8> -- n ) {: src:str s :}
    src STR:LEN 0 < if E-SPAN-LENGTH throw then
    src URL-LEN {: len:n :}
    s SPAN:$ STR:LEN len < if E-SPAN-CAPACITY throw then
    src URL-CHECKED
-   src s SPAN:$ STR:DATA len URL-PUT-GROUPS
+   src true TABLE s SPAN:$ STR:DATA len PUT-GROUPS
    len ;
 
 ;package
