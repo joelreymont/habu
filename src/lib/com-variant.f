@@ -1,12 +1,16 @@
 \ com-variant.f - COM values in VARIANTs and SAFEARRAYs, package COM. VARIANT
 \ answers a zeroed VARIANT (VT_EMPTY), cleared by VariantClear at its arena's
-\ release and by each setter before it stores; the BSTR, interface or array
-\ copy a setter stores is the variant's own. A getter reads only the types it
-\ names, VT_BYREF never, and throws E-VARIANT with the found and expected
-\ types otherwise. The words read arrays of one dimension; NEW-ARRAY and
-\ NEW-RECORDS make them from 0, destroyed at their arena's release.
-\ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy and
-\ SafeArrayAccessData answer into.
+\ release and before each store by the setters (I4>VARIANT, I2>VARIANT,
+\ R8>VARIANT, BOOL>VARIANT, STR>VARIANT, UNKNOWN>VARIANT, ARRAY>VARIANT,
+\ MISSING>VARIANT) and ARRAY@; the BSTR, interface or array copy one stores
+\ is the variant's own. A getter reads only the types it names, VT_BYREF
+\ never, and throws E-VARIANT with the found and expected types otherwise.
+\ The words read arrays of one dimension, whose elements ARRAY@ and ARRAY!
+\ move through a VARIANT; NEW-ARRAY and NEW-RECORDS make them from 0,
+\ destroyed at their arena's release.
+\ STORAGE CLASS. TASK-LOCAL: the cell SafeArrayGetVartype, SafeArrayCopy,
+\ SafeArrayAccessData and SafeArrayGetLBound answer into, and the element
+\ index ARRAY@ and ARRAY! pass.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/arena.f
@@ -46,8 +50,12 @@ FUNCTION: ARRAY-VARTYPE SafeArrayGetVartype ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ACCESS-DATA SafeArrayAccessData ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: UNACCESS-DATA SafeArrayUnaccessData ( n -- i32 ) ;FUNCTION
 FUNCTION: RECORD-INFO-OF GetRecordInfoFromTypeInfo ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: GET-ELEMENT SafeArrayGetElement ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: PUT-ELEMENT SafeArrayPutElement ( n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LOWER-BOUND SafeArrayGetLBound ( n n ^u8 -- i32 ) ;FUNCTION
 
 $4000 constant VT-BYREF
+$80020004 constant DISP-E-PARAMNOTFOUND
 \ A SAFEARRAY's cDims (u16) and its first bound's cElements (u32).
 0 constant DIMS-AT
 24 constant COUNT-AT
@@ -87,15 +95,27 @@ TASK:+USER ANSWER n
    vt VT-ARRAY and 0<> if s" ARRAY of " REASON:APPEND then
    vt $FFF and BASE-TEXT ;
 
+: FOUND-STOP ( n str -- )
+   {: vt:n fix:str :}
+   REASON:FOUND vt TYPE-TEXT
+   REASON:FIX fix REASON:APPEND
+   E-VARIANT REASON:STOP ;
+
 \ Throws E-VARIANT for VARTYPE n where the first text's types were expected,
 \ the second text its fix.
 : MISMATCH ( n str str -- )
    {: vt:n want:str fix:str :}
    REASON:OPEN
    REASON:EXPECTED want REASON:APPEND
-   REASON:FOUND vt TYPE-TEXT
-   REASON:FIX fix REASON:APPEND
-   E-VARIANT REASON:STOP ;
+   vt fix FOUND-STOP ;
+
+\ Throws E-VARIANT for the first VARTYPE where the second was expected, the
+\ text its fix.
+: TYPE-MISMATCH ( n n str -- )
+   {: vt:n want:n fix:str :}
+   REASON:OPEN
+   REASON:EXPECTED want TYPE-TEXT
+   vt fix FOUND-STOP ;
 
 : HELD-MISMATCH ( n str -- )
    s" VARIANT-TYPE answers the type to read it by" MISMATCH ;
@@ -107,7 +127,7 @@ TASK:+USER ANSWER n
 : WIDTH ( n -- n )
    {: vt:n :}
    vt VT-I1 = vt VT-UI1 = or if 8 exit then
-   vt VT-I2 = vt VT-UI2 = or vt VT-BOOL = or if 16 exit then
+   vt VT-I2 = vt VT-UI2 = or if 16 exit then
    vt VT-I4 = vt VT-UI4 = or vt VT-INT = or vt VT-UINT = or
    vt VT-ERROR = or if 32 exit then
    vt VT-I8 = vt VT-UI8 = or if 64 exit then
@@ -116,7 +136,7 @@ TASK:+USER ANSWER n
 \ ERROR, an HRESULT, is unsigned: it reads as its 32 bits.
 : SIGNED? ( n -- bool )
    {: vt:n :}
-   vt VT-I1 = vt VT-I2 = or vt VT-I4 = or vt VT-INT = or vt VT-BOOL = or ;
+   vt VT-I1 = vt VT-I2 = or vt VT-I4 = or vt VT-INT = or ;
 
 : LOW-BITS ( n n -- n )
    {: v:n w:n :}
@@ -129,10 +149,6 @@ TASK:+USER ANSWER n
    1 w 1- lshift {: m:n :}
    v m xor m - ;
 
-: NO-VALUE? ( n -- bool )
-   {: vt:n :}
-   vt VT-EMPTY = vt VT-NULL = or ;
-
 : INTERFACE? ( n -- bool )
    {: vt:n :}
    vt VT-UNKNOWN = vt VT-DISPATCH = or ;
@@ -141,30 +157,44 @@ TASK:+USER ANSWER n
    {: vt:n :}
    vt VT-R4 = vt VT-R8 = or vt VT-DATE = or ;
 
-\ VARIANT_TRUE is -1, Habu's true.
-: BOOL-BITS ( n -- n ) 0<> if -1 exit then 0 ;
+\ Clears the VARIANT, then stores the value as VARTYPE n.
+: SET ( n n ^value -- ) dup CLEAR STORE ;
 
 public
 
 : VARIANT ( ^ARENA:arena -- ^value )
    VALUE-BYTES [: CLEAR-HELD ;] ARENA:ALLOC-DISPOSE drop >VALUE ;
 
+\ A VARIANT holding zero of VARTYPE n: a BSTR or interface of it is null.
+: VARIANT-OF ( ^ARENA:arena n -- ^value )
+   {: a:^ vt:n :}
+   a VARIANT {: x:^ :}
+   0 vt x STORE
+   x ;
+
 : VARIANT-TYPE ( ^value -- n ) VALUE-VT @ $FFFF and ;
 
-: N>VARIANT ( n n ^value -- )
-   {: v:n vt:n x:^ :}
-   vt NO-VALUE? if x CLEAR 0 vt x STORE exit then
-   vt WIDTH {: w:n :}
-   w 0= if vt s" an integer type, BOOL, ERROR, EMPTY or NULL" SET-MISMATCH then
-   vt VT-BOOL = if v BOOL-BITS else v then {: bits:n :}
-   x CLEAR
-   bits w LOW-BITS vt x STORE ;
+: I4>VARIANT ( n ^value -- )
+   {: v:n x:^ :}
+   v 32 LOW-BITS VT-I4 x SET ;
 
-: R>VARIANT ( r n ^value -- )
-   {: v:r vt:n x:^ :}
-   vt REAL? 0= if vt s" R4, R8 or DATE" SET-MISMATCH then
-   x CLEAR
-   vt VT-R4 = if v F32:NARROW else v IEEE754:F64>BITS then vt x STORE ;
+: I2>VARIANT ( n ^value -- )
+   {: v:n x:^ :}
+   v 16 LOW-BITS VT-I2 x SET ;
+
+: R8>VARIANT ( r ^value -- )
+   {: v:r x:^ :}
+   v IEEE754:F64>BITS VT-R8 x SET ;
+
+\ VARIANT_TRUE is -1, Habu's true, in 16 bits.
+: BOOL>VARIANT ( bool ^value -- )
+   {: b:bool x:^ :}
+   b bool>n 16 LOW-BITS VT-BOOL x SET ;
+
+\ COM's "argument not given".
+: MISSING>VARIANT ( ^value -- )
+   {: x:^ :}
+   DISP-E-PARAMNOTFOUND VT-ERROR x SET ;
 
 : STR>VARIANT ( str ^value -- )
    {: s:str x:^ :}
@@ -198,10 +228,16 @@ public
    {: x:^ :}
    x VARIANT-TYPE {: vt:n :}
    vt WIDTH {: w:n :}
-   w 0= if vt s" an integer type, BOOL or ERROR" HELD-MISMATCH then
+   w 0= if vt s" an integer type or ERROR" HELD-MISMATCH then
    x VALUE-DATA @ w LOW-BITS {: v:n :}
    vt SIGNED? if v w EXTEND exit then
    v ;
+
+: VARIANT>BOOL ( ^value -- bool )
+   {: x:^ :}
+   x VARIANT-TYPE {: vt:n :}
+   vt VT-BOOL <> if vt s" BOOL" HELD-MISMATCH then
+   x VALUE-DATA @ $FFFF and 0<> ;
 
 : VARIANT>R ( ^value -- r )
    {: x:^ :}
@@ -222,8 +258,9 @@ public
    b 0<> if b v COPY-BSTR then
    v VEC:BYTES ;
 
-\ AddRef'd and released with the arena; a null interface answers null.
-: VARIANT>UNKNOWN ( ^ARENA:arena ^value -- unknown )
+\ AddRef'd and released with the arena; a null interface (Nothing) answers
+\ null and false.
+: VARIANT>UNKNOWN ( ^ARENA:arena ^value -- unknown bool )
    {: a:^ x:^ :}
    x VARIANT-TYPE {: vt:n :}
    vt INTERFACE? 0= if vt s" UNKNOWN or DISPATCH" HELD-MISMATCH then
@@ -231,7 +268,7 @@ public
    x VALUE-DATA @ {: p:n :}
    p 0<> if p ADDREF then
    p >UNKNOWN out !
-   out @ ;
+   out @ p 0<> ;
 
 \ Borrowed: valid while the variant holds it.
 : VARIANT>ARRAY ( ^value -- array )
@@ -249,31 +286,32 @@ public
 
 private
 
-\ SafeArrayCreateVector and its Ex form answer null, not an HRESULT, for want
-\ of memory once the element type is one they take.
+\ SafeArrayCreateVectorEx answers null, not an HRESULT; of VT_RECORD, a type
+\ it takes, only for want of memory.
 : MADE ( n ^array -- array )
    {: p:n out:^ :}
    p 0= if E-OUTOFMEMORY FAIL then
    p >ARRAY out !
    out @ ;
 
-: ELEMENT? ( n -- bool )
+\ SafeArrayCreateVector answers null, not an HRESULT, for a type it takes
+\ no array of and for want of memory alike.
+: NO-ARRAY ( n -- )
    {: vt:n :}
-   vt WIDTH 0<>  vt REAL? or  vt INTERFACE? or
-   vt VT-BSTR = or  vt VT-VARIANT = or ;
+   REASON:OPEN
+   s" the system made no array of " REASON:APPEND vt TYPE-TEXT
+   s" : it takes no array of that type, or memory ran out" REASON:APPEND
+   E-VARIANT REASON:STOP ;
 
 public
 
 : NEW-ARRAY ( ^ARENA:arena n n -- array )
    {: a:^ vt:n count:n :}
-   vt ELEMENT? 0= if
-      vt s" an integer type, BOOL, ERROR, R4, R8, DATE, BSTR, VARIANT, UNKNOWN or DISPATCH"
-      s" pass the element's VARTYPE; NEW-RECORDS makes an array of records"
-      MISMATCH
-   then
    a ARRAY-SLOT {: out:^ :}
-   FRESH
-   vt 0 count CREATE-VECTOR out MADE ;
+   vt 0 count CREATE-VECTOR {: p:n :}
+   p 0= if vt NO-ARRAY then
+   p >ARRAY out !
+   out @ ;
 
 : RECORD-INFO ( ^ARENA:arena unknown -- unknown )
    {: a:^ type-info:unknown :}
@@ -308,9 +346,41 @@ public
 
 private
 
-: DATA-BODY ( R ^u8 [ R ^u8 -- S ] -- S ) execute ;
+\ Rejects an array of RECORD or DECIMAL, whose element is wider than the
+\ VARIANT's value cell ARRAY@ and ARRAY! move it through.
+: CELL-ELEMENT ( n -- )
+   {: vt:n :}
+   vt VT-RECORD <> vt VT-DECIMAL <> and if exit then
+   vt VT-ARRAY or
+   s" an ARRAY of VARIANT or of a type of 8 bytes at most"
+   s" ARRAY@ and ARRAY! move no RECORD or DECIMAL element" MISMATCH ;
 
-public
+\ The index SafeArrayGetElement and SafeArrayPutElement take for element n,
+\ counted from the lower bound. ARRAY-COUNT rejects an array of more
+\ dimensions, whose indices would be read past ANSWER.
+: INDEX ( array n -- ^u8 )
+   {: arr:array n:n :}
+   arr ARRAY-COUNT drop
+   FRESH
+   arr ARRAY>N 1 ANSWER BYTE-VIEW LOWER-BOUND CHECKED
+   ANSWER BYTE-VIEW LE:S32@ n + ANSWER !
+   ANSWER BYTE-VIEW ;
+
+\ Where an element of VARTYPE n is in the VARIANT: the VARIANT itself for
+\ VARIANT, else its value cell.
+: SLOT-OF ( ^value n -- ^u8 )
+   {: x:^ vt:n :}
+   vt VT-VARIANT = if x BYTE-VIEW exit then
+   x VALUE-DATA BYTE-VIEW ;
+
+\ SafeArrayPutElement's value: a BSTR or interface itself, any other value's
+\ address.
+: PUT-ARG ( ^value n -- n )
+   {: x:^ vt:n :}
+   vt VT-BSTR = vt INTERFACE? or if x VALUE-DATA @ exit then
+   x vt SLOT-OF FFI:>CELL ;
+
+: DATA-BODY ( R ^u8 [ R ^u8 -- S ] -- S ) execute ;
 
 \ Runs the body with the elements' address while the array is locked, and
 \ unlocks it however the body ends; a null array's body gets the null address
@@ -322,5 +392,35 @@ public
    arr ARRAY>N ANSWER BYTE-VIEW ACCESS-DATA CHECKED
    ANSWER @ >BYTES {: p:^ :}
    p body [: DATA-BODY ;] [: arr ARRAY>N UNACCESS-DATA drop ;] finally ;
+
+public
+
+\ Clears the VARIANT, then copies element n in: an element of VARIANT as it
+\ is, any other as a VARIANT of the array's element type.
+: ARRAY@ ( array n ^value -- )
+   {: arr:array n:n x:^ :}
+   arr ARRAY-TYPE {: vt:n :}
+   vt CELL-ELEMENT
+   arr n INDEX {: at:^ :}
+   x CLEAR
+   0 x VALUE-DATA !
+   FRESH
+   arr ARRAY>N at x vt SLOT-OF GET-ELEMENT CHECKED
+   vt VT-VARIANT <> if vt x VALUE-VT ! then ;
+
+\ Copies the VARIANT's value in as element n; the VARIANT holds the array's
+\ element type, any type for an array of VARIANT.
+: ARRAY! ( ^value array n -- )
+   {: x:^ arr:array n:n :}
+   arr ARRAY-TYPE {: vt:n :}
+   vt CELL-ELEMENT
+   x VARIANT-TYPE {: held:n :}
+   vt VT-VARIANT <> held vt <> and if
+      held vt s" set the VARIANT with the setter of the array's element type"
+      TYPE-MISMATCH
+   then
+   arr n INDEX {: at:^ :}
+   FRESH
+   arr ARRAY>N at x vt PUT-ARG PUT-ELEMENT CHECKED ;
 
 ;package

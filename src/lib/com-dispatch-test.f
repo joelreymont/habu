@@ -92,7 +92,9 @@ CAST: UNKNOWN>N ( COM:unknown -- n )
 : TEST-DRIVES ( ^ARENA:arena COM:unknown -- )
    {: a:^ fso:COM:unknown :}
    a fso s" Drives" COM:DISPATCH-PROPERTYGET a ARGS CALL {: v:^ :}
-   a v COM:VARIANT>UNKNOWN {: drives:COM:unknown :}
+   a v COM:VARIANT>UNKNOWN {: drives:COM:unknown held:bool :}
+   s" a property get answers the Drives collection" T-LABEL
+   held TTRUE
    s" a property get reads the Drives collection's Count" T-LABEL
    a drives s" Count" COM:DISPATCH-PROPERTYGET a ARGS CALL
    COM:VARIANT>N 0 > TTRUE ;

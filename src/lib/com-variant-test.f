@@ -5,7 +5,9 @@
 \ suite. Fails on: a value of any type set or read wrong through a COM call; a
 \ getter reading another type than the variant holds, or not throwing
 \ E-VARIANT; "missing" not taken as an omitted optional argument; an array's
-\ type, count or elements wrong, or its copy not the variant's own; records
+\ type, count or elements wrong, or its copy not the variant's own; an
+\ element ARRAY! stores not read back by ARRAY@, or one of another type than
+\ the array's taken; a VARIANT-OF not holding zero of its type; records
 \ not laid at their type's field offsets; an interface a VARIANT or array
 \ holds released twice or never.
 HB-TARGET-WINDOWS? ?TARGET
@@ -26,6 +28,8 @@ private
 LIBRARY oleaut32.dll
 FUNCTION: LOAD-REG-TLB LoadRegTypeLib ( ^u8 n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: COPY-ARRAY SafeArrayCopy ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: ACCESS-DATA SafeArrayAccessData ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: UNACCESS-DATA SafeArrayUnaccessData ( n -- i32 ) ;FUNCTION
 
 GUID: DICTIONARY {ee09b103-97e0-11cf-978f-00a02463e06f}
 GUID: IDICTIONARY {42c642c1-97e1-11cf-978f-00a02463e06f}
@@ -62,15 +66,10 @@ $80020004 constant MISSING         \ DISP_E_PARAMNOTFOUND
 \ Decimal's fields, all I4: flags, hi, lo, mid.
 4 constant FIELDS
 3 constant RECORDS
-24 constant VARIANT-SIZE
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
 CAST: ARRAY>N ( COM:array -- n )
-CAST: >VALUE ( ^u8 -- ^COM:value )
 CAST: >BYTES ( n -- ^u8 )
-
-\ An OLE date: 2023-03-15 06:00.
-: WHEN ( -- r ) 45000.25 ;
 
 : CELLS-IN ( ^ARENA:arena n -- ^n ) cells ARENA:ALLOC drop CELL-VIEW ;
 
@@ -86,10 +85,10 @@ CAST: >BYTES ( n -- ^u8 )
    s v COM:STR>VARIANT
    v ;
 
-: NUMBER ( ^ARENA:arena n n -- ^COM:value )
-   {: a:^ n:n vt:n :}
+: I4 ( ^ARENA:arena n -- ^COM:value )
+   {: a:^ n:n :}
    a COM:VARIANT {: v:^ :}
-   n vt v COM:N>VARIANT
+   n v COM:I4>VARIANT
    v ;
 
 : ADD ( ^ARENA:arena COM:unknown str ^COM:value -- )
@@ -118,16 +117,18 @@ CAST: >BYTES ( n -- ^u8 )
    a d COUNT-SLOT 1 COM:METHOD out FFI:>CELL COM:PASS COM:DONE
    out @ $FFFFFFFF and ;
 
-: KEY-TEXTS ( ^ARENA:arena ^u8 -- str str )
-   {: a:^ p:^ :}
-   a p >VALUE COM:VARIANT>STR
-   a p VARIANT-SIZE + >VALUE COM:VARIANT>STR ;
+\ The text element n of the array holds.
+: ELEMENT-TEXT ( ^ARENA:arena COM:array n -- str )
+   {: a:^ arr:COM:array n:n :}
+   a COM:VARIANT {: v:^ :}
+   arr n v COM:ARRAY@
+   a v COM:VARIANT>STR ;
 
 : TEST-ITEMS ( ^ARENA:arena COM:unknown -- )
    {: a:^ d:COM:unknown :}
-   a d s" one" a -42 COM:VT-I4 NUMBER ADD
+   a d s" one" a -42 I4 ADD
    a COM:VARIANT {: two:^ :}
-   2.5 COM:VT-R8 two COM:R>VARIANT
+   2.5 two COM:R8>VARIANT
    a d s" two" two ADD
    s" Count answers the two keys Add stored" T-LABEL
    a d COUNT 2 T=
@@ -149,44 +150,35 @@ CAST: >BYTES ( n -- ^u8 )
    arr COM:ARRAY-TYPE COM:VT-VARIANT T=
    s" ARRAY-COUNT answers the two keys" T-LABEL
    arr COM:ARRAY-COUNT 2 T=
-   a arr [: KEY-TEXTS ;] COM:WITH-DATA {: k0:str k1:str :}
-   s" WITH-DATA reads the first key" T-LABEL
-   k0 s" one" T$=
-   s" WITH-DATA reads the second key" T-LABEL
-   k1 s" two" T$= ;
+   s" ARRAY@ reads the first key" T-LABEL
+   a arr 0 ELEMENT-TEXT s" one" T$=
+   s" ARRAY@ reads the second key" T-LABEL
+   a arr 1 ELEMENT-TEXT s" two" T$= ;
 
-: TEST-DATE ( ^ARENA:arena COM:unknown -- )
+: TEST-BOOL ( ^ARENA:arena COM:unknown -- )
    {: a:^ d:COM:unknown :}
-   a COM:VARIANT {: when:^ :}
-   WHEN COM:VT-DATE when COM:R>VARIANT
-   a d s" when" when ADD
-   a d s" when" ITEM {: back:^ :}
-   s" a DATE item reads back as VT_DATE" T-LABEL
-   back COM:VARIANT-TYPE COM:VT-DATE T=
-   s" a DATE item reads back its value" T-LABEL
-   back COM:VARIANT>R IEEE754:F64>BITS WHEN IEEE754:F64>BITS T=
-   a d s" yes" a -1 COM:VT-BOOL NUMBER ADD
+   a COM:VARIANT {: yes:^ :}
+   true yes COM:BOOL>VARIANT
+   a d s" yes" yes ADD
    s" a BOOL item reads back as Habu's true" T-LABEL
-   a d s" yes" ITEM COM:VARIANT>N -1 T=
-   a COM:VARIANT {: four:^ :}
-   2.5 COM:VT-R4 four COM:R>VARIANT
-   a d s" four" four ADD
-   a d s" four" ITEM {: single:^ :}
-   s" an R4 item reads back as VT_R4" T-LABEL
-   single COM:VARIANT-TYPE COM:VT-R4 T=
-   s" an R4 item reads back its value" T-LABEL
-   single COM:VARIANT>R IEEE754:F64>BITS 2.5 IEEE754:F64>BITS T= ;
+   a d s" yes" ITEM COM:VARIANT>BOOL TTRUE ;
 
-: FILL ( ^u8 -- ) {: p:^ :}
-   7 p LE:U32!  8 p 4 + LE:U32!  -9 p 8 + LE:U32! ;
+: FILL ( ^ARENA:arena COM:array -- )
+   {: a:^ arr:COM:array :}
+   a 7 I4 arr 0 COM:ARRAY!
+   a 8 I4 arr 1 COM:ARRAY!
+   a -9 I4 arr 2 COM:ARRAY! ;
 
-: READ-I4 ( ^u8 -- n n n ) {: p:^ :}
-   p LE:S32@  p 4 + LE:S32@  p 8 + LE:S32@ ;
+: ELEMENT-N ( ^ARENA:arena COM:array n -- n )
+   {: a:^ arr:COM:array n:n :}
+   a COM:VARIANT {: v:^ :}
+   arr n v COM:ARRAY@
+   v COM:VARIANT>N ;
 
 : TEST-ARRAY ( ^ARENA:arena COM:unknown -- )
    {: a:^ d:COM:unknown :}
    a COM:VT-I4 3 COM:NEW-ARRAY {: arr:COM:array :}
-   arr [: FILL ;] COM:WITH-DATA
+   a arr FILL
    a COM:VARIANT {: v:^ :}
    arr v COM:ARRAY>VARIANT
    a d s" arr" v ADD
@@ -200,9 +192,31 @@ CAST: >BYTES ( n -- ^u8 )
    copy COM:ARRAY-TYPE COM:VT-I4 T=
    s" the copy's ARRAY-COUNT is 3" T-LABEL
    copy COM:ARRAY-COUNT 3 T=
-   copy [: READ-I4 ;] COM:WITH-DATA {: x:n y:n z:n :}
-   s" the copy's elements are the ones written" T-LABEL
-   x 7 T=  y 8 T=  z -9 T= ;
+   s" the copy's elements are the ones ARRAY! wrote" T-LABEL
+   a copy 0 ELEMENT-N 7 T=
+   a copy 1 ELEMENT-N 8 T=
+   a copy 2 ELEMENT-N -9 T= ;
+
+\ A VARIANT ARRAY@ reads from element 0 of a one-element array of VARTYPE n
+\ into which ARRAY! stored the given one.
+: ROUND-TRIP ( ^ARENA:arena n ^COM:value -- ^COM:value )
+   {: a:^ vt:n x:^ :}
+   a vt 1 COM:NEW-ARRAY {: arr:COM:array :}
+   x arr 0 COM:ARRAY!
+   a COM:VARIANT {: back:^ :}
+   arr 0 back COM:ARRAY@
+   back ;
+
+: TEST-ELEMENTS ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" a BSTR element reads back its text" T-LABEL
+   a  a COM:VT-BSTR  a s" word" TEXT  ROUND-TRIP
+   COM:VARIANT>STR s" word" T$=
+   a COM:VT-VARIANT a 6 I4 ROUND-TRIP {: v:^ :}
+   s" a VARIANT element reads back its type" T-LABEL
+   v COM:VARIANT-TYPE COM:VT-I4 T=
+   s" a VARIANT element reads back its value" T-LABEL
+   v COM:VARIANT>N 6 T= ;
 
 \ The second dictionary's reference count while one VARIANT in an inner arena holds it.
 : HELD ( ^ARENA:arena COM:unknown ^ARENA:arena -- n )
@@ -216,14 +230,17 @@ CAST: >BYTES ( n -- ^u8 )
    {: a:^ other:COM:unknown in:^ :}
    in COM:VARIANT {: v:^ :}
    other COM:VT-UNKNOWN v COM:UNKNOWN>VARIANT
-   in v COM:VARIANT>UNKNOWN UNKNOWN>N
+   in v COM:VARIANT>UNKNOWN drop UNKNOWN>N
    a other REFS ;
 
-: PUT ( COM:unknown ^u8 -- ) >VALUE COM:VT-UNKNOWN swap COM:UNKNOWN>VARIANT ;
-\ ... and while a NEW-ARRAY of VARIANT holds it in its element.
+\ ... and while a NEW-ARRAY of VARIANT holds it in its element; the VARIANT
+\ ARRAY! copied lets its own reference go.
 : ARRAYED ( ^ARENA:arena COM:unknown ^ARENA:arena -- n )
    {: a:^ other:COM:unknown in:^ :}
-   other in COM:VT-VARIANT 1 COM:NEW-ARRAY [: PUT ;] COM:WITH-DATA
+   in COM:VARIANT {: v:^ :}
+   other COM:VT-UNKNOWN v COM:UNKNOWN>VARIANT
+   v  in COM:VT-VARIANT 1 COM:NEW-ARRAY  0 COM:ARRAY!
+   0 v COM:I4>VARIANT
    a other REFS ;
 
 \ ... and while Items' VARIANT and its copy in an ARRAY-SLOT hold it.
@@ -261,8 +278,11 @@ CAST: >BYTES ( n -- ^u8 )
    a d s" obj" ITEM {: back:^ :}
    s" a DISPATCH item reads back as VT_DISPATCH" T-LABEL
    back COM:VARIANT-TYPE COM:VT-DISPATCH T=
+   a back COM:VARIANT>UNKNOWN {: u:COM:unknown held:bool :}
+   s" VARIANT>UNKNOWN of a DISPATCH item answers true" T-LABEL
+   held TTRUE
    s" a DISPATCH item reads back the same interface" T-LABEL
-   a back COM:VARIANT>UNKNOWN UNKNOWN>N other UNKNOWN>N T=
+   u UNKNOWN>N other UNKNOWN>N T=
    a other REFS {: held:n :}
    a d other [: SLOTTED ;] ARENA:WITH {: n:n inside:n :}
    s" the ARRAY-SLOT copy counts every item" T-LABEL n a d COUNT T=
@@ -277,7 +297,8 @@ CAST: >BYTES ( n -- ^u8 )
 : TEST-MISSING ( ^ARENA:arena -- )
    {: a:^ :}
    a WSH-SHELL IWSH-SHELL COM:CREATE-INSTANCE {: shell:COM:unknown :}
-   a MISSING COM:VT-ERROR NUMBER {: none:^ :}
+   a COM:VARIANT {: none:^ :}
+   none COM:MISSING>VARIANT
    s" missing is VT_ERROR" T-LABEL
    none COM:VARIANT-TYPE COM:VT-ERROR T=
    s" missing reads back DISP_E_PARAMNOTFOUND" T-LABEL
@@ -327,6 +348,16 @@ CAST: >BYTES ( n -- ^u8 )
       COM:DONE-N drop
    loop
    size ;
+
+\ The records' address while the array is locked.
+: LOCK ( ^ARENA:arena COM:array -- ^u8 )
+   {: a:^ arr:COM:array :}
+   a 1 CELLS-IN {: out:^ :}
+   arr ARRAY>N out BYTE-VIEW ACCESS-DATA
+   s" SafeArrayAccessData locks the records" T-LABEL 0 T=
+   out @ >BYTES ;
+
+: UNLOCK ( COM:array -- ) ARRAY>N UNACCESS-DATA drop ;
 
 \ The IRecordInfo's reference count while NEW-RECORDS' array in an inner arena
 \ holds it.
@@ -386,16 +417,22 @@ CAST: >BYTES ( n -- ^u8 )
    arr COM:ARRAY-TYPE COM:VT-RECORD T=
    s" NEW-RECORDS' array holds three records" T-LABEL
    arr COM:ARRAY-COUNT RECORDS T=
-   size offsets arr [: WRITE-RECORDS ;] COM:WITH-DATA
-   s" IRecordInfo reads a field where WITH-DATA wrote it" T-LABEL
-   a ri size arr [: FIELD-LO ;] COM:WITH-DATA 13 T=
+   a arr LOCK {: p:^ :}
+   size offsets p WRITE-RECORDS
+   s" IRecordInfo reads a field where it was written" T-LABEL
+   a ri size p FIELD-LO 13 T=
+   arr UNLOCK
    a COM:VARIANT {: v:^ :}
    arr v COM:ARRAY>VARIANT
    s" a record array's VARIANT is an array of VT_RECORD" T-LABEL
    v COM:VARIANT-TYPE COM:VT-ARRAY COM:VT-RECORD or T=
+   v COM:VARIANT>ARRAY {: copy:COM:array :}
+   a copy LOCK {: q:^ :}
    s" the VARIANT's copy holds every field written" T-LABEL
-   size offsets v COM:VARIANT>ARRAY [: READ-RECORDS ;] COM:WITH-DATA
-   RECORDS FIELDS * T= ;
+   size offsets q READ-RECORDS RECORDS FIELDS * T=
+   copy UNLOCK
+   s" ARRAY@ of an array of RECORD throws E-VARIANT" T-LABEL
+   [: arr 0 v COM:ARRAY@ ;] COM:E-VARIANT TTHROWSQ ;
 
 \ A null array, which a method may answer.
 : TEST-NULL ( ^ARENA:arena -- )
@@ -403,32 +440,41 @@ CAST: >BYTES ( n -- ^u8 )
    a COM:ARRAY-SLOT @ {: none:COM:array :}
    s" ARRAY-COUNT of a null array is 0" T-LABEL
    none COM:ARRAY-COUNT 0 T=
-   s" WITH-DATA runs its body with a null array's null address" T-LABEL
-   none [: NULL-PTR = ;] COM:WITH-DATA TTRUE ;
+   a COM:VARIANT {: v:^ :}
+   s" ARRAY@ of a null array throws E-COM" T-LABEL
+   [: none 0 v COM:ARRAY@ ;] COM:E-COM TTHROWSQ ;
 
-\ The text E-VARIANT states for a BSTR read as an integer.
-: STATED ( ^COM:value -- n str )
-   {: v:^ :}
-   [: v COM:VARIANT>N drop ;] catch {: code:n :}
+\ The code the body throws and the text it states.
+: STATED ( [ -- ] -- n str )
+   catch {: code:n :}
    code REASON:TEXT$ {: t:str :}
    code t ;
+
+: TEST-ZERO ( ^ARENA:arena -- )
+   {: a:^ :}
+   a COM:VT-BSTR COM:VARIANT-OF {: s:^ :}
+   s" VARIANT-OF holds its VARTYPE" T-LABEL
+   s COM:VARIANT-TYPE COM:VT-BSTR T=
+   s" VARIANT-OF's BSTR is the empty text" T-LABEL
+   a s COM:VARIANT>STR s" " T$=
+   a COM:VT-UNKNOWN COM:VARIANT-OF {: u:^ :}
+   s" VARIANT>UNKNOWN of a null interface answers false" T-LABEL
+   a u COM:VARIANT>UNKNOWN nip TFALSE ;
 
 : TEST-MISMATCH ( ^ARENA:arena -- )
    {: a:^ :}
    a s" text" TEXT {: t:^ :}
-   a 5 COM:VT-I4 NUMBER {: n:^ :}
+   a 5 I4 {: n:^ :}
    s" VARIANT>STR of an I4 throws E-VARIANT" T-LABEL
    [: a n COM:VARIANT>STR drop ;] COM:E-VARIANT TTHROWSQ
    s" VARIANT>R of an I4 throws E-VARIANT" T-LABEL
    [: n COM:VARIANT>R fdrop ;] COM:E-VARIANT TTHROWSQ
    s" VARIANT>UNKNOWN of an I4 throws E-VARIANT" T-LABEL
-   [: a n COM:VARIANT>UNKNOWN drop ;] COM:E-VARIANT TTHROWSQ
+   [: a n COM:VARIANT>UNKNOWN drop drop ;] COM:E-VARIANT TTHROWSQ
    s" VARIANT>ARRAY of an I4 throws E-VARIANT" T-LABEL
    [: n COM:VARIANT>ARRAY drop ;] COM:E-VARIANT TTHROWSQ
-   s" N>VARIANT of VT_BSTR throws E-VARIANT" T-LABEL
-   [: 1 COM:VT-BSTR n COM:N>VARIANT ;] COM:E-VARIANT TTHROWSQ
-   s" R>VARIANT of VT_I4 throws E-VARIANT" T-LABEL
-   [: 1.0 COM:VT-I4 n COM:R>VARIANT ;] COM:E-VARIANT TTHROWSQ
+   s" VARIANT>BOOL of an I4 throws E-VARIANT" T-LABEL
+   [: n COM:VARIANT>BOOL drop ;] COM:E-VARIANT TTHROWSQ
    s" STR>VARIANT of an overlong NUL throws E-UTF8" T-LABEL
    [: s\" \xC0\x80" n COM:STR>VARIANT ;] UTF16:E-UTF8 TTHROWSQ
    s" a rejected STR>VARIANT leaves the I4" T-LABEL
@@ -437,19 +483,28 @@ CAST: >BYTES ( n -- ^u8 )
    [: a COM:OUT-SLOT @ COM:VT-I4 n COM:UNKNOWN>VARIANT ;] COM:E-VARIANT TTHROWSQ
    s" NEW-ARRAY of VT_EMPTY throws E-VARIANT" T-LABEL
    [: a COM:VT-EMPTY 1 COM:NEW-ARRAY drop ;] COM:E-VARIANT TTHROWSQ
-   t STATED {: code:n text:str :}
+   [: t COM:VARIANT>N drop ;] STATED {: code:n text:str :}
    s" VARIANT>N of a BSTR throws E-VARIANT" T-LABEL
    code COM:E-VARIANT T=
    s" E-VARIANT's text names the expected and found types" T-LABEL
-   text s" expected an integer type, BOOL or ERROR, found BSTR; VARIANT-TYPE answers the type to read it by"
+   text s" expected an integer type or ERROR, found BSTR; VARIANT-TYPE answers the type to read it by"
+   T$=
+   a COM:VT-I4 1 COM:NEW-ARRAY {: arr:COM:array :}
+   [: t arr 0 COM:ARRAY! ;] STATED {: put:n why:str :}
+   s" ARRAY! of a BSTR into an array of I4 throws E-VARIANT" T-LABEL
+   put COM:E-VARIANT T=
+   s" ARRAY!'s E-VARIANT names the array's type and the VARIANT's" T-LABEL
+   why s" expected I4, found BSTR; set the VARIANT with the setter of the array's element type"
    T$= ;
 
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
    a DICTIONARY IDICTIONARY COM:CREATE-INSTANCE {: d:COM:unknown :}
    a d TEST-ITEMS
-   a d TEST-DATE
+   a d TEST-BOOL
    a d TEST-ARRAY
+   a TEST-ELEMENTS
+   a TEST-ZERO
    a d TEST-INTERFACES
    a TEST-MISSING
    a TEST-RECORDS
