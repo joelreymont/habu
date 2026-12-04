@@ -5677,42 +5677,42 @@ variable COUNTED-U
    c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    c MODEL:CLOSE ;
 
-\ How many windows MODEL keeps.
-64 constant KEPT-WINDOWS
+\ The keys reported while one key's send is out: more than 64.
+65 constant OTHER-KEYS
 
-\ An unpaced chat on the call to model test-evict-<n>, whose reply reports
-\ a window.
-: EVICTOR ( n ^MODEL:call -- )
+\ An unpaced chat on the call to model test-key-<n>, whose reply reports a
+\ window.
+: OTHER-KEY ( n ^MODEL:call -- )
    {: n:n c:^ :}
-   SB-RESET s" test-evict-" SB-APPEND n FMT:SB-INT
+   SB-RESET s" test-key-" SB-APPEND n FMT:SB-INT
    SB$ c MODEL:GENERATION-MODEL!
    s" window-first" c START-CHAT c MODEL:AWAIT
    c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT ;
 
-\ A charge out while its row goes to another key and back to its own leaves
-\ the new claim's out alone, so a pair on the window is held as before.
-: RECLAIMED ( -- )
-   s" window-first" REPORTS
+\ A window keeps its limits and its charges out while other keys report:
+\ a paced chat on a window with room for one stays held behind the one out.
+: WINDOWS-KEPT ( -- )
+   s" window-pair" REPORTS
    1 PACED-CALL
    1 CALL {: c:^ :}
    false c MODEL:PACE!
    s" flex-gate" PREP M MODEL:START
    M MODEL:RESEND-DUE 0= ASSERT
    MODEL-PEER:AWAIT-HOLD
-   KEPT-WINDOWS 1- 0 ?do i c EVICTOR loop
-   KEPT-WINDOWS 1- c EVICTOR
-   KEPT-WINDOWS 1- 0 ?do i c EVICTOR loop
-   s"  info model: window test-pacing: limit 30000 tokens, 500 requests"
-   {: claimed:str :}
-   LOG$ claimed STR:COUNT-SUB {: before:n :}
+   OTHER-KEYS 0 ?do i c OTHER-KEY loop
    s" test-pacing" c MODEL:GENERATION-MODEL!
-   s" window-first" c START-CHAT c MODEL:AWAIT
-   LOG$ claimed STR:COUNT-SUB before 1+ = ASSERT
+   true c MODEL:PACE!
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   c MODEL:SERVE 0= ASSERT
    MODEL-PEER:LET-GO
    M MODEL:AWAIT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
-   c MODEL:CLOSE
-   PAIR-HELD ;
+   c MODEL:SERVE drop
+   c MODEL:RESEND-DUE 0= ASSERT
+   c MODEL:AWAIT
+   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:CLOSE ;
 
 \ A paced chat's charge comes back at its reply head: while the first of two
 \ chats on a window with room for one still streams, the second is sent.
@@ -5762,7 +5762,7 @@ variable COUNTED-U
    c MODEL:CLOSE ;
 
 : PACING ( -- )
-   PACED-HELD PAIR-HELD RECLAIMED HEAD-RETURNED HELD-CANCELLED ;
+   PACED-HELD PAIR-HELD WINDOWS-KEPT HEAD-RETURNED HELD-CANCELLED ;
 
 
 : CASES ( -- )

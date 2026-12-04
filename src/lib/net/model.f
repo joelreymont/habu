@@ -10,8 +10,8 @@
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body.
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
-\ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the table of rate-limit
-\ windows chat replies report, under its own lock.
+\ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the list of rate-limit
+\ windows chat replies report, never freed, under its own lock.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -338,11 +338,34 @@ ENUM key-fault
    none missing empty unprintable denied unavailable config rejected
 ;ENUM
 
-\ A paced send's charge: the row it was added to, -1 while none is out, the
-\ row's claims then, and what its three meters took into out.
+\ A rate-limit meter's last report: limit and left, at TIME:MONO-NS told. It
+\ refills gain units per span ms, as the last report that showed it short said.
+\ out sums the charges of paced sends dispatched whose reply head has not come.
+STRUCTURE meter DERIVE addr
+   FIELD seen bool
+   FIELD limit n
+   FIELD left n
+   FIELD told n
+   FIELD gain n
+   FIELD span n
+   FIELD out n
+;STRUCTURE
+
+\ A provider's window, kept for good once its key first reports: until, the
+\ TIME:MONO-NS a throttled reply asked no send before.
+STRUCTURE window DERIVE addr
+   FIELD next ^window
+   BUFFER key 32
+   FIELD requests meter
+   FIELD tokens meter
+   FIELD project meter
+   FIELD until n
+;STRUCTURE
+
+\ A paced send's charge: the window it was added to, NULL-PTR while none is
+\ out, and what its three meters took into out.
 STRUCTURE charge DERIVE addr
-   FIELD row n
-   FIELD claim n
+   FIELD window ^window
    FIELD requests n
    FIELD tokens n
    FIELD project n
@@ -1158,7 +1181,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    false c MODEL-CALL:SYSTEM-CACHED !
    0 c MODEL-CALL:RESEND-WAIT !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
-   -1 c RECEIPT RECEIPT-CHARGE CHARGE-ROW !
+   NULL-PTR c RECEIPT RECEIPT-CHARGE CHARGE-WINDOW !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    0 c PICK-CELL !
    0 c MAX-OUTPUT-CELL !
@@ -2556,36 +2579,8 @@ private
    m JSON:STRING? 0= if exit then
    m [: c ERROR-BUF REPLACE$ ;] JSON:WITH-STRING ;
 
-\ A rate-limit meter's last report: limit and left, at TIME:MONO-NS told. It
-\ refills gain units per span ms, as the last report that showed it short said.
-\ out sums the charges of paced sends dispatched whose reply head has not come.
-STRUCTURE meter DERIVE addr
-   FIELD seen bool
-   FIELD limit n
-   FIELD left n
-   FIELD told n
-   FIELD gain n
-   FIELD span n
-   FIELD out n
-;STRUCTURE
-
-\ A provider's window: used, the TIME:MONO-NS of its last report or throttle,
-\ 0 while free; until, the TIME:MONO-NS a throttled reply asked no send before.
-STRUCTURE window DERIVE addr
-   BUFFER key 32
-   FIELD used n
-   FIELD claims n    \ how many times CLAIM gave the row to a key
-   FIELD requests meter
-   FIELD tokens meter
-   FIELD project meter
-   FIELD until n
-;STRUCTURE
-
-\ The windows kept, at most: a new key past them takes the row reported
-\ least recently.
-64 constant WINDOW-ROWS
-WINDOW-ROWS TYPED-BUFFER WINDOWS window SCRATCH-ONLY
-\ Held for a row's arithmetic only.
+TYPED-VARIABLE WINDOW-LIST ^window SCRATCH-ONLY
+\ Held for the list and a row's arithmetic only.
 TASK:FACILITY WINDOW-LOCK
 WINDOW-LOCK TASK:FACILITY-INIT
 
@@ -2602,50 +2597,24 @@ WINDOW-LOCK TASK:FACILITY-INIT
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + 32 >str ;
 
-: ROW-KEYED? ( str ^window -- bool )
-   {: key:str r :}
-   r WINDOW-USED @ 0<> r WINDOW-KEY SPAN:$ key STR:= and ;
-
-\ The index of the row keyed so, -1 for none.
-: KEYED-ROW ( str -- n )
+\ Under WINDOW-LOCK: the row keyed so, NULL-PTR for none.
+: KEYED-ROW ( str -- ^window )
    {: key:str :}
-   WINDOW-ROWS 0 ?do
-      key i WINDOWS ROW-KEYED? if i unloop exit then
-   loop -1 ;
+   WINDOW-LIST @
+   begin dup NULL-PTR <> while
+      dup WINDOW-KEY SPAN:$ key STR:= if exit then
+      WINDOW-NEXT @
+   repeat ;
 
-\ The index of the row used least recently, a free one first.
-: STALEST ( -- n )
-   0 WINDOW-ROWS 1 ?do
-      i WINDOWS WINDOW-USED @ over WINDOWS WINDOW-USED @ <
-      if drop i then
-   loop ;
-
-: METER-CLEAR ( ^meter -- )
-   {: m :}
-   false m METER-SEEN !
-   0 m METER-LIMIT !  0 m METER-LEFT !  0 m METER-TOLD !
-   0 m METER-GAIN !  0 m METER-SPAN !  0 m METER-OUT ! ;
-
-\ Gives the row at the index to the key, counted in its claims, its meters
-\ and wait cleared.
-: CLAIM ( str n -- ^window )
-   {: key:str idx:n :}
-   idx WINDOWS {: r :}
+\ Under WINDOW-LOCK: the row keyed so, a new one with zero meters when none
+\ is.
+: WINDOW-ROW ( str -- ^window )
+   {: key:str :}
+   key KEYED-ROW dup NULL-PTR <> if exit then
+   drop HEAP:ALLOCATOR [type] window ALLOC:NEW {: r:^ :}
    key r WINDOW-KEY SPAN:COPY
-   1 r WINDOW-CLAIMS +!
-   r WINDOW-REQUESTS METER-CLEAR
-   r WINDOW-TOKENS METER-CLEAR
-   r WINDOW-PROJECT METER-CLEAR
-   0 r WINDOW-UNTIL !
-   r ;
-
-\ The row keyed so, claimed when none is, used at the TIME:MONO-NS. Under
-\ WINDOW-LOCK.
-: WINDOW-ROW ( str n -- ^window )
-   {: key:str now:n :}
-   key KEYED-ROW {: idx:n :}
-   idx 0< if key STALEST CLAIM else idx WINDOWS then
-   now over WINDOW-USED ! ;
+   WINDOW-LIST @ r WINDOW-NEXT !
+   r WINDOW-LIST !  r ;
 
 \ What a head reported of one meter: its limit, what is left and the ms
 \ until it is whole; limit -1 unless its three headers all parse.
@@ -2680,7 +2649,7 @@ STRUCTURE gauge
 : WINDOW-TAKE ( gauge gauge gauge str n -- n n n bool )
    {: rq:gauge tk:gauge pj:gauge key:str now:n :}
    WINDOW-LOCK TASK:GET
-   key now WINDOW-ROW {: r :}
+   key WINDOW-ROW {: r :}
    rq now r WINDOW-REQUESTS METER-TAKE
    tk now r WINDOW-TOKENS METER-TAKE or
    pj now r WINDOW-PROJECT METER-TAKE or {: changed:bool :}
@@ -2813,7 +2782,7 @@ STRUCTURE gauge
    1000 * NS-PER-MS * {: wait:n :}
    TIME:MONO-NS {: now:n :}
    WINDOW-LOCK TASK:GET
-   key now WINDOW-ROW WINDOW-UNTIL {: until-at:^ :}
+   key WINDOW-ROW WINDOW-UNTIL {: until-at:^ :}
    until-at @ now wait + max until-at !
    WINDOW-LOCK TASK:RELEASE ;
 
@@ -2887,16 +2856,15 @@ STRUCTURE gauge
    pj now r WINDOW-PROJECT ROOM-AT max
    r WINDOW-UNTIL @ max ;
 
-\ Adds the amounts to the meters' out of row idx and keeps them, with the
-\ row's claims, as the call's charge.
-: TAKE-CHARGE ( n n n n ^call -- )
-   {: rq:n tk:n pj:n idx:n c :}
-   idx WINDOWS {: r :}
+\ Adds the amounts to the row's meters' out and keeps them, with the row, as
+\ the call's charge.
+: TAKE-CHARGE ( n n n ^window ^call -- )
+   {: rq:n tk:n pj:n r:^ c :}
    rq r WINDOW-REQUESTS METER-OUT +!
    tk r WINDOW-TOKENS METER-OUT +!
    pj r WINDOW-PROJECT METER-OUT +!
    c RECEIPT RECEIPT-CHARGE {: g :}
-   idx g CHARGE-ROW !  r WINDOW-CLAIMS @ g CHARGE-CLAIM !
+   r g CHARGE-WINDOW !
    rq g CHARGE-REQUESTS !
    tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT ! ;
 
@@ -2906,15 +2874,14 @@ STRUCTURE gauge
    {: c :}
    c MAX-OUTPUT-CELL @ c BODY$ STR:LEN 4 / max ;
 
-\ Under WINDOW-LOCK: 0 when row idx has room for the call's send at now and
+\ Under WINDOW-LOCK: 0 when the row has room for the call's send at now and
 \ has taken its charge, else the TIME:MONO-NS it has room at.
-: ROW-SENSE ( n n ^call -- n )
-   {: idx:n now:n c :}
-   idx WINDOWS {: r :}
+: ROW-SENSE ( ^window n ^call -- n )
+   {: r:^ now:n c :}
    c SEND-TOKENS r AMOUNTS {: rq:n tk:n pj:n :}
    rq tk pj now r ROW-DUE {: due:n :}
    due now > if due exit then
-   rq tk pj idx c TAKE-CHARGE
+   rq tk pj r c TAKE-CHARGE
    0 ;
 
 \ 0 when the call's window has room for its send and took its charge, else
@@ -2923,25 +2890,21 @@ STRUCTURE gauge
    {: c :}
    c WINDOW-KEY$ {: key:str :}
    WINDOW-LOCK TASK:GET
-   key KEYED-ROW {: idx:n :}
-   idx 0< if 0 else idx TIME:MONO-NS c ROW-SENSE then
+   key KEYED-ROW {: r:^ :}
+   r NULL-PTR = if 0 else r TIME:MONO-NS c ROW-SENSE then
    WINDOW-LOCK TASK:RELEASE ;
 
-\ Gives the call's charge back to its row's meters, once; a row claimed
-\ since has cleared its out.
+\ Gives the call's charge back to its row's meters, once.
 : UNCHARGE ( ^call -- )
    {: c :}
    c RECEIPT RECEIPT-CHARGE {: g :}
-   g CHARGE-ROW @ {: idx:n :}
-   idx 0< if exit then
-   -1 g CHARGE-ROW !
+   g CHARGE-WINDOW @ {: r:^ :}
+   r NULL-PTR = if exit then
+   NULL-PTR g CHARGE-WINDOW !
    WINDOW-LOCK TASK:GET
-   idx WINDOWS {: r :}
-   r WINDOW-CLAIMS @ g CHARGE-CLAIM @ = if
-      g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
-      g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
-      g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +!
-   then
+   g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
+   g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
+   g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +!
    WINDOW-LOCK TASK:RELEASE ;
 
 \ A meter's left and limit as last reported, -1 and -1 before its first
@@ -2957,9 +2920,8 @@ STRUCTURE gauge
    {: c :}
    c WINDOW-KEY$ {: key:str :}
    WINDOW-LOCK TASK:GET
-   key KEYED-ROW {: idx:n :}
-   idx 0< if -1 -1 -1 -1 0 else
-      idx WINDOWS {: r :}
+   key KEYED-ROW {: r:^ :}
+   r NULL-PTR = if -1 -1 -1 -1 0 else
       r WINDOW-TOKENS SHOWN r WINDOW-REQUESTS SHOWN
       r WINDOW-TOKENS METER-OUT @
    then
