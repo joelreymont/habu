@@ -724,17 +724,17 @@ false GT-POOL-CATCHING !
    idx GT-POOL-ERR-W-PTR GT-POOL-CLOEXEC@ ;
 
 \ A new row is zero-filled: these are the fields whose empty value is not 0.
-: GT-POOL-ROW-INIT ( idx -- ) {: idx :}
-   -1 >PID idx GT-POOL-PID-PTR !
-   -1 >PID idx GT-POOL-REAPER-PID-PTR !
-   -1 >FD idx GT-POOL-OUT-R-PTR !
-   -1 >FD idx GT-POOL-OUT-W-PTR !
-   -1 >FD idx GT-POOL-ERR-R-PTR !
-   -1 >FD idx GT-POOL-ERR-W-PTR !
-   -1 >FD idx GT-POOL-OUT-FD-PTR !
-   -1 >FD idx GT-POOL-ERR-FD-PTR !
-   -1 >FD idx GT-POOL-WATCH-PTR !
-   true idx GT-POOL-EXITED-PTR ! ;
+: GT-POOL-ROW-INIT ( ^row -- ) {: r:^ :}
+   -1 >PID r ROW:PID !
+   -1 >PID r ROW:REAPER !
+   -1 >FD r ROW:OUT-R !
+   -1 >FD r ROW:OUT-W !
+   -1 >FD r ROW:ERR-R !
+   -1 >FD r ROW:ERR-W !
+   -1 >FD r ROW:OUT-FD !
+   -1 >FD r ROW:ERR-FD !
+   -1 >FD r ROW:WATCH !
+   true r ROW:EXITED ! ;
 
 : GT-POOL-DEATH-RD@ ( -- fd )
    GT-POOL-DEATH-RD @ >FD ;
@@ -783,12 +783,14 @@ false GT-POOL-CATCHING !
    GT-POOL-PFDS @ GT-POOL-N GT-POOL-FDS * VEC:RESIZE
    GT-POOL-N 1- >IDX ;
 
+\ The table holds the row only once it is whole.
 : GT-POOL-ROW-NEW ( -- idx )
    GT-POOL-FREE-IDX {: idx:idx :}
-   GT-POOL-ROWS-NEW idx GT-POOL-ENTRY !
-   GT-POOL-ROW-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN
-   idx GT-POOL-ROW ROW:TEXT !
-   idx GT-POOL-ROW-INIT
+   GT-POOL-ROW-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: text :}
+   GT-POOL-ROWS-NEW {: r:^ :}
+   text r ROW:TEXT !
+   r GT-POOL-ROW-INIT
+   r idx GT-POOL-ENTRY !
    GT-POOL-LIVE @ 1+ GT-POOL-LIVE !
    idx ;
 
@@ -1246,27 +1248,24 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-CHILD-TMP!
    idx path GT-POOL-SPAWN ;
 
-\ The bytes go down in one write before the pool polls, bounded by PIPE_BUF so
-\ the write is atomic and cannot block on an empty pipe. A child that exited
-\ before reading makes the write fail with EPIPE; its exit code, reaped like
-\ any row's, makes the row red.
+\ The bytes go down in one write and the write end closes before the spawn,
+\ so no fork copies it: at most PIPE_BUF into an empty pipe cannot block.
 4096 constant GT-POOL-STDIN-CAP
 
 : GT-POOL-FEED-STDIN ( fd str -- ) {: w:fd bytes:str :}
    bytes STR:LEN GT-POOL-STDIN-CAP > if E-TBL-BOUNDS GT-POOL-THROW then
    bytes STR:LEN 0 > if
-      w FD>N bytes write {: wrote:n :}
-      wrote 0 < 0= wrote bytes STR:LEN <> and if E-PROC-OUTPUT GT-POOL-THROW then
+      w FD>N bytes write bytes STR:LEN <> if
+         E-PROC-OUTPUT GT-POOL-THROW
+      then
    then
    w FD>N close ;
 
-\ The read end is the child's once spawned; a rejected spawn closes both.
-: GT-POOL-SPAWN-STDIN ( idx str fd fd str -- )
-   {: idx:idx path:str r:fd w:fd bytes:str :}
+\ The read end is the child's once spawned, rejected or not.
+: GT-POOL-SPAWN-STDIN ( idx str fd -- ) {: idx:idx path:str r:fd :}
    [: idx path r GT-POOL-SPAWN-FD ;] catch {: code:n :}
    r FD>N close
-   code 0<> if w FD>N close code throw then
-   w bytes GT-POOL-FEED-STDIN ;
+   code 0<> if code throw then ;
 
 : GT-POOL-START-STDIN-ROW ( str str str idx -- )
    {: path:str label:str bytes:str idx :}
@@ -1274,9 +1273,8 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-CHILD-TMP!
    idx GT-POOL-PIPE {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
-   w FD:FD-CLOEXEC!
-   w FD:FD-NOSIGPIPE!
-   idx path r w bytes GT-POOL-SPAWN-STDIN ;
+   w bytes GT-POOL-FEED-STDIN
+   idx path r GT-POOL-SPAWN-STDIN ;
 
 \ An entry runs from 0 to GT-POOL-N * GT-POOL-FDS - 1; nothing checks it.
 : GT-POOL-PFD-SLOT ( idx -- ^FD:pollfd )

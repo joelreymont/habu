@@ -202,7 +202,7 @@ public
 \ successful join it closes every inherited fd but the pool-death read end and
 \ blocks; when the pool parent is SIGKILLed the write end EOFs and the reaper
 \ SIGKILLs the child's group. A failed fork throws E-PROC-SPAWN; no reaper
-\ watches the child, and its caller ends it (the gate pool kills every slot).
+\ watches the child, and its caller ends it.
 : SPAWN-REAPER ( fd pid -- pid ) {: pd:fd cpid:pid :}
    CHECKED {: rpid:pid :}
    rpid PID>N 0= if
