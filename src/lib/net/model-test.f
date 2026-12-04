@@ -1441,13 +1441,6 @@ variable REJECTED-BASE-U
    0 a STR:LEN 0 ?do a STR:DATA i + c@ LF = if 1+ then loop ;
 
 
-\ Whether a captured line, after its stamp, is exactly the text.
-: LINE? ( str str -- bool )
-   {: line:str want:str :}
-   line STR:LEN DATE:TIME-LEN < if false exit then
-   line STR:DATA DATE:TIME-LEN + line STR:LEN DATE:TIME-LEN - >str want STR:= ;
-
-
 \ Whether a captured line, after its stamp, passes the test against the text.
 : LOGGED-BY? ( str [ str str -- bool ] -- bool )
    {: want:str pred :}
@@ -1460,16 +1453,46 @@ variable REJECTED-BASE-U
    loop drop false ;
 
 
-: LOGGED? ( str -- bool ) [: LINE? ;] LOGGED-BY? ;
+\ Where a failed send's line says it went, which PLACE+ appends to SB: the
+\ note's text, then the base and path SB-LINE was given.
+create PLACE-TEXT 256 allot
+variable PLACE-U
+create NOTE-TEXT 64 allot
+variable NOTE-U
+: PLACE-ADD ( str -- )
+   {: s:str :}
+   PLACE-U @ s STR:LEN + 256 <= ASSERT
+   s PLACE-TEXT PLACE-U @ + 256 PLACE-U @ - SPAN:MAKE SPAN:COPY
+   s STR:LEN PLACE-U +! ;
 
 
-\ SB holds a log line's text up to its code: ` <level> model: <kind> <model>
-\ <base><path> `.
+\ SB holds a log line's text up to its code: ` <level> model: <kind> <model> `;
+\ the place is `<base><path>`, with no note.
 : SB-LINE ( str str str str -- )
    {: level:str who:str base:str path:str :}
    SB-RESET s"  " SB-APPEND level SB-APPEND s"  model: " SB-APPEND
    who SB-APPEND s"  " SB-APPEND
-   base SB-APPEND path SB-APPEND s"  " SB-APPEND ;
+   0 PLACE-U ! base PLACE-ADD path PLACE-ADD
+   0 NOTE-U ! ;
+
+
+\ The place's note.
+: PLACE-NOTE ( str -- )
+   {: note:str :}
+   note STR:LEN 64 <= ASSERT
+   note NOTE-TEXT 64 SPAN:MAKE SPAN:COPY
+   note STR:LEN NOTE-U ! ;
+
+
+\ The place after a failed send's numbers: `, [<note>: ]<base><path>`.
+: PLACE+ ( -- )
+   s" , " SB-APPEND
+   NOTE-U @ 0<> if NOTE-TEXT NOTE-U @ >str SB-APPEND s" : " SB-APPEND then
+   PLACE-TEXT PLACE-U @ >str SB-APPEND ;
+
+
+\ The size of a reply's body as a failed send's line names it.
+: BODY+ ( str -- ) s"  body " SB-APPEND STR:LEN FMT:SB-INT s"  B" SB-APPEND ;
 
 
 : CHAT-LINE ( str -- )
@@ -1488,11 +1511,6 @@ variable REJECTED-BASE-U
    level s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_1" SB-LINE ;
 
 
-\ A failed check prints the capture, which the failed run's exit deletes.
-: SB-LOGGED ( -- )
-   SB$ LOGGED? dup 0= if SB$ type cr LOG$ type then ASSERT ;
-
-
 \ The index past the digits in the text from the index.
 : DIGITS-PAST ( str n -- n )
    {: text:str at:n :}
@@ -1501,19 +1519,37 @@ variable REJECTED-BASE-U
    repeat ;
 
 
+\ The value of the text's digits from the index to the end index.
+: DIGITS-VALUE ( str n n -- n )
+   {: text:str at:n end:n :}
+   0 end at ?do 10 * text STR:DATA i + c@ [char] 0 - + loop ;
+
+
+\ Whether the digits from the index to the end index count at most the ms
+\ since CHAT-NS.
+: SINCE-CHAT? ( str n n -- bool )
+   DIGITS-VALUE TIME:MONO-NS CHAT-NS @ - 1000000 / <= ;
+
+
 \ How long a start of the text the pattern matches, -1 for none: a # in it
-\ matches one or more digits, any other byte itself.
+\ matches one or more digits, an @ one or more digits counting at most the ms
+\ since CHAT-NS, any other byte itself.
 : PATTERN-LEN ( str str -- n )
    {: text:str want:str :}
    0 want STR:LEN 0 ?do
       want STR:DATA i + c@ [char] # = if
          text over DIGITS-PAST tuck = if drop -1 unloop exit then
+      else want STR:DATA i + c@ [char] @ = if
+         text over DIGITS-PAST
+         2dup = if 2drop -1 unloop exit then
+         2dup text -rot SINCE-CHAT? 0= if 2drop -1 unloop exit then
+         nip
       else
          dup text STR:LEN >= if drop -1 unloop exit then
          dup text STR:DATA + c@ want STR:DATA i + c@ <>
          if drop -1 unloop exit then
          1+
-      then
+      then then
    loop ;
 
 
@@ -1531,34 +1567,13 @@ variable REJECTED-BASE-U
    text want PATTERN-LEN text STR:LEN = ;
 
 
-\ Whether a captured line, after its stamp, is the pattern, a count of at most
-\ the milliseconds since CHAT-CODE began and " ms".
-: MS-LINE? ( str str -- bool )
-   {: line:str want:str :}
-   line STR:LEN DATE:TIME-LEN < if false exit then
-   line UNSTAMPED {: text:str :}
-   text want PATTERN-LEN {: at:n :}
-   at 0 < if false exit then
-   text STR:LEN at - 3 - {: digits:n :}
-   digits 1 < if false exit then
-   text STR:DATA at + {: tail:^ :}
-   tail digits + 3 >str s"  ms" STR:= 0= if false exit then
-   0 digits 0 ?do
-      tail i + c@ dup STR:DIGIT? 0= if 2drop false unloop exit then
-      [char] 0 - swap 10 * +
-   loop
-   TIME:MONO-NS CHAT-NS @ - 1000000 / <= ;
+\ Whether a line with the pattern was captured.
+: LOGGED? ( str -- bool ) [: PATTERN-LINE? ;] LOGGED-BY? ;
 
 
-\ SB-LOGGED for a line that ends with SB, a count of milliseconds and " ms".
-: SB-MS-LOGGED ( -- )
-   SB$ [: MS-LINE? ;] LOGGED-BY? dup 0= if SB$ type cr LOG$ type then ASSERT ;
-
-
-\ SB-LOGGED for a line SB holds as a pattern.
-: SB-PATTERN-LOGGED ( -- )
-   SB$ [: PATTERN-LINE? ;] LOGGED-BY?
-   dup 0= if SB$ type cr LOG$ type then ASSERT ;
+\ A failed check prints the capture, which the failed run's exit deletes.
+: SB-LOGGED ( -- )
+   SB$ LOGGED? dup 0= if SB$ type cr LOG$ type then ASSERT ;
 
 
 \ The head and tail of a transport failure's part for a loopback connection,
@@ -1576,15 +1591,17 @@ variable REJECTED-BASE-U
    s" new" CONNECTION-HEAD+ MODEL-PEER:RAW-SENT@ FMT:SB-INT CONNECTION-TAIL+ ;
 
 
+\ The line of a sent chat at the level, its code and reply, then its ms and
+\ place.
 : CHAT-LOGGED ( str str -- )
    {: level:str tail:str :}
-   level CHAT-LINE tail SB-APPEND SB-LOGGED ;
+   level CHAT-LINE tail SB-APPEND s"  in # ms" SB-APPEND PLACE+ SB-LOGGED ;
 
 
 \ CHAT-LOGGED for a reply that named its response id.
 : CHAT-ID-LOGGED ( str str -- )
    {: level:str tail:str :}
-   level CHAT-ID-LINE tail SB-APPEND SB-LOGGED ;
+   level CHAT-ID-LINE tail SB-APPEND s"  in # ms" SB-APPEND PLACE+ SB-LOGGED ;
 
 
 \ The event counts of a stream PRELUDE wrote.
@@ -1593,11 +1610,11 @@ variable REJECTED-BASE-U
 
 
 \ Appends to SB the events of a stream STREAMED wrote, which ends with an
-\ event of the type, up to the count of milliseconds.
+\ event of the type, and when its first output came.
 : STREAM-TAIL ( str -- )
    {: type:str :}
    PRELUDE-EVENTS$ SB-APPEND s"  " SB-APPEND type SB-APPEND
-   s" =1; first output after " SB-APPEND ;
+   s" =1; first output after @ ms" SB-APPEND ;
 
 
 \ STREAM-TAIL for the stream MODEL-PEER:CUT-STREAMED wrote.
@@ -1605,11 +1622,12 @@ variable REJECTED-BASE-U
    PRELUDE-EVENTS$ SB-APPEND
    s"  response.output_item.added/reasoning=1" SB-APPEND
    s"  response.output_item.added/message/commentary=1" SB-APPEND
-   s"  response.incomplete=1; first output after " SB-APPEND ;
+   s"  response.incomplete=1; first output after @ ms" SB-APPEND ;
 
 
-\ SB-MS-LOGGED for a stream STREAMED wrote, which ends with an event of the type.
-: STREAMED-LOGGED ( str -- ) STREAM-TAIL SB-MS-LOGGED ;
+\ SB-LOGGED for a stream STREAMED wrote, which ends with an event of the type,
+\ then the place.
+: STREAMED-LOGGED ( str -- ) STREAM-TAIL PLACE+ SB-LOGGED ;
 
 
 \ The body logs no line.
@@ -1657,7 +1675,7 @@ variable REJECTED-BASE-U
    s" error" CHAT-LINE code SB-APPEND
    s"  key service " SB-APPEND SERVICE$ SB-APPEND
    s" , account " SB-APPEND ACCOUNT$ SB-APPEND
-   s" : " SB-APPEND why SB-APPEND SB-LOGGED ;
+   s" : " SB-APPEND why SB-APPEND PLACE+ SB-LOGGED ;
 
 
 \ The store rejects the key read with the code, which the call throws and its
@@ -1815,21 +1833,23 @@ variable REJECTED-BASE-U
 
 : REPLIES ( -- )
    s" refusal" MODEL:E-REFUSED FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-REFUSED status 200 body: " SB-APPEND
-   MODEL-PEER:REFUSAL$ SB-APPEND
+   s" error" CHAT-ID-LINE s" MODEL:E-REFUSED status 200" SB-APPEND
+   MODEL-PEER:REFUSAL$ BODY+ s"  in # ms" SB-APPEND
    s" response.completed" STREAMED-LOGGED
+   LOG$ MODEL-PEER:REFUSAL$ STR:CONTAINS? 0= ASSERT
    s" length" MODEL:E-INCOMPLETE FAILS
    M MODEL:INCOMPLETE-REASON$ s" max_output_tokens" STR:= ASSERT
-   s" warn" CHAT-ID-LINE s" MODEL:E-INCOMPLETE incomplete max_output_tokens" SB-APPEND
-   CUT-TAIL SB-MS-LOGGED
+   s" warn" CHAT-ID-LINE
+   s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" SB-APPEND
+   CUT-TAIL PLACE+ SB-LOGGED
    s" filtered" MODEL:E-INCOMPLETE FAILS
    M MODEL:INCOMPLETE-REASON$ s" content_filter" STR:= ASSERT
    s" long-finish" MODEL:E-INCOMPLETE FAILS
    M MODEL:INCOMPLETE-REASON$ MODEL-PEER:LONG-FINISH$ STR:= ASSERT
    s" bad-content" MODEL:E-RESPONSE FAILS
    M MODEL:INCOMPLETE-REASON$ STR:LEN 0= ASSERT
-   s" error" CHAT-ID-LINE s" MODEL:E-RESPONSE status 200 body: " SB-APPEND
-   MODEL-PEER:BAD-CONTENT$ SB-APPEND
+   s" error" CHAT-ID-LINE s" MODEL:E-RESPONSE status 200" SB-APPEND
+   MODEL-PEER:BAD-CONTENT$ BODY+ s"  in # ms" SB-APPEND
    s" response.completed" STREAMED-LOGGED
    s" note-first" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    s" note-last" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
@@ -1839,7 +1859,8 @@ variable REJECTED-BASE-U
    s" phase-other" MODEL:E-RESPONSE FAILS
    s" answer-other" MODEL:E-RESPONSE FAILS
    s" failed-server" MODEL:E-UNAVAILABLE FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-UNAVAILABLE status 200: The server had an error." SB-APPEND
+   s" error" CHAT-ID-LINE
+   s" MODEL:E-UNAVAILABLE status 200: The server had an error. in # ms" SB-APPEND
    s" response.failed" STREAMED-LOGGED
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
@@ -1847,10 +1868,10 @@ variable REJECTED-BASE-U
    s" error-event" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
    s" error" CHAT-ID-LINE
-   s" MODEL:E-UNAVAILABLE status 200: The server had an error. body: " SB-APPEND
-   MODEL-PEER:FLAT-ERROR$ SB-APPEND
+   s" MODEL:E-UNAVAILABLE status 200: The server had an error." SB-APPEND
+   MODEL-PEER:FLAT-ERROR$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
-   SB-LOGGED
+   PLACE+ SB-LOGGED
    s" error-nested" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
    s" error-overloaded" MODEL:E-UNAVAILABLE FAILS
@@ -1867,12 +1888,13 @@ variable REJECTED-BASE-U
    M MODEL:ERROR$ s" model not found" STR:= ASSERT
    s" error" s" MODEL:E-CONFIG status 404: model not found" CHAT-LOGGED
    s" http-detail" MODEL:E-HTTP FAILS
-   s" error" S\" MODEL:E-HTTP status 422 body: {\qdetail\q:\qbad field\q}" CHAT-LOGGED
+   s" error" CHAT-LINE s" MODEL:E-HTTP status 422" SB-APPEND
+   S\" {\qdetail\q:\qbad field\q}" BODY+ s"  in # ms" SB-APPEND PLACE+ SB-LOGGED
    s" forbidden" MODEL:E-KEY FAILS
    M MODEL:HTTP-STATUS 403 = ASSERT
    s" error" CHAT-LINE s" MODEL:E-KEY key service " SB-APPEND
    KEY-SERVICE$ SB-APPEND s" , account " SB-APPEND KEY-ACCOUNT$ SB-APPEND
-   s" : rejected by the provider status 403" SB-APPEND SB-LOGGED
+   s" : rejected by the provider status 403 in # ms" SB-APPEND PLACE+ SB-LOGGED
    \ A fault before sending reports no earlier call's status: a builder's,
    \ and one in a chat call made again over the same parts.
    INVALID-IMAGE
@@ -1896,36 +1918,38 @@ variable REJECTED-BASE-U
    s" done-drop" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    M MODEL:HTTP-STATUS 200 = ASSERT
    s" early-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
+   s" error" CHAT-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
    18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
    s" ; events keepalive=1; no output" SB-APPEND
-   SB-PATTERN-LOGGED
+   PLACE+ SB-LOGGED
    s" id-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
+   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
    18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
-   PRELUDE-EVENTS$ SB-APPEND s" ; first output after " SB-APPEND SB-MS-LOGGED
+   PRELUDE-EVENTS$ SB-APPEND s" ; first output after @ ms" SB-APPEND
+   PLACE+ SB-LOGGED
    s" twice-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT curl 18: " SB-APPEND
+   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
    18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
    s" ; events keepalive=2 response.created=1 response.in_progress=1; no output" SB-APPEND
-   SB-PATTERN-LOGGED
+   PLACE+ SB-LOGGED
    s" no-progress" MODEL:E-TRANSPORT FAILS
    s" error" s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_quiet" SB-LINE
-   S\" MODEL:E-TRANSPORT status 200 body: {\qid\q:\qresp_quiet\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}"
-   SB-APPEND s" ; connection # new, HTTP/1.1, #" SB-APPEND CONNECTION-TAIL+
-   s" ; events response.created=1; no output" SB-APPEND SB-PATTERN-LOGGED ;
+   s" MODEL:E-TRANSPORT status 200" SB-APPEND
+   S\" {\qid\q:\qresp_quiet\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}" BODY+
+   s"  in # ms; connection # new, HTTP/1.1, #" SB-APPEND CONNECTION-TAIL+
+   s" ; events response.created=1; no output" SB-APPEND PLACE+ SB-LOGGED ;
 
 
 \ SB holds the log line's text up to its code; the line has the unusable
-\ reply's status 200, the whole body and then the tail.
+\ reply's status 200, the size of its body s, its ms, then the tail and place.
 : BODY-LOGGED ( str str -- )
    {: s:str tail:str :}
-   s" MODEL:E-RESPONSE status 200 body: " SB-APPEND s SB-APPEND
-   tail SB-APPEND SB-LOGGED ;
+   s" MODEL:E-RESPONSE status 200" SB-APPEND s BODY+ s"  in # ms" SB-APPEND
+   tail SB-APPEND PLACE+ SB-LOGGED ;
 
 
-\ A reply the call cannot read is logged whole, an event that is not UTF-8 as
-\ its chunk with line feeds escaped.
+\ A reply the call cannot read is logged by its size, an event that is not
+\ UTF-8 by its chunk's.
 : UNREADABLE ( -- )
    s" plain-json" MODEL:E-RESPONSE FAILS
    s" error" CHAT-LINE MODEL-PEER:PLAIN$ s" " BODY-LOGGED
@@ -1936,7 +1960,7 @@ variable REJECTED-BASE-U
    s" error" CHAT-LINE MODEL-PEER:NO-ID$ s" ; events response.created=1; no output" BODY-LOGGED
    s" bad-utf8" MODEL:E-RESPONSE FAILS
    s" error" CHAT-ID-LINE
-   S\" event: response.created\\x0adata: {\qtype\q:\qresponse.created\q,\qsequence_number\q:0,\qresponse\q:{\qid\q:\qresp_1\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}}\\x0a\\x0adata: \xff\\x0a\\x0a"
+   S\" event: response.created\x0adata: {\qtype\q:\qresponse.created\q,\qsequence_number\q:0,\qresponse\q:{\qid\q:\qresp_1\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}}\x0a\x0adata: \xff\x0a\x0a"
    s" ; events response.created=1; no output" BODY-LOGGED ;
 
 
@@ -1971,8 +1995,8 @@ variable REJECTED-BASE-U
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
    s" error" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
-   s" MODEL:E-TRANSPORT curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s" ; connection #, request never sent" SB-APPEND SB-PATTERN-LOGGED ;
+   s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s" ; connection #, request never sent" SB-APPEND PLACE+ SB-LOGGED ;
 
 
 : CHAT-WORK ( -- )
@@ -2261,8 +2285,8 @@ variable KEPT-U
    s" job 7 extract step-3" M MODEL:LOG-NOTE!
    CHAT SENT-AGAIN
    s" http-bad" MODEL:E-HTTP FAILS
-   s" error" s" job 7 extract step-3: MODEL:E-HTTP status 400: bad request"
-   CHAT-LOGGED
+   s" error" CHAT-LINE s" job 7 extract step-3" PLACE-NOTE
+   s" MODEL:E-HTTP status 400: bad request in # ms" SB-APPEND PLACE+ SB-LOGGED
    s" " M MODEL:LOG-NOTE! ;
 
 
@@ -2436,9 +2460,9 @@ variable LANDED
 : BAD-VECTORS ( -- )
    s" wrong-dims" INPUTS
    EMBED-CODE MODEL:E-RESPONSE = ASSERT
-   s" error" EMBED-LINE s" MODEL:E-RESPONSE status 200 body: " SB-APPEND
-   S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2],\qindex\q:0}]}" SB-APPEND
-   SB-LOGGED
+   s" error" EMBED-LINE s" MODEL:E-RESPONSE status 200" SB-APPEND
+   S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2],\qindex\q:0}]}" BODY+
+   s"  in # ms" SB-APPEND PLACE+ SB-LOGGED
    s" wrong-index" INPUTS
    EMBED-CODE MODEL:E-RESPONSE = ASSERT ;
 
@@ -3168,10 +3192,10 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ again with no tier.
 : TIER-OUT-LINE ( -- )
    s" warn" CHAT-ID-LINE
-   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: " SB-APPEND
-   MODEL-PEER:FLEX-OUT$ SB-APPEND
+   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
+   MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
-   s" ; sent again with no tier" SB-APPEND ;
+   PLACE+ s" ; sent again with no tier" SB-APPEND ;
 
 
 \ With TIER-RESEND! a call that ends E-TIER at a tier it named is sent once
@@ -3352,10 +3376,10 @@ variable LOOKUPS    \ COUNT-GET's lookups
    PURPOSE s" flex-out" MODEL:E-TIER FAILS
    M MODEL:ERROR$ s" Flex processing is temporarily unavailable. Please try again later or use standard processing." STR:= ASSERT
    s" error" CHAT-ID-LINE
-   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: " SB-APPEND
-   MODEL-PEER:FLEX-OUT$ SB-APPEND
+   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
+   MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
-   SB-LOGGED
+   PLACE+ SB-LOGGED
    s" outcome" ROW s" tier_unavailable" STR-IS
    s" fault" ROW MODEL:E-TIER INT-IS
    s" http_status" ROW 200 INT-IS
@@ -3686,10 +3710,8 @@ variable MATCHES   \ COUNT-BY's count
    loop drop MATCHES @ ;
 
 
-\ How many captured lines are exactly SB's text.
-: SB-COUNT ( -- n ) [: LINE? ;] COUNT-BY ;
-\ How many are SB's text, a count of ms since CHAT-NS and " ms".
-: MS-COUNT ( -- n ) [: MS-LINE? ;] COUNT-BY ;
+\ How many captured lines are SB's pattern.
+: SB-COUNT ( -- n ) [: PATTERN-LINE? ;] COUNT-BY ;
 
 
 \ A count now k more than `same`, and LINES k more than `before`.
@@ -3711,35 +3733,55 @@ variable REST-NTH    \ and the resend it names
 : REST-IS ( n n n -- ) REST-NTH ! REST-HIGH ! REST-LOW ! ;
 
 
-\ The text without its ending, and whether it had that ending.
-: LESS ( str str -- str bool )
-   {: s:str tail:str :}
-   s tail STR:ENDS-WITH? 0= if s false exit then
-   s STR:DATA s STR:LEN tail STR:LEN - >str true ;
+\ The index past the literal the text holds at the index, -1 for none or when
+\ the index is -1.
+: AFTER ( str n str -- n )
+   {: text:str at:n lit:str :}
+   at 0 < if -1 exit then
+   text STR:DATA at + text STR:LEN at - >str lit STR:STARTS-WITH? 0= if -1 exit then
+   at lit STR:LEN + ;
 
 
-\ Whether the text is REST-IS's rest: `<ms> ms, resend <nth>`.
-: REST? ( str -- bool )
-   REST-NTH @ FMT:INT$ LESS 0= if drop false exit then
-   s"  ms, resend " LESS 0= if drop false exit then
-   STR:>NUMBER? MATCH option
-      none OF false ENDOF
-      some OF dup REST-LOW @ >= swap REST-HIGH @ <= and ENDOF
-   ;MATCH ;
+\ Whether the text ends at the index with PLACE+'s place.
+: PLACED? ( str n -- bool )
+   {: text:str at:n :}
+   text at s" , " AFTER {: to:n :}
+   NOTE-U @ 0<> if
+      text text to NOTE-TEXT NOTE-U @ >str AFTER s" : " AFTER
+   else to then {: from:n :}
+   text from PLACE-TEXT PLACE-U @ >str AFTER text STR:LEN = ;
 
 
-\ Whether a captured line, after its stamp, is the pattern, "; sent again in "
-\ and REST-IS's rest.
+\ The index past one or more digits at the index, -1 for none.
+: NUMBER-END ( str n -- n )
+   {: text:str at:n :}
+   at 0 < if -1 exit then
+   text at DIGITS-PAST {: end:n :}
+   end at = if -1 exit then
+   end ;
+
+
+\ Whether a captured line, after its stamp, is the pattern, then REST-IS's
+\ rest, `, rests <ms> ms before resend <nth>, <sum> ms in rests` with sum at
+\ least ms, then PLACE+'s place.
 : REST-LINE? ( str str -- bool )
    {: line:str want:str :}
    line STR:LEN DATE:TIME-LEN < if false exit then
    line UNSTAMPED {: text:str :}
-   text want PATTERN-LEN {: at:n :}
-   at 0 < if false exit then
-   text STR:DATA at + text STR:LEN at - >str {: rest:str :}
-   s" ; sent again in " {: again:str :}
-   rest again STR:STARTS-WITH? 0= if false exit then
-   rest STR:DATA again STR:LEN + rest STR:LEN again STR:LEN - >str REST? ;
+   text text want PATTERN-LEN s" , rests " AFTER {: ms-at:n :}
+   text ms-at NUMBER-END {: ms-end:n :}
+   ms-end 0 < if false exit then
+   text ms-at ms-end DIGITS-VALUE {: ms:n :}
+   ms REST-LOW @ < ms REST-HIGH @ > or if false exit then
+   text ms-end s"  ms before resend " AFTER {: nth-at:n :}
+   text nth-at NUMBER-END {: nth-end:n :}
+   nth-end 0 < if false exit then
+   text nth-at nth-end DIGITS-VALUE REST-NTH @ <> if false exit then
+   text nth-end s" , " AFTER {: sum-at:n :}
+   text sum-at NUMBER-END {: sum-end:n :}
+   sum-end 0 < if false exit then
+   text sum-at sum-end DIGITS-VALUE ms < if false exit then
+   text text sum-end s"  ms in rests" AFTER PLACED? ;
 
 
 : REST-COUNT ( -- n ) [: REST-LINE? ;] COUNT-BY ;
@@ -3754,17 +3796,17 @@ variable REST-NTH    \ and the resend it names
 : NOTE$ ( -- str ) s" job 9 assemble" ;
 
 
-\ SB holds a chat line at the level naming NOTE$, then the text.
+\ SB holds a chat line at the level, then the text; its place names NOTE$.
 : NOTED ( str str -- )
    {: level:str tail:str :}
-   level CHAT-LINE NOTE$ SB-APPEND s" : " SB-APPEND
+   level CHAT-LINE NOTE$ PLACE-NOTE
    tail SB-APPEND ;
 
 
 \ NOTED for a reply that named its response id.
 : ID-NOTED ( str str -- )
    {: level:str tail:str :}
-   level CHAT-ID-LINE NOTE$ SB-APPEND s" : " SB-APPEND
+   level CHAT-ID-LINE NOTE$ PLACE-NOTE
    tail SB-APPEND ;
 
 
@@ -3806,7 +3848,7 @@ variable REST-NTH    \ and the resend it names
 \ starter, so the case cancels later until the park takes the wake.
 : RESTS-CANCELLED ( -- )
    60000 M MODEL:RESEND-WAIT!
-   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    60000 61000 1 REST-IS
    [: CANCELLED-REST ;] WAKE-TRIES {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
@@ -3823,7 +3865,7 @@ variable REST-NTH    \ and the resend it names
 : RESTS-AWAITED ( -- )
    s" flex" M MODEL:SERVICE-TIER!
    1000 M MODEL:RESEND-WAIT!
-   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    1000 2000 1 REST-IS
    REST-COUNT LINES {: same:n before:n :}
    RESEND-MARK
@@ -3854,7 +3896,7 @@ variable REST-NTH    \ and the resend it names
 \ With RESEND-WAIT! off the 503 ends the call, with its one error line.
 : RESTS-OFF ( -- )
    0 M MODEL:RESEND-WAIT!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
    s" http-busy" MODEL-PEER:FAIL-NEXT
@@ -3903,7 +3945,7 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
 \ and AWAIT throws the send's own fault, with the same one line.
 : LANDED-CANCEL ( -- )
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    60000 M MODEL:RESEND-WAIT!
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
@@ -3941,7 +3983,7 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
    KEY$ STORE
    s" warn" s" SECRET:E-UNAVAILABLE key service " NOTED
    SERVICE$ SB-APPEND s" , account " SB-APPEND ACCOUNT$ SB-APPEND
-   s" : store unavailable" SB-APPEND
+   s" : store unavailable, secret" SB-APPEND
    0 1 2 REST-IS REST-COUNT {: again:n :}
    0 1 1 REST-IS REST-COUNT LINES {: same:n before:n :}
    SECRET:E-UNAVAILABLE READ-FAULT!
@@ -4204,9 +4246,9 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    0 [: CANCEL-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
    SERVICE$ s" missing" M MODEL:API-KEY!
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" CHAT-LINE NOTE$ SB-APPEND
-   s" : MODEL:E-KEY key service " SB-APPEND SERVICE$ SB-APPEND
-   s" , account missing: not found" SB-APPEND
+   s" error" CHAT-LINE NOTE$ PLACE-NOTE
+   s" MODEL:E-KEY key service " SB-APPEND SERVICE$ SB-APPEND
+   s" , account missing: not found" SB-APPEND PLACE+
    SB-COUNT LINES {: same:n before:n :}
    false GET-CANCELLED !
    RESEND-MARK
@@ -4225,10 +4267,10 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    SERVICE$ ACCOUNT$ M MODEL:API-KEY!
    s" rejected-key" STORE
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" CHAT-LINE NOTE$ SB-APPEND
-   s" : MODEL:E-KEY key service " SB-APPEND SERVICE$ SB-APPEND
+   s" error" CHAT-LINE NOTE$ PLACE-NOTE
+   s" MODEL:E-KEY key service " SB-APPEND SERVICE$ SB-APPEND
    s" , account " SB-APPEND ACCOUNT$ SB-APPEND
-   s" : rejected by the provider status 401" SB-APPEND
+   s" : rejected by the provider status 401 in # ms" SB-APPEND PLACE+
    SB-COUNT LINES {: same:n before:n :}
    PURPOSE s" valid" MODEL:E-KEY FAILS
    M MODEL:HTTP-STATUS 401 = ASSERT
@@ -4286,38 +4328,38 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
    s" early-drop" MODEL-PEER:FAIL-NEXT
-   s" warn" s" MODEL:E-TRANSPORT curl 18: " NOTED
+   s" warn" s" MODEL:E-TRANSPORT in # ms curl 18: " NOTED
    \ The call runs after SB is built, so its bytes are any count; it reuses
    \ the connection the call before it left open.
    18 CURL:>CODE CURL:ERROR$ SB-APPEND
    s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
-   s" ; events keepalive=1; no output" SB-APPEND
+   s" ; events keepalive=1; no output, transport" SB-APPEND
    1 RESTS-ON
    s" http-text" MODEL-PEER:FAIL-NEXT
-   s" error" s" MODEL:E-CONFIG status 404: model not found" NOTED
+   s" error" s" MODEL:E-CONFIG status 404: model not found in # ms, model" NOTED
    1 RESTS-ON
    s" forbidden" MODEL-PEER:FAIL-NEXT
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403" SB-APPEND
+   KEY-ACCOUNT$ SB-APPEND s" : rejected by the provider status 403 in # ms, key" SB-APPEND
    1 RESTS-ON
    KEY-SERVICE$ s" missing" M MODEL:API-KEY!
    s" error" s" MODEL:E-KEY key service " KEY-NOTED
-   s" missing: not found" SB-APPEND
+   s" missing: not found, key" SB-APPEND
    0 RESTS-ON
    FIXTURE-KEY
    SECRET:E-UNAVAILABLE READ-FAULT!
    s" warn" s" SECRET:E-UNAVAILABLE key service " KEY-NOTED
-   KEY-ACCOUNT$ SB-APPEND s" : store unavailable" SB-APPEND
+   KEY-ACCOUNT$ SB-APPEND s" : store unavailable, secret" SB-APPEND
    0 RESTS-ON
    0 READ-FAULT!
-   s" error" s" MODEL:E-REFUSED status 200 body: " ID-NOTED
-   MODEL-PEER:REFUSAL$ SB-APPEND s" response.completed" STREAM-TAIL
-   s" refusal" MODEL:E-REFUSED [: MS-COUNT ;] SETTLES-ON
-   s" error" s" MODEL:E-HTTP status 400: bad request" NOTED
+   s" error" s" MODEL:E-REFUSED status 200" ID-NOTED
+   MODEL-PEER:REFUSAL$ BODY+ s"  in # ms" SB-APPEND s" response.completed" STREAM-TAIL PLACE+
+   s" refusal" MODEL:E-REFUSED [: SB-COUNT ;] SETTLES-ON
+   s" error" s" MODEL:E-HTTP status 400: bad request in # ms" NOTED PLACE+
    s" http-bad" MODEL:E-HTTP [: SB-COUNT ;] SETTLES-ON
-   s" warn" s" MODEL:E-INCOMPLETE incomplete max_output_tokens" ID-NOTED
-   CUT-TAIL
-   s" length" MODEL:E-INCOMPLETE [: MS-COUNT ;] SETTLES-ON
+   s" warn" s" MODEL:E-INCOMPLETE in # ms incomplete max_output_tokens" ID-NOTED
+   CUT-TAIL PLACE+
+   s" length" MODEL:E-INCOMPLETE [: SB-COUNT ;] SETTLES-ON
    0 M MODEL:RESEND-WAIT!
    s" " M MODEL:LOG-NOTE! ;
 
@@ -4329,7 +4371,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    TEST-RECORDER
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    SB-COUNT LINES {: same:n before:n :}
    true ROW-FAIL !
    RESEND-MARK
@@ -4360,7 +4402,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    0 [: BUSY-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    1 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
-   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    0 1 2 REST-IS REST-COUNT {: again:n :}
    0 1 1 REST-IS REST-COUNT LINES {: same:n before:n :}
    RESEND-MARK
@@ -4385,7 +4427,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    {: s:str seconds:str :}
    NOTE$ M MODEL:LOG-NOTE!
    60000 M MODEL:RESEND-WAIT!
-   s" warn" s" MODEL:E-UNAVAILABLE status 429: rate limit" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 429: rate limit in # ms, throttled" NOTED
    REST-COUNT LINES {: same:n before:n :}
    RESEND-MARK
    s seconds MODEL-PEER:FAIL-AFTER
@@ -4473,7 +4515,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 
 \ A failed response coded slow_down rests, its row throttled, and is sent
-\ again; the served resend's row is not.
+\ again; the served resend's row is not. The rows name each send's resend,
+\ neither held, and the call answers its one resend.
 : SLOW-DOWN ( -- )
    1 M MODEL:RESEND-WAIT!
    RESEND-MARK
@@ -4483,12 +4526,17 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    ROWS-SINCE 1 = ASSERT
    s" outcome" ROW s" failed" STR-IS
    s" http_status" ROW 200 INT-IS
+   s" resend" ROW 0 INT-IS
    THROTTLED
    AWAIT-CODE 0= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
    ROWS-SINCE 2 = ASSERT
    s" outcome" ROW s" ok" STR-IS
+   s" resend" ROW 1 INT-IS
+   s" held_ms" ROW 0 INT-IS
+   M MODEL:RESENDS 1 = ASSERT
+   M MODEL:HELD-MS 0= ASSERT
    UNTHROTTLED
    0 M MODEL:RESEND-WAIT! ;
 
@@ -4527,7 +4575,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 \ before the park leaves its wake pending on the starter, so the case stops
 \ later until the park takes the wake.
 : STOP-REST ( -- )
-   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    60000 61000 1 REST-IS
    [: STOPPED-REST ;] WAKE-TRIES {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
@@ -4545,10 +4593,10 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
    NOTE$ M MODEL:LOG-NOTE!
-   s" warn" s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing. body: "
-   ID-NOTED MODEL-PEER:FLEX-OUT$ SB-APPEND
+   s" warn" s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing."
+   ID-NOTED MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
-   s" ; sent again with no tier" SB-APPEND
+   PLACE+ s" ; sent again with no tier" SB-APPEND
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
    PURPOSE s" flex-then" PREP CANCELLED-LANDING MODEL:E-CANCELLED = ASSERT
@@ -4571,7 +4619,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    1 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
    0 [: BUSY-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
-   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded" NOTED
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    0 1 1 REST-IS
    REST-COUNT LINES {: same:n before:n :}
    RESEND-MARK
@@ -5619,7 +5667,26 @@ variable COUNTED-U
    SB-RESET
    s"  info model: test-pacing held for its window in # ms, " SB-APPEND
    s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
-   SB-PATTERN-LOGGED ;
+   SB-LOGGED ;
+
+\ A held chat's row and call answer the ms it was held, at least from its
+\ start to the time it was due, as its first send.
+: HELD-RECORDED ( -- )
+   s" window-empty" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
+   s" assemble" c MODEL:PURPOSE!
+   s" valid" c START-CHAT
+   mono-ns {: t1:n :}
+   c MODEL:RESEND-DUE {: due:n :}
+   due 0<> ASSERT
+   c MODEL:AWAIT
+   s" held_ms" ROW JSON:>N {: held:n :}
+   held due t1 - 1000000 / >= ASSERT
+   c MODEL:HELD-MS held = ASSERT
+   s" resend" ROW 0 INT-IS
+   c MODEL:CLOSE ;
 
 \ A paced chat its window is short for is held, unsent, until the window
 \ refills, then sent with its held line; an unpaced one is sent at once.
@@ -5645,7 +5712,8 @@ variable COUNTED-U
    M MODEL:AWAIT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    HELD-LINES before 1+ = ASSERT
-   true M MODEL:PACE! ;
+   true M MODEL:PACE!
+   HELD-RECORDED ;
 
 \ Two paced chats on a window with room for one: the second is held while
 \ the first's reply head has not come, and sent once the first has landed.
