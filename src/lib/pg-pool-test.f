@@ -29,6 +29,7 @@ TYPED-VARIABLE ONE-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 1
 TYPED-VARIABLE TWO-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 2
 TYPED-VARIABLE ONE PG:pool
 TYPED-VARIABLE TWO PG:pool
+TYPED-VARIABLE BOUNDED PG:pool           \ the superuser's, its setup bounding each
 TYPED-VARIABLE CASE-POOL PG:pool          \ the pool a case's waiter borrows from
 variable ATTEMPTS                         \ connects the pools made
 variable REFUSALS                         \ of those, the ones the server rejected
@@ -184,8 +185,33 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    RESET ONE @ CASE-POOL !
    ONE @ [: CLOSED-BODY ;] WITH-CONNECTION
    CLOSED-WAITER E-HANDLE JOINED-ERR
-   SEEN-PID @ 0 T=
-   [: ONE @ [: drop ;] WITH-CONNECTION ;] E-HANDLE TTHROWSQ ;
+   SEEN-PID @ 0 T= ;
+
+
+\ The setup's bound; a body's own ends with its borrow.
+7000 constant SETUP-MS
+5000 constant BODY-MS
+
+: SUPER-CONNECT ( -- PG:connect-result ) 0 SCRIPT-ARGV$ s" " CONNECT ;
+
+: BOUND-SET-UP ( PG:connection -- ) SETUP-MS >MS DEADLINE! ;
+
+: BOUND-MS ( PG:connection -- n ) DEADLINE@ MS>N ;
+
+: REBOUND-BODY ( PG:connection -- ) {: c :}
+   c PID FIRST-PID !
+   c BOUND-MS SETUP-MS T=
+   c BODY-MS >MS DEADLINE! ;
+
+: BOUND-CASES ( -- )
+   s" a body's DEADLINE! bound ends with its borrow" T-LABEL
+   RESET
+   [: SUPER-CONNECT ;] [: BOUND-SET-UP ;] POOL-OPEN BOUNDED !
+   BOUNDED @ [: REBOUND-BODY ;] WITH-CONNECTION
+   BOUNDED @ [: dup PID SEEN-PID ! BOUND-MS ;] WITH-CONNECTION
+   SETUP-MS T=
+   SEEN-PID @ FIRST-PID @ T=
+   BOUNDED @ POOL-CLOSE ;
 
 
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
@@ -209,6 +235,7 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    DIRTY-CASES
    HALTED-CASES
    CLOSED-CASES
+   BOUND-CASES
    TWO @ POOL-CLOSE ;
 
 T-RESET

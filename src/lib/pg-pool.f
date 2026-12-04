@@ -14,10 +14,12 @@
 \ borrow is E-CONNECT, never retried. While anyone waits, a new borrower joins
 \ the queue. At the body's end the connection goes to the head waiter, else to
 \ the idle list, only while IDLE? holds; otherwise it is closed and the head
-\ waiter connects itself. Whenever the pool loses a connection while borrowers
-\ wait, the head is told to connect itself, and a borrower so told that fails
-\ tells the next, so a queue never waits on nothing. A waiter that joins while
-\ a connection is idle is handed it at once.
+\ waiter connects itself. A clean connection goes back with the DEADLINE!
+\ bound it was lent with, so a body's bound ends with its borrow and the
+\ setup's holds for every lend. Whenever the pool loses a connection while
+\ borrowers wait, the head is told to connect itself, and a borrower so told
+\ that fails tells the next, so a queue never waits on nothing. A waiter that
+\ joins while a connection is idle is handed it at once.
 \
 \ The pool has no size and no idle timer: it holds as many connections as were
 \ ever lent at once and PostgreSQL has not closed since. Its lists are under
@@ -25,8 +27,10 @@
 \ statement. A sense whose input's action changes the lists answers with the
 \ facility held, and that action releases it. POOL-CLOSE closes every idle
 \ connection and gives every waiter E-HANDLE; a connection still lent, or still
-\ being opened, is closed at its return. The pool's record outlives POOL-CLOSE,
-\ so a later borrow is E-HANDLE.
+\ being opened, is closed at its return. POOL-CLOSE ends the pool: a borrow
+\ that begins after it is the caller's fault. A borrow still running keeps the
+\ pool's record, its facility and its lists, and the last of the pool's users,
+\ POOL-CLOSE and those borrows, frees them.
 
 require src/lib/ffi-abi.f
 require src/lib/pg.f
@@ -65,11 +69,12 @@ ENUM wait-input handed vacated closed halted ;ENUM
 ENUM return-input clean dirty ;ENUM
 
 \ The pool: its facility's bytes, how to connect and set up, whether it is
-\ open, the idle connections' ids, newest last, the queue's ends and its live
-\ connections, idle or lent. A borrow: its pool, its task, the id of the
-\ connection it holds or 0, what it was given (atomic: its task reads it
-\ unlocked), the next waiter, whether it connects because it was told to
-\ (`heir`), and its machine's state (`phase`).
+\ open, the idle connections' ids, newest last, the queue's ends, its live
+\ connections, idle or lent, and its users: 1 until POOL-CLOSE, plus its
+\ running borrows. A borrow: its pool, its task, the id of the connection it
+\ holds or 0, what it was given (atomic: its task reads it unlocked), the next
+\ waiter, whether it connects because it was told to (`heir`), its machine's
+\ state (`phase`) and the DEADLINE! bound its connection was lent with.
 MUTUAL pool-row borrow
 STRUCTURE pool-row DERIVE addr
    FIELD lock SPAN:span<u8>
@@ -80,6 +85,7 @@ STRUCTURE pool-row DERIVE addr
    FIELD head ^borrow
    FIELD tail ^borrow
    FIELD live n
+   FIELD users n
 ;STRUCTURE
 STRUCTURE borrow DERIVE addr
    FIELD pool ^pool-row
@@ -90,6 +96,7 @@ STRUCTURE borrow DERIVE addr
    FIELD next ^borrow
    FIELD heir bool
    FIELD phase borrow-state
+   FIELD bound n
 ;STRUCTURE
 ;MUTUAL
 
@@ -299,6 +306,11 @@ CAST: >POOL ( n -- pool )
    p WAITING? if id p HAND else id p PUSH-IDLE then
    p UNLOCK ;
 
+\ The bound the connection was lent with, before the next borrow has it.
+: PUT-BACK ( ^borrow -- ) {: b:^ :}
+   b BORROW-BOUND @ b HELD CONN-SLOT BOUND!
+   b GIVE-BACK ;
+
 \ Under a halt the close sends no cancel and waits on nothing.
 : CLOSE-HELD ( ^borrow -- ) {: b:^ :}
    b HELD LIVE? 0= if exit then
@@ -341,7 +353,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       closed     REFUSE     >ended
       halted     QUIT-QUEUE >ended
    IN holding  RETURNED ( return-input )
-      clean      GIVE-BACK  >ended
+      clean      PUT-BACK   >ended
       dirty      DROP-HELD  >ended
    FINAL ended  -
 ;DEFINE
@@ -360,6 +372,24 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    until
    b construct borrow-state ended AT? if E-HANDLE throw then ;
 
+\ The bound PUT-BACK restores: the setup's, or 0.
+: KEEP-BOUND ( ^borrow -- ) {: b:^ :}
+   b HELD CONN-SLOT BOUND@ b BORROW-BOUND ! ;
+
+\ Frees the record, its facility and its lists; nobody else holds it.
+: POOL-FREE ( ^pool-row -- ) {: p:^ :}
+   p POOL-ROW-IDLES @ VEC:DELETE
+   p POOL-ROW-LOCK @ MEM:FREE-SPAN
+   HEAP:ALLOCATOR p ALLOC:DELETE ;
+
+\ A user is done with the pool; the last frees it.
+: DEPART ( ^pool-row -- ) {: p:^ :}
+   p LOCK
+   p POOL-ROW-USERS @ 1 - {: left:n :}
+   left p POOL-ROW-USERS !
+   p UNLOCK
+   left 0= if p POOL-FREE then ;
+
 \ A borrow told to connect that ends before holding tells the next head.
 : HEIR-ENDS ( ^borrow -- ) {: b:^ :}
    b BORROW-HEIR @ 0= if exit then
@@ -368,16 +398,22 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    p WAITING? if GOT-VACATED p DEQUEUE WAKE-WITH then
    p UNLOCK ;
 
-: BORROW-END ( ^borrow -- ) {: b:^ :}
+: BORROW-FINISH ( ^borrow -- ) {: b:^ :}
    b construct borrow-state holding AT? if
-      [: b b BORROW-PHASE @ BORROW-MACHINE ;]
-      [: HEAP:ALLOCATOR b ALLOC:DELETE ;] finally exit
+      b b BORROW-PHASE @ BORROW-MACHINE exit
    then
-   [: b HEIR-ENDS ;] [: HEAP:ALLOCATOR b ALLOC:DELETE ;] finally ;
+   b HEIR-ENDS ;
+
+: BORROW-END ( ^borrow -- ) {: b:^ :}
+   b POOL-OF {: p:^ :}
+   [: b BORROW-FINISH ;]
+   [: HEAP:ALLOCATOR b ALLOC:DELETE  p DEPART ;] finally ;
 
 : BORROW-NEW ( pool -- ^borrow ) {: pl:pool :}
+   pl ROW {: p:^ :}
+   p LOCK  p POOL-ROW-USERS @ 1 + p POOL-ROW-USERS !  p UNLOCK
    HEAP:ALLOCATOR [type] borrow ALLOC:NEW {: b:^ :}
-   pl ROW b BORROW-POOL !
+   p b BORROW-POOL !
    TASK:SELF b BORROW-TASK !
    TASK:SELF-N b BORROW-OWNER !
    b ;
@@ -398,15 +434,18 @@ public
    HEAP:ALLOCATOR 0 [type] n VEC:NEW p POOL-ROW-IDLES !
    NULL-PTR p POOL-ROW-HEAD !
    NULL-PTR p POOL-ROW-TAIL !
+   1 p POOL-ROW-USERS !
    p FFI:>CELL >POOL ;
 
 \ Lends a connection for the body's run, the only way to borrow one.
 : WITH-CONNECTION ( R pool [ R connection -- S ] -- S )
    {: pl:pool body :}
    pl BORROW-NEW {: b:^ :}
-   [: b LEND b HELD body execute ;] [: b BORROW-END ;] finally ;
+   [: b LEND b KEEP-BOUND b HELD body execute ;]
+   [: b BORROW-END ;] finally ;
 
-\ Closes the idle connections and gives every waiter E-HANDLE.
+\ Closes the idle connections and gives every waiter E-HANDLE. The pool is
+\ freed once its running borrows end; no borrow may begin after this.
 : POOL-CLOSE ( pool -- ) {: pl:pool :}
    pl ROW {: p:^ :}
    p LOCK
@@ -419,6 +458,7 @@ public
    v VEC:COUNT 0 ?do
       v i VEC:AT @ dup TASK:SELF-N ADOPT >CONNECTION CLOSE
    loop
-   v VEC:DELETE ;
+   v VEC:DELETE
+   p DEPART ;
 
 ;package
