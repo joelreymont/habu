@@ -47,6 +47,7 @@ public
 3 constant VT-I4
 4 constant VT-R4
 5 constant VT-R8
+6 constant VT-CY
 7 constant VT-DATE
 8 constant VT-BSTR
 9 constant VT-DISPATCH
@@ -54,6 +55,7 @@ public
 11 constant VT-BOOL
 12 constant VT-VARIANT
 13 constant VT-UNKNOWN
+14 constant VT-DECIMAL
 16 constant VT-I1
 17 constant VT-UI1
 18 constant VT-UI2
@@ -62,8 +64,54 @@ public
 21 constant VT-UI8
 22 constant VT-INT
 23 constant VT-UINT
+24 constant VT-VOID
+25 constant VT-HRESULT
+26 constant VT-PTR
+27 constant VT-SAFEARRAY
+28 constant VT-CARRAY
+29 constant VT-USERDEFINED
+30 constant VT-LPSTR
+31 constant VT-LPWSTR
 36 constant VT-RECORD
 $2000 constant VT-ARRAY
+
+\ The VARTYPE's name without VT_; empty for a flagged or unknown VARTYPE.
+: VT-NAME ( n -- str )
+   case
+      VT-EMPTY of s" EMPTY" endof
+      VT-NULL of s" NULL" endof
+      VT-I2 of s" I2" endof
+      VT-I4 of s" I4" endof
+      VT-R4 of s" R4" endof
+      VT-R8 of s" R8" endof
+      VT-CY of s" CY" endof
+      VT-DATE of s" DATE" endof
+      VT-BSTR of s" BSTR" endof
+      VT-DISPATCH of s" DISPATCH" endof
+      VT-ERROR of s" ERROR" endof
+      VT-BOOL of s" BOOL" endof
+      VT-VARIANT of s" VARIANT" endof
+      VT-UNKNOWN of s" UNKNOWN" endof
+      VT-DECIMAL of s" DECIMAL" endof
+      VT-I1 of s" I1" endof
+      VT-UI1 of s" UI1" endof
+      VT-UI2 of s" UI2" endof
+      VT-UI4 of s" UI4" endof
+      VT-I8 of s" I8" endof
+      VT-UI8 of s" UI8" endof
+      VT-INT of s" INT" endof
+      VT-UINT of s" UINT" endof
+      VT-VOID of s" VOID" endof
+      VT-HRESULT of s" HRESULT" endof
+      VT-PTR of s" PTR" endof
+      VT-SAFEARRAY of s" SAFEARRAY" endof
+      VT-CARRAY of s" CARRAY" endof
+      VT-USERDEFINED of s" USERDEFINED" endof
+      VT-LPSTR of s" LPSTR" endof
+      VT-LPWSTR of s" LPWSTR" endof
+      VT-RECORD of s" RECORD" endof
+      s" " swap
+   endcase ;
 
 \ An interface pointer.
 NEWTYPE unknown
@@ -284,10 +332,41 @@ private
    {: s:str at:n len:n :}
    0 len 0 ?do 4 lshift s STR:DATA at + i + c@ STR:HEX-DIGIT-VALUE or loop ;
 
-\ Lays the low `k` bytes of `v`, the lowest first.
-: LE, ( n n -- )
-   {: v:n k:n :}
-   k 0 ?do v i 8 * rshift $FF and c, loop ;
+: HEX+ ( ^VEC:vector<u8> n n -- )
+   {: v:^ value:n width:n :}
+   value width FMT:HEX-WIDTH$ v VEC:APPEND ;
+
+: BYTES+ ( ^VEC:vector<u8> ^u8 n n -- )
+   {: v:^ g:^ from:n to:n :}
+   to from ?do v g i + c@ 2 HEX+ loop ;
+
+public
+
+\ The GUID's 16 bytes, Data1-3 little-endian, and true; any other text:
+\ false, the bytes untouched.
+: TEXT>GUID ( str ^u8 -- bool )
+   {: s:str g:^ :}
+   s REGISTRY? 0= if false exit then
+   s 1 8 HEX-AT g LE:U32!
+   s 10 4 HEX-AT g 4 + LE:U16!
+   s 15 4 HEX-AT g 6 + LE:U16!
+   2 0 ?do s 20 i 2 * + 2 HEX-AT g 8 + i + c! loop
+   6 0 ?do s 25 i 2 * + 2 HEX-AT g 10 + i + c! loop
+   true ;
+
+\ The GUID's registry-format text, upper case as StringFromGUID2 writes it.
+: GUID>TEXT ( ^ARENA:arena ^u8 -- str )
+   {: a:^ g:^ :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" {" v VEC:APPEND  v g LE:U32@ 8 HEX+
+   s" -" v VEC:APPEND  v g 4 + LE:U16@ 4 HEX+
+   s" -" v VEC:APPEND  v g 6 + LE:U16@ 4 HEX+
+   s" -" v VEC:APPEND  v g 8 10 BYTES+
+   s" -" v VEC:APPEND  v g 10 16 BYTES+
+   s" }" v VEC:APPEND
+   v VEC:BYTES ;
+
+private
 
 : GUID-REJECT ( str -- )
    {: t:str :}
@@ -298,15 +377,11 @@ private
    s" write it as {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}, 32 hex digits" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Data1, Data2 and Data3 little-endian, then Data4's eight bytes in order.
 : GUID, ( str -- )
    {: s:str :}
-   s REGISTRY? 0= if s GUID-REJECT then
-   s 1 8 HEX-AT 4 LE,
-   s 10 4 HEX-AT 2 LE,
-   s 15 4 HEX-AT 2 LE,
-   2 0 ?do s 20 i 2 * + 2 HEX-AT c, loop
-   6 0 ?do s 25 i 2 * + 2 HEX-AT c, loop ;
+   here BYTE-VIEW {: g:^ :}
+   16 allot
+   s g TEXT>GUID 0= if s GUID-REJECT then ;
 
 : OWN-IN ( unknown ^ARENA:arena -- ) OUT-SLOT ! ;
 

@@ -8,7 +8,9 @@
 \ E-COM, or FAILURE not its HRESULT; FAILURE answering an earlier call's
 \ description, or none the failing call set; QUERY? answering true for an IID
 \ the object does not answer; an owned interface released out of newest-first
-\ order, twice or never; WITH-STA's apartment not left when its body throws.
+\ order, twice or never; WITH-STA's apartment not left when its body throws;
+\ VT-NAME misnaming a VARTYPE; GUID>TEXT not reading back TEXT>GUID's bytes
+\ in upper case, or TEXT>GUID taking or writing non-registry text.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -187,6 +189,34 @@ CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    s" e acute and U+1F600 come back through >BSTR and BSTR>" T-LABEL
    a s\" \xC3\xA9 \xF0\x9F\x98\x80" ROUND-TRIP s\" \xC3\xA9 \xF0\x9F\x98\x80" T$= ;
 
+\ A test GUID's text as given and as GUID>TEXT answers it.
+: MIXED ( -- str ) s" {6fDDc324-4E03-4bfe-B185-3d77768dc90F}" ;
+: UPPER ( -- str ) s" {6FDDC324-4E03-4BFE-B185-3D77768DC90F}" ;
+
+: TEST-VT-NAME ( -- )
+   s" VT-NAME names VT-I4" T-LABEL
+   COM:VT-I4 COM:VT-NAME s" I4" T$=
+   s" VT-NAME names VT-USERDEFINED" T-LABEL
+   COM:VT-USERDEFINED COM:VT-NAME s" USERDEFINED" T$=
+   s" VT-NAME of an unknown VARTYPE is empty" T-LABEL
+   999 COM:VT-NAME s" " T$= ;
+
+: TEST-GUID-TEXT ( ^ARENA:arena -- )
+   {: a:^ :}
+   a 16 ARENA:ALLOC drop {: g:^ :}
+   s" TEXT>GUID takes mixed-case registry text" T-LABEL
+   MIXED g COM:TEXT>GUID TTRUE
+   s" GUID>TEXT reads it back in upper case" T-LABEL
+   a g COM:GUID>TEXT UPPER T$=
+   s" TEXT>GUID rejects 37 characters" T-LABEL
+   s" {6fddc324-4e03-4bfe-b185-3d77768dc90}" g COM:TEXT>GUID TFALSE
+   s" TEXT>GUID rejects a missing closing brace" T-LABEL
+   s" {6fddc324-4e03-4bfe-b185-3d77768dc90f0" g COM:TEXT>GUID TFALSE
+   s" TEXT>GUID rejects a non-hex digit" T-LABEL
+   s" {6fddc324-4e03-4bfe-b185-3d77768dc9g0}" g COM:TEXT>GUID TFALSE
+   s" a rejected text leaves the bytes untouched" T-LABEL
+   a g COM:GUID>TEXT UPPER T$= ;
+
 \ Two references owned by `in`, each followed by an action that reads the
 \ factory's count: newest first, the second action sees both, the first one.
 : OWN-TWO ( ^ARENA:arena COM:unknown ^n ^ARENA:arena -- )
@@ -235,6 +265,8 @@ CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    {: a:^ :}
    a TEST-TYPELIB
    a TEST-WTF8
+   TEST-VT-NAME
+   a TEST-GUID-TEXT
    a WIC-FACTORY IWIC-FACTORY COM:CREATE-INSTANCE {: factory:COM:unknown :}
    a factory BITMAP {: bitmap:COM:unknown :}
    a bitmap TEST-DOUBLES

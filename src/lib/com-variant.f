@@ -75,37 +75,9 @@ TASK:+USER ANSWER n
    v x VALUE-DATA !
    vt x VALUE-VT ! ;
 
-\ The name of a VARTYPE this package reads or writes, else empty.
-: BASE-NAME ( n -- str )
-   case
-      VT-EMPTY of s" EMPTY" endof
-      VT-NULL of s" NULL" endof
-      VT-I2 of s" I2" endof
-      VT-I4 of s" I4" endof
-      VT-R4 of s" R4" endof
-      VT-R8 of s" R8" endof
-      VT-DATE of s" DATE" endof
-      VT-BSTR of s" BSTR" endof
-      VT-DISPATCH of s" DISPATCH" endof
-      VT-ERROR of s" ERROR" endof
-      VT-BOOL of s" BOOL" endof
-      VT-VARIANT of s" VARIANT" endof
-      VT-UNKNOWN of s" UNKNOWN" endof
-      VT-I1 of s" I1" endof
-      VT-UI1 of s" UI1" endof
-      VT-UI2 of s" UI2" endof
-      VT-UI4 of s" UI4" endof
-      VT-I8 of s" I8" endof
-      VT-UI8 of s" UI8" endof
-      VT-INT of s" INT" endof
-      VT-UINT of s" UINT" endof
-      VT-RECORD of s" RECORD" endof
-      s" " swap
-   endcase ;
-
 : BASE-TEXT ( n -- )
    {: t:n :}
-   t BASE-NAME {: s:str :}
+   t VT-NAME {: s:str :}
    s STR:LEN 0<> if s REASON:APPEND exit then
    s" VARTYPE " REASON:APPEND t FMT:INT$ REASON:APPEND ;
 
@@ -285,18 +257,17 @@ private
    p >ARRAY out !
    out @ ;
 
-\ A flagged VARTYPE has no BASE-NAME.
 : ELEMENT? ( n -- bool )
    {: vt:n :}
-   vt NO-VALUE? vt VT-RECORD = or if false exit then
-   vt BASE-NAME STR:LEN 0<> ;
+   vt WIDTH 0<>  vt REAL? or  vt INTERFACE? or
+   vt VT-BSTR = or  vt VT-VARIANT = or ;
 
 public
 
 : NEW-ARRAY ( ^ARENA:arena n n -- array )
    {: a:^ vt:n count:n :}
    vt ELEMENT? 0= if
-      vt s" one of COM's VT- types besides EMPTY, NULL, RECORD and ARRAY"
+      vt s" an integer type, BOOL, ERROR, R4, R8, DATE, BSTR, VARIANT, UNKNOWN or DISPATCH"
       s" pass the element's VARTYPE; NEW-RECORDS makes an array of records"
       MISMATCH
    then

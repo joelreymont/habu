@@ -9,7 +9,8 @@
 \ wrong, the offsets shown by real
 \ calls on a Scripting.Dictionary; a record's size or field offsets read
 \ wrong; VTABLE-TYPE missing a dual interface's vtable or answering one for
-\ an interface or a non-dual dispinterface.
+\ an interface or a non-dual dispinterface; TYPELIB-NAME or TYPELIB-ID
+\ misreading the library's name, LIBID or version.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-typelib.f
@@ -282,6 +283,17 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    s" READ-TYPE reads GUID's Data4 at offset 8" T-LABEL
    t s" Data4" FIELD-OFFSET 8 T= ;
 
+: TEST-LIB ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   s" TYPELIB-NAME reads scrrun's name" T-LABEL
+   a lib COM:TYPELIB-NAME s" Scripting" T$=
+   a 16 ARENA:ALLOC drop {: g:^ :}
+   lib g COM:TYPELIB-ID {: major:n minor:n :}
+   s" TYPELIB-ID reads scrrun's LIBID" T-LABEL
+   a g COM:GUID>TEXT s" {420B2830-E718-11CF-893D-00A0C9054228}" T$=
+   s" TYPELIB-ID reads scrrun's version 1.0" T-LABEL
+   major 1 T=  minor 0 T= ;
+
 : TEST-STDOLE ( ^ARENA:arena -- )
    {: a:^ :}
    a STDOLE 2 0 COM:REGISTERED-TYPELIB {: ole:COM:unknown :}
@@ -306,6 +318,7 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    a lib TEST-ENUMS
    a lib TEST-ALIAS
    a lib TEST-LIST
+   a lib TEST-LIB
    a TEST-STDOLE ;
 
 global

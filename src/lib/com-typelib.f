@@ -1,7 +1,8 @@
 \ com-typelib.f - COM type libraries, package COM: load one by path or by its
 \ registered LIBID, walk its types by index or name, and read an ITypeInfo into
-\ records in the caller's arena. Each TYPEATTR, FUNCDESC and VARDESC is
-\ released by the word that fetched it, so no record points into the library.
+\ records in the caller's arena. Each TLIBATTR, TYPEATTR, FUNCDESC and
+\ VARDESC is released by the word that fetched it, so no record points into
+\ the library.
 \ Offsets are x64 oleaut32's.
 \ STORAGE CLASS. CALLER-OWNED: records, strings and the interfaces the public
 \ words answer live in the arena each takes.
@@ -87,9 +88,6 @@ FUNCTION: LOAD-REG-TYPELIB LoadRegTypeLib ( ^u8 n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: COERCE-VARIANT VariantChangeType ( ^u8 n n n -- i32 ) ;FUNCTION
 
 2 constant REGKIND-NONE
-26 constant VT-PTR
-27 constant VT-SAFEARRAY
-29 constant VT-USERDEFINED
 0 constant VAR-PERINSTANCE
 2 constant VAR-CONST
 $40 constant TYPEFLAG-DUAL
@@ -98,7 +96,9 @@ $40 constant TYPEFLAG-DUAL
 \ ITypeLib's vtable byte offsets.
 24 constant LIB-COUNT-SLOT
 32 constant LIB-INFO-SLOT
+56 constant LIB-ATTR-SLOT
 72 constant LIB-DOC-SLOT
+96 constant LIB-FREE-SLOT
 \ ITypeInfo's.
 24 constant GET-ATTR-SLOT
 40 constant GET-FUNC-SLOT
@@ -114,7 +114,7 @@ $40 constant TYPEFLAG-DUAL
 ARENA DESCS desc
 ARENA TYPES type
 
-\ A TYPEATTR, FUNCDESC, VARDESC, TYPEDESC or VARIANT the library owns.
+\ A library-owned TLIBATTR, TYPEATTR, FUNCDESC, VARDESC, TYPEDESC or VARIANT.
 CAST: >FOREIGN ( n -- ^u8 )
 
 : OUT-CELL ( ^ARENA:arena -- ^n ) 1 cells ARENA:ALLOC drop CELL-VIEW ;
@@ -347,6 +347,24 @@ CAST: >FOREIGN ( n -- ^u8 )
    a ti REF-INFO-SLOT 2 METHOD href PASS out FFI:>CELL PASS DONE
    true ;
 
+\ A TLIBATTR: the LIBID at 0, the major and minor version at 24 and 26.
+: COPY-LIB-ATTR ( ^u8 ^u8 -- n n )
+   {: p:^ g:^ :}
+   p g 16 BYTE-COPY
+   p 24 + LE:U16@ p 26 + LE:U16@ ;
+
+: ID-IN ( unknown ^u8 ^ARENA:arena -- n n )
+   {: lib:unknown g:^ w:^ :}
+   w OUT-CELL {: out:^ :}
+   w lib LIB-ATTR-SLOT 1 METHOD out FFI:>CELL PASS DONE
+   out @ >FOREIGN {: p:^ :}
+   [: p g COPY-LIB-ATTR ;]
+   [: w lib LIB-FREE-SLOT 1 METHOD p FFI:>CELL PASS DONE-N drop ;] finally ;
+
+: NAME-IN ( ^ARENA:arena unknown ^ARENA:arena -- str )
+   {: a:^ lib:unknown w:^ :}
+   a w lib MEMBER-NIL LIB-NAME ;
+
 public
 
 \ The type library at the path, loaded without registering it.
@@ -366,6 +384,12 @@ public
    FRESH
    libid major minor 0 out BYTE-VIEW LOAD-REG-TYPELIB CHECKED
    out @ ;
+
+\ The library's own name.
+: TYPELIB-NAME ( ^ARENA:arena unknown -- str ) [: NAME-IN ;] ARENA:WITH ;
+
+\ The library's LIBID into 16 bytes, then its major and minor version.
+: TYPELIB-ID ( unknown ^u8 -- n n ) [: ID-IN ;] ARENA:WITH ;
 
 : TYPE-COUNT ( unknown -- n ) [: COUNT-IN ;] ARENA:WITH ;
 
