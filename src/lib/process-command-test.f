@@ -34,6 +34,12 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 1000 constant CMD-TIMEOUT-MS
 50 constant SHORT-TIMEOUT-MS
 9 constant EBADF                         \ a closed fd's errno, Darwin and Linux alike
+24 constant SIGXCPU                      \ Darwin and Linux alike
+1000 constant SPIN-MS                    \ the CPU time `ulimit -S -t 1` allows
+\ Either side of SPIN-MS: the limit is checked against tick-sampled time,
+\ which runs ahead of the time a reap answers, and dd's CPU adds to it.
+200 constant CPU-SLACK-MS
+65536 constant TOUCHED-KIB               \ dd's 64 MiB buffer
 
 : RESULT-CODE ( result<n,n> -- n )   \ 0 on clean exit, else the completion code
    MATCH result ok OF ENDOF err OF ENDOF ;MATCH ;
@@ -180,6 +186,23 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:OUTCOME@ T-ENDING-TIMEOUT
    CMD:OUT$ STR:LEN 0 T=
    CMD:ERR$ STR:LEN 0 T= ;
+
+\ RLIMIT_CPU ends the spin with SIGXCPU once the shell has spent SPIN-MS of
+\ CPU; dd, a child the shell waits for, has read 64 MiB of zeros into one
+\ buffer first. The core limit keeps SIGXCPU from writing a core.
+: USAGE ( CMD:command -- CMD:command )
+   s" -c" CMD:ARG+
+   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -c 0; ulimit -S -t 1; while :; do :; done"
+   CMD:ARG+
+   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME {: o :}
+   CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
+   s" sh" out err o SIGXCPU T-ENDING-SIGNALED=
+   CMD:CPU-NS@ NS>N PROCESS:NS-PER-MS / {: cpu:n :}
+   s" the reap answers the CPU time the limit allowed, within the slack" T-LABEL
+   cpu SPIN-MS - abs CPU-SLACK-MS <= TTRUE
+   s" the reap answers a peak no smaller than dd's buffer" T-LABEL
+   CMD:PEAK-KIB@ TOUCHED-KIB >= TTRUE
+   T-LABEL-CLEAR ;
 
 : TIMEOUT-RC@ ( CMD:command -- CMD:command )
    SLEEP drop CMD:RC@ drop ;
@@ -697,14 +720,17 @@ TASK:MIN-STACK TASK:TASK PARKER
    PARK-ADDR @ MAPPED -1 T= ;
 
 \ `yes` writes until the deadline kills it. The run answers the timeout outcome
-\ with the capture grown past a page, and the capture's mapping is gone once the
-\ scope ends.
+\ with the capture grown past a page and the killed child's peak, and the
+\ capture's mapping is gone once the scope ends.
 variable YES-ADDR
 
 : RUNAWAY ( CMD:command -- CMD:command )
    s" /usr/bin/yes" SHORT-TIMEOUT-MS >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT
    CMD:OUT$ {: out:str :}
    out STR:LEN PAGE-PROBE > TTRUE
+   s" the deadline-killed child's reap answers its peak" T-LABEL
+   CMD:PEAK-KIB@ 0 > TTRUE
+   T-LABEL-CLEAR
    out STR:DATA NULL-PTR BYTE-VIEW - YES-ADDR !
    YES-ADDR @ MAPPED 0 T= ;
 
@@ -757,6 +783,7 @@ public
    [: INHERITED-ENV ;] CMD:WITH-COMMAND
    UNSET-ENV
    [: RC-ARMS ;] CMD:WITH-COMMAND
+   [: USAGE ;] CMD:WITH-COMMAND
    [: TIMEOUT ;] CMD:WITH-COMMAND
    [: [: TIMEOUT-RC@ ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ
    [: [: TIMEOUT-RUN-RC ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ

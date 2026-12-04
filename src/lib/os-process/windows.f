@@ -1,6 +1,6 @@
 \ os-process/windows.f - OS-PROCESS on Windows over KERNEL32 and ntdll. A pid
-\ is the child's process HANDLE, which WAIT-STATUS and a TRY-STATUS that sees
-\ the end close. A wait status is the POSIX exited form, the exit code shifted
+\ is the child's process HANDLE, which WAIT-STATUS, REAP-STATUS and a
+\ TRY-STATUS that sees the end close. A wait status is the POSIX exited form, the exit code shifted
 \ left 8.
 \ Each child SPAWN makes but a DETACHED one runs in a job of its own: made
 \ suspended and resumed once in the job, so every process it starts is in the
@@ -76,6 +76,8 @@ FUNCTION: SET-JOB SetInformationJobObject ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: JOIN-JOB AssignProcessToJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-JOB TerminateJobObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: END-PROCESS TerminateProcess ( n n -- i32 ) ;FUNCTION
+FUNCTION: PROCESS-TIMES GetProcessTimes ( n ^u8 ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MEMORY-INFO K32GetProcessMemoryInfo ( n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: RESUME ResumeThread ( n -- u32 ) ;FUNCTION
 FUNCTION: CTRL-HANDLER SetConsoleCtrlHandler ( n n -- i32 ) ;FUNCTION
 FUNCTION: EXIT-PROCESS ExitProcess ( n -- ) ;FUNCTION
@@ -560,23 +562,57 @@ private
    h CLOSE-CHILD
    buf STATUS! buf LE:U32@ ;
 
+\ A usage record: GetProcessTimes' creation, exit, kernel and user FILETIMEs,
+\ in 100 ns units, then PROCESS_MEMORY_COUNTERS, PeakWorkingSetSize in bytes
+\ 8 into it.
+16 constant KERNEL-AT
+24 constant USER-AT
+32 constant COUNTERS-AT
+72 constant COUNTERS-BYTES
+COUNTERS-AT 8 + constant PEAK-AT
+
+\ The ended child's wait status into buf and usage into use, its HANDLE and
+\ job closed: the HANDLE, or the cause negated.
+: ENDED ( n ^u8 ^u8 -- n ) {: h buf:^ use:^ :}
+   h buf EXIT-CODE 0= if FAILED exit then
+   h use use 8 + use KERNEL-AT + use USER-AT + PROCESS-TIMES
+   0= if FAILED exit then
+   h use COUNTERS-AT + COUNTERS-BYTES MEMORY-INFO 0= if FAILED exit then
+   buf STATUS!  h CLOSE-CHILD  h ;
+
 public
 \ Waits for the child to end and closes its HANDLE and job: its wait status,
 \ or the cause negated.
 : WAIT-STATUS ( n -- n )
    8 MEM:BYTES-ALLOC-LEN [: REAP ;] MEM:WITH-BYTES ;
 
-\ The HANDLE once the child ended, its wait status in the four bytes at buf
-\ and the HANDLE and job closed; 0 while it runs; else the cause negated.
-: TRY-STATUS ( n ^u8 -- n ) {: h buf:^ :}
+\ The HANDLE once the child ended, its wait status in the four bytes at the
+\ first buffer, its usage at the second and the HANDLE and job closed; 0 while
+\ it runs; else the cause negated.
+: TRY-STATUS ( n ^u8 ^u8 -- n ) {: h buf:^ use:^ :}
    h 0 WAIT-ONE {: got :}
    got WAIT-TIMEOUT = if 0 exit then
    got 0<> if FAILED exit then
-   h buf EXIT-CODE 0= if FAILED exit then
-   buf STATUS!  h CLOSE-CHILD  h ;
+   h buf use ENDED ;
 
-\ 0 until WAIT-STATUS or TRY-STATUS closes the HANDLE, ended child or not,
-\ as kill(pid, 0) answers for an unreaped one; then the negated ESRCH.
+\ TRY-STATUS that waits for the child to end.
+: REAP-STATUS ( n ^u8 ^u8 -- n ) {: h buf:^ use:^ :}
+   h INFINITE WAIT-ONE 0<> if FAILED exit then
+   h buf use ENDED ;
+
+COUNTERS-AT COUNTERS-BYTES + constant USAGE-CAP   \ bytes of a usage record
+
+\ The user and system CPU time, in ns, of a usage record a reap wrote.
+: USAGE-CPU ( ^u8 -- n ) {: use:^ :}
+   use KERNEL-AT + LE:U64@  use USER-AT + LE:U64@ +  100 * ;
+
+\ The peak working set, in KiB rounded up, of a usage record a reap wrote.
+: USAGE-PEAK ( ^u8 -- n ) {: use:^ :}
+   use PEAK-AT + LE:U64@ 1023 + 1024 / ;
+
+\ 0 until WAIT-STATUS, TRY-STATUS or REAP-STATUS closes the HANDLE, ended
+\ child or not, as kill(pid, 0) answers for an unreaped one; then the negated
+\ ESRCH.
 : ALIVE? ( n -- n )
    PROCESS-ID 0<> if 0 exit then
    FFI:ERRNO ERROR-INVALID-HANDLE = if OS-FILE:ESRCH negate exit then
