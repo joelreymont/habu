@@ -49,8 +49,12 @@
 \ of NZ-DIV or NZ-THROW where the callee's NORET.NONZERO marks that input and
 \ bit j of NZ-TAKEN is clear; otherwise it sets bit j of NZ-TAKEN. A cell at or
 \ under a value wider than one cell pairs inexactly: taken. A check starts with
-\ every input taken; SIG-INSTALL clears NZ-TAKEN as it seeds, so only a
-\ declared signature's inputs are ever marked.
+\ every input taken; SIG-INSTALL clears an input's NZ-TAKEN bit as it seeds it,
+\ so only a declared signature's inputs are ever marked.
+\ NZ-UNSET holds the inputs the run may still divide by or throw where the
+\ check cannot see: those untaken when a token leaves the rest of the body to
+\ the run (NZ-STOP), and those passed untaken to an input a callee's
+\ NORET.NONZERO leaves unsettled.
 \
 \ The linear discipline: counting concrete linear types on the stack misses a
 \ value copied or dropped while its type is still a var that later unifies
@@ -6833,13 +6837,15 @@ $7FFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER
 : XFER-RMASK ( n -- n ) XFER-RMASK-SHIFT rshift XFER-MASK-ALL and ;
 
 20 constant NONZERO-INPUTS
-: NONZERO-PACK ( n n -- n ) {: div:n throw:n :}
+: NONZERO-PACK ( n n n -- n ) {: div:n throw:n unset:n :}
    div XFER-MASK-ALL and
-   throw XFER-MASK-ALL and NONZERO-INPUTS lshift or ;
+   throw XFER-MASK-ALL and NONZERO-INPUTS lshift or
+   unset XFER-MASK-ALL and NONZERO-INPUTS 2 * lshift or ;
 
-: NONZERO-UNPACK ( n -- n n ) {: n:n :}
+: NONZERO-UNPACK ( n -- n n n ) {: n:n :}
    n XFER-MASK-ALL and
-   n NONZERO-INPUTS rshift XFER-MASK-ALL and ;
+   n NONZERO-INPUTS rshift XFER-MASK-ALL and
+   n NONZERO-INPUTS 2 * rshift XFER-MASK-ALL and ;
 
 : Q>XHAS ( n -- bool ) Q>FACTS CTL-THROW and 0 <> ;
 global
@@ -10069,13 +10075,14 @@ variable ROOT-SET-W
    SIG-CTL @ CTL-THROW or  dmask rmask XFER-PACK SIG-CTL ! ;
 
 
-\ The writer leaves out a tag with no input, so `nonzero 0 0` is rejected too.
+\ The writer leaves out a tag with no input, so `nonzero 0 0 0` is rejected too.
 : SIG-NONZERO-TAG ( str -- )
    {: ts:str :}
    SIG-NONZERO @ 0 <> IF ts SGBAD-SYNTAX! THEN
    ts SIG-MASK {: div:n :}
    ts SIG-MASK {: thr:n :}
-   div thr NONZERO-PACK {: nz:n :}
+   ts SIG-MASK {: unset:n :}
+   div thr unset NONZERO-PACK {: nz:n :}
    nz 0 = IF ts SGBAD-SYNTAX! THEN
    nz SIG-NONZERO ! ;
 
@@ -18740,8 +18747,10 @@ $C00 constant NORET-INIT-CAP
 \   SOURCE   for an export, the symbol of the word it is, through any
 \            re-exports (EXPORT-META-COPY); 0 when the symbol is its own word.
 \   NONZERO  the declared inputs every returning call divides by, bits 0-19,
-\            and throws, bits 20-39, bit j counted from the top as FLAG's
-\            masks are (NONZERO-PACK); an input past the 20th claims nothing.
+\            throws, bits 20-39, and the run may still divide by or throw
+\            past where the check left the body to it, bits 40-59; bit j
+\            counted from the top as FLAG's masks are (NONZERO-PACK); an
+\            input past the 20th claims nothing.
 $0 constant NORET-SYM-OFF
 $8 constant NORET-FLAG-OFF
 $10 constant NORET-SYMPREV-OFF
@@ -19220,7 +19229,7 @@ package CHECK
 \ The axiom of a word that divides by the inputs DIV and throws the inputs
 \ THROW, as a body's NORET.NONZERO masks.
 : NORET-NONZERO-AXIOM {: s:str flag:n div:n throw:n :}
-   s PE-SYM-OF s flag div throw NONZERO-PACK NORET-SYM-AXIOM ;
+   s PE-SYM-OF s flag div throw 0 NONZERO-PACK NORET-SYM-AXIOM ;
 
 \ The axiom of S, a word package PKG's private section holds.
 : NORET-PRIVATE-AXIOM {: pkg:str s:str flag:n :}
@@ -19950,10 +19959,12 @@ variable CURSYM
 1 constant NZ-MOVE
 SCRATCH{
 variable NZ-IN   variable NZ-TAKEN   variable NZ-DIV   variable NZ-THROW
+variable NZ-UNSET
 }SCRATCH
 
 : NZ-RESET ( -- )
-   NZ-OTHER NZ-IN !  XFER-MASK-ALL NZ-TAKEN !  0 NZ-DIV !  0 NZ-THROW ! ;
+   NZ-OTHER NZ-IN !  XFER-MASK-ALL NZ-TAKEN !  0 NZ-DIV !  0 NZ-THROW !
+   0 NZ-UNSET ! ;
 
 : NZ-MOVED ( -- ) NZ-MOVE NZ-IN ! ;
 
@@ -19972,24 +19983,33 @@ variable NZ-IN   variable NZ-TAKEN   variable NZ-DIV   variable NZ-THROW
    node NZ-SEED? {: seed:bool :}
    seed 0=  rest node P>REST R-RES =  and IF node EXIT THEN
    node rest P-COPY {: copy:n :}
-   seed IF CP-ARG i 0 0 CP-NEW copy P-PROOF! THEN
+   seed IF
+      CP-ARG i 0 0 CP-NEW copy P-PROOF!
+      NZ-TAKEN @  1 i lshift invert and  NZ-TAKEN !
+   THEN
    copy ;
 
 : NZ-SEED ( -- )
-   DCUR @ 0 NZ-SEED-ROW DCUR !
-   0 NZ-TAKEN ! ;
+   XFER-MASK-ALL NZ-TAKEN !
+   DCUR @ 0 NZ-SEED-ROW DCUR ! ;
 
 \ Whether MARKS has input I always divided by, and always thrown.
 : NZ-MARKS ( n n -- bool bool ) {: i:n marks:n :}
    marks i rshift 1 and 0 <>
    marks NONZERO-INPUTS i + rshift 1 and 0 <> ;
 
-\ Sets bit BIT of NZ-DIV and NZ-THROW where MARKS marks input I; true when
-\ either is set.
+\ Whether MARKS leaves input I unsettled.
+: NZ-UNSET? ( n n -- bool ) {: i:n marks:n :}
+   marks NONZERO-INPUTS 2 * i + rshift 1 and 0 <> ;
+
+\ Sets bit BIT of NZ-DIV, NZ-THROW and NZ-UNSET where MARKS marks input I; true
+\ when divided by or thrown, as the load's callee may take an unsettled input.
 : NZ-MARK ( n n n -- bool ) {: bit:n i:n marks:n :}
    i marks NZ-MARKS {: div:bool thr:bool :}
+   i marks NZ-UNSET? {: unset:bool :}
    div IF NZ-DIV @ bit or NZ-DIV ! THEN
    thr IF NZ-THROW @ bit or NZ-THROW ! THEN
+   unset IF NZ-UNSET @ bit or NZ-UNSET ! THEN
    div thr or ;
 
 \ Input j, popped as the callee's input i, exactly paired or not.
@@ -20010,12 +20030,23 @@ variable NZ-IN   variable NZ-TAKEN   variable NZ-DIV   variable NZ-THROW
    row R-RES {: node:n :}
    node  exact node NZ-PLAIN? and ;
 
+\ Runs at every step once UNSEEN is set; NZ-TAKEN only grows, so only the
+\ step of the token that left the body adds inputs.
+: NZ-STOP ( -- )
+   UNSEEN @ 0= IF EXIT THEN
+   NZ-TAKEN @ invert XFER-MASK-ALL and  NZ-UNSET @ or  NZ-UNSET ! ;
+
 \ The transition of the token just walked.
 : NZ-STEP ( -- )
+   NZ-STOP
    NZ-IN @ NZ-OTHER = IF XFER-MASK-ALL NZ-TAKEN ! THEN ;
 
 \ The masks NORET.NONZERO records for the body just walked.
-: NZ-FACT ( -- n ) NZ-DIV @ NZ-THROW @ NONZERO-PACK ;
+: NZ-FACT ( -- n ) NZ-DIV @ NZ-THROW @ NZ-UNSET @ NONZERO-PACK ;
+
+\ The masks NORET.NONZERO records for a body left at a token: only the
+\ unsettled inputs, as the walk past the token rests on effects it did not see.
+: NZ-LEFT-FACT ( -- n ) 0 0 NZ-UNSET @ NONZERO-PACK ;
 
 \ ---- a literal 0 at an input the callee always divides by or throws --------
 \ A zero divisor has no quotient, and 0 means no error, so `0 throw` always
@@ -20034,15 +20065,15 @@ variable NZ-IN   variable NZ-TAKEN   variable NZ-DIV   variable NZ-THROW
    c EN.TAG @ EN-CON <> IF RES-FALSE EXIT THEN
    c EN.A @ INT-FAM? ;
 
-\ True when NODE, the callee's input I under MARKS, holds a literal 0 at a marked
-\ input; then the call is rejected. An opaque callee may lack a mark the load sets.
+\ True, rejecting the call, when NODE, the callee's input I under MARKS, is a
+\ literal 0 at a marked input; a 0 at an unsettled one is left to the run.
 : ZERO-AT? ( n n n -- bool ) {: node:n i:n marks:n :}
    node P>PROOF {: pf:n :}
    pf CP-LIT? 0= IF RES-FALSE EXIT THEN
    pf CP-ID 0 <> IF RES-FALSE EXIT THEN
    i marks NZ-MARKS {: div:bool thr:bool :}
    div thr or 0= IF
-      CTL-FLAGS-CUR CTL-OPAQUE and 0 <> IF
+      CTL-FLAGS-CUR CTL-OPAQUE and 0 <>  i marks NZ-UNSET? and IF
          CURSYM @ CHECKER-FIND-USIG-SYM IF
             FEP @ E-DIN@ i EN-INT-AT? IF DW-ZERO LEFT-CALL! THEN
          THEN

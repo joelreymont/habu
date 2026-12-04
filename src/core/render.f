@@ -797,14 +797,15 @@ LOCSHOW-INSTALL
    s" throws " EMIT-STR  ctl XFER-DMASK RNUM  32 EMIT1  ctl XFER-RMASK RNUM  32 EMIT1 ;
 
 
-\ checker.f NORET.NONZERO n as the tag `nonzero D T` appended at TEXT-LEN, D
-\ the divisor and T the thrown inputs' mask; 0 appends nothing.
+\ checker.f NORET.NONZERO n as the tag `nonzero D T U` appended at TEXT-LEN, D
+\ the divisor, T the thrown and U the unsettled inputs' mask; 0 appends nothing.
 : REND-NONZERO ( n -- str )
    {: n:n :}
    1 DEST !
    n 0 <> IF
-      n NONZERO-UNPACK {: div:n thr:n :}
+      n NONZERO-UNPACK {: div:n thr:n unset:n :}
       s" nonzero " EMIT-STR  div RNUM  32 EMIT1  thr RNUM  32 EMIT1
+      unset RNUM  32 EMIT1
    THEN
    0 DEST !  TEXT TEXT-LEN @ >str ;
 

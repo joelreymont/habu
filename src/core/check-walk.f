@@ -1699,13 +1699,14 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       THEN
       sym CK-CLOSE!
    THEN
-   \ A body left at a token: recorded so a caller binds and a duplicate is rejected,
-   \ with the may-claims the walk saw, CTL-OPAQUE for those it did not, and
-   \ CTL-MAYDEAD: the rest may never return.
+   \ A body left at a token is recorded for callers and duplicates, with the
+   \ may-claims seen, CTL-OPAQUE and CTL-MAYDEAD for the rest, and unsettled inputs.
    dup VERDICT-DEFERRED =  UNSEEN @ 0 <>  and  NMU @ 0 >  and  CHECK-SIG? and
    TORDER-ACTIVE @ TORDER-PARENT-GATE < and IF
       NMA @ NMU @ >str CHECK-REC-ADMIT
-      NMA @ NMU @ >str INHSET @ CTL-OPAQUE or CTL-MAYDEAD or NORET-ADD
+      NMA @ NMU @ >str CHECKER-RECORD-SYM {: lsym:n :}
+      lsym  INHSET @ CTL-OPAQUE or CTL-MAYDEAD or  0 0  lsym NORET-CREATES@
+      NZ-LEFT-FACT NORET-ADD-CREATES
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and

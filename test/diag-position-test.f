@@ -2747,9 +2747,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    4 s" drop" 6 19 184 188 MAYDIE-AT
    s" E-DEAD-CODE" s" :6:19" 70 LOADED-AT ;
 
-\ The check cannot follow MADE, so it does not know whether DV divides by what it
-\ takes: the load decides a literal 0 handed to DV or to a word that hands it on.
-\ No load marks ID's type variable, so the check judges W.
+\ The load decides a 0 handed to DV or passed on to it: the check cannot follow
+\ MADE. It judges W (no load marks a type variable) and SU (ST stores first).
 : TEST-ZERO-LEFT ( -- )
    s" a literal 0 handed to a body left to the run" T-LABEL
    SB-RESET
@@ -2760,13 +2759,32 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : U ( -- n ) 1 0 V ;" SB-APPEND LF+
    s" : ID ( t -- t ) MADE ;" SB-APPEND LF+
    s" : W ( -- n ) 0 ID ;" SB-APPEND LF+
+   s" variable HELD  : ST ( n -- ) HELD ! MADE ;" SB-APPEND LF+
+   s" : SU ( -- ) 0 ST ;" SB-APPEND LF+
    s" zero-left.f" FIXTURE!
    s" --verify-only" 0 CHECK-EXIT
-   GJA-LINE# @ 4 T=
+   GJA-LINE# @ 5 T=
    2 s" code" s" W-CHECK-DEFERRED" FIELD=
    2 s" message" s" only the run can tell whether `V` divides by or throws its 0" FIELD-HAS
    2 s" V" 5 18 121 122 AT
+   4 s" MADE" 8 37 204 208 AT
    s" E-DIV-ZERO" s" :5:18" 70 LOADED-AT ;
+
+\ The load's L may take X's input before X divides: the check defers USE.
+: TEST-ZERO-UNSETTLED ( -- )
+   s" a literal 0 passed to an input a body left to the run may take" T-LABEL
+   SB-RESET
+   s\" : GEN ( -- ) s\" : MADE ( -- ) ;\" evaluate-closed ;" SB-APPEND LF+
+   s" GEN" SB-APPEND LF+
+   s" : L ( n -- ) MADE drop ;" SB-APPEND LF+
+   s" : X ( n -- n ) dup L 7 swap / ;" SB-APPEND LF+
+   s" : USE ( -- n ) 0 X ;" SB-APPEND LF+
+   s" zero-unsettled.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 4 T=
+   3 s" code" s" W-CHECK-DEFERRED" FIELD=
+   3 s" message" s" only the run can tell whether `X` divides by or throws its 0" FIELD-HAS
+   3 s" X" 5 18 129 130 AT ;
 
 \ The check, which compiles nothing, names a mixed-case private twin as the
 \ load does: as its declaration spells it, never folded.
@@ -5274,6 +5292,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
+   TEST-ZERO-UNSETTLED
    TEST-CONTROL-ORPHAN
    TEST-CONTROL-REASON
    TEST-SECOND-ELSE

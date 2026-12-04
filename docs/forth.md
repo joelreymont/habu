@@ -2744,7 +2744,9 @@ sections above.
   local or does more than the parameter's type states; and, for it and for every
   word that calls it, a tick where its signature has a type variable, a call that
   leaves such a variable open, types it with anything but a plain scalar or hands a
-  literal 0 to an integer it takes, and a `catch` of a quotation that calls it.
+  literal 0 to an integer it has not taken where the check stops, or hands on
+  untaken to such an input of a word it calls, and a `catch` of a quotation that
+  calls it.
 - **A text-generating definer can declare its product with `generates:`.** At
   top level, after the definer, `generates: D ( effect )` assigns every word
   D makes that effect, as `does>` does. `FUNCTION:` and `CALLBACK:` instead
