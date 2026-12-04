@@ -179,6 +179,10 @@ and a field typed with `q` takes only pointers made there.
   (`idx`, `len`, `fd`) never widen. Booleans are real `bool`s: `true`, `false` or a
   comparison, never a raw `0`/`-1`; a `bool` never passes as `n`, so convert
   it with `bool>n` (-1 or 0).
+- `=` and `<>` compare two values of one family one cell wide, opaque or of
+  one field (`NEWTYPE meters n`), by their cell: `( ticket ticket -- bool ) =`
+  certifies; two families, a family and its base, `bool bool`, ENUM, SUMTYPE
+  and `BUFFER` records and wider values are `E-MISMATCH`.
 - `nullable<a>` (`src/lib/adt/nullable.f`) is one cell, an address or zero:
   `NULLABLE:SOME ( ^a -- nullable<a> )`, `NULLABLE:NONE`, and `MATCH
   nullable` with `none` and `some` arms reaches the address. Zero-filled

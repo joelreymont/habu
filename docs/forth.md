@@ -566,6 +566,13 @@ multi-cell type rationale is `docs/design.md` "Types".
 - `NEWTYPE name` registers an opaque nominal cell family, with no
   closer. `NEWTYPE name base`, the base spelled on the name's line, makes the
   family as wide as the base and a type apart from it (`NEWTYPE path str`).
+  `=` and `<>` take two values of one family one cell wide that is opaque (a
+  bare NEWTYPE, a DEFTYPE, a fieldless STRUCTURE) or holds one field that is
+  no `BUFFER` (a NEWTYPE or DEFTYPE over a one-cell base, a one-field
+  STRUCTURE), and compare their cells, so one over `r` compares bits
+  (`: SAME? ( ticket ticket -- bool ) = ;`); two families, a family and its
+  base, ENUM and SUMTYPE values, linear values and wider ones are
+  `E-MISMATCH`.
   `NEWTYPE name<a,b>` declares two type parameters and takes no base. `SUMTYPE`,
   `STRUCTURE`, and full `ENUM` use the same header syntax. The count
   stays internal; payload types bind the listed names by declaration order.

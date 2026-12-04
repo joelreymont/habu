@@ -335,6 +335,10 @@ SUITE stored-type-param
    test/compiler/stored-type-param.f
 ;SUITE
 
+SUITE newtype-compare
+   test/compiler/newtype-compare.f
+;SUITE
+
 SUITE width-type
    test/compiler/width-type.f
 ;SUITE

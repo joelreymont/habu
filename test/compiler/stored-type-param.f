@@ -324,8 +324,8 @@ private
    ARM
    [: s" : STORED-R24 ( ^STORED:turn ^STORED:node -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`=` takes n n or ^a ^a; the stack holds ^stored:turn ^stored:node\"" HAS?
-   S\" \"label\":\"takes n n or ^a ^a\"" HAS?
+   S\" \"message\":\"`=` takes n n or ^a ^a or a a; the stack holds ^stored:turn ^stored:node\"" HAS?
+   S\" \"label\":\"takes n n or ^a ^a or a a\"" HAS?
    S\" \"expected\":\"^stored:node ^stored:node\",\"found\":\"^stored:turn ^stored:node\"" HAS?
    S\" \"help\":\"give `=` ^stored:node ^stored:node: convert or replace the value before it\"" HAS?
    DISARM ;
