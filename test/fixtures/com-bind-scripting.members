@@ -1,0 +1,9 @@
+IDriveCollection.Count
+IFileCollection.Count
+IFileSystem3.BuildPath
+IFileSystem3.Drives
+IFileSystem3.FolderExists
+IFileSystem3.GetFolder
+IFileSystem3.GetTempName
+IFolder.Files
+IFolder.Name

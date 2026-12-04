@@ -1,0 +1,454 @@
+\ E2E of tools/com-bind.f and its bindings: test/fixtures/com-bind-scripting.f,
+\ written from scrrun.dll and com-bind-scripting.members beside it, called on
+\ a Scripting.FileSystemObject, then the tool spawned on manifests under
+\ TMPDIR naming members of scrrun.dll, ieframe.dll and a type library made
+\ there. Windows only: run it with the Windows hb's --load from the tree's
+\ root with TMPDIR set; it needs COM, so it runs in no suite. Fails on: a
+\ vtable slot read from the wrong interface of the chain; a BSTR, bool or
+\ integer argument or answer staged or read wrong; an interface answered as
+\ another; a property put not reaching its slot; a cast through QUERY with a
+\ wrong IID; the fixture not what the tool writes; a written file that does
+\ not load, as when a type and a constant share a name or an enum member
+\ named And shadows the `and` a body calls; a manifest line with no dot, a
+\ library COM cannot open, a member with an unmapped type, an [in, out]
+\ parameter other than a VARIANT, an enum of another library, two words
+\ Habu reads as one, a name --strip leaves that Habu cannot declare or an
+\ enum member's constant no definition can take not rejected before the
+\ file is written; a missing library file not named as missing.
+HB-TARGET-WINDOWS? ?TARGET
+require src/lib/com.f
+require src/lib/com-typelib.f
+require src/lib/arena.f
+require src/lib/engine-candidate.f
+require src/lib/ffi-abi.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/le.f
+require src/lib/process.f
+require src/lib/process-command.f
+require src/lib/string.f
+require src/lib/vector.f
+require src/lib/test/assert.f
+require test/fixtures/com-bind-scripting.f
+
+package COM-BIND-TEST
+private
+
+using SCRIPTING
+
+GUID: FSO-CLSID {0D43FE01-F093-11CF-8940-00A0C9054228}
+GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
+
+: FSO ( ^ARENA:arena -- COM:unknown )
+   FSO-CLSID UNKNOWN-IID COM:CREATE-INSTANCE ;
+
+: WINDOWS ( -- str ) s" C:\Windows" ;
+
+: TEST-PATHS ( ^ARENA:arena file-system3 -- )
+   {: a:^ fs:file-system3 :}
+   s" BuildPath of a and b answers a\b" T-LABEL
+   a fs s" a" s" b" FILE-SYSTEM3-BUILD-PATH s" a\b" T$=
+   s" FolderExists of C:\Windows answers true" T-LABEL
+   a fs WINDOWS FILE-SYSTEM3-FOLDER-EXISTS TTRUE
+   s" FolderExists of a missing folder answers false" T-LABEL
+   a fs s" C:\Windows\com-bind-missing" FILE-SYSTEM3-FOLDER-EXISTS TFALSE
+   s" GetTempName answers a name ending .tmp" T-LABEL
+   a fs FILE-SYSTEM3-GET-TEMP-NAME s" .tmp" STR:ENDS-WITH? TTRUE ;
+
+: TEST-FOLDER ( ^ARENA:arena file-system3 -- )
+   {: a:^ fs:file-system3 :}
+   a fs WINDOWS FILE-SYSTEM3-GET-FOLDER {: f:folder :}
+   s" GetFolder of C:\Windows answers a folder named Windows" T-LABEL
+   a f FOLDER-GET-NAME s" Windows" T$=
+   s" C:\Windows's Files count above 0" T-LABEL
+   a a f FOLDER-GET-FILES FILE-COLLECTION-GET-COUNT 0 > TTRUE
+   s" Drives' Count is above 0" T-LABEL
+   a a fs FILE-SYSTEM3-GET-DRIVES DRIVE-COLLECTION-GET-COUNT 0 > TTRUE ;
+
+\ A folder made under TMPDIR, renamed through the Name put.
+: TEST-RENAME ( ^ARENA:arena file-system3 -- )
+   {: a:^ fs:file-system3 :}
+   s" TMPDIR" GETENV {: tmp:str :}
+   a fs FILE-SYSTEM3-GET-TEMP-NAME {: old:str :}
+   a fs FILE-SYSTEM3-GET-TEMP-NAME {: new:str :}
+   a fs tmp old FILE-SYSTEM3-BUILD-PATH {: from:str :}
+   a fs tmp new FILE-SYSTEM3-BUILD-PATH {: to:str :}
+   from FS:MAKE-DIR
+   a a fs from FILE-SYSTEM3-GET-FOLDER new FOLDER-SET-NAME
+   s" Name put renames the folder" T-LABEL
+   a fs to FILE-SYSTEM3-FOLDER-EXISTS
+   a fs from FILE-SYSTEM3-FOLDER-EXISTS 0= and TTRUE
+   to FS:REMOVE-DIR ;
+
+: TEST-CASTS ( ^ARENA:arena COM:unknown -- )
+   {: a:^ u:COM:unknown :}
+   s" >FOLDER of a FileSystemObject throws E-COM" T-LABEL
+   [: a u >FOLDER drop ;] COM:E-COM TTHROWSQ
+   s" >FILE-COLLECTION of a FileSystemObject throws E-COM" T-LABEL
+   [: a u >FILE-COLLECTION drop ;] COM:E-COM TTHROWSQ
+   s" >DRIVE-COLLECTION of a FileSystemObject throws E-COM" T-LABEL
+   [: a u >DRIVE-COLLECTION drop ;] COM:E-COM TTHROWSQ ;
+
+: RUN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a FSO {: u:COM:unknown :}
+   a u >FILE-SYSTEM3 {: fs:file-system3 :}
+   a fs TEST-PATHS
+   a fs TEST-FOLDER
+   a fs TEST-RENAME
+   a u TEST-CASTS ;
+
+;using
+
+: SCRRUN ( -- str ) s" C:\Windows\System32\scrrun.dll" ;
+
+: IEFRAME ( -- str ) s" C:\Windows\System32\ieframe.dll" ;
+
+\ The path of the name under TMPDIR, in the arena.
+: TMP-PATH ( ^ARENA:arena str -- str )
+   {: a:^ name:str :}
+   a PATH-CAP ARENA:ALLOC drop {: buf:^ :}
+   s" TMPDIR" GETENV name buf FS:JOIN-PATH {: n:n :}
+   buf n >str ;
+
+\ Runs the tool from the tree's root on the manifest, the library and the
+\ strip prefix, writing OUT; answers its exit code.
+: BIND-RUN ( CMD:command str str str str -- CMD:command n )
+   {: lib:str manifest:str strip:str out:str :}
+   CMD:RESET
+   s" --load" CMD:ARG+ s" tools/com-bind.f" CMD:ARG+ s" --" CMD:ARG+
+   s" --typelib" CMD:ARG+ lib CMD:ARG+
+   s" --manifest" CMD:ARG+ manifest CMD:ARG+
+   s" --package" CMD:ARG+ s" SCRIPTING" CMD:ARG+
+   s" --strip" CMD:ARG+ strip CMD:ARG+
+   s" -o" CMD:ARG+ out CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+\ Loads the file in a fresh hb from the tree's root; answers its exit code.
+: LOAD-RUN ( CMD:command str -- CMD:command n )
+   {: path:str :}
+   CMD:RESET
+   s" --load" CMD:ARG+ path CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+\ The file's bytes, in the arena.
+: FILE$ ( ^ARENA:arena str -- str )
+   {: a:^ path:str :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   path v FS:READ-FILE+ drop
+   v VEC:BYTES ;
+
+LIBRARY oleaut32.dll
+FUNCTION: NEW-TYPELIB CreateTypeLib2 ( n n ^u8 -- i32 ) ;FUNCTION
+
+CAST: UNKNOWN>N ( COM:unknown -- n )
+
+GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
+GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
+GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
+
+3 constant SYS-WIN64
+\ FUNCDESC, VARDESC and ELEMDESC numbers COM does not publish.
+1 constant FUNC-PURE-VIRTUAL
+1 constant INVOKE-FUNC
+4 constant CC-STDCALL
+2 constant VAR-CONST
+25 constant VT-HRESULT
+26 constant VT-PTR
+29 constant VT-USERDEFINED
+1 constant FLAG-IN
+2 constant FLAG-OUT
+8 constant FLAG-RETVAL
+\ ICreateTypeLib's vtable byte offsets.
+24 constant NEW-INFO-SLOT
+32 constant LIB-NAME-SLOT
+48 constant LIB-GUID-SLOT
+96 constant SAVE-SLOT
+\ ICreateTypeInfo's.
+24 constant GUID-SLOT
+64 constant ADD-REF-SLOT
+72 constant ADD-FUNC-SLOT
+80 constant ADD-IMPL-SLOT
+112 constant ADD-VAR-SLOT
+120 constant FUNC-NAMES-SLOT
+128 constant VAR-NAME-SLOT
+200 constant LAY-OUT-SLOT
+
+: PROBE-PATH ( ^ARENA:arena -- str ) s" com-bind-probe.tlb" TMP-PATH ;
+
+\ n zeroed bytes, n a whole number of cells.
+: ZEROS ( ^ARENA:arena n -- ^u8 )
+   {: a:^ n:n :}
+   a n ARENA:ALLOC drop {: p:^ :}
+   n 0 ?do 0 p i + CELL-VIEW ! 1 cells +loop
+   p ;
+
+\ A new ICreateTypeInfo of the library for a type of the name and TYPEKIND.
+: NEW-INFO ( ^ARENA:arena COM:unknown str n -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str kind:n :}
+   a COM:OUT-SLOT {: out:^ :}
+   a lib NEW-INFO-SLOT 3 COM:METHOD a name COM:>BSTR COM:PASS
+   kind COM:PASS out FFI:>CELL COM:PASS COM:DONE
+   out @ ;
+
+: LAY-OUT ( ^ARENA:arena COM:unknown -- )
+   LAY-OUT-SLOT 0 COM:METHOD COM:DONE ;
+
+\ The HREFTYPE by which the new type refers to the type `ti`.
+: REF ( ^ARENA:arena COM:unknown COM:unknown -- n )
+   {: a:^ info:COM:unknown ti:COM:unknown :}
+   a 8 ZEROS {: out:^ :}
+   a info ADD-REF-SLOT 2 COM:METHOD ti UNKNOWN>N COM:PASS
+   out FFI:>CELL COM:PASS COM:DONE
+   out LE:U32@ ;
+
+\ The ITypeInfo of the type of the name in the library at the path.
+: LIB-TYPE ( ^ARENA:arena str str -- COM:unknown )
+   {: a:^ path:str name:str :}
+   a a path COM:LOAD-TYPELIB name COM:FIND-TYPE drop ;
+
+\ The ELEMDESC at p: its TYPEDESC's union cell and VARTYPE, then its
+\ PARAMFLAGs.
+: ELEM! ( n n n ^u8 -- )
+   {: u:n vt:n flags:n p:^ :}
+   u p CELL-VIEW !
+   vt p 8 + LE:U16!
+   flags p 24 + LE:U16! ;
+
+\ The new type's i-th function, pure virtual and answering an HRESULT, with
+\ n parameters whose ELEMDESCs are at ps, then its and their names.
+: ADD-FUNC ( ^ARENA:arena COM:unknown n ^u8 n ^u8 -- )
+   {: a:^ info:COM:unknown i:n ps:^ n:n names:^ :}
+   a 88 ZEROS {: f:^ :}
+   i 1+ f LE:U32!
+   ps FFI:>CELL f 16 + CELL-VIEW !
+   FUNC-PURE-VIRTUAL f 24 + LE:U32!
+   INVOKE-FUNC f 28 + LE:U32!
+   CC-STDCALL f 32 + LE:U32!
+   n f 36 + LE:U16!
+   VT-HRESULT f 56 + LE:U16!
+   a info ADD-FUNC-SLOT 2 COM:METHOD i COM:PASS f FFI:>CELL COM:PASS COM:DONE
+   a info FUNC-NAMES-SLOT 3 COM:METHOD i COM:PASS names FFI:>CELL COM:PASS
+   n 1+ COM:PASS COM:DONE ;
+
+\ The names' BSTRs, in order.
+: NAMES ( ^ARENA:arena str str str -- ^u8 )
+   {: a:^ x:str y:str z:str :}
+   a 24 ZEROS {: p:^ :}
+   a x COM:>BSTR p CELL-VIEW !
+   a y COM:>BSTR p 8 + CELL-VIEW !
+   a z COM:>BSTR p 16 + CELL-VIEW !
+   p ;
+
+\ enum `name` { `member` = 1 }.
+: PROBE-ENUM ( ^ARENA:arena COM:unknown str str -- COM:unknown )
+   {: a:^ lib:COM:unknown name:str member:str :}
+   a lib name COM:TKIND-ENUM NEW-INFO {: info:COM:unknown :}
+   a 24 ZEROS {: v:^ :}
+   COM:VT-I4 v LE:U16!  1 v 8 + LE:U32!
+   a 64 ZEROS {: d:^ :}
+   v FFI:>CELL d 16 + CELL-VIEW !
+   COM:VT-I4 d 32 + LE:U16!
+   VAR-CONST d 60 + LE:U32!
+   a info ADD-VAR-SLOT 2 COM:METHOD 0 COM:PASS d FFI:>CELL COM:PASS COM:DONE
+   a info VAR-NAME-SLOT 2 COM:METHOD 0 COM:PASS a member COM:>BSTR COM:PASS
+   COM:DONE
+   a info LAY-OUT
+   a info TYPE-INFO-IID COM:QUERY ;
+
+\ HRESULT Get([in] ProbeMode mode, [out, retval] short* value).
+: PROBE-GET ( ^ARENA:arena COM:unknown n -- )
+   {: a:^ info:COM:unknown mode:n :}
+   a 16 ZEROS {: short:^ :}
+   COM:VT-I2 short 8 + LE:U16!
+   a 64 ZEROS {: ps:^ :}
+   mode VT-USERDEFINED FLAG-IN ps ELEM!
+   short FFI:>CELL VT-PTR FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
+   a info 0 ps 2 a s" Get" s" mode" s" value" NAMES ADD-FUNC ;
+
+\ HRESULT `name`([in] value) as the i-th function, value of the type `ref`
+\ refers to.
+: PROBE-TAKES ( ^ARENA:arena COM:unknown n str n -- )
+   {: a:^ info:COM:unknown i:n name:str ref:n :}
+   a 32 ZEROS {: ps:^ :}
+   ref VT-USERDEFINED FLAG-IN ps ELEM!
+   a info i ps 1 a name s" value" s" " NAMES ADD-FUNC ;
+
+\ The HREFTYPE by which `info` refers to a new enum of the library, of
+\ the one member.
+: ENUM-REF ( ^ARENA:arena COM:unknown COM:unknown str str -- n )
+   {: a:^ info:COM:unknown lib:COM:unknown name:str member:str :}
+   a info  a lib name member PROBE-ENUM  REF ;
+
+\ interface IProbeCell : IUnknown. Get takes ProbeMode, whose And is
+\ written before the helpers' `and`; Compare scrrun's CompareMethod; Loop
+\ and Digit enums whose members Do and _1 no constant name can take.
+: PROBE-IFACE ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" IProbeCell" COM:TKIND-INTERFACE NEW-INFO {: info:COM:unknown :}
+   a info GUID-SLOT 1 COM:METHOD PROBE-IID FFI:>CELL COM:PASS COM:DONE
+   a info a s" C:\Windows\System32\stdole2.tlb" s" IUnknown" LIB-TYPE REF {: base:n :}
+   a info ADD-IMPL-SLOT 2 COM:METHOD 0 COM:PASS base COM:PASS COM:DONE
+   a info  a info lib s" ProbeMode" s" And" ENUM-REF  PROBE-GET
+   a info 1 s" Compare"  a info a SCRRUN s" CompareMethod" LIB-TYPE REF
+   PROBE-TAKES
+   a info 2 s" Loop"  a info lib s" ProbeLoop" s" Do" ENUM-REF  PROBE-TAKES
+   a info 3 s" Digit"  a info lib s" ProbeDigit" s" _1" ENUM-REF  PROBE-TAKES
+   a info LAY-OUT ;
+
+\ Names the library ComBindProbe, makes its types and saves it.
+: PROBE-TYPES ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib LIB-NAME-SLOT 1 COM:METHOD a s" ComBindProbe" COM:>BSTR COM:PASS
+   COM:DONE
+   a lib LIB-GUID-SLOT 1 COM:METHOD PROBE-LIBID FFI:>CELL COM:PASS COM:DONE
+   a lib PROBE-IFACE
+   a lib SAVE-SLOT 0 COM:METHOD COM:DONE ;
+
+\ Writes the probe type library under TMPDIR; a failing HRESULT fails the
+\ case and stops it.
+: PROBE-LIB ( ^ARENA:arena -- )
+   {: a:^ :}
+   a COM:OUT-SLOT {: out:^ :}
+   s" CreateTypeLib2 makes the probe type library" T-LABEL
+   SYS-WIN64 a a PROBE-PATH COM:>BSTR out BYTE-VIEW NEW-TYPELIB {: hr:n :}
+   hr 0 T=
+   hr 0<> if exit then
+   s" the probe type library's types are made and saved" T-LABEL
+   [: a out @ PROBE-TYPES ;] catch 0 T= ;
+
+: TEST-FIXTURE ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a s" com-bind-fixture.f" TMP-PATH {: out:str :}
+   SCRRUN s" test/fixtures/com-bind-scripting.members" s" I" out BIND-RUN
+   s" the tool writes the fixture's manifest" T-LABEL 0 T=
+   s" the tool writes the committed fixture's bytes" T-LABEL
+   a out FILE$ a s" test/fixtures/com-bind-scripting.f" FILE$ T$=
+   out FS:REMOVE-FILE ;
+
+\ Runs the tool on the manifest's text with the strip prefix and checks it is
+\ rejected with `rc`, printing `want`, and writes no file.
+: REJECTS ( CMD:command ^ARENA:arena str str str n str -- CMD:command )
+   {: a:^ lib:str text:str strip:str rc:n want:str :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   manifest text FS:WRITE-ALL
+   lib manifest strip out BIND-RUN {: got:n :}
+   CMD:ERR$ want STR:CONTAINS? TTRUE
+   got rc T=
+   out FS:EXISTS? {: wrote:bool :}
+   wrote TFALSE
+   wrote if out FS:REMOVE-FILE then
+   manifest FS:REMOVE-FILE ;
+
+\ Checks the written file holds `want` and loads, showing why it does not;
+\ then removes it.
+: LOADS ( CMD:command ^ARENA:arena str str -- CMD:command )
+   {: a:^ out:str want:str :}
+   a out FILE$ want STR:CONTAINS? TTRUE
+   out LOAD-RUN {: rc:n :}
+   rc 0 T=
+   rc 0<> if CMD:ERR$ type cr then
+   out FS:REMOVE-FILE ;
+
+\ Runs the tool on the manifest's text with the strip prefix and checks it
+\ writes a file holding `want`, which loads.
+: WRITES ( CMD:command ^ARENA:arena str str str str -- CMD:command )
+   {: a:^ lib:str text:str strip:str want:str :}
+   a s" com-bind-case.members" TMP-PATH {: manifest:str :}
+   a s" com-bind-case.f" TMP-PATH {: out:str :}
+   manifest text FS:WRITE-ALL
+   lib manifest strip out BIND-RUN {: got:n :}
+   out FS:EXISTS? {: wrote:bool :}
+   wrote TTRUE
+   wrote if a out want LOADS then
+   got 0 T=
+   manifest FS:REMOVE-FILE ;
+
+\ IWebBrowser2.ExecWB's last parameter is an [in, out, optional] VARIANT*.
+: TEST-IN-OUT ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   s" an [in, out] VARIANT is taken as the caller's value, not answered" T-LABEL
+   a IEFRAME s\" IWebBrowser2.ExecWB\n" s" I"
+   s" WEB-BROWSER2-EXEC-WB ( ^ARENA:arena web-browser2 n n ^COM:value ^COM:value -- )"
+   WRITES
+   s" an [in, out] parameter other than a VARIANT is rejected" T-LABEL
+   a IEFRAME s\" IWebBrowser2.ClientToWindow\n" s" I" 65
+   s" :1: `IWebBrowser2.ClientToWindow` has a parameter of a type no binding maps" REJECTS
+   s" the rejection notes the parameter as in, out" T-LABEL
+   CMD:ERR$ s" , in, out" STR:CONTAINS? TTRUE ;
+
+\ IFileSystem stripped of IFile is the type `system`, and FileAttribute's
+\ System the constant SYSTEM.
+: TEST-REPEATS ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   s" a type name and a word spelled alike are written, and the file loads" T-LABEL
+   a SCRRUN s\" IFileSystem.BuildPath\nIFolder.Attributes\n" s" IFile"
+   s" 4 constant SYSTEM" WRITES
+   s" two words Habu reads as one are rejected naming both lines" T-LABEL
+   a IEFRAME s\" IShellNameSpace.Root\nIShellNameSpace.SetRoot\n" s" I" 65
+   s" :2: `IShellNameSpace.SetRoot` writes `SHELL-NAME-SPACE-SET-ROOT`" REJECTS
+   s" the repeat's note names the first line" T-LABEL
+   CMD:ERR$ s" as `SHELL-NAME-SPACE-SET-ROOT` for line 1: `IShellNameSpace.Root`"
+   STR:CONTAINS? TTRUE ;
+
+\ IProbeCell.Get reads a short with `and` and `xor`; ProbeMode's And is a
+\ public AND written before it.
+: TEST-PROBE ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   a PROBE-PATH {: lib:str :}
+   s" an enum member named And leaves the bodies' words alone: the file loads" T-LABEL
+   a lib s\" IProbeCell.Get\n" s" I" s" 1 constant AND" WRITES
+   s" an enum of another library is rejected naming it" T-LABEL
+   a lib s\" IProbeCell.Compare\n" s" I" 65
+   s" :1: `IProbeCell.Compare` has a parameter of a type the library does not declare: enum CompareMethod"
+   REJECTS
+   s" an enum member whose constant is a keyword is rejected at its line" T-LABEL
+   a lib s\" IProbeCell.Loop\n" s" I" 65
+   s" :1: `IProbeCell.Loop` writes the constant for `Do` as `DO`, a keyword or a number" REJECTS
+   s" an enum member whose constant reads as a number is rejected at its line" T-LABEL
+   a lib s\" IProbeCell.Digit\n" s" I" 65
+   s" :1: `IProbeCell.Digit` writes the constant for `_1` as `1`, a keyword or a number" REJECTS
+   s" a --strip leaving a name Habu reserves is rejected at its line" T-LABEL
+   a lib s\" IProbeCell.Get\n" s" IProbe" 65
+   s" :1: `IProbeCell.Get` names interface `IProbeCell`, which strips to `cell`, a name Habu reserves" REJECTS
+   lib FS:EXISTS? if lib FS:REMOVE-FILE then ;
+
+: TEST-REJECTIONS ( CMD:command ^ARENA:arena -- CMD:command )
+   {: a:^ :}
+   s" a manifest line with no dot is rejected as not Interface.Member" T-LABEL
+   a SCRRUN s\" IFolderName\n" s" I" 65
+   s" :1: `IFolderName` is not Interface.Member" REJECTS
+   s" a typelib path COM cannot open is rejected naming it" T-LABEL
+   a s" C:\Windows\com-bind-missing.tlb" s\" IFolder.Name\n" s" I" 66
+   s" cannot open the type library C:\Windows\com-bind-missing.tlb" REJECTS
+   s" the rejection says the library file does not exist" T-LABEL
+   CMD:ERR$ s" file: C:\Windows\com-bind-missing.tlb does not exist" STR:CONTAINS? TTRUE
+   s" a member with an unmapped type is rejected at its manifest line" T-LABEL
+   a SCRRUN s\" IFile.DateCreated\n" s" I" 65
+   s" :1: `IFile.DateCreated` has a parameter of a type no binding maps" REJECTS
+   s" a --strip of a whole interface name is rejected at its line" T-LABEL
+   a SCRRUN s\" IFile.Name\n" s" IFile" 65
+   s" :1: `IFile.Name` names interface `IFile`, which strips to an empty name" REJECTS
+   s" a --strip leaving a name with no first letter is rejected at its line" T-LABEL
+   a SCRRUN s\" IFileSystem3.GetTempName\n" s" IFileSystem" 65
+   s" :1: `IFileSystem3.GetTempName` names interface `IFileSystem3`, which strips to `3`" REJECTS ;
+
+: TOOL ( ^ARENA:arena -- )
+   {: a:^ :}
+   [: a TEST-FIXTURE a TEST-IN-OUT a TEST-REPEATS a TEST-PROBE
+      a TEST-REJECTIONS ;] CMD:WITH-COMMAND ;
+
+global
+: MAIN ( -- )
+   T-RESET
+   [: RUN ;] COM:WITH-STA
+   [: PROBE-LIB ;] COM:WITH-STA
+   [: TOOL ;] ARENA:WITH
+   T-REPORT ;
+private
+;package
+
+MAIN
