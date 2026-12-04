@@ -484,8 +484,8 @@ ARENA PARSERS parser
 \ Marks hidden each pair a later pair of the same key replaces, then
 \ closes the hash.
 : CLOSE-HASH ( ^parser ^frame -- action ) {: p:^ f:^ :}
-   p PARSER-SOURCE @ SOURCE-SCRATCH @  p f PAIR-KEYS  LATEST
-   {: last:^ :}
+   p PARSER-SOURCE @ SOURCE-SCRATCH @ ARENA:ALLOCATOR
+   p f PAIR-KEYS  LATEST {: last:^ :}
    f FRAME-LEFT @ NODE-FIRST @  0
    begin over NULL-PTR <> while
       {: q:^ i:n :}

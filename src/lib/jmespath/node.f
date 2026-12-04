@@ -7,6 +7,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/vector.f
 require src/lib/sort.f
+require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/adt/option.f
 require src/lib/json/value.f
@@ -15,24 +16,24 @@ require src/lib/jmespath/signature.f
 package JMESPATH
 private
 
--10170 constant E-FIRST
--10179 constant E-LAST
+-10180 constant E-FIRST
+-10189 constant E-LAST
 
 public
 
 \ One code per error kind the specification names, and E-LIMIT for SEARCH's
 \ budget.
--10170 s" the expression is not JMESPath"
+-10180 s" the expression is not JMESPath"
 ERROR:CODE E-SYNTAX
--10171 s" a value of a type the expression does not take"
+-10181 s" a value of a type the expression does not take"
 ERROR:CODE E-INVALID-TYPE
--10172 s" a value the expression does not take"
+-10182 s" a value the expression does not take"
 ERROR:CODE E-INVALID-VALUE
--10173 s" a function called with a number of arguments it does not take"
+-10183 s" a function called with a number of arguments it does not take"
 ERROR:CODE E-INVALID-ARITY
--10174 s" a call of a function JMESPath does not have"
+-10184 s" a call of a function JMESPath does not have"
 ERROR:CODE E-UNKNOWN-FUNCTION
--10175 s" a search that would build more list and object text than its budget"
+-10185 s" a search that would ask its scratch for more bytes than its budget"
 ERROR:CODE E-LIMIT
 
 private
@@ -83,9 +84,9 @@ ARENA NODES node
 
 \ ---- repeated keys ---------------------------------------------------------
 
-\ The indexes 0 to len - 1, in the arena.
-: INDEXES ( ^ARENA:arena n -- ^VEC:vector<n> ) {: a:^ len:n :}
-   a ARENA:ALLOCATOR len [type] n VEC:NEW {: v:^ :}
+\ The indexes 0 to len - 1, from the allocator.
+: INDEXES ( ^ALLOC:allocator n -- ^VEC:vector<n> ) {: al:^ len:n :}
+   al len [type] n VEC:NEW {: v:^ :}
    len 0 ?do i v i VEC:AT ! loop
    v ;
 
@@ -103,11 +104,11 @@ ARENA NODES node
 \ pair replaces an earlier one of its name. The indexes are sorted stable
 \ by key, so each run of equal keys keeps their order and ends in the
 \ last; the walk goes from the end, meeting each run's last first.
-: LATEST ( ^ARENA:arena ^VEC:vector<str> -- ^VEC:vector<n> )
-   {: a:^ keys:^ :}
+: LATEST ( ^ALLOC:allocator ^VEC:vector<str> -- ^VEC:vector<n> )
+   {: al:^ keys:^ :}
    keys VEC:COUNT {: len:n :}
-   a len INDEXES {: order:^ :}
-   a len INDEXES {: last:^ :}
+   al len INDEXES {: order:^ :}
+   al len INDEXES {: last:^ :}
    len 0= if last exit then
    order 0 VEC:AT len [: keys KEY< ;] SORT:STABLE-SORT!
    len 1-  -1

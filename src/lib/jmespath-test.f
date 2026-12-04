@@ -43,9 +43,9 @@ variable PASSED
 variable CASES
 variable TOTAL
 
-\ The bytes of list and object text a search may build: a case's need is
-\ far below it.
-16777216 constant BUDGET
+\ The bytes a search may ask its scratch for: a case's need is far below
+\ it.
+268435456 constant BUDGET
 
 \ The compiled expression between COMPILE and SEARCH; the reason text the
 \ last throw stated; the search's result.
@@ -442,6 +442,18 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    k 0 ?do s"  | [@,@]" out VEC:APPEND loop
    out ;
 
+\ s joined k times by b, whose three empty strings double it each time:
+\ join(…join(s, b)…, b).
+: JOINS ( n -- ^VEC:vector<u8> ) {: k:n :}
+   NEW-TEXT {: out:^ :}
+   k 0 ?do s" join(" out VEC:APPEND loop
+   s" s" out VEC:APPEND
+   k 0 ?do s" , b)" out VEC:APPEND loop
+   out ;
+
+\ A quote as s, three empty strings as b.
+: QUOTE-DOC ( -- str ) s\" {\"s\":\"\\\"\",\"b\":[\"\",\"\",\"\"]}" ;
+
 : EXACT ( -- )
    s" sum(@)" s" [0.1, 0.2]" BUDGET s" 0.3" GIVES
    s" sum(@)" s" [0.1,0.2,0.3]" BUDGET s" 0.6" GIVES
@@ -459,8 +471,6 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" [ceil(@), floor(@)]" s" 1e3" BUDGET s" [1000,1000]" GIVES ;
 
 : BUDGETED ( -- )
-   s" [[@]]" s" 1" 8 s" [[1]]" GIVES
-   s" [[@]]" s" 1" 7 REFUSED
    40 DOUBLED {: twice:^ :}
    twice VEC:BYTES s\" {\"a\":1}" 4096 REFUSED
    twice VEC:DELETE
@@ -469,7 +479,14 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    deep VEC:BYTES doc VEC:BYTES 8388608 REFUSED
    deep VEC:DELETE  doc VEC:DELETE
    s" people[*].name" s\" {\"people\":[{\"name\":\"a\"},{\"name\":\"b\"}]}"
-   BUDGET s\" [\"a\",\"b\"]" GIVES ;
+   BUDGET s\" [\"a\",\"b\"]" GIVES
+   3 JOINS {: few:^ :}
+   few VEC:BYTES QUOTE-DOC BUDGET
+   s\" \"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\"" GIVES
+   few VEC:DELETE
+   24 JOINS {: many:^ :}
+   many VEC:BYTES QUOTE-DOC 1048576 REFUSED
+   many VEC:DELETE ;
 
 : RUN ( -- )
    T-RESET

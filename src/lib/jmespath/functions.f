@@ -20,7 +20,6 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
-require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/sort.f
@@ -43,8 +42,7 @@ private
 : ARG ( ^visit n -- JSON:value ) {: j:^ i:n :}
    j VISIT-ITEMS @ i VEC:AT @ ;
 
-: NEW-TEXT ( ^engine -- ^VEC:vector<u8> )
-   ENGINE-ARENA @ ARENA:ALLOCATOR VEC:NEW-BYTES ;
+: NEW-TEXT ( ^engine -- ^VEC:vector<u8> ) ENGINE-SCRATCH VEC:NEW-BYTES ;
 
 \ A string's decoded bytes, in the arena.
 : DECODED ( ^engine JSON:value -- str ) {: g:^ v :}
@@ -59,12 +57,14 @@ private
    out VEC:BYTES JSON:PARSE ;
 
 : INTEGER-VALUE ( ^engine n -- JSON:value ) {: g:^ k:n :}
-   k FMT:INT$ g ENGINE-ARENA @ ARENA:COPY JSON:PARSE ;
+   g NEW-TEXT {: out:^ :}
+   k FMT:INT$ out VEC:APPEND
+   out VEC:BYTES JSON:PARSE ;
 
 : LIST ( ^engine ^VEC:vector<JSON:value> -- JSON:value ) {: g:^ vs:^ :}
    g s" [" OPEN-OUT {: out:^ :}
-   vs VEC:COUNT 0 ?do g vs i VEC:AT @ out ADD loop
-   g out s" ]" CLOSED ;
+   vs VEC:COUNT 0 ?do vs i VEC:AT @ out ADD loop
+   out s" ]" CLOSED ;
 
 : COUNT-ITEMS ( JSON:value -- n ) {: v :} 0 v [: drop 1+ ;] JSON:EACH ;
 
@@ -226,7 +226,7 @@ private
 \ What a key is compared by: a number's lexeme, a string's decoded bytes.
 : KEY-TEXTS ( ^engine ^VEC:vector<JSON:value> -- ^VEC:vector<str> )
    {: g:^ keys:^ :}
-   g ENGINE-ARENA @ ARENA:ALLOCATOR 0 [type] str VEC:NEW {: texts:^ :}
+   g ENGINE-SCRATCH 0 [type] str VEC:NEW {: texts:^ :}
    keys VEC:COUNT 0 ?do
       keys i VEC:AT @ {: k :}
       k JSON:STRING? if g k DECODED else k JSON:TEXT$ then
@@ -253,14 +253,14 @@ private
 \ The elements in their keys' order, equal keys in the elements' order.
 : SORTED ( ^engine ^node ^VEC:vector<JSON:value> ^VEC:vector<str> bool
    -- JSON:value ) {: g:^ call:^ vs:^ texts:^ num:bool :}
-   g ENGINE-ARENA @ ARENA:ALLOCATOR 0 [type] n VEC:NEW {: order:^ :}
+   g ENGINE-SCRATCH 0 [type] n VEC:NEW {: order:^ :}
    vs VEC:COUNT 0 ?do i order VEC:PUSH ! loop
    order VEC:COUNT 0= if g vs LIST exit then
    order 0 VEC:AT  order VEC:COUNT
    [: call texts num KEY-ORDER 0< ;] SORT:STABLE-SORT!
    g s" [" OPEN-OUT {: out:^ :}
-   order VEC:COUNT 0 ?do g vs  order i VEC:AT @  VEC:AT @ out ADD loop
-   g out s" ]" CLOSED ;
+   order VEC:COUNT 0 ?do vs  order i VEC:AT @  VEC:AT @ out ADD loop
+   out s" ]" CLOSED ;
 
 \ ---- numbers --------------------------------------------------------------
 
@@ -293,8 +293,7 @@ private
    c DECIMAL:E-TEXT = c DECIMAL:E-OVERFLOW = or if call OUT-OF-RANGE then
    c throw ;
 
-: NEW-NUMBER ( ^engine -- ^DECIMAL:number )
-   ENGINE-ARENA @ ARENA:ALLOCATOR DECIMAL:NEW ;
+: NEW-NUMBER ( ^engine -- ^DECIMAL:number ) ENGINE-SCRATCH DECIMAL:NEW ;
 
 \ The number the text writes, in the arena.
 : NUMBER-OF ( ^engine ^node str -- ^DECIMAL:number )
@@ -484,8 +483,8 @@ private
 
 : KEYS-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    g s" [" OPEN-OUT {: out:^ :}
-   v [: drop g swap out ADD ;] JSON:EACH-MEMBER
-   g out s" ]" CLOSED ;
+   v [: drop out ADD ;] JSON:EACH-MEMBER
+   out s" ]" CLOSED ;
 
 : LENGTH-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:STRING? if g  g v DECODED CODE-POINTS  INTEGER-VALUE exit then
@@ -506,27 +505,27 @@ private
 \ Writes member i's name with its key's latest value, at the key's first
 \ member: there the latest's own entry in last turns -1, which the key's
 \ later members find.
-: MERGE-MEMBER ( ^engine ^VEC:vector<JSON:value> ^VEC:vector<JSON:value>
+: MERGE-MEMBER ( ^VEC:vector<JSON:value> ^VEC:vector<JSON:value>
    ^VEC:vector<n> ^VEC:vector<u8> n -- )
-   {: g:^ names:^ vals:^ last:^ out:^ i:n :}
+   {: names:^ vals:^ last:^ out:^ i:n :}
    last i VEC:AT @ {: w:n :}
    w 0< if exit then
    last w VEC:AT {: lw:^ :}
    lw @ 0< if exit then
    -1 lw !
-   g names i VEC:AT @ out ADD
-   g s" :" out WRITE
-   g  vals w VEC:AT @ JSON:TEXT$  out WRITE ;
+   names i VEC:AT @ out ADD
+   s" :" out VEC:APPEND
+   vals w VEC:AT @ JSON:TEXT$ out VEC:APPEND ;
 
 \ Each key in the order it first appears, with its last value. A value
 \ repeats no name in one object (JSON:PARSE rejects it), so a later
 \ object's member is the one that wins.
 : MERGED ( ^engine ^VEC:vector<JSON:value> -- JSON:value ) {: g:^ os:^ :}
    g os MEMBERS-OF {: names:^ vals:^ :}
-   g ENGINE-ARENA @  g names KEY-TEXTS  LATEST {: last:^ :}
+   g ENGINE-SCRATCH  g names KEY-TEXTS  LATEST {: last:^ :}
    g s" {" OPEN-OUT {: out:^ :}
-   names VEC:COUNT 0 ?do g names vals last out i MERGE-MEMBER loop
-   g out s" }" CLOSED ;
+   names VEC:COUNT 0 ?do names vals last out i MERGE-MEMBER loop
+   out s" }" CLOSED ;
 
 : FIRST-SOME ( ^engine ^VEC:vector<JSON:value> -- JSON:value )
    {: g:^ vs:^ :}
@@ -544,8 +543,8 @@ private
    then
    g v ELEMENTS {: vs:^ :}
    g s" [" OPEN-OUT {: out:^ :}
-   vs VEC:COUNT 0 ?do g vs VEC:COUNT 1- i - vs swap VEC:AT @ out ADD loop
-   g out s" ]" CLOSED ;
+   vs VEC:COUNT 0 ?do vs VEC:COUNT 1- i - vs swap VEC:AT @ out ADD loop
+   out s" ]" CLOSED ;
 
 \ The greatest element when sign is 1, the least when -1; null for none.
 : EXTREME ( ^engine ^node JSON:value n -- JSON:value )
@@ -563,8 +562,8 @@ private
 : TO-ARRAY ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:ARRAY? if v exit then
    g s" [" OPEN-OUT {: out:^ :}
-   g v out ADD
-   g out s" ]" CLOSED ;
+   v out ADD
+   out s" ]" CLOSED ;
 
 \ A string's number when the string is one JSON number, nothing around it.
 : TO-NUMBER ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
@@ -594,8 +593,8 @@ private
 
 : VALUES-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    g s" [" OPEN-OUT {: out:^ :}
-   v [: g swap out ADD drop ;] JSON:EACH-MEMBER
-   g out s" ]" CLOSED ;
+   v [: out ADD drop ;] JSON:EACH-MEMBER
+   out s" ]" CLOSED ;
 
 \ ---- the functions that take an expression --------------------------------
 

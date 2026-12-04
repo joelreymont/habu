@@ -72,10 +72,10 @@ private
    nd NODE-STOP @ len step last ENDPOINT {: stop:n :}
    g s" [" OPEN-OUT {: out:^ :}
    i begin dup stop step BEFORE? while
-      items over VEC:AT @ g swap out ADD
+      items over VEC:AT @ out ADD
       stop step ONWARD
    repeat drop
-   g out s" ]" CLOSED ;
+   out s" ]" CLOSED ;
 
 : SLICE-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
    j INPUT {: v :}
@@ -112,7 +112,7 @@ private
    j VISIT-IDX @ j VISIT-ITEMS @ VEC:COUNT < ;
 
 : FINISH ( ^engine ^visit -- ) {: g:^ j:^ :}
-   g  g j VISIT-OUT @ s" ]" CLOSED  RETURN ;
+   g  j VISIT-OUT @ s" ]" CLOSED  RETURN ;
 
 : PROJECT-NEXT ( ^engine ^visit -- ) {: g:^ j:^ :}
    j MORE? 0= if g j FINISH exit then
@@ -127,7 +127,7 @@ private
    s 1 = if
       g j g RESULT OPEN-ITEMS 0= if exit then
    else
-      g g RESULT j VISIT-OUT @ ADD-SOME
+      g RESULT j VISIT-OUT @ ADD-SOME
    then
    g j PROJECT-NEXT ;
 
@@ -146,23 +146,22 @@ private
    s 0= if g j 1 j OP-A j INPUT DESCEND exit then
    s 1 = if g j g RESULT OPEN-ITEMS if g j FILTER-NEXT then exit then
    s 2 = if g j KEEP exit then
-   g g RESULT j VISIT-OUT @ ADD-SOME
+   g RESULT j VISIT-OUT @ ADD-SOME
    1 j VISIT-IDX +!
    g j FILTER-NEXT ;
 
 \ Appends an element, or each element of a list.
-: FLATTEN-ONE ( ^engine JSON:value ^VEC:vector<u8> -- )
-   {: g:^ v out:^ :}
-   v JSON:ARRAY? if v [: g swap out ADD ;] JSON:EACH exit then
-   g v out ADD ;
+: FLATTEN-ONE ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
+   v JSON:ARRAY? if v [: out ADD ;] JSON:EACH exit then
+   v out ADD ;
 
 : FLATTEN-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
    j STEP@ 0= if g j 1 j OP-A j INPUT DESCEND exit then
    g RESULT {: v :}
    v JSON:ARRAY? 0= if g g NULL RETURN exit then
    g s" [" OPEN-OUT {: out:^ :}
-   v [: g swap out FLATTEN-ONE ;] JSON:EACH
-   g  g out s" ]" CLOSED  RETURN ;
+   v [: out FLATTEN-ONE ;] JSON:EACH
+   g  out s" ]" CLOSED  RETURN ;
 
 \ ---- multi-select ---------------------------------------------------------
 
@@ -172,17 +171,17 @@ private
 \ The child's result joins the text: a hidden pair's does not.
 : ADD-CHILD ( ^engine ^visit -- ) {: g:^ j:^ :}
    j VISIT-OUT @ {: out:^ :}
-   j HASH? 0= if g g RESULT out ADD exit then
+   j HASH? 0= if g RESULT out ADD exit then
    j VISIT-CHILD @ {: pair:^ :}
    pair NODE-HIDDEN @ if exit then
-   g pair NODE-VALUE @ out ADD
-   g s" :" out WRITE
-   g g RESULT JSON:TEXT$ out WRITE ;
+   pair NODE-VALUE @ out ADD
+   s" :" out VEC:APPEND
+   g RESULT JSON:TEXT$ out VEC:APPEND ;
 
 : CHILD-NEXT ( ^engine ^visit -- ) {: g:^ j:^ :}
    j VISIT-CHILD @ {: nd:^ :}
    nd NULL-PTR <> if g nd j INPUT ENTER exit then
-   g  g j VISIT-OUT @  j HASH? if s" }" else s" ]" then  CLOSED  RETURN ;
+   g  j VISIT-OUT @  j HASH? if s" }" else s" ]" then  CLOSED  RETURN ;
 
 \ multi-list and multi-hash: each element over the input, null over null.
 : MULTI-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
@@ -307,7 +306,7 @@ private
    {: a:^ e v most:n out:^ :}
    a ENGINES-NEW {: g:^ :}
    a g ENGINE-ARENA !
-   most g ENGINE-BUDGET !  most g ENGINE-LEFT !
+   g COUNTING  most g ENGINE-BUDGET !
    s" null" JSON:PARSE g ENGINE-NULL !
    s" true" JSON:PARSE g ENGINE-YES !
    s" false" JSON:PARSE g ENGINE-NO !
@@ -325,12 +324,13 @@ public
 \ or a function builds is compact text written into the search's scratch
 \ arena and read back, so a value built inside another is copied and read
 \ once per level that holds it.
-\ n is the most bytes of list and object text the search may build in all:
-\ each list's and object's text counts each time it is written, a copy
-\ inside another included, and a view passed through counts nothing. A
-\ search that would pass n throws E-LIMIT, with a REASON text naming n,
-\ before it writes the byte past it, so the list and object text it holds
-\ and the time it spends writing and reading it back grow with n.
+\ n is the most bytes the search may ask its scratch for in total: each
+\ allocation and each resize counts its full size before it is made, freed
+\ or not, and a view passed through counts nothing. Past n, the search
+\ throws E-LIMIT with a REASON text naming n. The engine's visits, at most
+\ one per level of the expression's nesting, are not counted, nor the heap
+\ scratch JSON:PARSE and SORT:STABLE-SORT! take and free within one call,
+\ which grows with the value that call reads.
 \ The scratch is one ARENA:WITH, freed on return or throw. The expression
 \ and the value are only read, so many tasks may search one expression at
 \ once. An error the specification names at run time throws its code with

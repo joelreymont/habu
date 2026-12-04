@@ -11,11 +11,12 @@
 \ (a chain, a pipe, the right side of `||` and `&&`) becomes that operand's
 \ visit in place, so a chain of any length takes one visit. A popped visit
 \ is kept for the next push.
-\ A list's or object's text is built by appending to it, each append
-\ counted against the search's budget before it is made.
+\ Each allocation in the search's scratch but a visit's goes through the
+\ engine's own allocator, which counts it against the budget first.
 
 require src/lib/string.f
 require src/lib/fmt.f
+require src/lib/allocator.f
 require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/vector.f
@@ -49,12 +50,13 @@ STRUCTURE visit DERIVE addr
 
 \ top: the innermost visit. spare: popped visits, linked by outer. result:
 \ what the visit popped last answered. writer: a function's string's.
-\ budget: the bytes of list and object text the search may build; left:
-\ those it has not built yet.
+\ scratch: the counting allocator over the arena's. budget: the most bytes
+\ the search may ask its scratch for; spent: those it has asked for.
 STRUCTURE engine DERIVE addr
    FIELD arena ^ARENA:arena
+   FIELD scratch ALLOC:allocator
    FIELD budget n
-   FIELD left n
+   FIELD spent n
    FIELD top ^visit
    FIELD spare ^visit
    FIELD result JSON:value
@@ -129,7 +131,7 @@ ARENA ENGINES engine
    true ;
 
 : NEW-ITEMS ( ^engine -- ^VEC:vector<JSON:value> )
-   ENGINE-ARENA @ ARENA:ALLOCATOR 0 [type] JSON:value VEC:NEW ;
+   ENGINE-SCRATCH 0 [type] JSON:value VEC:NEW ;
 
 : ELEMENTS ( ^engine JSON:value -- ^VEC:vector<JSON:value> ) {: g:^ v :}
    g NEW-ITEMS {: items:^ :}
@@ -142,44 +144,69 @@ ARENA ENGINES engine
    v [: items VEC:PUSH ! drop ;] JSON:EACH-MEMBER
    items ;
 
-\ ---- built text -----------------------------------------------------------
+\ ---- the scratch ----------------------------------------------------------
+
+CAST: >ENGINE ( ^u8 -- ^engine )
 
 : OVER-BUDGET ( ^engine -- ) {: g:^ :}
    REASON:OPEN  REASON:EXPECTED  s" at most " REASON:APPEND
    g ENGINE-BUDGET @ FMT:INT$ REASON:APPEND
-   s"  bytes of list and object text built" REASON:APPEND
+   s"  bytes of scratch" REASON:APPEND
    REASON:FOUND  s" more" REASON:APPEND
    REASON:FIX  s" give the search a larger budget" REASON:APPEND
    E-LIMIT REASON:STOP ;
 
-\ Appends the text to a list's or object's text, within the budget.
-: WRITE ( ^engine str ^VEC:vector<u8> -- ) {: g:^ t:str out:^ :}
-   t STR:LEN g ENGINE-LEFT @ > if g OVER-BUDGET then
-   t STR:LEN negate g ENGINE-LEFT +!
-   t out VEC:APPEND ;
+\ Counts len bytes as spent, or throws past the budget.
+: CHARGE ( ^engine n -- ) {: g:^ len:n :}
+   len  g ENGINE-BUDGET @ g ENGINE-SPENT @ -  > if g OVER-BUDGET then
+   len g ENGINE-SPENT +! ;
+
+: BASE ( ^engine -- ^ALLOC:allocator ) ENGINE-ARENA @ ARENA:ALLOCATOR ;
+
+: SCRATCH-ALLOC ( ^u8 n -- ^u8 ) {: st:^ len:n :}
+   st >ENGINE {: g:^ :}
+   g len CHARGE
+   g BASE len ALLOC:BYTES drop ;
+
+: SCRATCH-RESIZE ( ^u8 ^u8 n n -- ^u8 ) {: st:^ p:^ old:n new:n :}
+   st >ENGINE {: g:^ :}
+   g new CHARGE
+   g BASE p old new ALLOC:RESIZE drop ;
+
+: SCRATCH-FREE ( ^u8 ^u8 -- ) {: st:^ p:^ :}
+   st >ENGINE BASE p ALLOC:FREE ;
+
+\ Fills the engine's allocator: each allocation and resize counts its full
+\ size, freed or not, and a free refunds nothing. Its rejection is E-LIMIT,
+\ which each catch an allocation in the search unwinds through rethrows.
+: COUNTING ( ^engine -- ) {: g:^ :}
+   g BYTE-VIEW
+   [: SCRATCH-ALLOC ;] [: SCRATCH-RESIZE ;] [: SCRATCH-FREE ;]
+   g ENGINE-SCRATCH ALLOC:INIT ;
+
+\ ---- built text -----------------------------------------------------------
 
 \ A list's or object's text, opened with the str.
 : OPEN-OUT ( ^engine str -- ^VEC:vector<u8> ) {: g:^ open:str :}
-   g ENGINE-ARENA @ ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   g open out WRITE
+   g ENGINE-SCRATCH VEC:NEW-BYTES {: out:^ :}
+   open out VEC:APPEND
    out ;
 
-: SEPARATE ( ^engine ^VEC:vector<u8> -- ) {: g:^ out:^ :}
-   out VEC:COUNT 1 > if g s" ," out WRITE then ;
+: SEPARATE ( ^VEC:vector<u8> -- ) {: out:^ :}
+   out VEC:COUNT 1 > if s" ," out VEC:APPEND then ;
 
-: ADD ( ^engine JSON:value ^VEC:vector<u8> -- ) {: g:^ v out:^ :}
-   g out SEPARATE
-   g v JSON:TEXT$ out WRITE ;
+: ADD ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
+   out SEPARATE
+   v JSON:TEXT$ out VEC:APPEND ;
 
-: ADD-SOME ( ^engine JSON:value ^VEC:vector<u8> -- ) {: g:^ v out:^ :}
+: ADD-SOME ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
    v JSON:NULL? if exit then
-   g v out ADD ;
+   v out ADD ;
 
 \ The text closed with the str, read as the value it holds. Nothing is
 \ appended to it after, so the value's text stays where it is.
-: CLOSED ( ^engine ^VEC:vector<u8> str -- JSON:value )
-   {: g:^ out:^ close:str :}
-   g close out WRITE
+: CLOSED ( ^VEC:vector<u8> str -- JSON:value ) {: out:^ close:str :}
+   close out VEC:APPEND
    out VEC:BYTES JSON:PARSE ;
 
 ;package
