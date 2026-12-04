@@ -59,6 +59,7 @@ $5A  constant NR-DUP2
 $5C  constant NR-FCNTL
 $53  constant NR-SETITIMER
 2    constant RLIMIT-DATA
+8    constant RLIMIT-NOFILE
 3    constant RLIMIT-STACK
 $7FFFFFFFFFFFFFFF constant RLIM-INFINITY
 $59  constant NR-GETDTABLESIZE
