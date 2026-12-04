@@ -8,6 +8,7 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/heap.f
+require src/lib/le.f
 require src/lib/span.f
 require src/lib/vector.f
 
@@ -15,8 +16,6 @@ package TEST
 
 128 constant NAME-CAP
 1024 constant STDIN-CAP
-32 constant GROUP-MAX
-$10000 constant ARG-CAP
 0 constant GROUP-PARALLEL
 1 constant GROUP-SEQUENTIAL
 0 constant ITEM-FILE
@@ -35,17 +34,21 @@ STRUCTURE item DERIVE addr
    FIELD chosen bool
 ;STRUCTURE
 
+STRUCTURE group DERIVE addr
+   BUFFER name NAME-CAP
+   FIELD name-u n
+   FIELD mode n
+;STRUCTURE
+
 TYPED-VARIABLE ITEMS ^VEC:vector<item> SCRATCH-ONLY
-create GROUP-NAMES GROUP-MAX NAME-CAP * allot
-create GROUP-NAME-US GROUP-MAX cells allot
-create GROUP-MODES GROUP-MAX cells allot
-create ARGS ARG-CAP allot
+TYPED-VARIABLE GROUPS ^VEC:vector<group> SCRATCH-ONLY
+\ Each argument is its length in a cell, then its bytes; an item holds the
+\ offset of its first.
+TYPED-VARIABLE ARGS ^VEC:vector<u8> SCRATCH-ONLY
 
 variable ITEM-RAN
 variable CHOSEN?
-variable GROUP-N
 variable GROUP-CUR
-variable ARG-U
 variable ARG-SCAN
 variable DEF-ID
 variable DEF-SCRIPT
@@ -79,13 +82,25 @@ defer STDIN-RUNNER ( str str -- )
    u 0 < if E-STR-BOUNDS throw then
    u cap > if E-STR-CAPACITY throw then ;
 
-\ A build leaves ITEMS out, so the first use in a built program makes the
-\ vector.
+\ A build leaves ITEMS, GROUPS and ARGS out, so the first use in a built
+\ program makes each vector.
 : ITEM-VEC ( -- ^VEC:vector<item> )
    ITEMS @ NULL-PTR = if
       HEAP:ALLOCATOR 0 [type] item VEC:NEW ITEMS !
    then
    ITEMS @ ;
+
+: GROUP-VEC ( -- ^VEC:vector<group> )
+   GROUPS @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] group VEC:NEW GROUPS !
+   then
+   GROUPS @ ;
+
+: ARG-VEC ( -- ^VEC:vector<u8> )
+   ARGS @ NULL-PTR = if
+      HEAP:ALLOCATOR VEC:NEW-BYTES ARGS !
+   then
+   ARGS @ ;
 
 : ITEM-COUNT ( -- n )
    ITEM-VEC VEC:COUNT ;
@@ -93,9 +108,8 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-REC ( n -- ^item )
    ITEM-VEC swap VEC:AT ;
 
-: GROUP-CHECK ( n -- ) {: id:n :}
-   id 0 < if E-TBL-BOUNDS throw then
-   id GROUP-MAX >= if E-TBL-BOUNDS throw then ;
+: GROUP-REC ( n -- ^group )
+   GROUP-VEC swap VEC:AT ;
 
 : ITEM-NAME-BUF ( n -- ^u8 )
    ITEM-REC ITEM-NAME SPAN:$ STR:DATA ;
@@ -103,13 +117,8 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-STDIN-BUF ( n -- ^u8 )
    ITEM-REC ITEM-INPUT SPAN:$ STR:DATA ;
 
-: GROUP-NAME-BUF ( n -- ^u8 ) {: id:n :}
-   id GROUP-CHECK
-   GROUP-NAMES id NAME-CAP * + ;
-
-: GROUP-CELL ( ^a n -- ^a ) {: base:^ id:n :}
-   id GROUP-CHECK
-   base id cells + ;
+: GROUP-NAME-BUF ( n -- ^u8 )
+   GROUP-REC GROUP-NAME SPAN:$ STR:DATA ;
 
 : ITEM-NAME! ( str n -- ) {: s:str id:n :}
    s STR:LEN NAME-CAP CAP-CHECK
@@ -119,7 +128,7 @@ defer STDIN-RUNNER ( str str -- )
 : GROUP-NAME! ( str n -- ) {: s:str id:n :}
    s STR:LEN NAME-CAP CAP-CHECK
    s STR:DATA id GROUP-NAME-BUF s STR:LEN BYTE-COPY
-   s STR:LEN GROUP-NAME-US id GROUP-CELL ! ;
+   s STR:LEN id GROUP-REC GROUP-NAME-U ! ;
 
 : ITEM-STDIN! ( str n -- ) {: s:str id:n :}
    s STR:LEN STDIN-CAP CAP-CHECK
@@ -132,7 +141,7 @@ defer STDIN-RUNNER ( str str -- )
 
 : GROUP-NAME$ ( n -- str ) {: id:n :}
    id GROUP-NAME-BUF
-   GROUP-NAME-US id GROUP-CELL @ >str ;
+   id GROUP-REC GROUP-NAME-U @ >str ;
 
 : ITEM-STDIN$ ( n -- str ) {: id:n :}
    id ITEM-STDIN-BUF
@@ -154,7 +163,7 @@ defer STDIN-RUNNER ( str str -- )
    ITEM-REC ITEM-PRELOAD-COUNT @ ;
 
 : GROUP-MODE@ ( n -- n )
-   GROUP-MODES swap GROUP-CELL @ ;
+   GROUP-REC GROUP-MODE @ ;
 
 \ A token that must be there. Never name it `parse-name`: the wordlist is
 \ case-insensitive, so a private PARSE-NAME shadows the engine's word for every
@@ -211,30 +220,35 @@ defer STDIN-RUNNER ( str str -- )
    ITEM-VEC VEC:PUSH drop ;
 
 : GROUP-ALLOC ( -- n )
-   GROUP-N @ GROUP-MAX >= if E-TBL-BOUNDS throw then
-   GROUP-N @ {: id:n :}
-   id 1+ GROUP-N !
-   id ;
+   GROUP-VEC VEC:COUNT
+   GROUP-VEC VEC:PUSH drop ;
 
 : GROUP-ADD ( str n -- n ) {: s:str mode:n :}
    GROUP-ALLOC {: id:n :}
    s id GROUP-NAME!
-   mode GROUP-MODES id GROUP-CELL !
+   mode id GROUP-REC GROUP-MODE !
    id ;
 
 : DEFAULT-GROUP ( -- )
    s" default" GROUP-PARALLEL GROUP-ADD GROUP-CUR ! ;
 
-: ARG-ROOM ( n -- )
-   ARG-U @ + ARG-CAP > if E-STR-CAPACITY throw then ;
+: ARG-AT ( n -- ^u8 )
+   ARG-VEC swap VEC:AT ;
+
+\ The argument at byte offset n; registering another may move its bytes.
+: ARG$ ( n -- str ) {: off:n :}
+   off cell + ARG-AT
+   off ARG-AT LE:U64@ >str ;
+
+: ARG-NEXT ( n -- n )
+   dup ARG$ STR:LEN + cell + ;
 
 : ARG-WRITE ( str -- ) {: s:str :}
    s STR:LEN 0 < if E-STR-BOUNDS throw then
-   s STR:LEN cell + ARG-ROOM
-   ARG-U @ {: off:n :}
-   s STR:LEN ARGS off + !
-   s STR:DATA ARGS off + cell + s STR:LEN BYTE-COPY
-   off cell + s STR:LEN + ARG-U ! ;
+   ARG-VEC VEC:COUNT {: off:n :}
+   ARG-VEC off cell + VEC:RESIZE
+   s STR:LEN off ARG-AT LE:U64!
+   s ARG-VEC VEC:APPEND ;
 
 : ITEM-ADD-ARG ( str n -- ) {: s:str id:n :}
    s ARG-WRITE
@@ -242,7 +256,7 @@ defer STDIN-RUNNER ( str str -- )
 
 : ITEM-ARGS-BEGIN ( n -- ) {: id:n :}
    id ITEM-REC {: it:^ :}
-   ARG-U @ it ITEM-ARG-OFF !
+   ARG-VEC VEC:COUNT it ITEM-ARG-OFF !
    0 it ITEM-ARG-COUNT !
    0 it ITEM-PRELOAD-COUNT ! ;
 
@@ -303,9 +317,8 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-ARGS-FEED ( n -- ) {: id:n :}
    id ITEM-ARG-OFF@ ARG-SCAN !
    id ITEM-ARG-COUNT@ 0 ?do
-      ARGS ARG-SCAN @ + @ {: u:n :}
-      ARGS ARG-SCAN @ + cell + u >str ARG+
-      ARG-SCAN @ cell + u + ARG-SCAN !
+      ARG-SCAN @ ARG$ ARG+
+      ARG-SCAN @ ARG-NEXT ARG-SCAN !
    loop ;
 
 : ITEM-RUN-FILE ( n -- ) {: id:n :}
@@ -413,11 +426,10 @@ EXPORT ITEM-NAME$
 : VISIT-ROW-FILES ( n [ n bool str -- ] -- ) {: id:n visit :}
    id ITEM-ARG-OFF@
    id ITEM-ARG-COUNT@ 0 ?do
-      dup ARGS + @ {: u:n :}
-      dup ARGS + cell + u >str s" --" STR:= if drop unloop exit then
-      dup ARGS + cell + {: path:^ :}
-      id i id ITEM-PRELOAD-COUNT@ >= path u >str visit execute
-      cell + u +
+      dup ARG$ {: path:str :}
+      path s" --" STR:= if drop unloop exit then
+      id i id ITEM-PRELOAD-COUNT@ >= path visit execute
+      ARG-NEXT
    loop drop ;
 
 : VISIT-LOAD-FILES ( [ n bool str -- ] -- ) {: visit :}
@@ -436,8 +448,8 @@ EXPORT ITEM-NAME$
    ITEM-VEC 0 VEC:RESIZE
    0 ITEM-RAN !
    0 CHOSEN? !
-   0 GROUP-N !
-   0 ARG-U !
+   GROUP-VEC 0 VEC:RESIZE
+   ARG-VEC 0 VEC:RESIZE
    DEFAULT-GROUP ;
 
 \ `TEST:GROUP SEQ|PARA name` ... `TEST:;GROUP`; PARA rows start without waiting
