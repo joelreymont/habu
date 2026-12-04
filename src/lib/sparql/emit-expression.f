@@ -153,11 +153,25 @@ private
    else plan state base WHOLE-IRI$ STRING+ then
    plan s" )" SQL+ ;
 
-\ The aggregate call's SQL among the plan's aggregates.
+\ The aggregate call's record among the plan's aggregates.
+: AGGREGATE-OF ( ^plan n -- ^aggregate )
+   {: plan call:n :}
+   plan PLAN-AGGREGATES @ plan call FIND-AGGREGATE VEC:AT ;
+
+\ The shape of the aggregate call's value, GENERIC where it is none of
+\ the plan's aggregates.
+: AGGREGATE-SHAPE ( ^plan n -- n )
+   {: plan call:n :}
+   plan call FIND-AGGREGATE 0< if GENERIC exit then
+   plan call AGGREGATE-OF AGGREGATE-NATIVE @ ;
+
+\ The aggregate call's term: its SQL, `out` of it where it is a value.
 : AGGREGATE+ ( ^plan n -- )
    {: plan call:n :}
-   plan PLAN-AGGREGATES @ plan call FIND-AGGREGATE VEC:AT {: a:^ :}
-   plan PLAN-OUT @ a AGGREGATE-SQL @ +SPLICE ;
+   plan call AGGREGATE-OF {: a:^ :}
+   a AGGREGATE-NATIVE @ {: k:n :} plan PLAN-OUT @ {: v:^ :}
+   k 0< if v a AGGREGATE-SQL @ +SPLICE exit then
+   v plan k SHAPE@ SHAPE-OUT @ a AGGREGATE-SQL @ +APPLY ;
 
 : LOWER+ ( ^plan str -- )
    {: plan text:str :} plan PLAN-OUT @ {: out:^ :}
@@ -1353,9 +1367,10 @@ private
       forms FORMED swap 1 = 0= if drop GENERIC then
    then work mark ARENA:CUT ;
 
-\ VALUE-SHAPE: a variable's binding's shape, a constant's KNOWN; an IF's
-\ or a COALESCE's SELECT-SHAPE; SUBSTR's or xsd:integer's; the
-\ STRING-ROOT for a call that is native text; else GENERIC.
+\ VALUE-SHAPE: a variable's binding's shape, a constant's KNOWN; an
+\ aggregate's AGGREGATE-SHAPE; an IF's or a COALESCE's SELECT-SHAPE;
+\ SUBSTR's or xsd:integer's; the STRING-ROOT for a call that is native
+\ text; else GENERIC.
 : EXPRESSION-SHAPE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e VARIABLE? if
@@ -1365,6 +1380,7 @@ private
    then
    state e CONSTANT? if KNOWN exit then
    state e NODE-K N-CALL <> if GENERIC exit then
+   state e AGGREGATE? if plan e AGGREGATE-SHAPE exit then
    state e s" IF COALESCE" CALL-IN? if plan e SELECT-SHAPE exit then
    state e s" SUBSTR" CALL-IS? if plan e SUBSTR-SHAPE exit then
    state e INTEGER-CAST? if plan e INTEGER-SHAPE exit then
@@ -1502,11 +1518,15 @@ private
    forms NULL-PTR = if false else forms FORMED drop 1 > then
    work mark ARENA:CUT ;
 
-\ The SQL of e's computed value of shape k: a native SUBSTR's SUBSTR+, an
-\ xsd:integer's INTEGER+, a native text's TEXT+, a GENERIC one's term.
+\ The SQL of e's computed value of shape k: a native aggregate's column,
+\ a native SUBSTR's SUBSTR+, an xsd:integer's INTEGER+, a native text's
+\ TEXT+, a GENERIC one's term.
 : VALUE-SQL+ ( ^plan n n -- )
    {: plan e:n k:n :} plan TREE {: state :}
    k 0< if plan e GENERIC-TERM+ exit then
+   state e AGGREGATE? if
+      plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +SPLICE exit
+   then
    state e s" SUBSTR" CALL-IS? if plan e SUBSTR+ exit then
    state e INTEGER-CAST? if plan e INTEGER+ exit then
    plan e TEXT+ ;

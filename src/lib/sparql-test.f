@@ -2700,8 +2700,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false s" sparql.min( sparql.max(" TYPED
    s" SELECT (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:98 ?x FILTER(?s = t:99) }"
    false s" sparql.min( sparql.max(" TYPED
-   \ DISTINCT, SUM of strings, GROUP_CONCAT and a shape holding xsd:decimal
-   \ alone stay generic.
+   \ DISTINCT, SUM of strings and a shape holding xsd:decimal alone stay
+   \ generic; GROUP_CONCAT keeps sparql.concat_bound.
    s" SELECT ?s (SUM(?x) AS ?t) WHERE { ?s t:94 ?x } GROUP BY ?s"
    true s" sparql.sum(" TYPED
    s" SELECT ?s (SUM(DISTINCT ?x) AS ?t) (MIN(DISTINCT ?x) AS ?lo) WHERE { ?s t:97 ?x } GROUP BY ?s"
@@ -2989,6 +2989,48 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(?w) AS ?d) }"
    s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(COALESCE(?w, ?nope)) AS ?d) }"
    s" sparql.datatype(" GENERIC-ALIKE ;
+
+\ COUNT, MIN and MAX of numbers, strings and instants, SAMPLE and
+\ GROUP_CONCAT aggregate values that HAVING and ORDER BY read, alone, in
+\ a union's branches and regrouped from its partials; MIN and MAX of
+\ booleans, IRIs and a sometimes unbound operand stay generic.
+: AGGREGATE-VALUES ( -- )
+   s" SELECT ?s (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 1) ORDER BY DESC(?c) ?s"
+   false s" sparql.number(count( sparql.relation(" TYPED
+   s" SELECT ?s (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(MAX(?x) > 1) ORDER BY ?lo ?s"
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   s" SELECT ?s (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:98 ?x } GROUP BY ?s HAVING(MIN(?x) < 'b') ORDER BY DESC(?hi) ?s"
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   s" SELECT ?g (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:89 ?x BIND(?s IN (t:2, t:3, t:4) AS ?g) } GROUP BY ?g HAVING(MIN(?x) < '2020-06-01T12:00:00.4Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?hi"
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:89 ?x } GROUP BY ?s HAVING(SAMPLE(?x) > '2020-06-01T12:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a"
+   false s" sparql.relation( sparql.order(" TYPED
+   s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(?x) > 'a') ORDER BY ?a"
+   s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'a') ORDER BY ?a"
+   s" any_value(coalesce(" GENERIC-ALIKE
+   s" SELECT ?s (GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|') AS ?c) WHERE { ?s t:98 ?x } GROUP BY ?s HAVING(STRLEN(GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|')) > 3) ORDER BY ?c"
+   false s" sparql.term(coalesce( sparql.order(" TYPED
+   s" SELECT ?s (GROUP_CONCAT(?x) AS ?c) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(CONTAINS(GROUP_CONCAT(?x), '2')) ORDER BY DESC(?c)"
+   false s" sparql.term(coalesce(" TYPED
+   s" SELECT ?s (MIN(?w) AS ?lo) (MAX(?w) AS ?hi) WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } } GROUP BY ?s HAVING(COUNT(?x) > 1) ORDER BY ?lo ?s"
+   true s" sparql.min( sparql.max(" TYPED
+   s" SELECT (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:79 ?x }"
+   true s" sparql.min( sparql.max(" TYPED
+   s" SELECT (MIN(?s) AS ?lo) (MAX(?s) AS ?hi) WHERE { ?s t:97 ?x }"
+   true s" sparql.min( sparql.max(" TYPED
+   s" SELECT ?s (COUNT(?x) AS ?c) (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { { ?s t:97 ?x } UNION { ?s t:95 ?x } } GROUP BY ?s HAVING(MAX(?x) > 2) ORDER BY ?c ?s"
+   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation(" TYPED
+   s" SELECT ?s (COUNT(?x) AS ?c) (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { { ?s t:96 ?x } UNION { ?s t:98 ?x } } GROUP BY ?s HAVING(COUNT(?x) > 2) ORDER BY DESC(?lo) ?s"
+   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation(" TYPED
+   s" SELECT ?s (SAMPLE(?x) AS ?a) (MIN(?x) AS ?lo) WHERE { { ?s t:89 ?x FILTER(?s != t:2) } UNION { ?s t:89 ?x FILTER(?s != t:3) } } GROUP BY ?s HAVING(MIN(?x) > '2020-06-01T00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a ?s"
+   false s" sparql.min( sparql.relation( sparql.order(" TYPED
+   s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(?x) > 'b') ORDER BY ?a"
+   s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'b') ORDER BY ?a"
+   s" any_value(coalesce(" GENERIC-ALIKE
+   s" SELECT ?p (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s ?p ?x } GROUP BY ?p HAVING(COUNT(DISTINCT ?x) > 3) ORDER BY ?d ?p"
+   false s" sparql.number(count( sparql.relation(" TYPED
+   s" SELECT ?s (GROUP_CONCAT(?x; SEPARATOR='|') AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { { ?s t:96 ?x } UNION { ?s t:98 ?x } } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 2) ORDER BY ?c"
+   false s" sparql.term(coalesce( sparql.number(count( sparql.relation(" TYPED ;
 
 \ The query's statements on both descriptions fail alike past the byte
 \ limit, the typed one holding the kept text and not the test's call.
@@ -4807,7 +4849,7 @@ TYPED-VARIABLE DRAWS PROP:config
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
-   TYPED-AGGREGATES
+   TYPED-AGGREGATES AGGREGATE-VALUES
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS

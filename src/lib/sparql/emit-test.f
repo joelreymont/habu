@@ -2184,7 +2184,7 @@ HEAVY-SLICE-READ
    T$=
    s" a sample per apart constant groups each source" T-LABEL
    s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t3.v1,$3,t3.v3))::text AS b FROM (SELECT t2.v1 AS v1, (t2.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, any_value(t.term(u.o)) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t2) AS t3 OFFSET 0) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t3.v1,$3,t.term(t3.v3)))::text AS b FROM (SELECT t2.v1 AS v1, (t2.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t2) AS t3 OFFSET 0) AS q) AS r"
    T$=
    s" a sample per shared column regroups the sources" T-LABEL
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
@@ -3134,6 +3134,57 @@ HEAVY-SLICE-READ
    s" (jsonb_build_object('type','uri','value',(t.num_term(t1.o))->>'datatype')) AS v2"
    STR:COUNT-SUB 1 T= ;
 
+\ COUNT is a numeric, MIN and MAX of a numeric, text or instant column
+\ its min or max, SAMPLE any_value of a column and GROUP_CONCAT its
+\ text, each a value its readers take in its shape.
+: TEST-AGGREGATE-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" COUNT, MIN and SAMPLE of a numeric column are values" T-LABEL
+   s" SELECT ?s (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) (MIN(?x) AS ?lo) (SAMPLE(?x) AS ?a) WHERE { ?s <urn:w> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL
+   s" SELECT t1.s AS v0, any_value(t1.o) AS a0, min(t1.o) AS a1, count(DISTINCT t1.o)::numeric AS a2, count(t1.o)::numeric AS a3 FROM"
+   STR:COUNT-SUB 1 T=
+   s" MAX of a text column is its max by code point" T-LABEL
+   s" SELECT ?s (MAX(?x) AS ?hi) WHERE { ?s <urn:n> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL
+   s\" $3,t.txt_term(t3.v2)))::text AS b FROM (SELECT t2.v0 AS v0, (t2.a0) AS v2 FROM (SELECT t1.s AS v0, max(t1.o COLLATE \"C\") AS a0 FROM"
+   STR:COUNT-SUB 1 T=
+   s" MIN of an instant column is its min" T-LABEL
+   s" SELECT ?s (MIN(?x) AS ?lo) WHERE { ?s <urn:i> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL
+   s" $3,t.ts_term(t3.v2)))::text AS b FROM (SELECT t2.v0 AS v0, (t2.a0) AS v2 FROM (SELECT t1.s AS v0, min(t1.o) AS a0 FROM"
+   STR:COUNT-SUB 1 T=
+   s" HAVING and ORDER BY read COUNT natively" T-LABEL
+   s" SELECT ?s (COUNT(?x) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s HAVING(COUNT(?x) > 1) ORDER BY ?c"
+   TYPED-STORE al PAIR-SQL {: read:str :}
+   read s" HAVING (count(t1.o)::numeric > sparql.numeric($2))" STR:COUNT-SUB
+   1 T=
+   read s" ORDER BY (t2.a0)" STR:COUNT-SUB 2 T=
+   s" COUNT read as a term is its out" T-LABEL
+   s" SELECT ?s (COUNT(?x) + 1 AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL s" sparql.arithmetic($2,t.num_term(t2.a0),$3)"
+   STR:COUNT-SUB 1 T=
+   s" GROUP_CONCAT of a numeric column is text of its terms' values"
+   T-LABEL
+   s" SELECT ?s (GROUP_CONCAT(?x) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL
+   s" CASE WHEN sparql.concat_bound(t.num_term(c5),$2,1048576) THEN coalesce(string_agg(t.num_term(c5)->>'value',$2 ORDER BY 1),'') END AS a0 FROM (SELECT t1.s AS v0, t1.o AS v1, t1.o AS c5 FROM"
+   STR:COUNT-SUB 1 T=
+   s" GROUP_CONCAT DISTINCT of a text column keeps its first by the column"
+   T-LABEL
+   s" SELECT ?s (GROUP_CONCAT(DISTINCT ?x; SEPARATOR=',') AS ?c) WHERE { ?s <urn:n> ?x } GROUP BY ?s"
+   TYPED-STORE al PAIR-SQL {: first:str :}
+   first s" sparql.normalize(" STR:COUNT-SUB 0 T=
+   first s" row_number() OVER (PARTITION BY t2.v0,c5) AS f5" STR:COUNT-SUB
+   1 T=
+   first s" THEN coalesce(string_agg(CASE WHEN f5=1 THEN c5 END,$2 ORDER BY 1),'') END"
+   STR:COUNT-SUB 1 T=
+   s" a GROUP_CONCAT's group key holds its value" T-LABEL
+   s" SELECT ?z (GROUP_CONCAT(?x) AS ?c) WHERE { ?s <urn:n> ?x } GROUP BY (SUBSTR(?x, 1, 2) AS ?z)"
+   TYPED-STORE al PAIR-SQL {: key:str :}
+   key s" substring(t1.o FROM 1 FOR 2) AS k17,t1.o AS c5" STR:COUNT-SUB 1 T=
+   key s" jsonb_build_object($3,t.txt_term(t4.v2)," STR:COUNT-SUB 1 T= ;
+
 \ How often sql calls a kind or datatype function or a TYPED-STORE
 \ shape's `out`.
 : KIND-CALLS ( str -- n )
@@ -3765,6 +3816,7 @@ HEAVY-SLICE-READ
    [: TEST-GENERIC-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
+   [: TEST-AGGREGATE-VALUES ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
