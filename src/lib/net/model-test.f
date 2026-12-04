@@ -1425,12 +1425,13 @@ variable REJECTED-BASE-U
    LOG-B 1 BUF:N>BLEN BUF:INIT ;
 
 
-\ The whole capture file, valid until the next read.
+\ The whole capture file, valid until the next read. A short read is the
+\ harness failing, not a check: it throws E-FS-IO.
 : LOG$ ( -- str )
    LOG-PATH$ FS:FILE-SIZE {: size:n :}
    LOG-B BUF:CLEAR
    LOG-B size BUF:N>BLEN BUF:GROW SPAN:$ {: dst:str :}
-   LOG-PATH$ dst STR:DATA dst STR:LEN FS:READ-ALL size = ASSERT
+   LOG-PATH$ dst STR:DATA dst STR:LEN FS:READ-ALL size <> if E-FS-IO throw then
    LOG-B BUF:SPAN$ BUF:BLEN>N >str ;
 
 
@@ -3156,10 +3157,10 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ since RESEND-MARK.
 : SERVE-TO ( n -- )
    {: n:n :}
-   begin SENDS-SINCE n < while
-      M MODEL:SERVE 0= ASSERT
+   true begin SENDS-SINCE n < while
+      M MODEL:SERVE 0= and
       SERVE-PAUSE
-   repeat ;
+   repeat ASSERT ;
 
 
 \ SB holds the warning of a send the peer answers with FLEX-OUT$ that goes
@@ -3622,10 +3623,10 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
 
 \ Serves M, each SERVE answering false, until the call rests.
 : SERVE-TO-REST ( -- )
-   begin M MODEL:RESEND-DUE 0= while
-      M MODEL:SERVE 0= ASSERT
+   true begin M MODEL:RESEND-DUE 0= while
+      M MODEL:SERVE 0= and
       SERVE-PAUSE
-   repeat ;
+   repeat ASSERT ;
 
 
 variable WAKE-MS    \ how long CANCEL-WORK and STOP-WORK-LATER sleep first
@@ -4693,11 +4694,12 @@ variable GATE-HINTS    \ the hints the gate's wait took
    s" flex-gate" 1 CALL START-CHAT
    MODEL-PEER:AWAIT-HOLD
    PURPOSE s" flex-gate" PREP M MODEL:START
-   begin
-      1 CALL MODEL:SERVE 0= ASSERT
-      M MODEL:SERVE 0= ASSERT
+   true begin
+      1 CALL MODEL:SERVE 0= and
+      M MODEL:SERVE 0= and
       GATE-OPENED @ 0=
    while SERVE-PAUSE repeat
+   ASSERT
    GATE-HINTS @ 0<> ASSERT
    TIME:MONO-NS {: t0:n :}
    PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
@@ -4730,11 +4732,12 @@ variable GATE-HINTS    \ the hints the gate's wait took
    MODEL-PEER:AWAIT-HOLD
    s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
    PURPOSE s" valid" PREP M MODEL:START
-   begin
-      1 CALL MODEL:SERVE 0= ASSERT
-      M MODEL:SERVE 0= ASSERT
+   true begin
+      1 CALL MODEL:SERVE 0= and
+      M MODEL:SERVE 0= and
       GATE-OPENED @ 0=
    while SERVE-PAUSE repeat
+   ASSERT
    GATE-HINTS @ 0<> ASSERT
    M MODEL:RESEND-DUE 0<> ASSERT
    TIME:MONO-NS {: t0:n :}
