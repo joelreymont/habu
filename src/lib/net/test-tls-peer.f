@@ -9,8 +9,9 @@
 \ it; CLEAN stops it and removes the scratch directory. LISTEN binds a
 \ loopback listener on a port of its own.
 \ STORAGE CLASS. PROCESS-WIDE: the scratch directory's path, and the one
-\ running server's pid, pipes, output and port; a test UNSERVEs before it
-\ serves again. CALLER-OWNED: the cells LISTEN writes.
+\ running server's pid, stdin, port and the vector its output file was last
+\ read into; a test UNSERVEs before it serves again. CALLER-OWNED: the cells
+\ LISTEN writes.
 require src/lib/error.f
 require src/lib/test/assert.f
 require src/lib/string.f
@@ -22,6 +23,9 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/spawn.f
+require src/lib/task.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/net/tcp4.f
 
 package TEST-TLS-PEER
@@ -41,12 +45,9 @@ private
 PATH-CAP constant DIR-ROOM                \ the longest path FS:MKTEMP-DIR answers
 DIR-ROOM BUFFER: DIR                    \ the scratch directory's path
 variable DIR-U
-$8000 constant OUT-ROOM
-OUT-ROOM BUFFER: OUT                    \ the server's output read so far
-variable OUT-U
 variable SERVER-PID                     \ 0 while no server runs
-variable SERVER-OUT                     \ the read end of its output
 variable SERVER-IN                      \ its stdin's write end; 0 while none
+TYPED-VARIABLE SERVER-LOG ^VEC:vector<u8>   \ its output as last read
 variable SERVER-PORT
 
 
@@ -97,21 +98,27 @@ public
 
 private
 
-\ One read of the server's output, once there is some.
-: READ-OUT ( -- )
-   SERVER-OUT @ >FD FD:POLLIN PROCESS:PFD!  1 -1 >MS PROCESS:POLL drop
-   SERVER-OUT @ OUT OUT-U @ + OUT-ROOM OUT-U @ - SPAN:MAKE read {: k:n :}
-   k 0 <= if E-PROC-OUTPUT throw then
-   k OUT-U +! ;
+\ The file the server writes its stdout and stderr to, in SB's buffer.
+: LOG$ ( -- str ) s" server.log" IN-DIR ;
+
+\ The server's output so far, valid until the next READ-LOG. The server only
+\ appends to the file, so every byte of the size read first is there.
+: READ-LOG ( -- str )
+   LOG$ FS:FILE-SIZE {: size:n :}
+   SERVER-LOG @ size VEC:RESIZE
+   LOG$ 0 SERVER-LOG @ VEC:BYTES STR:DATA size FS:READ-AT
+   SERVER-LOG @ VEC:BYTES ;
 
 : ACCEPT$ ( -- str ) s" ACCEPT 127.0.0.1:" ;
 
 \ The output after the ACCEPT line's prefix, empty until it is there.
 : TAIL$ ( -- str )
-   OUT OUT-U @ >str ACCEPT$ STR:FIND-SUB MATCH option
-      none OF OUT 0 >str ENDOF
+   READ-LOG {: out:str :}
+   out ACCEPT$ STR:FIND-SUB MATCH option
+      none OF out STR:DATA 0 >str ENDOF
       some OF
-         IDX>N ACCEPT$ STR:LEN + dup OUT + swap OUT-U @ swap - >str
+         IDX>N ACCEPT$ STR:LEN +
+         dup out STR:DATA + swap out STR:LEN swap - >str
       ENDOF
    ;MATCH ;
 
@@ -140,18 +147,26 @@ private
    old if s" -no_tls1_3" PROCESS:ARG then
    DIR$ PROCESS:CWD ;
 
-\ The server's stdout and stderr share one pipe, read here up to the ACCEPT
-\ line and later only by HANDSHAKES: what it writes after that line stays far
-\ below the pipe's capacity.
+\ Polls the log each millisecond, as a regular file is always readable, until
+\ the port's line has ended or the server has, reaped here; a server that
+\ hangs before naming it is named by the test's WAIT line.
+: AWAIT-PORT ( -- )
+   begin PORT$ STR:LEN 0= while
+      SERVER-PID @ >PID PROCESS:WAIT-PROBE if 0 SERVER-PID ! exit then
+      1 >MS TASK:SLEEP
+   repeat ;
+
+\ The server's stdout and stderr share one file, which no write of the
+\ server's waits on the test to read.
 : SERVE ( PROCESS:request -- )
    s" s_server names its loopback port" T-LABEL
-   FD:PIPE-PAIR {: r:fd w:fd :}
-   1 >FD w PROCESS:FD 2 >FD w PROCESS:FD
+   LOG$ s" " FS:WRITE-ALL
+   LOG$ FS:OPEN-APPEND-FD {: log:n :}
+   1 >FD log >FD PROCESS:FD 2 >FD log >FD PROCESS:FD
    PROCESS:SPAWN PID>N SERVER-PID !
-   w FD>N close
-   r FD>N SERVER-OUT !
-   0 OUT-U !
-   begin PORT$ STR:LEN 0= while READ-OUT repeat
+   log close
+   HEAP:ALLOCATOR VEC:NEW-BYTES SERVER-LOG !
+   AWAIT-PORT
    PORT$ STR:PARSE-POS MATCH option
       none OF s" no port" T-FAIL-AS ENDOF
       some OF SERVER-PORT ! ENDOF
@@ -178,28 +193,19 @@ public
 
 : PORT ( -- n ) SERVER-PORT @ ;
 
-private
-
-\ Every byte of output the server has written so far.
-: DRAIN-OUT ( -- )
-   begin SERVER-OUT @ >FD 0 >MS PROCESS:POLL-IN COUNT>N 0 > while
-      READ-OUT
-   repeat ;
-
-public
-
 \ The `CIPHER is` lines of the server's output. It writes one for each
 \ handshake before any byte SCRIPTED gives that session, so a session that
 \ has answered is counted.
 : HANDSHAKES ( -- n )
-   DRAIN-OUT  OUT OUT-U @ >str s" CIPHER is" STR:COUNT-SUB ;
+   READ-LOG s" CIPHER is" STR:COUNT-SUB ;
 
 : UNSERVE ( -- )
-   SERVER-PID @ 0= if exit then
-   SERVER-PID @ >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
-   SERVER-PID @ >PID PROCESS:WAIT PROCESS:STATUS>RC drop
-   0 SERVER-PID !
-   SERVER-OUT @ close
+   SERVER-PID @ 0<> if
+      SERVER-PID @ >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
+      SERVER-PID @ >PID PROCESS:WAIT PROCESS:STATUS>RC drop
+      0 SERVER-PID !
+   then
+   SERVER-LOG @ VEC:DELETE  NULL-PTR SERVER-LOG !
    SERVER-IN @ 0<> if SERVER-IN @ close  0 SERVER-IN ! then ;
 
 \ The server stopped and the scratch directory removed.
