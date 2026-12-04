@@ -2506,14 +2506,14 @@ SCRATCH{
 variable JOIN-FACTS
 }SCRATCH
 
-\ Idempotent: a cell two nested catches both leave stale is stale once, so the
-\ wrapper never nests and one STALE>INNER always reaches the real type.
 : STALE-NEW ( n n -- n ) {: inner:n catch:n :}
    STLN @ 1 + STL-ENSURE
    inner STLN @ cells STLA + !
    catch STLN @ cells STLC + ARENA-CELL!
    STLN @ TAG-SHIFT lshift T-STALE or
    STLN @ 1 + STLN ! ;
+\ Idempotent: a cell two nested catches both leave stale is stale once, but an
+\ inner var bound later to another stale puts one stale inside another.
 : MK-STALE ( n -- n )
    T-RES dup TAG T-STALE = IF EXIT THEN
    0 STALE-NEW ;
@@ -2524,8 +2524,12 @@ variable JOIN-FACTS
    t TAG T-STALE = IF t EXIT THEN
    t catch STALE-NEW ;
 
+\ Type n seen through each stale wrapper it reaches: the type the wrapper holds.
 : T-UNSTALE ( n -- n )
-   T-RES dup TAG T-STALE = IF STALE>INNER T-RES THEN ;
+   T-RES BEGIN dup TAG T-STALE = WHILE STALE>INNER T-RES REPEAT ;
+\ Row n's root seen through each stale tail it reaches: the row the tail wraps.
+: R-UNSTALE ( n -- n )
+   R-RES BEGIN dup STALE-ROW? WHILE STALE>INNER R-RES REPEAT ;
 
 \ The unify worklist: one row per queued pair, USP rows in use. A row holds the
 \ actual term, the expected term, then the pair's CUR- cells declared below.
@@ -2729,6 +2733,7 @@ CWIN-BOOT-DEFAULT
    THEN
    x T-RES {: t:n :}
    t TAG T-PTR = IF r t PTR>INNER RES-FALSE RECURSE EXIT THEN
+   t TAG T-STALE = IF r t STALE>INNER RES-FALSE RECURSE EXIT THEN
    t TAG T-FORALL = IF r t F>BODY RES-FALSE RECURSE EXIT THEN
    t TAG T-PARAM = IF
       0 BEGIN dup t PARAM>ARGC < WHILE
@@ -2749,10 +2754,10 @@ CWIN-BOOT-DEFAULT
 \ Whether row var r occurs within one of row x's cells above node end, all of
 \ them for 0, not only as x's tail.
 : CELL-OCC? ( n n n -- bool ) {: r:n x:n end:n :}
-   x R-RES
+   x R-UNSTALE
    BEGIN dup TAG S-PUSH =  over end <>  and WHILE
       r over P>TYPE RES-FALSE OCC-WALK IF drop RES-TRUE EXIT THEN
-      P>REST R-RES
+      P>REST R-UNSTALE
    REPEAT
    drop RES-FALSE ;
 
@@ -3495,7 +3500,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
    THEN
    dup ISROW IF drop any EXIT THEN
    drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-VAR = IF any IF
       rep x PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or and 0=
       ELSE x PAY v = THEN EXIT THEN
@@ -3556,7 +3561,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
          P>REST R-RES
       REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -3590,7 +3595,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
          P>REST R-RES
       REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-FORALL = IF RES-TRUE EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -3622,12 +3627,10 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
-      REPEAT
-      dup ISROW IF PAY NSCOPE-RAISE ELSE drop THEN
-      RES-TRUE EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF
       x PAY TVK@ TVK-SCOPE = IF RES-FALSE EXIT THEN
       \ A region names where an allocation lives, so memory may hold it.
@@ -3668,9 +3671,9 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
@@ -3698,9 +3701,9 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
@@ -3743,6 +3746,7 @@ EXPORT CHECK:ATOM>K
 EXPORT CHECK:ATOMK
 EXPORT CHECK:ATOMN
 EXPORT CHECK:E-AK-SAME?
+EXPORT CHECK:E-RES
 EXPORT CHECK:FB-MINT
 EXPORT CHECK:MK-PARAM
 EXPORT CHECK:MK-PTR
@@ -3809,9 +3813,9 @@ EXPORT CHECK:TWALK-SHALLOWER
       BEGIN dup TAG S-PUSH = WHILE
          a over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
+      REPEAT a swap TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-ATOM = IF x a E-AK-SAME? EXIT THEN
    x TAG T-PTR = IF a x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF a x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -3831,9 +3835,9 @@ EXPORT CHECK:TWALK-SHALLOWER
       BEGIN dup TAG S-PUSH = WHILE
          q over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT q swap TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-ATOM = IF
       x ATOM>K 0 <= IF EXIT THEN
       x LISTED? IF EXIT THEN
@@ -3863,9 +3867,9 @@ EXPORT CHECK:TWALK-SHALLOWER
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          dup 0 <> IF nip EXIT THEN drop
          P>REST R-RES
-      REPEAT drop 0 EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-ATOM = IF x LISTED? IF x EXIT THEN 0 EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -3902,9 +3906,9 @@ EXPORT CHECK:TWALK-SHALLOWER
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE deep TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-ATOM = IF
       x LISTED? IF x NEW 0= IF x PAIR+ THEN THEN EXIT
    THEN
@@ -3934,9 +3938,9 @@ EXPORT CHECK:TWALK-SHALLOWER
       0 swap BEGIN dup TAG S-PUSH = WHILE
          a over P>TYPE own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER rot or swap
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT a swap own deep TWALK-DEEPER RECURSE TWALK-SHALLOWER or EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-ATOM = IF
       x a E-AK-SAME? 0= IF 0 EXIT THEN
       own IF 1 ELSE 2 THEN EXIT
@@ -4191,10 +4195,10 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT
+      REPEAT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF RES-FALSE EXIT THEN
-   t0 T-RES {: t:n :}
+   t0 E-RES {: t:n :}
    sign CAST-ARG invert and CAST-NEG <> IF t sign hit execute IF RES-TRUE EXIT THEN THEN
    t TAG T-PTR = IF t PTR>INNER CAST-BOTH sign CAST-ARG and or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    t TAG T-STALE = IF t STALE>INNER sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -4224,10 +4228,10 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT
+      REPEAT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF RES-FALSE EXIT THEN
-   t0 T-RES {: t:n :}
+   t0 E-RES {: t:n :}
    t TAG T-VAR = IF
       t PAY NLINEAR@ IF RES-FALSE EXIT THEN
       t PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or 0= EXIT
@@ -4445,10 +4449,10 @@ variable LTC-P
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE why TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF EXIT THEN
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF why x PAY NLINEAR-RAISE EXIT THEN
    x TAG T-STALE = IF
       x STALE>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
@@ -9467,9 +9471,9 @@ variable PD-ATOM0                        \ the first atom index this signature p
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-TRUE EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY TVK@ dup TVK-SCOPE <> swap TVK-REGION <> and EXIT THEN
    x TAG T-BVAR = x TAG T-SCOPE = or IF RES-FALSE EXIT THEN
    x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -9549,9 +9553,9 @@ defer ROOT-VAR-AT-XT ( n -- n )
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE at g pol TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT at g pol TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF at g pol x ROOT-VAR-MARK EXIT THEN
    x TAG T-FORALL = IF x F>BODY at g pol TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER at g pol TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -9686,9 +9690,9 @@ variable ROOT-SET-W
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -9832,10 +9836,10 @@ variable ROOT-SET-W
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
          P>REST R-RES
-      REPEAT drop
+      REPEAT dup STALE-ROW? IF depth depth TWALK-DEEPER RECURSE TWALK-SHALLOWER THEN drop
       rec ROOT-SIBS rec EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-FORALL = IF
       x F>BODY depth 1 + lo TWALK-DEEPER RECURSE TWALK-SHALLOWER drop
       rec ROOT-SIBS rec EXIT
@@ -9921,9 +9925,9 @@ variable ROOT-SET-W
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE input depth TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-TRUE EXIT
+      REPEAT input depth TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-BVAR = IF x B>DEPTH depth < EXIT THEN
    x TAG T-SCOPE = IF RES-FALSE EXIT THEN
    x TAG T-FORALL = IF
@@ -9978,10 +9982,10 @@ variable ROOT-SET-W
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF EXIT THEN
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-PTR = IF
       x PTR>INNER dup LAYOUT-PARAM? IF MD-STORED-LINEAR NLINEAR-SPREAD* EXIT THEN
       TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
@@ -10926,10 +10930,10 @@ variable QCON-IN    variable QCON-OUT
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    dup TAG S-ROW = IF PAY QCON-RADD EXIT THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY QCON-ADD EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -10964,10 +10968,10 @@ variable QCON-IN    variable QCON-OUT
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE root TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
+      REPEAT root TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF RES-FALSE EXIT THEN
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY root PAY = EXIT THEN
    x TAG T-STALE = IF x STALE>INNER root TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PARAM = IF
@@ -11005,10 +11009,10 @@ variable QCON-IN    variable QCON-OUT
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE root out TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT root out TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF EXIT THEN
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF
       x PAY root PAY = IF 1  out IF QCON-OUT ELSE QCON-IN THEN +! THEN EXIT
    THEN
@@ -21002,7 +21006,7 @@ private
       swap P>REST depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
       MK-PUSH EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-BVAR = IF
       x B>DEPTH depth = IF scope EXIT THEN
       x B>DEPTH depth > IF x B>DEPTH 1- x B>DOMAIN MK-BVAR-DOMAIN EXIT THEN
@@ -21104,9 +21108,9 @@ SCOPE-INTRO-PAIR-INSTALL
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE scope swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
+      REPEAT scope swap TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-SCOPE = IF
       x scope = IF RES-TRUE EXIT THEN
       scope x SCOPE-PARENT@ TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
@@ -21139,14 +21143,14 @@ variable SCOPE-WITNESS
 
 : SCOPE-OCC? ( n n -- bool ) {: scope:n root:n :}
    TWALK-RESET
-   root R-RES dup TAG S-PUSH = IF
+   root R-UNSTALE dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE {: carrier:n :}
          scope carrier SCOPE-OCC?* IF
             SCOPE-WITNESS @ 0= IF carrier C2-LOGICAL SCOPE-WITNESS ! THEN
             drop RES-TRUE EXIT
          THEN
-         P>REST R-RES
+         P>REST R-UNSTALE
       REPEAT drop RES-FALSE EXIT
    THEN drop
    scope root SCOPE-OCC?* dup IF
@@ -21312,11 +21316,10 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
-      REPEAT
-      dup ISROW IF drop RES-FALSE ELSE drop RES-TRUE THEN EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    dup ISROW IF drop RES-FALSE EXIT THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-VAR = IF
       x PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or EXIT THEN
    x TAG T-STALE = IF RES-FALSE EXIT THEN
@@ -23100,9 +23103,9 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
@@ -25603,10 +25606,10 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
          q over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
          0= IF drop RES-FALSE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-TRUE EXIT
+      REPEAT q swap TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    ISROW IF RES-TRUE EXIT THEN
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY q = EXIT THEN
    x TAG T-PTR = IF RES-TRUE EXIT THEN
    x TAG T-STALE = IF q x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -25817,11 +25820,11 @@ variable XPORT-TAIL
    BROW @ ROW-TAIL XPORT-TAIL ! ;
 : XPORT-TAIL-MOVE ( -- )
    XPORT-TAIL @ dup 0= IF drop EXIT THEN
-   R-RES BEGIN dup TAG S-PUSH = WHILE
+   BEGIN R-UNSTALE dup TAG S-PUSH = WHILE
       dup P>TYPE T-RES dup ISVAR IF
          PAY dup TVK@ TVK-ANY = IF TVK-UNSIZED TVK-LOWER-TO ELSE drop THEN
       ELSE drop THEN
-      P>REST R-RES
+      P>REST
    REPEAT drop ;
 
 \ Answers whether the token is unjudged, and the OK, UNCK and FAILSET it came
@@ -25970,9 +25973,9 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE at TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT drop EXIT
+      REPEAT at TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
-   t T-RES {: x:n :}
+   t E-RES {: x:n :}
    x ISVAR IF x PAY at SD-VAR EXIT THEN
    x TAG T-PTR = IF
       x PTR>INNER 1 TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
@@ -26251,12 +26254,9 @@ variable NP-OUT-I
    -1 NPBAD !  kind NPBAD-KIND !
    q1 NPBAD-Q1 !  q2 NPBAD-Q2 !  0 NPBAD-TERM ! ;
 
-\ A row's root seen through a stale tail: the row a catch left stale is the row it
-\ wraps, so a declared row bound to it aliases that row.
-: NP-ROW-RES ( n -- n )
-   R-RES dup STALE-ROW? IF STALE>INNER R-RES THEN ;
 : NP-ROW-RAW ( n -- n ) cells SG-ROWS + @ ;
-: NP-ROW-ROOT ( n -- n ) NP-ROW-RAW NP-ROW-RES ;
+\ A declared row bound to a stale tail aliases the row the tail wraps.
+: NP-ROW-ROOT ( n -- n ) NP-ROW-RAW R-UNSTALE ;
 : NP-ROW-LET ( n -- n ) cells SG-ROWS-LET + @ ;
 
 : NP-ALIAS-KIND ( n n -- n )
@@ -26265,7 +26265,7 @@ variable NP-OUT-I
 : NP-ROW-ONE ( n -- ) {: idx:n :}
    idx NP-ROW-ROOT {: root:n :}
    root TAG S-PUSH = IF 7 idx NP-ROW-LET 0 NP-FAIL-ROW EXIT THEN
-   root SGDBASE @ NP-ROW-RES = IF
+   root SGDBASE @ R-UNSTALE = IF
       idx NP-ROW-RAW SGDBASE @ NP-ALIAS-KIND
       idx NP-ROW-LET 0 NP-FAIL-ROW EXIT
    THEN
@@ -26282,7 +26282,7 @@ variable NP-OUT-I
       NPBAD @ IF unloop EXIT THEN
    loop
    SG-ROWS-N @ IF
-      SGDBASE @ NP-ROW-RES TAG S-PUSH = IF 7 0 0 NP-FAIL-ROW THEN
+      SGDBASE @ R-UNSTALE TAG S-PUSH = IF 7 0 0 NP-FAIL-ROW THEN
    THEN ;
 
 : NP-CHECK ( -- )   \ check the quantifiers captured before the body ran
