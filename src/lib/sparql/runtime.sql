@@ -586,6 +586,15 @@ BEGIN
     END;
 END $$;
 
+-- The integer a string spells as xsd:integer casts it: trimmed of XML
+-- whitespace, an integer lexical form within sparql.numeric's 16,383 bytes,
+-- else NULL.
+CREATE FUNCTION sparql.text_integer(value text) RETURNS numeric
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN octet_length(btrim(value,E' \t\r\n'))<=16383
+                THEN substring(value FROM E'^[ \t\r\n]*([+-]?[0-9]+)[ \t\r\n]*$')::numeric END
+$$;
+
 -- The seven SPARQL constructor datatypes and numeric derived types. A bad
 -- cast is an expression error; it must not cancel the surrounding query.
 CREATE FUNCTION sparql.cast(datatype text,term jsonb) RETURNS jsonb
@@ -628,7 +637,10 @@ BEGIN
         RETURN sparql.term(value,'literal',datatype);
     END IF;
     IF kind IS NULL THEN RETURN NULL; END IF;
-    IF source=x || 'string' THEN n:=sparql.numeric(sparql.term(value,'literal',datatype)); END IF;
+    IF source=x || 'string' THEN
+        n:=CASE WHEN target='integer' THEN sparql.text_integer(value)
+                ELSE sparql.numeric(sparql.term(value,'literal',datatype)) END;
+    END IF;
     IF n IS NULL OR kind IN ('integer','decimal') AND n IN ('Infinity'::numeric,'-Infinity'::numeric,'NaN'::numeric) THEN RETURN NULL; END IF;
     IF kind IN ('float','double') THEN
         floating:=sparql.floating(CASE WHEN source=x || 'string' THEN sparql.term(value,'literal',datatype)
