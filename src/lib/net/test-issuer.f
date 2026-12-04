@@ -17,11 +17,13 @@
 \ for a confidential client when the redirect URI matches and the verifier
 \ hashes to the challenge, answering an access token, a refresh token and an
 \ ID token carrying the nonce; a code may be redeemed again until it expires.
+\ The code's access and refresh tokens name the person "Test Person".
 \ A refresh token is a JWS the issuer signed whose aud is the client id; a
-\ refresh answers a new one for the same client, oid and tid, and rejects a
-\ code. An On-Behalf-Of assertion's aud is the client id or the App ID URI the
-\ client is stated with. A client stated with an empty secret is public: it
-\ presents none, may only refresh and has no codes.
+\ refresh answers a new one for the same client, oid, tid and name, its access
+\ token naming the person too, and rejects a code. An On-Behalf-Of
+\ assertion's aud is the client id or the App ID URI the client is stated with.
+\ A client stated with an empty secret is public: it presents none, may only
+\ refresh and has no codes.
 \ An error /token or /authorize answers in its body carries Entra v2's
 \ members: error, error_description (an AADSTS code and text from Entra's
 \ published list, then the trace id, correlation id and timestamp),
@@ -83,22 +85,22 @@ $20 constant DIGEST-BYTES           \ a SHA-256 digest
 : KID$ ( -- str ) s" test-issuer" ;
 : TENANT$ ( -- str ) s" test-tenant" ;
 
-\ The fixture key's n and e as unsigned big-endian bytes; decoded base64url is
-\ shorter than its text.
-JWS-FIXTURE:MODULUS$ STR:LEN BUFFER: MODULUS-ROW
-variable MODULUS-U
-JWS-FIXTURE:EXPONENT$ STR:LEN BUFFER: EXPONENT-ROW
-variable EXPONENT-U
-
-: RAW ( str ^u8 n -- n )
-   {: text:str row:^ ru:n :}
-   text row ru SPAN:MAKE BASE64:DECODE-URL ;
-
-JWS-FIXTURE:MODULUS$ MODULUS-ROW JWS-FIXTURE:MODULUS$ STR:LEN RAW MODULUS-U !
-JWS-FIXTURE:EXPONENT$ EXPONENT-ROW JWS-FIXTURE:EXPONENT$ STR:LEN RAW EXPONENT-U !
-
 : VEC$ ( ^VEC:vector<u8> -- str ) VEC:BYTES ;
 : NEW-VEC ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+
+\ The base64url text decoded into a new vector; decoded base64url is shorter
+\ than its text.
+: RAW ( str -- ^VEC:vector<u8> )
+   {: text:str :}
+   NEW-VEC {: v:^ :}
+   text v text STR:LEN VEC:EXTEND BASE64:DECODE-URL {: n:n :}
+   v n VEC:RESIZE v ;
+
+\ The fixture key's n and e as unsigned big-endian bytes.
+TYPED-VARIABLE MODULUS-ROW ^VEC:vector<u8>
+TYPED-VARIABLE EXPONENT-ROW ^VEC:vector<u8>
+JWS-FIXTURE:MODULUS$ RAW MODULUS-ROW !
+JWS-FIXTURE:EXPONENT$ RAW EXPONENT-ROW !
 
 \ The clients: each id's offset in CLIENTS, its secret and URI right after it.
 TYPED-VARIABLE CLIENTS ^VEC:vector<u8>
@@ -441,7 +443,7 @@ private
    room cn s STR:LEN cn - SPAN:SUB {: rest :}
    s STR:DATA d2 + 1+ s STR:LEN d2 - 1- >str
    rest BASE64:DECODE-URL {: sn:n :}
-   room 0 cn SPAN:SUB d2 rest 0 sn SPAN:SUB sn MODULUS-U @ = ;
+   room 0 cn SPAN:SUB d2 rest 0 sn SPAN:SUB sn MODULUS-ROW @ VEC:COUNT = ;
 
 \ The claims' aud is the client id or, for an On-Behalf-Of assertion, the
 \ client's App ID URI, as Entra accepts either.
@@ -463,7 +465,7 @@ private
    k FIELD$ 0= if drop false exit then {: t:str :}
    t SPLIT {: body signed:n sig ok:bool :}
    ok 0= if false exit then
-   MODULUS-ROW MODULUS-U @ >str EXPONENT-ROW EXPONENT-U @ >str
+   MODULUS-ROW @ VEC$ EXPONENT-ROW @ VEC$
    t STR:DATA signed >str sig SPAN:$ CRYPTO:RS256-VERIFY?
    0= if false exit then
    body SPAN:$ JSON:PARSE {: c :}
@@ -534,17 +536,21 @@ private
       next
    again ;
 
-\ The client acts for the user of the assertion or refresh token.
-: ON-BEHALF ( -- )
-   CLAIMS-OPEN SCOPE FIELD$ drop SCP s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE ;
+\ The client acts for the user of the assertion or refresh token; the writer
+\ is left inside the object.
+: FOR-USER ( -- ^JSON:writer )
+   CLAIMS-OPEN SCOPE FIELD$ drop SCP s" oid" COPIED s" tid" COPIED ;
 
-\ The refresh token's claims: the client's, for the presented one's oid and tid.
+: ON-BEHALF ( -- ) FOR-USER CLAIMS-CLOSE ;
+
+\ The refresh token's claims: the client's, for the presented one's oid, tid
+\ and name.
 : RENEWAL-CLAIMS ( -- )
    SLOT WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" aud" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" exp" epoch-seconds LIFE-S @ + JSON:WRITE-FIELD-INT
-   s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE ;
+   s" oid" COPIED s" tid" COPIED s" name" COPIED CLAIMS-CLOSE ;
 
 : TOKEN-FIELDS ( ^JSON:writer -- ^JSON:writer )
    s" access_token" TOKEN VEC-OF VEC$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
@@ -572,7 +578,7 @@ private
    [: ISSUED-BODY ;] HTTP:JSON! ;
 
 : RENEW ( HTTP:response -- )
-   ON-BEHALF TOKEN MINTED
+   FOR-USER s" name" COPIED CLAIMS-CLOSE TOKEN MINTED
    RENEWAL-CLAIMS RENEWAL MINTED
    [: RENEWED-BODY ;] HTTP:JSON! ;
 
@@ -725,7 +731,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
 \ GRANTED$ leaves the code's scope in NOTE for SCP.
 : SIGNED-IN ( HTTP:response -- )
    GRANTED$ AUD-OPEN NOTE VEC-OF VEC$ SCP
-   s" oid" COPIED s" tid" COPIED CLAIMS-CLOSE TOKEN MINTED
+   s" oid" COPIED s" tid" COPIED s" name" COPIED CLAIMS-CLOSE TOKEN MINTED
    RENEWAL-CLAIMS RENEWAL MINTED
    IDENTITY-CLAIMS CLAIMS$ IDENTITY VEC-OF FORGING @ JWS drop
    [: SIGNED-IN-BODY ;] HTTP:JSON! ;
@@ -902,6 +908,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
    s" nonce" NONCE FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" scope" SCOPE FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" oid" OID$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" name" s" Test Person" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" tid" TENANT$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" exp" epoch-seconds CODE-S + JSON:WRITE-FIELD-INT
    CLAIMS-CLOSE ;

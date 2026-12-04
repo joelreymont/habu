@@ -10,10 +10,11 @@
 \ assertion, withheld consent and a code without redirect_uri, Entra's members
 \ in Entra's order, consent_required for a resource WITHHOLD-CONSENT names by
 \ App ID URI, a sign-in redirected with a code that redeems for an ID token with
-\ the nonce, invalid_request for a code without redirect_uri, invalid_grant for
-\ a wrong verifier, another redirect URI and the code as a refresh token, a
-\ declined sign-in sent back as access_denied, /mint against MINT, and
-\ tools/test-issuer.f as a child process.
+\ the nonce and an access token naming the person, its refresh token refreshed
+\ for another naming the person, invalid_request for a code without
+\ redirect_uri, invalid_grant for a wrong verifier, another redirect URI and the
+\ code as a refresh token, a declined sign-in sent back as access_denied, /mint
+\ against MINT, and tools/test-issuer.f as a child process.
 \ BEARER's client against it: TOKEN before CLIENT!, a second ask on one task
 \ opening no connection, for each grant admitted by ADMIT? with the caller's
 \ claims, a 400 and a 401 rejection, the 400 leaving no byte of the longer
@@ -109,7 +110,6 @@ $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 600 constant LIFE-S                 \ how far past now an assertion's exp lies
 3600 constant ISSUED-S              \ an issued token's lifetime
-8 constant EXPONENT-CAP
 
 TYPED-VARIABLE CFG HTTP:config
 
@@ -124,26 +124,17 @@ TYPED-VARIABLE CFG HTTP:config
 $2000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 TYPED-VARIABLE HEADS ^VEC:vector<u8>
-CAP BUFFER: CODE-ROW
-variable CODE-U
-CAP BUFFER: FORM
-variable FORM-U
-CAP BUFFER: TOKEN
-variable TOKEN-U
-CAP BUFFER: CLAIMS
-variable CLAIMS-U
-CAP BUFFER: HEAD
-variable HEAD-U
-CRYPTO:RS256-MAX-BYTES BUFFER: SIGNATURE
-variable SIGNATURE-U
-CRYPTO:RS256-MAX-BYTES BUFFER: MODULUS
-variable MODULUS-U
-EXPONENT-CAP BUFFER: EXPONENT
-variable EXPONENT-U
-$40 BUFFER: KID
-variable KID-U
-CAP BUFFER: ASSERTION
-variable ASSERTION-U
+: ROW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+TYPED-VARIABLE CODE-ROW ^VEC:vector<u8>   ROW CODE-ROW !
+TYPED-VARIABLE FORM ^VEC:vector<u8>       ROW FORM !
+TYPED-VARIABLE TOKEN ^VEC:vector<u8>      ROW TOKEN !
+TYPED-VARIABLE CLAIMS ^VEC:vector<u8>     ROW CLAIMS !
+TYPED-VARIABLE HEAD ^VEC:vector<u8>       ROW HEAD !
+TYPED-VARIABLE SIGNATURE ^VEC:vector<u8>  ROW SIGNATURE !
+TYPED-VARIABLE MODULUS ^VEC:vector<u8>    ROW MODULUS !
+TYPED-VARIABLE EXPONENT ^VEC:vector<u8>   ROW EXPONENT !
+TYPED-VARIABLE KID ^VEC:vector<u8>        ROW KID !
+TYPED-VARIABLE ASSERTION ^VEC:vector<u8>  ROW ASSERTION !
 $100 BUFFER: LINE
 variable LINE-U
 variable CHILD-OUT                  \ the read end of the child's stdout, an fd number
@@ -153,20 +144,13 @@ TYPED-VARIABLE MINTED ^VEC:vector<u8>
 : MAKE-MINTED ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW MINTED ! ;
 MAKE-MINTED
 
-$80 constant URL-CAP
-URL-CAP BUFFER: ISSUER-URL
-variable ISSUER-URL-U
-URL-CAP BUFFER: KEYS-URL
-variable KEYS-URL-U
-URL-CAP BUFFER: ENDPOINT
-variable ENDPOINT-U
-URL-CAP BUFFER: FAULT-URL
-variable FAULT-URL-U
-URL-CAP BUFFER: COUNT-URL
-variable COUNT-URL-U
+TYPED-VARIABLE ISSUER-URL ^VEC:vector<u8>  ROW ISSUER-URL !
+TYPED-VARIABLE KEYS-URL ^VEC:vector<u8>    ROW KEYS-URL !
+TYPED-VARIABLE ENDPOINT ^VEC:vector<u8>    ROW ENDPOINT !
+TYPED-VARIABLE FAULT-URL ^VEC:vector<u8>   ROW FAULT-URL !
+TYPED-VARIABLE COUNT-URL ^VEC:vector<u8>   ROW COUNT-URL !
 variable PORT-KEPT                  \ the server's port, across its restart and stop
-CAP BUFFER: AUTH
-variable AUTH-U
+TYPED-VARIABLE AUTH ^VEC:vector<u8>        ROW AUTH !
 TYPED-VARIABLE GOT-VEC ^VEC:vector<u8>
 : GOT ( -- ^VEC:vector<u8> ) GOT-VEC @ ;
 : GOT-NEW ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT-VEC ! ;
@@ -200,20 +184,17 @@ GOT-NEW
 14 constant REPEATED                \ access_token named twice
 15 constant LIFETIME-NOT-DIGITS
 variable FAULT-MODE
-CAP BUFFER: POSTED
-variable POSTED-U
+TYPED-VARIABLE POSTED ^VEC:vector<u8>  ROW POSTED !
 $10001 constant PAST-CAP            \ one byte past BEARER's TOKEN-CAP
-PAST-CAP BUFFER: OVERSIZE
+TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 
 : BODY$ ( -- str ) BODY @ VEC:BYTES ;
-: TOKEN$ ( -- str ) TOKEN TOKEN-U @ >str ;
-: CLAIMS$ ( -- str ) CLAIMS CLAIMS-U @ >str ;
-: ASSERTION$ ( -- str ) ASSERTION ASSERTION-U @ >str ;
+: TOKEN$ ( -- str ) TOKEN @ VEC:BYTES ;
+: CLAIMS$ ( -- str ) CLAIMS @ VEC:BYTES ;
+: ASSERTION$ ( -- str ) ASSERTION @ VEC:BYTES ;
 
-\ The text copied into a row, answering its length.
-: COPY ( str ^u8 -- n )
-   {: s:str row:^ :}
-   s STR:DATA row s STR:LEN BYTE-COPY s STR:LEN ;
+\ The row's bytes replaced by the text.
+: COPY ( str ^VEC:vector<u8> -- ) dup 0 VEC:RESIZE VEC:APPEND ;
 
 
 \ A string member of an object text as sent, empty when absent.
@@ -286,9 +267,9 @@ PAST-CAP BUFFER: OVERSIZE
 
 : FORM-TYPE ( -- str ) s" Content-Type: application/x-www-form-urlencoded" ;
 
-: FORM-RESET ( -- ) 0 FORM-U ! ;
-: FORM+ ( str -- ) FORM FORM-U @ + COPY FORM-U +! ;
-: FORM$ ( -- str ) FORM FORM-U @ >str ;
+: FORM-RESET ( -- ) FORM @ 0 VEC:RESIZE ;
+: FORM+ ( str -- ) FORM @ VEC:APPEND ;
+: FORM$ ( -- str ) FORM @ VEC:BYTES ;
 : ASK ( -- n ) s" /token" FORM-TYPE FORM$ POST ;
 
 \ The client's credentials, its secret percent-encoded.
@@ -365,19 +346,24 @@ PAST-CAP BUFFER: OVERSIZE
    {: s:str from:n :}
    s STR:LEN from ?do s STR:DATA i + c@ [char] . = if i unloop exit then loop s STR:LEN ;
 
-: DECODED ( str ^u8 n -- n ) SPAN:MAKE BASE64:DECODE-URL ;
+\ The row's bytes replaced by the base64url text decoded, which is shorter than
+\ the text.
+: DECODED ( str ^VEC:vector<u8> -- )
+   {: t:str v:^ :}
+   v 0 VEC:RESIZE
+   t v t STR:LEN VEC:EXTEND BASE64:DECODE-URL {: n:n :}
+   v n VEC:RESIZE ;
 
 \ The answer's token under the name copied; its header, claims and signature
 \ decoded.
 : ISSUED-AS ( str -- )
-   BODY$ swap MEMBER$ TOKEN COPY TOKEN-U !
+   BODY$ swap MEMBER$ TOKEN @ COPY
    TOKEN$ {: t:str :}
    t 0 DOT {: d1:n :}
    t d1 1+ DOT {: d2:n :}
-   t STR:DATA d1 >str HEAD CAP DECODED HEAD-U !
-   t STR:DATA d1 + 1+ d2 d1 - 1- >str CLAIMS CAP DECODED CLAIMS-U !
-   t STR:DATA d2 + 1+ t STR:LEN d2 - 1- >str
-   SIGNATURE CRYPTO:RS256-MAX-BYTES DECODED SIGNATURE-U ! ;
+   t STR:DATA d1 >str HEAD @ DECODED
+   t STR:DATA d1 + 1+ d2 d1 - 1- >str CLAIMS @ DECODED
+   t STR:DATA d2 + 1+ t STR:LEN d2 - 1- >str SIGNATURE @ DECODED ;
 
 : ISSUED ( -- ) s" access_token" ISSUED-AS ;
 
@@ -386,9 +372,9 @@ PAST-CAP BUFFER: OVERSIZE
    TOKEN$ {: t:str :}
    t 0 DOT {: d1:n :}
    t d1 1+ DOT {: d2:n :}
-   MODULUS MODULUS-U @ >str EXPONENT EXPONENT-U @ >str t STR:DATA d2 >str
-   SIGNATURE SIGNATURE-U @ >str CRYPTO:RS256-VERIFY? TTRUE
-   HEAD HEAD-U @ >str s" kid" MEMBER$ KID KID-U @ >str T$= ;
+   MODULUS @ VEC:BYTES EXPONENT @ VEC:BYTES t STR:DATA d2 >str
+   SIGNATURE @ VEC:BYTES CRYPTO:RS256-VERIFY? TTRUE
+   HEAD @ VEC:BYTES s" kid" MEMBER$ KID @ VEC:BYTES T$= ;
 
 \ The answer is a 200 bearer token; the claims every issued token carries.
 : ANSWERED ( n str -- )
@@ -410,13 +396,13 @@ PAST-CAP BUFFER: OVERSIZE
    {: aud:str exp:n :}
    SB-RESET S\" {\"aud\":\"" SB-APPEND aud SB-APPEND S\" \",\"exp\":" SB-APPEND
    exp FMT:SB-INT S\" ,\"oid\":\"user-1\",\"tid\":\"tenant-1\"}" SB-APPEND
-   SB$ MINTED @ TEST-ISSUER:MINT ASSERTION COPY ASSERTION-U ! ;
+   SB$ MINTED @ TEST-ISSUER:MINT ASSERTION @ COPY ;
 
 : LATER ( -- n ) epoch-seconds LIFE-S + ;
 
 \ One signature byte changed, away from the last character's padding bits.
 : FLIP ( -- )
-   ASSERTION ASSERTION-U @ + 10 - {: at:^ :}
+   ASSERTION @ dup VEC:COUNT 10 - VEC:AT {: at:^ :}
    at c@ [char] A = if [char] B else [char] A then at c! ;
 
 
@@ -434,9 +420,9 @@ PAST-CAP BUFFER: OVERSIZE
    s" /keys" GET 200 T=
    s" n" KEY$ JWS-FIXTURE:MODULUS$ T$=
    s" e" KEY$ JWS-FIXTURE:EXPONENT$ T$=
-   s" kid" KEY$ KID COPY KID-U !
-   s" n" KEY$ MODULUS CRYPTO:RS256-MAX-BYTES DECODED MODULUS-U !
-   s" e" KEY$ EXPONENT EXPONENT-CAP DECODED EXPONENT-U ! ;
+   s" kid" KEY$ KID @ COPY
+   s" n" KEY$ MODULUS @ DECODED
+   s" e" KEY$ EXPONENT @ DECODED ;
 
 : CLIENT-CREDENTIALS ( -- )
    s" client credentials issue a token signed with the served key" T-LABEL
@@ -571,7 +557,7 @@ PAST-CAP BUFFER: OVERSIZE
    at 0< if s" " exit then
    l STR:DATA at + l STR:LEN at - >str [char] & UPTO ;
 
-: CODE$ ( -- str ) CODE-ROW CODE-U @ >str ;
+: CODE$ ( -- str ) CODE-ROW @ VEC:BYTES ;
 : BACK ( -- str ) s" http%3A%2F%2F127.0.0.1%3A9%2Fback" ;
 : VERIFIER ( -- str ) s" dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" ;
 
@@ -599,11 +585,12 @@ PAST-CAP BUFFER: OVERSIZE
    s" user-7" SIGN-IN 302 T=
    LOCATION$ s" http://127.0.0.1:9/back?code=" STR:STARTS-WITH? TTRUE
    LOCATION$ s" &state=st-1" STR:ENDS-WITH? TTRUE
-   s" ?code=" SENT$ CODE-ROW COPY CODE-U !
+   s" ?code=" SENT$ CODE-ROW @ COPY
    s" the code and its verifier redeem for tokens and an ID token" T-LABEL
    BACK VERIFIER REDEEM s" app" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-7" T$=
    CLAIMS$ s" tid" MEMBER$ s" test-tenant" T$=
+   CLAIMS$ s" name" MEMBER$ s" Test Person" T$=
    CLAIMS$ s" scp" MEMBER$ s" read" T$=
    BODY$ s" refresh_token" MEMBER$ STR:LEN 0 > TTRUE
    s" id_token" ISSUED-AS VERIFIES
@@ -612,8 +599,15 @@ PAST-CAP BUFFER: OVERSIZE
    CLAIMS$ s" nonce" MEMBER$ s" n-1" T$=
    CLAIMS$ s" sub" MEMBER$ s" user-7" T$=
    s" the code grant's access token for the client's own resource is an On-Behalf-Of assertion" T-LABEL
-   BODY$ s" access_token" MEMBER$ ASSERTION COPY ASSERTION-U !
+   BODY$ s" access_token" MEMBER$ ASSERTION @ COPY
    ON-BEHALF ASK s" api://down" ANSWERED
+   s" the code grant's refresh token refreshes for an access token naming the person" T-LABEL
+   BACK VERIFIER REDEEM 200 T=
+   BODY$ s" refresh_token" MEMBER$ ASSERTION @ COPY
+   APP s" &grant_type=refresh_token&scope=api%3A%2F%2Fup%2F.default&refresh_token=" FORM+
+   ASSERTION$ FORM+ ASK s" app" ANSWERED
+   CLAIMS$ s" oid" MEMBER$ s" user-7" T$=
+   CLAIMS$ s" name" MEMBER$ s" Test Person" T$=
    s" a wrong code_verifier is invalid_grant" T-LABEL
    BACK WRONG-VERIFIER REDEEM
    400 s" invalid_grant" REJECTED
@@ -641,27 +635,28 @@ PAST-CAP BUFFER: OVERSIZE
    BODY$ c MINTED @ TEST-ISSUER:MINT T$= ;
 
 
-: ISSUER$ ( -- str ) ISSUER-URL ISSUER-URL-U @ >str ;
-: KEYS-URL$ ( -- str ) KEYS-URL KEYS-URL-U @ >str ;
-: ENDPOINT$ ( -- str ) ENDPOINT ENDPOINT-U @ >str ;
-: FAULT-URL$ ( -- str ) FAULT-URL FAULT-URL-U @ >str ;
-: COUNT-URL$ ( -- str ) COUNT-URL COUNT-URL-U @ >str ;
+: ISSUER$ ( -- str ) ISSUER-URL @ VEC:BYTES ;
+: KEYS-URL$ ( -- str ) KEYS-URL @ VEC:BYTES ;
+: ENDPOINT$ ( -- str ) ENDPOINT @ VEC:BYTES ;
+: FAULT-URL$ ( -- str ) FAULT-URL @ VEC:BYTES ;
+: COUNT-URL$ ( -- str ) COUNT-URL @ VEC:BYTES ;
 
 \ The running server's port and URLs, kept for its restart and stop.
 : ADDRESSES ( -- )
    HTTP:PORT PORT-KEPT !
-   s" " URL ISSUER-URL COPY ISSUER-URL-U !
-   s" /keys" URL KEYS-URL COPY KEYS-URL-U !
-   s" /token" URL ENDPOINT COPY ENDPOINT-U !
-   s" /token-fault" URL FAULT-URL COPY FAULT-URL-U !
-   s" /token-count" URL COUNT-URL COPY COUNT-URL-U ! ;
+   s" " URL ISSUER-URL @ COPY
+   s" /keys" URL KEYS-URL @ COPY
+   s" /token" URL ENDPOINT @ COPY
+   s" /token-fault" URL FAULT-URL @ COPY
+   s" /token-count" URL COUNT-URL @ COPY ;
 
 \ A JSON token answer whose access_token runs past BEARER's TOKEN-CAP.
 : OVERSIZE-FILL ( -- )
-   S\" {\"access_token\":\"" OVERSIZE COPY {: hu:n :}
-   PAST-CAP 2 - hu ?do [char] a OVERSIZE i + c! loop
-   [char] " OVERSIZE PAST-CAP 2 - + c!
-   [char] } OVERSIZE PAST-CAP 1- + c! ;
+   ROW {: v:^ :}
+   S\" {\"access_token\":\"" v VEC:APPEND
+   [char] a v PAST-CAP 2 - v VEC:COUNT - VEC:EXTEND SPAN:FILL
+   S\" \"}" v VEC:APPEND
+   v OVERSIZE ! ;
 
 OVERSIZE-FILL
 
@@ -684,8 +679,8 @@ OVERSIZE-FILL
       answer S\" {\"access_token\":\"t\",\"access_token\":\"u\",\"expires_in\":60}"
       HTTP:BODY! exit
    then
-   mode OVERSIZED = if answer OVERSIZE PAST-CAP >str HTTP:BODY! exit then
-   mode BUSY-OVERSIZED = if answer 503 HTTP:STATUS! answer OVERSIZE PAST-CAP >str HTTP:BODY! exit then
+   mode OVERSIZED = if answer OVERSIZE @ VEC:BYTES HTTP:BODY! exit then
+   mode BUSY-OVERSIZED = if answer 503 HTTP:STATUS! answer OVERSIZE @ VEC:BYTES HTTP:BODY! exit then
    mode NOT-STRING = if answer S\" {\"access_token\":1,\"expires_in\":60}" HTTP:BODY! exit then
    mode NO-LIFETIME = if answer S\" {\"access_token\":\"t\"}" HTTP:BODY! exit then
    mode LIFETIME-STRING = if answer S\" {\"access_token\":\"t\",\"expires_in\":\"3600\"}" HTTP:BODY! exit then
@@ -693,7 +688,7 @@ OVERSIZE-FILL
    mode LIFETIME-ZERO = if answer S\" {\"access_token\":\"t\",\"expires_in\":0}" HTTP:BODY! exit then
    mode RENEWED = if answer S\" {\"access_token\":\"fault\\/token\",\"expires_in\":60,\"refresh_token\":\"r\\/2\\u0041\"}" HTTP:BODY! exit then
    mode RENEWAL-NUMBER = if answer S\" {\"access_token\":\"t\",\"expires_in\":60,\"refresh_token\":1}" HTTP:BODY! exit then
-   asked HTTP:BODY$ POSTED COPY POSTED-U !
+   asked HTTP:BODY$ POSTED @ COPY
    answer S\" {\"expires_in\":60,\"access_token\":\"fault\\/token\"}" HTTP:BODY! ;
 
 \ /token-count's state: the POSTs answered or held, a HOLD that keeps answers
@@ -702,22 +697,21 @@ variable ASKS
 variable HOLD
 variable FAIL
 variable LIFE
-$40 constant REPLY-CAP
 $10 constant REPLY-SLOTS
-REPLY-CAP REPLY-SLOTS * BUFFER: REPLIES
+REPLY-SLOTS TYPED-BUFFER REPLIES ^VEC:vector<u8>
+: REPLIES! ( -- ) REPLY-SLOTS 0 ?do ROW i REPLIES ! loop ;
+REPLIES!
 
-\ The text appended at the row's length: the row and its new length.
-: PUT ( ^u8 n str -- ^u8 n )
-   {: at:^ u:n t:str :}
-   t at u + COPY drop at u t STR:LEN + ;
+\ The text appended to the row.
+: PUT ( ^VEC:vector<u8> str -- ^VEC:vector<u8> ) over VEC:APPEND ;
 
 \ The answer for the count, in a slot of its own, so answers in flight at
 \ once share no bytes.
 : COUNTED ( n -- str )
    {: k:n :}
-   REPLIES k REPLY-SLOTS mod REPLY-CAP * + 0
+   k REPLY-SLOTS mod REPLIES @ dup 0 VEC:RESIZE
    S\" {\"expires_in\":" PUT  LIFE @ FMT:INT$ PUT
-   S\" ,\"access_token\":\"t" PUT  k FMT:INT$ PUT  S\" \"}" PUT >str ;
+   S\" ,\"access_token\":\"t" PUT  k FMT:INT$ PUT  S\" \"}" PUT VEC:BYTES ;
 
 : COUNT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -732,22 +726,20 @@ variable IMDS-ASKS
 variable IMDS-STATUS
 200 IMDS-STATUS !
 variable IMDS-OVERSIZED             \ while set, another status has a body past TOKEN-CAP
-URL-CAP BUFFER: RESOURCE
-variable RESOURCE-U
-: RESOURCE$ ( -- str ) RESOURCE RESOURCE-U @ >str ;
-: RESOURCE! ( str -- ) RESOURCE COPY RESOURCE-U ! ;
+TYPED-VARIABLE RESOURCE ^VEC:vector<u8>  ROW RESOURCE !
+: RESOURCE$ ( -- str ) RESOURCE @ VEC:BYTES ;
+: RESOURCE! ( str -- ) RESOURCE @ COPY ;
 variable CLIENT-SENT                \ the last admitted request's client_id presence, as bool>n
-URL-CAP BUFFER: CLIENT-ROW
-variable CLIENT-ROW-U
-: CLIENT-SENT$ ( -- str ) CLIENT-ROW CLIENT-ROW-U @ >str ;
+TYPED-VARIABLE CLIENT-ROW ^VEC:vector<u8>  ROW CLIENT-ROW !
+: CLIENT-SENT$ ( -- str ) CLIENT-ROW @ VEC:BYTES ;
 
 \ The token answer for the count, expires_in as a digit string as IMDS
 \ sends it.
 : IMDS-COUNTED ( n -- str )
    {: k:n :}
-   REPLIES k REPLY-SLOTS mod REPLY-CAP * + 0
+   k REPLY-SLOTS mod REPLIES @ dup 0 VEC:RESIZE
    S\" {\"access_token\":\"i" PUT  k FMT:INT$ PUT
-   S\" \",\"expires_in\":\"" PUT  LIFE @ FMT:INT$ PUT  S\" \"}" PUT >str ;
+   S\" \",\"expires_in\":\"" PUT  LIFE @ FMT:INT$ PUT  S\" \"}" PUT VEC:BYTES ;
 
 \ Whether the query's parameter, decoded into the vector, is the text.
 : PARAM-IS? ( HTTP:request str str ^VEC:vector<u8> -- bool )
@@ -768,7 +760,7 @@ variable CLIENT-ROW-U
    {: asked:HTTP:request v:^ :}
    v 0 VEC:RESIZE
    asked s" client_id" v HTTP:PARAM+ bool>n CLIENT-SENT !
-   v VEC:BYTES CLIENT-ROW COPY CLIENT-ROW-U ! ;
+   v VEC:BYTES CLIENT-ROW @ COPY ;
 
 : IMDS-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -780,22 +772,22 @@ variable CLIENT-ROW-U
    IMDS-STATUS @ {: status:n :}
    status 200 <> if
       answer status HTTP:STATUS!
-      IMDS-OVERSIZED @ 0<> if answer OVERSIZE PAST-CAP >str HTTP:BODY! then
+      IMDS-OVERSIZED @ 0<> if answer OVERSIZE @ VEC:BYTES HTTP:BODY! then
       exit
    then
    1 IMDS-ASKS atomic-add 1+ {: k:n :}
    [: HOLD atomic@ 0= ;] TEST-WAIT:POLL
    answer k IMDS-COUNTED HTTP:BODY! ;
 
-: AUTH+ ( str -- ) AUTH AUTH-U @ + COPY AUTH-U +! ;
+: AUTH+ ( str -- ) AUTH @ VEC:APPEND ;
 
 \ The token presented to /claim, asking for the named claim: the status, the
 \ claim in BODY.
 : CLAIM ( str str -- n )
    {: t:str name:str :}
-   0 AUTH-U ! s" Authorization: Bearer " AUTH+ t AUTH+
+   AUTH @ 0 VEC:RESIZE s" Authorization: Bearer " AUTH+ t AUTH+
    s" /claim" OPEN {: h:CURL:handle :}
-   h AUTH AUTH-U @ >str CURL:HEADER+ OK
+   h AUTH @ VEC:BYTES CURL:HEADER+ OK
    h s" Content-Type: text/plain" CURL:HEADER+ OK
    h name CURL:BODY! OK
    h FINISH ;
@@ -871,7 +863,7 @@ variable LIFETIME
 : REDEEMED ( ^VEC:vector<u8> -- )
    {: v:^ :}
    CODE$ s" http://127.0.0.1:9/back" VERIFIER$ NONCE$ v BEARER:REDEEM
-   LIFETIME !  STR:LEN RENEWAL-U !  TOKEN COPY TOKEN-U ! ;
+   LIFETIME !  STR:LEN RENEWAL-U !  TOKEN @ COPY ;
 
 : REDEEM-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -892,7 +884,7 @@ variable LIFETIME
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
    s" REDEEM on a worker answers the person's access token, a refresh token and expires_in" T-LABEL
    s" user-8" SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW COPY CODE-U !
+   s" ?code=" SENT$ CODE-ROW @ COPY
    0 WRONG !  REDEEM-ASKED
    REDEEM-RC @ 0 T=  LIFETIME @ 0 > TTRUE  RENEWAL-U @ 0 > TTRUE
    TOKEN$ s" oid" CLAIM 200 T= BODY$ s" user-8" T$=
@@ -929,7 +921,7 @@ HINT-LEN BUFFER: HINT
    HINT-LEN 2 * 4 * 3 / HTTP:HEAD-CAP > TTRUE
    [char] h HINT HINT-LEN SPAN:MAKE SPAN:FILL
    HINT$ SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW COPY CODE-U !
+   s" ?code=" SENT$ CODE-ROW @ COPY
    0 WRONG !  REDEEM-ASKED
    REDEEM-RC @ 0 T=
    TOKEN$ s" oid" CLAIM 200 T= BODY$ HINT$ T$= ;
@@ -937,11 +929,11 @@ HINT-LEN BUFFER: HINT
 : ADMITTED-REDEEM ( -- )
    s" CLAIM$ after REDEEM on the worker ADMIT? admitted answers false" T-LABEL
    s" user-8" SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW COPY CODE-U !
+   s" ?code=" SENT$ CODE-ROW @ COPY
    0 WRONG !  1 CLAIMED !
-   0 AUTH-U ! s" Authorization: Bearer " AUTH+ TOKEN$ AUTH+
+   AUTH @ 0 VEC:RESIZE s" Authorization: Bearer " AUTH+ TOKEN$ AUTH+
    s" /admit-redeem" OPEN {: h:CURL:handle :}
-   h AUTH AUTH-U @ >str CURL:HEADER+ OK
+   h AUTH @ VEC:BYTES CURL:HEADER+ OK
    h FINISH 200 T=
    REDEEM-RC @ 0 T=
    CLAIMED @ 0 T= ;
@@ -965,7 +957,7 @@ HINT-LEN BUFFER: HINT
    BODY$ s" app" T$=
    s" TOKEN for a person is admitted with the assertion's oid" T-LABEL
    s" app" LATER ASSERT
-   UP ASSERTION ASSERTION-U @ BEARER-GRANT:FOR-PERSON GOT BEARER:TOKEN drop s" oid" CLAIM 200 T=
+   UP ASSERTION$ str> BEARER-GRANT:FOR-PERSON GOT BEARER:TOKEN drop s" oid" CLAIM 200 T=
    BODY$ s" user-1" T$=
    s" a 400 is E-REJECTED, the vector holding the issuer's answer" T-LABEL
    [: UP s" a.b.c" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
@@ -991,8 +983,8 @@ HINT-LEN BUFFER: HINT
    a s" azpacr" CLAIM 200 T= BODY$ s" 0" T$=
    s" its new refresh token refreshes again" T-LABEL
    r ASSERTION$ T$<>
-   r ASSERTION COPY ASSERTION-U !
-   ASSERTION-U @ 0 > TTRUE
+   r ASSERTION @ COPY
+   ASSERTION$ STR:LEN 0 > TTRUE
    UP ASSERTION$ GOT BEARER:REFRESH ISSUED-S T= drop
    s" oid" CLAIM 200 T= BODY$ s" user-1" T$=
    s" an expired refresh token is E-REJECTED, the vector holding invalid_grant" T-LABEL
@@ -1013,7 +1005,7 @@ HINT-LEN BUFFER: HINT
    s" grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer" FORM+
    s" &client_id=app&client_secret=s3cr%26t%2B1&assertion=a.b-c_d%7Ee" FORM+
    s" &scope=api%3A%2F%2Fzen%2F.default&requested_token_use=on_behalf_of" FORM+
-   POSTED POSTED-U @ >str FORM$ T$=
+   POSTED @ VEC:BYTES FORM$ T$=
    s" a 503 is E-UNAVAILABLE" T-LABEL
    BUSY BEARER:E-UNAVAILABLE FAULT-THROWS
    s" a 429 is E-UNAVAILABLE" T-LABEL
@@ -1069,7 +1061,7 @@ HINT-LEN BUFFER: HINT
    s" REFRESH from a confidential client posts its secret in the refresh form" T-LABEL
    FORM-RESET s" grant_type=refresh_token&client_id=app&client_secret=s3cr%26t%2B1" FORM+
    s" &refresh_token=r.1-x&scope=api%3A%2F%2Fzen%2F.default" FORM+
-   POSTED POSTED-U @ >str FORM$ T$=
+   POSTED @ VEC:BYTES FORM$ T$=
    s" REFRESH decodes an escaped refresh token after an escaped token" T-LABEL
    RENEWED FAULT-MODE !
    ZEN s" r.1-x" GOT BEARER:REFRESH 60 T= s" r/2A" T$= s" fault/token" T$=
@@ -1087,18 +1079,18 @@ HINT-LEN BUFFER: HINT
    ZEN s" r.1-x" GOT BEARER:REFRESH drop drop drop
    FORM-RESET s" grant_type=refresh_token&client_id=cli" FORM+
    s" &refresh_token=r.1-x&scope=api%3A%2F%2Fzen%2F.default" FORM+
-   POSTED POSTED-U @ >str FORM$ T$= ;
+   POSTED @ VEC:BYTES FORM$ T$= ;
 
 8 constant ASKERS
 4 constant AT-ONCE                  \ the tasks the asked-at-once cases run
-$40 constant SEEN-CAP
 \ The token text each asker ran on; slot ASKERS is the main task's.
-SEEN-CAP ASKERS 1+ * BUFFER: SEEN
-ASKERS 1+ TYPED-BUFFER SEEN-U n
+ASKERS 1+ TYPED-BUFFER SEEN ^VEC:vector<u8>
 ASKERS TYPED-BUFFER CAUGHT n        \ the code each waiter's CURRENT threw
-$100 constant WHY-CAP
-WHY-CAP ASKERS * BUFFER: WHY
-ASKERS TYPED-BUFFER WHY-U n         \ and the text it stated, cut at WHY-CAP
+ASKERS TYPED-BUFFER WHY ^VEC:vector<u8>  \ and the text it stated
+: SLOTS! ( -- )
+   ASKERS 1+ 0 ?do ROW i SEEN ! loop
+   ASKERS 0 ?do ROW i WHY ! loop ;
+SLOTS!
 variable ENTERED                    \ the tasks that have begun their ask
 TASK:MIN-STACK TASK:TASK ASKER-0
 TASK:MIN-STACK TASK:TASK ASKER-1
@@ -1116,13 +1108,13 @@ ASKERS TYPED-BUFFER TASKS ^n
    ASKER-6 6 TASKS !  ASKER-7 7 TASKS ! ;
 TASKS!
 
-: SEEN$ ( n -- str ) {: i:n :} SEEN i SEEN-CAP * + i SEEN-U @ >str ;
+: SEEN$ ( n -- str ) SEEN @ VEC:BYTES ;
 
 : SAW ( str n -- )
    {: t:str i:n :}
-   t SEEN i SEEN-CAP * + COPY i SEEN-U ! ;
+   t i SEEN @ COPY ;
 
-: WHY$ ( n -- str ) {: i:n :} WHY i WHY-CAP * + i WHY-U @ >str ;
+: WHY$ ( n -- str ) WHY @ VEC:BYTES ;
 
 \ CURRENT's token for the scope and grant, copied into slot i.
 : GRANTED-INTO ( str BEARER:grant n -- )
@@ -1155,7 +1147,7 @@ TASKS!
    [: FAILING i CURRENT-INTO ;] catch {: code:n :}
    code REASON:TEXT$ {: t:str :}
    code i CAUGHT !
-   t STR:DATA t STR:LEN WHY-CAP min >str  WHY i WHY-CAP * + COPY i WHY-U !
+   t i WHY @ COPY
    0 TASK:RETURN ;
 
 : JOINED ( ^n -- )
