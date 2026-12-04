@@ -38,7 +38,7 @@
 \ session and added the Set-Cookie that clears the cookie, status and body
 \ left to the route; false has answered 403 origin_rejected, as ADMIT? does,
 \ and kept both.
-\ All three run on an HTTP worker.
+\ All three run on an HTTP connection's task.
 \ A sign-in: the 302 names a fresh verifier's S256 challenge as nonce and
 \ code_challenge, and as state the challenge, `.` and the page's path and query
 \ in base64url, and sets the cookie `__Host-signin-<challenge>` holding the
@@ -534,7 +534,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    buf 0 VEC:RESIZE  s" /" buf VEC:APPEND ;
 
 \ The authorization request for the challenge and the request's page, in the
-\ worker's vector (RFC 6749 4.1.1, RFC 7636 4.3, OpenID Connect Core 3.1.2.1).
+\ task's vector (RFC 6749 4.1.1, RFC 7636 4.3, OpenID Connect Core 3.1.2.1).
 : AUTHORIZE-URL ( HTTP:request str -- str )
    {: asked:HTTP:request c:str :}
    NOTE {: buf:^ :}
@@ -555,7 +555,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    buf VEC:BYTES {: all:str :}
    all STR:DATA t + all STR:LEN t - >str ;
 
-\ The challenge's attempt cookie, holding the verifier alone, in the worker's
+\ The challenge's attempt cookie, holding the verifier alone, in the task's
 \ vector.
 : ATTEMPT-COOKIE ( str str -- str )
    {: v:str c:str :}
@@ -658,7 +658,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    code E-BASE64-PAD <> if code throw then ;
 
 \ The redirect URI's origin and the target after the request's state's `.`,
-\ `/` when the rule rejects it, in the worker's vector.
+\ `/` when the rule rejects it, in the task's vector.
 : RETURN-URL ( HTTP:request -- str )
    {: asked:HTTP:request :}
    NOTE {: buf:^ :}
@@ -690,7 +690,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    s" =; Path=/; Max-Age=0" buf VEC:APPEND  LAX buf VEC:APPEND
    buf VEC:BYTES ;
 
-\ The query's error, in the worker's vector, true when the issuer sent one.
+\ The query's error, in the task's vector, true when the issuer sent one.
 : ISSUER-ERROR? ( HTTP:request -- bool )
    {: asked:HTTP:request :}
    asked s" error" NOTE HTTP:PARAM+ ;
@@ -705,7 +705,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    s" a sign-in's access token is stale at once and has no refresh token"
    LOG:TEXT+ LOG:;LINE ;
 
-\ The query's code, in the worker's vector; empty without one, which the
+\ The query's code, in the task's vector; empty without one, which the
 \ issuer rejects.
 : CODE$ ( HTTP:request -- str )
    {: asked:HTTP:request :}

@@ -163,7 +163,7 @@ DYNAMIC-BUFFER HELD-RES-LEN n
    HELD @ VEC$ STR:DATA k HELD-AT @ + k HELD-ID-LEN @ +
    k HELD-RES-LEN @ >str ;
 
-\ A worker's vectors, by index.
+\ A task's vectors, by index.
 0 constant FORM                     \ the form's wanted values, decoded
 1 constant NOTE                     \ a form name, decoded; then a redirect, digest, audience or error text
 2 constant SCRATCH                  \ an assertion's or refresh token's decoded claims and signature

@@ -40,7 +40,7 @@ package HTTP
 private
 
 $7FFFFFFF constant BACKLOG        \ the most listen takes: the kernel's own setting bounds it
-$100000 constant WORKER-STACK
+$100000 constant TASK-STACK
 $C8 constant LINGER-MS            \ how long a rejected peer may still be sending
 $100 constant LINGER-CAP          \ bytes one drain read takes from a lingering peer
 $C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
@@ -67,7 +67,7 @@ SCRATCH-VARIABLE ACCEPT-ARMED
 SCRATCH-VARIABLE WAKE-ARMED
 SCRATCH-VARIABLE ACCEPTING        \ set by START, cleared once an accept breaks
 
-WORKER-STACK TASK:TASK LISTENER-TASK
+TASK-STACK TASK:TASK LISTENER-TASK
 
 \ The task STOP runs on, in the row type tasks live in. Zero is the main
 \ thread's own record, which is the thread every caller of STOP is on, so a
@@ -551,7 +551,7 @@ private
 \ A throw leaves no task: one whose start failed is only prepared, which KILL
 \ releases, and FREE gives it back.
 : SPAWN ( ^conn -- ) {: rec:^conn :}
-   WORKER-STACK TASK:NEW {: task:^n :}
+   TASK-STACK TASK:NEW {: task:^n :}
    task rec CONN-TASK !
    [: [: CLEANUP ;] task TASK:AT-EXIT  rec RUN-TASK ;] catch {: code:n :}
    code 0= if exit then

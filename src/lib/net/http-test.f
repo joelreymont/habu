@@ -2584,9 +2584,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" keep-alive" TRANSCRIBE ;
 
 
-\ A connection the peer keeps open and says nothing more on is parked once
-\ answered and closed by the server's own idle deadline, IDLE-MS past that
-\ answer, without the peer asking for it.
+\ A connection the peer keeps open and says nothing more on is closed by the
+\ server's own idle deadline, IDLE-MS past its answer, without the peer asking
+\ for it.
 : IDLE-CASE ( -- )
    RAW-OPEN {: quiet:TCP4:connection :}
    mono-ns {: began:n :}
@@ -2594,7 +2594,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    quiet REQ$ RAW-SEND
    quiet S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
-   s" a parked connection idle past IDLE-MS is closed" T-LABEL
+   s" a kept connection idle past IDLE-MS is closed" T-LABEL
    quiet CLOSED-WITHIN? TTRUE
    mono-ns began - IDLE-MS NS-PER-MS * >= TTRUE
    quiet TCP4:CLOSE DROP-TCP-STATUS ;

@@ -37,3 +37,9 @@ rejections of JW-TOKEN, JW-END, WRITE-COMMA and the string parts, each naming
 its own code. Their switched-off cases sit in src/lib/json-write-test.f's
 `false [if]` block, which calls JWT-CHECKS-MAIN. The past-written test and
 WRITE-ASCII!'s open-writer test had no case: each gets one.
+
+Acceptance case (HTTP task per connection): src/lib/net/http-test.f
+READ-FAULT-CASE, in `false [if]`, names HTTP:TEST-READ-FAULT,
+HTTP:TEST-READ-FAULT-START and HTTP:ON-WORKER-START, none of which exists;
+turning it on injects the read fault on the connection's own task and calls
+the case from the suite.

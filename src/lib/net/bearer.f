@@ -26,8 +26,8 @@
 \ STORAGE CLASS. PROCESS-WIDE: the issuer, the apps APP! lists, the challenges,
 \ resource and scope METADATA! states, and the path METADATA-ROUTES routes,
 \ written before HTTP serves; the key set, read and replaced under KEYS-LOCK and
-\ fetched over CURL outside it by one worker at a time, and its keys decoded
-\ once a round, under KEYS-LOCK; the counts of workers
+\ fetched over CURL outside it by one task at a time, and its keys decoded
+\ once a round, under KEYS-LOCK; the counts of tasks
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
@@ -41,11 +41,11 @@
 \ token and scratch, and the vector a task's first REDEEM makes for the ID
 \ token it decodes and its end frees, the main thread's kept by the process.
 \
-\ Key lookup: a worker looks for the token's kid in the cached key set under
-\ KEYS-LOCK. When the set is empty or lacks the kid, no worker is fetching and
-\ no fetch returned within the last REFETCH-MS, that worker becomes the one
+\ Key lookup: a task looks for the token's kid in the cached key set under
+\ KEYS-LOCK. When the set is empty or lacks the kid, no task is fetching and
+\ no fetch returned within the last REFETCH-MS, that task becomes the one
 \ fetcher: it fetches outside the lock, an accepted set replaces the cached one,
-\ and it looks again. A worker that finds the kid missing while a fetch is in
+\ and it looks again. A task that finds the kid missing while a fetch is in
 \ flight waits for that fetch, then looks again; the others answer from the set
 \ as it stands. A WAKE count may be an earlier fetch's: a waiter whose fetch
 \ has not returned counts itself again and waits.
@@ -187,7 +187,7 @@ SCRATCH-VARIABLE JWKS-ROUND
 KEYS-CAP SCRATCH-BUFFER: JWKS-BYTES
 SCRATCH-VARIABLE JWKS-BYTES-U
 
-\ A worker's scratch: the decoded segments, no longer than the token and so
+\ A task's scratch: the decoded segments, no longer than the token and so
 \ than the head, ADMIT-SESSION? admitting no longer token; a note holding the
 \ kid, then the claim CLAIM$ lends or CALLER-KEY appends; the string claim
 \ CLAIM-HOLDS? or PERSON? reads, apart from the note; the key.
@@ -361,7 +361,7 @@ TASK:+USER FROM n
    m s" use" s" sig" true MEMBER-IS? 0= if false exit then
    m s" alg" s" RS256" true MEMBER-IS? ;
 
-\ The element's n and e decoded into the worker's scratch; a malformed one
+\ The element's n and e decoded into the task's scratch; a malformed one
 \ throws, being the issuer's fault, not the caller's.
 : DECODE-KEY ( JSON:value -- )
    {: m :}
@@ -409,13 +409,13 @@ TASK:+USER FROM n
    [: KEEP-JWK ;] JSON:EACH
    ROUND @ JWKS-ROUND ! ;
 
-\ The kept bytes copied into the worker's room.
+\ The kept bytes copied into the task's room.
 : COPIED-PART ( SPAN:span<u8> n n -- SPAN:span<u8> )
    ROOM {: room :}
    SPAN:$ room COPIED {: got:n :}
    room 0 got SPAN:SUB ;
 
-\ Under KEYS-LOCK: the JWK into the worker's scratch. A broken one is decoded
+\ Under KEYS-LOCK: the JWK into the task's scratch. A broken one is decoded
 \ again from its element, which throws as when it was kept.
 : CHOSEN ( ^jwk -- )
    {: k:^jwk :}
@@ -427,7 +427,7 @@ TASK:+USER FROM n
 
 : KID? ( str n -- bool ) JWKS JWK-KID @ SPAN:$ STR:= ;
 
-\ Under KEYS-LOCK: the first JWK naming the token's kid, into the worker's
+\ Under KEYS-LOCK: the first JWK naming the token's kid, into the task's
 \ scratch.
 : SELECT? ( -- bool )
    KEYS-U @ 0= if false exit then
@@ -502,7 +502,7 @@ TASK:+USER FROM n
    KEYS-AT @ 0= if true exit then
    mono-ns KEYS-AT @ - REFETCH-MS NS-PER-MS * >= ;
 
-\ Under KEYS-LOCK: the token's key from the set as it stands, into the worker's
+\ Under KEYS-LOCK: the token's key from the set as it stands, into the task's
 \ scratch: ADMITTED, INVALID for a kid the set lacks, UNAVAILABLE for no set.
 : CACHED ( -- n )
    KEYS-U @ 0= if UNAVAILABLE exit then
@@ -550,7 +550,7 @@ ENUM lookup-step
    {: r:n :}
    begin WAKE TASK:WAIT-SEM r [: ROUND-OVER? ;] LOCKED until ;
 
-\ The token's key into the worker's scratch, as CACHED answers.
+\ The token's key into the task's scratch, as CACHED answers.
 \ KEYS-TIMEOUT-MS bounds the fetch a waiter waits for.
 : KEY ( -- n )
    [: LOOKUP ;] LOCKED MATCH lookup-step
@@ -1046,29 +1046,29 @@ public
    true ;
 
 
-\ A string claim of the admitted request this worker answers, decoded; false
+\ A string claim of the admitted request this task answers, decoded; false
 \ outside one, or for a claim that is absent or not a string. The answer is
-\ borrowed until the worker's next CLAIM$, ADMIT?, ADMIT-SESSION? or
+\ borrowed until the task's next CLAIM$, ADMIT?, ADMIT-SESSION? or
 \ CALLER-KEY.
 : CLAIM$ ( str -- str bool )
    {: name:str :}
    ANSWERING? 0= if s" " false exit then
    CLAIMS@ name NOTE$ ;
 
-\ The exp of the admitted request this worker answers, in Unix seconds
+\ The exp of the admitted request this task answers, in Unix seconds
 \ (RFC 7519 4.1.4); 0 false outside one.
 : EXPIRES ( -- n bool )
    ANSWERING? 0= if 0 false exit then
    CLAIMS@ s" exp" MEMBER-INT ;
 
-\ The bearer token of the admitted request this worker answers, as presented
+\ The bearer token of the admitted request this task answers, as presented
 \ or as ADMIT-SESSION? was given it; false outside one. The answer is borrowed
 \ while the request is answered.
 : TOKEN$ ( -- str bool )
    ANSWERING? 0= if s" " false exit then
    PRESENTED @ SPAN:$ true ;
 
-\ Whether a claim of the admitted request this worker answers holds the
+\ Whether a claim of the admitted request this task answers holds the
 \ name: a string claim as one of its space-separated words (RFC 6749 3.3
 \ scope), as Entra's scp; an array claim as an element, as Entra's roles;
 \ false outside one.
@@ -1179,7 +1179,7 @@ public
    id APPS @ WORD+ ;
 
 
-\ Whether the admitted request this worker answers carries a person's token: a
+\ Whether the admitted request this task answers carries a person's token: a
 \ tid and an oid that are nonempty strings with no byte outside $21..$7E, and a
 \ nonempty string scp holding every scope METADATA! states, each by the part
 \ after its last `/`, offline_access aside. With no scope stated any nonempty
@@ -1209,7 +1209,7 @@ public
 
 
 \ Appends who calls: `entra:<tid>:<oid>` for a person, `app:<tid>:<app id>` for
-\ a listed app. E-HTTP-STATE when this worker answers no admitted request of
+\ a listed app. E-HTTP-STATE when this task answers no admitted request of
 \ either.
 : CALLER-KEY ( ^VEC:vector<u8> -- )
    {: buf:^ :}
@@ -1798,7 +1798,7 @@ public
 \ whose azp, when present, is that id and whose nonce is the expected one.
 \ Answers the access token, the refresh token, empty when the answer has none,
 \ and expires_in, both texts borrowed from the vector until the caller writes to
-\ it again. It runs on an HTTP worker, whose scratch it uses as ADMIT? does, and
+\ it again. It runs on an HTTP connection's task, whose scratch it uses as ADMIT? does, and
 \ ends the admission ADMIT? made there: CLAIM$, TOKEN$ and CLAIM-HOLDS? answer
 \ false after it. It fails as REFRESH does, and E-RESPONSE for a 2xx without an
 \ id_token string or with one that fails a check, after one line naming the
