@@ -375,8 +375,9 @@ its charge out on its window (charged) until UNCHARGE gives it back: at its
 reply's head (READ-HEAD), at the end of its transfer (SETTLE-SENSE), at a
 dispatch fault, or on SEND-HELD's pending halt. ChargeDispatched shows that a
 charge is out only while its send is started and dispatched, its record live,
-and IdleUncharged that an idle or closed call holds none; an owner that ends
-without the caller rule leaves its started calls' charges out.
+IdleUncharged that an idle or closed call holds none, and OwnerEndUncharged
+that none is out once the owner has ended: MODEL's OWNER-END, one of the
+owner's AT-EXIT cleanups, gives back the charges of the calls it left started.
 The bounds are each call started once and resting at most once a start, the
 first paced, and a reply of at most two chunks; with two calls, no chunk, rest
 or hold, only the first call's send ending E-TIER (Tiered) and neither's
@@ -409,7 +410,7 @@ and AWAIT's RESEND-STEP of a resting call (REST-SENSE, SERVE-HALT's
 HALT-UNWIND, RESEND's RESUME-LOCKED) and AWAIT's REST-PARK; HoldServe and
 HoldAwait for SERVE's and AWAIT's RESEND-STEP of a held call (HOLD-SENSE,
 SEND-HELD's halt check and gate hold, LAND-CANCELLED) and AWAIT's REST-PARK; the owner's end
-for OWNER-END, and Add, Produce, Deliver, Finish, CancelRun and LeaveRun for
+for CURL's and MODEL's OWNER-END, and Add, Produce, Deliver, Finish, CancelRun and LeaveRun for
 SERVICE-ONE and the
 finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
@@ -418,7 +419,7 @@ finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 Check it from the repository root with its three configurations:
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, with every invariant and property: 1,491,690 distinct
+  and resting once, with every invariant and property: 1,479,770 distinct
   states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
@@ -429,7 +430,8 @@ Check it from the repository root with its three configurations:
   OwnerEnds, RecordsFreed, NoWakeAfterEnd, ClosedFreed, SpanSafe); and every
   other invariant and property, each of which reads the owner the two calls
   share, but RestStops, which holds at once with no call resting or held,
-  ChargeDispatched and IdleUncharged, which hold at once with no call paced,
+  ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
+  with no call paced,
   and SilentEnds, which holds at once with neither ending silent:
   6,516,170 distinct states. One rest more, for the first
   call, makes 26 million distinct states before any property is checked, too
@@ -437,7 +439,7 @@ Check it from the repository root with its three configurations:
   streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held:
-  2,955,200 distinct states.
+  2,932,728 distinct states.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla

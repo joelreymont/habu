@@ -62,8 +62,9 @@ ASSUME Silent \subseteq Calls
 (* a park while a call rests or is held may time out. charged, whether the *)
 (* call's charge is out on its window (RECEIPT-CHARGE): a paced send takes *)
 (* it as it is dispatched, and UNCHARGE gives it back at the reply's head  *)
-(* (READ-HEAD) or at the end of the transfer (SETTLE-SENSE); charged never *)
-(* shows one given back at a dispatch fault or at SEND-HELD's halt check.  *)
+(* (READ-HEAD) or at the end of the transfer (SETTLE-SENSE), and MODEL's   *)
+(* OWNER-END at the owner's end; charged never shows one given back at a   *)
+(* dispatch fault or at SEND-HELD's halt check.                            *)
 (* What the caller sees of a call's start: ecan, whether its outcome is    *)
 (* E-CANCELLED; said, the answer of the last CANCEL since START; crecs,    *)
 (* how many cancelled accounting records ACCOUNT has written; sent,        *)
@@ -374,10 +375,15 @@ CancelBody(c) ==
 (* CANCEL's answer: the mark CANCEL-LOCKED left. *)
 Answer(c) == said' = [said EXCEPT ![c] = IF cancelled'[c] THEN "yes" ELSE "no"]
 
-(* OWNER-END (curl.f), the owner's AT-EXIT: OWNER-MARK abandons every     *)
-(* record that is not FREE.                                                *)
+(* The owner's AT-EXIT cleanups: CURL's OWNER-END (curl.f), whose          *)
+(* OWNER-MARK abandons every record that is not FREE, and MODEL's          *)
+(* OWNER-END (model.f), which gives back every charge out. One step is     *)
+(* enough, whichever runs first: no owner step this spec models runs       *)
+(* between the two, and MODEL's touches nothing that CURL's or a loop step *)
+(* reads or writes, so a loop step between them commutes with it.          *)
 OwnerEnd ==
     /\ rec' = [c \in Calls |-> IF rec[c] = "none" THEN "none" ELSE "abandoned"]
+    /\ charged' = [c \in Calls |-> FALSE]
     /\ opc' = <<"ended">>
 
 (* Where the unwind starts: the rule's finally, else the cleanups. *)
@@ -1178,7 +1184,7 @@ Quit ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    hints, halted, deferred, unwound, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn, charged>>
+                   seen, quiet, begunIn>>
 
 (* The serve loop finds the halt: DEFER-ENTER, then cancel and await      *)
 (* every call.                                                             *)
@@ -1230,17 +1236,17 @@ HaltStep ==
 UnwindStep ==
     /\ opc = <<"unwinding">>
     /\ \/ /\ \E c \in Calls : Settle(c)
-          /\ UNCHANGED span
+          /\ UNCHANGED <<span, charged>>
        \/ /\ ~Unsettled
           /\ \E c \in Calls : CloseBody(c)
-          /\ UNCHANGED <<opc, cancelled, transport, rec, said>>
+          /\ UNCHANGED <<opc, cancelled, transport, rec, said, charged>>
        \/ /\ \A c \in Calls : lc[c] = "closed"
           /\ OwnerEnd
           /\ UNCHANGED <<lc, cancelled, transport, span, said>>
     /\ UNCHANGED <<rest, stopped, starts, hints, halted, deferred, unwound,
                    req, left, held, ends, wroteFreed, wokeEnded, rule, tier,
                    tierOut, resend, due, ecan, crecs, sent, hcut, quiet,
-                   begunIn, charged>>
+                   begunIn>>
 
 (* The unwind of an owner that follows the rule runs its finally: for each *)
 (* call still started, CANCEL (CANCEL-LOCKED), then AWAIT, catching        *)
@@ -1253,13 +1259,14 @@ FinallyStep ==
              /\ CancelBody(c)
              /\ Answer(c)
              /\ opc' = <<"await", c>>
+             /\ UNCHANGED charged
        \/ /\ \A c \in Calls : lc[c] /= "started"
           /\ OwnerEnd
           /\ UNCHANGED <<cancelled, transport, said>>
     /\ UNCHANGED <<lc, rest, stopped, span, starts, hints, halted, deferred,
                    unwound, req, left, held, ends, wroteFreed, wokeEnded,
                    rule, tier, tierOut, resend, due, ecan, crecs, sent, hcut,
-                   quiet, begunIn, charged>>
+                   quiet, begunIn>>
 
 -----------------------------------------------------------------------------
 (* The environment and another task *)
@@ -1550,18 +1557,21 @@ SilentEnds ==
           (resend[c].timeout /\ Sends(c)') => opc'[4] = "new"]_vars
 
 (* A charge is out only while its paced send is started and dispatched,    *)
-(* its record live; an owner that ends without the caller rule leaves its  *)
-(* started calls' charges out.                                             *)
+(* its record live.                                                        *)
 ChargeDispatched ==
     \A c \in Calls :
         charged[c] => /\ c \in Paced
                       /\ lc[c] = "started"
                       /\ sent[c]
-                      /\ rec[c] /= "none" \/ opc = <<"ended">>
+                      /\ rec[c] /= "none"
 
 (* An idle or closed call holds no charge. *)
 IdleUncharged ==
     \A c \in Calls : lc[c] \in {"idle", "closed"} => ~charged[c]
+
+(* No charge is out once the owner has ended, its started calls' included. *)
+OwnerEndUncharged ==
+    opc = <<"ended">> => \A c \in Calls : ~charged[c]
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 

@@ -5876,6 +5876,36 @@ $2000000 constant STALL-U
    c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    c MODEL:CLOSE ;
 
+\ Lands paced call 3 behind call 2's gated chat, whose charge heads the
+\ task's charges, and ends once the peer holds call 2's reply.
+: GATED-WORK ( -- )
+   500 3 CALL MODEL:MAX-OUTPUT!
+   s" valid" 3 CALL START-CHAT
+   s" flex-gate" 2 CALL START-CHAT
+   MODEL-PEER:AWAIT-HOLD
+   3 CALL MODEL:AWAIT
+   3 CALL MODEL:CLOSE
+   0 TASK:RETURN ;
+
+\ A task that ends with a paced chat still started gives its charge back: a
+\ chat on a window with room for one is then sent at once. Call 2 stays
+\ started for good, as its task left it.
+: ENDED-UNCHARGED ( -- )
+   s" window-pair" REPORTS
+   1 PACED-CALL 2 PACED-CALL 3 PACED-CALL
+   1 CALL {: c:^ :}
+   ['] GATED-WORK WORK-TASK TASK:ACTIVATE
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop FAIL ENDOF
+   ;MATCH
+   MODEL-PEER:LET-GO
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0= ASSERT
+   c MODEL:AWAIT
+   c MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   c MODEL:CLOSE ;
+
 : AWAIT-CODE-1 ( -- n ) 0 [: drop 1 CALL MODEL:AWAIT 0 ;] CODE-OF ;
 
 \ A paced chat held for a dry window lands E-CANCELLED at once, with no
@@ -6001,7 +6031,8 @@ $2000000 constant STALL-U
    WINDOW-LINES before = ASSERT ;
 
 : PACING ( -- )
-   PACED-HELD PAIR-HELD WINDOWS-KEPT HEAD-RETURNED HELD-CANCELLED
+   PACED-HELD PAIR-HELD WINDOWS-KEPT HEAD-RETURNED ENDED-UNCHARGED
+   HELD-CANCELLED
    CANCELLED-HOLD-MS
    EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
 

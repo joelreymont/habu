@@ -99,7 +99,7 @@ require src/lib/adt/result.f
 \ served where a send that ended E-TIER is to be sent again lands the call
 \ with that send's outcome. A task that may be halted CANCELs, then AWAITs,
 \ each call still started in a finally, catching each AWAIT's fault: a call
-\ left started keeps its transfer and its window charge.
+\ left started keeps its transfer and its window charge until its task ends.
 
 \ A journal's and a recorder's callbacks each get the caller's ctx unchanged.
 \ get fills the MODEL-owned buffer with one record on a hit, which restores
@@ -370,9 +370,10 @@ STRUCTURE window DERIVE addr
 ;STRUCTURE
 
 \ A paced send's charge: the window it was added to, NULL-PTR while none is
-\ out, and what its three meters took into out.
+\ out, the next on its task's CHARGES, and what its three meters took into out.
 STRUCTURE charge DERIVE addr
    FIELD window ^window
+   FIELD next ^charge
    FIELD requests n
    FIELD tokens n
    FIELD project n
@@ -2896,8 +2897,35 @@ STRUCTURE gauge
    pj now r WINDOW-PROJECT ROOM-AT max
    r WINDOW-UNTIL @ max ;
 
+\ The calling task's charges out, linked by their next. The main thread has no
+\ OWNER-END: it ends only with the process.
+TASK:+USER CHARGES ^charge
+
+\ Unlinks the charge from the calling task's charges out, where it must be.
+: UNLINK ( ^charge -- )
+   {: g :}
+   CHARGES
+   begin dup @ g <> while @ CHARGE-NEXT repeat
+   g CHARGE-NEXT @ swap ! ;
+
+\ Gives the charge back to its row's meters, once.
+: GIVE-BACK ( ^charge -- )
+   {: g :}
+   g CHARGE-WINDOW @ {: r:^ :}
+   r NULL-PTR = if exit then
+   NULL-PTR g CHARGE-WINDOW !
+   g UNLINK
+   [: g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
+      g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
+      g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +! ;]
+   WITH-WINDOW-LOCK ;
+
+\ An ending task's cleanup: gives back every charge it has out.
+: OWNER-END ( -- )
+   begin CHARGES @ dup NULL-PTR <> while GIVE-BACK repeat drop ;
+
 \ Adds the amounts to the row's meters' out and keeps them, with the row, as
-\ the call's charge.
+\ the call's charge, on the calling task's charges out.
 : TAKE-CHARGE ( n n n ^window ^call -- )
    {: rq:n tk:n pj:n r:^ c :}
    rq r WINDOW-REQUESTS METER-OUT +!
@@ -2906,7 +2934,8 @@ STRUCTURE gauge
    c RECEIPT RECEIPT-CHARGE {: g :}
    r g CHARGE-WINDOW !
    rq g CHARGE-REQUESTS !
-   tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT ! ;
+   tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT !
+   CHARGES @ g CHARGE-NEXT !  g CHARGES ! ;
 
 \ The tokens a send charges its window: a token per 4 bytes of its request
 \ body, and for a chat at least its output limit.
@@ -2943,17 +2972,7 @@ STRUCTURE gauge
    c WINDOW-KEY$ {: key:str :}
    [: key KEYED-ROW c ROW-DUE-AT ;] WITH-WINDOW-LOCK ;
 
-\ Gives the call's charge back to its row's meters, once.
-: UNCHARGE ( ^call -- )
-   {: c :}
-   c RECEIPT RECEIPT-CHARGE {: g :}
-   g CHARGE-WINDOW @ {: r:^ :}
-   r NULL-PTR = if exit then
-   NULL-PTR g CHARGE-WINDOW !
-   [: g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
-      g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
-      g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +! ;]
-   WITH-WINDOW-LOCK ;
+: UNCHARGE ( ^call -- ) RECEIPT RECEIPT-CHARGE GIVE-BACK ;
 
 \ A meter's left and limit as last reported, -1 and -1 before its first
 \ report.
@@ -5423,10 +5442,11 @@ ENUM dispatch-event armed faulted ;ENUM
    {: c :}
    c MODEL-CALL:PACE @ c WINDOWED? and ;
 
-\ Whether the call's send has room in its window, its charge then taken;
-\ else its due, published under the call's gate, is when it has room.
+\ Whether the send has room in its window, its charge taken once OWNER-END is
+\ registered outside WINDOW-LOCK; else its due goes out under the call's gate.
 : ROOM-TAKEN? ( ^call -- bool )
    {: c :}
+   TASK:SELF-N 0<> if ['] OWNER-END TASK:SELF TASK:AT-EXIT then
    c WINDOW-DUE {: due:n :}
    due 0= if true exit then
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
