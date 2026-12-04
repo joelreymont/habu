@@ -1,8 +1,9 @@
 \ code-bench.f - run time of compiled code on the benchmark corpus.
 \ Run: bin/hb --load tools/code-bench.f -- <source-file>
 \ Per benchmark: `B <name> <run1> ... <run15> <median>` in microseconds of thread
-\ CPU, then `R <name> <value>`, its result over the whole output. Every round
-\ must compute run 0's value. `harness` is a benchmark of its own, a million
+\ CPU, or for the heap benchmarks nanoseconds per take and free, then
+\ `R <name> <value>`, its result over the whole output. Every round must
+\ compute run 0's value. `harness` is a benchmark of its own, a million
 \ iterations of a store, not the clock's cost: subtracting it erases the shorter
 \ kernels.
 
@@ -10,6 +11,11 @@ require src/lib/time-cpu.f
 require src/lib/array.f
 require tools/lint/text.f
 require src/core/exit-status.f
+require src/core/block-heap.f
+require src/lib/allocator.f
+require src/lib/heap.f
+require src/lib/task.f
+require src/lib/adt/result.f
 
 package CODE-BENCH
 private
@@ -25,9 +31,10 @@ $20 constant SP
 48 constant ZERO-C
 64 constant MSG-CAP
 
-\ Repeat counts, one per benchmark, chosen so a run lands in tens of
-\ milliseconds on this machine: long enough to swamp the clock read, short
-\ enough that fifteen rounds cost about half a second of CPU.
+\ Repeat counts, one per benchmark: on spark a run takes 35 us to 1.1 ms
+\ for the code benchmarks and 9 to 130 ms for the heap ones, long enough to
+\ swamp the clock read, short enough that fifteen rounds cost about three
+\ seconds of CPU.
 8 constant ARITH-REPS
 8 constant BRANCH-REPS
 1 constant SEARCH-REPS
@@ -35,6 +42,17 @@ $20 constant SP
 64 constant MOVE-REPS
 32 constant LINES-REPS
 1000000 constant HARNESS-REPS
+200000 constant HEAP-REPS           \ also each task's in the task rows
+100000 constant HEAP-1K-REPS
+500000 constant LIBC-REPS
+128 constant BATCHES                \ heap-across's, of BATCH blocks each
+
+64 constant SMALL-BYTES
+1024 constant LARGE-BYTES
+4 constant TASKS-N
+1024 constant BATCH
+2 constant BANKS                    \ batches the taker fills while one is freed
+BATCH BATCHES * constant ACROSS-REPS
 
 create ABUF CELLS-N cells allot
 create DEST TEXT-CAP allot
@@ -52,7 +70,16 @@ variable DEC-K
 4 constant FOLD-ROW
 5 constant MOVE-ROW
 6 constant LINES-ROW
-7 constant ROWS
+7 constant HEAP-ROW
+8 constant HEAP-1K-ROW
+9 constant HEAP-TASK-ROW             \ one task alone, beside heap-tasks
+10 constant HEAP-TASKS-ROW           \ TASKS-N tasks at once, CPU summed
+11 constant HEAP-ACROSS-ROW
+12 constant LIBC-ROW
+\ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
+\ itself, so there the last row, libc's, is left out.
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-ROW 1 + constant ROWS [then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if] LIBC-ROW constant ROWS [then]
 create RUN-NS ROWS RUNS * cells allot
 create SORTED RUNS cells allot      \ one row's samples, ascending: its median
 create RESULTS ROWS cells allot     \ each benchmark's SINK after run 0
@@ -63,6 +90,17 @@ variable TEXT-N                     \ bytes of the loaded source actually used
 variable LINES-N                    \ bytes of it holding at most MAX-LINES lines
 variable SINK                       \ keeps a benchmark's result from being dead
 variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks for
+
+TASK:MIN-STACK TASK:TASK WORKER-A
+TASK:MIN-STACK TASK:TASK WORKER-B
+TASK:MIN-STACK TASK:TASK WORKER-C
+TASK:MIN-STACK TASK:TASK WORKER-D
+variable READY                      \ tasks at the gate
+variable START                      \ nonzero once they all are
+TASKS-N TYPED-BUFFER SUMS n         \ each task's pair sum
+BATCH BANKS * TYPED-BUFFER HANDED ^u8 SCRATCH-ONLY
+TASK:SEMAPHORE FILLED               \ batches of HANDED the taker has filled
+TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
 \ ---- output -----------------------------------------------------------------
 
@@ -95,7 +133,24 @@ variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks fo
    row FOLD-ROW = if s" fold" exit then
    row MOVE-ROW = if s" move" exit then
    row LINES-ROW = if s" lines" exit then
+   row HEAP-ROW = if s" heap" exit then
+   row HEAP-1K-ROW = if s" heap-1k" exit then
+   row HEAP-TASK-ROW = if s" heap-task" exit then
+   row HEAP-TASKS-ROW = if s" heap-tasks" exit then
+   row HEAP-ACROSS-ROW = if s" heap-across" exit then
+   row LIBC-ROW = if s" libc" exit then
    s" code-bench: no such benchmark row" EXIT-STATUS:FAILURE die ;
+
+\ The steps a heap row's sample holds, which it reports nanoseconds per; every
+\ other row reports microseconds per run.
+: UNIT ( n -- n ) {: row :}
+   row HEAP-ROW = if HEAP-REPS exit then
+   row HEAP-1K-ROW = if HEAP-1K-REPS exit then
+   row HEAP-TASK-ROW = if HEAP-REPS exit then
+   row HEAP-TASKS-ROW = if HEAP-REPS TASKS-N * exit then
+   row HEAP-ACROSS-ROW = if ACROSS-REPS exit then
+   row LIBC-ROW = if LIBC-REPS exit then
+   NS-PER-US ;
 
 \ ---- the source under the text benchmarks -----------------------------------
 
@@ -198,6 +253,92 @@ variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks fo
       LINT-SPLIT:SN# @ SINK !
    loop ;
 
+\ ---- the heap benchmarks -----------------------------------------------------
+\ A pair reads its block's first byte and writes it, so the next take zeroes
+\ it again; the sum is the pair count only when every block read zero.
+
+: TOUCH ( n ^u8 -- n ^u8 )
+   dup c@ 1 + rot + swap
+   1 over c! ;
+
+: HEAP-PAIRS ( n n -- n ) {: len reps :}
+   0 reps 0 ?do
+      len BLOCK-HEAP:TAKE TOUCH BLOCK-HEAP:FREE
+   loop ;
+
+: B-HEAP ( -- ) SMALL-BYTES HEAP-REPS HEAP-PAIRS SINK ! ;
+
+: B-HEAP-1K ( -- ) LARGE-BYTES HEAP-1K-REPS HEAP-PAIRS SINK ! ;
+
+\ Holds a task until every task of its run is here, so their pairs overlap.
+: GATE ( -- )
+   1 READY atomic-add drop
+   begin START atomic@ 0= while TASK:PAUSE repeat ;
+
+: CLOSE-GATE ( -- ) 0 READY atomic! 0 START atomic! ;
+
+: OPEN-GATE ( n -- ) {: want :}
+   begin READY atomic@ want < while TASK:PAUSE repeat
+   1 START atomic! ;
+
+\ A task's 64-byte pairs: their sum into the cell it is given, its thread
+\ CPU time answered.
+: PAIRS-TASK ( ^n -- ) {: sum:^ :}
+   GATE
+   TIME:THREAD-CPU-NS {: t0 :}
+   SMALL-BYTES HEAP-REPS HEAP-PAIRS
+   TIME:THREAD-CPU-NS t0 - TASK:RETURN
+   sum ! ;
+
+: BATCH-AT ( n n -- ^^u8 ) {: b k :}
+   b BANKS mod BATCH * k + HANDED ;
+
+: TAKE-BATCH ( n n -- n ) {: b :}
+   BATCH 0 ?do
+      SMALL-BYTES BLOCK-HEAP:TAKE TOUCH b i BATCH-AT !
+   loop ;
+
+\ Each block's first byte reads the 1 TOUCH wrote.
+: FREE-BATCH ( n n -- n ) {: b :}
+   BATCH 0 ?do
+      b i BATCH-AT @ dup c@ rot + swap BLOCK-HEAP:FREE
+   loop ;
+
+\ heap-across's taker fills one bank of HANDED while its freer empties the
+\ other; the semaphores hand each over whole.
+: TAKER ( ^n -- ) {: sum:^ :}
+   TIME:THREAD-CPU-NS {: t0 :}
+   0 BATCHES 0 ?do
+      EMPTIED TASK:WAIT-SEM  i TAKE-BATCH  FILLED TASK:SIGNAL-SEM
+   loop
+   TIME:THREAD-CPU-NS t0 - TASK:RETURN
+   sum ! ;
+
+: FREER ( ^n -- ) {: sum:^ :}
+   TIME:THREAD-CPU-NS {: t0 :}
+   0 BATCHES 0 ?do
+      FILLED TASK:WAIT-SEM  i FREE-BATCH  EMPTIED TASK:SIGNAL-SEM
+   loop
+   TIME:THREAD-CPU-NS t0 - TASK:RETURN
+   sum ! ;
+
+: START-PAIRS ( n ^n -- ) {: idx worker:^ :}
+   idx SUMS ['] PAIRS-TASK worker TASK:ACTIVATE-WITH ;
+
+\ The CPU time the task answered; one that threw throws its code on.
+: JOINED ( ^n -- n )
+   TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
+: JOIN-ALL ( -- n )
+   WORKER-A JOINED WORKER-B JOINED +
+   WORKER-C JOINED + WORKER-D JOINED + ;
+
+: SUM-ALL ( -- n )
+   0 TASKS-N 0 ?do i SUMS @ + loop ;
+
 \ ---- timing -----------------------------------------------------------------
 
 : SAMPLE ( n n -- ^n ) {: row run :}
@@ -224,8 +365,8 @@ variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks fo
 : REPORT ( n -- ) {: row :}
    s" B " type
    row ROW-NAME$ type
-   RUNS 0 ?do row i SAMPLE @ NS-PER-US / EMIT-FIELD loop
-   row MEDIAN NS-PER-US / EMIT-FIELD
+   RUNS 0 ?do row i SAMPLE @ row UNIT / EMIT-FIELD loop
+   row MEDIAN row UNIT / EMIT-FIELD
    LF EMIT-C ;
 
 
@@ -278,13 +419,66 @@ variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks fo
 : TIME-LINES ( n -- ) {: run :}
    TIME:THREAD-CPU-NS B-LINES TIME:THREAD-CPU-NS swap - LINES-ROW run SAMPLE !
    LINES-ROW run KEEP ;
+: TIME-HEAP ( n -- ) {: run :}
+   TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap - HEAP-ROW run SAMPLE !
+   HEAP-ROW run KEEP ;
+: TIME-HEAP-1K ( n -- ) {: run :}
+   TIME:THREAD-CPU-NS B-HEAP-1K TIME:THREAD-CPU-NS swap -
+   HEAP-1K-ROW run SAMPLE !
+   HEAP-1K-ROW run KEEP ;
+
+\ A task's sample is the thread CPU it answered, timed on its own thread.
+: TIME-HEAP-TASK ( n -- ) {: run :}
+   CLOSE-GATE
+   0 WORKER-A START-PAIRS
+   1 OPEN-GATE
+   WORKER-A JOINED HEAP-TASK-ROW run SAMPLE !
+   0 SUMS @ SINK !
+   HEAP-TASK-ROW run KEEP ;
+: TIME-HEAP-TASKS ( n -- ) {: run :}
+   CLOSE-GATE
+   0 WORKER-A START-PAIRS  1 WORKER-B START-PAIRS
+   2 WORKER-C START-PAIRS  3 WORKER-D START-PAIRS
+   TASKS-N OPEN-GATE
+   JOIN-ALL HEAP-TASKS-ROW run SAMPLE !
+   SUM-ALL SINK !
+   HEAP-TASKS-ROW run KEEP ;
+: TIME-HEAP-ACROSS ( n -- ) {: run :}
+   0 FILLED TASK:SEMAPHORE-INIT  BANKS EMPTIED TASK:SEMAPHORE-INIT
+   0 SUMS ['] TAKER WORKER-A TASK:ACTIVATE-WITH
+   1 SUMS ['] FREER WORKER-B TASK:ACTIVATE-WITH
+   WORKER-A JOINED WORKER-B JOINED + HEAP-ACROSS-ROW run SAMPLE !
+   FILLED TASK:SEMAPHORE-DESTROY  EMPTIED TASK:SEMAPHORE-DESTROY
+   0 SUMS @ 1 SUMS @ + SINK !
+   HEAP-ACROSS-ROW run KEEP ;
+
+\ glibc's malloc locks once the process has made a thread, so this row's
+\ runs come back to back before the first round: they time the process
+\ before any thread.
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
+: LIBC-PAIRS ( n -- n ) {: reps :}
+   0 reps 0 ?do
+      HEAP:ALLOCATOR SMALL-BYTES ALLOC:BYTES drop
+      TOUCH HEAP:ALLOCATOR swap ALLOC:FREE
+   loop ;
+
+: B-LIBC ( -- ) LIBC-REPS LIBC-PAIRS SINK ! ;
+
+: TIME-LIBC ( n -- ) {: run :}
+   TIME:THREAD-CPU-NS B-LIBC TIME:THREAD-CPU-NS swap - LIBC-ROW run SAMPLE !
+   LIBC-ROW run KEEP ;
+[then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
+: TIME-LIBC ( n -- ) drop ;
+[then]
 
 \ Rounds are the outer loop, so a benchmark's runs lie a round apart, not back
 \ to back on one slow core: thread CPU time excludes a neighbour's slice but not
 \ a slow core or an evicted cache, which only ever read slower. The gate judges
 \ the least run, so the rounds must outlast a slow stretch: on a 12-core machine
 \ at load 90 (32 runs of 101 rounds) a benchmark ran over budget at most five
-\ rounds in a row, never seven. A round costs about 31 ms of CPU.
+\ rounds in a row, never seven. A round costs about 200 ms of CPU, most of
+\ it the heap benchmarks'.
 : ROUND ( n -- ) {: run :}
    run TIME-HARNESS
    run TIME-ARITH
@@ -292,7 +486,12 @@ variable NEEDLE-N                   \ bytes of the text's tail B-SEARCH looks fo
    run TIME-SEARCH
    run TIME-FOLD
    run TIME-MOVE
-   run TIME-LINES ;
+   run TIME-LINES
+   run TIME-HEAP
+   run TIME-HEAP-1K
+   run TIME-HEAP-TASK
+   run TIME-HEAP-TASKS
+   run TIME-HEAP-ACROSS ;
 
 public
 
@@ -303,6 +502,7 @@ public
    0 script-argv$ LOAD-SOURCE
    PICK-NEEDLE
    FILL-CELLS
+   RUNS 0 ?do i TIME-LIBC loop
    RUNS 0 ?do i ROUND loop
    ROWS 0 ?do i REPORT loop
    ROWS 0 ?do i RESULT loop ;
