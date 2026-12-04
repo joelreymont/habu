@@ -27,10 +27,12 @@ private
 
 $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS
+$1388 constant CLOSE-MS        \ ms a starved connection's close may take
 $40 constant SOFT-LIMIT
 $100 constant LINE-CAP
 $1000 constant RES-CAP
 0 constant F-DUPFD
+1 constant F-GETFD
 4 constant F-SETFL
 10 constant LF
 12 constant STATUS-BYTES       \ "HTTP/1.1 200"
@@ -61,6 +63,7 @@ variable PIPE-W
 variable SAVED-ERR
 variable READ-ERRNO
 variable THREAD-SEEN
+variable BASELINE
 
 
 : OK ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
@@ -154,6 +157,16 @@ variable THREAD-SEEN
    ;MATCH ;
 
 
+\ True when the connection's read answers within CLOSE-MS.
+: READY-SOON? ( TCP4:connection -- bool )
+   CLOSE-MS >MS TCP4:READABLE-WITHIN?
+   MATCH TCP4:ready-result
+      ready OF true ENDOF
+      idle OF false ENDOF
+      failed OF drop false ENDOF
+   ;MATCH ;
+
+
 \ The answer's first bytes, once some have arrived. A rejected read answers none
 \ and leaves its errno in READ-ERRNO.
 : ANSWER$ ( TCP4:connection -- str ) {: conn:TCP4:connection :}
@@ -182,6 +195,12 @@ variable THREAD-SEEN
 
 : ENDED? ( -- bool )
    READ-ERRNO @ 0= READ-ERRNO @ ECONNRESET = or ;
+
+
+\ True when the connection ends within CLOSE-MS with no answer.
+: CLOSED-SOON? ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
+   conn READY-SOON? 0= if false exit then
+   conn ANSWER$ STR:LEN 0= ENDED? and ;
 
 
 \ EMFILE leaves the connection queued on Linux. macOS dequeues and closes it:
@@ -240,11 +259,46 @@ variable THREAD-SEEN
    SAVED-SOFT @ FD-LIMIT:SOFT! ;
 
 
+\ Descriptors open below the lowered soft limit.
+: OPEN-COUNT ( -- n )
+   0 SOFT-LIMIT 0 ?do i F-GETFD 0 fcntl 0 >= if 1+ then loop ;
+
+
+: QUIET? ( -- bool ) OPEN-COUNT BASELINE @ = ;
+
+
+\ A task short of descriptors for its queue closes its connection at once. A
+\ connection's task gives its socket and queue back after its client has the
+\ answer, so the case ends once the table is back to its count at the start.
+: QUEUE-SHORT-CASE ( -- )
+   TASK:QUEUE drop                \ the client's waits need no descriptor
+   OPEN-COUNT BASELINE !
+   STDERR-TO-PIPE
+   LOWER-LIMIT
+   s" the soft limit leaves two descriptors" T-LABEL FILL TTRUE
+   PIPE-W @ FD:STDERR FD>N DUP2 FD:STDERR FD>N T=
+   CLOSE-LAST-FILLER  CLOSE-LAST-FILLER
+   GET {: short:TCP4:connection :}
+   s" a task that cannot make its queue closes its connection" T-LABEL
+   short CLOSED-SOON? TTRUE
+   STDERR-BACK
+   CLOSE-FILLERS
+   SAVED-SOFT @ FD-LIMIT:SOFT!
+   short TCP4:CLOSE DROP-STATUS
+   GET {: fresh:TCP4:connection :}
+   s" a connection after the short queue is served" T-LABEL
+   fresh ANSWER$ s" HTTP/1.1 200" T$=
+   fresh TCP4:CLOSE DROP-STATUS
+   [: QUIET? ;] TEST-WAIT:POLL ;
+
+
 \ SHORT-START-CASE comes first, before any listener holds its queue, and leaves
-\ its server running for STARVED-CASE.
+\ its server running for the others. QUEUE-SHORT-CASE runs before any
+\ connection's task has made a queue.
 : RUN ( -- )
    s" GET" s" /ok" [: OK ;] HTTP:ROUTE
    SHORT-START-CASE
+   QUEUE-SHORT-CASE
    STARVED-CASE
    HTTP:STOP
    s" every task ends itself at STOP" T-LABEL

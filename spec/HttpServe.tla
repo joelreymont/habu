@@ -26,19 +26,23 @@
 (* answer that closes, taken by the handler, and running the record's      *)
 (* after once taken. Its body ends on a peer close, a deadline, a handler  *)
 (* throw, an answer that closes, the end of after, or a halt at any of     *)
-(* these pauses; a halt before the body began skips it. The body's         *)
-(* finally closes the socket if a CAS of live from 1 to 0 wins; a          *)
-(* take-over stores live 0 and the taker closes the socket itself, on its  *)
-(* own time. HTTP's cleanup runs last: it counts the task left, pushes the *)
-(* record on ENDED and wakes the waker. Then the thread ends.              *)
+(* these pauses. The body's finally closes the socket if a CAS of live     *)
+(* from 1 to 0 wins; a take-over stores live 0 and the taker closes the    *)
+(* socket itself, on its own time. HTTP's cleanup runs last on the        *)
+(* record the run was given: it closes the socket if the live CAS wins,    *)
+(* counts the task left, pushes the record on ENDED and wakes the waker.   *)
+(* Then the thread ends. No halt is served before the body, but the task's *)
+(* run may throw there, registering its thread; the cleanup runs all the   *)
+(* same, and its CAS closes the socket the body never served.              *)
 (*                                                                         *)
-(* The body first opens the task's queue. A wake posted to an open queue   *)
-(* stays pending until a wait of the task takes it; one posted to a task   *)
-(* whose queue is not open is dropped. A wait for a request (idle) or for  *)
-(* more of one (reading) reads STOPPING? first and ends the body when it   *)
-(* is true; else it parks until bytes, a peer close, its deadline or a     *)
-(* wake, and a wake sends it back to the read. A handler's own waits may   *)
-(* take the wake.                                                          *)
+(* The body stores the record, then opens the task's queue inside its      *)
+(* catch: an open that throws ends the body through its finally. A wake    *)
+(* posted to an open queue stays pending until a wait of the task takes    *)
+(* it; one posted to a task whose queue is not open is dropped. A wait for *)
+(* a request (idle) or for more of one (reading) reads STOPPING? first and *)
+(* ends the body when it is true; else it parks until bytes, a peer close, *)
+(* its deadline or a wake, and a wake sends it back to the read. A         *)
+(* handler's own waits may take the wake.                                  *)
 (*                                                                         *)
 (* STOP moves running to stopping, wakes the waker and kills the listener  *)
 (* (halts it and joins it), walks LIVE waking each record's task's queue   *)
@@ -467,21 +471,25 @@ Step(c, w) ==
                    joins, frees, recs, halt, took, starved, tdone, visits,
                    queue, pend>>
 
-(* The body has ended: its finally closes the socket if the CAS of live    *)
-(* wins. serve goes back to idle, which only a serving record reads.       *)
-End(c) ==
+(* The body's finally closes the socket if the CAS of live wins.           *)
+Finally(c) ==
     /\ conn' = [conn EXCEPT ![c] = "leaving"]
-    /\ serve' = [serve EXCEPT ![c] = "idle"]
-    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ live' = [live EXCEPT ![c] = 0]
     /\ closes' = [closes EXCEPT ![c] = IF live[c] = 1 THEN @ + 1 ELSE @]
+
+(* The body has ended through its finally. serve goes back to idle, which  *)
+(* only a serving record reads.                                            *)
+End(c) ==
+    /\ Finally(c)
+    /\ serve' = [serve EXCEPT ![c] = "idle"]
+    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, joins, frees, recs,
                    halt, took, starved, tdone, visits, queue, pend>>
 
-(* The body opens the task's queue before its first STOPPING? read.        *)
+(* The body stores the record and opens the task's queue before its first  *)
+(* STOPPING? read. No halt is served before the body.                      *)
 Begin(c) ==
     /\ conn[c] = "accepted"
-    /\ ~halt[c]
     /\ conn' = [conn EXCEPT ![c] = "serving"]
     /\ serve' = [serve EXCEPT ![c] = "idle"]
     /\ queue' = [queue EXCEPT ![c] = TRUE]
@@ -489,10 +497,18 @@ Begin(c) ==
     /\ UNCHANGED <<mainV, lisV, listV, stopV, live, closes, joins, frees,
                    recs, halt, took, starved, tdone, visits, pend>>
 
-(* Halted before the body began: no finally runs.                          *)
-HaltedEarly(c) ==
+(* The body stores the record and its queue's open throws, short of a      *)
+(* descriptor: the catch reports it and the finally runs.                  *)
+QueueFails(c) ==
     /\ conn[c] = "accepted"
-    /\ halt[c]
+    /\ Finally(c)
+    /\ UNCHANGED <<mainV, lisV, listV, stopV, serve, joins, frees, recs,
+                   halt, took, starved, tdone, visits, qV>>
+
+(* The task's run throws before the body, registering its thread: no       *)
+(* finally runs, and the socket stays open for the cleanup.                *)
+RunThrows(c) ==
+    /\ conn[c] = "accepted"
     /\ conn' = [conn EXCEPT ![c] = "leaving"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, serve, live, closes, joins,
                    frees, recs, halt, took, starved, tdone, visits, qV>>
@@ -577,17 +593,18 @@ Halted(c) ==
     /\ halt[c]
     /\ End(c)
 
-(* HTTP's cleanup, the last to run.                                        *)
+(* HTTP's cleanup, the last to run, on the record the run was given.      *)
 Cleanup(c) ==
     /\ conn[c] = "leaving"
-    /\ conn' = [conn EXCEPT ![c] = "ended"]
+    /\ live' = [live EXCEPT ![c] = 0]
+    /\ closes' = [closes EXCEPT ![c] = IF live[c] = 1 THEN @ + 1 ELSE @]
     /\ left' = left + 1
+    /\ conn' = [conn EXCEPT ![c] = "ended"]
     /\ ENDED' = ENDED \cup {c}
     /\ wake' = TRUE
     /\ UNCHANGED <<mainV, lis, lstep, lhalt, bound, LIVE, batch, reap, stop,
-                   cur, snap, started, killed, woke, serve, live, closes,
-                   joins, frees, recs, halt, took, starved, tdone, visits,
-                   qV>>
+                   cur, snap, started, killed, woke, serve, joins, frees, recs,
+                   halt, took, starved, tdone, visits, qV>>
 
 Exit(c) ==
     /\ conn[c] = "ended"
@@ -618,8 +635,8 @@ Listener ==
     \/ Free \/ Reaped
 
 Task(c) ==
-    \/ Begin(c) \/ HaltedEarly(c) \/ Check(c) \/ Park(c) \/ Rouse(c)
-    \/ TakeWake(c) \/ Bytes(c) \/ PeerCloses(c)
+    \/ Begin(c) \/ QueueFails(c) \/ RunThrows(c) \/ Check(c) \/ Park(c)
+    \/ Rouse(c) \/ TakeWake(c) \/ Bytes(c) \/ PeerCloses(c)
     \/ Deadline(c) \/ Returns(c) \/ Throws(c) \/ TakeOver(c)
     \/ TakenReturns(c) \/ AfterEnds(c) \/ Halted(c) \/ Cleanup(c)
     \/ Exit(c)
@@ -646,7 +663,7 @@ Fair ==
     /\ WF_vars(Swap) /\ WF_vars(\E r \in Clients : Join(r))
     /\ WF_vars(Free) /\ WF_vars(Reaped)
     /\ \A c \in Clients :
-        /\ WF_vars(Begin(c)) /\ WF_vars(HaltedEarly(c))
+        /\ WF_vars(Begin(c))
         /\ WF_vars(Check(c)) /\ WF_vars(Park(c)) /\ WF_vars(Rouse(c))
         /\ WF_vars(Deadline(c)) /\ WF_vars(Halted(c))
         /\ WF_vars(Cleanup(c)) /\ WF_vars(Exit(c))

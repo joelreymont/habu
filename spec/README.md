@@ -871,20 +871,24 @@ connection's task serves it for its whole life through idle, reading,
 handling, lingering, taken and after, and its body ends on a peer close, a
 deadline, a handler's throw or closing answer, the end of after, or a halt.
 The body's finally closes the socket when a CAS of `live` from 1 to 0 wins; a
-take-over stores 0 and the taker closes the socket itself. HTTP's cleanup,
-run last, counts the task left, pushes its record on ENDED and wakes the
-waker. The body first opens the task's queue: a wake posted to an open queue
-stays pending until a wait of the task takes it, and one posted to a task
-whose queue is not open is dropped. A wait for a request or for more of one
-reads STOPPING? first and ends the body when it is true; else it parks until
-bytes, a peer close, its deadline or a wake, and a wake sends it back to the
-read. The spec splits the read from the park, so a task may be descheduled
-between them, and lets a handler's own waits take the wake. STOP moves to
-stopping, wakes the waker and kills the listener, walks LIVE waking each
-record's task's queue, reads the count of started tasks, waits until every
-task has left or the bound passes, sets the kill count, walks LIVE again
-killing and freeing each task, closing its socket when the CAS wins and
-freeing its record, then releases the waker, empties ENDED and goes idle.
+take-over stores 0 and the taker closes the socket itself. HTTP's cleanup, run
+last on the record the task's run was given, closes the socket when the same
+CAS wins, counts the task left, pushes the record on ENDED and wakes the
+waker; so a task whose run throws before its body, registering its thread,
+gives its record back too. The body stores the record, then opens the task's
+queue inside its catch, so an open that throws ends the body through its
+finally. A wake posted to an open queue stays pending until a wait of the task
+takes it, and one posted to a task whose queue is not open is dropped. A wait
+for a request or for more of one reads STOPPING? first and ends the body when
+it is true; else it parks until bytes, a peer close, its deadline or a wake,
+and a wake sends it back to the read. The spec splits the read from the park,
+so a task may be descheduled between them, and lets a handler's own waits take
+the wake. STOP moves to stopping, wakes the waker and kills the listener,
+walks LIVE waking each record's task's queue, reads the count of started
+tasks, waits until every task has left or the bound passes, sets the kill
+count, walks LIVE again killing and freeing each task, closing its socket when
+the CAS wins and freeing its record, then releases the waker, empties ENDED
+and goes idle.
 
 It proves that each socket is closed at most once and a reaped record's
 socket is closed, by the task, STOP or its taker (ClosedOnce, SocketClosed);
@@ -909,8 +913,8 @@ pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP: 790,397 distinct states
-in 20 min 9 s with four workers.
+twice, and two STARTs, so one START follows a STOP: 1,033,650 distinct states
+in 10 min 37 s with four workers.
 
 Check it from the repository root:
 

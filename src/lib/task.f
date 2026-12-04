@@ -1768,6 +1768,11 @@ TASK-MIN-STACK constant MIN-STACK
 : ACTIVATE-WITH ( ^x [ ^x -- ] ^n -- )
    ACTIVATE-WITH ;
 
+\ The ^x the calling task's run was given by ACTIVATE-WITH, from before its
+\ body runs until its cleanups end.
+: ARG ( -- ^x )
+   TASK-SELF TCB.ARG @ ;
+
 : SELF ( -- ^n )
    TASK-SELF ;
 

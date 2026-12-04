@@ -482,11 +482,10 @@ private
 \ A connection task's body. A throw ends only the connection; a halt goes on
 \ past the catch, through the finally.
 : SERVE-CONNECTION ( ^conn -- ) {: rec:^conn :}
+   rec MY-CONN !
    \ The queue is made and fenced before the first STOPPING? read, so STOP's
    \ wake, posted after the run moves to stopping, ends the next wait.
-   TASK:QUEUE drop fence
-   rec MY-CONN !
-   [: [: rec SERVE-UNTIL-CLOSED ;] catch REPORT-FAILED ;]
+   [: [: TASK:QUEUE drop fence  rec SERVE-UNTIL-CLOSED ;] catch REPORT-FAILED ;]
    [: rec DROP-SERVING ;] finally ;
 
 
@@ -515,15 +514,13 @@ private
 
 
 \ HTTP's cleanup on a connection task, registered first so that it runs last.
-\ A task halted before its body began holds no record: STOP's walk, the only
-\ halt, gives that one back itself.
+\ It gives the run's record back however the run ended, before its body too.
 : CLEANUP ( -- )
-   MY-CONN @ {: rec:^conn :}
+   TASK:ARG {: rec:^conn :}
+   rec DROP-SERVING
    1 LEFT-COUNT atomic-add drop
-   rec NULL-PTR <> if
-      rec ENDED-PUSH
-      WAKER AIO:WAKE
-   then
+   rec ENDED-PUSH
+   WAKER AIO:WAKE
    HINT-STOPPER ;
 
 
