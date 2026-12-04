@@ -542,3 +542,68 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/McpClient.cfg spec/McpClient.
 
 A pass ends "Model checking completed. No error has been found." A copy whose
 CLOSE gives the row back without RETIRE violates GivenOnce in 11 states.
+
+## HttpServe
+
+`HttpServe.tla` models the HTTP server of `src/lib/net/http.f` with a task per
+accepted connection: START and STOP on the main thread, the listener task, one
+task per connection and the clients. The run cell is idle, starting, running
+or stopping. START binds, opens the waker and activates the listener, goes
+running once the listener has armed its polls, and rolls back to idle when the
+bind or the listener's start fails. The listener accepts a pending connection
+in one step: it makes the record and the task, registers HTTP's cleanup first,
+links the record into LIVE and activates the task; a thread-start failure
+closes the connection, gives back what was made and takes the starved pause.
+On the waker it drains the waker, swaps ENDED to empty, and for each record
+taken unlinks it, joins its task, frees the task and frees the record. A
+connection's task serves it for its whole life through idle, reading,
+handling, lingering, taken and after, and its body ends on a peer close, a
+deadline, a handler's throw or closing answer, the end of after, or a halt.
+The body's finally closes the socket when a CAS of `live` from 1 to 0 wins; a
+take-over stores 0 and the taker closes the socket itself. HTTP's cleanup,
+run last, counts the task left, pushes its record on ENDED and wakes the
+waker. STOP moves to stopping, wakes the waker and kills the listener, reads
+the count of started tasks, waits until every task has left or the bound
+passes, sets the kill count, walks LIVE killing and freeing each task,
+closing its socket when the CAS wins and freeing its record, then releases the
+waker, empties ENDED and goes idle.
+
+It proves that each socket is closed at most once and a reaped record's
+socket is closed, by the task, STOP or its taker (ClosedOnce, SocketClosed);
+that each task is joined and freed at most once, freed only once joined
+unless it never started, and its record freed after that and once off LIVE
+(JoinFree); that no connection is accepted once STOP has read the count of
+started tasks (NoAcceptAfterStop); that every ended record is reaped
+(EndedReaped); that LIVE holds exactly the records made and not yet unlinked,
+and ENDED only linked ones while a listener may swap it (Lists); that STOP
+ends idle with LIVE and ENDED empty, no listener, socket or signalled waker,
+and every record reaped (StopIdle, StopEnds); that a START, after a STOP
+included, goes running unless it failed (StartWorks); and that the kill count
+equals the tasks still in their body when STOP counts (KillCount).
+
+Time is not modelled: a deadline and STOP's bound may pass at any step. A
+handler may run for ever, and a halted one reaches a pause. The spec takes as
+facts about the code, which it does not check, that nothing in the listener's
+accept pauses and that a batch of records is reaped whole before its next
+pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
+hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
+hint would only make it wait to its bound; and what a taker does with the
+socket beyond closing it. The bounds are two clients, each connecting at most
+twice, and two STARTs, so one START follows a STOP: 350,762 distinct states
+in 3 min 21 s with four workers.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServe.cfg spec/HttpServe.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Four mutants, each a change to one or two actions, must fail: Swap before
+Drain, the listener swapping ENDED before it drains the waker, violates
+EndedReaped, a record pushed between the two waiting on ENDED with its wake
+drained; End and StopReap closing without the CAS on `live` violate
+ClosedOnce; StopCall reading the count of started tasks, before the listener
+has left, violates NoAcceptAfterStop; the listener freeing a task before it
+joins it violates JoinFree.
