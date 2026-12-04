@@ -3486,7 +3486,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
          dup P>TYPE v swap any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
       REPEAT
-      dup ISROW IF drop any ELSE drop RES-FALSE THEN
+      v swap any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER
       EXIT
    THEN
    dup ISROW IF drop any EXIT THEN
@@ -3550,7 +3550,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t T-RES {: x:n :}
    x ISVAR IF x PAY TVK@ dup TVK-SCOPE = swap TVK-REGION = or EXIT THEN
@@ -3584,7 +3584,7 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t T-RES {: x:n :}
    x TAG T-FORALL = IF RES-TRUE EXIT THEN
