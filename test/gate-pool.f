@@ -103,6 +103,12 @@ STRUCTURE gt-pool-red DERIVE addr
 
 TYPED-VARIABLE GT-POOL-REDS ^VEC:vector<gt-pool-red> SCRATCH-ONLY
 
+\ The rows one CPU reading covers, by index, with their root pids and their
+\ trees' CPU ns at the same positions.
+TYPED-VARIABLE GT-POOL-READ-ROWS ^VEC:vector<n> SCRATCH-ONLY
+TYPED-VARIABLE GT-POOL-READ-PIDS ^VEC:vector<n> SCRATCH-ONLY
+TYPED-VARIABLE GT-POOL-READ-NS ^VEC:vector<n> SCRATCH-ONLY
+
 variable GT-POOL-LIVE
 variable GT-POOL-RD
 variable GT-POOL-SEQ
@@ -678,9 +684,8 @@ GT-POOL-ABORT-KILL!
 \
 \ A program that is a pool from its first row to its exit - the gate - calls
 \ GT-POOL-CATCH-SIGNALS before it makes its root. No Forth word runs in a
-\ handler, so a signal is answered at the next GT-POOL-STEP, which is never
-\ far: the signal itself interrupts a step's poll, and between two steps the
-\ pool only starts a row.
+\ handler, so a signal is answered at the next GT-POOL-STEP: the signal itself
+\ interrupts a step's poll, and a caller's starts run between two steps.
 \
 \ IT IS ASKED FOR, NOT INSTALLED BY GT-POOL-RESET. The catch lasts as long as
 \ the process and only a step answers it, so a program that ran a pool and
@@ -809,24 +814,51 @@ false GT-POOL-CATCHING !
 : GT-POOL-WAIT-DUE? ( idx -- bool ) {: idx :}
    mono-ns idx GT-POOL-LAST-PTR @ - PROCESS:NS-PER-MS / GT-HEARTBEAT-MS >= ;
 
-\ A reading that throws ends the run.
-variable GT-POOL-CPU-NS
+\ Empties the reading's rows, making the vectors on first use.
+: GT-POOL-READ-RESET ( -- )
+   GT-POOL-READ-ROWS @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-ROWS !
+      HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-PIDS !
+      HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-NS !
+   then
+   GT-POOL-READ-ROWS @ 0 VEC:RESIZE
+   GT-POOL-READ-PIDS @ 0 VEC:RESIZE ;
 
-: GT-POOL-CPU-READ ( idx -- ) {: idx:idx :}
-   idx GT-POOL-PID@ [: dup PROC-TREE:CPU-NS GT-POOL-CPU-NS ! ;] catch {: code:n :}
-   drop
-   code 0= if GT-POOL-CPU-NS @ PROCESS:NS-PER-MS / idx GT-POOL-CPU-USED-PTR ! exit then
-   s" test pool: CPU time of " type idx GT-POOL-LABEL$ type
-   s"  not read, throw " type code FMT:.INT cr
+: GT-POOL-READ+ ( idx -- ) {: idx:idx :}
+   idx IDX>N GT-POOL-READ-ROWS @ VEC:PUSH !
+   idx GT-POOL-PID@ PID>N GT-POOL-READ-PIDS @ VEC:PUSH ! ;
+
+: GT-POOL-READ# ( -- n )
+   GT-POOL-READ-ROWS @ VEC:COUNT ;
+
+: GT-POOL-READ-ROW ( n -- idx )
+   GT-POOL-READ-ROWS @ swap VEC:AT @ >IDX ;
+
+: GT-POOL-READ-EACH ( -- )
+   GT-POOL-READ-PIDS @ 0 VEC:AT
+   GT-POOL-READ-NS @ 0 VEC:AT
+   GT-POOL-READ# PROC-TREE:CPU-NS-EACH ;
+
+\ Every read row's tree, from one scan of the process table. A reading that
+\ throws ends the run.
+: GT-POOL-CPU-READ ( -- )
+   GT-POOL-READ# 0= if exit then
+   GT-POOL-READ-NS @ GT-POOL-READ# VEC:RESIZE
+   [: GT-POOL-READ-EACH ;] catch {: code:n :}
+   code 0= if exit then
+   s" test pool: CPU time of " type GT-POOL-READ# GT-U-TYPE
+   s"  rows not read, throw " type code FMT:.INT cr
    code GT-POOL-THROW ;
 
-\ A live row's wall time, its tree's CPU time, and its change since the last
-\ reading: a delta that stays at zero is a blocked row, one that never stops
-\ growing a spinning row, and a negative one a process that left the tree.
-: GT-POOL-WAIT. ( idx -- ) {: idx:idx :}
+\ The at-th read row's wall time, its tree's CPU time, and its change since the
+\ last reading: a delta that stays at zero is a blocked row, one that never
+\ stops growing a spinning row, and a negative one a process that left the
+\ tree.
+: GT-POOL-WAIT. ( n -- ) {: at:n :}
+   at GT-POOL-READ-ROW {: idx:idx :}
    idx GT-POOL-CPU-USED-PTR @ {: was:n :}
-   idx GT-POOL-CPU-READ
-   idx GT-POOL-CPU-USED-PTR @ {: cur:n :}
+   GT-POOL-READ-NS @ at VEC:AT @ PROCESS:NS-PER-MS / {: cur:n :}
+   cur idx GT-POOL-CPU-USED-PTR !
    s" WAIT: " type
    idx GT-POOL-LABEL$ type
    s"  (" type idx GT-POOL-ELAPSED-MS GT-U-TYPE
@@ -835,11 +867,11 @@ variable GT-POOL-CPU-NS
    d 0 >= if $2B emit then d FMT:.INT
    s"  ms)" type cr ;
 
-: GT-POOL-WAIT-LINE ( idx -- ) {: idx:idx :}
-   idx GT-POOL-WAIT-DUE? if
-      mono-ns idx GT-POOL-LAST-PTR !
-      idx GT-POOL-WAIT.
-   then ;
+: GT-POOL-READ-DUE ( idx -- ) {: idx:idx :}
+   idx GT-POOL-FREE? if exit then
+   idx GT-POOL-WAIT-DUE? 0= if exit then
+   mono-ns idx GT-POOL-LAST-PTR !
+   idx GT-POOL-READ+ ;
 
 : GT-POOL-LINE$ ( str str -- ) {: name:str val:str :}
    name type s" : " type val type cr ;
@@ -1541,10 +1573,12 @@ variable GT-POOL-SCAN-AT
       i >IDX GT-POOL-REAP-DONE
    loop ;
 
+\ One heartbeat: a WAIT line for each due row, from one CPU reading.
 : GT-POOL-WAIT-LINES ( -- )
-   GT-POOL-N 0 ?do
-      i >IDX GT-POOL-FREE? 0= if i >IDX GT-POOL-WAIT-LINE then
-   loop ;
+   GT-POOL-READ-RESET
+   GT-POOL-N 0 ?do i >IDX GT-POOL-READ-DUE loop
+   GT-POOL-CPU-READ
+   GT-POOL-READ# 0 ?do i GT-POOL-WAIT. loop ;
 
 : GT-POOL-SIGNAL@ ( -- n )
    GT-POOL-CATCHING @ 0= if 0 exit then
@@ -1562,17 +1596,22 @@ variable GT-POOL-SCAN-AT
    s" test pool: cleanup threw " type code GT-POOL-N-TYPE cr
    FS:CLEANUP-RESET ;
 
+: GT-POOL-LIVE-ROW ( n -- ) {: at:n :}
+   at GT-POOL-READ-ROW {: idx:idx :}
+   idx 0 GT-POOL-READ-NOW
+   idx 1 GT-POOL-READ-NOW
+   at GT-POOL-WAIT.
+   idx GT-POOL-OUTPUT ;
+
 \ Each live row's WAIT facts and output tail, with what its pipes hold now, so a
 \ hang is named on the terminal before the cleanup removes its capture.
 : GT-POOL-LIVE-REPORT ( -- )
+   GT-POOL-READ-RESET
    GT-POOL-N 0 ?do
-      i >IDX GT-POOL-FREE? 0= if
-         i >IDX 0 GT-POOL-READ-NOW
-         i >IDX 1 GT-POOL-READ-NOW
-         i >IDX GT-POOL-WAIT.
-         i >IDX GT-POOL-OUTPUT
-      then
-   loop ;
+      i >IDX GT-POOL-FREE? 0= if i >IDX GT-POOL-READ+ then
+   loop
+   GT-POOL-CPU-READ
+   GT-POOL-READ# 0 ?do i GT-POOL-LIVE-ROW loop ;
 
 : GT-POOL-SIGNAL-DIE ( n -- ) {: sig:n :}
    s" test pool: signal " type sig GT-POOL-N-TYPE

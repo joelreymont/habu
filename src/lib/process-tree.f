@@ -40,9 +40,15 @@ split-str
 \ THROUGH PARENTS ONLY. A member's children join it; the groups KILL-TREE also
 \ follows do not. A process whose parent exited before it - an orphan - has
 \ left the tree, and its time with it.
-\ EACH MEMBER IS READ BEFORE ITS CHILDREN ARE LISTED. A child its parent reaps
-\ between the two is in neither count rather than in both, so a reading may
-\ fall short of the tree's time and never exceeds it.
+\ ONE LISTING FOR EVERY ROOT. CPU-NS-EACH reads its roots, then lists the
+\ process table once; each pass over the listing reads every listed process
+\ outside the trees and joins one whose parent is a member to that member's
+\ tree. A child may be listed before its parent, so passes repeat until one
+\ adds nobody. A process born after the listing is in a reading only through
+\ what its parent reaped.
+\ EACH MEMBER IS READ BEFORE ITS CHILDREN ARE. A child its parent reaps
+\ between the two reads is in neither count rather than in both, so a reading
+\ may fall short of the tree's time and never exceeds it.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -65,6 +71,8 @@ private
 2 constant QUIET-PASSES
 
 DYNAMIC-BUFFER MEMBERS n
+DYNAMIC-BUFFER OWNERS n             \ a CPU reading's, by member: its root's index
+DYNAMIC-BUFFER TIMES n              \ a CPU reading's, by root: Linux ticks or macOS time units
 SCRATCH-VARIABLE MEMBER-N
 SCRATCH-VARIABLE SELF
 SCRATCH-VARIABLE ROOT
@@ -81,11 +89,14 @@ SCRATCH-VARIABLE WALKING            \ 1 while a walk, a CATCHES?, a CPU-NS or a 
 : MEMBER ( n -- n ) {: i:n :}
    i MEMBERS @ ;
 
-: MEMBER? ( n -- bool ) {: pid:n :}
+: MEMBER-AT ( n -- n ) {: pid:n :}
    MEMBER-N @ 0 ?do
-      i MEMBER pid = if true unloop exit then
+      i MEMBER pid = if i unloop exit then
    loop
-   false ;
+   -1 ;
+
+: MEMBER? ( n -- bool )
+   MEMBER-AT 0 >= ;
 
 : JOIN ( n -- ) {: pid:n :}
    MEMBER-N @ 1+ MEMBERS-RESERVE
@@ -126,6 +137,7 @@ SCRATCH-VARIABLE WALKING            \ 1 while a walk, a CATCHES?, a CPU-NS or a 
 \ walk that took a rejection for "nobody there" would kill a tree it had not
 \ seen and report it whole.
 
+1 constant LIST-ALL
 2 constant LIST-GROUP
 6 constant LIST-CHILDREN
 13 constant SHORT-FLAVOR
@@ -462,6 +474,8 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
 \ Safe to repeat.
 : STORAGE-RELEASE ( -- )
    MEMBERS-RELEASE
+   OWNERS-RELEASE
+   TIMES-RELEASE
    LIST-RELEASE
    0 LIST-BYTES ! ;
 
@@ -594,8 +608,7 @@ FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
 \
 \ Linux: fields 14 to 17 of /proc/<pid>/stat are utime, stime, cutime and
 \ cstime, in clock ticks of USER_HZ, 100 on every architecture this engine
-\ targets (proc(5)). A child may be listed before its parent, so /proc is read
-\ again until a pass adds nobody.
+\ targets (proc(5)).
 
 2 constant RUSAGE-FLAVOR
 160 constant RUSAGE-BYTES
@@ -609,7 +622,9 @@ FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
 
 create RUSAGE RUSAGE-BYTES SCRATCH-ALLOT
 create TIMEBASE TIMEBASE-BYTES SCRATCH-ALLOT
-SCRATCH-VARIABLE TICKS
+SCRATCH-VARIABLE LISTED-N           \ pids in LIST; a member's is struck to 0
+SCRATCH-VARIABLE ONE-ROOT
+SCRATCH-VARIABLE ONE-NS
 
 FUNCTION: PID-RUSAGE proc_pid_rusage ( n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
@@ -630,46 +645,21 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    TIMEBASE TIMEBASE-INFO 0<> if E-PROC-OUTPUT throw then
    units TIMEBASE LE:U32@ * TIMEBASE 4 + LE:U32@ / ;
 
-\ The table grows under the loop, so a member's children are read in the same
-\ pass that lists them.
-: CPU-MACOS ( -- n )
-   0 TICKS !
-   0 begin dup MEMBER-N @ < while
-      dup MEMBER UNITS-MACOS TICKS @ + TICKS !
-      LIST-CHILDREN over MEMBER LIST! 0 ?do
-         i LISTED@ dup MEMBER? if drop else JOIN then
-      loop
-      1+
-   repeat drop
-   TICKS @ UNITS>NS ;
-
 \ Fields 14 to 17 of the line in STAT, with CUR past field 4, the parent.
 : TAKE-TIMES ( -- n )
    9 0 ?do TAKE-INT drop loop
    TAKE-INT TAKE-INT + TAKE-INT + TAKE-INT + ;
 
-: CPU-ROW ( str n -- ) {: name:^ nameu:n pid:n :}
-   pid MEMBER? if exit then
-   name nameu STAT-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if exit then
-   TAKE-STATE drop
-   TAKE-INT MEMBER? 0= if exit then
-   pid JOIN
-   TAKE-TIMES TICKS @ + TICKS ! ;
-
-: CPU-VISIT-LINUX ( str -- ) {: name:^ nameu:n :}
-   name nameu STR:>NUMBER? MATCH option
-      none OF ENDOF
-      some OF name nameu rot CPU-ROW ENDOF
-   ;MATCH ;
-
-\ The root's own line; 0 once it is reaped.
-: ROOT-TICKS-LINUX ( n -- n )
-   {: pid:n :}
+: STAT-OF ( n -- load ) {: pid:n :}
    TASK-DIR-U BUF-RESET
    s" /proc/" TASK-DIR+
    pid DIGITS+
    s" /stat" TASK-DIR+
-   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ LOAD-STAT MATCH load
+   TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ LOAD-STAT ;
+
+\ The root's own line; 0 once it is reaped.
+: ROOT-TICKS-LINUX ( n -- n )
+   STAT-OF MATCH load
       loaded OF ENDOF
       gone OF 0 exit ENDOF
       rejected OF E-PROC-OUTPUT throw ENDOF
@@ -678,25 +668,95 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    TAKE-INT drop
    TAKE-TIMES ;
 
-: CPU-LINUX ( -- n )
-   0 MEMBER ROOT-TICKS-LINUX TICKS !
-   begin
-      0 ADDED !
-      s" /proc" [: CPU-VISIT-LINUX ;] FS-LIST:EACH
-      ADDED @ 0=
-   until
-   TICKS @ NS-PER-S USER-HZ / * ;
+: ROOT-TIMES ( n -- n )
+   HB-TARGET-MACOS? if UNITS-MACOS else ROOT-TICKS-LINUX then ;
 
-: CPU-HOST ( n -- n ) {: pid:n :}
+: TIMES>NS ( n -- n )
+   HB-TARGET-MACOS? if UNITS>NS else NS-PER-S USER-HZ / * then ;
+
+: TIMES+ ( n n -- ) {: t:n root:n :}
+   root TIMES @ t + root TIMES ! ;
+
+: JOIN-TO ( n n -- ) {: pid:n root:n :}
+   MEMBER-N @ 1+ OWNERS-RESERVE
+   root MEMBER-N @ OWNERS !
+   pid JOIN ;
+
+\ Members 0 to n-1 are the roots, each its own tree's.
+: ROOTS-JOIN ( ^n n -- ) {: roots:^ n:n :}
    0 MEMBER-N !
-   pid JOIN
-   HB-TARGET-MACOS? if CPU-MACOS else CPU-LINUX then ;
+   n TIMES-RESERVE
+   n 0 ?do roots i cells + @ i JOIN-TO loop
+   n 0 ?do i MEMBER ROOT-TIMES i TIMES ! loop ;
 
-\ CPU-NS's reading, run with WALKING held.
-: CPU-READ ( n -- n )
+: LIST-PUT ( n -- ) {: pid:n :}
+   LISTED-N @ 1+ PID-BYTES * LIST-RESERVE
+   pid LISTED-N @ PID-BYTES * LIST LE:U32!
+   LISTED-N @ 1+ LISTED-N ! ;
+
+: LIST-VISIT-LINUX ( str -- )
+   STR:>NUMBER? MATCH option
+      none OF ENDOF
+      some OF LIST-PUT ENDOF
+   ;MATCH ;
+
+: LIST-TAKE ( -- )
+   HB-TARGET-MACOS? if LIST-ALL 0 LIST! LISTED-N ! exit then
+   0 LISTED-N !
+   s" /proc" [: LIST-VISIT-LINUX ;] FS-LIST:EACH ;
+
+\ TRUE when pid joined the tree of its parent, its times read with its parent.
+: CPU-ROW-LINUX ( n -- bool ) {: pid:n :}
+   pid STAT-OF LOAD-LOADED LOAD-EQ 0= if false exit then
+   TAKE-STATE drop
+   TAKE-INT MEMBER-AT {: parent:n :}
+   parent 0 < if false exit then
+   parent OWNERS @ {: root:n :}
+   pid root JOIN-TO
+   TAKE-TIMES root TIMES+
+   true ;
+
+: CPU-ROW-MACOS ( n -- bool ) {: pid:n :}
+   pid BORN? 0= if false exit then
+   SHORT SHORT-PPID + LE:U32@ MEMBER-AT {: parent:n :}
+   parent 0 < if false exit then
+   parent OWNERS @ {: root:n :}
+   pid root JOIN-TO
+   pid UNITS-MACOS root TIMES+
+   true ;
+
+: CPU-LISTED ( n -- ) {: at:n :}
+   at PID-BYTES * {: off:n :}
+   off LIST LE:U32@ {: pid:n :}
+   pid 0= if exit then
+   HB-TARGET-MACOS? if pid CPU-ROW-MACOS else pid CPU-ROW-LINUX then
+   if 0 off LIST LE:U32! then ;
+
+: CPU-PASS ( -- bool )
+   0 ADDED !
+   LISTED-N @ 0 ?do i CPU-LISTED loop
+   ADDED @ 0= ;
+
+: CPU-HOST ( ^n ^n n -- ) {: roots:^ out:^ n:n :}
+   roots n ROOTS-JOIN
+   LIST-TAKE
+   begin CPU-PASS until
+   n 0 ?do i TIMES @ TIMES>NS out i cells + ! loop ;
+
+\ CPU-NS-EACH's reading, run with WALKING held.
+: CPU-READ ( ^n ^n n -- )
    [: CPU-HOST ;] [: STORAGE-RELEASE ;] finally ;
 
-1 constant LIST-ALL                 \ proc_listpids' PROC_ALL_PIDS
+: CPU-ONE ( n -- n )
+   ONE-ROOT !
+   ONE-ROOT ONE-NS 1 CPU-READ
+   ONE-NS @ ;
+
+: ROOTS-CHECK ( ^n n -- ) {: roots:^ n:n :}
+   n 0 ?do
+      roots i cells + @ 1 <= if E-PROC-OUTPUT throw then
+   loop ;
+
 11 constant PATH-FLAVOR             \ proc_pidinfo's PROC_PIDPATHINFO
 1024 constant EXE-PATH-BYTES        \ PROC_PIDPATHINFO_SIZE
 
@@ -790,7 +850,15 @@ public
 : CPU-NS ( pid -- n ) {: pid:pid :}
    pid PID>N 1 <= if E-PROC-OUTPUT throw then
    WALK-GET
-   pid PID>N [: CPU-READ ;] [: WALK-RELEASE ;] finally ;
+   pid PID>N [: CPU-ONE ;] [: WALK-RELEASE ;] finally ;
+
+\ CPU-NS of each of n roots, the first array's pids, into the second array,
+\ from one listing of the process table. The roots' trees are disjoint: a root
+\ inside another root's tree counts toward its own reading alone.
+: CPU-NS-EACH ( ^n ^n n -- ) {: roots:^ out:^ n:n :}
+   roots n ROOTS-CHECK
+   WALK-GET
+   roots out n [: CPU-READ ;] [: WALK-RELEASE ;] finally ;
 
 \ TRUE when a process the caller may inspect, itself included, runs the path's
 \ file (device and inode). E-FS-STAT: no stat; E-PROC-OUTPUT: no process list.
