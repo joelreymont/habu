@@ -124,12 +124,33 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    RLETS @ 1 own lshift and 0= IF own NAME-TAKE EXIT THEN
    NAME-FREE ;
 
-: SEEN-IDX ( n -- n )
+: SEEN-SLOT ( n -- ^n )   \ the SEEN cell that names variable vp
    {: vp:n :}
    SEEN-ENSURE
    vp 1 + SEEN-HW @ < 0= IF vp 1 + SEEN-HW ! THEN
-   vp cells SEEN + @ UNBOUND = IF vp VAR-NAME-NEW vp cells SEEN + ! THEN
-   vp cells SEEN + @ ;
+   vp cells SEEN + ;
+
+: SEEN-IDX ( n -- n )
+   {: vp:n :}
+   vp SEEN-SLOT {: s:^n :}
+   s @ UNBOUND = IF vp VAR-NAME-NEW s ! THEN
+   s @ ;
+
+\ Declared variable x takes its letter, which the declared line prints, even
+\ where its root, no variable or named by an earlier claim, is not given it.
+: NAME-CLAIM ( n -- ) {: x:n :}
+   x TVS@ {: c:n :}
+   c 0= IF EXIT THEN
+   c LETTER>IDX NAME-TAKE {: own:n :}
+   x MK-VAR T-RES {: r:n :}
+   r ISVAR 0= IF EXIT THEN
+   r PAY SEEN-SLOT {: s:^n :}
+   s @ UNBOUND = IF own s ! THEN ;
+
+\ The checked definition's declared variables claim their letters in the view
+\ this runs in.
+: DECLARED-NAMES ( -- )
+   NP-ORIG-N @ 0 ?do i cells NP-ORIG + @ NAME-CLAIM loop ;
 : RATOM-CHAR ( n -- n ) {: idx:n :}
    idx 26 < IF idx 97 + ELSE 1 RQM ! 63 THEN ;
 : RATOM-FIND ( n -- n bool ) {: key:n :}
@@ -1021,7 +1042,7 @@ variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
 
 : TAIL-CAPTURE ( -- )
    DEST @ {: dst:n :}  TEXT-LEN @ {: base:n :}  RQM @ {: qm:n :}
-   1 DEST !  SEEN-RESET 0 NLET !  0 RROW-N !
+   1 DEST !  SEEN-RESET 0 NLET !  0 RROW-N !  DECLARED-NAMES
    -1 RTAILS !
    DF-EXP @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-EXP !
    DF-ACT @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-ACT !
@@ -2835,7 +2856,7 @@ PTR-VARIABLE HOLDER-FIRST
    REJECTION:HELP  DIAG-HELP ;
 
 : DIAG-PRINT
-   0 RQM !  SEEN-RESET 0 NLET !  0 RROW-N !
+   0 RQM !  SEEN-RESET 0 NLET !  0 RROW-N !  AT-PIN DECLARED-NAMES ;AT-PIN
    DKIND RF-REASON =  MDIAG @ MD-LITERAL-RANGE =  and IF
       DIAG-TOKEN REJECTION:LITERAL-RANGE  REJECTION:KEEP EXIT
    THEN

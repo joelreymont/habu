@@ -1556,8 +1556,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( rvbox<a> -- ) >r r> drop ;" SB-APPEND LF+
    s" rvbox-tor.f" FIXTURE!
    s" E-MISMATCH" s" >r" 2 21 60 62 REJECTED-AT
-   0 s" expected" s" a" NOTE=
-   0 s" found" s" rvbox<b>" NOTE=
+   0 s" expected" s" b" NOTE=
+   0 s" found" s" rvbox<a>" NOTE=
    0 s" family" s" rvbox" NOTE=
    s" a 2>r whose pair does not fit, as 2dup over that pair" T-LABEL
    SB-RESET
@@ -1565,8 +1565,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( n rvbox<a> -- ) 2>r 2r> 2drop ;" SB-APPEND LF+
    s" rvbox-2tor.f" FIXTURE!
    s" E-MISMATCH" s" 2>r" 2 23 62 65 REJECTED-AT
-   0 s" expected" s" c a" NOTE=
-   0 s" found" s" n rvbox<b>" NOTE=
+   0 s" expected" s" c b" NOTE=
+   0 s" found" s" n rvbox<a>" NOTE=
    0 s" family" s" rvbox" NOTE=
    s" that unbalanced return row alone" T-LABEL
    s" : X ( n -- ) >r ;" s" rstack.f" LINE-FIXTURE
@@ -1608,6 +1608,91 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( pr2 -- ) >r 2r> drop drop ;" SB-APPEND LF+
    s" rwide.f" FIXTURE!
    s" E-RETURN-STACK" s" 2r>" 2 19 63 66 REJECTED-AT  false READS-BELOW ;
+
+\ No letter in a rejection names two variables, and a declared variable that is
+\ still a variable of its own keeps its declared letter.
+: TEST-OWN-NAMES ( -- )
+   s" a definition's own variable where the called word's takes its letter" T-LABEL
+   SB-RESET
+   s" require src/lib/adt/result.f" SB-APPEND LF+
+   s" require src/lib/adt/option.f" SB-APPEND LF+
+   s" : X ( -- result<n,option<a>> ) OPTION:NONE ;" SB-APPEND LF+
+   s" own-names-end.f" FIXTURE!
+   s" E-MISMATCH" s" OPTION:NONE" 3 32 89 100 REJECTED-AT
+   0 s" message" s" X ends with option<b> on the stack; its signature promises result<n,option<a>>" FIELD=
+   0 s" expected" s" result<n,option<a>>" NOTE=
+   0 s" found" s" option<b>" NOTE=
+   0 s" inferred" s" -- option<b>" NOTE=
+   s" a definition's own variable at a call whose word's takes its letter" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" : K ( ^box<a> -- ) drop ;" SB-APPEND LF+
+   s" : X9 ( ^box2<a> -- ) K ;" SB-APPEND LF+
+   s" own-names-call.f" FIXTURE!
+   s" E-MISMATCH" s" K" 4 22 124 125 REJECTED-AT
+   0 s" message" s" `K` takes ^box<b>; the stack holds ^box2<a>" FIELD=
+   0 s" expected" s" ^box<b>" NOTE=
+   0 s" found" s" ^box2<a>" NOTE=
+   0 s" inferred" s" ^box2<a> --" NOTE=
+   s" a call whose word's variables collide with none" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" : K2 ( ^box<x> -- ) drop ;" SB-APPEND LF+
+   s" : X8 ( ^box2<a> -- ) K2 ;" SB-APPEND LF+
+   s" own-names-apart.f" FIXTURE!
+   s" E-MISMATCH" s" K2" 4 22 125 127 REJECTED-AT
+   0 s" message" s" `K2` takes ^box<x>; the stack holds ^box2<a>" FIELD=
+   0 s" expected" s" ^box<x>" NOTE=
+   0 s" found" s" ^box2<a>" NOTE=
+   0 s" inferred" s" ^box2<a> --" NOTE=
+   s" a definition's own variable bound to a called word's after the pin" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" : K ( a ^box<a> -- a ) drop ;" SB-APPEND LF+
+   s" : X ( c ^box2<c> bool -- c ) IF drop ELSE K THEN ;" SB-APPEND LF+
+   s" own-names-bound.f" FIXTURE!
+   s" E-MISMATCH" s" K" 4 43 149 150 REJECTED-AT
+   0 s" message" s" `K` takes a ^box<a>; the stack holds c ^box2<c>" FIELD=
+   0 s" expected" s" a ^box<a>" NOTE=
+   0 s" found" s" c ^box2<c>" NOTE=
+   0 s" inferred" s" a ^box2<a> bool -- a" NOTE=
+   s" a declared variable whose root is no variable" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" : K ( ^box<a> -- ) drop ;" SB-APPEND LF+
+   s" : X ( a ^box2<n> -- ) swap 1 + drop K ;" SB-APPEND LF+
+   s" own-names-bound-type.f" FIXTURE!
+   s" E-MISMATCH" s" K" 4 37 139 140 REJECTED-AT
+   0 s" message" s" `K` takes ^box<b>; the stack holds ^box2<n>" FIELD=
+   0 s" expected" s" ^box<b>" NOTE=
+   0 s" found" s" ^box2<n>" NOTE=
+   0 s" inferred" s" n ^box2<n> --" NOTE=
+   s" a declared variable an earlier claim named" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" : SAME ( a a -- a a ) ;" SB-APPEND LF+
+   s" : K ( b a ^box<b> -- ) drop drop drop ;" SB-APPEND LF+
+   s" : X ( a b ^box2<a> -- ) >r SAME r> K ;" SB-APPEND LF+
+   s" own-names-claimed.f" FIXTURE!
+   s" E-MISMATCH" s" K" 5 36 176 177 REJECTED-AT
+   0 s" found" s" a a ^box2<a>" NOTE=
+   0 s" expected" s" c d ^box<c>" NOTE=
+   s" a definition's own variable in a row escape" T-LABEL
+   SB-RESET
+   s" : TQ ( R a [ a -- S ] -- S ) execute ;" SB-APPEND LF+
+   s" : X ( R a [ R a -- B ] -- B ) TQ ;" SB-APPEND LF+
+   s" own-names-escape.f" FIXTURE!
+   s" E-MISMATCH" s" TQ" 2 31 69 71 REJECTED-AT
+   0 s" message" s" callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into R" FIELD=
+   0 s" expected" s" [ A b -- C ]" NOTE=
+   0 s" found" s" [ R a -- B ]" NOTE=
+   0 s" held" s" A would escape into R" NOTE=
+   0 s" inferred" s" R a [ R a -- B ] -- R a [ R a -- B ]" NOTE= ;
 
 \ A return cell whose type changes on one path is rejected where the paths
 \ meet, naming both return rows as they stood before they met.
@@ -5112,6 +5197,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-ESCAPED-PATH
    TEST-REJECTION-ORDER
    TEST-REPAIR-FOLLOWS
+   TEST-OWN-NAMES
    TEST-RETURN-MEET
    TEST-OPEN-LAYOUT-XPORT
    TEST-WIDE-FOUND
