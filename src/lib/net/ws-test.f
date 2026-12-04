@@ -37,18 +37,17 @@ require src/lib/fmt.f
 require src/lib/adt/result.f
 
 \ ACCEPT-STALLED is ACCEPT with a stall run once the handshake holds its slot,
-\ as a worker the OS keeps off the processor would.
+\ as a task the OS keeps off the processor would.
 package WS
 : WS-TEST:ACCEPT-STALLED ( HTTP:request HTTP:response [ socket n message -- ] n [ -- ] -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n stall :}
    RUNNING? 0= if E-WS-STATE throw then
-   HTTP:WORKER-SLOT {: w:n :}
-   asked w VERDICT {: status:n :}
+   asked VERDICT {: status:n :}
    status 0 <> if answer status REJECT exit then
    RESERVE {: idx:n :}
    idx 0 < if answer 503 REJECT exit then
    stall execute
-   asked answer q arg idx w OPEN-SOCKET ;
+   asked answer q arg idx OPEN-SOCKET ;
 : WS-TEST:LAST-GEN ( n -- ) {: idx:n :}
    LOCK TASK:GET
    GEN-MASK idx GEN !
@@ -57,11 +56,11 @@ package WS
    LOCK TASK:GET
    LEFT @
    LOCK TASK:RELEASE ;
-\ The message calls the socket's slot has queued or running.
+\ 1 while the socket's slot has a call queued or running, else 0.
 : WS-TEST:OUT ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
    LOCK TASK:GET
-   idx CALLS-OUT @
+   idx ROW-STATE @ ROW-FREE <> bool>n
    LOCK TASK:RELEASE ;
 \ The bytes the socket's slot has queued and not yet written.
 : WS-TEST:QUEUED ( socket -- n )
@@ -80,7 +79,6 @@ package HTTP
 package WS-TEST
 
 $7F000001 constant LOOPBACK
-2 constant WORKERS                \ fewer than the sockets a case holds open at once
 $1F4 constant IDLE-MS
 10 constant POLL-MS
 $3E8 constant GRACE-MS            \ what a bounded wait may run past its bound on a loaded box
@@ -129,7 +127,6 @@ TYPED-VARIABLE SERVER-CFG HTTP:config
 : SERVER-CONFIG ( -- ^HTTP:config )
    LOOPBACK SERVER-CFG HTTP-CONFIG:ADDRESS !
    0 SERVER-CFG HTTP-CONFIG:PORT !
-   WORKERS SERVER-CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS SERVER-CFG HTTP-CONFIG:IDLE !
    SERVER-CFG ;
 
@@ -193,10 +190,13 @@ variable PONGS                    \ whole pongs read of those the burst is owed
 LOG-CAP TYPED-BUFFER CLOSED-SOCK WS:socket  \ each socket that closed, in order
 LOG-CAP TYPED-BUFFER CLOSED-CODE n          \ and the status it closed under
 variable CLOSED-N                 \ entries logged; written last, under CLOSED-LOCK
-8 TYPED-BUFFER CALL-KIND n        \ each call RECORD's socket got: 0 opened, 1 text, 2 binary, 3 closed
-8 TYPED-BUFFER CALL-ARG n         \ and the value it carried
-variable CALLS-N                  \ entries noted; written last
-TASK:FACILITY CLOSED-LOCK         \ `closed` calls run on any worker
+8 constant CALL-CAP                \ the calls RECORD notes in one case
+CALL-CAP TYPED-BUFFER CALL-KIND n \ each call RECORD's sockets got: 0 opened, 1 text, 2 binary, 3 closed
+CALL-CAP TYPED-BUFFER CALL-ARG n  \ and the value it carried
+CALL-CAP TYPED-BUFFER CALL-SOCK n \ its socket
+CALL-CAP TYPED-BUFFER CALL-TASK n \ and the task it ran on
+variable CALL-N                   \ entries noted; written last
+TASK:FACILITY CLOSED-LOCK         \ several sockets' calls run at once
 1 TYPED-BUFFER HELD WS:socket     \ the socket the route accepted last
 1 TYPED-BUFFER NOTED WS:socket    \ the socket whose cue the handler is acting on
 1 TYPED-BUFFER KEPT-REQUEST HTTP:request
@@ -213,7 +213,6 @@ TYPED-VARIABLE CFG WS:config      \ the config every WS:START here is given
 variable THROW-ARMED              \ set while the next `closed` handler is to throw
 variable HOLDING                  \ the handlers of `hold` waiting on UNHELD
 variable CLOSE-SAW                \ HOLDING as the last `closed` handler found it
-1 TYPED-BUFFER LIMITED WS:socket  \ the socket whose calls out a case awaits
 variable PROBING                  \ set while the handler of `brief` sends its probes
 variable PROBE-END                \ what the probe that ended them threw
 variable ERR-U
@@ -245,11 +244,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    SIZED
    SHORT-MS >MS CFG WS-CONFIG:PING !
    SHORT-MS >MS CFG WS-CONFIG:PONG ! ;
-
-\ Two message calls of a socket at once.
-: PAIRED ( n -- ^WS:config )
-   SIZED
-   2 CFG WS-CONFIG:CALLS ! ;
 
 : STALL-MS ( -- n ) CFG WS-CONFIG:STALL @ MS>N ;
 
@@ -675,7 +669,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : BLAST ( WS:socket -- ) {: sock:WS:socket :}
    BLAST-N 0 ?do sock HANDLER-BUF SPAN:$ WS:SEND-BINARY loop ;
 
-\ The handler holds its worker until the case signals RELEASED, then answers
+\ The handler holds its task until the case signals RELEASED, then answers
 \ `waited`.
 : BLOCK ( WS:socket -- ) {: sock:WS:socket :}
    1 BLOCKING atomic!
@@ -684,7 +678,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    0 BLOCKING atomic!
    sock s" waited" WS:SEND-TEXT ;
 
-\ The handler holds its worker until the case signals UNHELD.
+\ The handler holds its task until the case signals UNHELD.
 : HOLD ( -- )
    1 HOLDING atomic-add drop
    UNHELD TASK:WAIT-SEM
@@ -730,7 +724,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    0 THROW-ARMED !
    E-HANDLER throw ;
 
-\ Every socket's handler, on a request worker.
+\ Every socket's handler, on the socket's task.
 : NOTE ( WS:socket n WS:message -- ) {: sock:WS:socket arg:n msg :}
    msg
    MATCH WS:message
@@ -751,13 +745,19 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
       closed OF drop 3 ENDOF
    ;MATCH ;
 
-\ NOTE, behind a note of the call's kind and value, so `closed` is noted before
-\ NOTE logs it. One socket's calls run one at a time.
-: RECORD ( WS:socket n WS:message -- ) {: sock:WS:socket arg:n msg :}
-   CALLS-N atomic@ {: k:n :}
+: CALL-NOTED ( WS:socket n WS:message -- ) {: sock:WS:socket arg:n msg :}
+   CALL-N @ {: k:n :}
+   k CALL-CAP >= if E-SILENT throw then
    msg KIND k CALL-KIND !
    arg k CALL-ARG !
-   k 1+ CALLS-N atomic!
+   sock SOCK>N k CALL-SOCK !
+   TASK:SELF-N k CALL-TASK !
+   k 1+ CALL-N atomic! ;
+
+\ NOTE, behind a note of the call, so `closed` is noted before NOTE logs it.
+: RECORD ( WS:socket n WS:message -- ) {: sock:WS:socket arg:n msg :}
+   CLOSED-LOCK TASK:GET
+   sock arg msg [: CALL-NOTED ;] [: CLOSED-LOCK TASK:RELEASE ;] finally
    sock arg msg NOTE ;
 
 : KEEP ( WS:accepted -- )
@@ -1084,8 +1084,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    kind 2 = if s" binary" exit then
    s" closed" ;
 
-: LOG-CALLS ( -- )
-   CALLS-N atomic@ 0 ?do
+: LOG-RECORDED ( -- )
+   CALL-N atomic@ 0 ?do
       s" handler " LOG i CALL-KIND @ KIND$ LOG
       SP LOG-C i CALL-ARG @ LOG-N LF LOG-C
    loop ;
@@ -1094,7 +1094,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ request, and every call carries the value the route accepted with.
 : FIRST-CALL-CASE ( -- )
    s" opened comes first, with the route's value" SECTION
-   0 CALLS-N atomic!
+   0 CALL-N atomic!
    s" GET" s" /seven" REQ-START GOOD-LINES S\" \r\n" REQ+
    s" > " true WS-OPCODE:TEXT s" first" LOG-FRAME
    true WS-OPCODE:TEXT s" first" FRAME$ REQ+
@@ -1102,7 +1102,42 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn HEAR WS-OPCODE:TEXT s" first" GOT
    conn FAREWELL
    sock 1000 CLOSED-WITH
-   LOG-CALLS ;
+   LOG-RECORDED ;
+
+\ The task the socket's first noted call ran on, 0 for none.
+: FIRST-TASK ( WS:socket -- n ) {: sock:WS:socket :}
+   CALL-N atomic@ 0 ?do
+      i CALL-SOCK @ sock SOCK>N = if i CALL-TASK @ unloop exit then
+   loop
+   0 ;
+
+\ How many of the socket's noted calls ran on that task.
+: RAN-ON ( WS:socket n -- n ) {: sock:WS:socket t:n :}
+   0
+   CALL-N atomic@ 0 ?do
+      i CALL-SOCK @ sock SOCK>N = i CALL-TASK @ t = and if 1+ then
+   loop ;
+
+\ A socket's `opened`, message and `closed` run on one task, and another
+\ socket's on another.
+: TASK-CASE ( -- )
+   s" each socket's calls on a task of its own" SECTION
+   0 CALL-N atomic!
+   s" /seven" UPGRADE OPENED {: a:TCP4:connection sa:WS:socket :}
+   s" /seven" UPGRADE OPENED {: b:TCP4:connection sb:WS:socket :}
+   a WS-OPCODE:TEXT s" one" EXCHANGE
+   b WS-OPCODE:TEXT s" two" EXCHANGE
+   a FAREWELL
+   b FAREWELL
+   sa 1000 CLOSED-WITH
+   sb 1000 CLOSED-WITH
+   s" each socket's three calls on one task" T-LABEL
+   sa FIRST-TASK {: ta:n :}
+   sb FIRST-TASK {: tb:n :}
+   sa ta RAN-ON 3 T=
+   sb tb RAN-ON 3 T=
+   s" the two sockets' calls on two tasks" T-LABEL
+   ta tb <> TTRUE ;
 
 : BREAKS ( str str n -- ) {: label:str s:str code:n :}
    label SECTION
@@ -1325,16 +1360,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ERR$ ERR-WANT$ T$=
    ERR-PATH$ FS:REMOVE-FILE ;
 
-\ More sockets than the server has workers stay open, and plain requests are
-\ still answered: no socket holds a worker.
-: MANY-CASE ( -- )
-   s" more sockets than workers" SECTION
-   HTTP:MAX-WORKERS 1+ {: n:n :}
-   n 0 ?do OPENS drop i CONNS ! loop
-   PLAIN-ONCE PLAIN-ONCE
-   n 0 ?do i CONNS @ WS-OPCODE:TEXT s" each" EXCHANGE loop
-   n 0 ?do i CONNS @ FAREWELL loop ;
-
 \ A handler that blocks holds its own socket alone: another socket is answered
 \ meanwhile, and the message sent behind the blocked one reaches the handler
 \ only once that call has returned.
@@ -1508,7 +1533,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn HEAR WS-OPCODE:PING s" " GOT
    conn ENDS ;
 
-: CALLS-RESET ( -- )
+: HANDLER-RESET ( -- )
    0 BLOCKING atomic!
    0 FIRST-DONE atomic!
    -1 NEXT-SAW atomic!
@@ -1516,70 +1541,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 : TEXT-OUT ( TCP4:connection str -- ) {: conn:TCP4:connection s:str :}
    conn true WS-OPCODE:TEXT s SAY ;
-
-: TWO-HOLDING ( -- n )
-   HOLDING atomic@ 2 = bool>n ;
-
-: TWO-OUT ( -- n )
-   0 LIMITED @ WS-TEST:OUT 2 = bool>n ;
-
-\ With calls 2 a socket's second message runs while its first blocks: `next`
-\ is answered first, its handler finding that wait not ended.
-: PAIR-CASE ( -- )
-   s" two calls of one socket at once" SECTION
-   CALLS-RESET
-   OPENS drop {: a:TCP4:connection :}
-   a s" wait" TEXT-OUT
-   [: BLOCKING atomic@ ;] AWAITED drop
-   a WS-OPCODE:TEXT s" next" EXCHANGE
-   s" next answered while wait blocks" T-LABEL
-   BLOCKING atomic@ 1 T=
-   NEXT-SAW atomic@ 0 T=
-   NEXT-SAW atomic@ 0= if s" < next handled while wait blocked" LOG-LINE then
-   RELEASED TASK:SIGNAL-SEM
-   a HEAR WS-OPCODE:TEXT s" waited" GOT
-   a FAREWELL ;
-
-\ With both calls out a third message is not handed: it waits in the peer's
-\ stream, the server's WORKERS both busy, until a call ends.
-: LIMIT-CASE ( -- )
-   s" a third message behind two calls" SECTION
-   CALLS-RESET
-   OPENS {: a:TCP4:connection sock:WS:socket :}
-   a s" wait" TEXT-OUT
-   [: BLOCKING atomic@ ;] AWAITED drop
-   a s" hold" TEXT-OUT
-   [: HOLDING atomic@ ;] AWAITED drop
-   a s" next" TEXT-OUT
-   SHORT-MS >MS TASK:SLEEP
-   s" not handed while two calls are out" T-LABEL
-   sock WS-TEST:OUT 2 T=
-   RELEASED TASK:SIGNAL-SEM
-   a HEAR WS-OPCODE:TEXT s" waited" GOT
-   a HEAR WS-OPCODE:TEXT s" next" GOT
-   UNHELD TASK:SIGNAL-SEM
-   a FAREWELL ;
-
-\ The peer's close, read once one call ends, is answered while the other
-\ runs, and `closed` comes only once that call has ended too.
-: CLOSED-LAST-CASE ( -- )
-   s" closed behind two calls" SECTION
-   CALLS-RESET
-   -1 CLOSE-SAW atomic!
-   OPENS {: a:TCP4:connection sock:WS:socket :}
-   a s" wait" TEXT-OUT
-   [: BLOCKING atomic@ ;] AWAITED drop
-   a s" hold" TEXT-OUT
-   [: HOLDING atomic@ ;] AWAITED drop
-   a true WS-OPCODE:CLOSE 1000 STATUS$ SAY
-   RELEASED TASK:SIGNAL-SEM
-   a HEAR WS-OPCODE:TEXT s" waited" GOT
-   a HEAR 1000 GOT-CLOSE
-   UNHELD TASK:SIGNAL-SEM
-   a ENDS
-   sock 1000 CLOSED-WITH
-   s" closed once both calls ended" T-LABEL
-   CLOSE-SAW atomic@ 0 T= ;
 
 : FILL-ONCE ( WS:socket -- bool ) {: sock:WS:socket :}
    begin sock WS-TEST:QUEUED QUEUE-MAX < while
@@ -1594,13 +1555,13 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
       150 >MS TASK:SLEEP
    sock WS-TEST:QUEUED QUEUE-MAX >= until ;
 
-\ A socket its ping loses behind a full queue, one of its two calls out, is
-\ told `closed` only once that call has ended, and leaves no call counted out.
+\ A socket lost behind a full queue while its call is out is told `closed`
+\ only once that call has ended, and leaves no call out.
 : LOSS-CASE ( -- )
    s" a socket lost with a call out" SECTION
-   CALLS-RESET
+   HANDLER-RESET
    -1 CLOSE-SAW atomic!
-   2 PAIRED
+   2 SIZED
    2000 >MS CFG WS-CONFIG:PING !
    RESTART
    DIAL-SMALL OPENS-OVER {: still:TCP4:connection stuck:WS:socket :}
@@ -1619,12 +1580,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" no call out of the slot once every call ended" T-LABEL
    stuck WS-TEST:OUT 0 T=
    still TCP4:CLOSE DROP-STATUS ;
-
-\ The cases of a run with two calls to a socket.
-: CALLS-CASES ( -- )
-   4 PAIRED RESTART
-   PAIR-CASE LIMIT-CASE CLOSED-LAST-CASE
-   LOSS-CASE ;
 
 : OVERFLOW-CASE ( -- )
    s" a queue past its bound" SECTION
@@ -1691,7 +1646,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" a stop of an idle socket" T-LABEL
    [: 0 SIZED WS:START ;] E-WS-LIMIT TTHROWSQ
    [: $100000000 SIZED WS:START ;] E-WS-LIMIT TTHROWSQ
-   [: 1 SIZED 0 over WS-CONFIG:CALLS ! WS:START ;] E-WS-LIMIT TTHROWSQ
    CROWD SIZED WS:START
    OPENS drop {: conn:TCP4:connection :}
    mono-ns {: began:n :}
@@ -1814,7 +1768,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    here there min E-WS-STATE T=
    [: WS:STOP ;] catch 0 T= ;
 
-\ A handler's WS:STOP, on a request worker, waits out its bound for its own
+\ A handler's WS:STOP, on its socket's task, waits out its bound for its own
 \ call and returns: the peer reads 1001, and the stream ends once that call
 \ has returned and retired its slot, so a new run starts and stops.
 : HANDLER-STOP-CASE ( -- )
@@ -1852,36 +1806,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn ENDS
    s" a start once that call has retired its slot" T-LABEL
    sock CLOSED-OF 0 T=
-   [: 1 SIZED WS:START ;] catch 0 T=
-   [: WS:STOP ;] catch 0 T= ;
-
-\ A stop while one socket's call runs and its next is queued, the server's
-\ WORKERS both held: the queued call is dropped unrun, and a start succeeds
-\ once the running calls have ended.
-: QUEUED-STOP-CASE ( -- )
-   s" a stop with a call queued" SECTION
-   CALLS-RESET
-   4 PAIRED WS:START
-   OPENS drop {: b:TCP4:connection :}
-   OPENS {: a:TCP4:connection sock:WS:socket :}
-   sock 0 LIMITED !
-   b s" hold" TEXT-OUT
-   [: HOLDING atomic@ ;] AWAITED drop
-   a s" hold" TEXT-OUT
-   ['] TWO-HOLDING AWAITED drop
-   a s" next" TEXT-OUT
-   ['] TWO-OUT AWAITED drop
-   WS:STOP
-   a HEAR 1001 GOT-CLOSE
-   b HEAR 1001 GOT-CLOSE
-   s" a start while the calls run" T-LABEL
-   [: 1 SIZED WS:START ;] E-WS-STATE TTHROWSQ
-   UNHELD TASK:SIGNAL-SEM
-   UNHELD TASK:SIGNAL-SEM
-   a ENDS
-   b ENDS
-   s" a start once they ended, the queued call unrun" T-LABEL
-   NEXT-SAW atomic@ -1 T=
    [: 1 SIZED WS:START ;] catch 0 T=
    [: WS:STOP ;] catch 0 T= ;
 
@@ -2064,6 +1988,13 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" handler opened 7" W
    s" handler text 7" W
    s" handler closed 7" W
+   s" == each socket's calls on a task of its own" W
+   s" > text 3 6f6e65" W
+   s" < text 3 6f6e65" W
+   s" > text 3 74776f" W
+   s" < text 3 74776f" W
+   W-FAREWELL
+   W-FAREWELL
    s" == an unmasked frame" W
    s" > raw 810548656c6c6f" W
    s" < close 2 03ea" W-FAILED
@@ -2164,12 +2095,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a throwing handler" W
    s" > text 5 7468726f77" W
    s" < close 2 03f3" W-FAILED
-   s" == more sockets than workers" W
-   HTTP:MAX-WORKERS 1+ 0 ?do
-      s" > text 4 65616368" W
-      s" < text 4 65616368" W
-   loop
-   HTTP:MAX-WORKERS 1+ 0 ?do W-FAREWELL loop
    s" == a handler that blocks" W
    s" > text 4 77616974" W
    s" > text 4 6e657874" W
@@ -2211,27 +2136,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a peer that falls silent" W
    s" < ping 0" W
    s" < end of stream" W
-   s" == two calls of one socket at once" W
-   s" > text 4 77616974" W
-   s" > text 4 6e657874" W
-   s" < text 4 6e657874" W
-   s" < next handled while wait blocked" W
-   s" < text 6 776169746564" W
-   W-FAREWELL
-   s" == a third message behind two calls" W
-   s" > text 4 77616974" W
-   s" > text 4 686f6c64" W
-   s" > text 4 6e657874" W
-   s" < text 6 776169746564" W
-   s" < text 4 6e657874" W
-   W-FAREWELL
-   s" == closed behind two calls" W
-   s" > text 4 77616974" W
-   s" > text 4 686f6c64" W
-   s" > close 2 03e8" W
-   s" < text 6 776169746564" W
-   s" < close 2 03e8" W
-   s" < end of stream" W
    s" == a socket lost with a call out" W
    s" > text 4 686f6c64" W
    s" == a stop" W
@@ -2252,14 +2156,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a stop while a handler call blocks" W
    s" > text 4 686f6c64" W
    s" < close 2 03e9" W
-   s" < end of stream" W
-   s" == a stop with a call queued" W
-   s" > text 4 686f6c64" W
-   s" > text 4 686f6c64" W
-   s" > text 4 6e657874" W
-   s" < close 2 03e9" W
-   s" < close 2 03e9" W
-   s" < end of stream" W
    s" < end of stream" W
    s" == a stop while a handler call runs briefly" W
    s" > text 5 6272696566" W
@@ -2299,16 +2195,16 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    CAPACITY-CASE
    HANDSHAKE-CASE REJECTION-CASES TOLERANT-CASE
    ECHO-CASE BAD-TEXT-CASE LENGTH-CASES FRAGMENT-CASES PING-CASES EARLY-CASE
-   FIRST-CALL-CASE
+   FIRST-CALL-CASE TASK-CASE
    HEADER-FAULTS MESSAGE-FAULTS BOUND-CASES
    CLOSE-STATUS-CASES CLOSE-CASES SERVER-CLOSE-CASE TWICE-CASE THROW-CASE
-   MANY-CASE BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE OVERFLOW-CASE STALL-CASE
-   SILENT-CASE CALLS-CASES ;
+   BLOCK-CASE PUSH-CASE BOTH-CASE BURST-CASE HELD-CASE OVERFLOW-CASE STALL-CASE
+   SILENT-CASE LOSS-CASE ;
 
 public
 
-\ WS stops before the server, and the server's stop kills no task: no
-\ socket holds a worker.
+\ WS stops before the server, and the server's stop kills no task: every
+\ socket's task has ended.
 : RUN ( -- )
    T-RESET
    0 SCRIPT-U !
@@ -2326,11 +2222,10 @@ public
    CROWD SIZED RESTART
    STOP-CASE STALE-CASE IDLE-STOP-CASE CLOSING-STOP-CASE
    SHRINK-CASE STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
-   BLOCKED-STOP-CASE QUEUED-STOP-CASE BRIEF-STOP-CASE
+   BLOCKED-STOP-CASE BRIEF-STOP-CASE
    WRAP-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
    ACCEPTED TASK:SEMAPHORE-DESTROY
    UNHELD TASK:SEMAPHORE-DESTROY
