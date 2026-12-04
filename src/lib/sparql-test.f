@@ -3893,6 +3893,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ in order.
 : TYPED-ORDERED ( str str -- ) [: TYPED-ORDERED-IN ;] ARENA:WITH ;
 
+\ An IF of a RAND test binds exactly one of its native branches in each
+\ of 90 solutions.
+: VOLATILE-CHOICE ( -- )
+   s" SELECT (COUNT(*) AS ?n) WHERE { VALUES ?k { 1 2 3 4 5 } ?s t:97 ?x . ?s t:96 ?w BIND(IF(RAND() < 0.5, ?x, ?w) AS ?z) FILTER(BOUND(?z) && sameTerm(?z, ?x) != sameTerm(?z, ?w)) }"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'90','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   TYPED-ORDERED ;
+
 \ ORDER BY, then OFFSET and LIMIT; strings order by code point.
 : ORDERS ( -- )
    s" SELECT ?s ?w WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 OFFSET 1"
@@ -4992,7 +4999,7 @@ TYPED-VARIABLE DRAWS PROP:config
    BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
-   BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
+   BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS VOLATILE-CHOICE FENCES
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
    TYPE-CARRIES
    REWRITES UNBALANCED ;

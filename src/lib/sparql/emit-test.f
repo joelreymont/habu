@@ -3163,7 +3163,7 @@ HEAVY-SLICE-READ
    TYPED-STORE al PAIR-SQL s" (trunc(t1.o)) AS v2" STR:COUNT-SUB 1 T= ;
 
 \ IF and COALESCE of values of one root are of it, of several a spread
-\ with a part per root; an IF whose test the holds settle is its branch;
+\ with a part per root, or one CASE where volatile; an IF whose test the holds settle is its branch;
 \ `=` and IN of a term and IRIs compare JSONB; DATATYPE of a literal of
 \ several datatypes reads its term's.
 : TEST-SELECT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3182,6 +3182,11 @@ HEAVY-SLICE-READ
    TYPED-STORE al PAIR-SQL
    s" (CASE (t1.o > sparql.numeric($1)) WHEN true THEN NULL WHEN false THEN t2.o END) AS v3_1"
    STR:COUNT-SUB 1 T=
+   s" IF of a volatile test is one CASE, not a spread" T-LABEL
+   s" SELECT ?z WHERE { ?s <urn:w> ?n . ?s <urn:n> ?t BIND(IF(RAND() < 0.5, ?n, ?t) AS ?z) }"
+   TYPED-STORE al PAIR-SQL {: coin:str :}
+   coin s" sparql.rand(" STR:COUNT-SUB 1 T=
+   coin s" v3_0" STR:COUNT-SUB 0 T=
    s" IF whose test the holds settle is its branch" T-LABEL
    s" SELECT ?z WHERE { ?s <urn:w> ?x BIND(IF(ISNUMERIC(?x), ?s, ?x) AS ?z) }"
    TYPED-STORE al PAIR-SQL {: static:str :}

@@ -1333,10 +1333,11 @@ private
    plan forms x +FORM true ;
 
 \ By root, of al, the form of the parts of e's choices there, -1 where
-\ none has one; NULL-PTR where a choice is not native or e reads two
-\ spread variables.
+\ none has one; NULL-PTR where a choice is not native, e reads two
+\ spread variables or e is volatile, so one CASE tests it once.
 : CHOICE-FORMS ( ^plan ^ALLOC:allocator n -- ^VEC:vector<n> )
    {: plan al:^ e:n :}
+   plan TREE e VOLATILE? if NULL-PTR exit then
    plan e -1 SPREAD-VAR -2 = if NULL-PTR exit then
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT {: count:n :}
    al count [type] n VEC:NEW {: forms:^ :}
