@@ -8,8 +8,8 @@
 \ than an exit status 1-255), is the newest the task began. A stated throw
 \ caught inside a cleanup leaves the throw unwinding through it with no text
 \ (the task keeps one). A catch reads REASON:TEXT$ before it runs anything
-\ else. A code a task ends with, as TASK:JOIN's err, carries no text:
-\ the joiner's REASON:TEXT$ reads its own. A text is written between
+\ else. TASK:JOIN's err keeps the text the task's throw stated; a joiner that
+\ throws it writes `e REASON:TEXT$ e REASON:THROW`. A text is written between
 \ REASON:OPEN and REASON:STOP; only REASON's part words and pure reads run
 \ between them, since an OPEN there would clear the text being written.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
@@ -81,13 +81,8 @@ public
    {: body :}
    1 HIDE-COUNT +!  body [: -1 HIDE-COUNT +! ;] finally ;
 
-\ The text the task's newest throw stated, or carries on, when that threw code
-\ n, else empty. A catch's throw carries the caught text on only when it
-\ throws the cell catch answered, moved only by stack words, >r r> or a local,
-\ or when that code leaves a word the body called with the cell as an input; a
-\ code read from a variable, answered by a word or computed, `c 0 +` included,
-\ is a new throw with no text.
-\ The bytes stay until the task's next REASON:THROW or REASON:STOP.
+\ The text the task's newest throw stated, or carries on by the CONTRACT, when
+\ that threw code n, else empty; the bytes stay until the next THROW or STOP.
 : TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
 
 \ Code n's text, read when TEXT$ is: the text its throw stated, else the text
@@ -97,11 +92,10 @@ public
    t STR:LEN 0<> if t exit then
    code ERROR:TEXT$ ;
 
-\ Throws code n with the span kept as the calling task's text, replacing any
-\ earlier one. The span is appended after the old text, then moved to the
-\ front, so it may be the caller's scratch or the old text, a rethrow's
-\ REASON:TEXT$; a copy that throws passes its own code on with no text kept.
+\ Throws n with a copy of the span as the task's text; an empty span throws n
+\ plain and the text stays. The span may be the old text: it is appended first.
 : THROW ( str n -- ) {: s:str code:n :}
+   s STR:LEN 0= if code throw then
    LAST-TEXT {: t:^ :}
    t VEC:COUNT {: k:n :}
    s t VEC:APPEND
@@ -109,6 +103,23 @@ public
    p k + p s STR:LEN BYTE-COPY
    t s STR:LEN VEC:RESIZE
    t VEC:BYTES code REJECTION:PASS-TEXT ;
+
+\ A heap copy of the text code n's throw stated, NULL-PTR when it stated
+\ none or no memory holds one; called first after the catch that took n.
+: KEEP ( n -- ^VEC:vector<u8> ) {: code:n :}
+   code TEXT$ {: t:str :}
+   t STR:LEN 0= if NULL-PTR exit then
+   [: HEAP:ALLOCATOR t STR:LEN [type] u8 VEC:NEW ;] catch {: rc:n :}
+   rc 0<> if drop NULL-PTR exit then
+   {: v:^ :}
+   t STR:DATA v VEC:BYTES STR:DATA t STR:LEN BYTE-COPY
+   v ;
+
+\ Throws n with the vector's bytes as its text, plain for NULL-PTR, and
+\ deletes the vector.
+: THROW-KEPT ( ^VEC:vector<u8> n -- ) {: v:^ code:n :}
+   v NULL-PTR = if NULL$ code THROW then
+   [: v VEC:BYTES code THROW ;] [: v VEC:DELETE ;] finally ;
 
 \ The most bytes of the input a quoted part shows.
 32 constant QUOTE-MOST

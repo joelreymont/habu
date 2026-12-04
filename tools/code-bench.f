@@ -15,6 +15,7 @@ require src/core/block-heap.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/task.f
+require src/lib/reason.f
 require src/lib/adt/result.f
 
 package CODE-BENCH
@@ -325,11 +326,15 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 : START-PAIRS ( n ^n -- ) {: idx worker:^ :}
    idx SUMS ['] PAIRS-TASK worker TASK:ACTIVATE-WITH ;
 
-\ The CPU time the task answered; one that threw throws its code on.
+: THROW-JOINED ( n -- ) {: e:n :}
+   e REASON:TEXT$ e REASON:THROW ;
+
+\ The CPU time the task answered; one that threw throws its code on, with
+\ its text.
 : JOINED ( ^n -- n )
    TASK:JOIN MATCH result
       ok OF ENDOF
-      err OF throw ENDOF
+      err OF THROW-JOINED ENDOF
    ;MATCH ;
 
 : JOIN-ALL ( -- n )

@@ -17678,8 +17678,8 @@ package CHECKER-TAPE
 
 \ String classes report the literal's body, not its opener. An event is a
 \ kind and two arguments, a0 and a1, zero where none is named. On a K-NAME or
-\ K-CALL row, a1 is the ordinal of the catch whose code this `throw` throws,
-\ else 0: row 0 is the definition's name.
+\ K-CALL row, a1 is the ordinal of the catch whose code this `throw` throws
+\ or this call pops, else 0: row 0 is the definition's name.
 0 constant K-NAME               \ a0: a call's record index from 0, -1 for none
 1 constant K-INT                \ a0: the value
 2 constant K-REAL               \ a0: the value's bits

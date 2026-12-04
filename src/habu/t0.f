@@ -2103,9 +2103,8 @@ DYNAMIC-BUFFER HOP-SLOT n
 : HOP? ( n -- bool ) {: k:n :}
    k ROW-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-ROW? and ;
 
-\ The counts of the unit whose rows start at lo, and the codes and landings of
-\ its hop calls, take its first frame slots, which no local reuses: a code may
-\ leave the block its catch is in.
+\ The unit at lo keeps its counts, kept codes and landing counts in its first
+\ frame slots, which no local reuses: a code may leave its catch's block.
 : KEEP-COUNTS ( n -- ) {: lo:n :}
    ROWS @ COUNT-SLOT-RESERVE  ROWS @ HOP-SLOT-RESERVE
    lo begin dup UNIT-ROW? while
@@ -2132,9 +2131,8 @@ DYNAMIC-BUFFER HOP-SLOT n
 \ The address of this thread's throw count pushed.
 : THROWS-AT ( -- ) PUSH-BASE  THROWS-CELL PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
-\ After the call of a counted catch: count or (code = 0) into slot s, and the
-\ code into slot cs unless it is -1. CMP0 would hand the flag to an `if` after
-\ `catch`.
+\ After a counted catch's call: THROWS, or -1 when the code is 0, into slot s
+\ and the code into slot cs unless cs is -1; CMP0 would hand an `if` the flag.
 : KEEP-COUNT ( n n -- ) {: s:n cs:n :}
    cs 0< 0= if  DUP1  TOP MAT cs EMIT-SLOT-STORE  TOP REMOVE  then
    THROWS-AT  CELL-W false FETCH
@@ -2159,10 +2157,8 @@ DYNAMIC-BUFFER HOP-SLOT n
 : THROW-ON ( n -- ) {: s:n :}
    s STAMP-CELL STAMP-ON  s TEXT-STAMP-CELL STAMP-ON ;
 
-\ Hop call row k of the word at to: `catch` of it, then a landing that runs
-\ when it threw code d, counts d, throws on the caught failure when d is the
-\ code its catch kept, throws on the throw that left the call, and throws d.
-\ The landing never returns, so the cells under d need no evening.
+\ Hop call row k of the word at to: its `catch`, then the header's landing for
+\ a code d it threw; the landing never returns, so nothing under d is evened.
 : HOP-CALL ( n n n -- ) {: to:n loc:n k:n :}
    k COUNT-SLOT @  k ROW-A1 @ HOP-SLOT @  k HOP-SLOT @ {: s:n cs:n ls:n :}
    ROOM false ALLOC {: x:vreg :}  to x EMIT-ADDR-CODE  x PUSH-REG

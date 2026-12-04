@@ -103,21 +103,34 @@ CAST: >APPEND ( ^u8 -- ^append )
 : FIRST-ERROR ( n n -- n ) {: first:n rc:n :}
    first 0<> if first else rc then ;
 
-: CLOSE-APPENDS ( -- n )
-   0
-   begin HEAD-FRAME FRAME-APPEND-HEAD @ dup NULL-PTR <> while
-      {: header:^ :}
-      header APPEND-NEXT @ HEAD-FRAME FRAME-APPEND-HEAD !
-      header HEAD-FRAME FRAME-APPEND-PENDING !
+\ Moves the next append to pending: false when none is left.
+: PEND-APPEND ( -- bool )
+   HEAD-FRAME FRAME-APPEND-HEAD @ {: header:^ :}
+   header NULL-PTR = if false exit then
+   header APPEND-NEXT @ HEAD-FRAME FRAME-APPEND-HEAD !
+   header HEAD-FRAME FRAME-APPEND-PENDING !
+   true ;
+
+\ CLOSE-APPENDS after a disposer threw rc: the rest run whatever they throw,
+\ then rc is thrown.
+: APPENDS-AFTER ( n -- )
+   begin PEND-APPEND while
       [: DISPOSE-APPEND ;] catch FIRST-ERROR
       NULL-PTR HEAD-FRAME FRAME-APPEND-PENDING !
-   repeat drop ;
+   repeat throw ;
 
-: CLOSE-BYTES ( -- n )
+\ The first code a disposer threw is thrown once all have run.
+: CLOSE-APPENDS ( -- )
+   begin PEND-APPEND while
+      [: DISPOSE-APPEND ;] catch
+      NULL-PTR HEAD-FRAME FRAME-APPEND-PENDING !
+      dup 0<> if APPENDS-AFTER then drop
+   repeat ;
+
+: CLOSE-BYTES ( -- )
    NULL$ drop HEAD-FRAME FRAME-APPEND-CURSOR !
    0 HEAD-FRAME FRAME-APPEND-REMAIN !
-   CLOSE-APPENDS
-   [: DISPOSE-HEAD ;] catch FIRST-ERROR ;
+   [: CLOSE-APPENDS ;] [: DISPOSE-HEAD ;] finally ;
 
 \ The head is a PENDING or LIVE frame this task opened and has not closed.
 : CLOSE ( -- )
@@ -125,10 +138,9 @@ CAST: >APPEND ( ^u8 -- ^append )
    HEAD-FRAME {: frame:^ :}
    frame FRAME-STATE @ {: state:n :}
    CLOSING frame FRAME-STATE !
-   state LIVE = if
-      frame FRAME-KIND @ BYTES-FRAME = if CLOSE-BYTES
-      else INIT-CLEAR 0 then
-   else 0 then {: rc:n :}
+   [: state LIVE = if
+      frame FRAME-KIND @ BYTES-FRAME = if CLOSE-BYTES else INIT-CLEAR then
+   then ;] catch {: rc:n :}
    NULL$ drop frame FRAME-RESOURCE !
    CLOSED frame FRAME-STATE !
    frame FRAME-PREV @ HEAD-CELL !
@@ -137,6 +149,12 @@ CAST: >APPEND ( ^u8 -- ^append )
    state PENDING = if TASK:DEFER-LEAVE then
    rc 0<> if rc throw then ;
 
+\ DRAIN after a close threw rc: the frames left close whatever they throw,
+\ then rc is thrown.
+: DRAIN-AFTER ( n -- )
+   begin HEAD-CELL @ 0 <> while [: CLOSE ;] catch FIRST-ERROR repeat
+   throw ;
+
 \ A task's first scope registers this as its one TASK:AT-EXIT hook (main
 \ registers none). It closes every remaining frame innermost first, past a
 \ disposer's error; TASK's exit chain keeps the body's first error, or this
@@ -144,11 +162,9 @@ CAST: >APPEND ( ^u8 -- ^append )
 \ and FINISH serves a halt left pending by a deferred close, so this has no
 \ reachable case left.
 : DRAIN ( -- )
-   0
    begin HEAD-CELL @ 0 <> while
-      [: CLOSE ;] catch FIRST-ERROR
-   repeat
-   dup 0<> if throw then drop ;
+      [: CLOSE ;] catch dup 0<> if DRAIN-AFTER then drop
+   repeat ;
 
 : REGISTER-EXIT ( -- )
    TASK:SELF-N 0= if exit then

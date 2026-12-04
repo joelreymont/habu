@@ -529,28 +529,34 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-DIR @ 0 VEC:RESIZE
    s ;
 
-\ Runs one step of END, logging its failure; answers the first failure.
-: STEP ( n ^state [ ^state -- ^state ] -- n )
-   {: first:n s:^ body :}
+\ Runs one step of END, logging its failure, which it throws on.
+: STEP ( ^state [ ^state -- ^state ] -- )
+   {: s:^ body :}
    s body catch {: code:n :} drop
-   code 0<> if
-      LOG:ERROR s" chrome" LOG:LINE  s" close: " LOG:TEXT+  code LOG:CODE+
-      LOG:;LINE
-   then
-   first 0<> if first exit then
-   code ;
+   code 0= if exit then
+   LOG:ERROR s" chrome" LOG:LINE  s" close: " LOG:TEXT+  code LOG:CODE+
+   LOG:;LINE
+   code throw ;
 
-\ The steps after the spawn; sent says Browser.close was written. The pipes
-\ stay open until Chrome is reaped: Chrome logs errors when they close first.
-: END-SPAWNED ( n ^state bool -- n )
-   {: first:n s:^ sent:bool :}
-   EXIT-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
-   first
-   sent if s [: deadline DRAIN ;] STEP then
-   s [: deadline sent REAP ;] STEP
+\ END's steps run one after another, each whatever the ones before threw, and
+\ the first failure is thrown.
+: GROUP-STEPS ( ^state -- )
+   {: s:^ :}
    s SHUT-ALL
-   s [: EMPTY-GROUP ;] STEP
-   s [: DIR-REMOVE ;] STEP ;
+   [: s [: EMPTY-GROUP ;] STEP ;] [: s [: DIR-REMOVE ;] STEP ;] finally ;
+
+\ The pipes stay open until Chrome is reaped: Chrome logs errors when they
+\ close first.
+: REAP-STEPS ( ^state n bool -- )
+   {: s:^ deadline:n sent:bool :}
+   [: s [: deadline sent REAP ;] STEP ;] [: s GROUP-STEPS ;] finally ;
+
+\ The steps after the spawn; sent says Browser.close was written.
+: END-SPAWNED ( ^state bool -- )
+   {: s:^ sent:bool :}
+   EXIT-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   [: sent if s [: deadline DRAIN ;] STEP then ;]
+   [: s deadline sent REAP-STEPS ;] finally ;
 
 : FREE ( ^state -- )
    {: s:^ :}
@@ -561,18 +567,26 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-TEXT @ VEC:DELETE
    s STATES-RELEASE ;
 
-\ Ends a record in any state OPEN or a throw left it in.
-: END ( ^state -- n )
+: END-PHASE ( ^state -- )
    {: s:^ :}
-   0
    s STATE-PHASE @ MATCH phase
       fresh OF ENDOF
       dir OF s [: DIR-REMOVE ;] STEP ENDOF
       piped OF s SHUT-ALL  s [: DIR-REMOVE ;] STEP ENDOF
       live OF s s SENT? END-SPAWNED ENDOF
       broken OF s false END-SPAWNED ENDOF
-   ;MATCH
-   s FREE ;
+   ;MATCH ;
+
+\ Ends a record in any state OPEN or a throw left it in.
+: END ( ^state -- )
+   {: s:^ :}
+   [: s END-PHASE ;] [: s FREE ;] finally ;
+
+\ Ends a record whose launch threw code n, and throws n on; END logs what it
+\ meets.
+: END-FAILED ( ^state n -- )
+   {: s:^ code:n :}
+   [: code throw ;] [: s END ;] finally ;
 
 \ E-CLOSED in broken, unlogged: the break was logged when it happened.
 : INTACT ( ^state -- )
@@ -589,8 +603,7 @@ public
    STATES-NEW {: s:^ :}
    s BLANK
    s path [: LAUNCH ;] catch {: code:n :} drop drop
-   \ END logs what it meets; the launch's failure is the one thrown.
-   code 0<> if s END drop code throw then
+   code 0<> if s code END-FAILED then
    s >CHROME ;
 
 
@@ -637,8 +650,6 @@ public
 
 \ Ends Chrome and its process group, bounded by CLOSE-MS, EXIT-MS and GROUP-MS,
 \ and removes its directory; every step runs and the first failure is thrown.
-: CLOSE ( chrome -- )
-   CHROME> END {: code:n :}
-   code 0<> if code throw then ;
+: CLOSE ( chrome -- ) CHROME> END ;
 
 ;package

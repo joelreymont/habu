@@ -105,6 +105,19 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: THROW-ON ;] CODE-A TTHROWSQ
    CODE-A REASON:TEXT$ s" thrown on" T$= ;
 
+: EMPTY-INNER ( -- )  [: s" " CODE-B REASON:THROW ;] CODE-B TTHROWSQ ;
+
+: EMPTY-THROW-ON ( -- )
+   [: s" kept" CODE-A REASON:THROW ;] catch {: rc:n :}
+   EMPTY-INNER
+   rc 0<> if rc throw then ;
+
+\ REASON:THROW of an empty span states nothing: a catch's throw on after it
+\ still carries the text the caught throw stated.
+: CHECK-EMPTY ( -- )
+   [: EMPTY-THROW-ON ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" kept" T$= ;
+
 : CLEANUP ( -- )  [: CODE-B throw ;] CODE-B TTHROWSQ ;
 
 \ A cleanup helper that throws the caught code it was handed.
@@ -159,11 +172,25 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: E-STR-CAPACITY throw ;] E-STR-CAPACITY TTHROWSQ
    E-STR-CAPACITY REASON:CAUGHT$ E-STR-CAPACITY ERROR:TEXT$ T$= ;
 
+\ A kept text outlives a later stated throw and goes out again with its code;
+\ a plain throw keeps none and goes out plain.
+: CHECK-KEEP ( -- )
+   s" the kept text" CODE-A STATE
+   CODE-A REASON:KEEP {: v:^ :}
+   s" a later text" CODE-B STATE
+   [: v CODE-A REASON:THROW-KEPT ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" the kept text" T$=
+   [: CODE-B throw ;] CODE-B TTHROWSQ
+   CODE-B REASON:KEEP {: p:^ :}
+   p NULL-PTR = TTRUE
+   [: p CODE-B REASON:THROW-KEPT ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ STR:LEN 0 T= ;
+
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
-   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-CLEANUP
-   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT
+   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-EMPTY CHECK-CLEANUP
+   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

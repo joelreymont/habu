@@ -2175,7 +2175,8 @@ answers alike.
   which throws to report as its own failure.
 - **`REASON:THROW` throws a code with a text the thrower states**, the numbers
   that made it fail, `( ^u8 n n -- )`: the calling task keeps a copy of the
-  span, replacing its earlier one, so the span may be scratch.
+  span, replacing its earlier one, so the span may be scratch; an empty span
+  states nothing and throws the code plain.
   `REASON:TEXT$ ( n -- ^u8 n )` answers that text while the throw that
   stated it with code n, or a throw carrying it on, is the newest the task
   began, else empty, so a catch reads it before it runs anything that could

@@ -99,9 +99,8 @@ INSTALL-DEFAULT
 : REQ-FREE ( ^request -- )
    REQUEST>BYTES REQUEST-BYTES SPAN:MAKE MEM:FREE-SPAN ;
 
-\ Closes the native handles after an operation that ended with code n and
-\ frees the request, then throws the operation's own failure first, else the
-\ close's.
+\ Closes the native handles and frees the request after an operation that
+\ ended with code n, then throws the operation's failure, else the close's.
 : REQ-CLOSE ( ^request n -- )
    {: req:^ code:n :}
    req [: dup NATIVE-CLOSE ;] catch {: close-code:n :}

@@ -17,6 +17,7 @@ require src/lib/process-argv.f
 require src/lib/process-fork.f
 require src/lib/engine-candidate.f
 require src/lib/task.f
+require src/lib/reason.f
 require src/lib/time-cpu.f
 require src/habu/task-abi.f
 require src/habu/code-bytes.f
@@ -96,6 +97,7 @@ TASK:MIN-STACK TASK:TASK JOIN-CLEAN
 TASK:MIN-STACK TASK:TASK JOIN-BAD-CLEAN
 TASK:MIN-STACK TASK:TASK JOIN-HALT
 TASK:MIN-STACK TASK:TASK JOIN-IDLE
+TASK:MIN-STACK TASK:TASK JOIN-TEXT
 TASK:MIN-STACK TASK:TASK JOIN-CHAIN        \ a registration is for the life of the
 TASK:MIN-STACK TASK:TASK JOIN-SAME         \ image, so each chain case owns a task
 TASK:MIN-STACK TASK:TASK JOIN-CHAIN-BAD
@@ -1023,6 +1025,21 @@ variable JOIN-WITH-B
    JOIN-SILENT APP-WAIT-DONE
    JOIN-SILENT TASK:THROW@ E-TASK-STATE T=
    JOIN-SILENT TASK:JOIN E-TASK-STATE JOIN-ERR= ;
+
+: JOIN-STATED-WORK ( -- )
+   s" stated by the worker" E-TASK-USER REASON:THROW ;
+
+: JOIN-BARE-WORK ( -- )  E-TASK-USER throw ;
+
+\ The err's REASON:TEXT$ after the join is the text the worker's throw
+\ stated, and none for a bare throw of the same code joined after it.
+: TASK-TEST-JOIN-TEXT ( -- )
+   ['] JOIN-STATED-WORK JOIN-TEXT TASK:ACTIVATE
+   JOIN-TEXT TASK:JOIN E-TASK-USER JOIN-ERR=
+   E-TASK-USER REASON:TEXT$ s" stated by the worker" T$=
+   ['] JOIN-BARE-WORK JOIN-TEXT TASK:ACTIVATE
+   JOIN-TEXT TASK:JOIN E-TASK-USER JOIN-ERR=
+   E-TASK-USER REASON:TEXT$ STR:LEN 0 T= ;
 
 \ A worker that never answered has no value to give, and the join says so with a
 \ named code instead of a zero that would read like a result.
@@ -2758,6 +2775,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-JOIN-VALUE
    TASK-TEST-ACTIVATE-WITH
    TASK-TEST-JOIN-THROW
+   TASK-TEST-JOIN-TEXT
    TASK-TEST-JOIN-SILENT
    TASK-TEST-JOIN-CLEANUP
    TASK-TEST-JOIN-CLEANUP-THROWS

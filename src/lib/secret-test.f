@@ -14,19 +14,20 @@ require src/lib/reason.f
 
 \ White-box helpers, compiled in package SECRET to reach its native words; each
 \ qualified name lands in SECRET-E2E, so SECRET's public surface gains nothing.
-\ UNBIND leaves the native words no store has bound, NATIVE rebinds the target's.
-\ STATING binds native operations that throw E-ACCESS stating `stated`;
-\ CLOSING, an operation that does nothing and a close that throws so.
 package SECRET
+\ Leaves the native words no store has bound.
 : SECRET-E2E:UNBIND ( -- ) INSTALL-DEFAULT ;
 : SECRET-E2E:STATE ( ^request -- ) drop s" stated" E-ACCESS REASON:THROW ;
+\ Binds native operations that throw E-ACCESS stating `stated`.
 : SECRET-E2E:STATING ( -- )
    ['] SECRET-E2E:STATE is NATIVE-READ
    ['] SECRET-E2E:STATE is NATIVE-WRITE
    ['] SECRET-E2E:STATE is NATIVE-ERASE ;
+\ Binds an operation that does nothing and a close that throws as STATE does.
 : SECRET-E2E:CLOSING ( -- )
    ['] NO-CLOSE is NATIVE-READ
    ['] SECRET-E2E:STATE is NATIVE-CLOSE ;
+\ Rebinds the target's native words.
 HB-TARGET-MACOS? [if] : SECRET-E2E:NATIVE ( -- ) INSTALL-MAC ; [then]
 HB-TARGET-LINUX? [if]
    : SECRET-E2E:NATIVE ( -- ) INSTALL-LINUX ;

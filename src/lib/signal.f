@@ -239,13 +239,9 @@ REGISTER-RESET
    got SIGNO-BYTES <> if E-SIGNAL-READ throw then
    SIGNO-BUF cell-view @ ;
 
-\ Every number left on the read end, keeping the last (0 when it holds none),
-\ and 0; or 0 and the code of the read that failed.
-: DRAIN ( -- n n )
-   0 [: begin SIGNO@ dup SIGNO-REJECTED <> while nip repeat drop ;] catch
-   {: code:n :}
-   code 0<> if drop 0 then
-   code ;
+\ The last number left on the read end, else n when it holds none.
+: DRAIN ( n -- n )
+   begin SIGNO@ dup SIGNO-REJECTED <> while nip repeat drop ;
 
 : NEED-READY ( -- )
    READY @ 0= if E-SIGNAL-STATE throw then ;
@@ -262,6 +258,19 @@ REGISTER-RESET
    sig OS-PROCESS:DEFAULT-SIGNAL drop
    sig OS-PROCESS:END-AS
    code 0<> if code throw then ;
+
+\ RELEASE's end: the last number on the read end (0 for none), the pipe closed
+\ and the state OFF; then a drain read's failure is thrown, else a close's.
+: CLOSE-DRAINED ( -- n )
+   0 [: DRAIN ;] catch {: held:n :}
+   held 0<> if drop 0 then {: last:n :}
+   READ-FD-CELL @ WRITE-FD-CELL @ {: r:n w:n :}
+   FORGET-FDS
+   0 READY !
+   r w CLOSE-PIPE {: closed:n :}
+   held 0<> if held throw then
+   closed 0<> if closed throw then
+   last ;
 
 public
 
@@ -355,14 +364,7 @@ public
    NEED-OWNER
    RESTORE-ALL
    DISARM
-   AWAIT-STUBS DRAIN {: last:n held:n :}
-   READ-FD-CELL @ WRITE-FD-CELL @ {: r:n w:n :}
-   FORGET-FDS
-   0 READY !
-   r w CLOSE-PIPE {: closed:n :}
-   held 0<> if held throw then
-   closed 0<> if closed throw then
-   last ;
+   AWAIT-STUBS CLOSE-DRAINED ;
 
 \ SIGTERM, SIGINT and SIGHUP ask a process to stop. Under the default action a
 \ program that runs children or makes scratch ends where it stands, and what it

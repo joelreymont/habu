@@ -192,10 +192,8 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
    code E-FS-PATH = code E-FFI-NUL = or code E-FS-OPEN = or
    code E-FS-IO = or code E-FS-STAT = or ;
 
-\ The walk's descriptor, its code (0 when it opened) and that code's cause;
-\ the walk's failure is thrown here, with its cause, unless the flag asks for
-\ a TRY word's answer and A-TRY-CODE? holds. An opened descriptor leaves the
-\ work area first, so cleanup does not close it.
+\ The walk's descriptor, code and cause; a failure is thrown unless try and
+\ A-TRY-CODE? hold; an opened one leaves the work area so cleanup keeps it.
 : A-OPEN-AT ( fd str bool bool -- n n n )
    {: anchor:fd src:str file:bool try:bool :}
    COMPILE-READS:MISS

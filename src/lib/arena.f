@@ -105,7 +105,6 @@ CAST: SPARE>CHUNK ( n -- ^chunk )
 CAST: >ACTION ( ^u8 -- ^action )
 
 : FIRST-ERROR ( n n -- n ) over 0<> if drop else nip then ;
-: RETHROW ( n -- ) dup 0= if drop exit then throw ;
 
 
 : EXTENT ( n -- n )
@@ -231,10 +230,9 @@ private
    a at ADDRESS ;
 
 
-\ Answers the code the action threw, 0 when none.
-: RUN-ACTION ( ^action -- n )
+: ACT ( ^action -- )
    {: act:^ :}
-   [: act ACTION-ALLOC @ act ACTION-RUN @ execute ;] catch ;
+   act ACTION-ALLOC @ act ACTION-RUN @ execute ;
 
 
 \ The newest action registered at or after `mark`, else NULL-PTR.
@@ -255,14 +253,22 @@ private
    NULL-PTR ;
 
 
-\ The actions registered since `mark`. Each leaves the list before it runs,
-\ so a run cut short and repeated runs none twice. Answers the first code an
-\ action threw, 0 when none.
-: RUN-ACTIONS ( ^arena n -- n )
-   {: a:^ mark:n :}
-   0 begin a mark ACTION-SINCE dup NULL-PTR <> while
+\ RUN-ACTIONS after an action threw rc: the rest run whatever they throw,
+\ then rc is thrown.
+: RUN-AFTER ( n ^arena n -- )
+   {: rc:n a:^ mark:n :}
+   rc begin a mark ACTION-SINCE dup NULL-PTR <> while
       dup ACTION-NEXT @ a ARENA-ACTIONS !
-      RUN-ACTION FIRST-ERROR
+      [: ACT ;] catch FIRST-ERROR
+   repeat drop throw ;
+
+\ The actions since `mark`; each leaves the list before it runs, so a repeated
+\ run runs none twice. All run; the first code one threw is then thrown.
+: RUN-ACTIONS ( ^arena n -- )
+   {: a:^ mark:n :}
+   begin a mark ACTION-SINCE dup NULL-PTR <> while
+      dup ACTION-NEXT @ a ARENA-ACTIONS !
+      [: ACT ;] catch dup 0<> if a mark RUN-AFTER then drop
    repeat drop ;
 
 
@@ -380,20 +386,39 @@ private
    c BYTE-VIEW GRANULE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
-\ Children end before the actions since `mark` run, so a child's action may
-\ use what a parent's action frees. Answers the first code thrown.
-: SETTLE ( ^arena n bool bool -- n )
-   {: a:^ mark:n kids:bool keep:bool :}
-   0 kids if
-      begin a ARENA-KIDS @ dup NULL-PTR <> while
-         EMPTY true false RECURSE FIRST-ERROR
-      repeat drop
-   then
-   a mark RUN-ACTIONS FIRST-ERROR
+\ Chops the arena back to `mark`, or unlinks and unmaps it when not kept.
+: ENDING ( ^arena n bool -- )
+   {: a:^ mark:n keep:bool :}
    keep if a mark CHOP exit then
    a ARENA-PARENT @ a ARENA-MAPPED @ negate ADD-MAPPED
    a UNLINK
    a GIVE-BACK ;
+
+\ SETTLE after a child threw rc: q settles each child left, the actions run
+\ and the arena ends, whatever they throw; then rc is thrown.
+: SETTLE-AFTER ( n ^arena n bool [ ^arena -- ] -- )
+   {: rc:n a:^ mark:n keep:bool q :}
+   rc begin a ARENA-KIDS @ dup NULL-PTR <> while
+      q catch FIRST-ERROR
+   repeat drop
+   [: a mark RUN-ACTIONS ;] catch FIRST-ERROR
+   a mark keep ENDING
+   throw ;
+
+\ Children end before the actions since `mark` run, so a child's action may use
+\ what a parent's frees. All run; the first code thrown is then thrown.
+: SETTLE ( ^arena n bool bool -- )
+   {: a:^ mark:n kids:bool keep:bool :}
+   kids if
+      begin a ARENA-KIDS @ dup NULL-PTR <> while
+         [: EMPTY true false RECURSE ;] catch dup 0<> if
+            a mark keep [: EMPTY true false RECURSE ;] SETTLE-AFTER
+         then drop
+      repeat drop
+   then
+   [: a mark RUN-ACTIONS ;] catch {: rc:n :}
+   a mark keep ENDING
+   rc 0<> if rc throw then ;
 
 
 : WITH-BODY ( R ^arena [ R ^arena -- S ] -- S ) execute ;
@@ -514,13 +539,13 @@ public
 : CUT ( ^arena n -- )
    {: a:^ mark:n :}
    mark a ARENA-FLOOR !
-   a mark false true SETTLE RETHROW ;
+   a mark false true SETTLE ;
 : RESET ( ^arena -- )
    {: a:^ :}
    EMPTY a ARENA-FLOOR !
-   a EMPTY true true SETTLE RETHROW ;
+   a EMPTY true true SETTLE ;
 : RELEASE ( ^arena -- )
-   dup NULL-PTR = if drop exit then EMPTY true false SETTLE RETHROW ;
+   dup NULL-PTR = if drop exit then EMPTY true false SETTLE ;
 
 
 : WITH ( R [ R ^arena -- S ] -- S )

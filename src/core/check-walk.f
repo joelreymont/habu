@@ -330,9 +330,8 @@ EXPORT TFAM:TFL-VPADS
    CURSYM @ s" throw" PE-SYM-OF <> IF drop EXIT THEN
    EV-A1 ! ;
 
-\ After a step from stack row pre of a call that may throw, of a word not the
-\ engine's: when a cell it popped is one a catch answered, the topmost such,
-\ the call's event takes that catch's ordinal as a1, as a `throw`'s does.
+\ A call of a word not the engine's that may throw takes as a1 the ordinal of
+\ the catch behind the topmost caught cell it popped from row pre, if any.
 : HOP-EVENT ( n -- ) {: pre:n :}
    TOK-CTL @ CTL-CORE-OP and 0 <> IF EXIT THEN
    THROW-CUR? 0= IF EXIT THEN

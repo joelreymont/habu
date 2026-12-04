@@ -91,6 +91,8 @@ require src/habu/boot-cells.f
 require src/habu/layout.f
 require src/core/layout-buffer.f
 require src/lib/reason.f
+require src/lib/heap.f
+require src/lib/vector.f
 
 package TASK
 public
@@ -142,10 +144,11 @@ TASK-ABI:HALT-REQ constant TASK-HALT-REQ
 TASK-ABI:TCB-BYTES constant TASK-TCB-BYTES
 
 \ The user area starts with REJECTION's block, then FS's path block, then
-\ Windows OS-FILE's block.
-variable TASK-USER-NEXT
+\ Windows OS-FILE's block, then the cell keeping the end code's text.
 REJECTION:BLOCK-BYTES FS-PATH-ABI:BYTES + OS-FILE-ABI:BYTES +
-TASK-USER-NEXT !
+CELL 1 - + CELL negate and constant TASK-END-TEXT-OFF
+variable TASK-USER-NEXT
+TASK-END-TEXT-OFF CELL + TASK-USER-NEXT !
 
 \ The band is this file's run of each region's header, with no engine cell.
 USER-BAND:START constant TASK-USER-BASE
@@ -230,6 +233,33 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
 
 : TASK-SELF-N ( -- n )
    data-base TASK-TCB-CELL + @ ;
+
+\ The cell holds a heap vector or NULL-PTR.
+CAST: >END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
+
+\ REASON:KEEP's copy of the text the task's end code's throw stated; the region
+\ holds it, so it lasts until TASK-RELEASE-MEM.
+: END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
+   TCB.REGION @ TASK-REGION-BYTES + TASK-END-TEXT-OFF + >END-TEXT-CELL ;
+
+\ Records n, a code just caught, as the task's end code with its text.
+: END-CODE! ( n -- ) {: code:n :}
+   code REASON:KEEP {: t:^ :}
+   TASK-SELF {: self:^ :}
+   code self TASK-THROW!
+   t self END-TEXT-CELL ! ;
+
+\ The end code's kept text, empty when it kept none.
+: END-TEXT$ ( ^n -- str )
+   END-TEXT-CELL @ dup NULL-PTR = if drop NULL$ exit then
+   VEC:BYTES ;
+
+\ The end code as data, thrown with its kept text under a catch, so that the
+\ joiner's REASON:TEXT$ of it answers that text as after any catch.
+: END-ERR ( ^n -- n ) {: tcb:^ :}
+   tcb TASK-THROW@ {: code:n :}
+   tcb END-TEXT$ {: t:str :}
+   [: t code REASON:THROW ;] catch ;
 
 \ The main region, whichever task asks: DATA is mapped at the fixed DATA-VA.
 \ A cross build's process is not mapped there, so the word is the target's.
@@ -685,9 +715,8 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : TASK-RUN-EXIT-ONE ( n -- )
    EXIT-QT @ catch {: rc:n :}
    rc 0= if exit then
-   TASK-SELF {: self:^ :}
-   self TASK-THROW@ 0 <> if exit then
-   rc self TASK-THROW! ;
+   TASK-SELF TASK-THROW@ 0 <> if exit then
+   rc END-CODE! ;
 
 : EXIT-OWE-ALL ( ^n -- ) {: tcb:^ :}
    TASK-EXIT-LOCK-GET
@@ -899,6 +928,7 @@ variable ROW-N
       0 tcb TCB.LSTACK-U !
    then
    tcb TCB.REGION-U @ 0 <> if
+      tcb END-TEXT-CELL @ VEC:DELETE
       tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
       tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str TASK-MUNMAP-SPAN
       TASK-NULL tcb TCB.REGION !
@@ -1168,7 +1198,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \ catchable and exits the process with its own status (Linux uses exit_group).
 : TASK-RUN ( [ -- ] -- ) {: body :}
    [: KEY-ENSURE CALLER-REGISTER body execute ;] catch
-   dup 0= if drop else TASK-SELF TASK-THROW! then
+   dup 0= if drop else END-CODE! then
    TASK-END ;
 
 \ The entries TCB.XT holds: a run of TCB.USER-XT, or of TCB.ARG-XT given TCB.ARG.
@@ -1419,10 +1449,9 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    0 1 tcb TCB.JOINER atomic-cas 0 <> if E-TASK-JOIN throw then ;
 
 \ An error beats a value: a body that returned and then failed in its cleanup did
-\ not finish.
+\ not finish. An error's kept text is stated in the joiner before it answers.
 : TASK-JOIN-ANSWER ( ^n -- result<n,n> ) {: tcb:^ :}
-   tcb TASK-THROW@ dup 0 <> if RESULT:ERR exit then
-   drop
+   tcb TASK-THROW@ 0 <> if tcb END-ERR RESULT:ERR exit then
    tcb TASK-RESULT? if tcb TCB.RESULT @ RESULT:OK exit then
    E-TASK-NO-RESULT RESULT:ERR ;
 

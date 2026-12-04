@@ -1559,9 +1559,8 @@ ENUM course
    asked idx ;
 
 
-\ Under LOCK: the connection is taken unless WS is stopping or its task has
-\ given everything back, when nobody would serve the socket; true when nothing
-\ was taken.
+\ Under LOCK: takes the connection unless WS is stopping or its task has given
+\ everything back, when nobody would serve the socket; true when none taken.
 : ADOPT ( HTTP:request n -- bool ) {: asked:HTTP:request idx:n :}
    STOP-FLAG? LEFT @ 0 <> or if true exit then
    asked idx TAKE 2drop
@@ -1584,11 +1583,8 @@ ENUM course
    POKE ;
 
 
-\ Under LOCK, the connection taken: the handler, its value and `opened`, in
-\ row 0, are the slot's, and that call is queued before the task can see the
-\ slot, so it comes first; its worker waits for LOCK. A throw of HTTP:SUBMIT
-\ goes on with the row free, the slot reserved again and its connection
-\ closed.
+\ Under LOCK, connection taken: row 0's `opened` call is queued before the task
+\ sees the slot. HTTP:SUBMIT's throw goes on with row, slot and socket undone.
 : OPEN-CALL ( [ socket n message -- ] n n -- ) {: q arg:n idx:n :}
    q idx HANDLER !
    arg idx HANDLER-ARG !

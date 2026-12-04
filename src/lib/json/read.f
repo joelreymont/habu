@@ -229,7 +229,8 @@ LINEAR: ERASE-READER ( JSON:reader -- ^cursor )
 : MORE-SPAN ( ^cursor -- SPAN:span<u8> ) {: state:^ :}
    state CURSOR-MORE @ state CURSOR-MORE-CELLS @ cells SPAN:MAKE ;
 
-\ Frees the stack mapping a cursor owns; freeing the cursor's storage first leaks it.
+\ Frees the stack mapping a cursor owns; freeing the cursor's storage first
+\ leaks it.
 : MORE-RELEASE ( ^cursor -- ) {: state:^ :}
    state MORE-SPAN {: old :}
    NULL-PTR state CURSOR-MORE !
@@ -560,9 +561,8 @@ private
    then
    code throw ;
 
-\ After the first advance failure released the mapping, nothing may read the
-\ stack: every path that would throws the failure again first, with the same
-\ text, so a later advance never pairs the code with another reader's text.
+\ Once a failed advance released the stack, every path that would read it
+\ throws that failure again first, as THROW-FAILURE states it, never another text.
 : REQUIRE-SOUND ( ^cursor -- ) {: state:^ :}
    state CURSOR-FAIL @ 0<> if state THROW-FAILURE then ;
 
@@ -994,6 +994,7 @@ create UNESC-MAP
    code 0= if token exit then
    state MORE-RELEASE
    code state CURSOR-FAIL !
+   code READER-CODE? 0= if code throw then
    state THROW-FAILURE ;
 
 public

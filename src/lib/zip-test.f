@@ -18,6 +18,7 @@ require src/lib/property.f
 require src/lib/zlib.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/reason.f
 
 package ZIP-TEST
 using ZIP
@@ -102,6 +103,7 @@ TASK:SEMAPHORE ZIP-START
    s" invalid.zip" PATH$ s" temporarily unavailable" FS:WRITE-ALL
    [: MALFORMED ;] E-OPEN TTHROWSQ
    [: ABSENT ;] E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ s" cannot open " STR:STARTS-WITH? TTRUE
    [: DIR-OPEN ;] E-FS-IO TTHROWSQ
    [: EMPTY-PATH ;] E-PATH TTHROWSQ
    [: NUL-PATH ;] E-FFI-NUL TTHROWSQ ;
