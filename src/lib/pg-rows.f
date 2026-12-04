@@ -360,7 +360,7 @@ public
 private
 
 : COPY-SEND ( n str -- ) {: slot:n s:str :}
-   slot PARAM-N@ 0 <> if E-STATEMENT throw then
+   slot RESET-STAGED
    slot s EXEC-START ;
 
 
@@ -393,7 +393,7 @@ private
 
 
 : FIRST-RESULT ( n n -- ^u8 ) {: slot:n deadline:n :}
-   begin slot RESULT-EVENTS dup 0<> while
+   begin slot ['] CONN-LOST RESULT-EVENTS dup 0<> while
       slot swap deadline COPY-WAIT
    repeat drop
    slot CONN-PG@ LIB-GET-RESULT {: pg :}
@@ -677,8 +677,9 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
 public
 
 
-\ The copy words run one COPY with no parameters; a rejection, or a statement
-\ that starts no copy of their direction and so runs to its end, is E-QUERY.
+\ The copy words run one COPY with no parameters, dropping a list staged and
+\ never sent; a rejection, or a statement that starts no copy of their
+\ direction and so runs to its end, is E-QUERY.
 
 \ WITH-COPY-OUT hands the body each row, valid until it returns; after a throw
 \ out of the body the rows left are read and dropped, leaving the connection idle.

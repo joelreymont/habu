@@ -1,7 +1,8 @@
 \ test-fsm-test.f - TEST-FSM:TABLE-MODULE on a source file written under
 \ TMPDIR: a two-state table renders to its whole Table module past a table
-\ and a comment its name prefixes, and a file without the named table or a
-\ PICK line fails the running test, seen in a subject child.
+\ and a comment its name prefixes, a PICK line renders with its pick word as
+\ its next state, and a file without the named table fails the running test,
+\ seen in a subject child.
 
 require src/lib/test/assert.f
 require src/lib/test/ending.f
@@ -48,13 +49,19 @@ variable TFT-FILE-U
 
 : TFT-LINE ( str -- ) SB-APPEND 10 SB-APPEND-C ;
 
+\ The lines of a Table module before its tuples: table n, model m.
+: TFT-HEAD ( str str -- )
+   {: n:str m:str :}
+   SB-RESET s" ---- MODULE " SB-APPEND m SB-APPEND
+   s" Table ----" TFT-LINE
+   s" \* The lines of " SB-APPEND n SB-APPEND s" , " SB-APPEND
+   TFT-FILE$ SB-APPEND s" , as <<state, input," TFT-LINE
+   s" \* next state>>. A test fails unless this file is that table."
+   TFT-LINE  s" Lines == {" TFT-LINE ;
+
 \ The module TABLE-MODULE answers for DOOR as model Door.
 : TFT-WANT$ ( -- str )
-   SB-RESET s" ---- MODULE DoorTable ----" TFT-LINE
-   s" \* The lines of DOOR, " SB-APPEND TFT-FILE$ SB-APPEND
-   s" , as <<state, input," TFT-LINE
-   s" \* next state>>. A test fails unless this file is that table."
-   TFT-LINE  s" Lines == {" TFT-LINE
+   s" DOOR" s" Door" TFT-HEAD
    S\"     <<\qshut\q, \qpush\q, \qopen\q>>," TFT-LINE
    S\"     <<\qshut\q, \qhold\q, \qshut\q>>" TFT-LINE
    s" }" TFT-LINE  s" ====" TFT-LINE  SB$ ;
@@ -74,21 +81,26 @@ variable TFT-FILE-U
    TFT-FILE$ s" WINDOW" s" Window" ar TEST-FSM:TABLE-MODULE
    STR:LEN 0 T= ;
 
-\ GATE's one PICK line rendered as model Gate.
+\ The module TABLE-MODULE answers for GATE, whose one line is a PICK.
+: TFT-GATE$ ( -- str )
+   s" GATE" s" Gate" TFT-HEAD
+   S\"     <<\qshut\q, \qpush\q, \qPICK-GATE\q>>" TFT-LINE
+   s" }" TFT-LINE  s" ====" TFT-LINE  SB$ ;
+
 : TFT-PICKED ( ^ARENA:arena -- )
    {: ar :}
    TFT-FILE$ s" GATE" s" Gate" ar TEST-FSM:TABLE-MODULE
-   drop ;
+   TFT-GATE$ T$= ;
+
+: TFT-PICK ( -- )
+   s" renders a PICK line with its pick word" T-LABEL
+   [: TFT-PICKED ;] ARENA:WITH ;
 
 public
 
 \ The subject child's half of TFT-MISSING: one failure, an empty text.
 : TFT-MISSING-CHILD ( -- )
    T-RESET  [: TFT-ABSENT ;] ARENA:WITH  T-REPORT ;
-
-\ The subject child's half of TFT-PICK: one failure, the PICK line.
-: TFT-PICK-CHILD ( -- )
-   T-RESET  [: TFT-PICKED ;] ARENA:WITH  T-REPORT ;
 
 private
 
@@ -104,14 +116,9 @@ HB-TARGET-WINDOWS? 0= [if]
 : TFT-MISSING ( -- )
    s" fails without the table" T-LABEL
    s" TEST-FSM-TEST:TFT-MISSING-CHILD" TFT-FAILS ;
-
-: TFT-PICK ( -- )
-   s" fails on a PICK line" T-LABEL
-   s" TEST-FSM-TEST:TFT-PICK-CHILD" TFT-FAILS ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : TFT-MISSING ( -- ) ;
-: TFT-PICK ( -- ) ;
 [then]
 
 public
@@ -120,8 +127,8 @@ public
    T-RESET
    TFT-FIXTURE
    TFT-RENDERS
-   TFT-MISSING
    TFT-PICK
+   TFT-MISSING
    TFT-DIR$ FS:REMOVE-TREE
    T-REPORT ;
 

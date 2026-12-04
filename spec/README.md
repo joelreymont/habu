@@ -73,6 +73,44 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgFollows.cfg spec/PgFollo
 
 A pass ends "Model checking completed. No error has been found."
 
+## PgPipe
+
+`PgPipe.tla` models one WITH-PIPELINE (`src/lib/pg.f`) as RUN-PIPE runs it
+and its DRAIN-PIPE table moves it, with its owner task and the server. The
+owner reserves a result for each of its statements, enters pipeline mode,
+sends them behind one Sync and drains libpq's answers; the server answers each
+statement in order, kept or failed, skips every statement after a failure up
+to the Sync, and may fail the Sync's implicit commit when none failed. The
+owner may exit, by a halt, a throw, the deadline or a lost connection, at any
+point, the body's throw included. It proves that the body is handed results
+only after the Sync's result; that it sees each statement's result in order,
+or only the first failure, a statement's or the Sync's, and all of them when
+the run returns; that after a failure no later statement's result is kept;
+that an exit in pipeline mode closes the connection and one before or after it
+leaves the connection idle; that every reserved result, and the result libpq
+last handed over, is cleared at the end, delivered or not; that every run ends,
+synced or closed; and that libpq's answers never go against the drain's order,
+so no OUT-OF-STEP line runs. Transaction status is left out: rollback is the
+caller's. So are another task's CANCEL and what the server does after the
+close. The bound is three statements, each run choosing one to three.
+
+`PgPipeFollows.tla` ties the model to the code's table as `PgFollows.tla`
+does for EXCHANGE: every step that moves the drain or reads an answer is one
+line of `PgPipeTable.tla`, and every line's step moves as the line says; a
+NEXT-HEAD line's step moves to `reading` while a statement is unanswered and
+to `syncing` after the last. `src/lib/pg-test.f` keeps `PgPipeTable.tla`
+equal to the DRAIN-PIPE table as TEST-FSM:TABLE-MODULE renders it, on every
+run of the test. `PgPipeFollows.cfg` checks PgPipe's properties and Follows
+in one run.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPipeFollows.cfg spec/PgPipeFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
 ## PgCancel
 
 `PgCancel.tla` models a PG connection row's cancel cell (`src/lib/pg.f`):

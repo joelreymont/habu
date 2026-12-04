@@ -942,6 +942,15 @@ variable PIECE-AT                 \ the bytes a sending body has answered
    s" select count(*) from copy_src" COUNT-OF 3 T= ;
 
 
+: STAGED-COPY-CASES ( -- )
+   s" a copy drops the parameters staged before it" T-LABEL
+   CONN @ PG:PARAMS
+   CONN @ s" kept" PG:TEXT+
+   0 COPY-N !
+   CONN @ s" copy (select 1) to stdout" [: COUNT-ROW ;] PG:WITH-COPY-OUT
+   COPY-N @ 1 T= ;
+
+
 \ B ends A's backend in the body's first turn, so aborting the copy is lost.
 : ENDING-PIECE ( n -- str bool )
    END-A s" the body threw after the loss" COPY-THROW REASON:THROW ;
@@ -1321,6 +1330,7 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
    [: CSV-CASES ;] WITH-BYTES
    FAILED-COPY-CASES
    OUT-FAILURE-CASES
+   STAGED-COPY-CASES
    LOST-COPY-CASES
    HALT-CASES
    MISFIT-CASES

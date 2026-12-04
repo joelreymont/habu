@@ -26,6 +26,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/pg.f
+require src/lib/pg-rows.f
 require src/lib/adt/result.f
 
 package PG-TEST
@@ -334,9 +335,88 @@ TYPED-VARIABLE HELD-ID n
    k 0= if c SEND-REJECTED exit then
    c s" select 7" POLL-EXEC c k 1- RECURSE swap CLEAR ;
 
+\ What a pipeline's body was handed, in order: each result's origin, its
+\ statement's digit or S for the Sync, then o, r or f for its outcome. A
+\ peer's frontend messages are recorded here by type as well.
+16 constant SEEN-CAP
+create SEEN-BUF SEEN-CAP allot
+variable SEEN-U
+
+: SEEN-RESET ( -- )   0 SEEN-U ! ;
+
+: SEEN-C+ ( n -- ) {: ch:n :}
+   SEEN-U @ 1 + SEEN-CAP > if E-CAPACITY throw then
+   ch SEEN-BUF BYTE-VIEW SEEN-U @ + c!
+   SEEN-U @ 1 + SEEN-U ! ;
+
+: SEEN$ ( -- str )   SEEN-BUF BYTE-VIEW SEEN-U @ >str ;
+
+: TAG-CHAR ( n -- n ) {: tag:n :}
+   tag TAG-OK = if $6F exit then
+   tag TAG-ROWS = if $72 exit then
+   $66 ;
+
+: SEEN ( PG:origin PG:result -- PG:result )
+   swap MATCH PG:origin
+      statement OF $30 + SEEN-C+ ENDOF
+      sync OF $53 SEEN-C+ ENDOF
+   ;MATCH
+   OUTCOME-TAG TAG-CHAR SEEN-C+ ;
+
+: STATEMENTS ( -- ^VEC:vector<PG:statement> )
+   HEAP:ALLOCATOR 0 [type] PG:statement VEC:NEW ;
+
+: NO-PARAMETERS ( -- ^VEC:vector<PG:parameter> )
+   HEAP:ALLOCATOR 0 [type] PG:parameter VEC:NEW ;
+
+: SQL+ ( ^VEC:vector<PG:statement> str -- ) {: v s:str :}
+   s NO-PARAMETERS PG-STATEMENT:MAKE v VEC:PUSH ! ;
+
+\ A statement with the one parameter $1.
+: SQL1+ ( ^VEC:vector<PG:statement> str u32 option<str> -- )
+   {: v s:str oid:u32 value:option<str> :}
+   NO-PARAMETERS {: params :}
+   oid value PG-PARAMETER:MAKE params VEC:PUSH !
+   s params PG-STATEMENT:MAKE v VEC:PUSH ! ;
+
+\ A parameter's value: NULL, or text.
+: NULL-VALUE ( -- option<str> )   OPTION:NONE ;
+: TEXT-VALUE ( str -- option<str> )   OPTION:SOME ;
+
+: FREE-STATEMENTS ( ^VEC:vector<PG:statement> -- ) {: v :}
+   v VEC:COUNT 0 ?do v i VEC:AT @ PG-STATEMENT:UNMAKE nip VEC:DELETE loop
+   v VEC:DELETE ;
+
+: THREE-SELECTS ( -- ^VEC:vector<PG:statement> )
+   STATEMENTS {: v :}
+   v s" select 1" SQL+
+   v s" select 2" SQL+
+   v s" select 3" SQL+
+   v ;
+
+: PIPE-RUN ( PG:connection ^VEC:vector<PG:statement> -- )
+   SEEN-RESET [: SEEN ;] WITH-PIPELINE ;
+
+: PIPE-SHORT ( PG:connection -- PG:connection ) {: c :}
+   STATEMENTS {: v :}
+   v s" select nextval('pipe_s')" SQL+
+   v s" select nextval('pipe_s')" SQL+
+   [: c v PIPE-RUN ;] E-CAPACITY TTHROWSQ
+   v FREE-STATEMENTS
+   c ;
+
+: HOLD-PIPE ( PG:connection n -- PG:connection ) {: c k:n :}
+   k 0= if c PIPE-SHORT exit then
+   c s" select 7" POLL-EXEC c k 1- RECURSE swap CLEAR ;
+
 : RESULT-CAPACITY-CASES ( -- )
    s" closed pending queries leave the declared result capacity available" T-LABEL
    OPEN-POLL RESULTS HOLD-RESULTS
+   s" a pipeline short of results sends nothing" T-LABEL
+   dup s" create temp sequence pipe_s" EXEC-OK
+   RESULTS 1- HOLD-PIPE
+   dup s" select nextval('pipe_s')::int"
+   [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
    s" cleared completed tokens leave every slot for the next round" T-LABEL
    RESULTS HOLD-RESULTS
    PG:CLOSE ;
@@ -567,8 +647,9 @@ TYPED-VARIABLE HELD-ID n
    c s" select 1234" [: 0 >ROW 0 >COL INT 1234 T= ;] WITH-RESULT
    s" PARAMS after a call rejected before its send leaves no binary form staged" T-LABEL
    c BINARY-RESULT
-   c [: dup s" " [: ;] WITH-RESULT ;] catch {: stale-unsent unsent-code:n :}
-   unsent-code E-STATEMENT T=
+   c [: dup S\" select 1\x00" [: ;] WITH-RESULT ;] catch
+   {: stale-unsent unsent-code:n :}
+   unsent-code E-FFI-NUL T=
    c PARAMS
    c s" select 1234" [: 0 >ROW 0 >COL INT 1234 T= ;] WITH-RESULT
    c ;
@@ -675,12 +756,8 @@ TYPED-VARIABLE HELD-ID n
    c s" create temp table report_t (x int constraint report_x_positive check (x > 0))" EXEC-OK
    c s" insert into report_t values (0)"
    [: OUTCOME-TAG TAG-FAILED T= CONSTRAINT$ s" report_x_positive" T$= ;] WITH-RESULT
-   s" a comment-only statement fails with an empty report" T-LABEL
-   c s" -- only a comment"
-   [: OUTCOME-TAG TAG-FAILED T=
-      FAILED-SQLSTATE$ s" " T$=
-      FAILED-MESSAGE$ s" " T$=
-      DETAIL$ s" " T$= ;] WITH-RESULT
+   s" a comment-only statement is ok" T-LABEL
+   c s" -- only a comment" [: OUTCOME-TAG TAG-OK T= ;] WITH-RESULT
    c ;
 
 
@@ -745,8 +822,9 @@ TYPED-VARIABLE HELD-ID n
 : OID-BEFORE ( PG:connection -- PG:connection )
    dup DESCRIBED$ [: -1 >COL PG:OID drop ;] WITH-DESCRIPTION ;
 
-: DESCRIBE-PENDING ( PG:connection -- PG:connection )
-   dup s" select $1::int8" [: ;] WITH-DESCRIPTION ;
+: DESCRIBE-STAGED ( PG:connection -- )
+   s" select $1::int8"
+   [: OUTCOME-TAG TAG-OK T= COLS COUNT>N 1 T= ;] WITH-DESCRIPTION ;
 
 
 : DESCRIBE-CASES ( PG:connection -- PG:connection )
@@ -764,11 +842,9 @@ TYPED-VARIABLE HELD-ID n
    c s" selec 1"
    [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 42601" T$= ;] WITH-DESCRIPTION
    c s" select 1" EXEC-TAG TAG-ROWS T=
-   s" describe rejects a pending parameter list" T-LABEL
+   s" describe drops a parameter list staged and never sent" T-LABEL
    c 1 INT+
-   c [: DESCRIBE-PENDING ;] catch {: stale-pending pending-code:n :}
-   pending-code E-STATEMENT T=
-   c PARAMS
+   c DESCRIBE-STAGED
    c ;
 
 
@@ -1162,8 +1238,13 @@ TYPED-VARIABLE HELD-ID n
    c ;
 
 
-: EXEC-EMPTY ( PG:connection -- PG:connection )
-   dup s" " [: ;] WITH-RESULT ;
+\ An empty text reaches the server as an empty query.
+: EXEC-EMPTY ( PG:connection -- )
+   s" " [: OUTCOME-TAG TAG-OK T= ;] WITH-RESULT ;
+
+
+: DESCRIBE-EMPTY ( PG:connection -- )
+   s" " [: OUTCOME-TAG TAG-OK T= COLS COUNT>N 0 T= ;] WITH-DESCRIPTION ;
 
 
 : PREPARE-UNNAMED ( PG:connection -- PG:connection )
@@ -1199,12 +1280,9 @@ TYPED-VARIABLE HELD-ID n
    c ;
 
 
-\ An empty statement would reach the server as PGRES_EMPTY_QUERY, whose result
-\ carries no SQLSTATE and no message at all - so the module rejects
-\ it by name instead.
 : EMPTY-STATEMENT-CASES ( PG:connection -- PG:connection ) {: c :}
-   c [: EXEC-EMPTY ;] catch {: stale-exec code:n :}
-   code E-STATEMENT T=
+   c EXEC-EMPTY
+   c DESCRIBE-EMPTY
    c [: PREPARE-UNNAMED ;] catch {: stale-prepare prepare-code:n :}
    prepare-code E-STATEMENT T=
    c [: EXEC-PREPARED-UNNAMED ;] catch {: stale-name name-code:n :}
@@ -1435,11 +1513,17 @@ variable STMT-U
    c ;
 
 
+: SCRIPT-EMPTY ( PG:connection -- )
+   s" " [: OUTCOME-TAG TAG-OK T= ;] WITH-SCRIPT ;
+
+
 : SCRIPT-OK-CASES ( PG:connection -- PG:connection ) {: c :}
    c s" drop table if exists pqtscript; create table pqtscript (id int); insert into pqtscript values (7)"
    [: OUTCOME-TAG TAG-OK T= AFFECTED COUNT>N 1 T= ;] WITH-SCRIPT
    c PARAMS
    c s" select count(*) from pqtscript" [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
+   s" an empty script is an empty query, ok" T-LABEL
+   c SCRIPT-EMPTY
    c ;
 
 
@@ -1472,22 +1556,15 @@ variable STMT-U
    c ;
 
 
-: SCRIPT-EMPTY ( PG:connection -- PG:connection )
-   dup s" " [: ;] WITH-SCRIPT ;
+: SCRIPT-AFTER-STAGED ( PG:connection -- )
+   s" select 1" [: 0 >ROW 0 >COL INT 1 T= ;] WITH-SCRIPT ;
 
 
-: SCRIPT-WITH-PARAMS ( PG:connection -- PG:connection )
-   dup PARAMS
-   dup 1 INT+
-   dup s" select 1" [: ;] WITH-SCRIPT ;
-
-
-: SCRIPT-REJECTION-CASES ( PG:connection -- PG:connection ) {: c :}
-   c [: SCRIPT-EMPTY ;] catch {: stale-empty code:n :}
-   code E-STATEMENT T=
-   c [: SCRIPT-WITH-PARAMS ;] catch {: stale-params param-code:n :}
-   param-code E-STATEMENT T=
+: SCRIPT-STAGED-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a script drops parameters staged and never sent" T-LABEL
    c PARAMS
+   c 1 INT+
+   c SCRIPT-AFTER-STAGED
    c ;
 
 
@@ -1904,6 +1981,133 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
    c ;
 
 
+\ The statements a worker's pipeline runs; the test makes and frees them.
+TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
+
+\ A worker opens its own connection: another task's is E-HANDLE.
+: WORKER-OPEN ( -- PG:connection )
+   OPEN dup 0 EXIT-CONN !
+   dup BACKEND EXIT-BACKEND atomic! ;
+
+: SLEEP-PIPE ( -- )
+   WORKER-OPEN
+   1 EXIT-STARTED atomic!
+   WORKER-PIPE @ PIPE-RUN
+   0 TASK:RETURN ;
+
+: PAUSE-FOREVER ( -- )
+   1 EXIT-STARTED atomic!
+   begin TASK:PAUSE again ;
+
+: SECOND? ( PG:origin -- bool )
+   MATCH PG:origin
+      statement OF 1 = ENDOF
+      sync OF false ENDOF
+   ;MATCH ;
+
+: PAUSE-AT-SECOND ( PG:origin PG:result -- PG:result )
+   swap SECOND? if PAUSE-FOREVER then ;
+
+: BODY-PAUSE-PIPE ( -- )
+   WORKER-OPEN WORKER-PIPE @ [: PAUSE-AT-SECOND ;] WITH-PIPELINE
+   0 TASK:RETURN ;
+
+: HALTED-JOIN ( -- )
+   EXIT-WORKER TASK:JOIN MATCH result
+      ok OF drop E-EXEC throw ENDOF
+      err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH ;
+
+: AWAIT-SLEEP ( PG:connection n -- ) {: c pid:n :}
+   begin c pid SLEEPING? 0= while TASK:PAUSE repeat ;
+
+\ pg_terminate_backend's own wait has no unbounded timeout, so the backend's
+\ exit is awaited in pg_stat_activity.
+: TERMINATE ( PG:connection n -- )
+   {: c pid:n :}
+   c PARAMS c pid INT+
+   c s" select pg_terminate_backend($1)"
+   [: OUTCOME-TAG TAG-ROWS T= 0 >ROW 0 >COL TEXT$ s" t" T$= ;] WITH-RESULT
+   c pid AWAIT-GONE ;
+
+\ The halt comes while the first statement sleeps, so the pipeline drains;
+\ the closed connection leaves the sleep to TERMINATE.
+: PIPE-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a halt while a pipeline drains closes its connection at once" T-LABEL
+   STATEMENTS {: v :}
+   v s" select pg_sleep(30)" SQL+
+   v s" select 1" SQL+
+   v s" select 2" SQL+
+   v WORKER-PIPE !
+   0 EXIT-STARTED !
+   true EXIT-LIVE !
+   ['] SLEEP-PIPE EXIT-WORKER TASK:ACTIVATE
+   AWAIT-STARTED
+   c EXIT-BACKEND atomic@ AWAIT-SLEEP
+   mono-ns {: halted:n :}
+   EXIT-WORKER TASK:HALT
+   HALTED-JOIN
+   halted ELAPSED-MS PROMPT-MS < TTRUE
+   EXIT-LIVE @ TFALSE
+   0 EXIT-CONN @ PG:LIVE? TFALSE
+   c EXIT-BACKEND atomic@ TERMINATE
+   v FREE-STATEMENTS
+   s" a pipeline halted while it drains leaves every result slot free" T-LABEL
+   c RESULTS HOLD-RESULTS ;
+
+\ The task's own cleanup closes the connection the body left synchronized.
+: BODY-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a halt in a pipeline's body clears the results not handed over" T-LABEL
+   THREE-SELECTS {: v :}
+   v WORKER-PIPE !
+   0 EXIT-STARTED !
+   false EXIT-LIVE !
+   ['] BODY-PAUSE-PIPE EXIT-WORKER TASK:ACTIVATE
+   AWAIT-STARTED
+   EXIT-WORKER TASK:HALT
+   HALTED-JOIN
+   v FREE-STATEMENTS
+   EXIT-LIVE @ TTRUE
+   c RESULTS HOLD-RESULTS ;
+
+: CANCEL-SLEEP ( -- )
+   OPEN {: w :}
+   1 CROSS-READY atomic!
+   w CROSS-BACKEND atomic@ AWAIT-SLEEP
+   0 CROSS-CONN @ 0 >MS PG:CANCEL
+   w PG:CLOSE
+   0 TASK:RETURN ;
+
+: SEEN-CANCELLED ( PG:origin PG:result -- PG:result )
+   SEEN FAILED-SQLSTATE$ s" 57014" T$= ;
+
+\ The worker cancels once the second statement sleeps.
+: PIPE-CANCEL-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a cancel from another task fails a pipeline's sleeping statement" T-LABEL
+   c s" create temp table pipe_c (x int)" EXEC-OK
+   STATEMENTS {: v :}
+   v s" select 1" SQL+
+   v s" select pg_sleep(30)" SQL+
+   v s" insert into pipe_c values (1)" SQL+
+   c 0 CROSS-CONN !
+   c BACKEND CROSS-BACKEND atomic!
+   0 CROSS-READY atomic!
+   ['] CANCEL-SLEEP CROSS-WORKER TASK:ACTIVATE
+   CROSS-READY 1 CROSS-WORKER TEST-WAIT:FOR-CELL
+   mono-ns {: started:n :}
+   SEEN-RESET
+   c v [: SEEN-CANCELLED ;] WITH-PIPELINE
+   started ELAPSED-MS CROSS-MS < TTRUE
+   CROSS-JOIN
+   v FREE-STATEMENTS
+   SEEN$ s" 1f" T$=
+   s" the statement after a cancelled one takes no effect" T-LABEL
+   c s" select count(*)::int from pipe_c" SCALAR 0 T=
+   s" a cancelled pipeline's connection takes a new statement" T-LABEL
+   c s" select 1" EXEC-TAG TAG-ROWS T=
+   c ;
+
+
 $7F000001 constant LOOPBACK
 variable LISTENER-PORT
 TASK:MIN-STACK TASK:TASK SILENT-WORKER
@@ -2200,6 +2404,124 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
    cut ELAPSED-MS CROSS-MS < TTRUE
    c PG:CLOSE ;
 
+256 constant PIPE-MSG-CAP
+PIPE-MSG-CAP BUFFER: PIPE-MSG
+
+\ A frontend message's type, its body read and dropped.
+: PEER-MESSAGE ( TCP4:connection -- n ) {: peer :}
+   peer PIPE-MSG 5 READ-PEER
+   PIPE-MSG c@ {: kind:n :}
+   PIPE-MSG 1 + BE:U32@ 4 - {: len:n :}
+   len PIPE-MSG-CAP > if E-CAPACITY throw then
+   len 0 > if peer PIPE-MSG len READ-PEER then
+   kind ;
+
+: SKIP-STARTUP ( TCP4:connection -- ) {: peer :}
+   peer PIPE-MSG 4 READ-PEER
+   PIPE-MSG BE:U32@ 4 - {: len:n :}
+   len PIPE-MSG-CAP > if E-CAPACITY throw then
+   peer PIPE-MSG len READ-PEER ;
+
+\ Records the type of every message after the startup packet up to Terminate.
+: PEER-KINDS ( TCP4:connection -- ) {: peer :}
+   peer SKIP-STARTUP
+   SEEN-RESET
+   begin peer PEER-MESSAGE dup SEEN-C+ $58 = until ;
+
+\ The peer answers nothing after the handshake, so the pipeline ends at its
+\ deadline and closes the connection, whose Terminate ends what the peer reads.
+: PIPE-PEER-CASES ( -- )
+   s" a pipeline sends every statement, then one Sync and no Flush" T-LABEL
+   FILL-KEYED
+   LISTENER {: lis :}
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   c POLL-CONNECTED drop
+   c BOUND-MS >MS DEADLINE!
+   STATEMENTS {: v :}
+   v s" select 1" SQL+
+   v s" select 2" SQL+
+   [: c v PIPE-RUN ;] E-DEADLINE TTHROWSQ
+   v FREE-STATEMENTS
+   s" a pipeline cut before its Sync's result closes the connection" T-LABEL
+   c PG:LIVE? TFALSE
+   peer PEER-KINDS
+   SEEN$ s" PBDEPBDESX" T$=
+   peer CLOSE-PEER
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+1 TYPED-BUFFER PIPE-PEER TCP4:connection
+
+\ The peer reads a pipeline up to its Sync, then closes with every result
+\ outstanding.
+: CLOSE-AT-SYNC ( -- )
+   0 PIPE-PEER @ {: peer :}
+   peer SKIP-STARTUP
+   begin peer PEER-MESSAGE $53 = until
+   peer TCP4:CLOSE STATUS-ERRNO TASK:RETURN ;
+
+: SILENT-JOIN ( -- )
+   SILENT-WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
+: PEER-CONNECTED ( TCP4:listener -- PG:connection TCP4:connection )
+   {: lis :}
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   c POLL-CONNECTED drop
+   c peer ;
+
+\ libpq writes a pipeline's queued messages once they pass 64 KiB.
+65536 constant PIPE-FLUSH-BYTES
+
+\ A statement libpq writes at its send, before any Sync.
+: LONG-SELECT$ ( -- str )
+   STMT-RESET
+   s" select 1 -- " STMT+
+   PIPE-FLUSH-BYTES 0 ?do $78 STMT-C+ loop
+   STMT$ ;
+
+: RESULTS-FREE ( -- )
+   OPEN-POLL RESULTS HOLD-RESULTS PG:CLOSE ;
+
+\ libpq takes its first write to a closed peer as sent and fails the next, so
+\ the second long statement's send fails, before the Sync.
+: PIPE-LOST-CASES ( -- )
+   FILL-KEYED
+   LISTENER {: lis :}
+   s" a pipeline whose peer closes with three results outstanding is E-EXEC" T-LABEL
+   lis PEER-CONNECTED {: c peer :}
+   peer 0 PIPE-PEER !
+   ['] CLOSE-AT-SYNC SILENT-WORKER TASK:ACTIVATE
+   THREE-SELECTS {: v :}
+   [: c v PIPE-RUN ;] E-EXEC TTHROWSQ
+   SILENT-JOIN
+   v FREE-STATEMENTS
+   SEEN$ s" " T$=
+   c PG:LIVE? TFALSE
+   s" a pipeline its peer cut leaves every result slot free" T-LABEL
+   RESULTS-FREE
+   s" a send failing before the Sync is E-EXEC and waits for nothing" T-LABEL
+   lis PEER-CONNECTED {: d cut :}
+   cut CLOSE-PEER
+   LONG-SELECT$ {: long:str :}
+   STATEMENTS {: w :}
+   w long SQL+
+   w long SQL+
+   w s" select 3" SQL+
+   mono-ns {: started:n :}
+   [: d w PIPE-RUN ;] E-EXEC TTHROWSQ
+   started ELAPSED-MS PROMPT-MS < TTRUE
+   w FREE-STATEMENTS
+   d PG:LIVE? TFALSE
+   s" a pipeline whose send failed leaves every result slot free" T-LABEL
+   RESULTS-FREE
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
 : ROLLBACK-HELD ( -- )
    LISTENER-CONNINFO$ s" " CONNECT MATCH PG:connect-result
       connected OF dup 0 EXIT-CONN ! ROLLBACK ENDOF
@@ -2277,16 +2599,6 @@ MEM-MAX-N constant FOREVER-MS
    {: c body want:n :}
    c body catch {: stale code:n :}
    code want T= ;
-
-\ pg_terminate_backend's own wait has no unbounded timeout, so the backend's
-\ exit is awaited in pg_stat_activity.
-: TERMINATE ( PG:connection n -- )
-   {: c pid:n :}
-   c PARAMS c pid INT+
-   c s" select pg_terminate_backend($1)"
-   [: OUTCOME-TAG TAG-ROWS T= 0 >ROW 0 >COL TEXT$ s" t" T$= ;] WITH-RESULT
-   c pid AWAIT-GONE ;
-
 
 \ The worker waits on its own connection, which its cleanup closes. It answers
 \ only after the wait, so a halt inside the wait leaves it no result.
@@ -2613,10 +2925,141 @@ PW-RIGHT!
    c ;
 
 
+\ The skipped COMMIT leaves the transaction open and aborted.
+: PIPE-ABORT-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a pipeline hands over only its first failure, at its statement" T-LABEL
+   c s" create temp table pipe_t (x int)" EXEC-OK
+   STATEMENTS {: v :}
+   v s" begin" SQL+
+   v s" insert into pipe_t values (1 / 0)" SQL+
+   v s" insert into pipe_t values (2)" SQL+
+   v s" commit" SQL+
+   c v PIPE-RUN
+   v FREE-STATEMENTS
+   SEEN$ s" 1f" T$=
+   s" a pipeline's failed transaction takes a ROLLBACK, then a statement" T-LABEL
+   c s" rollback" EXEC-OK
+   c s" select count(*)::int from pipe_t" SCALAR 0 T=
+   s" a pipeline that succeeds hands over every result in order" T-LABEL
+   STATEMENTS {: w :}
+   w s" insert into pipe_t values ($1)" 0 s" 3" TEXT-VALUE SQL1+
+   w s" insert into pipe_t values ($1)" 23 NULL-VALUE SQL1+
+   w s" select x from pipe_t" SQL+
+   c w PIPE-RUN
+   w FREE-STATEMENTS
+   SEEN$ s" 0o1o2r" T$=
+   c s" select count(*)::int from pipe_t where x = 3" SCALAR 1 T=
+   c s" select count(*)::int from pipe_t where x is null" SCALAR 1 T=
+   c ;
+
+
+: PIPE-EMPTY-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a pipeline's empty and comment-only statements fail nothing" T-LABEL
+   c s" create temp table pipe_e (x int)" EXEC-OK
+   STATEMENTS {: v :}
+   v s" insert into pipe_e values (1)" SQL+
+   v s" -- nothing" SQL+
+   v s" " SQL+
+   v s" insert into pipe_e values (2)" SQL+
+   c v PIPE-RUN
+   v FREE-STATEMENTS
+   SEEN$ s" 0o1o2o3o" T$=
+   c s" select count(*)::int from pipe_e" SCALAR 2 T=
+   c ;
+
+: SEEN-UNIQUE ( PG:origin PG:result -- PG:result )
+   SEEN
+   FAILED-SQLSTATE$ s" 23505" T$=
+   CONSTRAINT$ s" pipe_d_once" T$= ;
+
+
+: PIPE-COMMIT-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a deferred constraint fails a pipeline's COMMIT, at its index" T-LABEL
+   c s" create temp table pipe_d (x int constraint pipe_d_once unique deferrable initially deferred)" EXEC-OK
+   STATEMENTS {: v :}
+   v s" begin" SQL+
+   v s" insert into pipe_d values (1)" SQL+
+   v s" insert into pipe_d values (1)" SQL+
+   v s" commit" SQL+
+   SEEN-RESET
+   c v [: SEEN-UNIQUE ;] WITH-PIPELINE
+   v FREE-STATEMENTS
+   SEEN$ s" 3f" T$=
+   s" an implicit commit's failure is the Sync's" T-LABEL
+   STATEMENTS {: w :}
+   w s" insert into pipe_d values (2)" SQL+
+   w s" insert into pipe_d values (2)" SQL+
+   SEEN-RESET
+   c w [: SEEN-UNIQUE ;] WITH-PIPELINE
+   w FREE-STATEMENTS
+   SEEN$ s" Sf" T$=
+   c s" select count(*)::int from pipe_d" SCALAR 0 T=
+   c ;
+
+
+: PIPE-NUL-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a parameter libpq cannot take sends no statement" T-LABEL
+   c s" create temp sequence pipe_n" EXEC-OK
+   STATEMENTS {: v :}
+   v s" select nextval('pipe_n')" SQL+
+   v s" select $1::text" 0 S\" a\x00b" TEXT-VALUE SQL1+
+   [: c v PIPE-RUN ;] E-FFI-NUL TTHROWSQ
+   v FREE-STATEMENTS
+   c s" select nextval('pipe_n')::int" SCALAR 1 T=
+   c ;
+
+
+: PIPE-COPY-CASES ( -- )
+   s" a COPY in a pipeline is E-EXEC and closes the connection" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: v :}
+   v s" copy (select 1) to stdout" SQL+
+   [: c v PIPE-RUN ;] E-EXEC TTHROWSQ
+   PG:REJECTED$ s" 0A000: COPY is not supported" T$=
+   v FREE-STATEMENTS
+   c PG:LIVE? TFALSE
+   s" a COPY FROM STDIN after a statement in a pipeline is E-EXEC and closes the connection" T-LABEL
+   OPEN {: d :}
+   d s" create temp table pipe_copy (i int)" EXEC-OK
+   STATEMENTS {: w :}
+   w s" select 1" SQL+
+   w s" copy pipe_copy from stdin" SQL+
+   [: d w PIPE-RUN ;] E-EXEC TTHROWSQ
+   w FREE-STATEMENTS
+   d PG:LIVE? TFALSE
+   s" a pipeline's COPY leaves every result slot free" T-LABEL
+   RESULTS-FREE ;
+
+
+: ONE-SEEN ( PG:origin PG:result -- PG:result )
+   0 >ROW 0 >COL INT 1 T= SEEN ;
+
+: STAGED-DROP-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a pipeline drops the parameters and result form a rejection left staged" T-LABEL
+   c PARAMS
+   c s" kept" TEXT+
+   c BINARY-RESULT
+   [: c NUL-EMBEDDED drop ;] E-FFI-NUL TTHROWSQ
+   STATEMENTS {: v :}
+   v s" select 1" SQL+
+   SEEN-RESET
+   c v [: ONE-SEEN ;] WITH-PIPELINE
+   v FREE-STATEMENTS
+   SEEN$ s" 0r" T$=
+   c s" select 1" SCALAR 1 T=
+   c ;
+
+
 : SERVER-CASES ( -- )
    OPEN
    DDL-CASES
    PASSWORD-CASES
+   PIPE-ABORT-CASES
+   PIPE-EMPTY-CASES
+   PIPE-COMMIT-CASES
+   PIPE-NUL-CASES
+   PIPE-COPY-CASES
+   STAGED-DROP-CASES
    PARAM-CASES
    TEXT-BOUNDARY-CASES
    BINARY-CASES
@@ -2648,7 +3091,7 @@ PW-RIGHT!
    SCRIPT-OK-CASES
    SCRIPT-FAIL-CASES
    SCRIPT-TX-CASES
-   SCRIPT-REJECTION-CASES
+   SCRIPT-STAGED-CASES
    COPY-CASES
    OUT-OF-MEMORY-CASES
    SCOPE-CASES
@@ -2658,6 +3101,9 @@ PW-RIGHT!
    CROSS-CANCEL-CASES
    UNREAD-CASES
    TX-HALT-CASES
+   PIPE-HALT-CASES
+   BODY-HALT-CASES
+   PIPE-CANCEL-CASES
    ROLLBACK-HALT-CASES
    LOST-CONNECTION-CASES
    DEADLINE-CASES
@@ -2673,10 +3119,13 @@ PW-RIGHT!
 
 
 \ The EXCHANGE table is spec/PgTable.tla whole, so the table
-\ spec/PgFollows.tla ties to the model spec/Pg.tla is the code's.
+\ spec/PgFollows.tla ties to the model spec/Pg.tla is the code's; DRAIN-PIPE
+\ is spec/PgPipeTable.tla, which spec/PgPipeFollows.tla ties to PgPipe.tla.
 : TABLE-CASES ( -- )
    s" EXCHANGE is the table spec/PgTable.tla holds" T-LABEL
-   s" src/lib/pg.f" s" EXCHANGE" s" Pg" TEST-FSM:TABLE-IS-MODEL ;
+   s" src/lib/pg.f" s" EXCHANGE" s" Pg" TEST-FSM:TABLE-IS-MODEL
+   s" DRAIN-PIPE is the table spec/PgPipeTable.tla holds" T-LABEL
+   s" src/lib/pg.f" s" DRAIN-PIPE" s" PgPipe" TEST-FSM:TABLE-IS-MODEL ;
 
 
 : MAIN ( -- )
@@ -2690,7 +3139,8 @@ PW-RIGHT!
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES IDENTITY-CASES
    HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES
-   DROPPED-CANCEL-CASES OWN-CANCEL-CASES SERVER-CASES ;
+   DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES PIPE-LOST-CASES
+   SERVER-CASES ;
 
 T-RESET
 MAIN

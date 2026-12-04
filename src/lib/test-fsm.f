@@ -2,8 +2,9 @@
 \ model's Table module, for tests only; nothing in a program calls it.
 \ TABLE-IS-MODEL compares TABLE-MODULE's text with the model's
 \ spec/<Model>Table.tla, so the table and the model the model checker reads
-\ stay one. TABLE-MODULE fails the running test when the file holds no such
-\ table, and for a PICK line, whose next state no tuple can hold.
+\ stay one. A PICK line's tuple holds the pick word's name as its next
+\ state. TABLE-MODULE fails the running test when the file holds no such
+\ table.
 \ STORAGE CLASS. CALLER-OWNED: TABLE-MODULE lays the file and the module text
 \ in the arena the caller passes, TABLE-IS-MODEL in one of its own. It builds
 \ lines in the shared string builder and reads the table with FSM:LINES, so
@@ -85,15 +86,19 @@ ARENA RENDERED SPAN:span<u8>
    s" \* next state>>. A test fails unless this file is that table." SB-LINE
    s" Lines == {" SB-LINE SB$ ;
 
-\ A line state input >next as a tuple after the text at h; a PICK
-\ line has no fixed next state, which the check cannot hold.
+\ A line's next state: >state's name, or a PICK line's pick word.
+: NEXT$ ( str -- str )
+   {: nx:str :}
+   nx STR:DATA c@ 62 <> if nx exit then
+   nx STR:DATA 1+ nx STR:LEN 1- >str ;
+
+\ A line state input next as a tuple after the text at h.
 : TUPLE+ ( str str str ^SPAN:span<u8> ^ARENA:arena -- )
    {: st:str inp:str nx:str h ar :}
-   nx STR:DATA c@ 62 = TTRUE
    SB-RESET h @ SPAN:LEN 0 > if S\" ,\n" SB-APPEND then
    S\"     <<\q" SB-APPEND st SB-APPEND
    S\" \q, \q" SB-APPEND inp SB-APPEND
-   S\" \q, \q" SB-APPEND nx STR:DATA 1+ nx STR:LEN 1- >str SB-APPEND
+   S\" \q, \q" SB-APPEND nx NEXT$ SB-APPEND
    S\" \q>>" SB-APPEND h SB$ ar ADD ;
 
 \ The table at t as the model's Table module holds it.

@@ -32,7 +32,8 @@
 \ DETAIL$ and CONSTRAINT$ read its DETAIL and its constraint name. A
 \ TASK:HALT ends a wait and leaves the connection to the task's own cleanup:
 \ CLOSE, or ABANDON under a halt. Each WITH- word runs one operation and
-\ the body over its result, then clears it whether the body returns or throws;
+\ the body over its result, WITH-PIPELINE over each result it hands over, then
+\ clears it whether the body returns or throws;
 \ the body hands the token back. The token does not survive a throw out of the
 \ body, so the scope keeps its packed handle in the running task's SCOPE-HEAD
 \ cell, where the cleanup reads it. A nested scope saves the cell in RES-OUTER
@@ -73,7 +74,7 @@ public
 
 -9250 s" the server rejected the conninfo, or libpq could not build a connection"
    ERROR:CODE E-CONNECT
--9251 s" transport/readiness failure, no result, rejected transaction verb or failed cancel"
+-9251 s" transport/readiness failure, no result, a COPY in a pipeline, rejected transaction verb or failed cancel"
    ERROR:CODE E-EXEC
 -9252 s" a row or column index outside the result" ERROR:CODE E-COLUMN
 -9253 s" a column read as a type its bytes are not, including an integer read of NULL, or an integer, real or bool read of a binary column"
@@ -85,7 +86,7 @@ public
    ERROR:CODE E-HANDLE
 -9257 s" more live connections or results than CONFIGURE declared, a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
    ERROR:CODE E-CAPACITY
--9259 s" an empty statement or name, parameters where a statement takes none, a poll with nothing pending, or an operation while the connection connects or another is pending"
+-9259 s" an empty statement name, a poll with nothing pending, or an operation while the connection connects or another is pending"
    ERROR:CODE E-STATEMENT
 -9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it, or CANCEL's, which left it open with the request perhaps sent"
    ERROR:CODE E-DEADLINE
@@ -105,7 +106,9 @@ SUMTYPE connect-result
 
 \ The failure strings are the SQLSTATE and the server's primary message, or
 \ libpq's report for a failure libpq made, in the result's own bytes, or
-\ FAILED-SPANS' static text: each lives at least as long as TEXT$.
+\ FAILED-SPANS' static text: each lives at least as long as TEXT$. An empty
+\ statement, or one of only blanks or a comment, is `ok`: PostgreSQL counts
+\ its empty query as no error.
 SUMTYPE outcome
    VARIANT ok ;VARIANT
    VARIANT rows ;VARIANT
@@ -120,6 +123,23 @@ SUMTYPE progress
    VARIANT completed PG:result ;VARIANT
    VARIANT rejected str ;VARIANT
 ;SUMTYPE
+
+\ Where a pipeline's result comes from: a statement, by its index, or the
+\ Sync, for a failure no statement reports, as an implicit commit's.
+ENUM origin
+   VARIANT statement FIELD index n ;VARIANT
+   VARIANT sync ;VARIANT
+;ENUM
+
+\ A pipeline statement's parameter: its pg_type OID, 0 to have PostgreSQL
+\ infer it, and its text, none for NULL.
+STRUCTURE parameter FIELD oid u32 FIELD value option<str> ;STRUCTURE
+
+\ A pipeline statement: its SQL and its parameters, $1 first.
+STRUCTURE statement
+   FIELD sql str
+   FIELD parameters ^VEC:vector<parameter>
+;STRUCTURE
 
 private
 
@@ -137,12 +157,15 @@ LINEAR: RESULT>N ( PG:result -- n )
 0 constant TRANS-IDLE                     \ PGTransactionStatusType
 2 constant TRANS-INTRANS
 3 constant TRANS-INERROR
-1 constant PGRES-COMMAND-OK               \ ExecStatusType
+0 constant PGRES-EMPTY-QUERY              \ ExecStatusType
+1 constant PGRES-COMMAND-OK
 2 constant PGRES-TUPLES-OK
 3 constant PGRES-COPY-OUT
 4 constant PGRES-COPY-IN
 7 constant PGRES-FATAL-ERROR
 8 constant PGRES-COPY-BOTH
+10 constant PGRES-PIPELINE-SYNC
+11 constant PGRES-PIPELINE-ABORTED
 $43 constant PG-DIAG-SQLSTATE             \ 'C'
 $4D constant PG-DIAG-MESSAGE-PRIMARY      \ 'M'
 $44 constant PG-DIAG-MESSAGE-DETAIL       \ 'D'
@@ -171,6 +194,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 30000 constant USER-TIMEOUT-MS            \ tcp_user_timeout, Linux only: ms the peer may go unheard while data or a probe is out
 7 constant LOGIN-N                        \ the four liveness settings, dbname, password and the NULL ending each array
 -1 constant NO-CONN                       \ RES-CONN of a free or half-claimed slot
+-1 constant NO-RES                        \ a pipeline statement's result slot once handed over
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
 10 constant DEC-BASE
@@ -279,6 +303,9 @@ FUNCTION: LIB-CANCEL-ERROR-MESSAGE PQcancelErrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY PQsendQuery ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY-PARAMS PQsendQueryParams
    ( ^u8 ^u8 n ^u8 ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LIB-ENTER-PIPELINE PQenterPipelineMode ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-EXIT-PIPELINE PQexitPipelineMode ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-PIPELINE-SYNC PQpipelineSync ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-PREPARE PQsendPrepare
    ( ^u8 ^u8 ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY-PREPARED PQsendQueryPrepared
@@ -1473,9 +1500,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 \ The events to wait for before PQgetResult, 0 once it cannot block.
-: RESULT-EVENTS ( n -- n ) {: slot:n :}
+: RESULT-EVENTS ( n [ n -- ] -- n ) {: slot:n lost :}
    slot CONN-PG@ LIB-FLUSH {: flushing:n :}
-   flushing 0 < if slot CONN-LOST then
+   flushing 0 < if slot lost execute then
    flushing 0<> if AIO:READABLE AIO:WRITABLE or exit then
    slot CONN-PG@ LIB-IS-BUSY 0<> if AIO:READABLE exit then
    0 ;
@@ -1487,7 +1514,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot CONN-PG@ LIB-CONSUME-INPUT 0= if
       slot CONN-LOST
    then
-   slot RESULT-EVENTS {: before:n :}
+   slot ['] CONN-LOST RESULT-EVENTS {: before:n :}
    before 0<> if slot before WAITING exit then
    begin
       slot CONN-PG@ LIB-GET-RESULT {: pg :}
@@ -1663,7 +1690,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : EXEC-START ( n str -- )
    {: slot:n s:str :}
    slot IDLE-CHECK
-   s STR:LEN 0 <= if E-STATEMENT throw then
    s slot ARENA-CSTR {: sql-off:n :}
    slot CLAIM-STATEMENT {: arr-off:n lens-off:n fmts-off:n types-off:n res:n :}
    slot ARENA-BASE {: base :}
@@ -1695,7 +1721,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : PREPARE-SEND ( n str str -- )
    {: slot:n ns:str ss:str :}
    slot IDLE-CHECK
-   ss STR:LEN 0 <= if E-STATEMENT throw then
    ns slot ARENA-CSTR {: name-off:n :}
    ss slot ARENA-CSTR {: sql-off:n :}
    CLAIM-RES-SLOT {: res:n :}
@@ -1723,12 +1748,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot RESET-STAGED ;
 
 
-\ The simple-query protocol. It takes no parameters at all, so a pending
-\ parameter list is a caller error with nowhere to go.
 : SCRIPT-START ( n str -- ) {: slot:n s:str :}
    slot IDLE-CHECK
-   s STR:LEN 0 <= if E-STATEMENT throw then
-   slot PARAM-N@ 0 <> if E-STATEMENT throw then
+   slot RESET-STAGED
    s slot ARENA-CSTR {: off:n :}
    CLAIM-RES-SLOT {: res:n :}
    slot res ARM-QUERY
@@ -1750,7 +1772,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 \ so parameters staged before WITH-TRANSACTION survive into its body.
 : VERB-TEXT! ( n str -- ^u8 )
    {: slot:n s:str :}
-   s STR:LEN 0 <= if E-STATEMENT throw then
    s STR:LEN VERB-CAP 1 - > if E-CAPACITY throw then
    s slot VERB-BUF VERB-CAP SPAN:MAKE FFI:CSTR ;
 
@@ -1857,6 +1878,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : CLASSIFY ( n -- outcome ) {: res:n :}
    res RESULT-STATUS {: status:n :}
    status PGRES-COMMAND-OK = if PG-OUTCOME:OK exit then
+   status PGRES-EMPTY-QUERY = if PG-OUTCOME:OK exit then
    status PGRES-TUPLES-OK = if PG-OUTCOME:ROWS exit then
    res RES-PG@ FAILED-SPANS PG-OUTCOME:FAILED ;
 
@@ -2234,7 +2256,10 @@ public
 \ does nothing. Otherwise it holds until that statement ends, sending the
 \ request again every CANCEL-REPEAT-MS while the statement is pending, and the
 \ owner's statement fails with SQLSTATE 57014 unless it ends first; the
-\ connection stays usable. The owner's own CANCEL sends its first request, then
+\ connection stays usable. A WITH-PIPELINE is one such statement from its
+\ first send to its Sync's result: a request the server ignores between
+\ statements is sent again, and the server skips every statement after the
+\ one that fails. The owner's own CANCEL sends its first request, then
 \ holds until the statement's first result has arrived, a script's first
 \ statement's, which it leaves to the owner's next read; it throws as that read
 \ would for a connection lost meanwhile. It keeps the cancel object the owner
@@ -2260,17 +2285,18 @@ public
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,
-\ ...) and sets the result form to text; a call that is not sent keeps both.
+\ ...) and sets the result form to text; an unsent call taking them keeps both.
 : PARAMS ( connection -- )
    CONN-SLOT dup IDLE-CHECK RESET-STAGED ;
 
 
 \ BINARY-RESULT, staged after PARAMS as TEXT+ is, makes the connection's next
 \ SEND, SEND-PREPARED, WITH-RESULT or WITH-PREPARED ask for its result in
-\ binary form. PARAMS and every send that goes out set the form back to text;
-\ a transaction's verbs leave it staged. TEXT$ then gives each value's binary
-\ form: a bytea's bytes and a text's bytes as they are, an integer's
-\ big-endian bytes. INT and pg-rows.f's typed readers of it are E-TYPE.
+\ binary form. PARAMS, every send that goes out and every word that drops a
+\ staged list set the form back to text; a transaction's verbs leave it
+\ staged. TEXT$ then gives each value's binary form: a bytea's bytes and a
+\ text's bytes as they are, an integer's big-endian bytes. INT and
+\ pg-rows.f's typed readers of it are E-TYPE.
 : BINARY-RESULT ( connection -- )
    CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
@@ -2353,8 +2379,382 @@ public
    slot deadline WAIT-QUERY body RESULT-SCOPE ;
 
 
+private
+
+\ A pipeline statement staged in the arena, by offsets: its text, the first
+\ of its parameters in the pipe's offsets, its pointer and type arrays, and
+\ the result slot reserved for it, NO-RES once handed to the body.
+STRUCTURE staged DERIVE addr
+   FIELD sql n
+   FIELD count n
+   FIELD first n
+   FIELD ptrs n
+   FIELD oids n
+   FIELD res n
+;STRUCTURE
+
+\ `preparing` until pipeline mode is asked for, `piped` until the Sync's result
+\ has come and pipeline mode is left, `synced` while results are handed over.
+ENUM pipe-phase preparing piped synced ;ENUM
+
+\ One pipeline. `head` is the statement whose results are read next; `failed`
+\ the first failure's statement, the count for the Sync's, or NO-FAILURE.
+STRUCTURE pipe DERIVE addr
+   FIELD handle connection
+   FIELD slot n
+   FIELD deadline n
+   FIELD staged ^VEC:vector<staged>
+   FIELD offsets ^VEC:vector<n>
+   FIELD head n
+   FIELD failed n
+   FIELD phase pipe-phase
+;STRUCTURE
+
+-1 constant NO-FAILURE
+
+
+: PIPE-ENTRY ( ^pipe n -- ^staged ) {: p idx:n :}
+   p PIPE-STAGED @ idx VEC:AT ;
+
+: PIPE-COUNT ( ^pipe -- n )   PIPE-STAGED @ VEC:COUNT ;
+
+
+\ Every slot is claimed before any statement is staged or sent.
+: PIPE-RESERVE ( ^pipe n -- ) {: p k:n :}
+   HEAP:ALLOCATOR k [type] staged VEC:NEW p PIPE-STAGED !
+   k 0 ?do NO-RES p i PIPE-ENTRY STAGED-RES ! loop
+   k 0 ?do CLAIM-RES-SLOT p i PIPE-ENTRY STAGED-RES ! loop ;
+
+
+: PARAM-TOTAL ( ^VEC:vector<statement> -- n ) {: v :}
+   0 v VEC:COUNT 0 ?do
+      v i VEC:AT @ PG-STATEMENT:UNMAKE nip VEC:COUNT +
+   loop ;
+
+
+: STAGE-VALUE ( option<str> n -- n ) {: value:option<str> slot:n :}
+   value MATCH option
+      none OF NO-OFFSET ENDOF
+      some OF slot ARENA-CSTR ENDOF
+   ;MATCH ;
+
+
+\ The OID goes into the type array at once; the text's offset waits in the
+\ pipe's offsets for FILL-PTRS, since a later stage may move the arena.
+: STAGE-PARAM ( ^pipe ^staged n parameter -- )
+   {: p st j:n prm:parameter :}
+   p PIPE-SLOT @ {: slot:n :}
+   prm PG-PARAMETER:UNMAKE {: oid:u32 value:option<str> :}
+   oid slot ARENA-BASE st STAGED-OIDS @ + j INT-BYTES * + LE:U32!
+   value slot STAGE-VALUE
+   p PIPE-OFFSETS @ st STAGED-FIRST @ j + VEC:AT ! ;
+
+
+\ Stages statement idx, whose parameters start at first in the offsets;
+\ answers where the next statement's start.
+: STAGE-ONE ( ^pipe n n statement -- n )
+   {: p first:n idx:n s:statement :}
+   p PIPE-SLOT @ {: slot:n :}
+   s PG-STATEMENT:UNMAKE {: sql:str params :}
+   params VEC:COUNT {: k:n :}
+   k PARAM-MAX > if E-CAPACITY throw then
+   p idx PIPE-ENTRY {: st :}
+   sql slot ARENA-CSTR st STAGED-SQL !
+   k st STAGED-COUNT !
+   first st STAGED-FIRST !
+   k cells slot ARENA-ALIGNED st STAGED-PTRS !
+   k INT-BYTES * slot ARENA-ALIGNED st STAGED-OIDS !
+   k 0 ?do p st i params i VEC:AT @ STAGE-PARAM loop
+   first k + ;
+
+
+: PIPE-STAGE ( ^pipe ^VEC:vector<statement> -- ) {: p v :}
+   v PARAM-TOTAL {: total:n :}
+   HEAP:ALLOCATOR total [type] n VEC:NEW p PIPE-OFFSETS !
+   0 v VEC:COUNT 0 ?do p swap i v i VEC:AT @ STAGE-ONE loop
+   drop ;
+
+
+\ The record names the connection only once its arena is the pipe's.
+: PIPE-OPEN ( ^pipe connection ^VEC:vector<statement> -- )
+   {: p handle:connection v :}
+   handle OP-SLOT {: slot:n :}
+   slot IDLE-CHECK
+   slot RESET-STAGED
+   slot OP-DEADLINE p PIPE-DEADLINE !
+   slot p PIPE-SLOT !
+   handle p PIPE-HANDLE !
+   p v VEC:COUNT PIPE-RESERVE
+   p v PIPE-STAGE ;
+
+
+\ The arena has its final base once every statement is staged.
+: FILL-PTRS ( ^pipe ^staged -- ) {: p st :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot ARENA-BASE st STAGED-PTRS @ + {: arr :}
+   st STAGED-COUNT @ 0 ?do
+      slot p PIPE-OFFSETS @ st STAGED-FIRST @ i + VEC:AT @ ARENA-ARG
+      arr i ptr-field !
+   loop ;
+
+
+\ libpq lost the pipeline or answered out of step. PIPE-END closes the
+\ connection, so libpq's text is kept first.
+: PIPE-LOST ( n -- )   KEEP-LOSS drop E-EXEC throw ;
+
+
+\ An array's address, NULL for a statement with no parameters.
+: ARRAY-ARG ( n n n -- ^u8 ) {: slot:n off:n k:n :}
+   k 0= if NULL-ARG exit then
+   slot ARENA-BASE off + ;
+
+
+: SEND-ONE ( ^pipe ^staged -- ) {: p st :}
+   p PIPE-SLOT @ {: slot:n :}
+   st STAGED-COUNT @ {: k:n :}
+   slot CONN-PG@ slot ARENA-BASE st STAGED-SQL @ + k
+   slot st STAGED-OIDS @ k ARRAY-ARG
+   slot st STAGED-PTRS @ k ARRAY-ARG
+   NULL-ARG NULL-ARG TEXT-RESULT LIB-SEND-QUERY-PARAMS
+   0= if slot PIPE-LOST then ;
+
+
+\ Arms as ARM-QUERY does, so a CANCEL finds the pipeline while it is sent;
+\ its result slots are the pipe's, so no RES-CONN names the connection.
+: PIPE-ARM ( n -- ) {: slot:n :}
+   slot CONN-ARMED atomic@ 1+ slot CONN-ARMED atomic!
+   construct exchange-event send slot MOVE-EXCHANGE
+   NULL-ARG slot DRAIN-LAST! ;
+
+
+\ Every statement goes out behind the others and one Sync, with no Flush.
+: PIPE-SEND ( ^pipe -- ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   p PIPE-COUNT 0 ?do p p i PIPE-ENTRY FILL-PTRS loop
+   construct pipe-phase piped p PIPE-PHASE !
+   slot CONN-PG@ LIB-ENTER-PIPELINE 0= if slot PIPE-LOST then
+   slot PIPE-ARM
+   p PIPE-COUNT 0 ?do p p i PIPE-ENTRY SEND-ONE loop
+   slot CONN-PG@ LIB-PIPELINE-SYNC 0= if slot PIPE-LOST then
+   slot ARENA-RELEASE ;
+
+
+\ The pipeline's deadline bounds the wait; PIPE-END closes the connection a
+\ failed wait leaves.
+: PIPE-WAIT ( ^pipe n -- ) {: p events:n :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot CONN-PG@ LIB-SOCKET {: socket:n :}
+   socket 0 < if slot PIPE-LOST then
+   socket >FD events p PIPE-DEADLINE @ WAIT-EVENT 2drop drop ;
+
+
+: PIPE-READY ( ^pipe -- ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   begin
+      slot CONN-PG@ LIB-CONSUME-INPUT 0= if slot PIPE-LOST then
+      slot ['] PIPE-LOST RESULT-EVENTS dup 0<>
+   while
+      p swap PIPE-WAIT
+   repeat
+   drop ;
+
+
+\ The drain's states: `reading` a statement's results, `skipping` a statement
+\ the server skipped, `syncing` once every statement has ended, `failing`
+\ after a failure the Sync reported, `synced` once the Sync's result came.
+ENUM drain reading skipping syncing failing synced ;ENUM
+\ PQgetResult's answers: `kept` a result DRAIN-LAST holds, `aborted`
+\ PGRES_PIPELINE_ABORTED, `ended` the NULL after a statement's results or a
+\ failure the Sync reported, `sync` PGRES_PIPELINE_SYNC.
+ENUM drain-event kept aborted ended sync ;ENUM
+
+
+\ A NULL from a connection libpq dropped ends no statement.
+: ENDED ( n -- drain-event ) {: slot:n :}
+   slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot PIPE-LOST then
+   construct drain-event ended ;
+
+
+\ DRAIN's SENSE: PQgetResult's next answer, once it cannot block.
+: NEXT-ANSWER ( ^pipe -- drain-event ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   p PIPE-READY
+   slot CONN-PG@ LIB-GET-RESULT {: pg :}
+   pg NULL-ADDR? if slot ENDED exit then
+   pg LIB-RESULT-STATUS {: status:n :}
+   status PGRES-PIPELINE-SYNC = if
+      pg LIB-CLEAR construct drain-event sync exit
+   then
+   status PGRES-PIPELINE-ABORTED = if
+      pg LIB-CLEAR construct drain-event aborted exit
+   then
+   status PGRES-COPY-IN = status PGRES-COPY-OUT = or
+   status PGRES-COPY-BOTH = or if
+      pg LIB-CLEAR  s" 0A000" COPY-REJECTION$ KEEP-FAILED  E-EXEC throw
+   then
+   pg slot KEEP-RESULT
+   construct drain-event kept ;
+
+
+: ERROR? ( ^u8 -- bool )   LIB-RESULT-STATUS PGRES-FATAL-ERROR = ;
+
+
+\ The statement's result moves from DRAIN-LAST to its reserved slot.
+: STORE ( ^pipe -- ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot DRAIN-LAST@ {: pg :}
+   pg NULL-ADDR? if slot PIPE-LOST then
+   NULL-ARG slot DRAIN-LAST!
+   p PIPE-HEAD @ {: h:n :}
+   pg p h PIPE-ENTRY STAGED-RES @ RES-PG!
+   pg ERROR? p PIPE-FAILED @ NO-FAILURE = and if
+      h p PIPE-FAILED !
+   then
+   h 1+ p PIPE-HEAD ! ;
+
+
+: SKIP ( ^pipe -- )   PIPE-HEAD 1 swap +! ;
+
+
+: NEXT-HEAD ( ^pipe -- drain ) {: p :}
+   p PIPE-HEAD @ p PIPE-COUNT < if construct drain reading exit then
+   construct drain syncing ;
+
+
+\ Every statement succeeded, so their results give way to the Sync's
+\ failure, which takes the last statement's slot.
+: SYNC-FAILED ( ^pipe -- ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot DRAIN-LAST@ {: pg :}
+   NULL-ARG slot DRAIN-LAST!
+   p p PIPE-COUNT 1- PIPE-ENTRY STAGED-RES @ {: res:n :}
+   res RES-PG@ LIB-CLEAR
+   pg res RES-PG!
+   p PIPE-COUNT p PIPE-FAILED ! ;
+
+
+: OUT-OF-STEP ( ^pipe -- )   PIPE-SLOT @ PIPE-LOST ;
+
+
+: LEAVE-PIPELINE ( ^pipe -- ) {: p :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot CONN-PG@ LIB-EXIT-PIPELINE 0= if slot PIPE-LOST then
+   construct exchange-event done slot MOVE-EXCHANGE
+   construct pipe-phase synced p PIPE-PHASE ! ;
+
+
+\ OUT-OF-STEP runs only when libpq answers against its own pipeline order.
+FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
+   IN reading  NEXT-ANSWER
+      kept     -            >reading
+      aborted  -            >skipping
+      ended    STORE        NEXT-HEAD
+      sync     OUT-OF-STEP  >reading
+   IN skipping  NEXT-ANSWER
+      kept     OUT-OF-STEP  >skipping
+      aborted  OUT-OF-STEP  >skipping
+      ended    SKIP         NEXT-HEAD
+      sync     OUT-OF-STEP  >skipping
+   IN syncing  NEXT-ANSWER
+      kept     -            >failing
+      aborted  OUT-OF-STEP  >syncing
+      ended    OUT-OF-STEP  >syncing
+      sync     -            >synced
+   IN failing  NEXT-ANSWER
+      kept     OUT-OF-STEP  >failing
+      aborted  OUT-OF-STEP  >failing
+      ended    -            >failing
+      sync     SYNC-FAILED  >synced
+   FINAL synced  LEAVE-PIPELINE
+;DEFINE
+
+
+\ The slot's result goes to a scope of its own, which retires it.
+: HAND ( R ^pipe n origin [ R origin PG:result -- R PG:result ] -- R )
+   {: p idx:n o:origin body :}
+   p idx PIPE-ENTRY {: st :}
+   st STAGED-RES @ {: res:n :}
+   res RES-PG@ p PIPE-HANDLE @ NAMED-SLOT res FILL-RES-SLOT {: raw:n :}
+   NO-RES st STAGED-RES !
+   raw [: o swap body execute ;] RESULT-SCOPE ;
+
+
+: DELIVER ( R ^pipe [ R origin PG:result -- R PG:result ] -- R )
+   {: p body :}
+   p PIPE-COUNT {: k:n :}
+   p PIPE-FAILED @ {: failed:n :}
+   failed k = if p k 1- PG-ORIGIN:SYNC body HAND exit then
+   failed NO-FAILURE <> if
+      p failed failed PG-ORIGIN:STATEMENT body HAND exit
+   then
+   k 0 ?do p i i PG-ORIGIN:STATEMENT body HAND loop ;
+
+
+: RETIRE-RESERVED ( ^pipe -- ) {: p :}
+   p PIPE-STAGED @ NULL-PTR = if exit then
+   p PIPE-COUNT 0 ?do
+      p i PIPE-ENTRY STAGED-RES @ {: res:n :}
+      res NO-RES <> if res CLEAR-SLOT then
+   loop ;
+
+
+\ `piped` closes the connection with no cancel, which would wait on the server.
+: PIPE-END ( ^pipe -- ) {: p :}
+   p PIPE-HANDLE @ LIVE? if
+      p PIPE-SLOT @ {: slot:n :}
+      p PIPE-PHASE @ MATCH pipe-phase
+         preparing OF slot ARENA-RELEASE ENDOF
+         piped OF slot FINISH-SLOT ENDOF
+         synced OF ENDOF
+      ;MATCH
+   then
+   p RETIRE-RESERVED
+   p PIPE-STAGED @ VEC:DELETE
+   p PIPE-OFFSETS @ VEC:DELETE ;
+
+
+: RUN-PIPE
+   ( R ^pipe connection ^VEC:vector<statement>
+     [ R origin PG:result -- R PG:result ] -- R )
+   {: p handle:connection v body :}
+   NO-FAILURE p PIPE-FAILED !
+   [: p handle v PIPE-OPEN
+      p PIPE-COUNT 0<> if
+         p PIPE-SEND
+         p p NEXT-HEAD DRAIN-PIPE
+         p body DELIVER
+      then ;]
+   [: p PIPE-END ;] finally ;
+
+public
+
+
+\ WITH-PIPELINE runs the statements in order in libpq's pipeline mode, text
+\ in and out, behind one Sync: after an error PostgreSQL skips every later
+\ statement up to the Sync, which commits an implicit transaction and leaves
+\ an explicit one open, aborted after an error; an empty statement, or one
+\ of only blanks or a comment, is no error. A result is reserved for every
+\ statement first: short capacity, a parameter libpq cannot take or more than
+\ 65535 in a statement throw before anything is sent; no statements send
+\ nothing. Parameters staged on the connection and never sent are dropped.
+\ Once the Sync's result has come and pipeline mode is left, the body runs on
+\ each statement's result in order, or only on the first error, a
+\ statement's or one the Sync reported, as a deferred constraint at an
+\ implicit commit. The connection's DEADLINE! bound covers the whole
+\ exchange. A throw, a lost connection or the deadline before the Sync's
+\ result closes the connection, sending no cancel and waiting for nothing.
+\ A COPY statement closes the connection, E-EXEC with REJECTED$ naming 0A000:
+\ libpq hands its COPY result in pipeline mode though it does not allow COPY
+\ there. The statements around a COPY TO STDOUT may still run and commit.
+: WITH-PIPELINE
+   ( R connection ^VEC:vector<statement>
+     [ R origin PG:result -- R PG:result ] -- R )
+   {: handle:connection v body :}
+   [type] pipe [: handle v body RUN-PIPE ;] MEM:WITH-RECORD ;
+
+
 \ WITH-SCRIPT runs several statements on the simple-query protocol, the only one
-\ that takes them; pending parameters are E-STATEMENT.
+\ that takes them; parameters staged and never sent are dropped.
 
 \ The script is one implicit transaction: a failure rolls it back, stops it and
 \ is the outcome, else the last result is, or a COPY TO STDOUT's.
@@ -2384,13 +2784,13 @@ public
 
 \ WITH-DESCRIPTION prepares a text as the unnamed statement and describes it
 \ without running it: the result answers COLS, NAME$ and OID and has no rows. A
-\ rejected prepare is the body's result, with its `failed` outcome. A pending
-\ parameter list is E-STATEMENT.
+\ rejected prepare is the body's result, with its `failed` outcome. A list
+\ staged and never sent is dropped.
 : WITH-DESCRIPTION ( R connection str [ R PG:result -- S PG:result ] -- S )
    {: handle:connection s:str body :}
    handle OP-SLOT {: slot:n :}
    slot OP-DEADLINE {: deadline:n :}
-   slot PARAM-N@ 0 <> if E-STATEMENT throw then
+   slot RESET-STAGED
    slot s" " s PREPARE-SEND
    slot deadline WAIT-QUERY {: prepared:n :}
    prepared RESULT-SLOT {: res:n :}
