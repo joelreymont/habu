@@ -5441,15 +5441,45 @@ variable COUNTED-U
 : OLLAMA-DIMS ( n -- n ) {: d:n :} d 60000 OLLAMA-AT d ;
 
 
-\ A held embedding reply ends the call at its 300 ms deadline, within 2 s.
+\ With RESEND-WAIT! on, a held embedding reply ends the call at its 300 ms
+\ deadline, within 2 s, E-TIMEOUT after its one send, with no rest.
 2000000000 constant DEADLINE-NS
 : DEADLINE-ENDS ( -- )
    3 300 OLLAMA-AT
+   60000 M MODEL:RESEND-WAIT!
    s" hold" INPUTS
+   RESEND-MARK
    mono-ns {: t0:n :}
-   EMBED-CODE MODEL:E-TRANSPORT = ASSERT
+   M MODEL:START-EMBED
+   SERVE-SETTLED ASSERT
+   AWAIT-CODE MODEL:E-TIMEOUT = ASSERT
    mono-ns t0 - DEADLINE-NS < ASSERT
-   MODEL-PEER:AWAIT-HOLD ;
+   SENDS-SINCE 1 = ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   0 M MODEL:RESEND-WAIT! ;
+
+
+\ With RESEND-WAIT! on, an embedding whose connection is refused rests, is
+\ sent again and rests again; a CANCEL then lands it E-CANCELLED.
+: REFUSED-RESTS ( -- )
+   SB-RESET s" http://127.0.0.1:" SB-APPEND CLOSED-PORT FMT:SB-INT
+   s" /api/embed" SB-APPEND
+   SB$ s" bge-m3:567m" IDENTITY$ 3 60000 M MODEL:OLLAMA!
+   1 M MODEL:RESEND-WAIT!
+   s" one" INPUTS
+   M MODEL:START-EMBED
+   SERVE-TO-REST
+   M MODEL:RESEND-DUE {: due:n :}
+   begin M MODEL:RESEND-DUE due = while
+      M MODEL:SERVE drop SERVE-PAUSE
+   repeat
+   SERVE-TO-REST
+   M MODEL:RESEND-DUE due > ASSERT
+   M MODEL:CANCEL ASSERT
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   0 M MODEL:RESEND-WAIT!
+   3 OLLAMA-DIMS drop ;
 
 
 \ A rejected OLLAMA! keeps the configured endpoint.
@@ -5474,6 +5504,7 @@ variable COUNTED-U
    EMBED-CODE MODEL:E-CAPACITY = ASSERT
    M MODEL:HTTP-STATUS 400 = ASSERT
    DEADLINE-ENDS
+   REFUSED-RESTS
    0 [: OLLAMA-DIMS ;] CODE-OF MODEL:E-CONFIG = ASSERT ;
 
 

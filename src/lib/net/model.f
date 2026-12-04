@@ -146,7 +146,7 @@ public
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or INPUT+ was given an input past INPUT-MAX"
    ERROR:CODE E-CAPACITY
--9703 s" the transfer failed or ran past its time limit, or its stream ended before the response did, and the provider may still finish and bill the response"
+-9703 s" the transfer failed, or ran past its time limit before its request went out, or its stream ended before the response did, and the provider may still finish and bill the response"
    ERROR:CODE E-TRANSPORT
 -9704 s" the provider answered a status other than 200, or a failed response's error code, that no other MODEL code names"
    ERROR:CODE E-HTTP
@@ -162,6 +162,8 @@ public
    ERROR:CODE E-UNAVAILABLE
 -9712 s" the provider cannot serve the request at the service tier it names for now (error code flex_unavailable) and generated nothing: TIER-RESEND! sends such a call again"
    ERROR:CODE E-TIER
+-9713 s" the request went out and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
+   ERROR:CODE E-TIMEOUT
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens; INPUT-MAX bounds an Ollama call too.
 \ The most inputs one EMBED call takes.
@@ -406,8 +408,9 @@ CAST: >RECEIPT ( ^u8 -- ^receipt )
 33 constant DOUBLINGS-MAX
 \ The longest wait a Retry-After is given.
 900 constant RETRY-SECONDS-MAX
-\ A chat, count or compaction send past this ends E-TRANSPORT, curl 28; the
-\ longest measured took 11 minutes. Silence ends none, as a model may reason.
+\ A chat, count or compaction send past this ends curl 28, E-TIMEOUT once its
+\ request went out; the longest measured took 11 minutes. Silence ends none,
+\ as a model may reason.
 1800 constant SEND-SECONDS
 \ A chat, count or compaction connect (DNS, TCP, TLS) past this ends E-TRANSPORT.
 60 constant CONNECT-SECONDS
@@ -3114,6 +3117,17 @@ STRUCTURE gauge
       some OF ENDOF
    ;MATCH ;
 
+\ CURLE_OPERATION_TIMEDOUT: a send or connect ran past its bound.
+28 constant CURL-TIMEOUT
+
+\ The fault of a transfer that failed with libcurl's code n: E-TIMEOUT when
+\ it ran past its bound once its request went out, else E-TRANSPORT.
+: TRANSFER-FAULT ( n ^call -- n )
+   {: rc:n c :}
+   rc CURL-TIMEOUT <> if E-TRANSPORT exit then
+   c RECEIPT RECEIPT-SENT-BYTES @ 0= if E-TRANSPORT exit then
+   E-TIMEOUT ;
+
 \ Keeps the transfer's status, reply and Retry-After, read before the handle
 \ is cleaned up; throws the fault of a cut or failed exchange or a rejected
 \ reply.
@@ -3127,7 +3141,7 @@ STRUCTURE gauge
    cut if E-CANCELLED throw then
    fault 0<> if c FAULT-TEXT-BUF BUFFER$ fault REASON:THROW then
    rc c LEDGER LEDGER-TRANSPORT !
-   rc 0<> if E-TRANSPORT throw then
+   rc 0<> if rc c TRANSFER-FAULT throw then
    c CALL-HANDLE CURL:RETRY-AFTER c RETRY-AFTER!
    status CURL:HTTP-STATUS>N 200 <> if
       c FAILED-BODY {: body :}
@@ -4843,7 +4857,7 @@ private
    then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
    rc 0<> if rc CURL+ then
-   code E-TRANSPORT = if c CONNECTION+ then ;
+   code E-TRANSPORT = code E-TIMEOUT = or if c CONNECTION+ then ;
 
 
 \ The count of each event type the stream carried, its added output items by
@@ -5689,10 +5703,11 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
 public
 
 \ Whether fault n of the call is one RESEND-WAIT! rests: the provider away
-\ (E-UNAVAILABLE), a failed or timed-out transfer (E-TRANSPORT), a rejected key
-\ (E-KEY), an unknown model (E-CONFIG with HTTP status 404), or the key
-\ store's SECRET:E-CONFIG, E-ACCESS or E-UNAVAILABLE from the key read at
-\ dispatch.
+\ (E-UNAVAILABLE), a transfer that failed or timed out before its request
+\ went out (E-TRANSPORT), a rejected key (E-KEY), an unknown model (E-CONFIG
+\ with HTTP status 404), or the key store's SECRET:E-CONFIG, E-ACCESS or
+\ E-UNAVAILABLE from the key read at dispatch. A send whose reply did not end
+\ within its bound once its request went out (E-TIMEOUT) is not sent again.
 : RESENDS? ( n ^call -- bool )
    {: code:n c :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code E-KEY = or

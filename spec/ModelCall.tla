@@ -32,6 +32,15 @@ Tiered == Calls
 
 ASSUME Tiered \subseteq Calls
 
+(* Silent is the calls whose sends may end silent: the request went out    *)
+(* and the reply did not end within the send's bound, which lands the call *)
+(* E-TIMEOUT, outside RESENDS?'s class and never E-TIER (TRANSFER-FAULT).  *)
+(* Every call, unless a run's configuration sets this definition:          *)
+(* ModelCall-two.cfg, whose calls never rest, sets it empty.               *)
+Silent == Calls
+
+ASSUME Silent \subseteq Calls
+
 (* tier is the call's TIER-MACHINE state, kept in its receipt; tierOut,    *)
 (* whether its landed send ended E-TIER with TIER-SENSE's other conditions *)
 (* holding (TIER-RESEND! on, a tier named, its record kept); at resuming,  *)
@@ -45,7 +54,8 @@ ASSUME Tiered \subseteq Calls
 (* its key read failed, its fault is in RESENDS?'s class with RESEND-WAIT! *)
 (* on, and its record is kept. It holds through the rest the send begins,  *)
 (* as the receipt does, until the next send is claimed; rests, how many    *)
-(* times this start has rested. A send outside the class                   *)
+(* times this start has rested; timeout, whether its landed send ended     *)
+(* E-TIMEOUT, until the next send is claimed. A send outside the class     *)
 (* steps as out = FALSE. due, whether the call is resting or held:         *)
 (* RECEIPT-DUE is not 0. Time and the window are not modelled: a resting   *)
 (* call may be found due, and a held one its window clear, at any SERVE or *)
@@ -83,8 +93,8 @@ Requests == {"none", "waiting", "chunk", "response", "failed"}
 Answered == {"chunk", "response", "failed"}
 Tiers == {"preferred", "resuming", "standard", "done"}
 Steps == {"sending", "begun", "resting", "resuming", "held", "done"}
-Rests == [step : Steps, out : BOOLEAN, rests : 0..MaxRests]
-Sending == [step |-> "sending", out |-> FALSE, rests |-> 0]
+Rests == [step : Steps, out : BOOLEAN, timeout : BOOLEAN, rests : 0..MaxRests]
+Sending == [step |-> "sending", out |-> FALSE, timeout |-> FALSE, rests |-> 0]
 (* MaxRests bounds the rests of one start as MaxStarts bounds the starts: *)
 (* past it every send lands outside RESENDS?'s class.                      *)
 CanRest(c) == resend[c].rests < MaxRests
@@ -167,7 +177,7 @@ TypeOK ==
     /\ req \in [Calls -> Requests]
     /\ left \in [Calls -> 0..MaxChunks]
     /\ held \in [Calls -> BOOLEAN]
-    /\ ends \in [Calls -> {"ok", "fail"}]
+    /\ ends \in [Calls -> {"ok", "fail", "silent"}]
     /\ wroteFreed \in BOOLEAN
     /\ wokeEnded \in BOOLEAN
     /\ rule \in BOOLEAN
@@ -234,7 +244,7 @@ CancelMark(c) == rec' = [rec EXCEPT ![c] = Marked(c)]
 (* NEXT-ARM: a done record with nothing held answers at once. *)
 ArmFor(c, r) ==
     IF r = "done" /\ ~held[c]
-    THEN IF ends[c] = "fail" THEN "failed" ELSE "response"
+    THEN IF ends[c] = "ok" THEN "response" ELSE "failed"
     ELSE "waiting"
 
 (* What a receive that throws leaves of the read and the record, as        *)
@@ -290,9 +300,10 @@ TakeFault(c) == \E t \in Throws(c) : FaultAs(c, t)
 (* and only when the call was not cut: whether it does is chosen here, and *)
 (* so are the land machine's ending, kept in the receipt (served, rejected  *)
 (* or failed; E-TIER is failed), and whether a failed send lands a fault   *)
-(* RESEND-WAIT! rests. A served or rejected send's journal put may fail;    *)
-(* its fault becomes the outcome, which REST-OUT? does not rest and        *)
-(* TIER-OUT? does not send again (t => e = "failed").                      *)
+(* RESEND-WAIT! rests. A silent end not cut lands failed E-TIMEOUT, which  *)
+(* neither rests nor is E-TIER. A served or rejected send's journal put    *)
+(* may fail; its fault becomes the outcome, which REST-OUT? does not rest  *)
+(* and TIER-OUT? does not send again (t => e = "failed").                  *)
 Take(c) ==
     \/ /\ req[c] = "chunk"
        /\ \/ /\ req' = [req EXCEPT ![c] = ArmFor(c, rec[c])]
@@ -308,15 +319,19 @@ Take(c) ==
        /\ transport' = [transport EXCEPT ![c] = FALSE]
        /\ lc' = [lc EXCEPT ![c] = "landed"]
        /\ ecan' = [ecan EXCEPT ![c] = cancelled[c]]
-       /\ \E t \in IF cancelled[c] \/ c \notin Tiered THEN {FALSE}
+       /\ LET timeout == ends[c] = "silent" /\ ~cancelled[c] IN
+          \E t \in IF cancelled[c] \/ c \notin Tiered \/ timeout THEN {FALSE}
                    ELSE BOOLEAN,
              e \in IF cancelled[c] THEN {"cut", "cut-failed"}
+                   ELSE IF timeout THEN {"failed"}
                    ELSE {"served", "rejected", "failed"} :
-          \E o \in IF e = "failed" /\ CanRest(c) THEN BOOLEAN ELSE {FALSE} :
+          \E o \in IF e = "failed" /\ CanRest(c) /\ ~timeout
+                   THEN BOOLEAN ELSE {FALSE} :
              /\ t => e = "failed"
              /\ ~(t /\ o)
              /\ tierOut' = [tierOut EXCEPT ![c] = t]
-             /\ resend' = [resend EXCEPT ![c].out = o]
+             /\ resend' = [resend EXCEPT ![c].out = o,
+                                          ![c].timeout = timeout]
        /\ UNCHANGED <<rest, held>>
     \/ TakeFault(c)
 
@@ -501,7 +516,8 @@ Claim(c) ==
     /\ rest' = [rest EXCEPT ![c] = "reading"]
     /\ held' = [held EXCEPT ![c] = FALSE]
     /\ sent' = [sent EXCEPT ![c] = TRUE]
-    /\ \E e \in {"ok", "fail"}, n \in 0..MaxChunks, r \in {"claimed", "done"} :
+    /\ \E e \in IF c \in Silent THEN {"ok", "fail", "silent"} ELSE {"ok", "fail"},
+          n \in 0..MaxChunks, r \in {"claimed", "done"} :
           /\ r = "done" => n = 0
           /\ ends' = [ends EXCEPT ![c] = e]
           /\ left' = [left EXCEPT ![c] = n]
@@ -581,7 +597,8 @@ Dispatch(c) ==
                                      ends, sent>>
                  ELSE \/ /\ Claim(c)
                          /\ resend' = [resend EXCEPT ![c].step = "sending",
-                                                      ![c].out = FALSE]
+                                                      ![c].out = FALSE,
+                                                      ![c].timeout = FALSE]
                          /\ SentOn(c, f, h, b)
                          /\ UNCHANGED ecan
                       \/ \E e \in IF k = "held" THEN {"unsent"}
@@ -1303,7 +1320,7 @@ Deliver(c) ==
           /\ req' = [req EXCEPT ![c] = "chunk"]
        \/ /\ rec[c] = "done"
           /\ ~held[c]
-          /\ req' = [req EXCEPT ![c] = IF ends[c] = "fail" THEN "failed" ELSE "response"]
+          /\ req' = [req EXCEPT ![c] = IF ends[c] = "ok" THEN "response" ELSE "failed"]
           /\ UNCHANGED <<held, wroteFreed>>
     /\ Wake
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
@@ -1313,7 +1330,7 @@ Deliver(c) ==
 (* STREAM-FINISH, then SETTLE: a streamed record is not woken here. *)
 Finish(c) ==
     /\ rec[c] = "running"
-    /\ (left[c] = 0 /\ ~held[c]) \/ ends[c] = "fail"
+    /\ (left[c] = 0 /\ ~held[c]) \/ ends[c] /= "ok"
     /\ rec' = [rec EXCEPT ![c] = "done"]
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, hints, halted, deferred, unwound, req, left, held,
@@ -1503,6 +1520,12 @@ NoHaltedSend ==
           /\ (~Sends(c) /\ Sends(c)' /\ opc'[4] \in {"rest", "held"})
                  => ~Pending
           /\ (tier[c] = "preferred" /\ tier'[c] = "resuming") => ~Pending]_vars
+
+(* A send that ended E-TIMEOUT is the last of its start: no rest, tier    *)
+(* resend or held send of the call begins until the next START.            *)
+SilentEnds ==
+    [][\A c \in Calls :
+          (resend[c].timeout /\ Sends(c)') => opc'[4] = "new"]_vars
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 
