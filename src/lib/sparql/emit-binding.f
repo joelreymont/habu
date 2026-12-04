@@ -537,12 +537,20 @@ private
 \ the terms its other part's shape does not.
 : TERM-PART? ( ^spread -- bool ) LAST-PART SPREAD-PART-SHAPE @ 0< ;
 
-\ Appends the part's value: its sql where set, else its column under alias.
+\ Each part of the spread, where there is one, copies n bytes.
+: SET-PART-COPIES ( n ^spread -- )
+   {: k:n sp:^ :}
+   sp NULL-PTR = if exit then
+   sp PART-COUNT 0 ?do k sp i PART-AT SPREAD-PART-COPIES ! loop ;
+
+\ Appends the part's value: its sql where set, else its column under
+\ alias, with the copies behind it.
 : +PART-UNDER ( ^rel ^spread-part str -- )
    {: v:^ p:^ alias:str :}
    p SPREAD-PART-SQL @ {: sql:^ :}
    sql NULL-PTR <> if v sql +SPLICE exit then
-   v alias +SQL v s" ." +SQL v p SPREAD-PART-TEXT @ +SQL ;
+   v alias +SQL v s" ." +SQL v p SPREAD-PART-TEXT @ +SQL
+   p SPREAD-PART-COPIES @ v REL-COPIES +! ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )

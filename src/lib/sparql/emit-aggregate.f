@@ -210,7 +210,7 @@ private
    plan TREE e VARIABLE? if plan r e VAR-SHAPE exit then
    plan PLAN-SCOPE @ {: outer:^ :}
    plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
-   plan e VALUE-SHAPE outer plan PLAN-SCOPE ! ;
+   plan e FORM-SHAPE-OF outer plan PLAN-SCOPE ! ;
 
 : +VALUE-OVER ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ e:n :}
@@ -252,7 +252,8 @@ private
    plan PLAN-SCOPE @ {: outer:^ :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
    plan PLAN-SCOPE !
-   plan e VALUE-SPREAD? if plan e VALUE-OF BINDING-SPREAD @
+   plan e FORM-OF FORM-ROOTS @ NULL-PTR <>
+   if plan e VALUE-OF BINDING-SPREAD @
    else NULL-PTR then outer plan PLAN-SCOPE ! ;
 
 : +PART-FIELD ( ^plan ^rel ^spread-part str str -- )

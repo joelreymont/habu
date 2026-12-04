@@ -91,6 +91,7 @@ STRUCTURE leaf DERIVE addr
       p SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
       p SPREAD-PART-TEXT @ c SPREAD-PART-TEXT !
       p SPREAD-PART-SQL @ c SPREAD-PART-SQL !
+      p SPREAD-PART-COPIES @ c SPREAD-PART-COPIES !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
    sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;

@@ -3081,18 +3081,26 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" '12a'" s" " s" 12" INTEGER-OF
    16383 true NINES  16384 false NINES ;
 
-\ ?nope remains unbound to force generic evaluation of the reference
-\ expressions without changing their answers. An evaluated BIND keeps
-\ the value its settled IF chose after dropping what it read.
+\ Each reference expression takes the generic call named after it, forced
+\ by an unbound ?nope or a volatile IF(RAND() < 2, ?v, ?v) of an earlier
+\ argument ?v, without changing its answers; a COALESCE of native
+\ arguments and ?nope takes none. An evaluated BIND keeps the value its
+\ settled IF chose after dropping what it read.
 : SELECTED-FORMS ( -- )
    s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
-   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) }"
    s" coalesce(sparql_test." GENERIC-ALIKE
    s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
-   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) }"
    s" coalesce(sparql_test." GENERIC-ALIKE
    s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x) AS ?z)"
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z)"
+   s" coalesce(sparql_test." GENERIC-ALIKE
+   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) }"
+   s" coalesce(sparql_test." GENERIC-ALIKE
    s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x, ?nope) AS ?z)"
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z)"
    s" coalesce(sparql_test." GENERIC-ALIKE
    s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:93 ?y BIND(IF(?x > 2, ?x, ?y) AS ?z) }"
    s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:93 ?y BIND(IF(?x > 2, ?x, COALESCE(?y, ?nope)) AS ?z) }"
@@ -3139,7 +3147,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:89 ?x } GROUP BY ?s HAVING(SAMPLE(?x) > '2020-06-01T12:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a"
    false s" sparql.relation( sparql.order(" TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(?x) > 'a') ORDER BY ?a"
+   s" SELECT ?s (SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) > 'a') ORDER BY ?a"
+   s" any_value(coalesce(" GENERIC-IN-ORDER
    s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'a') ORDER BY ?a"
+   s" SELECT ?s (SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) > 'a') ORDER BY ?a"
    s" any_value(coalesce(" GENERIC-IN-ORDER
    s" SELECT ?s (GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|') AS ?c) WHERE { ?s t:98 ?x } GROUP BY ?s HAVING(STRLEN(GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|')) > 3) ORDER BY ?c"
    false s" sparql.term(coalesce( sparql.order(" TYPED-IN-ORDER
@@ -3160,7 +3171,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s (SAMPLE(?x) AS ?a) (MIN(?x) AS ?lo) WHERE { { ?s t:89 ?x FILTER(?s != t:2) } UNION { ?s t:89 ?x FILTER(?s != t:3) } } GROUP BY ?s HAVING(MIN(?x) > '2020-06-01T00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a ?s"
    false s" sparql.min( sparql.relation( sparql.order(" TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(?x) > 'b') ORDER BY ?a"
-   s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'b') ORDER BY ?a"
+   s" SELECT ?s (SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) > 'b') ORDER BY ?a"
    s" any_value(coalesce(" GENERIC-IN-ORDER
    s" SELECT ?p (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s ?p ?x } GROUP BY ?p HAVING(COUNT(DISTINCT ?x) > 3) ORDER BY ?d ?p"
    false s" sparql.number(count( sparql.relation(" TYPED-IN-ORDER
@@ -3187,12 +3198,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY DESC(?z)"
    false ORDER-TYPED
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o, IF(RAND() < 2, ?x, ?x)) AS ?z) } ORDER BY DESC(?z)"
+   s" coalesce(sparql_test." ORDER-GENERIC
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o, ?nope) AS ?z) } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o, IF(RAND() < 2, ?x, ?x)) AS ?z) } ORDER BY DESC(?z)"
    s" coalesce(sparql_test." ORDER-GENERIC
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e) AS ?z) } ORDER BY ?z"
    true ORDER-TYPED
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e) AS ?z) } ORDER BY DESC(?z)"
-   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e, ?nope) AS ?z) } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:94 ?d } UNION { ?s t:88 ?e } UNION { ?q t:87 ?t } BIND(COALESCE(?x, ?d, ?e, IF(RAND() < 2, ?x, ?x)) AS ?z) } ORDER BY DESC(?z)"
    s" coalesce(sparql_test." ORDER-GENERIC
    s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 1, ?w, ?x) AS ?z) } ORDER BY DESC(?z) ?s"
    false ORDER-TYPED
@@ -3202,17 +3216,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:87 ?t OPTIONAL { ?s t:77 ?x } } ORDER BY ?x ?s"
    true ORDER-TYPED
    s" SELECT ?s ?x WHERE { ?s t:77 ?x } ORDER BY DESC(?x) ?s"
-   s" SELECT ?s ?x WHERE { ?s t:77 ?x } ORDER BY DESC(COALESCE(?x, ?nope)) ?s"
+   s" SELECT ?s ?x WHERE { ?s t:77 ?x } ORDER BY DESC(COALESCE(?x, IF(RAND() < 2, ?x, ?x))) ?s"
    s" sparql.order(coalesce(" ORDER-GENERIC
    s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY DESC(?w) ?s"
    true ORDER-TYPED
    s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY ?w ?s"
-   s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY COALESCE(?w, ?nope) ?s"
+   s" SELECT ?s ?w WHERE { ?s t:76 ?w } ORDER BY COALESCE(?w, IF(RAND() < 2, ?w, ?w)) ?s"
    s" sparql.order(coalesce(" ORDER-GENERIC
    s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, ?w) AS ?z) } } ORDER BY ?z"
    false ORDER-TYPED
    s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, ?w) AS ?z) } } ORDER BY DESC(?z)"
-   s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, COALESCE(?w, ?nope)) AS ?z) } } ORDER BY DESC(?z)"
+   s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, COALESCE(?w, IF(RAND() < 2, ?w, ?w))) AS ?z) } } ORDER BY DESC(?z)"
    s" coalesce(sparql_test." ORDER-GENERIC ;
 
 \ The query's statements on both descriptions fail alike past the byte
@@ -3798,6 +3812,91 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ A union carries constants beside its native column, and answers DISTINCT
 \ and joins as terms would, one its shape's `values` leave out included.
 : CARRIED-CONSTANTS ( -- ) [: CARRIED-CONSTANTS-IN ;] ARENA:WITH ;
+
+: HELD-ALIKE-IN ( str str str ^ARENA:arena -- )
+   {: q:str g:str call:str a:^ :}
+   q g call false false a HELD-STORE false a GENERIC-ON ;
+
+\ GENERIC-ON on held, the value's entries without their `only`: ?o is a
+\ spread of a number and a text column, unbound for t:40.
+: HELD-ALIKE ( str str str -- ) [: HELD-ALIKE-IN ;] ARENA:WITH ;
+
+\ Each expression decided one native form answers as its generic form
+\ does: without the shapes' types, with a computed spread or a volatile
+\ IF before a COALESCE's last argument, or with an IF's test unsettled.
+: CHOICE-FORMS ( -- )
+   s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(STR(?w), '') AS ?k) }"
+   false s" sparql.str(" TYPED
+   s" SELECT ?s ?o WHERE { ?s t:84 ?o BIND(STR(?o) AS ?x) FILTER(?x != 'd') }"
+   s" SELECT ?s ?o WHERE { ?s t:84 ?o BIND(STR(COALESCE(IF(BOUND(?o), ?o, ?nope), 'z')) AS ?x) FILTER(?x != 'd') }"
+   s" sparql.equal(" HELD-ALIKE
+   s" SELECT ?s ?c WHERE { ?s t:96 ?x BIND(CONCAT(SUBSTR(STR(?s), 1, 10), 'x') AS ?c) }"
+   false s" sparql.str( sparql.substr(" TYPED
+   s" SELECT ?s WHERE { ?s t:96 ?x FILTER(CONTAINS(SUBSTR(STR(?s), 5, 6), 'st:1')) }"
+   false s" sparql.contains( sparql.substr(" TYPED
+   s" SELECT ?s ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(CONCAT(IF(BOUND(?w), STR(?w), STR(?s)), 'x') AS ?c) }"
+   false s" sparql.str(" TYPED
+   s" SELECT ?s WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(CONTAINS(IF(BOUND(?w), STR(?w), STR(?s)), 'st:3')) }"
+   false s" sparql.contains( sparql.str(" TYPED
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(IF(BOUND(?o), IF(BOUND(?o), ?o, ?s), ?s) AS ?a) }"
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(IF(BOUND(?o), IF(BOUND(?o), COALESCE(IF(BOUND(?o), ?o, ?nope), 'z'), ?s), ?s) AS ?a) }"
+   s" coalesce((CASE" HELD-ALIKE
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(COALESCE(?o, COALESCE(?o, ?s), 'z') AS ?a) }"
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(COALESCE(IF(BOUND(?o), ?o, ?nope), COALESCE(?o, ?s), 'z') AS ?a) }"
+   s" coalesce((CASE" HELD-ALIKE
+   s" SELECT ?s ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(?w < 'm' AS ?b) }"
+   false s" sparql.relation(" TYPED
+   \ A constant keeps its exact term in a choice.
+   s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, '01'^^<http://www.w3.org/2001/XMLSchema#integer>) AS ?k) }"
+   s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(IF(RAND() < 2, ?w, ?w), '01'^^<http://www.w3.org/2001/XMLSchema#integer>) AS ?k) }"
+   s" coalesce((CASE" GENERIC-ALIKE
+   s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, 'a'@en) AS ?k) }"
+   s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(IF(RAND() < 2, ?w, ?w), 'a'@en) AS ?k) }"
+   s" coalesce((CASE" GENERIC-ALIKE
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(IF(BOUND(?o), ?o, ?none) AS ?a) }"
+   s" SELECT ?s ?a WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(IF(BOUND(?o), COALESCE(IF(BOUND(?o), ?o, ?nope), 'z'), ?none) AS ?a) }"
+   s" coalesce((CASE" HELD-ALIKE
+   \ The branch an IF leaves unselected would error.
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x BIND(IF(isNumeric(?x), ?x, 1/0) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x BIND(IF(isNumeric(COALESCE(?x, ?nope)), ?x, 1/0) AS ?z) }"
+   s" sparql.arithmetic(" GENERIC-ALIKE ;
+
+: ROOTED-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" [" out VEC:APPEND
+   EDGE-NUMBERS s" 97" s" number" out +EDGE s" ," out VEC:APPEND
+   EDGE-STRINGS s" 96" s" string" out +EDGE
+   s" 2" s" 24" s" {'type':'uri','value':'urn:test:3'}" out +CONSTANT-EDGE
+   s" 1" s" 25" s" {'type':'literal','value':'a'}" out +CONSTANT-EDGE
+   s" 1" s" 26" s" {'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#double'}"
+   out +CONSTANT-EDGE
+   s" ]" out VEC:APPEND out $ a UNQUOTE ;
+
+: ROOTED-CHOICES-IN ( ^ARENA:arena -- )
+   {: a:^ :} TYPED-SQL a ROOTED-SOURCES a SOURCES-STORE {: store:^ :}
+   s" SELECT DISTINCT ?x ?k WHERE { ?x t:96 ?w BIND(IF(?w = 'z', ?x, t:3) AS ?k) ?k t:97 ?n }"
+   s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:2'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT DISTINCT ?x ?y WHERE { ?x t:96 ?w BIND(IF(?w = 'z', 4, 0.1) AS ?k) ?y t:97 ?k }"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:2'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:3'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT DISTINCT ?x ?y WHERE { ?x t:97 ?n OPTIONAL { ?x t:96 ?w FILTER(?w = 'z') } ?z t:25 ?c BIND(COALESCE(?w, ?c) AS ?k) ?y t:96 ?k }"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:2'}},{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:6'},'y':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:7'},'y':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:8'},'y':{'type':'uri','value':'urn:test:1'}}]}}"
+   store a EXPECT-ON drop
+   \ The inner IF's test is settled: ?w's shape holds xsd:string alone.
+   s" SELECT DISTINCT ?x ?k WHERE { ?x t:96 ?w BIND(IF(?w = 'z', ?x, IF(DATATYPE(?w) = <http://www.w3.org/2001/XMLSchema#string>, t:3, ?x)) AS ?k) ?k t:97 ?n }"
+   s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:2'}}]}}"
+   store a EXPECT-ON drop
+   \ ?d, bound to a term no root holds, and ?c, bound to one a root holds,
+   \ are known terms alike but for that.
+   s" SELECT DISTINCT ?x ?k WHERE { ?x t:97 ?n OPTIONAL { ?x t:26 ?d } OPTIONAL { ?x t:24 ?c } BIND(COALESCE(?d, ?c, ?x) AS ?k) ?k t:97 ?m }"
+   s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:6'},'k':{'type':'uri','value':'urn:test:6'}},{'x':{'type':'uri','value':'urn:test:7'},'k':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:8'},'k':{'type':'uri','value':'urn:test:8'}}]}}"
+   store a EXPECT-ON drop ;
+
+\ A choice of a term some root holds, a constant or a variable bound to
+\ one, answers as the generic choice: a spread joins on its root part.
+: ROOTED-CHOICES ( -- ) [: ROOTED-CHOICES-IN ;] ARENA:WITH ;
 
 \ The query of ?s, ?k and use u of ?k bound as ?r after pattern g.
 : BIND-QUERY ( str str ^ARENA:arena -- str )
@@ -5054,6 +5153,7 @@ TYPED-VARIABLE DRAWS PROP:config
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
    SELECTED-FORMS
+   CHOICE-FORMS ROOTED-CHOICES
    BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES

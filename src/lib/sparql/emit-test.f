@@ -3161,7 +3161,7 @@ HEAVY-SLICE-READ
    s" COALESCE of a numeric and a text column is a spread" T-LABEL
    s" SELECT ?z WHERE { ?s <urn:w> ?x OPTIONAL { ?s <urn:n> ?y } BIND(COALESCE(?y, ?x) AS ?z) }"
    TYPED-STORE al PAIR-SQL {: co:str :}
-   co s" (CASE WHEN (t1.o IS NOT NULL) THEN NULL WHEN (t2.o IS NOT NULL) THEN t2.o END) AS v3_0"
+   co s" (CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE t2.o END) AS v3_0"
    STR:COUNT-SUB 1 T=
    co s" COALESCE(t.num_term(t3.v3_0),t.txt_term(t3.v3_1))" STR:COUNT-SUB 1 T=
    s" IF of a numeric and a text column is a spread" T-LABEL
@@ -3194,6 +3194,71 @@ HEAVY-SLICE-READ
    TYPED-STORE al PAIR-SQL
    s" (jsonb_build_object('type','uri','value',(t.num_term(t1.o))->>'datatype')) AS v2"
    STR:COUNT-SUB 1 T= ;
+
+\ Objects: t.f's a `cols` of six roots, t.l's and t.p's an IRI column, t.u's
+\ a text column.
+: CHOICE-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_num\", \"shape\": \"num\"}, {\"col\": \"o_bool\", \"shape\": \"flag\"}, {\"col\": \"o_day\", \"shape\": \"day\"}, {\"col\": \"o_ts\", \"shape\": \"ts\"}], \"notnull\": true}}, {\"from\": \"t.l\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:line\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:un\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"notnull\": true}}, {\"from\": \"t.p\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ Each expression's form is decided once: the census's queries on which
+\ the classifiers disagreed each write the one native form.
+: TEST-CHOICE-FORMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" COALESCE of STR of an IRI and a plain string is native text" T-LABEL
+   s\" SELECT ?k WHERE { ?s <urn:line> ?line BIND(COALESCE(STR(?line), \"\") AS ?k) }"
+   CHOICE-STORE al PAIR-SQL
+   s" (coalesce(((t.term(t1.o))->>'value'),t.txt($1))) AS v2"
+   STR:COUNT-SUB 1 T=
+   s" STR of a spread through a BIND is compared as text" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:v> ?v BIND(STR(?v) AS ?x) FILTER(?x != \"a\") }"
+   CHOICE-STORE al PAIR-SQL {: str:str :}
+   str s" sparql.equal(" STR:COUNT-SUB 0 T=
+   str s"  END)) <> t.txt($1))" STR:COUNT-SUB 1 T=
+   s" CONCAT of SUBSTR of STR is native" T-LABEL
+   s\" SELECT ?c WHERE { ?s <urn:line> ?line BIND(CONCAT(SUBSTR(STR(?line), 1, 2), \"x\") AS ?c) }"
+   CHOICE-STORE al PAIR-SQL
+   s" (''||substring(((t.term(t1.o))->>'value') FROM 1 FOR 2)||$1)"
+   STR:COUNT-SUB 1 T=
+   s" CONCAT of an IF of two STRs is native" T-LABEL
+   s\" SELECT ?c WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p OPTIONAL { ?s <urn:un> ?un } BIND(CONCAT(IF(BOUND(?un), STR(?line), STR(?p)), \"x\") AS ?c) }"
+   CHOICE-STORE al PAIR-SQL
+   s" (''||(CASE (t1.o IS NOT NULL) WHEN true THEN ((t.term(t2.o))->>'value') WHEN false THEN ((t.term(t3.o))->>'value') END)||$1)"
+   STR:COUNT-SUB 1 T=
+   s" CONTAINS of SUBSTR of STR is a LIKE" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:line> ?line FILTER(CONTAINS(SUBSTR(STR(?line), 1, 2), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL {: sub:str :}
+   sub s" sparql.contains(" STR:COUNT-SUB 0 T=
+   sub s\" (substring(((t.term(t1.o))->>'value') FROM 1 FOR 2) COLLATE \"pg_unicode_fast\" LIKE $1)"
+   STR:COUNT-SUB 1 T=
+   s" CONTAINS of an IF of two STRs is a LIKE" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p OPTIONAL { ?s <urn:un> ?un } FILTER(CONTAINS(IF(BOUND(?un), STR(?line), STR(?p)), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL {: either:str :}
+   either s" sparql.contains(" STR:COUNT-SUB 0 T=
+   either s\" END) COLLATE \"pg_unicode_fast\" LIKE $1)"
+   STR:COUNT-SUB 1 T=
+   s" a nested IF keeps the spread as it does through a BIND" T-LABEL
+   s\" SELECT ?a WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p . ?s <urn:v> ?v OPTIONAL { ?s <urn:un> ?un } BIND(IF(BOUND(?un), IF(BOUND(?un), ?v, ?line), ?p) AS ?a) }"
+   CHOICE-STORE al PAIR-SQL
+   s" WHEN true THEN t4.o_ts WHEN false THEN NULL END) WHEN false THEN NULL END) AS v5_5"
+   STR:COUNT-SUB 1 T=
+   s\" SELECT ?a WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p . ?s <urn:v> ?v OPTIONAL { ?s <urn:un> ?un } BIND(IF(BOUND(?un), ?v, ?line) AS ?i) BIND(IF(BOUND(?un), ?i, ?p) AS ?a) }"
+   CHOICE-STORE al PAIR-SQL
+   s" WHEN true THEN t4.o_ts WHEN false THEN NULL END) WHEN false THEN NULL END) AS v6_5"
+   STR:COUNT-SUB 1 T=
+   s" a nested COALESCE keeps the spread as it does through a BIND" T-LABEL
+   s\" SELECT ?a WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p . ?s <urn:v> ?v OPTIONAL { ?s <urn:un> ?un } BIND(COALESCE(?un, COALESCE(?un, ?v, ?line), ?p) AS ?a) }"
+   CHOICE-STORE al PAIR-SQL
+   s" THEN t4.o_ts WHEN (t2.o IS NOT NULL) THEN NULL ELSE NULL END) AS v5_5"
+   STR:COUNT-SUB 1 T=
+   s\" SELECT ?a WHERE { ?s <urn:line> ?line . ?s <urn:p> ?p . ?s <urn:v> ?v OPTIONAL { ?s <urn:un> ?un } BIND(COALESCE(?un, ?v, ?line) AS ?i) BIND(COALESCE(?un, ?i, ?p) AS ?a) }"
+   CHOICE-STORE al PAIR-SQL
+   s" THEN t4.o_ts ELSE NULL END) ELSE NULL END) AS v6_5"
+   STR:COUNT-SUB 1 T=
+   s" a comparison bound is a native boolean" T-LABEL
+   s\" SELECT ?b WHERE { ?s <urn:line> ?line OPTIONAL { ?s <urn:un> ?un } BIND(?un < \"m\" AS ?b) }"
+   CHOICE-STORE al PAIR-SQL {: less:str :}
+   less s" sparql.boolean(" STR:COUNT-SUB 0 T=
+   less s\" ((t1.o COLLATE \"C\" < t.txt($1))) AS v3" STR:COUNT-SUB 1 T= ;
 
 : TEST-AGGREGATE-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -3368,6 +3433,13 @@ HEAVY-SLICE-READ
 : EVEN-GROWTH ( n n n -- ) {: six:n seven:n eight:n :}
    eight seven -  seven six -  T= ;
 
+\ Lengths at 4, 8 and 16 levels: from 8 to 16 grows at most three times
+\ as much as from 4 to 8. Linear growth gives 2, a fixed step such as an
+\ alias becoming a column or a name gaining a digit a little more,
+\ quadratic 4.
+: LINEAR-GROWTH ( n n n -- ) {: four:n eight:n sixteen:n :}
+   sixteen eight -  eight four - 3 *  <= TTRUE ;
+
 : FILTER-GROWTH ( str str str ^ALLOC:allocator -- )
    {: open:str close:str tail:str al:^ :}
    open close tail 6 al FILTER-LEN  open close tail 7 al FILTER-LEN
@@ -3392,6 +3464,85 @@ HEAVY-SLICE-READ
    s" SUBSTR(" s" , 1)" s"  = 'a'" al FILTER-GROWTH
    s" a BIND chain of SUBSTR grows linearly" T-LABEL
    s" SUBSTR(" s" , 1)" al CHAIN-GROWTH ;
+
+\ ?v a spread of six roots, ?line an IRI column, ?un an optional text
+\ column, on CHOICE-STORE.
+: NEST-HEAD ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s"  WHERE { ?s <urn:line> ?line . ?s <urn:v> ?v OPTIONAL { ?s <urn:un> ?un }"
+   q VEC:APPEND ;
+
+: NEST-OF-V ( str str n ^VEC:vector<u8> -- )
+   {: open:str close:str k:n q:^ :}
+   q open k HEAVY-REPEAT  s" ?v" q VEC:APPEND  q close k HEAVY-REPEAT ;
+
+: NEST-BIND ( str str n ^VEC:vector<u8> -- )
+   {: open:str close:str k:n q:^ :}
+   s" SELECT ?a" q VEC:APPEND  q NEST-HEAD  s"  BIND(" q VEC:APPEND
+   open close k q NEST-OF-V  s"  AS ?a) }" q VEC:APPEND ;
+
+: NEST-STR ( str str n ^VEC:vector<u8> -- )
+   {: open:str close:str k:n q:^ :}
+   s" SELECT ?s" q VEC:APPEND  q NEST-HEAD  s"  FILTER(STR(" q VEC:APPEND
+   open close k q NEST-OF-V  s\" ) != \"a\") }" q VEC:APPEND ;
+
+\ ?v at level 0, ?cI at level I.
+: NEST-VAR ( n ^VEC:vector<u8> -- ) {: i:n q:^ :}
+   i 0= if s" ?v" q VEC:APPEND exit then
+   s" ?c" q VEC:APPEND  i FMT:INT$ q VEC:APPEND ;
+
+\ A chain of k BINDs, each one level around the variable before it.
+: NEST-BINDS ( str str n ^VEC:vector<u8> -- )
+   {: open:str close:str k:n q:^ :}
+   s" SELECT " q VEC:APPEND  k q NEST-VAR  q NEST-HEAD
+   k 0 ?do
+      s"  BIND(" q VEC:APPEND  open q VEC:APPEND  i q NEST-VAR
+      close q VEC:APPEND  s"  AS " q VEC:APPEND  i 1+ q NEST-VAR
+      s" )" q VEC:APPEND
+   loop s"  }" q VEC:APPEND ;
+
+: NEST-SQL
+   ( str str n [ str str n ^VEC:vector<u8> -- ] ^ALLOC:allocator -- str )
+   {: open:str close:str k:n place al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   open close k q place execute
+   q VEC:BYTES CHOICE-STORE al PAIR-SQL ;
+
+\ The statement at 16 levels, the lengths at 4, 8 and 16 growing linearly.
+: NEST-GROWTH
+   ( str str [ str str n ^VEC:vector<u8> -- ] ^ALLOC:allocator -- str )
+   {: open:str close:str place al:^ :}
+   open close 4 place al NEST-SQL STR:LEN
+   open close 8 place al NEST-SQL STR:LEN
+   open close 16 place al NEST-SQL {: top:str :}
+   top STR:LEN LINEAR-GROWTH  top ;
+
+: NEST-PLACES ( str str [ str -- ] ^ALLOC:allocator -- )
+   {: open:str close:str check al:^ :}
+   open close [: NEST-BIND ;] al NEST-GROWTH check execute
+   open close [: NEST-BINDS ;] al NEST-GROWTH check execute
+   open close [: NEST-STR ;] al NEST-GROWTH check execute ;
+
+\ ?v's ts root is read as a column, never made a term.
+: SPREAD-KEPT ( str -- ) {: sql:str :}
+   sql s" t3.o_ts" STR:COUNT-SUB 0 T<>
+   sql s" t.ts_term(t3.o_ts)" STR:COUNT-SUB 0 T= ;
+
+\ ?v is made one term, once.
+: ONE-TERM ( str -- )
+   s" COALESCE(t.term(t3.o_ref),t.txt_term(t3.o_text),t.num_term(t3.o_num),t.flag_term(t3.o_bool),t.day_term(t3.o_day),t.ts_term(t3.o_ts))"
+   STR:COUNT-SUB 1 T= ;
+
+\ IF and COALESCE nests over ?v, ?line and ?un, in one BIND, as a BIND
+\ chain and in FILTER(STR(nest)), grow linearly in the depth.
+: TEST-CHOICE-NESTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an IF nest grows linearly and keeps the spread" T-LABEL
+   s" IF(BOUND(?un), " s" , ?line)" [: SPREAD-KEPT ;] al NEST-PLACES
+   s" a COALESCE nest grows linearly and keeps the spread" T-LABEL
+   s" COALESCE(?un, " s" , ?line)" [: SPREAD-KEPT ;] al NEST-PLACES
+   s" a COALESCE over an IF grows linearly and is generic" T-LABEL
+   s" COALESCE(IF(BOUND(?un), " s" , ?line), ?un)" [: ONE-TERM ;] al
+   NEST-PLACES ;
 
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
@@ -3991,6 +4142,8 @@ HEAVY-SLICE-READ
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
+   [: TEST-CHOICE-FORMS ;] ARENA:WITH
+   [: TEST-CHOICE-NESTS ;] ARENA:WITH
    [: TEST-AGGREGATE-VALUES ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH

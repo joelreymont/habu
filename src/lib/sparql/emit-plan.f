@@ -48,6 +48,7 @@ STRUCTURE spread-part DERIVE addr
    FIELD shape n
    FIELD text str
    FIELD sql ^rel  \ the part's value, else NULL-PTR
+   FIELD copies n  \ the bytes each read of its column copies, else 0
 ;STRUCTURE
 
 \ A GENERIC binding's columns, each of one shape, at most one set in a row.
@@ -355,6 +356,36 @@ STRUCTURE aggregate DERIVE addr
    FIELD native n  \ its value's store shape, else GENERIC: sql is a term
 ;STRUCTURE
 
+-1 constant NO-ROOT
+-2 constant SOME-ROOT
+
+\ What an expression is in a scope, decided once from its operands'
+\ forms; it holds no SQL.
+STRUCTURE form DERIVE addr
+   FIELD shape n  \ its value's store shape, GENERIC or KNOWN
+   \ A spread's part shapes, a term part's GENERIC last; else NULL-PTR.
+   FIELD roots ^VEC:vector<n>
+   \ A constant's root whose `in` keeps its exact term, else SOME-ROOT
+   \ where a root holds the KNOWN term, else NO-ROOT.
+   FIELD held n
+   FIELD unbound bool  \ no solution binds it
+   FIELD chosen n  \ the argument an IF's settled test selects, else 0
+   \ 0, or as native text 1, else 2 for LCASE, UCASE or CONCAT of them.
+   FIELD text n
+   FIELD test bool  \ its value is an SQL boolean's
+   \ The variable with a spread it reads, -1 for none, -2 for several or
+   \ where it holds EXISTS or an aggregate; and whether it is NULL
+   \ wherever that variable is unbound.
+   FIELD spread n
+   FIELD nulls bool
+   \ Its operands': a call's or an IN's in args, an operator's in first and
+   \ second; NULL-PTR for none or where it stands for each of them.
+   FIELD args ^VEC:vector<^form>
+   FIELD first ^form
+   FIELD second ^form
+   FIELD leaf bool  \ a variable's or a constant's
+;STRUCTURE
+
 \ Whether a constant is an IRI and, if not, its datatype IRI; its text is
 \ node's, or for node -1 the value of its Results JSON text json.
 STRUCTURE known-term DERIVE addr
@@ -402,9 +433,6 @@ STRUCTURE plan DERIVE addr
    \ 4 B per node PARSE made, two u16, each 0 for none and below 65,536 in
    \ 16,384 characters: its term's parameter number, its kept place and 1.
    FIELD numbers ^u8
-   \ 1 B per node PARSE made: 1 where TEXT?'s last walk over the text
-   \ call found it native text, else 0.
-   FIELD text-calls ^u8
    \ 4 B per kept place, a triple part's or GRAPH's constant: its text's
    \ place in the store's texts, their count where the store states none.
    FIELD kept ^VEC:vector<u8>
@@ -481,13 +509,10 @@ STRUCTURE plan DERIVE addr
 defer SQL-EXPRESSION ( ^plan n -- )
 \ The expression as an SQL boolean, its effective boolean value.
 defer SQL-TEST ( ^plan n -- )
-\ The shape of the expression's value, as VALUE-OF would make it, from its
-\ operands' shapes: a store shape, GENERIC or KNOWN. It writes nothing.
-defer VALUE-SHAPE ( ^plan n -- n )
+\ The expression's form in the scope, in the work arena. It writes nothing.
+defer FORM-OF ( ^plan n -- ^form )
 \ The expression's value, a binding outside any scope.
 defer VALUE-OF ( ^plan n -- ^binding )
-\ Whether VALUE-OF the expression has a spread. It writes nothing.
-defer VALUE-SPREAD? ( ^plan n -- bool )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the
@@ -499,6 +524,16 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : AL ( ^plan -- ^ALLOC:allocator ) PLAN-AL @ ;
 
 : WORK-ARENA ( ^plan -- ^ARENA:arena ) TREE SYNTAX-WORK @ ;
+
+\ The shape of FORM-OF the expression, the work arena cut back after.
+: FORM-SHAPE-OF ( ^plan n -- n )
+   {: plan e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e FORM-OF FORM-SHAPE @ work mark ARENA:CUT ;
+
+\ Whether VALUE-OF a form is native or has a spread.
+: VALUED? ( ^form -- bool )
+   dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULL-PTR <> or ;
 
 \ A pushed level stays until the word that pushed it pops it.
 : PUSH-LEVEL ( ^plan edge n ^VEC:vector<item> ^VEC:vector<n> -- )
