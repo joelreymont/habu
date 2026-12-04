@@ -37,6 +37,13 @@ Application-specific policy and model workflows stay out of the language core.
 - There are no runtime checks: check things statically as much as possible.
   Code instrumented with bounds and other checks may be generated on demand,
   never by default.
+- No library fixes a count of workers, slots, connections or queued work:
+  work runs on a task of its own and gives back what it takes (Joel,
+  2026-12-04: "make sure we have no caps, slots, workers, etc."; "linux
+  knows how to multitask"). A machine that coordinates tasks or processes (a
+  pool, a connection's life, a call's sends) has a TLA+ spec in `spec/` that
+  TLC checks (Joel, 2026-12-04: "make sure we use state machines and verify
+  them using TLA+, e.g. for lease implementation").
 
 ## Where findings go
 
