@@ -84,13 +84,16 @@ ARENA SOURCES source
    REASON:OPEN
    s" at " REASON:APPEND  at FMT:INT$ REASON:APPEND  s" : " REASON:APPEND ;
 
-\ Throws the code with the text `at N: expected e, found Y`, Y the u bytes
-\ at byte offset N, the expression's end when u is 0.
-: FAIL ( ^source n n str n -- ) {: s:^ at:n u:n e:str code:n :}
+\ Writes the text `at N: expected e, found Y`, Y the u bytes at byte offset
+\ N, the expression's end when u is 0.
+: FAIL-TEXT ( ^source n n str -- ) {: s:^ at:n u:n e:str :}
    at OPEN-AT
    REASON:EXPECTED e REASON:APPEND
-   REASON:FOUND s at u PUT-FOUND
-   code REASON:STOP ;
+   REASON:FOUND s at u PUT-FOUND ;
+
+\ Throws the code with FAIL-TEXT's text.
+: FAIL ( ^source n n str n -- ) {: s:^ at:n u:n e:str code:n :}
+   s at u e FAIL-TEXT  code REASON:STOP ;
 
 : REJECT ( ^source n n str -- ) E-SYNTAX FAIL ;
 
@@ -103,12 +106,9 @@ ARENA SOURCES source
    s k TOKEN-OFFSET @ k TOKEN-LEN @ e REJECT ;
 
 \ Rejects the token as TOKEN-REJECT does, then `; within it, ` and why,
-\ the JSON reader's text about the token's bytes.
+\ the JSON reader's text about the JSON text the token holds.
 : WITHIN-REJECT ( ^source ^token str str -- ) {: s:^ k:^ e:str why:str :}
-   k TOKEN-OFFSET @ {: at:n :}
-   at OPEN-AT
-   REASON:EXPECTED e REASON:APPEND
-   REASON:FOUND s at k TOKEN-LEN @ PUT-FOUND
+   s k TOKEN-OFFSET @ k TOKEN-LEN @ e FAIL-TEXT
    s" ; within it, " REASON:APPEND  why REASON:APPEND
    E-SYNTAX REASON:STOP ;
 

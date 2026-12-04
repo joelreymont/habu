@@ -236,7 +236,8 @@ private
 
 \ The comparison node's relation over a and b. == and != hold on any two
 \ values, by DIFFERS; an order holds only between numbers, by value, and
-\ is null for any other pair.
+\ is null for any other pair. A number whose exponent no cell holds throws
+\ E-INVALID-VALUE at the operator.
 : COMPARED ( ^engine JSON:value JSON:value ^node -- JSON:value )
    {: g:^ a b nd:^ :}
    nd NODE-RELATION @ {: rel :}
@@ -244,10 +245,7 @@ private
       g  rel  nd a JSON:TEXT$ b JSON:TEXT$ DIFFERS  HOLDS? BOOL exit
    then
    a JSON:NUMBER? b JSON:NUMBER? and 0= if g NULL exit then
-   a JSON:TEXT$ b JSON:TEXT$ JSON:NUMBER-COMPARE MATCH option
-      none OF g NULL ENDOF
-      some OF {: c:n :} g rel c HOLDS? BOOL ENDOF
-   ;MATCH ;
+   nd a JSON:TEXT$ b JSON:TEXT$ NUMBER-ORDER {: c:n :} g rel c HOLDS? BOOL ;
 
 : COMPARE-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
    j STEP@ {: s:n :}
@@ -327,10 +325,11 @@ public
 \ n is the most bytes the search may ask its scratch for in total: each
 \ allocation and each resize counts its full size before it is made, freed
 \ or not, and a view passed through counts nothing. Past n, the search
-\ throws E-LIMIT with a REASON text naming n. The engine's visits, at most
-\ one per level of the expression's nesting, are not counted, nor the heap
-\ scratch JSON:PARSE and SORT:STABLE-SORT! take and free within one call,
-\ which grows with the value that call reads.
+\ throws E-LIMIT with a REASON text naming n. The engine and its visits, at
+\ most one per level of the expression's nesting, are not counted, nor the
+\ scratch JSON:PARSE, JSON:VALUE=, the JSON readers' cursors and
+\ SORT:STABLE-SORT! take and free within one call, which grows with the
+\ value that call reads.
 \ The scratch is one ARENA:WITH, freed on return or throw. The expression
 \ and the value are only read, so many tasks may search one expression at
 \ once. An error the specification names at run time throws its code with

@@ -234,7 +234,7 @@ private
    loop
    texts ;
 
-\ -1, 0 or 1 as key i is below, equal to or above key j, for the call.
+\ -1, 0 or 1 as key i is below, equal to or above key k, for the call.
 : KEY-ORDER ( n n ^node ^VEC:vector<str> bool -- n )
    {: i:n k:n call:^ texts:^ num:bool :}
    texts i VEC:AT @  texts k VEC:AT @ {: a:str b:str :}

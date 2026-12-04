@@ -229,13 +229,15 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    t want PIN-CODE
    WHY @ VEC:BYTES head STR:STARTS-WITH? TTRUE ;
 
-\ A run-time number past the range a comparison or a call takes; an
-\ order of it is null, so == holds the comparison's place.
+\ A run-time number past the range a comparison or a call takes, rejected
+\ at the comparison's operator or the call's name.
 : PIN-RANGE ( -- )
    s" `1e99999999999999999999` == `1`" JMESPATH:E-INVALID-VALUE
    s" at 25: " PIN-PLACE
-   s" sum(`[1e99999999999999999999]`)" JMESPATH:E-INVALID-VALUE
-   s" at 0: " PIN-PLACE ;
+   s" `1e99999999999999999999` < `1`" JMESPATH:E-INVALID-VALUE
+   s" at 25: " PIN-PLACE
+   s" foo | sum(`[1e99999999999999999999]`)" JMESPATH:E-INVALID-VALUE
+   s" at 6: " PIN-PLACE ;
 
 \ The text JSON:PARSE states for the text, which is no JSON value, kept
 \ in v.
@@ -442,8 +444,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    k 0 ?do s"  | [@,@]" out VEC:APPEND loop
    out ;
 
-\ s joined k times by b, whose three empty strings double it each time:
-\ join(…join(s, b)…, b).
+\ b's three empty strings joined by s, then k - 1 times by the text before,
+\ each join doubling it: join(…join(s, b)…, b).
 : JOINS ( n -- ^VEC:vector<u8> ) {: k:n :}
    NEW-TEXT {: out:^ :}
    k 0 ?do s" join(" out VEC:APPEND loop

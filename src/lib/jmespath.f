@@ -22,14 +22,16 @@
 \ binary64; sum, avg, ceil and floor compute exactly in DECIMAL.
 \ Errors are the specification's kinds, each a code of its own thrown with
 \ a REASON text: an unknown function and a wrong count of arguments at
-\ COMPILE, an argument of a wrong type at SEARCH.
+\ COMPILE, an argument of a wrong type at SEARCH; and E-LIMIT for SEARCH's
+\ budget (BUDGET).
 \ BUDGET. n, SEARCH's caller's, is the most bytes the search may ask its
 \ scratch for in total: each allocation and each resize counts its full
 \ size before it is made, freed or not. Past n, the search throws E-LIMIT
-\ with a REASON text naming n. The engine's visits, at most one per level
-\ of the expression's nesting, are not counted, nor the heap scratch
-\ JSON:PARSE and SORT:STABLE-SORT! take and free within one call, which
-\ grows with the value that call reads.
+\ with a REASON text naming n. The engine and its visits, at most one per
+\ level of the expression's nesting, are not counted, nor the scratch
+\ JSON:PARSE, JSON:VALUE=, the JSON readers' cursors and SORT:STABLE-SORT!
+\ take and free within one call, which grows with the value that call
+\ reads.
 \ STORAGE CLASS. CALLER-OWNED: COMPILE's tree lies in the arena the caller
 \ gives it, read-only after; SEARCH borrows the value's text and appends to
 \ the caller's vector. Each call's scratch is an ARENA:WITH of its own; no

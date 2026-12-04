@@ -11,8 +11,9 @@
 \ (a chain, a pipe, the right side of `||` and `&&`) becomes that operand's
 \ visit in place, so a chain of any length takes one visit. A popped visit
 \ is kept for the next push.
-\ Each allocation in the search's scratch but a visit's goes through the
-\ engine's own allocator, which counts it against the budget first.
+\ Each allocation in the search's scratch but the engine's own and its
+\ visits' goes through the engine's allocator, which counts it against the
+\ budget first.
 
 require src/lib/string.f
 require src/lib/fmt.f
