@@ -209,8 +209,6 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
 : SURE? ( ^plan ^relation n -- bool ) -1 SURE-GIVEN? ;
 
-\ e's value over r: VALUE-OF's in r's scope over the substitution where it
-\ is native or has a spread, else a GENERIC binding of EXPRESSION-SQL's.
 \ Answers a binding of its own: VALUE-OF's may be in r's bindings.
 : VALUE-OVER ( ^plan ^relation n -- ^binding )
    {: plan r:^ e:n :}
@@ -232,7 +230,6 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    o BINDING-SHAPE @ {: shape:n :} o BINDING-SPREAD @ {: sp:^ :}
    list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
 
-\ Binds the variable to value o itself, `(x)`, x a piece.
 : +COPIED ( ^plan ^relation n ^binding -- )
    {: plan r:^ var:n o:^ :}
    plan NEW-SQL {: v:^ :}

@@ -1,10 +1,6 @@
-\ An expression has two SQL forms, a term (JSONB) and a test (an SQL
-\ boolean), NULL in either for an error; a FILTER and HAVING hold its test,
-\ all else its term. A boolean-valued expression is written as its test, and
-\ its term is sparql.boolean of it; any other is written as its term, and its
-\ test is sparql.ebv of it. CASE and COALESCE keep SPARQL's selected terms
-\ and short-circuiting. A SPARQL function is `sparql.` and the parser's name
-\ for it, one of a fixed list, in lower case.
+\ Expression errors are SQL NULL in value and test forms.
+\ FILTER and HAVING consume effective boolean values.
+\ CASE and COALESCE keep SPARQL's selected terms and short-circuiting.
 \
 \ CONTAINS, STRSTARTS and STRENDS of two native texts, each a string
 \ operand that compares natively, STR of a natively bound variable whose
@@ -46,8 +42,8 @@
 \ integer literals of an int4 is `substring` of it in its root. xsd:integer
 \ of a native number is its `trunc`, of a native string the integer its
 \ text spells as sparql.cast reads it, trimmed and within sparql.numeric's
-\ 16,383 bytes, else NULL, the string written twice: each a value of the
-\ store's first root shape holding numbers.
+\ 16,383 bytes, else NULL: each a value of the store's first root shape
+\ holding numbers.
 \ IF and COALESCE choose among their arguments' values where each is
 \ native or a variable over native columns and they read no second such
 \ variable: in one root a value of it, IF's CASE of its branches or
@@ -92,7 +88,6 @@ require src/lib/sparql/expression.f
 package SPARQL
 private
 
-\ The expressions, each written by q, comma separated.
 : EACH+ ( ^plan n [ ^plan n -- ] -- )
    {: plan expressions:n q :} plan TREE {: state :}
    expressions begin dup 0<> while
@@ -153,19 +148,15 @@ private
    else plan state base WHOLE-IRI$ STRING+ then
    plan s" )" SQL+ ;
 
-\ The aggregate call's record among the plan's aggregates.
 : AGGREGATE-OF ( ^plan n -- ^aggregate )
    {: plan call:n :}
    plan PLAN-AGGREGATES @ plan call FIND-AGGREGATE VEC:AT ;
 
-\ The shape of the aggregate call's value, GENERIC where it is none of
-\ the plan's aggregates.
 : AGGREGATE-SHAPE ( ^plan n -- n )
    {: plan call:n :}
    plan call FIND-AGGREGATE 0< if GENERIC exit then
    plan call AGGREGATE-OF AGGREGATE-NATIVE @ ;
 
-\ The aggregate call's term: its SQL, `out` of it where it is a value.
 : AGGREGATE+ ( ^plan n -- )
    {: plan call:n :}
    plan call AGGREGATE-OF {: a:^ :}
@@ -184,7 +175,6 @@ private
 : GROWS? ( ^syntax n -- bool )
    s" REPLACE UCASE LCASE ENCODE_FOR_URI" CALL-IN? ;
 
-\ The built-in call as its SQL function's, its arguments written by q.
 : NAMED-BY+ ( ^plan n [ ^plan n -- ] -- )
    {: plan call:n q :} plan TREE {: state :}
    plan s" sparql." SQL+ plan state call TEXT$ LOWER+
@@ -207,8 +197,6 @@ private
    then
    id vars VEC:PUSH ! vars VEC:COUNT 1- true ;
 
-\ Writes CONCAT's terms by q, each variable once, and pushes each
-\ argument's place among them.
 : TERMS+ ( ^plan n ^VEC:vector<n> [ ^plan n -- ] -- )
    {: plan call:n places:^ q :} plan TREE {: state :}
    plan AL 0 [type] n VEC:NEW {: vars:^ :}
@@ -231,7 +219,6 @@ private
       plan PLAN-OUT @ places i VEC:AT @ 1+ +INT
    loop ;
 
-\ CONCAT's call, its arguments written by q.
 : CONCAT-BY+ ( ^plan n [ ^plan n -- ] -- )
    {: plan call:n q :}
    plan AL 0 [type] n VEC:NEW {: places:^ :}
@@ -242,8 +229,6 @@ private
 
 : CONCAT+ ( ^plan n -- ) [: SQL-EXPRESSION ;] CONCAT-BY+ ;
 
-\ Native text e's term by the generic calls alone, the arguments of its
-\ STR, LCASE, UCASE and CONCAT calls written so too: each part once.
 : GENERIC-TEXT+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL <> if plan e SQL-EXPRESSION exit then
@@ -359,8 +344,7 @@ private
    list 0 VEC:AT DATATYPE-IRI @ {: d:str :}
    list d d ONLY$? if plan d IRI-TERM$ else s" " then ;
 
-\ Whether DATATYPE of a literal of the datatypes is its term's own: of
-\ several, none a string's, so each term states its datatype.
+\ A string's term, plain or language-tagged, states no datatype.
 : OWN-DATATYPE? ( ^plan n ^VEC:vector<datatype> -- bool )
    {: plan call:n list:^ :}
    plan TREE call s" DATATYPE" CALL-IS? 0= if false exit then
@@ -370,7 +354,6 @@ private
    list s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
    LISTED$? 0= ;
 
-\ Appends the IRI term of b's term's datatype.
 : +OWN-DATATYPE ( ^plan ^binding -- )
    {: plan b:^ :}
    plan s" jsonb_build_object('type','uri','value',(" SQL+
@@ -432,16 +415,12 @@ private
       ENDOF
    ;MATCH ;
 
-\ The binding of the call's one native argument where it is always bound,
-\ else NULL-PTR.
 : SURE-ARGUMENT ( ^plan n -- ^binding )
    {: plan call:n :}
    plan call NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-ALWAYS @ if b else NULL-PTR then ;
 
-\ Test t's answer, SQL, where it is a kind test or DATATYPE = or != an
-\ IRI that its always bound native argument's holds settle; else empty.
 : STATIC-TEST$ ( ^plan n -- str )
    {: plan t:n :} plan TREE {: state :}
    state t NODE-K N-CALL = if
@@ -466,7 +445,6 @@ private
       ENDOF
    ;MATCH ;
 
-\ The branch, 1 or 2, that an IF's STATIC-TEST$ chooses, else 0.
 : STATIC-CHOICE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL <> if 0 exit then
@@ -475,7 +453,6 @@ private
    a s" true" STR:= if 1 exit then
    a s" false" STR:= if 2 else 0 then ;
 
-\ Appends the branch STATIC-CHOICE chooses of the call; whether it did.
 : +CHOSEN ( ^plan n -- bool )
    {: plan call:n :}
    plan call STATIC-CHOICE {: k:n :}
@@ -537,15 +514,13 @@ private
       literals OF drop b ENDOF
    ;MATCH ;
 
-\ Whether e is LCASE, UCASE or CONCAT.
 : TEXT-CALL? ( ^syntax n -- bool )
    {: state e:n :}
    state e NODE-K N-CALL <> if false exit then
    state e s" LCASE UCASE CONCAT" CALL-IN? ;
 
-\ Whether e is native text: a string operand that compares natively, a
-\ STR-VAR, or LCASE, UCASE or CONCAT of native texts. Each argument of
-\ such a call is tested, and the call's answer recorded for TEXT-TERM+.
+\ Each argument of a text call is tested, and the call's answer recorded
+\ for TEXT-TERM+.
 : TEXT? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    state e TEXT-CALL? if
@@ -560,11 +535,9 @@ private
    state e NODE-K N-CALL = if false exit then
    plan e OPERAND-CLASS TEXTUAL = ;
 
-\ Whether native text e is written whole: no LCASE, UCASE or CONCAT.
 : LEAF? ( ^plan n -- bool )
    {: plan e:n :} plan TREE e TEXT-CALL? 0= ;
 
-\ The store's first root shape q answers true for, else GENERIC.
 : ROOT-OF ( ^plan [ ^plan n -- bool ] -- n )
    {: plan q :}
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 0 ?do
@@ -583,8 +556,6 @@ private
    plan s" ((" SQL+ plan plan PLAN-OUT @ b +TERM
    plan s" )->>'value')" SQL+ ;
 
-\ Native text e that is LEAF?: a literal's string, STR-VAR's text, else
-\ its variable's value.
 : LEAF+ ( ^plan n -- )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL = if
@@ -707,8 +678,6 @@ private
    then
    plan a b state call s" STRSTARTS" CALL-IS? POSITION+ ;
 
-\ Whether e is native text written whole but no literal: a text column
-\ or STR-VAR.
 : VAR-TEXT? ( ^plan n -- bool )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL = if false exit then
@@ -865,9 +834,6 @@ private
       plan s" coalesce(" SQL+ plan node 0 NATIVE-IN+ plan negated MISSED+
    ;] ANSWER+ true ;
 
-\ `(a IN (list))` or `(a NOT IN (list))` of terms where IRI-LIST?: as
-\ sparql.in, as an IRI equals a term only where it is that term; whether
-\ it wrote it.
 : +TERM-IN ( ^plan n -- bool )
    {: plan node:n :} plan TREE {: state :}
    state node IRI-LIST? 0= if false exit then
@@ -900,15 +866,12 @@ private
    plan state node NODE-A@ SQL-EXPRESSION plan s" ," SQL+
    plan state node NODE-B@ SQL-EXPRESSION plan s" )" SQL+ ;
 
-\ Whether e is a computed native value, no variable.
 : COMPUTED? ( ^plan n -- bool )
    {: plan e:n :}
    plan TREE e VARIABLE? if false exit then plan e NATIVE-VALUE? ;
 
-\ `(a op b)` of the node's native operands in class c; PROMOTED+ where one
-\ is a float or double literal. Ordered strings compare COLLATE "C", b's
-\ too where computed: an LCASE's or UCASE's is "pg_unicode_fast", which
-\ an explicit "C" on a alone conflicts with.
+\ Both ordered operands need COLLATE "C": computed case conversions
+\ carry an explicit "pg_unicode_fast" collation.
 : NATIVE-PAIR+ ( ^plan n n str bool -- )
    {: plan node:n c:n op:str ordered:bool :} plan TREE {: state :}
    plan node PAIR-NATIVE {: k:^ :}
@@ -922,9 +885,6 @@ private
    text plan b COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
    plan s" )" SQL+ ;
 
-\ `(a = b)` or `(a <> b)` of terms where either is an IRI: as
-\ sparql.equal, as an IRI equals a term only where it is that term;
-\ whether it wrote it.
 : +TERM-EQUAL ( ^plan n -- bool )
    {: plan node:n :} plan TREE {: state :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
@@ -1228,11 +1188,9 @@ private
       plan node TERM+
    endcase ;
 
-\ e's term as SQL-EXPRESSION writes it, e a text call last walked, in
-\ this scope, by its parent's TEXT? or GENERIC-TERM+'s VALUE-SHAPE: a
-\ native text's value's term, else the generic call of its arguments so
-\ written. Writing a sibling walks only the sibling's subtree, so e's
-\ record holds and a generic nest is walked once.
+\ TEXT?'s last walk must cover this subtree in the current scope.
+\ Cached answers are not valid across binding substitutions. Writing a
+\ sibling walks only its subtree, so a generic nest is walked once.
 : TEXT-TERM+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
    state e TEXT-CALL? 0= if plan e SQL-EXPRESSION exit then
@@ -1243,8 +1201,6 @@ private
    state e s" CONCAT" CALL-IS? if plan e [: RECURSE ;] CONCAT-BY+ exit then
    plan e [: RECURSE ;] NAMED-BY+ ;
 
-\ The expression's term by the generic calls, VALUE-SHAPE having just
-\ found it GENERIC; a boolean's is sparql.boolean of its test.
 : GENERIC-TERM+ ( ^plan n -- )
    {: plan node:n :}
    plan node BOOLEAN? if
@@ -1256,7 +1212,6 @@ private
 
 : NUMBER-ROOT ( ^plan -- n ) [: NUMBERS? ;] ROOT-OF ;
 
-\ Integer literal e's value where it is 0 to 2147483647, an int4, else -1.
 : INT-LITERAL ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL <> if -1 exit then
@@ -1268,8 +1223,6 @@ private
    ;MATCH {: k:n :}
    k 0< k 2147483647 > or if -1 else k then ;
 
-\ SUBSTR's shape where its string is a native one and its start, at
-\ least 1, and length are INT-LITERALs: the string's root; else GENERIC.
 : SUBSTR-SHAPE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e CALL-COUNT {: count:n :}
@@ -1281,14 +1234,11 @@ private
    x 0< if GENERIC exit then
    plan x STRINGS? if plan x ROOT else GENERIC then ;
 
-\ Whether e is xsd:integer of one argument.
 : INTEGER-CAST? ( ^syntax n -- bool )
    {: state e:n :}
    state e TEXT$ s" http://www.w3.org/2001/XMLSchema#integer" STR:=
    state e CALL-COUNT 1 = and ;
 
-\ xsd:integer's shape where its argument is a native string or number:
-\ the NUMBER-ROOT; else GENERIC.
 : INTEGER-SHAPE ( ^plan n -- n )
    {: plan e:n :}
    plan plan TREE e 0 ARGUMENT@ VALUE-SHAPE {: x:n :}
@@ -1296,14 +1246,11 @@ private
    plan x STRINGS? plan x NUMBERS? or 0= if GENERIC exit then
    plan NUMBER-ROOT ;
 
-\ The arguments an IF or a COALESCE chooses from, as a ?do range: an
-\ IF's branches, every one of a COALESCE's.
 : CHOICES ( ^plan n -- n n )
    {: plan e:n :}
    plan TREE e s" IF" CALL-IS? if 3 1 exit then
    plan TREE e CALL-COUNT 0 ;
 
-\ The spread of variable a's binding in the scope, else NULL-PTR.
 : ARG-SPREAD ( ^plan n -- ^spread )
    {: plan a:n :}
    plan TREE a VARIABLE? 0= if NULL-PTR exit then
@@ -1311,14 +1258,11 @@ private
    b NULL-PTR = if NULL-PTR exit then
    b BINDING-SPREAD @ ;
 
-\ Folds shape x into forms, by root the form of the shapes so far.
 : +FORM ( ^plan ^VEC:vector<n> n -- )
    {: plan forms:^ x:n :}
    forms plan x ROOT VEC:AT {: at:^ :}
    at @ 0< if x else plan at @ x UNITED then at ! ;
 
-\ Folds the shapes of choice a's parts into forms; false where a is no
-\ native value or variable spread over native parts.
 : +ARG-FORMS ( ^plan ^VEC:vector<n> n -- bool )
    {: plan forms:^ a:n :}
    plan a ARG-SPREAD {: sp:^ :}
@@ -1332,9 +1276,7 @@ private
    x 0< if false exit then
    plan forms x +FORM true ;
 
-\ By root, of al, the form of the parts of e's choices there, -1 where
-\ none has one; NULL-PTR where a choice is not native, e reads two
-\ spread variables or e is volatile, so one CASE tests it once.
+\ NULL-PTR where e is volatile, so one CASE tests it once.
 : CHOICE-FORMS ( ^plan ^ALLOC:allocator n -- ^VEC:vector<n> )
    {: plan al:^ e:n :}
    plan TREE e VOLATILE? if NULL-PTR exit then
@@ -1347,7 +1289,6 @@ private
       0= if NULL-PTR unloop exit then
    loop forms ;
 
-\ How many roots forms has a form in, and its last.
 : FORMED ( ^VEC:vector<n> -- n n )
    {: forms:^ :}
    0 GENERIC forms VEC:COUNT 0 ?do
@@ -1355,9 +1296,6 @@ private
       x 0< 0= if drop 1+ x then
    loop ;
 
-\ VALUE-SHAPE of an IF or a COALESCE: the chosen branch's where an IF's
-\ test is static, else its choices' one form; GENERIC where they have
-\ forms in several roots or none.
 : SELECT-SHAPE ( ^plan n -- n )
    {: plan e:n :}
    plan e STATIC-CHOICE {: k:n :}
@@ -1368,10 +1306,6 @@ private
       forms FORMED swap 1 = 0= if drop GENERIC then
    then work mark ARENA:CUT ;
 
-\ VALUE-SHAPE: a variable's binding's shape, a constant's KNOWN; an
-\ aggregate's AGGREGATE-SHAPE; an IF's or a COALESCE's SELECT-SHAPE;
-\ SUBSTR's or xsd:integer's; the STRING-ROOT for a call that is native
-\ text; else GENERIC.
 : EXPRESSION-SHAPE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e VARIABLE? if
@@ -1387,7 +1321,6 @@ private
    state e INTEGER-CAST? if plan e INTEGER-SHAPE exit then
    plan e TEXT? if plan STRING-ROOT else GENERIC then ;
 
-\ SUBSTR of a native string, the string written once.
 : SUBSTR+ ( ^plan n -- )
    {: plan e:n :} plan TREE {: state :}
    plan PLAN-OUT @ {: v:^ :}
@@ -1398,8 +1331,6 @@ private
       plan s"  FOR " SQL+ v plan state e 2 ARGUMENT@ INT-LITERAL +INT
    then plan s" )" SQL+ ;
 
-\ xsd:integer of a native number, `trunc`; of a native string,
-\ sparql.text_integer.
 : INTEGER+ ( ^plan n -- )
    {: plan e:n :}
    plan plan TREE e 0 ARGUMENT@ VALUE-OF {: b:^ :}
@@ -1407,7 +1338,6 @@ private
    plan b BINDING-SHAPE @ NUMBERS? if v s" trunc" b +CALL-OF exit then
    v s" sparql.text_integer" b +CALL-OF ;
 
-\ VALUE-OF each of e's choices, of al.
 : CHOICE-VALUES ( ^plan n -- ^VEC:vector<binding> )
    {: plan e:n :}
    plan e CHOICES {: limit:n start:n :}
@@ -1416,8 +1346,6 @@ private
       bs i start - VEC:AT plan plan TREE e i ARGUMENT@ VALUE-OF TAKE
    loop bs ;
 
-\ Appends b's value in root r: its own where it is of r, its spread's
-\ parts of r, else NULL.
 : +ROOT-VALUE ( ^plan ^binding n -- )
    {: plan b:^ r:n :}
    b BINDING-SPREAD @ {: sp:^ :}
@@ -1429,7 +1357,6 @@ private
    plan b BINDING-SHAPE @ ROOT r =
    if plan PLAN-OUT @ b +BINDING else plan s" NULL" SQL+ then ;
 
-\ Appends IF e's value in root r, bs its branches' values.
 : +IF-ROOT ( ^plan n ^VEC:vector<binding> n -- )
    {: plan e:n bs:^ r:n :}
    plan s" (CASE " SQL+ plan plan TREE e 0 ARGUMENT@ SQL-TEST
@@ -1437,8 +1364,6 @@ private
    plan s"  WHEN false THEN " SQL+ plan bs 1 VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
 
-\ Appends COALESCE's value in r, the root of each of bs, its arguments'
-\ values.
 : +COALESCE-ROOT ( ^plan ^VEC:vector<binding> n -- )
    {: plan bs:^ r:n :}
    plan s" coalesce(" SQL+
@@ -1446,8 +1371,6 @@ private
       i 0<> if plan s" ," SQL+ then plan bs i VEC:AT r +ROOT-VALUE
    loop plan s" )" SQL+ ;
 
-\ Appends COALESCE's value in root r, bs its arguments' values: the
-\ first bound one's there.
 : +FIRST-BOUND ( ^plan ^VEC:vector<binding> n -- )
    {: plan bs:^ r:n :}
    plan s" (CASE" SQL+
@@ -1456,8 +1379,7 @@ private
       plan s"  THEN " SQL+ plan bs i VEC:AT r +ROOT-VALUE
    loop plan s"  END)" SQL+ ;
 
-\ e's value in root r, a new rel, bs its choices' values; one: r is the
-\ root of every choice.
+\ one: r is the root of every choice.
 : ROOT-SQL ( ^plan n ^VEC:vector<binding> n bool -- ^rel )
    {: plan e:n bs:^ r:n one:bool :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
@@ -1467,8 +1389,6 @@ private
    else plan bs r +FIRST-BOUND then then
    out plan PLAN-OUT ! v ;
 
-\ The spread of e's value, a part per root forms has a form in, bs its
-\ choices' values.
 : SELECT-SPREAD ( ^plan n ^VEC:vector<binding> ^VEC:vector<n>
       -- ^spread )
    {: plan e:n bs:^ forms:^ :}
@@ -1484,9 +1404,6 @@ private
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
    s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! sp ;
 
-\ VALUE-OF an IF or a COALESCE: its chosen branch's where an IF's test is
-\ static; its one form's value; GENERIC with SELECT-SPREAD where its
-\ choices have forms in several roots; else NULL-PTR.
 : SELECT-VALUE ( ^plan n -- ^binding )
    {: plan e:n :}
    plan e STATIC-CHOICE {: k:n :}
@@ -1505,8 +1422,6 @@ private
       b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
    then false b BINDING-ALWAYS ! b ;
 
-\ Whether VALUE-OF e has a spread: a variable's binding with one, an
-\ IF's chosen branch's, or SELECT-VALUE's of several roots.
 : EXPRESSION-SPREAD? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    state e VARIABLE? if plan e ARG-SPREAD NULL-PTR <> exit then
@@ -1519,9 +1434,6 @@ private
    forms NULL-PTR = if false else forms FORMED drop 1 > then
    work mark ARENA:CUT ;
 
-\ The SQL of e's computed value of shape k: a native aggregate's column,
-\ a native SUBSTR's SUBSTR+, an xsd:integer's INTEGER+, a native text's
-\ TEXT+, a GENERIC one's term.
 : VALUE-SQL+ ( ^plan n n -- )
    {: plan e:n k:n :} plan TREE {: state :}
    k 0< if plan e GENERIC-TERM+ exit then
@@ -1532,9 +1444,6 @@ private
    state e INTEGER-CAST? if plan e INTEGER+ exit then
    plan e TEXT+ ;
 
-\ VALUE-OF: a variable's binding, a constant's CONSTANT-VALUE, an IF's or a
-\ COALESCE's SELECT-VALUE, else a new one of VALUE-SHAPE, its SQL
-\ VALUE-SQL+'s, which may be NULL.
 : COMPUTE-VALUE ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
    state e VARIABLE? if
@@ -1554,8 +1463,6 @@ private
    plan AL [type] binding ALLOC:NEW {: b:^ :}
    b -1 k v s" " SET-BINDING false b BINDING-ALWAYS ! b ;
 
-\ The term of the expression's value; a GENERIC or KNOWN one is written
-\ in place, as VALUE-OF would hold it.
 : VALUE+ ( ^plan n -- )
    {: plan node:n :}
    plan node VALUE-SHAPE 0< if plan node GENERIC-TERM+ exit then

@@ -1043,8 +1043,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : NEGATED-BASES ( -- str )
    s" {'head':{'vars':['s','n','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:45'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:46'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}" ;
 
-\ Keyed NOT IN and != of IRIs negate the key match, answering as !(IN) and
-\ !(=); with no IRI keyed they compare natively, a string's term JSONB's.
 : UNMATCHED-KEYS ( -- )
    s" SELECT ?o (?p NOT IN (t:70, t:99) AS ?n) (?p != t:71 AS ?u) (t:99 != ?p AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
    s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))" NEGATED-70
@@ -2547,10 +2545,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : LONG-STRINGS ( -- str )
    s" (SELECT * FROM (VALUES (1::bigint,repeat($$x$$,349525)),(2,repeat($$x$$,524288)),(3,repeat($$x$$,1048577)),(4,repeat($$ΐ$$,174763))) t(s,x))" ;
 
-\ Strings by subject that are integers as xsd:integer reads them, with
-\ its whitespace and sign, and ones that are not: a decimal, an
-\ exponent, an inner space, an Arabic-Indic digit; 16,383 bytes and 16,384
-\ bytes of nines, signed and padded.
 : INTEGER-STRINGS ( -- str )
    s" (SELECT * FROM (VALUES (1::bigint,$$ 12 $$),(1,$$+7$$),(1,$$-0$$),(1,$$007$$),(2,$$1.5$$),(2,$$$$),(2,$$ $$),(2,$$x$$),(2,$$1e3$$),(2,$$1 2$$),(2,$$٣$$),(3,chr(9)||$$-42$$||chr(10)||chr(13)),(4,repeat($$9$$,16383)),(4,repeat($$9$$,16384)),(4,$$-$$||repeat($$9$$,16382)),(4,$$-$$||repeat($$9$$,16383)),(5,$$  $$||repeat($$9$$,16383)||chr(9))) t(s,x))" ;
 
@@ -2562,8 +2556,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    n out VEC:APPEND s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
    shape out VEC:APPEND s" '}}" out VEC:APPEND ;
 
-\ Appends the edge tests' sources, `,`-joined: each fixture's rows under
-\ its predicate t:n.
 : +EDGE-SOURCES ( ^VEC:vector<u8> -- )
    {: out:^ :}
    EDGE-NUMBERS s" 97" s" number" out +EDGE s" ," out VEC:APPEND
@@ -2585,14 +2577,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean'}}"
    out VEC:APPEND ;
 
-\ The edge tests' sources.
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
    s" [" out VEC:APPEND out +EDGE-SOURCES s" ]" out VEC:APPEND
    out $ a UNQUOTE ;
 
-\ Appends a source of the subject s, predicate t:n and the constant term.
 : +CONSTANT-EDGE ( str str str ^VEC:vector<u8> -- )
    {: s:str n:str term:str out:^ :}
    s" ,{'from':'(SELECT " out VEC:APPEND s out VEC:APPEND
@@ -2600,9 +2590,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    n out VEC:APPEND s" '}},'o':{'term':" out VEC:APPEND
    term out VEC:APPEND s" }}" out VEC:APPEND ;
 
-\ The edge tests' sources, and under t:77 numbers beside the constants
-\ "1"^^xsd:double and "1.0"^^xsd:decimal, under t:76 strings beside
-\ "a"@en: their values tie with the column's 1 and 'a'.
+\ Equal values have different lexical forms, datatypes or language
+\ tags so dropping a key field changes their order.
 : ORDER-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -2627,7 +2616,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : MIXED-SQL ( -- str )
    s" select jsonb_insert(jsonb_set(s,'{sources}',$1::jsonb),'{shapes,date,holds,-1}',to_jsonb('http://www.w3.org/2001/XMLSchema#dateTime'::text),true)::text from sparql_test.store(1048576) s" ;
 
-\ The description of the sources that the statement sql answers.
 : SOURCES-STORE ( str ^VEC:vector<u8> ^ARENA:arena -- ^texts )
    {: sql:str sources:^ a:^ :}
    a TEXT-VEC {: out:^ :}
@@ -2637,7 +2625,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : EDGE-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :} sql a EDGE-SOURCES a SOURCES-STORE ;
 
-\ The description of ORDER-SOURCES that the statement sql answers.
 : ORDER-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :} sql a ORDER-SOURCES a SOURCES-STORE ;
 
@@ -2673,10 +2660,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
       calls STR:SPACE next
    repeat 2drop ;
 
-\ The query answers alike on both descriptions, its bindings in order
-\ where ordered; each text call of the space-separated list is in the
-\ second's statement, and in the first's all when generic, else none.
-\ Leaves the first's statement.
 : ALIKE-ORDER-ON ( str bool str ^texts ^texts bool ^ARENA:arena
       -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str typed:^ plain:^ ordered:bool a:^ :}
@@ -2689,7 +2672,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    0= if tdoc $ type cr pdoc $ type cr then
    tsql ;
 
-\ ALIKE-ORDER-ON, the bindings in any order.
 : ALIKE-ON ( str bool str ^texts ^texts ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
    q generic call typed plain false a ALIKE-ORDER-ON ;
@@ -2759,8 +2741,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false s" sparql.min( sparql.max(" TYPED
    s" SELECT (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:98 ?x FILTER(?s = t:99) }"
    false s" sparql.min( sparql.max(" TYPED
-   \ DISTINCT, SUM of strings and a shape holding xsd:decimal alone stay
-   \ generic; GROUP_CONCAT keeps sparql.concat_bound.
    s" SELECT ?s (SUM(?x) AS ?t) WHERE { ?s t:94 ?x } GROUP BY ?s"
    true s" sparql.sum(" TYPED
    s" SELECT ?s (SUM(DISTINCT ?x) AS ?t) (MIN(DISTINCT ?x) AS ?lo) WHERE { ?s t:97 ?x } GROUP BY ?s"
@@ -2964,9 +2944,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(CONTAINS(?x, '1')) }"
    true CONTAINS-CALL TYPED ;
 
-\ The query answers on the store as g, the same written to stay generic,
-\ does, its bindings in order where ordered; g's statement holds call and
-\ the query's does not.
 : GENERIC-ON ( str str str ^texts bool ^ARENA:arena -- )
    {: q:str g:str call:str store:^ ordered:bool a:^ :}
    q store a ANSWER-ON {: qsql:^ qdoc:^ :}
@@ -2976,7 +2953,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    qdoc $ gdoc $ a ordered SAME? dup TTRUE
    0= if qdoc $ type cr gdoc $ type cr then ;
 
-\ GENERIC-ON EDGE-SOURCES.
 : GENERIC-EDGE ( str str str bool ^ARENA:arena -- )
    {: q:str g:str call:str ordered:bool a:^ :}
    q g call TYPED-SQL a EDGE-STORE ordered a GENERIC-ON ;
@@ -2989,9 +2965,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : GENERIC-IN-ORDER ( str str str -- )
    [: >r true r> GENERIC-EDGE ;] ARENA:WITH ;
 
-\ SUBSTR of a string with integer literals and xsd:integer of a string, a
-\ CONCAT of two included, or a number are native, answering as their
-\ generic calls do.
 : TYPED-SCALARS ( -- )
    s" SELECT ?s ?x ?y WHERE { ?s t:96 ?x BIND(SUBSTR(?x, 1, 1) AS ?y) }"
    false s" sparql.substr(" TYPED
@@ -3108,11 +3081,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" '12a'" s" " s" 12" INTEGER-OF
    16383 true NINES  16384 false NINES ;
 
-\ IF and COALESCE select their arguments' values in their forms, an IF
-\ whose test the holds settle its branch; `=` and IN of a term and IRIs
-\ and DATATYPE of a literal of several datatypes answer as the generic
-\ calls do, ?nope never bound keeping those generic; an evaluated BIND
-\ keeps the value its settled IF chose after dropping what it read.
+\ ?nope remains unbound to force generic evaluation of the reference
+\ expressions without changing their answers. An evaluated BIND keeps
+\ the value its settled IF chose after dropping what it read.
 : SELECTED-FORMS ( -- )
    s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
    s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
@@ -3154,11 +3125,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(COALESCE(?w, ?nope)) AS ?d) }"
    s" sparql.datatype(" GENERIC-ALIKE ;
 
-\ COUNT, MIN and MAX of numbers, strings and instants, SAMPLE and
-\ GROUP_CONCAT aggregate values that HAVING and ORDER BY read, alone, in
-\ a union's branches and regrouped from its partials; MIN and MAX of
-\ booleans, IRIs and a sometimes unbound operand stay generic. No two
-\ solutions share every ORDER BY key, so ordered ones compare in order.
+\ No two solutions share every ORDER BY key, so ordered ones compare in
+\ order.
 : AGGREGATE-VALUES ( -- )
    s" SELECT ?s (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 1) ORDER BY DESC(?c) ?s"
    false s" sparql.number(count( sparql.relation(" TYPED-IN-ORDER
@@ -3205,23 +3173,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q generic s" sparql.order(" TYPED-SQL a ORDER-STORE
    UNTYPED-SQL a ORDER-STORE true a ALIKE-ORDER-ON drop ;
 
-\ The query answers alike, its bindings in order, on ORDER-SOURCES with
-\ and without the shapes' `type` and `day`; with them its statement holds
-\ sparql.order when generic.
 : ORDER-TYPED ( str bool -- ) [: ORDER-TYPED-IN ;] ARENA:WITH ;
 
 : ORDER-GENERIC-IN ( str str str ^ARENA:arena -- )
    {: q:str g:str call:str a:^ :}
    q g call TYPED-SQL a ORDER-STORE true a GENERIC-ON ;
 
-\ GENERIC-ON ORDER-SOURCES, the bindings in order.
 : ORDER-GENERIC ( str str str -- ) [: ORDER-GENERIC-IN ;] ARENA:WITH ;
 
-\ ORDER BY a value spread over several roots, ascending and descending:
-\ a COALESCE and an IF across roots, a variable whose number or string
-\ column sits beside constants and a union's variable bound in several
-\ shapes, unbound in some rows, with ties only the lexical form, datatype
-\ or language break.
 : SPREAD-ORDERS ( -- )
    s" SELECT ?z WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } UNION { ?q t:88 ?e } BIND(COALESCE(?x, ?w, ?i, ?b, ?o) AS ?z) } ORDER BY ?z"
    false ORDER-TYPED

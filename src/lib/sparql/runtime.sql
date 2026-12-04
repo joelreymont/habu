@@ -587,9 +587,8 @@ BEGIN
     END;
 END $$;
 
--- The integer a string spells as xsd:integer casts it: trimmed of XML
--- whitespace, an integer lexical form within sparql.numeric's 16,383 bytes,
--- else NULL.
+-- XML whitespace is ignored; the trimmed lexical form must fit the
+-- 16,383-byte limit also used by sparql.numeric.
 CREATE FUNCTION sparql.text_integer(value text) RETURNS numeric
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN octet_length(btrim(value,E' \t\r\n'))<=16383

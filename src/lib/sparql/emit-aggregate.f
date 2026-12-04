@@ -118,8 +118,6 @@ private
    plan TREE {: state :}
    v plan r state state call NODE-A@ NODE-A@ VAR-BINDING +BINDING ;
 
-\ The numeric shape SUM or AVG without DISTINCT reads natively over r,
-\ else -1.
 : NATIVE-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
@@ -129,10 +127,8 @@ private
    k 0< if -1 exit then
    plan k NUMBERS? if k else -1 then ;
 
-\ The shape of MIN's or MAX's value without DISTINCT over r: its operand's
-\ where r binds it always to numbers, strings or instants; else GENERIC.
-\ PostgreSQL has no min of booleans, and an IRI column does not sort as
-\ sparql.order does.
+\ PostgreSQL has no min(boolean); an IRI's native column need not
+\ sort in RDF lexical order.
 : EXTREME-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
@@ -142,8 +138,6 @@ private
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or
    if k else GENERIC then ;
 
-\ The shape of SAMPLE's value without DISTINCT over r: its operand's
-\ where r binds it to one store shape, else GENERIC.
 : SAMPLE-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
@@ -154,9 +148,6 @@ private
    plan r e VAR-BINDING BINDING-SPREAD @ NULL-PTR <>
    if GENERIC else k then ;
 
-\ The shape of the call's value over r: COUNT's the number root,
-\ GROUP_CONCAT's the string root, MIN's, MAX's and SAMPLE's their
-\ operand's; GENERIC for a term.
 : CALL-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
@@ -199,8 +190,6 @@ private
    plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then
    v s" )" +SQL v ;
 
-\ The call over column c of shape k: SUM's and AVG's term, MIN's and MAX's
-\ value.
 : NATIVE-SQL ( ^plan n n ^rel -- ^rel )
    {: plan call:n k:n c:^ :}
    plan TREE {: state :}
@@ -216,8 +205,6 @@ private
    state m NODE-K N-ORDER <> if false exit then
    plan seen state m NODE-A@ SEEN? 0= ;
 
-\ The shape of e's value over r: a variable's binding's in r, else
-\ VALUE-SHAPE's in r's scope over the substitution.
 : SHAPE-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
    plan TREE e VARIABLE? if plan r e VAR-SHAPE exit then
@@ -225,8 +212,6 @@ private
    plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
    plan e VALUE-SHAPE outer plan PLAN-SCOPE ! ;
 
-\ Appends e's value over r: a variable's binding in r, else VALUE-OF's in
-\ r's scope over the substitution.
 : +VALUE-OVER ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ e:n :}
    plan TREE e VARIABLE? if v plan r e VAR-BINDING +BINDING exit then
@@ -234,13 +219,10 @@ private
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
    plan PLAN-SCOPE ! v plan e VALUE-OF +BINDING outer plan PLAN-SCOPE ! ;
 
-\ The form of e's value over r in a column of CONCAT-ROWS: its store
-\ shape, else GENERIC, its term.
 : FORM-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
    plan r e SHAPE-OVER {: k:n :} k 0< if GENERIC else k then ;
 
-\ e's value over r in its FORM-OVER form.
 : FORM-SQL ( ^plan ^relation n -- ^rel )
    {: plan r:^ e:n :}
    plan r e FORM-OVER 0< if plan r e EXPRESSION-SQL exit then
@@ -255,7 +237,6 @@ private
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
-\ The spread of r's binding of variable node e, else NULL-PTR.
 : VAR-SPREAD ( ^plan ^relation n -- ^spread )
    {: plan r:^ e:n :}
    plan e FOUND-VAR {: var:n :}
@@ -265,8 +246,6 @@ private
    k 0< if NULL-PTR exit then
    bs k VEC:AT BINDING-SPREAD @ ;
 
-\ The spread of e's value over r, else NULL-PTR: a variable's binding's in
-\ r, else VALUE-OF's in r's scope over the substitution.
 : SPREAD-OVER ( ^plan ^rel ^relation n -- ^spread )
    {: plan v:^ r:^ e:n :}
    plan TREE e VARIABLE? if plan r e VAR-SPREAD exit then
@@ -276,24 +255,20 @@ private
    plan e VALUE-SPREAD? if plan e VALUE-OF BINDING-SPREAD @
    else NULL-PTR then outer plan PLAN-SCOPE ! ;
 
-\ Appends `(t)->>'name'`, t part p's term.
 : +PART-FIELD ( ^plan ^rel ^spread-part str str -- )
    {: plan v:^ p:^ alias:str name:str :}
    v s" (" +SQL plan v p alias +PART-TERM
    v s" )->>'" +SQL v name +SQL v s" '" +SQL ;
 
-\ Appends sparql.order of part p's term.
 : +TERM-KEY ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    v s" sparql.order(" +SQL plan v p alias +PART-TERM v s" )" +SQL ;
 
-\ Appends IRI part p's key.
 : +IRI-KEY ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    v s" ROW(2,NULL," +SQL plan v p alias s" value" +PART-FIELD
    v s" ,NULL,NULL)::sparql.order_key" +SQL ;
 
-\ Appends string part p's key, its column the lexical form.
 : +STRING-KEY ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    v s" ROW(7,NULL," +SQL v p alias +PART-UNDER
@@ -301,7 +276,6 @@ private
    v s\" ) COLLATE \"C\")," +SQL plan v p alias s" datatype" +PART-FIELD
    v s" )::sparql.order_key" +SQL ;
 
-\ Appends literal part p's key, its value head, its column, then tail.
 : +LITERAL-KEY ( ^plan ^rel ^spread-part str str str -- )
    {: plan v:^ p:^ alias:str head:str tail:str :}
    v s" ROW(" +SQL v head +SQL v p alias +PART-UNDER v tail +SQL
@@ -309,9 +283,8 @@ private
    v s" ,NULL," +SQL plan v p alias s" datatype" +PART-FIELD
    v s" )::sparql.order_key" +SQL ;
 
-\ Appends part p's ORDER BY key: sparql.order of its term, built from its
-\ column where the store's promise for its shape's class makes the two
-\ equal: IRIs, numbers, booleans, instants and strings.
+\ Native keys must equal sparql.order(out(c)), including lexical
+\ and datatype tie-breakers.
 : +PART-KEY ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    p SPREAD-PART-SHAPE @ {: x:n :}
@@ -325,14 +298,11 @@ private
       s" 5,extract(epoch FROM " s" )" +LITERAL-KEY exit
    then +TERM-KEY ;
 
-\ Appends ` WHEN c IS NOT NULL THEN` part p's key, c its column.
 : +PART-WHEN ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    v s"  WHEN " +SQL v p alias +PART-UNDER v s"  IS NOT NULL THEN " +SQL
    plan v p alias +PART-KEY ;
 
-\ Appends the key of a value of spread sp: its set part's, else
-\ sparql.order's of an unbound value.
 : +SPREAD-KEY ( ^plan ^rel ^spread -- )
    {: plan v:^ sp:^ :}
    v s" CASE" +SQL
@@ -340,9 +310,7 @@ private
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN
    loop v s"  ELSE ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END" +SQL ;
 
-\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE value, its
-\ term's text where that shape holds IRIs, its parts' keys where it has a
-\ spread, else sparql.order of its term. A spread's key is never NULL.
+\ A spread's unbound key is a non-NULL row and takes no NULLS modifier.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-A@ {: e:n :}
@@ -360,9 +328,7 @@ private
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
-\ Whether ORDER BY condition m's key over r is an ORDER-SHAPE one NULL
-\ exactly where the value is unbound: of a variable r binds only maybe,
-\ or of a computed value.
+\ Whether m's key over r is NULL exactly where its value is unbound.
 : MAYBE-KEY? ( ^plan ^relation n -- bool )
    {: plan r:^ m:n :}
    plan r m ORDER-SHAPE 0< if false exit then
@@ -395,7 +361,6 @@ private
 : +NODE-COLUMN ( ^rel str n -- )
    {: v:^ prefix:str k:n :} v prefix +SQL v k +INT ;
 
-\ Appends the column of prefix and node k, of form f, as a term.
 : +COLUMN-TERM ( ^plan ^rel str n n -- )
    {: plan v:^ prefix:str k:n f:n :}
    f 0< if v prefix k +NODE-COLUMN exit then
@@ -451,15 +416,13 @@ private
    v s"  FILTER (WHERE " +SQL v s" f" call +NODE-COLUMN
    v s" =1)" +SQL ;
 
-\ The form of the call's operand over r in its column `cK`.
 : OPERAND-FORM ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
    plan r state state call NODE-A@ NODE-A@ FORM-OVER ;
 
-\ Appends string_agg's text of `cK`, of form f, for FIRSTS? only where
-\ `fK` is 1: an ordered aggregate with a FILTER and a computed argument
-\ sorts each group itself.
+\ An ordered aggregate with FILTER and a computed argument sorts
+\ each group itself.
 : +CONCAT-TEXT ( ^plan ^rel n n -- )
    {: plan v:^ call:n f:n :}
    plan TREE call FIRSTS? {: firsts:bool :}
@@ -487,9 +450,8 @@ private
    v s" ," +SQL plan v sep +SEPARATOR
    v s" ," +SQL v plan PLAN-SHARE @ +INT ;
 
-\ GROUP_CONCAT over r, CONCAT-ROWS's columns, its text of shape k, else
-\ its term. sparql.concat_bound, unordered and written first, counts each
-\ row before string_agg takes it.
+\ sparql.concat_bound, unordered and written first, counts each row
+\ before string_agg takes it.
 : CONCAT-SQL ( ^plan ^relation n n -- ^rel )
    {: plan r:^ call:n k:n :}
    plan TREE {: state :}
@@ -515,7 +477,6 @@ private
    plan NEW-SQL {: v:^ :}
    v state call FOLD$ +SQL plan v r call +FOLD-OPERAND v s" )" +SQL v ;
 
-\ Appends COUNT's `count(...)` over r.
 : +COUNT ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ call:n :}
    v s" count(" +SQL
@@ -523,7 +484,6 @@ private
       v s" DISTINCT " +SQL
    then plan v r call +COUNTED v s" )" +SQL ;
 
-\ The call's value over r in k, its CALL-SHAPE there, a store shape.
 : VALUE-CALL-SQL ( ^plan ^relation n n -- ^rel )
    {: plan r:^ call:n k:n :}
    plan TREE {: state :}
@@ -539,9 +499,6 @@ private
    then
    plan v r call +OPERAND plan call k v NATIVE-SQL ;
 
-\ The aggregate call over the relation, of shape k, its CALL-SHAPE there:
-\ VALUE-CALL-SQL's value of a store shape; else its term, COUNT's of
-\ count, a NATIVE-SHAPE one's native, any other through FOLD-SQL.
 : CALL-SQL ( ^plan ^relation n n -- ^rel )
    {: plan r:^ call:n k:n :}
    k -1 > if plan r call k VALUE-CALL-SQL exit then
@@ -624,16 +581,11 @@ private
    state e NODE-K N-VAR = if 0 exit then
    plan seen e SEEN? if 0 else e then ;
 
-\ Key expression x over r: its term, or where concat its column `kK` of
-\ node K in CONCAT-ROWS, its value in its FORM-OVER form.
 : KEY-TERM ( ^plan ^relation n bool -- ^rel )
    {: plan r:^ x:n concat:bool :}
    concat 0= if plan r x EXPRESSION-SQL exit then
    plan NEW-SQL {: v:^ :} v s" k" x +NODE-COLUMN v ;
 
-\ GROUP BY key e: a bound variable binds its anchor in g, `(e AS ?v)` ?v
-\ to e's VALUE-OVER, its KEY-TERM where concat; another expression's
-\ KEY-TERM goes to keys unless seen has it.
 : GROUP-KEY ( ^plan ^relation ^relation ^VEC:vector<hashed> n ^rel
       bool -- )
    {: plan r:^ g:^ seen:^ e:n keys:^ concat:bool :}
@@ -746,8 +698,6 @@ private
    terms s"  AS " +SQL terms prefix k +NODE-COLUMN
    names s" ," +SEP names prefix k +NODE-COLUMN ;
 
-\ Appends the value over r of each GROUP BY key KEY-TERM reads from a
-\ column, in its FORM-OVER form.
 : +KEY-TERMS ( ^plan n ^relation ^rel ^rel -- )
    {: plan query:n r:^ terms:^ names:^ :}
    plan TREE {: state :}
@@ -775,8 +725,6 @@ private
       then state each NODE-B@
    repeat drop ;
 
-\ Appends GROUP_CONCAT's operand over r in its FORM-OVER form, as its
-\ column `cK` of call node K, and its ORDER BY keys.
 : +CONCAT-TERM ( ^plan ^relation n ^rel ^rel -- )
    {: plan r:^ call:n terms:^ names:^ :}
    plan TREE {: state :}
@@ -812,9 +760,6 @@ private
       state each NODE-B@
    repeat drop false ;
 
-\ Appends a FIRSTS? call's column `fK` of call node K: 1 on the first row
-\ of each value of a group of parts, a term's sparql.normalize, in its
-\ ORDER BY's order over s.
 : +FIRST ( ^plan ^rel ^rel ^relation n -- )
    {: plan v:^ parts:^ s:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
