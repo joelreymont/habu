@@ -173,6 +173,13 @@ $11A7 constant TRAIL-BASE
    cp CAPITAL-SIGMA = if text at next SIGMA exit then
    cp UNICODE-CASE-DATA:LOWER-MAPPINGS MAPPING ;
 
+\ A Unicode scalar value's one target in a simple mode; any other number
+\ answers itself.
+: SIMPLE-SCALAR ( n n -- n )
+   {: cp:n mode:n :}
+   cp UNICODE-CLASS:SCALAR? 0= if cp exit then
+   s" " 0 0 cp mode MAPPED ;
+
 \ The rest of packed targets and the first.
 : TARGET ( n -- n n )
    {: packed:n :}
@@ -422,6 +429,14 @@ public
 
 : SIMPLE-LOWER ( str ^VEC:vector<u8> -- )
    SIMPLE-LOWERING MAP-INTO ;
+
+\ The scalar SIMPLE-UPPER maps that scalar's UTF-8 to.
+: SIMPLE-UPPER-SCALAR ( n -- n )
+   SIMPLE-UPPERING SIMPLE-SCALAR ;
+
+\ The scalar SIMPLE-LOWER maps that scalar's UTF-8 to.
+: SIMPLE-LOWER-SCALAR ( n -- n )
+   SIMPLE-LOWERING SIMPLE-SCALAR ;
 
 : SIMPLE-CASE= ( str str -- bool )
    {: left:str right:str :}

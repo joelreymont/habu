@@ -4,6 +4,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/unicode.f
 require src/lib/unicode/class.f
+require src/lib/utf8-scalar.f
 
 package UNICODE-TEST
 using UNICODE
@@ -45,6 +46,40 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    OUT @ 0 VEC:RESIZE
    OUT @ UNICODE:SIMPLE-LOWER
    OUT @ VEC:BYTES expected T$= ;
+
+: ONE-SCALAR ( n -- str )
+   SECOND @ 0 VEC:RESIZE
+   SECOND @ UTF8:APPEND-SCALAR
+   SECOND @ VEC:BYTES ;
+
+: UPPER-SAME? ( n -- bool )
+   {: cp:n :}
+   OUT @ 0 VEC:RESIZE
+   cp ONE-SCALAR OUT @ SIMPLE-UPPER
+   cp SIMPLE-UPPER-SCALAR ONE-SCALAR OUT @ VEC:BYTES STR:= ;
+
+: LOWER-SAME? ( n -- bool )
+   {: cp:n :}
+   OUT @ 0 VEC:RESIZE
+   cp ONE-SCALAR OUT @ SIMPLE-LOWER
+   cp SIMPLE-LOWER-SCALAR ONE-SCALAR OUT @ VEC:BYTES STR:= ;
+
+\ The first scalar a test answers false for, else -1.
+: FIRST-MISMATCH ( [ n -- bool ] -- n )
+   {: same :}
+   $110000 0 ?do
+      i UNICODE-CLASS:SCALAR? if
+         i same execute 0= if i unloop exit then
+      then
+   loop -1 ;
+
+: SIMPLE-SCALARS ( -- )
+   [: UPPER-SAME? ;] FIRST-MISMATCH -1 T=
+   [: LOWER-SAME? ;] FIRST-MISMATCH -1 T=
+   $131 SIMPLE-UPPER-SCALAR $131 T=
+   $130 SIMPLE-LOWER-SCALAR $130 T=
+   $D800 SIMPLE-UPPER-SCALAR $D800 T=
+   $110000 SIMPLE-LOWER-SCALAR $110000 T= ;
 
 : CANARY! ( -- )
    OUT @ 0 VEC:RESIZE s" ab" OUT @ VEC:APPEND ;
@@ -218,6 +253,7 @@ LOWER-PREFLIGHT
 SAME-LOWER
 s" Straße" s" STRAßE" SIMPLE-UPPERED=
 s" ΑΣ ΟΔΟΣ Σ" s" ασ οδοσ σ" SIMPLE-LOWERED=
+SIMPLE-SCALARS
 SAME-SIMPLE-CASE
 RANDOM-FOLDS
 DELETE-VECTORS
