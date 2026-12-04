@@ -19,25 +19,11 @@ require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/le.f
 require src/lib/string.f
-require src/lib/uuid.f
 require src/lib/vector.f
 
 package COM-BIND
 private
-
-\ VARTYPEs COM names no constant for.
-6 constant VT-CY
-14 constant VT-DECIMAL
-24 constant VT-VOID
-25 constant VT-HRESULT
-26 constant VT-PTR
-27 constant VT-SAFEARRAY
-28 constant VT-CARRAY
-29 constant VT-USERDEFINED
-30 constant VT-LPSTR
-31 constant VT-LPWSTR
 
 \ PARAMFLAGs and INVOKEKINDs.
 1 constant FLAG-IN
@@ -46,12 +32,6 @@ private
 2 constant INVOKE-GET
 4 constant INVOKE-PUT
 8 constant INVOKE-PUTREF
-
-\ ITypeLib's vtable byte offsets.
-56 constant LIB-ATTR-SLOT
-72 constant LIB-DOC-SLOT
-96 constant LIB-ATTR-FREE-SLOT
--1 constant MEMBER-NIL
 
 \ How a parameter's value crosses the call.
 0 constant C-NONE
@@ -155,9 +135,6 @@ STRUCTURE job DERIVE addr
 
 ARENA JOBS job
 
-\ A TLIBATTR the library owns.
-CAST: >FOREIGN ( n -- ^u8 )
-
 TYPED-VARIABLE JOB ^job
 
 : ARENA@ ( -- ^ARENA:arena ) JOB @ JOB-ARENA @ ;
@@ -165,8 +142,6 @@ TYPED-VARIABLE JOB ^job
 : +$ ( str -- ) JOB @ JOB-TEXT @ VEC:APPEND ;
 
 : +N ( n -- ) FMT:INT$ +$ ;
-
-: +HEX ( n n -- ) FMT:HEX-WIDTH$ +$ ;
 
 : +LINE ( str -- ) +$ s\" \n" +$ ;
 
@@ -286,41 +261,6 @@ TYPED-VARIABLE JOB ^job
    REJECTION:HELP REJECTION:EMIT-STR
    EXIT-STATUS:DATAERR REJECTION:STOP ;
 
-\ The name of a VARTYPE, else empty.
-: VT-NAME ( n -- str )
-   case
-      COM:VT-I2 of s" I2" endof
-      COM:VT-I4 of s" I4" endof
-      COM:VT-R4 of s" R4" endof
-      COM:VT-R8 of s" R8" endof
-      VT-CY of s" CY" endof
-      COM:VT-DATE of s" DATE" endof
-      COM:VT-BSTR of s" BSTR" endof
-      COM:VT-DISPATCH of s" DISPATCH" endof
-      COM:VT-ERROR of s" ERROR" endof
-      COM:VT-BOOL of s" BOOL" endof
-      COM:VT-VARIANT of s" VARIANT" endof
-      COM:VT-UNKNOWN of s" UNKNOWN" endof
-      VT-DECIMAL of s" DECIMAL" endof
-      COM:VT-I1 of s" I1" endof
-      COM:VT-UI1 of s" UI1" endof
-      COM:VT-UI2 of s" UI2" endof
-      COM:VT-UI4 of s" UI4" endof
-      COM:VT-I8 of s" I8" endof
-      COM:VT-UI8 of s" UI8" endof
-      COM:VT-INT of s" INT" endof
-      COM:VT-UINT of s" UINT" endof
-      VT-VOID of s" VOID" endof
-      VT-HRESULT of s" HRESULT" endof
-      VT-PTR of s" PTR" endof
-      VT-SAFEARRAY of s" SAFEARRAY" endof
-      VT-CARRAY of s" CARRAY" endof
-      VT-USERDEFINED of s" USERDEFINED" endof
-      VT-LPSTR of s" LPSTR" endof
-      VT-LPWSTR of s" LPWSTR" endof
-      s" " swap
-   endcase ;
-
 : KIND-NAME ( n -- str )
    case
       COM:TKIND-ENUM of s" enum" endof
@@ -337,7 +277,7 @@ TYPED-VARIABLE JOB ^job
 : VT-TEXT ( n -- )
    {: vt:n :}
    s" VT_" REJECTION:EMIT-STR
-   vt VT-NAME {: s:str :}
+   vt COM:VT-NAME {: s:str :}
    s STR:LEN 0<> if s REJECTION:EMIT-STR exit then
    vt REJECTION:EMIT-U ;
 
@@ -472,31 +412,6 @@ TYPED-VARIABLE JOB ^job
    GIVEN-STRIP s" --strip" REQUIRE-GIVEN
    GIVEN-OUT s" -o" REQUIRE-GIVEN ;
 
-\ Registry-format GUID text: {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}.
-: REGISTRY? ( str -- bool )
-   {: s:str :}
-   s STR:LEN 38 <> if false exit then
-   s 0 BYTE-AT [char] { <> if false exit then
-   s 37 BYTE-AT [char] } <> if false exit then
-   s 1 36 STR:SLICE UUID:TEXT? ;
-
-: HEX-AT ( str n n -- n )
-   {: s:str at:n len:n :}
-   0 len 0 ?do 4 lshift s at i + BYTE-AT STR:HEX-DIGIT-VALUE or loop ;
-
-\ The GUID's 16 bytes: Data1, Data2 and Data3 little-endian, then Data4's
-\ eight bytes in order.
-: GUID-BYTES ( str -- ^u8 )
-   {: s:str :}
-   s REGISTRY? 0= if s" not a GUID in registry format: " s REJECT-ARG then
-   ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
-   s 1 8 HEX-AT g LE:U32!
-   s 10 4 HEX-AT g 4 + LE:U16!
-   s 15 4 HEX-AT g 6 + LE:U16!
-   2 0 ?do s 20 i 2 * + 2 HEX-AT g 8 + i + c! loop
-   6 0 ?do s 25 i 2 * + 2 HEX-AT g 10 + i + c! loop
-   g ;
-
 : VERSION ( str -- n )
    {: s:str :}
    s STR:DIGITS? 0= if s" not a version number: " s REJECT-ARG then
@@ -507,7 +422,10 @@ TYPED-VARIABLE JOB ^job
    GIVEN-TYPELIB GIVEN? if
       ARENA@ j JOB-TYPELIB @ COM:LOAD-TYPELIB j JOB-LIB ! exit
    then
-   j JOB-LIBID @ GUID-BYTES {: g:^ :}
+   ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
+   j JOB-LIBID @ g COM:TEXT>GUID 0= if
+      s" not a GUID in registry format: " j JOB-LIBID @ REJECT-ARG
+   then
    ARENA@ g j JOB-MAJOR @ VERSION j JOB-MINOR @ VERSION
    COM:REGISTERED-TYPELIB j JOB-LIB ! ;
 
@@ -563,40 +481,13 @@ TYPED-VARIABLE JOB ^job
    code COM:E-COM = if REJECT-LIB then
    code throw ;
 
-: +GUID ( ^u8 -- )
-   {: g:^ :}
-   s" {" +$ g LE:U32@ 8 +HEX
-   s" -" +$ g 4 + LE:U16@ 4 +HEX
-   s" -" +$ g 6 + LE:U16@ 4 +HEX
-   s" -" +$ 2 0 ?do g 8 + i + c@ 2 +HEX loop
-   s" -" +$ 8 2 ?do g 8 + i + c@ 2 +HEX loop
-   s" }" +$ ;
+: +GUID ( ^u8 -- ) ARENA@ swap COM:GUID>TEXT +$ ;
 
-: LIB-NAME ( -- str )
-   ARENA@ {: a:^ :}
-   a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
-   0 out !
-   a JOB @ JOB-LIB @ LIB-DOC-SLOT 5 COM:METHOD MEMBER-NIL COM:PASS
-   out FFI:>CELL COM:PASS 0 COM:PASS 0 COM:PASS 0 COM:PASS COM:DONE
-   a out @ COM:BSTR> ;
-
-\ The TLIBATTR's LIBID, then its major and minor version at 24 and 26.
-: +ATTR ( ^u8 -- )
-   {: p:^ :}
-   p +GUID s"  " +$
-   p 24 + LE:U16@ +N s" ." +$ p 26 + LE:U16@ +N ;
-
-\ The library's LIBID and version, from GetLibAttr's TLIBATTR, released after.
+\ The library's LIBID and version.
 : +LIB-ID ( -- )
-   ARENA@ {: a:^ :}
-   JOB @ JOB-LIB @ {: lib:COM:unknown :}
-   a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
-   0 out !
-   a lib LIB-ATTR-SLOT 1 COM:METHOD out FFI:>CELL COM:PASS COM:DONE
-   out @ >FOREIGN {: p:^ :}
-   [: p +ATTR ;]
-   [: a lib LIB-ATTR-FREE-SLOT 1 COM:METHOD p FFI:>CELL COM:PASS COM:DONE-N drop ;]
-   finally ;
+   ARENA@ 16 ARENA:ALLOC drop {: g:^ :}
+   JOB @ JOB-LIB @ g COM:TYPELIB-ID {: major:n minor:n :}
+   g +GUID s"  " +$ major +N s" ." +$ minor +N ;
 
 : NEW-ENTRY ( str str n -- )
    {: iname:str mname:str n:n :}
@@ -707,7 +598,7 @@ TYPED-VARIABLE JOB ^job
 
 : USER-KIND? ( ^COM:desc n -- bool )
    {: d:^ kind:n :}
-   d COM-DESC:VT @ VT-USERDEFINED =  d COM-DESC:KIND @ kind = and ;
+   d COM-DESC:VT @ COM:VT-USERDEFINED =  d COM-DESC:KIND @ kind = and ;
 
 \ The type an alias names, followed until it is not an alias.
 : UNALIASED ( ^COM:desc -- ^COM:desc )
@@ -722,7 +613,7 @@ TYPED-VARIABLE JOB ^job
    {: d:^ :}
    d COM:TKIND-INTERFACE USER-KIND?  d COM:TKIND-DISPATCH USER-KIND? or ;
 
-: POINTER? ( ^COM:desc -- bool ) COM-DESC:VT @ VT-PTR = ;
+: POINTER? ( ^COM:desc -- bool ) COM-DESC:VT @ COM:VT-PTR = ;
 
 \ An interface pointer: a manifest interface's or another.
 : IFACE-CLASS ( ^COM:desc -- n )
@@ -747,7 +638,7 @@ TYPED-VARIABLE JOB ^job
       COM:VT-UNKNOWN of C-UNKNOWN endof
       COM:VT-DISPATCH of C-UNKNOWN endof
       COM:VT-VARIANT of C-VARIANT endof
-      VT-SAFEARRAY of C-ARRAY endof
+      COM:VT-SAFEARRAY of C-ARRAY endof
       C-NONE swap
    endcase ;
 
@@ -831,7 +722,7 @@ TYPED-VARIABLE JOB ^job
    d UNALIASED {: t:^ :}
    t COM:TKIND-ENUM USER-KIND? if e f i t JOB @ JOB-ENUMS @ NOTE-TYPE then
    t COM:TKIND-RECORD USER-KIND? if e f i t JOB @ JOB-RECORDS @ NOTE-TYPE then
-   t COM-DESC:VT @ VT-SAFEARRAY = if e f i t COM-DESC:INNER @ RECURSE then ;
+   t COM-DESC:VT @ COM:VT-SAFEARRAY = if e f i t COM-DESC:INNER @ RECURSE then ;
 
 : USE ( n -- )
    JOB @ JOB-USES {: u:^ :}
@@ -892,7 +783,7 @@ TYPED-VARIABLE JOB ^job
 
 : CHECK-FUNC ( ^entry ^COM:func -- )
    {: e:^ f:^ :}
-   f COM-FUNC:RESULT @ COM-DESC:VT @ VT-HRESULT <> if e f REJECT-RESULT then
+   f COM-FUNC:RESULT @ COM-DESC:VT @ COM:VT-HRESULT <> if e f REJECT-RESULT then
    f COM-FUNC:PARAMS @ VEC:COUNT 0 ?do e f i CHECK-PARAM loop ;
 
 : BIND ( ^entry ^COM:func -- )
@@ -948,7 +839,8 @@ TYPED-VARIABLE JOB ^job
 
 : +HEAD ( -- )
    s" \ COM bindings written by tools/com-bind.f; do not edit." +LINE
-   s" \ Library: " +$ LIB-NAME +$ s"  " +$ +LIB-ID s" " +LINE
+   s" \ Library: " +$ ARENA@ JOB @ JOB-LIB @ COM:TYPELIB-NAME +$
+   s"  " +$ +LIB-ID s" " +LINE
    s" \ Manifest: " +$ JOB @ JOB-MANIFEST @ +LINE
    s" HB-TARGET-WINDOWS? ?TARGET" +LINE
    s" require src/lib/com.f" +LINE

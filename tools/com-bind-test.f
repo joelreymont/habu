@@ -155,9 +155,6 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 1 constant INVOKE-FUNC
 4 constant CC-STDCALL
 2 constant VAR-CONST
-25 constant VT-HRESULT
-26 constant VT-PTR
-29 constant VT-USERDEFINED
 1 constant FLAG-IN
 2 constant FLAG-OUT
 8 constant FLAG-RETVAL
@@ -228,7 +225,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    INVOKE-FUNC f 28 + LE:U32!
    CC-STDCALL f 32 + LE:U32!
    n f 36 + LE:U16!
-   VT-HRESULT f 56 + LE:U16!
+   COM:VT-HRESULT f 56 + LE:U16!
    a info ADD-FUNC-SLOT 2 COM:METHOD i COM:PASS f FFI:>CELL COM:PASS COM:DONE
    a info FUNC-NAMES-SLOT 3 COM:METHOD i COM:PASS names FFI:>CELL COM:PASS
    n 1+ COM:PASS COM:DONE ;
@@ -264,8 +261,8 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a 16 ZEROS {: short:^ :}
    COM:VT-I2 short 8 + LE:U16!
    a 64 ZEROS {: ps:^ :}
-   mode VT-USERDEFINED FLAG-IN ps ELEM!
-   short FFI:>CELL VT-PTR FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
+   mode COM:VT-USERDEFINED FLAG-IN ps ELEM!
+   short FFI:>CELL COM:VT-PTR FLAG-OUT FLAG-RETVAL or ps 32 + ELEM!
    a info 0 ps 2 a s" Get" s" mode" s" value" NAMES ADD-FUNC ;
 
 \ HRESULT `name`([in] value) as the i-th function, value of the type `ref`
@@ -273,7 +270,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
 : PROBE-TAKES ( ^ARENA:arena COM:unknown n str n -- )
    {: a:^ info:COM:unknown i:n name:str ref:n :}
    a 32 ZEROS {: ps:^ :}
-   ref VT-USERDEFINED FLAG-IN ps ELEM!
+   ref COM:VT-USERDEFINED FLAG-IN ps ELEM!
    a info i ps 1 a name s" value" s" " NAMES ADD-FUNC ;
 
 \ The HREFTYPE by which `info` refers to a new enum of the library, of
