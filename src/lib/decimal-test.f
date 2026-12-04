@@ -136,6 +136,10 @@ create LONG-SRC 1048600 allot
    {: s:str want:n :}
    s X @ DECIMAL:SET  X @ DECIMAL:SIGN want T= ;
 
+: NEGATED= ( str str -- )
+   {: a:str want:str :}
+   a X @ DECIMAL:SET  X @ DECIMAL:NEGATE  want X= ;
+
 : PRODUCT= ( str str str -- )
    {: a:str b:str want:str :}
    a X @ DECIMAL:SET  b Y @ DECIMAL:SET
@@ -882,6 +886,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 2" 1 SIGN=
    s" 1000000000000000000000000000000000000001" 1 SIGN=
    s" -1000000000000000000000000000000000000001" -1 SIGN=
+   s" 1.50" s" -1.50" NEGATED=  s" -2" s" 2" NEGATED=  s" 0.00" s" 0.00" NEGATED=
    s" 1,5" REJECTED  s" 1e" REJECTED  s" ." REJECTED  s" " REJECTED
    s" 1e-16384" REJECTED  s" 1e131072" REJECTED
    REASON=  CAPPED-REASON

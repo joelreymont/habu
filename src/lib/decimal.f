@@ -865,6 +865,11 @@ public
    x LIMBS VEC:COUNT 0= if 0 exit then
    x NEG? if -1 else 1 then ;
 
+\ x becomes -x; zero stays unsigned.
+: NEGATE ( ^number -- )
+   {: x:^ :}
+   x LIMBS VEC:COUNT 0<>  x NEG? 0=  and  x NUMBER-NEGATIVE ! ;
+
 : SAME? ( ^number ^number -- bool )  COMPARE 0= ;
 
 \ Never an exponent; SET of the text gives back the value and the scale.
