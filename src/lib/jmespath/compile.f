@@ -42,7 +42,7 @@ ENUM action DERIVE eq nud deliver operator done ;ENUM
 \ power: an expression's binding power. left: the node made so far; for a
 \ multi-list, multi-hash or call, the node its elements join. cond: a
 \ filter's condition. kind and relation: the node binary makes. last: the
-\ element joined last.
+\ element joined last; count: the elements joined.
 STRUCTURE frame DERIVE addr
    FIELD pending pending
    FIELD outer ^frame
@@ -52,6 +52,7 @@ STRUCTURE frame DERIVE addr
    FIELD kind kind
    FIELD relation relation
    FIELD last ^node
+   FIELD count n
 ;STRUCTURE
 
 \ pos: the current token's index. top: the innermost frame. node: the node
@@ -152,7 +153,8 @@ ARENA PARSERS parser
 : JOIN ( ^frame ^node -- ) {: f:^ nd:^ :}
    f FRAME-LAST @ {: l:^ :}
    l NULL-PTR = if nd f FRAME-LEFT @ NODE-FIRST ! else nd l NODE-NEXT ! then
-   nd f FRAME-LAST ! ;
+   nd f FRAME-LAST !
+   1 f FRAME-COUNT +! ;
 
 \ ---- the machine's moves --------------------------------------------------
 
@@ -169,14 +171,6 @@ ARENA PARSERS parser
    p PENDING-MULTI-LIST  p KIND-MULTI-LIST NEW-NODE  PUSH-LEFT drop
    p 0 EXPRESSION ;
 
-\ Marks hidden each pair before it of the same key.
-: HIDE ( ^frame str -- ) {: f:^ key:str :}
-   f FRAME-LEFT @ NODE-FIRST @ begin dup NULL-PTR <> while
-      {: q:^ :}
-      q NODE-NAME @ key STR:= if true q NODE-HIDDEN ! then
-      q NODE-NEXT @
-   repeat drop ;
-
 \ Reads a key and its colon and joins a pair whose value comes next.
 : PAIR ( ^parser ^frame -- ) {: p:^ f:^ :}
    p LEXEME-NAME ON? p LEXEME-QUOTED ON? or 0= if p s" a key" SYNTAX then
@@ -186,7 +180,6 @@ ARENA PARSERS parser
    p KIND-PAIR NEW-NODE {: nd:^ :}
    key nd NODE-NAME !
    p PARSER-SOURCE @ key ENCODED nd NODE-VALUE !
-   f key HIDE
    f nd JOIN ;
 
 : MULTI-HASH ( ^parser -- action ) {: p:^ :}
@@ -388,11 +381,6 @@ ARENA PARSERS parser
 : CLOSE-LIST ( ^parser ^frame -- action ) {: p:^ f:^ :}
    p ADVANCE  p POP  p f FRAME-LEFT @ GIVE ;
 
-\ The count of arguments joined to the call's frame.
-: ARGUMENTS ( ^frame -- n ) {: f:^ :}
-   0  f FRAME-LEFT @ NODE-FIRST @
-   begin dup NULL-PTR <> while swap 1+ swap NODE-NEXT @ repeat drop ;
-
 : BUILTIN@ ( ^frame -- builtin ) FRAME-LEFT @ NODE-BUILTIN @ ;
 
 \ The text e, then what the call's function takes: `2 arguments to
@@ -411,7 +399,7 @@ ARENA PARSERS parser
 \ takes, then closes it.
 : CLOSE-CALL ( ^parser ^frame -- action ) {: p:^ f:^ :}
    f BUILTIN@ {: b :}
-   f ARGUMENTS b ARITY < if
+   f FRAME-COUNT @ b ARITY < if
       p p 0 TOKEN E-INVALID-ARITY  p b s" " TAKES$  FAULT
    then
    p f CLOSE-LIST ;
@@ -420,7 +408,8 @@ ARENA PARSERS parser
 \ when it takes no more.
 : FULL-CALL ( ^parser ^frame -- ) {: p:^ f:^ :}
    f BUILTIN@ {: b :}
-   p LEXEME-COMMA ON?  b VARIADIC? 0= and  f ARGUMENTS b ARITY >= and if
+   p LEXEME-COMMA ON?  b VARIADIC? 0= and
+   f FRAME-COUNT @ b ARITY >= and if
       p p 0 TOKEN E-INVALID-ARITY  p b s" ) after " TAKES$  FAULT
    then ;
 
@@ -479,9 +468,31 @@ ARENA PARSERS parser
    p LEXEME-COMMA s" , or ] after an element" EXPECT
    p 0 EXPRESSION ;
 
+\ The keys of the frame's pairs, in the scratch arena.
+: PAIR-KEYS ( ^parser ^frame -- ^VEC:vector<str> ) {: p:^ f:^ :}
+   p PARSER-SOURCE @ SOURCE-SCRATCH @ ARENA:ALLOCATOR
+   0 [type] str VEC:NEW {: keys:^ :}
+   f FRAME-LEFT @ NODE-FIRST @ begin dup NULL-PTR <> while
+      dup NODE-NAME @ keys VEC:PUSH !  NODE-NEXT @
+   repeat drop
+   keys ;
+
+\ Marks hidden each pair a later pair of the same key replaces, then
+\ closes the hash.
+: CLOSE-HASH ( ^parser ^frame -- action ) {: p:^ f:^ :}
+   p PARSER-SOURCE @ SOURCE-SCRATCH @  p f PAIR-KEYS  LATEST
+   {: last:^ :}
+   f FRAME-LEFT @ NODE-FIRST @  0
+   begin over NULL-PTR <> while
+      {: q:^ i:n :}
+      last i VEC:AT @ i <> q NODE-HIDDEN !
+      q NODE-NEXT @  i 1+
+   repeat drop drop
+   p f CLOSE-LIST ;
+
 : HASH-ITEM ( ^parser ^frame ^node -- action ) {: p:^ f:^ nd:^ :}
    nd f FRAME-LAST @ NODE-A !
-   p LEXEME-RBRACE ON? if p f CLOSE-LIST exit then
+   p LEXEME-RBRACE ON? if p f CLOSE-HASH exit then
    p LEXEME-COMMA s" , or } after a value" EXPECT
    p f PAIR
    p 0 EXPRESSION ;

@@ -1,7 +1,12 @@
-\ node.f - the tree JMESPATH:COMPILE builds and JMESPATH:SEARCH reads, and
-\ the package's error codes. A file of package JMESPATH (src/lib/jmespath.f).
+\ node.f - the tree JMESPATH:COMPILE builds and JMESPATH:SEARCH reads, the
+\ package's error codes, and LATEST, which finds the member or pair of a
+\ name that replaces the others. A file of package JMESPATH
+\ (src/lib/jmespath.f).
 
 require src/lib/error.f
+require src/lib/string.f
+require src/lib/vector.f
+require src/lib/sort.f
 require src/lib/arena.f
 require src/lib/adt/option.f
 require src/lib/json/value.f
@@ -71,6 +76,45 @@ STRUCTURE node DERIVE addr
 ;STRUCTURE
 
 ARENA NODES node
+
+\ ---- repeated keys ---------------------------------------------------------
+
+\ The indexes 0 to len - 1, in the arena.
+: INDEXES ( ^ARENA:arena n -- ^VEC:vector<n> ) {: a:^ len:n :}
+   a ARENA:ALLOCATOR len [type] n VEC:NEW {: v:^ :}
+   len 0 ?do i v i VEC:AT ! loop
+   v ;
+
+: KEY< ( n n ^VEC:vector<str> -- bool ) {: i:n k:n keys:^ :}
+   keys i VEC:AT @  keys k VEC:AT @  STR:< ;
+
+\ The last index of key k's run, given w, the last of the run after k in
+\ the sorted order, or -1 when k is the sort's last.
+: RUN-LAST ( n n ^VEC:vector<str> -- n ) {: k:n w:n keys:^ :}
+   w 0< if k exit then
+   keys k VEC:AT @  keys w VEC:AT @  STR:= if w exit then
+   k ;
+
+\ For each key, the index of the last key equal to it: a later member or
+\ pair replaces an earlier one of its name. The indexes are sorted stable
+\ by key, so each run of equal keys keeps their order and ends in the
+\ last; the walk goes from the end, meeting each run's last first.
+: LATEST ( ^ARENA:arena ^VEC:vector<str> -- ^VEC:vector<n> )
+   {: a:^ keys:^ :}
+   keys VEC:COUNT {: len:n :}
+   a len INDEXES {: order:^ :}
+   a len INDEXES {: last:^ :}
+   len 0= if last exit then
+   order 0 VEC:AT len [: keys KEY< ;] SORT:STABLE-SORT!
+   len 1-  -1
+   begin over 0 >= while
+      {: idx:n w:n :}
+      order idx VEC:AT @ {: k:n :}
+      k w keys RUN-LAST {: win:n :}
+      win last k VEC:AT !
+      idx 1-  win
+   repeat drop drop
+   last ;
 
 public
 

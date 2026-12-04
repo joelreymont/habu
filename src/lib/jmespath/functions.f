@@ -504,36 +504,40 @@ private
    v JSON:ARRAY? if g v COUNT-ITEMS INTEGER-VALUE exit then
    g v COUNT-MEMBERS INTEGER-VALUE ;
 
-\ Whether an object before the k-th has the member.
-: EARLIER? ( ^VEC:vector<JSON:value> str n -- bool ) {: os:^ key:str k:n :}
-   k 0 ?do os i VEC:AT @ key JSON:MEMBER? if true unloop exit then loop
-   false ;
-
-\ The member's value in the last object from the k-th, which has it.
-: LATEST ( ^VEC:vector<JSON:value> str n -- JSON:value )
-   {: os:^ key:str k:n :}
-   k  os VEC:COUNT k 1+ ?do
-      os i VEC:AT @ key JSON:MEMBER? if drop i then
-   loop {: m:n :}
-   os m VEC:AT @ key JSON:GET ;
-
-\ Writes the k-th object's member unless an earlier object has it, with
-\ the value the last object that has it gives.
-: MERGE-MEMBER ( JSON:value JSON:value ^engine ^VEC:vector<JSON:value>
-   ^VEC:vector<u8> n -- ) {: name v g:^ os:^ out:^ k:n :}
-   g name DECODED {: key:str :}
-   os key k EARLIER? if exit then
-   name out ADD
-   s" :" out VEC:APPEND
-   os key k LATEST JSON:TEXT$ out VEC:APPEND ;
-
-\ Each key in the order it first appears, with its last value.
-: MERGED ( ^engine ^VEC:vector<JSON:value> -- JSON:value ) {: g:^ os:^ :}
-   g s" {" OPEN-OUT {: out:^ :}
+\ Each member's name as written and its value, in order across the objects.
+: MEMBERS-OF ( ^engine ^VEC:vector<JSON:value>
+   -- ^VEC:vector<JSON:value> ^VEC:vector<JSON:value> ) {: g:^ os:^ :}
+   g NEW-ITEMS {: names:^ :}
+   g NEW-ITEMS {: vals:^ :}
    os VEC:COUNT 0 ?do
-      os i VEC:AT @  i {: k:n :}
-      [: g os out k MERGE-MEMBER ;] JSON:EACH-MEMBER
+      os i VEC:AT @
+      [: vals VEC:PUSH !  names VEC:PUSH ! ;] JSON:EACH-MEMBER
    loop
+   names vals ;
+
+\ Writes member i's name with its key's latest value, at the key's first
+\ member: there the latest's own entry in last turns -1, which the key's
+\ later members find.
+: MERGE-MEMBER ( ^VEC:vector<JSON:value> ^VEC:vector<JSON:value>
+   ^VEC:vector<n> ^VEC:vector<u8> n -- )
+   {: names:^ vals:^ last:^ out:^ i:n :}
+   last i VEC:AT @ {: w:n :}
+   w 0< if exit then
+   last w VEC:AT {: lw:^ :}
+   lw @ 0< if exit then
+   -1 lw !
+   names i VEC:AT @ out ADD
+   s" :" out VEC:APPEND
+   vals w VEC:AT @ JSON:TEXT$ out VEC:APPEND ;
+
+\ Each key in the order it first appears, with its last value. A value
+\ repeats no name in one object (JSON:PARSE rejects it), so a later
+\ object's member is the one that wins.
+: MERGED ( ^engine ^VEC:vector<JSON:value> -- JSON:value ) {: g:^ os:^ :}
+   g os MEMBERS-OF {: names:^ vals:^ :}
+   g ENGINE-ARENA @  g names KEY-TEXTS  LATEST {: last:^ :}
+   g s" {" OPEN-OUT {: out:^ :}
+   names VEC:COUNT 0 ?do names vals last out i MERGE-MEMBER loop
    out s" }" CLOSED ;
 
 : FIRST-SOME ( ^engine ^VEC:vector<JSON:value> -- JSON:value )
@@ -684,17 +688,20 @@ private
    0 j VISIT-IDX !
    g j NEXT-KEY ;
 
+\ Whether the node, if any, is an expression reference.
+: EXPREF? ( ^node -- bool ) {: nd:^ :}
+   nd NULL-PTR = if false exit then
+   nd NODE-KIND @ KIND-EXPREF KIND-EQ ;
+
 \ Evaluates the next argument; an expression reference is not evaluated
 \ and holds null's place.
 : NEXT-ARGUMENT ( ^engine ^visit -- ) {: g:^ j:^ :}
-   j VISIT-CHILD @ {: nd:^ :}
+   j VISIT-CHILD @ begin dup EXPREF? while
+      g NULL j VISIT-ITEMS @ VEC:PUSH !  NODE-NEXT @
+   repeat {: nd:^ :}
+   nd j VISIT-CHILD !
    nd NULL-PTR = if g j CALLED exit then
-   nd NODE-KIND @ KIND-EXPREF KIND-EQ 0= if
-      g j 1 nd j INPUT DESCEND exit
-   then
-   g NULL j VISIT-ITEMS @ VEC:PUSH !
-   nd NODE-NEXT @ j VISIT-CHILD !
-   g j RECURSE ;
+   g j 1 nd j INPUT DESCEND ;
 
 \ A call: step 0 starts its arguments, step 1 takes an argument's value,
 \ step 2 a key the expression answered.

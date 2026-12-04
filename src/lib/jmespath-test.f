@@ -11,6 +11,8 @@
 \ and actual result; each file prints its passed count, and its count of
 \ cases and the total are asserted, so a fixture that loses cases fails.
 \ The pinned cases after them hold what the compliance tests do not.
+\ Then four large inputs run within a ceiling: a merge, a long call, a
+\ large multi-select hash and a run of expression references.
 \ Run: bin/hb --load src/lib/jmespath-test.f
 
 require src/lib/error.f
@@ -25,6 +27,7 @@ require src/lib/reason.f
 require src/lib/adt/option.f
 require src/lib/json/value.f
 require src/lib/json/equal.f
+require src/lib/time.f
 require src/lib/test/assert.f
 require src/lib/jmespath.f
 require src/lib/jmespath/node.f
@@ -223,6 +226,100 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    PIN-SUB PIN-HUGE PIN-REASON PIN-DEEP
    s" pinned" REPORT ;
 
+\ ---- large inputs ---------------------------------------------------------
+
+\ A linear search of each input takes well under a second, a quadratic one
+\ minutes: the ceiling tells them apart and is no measure.
+5000 constant CEILING-MS
+
+: INT+ ( n ^VEC:vector<u8> -- ) {: k:n out:^ :} k FMT:INT$ out VEC:APPEND ;
+
+\ Appends sep unless the text ends in the { that opens an object.
+: SEP+ ( str ^VEC:vector<u8> -- ) {: sep:str out:^ :}
+   out out VEC:COUNT 1- VEC:AT c@ [char] { = if exit then
+   sep out VEC:APPEND ;
+
+\ Members "k<i>":<i + v> for i in [lo, hi).
+: MEMBERS+ ( n n n ^VEC:vector<u8> -- ) {: lo:n hi:n v:n out:^ :}
+   hi lo ?do
+      s" ," out SEP+
+      s\" \"k" out VEC:APPEND  i out INT+
+      s\" \":" out VEC:APPEND  i v + out INT+
+   loop ;
+
+: OBJECT+ ( n n n ^VEC:vector<u8> -- ) {: lo:n hi:n v:n out:^ :}
+   s" {" out VEC:APPEND  lo hi v out MEMBERS+  s" }" out VEC:APPEND ;
+
+\ Compiles and searches as JUDGE does: the code, then the milliseconds.
+: TIMED ( str JSON:value -- n n ) {: t:str given :}
+   TIME:MONO-NS {: t0:n :}
+   t given [: ATTEMPT ;] ARENA:WITH drop
+   t0 TIME:ELAPSED-MS ;
+
+\ The search answers the text want within the ceiling.
+: FAST ( str str JSON:value str -- ) {: label:str t:str given want:str :}
+   label T-LABEL
+   t given TIMED {: code:n ms:n :}
+   code 0 T=
+   ms CEILING-MS < TTRUE
+   OUT @ VEC:BYTES want STR:= TTRUE ;
+
+\ Two objects of 20,000 members, 10,000 shared: each key in the order it
+\ first appears, b's value where b has it.
+: LARGE-MERGE ( -- )
+   NEW-TEXT {: given:^ :}
+   s\" {\"a\":" given VEC:APPEND  0 20000 0 given OBJECT+
+   s\" ,\"b\":" given VEC:APPEND  10000 30000 100000 given OBJECT+
+   s" }" given VEC:APPEND
+   NEW-TEXT {: want:^ :}
+   s" {" want VEC:APPEND  0 10000 0 want MEMBERS+
+   10000 30000 100000 want MEMBERS+  s" }" want VEC:APPEND
+   s" merge of 20,000 members" s" merge(a, b)"
+   given VEC:BYTES JSON:PARSE  want VEC:BYTES FAST
+   given VEC:DELETE  want VEC:DELETE ;
+
+\ not_null of 99,999 nulls and then b.
+: LARGE-CALL ( -- )
+   NEW-TEXT {: t:^ :}
+   s" not_null(" t VEC:APPEND
+   99999 0 ?do s" a, " t VEC:APPEND loop
+   s" b)" t VEC:APPEND
+   s" not_null of 100,000 arguments" t VEC:BYTES
+   s\" {\"b\":1}" JSON:PARSE s" 1" FAST
+   t VEC:DELETE ;
+
+\ Keys k0 to k39999 twice, the values 0 to 79999: each later pair replaces
+\ the earlier one and stands where it does.
+: LARGE-HASH ( -- )
+   NEW-TEXT {: t:^ :}
+   s" {" t VEC:APPEND
+   80000 0 ?do
+      s" , " t SEP+
+      s" k" t VEC:APPEND  i 40000 mod t INT+
+      s" : `" t VEC:APPEND  i t INT+  s" `" t VEC:APPEND
+   loop
+   s" }" t VEC:APPEND
+   NEW-TEXT {: want:^ :}
+   0 40000 40000 want OBJECT+
+   s" hash of 80,000 pairs" t VEC:BYTES
+   s" {}" JSON:PARSE  want VEC:BYTES FAST
+   t VEC:DELETE  want VEC:DELETE ;
+
+\ 1,000,000 expression references, which not_null does not take; a call
+\ nested per reference runs the machine stack past its bounds.
+: LARGE-REFERENCES ( -- )
+   NEW-TEXT {: t:^ :}
+   s" not_null(&a" t VEC:APPEND
+   999999 0 ?do s" , &a" t VEC:APPEND loop
+   s" )" t VEC:APPEND
+   s" not_null of 1,000,000 expression references" T-LABEL
+   t VEC:BYTES s" {}" JSON:PARSE TIMED {: code:n ms:n :}
+   code JMESPATH:E-INVALID-TYPE T=
+   ms CEILING-MS < TTRUE
+   t VEC:DELETE ;
+
+: LARGE ( -- ) LARGE-MERGE LARGE-CALL LARGE-HASH LARGE-REFERENCES ;
+
 : RUN ( -- )
    T-RESET
    NEW-TEXT WHY !  NEW-TEXT OUT !  0 TOTAL !
@@ -245,6 +342,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" every file" T-LABEL  TOTAL @ 908 T=
    s" all: " type TOTAL @ FMT:.INT s"  cases" type cr
    RUN-PINNED
+   LARGE
    WHY @ VEC:DELETE  OUT @ VEC:DELETE
    T-REPORT ;
 
