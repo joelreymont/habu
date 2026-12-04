@@ -1638,8 +1638,12 @@ private
       REJECTION:EMIT-STR exit
    then
    e 21 = if s" name a source file, not a directory" REJECTION:EMIT-STR exit then
-   e 23 = e 24 = or if
-      s" raise the open-file limit with `ulimit -n`, " REJECTION:EMIT-STR
+   e 23 = if
+      s" close files other processes hold, or raise the system's open-file limit " REJECTION:EMIT-STR
+      s" (fs.file-max on Linux, kern.maxfiles on macOS)" REJECTION:EMIT-STR exit
+   then
+   e 24 = if
+      s" raise the hard open-file limit (`ulimit -Hn`, which needs privilege), " REJECTION:EMIT-STR
       s" or close files this process holds open" REJECTION:EMIT-STR exit
    then
    e 12 = if s" free memory, then load it again" REJECTION:EMIT-STR exit then

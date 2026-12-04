@@ -12,7 +12,7 @@ public
 \ POSIX the group whose id it is, on Windows the job whose HANDLE it is. PLACE:
 \ one of the three values below. DATA-LIMIT: the child's RLIMIT_DATA in bytes,
 \ soft and hard, on Linux; 0 sets none. OPEN-FILES: the child's soft
-\ RLIMIT_NOFILE, its hard one kept, on Linux; 0 sets none.
+\ RLIMIT_NOFILE, at most its hard one, which it keeps, on Linux; 0 sets none.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP

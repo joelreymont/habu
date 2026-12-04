@@ -693,9 +693,39 @@ HB-TARGET-LINUX? [if]
    FD-LIMIT:SOFT {: own :}
    200 200 OPEN-FILES-SHOWS
    0 own OPEN-FILES-SHOWS ;
+
+\ Writes the text a spawned hb runs: 100 pipes, then a shell that prints its
+\ soft limit on open files.
+: MANY-PIPES ( fd -- )
+   {: w:fd :}
+   w s\" require src/lib/fd.f require src/lib/spawn.f\n" FD:WRITE-FULL
+   w s\" require src/lib/process.f\n" FD:WRITE-FULL
+   w s\" : GO ( -- ) 100 0 ?do FD:PIPE-PAIR 2drop loop\n" FD:WRITE-FULL
+   w s\" s\" /bin/sh\" PROCESS:NEW s\" -c\" PROCESS:ARG\n" FD:WRITE-FULL
+   w s\" s\" ulimit -Sn\" PROCESS:ARG\n" FD:WRITE-FULL
+   w s\" PROCESS:SPAWN PROCESS:WAIT drop ; GO\n" FD:WRITE-FULL ;
+
+\ Under test: the program entry's raise, and the limit a child starts at.
+: TEST-OPEN-FILES-START ( -- )
+   s" a program started at 64 open files opens more; its child starts at 64" T-LABEL
+   FD:PIPE-PAIR {: pr:fd pw:fd :}
+   pw MANY-PIPES
+   pw FD>N close
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" bin/hb" PROCESS:NEW
+   64 PROCESS:OPEN-FILES-LIMIT
+   0 >FD pr PROCESS:FD
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   pr FD>N close
+   r DRAIN
+   OUT$ STR:RTRIM s" 64" T$=
+   pid WAIT 0 T= ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : TEST-OPEN-FILES-LIMIT ( -- ) ;
+: TEST-OPEN-FILES-START ( -- ) ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -749,6 +779,7 @@ public
    TEST-PASS-FD
    TEST-DATA-LIMIT
    TEST-OPEN-FILES-LIMIT
+   TEST-OPEN-FILES-START
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;

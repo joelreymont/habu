@@ -16,6 +16,7 @@ require src/os/env-base.f
 require src/habu/interpreter.f
 require src/lib/line-editor.f
 require src/lib/process-reaper.f
+require src/lib/os-limit.f
 
 package COMMAND-LINE
 
@@ -202,6 +203,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
 \ one, an argument names what runs and stdin is its data; else stdin is source.
 : ROUTED ( -- )
    PROCESS:REAPER-ENTRY
+   OS-LIMIT:RAISE-OPEN-FILES
    APP? if
       [: APP-RUN ;] ERROR:TOP-LEVEL
       LINE-EDITOR:TTY? if REPL else [: STDIN RUN-TEXT ;] ERROR:TOP-LEVEL then

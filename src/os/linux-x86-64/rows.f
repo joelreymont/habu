@@ -9,8 +9,8 @@
 \ places each one. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
 \ and hard, through the frame's SPN-LIMIT pair: the child holds this process's
 \ mappings until execve, so an mmap after the limit fails ENOMEM. Then an
-\ OPEN-FILES other than 0 becomes its soft RLIMIT_NOFILE, the hard one read and
-\ kept.
+\ OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE read and kept,
+\ unsigned, becomes its soft one.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f
@@ -479,7 +479,9 @@ SPN-ARGV0 constant SPN-LIFTED
    RSI SPAWN-ABI:OPEN-FILES FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-E nofiles JCC,
    RDI ZERO-REG,  RSI RLIMIT-NOFILE IMM32,  RDX ZERO-REG,  R10 SPN-LIMIT FRAME-AT,
    NR-PRLIMIT64 SYS,  C-B fail JCC,
-   RSI SPAWN-ABI:OPEN-FILES FRAME@,  RSI SPN-LIMIT FRAME!,
+   RSI SPAWN-ABI:OPEN-FILES FRAME@,  RDX SPN-LIMIT CELL + FRAME@,
+   RSI RDX ASM-SINK ENC-CMP-RR  C-A RSI RDX ASM-SINK ENC-CMOVCC
+   RSI SPN-LIMIT FRAME!,
    RDI ZERO-REG,  RSI RLIMIT-NOFILE IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,
    NR-PRLIMIT64 SYS,  C-B fail JCC,
    nofiles X64CODE:LBL,

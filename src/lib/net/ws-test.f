@@ -31,7 +31,6 @@ require src/lib/net/tcp4.f
 require src/lib/net/http.f
 require src/lib/net/ws.f
 require src/lib/test/stderr.f
-require src/lib/test/fd-limit.f
 require src/lib/date.f
 require src/lib/os-file.f
 require src/lib/fmt.f
@@ -97,7 +96,6 @@ $10 constant SOCKADDR-N          \ sockaddr_in
 $2000000 constant FLOOD-PUSH      \ what the overflow case may push: QUEUE-MAX and every kernel buffer, many times over
 $101 constant CROWD               \ the run's sockets: one past a one-byte slot field
 $400 constant LOG-CAP             \ the sockets one run may close
-CROWD 2 * $40 + constant FDS-WANT \ both ends of CROWD+1 loopback connections, the server's and the files'
 8 constant STRAYS                 \ the wake pipe's two, the only ones a stale send's POKE writes, with room to spare
 $12000 constant BUF-CAP           \ the longest frame a case sends or is sent, with its header
 $11170 constant BIG               \ 70000 bytes: past the 16-bit length form
@@ -2313,7 +2311,6 @@ public
 \ socket holds a worker.
 : RUN ( -- )
    T-RESET
-   FDS-WANT FD-LIMIT:RAISE
    0 SCRIPT-U !
    0 CLOSED-N !
    CLOSED-LOCK TASK:FACILITY-INIT

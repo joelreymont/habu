@@ -69,7 +69,6 @@ require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/os-file.f
-require src/lib/test/fd-limit.f
 
 5000 constant GT-HEARTBEAT-MS
 3 constant GT-POOL-FDS                    \ stdout, stderr and the exit watch
@@ -789,22 +788,8 @@ false GT-POOL-CATCHING !
    GT-POOL-TABLE @ 0 VEC:RESIZE
    GT-POOL-PFDS @ 0 VEC:RESIZE ;
 
-\ The soft descriptor limit before the first GT-POOL-RESET raised it: a row
-\ starts at it on Linux, as `bin/hb --load` alone would.
-variable GT-POOL-OPEN-FILES
-
-HB-TARGET-MACOS? HB-TARGET-LINUX? or [if]
-: GT-POOL-OPEN-FILES! ( -- )
-   GT-POOL-OPEN-FILES @ 0= if FD-LIMIT:SOFT GT-POOL-OPEN-FILES ! then ;
-[then]
-HB-TARGET-WINDOWS? [if]
-: GT-POOL-OPEN-FILES! ( -- ) ;
-[then]
-
 : GT-POOL-RESET ( -- )
    GT-POOL-SOCK-ROOT-REMOVE
-   GT-POOL-OPEN-FILES!
-   FD-LIMIT:RAISE-ALL
    GT-POOL-TABLE-MAKE
    GT-POOL-TABLE-CLEAR
    0 GT-POOL-LIVE !
@@ -968,7 +953,6 @@ HB-TARGET-WINDOWS? [if]
    stdin FD>N 0 >= if 0 >FD stdin PROCESS:FD then
    1 >FD idx GT-POOL-OUT-W-PTR @ PROCESS:FD
    2 >FD idx GT-POOL-ERR-W-PTR @ PROCESS:FD
-   GT-POOL-OPEN-FILES @ PROCESS:OPEN-FILES-LIMIT
    PROCESS:SPAWN idx GT-POOL-PID-PTR !
    idx path stdin ;
 

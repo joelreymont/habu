@@ -103,7 +103,6 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 : NESTED ( -- )
    ['] NEST-STEP is NEST
-   FD-SCAN FD-LIMIT:RAISE
    FD-CENSUS {: open:n high:n :}
    0 NEST-LEVEL !
    TRUE-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET
@@ -259,7 +258,6 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 : HIGH-FD-CLOSED ( -- )
    s" dup2 copies standard output to descriptor 1500" T-LABEL
-   HIGH-FD 1+ FD-LIMIT:RAISE
    1 HIGH-FD dup2 HIGH-FD T=
    PROC-ARGV-RESET
    s" /dev/fd" PROC-ARGV+

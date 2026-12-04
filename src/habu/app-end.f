@@ -1,6 +1,7 @@
 \ app-end.f - a stripped program's entry, loaded after the program's source.
 require src/core/exit-status.f
 require src/lib/error.f
+require src/lib/os-limit.f
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/process-reaper.f [then]
 
 package APP-END
@@ -15,6 +16,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 
 : ENTRY ( -- )
    REAPER @ XT>N 0<> if REAPER @ execute then
+   OS-LIMIT:RAISE-OPEN-FILES
    ['] MAIN catch {: rc:n :}
    rc 0= if exit then
    REJECTION:RELEASE

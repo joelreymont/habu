@@ -4,14 +4,12 @@
 \ Every wait has a hard deadline so a broken mechanism fails instead of hanging.
 
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f
-\ src/lib/process.f src/lib/process-fork.f src/lib/test/fd-limit.f
-\ test/gate-pool-orphan-test.f
+\ src/lib/process.f src/lib/process-fork.f test/gate-pool-orphan-test.f
 
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
-require src/lib/test/fd-limit.f
 require src/lib/memory.f
 require src/lib/process.f
 require src/lib/process-fork.f
@@ -111,7 +109,6 @@ create GPO-SLEEP-PFD 8 allot
 
 : GSR-RUN ( -- bool )
    PROC-FORK:DEATH-PIPE {: rd:fd low:fd :}
-   1501 FD-LIMIT:RAISE
    low FD>N 1500 dup2 1500 T=
    low FD>N close
    1500 >FD {: wr:fd :}

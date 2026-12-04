@@ -31,8 +31,8 @@
 \ flags places each one and clears its mark. Then a DATA-LIMIT other than 0
 \ becomes its RLIMIT_DATA, soft and hard, through the frame's limit pair: the
 \ child holds this process's mappings until execve, so an mmap after the limit
-\ fails ENOMEM. Then an OPEN-FILES other than 0 becomes its soft RLIMIT_NOFILE,
-\ the hard one read and kept.
+\ fails ENOMEM. Then an OPEN-FILES other than 0, at most the hard RLIMIT_NOFILE
+\ read and kept, unsigned, becomes its soft one.
 \
 \ On macOS, spawn-fds's POSIX_SPAWN_CLOEXEC_DEFAULT closes every fd no record
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
@@ -587,7 +587,8 @@ private
    0 SP SPAWN-ABI:OPEN-FILES LDR,  0 nofiles CBZ,
       0 0 MOVZ,  1 RLIMIT-NOFILE MOVZ,  2 0 MOVZ,  3 SP LINUX-SPAWN-LIMIT-OFF ADDI,
       NR-PRLIMIT64 SYS,  C-CS fail BCOND,
-      0 SP SPAWN-ABI:OPEN-FILES LDR,  0 SP LINUX-SPAWN-LIMIT-OFF STR,
+      0 SP SPAWN-ABI:OPEN-FILES LDR,  1 SP LINUX-SPAWN-LIMIT-OFF 8 + LDR,
+      0 1 CMP,  0 0 1 C-LS CSEL,  0 SP LINUX-SPAWN-LIMIT-OFF STR,
       0 0 MOVZ,  1 RLIMIT-NOFILE MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,
       NR-PRLIMIT64 SYS,  C-CS fail BCOND,
    nofiles LBL,

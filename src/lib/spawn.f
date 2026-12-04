@@ -29,6 +29,7 @@ require src/lib/os-file.f
 require src/lib/process-chunks.f
 require src/habu/spawn-abi.f
 require src/lib/os-process.f
+require src/lib/os-limit.f
 
 package PROCESS
 public
@@ -147,6 +148,7 @@ HERM-AT 1+ constant RECORD-CELLS
    1 h MAP @ VEC:PUSH !
    2 h MAP @ VEC:PUSH !
    path h CHUNK-ZCOPY h PATH-CELL !
+   OS-LIMIT:ORIGINAL-OPEN-FILES h OPEN-FILES-CELL !
    h path ;
 
 
@@ -400,8 +402,8 @@ public
 : ERRNO ( -- n ) ERRNO-CELL @ ;
 
 
-\ A request for the program at path, map [0 1 2], no argument, this process's
-\ environment and directory. A negative length: E-PROC-PATH.
+\ A request for path: map [0 1 2], no argument, this process's environment and
+\ directory, on Linux its first open-file limit. A negative length: E-PROC-PATH.
 : NEW ( str -- PROCESS:request )
    {: path:str :}
    path STR:LEN 0 < if E-PROC-PATH throw then
@@ -433,8 +435,8 @@ public
    n h DATA-LIMIT-CELL !
    h MINT ;
 
-\ The child's soft limit on open files, its hard one kept: it bounds the child
-\ and every process it starts, never this one. 0 sets none; only Linux sets one.
+\ The soft open-file limit the child starts at, at most its hard one, which it
+\ keeps. 0 leaves it this program's current one. Only Linux sets one.
 : OPEN-FILES-LIMIT ( PROCESS:request n -- PROCESS:request )
    swap ERASE {: n h:^ :}
    n h OPEN-FILES-CELL !
