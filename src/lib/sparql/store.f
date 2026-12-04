@@ -38,14 +38,16 @@
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
 \ column name of `from`, emitted as written, holding native values of a shape
-\ in `shapes`, or `{"term": t}`, a constant uri or literal term. A datatype, in
-\ `holds` or a term, is an IRI: no byte of it is a space, a control byte or one
-\ of "\<>{}|^`. A source of one table gives, in place of `from`, `rows`,
+\ in `shapes`, or `{"term": t}`, a constant uri or literal term. In s or p, as
+\ an RDF subject or predicate is an IRI, a term is a uri and a column's or
+\ `cols` entry's shape lists no datatype in `holds`. A datatype, in `holds` or
+\ a term, is an IRI: no byte of it is a space, a control byte or one of
+\ "\<>{}|^`. A source of one table gives, in place of `from`, `rows`,
 \ `{"from": F, "where": c, "scope": d}`, F a SQL FROM item the statement
 \ aliases and c and d, d optional, boolean columns of F: its `from` is F's
-\ rows where c and d are true. PostgreSQL can probe a union of such sources
-\ by index only where it plans each F as one table with no row test, and
-\ columns of shapes of one root have one SQL type in every F. Of F's rows
+\ rows where c and d are true. PostgreSQL can probe a union of such sources by
+\ index only where it plans each F as one table with no row test, and columns
+\ of shapes of one root have one SQL type in every F. Of F's rows
 \ where c is true, d is true in each whose column k, of a slot keyed on k,
 \ holds one of the key set's keys, and in each whose subject column holds a
 \ value that the subject column of a row of a source with `scope`, its c and
@@ -307,6 +309,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD col str
    FIELD shape n
    FIELD text str  \ the `term`'s text
+   FIELD uri bool  \ the `term` is a uri
    FIELD key nullable<key>
    FIELD only nullable<key>
    FIELD pair nullable<pair>
@@ -1429,7 +1432,10 @@ STRUCTURE reading DERIVE addr
       NAME$ r SLOT-READ-COL ! exit
    then
    k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
-   k 2 = if REQUIRE-OBJECT rd READ-TERM$ r SLOT-READ-TEXT ! exit then
+   k 2 = if
+      REQUIRE-OBJECT rd READ-TERM$ r SLOT-READ-TEXT !
+      rd READING-TERM @ TERM-READ-URI @ r SLOT-READ-URI ! exit
+   then
    k 4 = if rd true READ-KEY NULLABLE:SOME r SLOT-READ-KEY ! exit then
    k 5 = if rd false READ-KEY NULLABLE:SOME r SLOT-READ-ONLY ! exit then
    k 6 = if rd READ-PAIR NULLABLE:SOME r SLOT-READ-PAIR ! exit then
@@ -1498,30 +1504,45 @@ STRUCTURE reading DERIVE addr
    then
    r COLUMN alts VEC:PUSH ! ;
 
-: READ-ENTRY ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
-   {: rd:^ alts:^ :}
+\ Rejects a shape that lists a datatype in an s or p slot, or in a column
+\ of its `cols`.
+: CHECK-IRI-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
+   r SLOT-READ-SEEN @ 1 BIT? 0= if exit then
+   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT
+   SHAPE-HOLDS @ MATCH holds
+      any OF true ENDOF
+      uris OF true ENDOF
+      literals OF drop false ENDOF
+   ;MATCH if exit then
+   r SLOT-READ-SHAPE-AT @ s" a shape that lists no datatype in `holds`"
+   s" name a shape whose `holds` is `uri`: an RDF subject or predicate is an IRI"
+   JSON:REJECT-PLACE ;
+
+: READ-ENTRY ( JSON:reader ^reading ^VEC:vector<slot> bool -- JSON:reader )
+   {: rd:^ alts:^ iri:bool :}
    rd READING-ENTRY @ {: r:^ :}
    r SLOT-START
    begin JSON:READ-NEXT JSON:T-KEY = while rd r ENTRY-MEMBER repeat
-   r alts ENTRY-END ;
+   r alts ENTRY-END
+   iri if rd r CHECK-IRI-SHAPE then ;
 
-\ Pushes each column of `cols` onto alts.
-: READ-ENTRIES ( JSON:reader ^reading ^VEC:vector<slot> -- JSON:reader )
-   {: rd:^ alts:^ :}
+\ Pushes each column of `cols` onto alts; iri: they hold an s or p.
+: READ-ENTRIES ( JSON:reader ^reading ^VEC:vector<slot> bool -- JSON:reader )
+   {: rd:^ alts:^ iri:bool :}
    JSON:READ-TOKEN JSON:T-ARR <> if
       s" an array of columns"
       s" list the columns as objects with `col` and `shape`" JSON:READ-REJECT
    then
    begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
       JSON:T-OBJ <> if ENTRY-REJECT then
-      rd alts READ-ENTRY
+      rd alts iri READ-ENTRY
    repeat drop ;
 
-: SLOT-MEMBER ( JSON:reader ^reading ^slot-read ^VEC:vector<slot>
+: SLOT-MEMBER ( JSON:reader ^reading ^slot-read ^VEC:vector<slot> bool
       -- JSON:reader )
-   {: rd:^ r:^ alts:^ :}
+   {: rd:^ r:^ alts:^ iri:bool :}
    rd r SLOT-MARK {: k:n :}
-   k 3 = if rd alts READ-ENTRIES exit then
+   k 3 = if rd alts iri READ-ENTRIES exit then
    rd r k MEMBER-VALUE ;
 
 \ The members `cols` rejects beside it, at their values.
@@ -1667,6 +1688,13 @@ STRUCTURE reading DERIVE addr
    s" remove `lookup`: a subject's `col` is a column of `from`"
    JSON:REJECT-PLACE ;
 
+\ Rejects a literal `term` in an s or p slot.
+: CHECK-IRI-TERM ( ^slot-read -- ) {: r:^ :}
+   r SLOT-READ-SEEN @ 2 BIT? 0= r SLOT-READ-URI @ or if exit then
+   r SLOT-READ-TERM-AT @ s" a term of type `uri`"
+   s" write a uri term: an RDF subject or predicate is an IRI"
+   JSON:REJECT-PLACE ;
+
 \ Records part k of the slot, and its col, in its key.
 : PART-IN-KEY ( ^slot-read n -- ) {: r:^ k:n :}
    r SLOT-READ-KEY @ MATCH nullable
@@ -1683,9 +1711,12 @@ STRUCTURE reading DERIVE addr
    REQUIRE-OBJECT
    rd READING-SLOT @ {: r:^ :}
    r SLOT-START
-   begin JSON:READ-NEXT JSON:T-KEY = while rd r alts SLOT-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while
+      rd r alts k 2 < SLOT-MEMBER
+   repeat
    r SLOT-READ-SEEN @ 3 BIT? if r alts COLS-END exit then
    rd r alts ONE-END
+   k 2 < if r CHECK-IRI-TERM rd r CHECK-IRI-SHAPE then
    k 0= if rd r SUBJECT-LOOKUP exit then
    r k PART-IN-KEY ;
 
@@ -1935,6 +1966,14 @@ STRUCTURE reading DERIVE addr
    rd READING-SOURCE @ SOURCE-READ-NOTNULL {: m:^ :}
    m @ k 3 - BIT or m ! ;
 
+\ Rejects member k, the reader on its key, where it is `from` or `rows` and
+\ seen holds the other.
+: FROM-AND-ROWS ( JSON:reader n n -- JSON:reader ) {: seen:n k:n :}
+   k 2 < 0= if exit then
+   seen 1 k - BIT? 0= if exit then
+   s" `from` or `rows`, not both"
+   s" remove `from`: `rows` gives the source's FROM item" JSON:READ-REJECT ;
+
 : SOURCE-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
    rd SCRATCH$ SOURCE-INDEX {: k:n :}
@@ -1942,6 +1981,7 @@ STRUCTURE reading DERIVE addr
       s" `from`, `rows`, `graph`, `s`, `p` or `o`"
       s" remove the member: a source has no other" JSON:READ-REJECT
    then
+   src SOURCE-READ-SEEN @ k FROM-AND-ROWS
    src SOURCE-READ-SEEN k MARK
    k 0 = if
       rd s" a SQL FROM item" s" name the FROM item the source reads in `from`"
@@ -1984,15 +2024,9 @@ STRUCTURE reading DERIVE addr
    d STR:LEN 0= if exit then
    rd f c s" " ROWS-ITEM$ src SOURCE-READ-UNSCOPED ! ;
 
-\ At a source's `}`: rejects it unless seen holds exactly one of `from`
-\ and `rows`.
+\ At a source's `}`: rejects it unless seen holds `from` or `rows`.
 : FROM-OR-ROWS ( JSON:reader ^reading n -- JSON:reader )
    {: rd:^ seen:n :}
-   seen 0 BIT? seen 1 BIT? and if
-      s" `from` or `rows`, not both"
-      s" remove `from`: `rows` gives the source's FROM item"
-      JSON:READ-REJECT
-   then
    seen 0 BIT? if exit then
    seen 1 BIT? 0= if
       s" a member `from` or `rows`"

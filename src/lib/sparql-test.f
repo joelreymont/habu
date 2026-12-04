@@ -208,6 +208,14 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ SCOPE-MARK-STORE's description and a source with `scope` in graph t:7 whose
+\ subject is the constant t:3, which no subject column holds: t:24 of node
+\ 1's label.
+: SCOPE-TERM-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_insert(jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope'))),'{sources,-1}',jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node WHERE id = 1)','where','ok','scope','scope'),'graph',jsonb_build_object('type','uri','value','urn:test:7'),'s',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:3')),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:24')),'o',jsonb_build_object('col','label','shape','string')),true)::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 : PREFIXES ( -- str )
    s" PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> PREFIX t: <urn:test:> " ;
 
@@ -633,6 +641,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document on the store and on
 \ SCOPE-JOIN-STORE, whose statement names keep but never gone.
 : SCOPE-JOINED ( str str str str -- ) [: SCOPE-JOIN-IN ;] ARENA:WITH ;
+
+: SCOPE-TERM-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SCOPE-TERM-STORE a TIMES-ON ;
+
+\ On SCOPE-TERM-STORE the query answers the expected document and its
+\ statement names t n times.
+: SCOPE-TERM ( str str n str -- ) [: SCOPE-TERM-IN ;] ARENA:WITH ;
 
 : ROWS-TIMES-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a ROWS-STORE a TIMES-ON ;
@@ -1196,6 +1211,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok) AS "
    s" {'head':{'vars':['x','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'é'}}]}}"
    SCOPE-JOINED ;
+
+\ A subject a constant subject slot binds proves no scope: the mark row of
+\ t:3 outside it stays unseen.
+: SCOPE-TERMS ( -- )
+   s" SELECT ?o WHERE { GRAPH t:7 { ?s t:24 ?l . ?s t:23 ?o } }"
+   s" VALUES (3,9,true,false)) AS u WHERE u.ok AND u.scope)" 1
+   s" {'head':{'vars':['o']},'results':{'bindings':[]}}"
+   SCOPE-TERM ;
 
 \ A union of `rows` sources answers as their `from` does, false rows unseen,
 \ with a variable predicate, in an OPTIONAL, an EXISTS and a MINUS.
@@ -5179,7 +5202,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS TWO-LOOKUPS MISSING-ROWS
-   SCOPE-READS SCOPE-JOINS
+   SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS

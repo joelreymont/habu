@@ -3,9 +3,11 @@
 \ on descriptions of 100 and of 400 sources of one table whose objects are
 \ a column, on ones of 2 and of 400 each with `rows` and a subject shape of
 \ its own, on one of 504 sources sharing one `rows` F and c, each with a d
-\ of its own, their subjects and objects nullable, for COUNT(STR(?o)), on
-\ ones of 400 sources whose objects are constants or `cols` of seven
-\ columns, with and without an `only` and a `pair` on each entry, and on
+\ of its own, their subjects and objects nullable, for COUNT(STR(?o)),
+\ COUNT(UCASE(STR(?o))), COUNT(?s) of `?s ?p <urn:x:1>` and COUNT(?o) of
+\ `?s ?p ?s`, on ones of 400 sources whose objects are constants or `cols`
+\ of seven columns, with and without an `only` and a `pair` on each entry,
+\ and on
 \ ones whose keyed predicate's key set has 2,000 members or each name of
 \ the longest IN list of short names, the latter also beside two more sets
 \ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
@@ -470,6 +472,15 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 
 : HEAVY-COUNT-STR ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
    s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }" q VEC:APPEND ;
+
+: HEAVY-COUNT-UCASE ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(UCASE(STR(?o))) AS ?n) WHERE { ?s ?p ?o }" q VEC:APPEND ;
+
+: HEAVY-COUNT-OBJECT ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(?s) AS ?n) WHERE { ?s ?p <urn:x:1> }" q VEC:APPEND ;
+
+: HEAVY-COUNT-SELF ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(?o) AS ?n) WHERE { ?s ?p ?s }" q VEC:APPEND ;
 
 \ n sources of one table, the i-th in graph urn:g<i> of predicate
 \ urn:p:<i>, its object an id column oa or a text column oc.
@@ -1484,7 +1495,17 @@ HEAVY-SLICE-READ
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 504 HEAVY-SHARED-ROWS
    s" {}" arena SCOPED-READ {: shared:^ :}
+   \ The sources share one scan of F, a CASE per source counting its rows.
    1 s" 504 shared rows" shared q sql [: HEAVY-COUNT-STR ;] HEAVY-ACCEPTED
+   sql VEC:BYTES {: text:str :}
+   text s" t.r AS u" STR:COUNT-SUB 1 T=
+   text s" THEN 1 ELSE 0 END" STR:COUNT-SUB 504 T=
+   1 s" 504 shared rows ucase" shared q sql [: HEAVY-COUNT-UCASE ;]
+   HEAVY-ACCEPTED
+   1 s" 504 shared rows object" shared q sql [: HEAVY-COUNT-OBJECT ;]
+   HEAVY-ACCEPTED
+   1 s" 504 shared rows self" shared q sql [: HEAVY-COUNT-SELF ;]
+   HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
    s" 400 cols" cols q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
@@ -1978,6 +1999,47 @@ HEAVY-SLICE-READ
    s" a source without scope anchors no subject" T-LABEL
    s" SELECT ?f WHERE { ?f <urn:plain> <urn:x> . ?f a <urn:T> }"
    al FACT-SCOPED ;
+
+\ Two sources with `scope`: urn:a of k.a_rows, its subject the constant urn:s,
+\ and urn:b of k.b_rows, its subject column s.
+: TERM-SUBJECT-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.a_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.b_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ The query on TERM-SUBJECT-STORE tests both sources' scope.
+: BOTH-SCOPED ( str ^ALLOC:allocator -- )
+   {: q:str al:^ :}
+   q TERM-SUBJECT-STORE s" {}" al PAIR-KEYED-SQL {: got:str :}
+   got s" (SELECT * FROM k.a_rows AS u WHERE u.ok AND u.scope) AS "
+   STR:COUNT-SUB 1 T=
+   got s" (SELECT * FROM k.b_rows AS u WHERE u.ok AND u.scope) AS "
+   STR:COUNT-SUB 1 T=
+   got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
+
+\ A source's constant subject is in no subject column, so a read of it
+\ neither proves another read's scope nor has its own proved, in either
+\ order.
+: TEST-SCOPE-TERM ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a constant subject proves no later read's scope" T-LABEL
+   s" SELECT ?s ?x ?y WHERE { ?s <urn:a> ?x . ?s <urn:b> ?y }" al BOTH-SCOPED
+   s" a read of a constant subject a column binds tests its scope" T-LABEL
+   s" SELECT ?s ?x ?y WHERE { ?s <urn:b> ?y . ?s <urn:a> ?x }" al BOTH-SCOPED ;
+
+\ urn:a of k.t, `rows` with `scope` d, and urn:b of its `from` written as
+\ a FROM item, its object keyed; both on the unique subject column id.
+: SHARED-ROW-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"objects\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM k.t AS u WHERE u.ok AND u.d)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\", \"key\": {\"col\": \"kv\", \"set\": \"objects\"}}}]}" ;
+
+\ A row two sources' reads share keeps the scope test of the one with
+\ `scope` where only the other's key holds a constant.
+: TEST-SCOPE-SHARED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a key of a source without scope keeps a shared row's scope" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> <urn:y> . ?s <urn:b> <urn:x> }"
+   SHARED-ROW-STORE s\" {\"objects\": {\"urn:x\": \"{1}\"}}" al PAIR-KEYED-SQL
+   {: got:str :}
+   got s" (SELECT * FROM k.t AS u WHERE u.ok AND u.d) AS " STR:COUNT-SUB 1 T=
+   got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
 
 \ An IN list of two one-key constants matches both keys by `= ANY(`.
 : TEST-ONE-KEYS-IN ( ^ARENA:arena -- ) {: arena:^ :}
@@ -4201,7 +4263,8 @@ HEAVY-SLICE-READ
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
-   [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-ONE-KEYS-IN ;] ARENA:WITH
+   [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
+   [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH

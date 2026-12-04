@@ -61,15 +61,18 @@ package SPARQL
 private
 
 \ Whether a leaf has keys and binds each to a constant; until put back,
-\ its GROUP BY text's TEXT-DIGEST and first leaf of equal text and roots.
+\ its GROUP BY text's TEXT-DIGEST and first leaf of equal text and roots,
+\ and where that is itself the text, kept, else NULL-PTR.
 STRUCTURE leaf-keys DERIVE addr
    FIELD digest n
    FIELD constant bool
    FIELD same n
+   FIELD text ^rel
 ;STRUCTURE
 
 \ Leaves, their columns as presented, 1 per leaf ALIKE or UNPIVOTED took, the
-\ query; with GROUP BY, each leaf's keys and KEY-COUNT roots, else NULL-PTR.
+\ query; with GROUP BY, each leaf's keys and KEY-COUNT roots, else NULL-PTR;
+\ the texts that keep what a leaf's built branch gives later leaves.
 STRUCTURE keyed DERIVE addr
    FIELD leaves ^VEC:vector<leaf>
    FIELD cols ^VEC:vector<binding>
@@ -77,6 +80,7 @@ STRUCTURE keyed DERIVE addr
    FIELD query n
    FIELD keys ^VEC:vector<leaf-keys>
    FIELD roots ^VEC:vector<n>
+   FIELD texts ^texts
 ;STRUCTURE
 
 : PART-SQL ( ^plan ^relation n bool n -- ^rel )
@@ -346,61 +350,32 @@ STRUCTURE keyed DERIVE addr
 : GROUPS-KEYED? ( ^plan ^keyed -- bool )
    {: plan ks:^ :} plan TREE ks KEYED-QUERY @ GROUP-BY-NODE 0<> ;
 
-\ The one leaf text +KEYS holds besides the text of the leaf it builds:
-\ its leaf, -1 for none, and the region it is made in.
-STRUCTURE held-text DERIVE addr
-   FIELD leaf n
-   FIELD region ^region
-   FIELD rel ^rel
-;STRUCTURE
-
-\ Ends h's region, if it holds one; h then holds no text.
-: END-HELD ( ^held-text -- )
-   {: h:^ :}
-   h HELD-TEXT-REGION @ {: rg:^ :}
-   rg NULL-PTR <> if rg END-REGION then
-   NULL-PTR h HELD-TEXT-REGION ! -1 h HELD-TEXT-LEAF ! ;
-
-\ Ends the text h holds; h then holds leaf k's text t, made in rg.
-: KEEP-TEXT ( ^held-text n ^region ^rel -- )
-   {: h:^ k:n rg:^ t:^ :}
-   h END-HELD k h HELD-TEXT-LEAF ! rg h HELD-TEXT-REGION !
-   t h HELD-TEXT-REL ! ;
-
-\ Leaf j of ks's GROUP BY text: h's where h holds j's, else built anew
-\ after h's region ends, refilling j's roots and flag as they were; h holds it.
-: HELD-REL ( ^plan ^keyed n ^held-text -- ^rel )
-   {: plan ks:^ j:n h:^ :}
-   h HELD-TEXT-LEAF @ j = if h HELD-TEXT-REL @ exit then
-   h END-HELD plan SPARE-REGION {: rg:^ :}
-   plan ks j rg ks KEYED-KEYS @ j VEC:AT LEAF-TEXT {: t:^ :}
-   h j rg t KEEP-TEXT t ;
-
 \ The first leaf before leaf k of ks that is its own same and groups by
 \ k's text t under k's roots, else k.
-: SAME-AS ( ^plan ^keyed n ^rel ^held-text -- n )
-   {: plan ks:^ k:n t:^ h:^ :}
+: SAME-AS ( ^plan ^keyed n ^rel -- n )
+   {: plan ks:^ k:n t:^ :}
    ks KEYED-KEYS @ {: v:^ :} v k VEC:AT LEAF-KEYS-DIGEST @ {: d:n :}
    plan ks KEYED-QUERY @ KEY-COUNT {: c:n :}
    k 0 ?do
       v i VEC:AT {: a:^ :}
       a LEAF-KEYS-SAME @ i = a LEAF-KEYS-DIGEST @ d = and if
          ks KEYED-ROOTS @ i k c SAME-ROOTS? if
-            plan PLAN-CURSORS @ plan ks i h HELD-REL t REL=
+            plan PLAN-CURSORS @ a LEAF-KEYS-TEXT @ t REL=
             if i unloop exit then
          then
       then
    loop k ;
 
-\ Fills leaf k of ks's entry from its text; h then holds the text where k
-\ is its own same, else the text's region ends.
-: +LEAF-ENTRY ( ^plan ^keyed n ^held-text -- )
-   {: plan ks:^ k:n h:^ :}
+\ Fills leaf k of ks's entry from its text, kept in ks's texts where k is
+\ its own same.
+: +LEAF-ENTRY ( ^plan ^keyed n -- )
+   {: plan ks:^ k:n :}
    ks KEYED-KEYS @ k VEC:AT {: lk:^ :} plan SPARE-REGION {: rg:^ :}
    plan ks k rg lk LEAF-TEXT {: t:^ :}
    plan t TEXT-DIGEST lk LEAF-KEYS-DIGEST !
-   plan ks k t h SAME-AS {: s:n :} s lk LEAF-KEYS-SAME !
-   s k = if h k rg t KEEP-TEXT else rg END-REGION then ;
+   plan ks k t SAME-AS {: s:n :} s lk LEAF-KEYS-SAME !
+   s k = if ks KEYED-TEXTS @ t COPY-REL lk LEAF-KEYS-TEXT ! then
+   rg END-REGION ;
 
 \ Each leaf's keys and roots in ks, in the work arena, where the query
 \ has a GROUP BY.
@@ -410,8 +385,7 @@ STRUCTURE held-text DERIVE addr
    plan WORK-AL {: al:^ :} ks KEYED-LEAVES @ LEN {: n:n :}
    al n [type] leaf-keys VEC:NEW ks KEYED-KEYS !
    al n plan ks KEYED-QUERY @ KEY-COUNT * [type] n VEC:NEW ks KEYED-ROOTS !
-   al [type] held-text ALLOC:NEW {: h:^ :} -1 h HELD-TEXT-LEAF !
-   n 0 ?do plan ks i h +LEAF-ENTRY loop h END-HELD ;
+   n 0 ?do plan ks i +LEAF-ENTRY loop ;
 
 \ Whether leaves i and j of ks, where they are keyed, have one same.
 : SAME-KEYS? ( ^plan ^keyed n n -- bool )
@@ -425,12 +399,12 @@ STRUCTURE held-text DERIVE addr
    plan ks KEYED-LEAVES @ i j ONE-FROM? 0= if false exit then
    plan ks i j SAME-KEYS? ;
 
-\ Leaves ls and r's READ-COLUMNS in the work arena.
-: KEYED-BRANCHES ( ^plan n ^relation ^VEC:vector<leaf> -- ^keyed )
-   {: plan query:n r:^ ls:^ :}
+\ Leaves ls and r's READ-COLUMNS in the work arena, keeping texts in tx.
+: KEYED-BRANCHES ( ^plan n ^relation ^VEC:vector<leaf> ^texts -- ^keyed )
+   {: plan query:n r:^ ls:^ tx:^ :}
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan query r READ-COLUMNS ks KEYED-COLS !
-   ls ks KEYED-LEAVES !  query ks KEYED-QUERY !
+   ls ks KEYED-LEAVES !  query ks KEYED-QUERY !  tx ks KEYED-TEXTS !
    al ls LEN [type] u8 VEC:NEW ks KEYED-DONE ! ks ;
 
 \ The indices in ks of leaf k and each leaf after it ONE-SCAN? finds alike,
@@ -505,20 +479,21 @@ STRUCTURE held-text DERIVE addr
    v s" ) IS NOT NULL" +SQL ;
 
 \ A rest leaves of one group share and how many; group and digest, the rest's
-\ REL-HASH, find it in the grouping's rests, and its first leaf writes it.
+\ REL-HASH, find it in the grouping's rests, and rest is its first leaf's,
+\ kept.
 STRUCTURE term DERIVE addr
    FIELD group n
    FIELD digest n
-   FIELD leaf ^leaf
+   FIELD rest ^rel
    FIELD count n
    FIELD next ^term  \ the group's next, NULL-PTR after its last
 ;STRUCTURE
 
-\ Leaves of one first condition, that of the first leaf's WHERE, NULL-PTR
-\ for group 0's none: how many have no rest, and the terms of the others,
-\ first to last.
+\ Leaves of one first condition, that of the first leaf's WHERE, kept,
+\ NULL-PTR for group 0's none: how many have no rest, and the terms of the
+\ others, first to last.
 STRUCTURE group DERIVE addr
-   FIELD leaf ^leaf
+   FIELD first ^rel
    FIELD digest n  \ the first condition's CONDITION-DIGEST
    FIELD plain n
    FIELD terms ^term
@@ -535,27 +510,28 @@ STRUCTURE grouping DERIVE addr
    FIELD rests ^u8  \ by the term's group and digest
    FIELD cols ^VEC:vector<binding>
    FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
+   FIELD texts ^texts  \ of the kept firsts and rests
 ;STRUCTURE
 
-\ Leaf f's rest in g, of transient texts: its clause after the first
-\ condition, then the operand test of g's aggregate, where it has one.
-: LEAF-REST ( ^plan ^grouping ^leaf -- ^rel )
-   {: plan g:^ f:^ :}
+\ The rest in g of a leaf whose branch is b, of transient texts: its clause
+\ after the first condition, then the operand test of g's aggregate, where
+\ it has one.
+: LEAF-REST ( ^plan ^grouping ^relation -- ^rel )
+   {: plan g:^ b:^ :}
    plan WORK-AL NEW-TRANSIENT NEW-REL {: r:^ :}
-   plan f FORM {: b:^ rg:^ :}
    plan r b RELATION-WHERE @ +AFTER-FIRST
    g GROUPING-AGGREGATE @ {: a:^ :}
    a NULL-PTR <> if
       plan b g GROUPING-COLS @ PRESENTED {: u:^ :}
       plan r u a AGGREGATE-NODE @ +OPERAND-TEST
-   then rg END-FORM r ;
+   then r ;
 
-\ A grouping in the work arena for n leaves, group 0 made: room for a
-\ group per leaf beside group 0 and a term per leaf.
-: NEW-GROUPING ( ^plan ^VEC:vector<binding> ^aggregate n -- ^grouping )
-   {: plan cols:^ a:^ n:n :}
+\ A grouping in the work arena for n leaves, group 0 made, keeping texts in
+\ tx: room for a group per leaf beside group 0 and a term per leaf.
+: NEW-GROUPING ( ^plan ^VEC:vector<binding> ^aggregate n ^texts -- ^grouping )
+   {: plan cols:^ a:^ n:n tx:^ :}
    plan WORK-AL {: al:^ :} al [type] grouping ALLOC:NEW {: g:^ :}
-   cols g GROUPING-COLS ! a g GROUPING-AGGREGATE !
+   cols g GROUPING-COLS ! a g GROUPING-AGGREGATE ! tx g GROUPING-TEXTS !
    al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE
    gs VEC:PUSH drop gs g GROUPING-GROUPS !
    al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE
@@ -574,76 +550,66 @@ STRUCTURE grouping DERIVE addr
 
 : ENTRY! ( n ^u8 n -- ) 4 * + LE:U32! ;
 
-\ A new group of first leaf f and first condition digest h, recorded in
-\ slot j.
-: NEW-GROUP ( ^grouping ^leaf n n -- n )
-   {: g:^ f:^ h:n j:n :}
+\ A new group of first condition e, of digest h, kept in g's texts,
+\ recorded in slot j.
+: NEW-GROUP ( ^grouping ^condition n n -- n )
+   {: g:^ e:^ h:n j:n :}
    g GROUPING-GROUPS @ {: gs:^ :} gs VEC:COUNT {: x:n :}
-   gs VEC:PUSH {: y:^ :} f y GROUP-LEAF ! h y GROUP-DIGEST !
+   gs VEC:PUSH {: y:^ :} h y GROUP-DIGEST !
+   g GROUPING-TEXTS @ e CONDITION-SQL @ COPY-REL y GROUP-FIRST !
    x g GROUPING-FIRSTS @ j ENTRY! x ;
 
 \ Whether group y's first condition is e.
 : FIRST-IS? ( ^plan ^group ^condition -- bool )
    {: plan y:^ e:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan y GROUP-LEAF @ FORM {: b:^ rg:^ :}
-   b RELATION-WHERE @ 1 CONDITION-OF CONDITION-SQL @ {: d:^ :}
-   plan PLAN-CURSORS @ d e CONDITION-SQL @ REL=
-   rg END-FORM work mark ARENA:CUT ;
+   plan PLAN-CURSORS @ y GROUP-FIRST @ e CONDITION-SQL @ REL= ;
 
-\ The number of clause c's group, c leaf f's WHERE: 0 where it has no
-\ condition, else its first condition's, made where none is.
-: GROUP-OF ( ^plan ^grouping ^clause ^leaf -- n )
-   {: plan g:^ c:^ f:^ :}
+\ The number of clause c's group: 0 where it has no condition, else its
+\ first condition's, made where none is.
+: GROUP-OF ( ^plan ^grouping ^clause -- n )
+   {: plan g:^ c:^ :}
    c CLAUSE-CONDITIONS @ VEC:COUNT 0= if 0 exit then
    c 1 CONDITION-OF {: e:^ :} g GROUPING-GROUPS @ {: gs:^ :}
    e CONDITION-DIGEST @ {: h:n :}
    g h HOME-SLOT begin {: j:n :}
       g GROUPING-FIRSTS @ j ENTRY@ {: x:n :}
-      x 0= if g f h j NEW-GROUP exit then
+      x 0= if g e h j NEW-GROUP exit then
       gs x VEC:AT {: y:^ :}
       y GROUP-DIGEST @ h = if plan y e FIRST-IS? if x exit then then
       g j SLOT-AFTER
    again ;
 
 \ Appends group y's first condition to v, between before and after.
-: +GROUP-FIRST ( ^plan ^rel ^group str str -- )
-   {: plan v:^ y:^ before:str after:str :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan y GROUP-LEAF @ FORM {: b:^ rg:^ :}
-   v before +SQL v b RELATION-WHERE @ 1 CONDITION-OF CONDITION-SQL @ +REL
-   v after +SQL rg END-FORM work mark ARENA:CUT ;
+: +GROUP-FIRST ( ^rel ^group str str -- )
+   {: v:^ y:^ before:str after:str :}
+   v before +SQL v y GROUP-FIRST @ +REL v after +SQL ;
 
-\ A new term of group x, digest h and count 1, of first leaf f, recorded in
-\ slot j.
-: FRESH-TERM ( ^grouping n n ^leaf n -- )
-   {: g:^ x:n h:n f:^ j:n :}
+\ A new term of group x, digest h and count 1, of rest r, kept in g's
+\ texts, recorded in slot j.
+: FRESH-TERM ( ^grouping n n ^rel n -- )
+   {: g:^ x:n h:n r:^ j:n :}
    g GROUPING-TERMS @ {: ts:^ :} ts VEC:COUNT {: k:n :}
    ts VEC:PUSH {: t:^ :} x t TERM-GROUP ! h t TERM-DIGEST !
-   f t TERM-LEAF ! 1 t TERM-COUNT !
+   g GROUPING-TEXTS @ r COPY-REL t TERM-REST ! 1 t TERM-COUNT !
    g GROUPING-GROUPS @ x VEC:AT {: y:^ :} y GROUP-LAST @ {: z:^ :}
    z NULL-PTR = if t y GROUP-TERMS ! else t z TERM-NEXT ! then
    t y GROUP-LAST ! k 1+ g GROUPING-RESTS @ j ENTRY! ;
 
-\ Whether t is group x's term of digest h and rest r, which t's first leaf
-\ writes again to compare.
-: SAME-REST? ( ^plan ^grouping ^term n n ^rel -- bool )
-   {: plan g:^ t:^ x:n h:n r:^ :}
+\ Whether t is group x's term of digest h and rest r.
+: SAME-REST? ( ^plan ^term n n ^rel -- bool )
+   {: plan t:^ x:n h:n r:^ :}
    t TERM-GROUP @ x <> t TERM-DIGEST @ h <> or if false exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan PLAN-CURSORS @ plan g t TERM-LEAF @ LEAF-REST r REL=
-   work mark ARENA:CUT ;
+   plan PLAN-CURSORS @ t TERM-REST @ r REL= ;
 
-\ Adds 1 to the count of group x's term of rest r, made of first leaf f
-\ where none is.
-: +REST-COUNT ( ^plan ^grouping n ^rel ^leaf -- )
-   {: plan g:^ x:n r:^ f:^ :}
+\ Adds 1 to the count of group x's term of rest r, made where none is.
+: +REST-COUNT ( ^plan ^grouping n ^rel -- )
+   {: plan g:^ x:n r:^ :}
    plan r REL-HASH {: h:n :} g GROUPING-TERMS @ {: ts:^ :}
    g h x xor HOME-SLOT begin {: j:n :}
       g GROUPING-RESTS @ j ENTRY@ {: k:n :}
-      k 0= if g x h f j FRESH-TERM exit then
+      k 0= if g x h r j FRESH-TERM exit then
       ts k 1- VEC:AT {: t:^ :}
-      plan g t x h r SAME-REST? if 1 t TERM-COUNT +! exit then
+      plan t x h r SAME-REST? if 1 t TERM-COUNT +! exit then
       g j SLOT-AFTER
    again ;
 
@@ -652,20 +618,21 @@ STRUCTURE grouping DERIVE addr
 : +GROUPED ( ^plan ^grouping ^leaf -- )
    {: plan g:^ f:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan f FORM {: fb:^ frg:^ :}
-   plan fb RELATION-WHERE @ HOLDS-FALSE? frg END-FORM work mark ARENA:CUT
-   if exit then
-   plan g f LEAF-REST {: r:^ :}
    plan f FORM {: b:^ rg:^ :}
-   plan g b RELATION-WHERE @ f GROUP-OF {: x:n :} rg END-FORM
+   plan b RELATION-WHERE @ HOLDS-FALSE? if
+      rg END-FORM work mark ARENA:CUT exit
+   then
+   plan g b LEAF-REST {: r:^ :}
+   plan g b RELATION-WHERE @ GROUP-OF {: x:n :} rg END-FORM
    r EMPTY? if 1 g GROUPING-GROUPS @ x VEC:AT GROUP-PLAIN +!
-   else plan g x r f +REST-COUNT then work mark ARENA:CUT ;
+   else plan g x r +REST-COUNT then work mark ARENA:CUT ;
 
 \ Groups the leaves of ks at indices ns.
 : LEAF-GROUPS ( ^plan ^VEC:vector<binding> ^keyed ^VEC:vector<n>
       ^aggregate -- ^grouping )
    {: plan cols:^ ks:^ ns:^ a:^ :}
-   plan cols a ns LEN NEW-GROUPING {: g:^ :} ks KEYED-LEAVES @ {: ls:^ :}
+   plan cols a ns LEN ks KEYED-TEXTS @ NEW-GROUPING {: g:^ :}
+   ks KEYED-LEAVES @ {: ls:^ :}
    ns LEN 0 ?do plan g ls ns i VEC:AT @ VEC:AT +GROUPED loop g ;
 
 : LEAVES? ( ^group -- bool )
@@ -676,25 +643,23 @@ STRUCTURE grouping DERIVE addr
 
 \ Appends group y's count per row: its plain count where not 0, then a
 \ CASE per term.
-: +COUNTS ( ^plan ^grouping ^rel ^group -- )
-   {: plan g:^ v:^ y:^ :}
-   plan WORK-ARENA {: work:^ :}
+: +COUNTS ( ^rel ^group -- )
+   {: v:^ y:^ :}
    y GROUP-PLAIN @ {: m:n :} m 0<> if v m +INT then
    y GROUP-TERMS @ begin dup NULL-PTR <> while
       {: t:^ :} m 0<> t y GROUP-TERMS @ <> or if v s"  + " +SQL then
-      work ARENA:MARK {: mark:n :}
-      v plan g t TERM-LEAF @ LEAF-REST +WHEN work mark ARENA:CUT
+      v t TERM-REST @ +WHEN
       v t TERM-COUNT @ +INT v s"  ELSE 0 END" +SQL
       t TERM-NEXT @
    repeat drop ;
 
 \ Appends group y's count per row, in a CASE of its first condition but
 \ for group 0.
-: +GROUP-SUM ( ^plan ^grouping ^rel ^group -- )
-   {: plan g:^ v:^ y:^ :}
-   y GROUP-LEAF @ NULL-PTR = if plan g v y +COUNTS exit then
-   plan v y s" CASE WHEN " s"  THEN " +GROUP-FIRST
-   plan g v y +COUNTS v s"  ELSE 0 END" +SQL ;
+: +GROUP-SUM ( ^rel ^group -- )
+   {: v:^ y:^ :}
+   y GROUP-FIRST @ NULL-PTR = if v y +COUNTS exit then
+   v y s" CASE WHEN " s"  THEN " +GROUP-FIRST
+   v y +COUNTS v s"  ELSE 0 END" +SQL ;
 
 \ `sum(...)` of the counts per row of g's groups with a leaf; `sum(0)`
 \ for none.
@@ -704,7 +669,7 @@ STRUCTURE grouping DERIVE addr
    g GROUPING-GROUPS @ {: gs:^ :}
    false gs VEC:COUNT 0 ?do
       gs i VEC:AT {: y:^ :}
-      y LEAVES? if if v s"  + " +SQL then plan g v y +GROUP-SUM true then
+      y LEAVES? if if v s"  + " +SQL then v y +GROUP-SUM true then
    loop 0= if v s" 0" +SQL then v s" )" +SQL v ;
 
 : STAR? ( ^plan ^aggregate -- bool )
@@ -733,26 +698,23 @@ STRUCTURE grouping DERIVE addr
       plan a STAR? if plan g SUMMED-SQL a AGGREGATE-SQL ! then
    loop ;
 
-: +RESTS-OR ( ^plan ^grouping ^rel ^group -- )
-   {: plan g:^ v:^ y:^ :}
-   plan WORK-ARENA {: work:^ :}
+: +RESTS-OR ( ^rel ^group -- )
+   {: v:^ y:^ :}
    y GROUP-TERMS @ begin dup NULL-PTR <> while
       {: t:^ :} t y GROUP-TERMS @ <> if v s"  OR " +SQL then
-      work ARENA:MARK {: mark:n :}
-      v plan g t TERM-LEAF @ LEAF-REST +REL work mark ARENA:CUT
+      v t TERM-REST @ +REL
       t TERM-NEXT @
    repeat drop ;
 
 \ Appends `(first)` where group y has a plain count, else `(first AND
 \ (r1 OR r2 ...))` over its terms' rests; group 0 `(r1 OR r2 ...)`.
-: +GROUP-OR ( ^plan ^grouping ^rel ^group -- )
-   {: plan g:^ v:^ y:^ :}
+: +GROUP-OR ( ^rel ^group -- )
+   {: v:^ y:^ :}
    v s" (" +SQL
-   y GROUP-LEAF @ NULL-PTR = if plan g v y +RESTS-OR v s" )" +SQL exit then
-   plan v y s" " s" " +GROUP-FIRST
-   y GROUP-PLAIN @ 0= if
-      v s"  AND (" +SQL plan g v y +RESTS-OR v s" )" +SQL
-   then v s" )" +SQL ;
+   y GROUP-FIRST @ NULL-PTR = if v y +RESTS-OR v s" )" +SQL exit then
+   v y s" " s" " +GROUP-FIRST
+   y GROUP-PLAIN @ 0= if v s"  AND (" +SQL v y +RESTS-OR v s" )" +SQL then
+   v s" )" +SQL ;
 
 \ The OR of g's groups with a leaf: empty where group 0 has a plain
 \ count, `false` where no group has a leaf.
@@ -762,7 +724,7 @@ STRUCTURE grouping DERIVE addr
    gs 0 VEC:AT GROUP-PLAIN @ 0<> if v exit then
    gs VEC:COUNT 0 ?do
       gs i VEC:AT {: y:^ :}
-      y LEAVES? if v s"  OR " +SEP plan g v y +GROUP-OR then
+      y LEAVES? if v s"  OR " +SEP v y +GROUP-OR then
    loop v EMPTY? if v s" false" +SQL then v ;
 
 \ The OR-OF the WHERE's LEAF-GROUPS of ks's leaves at ns, made after SUMS
@@ -892,7 +854,8 @@ STRUCTURE grouping DERIVE addr
    loop ;
 
 \ Appends the partial SELECT of ks's leaves at ns, the header's one scan
-\ of their FROM item, as cols present them.
+\ of their FROM item, as cols present them; the first leaf's columns are
+\ named before any other leaf is built.
 : +UNPIVOT ( ^plan n ^rel ^VEC:vector<binding> ^keyed ^VEC:vector<n> -- )
    {: plan query:n from:^ cols:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
@@ -904,6 +867,8 @@ STRUCTURE grouping DERIVE addr
       cols cols gs i VEC:AT BINDING-VAR @ FIND-VAR VEC:AT ps COPY-BINDING
    loop
    from s" SELECT " +SQL plan from s" x." gs +UNPIVOT-COLUMNS
+   plan NEW-SQL {: names:^ :} plan names s" " gs +UNPIVOT-COLUMNS
+   rg END-FORM
    from s"  FROM (" +TEXT plan from cols ks ns +UNPIVOT-COUNTS
    from s" ) AS s CROSS JOIN LATERAL (VALUES " +TEXT
    ns LEN 0 ?do
@@ -911,8 +876,8 @@ STRUCTURE grouping DERIVE addr
       ls ns i VEC:AT @ VEC:AT {: f:^ :}
       plan from ps cols f i plan COUNT-WIDTH * +UNPIVOT-ROW
    loop
-   from s" ) AS x(ok, " +SQL plan from s" " gs +UNPIVOT-COLUMNS
-   from s" ) WHERE x.ok" +SQL rg END-FORM ;
+   from s" ) AS x(ok, " +SQL from names +REL
+   from s" ) WHERE x.ok" +SQL ;
 
 \ Appends the partial counts of ks's leaves, a UNION ALL of one partial
 \ SELECT per FROM item and keys, or UNPIVOTED leaves, each under a mark
@@ -963,13 +928,13 @@ STRUCTURE grouping DERIVE addr
       then
    loop ;
 
-\ KEYED-BRANCHES of the leaves of b's kept branches, made once two are
-\ ONE-FROM?, where two are ONE-SCAN? or UNPIVOTS?; else NULL-PTR.
+\ KEYED-BRANCHES of the FLAT leaves of b, keeping texts in tx, made once
+\ two are ONE-FROM?, where two are ONE-SCAN? or UNPIVOTS?; else NULL-PTR.
 : SCANNED ( ^plan n ^relation ^branches ^texts -- ^keyed )
    {: plan query:n r:^ b:^ tx:^ :}
    plan b tx plan TREE query QUERY-AGGREGATES 0<> FLAT {: ls:^ :}
    plan ls SHARE-FROM? 0= if NULL-PTR exit then
-   plan query r ls KEYED-BRANCHES {: ks:^ :} plan ks +KEYS
+   plan query r ls tx KEYED-BRANCHES {: ks:^ :} plan ks +KEYS
    \ A leaf put back shared no scan, so no other leaf loses one.
    plan ks UNSHARED
    ks KEYED-LEAVES @ LEN 0 ?do
@@ -1127,22 +1092,25 @@ STRUCTURE grouping DERIVE addr
    combines if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
-\ COMBINED of SCANNED's counts of r's branches b, built in a region with
-\ `rows` F shared; else the groups EACH-GROUPED answers from that region.
+\ COMBINED of SCANNED's counts of r's branches b, their kept texts in a
+\ region; else the groups EACH-GROUPED answers from b's branches, a source
+\ union's built in that region with `rows` F shared.
 : SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
-   plan query PER-BRANCH
-   plan b FLAT-COUNT * MOST > if NULL-PTR exit then
+   plan query PER-BRANCH plan b FLAT-COUNT * MOST > if NULL-PTR exit then
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan query r b ts SCANNED {: ks:^ :}
+   ks NULL-PTR <> if
+      plan query r b ks COMBINED work mark ARENA:CUT rg END-REGION exit
+   then
+   work mark ARENA:CUT
    b BRANCHES-ITEM @ NULL-PTR = if b
    else ts TEXTS-AL @ plan b ts true BRANCHES-OF NULL-PTR NEW-BRANCHES then
    {: given:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan query r given ts SCANNED {: ks:^ :}
-   ks NULL-PTR <> if plan query r b ks COMBINED
-   else plan query r given plan query b SPLIT? EACH-GROUPED then
+   plan query r given plan query b SPLIT? EACH-GROUPED
    work mark ARENA:CUT rg END-REGION ;
 
 \ The groups of r's branches b, each on its own, where that answers as
