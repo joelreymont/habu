@@ -954,6 +954,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
    s" : SCPW ( rpsdw -- rpsdw ) ;" SC-LINE
    s" ;package" SC-LINE
    s" : SCPX ( -- ) SCPNOPE ;" SC-LINE
+   s" : SCPQ ( -- ) NOPKG:SCQ ;  : SCPT ( NOPKG:sct -- ) drop ;" SC-LINE
    s" package scpe public" SC-LINE
    s" : HE ( -- n ) 16 ;  HE constant IDE" SC-LINE
    s" MUTUAL pebuf peop" SC-LINE
@@ -1049,7 +1050,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
 SC-PATH!
 SC-NEW SC-SRC !  SC-NEW SC-ERR !  SC-NEW SC-WANT !
 SC-RUN
-SC-ERR$ s" error[" STR:COUNT-SUB 17 T=
+SC-ERR$ s" error[" STR:COUNT-SUB 19 T=
 s" error[E-MISMATCH]: SB1BAD ends with n rpsdbuf on the stack; its signature promises rpsdbuf"
    s" :4:35" s" the stack holds n rpsdbuf after this" SC-RECORD
 s" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 3, has 2)"
@@ -1066,58 +1067,62 @@ s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `K` to the run 
 s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `IDH` to the run because only the run defines its value"
    s" :19:34" s" value known only to the run" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check leaves buffer byte count `IDE` to the run because only the run defines its value"
-   s" :32:36" s" value known only to the run" SC-RECORD
+   s" :33:36" s" value known only to the run" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `PEOP-MAKE` on and leaves it to the run"
-   s" :34:17" s" not checked from here" SC-RECORD
+   s" :35:17" s" not checked from here" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `SCPNOPE`"
    s" :28:15" s" not found" SC-RECORD
+s" error[E-UNDEFINED]: cannot find word `NOPKG:SCQ`"
+   s" :29:15" s" not found" SC-RECORD
+s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `NOPKG:sct` in signature"
+   s" :29:37" s" unknown type" SC-RECORD
 \ wrapz and rpsdk mark only their own types: their uses are deferred, while
 \ NOPE, NOPE6 and nopetype stay rejected.
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `wrapz` on and leaves it to the run"
-   s" :41:10" s" not checked from here" SC-RECORD
+   s" :42:10" s" not checked from here" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `rpsdk` on and leaves it to the run"
-   s" :43:11" s" not checked from here" SC-RECORD
+   s" :44:11" s" not checked from here" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `NOPE`"
-   s" :38:15" s" not found" SC-RECORD
+   s" :39:15" s" not found" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `NOPE6`"
-   s" :40:15" s" not found" SC-RECORD
+   s" :41:15" s" not found" SC-RECORD
 s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `nopetype` in signature"
-   s" :44:10" s" unknown type" SC-RECORD
+   s" :45:10" s" unknown type" SC-RECORD
 \ An enum variant and another package's private constant are rejected as a
 \ count, as the load rejects them.
 s" error[E-BAD-DECLARATION]: bad structure declaration `rpsden`"
-   s" :46:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
+   s" :47:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
 s" error[E-BAD-DECLARATION]: bad structure declaration `rpsdpv`"
-   s" :48:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
+   s" :49:28" s" buffer byte count must be a number or a constant above 0" SC-RECORD
 \ A word made over hd marks only its own name, so SCNOPE4 and SCNOPE5 stay
 \ undefined; the statement calling PC-HD:MAKE marks its wordlist, so schx defers.
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `scmkhh` on and leaves it to the run"
-   s" :53:15" s" not checked from here" SC-RECORD
+   s" :54:15" s" not checked from here" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `SCNOPE4`"
-   s" :54:15" s" not found" SC-RECORD
+   s" :55:15" s" not found" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `SCNOPE5`"
-   s" :56:15" s" not found" SC-RECORD
+   s" :57:15" s" not found" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `SCMK` on and leaves it to the run"
-   s" :57:15" s" not checked from here" SC-RECORD
+   s" :58:15" s" not checked from here" SC-RECORD
 \ A storage word over hd marks only the words it makes, so SCNOPE10, SCNOPE11
 \ and HEAP's unmade schp stay undefined while the uses of scxb and schp-NEW defer.
 s" error[E-UNDEFINED]: cannot find word `SCNOPE10`"
-   s" :62:16" s" not found" SC-RECORD
+   s" :63:16" s" not found" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `SCNOPE11`"
-   s" :63:27" s" not found" SC-RECORD
+   s" :64:27" s" not found" SC-RECORD
 s" error[E-UNDEFINED]: cannot find word `schp`"
-   s" :67:16" s" not found" SC-RECORD
+   s" :68:16" s" not found" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `scxb` on and leaves it to the run"
-   s" :64:18" s" not checked from here" SC-RECORD
+   s" :65:18" s" not checked from here" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `schp-NEW` on and leaves it to the run"
-   s" :66:16" s" not checked from here" SC-RECORD
+   s" :67:16" s" not checked from here" SC-RECORD
 s" warning[W-CHECK-DEFERRED]: the check cannot follow the source from `schx` on and leaves it to the run"
-   s" :69:19" s" not checked from here" SC-RECORD
+   s" :70:19" s" not checked from here" SC-RECORD
 \ rpsdcm's comments declare nothing: MAKE takes its two fields.
 s" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 2, has 1)"
-   s" :76:27" s" reaches below the inputs" SC-RECORD
+   s" :77:27" s" reaches below the inputs" SC-RECORD
 s" error[E-BAD-DECLARATION]: bad structure declaration `rpsddangle`"
-   s" :78:1" s" missing field name" SC-RECORD
+   s" :79:1" s" missing field name" SC-RECORD
 FS:CLEANUP-RUN
 ;package
 

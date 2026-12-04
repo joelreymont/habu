@@ -570,11 +570,12 @@
 \ retires with its scope's symbols. A body token that resolves nowhere defers
 \ its definition to the run only when its lookup walks a marked wordlist, and
 \ an unresolved nominal type defers when its resolution reaches a type mark.
-\ A direct type registrar marks its own declaration section; rendered source
-\ can open any package, so its type mark is global. The limit: a word the
-\ checker already holds resolves first, so a definition shadowing it is judged
-\ against it; deferring every name behind a mark would defer every global a
-\ marked section calls.
+\ A type mark lands where a type declared at the statement would. A rendering
+\ statement anywhere can make a name qualified by a package the check does not
+\ know, by a qualified definition, DEFLINEAR or VALUE-RECORD, so its mark covers
+\ such a name. The limit: a word the checker already holds resolves first, so a
+\ definition shadowing it is judged against it; deferring every name behind a
+\ mark would defer every global a marked section calls.
 \
 \ Instantiated layout widths: a parametric family instantiated with a
 \ multi-cell argument occupies more cells than its declaration reserves
@@ -17038,12 +17039,6 @@ package CHECK
 \ ---- words a rendering statement may have defined ----------------------------
 : UNSEEN-MARK$ ( -- str ) s" unseen products" ;
 : TYPE-MARK$ ( -- str ) s" unresolved nominal types" ;
-: RENDER-TYPE-MARK$ ( -- str ) s" rendered nominal types" ;
-
-: CHECKER-UNSEEN-MARK ( -- ) UNSEEN-MARK$ CHECKER-RECORD-SYM drop ;
-
-: CHECKER-UNSEEN-MARK-IN ( str n -- ) {: pkg:str vis:n :}
-   pkg vis UNSEEN-MARK$ CHECKER-PKG-SYM drop ;
 
 \ `unseen NAME` marks the one word NAME the run may define, and `unresolved
 \ nominal type NAME` the one type.
@@ -17058,8 +17053,20 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
    s STR:DATA buf ps STR:LEN + s STR:LEN >span ARENA-COPY
    buf ps STR:LEN s STR:LEN + >str ;
 
-: UNSEEN-NAME$ ( str -- str ) s" unseen " swap MARK-NAME$ ;
-: TYPE-MARK-NAME$ ( str -- str ) s" unresolved nominal type " swap MARK-NAME$ ;
+: UNSEEN-EACH$ ( -- str ) s" unseen " ;
+: TYPE-MARK-EACH$ ( -- str ) s" unresolved nominal type " ;
+: UNSEEN-NAME$ ( str -- str ) UNSEEN-EACH$ swap MARK-NAME$ ;
+: TYPE-MARK-NAME$ ( str -- str ) TYPE-MARK-EACH$ swap MARK-NAME$ ;
+\ A call's blanket MARK has this companion in the global wordlist; a family's
+\ has none. It covers a name qualified by a package the check does not know.
+: ANY-MARK$ ( str -- str ) s" any package's " swap MARK-NAME$ ;
+
+: CHECKER-UNSEEN-MARK ( -- )
+   UNSEEN-MARK$ CHECKER-RECORD-SYM drop
+   UNSEEN-MARK$ ANY-MARK$ CHECKER-GLOBAL-SYM drop ;
+
+: CHECKER-UNSEEN-MARK-IN ( str n -- ) {: pkg:str vis:n :}
+   pkg vis UNSEEN-MARK$ CHECKER-PKG-SYM drop ;
 
 \ Marks NAME in the wordlist a definition of it would land in.
 : CHECKER-UNSEEN-NAME ( str -- ) {: s:str :}
@@ -17104,71 +17111,70 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
    STORAGE-UNRESOLVED? IF ns CHECKER-UNSEEN-NAME THEN
    ns ts RES-TRUE STORAGE-TYPE-REJECT ;
 
+\ A `global` section declares types into its package's public families.
+: TYPE-MARK-RECORD ( str -- ) {: s:str :}
+   CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
+   vis CHECKER-PACKAGE-GLOBAL = IF
+      pkg SYM-PUBLIC s CHECKER-PKG-SYM
+   ELSE s CHECKER-RECORD-SYM THEN drop ;
+
 \ Marks the nominal type NAME, which the run may register, where its
 \ declaration lands.
-: CHECKER-TYPE-MARK ( str -- ) TYPE-MARK-NAME$ CHECKER-RECORD-SYM drop ;
+: CHECKER-TYPE-MARK ( str -- ) TYPE-MARK-NAME$ TYPE-MARK-RECORD ;
 
-\ Whether the wordlist holds the nominal-types mark or NAME's own.
-: TYPE-MARK-IN? ( str n str -- bool ) {: pkg:str vis:n s:str :}
-   pkg vis TYPE-MARK$ CHECKER-PKG-SYM? 0 <> IF RES-TRUE EXIT THEN
-   pkg vis s TYPE-MARK-NAME$ CHECKER-PKG-SYM? 0 <> ;
+\ Whether the wordlist holds MARK, or EACH then NAME.
+: MARK-IN? ( str n str str str -- bool )
+   {: pkg:str vis:n s:str mark:str each:str :}
+   pkg vis mark CHECKER-PKG-SYM? 0 <> IF RES-TRUE EXIT THEN
+   pkg vis each s MARK-NAME$ CHECKER-PKG-SYM? 0 <> ;
 
-\ Asked only after the nominal resolver found no family.
-: CHECKER-TYPE-MARK-COVERS? ( str -- bool ) {: s:str :}
-   RENDER-TYPE-MARK$ CHECKER-GLOBAL-SYM? 0 <> IF RES-TRUE EXIT THEN
+: UNSEEN-IN? ( str n str -- bool ) UNSEEN-MARK$ UNSEEN-EACH$ MARK-IN? ;
+
+\ Every wordlist CHECKER-FIND-ACTIVE-SYM walks for a token seen from package
+\ PKG: a qualified name's package's public one alone, once the check knows the
+\ package.
+: MARK-COVERS? ( str str str str -- bool )
+   {: s:str mark:str each:str pkg:str :}
    s CHECKER-QUALIFIED? IF
-      CHECKER-QPKG$ SYM-PUBLIC CHECKER-QTAIL$ TYPE-MARK-IN? IF RES-TRUE EXIT THEN
-      CHECKER-QPKG$ SIG-SCOPE$ STR:=CI IF
-         CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ TYPE-MARK-IN? EXIT
-      THEN RES-FALSE EXIT
+      CHECKER-QPKG$ SYM-PUBLIC CHECKER-QTAIL$ mark each MARK-IN? IF
+         RES-TRUE EXIT
+      THEN
+      CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE NULL-PTR = 0= IF
+         RES-FALSE EXIT
+      THEN
+      s" " SYM-GLOBAL s mark ANY-MARK$ each MARK-IN? EXIT
    THEN
    CHECKER-QBAD-TOK @ IF RES-FALSE EXIT THEN
-   SIG-SCOPE$ {: pkg:str :}
    pkg STR:LEN 0 <> IF
-      pkg SYM-PRIVATE s TYPE-MARK-IN? IF RES-TRUE EXIT THEN
-      pkg SYM-PUBLIC s TYPE-MARK-IN? IF RES-TRUE EXIT THEN
+      pkg SYM-PRIVATE s mark each MARK-IN? IF RES-TRUE EXIT THEN
+      pkg SYM-PUBLIC s mark each MARK-IN? IF RES-TRUE EXIT THEN
       pkg CHECKER-COLON-SCAN drop 0 <> IF
-         pkg TOP$ SYM-PRIVATE s TYPE-MARK-IN? IF RES-TRUE EXIT THEN
+         pkg TOP$ SYM-PRIVATE s mark each MARK-IN? IF RES-TRUE EXIT THEN
+         pkg TOP$ SYM-PUBLIC s mark each MARK-IN? IF RES-TRUE EXIT THEN
       THEN
    THEN
-   s" " SYM-GLOBAL s TYPE-MARK-IN? IF RES-TRUE EXIT THEN
+   s" " SYM-GLOBAL s mark each MARK-IN? IF RES-TRUE EXIT THEN
    CHECKER-USING-N 0 ?DO
-      i CHECKER-USING$ SYM-PUBLIC s TYPE-MARK-IN? IF
+      i CHECKER-USING$ SYM-PUBLIC s mark each MARK-IN? IF
          RES-TRUE unloop EXIT
       THEN
    LOOP
    RES-FALSE ;
 
-\ Whether the wordlist holds the unseen-products mark or NAME's own.
-: UNSEEN-IN? ( str n str -- bool ) {: pkg:str vis:n s:str :}
-   pkg vis UNSEEN-MARK$ CHECKER-PKG-SYM? 0 <> IF RES-TRUE EXIT THEN
-   pkg vis s UNSEEN-NAME$ CHECKER-PKG-SYM? 0 <> ;
-
-\ Every wordlist CHECKER-FIND-ACTIVE-SYM walks for a token: a qualified name's
-\ package's public one alone, once the check knows the package; one it does not
-\ know may be the run's, so the name walks as a bare one does.
 : UNSEEN-COVERS? ( str -- bool ) {: s:str :}
+   s UNSEEN-MARK$ UNSEEN-EACH$ CHECKER-AUTH-PACKAGE$ MARK-COVERS? ;
+
+\ Asked only after the nominal resolver found no family. Inside its own
+\ package a private type, unlike a word, may be named qualified.
+: CHECKER-TYPE-MARK-COVERS? ( str -- bool ) {: s:str :}
+   SIG-SCOPE$ {: pkg:str :}
    s CHECKER-QUALIFIED? IF
-      CHECKER-QPKG$ SYM-PUBLIC CHECKER-QTAIL$ UNSEEN-IN? IF RES-TRUE EXIT THEN
-      CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE NULL-PTR = 0= IF
-         RES-FALSE EXIT
+      CHECKER-QPKG$ pkg STR:=CI IF
+         CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ TYPE-MARK$ TYPE-MARK-EACH$
+         MARK-IN? IF RES-TRUE EXIT THEN
       THEN
    THEN
-   CHECKER-QBAD-TOK @ IF RES-FALSE EXIT THEN
-   CHECKER-PKG-CONTEXT {: pkg:str mode:n :}
-   mode CHECKER-PACKAGE-NONE <> IF
-      pkg SYM-PRIVATE s UNSEEN-IN? IF RES-TRUE EXIT THEN
-      pkg SYM-PUBLIC s UNSEEN-IN? IF RES-TRUE EXIT THEN
-      data-base ENCLOSING:PUB + @ 0 <> IF
-         pkg TOP$ SYM-PRIVATE s UNSEEN-IN? IF RES-TRUE EXIT THEN
-         pkg TOP$ SYM-PUBLIC s UNSEEN-IN? IF RES-TRUE EXIT THEN
-      THEN
-   THEN
-   s" " SYM-GLOBAL s UNSEEN-IN? IF RES-TRUE EXIT THEN
-   CK-USE-SCAN-N 0 ?DO
-      i CK-USE-SLOT i CK-USE-LEN@ >str SYM-PUBLIC s UNSEEN-IN? IF unloop RES-TRUE EXIT THEN
-   LOOP
-   RES-FALSE ;
+   s TYPE-MARK$ TYPE-MARK-EACH$ pkg MARK-COVERS? ;
 
 \ Cache value: record offset+1, 0 for none or deleted.
 : CHECKER-FIND-USIG-SYM ( n -- bool ) {: sym:n :}
@@ -19340,14 +19346,14 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    0 RES-FALSE ;
 
 : TYPES-MARK ( n bool -- ) {: flags:n deferred:bool :}
-   flags CTL-RENDERS and 0 <> deferred or IF
-      RENDER-TYPE-MARK$ CHECKER-GLOBAL-SYM drop EXIT
-   THEN
-   flags CTL-NOMINAL and 0 <> IF TYPE-MARK$ CHECKER-RECORD-SYM drop THEN ;
+   flags CTL-RENDERS CTL-NOMINAL or and 0= deferred 0= and IF EXIT THEN
+   TYPE-MARK$ TYPE-MARK-RECORD
+   TYPE-MARK$ ANY-MARK$ CHECKER-GLOBAL-SYM drop ;
 
 \ May the word define words no source text spells? A deferred word may: it runs
 \ whatever word was set, a renderer or a definer among them. Only a renderer, a
-\ creator or a deferred word marks unseen products; a nominal match marks types.
+\ creator or a deferred word marks unseen products; a renderer, a deferred word
+\ or a nominal match marks types.
 : CHECKER-VERIFY-RENDERS ( str n -- bool )
    {: s:str mask:n :}
    s CHECKER-TOP-SYM IF

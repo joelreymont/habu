@@ -2692,17 +2692,23 @@ sections above.
   with the clause effect, and a branch that `exit`s before `does>` leaves
   `-- ^a`.
 - **Renderers can define words absent from source text.** A word whose body
-  reaches `evaluate` or `evaluate-closed` marks the
-  wordlist of its top-level call. There, a later unresolved name that may be
-  its product is checked by the subsequent `bin/hb --load` run; in
+  reaches `evaluate` or `evaluate-closed` marks the wordlist of its
+  top-level call, and for types in a package's `global` section that
+  package's public one. There, a later unresolved word or type name that may
+  be its product is checked by the subsequent `bin/hb --load` run; in
   `--verify-only` it is `W-CHECK-DEFERRED` at the use and the verdict is
   `deferred`. A failure the check pins before that use decides the definition
   there, rejected or uncheckable; the load names the use instead when the run
-  does not define it. The mark covers later uses anywhere in the marked
-  package, in its other section and after `;package` and a reopened `package`
-  of it, and a qualified use from another package when the mark is in the
-  public wordlist; an earlier use, a bare use in another package, or a
-  qualified use of a product the private section holds still rejects.
+  does not define it. Any call's mark covers every later name qualified by a
+  package the check does not know, since a qualified definition, `DEFLINEAR`
+  or `VALUE-RECORD` it renders may make it. The mark of a call outside every
+  package covers every later bare use. The mark of a call in a package covers
+  later uses anywhere in it and its parts, in its other section and after
+  `;package` and a reopened `package` of it, and, when the mark is in the
+  public wordlist, a use under `using` it and a qualified use from another
+  package; an earlier use, a bare use in another package, or a qualified use
+  of a product the private section holds still rejects, except that a call in
+  the package's `global` section covers every later bare word.
   A `TRUSTED:` body carries
   bound calls' renderer facts, and a deferred body retains the facts of calls
   it binds. A call through a `defer` or an executed quotation has the facts

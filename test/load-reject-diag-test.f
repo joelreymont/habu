@@ -17,6 +17,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/process-env.f
 require tools/gate-json-assert-core.f
 require src/lib/argv.f
 require src/lib/test/ending.f
@@ -25,12 +26,11 @@ require src/compiler/target/model.f
 
 package LOAD-REJECT-TEST
 
-$1000 constant CAP
 3 constant TEST-OUT-U
 5 constant TEST-ERR-U
 
-create OUT CAP allot
-create ERR CAP allot
+DYNAMIC-BUFFER OUT-BYTES u8
+DYNAMIC-BUFFER ERR-BYTES u8
 create EMPTY 1 allot
 create BASE PATH-CAP allot
 create UNDEF-P PATH-CAP allot
@@ -329,19 +329,31 @@ undefine include
    PATHS!
    FIXTURES! ;
 
+: ERR$ ( -- str )
+   0 ERR-BYTES ERR-U @ >str ;
+
+: OUT$ ( -- str )
+   0 OUT-BYTES OUT-U @ >str ;
+
+\ The capture's sinks: room for n bytes of stdout or stderr, the bytes captured
+\ so far kept.
+: OUT-ROOM ( n -- ^u8 ) OUT-BYTES-RESERVE 0 OUT-BYTES ;
+: ERR-ROOM ( n -- ^u8 ) ERR-BYTES-RESERVE 0 ERR-BYTES ;
+
 : STORE! ( len len PROCESS:ending str -- )
    {: outu:len erru:len oc src:str :}
    outu LEN>N OUT-U !  erru LEN>N ERR-U !
    oc MATCH PROCESS:ending
      exited OF RC ! 0 0= EXITED ! ENDOF
      signaled OF RC ! 0 0= 0= EXITED ! ENDOF
-     timeout OF src OUT OUT-U @ >str ERR ERR-U @ >str T-TIMED-OUT ENDOF
+     timeout OF src OUT$ ERR$ T-TIMED-OUT ENDOF
    ;MATCH ;
 
-\ Runs the engine under test on the arguments built for PATH.
+\ Runs the engine under test on the arguments built for PATH, with no
+\ environment variables, its whole stdout and stderr captured.
 : LAUNCH ( str -- ) {: path:str :}
-   ENGINE-CANDIDATE:PATH$  EMPTY 0 >str  OUT CAP >LEN
-   ERR CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   ENGINE-CANDIDATE:PATH$  EMPTY 0 >str  [: OUT-ROOM ;] [: ERR-ROOM ;]
+   PROCESS:WAIT-FOREVER  RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    path STORE! ;
 
 : RUN ( str -- ) {: path:str :}
@@ -369,12 +381,6 @@ undefine include
    s" --" PROC-ARGV+  s" --all-errors" PROC-ARGV+
    s" --verify-only" PROC-ARGV+  path PROC-ARGV+
    path LAUNCH ;
-
-: ERR$ ( -- str )
-   ERR ERR-U @ >str ;
-
-: OUT$ ( -- str )
-   OUT OUT-U @ >str ;
 
 \ Every rejecting load: NON-EMPTY stderr that names the failing token, EMPTY
 \ stdout, exit-kind EXIT, rc 70 — the silent-exit-70 red/green discriminator.
@@ -1325,10 +1331,103 @@ undefine include
    BODY$ S\" : ROOM-BYTES ( -- n ) 24 ;\nROOM-BYTES constant ROOM\n" FS:WRITE-ALL
    BODY$ S\" STRUCTURE holder\n   FIELD token n\n   BUFFER bytes ROOM\n" FS:APPEND-FILE
    BODY$ S\" ;STRUCTURE\n: MAKE ( -- n ) [type] holder width>n ;\n" FS:APPEND-FILE
+   BODY$ S\" package LRD-PKS\nglobal\n: LRD-GROOM-BYTES ( -- n ) 24 ;\n"
+   FS:APPEND-FILE
+   BODY$ S\" LRD-GROOM-BYTES constant LRD-GROOM\nSTRUCTURE lrd-gholder\n"
+   FS:APPEND-FILE
+   BODY$ S\"    FIELD token n\n   BUFFER bytes LRD-GROOM\n;STRUCTURE\n;package\n"
+   FS:APPEND-FILE
+   BODY$ S\" package LRD-PKT\n: LRD-T1 ( LRD-PKS:lrd-gholder -- ) drop ;\n"
+   FS:APPEND-FILE
+   BODY$ S\" : LRD-T2 ( lrd-gholder -- ) drop ;\n;package\n" FS:APPEND-FILE
    BODY$ CHECK-ALL-VERIFY-RUN
    ERR$ s" E-BAD-STORAGE" STR:CONTAINS? TFALSE
    ERR$ s" W-CHECK-DEFERRED" STR:CONTAINS? TTRUE
-   ERR$ s" from `holder` on" STR:CONTAINS? TTRUE ;
+   ERR$ s" from `holder` on" STR:CONTAINS? TTRUE
+   s" a structure a global section sizes by the run is its package's public type"
+   T-LABEL
+   ERR$ s" from `LRD-PKS:lrd-gholder` on" STR:CONTAINS? TTRUE
+   ERR$ s" unknown type `lrd-gholder` in signature" STR:CONTAINS? TTRUE
+   ERR$ s" E-UNKNOWN-SIGNATURE-TYPE" STR:COUNT-SUB 1 T= ;
+
+\ A word or type a renderer's run may define is deferred only where one
+\ declared at its call would resolve, or qualified by a package the check does
+\ not know.
+: TEST-TYPE-MARK-SCOPE ( -- )
+   s" a use no earlier renderer's product would resolve stays rejected"
+   T-LABEL
+   BODY$ S\" package LRD-TM\ns\q \q evaluate\n" FS:WRITE-ALL
+   BODY$ S\" : LRD-TL ( nosuch -- ) drop ;\n;package\n" FS:APPEND-FILE
+   BODY$ S\" package LRD-TN\n: LRD-TQ ( LRD-TM:nosuch -- ) drop ;\n"
+   FS:APPEND-FILE
+   BODY$ S\" : LRD-TB ( nosuch -- ) drop ;\n" FS:APPEND-FILE
+   BODY$ S\" : LRD-TBW ( -- ) LRD-NOWORD ;\n" FS:APPEND-FILE
+   BODY$ S\" : LRD-TS ( STR:nosuch -- ) drop ;\n;package\n" FS:APPEND-FILE
+   BODY$ S\" package LRD-TP\npublic\ns\q \q evaluate\n;package\n"
+   FS:APPEND-FILE
+   BODY$ S\" package LRD-TO\n: LRD-TR ( LRD-TP:nosuch -- ) drop ;\n;package\n"
+   FS:APPEND-FILE
+   BODY$ S\" package LRD-TA\npublic\ns\q \q evaluate\nprivate\n" FS:APPEND-FILE
+   BODY$ S\" package LRD-TK\n: LRD-TE ( lrd-pubt -- ) drop ;\n;package\n"
+   FS:APPEND-FILE
+   BODY$ S\" ;package\npackage LRD-TG\nglobal\ns\q \q evaluate\n;package\n"
+   FS:APPEND-FILE
+   BODY$ S\" package LRD-TH\n: LRD-TC ( LRD-TG:lrd-gtyp -- ) drop ;\n"
+   FS:APPEND-FILE
+   BODY$ S\" : LRD-TD ( lrd-gtyp -- ) drop ;\n" FS:APPEND-FILE
+   BODY$ S\" : LRD-TDW ( -- ) LRD-GWORD ;\n;package\n" FS:APPEND-FILE
+   BODY$ S\" s\q \q evaluate\n: LRD-TW ( -- ) LRD-NP:LRD-NX ;\n" FS:APPEND-FILE
+   BODY$ S\" : LRD-TV ( LRD-NP:lrd-rowid -- ) drop ;\n" FS:APPEND-FILE
+   BODY$ CHECK-ALL-VERIFY-RUN
+   ERR$ s" E-UNKNOWN-SIGNATURE-TYPE" STR:COUNT-SUB 4 T=
+   ERR$ s" E-UNDEFINED" STR:COUNT-SUB 1 T=
+   RC @ 70 T=
+   s" a private renderer defers unknown types in its package only" T-LABEL
+   ERR$ s" source from `nosuch` on" STR:COUNT-SUB 1 T=
+   SB-RESET  BODY$ SB-APPEND  s" :3:12" SB-APPEND  ERR$ SB$ STR:CONTAINS? TTRUE
+   s" a public renderer defers qualified unknown types from elsewhere" T-LABEL
+   ERR$ s" from `LRD-TP:nosuch` on" STR:CONTAINS? TTRUE
+   s" a part sees the type mark in its package's public section" T-LABEL
+   ERR$ s" from `lrd-pubt` on" STR:CONTAINS? TTRUE
+   s" a renderer in a global section marks its package's public types and every later bare word" T-LABEL
+   ERR$ s" from `LRD-TG:lrd-gtyp` on" STR:CONTAINS? TTRUE
+   ERR$ s" unknown type `lrd-gtyp` in signature" STR:CONTAINS? TTRUE
+   ERR$ s" from `LRD-GWORD` on" STR:CONTAINS? TTRUE
+   s" a renderer outside a package defers a package it may make" T-LABEL
+   ERR$ s" from `LRD-NP:LRD-NX` on" STR:CONTAINS? TTRUE
+   ERR$ s" from `LRD-NP:lrd-rowid` on" STR:CONTAINS? TTRUE ;
+
+\ The body's check defers NAME and passes; then the body runs.
+: ASSERT-QUALIFIED-DEFERS ( str -- ) {: name:str :}
+   BODY$ CHECK-ALL-VERIFY-RUN
+   SB-RESET  s" from `" SB-APPEND  name SB-APPEND  s" ` on" SB-APPEND
+   ERR$ SB$ STR:CONTAINS? TTRUE
+   RC @ 0 T=
+   BODY$ RUN ;
+
+\ A renderer's run in a package may define a name qualified by a package the
+\ check does not know, by a qualified definition or DEFLINEAR.
+: TEST-QUALIFIED-MARK ( -- )
+   s" a renderer in a package defers a word of a package the check does not know"
+   T-LABEL
+   BODY$ S\" package LRD-QA\ns\q : LRD-QNEW:LRD-QW ( -- n ) 7 ;\q evaluate\n"
+   FS:WRITE-ALL
+   BODY$ S\" : LRD-QU ( -- n ) LRD-QNEW:LRD-QW ;\n;package\n" FS:APPEND-FILE
+   s" LRD-QNEW:LRD-QW" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
+   s" a renderer in a package defers a type of a package the check does not know"
+   T-LABEL
+   BODY$ S\" package LRD-QA\ns\q DEFLINEAR LRD-QNONE:lrd-qt\q evaluate\n"
+   FS:WRITE-ALL
+   BODY$ S\" : LRD-QZ ( LRD-QNONE:lrd-qt -- LRD-QNONE:lrd-qt ) ;\n;package\n"
+   FS:APPEND-FILE
+   s" LRD-QNONE:lrd-qt" ASSERT-QUALIFIED-DEFERS  ASSERT-OK
+   s" another package's public word defers a rendered qualified word" T-LABEL
+   BODY$ S\" package LRD-QA s\q : LRD-QNEW:LRD-QW ( -- n ) 7 ;\q evaluate"
+   FS:WRITE-ALL
+   BODY$ S\"  ;package\npackage LRD-QB public\n" FS:APPEND-FILE
+   BODY$ S\" : LRD-QU ( -- n ) LRD-QNEW:LRD-QW ; ;package\nLRD-QB:LRD-QU . cr\n"
+   FS:APPEND-FILE
+   s" LRD-QNEW:LRD-QW" ASSERT-QUALIFIED-DEFERS  s" 7" ASSERT-OK-OUT ;
 
 \ The record of keyword KW named at column COL of the one line SRC.
 : KEYWORD-EXPECT ( str str n -- )
@@ -1631,6 +1730,8 @@ variable LONG-U
    TEST-TRUSTED-TICK
    TEST-BODY-OPERAND
    TEST-TYPE-DEFERRED
+   TEST-TYPE-MARK-SCOPE
+   TEST-QUALIFIED-MARK
    TEST-KEYWORD-OPERAND
    TEST-DEFERRED
    TEST-SHADOW
