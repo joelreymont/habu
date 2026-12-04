@@ -44,12 +44,13 @@
 \ other union or walk folds after the joined items up to the next
 \ OPTIONAL, MINUS or BIND, a union not joined by arms as one derived table.
 \
-\ A UNION of groups each holding only triples and FILTERs reading only
-\ variables its triples bind joins by arms as such a union does, given end or
-\ not: its arms read each group, or the branches of a group whose solutions are
-\ a union's. Join distributes over Union (SPARQL 1.1 section 18.5). It folds
-\ where a union that is no rows union does, by arms or as one derived table.
-\ Any other UNION of groups is one derived table.
+\ A UNION of groups each holding only triples, BINDs and FILTERs reading
+\ only variables its triples and BINDs name joins by arms as such a union
+\ does, given end or not: its arms read each group, or the branches of a
+\ group whose solutions are a union's. Join distributes over Union (SPARQL
+\ 1.1 section 18.5). It folds where a union that is no rows union does, by
+\ arms or as one derived table. Any other UNION of groups is one derived
+\ table.
 \
 \ The group's other FILTERs read the folded bindings.
 

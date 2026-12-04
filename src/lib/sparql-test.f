@@ -1918,7 +1918,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Joined by arms, its FILTER reading variables the union binds first.
    s" SELECT ?q ?o WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?q && ?o != t:3) } }"
    s" {'head':{'vars':['q','o']},'results':{'bindings':[{'q':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Lathe'}},{'q':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}},{'q':{'type':'uri','value':'urn:test:21'},'o':{'type':'uri','value':'urn:test:2'}},{'q':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:31'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:5'}},{'q':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
-   EXPECT ;
+   EXPECT
+   \ Joined by arms, each BIND meeting the ?k bound so far and STRUUID
+   \ giving each row of its branch a value of its own.
+   s" SELECT (COUNT(*) AS ?n) (COUNT(DISTINCT ?u) AS ?d) WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o BIND(?o AS ?k) BIND(STRUUID() AS ?u) } UNION { ?o ?q ?p BIND(t:2 AS ?k) BIND(STRUUID() AS ?u) } }"
+   s"  CROSS JOIN (WITH c AS MATERIALIZED ("
+   s" {'head':{'vars':['n','d']},'results':{'bindings':[{'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'d':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   HOLDS ;
 
 : MINUSES ( -- )
    s" SELECT ?s WHERE { ?s a t:11 MINUS { ?s t:30 ?w } }"

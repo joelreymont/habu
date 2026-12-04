@@ -179,12 +179,13 @@ private
    repeat drop true ;
 
 \ Whether the group's member joins an arm as SPARQL joins the group: a
-\ triple, or a FILTER reading only variables the group's triples bind.
+\ triple, a BIND, or a FILTER reading only variables the group's triples
+\ and BINDs name.
 : EXACT-MEMBER? ( ^plan n n -- bool )
    {: plan group:n node:n :}
    plan TREE node NODE-K {: k:n :}
    k N-FILTER = if plan group plan TREE node NODE-A@ MEMBERS-HOLD? exit then
-   k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or ;
+   k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
 
 : EXACT-ARM? ( ^plan n -- bool )
    {: plan group:n :}

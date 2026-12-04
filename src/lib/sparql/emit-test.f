@@ -2541,6 +2541,9 @@ HEAVY-SLICE-READ
    s" a FILTER of a variable its group leaves unbound keeps one table" T-LABEL
    s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . ?p <urn:a> ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?k) } }"
    LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a BIND in each group keeps the arms" T-LABEL
+   s" SELECT ?q ?b WHERE { ?p <urn:t> <urn:k> . { ?p ?q ?o BIND(1 AS ?b) } UNION { ?o ?q ?p BIND(STR(?o) AS ?b) } }"
+   LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
    s" a shared variable bound always keeps the arms" T-LABEL
    s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o } UNION { ?o ?q ?p } }"
    LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
