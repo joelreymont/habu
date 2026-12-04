@@ -1,9 +1,10 @@
-\ process-pty-io.f - checked process supervisor over the linear PTY handle registry.
-\ Reopens package PROCESS-PTY (src/lib/process-pty-handle.f): the registry's
+\ process-pty-io.f - checked process supervisor over the linear PTY handles.
+\ Reopens package PROCESS-PTY (src/lib/process-pty-handle.f): the handle
 \ words are private, so the supervisor lives in the package and exports its
-\ lifecycle words. STORAGE CLASS. PROCESS-WIDE: the spawn staging is one set of
-\ cells, so one task spawns at a time; IO-OUTER is one cell per registry slot,
-\ used by the scope that holds it. TASK-LOCAL: IO-SCOPE, the innermost scope.
+\ lifecycle words. Scopes nest as a stack through each record's `outer`
+\ (spec/PtyTarget.tla).
+\ STORAGE CLASS. PROCESS-WIDE: the spawn staging is one set of cells, so one
+\ task spawns at a time. TASK-LOCAL: IO-SCOPE, the innermost scope's record.
 
 require src/lib/process-pty-handle.f
 require src/lib/process-fork.f
@@ -33,7 +34,6 @@ create IO-PTY-NAME PTY:SLAVE-PATH-CAP SCRATCH-ALLOT \ slave path (NUL-terminated
 create IO-LFBYTE 1 SCRATCH-ALLOT        \ the line terminator WRITE-LINE appends
 
 SCRATCH-VARIABLE IO-PATH-LEN            \ supervised path length (n)
-SCRATCH-VARIABLE IO-RAW                 \ raw handle number carried across the spawn catch
 SCRATCH-VARIABLE IO-TTY                 \ spawn mode: 0 pipes, -1 a pseudo-terminal
 
 \ In-flight spawn state. One spawn runs to completion before the next, so a single
@@ -49,11 +49,8 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    f FD>N 0 < if exit then
    f FD>N close ;
 
-\ Best-effort reap for both the abort path and teardown: neither may throw,
-\ because a throw would strand the linear teardown token and leak the slot. The
-\ pid is killed with every process it started, which would otherwise hold its
-\ pipe or terminal open under init; src/lib/process.f PROCESS:KILL-TREE reports a
-\ walk that throws rather than throwing it. The wait status is discarded.
+\ Never throws: a throw would strand the teardown token and leak the record.
+\ Kills the pid with every process it started, which would hold its pipe open.
 : IO-KILL-REAP ( pid -- ) {: p:pid :}
    p PID>N 0 <= if exit then
    p PROCESS:KILL-TREE
@@ -156,8 +153,13 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
 : IO-MK-GATE ( -- )
    FD:PIPE IO-GO-W ! IO-GO-R ! ;
 
+\ The child exits on any throw: it holds copies of the parent's catch frames,
+\ and unwinding through them would run the parent's scopes' cleanup.
 : IO-FORK-TARGET ( -- )
-   PROC-FORK:CHECKED dup PID>N 0= if drop IO-TARGET-CHILD then IO-T-PID ! ;
+   PROC-FORK:CHECKED dup PID>N 0= if
+      drop [: IO-TARGET-CHILD ;] catch drop
+      s" " EXIT-STATUS:EXEC die
+   then IO-T-PID ! ;
 
 : IO-WATCH ( pid -- fd )
    PID>N proc-watch-open dup 0 < if drop E-PROC-OUTPUT throw then >FD ;
@@ -182,8 +184,7 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    IO-OPEN-WATCH
    IO-CLOSE-CHILD-ENDS ;
 
-: IO-COMMIT ( -- process-pty-handle )
-   RESERVE
+: IO-COMMIT ( ^pty-target -- )
    IO-T-PID @ >PID
    IO-MASTER @ >FD
    IO-DONE @ >FD
@@ -191,8 +192,7 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    IO-GO-W @ >FD
    COMMIT ;
 
-\ Abort path: close every descriptor still open and reap every child still live.
-\ Runs only when the build threw before COMMIT handed ownership to the registry.
+\ Runs only when the build threw, before the record held any of these.
 : IO-SPAWN-CLEAN ( -- )
    IO-T-PID @ >PID IO-KILL-REAP
    IO-MASTER @ >FD IO-CLOSE-FD
@@ -203,43 +203,35 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    IO-SIN-R @ >FD IO-CLOSE-FD
    IO-GO-R @ >FD IO-CLOSE-FD ;
 
-\ The linear handle cannot thread through `catch` (the throw path has no handle to
-\ balance the success path), so the transaction converts it to a raw number inside
-\ the caught quotation and the caller rebuilds it afterward.
-: IO-TXN-SAVE ( -- )
-   IO-BUILD
-   IO-COMMIT
-   HANDLE>N IO-RAW ! ;
+: IO-TXN ( ^pty-target -- )
+   IO-BUILD IO-COMMIT ;
 
 : IO-SPAWN-MODE ( str bool -- process-pty-handle ) {: path:str tty:bool :}
-   ROOM? 0= if E-PROC-PTY-CAPACITY throw then
    IO-RESET-STX
    tty IO-TTY !
    path IO-STORE-PATH
-   [: IO-TXN-SAVE ;] catch dup 0 <> if
+   RESERVE {: rec:^pty-target :}
+   [: rec IO-TXN ;] catch dup 0 <> if
       0 IO-TTY !
-      IO-SPAWN-CLEAN throw
+      IO-SPAWN-CLEAN
+      rec CANCEL throw
    then
    drop
    0 IO-TTY !
-   IO-RAW @ N>HANDLE ;
+   rec >HANDLE ;
 
-\ The handle does not survive a throw out of the body, so the scope keeps its raw
-\ number in the running task's IO-SCOPE cell, where the cleanup reads it. A
-\ nested scope saves the cell in IO-OUTER under its own slot and its cleanup
-\ puts it back, so each cleanup retires its own target. Zero is no scope: every
-\ reservation advances its slot's generation past zero, so no handle is zero.
-TASK:+USER IO-SCOPE n
-create IO-OUTER SLOT-CAP cells SCRATCH-ALLOT
+\ The innermost scope's record, null for none. Its cleanup reads it here, the
+\ handle being lost to a throw, and puts back the `outer` IO-ENTER saved.
+TASK:+USER IO-SCOPE ^pty-target
 
 : IO-ENTER ( process-pty-handle -- process-pty-handle )
-   HANDLE>N {: raw:n :}
-   IO-SCOPE @ IO-OUTER raw UNPACK-IDX CELL-AT !
-   raw IO-SCOPE !
-   raw N>HANDLE ;
+   HANDLE> {: rec:^ :}
+   IO-SCOPE @ rec PTY-TARGET-OUTER !
+   rec IO-SCOPE !
+   rec >HANDLE ;
 
 \ Close the target watch before reaping, then retire every remaining descriptor
-\ and hand the slot back to the registry.
+\ and free the record.
 : IO-RETIRE ( process-pty-teardown -- )
    TEARDOWN-TARGET@ {: tgt:pid :}
    TEARDOWN-WATCH-TAKE IO-CLOSE-FD
@@ -250,13 +242,13 @@ create IO-OUTER SLOT-CAP cells SCRATCH-ALLOT
    TEARDOWN-DONE ;
 
 : IO-LEAVE ( -- )
-   IO-SCOPE @ {: raw:n :}
-   IO-OUTER raw UNPACK-IDX CELL-AT @ IO-SCOPE !
-   raw TAKE-RAW IO-RETIRE ;
+   IO-SCOPE @ {: rec:^ :}
+   rec PTY-TARGET-OUTER @ IO-SCOPE !
+   rec TAKE-RAW IO-RETIRE ;
 
 \ The body hands back the handle it was given; any other is rejected.
 : IO-RUN-BODY ( R process-pty-handle [ R process-pty-handle -- S process-pty-handle ] -- S )
-   execute HANDLE>N IO-SCOPE @ <> if E-PROC-PTY-HANDLE throw then ;
+   execute HANDLE> IO-SCOPE @ <> if E-PROC-PTY-HANDLE throw then ;
 
 : IO-WITH ( R str [ R process-pty-handle -- S process-pty-handle ] bool -- S )
    {: path:str body tty:bool :}
@@ -265,12 +257,8 @@ create IO-OUTER SLOT-CAP cells SCRATCH-ALLOT
 
 public
 
-\ Spawn the target at path, run the body with its live handle, and tear the
-\ target down when the body returns, throws or unwinds under a task halt: the
-\ child is reaped, every descriptor closed and the slot handed back. Spawn and
-\ teardown are private, so no handle outlives its scope. The target is forked
-\ but blocked before exec with its lifetime watch open; LAUNCH releases it.
-\ The handle's `master` is the target's stdout read end, `done` its stdin.
+\ Runs the body with a target forked at path and gated before exec until
+\ LAUNCH; its return, throw or halt reaps the child and closes every descriptor.
 : WITH-TARGET ( R str [ R process-pty-handle -- S process-pty-handle ] -- S )
    false IO-WITH ;
 
@@ -286,19 +274,15 @@ public
 \ Send one line to the target's input: the bytes then a line feed. A short write
 \ is an error, never a silent truncation.
 : WRITE-LINE ( process-pty-handle str -- process-pty-handle ) {: s:str :}
-   HANDLE-IDX DONE@ {: w:fd :}
+   HANDLE-REC PTY-TARGET-DONE @ {: w:fd :}
    s STR:LEN 0 > if w FD>N s write s STR:LEN <> if E-PROC-OUTPUT throw then then
    IO-LF IO-LFBYTE c!
    w FD>N IO-LFBYTE 1 >str write 1 <> if E-PROC-OUTPUT throw then ;
 
-\ Close the target's input so a batch reader sees end of file; the slot is
-\ cleared so teardown does not close it again. Under WITH-TTY-TARGET the terminal
-\ stays open (a PTY master has no end of file to give); send the child's own
-\ end-of-input convention with WRITE-LINE instead.
+\ Closes the target's input: a batch reader sees end of file. A terminal has
+\ none to give, so under WITH-TTY-TARGET send the child's own convention.
 : END-INPUT ( process-pty-handle -- process-pty-handle )
-   HANDLE-IDX {: idx:idx :}
-   idx DONE@ IO-CLOSE-FD
-   -1 >FD idx DONE! ;
+   HANDLE-REC PTY-TARGET-DONE FD-TAKE IO-CLOSE-FD ;
 
 \ Wait up to ms for the target's output and append at most n bytes of what is
 \ there: the count appended, 0 when nothing arrived in time, -1 once the
@@ -336,7 +320,7 @@ public
 \ Poll the target's lifetime watch up to ms, a negative ms with no deadline;
 \ true once its exit is signalled.
 : AWAIT ( process-pty-handle n -- process-pty-handle bool ) {: ms:n :}
-   HANDLE-IDX WATCH@ ms IO-POLL-READY? ;
+   HANDLE-REC PTY-TARGET-WATCH @ ms IO-POLL-READY? ;
 
 private
 

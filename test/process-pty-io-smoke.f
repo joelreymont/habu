@@ -14,6 +14,7 @@ require src/lib/fd.f
 require src/lib/heap.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/os-process.f
 require src/lib/vector.f
 require src/habu/profiler.f
 require src/lib/adt/result.f
@@ -24,7 +25,8 @@ package PTY-IO-SMOKE
 
 0 constant SIG-PROBE               \ the null signal: probe existence, deliver nothing
 3 constant ESRCH#                  \ "no such process" (POSIX, identical Linux/macOS)
-20 constant CYCLES                 \ > PROCESS-PTY slot capacity (16): proves each teardown frees its slot
+40 constant DEPTH                  \ nested targets held live at once
+1024 constant FD-SCAN              \ descriptors below this are counted
 -7001 constant BODY-THROW          \ a scope body's own throw code, no library's
 
 create WAIT-BYTE 1 allot
@@ -36,6 +38,8 @@ variable FDS-BASE-U
 TYPED-VARIABLE SIGNAL-BYTES ^VEC:vector<u8>   \ SIGNAL-OUTPUT's
 TYPED-VARIABLE HIGH-BYTES ^VEC:vector<u8>     \ HIGH-FD-CLOSED's
 variable TGT-PID
+DEPTH TYPED-BUFFER NEST-PIDS n           \ each nested target's pid
+variable NEST-LEVEL                      \ nested scopes entered so far
 variable ALIVE-R   variable ALIVE-W       \ alive-pipe: child holds write end, closes on exit
 variable IN-SCOPE                         \ set by the halted task's body once its target is up
 TASK:MIN-STACK TASK:TASK HALTEE
@@ -63,28 +67,55 @@ TASK:MIN-STACK TASK:TASK HALTEE
    ;] PROCESS-PTY:WITH-TARGET
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
 
-\ ---- registry balance -------------------------------------------------------
-\ Teardown erases every handle field exactly once; a clean TEARDOWN-DONE is the
-\ registry's own proof it drained.
-: CYCLE ( -- )
-   TRUE-PATH [:
-      PROCESS-PTY:LAUNCH
-      -1 PROCESS-PTY:AWAIT drop
-   ;] PROCESS-PTY:WITH-TARGET ;
+\ ---- nested scopes, each with its own live target ---------------------------
+\ DEPTH gated targets are alive at once, each scope inside the last; the
+\ outermost scope's end leaves every target reaped and no descriptor open.
+: OPEN-FD? ( n -- bool )
+   1 0 fcntl 0 >= ;
 
-\ More cycles than the registry has slots: if any teardown leaked its slot the
-\ later spawns would throw E-PROC-PTY-CAPACITY, so completing the loop proves
-\ every teardown balanced.
-: BALANCE ( -- )
-   0 begin dup CYCLES < while
-      CYCLE
-      1+
-   repeat drop ;
+: CENSUS-STEP ( n n n -- n n ) {: count:n high:n fd:n :}
+   fd OPEN-FD? 0= if count high exit then
+   count 1+ fd ;
+
+\ The count of open descriptors below FD-SCAN and the highest of them.
+: FD-CENSUS ( -- n n )
+   0 -1 FD-SCAN 0 ?do i CENSUS-STEP loop ;
+
+: PROBE ( n -- n )
+   NEST-PIDS @ SIG-PROBE kill-errno ;
+
+: ALL-LIVE ( -- )
+   DEPTH 0 ?do i PROBE 0 T= loop ;
+
+: ALL-REAPED ( -- )
+   DEPTH 0 ?do i PROBE ESRCH# negate T= loop ;
+
+defer NEST ( process-pty-handle -- process-pty-handle )
+
+: NEST-STEP ( process-pty-handle -- process-pty-handle )
+   PROCESS-PTY:ALIVE? TTRUE
+   PROCESS-PTY:TARGET PID>N NEST-LEVEL @ NEST-PIDS !
+   1 NEST-LEVEL +!
+   NEST-LEVEL @ DEPTH < if
+      TRUE-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET exit
+   then
+   ALL-LIVE ;
+
+: NESTED ( -- )
+   ['] NEST-STEP is NEST
+   FD-SCAN FD-LIMIT:RAISE
+   FD-CENSUS {: open:n high:n :}
+   0 NEST-LEVEL !
+   TRUE-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET
+   s" every nested scope ran" T-LABEL
+   NEST-LEVEL @ DEPTH T=
+   ALL-REAPED
+   s" the scopes leave no descriptor open" T-LABEL
+   FD-CENSUS high T= open T= ;
 
 \ ---- a throwing body ---------------------------------------------------------
 \ The body throws with its target still gated, before LAUNCH. The scope passes
-\ the throw on, and by then has reaped the target and freed its slot: a leaked
-\ slot would turn a later scope's throw into E-PROC-PTY-CAPACITY.
+\ the throw on, and by then has reaped the target.
 : THROW-BODY ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET SAVE-TGT
    BODY-THROW throw ;
@@ -93,17 +124,9 @@ TASK:MIN-STACK TASK:TASK HALTEE
    [: TRUE-PATH [: THROW-BODY ;] PROCESS-PTY:WITH-TARGET ;] BODY-THROW TTHROWSQ
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
 
-: THROW-FREES ( -- )
-   0 begin dup CYCLES < while
-      THROWN
-      1+
-   repeat drop ;
-
 \ ---- a task halted inside the scope ----------------------------------------
-\ The task's body parks in its scope with the target still gated and alive.
-\ TASK:KILL halts it at TASK:PAUSE, which unwinds the task through the scope's
-\ cleanup; that must reap the target and free its slot, or a later round's spawn
-\ throws E-PROC-PTY-CAPACITY.
+\ TASK:KILL halts the task parked at TASK:PAUSE with its target still gated;
+\ the unwind runs the scope's cleanup, which must reap the target.
 : PARK-BODY ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET SAVE-TGT
    1 IN-SCOPE atomic!
@@ -119,12 +142,6 @@ TASK:MIN-STACK TASK:TASK HALTEE
    HALTEE TASK:KILL
    HALTEE TASK:THROW@ 0 T=
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
-
-: HALT-FREES ( -- )
-   0 begin dup CYCLES < while
-      HALTED
-      1+
-   repeat drop ;
 
 \ ---- static double-teardown rejection ---------------------------------------
 \ The handle and teardown tokens are linear (noncopyable); duplicating either is a
@@ -255,18 +272,97 @@ TASK:MIN-STACK TASK:TASK HALTEE
    HIGH-BYTES @ VEC:BYTES s" 1500" STR:CONTAINS? TFALSE
    HIGH-BYTES @ VEC:DELETE ;
 
+\ ---- a target whose exec fails in its child ---------------------------------
+\ The child of an empty path exits after LAUNCH without unwinding into the
+\ test: no copy of it writes output, stops the outer target or returns.
+TYPED-VARIABLE EMPTY-BYTES ^VEC:vector<u8>
+variable OUTER-PID   variable INNER-PID
+
+: EMPTY-INNER ( process-pty-handle -- process-pty-handle )
+   PROCESS-PTY:TARGET PID>N INNER-PID !
+   PROCESS-PTY:LAUNCH
+   begin EMPTY-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES 0 < until ;
+
+: EMPTY-OUTER ( process-pty-handle -- process-pty-handle )
+   PROCESS-PTY:TARGET PID>N OUTER-PID !
+   [: s" " [: EMPTY-INNER ;] PROCESS-PTY:WITH-TARGET ;] catch 0 T=
+   s" the outer target outlives the inner scope" T-LABEL
+   OUTER-PID @ SIG-PROBE kill-errno 0 T=
+   0 PROCESS-PTY:AWAIT TFALSE ;
+
+: EMPTY-PATH ( -- )
+   PROC-ARGV-RESET
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW EMPTY-BYTES !
+   TRUE-PATH [: EMPTY-OUTER ;] PROCESS-PTY:WITH-TARGET
+   s" the failed exec's child wrote nothing" T-LABEL
+   EMPTY-BYTES @ VEC:COUNT 0 T=
+   EMPTY-BYTES @ VEC:DELETE
+   OUTER-PID @ SIG-PROBE kill-errno ESRCH# negate T=
+   INNER-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
+
+\ ---- a body that hands back another scope's handle --------------------------
+\ The inner body returns the outer handle: the inner scope rejects it, and
+\ both scopes still retire their own targets and descriptors.
+: SWAP-INNER ( process-pty-handle process-pty-handle --
+      process-pty-handle process-pty-handle )
+   PROCESS-PTY:TARGET PID>N INNER-PID !
+   swap ;
+
+: SWAP-OUTER ( process-pty-handle -- process-pty-handle )
+   PROCESS-PTY:TARGET PID>N OUTER-PID !
+   TRUE-PATH [: SWAP-INNER ;] PROCESS-PTY:WITH-TARGET ;
+
+: FOREIGN-HANDLE ( -- )
+   FD-CENSUS {: open:n high:n :}
+   [: TRUE-PATH [: SWAP-OUTER ;] PROCESS-PTY:WITH-TARGET ;]
+   E-PROC-PTY-HANDLE TTHROWSQ
+   OUTER-PID @ SIG-PROBE kill-errno ESRCH# negate T=
+   INNER-PID @ SIG-PROBE kill-errno ESRCH# negate T=
+   s" the rejected scopes leave no descriptor open" T-LABEL
+   FD-CENSUS high T= open T= ;
+
+\ ---- a spawn whose build throws ----------------------------------------------
+\ A limit one above the sixth free descriptor admits the build's pipe ends,
+\ not the watch: the spawn throws after the fork; the child dies at its lift.
+10 constant ECHILD#                \ "no child processes" (POSIX, identical Linux/macOS)
+create WAIT-RAW 1 cells allot
+
+: KEEP ( process-pty-handle -- process-pty-handle ) ;
+
+: NEXT-FREE ( n -- n )
+   begin dup OPEN-FD? while 1+ repeat 1+ ;
+
+: ABOVE-SIX-FREE ( -- n )
+   0 6 0 ?do NEXT-FREE loop ;
+
+: FAILED-SPAWN ( -- )
+   FD-CENSUS {: open:n high:n :}
+   FD-LIMIT:SOFT {: saved:n :}
+   ABOVE-SIX-FREE FD-LIMIT:SOFT!
+   [: TRUE-PATH [: KEEP ;] PROCESS-PTY:WITH-TARGET ;] catch {: code:n :}
+   saved FD-LIMIT:SOFT!
+   code E-PROC-OUTPUT T=
+   s" the failed spawn left no child" T-LABEL
+   -1 WAIT-RAW OS-PROCESS:TRY-STATUS ECHILD# negate T=
+   s" the failed spawn leaves no descriptor open" T-LABEL
+   FD-CENSUS high T= open T=
+   LIFECYCLE ;
+
 : RUN ( -- )
    T-RESET
    LIFECYCLE
-   BALANCE
-   THROW-FREES
-   HALT-FREES
+   NESTED
+   THROWN
+   HALTED
    STATIC
    DEAD-WATCH
    SIGNAL-WATCH
    SIGNAL-OUTPUT
    NO-LEAK
    HIGH-FD-CLOSED
+   EMPTY-PATH
+   FOREIGN-HANDLE
+   FAILED-SPAWN
    T-REPORT
    s" process-pty-io-smoke: ok" type cr ;
 

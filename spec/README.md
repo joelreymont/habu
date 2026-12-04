@@ -615,3 +615,40 @@ scratch removed when a step sees the exit watch violates ScratchAfterTree,
 something the row left behind still running; DRAIN returning with a row
 still DRAINING violates DrainReturns; StartKill leaving the process running
 violates ScratchAfterTree.
+
+## PtyTarget
+
+`PtyTarget.tla` models one owner task's PTY targets
+(`src/lib/process-pty-handle.f`, `src/lib/process-pty-io.f`) with one record
+per child, as WITH-TARGET and WITH-TTY-TARGET run them, nested scopes on a
+stack. A scope RESERVEs a record before the fork; a failed spawn reaps any
+child it forked and CANCELs the record; COMMIT fills it LIVE and IO-ENTER
+saves IO-SCOPE in its `outer`. The body may open scopes of its own and close a
+descriptor through END-INPUT or LAUNCH. Whether it returns or throws, IO-LEAVE
+restores IO-SCOPE from the record IO-SCOPE names, TAKE-RAW makes that record
+DRAINING, and IO-RETIRE closes the watch, kills and reaps the child, closes
+each other descriptor and frees the record by TEARDOWN-DONE. A freed record's
+address may be handed out again. It proves that each descriptor is closed at
+most once (ClosedOnce), that no record is freed still holding a descriptor
+(DrainedBeforeFree), that no record is freed with its child unreaped
+(ReapedBeforeFree), that no record is freed twice (FreedOnce), that IO-SCOPE
+as a scope returns is what it was as the scope began (ScopeRestored), and that
+every record allocated is freed (Freed). The code's steps are weakly fair, and
+each depth's body ending strongly fair, since a body that opens a scope cannot
+end until that scope returns. The bounds are three nested scopes and four
+descriptors per record, at four addresses: 848,748 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PtyTarget.cfg spec/PtyTarget.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a copy of `PtyTarget.tla` with one change, must fail: a
+Free enabled before KillReap violates ReapedBeforeFree, the record freed with
+its child live; a CloseFd that frees after descriptor Fds - 1 violates
+DrainedBeforeFree, the record freed with its last descriptor open; an IO-LEAVE
+that leaves IO-SCOPE as it is, not restored from `outer`, violates
+ScopeRestored.

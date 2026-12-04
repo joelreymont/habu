@@ -123,10 +123,8 @@ variable TARGET
    s" rejected: that sleeper died of SIGKILL and was reaped" SLEEPER-REAPED
    T-REPORT ;
 
-\ The end of a PROCESS-PTY:WITH-TARGET scope kills the session target with its
-\ tree (src/lib/process-pty-io.f IO-KILL-REAP); a throw out of it would strand
-\ the linear teardown token and leak the slot. Under the listing denial the
-\ scope returns, the target is reaped and stderr names the one rejected walk.
+\ Under the listing denial a PROCESS-PTY:WITH-TARGET scope still returns: its
+\ target is reaped and stderr names the one rejected walk.
 
 : PTY-WALK ( -- )
    T-RESET
