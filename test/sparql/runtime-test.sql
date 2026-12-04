@@ -89,6 +89,19 @@ BEGIN
       WHERE sparql.regex(sparql.term(value),
           sparql.term(pattern),sparql.term(flags)) IS DISTINCT FROM expected)
       THEN RAISE EXCEPTION 'regex flags and character classes'; END IF;
+    IF EXISTS (SELECT FROM
+          (SELECT '(^|\W)(' || string_agg(w,'|') || ')(\W|$)' list,upper(min(w)) word
+             FROM (SELECT chr(97+n%26)||chr(97+n*7%26)||chr(97+n/26%26)||chr(97+n*3%26) w
+                     FROM generate_series(1,300) n) words) l,
+          (SELECT left(repeat('the quick brown fox jumps over the lazy dog ',7),300) phrase) p,
+          LATERAL (VALUES ('say ' || word || '.',list,'i',true),('say ' || word || 'x',list,'i',false),
+              ('on 2024-05-01',E'\\d{4}-\\d{2}','',true),('on 24-05',E'\\d{4}-\\d{2}','',false),
+              (upper(phrase),phrase,'i',true),(upper(phrase),phrase,'',false),
+              ('a word.',E'(^|\\W)word(\\W|$)','',true),('swordfish',E'(^|\\W)word(\\W|$)','',false),
+              ('x a',E'(^|\\W)+a','',true),('xa',E'(^|\\W)+a','',false),('b','(a$)?','',true)
+          ) t(value,pattern,flags,expected)
+        WHERE sparql.regex(sparql.term(value),sparql.term(pattern),sparql.term(flags)) IS DISTINCT FROM expected)
+      THEN RAISE EXCEPTION 'patterns a person writes stay within the matcher limit'; END IF;
     IF sparql.replace(max_bytes,sparql.term('a.b'),sparql.term('.'),
             sparql.term(E'$1\\'),sparql.term('q'))->>'value' IS DISTINCT FROM E'a$1\\b'
        THEN RAISE EXCEPTION 'quoted replacement'; END IF;
@@ -99,6 +112,7 @@ BEGIN
           IS DISTINCT FROM 'e'
        THEN RAISE EXCEPTION 'regex classes and case are Unicode'; END IF;
     IF sparql.regex_operand('warrant(y|ies)','i') IS DISTINCT FROM '(?si)warrant(y|ies)'
+       OR sparql.regex_operand('(a)b*?c+\1','') IS DISTINCT FROM '(?s)(a)b*c+\1'
        OR sparql.regex_operand('a','z') IS NOT NULL OR sparql.regex_operand('[z-a]','') IS NOT NULL
        THEN RAISE EXCEPTION 'regex operand'; END IF;
     BEGIN
@@ -117,6 +131,11 @@ BEGIN
           WHERE sparql.replace(max_bytes,sparql.term('say ''hi'' and ''bye'''),sparql.term(pattern),
               sparql.term('<$1>'))->>'value' IS DISTINCT FROM 'say <hi> and <bye>')
        THEN RAISE EXCEPTION 'replacement by quantifiers of one kind'; END IF;
+    IF (SELECT sparql.replace(max_bytes,sparql.term('say AABA.'),
+              sparql.term('(^|\W)(' || string_agg(w,'|') || ')(\W|$)'),sparql.term('$1[$2]$3'),sparql.term('i'))->>'value'
+          FROM (SELECT chr(97+n%26)||chr(97+n*7%26)||chr(97+n/26%26)||chr(97+n*3%26) w
+                  FROM generate_series(1,100) n) words) IS DISTINCT FROM 'say [AABA].'
+       THEN RAISE EXCEPTION 'replacement over a list of words'; END IF;
     IF sparql.encode_for_uri(max_bytes,sparql.term('é /'))->>'value' IS DISTINCT FROM '%C3%A9%20%2F' THEN RAISE EXCEPTION 'URI UTF8'; END IF;
     IF sparql.timezone(sparql.term('2026-11-13T10:20:30+02:30','literal',x || 'dateTime'))->>'value' IS DISTINCT FROM 'PT2H30M' THEN RAISE EXCEPTION 'timezone'; END IF;
     IF sparql.sha256(sparql.term('abc'))->>'value' IS DISTINCT FROM 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN RAISE EXCEPTION 'SHA256'; END IF;
@@ -375,7 +394,8 @@ BEGIN
        THEN RAISE EXCEPTION 'MIN and MAX over a partly unbound operand'; END IF;
 END $$;
 DO $$
-DECLARE pattern text; replacement text; found text; max_bytes constant bigint := 1048576;
+DECLARE pattern text; replacement text; flags text; replacing boolean; found text;
+    max_bytes constant bigint := 1048576;
 BEGIN
     FOR pattern,replacement,found IN
         SELECT e,'',left(e,2) FROM unnest(string_to_array('\p{Lu} \P{L} \i \c \C \b \B \y \m \u0041 \x41 \0 \é',' ')) e
@@ -384,7 +404,6 @@ BEGIN
             ('(a)\10','','\10'),('a','$10','$10'),('a','$01','$01'),('''(.*?)''(.*)','','*` and `*?'),
             ('a+?|b','','|` and `+?'),('(x|y)a+?','','|` and `+?'),('a{,3}','','{,3}'),('a}','','}'),('a]','',']'),
             ('[a','','[a'),('\\(?i)','','(?i'),('a{256}','','{256}'),('a{0,00300}','','{0,00300}'),
-            ('((a{1,255}){1,255}){1,255}','','((a{1,255}){1,255}){1,255}'),
             ('(?i)a','','(?i'),('***=a','','*'),('[]a]','','[]a]'),('[^]a]','','[^]a]'),('[[=a=]]','','[[=a=]]'),
             ('[[:<:]]a','','[[:<:]]a') LOOP
         BEGIN
@@ -395,6 +414,47 @@ BEGIN
             CONTINUE;
         END;
         RAISE EXCEPTION 'not rejected: % %',pattern,replacement;
+    END LOOP;
+    -- Past the matcher limit, as REGEX and as REPLACE, with ^ or $ in groups that
+    -- follow one another, or past what PostgreSQL compiles; and a quantifier with no
+    -- item to repeat: after another once x drops the space, or after ^, $, (, (?: or |.
+    FOR pattern,flags,replacing,found IN
+        WITH c(cjk) AS (SELECT string_agg(chr(19968+n),'') FROM generate_series(0,5999) n)
+        SELECT cjk,'',false,'more than 1,048,576 KiB: `' || left(cjk,20) || '`' FROM c
+        UNION ALL SELECT cjk,'',true,'KiB: `' || left(cjk,20) || '`' FROM c
+        UNION ALL SELECT cjk,'q',false,'KiB: `' || left(cjk,20) || '`' FROM c
+        UNION ALL SELECT '[[:alpha:]][[:digit:]][[:space:]][[:punct:]](' || left(cjk,100) || '){255}','',false,
+            'KiB: `[[:alpha:]][[:digit:`' FROM c
+        UNION ALL SELECT repeat('($|(^)|)',n),'',false,'groups that follow one another, found `($|(^)|)($|(^)|)($|(`'
+            FROM unnest('{8,11}'::int[]) n
+        -- Empty captures: REPLACE counts a matcher for each node, of a few states.
+        UNION ALL SELECT repeat('()',250),'',true,'KiB: `()()()()()()()()()()`'
+        -- Fifty groups whose subexpression matchers together pass 4 MiB, the whole
+        -- pattern's staying under it.
+        UNION ALL SELECT p,'',false,'KiB: `' || left(p,20) || '`'
+            FROM (SELECT string_agg('(' || chr(19968+n) || ')','') || '\1' p FROM generate_series(0,49) n) b
+        UNION ALL SELECT repeat('(?:',10000) || 'a' || repeat(')',10000),'',false,'too complex'
+        UNION ALL SELECT '((z)|' || string_agg(chr(97+n%26)||chr(97+n*7%26)||chr(97+n/26%26)||chr(97+n*3%26),'|') || ')','',true,'KiB: `((z)|' FROM generate_series(1,300) n
+        UNION ALL VALUES ('((a{1,255}){1,255}){1,255}','',true,'KiB: `((a{1,255}){1,255}){`'),
+            ('a*?*','',false,'found `*?*`: quantifier operand invalid'),
+            ('($|(^)|){8}','',false,'repeated group, found `($|(^)|){8}`'),
+            ('a{3} {8}','x',false,'found `{3}{8}`: quantifier operand invalid'),
+            ('^*','',false,'item before the quantifier, found `^*`: quantifier operand invalid'),
+            ('a${3}','',false,'item before the quantifier, found `${3}`: quantifier operand invalid'),
+            ('(*a)','',false,'item before the quantifier, found `(*a)`: quantifier operand invalid'),
+            ('(?:+a)','',false,'item before the quantifier, found `(?:+a)`: quantifier operand invalid'),
+            ('a|?b','',false,'item before the quantifier, found `|?b`: quantifier operand invalid') LOOP
+        BEGIN
+            IF replacing THEN
+                PERFORM sparql.replace(max_bytes,sparql.term('a'),sparql.term(pattern),sparql.term(''));
+            ELSE
+                PERFORM sparql.regex(sparql.term('a'),sparql.term(pattern),sparql.term(flags));
+            END IF;
+        EXCEPTION WHEN feature_not_supported THEN
+            IF strpos(SQLERRM,found)=0 THEN RAISE EXCEPTION 'regex message: %',SQLERRM; END IF;
+            CONTINUE;
+        END;
+        RAISE EXCEPTION 'not rejected: % %',left(pattern,40),flags;
     END LOOP;
 END $$;
 DO $$

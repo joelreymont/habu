@@ -4,13 +4,14 @@
 -- into an unbound term. A computed number is spelled as XPath 3.1 casts it to
 -- xs:string, through format_double and format_decimal, the form STR() answers;
 -- a selected RDF term keeps its original lexical form.
--- A reinstall drops these aggregates, functions and composite types by name,
--- never by CASCADE: a host object that still uses one makes the install fail
--- instead of vanishing with it.
+-- A reinstall drops these aggregates, functions, composite types and table by
+-- name, never by CASCADE: a host object that still uses one makes the install
+-- fail instead of vanishing with it.
 -- The IMMUTABLE SQL functions inline into the statement that calls them. So
 -- their bodies call only immutable functions and are not STRICT: PostgreSQL
 -- inlines a STRICT function only when its body is strict, and CASE, AND and OR
 -- are not.
+DROP TABLE IF EXISTS sparql.cases;
 DO $$
 DECLARE names text;
 BEGIN
@@ -692,35 +693,156 @@ BEGIN
     RETURN sparql.term(result,'uri');
 END $$;
 
+-- The code points with another case under pg_c_utf8, so that counting a range's
+-- case images costs its cased points, not its width.
+CREATE TABLE sparql.cases(point int PRIMARY KEY,lower int NOT NULL,upper int NOT NULL);
+INSERT INTO sparql.cases
+    SELECT x,lo,up FROM generate_series(1,1114111) x,
+        LATERAL (SELECT ascii(lower(chr(x) COLLATE "pg_c_utf8")) lo,ascii(upper(chr(x) COLLATE "pg_c_utf8")) up) c
+     WHERE x NOT BETWEEN 55296 AND 57343 AND (lo<>x OR up<>x);
+GRANT SELECT ON sparql.cases TO PUBLIC;
+
 -- XPath's flags, and its syntax and escapes that PostgreSQL has; \w, \s and \d
 -- are PostgreSQL's classes. REPLACE takes the longest match, or the shortest where
 -- its quantifiers are reluctant; XPath takes the first its alternatives and
 -- quantifiers give. What PostgreSQL does not share raises 0A000. A dot skips the
 -- newline where a negated class does not, and 'x' starts no # comment.
+-- Each matcher PostgreSQL runs reserves 112s + 4(2s+1)⌈s/32⌉ + 48sc bytes for s
+-- states and c colors (newdfa, rege_dfa.c:606-690), and past 1 GiB a request
+-- fails with an internal error. So a pattern raises 0A000 where bounds on s and c
+-- counted from its text make that pass 4 MiB, for the whole pattern or, with a
+-- back-reference or a capture REPLACE keeps, for its subexpressions' matchers
+-- together, which cdissect keeps until the execution ends (getsubdfa,
+-- regexec.c:377-391). ^ and $ in groups that follow one another multiply the
+-- states, and in a loop past any bound.
 CREATE FUNCTION sparql.regex_pattern(pattern text,flags text,extent boolean DEFAULT false) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE class text:='(?!\^\])\^?(?:\\.|\[:[a-z]*:\]|[^][\\])+\]';
-        tokens text[]; token text; greedy text; reluctant text;
+        tokens text[]:='{}'; firsts int[]; token text; greedy text; reluctant text;
+        quoted boolean:=flags LIKE '%q%'; icase boolean:=flags LIKE '%i%';
+        t float8:=0; z float8:=0; nul boolean:=true; items int:=0; bt float8:=0; bz float8:=0; bnul boolean:=false;
+        messy boolean:=false; cap int:=0; ncap int:=0; caps float8[]:='{}'; capw float8[]:='{}'; gpos int:=0;
+        stack float8[]:='{}'; sd int:=0; fr float8[]; anchors int:=0; pt float8; pz float8; pnul boolean;
+        lt float8; lz float8; lnul boolean; lkind int; lpos int;
+        it float8; iz float8; inul boolean; kind int; rmin int; rmax int; k int;
+        zero constant float8[]:='{0,0,0,0,0,0,0,0,0}'; wv float8[]:='{0,0,0,0,0,0,0,1,0}'; wb float8[]:=zero; wp float8[]; wl float8[]; wi float8[];
+        ep float8; eq float8; rq float8; backref boolean:=false;
+        ch text; lc text; uc text; marks int[]:='[0:0]={0}'; key int; bit int; pts int[]:='{}'; nb int:=0;
+        ws float8[]:='{}'; classes text:=','; name text; img int[];
+        cols float8:=1; l float8:=0; h float8:=0; hirange boolean:=false; live float8; peak float8:=0; w float8;
+        p int; q int; mm text[]; s float8; c float8; need float8; walks float8;
+        ko int; kq int; odd boolean; sub float8; sn float8; base float8[]; wa float8[]; repeated boolean:=false;
+        spans float8[]:='{}'; ns int:=0; opens float8[]:='{}'; ot int:=0; ob int:=0; sb int:=0; alts boolean:=false;
+        le float8:=0; lm int:=-1; again boolean:=false; lazy int[]:='{}';
 BEGIN
-    IF flags LIKE '%q%' THEN RETURN pattern; END IF;
-    IF flags LIKE '%x%' THEN
-        -- From a [ that begins no class the rest stays, or a space less could make it one.
-        pattern:=regexp_replace(pattern,'(\[(?:' || class || '|(?!' || class ||
-            ').*))|(\\)[\t\n\r ]*([^\t\n\r ]?)|[\t\n\r ]','\1\2\3','g');
+    -- Bounds never below PostgreSQL 18.6's, whose source lines are cited, counted
+    -- as the tokens are read.
+    -- States: the current group's branch has t states between its ends, z of
+    -- them reached from its start by no character, and is empty-able when nul;
+    -- b... sums its closed branches, p... is the branch before its last item and
+    -- l... that item, of kind 0 an atom, 1 a group, 2 one that captures or holds a
+    -- capture or back-reference, 3 an anchor. An atom has none, a join adds one,
+    -- and a repetition of an item of T makes: x{m,n} n·T+2n-m-1, x{m,} m·T+m+1, x+
+    -- T+2 and x* T+1 (repeat, regcomp.c:1587), a kind 2 x+ 2T+2 and a kind 2 x*
+    -- or x{0,n} one more (parseqatom, :1300-1376); a capture adds 2 and a
+    -- back-reference its group's states and 2 (:1272); ^ and $ 2 each. The matcher
+    -- adds pre, post, init and final, splits init and each state reached by no
+    -- character (makesearch, regcomp.c:622), one more when the pattern can match
+    -- empty, under m (A²+3)/4 for A anchors, and twice the anchor walks.
+    -- Anchor walks: pull swaps a ^ with each $ before it that no character
+    -- separates, one new state per predecessor and target (regc_nfa.c:1770-1797);
+    -- its clones and push's lose their arcs (:1744, :1915), and push meets no ^
+    -- (:1684). So the new states are at most the walks of anchors from a $ to a ^,
+    -- the ^ once per state fixempties copies it to (:2076), and makesearch may
+    -- split each. w holds, for the branch read so far, the walks open at both ends,
+    -- those from a $ open at the end, those to a ^ open at the start and the end,
+    -- those to a ^ open at the start, those from a $ to a ^ open at the end, those
+    -- from a $ to a ^ (the last three counting the states after the ^), the states
+    -- reached from its start by no character, 1 when a path with no character and
+    -- no anchor crosses it, and the walks of one anchor open at both ends. Only
+    -- such a path joins two anchors in a walk; {m,n} counts as its group written
+    -- out with the copies that may be skipped first (repeat, regcomp.c:1587), * or
+    -- + as three copies more, and a back-reference as its group without anchors
+    -- (removeconstraints, regcomp.c:1281). A loop whose group holds two walks open
+    -- at both ends, or one of two anchors, makes a cycle fixconstraintloops clones
+    -- past any bound (:2370, :2704).
+    -- Subexpressions: with a back-reference, or where REPLACE keeps captures, each
+    -- tree node but the root and a capture's lone content gets a matcher of its
+    -- own part of the pattern (nfanode, regcomp.c:2352; cdissect, regexec.c:758),
+    -- counted as at least a 16,928-byte smalldfa (regexec.c:92). Nodes are a group
+    -- that captures or holds a capture or back-reference, and a back-reference,
+    -- two more with a quantifier (parseqatom :1312-1369); in its branch the rest
+    -- after it, and where items precede it, those since the last such item and the
+    -- rest from it (:1240-1262, :1376-1424); and each branch of a group that holds
+    -- a capture or back-reference (parse :729-773). No clash of preferences splits
+    -- a branch (parseqatom :1167): REGEX asks only whether a match exists, which no
+    -- preference changes, so it writes every quantifier greedy; REPLACE takes one kind.
+    -- spans holds the nodes' states, opens the states before each rest of the
+    -- branches being read, and le and lm the states and items up to the last
+    -- such item of the branch, lm -1 before one.
+    -- Colors: a new character or case pair is one (allcases, regc_locale.c:717),
+    -- a pair whose cases do not map to each other three. The brackets' B distinct
+    -- ends below U+0800 cut those characters into at most B+2 intervals, each
+    -- class doubles them (newhicolorcols, regc_color.c:469), and each character
+    -- above has a row of 2^K (subcoloronechr, :670), one more when a range there
+    -- splits, a range doubling the rows (subcoloronerange, :743). An atom opens a
+    -- subcolor per color it touches before the emptied ones go (newsub :390,
+    -- okcolors :913): the live colors and those are the peak. Four pseudocolors
+    -- follow (specialcolors, regc_nfa.c:1555). marks holds a bit per code point
+    -- and use: 0 a character, 1 the lower case of a pair whose cases map to each
+    -- other, 2 a character above U+07FF with its row, 3 a bracket's end.
+    IF quoted THEN
+        -- A literal of L characters has L+3 states, and its colors are those its
+        -- characters leave live.
+        s:=length(pattern)+3; need:=112*s+4*(2*s+1)*ceil(s/32);
+        IF need<=4194304 THEN
+            WITH cased AS (SELECT v,lo,up,lo<>up AND NOT (v IN (lo,up) AND upper(lo COLLATE "pg_c_utf8")=up
+                                  AND lower(up COLLATE "pg_c_utf8")=lo) apart
+                             FROM (SELECT v,CASE WHEN icase THEN lower(v COLLATE "pg_c_utf8") ELSE v END lo,
+                                          CASE WHEN icase THEN upper(v COLLATE "pg_c_utf8") ELSE v END up
+                                     FROM (SELECT DISTINCT v FROM regexp_split_to_table(pattern,'') v) d) a),
+                 colored AS (SELECT DISTINCT CASE WHEN apart THEN v ELSE lo END id,lo,up,apart FROM cased)
+            SELECT 5+(SELECT coalesce(sum(CASE WHEN apart THEN 2 ELSE 0 END
+                                          +CASE WHEN ascii(lo)<2048 OR ascii(up)<2048 THEN 1 ELSE 0 END),0) FROM colored)
+                    +(SELECT count(DISTINCT y) FROM colored,LATERAL (VALUES (lo),(up)) u(y) WHERE ascii(y)>=2048) INTO c;
+            need:=need+48*s*c;
+        END IF;
+    ELSE
+        IF flags LIKE '%x%' THEN
+            -- From a [ that begins no class the rest stays, or a space less could make it one.
+            pattern:=regexp_replace(pattern,'(\[(?:' || class || '|(?!' || class ||
+                ').*))|(\\)[\t\n\r ]*([^\t\n\r ]?)|[\t\n\r ]','\1\2\3','g');
+        END IF;
+        SELECT m[1] INTO token FROM regexp_matches(pattern,'\\(?:[1-9][0-9]+|.)','g') m
+            WHERE m[1] LIKE '___%' OR strpos('nrt\|.?*+(){}-[]^$sSdDwW123456789',right(m[1],1))=0 LIMIT 1;
+        IF token LIKE '___%' THEN
+            RAISE EXCEPTION 'expected a back-reference \1 to \9, found `%`; write a digit that follows one as a class, such as \1[0]',
+                left(token,20) USING ERRCODE='0A000';
+        ELSIF token IS NOT NULL THEN
+            RAISE EXCEPTION 'expected an XPath escape PostgreSQL has, found `%`; write a category as a POSIX class such as [[:alpha:]], [[:upper:]], [[:lower:]], [[:digit:]], [[:punct:]] or [[:space:]], and a word''s edge as (^|\W) or (\W|$)',
+                token USING ERRCODE='0A000';
+        END IF;
+        tokens:=ARRAY(SELECT m[1] FROM
+            regexp_matches(pattern,'\\.|\[' || class || '|\(\?.?|(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\??|.','g') m);
+        IF strpos(pattern,'[')>0 THEN
+            -- For each token, the position of the first equal to it.
+            firsts:=ARRAY(SELECT min(n) OVER (PARTITION BY v) FROM unnest(tokens) WITH ORDINALITY u(v,n) ORDER BY n);
+        END IF;
+        IF flags LIKE '%m%' THEN l:=1; END IF;
     END IF;
-    SELECT m[1] INTO token FROM regexp_matches(pattern,'\\(?:[1-9][0-9]+|.)','g') m
-        WHERE m[1] LIKE '___%' OR strpos('nrt\|.?*+(){}-[]^$sSdDwW123456789',right(m[1],1))=0 LIMIT 1;
-    IF token LIKE '___%' THEN
-        RAISE EXCEPTION 'expected a back-reference \1 to \9, found `%`; write a digit that follows one as a class, such as \1[0]',
-            left(token,20) USING ERRCODE='0A000';
-    ELSIF token IS NOT NULL THEN
-        RAISE EXCEPTION 'expected an XPath escape PostgreSQL has, found `%`; write a category as a POSIX class such as [[:alpha:]], [[:upper:]], [[:lower:]], [[:digit:]], [[:punct:]] or [[:space:]], and a word''s edge as (^|\W) or (\W|$)',
-            token USING ERRCODE='0A000';
-    END IF;
-    tokens:=ARRAY(SELECT m[1] FROM
-        regexp_matches(pattern,'\\.|\[' || class || '|\(\?.?|(?:[*+?]|\{[0-9]+(?:,[0-9]*)?\})\??|.','g') m);
     FOR pos IN 1..cardinality(tokens) LOOP
-        token:=tokens[pos];
+        token:=tokens[pos]; it:=NULL;
+        live:=(CASE WHEN nb=0 THEN 1 ELSE nb+2 END+h)*cols+l;
+        -- The colors only grow, and the states are 5 at least.
+        EXIT WHEN 240*greatest(peak,live+4)>4194304;
+        IF length(token)=1 AND strpos('[]{}*+?|()^$.\',token)=0 THEN ch:=token;
+        ELSE
+        ch:=NULL;
+        IF token='|' OR token=')' AND sd>0 THEN
+            IF lm>=0 AND items>lm THEN ot:=ot+1; opens[ot]:=le; END IF;
+            FOR i IN ob+1..ot LOOP spans[ns+i-ob]:=t-opens[i]+2; END LOOP; ns:=ns+ot-ob; ot:=ob;
+            IF token='|' OR alts THEN ns:=ns+1; spans[ns]:=t+2; END IF;
+        END IF;
         CASE
         WHEN token='[' THEN
             RAISE EXCEPTION 'expected a class of characters, ranges, escapes and POSIX classes such as [:alpha:], found `%`; write a bracket in it as \[ or \]',
@@ -736,23 +858,263 @@ BEGIN
             IF pos=1 THEN
                 RAISE EXCEPTION 'expected a pattern that starts with no quantifier, found `%`; write an asterisk as \*',
                     left(token,20) USING ERRCODE='0A000';
+            ELSIF left(tokens[pos-1],1) IN ('*','+','?','{') THEN
+                RAISE EXCEPTION 'expected one quantifier on an item, found `%`: quantifier operand invalid; group a repeated item to repeat it again, such as (?:a{3}){8}',
+                    left(array_to_string(tokens[pos-1:pos+18],''),20) USING ERRCODE='0A000';
+            ELSIF tokens[pos-1] IN ('^','$','(','(?:','|') THEN
+                RAISE EXCEPTION 'expected an item before the quantifier, found `%`: quantifier operand invalid; escape a literal character, such as \* or \^, or quantify a group, such as (?:^|a)*',
+                    left(array_to_string(tokens[pos-1:pos+18],''),20) USING ERRCODE='0A000';
             ELSIF token ~ '[1-9][0-9]{3}|[3-9][0-9]{2}|2(?:[6-9][0-9]|5[6-9])' THEN
                 RAISE EXCEPTION 'expected a repetition of at most 255, found `%`; write a longer one as several, such as a{255}a{45}',
                     left(token,20) USING ERRCODE='0A000';
             ELSIF token LIKE '{%' AND token NOT LIKE '%,%' THEN NULL;
-            ELSIF token LIKE '_%?' THEN reluctant:=token;
+            ELSIF token LIKE '_%?' THEN reluctant:=token; lazy:=lazy||pos;
             ELSE greedy:=token;
             END IF;
-        WHEN token='|' THEN greedy:=token;
-        WHEN token='.' AND flags NOT LIKE '%s%' THEN tokens[pos]:=E'[^\n]';
-        ELSE
+            IF lkind IS NOT NULL THEN
+                IF lkind=0 THEN lt:=0; lz:=0; lnul:=false; wl:=zero; END IF;
+                IF left(token,1)='{' THEN
+                    token:=substr(token,2,strpos(token,'}')-2);
+                    rmin:=split_part(token,',',1)::int;
+                    rmax:=CASE WHEN token NOT LIKE '%,%' THEN rmin WHEN token LIKE '%,' THEN -1 ELSE split_part(token,',',2)::int END;
+                ELSE
+                    rmin:=CASE left(token,1) WHEN '+' THEN 1 ELSE 0 END; rmax:=CASE left(token,1) WHEN '?' THEN 1 ELSE -1 END;
+                END IF;
+                it:=least(1e100,CASE WHEN rmax=0 THEN 0 WHEN rmax>0 THEN rmax*lt+2*rmax-rmin-1 WHEN rmin=0 THEN lt+1
+                    WHEN rmin>1 THEN rmin*lt+rmin+1 WHEN lkind=2 THEN 2*lt+2 ELSE lt+2 END
+                    +CASE WHEN lkind=2 AND rmin=0 AND rmax<>0 THEN 1 ELSE 0 END);
+                iz:=least(1e100,CASE WHEN rmax=0 THEN 0 WHEN rmax=1 THEN lz+1-rmin WHEN rmax<0 AND rmin=0 THEN lz+1
+                    WHEN rmax<0 AND rmin=1 THEN CASE WHEN lkind=2 THEN lt+lz+2 ELSE lz+1 END
+                    WHEN rmin<=1 OR lnul THEN it ELSE lz END
+                    +CASE WHEN lkind=2 AND rmin=0 AND rmax<>0 THEN 1 ELSE 0 END);
+                inul:=lnul OR rmin=0; kind:=lkind;
+                IF kind=2 THEN spans[ns+1]:=it+2; spans[ns+2]:=it+2; ns:=ns+2; again:=true; END IF;
+                IF wl[1:6]=zero[1:6] AND wl[9]=0 THEN
+                    wi:=zero; wi[7]:=least(1e100,(rmin+CASE WHEN rmax<0 THEN 3 ELSE rmax-rmin END)*(wl[7]+1)+2);
+                    wi[8]:=CASE WHEN rmin=0 THEN 1 ELSE wl[8] END;
+                ELSE
+                    IF rmax<0 AND (wl[1]>=2 OR wl[1]=1 AND wl[9]=0) THEN
+                        RAISE EXCEPTION 'expected no ^ or $ inside a repeated group, found `%`; move the anchor out of the repetition, such as ^(?:a|b)+ for (?:^a|b)+',
+                            left(replace(array_to_string(tokens[lpos:pos-1],''),E'[^\n]','.'),20) USING ERRCODE='0A000';
+                    END IF;
+                    repeated:=true;
+                    -- The copies that may be skipped, crossed with no character, then the
+                    -- others, joined by squaring: joining is associative.
+                    wi:=zero; wi[8]:=1; kq:=rmin; ko:=CASE WHEN rmax<0 THEN 3 ELSE rmax-rmin END;
+                    base:=wl; base[7]:=wl[7]+1-wl[8]; base[8]:=1;
+                    LOOP
+                        IF ko=0 THEN EXIT WHEN kq=0; ko:=kq; kq:=0; base:=wl; END IF;
+                        odd:=ko%2=1;
+                        IF odd THEN wa:=wi; ko:=ko-1; ELSE wa:=base; ko:=ko/2; END IF;
+                        wa:=ARRAY[least(1e100,wa[1]*base[8]+wa[8]*base[1]+wa[1]*base[1]),least(1e100,wa[2]*base[8]+base[2]+wa[2]*base[1]),
+                            least(1e100,wa[3]*base[8]+wa[8]*base[3]+wa[1]*base[3]),least(1e100,wa[4]+wa[3]*base[7]+wa[8]*base[4]+wa[1]*base[4]),
+                            least(1e100,wa[5]*base[8]+base[5]+wa[2]*base[3]),least(1e100,wa[6]+wa[5]*base[7]+base[6]+wa[2]*base[4]),
+                            least(1e100,wa[7]+wa[8]*base[7]),wa[8]*base[8],least(1e100,wa[9]*base[8]+wa[8]*base[9])];
+                        IF odd THEN wi:=wa; ELSE base:=wa; END IF;
+                    END LOOP;
+                    wi[7]:=wi[7]+2; wi[4]:=wi[4]+2*wi[3]; wi[6]:=wi[6]+2*wi[5];
+                END IF;
+                t:=pt; z:=pz; nul:=pnul; wv:=wp; items:=items-1;
+            END IF;
+        WHEN token='|' THEN
+            greedy:=token; alts:=true; le:=0; lm:=-1;
+            bt:=bt+t; bz:=bz+z; bnul:=bnul OR nul; t:=0; z:=0; nul:=true; items:=0; lkind:=NULL;
+            wb:=ARRAY[wb[1]+wv[1],wb[2]+wv[2],wb[3]+wv[3],wb[4]+wv[4],wb[5]+wv[5],wb[6]+wv[6],wb[7]+wv[7]+2,greatest(wb[8],wv[8]),wb[9]+wv[9]];
+            wv:='{0,0,0,0,0,0,0,1,0}';
+        WHEN token IN ('(','(?:') THEN
+            fr:=ARRAY[t,z,nul::int,items,bt,bz,bnul::int,messy::int,cap,gpos,ob,sb,alts::int,le,lm]::float8[]||wv||wb;
+            -- Assigned and read an element at a time, which PL/pgSQL does in place.
+            FOR n IN 1..33 LOOP stack[sd+n]:=fr[n]; END LOOP; sd:=sd+33;
+            IF token='(' THEN ncap:=ncap+1; cap:=ncap; ELSE cap:=0; END IF;
+            gpos:=pos; t:=0; z:=0; nul:=true; items:=0; bt:=0; bz:=0; bnul:=false; messy:=false; lkind:=NULL;
+            ob:=ot; sb:=ns; alts:=false; le:=0; lm:=-1;
+            wv:='{0,0,0,0,0,0,0,1,0}'; wb:=zero;
+        WHEN token=')' AND sd>0 THEN
+            it:=bt+t; iz:=bz+z; inul:=bnul OR nul;
+            -- Each branch's two ends and the group's own two (regcomp.c:738-742, :1034).
+            wi:=ARRAY[wb[1]+wv[1],wb[2]+wv[2],wb[3]+wv[3],wb[4]+wv[4]+2*(wb[3]+wv[3]),wb[5]+wv[5],
+                wb[6]+wv[6]+2*(wb[5]+wv[5]),wb[7]+wv[7]+4,greatest(wb[8],wv[8]),wb[9]+wv[9]];
+            IF cap>0 THEN it:=it+2; iz:=iz+2; caps[cap]:=it; FOR n IN 1..9 LOOP capw[cap*9-9+n]:=wi[n]; END LOOP; END IF;
+            kind:=CASE WHEN messy OR cap>0 THEN 2 ELSE 1 END; lpos:=gpos;
+            IF NOT messy THEN ns:=sb; END IF;
+            IF kind=2 THEN ns:=ns+1; spans[ns]:=it+2; END IF;
+            sd:=sd-33;
+            t:=stack[sd+1]; z:=stack[sd+2]; nul:=stack[sd+3]=1; items:=stack[sd+4]; bt:=stack[sd+5]; bz:=stack[sd+6];
+            bnul:=stack[sd+7]=1; messy:=stack[sd+8]=1 OR kind=2; cap:=stack[sd+9]; gpos:=stack[sd+10];
+            ob:=stack[sd+11]; sb:=stack[sd+12]; alts:=stack[sd+13]=1; le:=stack[sd+14]; lm:=stack[sd+15];
+            FOR n IN 1..9 LOOP wv[n]:=stack[sd+15+n]; wb[n]:=stack[sd+24+n]; END LOOP;
+        WHEN token IN ('^','$') THEN
+            it:=2; iz:=2; inul:=true; kind:=3; lpos:=pos; anchors:=anchors+1;
+            wi:=CASE token WHEN '^' THEN '{1,0,1,1,0,0,0,0,1}'::float8[] ELSE '{1,1,0,0,0,0,0,0,1}' END;
+        WHEN token ~ '^\\[1-9]' THEN
+            it:=coalesce(caps[right(token,1)::int],0)+2; iz:=it; inul:=true; kind:=2; lpos:=pos; messy:=true;
+            k:=right(token,1)::int; wi:=zero; wi[7]:=it; backref:=true; ns:=ns+1; spans[ns]:=it+2;
+            wi[8]:=CASE WHEN capw[k*9-8]>0 OR capw[k*9-1]=1 THEN 1 ELSE 0 END;
+        WHEN token ~ '^\\[dswDSW]' THEN
+            peak:=greatest(peak,2*live);
+            name:=CASE lower(right(token,1)) WHEN 'd' THEN 'digit' WHEN 's' THEN 'space' ELSE 'word' END;
+            IF strpos(classes,','||name||',')=0 THEN classes:=classes||name||','; cols:=cols*2; END IF;
+            it:=-1;
+        WHEN token LIKE '[_%' THEN
+            IF firsts[pos]=pos THEN
+                -- w counts the colors a bracket of characters touches, -1 any.
+                w:=0;
+                FOR mm IN SELECT r FROM regexp_matches(substr(token,CASE WHEN token LIKE '[^%' THEN 3 ELSE 2 END,
+                        length(token)-CASE WHEN token LIKE '[^%' THEN 3 ELSE 2 END),
+                        '\[:([a-z]*):\]|\\([dswDSW])|(\\.|[^\\])(?:-(\\.|[^\\]))?','g') r LOOP
+                    IF mm[1] IS NOT NULL OR mm[2] IS NOT NULL THEN
+                        w:=-1;
+                        name:=coalesce(mm[1],CASE lower(mm[2]) WHEN 'd' THEN 'digit' WHEN 's' THEN 'space' ELSE 'word' END);
+                        IF icase AND name IN ('upper','lower') THEN name:='alpha'; END IF;
+                        IF strpos(classes,','||name||',')=0 THEN classes:=classes||name||','; cols:=cols*2; END IF;
+                        CONTINUE;
+                    END IF;
+                    p:=ascii(CASE mm[3] WHEN '\n' THEN E'\n' WHEN '\r' THEN E'\r' WHEN '\t' THEN E'\t' ELSE right(mm[3],1) END);
+                    q:=coalesce(ascii(CASE mm[4] WHEN '\n' THEN E'\n' WHEN '\r' THEN E'\r' WHEN '\t' THEN E'\t' ELSE right(mm[4],1) END),p);
+                    IF p>q THEN CONTINUE; END IF;
+                    IF p=q THEN
+                        FOREACH ch IN ARRAY CASE WHEN icase THEN ARRAY[lower(chr(p) COLLATE "pg_c_utf8"),upper(chr(p) COLLATE "pg_c_utf8")] ELSE ARRAY[chr(p)] END LOOP
+                            IF ascii(ch)<2048 THEN
+                                pts:=pts||ascii(ch); pts:=pts||ascii(ch)+1; w:=CASE WHEN w<0 THEN w ELSE w+1 END;
+                            ELSE
+                                w:=-1; key:=4*ascii(ch)+2; bit:=1<<(key&31);
+                                IF coalesce(marks[key>>5],0)&bit=0 THEN
+                                    marks[key>>5]:=coalesce(marks[key>>5],0)|bit; h:=h+CASE WHEN hirange THEN 2 ELSE 1 END;
+                                END IF;
+                            END IF;
+                        END LOOP;
+                        ch:=NULL;
+                        CONTINUE;
+                    END IF;
+                    w:=-1;
+                    IF p<2048 THEN pts:=pts||p; pts:=pts||least(q,2047)+1; END IF;
+                    IF icase THEN
+                        -- The case counterparts outside the range (range, regc_locale.c:412), as runs.
+                        -- No case maps to or from U+07FF or U+0800, so no run crosses them.
+                        SELECT coalesce(array_agg(b) FILTER (WHERE a<2048),'{}'),coalesce(sum(e-a) FILTER (WHERE a>=2048 AND b=a),0) INTO img,k
+                            FROM (SELECT min(y) a,max(y)+1 e FROM (SELECT y,y-row_number() OVER (ORDER BY y) g
+                                      FROM (SELECT DISTINCT y FROM sparql.cases,LATERAL (VALUES (lower),(upper)) i(y)
+                                             WHERE point BETWEEN p AND q AND y NOT BETWEEN p AND q) d) r GROUP BY g) runs,
+                                 unnest(ARRAY[a,e]) b;
+                        h:=h+k*CASE WHEN hirange THEN 2 ELSE 1 END;
+                        FOREACH k IN ARRAY img LOOP pts:=pts||k; END LOOP;
+                    END IF;
+                    IF q>=2048 THEN h:=least(1e100,2*h+3); hirange:=true; END IF;
+                END LOOP;
+                ws[pos]:=w;
+            ELSE w:=ws[firsts[pos]];
+            END IF;
+            peak:=greatest(peak,live+CASE WHEN w<0 THEN live ELSE least(w,live) END);
+            it:=-1;
+        WHEN token='.' THEN
+            IF flags NOT LIKE '%s%' THEN
+                tokens[pos]:=E'[^\n]'; peak:=greatest(peak,live+1); pts:='{10,11}';
+            END IF;
+            it:=-1;
+        WHEN token LIKE '\\_' THEN
+            ch:=CASE right(token,1) WHEN 'n' THEN E'\n' WHEN 'r' THEN E'\r' WHEN 't' THEN E'\t' ELSE right(token,1) END;
+        ELSE ch:=token;
         END CASE;
+        IF pts<>'{}' THEN
+            FOREACH k IN ARRAY pts LOOP
+                key:=4*k+3; bit:=1<<(key&31);
+                IF coalesce(marks[key>>5],0)&bit=0 THEN marks[key>>5]:=coalesce(marks[key>>5],0)|bit; nb:=nb+1; END IF;
+            END LOOP;
+            pts:='{}';
+        END IF;
+        END IF;
+        IF ch IS NOT NULL THEN
+            peak:=greatest(peak,live+CASE WHEN icase THEN 2*cols WHEN ascii(ch)<2048 THEN 1 ELSE cols END);
+            key:=4*ascii(ch); bit:=1<<(key&31);
+            IF coalesce(marks[key>>5],0)&bit=0 AND (ch<>E'\n' OR flags NOT LIKE '%m%') THEN
+                marks[key>>5]:=coalesce(marks[key>>5],0)|bit; lc:=ch; uc:=ch;
+                IF icase THEN
+                    lc:=lower(ch COLLATE "pg_c_utf8"); uc:=upper(ch COLLATE "pg_c_utf8");
+                    IF lc<>uc AND NOT (ch IN (lc,uc) AND upper(lc COLLATE "pg_c_utf8")=uc AND lower(uc COLLATE "pg_c_utf8")=lc) THEN
+                        l:=l+2;
+                    ELSE
+                        key:=4*ascii(lc)+1; bit:=1<<(key&31);
+                        IF coalesce(marks[key>>5],0)&bit=0 THEN marks[key>>5]:=coalesce(marks[key>>5],0)|bit; ELSE lc:=NULL; END IF;
+                    END IF;
+                END IF;
+                IF lc IS NOT NULL THEN
+                    IF ascii(lc)<2048 OR ascii(uc)<2048 THEN l:=l+1; END IF;
+                    IF ascii(lc)>=2048 OR ascii(uc)>=2048 THEN
+                        FOREACH ch IN ARRAY ARRAY[lc,uc] LOOP
+                            key:=4*ascii(ch)+2; bit:=1<<(key&31);
+                            IF ascii(ch)>=2048 AND coalesce(marks[key>>5],0)&bit=0 THEN
+                                marks[key>>5]:=coalesce(marks[key>>5],0)|bit; h:=h+CASE WHEN hirange THEN 2 ELSE 1 END;
+                            END IF;
+                        END LOOP;
+                    END IF;
+                END IF;
+            END IF;
+            it:=-1;
+        END IF;
+        IF it IS NOT NULL THEN
+            pt:=t; pz:=z; pnul:=nul; wp:=wv;
+            IF it<0 THEN
+                IF items>0 THEN t:=t+1; IF nul THEN z:=z+1; END IF; END IF;
+                nul:=false; lkind:=0; wv:=ARRAY[0,0,0,wv[4],0,wv[6],wv[7],0,0];
+            ELSE
+                ep:=wv[8]; eq:=wi[8]; rq:=wi[7];
+                wv:=ARRAY[least(1e100,wv[1]*eq+ep*wi[1]+wv[1]*wi[1]),least(1e100,wv[2]*eq+wi[2]+wv[2]*wi[1]),
+                    least(1e100,wv[3]*eq+ep*wi[3]+wv[1]*wi[3]),least(1e100,wv[4]+wv[3]*rq+ep*wi[4]+wv[1]*wi[4]),
+                    least(1e100,wv[5]*eq+wi[5]+wv[2]*wi[3]),least(1e100,wv[6]+wv[5]*rq+wi[6]+wv[2]*wi[4]),
+                    least(1e100,wv[7]+ep*rq),ep*eq,wv[9]*eq+ep*wi[9]];
+                IF items=0 THEN t:=it; z:=iz; nul:=inul;
+                ELSE t:=t+1+it; z:=z+CASE WHEN nul THEN 1+iz ELSE 0 END; nul:=nul AND inul;
+                END IF;
+                lt:=it; lz:=iz; lnul:=inul; lkind:=kind; wl:=wi;
+                IF kind=2 THEN
+                    IF NOT again AND lm>=0 THEN ot:=ot+1; opens[ot]:=le; END IF;
+                    IF NOT again AND items>lm AND items>0 THEN
+                        ns:=ns+1; spans[ns]:=pt-le+2; ot:=ot+1; opens[ot]:=pt;
+                    END IF;
+                    le:=t; lm:=items+1; again:=false;
+                END IF;
+            END IF;
+            items:=items+1;
+        END IF;
     END LOOP;
+    IF NOT extent THEN FOREACH k IN ARRAY lazy LOOP tokens[k]:=left(tokens[k],-1); END LOOP; END IF;
     IF extent AND greedy IS NOT NULL AND reluctant IS NOT NULL THEN
         RAISE EXCEPTION 'expected quantifiers of one kind in REPLACE, found `%` and `%`; make every quantifier greedy, such as `[^'']*`, or every one reluctant and write no `|`',
             greedy,reluctant USING ERRCODE='0A000';
     END IF;
-    RETURN array_to_string(tokens,'');
+    IF NOT quoted THEN
+        s:=5+bt+t+bz+z+CASE WHEN bnul OR nul THEN 1 ELSE 0 END+CASE WHEN flags LIKE '%m%' THEN floor((anchors*anchors+3)/4) ELSE 0 END;
+        c:=greatest(peak,(CASE WHEN nb=0 THEN 1 ELSE nb+2 END+h)*cols+l+4);
+        walks:=2*(wb[6]+wv[6]+2*(wb[5]+wv[5]));
+        need:=112*(s+walks)+4*(2*(s+walks)+1)*ceil((s+walks)/32)+48*(s+walks)*c;
+        IF need>4194304 AND 112*s+4*(2*s+1)*ceil(s/32)+48*s*c<=4194304 THEN
+            IF repeated THEN
+                RAISE EXCEPTION 'expected no ^ or $ inside a repeated group, found `%`; move the anchor out of the repetition, such as ^(?:a|b)+ for (?:^a|b)+',
+                    left(pattern,20) USING ERRCODE='0A000';
+            END IF;
+            RAISE EXCEPTION 'expected ^ or $ in fewer groups that follow one another, found `%`; move the anchor out of the groups, such as ^(?:a|b)(?:c|d) for (?:^a|b)(?:^c|d)',
+                left(pattern,20) USING ERRCODE='0A000';
+        END IF;
+        IF extent OR backref THEN
+            IF lm>=0 AND items>lm THEN ot:=ot+1; opens[ot]:=le; END IF;
+            FOR i IN ob+1..ot LOOP spans[ns+i-ob]:=t-opens[i]+2; END LOOP; ns:=ns+ot-ob;
+            IF alts THEN ns:=ns+1; spans[ns]:=t+2; END IF;
+            IF NOT messy THEN ns:=0; END IF;
+            -- Each part has pre and post, one more when it can match empty, and at
+            -- most the whole's anchor states; the vector of matchers takes 8 bytes a node.
+            sub:=8*(ns+2);
+            FOR i IN 1..ns LOOP
+                sn:=spans[i]+3+walks+CASE WHEN flags LIKE '%m%' THEN floor((anchors*anchors+3)/4) ELSE 0 END;
+                sub:=sub+greatest(16928,120+112*sn+4*(2*sn+1)*ceil(sn/32)+48*sn*c);
+            END LOOP;
+            need:=greatest(need,sub);
+        END IF;
+    END IF;
+    IF need>4194304 THEN
+        RAISE EXCEPTION 'expected a pattern whose matcher fits in 4 MiB, found one that can take % KiB: `%`; write fewer or smaller repetitions, or fewer distinct characters or classes',
+            CASE WHEN need>1073741824 THEN 'more than 1,048,576' ELSE ceil(need/1024)::text END,left(pattern,20) USING ERRCODE='0A000';
+    END IF;
+    RETURN CASE WHEN quoted THEN pattern ELSE array_to_string(tokens,'') END;
 END $$;
 
 -- The SPARQL functions, each under its name in lower case. A SQL body that
