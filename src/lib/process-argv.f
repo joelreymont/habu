@@ -47,19 +47,13 @@ public
 package PROC-RAW
 public
 
-: SPAWN-ARGV ( ^u8 ^a fd fd fd -- ^u8 ^a fd fd fd )
+: SPAWN-ARGV ( ^u8 ^a fd fd fd -- pid )
    {: pathz:^ argv:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
    argv ROWS PROCESS:ARGV-ROWS
-   infd outfd errfd LAUNCH
-   pathz argv infd outfd errfd ;
+   infd outfd errfd LAUNCH ;
 
 ;package
-
-: PROC-SPAWN-ARGV-RAW ( ^u8 ^a fd fd fd -- pid )
-   [: PROC-RAW:SPAWN-ARGV ;] catch {: rc :}
-   drop drop drop drop drop
-   rc PROC-RAW:ANSWER ;
 
 : PROC-ARGV-RESET ( -- )
    0 >COUNT PROC-ARGV-N !
@@ -101,10 +95,8 @@ public
    pathz 0 >IDX PROC-ARGV-SLOT ;
 
 : PROC-SPAWN-ARGV-IO ( str fd fd fd -- pid ) {: s:str infd outfd errfd :}
-   [: s PROC-ARGV-PREPARE infd outfd errfd PROC-SPAWN-ARGV-RAW ;]
-   [: PROC-ARGV-RESET ;] finally {: pid :}
-   pid PID>N 0 < if E-PROC-SPAWN throw then
-   pid ;
+   [: s PROC-ARGV-PREPARE infd outfd errfd PROC-RAW:SPAWN-ARGV ;]
+   [: PROC-ARGV-RESET ;] finally ;
 
 : PROC-RUN-ARGV-IO-RC ( str fd fd fd -- result<n,n> )
    PROC-SPAWN-ARGV-IO PROCESS:WAIT PROCESS:STATUS>RC PROCESS:RC>RESULT ;
@@ -115,13 +107,13 @@ public
 
 : PROC-SPAWN-ARGV-CAPTURE ( ^u8 ^a -- ) {: pathz:^ argv:^ :}
    [: [: pathz argv PROCESS:CAPTURE-NULL-INPUT
-         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-SPAWN-ARGV-RAW ;]
+         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV ;]
       [: PROC-ARGV-RESET ;] finally ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : PROC-SPAWN-ARGV-STDIN-CAPTURE ( ^u8 ^a -- ) {: pathz:^ argv:^ :}
    [: [: pathz argv PROCESS:IN-R @ >FD
-         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-SPAWN-ARGV-RAW ;]
+         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV ;]
       [: PROC-ARGV-RESET ;] finally ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 

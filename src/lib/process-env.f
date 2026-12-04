@@ -84,29 +84,22 @@ public
 package PROC-RAW
 public
 
-: SPAWN-ARGV-ENV ( ^u8 ^a ^a fd fd fd -- ^u8 ^a ^a fd fd fd )
+: SPAWN-ARGV-ENV ( ^u8 ^a ^a fd fd fd -- pid )
    {: pathz:^ argv:^ envp:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
    argv ROWS PROCESS:ARGV-ROWS
    envp ROWS PROCESS:ENV-ROWS
-   infd outfd errfd LAUNCH
-   pathz argv envp infd outfd errfd ;
+   infd outfd errfd LAUNCH ;
 
-: SPAWN-ARGV-ENV-CWD ( ^u8 ^a ^a ^u8 fd fd fd -- ^u8 ^a ^a ^u8 fd fd fd )
+: SPAWN-ARGV-ENV-CWD ( ^u8 ^a ^a ^u8 fd fd fd -- pid )
    {: pathz:^ argv:^ envp:^ cwdz:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
    argv ROWS PROCESS:ARGV-ROWS
    envp ROWS PROCESS:ENV-ROWS
    cwdz dup ZLEN >str PROCESS:CWD
-   infd outfd errfd LAUNCH
-   pathz argv envp cwdz infd outfd errfd ;
+   infd outfd errfd LAUNCH ;
 
 ;package
-
-: PROC-SPAWN-ARGV-ENV-RAW ( ^u8 ^a ^a fd fd fd -- pid )
-   [: PROC-RAW:SPAWN-ARGV-ENV ;] catch {: rc :}
-   drop drop drop drop drop drop
-   rc PROC-RAW:ANSWER ;
 
 : PROC-ENV-RESET ( -- )
    0 >COUNT PROC-ENV-N !
@@ -296,24 +289,22 @@ public
 
 : PROC-SPAWN-ARGV-ENV-IO ( str fd fd fd -- pid ) {: s:str infd outfd errfd :}
    [: s PROC-ARGV-PREPARE PROC-ENV-PREPARE infd outfd errfd
-      PROC-SPAWN-ARGV-ENV-RAW ;]
-   [: PROC-ARGV-ENV-RESET ;] finally {: pid :}
-   pid PID>N 0 < if E-PROC-SPAWN throw then
-   pid ;
+      PROC-RAW:SPAWN-ARGV-ENV ;]
+   [: PROC-ARGV-ENV-RESET ;] finally ;
 
 : PROC-RUN-ARGV-ENV-IO-RC ( str fd fd fd -- result<n,n> )
    PROC-SPAWN-ARGV-ENV-IO PROCESS:WAIT PROCESS:STATUS>RC PROCESS:RC>RESULT ;
 
 : PROC-SPAWN-ARGV-ENV-CAPTURE ( ^u8 ^a ^a -- ) {: pathz:^ argv:^ envp:^ :}
    [: [: pathz argv envp PROCESS:CAPTURE-NULL-INPUT
-         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-SPAWN-ARGV-ENV-RAW ;]
+         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV-ENV ;]
       [: PROC-ARGV-ENV-RESET ;] finally ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : PROC-SPAWN-ARGV-ENV-STDIN-CAPTURE ( ^u8 ^a ^a -- )
    {: pathz:^ argv:^ envp:^ :}
    [: [: pathz argv envp PROCESS:IN-R @ >FD
-         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-SPAWN-ARGV-ENV-RAW ;]
+         PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV-ENV ;]
       [: PROC-ARGV-ENV-RESET ;] finally ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 

@@ -9,6 +9,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/spawn.f
 require src/lib/test/ending.f
 require src/lib/test/guard-page.f
 require src/lib/heap.f
@@ -17,6 +18,7 @@ require src/lib/process-env.f
 require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
+require src/lib/reason.f
 
 $8000 constant PET-CAP
 $20000 constant PET-EARLY-IN-CAP
@@ -477,27 +479,27 @@ public
 
 ;package
 
-: PET-SPAWN-RAW-MISSING ( -- )
-   PET-RESET
-   s" /no/such/habu-process-env-test" PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
-   PROC-ENV-PREPARE {: envp:^ :}
-   pathz argv envp -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-ENV-RAW PID>N {: code:n :}
-   PROC-ARGV-ENV-RESET
-   code 0 < TTRUE
-   HB-TARGET-MACOS? if code PET-ENOENT negate T= then ;
+: PET-SPAWN-MISSING-RUN ( -- )
+   s" /no/such/habu-process-env-test" -1 >FD -1 >FD -1 >FD
+   PROC-SPAWN-ARGV-ENV-IO drop ;
 
-: PET-SPAWN-RAW-TRUE-ONE ( -- )
+: PET-SPAWN-MISSING ( -- )
    PET-RESET
-   s" /usr/bin/true" PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
-   PROC-ENV-PREPARE {: envp:^ :}
-   pathz argv envp -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-ENV-RAW {: pid:pid :}
-   PROC-ARGV-ENV-RESET
+   [: PET-SPAWN-MISSING-RUN ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code E-PROC-SPAWN T=
+   PROCESS:ERRNO PET-ENOENT T=
+   t s" cannot start `/no/such/habu-process-env-test`" STR:STARTS-WITH? TTRUE ;
+
+: PET-SPAWN-TRUE-ONE ( -- )
+   PET-RESET
+   s" /usr/bin/true" -1 >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-ENV-IO {: pid:pid :}
    pid PID>N 0 > TTRUE
    pid PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
 
-: PET-SPAWN-RAW-TRUE ( -- )
+: PET-SPAWN-TRUE ( -- )
    0 begin dup 16 < while
-      PET-SPAWN-RAW-TRUE-ONE
+      PET-SPAWN-TRUE-ONE
       1+
    repeat drop ;
 
@@ -835,8 +837,8 @@ HB-TARGET-WINDOWS? 0= [if]
    s" env-stdin-outcome-false-large" [: PET-RUN-ENV-STDIN-OUTCOME-FALSE-LARGE ;] PET-CASE
    s" env-stdin-outcome-timeout" [: PET-RUN-ENV-STDIN-OUTCOME-TIMEOUT ;] PET-CASE
    s" env-stdin-growing-both" [: PET-GROW-BOTH:RUN ;] PET-CASE
-   s" spawn-raw-missing" [: PET-SPAWN-RAW-MISSING ;] PET-CASE
-   s" spawn-raw-true" [: PET-SPAWN-RAW-TRUE ;] PET-CASE
+   s" spawn-missing" [: PET-SPAWN-MISSING ;] PET-CASE
+   s" spawn-true" [: PET-SPAWN-TRUE ;] PET-CASE
    s" bad-env-name" [: PET-BAD-ENV-NAME-THROWS ;] PET-CASE
    s" bad-env-entry" [: PET-BAD-ENV-ENTRY-THROWS ;] PET-CASE
    s" bad-env-empty" [: PET-BAD-ENV-EMPTY-THROWS ;] PET-CASE

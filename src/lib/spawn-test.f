@@ -397,8 +397,9 @@ HB-TARGET-WINDOWS? [if]
 : TEST-CAUSE ( -- )
    s" a failed spawn states the path, its directory and the host's reason" T-LABEL
    [: s" /bin/sh" PROCESS:NEW s" /nonexistent-dir" PROCESS:CWD
-      PROCESS:SPAWN drop ;] CAUGHT$
-   s" cannot start `/bin/sh` in directory `/nonexistent-dir`: " ENOENT STATES?
+      PROCESS:SPAWN drop ;] CAUGHT$ {: t:str :}
+   t s" cannot start `/bin/sh` in directory `/nonexistent-dir`: " ENOENT STATES?
+   t s" and the directory an existing directory" STR:CONTAINS? TTRUE
    NOEXEC-CAUSE
    NOSEARCH-CAUSE ;
 

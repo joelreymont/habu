@@ -18,11 +18,6 @@ create PROC-CWDZ-BUF PROCESS:PATHZ-CAP SCRATCH-ALLOT
 
 public
 
-: SPAWN-ARGV-ENV-CWD-RAW ( ^u8 ^a ^a ^u8 fd fd fd -- pid )
-   [: PROC-RAW:SPAWN-ARGV-ENV-CWD ;] catch {: rc :}
-   drop drop drop drop drop drop drop
-   rc PROC-RAW:ANSWER ;
-
 : CWDZ ( str -- ^u8 ) {: s:str :}
    s STR:LEN 0 <= if E-PROC-OUTPUT throw then
    s PROC-CWDZ-BUF PROCESS:PATHZ-CAP >LEN PROCESS:ZCOPY ;
@@ -33,10 +28,8 @@ public
 : SPAWN-ARGV-ENV-CWD-IO ( str str fd fd fd -- pid )
    {: path:str cwd:str infd outfd errfd :}
    [: path PROC-ARGV-PREPARE PROC-ENV-PREPARE cwd CWDZ
-      infd outfd errfd SPAWN-ARGV-ENV-CWD-RAW ;]
-   [: ARGV-ENV-CWD-RESET ;] finally {: pid:pid :}
-   pid PID>N 0 < if E-PROC-SPAWN throw then
-   pid ;
+      infd outfd errfd PROC-RAW:SPAWN-ARGV-ENV-CWD ;]
+   [: ARGV-ENV-CWD-RESET ;] finally ;
 
 private
 
@@ -46,13 +39,13 @@ private
 : PROC-SPAWN-ARGV-ENV-CWD-CAPTURE ( ^u8 ^a ^a ^u8 -- )
    {: pathz:^ argv:^ envp:^ cwdz:^ :}
    [: pathz argv envp cwdz PROCESS:CAPTURE-NULL-INPUT
-      PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD SPAWN-ARGV-ENV-CWD-RAW ;]
+      PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV-ENV-CWD ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : PROC-SPAWN-ARGV-ENV-CWD-STDIN-CAPTURE ( ^u8 ^a ^a ^u8 -- )
    {: pathz:^ argv:^ envp:^ cwdz:^ :}
    [: pathz argv envp cwdz PROCESS:IN-R @ >FD
-      PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD SPAWN-ARGV-ENV-CWD-RAW ;]
+      PROCESS:OUT-W @ >FD PROCESS:ERR-W @ >FD PROC-RAW:SPAWN-ARGV-ENV-CWD ;]
    PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 public

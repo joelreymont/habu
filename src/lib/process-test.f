@@ -170,11 +170,12 @@ create PT-DRAIN-BUF PT-CHUNK allot
 : TEST-SPAWN-FAIL ( -- )
    s" /no/such/habu-process-test" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO drop ;
 
-: TEST-SPAWN-RAW-MISSING ( -- )
-   s" /no/such/habu-process-test" PROCESS:PATHZ
-   -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-RAW PID>N {: code:n :}
-   code 0 < TTRUE
-   HB-TARGET-MACOS? if code PT-ENOENT negate T= then ;
+: TEST-SPAWN-MISSING ( -- )
+   [: TEST-SPAWN-FAIL ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code E-PROC-SPAWN T=
+   PROCESS:ERRNO PT-ENOENT T=
+   t s" cannot start `/no/such/habu-process-test`" STR:STARTS-WITH? TTRUE ;
 
 \ A process is never its own child, so the wait fails whatever launched it;
 \ a wait on any child blocks under a launcher that leaves one, as caffeinate.
@@ -199,14 +200,13 @@ create PT-DRAIN-BUF PT-CHUNK allot
 \ A child is alive until it is reaped, and pid 1 is alive though only root may
 \ signal it; pid 0, which kill reads as the caller's group, names no process.
 : TEST-SPAWN-WAIT ( -- )
-   TEST-SPAWN-RAW-MISSING
    s" /usr/bin/true" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO {: p:pid :}
    p PROCESS:ALIVE? TTRUE
    p PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
    p PROCESS:ALIVE? TFALSE
    1 >PID PROCESS:ALIVE? TTRUE
    0 >PID PROCESS:ALIVE? TFALSE
-   [: TEST-SPAWN-FAIL ;] E-PROC-SPAWN TTHROWSQ ;
+   TEST-SPAWN-MISSING ;
 
 : TEST-PROC-WAIT-RC ( -- )
    s" /usr/bin/false" -1 >FD -1 >FD -1 >FD PROCESS:SPAWN-IO

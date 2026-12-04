@@ -327,16 +327,24 @@ HB-TARGET-WINDOWS? [if]
 \ Whether the request names a directory to start in.
 : DIR-SET? ( ^n -- bool ) CWD-CELL @ NULL-PTR <> ;
 
+HB-TARGET-WINDOWS? 0= [if]
+: MISSING-PATH ( -- )
+   s" the path, and the interpreter its `#!` line names," REASON:APPEND
+   s"  must be existing files" REASON:APPEND ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: MISSING-PATH ( -- ) s" the path must name an existing file" REASON:APPEND ;
+[then]
+
+\ Neither execve nor CreateProcessW given an application name searches PATH.
 : MISSING-FIX ( ^n -- ) {: h:^ :}
-   REASON:FIX  s" the path, and the interpreter its `#!` line names," REASON:APPEND
-   s"  must be existing files" REASON:APPEND
+   REASON:FIX  MISSING-PATH
    h DIR-SET? if
       s"  and the directory an existing directory" REASON:APPEND
    then
    s" , and a bare name is not searched on PATH" REASON:APPEND ;
 
-\ What must hold for a spawn the errno stopped; neither execve nor
-\ CreateProcessW given an application name searches PATH.
+\ What must hold for a spawn the errno stopped.
 : SPAWN-FIX ( ^n n -- ) {: h:^ errno:n :}
    errno OS-FILE:ENOENT = if h MISSING-FIX exit then
    errno OS-FILE:EACCES <> if exit then

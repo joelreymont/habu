@@ -4,12 +4,11 @@
 \ the body returns or throws. Every member grows; no caller-visible ceiling.
 \ No word writes the process-wide argv/env staging: a run spawns from the
 \ context's own vectors. In a run, a rejected path, deadline or closed placed
-\ fd throws before CAPTURE-RESET forgets the last run, so a rejected run keeps
-\ the previous outcome; from the reset on, RUN-DONE keeps every throw.
-\ CHECK-PLACED also runs before CAPTURE opens the capture pipes, which could
-\ take a closed placed fd's number and hand the child a capture pipe in its
-\ place. RUNNING names the context only while its capture runs, and is cleared
-\ on every path out, so no task row keeps a context's address past its run.
+\ fd throws before CAPTURE-RESET forgets the last run; from the reset on,
+\ RUN-DONE keeps every throw. CHECK-PLACED also runs before CAPTURE opens the
+\ capture pipes, which could take a closed placed fd's number and hand the
+\ child a capture pipe in its place. RUNNING is cleared on every path out of a
+\ run, so no task row keeps a context's address past it.
 \ STORAGE CLASS. TASK-LOCAL.
 require src/lib/error.f
 require src/lib/memory.f

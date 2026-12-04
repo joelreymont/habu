@@ -10,12 +10,12 @@
 \ child calls setpgid(0, group) and the parent answers a pid only once a
 \ close-on-exec pipe reports the exec or its failure. A parent-side setpgid
 \ would race; the gate pool's reaper relies on this. The child's fds 0, 1 and 2
-\ are the fds a RAW word names; a negative one inherits the parent's fd of that
-\ number while it is open, close-on-exec or not, and the child gets no other
-\ descriptor. A forked child (src/lib/process-fork.f) copies every descriptor
-\ and keeps across exec those not marked close-on-exec: mark parent-only pipe
-\ and pty ends close-on-exec, or that child holds a writer and the parent never
-\ sees EOF. src/lib/fd-lock.f orders the mark against forks.
+\ are the fds a PROC-RAW word names; a negative one inherits the parent's fd
+\ of that number while it is open, close-on-exec or not, and the child gets no
+\ other descriptor. A forked child (src/lib/process-fork.f) copies every
+\ descriptor and keeps across exec those not marked close-on-exec: mark
+\ parent-only pipe and pty ends close-on-exec, or that child holds a writer and
+\ the parent never sees EOF. src/lib/fd-lock.f orders the mark against forks.
 \
 \ CAPTURE. A pipe, the null device or fcntl rejected before the child exists
 \ throws E-PROC-SPAWN; a read or poll that fails once it runs, E-PROC-OUTPUT.
@@ -50,7 +50,7 @@ s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor m
 s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY
 s" src/lib/span.f" required
 s" src/lib/ffi-abi.f" required
-s" src/lib/spawn.f" required                 \ PROCESS:request and PROCESS:SPAWN, the spawn every RAW word makes
+s" src/lib/spawn.f" required                 \ PROCESS:request and PROCESS:SPAWN, the spawn every PROC-RAW word makes
 
 \ pcap - a bounded capture's two output lengths: captured on a clean exit, failed
 \ on a nonzero completion with its code (a nonzero exit code or 128+signal, never
@@ -140,7 +140,6 @@ STRUCTURE capture DERIVE addr
   FIELD status n
   FIELD timed-out n
   FIELD cancel-fd n
-  FIELD raw-pid n
 ;STRUCTURE
 
 TASK:+USER CAPTURE capture
@@ -171,21 +170,16 @@ private
 public
 \ Borrowed, never read, duplicated or closed. CMD installs it after BEGIN.
 : CANCEL-FD ( -- ^n ) CAPTURE CAPTURE-CANCEL-FD ;
-: RAW-PID ( -- ^n ) CAPTURE CAPTURE-RAW-PID ;
 ;package
 
-\ The bodies the RAW spawn words run under catch. Each builds a HERMETIC PROCESS
-\ request, so the child's environment is only the rows it is given; a RAW word
-\ answers the pid, or the negated errno of a failed spawn. process-argv.f,
-\ process-env.f and process-cwd.f add the bodies for their shapes.
+\ The spawn of each shape: a HERMETIC request, so the child's environment is
+\ only the rows it is given; answers the pid.
 package PROC-RAW
 private
 
 CAST: >ROWS ( n -- ^^u8 )
 
 : ROWS ( ^a -- ^^u8 ) NULL-PTR - >ROWS ;
-
-: PID ( -- ^n ) PROCESS:RAW-PID ;
 
 : FD ( PROCESS:request n fd -- PROCESS:request ) {: child parent :}
    parent FD>N 0 >= if child >FD parent PROCESS:FD then ;
@@ -195,32 +189,21 @@ CAST: >ROWS ( n -- ^^u8 )
    1 outfd FD
    2 errfd FD ;
 
-: LAUNCH ( PROCESS:request fd fd fd -- )
-   STDIO PROCESS:SPAWN PID>N PID ! ;
+: LAUNCH ( PROCESS:request fd fd fd -- pid )
+   STDIO PROCESS:SPAWN ;
 
 public
 
-: ANSWER ( n -- pid ) {: rc :}
-   rc 0= if PID @ >PID exit then
-   rc E-PROC-SPAWN <> if rc throw then
-   PROCESS:ERRNO negate >PID ;
-
-: SPAWN ( ^u8 fd fd fd -- ^u8 fd fd fd )
+: SPAWN ( ^u8 fd fd fd -- pid )
    {: pathz:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   infd outfd errfd LAUNCH
-   pathz infd outfd errfd ;
+   infd outfd errfd LAUNCH ;
 
 ;package
 
 package PROCESS
 
 public
-: SPAWN-RAW ( ^u8 fd fd fd -- pid )
-   [: PROC-RAW:SPAWN ;] catch {: rc :}
-   drop drop drop drop
-   rc PROC-RAW:ANSWER ;
-
 : KILL-RAW ( pid n -- rc ) {: pid sig :}
    pid PID>N sig OS-PROCESS:KILL >RC ;
 
@@ -306,9 +289,7 @@ public
    rc 0 = if rc RESULT:OK else rc RESULT:ERR then ;
 
 : SPAWN-IO ( str fd fd fd -- pid ) {: s:str infd outfd errfd :}
-   s PATHZ infd outfd errfd SPAWN-RAW {: pid :}
-   pid PID>N 0 < if E-PROC-SPAWN throw then
-   pid ;
+   s PATHZ infd outfd errfd PROC-RAW:SPAWN ;
 
 : RUN-IO-RC ( str fd fd fd -- result<n,n> )
    SPAWN-IO WAIT STATUS>RC RC>RESULT ;
@@ -1081,7 +1062,7 @@ public
 
 private
 : SPAWN-CAPTURE ( ^u8 -- ) {: pathz:^ :}
-   [: pathz CAPTURE-NULL-INPUT OUT-W @ >FD ERR-W @ >FD SPAWN-RAW ;]
+   [: pathz CAPTURE-NULL-INPUT OUT-W @ >FD ERR-W @ >FD PROC-RAW:SPAWN ;]
    CAPTURE-ADOPT-SPAWN ;
 
 public
