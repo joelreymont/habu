@@ -34,9 +34,16 @@ public
       1+
    repeat drop OPTION:NONE ;
 
+private
+: SIGNIFICANT ( str -- str ) {: s:str :}   \ digits s holds after its leading zeros, at least one
+   0 begin s STR:LEN 1- over > if dup s STR:DATA + c@ ZERO <> 0= else FALSE then while
+      1+
+   repeat s STR:DATA over + s STR:LEN rot - >str ;
+public
+
 : PARSE-POS ( str -- option<n> ) {: s:str :}   \ SOME parsed nonnegative bounded i64, else NONE
    s DIGITS? 0= if OPTION:NONE exit then
-   s MAX-I64$ I64-DIGITS >str DIGITS<= 0= if OPTION:NONE exit then
+   s SIGNIFICANT MAX-I64$ I64-DIGITS >str DIGITS<= 0= if OPTION:NONE exit then
    0 0 begin s STR:LEN over > while
       swap BASE * over s STR:DATA + c@ DIGIT-VALUE + swap
       1+
@@ -44,7 +51,7 @@ public
 
 : PARSE-NEG ( str -- option<n> ) {: s:str :}   \ SOME parsed negative bounded i64, else NONE
    s DIGITS? 0= if OPTION:NONE exit then
-   s MIN-I64$ I64-DIGITS >str DIGITS<= 0= if OPTION:NONE exit then
+   s SIGNIFICANT MIN-I64$ I64-DIGITS >str DIGITS<= 0= if OPTION:NONE exit then
    0 0 begin s STR:LEN over > while
       swap BASE * over s STR:DATA + c@ DIGIT-VALUE - swap
       1+
