@@ -211,6 +211,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
 \ e's value over r: VALUE-OF's in r's scope over the substitution where it
 \ is native or has a spread, else a GENERIC binding of EXPRESSION-SQL's.
+\ Answers a binding of its own: VALUE-OF's may be in r's bindings.
 : VALUE-OVER ( ^plan ^relation n -- ^binding )
    {: plan r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
@@ -218,8 +219,10 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan e VALUE-SHAPE 0< 0= plan e VALUE-SPREAD? or
    if plan e VALUE-OF else NULL-PTR then {: o:^ :}
    outer plan PLAN-SCOPE !
-   o NULL-PTR <> if o exit then
    plan AL [type] binding ALLOC:NEW {: b:^ :}
+   o NULL-PTR <> if
+      b o TAKE o BINDING-ALWAYS @ b BINDING-ALWAYS ! b exit
+   then
    b -1 GENERIC plan r e EXPRESSION-SQL s" " SET-BINDING b ;
 
 \ Appends a binding of var to x, of o's value's shape and spread; o may
