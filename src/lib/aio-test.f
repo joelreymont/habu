@@ -7,6 +7,7 @@ require src/lib/error.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
 require src/lib/memory.f
@@ -194,8 +195,8 @@ TASK:MIN-STACK TASK:TASK FAN7
    w FD>N wcell ! ;
 
 : PIPE-CLOSE ( ^n ^n -- ) {: rcell:^ wcell:^ :}
-   rcell @ close-rc drop
-   wcell @ close-rc drop
+   rcell @ OS-FILE:CLOSE
+   wcell @ OS-FILE:CLOSE
    0 rcell !
    0 wcell ! ;
 
@@ -467,7 +468,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 \ The lowest descriptor number free: every one below it is open.
 : LOWEST-FREE ( -- n )
    0 F-DUPFD 0 fcntl {: fd:n :}
-   fd close-rc drop
+   fd OS-FILE:CLOSE
    fd ;
 
 : STARVE-POLL ( -- )
@@ -751,8 +752,8 @@ TASK:MIN-STACK TASK:TASK FAN7
    then
    rbuf rcap MEM:RELEASE-BYTES
    sbuf scap MEM:RELEASE-BYTES
-   new-peer close-rc drop
-   old-peer close-rc drop
+   new-peer OS-FILE:CLOSE
+   old-peer OS-FILE:CLOSE
    XC @ TCP4:CLOSE STATUS-OK
    XL @ TCP4:CLOSE-LISTENER STATUS-OK
    P-R P-W PIPE-CLOSE ;
@@ -778,8 +779,8 @@ TASK:MIN-STACK TASK:TASK FAN7
    s" the closed socket's POLL ends cancelled" T-LABEL
    t1 AWAIT>N MARK-CANCELLED T=
    T-LABEL-CLEAR
-   new-peer close-rc drop
-   old-peer close-rc drop
+   new-peer OS-FILE:CLOSE
+   old-peer OS-FILE:CLOSE
    XC @ TCP4:CLOSE STATUS-OK
    XL @ TCP4:CLOSE-LISTENER STATUS-OK ;
 
@@ -825,7 +826,7 @@ TASK:MIN-STACK TASK:TASK FAN7
    XL @ TCP4:LISTENER-FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N {: got:n :}
    got 0 > TTRUE
    got 0 > if
-      ACCEPT-FD close-rc drop
+      ACCEPT-FD OS-FILE:CLOSE
    then
    XC @ TCP4:CLOSE STATUS-OK
    XL @ TCP4:CLOSE-LISTENER STATUS-OK
@@ -865,7 +866,7 @@ TASK:MIN-STACK TASK:TASK FAN7
    rd AIO-TEST:ARMED? TTRUE
    peer POKE
    rd AWAIT>N AIO:READABLE T=
-   peer close-rc drop
+   peer OS-FILE:CLOSE
    XC @ TCP4:CLOSE STATUS-OK
    XL @ TCP4:CLOSE-LISTENER STATUS-OK ;
 

@@ -1550,6 +1550,8 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    RES$ S\" {\qservice\q:\qhttp-test\q}" T$= ;
 
 
+\ Off on Windows: it reads the resident set through /bin/ps.
+HB-TARGET-WINDOWS? 0= [if]
 \ This process's resident set in KiB, as ps reports it on macOS and Linux;
 \ ru_maxrss is a peak and never shows memory given back.
 : PS-RSS ( CMD:command -- n CMD:command )
@@ -1581,6 +1583,10 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    status 200 T=
    got HUGE-ANSWER-BYTES T=
    after before - RSS-SLACK-KIB < TTRUE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: HUGE-JSON-CASE ( -- ) ;
+[then]
 
 
 \ Response header lines past 2 KiB, and a head past 4 KiB, are sent whole,

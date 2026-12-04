@@ -33,7 +33,7 @@ require src/lib/net/ws.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/date.f
-require src/lib/ffi-abi.f
+require src/lib/os-file.f
 require src/lib/fmt.f
 require src/lib/adt/result.f
 
@@ -1688,7 +1688,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    STRAYS 0 ?do STRAY$ FS:OPEN-APPEND-FD i STRAY-FD ! loop
    [: SEND-STALE ;] E-WS-CLOSED TTHROWSQ
    STRAY$ FS:FILE-SIZE 0 T=
-   STRAYS 0 ?do i STRAY-FD @ close-rc drop loop
+   STRAYS 0 ?do i STRAY-FD @ OS-FILE:CLOSE loop
    STRAY$ FS:REMOVE-FILE ;
 
 \ With one idle socket open, WS:STOP returns once WS's task has given
