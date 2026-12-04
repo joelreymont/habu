@@ -484,3 +484,55 @@ One mutant, a copy of `VerifyLanes.tla` whose failed starts end RUN FAILED
 before it joins the started lanes, must fail: it violates EndsJoined. A
 second mutant, a copy whose `Skip` is also enabled for an "added" lane, must
 fail: it violates Collected.
+
+## PgRegistry
+
+`PgRegistry.tla` models PG's connection and result tables (`src/lib/pg.f`) as
+tasks claim, open, look up, finish and retire their rows; the two tables have
+one shape, so a row stands for a row of either, and `tab` says which table
+claimed it. A table is a run of segment cells, segment s holding
+ROWS_FIRST·2^s rows; a claim scans every installed segment, CASes the first
+free row's live, and maps and installs a segment by atomic-cas when it finds
+the cell empty, the loser freeing its own; past the last segment it throws
+E-CAPACITY, the end of the handle's row space. An open stores the owner, then
+the row's next generation, then a result's connection; a retire stores the
+exchange closed, the connection NoConn and the next generation, then frees
+live, unless the generation passed GMAX, which leaves the row spent. A result
+claimed and never filled is released with its generation kept. Lookups take
+any handle up to GMAX, forged ones included: CONN-SLOT's reads of live,
+generation and owner, each a step, after the handle's even-generation test and
+ROW-ADDR's read of the segment cell; NAMED-SLOT's reads are the first two.
+CLOSE's FINISH-SLOT scans the result rows, reading live and then the
+connection. It proves that no atomic-cas wins a row another task holds
+(OneClaimer); that an installed segment stays installed (RowsStay); that a
+row's generation is odd exactly while it is open (OddIsOpen); that no open
+hands out a generation the row handed out before (HandleNamesOne); that
+CONN-SLOT accepts a handle only for the task holding its row open with its
+generation (AcceptOwn) and no lookup accepts an even or spent generation
+(AcceptOdd); that every claimed row's exchange reads `closed` (ClaimedClosed),
+the premise Pg.tla's Claim takes; that FINISH-SLOT retires only its own task's
+filled results of the connection it closes (FinishOwn); that no step reads a
+row of a segment not installed (MappedReads); and that every claim ends
+(ClaimEnds). A claim's steps are weakly fair; a task's other steps are not.
+The header says why one atomic step per atomic-cas, release store or acquire
+load is sound on arm64 and x86-64, and which steps join. A scoped result's
+detach and CANCEL's use of the row NAMED-SLOT answers are left out. The bounds
+are two tasks, ROWS_FIRST = 1 and SEGMENTS = 2, three rows, and GMAX = 3, so a
+row opened twice is spent: 1,946,907 distinct states in 2 min 58 s on neubau
+with four workers.
+
+Check it from the repository root:
+
+```sh
+~/.agents/bin/tlc-neubau spec PgRegistry.cfg PgRegistry.tla -workers 4
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a copy of `PgRegistry.tla` with one change, must fail:
+an open storing the generation before the owner violates AcceptOwn, a task
+accepting its own handle on a row another task is opening; a fresh segment
+whose rows' connection is 0, not NoConn, violates FinishOwn, a close retiring
+a result row another task has claimed and not filled; a retire storing
+generation 0, not the next, violates HandleNamesOne, the row's next open
+handing out generation 1 again.
