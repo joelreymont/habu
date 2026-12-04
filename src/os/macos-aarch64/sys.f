@@ -59,6 +59,7 @@ $5A  constant NR-DUP2
 $5C  constant NR-FCNTL
 $53  constant NR-SETITIMER
 $C2  constant NR-GETRLIMIT
+2    constant RLIMIT-DATA
 3    constant RLIMIT-STACK
 $7FFFFFFFFFFFFFFF constant RLIM-INFINITY
 $35  constant NR-SIGALTSTACK
@@ -86,6 +87,7 @@ $1   constant NR-EXIT-GROUP
 -1   constant NR-CLOSE-RANGE
 -1   constant NR-MREMAP
 -1   constant NR-CLOCK-GETTIME
+-1   constant NR-PRLIMIT64
 \ Linux's CLOCK_REALTIME and mremap flags, which only the Linux emitters name.
 0    constant CLOCK-REALTIME
 $1   constant MREMAP-MAYMOVE
