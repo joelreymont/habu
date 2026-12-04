@@ -33,6 +33,11 @@ Application-specific policy and model workflows stay out of the language core.
 - The test suite, the convergence check and a feature's review run once,
   before the install, never per change; a rebase over changes to `.dots/` alone
   reruns nothing.
+- A change to what Habu gives another repository to save or read, such as
+  the model call record Zen stores, is installed only once the change that
+  reads it is on that repository's main; its author lands the reader first.
+  Zen refuses a record member it does not read, so a Habu installed ahead of
+  its reader fails every model call Zen records.
 - No language feature is removed without Joel's consent.
 - There are no runtime checks: check things statically as much as possible.
   Code instrumented with bounds and other checks may be generated on demand,
