@@ -13,15 +13,30 @@
 \ holds it, and gives back what it does not use when that is at least
 \ MIN-BLOCK. A region is REGION-BYTES, or as many 64 KiB pages as a larger
 \ request takes.
-\ STORAGE CLASS. PROCESS-WIDE: one spin lock guards the lists, and a region is
-\ mapped and unmapped outside it; the lists and the lock are scratch, so a save
-\ holds an empty heap. CALLER-OWNED: the caller frees each block it takes.
+\
+\ Each DATA region, main's and each task's, takes from a heap of its own: a
+\ record of lists in a 64 KiB mapping of its own, never unmapped, which the
+\ region's band cell names from its first take. The take claims an unheld
+\ record from a table of SLOTS records, else maps one into the next empty
+\ slot; RELEASE gives it up with its lists, for the next claimer. A block's
+\ size cell carries its heap's index in the table above INDEX-SHIFT, every
+\ block of a region the index of the heap that mapped it, so a free or refit
+\ works on the block's own heap, whichever region runs it.
+\ STORAGE CLASS. PROCESS-WIDE: one spin lock guards every heap's lists, and a
+\ region is mapped and unmapped outside it. The table's cell and the lock are
+\ header cells of main's region, 0 in a built image as the band cell is, so a
+\ save holds no heap. A build's in-process copy of this file shares the table,
+\ the lock and the records with the engine running it, so their layouts change
+\ only through a staged landing.
+\ CALLER-OWNED: the caller frees each block it takes.
 
 package BLOCK-HEAP
 private
+EXPORT BOOT:data-base
 
 \ prev is the block before it, NULL for the first; size its payload bytes,
-\ FREE-BIT or'ed in; next-free and prev-free its links, in the payload.
+\ FREE-BIT and the heap's index or'ed in; next-free and prev-free its links,
+\ in the payload.
 STRUCTURE block DERIVE addr
    FIELD prev ^block
    FIELD size n
@@ -51,14 +66,44 @@ HB-TARGET-WASM? 0= [if] 47 constant MOST-BITS [then]
 SL-COUNT GRAIN * constant SMALL     \ below it, classes are GRAIN apart
 MOST-BITS 6 - constant FL-COUNT     \ classes up to MOST rounded up
 
-FL-COUNT SL-COUNT * TYPED-BUFFER HEADS ^block SCRATCH-ONLY
-FL-COUNT TYPED-BUFFER SL-MAPS n SCRATCH-ONLY   \ per first level, the lists not empty
-TYPED-VARIABLE FL-MAP n SCRATCH-ONLY            \ the first levels not empty
-TYPED-VARIABLE KEPT ^block SCRATCH-ONLY         \ the empty region the lists keep, or NULL
-SCRATCH-VARIABLE MUTEX
+\ A size cell's bits from INDEX-SHIFT up hold its heap's index, above every
+\ size MOST admits.
+48 constant INDEX-SHIFT
+1 64 INDEX-SHIFT - lshift constant SLOTS
+SLOTS 1- INDEX-SHIFT lshift constant INDEX-MASK
+INDEX-MASK GRAIN 1- or invert constant SIZE-MASK
 
-: LOCK ( -- ) begin 0 1 MUTEX atomic-cas 0= until ;
-: UNLOCK ( -- ) 0 MUTEX atomic! ;
+FL-COUNT SL-COUNT * cells constant HEADS-BYTES
+FL-COUNT cells constant MAPS-BYTES
+$10000 constant RECORD-BYTES
+SLOTS cells constant TABLE-BYTES
+
+0 constant UNHELD
+1 constant HELD
+
+\ heads is each class's first free block, sl-maps per first level the lists
+\ not empty, fl-map the first levels not empty, kept the empty region the
+\ lists keep or NULL, index the record's slot, claim UNHELD or HELD.
+STRUCTURE heap DERIVE addr
+   FIELD fl-map n
+   FIELD kept ^block
+   FIELD index n
+   FIELD claim n
+   BUFFER heads HEADS-BYTES
+   BUFFER sl-maps MAPS-BYTES
+;STRUCTURE
+
+CAST: >HEAP ( ^u8 -- ^heap )
+CAST: >LINKS ( ^u8 -- ^^block )
+CAST: >SLOTS ( ^u8 -- ^^heap )
+CAST: >BAND ( ^u8 -- ^^heap )
+CAST: >TABLE ( ^u8 -- ^^^heap )
+
+: TABLE ( -- ^^^heap ) BOOT:MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
+: MUTEX ( -- ^n ) BOOT:MAIN-REGION BLOCK-HEAP-ABI:MUTEX-CELL + cell-view ;
+
+: LOCK ( ^n -- ) begin dup 0 1 rot atomic-cas 0= until drop ;
+: UNLOCK ( ^n -- ) 0 swap atomic! ;
 
 
 : YES ( -- bool ) 0 0= ;
@@ -67,14 +112,31 @@ SCRATCH-VARIABLE MUTEX
 \ The highest set bit of a nonzero n.
 : LOG2 ( n -- n ) leading-zeros 63 swap - ;
 
-: SIZE-OF ( ^block -- n ) BLOCK-SIZE @ GRAIN negate and ;
+: SIZE-OF ( ^block -- n ) BLOCK-SIZE @ SIZE-MASK and ;
 : FREE? ( ^block -- bool ) BLOCK-SIZE @ FREE-BIT and 0 <> ;
 : PAYLOAD ( ^block -- ^u8 ) BLOCK> HEAD + ;
 : OWNER ( ^u8 -- ^block ) HEAD - >BLOCK ;
 : NEXT ( ^block -- ^block ) dup PAYLOAD swap SIZE-OF + >BLOCK ;
 : END? ( ^block -- bool ) BLOCK-SIZE @ 0= ;
+: TAG ( ^block -- n ) BLOCK-SIZE @ INDEX-MASK and ;
+
+\ Stores a size, FREE-BIT or'ed in or not, keeping the block's index.
+: SIZE! ( n ^block -- )
+   {: v:n b:^ :}
+   b TAG v or b BLOCK-SIZE ! ;
 
 : ROUND ( n -- n ) GRAIN 1- + GRAIN negate and GRAIN max ;
+
+: SLOT ( ^^heap n -- ^^heap ) cells + ;
+
+: HEADS ( ^heap n -- ^^block )
+   cells swap HEAP-HEADS span> drop + >LINKS ;
+
+: SL-MAPS ( ^heap n -- ^n )
+   cells swap HEAP-SL-MAPS span> drop + cell-view ;
+
+: HEAP-OF ( ^block -- ^heap )
+   BLOCK-SIZE @ INDEX-SHIFT rshift  TABLE @ swap SLOT @ ;
 
 
 \ The class of a size: its first level and its list's index.
@@ -94,59 +156,70 @@ SCRATCH-VARIABLE MUTEX
    len  1 len LOG2 SL-BITS - lshift 1- + ;
 
 
-: INSERT ( ^block -- )
-   {: b:^ :}
+: INSERT ( ^heap ^block -- )
+   {: h:^ b:^ :}
    b SIZE-OF CLASS {: fl:n idx:n :}
-   idx HEADS @ {: head:^ :}
+   h idx HEADS {: cell:^ :}
+   cell @ {: head:^ :}
    head b BLOCK-NEXT-FREE !
    NULL-PTR b BLOCK-PREV-FREE !
    head NULL-PTR <> if b head BLOCK-PREV-FREE ! then
-   b idx HEADS !
-   fl SL-MAPS @  1 idx fl SL-COUNT * - lshift or  fl SL-MAPS !
-   FL-MAP @  1 fl lshift or  FL-MAP ! ;
+   b cell !
+   h fl SL-MAPS {: map:^ :}
+   map @  1 idx fl SL-COUNT * - lshift or  map !
+   h HEAP-FL-MAP @  1 fl lshift or  h HEAP-FL-MAP ! ;
 
 
-: REMOVE ( ^block -- )
-   {: b:^ :}
-   b KEPT @ = if NULL-PTR KEPT ! then
+: REMOVE ( ^heap ^block -- )
+   {: h:^ b:^ :}
+   b h HEAP-KEPT @ = if NULL-PTR h HEAP-KEPT ! then
    b SIZE-OF CLASS {: fl:n idx:n :}
    b BLOCK-NEXT-FREE @ {: next:^ :}
    b BLOCK-PREV-FREE @ {: prev:^ :}
    next NULL-PTR <> if prev next BLOCK-PREV-FREE ! then
    prev NULL-PTR <> if next prev BLOCK-NEXT-FREE ! exit then
-   next idx HEADS !
+   next h idx HEADS !
    next NULL-PTR <> if exit then
-   fl SL-MAPS @  1 idx fl SL-COUNT * - lshift invert and  dup fl SL-MAPS !
-   0= if FL-MAP @  1 fl lshift invert and  FL-MAP ! then ;
+   h fl SL-MAPS {: map:^ :}
+   map @  1 idx fl SL-COUNT * - lshift invert and  dup map !
+   0= if h HEAP-FL-MAP @  1 fl lshift invert and  h HEAP-FL-MAP ! then ;
 
 
 \ The first block on the lists from the size's own class up when the size sits
 \ on a class boundary, else from the next class up; NULL when none.
-: FIND ( n -- ^block )
-   CLASS-UP CLASS {: fl:n idx:n :}
-   fl SL-MAPS @  -1 idx fl SL-COUNT * - lshift and {: here:n :}
+: FIND ( ^heap n -- ^block )
+   {: h:^ len:n :}
+   len CLASS-UP CLASS {: fl:n idx:n :}
+   h fl SL-MAPS @  -1 idx fl SL-COUNT * - lshift and {: here:n :}
    here 0 <> if
-      fl SL-COUNT * here trailing-zeros + HEADS @ exit
+      h  fl SL-COUNT * here trailing-zeros +  HEADS @ exit
    then
-   FL-MAP @  -1 fl 1+ lshift and {: above:n :}
+   h HEAP-FL-MAP @  -1 fl 1+ lshift and {: above:n :}
    above 0= if NULL-PTR exit then
    above trailing-zeros {: up:n :}
-   up SL-COUNT *  up SL-MAPS @ trailing-zeros + HEADS @ ;
+   h  up SL-COUNT *  h up SL-MAPS @ trailing-zeros +  HEADS @ ;
 
 
 : REGION-OF ( ^block -- n ) SIZE-OF HEAD 2 * + ;
 
 
-\ A region holding a size, as one used block before its end header; mapped
-\ outside the lock, so a rejected map throws with the lock free.
-: MAP-REGION ( n -- ^block )
-   {: len:n :}
+: UNMAP ( ^u8 n -- )
+   munmap 0< if
+      s" block heap: unmapping this process's own mapping failed"
+      EXIT-STATUS:SYSTEM die
+   then ;
+
+
+\ A region of a heap holding a size, as one used block before its end header;
+\ mapped outside the lock, so a rejected map throws with the lock free.
+: MAP-REGION ( ^heap n -- ^block )
+   {: h:^ len:n :}
    len HEAD 2 * + PAGE-MASK + PAGE-MASK invert and  REGION-BYTES max {: bytes:n :}
    bytes map-anon 0< if
       drop bytes s" a heap block" REJECTION:MAP-PASS
    then >BLOCK {: b:^ :}
    NULL-PTR b BLOCK-PREV !
-   bytes HEAD 2 * - b BLOCK-SIZE !
+   bytes HEAD 2 * -  h HEAP-INDEX @ INDEX-SHIFT lshift or  b BLOCK-SIZE !
    b NEXT {: end:^ :}
    b end BLOCK-PREV !
    0 end BLOCK-SIZE !
@@ -156,58 +229,126 @@ SCRATCH-VARIABLE MUTEX
 \ A region that is one free block again, unmapped outside the lock.
 : UNMAP-REGION ( ^block -- )
    {: b:^ :}
-   b BLOCK>  b REGION-OF  munmap 0< if
-      s" block heap: unmapping this process's own mapping failed"
-      EXIT-STATUS:SYSTEM die
-   then ;
+   b BLOCK>  b REGION-OF  UNMAP ;
 
 
 \ Marks a block free and merges it with each free neighbour; answers the
 \ merged block, on no list.
-: MERGE ( ^block -- ^block )
-   {: b:^ :}
+: MERGE ( ^heap ^block -- ^block )
+   {: h:^ b:^ :}
    b NEXT {: next:^ :}
    next FREE? if
-      next REMOVE
-      b SIZE-OF HEAD + next SIZE-OF + b BLOCK-SIZE !
+      h next REMOVE
+      b SIZE-OF HEAD + next SIZE-OF + b SIZE!
       b b NEXT BLOCK-PREV !
    then
    b BLOCK-PREV @ {: prev:^ :}
    prev NULL-PTR <> if prev FREE? if
-      prev REMOVE
-      prev SIZE-OF HEAD + b SIZE-OF + prev BLOCK-SIZE !
+      h prev REMOVE
+      prev SIZE-OF HEAD + b SIZE-OF + prev SIZE!
       prev prev NEXT BLOCK-PREV !
-      prev SIZE-OF FREE-BIT or prev BLOCK-SIZE !
+      prev SIZE-OF FREE-BIT or prev SIZE!
       prev exit
    then then
-   b SIZE-OF FREE-BIT or b BLOCK-SIZE !
+   b SIZE-OF FREE-BIT or b SIZE!
    b ;
 
 
 \ Cuts a used block to a size, listing a remainder of at least MIN-BLOCK; the
 \ remainder follows the block, so it is never a whole region.
-: TRIM ( ^block n -- )
-   {: b:^ len:n :}
+: TRIM ( ^heap ^block n -- )
+   {: h:^ b:^ len:n :}
    b SIZE-OF len - {: spare:n :}
    spare MIN-BLOCK < if exit then
    b PAYLOAD len + >BLOCK {: rest:^ :}
    b rest BLOCK-PREV !
-   spare HEAD - rest BLOCK-SIZE !
-   len b BLOCK-SIZE !
+   spare HEAD -  b TAG or  rest BLOCK-SIZE !
+   len b SIZE!
    rest rest NEXT BLOCK-PREV !
-   rest MERGE INSERT ;
+   h  h rest MERGE  INSERT ;
 
 
 : CHECK ( n -- ) {: len:n :}
    len MOST > if len s" a heap block" REJECTION:MAP-PASS then ;
 
 
-\ Whether a free block is the whole region the lists keep: the first region of
-\ REGION-BYTES emptied while none is kept.
-: KEEP? ( ^block -- bool )
-   {: b:^ :}
-   b REGION-OF REGION-BYTES =  KEPT @ NULL-PTR =  and
-   dup if b KEPT ! then ;
+\ Whether a free block is the whole region its heap's lists keep: the first
+\ region of REGION-BYTES emptied while none is kept.
+: KEEP? ( ^heap ^block -- bool )
+   {: h:^ b:^ :}
+   b REGION-OF REGION-BYTES =  h HEAP-KEPT @ NULL-PTR =  and
+   dup if b h HEAP-KEPT ! then ;
+
+
+\ The table, mapped by the first take; a racing loser unmaps its own.
+: TABLE@ ( -- ^^heap )
+   TABLE atomic@ {: t:^ :}
+   t NULL-PTR <> if t exit then
+   TABLE-BYTES map-anon 0< if
+      drop TABLE-BYTES s" a heap table" REJECTION:MAP-PASS
+   then >SLOTS {: mine:^ :}
+   NULL-PTR mine TABLE atomic-cas {: was:^ :}
+   was NULL-PTR = if mine exit then
+   mine byte-view TABLE-BYTES UNMAP
+   was ;
+
+
+\ Whether the claim moved a record from UNHELD to HELD.
+: CLAIM? ( ^heap -- bool ) UNHELD HELD rot HEAP-CLAIM atomic-cas UNHELD = ;
+
+\ A record the scan claimed, else NULL and the first empty slot: records are
+\ published in slot order, so the held slots are a prefix.
+: SCAN ( ^^heap -- ^heap n )
+   {: t:^ :}
+   SLOTS 0 ?do
+      t i SLOT atomic@
+      dup NULL-PTR = if i unloop exit then
+      dup CLAIM? if i unloop exit then
+      drop
+   loop
+   NULL-PTR SLOTS ;
+
+\ Whether a held record went into the first empty slot from one on; its
+\ index is the slot.
+: PUBLISH ( ^^heap ^heap n -- bool )
+   {: t:^ h:^ from:n :}
+   SLOTS from ?do
+      i h HEAP-INDEX !
+      NULL-PTR h t i SLOT atomic-cas NULL-PTR = if YES unloop exit then
+   loop
+   NO ;
+
+\ A held record, mapped outside the lock.
+: NEW-RECORD ( -- ^heap )
+   RECORD-BYTES map-anon 0< if
+      drop RECORD-BYTES s" a heap record" REJECTION:MAP-PASS
+   then >HEAP {: h:^ :}
+   HELD h HEAP-CLAIM !
+   h ;
+
+\ A record for a take of n bytes: an unheld one claimed, else a new one;
+\ with every slot held, rejected as a failed mapping is.
+: CLAIM ( n -- ^heap )
+   {: len:n :}
+   TABLE@ {: t:^ :}
+   t SCAN {: found:^ from:n :}
+   found NULL-PTR <> if found exit then
+   from SLOTS < if
+      NEW-RECORD {: h:^ :}
+      t h from PUBLISH if h exit then
+      h byte-view RECORD-BYTES UNMAP
+   then
+   len s" a heap block" REJECTION:MAP-PASS ;
+
+: BAND ( ^u8 -- ^^heap ) BLOCK-HEAP-ABI:HEAP-OFF + >BAND ;
+
+\ The running region's heap, claimed by its first take of n bytes.
+: OWN ( n -- ^heap )
+   {: len:n :}
+   data-base BYTE-VIEW BAND {: cell:^ :}
+   cell @ {: h:^ :}
+   h NULL-PTR <> if h exit then
+   len CLAIM dup cell ! ;
 
 public
 
@@ -217,20 +358,22 @@ public
    {: len:n :}
    len CHECK
    len ROUND {: want:n :}
-   LOCK
-   want FIND {: found:^ :}
+   len OWN {: h:^ :}
+   MUTEX {: m:^ :}
+   m LOCK
+   h want FIND {: found:^ :}
    found NULL-PTR <> if
-      found REMOVE
-      found SIZE-OF found BLOCK-SIZE !
-      found want TRIM
-      UNLOCK
+      h found REMOVE
+      found SIZE-OF found SIZE!
+      h found want TRIM
+      m UNLOCK
       found PAYLOAD {: p:^ :}
       p len >span ARENA-ZERO
       p exit
    then
-   UNLOCK
-   want MAP-REGION {: b:^ :}
-   LOCK  b want TRIM  UNLOCK
+   m UNLOCK
+   h want MAP-REGION {: b:^ :}
+   m LOCK  h b want TRIM  m UNLOCK
    b PAYLOAD ;
 
 
@@ -240,38 +383,59 @@ public
    {: p:^ old:n new:n :}
    new MOST > if NO exit then
    p OWNER {: b:^ :}
+   b HEAP-OF {: h:^ :}
    new ROUND {: want:n :}
-   LOCK
+   MUTEX {: m:^ :}
+   m LOCK
    b NEXT {: next:^ :}
    want b SIZE-OF > next FREE? and if
       b SIZE-OF HEAD + next SIZE-OF + want >= if
-         next REMOVE
-         b SIZE-OF HEAD + next SIZE-OF + b BLOCK-SIZE !
+         h next REMOVE
+         b SIZE-OF HEAD + next SIZE-OF + b SIZE!
          b b NEXT BLOCK-PREV !
       then
    then
-   want b SIZE-OF > if UNLOCK NO exit then
-   b want TRIM
-   UNLOCK
+   want b SIZE-OF > if m UNLOCK NO exit then
+   h b want TRIM
+   m UNLOCK
    new old > if p old + new old - >span ARENA-ZERO then
    YES ;
 
 
 : FREE ( ^u8 -- )
    OWNER {: u:^ :}
-   LOCK
-   u MERGE {: b:^ :}
+   u HEAP-OF {: h:^ :}
+   MUTEX {: m:^ :}
+   m LOCK
+   h u MERGE {: b:^ :}
    b BLOCK-PREV @ NULL-PTR =  b NEXT END?  and if
-      b KEEP? 0= if UNLOCK b UNMAP-REGION exit then
+      h b KEEP? 0= if m UNLOCK b UNMAP-REGION exit then
    then
-   b INSERT
-   UNLOCK ;
+   h b INSERT
+   m UNLOCK ;
+
+
+\ Gives up the heap of the region at the base, if it has one: its kept region
+\ is unmapped and its record left unheld, its lists for the next claimer.
+: RELEASE ( ^u8 -- )
+   BAND {: cell:^ :}
+   cell @ {: h:^ :}
+   h NULL-PTR = if exit then
+   NULL-PTR cell !
+   MUTEX {: m:^ :}
+   m LOCK
+   h HEAP-KEPT @ {: kept:^ :}
+   kept NULL-PTR <> if h kept REMOVE then
+   UNHELD h HEAP-CLAIM atomic!
+   m UNLOCK
+   kept NULL-PTR <> if kept UNMAP-REGION then ;
 
 
 \ Runs the quotation with the lock held, so a fork lands before or after it,
 \ never inside. Parent and child each unlock their own copy.
 : ACROSS-FORK ( [ -- n ] -- n )
-   LOCK [: UNLOCK ;] finally ;
+   MUTEX {: m:^ :}
+   m LOCK [: m UNLOCK ;] finally ;
 
 seal-package
 ;package

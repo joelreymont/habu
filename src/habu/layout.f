@@ -1063,6 +1063,20 @@ START constant REQ-OFF
 REQ-OFF 2 cells + constant REM-OFF
 ;package
 
+\ BLOCK-HEAP-ABI is src/core/block-heap.f's per-region cell: the region's heap
+\ record, 0 until the region's first take. TABLE-CELL and MUTEX-CELL are header
+\ cells only main's region uses: the heap table's address, 0 until the first
+\ take, and the lock.
+package BLOCK-HEAP-ABI
+public
+1 cells constant BYTES
+OS-TASK-ABI:END constant START
+START BYTES + constant END
+START constant HEAP-OFF
+$3CA0 constant TABLE-CELL
+$3CA8 constant MUTEX-CELL
+;package
+
 \ FS-PATH-ABI is the FS library's per-task path slots: one block, no band, so
 \ no DATA offset grows with PATH-CAP. Offsets are from the block's base.
 package FS-PATH-ABI

@@ -170,6 +170,8 @@ create TAB
    TASK-TCB-CELL                      1 cells                 CLAIM TASK-TCB-CELL
    TASKS-LIVE-CELL                    1 cells                 CLAIM TASKS-LIVE-CELL
    HIDXP-CELL                         1 cells                 CLAIM HIDXP-CELL
+   BLOCK-HEAP-ABI:TABLE-CELL          1 cells                 CLAIM BLOCK-HEAP-TABLE-CELL
+   BLOCK-HEAP-ABI:MUTEX-CELL          1 cells                 CLAIM BLOCK-HEAP-MUTEX-CELL
    BOOT:USER-END                      1 cells                 CLAIM BOOT-USER-END
    UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL
    CB-XDS                             CB-BAND-BYTES           CLAIM CALLBACK-BAND
@@ -192,6 +194,7 @@ create TAB
    FS-ABI:START                       FS-ABI:BYTES            CLAIM FS-ABI
    REASON-ABI:START                   REASON-ABI:BYTES        CLAIM REASON-ABI
    OS-TASK-ABI:START                  OS-TASK-ABI:BYTES       CLAIM OS-TASK-ABI
+   BLOCK-HEAP-ABI:START               BLOCK-HEAP-ABI:BYTES    CLAIM BLOCK-HEAP-ABI
    FMT-ABI:START                      FMT-ABI:BYTES           CLAIM FMT-ABI
    STRING-ABI:START                   STRING-ABI:BYTES        CLAIM STRING-ABI
    PD-TABLE-OFF                       PD-TABLE-END PD-TABLE-OFF -  CLAIM PD-TABLE

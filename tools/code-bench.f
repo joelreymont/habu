@@ -9,7 +9,7 @@
 \ `heap` times a 64-byte BLOCK-HEAP pair split off a region's free remainder,
 \ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
 \ between used blocks; the bar heap <= libc is judged on `heap`. The task rows
-\ run under the same plug, so a task with no heap of its own splits too.
+\ time `heap`'s path on each task's own heap.
 
 require src/lib/time-cpu.f
 require src/lib/array.f
@@ -309,13 +309,16 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    begin READY atomic@ want < while TASK:PAUSE repeat
    1 START atomic! ;
 
-\ A task's 64-byte pairs: their sum into the cell it is given, its thread
-\ CPU time answered.
+\ A task's 64-byte pairs beside a held block, so no pair empties the region;
+\ their sum into the cell it is given, its thread CPU time answered.
 : PAIRS-TASK ( ^n -- ) {: sum:^ :}
+   SMALL-BYTES BLOCK-HEAP:TAKE {: held:^ :}
    GATE
    TIME:THREAD-CPU-NS {: t0 :}
    SMALL-BYTES HEAP-REPS HEAP-PAIRS
-   TIME:THREAD-CPU-NS t0 - TASK:RETURN
+   TIME:THREAD-CPU-NS t0 -
+   held BLOCK-HEAP:FREE
+   TASK:RETURN
    sum ! ;
 
 : BATCH-AT ( n n -- ^^u8 ) {: b k :}
@@ -469,20 +472,18 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
 \ A task's sample is the thread CPU it answered, timed on its own thread.
 : TIME-HEAP-TASK ( n -- ) {: run :}
-   PLUG CLOSE-GATE
+   CLOSE-GATE
    0 WORKER-A START-PAIRS
    1 OPEN-GATE
    WORKER-A JOINED HEAP-TASK-ROW run SAMPLE !
-   UNPLUG
    0 SUMS @ SINK !
    HEAP-TASK-ROW run KEEP ;
 : TIME-HEAP-TASKS ( n -- ) {: run :}
-   PLUG CLOSE-GATE
+   CLOSE-GATE
    0 WORKER-A START-PAIRS  1 WORKER-B START-PAIRS
    2 WORKER-C START-PAIRS  3 WORKER-D START-PAIRS
    TASKS-N OPEN-GATE
    JOIN-ALL HEAP-TASKS-ROW run SAMPLE !
-   UNPLUG
    SUM-ALL SINK !
    HEAP-TASKS-ROW run KEEP ;
 : TIME-HEAP-ACROSS ( n -- ) {: run :}
