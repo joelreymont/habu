@@ -1096,11 +1096,12 @@ TMP-OFF TMP-BYTES + 7 + 8 / 8 * constant BYTES     \ the next block starts on a 
 \ each call's buffers at offsets from its base, each on a cell but WIDE-B.
 package OS-FILE-ABI
 public
-\ Each WTF-8 byte makes at most one UTF-16 unit, so a path of PATH-CAP bytes
-\ and its NUL fit.
-PATH-CAP 1 + constant WIDE-UNITS
+\ The UTF-16 units of the longest Windows path, plus its NUL: PATH-CAP holds 3
+\ bytes per unit.
+PATH-CAP 3 / 1+ constant WIDE-UNITS
 32 constant OVL-BYTES                   \ OVERLAPPED
-4096 constant DIR-BYTES
+\ A full path of WIDE-UNITS behind 8 units of room for `\\?\UNC\`.
+WIDE-UNITS 8 + 2 * constant DIR-BYTES
 64 constant MAX-WAIT                    \ MAXIMUM_WAIT_OBJECTS
 52 constant INFO-BYTES                  \ BY_HANDLE_FILE_INFORMATION
 40 constant BASIC-BYTES                 \ FILE_BASIC_INFO
@@ -1120,7 +1121,7 @@ EVENTS-OFF MAX-WAIT cells + constant PENDING-OFF
 PENDING-OFF MAX-WAIT cells + constant IO-OVL-OFF
 IO-OVL-OFF OVL-BYTES + constant OVL-OFF
 OVL-OFF OVL-BYTES + constant DIR-BLOCK-OFF
-DIR-BLOCK-OFF DIR-BYTES + constant INFO-OFF
+DIR-BLOCK-OFF DIR-BYTES + 7 + 8 / 8 * constant INFO-OFF
 INFO-OFF INFO-BYTES + 7 + 8 / 8 * constant BASIC-OFF
 BASIC-OFF BASIC-BYTES + constant END-OF-FILE-OFF
 END-OF-FILE-OFF END-OF-FILE-BYTES + constant TAG-OFF

@@ -8,10 +8,13 @@
 \ sharing not writable; a folder held open without read sharing readable; a
 \ file denied reading readable; a read-only file writable; a missing path, or
 \ one under a missing folder of C: or a missing share, not ENOENT; a nest of
-\ folders past 300 UTF-16 units that cannot be made or removed, or whose file
-\ cannot be written, read, renamed or removed; a link given in \??\ form to a
-\ folder not made a directory link; a folder not renamed when its held file
-\ is closed 50 ms later, or not answering EACCES while it stays held.
+\ folders past MAX_PATH that cannot be made or removed, or whose file cannot
+\ be written, found, read, renamed or removed; the longest full path Windows
+\ takes, under missing folders, not ENOENT, or one unit longer not
+\ ENAMETOOLONG, or not ERROR_FILENAME_EXCED_RANGE from CreateFileW behind
+\ `\\?\`; a link given in \??\ form to a folder not made a directory link;
+\ a folder not renamed when its held file is closed 50 ms later, or not
+\ answering EACCES while it stays held.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -46,6 +49,7 @@ $02000000 constant BACKUP-SEMANTICS
 -1 constant INVALID-HANDLE
 -1 constant INVALID-ATTRS
 $10 constant ATTR-DIRECTORY
+206 constant ERROR-FILENAME-EXCED-RANGE
 
 CODEGEN:BUFFER TEST-ROOT
 CODEGEN:BUFFER TEST-PATH
@@ -209,48 +213,126 @@ variable FIRST
    s" MKDIR and OPEN-RD under a missing share answer ENOENT" T-LABEL
    s" \\localhost\" MISSING-UNDER GONE ;
 
-\ A folder name of 50 bytes: six nested pass 300 UTF-16 units, under PATH-CAP.
-: SEGMENT ( -- str ) s" a-folder-name-of-fifty-bytes-past-max-path-0000000" ;
-6 constant DEPTH
+\ The longest full path Windows takes: `\\?\` before it and a NUL after it
+\ fill WIDE-UNITS.
+: LONGEST ( -- n ) OS-FILE-ABI:WIDE-UNITS 1- s" \\?\" STR:LEN - ;
+255 constant NAME-MAX                   \ NTFS's UTF-16 units in a name
+260 constant MAX-PATH                   \ Win32's units without `\\?\`
+1024 constant DISK-BYTES                \ longest path a test makes on disk
+2 constant DEPTH                        \ the nest's folders
+100 constant PART                       \ UTF-16 units of a nest's name
+variable FOLDERS                        \ the far path's NAME-MAX folders
+variable LAST-UNITS                     \ the far path's last folder
+variable FILE-UNITS
+CODEGEN:BUFFER FOLDER-BUF
+CODEGEN:BUFFER LEAF-BUF
 CODEGEN:BUFFER NEST-PATH
 CODEGEN:BUFFER NEST-OTHER
 16 BUFFER: READ-BACK
 
-\ The scratch folder's nest depth folders deep, then the name unless it is
-\ empty, in buf.
-: NEST ( ^n n str -- str ) {: buf:^ depth name:str :}
-   buf CODEGEN:RESET
-   ROOT$ buf CODEGEN:APPEND-STRING
-   depth 0 ?do
-      s" \" buf CODEGEN:APPEND-STRING  SEGMENT buf CODEGEN:APPEND-STRING
-   loop
-   name STR:LEN 0 > if
-      s" \" buf CODEGEN:APPEND-STRING  name buf CODEGEN:APPEND-STRING
+\ Four UTF-16 units: a, U+4E00, and U+1F600 as a surrogate pair.
+: MIXED ( -- str ) s\" a\xE4\xB8\x80\xF0\x9F\x98\x80" ;
+
+: GROW ( n n ^n -- n ) {: done units buf:^ :}
+   done 4 + units > if
+      [char] a buf CODEGEN:APPEND-BYTE  done 1+ exit
    then
+   MIXED buf CODEGEN:APPEND-STRING  done 4 + ;
+
+\ A name of units UTF-16 units in buf: c, then MIXED while it fits, then a's.
+: NAME ( n n ^n -- str ) {: units c buf:^ :}
+   buf CODEGEN:RESET  c buf CODEGEN:APPEND-BYTE
+   1 begin dup units < while units buf GROW repeat drop
    buf CODEGEN:CONTENTS ;
 
-: LONG ( str -- str ) {: name:str :} NEST-PATH DEPTH name NEST ;
+: FROM-ROOT ( ^n -- ) {: buf:^ :}
+   buf CODEGEN:RESET  ROOT$ buf CODEGEN:APPEND-STRING ;
+
+: ENTRY+ ( str ^n -- ) {: name:str buf:^ :}
+   s" \" buf CODEGEN:APPEND-STRING  name buf CODEGEN:APPEND-STRING ;
+
+\ The scratch folder's nest depth folders deep, then the file named from c
+\ unless c is 0, in buf.
+: NEST ( ^n n n -- str ) {: buf:^ depth c :}
+   buf FROM-ROOT
+   depth 0 ?do PART [char] d FOLDER-BUF NAME buf ENTRY+ loop
+   c 0<> if PART c LEAF-BUF NAME buf ENTRY+ then
+   buf CODEGEN:CONTENTS ;
+
+: IN-NEST ( n -- str ) NEST-PATH DEPTH rot NEST ;
 
 : READS ( str str -- ) {: path:str want:str :}
    path READ-BACK 16 FS:READ-ALL {: got :}
    READ-BACK got >str want T$= ;
 
-: LONG-RUN ( -- )
-   NEST-PATH DEPTH s" " NEST FS:MAKE-DIRS
-   s" file" LONG s" long" FS:WRITE-ALL
-   s" file" LONG s" long" READS
-   s" file" LONG  NEST-OTHER DEPTH s" moved" NEST  FS:RENAME-FILE
-   s" moved" LONG s" long" READS
-   s" moved" LONG FS:REMOVE-FILE
-   DEPTH 0 ?do NEST-PATH DEPTH i - s" " NEST FS:REMOVE-DIR loop ;
+: NEST-RUN ( -- )
+   NEST-PATH DEPTH 0 NEST FS:MAKE-DIRS
+   [char] f IN-NEST s" long" FS:WRITE-ALL
+   [char] f IN-NEST FS:FILE? TTRUE
+   [char] f IN-NEST s" long" READS
+   [char] f IN-NEST  NEST-OTHER DEPTH [char] m NEST  FS:RENAME-FILE
+   [char] m IN-NEST s" long" READS
+   [char] m IN-NEST FS:REMOVE-FILE
+   DEPTH 0 ?do NEST-PATH DEPTH i - 0 NEST FS:REMOVE-DIR loop ;
 
-: TEST-LONG ( -- )
-   s" the nest is past 300 UTF-16 units and under PATH-CAP" T-LABEL
-   s" moved" LONG STR:LEN {: len :}
-   len 300 > TTRUE  len PATH-CAP < TTRUE
-   s" a nest past MAX_PATH is made, its file written, read, renamed and removed"
-   T-LABEL
-   [: LONG-RUN ;] RUNS ;
+\ Nothing is made unless the nest's file fits DISK-BYTES.
+: TEST-NEST ( -- )
+   s" the nest's file is past MAX_PATH and fits DISK-BYTES" T-LABEL
+   [char] f IN-NEST {: path:str :}
+   path UTF16:UNITS MAX-PATH > TTRUE
+   path STR:LEN DISK-BYTES < {: fits :}
+   fits TTRUE
+   fits if
+      s" a nest is made, its file written, found, read, renamed and removed"
+      T-LABEL
+      [: NEST-RUN ;] RUNS
+   then ;
+
+\ LONGEST units under the scratch folder: FOLDERS of NAME-MAX units, a last
+\ folder, and a file name short enough that one unit more is still a name.
+: SHAPE ( -- )
+   LONGEST ROOT$ UTF16:UNITS - {: rest :}
+   rest 4 - NAME-MAX 1+ / FOLDERS !
+   rest FOLDERS @ NAME-MAX 1+ * - 2 - {: both :}
+   both 1- NAME-MAX 1- min FILE-UNITS !
+   both FILE-UNITS @ - LAST-UNITS ! ;
+
+: FOLDER ( n -- str )
+   FOLDERS @ < if NAME-MAX else LAST-UNITS @ then
+   [char] x FOLDER-BUF NAME ;
+
+\ The far path, more units past LONGEST, in NEST-PATH; its folders are never
+\ made.
+: FAR ( n -- str ) {: more :}
+   NEST-PATH FROM-ROOT
+   FOLDERS @ 1+ 0 ?do i FOLDER NEST-PATH ENTRY+ loop
+   FILE-UNITS @ more + [char] f LEAF-BUF NAME NEST-PATH ENTRY+
+   NEST-PATH CODEGEN:CONTENTS ;
+
+: FAR-READ ( n -- ) FAR READ-BACK 16 FS:READ-ALL drop ;
+
+\ CreateFileW's GetLastError for `\\?\` and the far path one unit past
+\ LONGEST; the open must fail.
+: FAR-OPEN ( -- n )
+   TEST-PATH CODEGEN:RESET
+   s" \\?\" TEST-PATH CODEGEN:APPEND-STRING
+   1 FAR TEST-PATH CODEGEN:APPEND-STRING
+   TEST-PATH CODEGEN:CONTENTS >WIDE {: wide:^ :}
+   wide VEC:BYTES STR:DATA GENERIC-READ 0 0 OPEN-EXISTING
+   BACKUP-SEMANTICS 0 CREATE-FILE  FFI:ERRNO {: h e :}
+   wide VEC:DELETE
+   h INVALID-HANDLE T=  e ;
+
+: TEST-FAR ( -- )
+   SHAPE
+   s" the far path is LONGEST UTF-16 units" T-LABEL
+   0 FAR UTF16:UNITS LONGEST T=
+   s" at LONGEST units a missing folder is ENOENT" T-LABEL
+   [: 0 FAR-READ ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
+   s" one unit more is ENAMETOOLONG" T-LABEL
+   [: 1 FAR-READ ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENAMETOOLONG T=
+   s" CreateFileW one unit more is ERROR_FILENAME_EXCED_RANGE" T-LABEL
+   FAR-OPEN ERROR-FILENAME-EXCED-RANGE T= ;
 
 variable BUSY-FD
 
@@ -264,7 +346,9 @@ variable BUSY-FD
    BUSY-FD @ OS-FILE:CLOSE
    0 TASK:RETURN ;
 
-: MOVED-BUSY ( -- str ) NEST-OTHER 0 s" busy-moved" NEST ;
+: MOVED-BUSY ( -- str )
+   NEST-OTHER FROM-ROOT  s" busy-moved" NEST-OTHER ENTRY+
+   NEST-OTHER CODEGEN:CONTENTS ;
 
 : TEST-BUSY ( -- )
    s" busy" AT FS:MAKE-DIR
@@ -286,7 +370,7 @@ variable BUSY-FD
 
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-NT-LINK TEST-LONG TEST-BUSY TEST-HELD-BUSY ;
+   TEST-NT-LINK TEST-NEST TEST-FAR TEST-BUSY TEST-HELD-BUSY ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

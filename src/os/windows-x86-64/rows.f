@@ -378,13 +378,14 @@ variable PATH-ERRNO-CELL
    X64CODE:RET,
    end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
-\ r10 = a fresh PF-BYTES frame on the machine stack.
+\ r10 = a fresh PF-BYTES frame on the machine stack. Clobbers rcx.
 : PATH-FRAME-OPEN, ( -- )
    PF-PAGES 0 ?do
       RSP STACK-PAGE >IMM32 ASM-SINK ENC-SUB-RI32
       RCX RSP MEM-AT ASM-SINK ENC-MOV-RM
    loop
    RSP PF-BYTES PF-PAGES STACK-PAGE * - >IMM32 ASM-SINK ENC-SUB-RI32
+   RCX RSP MEM-AT ASM-SINK ENC-MOV-RM
    R10 RSP ASM-SINK ENC-MOV-RR ;
 
 \ rdi = the address of the NUL unit that ends PF-WIDE's path. Clobbers rcx.

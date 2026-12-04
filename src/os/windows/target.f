@@ -12,6 +12,6 @@
 : HB-TARGET-OS$ ( -- str )
    s" windows" ;
 
-\ MAX_PATH less its NUL, 259 UTF-16 units of at most 3 UTF-8 bytes each
-\ (learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation).
-777 constant PATH-CAP
+\ Windows' own limit on a path's whole string behind and including `\\?\`,
+\ 32766 UTF-16 units without its NUL; a unit is at most 3 WTF-8 bytes.
+32766 3 * constant PATH-CAP

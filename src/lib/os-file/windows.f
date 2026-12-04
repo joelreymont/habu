@@ -1255,7 +1255,7 @@ $C00000BA constant IS-DIRECTORY
    str PTR>N WIDE-A OBJECT-NAME + LE:U64!
    CASE-INSENSITIVE WIDE-A OBJECT-ATTRS + LE:U32!
    bytes str LE:U16!
-   bytes 2 + str 2 + LE:U16!
+   bytes str 2 + LE:U16!
    WIDE-B PTR>N str 8 + LE:U64!
    WIDE-A OUT-HANDLE + access SYNCHRONIZE or FILE-READ-ATTRIBUTES or
    WIDE-A IOSB 0 attrs SHARE-ALL disp opts SYNC-NONALERT or 0 0
@@ -1854,18 +1854,15 @@ $900A8 constant GET-REPARSE
 $A000000C constant TAG-SYMLINK
 $A0000003 constant TAG-JUNCTION
 1 constant LINK-RELATIVE                \ SYMLINK_FLAG_RELATIVE
-234 constant ERROR-MORE-DATA
 4390 constant ERROR-NOT-REPARSE
 
-\ The reparse data of the entry h holds into DIR-BLOCK: 0, or the errno.
-\ EINVAL when it is no reparse point; ENAMETOOLONG past DIR-BYTES, which only
-\ a target longer than PATH-CAP takes.
+\ The reparse data of the entry h holds into DIR-BLOCK, which fits the largest
+\ (16 KiB): 0, EINVAL when it is no reparse point, or the errno.
 : REPARSE@ ( n -- n ) {: h :}
    h GET-REPARSE 0 0 DIR-BLOCK DIR-BYTES GOT 0 DEVICE-CONTROL
    0<> if 0 exit then
    FFI:ERRNO {: code :}
    code ERROR-NOT-REPARSE = if EINVAL exit then
-   code ERROR-MORE-DATA = if ENAMETOOLONG exit then
    code WIN>ERRNO ;
 
 \ Whether the units at p, units of them, start with the ASCII text.
