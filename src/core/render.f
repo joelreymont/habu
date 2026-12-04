@@ -1284,7 +1284,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-TAINT-DROP of s" give a linear value to the word its package gives for consuming it; a word that drops a value of open type takes no linear one" endof
       MD-LINEAR-TAINT-LOCAL of s" keep a linear value on the stack; a word that binds a value of open type to a local takes no linear one" endof
       MD-LINEAR-EFFECT of s" call a word whose effect takes and returns that value equally, or pass a value that is not linear" endof
-      MD-LINEAR-MEMORY of s" keep a linear value on the stack; a word that moves a value of open type through @ or ! takes no linear one" endof
+      MD-LINEAR-MEMORY of s" keep a linear value on the stack; a word that stores or fetches a value of open type takes no linear one" endof
       MD-MEMORY-ARG   of s" give the family arguments that hold no linear value and no `mut-view`, as `n`, or keep the value on the stack" endof
       MD-MEMORY-EMPTY of s" keep the zero-width value on the stack instead of `@` or `!` through a pointer" endof
       MD-LOOP-DEPTH   of ROWS-SUGGEST$ endof

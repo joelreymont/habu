@@ -62,14 +62,14 @@
 \ its payload, so `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an
 \ ordinary word with the same effect is still counted. LIN-TAINT and
 \ LIN-TAINT-SCAN: a var copied, dropped, bound to a local or moved through
-\ memory (`@`, `!`) while polymorphic, or read by the open width of such a
-\ value, is tainted, and rejected if it later resolves to a linear type
-\ (`[: dup FREE ;]`). The scan runs after each token and once after the
-\ definition's final unify, and pins the token that copied, dropped or moved
-\ it. A var still open at the definition's end is published with NLINEAR and
-\ the taint's reason, so a caller that binds it linear is rejected at the
-\ call. The discipline runs once a DEFLINEAR type is declared, and also while
-\ a type entry may be unread, since a body checked before the read would
+\ memory (`@`, `!` and the atomic words) while polymorphic, or read by the
+\ open width of such a value, is tainted, and rejected if it later resolves to
+\ a linear type (`[: dup FREE ;]`). The scan runs after each token and once
+\ after the definition's final unify, and pins the token that copied, dropped
+\ or moved it. A var still open at the definition's end is published with
+\ NLINEAR and the taint's reason, so a caller that binds it linear is rejected
+\ at the call. The discipline runs once a DEFLINEAR type is declared, and also
+\ while a type entry may be unread, since a body checked before the read would
 \ escape it.
 \
 \ Rigid identities: a host allocation is stamped by fresh, rigid, never-reused
@@ -6873,6 +6873,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES-ID constant INTRINSIC-NAMES      \ names:
 CHECKER-OWNER-ABI:BINDING-DECLARATION-ID constant INTRINSIC-DECLARATION
 CHECKER-OWNER-ABI:BINDING-TOP-ONLY-ID constant INTRINSIC-TOP-ONLY
 16 constant INTRINSIC-ONE-CELL-STORE           \ atomic! xt! ptr-cell!
+17 constant INTRINSIC-ATOMIC-FETCH             \ atomic@
 18 constant INTRINSIC-ATOMIC-CAS               \ atomic-cas
 19 constant INTRINSIC-INCLUDE                  \ include
 20 constant INTRINSIC-REQUIRE                  \ require
@@ -6911,6 +6912,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    id INTRINSIC-DECLARATION = IF s" declaration" EXIT THEN
    id INTRINSIC-TOP-ONLY = IF s" top-only" EXIT THEN
    id INTRINSIC-ONE-CELL-STORE = IF s" one-cell-store" EXIT THEN
+   id INTRINSIC-ATOMIC-FETCH = IF s" atomic-fetch" EXIT THEN
    id INTRINSIC-ATOMIC-CAS = IF s" atomic-cas" EXIT THEN
    id INTRINSIC-INCLUDE = IF s" include" EXIT THEN
    id INTRINSIC-REQUIRE = IF s" require" EXIT THEN
@@ -11065,13 +11067,13 @@ variable QCON-IN    variable QCON-OUT
    t MK-PTR swap MK-PUSH
    rest RECORDED-STEP t ;
 
-: STEP-ATOMIC-CAS ( -- )
+: STEP-ATOMIC-CAS ( -- n )
    FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
    t PAY TVK-CELL!
    t rest MK-PUSH
    t swap MK-PUSH
    t MK-PTR swap MK-PUSH
-   t rest MK-PUSH RECORDED-STEP ;
+   t rest MK-PUSH RECORDED-STEP t ;
 
 \ The boot holds the grammar's effects a product starts with; a load grows the
 \ store on demand.
@@ -19290,6 +19292,7 @@ package CHECK
    s" C2-MEM" s" c2-invoke" CTL-CORE-OP NORET-PRIVATE-AXIOM
    s" @" INTRINSIC-CELL-FETCH INTRINSIC>CTL NORET-AXIOM
    s" !" INTRINSIC-CELL-STORE INTRINSIC>CTL NORET-AXIOM
+   s" atomic@" INTRINSIC-ATOMIC-FETCH INTRINSIC>CTL NORET-AXIOM
    s" atomic!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
    s" atomic-cas" INTRINSIC-ATOMIC-CAS INTRINSIC>CTL NORET-AXIOM
    s" xt!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
@@ -20812,21 +20815,31 @@ $10 constant WFN-INIT
 \ ends and its linearity judged once it settles; any other is one cell.
 : OPEN-POINTEE ( -- n bool )
    OPEN-PTR? IF TVK-UNSIZED RES-TRUE ELSE TVK-CELL RES-FALSE THEN ;
-: OPEN-MEM-NOTE ( n bool -- ) {: t:n open:bool :}
-   open OK @ 0 <> and IF
-      TSTART @ t 0 WFN-MEM WFN-ADD
-      t MD-LINEAR-MEMORY LIN-TAINT-CELL
-   THEN ;
+: MEM-MOVE-NOTE ( n bool -- ) {: t:n open:bool :}
+   open OK @ 0 <> and IF TSTART @ t 0 WFN-MEM WFN-ADD THEN
+   t MD-LINEAR-MEMORY LIN-TAINT-CELL ;
 
-\ The fetched cell's class is filed when the check ends: a cell not yet a
-\ float may become one, or stay the type of an output.
-: CELL-FETCH-TOK ( -- )
-   LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
+\ Whether the pointee of the pointer atop DCUR already counts linear.
+: FETCHED-LINEAR? ( -- bool )
+   DCUR @ R-RES {: top:n :}
+   top TAG S-PUSH <> IF RES-FALSE EXIT THEN
+   top P>TYPE T-RES {: pt:n :}
+   pt TAG T-PTR <> IF RES-FALSE EXIT THEN
+   pt PTR>INNER LIN-TYPE-COUNT 0 > ;
+
+\ A linear pointee is rejected before the step would call the fetch a copy. The
+\ cell's class is filed at the end: it may become a float or an output's type.
+: CELL-FETCH-STEP ( bool -- ) {: layout:bool :}
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
-   OPEN-POINTEE {: k:n open:bool :}
-   k STEP-FETCH open OPEN-MEM-NOTE
+   layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
+   FETCHED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
+   k STEP-FETCH {: t:n :}
+   t open MEM-MOVE-NOTE
    bad IF MEM-BYTE-PTR-REJECT THEN
    OK @ IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
+: CELL-FETCH-TOK ( -- )
+   LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
+   RES-TRUE CELL-FETCH-STEP ;
 
 : STORE-QUOT-CONTRACT ( -- n bool )
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE EXIT THEN
@@ -20853,17 +20866,17 @@ $10 constant WFN-INIT
    node TAG S-PUSH <> IF RES-FALSE EXIT THEN
    node P>TYPE LIN-TYPE-COUNT 0 > ;
 
-\ A linear value stored through an open pointee is rejected here: the UNSIZED
-\ pointee would take it whole, and the step would call it a drop.
+\ A linear value is rejected before the step would call its store a drop.
 : CELL-STORE-TOK ( bool -- ) {: layout:bool :}
    1 STORE-STALE-REJECT? IF EXIT THEN
    layout IF LAYOUT-MEM-INNER IF LAYOUT-STORE-STEP EXIT THEN drop THEN
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
    layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
-   open IF STORED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN THEN
+   STORED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
-   k STEP-STORE open OPEN-MEM-NOTE
+   k STEP-STORE {: t:n :}
+   t open MEM-MOVE-NOTE
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
    THEN THEN
@@ -20872,9 +20885,13 @@ $10 constant WFN-INIT
 : ATOMIC-CAS-TOK ( -- )
    2 STORE-STALE-REJECT? IF EXIT THEN
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   FETCHED-LINEAR? STORED-LINEAR? or IF
+      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT
+   THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
-   STEP-ATOMIC-CAS
+   STEP-ATOMIC-CAS {: t:n :}
+   t RES-FALSE MEM-MOVE-NOTE
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
    THEN THEN

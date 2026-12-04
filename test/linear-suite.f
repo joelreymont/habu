@@ -214,6 +214,24 @@ s" a generic word that drops and copies its value only as it recurses takes no l
 s" : LIN-RC ( c c n -- c c ) dup 0 > IF 1 - nip over swap RECURSE ELSE drop THEN ;" LIN-RUN:DECL 0 T=
 s" : LIN-KR ( LIN-OWN:tok LIN-OWN:tok n -- LIN-OWN:tok LIN-OWN:tok ) LIN-RC ;" LIN-RUN:DECL
    s" error[E-LINEAR-DROP]" s" LIN-RC" s" dropped before its type was known" LIN-RUN:REJECTS-AT
+s" a linear value goes through no closed pointer" T-LABEL
+s" : LIN-S3 ( LIN-OWN:tok ^LIN-OWN:tok -- ) ! ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-S3" s" linear value in memory" LIN-RUN:REJECTS-AT
+s" : LIN-F3 ( ^LIN-OWN:tok -- LIN-OWN:tok ) @ ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-F3" s" linear value in memory" LIN-RUN:REJECTS-AT
+s" : LIN-AF ( ^LIN-OWN:tok -- LIN-OWN:tok ) atomic@ ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-AF" s" linear value in memory" LIN-RUN:REJECTS-AT
+s" : LIN-AC ( LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok ) atomic-cas ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-AC" s" linear value in memory" LIN-RUN:REJECTS-AT
+s" a generic word that moves its value through memory takes no linear one" T-LABEL
+s" : LIN-E2B ( c ^c -- c ^c ) tuck ! dup @ swap ;" LIN-RUN:DECL 0 T=
+s" : LIN-KM ( LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok ^LIN-OWN:tok ) LIN-E2B ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-E2B" s" linear value in memory" LIN-RUN:REJECTS-AT
+variable LIN-E2B-CELL  variable LIN-E2B-OUT
+s" 5 LIN-E2B-CELL LIN-E2B drop LIN-E2B-OUT !" LIN-RUN:DECL 0 T=
+s" : LIN-AZ ( c c ^c -- c c ^c ) dup >r atomic-cas r> dup atomic@ swap ;" LIN-RUN:DECL 0 T=
+s" : LIN-KZ ( LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok ) LIN-AZ ;" LIN-RUN:DECL
+   s" error[E-LINEAR-MEMORY]" s" LIN-AZ" s" linear value in memory" LIN-RUN:REJECTS-AT
 s" LIN-OWN:LS1" XREF-FIND XREF-FOUND? TFALSE
 s" LIN-OWN:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
 s" LIN-NO-PACKAGE:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
