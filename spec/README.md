@@ -484,3 +484,61 @@ One mutant, a copy of `VerifyLanes.tla` whose failed starts end RUN FAILED
 before it joins the started lanes, must fail: it violates EndsJoined. A
 second mutant, a copy whose `Skip` is also enabled for an "added" lane, must
 fail: it violates Collected.
+
+## WebSession
+
+`WebSession.tla` models the renewal of one session of
+`src/lib/net/web-session.f` across three connection tasks whose requests carry
+its cookie. A guard looks the session up under TABLE-LOCK: a fresh one admits,
+a stale one another guard renews admits or answers 503 and moves nothing, and a
+stale settled one is
+dropped when it has no refresh token, else made asking with that guard its
+renewer. The renewer asks the issuer holding no lock; the ask ends with tokens,
+which RENEWED puts in the session found by its digest, when one is held, with
+E-REJECTED, which drops the session, or with any other end, a halt included;
+however it ends, the finally settles the session when it is still held. Any
+guard may drop the session at any time (END, an idle session, a callback's
+sweep). A dropped session is never held again, since a new one has a new id.
+Time is not modelled: a fresh session may go stale at any step. It proves that
+at most one ask is in flight for the session, that a held session is asking
+exactly while one is, that a result is written only into a session still held,
+and that every ask ends with the session settled or dropped. That an ask ends
+rests on BEARER bounding the token endpoint's answer (TOKEN-TIMEOUT-MS).
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession.cfg spec/WebSession.tla
+```
+
+A pass ends "Model checking completed. No error has been found." A copy whose
+RENEWED writes the tokens without finding the session held violates ApplyHeld
+in 6 states.
+
+## McpClient
+
+`McpClient.tla` models one row of MCP's client table (`src/lib/net/mcp.f`)
+through three OPENs by two owner tasks, with any task free to REQUEST-STOP any
+client value it was given, a stale one included. Each hold of LOCK is one step,
+QUEUE's check and transfer start and REQUEST-STOP's stop and cancel each one
+hold; RETIRE is one step, since once HANDLE-TAKE has left the row's handle none
+no other task reaches it. An owner opens, asks (each exchange's PREPARE, QUEUE,
+TRANSFER and SETTLE, TOOLS' later pages straight from SETTLE) and closes; a
+halt is served at CURL:NEXT, which gives the transfer up and leaves the handle
+in the row, or between calls, and the owner then closes in its finally, as
+CLOSE's comment asks of a caller that must survive a halt. CURL:CANCEL ends a
+transfer in flight unless it finished first, when NEXT still collects its
+reply. It proves that a stopped row is never used: no transfer starts on it and
+no reply of a transfer in flight when the stop came is taken; that a row is
+given back at most once per OPEN, holding no handle; and that an owner that
+closes, or is halted, gives its row back. A transfer with no limit may never
+end, so the loop's finish is not fair.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/McpClient.cfg spec/McpClient.tla
+```
+
+A pass ends "Model checking completed. No error has been found." A copy whose
+CLOSE gives the row back without RETIRE violates GivenOnce in 11 states.
