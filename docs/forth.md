@@ -2864,10 +2864,11 @@ sections above.
   stored signature; a private one is `E-BAD-STORED-SIGNATURE`. A generated
   constructor takes each argument its payloads on the stack carry from them:
   in `( -- option<flag> ) 3 OPTION:SOME drop construct flag up OPTION:SOME`
-  the first `OPTION:SOME` builds an `option<n>`. An argument no payload on
-  the stack carries comes from the rightmost instance of the family in the
-  declared output where that instance has an argument wider than a cell or of
-  a layout family such as an enum, whichever output the value becomes:
+  the first `OPTION:SOME` builds an `option<n>`. An argument the family's
+  width reads that no payload on the stack carries comes from the rightmost
+  instance of the family in the declared output where that instance has an
+  argument wider than a cell or of a layout family such as an enum, whichever
+  output the value becomes:
   `( -- option<n> option<flag> ) OPTION:NONE OPTION:NONE` builds two
   `option<flag>` and is `E-MISMATCH`. A quotation body holds no payloads on
   its stack. An argument the family's width reads that neither a payload nor
@@ -2875,8 +2876,9 @@ sections above.
   `RESULT:OK` without such a declared output leaves the error type of
   `result<a,b>` one cell, which a later, wider error type cannot meet
   (`` `b` in `OK`'s effect is one cell ``). An argument the width does not
-  read stands for any stored type: `NULLABLE:NONE` passes where a
-  `nullable<t>` of a three-cell record `t` is taken. Use
+  read never comes from the declared output: its use decides it, so
+  `NULLABLE:NONE` passes where a `nullable<t>` of a three-cell record `t` is
+  taken. Use
   a result family whose error alternatives are nullary, such as
   `ENUM foo-result<a>` with a payload-bearing success variant and nullary
   error variants. Spell an arity-one family with its argument in

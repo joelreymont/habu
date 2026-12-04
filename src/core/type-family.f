@@ -3696,7 +3696,7 @@ variable TFC-I   variable TFC-J   variable TFC-ROW
    fam slot TFAM-PK@ PF-NONVALUE? IF RES-FALSE EXIT THEN
    fam slot TFAM-WIDTH-SLOT? 0= ;
 
-\ Mints FAM's vars for a construct step no seed decides.
+\ Mints FAM's vars, a stored slot's of stored kind.
 : TFC-MINT-OPEN ( n -- ) {: fam:n :}
    fam TFAM-ARITY@ TFC-MINT-VARS
    fam TFAM-ARITY@ 0 ?do
@@ -4492,7 +4492,7 @@ EXPORT CHECK:OK
 \ to the first the stack does not hold whole; answers the parameters they decide.
 : TFC-LIVE-VARS ( n n -- n )
    {: fam:n vid:n :}
-   fam TFAM-ARITY@ TFC-MINT-VARS
+   fam TFC-MINT-OPEN
    vid SUMV-PAY-N {: np:n :}
    0 0                                        \ ( mask depth )
    np 0 ?do
@@ -4501,19 +4501,19 @@ EXPORT CHECK:OK
    loop drop ;
 
 
-\ Sets each parameter MASK leaves out to its argument in the topmost closed instance of FAM in
-\ the declared output, whichever output the constructed value becomes.
+\ Sets each parameter MASK leaves out that FAM's width reads to its argument in the topmost closed
+\ instance of FAM in the declared output; the value's use decides any other.
 : TFC-DECL-VARS ( n n -- )
    {: fam:n mask:n :}
    fam CONSTRUCT-DECL-TERM 0= IF drop EXIT THEN
    {: t:n :}
    fam TFAM-ARITY@ 0 ?do
-      1 i lshift mask and 0= IF t i PARAM>ARG i cells TFC-VARS + ! THEN
+      1 i lshift mask and 0=  fam i TFAM-WIDTH-SLOT?  and IF t i PARAM>ARG i cells TFC-VARS + ! THEN
    loop ;
 
 
-\ The seed: each parameter a payload on the stack decides comes from it, any other from the
-\ declared output; an open seed fails closed at the step.
+\ The seed: a parameter comes from the payload on the stack that decides it, else from the declared
+\ output when the width reads it; an open seed fails closed at the step.
 : TFC-SEED ( n n -- n bool )
    {: fam:n vid:n :}
    fam TFAM-ARITY@ 0= IF 0 RES-FALSE EXIT THEN
@@ -4532,12 +4532,12 @@ EXPORT CHECK:OK
    vid base RES-TRUE TFC-PAY-ROW {: din:n :}
    fam TFC-FAM-TERM {: famterm:n :}
    seeded IF
-      dt TYPE-REP-CLOSED? IF fam vid famterm TFC-CON-XPAD-RECORD THEN
+      dt LAYOUT-WIDTH-OPEN? 0= IF fam vid famterm TFC-CON-XPAD-RECORD THEN
    THEN
    famterm base PUSH-LOGICAL {: dout:n :}
    din dout RECORDED-STEP
    seeded IF
-      dt TYPE-REP-CLOSED? 0= IF CONSTRUCT-WIDE-STAGED-REJECT THEN   \ open value/row: stay staged fail-closed
+      dt LAYOUT-WIDTH-OPEN? IF CONSTRUCT-WIDE-STAGED-REJECT THEN
    THEN ;
 
 : TFAM-CONSTRUCT-STEP ( str n -- bool ) {: ns:str fam:n :}
@@ -4574,7 +4574,7 @@ EXPORT CHECK:OK
    vid base RES-FALSE TFC-PAY-ROW {: dout:n :}
    famterm base PUSH-LOGICAL {: din:n :}
    din dout RECORDED-STEP
-   dt TYPE-REP-CLOSED? 0= IF CONSTRUCT-WIDE-STAGED-REJECT THEN
+   dt LAYOUT-WIDTH-OPEN? IF CONSTRUCT-WIDE-STAGED-REJECT THEN
    RES-TRUE ;
 
 : TFAM-CTOR-STEP? ( n -- bool ) {: sym:n :}

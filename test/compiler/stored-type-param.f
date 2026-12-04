@@ -61,6 +61,7 @@ ENUM dir north south ;ENUM
 \ A three-cell record: nullable's width does not read its argument, option's does.
 STRUCTURE trio FIELD t1 n FIELD t2 n FIELD t3 n ;STRUCTURE
 : TAKE-NULL ( nullable<trio> n -- n ) nip ;
+STRUCTURE trios DERIVE addr FIELD first nullable<trio> ;STRUCTURE
 : TAKE-OPTION ( option<trio> n -- n ) nip ;
 \ nullable keeps its argument behind a pointer, so `t` takes only what
 \ memory holds.
@@ -115,6 +116,16 @@ CAST: >ELEM ( ^u8 -- ^t )
 CAST: ELEM> ( ^t -- ^u8 )
 CAST: >BOX ( ^u8 -- ^box<^k> )
 : TAKE-LIN-BOX ( ^box<^stored-type-lin> -- ) drop ;
+
+\ A sum and a product whose widths read `a` alone.
+ENUM mix<a,b>
+   VARIANT none ;VARIANT
+   VARIANT val FIELD v a ;VARIANT
+   VARIANT ref FIELD r ^b ;VARIANT
+;ENUM
+STRUCTURE ph<a,b> DERIVE addr FIELD v a ;STRUCTURE
+STRUCTURE doc FIELD d1 n FIELD d2 n ;STRUCTURE
+: AS-IS ( a -- a ) ;
 
 TYPED-VARIABLE TV turn
 TYPED-VARIABLE PV ^turn
@@ -546,6 +557,37 @@ private
       TEST-EVAL:RC 0 T=
    s" STORED-C1" TEST-EVAL:N 5 T= ;
 
+: CASE-CTOR-USE ( -- )
+   s" one its width does not read takes its type from its use, not the declared output" T-LABEL
+   s" : STORED-U1 ( ^STORED:trios -- nullable<STORED:turn> ) {: h:^ :} NULLABLE:NONE h STORED-TRIOS:FIRST ! NULLABLE:NONE ;"
+      TEST-EVAL:RC 0 T= ;
+
+\ Each reopens STORED to reach its private families.
+: CASE-CTOR-NONE ( -- )
+   s" a nullary constructor leaves an argument its width does not read to its use" T-LABEL
+   s" package STORED : STORED-U2 ( -- mix<trio,doc> ) MIX-NONE ; ;package"
+      TEST-EVAL:RC 0 T= ;
+
+: CASE-CTOR-CELL ( -- )
+   s" so does one whose payload is one cell" T-LABEL
+   s" package STORED : STORED-U3 ( dir -- mix<dir,doc> ) MIX-VAL ; ;package"
+      TEST-EVAL:RC 0 T= ;
+
+: CASE-CTOR-PRODUCT ( -- )
+   s" so does a product's MAKE" T-LABEL
+   s" package STORED : STORED-U4 ( trio -- n ) PH-MAKE drop 1 ; ;package"
+      TEST-EVAL:RC 0 T= ;
+
+: CASE-CTOR-UNMAKE ( -- )
+   s" so does the term a product's UNMAKE takes" T-LABEL
+   s" package STORED : STORED-U5 ( ph<trio,b> -- trio ) PH-UNMAKE ; ;package"
+      TEST-EVAL:RC 0 T= ;
+
+: CASE-CTOR-MOVED ( -- )
+   s" a stack word moves a value that leaves such an argument open" T-LABEL
+   s" package STORED : STORED-U6 ( -- ) NULLABLE:NONE AS-IS drop ; ;package"
+      TEST-EVAL:RC 0 T= ;
+
 : CASE-CTOR-WIDTH ( -- )
    s" one its width reads stays one cell" T-LABEL
    ARM
@@ -759,6 +801,12 @@ public
    CASE-LINEAR
    CASE-OPEN
    CASE-CTOR-STORED
+   CASE-CTOR-USE
+   CASE-CTOR-NONE
+   CASE-CTOR-CELL
+   CASE-CTOR-PRODUCT
+   CASE-CTOR-UNMAKE
+   CASE-CTOR-MOVED
    CASE-CTOR-WIDTH
    CASE-CTOR-HELD
    CASE-OPEN-RUN

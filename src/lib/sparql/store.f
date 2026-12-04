@@ -1385,15 +1385,11 @@ STRUCTURE reading DERIVE addr
    rd r SLOT-MARK {: k:n :}
    rd r k MEMBER-VALUE ;
 
-: NO-KEY ( -- nullable<key> ) NULLABLE:NONE ;
-
-: NO-PAIR ( -- nullable<pair> ) NULLABLE:NONE ;
-
 : SLOT-START ( ^slot-read -- ) {: r:^ :}
    0 r SLOT-READ-SEEN !
-   NO-KEY r SLOT-READ-KEY !
-   NO-KEY r SLOT-READ-ONLY !
-   NO-PAIR r SLOT-READ-PAIR !
+   NULLABLE:NONE r SLOT-READ-KEY !
+   NULLABLE:NONE r SLOT-READ-ONLY !
+   NULLABLE:NONE r SLOT-READ-PAIR !
    false r SLOT-READ-UNIQUE !
    false r SLOT-READ-NOTNULL !
    s" " r SLOT-READ-DIGEST !

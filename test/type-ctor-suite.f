@@ -750,13 +750,18 @@ s" : RFB-CON-P ( zpub:rfbprod -- result<zpub:rfbprod,zpub:rfberr> ) construct re
 s" : RFB-CON-RUN ( -- ) ZPUB-RFBTAG:RED RFB-CON-E ZPUB:RFB-VALUE 11 T= 37 ZPUB-RFBPROD:MAKE RFB-CON-P ZPUB:RFB-PROD# 37 T= ;"
    TCE-CATCH 0 T=
 RFB-CON-RUN
-\ Open variables nested below a pointer are not closed family arguments.
-\ Neither constructor may pre-seed rfbwone<^a> into RESULT's fresh payload
-\ variable.
-s" : RFB-PTR-GEN-BAD ( zpub:rfbwone<^a> -- result<zpub:rfbwone<^a>,n> ) RESULT:OK ;"
-   TCE-CATCH 70 T=
-s" : RFB-PTR-CON-BAD ( zpub:rfbwone<^a> -- result<zpub:rfbwone<^a>,n> ) construct result ok ;"
-   TCE-CATCH 70 T=
+\ An open variable below a pointer leaves the payload's width decided,
+\ so either constructor seeds RESULT's payload with rfbwone<^a>.
+s" : RFB-PTR-GEN ( zpub:rfbwone<^a> -- result<zpub:rfbwone<^a>,n> ) RESULT:OK ;"
+   TCE-CATCH 0 T=
+s" : RFB-PTR-CON ( zpub:rfbwone<^a> -- result<zpub:rfbwone<^a>,n> ) construct result ok ;"
+   TCE-CATCH 0 T=
+TYPED-VARIABLE RFB-CELL n
+: RFB-PTR@ ( result<zpub:rfbwone<^n>,n> -- n )
+   MATCH result ok OF ZPUB-RFBWONE:UNMAKE @ ENDOF err OF drop 0 ENDOF ;MATCH ;
+s" : RFB-PTR-RUN ( -- ) 77 RFB-CELL ! RFB-CELL ZPUB-RFBWONE:MAKE RFB-PTR-GEN RFB-PTR@ 77 T= RFB-CELL ZPUB-RFBWONE:MAKE RFB-PTR-CON RFB-PTR@ 77 T= ;"
+   TCE-CATCH 0 T=
+RFB-PTR-RUN
 
 \ A sum one variant puts an address in and another a number, in the same cell,
 \ is rejected as stored: the build could not tell which the cell holds.
