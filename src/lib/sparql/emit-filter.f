@@ -346,17 +346,21 @@ private
    kb NULL-PTR <> state a NODE-K N-IRI = and if kb a exit then
    NULL-PTR 0 ;
 
-\ Of `a IN (list)`, a's IRI-VAR binding where the list is IRIs alone and
-\ not empty, else NULL-PTR.
-: IRI-IN-VAR ( ^plan n -- ^binding )
-   {: plan e:n :} plan TREE {: state :}
+\ Whether `a IN (list)`'s list is IRIs alone and not empty.
+: IRI-LIST? ( ^syntax n -- bool )
+   {: state e:n :}
    state e NODE-B@ {: list:n :}
-   list 0= if NULL-PTR exit then
+   list 0= if false exit then
    list begin dup 0<> while
       {: each:n :}
-      state state each NODE-A@ NODE-K N-IRI = 0= if NULL-PTR exit then
+      state state each NODE-A@ NODE-K N-IRI = 0= if false exit then
       state each NODE-B@
-   repeat drop
+   repeat drop true ;
+
+\ Of `a IN (list)`, a's IRI-VAR binding where IRI-LIST?, else NULL-PTR.
+: IRI-IN-VAR ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e IRI-LIST? 0= if NULL-PTR exit then
    plan state e NODE-A@ IRI-VAR ;
 
 \ Appends `f(` the term node's value `,` its datatype `)`: SQL reader f

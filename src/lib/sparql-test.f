@@ -1044,7 +1044,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','n','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:45'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:46'},'n':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'u':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}" ;
 
 \ Keyed NOT IN and != of IRIs negate the key match, answering as !(IN) and
-\ !(=); with no IRI keyed they compare natively, a string's stay generic.
+\ !(=); with no IRI keyed they compare natively, a string's term JSONB's.
 : UNMATCHED-KEYS ( -- )
    s" SELECT ?o (?p NOT IN (t:70, t:99) AS ?n) (?p != t:71 AS ?u) (t:99 != ?p AS ?z) WHERE { ?s ?q ?o OPTIONAL { ?o ?p ?x } }"
    s" (NOT (t1.pid = ANY(E'{700,701}'::bigint[])))" NEGATED-70
@@ -1067,7 +1067,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s (?b NOT IN (t:70) AS ?n) (?b != t:70 AS ?u) WHERE { ?s t:85 ?b }"
-   s" sparql.in(" NEGATED-BASES [: BASE-STORE ;] HOLDS-ON ;
+   s" ) NOT IN ($" NEGATED-BASES [: BASE-STORE ;] HOLDS-ON ;
 
 \ t:70 and t:71 counted, t:70 under its keys 700 and 701.
 : COUNTED-70 ( -- str )
@@ -2547,6 +2547,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : LONG-STRINGS ( -- str )
    s" (SELECT * FROM (VALUES (1::bigint,repeat($$x$$,349525)),(2,repeat($$x$$,524288)),(3,repeat($$x$$,1048577)),(4,repeat($$ΐ$$,174763))) t(s,x))" ;
 
+\ Strings by subject that are integers as xsd:integer reads them, with
+\ its whitespace and sign, and ones that are not: a decimal, an
+\ exponent, an inner space, an Arabic-Indic digit; 16,383 bytes and 16,384
+\ bytes of nines, signed and padded.
+: INTEGER-STRINGS ( -- str )
+   s" (SELECT * FROM (VALUES (1::bigint,$$ 12 $$),(1,$$+7$$),(1,$$-0$$),(1,$$007$$),(2,$$1.5$$),(2,$$$$),(2,$$ $$),(2,$$x$$),(2,$$1e3$$),(2,$$1 2$$),(2,$$٣$$),(3,chr(9)||$$-42$$||chr(10)||chr(13)),(4,repeat($$9$$,16383)),(4,repeat($$9$$,16384)),(4,$$-$$||repeat($$9$$,16382)),(4,$$-$$||repeat($$9$$,16383)),(5,$$  $$||repeat($$9$$,16383)||chr(9))) t(s,x))" ;
+
 \ Appends a source of from's rows, predicate t:n, objects of the shape.
 : +EDGE ( str str str ^VEC:vector<u8> -- )
    {: from:str n:str shape:str out:^ :}
@@ -2569,6 +2576,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EDGE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    LONG-STRINGS s" 86" s" string" out +EDGE s" ," out VEC:APPEND
+   INTEGER-STRINGS s" 78" s" string" out +EDGE s" ," out VEC:APPEND
    s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant'}},"
    out VEC:APPEND
    s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}},"
@@ -2902,6 +2910,91 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    true s" sparql.regex(" TYPED
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(CONTAINS(?x, '1')) }"
    true CONTAINS-CALL TYPED ;
+
+\ The query answers on EDGE-SOURCES as g, the same written to stay
+\ generic, does; g's statement holds call and the query's does not.
+: GENERIC-ALIKE-IN ( str str str ^ARENA:arena -- )
+   {: q:str g:str call:str a:^ :}
+   TYPED-SQL a EDGE-STORE {: store:^ :}
+   q store a ANSWER-ON {: qsql:^ qdoc:^ :}
+   g store a ANSWER-ON {: gsql:^ gdoc:^ :}
+   qsql $ call STR:CONTAINS? TFALSE
+   gsql $ call STR:CONTAINS? TTRUE
+   qdoc $ gdoc $ a false SAME? dup TTRUE
+   0= if qdoc $ type cr gdoc $ type cr then ;
+
+: GENERIC-ALIKE ( str str str -- ) [: GENERIC-ALIKE-IN ;] ARENA:WITH ;
+
+\ SUBSTR of a string with integer literals and xsd:integer of a string, a
+\ CONCAT of two included, or a number are native, answering as their
+\ generic calls do.
+: TYPED-SCALARS ( -- )
+   s" SELECT ?s ?x ?y WHERE { ?s t:96 ?x BIND(SUBSTR(?x, 1, 1) AS ?y) }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:98 ?x BIND(SUBSTR(?x, 2) AS ?y) }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:96 ?x BIND(SUBSTR(?x, 2, 0) AS ?y) }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:96 ?x BIND(SUBSTR(?x, 1, 2147483647) AS ?y) }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(SUBSTR(?x, 2, 1) = 'b') }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?y WHERE { ?s t:86 ?x BIND(SUBSTR(?x, 349525, 3) AS ?y) }"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { ?s t:96 ?x } GROUP BY (SUBSTR(?x, 1, 1) AS ?z)"
+   false s" sparql.substr(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:78 ?x BIND(<http://www.w3.org/2001/XMLSchema#integer>(?x) AS ?y) }"
+   false s" sparql.cast(" TYPED
+   s" SELECT ?s ?x WHERE { ?s t:78 ?x FILTER(<http://www.w3.org/2001/XMLSchema#integer>(?x) > 10) }"
+   false s" sparql.cast(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:97 ?x BIND(<http://www.w3.org/2001/XMLSchema#integer>(?x) AS ?y) }"
+   false s" sparql.cast(" TYPED
+   s" SELECT ?s ?x ?y WHERE { ?s t:93 ?x BIND(<http://www.w3.org/2001/XMLSchema#integer>(?x) AS ?y) }"
+   false s" sparql.cast(" TYPED
+   s" SELECT ?s ?y WHERE { ?s t:78 ?x . ?s t:78 ?w BIND(<http://www.w3.org/2001/XMLSchema#integer>(CONCAT(?x, ?w)) AS ?y) }"
+   false s" sparql.cast(" TYPED ;
+
+\ IF and COALESCE select their arguments' values in their forms, an IF
+\ whose test the holds settle its branch; `=` and IN of a term and IRIs
+\ and DATATYPE of a literal of several datatypes answer as the generic
+\ calls do, ?nope never bound keeping those generic.
+: SELECTED-FORMS ( -- )
+   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
+   s" coalesce(sparql_test." GENERIC-ALIKE
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
+   s" coalesce(sparql_test." GENERIC-ALIKE
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x) AS ?z)"
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { { ?s t:96 ?w } UNION { ?s t:97 ?x } } GROUP BY (COALESCE(?w, ?x, ?nope) AS ?z)"
+   s" coalesce(sparql_test." GENERIC-ALIKE
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:93 ?y BIND(IF(?x > 2, ?x, ?y) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:93 ?y BIND(IF(?x > 2, ?x, COALESCE(?y, ?nope)) AS ?z) }"
+   s" WHEN false THEN coalesce(" GENERIC-ALIKE
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 2, ?x, ?w) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IF(?x > 2, ?x, COALESCE(?w, ?nope)) AS ?z) }"
+   s" WHEN false THEN coalesce(" GENERIC-ALIKE
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(?x), ?w, ?x) AS ?z) }"
+   s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(COALESCE(?x, ?nope)), ?w, ?x) AS ?z) }"
+   s" sparql.isnumeric(" GENERIC-ALIKE
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) = t:4) }"
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) = IRI('urn:test:4')) }"
+   s" sparql.equal(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IRI(CONCAT('urn:test:', ?w)) != t:z AS ?b) }"
+   s" SELECT ?s ?x ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IRI(CONCAT('urn:test:', ?w)) != IRI('urn:test:z') AS ?b) }"
+   s" sparql.equal(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IRI(CONCAT('urn:test:', ?w)) IN (t:z, t:a) AS ?b) }"
+   s" SELECT ?s ?x ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(IRI(CONCAT('urn:test:', ?w)) IN (t:z, IRI('urn:test:a')) AS ?b) }"
+   s" sparql.in(" GENERIC-ALIKE
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) NOT IN (t:4, t:1)) }"
+   s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) NOT IN (t:4, IRI('urn:test:1'))) }"
+   s" sparql.in(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?d WHERE { ?s t:88 ?x BIND(DATATYPE(?x) AS ?d) }"
+   s" SELECT ?s ?x ?d WHERE { ?s t:88 ?x BIND(DATATYPE(COALESCE(?x, ?nope)) AS ?d) }"
+   s" sparql.datatype(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(?w) AS ?d) }"
+   s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(COALESCE(?w, ?nope)) AS ?d) }"
+   s" sparql.datatype(" GENERIC-ALIKE ;
 
 \ The query's statements on both descriptions fail alike past the byte
 \ limit, the typed one holding the kept text and not the test's call.
@@ -4147,7 +4240,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ALONE
    \ c's rows carry the FILTER on the ?c they bind.
    s" SELECT ?s ?w ?m WHERE { ?s t:20 ?c OPTIONAL { { ?s t:30 ?w } UNION { ?c rdfs:label ?m } } FILTER(?c IN (t:1, t:10)) }"
-   s" row_number() OVER ()" s" sparql.in(" s"  AS MATERIALIZED ("
+   s" row_number() OVER ()" s"  IN ($2,$3))" s"  AS MATERIALIZED ("
    s" {'head':{'vars':['s','w','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'},'m':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'m':{'type':'literal','value':'Lathe'}}]}}"
    BETWEEN
    \ An evaluated BIND's CTE drops ?o, which nothing after it reads.
@@ -4743,7 +4836,8 @@ TYPED-VARIABLE DRAWS PROP:config
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
-   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS BRANCH-GROUPING
+   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS SELECTED-FORMS
+   BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES

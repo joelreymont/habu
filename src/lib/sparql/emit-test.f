@@ -3095,6 +3095,84 @@ HEAVY-SLICE-READ
    STR:COUNT-SUB 1 T=
    re s" sparql.regex(" STR:COUNT-SUB 0 T= ;
 
+\ SUBSTR of a text column with integer literals is its substring, and
+\ xsd:integer of it or of a numeric column a numeric, each bound by BIND
+\ or GROUP BY in its form; a start below 1 stays generic.
+: TEST-SCALAR-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" SUBSTR of a text column is substring of it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(SUBSTR(?x, 2, 3) = 'bc') }"
+   TYPED-STORE al PAIR-SQL {: sub:str :}
+   sub s" WHERE (substring(t1.o FROM 2 FOR 3) = t.txt($1))" STR:COUNT-SUB
+   1 T=
+   sub s" sparql.substr(" STR:COUNT-SUB 0 T=
+   s" a bound SUBSTR of a text column is a text column" T-LABEL
+   s" SELECT ?s (SUBSTR(?x, 2) AS ?y) WHERE { ?s <urn:n> ?x }"
+   TYPED-STORE al PAIR-SQL {: bound:str :}
+   bound s" t.txt_term(t2.v2)" STR:COUNT-SUB 1 T=
+   bound s" (substring(t1.o FROM 2)) AS v2" STR:COUNT-SUB 1 T=
+   s" SUBSTR from 0 stays generic" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(SUBSTR(?x, 0, 3) = 'bc') }"
+   TYPED-STORE al PAIR-SQL s" sparql.substr(" STR:COUNT-SUB 1 T=
+   s" a GROUP BY key of SUBSTR groups by substring" T-LABEL
+   s" SELECT ?z (COUNT(*) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY (SUBSTR(STR(?s), 1, 3) AS ?z)"
+   TYPED-STORE al PAIR-SQL
+   s" GROUP BY substring(((t.term(t1.s))->>'value') FROM 1 FOR 3))"
+   STR:COUNT-SUB 1 T=
+   s" a GROUP BY key of a numeric variable groups by its column" T-LABEL
+   s" SELECT ?y (COUNT(*) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY (?x AS ?y)"
+   TYPED-STORE al PAIR-SQL s" GROUP BY t1.o)" STR:COUNT-SUB 1 T=
+   s" xsd:integer of a text column reads its trimmed digits" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(<http://www.w3.org/2001/XMLSchema#integer>(?x) > 3) }"
+   TYPED-STORE al PAIR-SQL {: cast:str :}
+   cast s" WHERE (sparql.text_integer(t1.o) > sparql.numeric($1))"
+   STR:COUNT-SUB 1 T=
+   cast s" sparql.cast(" STR:COUNT-SUB 0 T=
+   s" xsd:integer of a numeric column truncates it" T-LABEL
+   s" SELECT ?s (<http://www.w3.org/2001/XMLSchema#integer>(?x) AS ?y) WHERE { ?s <urn:w> ?x }"
+   TYPED-STORE al PAIR-SQL s" (trunc(t1.o)) AS v2" STR:COUNT-SUB 1 T= ;
+
+\ IF and COALESCE of values of one root are of it, of several a spread
+\ with a part per root; an IF whose test the holds settle is its branch;
+\ `=` and IN of a term and IRIs compare JSONB; DATATYPE of a literal of
+\ several datatypes reads its term's.
+: TEST-SELECT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" COALESCE of numeric columns is coalesce of them" T-LABEL
+   s" SELECT ?z WHERE { ?s <urn:w> ?x OPTIONAL { ?t <urn:w> ?y } BIND(COALESCE(?y, ?x) AS ?z) }"
+   TYPED-STORE al PAIR-SQL s" (coalesce(t1.o,t2.o)) AS v4" STR:COUNT-SUB 1 T=
+   s" COALESCE of a numeric and a text column is a spread" T-LABEL
+   s" SELECT ?z WHERE { ?s <urn:w> ?x OPTIONAL { ?s <urn:n> ?y } BIND(COALESCE(?y, ?x) AS ?z) }"
+   TYPED-STORE al PAIR-SQL {: co:str :}
+   co s" (CASE WHEN (t1.o IS NOT NULL) THEN NULL WHEN (t2.o IS NOT NULL) THEN t2.o END) AS v3_0"
+   STR:COUNT-SUB 1 T=
+   co s" COALESCE(t.num_term(t3.v3_0),t.txt_term(t3.v3_1))" STR:COUNT-SUB 1 T=
+   s" IF of a numeric and a text column is a spread" T-LABEL
+   s" SELECT ?z WHERE { ?s <urn:w> ?x . ?s <urn:n> ?y BIND(IF(?x > 2, ?x, ?y) AS ?z) }"
+   TYPED-STORE al PAIR-SQL
+   s" (CASE (t1.o > sparql.numeric($1)) WHEN true THEN NULL WHEN false THEN t2.o END) AS v3_1"
+   STR:COUNT-SUB 1 T=
+   s" IF whose test the holds settle is its branch" T-LABEL
+   s" SELECT ?z WHERE { ?s <urn:w> ?x BIND(IF(ISNUMERIC(?x), ?s, ?x) AS ?z) }"
+   TYPED-STORE al PAIR-SQL {: static:str :}
+   static s" (t1.s) AS v2" STR:COUNT-SUB 1 T=
+   static s" CASE" STR:COUNT-SUB 0 T=
+   s" a term equal to an IRI compares JSONB" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:w> ?x FILTER(IRI(CONCAT('urn:', STR(?x))) = <urn:5>) }"
+   TYPED-STORE al PAIR-SQL {: eq:str :}
+   eq s" NULL::text) = $3)" STR:COUNT-SUB 1 T=
+   eq s" sparql.equal(" STR:COUNT-SUB 0 T=
+   s" a term IN IRIs is a JSONB IN" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:w> ?x FILTER(IRI(CONCAT('urn:', STR(?x))) IN (<urn:5>, <urn:6>)) }"
+   TYPED-STORE al PAIR-SQL {: listed:str :}
+   listed s" NULL::text) IN ($3,$4))" STR:COUNT-SUB 1 T=
+   listed s" sparql.in(" STR:COUNT-SUB 0 T=
+   s" DATATYPE of a numeric column reads its term's" T-LABEL
+   s" SELECT ?s (DATATYPE(?x) AS ?d) WHERE { ?s <urn:w> ?x }"
+   TYPED-STORE al PAIR-SQL
+   s" (jsonb_build_object('type','uri','value',(t.num_term(t1.o))->>'datatype')) AS v2"
+   STR:COUNT-SUB 1 T= ;
+
 \ How often sql calls a kind or datatype function or a TYPED-STORE
 \ shape's `out`.
 : KIND-CALLS ( str -- n )
@@ -3309,18 +3387,18 @@ HEAVY-SLICE-READ
 
 : TEST-IRI-COMPARE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" != splits a spread: its id part native, its term part generic"
+   s" != splits a spread: its id part native, its term part JSONB's"
    T-LABEL
    s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o != <urn:a>) }"
    IRI-OBJECT al OBJECT-QUERY-SQL {: ne:str :}
    ne s" THEN coalesce(t5.v2_0 <> k.id($1),true)" STR:COUNT-SUB 1 T=
-   ne s" ELSE (NOT sparql.equal(t5.v2_1,$1))" STR:COUNT-SUB 1 T=
+   ne s" ELSE (t5.v2_1 <> $1)" STR:COUNT-SUB 1 T=
    s" =, IN and sameTerm split a spread alike" T-LABEL
    s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o = <urn:a> || ?o IN (<urn:b>, <urn:c>) || sameTerm(?o, <urn:d>)) }"
    IRI-OBJECT al OBJECT-QUERY-SQL {: got:str :}
-   got s" THEN coalesce(t5.v2_0 = k.id($1),false) ELSE sparql.equal(t5.v2_1,$1) END"
+   got s" THEN coalesce(t5.v2_0 = k.id($1),false) ELSE (t5.v2_1 = $1) END"
    STR:COUNT-SUB 1 T=
-   got s" THEN coalesce((t5.v2_0 IN (k.id($2),k.id($3))),false) ELSE sparql.in(t5.v2_1,ARRAY[$2,$3]::jsonb[]) END"
+   got s" THEN coalesce((t5.v2_0 IN (k.id($2),k.id($3))),false) ELSE (t5.v2_1 IN ($2,$3)) END"
    STR:COUNT-SUB 1 T=
    got s" THEN coalesce(t5.v2_0 = k.id($4),false) ELSE sparql.sameterm(t5.v2_1,$4) END"
    STR:COUNT-SUB 1 T=
@@ -3775,6 +3853,7 @@ HEAVY-SLICE-READ
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
+   [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH

@@ -444,7 +444,8 @@ private
    plan NEW-SQL {: v:^ :} v s" k" x +NODE-COLUMN v ;
 
 \ GROUP BY key e: a bound variable binds its anchor in g, `(e AS ?v)` ?v
-\ to e's term; another expression's term goes to keys unless seen has it.
+\ to e's VALUE-OVER, its term where concat; another expression's term
+\ goes to keys unless seen has it.
 : GROUP-KEY ( ^plan ^relation ^relation ^VEC:vector<hashed> n ^rel
       bool -- )
    {: plan r:^ g:^ seen:^ e:n keys:^ concat:bool :}
@@ -453,8 +454,11 @@ private
    plan seen e KEY-NODE {: x:n :}
    state e NODE-K N-ALIAS = if
       plan state e NODE-B@ VAR {: var:n :}
-      gs var GENERIC plan r x concat KEY-TERM s" " BIND
-      plan r x SURE? gs LAST BINDING-ALWAYS ! exit
+      concat if gs var GENERIC plan r x true KEY-TERM s" " BIND
+      else
+         plan r x VALUE-OVER {: o:^ :}
+         gs var o o BINDING-SQL @ BIND-VALUE
+      then plan r x SURE? gs LAST BINDING-ALWAYS ! exit
    then
    state e NODE-K N-VAR <> if
       x 0= if exit then

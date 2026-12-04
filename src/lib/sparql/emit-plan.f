@@ -486,6 +486,8 @@ defer SQL-TEST ( ^plan n -- )
 defer VALUE-SHAPE ( ^plan n -- n )
 \ The expression's value, a binding outside any scope.
 defer VALUE-OF ( ^plan n -- ^binding )
+\ Whether VALUE-OF the expression has a spread. It writes nothing.
+defer VALUE-SPREAD? ( ^plan n -- bool )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the

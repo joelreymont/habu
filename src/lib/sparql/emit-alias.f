@@ -209,12 +209,32 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
 : SURE? ( ^plan ^relation n -- bool ) -1 SURE-GIVEN? ;
 
-\ Binds the variable to the expression itself, `(x)`, x a piece.
-: +COPIED ( ^plan ^relation n ^rel -- )
-   {: plan r:^ var:n x:^ :}
+\ e's value over r: VALUE-OF's in r's scope over the substitution where it
+\ is native or has a spread, else a GENERIC binding of EXPRESSION-SQL's.
+: VALUE-OVER ( ^plan ^relation n -- ^binding )
+   {: plan r:^ e:n :}
+   plan PLAN-SCOPE @ {: outer:^ :}
+   plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan e VALUE-SHAPE 0< 0= plan e VALUE-SPREAD? or
+   if plan e VALUE-OF else NULL-PTR then {: o:^ :}
+   outer plan PLAN-SCOPE !
+   o NULL-PTR <> if o exit then
+   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   b -1 GENERIC plan r e EXPRESSION-SQL s" " SET-BINDING b ;
+
+\ Appends a binding of var to x, of o's value's shape and spread; o may
+\ be list's, which the append can move.
+: BIND-VALUE ( ^VEC:vector<binding> n ^binding ^rel -- )
+   {: list:^ var:n o:^ x:^ :}
+   o BINDING-SHAPE @ {: shape:n :} o BINDING-SPREAD @ {: sp:^ :}
+   list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
+
+\ Binds the variable to value o itself, `(x)`, x a piece.
+: +COPIED ( ^plan ^relation n ^binding -- )
+   {: plan r:^ var:n o:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" (" +SQL v x +REL v s" )" +SQL
-   r RELATION-BINDINGS @ var GENERIC v s" " BIND ;
+   v s" (" +SQL v o BINDING-SQL @ +REL v s" )" +SQL
+   r RELATION-BINDINGS @ var o v BIND-VALUE ;
 
 \ Appends ` x AS aK` for each of the plan's aggregates, after a comma
 \ where a column precedes it.
@@ -255,12 +275,12 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    grouped if plan out true +AGGREGATE-COLUMNS then
    plan out r +FROM-WHERE out s" )" +TEXT plan out THROUGH-CTE ;
 
-\ r reads its solutions, var bound to x, through a CTE, not a LATERAL or
-\ OFFSET 0 table; its column leaves copy nothing.
-: +EVALUATED ( ^plan ^relation n ^rel bool -- )
-   {: plan r:^ var:n x:^ grouped:bool :}
+\ r reads its solutions, var bound to value o, through a CTE, not a
+\ LATERAL or OFFSET 0 table; its column leaves copy nothing.
+: +EVALUATED ( ^plan ^relation n ^binding bool -- )
+   {: plan r:^ var:n o:^ grouped:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}
-   cols var GENERIC x s" " BIND
+   cols var o o BINDING-SQL @ BIND-VALUE
    plan r grouped CTE-TABLE plan NEW-SQL {: t:^ from:^ :}
    plan t cols from +TABLE-ALIAS {: bs:^ alias:str :}
    bs VEC:COUNT 0 ?do 0 bs i VEC:AT BINDING-SQL @ REL-COPIES ! loop
@@ -269,8 +289,8 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
 \ +EVALUATED of r's bindings read after item it, NULL-PTR an Extend step;
 \ false, binding nothing, where no later reader or the substitution reads.
-: +LIVE-EVALUATED ( ^plan ^item ^relation n ^rel -- bool )
-   {: plan it:^ r:^ var:n x:^ :}
+: +LIVE-EVALUATED ( ^plan ^item ^relation n ^binding -- bool )
+   {: plan it:^ r:^ var:n o:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
@@ -278,7 +298,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    {: kept:bool :}
    kept if plan r DROP-DEAD then
    work mark ARENA:CUT
-   kept if plan r var x it NULL-PTR = +EVALUATED then kept ;
+   kept if plan r var o it NULL-PTR = +EVALUATED then kept ;
 
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r, applying the
 \ group's filters it can before an evaluated one.
@@ -287,12 +307,12 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
-   plan r value EXPRESSION-SQL {: x:^ :}
+   plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
    state value VOLATILE? state value BUILT? or
    x SQL-LEN x COPIES + MOST-COPIED > or if
       plan r filters +EARLY-FILTERS
-      plan it r var x +LIVE-EVALUATED 0= if exit then
-   else plan r var x +COPIED then
+      plan it r var o +LIVE-EVALUATED 0= if exit then
+   else plan r var o +COPIED then
    r RELATION-BINDINGS @ LAST {: b:^ :}
    plan r value SURE? b BINDING-ALWAYS !
    plan b r RELATION-WHERE @ +OUTER ;
