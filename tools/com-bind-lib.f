@@ -122,7 +122,7 @@ STRUCTURE job DERIVE addr
    FIELD package str
    FIELD strip str
    FIELD out str
-   FIELD lib COM:unknown
+   FIELD lib COM:typelib
    FIELD entries ^VEC:vector<entry>
    FIELD ifaces ^VEC:vector<iface>
    FIELD binds ^VEC:vector<bind>
@@ -541,8 +541,8 @@ TYPED-VARIABLE JOB ^job
    v VEC:BYTES 10 [: count READ-LINE ;] STR:EACH-SPLIT ;
 
 \ The type's vtable interface and true; else the type itself and false.
-: VTABLE-OF ( COM:unknown -- ^COM:type bool )
-   {: ti:COM:unknown :}
+: VTABLE-OF ( COM:type-info -- ^COM:type bool )
+   {: ti:COM:type-info :}
    ARENA@ {: a:^ :}
    a ti COM:VTABLE-TYPE if a swap COM:READ-TYPE true exit then drop
    a ti COM:READ-TYPE {: t:^ :}
@@ -559,7 +559,7 @@ TYPED-VARIABLE JOB ^job
    {: e:^ :}
    e ENTRY-IFACE @ {: s:str :}
    s IFACE? if exit then
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:type-info found:bool :}
    found 0= if
       e ENTRY-OPEN
       s" names no type of the library: " REJECTION:EMIT-STR s REJECTION:EMIT-STR
@@ -703,7 +703,7 @@ TYPED-VARIABLE JOB ^job
 \ The kind of the library's type of the name, -1 when it declares none.
 : KIND-IN-LIB ( str -- n )
    {: s:str :}
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE {: ti:COM:type-info found:bool :}
    found 0= if -1 exit then
    ARENA@ ti COM:READ-TYPE COM-TYPE:KIND @ ;
 
@@ -810,7 +810,7 @@ TYPED-VARIABLE JOB ^job
    {: t:^ :}
    t COM-TYPE:BASES @ {: v:^ :}
    v VEC:COUNT 0= if t false exit then
-   ARENA@ JOB @ JOB-LIB @ v 0 VEC:AT @ COM:FIND-TYPE {: ti:COM:unknown found:bool :}
+   ARENA@ JOB @ JOB-LIB @ v 0 VEC:AT @ COM:FIND-TYPE {: ti:COM:type-info found:bool :}
    found 0= if t false exit then
    ti VTABLE-OF ;
 
@@ -991,7 +991,7 @@ TYPED-VARIABLE JOB ^job
 : +ENUM ( ^noted -- )
    {: n:^ :}
    n NOTED-NAME @ {: s:str :}
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:unknown :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:type-info :}
    ARENA@ ti COM:READ-TYPE COM-TYPE:VARS @ {: v:^ :}
    s" " +LINE
    s" \ enum " +$ s +LINE
@@ -1004,7 +1004,7 @@ TYPED-VARIABLE JOB ^job
    {: n:^ :}
    n NOTED-NAME @ {: s:str :}
    n NOTED-FROM @ {: e:^ :}
-   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:unknown :}
+   ARENA@ JOB @ JOB-LIB @ s COM:FIND-TYPE drop {: ti:COM:type-info :}
    ARENA@ ti COM:READ-TYPE {: t:^ :}
    t COM-TYPE:VARS @ {: v:^ :}
    s" " +LINE

@@ -10,6 +10,7 @@
 \ holds released twice or never.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/com-typelib.f
 require src/lib/com-variant.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
@@ -24,7 +25,6 @@ package COM-VARIANT-TEST
 private
 
 LIBRARY oleaut32.dll
-FUNCTION: LOAD-REG-TLB LoadRegTypeLib ( ^u8 n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: COPY-ARRAY SafeArrayCopy ( n ^u8 -- i32 ) ;FUNCTION
 
 GUID: DICTIONARY {ee09b103-97e0-11cf-978f-00a02463e06f}
@@ -43,10 +43,6 @@ GUID: MSCORLIB {bed7f4ea-1a96-11d2-8f08-00a0c9a6186d}
 120 constant KEYS-SLOT             \ IDictionary::Keys
 64 constant ENVIRONMENT-SLOT       \ IWshShell::get_Environment
 56 constant ENV-ITEM-SLOT          \ IWshEnvironment::get_Item
-24 constant TYPE-COUNT-SLOT        \ ITypeLib::GetTypeInfoCount
-32 constant TYPE-INFO-SLOT         \ ITypeLib::GetTypeInfo
-40 constant TYPE-KIND-SLOT         \ ITypeLib::GetTypeInfoType
-72 constant DOCUMENTATION-SLOT     \ ITypeLib::GetDocumentation
 24 constant TYPE-ATTR-SLOT         \ ITypeInfo::GetTypeAttr
 48 constant VAR-DESC-SLOT          \ ITypeInfo::GetVarDesc
 152 constant RELEASE-ATTR-SLOT     \ ITypeInfo::ReleaseTypeAttr
@@ -54,7 +50,6 @@ GUID: MSCORLIB {bed7f4ea-1a96-11d2-8f08-00a0c9a6186d}
 80 constant GET-FIELD-SLOT         \ IRecordInfo::GetField
 
 $80020004 constant MISSING         \ DISP_E_PARAMNOTFOUND
-1 constant TKIND-RECORD
 \ TYPEATTR's cbSizeInstance (u32) and cVars (u16), VARDESC's oInst (u32).
 40 constant SIZE-AT
 50 constant VARS-AT
@@ -65,6 +60,8 @@ $80020004 constant MISSING         \ DISP_E_PARAMNOTFOUND
 24 constant VARIANT-SIZE
 
 CAST: UNKNOWN>N ( COM:unknown -- n )
+CAST: TYPE-INFO>UNKNOWN ( COM:type-info -- COM:unknown )
+CAST: RECORD-INFO>UNKNOWN ( COM:record-info -- COM:unknown )
 CAST: ARRAY>N ( COM:array -- n )
 CAST: >VALUE ( ^u8 -- ^COM:value )
 CAST: >BYTES ( n -- ^u8 )
@@ -291,22 +288,6 @@ CAST: >BYTES ( n -- ^u8 )
    s" Environment with missing answers the System environment" T-LABEL
    a out @ COM:BSTR> s" Windows_NT" T$= ;
 
-\ mscorlib's type index of the record named Decimal.
-: DECIMAL-AT ( ^ARENA:arena COM:unknown -- n )
-   {: a:^ lib:COM:unknown :}
-   a 4 CELLS-IN {: outs:^ :}
-   a lib TYPE-COUNT-SLOT 0 COM:METHOD COM:DONE-N 0 ?do
-      a lib TYPE-KIND-SLOT 2 COM:METHOD i COM:PASS outs FFI:>CELL COM:PASS
-      COM:DONE
-      outs @ $FFFFFFFF and TKIND-RECORD = if
-         a lib DOCUMENTATION-SLOT 5 COM:METHOD i COM:PASS
-         outs 1 cells + FFI:>CELL COM:PASS 0 COM:PASS 0 COM:PASS 0 COM:PASS
-         COM:DONE
-         a outs 1 cells + @ COM:BSTR> s" Decimal" STR:= if i unloop exit then
-      then
-   loop
-   s" mscorlib has a record named Decimal" T-LABEL T-FAIL -1 ;
-
 \ The record's size, and its fields' offsets into `offsets`.
 : LAYOUT ( ^ARENA:arena COM:unknown ^n -- n )
    {: a:^ info:COM:unknown offsets:^ :}
@@ -330,10 +311,10 @@ CAST: >BYTES ( n -- ^u8 )
 
 \ The IRecordInfo's reference count while NEW-RECORDS' array in an inner arena
 \ holds it.
-: RECORDED ( ^ARENA:arena COM:unknown ^ARENA:arena -- n )
-   {: a:^ ri:COM:unknown in:^ :}
+: RECORDED ( ^ARENA:arena COM:record-info ^ARENA:arena -- n )
+   {: a:^ ri:COM:record-info in:^ :}
    in ri RECORDS COM:NEW-RECORDS drop
-   a ri REFS ;
+   a ri RECORD-INFO>UNKNOWN REFS ;
 
 \ Field f of record r holds r * 10 + f + 1.
 : WRITE-RECORDS ( n ^n ^u8 -- )
@@ -355,32 +336,30 @@ CAST: >BYTES ( n -- ^u8 )
    loop ;
 
 \ IRecordInfo's own read of record 1's field `lo`.
-: FIELD-LO ( ^ARENA:arena COM:unknown n ^u8 -- n )
-   {: a:^ ri:COM:unknown size:n p:^ :}
+: FIELD-LO ( ^ARENA:arena COM:record-info n ^u8 -- n )
+   {: a:^ ri:COM:record-info size:n p:^ :}
    a COM:VARIANT {: v:^ :}
-   a ri GET-FIELD-SLOT 3 COM:METHOD p size + FFI:>CELL COM:PASS
+   a ri RECORD-INFO>UNKNOWN GET-FIELD-SLOT 3 COM:METHOD
+   p size + FFI:>CELL COM:PASS
    a s" lo" COM:>BSTR COM:PASS v FFI:>CELL COM:PASS COM:DONE
    v COM:VARIANT>N ;
 
 : TEST-RECORDS ( ^ARENA:arena -- )
    {: a:^ :}
-   a COM:OUT-SLOT {: lib:^ :}
-   MSCORLIB 2 4 0 lib BYTE-VIEW LOAD-REG-TLB
-   s" mscorlib 2.4 is registered" T-LABEL 0 T=
-   a lib @ DECIMAL-AT {: at:n :}
-   a COM:OUT-SLOT {: info:^ :}
-   a lib @ TYPE-INFO-SLOT 2 COM:METHOD at COM:PASS info FFI:>CELL COM:PASS
-   COM:DONE
+   a a MSCORLIB 2 4 COM:REGISTERED-TYPELIB s" Decimal" COM:FIND-TYPE
+   {: info:COM:type-info found:bool :}
+   s" mscorlib 2.4 has a type named Decimal" T-LABEL found TTRUE
+   found 0= if exit then
    a FIELDS CELLS-IN {: offsets:^ :}
-   a info @ offsets LAYOUT {: size:n :}
-   a info @ COM:RECORD-INFO {: ri:COM:unknown :}
-   a ri REFS {: base:n :}
+   a info TYPE-INFO>UNKNOWN offsets LAYOUT {: size:n :}
+   a info COM:RECORD-INFO {: ri:COM:record-info :}
+   a ri RECORD-INFO>UNKNOWN REFS {: base:n :}
    a ri [: RECORDED ;] ARENA:WITH
    s" NEW-RECORDS' array holds a reference to its IRecordInfo" T-LABEL
    \ The array's own reference, taken by SafeArrayCreateVectorEx.
    base 1+ T=
    s" NEW-RECORDS destroys its array with its arena" T-LABEL
-   a ri REFS base T=
+   a ri RECORD-INFO>UNKNOWN REFS base T=
    a ri RECORDS COM:NEW-RECORDS {: arr:COM:array :}
    s" NEW-RECORDS' array is of VT_RECORD" T-LABEL
    arr COM:ARRAY-TYPE COM:VT-RECORD T=

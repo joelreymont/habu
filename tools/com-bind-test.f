@@ -143,7 +143,8 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
 LIBRARY oleaut32.dll
 FUNCTION: NEW-TYPELIB CreateTypeLib2 ( n n ^u8 -- i32 ) ;FUNCTION
 
-CAST: UNKNOWN>N ( COM:unknown -- n )
+CAST: >TYPE-INFO ( COM:unknown -- COM:type-info )
+CAST: TYPE-INFO>N ( COM:type-info -- n )
 
 GUID: PROBE-LIBID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F40}
 GUID: PROBE-IID {5C4E2A10-8B3D-4F6E-9A21-7D0C3B5E1F41}
@@ -194,15 +195,15 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    LAY-OUT-SLOT 0 COM:METHOD COM:DONE ;
 
 \ The HREFTYPE by which the new type refers to the type `ti`.
-: REF ( ^ARENA:arena COM:unknown COM:unknown -- n )
-   {: a:^ info:COM:unknown ti:COM:unknown :}
+: REF ( ^ARENA:arena COM:unknown COM:type-info -- n )
+   {: a:^ info:COM:unknown ti:COM:type-info :}
    a 8 ZEROS {: out:^ :}
-   a info ADD-REF-SLOT 2 COM:METHOD ti UNKNOWN>N COM:PASS
+   a info ADD-REF-SLOT 2 COM:METHOD ti TYPE-INFO>N COM:PASS
    out FFI:>CELL COM:PASS COM:DONE
    out LE:U32@ ;
 
 \ The ITypeInfo of the type of the name in the library at the path.
-: LIB-TYPE ( ^ARENA:arena str str -- COM:unknown )
+: LIB-TYPE ( ^ARENA:arena str str -- COM:type-info )
    {: a:^ path:str name:str :}
    a a path COM:LOAD-TYPELIB name COM:FIND-TYPE drop ;
 
@@ -240,7 +241,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    p ;
 
 \ enum `name` { `member` = 1 }.
-: PROBE-ENUM ( ^ARENA:arena COM:unknown str str -- COM:unknown )
+: PROBE-ENUM ( ^ARENA:arena COM:unknown str str -- COM:type-info )
    {: a:^ lib:COM:unknown name:str member:str :}
    a lib name COM:TKIND-ENUM NEW-INFO {: info:COM:unknown :}
    a 24 ZEROS {: v:^ :}
@@ -253,7 +254,7 @@ GUID: TYPE-INFO-IID {00020401-0000-0000-C000-000000000046}
    a info VAR-NAME-SLOT 2 COM:METHOD 0 COM:PASS a member COM:>BSTR COM:PASS
    COM:DONE
    a info LAY-OUT
-   a info TYPE-INFO-IID COM:QUERY ;
+   a info TYPE-INFO-IID COM:QUERY >TYPE-INFO ;
 
 \ HRESULT Get([in] ProbeMode mode, [out, retval] short* value).
 : PROBE-GET ( ^ARENA:arena COM:unknown n -- )

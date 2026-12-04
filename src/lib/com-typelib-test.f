@@ -2,8 +2,8 @@
 \ loaded by path, stdole by its registration. A windows-x86-64 program: build
 \ it and run its MAIN by hand; it needs COM, so it runs in no suite. It prints
 \ every scrrun type. Fails on: a library not loaded from the path
-\ or registration given; TYPE-COUNT not the library's count; TYPE-INFO n not
-\ the type the library's n-th name names; FIND-TYPE answering a type for a
+\ or registration given; FIND-TYPE or READ-TYPE not reading each type the
+\ library names by that name; FIND-TYPE answering a type for a
 \ name the library lacks; an enum constant's value, a parameter's name, flags
 \ or type, an alias's named type included, or a vtable offset READ-TYPE reads
 \ wrong, the offsets shown by real
@@ -25,9 +25,14 @@ require src/lib/test/assert.f
 package COM-TYPELIB-TEST
 private
 
+LIBRARY oleaut32.dll
+FUNCTION: LOAD-TLB LoadTypeLibEx ( n n ^u8 -- i32 ) ;FUNCTION
+
 GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
+24 constant TYPE-COUNT-SLOT        \ ITypeLib::GetTypeInfoCount
 72 constant DOCUMENTATION-SLOT     \ ITypeLib::GetDocumentation
+2 constant REGKIND-NONE
 1 constant PARAMFLAG-IN
 4 constant INVOKE-PUT
 
@@ -112,19 +117,21 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    t COM-TYPE:VARS @ {: vv:^ :}
    vv VEC:COUNT 0 ?do vv i VEC:AT SHOW-VAR loop ;
 
-\ Lists the n-th type, a dual interface by its vtable, and answers whether
-\ READ-TYPE named it as the library names its n-th type.
-: LIST-ONE ( ^ARENA:arena COM:unknown n -- bool )
-   {: a:^ lib:COM:unknown i:n :}
-   a lib i COM:TYPE-INFO {: ti:COM:unknown :}
+\ Lists the type `raw` names n-th, a dual interface by its vtable, and
+\ answers whether FIND-TYPE and READ-TYPE read it by that name.
+: LIST-ONE ( ^ARENA:arena COM:unknown COM:typelib n -- bool )
+   {: a:^ raw:COM:unknown lib:COM:typelib i:n :}
+   a raw i NTH-NAME {: name:str :}
+   a lib name COM:FIND-TYPE 0= if drop false exit then {: ti:COM:type-info :}
    a ti COM:READ-TYPE {: t:^ :}
    a ti COM:VTABLE-TYPE if a swap COM:READ-TYPE SHOW-TYPE else drop t SHOW-TYPE then
-   t COM-TYPE:NAME @ a lib i NTH-NAME STR:= ;
+   t COM-TYPE:NAME @ name STR:= ;
 
-\ How many types READ-TYPE named other than the library does.
-: LIST ( ^ARENA:arena COM:unknown -- n )
-   {: a:^ lib:COM:unknown :}
-   0 lib COM:TYPE-COUNT 0 ?do a lib i LIST-ONE 0= if 1+ then loop ;
+\ How many of the types `raw` names FIND-TYPE and READ-TYPE read otherwise.
+: LIST ( ^ARENA:arena COM:unknown COM:typelib -- n )
+   {: a:^ raw:COM:unknown lib:COM:typelib :}
+   0  a raw TYPE-COUNT-SLOT 0 COM:METHOD COM:DONE-N
+   0 ?do a raw lib i LIST-ONE 0= if 1+ then loop ;
 
 \ An I4 VARIANT holding n.
 : VARIANT-I4 ( ^ARENA:arena n -- n )
@@ -143,24 +150,26 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    {: a:^ d:COM:unknown off:n k:n v:n :}
    a d off 2 COM:METHOD a k VARIANT-I4 COM:PASS a v VARIANT-I4 COM:PASS COM:DONE ;
 
-: TEST-LIST ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
-   s" TYPE-INFO n reads the type the library names n-th" T-LABEL
-   a lib LIST 0 T=
-   lib COM:TYPE-COUNT {: n:n :}
-   s" TYPE-INFO past TYPE-COUNT's last type throws E-COM" T-LABEL
-   [: a lib n COM:TYPE-INFO drop ;] COM:E-COM TTHROWSQ ;
+\ Walks scrrun as LoadTypeLibEx itself loads it.
+: TEST-LIST ( ^ARENA:arena COM:typelib -- )
+   {: a:^ lib:COM:typelib :}
+   a COM:OUT-SLOT {: out:^ :}
+   a SCRRUN COM:>BSTR REGKIND-NONE out BYTE-VIEW LOAD-TLB {: hr:n :}
+   s" LoadTypeLibEx loads scrrun" T-LABEL hr 0 T=
+   hr 0<> if exit then
+   s" FIND-TYPE and READ-TYPE read each type the library names by its name" T-LABEL
+   a out @ lib LIST 0 T= ;
 
-: ENUM-VALUE ( ^ARENA:arena COM:unknown str str -- n )
-   {: a:^ lib:COM:unknown enum:str name:str :}
-   a lib enum COM:FIND-TYPE 0= if drop -99 exit then {: ti:COM:unknown :}
+: ENUM-VALUE ( ^ARENA:arena COM:typelib str str -- n )
+   {: a:^ lib:COM:typelib enum:str name:str :}
+   a lib enum COM:FIND-TYPE 0= if drop -99 exit then {: ti:COM:type-info :}
    a ti COM:READ-TYPE {: t:^ :}
    t name VAR-INDEX {: i:n :}
    i 0< if -99 exit then
    t COM-TYPE:VARS @ i VEC:AT COM-VAR:VALUE @ ;
 
-: TEST-ENUMS ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
+: TEST-ENUMS ( ^ARENA:arena COM:typelib -- )
+   {: a:^ lib:COM:typelib :}
    s" READ-TYPE reads Tristate's TristateTrue as -1" T-LABEL
    a lib s" Tristate" s" TristateTrue" ENUM-VALUE -1 T=
    s" READ-TYPE reads Tristate's TristateUseDefault as -2" T-LABEL
@@ -187,9 +196,9 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
 \ Count and Add called at the offsets READ-TYPE read, on a Dictionary made
 \ from the coclass's and the interface's GUIDs READ-TYPE read.
-: TEST-CALLS ( ^ARENA:arena COM:unknown ^COM:type n n -- )
-   {: a:^ lib:COM:unknown t:^ ci:n ai:n :}
-   a lib s" Dictionary" COM:FIND-TYPE {: cls:COM:unknown found:bool :}
+: TEST-CALLS ( ^ARENA:arena COM:typelib ^COM:type n n -- )
+   {: a:^ lib:COM:typelib t:^ ci:n ai:n :}
+   a lib s" Dictionary" COM:FIND-TYPE {: cls:COM:type-info found:bool :}
    s" LOAD-TYPELIB's scrrun library has Dictionary" T-LABEL found TTRUE
    found 0= if exit then
    a a cls COM:READ-TYPE COM-TYPE:GUID @ t COM-TYPE:GUID @ COM:CREATE-INSTANCE
@@ -218,9 +227,9 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
 \ GetStandardStream's first parameter, typed by the alias StandardStreamTypes
 \ that MIDL makes of a typedef enum.
-: TEST-ALIAS ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
-   a lib s" IFileSystem3" COM:FIND-TYPE {: fs:COM:unknown found:bool :}
+: TEST-ALIAS ( ^ARENA:arena COM:typelib -- )
+   {: a:^ lib:COM:typelib :}
+   a lib s" IFileSystem3" COM:FIND-TYPE {: fs:COM:type-info found:bool :}
    s" LOAD-TYPELIB's scrrun library has IFileSystem3" T-LABEL found TTRUE
    found 0= if exit then
    a fs COM:READ-TYPE {: t:^ :}
@@ -238,12 +247,12 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
       e COM-DESC:VT @ 29 =  e COM-DESC:KIND @ COM:TKIND-ENUM = and
    then TTRUE ;
 
-: TEST-DICTIONARY ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
-   a lib s" IDictionary" COM:FIND-TYPE {: disp:COM:unknown found:bool :}
+: TEST-DICTIONARY ( ^ARENA:arena COM:typelib -- )
+   {: a:^ lib:COM:typelib :}
+   a lib s" IDictionary" COM:FIND-TYPE {: disp:COM:type-info found:bool :}
    s" LOAD-TYPELIB's scrrun library has IDictionary" T-LABEL found TTRUE
    found 0= if exit then
-   a disp COM:VTABLE-TYPE {: vt:COM:unknown dual:bool :}
+   a disp COM:VTABLE-TYPE {: vt:COM:type-info dual:bool :}
    s" VTABLE-TYPE of the dual IDictionary answers its vtable interface" T-LABEL
    dual TTRUE
    dual 0= if exit then
@@ -262,17 +271,17 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    a lib t ci ai TEST-CALLS ;
 
 \ stdole's FontEvents is a dispinterface that is not dual.
-: TEST-FONT-EVENTS ( ^ARENA:arena COM:unknown -- )
-   {: a:^ ole:COM:unknown :}
-   a ole s" FontEvents" COM:FIND-TYPE {: fe:COM:unknown found:bool :}
+: TEST-FONT-EVENTS ( ^ARENA:arena COM:typelib -- )
+   {: a:^ ole:COM:typelib :}
+   a ole s" FontEvents" COM:FIND-TYPE {: fe:COM:type-info found:bool :}
    s" REGISTERED-TYPELIB of stdole 2.0 finds FontEvents" T-LABEL found TTRUE
    found 0= if exit then
    s" VTABLE-TYPE of a non-dual dispinterface answers false" T-LABEL
    a fe COM:VTABLE-TYPE nip TFALSE ;
 
-: TEST-GUID ( ^ARENA:arena COM:unknown -- )
-   {: a:^ ole:COM:unknown :}
-   a ole s" GUID" COM:FIND-TYPE {: g:COM:unknown found:bool :}
+: TEST-GUID ( ^ARENA:arena COM:typelib -- )
+   {: a:^ ole:COM:typelib :}
+   a ole s" GUID" COM:FIND-TYPE {: g:COM:type-info found:bool :}
    s" REGISTERED-TYPELIB of stdole 2.0 finds GUID" T-LABEL found TTRUE
    found 0= if exit then
    a g COM:READ-TYPE {: t:^ :}
@@ -283,8 +292,8 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    s" READ-TYPE reads GUID's Data4 at offset 8" T-LABEL
    t s" Data4" FIELD-OFFSET 8 T= ;
 
-: TEST-LIB ( ^ARENA:arena COM:unknown -- )
-   {: a:^ lib:COM:unknown :}
+: TEST-LIB ( ^ARENA:arena COM:typelib -- )
+   {: a:^ lib:COM:typelib :}
    s" TYPELIB-NAME reads scrrun's name" T-LABEL
    a lib COM:TYPELIB-NAME s" Scripting" T$=
    a 16 ARENA:ALLOC drop {: g:^ :}
@@ -296,8 +305,8 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
 : TEST-STDOLE ( ^ARENA:arena -- )
    {: a:^ :}
-   a STDOLE 2 0 COM:REGISTERED-TYPELIB {: ole:COM:unknown :}
-   a ole s" IUnknown" COM:FIND-TYPE {: unk:COM:unknown found:bool :}
+   a STDOLE 2 0 COM:REGISTERED-TYPELIB {: ole:COM:typelib :}
+   a ole s" IUnknown" COM:FIND-TYPE {: unk:COM:type-info found:bool :}
    s" REGISTERED-TYPELIB of stdole 2.0 finds IUnknown" T-LABEL found TTRUE
    found 0= if exit then
    a unk COM:READ-TYPE {: t:^ :}
@@ -313,7 +322,7 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
 
 : RUN ( ^ARENA:arena -- )
    {: a:^ :}
-   a SCRRUN COM:LOAD-TYPELIB {: lib:COM:unknown :}
+   a SCRRUN COM:LOAD-TYPELIB {: lib:COM:typelib :}
    a lib TEST-DICTIONARY
    a lib TEST-ENUMS
    a lib TEST-ALIAS

@@ -1,5 +1,5 @@
 \ com-typelib.f - COM type libraries, package COM: load one by path or by its
-\ registered LIBID, walk its types by index or name, and read an ITypeInfo into
+\ registered LIBID, find its types by name, and read an ITypeInfo into
 \ records in the caller's arena. Each TLIBATTR, TYPEATTR, FUNCDESC and
 \ VARDESC is released by the word that fetched it, so no record points into
 \ the library.
@@ -8,6 +8,7 @@
 \ words answer live in the arena each takes.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/com-variant.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
@@ -92,7 +93,6 @@ FUNCTION: COERCE-VARIANT VariantChangeType ( ^u8 n n n -- i32 ) ;FUNCTION
 2 constant VAR-CONST
 $40 constant TYPEFLAG-DUAL
 -1 constant MEMBER-NIL
-24 constant VARIANT-BYTES
 \ ITypeLib's vtable byte offsets.
 24 constant LIB-COUNT-SLOT
 32 constant LIB-INFO-SLOT
@@ -116,15 +116,41 @@ ARENA TYPES type
 
 \ A library-owned TLIBATTR, TYPEATTR, FUNCDESC, VARDESC, TYPEDESC or VARIANT.
 CAST: >FOREIGN ( n -- ^u8 )
+CAST: >TYPELIB ( unknown -- typelib )
+CAST: TYPELIB>UNKNOWN ( typelib -- unknown )
+CAST: >TYPE-INFO ( unknown -- type-info )
+CAST: TYPE-INFO>UNKNOWN ( type-info -- unknown )
 
 : OUT-CELL ( ^ARENA:arena -- ^n ) 1 cells ARENA:ALLOC drop CELL-VIEW ;
+
+\ The BSTRs in the cells after the count in the first.
+: FREE-HELD-BSTRS ( ^u8 -- )
+   CELL-VIEW {: p:^ :}
+   p @ 0 ?do p i 1+ cells + @ SYS-FREE loop ;
+
+\ n cells for BSTRs, zero until a call writes them; each is freed with the
+\ arena.
+: BSTR-CELLS ( ^ARENA:arena n -- ^n )
+   {: w:^ count:n :}
+   w count 1+ cells [: FREE-HELD-BSTRS ;] ARENA:ALLOC-DISPOSE drop
+   CELL-VIEW {: p:^ :}
+   count p !
+   p 1 cells + ;
+
+\ The BSTR's text copied into the arena, the BSTR left; a null BSTR is the
+\ empty text.
+: BSTR-TEXT ( ^ARENA:arena n -- str )
+   {: a:^ b:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   b 0<> if b v COPY-BSTR then
+   v VEC:BYTES ;
 
 \ ITypeLib::GetDocumentation's or ITypeInfo::GetDocumentation's name.
 : DOC-NAME ( ^ARENA:arena ^ARENA:arena unknown n n -- str )
    {: a:^ w:^ u:unknown slot:n i:n :}
-   w OUT-CELL {: out:^ :}
+   w 1 BSTR-CELLS {: out:^ :}
    w u slot 5 METHOD i PASS out FFI:>CELL PASS 0 PASS 0 PASS 0 PASS DONE
-   a out @ BSTR> ;
+   a out @ BSTR-TEXT ;
 
 : LIB-NAME ( ^ARENA:arena ^ARENA:arena unknown n -- str ) LIB-DOC-SLOT swap DOC-NAME ;
 
@@ -247,16 +273,15 @@ CAST: >FOREIGN ( n -- ^u8 )
    w ti GET-NAMES-SLOT 4 METHOD id PASS names FFI:>CELL PASS count 1+ PASS
    got FFI:>CELL PASS DONE ;
 
-\ The function's name; the parameters' names go into `v`. Every BSTR
-\ GetNames answers is freed before any other call can throw.
+\ The function's name; its parameters' go into `v`. `w` frees the BSTRs.
 : FUNC-NAMES ( ^ARENA:arena ^ARENA:arena unknown n ^VEC:vector<param> -- str )
    {: a:^ w:^ ti:unknown id:n v:^ :}
    v VEC:COUNT {: count:n :}
-   w count 1+ cells ARENA:ALLOC drop CELL-VIEW {: names:^ :}
+   w count 1+ BSTR-CELLS {: names:^ :}
    w ti id names count GET-NAMES
-   a names @ BSTR>
+   a names @ BSTR-TEXT
    count 0 ?do
-      a names i 1+ cells + @ BSTR> v i VEC:AT COM-PARAM:NAME !
+      a names i 1+ cells + @ BSTR-TEXT v i VEC:AT COM-PARAM:NAME !
    loop ;
 
 \ The parameters' ELEMDESCs at `elems`, 32 bytes each, PARAMFLAGs at 24.
@@ -293,15 +318,15 @@ CAST: >FOREIGN ( n -- ^u8 )
 
 : INTEGER-VT? ( n -- bool )
    {: vt:n :}
-   vt 2 =  vt 3 = or  vt 11 = or
-   vt 16 < 0= vt 23 > 0= and or ;
+   vt VT-I2 =  vt VT-I4 = or  vt VT-BOOL = or
+   vt VT-I1 < 0=  vt VT-UINT > 0= and or ;
 
 \ An integer constant VARIANT's value as VT_I8; another constant's is 0,
 \ its type in desc.
 : CONSTANT-VALUE ( ^ARENA:arena ^u8 -- n )
    {: w:^ src:^ :}
    src LE:U16@ INTEGER-VT? 0= if 0 exit then
-   w VARIANT-BYTES ARENA:ALLOC drop {: dst:^ :}
+   w VALUE-BYTES ARENA:ALLOC drop {: dst:^ :}
    FRESH
    dst src FFI:>CELL 0 VT-I8 COERCE-VARIANT CHECKED
    dst 8 + LE:U64@ ;
@@ -368,58 +393,53 @@ CAST: >FOREIGN ( n -- ^u8 )
 public
 
 \ The type library at the path, loaded without registering it.
-: LOAD-TYPELIB ( ^ARENA:arena str -- unknown )
+: LOAD-TYPELIB ( ^ARENA:arena str -- typelib )
    {: a:^ path:str :}
    a OUT-SLOT {: out:^ :}
    a path >BSTR {: b:n :}
    FRESH
    b REGKIND-NONE out BYTE-VIEW LOAD-TYPELIB-EX CHECKED
-   out @ ;
+   out @ >TYPELIB ;
 
 \ The registered type library of the LIBID's 16 bytes, at that major and minor
 \ version, LCID 0.
-: REGISTERED-TYPELIB ( ^ARENA:arena ^u8 n n -- unknown )
+: REGISTERED-TYPELIB ( ^ARENA:arena ^u8 n n -- typelib )
    {: a:^ libid:^ major:n minor:n :}
    a OUT-SLOT {: out:^ :}
    FRESH
    libid major minor 0 out BYTE-VIEW LOAD-REG-TYPELIB CHECKED
-   out @ ;
+   out @ >TYPELIB ;
 
 \ The library's own name.
-: TYPELIB-NAME ( ^ARENA:arena unknown -- str ) [: NAME-IN ;] ARENA:WITH ;
+: TYPELIB-NAME ( ^ARENA:arena typelib -- str )
+   TYPELIB>UNKNOWN [: NAME-IN ;] ARENA:WITH ;
 
 \ The library's LIBID into 16 bytes, then its major and minor version.
-: TYPELIB-ID ( unknown ^u8 -- n n ) [: ID-IN ;] ARENA:WITH ;
-
-: TYPE-COUNT ( unknown -- n ) [: COUNT-IN ;] ARENA:WITH ;
-
-\ The library's n-th ITypeInfo.
-: TYPE-INFO ( ^ARENA:arena unknown n -- unknown )
-   {: a:^ lib:unknown i:n :}
-   a OUT-SLOT {: out:^ :}
-   a lib i out FETCH-INFO
-   out @ ;
+: TYPELIB-ID ( typelib ^u8 -- n n )
+   {: lib:typelib g:^ :}
+   lib TYPELIB>UNKNOWN g [: ID-IN ;] ARENA:WITH ;
 
 \ The ITypeInfo of the type named exactly `name`, and true; 0 and false when
 \ the library has none.
-: FIND-TYPE ( ^ARENA:arena unknown str -- unknown bool )
-   {: a:^ lib:unknown name:str :}
+: FIND-TYPE ( ^ARENA:arena typelib str -- type-info bool )
+   {: a:^ t:typelib name:str :}
+   t TYPELIB>UNKNOWN {: lib:unknown :}
    a OUT-SLOT {: out:^ :}
    lib name [: INDEX-OF ;] ARENA:WITH {: i:n :}
-   i 0< if out @ false exit then
+   i 0< if out @ >TYPE-INFO false exit then
    a lib i out FETCH-INFO
-   out @ true ;
+   out @ >TYPE-INFO true ;
 
 \ A dual dispinterface's vtable interface, and true; 0 and false for any other
 \ type.
-: VTABLE-TYPE ( ^ARENA:arena unknown -- unknown bool )
-   {: a:^ ti:unknown :}
+: VTABLE-TYPE ( ^ARENA:arena type-info -- type-info bool )
+   {: a:^ ti:type-info :}
    a OUT-SLOT {: out:^ :}
-   a ti out [: VTABLE-IN ;] ARENA:WITH {: found:bool :}
-   out @ found ;
+   a ti TYPE-INFO>UNKNOWN out [: VTABLE-IN ;] ARENA:WITH {: found:bool :}
+   out @ >TYPE-INFO found ;
 
-: READ-TYPE ( ^ARENA:arena unknown -- ^type )
-   {: a:^ ti:unknown :}
-   a ti [: READ-IN ;] ARENA:WITH ;
+: READ-TYPE ( ^ARENA:arena type-info -- ^type )
+   {: a:^ ti:type-info :}
+   a ti TYPE-INFO>UNKNOWN [: READ-IN ;] ARENA:WITH ;
 
 ;package

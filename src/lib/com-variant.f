@@ -58,6 +58,9 @@ CAST: ARRAY>N ( array -- n )
 CAST: ARRAY>BYTES ( array -- ^u8 )
 CAST: >ARRAY-CELL ( ^u8 -- ^array )
 CAST: >UNKNOWN ( n -- unknown )
+CAST: TYPE-INFO>N ( type-info -- n )
+CAST: >RECORD-INFO ( unknown -- record-info )
+CAST: RECORD-INFO>N ( record-info -- n )
 CAST: >BYTES ( n -- ^u8 )
 
 TASK:+USER ANSWER n
@@ -275,18 +278,18 @@ public
    FRESH
    vt 0 count CREATE-VECTOR out MADE ;
 
-: RECORD-INFO ( ^ARENA:arena unknown -- unknown )
-   {: a:^ type-info:unknown :}
+: RECORD-INFO ( ^ARENA:arena type-info -- record-info )
+   {: a:^ ti:type-info :}
    a OUT-SLOT {: out:^ :}
    FRESH
-   type-info UNKNOWN>N out BYTE-VIEW RECORD-INFO-OF CHECKED
-   out @ ;
+   ti TYPE-INFO>N out BYTE-VIEW RECORD-INFO-OF CHECKED
+   out @ >RECORD-INFO ;
 
-: NEW-RECORDS ( ^ARENA:arena unknown n -- array )
-   {: a:^ info:unknown count:n :}
+: NEW-RECORDS ( ^ARENA:arena record-info n -- array )
+   {: a:^ info:record-info count:n :}
    a ARRAY-SLOT {: out:^ :}
    FRESH
-   VT-RECORD 0 count info UNKNOWN>N CREATE-VECTOR-EX out MADE ;
+   VT-RECORD 0 count info RECORD-INFO>N CREATE-VECTOR-EX out MADE ;
 
 : ARRAY-COUNT ( array -- n )
    ARRAY>BYTES {: p:^ :}

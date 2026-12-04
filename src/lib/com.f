@@ -115,6 +115,10 @@ $2000 constant VT-ARRAY
 
 \ An interface pointer.
 NEWTYPE unknown
+\ An ITypeLib, an ITypeInfo and an IRecordInfo.
+NEWTYPE typelib
+NEWTYPE type-info
+NEWTYPE record-info
 \ A method call being staged.
 NEWTYPE call
 
