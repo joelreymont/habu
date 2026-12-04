@@ -2,7 +2,8 @@
 \ prefix it appends the page, each value escaped as its data attribute's
 \ value; a value that is not XML text is rejected and the vector kept.
 \ test/wasm/device.f runs it, as does `bin/hb --load test/browser/tab-test.f`
-\ from the tree's root. Chrome runs only when the test is loaded with
+\ from the tree's root. bun runs test/browser/chrome-exit-test.mjs, which needs
+\ no Chrome. Chrome runs only when the test is loaded with
 \ `-- --chrome`: then the --chrome check writes TAB-PAGE+'s page as tab.html
 \ and MCP-APP:PAGE+ as app.html beside it, and runs tab.html in Chrome (the
 \ one test/browser/find-chrome.f finds) under test/browser/tab-peer.mjs,
@@ -124,6 +125,18 @@ TYPED-VARIABLE PAGE ^VEC:vector<u8>
    EXE u >str SPAWN ;
 
 
+\ chrome-exit-test.mjs prints its line only once every assertion held.
+: EXIT-CASE ( -- )
+   PROC-ARGV-RESET  s" test/browser/chrome-exit-test.mjs" ARG+
+   s" bun" EXE RESOLVE-EXECUTABLE {: u:n :}
+   EXE u >str SPAWN {: rc:n :}
+   s" devtoolsPort reports Chrome's exit before its port" T-LABEL
+   OUT$ s" chrome exit: rejected in " STR:STARTS-WITH? TTRUE
+   s" chrome-exit-test.mjs exits 0" T-LABEL
+   rc 0<> if  ERR$ type cr  then
+   rc 0 T= ;
+
+
 : CHROME-ASKED? ( -- bool )
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ s" --chrome" STR:= if unloop true exit then
@@ -149,6 +162,7 @@ public
 : RUN ( -- )
    T-RESET
    PAGE-CASES
+   EXIT-CASE
    CHROME-CASE
    T-REPORT ;
 

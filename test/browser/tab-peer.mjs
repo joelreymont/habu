@@ -96,10 +96,11 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   return new Response("not found", { status: 404 });
 } });
 
-const headless = launch(chrome, join(dir, "chrome.log"));
+const chromeLog = join(dir, "chrome.log");
+const headless = launch(chrome, chromeLog);
 let socket, failure;
 try {
-  const port = await devtoolsPort(join(headless.dir, "DevToolsActivePort"));
+  const port = await devtoolsPort(headless.child, join(headless.dir, "DevToolsActivePort"), chromeLog);
   const page = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });

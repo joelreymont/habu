@@ -84,13 +84,18 @@ export async function until(check) {
 }
 
 // Chrome creates DevToolsActivePort before it writes the port into it, so the
-// port is taken only from a whole first line.
-export async function devtoolsPort(active) {
+// port is taken only from a whole first line. child and log are the child
+// launch answered and the log it was given.
+export async function devtoolsPort(child, active, log) {
   let port;
   await until(() => {
     try { port = /^(\d+)\n/.exec(readFileSync(active, "utf8"))?.[1]; }
     catch (error) { if (error.code !== "ENOENT") throw error; }
-    return port !== undefined;
+    if (port !== undefined) return true;
+    if (child.exitCode === null && child.signalCode === null) return false;
+    const ending = child.signalCode === null ? `code ${child.exitCode}` : `signal ${child.signalCode}`;
+    const tail = readFileSync(log, "utf8").trimEnd().split("\n").slice(-20).join("\n");
+    throw new Error(`Chrome exited with ${ending} before it wrote ${active}; the last lines of ${log}:\n${tail}`);
   });
   return port;
 }
