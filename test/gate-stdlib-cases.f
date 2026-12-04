@@ -707,6 +707,10 @@ SUITE os-memory
    src/lib/os-memory-test.f
 ;SUITE
 
+SUITE bignum
+   src/lib/bignum-test.f
+;SUITE
+
 SUITE fmath
    src/lib/fmath-test.f
    src/lib/fmath-basis-test.f

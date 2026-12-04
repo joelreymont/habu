@@ -1,5 +1,5 @@
 \ bignum.f - big naturals. A natural number: the count of limbs in use, its
-\ capacity, then that many limbs of 32 bits, low first.
+\ capacity, then that many limbs of 32 bits, low first, the top one nonzero.
 \ STORAGE CLASS. CALLER-OWNED: the caller's memory; no module state.
 
 require src/lib/error.f
@@ -60,7 +60,7 @@ public
    0 big @ 0 ?do
       big i LIMB@ factor * + dup LIMB-MASK and big i LIMB! 32 rshift
    loop
-   dup 0<> if big PUSH else drop then ;
+   dup 0<> if big PUSH else drop then big TRIM ;
 
 private
 \ Adds carry into big from limb at up; the sum fits big's limbs.
@@ -148,6 +148,37 @@ public
       big i whole + 1+ LIMB@ 32 part - lshift or LIMB-MASK and
       big i LIMB!
    loop kept big ! big TRIM lost ;
+
+
+private
+: ORDER ( n n -- n ) 2dup > if 2drop 1 exit then < bool>n ;
+
+: COMPARE-FROM ( ^n ^n n -- n )
+   {: a:^ b:^ at:n :}
+   at 0< if 0 exit then
+   a at LIMB@ b at LIMB@ ORDER dup 0<> if exit then
+   drop a b at 1- RECURSE ;
+
+public
+\ -1, 0 or 1 as the first natural is below, equal to or above the second.
+: COMPARE ( ^n ^n -- n )
+   {: a:^ b:^ :}
+   a @ b @ <> if a @ b @ ORDER exit then
+   a b a @ 1- COMPARE-FROM ;
+
+\ q = floor(num / den) and num the remainder, true when nonzero. den is
+\ not zero; q and work are distinct from both; work fits num's limbs.
+: DIVIDE ( ^n ^n ^n ^n -- bool )
+   {: num:^ den:^ q:^ work:^ :}
+   0 q SET
+   num BITS den BITS - {: k:n :}
+   k 0< if num @ 0<> exit then
+   0 work SET  den work SUM  k work SHL
+   k 1+ 0 ?do
+      1 q SHL
+      num work COMPARE 0 >= if work num DIFF  1 q ADD then
+      1 work SHR drop
+   loop num @ 0<> ;
 
 
 private
