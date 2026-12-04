@@ -52,6 +52,24 @@
 \ arms or as one derived table. Any other UNION of groups is one derived
 \ table.
 \
+\ A group of two or more items, compiled with the enclosing items so far
+\ and holding a union that is no rows union or an OPTIONAL that joins by
+\ branch, first joins its reach, unless an EXISTS around it substitutes a
+\ binding: a statement CTE of the distinct values of V, the variables
+\ bound both by the triples of the group's first run of joined items and
+\ by the enclosing items' single-source triples. Its body replays those
+\ enclosing triples, joined to the reach of the enclosing group where one
+\ shares a variable.
+\ Every solution so far extends a solution of those triples, so the reach
+\ holds every value a row of the group needs to meet them; its columns are
+\ distinct and bound always, so joining it multiplies no row and is a
+\ semi-join, under Join, LeftJoin and Minus alike. The fences, the
+\ by-branch CTE, the hoisted arms and a union's derived table, then read
+\ only met rows. V comes from the first run only: on a variable first
+\ bound after a nested OPTIONAL, the reach would cut that OPTIONAL's
+\ matches, and each row it then left unbound would be one the group never
+\ had.
+\
 \ The group's other FILTERs read the folded bindings.
 
 require src/lib/sparql/store.f
@@ -313,11 +331,9 @@ private
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
    plan it ORIGIN-COUNT 1 > ;
 
-\ Whether the union item is a rows union: every description source of its
-\ live choices gives `rows`, and no step after its fold reads its branches.
-: ROWS-UNION? ( ^plan ^item -- bool )
+\ Whether every description source of the item's live choices gives `rows`.
+: ROWS-SOURCES? ( ^plan ^item -- bool )
    {: plan it:^ :}
-   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if false exit then
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -326,7 +342,15 @@ private
          STR:LEN 0=
          if false unloop exit then
       then
-   loop plan it BRANCHES-READ? 0= ;
+   loop true ;
+
+\ Whether the union item is a rows union: ROWS-SOURCES?, and no step after
+\ its fold reads its branches.
+: ROWS-UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if false exit then
+   plan it ROWS-SOURCES? 0= if false exit then
+   plan it BRANCHES-READ? 0= ;
 
 \ A column's shape index: ROW-HEADS admits only unique column subjects.
 : SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ @ SLOT-KIND drop ;
@@ -898,6 +922,201 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items 0 VEC:AT {: it:^ :}
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if it else NULL-PTR then ;
 
+\ Whether two or more items hold a fence: a union that is no rows union, as
+\ none of them reads its branches, or an OPTIONAL over two or more branches.
+: FENCED? ( ^plan ^VEC:vector<item> -- bool )
+   {: plan items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      plan it UNION? if plan it ROWS-SOURCES? 0= else
+         it ITEM-KIND @ KIND-OPTIONAL KIND-EQ
+         if plan it ITEM-BRANCHES @ BRANCH-COUNT 2 >= else false then
+      then if true unloop exit then
+   loop false ;
+
+\ The end of FOLD-ALL's first run of the items: a narrowing item, which
+\ GROUP drops before the fold, ends none.
+: FIRST-RUN ( ^VEC:vector<item> -- n )
+   {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT RUN-ITEM? 0= if i unloop exit then
+   loop items VEC:COUNT ;
+
+\ Moves the last item to the front, the others kept in order.
+: LAST-FIRST ( ^VEC:vector<item> -- )
+   {: items:^ :}
+   items VEC:COUNT {: k:n :}
+   items VEC:PUSH drop
+   items k 1- VEC:AT items k VEC:AT COPY-ITEM
+   k 1- 0 ?do
+      items k 2 - i - VEC:AT items k 1- i - VEC:AT COPY-ITEM
+   loop
+   items k VEC:AT items 0 VEC:AT COPY-ITEM
+   items k VEC:RESIZE ;
+
+\ Whether a reach replays the given item: a joined triple of one
+\ description source.
+: REPLAYED? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
+   plan it ORIGIN-COUNT 1 = ;
+
+\ Whether a replayed item of given binds variable n.
+: GIVEN-HOLDS? ( ^plan ^VEC:vector<item> n -- bool )
+   {: plan given:^ var:n :}
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: g:^ :}
+      plan g REPLAYED? if
+         g ITEM-COLUMNS @ var FIND-VAR -1 > if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a replayed item of given binds a variable of the list.
+: GIVEN-SHARES? ( ^plan ^VEC:vector<item> ^VEC:vector<binding> -- bool )
+   {: plan given:^ list:^ :}
+   list LEN 0 ?do
+      plan given list i VEC:AT BINDING-VAR @ GIVEN-HOLDS?
+      if true unloop exit then
+   loop false ;
+
+\ Adds to vs each column of the item that a replayed item of given binds,
+\ each variable once.
+: +REACH-VARS ( ^plan ^VEC:vector<item> ^item ^VEC:vector<binding> -- )
+   {: plan given:^ it:^ vs:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols LEN 0 ?do
+      cols i VEC:AT {: c:^ :}
+      c BINDING-VAR @ {: var:n :}
+      vs var FIND-VAR 0< plan given var GIVEN-HOLDS? and
+      if c vs COPY-BINDING then
+   loop ;
+
+\ The reach's variables, in the work arena: those the triples of the
+\ items' first run and the replayed items of given both bind.
+: REACH-VARS ( ^plan ^VEC:vector<item> ^VEC:vector<item>
+      -- ^VEC:vector<binding> )
+   {: plan given:^ items:^ :}
+   plan WORK-AL 0 BINDINGS-IN {: vs:^ :}
+   items FIRST-RUN 0 ?do
+      items i VEC:AT {: it:^ :}
+      it JOINED-TRIPLE? if plan given it vs +REACH-VARS then
+   loop vs ;
+
+\ The level whose group made level k's given items, else -1.
+: OWNER ( ^plan n -- n )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls k VEC:AT LEVEL-GIVEN @ {: given:^ :}
+   k 0 ?do
+      k 1- i - {: j:n :}
+      ls j VEC:AT LEVEL-ITEMS @ given =
+      if plan j ITEMS-LEVEL unloop exit then
+   loop -1 ;
+
+\ Adds the owner level's reach to the items where a replayed item of
+\ given shares a variable with it.
+: +OWNER-REACH ( ^plan n ^VEC:vector<item> ^VEC:vector<item> -- )
+   {: plan owner:n given:^ items:^ :}
+   owner 0< if exit then
+   plan PLAN-LEVELS @ owner VEC:AT {: l:^ :}
+   l LEVEL-REACH @ {: cols:^ :}
+   plan given cols GIVEN-SHARES? 0= if exit then
+   plan items plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols false
+   CHILD-ITEM ;
+
+\ Adds to the items each replayed item of given, under its graph.
+: +REPLAYS ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
+   {: plan given:^ items:^ :}
+   plan PLAN-GRAPH @ {: outer:str :}
+   given VEC:COUNT 0 ?do
+      given i VEC:AT {: g:^ :}
+      plan g REPLAYED? if
+         g ITEM-GRAPH @ plan PLAN-GRAPH !
+         plan items g ITEM-NODE @ TRIPLE-ITEM
+      then
+   loop outer plan PLAN-GRAPH ! ;
+
+\ Level k's reach CTE of vs: the owner level's reach and the replayed given
+\ items, folded as a group; its columns (none if statically empty) and name.
+: REACH-FOLD ( ^plan n n ^VEC:vector<binding>
+      -- ^VEC:vector<binding> str )
+   {: plan k:n owner:n vs:^ :}
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-GIVEN @ {: given:^ :} l LEVEL-NODE @ {: node:n :}
+   plan AL 0 [type] item VEC:NEW {: items:^ :}
+   plan AL 0 [type] n VEC:NEW {: filters:^ :}
+   plan EDGE-GROUP node items filters PUSH-LEVEL
+   plan owner given items +OWNER-REACH
+   plan given items +REPLAYS
+   plan items NULL-PTR filters NARROW
+   items DROP-NARROWING
+   plan PLAN-STATEMENT @ {: st:^ :}
+   items DEAD? if
+      plan POP-LEVEL st TEXTS-AL @ 0 BINDINGS-IN s" " exit
+   then
+   plan NEW-RELATION {: r:^ :}
+   plan PLAN-COLLECTED @ {: outer:^ :}
+   filters plan PLAN-COLLECTED !
+   plan items r filters FOLD-ALL
+   outer plan PLAN-COLLECTED !
+   vs r RELATION-BINDINGS @ KEEP-MET
+   plan r HOIST-DISTINCT {: name:str :}
+   r RELATION-BINDINGS @ st TEXTS-AL @ st COPY-COLUMNS
+   plan POP-LEVEL name ;
+
+\ Sets level k's reach of vs as REACH-FOLD makes it, folding in a region of
+\ its own; its CTE and columns go to the statement's texts, which outlive it.
+: REACH-BODY ( ^plan n n ^VEC:vector<binding> -- )
+   {: plan k:n owner:n vs:^ :}
+   plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: rg:^ :}
+   rg plan PLAN-REGION !
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan k owner vs REACH-FOLD {: cols:^ name:str :}
+   al plan PLAN-AL ! was plan PLAN-TEXTS !
+   enclosing plan PLAN-REGION !
+   rg END-REGION
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   cols l LEVEL-REACH ! name l LEVEL-REACH-NAME ! ;
+
+\ Level k's reach is none.
+: NO-REACH ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ 0 BINDINGS-IN
+   plan PLAN-LEVELS @ k VEC:AT LEVEL-REACH ! ;
+
+\ The one place a level's reach goes from unasked to none or made. A child
+\ group asks before NARROW, which keeps every variable a first run binds.
+: REACH ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-REACH @ NULL-PTR <> if exit then
+   l LEVEL-GIVEN @ {: given:^ :} l LEVEL-ITEMS @ {: items:^ :}
+   given NULL-PTR = plan PLAN-OUTER @ BINDS-ANY? or
+   if plan k NO-REACH exit then
+   plan k OWNER {: owner:n :}
+   owner -1 > if plan owner RECURSE then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan given items REACH-VARS {: vs:^ :}
+   vs VEC:COUNT 0= if plan k NO-REACH else plan k owner vs REACH-BODY then
+   work mark ARENA:CUT ;
+
+: +REACH ( ^plan ^VEC:vector<item> -- )
+   {: plan items:^ :}
+   items VEC:COUNT 2 < if exit then
+   plan items FENCED? 0= if exit then
+   plan PLAN-LEVELS @ VEC:COUNT 1- {: k:n :}
+   plan k REACH
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-REACH @ {: cols:^ :}
+   cols VEC:COUNT 0= if exit then
+   plan items plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols false
+   CHILD-ITEM
+   items LAST-FIRST ;
+
 \ The group's items folded in order, and its FILTERs the fold has not
 \ applied; a group of one triple under no FILTER records that triple.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
@@ -907,12 +1126,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
+   given plan TOP-LEVEL LEVEL-GIVEN !
    plan group group items filters ITEMS
    plan items given filters NARROW
    items DROP-NARROWING
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY!
    r RELATION-EMPTY? 0= if
+      plan items +REACH
       filters VEC:COUNT 0= {: bare:bool :}
       \ The fold only drops FILTERs, so an empty list stays as collected.
       bare if filters else plan filters KEEP-LIST then

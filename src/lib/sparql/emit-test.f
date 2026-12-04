@@ -2543,7 +2543,9 @@ HEAVY-SLICE-READ
    LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
    s" a BIND in each group keeps the arms" T-LABEL
    s" SELECT ?q ?b WHERE { ?p <urn:t> <urn:k> . { ?p ?q ?o BIND(1 AS ?b) } UNION { ?o ?q ?p BIND(STR(?o) AS ?b) } }"
-   LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   LATE-STORE al PAIR-SQL {: u:str :}
+   u s" FROM t13 AS t14 CROSS JOIN " STR:COUNT-SUB 1 T=
+   u s" FROM t13 AS t15 CROSS JOIN k.m " STR:COUNT-SUB 1 T=
    s" a shared variable bound always keeps the arms" T-LABEL
    s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o } UNION { ?o ?q ?p } }"
    LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
@@ -3482,6 +3484,45 @@ HEAVY-SLICE-READ
    SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER
    s" IS NULL OR" STR:COUNT-SUB 1 T= ;
 
+\ A fenced group's reach, read by its by-branch or arms CTE and by a deeper
+\ reach's body; five groups that join none.
+: TEST-REACH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a by-branch OPTIONAL's numbered CTE reads its group's reach" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a OPTIONAL { ?s <urn:d> ?d } } }"
+   LATE-STORE al PAIR-SQL {: a:str :}
+   a s" AS MATERIALIZED (SELECT DISTINCT * FROM " STR:COUNT-SUB 1 T=
+   a s" AS rn FROM t3 AS t4 CROSS JOIN k.n AS t5 " STR:COUNT-SUB 1 T=
+   s" a union's arms CTE reads its group's reach" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } }"
+   LATE-STORE al PAIR-SQL {: b:str :}
+   b s" AS MATERIALIZED (SELECT DISTINCT * FROM " STR:COUNT-SUB 1 T=
+   b s" t5 AS MATERIALIZED (SELECT t3.v0 AS v0, t4.a AS v1 FROM t2 AS t3 "
+   STR:COUNT-SUB 1 T=
+   s" a deeper reach's body reads the reach around it" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a OPTIONAL { ?s <urn:b> ?b OPTIONAL { ?s <urn:d> ?d } } } }"
+   LATE-STORE al PAIR-SQL {: c:str :}
+   c s" AS MATERIALIZED (SELECT DISTINCT * FROM " STR:COUNT-SUB 2 T=
+   c s" (SELECT DISTINCT * FROM (SELECT t4.v0 AS v0 FROM t3 AS t4 "
+   STR:COUNT-SUB 1 T=
+   s" a flat OPTIONAL joins no reach" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:b> ?b } }"
+   LATE-STORE al PAIR-SQL s" DISTINCT" STR:COUNT-SUB 0 T=
+   s" a lone-union OPTIONAL joins no reach and stays by branch" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:d> ?d } }"
+   LATE-STORE al PAIR-SQL {: d:str :}
+   d s" DISTINCT" STR:COUNT-SUB 0 T=  d s" row_number()" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL in an EXISTS joins no reach" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> <urn:k> FILTER EXISTS { ?s <urn:a> ?a OPTIONAL { ?s <urn:b> ?b . ?s <urn:d> ?d } } }"
+   LATE-STORE al PAIR-SQL s" DISTINCT" STR:COUNT-SUB 0 T=
+   s" a group sharing only a variable bound after its nested OPTIONAL joins no reach"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a OPTIONAL { ?s <urn:d> ?d } ?s <urn:c> ?x } }"
+   LATE-STORE al PAIR-SQL s" DISTINCT" STR:COUNT-SUB 0 T=
+   s" a group with a triple no source holds joins no reach" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?w . OPTIONAL { ?x <urn:a> ?v . ?x <urn:d> ?u . ?x <urn:none> ?n } }"
+   LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a constant a part's values do not list meets none of its columns"
@@ -3693,7 +3734,7 @@ HEAVY-SLICE-READ
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
-   [: TEST-OPTIONAL-OWN ;] ARENA:WITH ;
+   [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH ;
 
 TEST-EMIT
 

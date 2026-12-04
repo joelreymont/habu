@@ -328,6 +328,12 @@ STRUCTURE level DERIVE addr
    FIELD items ^VEC:vector<item>
    FIELD filters ^VEC:vector<n>
    FIELD walk ^walk  \ the walk whose steps it compiles, else NULL-PTR
+   \ A group's: the enclosing items so far it was compiled with, else
+   \ NULL-PTR.
+   FIELD given ^VEC:vector<item>
+   \ Its reach's columns: NULL-PTR until asked, none for no reach.
+   FIELD reach ^VEC:vector<binding>
+   FIELD reach-name str  \ its reach's CTE
 ;STRUCTURE
 
 \ What a CTE point reads after it: by syntax number the depth of the
@@ -490,7 +496,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    plan PLAN-LEVELS @ VEC:PUSH {: l:^ :}
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
-   NULL-PTR l LEVEL-WALK ! ;
+   NULL-PTR l LEVEL-WALK ! NULL-PTR l LEVEL-GIVEN !
+   NULL-PTR l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
 
 : POP-LEVEL ( ^plan -- )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:RESIZE ;

@@ -236,6 +236,17 @@ private
    plan [: plan AL plan PLAN-CTES @ name as false plan r SUBSELECT drop +CTE ;]
       IN-STATEMENT name ;
 
+\ Appends to the plan's ctes r's distinct solutions as a materialized CTE;
+\ answers its name.
+: HOIST-DISTINCT ( ^plan ^relation -- str )
+   {: plan r:^ :}
+   plan NEXT-ALIAS {: name:str :}
+   plan [:
+      plan NEW-SQL dup s" (SELECT DISTINCT * FROM " +TEXT
+      dup plan r SUBSELECT drop +REL dup s"  AS p)" +TEXT >r
+      plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE
+   ;] IN-STATEMENT name ;
+
 \ r's bindings of the item's variables, in the work arena.
 : SHARED ( ^plan ^item ^relation -- ^VEC:vector<binding> )
    {: plan it:^ r:^ :}
