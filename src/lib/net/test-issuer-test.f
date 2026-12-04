@@ -796,7 +796,7 @@ TYPED-VARIABLE CLIENT-ROW ^VEC:vector<u8>  ROW CLIENT-ROW !
 : OWN-TOKEN ( -- str n ) UP BEARER-GRANT:OWN GOT BEARER:TOKEN ;
 : ZEN ( -- str ) s" api://zen/.default" ;
 : FAULT-TOKEN ( -- str n )
-   ZEN s" a.b-c_d~e" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
+   ZEN s" a.b-c_d~e" BEARER-GRANT:FOR-PERSON
    GOT BEARER:TOKEN ;
 \ /token-fault answering as the mode makes TOKEN throw the code.
 : FAULT-THROWS ( n n -- )
@@ -957,10 +957,10 @@ HINT-LEN BUFFER: HINT
    BODY$ s" app" T$=
    s" TOKEN for a person is admitted with the assertion's oid" T-LABEL
    s" app" LATER ASSERT
-   UP ASSERTION$ str> BEARER-GRANT:FOR-PERSON GOT BEARER:TOKEN drop s" oid" CLAIM 200 T=
+   UP ASSERTION$ BEARER-GRANT:FOR-PERSON GOT BEARER:TOKEN drop s" oid" CLAIM 200 T=
    BODY$ s" user-1" T$=
    s" a 400 is E-REJECTED, the vector holding the issuer's answer" T-LABEL
-   [: UP s" a.b.c" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
+   [: UP s" a.b.c" BEARER-GRANT:FOR-PERSON
       GOT BEARER:TOKEN drop drop ;] BEARER:E-REJECTED TTHROWSQ
    GOT VEC:BYTES s" error" MEMBER$ s" invalid_grant" T$=
    s" it leaves no byte of the earlier answer past the vector's count" T-LABEL
@@ -1219,7 +1219,7 @@ TASKS!
 \ CURRENT's token for the scope and the person the assertion names.
 : PERSON$ ( str str -- str )
    {: scope:str a:str :}
-   scope a STR:DATA a STR:LEN BEARER-GRANT:FOR-PERSON
+   scope a BEARER-GRANT:FOR-PERSON
    ASKERS GRANTED-INTO  ASKERS SEEN$ ;
 
 : ALICE ( -- str ) s" a.b.c" ;
@@ -1235,7 +1235,7 @@ variable PARKED                     \ PARKER is inside it
 
 \ Holds p-0's row inside its CURRENT while PARK is set.
 : PARKER ( -- )
-   KEPT s" p-0" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
+   KEPT s" p-0" BEARER-GRANT:FOR-PERSON
    [: drop 1 PARKED atomic!  [: PARK atomic@ 0= ;] TEST-WAIT:POLL ;]
    BEARER:CURRENT 0 TASK:RETURN ;
 

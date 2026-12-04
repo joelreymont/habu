@@ -1287,7 +1287,7 @@ public
 \ whose token is the assertion (Entra On-Behalf-Of).
 ENUM grant
    VARIANT own ;VARIANT
-   VARIANT for-person FIELD assertion ^u8 FIELD len n ;VARIANT
+   VARIANT for-person FIELD assertion str ;VARIANT
 ;ENUM
 
 \ The token endpoint's URL, and the client id and secret this process presents
@@ -1346,11 +1346,11 @@ private
          s" grant_type" s" client_credentials" each execute
          each CREDENTIAL-PAIRS
          s" scope" scope each execute ENDOF
-      for-person OF {: a:^ au:n :}
+      for-person OF {: a:str :}
          s" grant_type"
          s" urn:ietf:params:oauth:grant-type:jwt-bearer" each execute
          each CREDENTIAL-PAIRS
-         s" assertion" a au >str each execute
+         s" assertion" a each execute
          s" scope" scope each execute
          s" requested_token_use" s" on_behalf_of" each execute ENDOF
    ;MATCH ;
@@ -2025,8 +2025,8 @@ private
    {: scope:str g :}
    g MATCH grant
       own OF scope OWN-ROW ENDOF
-      for-person OF {: a:^ au:n :}
-         scope a au >str HASH-BYTES MEM:BYTES-ALLOC-LEN
+      for-person OF {: a:str :}
+         scope a HASH-BYTES MEM:BYTES-ALLOC-LEN
          [: PERSON-ROW ;] MEM:WITH-BYTES ENDOF
    ;MATCH ;
 
