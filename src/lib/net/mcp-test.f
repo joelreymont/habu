@@ -109,13 +109,14 @@ $7F000001 constant LOOPBACK
 $4000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 1000000 constant NS-PER-MS
-2000 constant WAIT-MS               \ how long /endless pages before its last
 50 constant PAGE-MS                 \ /endless's delay before each page
 300 constant LIST-MS                \ the TOOLS limit /endless runs past
-1000 constant LIST-BOUND-MS         \ when that TOOLS must have thrown by
+\ The pages /endless sends before its last: the fewest whose delays alone pass
+\ LIST-MS, so a client that limits each page alone gets the last page.
+LIST-MS PAGE-MS / 1+ constant ENDLESS-PAGES
 300 constant FIRST-PAGE-MS          \ /late's delay before its first page
+250 constant LATE-PAGE-MS           \ /late's least delay before its second page
 500 constant LATE-MS                \ the TOOLS limit /late runs past
-790 constant LATE-BOUND-MS          \ when that TOOLS must have thrown by
 
 TYPED-VARIABLE CFG HTTP:config
 
@@ -179,15 +180,13 @@ variable BLOCKS-LEN
 variable RELEASED
 variable LEFT
 variable CLOSED
-variable PAGES-END                  \ when /endless answers its last page, a mono-ns
+variable PAGES-SENT                 \ the pages /endless has sent with a nextCursor
+variable PAGES-END                  \ the PAGES-SENT at which /endless sends its last
 variable CANCEL-CODE                \ what the cancelled TOOLS or CALL threw, 0 for none
 1 constant RUNNING                  \ CANCEL-CODE until that call ends: no throw code
 variable HITS                       \ the requests /counted has had
 variable UNSUBSCRIBED               \ the events/unsubscribe bodies run
 TASK:MIN-STACK TASK:TASK STALLER
-
-\ WAIT-MS from now, an absolute mono-ns.
-: DEADLINE ( -- n ) mono-ns WAIT-MS NS-PER-MS * + ;
 
 : ARM ( -- ) 0 ENTERED atomic! 0 RELEASED atomic! 0 LEFT atomic! ;
 : SETTLE ( -- ) [: LEFT atomic@ 0<> ;] TEST-WAIT:POLL ;
@@ -1334,27 +1333,29 @@ $4000000 constant HUGE-BYTES
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[],\"isError\":false,\"isError\":true}}"
    HTTP:BODY! ;
 
-\ A page with a nextCursor after PAGE-MS, or at once the last, empty page once
-\ PAGES-END has passed, so a client that held each page to its own limit ends.
+\ A page with a nextCursor after PAGE-MS until PAGES-SENT reaches PAGES-END, then
+\ at once the last, empty page, so a client that held each page to its limit ends.
 : ENDLESS-ROUTE ( HTTP:request HTTP:response -- )
    nip {: answer:HTTP:response :}
    answer JSON-HEADER
-   mono-ns PAGES-END @ >= if
+   PAGES-SENT atomic@ PAGES-END atomic@ >= if
       answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}" HTTP:BODY! exit
    then
+   1 PAGES-SENT atomic-add drop
    mono-ns PAGE-MS NS-PER-MS * +
    [: dup mono-ns <= ;] TEST-WAIT:POLL drop
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[],\"nextCursor\":\"more\"}}"
    HTTP:BODY! ;
 
-\ A first page with a nextCursor after FIRST-PAGE-MS, then a last, empty page,
-\ setting ENTERED as it is asked, once the test sets RELEASED.
+\ A first page with a nextCursor after FIRST-PAGE-MS, then the last, empty page
+\ once RELEASED is set and LATE-PAGE-MS, past what LATE-MS leaves, has passed.
 : LATE-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    answer JSON-HEADER
    asked HTTP:BODY$ S\" \"cursor\":\"late\"" STR:CONTAINS? if
+      mono-ns LATE-PAGE-MS NS-PER-MS * +
       1 ENTERED atomic!
-      [: RELEASED atomic@ 0<> ;] TEST-WAIT:POLL
+      [: dup mono-ns <= RELEASED atomic@ 0<> and ;] TEST-WAIT:POLL drop
       1 LEFT atomic!
       answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}" HTTP:BODY! exit
    then
@@ -1665,24 +1666,19 @@ $A constant LF
 
 : CLIENT-LIST-PAGES-TIMEOUT ( -- )
    s" pages each inside its limit but past it together are E-TRANSFER" T-LABEL
-   DEADLINE PAGES-END !
    s" /endless" URL MCP:OPEN ROUTE-CLIENT !
-   mono-ns {: start:n :}
+   PAGES-SENT atomic@ ENDLESS-PAGES + PAGES-END atomic!
    [: ROUTE-CLIENT @ LIST-MS >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ
-   mono-ns start - LIST-BOUND-MS NS-PER-MS * < TTRUE
    s" the client then serves a TOOLS to the last page" T-LABEL
-   0 PAGES-END !
+   0 PAGES-END atomic!
    ROUTE-CLIENT @ 0 >MS MCP:TOOLS s" []" T$=
    ROUTE-CLIENT @ MCP:CLOSE ;
 
 : CLIENT-LIST-LATE-PAGE ( -- )
    s" a page after a slow one gets only what is left of TOOLS's limit" T-LABEL
-   ARM
+   ARM 1 RELEASED atomic!
    s" /late" URL MCP:OPEN ROUTE-CLIENT !
-   mono-ns {: start:n :}
    [: ROUTE-CLIENT @ LATE-MS >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ
-   mono-ns start - LATE-BOUND-MS NS-PER-MS * < TTRUE
-   1 RELEASED atomic!
    s" the client then serves a TOOLS to the last page" T-LABEL
    ROUTE-CLIENT @ 0 >MS MCP:TOOLS s" []" T$=
    ROUTE-CLIENT @ MCP:CLOSE SETTLE ;
