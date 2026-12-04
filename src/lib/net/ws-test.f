@@ -80,10 +80,11 @@ package WS
    LOCK TASK:RELEASE ;
 ;package
 
-\ Reopens HTTP for its listener's descriptor, which the fault case polls so the
-\ listener's own re-polls never free a descriptor under Darwin's poll bound.
+\ Reopens HTTP for the stop's grace and for the listener's descriptor, which
+\ the fault case polls so its re-polls free none under Darwin's poll bound.
 package HTTP
 : WS-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
+: WS-TEST:STOP-GRACE ( -- ^n ) STOP-GRACE-MS ;
 ;package
 
 package WS-TEST
@@ -227,6 +228,7 @@ variable PROBING                  \ set while the handler of `brief` sends its p
 variable PROBE-END                \ what the probe that ended them threw
 variable TASKS-ENDED              \ connection tasks COUNT-EXIT counted out since a case cleared it
 variable LATE-READY               \ set once the route of `late` has accepted and waits on LATE-GO
+variable PAUSED-READY             \ set once the route of `paused` has accepted
 variable ERR-U
 variable ERR-WANT-U
 create STRAY-BUF PATH-CAP allot
@@ -837,6 +839,11 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    1 LATE-READY atomic!
    LATE-GO TASK:WAIT-SEM ;
 
+: PAUSED ( HTTP:request HTTP:response -- )
+   [: NOTE ;] 0 WS:ACCEPT KEEP
+   1 PAUSED-READY atomic!
+   begin TASK:WAIT 0 TASK:HALT-UNWIND again ;
+
 \ The route accepts and returns only once the case lets it, so the socket's
 \ `opened` stays queued until then.
 : LATE ( HTTP:request HTTP:response -- )
@@ -856,6 +863,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" GET" s" /stall" [: STALLED ;] HTTP:ROUTE
    s" GET" s" /counted" [: COUNTED ;] HTTP:ROUTE
    s" GET" s" /late" [: LATE ;] HTTP:ROUTE
+   s" GET" s" /paused" [: PAUSED ;] HTTP:ROUTE
    s" GET" s" /plain" [: PLAIN ;] HTTP:ROUTE ;
 
 
@@ -1965,6 +1973,28 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    CLOSED-N atomic@ told T=
    SERVER-CONFIG HTTP:START ;
 
+\ The server's kill of a route paused after its accept gives the slot up.
+: KILLED-ROUTE-CASE ( -- )
+   s" the server's kill of a route that accepted" SECTION
+   0 PAUSED-READY atomic!
+   2 SIZED WS:START
+   s" GET" s" /paused" REQ-START GOOD-LINES S\" \r\n" REQ+
+   DIAL {: conn:TCP4:connection :}
+   conn REQ$ SEND-RAW
+   [: PAUSED-READY atomic@ ;] AWAITED drop
+   WS-TEST:STOP-GRACE @ {: grace:n :}
+   0 WS-TEST:STOP-GRACE !
+   HTTP:STOP
+   grace WS-TEST:STOP-GRACE !
+   s" the paused route killed past the stop's bound" T-LABEL
+   HTTP:KILLED-TASKS 1 T=
+   mono-ns {: began:n :}
+   WS:STOP
+   s" WS:STOP had no socket to wait for" T-LABEL
+   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   conn TCP4:CLOSE DROP-STATUS
+   SERVER-CONFIG HTTP:START ;
+
 
 : WANT$ ( -- str )
    WANT-BUF WANT-U @ SPAN:TAKE SPAN:$ ;
@@ -2269,7 +2299,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" < close 2 03e9" W
    s" < end of stream" W
    s" == the server's stop under an open socket" W
-   s" < end of stream" W ;
+   s" < end of stream" W
+   s" == the server's kill of a route that accepted" W ;
 
 : SCRIPT-PATH$ ( -- str )
    SCRIPT-PATH-BUF SCRIPT-PATH-U @ >str ;
@@ -2334,7 +2365,7 @@ public
    SHRINK-CASE STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
    BLOCKED-STOP-CASE BRIEF-STOP-CASE
    WRAP-CASE
-   TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE
+   TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE KILLED-ROUTE-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL
    HTTP:KILLED-TASKS 0 T=

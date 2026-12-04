@@ -7,19 +7,21 @@
 (* ACCEPT, on the connection's task, RESERVEs the first slot that is none, *)
 (* of an arena of records that never move, so a slot a socket held earlier *)
 (* is taken again; the handle is slot and generation. Under LOCK it then   *)
-(* takes the connection, opens the slot, names itself the slot's runner   *)
+(* takes the connection, opens the slot, names itself the slot's runner    *)
 (* and queues `opened` in the slot's one row, or, with WS stopping or its  *)
-(* I/O task left, gives the slot back. The task then loops: under LOCK it  *)
-(* ends when its slot has been retired (the generation moved), takes a     *)
-(* queued row, copying the slot's handler, argument and message, or else   *)
-(* WAITs; it re-checks after every wait. A call's end, under LOCK, retires *)
-(* the slot after `closed`, and after any call once the I/O task has left  *)
+(* I/O task left, gives the slot back. The route handler that called       *)
+(* ACCEPT runs on; once it returns the task loops: under LOCK it ends when *)
+(* its slot has been retired (the generation moved), takes a queued row,   *)
+(* copying the slot's handler, argument and message, or else WAITs; it     *)
+(* re-checks after every wait. A call's end, under LOCK, retires the slot  *)
+(* after `closed`, and after any call once the I/O task has left           *)
 (* (LEFT-OFF); the task ends after `closed`. A halt, HTTP:STOP's or any    *)
-(* other, may come at any time and ends the task at its wait or its call's *)
-(* end; under LOCK the task then gives up a slot still its own (ABANDON):  *)
-(* the slot names no runner, an open or closing socket is lost and a       *)
-(* queued row dropped, and the I/O task retires the slot, or the task      *)
-(* itself once the I/O task has left.                                      *)
+(* other, may come at any time and ends the task in its route handler, at  *)
+(* its wait or at its call's end; however the task ends, under LOCK it     *)
+(* then gives up a slot still its own (ABANDON, registered on the task's   *)
+(* end before ADOPT): the slot names no runner, an open or closing socket  *)
+(* is lost and a queued row dropped, and the I/O task retires the slot, or *)
+(* the task itself once the I/O task has left.                             *)
 (*                                                                         *)
 (* The I/O task queues a message or `closed` and WAKEs the slot's runner   *)
 (* in one LOCK hold, which io = "wake" stands for: no step that takes LOCK *)
@@ -180,10 +182,19 @@ Adopt(s) ==
             /\ rowMsg' = [rowMsg EXCEPT ![k] = Opened]
             /\ runner' = [runner EXCEPT ![k] = TRUE]
             /\ known' = [known EXCEPT ![s] = TRUE]
-            /\ pc' = [pc EXCEPT ![s] = "check"]
+            /\ pc' = [pc EXCEPT ![s] = "handler"]
             /\ UNCHANGED <<gen, owner, retired>>
     /\ UNCHANGED <<runVars, io, ioTo, slot, hgen, epochOf, hint, halted,
                    copy, told, read, misdirect>>
+
+(* The route handler returns and the task's turns begin. A halt that ends *)
+(* the handler leads to the same end as a halt at check: Abandon, or       *)
+(* Check's end once the slot has been retired.                             *)
+Return(s) ==
+    /\ pc[s] = "handler"
+    /\ pc' = [pc EXCEPT ![s] = "check"]
+    /\ UNCHANGED <<runVars, io, ioTo, slotVars, slot, hgen, epochOf, known,
+                   hint, halted, copy, told, read, retired, misdirect>>
 
 (* Under LOCK: end, take the queued row, or wait. The task ends. Its       *)
 (* hints, and what it was told and read, are history the properties have   *)
@@ -273,15 +284,17 @@ End(s) ==
                    halted, misdirect>>
 
 (* A halt, HTTP:STOP's or any other, of a socket task, at any time; it     *)
-(* also stands for the task's own end at HTTP:STOP.                        *)
+(* also stands for the task's own end at HTTP:STOP and for a throw that    *)
+(* ends the task before its turns.                                         *)
 Halt(s) ==
-    /\ pc[s] \in {"check", "wait", "call"}
+    /\ pc[s] \in {"handler", "check", "wait", "call"}
     /\ ~halted[s]
     /\ halted' = [halted EXCEPT ![s] = TRUE]
     /\ UNCHANGED <<runVars, io, ioTo, slotVars, pc, slot, hgen, epochOf,
                    known, hint, copy, told, read, retired, misdirect>>
 
-SockStep(s) == Adopt(s) \/ Check(s) \/ Abandon(s) \/ Wait(s) \/ End(s)
+SockStep(s) ==
+    Adopt(s) \/ Return(s) \/ Check(s) \/ Abandon(s) \/ Wait(s) \/ End(s)
 
 (* ---- The sender                                                         *)
 
@@ -500,7 +513,8 @@ TypeOK ==
     /\ deliv \in [Slots -> {"free", "opening", "taking", "closing"}]
     /\ row \in [Slots -> {"free", "queued", "running"}]
     /\ runner \in [Slots -> BOOLEAN]
-    /\ pc \in [Socks -> {"new", "reserved", "check", "wait", "call", "end"}]
+    /\ pc \in [Socks -> {"new", "reserved", "handler", "check", "wait", "call",
+                          "end"}]
     /\ hint \in [Socks -> Nat]
     /\ retired \in [Socks -> Nat]
 

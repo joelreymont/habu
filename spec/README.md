@@ -941,24 +941,26 @@ connection task (`src/lib/net/ws.f`), with WS's one I/O task, a sender, the
 peer, ACCEPT, START and STOP, and a halt of a socket's task. ACCEPT, on the
 connection's task, reserves the first free slot, opens it, names its task the
 slot's runner and queues `opened` in the slot's one row, or gives the slot
-back while WS stops. The task then loops: under LOCK it ends once its slot
-has been retired, takes the queued row, copying the slot's handler, argument
-and message, or else waits, and it re-checks after every wait. A halt, such
-as HTTP:STOP's, may come at any time; the halted task gives up a slot still
-its own under LOCK: the slot names no runner, its socket is lost and a queued
-row dropped, and the I/O task retires the slot, or the task itself once the
-I/O task has left. The I/O task queues a message, or `closed` once the socket
-is closed and no call is out, and wakes the runner in one LOCK hold; it reads
-no more from a socket whose call is out. A sender closes through a handle it
-holds at any time, and the peer sends, closes or is lost at any time. STOP
-sends 1001, waits for the I/O task to leave, kills it at the deadline, its
-cleanup retiring each slot with no call and waking its runner, waits for
-handshakes and calls, and drops each row still queued. It proves that
-`opened` is a socket's first call and its only one; that messages are told
-in the order read, one call at a time; that `closed` is told at most once,
-last, and is told to every closed socket unless its STOP passed the deadline
-or its task was halted; that a slot is retired once and never with a call
-running; that a stale handle reaches no later socket, by a send or by a
+back while WS stops. The route handler that called ACCEPT runs on; once it
+returns the task loops: under LOCK it ends once its slot has been retired,
+takes the queued row, copying the slot's handler, argument and message, or
+else waits, and it re-checks after every wait. A halt, such as HTTP:STOP's,
+may come at any time, while the route handler runs too; however the task
+ends, it gives up a slot still its own under LOCK, by the cleanup registered
+on its end before ADOPT: the slot names no runner, its socket is lost and a
+queued row dropped, and the I/O task retires the slot, or the task itself
+once the I/O task has left. The I/O task queues a message, or `closed` once
+the socket is closed and no call is out, and wakes the runner in one LOCK
+hold; it reads no more from a socket whose call is out. A sender closes
+through a handle it holds at any time, and the peer sends, closes or is lost
+at any time. STOP sends 1001, waits for the I/O task to leave, kills it at the
+deadline, its cleanup retiring each slot with no call and waking its runner,
+waits for handshakes and calls, and drops each row still queued. It proves
+that `opened` is a socket's first call and its only one; that messages are
+told in the order read, one call at a time; that `closed` is told at most
+once, last, and is told to every closed socket unless its STOP passed the
+deadline or its task was halted; that a slot is retired once and never with a
+call running; that a stale handle reaches no later socket, by a send or by a
 socket task running another socket's call; that a run holds only its own
 sockets, so START waits while a call is out; that no wake is lost: a queued
 row is run or its socket retired; that no wake goes to an ended task
@@ -966,8 +968,8 @@ row is run or its socket retired; that no wake goes to an ended task
 or retired or the I/O task has left (TaskEnds). A socket's task, the I/O
 task's own steps, a closing socket's timer and a claimed START or STOP are
 weakly fair; a connection's arrival, the peer, the sender, a halt and STOP's
-deadline are not. The bounds are two sockets, two messages each, one
-restart and a halt of the first socket's task: 1,757,937 distinct states.
+deadline are not. The bounds are two sockets, two messages each, one restart
+and a halt of the first socket's task: 1,839,714 distinct states.
 
 Check it from the repository root:
 

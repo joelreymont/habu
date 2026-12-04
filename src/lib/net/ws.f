@@ -303,6 +303,9 @@ NONCE-CAP TASK:+USERS NONCE-ROW u8
 \ handler returns with no throw, so a call a halt cuts short is a failed one.
 TASK:+USER CALL-FAILED bool
 
+\ The handle of the socket the task opened, which its end gives up.
+TASK:+USER OWN-HANDLE n
+
 TASK:FACILITY LOCK
 TASK-STACK TASK:TASK WS-TASK
 AIO:GROUP WAITERS
@@ -1524,10 +1527,11 @@ ENUM turn
    POKE ;
 
 
-\ The socket's task, the connection's once its route handler has returned,
-\ gives its slot up however it ends, HTTP:STOP included.
-: SOCKET-TASK ( n -- ) {: h:n :}
-   [: h TURNS ;] [: h LOCKED-ABANDON ;] finally ;
+\ The socket's task gives its slot up when it ends, however it ends and
+\ before its first turn too: OPEN-SOCKET registers ABANDON on the task's end.
+: ABANDON-AT-END ( n -- )
+   OWN-HANDLE !
+   [: OWN-HANDLE @ LOCKED-ABANDON ;] TASK:SELF TASK:AT-EXIT ;
 
 
 \ Under LOCK, connection taken: `opened` is queued, for the calling task to
@@ -1548,8 +1552,8 @@ ENUM turn
 : OPEN-SOCKET ( HTTP:request HTTP:response [ socket n message -- ] n n -- accepted )
    {: asked:HTTP:request answer:HTTP:response q arg:n idx:n :}
    idx HANDLE {: h:n :}
-   answer HTTP:REQUEST-ID$ {: id:str :}
-   idx [: id PREPARE ;] catch {: failed:n :} drop
+   idx [: answer HTTP:REQUEST-ID$ PREPARE  h ABANDON-AT-END ;] catch
+   {: failed:n :} drop
    failed 0 <> if idx GIVE-BACK failed throw then
    LOCK TASK:GET
    [: asked idx ADOPT dup 0= if q arg idx OPEN-CALL then ;] catch
@@ -1558,7 +1562,7 @@ ENUM turn
    err 0<> if idx GIVE-BACK err throw then
    gone if idx GIVE-BACK answer 503 REJECT exit then
    POKE
-   h [: SOCKET-TASK ;] asked AFTER-TAKE!
+   h [: TURNS ;] asked AFTER-TAKE!
    h >SOCKET WS-ACCEPTED:OPEN ;
 
 
