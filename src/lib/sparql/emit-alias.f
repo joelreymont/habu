@@ -214,7 +214,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    {: plan r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
    plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
-   plan e VALUE-SHAPE 0< 0= plan e VALUE-SPREAD? or
+   plan e FORM-OF VALUED?
    if plan e VALUE-OF else NULL-PTR then {: o:^ :}
    outer plan PLAN-SCOPE !
    plan AL [type] binding ALLOC:NEW {: b:^ :}
@@ -276,14 +276,17 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan out r +FROM-WHERE out s" )" +TEXT plan out THROUGH-CTE ;
 
 \ r reads its solutions, var bound to value o, through a CTE, not a
-\ LATERAL or OFFSET 0 table; its column leaves copy nothing.
+\ LATERAL or OFFSET 0 table; its columns' terms and parts copy nothing.
 : +EVALUATED ( ^plan ^relation n ^binding bool -- )
    {: plan r:^ var:n o:^ grouped:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}
    cols var o o BINDING-SQL @ BIND-VALUE
    plan r grouped CTE-TABLE plan NEW-SQL {: t:^ from:^ :}
    plan t cols from +TABLE-ALIAS {: bs:^ alias:str :}
-   bs VEC:COUNT 0 ?do 0 bs i VEC:AT BINDING-SQL @ REL-COPIES ! loop
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      0 b BINDING-SQL @ REL-COPIES ! 0 b BINDING-SPREAD @ SET-PART-COPIES
+   loop
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE bs r INIT-RELATION ;
 

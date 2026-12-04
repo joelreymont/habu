@@ -164,7 +164,7 @@ private
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
-: NATIVE-VALUE? ( ^plan n -- bool ) VALUE-SHAPE 0< 0= ;
+: NATIVE-VALUE? ( ^plan n -- bool ) FORM-SHAPE-OF 0< 0= ;
 
 : NATIVE-VALUE ( ^plan n -- ^binding )
    {: plan e:n :}
@@ -243,7 +243,7 @@ private
 
 : OPERAND-CLASS ( ^plan n -- n )
    {: plan e:n :}
-   plan e VALUE-SHAPE {: y:n :}
+   plan e FORM-SHAPE-OF {: y:n :}
    y 0< if plan e LITERAL-CLASS exit then
    plan y NUMBERS? if NUMERIC exit then
    plan y STRINGS? if TEXTUAL exit then

@@ -182,7 +182,8 @@ private
    t KNOWN = first and if KNOWN else GENERIC then ;
 
 \ Folds branch b, the first where first holds, into the union's columns:
-\ one per variable some branch binds, always only where every branch's is.
+\ one per variable some branch binds, always only where every branch's is,
+\ its term and parts copying the most a branch's binding copies.
 : +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool ^relation -- )
    {: plan cols:^ first:bool b:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
@@ -201,6 +202,7 @@ private
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
          if s" " c BINDING-DIGEST ! then
          c BINDING-SQL @ {: v:^ :} v REL-COPIES @ y COPIED max v REL-COPIES !
+         v REL-COPIES @ c BINDING-SPREAD @ SET-PART-COPIES
       then
    loop
    bs VEC:COUNT 0 ?do
@@ -213,6 +215,7 @@ private
          y BINDING-DIGEST @ c BINDING-DIGEST !
          y COPIED c BINDING-SQL @ REL-COPIES !
          plan c y first FIRST-FORM
+         y COPIED c BINDING-SPREAD @ SET-PART-COPIES
       then
    loop ;
 
@@ -708,8 +711,9 @@ STRUCTURE chain DERIVE addr
    {: plan t:^ from:^ :}
    plan NEXT-ALIAS {: alias:str :} t from alias +AS-OF alias ;
 
-\ b binds column c of the derived table under alias, or its parts, each
-\ leaf's copies what c copies; b may be c.
+\ b binds column c of the derived table under alias, or its parts; its
+\ term and each part copy what c copies, set after the term is made from
+\ the parts so it counts them once; b may be c.
 : SET-COLUMN ( ^plan ^binding str ^binding -- )
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
@@ -721,7 +725,8 @@ STRUCTURE chain DERIVE addr
    data NULL-PTR <> was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
    then
-   copied b BINDING-SQL @ REL-COPIES ! ;
+   copied b BINDING-SQL @ REL-COPIES !
+   copied b BINDING-SPREAD @ SET-PART-COPIES ;
 
 \ Each binding of cols becomes, in place, its column of the derived table
 \ under alias.
