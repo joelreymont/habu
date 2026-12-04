@@ -569,6 +569,9 @@ variable DQUIET  variable DSEG
       DOP @ 1 and 0<> if 16 else 8 then RM.
       true exit then
    DOP @ $1AF = if INT-PREFIX MODRM s" imul" WIDTH REG-RM true exit then
+   DOP @ $1BC = DOP @ $1BD = or if
+      INT-PREFIX MODRM
+      DOP @ $1BC = if s" bsf" else s" bsr" then WIDTH REG-RM true exit then
    DOP @ $1C1 = DOP @ $1B1 = or if
       DLOCK @ 0= if UNKNOWN then
       DPFX @ 0<> if UNKNOWN then
