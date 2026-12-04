@@ -3,9 +3,9 @@
 \ fdlibm's kernels and its three-piece pi/2 reduction, and ACOS is fdlibm's arc
 \ cosine; FLN uses an atanh series and FPOW is exp(exponent * ln(base)): an
 \ approximation, not a correctly rounded libm.
-\ ATAN2 and TAN are correctly rounded, their fast paths CORE-MATH's cr_atan2
-\ and cr_tan. For ATAN2, with a the larger and b the smaller of |x| and |y|,
-\ and t0 = j/64 nearest b/a,
+\ ATAN2, TAN and ASIN are correctly rounded, their fast paths CORE-MATH's
+\ cr_atan2, cr_tan and cr_asin. For ATAN2, with a the larger and b the smaller
+\ of |x| and |y|, and t0 = j/64 nearest b/a,
 \ atan(b/a) = atan t0 + atan((b - t0 a)/(a + t0 b)): a table of atan t0
 \ as a high and a low part, plus the quadrant's 0, pi/2 or pi, is summed
 \ with an odd polynomial of the reduced ratio in double-double. When the
@@ -80,14 +80,44 @@
 \ (Lindemann-Weierstrass). No rounding boundary lies inside a unit of 2^-G:
 \ |tan x| > 2^-60 there (tan x > x below 1, and CORE-MATH's tan.wc gives its
 \ least value above).
+\ ASIN's first stage takes asin x = x P_j(x^2 - j/128), j = round(128 x^2),
+\ for |x| <= 1/2, and past 1/2, asin x = sign(x) pi/2 + z P_j(t/4 - j/128)
+\ for t = 2 - 2|x|, z = -sign(x) sqrt t and j = round(32 t): 33 polynomials
+\ summed in double-double, answering when both ends of the sum -+ eps round
+\ alike, eps = 1.47 2^-52 |x (x^2 - j/128)| or 1.6 2^-52 |z (t/4 - j/128)|.
+\ Its second stage picks j pi/64 nearest the first's sum; a table of
+\ sin(k pi/64) and cos(asin x) = sqrt(1 - x^2) in double-double give
+\ v = sin(|asin x| - j pi/64), and asin x = sign(x) (j pi/64 + asin v), asin v
+\ a series in double-double. It answers unless its low part lies within 2
+\ units of its last place of half the high part's unit, or at or below 2^-48
+\ of that half unit. CORE-MATH checked every x in [2^-4, 1) through both
+\ stages. Below 2^-4 CORE-MATH ran only its worst-case list through both stages:
+\ every x in [2^-26, 2^-4) whose asin has 43 or more equal bits after the
+\ rounding bit (42 on [2^-6, 2^-4); asin.wc, from BaCSeL). Any other x there
+\ is right when the second stage errs by less than 2^-43 of a unit in the last
+\ place; below 0x1.7137449123ef6p-26, asin x rounds to x.
+\ An x the second stage leaves goes to a loop that is right by construction,
+\ where cr_asin looks it up in a table of hard cases. The double y is asin x
+\ rounded when the midpoints m- and m+ between y and its neighbours bracket
+\ |asin x|; as sin rises on [0, pi/2], m- < |asin x| exactly when
+\ sin m- < |x|, and likewise for m+. The midpoint above pi/2 rounded lies past
+\ pi/2, above every |asin x|. From the second stage's guess, y steps toward
+\ |asin x| until both midpoints bracket it. sin m = m H_0, where
+\ H_k = 1 - u H_(k+1)/((2k + 2)(2k + 3)) for u = m^2 <= 2.47, is bounded
+\ over big naturals of g fraction bits from H_n in [0, 1], every truncation
+\ rounding outward; n = g/3 + 2 terms suffice, the first factor being below
+\ 1/2 and each later one below 1/8. Passes at g = 128, 256 ... end when the
+\ bounds exclude |x|, as they must: m is a nonzero dyadic rational, so sin m
+\ is transcendental (Lindemann-Weierstrass) and differs from |x|.
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
-\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2 and TAN. Sampled accuracy:
-\ FLN-ACC. Error bounds: BOUND-INPUTS.
+\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2, TAN and ASIN.
+\ Sampled accuracy: FLN-ACC. Error bounds: BOUND-INPUTS.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
-\ state. TASK-LOCAL: ATAN2's and TAN's work buffers, through MEM:WITH-BYTES.
+\ state. TASK-LOCAL: ATAN2's, TAN's and ASIN's work buffers, through
+\ MEM:WITH-BYTES.
 
 require src/lib/error.f
 require src/lib/ieee754.f
@@ -105,7 +135,7 @@ package FMATH
 public
 
 \ Underflow may return zero.
--9020 s" an invalid root or logarithm input, an FPOW base that is not positive and finite, zero to the zero included, or an exponent that is not finite, an ACOS input outside [-1, 1], a SIN or COS argument of magnitude 1647100 or more, a negative absolute error given to a *-BOUND word, a zero FMOD divisor, or a nonfinite input to a word other than FINITE? and the IEEE wrappers ADD..FMIN"
+-9020 s" an invalid root or logarithm input, an FPOW base that is not positive and finite, zero to the zero included, or an exponent that is not finite, an ACOS or ASIN input outside [-1, 1], a SIN or COS argument of magnitude 1647100 or more, a negative absolute error given to a *-BOUND word, a zero FMOD divisor, or a nonfinite input to a word other than FINITE? and the IEEE wrappers ADD..FMIN"
    ERROR:CODE E-DOMAIN
 -9021 s" an overflowing power, a nonfinite intermediate exponent product or an out-of-range FROUND, FFLOOR or FCEIL"
    ERROR:CODE E-OUTPUT
@@ -675,8 +705,9 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    k 2 and 0<> if hi fnegate lo fnegate exit then
    hi lo ;
 
-\ a + b as s + t exactly, round to nearest, when a = 0 or a's exponent is at
-\ least b's (Dekker); ATAN2's calls meet that, and TAN's are tan.c's.
+\ a + b as s + t, round to nearest: exact when a = 0 or a's exponent is at
+\ least b's (Dekker). ATAN2's calls meet that; TAN's and ASIN's are tan.c's
+\ and asin.c's.
 : FAST-TWO-SUM ( r r -- r r ) {: a:r b:r :}
    a b f+ {: s:r :}  s  b s a f- f- ;
 
@@ -1626,6 +1657,424 @@ public
    x ABS-BITS TAN-TINY-BITS <= if x exit then
    x TAN-FAST if exit then drop
    x TAN-SLOW ;
+
+private
+
+\ CORE-MATH's cr_asin (src/binary64/asin/asin.c), its two stages.
+\
+\ asin.c: Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.
+\ This file is part of the CORE-MATH project
+\ (https://core-math.gitlabpages.inria.fr/).
+\
+\ Permission is hereby granted, free of charge, to any person obtaining a copy
+\ of this software and associated documentation files (the "Software"), to deal
+\ in the Software without restriction, including without limitation the rights
+\ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+\ copies of the Software, and to permit persons to whom the Software is
+\ furnished to do so, subject to the following conditions:
+\
+\ The above copyright notice and this permission notice shall be included in
+\ all copies or substantial portions of the Software.
+\
+\ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+\ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+\ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+\ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+\ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+\ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+\ SOFTWARE.
+
+\ Row j: c0 + c1 + t (c2 + c3 t + ... + c7 t^5) is asin x / x near x^2 = j/128,
+\ in t = x^2 - j/128.
+create ASIN-POLY
+$3FF0000000000000 , $0000000000000000 , $3FC5555555555555 , $3FB33333333333E4 ,
+$3FA6DB6DB6D31F82 , $3F9F1C71F6889397 , $3F96E874B7045B46 , $3F91F753132271E2 ,
+$3FF0055A27E0D033 , $BC9D9BA10494C062 , $3FC57C00CB5D6C4D , $3FB37881F5649A75 ,
+$3FA759AF49D494DD , $3FA002E1864DDA2E , $3F97C2D5D468CDD9 , $3F9292834C025357 ,
+$3FF00ABE0C129E1E , $3C67CEB0EE49D42A , $3FC5A3385D5C7BA5 , $3FB3BF51056F6637 ,
+$3FA7DBA76B124B37 , $3FA07BE4B02E94C4 , $3F98A6BB92513F01 , $3F936AFD4C615AEC ,
+$3FF0102BCFFD6ACD , $BC8C2294C65D2E86 , $3FC5CAFF17351901 , $3FB407ABBC04FEB3 ,
+$3FA86179B8005949 , $3FA0F97520BD4E72 , $3F99950C5C89F3DF , $3F944F2344E7B664 ,
+$3FF015A397CF0F1C , $BC8EEBD6CCFE3EE3 , $3FC5F3581BE7B08B , $3FB4519DDF1AE531 ,
+$3FA8EB4B6EE35E92 , $3FA17BC85414CD46 , $3F9A8E5895E3FCF9 , $3F953FAFDC629400 ,
+$3FF01B2588811EEB , $3C47193E5D0A915F , $3FC61C46A67205D2 , $3FB49D33A6EEAE0B ,
+$3FA979438563C014 , $3FA20316AE977F05 , $3F9B9339AFB53AA4 , $3F963D6B02C42D0A ,
+$3FF020B1C7DF0575 , $BC8DD547E329C1E5 , $3FC645CE0AB901BB , $3FB4EA79C34FC7A6 ,
+$3FAA0B8AC08940EC , $3FA28F9BABD0629B , $3F9CA452CF90A55E , $3F97492B016730EF ,
+$3FF026487C8C5D71 , $BC95FD9B68DC3B6E , $3FC66FF1B67D5D70 , $3FB5397D613373EB ,
+$3FAAA24BCE3AEB4A , $3FA3219610B150AC , $3F9DC251825103F1 , $3F9863D5A3932532 ,
+$3FF02BE9CE0B87CD , $3C7E5D09DA2E0F04 , $3FC69AB5325BC359 , $3FB58A4C3097AAB3 ,
+$3FAB3DB3605F46F2 , $3FA3B94821742CAB , $3F9EEDEE7DA72A15 , $3F998E6179A3E9A0 ,
+$3FF03195E4C483F1 , $BC95DB10AD66EACB , $3FC6C61C22D908F0 , $3FB5DCF46AB9F2CB ,
+$3FABDDF049BB1F4D , $3FA456F7DB6AC768 , $3FA013F738BD7BB3 , $3F9AC9D739783D21 ,
+$3FF0374CEA0C0C9F , $BC9917BFF5241C76 , $3FC6F22A497B2EC0 , $3FB63184D8A79DB5 ,
+$3FAC83339CAF946E , $3FA4FAEF331019D4 , $3FA0B8917547D678 , $3F9C17533F147E1C ,
+$3FF03D0F082AFCC8 , $BC9018BBCDDB49EB , $3FC71EE385EFDF06 , $3FB6880CDA2D3885 ,
+$3FAD2DB0CBFAE54D , $3FA5A57C56B50C5E , $3FA16535A40098B2 , $3F9D780730B8EBB8 ,
+$3FF042DC6A65FFBF , $BC8C7EA28DCE95D1 , $3FC74C4BD7412F9E , $3FB6E09C6D2B72BC ,
+$3FADDD9DCDA253DE , $3FA656F1F62B5001 , $3FA21A5AE2AC77EE , $3F9EED3BCA067F0E ,
+$3FF048B53D05907B , $3C9634FFFED6E2A6 , $3FC77A675D1978BE , $3FB73B4435583415 ,
+$3FAE9333402EBBF3 , $3FA70FA78FD9F73F , $3FA2D8804D934FE1 , $3FA03C29691A281C ,
+$3FF04E99AD5E4BCD , $BC9E97A72FE827E0 , $3FC7A93A5917200C , $3FB7981584731C05 ,
+$3FAF4EAC9268FAE2 , $3FA7CFF9C3B19721 , $3FA3A02D9C1E0145 , $3FA10D64A0E56953 ,
+$3FF05489E9D99995 , $3C8D177637EC6A2B , $3FC7D8C930314681 , $3FB7F72262F532E4 ,
+$3FB0082416E39013 , $3FA8984AAC80DDF4 , $3FA471F3CAF18EB8 , $3FA1EB1CCE6DD570 ,
+$3FF05A8621FEB16B , $BC7E5B33B1407C5F , $3FC809186C2E57DD , $3FB8587D99442DC8 ,
+$3FB06C23D1DFCB7F , $3FA969024036DD22 , $3FA54E6DD4D2AF33 , $3FA2D62F439F2A31 ,
+$3FF0608E867BFF30 , $3C8CBEF5D8580027 , $3FC83A2CBD2D8BA2 , $3FB8BC3AB9724C6E ,
+$3FB0D377EF1E0C39 , $3FAA428EB7ADDF84 , $3FA636417BC01FF2 , $3FA3CF8ACC7EB2A0 ,
+$3FF066A34930EC8D , $BC9480F445FEDAD1 , $3FC86C0AFB447A74 , $3FB9226E29948D9C ,
+$3FB13E44A9B5A3A6 , $3FAB2564FEA8B3FE , $3FA72A2023D92458 , $3FA4D8313CEC3485 ,
+$3FF06CC49D38146C , $BC8B55394F4FC07B , $3FC89EB82831FEED , $3FB98B2D2EB9BB23 ,
+$3FB1ACB01E9AB414 , $3FAC12012CBD00C6 , $3FA82AC7C1D15C38 , $3FA5F13925C6EDCA ,
+$3FF072F2B6F1E601 , $BC92DCBB05419970 , $3FC8D2397127AEBB , $3FB9F68DF88DA51D ,
+$3FB21EE26A4F62A1 , $3FAD08E707F7AE6F , $3FA93903DEE3FEB0 , $3FA71BCFB5C57B59 ,
+$3FF0792DCC0FBD20 , $BC75BF23EE4F9D54 , $3FC9069430AB508A , $3FBA64A7ADB4CD85 ,
+$3FB29505C8B48349 , $3FAE0AA2921CFA60 , $3FAA55AEB46F4322 , $3FA8593ACAD3BECE ,
+$3FF07F76139F761D , $3C9FA1046481BB82 , $3FC93BCDF091CCA6 , $3FBAD59278EDC42F ,
+$3FB30F46B7261652 , $3FAF17C8A17C843E , $3FAB81B2619E15B5 , $3FA9AADB395F5AE4 ,
+$3FF085CBC61783C1 , $3C90A6E9EFA20176 , $3FC971EC6C1531E4 , $3FBB496797068912 ,
+$3FB38DD419140184 , $3FB0187BC3357BBB , $3FACBE0A3DCAFE26 , $3FAB122F4FA499D0 ,
+$3FF08C2F1D638E4C , $3C7B47C159534A3D , $3FC9A8F592078624 , $3FBBC04165B57AB2 ,
+$3FB410DF5F4BED1D , $3FB0AB6BDF478C71 , $3FAE0BC44A945C64 , $3FAC90D59BCD5701 ,
+$3FF092A054F1A2FC , $BC92F657224E9830 , $3FC9E0EF87243A2C , $3FBC3A3B7366A278 ,
+$3FB4989CB22E2175 , $3FB1450E5BA7AD39 , $3FAF6C02C8F0EF93 , $3FAE288FFC8D182C ,
+$3FF0991FA9BFFBF4 , $BC5CA1140A1ABBF4 , $3FCA19E0A8823B80 , $3FBCB772900F9C24 ,
+$3FB525431F0CBB2E , $3FB1E5C2D06804E1 , $3FB06FFEFA7AA6B8 , $3FAFDB4704DCA347 ,
+$3FF09FAD5A6B68F9 , $3C7AA1F06E92964E , $3FCA53CF8E28C50E , $3FBD3804DF1DE350 ,
+$3FB5B70CC8FA98DC , $3FB28DEF298C979B , $3FB13482F6347EEB , $3FB0D586DE48358C ,
+$3FF0A649A73E61F2 , $3C874AC0D817E9C7 , $3FCA8EC30DC93891 , $3FBDBC11EA950625 ,
+$3FB64E371D5616D3 , $3FB33E0023936249 , $3FB204426263066A , $3FB1CD12E4629723 ,
+$3FF0ACF4D240CCC4 , $3C9DA890F3B40BD3 , $3FCACAC23DA07797 , $3FBE43BAB7741A98 ,
+$3FB6EB030C631819 , $3FB3F669D2EB516E , $3FB2E0006AE505AE , $3FB2D58204457C82 ,
+$3FF0B3AF1F4880BB , $3C7F450FB78D32BA , $3FCB07D4778263AF , $3FBECF21DB7BE0EF ,
+$3FB78DB5465013E4 , $3FB4B7A8376F0996 , $3FB3C88F9F2EF221 , $3FB3F02AD9EB9753 ,
+$3FF0BA78D40A9260 , $BC957B07A441E242 , $3FCB46015C126262 , $3FBF5E6B94713F3D ,
+$3FB836967D0AFECF , $3FB5823FDD1707B9 , $3FB4BED355269DC2 , $3FB51E83065121CF ,
+$3FF0C152382D7366 , $BC9EE6913347C2A6 , $3FCB8550D62BFB6E , $3FBFF1BDE0FA3CAD ,
+$3FB8E5F3AB550989 , $3FB656BE8B38EBAF , $3FB5C3C13008A099 , $3FB662225A1B4F77 ,
+
+: POLY-AT ( n n -- r )
+   {: j:n i:n :} j 8 * i + cells ASIN-POLY + @ TRIG-BITS ;
+
+\ sin(k pi/64) for k = 0..32, the high part then the low part.
+create SIN-TABLE
+$0000000000000000 , $0000000000000000 ,
+$3FA91F65F10DD814 , $BC2912BD0D569A90 ,
+$3FB917A6BC29B42C , $BC3E2718D26ED688 ,
+$3FC2C8106E8E613A , $3C513000A89A11E0 ,
+$3FC8F8B83C69A60B , $BC626D19B9FF8D82 ,
+$3FCF19F97B215F1B , $BC642DEEF11DA2C4 ,
+$3FD294062ED59F06 , $BC75D28DA2C4612D ,
+$3FD58F9A75AB1FDD , $BC1EFDC0D58CF620 ,
+$3FD87DE2A6AEA963 , $BC672CEDD3D5A610 ,
+$3FDB5D1009E15CC0 , $3C65B362CB974183 ,
+$3FDE2B5D3806F63B , $3C5E0D891D3C6841 ,
+$3FE073879922FFEE , $BC8A5A014347406C ,
+$3FE1C73B39AE68C8 , $3C8B25DD267F6600 ,
+$3FE30FF7FCE17035 , $BC6EFCC626F74A6F ,
+$3FE44CF325091DD6 , $3C68076A2CFDC6B3 ,
+$3FE57D69348CECA0 , $BC875720992BFBB2 ,
+$3FE6A09E667F3BCD , $BC8BDD3413B26456 ,
+$3FE7B5DF226AAFAF , $BC70F537ACDF0AD7 ,
+$3FE8BC806B151741 , $BC82C5E12ED1336D ,
+$3FE9B3E047F38741 , $BC830EE286712474 ,
+$3FEA9B66290EA1A3 , $3C39F630E8B6DAC8 ,
+$3FEB728345196E3E , $BC8BC69F324E6D61 ,
+$3FEC38B2F180BDB1 , $BC76E0B1757C8D07 ,
+$3FECED7AF43CC773 , $BC5E7B6BB5AB58AE ,
+$3FED906BCF328D46 , $3C7457E610231AC2 ,
+$3FEE212104F686E5 , $BC8014C76C126527 ,
+$3FEE9F4156C62DDA , $3C8760B1E2E3F81E ,
+$3FEF0A7EFB9230D7 , $3C752C7ADC6B4989 ,
+$3FEF6297CFF75CB0 , $3C7562172A361FD3 ,
+$3FEFA7557F08A517 , $BC87A0A8CA13571F ,
+$3FEFD88DA3D12526 , $BC887DF6378811C7 ,
+$3FEFF621E3796D7E , $BC6C57BC2E24AA15 ,
+$3FF0000000000000 , $0000000000000000 ,
+
+: TABLE-SIN ( n -- r r ) 2 * cells SIN-TABLE + {: p:^n :}
+   p @ TRIG-BITS  p cell+ @ TRIG-BITS ;
+
+\ The second stage's series of asin v / v in v^2: five double-double
+\ coefficients, then three doubles.
+create ASIN-TAYLOR
+$3FF0000000000000 , $B93FC2C76456515B ,
+$3FC5555555555555 , $3C65555555623513 ,
+$3FB3333333333333 , $3C49997E3427441B ,
+$3FA6DB6DB6DB6DB7 , $BC1CB95FF08658E6 ,
+$3F9F1C71C71C6D5B , $3C3B125BCCDCC89E ,
+
+: TAYLOR-AT ( n -- r r ) 2 * cells ASIN-TAYLOR + {: p:^n :}
+   p @ TRIG-BITS  p cell+ @ TRIG-BITS ;
+
+: TAYLOR-TAIL ( r -- r )
+   {: v2:r :}
+   $3F8CA8355D39BB67 TRIG-BITS v2 f*  $3F91C4EA7A15C997 TRIG-BITS f+  v2 f*
+   $3F96E8BA2EC8CB69 TRIG-BITS f+  v2 f* ;
+
+\ pi/64 in three parts; times an integer of magnitude at most 32, the first
+\ two stay exact.
+: PI64-HI ( -- r ) $3FA921FB54442D00 TRIG-BITS ;
+: PI64-MID ( -- r ) $3CA8469898CC5180 TRIG-BITS ;
+: PI64-LO ( -- r ) $B99FC8F8CBB5BF6C TRIG-BITS ;
+
+$3E57137449123EF6 constant ASIN-TINY-BITS   \ below: asin x rounds to x
+
+\ The nearest integer to 0 <= r < 2^51, ties to even: adding 2^52 rounds r to
+\ the unit.
+: ROUND-EVEN ( r -- n )
+   $4330000000000000 TRIG-BITS f+ IEEE754:F64>BITS $4330000000000000 - ;
+
+\ (xh + xl)(ch + cl) as a high and a low part.
+: DD-MUL ( r r r r -- r r )
+   {: xh:r xl:r ch:r cl:r :}
+   ch xh f* {: hh:r :}
+   hh  cl xh f*  ch xl f*  f+  ch xh hh fnegate fma  f+ ;
+
+: DD-ADD ( r r r r -- r r )
+   {: xh:r xl:r yh:r yl:r :}
+   xh yh FAST-TWO-SUM {: sh:r sl:r :}
+   sh  xl yl f+ sl f+ ;
+
+\ |x| <= 1/2: ( z zl t j eps ) for z = x, t = x^2 - j/128 by fma.
+: INNER-REDUCE ( r -- r r r n r )
+   {: x:r :}
+   x x f* 128.0 f* ROUND-EVEN {: j:n :}
+   x x  -7 POW2 fnegate j s>f f*  fma {: t:r :}
+   x 0.0 t j  x t f* fabs $3CB7700000000000 TRIG-BITS f* ;
+
+\ 1/2 < |x| < 1: ( z zl t j eps ) for z = -sign(x) sqrt(2 - 2|x|) + zl and
+\ t = (2 - 2|x|)/4 - j/128.
+: OUTER-REDUCE ( r -- r r r n r )
+   {: x:r :}
+   2.0  2.0 x fabs f*  f- {: w:r :}
+   w 32.0 f* ROUND-EVEN {: j:n :}
+   w fsqrt  x f0< 0= if fnegate then {: z:r :}
+   z z w fnegate fma  -0.5 w f/ z f*  f* {: zl:r :}
+   0.25 w f*  j s>f -7 POW2 f*  f- {: t:r :}
+   z zl t j  z t f* fabs $3CB9900000000000 TRIG-BITS f* ;
+
+\ Row j's t (c2 + c3 t + ... + c7 t^5), grouped as cr_asin groups it.
+: POLY-TAIL ( r n -- r )
+   {: t:r j:n :}
+   t t f* {: t2:r :}
+   j 6 POLY-AT  t j 7 POLY-AT f*  f+ {: c:r :}
+   j 4 POLY-AT  t j 5 POLY-AT f*  f+  t2 c f*  f+ {: b:r :}
+   j 2 POLY-AT  t j 3 POLY-AT f*  f+  t2 b f*  f+  t f* ;
+
+: ASIN-OFFSET ( r -- r r )
+   {: x:r :}
+   x ABS-BITS HALF-BITS > 0= if 0.0 0.0 exit then
+   x f0< if PIO2-HI fnegate PIO2-LO fnegate exit then
+   PIO2-HI PIO2-LO ;
+
+: ONE-DOUBLE ( r r r -- r bool )
+   {: fh:r fl:r eps:r :}
+   fh fl eps f- f+ {: lb:r :}  fh fl eps f+ f+ {: ub:r :}
+   lb  lb ub f= ;
+
+\ ( x -- r bool ): the first stage's sum and whether eps leaves one double.
+: ASIN-FAST ( r -- r bool )
+   {: x:r :}
+   x ABS-BITS HALF-BITS > if x OUTER-REDUCE else x INNER-REDUCE then
+   {: z:r zl:r t:r j:n eps:r :}
+   j 0 POLY-AT  j 1 POLY-AT  t j POLY-TAIL f+ {: fh:r fl:r :}
+   z zl fh fl DD-MUL {: mh:r ml:r :}
+   x ASIN-OFFSET mh ml DD-ADD eps ONE-DOUBLE ;
+
+\ cos phi = sqrt(1 - x^2) for x = sin phi, as a high and a low part.
+: ASIN-COSINE ( r -- r r )
+   {: x:r :}
+   x x f* {: s2:r :}  x x s2 fnegate fma {: dx2:r :}
+   1.0 s2 fnegate FAST-TWO-SUM {: ah:r al:r :}
+   ah  al dx2 f-  FAST-TWO-SUM {: ch2:r cl2:r :}
+   ch2 fsqrt {: ch:r :}
+   ch  cl2  ch ch ch2 fnegate fma  f-  0.5 ch f/ f* ;
+
+\ a b rounded to a multiple of 2^-56, the unit of 0.09375 = 3/32, and the
+\ rest rounded, for |a b| < 2^-5.
+: GRID-PRODUCT ( r r -- r r )
+   {: a:r b:r :}
+   $3FB8000000000000 TRIG-BITS {: magic:r :}
+   a b magic fma magic f- {: p:r :}
+   p  a b p fnegate fma ;
+
+\ ASIN-TURN's low part: the low parts' cross terms and the grid remainders.
+: TURN-LOW ( r r r r r r r r r -- r )
+   {: sh:r sl:r kh:r kl:r dsh:r dch:r dcl:r dsc:r dcs:r :}
+   kh sl fnegate f*  kl dsh f*  f+
+   sh dcl f*  sl dch f*  f+  f-
+   dsc dcs f-  f- ;
+
+\ ( x ch cl j -- v dv ): sin(|asin x| - j pi/64) = |x| cos(j pi/64) -
+\ cos(asin x) sin(j pi/64), from the table's parts and cos(asin x) = ch + cl.
+: ASIN-TURN ( r r r n -- r r )
+   {: x:r ch:r cl:r j:n :}
+   j TABLE-SIN {: sh:r sl:r :}  32 j - TABLE-SIN {: kh:r kl:r :}
+   x fabs sh f- {: dsh:r :}  ch kh f- {: dch:r :}  cl kl f- {: dcl:r :}
+   sh dch GRID-PRODUCT {: sc:r dsc:r :}
+   kh dsh GRID-PRODUCT {: cs:r dcs:r :}
+   cs sc f-
+   sh sl kh kl dsh dch dcl dsc dcs TURN-LOW  FAST-TWO-SUM ;
+
+\ The Horner steps of ASIN-TAYLOR's double-double rows i down to 0 in
+\ xh + xl, from ch + cl.
+: TAYLOR-DD ( r r r r n -- r r )
+   {: xh:r xl:r ch:r cl:r i:n :}
+   i 0< if ch cl exit then
+   xh xl ch cl DD-MUL {: mh:r ml:r :}
+   i TAYLOR-AT mh ml DD-ADD {: nh:r nl:r :}
+   xh xl nh nl i 1- RECURSE ;
+
+\ asin(v + dv) in double-double.
+: ASIN-SERIES ( r r -- r r )
+   {: v:r dv:r :}
+   v dv v dv DD-MUL {: v2:r dv2:r :}
+   4 TAYLOR-AT {: th:r tl:r :}
+   th  v2 TAYLOR-TAIL  FAST-TWO-SUM {: ch:r e:r :}
+   v2 dv2 ch  tl e f+  3 TAYLOR-DD {: fh:r fl:r :}
+   v dv fh fl DD-MUL ;
+
+\ jt pi/64 + fh + fl as a high and a low part, jt an integer of magnitude
+\ at most 32.
+: ASIN-TOTAL ( r r r -- r r )
+   {: jt:r fh:r fl:r :}
+   fh fl  jt PI64-MID f*  jt PI64-LO f*  DD-ADD {: pl:r ps:r :}
+   jt PI64-HI f* pl FAST-TWO-SUM {: h1:r l1:r :}
+   l1 ps FAST-TWO-SUM {: l2:r s2:r :}
+   h1 l2 FAST-TWO-SUM {: h2:r l3:r :}
+   h2  l3 s2 FAST-TWO-SUM drop ;
+
+\ Whether ph + pl is clear of the header's hard band.
+: CLEAR-TAIL? ( r r -- bool )
+   {: ph:r pl:r :}
+   ph IEEE754:F64>BITS $7FF0000000000000 and  53 52 lshift -  pl ABS-BITS -
+   {: gap:n :}
+   gap 3 <  gap 52 rshift 47 >  or 0= ;
+
+\ ( x phi -- r bool ): the second stage from the first's sum phi, and whether
+\ its answer holds.
+: ASIN-REFINE ( r r -- r bool )
+   {: x:r phi:r :}
+   x ASIN-COSINE {: ch:r cl:r :}
+   phi fabs $40345F306DC9C883 TRIG-BITS f* ROUND-EVEN {: j:n :}
+   x ch cl j ASIN-TURN {: v:r dv:r :}
+   x f0< if -1.0 else 1.0 then {: sgn:r :}
+   v sgn f*  dv sgn f*  ASIN-SERIES {: fh:r fl:r :}
+   j s>f sgn f*  fh fl  ASIN-TOTAL {: ph:r pl:r :}
+   ph pl f+  ph pl CLEAR-TAIL? ;
+
+\ The slow loop's naturals, in ATAN2's pass buffer: m's numerator, |x| scaled
+\ to it, and m times each Horner bound.
+: MID-NAT ( ^u8 -- ^n ) 0 SLOT ;
+: X-NAT ( ^u8 -- ^n ) 1 SLOT ;
+: SIN-LO ( ^u8 -- ^n ) 8 SLOT ;
+: SIN-HI ( ^u8 -- ^n ) 9 SLOT ;
+
+\ 2^g, one in g fraction bits.
+: UNIT ( ^u8 ^n -- )
+   {: work:^ big:^ :}
+   1 big BIGNUM:SET  work PREC big BIGNUM:SHL ;
+
+\ u = m^2 for m = mid 2^-q, in g fraction bits: U-LO rounded down, U-HI up.
+: SIN-SQUARE ( ^u8 n -- )
+   {: work:^ q:n :}
+   work MID-NAT work MID-NAT work U-LO BIGNUM:PRODUCT
+   work PREC q 2 * - {: s:n :}
+   s 0< if
+      s negate work U-LO BIGNUM:SHR  work U-LO work U-HI COPY
+      if 1 work U-HI BIGNUM:ADD then exit
+   then
+   s work U-LO BIGNUM:SHL  work U-LO work U-HI COPY ;
+
+\ H_k from H_(k+1): H-LO = 1 - u H_(k+1)/d from the upper bounds rounded up,
+\ H-HI from the lower ones rounded down, for d = (2k + 2)(2k + 3).
+: SIN-STEP ( ^u8 n -- )
+   {: work:^ k:n :}
+   k 2 * 2 +  k 2 * 3 +  * {: d:n :}
+   work U-HI work H-HI work T-HI work PREC TIMES-UP  d work T-HI DIV-UP
+   work U-LO work H-LO work T-LO work PREC TIMES-DOWN
+   d work T-LO BIGNUM:DIV drop
+   work work H-LO UNIT  work T-HI work H-LO BIGNUM:DIFF
+   work work H-HI UNIT  work T-LO work H-HI BIGNUM:DIFF ;
+
+\ sin m / m = H_0 into H-LO and H-HI, from H_n in [0, 1].
+: SIN-HORNER ( ^u8 -- )
+   {: work:^ :}
+   0 work H-LO BIGNUM:SET  work work H-HI UNIT
+   work PREC 3 / 2 + {: n:n :}
+   n 0 ?do work n 1- i - SIN-STEP loop ;
+
+\ |x| = mx 2^(ex - 1075) times 2^(g + q) into X-NAT, beside m H 2^g: q is at
+\ least 1075 - ex, as m lies near asin |x| in [|x|, 1.6 |x|].
+: X-SCALED ( ^u8 r n -- )
+   {: work:^ x:r q:n :}
+   x SPLIT {: mx:n ex:n :}
+   mx work X-NAT BIGNUM:SET
+   work PREC q + ex + 1075 - work X-NAT BIGNUM:SHL ;
+
+\ ( x mid q g work len -- n ): 1 when sin m > |x| for m = mid 2^-q, -1 when
+\ sin m < |x|, 0 when g bits do not decide.
+: SIN-PASS ( r n n n ^u8 NUM:alloc-byte-len -- n )
+   drop {: x:r mid:n q:n g:n work:^ :}
+   g work SLOTS-INIT
+   mid work MID-NAT BIGNUM:SET
+   work q SIN-SQUARE  work SIN-HORNER
+   work MID-NAT work H-LO work SIN-LO BIGNUM:PRODUCT
+   work MID-NAT work H-HI work SIN-HI BIGNUM:PRODUCT
+   work x q X-SCALED
+   work SIN-LO work X-NAT BIGNUM:COMPARE 0 > if 1 exit then
+   work X-NAT work SIN-HI BIGNUM:COMPARE 0 > if -1 exit then
+   0 ;
+
+\ The sign of sin m - |x|, by passes at g, 2g ... bits.
+: SIN-VERSUS ( r n n n -- n )
+   {: x:r mid:n q:n g:n :}
+   x mid q g  g SCRATCH-BYTES MEM:BYTES-ALLOC-LEN [: SIN-PASS ;] MEM:WITH-BYTES
+   dup 0<> if exit then
+   drop x mid q g 2 * RECURSE ;
+
+\ ( a b -- mid q ): the midpoint of adjacent positive doubles a < b as
+\ mid 2^-q.
+: MIDPOINT ( r r -- n n )
+   {: a:r b:r :}
+   a SPLIT {: ma:n ea:n :}  b SPLIT {: mb:n eb:n :}
+   ma  mb eb ea - lshift  +  1076 ea - ;
+
+\ y stepped toward asin x until the midpoints beside it bracket asin x, for
+\ x > 0 and y <= PIO2-HI.
+: ASIN-STEPS ( r r -- r )
+   {: x:r y:r :}
+   y IEEE754:F64>BITS {: b:n :}
+   b 1- IEEE754:BITS>F64 {: below:r :}  b 1+ IEEE754:BITS>F64 {: above:r :}
+   x below y MIDPOINT 128 SIN-VERSUS 0 > if x below RECURSE exit then
+   y PIO2-HI f< 0= if y exit then
+   x y above MIDPOINT 128 SIN-VERSUS 0< if x above RECURSE exit then
+   y ;
+
+\ asin x correctly rounded from a guess y near it.
+: ASIN-SLOW ( r r -- r )
+   {: x:r y:r :}
+   x fabs  y fabs PIO2-HI FMIN  ASIN-STEPS
+   x f0< if fnegate then ;
+
+public
+
+\ The arc sine of x in radians, in [-PI/2, PI/2] rounded, correctly rounded;
+\ ASIN(+-0) = +-0 and ASIN(+-1) = +-pi/2 rounded. As for ACOS, a NaN or
+\ infinite x or |x| > 1 throws E-DOMAIN.
+: ASIN ( r -- r )
+   {: x:r :}
+   x ABS-BITS ONE-BITS > if E-DOMAIN throw then
+   x ABS-BITS ONE-BITS = if
+      x f0< if PIO2-HI fnegate exit then
+      PIO2-HI exit
+   then
+   x ABS-BITS ASIN-TINY-BITS < if -55 POW2 x x fma exit then
+   x ASIN-FAST if exit then {: lb:r :}
+   x lb ASIN-REFINE if exit then {: guess:r :}
+   x guess ASIN-SLOW ;
 
 \ x * 2^n, exact whenever the result is a normal number or an exact subnormal;
 \ a result in the subnormal range rounds once in the final step. Overflow throws
