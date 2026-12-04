@@ -403,6 +403,8 @@ require src/os/env-base.f
 \ crontab schedules (package CRON): -10160..-10169, minted in src/lib/cron.f.
 \ B-spline evaluation (package BSPLINE): -10170..-10179, minted in
 \ src/lib/bspline.f.
+\ Tables of rows: -10180..-10189, minted in src/lib/rows.f, which owns package
+\ ROWS.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

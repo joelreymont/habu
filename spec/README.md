@@ -713,6 +713,72 @@ pop and a push that keep the head's count violate FreeKept, a pop whose top
 was popped and pushed again since its read taking the next it read and
 losing the row pushed below.
 
+## Rows
+
+`Rows.tla` models the table of rows (`src/lib/rows.f`), kept in chunks that
+are only ever linked, each twice the rows of the one before, as tasks claim,
+open, find, use, retire and release rows. A row is FREE, HELD by one task,
+OPEN or SPENT; its state is one cell, a generation, even while FREE or HELD
+and odd while OPEN, times Half, the code's 2^32, plus a count of users. CLAIM
+pops the free stack (read the head, read the top's next, atomic-cas the head
+to that next with its count one more) or, with the stack empty, reads
+`unused`, links the chunk holding that row by atomic-cas when none is
+linked, and atomic-cas's `unused` one up; a lost atomic-cas of the head
+starts the pop again, and a lost one of `unused` reads `unused` again. OPEN
+adds one generation, at most once per CLAIM, and answers the handle.
+FIND loads the cell and answers the row for an odd generation equal to the
+handle's. USE adds 1 and counts the task a user when the value the add
+answers shows the handle's generation, else adds -1; DONE adds -1. RETIRE
+loads the cell, atomic-cas's it to the next generation while the generation
+is the handle's, and the winner waits until the users read 0, then answers
+the row, which it only releases. RELEASE pushes the row (read the head,
+store its top as the row's next, atomic-cas the head with its count one
+more), or leaves it SPENT when its next odd generation would pass GenMax,
+GEN-MAX in the code. Any task may use or retire any handle OPEN ever
+answered, a stale one included; a user's work between USE and DONE is one
+step. It proves that a HELD row has one holder (OneHolder); that FIND
+answers a row only for the generation of its current OPEN, and no OPEN
+row's generation passes GenMax (HandleNamesOne); that a row's generation
+is odd exactly while it is OPEN (OddIsOpen); that at most one RETIRE answers
+a row for each handle (RetireOnce); that between a USE that counted the
+task and its DONE no RETIRE of that handle has returned and the row is
+neither released nor claimed again (UseOpen); that rows are only ever added,
+a chunk's rows FREE until it is linked (RowsAdded, UnlinkedFree); that
+every row on the stack is FREE (StackFree); that every row taken and FREE is
+on the stack or in a push that has not won (FreeKept); that every row below
+`unused` is in a linked chunk (MappedReads); and that every CLAIM returns
+(ClaimEnds). A claim's steps are weakly fair; a task's other steps are
+not. The header says why one atomic step per atomic-add, atomic-cas or load
+is sound on arm64 and x86-64, and which steps join. What a row holds beyond
+its state cell, a library's fill and teardown, and a build's rows are left
+out. The bounds are two tasks, two chunks, of one row and of two, and four
+claims in all, which a pop overtaken by another task's pop and push of the
+row it read needs; GenMax 3, so a row opened twice is SPENT; Half 4, above
+the users two tasks make; and TagMod 9, above every pop and push the claims
+allow: 723,844 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/Rows.cfg spec/Rows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Eight mutants, each a copy of `Rows.tla` with one change, must fail: RETIRE
+as a load then a store violates UseOpen, the store dropping the count of a
+USE between them and the wait passing at once; RETIRE not waiting for users
+violates UseOpen; USE as a load then an add violates UseOpen, a RETIRE
+returning between them; OPEN as a store of the odd generation violates
+HandleNamesOne, the store dropping a stale USE's 1 so that its -1 borrows
+from the generation and FIND passes a HELD row; RELEASE pushing a SPENT row
+violates HandleNamesOne, its next OPEN passing GenMax; a pop and a push
+that keep the head's count violate FreeKept, a pop whose top was popped and
+pushed again since its read losing the row pushed below; FIND accepting an
+even generation violates HandleNamesOne, FIND passing a row just claimed;
+OPEN of a row RETIRE answered violates HandleNamesOne, a row opened again
+and again within one CLAIM passing GenMax.
+
 ## GatePool
 
 `GatePool.tla` models the gate pool (`test/gate-pool.f`): rows its caller
