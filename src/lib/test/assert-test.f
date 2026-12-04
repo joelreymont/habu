@@ -13,6 +13,7 @@ require src/lib/test/runner.f
 require src/lib/task.f
 require src/core/exit-status.f
 require src/lib/adt/result.f
+require src/lib/engine-candidate.f
 
 TASK:MIN-STACK TASK:TASK TAT-COUNT-A
 TASK:MIN-STACK TASK:TASK TAT-COUNT-B
@@ -100,7 +101,7 @@ variable TAT-SCRIPT-U
 : TAT-RUN ( -- )
    PROC-ARGV-RESET
    TAT-SCRIPT$ PROC-ARGV+
-   s" bin/hb" PROCESS:WAIT-FOREVER MS>N GT-RUN ;
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N GT-RUN ;
 
 \ Deliberate failures are reset between cases. Check their count before a
 \ later assertion could turn a missing failure into the expected count.
