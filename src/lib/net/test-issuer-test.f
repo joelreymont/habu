@@ -14,9 +14,10 @@
 \ a wrong verifier, another redirect URI and the code as a refresh token, a
 \ declined sign-in sent back as access_denied, /mint against MINT, and
 \ tools/test-issuer.f as a child process.
-\ BEARER's client against it: TOKEN before CLIENT!, for each grant admitted by
-\ ADMIT? with the caller's claims, a 400 and a 401 rejection, the 400 leaving no
-\ byte of the longer answer before it past the vector's count; REFRESH from a
+\ BEARER's client against it: TOKEN before CLIENT!, a second ask on one task
+\ opening no connection, for each grant admitted by ADMIT? with the caller's
+\ claims, a 400 and a 401 rejection, the 400 leaving no byte of the longer
+\ answer before it past the vector's count; REFRESH from a
 \ public client admitted with the refresh token's oid, again with the new
 \ refresh token it answered, an expired and a foreign refresh token rejected
 \ with invalid_grant; REDEEM of a sign-in's code on a worker of the issuer's
@@ -37,7 +38,10 @@
 \ and ignored by TOKEN. CURRENT on /token-count: a token kept per
 \ scope, asked again when it lasts LEEWAY-S or less, asked once for four tasks
 \ at once, a failed ask's code thrown to the tasks waiting on it, and asked
-\ again after a failed ask and after CLIENT!.
+\ again after a failed ask and after CLIENT!. CURRENT for a person: asked
+\ once for ten calls with one assertion and scope, again for another scope
+\ or assertion and after a failed ask, an idle person's stale token freed at
+\ another person's first call, never one a call holds, and a lasting one kept.
 \ IDENTITY-TOKEN on the IMDS route, which answers 400 unless the request
 \ has Metadata: true, the api-version and the case's resource as sent:
 \ a token appended after the vector's bytes and kept across CLIENT!, asked
@@ -82,6 +86,20 @@ require src/lib/task.f
 require src/lib/fd.f
 require src/lib/adt/result.f
 require src/lib/uuid.f
+
+\ White-box reads no public word answers, defined into TEST-ISSUER-TEST so
+\ HTTP's and BEARER's public surfaces gain nothing.
+package HTTP
+: TEST-ISSUER-TEST:ACCEPTED ( -- n ) ACCEPTED-COUNT atomic@ ;
+;package
+package BEARER
+: TEST-ISSUER-TEST:PERSON-ROWS ( -- n )
+   [: 0 NEWEST @
+      begin dup NULL-PTR <> while
+         dup ROW-DIGEST$ STR:LEN 0<> if swap 1+ swap then
+         ROW-NEXT @
+      repeat drop ;] LISTED ;
+;package
 
 package TEST-ISSUER-TEST
 private
@@ -928,10 +946,20 @@ HINT-LEN BUFFER: HINT
    REDEEM-RC @ 0 T=
    CLAIMED @ 0 T= ;
 
+: ONE-CONNECTION ( -- )
+   s" TOKEN's second ask on one task opens no connection" T-LABEL
+   TEST-ISSUER-TEST:ACCEPTED {: before:n :}
+   OWN-TOKEN ISSUED-S T= drop
+   TEST-ISSUER-TEST:ACCEPTED {: first:n :}
+   first before 1+ T=
+   OWN-TOKEN ISSUED-S T= drop
+   TEST-ISSUER-TEST:ACCEPTED first T= ;
+
 : BEARER-GRANTS ( -- )
    s" TOKEN before CLIENT! is E-HTTP-STATE" T-LABEL
    [: OWN-TOKEN drop drop ;] E-HTTP-STATE TTHROWSQ
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
+   ONE-CONNECTION
    s" TOKEN's client credentials token is admitted, azp the client, for expires_in" T-LABEL
    OWN-TOKEN ISSUED-S T= s" azp" CLAIM 200 T=
    BODY$ s" app" T$=
@@ -1096,10 +1124,14 @@ TASKS!
 
 : WHY$ ( n -- str ) {: i:n :} WHY i WHY-CAP * + i WHY-U @ >str ;
 
-\ CURRENT's token for the scope, copied into slot i.
+\ CURRENT's token for the scope and grant, copied into slot i.
+: GRANTED-INTO ( str BEARER:grant n -- )
+   {: scope:str g i:n :}
+   scope g [: i SAW ;] BEARER:CURRENT ;
+
 : CURRENT-INTO ( str n -- )
    {: scope:str i:n :}
-   scope [: i SAW ;] BEARER:CURRENT ;
+   scope BEARER-GRANT:OWN i GRANTED-INTO ;
 
 : CURRENT$ ( str -- str ) ASKERS CURRENT-INTO ASKERS SEEN$ ;
 
@@ -1191,6 +1223,62 @@ TASKS!
    ECHO FAULT-MODE !
    COUNT-CLIENT 30 ASKING
    DUE CURRENT$ s" t1" T$=  ASKS atomic@ 1 T= ;
+
+\ CURRENT's token for the scope and the person the assertion names.
+: PERSON$ ( str str -- str )
+   {: scope:str a:str :}
+   scope a STR:DATA a STR:LEN BEARER-GRANT:FOR-PERSON
+   ASKERS GRANTED-INTO  ASKERS SEEN$ ;
+
+: ALICE ( -- str ) s" a.b.c" ;
+: BOB ( -- str ) s" d.e.f" ;
+
+: THREE-PEOPLE ( -- )
+   KEPT s" p-0" PERSON$ drop
+   KEPT s" p-1" PERSON$ drop
+   KEPT s" p-2" PERSON$ drop ;
+
+variable PARK                       \ keeps PARKER inside its CURRENT
+variable PARKED                     \ PARKER is inside it
+
+\ Holds p-0's row inside its CURRENT while PARK is set.
+: PARKER ( -- )
+   KEPT s" p-0" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
+   [: drop 1 PARKED atomic!  [: PARK atomic@ 0= ;] TEST-WAIT:POLL ;]
+   BEARER:CURRENT 0 TASK:RETURN ;
+
+\ CLIENT! empties the earlier person rows' tokens, so each is stale.
+: PERSON-FREED ( -- )
+   s" an idle person's stale token is freed when another person's first call comes" T-LABEL
+   COUNT-CLIENT  30 ASKING  THREE-PEOPLE
+   TEST-ISSUER-TEST:PERSON-ROWS 1 T=
+   s" a person's lasting token is kept" T-LABEL
+   3600 ASKING  THREE-PEOPLE
+   KEPT s" p-0" PERSON$ drop  ASKS atomic@ 3 T=
+   TEST-ISSUER-TEST:PERSON-ROWS 3 T=
+   s" a person's stale token a call holds is not freed" T-LABEL
+   COUNT-CLIENT  30 ASKING
+   1 PARK atomic!  0 PARKED atomic!
+   [: PARKER ;] ASKER-0 TASK:ACTIVATE
+   [: PARKED atomic@ 0<> ;] TEST-WAIT:POLL
+   KEPT s" p-3" PERSON$ drop
+   TEST-ISSUER-TEST:PERSON-ROWS 2 T=
+   0 PARK atomic!  1 ALL-JOINED ;
+
+: BEARER-PERSON ( -- )
+   COUNT-CLIENT
+   s" CURRENT for a person asks once for ten calls with one assertion and scope" T-LABEL
+   3600 ASKING
+   10 0 ?do KEPT ALICE PERSON$ s" t1" T$= loop  ASKS atomic@ 1 T=
+   s" another scope or another assertion asks again" T-LABEL
+   s" api://other/.default" ALICE PERSON$ s" t2" T$=  ASKS atomic@ 2 T=
+   KEPT BOB PERSON$ s" t3" T$=  ASKS atomic@ 3 T=
+   s" a failed exchange is not kept: the next call asks again" T-LABEL
+   3600 ASKING  1 FAIL atomic!
+   [: DUE ALICE PERSON$ drop ;] BEARER:E-RESPONSE TTHROWSQ
+   0 FAIL atomic!
+   DUE ALICE PERSON$ s" t2" T$=  ASKS atomic@ 2 T=
+   PERSON-FREED ;
 
 \ The IMDS origin: the test server's own.
 : ORIGIN$ ( -- str ) ISSUER$ ;
@@ -1380,7 +1468,7 @@ TASKS!
    ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
    DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CONSENT CODES MINTS
-   BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
+   BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-PERSON BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
    HTTP:STOP
    BEARER-UNREACHED BEARER-LONG
    TOOL ;
