@@ -24,6 +24,15 @@ DYNAMIC-BUFFER DUMP-DB n
 : GET-USE ( r ^r -- r ) GET f+ ;
 : GET2 ( ^u -- u ) GET ;
 : GET2-USE ( r ^r -- r ) GET2 f+ ;
+: G3 ( t t t -- t t t )
+   {: a b c :} c b a ;
+: G3-USE ( r r r -- r ) G3 f+ f+ ;
+: G3B ( u u u -- u u u ) G3 ;
+: G3B-USE ( r r r -- r ) G3B f+ f+ ;
+: W ( r t -- t r )
+   {: a b :} b a ;
+: W-N ( r n -- n r ) W ;
+: W-R ( r r -- r r ) W ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -39,16 +48,23 @@ private
    s" mul" s" movable element stride" GE-EXPECT-OUT-HAS
    s" bl" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
 
-\ Float locals filled from memory bind in float registers, replayed ones too.
+\ The code of the word named s moves no cell between register classes.
+: NO-MOVE ( str str -- ) {: s:str what:str :}
+   [: s XREF-FIND XREF-START CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" fmov" what GE-EXPECT-OUT-LACKS ;
+
+\ Float locals filled from memory bind in float registers, replayed and generic
+\ ones at `r` too; a generic local at `n` binds in an integer register.
 : CHECK-FLOAT-BIND ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:F3" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
-      GE-CAPTURE-ACTION
-   s" float locals" GE-EXPECT-OK
-   s" fmov" s" float locals without a move" GE-EXPECT-OUT-LACKS
-   [: s" CODE-DUMP-ARM64-TEST:F3-CALL" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
-      GE-CAPTURE-ACTION
-   s" replayed float locals" GE-EXPECT-OK
-   s" fmov" s" replayed float locals without a move" GE-EXPECT-OUT-LACKS ;
+   s" CODE-DUMP-ARM64-TEST:F3" s" float locals" NO-MOVE
+   s" CODE-DUMP-ARM64-TEST:F3-CALL" s" replayed float locals" NO-MOVE
+   s" CODE-DUMP-ARM64-TEST:G3-USE" s" generic float locals" NO-MOVE
+   s" CODE-DUMP-ARM64-TEST:G3B-USE" s" twice generic float locals" NO-MOVE
+   s" CODE-DUMP-ARM64-TEST:W-N" s" generic local at n" NO-MOVE
+   s" ldur x" s" generic local at n in x" GE-EXPECT-OUT-HAS
+   s" CODE-DUMP-ARM64-TEST:W-R" s" generic local at r" NO-MOVE
+   s" ldur x" s" generic local at r in d" GE-EXPECT-OUT-LACKS ;
 
 \ The code of the word named s loads a d register and moves none.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}

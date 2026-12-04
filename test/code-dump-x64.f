@@ -70,6 +70,15 @@ DYNAMIC-BUFFER DUMP-DB n
 : GET-USE ( r ^r -- r ) GET f+ ;
 : GET2 ( ^u -- u ) GET ;
 : GET2-USE ( r ^r -- r ) GET2 f+ ;
+: G3 ( t t t -- t t t )
+   {: a b c :} c b a ;
+: G3-USE ( r r r -- r ) G3 f+ f+ ;
+: G3B ( u u u -- u u u ) G3 ;
+: G3B-USE ( r r r -- r ) G3B f+ f+ ;
+: W ( r t -- t r )
+   {: a b :} b a ;
+: W-N ( r n -- n r ) W ;
+: W-R ( r r -- r r ) W ;
 private
 
 : CHECK-MEM ( -- )
@@ -174,6 +183,12 @@ private
    s" movsd xmm" what GE-EXPECT-OUT-HAS
    s" movq" what GE-EXPECT-OUT-LACKS ;
 
+\ The code of the word named s moves no cell between register classes.
+: NO-MOVE ( str str -- ) {: s:str what:str :}
+   [: s CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" movq" what GE-EXPECT-OUT-LACKS ;
+
 : CHECK-LIVE ( -- )
    [: s" DUMP-IMM" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" live copy word" GE-EXPECT-OK
@@ -188,7 +203,15 @@ private
    s" mov" s" exported alias shares the original code" GE-EXPECT-OUT-HAS
    \ A generic word's `@` at `r`, through a second generic word too.
    s" GET-USE" s" generic float fetch" FLOAT-LOAD
-   s" GET2-USE" s" twice generic float fetch" FLOAT-LOAD ;
+   s" GET2-USE" s" twice generic float fetch" FLOAT-LOAD
+   \ Generic locals at `r` bind in xmm registers; one at `n` in a general
+   \ register, which alone the decoder shows as a `qword ptr`.
+   s" G3-USE" s" generic float locals" NO-MOVE
+   s" G3B-USE" s" twice generic float locals" NO-MOVE
+   s" W-N" s" generic local at n" NO-MOVE
+   s" qword ptr" s" generic local at n in a general register" GE-EXPECT-OUT-HAS
+   s" W-R" s" generic local at r" NO-MOVE
+   s" qword ptr" s" generic local at r in xmm" GE-EXPECT-OUT-LACKS ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}

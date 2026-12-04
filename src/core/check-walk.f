@@ -1604,7 +1604,9 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    \ An unjudged scan's call rows are the width authority whatever its verdict
    \ (UNJ-SPLICE), so a rejected TRUSTED: body still states its call rows.
    dup VERDICT-CHECKED =  LEFT-AT-CALL? or  NMU @ 0 >  and {: walked:bool :}
-   walked  BWIN-UNJUDGED @ 0 <> or IF CALL-FINALIZE WF-NOTE-SCAN THEN
+   walked  BWIN-UNJUDGED @ 0 <> or IF
+      CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN
+   THEN
    walked IF
       NMA @ NMU @ >str PUBLISH-REJECTIONS
       \ Every fact below is about the symbol the definition is recorded under,
@@ -2463,7 +2465,7 @@ package CHECK
    CHECK-VERDICT dup DVERD !
    dup VERDICT-CHECKED =  over VERDICT-DEFERRED =  or IF SIG-EFF-DROP THEN
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
-   dup -1 = IF CALL-FINALIZE WF-NOTE-SCAN THEN
+   dup -1 = IF CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN THEN
    \ A clause body is walked like any other but is nobody's definition body, and
    \ the next record after it is the CREATED word's, so what this walk armed
    \ dies here, before the tape's observer, which may reject the clause.

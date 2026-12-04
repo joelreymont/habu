@@ -20373,22 +20373,15 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
       ROWS-PIN  UF>DIAG  -1 FAILSET !
    THEN ;
 
-\ The family of the width row `@` files for a cell it reads through `^r`, which
-\ tier 0 loads into a float register (src/habu/t0.f FLOAT-CELL?). `r` is the
-\ built-in con CC-R, not a family parameter, so PARAM>FAM gives it nothing;
-\ family ids count from 0. `@` is the one token that reads a cell through a
-\ pointer: a getter that answers `r` is a call.
+\ `r` is the built-in con CC-R, not a family parameter, so PARAM>FAM gives it
+\ nothing; family ids count from 0.
 -2 constant WF-FAM-R
-\ A cell's class, filed in the same field when the check ends: WF-FAM-R a
-\ float, `WF-FAM-OPEN q -` the type of the definition's output operand q,
-\ counted from the top as fact positions are, which each mention settles.
+\ A cell's class, in the family field: WF-FAM-R a float, `WF-FAM-OPEN q -`
+\ the type of the definition's output operand q, counted from the top.
 -3 constant WF-FAM-OPEN
 
 : FLOAT-CON? ( n -- bool )
    T-RES dup TAG T-CON = IF PAY CC-R = EXIT THEN drop RES-FALSE ;
-
-: FLOAT-PTR? ( n -- bool )
-   T-RES dup TAG T-PTR = IF PTR>INNER FLOAT-CON? EXIT THEN drop RES-FALSE ;
 
 \ A row's next operand: a hidden group's cells are one.
 : OPERAND-REST ( n -- n ) {: node:n :}
@@ -20446,18 +20439,14 @@ $10 constant WFN-INIT
    OK @ 0=  h E-TVN@ 0 <=  or IF EXIT THEN
    TSTART @ DCUR @ h E-DOUT@ EFF-ROW-N WFN-CLASS WFN-ADD ;
 
-: ROW-TOP-FLOAT-PTR? ( n -- bool )
-   R-RES dup TAG S-PUSH = IF P>TYPE FLOAT-PTR? EXIT THEN drop RES-FALSE ;
-
-\ A cell not yet a float may become one, or stay the type of an output.
+\ The fetched cell's class is filed when the check ends: a cell not yet a
+\ float may become one, or stay the type of an output.
 : CELL-FETCH-TOK ( -- )
    LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
-   DCUR @ ROW-TOP-FLOAT-PTR? {: fl:bool :}
-   fl IF TSTART @ 0 WF-FAM-R PE-R 1 WF-ADD-FULL THEN
    STEP-FETCH
    bad IF MEM-BYTE-PTR-REJECT THEN
-   fl 0=  OK @ 0 <>  and IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
+   OK @ IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
 
 : STORE-QUOT-CONTRACT ( -- n bool )
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE EXIT THEN
@@ -21378,13 +21367,11 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    WFN-ROW @ k UNSIZED-IN-K? 0= IF EXIT THEN
    WFN-OFF @ WFN-ROW @ k WFN-WIDTH WFN-ADD ;
 
-\ The class fact of the operand of type t at position pos of the token at off;
-\ a float's is the fact CELL-FETCH-TOK files.
+\ The class fact of the operand of type t at position pos of the token at off.
 : WF-CLASS-FILE ( n n n -- ) {: off:n pos:n t:n :}
    t CELL-CLASS {: class:n :}
    class 0= IF EXIT THEN
-   class WF-FAM-R = IF PE-R ELSE 0 THEN {: term:n :}
-   off pos class term 1 WF-ADD-FULL ;
+   off pos class 0 1 WF-ADD-FULL ;
 
 \ The class facts of row's top k operands at the token at source offset off.
 : WF-CLASS-SCAN ( n n n -- ) {: row:n k:n off:n :}
@@ -21741,14 +21728,13 @@ variable #LOC  variable LMODE  variable LGRP  variable LI  variable LRF
 \ their slots rebound by sibling arms, so the compiler must not read
 \ LOCW by live index after the verdict. LOCW-HW records every bind
 \ occurrence's FINAL width keyed by a monotone bind sequence that is never
-\ popped. LOCW-FL, under the same key and lifetime, records whether the
-\ local's type is the float `r` once its group binds (LOC-GROUP-BIND); any other
-\ bind, and one whose type is still unknown there, is 0. Tier 0 fills such a
-\ bind's cells from memory into float registers (src/habu/t0.f BIND-CELLS).
+\ popped. LOC-CLASS, under the same key and lifetime, holds the local's type
+\ term until the check ends, then its class (LOC-CLASS-SCAN): only then is the
+\ type final and DCUR the definition's outputs.
 256 constant LOC-HW-INIT
 $0FFFFFFFFFFFFFFF constant LOC-HW-MAX-CELLS
 SCRATCH{
-PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC-FL-P
+PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC-CLASS-P
 }SCRATCH
 : LOCSEQIX ( -- ^n ) LOCSEQIX-P @ ;
 : LOC-ENSURE ( n -- ) {: need:n :}
@@ -21773,7 +21759,7 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC
    idx LOC-START {: start:n :}
    LOCNB start +  idx cells LOCEND + @ start - >str ;
 : LOC-HW ( -- ^n ) LOC-HW-P @ ;
-: LOC-FL ( -- ^n ) LOC-FL-P @ ;
+: LOC-CLASS ( -- ^n ) LOC-CLASS-P @ ;
 : LOC-HW-GROW-CAP ( n -- n ) {: need:n :}
    LOC-HW-CAP @ LOC-HW-MAX-CELLS 2 / <= IF LOC-HW-CAP @ 2 * need max LOC-HW-INIT max EXIT THEN
    need ;
@@ -21781,11 +21767,17 @@ PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC
    need LOC-HW-CAP @ <= IF EXIT THEN
    need LOC-HW-GROW-CAP {: cap:n :}
    LOC-HW-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-HW-P !
-   LOC-FL-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-FL-P !
+   LOC-CLASS-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-CLASS-P !
    cap LOC-HW-CAP ! ;
 : LOCW-HW@ ( n -- n ) cells LOC-HW + @ ;
-: LOCW-FL@ ( n -- bool ) cells LOC-FL + @ 0 <> ;
+\ Bind n's class (WF-FAM-OPEN).
+: LOCW-CLASS@ ( n -- n ) cells LOC-CLASS + @ ;
 : LOCW-HW-N@ ( -- n ) LOCSEQ @ ;
+
+\ Each bind's type term becomes its class: run once, when the check ends.
+: LOC-CLASS-SCAN ( -- )
+   LOCSEQ @ 0 ?do  i cells LOC-CLASS + dup @ CELL-CLASS swap !  loop ;
+
 \ The no-op default keeps the call effect-known and drops the name span,
 \ length and type.
 defer LOCSHOWXT ( str n -- )
@@ -21874,7 +21866,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    1 ix cells LOCW + !
    LOCSEQ @ ix cells LOCSEQIX + !
    1 LOCSEQ @ cells LOC-HW + !
-   0 LOCSEQ @ cells LOC-FL + !
+   ix cells LOCTV + @  LOCSEQ @ cells LOC-CLASS + !
    K-LOCAL-DECL LOCSEQ @ 0 EVENT!
    LOCSEQ @ 1 + LOCSEQ ! ;
 
@@ -21976,11 +21968,8 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    OK @ and OK ! ;
 
 
-\ Whether local idx's bind is the float `r` (LOCW-FL), from its type as the
-\ bind left it.
-: LOC-FL! ( n -- ) {: idx:n :}
-   idx cells LOCTV + @ FLOAT-CON? IF 1 ELSE 0 THEN
-   idx cells LOCSEQIX + @ cells LOC-FL + ! ;
+: LOC-CLASS! ( n -- ) {: idx:n :}
+   idx cells LOCTV + @  idx cells LOCSEQIX + @ cells LOC-CLASS + ! ;
 
 : LOC-GROUP-BIND ( n -- ) {: gi:n :}
    #LOC @ 1 - gi - {: idx:n :}
@@ -21989,7 +21978,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    ELSE
       gi idx LOC-SCALAR-BIND
    THEN
-   idx LOC-FL!
+   idx LOC-CLASS!
    OK @ IF gi idx LOC-CAPTURE-GROUP THEN ;
 
 : LOC-BIND-GROUPS ( -- )

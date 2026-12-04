@@ -758,10 +758,10 @@ variable STEPS-LEFT
 DYNAMIC-BUFFER MEASURE-AT n
 DYNAMIC-BUFFER MEASURE-POS n
 DYNAMIC-BUFFER MEASURE-CELLS n
-DYNAMIC-BUFFER MEASURE-FAM n         \ the family the checker filed, CHECK:WF-FAM-R a float
+DYNAMIC-BUFFER MEASURE-FAM n         \ the family or class the checker filed
 variable MEASURES
 DYNAMIC-BUFFER BIND-WIDTHS n
-DYNAMIC-BUFFER BIND-FL n             \ beside BIND-WIDTHS: nonzero for a float bind (CHECK:LOCW-FL@)
+DYNAMIC-BUFFER BIND-CLASS n          \ beside BIND-WIDTHS: the bind's class
 variable BIND-COUNT
 variable HEAD-BINDS                  \ the binds of the scan at the text's start
 
@@ -781,8 +781,8 @@ variable HEAD-BINDS                  \ the binds of the scan at the text's start
 EXPORT CHECK:WF-FAM-R
 EXPORT CHECK:WF-FAM-OPEN
 
-\ Whether the `@` at a reads a float (src/core/checker.f CELL-FETCH-TOK). A
-\ replayed step has no token: OP+ records a float `@` as code 72.
+\ Whether the `@` at a reads a float. A replayed step has no token:
+\ FETCH-STEP+ records a float `@` as code 72.
 : FLOAT-CELL? ( ^u8 -- bool ) {: a:^ :}
    REPLAYING? if false exit then
    a TXT$ - 0 OPERAND-FAM WF-FAM-R = ;
@@ -869,9 +869,7 @@ variable WS-K                        \ operands the word moves
 \ Each `{: ... :}` group binds its names once, left to right from the deepest
 \ cell, into slots of the body's machine-stack frame; a local holds the cells
 \ the checker measured for its bind, and T0 never reads a type annotation:
-\ whether a bind is float, its type `r`, comes from the checker too
-\ (CHECK:LOCW-FL@), and its cells filled from memory go to float vregs
-\ (BIND-CELLS). A
+\ a bind's class, float, open or neither, comes from the checker too. A
 \ bind past the scan's count, or a body that binds fewer than it counts, is
 \ E-T0-BINDS; a body that binds nothing reads none and
 \ is not checked. A local is in scope from its group to the closer of the
@@ -884,7 +882,7 @@ variable WS-K                        \ operands the word moves
 DYNAMIC-BUFFER L-SLOT n              \ by sequence: the first of its frame slots
 variable L-N                         \ the frame slots the locals in scope hold
 variable G-CELLS                     \ the cells the open group's names hold so far
-DYNAMIC-BUFFER G-FL n                \ by cell of the open group: nonzero for a float bind's
+DYNAMIC-BUFFER G-CLASS n             \ by cell of the open group: its bind's class
 variable BINDS                       \ binds so far: the next one's sequence
 variable CLAUSE                      \ a does> definer's clause unit, else -1
 
@@ -892,12 +890,12 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    at SPLIT-BINDS {: first:n count:n :}
    seq count >= if E-T0-BINDS throw then
    first seq + BIND-WIDTHS @ {: w:n :}
-   first seq + BIND-FL @ {: fl:n :}
+   first seq + BIND-CLASS @ {: cls:n :}
    seq 1+ BINDS !
    seq 1+ L-SLOT-RESERVE
    L-N @ G-CELLS @ +  seq L-SLOT !
-   G-CELLS @ w + G-FL-RESERVE
-   w 0 ?do fl  G-CELLS @ i +  G-FL ! loop
+   G-CELLS @ w + G-CLASS-RESERVE
+   w 0 ?do cls  G-CELLS @ i +  G-CLASS ! loop
    w G-CELLS +! ;
 
 \ Vreg v stored into slot k, which reloads in v's class (THE SLOT CLASSES).
@@ -907,7 +905,7 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
 
 \ Pop c cells into slots base .. base+c-1, the top cell into the last. A cell
 \ in a vreg stays in its class. A cell filled from memory whose place in the
-\ group, counted from the deepest, G-FL marks as a float bind's goes to a float
+\ group, counted from the deepest, has a float class in G-CLASS goes to a float
 \ vreg, so its slot reloads in float (THE SLOT CLASSES); every other fill goes
 \ to integer.
 : BIND-CELLS ( n n -- ) {: base:n c:n :}
@@ -918,7 +916,7 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    loop
    c v ?do
       c 1- i - {: j:n :}
-      j G-FL @ 0<> ALLOC {: r:vreg :}
+      j G-CLASS @ WF-FAM-R = ALLOC {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
       r  base j +  SLOT-PUT
@@ -2248,10 +2246,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ real or character literal, a `constant`'s value, a data word's address, an
 \ operation INLINE lowers with no call over one-cell operands, a `{: ... :}`
 \ group of one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), and the
-\ steps of a copy word it mentions. A `@` of a cell whose type is one of the
-\ word's outputs is preceded by a STEP-OPEN that each mention settles: its
-\ binding of that output makes the `@` a float or an integer load, or names
-\ the mentioning word's own output (SETTLE-OPEN). An offset, index, element
+\ steps of a copy word it mentions. A `@` of a cell, or a group binding a
+\ local, whose type is one of the word's outputs is preceded by a STEP-OPEN
+\ that each mention settles: its binding of that output makes the `@` a float
+\ or an integer load and the local a float or an integer bind, or names the
+\ mentioning word's own output (SETTLE-OPEN). An offset, index, element
 \ or movable child's fixed body publishes its steps, up to five. A mention lowers the
 \ steps in the caller's registers instead of a call (REPLAY); one whose last
 \ step is a comparison stays a call unless the caller's next row branches on
@@ -2334,9 +2333,8 @@ DYNAMIC-BUFFER GIVEN-VAL n
    loop
    false ;
 
-\ The `@` at text offset at: a float load, an integer load, or one whose cell
-\ has the type of the word's output operand q, which a STEP-OPEN of q before it
-\ leaves to each mention (SETTLE-OPEN).
+\ The step of the `@` at text offset at: 72 for a float cell, else 5, behind a
+\ STEP-OPEN when the cell has the type of an output operand.
 : FETCH-STEP+ ( n -- ) {: at:n :}
    at 0 OPERAND-FAM {: fam:n :}
    fam WF-FAM-R = if 72 0 STEP+ exit then
@@ -2366,12 +2364,21 @@ DYNAMIC-BUFFER GIVEN-VAL n
    seq 1+ LOCAL-NUM-RESERVE
    STEP-LOCALS @ G-CELLS @ + 1-  seq LOCAL-NUM ! ;
 
+\ A STEP-OPEN (q,i) for each name i of the open group's n whose class is
+\ open at output operand q.
+: OPEN-BINDS ( n -- )
+   0 ?do
+      WF-FAM-OPEN i G-CLASS @ - {: q:n :}
+      q 0 >= if NDICT:STEP-OPEN  q i NDICT:OPEN-VALUE  STEP+ then
+   loop ;
+
 \ A K-LOCAL-CLOSE row, before CLOSE-GROUP: its group's names, one cell each.
 \ A group of more than 62 stays a call: its value's mark bit would be the sign.
 : BIND-STEP ( -- )
    G-CELLS @ {: n:n :}
    n 62 > if LOSE exit then
-   0  n 0 ?do i G-FL @ 0<> if 1 i lshift or then loop {: mask:n :}
+   n OPEN-BINDS
+   0  n 0 ?do i G-CLASS @ WF-FAM-R = if 1 i lshift or then loop {: mask:n :}
    NDICT:STEP-BIND  n mask NDICT:BIND-VALUE  STEP+
    n STEP-LOCALS +! ;
 
@@ -2442,10 +2449,12 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
    op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
    op NDICT:STEP-BIND = if
-      \ No caller group is open: CLOSE-GROUP emptied it, so G-FL is free.
+      \ No caller group is open: CLOSE-GROUP emptied it, so G-CLASS is free.
       k GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
-      n G-FL-RESERVE
-      n 0 ?do  mask i rshift 1 and  i G-FL !  loop
+      n G-CLASS-RESERVE
+      n 0 ?do
+         mask i rshift 1 and 0<> if WF-FAM-R else 0 then  i G-CLASS !
+      loop
       n BIND-GROUP exit
    then
    op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
@@ -2458,21 +2467,28 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
    op v STEP+ ;
 
-variable FLOAT-NEXT          \ SETTLE-OPEN: 1 when the next `@` loads a float
+variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next step
 
-\ Given step i settled by the mention at text offset at, kept at j: the steps
-\ kept so far after it. A STEP-OPEN takes the mention's class of its operand:
-\ a float makes the next `@` a float one, an open one names the mentioning
-\ word's operand, and any other is dropped.
+\ Non-prefix step op with value v as FLOAT-NEXT settles it: a `@` whose cell
+\ is a float loads one, a bind's float names join its mask.
+: SETTLED ( n n -- n n ) {: op:n v:n :}
+   FLOAT-NEXT @ {: fl:n :}
+   op 5 =  fl 1 and 0<>  and if 72 v exit then
+   op NDICT:STEP-BIND <> if op v exit then
+   v NDICT:BIND-SPLIT {: n:n mask:n :}
+   op  n mask fl or NDICT:BIND-VALUE ;
+
+\ Given step i as the mention at text offset at settles it, kept at j: the
+\ count kept after it. A STEP-OPEN stays only where the mention's class is open.
 : SETTLE-OPEN-STEP ( n n n -- n ) {: at:n i:n j:n :}
    i GIVEN-OP @ {: op:n :}  i GIVEN-VAL @ {: v:n :}
    op NDICT:STEP-OPEN <> if
-      op 5 =  FLOAT-NEXT @ 0<>  and if 72 else op then  j GIVEN-OP !
-      v j GIVEN-VAL !  0 FLOAT-NEXT !  j 1+ exit
+      op v SETTLED  j GIVEN-VAL !  j GIVEN-OP !
+      0 FLOAT-NEXT !  j 1+ exit
    then
    v NDICT:OPEN-SPLIT {: q:n k:n :}
    at q OPERAND-FAM {: fam:n :}
-   fam WF-FAM-R = if 1 FLOAT-NEXT ! j exit then
+   fam WF-FAM-R = if 1 k lshift FLOAT-NEXT @ or FLOAT-NEXT ! j exit then
    fam WF-FAM-OPEN > if j exit then
    op j GIVEN-OP !  WF-FAM-OPEN fam - k NDICT:OPEN-VALUE j GIVEN-VAL !
    j 1+ ;
@@ -2529,7 +2545,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: 1 when the next `@` loads a float
 
 EXPORT CHECK:LOCW-HW-N@
 EXPORT CHECK:LOCW-HW@
-EXPORT CHECK:LOCW-FL@
+EXPORT CHECK:LOCW-CLASS@
 EXPORT CHECK:NAME-IMM-READS
 EXPORT CHECK:WF-FACT@
 EXPORT CHECK:WF-FAM@
@@ -2866,10 +2882,10 @@ variable SCAN-LO                     \ the ordinal of its first row
    total MEASURES !
    LOCW-HW-N@ {: binds:n :}
    BIND-COUNT @ {: b:n :}
-   b binds + BIND-WIDTHS-RESERVE  b binds + BIND-FL-RESERVE
+   b binds + BIND-WIDTHS-RESERVE  b binds + BIND-CLASS-RESERVE
    binds 0 ?do
       i LOCW-HW@  b i + BIND-WIDTHS !
-      i LOCW-FL@ bool>n  b i + BIND-FL !
+      i LOCW-CLASS@  b i + BIND-CLASS !
    loop
    b binds + BIND-COUNT !
    base 0= if BIND-COUNT @ HEAD-BINDS ! then ;
