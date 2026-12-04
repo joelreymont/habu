@@ -508,13 +508,12 @@ returns only when every row is retired, exit 1 exactly when one is red
 (SignalEndsTrees); and that DRAIN ends once every row's process ends
 (DrainEnds). The pool's steps and each row's process ending are weakly fair;
 what a row left behind may never end. A SIGKILL of the pool is left out. The
-bound is three rows: 15,248 distinct states in 2 s on neubau with four
-workers.
+bound is three rows: 15,248 distinct states.
 
 Check it from the repository root:
 
 ```sh
-~/.agents/bin/tlc-neubau spec GatePool.cfg GatePool.tla -workers 4
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/GatePool.cfg spec/GatePool.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."

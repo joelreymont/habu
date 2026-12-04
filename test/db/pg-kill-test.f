@@ -230,10 +230,9 @@ PROCESS:NO-FD FIFO-RD !
       [: FIFO-DONE @ 0= if SWEEP then ;] finally ;]
    [: FIFO-RD PROCESS:CLOSE-CELL ;] finally ;
 
-\ The pool is reset before the body: GT-POOL-KILL-ALL reads the slot table the
-\ reset fills in.
+\ The pool is reset before the body: GT-POOL-KILL-ALL reads the row table the
+\ reset makes.
 : POOL-RESET ( -- )
-   1 GT-POOL-SLOTS!
    GT-POOL-RESET
    GT-POOL-RED-RESET ;
 
