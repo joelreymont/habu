@@ -1,12 +1,18 @@
 \ test-issuer-test.f - TEST-ISSUER over a real loopback port: discovery, the key
-\ set, client credentials verified against the served key, invalid_client for
-\ a confidential client without its secret and for a public client asking for
-\ client credentials or On-Behalf-Of, unsupported_grant_type, invalid_request
-\ for a repeated field and a wrong media type, On-Behalf-Of with a minted
-\ assertion and its invalid_grant rejections, a sign-in redirected with a code
-\ that redeems for an ID token with the nonce, invalid_grant for a wrong
-\ verifier, another redirect URI and the code as a refresh token, a declined
-\ sign-in sent back as access_denied, /mint against MINT, and
+\ set, client credentials verified against the served key, invalid_client for a
+\ wrong or missing secret, for a public client asking for client credentials or
+\ On-Behalf-Of and for one sending a secret, unauthorized_client for an unknown
+\ client, unsupported_grant_type, invalid_request for a repeated field, a wrong
+\ media type and a missing client_id, invalid_scope, On-Behalf-Of with a minted
+\ assertion and its invalid_grant rejections, the AADSTS code for a confidential
+\ client's wrong or missing secret, a public client's secret, an unknown or
+\ missing client_id, a sign-in without client_id, a bad scope, an expired
+\ assertion, withheld consent and a code without redirect_uri, Entra's members
+\ in Entra's order, consent_required for a resource WITHHOLD-CONSENT names by
+\ App ID URI, a sign-in redirected with a code that redeems for an ID token with
+\ the nonce, invalid_request for a code without redirect_uri, invalid_grant for
+\ a wrong verifier, another redirect URI and the code as a refresh token, a
+\ declined sign-in sent back as access_denied, /mint against MINT, and
 \ tools/test-issuer.f as a child process.
 \ BEARER's client against it: TOKEN before CLIENT!, for each grant admitted by
 \ ADMIT? with the caller's claims, a 400 and a 401 rejection, the 400 leaving no
@@ -75,6 +81,7 @@ require src/lib/json/read.f
 require src/lib/task.f
 require src/lib/fd.f
 require src/lib/adt/result.f
+require src/lib/uuid.f
 
 package TEST-ISSUER-TEST
 private
@@ -279,12 +286,60 @@ PAST-CAP BUFFER: OVERSIZE
 
 : ON-BEHALF ( -- ) UNSCOPED s" &scope=api%3A%2F%2Fdown%2F.default" FORM+ ;
 
-\ The body is the error answer.
+\ The body is an error answer with the code.
 : REJECTED ( n n str -- )
    {: status:n want:n code:str :}
-   SB-RESET S\" {\"error\":\"" SB-APPEND code SB-APPEND S\" \"}" SB-APPEND
-   BODY$ SB$ T$=
+   BODY$ s" error" MEMBER$ code T$=
    status want T= ;
+
+\ The error answer's error_codes as sent, empty when it has no such array.
+: CODES$ ( -- str )
+   READER BODY$ JSON:READ-INIT JSON:READ-NEXT drop
+   s" error_codes" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " exit then
+   JSON:READ-TOKEN JSON:T-ARR <> if JSON:READ-CLOSE s" " exit then
+   JSON:READ-VALUE-SPAN$ {: s:str :} JSON:READ-CLOSE s ;
+
+\ The error answer's description, as sent, starts with the AADSTS code its
+\ error_codes lists and ends in the trace id, correlation id and timestamp it
+\ carries; the timestamp has a space where RFC 3339 has a T.
+: SHAPED ( -- )
+   BODY$ s" error_description" MEMBER$ {: d:str :}
+   CODES$ {: codes:str :}
+   codes s" [" STR:STARTS-WITH? dup TTRUE 0= if exit then
+   SB-RESET s" AADSTS" SB-APPEND
+   codes STR:DATA 1+ codes STR:LEN 2 - >str SB-APPEND s" : " SB-APPEND
+   d SB$ STR:STARTS-WITH? TTRUE
+   BODY$ s" trace_id" MEMBER$ {: trace:str :}
+   BODY$ s" correlation_id" MEMBER$ {: corr:str :}
+   BODY$ s" timestamp" MEMBER$ {: at:str :}
+   trace UUID:LOWER? TTRUE  corr UUID:LOWER? TTRUE
+   at STR:LEN DATE:TIME-LEN T=
+   at STR:DATA 10 + c@ $20 T=
+   SB-RESET S\" \\r\\nTrace ID: " SB-APPEND trace SB-APPEND
+   S\" \\r\\nCorrelation ID: " SB-APPEND corr SB-APPEND
+   S\" \\r\\nTimestamp: " SB-APPEND at SB-APPEND
+   d SB$ STR:ENDS-WITH? TTRUE ;
+
+\ "name":"value", the body's string member, appended to FORM.
+: COPIED+ ( str -- )
+   {: k:str :}
+   S\" \"" FORM+ k FORM+ S\" \":\"" FORM+
+   BODY$ k MEMBER$ FORM+ S\" \"" FORM+ ;
+
+\ The body is Entra's members in Entra's order, rebuilt from the values it
+\ carries, the suberror last when it is not empty.
+: ORDERED ( str -- )
+   {: sub:str :}
+   FORM-RESET s" {" FORM+ s" error" COPIED+
+   s" ," FORM+ s" error_description" COPIED+
+   S\" ,\"error_codes\":" FORM+ CODES$ FORM+
+   s" ," FORM+ s" timestamp" COPIED+
+   s" ," FORM+ s" trace_id" COPIED+
+   s" ," FORM+ s" correlation_id" COPIED+
+   sub STR:LEN 0<> if
+      S\" ,\"suberror\":\"" FORM+ sub FORM+ S\" \"" FORM+
+   then
+   s" }" FORM+ BODY$ FORM$ T$= ;
 
 
 \ The index of the first dot at or after from, else the text's length.
@@ -378,19 +433,29 @@ PAST-CAP BUFFER: OVERSIZE
 : CLIENTS ( -- )
    s" a wrong secret is invalid_client" T-LABEL
    FORM-RESET s" client_id=app&client_secret=s3cr&grant_type=client_credentials" FORM+
-   ASK 401 s" invalid_client" REJECTED
-   s" an unknown client is invalid_client" T-LABEL
+   ASK 401 s" invalid_client" REJECTED CODES$ s" [7000215]" T$=
+   s" an unknown client is unauthorized_client" T-LABEL
    FORM-RESET s" client_id=other&client_secret=s3cr%26t%2B1&grant_type=client_credentials" FORM+
-   ASK 401 s" invalid_client" REJECTED
+   ASK 400 s" unauthorized_client" REJECTED CODES$ s" [700016]" T$=
+   s" a form without client_id is invalid_request" T-LABEL
+   FORM-RESET s" client_secret=s3cr%26t%2B1&grant_type=client_credentials" FORM+
+   ASK 400 s" invalid_request" REJECTED CODES$ s" [900144]" T$=
    s" a form's + is a space" T-LABEL
    FORM-RESET s" client_id=app&client_secret=s3cr%26t+1&grant_type=client_credentials" FORM+
-   ASK 401 s" invalid_client" REJECTED
+   ASK 401 s" invalid_client" REJECTED CODES$ s" [7000215]" T$=
    s" a confidential client that leaves out its secret is invalid_client" T-LABEL
    FORM-RESET s" client_id=app&grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default" FORM+
-   ASK 401 s" invalid_client" REJECTED
+   ASK 401 s" invalid_client" REJECTED CODES$ s" [7000218]" T$=
    s" a public client asking for client credentials is invalid_client" T-LABEL
    FORM-RESET s" client_id=cli&grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default" FORM+
-   ASK 401 s" invalid_client" REJECTED ;
+   ASK 401 s" invalid_client" REJECTED
+   s" a public client that sends a secret is invalid_client" T-LABEL
+   FORM-RESET s" client_id=cli&client_secret=x&grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default" FORM+
+   ASK 401 s" invalid_client" REJECTED CODES$ s" [700025]" T$= ;
+
+\ The status and body are the scope rejection's.
+: SCOPE-REJECTED ( n -- )
+   400 s" invalid_scope" REJECTED CODES$ s" [70011]" T$= ;
 
 : REQUESTS ( -- )
    s" an unknown grant is unsupported_grant_type" T-LABEL
@@ -402,20 +467,20 @@ PAST-CAP BUFFER: OVERSIZE
    s" a body that is not a form is invalid_request" T-LABEL
    CREDENTIALS s" /token" s" Content-Type: text/plain" FORM$ POST
    400 s" invalid_request" REJECTED
-   s" a scope that names no audience is invalid_request" T-LABEL
+   s" a scope that names no audience is invalid_scope" T-LABEL
    APP s" &grant_type=client_credentials" FORM+
-   ASK 400 s" invalid_request" REJECTED
+   ASK SCOPE-REJECTED
    APP s" &grant_type=client_credentials&scope=" FORM+
-   ASK 400 s" invalid_request" REJECTED
+   ASK SCOPE-REJECTED
    APP s" &grant_type=client_credentials&scope=/.default" FORM+
-   ASK 400 s" invalid_request" REJECTED
-   s" app" LATER ASSERT UNSCOPED ASK 400 s" invalid_request" REJECTED
-   s" a scope that is not UTF-8 is invalid_request" T-LABEL
+   ASK SCOPE-REJECTED
+   s" app" LATER ASSERT UNSCOPED ASK SCOPE-REJECTED
+   s" a scope that is not UTF-8 is invalid_scope" T-LABEL
    APP s" &grant_type=client_credentials&scope=api%3A%2F%2Fup%2F.default%20%FF" FORM+
-   ASK 400 s" invalid_request" REJECTED ;
+   ASK SCOPE-REJECTED ;
 
 : OBO ( -- )
-   s" On-Behalf-Of copies the assertion's oid and tid" T-LABEL
+   s" On-Behalf-Of copies the assertion's oid and tid, though another resource is withheld from the client" T-LABEL
    s" app" LATER ASSERT ON-BEHALF ASK s" api://down" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-1" T$=
    CLAIMS$ s" tid" MEMBER$ s" tenant-1" T$=
@@ -427,15 +492,25 @@ PAST-CAP BUFFER: OVERSIZE
    CLAIMS$ s" scp" MEMBER$ s" read" T$=
    s" an assertion with a changed signature is invalid_grant" T-LABEL
    s" app" LATER ASSERT FLIP ON-BEHALF ASK 400 s" invalid_grant" REJECTED
+   s" its answer carries Entra's description, codes, timestamp and ids" T-LABEL
+   SHAPED s" " ORDERED
    s" an assertion for another audience is invalid_grant" T-LABEL
    s" other" LATER ASSERT ON-BEHALF ASK 400 s" invalid_grant" REJECTED
    s" an expired assertion is invalid_grant" T-LABEL
    s" app" epoch-seconds 10 - ASSERT ON-BEHALF ASK 400 s" invalid_grant" REJECTED
+   CODES$ s" [500133]" T$=
    s" a public client asking On-Behalf-Of is invalid_client" T-LABEL
    s" cli" LATER ASSERT
    FORM-RESET s" client_id=cli&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer" FORM+
    s" &requested_token_use=on_behalf_of&scope=api%3A%2F%2Fdown%2F.default&assertion=" FORM+ ASSERTION$ FORM+
    ASK 401 s" invalid_client" REJECTED ;
+
+: CONSENT ( -- )
+   s" On-Behalf-Of for a resource withheld from the client is consent_required" T-LABEL
+   s" app" LATER ASSERT UNSCOPED s" &scope=api%3A%2F%2Fheld%2F.default" FORM+
+   ASK 400 s" invalid_grant" REJECTED
+   CODES$ s" [65001]" T$=
+   SHAPED s" consent_required" ORDERED ;
 
 \ The URL's status, its body in BODY and its head in HEADS; -1 for a body
 \ past CAP, -2 for a failed transfer. A redirect is not followed.
@@ -524,6 +599,10 @@ PAST-CAP BUFFER: OVERSIZE
    s" a wrong code_verifier is invalid_grant" T-LABEL
    BACK WRONG-VERIFIER REDEEM
    400 s" invalid_grant" REJECTED
+   s" a code redeemed without redirect_uri is invalid_request" T-LABEL
+   APP s" &grant_type=authorization_code&code=" FORM+ CODE$ FORM+
+   s" &code_verifier=" FORM+ VERIFIER FORM+
+   ASK 400 s" invalid_request" REJECTED CODES$ s" [900144]" T$=
    s" another redirect_uri is invalid_grant" T-LABEL
    s" http%3A%2F%2F127.0.0.1%3A9%2Fother" VERIFIER REDEEM
    400 s" invalid_grant" REJECTED
@@ -532,7 +611,10 @@ PAST-CAP BUFFER: OVERSIZE
    CODE$ FORM+ ASK 400 s" invalid_grant" REJECTED
    s" a declined sign-in is sent back as access_denied with the state" T-LABEL
    s" denied" SIGN-IN 302 T=
-   LOCATION$ s" http://127.0.0.1:9/back?error=access_denied&state=st-1" T$= ;
+   LOCATION$ s" http://127.0.0.1:9/back?error=access_denied&state=st-1" T$=
+   s" a sign-in without client_id is invalid_request" T-LABEL
+   s" /authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fback&state=st-1" GET
+   400 s" invalid_request" REJECTED CODES$ s" [900144]" T$= ;
 
 : MINTS ( -- )
    s" /mint answers MINT's token for the same claims" T-LABEL
@@ -741,6 +823,14 @@ $A constant LF
    LOG-PATH$ STDERR:CAPTURE
    [: STDERR:;CAPTURE ;] finally ;
 
+\ The text appended to FORM as a log line writes it, a backslash as \x5c.
+: LOGGED+ ( str -- )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + {: at:^ :}
+      at c@ [char] \ = if s" \x5c" FORM+ else at 1 >str FORM+ then
+   loop ;
+
 \ The one captured line after its stamp, empty when the capture is shorter.
 : LINE$ ( -- str )
    LOG$ {: s:str :}
@@ -852,17 +942,17 @@ HINT-LEN BUFFER: HINT
    s" a 400 is E-REJECTED, the vector holding the issuer's answer" T-LABEL
    [: UP s" a.b.c" dup STR:DATA swap STR:LEN BEARER-GRANT:FOR-PERSON
       GOT BEARER:TOKEN drop drop ;] BEARER:E-REJECTED TTHROWSQ
-   GOT VEC:BYTES S\" {\"error\":\"invalid_grant\"}" T$=
+   GOT VEC:BYTES s" error" MEMBER$ s" invalid_grant" T$=
    s" it leaves no byte of the earlier answer past the vector's count" T-LABEL
    GOT-ZEROED? TTRUE
    s" a wrong secret is E-REJECTED, the vector holding the issuer's answer" T-LABEL
    ENDPOINT$ s" app" s" wrong" BEARER:CLIENT!
    [: [: OWN-TOKEN drop drop ;] BEARER:E-REJECTED TTHROWSQ ;] CAPTURED
-   GOT VEC:BYTES S\" {\"error\":\"invalid_client\"}" T$=
+   GOT VEC:BYTES s" error" MEMBER$ s" invalid_client" T$=
    s" a rejection logs the issuer's status and answer once, tagged bearer" T-LABEL
    LINES 1 T=
    FORM-RESET S\"  error bearer: token request answered 401: " FORM+
-   S\" {\"error\":\"invalid_client\"}\n" FORM+
+   GOT VEC:BYTES LOGGED+ S\" \n" FORM+
    LINE$ FORM$ T$=
    ENDPOINT$ s" cli" s" " BEARER:CLIENT!
    s" REFRESH from a public client is admitted with the refresh token's oid, for expires_in" T-LABEL
@@ -880,11 +970,11 @@ HINT-LEN BUFFER: HINT
    s" an expired refresh token is E-REJECTED, the vector holding invalid_grant" T-LABEL
    s" cli" epoch-seconds 10 - ASSERT
    [: UP ASSERTION$ GOT BEARER:REFRESH drop drop drop ;] BEARER:E-REJECTED TTHROWSQ
-   GOT VEC:BYTES S\" {\"error\":\"invalid_grant\"}" T$=
+   GOT VEC:BYTES s" error" MEMBER$ s" invalid_grant" T$=
    s" another client's refresh token is E-REJECTED, the vector holding invalid_grant" T-LABEL
    s" app" LATER ASSERT
    [: UP ASSERTION$ GOT BEARER:REFRESH drop drop drop ;] BEARER:E-REJECTED TTHROWSQ
-   GOT VEC:BYTES S\" {\"error\":\"invalid_grant\"}" T$= ;
+   GOT VEC:BYTES s" error" MEMBER$ s" invalid_grant" T$= ;
 
 : BEARER-FAULTS ( -- )
    FAULT-URL$ s" app" s" s3cr&t+1" BEARER:CLIENT!
@@ -1273,7 +1363,9 @@ TASKS!
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HEADS !
    s" app" s" s3cr&t+1" s" api://up" TEST-ISSUER:CLIENT+
+   s" held" s" h" s" api://held" TEST-ISSUER:CLIENT+
    s" cli" s" " s" " TEST-ISSUER:CLIENT+
+   s" app" s" api://held" TEST-ISSUER:WITHHOLD-CONSENT
    HTTP:ROUTES-RESET
    TEST-ISSUER:ROUTES
    s" POST" s" /claim" [: CLAIM-ROUTE ;] HTTP:ROUTE
@@ -1287,7 +1379,7 @@ TASKS!
    HTTP:STOP
    ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
-   DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CODES MINTS
+   DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CONSENT CODES MINTS
    BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
    HTTP:STOP
    BEARER-UNREACHED BEARER-LONG

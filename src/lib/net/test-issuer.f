@@ -21,14 +21,24 @@
 \ refresh answers a new one for the same client, oid and tid, and rejects a
 \ code. An On-Behalf-Of assertion's aud is the client id or the App ID URI the
 \ client is stated with. A client stated with an empty secret is public: it
-\ presents none, may only refresh and has no codes. The host states its
-\ clients with CLIENT+ and calls ROUTES before HTTP:START; MINT signs any
+\ presents none, may only refresh and has no codes.
+\ An error /token or /authorize answers in its body carries Entra v2's
+\ members: error, error_description (an AADSTS code and text from Entra's
+\ published list, then the trace id, correlation id and timestamp),
+\ error_codes, timestamp, trace_id and correlation_id, and suberror where
+\ Entra gives one; the ids are random UUIDs, the timestamp the current UTC
+\ second. A client's On-Behalf-Of request for a resource
+\ WITHHOLD-CONSENT names is rejected invalid_grant, AADSTS65001, suberror
+\ consent_required, as Entra does when no one has consented.
+\ The host states its clients with CLIENT+ and the consents withheld with
+\ WITHHOLD-CONSENT, and calls ROUTES before HTTP:START; MINT signs any
 \ claims text, a refresh token's included. LIFE! sets the seconds each token minted from then on
 \ lives, 3600 until set, while HTTP serves as well. FORGED! true makes each ID
 \ token minted from then on carry a signature the key did not make, false
 \ until set, while HTTP serves as well.
-\ STORAGE CLASS. PROCESS-WIDE: the clients, set up by the first CLIENT+ and
-\ written before HTTP serves; the lifetime LIFE! writes; the flag FORGED!
+\ STORAGE CLASS. PROCESS-WIDE: the clients, set up by the first CLIENT+, and
+\ the withheld consents, by the first WITHHOLD-CONSENT, written before HTTP
+\ serves; the lifetime LIFE! writes; the flag FORGED!
 \ writes; the fixture key's n and e, written at load; and rows indexed by
 \ HTTP:WORKER-SLOT, whose buffers a slot's first request makes and the process
 \ keeps.
@@ -39,6 +49,9 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/span.f
 require src/lib/fmt.f
+require src/lib/date.f
+require src/lib/uuid.f
+require src/lib/uuid-random.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/base64.f
@@ -116,6 +129,13 @@ DYNAMIC-BUFFER URI-LEN n
       i ID$ id STR:= i SECRET$ secret STR:= and if i unloop exit then
    loop -1 ;
 
+\ A stated client of that id.
+: KNOWN? ( str -- bool )
+   {: id:str :}
+   CLIENT-COUNT @ 0 ?do
+      i ID$ id STR:= if true unloop exit then
+   loop false ;
+
 \ A stated client with a secret, which /authorize hands codes.
 : CONFIDENTIAL? ( str -- bool )
    {: id:str :}
@@ -123,10 +143,26 @@ DYNAMIC-BUFFER URI-LEN n
       i ID$ id STR:= i SECRET$ STR:LEN 0<> and if true unloop exit then
    loop false ;
 
+\ The withheld consents: each client id's offset in HELD, its resource right
+\ after it.
+TYPED-VARIABLE HELD ^VEC:vector<u8>
+variable HELD-COUNT
+DYNAMIC-BUFFER HELD-AT n
+DYNAMIC-BUFFER HELD-ID-LEN n
+DYNAMIC-BUFFER HELD-RES-LEN n
+
+: HELD-ID$ ( n -- str )
+   {: k:n :}
+   HELD @ VEC$ STR:DATA k HELD-AT @ + k HELD-ID-LEN @ >str ;
+
+: HELD-RES$ ( n -- str )
+   {: k:n :}
+   HELD @ VEC$ STR:DATA k HELD-AT @ + k HELD-ID-LEN @ +
+   k HELD-RES-LEN @ >str ;
 
 \ A worker's vectors, by index.
 0 constant FORM                     \ the form's wanted values, decoded
-1 constant NOTE                     \ a form name, decoded; then a redirect, digest or audience
+1 constant NOTE                     \ a form name, decoded; then a redirect, digest, audience or error text
 2 constant SCRATCH                  \ an assertion's or refresh token's decoded claims and signature
 3 constant TOKEN                    \ the token issued
 4 constant RENEWAL                  \ the refresh token issued
@@ -156,7 +192,6 @@ DYNAMIC-BUFFER URI-LEN n
 HTTP:MAX-WORKERS VECS * TYPED-BUFFER HEADS ^VEC:vector<u8>
 HTTP:MAX-WORKERS TYPED-BUFFER MADE bool
 HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
-HTTP:MAX-WORKERS TYPED-BUFFER WHY SPAN:span<u8>      \ an error answer's code
 HTTP:MAX-WORKERS TYPED-BUFFER PRESENTED JSON:value   \ the assertion's or refresh token's claims, parsed, in SCRATCH
 HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-AT n    \ a value's offset in FORM, -1 absent
 HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
@@ -248,12 +283,6 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
    k FIELD$ 0= if drop false exit then
    w STR:= ;
 
-\ A form without client_secret presents a public client's empty one.
-: CLIENT? ( -- bool )
-   CLIENT-ID FIELD$ 0= if drop false exit then {: id:str :}
-   CLIENT-SECRET FIELD$ drop {: secret:str :}
-   id secret INDEX 0< 0= ;
-
 \ Under CLIENT?: the client is a public one, its secret empty.
 : PUBLIC? ( -- bool ) CLIENT-SECRET FIELD$ drop STR:LEN 0= ;
 
@@ -305,6 +334,16 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
 \ The audience of the resource the form's scope names; empty when it names
 \ none.
 : AUDIENCE$ ( -- str ) SCOPE FIELD$ drop RESOURCE drop AUD$ ;
+
+\ Consent is withheld for the form's client and the audience its scope names;
+\ AUD$ makes an App ID URI and its client id one resource.
+: WITHHELD? ( -- bool )
+   CLIENT-ID FIELD$ drop {: id:str :}
+   AUDIENCE$ {: aud:str :}
+   HELD-COUNT @ 0 ?do
+      i HELD-ID$ id STR:=  i HELD-RES$ AUD$ aud STR:=  and
+      if true unloop exit then
+   loop false ;
 
 
 \ Input's fault: a JSON reader code JSON:INPUT-FAULT? names, or malformed
@@ -416,10 +455,10 @@ private
    uri STR:LEN 0= if false exit then
    c s" aud" uri MEMBER-IS? ;
 
-\ The token in the field, an assertion or a refresh token, verifies against the
-\ fixture key, and its claims are one object whose aud AUD? accepts and whose
-\ exp is later than now.
-: VERIFIED? ( n -- bool )
+\ The token in the field, an assertion, a refresh token or a code, verifies
+\ against the fixture key, and its claims are one object whose aud AUD?
+\ accepts.
+: SIGNED? ( n -- bool )
    {: k:n :}
    k FIELD$ 0= if drop false exit then {: t:str :}
    t SPLIT {: body signed:n sig ok:bool :}
@@ -430,9 +469,14 @@ private
    body SPAN:$ JSON:PARSE {: c :}
    c JSON:OBJECT? 0= if false exit then
    c SLOT PRESENTED !
-   c k AUD? 0= if false exit then
-   c s" exp" MEMBER-INT 0= if drop false exit then
+   c k AUD? ;
+
+\ The presented token's exp is later than now; false when it has none.
+: CURRENT? ( -- bool )
+   SLOT PRESENTED @ s" exp" MEMBER-INT 0= if drop false exit then
    epoch-seconds > ;
+
+: VERIFIED? ( n -- bool ) SIGNED? if CURRENT? exit then false ;
 
 
 \ The claims every issued token carries, for the audience; the writer is left
@@ -532,15 +576,108 @@ private
    RENEWAL-CLAIMS RENEWAL MINTED
    [: RENEWED-BODY ;] HTTP:JSON! ;
 
-: ERROR-BODY ( ^JSON:writer -- ^JSON:writer )
-   JSON:WRITE-OBJECT-START s" error" SLOT WHY @ SPAN:$ JSON:WRITE-FIELD-S JSON:WRITE-OBJECT-END ;
+UUID:TEXT-BYTES 2 * DATE:TIME-LEN + constant STAMP-BYTES
+10 constant T-AT                    \ where Entra writes a space, RFC 3339 a T
 
-\ The error code is a literal.
-: REJECT ( HTTP:response n str -- )
-   {: answer:HTTP:response status:n why:str :}
-   why str> SPAN:MAKE SLOT WHY !
+\ An error answer's trace id, correlation id and timestamp, by slot.
+HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
+
+: STAMP$ ( n n -- str )
+   {: at:n len:n :}
+   STAMPS SLOT STAMP-BYTES * + at + len >str ;
+
+: TRACE$ ( -- str ) 0 UUID:TEXT-BYTES STAMP$ ;
+: CORRELATION$ ( -- str ) UUID:TEXT-BYTES UUID:TEXT-BYTES STAMP$ ;
+: TIMESTAMP$ ( -- str ) UUID:TEXT-BYTES 2 * DATE:TIME-LEN STAMP$ ;
+
+\ New ids and the current second.
+: STAMP ( -- )
+   TRACE$ str> SPAN:MAKE UUID:RANDOM drop
+   CORRELATION$ str> SPAN:MAKE UUID:RANDOM drop
+   TIMESTAMP$ str> {: at:^ len:n :}
+   epoch-seconds at len DATE:FORMAT-EPOCH-UTC drop
+   $20 at T-AT + c! ;
+
+: PART ( ^JSON:writer str -- ^JSON:writer ) JSON:WRITE-STRING-PART ;
+
+: DESCRIBED ( ^JSON:writer n str -- ^JSON:writer )
+   {: sts:n text:str :}
+   s" error_description" JSON:WRITE-KEY JSON:WRITE-STRING-START
+   SB-RESET s" AADSTS" SB-APPEND sts FMT:SB-U s" : " SB-APPEND
+   SB$ PART text PART
+   S\" \r\nTrace ID: " PART TRACE$ PART
+   S\" \r\nCorrelation ID: " PART CORRELATION$ PART
+   S\" \r\nTimestamp: " PART TIMESTAMP$ PART
+   JSON:WRITE-STRING-END ;
+
+: STAMPED ( ^JSON:writer -- ^JSON:writer )
+   s" timestamp" TIMESTAMP$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" trace_id" TRACE$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" correlation_id" CORRELATION$ JSON:WRITE-FIELD-S ;
+
+\ The suberror is empty for none.
+: ERROR-BODY ( ^JSON:writer str n str str -- ^JSON:writer )
+   {: why:str sts:n text:str sub:str :}
+   JSON:WRITE-OBJECT-START
+   s" error" why JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   sts text DESCRIBED JSON:WRITE-COMMA
+   s" error_codes" JSON:WRITE-KEY JSON:WRITE-ARRAY-START
+   sts JSON:WRITE-U JSON:WRITE-ARRAY-END JSON:WRITE-COMMA
+   STAMPED
+   sub STR:LEN 0<> if
+      JSON:WRITE-COMMA s" suberror" sub JSON:WRITE-FIELD-S
+   then
+   JSON:WRITE-OBJECT-END ;
+
+\ The status, error code, AADSTS code, its text and the suberror.
+: REJECT-SUBERROR ( HTTP:response n str n str str -- )
+   {: answer:HTTP:response status:n why:str sts:n text:str sub:str :}
+   STAMP
    answer status HTTP:STATUS!
-   answer [: ERROR-BODY ;] HTTP:JSON! ;
+   answer [: why sts text sub ERROR-BODY ;] HTTP:JSON! ;
+
+: REJECT ( HTTP:response n str n str -- ) s" " REJECT-SUBERROR ;
+
+\ The AADSTS code and text from Entra's published list for each cause; the
+\ nearest where it lists none for the exact cause.
+: UNFORMATTED ( -- n str ) 90004 s" The request isn't properly formatted." ;
+: REPEATED ( -- n str ) 9002313 s" Request is malformed or invalid." ;
+: WRONG-SECRET ( -- n str ) 7000215 s" Invalid client secret is provided." ;
+: PUBLIC-SECRET ( -- n str )
+   700025 s" Client is public so neither 'client_assertion' nor 'client_secret' should be presented." ;
+: UNSUPPORTED ( -- n str )
+   70003 s" The app returned an unsupported grant type." ;
+: SECRET-NEEDED ( -- n str )
+   7000218 s" The request body must contain the following parameter: 'client_assertion' or 'client_secret'." ;
+: BAD-SCOPE ( -- n str ) 70011 s" The scope requested by the app is invalid." ;
+: BAD-REFRESH ( -- n str )
+   70000 s" Authentication failed. The refresh token isn't valid." ;
+: BAD-CODE ( -- n str ) 70000 s" Authentication failed." ;
+: BAD-ASSERTION ( -- n str )
+   50013 s" Assertion is invalid because of various reasons." ;
+: EXPIRED ( -- n str )
+   500133 s" Assertion isn't within its valid time range. Ensure that the access token isn't expired before using it for user assertion, or request a new token." ;
+: NO-REPLY ( -- n str ) 900971 s" No reply address provided." ;
+: WRONG-REPLY ( -- n str )
+   50011 s" The reply address is missing, misconfigured, or doesn't match reply addresses configured for the app." ;
+: UNPROVEN ( -- n str )
+   501481 s" The Code_Verifier doesn't match the code_challenge supplied in the authorization request." ;
+: NO-CLIENT ( -- n str )
+   900144 s" The request body must contain the following parameter: 'client_id'." ;
+: NO-REDIRECT ( -- n str )
+   900144 s" The request body must contain the following parameter: 'redirect_uri'." ;
+: UNKNOWN-APP ( -- n str )
+   700016 s" The application wasn't found in the directory/tenant." ;
+
+\ Entra's answer to On-Behalf-Of for a resource no one has consented to, its
+\ text in NOTE.
+: UNCONSENTED ( HTTP:response -- )
+   NOTE VEC-OF {: answer:HTTP:response v:^ :}
+   v 0 VEC:RESIZE
+   s" The user or administrator has not consented to use the application with ID '" v VEC:APPEND
+   CLIENT-ID FIELD$ drop v VEC:APPEND
+   s" '. Send an interactive authorization request for this user and resource." v VEC:APPEND
+   answer 400 s" invalid_grant" 65001 v VEC$ s" consent_required" REJECT-SUBERROR ;
 
 : FORM-TYPE? ( HTTP:request -- bool )
    s" Content-Type" HTTP:HEADER-OF$ 0= if drop false exit then {: t:str :}
@@ -610,11 +747,11 @@ private
 \ client, unexpired, for the same redirect URI and proven by the verifier.
 : REDEEM ( HTTP:response -- )
    {: answer:HTTP:response :}
-   [: drop AUTH-CODE VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" REJECT exit then
-   CODE? 0= if answer 400 s" invalid_grant" REJECT exit then
-   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_grant" REJECT exit then {: r:str :}
-   SLOT PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" REJECT exit then
-   PROVEN? 0= if answer 400 s" invalid_grant" REJECT exit then
+   [: drop AUTH-CODE VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
+   CODE? 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
+   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REDIRECT REJECT exit then {: r:str :}
+   SLOT PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" WRONG-REPLY REJECT exit then
+   PROVEN? 0= if answer 400 s" invalid_grant" UNPROVEN REJECT exit then
    answer SIGNED-IN ;
 
 \ The grant the form asks for, issued or rejected as Entra v2 answers; no
@@ -626,26 +763,40 @@ private
    GRANT-TYPE s" client_credentials" FIELD= {: credentials:bool :}
    GRANT-TYPE s" refresh_token" FIELD= {: refreshing:bool :}
    GRANT-TYPE s" authorization_code" FIELD= {: coding:bool :}
-   credentials OBO? or refreshing or coding or 0= if answer 400 s" unsupported_grant_type" REJECT exit then
-   refreshing 0= PUBLIC? and if answer 401 s" invalid_client" REJECT exit then
+   credentials OBO? or refreshing or coding or 0= if answer 400 s" unsupported_grant_type" UNSUPPORTED REJECT exit then
+   refreshing 0= PUBLIC? and if answer 401 s" invalid_client" SECRET-NEEDED REJECT exit then
    coding if answer REDEEM exit then
    AUDIENCE$ {: aud:str :}
-   aud STR:LEN 0= SCOPE FIELD$ drop UTF8:VALID? 0= or if answer 400 s" invalid_request" REJECT exit then
+   aud STR:LEN 0= SCOPE FIELD$ drop UTF8:VALID? 0= or if answer 400 s" invalid_scope" BAD-SCOPE REJECT exit then
    credentials if CREDENTIALS answer ISSUE exit then
    refreshing if
-      [: drop REFRESH-TOKEN VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" REJECT exit then
-      CODE? if answer 400 s" invalid_grant" REJECT exit then
+      [: drop REFRESH-TOKEN VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
+      CODE? if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
       answer RENEW exit
    then
-   [: drop ASSERTION VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" REJECT exit then
+   [: drop ASSERTION SIGNED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-ASSERTION REJECT exit then
+   CURRENT? 0= if answer 400 s" invalid_grant" EXPIRED REJECT exit then
+   WITHHELD? if answer UNCONSENTED exit then
    ON-BEHALF answer ISSUE ;
+
+\ The form's client is stated with the secret it sent, a public client's
+\ empty when it sent none; else the answer says which cause failed.
+: CLIENT? ( HTTP:response -- bool )
+   {: answer:HTTP:response :}
+   CLIENT-ID FIELD$ 0= if drop answer 400 s" invalid_request" NO-CLIENT REJECT false exit then {: id:str :}
+   id KNOWN? 0= if answer 400 s" unauthorized_client" UNKNOWN-APP REJECT false exit then
+   CLIENT-SECRET FIELD$ drop {: secret:str :}
+   id secret INDEX 0< 0= if true exit then
+   secret STR:LEN 0= if answer 401 s" invalid_client" SECRET-NEEDED REJECT false exit then
+   id CONFIDENTIAL? 0= if answer 401 s" invalid_client" PUBLIC-SECRET REJECT false exit then
+   answer 401 s" invalid_client" WRONG-SECRET REJECT false ;
 
 : TOKEN-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    READY
-   asked FORM-TYPE? 0= if answer 400 s" invalid_request" REJECT exit then
-   asked HTTP:BODY$ FORM! 0= if answer 400 s" invalid_request" REJECT exit then
-   CLIENT? 0= if answer 401 s" invalid_client" REJECT exit then
+   asked FORM-TYPE? 0= if answer 400 s" invalid_request" UNFORMATTED REJECT exit then
+   asked HTTP:BODY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
+   answer CLIENT? 0= if exit then
    answer GRANT ;
 
 : MINT-ROUTE ( HTTP:request HTTP:response -- )
@@ -767,11 +918,11 @@ private
 : AUTHORIZE-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    READY
-   asked HTTP:QUERY$ FORM! 0= if answer 400 s" invalid_request" REJECT exit then
-   CLIENT-ID FIELD$ 0= if drop answer 400 s" unauthorized_client" REJECT exit then
-   CONFIDENTIAL? 0= if answer 400 s" unauthorized_client" REJECT exit then
-   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" REJECT exit then
-   REDIRECT? 0= if answer 400 s" invalid_request" REJECT exit then
+   asked HTTP:QUERY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
+   CLIENT-ID FIELD$ 0= if drop answer 400 s" invalid_request" NO-CLIENT REJECT exit then
+   CONFIDENTIAL? 0= if answer 400 s" unauthorized_client" UNKNOWN-APP REJECT exit then
+   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REPLY REJECT exit then
+   REDIRECT? 0= if answer 400 s" invalid_request" WRONG-REPLY REJECT exit then
    FAULT {: why:str bad:bool :}
    bad if answer why SENT-BACK exit then
    LOGIN-HINT s" denied" FIELD= if answer s" access_denied" SENT-BACK exit then
@@ -825,5 +976,24 @@ public
    secret CLIENTS @ VEC:APPEND
    uri CLIENTS @ VEC:APPEND
    k 1+ CLIENT-COUNT ! ;
+
+\ A client id and a resource, an App ID URI or client id as a scope names it,
+\ copied: from then on the client's On-Behalf-Of requests for the resource
+\ are rejected as Entra rejects them when no one has consented.
+\ E-HTTP-STATE while HTTP serves.
+: WITHHOLD-CONSENT ( str str -- )
+   {: id:str res:str :}
+   HTTP:RUNNING? if E-HTTP-STATE throw then
+   HELD-COUNT @ {: k:n :}
+   k 0= if NEW-VEC HELD ! then
+   k 1+ HELD-AT-RESERVE
+   k 1+ HELD-ID-LEN-RESERVE
+   k 1+ HELD-RES-LEN-RESERVE
+   HELD @ VEC:COUNT k HELD-AT !
+   id STR:LEN k HELD-ID-LEN !
+   res STR:LEN k HELD-RES-LEN !
+   id HELD @ VEC:APPEND
+   res HELD @ VEC:APPEND
+   k 1+ HELD-COUNT ! ;
 
 ;package
