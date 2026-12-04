@@ -1,13 +1,31 @@
 \ uuid.f - UUID, the text form of a UUID (RFC 9562 section 4): 32 hex digits
 \ of either case in groups of 8-4-4-4-12, joined by hyphens. LOWER? takes the
-\ form that section writes, its digits lower case.
+\ form that section writes, its digits lower case; >BYTES gives the 16 bytes
+\ of its binary form, in the text's order.
 
+require src/lib/error.f
 require src/lib/string.f
 
 package UUID
 private
 
+\ Codes -10150..-10159, the block after COM's.
+-10150 constant E-FIRST
+-10159 constant E-LAST
+
+public
+
+\ The length of the text form, in bytes.
 36 constant TEXT-BYTES
+
+-10150 s" text that is not a UUID; give 32 hex digits in groups of 8-4-4-4-12 joined by hyphens"
+   ERROR:CODE E-TEXT
+-10151 s" a span that is not 16 bytes for a UUID's binary form; give one of 16 bytes"
+   ERROR:CODE E-BINARY-SIZE
+
+private
+
+16 constant BINARY-BYTES
 
 : HYPHEN-AT? ( n -- bool )
    {: at:n :}
@@ -30,10 +48,33 @@ private
       s STR:DATA i + c@ i q execute 0= if false unloop exit then
    loop true ;
 
+\ The text's place of binary byte K's first digit: each hyphen before it
+\ moves it one place.
+: PAIR-AT ( n -- n )
+   {: k:n :}
+   k 2 *
+   k 4 >= if 1+ then k 6 >= if 1+ then
+   k 8 >= if 1+ then k 10 >= if 1+ then ;
+
+: DIGIT@ ( str n -- n )
+   {: s:str at:n :}
+   s STR:DATA at + c@ STR:HEX-DIGIT-VALUE ;
+
 public
 
 : TEXT? ( str -- bool ) [: BYTE-FITS? ;] FORM? ;
 
 : LOWER? ( str -- bool ) [: LOWER-FITS? ;] FORM? ;
+
+\ Checks both spans before it writes.
+: >BYTES ( str str -- )
+   {: s:str d:str :}
+   s TEXT? 0= if E-TEXT throw then
+   d STR:LEN BINARY-BYTES <> if E-BINARY-SIZE throw then
+   BINARY-BYTES 0 ?do
+      s i PAIR-AT DIGIT@ 4 lshift
+      s i PAIR-AT 1+ DIGIT@ or
+      d STR:DATA i + c!
+   loop ;
 
 ;package
