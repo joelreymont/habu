@@ -49,7 +49,20 @@ create TAB
    ADDRESS-CELLS:LOCK-CELL            1 cells                 CLAIM ADDRESS-CELLS-LOCK
    BODYLEN-CELL                       1 cells                 CLAIM BODYLEN-CELL
    RBASE-CELL                         1 cells                 CLAIM RBASE-CELL
+   CUR-CELL                           1 cells                 CLAIM CUR-CELL
+   WIDN-CELL                          1 cells                 CLAIM WIDN-CELL
+   HOOK-CELL                          1 cells                 CLAIM HOOK-CELL
    LOOPSP-CELL                        1 cells                 CLAIM LOOPSP-CELL
+   TSIG-U-CELL                        1 cells                 CLAIM TSIG-U-CELL
+   TCSIG-A-CELL                       1 cells                 CLAIM TCSIG-A-CELL
+   TCSIG-U-CELL                       1 cells                 CLAIM TCSIG-U-CELL
+   CRSIG-A-CELL                       1 cells                 CLAIM CRSIG-A-CELL
+   CRSIG-U-CELL                       1 cells                 CLAIM CRSIG-U-CELL
+   PKG-PUB-CELL                       1 cells                 CLAIM PKG-PUB-CELL
+   PKG-PRI-CELL                       1 cells                 CLAIM PKG-PRI-CELL
+   PKG-PARENT-CELL                    1 cells                 CLAIM PKG-PARENT-CELL
+   PKG-REC-CELL                       1 cells                 CLAIM PKG-REC-CELL
+   SEAL-NDICT-CELL                    1 cells                 CLAIM SEAL-NDICT-CELL
    TSIG-A-CELL                        1 cells                 CLAIM TSIG-A-CELL
    STACK-ABI:BASE-CELL                1 cells                 CLAIM STACK-ABI-BASE-CELL
    SSCR-CELL                          1 cells                 CLAIM SSCR-CELL
@@ -158,6 +171,7 @@ create TAB
    TASKS-LIVE-CELL                    1 cells                 CLAIM TASKS-LIVE-CELL
    HIDXP-CELL                         1 cells                 CLAIM HIDXP-CELL
    BOOT:USER-END                      1 cells                 CLAIM BOOT-USER-END
+   UNCGH-CELL                         1 cells                 CLAIM UNCGH-CELL
    CB-XDS                             CB-BAND-BYTES           CLAIM CALLBACK-BAND
    CB-TLS-GET                         2 cells                 CLAIM CALLBACK-TLS
    APP-ENTRY:XT-CELL                  1 cells                 CLAIM APP-ENTRY-XT-CELL
@@ -184,6 +198,7 @@ create TAB
    USE-BAND-OFF                       USE-BAND-END USE-BAND-OFF -  CLAIM USE-BAND
    RELOC:XTCELL-N-CELL           RELOC:XTCELL-END RELOC:XTCELL-N-CELL -  CLAIM XTCELL
    REPLAY-SCOPE:LATCH                 REPLAY-SCOPE:END REPLAY-SCOPE:LATCH -  CLAIM REPLAY-SCOPE
+   DICT-CHANGES-CELL                  1 cells                 CLAIM DICT-CHANGES-CELL
    ENCLOSING:PUB                      ENCLOSING:END ENCLOSING:PUB -  CLAIM ENCLOSING
    REPLAY-SCOPE:ENCLOSING             ENCLOSING:END ENCLOSING:PUB -  CLAIM REPLAY-SCOPE:ENCLOSING
    REPLAY-SCOPE:PEND                  1 cells                 CLAIM REPLAY-SCOPE:PEND
