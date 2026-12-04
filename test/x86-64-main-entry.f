@@ -30,12 +30,14 @@ using X64RT
    LBL LBL LBL LBL
    {: image:label end:label records:label records-end:label :}
    \ A program's boot, from an empty DATA run list.
-   false image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   false image end records records-end X64BOOT:LINK-START,
+   {: crash:label rest:label trap:label go:label stub:label :}
    image LBL,  0 U64,  0 U64,  end LBL,
    records LBL,  records-end LBL,
    \ No kernel binds the fault entry to a throw: exit as an uncaught memory fault.
    X64BOOT:LFAULTREC @ >LABEL LBL,
    RDI EXIT-STATUS:MEMORY-FAULT IMM,  NR-EXIT-GROUP SYS,
+   crash rest stub trap false X64BOOT:HANDLERS,
    go LBL,
    LBL LBL LBL {: app:label main:label msg:label :}
    RAX app MOVABS,

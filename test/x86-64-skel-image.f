@@ -110,13 +110,15 @@ DATA-START $100 + constant TCB-OFF
    {: floor:label image:label end:label records:label records-end:label :}
    \ An engine boot, for the code region the image touches through its alias,
    \ from an empty DATA run list and record list.
-   true image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   true image end records records-end X64BOOT:LINK-START,
+   {: crash:label rest:label trap:label go:label stub:label :}
    image LBL,  0 U64,  0 U64,  end LBL,
    records LBL,  records-end LBL,
    \ No kernel binds the fault entry to a throw: exit as an uncaught memory fault.
    X64BOOT:LFAULTREC @ >LABEL LBL,
    RDI EXIT-STATUS:MEMORY-FAULT >IMM32 ASM-SINK ENC-MOV-RI32
    NR-EXIT-GROUP SYS,
+   crash rest stub trap true X64BOOT:HANDLERS,
    go LBL,
    floor X64HARNESS:BOOT-CELLS,
    pushes -2 = if

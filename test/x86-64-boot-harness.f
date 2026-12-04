@@ -51,12 +51,14 @@ DICT-SIZE BREAKPOINT:BYTES + constant BOOT-CP
    X64KERNEL:FLOORREC-NEW
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: floor:label image:label end:label records:label records-end:label :}
-   true image end records records-end X64BOOT:LINK-START, drop {: go:label :}
+   true image end records records-end X64BOOT:LINK-START,
+   {: crash:label rest:label trap:label go:label stub:label :}
    image X64CODE:LBL,  0 X64CODE:U64,  0 X64CODE:U64,  end X64CODE:LBL,
    records X64CODE:LBL,  records-end X64CODE:LBL,
    ENGINE-PRIMS:RESET
    X64KERNEL:KERNEL,
    X64KERNEL:SCOPE-OBJECT,
+   crash rest stub trap true X64BOOT:HANDLERS,
    go X64CODE:LBL,
    floor BOOT-CELLS, ;
 

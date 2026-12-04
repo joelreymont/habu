@@ -1,7 +1,8 @@
 \ Startup for the current linker's DATA runs and record image, LINK-START,. It
-\ emits `_start` up to its first run-time state and falls through into whatever
-\ the stream emits next. Whatever moves rsp before DATA-INIT, gives it back: the
-\ Linux seam's ARGS, reads the process's initial stack.
+\ emits `_start` up to its first run-time state, then jumps to the entry label
+\ it returns; HANDLERS, emits the fault handlers after the kernel. Whatever
+\ moves rsp before DATA-INIT, gives it back: the Linux seam's ARGS, reads the
+\ process's initial stack.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/boot-cells.f
@@ -120,8 +121,9 @@ using X64CODE
 public
 
 \ Both images use fixed ELF addresses. The linker has already relocated
-\ their code cells. The returned entry is bound after the kernel is emitted.
-: LINK-START, ( bool label label label label -- label label )
+\ their code cells. It returns HANDLERS,'s crash, rest and trap, the entry,
+\ bound after the kernel is emitted, and the stub.
+: LINK-START, ( bool label label label label -- label label label label label )
    {: engine:bool image:label end:label records:label records-end:label :}
    LBL LBL LBL LBL LBL {: go:label crash:label rest:label stub:label trap:label :}
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
@@ -132,9 +134,13 @@ public
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
    go JMP,
+   crash rest trap go stub ;
+
+\ After the kernel, where its cut drops what of them an image never reaches.
+: HANDLERS, ( label label label label bool -- )
+   {: crash:label rest:label stub:label trap:label engine:bool :}
    crash rest stub engine STUBS,
-   engine if trap crash BP-HANDLER, then
-   go stub ;
+   engine if trap crash BP-HANDLER, then ;
 
 ;using
 ;using
