@@ -1,6 +1,6 @@
 \ Process exit and the build boundary, one child per case: the exit actions
 \ (src/lib/at-exit.f) and the cleanup registry on each exit path, and what a
-\ built program keeps from its build, a queue its build defined included. A
+\ built program keeps from its build, a semaphore its build defined included. A
 \ child registers inside this fixture's temp root, so a failing case leaves its
 \ evidence where the fixture removes it; it resolves
 \ `require src/lib/fs-mutate.f` against the checkout: the cwd, else the tree
@@ -490,15 +490,15 @@ variable RUN-FILE-U
 \ It builds and runs a program because the build boundary is under test: the
 \ exit actions and cleanups its source's top level registers run when the
 \ build's part ends, the built program starts with none of them, and
-\ registering at run time works from empty; it inits a queue its build
+\ registering at run time works from empty; it inits a semaphore its build
 \ defined, whose record address the build must carry; it reads SRCLOC:TOKEN$,
 \ data of src/core/checker.f, which the program reaches without the checker.
 : CASE-BUILT ( -- )
    s" built.f" s" built-out" CASE-PATHS
    ROOT$ s" built-run" RUN-FILE-BUF FS:JOIN-PATH RUN-FILE-U !
    0 TEXT-U !
-   S\" require src/lib/fs-mutate.f\nrequire src/lib/queue.f\nrequire src/lib/at-exit.f\nrequire src/lib/fs.f\n" TEXT+
-   S\" $10 QUEUE:QUEUE JOBS\n" TEXT+
+   S\" require src/lib/fs-mutate.f\nrequire src/lib/task.f\nrequire src/lib/at-exit.f\nrequire src/lib/fs.f\n" TEXT+
+   S\" TASK:SEMAPHORE JOBS\n" TEXT+
    S\" : BUILD-ACTION ( -- ) s\q build-time exit action ran\q type cr ;\n" TEXT+
    S\" : RUN-ACTION ( -- ) s\q run-time exit action ran\q type cr ;\n" TEXT+
    S\" : BUILT-FILE ( -- str ) s\q " TEXT+  TREE$ TEXT+  S\" .built\q ;\n" TEXT+
@@ -506,7 +506,7 @@ variable RUN-FILE-U
    S\" ' BUILD-ACTION AT-EXIT:ADD\n" TEXT+
    S\" BUILT-FILE s\q b\q FS:WRITE-ALL BUILT-FILE FS:CLEANUP+\n" TEXT+
    S\" : MAIN ( -- ) SRCLOC:TOKEN$ 2drop ['] RUN-ACTION AT-EXIT:ADD\n" TEXT+
-   S\"    RUN-FILE s\q r\q FS:WRITE-ALL RUN-FILE FS:CLEANUP+ JOBS QUEUE:INIT\n" TEXT+
+   S\"    RUN-FILE s\q r\q FS:WRITE-ALL RUN-FILE FS:CLEANUP+ 0 JOBS TASK:SEMAPHORE-INIT\n" TEXT+
    S\"    s\q main done\q type cr ;\n" TEXT+
    RUN-BUILD {: outu:n erru:n rc:n :}
    s" a program that reaches the checker's data builds" T-LABEL

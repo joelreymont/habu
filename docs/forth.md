@@ -2190,7 +2190,7 @@ answers alike.
   assertions, outcome adapters returning the exact code, and the result only
   where it is 0. No `… catch drop`, no `catch 2drop`, no masking.
 - A proven-impossible state throws its owning module's named state code
-  (`E-QUEUE-STATE`). Habu has no `abort"`.
+  (`E-ALLOC-STATE`). Habu has no `abort"`.
 - **`throw` is catchable, `die` ends the process.** `throw` is the checker's
   exception edge, for recoverable and interactive paths (REPL recovery: `?`,
   the line's words lose their names, reread); `die` is no-return, for build

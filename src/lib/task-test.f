@@ -347,19 +347,22 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 : TASK-MAIN-COMPILES$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
-   s" require src/lib/queue.f" SB-APPEND TASK-LF
    s" package TMC" SB-APPEND TASK-LF
    s" CAST: JOB> ( [ n -- n ] -- n )" SB-APPEND TASK-LF
    s" CAST: >JOB ( n -- [ n -- n ] )" SB-APPEND TASK-LF
-   s" 4 QUEUE:QUEUE JOBS" SB-APPEND TASK-LF
+   s" TASK:SEMAPHORE FILLED" SB-APPEND TASK-LF
+   s" TASK:SEMAPHORE EMPTIED" SB-APPEND TASK-LF
+   s" variable JOB" SB-APPEND TASK-LF
    s" variable SUM" SB-APPEND TASK-LF
-   s" : RUN ( -- ) begin JOBS QUEUE:POP dup 0<> while >JOB 100 swap execute SUM +! repeat drop ;" SB-APPEND TASK-LF
+   s" : TAKE ( -- n ) FILLED TASK:WAIT-SEM JOB @ EMPTIED TASK:SIGNAL-SEM ;" SB-APPEND TASK-LF
+   s" : PUT ( n -- ) EMPTIED TASK:WAIT-SEM JOB ! FILLED TASK:SIGNAL-SEM ;" SB-APPEND TASK-LF
+   s" : RUN ( -- ) begin TAKE dup 0<> while >JOB 100 swap execute SUM +! repeat drop ;" SB-APPEND TASK-LF
    s" : JOINED ( result<n,n> -- ) MATCH result ok OF drop ENDOF err OF drop ENDOF ;MATCH ;" SB-APPEND TASK-LF
    s" TASK:MIN-STACK TASK:TASK WORKER" SB-APPEND TASK-LF
    s" public" SB-APPEND TASK-LF
-   s" : START ( -- ) JOBS QUEUE:INIT ['] RUN WORKER TASK:ACTIVATE ;" SB-APPEND TASK-LF
-   s" : SEND ( [ n -- n ] -- ) JOB> JOBS QUEUE:PUSH ;" SB-APPEND TASK-LF
-   s" : FINISH ( -- n ) 0 JOBS QUEUE:PUSH WORKER TASK:JOIN JOINED SUM @ ;" SB-APPEND TASK-LF
+   s" : START ( -- ) 0 FILLED TASK:SEMAPHORE-INIT 1 EMPTIED TASK:SEMAPHORE-INIT ['] RUN WORKER TASK:ACTIVATE ;" SB-APPEND TASK-LF
+   s" : SEND ( [ n -- n ] -- ) JOB> PUT ;" SB-APPEND TASK-LF
+   s" : FINISH ( -- n ) 0 PUT WORKER TASK:JOIN JOINED SUM @ ;" SB-APPEND TASK-LF
    s" ;package" SB-APPEND TASK-LF
    s" TMC:START" SB-APPEND TASK-LF
    s" package MC" SB-APPEND TASK-LF

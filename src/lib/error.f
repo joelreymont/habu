@@ -236,9 +236,7 @@ require src/os/env-base.f
 \ -9181 unassigned.
 \ -9182 unassigned: a FUNCTION: symbol that is missing is E-FFI-DLSYM.
 
-\ Bounded task queues: -9190..-9199, declared at this file's end.
--9190 constant E-QUEUE-FIRST
--9199 constant E-QUEUE-LAST
+\ -9190..-9199 unassigned.
 
 \ Generic I/O devices: -9220..-9229, declared at this file's end.
 -9220 constant E-GENIO-FIRST
@@ -802,9 +800,6 @@ generates: FAULT ( -- n )
 -9173 s" the listed names do not fit the buffer given" ERROR:CODE E-FS-LIST-CAPACITY
 -9180 s" a TCP argument out of range: a length, port, timeout, address or backlog" ERROR:CODE E-TCP4-OPERAND
 -9183 s" the OS answered a socket call with a result it cannot give: a send of no bytes, a cancelled wait, a failed fcntl or a failed poll" ERROR:FAULT E-TCP4-RESULT
--9190 s" a queue index or capacity out of range" ERROR:CODE E-QUEUE-OPERAND
--9191 s" a queue used before it is initialized, or initialized while live" ERROR:CODE E-QUEUE-STATE
--9192 s" more queue definitions than the package table holds" ERROR:CODE E-QUEUE-TABLE
 -9220 s" a device index out of range, or a terminal line longer than the buffer" ERROR:CODE E-GENIO-OPERAND
 -9221 s" a device handle that is stale or closing, or a host with no FIONREAD" ERROR:CODE E-GENIO-STATE
 -9222 s" a device read or write failed, or the device faulted earlier" ERROR:CODE E-GENIO-IO
