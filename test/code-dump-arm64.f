@@ -16,6 +16,8 @@ public
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
 : DUMP-DB@ ( n -- n ) DUMP-DB @ ;
+: F3 ( r r r -- r ) {: a:r b:r c:r :} a b f* c f+ ;
+: F3-CALL ( r r r -- r ) F3 ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -30,6 +32,17 @@ private
    s" movable element access" GE-EXPECT-OK
    s" mul" s" movable element stride" GE-EXPECT-OUT-HAS
    s" bl" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
+
+\ Float locals filled from memory bind in float registers, replayed ones too.
+: CHECK-FLOAT-BIND ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:F3" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" float locals" GE-EXPECT-OK
+   s" fmov" s" float locals without a move" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:F3-CALL" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" replayed float locals" GE-EXPECT-OK
+   s" fmov" s" replayed float locals without a move" GE-EXPECT-OUT-LACKS ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
@@ -103,6 +116,7 @@ public
    T-RESET
    s" code-dump-arm64" GT-START
    CHECK-ELEMENTS
+   CHECK-FLOAT-BIND
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;

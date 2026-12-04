@@ -906,11 +906,11 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    v k EMIT-SLOT-STORE ;
 
 \ Pop c cells into slots base .. base+c-1, the top cell into the last. A cell
-\ in a vreg stays in its class. With decl, a cell filled from memory whose
-\ place in the group, counted from the deepest, G-FL marks as a float bind's
-\ goes to a float vreg, so its slot reloads in float (THE SLOT CLASSES); every
-\ other fill, a replayed step's (decl false) included, goes to integer.
-: BIND-CELLS ( n n bool -- ) {: base:n c:n decl:bool :}
+\ in a vreg stays in its class. A cell filled from memory whose place in the
+\ group, counted from the deepest, G-FL marks as a float bind's goes to a float
+\ vreg, so its slot reloads in float (THE SLOT CLASSES); every other fill goes
+\ to integer.
+: BIND-CELLS ( n n -- ) {: base:n c:n :}
    VS-N @ c min {: v:n :}
    v 0 ?do
       TOP MAT-ANY  base c + 1- i -  SLOT-PUT
@@ -918,21 +918,20 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    loop
    c v ?do
       c 1- i - {: j:n :}
-      decl if j G-FL @ 0<> else false then ALLOC {: r:vreg :}
+      j G-FL @ 0<> ALLOC {: r:vreg :}
       i v - 1+ {: d:n :}
       i c 1- = if r d EMIT-POP else r d negate EMIT-FILL then
       r  base j +  SLOT-PUT
       r RELEASE
    loop ;
 
-\ Bind n cells from the stack into the slots from L-N, which then holds them;
-\ decl as BIND-CELLS takes it.
-: BIND-GROUP ( n bool -- ) {: n:n decl:bool :}
+\ Bind n cells from the stack into the slots from L-N, which then holds them.
+: BIND-GROUP ( n -- ) {: n:n :}
    L-N @ {: base:n :}
-   base n + EMIT-SLOTS  base n decl BIND-CELLS  base n + L-N ! ;
+   base n + EMIT-SLOTS  base n BIND-CELLS  base n + L-N ! ;
 
 \ The group's names come into scope only once their cells are bound.
-: CLOSE-GROUP ( -- ) G-CELLS @ true BIND-GROUP  0 G-CELLS ! ;
+: CLOSE-GROUP ( -- ) G-CELLS @ BIND-GROUP  0 G-CELLS ! ;
 
 \ The cells of bind sequence seq in the scan that holds text offset at.
 : LOCAL-CELLS ( n n -- n ) {: seq:n at:n :}
@@ -2267,10 +2266,10 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ an operation (OP+), a `{: ... :}` group's bind (BIND-STEP) or a local's read
 \ (LOCAL-STEP) adds a step, a replayed mention (REPLAY) adds its steps, a
 \ one-cell local's name (DECL-STEP) and a keyword's operand add none, and any
-\ other row, a wide operand or local, an operation of UNSTEPPED? or a step past
-\ COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
-\ RECORDING, a `does>` definer's and a `define-word` product's LOST.
-\ PUBLISH-IT reads the state once, at `;`.
+\ other row, a wide operand or local, a group of more than 62 locals, an
+\ operation of UNSTEPPED? or a step past COPY-MAX (LOSE) goes to LOST, which no
+\ input leaves. A walk starts RECORDING, a `does>` definer's and a
+\ `define-word` product's LOST. PUBLISH-IT reads the state once, at `;`.
 32 constant COPY-MAX
 0 constant LOST
 1 constant RECORDING
@@ -2352,9 +2351,12 @@ DYNAMIC-BUFFER GIVEN-VAL n
    STEP-LOCALS @ G-CELLS @ + 1-  seq LOCAL-NUM ! ;
 
 \ A K-LOCAL-CLOSE row, before CLOSE-GROUP: its group's names, one cell each.
+\ A group of more than 62 stays a call: its value's mark bit would be the sign.
 : BIND-STEP ( -- )
    G-CELLS @ {: n:n :}
-   NDICT:STEP-BIND n STEP+
+   n 62 > if LOSE exit then
+   0  n 0 ?do i G-FL @ 0<> if 1 i lshift or then loop {: mask:n :}
+   NDICT:STEP-BIND  n mask NDICT:BIND-VALUE  STEP+
    n STEP-LOCALS +! ;
 
 \ A K-LOCAL-REF row of bind sequence seq.
@@ -2423,14 +2425,20 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    k GIVEN-OP @ {: op:n :}
    op NDICT:STEP-LIT = if k GIVEN-VAL @ PUSH-CONST exit then
    op NDICT:STEP-ADDR = if k GIVEN-VAL @ PUSH-ADDR exit then
-   op NDICT:STEP-BIND = if k GIVEN-VAL @ false BIND-GROUP exit then
+   op NDICT:STEP-BIND = if
+      \ No caller group is open: CLOSE-GROUP emptied it, so G-FL is free.
+      k GIVEN-VAL @ NDICT:BIND-SPLIT {: n:n mask:n :}
+      n G-FL-RESERVE
+      n 0 ?do  mask i rshift 1 and  i G-FL !  loop
+      n BIND-GROUP exit
+   then
    op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
    TXT$ op INLINE drop ;
 
 \ A replayed step added to the recording, its locals numbered from off.
 : RE-STEP ( n n n -- ) {: op:n v:n off:n :}
    op NDICT:STEP-LOCAL = if op v off + STEP+ exit then
-   op NDICT:STEP-BIND = if v STEP-LOCALS +! then
+   op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
    op v STEP+ ;
 
 : REPLAY ( -- )

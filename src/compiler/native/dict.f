@@ -357,16 +357,27 @@ public
 
 \ A step is its code, then its value: an operation's code (OPS-MAP,
 \ src/habu/t0.f; from 1, below STEP-LOCAL) has none, STEP-LIT a signed LEB128
-\ literal, STEP-BIND how many one-cell locals it binds and STEP-LOCAL which of
-\ the word's locals it reads, counted from 0 in bind order, each a signed
-\ LEB128 too, and STEP-ADDR a data address in 8 bytes, low byte first, which a
-\ saved object and an image relocate in place. A saved object is read only by
-\ the hb that wrote it (src/lib/build-out.f OBJ$); an engine a newer hb builds
-\ from an older tree reads its records' steps with that tree's STEP-NEXT.
+\ literal, STEP-BIND the one-cell locals it binds and which are floats
+\ (BIND-VALUE) and STEP-LOCAL which of the word's locals it reads, counted from
+\ 0 in bind order, each a signed LEB128 too, and STEP-ADDR a data address in 8
+\ bytes, low byte first, which a saved object and an image relocate in place.
+\ A saved object is read only by the hb that wrote it (src/lib/build-out.f
+\ OBJ$); an engine a newer hb builds from an older tree reads its records'
+\ steps with that tree's STEP-NEXT.
 0 constant STEP-LIT
 253 constant STEP-LOCAL
 254 constant STEP-BIND
 255 constant STEP-ADDR
+
+\ The STEP-BIND value of n locals and their float mask: bit i set when the
+\ group's cell i, counted from the deepest, is a float bind's, then bit n, so
+\ n is the value's bit length less one.
+: BIND-VALUE ( n n -- n ) {: n:n mask:n :} 1 n lshift mask or ;
+
+\ A STEP-BIND value's count n and float mask.
+: BIND-SPLIT ( n -- n n ) {: v:n :}
+   0 begin v over 1+ rshift 0<> while 1+ repeat {: n:n :}
+   n  v  1 n lshift 1- and ;
 
 \ Whether step code op carries a LEB128 value.
 : STEP-LEB? ( n -- bool ) {: op:n :}
