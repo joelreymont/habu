@@ -32,9 +32,9 @@
 \ part of its body there. The first libcurl error wins; an otherwise successful
 \ transfer whose reply was cut inside its header block is 18.
 \
-\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS, HEADERS-ENDED?,
-\ HTTP-VERSION, RECEIVED and FIRST-BYTE-US read an idle handle's last transfer,
-\ a failed one included.
+\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, UPLOADED, RESPONSE-STATUS,
+\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED and FIRST-BYTE-US read an idle handle's
+\ last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -211,6 +211,7 @@ INFO-OFF 64 + constant INFO-CONNECTION    \ CURLINFO_CONN_ID, libcurl 8.2.0
 INFO-LONG 26 + constant INFO-CONNECTS     \ CURLINFO_NUM_CONNECTS
 INFO-LONG 46 + constant INFO-VERSION      \ CURLINFO_HTTP_VERSION
 INFO-OFF 8 + constant INFO-RECEIVED       \ CURLINFO_SIZE_DOWNLOAD_T
+INFO-OFF 7 + constant INFO-UPLOADED       \ CURLINFO_SIZE_UPLOAD_T
 INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
 INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
 INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
@@ -2312,6 +2313,9 @@ public
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot
 \ tell.
 : SENT ( handle -- n ) INFO-SENT IDLE-INFO ;
+
+\ The bytes of the request's body an idle handle's last transfer sent.
+: UPLOADED ( handle -- n ) INFO-UPLOADED IDLE-INFO ;
 
 \ The HTTP status of an idle handle's last reply, 0 when no status came.
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;

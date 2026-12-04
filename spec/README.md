@@ -278,7 +278,10 @@ the resend: a CANCEL or stop between the two finds the outcome still E-TIER
 and marks the call, which the hold then lands E-CANCELLED. With
 RESEND-WAIT!, a landed send in REST-OUT?'s class rests: one that failed in
 RESENDS?'s class once its request left, after its record and the tier
-machine's step, or whose key read failed at dispatch. The spec chooses each
+machine's step, or whose key read failed at dispatch. A send whose request
+went out and whose reply did not end within its bound (Claim's silent end)
+lands failed E-TIMEOUT, outside the class and never E-TIER, and SilentEnds
+shows that no send of its start begins after it. The spec chooses each
 landed send's ending and takes the class from it; that a failed journal
 lookup or a journal put's fault never rests, and that a journal put's E-TIER
 is never sent again, are facts about REST-OUT? and TIER-OUT?, which the spec
@@ -349,7 +352,8 @@ charges: that a charge leaves the window once is a fact about model.f that TLC
 does not check.
 The bounds are each call started once and resting at most once a start, the
 first paced, and a reply of at most two chunks; with two calls, no chunk, rest
-or hold, and only the first call's send ending E-TIER (Tiered). The actions
+or hold, only the first call's send ending E-TIER (Tiered) and neither's
+ending silent (Silent). The actions
 stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
 and Stop for CANCEL and REQUEST-STOP; Dispatch for SEND-BEGUN's SEND-MACHINE
@@ -388,8 +392,8 @@ Check it from the repository root with its three configurations. Each run's
 size and time are spark's, with four workers:
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, with every invariant and property: 999,826 distinct
-  states in 1 min 44 s.
+  and resting once, with every invariant and property: 1,364,771 distinct
+  states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's

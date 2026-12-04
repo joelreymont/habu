@@ -146,7 +146,7 @@ public
    ERROR:CODE E-KEY
 -9702 s" the provider rejected the request for its size, or INPUT+ was given an input past INPUT-MAX"
    ERROR:CODE E-CAPACITY
--9703 s" the transfer failed or ran past its time limit, or its stream ended before the response did, and the provider may still finish and bill the response"
+-9703 s" the transfer failed, or ran past its time limit before its request was sent whole, or its stream ended before the response did, and the provider may still finish and bill the response"
    ERROR:CODE E-TRANSPORT
 -9704 s" the provider answered a status other than 200, or a failed response's error code, that no other MODEL code names"
    ERROR:CODE E-HTTP
@@ -162,6 +162,8 @@ public
    ERROR:CODE E-UNAVAILABLE
 -9712 s" the provider cannot serve the request at the service tier it names for now (error code flex_unavailable) and generated nothing: TIER-RESEND! sends such a call again"
    ERROR:CODE E-TIER
+-9713 s" the request was sent whole and its reply did not end within the send's time limit: the provider may still finish and bill the response, and the call is not sent again"
+   ERROR:CODE E-TIMEOUT
 \ OpenAI's limits: https://platform.openai.com/docs/api-reference/embeddings
 \ MODEL counts no embed input's tokens; INPUT-MAX bounds an Ollama call too.
 \ The most inputs one EMBED call takes.
@@ -361,10 +363,10 @@ STRUCTURE charge DERIVE addr
 \ written, 0 when none; outer, the LANDING ACCOUNT replaced; key-read, how
 \ the send's key failed, in its read or at the provider; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
-\ faults; connection, connects, sent-bytes, response-status, version, received,
-\ first-byte and os-errno, CURL's CONNECTION-ID, CONNECTS, SENT,
-\ RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and OS-ERRNO of the
-\ last transfer that ended, connection below 0 while none has.
+\ faults; connection, connects, sent-bytes, uploaded, response-status, version,
+\ received, first-byte and os-errno, CURL's CONNECTION-ID, CONNECTS, SENT,
+\ UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and OS-ERRNO
+\ of the last transfer that ended, connection below 0 while none has.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -390,6 +392,7 @@ STRUCTURE receipt DERIVE addr
    FIELD connection n
    FIELD connects n
    FIELD sent-bytes n
+   FIELD uploaded n
    FIELD response-status n
    FIELD version n
    FIELD received n
@@ -408,8 +411,9 @@ CAST: >RECEIPT ( ^u8 -- ^receipt )
 33 constant DOUBLINGS-MAX
 \ The longest wait a Retry-After is given.
 900 constant RETRY-SECONDS-MAX
-\ A chat, count or compaction send past this ends E-TRANSPORT, curl 28; the
-\ longest measured took 11 minutes. Silence ends none, as a model may reason.
+\ A chat, count or compaction send past this ends curl 28, E-TIMEOUT once its
+\ request was sent whole; the longest measured took 11 minutes. Silence ends
+\ none, as a model may reason.
 1800 constant SEND-SECONDS
 \ A chat, count or compaction connect (DNS, TCP, TLS) past this ends E-TRANSPORT.
 60 constant CONNECT-SECONDS
@@ -3118,6 +3122,20 @@ STRUCTURE gauge
       some OF ENDOF
    ;MATCH ;
 
+\ CURLE_OPERATION_TIMEDOUT: a send or connect ran past its bound.
+28 constant CURL-TIMEOUT
+
+: SENT-WHOLE? ( ^call -- bool )
+   {: c :}
+   c RECEIPT RECEIPT-UPLOADED @ c BODY$ STR:LEN = ;
+
+\ The fault of a transfer that failed with libcurl's code n: E-TIMEOUT when
+\ it ran past its bound once its request was sent whole, else E-TRANSPORT.
+: TRANSFER-FAULT ( n ^call -- n )
+   {: rc:n c :}
+   rc CURL-TIMEOUT <> if E-TRANSPORT exit then
+   c SENT-WHOLE? if E-TIMEOUT else E-TRANSPORT then ;
+
 \ Keeps the transfer's status, reply and Retry-After, read before the handle
 \ is cleaned up; throws the fault of a cut or failed exchange or a rejected
 \ reply.
@@ -3131,7 +3149,7 @@ STRUCTURE gauge
    cut if E-CANCELLED throw then
    fault 0<> if c FAULT-TEXT-BUF BUFFER$ fault REASON:THROW then
    rc c LEDGER LEDGER-TRANSPORT !
-   rc 0<> if E-TRANSPORT throw then
+   rc 0<> if rc c TRANSFER-FAULT throw then
    c CALL-HANDLE CURL:RETRY-AFTER c RETRY-AFTER!
    status CURL:HTTP-STATUS>N 200 <> if
       c FAILED-BODY {: body :}
@@ -3989,6 +4007,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    h CURL:CONNECTION-ID r RECEIPT-CONNECTION !
    h CURL:CONNECTS r RECEIPT-CONNECTS !
    h CURL:SENT r RECEIPT-SENT-BYTES !
+   h CURL:UPLOADED r RECEIPT-UPLOADED !
    h CURL:RESPONSE-STATUS r RECEIPT-RESPONSE-STATUS !
    h CURL:HTTP-VERSION r RECEIPT-VERSION !
    h CURL:RECEIVED r RECEIPT-RECEIVED !
@@ -4873,7 +4892,7 @@ private
    then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
    rc 0<> if rc CURL+ then
-   code E-TRANSPORT = if c CONNECTION+ then ;
+   code E-TRANSPORT = code E-TIMEOUT = or if c CONNECTION+ then ;
 
 
 \ The count of each event type the stream carried, its added output items by
@@ -5508,6 +5527,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    -1 r RECEIPT-CONNECTION !
    0 r RECEIPT-CONNECTS !
    0 r RECEIPT-SENT-BYTES !
+   0 r RECEIPT-UPLOADED !
    0 r RECEIPT-RESPONSE-STATUS !
    0 r RECEIPT-VERSION !
    0 r RECEIPT-RECEIVED !
@@ -5719,10 +5739,12 @@ FSM:DEFINE TIER-MACHINE ( ^call ) tier-step tier-event
 public
 
 \ Whether fault n of the call is one RESEND-WAIT! rests: the provider away
-\ (E-UNAVAILABLE), a failed or timed-out transfer (E-TRANSPORT), a rejected key
-\ (E-KEY), an unknown model (E-CONFIG with HTTP status 404), or the key
-\ store's SECRET:E-CONFIG, E-ACCESS or E-UNAVAILABLE from the key read at
-\ dispatch.
+\ (E-UNAVAILABLE), a failed transfer or one that timed out before its request
+\ was sent whole (E-TRANSPORT), a rejected key (E-KEY), an unknown model
+\ (E-CONFIG with HTTP status 404), or the key store's SECRET:E-CONFIG,
+\ E-ACCESS or E-UNAVAILABLE from the key read at dispatch. A send whose reply
+\ did not end within its bound once its request was sent whole (E-TIMEOUT) is
+\ not sent again.
 : RESENDS? ( n ^call -- bool )
    {: code:n c :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code E-KEY = or

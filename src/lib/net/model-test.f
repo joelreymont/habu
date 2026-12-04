@@ -1940,24 +1940,40 @@ variable REJECTED-BASE-U
    s" ; events response.created=1; no output" BODY-LOGGED ;
 
 
-\ A loopback port nothing listens on: bound, then closed.
-: CLOSED-PORT ( -- n )
+\ A socket bound to a free loopback port.
+: BOUND-FD ( -- n )
    $7F000001 TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND
    MATCH TCP4:bind-result
       bound OF TCP4:LISTENER>N ENDOF
       failed OF TCP4:ERRNO>N drop FAIL -1 ENDOF
-   ;MATCH {: fd:n :}
-   fd TCP4:>LISTENER TCP4:LOCAL
+   ;MATCH ;
+
+: PORT-OF ( n -- n )
+   TCP4:>LISTENER TCP4:LOCAL
    MATCH TCP4:endpoint-result
       endpoint OF TCP4:PORT>N swap TCP4:ADDRESS>N drop ENDOF
       failed OF TCP4:ERRNO>N drop FAIL 0 ENDOF
-   ;MATCH {: port:n :}
-   fd TCP4:>LISTENER TCP4:CLOSE-LISTENER
+   ;MATCH ;
+
+: TCP4-OK ( TCP4:status -- )
    MATCH TCP4:status
       ok OF ENDOF
       failed OF TCP4:ERRNO>N drop FAIL ENDOF
-   ;MATCH
-   port ;
+   ;MATCH ;
+
+: CLOSE-FD ( n -- ) TCP4:>LISTENER TCP4:CLOSE-LISTENER TCP4-OK ;
+
+\ A loopback port nothing listens on: bound, then closed.
+: CLOSED-PORT ( -- n )
+   BOUND-FD {: fd:n :}
+   fd PORT-OF
+   fd CLOSE-FD ;
+
+\ A loopback port whose listener n takes connections and accepts none.
+: SILENT-PORT ( -- n n )
+   BOUND-FD {: fd:n :}
+   fd TCP4:>LISTENER 1 TCP4:LISTEN TCP4-OK
+   fd fd PORT-OF ;
 
 
 \ A rejected connection is the transport's failure, logged with libcurl's code
@@ -5439,22 +5455,76 @@ variable COUNTED-U
 : IDENTITY$ ( -- str ) s" 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab" ;
 
 
+: OLLAMA-ON ( str n n -- )
+   {: url:str d:n deadline:n :}
+   url s" bge-m3:567m" IDENTITY$ d deadline M MODEL:OLLAMA! ;
+
 : OLLAMA-AT ( n n -- )
    {: d:n deadline:n :}
-   MODEL-PEER:OLLAMA-URL$ s" bge-m3:567m" IDENTITY$ d deadline M MODEL:OLLAMA! ;
+   MODEL-PEER:OLLAMA-URL$ d deadline OLLAMA-ON ;
 
 : OLLAMA-DIMS ( n -- n ) {: d:n :} d 60000 OLLAMA-AT d ;
 
 
-\ A held embedding reply ends the call at its 300 ms deadline, within 2 s.
+\ With RESEND-WAIT! on, a held embedding reply ends the call at its 300 ms
+\ deadline, within 2 s, E-TIMEOUT after its one send, with no rest.
 2000000000 constant DEADLINE-NS
 : DEADLINE-ENDS ( -- )
    3 300 OLLAMA-AT
+   60000 M MODEL:RESEND-WAIT!
    s" hold" INPUTS
+   RESEND-MARK
    mono-ns {: t0:n :}
-   EMBED-CODE MODEL:E-TRANSPORT = ASSERT
+   M MODEL:START-EMBED
+   SERVE-SETTLED ASSERT
+   AWAIT-CODE MODEL:E-TIMEOUT = ASSERT
    mono-ns t0 - DEADLINE-NS < ASSERT
-   MODEL-PEER:AWAIT-HOLD ;
+   SENDS-SINCE 1 = ASSERT
+   MODEL-PEER:AWAIT-HOLD
+   0 M MODEL:RESEND-WAIT! ;
+
+
+\ 32 MB: a listener that accepts nothing takes the headers, never all of it.
+$2000000 constant STALL-U
+: STALL-INPUT ( -- )
+   STALL-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: a:^ :}
+   [char] x a STALL-U SPAN:MAKE SPAN:FILL
+   a STALL-U >str INPUTS
+   a STALL-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+\ An embedding whose body is never sent whole ends at its 300 ms deadline
+\ E-TRANSPORT: the provider never had the request.
+: STALL-ENDS ( -- )
+   SILENT-PORT {: fd:n port:n :}
+   SB-RESET s" http://127.0.0.1:" SB-APPEND port FMT:SB-INT
+   s" /api/embed" SB-APPEND SB$ 3 300 OLLAMA-ON
+   0 M MODEL:RESEND-WAIT!
+   STALL-INPUT
+   EMBED-CODE MODEL:E-TRANSPORT = ASSERT
+   fd CLOSE-FD ;
+
+
+\ With RESEND-WAIT! on, an embedding whose connection is refused rests, is
+\ sent again and rests again; a CANCEL then lands it E-CANCELLED.
+: REFUSED-RESTS ( -- )
+   SB-RESET s" http://127.0.0.1:" SB-APPEND CLOSED-PORT FMT:SB-INT
+   s" /api/embed" SB-APPEND
+   SB$ s" bge-m3:567m" IDENTITY$ 3 60000 M MODEL:OLLAMA!
+   1 M MODEL:RESEND-WAIT!
+   s" one" INPUTS
+   M MODEL:START-EMBED
+   SERVE-TO-REST
+   M MODEL:RESEND-DUE {: due:n :}
+   begin M MODEL:RESEND-DUE due = while
+      M MODEL:SERVE drop SERVE-PAUSE
+   repeat
+   SERVE-TO-REST
+   M MODEL:RESEND-DUE due > ASSERT
+   M MODEL:CANCEL ASSERT
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   0 M MODEL:RESEND-WAIT!
+   3 OLLAMA-DIMS drop ;
 
 
 \ A rejected OLLAMA! keeps the configured endpoint.
@@ -5479,6 +5549,8 @@ variable COUNTED-U
    EMBED-CODE MODEL:E-CAPACITY = ASSERT
    M MODEL:HTTP-STATUS 400 = ASSERT
    DEADLINE-ENDS
+   STALL-ENDS
+   REFUSED-RESTS
    0 [: OLLAMA-DIMS ;] CODE-OF MODEL:E-CONFIG = ASSERT ;
 
 
