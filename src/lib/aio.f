@@ -1101,7 +1101,8 @@ public
 \ POLL from any task into a group another task holds, with POLL's outcome; the
 \ ticket joins the group with the tag as GROUP+ would, and only the holder
 \ AWAIT-ANYs it. A group no task holds is E-AIO-GROUP. The caller keeps that
-\ (a) the call returns before the holder ends, else the record outlives it,
+\ (a) the call returns before the holder ends, else the record outlives it
+\ and its arm may reach a descriptor reused after the holder's queue closed,
 \ and (b) until the call returns, and while the ticket is armed, the holder
 \ arms nothing else on that descriptor, else the one registration's events
 \ are replaced.

@@ -224,4 +224,8 @@ public
 : QUEUE-WAKE ( n -- n )
    SET-EVENT BOOL-RC ;
 
+\ Closes the event of a queue QUEUE-OPEN made.
+: QUEUE-CLOSE ( n -- )
+   $FFFFFFFF and CLOSE-HANDLE drop ;
+
 ;package

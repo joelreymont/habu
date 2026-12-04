@@ -757,3 +757,32 @@ its child live; a CloseFd that frees after descriptor Fds - 1 violates
 DrainedBeforeFree, the record freed with its last descriptor open; an IO-LEAVE
 that leaves IO-SCOPE as it is, not restored from `outer`, violates
 ScopeRestored.
+
+## TaskQueue
+
+`TaskQueue.tla` models one task's queue and the wakes other tasks post to it
+(`src/lib/task.f` QUEUE-WAKE and QUEUE-RELEASE). The owner's run may open the
+queue and store its descriptor in the TCB's QUEUE cell, then ends. A waker, at
+any time, adds 1 to WAKERS, reads the cell, writes to the descriptor it read
+when that is not 0, and adds -1. Once the owner's thread is joined, the
+releaser reads the cell; when it is not 0 it stores 0, waits for WAKERS to read
+0 and closes the queue. Anything else in the process may open a descriptor
+number while it is free, the queue's own once it is closed. It proves that a
+waker writes only to the open queue (NoWriteToClosed), that a released run
+leaves no queue open (NoLeak), and that the release ends (ReleaseEnds). The
+owner's end, the releaser's steps and each waker that has begun are weakly
+fair. The header says why one atomic step per atomic-add, store or load is
+sound on arm64 and x86-64. The bounds are two wakers, each waking once, and two
+descriptor numbers: 1,536 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/TaskQueue.cfg spec/TaskQueue.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+One mutant, a copy of `TaskQueue.tla` whose Store goes straight to the close,
+must fail: it violates NoWriteToClosed, a waker counted before the store
+writing to the descriptor after the close.

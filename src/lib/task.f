@@ -483,12 +483,9 @@ SCRATCH-VARIABLE MAIN-QUEUE
    tcb TASK-PARK-SEM SEM-SIGNAL ;
 
 \ ---- the task's queue --------------------------------------------------------
-\ Only its own task makes a queue and stores the cell; any task reads it to
+\ Only its own task makes a queue and stores the cell, and only its run's
+\ release or a forked child's QUEUES-FORGET stores 0; any task reads it to
 \ post the wake, so the store comes after OS-TASK:QUEUE-OPEN has made it whole.
-
-: QUEUE-CELL ( ^n -- ^n ) {: tcb:^ :}
-   tcb FFI:>CELL 0= if MAIN-QUEUE exit then
-   tcb TCB.QUEUE ;
 
 : QUEUE-SELF ( -- ^n )
    TASK-SELF-N 0= if MAIN-QUEUE exit then
@@ -501,9 +498,35 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    $FFFFFFFF and ;
 [then]
 
-: QUEUE-WAKE ( ^n -- )
-   QUEUE-CELL atomic@ dup 0= if drop exit then
-   OS-TASK:QUEUE-WAKE TASK-RC0 ;
+: QUEUE-POST ( n -- n )
+   dup 0= if exit then
+   OS-TASK:QUEUE-WAKE ;
+
+\ Counted in WAKERS from before its read of the cell until after its post, so
+\ QUEUE-RELEASE closes no queue a post may still reach.
+: QUEUE-WAKE ( ^n -- ) {: tcb:^ :}
+   tcb FFI:>CELL 0= if MAIN-QUEUE atomic@ QUEUE-POST TASK-RC0 exit then
+   1 tcb TCB.WAKERS atomic-add drop
+   tcb TCB.QUEUE atomic@ QUEUE-POST
+   -1 tcb TCB.WAKERS atomic-add drop
+   TASK-RC0 ;
+
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
+\ Runs once the owner's thread is joined. atomic! then atomic@ are not
+\ reordered, so a waker counted after the read of WAKERS reads the cell's 0.
+: QUEUE-RELEASE ( ^n -- ) {: tcb:^ :}
+   tcb TCB.QUEUE atomic@ {: q:n :}
+   q 0= if exit then
+   0 tcb TCB.QUEUE atomic!
+   begin tcb TCB.WAKERS atomic@ 0<> while
+      OS-TASK:YIELD TASK-RC0
+   repeat
+   q OS-TASK:QUEUE-CLOSE ;
+[then]
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
+: QUEUE-RELEASE ( ^n -- )
+   drop ;
+[then]
 
 \ ---- the task's outcome ------------------------------------------------------
 \ The outcome lives in the TCB, which outlives the thread and its memory, so
@@ -1004,12 +1027,13 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 
 : CHAIN-QUEUES-FORGET ( n -- )
    begin dup 0 <> while
-      TASK-N>PTR 0 over TCB.QUEUE ! TASK-LINK@
+      TASK-N>PTR 0 over TCB.QUEUE !
+      0 over TCB.WAKERS ! TASK-LINK@
    repeat
    drop ;
 
-\ A fork copies every record's queue cell, and the epoll and eventfd
-\ descriptors it inherits name the parent's instances.
+\ A fork copies every record's queue cell and wake count; the descriptors it
+\ inherits name the parent's instances, and no waker of the parent's runs here.
 : QUEUES-FORGET ( -- )
    0 MAIN-QUEUE !
    TASK-CHAIN@ FFI:>CELL CHAIN-QUEUES-FORGET
@@ -1179,6 +1203,7 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \ every store TASK-RELEASE-MEM made has to be visible before it.
 : TASK-JOIN-RELEASE ( ^n -- ) {: tcb:^ :}
    tcb OS-TASK:THREAD-JOIN TASK-RC0
+   tcb QUEUE-RELEASE
    TASK-LIVE-
    tcb TASK-RELEASE-MEM
    TASK-EMPTY tcb TCB.STATUS atomic! ;
@@ -1327,7 +1352,8 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \
 \ The posts are the only steps after the CAS: a task that ends between them is
 \ left at most one stale hint in its park, which its next run drains or its
-\ re-check absorbs, and one in its queue, which its next wait absorbs.
+\ re-check absorbs, and one in its queue, which its release closes or, posted
+\ after a later run opened a queue, that run's next wait absorbs.
 : HALT-REQUEST? ( ^n -- bool ) {: tcb:^ :}
    TASK-RUNNING TASK-HALT-REQ tcb TCB.STATUS atomic-cas {: st:n :}
    st TASK-RUNNING = st TASK-HALT-REQ = or ;
@@ -1499,10 +1525,11 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    size tcb TCB.SIZE !
    tcb ;
 
-\ Zeroes the TCB but its park and queue, which a post in flight may still meet.
+\ Zeroes the TCB but its park, queue and wakers, which a post in flight may
+\ still meet.
 : TCB-CLEAR ( ^n -- ) {: tcb:^ :}
    TASK-ABI:PARK-OFF 0 ?do 0 tcb i + ! CELL +loop
-   TASK-TCB-BYTES TASK-ABI:QUEUE-OFF CELL + ?do 0 tcb i + ! CELL +loop ;
+   TASK-TCB-BYTES TASK-ABI:WAKERS-OFF CELL + ?do 0 tcb i + ! CELL +loop ;
 
 \ Of two TASK:FREEs on one task only one proceeds and the other is rejected; a
 \ task in any state but EMPTY is rejected. The record is cleared before its claim
@@ -1876,8 +1903,8 @@ TASK-MIN-STACK constant MIN-STACK
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ The calling task's queue: on Linux its epoll descriptor, its wake eventfd
-\ registered under event data 0; on Windows its wake event. Never closed, so a
-\ wait may see one stale wake.
+\ registered under event data 0; on Windows its wake event. TASK:JOIN,
+\ TASK:KILL or the next activation closes it; a wait may see one stale wake.
 : QUEUE ( -- n )
    QUEUE ;
 

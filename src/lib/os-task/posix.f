@@ -278,14 +278,14 @@ $800 constant EFD-NONBLOCK
 \ on arm64: EPOLLIN|EPOLLET under data 0 in either layout.
 create QUEUE-EVENT $80000001 , 0 ,
 
-: QUEUE-CLOSE ( n -- )
+: CLOSE-FD ( n -- )
    dup 0 < if drop exit then
    CLOSE-CALL drop ;
 
 \ Keeps the failed call's errno, then closes what was made (-1 for none).
 : QUEUE-REJECT ( n n -- ) {: ep:n ev:n :}
    FFI:ERRNO
-   ep QUEUE-CLOSE  ev QUEUE-CLOSE
+   ep CLOSE-FD  ev CLOSE-FD
    FAIL ;
 
 : QUEUE-EPOLL ( -- n )
@@ -311,6 +311,10 @@ public
 
 : QUEUE-WAKE ( n -- n )
    32 rshift 1 EVENTFD-WRITE-CALL LIBC-RC ;
+
+\ Closes both descriptors of a queue QUEUE-OPEN made.
+: QUEUE-CLOSE ( n -- )
+   dup $FFFFFFFF and CLOSE-FD  32 rshift CLOSE-FD ;
 [then]
 
 HB-TARGET-MACOS? [if]

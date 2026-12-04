@@ -25,6 +25,7 @@ require src/lib/adt/result.f
 require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/ffi-abi.f
+require src/lib/fs-list.f
 
 package TASK-TEST
 
@@ -2676,39 +2677,72 @@ TASK:MIN-STACK TASK:TASK HALT-Q-TASK
    HALT-Q-CLEAN atomic@ 1 T=
    HALT-Q-TASK TASK:JOIN E-TASK-NO-RESULT JOIN-ERR= ;
 
-variable FORK-Q-SEEN
+variable FORK-Q-READY
+variable FORK-Q-GO
+variable FORK-Q-RC
+create FORK-Q-EVENT 2 cells allot
 TASK:MIN-STACK TASK:TASK FORK-Q-TASK
 
 : FORK-Q-WORK ( -- )
-   TASK:QUEUE FORK-Q-SEEN ! ;
+   TASK:QUEUE {: q:n :}
+   1 FORK-Q-READY atomic!
+   begin FORK-Q-GO atomic@ 0= while TASK:PAUSE repeat
+   q FORK-Q-EVENT 1 0 EPOLL-WAIT-CALL FORK-Q-RC ! ;
 
-\ Leaves the task EMPTY, so the child activates it without joining a thread
-\ only the parent had.
-: FORK-Q-RUN ( -- )
-   ['] FORK-Q-WORK FORK-Q-TASK TASK:ACTIVATE
-   FORK-Q-TASK APP-WAIT-DONE
-   FORK-Q-TASK TASK:KILL ;
-
-\ Exits 0 when the record answers a queue of its own, 1 when it answers the
-\ parent's descriptor, 2 when the run throws.
-: FORK-Q-CHILD ( n -- ) {: parent:n :}
-   [: FORK-Q-RUN ;] catch 0<> if s" " 2 die then
-   FORK-Q-SEEN @ parent = if s" " 1 die then
+: FORK-Q-CHILD ( -- )
+   [: FORK-Q-TASK TASK:QUEUE-WAKE ;] catch 0<> if s" " 2 die then
    s" " 0 die ;
 
+\ A forked child's wake of a record whose run is the parent's posts nothing.
 : TASK-TEST-QUEUE-FORK ( -- )
-   FORK-Q-RUN
-   FORK-Q-SEEN @ {: parent:n :}
+   0 FORK-Q-READY !  0 FORK-Q-GO !  -1 FORK-Q-RC !
+   ['] FORK-Q-WORK FORK-Q-TASK TASK:ACTIVATE
+   FORK-Q-READY 1 FORK-Q-TASK TEST-WAIT:FOR-CELL
    PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if parent FORK-Q-CHILD then
-   s" a task record run again in a forked child answers a queue of its own"
-   s" " s" " pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
+   pid PID>N 0= if FORK-Q-CHILD then
+   s" a forked child's TASK:QUEUE-WAKE of a task record"
+   s" " s" " pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED=
+   1 FORK-Q-GO atomic!
+   FORK-Q-TASK APP-WAIT-DONE
+   s" a forked child's wake of a task record does not reach the parent's task"
+   T-LABEL
+   FORK-Q-RC @ 0 T=
+   FORK-Q-TASK TASK:JOIN JOIN-DROP ;
+
+100 constant CLOSE-Q-N
+variable CLOSE-Q-FDS
+CLOSE-Q-N TYPED-BUFFER CLOSE-Q-TASKS ^n
+
+: CLOSE-Q-FD ( str -- )
+   drop 1 CLOSE-Q-FDS +! ;
+
+: CLOSE-Q-FD-COUNT ( -- n )
+   0 CLOSE-Q-FDS !
+   s" /proc/self/fd" [: CLOSE-Q-FD ;] FS-LIST:EACH
+   CLOSE-Q-FDS @ ;
+
+: CLOSE-Q-WORK ( -- )
+   TASK:QUEUE drop ;
+
+: CLOSE-Q-RUN ( n -- ) {: idx:n :}
+   TASK:MIN-STACK TASK:NEW dup idx CLOSE-Q-TASKS !
+   ['] CLOSE-Q-WORK over TASK:ACTIVATE
+   TASK:JOIN JOIN-DROP ;
+
+\ 100 kept records' joins close their queues; unclosed, 200 descriptors stay open.
+: TASK-TEST-QUEUE-CLOSE ( -- )
+   CLOSE-Q-FD-COUNT {: before:n :}
+   CLOSE-Q-N 0 ?do i CLOSE-Q-RUN loop
+   s" 100 joined runs that each opened a queue leave no descriptor" T-LABEL
+   CLOSE-Q-FD-COUNT before T=
+   CLOSE-Q-N 0 ?do i CLOSE-Q-TASKS @ TASK:FREE loop ;
 
 : TASK-TEST-QUEUE ( -- )
    TASK-TEST-QUEUE-SAME
    TASK-TEST-QUEUE-WAKE
    TASK-TEST-QUEUE-HALT
-   TASK-TEST-QUEUE-FORK ;
+   TASK-TEST-QUEUE-FORK
+   TASK-TEST-QUEUE-CLOSE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : TASK-TEST-QUEUE ( -- ) ;
