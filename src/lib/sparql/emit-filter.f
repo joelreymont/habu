@@ -164,11 +164,8 @@ private
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
-\ Whether the expression's value has a store shape: a natively bound
-\ variable's, or one VALUE-OF computes natively.
 : NATIVE-VALUE? ( ^plan n -- bool ) VALUE-SHAPE 0< 0= ;
 
-\ The expression's value where NATIVE-VALUE?, else NULL-PTR.
 : NATIVE-VALUE ( ^plan n -- ^binding )
    {: plan e:n :}
    plan e NATIVE-VALUE? if plan e VALUE-OF else NULL-PTR then ;
@@ -244,8 +241,6 @@ private
    d XSD-TIME$ STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
-\ Operand e's class: its value's shape's where NATIVE-VALUE?, else a
-\ literal's.
 : OPERAND-CLASS ( ^plan n -- n )
    {: plan e:n :}
    plan e VALUE-SHAPE {: y:n :}
@@ -265,15 +260,11 @@ private
    c 0< if x exit then
    c x = if c else 0 then ;
 
-\ The value of the comparison's first NATIVE-VALUE? operand, else
-\ NULL-PTR.
 : PAIR-NATIVE ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
    plan state e NODE-B@ NATIVE-VALUE ;
 
-\ The class the comparison's operands share, else 0, as for no
-\ NATIVE-VALUE? operand or two for DAY.
 : PAIR-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-A@ NATIVE-VALUE? {: a:bool :}
@@ -284,8 +275,6 @@ private
    c DAY <> if c exit then
    a b and if 0 else c then ;
 
-\ The value of the first NATIVE-VALUE? operand of `a IN (list)`, else
-\ NULL-PTR.
 : IN-NATIVE ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
@@ -295,7 +284,6 @@ private
       drop state each NODE-B@
    repeat drop NULL-PTR ;
 
-\ How many of `a IN (list)`'s operands are NATIVE-VALUE?.
 : NATIVES ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-A@ NATIVE-VALUE? if 1 else 0 then
@@ -346,7 +334,6 @@ private
    kb NULL-PTR <> state a NODE-K N-IRI = and if kb a exit then
    NULL-PTR 0 ;
 
-\ Whether `a IN (list)`'s list is IRIs alone and not empty.
 : IRI-LIST? ( ^syntax n -- bool )
    {: state e:n :}
    state e NODE-B@ {: list:n :}
@@ -357,7 +344,6 @@ private
       state each NODE-B@
    repeat drop true ;
 
-\ Of `a IN (list)`, a's IRI-VAR binding where IRI-LIST?, else NULL-PTR.
 : IRI-IN-VAR ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
    state e IRI-LIST? 0= if NULL-PTR exit then

@@ -79,9 +79,6 @@ STRUCTURE keyed DERIVE addr
    FIELD roots ^VEC:vector<n>
 ;STRUCTURE
 
-\ The aggregate call over u in k, its shape over the union; when
-\ partial, COUNT's bare count. A MIN's or MAX's value of a store shape is
-\ the native min or max of its partials.
 : PART-SQL ( ^plan ^relation n bool n -- ^rel )
    {: plan u:^ call:n partial:bool k:n :}
    partial plan TREE call s" COUNT" CALL-IS? and 0= if
@@ -993,10 +990,6 @@ STRUCTURE grouping DERIVE addr
       plan query from r partial r> +BRANCH-GROUPS false ;] ANY-OF
    drop ;
 
-\ The aggregate call of shape k over the partials in column c: COUNT sums
-\ them, a value where k is a store shape; MIN or MAX of a store shape
-\ takes their min or max; any other aggregates the terms, or SAMPLE the
-\ values.
 : COMBINED-SQL ( ^plan n ^rel n -- ^rel )
    {: plan call:n c:^ k:n :}
    plan TREE {: state :}

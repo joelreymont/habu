@@ -2987,16 +2987,10 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b = '1'^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
    BOOLEAN-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 1 T= ;
 
-\ Objects: t.w's a numeric column, t.n's a text one, t.i's an instant one,
-\ t.b's a boolean one and t.d's a date one; urn:c's t.c's numbers beside
-\ t.k's constant "a"@en.
 : SPREAD-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
 
-\ ORDER BY a value spread over several roots sorts a CASE of its parts'
-\ keys: an IRI, number, string, instant or boolean part's built from its
-\ column, a date or term part's sparql.order of its term. A statement
-\ writes each key twice, in its row_number and its ORDER BY.
+\ A statement writes each key twice, in its row_number and its ORDER BY.
 : TEST-ORDER-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a spread key builds its IRI, number, string, instant and boolean keys"
@@ -3086,9 +3080,6 @@ HEAVY-SLICE-READ
    STR:COUNT-SUB 1 T=
    re s" sparql.regex(" STR:COUNT-SUB 0 T= ;
 
-\ SUBSTR of a text column with integer literals is its substring, and
-\ xsd:integer of it or of a numeric column a numeric, each bound by BIND
-\ or GROUP BY in its form; a start below 1 stays generic.
 : TEST-SCALAR-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" SUBSTR of a text column is substring of it" T-LABEL
@@ -3123,10 +3114,6 @@ HEAVY-SLICE-READ
    s" SELECT ?s (<http://www.w3.org/2001/XMLSchema#integer>(?x) AS ?y) WHERE { ?s <urn:w> ?x }"
    TYPED-STORE al PAIR-SQL s" (trunc(t1.o)) AS v2" STR:COUNT-SUB 1 T= ;
 
-\ IF and COALESCE of values of one root are of it, of several a spread
-\ with a part per root, or one CASE where volatile; an IF whose test the holds settle is its branch;
-\ `=` and IN of a term and IRIs compare JSONB; DATATYPE of a literal of
-\ several datatypes reads its term's.
 : TEST-SELECT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" COALESCE of numeric columns is coalesce of them" T-LABEL
@@ -3169,9 +3156,6 @@ HEAVY-SLICE-READ
    s" (jsonb_build_object('type','uri','value',(t.num_term(t1.o))->>'datatype')) AS v2"
    STR:COUNT-SUB 1 T= ;
 
-\ COUNT is a numeric, MIN and MAX of a numeric, text or instant column
-\ its min or max, SAMPLE any_value of a column and GROUP_CONCAT its
-\ text, each a value its readers take in its shape.
 : TEST-AGGREGATE-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" COUNT, MIN and SAMPLE of a numeric column are values" T-LABEL
@@ -3287,9 +3271,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
 
-\ A BIND of k calls of CONCAT of sixteen text columns and the call after,
-\ each inside the one before, of a number column and a string: none is
-\ native text, so each is the generic call.
+\ ?y, a number, leaves no call native text, so each is the generic call.
 : HEAVY-GENERIC-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT ?z WHERE { ?s <urn:w> ?y . ?s <urn:n> ?x BIND(" q VEC:APPEND
    k 0 ?do s" CONCAT(" q VEC:APPEND q s" ?x," 16 HEAVY-REPEAT loop
