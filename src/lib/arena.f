@@ -26,8 +26,12 @@
 \ NEW or NEW-IN while fewer than SPARE-N are kept, so a NEW paired with
 \ RELEASE maps nothing in steady state. No lock: one task uses an arena at a
 \ time. A handle used after RELEASE is undefined. An arena provides an
-\ allocator whose free does nothing and whose resize leaves a moved block's
-\ old bytes in place.
+\ allocator that gives back a block alone at once: its free unmaps it, and its
+\ resize grows it within its mapping while that has room, else maps the new
+\ size, copies and unmaps the old mapping. The block keeps its record, so it
+\ keeps its birth: a CUT to a mark taken after it was made keeps it however it
+\ moved since. Any other block's free does nothing, and its resize leaves a
+\ moved block's old bytes in place until a CUT, RESET or RELEASE.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 \ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
@@ -272,12 +276,18 @@ private
    repeat drop ;
 
 
-\ Unmaps the newest block alone, which `mapped` counts until then.
+\ Unmaps the block of record `r`, which `mapped` counts until then.
+: UNMAP-LONE ( ^arena ^lone -- )
+   {: a:^ r:^ :}
+   a r LONE-SIZE @ negate ADD-MAPPED
+   r LONE-BLOCK @ r LONE-SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+
+\ Unmaps the newest block alone.
 : DROP-LONE ( ^arena ^lone -- )
    {: a:^ r:^ :}
    r LONE-OLDER @ a ARENA-ALONE !
-   a r LONE-SIZE @ negate ADD-MAPPED
-   r LONE-BLOCK @ r LONE-SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+   a r UNMAP-LONE ;
 
 
 \ Unmaps the blocks alone born since `mark`, before the chain bytes holding
@@ -440,6 +450,41 @@ private
    block extent + a a ARENA-TOP @ ADDRESS = ;
 
 
+\ The record of the block alone at `block`, else NULL-PTR.
+: LONE-OF ( ^arena ^u8 -- ^lone )
+   {: a:^ block:^ :}
+   a ARENA-ALONE @
+   begin dup NULL-PTR <> while
+      dup LONE-BLOCK @ block = if exit then
+      LONE-OLDER @
+   repeat ;
+
+
+\ Takes record `r` off the list of blocks alone, which keeps its order.
+: UNLINK-LONE ( ^arena ^lone -- )
+   {: a:^ r:^ :}
+   a ARENA-ALONE @ r = if r LONE-OLDER @ a ARENA-ALONE ! exit then
+   a ARENA-ALONE @
+   begin dup LONE-OLDER @ r <> while LONE-OLDER @ repeat
+   r LONE-OLDER @ swap LONE-OLDER ! ;
+
+
+\ Record `r`'s block, holding `old` bytes, grown to `bytes`, a cell multiple;
+\ a failed map changes nothing.
+: REGROW-LONE ( ^arena ^lone n n -- ^u8 )
+   {: a:^ r:^ old:n bytes:n :}
+   r LONE-BLOCK @ {: block:^ :}
+   bytes r LONE-SIZE @ <= if block exit then
+   bytes WHOLE-GRANULES {: size:n :}
+   size MAP {: p:^ :}
+   a size ADD-MAPPED
+   block p old BYTE-COPY
+   a r UNMAP-LONE
+   p r LONE-BLOCK !
+   size r LONE-SIZE !
+   p ;
+
+
 \ Moves the top by `more`, never below the floor.
 : MOVE-TOP ( ^arena n -- )
    {: a:^ more:n :}
@@ -457,10 +502,18 @@ private
       more a ROOM <= if a more MOVE-TOP block exit then
    then
    more 0 <= if block exit then
+   a block LONE-OF {: r:^ :}
+   r NULL-PTR <> if a r old oe more + REGROW-LONE exit then
    a oe more + BUMP {: moved:^ :}
    block moved old BYTE-COPY moved ;
-\ An arena frees its bytes together, at CUT, RESET or RELEASE.
-: SELF-FREE ( ^u8 ^u8 -- ) drop drop ;
+
+: SELF-FREE ( ^u8 ^u8 -- )
+   {: st:^ block:^ :}
+   st >ARENA {: a:^ :}
+   a block LONE-OF {: r:^ :}
+   r NULL-PTR = if exit then
+   a r UNLINK-LONE
+   a r UNMAP-LONE ;
 
 : FIRST-CHUNK ( -- ^chunk )
    TAKE-SPARE {: c:n :}
@@ -519,7 +572,7 @@ public
 
 
 \ The allocation and its action share one bump, so a chunk the OS cannot map
-\ leaves neither. The action runs on this address; it is never resized.
+\ leaves neither. The action runs on this address; it is never resized or freed.
 : ALLOC-DISPOSE ( ^arena n [ ^u8 -- ] -- ^u8 n )
    {: a:^ len:n run :}
    len EXTENT {: bytes:n :}

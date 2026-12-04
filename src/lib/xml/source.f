@@ -2,10 +2,10 @@
 \ coordinates. Part of package XML (src/lib/xml.f). UTF-8 and US-ASCII borrow
 \ the original bytes; UTF-16 is converted to canonical UTF-8 in the source's
 \ storage. The source takes its storage from the allocator it is given and
-\ keeps it; SOURCE-CLOSE or OWNER-CLOSE frees it. On an arena's allocator the
-\ free does nothing, and the arena's release ends a source nobody closed. The
-\ original bytes are borrowed until then. Readers and editors close first;
-\ nothing counts borrowers. After the close every copy of the owner is dead.
+\ keeps it; SOURCE-CLOSE or OWNER-CLOSE frees it, and an arena's release ends
+\ a source nobody closed. The original bytes are borrowed until then. Readers
+\ and editors close first; nothing counts borrowers. After the close every
+\ copy of the owner is dead.
 \ A rejected initialisation takes nothing.
 \ SOURCE-INIT accepts UTF-8 with or without BOM; declared US-ASCII without BOM
 \ (a byte above $7F anywhere, replacement markup included, is E-ENCODING;

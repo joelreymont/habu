@@ -24,7 +24,9 @@
 \ chunk a CUT ends but the lowest or loses one it keeps, or moves a top block
 \ before its chunk is full or loses its bytes when it moves; or that leaves
 \ mapped a chunk or block alone its RELEASE, a parent's RELEASE or a CUT gives
-\ back, or unmaps a block alone born below a CUT's mark; or whose CUT unmaps
+\ back, or unmaps a block alone born below a CUT's mark, moved since or not; or
+\ that moves a block alone its mapping has room to grow in, leaves mapped one
+\ it moved or freed, or unmaps a freed one again; or whose CUT unmaps
 \ the lowest chunk it ends, whose next growth maps another or hands it out not
 \ zeroed, or whose RELEASE leaves it mapped; or whose RELEASE unmaps a first
 \ chunk while a spare cell is free, whose NEW maps a first chunk while one a
@@ -730,6 +732,99 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    low MAPPED:LIVE? TFALSE ;
 
 
+\ The bytes `a` maps: the rise of PEAK as a held block alone of PEAK bytes
+\ lifts `mapped` past it. Its record must fit in the newest chunk.
+: MAPPED-NOW ( ^ARENA:arena -- n )
+   {: a:^ :}
+   a ARENA:PEAK {: before:n :}
+   a before ARENA:ALLOC 2drop
+   a ARENA:PEAK before - ;
+
+
+\ 25. A block alone grows within its mapping while it has room, at the same
+\ address, keeping its bytes and reading zero past them, after a shrink too.
+: LONE-GROWS ( -- )
+   s" lone grows" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: block:^ :}
+   block FIRST 8 + >str FILL-FF
+   a ARENA:PEAK {: most:n :}
+   al block FIRST 8 + FIRST 2 * ALLOC:RESIZE drop block = TTRUE
+   a ARENA:PEAK most T=
+   block FIRST 8 + >str ALL-FF? TTRUE
+   block FIRST 8 + + FIRST 8 - >str ZEROED? TTRUE
+   al block FIRST 2 * 16 ALLOC:RESIZE drop block = TTRUE
+   al block 16 FIRST ALLOC:RESIZE drop block = TTRUE
+   block 16 >str ALL-FF? TTRUE
+   block 16 + FIRST 16 - >str ZEROED? TTRUE
+   a MAPPED-NOW FIRST 3 * T=
+   a ARENA:RELEASE ;
+
+
+\ 26. A block alone grown past its mapping moves, its bytes kept and zero past
+\ them; its old mapping is unmapped though PEAK counted both.
+: LONE-MOVES ( -- )
+   s" lone moves" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: block:^ :}
+   block FIRST 8 + >str FILL-FF
+   block MAPPED:LIVE? TTRUE
+   al block FIRST 8 + FIRST 3 * ALLOC:RESIZE drop {: moved:^ :}
+   moved block <> TTRUE
+   block MAPPED:LIVE? TFALSE
+   moved FIRST 8 + >str ALL-FF? TTRUE
+   moved FIRST 8 + + FIRST 2 * 8 - >str ZEROED? TTRUE
+   a ARENA:PEAK FIRST 6 * T=
+   a MAPPED-NOW FIRST 4 * T=
+   a ARENA:RELEASE ;
+
+
+\ 27. ALLOC:FREE unmaps a block alone, older or newest, and drops its record:
+\ the one left keeps its bytes; a RESET takes off no freed block's bytes again.
+: LONE-FREES ( -- )
+   s" lone frees" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: low:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: mid:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: high:^ :}
+   low FIRST 8 + >str FILL-FF
+   mid MAPPED:LIVE? TTRUE
+   al mid ALLOC:FREE
+   mid MAPPED:LIVE? TFALSE
+   al high ALLOC:FREE
+   high MAPPED:LIVE? TFALSE
+   low FIRST 8 + >str ALL-FF? TTRUE
+   a MAPPED-NOW FIRST 3 * T=
+   a ARENA:RESET
+   a MAPPED-NOW FIRST T=
+   a ARENA:RELEASE ;
+
+
+\ 28. A CUT keeps a block alone made before its MARK and moved after it, with
+\ its bytes, and takes off no freed block's bytes again; RELEASE unmaps it.
+: LONE-CROSSES ( -- )
+   s" lone crosses" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: held:^ :}
+   al FIRST 8 + ALLOC:BYTES drop {: gone:^ :}
+   held FIRST 8 + >str FILL-FF
+   a ARENA:MARK {: mark:n :}
+   al held FIRST 8 + FIRST 3 * ALLOC:RESIZE drop {: moved:^ :}
+   al gone ALLOC:FREE
+   al FIRST 8 + ALLOC:BYTES drop {: late:^ :}
+   al late ALLOC:FREE
+   a mark ARENA:CUT
+   moved MAPPED:LIVE? TTRUE
+   moved FIRST 8 + >str ALL-FF? TTRUE
+   a MAPPED-NOW FIRST 4 * T=
+   a ARENA:RELEASE
+   moved MAPPED:LIVE? TFALSE ;
+
+
 \ MODEL's state: the arenas open, the pieces they hold and the marks saved,
 \ each stamped with the clock when it was made.
 STRUCTURE node DERIVE addr
@@ -1053,7 +1148,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
    new old <= if exit then
    q old + new old - 0 HOLDS? and ;
 
-\ A grown block is stamped as made now: a CUT below it undoes the growth.
+\ A grown block is stamped as made now, so a CUT below that drops it: the
+\ arena undoes the growth, or keeps a block alone whole, unchecked.
 : MOVED ( ^piece ^u8 n -- )
    {: r:^ q:^ new:n :}
    new r PIECE-LEN @ > if TICK r PIECE-BORN !  new r PIECE-MOST ! then
@@ -1072,7 +1168,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
    len new s" resize length" PROP:AGREE
    q old new r PIECE-FILL @ RESIZED? 0= if s" resize bytes" PROP:FAIL then
    q len j CHECK-PLACED
-   \ The old bytes stay until a CUT below the old stamp, moved or grown in place.
+   \ Old bytes stay until a CUT below the old stamp, moved or grown in place;
+   \ a moved block alone's are unmapped at once, which the bound still covers.
    new old > if p r PIECE-MOST @ 0 K-COPY k r PIECE-BORN @ ADD-PIECE then
    r q new MOVED ;
 
@@ -1271,7 +1368,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    CHECK-RUNS true ;
 
 
-\ 25. Random op lists, each checked against the model after every op.
+\ 29. Random op lists, each checked against the model after every op.
 : MODEL ( -- )
    s" model" T-LABEL
    ARENA:NEW dup ARENA:MARK HEAD !  ARENA:RELEASE
@@ -1286,7 +1383,8 @@ public
    MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
-   KID-INSIDE KID-TURNS KID-ZEROED KEPT-CHUNK MODEL T-REPORT ;
+   KID-INSIDE KID-TURNS KID-ZEROED KEPT-CHUNK LONE-GROWS LONE-MOVES LONE-FREES
+   LONE-CROSSES MODEL T-REPORT ;
 
 RUN
 
