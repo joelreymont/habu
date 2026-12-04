@@ -752,15 +752,14 @@ $2818 constant EXIT-HOOK-CELL
 $2840 constant EXIT-OWNER-CELL
 package BOOT
 private
-CAST: >PTR ( n -- ^n )
+CAST: >REGION ( n -- ^u8 )
 public
-\ The main region's EXIT-HOOK-CELL from any thread, the process's one vector.
-\ Main reads data-base: a cross build's host is not mapped at DATA-VA.
-: EXIT-VECTOR ( -- ^n )
-   data-base TASK-TCB-CELL + @ 0= if
-      data-base EXIT-HOOK-CELL + exit
-   then
-   DATA-VA EXIT-HOOK-CELL + >PTR ;
+\ Main's region from any thread; main reads data-base: a cross build's host is not mapped at DATA-VA.
+: MAIN-REGION ( -- ^u8 )
+   data-base TASK-TCB-CELL + @ 0= if data-base exit then
+   DATA-VA >REGION ;
+\ The main region's EXIT-HOOK-CELL, the process's one vector.
+: EXIT-VECTOR ( -- ^n ) MAIN-REGION EXIT-HOOK-CELL + cell-view ;
 ;package
 \ TOKBODY-CELL .. TOKVSP-CELL, TOKDEPTH-CELL and TOKRAW-CELL: the token-start
 \ mark, six cells. Before every token the interpret loop stores BODYLEN-CELL,

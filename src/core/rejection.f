@@ -170,16 +170,12 @@ public
 : DEST ( -- ^n ) DEST-OFF CELL-AT ;   \ 0 = stdout, 1 = TEXT (sig recording)
 : TEXT-LEN ( -- ^n ) TEXT-LEN-OFF CELL-AT ;
 private
-\ The main DATA from any thread; main reads data-base, since a cross build's host is not mapped at DATA-VA.
-\ No signature: the inferred row keeps data-base's kind, which JSON's flag needs.
-: MAIN-DATA
-   data-base TASK-TCB-CELL + @ 0= IF data-base EXIT THEN
-   data-base  DATA-VA data-base NULL-PTR - -  + ;
-: SENT-CELL ( -- ^n ) MAIN-DATA REJECTION-SENT-CELL + cell-view ;
+: SENT-CELL ( -- ^n ) BOOT:MAIN-REGION REJECTION-SENT-CELL + cell-view ;
 : TALLY-CELL ( -- ^n ) TALLY-OFF CELL-AT ;
 public
-\ The main DATA's REJECTION-JSON-CELL. No signature: `^n` would reject a stored flag.
-: JSON  MAIN-DATA REJECTION-JSON-CELL + ;
+\ The main region's REJECTION-JSON-CELL. No signature: callers store a flag and a
+\ number, which `^n` or `^bool` would reject; an address off NULL-PTR takes both.
+: JSON  NULL-PTR  BOOT:MAIN-REGION NULL-PTR -  REJECTION-JSON-CELL +  + ;
 \ QUIET counts nested quiet-check scopes.
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
 \ The error records KEEP ended outside QUIET, sent or captured, in this task.
