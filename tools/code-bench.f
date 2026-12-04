@@ -6,6 +6,10 @@
 \ compute run 0's value. `harness` is a benchmark of its own, a million
 \ iterations of a store, not the clock's cost: subtracting it erases the shorter
 \ kernels.
+\ `heap` times a 64-byte BLOCK-HEAP pair split off a region's free remainder,
+\ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
+\ between used blocks; the bar heap <= libc is judged on `heap`. The task rows
+\ run under the same plug, so a task with no heap of its own splits too.
 
 require src/lib/time-cpu.f
 require src/lib/array.f
@@ -43,12 +47,13 @@ $20 constant SP
 64 constant MOVE-REPS
 32 constant LINES-REPS
 1000000 constant HARNESS-REPS
-200000 constant HEAP-REPS           \ also each task's in the task rows
+200000 constant HEAP-REPS           \ heap-fit's too, and each task's
 100000 constant HEAP-1K-REPS
 500000 constant LIBC-REPS
 128 constant BATCHES                \ heap-across's, of BATCH blocks each
 
 64 constant SMALL-BYTES
+1024 constant PLUG-COUNT            \ small blocks that fill the load's holes
 1024 constant LARGE-BYTES
 4 constant TASKS-N
 1024 constant BATCH
@@ -72,11 +77,12 @@ variable DEC-K
 5 constant MOVE-ROW
 6 constant LINES-ROW
 7 constant HEAP-ROW
-8 constant HEAP-1K-ROW
-9 constant HEAP-TASK-ROW             \ one task alone, beside heap-tasks
-10 constant HEAP-TASKS-ROW           \ TASKS-N tasks at once, CPU summed
-11 constant HEAP-ACROSS-ROW
-12 constant LIBC-ROW
+8 constant HEAP-FIT-ROW
+9 constant HEAP-1K-ROW
+10 constant HEAP-TASK-ROW            \ one task alone, beside heap-tasks
+11 constant HEAP-TASKS-ROW           \ TASKS-N tasks at once, CPU summed
+12 constant HEAP-ACROSS-ROW
+13 constant LIBC-ROW
 \ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
 \ itself, so there the last row, libc's, is left out.
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-ROW 1 + constant ROWS [then]
@@ -100,6 +106,7 @@ variable READY                      \ tasks at the gate
 variable START                      \ nonzero once they all are
 TASKS-N TYPED-BUFFER SUMS n         \ each task's pair sum
 BATCH BANKS * TYPED-BUFFER HANDED ^u8 SCRATCH-ONLY
+PLUG-COUNT TYPED-BUFFER PLUGS ^u8 SCRATCH-ONLY
 TASK:SEMAPHORE FILLED               \ batches of HANDED the taker has filled
 TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
@@ -135,6 +142,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    row MOVE-ROW = if s" move" exit then
    row LINES-ROW = if s" lines" exit then
    row HEAP-ROW = if s" heap" exit then
+   row HEAP-FIT-ROW = if s" heap-fit" exit then
    row HEAP-1K-ROW = if s" heap-1k" exit then
    row HEAP-TASK-ROW = if s" heap-task" exit then
    row HEAP-TASKS-ROW = if s" heap-tasks" exit then
@@ -146,6 +154,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 \ other row reports microseconds per run.
 : UNIT ( n -- n ) {: row :}
    row HEAP-ROW = if HEAP-REPS exit then
+   row HEAP-FIT-ROW = if HEAP-REPS exit then
    row HEAP-1K-ROW = if HEAP-1K-REPS exit then
    row HEAP-TASK-ROW = if HEAP-REPS exit then
    row HEAP-TASKS-ROW = if HEAP-REPS TASKS-N * exit then
@@ -266,6 +275,24 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    0 reps 0 ?do
       len BLOCK-HEAP:TAKE TOUCH BLOCK-HEAP:FREE
    loop ;
+
+\ Holds PLUG-COUNT small blocks, which fill every hole a SMALL-BYTES take
+\ could land in, so the next take splits a region's free remainder.
+: PLUG ( -- )
+   PLUG-COUNT 0 ?do SMALL-BYTES BLOCK-HEAP:TAKE i PLUGS ! loop ;
+
+: UNPLUG ( -- )
+   PLUG-COUNT 0 ?do i PLUGS @ BLOCK-HEAP:FREE loop ;
+
+\ Takes three adjacent small blocks and frees the middle one, an exact-fit
+\ hole; answers the two used blocks around it.
+: OPEN-HOLE ( -- ^u8 ^u8 )
+   SMALL-BYTES BLOCK-HEAP:TAKE
+   SMALL-BYTES BLOCK-HEAP:TAKE
+   SMALL-BYTES BLOCK-HEAP:TAKE
+   swap BLOCK-HEAP:FREE ;
+
+: CLOSE-HOLE ( ^u8 ^u8 -- ) BLOCK-HEAP:FREE BLOCK-HEAP:FREE ;
 
 : B-HEAP ( -- ) SMALL-BYTES HEAP-REPS HEAP-PAIRS SINK ! ;
 
@@ -425,8 +452,16 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    TIME:THREAD-CPU-NS B-LINES TIME:THREAD-CPU-NS swap - LINES-ROW run SAMPLE !
    LINES-ROW run KEEP ;
 : TIME-HEAP ( n -- ) {: run :}
+   PLUG
    TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap - HEAP-ROW run SAMPLE !
+   UNPLUG
    HEAP-ROW run KEEP ;
+: TIME-HEAP-FIT ( n -- ) {: run :}
+   PLUG OPEN-HOLE
+   TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap -
+   HEAP-FIT-ROW run SAMPLE !
+   CLOSE-HOLE UNPLUG
+   HEAP-FIT-ROW run KEEP ;
 : TIME-HEAP-1K ( n -- ) {: run :}
    TIME:THREAD-CPU-NS B-HEAP-1K TIME:THREAD-CPU-NS swap -
    HEAP-1K-ROW run SAMPLE !
@@ -434,18 +469,20 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
 \ A task's sample is the thread CPU it answered, timed on its own thread.
 : TIME-HEAP-TASK ( n -- ) {: run :}
-   CLOSE-GATE
+   PLUG CLOSE-GATE
    0 WORKER-A START-PAIRS
    1 OPEN-GATE
    WORKER-A JOINED HEAP-TASK-ROW run SAMPLE !
+   UNPLUG
    0 SUMS @ SINK !
    HEAP-TASK-ROW run KEEP ;
 : TIME-HEAP-TASKS ( n -- ) {: run :}
-   CLOSE-GATE
+   PLUG CLOSE-GATE
    0 WORKER-A START-PAIRS  1 WORKER-B START-PAIRS
    2 WORKER-C START-PAIRS  3 WORKER-D START-PAIRS
    TASKS-N OPEN-GATE
    JOIN-ALL HEAP-TASKS-ROW run SAMPLE !
+   UNPLUG
    SUM-ALL SINK !
    HEAP-TASKS-ROW run KEEP ;
 : TIME-HEAP-ACROSS ( n -- ) {: run :}
@@ -493,6 +530,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
    run TIME-MOVE
    run TIME-LINES
    run TIME-HEAP
+   run TIME-HEAP-FIT
    run TIME-HEAP-1K
    run TIME-HEAP-TASK
    run TIME-HEAP-TASKS

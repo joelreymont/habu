@@ -64,10 +64,8 @@ SCRATCH-VARIABLE MUTEX
 : YES ( -- bool ) 0 0= ;
 : NO ( -- bool ) 0 0= 0= ;
 
-: LOG2 ( n -- n ) 0 swap begin 1 rshift dup 0 <> while swap 1+ swap repeat drop ;
-
-\ The lowest set bit of a nonzero n.
-: LOWEST ( n -- n ) 0 begin 2dup rshift 1 and 0= while 1+ repeat nip ;
+\ The highest set bit of a nonzero n.
+: LOG2 ( n -- n ) leading-zeros 63 swap - ;
 
 : SIZE-OF ( ^block -- n ) BLOCK-SIZE @ GRAIN negate and ;
 : FREE? ( ^block -- bool ) BLOCK-SIZE @ FREE-BIT and 0 <> ;
@@ -127,11 +125,13 @@ SCRATCH-VARIABLE MUTEX
 : FIND ( n -- ^block )
    CLASS-UP CLASS {: fl:n idx:n :}
    fl SL-MAPS @  -1 idx fl SL-COUNT * - lshift and {: here:n :}
-   here 0 <> if fl SL-COUNT * here LOWEST + HEADS @ exit then
+   here 0 <> if
+      fl SL-COUNT * here trailing-zeros + HEADS @ exit
+   then
    FL-MAP @  -1 fl 1+ lshift and {: above:n :}
    above 0= if NULL-PTR exit then
-   above LOWEST {: up:n :}
-   up SL-COUNT *  up SL-MAPS @ LOWEST + HEADS @ ;
+   above trailing-zeros {: up:n :}
+   up SL-COUNT *  up SL-MAPS @ trailing-zeros + HEADS @ ;
 
 
 : REGION-OF ( ^block -- n ) SIZE-OF HEAD 2 * + ;
