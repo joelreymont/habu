@@ -410,10 +410,14 @@ BEGIN
         ('1e-300','double','0'),('-1e-300','double','-0'),
         (repeat('9',400),'integer','INF'),('-' || repeat('9',400),'integer','-INF'),
         ('0.' || repeat('0',400) || '1','decimal','0'),('-0.' || repeat('0',400) || '1','decimal','-0'),
+        ('3.4028235677973362E38','double','3.4028235E38'),('-3.4028235677973366E38','double','-INF'),
+        ('1.7976931348623157E308','double','INF'),('-7.006492321624085E-46','double','-0'),
+        ('7.006492321624087E-46','double','1.0E-45'),('4.9E-324','double','0'),('-4.9E-324','double','-0'),
+        ('0','double','0'),('-0','double','-0'),('INF','double','INF'),('-INF','double','-INF'),('NaN','double','NaN'),
         ('3.4028235677973366e38','double','INF'),('7.00649232162408536e-46','double','0')) v(lexical,kind,expected)
         WHERE sparql.cast(x || 'float',sparql.term(lexical,'literal',x || kind))
               IS DISTINCT FROM sparql.term(expected,'literal',x || 'float'))
-       THEN RAISE EXCEPTION 'a cast out of a float''s range is INF, -INF or a signed zero'; END IF;
+       THEN RAISE EXCEPTION 'a cast to a float rounds to the nearest, past its range to INF, -INF or a signed zero'; END IF;
     IF EXISTS (SELECT FROM (SELECT sparql.term(repeat('9',400),'literal',x || 'integer')) v(term)
         WHERE sparql.equal(term,inf) IS DISTINCT FROM true OR sparql.relation('>',term,one) IS DISTINCT FROM true
            OR sparql.arithmetic('+',term,one) IS DISTINCT FROM inf)
@@ -511,4 +515,54 @@ BEGIN
           sparql.term('%01%7F%20aZ09-._~%21%2A%28%29%27%40%5B%60%7B%2F%C3%A9%F0%9D%84%9E')
        THEN RAISE EXCEPTION 'URI bytes'; END IF;
 END $$;
+DO $$
+DECLARE x text := 'http://www.w3.org/2001/XMLSchema#';
+BEGIN
+    IF EXISTS (SELECT FROM (VALUES
+        ('+','3.4028235E38','float','1.0141205E31','float',NULL),('+','3.4028235E38','float','5.0706024E30','float','3.4028235E38'),
+        ('-','-3.4028235E38','float','1.0141205E31','float',NULL),('*','3.4028235E38','float','2','float',NULL),
+        ('/','3.4028235E38','float','0.5','float',NULL),('*','2.646978E-23','float','2.646978E-23','float',NULL),
+        ('*','2.646978E-23','float','2.6469783E-23','float','1.0E-45'),('/','1.4E-45','float','2','float',NULL),
+        ('/','-1.4E-45','float','1.9999999','float','-1.0E-45'),('*','-0','float','3.4028235E38','float','-0'),
+        ('*','INF','float','1.4E-45','float','INF'),
+        ('+','1.7976931348623157E308','double','9.9792015476736E291','double',NULL),
+        ('+','1.7976931348623157E308','double','4.9896007738368E291','double','1.7976931348623157E308'),
+        ('-','-1.7976931348623157E308','double','9.9792015476736E291','double',NULL),
+        ('+','8.98846567431158E307','double','8.98846567431158E307','double',NULL),
+        ('+','4.9E-324','double','1.7976931348623157E308','double','1.7976931348623157E308'),
+        ('+','INF','double','1.7976931348623157E308','double','INF'),('+','NaN','double','1.7976931348623157E308','double','NaN'),
+        ('-','1.7976931348623157E308','double','1.7976931348623157E308','double','0'),
+        ('*','2.9968786083033525E146','double','5.998551726057595E161','double',NULL),
+        ('*','2','double','8.988465674311579E307','double','1.7976931348623157E308'),
+        ('*','-2.0000000000000004','double','8.988465674311579E307','double',NULL),
+        ('*','3.054936363499605E-151','double','8.08634922390439E-174','double',NULL),
+        ('*','3.054936363499605E-151','double','-8.086349223904392E-174','double','-5.0E-324'),
+        ('*','0','double','1.7976931348623157E308','double','0'),('*','-0','double','1E300','double','-0'),
+        ('*','INF','double','1E-300','double','INF'),('*','1E-300','double','1E-300','double',NULL),
+        ('/','1.7976931348623157E308','double','0.5','double',NULL),('/','4.9E-324','double','2','double',NULL),
+        ('/','4.9E-324','double','1.9999999999999998','double','5.0E-324'),('/','1.5E-323','double','2','double','1.0E-323'),
+        ('/','1E300','double','-INF','double','-0'),('/','1E-300','double','1E300','double',NULL),
+        ('*','3.4028235E38','float','1E300','double',NULL)) v(op,a,akind,b,bkind,expected)
+        WHERE sparql.arithmetic(op,sparql.term(a,'literal',x || akind),sparql.term(b,'literal',x || bkind))
+              IS DISTINCT FROM sparql.term(expected,'literal',x || CASE WHEN 'double' IN (akind,bkind) THEN 'double' ELSE 'float' END))
+       THEN RAISE EXCEPTION 'a floating result that rounds past the largest finite value or to zero is unbound'; END IF;
+    IF EXISTS (SELECT FROM (VALUES ('3E38','3E38','float',NULL),('3.4028235E38','5.0706024E30','float','3.4028235E38'),
+            ('3.4028235E38','1.0141205E31','float',NULL),('INF','3.4028235E38','float','INF'),('1E308','1E308','double',NULL),
+            ('1.7976931348623157E308','4.9896007738368E291','double','1.7976931348623157E308'),
+            ('1.7976931348623157E308','9.9792015476736E291','double',NULL),('-1.7976931348623157E308','-9.9792015476736E291','double',NULL),
+            ('INF','1.7976931348623157E308','double','INF'),('NaN','1E308','double','NaN'),('-INF','-1E308','double','-INF'),
+            ('NaN','3E38','float','NaN'),('-0','-0','float','0'),('-0','-0','double','0')) v(a,b,kind,expected)
+        WHERE (SELECT sparql.sum(t) FROM unnest(ARRAY[sparql.term(a,'literal',x || kind),sparql.term(b,'literal',x || kind)]) t)
+              IS DISTINCT FROM sparql.term(expected,'literal',x || kind))
+       THEN RAISE EXCEPTION 'a floating SUM past the largest finite value is unbound'; END IF;
+END $$;
+-- A forced parallel plan with no worker runs every call in the leader, where an
+-- EXCEPTION block's exit fails 25000 once the statement has written a row.
+SET LOCAL debug_parallel_query = on;
+SET LOCAL max_parallel_workers = 0;
+CREATE TEMP TABLE parallel_cast AS
+    SELECT sparql.cast('http://www.w3.org/2001/XMLSchema#integer',sparql.term(g::text)) FROM generate_series(1,3) g;
+CREATE TEMP TABLE parallel_arithmetic AS
+    SELECT sparql.float_arithmetic('*',sparql.term(g::text,'literal','http://www.w3.org/2001/XMLSchema#double'),
+                                   sparql.term('1E308','literal','http://www.w3.org/2001/XMLSchema#double')) FROM generate_series(1,3) g;
 ROLLBACK;

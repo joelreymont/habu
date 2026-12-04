@@ -8,8 +8,9 @@
 -- never by CASCADE: a host object that still uses one makes the install fail
 -- instead of vanishing with it.
 -- The IMMUTABLE SQL functions inline into the statement that calls them. So
--- their bodies call only immutable functions and are not STRICT, a NULL
--- argument giving NULL through a CASE.
+-- their bodies call only immutable functions and are not STRICT: PostgreSQL
+-- inlines a STRICT function only when its body is strict, and CASE, AND and OR
+-- are not.
 DO $$
 DECLARE names text;
 BEGIN
@@ -298,6 +299,23 @@ BEGIN
     RETURN sparql.term(lexical,'literal',iri);
 END $$;
 
+-- 2^128-2^103 rounds up to infinity, 2^-150 down to zero; DBL_MAX leaves out
+-- the infinities and NaN, sorted above them.
+CREATE FUNCTION sparql.real_raises(d double precision) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT abs(d) BETWEEN 3.4028235677973366e38 AND 1.7976931348623157e308
+           OR d<>0 AND abs(d)<=power(2::double precision,-150)
+$$;
+
+-- Below 2^970 one operand cannot carry the other past DBL_MAX; above it the
+-- halves are exact and their sum, which cannot overflow, rounds alike.
+CREATE FUNCTION sparql.double_sum_raises(a double precision,b double precision) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE WHEN abs(a) BETWEEN power(2::double precision,970) AND 1.7976931348623157e308
+                 AND abs(b) BETWEEN power(2::double precision,970) AND 1.7976931348623157e308
+                THEN abs(a*0.5+b*0.5)>=power(2::double precision,1023) ELSE false END
+$$;
+
 -- Promote native floating inputs without losing signed zero or float precision.
 -- A number past the width's range is an infinity or a zero of its sign; a
 -- numeric casts through its text, which pg_input_is_valid tests.
@@ -309,12 +327,10 @@ BEGIN
     IF source IN ('float','double') THEN
         result := sparql.float_value(term->>'value',source);
         IF source='float' OR kind<>'float' THEN RETURN CASE kind WHEN 'float' THEN result::real WHEN 'double' THEN result END; END IF;
-        BEGIN
-            RETURN result::real;
-        EXCEPTION WHEN numeric_value_out_of_range THEN
-            RETURN sign(sparql.numeric(term))::double precision
-                 * CASE WHEN abs(sparql.numeric(term))<1 THEN 0::double precision ELSE 'Infinity' END;
-        END;
+        IF sparql.real_raises(result) THEN
+            RETURN sign(result)*CASE WHEN abs(result)<1 THEN 0::double precision ELSE 'Infinity' END;
+        END IF;
+        RETURN result::real;
     END IF;
     value := sparql.numeric(term);
     IF (CASE kind WHEN 'float' THEN pg_input_is_valid(value::text,'real')
@@ -473,6 +489,7 @@ END $$;
 CREATE FUNCTION sparql.float_arithmetic(op text,a jsonb,b jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET extra_float_digits=3 AS $$
 DECLARE kind text; af double precision; bf double precision; result double precision;
+    bits bigint; am numeric; bm numeric; top numeric; bottom numeric; shift integer;
 BEGIN
     IF op IN ('u+','u-') THEN
         kind := sparql.numeric_kind(b->>'datatype');
@@ -489,13 +506,38 @@ BEGIN
             WHEN (get_byte(float8send(af),0)&128)<>(get_byte(float8send(bf),0)&128) THEN '-Infinity'
             ELSE 'Infinity' END::double precision;
     ELSIF kind='float' THEN
-        result := (CASE op WHEN '+' THEN af::real+bf::real WHEN '-' THEN af::real-bf::real
-                           WHEN '*' THEN af::real*bf::real WHEN '/' THEN af::real/bf::real END)::text::double precision;
-    ELSE
+        -- Two reals' result rounded once to double and again to real is the
+        -- real op's own (53 >= 2*24+2), and raises where the real op does.
         result := CASE op WHEN '+' THEN af+bf WHEN '-' THEN af-bf WHEN '*' THEN af*bf WHEN '/' THEN af/bf END;
+        IF sparql.real_raises(result) THEN RETURN NULL; END IF;
+        result := (result::real)::text::double precision;
+    ELSIF op IN ('+','-') THEN
+        IF sparql.double_sum_raises(af,CASE op WHEN '+' THEN bf ELSE -bf END) THEN RETURN NULL; END IF;
+        result := CASE op WHEN '+' THEN af+bf ELSE af-bf END;
+    ELSE
+        IF NOT (abs(af) BETWEEN power(2::double precision,-500) AND power(2::double precision,500)
+                AND abs(bf) BETWEEN power(2::double precision,-500) AND power(2::double precision,500))
+           AND abs(af) BETWEEN 5e-324 AND 1.7976931348623157e308 AND abs(bf) BETWEEN 5e-324 AND 1.7976931348623157e308 THEN
+            -- The exact result is top/bottom*2^shift, from the IEEE fields of |af| and
+            -- |bf|; it rounds past DBL_MAX from (2^54-1)*2^970 up, to zero from 2^-1075 down.
+            bits := ('x' || encode(float8send(abs(af)),'hex'))::bit(64)::bigint;
+            am := (bits&4503599627370495) + CASE WHEN bits>>52>0 THEN 4503599627370496 ELSE 0 END;
+            shift := greatest(bits>>52,1)-1075;
+            bits := ('x' || encode(float8send(abs(bf)),'hex'))::bit(64)::bigint;
+            bm := (bits&4503599627370495) + CASE WHEN bits>>52>0 THEN 4503599627370496 ELSE 0 END;
+            IF op='*' THEN
+                top := am*bm; bottom := 1; shift := shift+greatest(bits>>52,1)-1075;
+            ELSE
+                top := am; bottom := bm; shift := shift-greatest(bits>>52,1)+1075;
+            END IF;
+            IF top*power(2::numeric,greatest(shift-970,0)) >= (power(2::numeric,54)-1)*bottom*power(2::numeric,greatest(970-shift,0))
+               OR top*power(2::numeric,greatest(shift+1075,0)) <= bottom*power(2::numeric,greatest(-1075-shift,0)) THEN
+                RETURN NULL;
+            END IF;
+        END IF;
+        result := CASE op WHEN '*' THEN af*bf ELSE af/bf END;
     END IF;
     RETURN sparql.term(sparql.format_double(result),'literal','http://www.w3.org/2001/XMLSchema#' || kind);
-EXCEPTION WHEN numeric_value_out_of_range THEN RETURN NULL;
 END $$;
 
 -- No result of two exact operands is past a numeric's range: sparql.numeric
@@ -598,7 +640,6 @@ BEGIN
     result:=sparql.number(n,datatype);
     n:=sparql.numeric(result);
     RETURN CASE WHEN n IS NOT NULL THEN sparql.number(n,datatype) END;
-EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN RETURN NULL;
 END $$;
 
 -- RFC 3986 section 5.2, including dot segments, query and fragment merging.
@@ -1342,14 +1383,16 @@ BEGIN
     END IF;
     value := sparql.floating(term,next);
     IF walk.sum IS NULL OR value IS NULL THEN walk.failed := true; RETURN walk; END IF;
+    -- Below 1e37 no sum raises, and this test is cheaper than the exact ones.
     IF abs(walk.sum)<1e37 AND abs(value)<1e37 THEN
         walk.sum := CASE next WHEN 'float' THEN walk.sum::real+value::real ELSE walk.sum+value END;
+    ELSIF next='float' THEN
+        value := walk.sum+value;
+        IF sparql.real_raises(value) THEN walk.failed := true; ELSE walk.sum := value::real; END IF;
+    ELSIF sparql.double_sum_raises(walk.sum,value) THEN
+        walk.failed := true;
     ELSE
-        BEGIN
-            walk.sum := CASE next WHEN 'float' THEN walk.sum::real+value::real ELSE walk.sum+value END;
-        EXCEPTION WHEN numeric_value_out_of_range THEN
-            walk.failed := true;
-        END;
+        walk.sum := walk.sum+value;
     END IF;
     walk.kind := next;
     RETURN walk;
