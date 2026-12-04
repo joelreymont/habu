@@ -247,11 +247,8 @@ CELL 4 * constant DIAG-BYTES
    colon s" : " X64CODE:DATA-AFTER
    done X64CODE:LBL, ;
 
-\ (GENIO-OUT) ( rdi = device index, rsi = span, rdx = length ): the output
-\ funnel's device arm at X64RT's LGENIOOUT, the twin of habu2.f EMIT-GENIO-OUT.
-\ It writes fd 1 while GENIO-ABI:BUSY-CELL is set; otherwise it calls the xt in
-\ WRITE-CELL with the funnel busy, so a device's own output reaches fd 1.
-\ Registered as an engine helper, as EMIT-GENIO-OUT registers the ARM64 arm.
+\ (GENIO-OUT) ( rdi = device row, rsi = span, rdx = length ): a busy funnel
+\ writes fd 1, so a device's own output reaches the terminal.
 : GENIO-HELPER, ( -- )
    LGENIOOUT @ >LABEL {: start:label :}
    X64CODE:LBL X64CODE:LBL {: term:label end:label :}

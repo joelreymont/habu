@@ -622,28 +622,46 @@ handing out generation 1 again.
 ## GenioRows
 
 `GenioRows.tla` models GENIO's device rows (`src/lib/genio-core.f`), kept in
-chunks that are only ever linked, with no device count, as tasks open, route,
-write to and close devices. DEVICE claims a FREE row by atomic-cas
-(CLAIM-ROW), linking a chunk of FREE rows when it finds none, fills it and
-stores LIVE. CLOSE checks its handle (ROW), claims the row by atomic-cas of
+chunks that are only ever linked, each twice the rows of the one before,
+with no device count, as tasks open, route,
+write to and close devices. DEVICE claims a row (CLAIM-ROW) by popping the
+free stack, or with the stack empty by taking the next row never claimed and
+linking its chunk, fills it and stores LIVE. A pop reads the head, then the
+top row's next, then atomic-cas's the head to that next; a push reads the
+head, stores its top as the row's next and atomic-cas's the head to the row;
+each adds one to the head's count, modulo TagMod, the code's 2^32, so a pop
+whose top was popped and pushed again since its read loses. CLOSE checks its
+handle (ROW), claims the row by atomic-cas of
 LIVE to CLOSING (CLAIM-CLOSE), and RETIRE-ROW clears the closing task's
 routing cells when they name the row, adds one to the row's generation and
-then stores FREE. OUTPUT! checks its handle and stores the row's write
+pushes the row. A handle holds the generation modulo GenMod, the code's 2^32,
+and a row whose next generation would reach GenMod is never pushed, so no two
+fills of a row share a handle's generation. The code stores only LIVE and
+CLOSING; CLAIMING, FREE and RETIRED are the model's names for a row taken but
+not yet filled, released, and spent. OUTPUT! checks its handle and stores the row's write
 handler and the row in the task's WRITE-CELL and OUT-CELL, and the output
 funnel calls WRITE-CELL. It proves that a CLAIMING or LIVE row belongs to
 one open and no other row to any (OneOpen); that a handle OPEN? passes names
 the open that holds its row (OpenNamesOpen); that a task with a device routed
 holds its write handler, so the funnel needs no fallback (RoutedHasHandler);
-and that rows are only ever added, a chunk's rows FREE until it is linked
-(RowsAdded, UnlinkedFree). WriteLive, that a write calls only a LIVE row's
+that rows are only ever added, a chunk's rows FREE until it is linked
+(RowsAdded, UnlinkedFree); that no row on the stack is CLAIMING or LIVE
+(StackFree); and that every row taken and FREE is on the stack or in a
+release that has not pushed it, so no claim passes a FREE row over
+(FreeKept). WriteLive, that a write calls only a LIVE row's
 handler in the generation the task routed to, does not hold: a task routed to
 a device another task closes keeps calling the closed row's handler, since
 RETIRE-ROW clears only the closing task's cells and the funnel has no
 generation. `GenioRows.cfg` leaves it out until that is fixed. A device's own
-operations, input routing and the terminal are left out. The bounds are two
-tasks, two chunks of two rows and two claims of each row, a row closed and
-claimed again, which every property's race needs: 4,083,906 distinct states,
-the tasks taken as symmetric.
+operations, input routing and the terminal are left out, and so are a
+build's rows, which a built program's rows start past:
+`test/fixtures/file-objects/kept-genio.f` tests them. The bounds are
+three tasks, two chunks, of one row and of two, and four claims in all, two
+tasks' opens each closed and claimed again, which every property's race
+needs; GenMod 3, below the claims, so a row's claims reach it, and above 2,
+so a row pops, is pushed again and is still taken; and TagMod 9, above every
+pop and push the claims allow: 20,701,640 distinct states, the tasks taken as
+symmetric.
 
 Check it from the repository root:
 
@@ -653,10 +671,15 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/GenioRows.cfg spec/GenioRows.
 
 A pass ends "Model checking completed. No error has been found."
 
-One mutant, a copy of `GenioRows.tla` whose RETIRE-ROW stores FREE before it
-adds one to the generation, must fail: it violates OpenNamesOpen, the row
-claimed and filled again in the old generation, which the closed open's
-handle then passes.
+Three mutants, each a copy of `GenioRows.tla` with one change, must fail: a
+release that keeps the row's generation, not the next, violates
+OpenNamesOpen, the row filled again in the old generation, which the closed
+open's handle then passes; a release that wraps the generation to 0 at
+GenMod and pushes the row, not retiring it, violates OpenNamesOpen, the
+row's fill in generation 0 passing the handle of its first, closed open; a
+pop and a push that keep the head's count violate FreeKept, a pop whose top
+was popped and pushed again since its read taking the next it read and
+losing the row pushed below.
 
 ## GatePool
 

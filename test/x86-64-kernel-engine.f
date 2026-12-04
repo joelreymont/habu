@@ -195,9 +195,8 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
 : BRACKET, ( -- label )
    [: [char] [ EMIT,  s" type" ROW  [char] ] EMIT, ;] X64HARNESS:ROUTINE, ;
 
-\ Device 1 brackets the first three and leaves the funnel idle and the caller's
-\ active device as they were; the terminal index and a busy funnel each write
-\ straight to fd 1 with the handler still in WRITE-CELL.
+\ Device 1 brackets the first three and leaves the busy and active cells as they
+\ were; row 0 and a busy funnel write fd 1 with the handler still in WRITE-CELL.
 : BUILD-GENIO ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
    s\" [hi][42\n][Z]tb" X64HARNESS:EXPECT-OUT

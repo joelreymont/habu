@@ -896,7 +896,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    CMD:RESET
    L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
-   s" a device a file kept is rejected in the program" LABEL  CMD:OUT$ s\" genio rejected\n" T$= ;
+   s" a kept terminal closes and kept devices are rejected in the program" LABEL
+   CMD:OUT$ s\" terminal kept\ngenio rejected\ngenio rejected\n" T$= ;
 
 \ L's program, run in its own process: the boundary under test is the written file. The label
 \ holds when its stdout is the wanted text.

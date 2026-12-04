@@ -262,14 +262,8 @@ package ENGINE-EMIT
 
 private
 
-\ (GENIO-OUT): the device half of the output funnel, reached when the task's
-\ output device index is non-zero (x0 = index, x1 = span address, x2 = length).
-\ It is an engine helper: prim bodies reach it by direct BL. It calls the
-\ handler in WRITE-CELL with ACTIVE-CELL holding the device, so a write shared
-\ by several devices finds its own; the caller's value is restored from the
-\ frame. It writes fd 1 when the re-entrancy guard is set. A device reports a
-\ failure by latching it for its next checked operation; a throw out of its
-\ write is caught with the device state its catch saved.
+\ (GENIO-OUT) ( x0 = device row, x1 = span address, x2 = length ): a busy funnel
+\ writes fd 1. A throw out of the write is restored by its catch frame, not here.
 : EMIT-GENIO-OUT ( -- )
    LBL LBL LBL {: term:label done:label end:label :}
    s" (GENIO-OUT)" LGENIOOUT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER

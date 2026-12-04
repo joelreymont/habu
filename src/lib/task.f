@@ -1097,10 +1097,8 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ at the region's zero reads the engine's and loses argument 0.
    data-base reg APP-ENTRY:XT-CELL TASK-COPY-CELL
    data-base reg POLICY-ABI:KEYWORD-CELL TASK-COPY-CELL
-   \ A task starts on its creator's I/O devices. The cells hold device
-   \ indices and a code address, so copying them into a fresh region needs no
-   \ relocation. The funnel's re-entrancy guard and the active-device cell start
-   \ clear: the new task is not inside an operation.
+   \ A task starts on its creator's devices; row indices and a code address need
+   \ no relocation. It is inside no operation: the guard and active cell start 0.
    data-base reg GENIO-ABI:OUT-CELL TASK-COPY-CELL
    data-base reg GENIO-ABI:IN-CELL TASK-COPY-CELL
    data-base reg GENIO-ABI:WRITE-CELL TASK-COPY-CELL

@@ -363,26 +363,15 @@ $680 constant FD-PTR-CELL
 ;package
 
 
-\ GENIO-ABI: the routing cells of the generic I/O layer that engine code reads;
-\ everything else about a device is library storage. The cells are per task.
-\ OUT-CELL and IN-CELL hold a device row index, never an address: 0 is the
-\ built-in terminal.
-\ WRITE-CELL holds the write handler of the task's current output device, or 0,
-\ stored undeclared, so a build's image never holds one.
-\ BUSY-CELL stops re-entry: a device write may reach `type`, and while one runs
-\ the funnel takes the terminal path.
-\ ACTIVE-CELL names the device an operation runs for: devices share their eight
-\ quotations and a quotation cannot capture a local. The funnel
-\ publishes it around the write, genio-core.f around every other operation.
-\ The band is $600..$628 of the header hole below BODY-TEXT:BASE-CELL, below $7FF8
-\ (the funnel's first instruction is `DATA <off> LDR`) and below DATA-START.
+\ GENIO-ABI: the generic I/O layer's per-task cells engine code reads, below
+\ $7FF8 (the funnel's first instruction is `DATA <off> LDR`) and DATA-START.
 package GENIO-ABI
 public
-$600 constant OUT-CELL
-$608 constant IN-CELL
+$600 constant OUT-CELL             \ output device row, 0 = the built-in terminal
+$608 constant IN-CELL              \ input device row, 0 = the built-in terminal
 $610 constant BUSY-CELL            \ output-funnel re-entrancy guard (0 = idle)
 $618 constant ACTIVE-CELL          \ device index an operation is running for (0 = none)
-$620 constant WRITE-CELL
+$620 constant WRITE-CELL           \ OUT-CELL's write handler, stored undeclared: no image holds one
 WRITE-CELL 8 + constant END
 ;package
 

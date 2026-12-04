@@ -8,6 +8,8 @@
 \ caller's device and a device it opened took that row.
 \ A task whose region was made before a device opened sends `type` to that
 \ device once it selects it.
+\ Three tasks each open two devices and close both 1,000,000 times while the
+\ main task holds three; the next open takes one of the first nine rows.
 \ One task opens 300 devices, types to each and closes each; a device opened
 \ after takes a row one of them held, and the old handle is stale.
 \ The REPL reads the current input device's lines, an empty one and one a word
@@ -56,7 +58,7 @@ variable SINK-DEV
 variable FAULTY-DEV
 variable CALLER-DEV
 variable REUSE-DEV
-300 constant MANY-N                    \ past 255, a row index a byte cannot hold
+300 constant MANY-N                    \ more rows than one chunk holds
 MANY-N TYPED-BUFFER MANY n
 variable MANY-OPENED
 variable MANY-WRITES
@@ -213,7 +215,46 @@ TASK:MIN-STACK TASK:TASK WRITER
    SINK-DEV @ GENIO:>DEVICE GENIO:CLOSE
    SINK SINK-N @ >str s" w" T$= ;
 
-\ ---- devices past a byte's row count -----------------------------------------
+\ ---- rows released while other tasks claim ---------------------------------
+\ It runs before any other device opens, so its first device's row is the
+\ process's first.
+1000000 constant CHURN-ROUNDS
+TASK:MIN-STACK TASK:TASK CHURN-A
+TASK:MIN-STACK TASK:TASK CHURN-B
+TASK:MIN-STACK TASK:TASK CHURN-C
+
+: QUIET ( -- GENIO:device )
+   [: NO-WRITE ;] OUT-DEVICE ;
+
+: CHURN-BODY ( -- )
+   CHURN-ROUNDS 0 ?do QUIET QUIET GENIO:CLOSE GENIO:CLOSE loop
+   0 TASK:RETURN ;
+
+: CHURN-JOIN ( ^n -- )
+   TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH ;
+
+\ A handle's low 32 bits are its row.
+: ROW-OF ( GENIO:device -- n )
+   GENIO:DEVICE>N $FFFFFFFF and ;
+
+: T-CHURN ( -- )
+   s" an open after tasks churned rows takes one of the first nine"
+   T-LABEL
+   QUIET QUIET QUIET {: d1:GENIO:device d2:GENIO:device d3:GENIO:device :}
+   ['] CHURN-BODY CHURN-A TASK:ACTIVATE
+   ['] CHURN-BODY CHURN-B TASK:ACTIVATE
+   ['] CHURN-BODY CHURN-C TASK:ACTIVATE
+   CHURN-A CHURN-JOIN  CHURN-B CHURN-JOIN  CHURN-C CHURN-JOIN
+   QUIET {: next:GENIO:device :}
+   next ROW-OF d1 ROW-OF - {: offset:n :}
+   \ The offset, or 8 when it is more, so a failure prints it.
+   offset dup 8 min T=
+   d1 GENIO:CLOSE  d2 GENIO:CLOSE  d3 GENIO:CLOSE  next GENIO:CLOSE ;
+
+\ ---- more devices than one chunk's rows -------------------------------------
 \ Device i's state is i, and its write adds the state of the device it runs for.
 : MANY-WRITE ( str -- ) {: s:str :}
    MANY-WRITES @ 1+ MANY-WRITES !
@@ -243,9 +284,9 @@ TASK:MIN-STACK TASK:TASK WRITER
    MANY-SUM @ MANY-N dup 1- * 2 / T=
    s" a device opened after them takes a row one held, and its old handle is stale" T-LABEL
    [: NO-WRITE ;] OUT-DEVICE GENIO:DEVICE>N {: fresh:n :}
-   0 MANY @ {: old:n :}
-   \ A handle's low 32 bits are its row.
-   fresh $FFFFFFFF and old $FFFFFFFF and T=
+   \ The row released last is the first a claim takes again.
+   MANY-N 1- MANY @ {: old:n :}
+   fresh GENIO:>DEVICE ROW-OF  old GENIO:>DEVICE ROW-OF T=
    [: old GENIO:>DEVICE GENIO:CLOSE ;] catch GENIO:E-STATE T=
    [: fresh GENIO:>DEVICE GENIO:CLOSE ;] catch 0 T= ;
 
@@ -306,6 +347,7 @@ public
 
 : GENIO-TEST-RUN ( -- )
    T-RESET
+   T-CHURN
    PUT-ALL
    OPEN-SRC
    LONG-LEN CH-A s" READ-LINE answers a 1000-byte line whole" T-LINE
