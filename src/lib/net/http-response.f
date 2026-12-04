@@ -1,4 +1,4 @@
-\ http-response.f - the response a handler builds in its worker's slot: a
+\ http-response.f - the response a handler builds in its worker's record: a
 \ status, header lines, a borrowed body span, and the error answer every
 \ rejection shares, rendered by the one hook ON-ERROR installs
 \ (src/lib/net/http.f).
@@ -22,64 +22,61 @@ $2D constant DASH-BYTE
 $30 constant ZERO-BYTE
 1000 constant MS-PER-S
 
-MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
+: OUT+ ( str ^conn -- ) {: src:str rec:^conn :}
+   src STR:DATA src STR:LEN BUF:N>BLEN rec OUT-BUF BUF:APPEND-SPAN ;
 
 
-: OUT+ ( str n -- ) {: src:str idx:n :}
-   src STR:DATA src STR:LEN BUF:N>BLEN idx OUT-BUF BUF:APPEND-SPAN ;
+: OUT+C ( n ^conn -- ) {: byte:n rec:^conn :}
+   byte rec OUT-BUF BUF:APPEND-BYTE ;
 
 
-: OUT+C ( n n -- ) {: byte:n idx:n :}
-   byte idx OUT-BUF BUF:APPEND-BYTE ;
+: HDR+ ( str ^conn -- ) {: src:str rec:^conn :}
+   src STR:DATA src STR:LEN BUF:N>BLEN rec HDR-BUF BUF:APPEND-SPAN ;
 
 
-: HDR+ ( str n -- ) {: src:str idx:n :}
-   src STR:DATA src STR:LEN BUF:N>BLEN idx HDR-BUF BUF:APPEND-SPAN ;
+: HDR+C ( n ^conn -- ) {: byte:n rec:^conn :}
+   byte rec HDR-BUF BUF:APPEND-BYTE ;
 
 
-: HDR+C ( n n -- ) {: byte:n idx:n :}
-   byte idx HDR-BUF BUF:APPEND-BYTE ;
+: CRLF+ ( ^conn -- ) {: rec:^conn :}
+   CR rec OUT+C
+   LF rec OUT+C ;
 
 
-: CRLF+ ( n -- ) {: idx:n :}
-   CR idx OUT+C
-   LF idx OUT+C ;
-
-
-: NUM-DIGITS ( n n n -- n ) {: value:n idx:n at:n :}
-   value DECIMAL >= if value DECIMAL / idx at RECURSE else at then {: next:n :}
-   value DECIMAL mod ZERO-BYTE + idx NUM-BUF next SPAN:U8!
+: NUM-DIGITS ( n ^conn n -- n ) {: value:n rec:^conn at:n :}
+   value DECIMAL >= if value DECIMAL / rec at RECURSE else at then {: next:n :}
+   value DECIMAL mod ZERO-BYTE + rec NUM-BUF next SPAN:U8!
    next 1+ ;
 
 
-\ One nonnegative number as text in the slot's number scratch, which the next
-\ number in the same slot overwrites.
-: NUM$ ( n n -- str ) {: value:n idx:n :}
+\ One nonnegative number as text in the record's number scratch, which the
+\ next number in the same record overwrites.
+: NUM$ ( n ^conn -- str ) {: value:n rec:^conn :}
    value 0 < if E-CAPACITY throw then
-   value idx 0 NUM-DIGITS {: len:n :}
-   idx NUM-BUF len SPAN:TAKE SPAN:$ ;
+   value rec 0 NUM-DIGITS {: len:n :}
+   rec NUM-BUF len SPAN:TAKE SPAN:$ ;
 
 
-: ID+C ( n n -- ) {: byte:n idx:n :}
-   byte idx ID-BUF idx ID-U@ SPAN:U8!
-   idx ID-U@ 1+ idx ID-U! ;
+: ID+C ( n ^conn -- ) {: byte:n rec:^conn :}
+   byte rec ID-BUF rec ID-U@ SPAN:U8!
+   rec ID-U@ 1+ rec ID-U! ;
 
 
-: ID+ ( str n -- ) {: src:str idx:n :}
-   src idx ID-BUF idx ID-U@ SPAN:SKIP SPAN:COPY
-   idx ID-U@ src STR:LEN + idx ID-U! ;
+: ID+ ( str ^conn -- ) {: src:str rec:^conn :}
+   src rec ID-BUF rec ID-U@ SPAN:SKIP SPAN:COPY
+   rec ID-U@ src STR:LEN + rec ID-U! ;
 
 
 \ The identity one request is reported under: the worker that served it and how
 \ many requests that worker has served, which no two live requests share.
-: MAKE-ID ( n -- ) {: idx:n :}
-   mono-ns idx START-NS!
-   construct access unanswered idx ACCESS-STATE!
-   0 idx ID-U!
-   s" r" idx ID+
-   idx idx NUM$ idx ID+
-   DASH-BYTE idx ID+C
-   idx NEXT-SEQ idx NUM$ idx ID+ ;
+: MAKE-ID ( ^conn -- ) {: rec:^conn :}
+   mono-ns rec START-NS!
+   construct access unanswered rec ACCESS-STATE!
+   0 rec ID-U!
+   s" r" rec ID+
+   rec CONN-IDX @ rec NUM$ rec ID+
+   DASH-BYTE rec ID+C
+   rec NEXT-SEQ rec NUM$ rec ID+ ;
 
 
 \ The reason phrase of each code in IANA's HTTP status code registry. An
@@ -150,25 +147,25 @@ MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
    endcase ;
 
 
-: STATUS-LINE ( n -- ) {: idx:n :}
-   s" HTTP/1.1 " idx OUT+
-   idx SLOT-STATUS@ idx NUM$ idx OUT+
-   SP idx OUT+C
-   idx SLOT-STATUS@ REASON$ idx OUT+
-   idx CRLF+ ;
+: STATUS-LINE ( ^conn -- ) {: rec:^conn :}
+   s" HTTP/1.1 " rec OUT+
+   rec SLOT-STATUS@ rec NUM$ rec OUT+
+   SP rec OUT+C
+   rec SLOT-STATUS@ REASON$ rec OUT+
+   rec CRLF+ ;
 
 
 \ A kept answer states the idle deadline in whole seconds, rounded down, so a
 \ client that honours Keep-Alive retires the connection before the server
 \ closes it.
-: CONNECTION-HEADER ( n -- ) {: idx:n :}
-   s" Connection: " idx OUT+
-   idx KEEP-ALIVE@ 0= if s" close" idx OUT+ idx CRLF+ exit then
-   s" keep-alive" idx OUT+
-   idx CRLF+
-   s" Keep-Alive: timeout=" idx OUT+
-   IDLE-MS @ MS-PER-S / idx NUM$ idx OUT+
-   idx CRLF+ ;
+: CONNECTION-HEADER ( ^conn -- ) {: rec:^conn :}
+   s" Connection: " rec OUT+
+   rec KEEP-ALIVE@ 0= if s" close" rec OUT+ rec CRLF+ exit then
+   s" keep-alive" rec OUT+
+   rec CRLF+
+   s" Keep-Alive: timeout=" rec OUT+
+   IDLE-MS @ MS-PER-S / rec NUM$ rec OUT+
+   rec CRLF+ ;
 
 
 \ A 304 carries no body and no length: the cached representation supplies both.
@@ -178,14 +175,14 @@ MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
    status 304 = ;
 
 
-: LENGTH-HEADER ( n -- ) {: idx:n :}
-   idx SLOT-STATUS@ BODYLESS? if exit then
-   s" Content-Length: " idx OUT+
-   idx BODY-LEN@ idx NUM$ idx OUT+
-   idx CRLF+ ;
+: LENGTH-HEADER ( ^conn -- ) {: rec:^conn :}
+   rec SLOT-STATUS@ BODYLESS? if exit then
+   s" Content-Length: " rec OUT+
+   rec BODY-LEN@ rec NUM$ rec OUT+
+   rec CRLF+ ;
 
 
-\ The Request-Id line, written through the quotation: a slot's answer and a
+\ The Request-Id line, written through the quotation: a record's answer and a
 \ taken connection's build their heads in different buffers.
 : ID-LINE ( str [ str -- ] -- ) {: id:str put :}
    s" Request-Id: " put execute
@@ -193,114 +190,113 @@ MAX-WORKERS TYPED-BUFFER JSON-W JSON:writer SCRATCH-ONLY
    s\" \r\n" put execute ;
 
 
-: HEAD-BYTES ( n -- ) {: idx:n :}
-   idx OUT-BUF BUF:CLEAR
-   idx STATUS-LINE
-   idx HDR-BUF BUF$ idx OUT+
-   idx SLOT-ID$ [: idx OUT+ ;] ID-LINE
-   idx CONNECTION-HEADER
-   idx LENGTH-HEADER
-   idx CRLF+ ;
+: HEAD-BYTES ( ^conn -- ) {: rec:^conn :}
+   rec OUT-BUF BUF:CLEAR
+   rec STATUS-LINE
+   rec HDR-BUF BUF$ rec OUT+
+   rec SLOT-ID$ [: rec OUT+ ;] ID-LINE
+   rec CONNECTION-HEADER
+   rec LENGTH-HEADER
+   rec CRLF+ ;
 
 
 \ An answer sent as its head alone: a bodyless status, or HEAD, which has the
 \ same length as GET.
-: NO-BODY? ( n -- bool ) {: idx:n :}
-   idx SLOT-STATUS@ BODYLESS? if true exit then
-   idx SLOT-METHOD$ s" HEAD" STR:= ;
+: NO-BODY? ( ^conn -- bool ) {: rec:^conn :}
+   rec SLOT-STATUS@ BODYLESS? if true exit then
+   rec SLOT-METHOD$ s" HEAD" STR:= ;
 
 
 : SEND ( TCP4:connection response -- bool ) {: conn:TCP4:connection subject:response :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   idx HEAD-BYTES
-   conn idx OUT-BUF BUF$ WRITE-SPAN 0= if false exit then
-   idx NO-BODY? if true exit then
-   conn idx BODY-PTR@ idx BODY-LEN@ >str WRITE-SPAN ;
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec HEAD-BYTES
+   conn rec OUT-BUF BUF$ WRITE-SPAN 0= if false exit then
+   rec NO-BODY? if true exit then
+   conn rec BODY-PTR@ rec BODY-LEN@ >str WRITE-SPAN ;
 
 
-\ The slot's writer over the slot's JSON vector, empty and ready to be chained.
-\ Each worker holds its own writer and vector (src/lib/json/write.f keeps no
+\ The record's writer over the record's JSON vector, empty and ready to be
+\ chained. Each worker holds its own writer and vector (src/lib/json/write.f keeps no
 \ state), so two workers write JSON at once without a lock between them.
 \ The writer may move the bytes a previous body borrowed, so that body goes
 \ first: a body that does not finish leaves none.
-: OPEN-JSON ( n -- ) {: idx:n :}
-   idx DROP-BODY
-   idx JSON-W idx JSON-OUT @ JSON:OPEN drop ;
+: OPEN-JSON ( ^conn -- ) {: rec:^conn :}
+   rec DROP-BODY
+   rec CONN-JSON-W rec CONN-JSON-OUT @ JSON:OPEN drop ;
 
 
 \ Whatever the body left behind, the writer is done with: a closed writer
 \ rejects every emitter, so a body quotation that kept its writer cannot write
 \ into the next request's answer.
-: CLOSE-JSON ( n -- ) {: idx:n :}
-   idx JSON-W JSON:CLOSE ;
+: CLOSE-JSON ( ^conn -- ) {: rec:^conn :}
+   rec CONN-JSON-W JSON:CLOSE ;
 
 
 public
 
 : STATUS! ( response n -- ) {: subject:response status:n :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   status idx SLOT-STATUS! ;
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   status rec SLOT-STATUS! ;
 
 
 \ One header line. The caller owns the name and the value only for this call.
 : HEADER! ( response str str -- )
    {: subject:response name:str value:str :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   name idx HDR+
-   COLON idx HDR+C
-   SP idx HDR+C
-   value idx HDR+
-   CR idx HDR+C
-   LF idx HDR+C ;
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   name rec HDR+
+   COLON rec HDR+C
+   SP rec HDR+C
+   value rec HDR+
+   CR rec HDR+C
+   LF rec HDR+C ;
 
 
 \ The body is BORROWED: it must stay valid until the response has been sent,
-\ which a literal, a loaded static file and the slot's own JSON vector all are.
+\ which a literal, a loaded static file and the record's own JSON vector all are.
 : BODY! ( response str -- ) {: subject:response bytes:str :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   bytes idx RESPONSE-BODY! ;
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   bytes rec RESPONSE-BODY! ;
 
 
 \ A JSON body written by `body` through the worker's own writer and kept in the
 \ worker's own vector, with the Content-Type this word adds itself, once per
 \ answer: a second JSON! replaces the body the first wrote. Only the worker
-\ that owns the slot may build its response. The writer is closed however the
+\ that owns the record may build its response. The writer is closed however the
 \ body ended, and a body that did not finish is no answer at all, the body an
 \ earlier JSON! wrote dropped too.
 : JSON! ( response [ ^JSON:writer -- ^JSON:writer ] -- )
    {: subject:response body :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   idx SELF-SLOT <> if E-HANDLE throw then
-   idx OPEN-JSON
-   [: idx JSON-W body execute
-      JSON:WRITTEN$ idx RESPONSE-BODY! ;]
-   [: idx CLOSE-JSON ;] finally
-   idx JSON-TYPED @ 0<> if exit then
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec OPEN-JSON
+   [: rec CONN-JSON-W body execute
+      JSON:WRITTEN$ rec RESPONSE-BODY! ;]
+   [: rec CLOSE-JSON ;] finally
+   rec CONN-JSON-TYPED @ 0<> if exit then
    subject s" Content-Type" s" application/json" HEADER!
-   1 idx JSON-TYPED ! ;
+   1 rec CONN-JSON-TYPED ! ;
 
 
 private
 
-\ The whole error answer as text in the slot's JSON vector: the code, the
+\ The whole error answer as text in the record's JSON vector: the code, the
 \ message and the request id the fault was reported under, on one line.
-: ERROR-TEXT+ ( str n -- ) {: src:str idx:n :}
-   src idx JSON-OUT @ VEC:APPEND ;
+: ERROR-TEXT+ ( str ^conn -- ) {: src:str rec:^conn :}
+   src rec CONN-JSON-OUT @ VEC:APPEND ;
 
 
 : PLAIN-ERROR ( response n str str -- )
    {: subject:response status:n code:str message:str :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
+   subject CONN-OF-RESPONSE {: rec:^conn :}
    subject status STATUS!
-   idx JSON-OUT @ 0 VEC:RESIZE
-   code idx ERROR-TEXT+
-   s" : " idx ERROR-TEXT+
-   message idx ERROR-TEXT+
-   s"  (request " idx ERROR-TEXT+
-   idx SLOT-ID$ idx ERROR-TEXT+
-   S\" )\n" idx ERROR-TEXT+
+   rec CONN-JSON-OUT @ 0 VEC:RESIZE
+   code rec ERROR-TEXT+
+   s" : " rec ERROR-TEXT+
+   message rec ERROR-TEXT+
+   s"  (request " rec ERROR-TEXT+
+   rec SLOT-ID$ rec ERROR-TEXT+
+   S\" )\n" rec ERROR-TEXT+
    subject s" Content-Type" s" text/plain; charset=utf-8" HEADER!
-   idx JSON-OUT @ VEC:BYTES idx RESPONSE-BODY! ;
+   rec CONN-JSON-OUT @ VEC:BYTES rec RESPONSE-BODY! ;
 
 
 \ The quotation lives in a row declared to hold one, the checker's proven
@@ -322,25 +318,25 @@ PLAIN-ERRORS
    line STR:DATA prefix STR:LEN >str prefix STR:=CI ;
 
 
-\ The slot's header lines from `from` on, each moved down to `to` unless it
+\ The record's header lines from `from` on, each moved down to `to` unless it
 \ describes the body; answers the length kept. A move only goes down, so the
 \ lines still to read are intact.
-: KEEP-LINES ( n n n -- n ) {: idx:n from:n to:n :}
-   idx HDR-BUF BUF:SPAN {: lines :}
+: KEEP-LINES ( ^conn n n -- n ) {: rec:^conn from:n to:n :}
+   rec HDR-BUF BUF:SPAN {: lines :}
    from lines SPAN:LEN >= if to exit then
    lines SPAN:$ LF from STR:SPLIT-NEXT drop {: line:str next:n :}
-   line BODY-HEADER? if idx next to RECURSE exit then
+   line BODY-HEADER? if rec next to RECURSE exit then
    next lines SPAN:LEN min from - {: len:n :}
    lines from len SPAN:SUB SPAN:$ lines to len SPAN:SUB SPAN:COPY
-   idx next to len + RECURSE ;
+   rec next to len + RECURSE ;
 
 
-: DROP-BODY-HEADERS ( n -- ) {: idx:n :}
-   idx 0 0 KEEP-LINES BUF:N>BLEN idx HDR-BUF BUF:LEN!
-   0 idx JSON-TYPED ! ;
+: DROP-BODY-HEADERS ( ^conn -- ) {: rec:^conn :}
+   rec 0 0 KEEP-LINES BUF:N>BLEN rec HDR-BUF BUF:LEN!
+   0 rec CONN-JSON-TYPED ! ;
 
 
-: IN-REQUEST? ( n -- bool )
+: IN-REQUEST? ( ^conn -- bool )
    ACCESS-STATE@
    MATCH access
       unrequested OF false ENDOF
@@ -358,22 +354,22 @@ public
 \ too, so a client's report and the server's own line name one request.
 \ The bytes are the worker's, rewritten by its next request.
 : REQUEST-ID$ ( response -- str )
-   SLOT-OF-RESPONSE SLOT-ID$ ;
+   CONN-OF-RESPONSE SLOT-ID$ ;
 
 
 \ The TIME:MONO-NS reading the request began at, which HTTP's access line
 \ counts its milliseconds from.
 : REQUEST-START-NS ( response -- n )
-   SLOT-OF-RESPONSE START-NS@ ;
+   CONN-OF-RESPONSE START-NS@ ;
 
 
 \ On a worker serving a request, handed off or not, that request's REQUEST-ID$
 \ and true; anywhere else, a SUBMIT call included, an empty string and false.
 : CURRENT-ID$ ( -- str bool )
-   MY-SLOT @ 1- {: idx:n :}
-   idx 0 < if s" " false exit then
-   idx IN-REQUEST? 0= if s" " false exit then
-   idx SLOT-ID$ true ;
+   MY-CONN @ {: rec:^conn :}
+   rec NULL-PTR = if s" " false exit then
+   rec IN-REQUEST? 0= if s" " false exit then
+   rec SLOT-ID$ true ;
 
 
 \ Every rejection and fault this server answers, and any a handler answers
@@ -382,10 +378,9 @@ public
 \ headers that describe it; the other headers the handler wrote stay.
 : ERROR! ( response n str str -- )
    {: subject:response status:n code:str message:str :}
-   subject SLOT-OF-RESPONSE {: idx:n :}
-   idx SELF-SLOT <> if E-HANDLE throw then
-   idx DROP-BODY
-   idx DROP-BODY-HEADERS
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec DROP-BODY
+   rec DROP-BODY-HEADERS
    subject status code message 0 ERROR-HOOK @ execute ;
 
 

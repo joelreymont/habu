@@ -1,13 +1,14 @@
 \ http-arena.f - per-worker storage for the HTTP/1.1 server
-\ (src/lib/net/http.f): one OS-backed span per worker, carved into the input
-\ buffer, the fixed buffers and the headers of three growing ones; the JSON
-\ vector is held beside it, and the request body owns a block while a request
-\ is live.
-\ STORAGE CLASS. PROCESS-WIDE tables indexed by worker slot, rows of typed
-\ buffers and never bare globals; the running worker's slot is a TASK:+USER row.
+\ (src/lib/net/http.f): one record per worker, holding what its request
+\ parses and answers, with one OS-backed span carved into the input buffer,
+\ the fixed buffers and the headers of three growing ones; the JSON vector and
+\ the header and segment rows are held beside it, and the request body owns a
+\ block while a request is live.
+\ STORAGE CLASS. Records on the heap, made and freed by the server; the running
+\ worker's record is a TASK:+USER row.
 
 \ A region is SPAN-BYTES long and each buffer a constant offset and capacity in
-\ it, so every fixed narrowing stays in its slot; an offset the parser records
+\ it, so every fixed narrowing stays in its record; an offset the parser records
 \ lies inside the input it read. No socket here.
 
 require src/lib/error.f
@@ -19,6 +20,8 @@ require src/lib/task.f
 require src/lib/byte-buffer.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/net/tcp4.f
+require src/lib/json/write.f
 
 package HTTP
 
@@ -31,9 +34,10 @@ E-HTTP-ROUTE constant E-ROUTE
 E-HTTP-STATIC constant E-STATIC
 E-HTTP-SOCKET constant E-SOCKET
 
-\ A worker slot under two names: the request it is parsing and the response it
-\ is building. Both carry the slot's generation, so a handle kept past the
-\ request it belonged to is rejected instead of addressing the next one.
+\ A worker's request under two names: the request it is parsing and the
+\ response it is building. Both carry a serial no other request has had, so a
+\ handle kept past the request it belonged to is rejected instead of
+\ addressing the next one.
 DEFTYPE REQUEST
 DEFTYPE RESPONSE
 
@@ -71,357 +75,398 @@ SEG-OFF SEG-CAP + constant ID-OFF
 ID-OFF ID-CAP + constant NUM-OFF
 NUM-OFF NUM-CAP + constant SPAN-BYTES
 
-\ The slot is the low byte of a handle; everything above it is the generation
-\ the slot had when the handle was minted.
-8 constant GEN-SHIFT
-$FF constant SLOT-MASK
-
-\ Where a slot's access line stands: a zeroed row reads unrequested.
+\ Where a record's access line stands: a zeroed record reads unrequested.
 ENUM access unrequested unanswered undelivered delivered handed-off ;ENUM
 
-MAX-WORKERS TYPED-BUFFER SLOT-REGION SPAN:span<u8> SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER SLOT-GEN n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER SLOT-LIVE n SCRATCH-ONLY
+\ How one request ended: complete, rejected with a status (400, 431, 413, 501),
+\ or over before it was whole or answered (the peer left, the idle deadline
+\ passed, the connection failed, a stop was raised).
+SUMTYPE parse-result
+   VARIANT complete ;VARIANT
+   VARIANT malformed ;VARIANT
+   VARIANT head-too-large ;VARIANT
+   VARIANT body-too-large ;VARIANT
+   VARIANT unsupported ;VARIANT
+   VARIANT ended ;VARIANT
+   VARIANT late ;VARIANT
+   VARIANT broken ;VARIANT
+;SUMTYPE
+
+\ One parsed header line, as offsets into the input buffer.
+STRUCTURE header DERIVE addr
+   FIELD name-at n
+   FIELD name-n n
+   FIELD value-at n
+   FIELD value-n n
+;STRUCTURE
+
+\ One bound path segment, as offsets into the segment buffer.
+STRUCTURE segment DERIVE addr
+   FIELD offset n
+   FIELD len n
+;STRUCTURE
+
+STRUCTURE conn DERIVE addr
+   FIELD region SPAN:span<u8>
+   FIELD live n
+   FIELD serial n             \ the request its handles name
+   FIELD idx n                \ the worker's index
+   FIELD in-u n               \ bytes read into the input buffer
+   FIELD in-at n              \ bytes of it already consumed
+   FIELD head-u n             \ bytes of the current request head
+   FIELD given-back n         \ 1: the answer buffers wait for SLOT-RESET
+   \ What JSON! writes, or the error text; NULL while the record has none.
+   FIELD json-out ^VEC:vector<u8>
+   FIELD json-w JSON:writer
+   \ 1: JSON! has added its Content-Type to this answer's headers.
+   FIELD json-typed n
+   FIELD method-at n
+   FIELD method-n n
+   FIELD path-at n
+   FIELD path-n n
+   FIELD query-at n
+   FIELD query-n n
+   FIELD version-at n
+   FIELD version-n n
+   FIELD header-n n           \ headers parsed into the header rows
+   FIELD headers ^VEC:vector<header>  \ MAX-HEADERS rows
+   FIELD segment-n n          \ segments the matched route bound
+   FIELD segments ^VEC:vector<segment> \ MAX-SEGMENTS rows
+   FIELD route-at n           \ the matched route, -1 while none
+   FIELD keep-alive n
+   FIELD status n
+   FIELD body-ptr ^u8         \ the response body, owned elsewhere
+   FIELD body-len n
+   FIELD seg-u n              \ bytes of decoded segment text
+   FIELD id-u n               \ bytes of the current request id
+   FIELD seq n                \ requests this worker has answered
+   FIELD start-ns n           \ mono-ns at the current request's id
+   FIELD access-state access
+   FIELD late-left n          \ bytes a request may still read past its deadline
+   FIELD holder n             \ who holds the connection: KEPT, OFFERED or TAKEN
+   \ The connection the worker is serving, live from SERVE-CONNECTION's entry
+   \ until its close or until a handler takes it (TAKE-OVER): what TAKE-OVER
+   \ hands that handler, what a handler's body read reads from, and what the
+   \ worker's exit closes when a stop killed it before that close
+   \ (RUN-EXIT-HOOKS).
+   FIELD serving TCP4:connection
+   FIELD serving-live n
+   \ How the request's read ended: its head's when READ-REQUEST returns, then
+   \ its body's once its handler has asked for that.
+   FIELD read-result parse-result
+   FIELD body-state n
+   FIELD body-bound n         \ the selected route's body cap
+   FIELD request-deadline n
+;STRUCTURE
+
+HEAP CONNS conn
+
 variable BODY-LIMIT
 DEFAULT-BODY-CAP BODY-LIMIT !
 variable BODY-TIMEOUT-MS             \ 0 shares START's deadline with the head
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
+SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
 
-MAX-WORKERS TYPED-BUFFER IN-U n SCRATCH-ONLY \ bytes read into the input buffer
-MAX-WORKERS TYPED-BUFFER IN-AT n SCRATCH-ONLY \ bytes of it already consumed
-MAX-WORKERS TYPED-BUFFER HEAD-U n SCRATCH-ONLY \ bytes of the current request head
-MAX-WORKERS TYPED-BUFFER GIVEN-BACK n SCRATCH-ONLY \ 1: the answer buffers wait for SLOT-RESET
-\ What JSON! writes, or the error text; NULL while the slot has none.
-MAX-WORKERS TYPED-BUFFER JSON-OUT ^VEC:vector<u8> SCRATCH-ONLY
-\ 1: JSON! has added its Content-Type to this answer's headers.
-MAX-WORKERS TYPED-BUFFER JSON-TYPED n SCRATCH-ONLY
-
-MAX-WORKERS TYPED-BUFFER METHOD-AT n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER METHOD-N n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER PATH-AT n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER PATH-N n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER QUERY-AT n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER QUERY-N n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER VERSION-AT n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER VERSION-N n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER HEADER-N n SCRATCH-ONLY \ headers parsed into the slot's table
-MAX-WORKERS TYPED-BUFFER SEGMENT-N n SCRATCH-ONLY \ segments the matched route bound
-MAX-WORKERS TYPED-BUFFER ROUTE-AT n SCRATCH-ONLY \ the matched route, -1 while none
-MAX-WORKERS TYPED-BUFFER KEEP-ALIVE n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER STATUS n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER BODY-PTR ^u8 SCRATCH-ONLY \ the response body, owned elsewhere
-MAX-WORKERS TYPED-BUFFER BODY-LEN n SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER SEG-U n SCRATCH-ONLY \ bytes of decoded segment text
-MAX-WORKERS TYPED-BUFFER ID-U n SCRATCH-ONLY \ bytes of the current request id
-MAX-WORKERS TYPED-BUFFER SEQ n SCRATCH-ONLY \ requests this worker has answered
-MAX-WORKERS TYPED-BUFFER START-NS n SCRATCH-ONLY \ mono-ns at the current request's id
-MAX-WORKERS TYPED-BUFFER ACCESS-STATE access SCRATCH-ONLY
-MAX-WORKERS TYPED-BUFFER LATE-LEFT n SCRATCH-ONLY \ bytes a request may still read past its deadline
-
-MAX-WORKERS MAX-HEADERS * constant HEADER-ROWS
-HEADER-ROWS TYPED-BUFFER HEADER-NAME-AT n SCRATCH-ONLY
-HEADER-ROWS TYPED-BUFFER HEADER-NAME-N n SCRATCH-ONLY
-HEADER-ROWS TYPED-BUFFER HEADER-VALUE-AT n SCRATCH-ONLY
-HEADER-ROWS TYPED-BUFFER HEADER-VALUE-N n SCRATCH-ONLY
-
-MAX-WORKERS MAX-SEGMENTS * constant SEGMENT-ROWS
-SEGMENT-ROWS TYPED-BUFFER SEGMENT-AT n SCRATCH-ONLY
-SEGMENT-ROWS TYPED-BUFFER SEGMENT-LEN n SCRATCH-ONLY
-
-TASK:+USER MY-SLOT n
+TASK:+USER MY-CONN ^conn
 
 
-: BOUNDED ( n -- n ) {: idx:n :}
-   idx 0 < if E-HANDLE throw then
-   idx MAX-WORKERS >= if E-HANDLE throw then
-   idx ;
+: HANDLE ( ^conn -- n )
+   CONN-SERIAL @ ;
 
 
-\ The whole region of one worker. An unopened slot answers a zero-reach span
-\ over a null base, which the caller never narrows.
-: SLOT-SPAN ( n -- SPAN:span<u8> )
-   BOUNDED SLOT-REGION @ ;
+\ Whether h names the calling task's current request.
+: CURRENT? ( n -- bool ) {: h:n :}
+   MY-CONN @ {: rec:^conn :}
+   rec NULL-PTR = if false exit then
+   rec CONN-LIVE @ 0<>  rec CONN-SERIAL @ h =  and ;
 
 
-: HANDLE ( n -- n ) {: idx:n :}
-   idx BOUNDED SLOT-GEN @ GEN-SHIFT lshift idx or ;
-
-
-\ The slot handle h names, and whether h is that slot's current request.
-: CURRENT? ( n -- n bool ) {: h:n :}
-   h SLOT-MASK and {: idx:n :}
-   idx MAX-WORKERS >= if idx false exit then
-   idx  idx SLOT-LIVE @ 0<>  h GEN-SHIFT rshift idx SLOT-GEN @ =  and ;
-
-
-: RESOLVE ( n -- n )
-   CURRENT? 0= if E-HANDLE throw then ;
+: RESOLVE ( n -- ^conn )
+   CURRENT? 0= if E-HANDLE throw then
+   MY-CONN @ ;
 
 
 private
 
-: SLOT-OF-REQUEST ( request -- n )
+: CONN-OF-REQUEST ( request -- ^conn )
    REQUEST>N RESOLVE ;
 
 
-: SLOT-OF-RESPONSE ( response -- n )
+: CONN-OF-RESPONSE ( response -- ^conn )
    RESPONSE>N RESOLVE ;
 
 
-: REQUEST-OF ( n -- request )
+: REQUEST-OF ( ^conn -- request )
    HANDLE >REQUEST ;
 
 
-: RESPONSE-OF ( n -- response )
+: RESPONSE-OF ( ^conn -- response )
    HANDLE >RESPONSE ;
 
 
-\ The running task's slot, the only one a handler reaches without a handle.
-\ MY-SLOT holds it plus one: a task that never claimed a slot gets E-HANDLE.
-: SELF-SLOT ( -- n )
-   MY-SLOT @ 1- BOUNDED ;
+\ The running task's record, the only one a handler reaches without a handle.
+\ A task that holds none gets E-HANDLE.
+: SELF-CONN ( -- ^conn )
+   MY-CONN @ {: rec:^conn :}
+   rec NULL-PTR = if E-HANDLE throw then
+   rec ;
 
 
-: SELF-SLOT! ( n -- )
-   BOUNDED 1+ MY-SLOT ! ;
+\ A fresh serial retires every handle of the request before.
+: MINT ( ^conn -- ) {: rec:^conn :}
+   1 SERIALS atomic-add 1+ rec CONN-SERIAL ! ;
 
 
-: CARVE ( SPAN:span<u8> n -- ) {: region idx:n :}
-   region idx SLOT-REGION !
-   idx SLOT-GEN @ 1+ idx SLOT-GEN !
-   1 idx SLOT-LIVE ! ;
+: CARVE ( SPAN:span<u8> ^conn -- ) {: region rec:^conn :}
+   region rec CONN-REGION !
+   rec MINT
+   1 rec CONN-LIVE ! ;
 
 
-: BUF-AT ( n n -- ^n ) {: idx:n off:n :}
-   idx SLOT-SPAN off BUF:HDR-BYTES SPAN:SUB SPAN:$ STR:DATA CELL-VIEW ;
+: BUF-AT ( ^conn n -- ^n ) {: rec:^conn off:n :}
+   rec CONN-REGION @ off BUF:HDR-BYTES SPAN:SUB SPAN:$ STR:DATA CELL-VIEW ;
 
 
-: BODY-HDR ( n -- ^n )    BODY-OFF BUF-AT ;
-: HDR-BUF ( n -- ^n )     HDR-OFF BUF-AT ;
-: OUT-BUF ( n -- ^n )     OUT-OFF BUF-AT ;
+: BODY-HDR ( ^conn -- ^n )    BODY-OFF BUF-AT ;
+: HDR-BUF ( ^conn -- ^n )     HDR-OFF BUF-AT ;
+: OUT-BUF ( ^conn -- ^n )     OUT-OFF BUF-AT ;
 
 
-\ The slot's JSON vector deleted, if it has one.
-: DROP-JSON ( n -- ) {: idx:n :}
-   idx JSON-OUT @ VEC:DELETE
-   NULL-PTR idx JSON-OUT ! ;
+\ The record's JSON vector deleted, if it has one.
+: DROP-JSON ( ^conn -- ) {: rec:^conn :}
+   rec CONN-JSON-OUT @ VEC:DELETE
+   NULL-PTR rec CONN-JSON-OUT ! ;
 
 
-\ The slot's JSON vector deleted and made again with room for JSON-START bytes.
-\ It is held before its room is reserved, so a rejected reserve leaks nothing.
-: REMAKE-JSON ( n -- ) {: idx:n :}
-   idx DROP-JSON
+\ The record's JSON vector deleted and made again with room for JSON-START
+\ bytes. It is held before its room is reserved, so a rejected reserve leaks
+\ nothing.
+: REMAKE-JSON ( ^conn -- ) {: rec:^conn :}
+   rec DROP-JSON
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   v idx JSON-OUT !
+   v rec CONN-JSON-OUT !
    v JSON-START VEC:RESERVE ;
 
 
-\ One span per worker, taken before any task is live and given back after every
-\ task has ended. A slot is live once carved, so ARENA-CLOSE gives back whatever
-\ an open that failed part way had taken: a header never opened is zero, which
-\ is a disposed one, and a vector never made is NULL.
-: ARENA-OPEN ( n -- ) {: workers:n :}
-   workers 0 ?do
-      SPAN-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN i CARVE
-      0 i SEQ !
-      0 i GIVEN-BACK !
-      i HDR-BUF HDR-START BUF:N>BLEN BUF:INIT
-      i REMAKE-JSON
-      i OUT-BUF OUT-START BUF:N>BLEN BUF:INIT
-   loop ;
+: MAKE-ROWS ( ^conn -- ) {: rec:^conn :}
+   HEAP:ALLOCATOR MAX-HEADERS [type] header VEC:NEW
+      rec CONN-HEADERS !
+   HEAP:ALLOCATOR MAX-SEGMENTS [type] segment VEC:NEW
+      rec CONN-SEGMENTS ! ;
 
 
-: BODY-CLOSE ( n -- )
+\ Worker n's record, zeroed: no span, vector or row is made yet.
+: NEW-RECORD ( n -- ^conn ) {: worker:n :}
+   CONNS-NEW {: rec:^conn :}
+   worker rec CONN-IDX !
+   rec ;
+
+
+\ A record's span, buffers and rows, taken before its worker's task is live.
+\ A record is live once carved, so ARENA-CLOSE gives back whatever an open
+\ that failed part way had taken: a header never opened is zero, which is a
+\ disposed one, and a vector never made is NULL.
+: ARENA-OPEN ( ^conn -- ) {: rec:^conn :}
+   SPAN-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN rec CARVE
+   rec HDR-BUF HDR-START BUF:N>BLEN BUF:INIT
+   rec REMAKE-JSON
+   rec OUT-BUF OUT-START BUF:N>BLEN BUF:INIT
+   rec MAKE-ROWS ;
+
+
+: BODY-CLOSE ( ^conn -- )
    BODY-HDR BUF:DISPOSE ;
 
 
-: ARENA-CLOSE ( -- )
-   MAX-WORKERS 0 ?do
-      i SLOT-LIVE @ 0 <> if
-         i BODY-CLOSE
-         i HDR-BUF BUF:DISPOSE
-         i DROP-JSON
-         i OUT-BUF BUF:DISPOSE
-         i SLOT-REGION @ MEM:FREE-SPAN
-         0 i SLOT-LIVE !
-      then
-   loop ;
+\ Everything the record holds and the record itself, given back after its
+\ worker's task has ended.
+: ARENA-CLOSE ( ^conn -- ) {: rec:^conn :}
+   rec CONN-LIVE @ 0 <> if
+      rec BODY-CLOSE
+      rec HDR-BUF BUF:DISPOSE
+      rec DROP-JSON
+      rec OUT-BUF BUF:DISPOSE
+      rec CONN-REGION @ MEM:FREE-SPAN
+   then
+   rec CONN-HEADERS @ VEC:DELETE
+   rec CONN-SEGMENTS @ VEC:DELETE
+   rec CONNS-RELEASE ;
 
 
-: IN-BUF ( n -- SPAN:span<u8> )
-   SLOT-SPAN IN-CAP SPAN:TAKE ;
+: IN-BUF ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ IN-CAP SPAN:TAKE ;
 
 
-: BODY-OPEN ( n -- )
+: BODY-OPEN ( ^conn -- )
    BODY-HDR BODY-START-CAP BUF:N>BLEN BUF:INIT ;
 
 
-: BODY-APPEND ( str n -- ) {: bytes:str idx:n :}
+: BODY-APPEND ( str ^conn -- ) {: bytes:str rec:^conn :}
    bytes STR:DATA bytes STR:LEN BUF:N>BLEN
-      idx BODY-HDR BUF:APPEND-SPAN ;
+      rec BODY-HDR BUF:APPEND-SPAN ;
 
 
-: SEG-BUF ( n -- SPAN:span<u8> )
-   SLOT-SPAN SEG-OFF SEG-CAP SPAN:SUB ;
+: SEG-BUF ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ SEG-OFF SEG-CAP SPAN:SUB ;
 
 
-: ID-BUF ( n -- SPAN:span<u8> )
-   SLOT-SPAN ID-OFF ID-CAP SPAN:SUB ;
+: ID-BUF ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ ID-OFF ID-CAP SPAN:SUB ;
 
 
-: NUM-BUF ( n -- SPAN:span<u8> )
-   SLOT-SPAN NUM-OFF NUM-CAP SPAN:SUB ;
+: NUM-BUF ( ^conn -- SPAN:span<u8> )
+   CONN-REGION @ NUM-OFF NUM-CAP SPAN:SUB ;
 
 
-: IN-U@ ( n -- n )        BOUNDED IN-U @ ;
-: IN-U! ( n n -- )        BOUNDED IN-U ! ;
-: IN-AT@ ( n -- n )       BOUNDED IN-AT @ ;
-: IN-AT! ( n n -- )       BOUNDED IN-AT ! ;
-: HEAD-U@ ( n -- n )      BOUNDED HEAD-U @ ;
-: HEAD-U! ( n n -- )      BOUNDED HEAD-U ! ;
-: BODY-U@ ( n -- n )      BODY-HDR BUF:LEN@ BUF:BLEN>N ;
-: SLOT-STATUS@ ( n -- n ) BOUNDED STATUS @ ;
-: SLOT-STATUS! ( n n -- ) BOUNDED STATUS ! ;
-: KEEP-ALIVE@ ( n -- n )  BOUNDED KEEP-ALIVE @ ;
-: KEEP-ALIVE! ( n n -- )  BOUNDED KEEP-ALIVE ! ;
-: HEADER-N@ ( n -- n )    BOUNDED HEADER-N @ ;
-: HEADER-N! ( n n -- )    BOUNDED HEADER-N ! ;
-: SEGMENT-N@ ( n -- n )   BOUNDED SEGMENT-N @ ;
-: SEGMENT-N! ( n n -- )   BOUNDED SEGMENT-N ! ;
-: ROUTE-AT@ ( n -- n )    BOUNDED ROUTE-AT @ ;
-: ROUTE-AT! ( n n -- )    BOUNDED ROUTE-AT ! ;
-: SEG-U@ ( n -- n )       BOUNDED SEG-U @ ;
-: SEG-U! ( n n -- )       BOUNDED SEG-U ! ;
-: ID-U@ ( n -- n )        BOUNDED ID-U @ ;
-: ID-U! ( n n -- )        BOUNDED ID-U ! ;
-: BODY-LEN@ ( n -- n )    BOUNDED BODY-LEN @ ;
-: START-NS@ ( n -- n )    BOUNDED START-NS @ ;
-: START-NS! ( n n -- )    BOUNDED START-NS ! ;
-: ACCESS-STATE@ ( n -- access ) BOUNDED ACCESS-STATE @ ;
-: ACCESS-STATE! ( access n -- ) BOUNDED ACCESS-STATE ! ;
-: LATE-LEFT@ ( n -- n )   BOUNDED LATE-LEFT @ ;
-: LATE-LEFT! ( n n -- )   BOUNDED LATE-LEFT ! ;
-: BODY-PTR@ ( n -- ^u8 ) BOUNDED BODY-PTR @ ;
+: IN-U@ ( ^conn -- n )        CONN-IN-U @ ;
+: IN-U! ( n ^conn -- )        CONN-IN-U ! ;
+: IN-AT@ ( ^conn -- n )       CONN-IN-AT @ ;
+: IN-AT! ( n ^conn -- )       CONN-IN-AT ! ;
+: HEAD-U@ ( ^conn -- n )      CONN-HEAD-U @ ;
+: HEAD-U! ( n ^conn -- )      CONN-HEAD-U ! ;
+: BODY-U@ ( ^conn -- n )      BODY-HDR BUF:LEN@ BUF:BLEN>N ;
+: SLOT-STATUS@ ( ^conn -- n ) CONN-STATUS @ ;
+: SLOT-STATUS! ( n ^conn -- ) CONN-STATUS ! ;
+: KEEP-ALIVE@ ( ^conn -- n )  CONN-KEEP-ALIVE @ ;
+: KEEP-ALIVE! ( n ^conn -- )  CONN-KEEP-ALIVE ! ;
+: HEADER-N@ ( ^conn -- n )    CONN-HEADER-N @ ;
+: HEADER-N! ( n ^conn -- )    CONN-HEADER-N ! ;
+: SEGMENT-N@ ( ^conn -- n )   CONN-SEGMENT-N @ ;
+: SEGMENT-N! ( n ^conn -- )   CONN-SEGMENT-N ! ;
+: ROUTE-AT@ ( ^conn -- n )    CONN-ROUTE-AT @ ;
+: ROUTE-AT! ( n ^conn -- )    CONN-ROUTE-AT ! ;
+: SEG-U@ ( ^conn -- n )       CONN-SEG-U @ ;
+: SEG-U! ( n ^conn -- )       CONN-SEG-U ! ;
+: ID-U@ ( ^conn -- n )        CONN-ID-U @ ;
+: ID-U! ( n ^conn -- )        CONN-ID-U ! ;
+: BODY-LEN@ ( ^conn -- n )    CONN-BODY-LEN @ ;
+: START-NS@ ( ^conn -- n )    CONN-START-NS @ ;
+: START-NS! ( n ^conn -- )    CONN-START-NS ! ;
+: ACCESS-STATE@ ( ^conn -- access ) CONN-ACCESS-STATE @ ;
+: ACCESS-STATE! ( access ^conn -- ) CONN-ACCESS-STATE ! ;
+: LATE-LEFT@ ( ^conn -- n )   CONN-LATE-LEFT @ ;
+: LATE-LEFT! ( n ^conn -- )   CONN-LATE-LEFT ! ;
+: BODY-PTR@ ( ^conn -- ^u8 )  CONN-BODY-PTR @ ;
 
 
-: RESPONSE-BODY! ( str n -- ) {: bytes:str idx:n :}
+: RESPONSE-BODY! ( str ^conn -- ) {: bytes:str rec:^conn :}
    bytes STR:LEN 0 < if E-CAPACITY throw then
-   bytes STR:DATA idx BOUNDED BODY-PTR !
-   bytes STR:LEN idx BODY-LEN ! ;
+   bytes STR:DATA rec CONN-BODY-PTR !
+   bytes STR:LEN rec CONN-BODY-LEN ! ;
 
 
-\ No body at all, borrowed from nowhere: what a slot answers before a body is
+\ No body at all, borrowed from nowhere: what a record answers before a body is
 \ set, and what it must answer before the buffer a body borrowed is rewritten,
 \ which may move it.
-: DROP-BODY ( n -- ) {: idx:n :}
-   idx IN-BUF 0 SPAN:TAKE SPAN:$ idx RESPONSE-BODY! ;
+: DROP-BODY ( ^conn -- ) {: rec:^conn :}
+   rec IN-BUF 0 SPAN:TAKE SPAN:$ rec RESPONSE-BODY! ;
 
 
 : BUF$ ( ^n -- str )  BUF:SPAN$ BUF:BLEN>N >str ;
 
 
-: NEXT-SEQ ( n -- n ) {: idx:n :}
-   idx BOUNDED SEQ @ 1+ {: next:n :}
-   next idx SEQ !
+: NEXT-SEQ ( ^conn -- n ) {: rec:^conn :}
+   rec CONN-SEQ @ 1+ {: next:n :}
+   next rec CONN-SEQ !
    next ;
 
 
-: METHOD! ( n n n -- ) {: at:n len:n idx:n :}
-   at idx BOUNDED METHOD-AT ! len idx METHOD-N ! ;
+: METHOD! ( n n ^conn -- ) {: at:n len:n rec:^conn :}
+   at rec CONN-METHOD-AT ! len rec CONN-METHOD-N ! ;
 
 
-: PATH! ( n n n -- ) {: at:n len:n idx:n :}
-   at idx BOUNDED PATH-AT ! len idx PATH-N ! ;
+: PATH! ( n n ^conn -- ) {: at:n len:n rec:^conn :}
+   at rec CONN-PATH-AT ! len rec CONN-PATH-N ! ;
 
 
-: QUERY! ( n n n -- ) {: at:n len:n idx:n :}
-   at idx BOUNDED QUERY-AT ! len idx QUERY-N ! ;
+: QUERY! ( n n ^conn -- ) {: at:n len:n rec:^conn :}
+   at rec CONN-QUERY-AT ! len rec CONN-QUERY-N ! ;
 
 
-: VERSION! ( n n n -- ) {: at:n len:n idx:n :}
-   at idx BOUNDED VERSION-AT ! len idx VERSION-N ! ;
+: VERSION! ( n n ^conn -- ) {: at:n len:n rec:^conn :}
+   at rec CONN-VERSION-AT ! len rec CONN-VERSION-N ! ;
 
 
-: SLOT-METHOD$ ( n -- str ) {: idx:n :}
-   idx IN-BUF idx BOUNDED METHOD-AT @ idx METHOD-N @ SPAN:SUB SPAN:$ ;
+: SLOT-METHOD$ ( ^conn -- str ) {: rec:^conn :}
+   rec IN-BUF rec CONN-METHOD-AT @ rec CONN-METHOD-N @ SPAN:SUB SPAN:$ ;
 
 
-: SLOT-PATH$ ( n -- str ) {: idx:n :}
-   idx IN-BUF idx BOUNDED PATH-AT @ idx PATH-N @ SPAN:SUB SPAN:$ ;
+: SLOT-PATH$ ( ^conn -- str ) {: rec:^conn :}
+   rec IN-BUF rec CONN-PATH-AT @ rec CONN-PATH-N @ SPAN:SUB SPAN:$ ;
 
 
-: SLOT-QUERY$ ( n -- str ) {: idx:n :}
-   idx IN-BUF idx BOUNDED QUERY-AT @ idx QUERY-N @ SPAN:SUB SPAN:$ ;
+: SLOT-QUERY$ ( ^conn -- str ) {: rec:^conn :}
+   rec IN-BUF rec CONN-QUERY-AT @ rec CONN-QUERY-N @ SPAN:SUB SPAN:$ ;
 
 
-: SLOT-VERSION$ ( n -- str ) {: idx:n :}
-   idx IN-BUF idx BOUNDED VERSION-AT @ idx VERSION-N @ SPAN:SUB SPAN:$ ;
+: SLOT-VERSION$ ( ^conn -- str ) {: rec:^conn :}
+   rec IN-BUF rec CONN-VERSION-AT @ rec CONN-VERSION-N @ SPAN:SUB SPAN:$ ;
 
 
-: SLOT-BODY$ ( n -- str ) {: idx:n :}
-   idx BODY-HDR BUF:SPAN$ BUF:BLEN>N >str ;
+: SLOT-BODY$ ( ^conn -- str ) {: rec:^conn :}
+   rec BODY-HDR BUF:SPAN$ BUF:BLEN>N >str ;
 
 
-: SLOT-ID$ ( n -- str ) {: idx:n :}
-   idx ID-BUF idx ID-U@ SPAN:TAKE SPAN:$ ;
+: SLOT-ID$ ( ^conn -- str ) {: rec:^conn :}
+   rec ID-BUF rec ID-U@ SPAN:TAKE SPAN:$ ;
 
 
-: HEADER-ROW ( n n -- n ) {: idx:n at:n :}
+: HEADER-ROW ( ^conn n -- ^header ) {: rec:^conn at:n :}
    at 0 < if E-CAPACITY throw then
    at MAX-HEADERS >= if E-CAPACITY throw then
-   idx BOUNDED MAX-HEADERS * at + ;
+   rec CONN-HEADERS @ at VEC:AT ;
 
 
-: HEADER+ ( n n n n n -- ) {: name-at:n name-n:n value-at:n value-n:n idx:n :}
-   idx HEADER-N@ {: at:n :}
+: HEADER+ ( n n n n ^conn -- ) {: name-at:n name-n:n value-at:n value-n:n rec:^conn :}
+   rec HEADER-N@ {: at:n :}
    at MAX-HEADERS >= if E-CAPACITY throw then
-   idx at HEADER-ROW {: row:n :}
+   rec at HEADER-ROW {: row:^header :}
    name-at row HEADER-NAME-AT !
    name-n row HEADER-NAME-N !
    value-at row HEADER-VALUE-AT !
    value-n row HEADER-VALUE-N !
-   at 1+ idx HEADER-N! ;
+   at 1+ rec HEADER-N! ;
 
 
-: HEADER-NAME$ ( n n -- str ) {: idx:n at:n :}
-   idx at HEADER-ROW {: row:n :}
-   idx IN-BUF row HEADER-NAME-AT @ row HEADER-NAME-N @ SPAN:SUB SPAN:$ ;
+: HEADER-NAME$ ( ^conn n -- str ) {: rec:^conn at:n :}
+   rec at HEADER-ROW {: row:^header :}
+   rec IN-BUF row HEADER-NAME-AT @ row HEADER-NAME-N @ SPAN:SUB SPAN:$ ;
 
 
-: HEADER-VALUE$ ( n n -- str ) {: idx:n at:n :}
-   idx at HEADER-ROW {: row:n :}
-   idx IN-BUF row HEADER-VALUE-AT @ row HEADER-VALUE-N @ SPAN:SUB SPAN:$ ;
+: HEADER-VALUE$ ( ^conn n -- str ) {: rec:^conn at:n :}
+   rec at HEADER-ROW {: row:^header :}
+   rec IN-BUF row HEADER-VALUE-AT @ row HEADER-VALUE-N @ SPAN:SUB SPAN:$ ;
 
 
-: SEGMENT-ROW ( n n -- n ) {: idx:n at:n :}
+: SEGMENT-ROW ( ^conn n -- ^segment ) {: rec:^conn at:n :}
    at 0 < if E-CAPACITY throw then
    at MAX-SEGMENTS >= if E-CAPACITY throw then
-   idx BOUNDED MAX-SEGMENTS * at + ;
+   rec CONN-SEGMENTS @ at VEC:AT ;
 
 
-\ A segment's value is decoded text in the slot's segment buffer, not a span of
-\ the request line: percent escapes make the two different strings.
-: SEGMENT+C ( n n -- ) {: byte:n idx:n :}
-   byte idx SEG-BUF idx SEG-U@ SPAN:U8!
-   idx SEG-U@ 1+ idx SEG-U! ;
+\ A segment's value is decoded text in the record's segment buffer, not a span
+\ of the request line: percent escapes make the two different strings.
+: SEGMENT+C ( n ^conn -- ) {: byte:n rec:^conn :}
+   byte rec SEG-BUF rec SEG-U@ SPAN:U8!
+   rec SEG-U@ 1+ rec SEG-U! ;
 
 
-: SEGMENT-OPEN ( n -- n ) {: idx:n :}
-   idx SEG-U@ ;
+: SEGMENT-OPEN ( ^conn -- n ) {: rec:^conn :}
+   rec SEG-U@ ;
 
 
-: SEGMENT-CLOSE ( n n -- ) {: start:n idx:n :}
-   idx SEGMENT-N@ {: count:n :}
+: SEGMENT-CLOSE ( n ^conn -- ) {: start:n rec:^conn :}
+   rec SEGMENT-N@ {: count:n :}
    count MAX-SEGMENTS >= if E-CAPACITY throw then
-   idx count SEGMENT-ROW {: row:n :}
-   start row SEGMENT-AT !
-   idx SEG-U@ start - row SEGMENT-LEN !
-   count 1+ idx SEGMENT-N! ;
+   rec count SEGMENT-ROW {: row:^segment :}
+   start row SEGMENT-OFFSET !
+   rec SEG-U@ start - row SEGMENT-LEN !
+   count 1+ rec SEGMENT-N! ;
 
 
-: SEGMENT$ ( n n -- str ) {: idx:n at:n :}
-   idx at SEGMENT-ROW {: row:n :}
-   idx SEG-BUF row SEGMENT-AT @ row SEGMENT-LEN @ SPAN:SUB SPAN:$ ;
+: SEGMENT$ ( ^conn n -- str ) {: rec:^conn at:n :}
+   rec at SEGMENT-ROW {: row:^segment :}
+   rec SEG-BUF row SEGMENT-OFFSET @ row SEGMENT-LEN @ SPAN:SUB SPAN:$ ;
 
 
 \ True when the buffer has grown past its first capacity n.
@@ -437,61 +482,61 @@ private
 
 \ Once any answer buffer has grown, all three are given back. Until SLOT-RESET
 \ has made them again any of them may be disposed, so GROWN? does not read them.
-: GIVE-BACK ( n -- ) {: idx:n :}
-   idx GIVEN-BACK @ 0<> if exit then
-   idx HDR-BUF HDR-START GROWN?
-   idx JSON-OUT @ VEC:CAP JSON-START > or
-   idx OUT-BUF OUT-START GROWN? or 0= if exit then
-   1 idx GIVEN-BACK !
-   idx HDR-BUF BUF:DISPOSE
-   idx DROP-JSON
-   idx OUT-BUF BUF:DISPOSE ;
+: GIVE-BACK ( ^conn -- ) {: rec:^conn :}
+   rec CONN-GIVEN-BACK @ 0<> if exit then
+   rec HDR-BUF HDR-START GROWN?
+   rec CONN-JSON-OUT @ VEC:CAP JSON-START > or
+   rec OUT-BUF OUT-START GROWN? or 0= if exit then
+   1 rec CONN-GIVEN-BACK !
+   rec HDR-BUF BUF:DISPOSE
+   rec DROP-JSON
+   rec OUT-BUF BUF:DISPOSE ;
 
 
 \ A failed allocation leaves GIVEN-BACK set, so the next request tries again.
-: MAKE-ANSWER ( n -- ) {: idx:n :}
-   idx GIVEN-BACK @ 0= if exit then
-   idx HDR-BUF HDR-START REMAKE
-   idx REMAKE-JSON
-   idx OUT-BUF OUT-START REMAKE
-   0 idx GIVEN-BACK ! ;
+: MAKE-ANSWER ( ^conn -- ) {: rec:^conn :}
+   rec CONN-GIVEN-BACK @ 0= if exit then
+   rec HDR-BUF HDR-START REMAKE
+   rec REMAKE-JSON
+   rec OUT-BUF OUT-START REMAKE
+   0 rec CONN-GIVEN-BACK ! ;
 
 
-\ True while the slot has its answer buffers to build a response in.
-: ANSWER-MADE? ( n -- bool )  GIVEN-BACK @ 0= ;
+\ True while the record has its answer buffers to build a response in.
+: ANSWER-MADE? ( ^conn -- bool )  CONN-GIVEN-BACK @ 0= ;
 
 
 \ Everything one request owns, cleared before it is parsed, so a request that
 \ the grammar rejects cannot read the spans of the one before it. The input
 \ buffer's own cursor survives: bytes of the next request may already be in it.
-: SLOT-RESET ( n -- ) {: idx:n :}
-   0 idx BOUNDED HEAD-U !
-   0 idx METHOD-AT ! 0 idx METHOD-N !
-   0 idx PATH-AT ! 0 idx PATH-N !
-   0 idx QUERY-AT ! 0 idx QUERY-N !
-   0 idx VERSION-AT ! 0 idx VERSION-N !
-   idx MAKE-ANSWER
-   idx HDR-BUF BUF:CLEAR
-   0 idx JSON-TYPED !
-   idx OUT-BUF BUF:CLEAR
-   0 idx SEG-U !
-   0 idx ID-U !
-   0 idx HEADER-N !
-   0 idx SEGMENT-N !
-   -1 idx ROUTE-AT !
-   200 idx STATUS !
-   0 idx BODY-LEN !
-   1 idx KEEP-ALIVE !
-   idx DROP-BODY
-   idx BODY-OPEN ;
+: SLOT-RESET ( ^conn -- ) {: rec:^conn :}
+   0 rec CONN-HEAD-U !
+   0 rec CONN-METHOD-AT ! 0 rec CONN-METHOD-N !
+   0 rec CONN-PATH-AT ! 0 rec CONN-PATH-N !
+   0 rec CONN-QUERY-AT ! 0 rec CONN-QUERY-N !
+   0 rec CONN-VERSION-AT ! 0 rec CONN-VERSION-N !
+   rec MAKE-ANSWER
+   rec HDR-BUF BUF:CLEAR
+   0 rec CONN-JSON-TYPED !
+   rec OUT-BUF BUF:CLEAR
+   0 rec CONN-SEG-U !
+   0 rec CONN-ID-U !
+   0 rec CONN-HEADER-N !
+   0 rec CONN-SEGMENT-N !
+   -1 rec CONN-ROUTE-AT !
+   200 rec CONN-STATUS !
+   0 rec CONN-BODY-LEN !
+   1 rec CONN-KEEP-ALIVE !
+   rec DROP-BODY
+   rec BODY-OPEN ;
 
 
 \ A request handle is valid through SEND or takeover release, then retired
 \ before its body's block goes away. Disposal also accepts a partial read.
-: SLOT-FINISH ( n -- ) {: idx:n :}
-   idx BOUNDED SLOT-GEN @ 1+ idx SLOT-GEN !
-   idx BODY-CLOSE
-   idx GIVE-BACK ;
+: SLOT-FINISH ( ^conn -- ) {: rec:^conn :}
+   rec MINT
+   rec BODY-CLOSE
+   rec GIVE-BACK ;
 
 
 public
@@ -502,12 +547,12 @@ public
 \ Bounded by MAX-WORKERS: the index a handler package keys its own per-request
 \ storage by. A task that is no request worker gets E-HANDLE.
 : WORKER-SLOT ( -- n )
-   SELF-SLOT ;
+   SELF-CONN CONN-IDX @ ;
 
 
 \ True only on the worker answering that request: a retired handle, another
 \ worker's request or a task that is no worker answers false, never a throw.
 : SERVING? ( request -- bool )
-   REQUEST>N CURRENT? swap MY-SLOT @ 1- = and ;
+   REQUEST>N CURRENT? ;
 
 ;package

@@ -10,8 +10,8 @@
 \ Requires http-arena.f, http-request.f, http-response.f, http-router.f and
 \ http-static.f.
 \ STORAGE CLASS. PROCESS-WIDE: one server per image; its tables and the LOG
-\ flag are written before START, and per-request state is each worker's slot
-\ row (http-arena.f).
+\ flag are written before START, and per-request state is each worker's
+\ record (http-arena.f).
 \ TASK-LOCAL: REPLY's connection and drain room, per-task slots.
 require src/lib/net/http-static.f
 require src/lib/task.f
@@ -72,11 +72,11 @@ TASK:SEMAPHORE ROOM
 TASK:SEMAPHORE START-READY
 
 \ A kept-alive connection's life once it has been answered with nothing of a
-\ next request in its slot's input (SERVE-UNTIL-CLOSED):
-\   served - a worker's SERVING row, whose slot holds a row below for it.
+\ next request in its record's input (SERVE-UNTIL-CLOSED):
+\   served - a worker record's SERVING, whose worker holds a row below for it.
 \            PARK-CONNECTION parks it, or closes it through the lingering
 \            close when the listener takes no more rows or the poll fails.
-\   parked - a row below, the slot's no more, polled into the listener's group
+\   parked - a row below, the worker's no more, polled into the listener's group
 \            by the worker to IDLE-MS past the answer. Readable, it is queued,
 \            waiting for ROOM as an accepted connection does; past its
 \            deadline it is closed plainly. The listener closes every parked
@@ -86,7 +86,7 @@ TASK:SEMAPHORE START-READY
 \   closed - its descriptor given back.
 \ A row's phase, written under PARK-LOCK until PARK-OPEN is clear:
 \   vacant - no connection's.
-\   held   - a worker slot's HELD-ROW, taken before an answer that keeps the
+\   held   - a worker's HELD-ROW, taken before an answer that keeps the
 \            connection is sent: an answer with no row to take closes it.
 \            The worker parks the connection in it or makes it vacant again.
 \   polled - a parked connection's; the listener vacates it and alone reads
@@ -98,7 +98,7 @@ PARK-SLOTS TYPED-BUFFER PARK-CONN TCP4:connection SCRATCH-ONLY
 PARK-SLOTS TYPED-BUFFER PARK-TICKET AIO:ticket SCRATCH-ONLY
 TASK:FACILITY PARK-LOCK
 SCRATCH-VARIABLE PARK-OPEN        \ set while the listener takes rows; under PARK-LOCK
-MAX-WORKERS TYPED-BUFFER HELD-ROW n SCRATCH-ONLY  \ the slot's held row, -1 for none
+MAX-WORKERS TYPED-BUFFER HELD-ROW n SCRATCH-ONLY  \ the worker's held row, -1 for none
 
 \ What STOP wakes once it has raised the flag; the listener polls it.
 TYPED-VARIABLE WAKER AIO:waker SCRATCH-ONLY
@@ -125,6 +125,9 @@ MAX-WORKERS TYPED-BUFFER WORKER-TCB ^n SCRATCH-ONLY
 MAX-WORKERS TYPED-BUFFER TAKEN-ARG n SCRATCH-ONLY
 MAX-WORKERS TYPED-BUFFER TAKEN-RUN [ n -- ] SCRATCH-ONLY
 
+\ Each worker's record, null while it has none.
+MAX-WORKERS TYPED-BUFFER CREW ^conn SCRATCH-ONLY
+
 \ The task that raised STOPPING, in the same row type the pool's tasks live in.
 \ Zero is the main thread's own record, which is the thread every caller of STOP
 \ is on, so a hint before the first stop still reaches a thread that re-checks.
@@ -134,7 +137,7 @@ SCRATCH-VARIABLE LISTENER-CELL
 SCRATCH-VARIABLE BOUND-PORT
 SCRATCH-VARIABLE BOUND-ADDRESS
 SCRATCH-VARIABLE WORKER-COUNT
-SCRATCH-VARIABLE CLAIMED          \ slots the started workers have taken
+SCRATCH-VARIABLE CLAIMED          \ records the started workers have taken
 SCRATCH-VARIABLE ENDED-COUNT      \ tasks that reached the end of their body
 SCRATCH-VARIABLE LEFT-COUNT       \ tasks that left their body, however they left it
 SCRATCH-VARIABLE KILLED-COUNT     \ tasks a stop had to kill past its bound
@@ -144,7 +147,7 @@ SCRATCH-VARIABLE STARTED          \ workers successfully activated this start
 SCRATCH-VARIABLE ACCEPTED-COUNT   \ connections the listener has taken since START
 variable LOGGING                  \ set by LOG: each request read writes its line
 
-\ REPLY's drain room: its task has no worker slot, whose input buffer a worker
+\ REPLY's drain room: its task has no worker record, whose input buffer a worker
 \ drains into. REPLYING is the connection REPLY's close takes on every way out.
 TASK:+USER REPLYING n
 LINGER-CAP TASK:+USERS LINGER-SCRATCH u8
@@ -184,20 +187,20 @@ private
 
 
 \ The fault reaches the operator with the same request id the client is given.
-: REPORT-FAULT ( n n -- )
-   {: idx:n code:n :}
+: REPORT-FAULT ( ^conn n -- )
+   {: rec:^conn code:n :}
    LOG:ERROR s" http" LOG:LINE
-   s" request " LOG:TEXT+  idx SLOT-ID$ LOG:TEXT+
+   s" request " LOG:TEXT+  rec SLOT-ID$ LOG:TEXT+
    s"  failed, throw " LOG:TEXT+  code LOG:CODE+
    LOG:;LINE ;
 
 
 \ Whatever had been built is dropped: the client is owed one answer and the
 \ caller is about to render it.
-: DROP-ANSWER ( n -- ) {: idx:n :}
-   idx HDR-BUF BUF:CLEAR
-   0 idx JSON-TYPED !
-   idx DROP-BODY ;
+: DROP-ANSWER ( ^conn -- ) {: rec:^conn :}
+   rec HDR-BUF BUF:CLEAR
+   0 rec CONN-JSON-TYPED !
+   rec DROP-BODY ;
 
 
 \ The error hook runs outside the handler's boundary for a rejection and for a
@@ -205,17 +208,17 @@ private
 \ handler's fault, whatever it built is dropped, and the client gets the plain
 \ text default under the status it was owed, so the worker still answers and
 \ lives on. PLAIN-ERROR is called directly: ERROR! would run the same hook.
-: HOOK-FAULT ( n n -- ) {: idx:n code:n :}
+: HOOK-FAULT ( ^conn n -- ) {: rec:^conn code:n :}
    code 0= if exit then
-   idx code REPORT-FAULT
-   idx DROP-ANSWER
-   idx RESPONSE-OF idx SLOT-STATUS@ s" error_hook"
+   rec code REPORT-FAULT
+   rec DROP-ANSWER
+   rec RESPONSE-OF rec SLOT-STATUS@ s" error_hook"
    s" the error hook did not finish this answer" PLAIN-ERROR ;
 
 
-: FAULT-RESPONSE ( n -- ) {: idx:n :}
-   idx DROP-ANSWER
-   idx RESPONSE-OF 500 s" internal"
+: FAULT-RESPONSE ( ^conn -- ) {: rec:^conn :}
+   rec DROP-ANSWER
+   rec RESPONSE-OF 500 s" internal"
    s" the handler did not finish this request" ERROR! ;
 
 
@@ -234,13 +237,13 @@ private
 
 \ The socket is read before it is polled: a parked connection is queued only
 \ once readable.
-: READ-REQUEST ( TCP4:connection n n -- parse-result )
-   {: conn:TCP4:connection idx:n ms:n :}
-   idx ms READ-DEADLINE {: deadline:n :}
-   idx SLOT-RESET
-   idx COMPACT
-   idx IN-U@ 0= if
-      conn idx deadline READ-FIRST
+: READ-REQUEST ( TCP4:connection ^conn n -- parse-result )
+   {: conn:TCP4:connection rec:^conn ms:n :}
+   rec ms READ-DEADLINE {: deadline:n :}
+   rec SLOT-RESET
+   rec COMPACT
+   rec IN-U@ 0= if
+      conn rec deadline READ-FIRST
       MATCH first-read
          taken OF ENDOF
          empty OF conn deadline AWAIT-REQUEST 0= if CLOSED exit then ENDOF
@@ -248,60 +251,60 @@ private
          failed OF FAULTED exit ENDOF
       ;MATCH
    then
-   conn idx deadline READ-HEAD {: head:parse-result :}
+   conn rec deadline READ-HEAD {: head:parse-result :}
    head COMPLETE? 0= if head exit then
-   idx PARSE-HEAD {: parsed:parse-result :}
+   rec PARSE-HEAD {: parsed:parse-result :}
    parsed COMPLETE? 0= if parsed exit then
-   idx HOST-OK? 0= if BAD exit then
-   idx DECIDE-KEEP-ALIVE
-   idx FIND-ROUTE {: route:n :}
-   route idx ROUTE-AT!
+   rec HOST-OK? 0= if BAD exit then
+   rec DECIDE-KEEP-ALIVE
+   rec FIND-ROUTE {: route:n :}
+   route rec ROUTE-AT!
    route ROUTE-BODY-CAP {: cap:n :}
-   idx cap CHECK-BODY {: framing:parse-result :}
+   rec cap CHECK-BODY {: framing:parse-result :}
    framing COMPLETE? 0= if framing exit then
-   idx deadline cap BODY-AWAIT
+   rec deadline cap BODY-AWAIT
    OK ;
 
 
-: DISPATCH ( n -- ) {: idx:n :}
-   idx ROUTE-AT@ {: route:n :}
+: DISPATCH ( ^conn -- ) {: rec:^conn :}
+   rec ROUTE-AT@ {: route:n :}
    route 0 >= if
-      route idx BIND-ROUTE
-      idx REQUEST-OF idx RESPONSE-OF route ROUTE-HANDLER @ execute
+      route rec BIND-ROUTE
+      rec REQUEST-OF rec RESPONSE-OF route ROUTE-HANDLER @ execute
       exit
    then
-   idx PATH-MATCHED? if idx NOT-ALLOWED exit then
-   idx SERVE-STATIC if exit then
-   idx NOT-FOUND ;
+   rec PATH-MATCHED? if rec NOT-ALLOWED exit then
+   rec SERVE-STATIC if exit then
+   rec NOT-FOUND ;
 
 
 \ The offer ends with the handler. True when the handler took the connection.
-: WITHDRAW ( n -- bool ) {: idx:n :}
-   idx HOLDER @ TAKEN =
-   KEPT idx HOLDER ! ;
+: WITHDRAW ( ^conn -- bool ) {: rec:^conn :}
+   rec CONN-HOLDER @ TAKEN =
+   KEPT rec CONN-HOLDER ! ;
 
 
 \ A body read that did not complete throws E-BODY-READ out of its handler:
 \ ANSWER rejects the request, so that throw is no fault.
-: FAULT? ( n n -- bool ) {: idx:n code:n :}
+: FAULT? ( ^conn n -- bool ) {: rec:^conn code:n :}
    code 0= if false exit then
    code E-BODY-READ <> if true exit then
-   idx BODY-REJECTED? 0= ;
+   rec BODY-REJECTED? 0= ;
 
 
 \ Every fault answer is a 500, stored before the hook runs so that a hook that
 \ throws before setting it still leaves the status the client is owed. True
 \ when the handler took the connection, which is then owed no answer at all.
-: HANDLE-REQUEST ( n -- bool ) {: idx:n :}
-   OFFERED idx HOLDER !
-   [: idx DISPATCH ;] catch {: code:n :}
-   idx code FAULT? {: fault:bool :}
-   fault if idx code REPORT-FAULT then
-   idx WITHDRAW if true exit then
+: HANDLE-REQUEST ( ^conn -- bool ) {: rec:^conn :}
+   OFFERED rec CONN-HOLDER !
+   [: rec DISPATCH ;] catch {: code:n :}
+   rec code FAULT? {: fault:bool :}
+   fault if rec code REPORT-FAULT then
+   rec WITHDRAW if true exit then
    fault 0= if false exit then
-   500 idx SLOT-STATUS!
-   [: idx FAULT-RESPONSE ;] catch {: failed:n :}
-   idx failed HOOK-FAULT
+   500 rec SLOT-STATUS!
+   [: rec FAULT-RESPONSE ;] catch {: failed:n :}
+   rec failed HOOK-FAULT
    false ;
 
 
@@ -330,10 +333,10 @@ private
    again ;
 
 
-: CONNECTION-RESET ( n -- ) {: idx:n :}
-   0 idx IN-U!
-   0 idx IN-AT!
-   0 idx HEAD-U! ;
+: CONNECTION-RESET ( ^conn -- ) {: rec:^conn :}
+   0 rec IN-U!
+   0 rec IN-AT!
+   0 rec HEAD-U! ;
 
 
 \ A parsed method is never empty: an empty one was not given.
@@ -344,85 +347,85 @@ private
 
 \ The matched route's pattern, never the path: a path may carry a
 \ credential.
-: ROUTE-FIELD+ ( n -- ) {: idx:n :}
-   idx ROUTE-AT@ {: route:n :}
+: ROUTE-FIELD+ ( ^conn -- ) {: rec:^conn :}
+   rec ROUTE-AT@ {: route:n :}
    route 0 < if s" -" LOG:TEXT+ exit then
    route ROUTE-PATTERN$ LOG:TEXT+ ;
 
 
-: ACCESS-LINE ( n -- ) {: idx:n :}
+: ACCESS-LINE ( ^conn -- ) {: rec:^conn :}
    LOG:INFO s" http" LOG:LINE
-   s" req " LOG:TEXT+  idx SLOT-ID$ LOG:TEXT+
-   s"  " LOG:TEXT+  idx SLOT-METHOD$ FIELD+
-   s"  " LOG:TEXT+  idx ROUTE-FIELD+
+   s" req " LOG:TEXT+  rec SLOT-ID$ LOG:TEXT+
+   s"  " LOG:TEXT+  rec SLOT-METHOD$ FIELD+
+   s"  " LOG:TEXT+  rec ROUTE-FIELD+
    s"  " LOG:TEXT+ ;
 
 
-: ;ACCESS-LINE ( n -- ) {: idx:n :}
+: ;ACCESS-LINE ( ^conn -- ) {: rec:^conn :}
    s"  in " LOG:TEXT+
-   idx START-NS@ TIME:ELAPSED-MS LOG:INT+
+   rec START-NS@ TIME:ELAPSED-MS LOG:INT+
    s"  ms" LOG:TEXT+
    LOG:;LINE ;
 
 
-\ Writes the line owed to a request given an id and makes the slot unrequested;
+\ Writes the line owed to a request given an id and makes the record unrequested;
 \ SENT moves it to undelivered, then delivered, and TAKE-OVER to handed-off.
-: ACCESS-LOG ( n -- ) {: idx:n :}
+: ACCESS-LOG ( ^conn -- ) {: rec:^conn :}
    LOGGING @ 0<> if
-      idx ACCESS-STATE@
+      rec ACCESS-STATE@
       MATCH access
          unrequested OF ENDOF
          unanswered OF
-            idx ACCESS-LINE  s" unanswered" LOG:TEXT+  idx ;ACCESS-LINE
+            rec ACCESS-LINE  s" unanswered" LOG:TEXT+  rec ;ACCESS-LINE
          ENDOF
          undelivered OF
-            idx ACCESS-LINE
-            idx SLOT-STATUS@ LOG:INT+  s"  unsent" LOG:TEXT+
-            idx ;ACCESS-LINE
+            rec ACCESS-LINE
+            rec SLOT-STATUS@ LOG:INT+  s"  unsent" LOG:TEXT+
+            rec ;ACCESS-LINE
          ENDOF
          delivered OF
-            idx ACCESS-LINE
-            idx SLOT-STATUS@ LOG:INT+  s"  " LOG:TEXT+
-            idx NO-BODY? if 0 else idx BODY-LEN@ then LOG:INT+  s"  B" LOG:TEXT+
-            idx ;ACCESS-LINE
+            rec ACCESS-LINE
+            rec SLOT-STATUS@ LOG:INT+  s"  " LOG:TEXT+
+            rec NO-BODY? if 0 else rec BODY-LEN@ then LOG:INT+  s"  B" LOG:TEXT+
+            rec ;ACCESS-LINE
          ENDOF
          handed-off OF
-            idx ACCESS-LINE  s" taken" LOG:TEXT+  idx ;ACCESS-LINE
+            rec ACCESS-LINE  s" taken" LOG:TEXT+  rec ;ACCESS-LINE
          ENDOF
       ;MATCH
    then
-   construct access unrequested idx ACCESS-STATE! ;
+   construct access unrequested rec ACCESS-STATE! ;
 
 
-: SENT ( TCP4:connection n -- bool ) {: conn:TCP4:connection idx:n :}
-   construct access undelivered idx ACCESS-STATE!
-   conn idx RESPONSE-OF SEND {: sent:bool :}
-   sent if construct access delivered idx ACCESS-STATE! then
+: SENT ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
+   construct access undelivered rec ACCESS-STATE!
+   conn rec RESPONSE-OF SEND {: sent:bool :}
+   sent if construct access delivered rec ACCESS-STATE! then
    sent ;
 
 
-: RENDER-REJECTION ( n n -- ) {: idx:n status:n :}
-   status 400 = if idx RESPONSE-OF 400 s" bad_request"
+: RENDER-REJECTION ( ^conn n -- ) {: rec:^conn status:n :}
+   status 400 = if rec RESPONSE-OF 400 s" bad_request"
       s" the request line or a header is not valid HTTP" ERROR! exit then
-   status 413 = if idx RESPONSE-OF 413 s" body_too_large"
+   status 413 = if rec RESPONSE-OF 413 s" body_too_large"
       s" the request body is larger than this server accepts" ERROR! exit then
-   status 431 = if idx RESPONSE-OF 431 s" headers_too_large"
+   status 431 = if rec RESPONSE-OF 431 s" headers_too_large"
       s" the request header block is larger than this server accepts" ERROR! exit then
-   idx RESPONSE-OF 501 s" not_implemented"
+   rec RESPONSE-OF 501 s" not_implemented"
    s" this server does not implement that transfer coding" ERROR! ;
 
 
 \ Answers a rejected request with its status and closes after; a status of 0
 \ (the peer left, the deadline passed, the connection failed, a stop was
 \ raised) is no answer. Whatever a handler built is dropped first.
-: REJECT ( TCP4:connection n n -- served ) {: conn:TCP4:connection idx:n status:n :}
+: REJECT ( TCP4:connection ^conn n -- served ) {: conn:TCP4:connection rec:^conn status:n :}
    status 0= if construct served silent exit then
-   idx DROP-ANSWER
-   0 idx KEEP-ALIVE!
-   status idx SLOT-STATUS!
-   [: idx status RENDER-REJECTION ;] catch {: failed:n :}
-   idx failed HOOK-FAULT
-   conn idx SENT 0= if construct served silent exit then
+   rec DROP-ANSWER
+   0 rec KEEP-ALIVE!
+   status rec SLOT-STATUS!
+   [: rec status RENDER-REJECTION ;] catch {: failed:n :}
+   rec failed HOOK-FAULT
+   conn rec SENT 0= if construct served silent exit then
    construct served answered ;
 
 
@@ -439,6 +442,10 @@ private
    ;MATCH ;
 
 
+: HELD ( ^conn -- ^n )
+   CONN-IDX @ HELD-ROW ;
+
+
 : VACATE ( n -- ) {: at:n :}
    construct parking vacant at PARK-PHASE ! ;
 
@@ -449,84 +456,84 @@ private
    -1 ;
 
 
-\ Under PARK-LOCK. The slot keeps its row across its connection's requests.
-: HOLD-ROW ( n -- ) {: idx:n :}
-   PARK-OPEN @ 0= if 0 idx KEEP-ALIVE! exit then
-   idx HELD-ROW @ 0 >= if exit then
+\ Under PARK-LOCK. The worker keeps its row across its connection's requests.
+: HOLD-ROW ( ^conn -- ) {: rec:^conn :}
+   PARK-OPEN @ 0= if 0 rec KEEP-ALIVE! exit then
+   rec HELD @ 0 >= if exit then
    FREE-ROW {: at:n :}
-   at 0 < if 0 idx KEEP-ALIVE! exit then
+   at 0 < if 0 rec KEEP-ALIVE! exit then
    construct parking held at PARK-PHASE !
-   at idx HELD-ROW ! ;
+   at rec HELD ! ;
 
 
-\ The slot's held row is vacant again; nothing under the lock pauses. Only
-\ the slot's worker writes HELD-ROW, so it is read before the lock.
-: LET-GO ( n -- ) {: idx:n :}
-   idx HELD-ROW @ {: at:n :}
+\ The worker's held row is vacant again; nothing under the lock pauses. Only
+\ the worker writes its HELD-ROW, so it is read before the lock.
+: LET-GO ( ^conn -- ) {: rec:^conn :}
+   rec HELD @ {: at:n :}
    at 0 < if exit then
    PARK-LOCK TASK:GET
    at VACATE
    PARK-UNLOCK
-   -1 idx HELD-ROW ! ;
+   -1 rec HELD ! ;
 
 
 \ A connection its handler took is the taker's, which closes it. A body read
 \ that did not complete is answered with that read's rejection (REJECT), whatever
 \ the handler set; a body the handler did not read in full leaves unread bytes
 \ on the connection, which is closed after the answer.
-: ANSWER ( TCP4:connection n -- served ) {: conn:TCP4:connection idx:n :}
-   idx MAKE-ID
-   idx HANDLE-REQUEST if
+: ANSWER ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
+   rec MAKE-ID
+   rec HANDLE-REQUEST if
       construct served taken exit
    then
-   idx BODY-REJECTED? if conn idx idx READ-RESULT @ REJECTION-STATUS REJECT exit then
-   idx BODY-UNREAD? if 0 idx KEEP-ALIVE! then
-   idx KEEP-ALIVE@ 0 <> if
+   rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ REJECTION-STATUS REJECT exit then
+   rec BODY-UNREAD? if 0 rec KEEP-ALIVE! then
+   rec KEEP-ALIVE@ 0 <> if
       PARK-LOCK TASK:GET
-      idx [: HOLD-ROW ;] [: PARK-UNLOCK ;] finally
+      rec [: HOLD-ROW ;] [: PARK-UNLOCK ;] finally
    then
-   conn idx SENT 0= if construct served silent exit then
-   idx KEEP-ALIVE@ 0 <> if construct served keep-open exit then
+   conn rec SENT 0= if construct served silent exit then
+   rec KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;
 
 
 \ SLOT-RESET's mappings can fail; the failure stays at this request, not the
 \ worker's task. One while a handler reads its body is that handler's fault.
 : READ-CURRENT ( -- )
-   SELF-SLOT {: idx:n :}
-   idx SERVING @ idx IDLE-MS @ READ-REQUEST idx READ-RESULT ! ;
+   SELF-CONN {: rec:^conn :}
+   rec CONN-SERVING @ rec IDLE-MS @ READ-REQUEST rec CONN-READ-RESULT ! ;
 
 
-\ A slot whose answer buffers could not be made again has none to answer in:
+\ A record whose answer buffers could not be made again has none to answer in:
 \ the fault is reported and the connection closed.
-: READ-FAULT ( TCP4:connection n n -- served )
-   {: conn:TCP4:connection idx:n code:n :}
-   idx MAKE-ID
-   0 idx KEEP-ALIVE!
-   idx code REPORT-FAULT
-   idx ANSWER-MADE? 0= if construct served silent exit then
-   500 idx SLOT-STATUS!
-   [: idx FAULT-RESPONSE ;] catch {: failed:n :}
-   idx failed HOOK-FAULT
-   conn idx SENT if construct served answered exit then
+: READ-FAULT ( TCP4:connection ^conn n -- served )
+   {: conn:TCP4:connection rec:^conn code:n :}
+   rec MAKE-ID
+   0 rec KEEP-ALIVE!
+   rec code REPORT-FAULT
+   rec ANSWER-MADE? 0= if construct served silent exit then
+   500 rec SLOT-STATUS!
+   [: rec FAULT-RESPONSE ;] catch {: failed:n :}
+   rec failed HOOK-FAULT
+   conn rec SENT if construct served answered exit then
    construct served silent ;
 
 
-: SERVE-ONE-RUN ( TCP4:connection n -- served ) {: conn:TCP4:connection idx:n :}
+: SERVE-ONE-RUN ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
    [: READ-CURRENT ;] catch {: code:n :}
-   code 0 <> if conn idx code READ-FAULT exit then
-   idx READ-RESULT @ {: result:parse-result :}
-   result COMPLETE? if conn idx ANSWER exit then
+   code 0 <> if conn rec code READ-FAULT exit then
+   rec CONN-READ-RESULT @ {: result:parse-result :}
+   result COMPLETE? if conn rec ANSWER exit then
    result REJECTION-STATUS {: status:n :}
    status 0= if construct served silent exit then
-   idx MAKE-ID
-   conn idx status REJECT ;
+   rec MAKE-ID
+   conn rec status REJECT ;
 
 
-\ n is the worker's own slot, whose access line is written and which is
+\ The record is the worker's own, whose access line is written and which is
 \ finished on every way out, a throw or a halt included.
-: SERVE-ONE ( TCP4:connection n -- served )
-   [: SERVE-ONE-RUN ;] [: SELF-SLOT ACCESS-LOG  SELF-SLOT SLOT-FINISH ;] finally ;
+: SERVE-ONE ( TCP4:connection ^conn -- served )
+   [: SERVE-ONE-RUN ;] [: SELF-CONN ACCESS-LOG  SELF-CONN SLOT-FINISH ;] finally ;
 
 
 \ The row's poll, armed by the worker into the listener's group.
@@ -535,63 +542,63 @@ private
    AIO:POLL-INTO ;
 
 
-\ Under PARK-LOCK: true once the slot's held row is polled; a kept answer holds
+\ Under PARK-LOCK: true once the worker's held row is polled; a kept answer holds
 \ one. PARK-CONN is stored before the poll: UNPARK reads it once that fires.
-: PARK-PUT ( TCP4:connection n -- bool ) {: conn:TCP4:connection idx:n :}
+: PARK-PUT ( TCP4:connection ^conn -- bool ) {: conn:TCP4:connection rec:^conn :}
    PARK-OPEN @ 0= if false exit then
-   idx HELD-ROW @ {: at:n :}
+   rec HELD @ {: at:n :}
    conn at PARK-CONN !
    at [: ROW-POLL ;] catch {: code:n :}
    code 0<> if drop false exit then
    at PARK-TICKET !
    construct parking polled at PARK-PHASE !
-   -1 idx HELD-ROW !
-   0 idx SERVING-LIVE !
+   -1 rec HELD !
+   0 rec CONN-SERVING-LIVE !
    true ;
 
 
 \ Handed over under PARK-LOCK, where nothing pauses, so a worker's exit never
 \ closes a parked connection; one not parked takes the lingering close.
-: PARK-CONNECTION ( TCP4:connection n -- ) {: conn:TCP4:connection idx:n :}
+: PARK-CONNECTION ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
    PARK-LOCK TASK:GET
-   conn idx [: PARK-PUT ;] [: PARK-UNLOCK ;] finally
+   conn rec [: PARK-PUT ;] [: PARK-UNLOCK ;] finally
    if exit then
-   conn idx IN-BUF LINGER conn CLOSE-CONNECTION ;
+   conn rec IN-BUF LINGER conn CLOSE-CONNECTION ;
 
 
 \ One connection until a request says otherwise. One kept alive with nothing of
-\ its next request in the slot's input is parked (PARK-CONNECTION) and the
+\ its next request in the record's input is parked (PARK-CONNECTION) and the
 \ worker goes to its next job: no worker waits for a connection's next request.
 \ A peer that has been answered and not kept leaves through the lingering
 \ close, one that is gone or silent through a plain one.
-: SERVE-UNTIL-CLOSED ( TCP4:connection n -- ) {: conn:TCP4:connection idx:n :}
+: SERVE-UNTIL-CLOSED ( TCP4:connection ^conn -- ) {: conn:TCP4:connection rec:^conn :}
    begin
       STOPPING? if conn CLOSE-CONNECTION exit then
-      conn idx SERVE-ONE
+      conn rec SERVE-ONE
       MATCH served
          keep-open OF
-            idx AVAIL 0= if conn idx PARK-CONNECTION exit then
+            rec AVAIL 0= if conn rec PARK-CONNECTION exit then
          ENDOF
-         answered OF conn idx IN-BUF LINGER conn CLOSE-CONNECTION exit ENDOF
+         answered OF conn rec IN-BUF LINGER conn CLOSE-CONNECTION exit ENDOF
          silent OF conn CLOSE-CONNECTION exit ENDOF
          taken OF exit ENDOF
       ;MATCH
    again ;
 
 
-\ The connection is the slot's SERVING row until its close has run or it is
+\ The connection is the record's SERVING until its close has run or it is
 \ parked. Nothing between that close and the clear pauses, so no halt falls
 \ between them: the exit of a worker that closed its own connection closes
 \ nothing, and the exit of one killed inside a wait before that close closes
 \ it.
 : SERVE-CONNECTION ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   SELF-SLOT {: idx:n :}
-   conn idx SERVING !
-   1 idx SERVING-LIVE !
-   -1 idx HELD-ROW !
-   idx CONNECTION-RESET
-   [: conn idx SERVE-UNTIL-CLOSED  0 idx SERVING-LIVE ! ;]
-   [: idx LET-GO ;] finally ;
+   SELF-CONN {: rec:^conn :}
+   conn rec CONN-SERVING !
+   1 rec CONN-SERVING-LIVE !
+   -1 rec HELD !
+   rec CONNECTION-RESET
+   [: conn rec SERVE-UNTIL-CLOSED  0 rec CONN-SERVING-LIVE ! ;]
+   [: rec LET-GO ;] finally ;
 
 
 \ The quotations live in rows declared to hold quotations, which is the
@@ -626,22 +633,25 @@ variable EXIT-HOOK-N
    [: n 1- EXIT-HOOK @ execute ;] [: n 1- RECURSE ;] finally ;
 
 
-\ Closes the connection the slot still serves: a stop killed the worker inside
+\ Closes the connection the record still serves: a stop killed the worker inside
 \ a wait, or a throw left SERVE-CONNECTION, before its close.
 : DROP-SERVING ( -- )
-   SELF-SLOT {: idx:n :}
-   idx SERVING-LIVE @ 0= if exit then
-   0 idx SERVING-LIVE !
-   idx SERVING @ CLOSE-CONNECTION ;
+   SELF-CONN {: rec:^conn :}
+   rec CONN-SERVING-LIVE @ 0= if exit then
+   0 rec CONN-SERVING-LIVE !
+   rec CONN-SERVING @ CLOSE-CONNECTION ;
 
 
 \ The connection is closed once every hook has run, so a hook that retires what
 \ it kept against that connection has done so before the descriptor can be
 \ handed to another connection, whatever another hook threw. The first throw
 \ then goes on to the task.
+\ The record goes from the task last: CLOSE-CREW frees it, and the task may be
+\ started again with the next server's.
 : RUN-EXIT-HOOKS ( -- )
-   SELF-SLOT SLOT-FINISH
-   [: EXIT-HOOK-N @ RUN-EXIT-HOOK-ROWS ;] [: DROP-SERVING ;] finally ;
+   SELF-CONN SLOT-FINISH
+   [: EXIT-HOOK-N @ RUN-EXIT-HOOK-ROWS ;]
+   [: [: DROP-SERVING ;] [: NULL-PTR MY-CONN ! ;] finally ;] finally ;
 
 
 : JOB-UNLOCK ( -- )
@@ -692,7 +702,7 @@ variable EXIT-HOOK-N
 : NEXT-JOB ( -- job )
    JOB-N @ 0= if construct job none exit then
    JOB-AT @ {: at:n :}
-   SELF-SLOT {: w:n :}
+   SELF-CONN CONN-IDX @ {: w:n :}
    at JOB-ARG @ w TAKEN-ARG !
    at JOB-RUN @ w TAKEN-RUN !
    1 JOB-AT +!
@@ -710,7 +720,7 @@ variable EXIT-HOOK-N
 \ ends only the connection, so the worker goes on to its next job.
 : SERVE-TAKEN ( -- )
    ROOM TASK:SIGNAL-SEM
-   [: SELF-SLOT TAKEN-ARG @ TCP4:>CONNECTION SERVE-CONNECTION ;] catch {: code:n :}
+   [: SELF-CONN CONN-IDX @ TAKEN-ARG @ TCP4:>CONNECTION SERVE-CONNECTION ;] catch {: code:n :}
    code 0= if exit then
    LOG:ERROR s" http" LOG:LINE
    s" connection failed, throw " LOG:TEXT+  code LOG:CODE+
@@ -725,7 +735,7 @@ variable EXIT-HOOK-N
 
 
 : RUN-CALL ( -- )
-   SELF-SLOT {: w:n :}
+   SELF-CONN CONN-IDX @ {: w:n :}
    [: w TAKEN-ARG @ w TAKEN-RUN @ execute ;] catch {: code:n :}
    code 0 <> if code REPORT-CALL then ;
 
@@ -759,9 +769,9 @@ variable EXIT-HOOK-N
    1 ENDED-COUNT atomic-add drop ;
 
 
-\ A worker takes the next free slot itself: the fetch-and-add hands each one a
-\ different number, so no worker waits for the starter and no two share a slot.
-\ Its resources are opened after that, because a hook names them by the slot,
+\ A worker takes the next free record itself: the fetch-and-add hands each one a
+\ different number, so no worker waits for the starter and no two share a record.
+\ Its resources are opened after that, because a hook names them by WORKER-SLOT,
 \ and a hook that throws reports startup failure before ending this worker.
 \
 \ However this worker leaves - the stop job, or a throw from a start hook or
@@ -769,7 +779,7 @@ variable EXIT-HOOK-N
 \ the throw goes on ending it, so a stop waits for the workers that are still
 \ serving and for no others.
 : WORKER-BODY ( -- )
-   1 CLAIMED atomic-add SELF-SLOT!
+   1 CLAIMED atomic-add CREW @ MY-CONN !
    [: SERVE-JOBS ;] catch {: code:n :}
    LEAVING
    code 0 <> if code throw then ;
@@ -1167,9 +1177,29 @@ variable EXIT-HOOK-N
    1 PARK-OPEN ! ;
 
 
+\ A record is in CREW before it is carved, so CLOSE-CREW gives back an open
+\ that failed part way.
+: OPEN-CREW ( n -- ) {: workers:n :}
+   workers 0 ?do
+      i NEW-RECORD {: rec:^conn :}
+      rec i CREW !
+      rec ARENA-OPEN
+   loop ;
+
+
+: CLOSE-CREW ( -- )
+   MAX-WORKERS 0 ?do
+      i CREW @ {: rec:^conn :}
+      rec NULL-PTR <> if
+         NULL-PTR i CREW !
+         rec ARENA-CLOSE
+      then
+   loop ;
+
+
 \ Everything a running server holds beyond its listener.
 : OPEN-RESOURCES ( n -- ) {: workers:n :}
-   workers ARENA-OPEN
+   workers OPEN-CREW
    0 JOB-AT !
    0 JOB-N !
    0 ITEMS TASK:SEMAPHORE-INIT
@@ -1184,7 +1214,7 @@ variable EXIT-HOOK-N
    ITEMS TASK:SEMAPHORE-DESTROY
    ROOM TASK:SEMAPHORE-DESTROY
    START-READY TASK:SEMAPHORE-DESTROY
-   ARENA-CLOSE
+   CLOSE-CREW
    STATIC-CLOSE
    0 RUNNING ! ;
 
@@ -1374,7 +1404,7 @@ public
    BODY-TIMEOUT-MS @ ;
 
 \ Opens what a request worker needs of its own (a database connection, say),
-\ inside that worker, once it has claimed its slot and before its first request.
+\ inside that worker, once it has claimed its record and before its first request.
 \ START waits for every start hook; a throw fails START once every started
 \ worker has run its exit hooks and been joined: the listener is closed,
 \ RUNNING? is false and the same port can start again. Hooks stay registered
@@ -1453,13 +1483,13 @@ public
 \ handler ends); the taker closes it, or REPLY does. E-STATE outside a handler
 \ or a second time.
 : TAKE-OVER ( request -- TCP4:connection str ) {: subject:request :}
-   subject SLOT-OF-REQUEST {: idx:n :}
-   idx HOLDING
-   TAKEN idx HOLDER !
-   construct access handed-off idx ACCESS-STATE!
-   0 idx SERVING-LIVE !
-   idx SERVING @
-   idx idx IN-AT@ idx AVAIL SPAN$ ;
+   subject CONN-OF-REQUEST {: rec:^conn :}
+   rec HOLDING
+   TAKEN rec CONN-HOLDER !
+   construct access handed-off rec ACCESS-STATE!
+   0 rec CONN-SERVING-LIVE !
+   rec CONN-SERVING @
+   rec rec IN-AT@ rec AVAIL SPAN$ ;
 
 
 \ One whole answer on a connection a handler took, from any task: the status,

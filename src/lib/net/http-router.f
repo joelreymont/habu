@@ -65,26 +65,26 @@ SCRATCH-VARIABLE ROUTE-COUNT
 
 \ The escapes were validated when the request line was parsed, so a percent
 \ always carries the two hex digits this reads.
-: COPY-SEGMENT ( str n -- ) {: bytes:str idx:n :}
+: COPY-SEGMENT ( str ^conn -- ) {: bytes:str rec:^conn :}
    0
    begin
       {: at:n :}
       at bytes STR:LEN >= if exit then
       bytes STR:DATA at + c@ PERCENT = at 3 + bytes STR:LEN <= and if
          bytes STR:DATA at 1+ + c@ STR:HEX-DIGIT-VALUE HEX-BASE *
-         bytes STR:DATA at 2 + + c@ STR:HEX-DIGIT-VALUE + idx SEGMENT+C
+         bytes STR:DATA at 2 + + c@ STR:HEX-DIGIT-VALUE + rec SEGMENT+C
          at 3 +
       else
-         bytes STR:DATA at + c@ idx SEGMENT+C
+         bytes STR:DATA at + c@ rec SEGMENT+C
          at 1+
       then
    again ;
 
 
-: BIND-SEGMENT ( str n -- ) {: bytes:str idx:n :}
-   idx SEGMENT-OPEN {: start:n :}
-   bytes idx COPY-SEGMENT
-   start idx SEGMENT-CLOSE ;
+: BIND-SEGMENT ( str ^conn -- ) {: bytes:str rec:^conn :}
+   rec SEGMENT-OPEN {: start:n :}
+   bytes rec COPY-SEGMENT
+   start rec SEGMENT-CLOSE ;
 
 
 \ ---- matching ---------------------------------------------------------------
@@ -112,17 +112,17 @@ SCRATCH-VARIABLE ROUTE-COUNT
 
 \ Select a route from the validated path. The request's body limit is checked
 \ before a selected route binds its named segments.
-: SEGMENTS-MATCH? ( n n -- bool ) {: route:n idx:n :}
-   route ROUTE-PATTERN$ idx SLOT-PATH$ PATTERN-MATCH? ;
+: SEGMENTS-MATCH? ( n ^conn -- bool ) {: route:n rec:^conn :}
+   route ROUTE-PATTERN$ rec SLOT-PATH$ PATTERN-MATCH? ;
 
 
 \ The selected pattern already matches this path. Copy only its named
 \ segments once the body has been accepted, just before the handler runs.
-: BIND-ROUTE ( n n -- ) {: route:n idx:n :}
+: BIND-ROUTE ( n ^conn -- ) {: route:n rec:^conn :}
    route ROUTE-PATTERN$ {: pat:str :}
-   idx SLOT-PATH$ {: path:str :}
-   0 idx SEG-U!
-   0 idx SEGMENT-N!
+   rec SLOT-PATH$ {: path:str :}
+   0 rec SEG-U!
+   0 rec SEGMENT-N!
    0 0
    begin
       {: patat:n pathat:n :}
@@ -131,28 +131,28 @@ SCRATCH-VARIABLE ROUTE-COUNT
       path pathat 1+ SEG-END {: pathend:n :}
       pat STR:DATA patat 1+ + patend patat - 1- >str NAMED? if
          path STR:DATA pathat 1+ + pathend pathat - 1- >str
-         idx BIND-SEGMENT
+         rec BIND-SEGMENT
       then
       patend pathend
    again ;
 
 
-: METHOD-MATCH? ( n n -- bool ) {: route:n idx:n :}
-   idx SLOT-METHOD$ route ROUTE-METHOD$ STR:= ;
+: METHOD-MATCH? ( n ^conn -- bool ) {: route:n rec:^conn :}
+   rec SLOT-METHOD$ route ROUTE-METHOD$ STR:= ;
 
 
-: FIND-ROUTE ( n -- n ) {: idx:n :}
+: FIND-ROUTE ( ^conn -- n ) {: rec:^conn :}
    ROUTE-COUNT @ 0 ?do
-      i idx SEGMENTS-MATCH? if
-         i idx METHOD-MATCH? if i unloop exit then
+      i rec SEGMENTS-MATCH? if
+         i rec METHOD-MATCH? if i unloop exit then
       then
    loop
    -1 ;
 
 
-: PATH-MATCHED? ( n -- bool ) {: idx:n :}
+: PATH-MATCHED? ( ^conn -- bool ) {: rec:^conn :}
    ROUTE-COUNT @ 0 ?do
-      i idx SEGMENTS-MATCH? if true unloop exit then
+      i rec SEGMENTS-MATCH? if true unloop exit then
    loop
    false ;
 
@@ -176,30 +176,30 @@ SCRATCH-VARIABLE ROUTE-COUNT
 
 \ ---- the rejections the router owns -------------------------------------------
 
-: ALLOW-HEADER ( n -- ) {: idx:n :}
-   s" Allow" idx HDR+
-   COLON idx HDR+C
-   SP idx HDR+C
+: ALLOW-HEADER ( ^conn -- ) {: rec:^conn :}
+   s" Allow" rec HDR+
+   COLON rec HDR+C
+   SP rec HDR+C
    0
    ROUTE-COUNT @ 0 ?do
-      i idx SEGMENTS-MATCH? if
-         dup 0 > if CH-COMMA idx HDR+C SP idx HDR+C then
-         i ROUTE-METHOD$ idx HDR+
+      i rec SEGMENTS-MATCH? if
+         dup 0 > if CH-COMMA rec HDR+C SP rec HDR+C then
+         i ROUTE-METHOD$ rec HDR+
          1+
       then
    loop
    drop
-   CR idx HDR+C
-   LF idx HDR+C ;
+   CR rec HDR+C
+   LF rec HDR+C ;
 
 
-: NOT-FOUND ( n -- ) {: idx:n :}
-   idx RESPONSE-OF 404 s" not_found" s" no route answers this path" ERROR! ;
+: NOT-FOUND ( ^conn -- ) {: rec:^conn :}
+   rec RESPONSE-OF 404 s" not_found" s" no route answers this path" ERROR! ;
 
 
-: NOT-ALLOWED ( n -- ) {: idx:n :}
-   idx ALLOW-HEADER
-   idx RESPONSE-OF 405 s" method_not_allowed"
+: NOT-ALLOWED ( ^conn -- ) {: rec:^conn :}
+   rec ALLOW-HEADER
+   rec RESPONSE-OF 405 s" method_not_allowed"
    s" this path does not answer that method" ERROR! ;
 
 
@@ -271,13 +271,13 @@ public
 \ matched no route, or that route names no such segment.
 : SEGMENT-OF$ ( request str -- str bool )
    {: subject:request name:str :}
-   subject SLOT-OF-REQUEST {: idx:n :}
-   idx ROUTE-AT@ {: route:n :}
-   route 0 < if idx SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
+   subject CONN-OF-REQUEST {: rec:^conn :}
+   rec ROUTE-AT@ {: route:n :}
+   route 0 < if rec SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
    route name NAMED-INDEX {: at:n :}
-   at 0 < if idx SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
-   at idx SEGMENT-N@ >= if idx SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
-   idx at SEGMENT$ true ;
+   at 0 < if rec SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
+   at rec SEGMENT-N@ >= if rec SEG-BUF 0 SPAN:TAKE SPAN:$ false exit then
+   rec at SEGMENT$ true ;
 
 
 ;package
