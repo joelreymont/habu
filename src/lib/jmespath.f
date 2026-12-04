@@ -19,10 +19,13 @@
 \ argument. A literal is JSON as JSON:PARSE reads it, so a repeated member
 \ name is a syntax error. Numbers compare by value with
 \ JSON:NUMBER-COMPARE and values by JSON:VALUE=, with no conversion to
-\ binary64; only sum past its integers and avg compute in binary64.
+\ binary64; sum, avg, ceil and floor compute exactly in DECIMAL.
 \ Errors are the specification's kinds, each a code of its own thrown with
 \ a REASON text: an unknown function and a wrong count of arguments at
 \ COMPILE, an argument of a wrong type at SEARCH.
+\ BUDGET. SEARCH builds at most n bytes of list and object text, n its
+\ caller's, counting each list's and object's text each time it is
+\ written, copies included; it throws E-LIMIT rather than pass n.
 \ STORAGE CLASS. CALLER-OWNED: COMPILE's tree lies in the arena the caller
 \ gives it, read-only after; SEARCH borrows the value's text and appends to
 \ the caller's vector. Each call's scratch is an ARENA:WITH of its own; no

@@ -11,9 +11,13 @@
 \ (a chain, a pipe, the right side of `||` and `&&`) becomes that operand's
 \ visit in place, so a chain of any length takes one visit. A popped visit
 \ is kept for the next push.
+\ A list's or object's text is built by appending to it, each append
+\ counted against the search's budget before it is made.
 
 require src/lib/string.f
+require src/lib/fmt.f
 require src/lib/arena.f
+require src/lib/reason.f
 require src/lib/vector.f
 require src/lib/json/value.f
 require src/lib/json/write.f
@@ -45,8 +49,12 @@ STRUCTURE visit DERIVE addr
 
 \ top: the innermost visit. spare: popped visits, linked by outer. result:
 \ what the visit popped last answered. writer: a function's string's.
+\ budget: the bytes of list and object text the search may build; left:
+\ those it has not built yet.
 STRUCTURE engine DERIVE addr
    FIELD arena ^ARENA:arena
+   FIELD budget n
+   FIELD left n
    FIELD top ^visit
    FIELD spare ^visit
    FIELD result JSON:value
@@ -134,27 +142,44 @@ ARENA ENGINES engine
    v [: items VEC:PUSH ! drop ;] JSON:EACH-MEMBER
    items ;
 
+\ ---- built text -----------------------------------------------------------
+
+: OVER-BUDGET ( ^engine -- ) {: g:^ :}
+   REASON:OPEN  REASON:EXPECTED  s" at most " REASON:APPEND
+   g ENGINE-BUDGET @ FMT:INT$ REASON:APPEND
+   s"  bytes of list and object text built" REASON:APPEND
+   REASON:FOUND  s" more" REASON:APPEND
+   REASON:FIX  s" give the search a larger budget" REASON:APPEND
+   E-LIMIT REASON:STOP ;
+
+\ Appends the text to a list's or object's text, within the budget.
+: WRITE ( ^engine str ^VEC:vector<u8> -- ) {: g:^ t:str out:^ :}
+   t STR:LEN g ENGINE-LEFT @ > if g OVER-BUDGET then
+   t STR:LEN negate g ENGINE-LEFT +!
+   t out VEC:APPEND ;
+
 \ A list's or object's text, opened with the str.
 : OPEN-OUT ( ^engine str -- ^VEC:vector<u8> ) {: g:^ open:str :}
    g ENGINE-ARENA @ ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   open out VEC:APPEND
+   g open out WRITE
    out ;
 
-: SEPARATE ( ^VEC:vector<u8> -- ) {: out:^ :}
-   out VEC:COUNT 1 > if s" ," out VEC:APPEND then ;
+: SEPARATE ( ^engine ^VEC:vector<u8> -- ) {: g:^ out:^ :}
+   out VEC:COUNT 1 > if g s" ," out WRITE then ;
 
-: ADD ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
-   out SEPARATE
-   v JSON:TEXT$ out VEC:APPEND ;
+: ADD ( ^engine JSON:value ^VEC:vector<u8> -- ) {: g:^ v out:^ :}
+   g out SEPARATE
+   g v JSON:TEXT$ out WRITE ;
 
-: ADD-SOME ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
+: ADD-SOME ( ^engine JSON:value ^VEC:vector<u8> -- ) {: g:^ v out:^ :}
    v JSON:NULL? if exit then
-   v out ADD ;
+   g v out ADD ;
 
 \ The text closed with the str, read as the value it holds. Nothing is
 \ appended to it after, so the value's text stays where it is.
-: CLOSED ( ^VEC:vector<u8> str -- JSON:value ) {: out:^ close:str :}
-   close out VEC:APPEND
+: CLOSED ( ^engine ^VEC:vector<u8> str -- JSON:value )
+   {: g:^ out:^ close:str :}
+   g close out WRITE
    out VEC:BYTES JSON:PARSE ;
 
 ;package

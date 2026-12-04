@@ -13,11 +13,14 @@
 \ The pinned cases after them hold what the compliance tests do not.
 \ Then four large inputs run within a ceiling: a merge, a long call, a
 \ large multi-select hash and a run of expression references.
+\ Then sum, avg, ceil and floor answer exact text, and SEARCH's budget
+\ passes what fits it and refuses what does not.
 \ Run: bin/hb --load src/lib/jmespath-test.f
 
 require src/lib/error.f
 require src/core/exit-status.f
 require src/lib/string.f
+require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/heap.f
@@ -39,6 +42,10 @@ package JMESPATH-TEST
 variable PASSED
 variable CASES
 variable TOTAL
+
+\ The bytes of list and object text a search may build: a case's need is
+\ far below it.
+16777216 constant BUDGET
 
 \ The compiled expression between COMPILE and SEARCH; the reason text the
 \ last throw stated; the search's result.
@@ -75,14 +82,15 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    WHY @ 0 VEC:RESIZE
    code REASON:TEXT$ WHY @ VEC:APPEND ;
 
-\ Compiles the text into the arena and searches the given value: 0 when
-\ both returned, else the code the first throw answered; true when COMPILE
-\ threw it.
-: ATTEMPT ( str JSON:value ^ARENA:arena -- n bool ) {: t:str given a:^ :}
+\ Compiles the text into the arena and searches the given value within n
+\ bytes: 0 when both returned, else the code the first throw answered;
+\ true when COMPILE threw it.
+: ATTEMPT ( str JSON:value n ^ARENA:arena -- n bool )
+   {: t:str given most:n a:^ :}
    OUT @ 0 VEC:RESIZE
    [: t a JMESPATH:COMPILE COMPILED ! ;] catch {: c1:n :}
    c1 0<> if c1 KEEP-WHY c1 true exit then
-   [: COMPILED @ given OUT @ JMESPATH:SEARCH ;] catch {: c2:n :}
+   [: COMPILED @ given most OUT @ JMESPATH:SEARCH ;] catch {: c2:n :}
    c2 0<> if c2 KEEP-WHY then
    c2 false ;
 
@@ -145,7 +153,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    ;MATCH ;
 
 : JUDGE ( str str JSON:value JSON:value -- ) {: t:str file:str given c :}
-   t given [: ATTEMPT ;] ARENA:WITH {: code:n compiled:bool :}
+   t given BUDGET [: ATTEMPT ;] ARENA:WITH {: code:n compiled:bool :}
    c code compiled VERDICT if PASS exit then
    file t given c WANT code compiled FAILED ;
 
@@ -203,7 +211,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 \ A syntax error's text: the byte offset, what belongs there, what is.
 : PIN-REASON ( -- )
-   s" foo.]" s" null" JSON:PARSE [: ATTEMPT ;] ARENA:WITH
+   s" foo.]" s" null" JSON:PARSE BUDGET [: ATTEMPT ;] ARENA:WITH
    {: code:n compiled:bool :}
    s" pinned: foo.]" T-LABEL
    code JMESPATH:E-SYNTAX T=  compiled TTRUE
@@ -253,7 +261,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 \ Compiles and searches as JUDGE does: the code, then the milliseconds.
 : TIMED ( str JSON:value -- n n ) {: t:str given :}
    TIME:MONO-NS {: t0:n :}
-   t given [: ATTEMPT ;] ARENA:WITH drop
+   t given BUDGET [: ATTEMPT ;] ARENA:WITH drop
    t0 TIME:ELAPSED-MS ;
 
 \ The search answers the text want within the ceiling.
@@ -320,6 +328,97 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : LARGE ( -- ) LARGE-MERGE LARGE-CALL LARGE-HASH LARGE-REFERENCES ;
 
+\ ---- exact numbers and the budget -----------------------------------------
+
+\ The expression over the JSON text within n bytes: 0 when it returned,
+\ its result in OUT, else the code it threw.
+: TRY ( str str n -- n ) {: t:str doc:str most:n :}
+   t doc JSON:PARSE most [: ATTEMPT ;] ARENA:WITH drop ;
+
+\ The expression over the JSON text within n bytes answers the last text,
+\ byte for byte.
+: GIVES ( str str n str -- ) {: t:str doc:str most:n want:str :}
+   t T-LABEL
+   t doc most TRY 0 T=
+   OUT @ VEC:BYTES want T$= ;
+
+\ The expression over the JSON text throws E-LIMIT within n bytes, its
+\ reason naming n.
+: REFUSED ( str str n -- ) {: t:str doc:str most:n :}
+   t T-LABEL
+   t doc most TRY JMESPATH:E-LIMIT T=
+   NEW-TEXT {: want:^ :}
+   s" at most " want VEC:APPEND  most FMT:INT$ want VEC:APPEND
+   s"  bytes" want VEC:APPEND
+   WHY @ VEC:BYTES want VEC:BYTES STR:FIND-SUB MATCH option
+      some OF drop true ENDOF
+      none OF false ENDOF
+   ;MATCH TTRUE
+   want VEC:DELETE ;
+
+\ k mod 1000, a point and k mod 100 in two digits.
+: AMOUNT+ ( n ^VEC:vector<u8> -- ) {: k:n out:^ :}
+   k 1000 mod FMT:INT$ out VEC:APPEND
+   s" ." out VEC:APPEND
+   k 100 mod 10 < if s" 0" out VEC:APPEND then
+   k 100 mod FMT:INT$ out VEC:APPEND ;
+
+\ The amounts AMOUNT+ writes for 0 to 109999, which sum to 110 times
+\ 499500 plus 1100 times 49.50: 54999450.00.
+: AMOUNTS ( -- ^VEC:vector<u8> )
+   NEW-TEXT {: out:^ :}
+   s" [" out VEC:APPEND
+   110000 0 ?do
+      i 0<> if s" ," out VEC:APPEND then
+      i out AMOUNT+
+   loop
+   s" ]" out VEC:APPEND
+   out ;
+
+\ @ in k lists: [[…[@]…]].
+: NESTED ( n -- ^VEC:vector<u8> ) {: k:n :}
+   NEW-TEXT {: out:^ :}
+   k 0 ?do s" [" out VEC:APPEND loop
+   s" @" out VEC:APPEND
+   k 0 ?do s" ]" out VEC:APPEND loop
+   out ;
+
+\ @ piped through k lists of it twice, each doubling the text.
+: DOUBLED ( n -- ^VEC:vector<u8> ) {: k:n :}
+   NEW-TEXT {: out:^ :}
+   s" @" out VEC:APPEND
+   k 0 ?do s"  | [@,@]" out VEC:APPEND loop
+   out ;
+
+: EXACT ( -- )
+   s" sum(@)" s" [0.1, 0.2]" BUDGET s" 0.3" GIVES
+   s" sum(@)" s" [0.1,0.2,0.3]" BUDGET s" 0.6" GIVES
+   s" avg(@)" s" [0.1,0.2]" BUDGET s" 0.15" GIVES
+   s" avg(@)" s" [1,2]" BUDGET s" 1.5" GIVES
+   AMOUNTS {: doc:^ :}
+   s" sum(@)" doc VEC:BYTES BUDGET s" 54999450.00" GIVES
+   doc VEC:DELETE ;
+
+: ROUNDING ( -- )
+   s" [ceil(@), floor(@)]" s" 1.5" BUDGET s" [2,1]" GIVES
+   s" [ceil(@), floor(@)]" s" -1.5" BUDGET s" [-1,-2]" GIVES
+   s" [ceil(@), floor(@)]" s" 0.99999999999999999999" BUDGET
+   s" [1,0]" GIVES
+   s" [ceil(@), floor(@)]" s" 1e3" BUDGET s" [1000,1000]" GIVES ;
+
+: BUDGETED ( -- )
+   s" [[@]]" s" 1" 8 s" [[1]]" GIVES
+   s" [[@]]" s" 1" 7 REFUSED
+   40 DOUBLED {: twice:^ :}
+   twice VEC:BYTES s\" {\"a\":1}" 4096 REFUSED
+   twice VEC:DELETE
+   AMOUNTS {: doc:^ :}
+   20 NESTED {: deep:^ :}
+   deep VEC:BYTES doc VEC:BYTES 8388608 REFUSED
+   deep VEC:DELETE  doc VEC:DELETE
+   s" people[*].name" s\" {\"people\":[{\"name\":\"a\"},{\"name\":\"b\"}]}"
+   BUDGET s\" [\"a\",\"b\"]" GIVES ;
+
 : RUN ( -- )
    T-RESET
    NEW-TEXT WHY !  NEW-TEXT OUT !  0 TOTAL !
@@ -343,6 +442,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" all: " type TOTAL @ FMT:.INT s"  cases" type cr
    RUN-PINNED
    LARGE
+   EXACT  ROUNDING  BUDGETED
    WHY @ VEC:DELETE  OUT @ VEC:DELETE
    T-REPORT ;
 

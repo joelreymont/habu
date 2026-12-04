@@ -7,13 +7,14 @@
 \ Strings are read decoded: they compare, sort and match by UTF-8 bytes,
 \ which order as their code points do, and length and reverse count code
 \ points. Numbers stay the lexemes they were read as wherever the result is
-\ one of them or an integer worked out from one: abs drops a sign, ceil and
-\ floor cut the digits after the point, max, min and the sorts compare by
-\ JSON:NUMBER-COMPARE, to_number answers a string's number as written. sum
-\ adds as jmespath.py's Python does: numbers written as integers exactly,
-\ in DECIMAL, until an addend written with a point or an exponent; from
-\ there in binary64. avg divides that sum in binary64. A binary64 result
-\ is written as the shortest decimal that reads back (F64-TEXT:FORMAT).
+\ one of them: abs drops a sign, max, min and the sorts compare by
+\ JSON:NUMBER-COMPARE, to_number answers a string's number as written.
+\ sum, avg, ceil and floor compute exactly in DECIMAL and write its text,
+\ which has no exponent: sum adds every addend; avg divides that sum by
+\ the count as PostgreSQL numeric's avg does, its result's zeros after the
+\ last nonzero decimal dropped; ceil rounds toward positive infinity, and
+\ floor is the negated ceil of the negation. A number, sum or average past
+\ DECIMAL's limits throws E-INVALID-VALUE.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -24,9 +25,7 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/sort.f
 require src/lib/decimal.f
-require src/lib/f64-text.f
 require src/lib/adt/option.f
-require src/lib/adt/result.f
 require src/lib/json/read.f
 require src/lib/json/value.f
 require src/lib/json/equal.f
@@ -64,8 +63,8 @@ private
 
 : LIST ( ^engine ^VEC:vector<JSON:value> -- JSON:value ) {: g:^ vs:^ :}
    g s" [" OPEN-OUT {: out:^ :}
-   vs VEC:COUNT 0 ?do vs i VEC:AT @ out ADD loop
-   out s" ]" CLOSED ;
+   vs VEC:COUNT 0 ?do g vs i VEC:AT @ out ADD loop
+   g out s" ]" CLOSED ;
 
 : COUNT-ITEMS ( JSON:value -- n ) {: v :} 0 v [: drop 1+ ;] JSON:EACH ;
 
@@ -257,8 +256,8 @@ private
    order 0 VEC:AT  order VEC:COUNT
    [: texts num KEY-ORDER 0< ;] SORT:STABLE-SORT!
    g s" [" OPEN-OUT {: out:^ :}
-   order VEC:COUNT 0 ?do vs  order i VEC:AT @  VEC:AT @ out ADD loop
-   out s" ]" CLOSED ;
+   order VEC:COUNT 0 ?do g vs  order i VEC:AT @  VEC:AT @ out ADD loop
+   g out s" ]" CLOSED ;
 
 \ ---- numbers --------------------------------------------------------------
 
@@ -276,33 +275,29 @@ private
       dup t STR:LEN < if t over BYTE@ dup x <> swap y <> and else false then
    while 1+ repeat ;
 
-\ Whether a number is written as an integer: no point, no exponent.
-: INTEGER-LEXEME? ( JSON:value -- bool ) {: v :}
-   v JSON:TEXT$ {: t:str :}
-   t 0 [char] . [char] e SEEK  t 0 [char] E [char] E SEEK  min
-   t STR:LEN = ;
-
-: OUT-OF-RANGE ( -- ) s" a number binary64 holds" RANGE-REJECT ;
-
-: >FLOAT ( JSON:value -- r )
-   JSON:TEXT$ F64-TEXT:PARSE MATCH result
-      ok OF true ENDOF
-      err OF drop 0.0 false ENDOF
-   ;MATCH 0= if OUT-OF-RANGE then ;
-
-: FLOAT-VALUE ( ^engine r -- JSON:value ) {: g:^ x:r :}
-   g ENGINE-ARENA @ F64-TEXT:MAX-BYTES ARENA:ALLOC drop {: buf:^ :}
-   x buf F64-TEXT:MAX-BYTES F64-TEXT:FORMAT MATCH result
-      ok OF true ENDOF
-      err OF drop 0 false ENDOF
-   ;MATCH 0= if OUT-OF-RANGE then {: len:n :}
-   buf len >str JSON:PARSE ;
-
 \ A number without its sign.
 : ABSOLUTE ( JSON:value -- JSON:value ) {: v :}
    v JSON:TEXT$ {: t:str :}
    t STR:DATA c@ [char] - <> if v exit then
    t 1 t STR:LEN 1- STR:SLICE JSON:PARSE ;
+
+: OUT-OF-RANGE ( -- ) s" a number DECIMAL holds" RANGE-REJECT ;
+
+\ Runs the DECIMAL work; a number DECIMAL rejects is out of range.
+: IN-RANGE ( [ -- ] -- )
+   catch {: c:n :}
+   c 0= if exit then
+   c DECIMAL:E-TEXT = c DECIMAL:E-OVERFLOW = or if OUT-OF-RANGE then
+   c throw ;
+
+: NEW-NUMBER ( ^engine -- ^DECIMAL:number )
+   ENGINE-ARENA @ ARENA:ALLOCATOR DECIMAL:NEW ;
+
+\ The number the text writes, in the arena.
+: NUMBER-OF ( ^engine str -- ^DECIMAL:number ) {: g:^ t:str :}
+   g NEW-NUMBER {: d:^ :}
+   [: t d DECIMAL:SET ;] IN-RANGE
+   d ;
 
 \ The number's text, in the arena.
 : DECIMAL$ ( ^engine ^DECIMAL:number -- str ) {: g:^ d:^ :}
@@ -310,118 +305,102 @@ private
    d out DECIMAL:TEXT+
    out VEC:BYTES ;
 
-\ The nearest binary64, as Python's int converts.
-: DECIMAL>FLOAT ( ^engine ^DECIMAL:number -- r ) {: g:^ d:^ :}
-   g d DECIMAL$ F64-TEXT:PARSE MATCH result
-      ok OF true ENDOF
-      err OF drop 0.0 false ENDOF
-   ;MATCH 0= if OUT-OF-RANGE then ;
-
-\ acc gains the integer t, through tmp. DECIMAL holds integers of up to
-\ PostgreSQL numeric's 131072 digits; it rejects a longer one or sum.
+\ acc gains the number t, through tmp; a number DECIMAL rejects is out of
+\ range.
 : EXACT-ADD ( ^DECIMAL:number ^DECIMAL:number str -- )
    {: acc:^ tmp:^ t:str :}
-   [: t tmp DECIMAL:SET  acc tmp DECIMAL:ADD ;] catch {: c:n :}
-   c 0= if exit then
-   c DECIMAL:E-TEXT = c DECIMAL:E-OVERFLOW = or if
-      s" an integer DECIMAL holds" RANGE-REJECT
-   then
-   c throw ;
+   [: t tmp DECIMAL:SET  acc tmp DECIMAL:ADD ;] IN-RANGE ;
 
-\ One addend: while every addend so far is written as an integer acc is
-\ their exact sum; from the first that is not, x is the binary64 sum and
-\ the flag is set.
-: SUM-STEP ( ^DECIMAL:number r bool JSON:value ^engine ^DECIMAL:number
-   -- ^DECIMAL:number r bool ) {: acc:^ x:r fl:bool v g:^ tmp:^ :}
-   fl 0= v INTEGER-LEXEME? and if
-      acc tmp v JSON:TEXT$ EXACT-ADD
-      acc x false exit
-   then
-   fl if x else g acc DECIMAL>FLOAT then  v >FLOAT f+ {: y:r :}
-   acc y true ;
+: SUM-STEP ( JSON:value ^DECIMAL:number ^DECIMAL:number -- )
+   {: v acc:^ tmp:^ :}
+   acc tmp v JSON:TEXT$ EXACT-ADD ;
 
-\ The sum of an array of numbers, as jmespath.py's Python adds them.
-: ADDED ( ^engine JSON:value -- ^DECIMAL:number r bool ) {: g:^ v :}
-   g ENGINE-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   al DECIMAL:NEW {: tmp:^ :}
-   al DECIMAL:NEW 0.0 false v [: g tmp SUM-STEP ;] JSON:EACH ;
+\ The exact sum of an array of numbers.
+: ADDED ( ^engine JSON:value -- ^DECIMAL:number ) {: g:^ v :}
+   g NEW-NUMBER  g NEW-NUMBER {: acc:^ tmp:^ :}
+   v [: acc tmp SUM-STEP ;] JSON:EACH
+   acc ;
 
 : SUMMED ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
-   g v ADDED {: acc:^ x:r fl:bool :}
-   fl if g x FLOAT-VALUE exit then
-   g acc DECIMAL$ JSON:PARSE ;
+   g  g v ADDED  DECIMAL$ JSON:PARSE ;
 
+\ The offset of a DECIMAL:TEXT+ text's point, its end when it has none.
+: POINT ( str -- n ) 0 [char] . [char] . SEEK ;
+
+\ The decimals a DECIMAL:TEXT+ text writes.
+: SCALE-OF ( str -- n ) {: t:str :}
+   t POINT {: dot:n :}
+   dot t STR:LEN = if 0 exit then
+   t STR:LEN dot - 1- ;
+
+\ The digit of a DECIMAL:TEXT+ text worth 10^q; 0 past its digits.
+: DIGIT-AT ( str n -- n ) {: t:str q:n :}
+   t POINT {: dot:n :}
+   q 0< if dot q - else dot 1- q - then {: k:n :}
+   k 0< if 0 exit then
+   t k BYTE@ {: b:n :}
+   b STR:DIGIT? if b [char] 0 - exit then
+   0 ;
+
+\ The power of ten a DECIMAL:TEXT+ text's first nonzero digit is worth;
+\ false for zero.
+: LEAD ( str -- n bool ) {: t:str :}
+   t POINT {: dot:n :}
+   t STR:LEN 0 ?do
+      t i BYTE@ {: b:n :}
+      b STR:DIGIT?  b [char] 0 <>  and if
+         i dot < if dot 1- i - else dot i - then  true unloop exit
+      then
+   loop
+   0 false ;
+
+\ PostgreSQL numeric's weight and first digit of a DECIMAL:TEXT+ text: the
+\ place, in base 10^4 digits aligned at the point, of its first nonzero
+\ one, and that digit; 0 and 0 for zero.
+: WEIGHT ( str -- n n ) {: t:str :}
+   t LEAD 0= if drop 0 0 exit then {: p:n :}
+   p 0< if p negate 3 + 4 / negate else p 4 / then {: w:n :}
+   w  0  4 0 ?do 10 *  t  w 4 * 3 + i -  DIGIT-AT + loop ;
+
+\ The decimals of a quotient of the texts, as PostgreSQL numeric's
+\ select_div_scale (numeric.c) chooses them: at least 16 significant
+\ digits (NUMERIC_MIN_SIG_DIGITS) by the base 10^4 weights' estimate, at
+\ least either text's decimals, and at most 1000
+\ (NUMERIC_MAX_DISPLAY_SCALE). DECIMAL offers no such rule.
+: DIV-SCALE ( str str -- n ) {: a:str b:str :}
+   a WEIGHT {: wa:n da:n :}
+   b WEIGHT {: wb:n db:n :}
+   wa wb -  da db <= if 1- then {: qw:n :}
+   16  qw 4 * -  a SCALE-OF max  b SCALE-OF max  0 max  1000 min ;
+
+\ The text without the zeros that end its decimals, nor a bare point.
+: TRIMMED ( str -- str ) {: t:str :}
+   t POINT t STR:LEN = if t exit then
+   t STR:LEN begin t over 1- BYTE@ [char] 0 = while 1- repeat
+   t over 1- BYTE@ [char] . = if 1- then {: k:n :}
+   t 0 k STR:SLICE ;
+
+\ The exact sum over the count, as PostgreSQL numeric's avg divides: to
+\ DIV-SCALE's decimals, half away from zero.
 : AVERAGE ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v COUNT-ITEMS {: count:n :}
    count 0= if g NULL exit then
-   g v ADDED {: acc:^ x:r fl:bool :}
-   g  fl if x else g acc DECIMAL>FLOAT then  count s>f f/  FLOAT-VALUE ;
+   g v ADDED {: acc:^ :}
+   g count FMT:INT$ NUMBER-OF {: by:^ :}
+   g acc DECIMAL$  count FMT:INT$  DIV-SCALE {: places:n :}
+   [: acc by places DECIMAL:DIV ;] IN-RANGE
+   g acc DECIMAL$ TRIMMED JSON:PARSE ;
 
 \ ---- ceil and floor -------------------------------------------------------
 
-1000000000000000 constant EXP-CAP   \ beyond any count of digits in memory
-
-\ The exponent a number lexeme states from its mantissa's end m, held
-\ within EXP-CAP either way.
-: EXPONENT ( str n -- n ) {: t:str m:n :}
-   m t STR:LEN >= if 0 exit then
-   t m 1+ BYTE@ {: b:n :}
-   b [char] - = b [char] + = or if m 2 + else m 1+ then {: at:n :}
-   0  t at DIGITS-END at ?do
-      10 *  t i BYTE@ [char] 0 - +  EXP-CAP min
-   loop
-   b [char] - = if negate then ;
-
-\ The digits of a number lexeme's magnitude before its point, the point
-\ placed where the exponent moves it, at most every digit there is.
-: WHOLE-DIGITS ( ^engine str -- ^VEC:vector<u8> ) {: g:^ t:str :}
-   t 0 BYTE@ [char] - = if 1 else 0 then {: s0:n :}
-   t s0 [char] e [char] E SEEK {: m:n :}
-   t s0 [char] . [char] . SEEK m min {: dot:n :}
-   m s0 -  dot m < if 1- then {: count:n :}
-   dot s0 -  t m EXPONENT +  0 max  count min {: want:n :}
-   g NEW-TEXT {: out:^ :}
-   s0 begin out VEC:COUNT want < while
-      t over BYTE@ {: b:n :}
-      b [char] . <> if b out VEC:PUSH c! then
-      1+
-   repeat drop
-   out ;
-
-\ The decimal digits plus one.
-: INCREMENT ( ^VEC:vector<u8> -- ) {: v:^ :}
-   v VEC:COUNT begin dup 0 > while
-      1- v over VEC:AT {: d:^ :}
-      d c@ [char] 9 <> if d c@ 1+ d c! drop exit then
-      [char] 0 d c!
-   repeat drop
-   v VEC:COUNT 0= if [char] 1 v VEC:PUSH c! exit then
-   [char] 1 v 0 VEC:AT c!
-   [char] 0 v VEC:PUSH c! ;
-
-\ The integer of the digits, negative when the flag is set and they are
-\ not all zero.
-: INTEGER-TEXT ( ^engine bool ^VEC:vector<u8> -- JSON:value )
-   {: g:^ neg:bool ds:^ :}
-   ds VEC:BYTES {: t:str :}
-   0 begin dup t STR:LEN 1- < if t over BYTE@ [char] 0 = else false then
-   while 1+ repeat {: z:n :}
-   g NEW-TEXT {: out:^ :}
-   neg  t z BYTE@ [char] 0 <>  and if s" -" out VEC:APPEND then
-   t z  t STR:LEN z -  STR:SLICE out VEC:APPEND
-   out VEC:BYTES JSON:PARSE ;
-
-\ ceil when up is true, else floor: an integral number as it is, else the
-\ digits before the point, one more in magnitude where that rounds away
-\ from zero.
+\ ceil when up is true, toward positive infinity at 0 decimals; else floor,
+\ the negated ceil of the negation.
 : ROUNDED ( ^engine JSON:value bool -- JSON:value ) {: g:^ v up:bool :}
-   v JSON:INTEGRAL? if v exit then
-   v JSON:TEXT$ {: t:str :}
-   t STR:DATA c@ [char] - = {: neg:bool :}
-   g t WHOLE-DIGITS {: ds:^ :}
-   up bool>n neg bool>n <> if ds INCREMENT then
-   ds VEC:COUNT 0= if [char] 0 ds VEC:PUSH c! then
-   g neg ds INTEGER-TEXT ;
+   g v JSON:TEXT$ NUMBER-OF {: d:^ :}
+   up 0= if d DECIMAL:NEGATE then
+   [: d 0 DECIMAL:CEIL ;] IN-RANGE
+   up 0= if d DECIMAL:NEGATE then
+   g d DECIMAL$ JSON:PARSE ;
 
 \ ---- strings --------------------------------------------------------------
 
@@ -496,8 +475,8 @@ private
 
 : KEYS-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    g s" [" OPEN-OUT {: out:^ :}
-   v [: drop out ADD ;] JSON:EACH-MEMBER
-   out s" ]" CLOSED ;
+   v [: drop g swap out ADD ;] JSON:EACH-MEMBER
+   g out s" ]" CLOSED ;
 
 : LENGTH-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:STRING? if g  g v DECODED CODE-POINTS  INTEGER-VALUE exit then
@@ -518,17 +497,17 @@ private
 \ Writes member i's name with its key's latest value, at the key's first
 \ member: there the latest's own entry in last turns -1, which the key's
 \ later members find.
-: MERGE-MEMBER ( ^VEC:vector<JSON:value> ^VEC:vector<JSON:value>
+: MERGE-MEMBER ( ^engine ^VEC:vector<JSON:value> ^VEC:vector<JSON:value>
    ^VEC:vector<n> ^VEC:vector<u8> n -- )
-   {: names:^ vals:^ last:^ out:^ i:n :}
+   {: g:^ names:^ vals:^ last:^ out:^ i:n :}
    last i VEC:AT @ {: w:n :}
    w 0< if exit then
    last w VEC:AT {: lw:^ :}
    lw @ 0< if exit then
    -1 lw !
-   names i VEC:AT @ out ADD
-   s" :" out VEC:APPEND
-   vals w VEC:AT @ JSON:TEXT$ out VEC:APPEND ;
+   g names i VEC:AT @ out ADD
+   g s" :" out WRITE
+   g  vals w VEC:AT @ JSON:TEXT$  out WRITE ;
 
 \ Each key in the order it first appears, with its last value. A value
 \ repeats no name in one object (JSON:PARSE rejects it), so a later
@@ -537,8 +516,8 @@ private
    g os MEMBERS-OF {: names:^ vals:^ :}
    g ENGINE-ARENA @  g names KEY-TEXTS  LATEST {: last:^ :}
    g s" {" OPEN-OUT {: out:^ :}
-   names VEC:COUNT 0 ?do names vals last out i MERGE-MEMBER loop
-   out s" }" CLOSED ;
+   names VEC:COUNT 0 ?do g names vals last out i MERGE-MEMBER loop
+   g out s" }" CLOSED ;
 
 : FIRST-SOME ( ^engine ^VEC:vector<JSON:value> -- JSON:value )
    {: g:^ vs:^ :}
@@ -556,8 +535,8 @@ private
    then
    g v ELEMENTS {: vs:^ :}
    g s" [" OPEN-OUT {: out:^ :}
-   vs VEC:COUNT 0 ?do vs VEC:COUNT 1- i - vs swap VEC:AT @ out ADD loop
-   out s" ]" CLOSED ;
+   vs VEC:COUNT 0 ?do g vs VEC:COUNT 1- i - vs swap VEC:AT @ out ADD loop
+   g out s" ]" CLOSED ;
 
 \ The greatest element when sign is 1, the least when -1; null for none.
 : EXTREME ( ^engine JSON:value n -- JSON:value ) {: g:^ v sign:n :}
@@ -574,8 +553,8 @@ private
 : TO-ARRAY ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:ARRAY? if v exit then
    g s" [" OPEN-OUT {: out:^ :}
-   v out ADD
-   out s" ]" CLOSED ;
+   g v out ADD
+   g out s" ]" CLOSED ;
 
 \ A string's number when the string is one JSON number, nothing around it.
 : TO-NUMBER ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
@@ -605,8 +584,8 @@ private
 
 : VALUES-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    g s" [" OPEN-OUT {: out:^ :}
-   v [: out ADD drop ;] JSON:EACH-MEMBER
-   out s" ]" CLOSED ;
+   v [: g swap out ADD drop ;] JSON:EACH-MEMBER
+   g out s" ]" CLOSED ;
 
 \ ---- the functions that take an expression --------------------------------
 

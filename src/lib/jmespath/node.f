@@ -20,7 +20,8 @@ private
 
 public
 
-\ One code per error kind the specification names.
+\ One code per error kind the specification names, and E-LIMIT for SEARCH's
+\ budget.
 -10170 s" the expression is not JMESPath"
 ERROR:CODE E-SYNTAX
 -10171 s" a value of a type the expression does not take"
@@ -31,6 +32,8 @@ ERROR:CODE E-INVALID-VALUE
 ERROR:CODE E-INVALID-ARITY
 -10174 s" a call of a function JMESPath does not have"
 ERROR:CODE E-UNKNOWN-FUNCTION
+-10175 s" a search that would build more list and object text than its budget"
+ERROR:CODE E-LIMIT
 
 private
 
