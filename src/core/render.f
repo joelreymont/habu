@@ -705,11 +705,20 @@ LOCSHOW-INSTALL
    s STR:LEN 0 = IF EXIT THEN
    s idx VAR-FACT-TAG ;
 
+\ `nolinear` is the stored restriction; `nolinear-copy`, `-drop`, `-local` and
+\ `-memory` a taint's reason.
 : VAR-SCOPE-TAG ( n -- ) {: idx:n :}
    idx SEEN-VAR {: id:n :}
    id 0 < IF EXIT THEN
    id NSCOPE@ IF s" noscope" idx VAR-FACT-TAG THEN
-   id NLINEAR@ IF s" nolinear" idx VAR-FACT-TAG THEN ;
+   id NLINEAR-WHY case
+      0 of endof
+      MD-LINEAR-TAINT of s" nolinear-copy" idx VAR-FACT-TAG endof
+      MD-LINEAR-TAINT-DROP of s" nolinear-drop" idx VAR-FACT-TAG endof
+      MD-LINEAR-TAINT-LOCAL of s" nolinear-local" idx VAR-FACT-TAG endof
+      MD-LINEAR-MEMORY of s" nolinear-memory" idx VAR-FACT-TAG endof
+      s" nolinear" idx VAR-FACT-TAG
+   endcase ;
 
 : ROW-SCOPE-TAG ( n -- ) {: idx:n :}
    idx cells RROW-KEY + @ NSCOPE@ IF s" noscope" idx 65 + FACT-TAG THEN ;
@@ -742,9 +751,8 @@ LOCSHOW-INSTALL
    q RQUOT@ PAY NSCOPE@ 0= IF EXIT THEN
    s" noblock " EMIT-STR  q RNUM  32 EMIT1 ;
 
-\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 `,
-\ written from the TEXT-LEN it is called with: a caller that wants a fresh text
-\ sets `0 TEXT-LEN !` first.
+\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 `, written
+\ from the TEXT-LEN it is called with: set `0 TEXT-LEN !` first for a fresh one.
 : REND-FACTS ( n n n n bool -- str )
    {: din:n dout:n rin:n rout:n hasr:bool :}
    1 DEST !  s" ( " EMIT-STR
@@ -1150,6 +1158,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-COPY  of s" E-LINEAR-COPY" endof
       MD-LINEAR-TAINT of s" E-LINEAR-COPY" endof
       MD-LINEAR-TAINT-DROP of s" E-LINEAR-DROP" endof
+      MD-LINEAR-TAINT-LOCAL of s" E-LINEAR-LOCAL" endof
       MD-LINEAR-EFFECT of s" E-LINEAR-EFFECT" endof
       MD-LINEAR-MEMORY of s" E-LINEAR-MEMORY" endof
       MD-MEMORY-ARG   of s" E-LINEAR-MEMORY" endof
@@ -1271,10 +1280,11 @@ variable MDV-I   variable MDV-F
       MD-THROW-ZERO   of s" throw a nonzero code, as an error constant the package declares" endof
       MD-LINEAR-DROP  of s" pass the value to the word its package gives for consuming it instead of dropping it" endof
       MD-LINEAR-COPY  of s" use the value once and take another from its producer instead of copying it" endof
-      MD-LINEAR-TAINT of s" use the value once and take another from its producer instead of copying it" endof
-      MD-LINEAR-TAINT-DROP of s" pass the value to the word its package gives for consuming it instead of dropping it" endof
+      MD-LINEAR-TAINT of s" use a linear value once and take another from its producer; a word that copies a value of open type takes no linear one" endof
+      MD-LINEAR-TAINT-DROP of s" give a linear value to the word its package gives for consuming it; a word that drops a value of open type takes no linear one" endof
+      MD-LINEAR-TAINT-LOCAL of s" keep a linear value on the stack; a word that binds a value of open type to a local takes no linear one" endof
       MD-LINEAR-EFFECT of s" call a word whose effect takes and returns that value equally, or pass a value that is not linear" endof
-      MD-LINEAR-MEMORY of s" keep the value on the stack and pass it on instead of `@` or `!` through a pointer" endof
+      MD-LINEAR-MEMORY of s" keep a linear value on the stack; a word that moves a value of open type through @ or ! takes no linear one" endof
       MD-MEMORY-ARG   of s" give the family arguments that hold no linear value and no `mut-view`, as `n`, or keep the value on the stack" endof
       MD-MEMORY-EMPTY of s" keep the zero-width value on the stack instead of `@` or `!` through a pointer" endof
       MD-LOOP-DEPTH   of ROWS-SUGGEST$ endof
@@ -1390,6 +1400,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-COPY  of s" a linear value is copied here" endof
       MD-LINEAR-TAINT of s" a value copied while its type was open turned out linear" endof
       MD-LINEAR-TAINT-DROP of s" a value dropped while its type was open turned out linear" endof
+      MD-LINEAR-TAINT-LOCAL of s" a value bound to a local while its type was open turned out linear" endof
       MD-LINEAR-EFFECT of s" the called word copies or drops a value of a type that is linear here" endof
       MD-LINEAR-MEMORY of s" a value that may be linear cannot go through memory" endof
       MD-MEMORY-ARG   of s" a type argument of this value may be linear or exclusive, and memory holds neither" endof
@@ -1524,6 +1535,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-COPY  of s" linear value copied" endof
       MD-LINEAR-TAINT of s" copied before its type was known" endof
       MD-LINEAR-TAINT-DROP of s" dropped before its type was known" endof
+      MD-LINEAR-TAINT-LOCAL of s" bound to a local before its type was known" endof
       MD-LINEAR-EFFECT of s" binds a linear type" endof
       MD-C2-BINDER    of s" binder does not fit this entry" endof
       MD-C2-RECORDS-BINDER of s" binder does not fit this entry" endof

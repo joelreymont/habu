@@ -1201,10 +1201,8 @@ public
 
 \ The family TAGGED-HIT? last found, or -1 for a type variable.
 variable TAGGED-FAM
-\ An enum or sum value carries a tag only its constructors and TAG> check, and a
-\ caller may bind one to a type variable that takes no linear value (NLINEAR,
-\ stored or `nolinear`). A pointee is storage, which the mint rule leaves to the
-\ writer, and a niche-null sum has no invalid tag.
+\ An NLINEAR variable may take an enum or sum, whose tag only its constructors
+\ and TAG> check; a pointee is the writer's, and a niche-null sum has no bad tag.
 : TAGGED-HIT? ( n n -- bool )
    {: t:n sign:n :}
    sign CAST-ARG and 0 <> sign CAST-BOTH = or IF RES-FALSE EXIT THEN
@@ -1630,6 +1628,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       SGROUT @ RSUNI-COERCE
       OK @ IF SGRIN @ RBROW !  SGROUT @ RCUR ! THEN
    THEN
+   LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
    OK @ BWIN-UNJUDGED @ or 0 <> IF TFC-PADS-SETTLE THEN
    LIN-TAINT-SCAN
@@ -2375,7 +2374,7 @@ package CHECKER-IDENTITY
    0 BEGIN dup 26 < WHILE
       dup NMAP-SLOT @
       dup 0 >= IF
-         dup TVK@ TVK-STORED = IF dup NSCOPE-RAISE dup NLINEAR-RAISE THEN
+         dup TVK@ TVK-STORED = IF dup NSCOPE-RAISE MD-STORED-LINEAR over NLINEAR-RAISE THEN
       THEN drop
       1 +
    REPEAT drop ;
@@ -2504,6 +2503,7 @@ package CHECK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
    SGHASR? CHECK-RETURNS? and IF SGROUT @ RSUNI-COERCE THEN
+   LIN-TAINT-RAISE
    OK @ IF DOES-RAW-DECLARE NP-CHECK THEN
    OK @ IF TFC-PADS-SETTLE THEN
    LIN-TAINT-SCAN

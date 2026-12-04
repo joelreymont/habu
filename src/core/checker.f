@@ -61,13 +61,16 @@
 \ and swap pass). A generated constructor, MAKE or UNMAKE row moves exactly
 \ its payload, so `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an
 \ ordinary word with the same effect is still counted. LIN-TAINT and
-\ LIN-TAINT-SCAN: a var copied, dropped or moved through memory (`@`, `!`)
-\ while polymorphic, or read by the open width of such a value, is tainted, and
-\ rejected if it later resolves to a linear type (`[: dup FREE ;]`). The scan
-\ runs after each token and once after the definition's final unify, and pins
-\ the token that copied, dropped or moved it. The discipline runs once a
-\ DEFLINEAR type is declared, and also while a type entry may be unread, since
-\ a body checked before the read would escape it.
+\ LIN-TAINT-SCAN: a var copied, dropped, bound to a local or moved through
+\ memory (`@`, `!`) while polymorphic, or read by the open width of such a
+\ value, is tainted, and rejected if it later resolves to a linear type
+\ (`[: dup FREE ;]`). The scan runs after each token and once after the
+\ definition's final unify, and pins the token that copied, dropped or moved
+\ it. A var still open at the definition's end is published with NLINEAR and
+\ the taint's reason, so a caller that binds it linear is rejected at the
+\ call. The discipline runs once a DEFLINEAR type is declared, and also while
+\ a type entry may be unread, since a body checked before the read would
+\ escape it.
 \
 \ Rigid identities: a host allocation is stamped by fresh, rigid, never-reused
 \ identities that ^T and type vars cannot express: its REGION (which
@@ -308,9 +311,13 @@
 \ Callable contracts: a stored callable must implement every instantiation its
 \ declared quotation admits. QCON-BEGIN saves the contract's type and row
 \ variables before ordinary unification; QCON-OK? then checks that fitting the
-\ implementation did not specialize, narrow, or merge them, nor restrict a type
-\ variable to stored types (NLINEAR). Both `is` and a typed quotation
-\ cell use this same contract rule.
+\ implementation did not specialize, narrow, or merge them, nor restrict a
+\ type variable to stored types (NLINEAR). A variable the implementation
+\ copies, drops, binds to a local or moves through memory, by its published
+\ reason or a taint row of the definition, fails unless no linear value can
+\ bind it: the contract counts it unequally on its two sides, or a taint row
+\ of the definition already reached it when QCON-BEGIN took the contract.
+\ Both `is` and a typed quotation cell use this same contract rule.
 \
 \ Declaration locations: the armed location (CHECKER-DECL-AT!) is the declaring
 \ token of the statement being registered: its name, borrowed from the arming
@@ -967,7 +974,7 @@ PTR-VARIABLE SR-CHUNK   variable SR-USED   variable SR-SIZE
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-22 constant TV-PLANES
+23 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -982,10 +989,11 @@ PTR-VARIABLE VRC-TV-P  PTR-VARIABLE VRC-RV-P   PTR-VARIABLE VRI-TV-P  PTR-VARIAB
 PTR-VARIABLE EC-TV-P   PTR-VARIABLE EC-RV-P    PTR-VARIABLE EI-TV-P   PTR-VARIABLE EI-RV-P
 PTR-VARIABLE TVK-P
 PTR-VARIABLE NSCOPE-P   \ orthogonal storage restriction for type and row vars
-PTR-VARIABLE NLINEAR-P  \ a type var binds only a type a cast's stored position may name
+PTR-VARIABLE NLINEAR-P  \ why a type var takes no linear value (NLINEAR-WHY)
 PTR-VARIABLE TVP-P      \ a bound type var was bound from a provided side (TV-BIND)
 PTR-VARIABLE QCON-IDS-P   PTR-VARIABLE QCON-KINDS-P
 PTR-VARIABLE QCON-RIDS-P  PTR-VARIABLE QCON-NLIN-P
+PTR-VARIABLE QCON-SEEN-P   \ a taint row reached the var before its contract was taken
 \ A var E-I-TV minted: its record's offset + 1 (0 for none) and its id there.
 PTR-VARIABLE TVO-P  PTR-VARIABLE TVI-P
 \ A var's letter, the one its signature or stored effect names it by; 0 for none.
@@ -1028,6 +1036,7 @@ PTR-VARIABLE EC-LET-P
    base cap 19 TV-PLANE TVI-P !
    base cap 20 TV-PLANE TVS-P !
    base cap 21 TV-PLANE EC-LET-P !
+   base cap 22 TV-PLANE QCON-SEEN-P !
    cap TV-CAP ! ;
 
 
@@ -1043,6 +1052,7 @@ PTR-VARIABLE EC-LET-P
    NULL-PTR NLINEAR-P !   NULL-PTR QCON-NLIN-P !
    NULL-PTR TVO-P !   NULL-PTR TVI-P !
    NULL-PTR TVS-P !   NULL-PTR EC-LET-P !
+   NULL-PTR QCON-SEEN-P !
    0 TV-CAP ! ;
 TV-CLEAR
 
@@ -1089,6 +1099,7 @@ TV-CLEAR
 : QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
 : QCON-NLIN ( -- ^n ) TV-READY QCON-NLIN-P @ ;
+: QCON-SEEN ( -- ^n ) TV-READY QCON-SEEN-P @ ;
 \ A variable's NSCOPE cell: 0 takes any scope, NS-KEPT none; NS-LEFT is a block part
 \ only the run can judge.
 -1 constant NS-KEPT
@@ -1098,8 +1109,12 @@ TV-CLEAR
 : NSCOPE@ ( n -- bool ) NSCOPE-OF 0 <> ;
 : NSCOPE! ( n -- ) NS-KEPT swap NSCOPE-SET ;
 : NLINEAR ( -- ^n ) TV-READY NLINEAR-P @ ;
-: NLINEAR@ ( n -- bool ) cells NLINEAR + @ 0 <> ;
-: NLINEAR! ( n -- ) -1 swap cells NLINEAR + ! ;
+\ A var's NLINEAR cell: 0 takes any type. MD-STORED-LINEAR binds only a type a
+\ cast's stored position may name; a taint row's reason binds no linear value.
+68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (STORED-TAKES?, TV-HOLD! STORED-TERM-HIT)
+: NLINEAR-WHY ( n -- n ) cells NLINEAR + @ ;
+: NLINEAR@ ( n -- bool ) NLINEAR-WHY 0 <> ;
+: NLINEAR! ( n n -- ) {: why:n id:n :} why id cells NLINEAR + ! ;
 : TV-PROV? ( n -- bool ) cells TVP + @ 0 <> ;
 : TV-PROV! ( n bool -- ) IF -1 ELSE 0 THEN swap cells TVP + ARENA-CELL! ;
 : VRC-TV ( -- ^n ) TV-READY VRC-TV-P @ ; : VRC-RV ( -- ^n ) TV-READY VRC-RV-P @ ;
@@ -1405,7 +1420,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    i cells TRAIL + @ {: e:n :}
    e 15 and {: tag:n :}
    tag 4 =  tag 5 = or IF EXIT THEN
-   tag 2 =  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
+   tag 2 =  tag 3 = or  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
    0 e TRAIL-SLOT ! ;
@@ -1474,9 +1489,13 @@ PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
    state id NSCOPE-SET ;
 : NSCOPE-RAISE ( n -- ) NS-KEPT NSCOPE-RAISE-TO ;
 
-: NLINEAR-RAISE ( n -- )
-   dup NLINEAR@ IF drop EXIT THEN
-   dup 3 TRAIL-PUSH NLINEAR! ;
+\ Raises var id's NLINEAR with reason why; a stored reason replaces a taint
+\ one, as it also bars an atom or a width.
+: NLINEAR-RAISE ( n n -- ) {: why:n id:n :}
+   id NLINEAR-WHY {: old:n :}
+   old why =  old MD-STORED-LINEAR =  or IF EXIT THEN
+   old 0 <>  why MD-STORED-LINEAR <>  and IF EXIT THEN
+   old id 3 TRAIL-LINK  why id NLINEAR! ;
 
 \ --- linear/affine kind discipline ---------------------------------------------
 variable LIN-NDECL   0 LIN-NDECL !     \ count of declared DEFLINEAR types (in scope)
@@ -1487,8 +1506,9 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 
 : LIN-ANY? ( -- bool ) LIN-NDECL @ 0 <> ENTRIES-PENDING @ 0 <> or ;
 
-\ Taint rows, reset by NEW: a var copied, dropped or moved through memory while
-\ polymorphic, its token and its reason; only a committed step appends one.
+\ Taint rows, reset by NEW: a var copied, dropped, bound to a local or moved
+\ through memory while polymorphic, its token and its reason; only a committed
+\ step appends one.
 4096 constant LTNT-INIT
 4 constant LTNT-ROW
 SCRATCH{
@@ -4317,12 +4337,11 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
    0 ;
 
 SCRATCH{
-\ Why a variable met a type it may not take in this token's unify: one of these
-\ MD- codes or MD-MEMORY-ARG, numbered with the MD- block below; 0 for none.
+\ Why a variable met a type it may not take in this token's unify: an MD- code
+\ here or below, an NLINEAR reason or MD-MEMORY-ARG; 0 for none.
 102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
 103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
 110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
-68 constant MD-STORED-LINEAR \ a type bound to a stored type variable may hold a linear value (STORED-TAKES?, TV-HOLD! STORED-TERM-HIT)
 variable CELL-HIT
 \ The type the variable met, set with CELL-HIT.
 variable CELL-HIT-TYPE
@@ -4354,30 +4373,95 @@ variable ONE-CELL-VAR
       1 +
    REPEAT drop RES-FALSE ;
 
-\ Raises NLINEAR on every type variable in term t; row variables pass through.
-: NLINEAR-SPREAD* ( n -- ) {: t:n :}
+\ Logical width in stack cells of a resolved type term. The registry-not-loaded
+\ default answers the declared family width.
+: T-WIDTH ( n -- n ) {: t:n :}
+   t T-UNSTALE {: r:n :}
+   r TAG T-PARAM <> IF 1 EXIT THEN
+   r PARAM>FAM {: fam:n :}
+   fam 0 < IF 1 EXIT THEN
+   fam TFAM-LAYOUT?* 0= IF 1 EXIT THEN
+   r TFAM-INST-WIDTH-XT ;
+
+: HIDDEN-PARAM? ( n -- bool ) {: t:n :}
+   t T-UNSTALE {: r:n :}
+   r TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   r PARAM>HID 0 > ;
+: HIDDEN-SLOT@ ( n -- n ) {: t:n :}
+   t T-UNSTALE PARAM>HID 1 - ;
+
+: LAYOUT-LINEAR-COUNT ( n -- n ) TFAM-LIN-N-XT ;
+
+: LIN-CON? ( n -- bool )
+   T-RES dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
+   PAY CT-LINEAR? ;
+
+\ FIELD-INNER requires a RESOLVED param term: `t` here is usually a bound var
+\ whose payload is a VAR id, so the inner descent must go through `t T-RES`.
+SCRATCH{
+variable LTC-P
+}SCRATCH
+: LIN-TYPE-COUNT* ( n -- n ) {: t:n :}
+   t T-RES TAG case
+      T-CON of t LIN-CON? IF 1 ELSE 0 THEN endof
+      \ A linear cell a throw left stale is still the caller's to account for:
+      \ the stale wrapper hides the type, never the ownership.
+      T-STALE of t T-RES STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
+      T-PTR of 0 endof
+      T-QUOT of 0 endof
+      T-ATOM of 0 endof
+      T-PARAM of
+         t FIELD-PARAM? IF t T-RES FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
+            t T-RES LTC-P !
+            LTC-P @ HIDDEN-PARAM? IF
+               LTC-P @ HIDDEN-SLOT@  LTC-P @ T-WIDTH 1 -  = IF
+                  LTC-P @ LAYOUT-LINEAR-COUNT               \ one bundle: count at the tag only
+               ELSE 0 THEN
+            ELSE LTC-P @ LAYOUT-PARAM? IF
+               LTC-P @ LAYOUT-LINEAR-COUNT                  \ one conservative logical cell
+            ELSE 0 THEN THEN
+         THEN
+      endof
+      0 swap
+   endcase ;
+: LIN-TYPE-COUNT ( n -- n ) TWALK-RESET LIN-TYPE-COUNT* ;
+
+\ Whether a taint spreads into argument i of param x: the width reads that slot.
+: TAINT-ARG? ( n n -- bool ) {: x:n i:n :}
+   x PARAM>FAM {: fam:n :}
+   fam 0 < IF RES-TRUE EXIT THEN
+   fam i TFAM-WIDTH-SLOT-XT ;
+
+\ Raises NLINEAR with reason why on each type variable in term t, rows passing
+\ through; a taint stops at a pointee, a quotation or an argument no width
+\ slot holds: moving the cell moves none of them.
+: NLINEAR-SPREAD* ( n n -- ) {: t:n why:n :}
+   why MD-STORED-LINEAR = {: stored:bool :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup P>TYPE why TWALK-DEEPER RECURSE TWALK-SHALLOWER
          P>REST R-RES
       REPEAT drop EXIT
    THEN
    ISROW IF EXIT THEN
    t T-RES {: x:n :}
-   x ISVAR IF x PAY NLINEAR-RAISE EXIT THEN
+   x ISVAR IF why x PAY NLINEAR-RAISE EXIT THEN
    x TAG T-STALE = IF
-      x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      x STALE>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   stored 0= IF x TAG T-PTR =  x TAG T-QUOT = or IF EXIT THEN THEN
+   x TAG T-PTR = IF x PTR>INNER why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      x Q>DIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>DOUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>RIN why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>ROUT why TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    x TAG T-PARAM = IF
       0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         stored IF RES-TRUE ELSE x over TAINT-ARG? THEN IF
+            x over PARAM>ARG why TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         THEN
          1 +
       REPEAT drop
    THEN ;
@@ -4418,8 +4502,14 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
          STORE-HIT SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
       THEN THEN
    THEN
-   id NLINEAR@ IF
-      TWALK-RESET term NLINEAR-SPREAD*
+   id NLINEAR-WHY {: why:n :}
+   why 0 <> IF TWALK-RESET term why NLINEAR-SPREAD* THEN
+   \ A taint rejects a term holding a linear value now; an atom or a width passes,
+   \ and the spread above keeps the term's variables from turning linear later.
+   why 0 <>  why MD-STORED-LINEAR <>  and IF
+      term LIN-TYPE-COUNT 0 > IF why term id CELL-HIT!  term id MK-VAR U-FAIL EXIT THEN
+   THEN
+   why MD-STORED-LINEAR = IF
       \ A region atom passes the stored check as a region variable does in
       \ CAST-MAY-LINEAR*.
       term REGION-ATOM? IF 0 ELSE term STORED-TERM-HIT THEN dup 0 <> IF
@@ -4468,22 +4558,6 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
    dup TFAM-CELL?* 0= IF drop RES-FALSE EXIT THEN
    TFAM-ARITY* 0 = ;
 
-\ Logical width in stack cells of a resolved type term. The registry-not-loaded
-\ default answers the declared family width.
-: T-WIDTH ( n -- n ) {: t:n :}
-   t T-UNSTALE {: r:n :}
-   r TAG T-PARAM <> IF 1 EXIT THEN
-   r PARAM>FAM {: fam:n :}
-   fam 0 < IF 1 EXIT THEN
-   fam TFAM-LAYOUT?* 0= IF 1 EXIT THEN
-   r TFAM-INST-WIDTH-XT ;
-
-: HIDDEN-PARAM? ( n -- bool ) {: t:n :}
-   t T-UNSTALE {: r:n :}
-   r TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   r PARAM>HID 0 > ;
-: HIDDEN-SLOT@ ( n -- n ) {: t:n :}
-   t T-UNSTALE PARAM>HID 1 - ;
 \ The family a row cell belongs to, stale or not: a raw PARAM>FAM on a wrapper
 \ reads the stale arena index as a param index (a fail-open garbage family).
 : CELL>FAM ( n -- n ) T-UNSTALE PARAM>FAM ;
@@ -4612,7 +4686,6 @@ variable NMOFF                           \ its token's offset in the checked tex
 
 
 : LAYOUT-MAYBE-LINEAR? ( n -- bool ) TFAM-MAY-LIN-XT ;
-: LAYOUT-LINEAR-COUNT ( n -- n ) TFAM-LIN-N-XT ;
 
 \ A parameter only under a pointer, a quotation or an unread slot cannot move
 \ the width; the registry owns that occurrence question.
@@ -4840,7 +4913,8 @@ variable XT-DECL
    v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
    t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   v PAY NLINEAR@ IF TWALK-RESET t NLINEAR-SPREAD* THEN
+   v PAY NLINEAR-WHY {: nl:n :}
+   nl 0 <> IF TWALK-RESET t nl NLINEAR-SPREAD* THEN
    t LAYOUT-MEM-WHY {: why:n :}
    why MD-LINEAR-MEMORY = IF 4 SCOPE-HIT !  t ['] MEMORY-LINEAR-MEMBER? STORED-LINEAR-HIT! THEN
    why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
@@ -6138,39 +6212,6 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
 : TBYTE@ ( n -- n )
    TADDR c@ ;
 
-: LIN-CON? ( n -- bool )
-   T-RES dup TAG T-CON <> IF drop RES-FALSE EXIT THEN
-   PAY CT-LINEAR? ;
-
-\ FIELD-INNER requires a RESOLVED param term: `t` here is usually a bound var
-\ whose payload is a VAR id, so the inner descent must go through `t T-RES`.
-SCRATCH{
-variable LTC-P
-}SCRATCH
-: LIN-TYPE-COUNT* ( n -- n ) {: t:n :}
-   t T-RES TAG case
-      T-CON of t LIN-CON? IF 1 ELSE 0 THEN endof
-      \ A linear cell a throw left stale is still the caller's to account for:
-      \ the stale wrapper hides the type, never the ownership.
-      T-STALE of t T-RES STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
-      T-PTR of 0 endof
-      T-QUOT of 0 endof
-      T-ATOM of 0 endof
-      T-PARAM of
-         t FIELD-PARAM? IF t T-RES FIELD-INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER ELSE
-            t T-RES LTC-P !
-            LTC-P @ HIDDEN-PARAM? IF
-               LTC-P @ HIDDEN-SLOT@  LTC-P @ T-WIDTH 1 -  = IF
-                  LTC-P @ LAYOUT-LINEAR-COUNT               \ one bundle: count at the tag only
-               ELSE 0 THEN
-            ELSE LTC-P @ LAYOUT-PARAM? IF
-               LTC-P @ LAYOUT-LINEAR-COUNT                  \ one conservative logical cell
-            ELSE 0 THEN THEN
-         THEN
-      endof
-      0 swap
-   endcase ;
-: LIN-TYPE-COUNT ( n -- n ) TWALK-RESET LIN-TYPE-COUNT* ;
 
 : LIN-ROW-COUNT ( n -- n )
    0 swap
@@ -6252,6 +6293,7 @@ private
 79 constant MD-LINEAR-COPY   \ a step left more linear values than it found (LIN-REJECT)
 80 constant MD-LINEAR-TAINT  \ a var copied while open resolved linear (LIN-TAINT-HIT?)
 121 constant MD-LINEAR-TAINT-DROP \ a var dropped while open resolved linear (LIN-TAINT-HIT?)
+122 constant MD-LINEAR-TAINT-LOCAL \ a var bound to a local while open resolved linear (LIN-TAINT-HIT?)
 81 constant MD-LINEAR-EFFECT \ an applied effect's var bound linear occurs unequally in and out (LIN-EFF-PASS)
 \ A C2 entry's callback binder that does not fit the scope it opens.
 85 constant MD-C2-BINDER     \ WITH-INIT's callback is not `forall<i inside [l,T],…>` (SCOPE-INIT-STEP)
@@ -6437,6 +6479,17 @@ variable QDEPTH
    LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
    LIN-TAINT-HIT? IF 0 OK ! THEN ;
+
+\ Restricts each tainted variable, or those of the term it resolved to, to types
+\ holding no linear value, so the published effect rejects a linear caller.
+: LIN-TAINT-RAISE ( -- )
+   LIN-ANY? 0= IF exit THEN
+   OK @ 0= IF exit THEN
+   0 BEGIN dup LTNT-N @ < WHILE
+      dup LTNT-ENTRY {: e:^n :}
+      TWALK-RESET  e @ MK-VAR  e 3 cells + @  NLINEAR-SPREAD*
+      1 +
+   REPEAT drop ;
 
 \ Taints each var a width slot of open-width t reads, with reason why: copying,
 \ dropping or moving t through memory does the same to the var.
@@ -8146,7 +8199,7 @@ defer VREC-READ-XT ( str n -- n nominal )
          VR-VAR VREC-NODE-NEW {: node:n :}
          x VREC-RES PAY VREC-TV-ID node VN.A!
          x VREC-RES PAY NSCOPE@ Q-FLAG>N node VN.B!
-         x VREC-RES PAY NLINEAR@ Q-FLAG>N node VN.C!
+         x VREC-RES PAY NLINEAR-WHY node VN.C!
          node
       endof
       S-ROW of
@@ -8272,7 +8325,7 @@ defer VREC-READ-XT ( str n -- n nominal )
       VR-VAR of
          node VN.A@ VREC-I-TV
          node VN.B@ 0 <> IF dup PAY NSCOPE! THEN
-         node VN.C@ 0 <> IF dup PAY NLINEAR! THEN
+         node VN.C@ 0 <> IF node VN.C@ over PAY NLINEAR! THEN
       endof
       VR-ROW of
          node VN.A@ VREC-I-RV
@@ -9922,7 +9975,7 @@ variable ROOT-SET-W
    ISROW IF EXIT THEN
    t T-RES {: x:n :}
    x TAG T-PTR = IF
-      x PTR>INNER dup LAYOUT-PARAM? IF NLINEAR-SPREAD* EXIT THEN
+      x PTR>INNER dup LAYOUT-PARAM? IF MD-STORED-LINEAR NLINEAR-SPREAD* EXIT THEN
       TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -9936,7 +9989,7 @@ variable ROOT-SET-W
    x TAG T-PARAM = IF
       0 BEGIN dup x PARAM>ARGC < WHILE
          x over PARAM>ARG  over x swap STORED-LAYOUT-ARG? IF
-            NLINEAR-SPREAD*
+            MD-STORED-LINEAR NLINEAR-SPREAD*
          ELSE TWALK-DEEPER RECURSE TWALK-SHALLOWER THEN
          1 +
       REPEAT drop
@@ -10152,6 +10205,13 @@ variable ROOT-SET-W
    b ISVAR 0= IF ts SGBAD-SYNTAX! EXIT THEN
    b PAY NSCOPE! ;
 
+: SIG-NOLINEAR-WHY ( str -- n ) {: ts:str :}
+   ts s" nolinear" STR:= IF MD-STORED-LINEAR EXIT THEN
+   ts s" nolinear-copy" STR:= IF MD-LINEAR-TAINT EXIT THEN
+   ts s" nolinear-drop" STR:= IF MD-LINEAR-TAINT-DROP EXIT THEN
+   ts s" nolinear-local" STR:= IF MD-LINEAR-TAINT-LOCAL EXIT THEN
+   ts s" nolinear-memory" STR:= IF MD-LINEAR-MEMORY EXIT THEN
+   0 ;
 
 : SIG-TAG ( str -- )
    {: ts:str :}
@@ -10164,7 +10224,7 @@ variable ROOT-SET-W
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
-   ts s" nolinear" STR:= {: nl:bool :}
+   ts SIG-NOLINEAR-WHY {: nl:n :}
    kind RVK-QUOT =  kind RVK-INFERRED =  or {: rk:bool :}
    kind TVK-ANY =  ns 0=  and  nl 0=  and IF
       ts SIG-CTL-TAG 0= IF ts SGBAD-SYNTAX! THEN EXIT
@@ -10174,7 +10234,7 @@ variable ROOT-SET-W
    l rk 0=  ns rk or  TAG-VAR {: id:n :}
    id 0 < IF l SGBAD-SYNTAX! EXIT THEN
    ns IF id NSCOPE! EXIT THEN
-   nl IF id NLINEAR! EXIT THEN
+   nl 0 <> IF nl id NLINEAR! EXIT THEN
    kind id TVK! ;
 
 
@@ -10825,6 +10885,8 @@ variable VREC-TYPE-U
 SCRATCH{
 variable QCON-N
 variable QCON-RN
+variable QCON-TERM
+variable QCON-IN    variable QCON-OUT
 }SCRATCH
 
 : QCON-ADD ( n -- ) {: id:n :}
@@ -10876,9 +10938,6 @@ variable QCON-RN
       REPEAT drop
    THEN ;
 
-: QCON-BEGIN ( n -- )
-   0 QCON-N !  0 QCON-RN !  TWALK-RESET QCON-WALK ;
-
 : QCON-ROW-OK? ( -- bool )
    0 BEGIN dup QCON-RN @ < WHILE
       dup cells QCON-RIDS + @ MK-ROW R-RES {: root:n :}
@@ -10890,14 +10949,98 @@ variable QCON-RN
       1 +
    REPEAT drop RES-TRUE ;
 
+\ Whether a taint's spread over term t reaches var root.
+: QCON-REACH? ( n n -- bool ) {: t:n root:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE root TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         P>REST R-RES
+      REPEAT drop RES-FALSE EXIT
+   THEN
+   ISROW IF RES-FALSE EXIT THEN
+   t T-RES {: x:n :}
+   x ISVAR IF x PAY root PAY = EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER root TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over TAINT-ARG? IF
+            x over PARAM>ARG root TWALK-DEEPER RECURSE TWALK-SHALLOWER
+            IF drop RES-TRUE EXIT THEN
+         THEN
+         1 +
+      REPEAT drop
+   THEN RES-FALSE ;
+
+\ Whether a taint row of the definition reaches var root.
+: QCON-LTNT? ( n -- bool ) {: root:n :}
+   0 BEGIN dup LTNT-N @ < WHILE
+      TWALK-RESET  dup LTNT-ENTRY @ MK-VAR root QCON-REACH? IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
+: QCON-TAINTED? ( n -- bool ) {: root:n :}
+   root PAY NLINEAR@ IF RES-TRUE EXIT THEN
+   root QCON-LTNT? ;
+
+: QCON-BEGIN ( n -- )
+   dup QCON-TERM !  0 QCON-N !  0 QCON-RN !  TWALK-RESET QCON-WALK
+   0 BEGIN dup QCON-N @ < WHILE
+      dup cells QCON-IDS + @ MK-VAR QCON-LTNT? Q-FLAG>N  over cells QCON-SEEN + !
+      1 +
+   REPEAT drop ;
+
+\ Tallies var root's occurrences in term t on side out, as EN-COUNT counts a facts
+\ effect: a nested quotation's inputs count on the other side.
+: QCON-COUNT* ( n n bool -- ) {: t:n root:n out:bool :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE root out TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         P>REST R-RES
+      REPEAT drop EXIT
+   THEN
+   ISROW IF EXIT THEN
+   t T-RES {: x:n :}
+   x ISVAR IF
+      x PAY root PAY = IF 1  out IF QCON-OUT ELSE QCON-IN THEN +! THEN EXIT
+   THEN
+   x TAG T-STALE = IF x STALE>INNER root out TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER root out TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY root out TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x Q>DIN root out 0= TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>DOUT root out TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>RIN root out 0= TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>ROUT root out TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG root out TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+   THEN ;
+
+\ Whether the contract's effect counts var root equally on its two sides.
+: QCON-EQUAL? ( n -- bool ) {: root:n :}
+   0 QCON-IN !  0 QCON-OUT !
+   QCON-TERM @ T-RES {: q:n :}
+   q TAG T-QUOT = IF
+      TWALK-RESET q Q>DIN root RES-FALSE QCON-COUNT*
+      TWALK-RESET q Q>DOUT root RES-TRUE QCON-COUNT*
+   THEN
+   QCON-IN @ QCON-OUT @ = ;
+
 : QCON-OK? ( -- bool )
    0 BEGIN dup QCON-N @ < WHILE
       dup cells QCON-IDS + @ MK-VAR T-RES {: root:n :}
       root ISVAR 0= IF drop RES-FALSE EXIT THEN
       dup cells QCON-KINDS + @ root PAY TVK@ TVK-MEET
       over cells QCON-KINDS + @ <> IF drop RES-FALSE EXIT THEN
-      root PAY NLINEAR@  over cells QCON-NLIN + @ 0=  and IF
+      dup cells QCON-NLIN + @ 0= {: open:bool :}
+      root PAY NLINEAR-WHY MD-STORED-LINEAR =  open and IF
          drop MD-IS-STORED MDIAG! RES-FALSE EXIT
+      THEN
+      dup cells QCON-SEEN + @ 0=  open and IF
+         root QCON-TAINTED? IF root QCON-EQUAL? IF drop RES-FALSE EXIT THEN THEN
       THEN
       0 BEGIN 2dup swap < WHILE
          dup cells QCON-IDS + @ MK-VAR T-RES root = IF 2drop RES-FALSE EXIT THEN
@@ -12341,7 +12484,7 @@ UIX-RESET
          x E-RES PAY E-TV-ID r@ E-WPTR EN.A !
          x E-RES PAY TVK@ PUBLISH-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
          x E-RES PAY NSCOPE-OF r@ E-WPTR EN.C !
-         x E-RES PAY NLINEAR@ Q-FLAG>N r@ E-WPTR EN.D !
+         x E-RES PAY NLINEAR-WHY r@ E-WPTR EN.D !
          x E-RES PAY E-VAR-LETTER r@ E-WPTR EN.E !
          r>
       endof
@@ -13865,7 +14008,7 @@ package CHECK
          r@ EN.B @ TVK-MOVED = IF dup PAY TVK-MOVED! THEN
          r@ EN.B @ TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
          r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
-         r@ EN.D @ 0 <> IF dup PAY NLINEAR! THEN
+         r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
          r> drop
       endof
       EN-ROW of
@@ -14142,7 +14285,8 @@ create RECUR-MARK NP-CAP cells allot
    PAY {: r:n :}
    r TVK@ 4 lshift
    r NSCOPE@ IF 1 or THEN
-   r NLINEAR@ IF 2 or THEN ;
+   r NLINEAR@ IF 2 or THEN
+   r NLINEAR-WHY MD-STORED-LINEAR = IF 4 or THEN ;
 
 : RECUR-MARKS! ( -- )
    NP-ORIG-N @ 0 ?do
@@ -14162,7 +14306,7 @@ create RECUR-MARK NP-CAP cells allot
    FRESH {: f:n :}
    r TVK@ f TVK!
    r NSCOPE@ IF f NSCOPE! THEN
-   r NLINEAR@ IF f NLINEAR! THEN
+   r NLINEAR-WHY f NLINEAR!
    f MK-VAR ;
 
 \ The rows only carry the pair to the diagnostic; their shared tail binds nothing.
@@ -22168,7 +22312,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 : LIN-LOCAL-REF-TAINT ( n -- )
    LIN-ANY? 0= IF drop exit THEN
    T-RES dup TAG T-VAR = IF
-      PAY TOK-SPELL-A @ TOK-SPELL-U @ >str MD-LINEAR-TAINT LIN-TAINT
+      PAY TOK-SPELL-A @ TOK-SPELL-U @ >str MD-LINEAR-TAINT-LOCAL LIN-TAINT
    ELSE drop THEN ;
 
 \ A scalar group unifies with its local's type var exactly as the step would -
@@ -25499,7 +25643,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    parsed closed 0= and IF t REGION-OPEN ELSE 0 RES-FALSE THEN {: q:n open:bool :}
    open IF q t TYPE-LIT-MEMBER ELSE 0 THEN {: member:n :}
    \ Storage holds the type, so its open variables hold no linear value.
-   open IF TWALK-RESET t NLINEAR-SPREAD* THEN
+   open IF TWALK-RESET t MD-STORED-LINEAR NLINEAR-SPREAD* THEN
    parsed IF ARENA-TERM-INFO ELSE 0 RES-FALSE THEN {: bytes:n stored:bool :}
    STORAGE-UNRESOLVED? {: unres:bool :}
    sg SGBAD !  sga SGBAD-A !  sgu SGBAD-U !  sgk SGBAD-KIND !

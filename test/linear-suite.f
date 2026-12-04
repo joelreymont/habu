@@ -177,6 +177,43 @@ s" : GIVE ( ^n -- LIN-OWN:tok ) MINT ;"         LIN-RUN:DECL 0 T=
 s" : LOOK ( LIN-OWN:tok -- LIN-OWN:tok n ) PEEK ;" LIN-RUN:DECL 0 T=
 s" : TAKE ( LIN-OWN:tok -- ^n ) ERASE ;"        LIN-RUN:DECL 0 T=
 ;package
+s" a generic word that drops and copies its value takes no linear one" T-LABEL
+s" : LIN-D2 ( c c -- c c ) drop dup ;" LIN-RUN:DECL 0 T=
+s" : LIN-K2 ( LIN-OWN:tok LIN-OWN:tok -- LIN-OWN:tok LIN-OWN:tok ) LIN-D2 ;" LIN-RUN:DECL
+   s" error[E-LINEAR-DROP]" s" LIN-D2" s" dropped before its type was known" LIN-RUN:REJECTS-AT
+   REJECTION:BUFFER$ s" found: LIN-OWN:tok LIN-OWN:tok" STR:CONTAINS? TTRUE
+s" LIN-K2" XREF-FIND XREF-FOUND? TFALSE
+variable LIN-D2-A  variable LIN-D2-B
+s" 1 2 LIN-D2 LIN-D2-B ! LIN-D2-A !" LIN-RUN:DECL 0 T=
+LIN-D2-A @ 1 T=  LIN-D2-B @ 1 T=
+s" a copying callable goes into no defer whose effect passes the value through" T-LABEL
+s" defer LIN-DD ( c c -- c c )" LIN-RUN:DECL 0 T=
+s" : LIN-SETQ ( -- ) [: drop dup ;] is LIN-DD ;" LIN-RUN:DECL
+   s" error[E-CALLABLE-NARROW]" s" LIN-SETQ" s" callable narrower than the cell" LIN-RUN:REJECTS-AT
+s" : LIN-SETD ( -- ) ['] LIN-D2 is LIN-DD ;" LIN-RUN:DECL
+   s" error[E-CALLABLE-NARROW]" s" LIN-SETD" s" callable narrower than the cell" LIN-RUN:REJECTS-AT
+s" a word that copies its own value before it stores a callable may store it" T-LABEL
+s" : LIN-ID ( b -- b ) ;" LIN-RUN:DECL 0 T=
+s" : LIN-STOREQ ( a ^[ a -- a ] -- a a ) >r dup ['] LIN-ID r> ! ;" LIN-RUN:DECL 0 T=
+s" : LIN-W2 ( c ^[ c -- c ] -- c c ) >r dup [: ;] r> ! ;" LIN-RUN:DECL 0 T=
+s" : LIN-STORE2 ( x y ^[ x y -- x y ] -- x x y ) >r >r dup r> [: dup drop ;] r> ! ;" LIN-RUN:DECL
+   s" error[E-CALLABLE-NARROW]" s" LIN-STORE2" s" callable narrower than the cell" LIN-RUN:REJECTS-AT
+s" a defer whose effect takes the value and gives none back takes one that drops it" T-LABEL
+s" : LIN-MYD2 ( a -- ) drop ; defer LIN-DP2 ( a -- ) : LIN-SETDP2 ( -- ) ['] LIN-MYD2 is LIN-DP2 ; LIN-SETDP2" LIN-RUN:DECL 0 T=
+s" : LIN-MYD ( ^a -- ^u8 ) BYTE-VIEW ; defer LIN-DP ( ^a -- ^u8 ) : LIN-SETDP ( -- ) ['] LIN-MYD is LIN-DP ; LIN-SETDP" LIN-RUN:DECL 0 T=
+s" a phantom argument of a copied value may be linear" T-LABEL
+s" STRUCTURE lin-ph<a> FIELD x n ;STRUCTURE" LIN-RUN:DECL 0 T=
+s" : LIN-G ( lin-ph<d> lin-ph<d> -- lin-ph<d> lin-ph<d> ) LIN-D2 ;" LIN-RUN:DECL 0 T=
+s" : LIN-KG ( lin-ph<LIN-OWN:tok> lin-ph<LIN-OWN:tok> -- lin-ph<LIN-OWN:tok> lin-ph<LIN-OWN:tok> ) LIN-G ;" LIN-RUN:DECL 0 T=
+s" a generic word that binds its value to a local takes no linear one" T-LABEL
+s" : LIN-IDL ( c -- c ) {: x :} x ;" LIN-RUN:DECL 0 T=
+s" : LIN-KI ( LIN-OWN:tok -- LIN-OWN:tok ) LIN-IDL ;" LIN-RUN:DECL
+   s" error[E-LINEAR-LOCAL]" s" LIN-IDL" s" bound to a local before its type was known" LIN-RUN:REJECTS-AT
+   REJECTION:BUFFER$ s" a value bound to a local while its type was open turned out linear" STR:CONTAINS? TTRUE
+s" a generic word that drops and copies its value only as it recurses takes no linear one" T-LABEL
+s" : LIN-RC ( c c n -- c c ) dup 0 > IF 1 - nip over swap RECURSE ELSE drop THEN ;" LIN-RUN:DECL 0 T=
+s" : LIN-KR ( LIN-OWN:tok LIN-OWN:tok n -- LIN-OWN:tok LIN-OWN:tok ) LIN-RC ;" LIN-RUN:DECL
+   s" error[E-LINEAR-DROP]" s" LIN-RC" s" dropped before its type was known" LIN-RUN:REJECTS-AT
 s" LIN-OWN:LS1" XREF-FIND XREF-FOUND? TFALSE
 s" LIN-OWN:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
 s" LIN-NO-PACKAGE:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE

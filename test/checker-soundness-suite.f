@@ -79,6 +79,8 @@ DEFLINEAR CHECKER-SOUNDNESS:ltok
 defer LTOK-END ( CHECKER-SOUNDNESS:ltok -- )
 : TAIL-DUPAPPLY ( a [ a -- b ] -- a b ) over swap execute ;
 : TAIL-APPLY2 ( a [ a -- b ] -- b b ) over over execute >r execute r> ;
+defer TAIL-DUPAPPLY-D ( a [ a -- b ] -- a b )
+defer TAIL-APPLY2-D ( a [ a -- b ] -- b b )
 
 \ An inferred input that is a literal's own callable, met by a caller's.
 : TAIL-T6 IF drop [: ;] THEN [: ;] swap execute execute ;
@@ -264,8 +266,12 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
       CHECK-QUIET-CANDIDATE! -1 T=
    s" and one that copies it is rejected" T-LABEL
    s" : CS-K129 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
-   s" error[E-LINEAR-COPY]: a linear value is copied here" SUBJECT:REJECTED? TTRUE
+   s" error[E-LINEAR-COPY]: a value copied while its type was open turned out linear" SUBJECT:REJECTED? TTRUE
    s" : CS-K130 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2 ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" error[E-LINEAR-COPY]: a value copied while its type was open turned out linear" SUBJECT:REJECTED? TTRUE
+   s" : CS-K129-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" error[E-LINEAR-COPY]: a linear value is copied here" SUBJECT:REJECTED? TTRUE
+   s" : CS-K130-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
    s" error[E-LINEAR-COPY]: a linear value is copied here" SUBJECT:REJECTED? TTRUE
    s" and one that drops it is rejected" T-LABEL
    s" : CS-K131 ( CHECKER-SOUNDNESS:ltok -- ) [: ['] CHECKER-SOUNDNESS:LTOK-END CHECKER-SOUNDNESS:TAIL-NAMED ;] execute ;" 70
