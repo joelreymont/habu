@@ -2,7 +2,7 @@
 \ makes a cleanup-tracked root under TMPDIR, GT-RUN captures a child's whole
 \ output, GT-FAIL+ records a named failure and GT-REPORT exits
 \ EXIT-STATUS:FAILURE.
-\ STORAGE CLASS. PROCESS-WIDE: the root, capture storage, failure table and
+\ STORAGE CLASS. PROCESS-WIDE: the root, capture storage, failure names and
 \ capture frames are the process's; the standard streams are the process's, so
 \ two tasks never capture at once.
 \ GT-CAPTURE-ACTION sends an action's stdout and stderr to two files under the
@@ -24,15 +24,12 @@ require src/lib/test/record.f
 require src/lib/fmt.f
 require src/core/exit-status.f
 
-256 constant GT-FAIL-MAX
 128 constant GT-FAIL-NAME-CAP
 \ The longest name GT-PATH joins. GT-START keeps that much room below the root
 \ it makes, so whether a row's name joins never depends on how long TMPDIR is.
 64 constant GT-NAME-MAX
 
 create GT-ROOT-BUF PATH-CAP allot
-create GT-FAIL-NAMES GT-FAIL-MAX GT-FAIL-NAME-CAP * allot
-create GT-FAIL-US GT-FAIL-MAX cells allot
 
 variable GT-ROOT-U
 \ The last capture's stdout and stderr, and how many bytes of each it holds.
@@ -44,21 +41,19 @@ variable GT-EXITED                       \ bool: completed by exit (vs signal) w
 variable GT-TIMED-OUT                    \ bool: capture deadline hit
 variable GT-CODE                         \ exit code or signal number; 0 for timeout
 variable GT-FAIL#
+\ The failures' names back to back, and the offset where each name ends.
+DYNAMIC-BUFFER GT-FAIL-BYTES u8
+DYNAMIC-BUFFER GT-FAIL-ENDS n
 variable GT-PROGRESS-START-NS
 
-: GT-FAIL-SLOT ( n -- ^u8 ) {: idx :}
-   idx 0 < if E-TBL-BOUNDS throw then
-   idx GT-FAIL-MAX >= if E-TBL-BOUNDS throw then
-   idx GT-FAIL-NAME-CAP * GT-FAIL-NAMES + ;
+: GT-FAIL-START ( n -- n ) {: idx :}
+   idx 0= if 0 exit then
+   idx 1- GT-FAIL-ENDS @ ;
 
-: GT-FAIL-U-PTR ( n -- ^n ) {: idx :}
-   idx 0 < if E-TBL-BOUNDS throw then
-   idx GT-FAIL-MAX >= if E-TBL-BOUNDS throw then
-   idx cells GT-FAIL-US + ;
-
+\ The name of failure idx, for idx below GT-FAIL#.
 : GT-FAIL-NAME$ ( n -- str ) {: idx :}
-   idx GT-FAIL-SLOT
-   idx GT-FAIL-U-PTR @ >str ;
+   idx GT-FAIL-START {: at:n :}
+   at GT-FAIL-BYTES  idx GT-FAIL-ENDS @ at -  >str ;
 
 : GT-RESET ( -- )
    0 GT-OUT-U !
@@ -105,14 +100,14 @@ variable GT-PROGRESS-START-NS
    name STR:LEN GT-NAME-MAX > if E-FS-CAPACITY throw then
    GT-ROOT name dst FS:JOIN-PATH ;
 
-: GT-FAIL-STORED ( -- n )
-   GT-FAIL# @ GT-FAIL-MAX > if GT-FAIL-MAX exit then
-   GT-FAIL# @ ;
-
 : GT-FAIL-NAME! ( str -- ) {: name:str :}
-   GT-FAIL# @ GT-FAIL-MAX >= if exit then
-   name STR:DATA GT-FAIL# @ GT-FAIL-SLOT name STR:LEN BYTE-COPY
-   name STR:LEN GT-FAIL# @ GT-FAIL-U-PTR ! ;
+   GT-FAIL# @ {: idx:n :}
+   idx GT-FAIL-START {: at:n :}
+   at name STR:LEN + {: end:n :}
+   end GT-FAIL-BYTES-RESERVE
+   idx 1+ GT-FAIL-ENDS-RESERVE
+   name STR:DATA at GT-FAIL-BYTES name STR:LEN BYTE-COPY
+   end idx GT-FAIL-ENDS ! ;
 
 : GT-FAIL+ ( str -- ) {: name:str :}
    name STR:LEN 0 < if E-TBL-FIELD throw then
@@ -333,22 +328,12 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 : GT-STDOUT-HAS ( str str -- ) {: needle:str name:str :}
    GT-OUT$ needle STR:CONTAINS? name GT-CHECK ;
 
-: GT-REPORT-OVERFLOW ( -- )
-   GT-FAIL# @ GT-FAIL-MAX > if
-      s" FAIL: " type
-      GT-FAIL# @ GT-FAIL-MAX - GT-U-TYPE
-      s"  more failure(s) beyond the " type
-      GT-FAIL-MAX GT-U-TYPE
-      s" -name cap; see TFAIL records" type cr
-   then ;
-
 : GT-REPORT-FAILS ( -- )
-   0 begin dup GT-FAIL-STORED < while
+   0 begin dup GT-FAIL# @ < while
       s" FAIL: " type
       dup GT-FAIL-NAME$ type cr
       1+
-   repeat drop
-   GT-REPORT-OVERFLOW ;
+   repeat drop ;
 
 : GT-REPORT ( -- )
    GT-FAIL# @ 0= if
