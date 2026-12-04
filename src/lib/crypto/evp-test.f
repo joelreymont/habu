@@ -662,6 +662,29 @@ TASK:MIN-STACK TASK:TASK RSA-WORK-B
    RSA-WORK-A TASK:JOIN RSA-WORK-OK
    RSA-WORK-B TASK:JOIN RSA-WORK-OK ;
 
+\ One task checks key A, A's signature under key B, B's own, then A again:
+\ each check uses the key it is given, whichever the task checked before.
+create RSA-SWAP-SIG RSA-BYTES allot
+TASK:MIN-STACK TASK:TASK RSA-SWAP
+
+: RSA-SWAP-B? ( -- bool )
+   RSA-SECOND RSA-BYTES >str RSA-E 3 >str s" swap" RSA-SWAP-SIG RSA-BYTES >str
+   CRYPTO:RS256-VERIFY? ;
+
+: RSA-SWAP-RUN ( -- )
+   RFC-VERIFY 0= if 1 TASK:RETURN exit then
+   RSA-OTHER-KEY if 2 TASK:RETURN exit then
+   RSA-SWAP-B? 0= if 3 TASK:RETURN exit then
+   RFC-VERIFY 0= if 4 TASK:RETURN exit then
+   0 TASK:RETURN ;
+
+: RSA-KEY-SWAP ( -- )
+   s" a task's checks against keys A, B and A again each use the key given" T-LABEL
+   RSA-SECOND-PEM RSA-SECOND-PEM-N @ >str s" swap" RSA-SWAP-SIG SIGN-TO
+   RSA-BYTES T=
+   ['] RSA-SWAP-RUN RSA-SWAP TASK:ACTIVATE
+   RSA-SWAP TASK:JOIN RSA-WORK-OK ;
+
 
 \ These are valid encodings of the wrong key types/formats, except the RSA
 \ component mismatch. The latter decodes but fails pairwise validation.
@@ -1407,6 +1430,7 @@ create LOG-TEXT LOG-CAP allot
    RSA-PRIVATE-CRLF
    RSA-PRIVATE-MARKER-SPACE
    RSA-CONCURRENT
+   RSA-KEY-SWAP
    RSA-KEY-REJECTIONS
    RSA-SIGNATURE-CASES
    RSA-OUTPUT-CASES
