@@ -33,6 +33,14 @@ SUMTYPE mpoly<a,b>
   VARIANT ok  a ;VARIANT
   VARIANT err b ;VARIANT
 ;SUMTYPE
+ENUM mref<a> POLICY niche-null
+  VARIANT gone ;VARIANT
+  VARIANT held FIELD at ^a ;VARIANT
+;ENUM
+ENUM mbx<a>
+  VARIANT full FIELD at ^a FIELD k n ;VARIANT
+  VARIANT empty ;VARIANT
+;ENUM
 \ TMLIN declares the linear `mtok`, so FREE-MTOK, the abstract consumer that
 \ releases one to nothing, is checked over the package's private LINEAR: erase
 \ row. The cases name both by their qualified spelling and stay at top level:
@@ -315,6 +323,14 @@ s" G10 ( mres -- n ) MATCH mres ok OF ENDOF err OF ENDOF" MDG<
 s\" \"code\":\"E-MATCH-UNTERMINATED\"" MDG?
 s" G11 ( mpoly<a,b> -- a ) MATCH mpoly ok OF ENDOF err OF ENDOF ;MATCH" MDG<
 s\" \"code\":\"E-MATCH-OPEN-ARGS\"" MDG?
+\ An argument under a pointer leaves the width closed: the match compiles.
+: TMREF ( mref<a> -- n ) MATCH mref gone OF 0 ENDOF held OF drop 1 ENDOF ;MATCH ;
+variable TMREF-X
+MREF:GONE TMREF 0 T=
+TMREF-X MREF:HELD TMREF 1 T=
+: TMBX ( mbx<a> -- n ) MATCH mbx full OF nip ENDOF empty OF 0 ENDOF ;MATCH ;
+TMREF-X 7 MBX:FULL TMBX 7 T=
+MBX:EMPTY TMBX 0 T=
 s" G12 ( mres -- n ) [: MATCH mres ok OF ENDOF err OF ENDOF ;MATCH ;] execute" MDG<
 s\" \"code\":\"E-MATCH-QUOTATION\"" MDG?
 s" G13 ( mjoin -- n ) MATCH mjoin ok OF ENDOF err OF ENDOF ;MATCH" MDG<

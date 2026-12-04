@@ -4359,11 +4359,10 @@ EXPORT CHECK:OK
    extra 0 > IF extra MWIN-CELLS! EXIT THEN
    extra 0 < IF TFC-XPAD-NARROW-REJECT THEN ;   \ add-only lowering cannot remove the surplus
 
-\ MATCH sees only SUM and ENUM families, so `TFC-BUNDLE-CELLS 1 -` needs no
-\ kind guard; a niche family's empty arm files one pad, an open term none.
+\ MATCH takes a SUM or ENUM family whose width no open argument decides, so
+\ `TFC-BUNDLE-CELLS 1 -` needs no guard; a niche family's empty arm files a pad.
 : TFAM-MATCH-PADS-RECORD ( n n -- ) {: vid:n term:n :}
    term T-RES {: rt:n :}
-   rt TYPE-REP-CLOSED? 0= IF EXIT THEN           \ open value/row: leave declared width; scope identities do not affect padding
    vid SUMV-FAM@ rt TFC-BUNDLE-CELLS 1 -
    vid TFC-VAR-PAYCELLS -
    MWIN-CELLS! ;

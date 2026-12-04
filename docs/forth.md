@@ -677,11 +677,12 @@ multi-cell type rationale is `docs/design.md` "Types".
   variants: blue`, with a `missing_variants` JSON field), and the outputs of
   the arms that continue must unify (`E-MATCH-BRANCH-JOIN`). The scrutinee's
   whole bundle must be on top of the data stack (`E-MATCH-SCRUTINEE`); a value
-  whose family arguments are still open is `E-MATCH-OPEN-ARGS`; and `MATCH` in
-  a `[: ;]` quotation is `E-MATCH-QUOTATION` ("quotation rows cannot carry a
-  scrutinee"), because a quotation's row is inferred forward. The family
-  resolves as a bare word does in a signature (own package, globals, `using`
-  imports, or `PKG:tail`): whatever is nameable can be matched, unlike
+  whose width reads a family argument that is still open is
+  `E-MATCH-OPEN-ARGS`; and `MATCH` in a `[: ;]` quotation is
+  `E-MATCH-QUOTATION` ("quotation rows cannot carry a scrutinee"), because
+  a quotation's row is inferred forward. The family resolves as a bare word
+  does in a signature (own package, globals, `using` imports, or `PKG:tail`):
+  whatever is nameable can be matched, unlike
   `construct`.
   This program prints 5, 4 and 3:
 
