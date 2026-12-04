@@ -356,9 +356,9 @@ private
    ARM
    [: s" : STORED-R38 ( n ^a -- n ) drop NULL-PTR - ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`-` takes n n or ^c n or ^c ^d or ^c ^c; the stack holds n ^b\"" HAS?
-   S\" \"label\":\"takes n n or ^c n or ^c ^d or ^c ^c\"" HAS?
-   S\" \"help\":\"give `-` ^a ^b: convert or replace the value before it\"" HAS?
+   S\" \"message\":\"`-` takes n n or ^d n or ^d ^e or ^d ^d; the stack holds n ^c\"" HAS?
+   S\" \"label\":\"takes n n or ^d n or ^d ^e or ^d ^d\"" HAS?
+   S\" \"help\":\"give `-` ^b ^c: convert or replace the value before it\"" HAS?
    DISARM ;
 
 : CASE-SUB-FRESH ( -- )

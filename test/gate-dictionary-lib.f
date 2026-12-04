@@ -1157,7 +1157,7 @@ variable LABEL-U
    s" CFIELD: POINT.FLAGS" GE-SRC-LINE
    s" END-STRUCTURE" GE-SRC-LINE
    s" : GD-BAD-FLAGS ( ^a -- n ) POINT.FLAGS @ ;" GE-SRC-LINE
-   $46 s" error[E-MISMATCH]: `@` takes ^a; the stack holds ^u8" s" structures reject byte field cell load"
+   $46 s" error[E-MISMATCH]: `@` takes ^b; the stack holds ^u8" s" structures reject byte field cell load"
    RUN-BAD-SOURCE ;
 
 : ENUMS ( -- )
