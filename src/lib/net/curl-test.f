@@ -935,6 +935,8 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+\ Windows has no core poll: its peer asks each socket in turn.
+HB-TARGET-WINDOWS? 0= [if]
 \ A pollfd is an int descriptor, short events, then short returned events.
 : RETRY-POLL-FD! ( fd ^u8 -- ) {: descriptor:fd slot:^ :}
    descriptor FD>N slot LE:U32!
@@ -962,6 +964,28 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
          then
       then
    again ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ 1 when ready, 0 when idle, -1 when the wait failed, its errno in SERVER-ERRNO.
+: RETRY-READY ( TCP4:ready-result -- n )
+   MATCH TCP4:ready-result
+      ready OF 1 ENDOF
+      idle OF 0 ENDOF
+      failed OF TCP4:ERRNO>N SERVER-ERRNO ! -1 ENDOF
+   ;MATCH ;
+
+\ The same answers, asking the pooled socket and then the listener without
+\ waiting, and yielding between rounds.
+: RETRY-NEXT ( TCP4:connection -- n ) {: conn:TCP4:connection :}
+   begin
+      conn TCP4:READABLE? RETRY-READY {: pooled:n :}
+      pooled 0 > if 1 exit then
+      LISTENER@ TCP4:PENDING? RETRY-READY {: fresh:n :}
+      fresh 0 > if 0 exit then
+      pooled 0 < fresh 0 < or if 1 SERVER-BAD +! -1 exit then
+      TASK:PAUSE
+   again ;
+[then]
 
 
 \ Keep the priming connection live until the POST reaches that socket or a
@@ -1790,6 +1814,17 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    fd OS-SOCKET:SOL-SOCKET KEEPALIVE-OPTION OPTION@ 0 <> TTRUE ;
 
 
+\ Windows has no fcntl to read a socket's close-on-exec mark.
+HB-TARGET-WINDOWS? 0= [if]
+: CLOSES-ON-EXEC ( CURL:handle -- ) {: subject:CURL:handle :}
+   s" a CURL connection's socket closes on exec" T-LABEL
+   subject ACTIVE-SOCKET F-GETFD 0 fcntl 1 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: CLOSES-ON-EXEC ( CURL:handle -- ) drop ;
+[then]
+
+
 : PRIME-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
    LAST-STATUS @ 200 T=
@@ -1803,8 +1838,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    subject PRIME-FETCH
    s" INIT's pooled connection carries keepalive and the dead-peer limit" T-LABEL
    subject LIMITED
-   s" a CURL connection's socket closes on exec" T-LABEL
-   subject ACTIVE-SOCKET F-GETFD 0 fcntl 1 T=
+   subject CLOSES-ON-EXEC
    subject CURL:RESET EXPECT-OK
    subject PATH-RETRY$ URL-FOR CURL:URL! EXPECT-OK
    subject true CURL:FRESH-CONNECT! EXPECT-OK
@@ -4132,6 +4166,8 @@ TIGHT-FILL
    LAST-STATUS @ 200 T= ;
 
 
+\ Windows has no descriptor limit to starve.
+HB-TARGET-WINDOWS? 0= [if]
 \ Duplicates stdin until the limit rejects one: true when it did.
 : FILL ( -- bool )
    0 FILLED !
@@ -4172,6 +4208,10 @@ TIGHT-FILL
    text s"  error curl: the loop cannot be woken: curl_multi_wakeup answered 9; 9 means libcurl made no wake socket for the multi handle, as a full descriptor table causes"
    STR:CONTAINS? TTRUE
    a ARENA:RELEASE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-WAKE-REJECTED ( -- ) ;
+[then]
 
 
 : LOOPS-FETCH ( CURL:handle -- ) {: subject:CURL:handle :}

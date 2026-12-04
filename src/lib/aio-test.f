@@ -465,6 +465,8 @@ TASK:MIN-STACK TASK:TASK FAN7
    HUGE-GOT @ -9 T=
    AIO-TEST:FD-CAP cap T= ;
 
+\ Windows has no descriptor limit to starve.
+HB-TARGET-WINDOWS? 0= [if]
 \ The lowest descriptor number free: every one below it is open.
 : LOWEST-FREE ( -- n )
    0 F-DUPFD 0 fcntl {: fd:n :}
@@ -493,6 +495,10 @@ TASK:MIN-STACK TASK:TASK FAN7
    STARVE-RC @ E-TASK-THREAD T=
    STARVE-AFTER @ STARVE-BEFORE @ T=
    P-R P-W PIPE-CLOSE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: CASE-STARVED-QUEUE ( -- ) ;
+[then]
 
 \ A loopback socket call the case cannot go on without.
 : SETUP-FAILED ( -- )

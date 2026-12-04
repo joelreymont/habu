@@ -650,10 +650,13 @@ SUITE test-model
 ;SUITE
 
 \ The HTTP listener through an accept rejected for want of descriptors. Its own
-\ row: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr.
+\ row: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr. Windows has
+\ no descriptor limit to starve.
+HB-TARGET-WINDOWS? 0= [if]
 SUITE http-accept-starved
    test/http-accept-starved.f
 ;SUITE
+[then]
 
 \ BROWSER-HOST:ROUTES on a loopback port: CURL fetches the browser host's page,
 \ each file's content type and bytes.

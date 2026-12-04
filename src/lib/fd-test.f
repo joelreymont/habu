@@ -15,7 +15,8 @@ require src/lib/test/assert.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/process.f
-require src/lib/process-fork.f
+\ Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/fd.f
@@ -24,15 +25,19 @@ require src/lib/task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/lib/test/fd-limit.f
-require src/habu/profiler.f
+\ Windows' engine builds in no profiler.
+HB-TARGET-WINDOWS? 0= [if] require src/habu/profiler.f [then]
 
 package FD-TEST
 using FD
 using SPAN
 using MEM
 
+\ Windows has no process-wide symbols.
+HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: KQUEUE-CALL kqueue ( -- i32 ) ;FUNCTION
+[then]
 
 $400000 constant PAYLOAD          \ 4 MiB: past any default pipe and Linux's pipe-max-size
 251 constant PATTERN-MOD          \ prime, so no power-of-two chunk realigns the pattern
@@ -113,6 +118,8 @@ variable FILLED                   \ FILLER's descriptors still open
 : REAP-READER ( pid -- PROCESS:ending )
    PROCESS:WAIT PROCESS:STATUS>ENDING ;
 
+\ Windows has no fcntl to read a descriptor's status flags.
+HB-TARGET-WINDOWS? 0= [if]
 : FD-FLAGS ( fd -- n )
    FD>N 3 0 fcntl dup 0 < if E-FS-IO throw then ;
 
@@ -150,6 +157,10 @@ variable FILLED                   \ FILLER's descriptors still open
    w FD>N 4 flags fcntl 0 T=
    r FD>N close
    w FD>N close ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: BOUNDED-EDGES ( -- ) ;
+[then]
 
 : NONBLOCK-BROKEN ( -- )
    ERR-FD @ >FD s" x" FD:TRY-WRITE drop ;
@@ -175,6 +186,8 @@ variable FILLED                   \ FILLER's descriptors still open
    [: NONBLOCK-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w FD>N close ;
 
+\ Windows has no fork, and no fcntl to read a descriptor's status flags.
+HB-TARGET-WINDOWS? 0= [if]
 \ A bounded write empties its whole payload into a slow reader in order. The
 \ pipe is made nonblocking inside WRITE-FULL-UNTIL and returns to its original
 \ status flags afterwards, including after the short writes in this case. Once
@@ -230,6 +243,12 @@ variable FILLED                   \ FILLER's descriptors still open
    [: UNTIL-BROKEN ;] E-FS-IO TTHROWSQ
    w FD-FLAGS FD:O-NONBLOCK and flags FD:O-NONBLOCK and T=
    w FD>N close ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: BOUNDED-SUCCESS ( -- ) ;
+: BOUNDED-TIMEOUT ( -- ) ;
+: BOUNDED-BROKEN ( -- ) ;
+[then]
 
 \ An empty span is full before any read, so it cannot mistake read's zero for
 \ end of file or block on a pipe with nothing in it; an empty write writes
@@ -296,6 +315,8 @@ variable FILLED                   \ FILLER's descriptors still open
 
 : STDERR-MOVED ( -- ) FD:STDERR [: FD:STDERR! ;] REDIRECTED ;
 
+\ Windows has no fork, and its engine builds in no profiler.
+HB-TARGET-WINDOWS? 0= [if]
 \ A child writes PAYLOAD bytes and exits. One raw read comes back short - the
 \ premise - and READ-EXACT fills the rest across many more short reads; the end
 \ of file then lands on the boundary.
@@ -354,6 +375,12 @@ variable FILLED                   \ FILLER's descriptors still open
    pid REAP-READER {: oc :}
    code 0<> if code throw then
    s" forked reader" s" " s" " oc 0 T-ENDING-EXITED= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: EXACT-OVER-SHORT-READS ( -- ) ;
+: SHORT-WRITE-PREMISE ( -- ) ;
+: FULL-WRITE-UNDER-STORM ( -- ) ;
+[then]
 
 \ An append descriptor writes the next part at the end RESIZE leaves, once the
 \ part written after the kept one is cut away.
@@ -429,6 +456,8 @@ variable FILLED                   \ FILLER's descriptors still open
 : RESIZE-NEGATIVE ( -- )
    ERR-FD @ >FD -1 RESIZE ;
 
+\ Windows has no fork or execve.
+HB-TARGET-WINDOWS? 0= [if]
 \ The rest of a forked child's life: a minute's sleep, outliving the case.
 : SLEEPER ( -- )
    PROC-ARGV-RESET
@@ -453,6 +482,10 @@ variable FILLED                   \ FILLER's descriptors still open
    pid PROCESS:SIGKILL PROCESS:KILL-RAW RC>N 0 T=
    s" exec'd sleeper" s" " s" "
    pid PROCESS:WAIT PROCESS:STATUS>ENDING PROCESS:SIGKILL T-ENDING-SIGNALED= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PIPE-CLOSES-ON-EXEC ( -- ) ;
+[then]
 
 \ A closed descriptor, a pipe with no reader (SIGPIPE held off, as a server's
 \ must be), a resized pipe and a negative length are each rejected by name.
@@ -524,6 +557,8 @@ variable FILLED                   \ FILLER's descriptors still open
    PROC-ERRNO ;
 
 
+\ Windows has no fcntl to read a descriptor's SIGPIPE flag.
+HB-TARGET-WINDOWS? 0= [if]
 \ fd's SIGPIPE flag: macOS keeps one per open file description, Linux none.
 : NOSIGPIPE@ ( fd -- n )  FD>N F-GETNOSIGPIPE 0 fcntl ;
 
@@ -565,6 +600,10 @@ variable FILLED                   \ FILLER's descriptors still open
    HELD-RETURN
    HB-TARGET-MACOS? if w NOSIGPIPE@ 1 T= then
    w FD>N close ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: HELD-WRITE ( -- ) ;
+[then]
 
 
 0 constant ALL-MARK
@@ -597,6 +636,8 @@ variable FILLED                   \ FILLER's descriptors still open
    w FD>N close ;
 
 
+\ Windows has no kqueue and no fcntl.
+HB-TARGET-WINDOWS? 0= [if]
 \ XNU stores the flags before a kqueue rejects FIONBIO, so the rejected mark
 \ must put them back, and it leaves the rejection's errno in FS:ERRNO.
 : REJECTED-MARK ( -- )
@@ -609,7 +650,13 @@ variable FILLED                   \ FILLER's descriptors still open
    FS:ERRNO 0<> TTRUE
    kq >FD FD-FLAGS before T=
    kq close ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: REJECTED-MARK ( -- ) ;
+[then]
 
+\ Windows has no descriptor limit to starve.
+HB-TARGET-WINDOWS? 0= [if]
 \ Duplicates stdin until the limit rejects one: true when it did.
 : FILL ( -- bool )
    0 FILLED !
@@ -644,6 +691,10 @@ variable FILLED                   \ FILLER's descriptors still open
    [: PIPE-STARVED ;] E-FS-IO FS:EMFILE CAUSE-LEFT
    CLOSE-FILLERS
    saved FD-LIMIT:SOFT! ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PIPES-STARVED ( -- ) ;
+[then]
 
 : MAIN ( -- )
    T-RESET

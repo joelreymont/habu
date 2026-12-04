@@ -497,11 +497,24 @@ variable CREATED-FD
 : LOCK-LINK$ ( str -- str )
    FMT-ROOT$ swap LOCK-LINK-BUF FS:JOIN-PATH LOCK-LINK-BUF swap >str ;
 
+\ Windows has no fcntl to read a descriptor's access mode or close-on-exec
+\ mark.
+HB-TARGET-WINDOWS? 0= [if]
 : CLOEXEC? ( fd -- bool )
    FD>N F-GETFD 0 fcntl FD:FD-CLOEXEC and FD:FD-CLOEXEC = ;
 
 : ACCESS ( fd -- n )
    FD>N F-GETFL 0 fcntl ACCESS-MODE and ;
+
+: READ-WRITE-CLOEXEC ( fd -- )
+   {: file:fd :}
+   s" a no-follow open of a file is read-write, close-on-exec" T-LABEL
+   file ACCESS FS:O-RDWR T=
+   file CLOEXEC? TTRUE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: READ-WRITE-CLOEXEC ( fd -- ) drop ;
+[then]
 
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
@@ -568,10 +581,8 @@ HB-TARGET-WINDOWS? [if]
 \ rejects a link to it with ELOOP and a missing path with ENOENT.
 : OPEN-RDWR-NOFOLLOW ( -- )
    s" lock.file" LOCK-PATH$ s" x" FS:WRITE-ALL
-   s" a no-follow open of a file is read-write, close-on-exec" T-LABEL
    s" lock.file" LOCK-PATH$ FS:OPEN-RDWR-NOFOLLOW {: file:fd :}
-   file ACCESS FS:O-RDWR T=
-   file CLOEXEC? TTRUE
+   file READ-WRITE-CLOEXEC
    file FD>N close
    s" lock.file" LOCK-PATH$ s" lock.link" LOCK-LINK$ FS:MAKE-SYMLINK
    s" a no-follow open of a link is ELOOP" T-LABEL

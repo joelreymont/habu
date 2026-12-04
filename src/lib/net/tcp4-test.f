@@ -465,6 +465,8 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    PROBE-CONNECTION @ TCP4:>CONNECTION TCP4:UNREAD QUEUED-BYTES ;
 
 
+\ Winsock reports no count of bytes written and not yet acknowledged.
+HB-TARGET-WINDOWS? 0= [if]
 : CLIENT-UNSENT ( -- n )
    CLIENT-FD @ TCP4:>CONNECTION TCP4:UNSENT QUEUED-BYTES ;
 
@@ -475,6 +477,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    CLIENT-UNSENT PROBE-UNREAD {: unsent:n unread:n :}
    unsent 0 < unread 0 < or if -1 exit then
    unsent unread + ;
+[then]
 
 
 \ True once the count answers the bytes wanted; false once it fails.
@@ -485,6 +488,27 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
       got 0 < if false exit then
       TASK:PAUSE
    again ;
+
+
+\ Winsock reports no count of bytes written and not yet acknowledged.
+HB-TARGET-WINDOWS? 0= [if]
+: UNSENT-HELD ( n -- ) {: sent:n :}
+   s" the writer's UNSENT and the peer's UNREAD hold every byte moved between them" T-LABEL
+   [: PIPE-HELD ;] sent COUNTS? TTRUE ;
+
+: UNSENT-ACKED ( -- )
+   s" UNSENT empties once the peer acknowledges the bytes" T-LABEL
+   [: CLIENT-UNSENT ;] 0 COUNTS? TTRUE ;
+
+: UNSENT-CLOSED ( -- )
+   s" and so does UNSENT" T-LABEL
+   CLIENT-FD @ TCP4:>CONNECTION TCP4:UNSENT QUEUE-ERRNO EBADF T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: UNSENT-HELD ( n -- ) drop ;
+: UNSENT-ACKED ( -- ) ;
+: UNSENT-CLOSED ( -- ) ;
+[then]
 
 
 : BAD-PORT ( -- )
@@ -834,8 +858,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    s" once it has waited out its wait for room, and within it and the slack" T-LABEL
    took LEAST-SLICE-MS >= TTRUE
    took TCP4:SEND-SLICE-MS HALT-SLACK-MS + < TTRUE
-   s" the writer's UNSENT and the peer's UNREAD hold every byte moved between them" T-LABEL
-   [: PIPE-HELD ;] sent COUNTS? TTRUE
+   sent UNSENT-HELD
    CLOSE-PAIR ;
 
 
@@ -987,13 +1010,11 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    PROBE-CONNECTION @ TCP4:>CONNECTION SERVER-BUF 1 TCP4:TRANSFER-BYTES TCP4:READ 1 WANT-DATA
    s" and a read takes what it read off the count" T-LABEL
    PROBE-UNREAD CHAT-BYTES 1- T=
-   s" UNSENT empties once the peer acknowledges the bytes" T-LABEL
-   [: CLIENT-UNSENT ;] 0 COUNTS? TTRUE
+   UNSENT-ACKED
    CLOSE-PAIR
    s" UNREAD fails with EBADF on a closed connection" T-LABEL
    CLIENT-FD @ TCP4:>CONNECTION TCP4:UNREAD QUEUE-ERRNO EBADF T=
-   s" and so does UNSENT" T-LABEL
-   CLIENT-FD @ TCP4:>CONNECTION TCP4:UNSENT QUEUE-ERRNO EBADF T= ;
+   UNSENT-CLOSED ;
 
 
 : T-NODELAY ( -- )
