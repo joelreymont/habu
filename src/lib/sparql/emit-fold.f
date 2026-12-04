@@ -15,14 +15,20 @@
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
 \ WHERE, an OPTIONAL is a LEFT JOIN whose ON holds the meeting and the
-\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL of
-\ the statement's WHERE whose group is one triple, no path, reading one
-\ row by a unique subject slot of a variable the solutions so far bind
-\ always, and FILTERs reading only its variables and theirs bound always,
-\ joins after the slice of a SELECT with LIMIT or OFFSET that neither
-\ groups nor is DISTINCT, where nothing after it reads a variable it adds
-\ but as a projected name: it extends each solution by at most one row,
-\ and PostgreSQL never moves a LIMIT below a join.
+\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL
+\ whose group is one triple ?s p ?o, no path and no FILTER, whose subject
+\ the bindings so far read a row of by the unique subject slot the triple
+\ reads, p a constant at a term and ?o a variable they do not bind, at a
+\ column slot with no `key` (a key column may hold a key where the slot has
+\ no value, which a negated key test would read as a value), joins no table: ?o is that column of the row,
+\ NULL where it holds none, as the row is the triple's one match. Another
+\ OPTIONAL of the statement's WHERE whose group is one triple, no path,
+\ reading one row by a unique subject slot of a variable the solutions so
+\ far bind always, and FILTERs reading only its variables and theirs bound
+\ always, joins after the slice of a SELECT with LIMIT or OFFSET that
+\ neither groups nor is DISTINCT, where nothing after it reads a variable
+\ it adds but as a projected name: it extends each solution by at most one
+\ row, and PostgreSQL never moves a LIMIT below a join.
 \
 \ The joined items up to the next OPTIONAL, MINUS
 \ or BIND fold in connected order,
@@ -162,6 +168,55 @@ private
    on CLAUSE-EMPTY? if from s" true" +TEXT exit then
    plan from on +CLAUSE ;
 
+\ Whether record rec reads its predicate at a term and its object at a
+\ column slot with no `key`: the column is the object, NULL for none.
+: OBJECT-SLOT? ( ^plan n -- bool )
+   {: plan rec:n :}
+   plan rec 1 RECORD-SLOT SLOT-KIND drop 0< 0= if false exit then
+   plan rec 2 RECORD-SLOT {: sl :}
+   sl SLOT-KIND drop 0< if false exit then
+   sl KEY-OF NULL-PTR = ;
+
+\ Whether neither r nor the outer layers bind variable var.
+: UNBOUND? ( ^plan ^relation n -- bool )
+   {: plan r:^ var:n :}
+   r RELATION-BINDINGS @ var FIND-VAR -1 > if false exit then
+   plan plan PLAN-OUTER @ var LOOKUP NULL-PTR = ;
+
+\ Whether the reader's triple has a constant predicate and an object
+\ UNBOUND? in r, and its one record is OBJECT-SLOT?.
+: OBJECT-COLUMN? ( ^plan ^reader ^relation -- bool )
+   {: plan rd:^ r:^ :}
+   plan TREE {: state :} rd READER-TRIPLE @ {: triple:n :}
+   state triple 2 PART {: o:n :}
+   state o VARIABLE? 0= if false exit then
+   state state triple 1 PART VARIABLE? if false exit then
+   rd READER-RECS @ {: recs:^ :}
+   recs LEN 1 <> if false exit then
+   plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
+   plan r plan o VAR UNBOUND? ;
+
+\ Binds the reader's object, maybe, to its column of r's row k.
+: +ROW-OBJECT ( ^plan ^reader ^relation n -- )
+   {: plan rd:^ r:^ k:n :}
+   r RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @ {: alias:str :}
+   plan 1 NEW-BINDINGS {: occs:^ :}
+   plan rd alias NULL-PTR occs NULL-PTR 1 SLOTS-SQL
+   plan r RELATION-BINDINGS @ occs NULL-PTR true MEET-ALL ;
+
+\ LeftJoin of the OPTIONAL read from r's row as the file header says;
+\ answers whether it was.
+: ROW-OPTIONAL ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   it ITEM-TRIPLE @ {: x:^ :}
+   x NULL-PTR = if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER {: rd:^ :}
+   plan rd r FIND-ROW {: k:n :}
+   k -1 > if plan rd r OBJECT-COLUMN? else false then {: read:bool :}
+   read if plan rd r k +ROW-OBJECT then
+   work mark ARENA:CUT read ;
+
 \ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
 \ on every row; 1 for one the outer layers bind, which bind it maybe.
 : SHARING ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- n )
@@ -300,12 +355,14 @@ private
    plan it r FILTERS-HELD? if plan it r ADDED-UNREAD? else false then
    work mark ARENA:CUT ;
 
-\ Whether r joined the item: an OPTIONAL AFTER-SLICE? holds of is set
-\ aside, to join after the slice.
+\ Whether r joined the item: an OPTIONAL is read from r's row where
+\ ROW-OPTIONAL can, else set aside to join after the slice where
+\ AFTER-SLICE? holds.
 : FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
    {: plan it:^ r:^ filters:^ :}
    it ITEM-KIND @ {: k:kind :}
    k KIND-OPTIONAL KIND-EQ if
+      plan it r ROW-OPTIONAL if true exit then
       plan it r AFTER-SLICE? if
          it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
       then plan it r OPTIONAL-STEP true exit

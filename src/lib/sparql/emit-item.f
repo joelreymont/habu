@@ -642,7 +642,8 @@ STRUCTURE leaf DERIVE addr
    else plan items r SIDE-ITEM then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
-   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+   plan group r ROW-SUBJECT {: s:n :} s it ITEM-SUBJECT !
+   s 0<> if r RELATION-TRIPLE @ else NULL-PTR then it ITEM-TRIPLE ! ;
 
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}

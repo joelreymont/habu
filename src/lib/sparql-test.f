@@ -1450,8 +1450,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
    EXPECT
    s" ASK { t:1 a ?k . t:2 a ?k }" 2 s" {'head':{},'boolean':true}" NODES
-   s" SELECT ?l ?k WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s rdfs:label ?l } ?s a ?k }" 2
+   s" SELECT ?l ?k WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s rdfs:label ?l } ?s a ?k }" 1
    s" {'head':{'vars':['l','k']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   NODES
+   \ An OPTIONAL of a column of the row the group reads reads it there,
+   \ with no second copy of node: ?k is unbound where the kind is NULL.
+   s" SELECT ?s ?k WHERE { ?s rdfs:label ?l OPTIONAL { ?s a ?k } }" 1
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:41'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:42'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:43'},'k':{'type':'uri','value':'urn:test:12'}}]}}"
    NODES
    s" SELECT ?x ?y ?w WHERE { ?x rdfs:label 'Lathe' . ?x t:21* ?y OPTIONAL { ?x t:30 ?w } ?x rdfs:label 'Lathe' }"
    s" {'head':{'vars':['x','y','w']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:1'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:2'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"

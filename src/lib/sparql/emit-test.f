@@ -2588,9 +2588,19 @@ HEAVY-SLICE-READ
 : LATE-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"b\", \"shape\": \"name\"}}, {\"from\": \"k.m\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"c\", \"shape\": \"id\"}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}]}" ;
 
-\ The query's statement on LATE-STORE after its LIMIT.
+\ LATE-STORE with urn:a's source of k.a, so no row of k.n holds urn:a.
+: SLICE-STORE ( ^ALLOC:allocator -- str )
+   {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   LATE-STORE
+   s\" \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
+   s\" \"k.a\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ The query's statement on SLICE-STORE after its LIMIT.
 : AFTER-LIMIT ( str ^ALLOC:allocator -- str )
-   LATE-STORE swap PAIR-SQL s" ::bigint)" TEXT-AFTER ;
+   {: q:str al:^ :}
+   q al SLICE-STORE al PAIR-SQL s" ::bigint)" TEXT-AFTER ;
 
 \ How many OPTIONALs join after the query's LIMIT.
 : LATE-JOINS ( str ^ALLOC:allocator -- n )
@@ -2613,7 +2623,7 @@ HEAVY-SLICE-READ
    g s" .v0 = " STR:COUNT-SUB 1 T=  g s" NULL::jsonb" STR:COUNT-SUB 0 T=
    s" the group without it inlines its one source" T-LABEL
    s" SELECT ?s ?a ?d WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } ?s <urn:d> ?d } LIMIT 5"
-   LATE-STORE al PAIR-SQL s" NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   al SLICE-STORE al PAIR-SQL s" NOT MATERIALIZED" STR:COUNT-SUB 1 T=
    s" DISTINCT keeps it before the slice" T-LABEL
    s" SELECT DISTINCT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a } } LIMIT 5"
    al LATE-JOINS 0 T=
@@ -2757,6 +2767,30 @@ HEAVY-SLICE-READ
    f s" LEFT JOIN t.ol AS t1o ON t1o.id = t1.oid" STR:COUNT-SUB 1 T=
    f s" LEFT JOIN t.ol2 AS t1o2 ON t1o2.id = t1.oid2" STR:COUNT-SUB 1 T=
    f s" t1o.label AS v1, t1o2.label AS v2" STR:COUNT-SUB 1 T= ;
+
+\ Sources of t.node by a unique subject: urn:name to its column name,
+\ urn:label to its column label, `present` labelled.
+: ROW-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"present\": \"labelled\"}}]}" ;
+
+\ Which OPTIONALs of one triple read their object from the row the group
+\ reads, and which join a copy of it.
+: TEST-ROW-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL of a keyed column joins its copy: the row's key may hold a key where the slot has no value"
+   T-LABEL
+   s" SELECT ?s ?l WHERE { ?s <urn:b> ?m OPTIONAL { ?s <urn:a> ?l } FILTER(?l != <urn:x>) }"
+   LOOKUP-TWO-STORE s\" {\"k\":{\"urn:x\":\"{1}\"}}" al PAIR-KEYED-SQL
+   s" t.f AS" STR:COUNT-SUB 2 T=
+   s" an OPTIONAL of a present column reads the row's column alone" T-LABEL
+   s" SELECT ?s ?l WHERE { ?s <urn:name> ?n OPTIONAL { ?s <urn:label> ?l } }"
+   ROW-STORE al PAIR-SQL {: p:str :}
+   p s" t.node AS" STR:COUNT-SUB 1 T=  p s" labelled" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL whose object an outer EXISTS binds keeps its LEFT JOIN"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:label> ?l FILTER EXISTS { ?s <urn:name> ?n OPTIONAL { ?s <urn:label> ?l } } }"
+   ROW-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
+   s"  LEFT JOIN " STR:COUNT-SUB 1 T= ;
 
 \ Sources of t.f: urn:a to its column label, urn:b to the label of t.ol's
 \ row whose id is oid, and a predicate the label of t.pl's row by pid.
@@ -4300,6 +4334,7 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
+   [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
