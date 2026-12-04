@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-tree.f
+require src/lib/spawn.f
 require src/lib/signal.f
 require src/lib/engine-candidate.f
 require src/lib/test/fifo.f
@@ -33,6 +34,9 @@ $10000 constant CAPTURE-CAP     \ initdb's chatter, or the server's log
 10 constant NEWLINE
 -1 constant NO-PID
 -1 constant NO-FD
+\ Each server process's private memory, shared memory aside: a runaway statement
+\ fails out of memory alone, and the server and other sessions go on.
+$40000000 constant DATA-LIMIT   \ 1 GiB
 
 PATH-CAP BUFFER: INITDB      variable INITDB-U
 PATH-CAP BUFFER: POSTGRES    variable POSTGRES-U
@@ -201,7 +205,8 @@ false STOPPED !
    OPEN-NULL LOG$ OPEN-LOG {: in:n log:n :}
    in >FD FD:FD-CLOEXEC!
    log >FD FD:FD-CLOEXEC!
-   POSTGRES$ in >FD log >FD log >FD HOLD @ >FD TEST-FIFO:SPAWN PID>N SERVER !
+   POSTGRES$ in >FD log >FD log >FD HOLD @ >FD TEST-FIFO:REQUEST
+   DATA-LIMIT PROCESS:DATA-LIMIT PROCESS:SPAWN PID>N SERVER !
    in close
    log close
    SERVER @ proc-watch-open WATCH !

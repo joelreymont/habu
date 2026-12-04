@@ -1536,6 +1536,19 @@ variable STMT-U
    c ;
 
 
+\ Folding repeat's constant takes about 2 GB, past the data limit the cluster's
+\ server runs under; the statement fails alone and the server goes on.
+: OUT-OF-MEMORY-CASES ( PG:connection -- PG:connection ) {: c :}
+   s" a statement past the server's data limit fails out of memory" T-LABEL
+   c s" select length(repeat('x', 1000000000))"
+   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 53200" T$= ;] WITH-RESULT
+   s" a new session answers after an out-of-memory failure" T-LABEL
+   OPEN {: fresh :}
+   fresh SELECT-ONE
+   fresh PG:CLOSE
+   c ;
+
+
 \ More statements than the registry has result slots: every scope must hand its
 \ slot back or the run ends in PG:E-CAPACITY rather than an assertion.
 : RECYCLE-CASES ( PG:connection -- PG:connection ) {: c :}
@@ -2637,6 +2650,7 @@ PW-RIGHT!
    SCRIPT-TX-CASES
    SCRIPT-REJECTION-CASES
    COPY-CASES
+   OUT-OF-MEMORY-CASES
    SCOPE-CASES
    OWNER-CASES
    EXIT-CASES

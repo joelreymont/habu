@@ -74,12 +74,12 @@ public
       some OF ENDOF
    ;MATCH ;
 
-\ PROC-SPAWN-ARGV-ENV-IO with one descriptor more: the staged argv and env,
-\ stdin, stdout and stderr (a negative one inherits this process's), and the
-\ write end w at its own number in the child; a negative w maps none. The
-\ staging is reset once the request holds its copy, so a failed spawn, which
-\ throws E-PROC-SPAWN, leaves none.
-: SPAWN ( str fd fd fd fd -- pid ) {: s:str in:fd out:fd err:fd w:fd :}
+\ The request PROC-SPAWN-ARGV-ENV-IO makes, with one descriptor more: the staged
+\ argv and env, stdin, stdout and stderr (a negative one inherits this
+\ process's), and the write end w at its own number in the child; a negative w
+\ maps none. The staging is reset once the request holds its copy, so a failed
+\ spawn, which throws E-PROC-SPAWN, leaves none.
+: REQUEST ( str fd fd fd fd -- PROCESS:request ) {: s:str in:fd out:fd err:fd w:fd :}
    s PROC-ARGV-PREPARE {: pathz:^ argv :}
    PROC-ENV-PREPARE {: envp :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
@@ -89,8 +89,10 @@ public
    1 out SLOT
    2 err SLOT
    w FD>N w SLOT
-   PROC-ARGV-ENV-RESET
-   PROCESS:SPAWN ;
+   PROC-ARGV-ENV-RESET ;
+
+: SPAWN ( str fd fd fd fd -- pid )
+   REQUEST PROCESS:SPAWN ;
 
 \ End of file within ms, past bytes still in it: 1 at end of file, 0 when ms
 \ ran out, a negative errno on failure; 0 ms is one read, negative ms no limit.
